@@ -1,306 +1,306 @@
-# Fail-open và fail-closed trong firewall
+# Fail-open and fail-closed in firewalls
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác **fail-open** và **fail-closed** đối với một điểm kiểm soát lưu lượng mạng khi thành phần kiểm soát bị lỗi hoặc không thể đưa ra quyết định.
-2. Phân biệt hành vi **trong trạng thái lỗi** với **default allow/default deny của policy**, với **HA failover**, và với việc một hệ thống **ngừng ghi log**.
-3. Chỉ ra những thành phần có thể hỏng: nguồn điện, đường dữ liệu, thiết bị inline, policy engine, DNS/identity dependency, bảng session, cơ chế đồng bộ HA và hệ thống quan sát.
-4. Chọn hành vi lỗi phù hợp với **mức độ tin cậy của từng tuyến mạng**, tính sẵn sàng, an toàn vận hành và khả năng duy trì chính sách bảo mật.
-5. Thiết kế phương án HA, bypass được kiểm soát, policy cache, giám sát và khôi phục để không vô tình tạo đường truy cập trái phép.
-6. Xây dựng **ma trận kiểm thử lỗi** trong lab, quan sát thực tế lưu lượng hợp lệ và không hợp lệ, ghi nhận bằng chứng trước khi khẳng định firewall đã fail-open hoặc fail-closed.
+1. Accurately explain **fail-open** and **fail-closed** for a network traffic control point when the controlling component fails or cannot reach a decision.
+2. Distinguish **failure-state behavior** from **policy default allow/default deny**, **HA failover**, and a system **stopping logging**.
+3. Identify components that can fail: power, datapath, inline appliance, policy engine, DNS/identity dependencies, session tables, HA sync, and telemetry systems.
+4. Select failure behaviors suited to **each network path's trust level**, availability targets, operational safety, and policy integrity.
+5. Design HA, controlled bypasses, policy caching, monitoring, and recovery so failures do not inadvertently open unauthorized access paths.
+6. Build a **failure testing matrix** in a lab, observe live valid and invalid traffic, and collect evidence before claiming a firewall failed open or closed.
 
-## 1. Fail-open và fail-closed nghĩa là gì?
+## 1. What do fail-open and fail-closed mean?
 
-Firewall là một **điểm thực thi chính sách**: với lưu lượng đi qua một ranh giới mạng, nó đánh giá điều kiện rồi cho phép hoặc chặn theo rule, session state và các chức năng bảo vệ đã cấu hình. Nhưng chuyện gì xảy ra nếu chính điểm thực thi đó bị lỗi?
+A firewall is a **policy enforcement point**: for traffic crossing a network boundary, it evaluates conditions and permits or blocks flows per rules, session state, and configured security features. But what happens if that enforcement point itself fails?
 
-- **Fail-open** (*fail-allow, fail-to-bypass* theo ngữ cảnh): khi một thành phần kiểm soát không còn hoạt động đúng, **lưu lượng trên đường liên quan vẫn được cho đi qua hoặc được chuyển qua đường bypass**, có thể không còn chịu một số hoặc toàn bộ chính sách/kiểm tra bảo mật mà thành phần đó cung cấp. Mục tiêu thường là duy trì lưu thông hoặc tính sẵn sàng.
-- **Fail-closed** (*fail-block, fail-secure* trong một số thiết kế): khi không thể tiếp tục thực thi chính sách một cách đáng tin cậy, **lưu lượng phụ thuộc vào điểm kiểm soát đó bị chặn**, thường nhằm tránh cấp truy cập mà không qua đánh giá bảo mật.
+- **Fail-open** (*fail-allow, fail-to-bypass* depending on context): when a control component stops functioning properly, **traffic on the affected path continues passing or shifts onto a bypass path**, potentially bypassing part or all of the security policy/inspection that component provided. The usual goal is preserving connectivity or availability.
+- **Fail-closed** (*fail-block, fail-secure* in some designs): when policy can no longer be enforced reliably, **traffic depending on that control point is blocked**, usually to avoid granting access without security evaluation.
 
-**Hai thuật ngữ mô tả kết quả khi xảy ra một lỗi cụ thể, tại một điểm cụ thể.** Một kiến trúc có thể fail-closed đối với đường quản trị Internet → thiết bị nhưng duy trì một số tuyến vận hành nội bộ theo chính sách dự phòng. Vì vậy, cần nói rõ:
+**Both terms describe outcomes for a specific failure at a specific checkpoint.** An architecture might fail closed on Internet → device management paths while maintaining certain internal operational routes via fallback policies. Always specify:
 
-> **Thành phần nào hỏng? Luồng nào bị ảnh hưởng? Điều kiện lỗi nào được phát hiện? Trong bao lâu? Bảo vệ nào còn hoạt động?**
+> **Which component failed? Which flows are affected? Which fault condition was detected? For how long? Which protections remain active?**
 
-Ví dụ với firewall inline đặt giữa mạng khách và mạng nội bộ:
+Example with an inline firewall between a guest network and internal services:
 
 ```text
-Trạng thái bình thường:
+Normal operation:
 Guest LAN ----> [ Firewall: policy allow/deny ] ----> Internal services
                   |                           |
-                  |-- lưu lượng hợp lệ ------>|  tùy rule
-                  |-- lưu lượng trái phép --X |
+                  |-- valid traffic --------->|  per rules
+                  |-- unauthorized traffic -X |
 
-Nếu firewall lỗi và thiết kế FAIL-OPEN:
+If firewall fails with FAIL-OPEN design:
 Guest LAN ----> [ Hardware/software bypass ] ------> Internal services
-                      Kiểm tra ở điểm này có thể bị bỏ qua
+                      Inspection at this point may be skipped
 
-Nếu firewall lỗi và thiết kế FAIL-CLOSED:
-Guest LAN ----> [ Đường bị chặn / link down ] --X--> Internal services
-                      Ngăn truy cập, nhưng gián đoạn đường liên quan
+If firewall fails with FAIL-CLOSED design:
+Guest LAN ----> [ Blocked path / link down ] --X--> Internal services
+                      Prevents access, yet disrupts affected path
 ```
 
-Ví dụ cố ý đơn giản. Trong sản phẩm thực tế, cơ chế bypass phụ thuộc phần cứng, wiring và chế độ hoạt động. Một firewall có hai cổng ethernet **không mặc định** tự nối chúng với nhau khi mất điện.
+This example is intentionally simplified. In real appliances, bypass behavior depends on hardware, cabling, and operating modes. A two-port Ethernet firewall **does not by default** bridge its ports together on power loss.
 
-### 1.1. Ba khái niệm rất dễ bị lẫn
+### 1.1. Three concepts frequently confused
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| **Default deny** | Khi một rule không khớp trong trạng thái firewall hoạt động bình thường, kết quả là gì? | Không có rule allow → drop |
-| **Fail-closed** | Khi điểm thực thi chính sách gặp lỗi, nó có ngăn đường lưu lượng thuộc phạm vi kiểm soát không? | Policy engine không thể cho phép → chặn phiên mới |
-| **HA failover** | Nếu node chính hỏng, có node khác tiếp quản và **vẫn thực thi chính sách** không? | Firewall A hỏng; firewall B xử lý tiếp với rule tương đương |
+| **Default deny** | When no rule matches during normal firewall operation, what happens? | No allow rule → drop |
+| **Fail-closed** | When the enforcement point fails, does it block traffic within its scope? | Policy engine cannot permit → block new sessions |
+| **HA failover** | When the primary node fails, does another node take over and **keep enforcing policy**? | Firewall A fails; Firewall B continues processing with equivalent rules |
 
-**Default deny không tự chứng minh fail-closed.** Một thiết bị có default deny nhưng được lắp **bypass link** khi mất điện vẫn có thể fail-open đối với lưu lượng đi qua link đó.
+**Default deny does not prove fail-closed.** A default-deny appliance wired with a **power-loss bypass link** can still fail open for traffic traversing that link.
 
-**HA failover thành công không đồng nghĩa fail-open.** Nếu firewall dự phòng tiếp tục kiểm tra và áp chính sách đúng, hệ thống vẫn đang **enforce**, chỉ thay node xử lý. Tương tự, failover thất bại và traffic bị chặn là một **kết quả fail-closed** đối với tuyến đó, không phải mục tiêu mong muốn của một thiết kế HA tốt.
+**Successful HA failover does not mean fail-open.** If the backup firewall keeps inspecting and enforcing policy properly, the system is still **enforcing**—only the active node changed. Conversely, a failed failover that blocks traffic is a **fail-closed outcome** for that path, not the desired behavior of healthy HA.
 
-## 2. Vì sao lựa chọn này là quyết định an ninh kiến trúc?
+## 2. Why is this choice an architectural security decision?
 
-Trong `SECURITY_NETWORK_SECURITY`, firewall là một lớp phòng vệ giữa phân đoạn mạng, truy cập từ xa qua VPN/ZTNA, kết nối quản trị, IDS/IPS, DNS security, thiết bị không dây và hạ tầng cloud. Khi firewall lỗi, hành vi mạng ảnh hưởng trực tiếp tới hai thuộc tính:
+In `SECURITY_NETWORK_SECURITY`, firewalls sit among network segmentation, remote VPN/ZTNA access, management paths, IDS/IPS, DNS security, wireless networks, and cloud infrastructure. On firewall failure, network behavior directly impacts two properties:
 
-- **Confidentiality / Integrity:** tránh lưu lượng trái phép truy cập dữ liệu, hệ thống quản trị hoặc thay đổi tài nguyên.
-- **Availability:** duy trì giao tiếp cần thiết để hệ thống, sản xuất hoặc dịch vụ cứu hộ tiếp tục hoạt động.
+- **Confidentiality / Integrity:** preventing unauthorized traffic from reaching data, management planes, or modifying resources.
+- **Availability:** preserving essential communication so systems, production, or life-safety operations keep running.
 
-Lựa chọn fail-open có thể giữ dịch vụ hoạt động nhưng mở **khoảng thời gian không được kiểm tra như bình thường**. Lựa chọn fail-closed có thể giữ ranh giới an toàn hơn nhưng tạo **outage** và, trong môi trường có yêu cầu vận hành đặc biệt, có thể gây hậu quả nghiêm trọng.
+Choosing fail-open keeps traffic flowing yet opens an **uninspected or unenforced window**. Choosing fail-closed protects boundaries better yet causes an **outage**—which in safety-critical or specialized operational environments can carry severe consequences.
 
-Không có quy tắc “luôn fail-closed mọi nơi” hay “luôn fail-open để không gián đoạn”. Cần xác định **rủi ro của từng luồng**, kiểm soát thay thế, khả năng phát hiện lỗi, cơ chế khôi phục và cách chứng minh kết quả.
+There is no blanket law to "always fail closed everywhere" or "always fail open to avoid outages." Assess **per-flow risk**, compensating controls, fault detection, recovery mechanics, and verification methods.
 
-### 2.1. Các tình huống minh họa
+### 2.1. Illustrative scenarios
 
-| Vùng/tuyến | Nếu fail-open | Nếu fail-closed | Hướng tiếp cận thường hợp lý |
+| Zone / path | If fail-open | If fail-closed | Typically sound approach |
 |---|---|---|---|
-| Internet → giao diện quản trị firewall | Có thể lộ điểm quản trị | Mất quản trị trực tiếp theo tuyến đó | Thiết kế fail-closed, có OOB/bastion khôi phục |
-| Guest Wi-Fi → mạng nội bộ | Khách có thể vào vùng hạn chế | Khách mất đường vào tài nguyên nội bộ | Fail-closed cho ranh giới nội bộ |
-| Workload ứng dụng → cơ sở dữ liệu nhạy cảm | Có thể bỏ qua segmentation | Ứng dụng lỗi khi không kết nối DB | Ưu tiên bảo vệ dữ liệu, HA để duy trì availability |
-| Đường inline IPS trên một tuyến công nghiệp | Mất chức năng IPS, nhưng kết nối có thể tiếp tục | Dừng dây chuyền/gián đoạn vận hành | Quyết định dựa vào phân tích an toàn và kiểm soát thay thế |
-| Kết nối Internet của văn phòng | Có thể mất inspection trên đường ra | Nhân viên mất Internet | Phụ thuộc dữ liệu/rủi ro, thiết kế HA và phương án dự phòng |
-| Đường gửi log tới SIEM | Tiếp tục phục vụ nhưng có điểm mù telemetry | Chặn ứng dụng chỉ vì log chưa đến có thể gây outage | Ưu tiên buffer/queue, cảnh báo, xác định ngưỡng và chính sách theo mức nhạy cảm |
+| Internet → firewall management UI | May expose admin plane | Direct admin access lost on that path | Fail-closed design with OOB/bastion recovery |
+| Guest Wi-Fi → internal network | Guests can reach restricted zones | Guests lose internal reachability | Fail-closed at internal boundary |
+| App workload → sensitive DB | May bypass segmentation | App fails when DB unreachable | Prioritize data protection; use HA for availability |
+| Inline IPS on an industrial link | Loses IPS inspection while link stays up | Production line halts / ops disruption | Decide via safety analysis and compensating controls |
+| Corporate office Internet egress | Loses outbound inspection | Staff lose Internet access | Depends on data/risk; use HA and controlled backup paths |
+| Log shipping to SIEM | Service continues with telemetry blind spot | Blocking apps over log lag risks outage | Buffer/queue locally, alert, set risk-based thresholds |
 
-Bảng trên là **định hướng phân tích**, không phải cấu hình mặc định cho mọi doanh nghiệp. Một hệ thống công nghiệp hoặc dịch vụ thiết yếu cần phân tích an toàn vận hành riêng; không áp một mẫu bypass tùy tiện vào đường truy cập đến tài sản nhạy cảm.
+This table offers **analytical guidance**, not default settings for every business. Industrial or critical services need dedicated operational safety analysis; never insert casual bypasses in front of sensitive assets.
 
-## 3. “Firewall bị lỗi” có nhiều nghĩa
+## 3. "Firewall failed" has many meanings
 
-Hành vi fail-open/fail-closed chỉ có ý nghĩa khi biết **failure mode** đang xét.
+Fail-open and fail-closed make sense only once the **failure mode** is specified.
 
-| Dạng lỗi | Điều thực sự xảy ra | Câu hỏi cần kiểm chứng |
+| Failure mode | What actually happens | Questions to verify |
 |---|---|---|
-| **Mất điện toàn bộ thiết bị** | Firewall và NIC có thể ngừng chuyển gói | Thiết bị có **hardware bypass relay** không? Bypass nối cổng nào? |
-| **Crash data plane/forwarding process** | Chương trình chuyển tiếp gói ngừng hoặc sai trạng thái | Gói bị drop, tiếp tục theo flow cũ hay được bypass? |
-| **Control/management plane lỗi** | Không thể đăng nhập hoặc nhận policy mới | Data plane còn enforce **rule cuối cùng** không? |
-| **Policy decision engine/PDP không liên lạc** | Không lấy được quyết định cho phiên mới | PEP deny, allow, cache hay timeout? Cache có hết hạn không? |
-| **HA primary bị lỗi** | Node phụ có thể tiếp quản | Rule/route/NAT/session state có đồng bộ? Có split-brain? |
-| **NIC/link/switch lỗi** | Đường vật lý bị ngắt hoặc chất lượng kém | Có đường vòng khác bỏ qua firewall không? |
-| **Bị quá tải CPU/session table** | Thiết bị có thể drop/timeout hoặc giảm chức năng | Existing/new sessions bị xử lý ra sao? Có bảo vệ overload? |
-| **DNS/IdP/AAA mất khả dụng** | Rule theo FQDN/user không có đủ ngữ cảnh | Quyết định từ cache, sai người dùng hay deny? |
-| **Collector/logging lỗi** | Traffic vẫn có thể qua, nhưng bằng chứng/alert giảm | Fail logging có làm fail access? Có local buffer và cảnh báo? |
-| **Sai cấu hình khi deploy** | Policy khác mong muốn dù thiết bị không hỏng | Có version/rollback/approval và canary? |
+| **Total power loss** | Firewall and NICs may stop forwarding packets | Does hardware include a **bypass relay**? Which ports bridge? |
+| **Data plane / forwarding crash** | Packet forwarding stops or stalls | Are packets dropped, kept on old flows, or bypassed? |
+| **Control / management plane fault** | Cannot log in or push new policies | Does data plane keep enforcing the **last active rules**? |
+| **Policy decision engine / PDP unreachable** | Cannot fetch verdicts for new sessions | Does PEP deny, allow, cache, or time out? Does cache expire? |
+| **HA primary fault** | Standby node may take over | Are rules, routes, NAT, and session state synced? Any split-brain? |
+| **NIC / link / switch fault** | Physical path drops or degrades | Does another route exist around the firewall? |
+| **CPU / session table overload** | Device drops/times out or sheds features | How are existing vs. new sessions handled? Any overload guard? |
+| **DNS / IdP / AAA outage** | FQDN/user rules lack current context | Decide from cache, wrong user, or deny? |
+| **Collector / logging failure** | Traffic may pass while visibility drops | Does logging failure block traffic? Are local buffers and alerts present? |
+| **Bad deployment config** | Active policy differs from intent without hardware fault | Are versioning, rollback, approvals, and canaries used? |
 
-Một lỗi có thể xảy ra **một phần**. Ví dụ Web UI firewall treo, nhưng data plane vẫn lọc traffic. Gọi đó là “firewall đã fail-open” khi chưa quan sát đường dữ liệu là một kết luận sai.
+Failures can be **partial**. For example, a firewall's Web UI freezes while its data plane keeps filtering traffic. Calling that "firewall failed open" without checking live traffic is inaccurate.
 
-### 3.1. Trạng thái lỗi và chuyển đổi
+### 3.1. Failure states and transitions
 
 ```mermaid
 stateDiagram-v2
     [*] --> HEALTHY
-    HEALTHY --> DEGRADED: Lỗi phụ thuộc / tải tăng
-    HEALTHY --> FAILED: Mất node/link/data plane
-    DEGRADED --> HEALTHY: Hồi phục và xác minh
-    DEGRADED --> FAILED: Vượt ngưỡng lỗi
-    FAILED --> ENFORCING_STANDBY: HA tiếp quản còn policy
-    FAILED --> BYPASS: Policy fail-open được áp
-    FAILED --> BLOCKED: Policy fail-closed được áp
-    ENFORCING_STANDBY --> HEALTHY: Ổn định và kiểm chứng
-    BYPASS --> HEALTHY: Phục hồi + bỏ bypass an toàn
-    BLOCKED --> HEALTHY: Phục hồi + tái xác thực
+    HEALTHY --> DEGRADED: Dependency fault / rising load
+    HEALTHY --> FAILED: Lost node / link / data plane
+    DEGRADED --> HEALTHY: Recovered and verified
+    DEGRADED --> FAILED: Threshold exceeded
+    FAILED --> ENFORCING_STANDBY: HA takes over with policy intact
+    FAILED --> BYPASS: Fail-open policy applied
+    FAILED --> BLOCKED: Fail-closed policy applied
+    ENFORCING_STANDBY --> HEALTHY: Stabilized and verified
+    BYPASS --> HEALTHY: Recovered + bypass cleanly removed
+    BLOCKED --> HEALTHY: Recovered + re-verified
 ```
 
-Sơ đồ chỉ mô tả **các khả năng**, không phải mọi sản phẩm đều có đủ trạng thái. Trong triển khai, cần xác định rõ ai/điều kiện nào được quyền chuyển sang BYPASS và **làm sao phát hiện hệ thống chưa trở về trạng thái bảo vệ ban đầu**.
+This diagram shows **possible states**, not a guarantee every product implements them all. In practice, define who or what can trigger `BYPASS` and **how operators detect if a system stays stuck out of protected mode**.
 
-## 4. Fail-open ở lớp phần cứng: bypass của thiết bị inline
+## 4. Hardware-layer fail-open: inline appliance bypass
 
-Một số thiết bị **inline IPS**, NGFW hoặc network security appliance có chế độ **hardware fail-open/bypass**. Chúng có thể dùng relay hoặc bypass NIC nối hai cổng khi thiết bị mất điện/được coi là không khỏe. Mục tiêu là tiếp tục lưu lượng qua đường vật lý, thường **không có inspection đầy đủ** của appliance.
+Some **inline IPS**, NGFW, or network security appliances support **hardware fail-open/bypass**. They use optical/copper relays or bypass NICs to bridge two ports upon power loss or watchdog faults. The goal is maintaining physical link continuity, typically **without full appliance inspection**.
 
-### 4.1. Vì sao cần phân biệt đường đi vật lý?
+### 4.1. Why trace physical paths explicitly?
 
-Giả sử:
+Suppose:
 
 ```text
-Router A ---> [ IPS inline: Port 1 | Port 2 ] ---> Router B
+Router A ---> [ Inline IPS: Port 1 | Port 2 ] ---> Router B
 ```
 
-Trong chế độ vận hành bình thường, lưu lượng đi qua engine kiểm tra. Khi engine lỗi:
+Normally, traffic passes through the inspection engine. When the engine fails:
 
-- Thiết bị **có hardware bypass đúng cấu hình** có thể nối Port 1 ↔ Port 2 để tiếp tục truyền (fail-open đối với chức năng IPS).
-- Thiết bị **không có bypass** có thể đưa hai cổng xuống/link down hoặc không chuyển tiếp (fail-closed đối với link).
-- Nếu có switch/router bên ngoài tự động đổi route, đường dự phòng có thể tiếp tục hoạt động; cần xác nhận đường đó vẫn qua điểm kiểm soát tương đương hay đang vòng qua inspection.
+- An appliance **with properly configured hardware bypass** bridges Port 1 ↔ Port 2 to continue forwarding (fail-open for IPS inspection).
+- An appliance **without bypass** drops links or halts forwarding (fail-closed for the link).
+- External switches/routers rerouting automatically may keep paths alive; confirm whether the alternate path crosses an equivalent checkpoint or skips inspection.
 
-**Fail-open của IPS không đồng nghĩa mọi chính sách firewall khác đã mất.** Nếu một firewall độc lập vẫn nằm trên đường lưu lượng, nó có thể tiếp tục enforce segmentation. Ngược lại, nếu inline appliance đồng thời thực thi chính sách ranh giới duy nhất và bypass toàn bộ, rủi ro nghiêm trọng hơn nhiều.
+**IPS failing open does not mean all firewall policies disappeared.** If a separate firewall remains inline, it still enforces segmentation. Conversely, if one inline device is the sole boundary control and enters full bypass, the risk is far greater.
 
-### 4.2. Những điểm phải xác minh trước khi bật bypass
+### 4.2. Verification checklist before enabling bypass
 
-1. Chính xác **cặp cổng** và **đường vật lý** được nối khi bypass.
-2. Bypass hoạt động khi **mất điện**, khi **software crash**, khi **watchdog timeout** hay trong từng trạng thái cụ thể?
-3. Thiết bị có hỗ trợ **fail-to-wire** cho tốc độ/loại media hiện dùng không?
-4. Policy nào bị bỏ qua: IPS, ACL, firewall stateful, NAT, TLS inspection, rate limiting?
-5. Đường phụ thuộc layer 2/3 có hoạt động khi relay đóng không? Có mất ARP/ND, MAC learning, LACP, MTU hoặc route?
-6. Có một điểm kiểm soát khác độc lập bảo vệ mạng nội bộ trước các nguồn không đáng tin không?
-7. Bypass có **telemetry độc lập**, cảnh báo và cơ chế khôi phục được phép không?
+1. Exact **port pair** and **physical path** bridged during bypass.
+2. Does bypass trigger on **power loss**, **software crash**, **watchdog timeout**, or specific faults?
+3. Does hardware support **fail-to-wire** for the deployed speed and media type?
+4. Which policies are skipped: IPS, ACLs, stateful firewalling, NAT, TLS inspection, rate limiting?
+5. Do L2/L3 dependencies work when relays close (ARP/ND, MAC learning, LACP, MTU, routes)?
+6. Does another independent control still shield internal networks from untrusted sources?
+7. Does bypass emit **independent telemetry**, alerts, and controlled recovery?
 
-Không thể suy từ tên model chung hoặc giá trị một nút “fail-open” mà bỏ qua tài liệu phần cứng, license, loại card và topology thật.
+Never infer behavior from a model name or a generic "fail-open" toggle while ignoring hardware datasheets, licenses, NIC cards, and real topology.
 
-## 5. Fail-closed ở điểm quyết định chính sách
+## 5. Fail-closed at policy decision points
 
-Nhiều hệ thống hiện đại tách:
+Many modern architectures separate:
 
-- **PDP** (*Policy Decision Point*): xác minh danh tính, posture, phân quyền và đưa ra quyết định.
-- **PEP** (*Policy Enforcement Point*): thực thi quyết định tại gateway, firewall, switch, proxy hoặc agent.
-- **PAP** (*Policy Administration Point*): nơi chính sách được cấu hình và phân phối.
+- **PDP** (*Policy Decision Point*): verifies identity, posture, and authorization to issue verdicts.
+- **PEP** (*Policy Enforcement Point*): enforces verdicts at gateways, firewalls, switches, proxies, or agents.
+- **PAP** (*Policy Administration Point*): authors and distributes policies.
 
-Nếu **PEP không liên lạc được với PDP**, những lựa chọn thường có là:
+If the **PEP loses connectivity to the PDP**, common options include:
 
-| Chế độ xử lý | Hành vi | Rủi ro/ưu điểm |
+| Handling mode | Behavior | Risk / trade-off |
 |---|---|---|
-| **Deny khi không có quyết định** | Chặn các phiên yêu cầu quyết định mới | Bảo vệ khỏi việc tự cấp quyền, có thể làm gián đoạn dịch vụ |
-| **Allow khi không có quyết định** | Cho phép truy cập theo cấu hình fail-open | Duy trì availability nhưng tăng nguy cơ truy cập trái phép |
-| **Last-known-good (LKG) policy** | Duy trì rule đã được kiểm chứng gần nhất | Cần quy định tuổi cache, trạng thái thu hồi và việc cấp quyền mới |
-| **Grace period** | Dùng quyết định cũ trong một khoảng giới hạn | Giảm outage ngắn, nhưng quyền đã thu hồi có thể còn hiệu lực |
-| **Fallback local policy** | Áp policy tối thiểu được lưu trên PEP | Cần thiết kế trước, nhất quán và hạn chế đặc quyền |
-| **HA PDP/replica** | Chuyển sang nguồn quyết định khác | Giúp tiếp tục kiểm tra, vẫn cần xác minh tính đồng bộ |
+| **Deny when no verdict** | Blocks sessions needing a fresh decision | Prevents unauthorized access; may disrupt services |
+| **Allow when no verdict** | Permits access under fail-open fallback | Preserves availability; increases unauthorized access risk |
+| **Last-known-good (LKG) policy** | Retains most recently verified rules | Needs cache TTL limits, revocation rules, and new-grant rules |
+| **Grace period** | Honors prior verdicts for a bounded window | Smooths brief blips; revoked access may linger briefly |
+| **Fallback local policy** | Applies minimal local policy stored on PEP | Must be pre-designed, consistent, and least-privilege |
+| **HA PDP / replica** | Switches to secondary decision node | Preserves inspection; still requires sync verification |
 
-**LKG không mặc định là fail-open hoặc fail-closed hoàn toàn.** Một policy cũ có thể cho phép những phiên đã được cấp, từ chối những phiên khác, hoặc còn chứa quyền đã bị thu hồi. Phải đánh giá **từng loại lưu lượng** và tuổi quyết định, tránh gán nhãn chung.
+**LKG is neither purely fail-open nor purely fail-closed.** A cached policy may allow already-approved sessions, deny others, or temporarily retain recently revoked rights. Assess **each traffic class** and verdict age rather than applying one blanket label.
 
-### 5.1. Ví dụ: policy gateway cho ứng dụng nhạy cảm
+### 5.1. Example: policy gateway for sensitive apps
 
-Một người dùng cần truy cập dashboard quản trị. PEP có thể tiếp tục một phiên **đang được xác thực, chưa hết thời hạn và thuộc phạm vi allow**, trong khi deny các phiên **mới** nếu PDP mất kết nối. Đây là thiết kế hỗn hợp:
+A user accesses an admin dashboard. The PEP may let an **already-authenticated, unexpired, permitted session** continue while denying **new** sessions if the PDP is unreachable. This is a hybrid design:
 
-- Phiên đã cấp có giới hạn TTL ngắn và được giám sát.
-- Mở phiên mới cần **quyết định fresh**, không tự cho phép khi PDP lỗi.
-- Khi hết TTL, yêu cầu reauthentication/reauthorization; nếu PDP chưa có thì deny.
-- Khi policy hoặc trạng thái người dùng thay đổi, cần cơ chế revoke/reauthorization kịp thời.
+- Existing sessions carry short TTLs and active monitoring.
+- New sessions require a **fresh verdict** and never auto-allow during PDP failure.
+- At TTL expiry, reauthentication/reauthorization runs; if the PDP remains down, deny.
+- When policies or user statuses change, timely revocation/reauth mechanisms exist.
 
-Thiết kế chỉ đáng tin nếu **PEP thực thi thời hạn thực tế** và có khả năng chặn các phiên đã kéo dài quá giới hạn; chỉ có timestamp trong database là chưa đủ.
+This works only if the **PEP actually enforces expiration** and cuts overdue sessions—merely storing timestamps in a database is insufficient.
 
-## 6. Stateful firewall, NAT và lưu lượng đang tồn tại
+## 6. Stateful firewalls, NAT, and existing flows
 
-Firewall stateful có thể lưu trạng thái phiên TCP/UDP, cùng thông tin NAT, route và nhiều điều kiện. Khi lỗi, **lưu lượng mới** và **lưu lượng đã được thiết lập** có thể có kết quả khác nhau.
+Stateful firewalls track TCP/UDP session state, NAT mappings, routes, and conditions. On failure, **new traffic** and **established traffic** can behave differently.
 
-### 6.1. Câu hỏi cần trả lời
+### 6.1. Questions to answer
 
-| Trường hợp | Cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Node đang xử lý bị mất điện | Firewall dự phòng có tiếp quản không? Existing sessions có còn hoạt động? |
-| Policy được cập nhật nhưng state table chưa xóa | Những kết nối trước đó có tiếp tục đến khi timeout/đóng phiên không? |
-| HA đồng bộ policy nhưng không đồng bộ session | Kết nối mới có thể hoạt động; kết nối cũ có thể reset hoặc timeout |
-| Firewall NAT failover | Địa chỉ public, NAT mapping, port và đường về có thay đổi không? |
-| Asymmetric routing | Đường đi và đường về có đi qua cùng nhóm thiết bị cần state không? |
-| UDP “session” | Firewall theo dõi timeout giả lập dù UDP không có connection handshake |
-| TLS/QUIC | Session được ứng dụng giữ sống, thiết bị có thể mất trạng thái hoặc bị đổi đường |
-| Dual stack | Có thể IPv4 bị chặn nhưng IPv6 vẫn có đường không được xét? |
+| Active node loses power | Does the standby take over? Do existing sessions survive? |
+| Policy updated without flushing state | Do pre-existing connections continue until closed or timed out? |
+| HA syncs policy without syncing sessions | New connections work; old connections may reset or time out |
+| NAT firewall failover | Do public IPs, NAT mappings, ports, and return paths change? |
+| Asymmetric routing | Do forward and return legs hit the same stateful devices? |
+| UDP "sessions" | Firewalls track pseudo-state via timeouts without handshakes |
+| TLS / QUIC | Apps keep sessions alive while middleboxes lose state or shift paths |
+| Dual stack | Could IPv4 block while IPv6 keeps an unmonitored open path? |
 
-**Gỡ rule allow không chắc đã kết thúc phiên đang hoạt động.** Một số thiết bị duy trì connection state cho đến khi phiên kết thúc hoặc timeout; hành vi khác nhau theo sản phẩm, chiều lưu lượng và chính sách. Nếu mục tiêu là thu hồi **ngay lập tức**, cần cơ chế xử lý session table/conntrack hoặc reauthorization phù hợp, có kiểm thử trước.
+**Removing an allow rule does not always kill active sessions immediately.** Some devices retain connection state until teardown or timeout; behavior varies by product, direction, and policy. If **immediate** revocation is required, use tested session-table/conntrack clearing or reauthorization controls.
 
-### 6.2. Ví dụ tách ba kết quả kiểm thử
+### 6.2. Example separating three test outcomes
 
 ```text
-Trước sự cố:
-  TCP/443 app hợp lệ:                 ALLOW
-  TCP/22 từ guest đến management:     DENY
-  Phiên HTTPS đã thiết lập:           ACTIVE
+Before fault:
+  Valid app TCP/443:                 ALLOW
+  Guest -> management TCP/22:        DENY
+  Established HTTPS session:         ACTIVE
 
-Khi node chính bị lỗi:
-  A. Kết nối HTTPS mới hợp lệ:        ?
-  B. Kết nối SSH mới trái phép:       ?
-  C. Phiên HTTPS cũ:                  ?
+When primary node fails:
+  A. New valid HTTPS connection:     ?
+  B. New unauthorized SSH attempt:   ?
+  C. Existing HTTPS session:         ?
 ```
 
-Chỉ kiểm tra A là chưa đủ. Một kiến trúc có thể **giữ availability cho A**, **vẫn deny B** nhờ HA, nhưng **làm đứt C** vì không có session sync. Tình huống đó là HA không giữ được phiên, **không phải fail-open về bảo mật**.
+Testing only A is insufficient. An architecture might **keep A available**, **keep B denied** via HA, yet **drop C** due to missing session sync. That is HA lacking seamless session continuity—**not a security fail-open**.
 
-## 7. High availability (HA) và failover có bảo vệ chính sách
+## 7. High availability (HA) and policy-preserving failover
 
-Để vừa giữ tính sẵn sàng vừa duy trì enforcement, kiến trúc thường ưu tiên **nhiều điểm kiểm soát có chính sách tương đương**, thay vì bypass toàn bộ firewall khi một node lỗi.
+To preserve both availability and enforcement, architectures favor **redundant checkpoints carrying matching policies** instead of bypassing all firewalling when one node fails.
 
 ```mermaid
 flowchart LR
-    C["Mạng nguồn"] --> R["Route / HA selection"]
-    R --> A["Firewall A\\nactive"]
-    R --> B["Firewall B\\nstandby/active"]
-    A --> D["Mạng đích"]
+    C["Source network"] --> R["Route / HA selection"]
+    R --> A["Firewall A\nactive"]
+    R --> B["Firewall B\nstandby/active"]
+    A --> D["Destination network"]
     B --> D
-    A <-. "Policy + state sync khi hỗ trợ" .-> B
-    H["Health check / monitoring"] -.-> A
+    A <-. "Policy + state sync where supported" .-> B
+    H["Health checks / monitoring"] -.-> A
     H -.-> B
 ```
 
-Một số topology HA có thiết bị active/passive, active/active, cluster hoặc route failover; chi tiết đồng bộ session và NAT rất khác nhau theo sản phẩm.
+HA topologies include active/passive, active/active, clusters, or route failover; session and NAT sync details vary widely across products.
 
-### 7.1. Những thuộc tính cần kiểm tra
+### 7.1. Properties to verify
 
-- **Health detection:** ai nhận biết node hỏng? heartbeat, data plane probe, interface monitor hay process monitor?
-- **Policy consistency:** rule, object, certificate, identity mapping và version của hai node có khớp không?
-- **State synchronization:** có đồng bộ session, NAT mapping, VPN tunnel/session hoặc SSL inspection state không?
-- **Routing convergence:** khi đổi node, default route, ARP/ND, dynamic route và đường về có hội tụ đúng không?
-- **Split-brain:** hai node cùng nhận mình là active có tạo routing loop, lỗi NAT hoặc policy bất nhất không?
-- **Capacity:** node còn lại có chịu được tải tổng khi một node rời cluster không?
-- **Failure domain:** hai node có cùng nguồn điện, switch upstream, cloud zone, control plane hay dependency IdP/DNS không?
-- **Recovery:** node cũ quay lại có thu hồi vai trò, đồng bộ policy và session một cách an toàn không?
+- **Health detection:** what detects faults—heartbeats, dataplane probes, interface monitors, or process monitors?
+- **Policy parity:** do rules, objects, certificates, identity mappings, and versions match across nodes?
+- **State synchronization:** are sessions, NAT mappings, VPN tunnels/sessions, or SSL inspection states synced?
+- **Routing convergence:** on switchover, do default routes, ARP/ND, dynamic routes, and return paths converge?
+- **Split-brain:** can two nodes claiming active simultaneously create loops, NAT errors, or inconsistent policy?
+- **Capacity:** can the surviving node handle full load when a peer leaves?
+- **Failure domains:** do both nodes share power, upstream switches, cloud zones, control planes, or IdP/DNS dependencies?
+- **Recovery:** when the repaired node returns, does it reclaim roles and sync policy/state safely?
 
-Một thiết kế HA tốt **không chỉ chuyển gói** mà còn duy trì những kiểm soát bắt buộc đối với tất cả đường đi sau failover.
+Sound HA **does more than move packets**—it keeps mandatory security controls intact across every post-failover path.
 
-### 7.2. Không có single point of failure bảo mật
+### 7.2. No security single point of failure
 
-Nếu cùng một network switch lỗi khiến hai firewall **đều** rơi vào bypass ngoài ý muốn, hệ thống không đạt yêu cầu. Tương tự, một router có static route dự phòng đi thẳng từ Internet đến backend có thể biến **network failover** thành **security bypass**.
+If one switch fault forces **both** firewalls into unintended bypass, the design fails. Similarly, a router with a backup static route directly from Internet to backend turns **network failover** into **security bypass**.
 
-Để phát hiện điều này, vẽ **tất cả tuyến khả thi** gồm đường thường, đường dự phòng, peering, overlay, VPN và cloud route. Với mỗi tuyến, chỉ rõ **điểm enforcement thực sự** và chính sách tương đương.
+To catch this, map **all possible routes**—primary, backup, peering, overlays, VPNs, and cloud routes—marking the **actual enforcement point** and policy on each.
 
-## 8. Thiết kế chính sách theo dữ liệu và phân đoạn
+## 8. Designing policies around data sensitivity and segmentation
 
-Chính sách nên dựa vào phân loại tài sản và hướng kết nối:
+Policy should reflect asset classification and connection direction:
 
-| Loại lưu lượng | Yêu cầu bảo vệ | Hành vi khi mất điểm kiểm soát (gợi ý) |
+| Traffic class | Protection requirement | Suggested failure behavior |
 |---|---|---|
-| Internet/public → management plane | Rất cao; kiểm soát truy cập quản trị | **Deny**, quản trị khẩn cấp qua OOB/bastion được bảo vệ |
-| Guest/BYOD → production | Rất cao; không có lý do kết nối trực tiếp | **Deny**, không dùng bridge bypass đến production |
-| User → hệ thống nhạy cảm | Xác thực, phân đoạn, ứng dụng | **Deny hoặc LKG giới hạn**, tính đến phiên đã cấp và tuổi quyền |
-| Internal app → DB | Dữ liệu nhạy cảm, availability quan trọng | HA cùng policy; khi không còn enforcement đáng tin, chặn theo quy trình |
-| Giám sát/backup → thiết bị quản trị | Luồng vận hành được phê duyệt | Fallback hạn chế theo nguồn-đích và tài khoản chuyên dụng |
-| DNS/NTP/PKI/IdP | Phụ thuộc cốt lõi, thiếu có thể gây outage dây chuyền | Dự phòng dịch vụ, cache có giới hạn, kiểm soát riêng thay vì mở mọi luồng |
-| Internet egress của môi trường ít nhạy cảm | Đánh giá theo dữ liệu và khả năng chịu lỗi | Có thể có tuyến dự phòng được bảo vệ bằng policy tối thiểu |
-| Hạ tầng vận hành đặc biệt | Có thể có yêu cầu an toàn vật lý | Phân tích safety, vùng riêng, kế hoạch ứng phó và kiểm soát bù |
+| Internet/public → management plane | Very high; strict admin control | **Deny**; emergency access via hardened OOB/bastion |
+| Guest/BYOD → production | Very high; zero direct business need | **Deny**; never bridge bypasses into production |
+| User → sensitive systems | Authentication, segmentation, app controls | **Deny or bounded LKG**, accounting for granted sessions and token age |
+| Internal app → DB | Sensitive data, high availability need | HA with matching policy; block if reliable enforcement disappears |
+| Monitoring/backup → managed hosts | Approved operational flows | Narrow fallback by exact source-target and dedicated accounts |
+| DNS / NTP / PKI / IdP | Core dependencies; failure causes cascading outages | Redundant services, bounded caches, targeted controls over blanket allows |
+| Low-sensitivity Internet egress | Weigh data risk and fault tolerance | Optional backup path guarded by minimal baseline policy |
+| Specialized OT/safety infrastructure | May carry physical safety mandates | Safety analysis, isolated zones, response plans, compensating controls |
 
-**Câu hỏi then chốt:** Nếu phải duy trì một luồng dù inspection không còn, có thể **giảm phạm vi, giảm chức năng, giới hạn thời gian và bổ sung kiểm soát khác** không? Ví dụ, đường bypass chỉ cho một dịch vụ kiểm soát được và ngắt quyền quản trị thay vì kết nối hai zone hoàn toàn.
+**Core question:** if a flow must stay up without full inspection, can you **narrow scope, reduce functions, cap duration, and add compensating controls**? For instance, a bypass path might permit one controlled service while severing admin access instead of bridging two entire zones wide open.
 
-### 8.1. Yêu cầu “fail securely” theo mức độ rủi ro
+### 8.1. Risk-appropriate "fail securely"
 
-Trong thiết kế an ninh, **fail securely** nghĩa là trạng thái sau lỗi **không làm tăng quyền không được phép**. Điều đó thường dẫn đến deny khi thiếu bằng chứng cho phép, nhưng cách thực thi còn phụ thuộc nguy cơ an toàn vận hành, cơ chế giám sát và khả năng chuyển sang một firewall dự phòng.
+In security design, **fail securely** means a fault state **does not expand unauthorized privileges**. That usually means denying when authorization evidence is missing, tempered by operational safety, monitoring, and backup firewall availability.
 
-**Tách hai mục tiêu:**
-- **Security invariant:** giao diện quản trị không thể truy cập trực tiếp từ guest/Internet; traffic bí mật phải qua điểm kiểm soát tương đương.
-- **Availability objective:** dịch vụ nghiệp vụ hợp lệ được khôi phục hoặc tiếp tục trong giới hạn downtime mục tiêu.
+**Separate two objectives:**
+- **Security invariant:** management interfaces stay unreachable from guest/Internet; confidential paths traverse equivalent checkpoints.
+- **Availability objective:** valid business services restore or continue within target downtime limits.
 
-Không vì một mục tiêu availability mà âm thầm phá vỡ security invariant. Nếu được chấp nhận một trường hợp ngoại lệ, nó phải **có người chịu trách nhiệm, phê duyệt, thời hạn, giám sát và cách khôi phục kiểm soát**.
+Never silently break a security invariant for an availability target. If an exception is approved, assign **an owner, formal approval, expiration, monitoring, and control-restoration steps**.
 
-## 9. Ví dụ chính sách và trạng thái lỗi
+## 9. Example policy and failure states
 
-Giả sử một firewall bảo vệ hệ thống thanh toán nội bộ. Khách hàng chỉ đến frontend HTTPS, frontend chỉ đến service API, service API chỉ đến database theo giao thức đã định. Bastion là điểm vào quản trị riêng.
+Suppose a firewall guards an internal payment system. Customers reach only the HTTPS frontend, the frontend reaches only the service API, and the API reaches only the database on a defined protocol. A bastion serves as the separate admin entry.
 
-### 9.1. Ma trận luồng cần bảo vệ
+### 9.1. Protected flow matrix
 
-| Nguồn | Đích | Traffic | Bình thường | Khi firewall hỏng không có HA |
+| Source | Destination | Traffic | Normal | Firewall failure without HA |
 |---|---|---|---|---|
-| Internet | Payment frontend | TCP/443 | Allow qua inspection | Chặn nếu không còn enforcement thay thế |
-| Internet/guest | Database | Mọi protocol | Deny | **Deny bắt buộc** |
-| Payment frontend | Payment API | TCP/443 | Allow theo scope | Chặn nếu không thể kiểm soát; ưu tiên khôi phục HA |
-| Payment API | Database | Cổng DB được duyệt | Allow theo scope | Chặn nếu không thể kiểm soát |
-| Bastion | Management interface | SSH/HTTPS theo phân quyền | Allow + MFA/AAA | Quản trị khẩn cấp qua OOB, không mở direct |
-| Workload bất kỳ | Management interface | Mọi protocol | Deny | **Deny bắt buộc** |
+| Internet | Payment frontend | TCP/443 | Allow with inspection | Block if no alternative enforcement exists |
+| Internet/guest | Database | Any protocol | Deny | **Mandatory Deny** |
+| Payment frontend | Payment API | TCP/443 | Scoped allow | Block if uncontrollable; prioritize HA recovery |
+| Payment API | Database | Approved DB port | Scoped allow | Block if uncontrollable |
+| Bastion | Management interface | SSH/HTTPS per RBAC | Allow + MFA/AAA | Emergency OOB admin; never open direct |
+| Any workload | Management interface | Any protocol | Deny | **Mandatory Deny** |
 
-Ví dụ nêu trên **không khẳng định mọi hệ thống thanh toán phải ngắt hoàn toàn** khi một thiết bị lỗi; mục tiêu là minh họa bất biến bảo vệ dữ liệu và cách dùng HA để tránh phải chọn giữa bypass và outage.
+This example **does not claim every payment system must halt completely** on a single hardware fault; it illustrates data-protection invariants and how HA avoids forcing a choice between bypass and outage.
 
-### 9.2. Pseudocode cho policy decision
+### 9.2. Decision pseudocode
 
 ```python
 def decide_flow(flow, health, last_known_policy, now):
-    # Mã minh họa, không phải thuật toán hoàn chỉnh của một firewall.
+    # Illustrative model, not a complete firewall algorithm.
     if flow.crosses_protected_management_boundary:
         if not health.enforcement_available:
             return "DENY"
@@ -308,7 +308,7 @@ def decide_flow(flow, health, last_known_policy, now):
     if health.enforcement_available:
         return evaluate_current_policy(flow)
 
-    # Có thể dùng cache với giới hạn thời gian cho một số luồng ít rủi ro.
+    # Time-bounded cache may be used for selected low-risk operational flows.
     if (
         flow.category == "low_risk_operational"
         and last_known_policy.is_verified
@@ -320,283 +320,283 @@ def decide_flow(flow, health, last_known_policy, now):
     return "DENY"
 ```
 
-Đoạn này là **mô hình quyết định**, không phải mã vận hành được trên switch/firewall thật. Đặc biệt, nếu data plane đã mất hoàn toàn thì không có chương trình nào đang chạy để gọi `decide_flow`; lúc đó phải xác định **trạng thái vật lý, node HA hoặc điểm thực thi khác**.
+This is a **decision model**, not live switch/firewall code. Notably, if the data plane crashes completely, no code runs to call `decide_flow`; outcomes depend on **physical link state, HA peers, or other checkpoints**.
 
-### 9.3. Policy và enforcement phải được kiểm chứng độc lập
+### 9.3. Policy and enforcement require independent verification
 
-Một file cấu hình có `fallback_mode: deny` chỉ là **ý định thiết kế**. Cần kiểm tra tại **điểm thực thi**: traffic thật có bị chặn không, có route khác không, established sessions còn tồn tại không và các thiết bị downstream có tiếp nhận gói vượt chính sách không.
+Writing `fallback_mode: deny` in config is only **design intent**. Verify at the **enforcement point**: is live traffic actually blocked, do alternate routes exist, do established sessions persist, and do downstream systems accept out-of-policy packets?
 
-## 10. Hành vi lỗi trong firewall cloud, WAF, service mesh và Kubernetes
+## 10. Failure behavior in cloud firewalls, WAFs, service meshes, and Kubernetes
 
-Thuật ngữ fail-open/fail-closed còn xuất hiện trong các hệ thống được phân phối hoặc hoạt động ở tầng ứng dụng. Phải xác định **điểm kiểm soát** thay vì suy rằng mọi loại firewall có cùng semantics.
+Fail-open/fail-closed also appears in distributed and application-layer systems. Identify the exact **control point** rather than assuming identical semantics across products.
 
-### 10.1. Cloud network firewall và security groups
+### 10.1. Cloud network firewalls and security groups
 
-Trong cloud, “firewall” có thể gồm:
+In the cloud, "firewalls" may include:
 
-- **Security group/NSG** gắn tại NIC/VM: policy data plane do provider quản lý.
-- **Network firewall appliance** trên tuyến routing riêng: cần route và health.
-- **Cloud WAF** ở edge/load balancer: thực thi điều kiện HTTP(S).
-- **Cloud control plane API** nơi thay đổi policy: bảo vệ bằng IAM, MFA và audit.
+- **Security groups / NSGs** attached to NICs/VMs: provider-managed data-plane policies.
+- **Network firewall appliances** on custom routes: require routing and health checks.
+- **Cloud WAFs** at edge/load balancers: enforce HTTP(S) rules.
+- **Cloud control-plane APIs** modifying policies: protected by IAM, MFA, and audit logs.
 
-Khi một appliance cloud không khỏe, route được chuyển sang AZ/node khác hay trực tiếp về đích là **quyết định topology**. Cần theo dõi route table, target health, autoscaling, endpoint và firewall policy. Không suy rằng provider sẽ tự fail-open hoặc fail-closed trong mọi sản phẩm/trường hợp; kiểm tra tài liệu dịch vụ và cấu hình thực tế.
+When a cloud firewall appliance becomes unhealthy, whether routes shift to another AZ/node or bypass straight to targets is a **topology choice**. Inspect route tables, target health, autoscaling, endpoints, and firewall policies. Never assume a provider auto-fails open or closed across all services; read service docs and live config.
 
-Nếu **control plane API tạm không khả dụng**, data plane có thể tiếp tục xử lý theo policy đã áp dụng. Đây không tự động là fail-open.
+If the **control-plane API is temporarily down**, the data plane typically keeps enforcing already-applied policies—that is not fail-open.
 
 ### 10.2. Web Application Firewall (WAF)
 
-Một số WAF/plugin hoặc lớp tích hợp có chế độ **bypass traffic khi WAF mất kết nối** để tránh gián đoạn website. Nếu HTTP request tiếp tục đến backend nhưng rule WAF không còn được kiểm tra, đó là fail-open đối với **chức năng WAF**.
+Some WAFs, plugins, or integrations offer a **traffic-bypass mode when the WAF disconnects** to avoid breaking websites. If HTTP requests reach the backend unchecked by WAF rules, that is fail-open for **WAF inspection**.
 
-Ngược lại, một reverse proxy/WAF ngừng trả lời khi engine chết có thể tạo lỗi HTTP 5xx hoặc timeout, phù hợp với kết quả fail-closed trên đường HTTP. Cần kiểm tra người dùng có thể truy cập **backend trực tiếp** qua DNS/IP hoặc route khác không. Nếu được, WAF chặn ở proxy nhưng tuyến bypass vẫn tồn tại: bảo vệ tổng thể **không fail-closed**.
+Conversely, an inline reverse proxy/WAF returning HTTP 5xx or timing out when its engine dies behaves fail-closed on the HTTP path. Check whether clients can reach **the backend directly** via DNS/IP or alternate routes; if so, overall protection is **not fail-closed** even though the proxy blocked traffic.
 
 ### 10.3. Service mesh / external authorization
 
-Một proxy dịch vụ có thể gọi **external authorization service** trước khi forward request. Khi dịch vụ authorization timeout, cấu hình có thể cho phép hay từ chối request theo chính sách. Nếu **allow on error**, đó là fail-open đối với kiểm soát authorization đang phụ thuộc.
+A service proxy may call an **external authorization service** before forwarding requests. On authz timeouts, configuration decides whether to allow or deny. Setting **allow on error** is fail-open for that authorization check.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ bypass authorization ở những đường đã được phân loại, nếu thực sự được phê duyệt.
-- Endpoint quản trị, dữ liệu nhạy cảm, thao tác ghi hoặc thay quyền nên có yêu cầu fail securely cao hơn.
-- Kiểm tra cả **request đang mở, retry, timeout, circuit breaker** và proxy cache.
-- Không suy rằng **mTLS thành công** đồng nghĩa request đã được authorization đầy đủ.
+- Bypass authorization only on explicitly classified paths if formally approved.
+- Admin endpoints, sensitive data, writes, and privilege changes demand stricter fail-secure behavior.
+- Test **in-flight requests, retries, timeouts, circuit breakers**, and proxy caches.
+- Never assume **mTLS handshake success** equals full request authorization.
 
-### 10.4. Kubernetes NetworkPolicy và CNI
+### 10.4. Kubernetes NetworkPolicy and CNI
 
-NetworkPolicy mô tả ý định cho phép/chặn giữa các pod; **CNI và các điểm enforcement** quyết định kết quả thực tế. Nếu CNI agent, datapath hoặc policy distribution gặp lỗi, hành vi không thể khẳng định chung cho mọi implementation. Cần kiểm thử:
+NetworkPolicy declares pod-to-pod allow/isolate intent; the **CNI and enforcement hooks** dictate live outcomes. If CNI agents, datapaths, or policy distribution fail, behavior varies across implementations. Test:
 
-- Pod mới tạo có nhận policy đúng không?
-- Kết nối đã được thiết lập có tiếp tục không?
-- Namespace/pod thuộc default-deny còn bị chặn không?
-- Traffic từ hostNetwork, node admin hoặc các plugin đặc thù có đi qua cùng enforcement không?
-- Có control plane, node, DNS hoặc API path bỏ qua chính sách pod không?
+- Do newly created pods receive policies properly?
+- Do existing connections continue?
+- Are default-deny namespaces/pods still isolated?
+- Do `hostNetwork`, node admin traffic, or special plugins pass through the same enforcement?
+- Do control-plane, node, DNS, or API paths bypass pod policies?
 
-**Chính sách “deny” trong YAML chỉ là khai báo; hành vi lúc lỗi phải đo tại runtime.**
+**"Deny" intent in YAML is purely declarative; failure behavior must be measured at runtime.**
 
-## 11. Giám sát và cảnh báo: phát hiện trạng thái giảm bảo vệ
+## 11. Monitoring and alerting: detecting degraded protection
 
-Fail-open đặc biệt nguy hiểm khi **hệ thống vẫn hoạt động bình thường với người dùng**, khiến đội vận hành không biết đã mất một lớp phòng vệ.
+Fail-open is especially hazardous when **apps keep working normally for users**, leaving operators unaware a defensive layer vanished.
 
-| Tín hiệu | Ý nghĩa có thể | Hành động vận hành |
+| Signal | Possible meaning | Operational action |
 |---|---|---|
-| Hardware bypass engaged | Engine kiểm tra bị bypass | Xác minh đường đi, kích hoạt cảnh báo an ninh, kiểm tra kiểm soát bù |
-| Inspection rate giảm bất thường trong khi lưu lượng ứng dụng vẫn tăng | Có thể mất khả năng quan sát hoặc bypass | Đối chiếu upstream/downstream counters, flow logs, telemetry độc lập |
-| Policy decision timeout tăng | PDP hoặc mạng liên lạc gặp lỗi | Kiểm tra deny/allow fallback, cache TTL, tình trạng phiên |
-| Node HA đổi vai trò liên tục | Flapping, split-brain hoặc dependency lỗi | Kiểm tra heartbeat, session sync, capacity, route hội tụ |
-| Firewall session table đầy | Rủi ro từ chối phiên mới hoặc giảm chất lượng | Kiểm tra tải, baseline, nguyên nhân, bảo vệ overload |
-| Rule/version không đồng bộ giữa các node | Khả năng enforcement khác nhau sau failover | Chặn promote không hợp lệ nếu có thể, đồng bộ và review policy |
-| Syslog/flow log mất đột ngột | Có thể lỗi collector, agent hoặc data path | Health check độc lập, buffer, log integrity và cảnh báo |
-| Kết nối bất thường tới vùng quản trị xuất hiện trong lúc sự cố | Có thể có đường bypass | Đối soát nguồn/đích, firewall logs, packet capture từ điểm độc lập |
-| Lỗi DNS/IdP/AAA kéo dài | Context ra quyết định có thể lỗi thời | Kiểm tra cache, timeout, chính sách offline và thu hồi quyền |
+| Hardware bypass engaged | Inspection engine bypassed | Verify path, trigger security alert, check compensating controls |
+| Inspection rate drops while app volume rises | Lost visibility or bypass active | Compare upstream/downstream counters, flow logs, independent telemetry |
+| Policy decision timeouts spike | PDP or network link failing | Check allow/deny fallback, cache TTLs, session state |
+| HA nodes swap roles repeatedly | Flapping, split-brain, or dependency fault | Check heartbeats, session sync, capacity, route convergence |
+| Firewall session table full | Risk of dropping new sessions or degrading | Inspect load, baseline, cause, overload guards |
+| Rule/version mismatch across nodes | Divergent enforcement after failover | Block invalid promotions if possible; sync and review policy |
+| Syslog/flow logs drop suddenly | Collector, agent, or datapath fault | Run independent health checks, check buffers, verify integrity and alert |
+| Unusual management connections during outage | Potential bypass path | Audit sources/targets, firewall logs, independent packet captures |
+| Prolonged DNS/IdP/AAA outage | Policy context may go stale | Check caches, timeouts, offline policies, and revocations |
 
-### 11.1. Các mốc thời gian quan trọng
+### 11.1. Key timestamps
 
-Để điều tra một khoảng fail-open, cần ghi:
+To investigate a fail-open window, record:
 
-1. `fault_started_at`: thời điểm phát hiện lỗi đầu tiên.
-2. `enforcement_lost_at`: thời điểm **bằng chứng cho thấy** kiểm soát thực sự mất, nếu xác định được.
-3. `bypass_activated_at`: thời điểm chuyển sang bypass.
-4. `operator_acknowledged_at`: thời điểm có người nhận cảnh báo.
-5. `restoration_started_at`: thời điểm bắt đầu khôi phục.
-6. `enforcement_verified_at`: thời điểm kiểm chứng traffic đã trở lại policy.
-7. `exception_closed_at`: thời điểm đóng ngoại lệ và lưu kết quả hậu kiểm.
+1. `fault_started_at`: first evidence of fault.
+2. `enforcement_lost_at`: earliest **evidenced** time enforcement actually dropped, if determinable.
+3. `bypass_activated_at`: time bypass engaged.
+4. `operator_acknowledged_at`: time an operator acknowledged the alert.
+5. `restoration_started_at`: time remediation began.
+6. `enforcement_verified_at`: time traffic was verified back under policy.
+7. `exception_closed_at`: time temporary exception closed and post-incident review saved.
 
-**Đừng dùng mỗi thời điểm log phát cảnh báo để suy đoán chính xác lúc lưu lượng bắt đầu không được kiểm tra.** Collector có thể ghi trễ; cần đồng bộ NTP, so sánh counter, packet capture hoặc upstream/downstream monitoring.
+**Never rely solely on alert log arrival time to pinpoint when uninspected traffic began.** Collectors may lag; synchronize NTP and cross-check counters, captures, and upstream/downstream monitors.
 
-### 11.2. Audit và bằng chứng điều tra
+### 11.2. Audit and forensic evidence
 
-Bảo vệ log bằng kênh xác thực, đồng bộ thời gian, tách quyền và retention phù hợp. Khi thiết bị bị mất điện, log cục bộ có thể không có sự kiện kết thúc; cần telemetry **từ hai phía** của điểm kiểm soát, các switch/router lân cận và HA controller.
+Protect logs with authenticated shipping, synchronized clocks, separated access rights, and proper retention. When an appliance loses power, local logs may lack teardown events; rely on telemetry **from both sides** of the checkpoint, adjacent switches/routers, and HA controllers.
 
-Trong thời gian bypass, dùng NetFlow/IPFIX, log edge, EDR, IDS độc lập hoặc telemetry từ backend để hiểu traffic đã đi qua, nhưng đánh dấu **độ đầy đủ và sai số**. Không suy rằng lưu lượng “không xuất hiện trong log firewall” là “không có lưu lượng”.
+During bypass intervals, use NetFlow/IPFIX, edge logs, EDR, independent IDS, or backend telemetry to reconstruct traffic—marking **completeness and margins of error**. Never equate "absent from firewall logs" with "no traffic occurred."
 
-## 12. Lập kế hoạch kiểm thử lỗi trong lab
+## 12. Planning failure tests in a lab
 
-Để nghiệm thu, thiết lập môi trường cô lập có kiểm soát và **quyền thay đổi rõ ràng**. Không thử cắt điện hay ép lỗi đối với firewall production đang phục vụ dịch vụ thực khi chưa có runbook, bảo đảm an toàn và cửa sổ thay đổi.
+For acceptance testing, build an isolated environment with **clear change authorization**. Never pull power or inject faults on live production firewalls without runbooks, safety safeguards, and approved change windows.
 
-### 12.1. Topology thử nghiệm
+### 12.1. Test topology
 
-Giả sử các địa chỉ sau **chỉ là dải tài liệu**:
+Addresses below are **documentation ranges only**:
 
 ```text
-Client hợp lệ:       192.0.2.10        (Users)
-Client không hợp lệ: 192.0.2.20        (Guest)
-Firewall/HA:         Đặt giữa Users/Guest và Server
-Server hợp lệ:       198.51.100.20:443 (HTTPS)
+Authorized client:   192.0.2.10        (Users)
+Unauthorized client: 192.0.2.20        (Guest)
+Firewall/HA:         Placed between Users/Guest and Server
+Authorized server:   198.51.100.20:443 (HTTPS)
 Management server:   198.51.100.30:22  (SSH)
 
-Policy đang enforce:
+Active policy:
 - Users -> Server TCP/443:      ALLOW
 - Guest -> Management TCP/22:  DENY
 - Guest -> Server TCP/443:     DENY
 - Internet -> Management:     DENY
 ```
 
-Kiểm tra **baseline trước sự cố**: kết nối đúng scope được phép, các kết nối guest bị chặn, log và số liệu counter đầy đủ. Sau đó thử một failure mode mỗi lần trong lab: disable thành phần kiểm soát **theo tính năng kiểm thử được cung cấp**, chuyển HA node, làm mất kết nối PDP hoặc giả lập lỗi health check. Mỗi kịch bản có rollback và đường OOB đã được kiểm tra.
+Measure **pre-fault baseline**: scoped connections succeed, guest attempts block, and logs/counters record cleanly. Then inject one failure mode at a time in the lab: disable inspection using **supported test controls**, fail over HA, sever PDP connectivity, or simulate health-check faults. Every scenario requires rollback and tested OOB recovery.
 
-### 12.2. Ma trận kiểm thử bắt buộc
+### 12.2. Mandatory test matrix
 
-| Tình huống | Kỳ vọng khi chính sách yêu cầu fail-closed | Kỳ vọng nếu tuyến được cho phép fail-open có kiểm soát | Bằng chứng |
+| Scenario | Expected when policy mandates fail-closed | Expected if controlled fail-open is approved | Evidence |
 |---|---|---|---|
-| Mất node active nhưng HA standby khỏe | Node B nhận traffic **và vẫn chặn guest** | Không cần bypass nếu HA tiếp quản | HA state, rule version, deny/allow probes |
-| Mất cả engine inline | Luồng phụ thuộc bị chặn | Bypass chỉ đúng tuyến được thiết kế | Link counters, hardware bypass state, probes hai chiều |
-| PDP timeout | New access không có quyết định bị từ chối | Chỉ những luồng ngoại lệ được phép/giới hạn | Decision logs, cache age, deny probes |
-| Existing TCP session khi failover | Theo thiết kế: có thể giữ hoặc kết thúc, không tự mở quyền mới | Có thể giữ phiên, nhưng phải chỉ rõ lớp kiểm soát còn | Session counters, packet captures, application behavior |
-| Quá hạn policy cache | Quyền cũ bị loại, deny hoặc re-evaluate | Phần ngoại lệ có TTL riêng, cảnh báo | Cache timestamp, decision/revocation logs |
-| Syslog collector ngừng | Traffic xử lý theo policy; local buffer/alert | Traffic tiếp tục nhưng telemetry được bù theo phương án | Queue stats, gap alerts, downstream logs |
-| HA split-brain/sai policy sync | Không cho đường quản trị trái phép | Không âm thầm chọn node thiếu policy | Policy diffs, routing, route probes |
-| IPv6 song song IPv4 | Ranh giới deny được giữ trên cả hai stack | Bypass nếu cho phép phải xét cả IPv6 | IPv4/IPv6 packet captures và logs |
-| Đường dự phòng Internet/MPLS/VPN | Không bypass security boundary | Tuyến giảm kiểm tra phải có approval và scope | Route table, path trace, firewall logs |
-| Khôi phục thiết bị | Policy được áp lại trước khi đóng ngoại lệ | Bypass được tắt, enforcement test PASS | Version, health, deny test, session review |
+| Active node lost, HA standby healthy | Node B handles traffic **and still blocks guest** | No bypass needed if HA takes over | HA state, rule version, allow/deny probes |
+| Full inline engine lost | Dependent flows blocked | Bypass only on designed path | Link counters, hardware bypass state, dual-end probes |
+| PDP timeout | New unverified access denied | Only approved exception flows permitted/bounded | Decision logs, cache age, deny probes |
+| Existing TCP session on failover | Per design: preserve or drop, never grant new rights | May survive, yet document remaining controls | Session counters, captures, app behavior |
+| Policy cache expires | Stale privileges drop, deny, or re-evaluate | Exceptions carry separate TTLs and alerts | Cache timestamps, decision/revocation logs |
+| Syslog collector down | Traffic stays under policy; local buffer/alerts | Traffic continues while telemetry buffers per plan | Queue stats, gap alerts, downstream logs |
+| HA split-brain / unsynced policy | Zero unauthorized admin paths | Never silently elect a policy-stale node | Policy diffs, routing, route probes |
+| IPv6 alongside IPv4 | Deny boundaries hold across both stacks | Approved bypasses must account for IPv6 | IPv4/IPv6 captures and logs |
+| Backup Internet/MPLS/VPN paths | Do not bypass security boundaries | Lower-inspection paths require approval and scope | Route tables, path traces, firewall logs |
+| Appliance recovery | Policy restored before closing exceptions | Bypass disabled; enforcement tests PASS | Versions, health, deny tests, session review |
 
-**Hạn chế một lỗi mỗi lượt thử**, sau đó khôi phục/đối soát rồi mới kiểm tra lỗi khác. Những tình huống lỗi đồng thời chỉ thực hiện theo kế hoạch lab riêng vì tác động có thể làm mất hoàn toàn quyền quản trị.
+**Test one fault per run**, then restore and reconcile before introducing another. Simultaneous multi-fault tests require dedicated lab plans as they can sever management access completely.
 
-### 12.3. Lệnh quan sát mức cơ bản
+### 12.3. Basic observation commands
 
-Trên client trong lab đã được cấp phép, có thể thử kết nối tới **đúng dịch vụ** trước, trong và sau khi kích hoạt tình huống lỗi:
+From an authorized lab client, test connectivity to **exact services** before, during, and after fault injection:
 
 ```bash
-# Từ Users client: kiểm tra kết nối hợp lệ HTTPS
+# From Users client: verify valid HTTPS connectivity
 curl --head --connect-timeout 3 --max-time 6 https://app.lab.example.test
 
-# Từ Guest client: kiểm tra TCP/22 tới management phải bị chặn
+# From Guest client: verify TCP/22 to management is blocked
 nc -vz -w 3 198.51.100.30 22
 
-# Từ Guest client: kiểm tra TCP/443 tới server không được phép
+# From Guest client: verify TCP/443 to unauthorized server is blocked
 nc -vz -w 3 198.51.100.20 443
 
-# Ghi thời gian mốc theo UTC trên Linux
+# Record UTC timestamp on Linux
 date -u +'%Y-%m-%dT%H:%M:%SZ'
 ```
 
-Tên `app.lab.example.test` trong ví dụ phải được cấu hình **trong DNS lab**; không có bảo đảm tên này tồn tại ngoài môi trường giả lập.
+`app.lab.example.test` must exist **in lab DNS**; do not expect it to resolve outside your lab.
 
-**Diễn giải cẩn thận:**
-- `nc` thành công chứng minh TCP handshake được thiết lập tại thời điểm quan sát, **không** chứng minh authentication/authorization của ứng dụng.
-- `nc` thất bại có thể vì firewall deny, route lỗi, listener tắt hoặc server quá tải. Cần nhìn log/counter tại PEP và packet capture đúng vị trí để phân biệt.
-- `curl` trả HTTP `401/403` nghĩa là **đã đến lớp HTTP** nhưng ứng dụng từ chối; không thể coi đó là chứng cứ network-layer firewall đã chặn.
-- `ping` dùng ICMP; không thay thế kiểm tra đúng TCP/UDP và ứng dụng cần bảo vệ.
-- Nếu có stateful sessions, phải thử **kết nối mới và kết nối mở sẵn**; một phiên cũ tiếp tục chạy chưa đủ để khẳng định đã fail-open đối với truy cập mới.
+**Interpret carefully:**
+- `nc` succeeding proves a TCP handshake completed at test time—**not** app authentication/authorization.
+- `nc` failing can stem from firewall deny, broken routing, stopped listener, or overloaded server. Check PEP logs/counters and positioned packet captures to distinguish.
+- `curl` returning HTTP `401/403` means traffic **reached HTTP** and the app rejected it; never cite that as network firewall blocking.
+- `ping` uses ICMP and never substitutes for testing actual TCP/UDP and target apps.
+- With stateful sessions, test **both new and pre-existing connections**; an existing flow continuing does not prove new unauthorized flows failed open.
 
-### 12.4. Quan sát ở hai phía của thiết bị
+### 12.4. Observing both sides of the device
 
 ```text
 [Client] -- (Capture A) -- [Firewall/IPS] -- (Capture B) -- [Server]
 ```
 
-Khi traffic bị chặn:
+When traffic is blocked:
 
-- Capture A thấy packet hướng tới điểm kiểm soát.
-- Capture B **không** thấy packet tương ứng (nếu route/topology đúng).
-- Log/drop counter hoặc policy decision hỗ trợ giải thích.
+- Capture A shows packets heading toward the checkpoint.
+- Capture B shows **no** matching packets (assuming valid routing/topology).
+- Drop logs/counters or policy verdicts corroborate the block.
 
-Khi fail-open:
+When fail-open occurs:
 
-- Capture A và B có thể cùng thấy packet vượt ranh giới vốn bị deny.
-- Có thể không có log tại firewall đang bị bypass.
-- Telemetry độc lập là bằng chứng quan trọng.
+- Captures A and B both show packets crossing a boundary intended to be denied.
+- Logs may be absent on the bypassed firewall.
+- Independent telemetry supplies critical proof.
 
-Nếu chỉ có một điểm capture hoặc capture bị loss, cần ghi **giới hạn độ tin cậy**, không diễn giải chắc chắn theo số gói.
+If only one capture point exists or captures drop packets, state **confidence limits** rather than claiming certainty from packet counts.
 
-## 13. Runbook phản ứng khi fail-open hoặc fail-closed bất ngờ
+## 13. Response runbooks for unexpected fail-open or fail-closed
 
-### 13.1. Khi phát hiện fail-open ngoài dự kiến
+### 13.1. Unexpected fail-open detected
 
-1. **Xác nhận phạm vi:** nguồn/đích/port, zone, đường đi, node và policy nào bị bỏ qua.
-2. **Cô lập rủi ro theo phương án đã duyệt:** áp ACL ở upstream/downstream, route qua firewall khỏe, hạn chế dịch vụ nhạy cảm hoặc tạm khóa đường không cần thiết.
-3. **Kích hoạt cảnh báo:** thông báo đội vận hành và an ninh; ghi thời điểm, người xử lý và change/incident ID.
-4. **Thu thập bằng chứng:** trạng thái bypass, HA, route, policy version, session table, logs/counters ở điểm độc lập.
-5. **Khôi phục enforcement:** sửa nguyên nhân, đồng bộ rule, đưa lại traffic qua PEP hợp lệ, xác minh **deny case** trước khi coi đã hồi phục.
-6. **Đánh giá cửa sổ phơi bày:** truy vấn telemetry và log server cho lưu lượng trái phép có thể đã đi qua; không suy diễn quá mức dữ liệu thiếu.
-7. **Hậu kiểm:** sửa thiết kế, bổ sung giám sát bypass, kiểm soát rollback và cập nhật threat model.
+1. **Confirm scope:** affected sources/destinations/ports, zones, paths, nodes, and bypassed policies.
+2. **Contain risk per approved plan:** apply upstream/downstream ACLs, steer routes via healthy firewalls, restrict sensitive services, or temporarily shut unneeded paths.
+3. **Escalate alerts:** notify operations and security; log timestamps, responders, and change/incident IDs.
+4. **Collect evidence:** bypass state, HA state, routes, policy versions, session tables, and independent logs/counters.
+5. **Restore enforcement:** fix root cause, sync rules, route traffic back through valid PEPs, and verify **deny tests** before declaring recovery.
+6. **Assess exposure window:** query telemetry and server logs for unauthorized flows during the gap without over-extrapolating missing data.
+7. **Post-incident review:** harden architecture, add bypass alerts, tighten rollback controls, and update threat models.
 
-### 13.2. Khi fail-closed gây outage ngoài dự kiến
+### 13.2. Unexpected fail-closed causing an outage
 
-1. Xác định có thật **do firewall drop** hay do route/ARP/ND/NAT/server/listener/DNS.
-2. Xác minh ảnh hưởng tới dịch vụ và luồng thiết yếu theo mức độ ưu tiên.
-3. Kích hoạt HA/route dự phòng **vẫn bảo vệ ranh giới**, hoặc dùng phương án khôi phục đã phê duyệt.
-4. Xem health, policy engine, bảng session, log, certificate/identity dependency, tài nguyên CPU/memory.
-5. Nếu buộc phải mở ngoại lệ, giới hạn **nguồn, đích, port, thời hạn**, bổ sung telemetry và người phê duyệt; không mở toàn mạng theo thói quen.
-6. Khôi phục policy chuẩn, thử cả allow/deny, đối soát session và đóng ngoại lệ.
-7. Ghi rõ downtime, nguyên nhân, thời gian phát hiện, thời gian khôi phục và hành động cải tiến.
+1. Confirm whether **firewall drops** caused it rather than routing, ARP/ND, NAT, server, listener, or DNS faults.
+2. Prioritize impacted services and critical flows.
+3. Activate HA or backup routes **that still guard boundaries**, or execute pre-approved recovery steps.
+4. Inspect health, policy engine, session table, logs, cert/identity dependencies, and CPU/memory.
+5. If an emergency exception is unavoidable, restrict **source, destination, port, and duration**, add monitoring, and record approvers—never open the whole network reflexively.
+6. Restore standard policy, retest both allow and deny, reconcile sessions, and close the exception.
+7. Document downtime, root cause, detection time, recovery time, and preventive actions.
 
-**Ưu tiên khôi phục trong phạm vi đã được ủy quyền.** Trong hệ thống sản xuất, thao tác thay route, bypass hoặc tắt firewall có thể tác động đến nhiều người dùng; cần tuân thủ quy trình change/incident của tổ chức.
+**Prioritize recovery within authorized scope.** In production, altering routes, bypassing, or disabling firewalls affects many users; adhere strictly to change and incident processes.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Vì sao không đúng? | Cách cải thiện |
+| Mistake | Why it is wrong | How to improve |
 |---|---|---|
-| “Default deny nghĩa là fail-closed” | Hardware bypass hoặc tuyến vòng có thể vẫn mở | Kiểm tra chính xác failure mode và đường đi |
-| “Mọi fail-open đều xấu” | Một số tuyến an toàn vận hành cần duy trì connectivity | Phân tích risk/safety, kiểm soát bù, scope và giám sát |
-| “Mọi fail-closed đều an toàn” | Outage có thể tác động dịch vụ trọng yếu; tuyến thay thế có thể bypass | Đánh giá availability, HA, rollback, OOB |
-| “HA failover = fail-open” | Node dự phòng vẫn có thể thực thi đủ chính sách | Kiểm chứng rule, session, route của node mới |
-| “LKG policy là fail-safe hoàn toàn” | Quyền bị thu hồi có thể tồn tại trong cache | TTL, revalidation, hạn chế privilege, audit |
-| Chỉ kiểm tra được phép, không kiểm tra bị chặn | Không phát hiện bypass đang cho phép traffic trái phép | Dùng **positive và negative tests** |
-| Chỉ dùng ping hoặc HTTP status 200 | Không phản ánh rule riêng hoặc authorization | Kiểm tra đúng protocol/port và PEP logs |
-| Bỏ qua existing sessions | Session được giữ qua state table/cache | Kiểm tra cả new/existing connections |
-| Chỉ log tại firewall có thể chết | Lúc bypass sẽ mất nguồn bằng chứng | Health/counter/capture độc lập và collector tách quyền |
-| Bỏ quên IPv6, NAT hoặc route dự phòng | Ranh giới có đường bỏ qua policy IPv4 | Kiểm kê mọi đường, dual-stack, HA/SD-WAN |
-| Bật bypass bằng tay không có expiry | Khoảng giảm bảo vệ kéo dài sau khi hết sự cố | Exception ID, phê duyệt, TTL và tự đối soát |
-| Thiếu thử nghiệm phục hồi | Thiết bị quay lại nhưng rule/policy chưa được áp | Kiểm tra state, rule version và deny case sau restore |
+| "Default deny means fail-closed" | Hardware bypass or alternate routes can remain open | Verify exact failure modes and all paths |
+| "All fail-open is bad" | Certain safety-critical paths require continuous connectivity | Perform risk/safety analysis, add compensating controls, scope, and monitor |
+| "All fail-closed is safe" | Outages hit critical services; backup routes may bypass | Weigh availability, HA, rollback, and OOB access |
+| "HA failover = fail-open" | Standby nodes can still enforce full policy | Verify rules, sessions, and routes on takeover node |
+| "LKG policy is completely fail-safe" | Revoked access can linger in caches | Enforce TTLs, revalidation, tight privileges, and audits |
+| Testing only allows, skipping denies | Fails to catch bypasses letting unauthorized traffic pass | Run both **positive and negative tests** |
+| Using only ping or HTTP 200 | Misses specific rules or authorization checks | Test actual protocols/ports and inspect PEP logs |
+| Ignoring existing sessions | State tables/caches may retain old flows | Test both new and existing connections |
+| Logging only on a firewall that can die | Bypass windows leave zero local evidence | Use independent health/counters/captures and off-box collectors |
+| Forgetting IPv6, NAT, or backup routes | Boundaries leak around IPv4-only policies | Inventory all paths, dual-stack, HA, and SD-WAN |
+| Enabling manual bypasses without expiry | Reduced-protection windows drag on post-incident | Require exception IDs, approvals, TTLs, and automated checks |
+| Skipping post-recovery checks | Appliance returns without active rules/policies | Verify state, rule versions, and deny tests after restore |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-**Bài 1 — Default deny và hardware bypass.** Một firewall có rule mặc định `deny all`. Khi mất điện, bypass NIC nối hai cổng, khách có thể kết nối vào mạng nội bộ. Thiết bị fail-open hay fail-closed?
+**Exercise 1 — Default deny and hardware bypass.** A firewall has a default `deny all` rule. On power loss, a bypass NIC bridges two ports, letting guests reach internal networks. Did it fail open or fail closed?
 
-**Đáp án:** **Fail-open đối với tuyến đó** khi mất điện, vì traffic được nối qua mà không chịu firewall policy. `Default deny` chỉ áp dụng khi thiết bị còn thực thi rule.
+**Answer:** **Fail-open for that path** on power loss, because traffic bridges across without firewall enforcement. `Default deny` applies only while the device is actively evaluating rules.
 
-**Bài 2 — HA tiếp quản đúng chính sách.** Firewall A hỏng, Firewall B tiếp quản; người dùng hợp lệ vẫn dùng HTTPS, guest vẫn bị chặn SSH. Có thể gọi đây là fail-open không?
+**Exercise 2 — Policy-preserving HA takeover.** Firewall A fails, Firewall B takes over; valid users still use HTTPS, and guests remain blocked from SSH. Is this fail-open?
 
-**Đáp án:** Không. Đây là **HA failover vẫn duy trì enforcement**. Cần tiếp tục xác minh session sync, NAT, routing và policy parity.
+**Answer:** No. This is **HA failover preserving enforcement**. Continue verifying session sync, NAT, routing, and policy parity.
 
-**Bài 3 — PDP mất kết nối.** Gateway từ chối phiên mới khi IdP/PDP lỗi nhưng cho những phiên đã xác thực tiếp tục tối đa 5 phút. Đó là fail-open hay fail-closed?
+**Exercise 3 — PDP disconnected.** A gateway rejects new sessions when IdP/PDP fails while letting already-authenticated sessions continue up to 5 minutes. Is this fail-open or fail-closed?
 
-**Đáp án:** Đây là **chính sách fallback hỗn hợp**: fail-closed cho quyết định mới, cho phép có thời hạn đối với phiên cũ. Phải đánh giá liệu rủi ro của cache và thu hồi quyền có chấp nhận được không.
+**Answer:** It is a **hybrid fallback policy**: fail-closed for new verdicts, time-bounded allow for existing sessions. Assess whether cache age and delayed revocation risks are acceptable.
 
-**Bài 4 — Fail-closed nhưng route phụ.** Firewall chính drop mọi traffic khi lỗi, nhưng router tự chuyển traffic qua một mạng peering trực tiếp tới DB. Có thể nói kiến trúc bảo vệ DB fail-closed không?
+**Exercise 4 — Fail-closed yet alternate path exists.** The main firewall drops all traffic on fault, yet a router automatically reroutes traffic over a direct peering link to the DB. Does the DB architecture fail closed?
 
-**Đáp án:** **Không** nếu route phụ bỏ qua kiểm soát tương đương. Cần đo end-to-end mọi tuyến, không chỉ quan sát thiết bị chính.
+**Answer:** **No**, if the backup route bypasses equivalent controls. Measure end-to-end across all routes rather than watching only the primary appliance.
 
-**Bài 5 — WAF bị bypass.** WAF lỗi và upstream vẫn đến được backend, nhưng backend yêu cầu token và kiểm tra RBAC. Điều gì đã mất và điều gì còn?
+**Exercise 5 — WAF bypassed.** The WAF fails and upstream requests still reach the backend, though the backend requires tokens and enforces RBAC. What was lost and what remains?
 
-**Đáp án:** **Mất kiểm tra WAF** trên đường bypass; application authentication/authorization có thể còn. Không nói “toàn bộ an ninh mất” cũng không nói “hệ thống hoàn toàn an toàn”. Cần đánh giá lớp kiểm soát bị mất và rủi ro còn lại.
+**Answer:** **WAF inspection was lost** along the bypass path; application authentication/authorization remain. Neither claim "all security is gone" nor "the system is completely safe." Assess the missing layer and residual risk.
 
-**Bài 6 — Existing session.** Sau khi gỡ rule allow, một kết nối TCP cũ vẫn hoạt động, còn kết nối mới bị chặn. Có thể kết luận firewall fail-open không?
+**Exercise 6 — Existing session.** After deleting an allow rule, an old TCP connection keeps working while new connections are blocked. Can you conclude the firewall failed open?
 
-**Đáp án:** Chưa đủ. Đây có thể là hành vi **stateful conntrack/session persistence**. Cần xác minh yêu cầu thu hồi ngay và điều khiển các phiên hiện hữu.
+**Answer:** Not enough evidence. This may reflect **stateful conntrack/session persistence**. Check immediate revocation needs and controls over existing sessions.
 
-**Bài 7 — Chẩn đoán timeout.** Client không kết nối được port 443 trong lúc fail-closed test. Chỉ dựa vào `curl` timeout có thể đánh giá PASS không?
+**Exercise 7 — Interpreting timeouts.** A client cannot reach port 443 during a fail-closed test. Does a `curl` timeout alone merit a PASS?
 
-**Đáp án:** Chưa. Timeout cũng có thể do DNS, route, server hoặc listener lỗi. Cần log firewall, capture hai phía và kiểm tra dịch vụ đích hoạt động độc lập.
+**Answer:** Not yet. Timeouts can stem from DNS, routing, servers, or listeners. Correlate firewall logs, dual-end captures, and independent verification that the target service is up.
 
-**Bài 8 — Thiết kế bảo vệ và tính sẵn sàng.** Hệ thống cần Internet egress liên tục nhưng không được phơi management interface. Nên mở toàn bộ lưu lượng khi firewall chết?
+**Exercise 8 — Balancing protection and availability.** A system needs continuous Internet egress without exposing its management interface. Should all traffic be opened if the firewall dies?
 
-**Đáp án:** Không. Thiết kế HA/tuyến backup có **policy tương đương**, mặc định deny management; nếu có ngoại lệ egress cho dịch vụ ít rủi ro thì giới hạn phạm vi, thời gian, audit và kiểm soát bù.
+**Answer:** No. Engineer HA or backup paths with **equivalent policies** and mandatory deny for management; if low-risk egress exceptions exist, bound scope, time, auditing, and compensating controls.
 
-## 16. Checklist thiết kế và nghiệm thu
+## 16. Design and acceptance checklist
 
-- [ ] Mô tả **thành phần bị lỗi** và **luồng chịu ảnh hưởng** trước khi gán nhãn fail-open/fail-closed.
-- [ ] Phân biệt **default policy**, **hardware bypass**, **HA failover**, **policy cache**, **log outage**.
-- [ ] Lập danh sách ranh giới bảo mật, tài sản nhạy cảm, yêu cầu availability và các luồng ngoại lệ.
-- [ ] Xác định security invariant: ví dụ guest/Internet không thể vào management/DB.
-- [ ] Chọn mode lỗi theo từng tuyến/ứng dụng, có owner, lý do, approval, giới hạn và cách khôi phục.
-- [ ] Kiểm tra đường vật lý, bypass relay/NIC, tương tác route và các link dự phòng.
-- [ ] HA có health check, policy parity, session/NAT sync khi cần, capacity và chống split-brain.
-- [ ] PDP/PEP quy định timeout, LKG cache TTL, revoke và xử lý new/existing sessions.
-- [ ] Kiểm soát cả IPv4/IPv6, NAT, VPN, SD-WAN, cloud peering, DNS và các đường có thể bypass.
-- [ ] Có telemetry độc lập khi firewall mất điện/bypass; cảnh báo, runbook và thời gian xác minh hồi phục.
-- [ ] Kiểm thử **allow/deny**, phiên cũ/mới, trước-trong-sau lỗi và nhiều failure mode trọng yếu.
-- [ ] Không đánh giá PASS từ một dấu hiệu kết nối thất bại; phải đối chiếu packet capture/log/PEP counters.
-- [ ] Có OOB/rollback phù hợp để tránh tự khóa khỏi hệ thống trong khi thay đổi chính sách.
-- [ ] Mỗi lần bypass khẩn cấp có ticket, scope, expiry, kiểm soát bù và hậu kiểm.
-- [ ] Ghi nhận evidence, version của policy và tác động tới dịch vụ, sau đó cập nhật threat model.
+- [ ] Described the **failed component** and **affected flows** before labeling fail-open or fail-closed.
+- [ ] Distinguished **default policy**, **hardware bypass**, **HA failover**, **policy caches**, and **log outages**.
+- [ ] Cataloged security boundaries, sensitive assets, availability requirements, and exception flows.
+- [ ] Defined security invariants—e.g., guests/Internet can never reach management or DBs.
+- [ ] Selected failure modes per path/application with owners, rationale, approvals, limits, and recovery steps.
+- [ ] Audited physical links, bypass relays/NICs, routing interactions, and redundant circuits.
+- [ ] Verified HA health checks, policy parity, session/NAT sync where needed, capacity, and split-brain guards.
+- [ ] Defined PEP/PDP timeouts, LKG cache TTLs, revocation, and new vs. existing session handling.
+- [ ] Covered IPv4/IPv6, NAT, VPNs, SD-WAN, cloud peering, DNS, and potential bypass paths.
+- [ ] Deployed independent telemetry for power-loss/bypass intervals alongside alerts, runbooks, and recovery checks.
+- [ ] Tested **allow/deny**, old/new sessions, pre-/during-/post-fault states, and key failure modes.
+- [ ] Refused to mark PASS from a single failed connection; verified via captures, logs, and PEP counters.
+- [ ] Maintained OOB/rollback mechanisms to avoid lockouts during policy changes.
+- [ ] Tracked every emergency bypass with a ticket, scope, expiry, compensating controls, and post-mortem.
+- [ ] Recorded evidence, policy versions, and service impacts, then updated threat models.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): kiến trúc, rule, chính sách và vận hành firewall.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): các nhóm bảo vệ ranh giới (SC), truy cập (AC), tính sẵn có/khôi phục (CP) và audit (AU).
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): policy decision, enforcement và điều kiện truy cập theo danh tính/tài nguyên.
-- [RFC 2979 — Behavior of and Requirements for Internet Firewalls](https://www.rfc-editor.org/rfc/rfc2979): hành vi và yêu cầu liên quan firewall trong kiến trúc Internet.
-- [RFC 6092 — Recommended Simple Security Capabilities in Customer Premises Equipment for Providing Residential IPv6 Internet Service](https://www.rfc-editor.org/rfc/rfc6092): ví dụ về các yêu cầu/đề xuất bảo vệ ingress với IPv6.
-- [RFC 4787 — Network Address Translation (NAT) Behavioral Requirements for Unicast UDP](https://www.rfc-editor.org/rfc/rfc4787): những hành vi NAT UDP cần cân nhắc khi xem session state.
-- [RFC 5424 — The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424): cấu trúc sự kiện dùng trong quan sát và điều tra.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall architecture, rules, policies, and operations.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): boundary protection (SC), access control (AC), contingency/recovery (CP), and auditing (AU).
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): policy decision, enforcement, and identity/resource access conditions.
+- [RFC 2979 — Behavior of and Requirements for Internet Firewalls](https://www.rfc-editor.org/rfc/rfc2979): firewall behavior and requirements in Internet architectures.
+- [RFC 6092 — Recommended Simple Security Capabilities in Customer Premises Equipment for Providing Residential IPv6 Internet Service](https://www.rfc-editor.org/rfc/rfc6092): example recommendations for IPv6 ingress protection.
+- [RFC 4787 — Network Address Translation (NAT) Behavioral Requirements for Unicast UDP](https://www.rfc-editor.org/rfc/rfc4787): UDP NAT behaviors relevant to session state.
+- [RFC 5424 — The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424): event formatting used in monitoring and investigations.
 
-**Ghi nhớ:** *Fail-open* và *fail-closed* phải được đánh giá **trên đường lưu lượng thực và trong lỗi thực tế**. Cách thiết kế tốt nhất thường là **duy trì tuyến dự phòng vẫn thực thi chính sách**, giới hạn các ngoại lệ duy trì kết nối, bảo vệ tuyệt đối những ranh giới không được bypass và có kiểm thử chứng minh trạng thái sau lỗi.
+**Key takeaway:** *Fail-open* and *fail-closed* must be evaluated **along actual traffic paths under realistic faults**. The strongest design usually **maintains redundant paths that still enforce policy**, tightly scopes any continuity exceptions, strictly guards non-bypassable boundaries, and proves post-fault behavior through empirical testing.

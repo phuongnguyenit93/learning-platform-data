@@ -1,149 +1,149 @@
-# Cross-border data transfer là gì?
+# What Is Cross-Border Data Transfer?
 
-> **Chương:** Chuyển dữ liệu xuyên biên giới  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích trước khi xử lý, tối thiểu hóa dữ liệu, minh bạch, quyền chủ thể, Privacy by Design, chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.  
-> **Đối tượng:** Product, Data Engineering, Cloud/Platform, Security, Privacy/Legal, Vendor Management, Compliance, SRE và người phụ trách hoạt động xử lý dữ liệu.  
-> **Kết quả cuối bài:** Xác định được một luồng dữ liệu có dấu hiệu xuyên biên giới, mô tả vai trò và đường đi, phân biệt rủi ro kỹ thuật với yêu cầu pháp lý của từng khu vực, lập hồ sơ kiểm soát và biết khi nào phải dừng để đánh giá.
+> **Chapter:** Cross-Border Data Transfers  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle: defining purpose before processing, data minimization, transparency, data subject rights, Privacy by Design, sharing, retention, deletion, and privacy impact assessments.  
+> **Audience:** Product, Data Engineering, Cloud/Platform, Security, Privacy/Legal, Vendor Management, Compliance, SRE, and personnel responsible for data processing activities.  
+> **Lesson Outcome:** Identify a data flow with cross-border characteristics, describe roles and paths, distinguish technical risks from legal requirements of each jurisdiction, prepare control records, and know when to stop for assessment.
 
-> **Giới hạn quan trọng:** Đây là tài liệu đào tạo, không phải tư vấn pháp lý hoặc phê duyệt một giao dịch chuyển dữ liệu cụ thể. Định nghĩa pháp lý, trường hợp ngoại lệ, cơ chế chuyển, thủ tục và thời hạn khác nhau giữa quốc gia và có thể thay đổi. Các ví dụ là giả định; Privacy/Legal phải xác minh quy định có hiệu lực và toàn bộ chuỗi bên nhận trước khi triển khai.
+> **Important Limitation:** This is training material, not legal advice or approval for a specific data transfer transaction. Legal definitions, exceptions, transfer mechanisms, procedures, and timelines vary by country and may change. Examples are hypothetical; Privacy/Legal must verify the regulations in force and the entire recipient chain before deployment.
 
-## 1. Đặt vấn đề: dữ liệu không chỉ ở nơi đặt máy chủ
+## 1. Problem Statement: Data Does Not Only Reside Where the Server Is Located
 
-Một nền tảng học trực tuyến tại Việt Nam sử dụng cloud đặt ở Singapore để lưu tiến độ học viên. Nhân viên hỗ trợ của nhà cung cấp ở một quốc gia khác có quyền truy cập từ xa; log lỗi được gửi đến dịch vụ quan sát tại một khu vực nữa; nhóm Data thử gửi một phần lịch sử học tới AI API để phân tích.
+An online learning platform in Vietnam uses a cloud located in Singapore to store learner progress. Support staff of the provider in another country have remote access; error logs are sent to an observability service in yet another region; the Data team tries sending part of the learning history to an AI API for analysis.
 
-Người dùng thấy ứng dụng tiếng Việt, đăng nhập bằng tài khoản trong nước và thanh toán bằng VND. Đội sản phẩm có thể cho rằng “dữ liệu vẫn thuộc doanh nghiệp Việt Nam”, nhưng thực tế có nhiều câu hỏi:
+Users see a Vietnamese-language application, log in with domestic accounts, and pay in VND. The product team may assume that “the data still belongs to the Vietnamese enterprise,” but in reality there are many questions:
 
-- Bản ghi hoặc bản sao dữ liệu cá nhân đang được lưu, xử lý và đọc từ những quốc gia nào?
-- Ai quyết định mục đích, ai xử lý theo chỉ dẫn, ai là bên nhận tiếp theo?
-- Có luồng nào được pháp luật liên quan xem là **chuyển dữ liệu cá nhân xuyên biên giới**?
-- Những điều kiện pháp lý và nghĩa vụ đánh giá/hồ sơ nào phải thực hiện trước hoặc trong hoạt động?
-- Dữ liệu đi qua vendor, subprocessor, API, backup, telemetry hoặc AI như thế nào?
-- Nếu người học yêu cầu sửa, xóa, hạn chế xử lý hoặc có sự cố, dữ liệu ở nước ngoài được xử lý ra sao?
+- In which countries are personal data records or copies being stored, processed, and read?
+- Who decides the purpose, who processes under instructions, and who is the onward recipient?
+- Are any flows considered **cross-border transfer of personal data** under the relevant laws?
+- What legal conditions and assessment/dossier obligations must be fulfilled before or during the activity?
+- How does data flow through vendors, subprocessors, APIs, backups, telemetry, or AI?
+- If a learner requests rectification, deletion, restriction of processing, or if an incident occurs, how is data located abroad handled?
 
-**Cross-border data transfer** (chuyển dữ liệu xuyên biên giới) là cách gọi chung cho việc dữ liệu được chuyển, tiết lộ, cho tiếp cận hoặc đưa vào hoạt động xử lý vượt qua ranh giới quốc gia/khu vực pháp lý. Tuy nhiên, **phạm vi pháp lý chính xác** không thể suy ra từ định nghĩa đời thường này: mỗi chế độ pháp luật đặt tiêu chí, trường hợp và thủ tục khác nhau.
+**Cross-border data transfer** is a general term for data being transferred, disclosed, made accessible, or brought into processing activities across national/jurisdictional boundaries. However, the **exact legal scope** cannot be inferred from this everyday definition: each legal regime sets different criteria, cases, and procedures.
 
-### Tư duy cốt lõi
+### Core Mindset
 
-Một sơ đồ kiến trúc vẽ database ở Việt Nam và chữ “TLS” trên đường kết nối **không chứng minh mọi hoạt động đã ở trong nước**, cũng không đủ kết luận luồng chuyển hợp lệ. Cần truy vết **dữ liệu, danh tính, nơi lưu, nơi truy cập, bên nhận, mục đích và bản sao downstream**.
+An architecture diagram showing a database in Vietnam and the label “TLS” on the connection path **does not prove that all activities remain domestic**, nor is it sufficient to conclude that the transfer flow is valid. You must trace **the data, identities, storage locations, access locations, recipients, purposes, and downstream copies**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt lưu trữ, truyền, truy cập từ xa, xử lý trên nền tảng nước ngoài và onward transfer.
-2. Nhận biết dấu hiệu cross-border transfer trong kiến trúc cloud, SaaS, API, webhook, nhân sự hỗ trợ, backup và AI.
-3. Phân vai exporter/importer, controller/processor/subprocessor theo hoạt động, không theo tên công ty.
-4. Hiểu sự khác nhau giữa đánh giá tính hợp lệ của **hoạt động xử lý** và đánh giá **cơ chế chuyển xuyên biên giới**.
-5. Mô tả các hướng tiếp cận pháp lý tiêu biểu của GDPR và Việt Nam mà không nhập nhằng giữa hai hệ thống.
-6. Lập transfer inventory, bản đồ luồng, đánh giá rủi ro, phương án giảm dữ liệu và kiểm soát kỹ thuật.
-7. Xây checklist/thí nghiệm kiểm tra vị trí, quyền, vendor, quyền chủ thể, retention và sự cố.
+1. Distinguish storage, transmission, remote access, processing on a foreign platform, and onward transfer.
+2. Recognize indicators of cross-border transfer in cloud, SaaS, API, webhook, support personnel, backup, and AI architectures.
+3. Assign exporter/importer and controller/processor/subprocessor roles by processing activity, not by company name.
+4. Understand the difference between assessing the lawfulness of a **processing activity** and assessing a **cross-border transfer mechanism**.
+5. Describe typical legal approaches of the GDPR and Vietnam without conflating the two systems.
+6. Build a transfer inventory, flow map, risk assessment, data reduction options, and technical controls.
+7. Design checklists/experiments to verify locations, permissions, vendors, data subject rights, retention, and incidents.
 
-## 2. Phân biệt các thuật ngữ quan trọng
+## 2. Distinguishing Key Terms
 
-| Thuật ngữ | Giải thích vận hành | Câu hỏi gợi ý |
+| Term | Operational Explanation | Guiding Question |
 | --- | --- | --- |
-| **Personal data** | Thông tin liên quan đến một người được xác định hoặc có thể xác định theo luật áp dụng | Trường này liên kết được tới ai, trực tiếp hay gián tiếp? |
-| **Data export** | Gửi hoặc cung cấp dữ liệu từ hệ thống/vai trò hiện tại cho bên nhận khác | Xuất qua API, file, SDK, stream hay account nào? |
-| **Cross-border transfer** | Khái niệm chung về hoạt động dữ liệu vượt biên giới; tiêu chí pháp lý khác nhau | Luật nào áp dụng, nơi nào là nguồn/đích? |
-| **Cross-border access** | Người/hệ thống ở nước ngoài có thể truy cập dữ liệu | Ai truy cập, từ đâu, có tải/ghi log không? |
-| **Remote processing** | Công việc xử lý được thực hiện từ địa điểm khác | Xử lý ở đâu và trong pháp nhân nào? |
-| **Data localization** | Yêu cầu nhất định về vị trí lưu/xử lý theo luật riêng | Có quy định nội địa hóa cho loại dữ liệu/dịch vụ không? |
-| **Data residency** | Lựa chọn/đặc tính nơi lưu dữ liệu | Chỉ primary storage hay cả log, backup, hỗ trợ? |
-| **Data sovereignty** | Quan hệ giữa dữ liệu và quyền tài phán/kiểm soát pháp lý | Pháp luật và yêu cầu truy cập nào liên quan? |
-| **Exporter / importer** | Bên xuất và bên nhận theo thuật ngữ/cơ chế cụ thể | Ai cung cấp cho ai, vai trò gì? |
-| **Onward transfer** | Bên nhận tiếp tục chuyển dữ liệu cho một bên khác | Subprocessor hoặc destination tiếp theo ở đâu? |
-| **Transfer mechanism** | Cơ chế/điều kiện pháp lý cho phép hoạt động chuyển theo luật áp dụng | Có adequacy, safeguards, hồ sơ/điều kiện tương ứng? |
-| **Transfer impact/risk assessment** | Đánh giá tác động hoặc rủi ro do việc chuyển trong phạm vi quy định/cơ chế áp dụng | Có hồ sơ, quyết định, biện pháp và review không? |
+| **Personal data** | Information relating to an identified or identifiable person under applicable law | Who can this field be linked to, directly or indirectly? |
+| **Data export** | Sending or making data available from the current system/role to another recipient | Exported via which API, file, SDK, stream, or account? |
+| **Cross-border transfer** | General concept of data activities crossing borders; legal criteria vary | Which law applies, and what are the source/destination? |
+| **Cross-border access** | A person/system abroad can access the data | Who accesses it, from where, and is it downloaded/logged? |
+| **Remote processing** | Processing work is performed from another location | Where is processing performed and within which legal entity? |
+| **Data localization** | Specific requirements on storage/processing location under specific laws | Are there localization rules for this data/service type? |
+| **Data residency** | Choice/characteristic of where data is stored | Primary storage only, or also logs, backups, and support? |
+| **Data sovereignty** | Relationship between data and legal jurisdiction/control | Which laws and access demands are relevant? |
+| **Exporter / importer** | Exporting party and receiving party under specific terminology/mechanisms | Who provides to whom, and in what role? |
+| **Onward transfer** | Recipient further transfers data to another party | Where is the subprocessor or next destination located? |
+| **Transfer mechanism** | Legal mechanism/condition permitting the transfer under applicable law | Is there adequacy, safeguards, or corresponding dossier/conditions? |
+| **Transfer impact/risk assessment** | Assessment of impacts or risks caused by the transfer within the applicable rules/mechanisms | Are there records, decisions, measures, and reviews? |
 
-### 2.1. “Chuyển” không nhất thiết là gửi một file
+### 2.1. “Transfer” Does Not Necessarily Mean Sending a File
 
-Một file CSV tải lên máy chủ nước ngoài là ví dụ trực quan. Nhưng dòng xử lý thực có thể là **một API call**, hệ thống cloud xử lý request theo khu vực khác, quyền hỗ trợ từ xa, đồng bộ log, truy cập BI, đồng bộ feature store hoặc backup tự động.
+A CSV file uploaded to a foreign server is an intuitive example. But the actual processing flow may be **an API call**, a cloud system processing requests in another region, remote support permissions, log synchronization, BI access, feature store synchronization, or automated backups.
 
-### 2.2. “Có Internet” không tự động nghĩa là chuyển pháp lý
+### 2.2. “Having Internet” Does Not Automatically Mean a Legal Transfer
 
-Kết nối đi qua một nút mạng nước ngoài, một cá nhân đi du lịch với thiết bị có dữ liệu, hoặc người dùng tự gửi thông tin tới dịch vụ khác có thể được phân loại khác nhau theo các quy tắc liên quan. Cần **xác định đối tượng, bên nhận, quan hệ pháp lý và hoạt động thực tế**, không áp đặt một nhận định cho tất cả.
+Traffic traversing a foreign network node, an individual traveling with a device containing data, or a user independently sending information to another service may be classified differently under relevant rules. It is necessary to **identify the data subjects, recipients, legal relationships, and actual activities**, rather than imposing one conclusion on everything.
 
-### 2.3. “Dữ liệu được mã hóa” không có nghĩa là không còn dữ liệu cá nhân
+### 2.3. “Encrypted Data” Does Not Mean It Is No Longer Personal Data
 
-Nếu bên nhận có khóa giải mã hoặc bên xuất còn khả năng liên kết, dữ liệu vẫn có thể thuộc phạm vi dữ liệu cá nhân. Mã hóa là biện pháp giảm rủi ro; không tự biến hoạt động chuyển thành không chịu luật hoặc miễn mọi thủ tục.
+If the recipient holds the decryption key or the exporter retains the ability to link it, the data may still fall within the scope of personal data. Encryption is a risk-reduction measure; it does not automatically render a transfer exempt from law or exempt from all procedures.
 
-## 3. Những tình huống thực tế cần rà soát
+## 3. Practical Scenarios Requiring Review
 
-| Tình huống | Dữ liệu có thể vượt ranh giới thế nào? | Cần kiểm tra |
+| Scenario | How Can Data Cross Boundaries? | What Must Be Checked |
 | --- | --- | --- |
-| SaaS CRM nước ngoài | Đồng bộ hồ sơ khách qua API | Bên nhận, vai trò, quốc gia xử lý, mục đích |
-| Cloud khu vực khác | DB, object storage, dịch vụ tính toán | Region, replica, backup, hỗ trợ, logging |
-| Remote technical support | Nhân viên vendor ở nước ngoài mở màn hình/console | Danh tính, pháp nhân, dữ liệu được xem/xuất |
-| CDN và telemetry | IP, request path, identifier và log được xử lý qua mạng lưới | Cấu hình, vùng log, retention và bên nhận |
-| Email/SMS provider | Contact, template hoặc metadata tới vendor | Trường tối thiểu, subprocessor, cơ chế gửi |
-| App analytics SDK | Thiết bị, sự kiện, ID gửi tới server nước ngoài | Thu tự động khi nào, mục đích, điều kiện |
-| AI API | Prompt, tài liệu, embedding, log, output | Input có PII không, training/retention, vendor |
-| Disaster recovery | Snapshot/backup được copy sang khu vực khác | Restore, khóa, retention, nghĩa vụ chuyển |
-| Global HR platform | Hồ sơ người lao động lưu trên SaaS | Phân loại theo luật, trường hợp đặc thù và miễn thủ tục nếu có |
-| Cross-border group company | Nhóm ở quốc gia khác nhận dữ liệu từ pháp nhân địa phương | Pháp nhân, vai trò, hợp đồng, onward sharing |
-| Outsourced call center | Bên ngoài nghe/đọc ticket khách hàng | Nơi truy cập, record/call recording, quyền |
-| Model experimentation | Dataset/feature gửi sang notebook/model registry | Mục đích nghiên cứu, giảm dữ liệu, đường xóa |
+| Foreign SaaS CRM | Syncing customer profiles via API | Recipient, role, processing country, purpose |
+| Cloud in another region | DB, object storage, compute services | Region, replica, backup, support, logging |
+| Remote technical support | Vendor staff abroad open screen/console | Identity, legal entity, data viewed/exported |
+| CDN and telemetry | IP, request path, identifiers, and logs processed across the network | Configuration, log region, retention, and recipients |
+| Email/SMS provider | Contacts, templates, or metadata sent to vendor | Minimum fields, subprocessors, sending mechanism |
+| App analytics SDK | Device, events, IDs sent to foreign server | When collected automatically, purpose, conditions |
+| AI API | Prompts, documents, embeddings, logs, outputs | Whether input has PII, training/retention, vendor |
+| Disaster recovery | Snapshots/backups copied to another region | Restore, keys, retention, transfer obligations |
+| Global HR platform | Employee records stored on SaaS | Legal classification, specific cases, and procedure exemptions if any |
+| Cross-border group company | Team in another country receives data from local entity | Legal entities, roles, contracts, onward sharing |
+| Outsourced call center | External party listens to/reads customer tickets | Access location, records/call recordings, permissions |
+| Model experimentation | Datasets/features sent to notebook/model registry | Research purpose, data reduction, deletion path |
 
-**Không kết luận chỉ dựa vào vendor có tên miền .com, tên tiếng nước ngoài hoặc invoice từ công ty toàn cầu.** Cần biết đúng hoạt động, nơi dữ liệu đi, nơi truy cập và pháp nhân thực tế.
+**Do not draw conclusions solely based on a vendor having a `.com` domain, a foreign name, or an invoice from a global company.** You must know the exact activity, where the data goes, where it is accessed, and the actual legal entities.
 
-## 4. Ba lớp phải đánh giá riêng
+## 4. Three Layers That Must Be Assessed Separately
 
-### Lớp A — Hoạt động xử lý dữ liệu cá nhân
+### Layer A — Personal Data Processing Activity
 
-Mục đích là gì, dữ liệu nào, nhóm chủ thể nào, có điều kiện/căn cứ phù hợp hay không, minh bạch ra sao, có quyền hạn chế/rút đồng ý hoặc yêu cầu khác không? Nếu hoạt động xử lý không đủ điều kiện, việc chọn máy chủ trong nước hay nước ngoài không sửa được gốc vấn đề.
+What is the purpose, what data, which data subject groups, is there an appropriate condition/legal basis, what does transparency look like, and are there rights to restrict/withdraw consent or other requests? If the processing activity does not meet the conditions, choosing a domestic or foreign server does not fix the root issue.
 
-### Lớp B — Hoạt động chuyển/tiết lộ xuyên biên giới
+### Layer B — Cross-Border Transfer/Disclosure Activity
 
-Luật áp dụng có coi luồng này là transfer không? Có điều kiện, cơ chế, đánh giá tác động, hồ sơ, thông báo hoặc thủ tục gì? Trường hợp miễn trừ cụ thể có áp dụng không? Bên nhận có được chia sẻ tiếp không?
+Does applicable law consider this flow a transfer? What conditions, mechanisms, impact assessments, dossiers, notifications, or procedures apply? Do specific exemptions apply? Is the recipient allowed to share onward?
 
-### Lớp C — Kiểm soát bảo mật và vận hành
+### Layer C — Security and Operational Controls
 
-Identity/authorization, encryption/key management, vùng xử lý, network egress, log, subprocessor, DSAR, backup, incident và offboarding có được cấu hình và kiểm chứng không?
+Are identity/authorization, encryption/key management, processing regions, network egress, logs, subprocessors, DSAR, backups, incidents, and offboarding configured and verified?
 
-| Có A? | Có B? | Có C? | Đánh giá |
+| Has A? | Has B? | Has C? | Assessment |
 | --- | --- | --- | --- |
-| Có | Có | Có | Có cơ sở để tiếp tục review và triển khai trong scope đã duyệt |
-| Có | Thiếu | Có | Không lấy bảo mật thay cơ chế chuyển |
-| Thiếu | Có | Có | Không lấy cơ chế chuyển thay điều kiện xử lý |
-| Có | Có | Thiếu | Chưa đủ kiểm soát rủi ro thực tế |
-| Chưa rõ | Chưa rõ | Chưa rõ | Không xuất dữ liệu thật để “thử” rồi đánh giá sau |
+| Yes | Yes | Yes | Basis to proceed with review and deployment within the approved scope |
+| Yes | Missing | Yes | Do not substitute security for a transfer mechanism |
+| Missing | Yes | Yes | Do not substitute a transfer mechanism for processing conditions |
+| Yes | Yes | Missing | Insufficient controls for actual risks |
+| Unclear | Unclear | Unclear | Do not export real data to “test” and assess later |
 
-Trong hệ thống thực, ba lớp còn phụ thuộc pháp luật ngành, dữ liệu nhạy cảm, nghĩa vụ hợp đồng, quyền của chủ thể và yêu cầu của cơ quan có thẩm quyền.
+In a real system, the three layers also depend on sectoral laws, sensitive data, contractual obligations, data subject rights, and requests from competent authorities.
 
-## 5. Vai trò pháp lý và dòng dữ liệu
+## 5. Legal Roles and Data Flows
 
-Một tổ chức có thể vừa là bên kiểm soát dữ liệu cho dịch vụ của mình, vừa là bên xử lý theo chỉ dẫn ở dịch vụ khác. **Vai trò gắn với hoạt động xử lý cụ thể, không chỉ tên của tổ chức.**
+An organization can simultaneously be a data controller for its own service and a processor acting on instructions in another service. **Roles are tied to specific processing activities, not just the organization’s name.**
 
-### Các quan hệ thường gặp
+### Common Relationships
 
-| Quan hệ | Ví dụ | Câu hỏi cần trả lời |
+| Relationship | Example | Questions to Answer |
 | --- | --- | --- |
-| Controller → Processor | Doanh nghiệp đưa dữ liệu khách vào SaaS để gửi thông báo | Chỉ dẫn, DPA, bảo mật, hỗ trợ quyền và xóa |
-| Processor → Subprocessor | SaaS dùng cloud khác để lưu/giám sát | Điều kiện dùng bên xử lý phụ và onward transfer |
-| Controller → Independent controller | Hai tổ chức dùng dữ liệu theo mục đích độc lập | Mỗi bên quyết định điều gì, căn cứ và trách nhiệm nào? |
-| Joint controllers | Hai bên cùng quyết định một phần mục đích/phương tiện | Phân chia trách nhiệm theo luật áp dụng |
-| Nội bộ cùng pháp nhân ở nhiều nơi | Nhân viên công ty truy cập từ nước khác | Quy tắc transfer từng chế độ và nghĩa vụ bảo mật vẫn cần xem |
-| Pháp nhân trong cùng tập đoàn | Công ty con ở nước khác xử lý dữ liệu | Là bên pháp lý khác; không tự coi là “nội bộ miễn thủ tục” |
+| Controller → Processor | Enterprise puts customer data into SaaS to send notifications | Instructions, DPA, security, rights and deletion support |
+| Processor → Subprocessor | SaaS uses another cloud to store/monitor | Conditions for using subprocessors and onward transfers |
+| Controller → Independent controller | Two organizations use data for independent purposes | What does each decide, under what legal basis and responsibility? |
+| Joint controllers | Two parties jointly determine parts of purposes/means | Allocation of responsibilities under applicable law |
+| Internal within same legal entity across locations | Company employees access from another country | Transfer rules of each regime and security obligations still need review |
+| Legal entities within the same corporate group | Subsidiary in another country processes data | Different legal entity; do not assume “internal exempt from procedures” |
 
-### Exporter/importer không thay tự động controller/processor
+### Exporter/Importer Do Not Automatically Replace Controller/Processor
 
-Thuật ngữ exporter và importer được sử dụng trong các cơ chế chuyển. Có trường hợp exporter là processor và importer là subprocessor hoặc controller. Mỗi hoạt động cần **bản đồ pháp nhân, quan hệ hợp đồng, quyền quyết định, nơi xử lý và các bên nhận tiếp theo**.
+The terms exporter and importer are used in transfer mechanisms. There are cases where the exporter is a processor and the importer is a subprocessor or controller. Each activity needs a **map of legal entities, contractual relationships, decision-making authority, processing locations, and onward recipients**.
 
-### Chia sẻ về sau cũng quan trọng
+### Onward Sharing Also Matters
 
-Luồng Việt Nam → quốc gia A → subprocessor quốc gia B có thể có nghĩa vụ bổ sung, ngay cả khi bên nhận đầu tiên có hợp đồng đầy đủ. Không chỉ lưu địa chỉ API đầu tiên mà bỏ qua chuỗi onward transfer.
+A flow Vietnam → Country A → subprocessor in Country B may carry additional obligations, even if the first recipient has a complete contract. Do not just record the first API endpoint and ignore the onward transfer chain.
 
-## 6. Sơ đồ minh họa một chuỗi chuyển xuyên biên giới
+## 6. Diagram Illustrating a Cross-Border Transfer Chain
 
 ~~~mermaid
 flowchart LR
-    U["Học viên tại Việt Nam"] --> A["Nền tảng học<br/>Controller"]
-    A --> VDB[("Kho dữ liệu chính<br/>VN")]
-    A --> C["Cloud / SaaS<br/>vùng nước ngoài A"]
-    C --> SP["Subprocessor<br/>nước ngoài B"]
-    C --> L["Logs / Analytics<br/>khu vực C"]
-    C --> SUP["Remote support<br/>quốc gia D"]
-    C --> BK[("Backup / DR<br/>vùng E")]
+    U["Learners in Vietnam"] --> A["Learning Platform<br/>Controller"]
+    A --> VDB[("Primary Data Store<br/>VN")]
+    A --> C["Cloud / SaaS<br/>Foreign Region A"]
+    C --> SP["Subprocessor<br/>Foreign Country B"]
+    C --> L["Logs / Analytics<br/>Region C"]
+    C --> SUP["Remote support<br/>Country D"]
+    C --> BK[("Backup / DR<br/>Region E")]
     A --> AR["Transfer register<br/>+ policy"]
     AR -.-> C
     AR -.-> SP
@@ -152,774 +152,774 @@ flowchart LR
     AR -.-> BK
 ~~~
 
-**Chú ý:** Mũi tên thể hiện đường xử lý cần khảo sát, không tự kết luận tất cả là “chuyển xuyên biên giới” theo một chế độ pháp luật. Có thể chưa biết quốc gia thực, vai trò hoặc khả năng truy cập; ghi UNKNOWN và yêu cầu nhà cung cấp xác minh thay vì tự điền theo tên vùng marketing.
+**Note:** Arrows indicate processing paths that need investigation; do not automatically conclude all of them are “cross-border transfers” under a single legal regime. The actual country, role, or access capability may not yet be known; mark them as UNKNOWN and require provider verification instead of filling them in based on marketing region names.
 
-### Sơ đồ phải bao gồm cả dữ liệu ẩn
+### The Diagram Must Include Hidden Data
 
-Ngay cả khi database chính ở Việt Nam, **crash logs, truy cập hỗ trợ, CDN request, object thumbnail, AI prompt, metrics, backup, email và file export** có thể có dữ liệu cá nhân hoặc định danh gián tiếp. Data map nên chứa luồng tự động và thủ công.
+Even when the primary database is in Vietnam, **crash logs, support access, CDN requests, object thumbnails, AI prompts, metrics, backups, emails, and file exports** may contain personal data or indirect identifiers. A data map should include both automated and manual flows.
 
-## 7. Dữ liệu nào cần đưa vào transfer inventory?
+## 7. What Data Should Be Included in the Transfer Inventory?
 
-Một transfer inventory không chỉ liệt kê “họ tên, email”. Nó cần phân loại dữ liệu cá nhân và bối cảnh tái nhận diện.
+A transfer inventory does not just list “full name, email.” It needs to classify personal data and re-identification context.
 
-| Nhóm dữ liệu | Ví dụ | Điểm rủi ro |
+| Data Category | Examples | Risk Points |
 | --- | --- | --- |
-| Định danh trực tiếp | Tên, điện thoại, email, giấy tờ nhận dạng | Liên hệ trực tiếp, gian lận, lộ danh tính |
-| Định danh gián tiếp | Stable ID, cookie, IP, device ID | Có thể ghép nguồn để nhận diện |
-| Nghiệp vụ | Đơn hàng, tiến độ học, tương tác, vị trí | Suy luận hành vi hoặc quan hệ |
-| Nội dung tự do | Ticket, chat, audio, ảnh, file upload | Có dữ liệu bất kỳ của nhiều chủ thể |
-| Dữ liệu nhạy cảm | Sức khỏe, biometrics hoặc dữ liệu thuộc nhóm pháp lý đặc biệt | Yêu cầu bảo vệ/điều kiện cao tùy luật |
-| Trẻ em và người được đại diện | Hồ sơ học sinh, người giám hộ | Nghĩa vụ quyền/đại diện cần đánh giá |
-| Dữ liệu dẫn xuất | Profiling score, embedding, feature store | Vẫn có thể liên kết cá nhân |
-| Thông tin vận hành | Logs, error traces, auth metadata | Dễ bị sao chép nhiều nơi |
-| Dữ liệu đã biến đổi | Hashed/pseudonymized identifiers | Không mặc nhiên là ẩn danh |
-| Backup/snapshot | Bản sao toàn bộ hoặc một phần dataset | Thời hạn lâu, restore tái sinh dữ liệu |
+| Direct identifiers | Name, phone, email, ID documents | Direct contact, fraud, identity exposure |
+| Indirect identifiers | Stable ID, cookie, IP, device ID | Can be combined across sources to identify |
+| Operational/business | Orders, learning progress, interactions, location | Inferring behavior or relationships |
+| Free-form content | Tickets, chat, audio, images, uploaded files | Arbitrary data of multiple data subjects |
+| Sensitive data | Health, biometrics, or legally special data categories | High protection/condition requirements depending on law |
+| Children and represented persons | Student records, guardians | Rights/representation obligations require assessment |
+| Derived data | Profiling scores, embeddings, feature store | Can still be linked to individuals |
+| Operational telemetry | Logs, error traces, auth metadata | Easily copied across many places |
+| Transformed data | Hashed/pseudonymized identifiers | Not automatically anonymous |
+| Backups/snapshots | Full or partial dataset copies | Long retention; restore resurrects data |
 
-### Phải hiểu người nào bị ảnh hưởng
+### Understanding Who Is Affected
 
-Một đơn hàng có người mua và người nhận; ticket có khách, nhân viên hỗ trợ và người được nhắc tên; dữ liệu học có thể có học viên, giáo viên và người giám hộ. Không giới hạn transfer inventory chỉ trong những người có account.
+An order has a buyer and a recipient; a ticket has a customer, a support agent, and mentioned persons; learning data may include learners, teachers, and guardians. Do not limit the transfer inventory solely to users who have accounts.
 
-## 8. Chuyển, lưu, truy cập và dữ liệu đi qua: phân biệt đúng
+## 8. Transfer, Storage, Access, and Data in Transit: Distinguishing Correctly
 
-### 8.1. Lưu tại nước ngoài
+### 8.1. Storage Abroad
 
-Tổ chức chủ động đưa hồ sơ người dùng tới database hoặc object storage đặt ngoài Việt Nam là tình huống dễ nhận diện. Cần biết cả nơi chính, replica, backup, search index và logs.
+An organization proactively placing user records into a database or object storage located outside Vietnam is an easily recognized scenario. You need to know the primary location, replicas, backups, search indexes, and logs.
 
-### 8.2. Truy cập từ nước ngoài
+### 8.2. Access from Abroad
 
-Nhân viên vendor có thể mở trang hỗ trợ và đọc hồ sơ mà không download file. Về rủi ro, **dữ liệu đã được tiếp cận bởi actor ở vị trí khác**, nên phải kiểm soát danh tính, vai trò, quyền, ghi nhận và phạm vi pháp lý phù hợp. Trong một số hệ luật, không phải mọi truy cập từ xa đều là transfer theo định nghĩa của riêng cơ chế đó.
+Vendor staff may open a support portal and read records without downloading a file. From a risk perspective, **data has been accessed by an actor in another location**, so identity, roles, permissions, logging, and the appropriate legal scope must be controlled. In some legal systems, not every remote access constitutes a transfer under that specific mechanism’s definition.
 
-### 8.3. Chuyển cho pháp nhân nước ngoài
+### 8.3. Transfer to a Foreign Legal Entity
 
-Một công ty thuộc cùng tập đoàn ở nước khác có thể là bên nhận độc lập về mặt pháp lý. Không dùng nhãn “intra-group” để bỏ qua quan hệ controller/processor, hợp đồng và yêu cầu chuyển.
+A company belonging to the same corporate group in another country may be a legally independent recipient. Do not use the “intra-group” label to bypass controller/processor relationships, contracts, and transfer requirements.
 
-### 8.4. Nền tảng quốc tế xử lý dù giao diện nội địa
+### 8.4. International Platform Processing Despite a Domestic Interface
 
-Một ứng dụng chạy tại Việt Nam nhưng gửi sự kiện/truy vấn lên dịch vụ AI hoặc SaaS nước ngoài có thể rơi vào định nghĩa chuyển của một số luật. Không mặc định rằng chỉ vì không lưu dài hạn ở nước ngoài thì không có chuyển.
+An application running in Vietnam that sends events/queries to a foreign AI or SaaS service may fall under the transfer definition of certain laws. Do not assume that merely not storing data long-term abroad means no transfer occurs.
 
-### 8.5. Transit hoặc routing mạng
+### 8.5. Transit or Network Routing
 
-Các gói có thể đi qua nhiều điểm mạng. Không nên coi mỗi hop kỹ thuật là cùng một giao dịch transfer theo mọi hệ luật. Đối chiếu **ai thực sự nhận/được cho tiếp cận, xử lý gì và quy định áp dụng**; đồng thời vẫn đánh giá bảo mật kênh truyền.
+Packets may traverse multiple network hops. Every technical hop should not be treated as the same transfer transaction under every legal system. Cross-check **who actually receives/is granted access, what processing occurs, and which rules apply**, while still assessing transmission channel security.
 
-### 8.6. Dữ liệu do chính chủ thể chuyển
+### 8.6. Data Transferred by the Data Subject Directly
 
-Khi người dùng tự gửi dữ liệu của mình tới một dịch vụ ngoài nước, vai trò và nghĩa vụ có thể khác hoạt động do doanh nghiệp chuyển. Không tự suy luận miễn mọi nghĩa vụ khi doanh nghiệp thu/nhận/xử lý dữ liệu đó về sau.
+When a user sends their own data directly to a foreign service, roles and obligations may differ from transfers initiated by an enterprise. Do not assume exemption from all obligations when the enterprise subsequently collects/receives/processes that data.
 
-### 8.7. Lưu trong nước không bảo đảm mọi truy cập đều trong nước
+### 8.7. Domestic Storage Does Not Guarantee All Access Is Domestic
 
-Region selection có thể chỉ bao phủ primary storage; nhà cung cấp có thể hỗ trợ từ xa, log ở region khác hoặc kích hoạt DR ở nơi khác. Cần xác minh giới hạn contractual và control-plane, không chỉ xem “region = VN” trong dashboard.
+Region selection may only cover primary storage; the provider may perform remote support, store logs in another region, or trigger DR elsewhere. Contractual and control-plane boundaries must be verified, not just checking “region = VN” in a dashboard.
 
-## 9. Luật nào áp dụng cho một hoạt động chuyển?
+## 9. Which Law Applies to a Transfer Activity?
 
-**Câu hỏi sai:** “Dữ liệu đi tới Singapore nên chỉ cần xem luật Singapore.”
+**Wrong question:** “The data goes to Singapore, so we only need to look at Singapore law.”
 
-**Câu hỏi đúng hơn:** “Dữ liệu của ai, ai xuất, ai nhận, tổ chức và hoạt động xử lý thuộc phạm vi những chế độ pháp luật nào, quy tắc chuyển của từng chế độ là gì và chúng tương tác ra sao?”
+**Better question:** “Whose data is it, who exports, who receives, which legal regimes do the organizations and processing activities fall under, what are the transfer rules of each regime, and how do they interact?”
 
-| Yếu tố | Cần xác minh |
+| Factor | Must Verify |
 | --- | --- |
-| Chủ thể và nơi liên hệ | Không tự lấy quốc tịch làm tiêu chí duy nhất |
-| Exporter | Pháp nhân, nơi thành lập, hoạt động xử lý |
-| Importer | Pháp nhân, vai trò, nơi xử lý, hoạt động độc lập |
-| Nguồn/đích | Dữ liệu đang ở đâu, truy cập từ đâu, địa điểm sau chuyển |
-| Pháp luật áp dụng | Quy tắc lãnh thổ/hoạt động, luật ngành, nghĩa vụ hợp đồng |
-| Mục đích | Dùng để làm gì, trong phạm vi nào |
-| Cơ chế chuyển | Hồ sơ, biện pháp, quyết định hoặc điều kiện theo từng chế độ |
-| Onward transfer | Bên nhận có thể chuyển tiếp theo cơ chế nào |
-| Quyền và sự cố | Khả năng thực thi, thông báo, khắc phục và xóa |
+| Data subjects and nexus | Do not use nationality alone as the sole criterion |
+| Exporter | Legal entity, place of establishment, processing activity |
+| Importer | Legal entity, role, processing location, independent activities |
+| Source/destination | Where data is located, accessed from, and location after transfer |
+| Applicable law | Territorial/activity rules, sectoral laws, contractual obligations |
+| Purpose | What it is used for, within what scope |
+| Transfer mechanism | Dossiers, measures, decisions, or conditions under each regime |
+| Onward transfer | Under what mechanism the recipient may transfer onward |
+| Rights and incidents | Enforceability, notification, remediation, and deletion |
 
-### Đừng đánh đồng khái niệm của GDPR và Việt Nam
+### Do Not Equate GDPR Concepts with Vietnamese Law
 
-GDPR sử dụng một bài kiểm tra transfer có cấu trúc theo các tiêu chí của EDPB trong Chương V. Pháp luật Việt Nam định nghĩa các tình huống trong luật riêng. **Không thể lấy một checklist ba tiêu chí của EDPB làm định nghĩa thay thế cho Điều 20 Luật Bảo vệ dữ liệu cá nhân của Việt Nam, hoặc ngược lại.**
+The GDPR uses a structured transfer test under the EDPB criteria in Chapter V. Vietnamese law defines scenarios in its own statutes. **You cannot use an EDPB three-criteria checklist as a substitute definition for Article 20 of Vietnam’s Personal Data Protection Law, or vice versa.**
 
-### Không có một “giấy phép toàn cầu” chung
+### There Is No Universal “Global Permit”
 
-Một hợp đồng vendor, chứng nhận bảo mật, SCC hoặc quyết định về tính đầy đủ trong một chế độ không tự đáp ứng mọi quy định chuyển dữ liệu của các nước khác. Phải đánh giá hoạt động theo mỗi chế độ áp dụng, tránh kết luận một tài liệu có hiệu lực toàn cầu.
+A vendor contract, security certification, SCC, or adequacy decision in one regime does not automatically satisfy all data transfer rules of other countries. An activity must be assessed under each applicable regime, avoiding conclusions that a single document has global validity.
 
-## 10. GDPR: khi nào một luồng được coi là transfer theo Chương V?
+## 10. GDPR: When Is a Flow Considered a Transfer Under Chapter V?
 
-Trong cách hướng dẫn của **European Data Protection Board (EDPB), Guidelines 05/2021, phiên bản cuối ngày 24/02/2023**, có ba tiêu chí tích lũy để nhận diện transfer thuộc Chương V GDPR:
+In the guidance of the **European Data Protection Board (EDPB), Guidelines 05/2021, final version dated 24/02/2023**, there are three cumulative criteria to identify a transfer under GDPR Chapter V:
 
-1. Một controller hoặc processor **thuộc phạm vi GDPR cho hoạt động xử lý liên quan**.
-2. Bên đó (**exporter**) tiết lộ, truyền hoặc bằng cách khác cung cấp dữ liệu cá nhân cho **một controller, joint controller hoặc processor khác** (**importer**).
-3. Importer đặt tại **nước thứ ba** hoặc là **tổ chức quốc tế**, kể cả khi importer cũng thuộc phạm vi GDPR đối với hoạt động liên quan.
+1. A controller or processor **is subject to the GDPR for the given processing**.
+2. That party (**exporter**) discloses by transmission or otherwise makes personal data available to **another controller, joint controller, or processor** (**importer**).
+3. The importer is in a **third country** or is an **international organisation**, irrespective of whether the importer is also subject to the GDPR in respect of the given processing.
 
-Đây là **cách đánh giá trong phạm vi GDPR**, không phải định nghĩa phổ quát cho mọi luật. Xem [EDPB Guidelines 05/2021, bản cuối](https://www.edpb.europa.eu/documents/guideline/guidelines-052021-on-the-interplay-between-the-application-of-article-3-and-the_en).
+This is an **assessment approach within the GDPR scope**, not a universal definition for all laws. See [EDPB Guidelines 05/2021, final version](https://www.edpb.europa.eu/documents/guideline/guidelines-052021-on-the-interplay-between-the-application-of-article-3-and-the_en).
 
-### 10.1. Ví dụ đáp ứng cả ba điều kiện
+### 10.1. Example Meeting All Three Conditions
 
-Một doanh nghiệp thuộc phạm vi GDPR truyền dữ liệu khách hàng cho một processor **là pháp nhân khác** tại nước thứ ba để cung cấp dịch vụ. Cần đánh giá Chương V, ngoài các nguyên tắc và điều kiện xử lý thông thường.
+An enterprise subject to the GDPR transmits customer data to a processor **that is another legal entity** in a third country to provide a service. Chapter V must be assessed, in addition to general processing principles and conditions.
 
-### 10.2. Ví dụ cần phân tích khác
+### 10.2. Example Requiring Different Analysis
 
-Nhân viên của **cùng một pháp nhân** đi công tác nước ngoài và mở từ xa dữ liệu mà doanh nghiệp kiểm soát. Theo hướng dẫn EDPB, việc không có một importer là controller/processor **khác** có thể khiến kịch bản này không đáp ứng bài kiểm tra transfer của Chương V. Tuy nhiên, **rủi ro và nghĩa vụ bảo mật, quyền truy cập, kiểm soát thiết bị và các luật khác vẫn còn**.
+An employee of the **same legal entity** travels abroad on business and remotely accesses data controlled by the enterprise. Under EDPB guidance, the absence of an importer that is **another** controller/processor may mean this scenario does not meet the Chapter V transfer test. However, **security risks and obligations, access permissions, device controls, and other laws still remain**.
 
-Ngược lại, nhà thầu hỗ trợ thuộc **pháp nhân khác** ở nước thứ ba được phép truy cập dữ liệu có thể là tình huống transfer theo cơ chế GDPR, dù không download tệp.
+Conversely, a support contractor belonging to **another legal entity** in a third country granted access to data may constitute a transfer scenario under the GDPR mechanism, even without downloading a file.
 
-### 10.3. Không đánh giá chỉ theo nơi người dùng cư trú
+### 10.3. Do Not Assess Solely by Where the User Resides
 
-GDPR có quy tắc phạm vi lãnh thổ tại Điều 3. Việc controller/processor không đặt trụ sở trong EU không tự loại bỏ GDPR với một số hoạt động; và **một importer có thuộc GDPR** không tự làm mất yêu cầu xem Chương V khi các tiêu chí transfer được đáp ứng.
+The GDPR has territorial scope rules in Article 3. A controller/processor not established in the EU does not automatically escape the GDPR for certain activities; and **an importer being subject to the GDPR** does not automatically remove the requirement to examine Chapter V when the transfer criteria are met.
 
-### 10.4. Dữ liệu đi về đâu mới là điều kiện cần nhưng chưa đủ
+### 10.4. Where Data Travels Is Necessary but Not Sufficient
 
-Một hostname ngoài EU, một tuyến mạng quốc tế hoặc một nhân viên làm việc từ xa không tự quyết định toàn bộ bài kiểm tra. Cần biết **exporter, importer, vai trò, sự tiết lộ dữ liệu và quốc gia/khu vực áp dụng**.
+A hostname outside the EU, an international network route, or a remote-working employee does not alone determine the entire test. You need to know **the exporter, importer, roles, disclosure of data, and applicable countries/territories**.
 
-## 11. GDPR: những con đường chuyển được quy định trong Chương V
+## 11. GDPR: Transfer Pathways Regulated in Chapter V
 
-GDPR Chương V (Điều 44–50) yêu cầu transfer tới nước thứ ba/tổ chức quốc tế đáp ứng các điều kiện tương ứng, kể cả onward transfer. Các nhóm cần phân biệt:
+GDPR Chapter V (Articles 44–50) requires transfers to third countries/international organisations to meet corresponding conditions, including onward transfers. Categories to distinguish:
 
-| Cơ chế | Ý nghĩa khái quát | Không nên suy ra |
+| Mechanism | General Meaning | Do Not Infer |
 | --- | --- | --- |
-| **Adequacy decision — Điều 45** | Quyết định của Ủy ban châu Âu về mức bảo vệ đầy đủ cho nước/khu vực/ngành/tổ chức theo phạm vi | Mọi bên nhận, mọi trường hoặc mọi mục đích tự nhiên hợp lệ |
-| **Appropriate safeguards — Điều 46** | Những biện pháp bảo đảm quyền và biện pháp khắc phục hữu hiệu theo điều kiện được quy định | Chỉ ký giấy tờ là đủ nếu thực tế không thể bảo vệ |
-| **Binding Corporate Rules — Điều 47** | Quy tắc ràng buộc nội bộ tập đoàn được phê duyệt theo điều kiện áp dụng | Bất kỳ “chính sách tập đoàn” nào cũng là BCR hợp lệ |
-| **Một số derogations — Điều 49** | Ngoại lệ cho những tình huống cụ thể trong điều kiện chặt chẽ | Cơ chế mặc định cho chuyển định kỳ, quy mô lớn |
+| **Adequacy decision — Article 45** | Decision by the European Commission on an adequate level of protection for a country/territory/sector/organisation within scope | That any recipient, any field, or any purpose is automatically valid |
+| **Appropriate safeguards — Article 46** | Measures ensuring enforceable rights and effective legal remedies under prescribed conditions | That merely signing paperwork suffices if protection is impossible in practice |
+| **Binding Corporate Rules — Article 47** | Internal group binding rules approved under applicable conditions | That any “corporate policy” is a valid BCR |
+| **Certain derogations — Article 49** | Exceptions for specific situations under strict conditions | That it is a default mechanism for regular, large-scale transfers |
 
-### 11.1. Adequacy không phải danh sách suy đoán
+### 11.1. Adequacy Is Not a Speculative List
 
-Kiểm tra **quyết định chính thức, trạng thái hiệu lực và phạm vi thực tế** (quốc gia, vùng, ngành hoặc khuôn khổ được chỉ rõ). Đừng giả định một nước “có luật privacy tốt” đồng nghĩa có adequacy dưới GDPR.
+Check the **official decision, validity status, and actual scope** (specific country, territory, sector, or framework). Do not assume a country “having good privacy law” means it has adequacy under the GDPR.
 
-### 11.2. SCC là gì?
+### 11.2. What Are SCCs?
 
-**Standard Contractual Clauses (SCCs)** là một dạng điều khoản hợp đồng tiêu chuẩn được sử dụng làm cơ chế phù hợp trong các trường hợp được quy định. SCC không tự loại bỏ việc đánh giá **khả năng thực thi bảo vệ tại nơi nhận**, vấn đề truy cập của cơ quan nhà nước và biện pháp bổ sung khi cần.
+**Standard Contractual Clauses (SCCs)** are a form of standard contractual clauses used as an appropriate safeguard in prescribed cases. SCCs do not eliminate the need to assess **the enforceability of protection at the destination**, public authority access issues, and supplementary measures where needed.
 
-### 11.3. BCR là gì?
+### 11.3. What Are BCRs?
 
-**Binding Corporate Rules** là khuôn khổ có điều kiện/phê duyệt cho những chuyển dữ liệu trong nhóm doanh nghiệp theo GDPR. Không tự đổi tên policy HR hoặc quy tắc bảo mật tập đoàn thành BCR.
+**Binding Corporate Rules** are a framework subject to conditions/approval for transfers within a corporate group under the GDPR. Do not unilaterally rename an HR policy or corporate security rules as BCRs.
 
-### 11.4. Derogations không phải đường tắt
+### 11.4. Derogations Are Not a Shortcut
 
-Điều 49 có các trường hợp riêng (chẳng hạn một số tình huống có đồng ý rõ ràng sau khi được thông tin về rủi ro, hoặc nhu cầu cụ thể trong hợp đồng theo điều kiện áp dụng). Không chọn một mục trong Điều 49 theo thói quen để thay đánh giá các con đường chính. Privacy/Legal phải xem tính cần thiết, phạm vi, tính lặp lại và điều kiện chặt chẽ của từng trường hợp.
+Article 49 provides specific cases (such as certain situations with explicit consent after being informed of risks, or specific contractual necessity under applicable conditions). Do not habitually pick an item in Article 49 to replace assessing primary pathways. Privacy/Legal must examine necessity, scope, repetitiveness, and strict conditions of each case.
 
-### 11.5. Chương V không thay tất cả nghĩa vụ GDPR khác
+### 11.5. Chapter V Does Not Replace All Other GDPR Obligations
 
-Ngay cả khi đã có cơ chế chuyển phù hợp, controller/processor vẫn phải xem **mục đích, minimization, transparency, rights, Art 28 processing arrangements, security, DPIA nếu cần và accountability**. GDPR có thể áp dụng với dữ liệu được thu hoặc xử lý ngoài EU trong phạm vi Điều 3; không chỉ nhìn máy chủ địa lý.
+Even with an appropriate transfer mechanism, the controller/processor must still address **purpose, minimization, transparency, rights, Art 28 processing arrangements, security, DPIA if required, and accountability**. The GDPR may apply to data collected or processed outside the EU within the scope of Article 3; do not look solely at server geography.
 
-Nguồn: [GDPR tại EUR-Lex, Chương V](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+Source: [GDPR on EUR-Lex, Chapter V](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
 
-## 12. Transfer Impact Assessment (TIA) trong thực hành GDPR
+## 12. Transfer Impact Assessment (TIA) in GDPR Practice
 
-Khi dựa vào một số cơ chế chuyển như SCC, tổ chức có thể cần đánh giá hoàn cảnh chuyển và **khả năng bảo vệ dữ liệu trong thực tế**, bao gồm pháp luật và thực tiễn của nơi nhận cùng biện pháp bổ sung nếu cần. Cách làm thường được gọi là **Transfer Impact Assessment (TIA)**.
+When relying on certain transfer mechanisms such as SCCs, an organization may need to assess the circumstances of the transfer and **the ability to protect data in practice**, including the laws and practices of the destination and supplementary measures if necessary. This practice is commonly called a **Transfer Impact Assessment (TIA)**.
 
-### 12.1. Những đầu vào quan trọng
+### 12.1. Important Inputs
 
-| Nhóm | Ví dụ cần khảo sát |
+| Category | Examples to Investigate |
 | --- | --- |
-| Luồng dữ liệu | Từng nguồn–đích, mục đích, tần suất, onward transfer |
-| Bên nhận | Pháp nhân, vai trò, nơi nhận/tiếp cận, subprocessor |
-| Dữ liệu | Loại, độ nhạy cảm, khả năng liên kết, quy mô |
-| Cơ chế chuyển | Adequacy, safeguards hoặc trường hợp riêng có áp dụng |
-| Pháp luật và thực tiễn nước nhận | Các yêu cầu có thể ảnh hưởng tới khả năng bảo vệ/tiếp cận dữ liệu |
-| Bảo đảm hợp đồng | Instruction, rights, audit, notifications, challenge requests |
-| Biện pháp bổ sung | Mã hóa, quản lý khóa, minimization, pseudonymization, phân tách |
-| Residual risk | Điều gì chưa kiểm chứng hoặc không thể khắc phục? |
-| Quyết định | Tiếp tục, thay thiết kế, hạn chế hoặc không thực hiện |
+| Data flow | Each source–destination, purpose, frequency, onward transfers |
+| Recipient | Legal entity, role, location of receipt/access, subprocessors |
+| Data | Categories, sensitivity, linkability, scale |
+| Transfer mechanism | Adequacy, safeguards, or specific cases that apply |
+| Destination laws and practices | Requirements that may affect data protection/access |
+| Contractual assurances | Instructions, rights, audit, notifications, challenge requests |
+| Supplementary measures | Encryption, key management, minimization, pseudonymization, segregation |
+| Residual risk | What remains unverified or cannot be remediated? |
+| Decision | Proceed, redesign, restrict, or do not execute |
 
-### 12.2. Không có một câu hỏi “dữ liệu có mã hóa không?” là đủ
+### 12.2. A Single Question “Is the Data Encrypted?” Is Not Enough
 
-Nếu vendor cần xử lý dữ liệu ở dạng rõ và nắm khóa giải mã, việc lưu ciphertext tại rest không ngăn mọi trường hợp tiếp cận nội dung. TIA/đánh giá rủi ro phải xem **ai thực tế đọc được dữ liệu, dữ liệu có thể bị buộc cung cấp hay không và biện pháp có còn hiệu quả trong hoạt động cụ thể không**.
+If the vendor must process data in plaintext and holds the decryption keys, storing ciphertext at rest does not prevent all cases of content access. A TIA/risk assessment must examine **who can actually read the data, whether data can be compelled to be disclosed, and whether measures remain effective in the specific activity**.
 
-### 12.3. Vai trò của biện pháp bổ sung
+### 12.3. Role of Supplementary Measures
 
-Có thể gồm giữ khóa tại bên xuất trong thiết kế phù hợp, pseudonymization có tách bảng ánh xạ, hạn chế support access, minimization, logging/audit, contractual commitments và organizational safeguards. **Không biện pháp nào được mặc định bảo đảm hợp lệ trong mọi kịch bản**, đặc biệt khi importer cần plaintext để thực hiện dịch vụ.
+These may include retaining keys with the exporter in an appropriate design, pseudonymization with separated mapping tables, restricting support access, minimization, logging/audit, contractual commitments, and organizational safeguards. **No measure is guaranteed valid by default in every scenario**, especially when the importer requires plaintext to perform the service.
 
-### 12.4. Không nhầm TIA với mọi DPIA
+### 12.4. Do Not Confuse TIA with Every DPIA
 
-**Data Protection Impact Assessment (DPIA)** đánh giá rủi ro của hoạt động xử lý theo điều kiện của GDPR, trong khi **TIA** tập trung hoàn cảnh transfer/cơ chế chuyển. Chúng có thể liên quan và chia sẻ bằng chứng nhưng **không thay thế nhau**.
+A **Data Protection Impact Assessment (DPIA)** evaluates the risks of a processing operation under GDPR conditions, whereas a **TIA** focuses on the circumstances of the transfer/transfer mechanism. They may relate and share evidence, but **do not replace each other**.
 
-Nguồn để đọc sâu: [EDPB Recommendations 01/2020 về supplemental measures](https://www.edpb.europa.eu/our-work-tools/our-documents/recommendations/recommendations-012020-measures-supplement-transfer_en).
+Further reading: [EDPB Recommendations 01/2020 on supplementary measures](https://www.edpb.europa.eu/our-work-tools/our-documents/recommendations/recommendations-012020-measures-supplement-transfer_en).
 
-## 13. Việt Nam: Luật Bảo vệ dữ liệu cá nhân và phạm vi chuyển
+## 13. Vietnam: Personal Data Protection Law and Transfer Scope
 
-Tại thời điểm bài học này (30/11/2026), **Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15** có hiệu lực từ **01/01/2026**. **Điều 20** mô tả các trường hợp chuyển dữ liệu cá nhân xuyên biên giới, gồm:
+At the time of this lesson (30/11/2026), **Personal Data Protection Law No. 91/2025/QH15** is effective from **01/01/2026**. **Article 20** describes cases of cross-border personal data transfer, including:
 
-1. Dữ liệu cá nhân đang lưu trữ tại Việt Nam được đưa tới hệ thống lưu trữ ngoài lãnh thổ Việt Nam.
-2. Cơ quan, tổ chức hoặc cá nhân tại Việt Nam chuyển dữ liệu cá nhân cho tổ chức hoặc cá nhân ở nước ngoài.
-3. Cơ quan, tổ chức hoặc cá nhân tại Việt Nam hoặc nước ngoài sử dụng **nền tảng ngoài lãnh thổ Việt Nam** để xử lý dữ liệu cá nhân **được thu thập tại Việt Nam**.
+1. Personal data stored in Vietnam being moved to a storage system outside the territory of Vietnam.
+2. Agencies, organizations, or individuals in Vietnam transferring personal data to organizations or individuals abroad.
+3. Agencies, organizations, or individuals in Vietnam or abroad using **platforms outside the territory of Vietnam** to process personal data **collected in Vietnam**.
 
-Đây là các nhóm tình huống được nêu trong luật; việc áp dụng cho kiến trúc cụ thể phải đối chiếu **nguyên văn luật, nghị định hướng dẫn và tình tiết thực tế**. Chẳng hạn, một truy cập từ xa, việc tải dữ liệu qua web, vùng cloud và cách triển khai nền tảng cần được đánh giá theo phạm vi quy định thay vì suy luận một chiều từ EDPB.
+These are the scenario groups stated in the law; application to a specific architecture must cross-check **the verbatim text of the law, implementing decrees, and actual facts**. For instance, remote access, web data loading, cloud regions, and platform deployment must be assessed against the statutory scope rather than inferring unilaterally from the EDPB.
 
-Nguồn chính thức: [Công báo — Luật 91/2025/QH15](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578/57730.htm).
+Official source: [Official Gazette — Law 91/2025/QH15](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578/57730.htm).
 
-### 13.1. Yêu cầu hồ sơ đánh giá tác động
+### 13.1. Impact Assessment Dossier Requirements
 
-Điều 20 quy định việc lập **hồ sơ đánh giá tác động chuyển dữ liệu cá nhân xuyên biên giới** và gửi theo thủ tục/thời hạn pháp luật, **trừ các trường hợp được quy định ở khoản 6**. Văn bản luật nêu mốc **60 ngày kể từ ngày đầu tiên chuyển** đối với việc gửi hồ sơ trong phạm vi nghĩa vụ tại khoản 2.
+Article 20 prescribes preparing a **cross-border personal data transfer impact assessment dossier** and submitting it according to statutory procedures/timelines, **except in cases stipulated in Clause 6**. The statutory text states a **60-day timeline from the first date of transfer** for dossier submission within the scope of obligations in Clause 2.
 
-Không nên hiểu mốc này là “doanh nghiệp luôn được tự do chuyển trong 60 ngày mà không cần làm gì”. Phải xem đủ **điều kiện xử lý, yêu cầu bảo vệ, nghĩa vụ liên quan và quy định chi tiết**; quy trình nội bộ nên yêu cầu **review trước khi vận hành luồng** dù một thủ tục gửi hồ sơ có mốc tính từ lần chuyển đầu tiên.
+This timeline should not be interpreted as “enterprises are always free to transfer for 60 days without doing anything.” You must verify all **processing conditions, protection requirements, related obligations, and detailed regulations**; internal processes should require **review before operating a flow** even when a filing timeline runs from the first transfer.
 
-### 13.2. Trường hợp không phải thực hiện quy định về đánh giá tác động chuyển
+### 13.2. Cases Exempt from Cross-Border Transfer Impact Assessment Provisions
 
-Khoản 6 Điều 20 liệt kê một số trường hợp, trong đó có:
+Clause 6 of Article 20 lists several cases, including:
 
-- Việc chuyển dữ liệu cá nhân xuyên biên giới của cơ quan nhà nước có thẩm quyền.
-- Cơ quan, tổ chức lưu trữ dữ liệu cá nhân của **người lao động thuộc cơ quan, tổ chức đó** trên dịch vụ điện toán đám mây.
-- Chủ thể dữ liệu cá nhân **tự chuyển** dữ liệu cá nhân của chính mình xuyên biên giới.
-- Các trường hợp khác theo quy định của Chính phủ.
+- Cross-border transfer of personal data by competent state authorities.
+- Agencies and organizations storing personal data of **their own employees** on cloud computing services.
+- Data subjects **transferring their own** personal data cross-border.
+- Other cases as prescribed by the Government.
 
-**Điểm cực kỳ quan trọng:** Đây là ngoại lệ đối với **quy định về đánh giá tác động chuyển** theo phạm vi nêu trong luật, **không phải giấy phép miễn tất cả nguyên tắc bảo vệ, quyền chủ thể, điều kiện xử lý hoặc biện pháp bảo mật**. Một HR SaaS có nhiều hoạt động và dữ liệu của ứng viên, người thân, nhà thầu hoặc bên khác không được tự gom hết vào ngoại lệ “dữ liệu người lao động”.
+**Crucial point:** This is an exception regarding **provisions on cross-border transfer impact assessments** within the scope stated in the law, **not a license exempting all protection principles, data subject rights, processing conditions, or security measures**. An HR SaaS having multiple activities and data of job applicants, relatives, contractors, or other parties cannot all be lumped into the “employee data” exemption.
 
-### 13.3. Cập nhật hồ sơ và thay đổi hoạt động
+### 13.3. Dossier Updates and Activity Changes
 
-Điều 22 quy định việc cập nhật hồ sơ đánh giá tác động xử lý và chuyển dữ liệu xuyên biên giới theo các trường hợp, thời điểm được quy định. Hệ thống vendor/transfer register cần theo dõi **mục đích mới, thay đổi tổ chức, nhà cung cấp, nơi xử lý, subprocessor hoặc ngành nghề liên quan**, và chuyển Legal/Privacy xác minh có phải cập nhật hồ sơ chính thức không.
+Article 22 stipulates updating processing and cross-border transfer impact assessment dossiers according to prescribed cases and timings. Vendor/transfer register systems must track **new purposes, organizational changes, providers, processing locations, subprocessors, or relevant business lines**, and escalate to Legal/Privacy to verify whether formal dossier updates are required.
 
-### 13.4. Nghị định hướng dẫn
+### 13.4. Implementing Decree
 
-**Nghị định 356/2025/NĐ-CP** quy định chi tiết một số điều và biện pháp thi hành Luật Bảo vệ dữ liệu cá nhân, có hiệu lực **01/01/2026**. Khi xử lý thực tế phải kiểm tra quy định chi tiết về điều kiện, thành phần, trình tự và trường hợp liên quan, không chỉ dựa vào một đoạn tóm tắt Điều 20. Nguồn: [Cổng văn bản Chính phủ — Nghị định 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160).
+**Decree 356/2025/NĐ-CP** details certain articles and measures to implement the Personal Data Protection Law, effective **01/01/2026**. In actual processing, detailed regulations on conditions, components, sequences, and relevant cases must be checked, not just relying on an Article 20 summary. Source: [Government Legal Portal — Decree 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160).
 
-### 13.5. Các yêu cầu có thể cùng tồn tại
+### 13.5. Requirements That May Coexist
 
-Tùy ngành và hoạt động, nghĩa vụ từ pháp luật bảo vệ dữ liệu cá nhân có thể cùng tồn tại với quy định về dữ liệu, an ninh mạng, lưu trữ, tài chính, viễn thông, y tế hoặc hợp đồng. Không đồng nhất **đánh giá tác động chuyển** với **yêu cầu nội địa hóa dữ liệu** — chúng là những câu hỏi pháp lý riêng cần kiểm tra khi áp dụng.
+Depending on industry and activity, obligations from personal data protection law may coexist with regulations on data, cybersecurity, retention, finance, telecommunications, healthcare, or contracts. Do not equate **cross-border transfer impact assessment** with **data localization requirements** — they are separate legal questions to check when applicable.
 
-## 14. Bảng so sánh nhằm tránh áp dụng nhầm
+## 14. Comparison Table to Avoid Misapplication
 
-| Câu hỏi | GDPR Chương V | Việt Nam theo Luật 91/2025/QH15 |
+| Question | GDPR Chapter V | Vietnam under Law 91/2025/QH15 |
 | --- | --- | --- |
-| Cách nhận diện luồng | EDPB hướng dẫn ba tiêu chí tích lũy với exporter/importer khác và importer ở nước thứ ba/tổ chức quốc tế | Điều 20 mô tả các tình huống lưu, chuyển cho bên ở nước ngoài và dùng nền tảng ngoài lãnh thổ xử lý dữ liệu thu thập tại Việt Nam |
-| Cơ chế pháp lý | Xem adequacy, appropriate safeguards, BCR và derogations cụ thể | Xem nghĩa vụ/ngoại lệ hồ sơ đánh giá tác động chuyển, điều kiện và thủ tục theo luật/nghị định |
-| Hợp đồng | SCC và các công cụ khác tùy cơ chế | Hợp đồng/quản trị bên xử lý cần phù hợp; không tự coi SCC thay hồ sơ theo luật Việt Nam |
-| Impact assessment | TIA theo công cụ/hoàn cảnh và DPIA khi Điều 35 áp dụng | Hồ sơ đánh giá tác động chuyển theo Điều 20, cập nhật theo Điều 22 và quy định hướng dẫn |
-| Truy cập từ nước khác | Cần xét có importer khác hay không, nhưng vẫn phải quản lý rủi ro | Cần đánh giá theo các trường hợp luật Việt Nam và hoạt động thực tế |
-| Onward transfer | Chương V bao phủ chuyển tiếp trong phạm vi áp dụng | Cần rà soát bên nhận tiếp và nghĩa vụ theo luật/hợp đồng |
-| Ngoại lệ | Điều 49 có điều kiện riêng, không phải lối đi mặc định | Khoản 6 Điều 20 có một số trường hợp không phải đánh giá tác động chuyển |
-| Bảo mật | Yêu cầu phù hợp, không thay điều kiện xử lý/chuyển | Yêu cầu bảo vệ phù hợp, không thay điều kiện và hồ sơ |
+| How flows are identified | EDPB guides three cumulative criteria with a different exporter/importer and importer in a third country/international organisation | Article 20 describes cases of storage, transfer to parties abroad, and using external platforms to process data collected in Vietnam |
+| Legal mechanism | Examine adequacy, appropriate safeguards, BCRs, and specific derogations | Examine obligations/exemptions for transfer impact assessment dossiers, conditions, and procedures under the law/decree |
+| Contracts | SCCs and other instruments depending on the mechanism | Processor contracts/governance must fit; do not treat SCCs as replacing Vietnamese statutory dossiers |
+| Impact assessment | TIA by tool/circumstances and DPIA when Article 35 applies | Cross-border transfer impact assessment dossier under Article 20, updated under Article 22 and implementing regulations |
+| Access from another country | Must assess whether there is a different importer, yet risks still must be managed | Must assess against Vietnamese statutory cases and actual activities |
+| Onward transfer | Chapter V covers onward transfers within scope | Must review onward recipients and legal/contractual obligations |
+| Exceptions | Article 49 has specific conditions, not a default pathway | Clause 6 Article 20 has certain cases exempt from transfer impact assessment |
+| Security | Appropriate requirements; does not replace processing/transfer conditions | Appropriate protection requirements; does not replace conditions and dossiers |
 
-**Không dùng bảng so sánh để tự ra kết luận pháp lý.** Đây là khung xác định **đúng câu hỏi** trước khi đọc quy định cụ thể, không phải bảng chuyển đổi tự động giữa hai hệ thống.
+**Do not use this comparison table to draw legal conclusions on your own.** It is a framework for asking **the right questions** before reading specific regulations, not an automatic conversion table between two systems.
 
-## 15. Lỗi phổ biến khi hiểu thuật ngữ “chuyển dữ liệu”
+## 15. Common Errors in Understanding “Data Transfer”
 
-| Nhận định | Vì sao không đủ chính xác? |
+| Statement | Why Is It Insufficiently Accurate? |
 | --- | --- |
-| “Dữ liệu vẫn thuộc công ty Việt Nam nên không phải chuyển” | Pháp nhân sở hữu không quyết định nơi lưu, nơi xử lý hay bên nhận |
-| “Cloud region tại Việt Nam nên không có xử lý ngoài nước” | Còn support, logs, backup, subprocessor, DR, AI API |
-| “Chỉ có remote view, không download nên không có gì cần xem” | Tiếp cận dữ liệu từ xa có rủi ro và có thể liên quan định nghĩa từng luật |
-| “GDPR luôn coi nhân viên cùng công ty ở nước ngoài là importer” | EDPB có tiêu chí bên nhận là controller/processor khác; không áp dụng máy móc |
-| “Dùng SaaS quốc tế chắc chắn luôn vi phạm” | Phải xem hoạt động, điều kiện, luật và cơ chế chuyển; không kết luận bằng tên vendor |
-| “Mã hóa hoặc hash xong thì không còn dữ liệu cá nhân” | Có thể vẫn giải mã, liên kết hoặc tái nhận diện |
-| “Đã ký SCC nên đáp ứng mọi luật” | SCC không phải cơ chế chung của mọi quốc gia |
-| “Có DPA nên không cần làm hồ sơ tác động” | Hợp đồng và thủ tục đánh giá là những công việc khác nhau |
-| “Dùng consent là không cần cơ chế chuyển” | Điều kiện xử lý và điều kiện chuyển là hai lớp khác nhau |
-| “Ngoại lệ hồ sơ nghĩa là miễn mọi bảo vệ” | Ngoại lệ có phạm vi hẹp, không hủy các nghĩa vụ khác |
-| “Dữ liệu đi về nơi khác chỉ khi copy database” | API, SDK, remote support và logs cũng có thể tạo luồng |
-| “Vendor lớn có chứng nhận nên chuyển luôn hợp lệ” | Chứng nhận không quyết định vai trò, phạm vi, cơ chế chuyển hay onward transfer |
+| “Data still belongs to a Vietnamese company so it is not a transfer” | Owning legal entity does not determine storage location, processing location, or recipients |
+| “Cloud region is in Vietnam so there is no foreign processing” | There are still support, logs, backups, subprocessors, DR, AI APIs |
+| “Only remote view, no download, so nothing to review” | Remote data access carries risks and may engage definitions under specific laws |
+| “GDPR always treats an employee of the same company abroad as an importer” | EDPB has a criterion that the recipient is another controller/processor; do not apply mechanically |
+| “Using international SaaS is definitely always a violation” | Must examine activity, conditions, law, and transfer mechanism; do not conclude by vendor name |
+| “Once encrypted or hashed, it is no longer personal data” | May still be decrypted, linked, or re-identified |
+| “SCCs signed so all laws are satisfied” | SCCs are not a universal mechanism across all countries |
+| “Have a DPA so no impact dossier is needed” | Contracts and assessment procedures are different obligations |
+| “Using consent removes need for a transfer mechanism” | Processing conditions and transfer conditions are two separate layers |
+| “Dossier exemption means exempt from all protections” | Exemptions have narrow scope and do not cancel other obligations |
+| “Data goes elsewhere only when copying the database” | APIs, SDKs, remote support, and logs can also create flows |
+| “Major vendor has certifications so transfer is always lawful” | Certifications do not determine roles, scope, transfer mechanisms, or onward transfers |
 
-## 16. Khi một hoạt động có nhiều chế độ pháp lý áp dụng
+## 16. When One Activity Falls Under Multiple Legal Regimes
 
-Một doanh nghiệp Việt Nam cung cấp dịch vụ cho khách hàng EU, xử lý dữ liệu từ Việt Nam qua cloud ở nước ngoài và có vendor khác ở EU. Có thể cần xem:
+A Vietnamese enterprise provides services to EU customers, processes data from Vietnam through a cloud abroad, and has another vendor in the EU. It may need to examine:
 
-1. **Hoạt động nào thuộc GDPR** theo phạm vi Điều 3?
-2. Nếu thuộc GDPR, **có transfer theo tiêu chí Chương V** không và công cụ nào phù hợp?
-3. Dữ liệu nào **được thu thập tại Việt Nam** hoặc lưu/chuyển từ Việt Nam theo Luật 91/2025/QH15?
-4. Nghĩa vụ và trường hợp ngoại lệ đối với hồ sơ đánh giá tác động chuyển tại Việt Nam là gì?
-5. Có luật ngành hoặc nghĩa vụ hợp đồng nào bổ sung?
-6. Có thay đổi nào về bên nhận, khu vực, log, backup và subprocessor không?
+1. **Which activities fall under GDPR** per Article 3 scope?
+2. If under GDPR, **is there a Chapter V transfer** and which instrument is appropriate?
+3. Which data **is collected in Vietnam** or stored/transferred from Vietnam under Law 91/2025/QH15?
+4. What are the obligations and exemptions regarding Vietnam’s cross-border transfer impact assessment dossier?
+5. Are there additional sectoral laws or contractual obligations?
+6. Are there changes to recipients, regions, logs, backups, and subprocessors?
 
-**Cần tạo ma trận theo hoạt động và luật**, không một dòng “GDPR compliant = global compliant”.
+**Build a matrix by activity and law**, not a single line stating “GDPR compliant = global compliant.”
 
-### Ví dụ ma trận phân tích — chưa phải kết luận
+### Example Analysis Matrix — Not Yet a Conclusion
 
-| Transfer ID | Nguồn | Đích | Activity | GDPR review | Việt Nam review |
+| Transfer ID | Source | Destination | Activity | GDPR Review | Vietnam Review |
 | --- | --- | --- | --- | --- | --- |
-| T-01 | VN app | Cloud region nước ngoài | Lưu tiến độ học viên VN | Xem phạm vi Điều 3 và Chương V | Xem Điều 20 và nghị định |
-| T-02 | VN support | Vendor nước ngoài | Hỗ trợ ticket | Xem exporter/importer nếu GDPR áp dụng | Xem chuyển cho tổ chức/cá nhân ở nước ngoài |
-| T-03 | EU service | Processor ở nước thứ ba | Chia sẻ analytics | Xem Chương V và công cụ chuyển | Chỉ áp dụng nếu sự kiện đủ phạm vi luật VN |
-| T-04 | Cloud VN | Cùng người quản trị đi công tác ngoài nước | Remote admin | Xem tiêu chí importer khác và rủi ro | Xem tình huống thực theo luật VN |
+| T-01 | VN app | Foreign cloud region | Store VN learner progress | Check Article 3 and Chapter V scope | Check Article 20 and decree |
+| T-02 | VN support | Foreign vendor | Ticket support | Check exporter/importer if GDPR applies | Check transfer to foreign organization/individual |
+| T-03 | EU service | Processor in third country | Share analytics | Check Chapter V and transfer tool | Applies only if facts fall under VN law scope |
+| T-04 | VN Cloud | Same admin traveling abroad | Remote admin | Check different-importer criterion and risks | Check actual scenario under VN law |
 
-Mỗi ô **review** phải có owner, nguồn pháp lý, quyết định và bằng chứng, không kết luận dựa trên trực giác.
+Every **review** cell must have an owner, legal source, decision, and evidence; do not conclude based on intuition.
 
-## 17. Data flow mapping: tìm đúng đường chuyển xuyên biên giới
+## 17. Data Flow Mapping: Finding the Real Cross-Border Transfer Paths
 
-### 17.1. Không bắt đầu bằng hợp đồng
+### 17.1. Do Not Start with the Contract
 
-Trước khi hỏi vendor có hợp đồng mẫu nào, hãy **vẽ luồng dữ liệu thực**. Hợp đồng có thể mô tả “lưu tại Singapore”, trong khi log hỗ trợ hoặc failover diễn ra tại khu vực khác. Một bản kiểm kê đúng giúp xác định những bên cần review và khả năng kiểm chứng.
+Before asking what template contracts a vendor has, **map the actual data flows**. A contract may describe “stored in Singapore,” while support logs or failover occur in another region. An accurate inventory identifies the parties needing review and verifiability.
 
-### 17.2. Các bước vẽ dữ liệu
+### 17.2. Steps to Map Data
 
-1. Liệt kê hệ thống thu thập dữ liệu và nhóm chủ thể.
-2. Liệt kê service/workload tạo, đọc, cập nhật hoặc xóa dữ liệu.
-3. Đánh dấu mọi API, webhook, SDK, file export, ETL, message queue, BI và AI.
-4. Xác định bên nhận là **pháp nhân nào**, không chỉ tên sản phẩm.
-5. Tìm primary storage, replica, backup, cache, logs, support console, DR region.
-6. Với mỗi nơi, xác định **lưu ở đâu, có thể truy cập từ đâu, ai được xem và dữ liệu tồn tại bao lâu**.
-7. Theo vết subprocessor và onward transfer.
-8. Gắn mục đích, điều kiện, loại dữ liệu, retention, quyền, owner và đánh giá pháp lý.
-9. Đánh dấu thông tin còn UNKNOWN và người cần xác minh.
-10. Kiểm tra lại bằng cấu hình và hành vi thực, không chỉ sơ đồ bán hàng của vendor.
+1. List systems collecting data and data subject groups.
+2. List services/workloads creating, reading, updating, or deleting data.
+3. Mark every API, webhook, SDK, file export, ETL, message queue, BI, and AI.
+4. Identify which **legal entity** is the recipient, not just the product name.
+5. Locate primary storage, replicas, backups, caches, logs, support consoles, and DR regions.
+6. For each location, determine **where it is stored, from where it can be accessed, who can view it, and how long data persists**.
+7. Trace subprocessors and onward transfers.
+8. Attach purpose, conditions, data categories, retention, rights, owner, and legal assessment.
+9. Flag information still UNKNOWN and who must verify it.
+10. Re-verify using actual configurations and behavior, not just vendor sales diagrams.
 
-### 17.3. Ma trận nguồn–đích
+### 17.3. Source–Destination Matrix
 
-| Từ | Đến | Cơ chế | Dữ liệu | Khác quốc gia? | Bên nhận | Mục đích |
+| From | To | Mechanism | Data | Different Country? | Recipient | Purpose |
 | --- | --- | --- | --- | --- | --- | --- |
-| App VN | DB cloud region A | API/database replication | Tiến độ, account | Cần xác minh cấu hình | Cloud provider | Vận hành |
-| DB cloud A | Backup region B | Backup job | Snapshot | Có thể | Cloud provider | Phục hồi |
-| App VN | SaaS email C | HTTPS API | Contact và template | Có thể | Email processor | Thông báo |
-| SaaS C | Subprocessor D | Internal vendor processing | Delivery logs | Có thể | Subprocessor | Cung cấp dịch vụ |
-| Monitoring | Telemetry E | SDK/event exporter | IP, traces, IDs | Có thể | Observability vendor | Phát hiện lỗi |
-| Data warehouse | AI API F | Prompt/inference | Text và ID | Có thể | AI vendor | Phân tích |
+| VN App | Cloud DB region A | API/database replication | Progress, account | Need config verification | Cloud provider | Operations |
+| Cloud DB A | Backup region B | Backup job | Snapshot | Possibly | Cloud provider | Recovery |
+| VN App | Email SaaS C | HTTPS API | Contacts and templates | Possibly | Email processor | Notifications |
+| SaaS C | Subprocessor D | Internal vendor processing | Delivery logs | Possibly | Subprocessor | Service delivery |
+| Monitoring | Telemetry E | SDK/event exporter | IP, traces, IDs | Possibly | Observability vendor | Error detection |
+| Data warehouse | AI API F | Prompt/inference | Text and ID | Possibly | AI vendor | Analysis |
 
-Các cột “có thể” hoặc UNKNOWN phải là **yêu cầu kiểm tra có owner**, không phải dấu “không có rủi ro”.
+Any “Possibly” or UNKNOWN cells must be **verification tasks with an owner**, not a sign of “no risk.”
 
-### 17.4. Trường hợp do nhân viên gây ra
+### 17.4. Employee-Initiated Scenarios
 
-Remote desktop, tải CSV, đính kèm log vào ticket vendor, chia sẻ screenshot, copy file vào drive của nhóm quốc tế cũng có thể làm dữ liệu rời khỏi phạm vi ban đầu. Inventory cần bao phủ cả các đường thủ công và quyền privileged access, không chỉ hệ thống tự động.
+Remote desktop, downloading CSVs, attaching logs to vendor tickets, sharing screenshots, or copying files to an international team’s drive can also move data outside the initial boundary. The inventory must cover manual paths and privileged access permissions, not just automated systems.
 
-## 18. Transfer inventory: hồ sơ quyết định theo từng hoạt động
+## 18. Transfer Inventory: Decision Records by Activity
 
-Một tổ chức không nên ghi một dòng “Cloud A: approved globally”. Cùng vendor có thể nhận các loại dữ liệu/mục đích khác nhau, xử lý tại các vùng khác nhau hoặc có subprocessor mới.
+An organization should not record a single line “Cloud A: approved globally.” The same vendor may receive different data types/purposes, process in different regions, or introduce new subprocessors.
 
-### Trường tối thiểu
+### Minimum Fields
 
-| Nhóm | Trường và mục đích |
+| Category | Fields and Purpose |
 | --- | --- |
-| Định danh | transfer_id, activity_id, owner, system |
-| Hoạt động | Purpose ID, xử lý gì, cần vì sao |
-| Pháp nhân | Exporter/importer và vai trò theo luật áp dụng |
-| Dữ liệu | Nhóm chủ thể, data categories, nhạy cảm, quy mô |
-| Đường đi | Source/destination, mechanism, region, remote access |
-| Bên nhận tiếp | Subprocessor, onward transfer, support location |
-| Luật áp dụng | GDPR, VN, pháp luật ngành hoặc chế độ khác được review |
-| Cơ chế/điều kiện | Decision refs, hợp đồng, thủ tục/hồ sơ nếu cần |
-| Rủi ro | Impact, threat scenarios, kiểm soát và residual risk |
-| Quyền và vòng đời | DSAR, consent/objection khi áp dụng, retention/xóa |
-| Bằng chứng | Data-flow diagram, test, settings, DPA, log metadata |
-| Trạng thái | PENDING/APPROVED_FOR_SCOPE/BLOCKED/REVIEW_REQUIRED |
-| Thay đổi | last_review, next_review, trigger và người theo dõi |
+| Identification | transfer_id, activity_id, owner, system |
+| Activity | Purpose ID, what processing occurs, why needed |
+| Legal entities | Exporter/importer and roles under applicable law |
+| Data | Subject groups, data categories, sensitivity, volume |
+| Path | Source/destination, mechanism, region, remote access |
+| Onward recipients | Subprocessors, onward transfer, support location |
+| Applicable law | GDPR, VN, sectoral laws, or other reviewed regimes |
+| Mechanism/conditions | Decision refs, contracts, procedures/dossiers if required |
+| Risk | Impact, threat scenarios, controls, and residual risk |
+| Rights and lifecycle | DSAR, consent/objection where applicable, retention/deletion |
+| Evidence | Data-flow diagram, tests, settings, DPA, log metadata |
+| Status | PENDING/APPROVED_FOR_SCOPE/BLOCKED/REVIEW_REQUIRED |
+| Changes | last_review, next_review, triggers, and tracker |
 
-### Một transfer có thể gồm nhiều hop
+### One Transfer May Consist of Multiple Hops
 
-Một activity gửi dữ liệu tới SaaS có thể có ba hop: controller → SaaS, SaaS → cloud storage, SaaS → support/telemetry. Đánh giá phải xác định **chỗ nào thực sự có disclosure, ai có quyền và trường hợp pháp lý nào áp dụng**, không mặc định hop nào cũng được xử lý giống nhau.
+An activity sending data to a SaaS may have three hops: controller → SaaS, SaaS → cloud storage, SaaS → support/telemetry. Assessment must identify **where disclosure actually occurs, who has access, and which legal cases apply**, rather than assuming every hop is treated identically.
 
-### Tránh lưu PII thô trong inventory
+### Avoid Storing Raw PII in the Inventory
 
-Không nhập email, số điện thoại, giấy tờ hoặc dữ liệu thật vào bảng inventory. Dùng **dataset reference, category, purpose và case ID**; tài liệu có thông tin nhạy cảm cần được phân quyền và có retention riêng.
+Do not enter emails, phone numbers, ID documents, or real data into the inventory table. Use **dataset references, categories, purposes, and case IDs**; documents containing sensitive information must have access control and separate retention.
 
-## 19. Đánh giá rủi ro cho người bị ảnh hưởng
+## 19. Assessing Risks to Affected Individuals
 
-Một đánh giá chuyển dữ liệu tốt nhìn vào **ảnh hưởng tới con người**, không chỉ số máy chủ và mã hóa.
+A good transfer assessment looks at **impact on people**, not just server counts and encryption.
 
-| Rủi ro | Ví dụ | Cách giảm hoặc xử lý |
+| Risk | Example | Mitigation or Handling |
 | --- | --- | --- |
-| Truy cập ngoài phạm vi | Nhân viên vendor được quyền xem mọi tenant | JIT, tenant-scoped access, audit |
-| Chia sẻ tiếp không minh bạch | Vendor dùng subprocessor mới | Contract, change notification và review |
-| Mục đích thứ cấp | AI dùng prompt cho training | Giới hạn tính năng/contract hoặc không gửi |
-| Không thực hiện quyền | Người dùng muốn xóa nhưng vendor không hỗ trợ | Đánh giá năng lực, quy trình, hợp đồng |
-| Tái nhận diện | Pseudonymized dataset kết hợp nguồn phụ | Kiểm tra linkability, minimization, tách mapping |
-| Retention quá mức | Backup/log giữ không rõ hạn | Policy theo nơi, evidence và deletion plan |
-| Can thiệp/thay đổi dữ liệu | Hệ thống remote sửa thông tin không đúng | IAM, integrity, approval, rollback |
-| Truy cập theo yêu cầu nước nhận | Yêu cầu pháp lý có thể ảnh hưởng bảo vệ | Đánh giá trong TIA/luật áp dụng và safeguards |
-| Incident khó phát hiện | Telemetry hoặc vendor không cung cấp log | Monitoring, notification, audit rights |
-| Phụ thuộc nhà cung cấp | Không thể xuất/xóa khi kết thúc | Exit plan, test migration, data portability |
-| Dữ liệu trẻ em/nhạy cảm | Hồ sơ học sinh hoặc sức khỏe | Đánh giá chuyên biệt, giảm dữ liệu, kiểm soát chặt |
-| Hệ thống AI | Input/embedding/outputs chứa thông tin cá nhân | Policy training, logging và lifecycle |
+| Out-of-scope access | Vendor staff have permissions to view all tenants | JIT, tenant-scoped access, audit |
+| Unclear onward sharing | Vendor uses a new subprocessor | Contract, change notification, and review |
+| Secondary purpose | AI uses prompts for training | Restrict feature/contract or do not send |
+| Inability to exercise rights | User requests deletion but vendor lacks support | Capability assessment, process, contract |
+| Re-identification | Pseudonymized dataset combined with auxiliary sources | Check linkability, minimization, separate mapping |
+| Excessive retention | Backups/logs retained indefinitely | Location-specific policy, evidence, and deletion plan |
+| Data tampering/modification | Remote system alters information incorrectly | IAM, integrity, approval, rollback |
+| Access per destination country demands | Legal demands may affect protection | Assess in TIA/applicable law and safeguards |
+| Difficult incident detection | Telemetry or vendor provides no logs | Monitoring, notification, audit rights |
+| Vendor lock-in | Cannot export/delete upon termination | Exit plan, test migration, data portability |
+| Children’s/sensitive data | Student or health records | Specialized assessment, data reduction, strict controls |
+| AI systems | Inputs/embeddings/outputs contain personal info | Training policy, logging, and lifecycle |
 
-### Đánh giá cả khả năng xảy ra và mức tác động
+### Assess Both Likelihood and Impact
 
-Một bản ghi nhạy cảm bị lộ có thể tạo hậu quả nghiêm trọng ngay cả khi volume thấp. Ngược lại, dữ liệu phân tích nhiều triệu event có thể cho phép profiling dù không chứa tên. Tầng rủi ro cần xét **nhóm chủ thể, độ nhạy, mức liên kết, quyền truy cập, vị trí, quy mô, thời gian và khả năng thu hồi**.
+A single sensitive record leaked can cause severe consequences even at low volume. Conversely, analytics data with millions of events may enable profiling even without names. Risk tiering must consider **subject groups, sensitivity, linkability, access rights, locations, scale, duration, and revocability**.
 
-### Dữ liệu chưa đủ rõ không được đánh dấu rủi ro thấp
+### Unclear Data Must Not Be Marked Low Risk
 
-Khi không biết nhà cung cấp dùng subprocessor nào hoặc nơi remote support ở đâu, trạng thái phù hợp là **UNKNOWN/PENDING_REVIEW**, không tự cho điểm “low” vì chưa có bằng chứng vi phạm.
+When it is unknown which subprocessors a provider uses or where remote support is located, the proper status is **UNKNOWN/PENDING_REVIEW**, not assigning a “low” score simply due to lack of violation evidence.
 
-## 20. Privacy by Design: giảm hoặc tránh chuyển dữ liệu khi có thể
+## 20. Privacy by Design: Reducing or Avoiding Transfers When Possible
 
-Trước khi chọn cơ chế chuyển, hãy hỏi **có cần chuyển tập dữ liệu này không?** Một số giải pháp giảm dữ liệu mà vẫn đáp ứng mục đích:
+Before choosing a transfer mechanism, ask: **does this dataset need to be transferred?** Several solutions reduce data while still meeting the purpose:
 
-### 20.1. Xử lý gần nguồn dữ liệu
+### 20.1. Process Near the Data Source
 
-Thực hiện tính toán tại hệ thống/region được phê duyệt, chỉ chia sẻ kết quả cần thiết. Ví dụ bộ đếm hoàn thành theo khóa có thể được tổng hợp tại source thay vì gửi mọi sự kiện học viên cho nền tảng bên ngoài.
+Perform computation in an approved system/region and share only necessary results. For example, course completion counts can be aggregated at the source instead of sending every learner event to an external platform.
 
-### 20.2. Chia sẻ kết quả aggregate
+### 20.2. Share Aggregated Results
 
-Thay lịch sử cấp người bằng số liệu nhóm có kiểm tra nhóm nhỏ và khả năng suy luận. Không tự coi aggregation là ẩn danh nếu một nhóm chỉ có một cá nhân hoặc có thông tin phụ trợ nhận diện.
+Replace person-level history with group metrics that check small-group and inference risks. Do not automatically treat aggregation as anonymous if a group has only one individual or auxiliary identifying info exists.
 
-### 20.3. Synthetic data cho thử nghiệm
+### 20.3. Synthetic Data for Testing
 
-Dùng dữ liệu giả lập, kịch bản synthetic và tài khoản test khi tích hợp SaaS, QA, mô hình thử. Không đưa bản dump production ra nước ngoài chỉ vì test hoặc demo.
+Use mock data, synthetic scenarios, and test accounts during SaaS integration, QA, and model trials. Do not send production dumps abroad merely for testing or demos.
 
-### 20.4. Field-level minimization
+### 20.4. Field-Level Minimization
 
-Chỉ gửi những trường bắt buộc cho operation. Một notification provider không mặc nhiên cần lịch sử mua/học đầy đủ; một API phân tích không cần ảnh giấy tờ định danh nếu mục tiêu chỉ là thống kê.
+Send only fields strictly required for the operation. A notification provider does not automatically need full purchase/learning history; an analytics API does not need ID document photos if the goal is merely statistics.
 
-### 20.5. Pseudonymization có kiểm soát
+### 20.5. Controlled Pseudonymization
 
-Có thể thay ID trực tiếp bằng token, giữ bảng ánh xạ ở phạm vi hẹp. Nhưng dữ liệu bút danh vẫn có thể là dữ liệu cá nhân. Đánh giá liên kết, khóa, cách dùng và khả năng vendor kết hợp với nguồn khác.
+Direct IDs may be replaced with tokens, keeping the mapping table within a narrow scope. However, pseudonymized data can still be personal data. Assess linkability, keys, usage, and the vendor’s ability to combine with other sources.
 
-### 20.6. Hạn chế plaintext và quyền
+### 20.6. Restrict Plaintext and Permissions
 
-Mã hóa, key separation, access control, remote support JIT, tenant isolation và hạn chế export giảm rủi ro. Cần kiểm tra **vendor thực tế có cần đọc plaintext không** và biện pháp có còn ý nghĩa khi dữ liệu được xử lý.
+Encryption, key separation, access control, JIT remote support, tenant isolation, and export restrictions reduce risk. Check **whether the vendor actually needs to read plaintext** and whether measures remain meaningful when data is processed.
 
-### 20.7. Giữ và xóa đúng thời hạn
+### 20.7. Retain and Delete on Schedule
 
-Giới hạn thời gian tồn tại tại source, transit queue, destination, analytics, logs và backup; tránh copy theo chu kỳ nếu không có nhu cầu. Offboarding cần xử lý cả dữ liệu tại subprocessor.
+Limit persistence at source, transit queues, destinations, analytics, logs, and backups; avoid periodic copying without need. Offboarding must also cover data at subprocessors.
 
-### 20.8. Thay đổi nhà cung cấp hoặc mô hình xử lý
+### 20.8. Change Provider or Processing Model
 
-Nếu không thể chứng minh mức bảo vệ/điều kiện cần thiết cho một luồng có rủi ro cao, hãy xem **chọn region khác, processor khác, xử lý tại nguồn hoặc ngừng tính năng**. Privacy by Design có thể đòi hỏi thay thiết kế, không chỉ bổ sung một điều khoản.
+If required protection/conditions cannot be demonstrated for a high-risk flow, consider **choosing another region, another processor, processing at source, or discontinuing the feature**. Privacy by Design may require changing the design, not just adding a clause.
 
-## 21. Cloud region, data residency và control plane
+## 21. Cloud Region, Data Residency, and Control Plane
 
-### 21.1. “Region” trong console nghĩa là gì?
+### 21.1. What Does “Region” in the Console Mean?
 
-Một nhà cung cấp có thể cho chọn vùng primary database hoặc object storage, nhưng **identity service, billing, telemetry, crash reporting, CDN, key management, snapshot, remote support và disaster recovery** có cấu hình/địa điểm khác.
+A provider may let you select a region for the primary database or object storage, while **identity services, billing, telemetry, crash reporting, CDN, key management, snapshots, remote support, and disaster recovery** have different configurations/locations.
 
-### 21.2. Mẫu review cloud
+### 21.2. Cloud Review Template
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Primary storage | Vị trí thực của dữ liệu chính? |
-| Replica | Có cross-region replication mặc định không? |
-| Backup/DR | Snapshot và restore location? |
-| Compute | Workload xử lý và memory dump ở đâu? |
-| Control plane | Metadata và account info được xử lý ở đâu? |
-| Identity/support | Ai có thể truy cập từ xa, theo role nào? |
-| Monitoring | Log/trace/metrics được thu ở vùng nào? |
-| Network/CDN | IP/request data/cookie có được xử lý bởi bên khác không? |
-| AI/add-on | Prompt/feature/embedding được gửi đến service khác không? |
-| Subprocessor | Cloud provider dùng đối tác nào, thay đổi ra sao? |
+| Primary storage | Actual location of primary data? |
+| Replica | Is cross-region replication enabled by default? |
+| Backup/DR | Snapshot and restore locations? |
+| Compute | Where do processing workloads and memory dumps reside? |
+| Control plane | Where are metadata and account info processed? |
+| Identity/support | Who can access remotely, under which role? |
+| Monitoring | In which region are logs/traces/metrics collected? |
+| Network/CDN | Are IP/request data/cookies processed by another party? |
+| AI/add-on | Are prompts/features/embeddings sent to another service? |
+| Subprocessor | Which partners does the cloud provider use, and how do changes occur? |
 
-### 21.3. Không có một công tắc giải quyết tất cả
+### 21.3. No Single Switch Solves Everything
 
-Tắt replication giúp giới hạn một luồng nhưng không nhất thiết dừng support hoặc telemetry. Tắt logging có thể giảm PII thừa nhưng làm giảm khả năng điều tra; thiết kế tốt là **logging tối thiểu, phân quyền và theo đúng khu vực/retention được duyệt**, không tự tắt mọi bằng chứng.
+Disabling replication limits one flow but does not necessarily stop support or telemetry. Turning off logging reduces excess PII but impairs investigation; good design is **minimal, access-controlled logging in approved regions/retention**, not disabling all evidence.
 
-### 21.4. Remote admin từ nước khác
+### 21.4. Remote Admin from Another Country
 
-Xem service console, account role, quyền decrypt, quản trị key, screen sharing, session recording và khả năng export. Tách các hoạt động **truy cập xem**, **thao tác**, **sao chép** và **chia sẻ tiếp** để đánh giá rủi ro và pháp lý phù hợp.
+Examine service consoles, account roles, decrypt permissions, key management, screen sharing, session recording, and export capabilities. Separate **view access**, **operations**, **copying**, and **onward sharing** to properly assess risks and legal implications.
 
-## 22. SaaS, vendor và bên xử lý phụ
+## 22. SaaS, Vendors, and Subprocessors
 
-### 22.1. Một hợp đồng phải phản ánh hoạt động thực
+### 22.1. A Contract Must Reflect Actual Operations
 
-Một DPA/thỏa thuận xử lý dữ liệu hoặc cơ chế pháp lý tương ứng cần phản ánh **mục đích, loại dữ liệu, vai trò, chỉ dẫn, bảo mật, rights, incident, retention, kiểm tra và kết thúc** theo luật áp dụng. Không mặc định DPA của GDPR thay mọi nghĩa vụ của Việt Nam.
+A DPA/data processing agreement or equivalent legal mechanism must reflect **purposes, data types, roles, instructions, security, rights, incidents, retention, audits, and termination** under applicable law. Do not assume a GDPR DPA replaces all Vietnamese obligations.
 
-### 22.2. Due diligence cho transfer
+### 22.2. Due Diligence for Transfers
 
-| Chủ đề | Câu hỏi ưu tiên |
+| Topic | Priority Questions |
 | --- | --- |
-| Pháp nhân | Bên nhận chính và các pháp nhân thực tế được chia sẻ? |
-| Dịch vụ | Những tính năng nào có thể dùng dữ liệu cho mục đích riêng? |
-| Nơi xử lý | Data residency, log, backup, support và vùng DR? |
-| Subprocessor | Ai nhận tiếp, ở đâu, làm gì, thông báo thay đổi thế nào? |
-| Pháp luật | Điều kiện/cơ chế chuyển, quy định ngành và trách nhiệm? |
-| Bảo mật | IAM, encryption, key custody, monitoring, audit evidence? |
-| Quyền chủ thể | Truy cập, sửa, hạn chế, xóa/trả theo phạm vi ra sao? |
-| Retention | Các bản sao, training dataset, logs, backups giữ thế nào? |
-| Incident | Đầu mối, dữ liệu timeline, kênh phản hồi và hợp tác? |
-| Exit | Chuyển/trả dữ liệu, xác minh xóa và thu hồi quyền ra sao? |
+| Legal entity | Primary recipient and actual legal entities receiving data? |
+| Service | Which features may use data for independent purposes? |
+| Processing location | Data residency, logs, backups, support, and DR regions? |
+| Subprocessor | Who receives onward, where, doing what, how are changes notified? |
+| Law | Transfer conditions/mechanisms, sectoral rules, and responsibilities? |
+| Security | IAM, encryption, key custody, monitoring, audit evidence? |
+| Subject rights | Access, rectification, restriction, deletion/return within scope? |
+| Retention | How are copies, training datasets, logs, and backups kept? |
+| Incident | Points of contact, timeline data, response channels, and cooperation? |
+| Exit | How are data transfer/return, deletion verification, and access revocation handled? |
 
-### 22.3. Nhà cung cấp thay subprocessor
+### 22.3. Vendor Changing Subprocessors
 
-Một subprocessor mới ở nước thứ ba có thể tạo **onward transfer** hoặc thay đổi rủi ro/điều kiện. Quy trình cần nhận thông báo, so scope, đánh giá role/pháp lý, nơi xử lý, kiểm soát, quyền, cập nhật hợp đồng và data map, sau đó quyết định theo thẩm quyền.
+A new subprocessor in a third country may create an **onward transfer** or alter risks/conditions. Processes must receive notifications, check scope, assess roles/legality, processing locations, controls, rights, update contracts and data maps, and then decide under proper authority.
 
-### 22.4. Hợp đồng không tự thực thi
+### 22.4. Contracts Do Not Enforce Themselves
 
-Một điều khoản “data is processed only in approved regions” phải có **configuration, egress monitoring, support-access logs, vendor attestations hoặc audit evidence** tương ứng. Không chỉ lưu PDF hợp đồng và đánh dấu PASS.
+A clause “data is processed only in approved regions” must have corresponding **configuration, egress monitoring, support-access logs, vendor attestations, or audit evidence**. Do not just file the PDF contract and mark PASS.
 
-### 22.5. Vendor sử dụng AI training
+### 22.5. Vendor Using AI Training
 
-Nếu SaaS đổi điều khoản cho phép dùng input để huấn luyện model hoặc “product improvement”, đây có thể là hoạt động/purpose riêng cần review. Không tự gọi log hoặc model training là “xử lý kỹ thuật phụ trợ” để bỏ qua mục đích và bên nhận.
+If a SaaS changes terms to allow using inputs for model training or “product improvement,” this may constitute a separate activity/purpose requiring review. Do not label logs or model training as “ancillary technical processing” to bypass purpose and recipient controls.
 
-## 23. Quyền chủ thể, consent và xử lý sau chuyển
+## 23. Subject Rights, Consent, and Post-Transfer Processing
 
-### 23.1. Điều kiện chuyển không thay lựa chọn của chủ thể
+### 23.1. Transfer Conditions Do Not Replace Subject Choices
 
-Một cơ chế chuyển hợp lệ không tự cho phép sử dụng dữ liệu cho mọi mục đích. Nếu activity dựa trên consent, cần kiểm tra consent đúng mục đích/scope; với các hoạt động trên căn cứ khác, xác định điều kiện tương ứng. Không áp consent marketing vào mọi chức năng nền tảng.
+A valid transfer mechanism does not automatically authorize using data for every purpose. If an activity relies on consent, verify consent matches the specific purpose/scope; for activities on other bases, verify corresponding conditions. Do not apply marketing consent to every platform function.
 
-### 23.2. Quyền truy cập, sửa, hạn chế và xóa
+### 23.2. Rights to Access, Rectification, Restriction, and Deletion
 
-Khi người dùng thực hiện quyền hợp lệ, hệ thống phải biết dữ liệu thuộc các bên nhận nào và cách xử lý theo đúng vai trò, ngoại lệ và luật áp dụng. Không thể chỉ sửa database nội địa trong khi vendor ở nước ngoài còn bản sao/feature.
+When users exercise valid rights, the system must know which recipients hold the data and how to handle it according to roles, exceptions, and applicable laws. You cannot only fix the domestic database while a foreign vendor retains copies/features.
 
-### 23.3. Phân biệt trạng thái nhận và thực hiện
+### 23.3. Distinguish Receipt vs. Execution States
 
-| Trạng thái | Ý nghĩa | Không thể suy ra |
+| Status | Meaning | Cannot Infer |
 | --- | --- | --- |
-| SENT | Tổ chức đã gửi instruction | Bên nhận đã xử lý |
-| ACKNOWLEDGED | Vendor đã nhận instruction | Đã xóa/sửa dữ liệu |
-| EXECUTED | Vendor báo đã chạy tác vụ | Mọi bản sao đã xác minh |
-| PARTIAL | Có nơi chưa hoàn tất hoặc có ngoại lệ | Quyền được xử lý trọn vẹn |
-| VERIFIED | Đã đối chiếu theo tiêu chí/scope | Không tồn tại bất kỳ bản sao chưa biết trên toàn thế giới |
+| SENT | Organization sent the instruction | Recipient has processed it |
+| ACKNOWLEDGED | Vendor received the instruction | Data has been deleted/rectified |
+| EXECUTED | Vendor reported job completion | All copies have been verified |
+| PARTIAL | Some locations incomplete or subject to exceptions | Rights fulfilled completely |
+| VERIFIED | Reconciled against criteria/scope | No unknown copies exist anywhere in the world |
 
-### 23.4. Data deletion sau transfer
+### 23.4. Data Deletion After Transfer
 
-Xóa tại source không tự xóa tại importer, subprocessor, search index, cache, feature store, log, backup hoặc bản xuất thủ công. Cần quy trình phối hợp và **bằng chứng trong phạm vi khả thi**; retention hợp lệ của từng loại bản ghi phải được Privacy/Legal xác minh.
+Deleting at the source does not automatically delete at the importer, subprocessors, search indexes, caches, feature stores, logs, backups, or manual exports. Coordinated processes and **evidence within feasible scope** are needed; lawful retention of each record type must be verified by Privacy/Legal.
 
-### 23.5. Chủ thể không có tài khoản vẫn có quyền cần xem
+### 23.5. Subjects Without Accounts Still Have Rights to Consider
 
-Ví dụ dữ liệu người nhận hàng, người được nhắc trong ticket hay người giám hộ có thể được chuyển dù họ không đăng nhập hệ thống. Data inventory và quy trình quyền cần bao gồm họ, không chỉ danh sách user ID.
+For example, delivery recipients, individuals mentioned in tickets, or guardians may have their data transferred even if they do not log into the system. Data inventories and rights workflows must include them, not just user ID lists.
 
-## 24. Retention, restore và offboarding dữ liệu xuyên biên giới
+## 24. Retention, Restore, and Offboarding of Cross-Border Data
 
-### 24.1. Các nơi dễ bị bỏ sót
+### 24.1. Commonly Missed Locations
 
-- Snapshot cloud và disaster recovery ở khu vực khác.
-- Cache, search index, CDN logs và web analytics.
-- Hệ thống hỗ trợ kỹ thuật và file export theo ticket.
-- Queue và dead-letter queue chứa payload.
-- AI prompt/output/embedding/model checkpoint có thể liên kết cá nhân.
-- Subprocessor và dịch vụ giám sát lỗi.
-- Notebook, dashboard, BI extracts của nhóm ở nhiều quốc gia.
+- Cloud snapshots and disaster recovery in other regions.
+- Caches, search indexes, CDN logs, and web analytics.
+- Technical support systems and ticket file exports.
+- Queues and dead-letter queues holding payloads.
+- AI prompts/outputs/embeddings/model checkpoints linkable to individuals.
+- Subprocessors and error monitoring services.
+- Notebooks, dashboards, and BI extracts of teams across countries.
 
-### 24.2. Retention phụ thuộc mục đích và nghĩa vụ
+### 24.2. Retention Depends on Purpose and Obligations
 
-Đừng gán một hạn lưu chung cho mọi bản sao để đơn giản hóa bảng tính. Mỗi data category/storage cần **mục đích, thời hạn hoặc điều kiện xác định, người chịu trách nhiệm, quyền truy cập, cách xóa và ngoại lệ hợp lệ**.
+Do not assign one blanket retention limit to every copy to simplify a spreadsheet. Each data category/storage needs **a purpose, defined duration or criteria, accountable owner, access permissions, deletion method, and valid exceptions**.
 
-### 24.3. Tránh dữ liệu đã xóa bị tái sinh
+### 24.3. Preventing Deleted Data from Being Resurrected
 
-Restore backup cũ có thể đưa dữ liệu đã xóa/hạn chế hợp lệ trở lại. Cần restore guard, trạng thái/quy tắc phiên bản mới, giới hạn job replay và test trước khi phục hồi vào luồng vận hành.
+Restoring old backups can bring back lawfully deleted/restricted data. Restore guards, current state/rule replay, job replay limits, and testing before restoring into operational flows are required.
 
-### 24.4. Khi chấm dứt hợp đồng
+### 24.4. Upon Contract Termination
 
-1. Dừng luồng export mới, API/webhook và đồng bộ.
-2. Xác minh dữ liệu nào còn cần trả/migrate hợp lệ.
-3. Yêu cầu xử lý các bản sao theo hợp đồng và pháp luật.
-4. Thu hồi workload identity, token, key và quyền hỗ trợ.
-5. Kiểm tra subprocessor, logs, backup và các yêu cầu quyền chưa hoàn tất.
-6. Ghi bằng chứng và residual risk, không đóng khi mới có một email ACK.
+1. Stop new export flows, APIs/webhooks, and synchronization.
+2. Verify what data still needs to be validly returned/migrated.
+3. Request handling of copies per contract and law.
+4. Revoke workload identities, tokens, keys, and support permissions.
+5. Check subprocessors, logs, backups, and pending rights requests.
+6. Document evidence and residual risks; do not close upon a single ACK email.
 
-### 24.5. Migration có thể làm nhân đôi dữ liệu
+### 24.5. Migration Can Duplicate Data
 
-Khi chuyển cloud region hoặc vendor, dữ liệu có thể cùng tồn tại tại nguồn, đích và staging. Giai đoạn coexistence, rollback, TTL và xóa bản sao cũ cần được thiết kế trước; không dùng lý do migration để sao chép toàn bộ hồ sơ sang bất cứ nơi nào.
+When changing cloud regions or vendors, data may coexist at source, target, and staging. Coexistence windows, rollback, TTL, and deletion of old copies must be designed beforehand; do not use migration as an excuse to copy full profiles anywhere.
 
-## 25. Sự cố khi chuyển dữ liệu xuyên biên giới
+## 25. Incidents During Cross-Border Data Transfers
 
-Một sự cố có thể là truy cập trái phép vào cloud, gửi dữ liệu sai vùng, lộ key/credential, vendor chia sẻ cho subprocessor chưa được duyệt, dữ liệu nhạy cảm vào AI logs hoặc backup không được xóa. **Không cần có hacker mới có thể phát sinh sự cố quyền riêng tư**.
+An incident may be unauthorized cloud access, sending data to the wrong region, leaked keys/credentials, a vendor sharing with an unapproved subprocessor, sensitive data entering AI logs, or backups not being deleted. **A hacker is not required for a privacy incident to occur.**
 
-### Quy trình phản ứng
+### Response Process
 
-1. **Triage:** Phát hiện, thời điểm, loại hoạt động, hệ thống và nguồn tin.
-2. **Containment:** Giới hạn export/API/webhook, quyền hỗ trợ, credential hoặc subprocessor theo kế hoạch có thẩm quyền.
-3. **Bảo vệ bằng chứng tối thiểu:** Transfer ID, event, cấu hình region, actor, access logs, policy version.
-4. **Đánh giá dữ liệu:** Nhóm chủ thể, loại dữ liệu, khả năng bị truy cập/tiết lộ, số lượng ước tính có căn cứ.
-5. **Theo vết downstream:** Vendor, các khu vực, backup, logs, AI/model, subprocessor và file export.
-6. **Chuyển Privacy/Legal:** Xem nghĩa vụ xử lý sự cố, quyền cá nhân và báo cáo/thông báo theo các chế độ áp dụng.
-7. **Liên hệ bên nhận qua kênh hợp lệ:** Yêu cầu containment, xác minh, xóa/trả, hợp tác và cập nhật bằng chứng.
-8. **Khắc phục gốc:** Cập nhật IAM/egress, data map, hợp đồng, policy, transfer decision và test.
-9. **Đối chiếu kết quả:** Phân biệt những gì đã chặn, đã thực hiện, đã xác minh và chưa thể biết.
-10. **Ngăn tái diễn:** Review drift theo sự kiện, audit và người chịu trách nhiệm.
+1. **Triage:** Detection, timestamp, activity type, systems, and evidence source.
+2. **Containment:** Restrict exports/APIs/webhooks, support permissions, credentials, or subprocessors per an authorized plan.
+3. **Preserve minimal evidence:** Transfer ID, events, region configs, actors, access logs, policy versions.
+4. **Assess data:** Subject groups, data categories, likelihood of access/disclosure, substantiated estimated volume.
+5. **Trace downstream:** Vendors, regions, backups, logs, AI/models, subprocessors, and file exports.
+6. **Escalate to Privacy/Legal:** Review incident handling obligations, individual rights, and reporting/notification under applicable regimes.
+7. **Contact recipients through authorized channels:** Request containment, verification, deletion/return, cooperation, and evidence updates.
+8. **Root-cause remediation:** Update IAM/egress, data map, contracts, policies, transfer decisions, and tests.
+9. **Reconcile results:** Distinguish what was blocked, executed, verified, and cannot yet be known.
+10. **Prevent recurrence:** Event-driven drift reviews, audits, and accountable owners.
 
-### Không kết luận thiếu căn cứ
+### Do Not Make Unfounded Conclusions
 
-| Câu khẳng định | Cần xác minh |
+| Claim | Must Verify |
 | --- | --- |
-| “Vendor không nhận dữ liệu” | Có request thành công, timeout sau khi gửi, queue và server-side logs không? |
-| “Không ai tải xuống” | Audit có bao phủ đường xem, export, backup và support không? |
-| “Đã xóa dữ liệu ở nước ngoài” | Kết quả theo dataset, subprocessor, bản sao, ngoại lệ và backup ra sao? |
-| “Mã hóa nên không ảnh hưởng” | Ai giữ khóa, plaintext được giải mã ở đâu, credential có lộ không? |
-| “Đã chặn mọi luồng” | API, SDK, job, DR, logs và vendor subprocessor đã dừng chưa? |
+| “Vendor did not receive data” | Were there successful requests, post-send timeouts, queues, and server-side logs? |
+| “No one downloaded it” | Does auditing cover view paths, exports, backups, and support? |
+| “Data abroad has been deleted” | What are the outcomes across datasets, subprocessors, copies, exceptions, and backups? |
+| “Encrypted so no impact” | Who holds the keys, where is plaintext decrypted, were credentials exposed? |
+| “Blocked all flows” | Have APIs, SDKs, jobs, DR, logs, and vendor subprocessors all stopped? |
 
-### Nghĩa vụ báo cáo là quyết định pháp lý
+### Reporting Obligations Are a Legal Decision
 
-Không tự áp thời hạn của GDPR cho mọi sự cố tại Việt Nam, cũng không lấy một ngưỡng nội bộ để miễn nghĩa vụ luật. Ghi thời điểm phát hiện và chuyển những sự kiện có thể phải báo cáo cho người có thẩm quyền **ngay trong quy trình**, nhất là khi nhiều chế độ cùng áp dụng.
+Do not automatically apply GDPR timelines to every incident in Vietnam, nor use an internal threshold to waive statutory duties. Record the time of discovery and escalate potentially reportable events to competent personnel **immediately within the workflow**, especially when multiple regimes apply concurrently.
 
-## 26. Workflow ra quyết định trước khi mở hoặc thay đổi transfer
+## 26. Decision Workflow Before Opening or Modifying a Transfer
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu sản phẩm / dịch vụ"] --> B["Xác định dữ liệu, chủ thể,<br/>mục đích và pháp nhân"]
-    B --> C["Vẽ nguồn, đích, truy cập,<br/>bản sao và subprocessor"]
-    C --> D["Privacy/Legal:<br/>phạm vi luật và tiêu chí transfer"]
-    D --> E{"Đủ điều kiện xử lý<br/>và chuyển theo luật?"}
-    E -->|"Chưa rõ / chưa đạt"| X["Chặn luồng dữ liệu thật;<br/>giảm dữ liệu hoặc bổ sung điều kiện"]
+    A["Product / service need"] --> B["Identify data, subjects,<br/>purpose, and legal entities"]
+    B --> C["Map source, destination, access,<br/>copies, and subprocessors"]
+    C --> D["Privacy/Legal:<br/>applicable law scope and transfer criteria"]
+    D --> E{"Meets legal processing<br/>and transfer conditions?"}
+    E -->|"Unclear / unmet"| X["Block real data flow;<br/>reduce data or add conditions"]
     X --> D
-    E -->|"Đạt về mặt review"| F["Security/Data: thiết kế<br/>kiểm soát kỹ thuật"]
-    F --> G["Hồ sơ, hợp đồng,<br/>thủ tục và phê duyệt"]
-    G --> H{"Gate triển khai<br/>đã đạt?"}
-    H -->|"Không"| X
-    H -->|"Có"| I["Triển khai có giám sát<br/>đúng scope"]
-    I --> J["DSAR / retention / audit<br/>incident / review thay đổi"]
-    J --> K{"Mục đích, field, vùng,<br/>vendor hoặc luật đổi?"}
-    K -->|"Có"| C
-    K -->|"Không"| J
+    E -->|"Review passed"| F["Security/Data: design<br/>technical controls"]
+    F --> G["Dossiers, contracts,<br/>procedures, and approvals"]
+    G --> H{"Deployment gate<br/>passed?"}
+    H -->|"No"| X
+    H -->|"Yes"| I["Deploy with monitoring<br/>within scope"]
+    I --> J["DSAR / retention / audit<br/>incidents / change review"]
+    J --> K{"Purpose, fields, region,<br/>vendor, or law changed?"}
+    K -->|"Yes"| C
+    K -->|"No"| J
 ~~~
 
-### Phân biệt bốn loại quyết định
+### Distinguishing Four Decision Types
 
-| Kết quả | Nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| **APPROVED_FOR_SCOPE** | Đã review và đáp ứng điều kiện trong phạm vi được ghi nhận; không phải phê duyệt vĩnh viễn cho mọi dữ liệu |
-| **CONDITIONAL / PENDING** | Còn điều kiện, hồ sơ, bằng chứng hoặc kiểm soát cần giải quyết; không thực hiện phần luồng chưa được phép |
-| **REJECTED / BLOCKED** | Không có điều kiện/cơ chế phù hợp hoặc rủi ro không thể chấp nhận; cần thay thiết kế |
-| **REASSESSMENT_REQUIRED** | Hoạt động thay đổi đáng kể; dùng lại quyết định cũ có thể không hợp lệ |
+| **APPROVED_FOR_SCOPE** | Reviewed and meets conditions within the documented scope; not permanent approval for all data |
+| **CONDITIONAL / PENDING** | Outstanding conditions, dossiers, evidence, or controls to resolve; do not execute unapproved parts of the flow |
+| **REJECTED / BLOCKED** | No suitable condition/mechanism or unacceptable risk; redesign required |
+| **REASSESSMENT_REQUIRED** | Activity changed significantly; reusing the old decision may be invalid |
 
-### Không tự cho phép trong lúc chờ hồ sơ
+### Do Not Self-Permit While Waiting for Dossiers
 
-Các chế độ pháp luật có thể xác định thời điểm và thủ tục nộp hồ sơ khác nhau. **Vận hành chính sách nội bộ** nên yêu cầu review các điều kiện trước khi bắt đầu export dữ liệu thật; không giải thích một thời hạn nộp hồ sơ là cơ chế miễn mọi yêu cầu trong thời gian đó.
+Legal regimes may specify different filing timings and procedures. **Internal policy operations** should require reviewing conditions before starting exports of real data; do not interpret a filing deadline as a mechanism waiving all requirements during that window.
 
-## 27. Case study A — Nền tảng EdTech Việt Nam dùng cloud quốc tế
+## 27. Case Study A — Vietnamese EdTech Platform Using International Cloud
 
-### Bối cảnh
+### Context
 
-Một công ty cung cấp khóa học trực tuyến cho học viên tại Việt Nam. Database chứa email, lớp học, tiến độ, lịch sử hỗ trợ. Hạ tầng chính chạy ở một vùng cloud nước ngoài, log phục vụ phát hiện lỗi được gửi tới vùng thứ hai và đội vendor có hỗ trợ từ xa.
+A company provides online courses to learners in Vietnam. The database holds emails, classes, progress, and support history. Primary infrastructure runs in a foreign cloud region, error-detection logs are sent to a second region, and the vendor team provides remote support.
 
-### 27.1. Các luồng cần phân biệt
+### 27.1. Flows to Distinguish
 
-| Luồng | Dữ liệu | Đánh giá cần làm |
+| Flow | Data | Assessment Required |
 | --- | --- | --- |
-| App → primary DB ngoại quốc | Tài khoản, tiến độ | Kiểm tra điều kiện và trường hợp theo Điều 20 VN nếu áp dụng |
-| DB → backup region khác | Snapshot | Thêm destination và transfer downstream vào inventory |
-| App → observability vendor | Logs/IP/request ID | Kiểm tra log có PII, retention, nơi xử lý |
-| Vendor remote support → console | Dữ liệu có thể được xem | Vai trò nhân sự/pháp nhân, quyền, địa điểm, bằng chứng |
-| Analytics API → bên khác | Event/đặc trưng | Purpose, fields, recipient, pháp lý riêng |
+| App → foreign primary DB | Account, progress | Check conditions and cases under VN Article 20 if applicable |
+| DB → backup in another region | Snapshots | Add destination and downstream transfer to inventory |
+| App → observability vendor | Logs/IP/request ID | Check if logs have PII, retention, processing location |
+| Vendor remote support → console | Viewable data | Staff/legal entity roles, permissions, location, evidence |
+| Analytics API → another party | Events/features | Purpose, fields, recipient, separate legal basis |
 
-### 27.2. Phương án giảm dữ liệu
+### 27.2. Data Reduction Options
 
-- Giới hạn field và xử lý vùng được đánh giá, không tự đồng bộ cả profile vào telemetry.
-- Redact request body và các token khỏi log.
-- Tách credential, JIT remote support, audit session phù hợp.
-- Chỉ dùng analytics aggregate/synthetic khi đáp ứng nhu cầu.
-- Đánh giá subprocessor, backup region, restore và thời hạn lưu.
+- Restrict fields and process in evaluated regions; avoid auto-syncing full profiles into telemetry.
+- Redact request bodies and tokens from logs.
+- Separate credentials, JIT remote support, and appropriate session auditing.
+- Use aggregate/synthetic analytics only when meeting needs.
+- Assess subprocessors, backup regions, restore, and retention durations.
 
-### 27.3. Bộ hồ sơ đầu ra
+### 27.3. Output Documentation Package
 
-Data flow + vendor register + transfer assessment theo luật áp dụng + risk review + hợp đồng/biện pháp + các bằng chứng cấu hình region/backup/support. Privacy/Legal đánh giá thủ tục/hồ sơ theo Việt Nam và những luật khác nếu liên quan; Security xác minh kiểm soát kỹ thuật.
+Data flow + vendor register + transfer assessment under applicable laws + risk review + contracts/measures + configuration evidence for regions/backups/support. Privacy/Legal assesses procedures/dossiers under Vietnam and other laws if relevant; Security verifies technical controls.
 
-### 27.4. Test chấp nhận
+### 27.4. Acceptance Tests
 
-Không có event thừa PII đi vào log khu vực khác; quyền hỗ trợ chỉ truy cập đúng tenant/case; backup nằm trong vùng được duyệt; khi đổi region/subprocessor, hoạt động được review; quyền chủ thể có đường xử lý tại vendor.
+No excess PII events enter logs in other regions; support permissions access only the proper tenant/case; backups stay in approved regions; when region/subprocessor changes, the activity is reviewed; subject rights have execution paths at the vendor.
 
-**Bài học:** Một ứng dụng có giao diện Việt Nam và database “ở một region” vẫn cần hiểu **toàn bộ data lifecycle**, không chỉ đường lưu chính.
+**Lesson:** An application with a Vietnamese UI and a database “in one region” still requires understanding the **entire data lifecycle**, not just the primary storage path.
 
-## 28. Case study B — Nhân viên hỗ trợ từ xa và pháp nhân nhận dữ liệu
+## 28. Case Study B — Remote Support Staff and Data-Receiving Legal Entities
 
-### Bối cảnh
+### Context
 
-Một tổ chức có hệ thống dữ liệu khách tại EU. Một nhân viên cùng pháp nhân đi công tác sang nước thứ ba và mở hệ thống từ xa. Trong tình huống khác, một nhà thầu hỗ trợ thuộc công ty ngoài EU truy cập để giải quyết ticket.
+An organization has customer data systems in the EU. An employee of the same legal entity travels to a third country and accesses the system remotely. In another situation, a support contractor belonging to a non-EU company accesses the system to resolve a ticket.
 
-### Hai hoạt động có thể khác nhau
+### Two Activities May Differ
 
-| Yếu tố | Nhân viên cùng pháp nhân | Nhà thầu thuộc pháp nhân khác |
+| Factor | Employee of Same Legal Entity | Contractor of Another Legal Entity |
 | --- | --- | --- |
-| Người truy cập | Nhân viên của exporter | Người của đơn vị khác |
-| Vai trò và quan hệ | Không mặc nhiên có importer khác | Có thể có importer riêng |
-| GDPR Chương V | Cần đánh giá theo ba tiêu chí EDPB, có thể không đủ tiêu chí transfer | Có thể đáp ứng tiêu chí nếu những điều kiện khác cùng đúng |
-| Rủi ro thực tế | Thiết bị, network, quyền, shoulder surfing, tải dữ liệu | Hợp đồng, chỉ dẫn, quyền, audit và onward transfer |
-| Luật khác | Vẫn cần xem | Vẫn cần xem |
+| Accessor | Employee of exporter | Personnel of another entity |
+| Role and relationship | Not automatically a different importer | May have a separate importer |
+| GDPR Chapter V | Assess against the three EDPB criteria; may not meet transfer criteria | May meet criteria if other conditions also hold |
+| Practical risks | Device, network, permissions, shoulder surfing, downloads | Contract, instructions, permissions, audit, and onward transfer |
+| Other laws | Still must review | Still must review |
 
-### Những gì không được suy ra
+### What Must Not Be Inferred
 
-Không nói “nhân viên ở nước ngoài luôn là GDPR transfer”, nhưng cũng **không** nói “không phải GDPR Chapter V nên không có trách nhiệm bảo vệ”. Tổ chức vẫn cần xem luật và rủi ro liên quan đến truy cập từ xa, thiết bị, việc tải file, log và khả năng tiếp cận của các bên khác.
+Do not say “an employee abroad is always a GDPR transfer,” nor **say** “not GDPR Chapter V so no protection responsibilities exist.” The organization must still examine laws and risks relating to remote access, devices, file downloads, logs, and accessibility by other parties.
 
-### Hành động kiểm soát
+### Control Actions
 
-1. Chặn copy/download ngoài mục đích, tách quyền xem và export.
-2. Thiết lập identity/MFA, device posture và access JIT khi phù hợp.
-3. Ghi audit metadata tối thiểu, có review hành vi.
-4. Với nhà thầu, xác minh pháp nhân, vai trò, hợp đồng, nơi xử lý và quyền của subject.
-5. Xác minh phạm vi từng luật trước khi kết luận có transfer theo cơ chế tương ứng.
+1. Block copying/downloading outside purpose; separate view and export permissions.
+2. Enforce identity/MFA, device posture, and JIT access where appropriate.
+3. Log minimal audit metadata with behavior review.
+4. For contractors, verify legal entity, role, contract, processing location, and subject rights.
+5. Verify the scope of each law before concluding whether a transfer exists under the respective mechanism.
 
-### Bài học
+### Lesson
 
-**Ranh giới pháp nhân và hoạt động** có thể quan trọng không kém vị trí địa lý. Kiểm soát an ninh vẫn cần ngay cả khi một cơ chế chuyển cụ thể không bị kích hoạt.
+**Legal entity boundaries and activities** can be as important as geographic location. Security controls remain necessary even when a specific transfer mechanism is not triggered.
 
-## 29. Case study C — Hồ sơ người lao động trên HR cloud
+## 29. Case Study C — Employee Records on HR Cloud
 
-### Bối cảnh
+### Context
 
-Doanh nghiệp Việt Nam lưu dữ liệu nhân sự của người lao động đang làm việc trên một SaaS HR đặt ở nước ngoài. Cùng nền tảng có thể chứa hồ sơ ứng viên chưa tuyển, người phụ thuộc và thông tin nhà thầu. SaaS có tính năng AI phân tích năng suất và nhiều subprocessor.
+A Vietnamese enterprise stores HR data of active employees on an HR SaaS located abroad. The same platform may hold records of unhired applicants, dependents, and contractors. The SaaS has an AI productivity-analysis feature and multiple subprocessors.
 
-### 29.1. Điểm pháp lý cần phân định
+### 29.1. Legal Points to Distinguish
 
-Khoản 6 Điều 20 Luật 91/2025/QH15 nêu trường hợp liên quan **cơ quan, tổ chức lưu trữ dữ liệu cá nhân của người lao động thuộc cơ quan, tổ chức đó trên dịch vụ điện toán đám mây** trong nhóm trường hợp không phải thực hiện quy định về **đánh giá tác động chuyển dữ liệu cá nhân xuyên biên giới**.
+Clause 6 Article 20 of Law 91/2025/QH15 lists cases relating to **agencies and organizations storing personal data of their own employees on cloud computing services** among cases exempt from **cross-border personal data transfer impact assessment** provisions.
 
-Không tự mở rộng từ ví dụ này sang:
+Do not automatically extend this example to:
 
-- Mọi dữ liệu ứng viên, nhà thầu, người phụ thuộc hoặc bên thứ ba.
-- Mọi hoạt động phân tích, AI training, quảng cáo và chuyển tiếp.
-- Mọi nghĩa vụ khác về quyền, mục đích, bảo mật, hợp đồng và thông báo.
+- All applicant, contractor, dependent, or third-party data.
+- All analytics, AI training, advertising, and onward transfer activities.
+- All other obligations on rights, purpose, security, contracts, and transparency notices.
 
-Phạm vi cụ thể của ngoại lệ và các quy định hướng dẫn cần được Legal/Privacy đánh giá.
+The exact scope of exemptions and implementing regulations must be assessed by Legal/Privacy.
 
-### 29.2. Câu hỏi thẩm định
+### 29.2. Assessment Questions
 
-| Câu hỏi | Hành động |
+| Question | Action |
 | --- | --- |
-| Dữ liệu thuộc nhóm nào? | Phân loại người lao động/ứng viên/người khác |
-| SaaS chỉ lưu hay còn phân tích dùng mục đích riêng? | Tách activity, điều kiện và vai trò |
-| Vendor giữ dữ liệu ở đâu? | Data flow chính, backup, support, subprocessor |
-| Có data fields nhạy cảm? | Đánh giá riêng theo luật |
-| Có quyền của nhân viên? | Truy cập/sửa/hạn chế/xóa theo phạm vi |
-| Có biến đổi về cách dùng dữ liệu? | Change review và cập nhật hồ sơ tương ứng |
+| Which group does the data belong to? | Classify employees/applicants/others |
+| Does SaaS only store, or also analyze for independent purposes? | Separate activities, conditions, and roles |
+| Where does the vendor hold data? | Main data flow, backups, support, subprocessors |
+| Are there sensitive data fields? | Separate assessment under law |
+| Are employee rights supported? | Access/rectification/restriction/deletion within scope |
+| Are there changes in how data is used? | Change review and corresponding dossier updates |
 
-### 29.3. Kết luận
+### 29.3. Conclusion
 
-Một **ngoại lệ đối với thủ tục đánh giá tác động** là phạm vi hẹp; nó không biến một nền tảng HR quốc tế thành không có rủi ro. Đặc biệt, các hoạt động AI/analytics cần được xác định mục đích, trách nhiệm và điều kiện riêng.
+An **exemption from the impact assessment procedure** has narrow scope; it does not make an international HR platform risk-free. In particular, AI/analytics activities require separate purpose, accountability, and condition determinations.
 
-## 30. Case study D — AI SaaS và dữ liệu hỗ trợ khách hàng
+## 30. Case Study D — AI SaaS and Customer Support Data
 
-### Bối cảnh
+### Context
 
-Đội Support tại Việt Nam gửi ticket qua API tới AI SaaS ở nước ngoài để tóm tắt. Ticket có tên, email, thông tin thanh toán, lời nhắn tự do và dữ liệu về người không trực tiếp có tài khoản. Vendor muốn dùng prompt để cải thiện model, còn log API và model checkpoint có thể lưu ở các vùng khác.
+Support in Vietnam sends tickets via API to a foreign AI SaaS for summarization. Tickets contain names, emails, payment information, free-form messages, and data about persons without direct accounts. The vendor wants to use prompts to improve the model, while API logs and model checkpoints may be stored in different regions.
 
-### 30.1. Bản đồ dữ liệu
+### 30.1. Data Map
 
 ~~~mermaid
 flowchart LR
     A["Ticket system VN"] --> B["Minimization / Policy gate"]
-    B --> C["AI API nước ngoài"]
+    B --> C["Foreign AI API"]
     C --> D["Inference service"]
     C --> L[("Prompt/API logs")]
     D --> O["Summary output"]
-    D -.-> M[("Model training<br/>nếu được bật")]
+    D -.-> M[("Model training<br/>if enabled")]
     L -.-> S["Logging subprocessor"]
     O --> A
 ~~~
 
-### 30.2. Những câu hỏi cần xử lý trước
+### 30.2. Questions to Resolve First
 
-1. Có cần gửi raw ticket, ảnh, giấy tờ và toàn bộ cuộc trò chuyện không?
-2. Dữ liệu thuộc những chủ thể nào, có loại nhạy cảm hoặc trẻ em không?
-3. Mục đích inference khác training/model improvement như thế nào?
-4. Vai trò vendor và subprocessor với input, output, logs, embeddings là gì?
-5. Khu vực lưu, xử lý, hỗ trợ và backup có được công bố/kiểm soát không?
-6. Hoạt động có thuộc định nghĩa chuyển theo các luật áp dụng không?
-7. Những cơ chế, hồ sơ, hợp đồng và phê duyệt nào cần được xem?
-8. Có đáp ứng quyền truy cập/sửa/xóa hoặc quy tắc lưu dữ liệu theo phạm vi không?
+1. Is it necessary to send raw tickets, images, ID documents, and full conversations?
+2. Which data subjects does the data belong to; are there sensitive categories or children?
+3. How does the inference purpose differ from training/model improvement?
+4. What are the vendor and subprocessor roles regarding inputs, outputs, logs, and embeddings?
+5. Are storage, processing, support, and backup regions disclosed/controlled?
+6. Does the activity fall under the transfer definitions of applicable laws?
+7. Which mechanisms, dossiers, contracts, and approvals must be reviewed?
+8. Are rights of access/rectification/deletion or retention rules met within scope?
 
-### 30.3. Phương án giảm rủi ro
+### 30.3. Risk Reduction Options
 
-- Dùng synthetic tickets để thử tích hợp và đo chất lượng ban đầu.
-- Chỉ gửi nội dung cần tóm tắt; che/loại thông tin thừa, phân vùng nội dung nhạy cảm.
-- Tắt hoặc giới hạn data training khi không có cơ sở/điều kiện được đánh giá.
-- Giới hạn token, recipient, model endpoint, logs và access; kiểm tra cấu hình thật.
-- Có hợp đồng, điều kiện chuyển và quy trình xóa input/output/dẫn xuất tương ứng.
-- Kiểm tra AI model có ghi nhớ hoặc tiết lộ dữ liệu nguồn trong phạm vi phù hợp.
+- Use synthetic tickets to test integration and measure baseline quality.
+- Send only content needed for summarization; mask/strip excess info and partition sensitive content.
+- Disable or restrict data training when no assessed basis/condition exists.
+- Limit tokens, recipients, model endpoints, logs, and access; verify live configuration.
+- Establish contracts, transfer conditions, and deletion processes for inputs/outputs/derivatives.
+- Check whether the AI model memorizes or exposes source data within appropriate scope.
 
-### 30.4. Điểm học tập
+### 30.4. Learning Point
 
-Một request inference ngắn cũng có thể **là hoạt động xử lý và chuyển dữ liệu cần đánh giá**, bất kể vendor tuyên bố “không lưu data quá lâu”. Không dùng HTTPS hoặc tên sản phẩm AI như căn cứ pháp lý.
+Even a short inference request can **be a processing and data transfer activity requiring assessment**, regardless of vendor claims that they “do not retain data long.” Do not use HTTPS or the AI product name as a legal basis.
 
-## 31. RACI và trách nhiệm khi chuyển dữ liệu
+## 31. RACI and Responsibilities in Data Transfers
 
-RACI: **R = người thực hiện; A = người chịu trách nhiệm cuối cho nhiệm vụ; C = người cần tham vấn; I = người nhận thông tin**. Bảng là mẫu, cần tùy chỉnh theo tổ chức và tách quyết định khi có nhiều trách nhiệm khác nhau.
+RACI: **R = Responsible (executes); A = Accountable (final accountability for task); C = Consulted; I = Informed**. This table is a template to customize per organization and split decisions where multiple accountabilities exist.
 
-| Công việc | Business/Data Owner | Privacy/Legal | Security | Platform/Data Engineering | Vendor Management | Operations |
+| Task | Business/Data Owner | Privacy/Legal | Security | Platform/Data Engineering | Vendor Management | Operations |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác định mục đích, trường và chủ thể | A/R | C | C | C | I | I |
-| Xác định luật áp dụng và cơ chế/điều kiện chuyển | C | A/R | C | C | C | I |
-| Đánh giá hồ sơ/thủ tục và ngoại lệ pháp lý | C | A/R | C | I | R hỗ trợ bằng chứng | I |
-| Vẽ data flow, region, backup và access | C | C | C | A/R | R lấy thông tin vendor | C |
-| Threat modeling và security standard | C | C | A/R | R triển khai | C | C |
-| Xác minh role, DPA và subprocessor | C | A về nội dung pháp lý | C | C | R điều phối | I |
-| Triển khai IAM, egress, key, logs | I | C | A về tiêu chuẩn bảo mật | R | C | R phần vận hành |
-| Kiểm thử controls/flow thực | C | C | A về security test | R | C | R hỗ trợ |
-| Quyết định scope nghiệp vụ của tính năng | A/R | C về điều kiện | C | C | I | I |
-| Incident triage kỹ thuật | I | C | A/R | R | R liên hệ vendor | R |
-| Quyết định nghĩa vụ báo cáo pháp lý | C | A/R | C evidence | C | C | I |
-| Xác minh quyền chủ thể tại downstream | C | A về phạm vi quyền | C | R thao tác | R điều phối vendor | R theo dõi |
-| Kết thúc quan hệ và thu hồi dữ liệu | A về nhu cầu kinh doanh | A về yêu cầu pháp lý riêng | C | R phần kỹ thuật | R điều phối | R phần hạ tầng |
+| Define purpose, fields, and subjects | A/R | C | C | C | I | I |
+| Identify applicable law and transfer mechanism/conditions | C | A/R | C | C | C | I |
+| Assess legal dossiers/procedures and exemptions | C | A/R | C | I | R evidence support | I |
+| Map data flows, regions, backups, and access | C | C | C | A/R | R gather vendor info | C |
+| Threat modeling and security standards | C | C | A/R | R implementation | C | C |
+| Verify roles, DPA, and subprocessors | C | A on legal content | C | C | R coordination | I |
+| Implement IAM, egress, keys, logs | I | C | A on security standards | R | C | R operational part |
+| Test live controls/flows | C | C | A on security tests | R | C | R support |
+| Decide business scope of feature | A/R | C on conditions | C | C | I | I |
+| Technical incident triage | I | C | A/R | R | R vendor contact | R |
+| Decide legal reporting obligations | C | A/R | C evidence | C | C | I |
+| Verify subject rights downstream | C | A on rights scope | C | R execution | R vendor coordination | R tracking |
+| Terminate relationship and reclaim data | A on business need | A on separate legal reqs | C | R technical part | R coordination | R infra part |
 
-**Cần tránh hai người A cho cùng một quyết định trong RACI chính thức:** Ví dụ tách “phê duyệt kết thúc dịch vụ” khỏi “xác minh nghĩa vụ giữ/xóa” và “thực thi kiểm soát hạ tầng”. RACI không có quyền thay pháp luật hay hợp đồng.
+**Avoid having two Accountable (A) owners for the same decision in a formal RACI:** For instance, separate “approve service termination” from “verify retention/deletion obligations” and “execute infrastructure controls.” RACI has no authority to override law or contracts.
 
-## 32. Mẫu transfer inventory và hồ sơ phê duyệt
+## 32. Sample Transfer Inventory and Approval Record
 
-Mẫu YAML dưới đây **chỉ để minh họa**, không phải hồ sơ đánh giá tác động chính thức theo pháp luật Việt Nam, biểu mẫu SCC hay DPIA. Nó không chứa thông tin người thật. Trạng thái PENDING nghĩa là **chưa cho phép sử dụng dữ liệu cá nhân thật** trong hoạt động đang đề xuất.
+The YAML sample below is **for illustration only**, not an official impact assessment dossier under Vietnamese law, an SCC form, or a DPIA. It contains no real personal information. PENDING status means **real personal data is not yet permitted** in the proposed activity.
 
 ~~~yaml
 transfer_id: "TR-DEMO-EDTECH-001"
-title: "Lưu trữ tiến độ học trên cloud khu vực nước ngoài"
+title: "Storing learning progress on foreign region cloud"
 service: "SECURITY_DATA_PROTECTION_PRIVACY"
 activity:
   purpose_id: "P-LEARNING-SERVICE"
   business_owner: "Learning Product"
   data_owner: "Education Data Steward"
-  description: "Lưu và truy xuất tiến độ học viên"
+  description: "Store and retrieve learner progress"
   legal_processing_conditions_ref: "PENDING"
 parties:
   exporter_ref: "VN-LEARNING-CONTROLLER"
@@ -1001,18 +1001,18 @@ change_triggers:
   - "incident_or_rights_request_failure"
 ~~~
 
-### Cách đọc mẫu
+### How to Read the Template
 
-1. Định danh transfer/activity để không nhầm với hoạt động khác cùng vendor.
-2. Lưu **quốc gia hoặc khu vực thực được chứng minh**, không dùng địa chỉ trụ sở vendor làm nơi lưu mặc định.
-3. Pháp luật Việt Nam/GDPR được **screening riêng**, có trường not applicable nếu review có căn cứ.
-4. Không coi thiếu thông tin subprocessor là “không có subprocessor”.
-5. Hồ sơ ở đây là **control register vận hành**, phải liên kết tới thủ tục/phụ lục/hồ sơ chính thức do Legal thực hiện nếu luật yêu cầu.
-6. Hạn chế quyền truy cập register, đặc biệt với thông tin cấu hình bảo mật, danh sách bên nhận và contact; không nhập PII thô.
+1. Identify the transfer/activity so it is not confused with other activities using the same vendor.
+2. Record the **actual proven country or region**, not the vendor’s headquarters address as a default storage location.
+3. Vietnamese law and GDPR undergo **separate screening**, with a not-applicable field if substantiated by review.
+4. Do not treat missing subprocessor info as “no subprocessors.”
+5. This record is an **operational control register** and must link to formal procedures/annexes/dossiers executed by Legal if required by law.
+6. Restrict register access, especially security config details, recipient lists, and contacts; do not enter raw PII.
 
-## 33. Pseudocode: cổng kiểm soát chuyển dữ liệu
+## 33. Pseudocode: Data Transfer Control Gate
 
-Một **transfer gate** có thể ngăn việc xuất dữ liệu sang recipient hoặc region chưa được phê duyệt. Gate kỹ thuật không tự quyết luật; nó thực thi **quyết định đã được phê duyệt và có phiên bản**.
+A **transfer gate** can prevent exporting data to an unapproved recipient or region. The technical gate does not decide the law itself; it enforces **an approved, versioned decision**.
 
 ~~~typescript
 type TransferIntent = {
@@ -1084,327 +1084,327 @@ async function exportApprovedData(
     return { status: "NOT_EXPORTED" };
   }
 
-  // Thiết kế production phải xử lý thay đổi phiên bản/race gần lúc gửi.
-  // Chỉ xuất dữ liệu theo projection và recipient được duyệt.
+  // Production design must handle version changes/races near send time.
+  // Only export data per approved projection and recipient.
   return executeScopedExportWithVersionCheck(
     workload, intent, decision.approvalVersion
   );
 }
 ~~~
 
-### Những giới hạn không được bỏ qua
+### Limitations That Must Not Be Overlooked
 
-- Các hàm giả định như **loadActiveTransferApproval** phải tham chiếu tới quyết định pháp lý/quản trị thật, không thể suy ra tự động từ country code.
-- Một tên destination hợp lệ không đủ: kiểm tra identity, DNS/IP, endpoint, region và actual egress phù hợp kiến trúc.
-- Điều kiện theo mục đích có thể đổi giữa lúc enqueue và lúc gửi; cần recheck ở điểm side effect.
-- Nếu hoạt động cần xét consent hoặc hạn chế xử lý, logic phải có scope/phiên bản; không dùng một boolean cho mọi mục đích.
-- Chưa mô tả transaction, retry, idempotency, token, IAM, SSRF, legal filing, DPIA hoặc TIA thật. Code chỉ biểu diễn mô hình phê duyệt.
-- Không đặt điều kiện chuyển dựa trên một file YAML do developer tự sửa rồi tự duyệt; cần quy trình quyền và audit độc lập.
+- Hypothetical functions like **loadActiveTransferApproval** must reference real legal/governance decisions and cannot be inferred automatically from country codes.
+- A valid destination name is insufficient: verify identity, DNS/IP, endpoint, region, and actual egress matching the architecture.
+- Purpose-based conditions can change between enqueue time and send time; recheck at the side-effect point.
+- If the activity requires checking consent or processing restrictions, logic must be scoped/versioned; do not use a single boolean for all purposes.
+- Real transactions, retries, idempotency, tokens, IAM, SSRF, legal filings, DPIAs, or TIAs are not described here. The code only illustrates an approval model.
+- Do not base transfer conditions on a YAML file that developers can self-edit and self-approve; independent permission and audit workflows are required.
 
-## 34. Bộ kiểm thử luồng chuyển xuyên biên giới
+## 34. Cross-Border Transfer Flow Test Suite
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| XBT-01 | Dataset synthetic theo contract tới vùng được duyệt | Luồng thử hoạt động, ghi audit phù hợp |
-| XBT-02 | Export dữ liệu thật khi chưa có review | Bị chặn/đưa review |
-| XBT-03 | Workload đổi destination bằng tham số | Không chuyển tới đích chưa duyệt |
-| XBT-04 | Thêm trường email/ID ngoài allowlist | Chặn dữ liệu thừa |
-| XBT-05 | SDK mới gửi IP, URL, device ID | Phát hiện/đánh giá trước triển khai |
-| XBT-06 | API token staging gọi vendor production | Từ chối hoặc không có quyền |
-| XBT-07 | Worker sai tenant/subject | Không xuất nhầm dữ liệu |
-| XBT-08 | Bật replica cross-region ngoài register | Drift detection và review |
-| XBT-09 | Bật DR failover sang vùng chưa đánh giá | Gate/cảnh báo/kiểm soát xử lý phù hợp |
-| XBT-10 | Vendor mới thêm subprocessor | Change review trước luồng mới theo điều kiện áp dụng |
-| XBT-11 | Remote support account mở quyền export toàn tenant | Kiểm soát least privilege, alert |
-| XBT-12 | Log error chứa request body của học viên | Redaction và kiểm tra log |
-| XBT-13 | AI API có chế độ training mặc định mới | Review và chặn mục đích chưa duyệt |
-| XBT-14 | Dữ liệu đã hash còn liên kết được | Review không gọi nhầm là anonymous |
-| XBT-15 | Cloud provider đổi vùng lưu backup | Có bằng chứng và reassessment |
-| XBT-16 | Transfer policy service timeout | Không fail-open cho luồng chưa xác minh |
-| XBT-17 | Consent thay đổi khi event nằm trong queue | Recheck trước chuyển nếu hoạt động dựa consent |
-| XBT-18 | DLQ replay một event đã cũ | Không tạo xử lý trái phạm vi |
-| XBT-19 | User yêu cầu xóa và vendor ACK | Không tự đánh dấu VERIFIED |
-| XBT-20 | Vendor xóa kho chính nhưng subprocessor báo lỗi | Trạng thái PARTIAL và escalation |
-| XBT-21 | Restore snapshot cũ | Không tái sinh dữ liệu đã xử lý xóa/hạn chế hợp lệ |
-| XBT-22 | Vendor offboard nhưng key còn hoạt động | Phát hiện và thu hồi |
-| XBT-23 | Contract nói lưu vùng A, log thấy gửi vùng B | Điều tra data residency drift |
-| XBT-24 | One-time migration copy cả full production dump | Review necessity, minimization, TTL và quyền |
-| XBT-25 | Trường free-text chứa dữ liệu người thứ ba | Không xuất ngoài phạm vi đã duyệt |
-| XBT-26 | Một subprocessor từ chối cung cấp danh sách nơi xử lý | Giữ UNKNOWN; không tự PASS |
-| XBT-27 | Thiếu evidence về remote support | Trạng thái chưa xác minh có owner |
-| XBT-28 | Vendor API trả timeout sau khi nhận | Không kết luận thất bại, reconcile |
-| XBT-29 | Chính sách pháp lý hoặc vùng xử lý thay đổi | Có trigger review và update hồ sơ |
-| XBT-30 | Chứng nhận bảo mật còn hạn nhưng scope không bao gồm AI add-on | Review tính phù hợp, không suy từ chứng nhận |
-| XBT-31 | Tập aggregation có nhóm một cá nhân | Kiểm tra suy luận/tái nhận diện |
-| XBT-32 | Người dùng không có account yêu cầu quyền với dữ liệu đã gửi | Có quy trình xác minh và phối hợp downstream |
-| XBT-33 | Nhân viên đi công tác dùng cùng pháp nhân | Review GDPR criteria đúng và vẫn kiểm soát remote access |
-| XBT-34 | Một sự cố chuyển sai vùng đã xảy ra | Containment, evidence, pháp lý và downstream |
-| XBT-35 | Policy cho phép purpose A nhưng job dùng purpose B | Không dùng lại quyền/cơ chế tự động |
-| XBT-36 | Export qua bản tải về thủ công thay vì API | Cùng nguyên tắc scope, region, owner và audit |
+| XBT-01 | Synthetic dataset per contract to an approved region | Test flow works, appropriate audit recorded |
+| XBT-02 | Export real data without prior review | Blocked/routed to review |
+| XBT-03 | Workload alters destination via parameter | Does not transfer to unapproved destination |
+| XBT-04 | Add email/ID field outside allowlist | Excess data blocked |
+| XBT-05 | New SDK sends IP, URL, device ID | Detected/assessed before deployment |
+| XBT-06 | Staging API token calls production vendor | Rejected or lacks permission |
+| XBT-07 | Worker has wrong tenant/subject | Does not export wrong data |
+| XBT-08 | Enable cross-region replica outside register | Drift detection and review |
+| XBT-09 | Enable DR failover to unassessed region | Appropriate gate/alert/processing control |
+| XBT-10 | Vendor adds new subprocessor | Change review before new flow under applicable conditions |
+| XBT-11 | Remote support account enables full-tenant export | Least privilege control, alert |
+| XBT-12 | Error log contains learner request body | Redaction and log verification |
+| XBT-13 | AI API introduces new default training mode | Review and block unapproved purpose |
+| XBT-14 | Hashed data remains linkable | Review does not mislabel as anonymous |
+| XBT-15 | Cloud provider changes backup storage region | Evidence obtained and reassessment performed |
+| XBT-16 | Transfer policy service times out | Does not fail-open for unverified flows |
+| XBT-17 | Consent changes while event sits in queue | Rechecked before transfer if activity relies on consent |
+| XBT-18 | DLQ replays a stale event | Does not create out-of-scope processing |
+| XBT-19 | User requests deletion and vendor ACKs | Not automatically marked VERIFIED |
+| XBT-20 | Vendor deletes primary store but subprocessor fails | PARTIAL status and escalation |
+| XBT-21 | Restore old snapshot | Does not resurrect lawfully deleted/restricted data |
+| XBT-22 | Vendor offboarded but keys remain active | Detected and revoked |
+| XBT-23 | Contract specifies region A, logs show sent to region B | Investigate data residency drift |
+| XBT-24 | One-time migration copies entire full production dump | Review necessity, minimization, TTL, and permissions |
+| XBT-25 | Free-text field contains third-party data | Not exported outside approved scope |
+| XBT-26 | Subprocessor refuses to disclose processing locations | Keep UNKNOWN; do not auto-PASS |
+| XBT-27 | Missing evidence for remote support | Unverified status with assigned owner |
+| XBT-28 | Vendor API returns timeout after receipt | Do not conclude failure; reconcile |
+| XBT-29 | Legal policy or processing region changes | Triggers review and dossier update |
+| XBT-30 | Security cert valid but scope excludes AI add-on | Review suitability; do not infer from cert |
+| XBT-31 | Aggregation set has a single-person group | Check inference/re-identification risk |
+| XBT-32 | User without an account exercises rights on sent data | Verification workflow and downstream coordination |
+| XBT-33 | Traveling employee of same legal entity | Review GDPR criteria properly and still control remote access |
+| XBT-34 | Wrong-region transfer incident occurred | Containment, evidence, legal review, and downstream handling |
+| XBT-35 | Policy permits purpose A but job uses purpose B | Do not reuse permissions/mechanisms automatically |
+| XBT-36 | Export via manual download instead of API | Same scope, region, owner, and audit principles |
 
-### Xác minh tại đúng điểm dữ liệu
+### Verify at the Exact Data Points
 
-Để chứng minh “không chuyển sang vùng B”, kiểm tra **cấu hình thực, network egress, data-plane logs, vendor console hoặc evidence được cung cấp**, không chỉ nhìn một biến môi trường REGION=A. Nếu không có khả năng kiểm chứng, ghi phần chưa xác minh; không suy từ việc thiếu log.
+To prove “no transfer to region B,” inspect **live configurations, network egress, data-plane logs, vendor consoles, or provided evidence**, rather than checking a single environment variable `REGION=A`. If verification is impossible, mark the unverified parts; do not infer compliance from the absence of logs.
 
-### Kiểm thử phải an toàn
+### Testing Must Be Safe
 
-Dùng synthetic data, canary giả và môi trường được phép. Không cố gửi dữ liệu cá nhân thật sang một endpoint chưa được phê duyệt để xem có bị chặn không. Không chủ động truy cập hệ thống bên ngoài hoặc region không có quyền trong bài test.
+Use synthetic data, mock canaries, and authorized environments. Do not attempt to send real personal data to an unapproved endpoint to see if it gets blocked. Do not actively access external systems or unauthorized regions during testing.
 
-## 35. Theo dõi thay đổi và các chỉ số vận hành
+## 35. Change Tracking and Operational Metrics
 
-### 35.1. Review theo sự kiện
+### 35.1. Event-Driven Review
 
-Khi **mục đích, loại dữ liệu, chủ thể, bên nhận, subprocessor, khu vực, support access, backup, cloud feature, AI processing, hợp đồng hoặc luật** đổi, cần phân tích tác động và cập nhật quyết định/hồ sơ tương ứng. Không đợi kỳ audit nếu data flow đã thay đổi hôm nay.
+When **purpose, data categories, subjects, recipients, subprocessors, regions, support access, backups, cloud features, AI processing, contracts, or laws** change, conduct an impact analysis and update decisions/dossiers accordingly. Do not wait for the scheduled audit cycle if the data flow changed today.
 
-### 35.2. Review theo chu kỳ
+### 35.2. Periodic Review
 
-Tổ chức nên đặt kỳ review dựa trên rủi ro và chính sách; kiểm tra vendor attestations, region configuration, egress, quyền, retention, DSAR, incident và open findings. Lịch nội bộ không được dùng để trì hoãn thời hạn thủ tục pháp lý cụ thể.
+Organizations should set review cadences based on risk and policy; inspect vendor attestations, region configurations, egress, permissions, retention, DSARs, incidents, and open findings. Internal schedules must not be used to delay specific statutory procedure deadlines.
 
-### 35.3. Chỉ số hữu ích
+### 35.3. Useful Metrics
 
-| Chỉ số | Dùng để biết | Hạn chế |
+| Metric | Used to Track | Limitation |
 | --- | --- | --- |
-| % transfer có owner và data flow | Độ bao phủ inventory | Sơ đồ có thể lỗi thời |
-| % transfer có quyết định luật/role rõ | Tránh dùng giả định | Quyết định cần có phiên bản và bằng chứng |
-| Số destination/region chưa xác minh | Điểm mù đang mở | UNKNOWN không tự là LOW |
-| Số subprocessor mới chưa review | Rủi ro onward transfer | Cần xét scope hoạt động |
-| % data exports theo field allowlist | Mức giảm dữ liệu thừa | Phải kiểm tra payload thật |
-| Số policy gate BLOCK/REVIEW | Khả năng phát hiện ngoại lệ | Không đo hiệu quả chỉ bằng số chặn |
-| % DSAR downstream VERIFIED | Khả năng thực hiện quyền | ACK không phải VERIFIED |
-| Số backup/log region drift | Phát hiện nơi lưu ngoài dự kiến | Cần đối chiếu kiến trúc thực |
-| Số residual risk quá hạn | Việc chưa khắc phục | Không nên đóng hình thức cho đẹp KPI |
-| % transfer có offboarding plan | Khả năng kết thúc có kiểm soát | Chỉ có kế hoạch chưa đủ, cần test |
+| % of transfers with owner and data flow | Inventory coverage | Diagrams may be outdated |
+| % of transfers with clear law/role decisions | Avoid assumptions | Decisions require versioning and evidence |
+| Number of unverified destinations/regions | Open blind spots | UNKNOWN does not equal LOW |
+| Number of unreviewed new subprocessors | Onward transfer risk | Must examine activity scope |
+| % of data exports following field allowlists | Excess data reduction | Must inspect actual payloads |
+| Number of policy gate BLOCK/REVIEW events | Exception detection capability | Do not measure effectiveness by block count alone |
+| % of downstream DSARs VERIFIED | Rights fulfillment capability | ACK is not VERIFIED |
+| Number of backup/log region drifts | Unexpected storage detection | Must reconcile against actual architecture |
+| Number of overdue residual risks | Unremediated items | Do not close formally just for KPI appearance |
+| % of transfers with offboarding plans | Controlled termination capability | Having a plan alone is insufficient; must test |
 
-### 35.4. Những tín hiệu đáng cảnh báo
+### 35.4. Warning Signals
 
-- Thêm vùng cloud, account hoặc endpoint outbound mới.
-- Vendor đổi điều khoản sử dụng input để training.
-- Support team nước khác được cấp quyền admin dài hạn.
-- Một dataset nhạy cảm bắt đầu bị xuất thường xuyên qua BI hoặc API.
-- Có sự cố hoặc lệnh xóa bị mắc ở vendor/subprocessor.
-- Contract hoặc chứng nhận hết hạn/trở nên lệch với phạm vi dịch vụ.
-- Backup được restore từ snapshot không xét trạng thái quyền mới.
-- Tính năng môi trường test bắt đầu chuyển dữ liệu thật tới vendor.
+- Adding a new cloud region, account, or outbound endpoint.
+- Vendor changing terms to use inputs for training.
+- Foreign support team granted long-term admin permissions.
+- A sensitive dataset beginning to be exported regularly via BI or API.
+- An incident or deletion order stuck at a vendor/subprocessor.
+- Contracts or certifications expiring/diverging from service scope.
+- Backups restored from snapshots without checking current rights states.
+- Test environment features starting to send real data to vendors.
 
-Mỗi cảnh báo cần **owner, kênh xử lý, bằng chứng, SLA/escalation theo mức rủi ro và kết quả**, không chỉ một email không ai đọc.
+Every alert needs an **owner, handling channel, evidence, risk-based SLA/escalation, and resolution**, not just an unread email.
 
-## 36. Bài tập tình huống
+## 36. Case Exercises
 
-### Bài tập A — Vẽ lại toàn bộ luồng cloud
+### Exercise A — Redraw the Entire Cloud Flow
 
-Một công ty Việt Nam lưu dữ liệu khách trong cloud region nước ngoài, backup tự động tới vùng khác, observability dùng dịch vụ quốc tế và nhân viên vendor hỗ trợ từ xa.
+A Vietnamese company stores customer data in a foreign cloud region, backs up automatically to another region, uses an international observability service, and has vendor staff providing remote support.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ sơ đồ nguồn–đích với ít nhất bốn điểm xử lý ngoài hệ thống gốc.
-2. Xác định loại dữ liệu, nhóm chủ thể, quyền truy cập và thời hạn theo từng điểm.
-3. Nêu phần cần đánh giá theo Điều 20 Luật 91/2025/QH15 và quy định hướng dẫn.
-4. Phân biệt quyết định pháp lý với biện pháp IAM, mã hóa, key, audit.
-5. Đề xuất ba kiểm thử chứng minh vùng/recipient không thay đổi ngoài phạm vi.
+1. Draw a source–destination diagram with at least four processing points outside the origin system.
+2. Identify data categories, subject groups, access permissions, and retention at each point.
+3. State what must be assessed under Article 20 of Law 91/2025/QH15 and implementing regulations.
+4. Distinguish legal decisions from IAM, encryption, key, and audit measures.
+5. Propose three tests proving regions/recipients do not shift outside scope.
 
-**Gợi ý:** Chọn primary region không có nghĩa mọi log và DR đều cùng khu vực. Trạng thái UNKNOWN cần người làm rõ.
+**Hint:** Choosing a primary region does not mean all logs and DR are in the same area. UNKNOWN status needs an owner for clarification.
 
-### Bài tập B — Cùng một pháp nhân hay pháp nhân khác?
+### Exercise B — Same Legal Entity or Different Legal Entity?
 
-Một nhân viên cùng công ty của exporter truy cập từ nước thứ ba. Một trường hợp khác, công ty thuê một nhà thầu ở nước thứ ba truy cập cùng dữ liệu để hỗ trợ.
+An employee of the exporter’s own company accesses data remotely from a third country. In another scenario, the company hires a contractor in a third country to access the same data for support.
 
-**Yêu cầu:** So sánh ba tiêu chí EDPB Guidelines 05/2021 cho từng trường hợp, giải thích vì sao kết luận về GDPR Chương V có thể khác; sau đó đề xuất kiểm soát quyền truy cập từ xa và nêu những luật khác cần được xem xét.
+**Task:** Compare the three criteria of EDPB Guidelines 05/2021 for each case, explain why conclusions under GDPR Chapter V may differ; then propose remote access controls and name other laws requiring consideration.
 
-**Gợi ý:** Vai trò importer là tiêu chí quan trọng trong GDPR, nhưng “không đáp ứng Chương V” không có nghĩa không cần bảo vệ.
+**Hint:** The importer role is a key criterion in GDPR, but “not meeting Chapter V” does not mean no protection is required.
 
-### Bài tập C — HR SaaS và phạm vi ngoại lệ
+### Exercise C — HR SaaS and Exemption Scope
 
-Một công ty Việt Nam dùng HR cloud quốc tế chứa hồ sơ nhân viên, ứng viên chưa tuyển, người phụ thuộc và contractor. Hệ thống có AI module đánh giá hiệu suất.
+A Vietnamese company uses an international HR cloud holding employee records, unhired applicants, dependents, and contractors. The system has an AI performance-evaluation module.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại các nhóm chủ thể và activity khác nhau.
-2. Chỉ ra phạm vi nào cần Legal/Privacy xem xét khi đọc khoản 6 Điều 20.
-3. Giải thích vì sao không thể tự coi toàn bộ SaaS được miễn nghĩa vụ.
-4. Đề xuất data minimization và cơ chế kiểm soát AI training.
-5. Lập danh mục hồ sơ và bằng chứng vận hành cần có.
+1. Classify the different subject groups and activities.
+2. Point out what scope Legal/Privacy must examine when reading Clause 6 Article 20.
+3. Explain why the entire SaaS cannot automatically be considered exempt from obligations.
+4. Propose data minimization and AI training control mechanisms.
+5. List the required dossiers and operational evidence.
 
-**Gợi ý:** Một ngoại lệ liên quan thủ tục đánh giá tác động chuyển không tự thay quyền, bảo mật, mục đích hoặc nghĩa vụ khác.
+**Hint:** An exemption regarding transfer impact assessment procedures does not replace rights, security, purpose, or other obligations.
 
-### Bài tập D — Dùng SCC nhưng không biết subprocessor
+### Exercise D — Using SCCs Without Knowing Subprocessors
 
-Một doanh nghiệp có hoạt động thuộc GDPR muốn chuyển dữ liệu tới processor ở nước thứ ba. Vendor đưa SCC nhưng không công bố tất cả nơi hỗ trợ từ xa, subprocessor và backup.
+An enterprise with activities under GDPR wants to transfer data to a processor in a third country. The vendor provides SCCs but does not disclose all remote support locations, subprocessors, and backups.
 
-**Yêu cầu:** Nêu các đầu vào còn thiếu cho việc đánh giá cơ chế và rủi ro chuyển, phương án thẩm định, supplementary measures cần xem, dữ liệu có thể giảm, tiêu chí để BLOCK hoặc tiếp tục. Không kết luận SCC tự đủ.
+**Task:** List the missing inputs for assessing the transfer mechanism and risks, verification options, supplementary measures to review, data that can be reduced, and criteria to BLOCK or proceed. Do not conclude SCCs alone suffice.
 
-**Gợi ý:** Giải thích rõ khả năng importer truy cập plaintext và giới hạn của mã hóa khi bên nhận giữ khóa.
+**Hint:** Clearly explain the importer’s ability to access plaintext and the limitations of encryption when the recipient holds keys.
 
-### Bài tập E — AI API nhận ticket có dữ liệu nhạy cảm
+### Exercise E — AI API Receiving Tickets with Sensitive Data
 
-Support muốn gửi toàn bộ ticket cho AI API ở nước khác để tóm tắt. Một số ticket chứa thông tin sức khỏe, người nhà và ảnh đính kèm.
+Support wants to send full tickets to a foreign AI API for summarization. Some tickets contain health info, family members, and attached photos.
 
-**Yêu cầu:** Thiết kế một data-sharing contract tối thiểu, phân vai, bản đồ prompt/log/model/checkpoint, quyết định mục đích, điều kiện chuyển, data protection controls và quyền xóa. So sánh phương án synthetic test, tóm tắt tại nguồn và truyền raw ticket.
+**Task:** Design a minimal data-sharing contract, role assignment, prompt/log/model/checkpoint map, purpose decision, transfer conditions, data protection controls, and deletion rights. Compare synthetic testing, source-side summarization, and sending raw tickets.
 
-**Gợi ý:** AI inference không tự đồng nghĩa được phép training. Dữ liệu dẫn xuất/embeddings có thể vẫn liên quan cá nhân.
+**Hint:** AI inference does not automatically permit training. Derived data/embeddings may still relate to individuals.
 
-### Bài tập F — Migration cloud sang vùng mới
+### Exercise F — Cloud Migration to a New Region
 
-Doanh nghiệp chuyển primary database sang region mới. Trong ba tuần dự kiến, bản sao tại vùng cũ và mới cùng tồn tại; backup và logs còn ở một vùng thứ ba.
+An enterprise migrates its primary database to a new region. During a planned three-week window, copies in the old and new regions coexist; backups and logs reside in a third region.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ sơ đồ trước, trong và sau migration.
-2. Xác định nơi bản sao dữ liệu tăng lên và ai có quyền.
-3. Xác minh quyết định pháp lý và transfer inventory cần cập nhật.
-4. Đặt mốc cắt luồng, ngừng replica, retention/cleanup và restore guard.
-5. Thiết kế kiểm thử không còn dữ liệu thừa tại vùng cũ sau khi kết thúc hợp lệ.
+1. Draw diagrams before, during, and after migration.
+2. Identify where data copies multiply and who has access.
+3. Verify legal decisions and transfer inventory updates required.
+4. Set cutover milestones, replica termination, retention/cleanup, and restore guards.
+5. Design tests confirming no leftover data remains in the old region after lawful completion.
 
-**Gợi ý:** “Migration thành công” chưa đồng nghĩa offboarding khỏi vùng cũ đã hoàn tất.
+**Hint:** “Successful migration” does not mean offboarding from the old region is complete.
 
-### Bài tập G — Người dùng yêu cầu xóa sau khi dữ liệu đã đi qua ba quốc gia
+### Exercise G — User Requests Deletion After Data Passed Through Three Countries
 
-Một controller gửi dữ liệu học viên cho processor A ở nước khác; A dùng subprocessor B và log processor C. Người dùng gửi yêu cầu xóa phần dữ liệu thuộc phạm vi được chấp thuận.
+A controller sends learner data to processor A in another country; A uses subprocessor B and log processor C. The user submits a deletion request for data within an approved scope.
 
-**Yêu cầu:** Lập bản đồ nguồn–đích, phân biệt vai trò, xác minh quyền, dữ liệu được phép giữ vì nghĩa vụ, cách gửi instruction, trạng thái ACK/EXECUTED/VERIFIED và phương án khi B không phản hồi.
+**Task:** Map source–destination, distinguish roles, verify rights, data permitted to be retained under obligations, how to send instructions, ACK/EXECUTED/VERIFIED states, and steps if B does not respond.
 
-**Gợi ý:** Không tự gửi lệnh trực tiếp cho bên không có quan hệ/ủy quyền phù hợp; dùng chuỗi trách nhiệm và escalation.
+**Hint:** Do not send commands directly to a party lacking an appropriate relationship/authorization; use the chain of responsibility and escalation.
 
-### Bài tập H — Chuyển dữ liệu sai vùng và không đủ log
+### Exercise H — Wrong-Region Transfer and Incomplete Logs
 
-Một cấu hình mới khiến request event chứa stable user ID bị gửi đến region không được duyệt. Khi kiểm tra, đội vận hành chỉ có log gateway của một nửa traffic.
+A new configuration caused request events containing stable user IDs to be sent to an unapproved region. Upon inspection, operations only has gateway logs for half of the traffic.
 
-**Yêu cầu:** Viết incident response gồm containment, evidence, phạm vi chưa rõ, đánh giá nghĩa vụ pháp lý, liên hệ vendor, bản sao, remediation, giám sát sau sửa và cách phản hồi trung thực về những điều chưa xác minh.
+**Task:** Write an incident response covering containment, evidence, unknown scope, legal obligation assessment, vendor contact, copies, remediation, post-fix monitoring, and honest reporting of unverified facts.
 
-**Gợi ý:** Thiếu log không phải bằng chứng không có dữ liệu đã chuyển. Không tự kết luận an toàn dựa trên dự đoán hoặc chứng nhận vendor.
+**Hint:** Missing logs are not proof that no data was transferred. Do not conclude safety based on guesses or vendor certifications.
 
-### Thang tự đánh giá
+### Self-Assessment Rubric
 
-Chấm mỗi tiêu chí: **0 = chưa có; 1 = có ý tưởng nhưng thiếu phạm vi/bằng chứng; 2 = có mô tả, owner và cách kiểm chứng**.
+Score each criterion: **0 = missing; 1 = idea present but lacks scope/evidence; 2 = has description, owner, and verification method**.
 
-| Tiêu chí | Đạt mức 2 khi |
+| Criterion | Achieves Level 2 When |
 | --- | --- |
-| Khái niệm và luật | Phân biệt transfer tổng quát với tiêu chí của từng chế độ |
-| Dòng dữ liệu | Biết nguồn–đích, nơi truy cập, backup, vendor, onward transfer |
-| Mục đích và dữ liệu | Xác định chủ thể, purpose, trường tối thiểu và điều kiện |
-| Đánh giá | Biết phần cần Legal, các hồ sơ/cơ chế và residual risk |
-| Kiểm soát | Có IAM, region/egress, keys, vendor controls, test |
-| Vòng đời và sự cố | Có rights, retention, restore/offboarding và incident plan |
+| Concepts and laws | Distinguishes general transfers from criteria of each regime |
+| Data flows | Knows source–destination, access locations, backups, vendors, onward transfers |
+| Purpose and data | Identifies subjects, purpose, minimal fields, and conditions |
+| Assessment | Knows what needs Legal, dossiers/mechanisms, and residual risks |
+| Controls | Has IAM, region/egress, keys, vendor controls, tests |
+| Lifecycle and incidents | Has rights, retention, restore/offboarding, and incident plans |
 
-Mục tiêu tự học đề xuất **10/12 điểm** và ít nhất hai negative tests được quan sát tại điểm data-plane. Đây không phải kết luận tuân thủ pháp lý.
+Recommended self-study target: **10/12 points** and at least two negative tests observed at the data plane. This is not a legal compliance conclusion.
 
-## 37. Checklist trước khi chuyển dữ liệu cá nhân xuyên biên giới
+## 37. Pre-Transfer Checklist for Cross-Border Personal Data
 
-### A. Mục đích, dữ liệu và chủ thể
+### A. Purpose, Data, and Subjects
 
-- [ ] Có nhu cầu nghiệp vụ được mô tả cụ thể; đã xem phương án không chuyển hoặc giảm dữ liệu.
-- [ ] Data inventory có nhóm chủ thể, loại dữ liệu, mức nhạy cảm và dữ liệu dẫn xuất.
-- [ ] Không gửi trường thừa, free-text/attachments/ID ổn định ngoài scope.
-- [ ] Có phương án quản lý dữ liệu của trẻ em, người được đại diện và người không có account khi liên quan.
-- [ ] Có sự phân biệt hoạt động gốc với mục đích mới như marketing, profiling hoặc AI training.
+- [ ] Specific business need is documented; non-transfer or data reduction options have been evaluated.
+- [ ] Data inventory covers subject groups, data categories, sensitivity, and derived data.
+- [ ] No excess fields, free-text/attachments/stable IDs sent outside scope.
+- [ ] Management plans exist for children’s data, represented persons, and non-account individuals where relevant.
+- [ ] Original activities are separated from new purposes like marketing, profiling, or AI training.
 
-### B. Pháp nhân và đường đi
+### B. Legal Entities and Paths
 
-- [ ] Exporter/importer và vai trò theo activity được xác định, không suy từ tên vendor.
-- [ ] Nguồn, nơi lưu chính, replica, backup, DR, telemetry, remote support được vẽ.
-- [ ] Subprocessor, onward transfer và quốc gia/vùng xử lý được hỏi và có evidence.
-- [ ] Các điểm UNKNOWN có owner và kế hoạch xác minh.
-- [ ] Luồng thủ công, BI export, notebook, API, SDK và vendor support được xét.
+- [ ] Exporter/importer and roles per activity are identified, not inferred from vendor name.
+- [ ] Source, primary storage, replicas, backups, DR, telemetry, and remote support are mapped.
+- [ ] Subprocessors, onward transfers, and processing countries/regions are inquired and backed by evidence.
+- [ ] UNKNOWN items have owners and verification plans.
+- [ ] Manual flows, BI exports, notebooks, APIs, SDKs, and vendor support are examined.
 
-### C. Pháp lý và thủ tục
+### C. Legal and Procedures
 
-- [ ] Privacy/Legal xác định những chế độ pháp luật áp dụng cho hoạt động cụ thể.
-- [ ] GDPR Điều 3/Chương V được xem theo tiêu chí EDPB nếu liên quan.
-- [ ] Cơ chế chuyển theo GDPR được lựa chọn dựa trên điều kiện cụ thể, không tự coi SCC hoặc consent là đủ.
-- [ ] Luật Việt Nam, Điều 20, Điều 22 và nghị định hướng dẫn được xem khi liên quan.
-- [ ] Ngoại lệ nếu có được đánh giá theo phạm vi hẹp và có lý do/bằng chứng.
-- [ ] Hồ sơ đánh giá tác động chuyển, các thủ tục/hạn nộp và cập nhật được người có thẩm quyền xác nhận.
-- [ ] Điều kiện xử lý cơ bản, minh bạch, quyền và luật ngành được kiểm tra riêng.
-- [ ] Hợp đồng/DPA, trách nhiệm, subprocessor và onward transfer phù hợp hoạt động.
+- [ ] Privacy/Legal identifies applicable legal regimes for the specific activity.
+- [ ] GDPR Article 3/Chapter V reviewed per EDPB criteria if relevant.
+- [ ] GDPR transfer mechanism selected based on specific conditions, not assuming SCCs or consent suffice.
+- [ ] Vietnamese law, Article 20, Article 22, and implementing decrees reviewed when relevant.
+- [ ] Exemptions, if any, assessed within narrow scope with rationale/evidence.
+- [ ] Transfer impact assessment dossiers, filing procedures/timelines, and updates confirmed by authorized personnel.
+- [ ] Core processing conditions, transparency, rights, and sectoral laws checked separately.
+- [ ] Contracts/DPA, liabilities, subprocessors, and onward transfers match the activity.
 
-### D. Bảo mật và Privacy by Design
+### D. Security and Privacy by Design
 
-- [ ] Chỉ truyền field/dataset cần thiết hoặc dùng aggregate/synthetic khi phù hợp.
-- [ ] Identity, tenant, subject, purpose, recipient và operation được ràng buộc.
-- [ ] TLS, encryption, key custody và khả năng giải mã của bên nhận được review.
-- [ ] Cloud region/replication/DR có chính sách cấu hình và kiểm soát drift.
-- [ ] Remote support có least privilege, JIT và evidence theo rủi ro.
-- [ ] API/egress và vendor integration không gửi tới recipient/vùng chưa duyệt.
-- [ ] Log, telemetry và backup không thành đường transfer ngoài phạm vi.
-- [ ] Policy gate không fail-open cho hoạt động chưa xác minh điều kiện.
+- [ ] Only necessary fields/datasets transmitted, or aggregates/synthetic data used where suitable.
+- [ ] Identity, tenant, subject, purpose, recipient, and operation are bound.
+- [ ] TLS, encryption, key custody, and recipient decryption capability reviewed.
+- [ ] Cloud region/replication/DR have configuration policies and drift controls.
+- [ ] Remote support has least privilege, JIT, and risk-appropriate evidence.
+- [ ] API/egress and vendor integrations do not send to unapproved recipients/regions.
+- [ ] Logs, telemetry, and backups do not become out-of-scope transfer paths.
+- [ ] Policy gates do not fail-open for activities with unverified conditions.
 
-### E. Vòng đời và giải trình
+### E. Lifecycle and Accountability
 
-- [ ] Có retention và xóa/trả dữ liệu cho source, vendor, subprocessor, log, backup.
-- [ ] DSAR, hạn chế xử lý, sửa/xóa và lựa chọn được xử lý qua downstream khi cần.
-- [ ] Không đánh đồng HTTP 200, ACK và VERIFIED.
-- [ ] Restore/replay không làm sống lại dữ liệu đã xử lý xóa/hạn chế hợp lệ.
-- [ ] Có incident contacts, kênh thông báo/escalation và dữ liệu audit tối thiểu.
-- [ ] Có kế hoạch exit/migration và điều kiện thu hồi quyền.
-- [ ] Có test drift/negative test và owner cho mọi FAIL/PARTIAL/UNKNOWN.
-- [ ] Thay đổi mục đích, dữ liệu, region, vendor, AI hoặc luật kích hoạt review lại.
+- [ ] Retention and deletion/return rules exist for source, vendor, subprocessors, logs, backups.
+- [ ] DSAR, restriction of processing, rectification/deletion, and choices propagate downstream when required.
+- [ ] Do not equate HTTP 200, ACK, and VERIFIED.
+- [ ] Restore/replay does not resurrect lawfully deleted/restricted data.
+- [ ] Incident contacts, notification/escalation channels, and minimal audit data exist.
+- [ ] Exit/migration plan and permission revocation conditions exist.
+- [ ] Drift/negative tests exist, with owners for every FAIL/PARTIAL/UNKNOWN.
+- [ ] Changes in purpose, data, region, vendor, AI, or law trigger re-review.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Một reviewer độc lập có thể lần theo chuỗi:
+An independent reviewer can trace the chain:
 
-**Business need → Subject/data/purpose → Exporter/importer → Source/destination/remote access → Luật áp dụng/cơ chế/hồ sơ → Biện pháp và bằng chứng → Onward recipients → Rights/retention → Incident/offboarding → Decision owner**.
+**Business need → Subject/data/purpose → Exporter/importer → Source/destination/remote access → Applicable law/mechanism/dossier → Controls and evidence → Onward recipients → Rights/retention → Incident/offboarding → Decision owner**.
 
-Nếu một phần quan trọng chưa thể xác minh, không tự gắn “approved globally”. Đánh dấu **PENDING/REVIEW_REQUIRED**, xác định phạm vi dữ liệu chưa được phép chuyển và đề xuất cách khắc phục.
+If a critical part cannot yet be verified, do not mark “approved globally.” Mark **PENDING/REVIEW_REQUIRED**, define the unpermitted data scope, and propose remediation steps.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-Check Questions
 
-1. Cross-border data transfer là gì trong ngôn ngữ vận hành và vì sao không đủ để kết luận pháp lý?
-2. Data residency, data localization, data sovereignty khác nhau thế nào?
-3. Một database ở Việt Nam có thể dẫn tới luồng xử lý ngoài nước qua những đường nào?
-4. Remote access của vendor khác với sao chép file ra nước ngoài ở những điểm nào?
-5. Có phải mọi hop của Internet đều là “transfer” theo mọi chế độ pháp luật?
-6. Dữ liệu đã mã hóa hoặc hash có luôn không còn là dữ liệu cá nhân không?
-7. Exporter/importer và controller/processor có thể trùng hoặc khác vai trò ra sao?
-8. Onward transfer là gì và vì sao cần hỏi subprocessor?
-9. Ba tiêu chí tích lũy theo EDPB Guidelines 05/2021 là gì?
-10. Nhân viên cùng pháp nhân ở nước thứ ba có luôn tạo importer khác theo GDPR không?
-11. Adequacy decision, appropriate safeguards, BCR và derogations khác nhau ra sao?
-12. Vì sao SCC không tự giải quyết mọi rủi ro chuyển và luật khác?
-13. TIA và DPIA xem những câu hỏi gì, có tự thay nhau không?
-14. Điều 20 Luật 91/2025/QH15 liệt kê ba nhóm tình huống chuyển nào?
-15. Khoản 6 Điều 20 đưa ra ngoại lệ của loại nghĩa vụ nào?
-16. Vì sao không thể dùng ngoại lệ liên quan HR cloud để miễn mọi hoạt động AI/analytics?
-17. Việc luật có mốc gửi hồ sơ tính từ lần chuyển đầu có phải giấy phép bỏ qua review trước không?
-18. Data flow map phải có primary, replica, log, backup và support vì sao?
-19. Khi vendor không công bố nơi subprocessor xử lý, có thể kết luận rủi ro thấp không?
-20. Mã hóa ở rest có đủ nếu importer cần đọc plaintext để xử lý không?
-21. Có thể giảm chuyển bằng synthetic hoặc aggregation khi nào?
-22. Một ticket chứa dữ liệu nhiều người cần lưu ý gì trước khi gọi AI API?
-23. Khi subject yêu cầu xóa, điều gì xảy ra với dữ liệu tại processor và backup?
-24. Vì sao một HTTP 202 không chứng minh importer đã xóa dữ liệu?
-25. Khi restore snapshot cũ, những trạng thái quyền nào có thể cần áp dụng lại?
-26. Điều gì phải trigger reassessment khi cloud provider thay region?
-27. Vì sao không nên coi contract region promise là đủ nếu không kiểm tra cấu hình thật?
-28. Những trường hợp nào cần dừng luồng khi hồ sơ pháp lý chưa rõ?
-29. Một sự cố đã gửi dữ liệu tới vùng sai cần xác minh những nguồn bằng chứng gì?
-30. Business Owner, Privacy/Legal, Security và Data Engineering chịu trách nhiệm khác nhau thế nào?
+1. What is cross-border data transfer in operational terms, and why is it insufficient for a legal conclusion?
+2. How do data residency, data localization, and data sovereignty differ?
+3. Through which paths can a database in Vietnam lead to foreign processing flows?
+4. How does vendor remote access differ from copying a file abroad?
+5. Is every Internet hop a “transfer” under every legal regime?
+6. Is encrypted or hashed data always no longer personal data?
+7. How can exporter/importer and controller/processor roles overlap or differ?
+8. What is an onward transfer, and why must you ask about subprocessors?
+9. What are the three cumulative criteria under EDPB Guidelines 05/2021?
+10. Does an employee of the same legal entity in a third country always create a different importer under GDPR?
+11. How do adequacy decisions, appropriate safeguards, BCRs, and derogations differ?
+12. Why do SCCs not automatically resolve all transfer risks and other laws?
+13. What questions do a TIA and a DPIA address, and do they replace each other?
+14. Which three groups of transfer scenarios does Article 20 of Law 91/2025/QH15 list?
+15. What type of obligation do the exceptions in Clause 6 Article 20 cover?
+16. Why cannot the HR cloud exemption be used to exempt all AI/analytics activities?
+17. Is a statutory dossier submission timeline measured from the first transfer a license to skip pre-review?
+18. Why must a data flow map include primary, replicas, logs, backups, and support?
+19. When a vendor does not disclose where subprocessors process data, can you conclude low risk?
+20. Is encryption at rest enough if the importer must read plaintext to process?
+21. When can transfers be reduced using synthetic data or aggregation?
+22. What must be noted for a ticket containing data of multiple people before calling an AI API?
+23. When a subject requests deletion, what happens to data at processors and in backups?
+24. Why does an HTTP 202 not prove the importer deleted the data?
+25. When restoring an old snapshot, which rights states may need to be reapplied?
+26. What must trigger reassessment when a cloud provider changes regions?
+27. Why should a contractual region promise not be considered sufficient without checking live config?
+28. In which cases must a flow be halted when legal dossiers are unclear?
+29. What evidence sources must be verified in an incident where data was sent to the wrong region?
+30. How do Business Owner, Privacy/Legal, Security, and Data Engineering hold different responsibilities?
 
-**Gợi ý trả lời:** Định nghĩa chung về dữ liệu vượt biên giới là điểm xuất phát; quyết định pháp lý cần xác định luật, bên, vai trò, hành động và nơi xử lý thực tế. GDPR và Việt Nam có phạm vi/điều kiện/hồ sơ riêng. Không dùng mã hóa, consent, SCC, chứng nhận hoặc region choice làm kết luận chung cho mọi luật. Luồng phải được theo dõi tới backup, logs, subprocessor và DSAR, có evidence và owner khi điều kiện thay đổi.
+**Answer Hint:** The general definition of data crossing borders is a starting point; legal decisions require identifying the applicable laws, parties, roles, actions, and actual processing locations. GDPR and Vietnam have distinct scopes/conditions/dossiers. Do not use encryption, consent, SCCs, certifications, or region choice as a blanket conclusion for all laws. Flows must be tracked through backups, logs, subprocessors, and DSARs, with evidence and owners when conditions change.
 
-## 39. Tài liệu tham khảo
+## 39. References
 
-### Văn bản và hướng dẫn chính thức
+### Official Texts and Guidance
 
-1. **Việt Nam — Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15**, hiệu lực 01/01/2026: đọc **Điều 20** về chuyển dữ liệu cá nhân xuyên biên giới, **Điều 22** về cập nhật hồ sơ, và các điều về hoạt động xử lý/quyền liên quan. [Công báo Chính phủ — Luật số 91/2025/QH15](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578/57730.htm).
-2. **Việt Nam — Nghị định 356/2025/NĐ-CP**, quy định chi tiết một số điều và biện pháp thi hành Luật Bảo vệ dữ liệu cá nhân, hiệu lực 01/01/2026: [Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/?docid=216387&pageid=27160).
-3. **EU GDPR, Regulation (EU) 2016/679**, Điều 3, các nguyên tắc Điều 5, trách nhiệm bên kiểm soát/bên xử lý, Chương V (Điều 44–50), DPIA khi áp dụng: [EUR-Lex — GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
-4. **EDPB Guidelines 05/2021 — Interplay between Article 3 and Chapter V**, bản cuối ngày 24/02/2023, đặc biệt ba tiêu chí nhận diện transfer: [EDPB Guidelines 05/2021](https://www.edpb.europa.eu/documents/guideline/guidelines-052021-on-the-interplay-between-the-application-of-article-3-and-the_en).
-5. **EDPB Recommendations 01/2020**, về những biện pháp bổ sung cho công cụ chuyển và việc đánh giá hoàn cảnh: [EDPB Recommendations 01/2020](https://www.edpb.europa.eu/our-work-tools/our-documents/recommendations/recommendations-012020-measures-supplement-transfer_en).
+1. **Vietnam — Personal Data Protection Law No. 91/2025/QH15**, effective 01/01/2026: read **Article 20** on cross-border personal data transfer, **Article 22** on dossier updates, and articles on processing activities/related rights. [Government Official Gazette — Law No. 91/2025/QH15](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578/57730.htm).
+2. **Vietnam — Decree 356/2025/NĐ-CP**, detailing certain articles and measures to implement the Personal Data Protection Law, effective 01/01/2026: [Government Legal Portal](https://vanban.chinhphu.vn/?docid=216387&pageid=27160).
+3. **EU GDPR, Regulation (EU) 2016/679**, Article 3, Article 5 principles, controller/processor obligations, Chapter V (Articles 44–50), DPIA where applicable: [EUR-Lex — GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+4. **EDPB Guidelines 05/2021 — Interplay between Article 3 and Chapter V**, final version 24/02/2023, especially the three criteria for identifying a transfer: [EDPB Guidelines 05/2021](https://www.edpb.europa.eu/documents/guideline/guidelines-052021-on-the-interplay-between-the-application-of-article-3-and-the_en).
+5. **EDPB Recommendations 01/2020**, on measures that supplement transfer tools and assessing circumstances: [EDPB Recommendations 01/2020](https://www.edpb.europa.eu/our-work-tools/our-documents/recommendations/recommendations-012020-measures-supplement-transfer_en).
 
-### Khuôn khổ hỗ trợ thiết kế và kiểm soát
+### Supporting Design and Control Frameworks
 
-6. **NIST Privacy Framework**, hướng quản lý rủi ro quyền riêng tư trong toàn bộ hoạt động xử lý và chia sẻ: [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
-7. **NIST Cybersecurity Framework**, gợi ý quản trị rủi ro công nghệ, bảo vệ, phát hiện và phản hồi: [NIST CSF](https://www.nist.gov/cyberframework).
-8. **OWASP Cheat Sheet Series**, thực hành kiểm soát API, xác thực, secrets, logging, data protection và outbound HTTP: [OWASP](https://cheatsheetseries.owasp.org/).
+6. **NIST Privacy Framework**, guidance on managing privacy risks across processing and sharing activities: [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
+7. **NIST Cybersecurity Framework**, guidance on technology risk governance, protect, detect, and respond: [NIST CSF](https://www.nist.gov/cyberframework).
+8. **OWASP Cheat Sheet Series**, practices for API controls, authentication, secrets, logging, data protection, and outbound HTTP: [OWASP](https://cheatsheetseries.owasp.org/).
 
-**Cách sử dụng:** Nguồn luật và hướng dẫn chính thức là căn cứ để xác định phạm vi/điều kiện ở thời điểm triển khai; khung NIST/OWASP hỗ trợ thiết kế kỹ thuật. Trước khi kết luận một luồng cụ thể được phép, phải kiểm tra **văn bản hiện hành, các quy định ngành, quan hệ pháp nhân, trường hợp áp dụng và bằng chứng hệ thống thật**. Bài viết này không cung cấp tư vấn pháp lý, danh sách quốc gia “được phép chuyển” hay quyết định miễn thủ tục cho mọi tổ chức.
+**How to Use:** Laws and official guidance are the basis for determining scope/conditions at deployment time; NIST/OWASP frameworks support technical design. Before concluding a specific flow is permitted, check **current texts, sectoral rules, legal entity relationships, applicable cases, and real system evidence**. This article does not provide legal advice, a list of “approved transfer countries,” or procedural exemptions for any organization.
 
-## 40. Ghi nhớ và áp dụng
+## 40. Remember and Apply
 
-**Cross-border data transfer không đơn giản là mang một file ra nước ngoài.** Nó có thể xuất hiện qua cloud, API, SaaS, backup, remote support, telemetry, AI và các bên xử lý phụ. Để hiểu một luồng, phải biết **dữ liệu của ai, nguồn ở đâu, bên nào được cung cấp/tiếp cận, xử lý cho mục đích gì, chịu luật nào và điều gì xảy ra sau khi dữ liệu đi tiếp**.
+**Cross-border data transfer is not simply taking a file abroad.** It can occur via cloud, APIs, SaaS, backups, remote support, telemetry, AI, and subprocessors. To understand a flow, you must know **whose data it is, where the source is, who is provided/granted access, for what purpose it is processed, which laws govern it, and what happens after the data moves onward**.
 
-Ba điều không được đánh đồng: **đủ điều kiện xử lý**, **đáp ứng cơ chế/nghĩa vụ chuyển theo từng luật**, và **kiểm soát kỹ thuật có hiệu lực**. Một luồng chỉ thật sự được quản trị tốt khi ba lớp được liên kết, có người chịu trách nhiệm, bằng chứng, khả năng phát hiện thay đổi và cách hỗ trợ quyền, lưu, xóa, sự cố và rời vendor.
+Three things must never be equated: **meeting processing conditions**, **satisfying transfer mechanisms/obligations under each law**, and **having effective technical controls**. A flow is only truly well-governed when all three layers are linked, with accountable owners, evidence, change detection, and support for rights, retention, deletion, incidents, and vendor exit.
 
-Trong một dự án thực hành, hãy chọn **một SaaS hoặc cloud quốc tế đang được đề xuất**, vẽ tối thiểu năm nguồn/đích (kể cả một bản sao hoặc subprocessor), tạo transfer inventory, mô tả phạm vi dữ liệu, **phân biệt các câu hỏi cần Legal xác minh cho GDPR và Việt Nam**, đề xuất ba cách giảm dữ liệu và năm negative tests, rồi diễn tập một tình huống thay region hoặc phát sinh DSAR.
+In a practical project, pick **a proposed international SaaS or cloud service**, map at least five sources/destinations (including a copy or subprocessor), create a transfer inventory, describe the data scope, **separate questions for Legal verification for GDPR and Vietnam**, propose three data-reduction options and five negative tests, and rehearse a region-change or DSAR scenario.
 
-Khi người khác có thể đọc hồ sơ của bạn và trả lời được **“dữ liệu của ai đã đi đâu, theo điều kiện nào, ai kiểm soát, còn bản sao nào và bằng chứng ở đâu?”**, bạn đã chuyển *Privacy by Design* thành một **năng lực nhận diện và quản trị chuyển dữ liệu cá nhân xuyên biên giới có thể giải trình**.
+When others can read your documentation and answer **“whose data went where, under what conditions, who controls it, what copies remain, and where is the evidence?”**, you have turned *Privacy by Design* into an **accountable capability for identifying and governing cross-border personal data transfers**.

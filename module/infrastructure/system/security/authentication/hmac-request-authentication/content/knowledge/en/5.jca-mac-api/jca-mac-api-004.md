@@ -1,22 +1,22 @@
-# Mac.update trong Java: cập nhật HMAC theo từng phần dữ liệu
+# Mac.update in Java: Incrementally Updating HMAC Data
 
-Trong Java, `javax.crypto.Mac` là API thuộc hệ sinh thái **Java Cryptography Architecture (JCA/JCE)** để tính **Message Authentication Code (MAC)** bằng một khóa bí mật. Với thuật toán `HmacSHA256`, đối tượng `Mac` dùng SHA-256 bên trong HMAC, nhưng đầu ra là một mã xác thực **có khóa**, khác với SHA-256 không khóa của `MessageDigest`.
+In Java, `javax.crypto.Mac` is an API in the **Java Cryptography Architecture (JCA/JCE)** for computing a **Message Authentication Code (MAC)** using a secret key. With the `HmacSHA256` algorithm, `Mac` uses SHA-256 inside HMAC, but the output is a **keyed** authentication code, unlike the unkeyed SHA-256 of `MessageDigest`.
 
-Phương thức **`Mac.update(...)`** đưa thêm byte vào trạng thái HMAC đang tính. Nó cho phép xử lý một thông điệp thành nhiều phần mà không cần ghép các phần thành một mảng byte lớn. Đây là kỹ năng thiết yếu khi xây dựng **HMAC request authentication**: client và verifier cần tính cùng một chữ ký từ **canonical request** gồm method, URI, các header được ký và digest của body theo hợp đồng đã thống nhất.
+The **`Mac.update(...)`** method feeds additional bytes into the ongoing HMAC state. It lets you process a message in multiple parts without concatenating them into a single large byte array. This is an essential skill when building **HMAC request authentication**: the client and verifier must compute the same signature from a **canonical request** consisting of method, URI, signed headers, and body digest according to an agreed contract.
 
-Bài thuộc chương **JCA Mac API** của module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Trọng tâm là cách dùng `Mac.update` đúng vòng đời và đúng byte; đồng thời đặt nó trong bài toán xác thực request, chống replay bằng timestamp/nonce, quản lý key rotation, xử lý proxy/gateway và phân biệt xác thực với phân quyền.
+This lesson belongs to the **JCA Mac API** chapter of module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. It focuses on using `Mac.update` with the proper lifecycle and exact bytes, while situating it within request authentication, timestamp/nonce replay protection, key rotation, proxy/gateway handling, and the distinction between authentication and authorization.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích sự khác nhau giữa `Mac.init`, `Mac.update`, `Mac.doFinal` và `Mac.reset`.
-2. Sử dụng bốn kiểu đầu vào của `update`: một byte, cả mảng byte, một vùng của mảng và `ByteBuffer`.
-3. Chứng minh các lần `update` liên tiếp tương đương một lần cấp cùng dãy byte đã nối, nếu thứ tự và ranh giới byte không thay đổi.
-4. Viết Java 17 tạo HMAC-SHA256 cho canonical request theo từng dòng, so sánh chữ ký và kiểm tra bằng test vector công khai.
-5. Tránh các lỗi về trạng thái, charset, delimiter, body bytes, thread safety và gateway làm sai lệch chữ ký.
+1. Explain the differences among `Mac.init`, `Mac.update`, `Mac.doFinal`, and `Mac.reset`.
+2. Use all four `update` input forms: single byte, full byte array, array slice, and `ByteBuffer`.
+3. Demonstrate that consecutive `update` calls are equivalent to passing the concatenated byte sequence once, provided byte order and boundaries remain unchanged.
+4. Write Java 17 code to compute HMAC-SHA256 for a line-by-line canonical request, compare signatures, and verify against a public test vector.
+5. Avoid state, charset, delimiter, body byte, thread-safety, and gateway pitfalls that cause signature mismatches.
 
-## 2. Vòng đời đối tượng Mac
+## 2. Mac Object Lifecycle
 
 ~~~mermaid
 flowchart TD
@@ -24,10 +24,10 @@ flowchart TD
     B --> C["Mac.update(chunk 1)"]
     C --> D["Mac.update(chunk 2, ...)"]
     D --> E["Mac.doFinal(): MAC bytes"]
-    E --> F{"Ký thông điệp tiếp?"}
-    F -->|Có, cùng key| C
-    F -->|Đổi key| B
-    F -->|Không| G["Kết thúc sử dụng"]
+    E --> F{"Sign next message?"}
+    F -->|Yes, same key| C
+    F -->|Change key| B
+    F -->|No| G["Done using"]
 ~~~
 
 ~~~java
@@ -38,43 +38,43 @@ mac.update(part2);
 byte[] tag = mac.doFinal();
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-| API | Ý nghĩa | Hệ quả lên trạng thái |
+| API | Meaning | Effect on State |
 | --- | --- | --- |
-| `Mac.getInstance("HmacSHA256")` | Chọn thuật toán/provider phù hợp | Tạo đối tượng **chưa được khởi tạo khóa**. |
-| `mac.init(secretKey)` | Cấu hình khóa HMAC; có thể khởi tạo lại với khóa khác | Chuẩn bị trạng thái đầu cho một thông điệp. |
-| `mac.update(bytes)` | Nạp thêm byte vào thông điệp đang được tính HMAC | **Chưa** trả chữ ký; có thể gọi nhiều lần. |
-| `mac.doFinal()` | Hoàn tất HMAC trên toàn bộ byte đã nạp | Trả MAC bytes, sau đó đối tượng được reset về trạng thái sau lần `init` gần nhất. |
-| `mac.reset()` | Bỏ phần dữ liệu đang nạp, trở về trạng thái sau `init` | **Giữ key** đã cấu hình, không xóa key khỏi bộ nhớ. |
-| `mac.getMacLength()` | Độ dài kết quả MAC tính theo byte | Với HmacSHA256 thông dụng là **32 byte**. |
+| `Mac.getInstance("HmacSHA256")` | Selects appropriate algorithm/provider | Creates an object **without an initialized key**. |
+| `mac.init(secretKey)` | Configures the HMAC key; can re-initialize with another key | Prepares initial state for a message. |
+| `mac.update(bytes)` | Feeds additional bytes into the ongoing HMAC message | Does **not** return a signature yet; may be called multiple times. |
+| `mac.doFinal()` | Finalizes HMAC over all fed bytes | Returns MAC bytes, then resets object to the state after the most recent `init`. |
+| `mac.reset()` | Discards fed data and returns to the post-`init` state | **Keeps** the configured key; does not erase the key from memory. |
+| `mac.getMacLength()` | MAC output length in bytes | For standard HmacSHA256, **32 bytes**. |
 
-**Ví dụ quan trọng:** nếu `mac.update(A)`, `mac.update(B)`, rồi `mac.doFinal()`, kết quả là HMAC của **A nối B**. Nếu bạn gọi `doFinal()` ngay sau A, sau đó tiếp tục `update(B)` và `doFinal()`, đó là **hai thông điệp độc lập**, không còn là HMAC(A || B). `doFinal` cũng không đồng nghĩa mã hóa; đầu ra có thể biểu diễn thành Base64 hoặc hex để truyền qua header.
+**Crucial example:** calling `mac.update(A)`, `mac.update(B)`, then `mac.doFinal()` produces the HMAC of **A concatenated with B**. If you call `doFinal()` right after A, and then call `update(B)` and `doFinal()`, those are **two independent messages**, no longer `HMAC(A || B)`. `doFinal` is also not encryption; the output can be represented as Base64 or hex for header transmission.
 
-Thực tế, nên tạo **một Mac riêng cho mỗi phép ký** hoặc có cơ chế quản lý instance rõ ràng. `Mac` là đối tượng có trạng thái; không giả định cùng một instance an toàn khi nhiều thread cùng gọi `update`. Chia sẻ instance giữa các request đồng thời dễ làm byte của nhiều request bị trộn lẫn, tạo chữ ký sai hoặc lỗi khó tái hiện.
+In practice, create **one separate `Mac` per signing operation** or use clear instance management. `Mac` is stateful; never assume a single instance is safe when multiple threads call `update` concurrently. Sharing an instance across concurrent requests easily mixes bytes across requests, producing wrong signatures or hard-to-reproduce failures.
 
-## 3. Bốn overload của Mac.update
+## 3. Four Overloads of Mac.update
 
-Java cung cấp những cách cấp byte sau:
+Java provides the following ways to feed bytes:
 
-| Phương thức | Dữ liệu được đưa vào HMAC | Khi nào dùng? |
+| Method | Data Fed into HMAC | When to Use? |
 | --- | --- | --- |
-| `update(byte input)` | Đúng một byte | Thêm delimiter chính xác như LF (0x0A). |
-| `update(byte[] input)` | Toàn bộ byte của mảng | Message nhỏ đã có sẵn trong byte array. |
-| `update(byte[] input, int offset, int len)` | `len` byte bắt đầu từ chỉ số `offset` | Dùng một chunk thực nhận từ buffer, tránh ký cả vùng đệm còn trống. |
-| `update(ByteBuffer input)` | Các byte từ `position()` đến trước `limit()` | Dữ liệu trong NIO/direct buffer; position được tiến đến limit. |
+| `update(byte input)` | Exactly one byte | Adding an exact delimiter such as LF (`0x0A`). |
+| `update(byte[] input)` | All bytes in the array | Small message already available in a byte array. |
+| `update(byte[] input, int offset, int len)` | `len` bytes starting at index `offset` | Using the actual chunk read from a buffer, avoiding trailing unused buffer space. |
+| `update(ByteBuffer input)` | Bytes from `position()` up to `limit()` | Data in NIO/direct buffers; position advances to limit. |
 
-### 3.1. Nạp một byte
+### 3.1. Feeding a Single Byte
 
 ~~~java
 mac.update("POST".getBytes(StandardCharsets.UTF_8));
-mac.update((byte) '\n');  // Chính xác một byte LF
+mac.update((byte) '\n');  // Exactly one LF byte
 mac.update("/v1/payments".getBytes(StandardCharsets.UTF_8));
 ~~~
 
-Điều này tạo dãy byte tương đương với `UTF8("POST\n/v1/payments")`. Nếu hợp đồng ký yêu cầu LF, đừng thay bằng `System.lineSeparator()`: trên Windows, ký tự xuống dòng thông thường là CRLF (hai byte 0D 0A), khác LF (0A). Một byte khác cũng đủ làm chữ ký khác.
+This produces the byte sequence equivalent to `UTF8("POST\n/v1/payments")`. If the signing contract specifies LF, do not substitute `System.lineSeparator()`: on Windows, the default line separator is CRLF (two bytes `0D 0A`), which differs from LF (`0A`). Even one different byte changes the signature completely.
 
-### 3.2. Nạp cả mảng
+### 3.2. Feeding a Full Array
 
 ~~~java
 byte[] canonicalBytes =
@@ -83,16 +83,16 @@ mac.update(canonicalBytes);
 byte[] tag = mac.doFinal();
 ~~~
 
-Đừng gọi `String.getBytes()` mà không chỉ rõ charset. Hợp đồng ký HTTP phải công bố cách chuyển text thành byte, thường là UTF-8. Những chuỗi nhìn giống nhau có thể mang byte khác nếu normalize Unicode hoặc encode khác nhau ở mỗi phía.
+Never call `String.getBytes()` without specifying a charset. An HTTP signing contract must declare how text is converted to bytes, typically UTF-8. Strings that look identical can produce different bytes if Unicode normalization or encoding differs on either side.
 
-### 3.3. Nạp một phần mảng: offset và len
+### 3.3. Feeding a Slice of an Array: offset and len
 
 ~~~java
 byte[] buffer = "XXPOSTYY".getBytes(StandardCharsets.UTF_8);
-mac.update(buffer, 2, 4); // Chỉ nạp bốn byte "POST"
+mac.update(buffer, 2, 4); // Feeds only the four bytes "POST"
 ~~~
 
-**`offset` là vị trí bắt đầu, `len` là số lượng byte** chứ không phải chỉ số kết thúc. Ví dụ `update(buffer, 2, 4)` chọn các chỉ số 2, 3, 4, 5. Với buffer tái sử dụng để đọc stream, phải đưa vào **số byte thực sự vừa đọc**, tránh vô tình ký cả byte còn sót của lần đọc trước.
+**`offset` is the starting index and `len` is the byte count**, not the ending index. For instance, `update(buffer, 2, 4)` selects indices 2, 3, 4, and 5. With a reusable stream-reading buffer, you must pass **the actual number of bytes just read** to avoid accidentally signing leftover bytes from a previous read.
 
 ~~~java
 byte[] chunk = new byte[8192];
@@ -105,9 +105,9 @@ while ((n = inputStream.read(chunk)) != -1) {
 byte[] tag = mac.doFinal();
 ~~~
 
-Đoạn đọc stream mô tả một giao thức **HMAC trực tiếp toàn bộ stream bytes**. Trong hợp đồng ký HTTP mà body được biểu diễn bằng `SHA-256(body)` trong canonical request, bước đọc body nên sử dụng **`MessageDigest.update(chunk, 0, n)`**, kết thúc bằng `digest()` rồi đưa **chuỗi body hash** vào `Mac.update` cùng các trường canonical. Không vô tình vừa HMAC raw body vừa HMAC body hash nếu hợp đồng không yêu cầu cả hai.
+This stream-reading loop depicts a protocol that **HMACs the entire byte stream directly**. In an HTTP signing contract where the body is represented by `SHA-256(body)` in the canonical request, reading the body should use **`MessageDigest.update(chunk, 0, n)`**, finalize with `digest()`, and then feed the **body hash string** into `Mac.update` along with the other canonical fields. Do not accidentally HMAC both the raw body and the body hash if the contract does not ask for both.
 
-### 3.4. Nạp ByteBuffer
+### 3.4. Feeding a ByteBuffer
 
 ~~~java
 byte[] data = "POST\n/v1/payments"
@@ -115,26 +115,26 @@ byte[] data = "POST\n/v1/payments"
 ByteBuffer buffer = ByteBuffer.wrap(data);
 
 mac.update(buffer);
-// Sau update: buffer.position() == buffer.limit().
+// After update: buffer.position() == buffer.limit().
 byte[] tag = mac.doFinal();
 ~~~
 
-`Mac.update(ByteBuffer)` lấy **các byte còn lại** (`remaining()`), bắt đầu tại `position()` hiện tại và kết thúc trước `limit()`. Nó làm thay đổi **position** của buffer, vì vậy không thể giả định một lần `update(buffer)` thứ hai sẽ nạp lại cùng dữ liệu; nếu position đã bằng limit thì không còn byte nào.
+`Mac.update(ByteBuffer)` consumes the **remaining bytes** (`remaining()`), starting at the current `position()` and ending before `limit()`. It mutates the buffer's **position**, so you cannot assume a second `update(buffer)` call will feed the same data again; once `position` equals `limit`, zero bytes remain.
 
-Nếu một thành phần khác vẫn cần đọc từ vị trí cũ, dùng một view với position độc lập:
+If another component still needs to read from the original position, create a view with an independent position:
 
 ~~~java
-ByteBuffer source = ByteBuffer.wrap(data); // Vị trí ban đầu bằng 0.
+ByteBuffer source = ByteBuffer.wrap(data); // Initial position is 0.
 ByteBuffer forMac = source.asReadOnlyBuffer();
-mac.update(forMac); // Tiêu thụ position của forMac.
-// Position của source vẫn bằng 0, không bị lần update này thay đổi.
+mac.update(forMac); // Consumes forMac's position.
+// source's position remains 0, unaffected by this update.
 ~~~
 
-`ByteBuffer` có thể là heap buffer hoặc direct buffer. Mối quan tâm chính là **position/limit**, chứ không phải nơi lưu bộ nhớ. Khi buffer vừa được ghi vào, thường phải `flip()` trước khi chuyển từ chế độ ghi sang đọc. Không gọi `update` trên buffer đang ở position sai rồi kết luận HMAC không ổn định.
+A `ByteBuffer` may be a heap buffer or a direct buffer. What matters is **position/limit**, not where the memory resides. When a buffer has just been written into, you generally must call `flip()` to switch from write mode to read mode. Never call `update` on a buffer at the wrong position and then conclude HMAC is non-deterministic.
 
-## 4. Tính chất phân mảnh: một thông điệp, nhiều lần update
+## 4. Chunking Property: One Message, Multiple Updates
 
-Giả sử byte thông điệp là `m = A || B || C`:
+Let the message bytes be `m = A || B || C`:
 
 ~~~text
 mac.init(key)
@@ -150,16 +150,16 @@ tag2 = mac.doFinal()
 tag1 == tag2
 ~~~
 
-Tính chất này rất hữu ích: canonical request có thể được ký theo từng dòng; body có thể được băm theo từng chunk; không cần sao chép toàn bộ dữ liệu vào một buffer lớn chỉ để gọi API. Nhưng **`update` không tự ghi nhớ ranh giới các phần**. Ví dụ, các trường:
+This property is very useful: a canonical request can be signed line by line; a body can be hashed chunk by chunk; there is no need to copy everything into one huge buffer just to invoke the API. However, **`update` does not remember boundaries between parts**. For example, consider these fields:
 
 ~~~text
-["ab", "c"]  -> các byte abc
-["a", "bc"]  -> các byte abc
+["ab", "c"]  -> bytes abc
+["a", "bc"]  -> bytes abc
 ~~~
 
-Nếu chỉ nạp liên tiếp byte mỗi trường, hai danh sách trên có **cùng MAC** vì byte message giống nhau. Muốn ràng buộc cấu trúc, hợp đồng ký phải định nghĩa delimiter không mơ hồ (và cách escape/validate nó), hoặc cấu trúc có prefix độ dài/encoding duy nhất.
+If you only feed each field's bytes consecutively, both lists produce the **same MAC** because the message bytes are identical. To bind structure, the signing contract must define an unambiguous delimiter (and how to escape/validate it), or a length-prefixed/uniquely encoded structure.
 
-Với canonical request dùng LF giữa các dòng, cách thực thi an toàn là:
+For a canonical request using LF between lines, a safe implementation is:
 
 ~~~java
 for (int i = 0; i < fields.length; i++) {
@@ -171,11 +171,11 @@ for (int i = 0; i < fields.length; i++) {
 byte[] tag = mac.doFinal();
 ~~~
 
-Khi đó `String.join("\n", fields).getBytes(UTF_8)` và chuỗi các lời gọi `update` ở trên tạo ra **cùng một dãy byte** nếu tất cả trường hợp lệ và không chứa LF nội bộ. Cần kiểm tra và từ chối CR/LF trong các giá trị header được ký để tránh nhập nhằng ranh giới.
+Then `String.join("\n", fields).getBytes(UTF_8)` and the sequence of `update` calls above produce the **exact same byte sequence** as long as all fields are valid and contain no embedded LF. You must check and reject CR/LF inside signed header values to prevent boundary ambiguity.
 
-## 5. Ví dụ HMAC HTTP request: cập nhật từng dòng canonical
+## 5. HTTP Request HMAC Example: Updating Canonical Lines
 
-Xét request gửi tới dịch vụ thanh toán:
+Consider a request sent to a payment service:
 
 ~~~http
 POST /v1/payments?currency=VND&dryRun=true HTTP/1.1
@@ -185,22 +185,22 @@ Content-Type: application/json
 {"orderId":"ord-123","amount":50000}
 ~~~
 
-Ví dụ dưới đây dùng **hợp đồng ký HMAC-V1 riêng cho mục đích học**, không mặc định tương thích với hợp đồng của một nhà cung cấp API thực tế. Hai bên bắt buộc thống nhất:
+The example below uses a **custom `HMAC-V1` signing contract purely for learning**, and is not guaranteed to match any real API provider's contract. Both parties must agree on:
 
-| Field canonical | Quy tắc trong ví dụ | Mục đích |
+| Canonical Field | Rule in Example | Purpose |
 | --- | --- | --- |
-| HMAC-V1 | Marker phiên bản đầu tiên | Tránh nhầm định dạng khi hệ thống nâng cấp contract. |
-| Method | POST, chữ hoa ASCII | Không cho đổi method mà giữ chữ ký. |
-| Request target | Raw path + raw query theo đúng request truyền đi | Ràng buộc URI, thứ tự query, tham số nghiệp vụ. |
-| audience | payments-api | Ràng buộc nơi chấp nhận request, ngăn replay xuyên dịch vụ khi verifier kiểm tra đúng audience. |
-| x-client-id | partner-42 | Nhận diện client để tìm khóa và áp dụng policy. |
-| x-key-id | ID phiên bản khóa được cấp | Verifier chọn đúng secret và kiểm tra key rotation. |
-| x-timestamp | Unix epoch seconds | Giới hạn tuổi thọ request ở server. |
-| x-nonce | 16 byte random biểu diễn hex | Phát hiện replay nếu verifier ghi nhận nonce. |
-| content-type | application/json | Ràng buộc cách diễn giải body. |
-| x-content-sha256 | Lowercase hex của SHA-256 trên body bytes | Ràng buộc nội dung body vào HMAC. |
+| HMAC-V1 | First-line version marker | Prevents format confusion when upgrading the contract. |
+| Method | `POST`, uppercase ASCII | Prevents changing HTTP method while keeping the signature. |
+| Request target | Raw path + raw query matching the wire request | Binds URI, query order, and business parameters. |
+| audience | `payments-api` | Binds the intended target service, preventing cross-service replay when the verifier checks audience. |
+| x-client-id | `partner-42` | Identifies the client for key lookup and policy enforcement. |
+| x-key-id | Provisioned key version ID | Lets the verifier pick the exact secret and handle key rotation. |
+| x-timestamp | Unix epoch seconds | Bounds request lifetime on the server. |
+| x-nonce | 16 random bytes in hex | Enables replay detection if the verifier records nonces. |
+| content-type | `application/json` | Binds body interpretation. |
+| x-content-sha256 | Lowercase hex of SHA-256 over body bytes | Binds body content into the HMAC. |
 
-Canonical request là một chuỗi các dòng **LF (0A)**, **không** có LF cuối:
+The canonical request is a sequence of **LF (`0A`)** lines with **no** trailing LF:
 
 ~~~text
 HMAC-V1
@@ -215,11 +215,11 @@ content-type:application/json
 x-content-sha256:<64-lowercase-hex-characters>
 ~~~
 
-Chữ ký gửi qua `X-Signature` chứa **Base64 của HMAC-SHA256 trên UTF-8 của canonical request**. Không có `X-Signature` trong dữ liệu được ký vì tự ký chính chữ ký sẽ tạo vòng phụ thuộc. Secret được cấp riêng bằng kênh bảo mật và **không** gửi trong HTTP request.
+The signature sent via `X-Signature` holds **Base64 of the HMAC-SHA256 over the UTF-8 bytes of the canonical request**. `X-Signature` is absent from the signed data because signing the signature itself would create a circular dependency. The secret is provisioned separately over a secure channel and is **never** sent in the HTTP request.
 
-### 5.1. Ví dụ đầy đủ với Java 17
+### 5.1. Complete Java 17 Example
 
-Đây là chương trình tự chứa tạo request đã ký, minh họa `Mac.update(byte)` và `Mac.update(byte[])`. Chương trình **không gửi request thật**; nó yêu cầu hai biến môi trường: `HMAC_SHARED_SECRET_B64` (Base64 của secret ngẫu nhiên từ secret manager, nên có ít nhất 32 byte) và `HMAC_KEY_ID` (key ID mà server đã cấp).
+This is a self-contained program that builds a signed request, demonstrating `Mac.update(byte)` and `Mac.update(byte[])`. The program **does not send a real request**; it requires two environment variables: `HMAC_SHARED_SECRET_B64` (Base64 of a random secret from a secret manager, preferably at least 32 bytes) and `HMAC_KEY_ID` (the server-issued key ID).
 
 ~~~java
 import java.net.URI;
@@ -252,7 +252,7 @@ public final class MacUpdateRequestExample {
         );
         if (secret.length < 32) {
             throw new IllegalArgumentException(
-                "Secret nên là ít nhất 32 byte ngẫu nhiên"
+                "Secret should be at least 32 random bytes"
             );
         }
 
@@ -287,9 +287,9 @@ public final class MacUpdateRequestExample {
             .POST(HttpRequest.BodyPublishers.ofByteArray(body))
             .build();
 
-        System.out.println("Đã tạo request ký HMAC: " + request.method());
-        // Không log secret hoặc chữ ký trong ứng dụng thật.
-        // Gửi request bằng HttpClient khi đã có server test phù hợp.
+        System.out.println("Built HMAC-signed request: " + request.method());
+        // Do not log secrets or signatures in real applications.
+        // Send request via HttpClient when targeting an appropriate test server.
     }
 
     static byte[] signFields(byte[] secret, String[] fields)
@@ -298,19 +298,19 @@ public final class MacUpdateRequestExample {
         mac.init(new SecretKeySpec(secret, "HmacSHA256"));
 
         for (int i = 0; i < fields.length; i++) {
-            // Hợp đồng này không cho phép CR/LF nằm trong một field.
+            // This contract forbids CR/LF inside a field.
             if (fields[i].indexOf('\r') >= 0 ||
                 fields[i].indexOf('\n') >= 0) {
                 throw new IllegalArgumentException(
-                    "Canonical field chứa CR/LF"
+                    "Canonical field contains CR/LF"
                 );
             }
             if (i > 0) {
-                mac.update((byte) '\n');  // Delimiter là byte LF duy nhất.
+                mac.update((byte) '\n');  // Delimiter is a single LF byte.
             }
             mac.update(fields[i].getBytes(StandardCharsets.UTF_8));
         }
-        return mac.doFinal(); // Trả 32 byte HMAC-SHA256.
+        return mac.doFinal(); // Returns 32 bytes HMAC-SHA256.
     }
 
     static String sha256Hex(byte[] body)
@@ -321,7 +321,7 @@ public final class MacUpdateRequestExample {
 
     static String rawRequestTarget(URI uri) {
         if (uri.getRawFragment() != null) {
-            throw new IllegalArgumentException("URI không được có fragment");
+            throw new IllegalArgumentException("URI must not contain fragment");
         }
         String path = uri.getRawPath();
         if (path == null || path.isEmpty()) {
@@ -332,7 +332,7 @@ public final class MacUpdateRequestExample {
     }
 
     static String randomNonce() {
-        byte[] bytes = new byte[16]; // 128 bit
+        byte[] bytes = new byte[16]; // 128 bits
         RANDOM.nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
     }
@@ -340,24 +340,24 @@ public final class MacUpdateRequestExample {
     static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến môi trường: " + key);
+            throw new IllegalStateException("Missing environment variable: " + key);
         }
         return value;
     }
 }
 ~~~
 
-Lý do dùng `Mac.update` trong hàm `signFields`: thuật toán nhận đúng dãy byte canonical mà không cần tạo một `String` dài duy nhất. Việc ký theo từng phần không làm thay đổi HMAC so với gọi `mac.doFinal(String.join("\n", fields).getBytes(UTF_8))`, miễn là mỗi trường và dấu phân tách đều giống nhau.
+Why use `Mac.update` in `signFields`: the algorithm receives the exact canonical byte sequence without having to allocate a single long `String`. Incremental signing does not alter the HMAC compared to calling `mac.doFinal(String.join("\n", fields).getBytes(UTF_8))`, provided every field and delimiter is identical.
 
-**Giới hạn của ví dụ:** Chương trình xây từ một URL cố định và các giá trị đầu vào đơn giản. Trong production, client phải có cách đảm bảo **raw request target thực tế** ở HTTP stack/gateway trùng target đã ký. Header nhiều giá trị, whitespace, Unicode, Content-Encoding, authority, domain và mọi trường nghiệp vụ cần được định nghĩa chính xác trong contract. Verifier không nên tin `fields` do client khai báo sẵn; nó phải **tự xây canonical** từ request nhận tại trust boundary và kiểm tra audience của dịch vụ đang chạy.
+**Limitations of the example:** The program constructs from a fixed URL and simple inputs. In production, the client must ensure the **actual raw request target** on the HTTP stack/gateway matches the signed target. Multi-valued headers, whitespace, Unicode, `Content-Encoding`, authority, domain, and any business fields must be specified precisely in the contract. The verifier must not trust pre-built `fields` declared by the client; it must **reconstruct the canonical string itself** from the request received at the trust boundary and verify the running service's audience.
 
-## 6. Kiểm chứng Mac.update với test vector
+## 6. Verifying Mac.update with a Test Vector
 
-Một cách kiểm tra API độc lập với HTTP là dùng test vector **HMAC-SHA256 của RFC 4231, test case 1**:
+An HTTP-independent way to verify the API is to use the **RFC 4231 HMAC-SHA256 test vector, test case 1**:
 
-- Key: byte `0x0b` lặp lại **20 lần**.
-- Message: chuỗi ASCII `Hi There`.
-- HMAC-SHA256 mong đợi: `b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7`.
+- Key: byte `0x0b` repeated **20 times**.
+- Message: ASCII string `Hi There`.
+- Expected HMAC-SHA256: `b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7`.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -381,20 +381,20 @@ public class MacUpdateVector {
         String actual = HexFormat.of().formatHex(mac.doFinal());
 
         if (!expected.equals(actual)) {
-            throw new AssertionError("HMAC test vector không khớp");
+            throw new AssertionError("HMAC test vector mismatch");
         }
-        System.out.println("PASS: HMAC-SHA256 qua hai lần update");
+        System.out.println("PASS: HMAC-SHA256 across two updates");
     }
 }
 ~~~
 
-Test này chứng minh cách phân mảnh `Hi ` + `There` không làm đổi byte message. Để kiểm tra thêm `update(byte[], offset, len)` hoặc `update(ByteBuffer)`, hãy nạp **cùng chính xác** tám byte ASCII `Hi There` theo các overload khác nhau và so sánh tag. Không nhầm test vector công khai với secret dùng trong môi trường thật.
+This test proves that splitting `Hi ` + `There` does not alter the message bytes. To further test `update(byte[], offset, len)` or `update(ByteBuffer)`, feed the **exact same** eight ASCII bytes `Hi There` through those overloads and compare tags. Never confuse a public test vector with a production secret.
 
-## 7. Những vấn đề hay gặp khi ký HTTP request
+## 7. Common Issues When Signing HTTP Requests
 
-### 7.1. Ký byte rồi lại gửi byte khác
+### 7.1. Signing One Set of Bytes, Sending Another
 
-Hai JSON sau có thể tương đương theo cách xử lý dữ liệu nhưng có **SHA-256 khác**:
+These two JSON payloads can be equivalent for data processing yet have **different SHA-256 digests**:
 
 ~~~json
 {"amount":50000,"currency":"VND"}
@@ -407,52 +407,52 @@ Hai JSON sau có thể tương đương theo cách xử lý dữ liệu nhưng c
 }
 ~~~
 
-HMAC không so sánh “ý nghĩa JSON”, nó xác thực **byte của canonical request**. Nếu contract dùng `SHA-256(bodyBytes)`, client cần **serialize body một lần**, dùng cùng byte array hoặc cùng stream đã được bảo toàn để hash và gửi. Băm JSON compact rồi gửi bản có whitespace khác là nguyên nhân phổ biến của lỗi chữ ký.
+HMAC does not compare “JSON meaning”; it authenticates the **bytes of the canonical request**. If the contract uses `SHA-256(bodyBytes)`, the client must **serialize the body once**, and use the exact same byte array or preserved stream for both hashing and transmission. Hashing compact JSON and sending a differently formatted whitespace version is a frequent source of signature failures.
 
-Với body lớn không thể giữ trong RAM, có thể tính SHA-256 theo chunk bằng `MessageDigest.update`, rồi lưu/spool dữ liệu một cách an toàn để gửi **chính cùng byte đó**. Nếu stream không thể đọc lại, không thể giả định sau khi hash xong HTTP client sẽ tái phát được cùng nội dung; cần thiết kế body publisher/luồng dữ liệu có thể replay hoặc giao thức ký trailer/streaming được hai bên hỗ trợ.
+For large bodies that cannot be held in RAM, you can compute SHA-256 in chunks with `MessageDigest.update`, and safely spool/store the data so **those exact bytes** are sent. If a stream cannot be re-read, you cannot assume the HTTP client will emit identical bytes after hashing; design a replayable body publisher/stream or a mutually supported streaming/trailer signing protocol.
 
-### 7.2. Canonicalization khác nhau
+### 7.2. Canonicalization Mismatches
 
-| Sai lệch | Điều gì xảy ra? | Cách khắc phục |
+| Discrepancy | What Happens? | Fix |
 | --- | --- | --- |
-| Dùng CRLF ở một phía, LF ở phía kia | Byte canonical và HMAC khác nhau | Dùng LF (0A) cố định theo contract, không lấy newline mặc định hệ điều hành. |
-| Có LF cuối ở một phía, không có ở phía kia | HMAC mismatch | Định nghĩa rõ có/không có final delimiter. |
-| Client UTF-8, server charset khác | Dãy byte khác khi có ký tự ngoài ASCII | Encode UTF-8 rõ ràng ở cả hai phía. |
-| Ký URL sau decode ở client, raw URL tại server | `%2F` và `/` có thể không tương đương | Thống nhất raw path/raw query và điểm capture qua HTTP stack. |
-| Gateway rewrite path hoặc sắp xếp query | Server dùng target khác client đã ký | Xác minh trước rewrite tại ingress đáng tin hoặc bảo toàn metadata gốc qua kênh xác thực. |
-| Header có khoảng trắng/case khác hoặc bị lặp | Hai phía dựng canonical không giống nhau | Quy định chính xác signed headers, normalization và từ chối input mơ hồ. |
-| Proxy nén/giải nén body | Body bytes cần băm bị thay đổi | Thống nhất hash trên encoded hay decoded body ở điểm nào. |
-| Sử dụng `X-Forwarded-Host` từ nguồn bất kỳ | Audience và route có thể bị giả mạo | Audience phải được ràng buộc với dịch vụ/verifier, không tin header từ proxy không đáng tin. |
+| CRLF on one side, LF on the other | Canonical bytes and HMAC differ | Fix LF (`0A`) in the contract; never use OS default newline. |
+| Trailing LF on one side, none on the other | HMAC mismatch | Explicitly specify presence/absence of final delimiter. |
+| Client uses UTF-8, server uses another charset | Bytes differ when non-ASCII characters appear | Encode explicitly as UTF-8 on both sides. |
+| Client signs decoded URL, server reads raw URL | `%2F` and `/` may not be equivalent | Agree on raw path/raw query and capture point in the HTTP stack. |
+| Gateway rewrites path or sorts query | Server sees a different target than client signed | Verify before rewrite at trusted ingress or preserve original metadata over an authenticated channel. |
+| Headers differ in whitespace/case or are duplicated | Sides construct different canonical strings | Specify exact signed headers, normalization, and reject ambiguous inputs. |
+| Proxy compresses/decompresses body | Body bytes to hash are altered | Agree on whether encoded or decoded body is hashed at which point. |
+| Accepting `X-Forwarded-Host` from any source | Audience and route can be spoofed | Bind audience to the service/verifier; never trust headers from untrusted proxies. |
 
-Đối với **proxy không tin cậy**, chữ ký phải bị từ chối nếu một trường **đã ký** bị thay đổi. Một giải pháp bỏ path/header khỏi canonical chỉ để qua gateway có thể khiến kẻ tấn công thay đổi chính trường đó mà chữ ký vẫn hợp lệ. Hãy thiết kế trust boundary và hợp đồng ký có thể bảo toàn biểu diễn gốc, không nới lỏng phạm vi bảo vệ.
+For **untrusted proxies**, the signature must be rejected if any **signed** field was altered. Trying to drop the path or headers from the canonical request just to get past a gateway can allow an attacker to modify those very fields while keeping the signature valid. Design trust boundaries and the signing contract to preserve the original representation rather than weakening protection scope.
 
-### 7.3. Những sai lầm về state và API
+### 7.3. State and API Mistakes
 
-| Sai lầm | Vì sao sai? | Hành động đúng |
+| Mistake | Why Is It Wrong? | Correct Action |
 | --- | --- | --- |
-| `update` trước `init` | Đối tượng chưa có secret | Gọi `init` bằng key phù hợp trước khi nạp dữ liệu. |
-| `doFinal` sau từng trường | Mỗi lời gọi kết thúc một thông điệp | Nạp **tất cả** phần của một canonical request rồi mới `doFinal` một lần. |
-| Quên delimiter | Hai cách phân tách trường có thể cùng chuỗi byte | Dùng hợp đồng ký có phân tách/độ dài trường duy nhất. |
-| Gọi `reset` ở giữa request | Bỏ toàn bộ phần dữ liệu đã nạp trước đó | Chỉ `reset` khi muốn cố ý bỏ thông điệp đang ký. |
-| Tái sử dụng một `Mac` cho nhiều thread | Dữ liệu các request có thể bị trộn trạng thái | Một instance cho mỗi phép ký hoặc quản lý instance riêng từng thread. |
-| Đọc stream vào buffer rồi `update(buffer)` cả 8192 byte | Ký byte chưa nhận và byte còn sót | Dùng `update(buffer, 0, bytesRead)`. |
-| Dùng lại `ByteBuffer` sau khi `update` | Position đã tiến đến limit, lần sau có thể nạp 0 byte | Sử dụng `duplicate`/`asReadOnlyBuffer` hoặc quản lý position rõ ràng. |
-| Dùng `MessageDigest` cho chữ ký “có khóa” bằng tự nối secret | Đây không phải HMAC được chuẩn hóa; có thể dính lỗi length extension | Dùng `Mac.getInstance("HmacSHA256")` và `SecretKeySpec`. |
-| Coi Base64 của secret là raw key | Chọn sai bytes khóa giữa client và verifier | Giải mã Base64 thành byte secret trước khi `init`. |
-| Log canonical, signature hoặc secret không kiểm soát | Có thể rò rỉ dữ liệu nhạy cảm và material hỗ trợ tấn công | Chỉ log mã lỗi, request ID và thông tin an toàn cần thiết. |
+| `update` before `init` | Object has no secret yet | Call `init` with an appropriate key before feeding data. |
+| `doFinal` after each field | Each call finishes a separate message | Feed **all** parts of one canonical request, then call `doFinal` once. |
+| Missing delimiter | Two different field splits produce the same byte sequence | Use a signing contract with unambiguous separators or field lengths. |
+| Calling `reset` mid-request | Discards all data fed so far | Only call `reset` when intentionally aborting the message being signed. |
+| Reusing one `Mac` across threads | Request data can mix state | One instance per signing operation or per-thread isolation. |
+| Reading stream into buffer then calling `update(buffer)` for all 8192 bytes | Signs unread and stale bytes | Use `update(buffer, 0, bytesRead)`. |
+| Reusing `ByteBuffer` after `update` | Position has reached limit; next call may feed 0 bytes | Use `duplicate`/`asReadOnlyBuffer` or manage position explicitly. |
+| Using `MessageDigest` for a “keyed” signature by concatenating secret | Not standard HMAC; vulnerable to length-extension attacks | Use `Mac.getInstance("HmacSHA256")` and `SecretKeySpec`. |
+| Treating Base64 of secret as raw key | Mismatched key bytes between client and verifier | Decode Base64 into secret bytes before `init`. |
+| Uncontrolled logging of canonical strings, signatures, or secrets | Can leak sensitive data and material aiding attacks | Log only error codes, request IDs, and necessary safe metadata. |
 
-## 8. Bước xác minh chữ ký và chống replay ở server
+## 8. Server-Side Signature Verification and Replay Protection
 
-`Mac.update` cũng được dùng tại verifier theo **cùng thuật toán** và **cùng hợp đồng**. Một trình tự tham khảo:
+`Mac.update` is also used at the verifier with the **same algorithm** and **same contract**. A reference sequence:
 
-1. **Nhận dữ liệu tại trust boundary tin cậy:** từ request thực tế, lấy method, raw request target, signed headers và body bytes; kiểm tra định dạng, từ chối các trường trùng/mơ hồ, giới hạn kích thước body và số header.
-2. **Chọn key:** tra secret bằng client ID + key ID đã cấp, kiểm tra key còn hiệu lực, được phép với endpoint/audience và chính sách rotation; không thử mọi key tùy ý cho đến khi có một chữ ký đúng.
-3. **Kiểm tra timestamp:** parse epoch seconds và giới hạn cửa sổ chấp nhận, ví dụ ±300 giây theo chính sách riêng của hệ thống. Chênh lệch đồng hồ cần được giám sát; timestamp phải nằm trong canonical.
-4. **Tính lại body hash:** từ đúng body representation được contract quy định; so sánh với digest do client gửi, bảo đảm digest đó cũng được HMAC ràng buộc.
-5. **Dựng lại canonical và tạo HMAC:** gọi `Mac.init`, `Mac.update` theo đúng thứ tự trường và delimiter, sau đó `doFinal`. Verifier tự dựng dữ liệu, không tin canonical string do người ngoài tự khai báo.
-6. **So sánh chữ ký:** Base64 decode `X-Signature`, kiểm tra độ dài và dùng phép so sánh byte có thời gian tương đối ổn định, ví dụ `MessageDigest.isEqual(expectedTag, suppliedTag)`. Không dùng so sánh chuỗi HMAC thông thường.
-7. **Chống replay:** chỉ sau khi MAC hợp lệ, ghi nhận nonce đã ký bằng thao tác **insert-if-absent nguyên tử** trong store dùng chung giữa replica; từ chối nonce đã sử dụng và đặt TTL đủ bao phủ cửa sổ hợp lệ.
-8. **Phân quyền và tác dụng phụ:** identity xác thực phải có quyền với method, route, tenant và tài nguyên cụ thể. Với thao tác thanh toán/tạo giao dịch, dùng **idempotency key** được bảo vệ trong hợp đồng ký và thực thi ở tầng nghiệp vụ để xử lý retry an toàn.
+1. **Receive data at a trusted boundary:** from the actual request, extract method, raw request target, signed headers, and body bytes; validate format, reject duplicate/ambiguous fields, and enforce body size and header count limits.
+2. **Select the key:** look up the secret using provisioned client ID + key ID; verify the key is active, permitted for the endpoint/audience, and within rotation policy; never try every key blindly until one matches.
+3. **Validate timestamp:** parse epoch seconds and enforce the acceptance window, e.g., ±300 seconds per system policy. Clock skew must be monitored; the timestamp must be inside the canonical string.
+4. **Recompute body hash:** from the exact body representation required by the contract; compare against any client-sent digest and ensure that digest is also bound by the HMAC.
+5. **Rebuild canonical input and compute HMAC:** call `Mac.init`, `Mac.update` in exact field and delimiter order, then `doFinal`. The verifier builds the data itself and never trusts a canonical string supplied by an external caller.
+6. **Compare signatures:** Base64-decode `X-Signature`, check its length, and use a byte comparison with relatively constant timing such as `MessageDigest.isEqual(expectedTag, suppliedTag)`. Never use ordinary string comparison for HMACs.
+7. **Prevent replay:** only after the HMAC is valid, record the signed nonce using an **atomic insert-if-absent** operation in a store shared across replicas; reject used nonces and set a TTL covering the validity window.
+8. **Authorization and side effects:** the authenticated identity must have permission for the specific method, route, tenant, and resource. For payment/creation operations, use an **idempotency key** protected in the signing contract and enforced in the business layer to handle retries safely.
 
 Pseudocode:
 
@@ -461,44 +461,44 @@ byte[] expectedTag = signFields(secretForClientAndKeyId, fieldsFromRequest);
 byte[] suppliedTag = Base64.getDecoder().decode(signatureHeader);
 
 if (!MessageDigest.isEqual(expectedTag, suppliedTag)) {
-    // Từ chối chữ ký sai; không thực hiện nghiệp vụ.
+    // Reject invalid signature; do not execute business logic.
 }
-// Sau các kiểm tra hợp lệ khác: claim nonce nguyên tử,
-// rồi authorize và xử lý idempotency.
+// After other validity checks: atomically claim nonce,
+// then authorize and handle idempotency.
 ~~~
 
-Một chữ ký HMAC **không tự chống replay**: proxy có thể gửi lại nguyên văn request hợp lệ trong thời gian cho phép, vẫn có tag đúng. Timestamp và nonce phải **được ký** và **server thực thi chính sách**. Một retry có nonce mới có thể vượt chống replay nhưng vẫn gây giao dịch lặp, vì vậy idempotency cần được xử lý riêng.
+An HMAC signature **does not prevent replay on its own**: an intermediary can resend a valid request verbatim within the allowed window and still have a valid tag. Timestamp and nonce must be **signed** and **enforced by the server**. A retry with a new nonce bypasses replay protection yet can still cause duplicate transactions, so idempotency must be handled separately.
 
-**Xác thực khác phân quyền:** `Mac.update` góp phần tạo và kiểm tra HMAC chứng minh bên gọi dùng đúng secret và request đã ký không bị sửa. Điều đó không cho phép client thao tác mọi tenant, tài khoản hay tài nguyên. Backend vẫn kiểm tra quyền theo danh tính đã xác thực và chính sách nghiệp vụ.
+**Authentication vs. authorization:** `Mac.update` helps generate and verify an HMAC proving the caller used the right secret and the signed request was not tampered with. That does not allow the client to operate on arbitrary tenants, accounts, or resources. The backend must still enforce permissions based on the authenticated identity and business policies.
 
-## 9. Bài thực hành và ma trận kiểm thử
+## 9. Lab Exercise and Test Matrix
 
-Tạo một lớp `HmacSigner` có phương thức `signFields(secret, fields)` như ví dụ, một hàm `verify` độc lập dựng lại canonical từ request, và các unit test dùng **key test**. Không sử dụng secret production; không ghi body nhạy cảm hoặc secret vào nhật ký.
+Create an `HmacSigner` class with a `signFields(secret, fields)` method like the example, an independent `verify` function that rebuilds the canonical string from the request, and unit tests using **test keys**. Do not use production secrets; never log sensitive bodies or secrets.
 
-| Ca kiểm thử | Đầu vào/thao tác | Kết quả mong đợi |
+| Test Case | Input / Operation | Expected Result |
 | --- | --- | --- |
-| Test vector chuẩn | Key 20 byte 0x0b, message `Hi There` | HMAC-SHA256 đúng hex của RFC 4231. |
-| Phân mảnh | Một lần `update(allBytes)` và nhiều lần `update(chunks)` | Cùng tag nếu các byte nối lại đúng thứ tự. |
-| Offset/len | Buffer `XXPOSTYY`, `update(buffer, 2, 4)` | Tương đương ký `POST`. |
-| ByteBuffer | Buffer có position/limit xác định | Chỉ byte còn lại được ký, position tiến tới limit. |
-| Delimiter | LF so với CRLF, có/không final LF | Tag khác; verifier chỉ chấp nhận contract. |
-| Encoding | UTF-8 so với charset khác khi có Unicode | Phát hiện canonical byte khác nhau. |
-| State | Gọi `doFinal` giữa hai chunk | Thấy tag của hai thông điệp, khác tag nối cả hai chunk. |
-| Reset | `update(A)` rồi `reset()`, `update(B)` | Tag chỉ của B, với cùng key. |
-| Body change | Đổi một byte JSON sau khi ký | Digest/HMAC không khớp, từ chối. |
-| Method/URI change | Sửa POST thành DELETE hoặc sửa query | Chữ ký không khớp vì field được ký. |
-| Key rotation | Key ID cũ, mới, đã thu hồi | Chọn đúng secret và ràng buộc hiệu lực/audience. |
-| Replay | Gửi lại cùng timestamp/nonce; kiểm thử đồng thời hai replica | Nonce trùng bị từ chối, tối đa một claim thành công. |
-| Proxy rewrite | Rewrite path, đổi content encoding hoặc header | Không được âm thầm xác minh trên biểu diễn khác. |
-| Authentication vs authorization | HMAC hợp lệ nhưng client thiếu quyền | Xác thực thành công, phân quyền từ chối. |
+| Standard test vector | 20-byte `0x0b` key, message `Hi There` | HMAC-SHA256 matches RFC 4231 hex. |
+| Chunking | Single `update(allBytes)` vs. multiple `update(chunks)` | Same tag when concatenated bytes preserve order. |
+| Offset/len | Buffer `XXPOSTYY`, `update(buffer, 2, 4)` | Equivalent to signing `POST`. |
+| ByteBuffer | Buffer with set position/limit | Only remaining bytes signed; position advances to limit. |
+| Delimiter | LF vs. CRLF, with/without final LF | Different tags; verifier accepts only the contract format. |
+| Encoding | UTF-8 vs. another charset with Unicode text | Detects differing canonical bytes. |
+| State | Call `doFinal` between two chunks | Produces tags for two separate messages, differing from concatenated tag. |
+| Reset | `update(A)` then `reset()`, `update(B)` | Tag for B only, using the same key. |
+| Body change | Flip one JSON byte after signing | Digest/HMAC mismatch, rejected. |
+| Method/URI change | Change POST to DELETE or edit query | Signature mismatch because fields are signed. |
+| Key rotation | Old, new, and revoked key IDs | Selects right secret and enforces validity/audience. |
+| Replay | Resend same timestamp/nonce; test concurrently across two replicas | Duplicate nonce rejected; at most one claim succeeds. |
+| Proxy rewrite | Path rewrite, content encoding change, or header alteration | Must not silently verify against a different representation. |
+| Authentication vs. authorization | Valid HMAC but client lacks permission | Authentication succeeds, authorization rejects. |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao hai lần `Mac.update` với A và B tương đương một lần với A || B, nhưng không tương đương hai lần `doFinal`?
-2. `Mac.update(bytes, offset, len)` nhận độ dài hay chỉ số kết thúc? Sai lầm này ảnh hưởng chữ ký thế nào?
-3. `Mac.update(ByteBuffer)` làm gì với position của buffer? Cần thao tác ra sao để giữ vị trí gốc?
-4. Khi hợp đồng ký body hash, tại sao nên dùng `MessageDigest.update` để hash body stream rồi mới dùng `Mac.update` cho canonical request?
-5. Nếu proxy thay URI sau khi client ký nhưng body vẫn nguyên, chữ ký sẽ có phát hiện thay đổi không? Điều kiện nào khiến câu trả lời đúng?
-6. Sau khi chữ ký đúng, vì sao server vẫn phải kiểm tra nonce và quyền truy cập tài nguyên?
+1. Why are two `Mac.update` calls with A and B equivalent to one call with `A || B`, yet not equivalent to two `doFinal` calls?
+2. Does `Mac.update(bytes, offset, len)` take a length or an ending index? How does confusing the two affect the signature?
+3. What does `Mac.update(ByteBuffer)` do to the buffer's position? How do you preserve the original position?
+4. When a contract signs a body hash, why should you use `MessageDigest.update` to hash the body stream and then `Mac.update` for the canonical request?
+5. If a proxy alters the URI after the client signs while leaving the body intact, will the signature detect the change? Under what condition does that answer hold?
+6. After a valid signature, why must the server still check the nonce and resource access permissions?
 
-**Ghi nhớ:** `Mac.update` **chỉ thêm byte vào thông điệp HMAC hiện tại**, không tạo chữ ký cho từng phần. Chữ ký cuối cùng từ `doFinal` phụ thuộc vào **toàn bộ dãy byte, thứ tự và delimiter** đã được cập nhật dưới đúng secret. Khi dùng cho HTTP request authentication, an toàn còn phụ thuộc hợp đồng canonical request, body representation, vị trí xác minh, timestamp/nonce, key rotation và phân quyền.
+**Key takeaway:** `Mac.update` **only appends bytes to the current HMAC message**; it does not produce per-part signatures. The final signature from `doFinal` depends on **the entire byte sequence, order, and delimiters** updated under the right secret. In HTTP request authentication, security also depends on the canonical request contract, body representation, verification point, timestamp/nonce, key rotation, and authorization.

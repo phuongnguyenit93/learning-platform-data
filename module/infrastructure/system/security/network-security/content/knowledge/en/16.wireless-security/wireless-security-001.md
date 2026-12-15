@@ -1,87 +1,87 @@
-# Wi-Fi security boundary: xác định và bảo vệ ranh giới tin cậy của mạng không dây
+# Wi-Fi security boundary: defining and protecting the wireless network trust boundary
 
-Một văn phòng có ba mạng Wi-Fi: `Company-Staff` cho nhân viên, `Company-Guest` cho khách và `Company-IoT` cho thiết bị điều khiển. Cả ba SSID có thể được phát từ cùng một access point (AP) và sử dụng chung cáp uplink. Vậy thiết bị khách có thể truy cập máy chủ nội bộ không? Không thể trả lời chỉ bằng tên SSID, mật khẩu Wi-Fi hay số VLAN: cần xem **thiết bị được xác thực thế nào, được ánh xạ vào security zone nào, lưu lượng đi qua thiết bị nào và rule nào thực sự chặn đường không được phép**.
+An office has three Wi-Fi networks: `Company-Staff` for employees, `Company-Guest` for guests, and `Company-IoT` for control devices. All three SSIDs can be broadcast from the same access point (AP) and share the same uplink cable. So can a guest device access internal servers? That cannot be answered solely from the SSID name, Wi-Fi password, or VLAN number: we must examine **how the device is authenticated, which security zone it is mapped into, which devices the traffic passes through, and which rules actually block unauthorized paths**.
 
-**Wi-Fi security boundary** là tập hợp các ranh giới tin cậy và điểm thực thi chính sách trải dài từ môi trường sóng vô tuyến, quá trình tham gia mạng 802.11, xác thực người dùng/thiết bị, cấp địa chỉ và định tuyến, tới dịch vụ nội bộ và control plane. Chủ đề thuộc chương **Wireless security** của module **SECURITY_NETWORK_SECURITY**, liên hệ trực tiếp với phân đoạn mạng, firewall, VPN/ZTNA, NAC, IDS/IPS, DHCP/DNS, bảo mật cloud và mô hình hóa mối đe dọa.
+A **Wi-Fi security boundary** is the set of trust boundaries and policy enforcement points spanning from the radio frequency medium, the 802.11 network-joining process, user/device authentication, address assignment, and routing, to internal services and the control plane. This topic belongs to the **Wireless security** chapter of the **SECURITY_NETWORK_SECURITY** module and connects directly to network segmentation, firewalls, VPN/ZTNA, NAC, IDS/IPS, DHCP/DNS, cloud security, and threat modeling.
 
-**Thông điệp chính:** phạm vi phát sóng không trùng với phạm vi tin cậy; **SSID không phải security boundary hoàn chỉnh**, còn mã hóa Wi-Fi chỉ bảo vệ một phần đường truyền. Cần nhiều lớp độc lập từ access layer tới ứng dụng và dữ liệu.
+**Key takeaway:** radio coverage does not coincide with the trust perimeter; **an SSID is not a complete security boundary**, and Wi-Fi encryption only protects part of the transmission path. Multiple independent layers are needed, from the access layer up to applications and data.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Phân biệt **radio coverage, SSID, BSSID, association, authentication, authorization, VLAN/VRF, IP routing** và quyền truy cập ứng dụng.
-2. Vẽ sơ đồ trust boundary từ thiết bị Wi-Fi qua AP/controller, RADIUS/NAC, DHCP/DNS, firewall tới server.
-3. Lựa chọn mô hình bảo vệ phù hợp cho **employee, guest, BYOD, IoT và management**; không coi một PSK chung là định danh thiết bị.
-4. Diễn giải đúng vai trò của **WPA2, WPA3, 802.1X/EAP-TLS, PMF, OWE, captive portal** và các giới hạn tương ứng.
-5. Thiết kế và kiểm thử các rule **cho phép đúng nhu cầu, từ chối mặc định truy cập chéo vùng**, kể cả IPv6.
-6. Nhận biết rủi ro **rogue AP, evil twin, cấu hình sai chứng chỉ, giả mạo địa chỉ, tấn công làm gián đoạn sóng và sai mapping VLAN**.
-7. Đọc telemetry để phân biệt lỗi RF, xác thực, DHCP, DNS, routing, firewall và ứng dụng; triển khai thay đổi có rollback.
+1. Distinguish **radio coverage, SSID, BSSID, association, authentication, authorization, VLAN/VRF, IP routing**, and application access permissions.
+2. Draw a trust boundary diagram from a Wi-Fi device through the AP/controller, RADIUS/NAC, DHCP/DNS, and firewall to the server.
+3. Choose an appropriate protection model for **employee, guest, BYOD, IoT, and management**; never treat a shared PSK as a device identity.
+4. Correctly interpret the roles of **WPA2, WPA3, 802.1X/EAP-TLS, PMF, OWE, and captive portals** along with their respective limitations.
+5. Design and test rules that **allow only what is needed and deny cross-zone access by default**, including IPv6.
+6. Recognize risks from **rogue APs, evil twins, certificate misconfiguration, address spoofing, wireless disruption attacks, and VLAN mapping errors**.
+7. Read telemetry to distinguish RF, authentication, DHCP, DNS, routing, firewall, and application failures; deploy changes with rollback.
 
-## 2. “Boundary” của Wi-Fi thực chất nằm ở đâu?
+## 2. Where does the Wi-Fi “boundary” actually lie?
 
-Sóng Wi-Fi truyền trong không gian và có thể được thu bên ngoài ranh giới vật lý của tòa nhà. Tường, cửa và vùng phủ sóng **không đủ làm chính sách cấp quyền**. Cần phân biệt nhiều lớp:
+Wi-Fi signals travel through space and can be received outside the physical boundaries of a building. Walls, doors, and coverage areas are **not sufficient as an access-granting policy**. Multiple layers must be distinguished:
 
-| Ranh giới | Câu hỏi phải trả lời | Kiểm soát tiêu biểu | Không được suy ra |
+| Boundary | Question to answer | Typical controls | Do not infer |
 |---|---|---|---|
-| **Không gian vô tuyến (RF)** | Ai có thể phát/thu tín hiệu trong vùng sóng? | Quy hoạch công suất, kênh, kiểm tra hiện trường, phát hiện AP lạ | Người đứng ngoài tòa nhà không thể nghe thấy beacon |
-| **802.11 association** | Station (STA) đang liên kết với BSSID/AP nào? | Chính sách SSID/BSSID, association management, PMF khi thích hợp | Đã kết nối nghĩa là danh tính đã được xác thực mạnh |
-| **Link security** | Dữ liệu trên liên kết vô tuyến được mã hóa/xác thực bằng cơ chế nào? | WPA2/WPA3, CCMP/GCMP theo chế độ, khóa phiên | Dữ liệu được mã hóa end-to-end tới ứng dụng |
-| **Network access / NAC** | Người dùng/thiết bị nào được vào mạng với vai trò gì? | 802.1X/EAP, RADIUS, chứng chỉ, chính sách posture khi có | Cùng SSID luôn cùng quyền |
-| **L2/L3 segmentation** | Thiết bị vào VLAN/VRF/subnet nào; qua gateway nào? | VLAN, VRF, ACL, DHCP snooping, firewall | Chỉ khác VLAN là đã chặn mọi đường chéo |
-| **Egress / DNS / service access** | Client truy cập resolver, Internet, ứng dụng nào? | Gateway firewall, DNS policy, proxy, quota, WAF | DNS trả tên nội bộ nghĩa là đã được truy cập nội bộ |
-| **Ứng dụng và dữ liệu** | Chủ thể có được đọc/sửa tài nguyên cụ thể không? | MFA, mTLS, AuthN/AuthZ, kiểm tra tenant/object | Đã xác thực vào Wi-Fi nghĩa là được cấp quyền ứng dụng |
-| **Control/management plane** | Ai được cấu hình AP, controller, RADIUS, switch? | RBAC, MFA, admin network, audit, backup | Management plane được bảo vệ chỉ vì SSID có mật khẩu |
+| **Radio frequency (RF) space** | Who can transmit/receive signals in the coverage area? | Power planning, channel planning, site surveys, unknown AP detection | Someone outside the building cannot hear beacons |
+| **802.11 association** | Which BSSID/AP is the station (STA) associating with? | SSID/BSSID policy, association management, PMF when appropriate | Being connected means identity has been strongly authenticated |
+| **Link security** | By what mechanism is data on the wireless link encrypted/authenticated? | WPA2/WPA3, CCMP/GCMP per mode, session keys | Data is encrypted end-to-end to the application |
+| **Network access / NAC** | Which user/device is allowed onto the network and with what role? | 802.1X/EAP, RADIUS, certificates, posture policy where available | Same SSID always means same permissions |
+| **L2/L3 segmentation** | Which VLAN/VRF/subnet does the device enter; through which gateway? | VLAN, VRF, ACL, DHCP snooping, firewall | Separate VLANs alone block all cross-paths |
+| **Egress / DNS / service access** | Which resolver, Internet, and applications can the client access? | Gateway firewall, DNS policy, proxy, quota, WAF | DNS returning internal names means internal access is granted |
+| **Application and data** | Is the subject allowed to read/modify a specific resource? | MFA, mTLS, AuthN/AuthZ, tenant/object checks | Being authenticated to Wi-Fi means application permissions are granted |
+| **Control/management plane** | Who is allowed to configure APs, controllers, RADIUS, and switches? | RBAC, MFA, admin network, audit, backup | The management plane is protected just because the SSID has a password |
 
-Một mạng có thể bảo vệ lớp RF và association rất tốt nhưng vẫn sai **firewall rule guest → server**. Ngược lại, một mạng khách dùng mã hóa đường truyền hạn chế vẫn có thể được cô lập chặt ở L3/L4 và ứng dụng, nhưng phải xét rủi ro người dùng trước khi chọn công nghệ.
+A network can protect the RF and association layers very well and still get a **guest → server firewall rule** wrong. Conversely, a guest network with limited link-layer encryption can still be tightly isolated at L3/L4 and the application layer, though user risk must be evaluated before choosing the technology.
 
-### 2.1. Thuật ngữ quan trọng
+### 2.1. Key terminology
 
-- **STA (station):** thiết bị tham gia mạng không dây; thường là laptop, điện thoại, cảm biến.
-- **AP (access point):** thiết bị cung cấp kết nối 802.11, có thể chuyển traffic về switch hoặc controller.
-- **SSID:** tên mạng logic mà người dùng thường thấy khi chọn Wi-Fi; có thể được nhiều AP quảng bá.
-- **BSSID:** định danh BSS ở lớp 802.11, thường biểu diễn bằng địa chỉ MAC liên quan tới AP/radio; không phải chứng cứ nguồn đáng tin tuyệt đối.
-- **ESS:** một tập các BSS/AP vận hành cùng mạng logic để hỗ trợ vùng phủ và roaming.
-- **Supplicant:** thành phần client tham gia 802.1X/EAP.
-- **Authenticator:** thành phần kiểm soát truy cập ở cổng mạng, thường là AP hoặc hệ thống WLAN.
-- **AAA/RADIUS:** hạ tầng xác thực, ủy quyền và ghi nhận hoạt động theo kiến trúc; có thể trả policy role/VLAN nếu được hỗ trợ.
-- **Data plane:** đường chuyển traffic của client; **control plane:** đường quản lý, cấu hình, đăng nhập và điều phối AP/controller.
+- **STA (station):** a device participating in a wireless network; typically a laptop, phone, or sensor.
+- **AP (access point):** a device providing 802.11 connectivity, which may forward traffic to a switch or controller.
+- **SSID:** the logical network name users normally see when selecting Wi-Fi; it may be advertised by multiple APs.
+- **BSSID:** the identifier of a BSS at the 802.11 layer, typically represented by a MAC address associated with an AP/radio; not absolute trusted source evidence.
+- **ESS:** a set of BSSs/APs operating the same logical network to support coverage and roaming.
+- **Supplicant:** the client component participating in 802.1X/EAP.
+- **Authenticator:** the network-port access control component, typically the AP or WLAN system.
+- **AAA/RADIUS:** the infrastructure for authentication, authorization, and accounting per architecture; can return policy role/VLAN if supported.
+- **Data plane:** the path carrying client traffic; **control plane:** the path for managing, configuring, logging into, and coordinating APs/controllers.
 
-SSID có thể giống tên trên một AP giả; địa chỉ MAC/BSSID cũng có khả năng bị giả mạo. Vì vậy **nhìn tên mạng hoặc BSSID không chứng minh đang nói chuyện với hạ tầng của doanh nghiệp**.
+An SSID can share the same name on a spoofed AP; a MAC/BSSID address can also be spoofed. Therefore, **seeing a network name or BSSID does not prove you are talking to enterprise infrastructure**.
 
-## 3. Vẽ đường đi của Wi-Fi qua các trust boundary
+## 3. Mapping Wi-Fi paths across trust boundaries
 
-Giả sử doanh nghiệp có AP quản lý tập trung, switch access và firewall phân đoạn:
+Suppose an enterprise has centrally managed APs, access switches, and a segmentation firewall:
 
 ~~~mermaid
 flowchart TB
-    subgraph RF["TB1: Vùng sóng - môi trường không tin cậy"]
-      EMP["Laptop nhân viên"]
-      GUEST["Điện thoại khách"]
-      IOT["Cảm biến IoT"]
+    subgraph RF["TB1: RF area - untrusted medium"]
+      EMP["Employee laptop"]
+      GUEST["Guest phone"]
+      IOT["IoT sensor"]
     end
     subgraph ACCESS["TB2: Access layer"]
-      AP["AP / SSID và chính sách WLAN"]
-      SW["Switch / trunk VLAN và gateway"]
+      AP["AP / SSID and WLAN policy"]
+      SW["Switch / VLAN trunk and gateway"]
     end
     subgraph CTRL["TB3: Authentication & control"]
       AAA["RADIUS / NAC / Identity"]
       WLC["Controller / AP management"]
     end
-    subgraph ROUTE["TB4: Phân đoạn và đường mạng"]
+    subgraph ROUTE["TB4: Segmentation and network paths"]
       FW["Firewall / VRF / policy"]
-      DNS["DHCP, DNS và hạ tầng nền"]
+      DNS["DHCP, DNS, and core infrastructure"]
     end
-    subgraph SERVICES["TB5: Dịch vụ và dữ liệu"]
+    subgraph SERVICES["TB5: Services and data"]
       API["Business API / AuthZ"]
-      DB[("Database / tài nguyên nhạy cảm")]
+      DB[("Database / sensitive resources")]
       WEB["Internet / Public WAF"]
     end
     EMP --> AP
     GUEST --> AP
     IOT --> AP
     AP --> SW
-    AP -.->|"EAP/RADIUS khi dùng"| AAA
+    AP -.->|"EAP/RADIUS when used"| AAA
     AP -.->|"Management / provisioning"| WLC
     SW --> FW
     FW --> DNS
@@ -90,67 +90,67 @@ flowchart TB
     API --> DB
 ~~~
 
-Sơ đồ **khái niệm**, không phải khẳng định mọi sản phẩm đều chuyển client traffic qua switch theo đúng đường này. Với **centralized tunneling**, traffic có thể đi trong tunnel từ AP tới controller/gateway; với **local switching**, AP đưa traffic vào VLAN tại switch/site. Vị trí chặn guest → server phải đặt theo **đường data plane thực tế**, không chỉ theo đường management của AP.
+This is a **conceptual** diagram, not a claim that every product forwards client traffic through a switch along this exact path. With **centralized tunneling**, traffic can travel inside a tunnel from the AP to a controller/gateway; with **local switching**, the AP places traffic onto a VLAN at the switch/site. Where to block guest → server must be positioned along the **actual data plane path**, not solely along the AP management path.
 
-### 3.1. Những ranh giới không được trộn lẫn
+### 3.1. Boundaries that must not be conflated
 
-1. **STA → AP:** quyết định thiết bị tham gia mạng không dây và cơ chế bảo vệ liên kết.
-2. **AP/authenticator → AAA:** quyết định danh tính hoặc chính sách mạng theo dữ liệu xác thực và quyền đã cấp.
-3. **SSID/role → VLAN/VRF:** ánh xạ traffic vào miền mạng; phải bảo đảm không bị lệch khi roam hoặc AP lỗi.
-4. **Zone → zone:** firewall/ACL quyết định kết nối được phép theo nguồn, đích, dịch vụ và ngữ cảnh.
-5. **Client → ứng dụng:** ứng dụng xác thực và kiểm tra quyền tài nguyên dù kết nối đến từ Wi-Fi nhân viên.
-6. **Operator → AP/controller:** quyền quản trị khác hoàn toàn quyền dùng Wi-Fi bình thường.
+1. **STA → AP:** determines wireless network joining and the link protection mechanism.
+2. **AP/authenticator → AAA:** determines identity or network policy based on authentication data and granted permissions.
+3. **SSID/role → VLAN/VRF:** maps traffic into a network domain; must remain consistent during roaming or AP failure.
+4. **Zone → zone:** firewall/ACL decides permitted connections by source, destination, service, and context.
+5. **Client → application:** the application authenticates and checks resource permissions even when the connection comes from employee Wi-Fi.
+6. **Operator → AP/controller:** administrative privilege is completely separate from normal Wi-Fi usage rights.
 
-## 4. Các cơ chế bảo vệ Wi-Fi cần hiểu đúng
+## 4. Wi-Fi protection mechanisms to understand accurately
 
-### 4.1. WPA2/WPA3, Personal và Enterprise
+### 4.1. WPA2/WPA3, Personal and Enterprise
 
-| Cơ chế | Danh tính/khóa thường gặp | Điểm mạnh | Giới hạn và lưu ý |
+| Mechanism | Typical identity/key | Strengths | Limitations and notes |
 |---|---|---|---|
-| **Open Wi-Fi** | Không có bảo vệ mã hóa liên kết theo chế độ open thông thường | Kết nối rộng rãi | Không có tính bí mật của link Wi-Fi; cần TLS và biện pháp bổ sung |
-| **Enhanced Open (OWE)** | Thương lượng mã hóa link không dựa trên shared password | Giúp chống nghe lén thụ động trên liên kết trong một số kịch bản open | **Không xác thực hạ tầng như mạng doanh nghiệp**; không thay TLS/identity |
-| **WPA2-Personal (PSK)** | Mật khẩu dùng chung cho một SSID/nhóm | Triển khai đơn giản với thiết bị tương thích | Shared secret khó thu hồi riêng từng thiết bị; phụ thuộc chất lượng mật khẩu và chính sách |
-| **WPA3-Personal (SAE)** | Cơ chế SAE dùng mật khẩu để xác thực và thiết lập khóa | Tăng khả năng bảo vệ so với nhiều điểm yếu của PSK truyền thống | Vẫn cần bảo vệ mật khẩu, bảo vệ AP/controller, xác minh tương thích client |
-| **WPA2-Enterprise** | 802.1X/EAP với backend AAA, thường qua RADIUS | Có thể xác thực theo user/thiết bị, kiểm soát quyền và thu hồi | Cần kiểm tra chứng chỉ server, EAP method, cấp quyền đúng |
-| **WPA3-Enterprise** | Cơ chế Enterprise với yêu cầu bảo mật phù hợp chế độ triển khai | Hỗ trợ môi trường quản lý danh tính và chính sách mạnh | Yêu cầu về chứng chỉ/client/PMF và các chế độ Enterprise phụ thuộc tiêu chuẩn, sản phẩm |
+| **Open Wi-Fi** | No link-layer encryption protection in standard open mode | Broad connectivity | No Wi-Fi link confidentiality; requires TLS and additional controls |
+| **Enhanced Open (OWE)** | Negotiates link encryption without relying on a shared password | Helps mitigate passive link eavesdropping in certain open scenarios | **Does not authenticate infrastructure like an enterprise network**; does not replace TLS/identity |
+| **WPA2-Personal (PSK)** | Shared password for an SSID/group | Simple to deploy with compatible devices | Shared secret is hard to revoke per device; depends on password quality and policy |
+| **WPA3-Personal (SAE)** | SAE mechanism using a password to authenticate and establish keys | Improves protection against several weaknesses of traditional PSK | Still requires password protection, AP/controller protection, and client compatibility verification |
+| **WPA2-Enterprise** | 802.1X/EAP with an AAA backend, typically via RADIUS | Can authenticate per user/device, control permissions, and revoke access | Requires server certificate validation, proper EAP method, and correct authorization |
+| **WPA3-Enterprise** | Enterprise mechanism with security requirements matching the deployment mode | Supports environments with strong identity and policy management | Requirements for certificates/clients/PMF and Enterprise modes depend on standards and products |
 
-Không nên coi “WPA3” là lời bảo đảm rằng không thể có rogue AP, lỗ hổng ứng dụng hay traffic từ tài khoản hợp lệ bị lạm dụng. **Phiên bản, chế độ tương thích, cấu hình client, firmware và nơi enforce policy** quan trọng không kém tên cơ chế.
+“WPA3” should not be treated as a guarantee against rogue APs, application vulnerabilities, or traffic abused from valid accounts. **Version, compatibility mode, client configuration, firmware, and where policy is enforced** matter just as much as the mechanism name.
 
-Đối với mạng doanh nghiệp có hạ tầng quản lý endpoint, **802.1X với EAP-TLS và xác minh chứng chỉ đúng** thường là lựa chọn tốt cho nhân viên/thiết bị được quản lý. Trong mạng IoT có thiết bị không hỗ trợ 802.1X, có thể dùng cơ chế credential riêng cho từng thiết bị khi nền tảng hỗ trợ, đồng thời giữ IoT trong vùng quyền tối thiểu.
+For enterprise networks with endpoint management infrastructure, **802.1X with EAP-TLS and proper certificate validation** is usually a strong choice for employees/managed devices. In IoT networks where devices do not support 802.1X, per-device credentials can be used where the platform supports them, while keeping IoT in a least-privilege zone.
 
 ### 4.2. PMF (Protected Management Frames)
 
-**PMF**, gắn với 802.11w trong các tài liệu triển khai, bảo vệ một số **robust management frames** sau khi liên kết và thiết lập cơ chế bảo vệ phù hợp. Nó giúp giảm rủi ro giả mạo một số thông điệp quản lý như deauthentication/disassociation trong phạm vi được bảo vệ.
+**PMF**, associated with 802.11w in deployment documentation, protects certain **robust management frames** after association and appropriate security setup. It helps reduce the risk of spoofing certain management messages such as deauthentication/disassociation within the protected scope.
 
-PMF **không**:
+PMF **does not**:
 
-- Mã hóa mọi beacon hoặc mọi frame trước association.
-- Ngăn thiết bị phát sóng gây nhiễu/jamming ở tầng RF.
-- Thay xác thực server RADIUS hoặc phân quyền ứng dụng.
-- Bảo đảm người dùng không kết nối nhầm AP giả trong mọi chế độ.
+- Encrypt every beacon or every pre-association frame.
+- Prevent devices from transmitting RF interference/jamming.
+- Replace RADIUS server authentication or application authorization.
+- Guarantee users cannot mistakenly connect to a spoofed AP in all modes.
 
-Các profile WPA3 thường yêu cầu PMF; với hỗ trợ pha trộn/transition và thiết bị cũ, cần kiểm tra yêu cầu thực tế của từng SSID và client. **Không nói “đã bật WPA3 nên không thể bị ngắt kết nối”**.
+WPA3 profiles typically require PMF; with mixed/transition support and legacy devices, actual per-SSID and per-client requirements must be verified. **Do not say “WPA3 is enabled so connections cannot be dropped.”**
 
-### 4.3. WEP, TKIP, WPS và SSID ẩn
+### 4.3. WEP, TKIP, WPS, and hidden SSIDs
 
-- **WEP/TKIP** là những cơ chế cũ, không phù hợp làm bảo vệ mặc định cho mạng mới; tránh dùng trừ trường hợp cô lập di sản có kiểm soát và kế hoạch thay thế rõ.
-- **WPS** có thể mở thêm phương thức đăng ký thiết bị; nếu không cần, nên tắt hoặc hạn chế theo khả năng thiết bị và policy.
-- **Ẩn SSID** không cung cấp ranh giới bảo mật mạnh. Client vẫn cần cơ chế tìm/trao đổi thông tin để liên kết; không dùng hidden SSID thay cho xác thực hoặc phân đoạn.
-- **MAC allowlist** có ích cho kiểm kê ở một số ngữ cảnh nhưng không phải authentication mạnh. MAC có thể ngẫu nhiên hóa/giả mạo; client có thể thay đổi địa chỉ theo chính sách riêng tư.
+- **WEP/TKIP** are legacy mechanisms unsuitable as default protection for new networks; avoid them except for controlled legacy isolation with a clear replacement plan.
+- **WPS** can introduce additional device enrollment methods; if unnecessary, disable or restrict it according to device capability and policy.
+- **Hiding the SSID** does not provide a strong security boundary. Clients still need discovery/exchange mechanisms to associate; do not use a hidden SSID in place of authentication or segmentation.
+- **MAC allowlists** are useful for inventory in some contexts but are not strong authentication. MACs can be randomized/spoofed; clients may change addresses under privacy policies.
 
-### 4.4. Captive portal là lớp nào?
+### 4.4. Which layer is a captive portal?
 
-Captive portal thường chặn/chuyển hướng một phần truy cập ứng dụng để yêu cầu đồng ý điều khoản, đăng nhập hoặc nhập voucher. Nó có thể dùng với guest Wi-Fi, nhưng:
+A captive portal typically blocks/redirects part of application access to require accepting terms, logging in, or entering a voucher. It can be used with guest Wi-Fi, however:
 
-1. Portal **không tự mã hóa** những frame của một mạng Wi-Fi open.
-2. Một trang đăng nhập đẹp **không chứng minh AP là hợp lệ**.
-3. Portal có thể áp policy sau khi thiết bị đã nhận IP; giai đoạn trước đăng nhập vẫn cần giới hạn quyền.
-4. Một số client, ứng dụng, VPN và cơ chế HTTPS/HSTS có hành vi đặc biệt khi gặp redirect; cần kiểm thử khả năng tương thích.
-5. Portal là kiểm soát truy cập theo ứng dụng/kịch bản, không thay firewall, isolation và bảo vệ danh tính.
+1. A portal **does not itself encrypt** frames on an open Wi-Fi network.
+2. A polished login page **does not prove the AP is legitimate**.
+3. A portal may enforce policy after the device has already received an IP; the pre-login stage still requires permission limits.
+4. Some clients, apps, VPNs, and HTTPS/HSTS mechanisms behave specially when encountering redirects; compatibility testing is required.
+5. A portal is an application/workflow access control, not a replacement for firewalls, isolation, and identity protection.
 
-## 5. 802.1X/EAP: từ xác thực đến quyền ở wireless edge
+## 5. 802.1X/EAP: from authentication to wireless edge permissions
 
-Trong mạng Enterprise, AP hoặc WLAN infrastructure thường đóng vai **authenticator**, chuyển trao đổi EAP giữa client (supplicant) và backend AAA; máy chủ AAA thực hiện kiểm tra theo chính sách.
+In an Enterprise network, the AP or WLAN infrastructure typically acts as the **authenticator**, relaying EAP exchanges between the client (supplicant) and the AAA backend; the AAA server performs policy checks.
 
 ~~~mermaid
 sequenceDiagram
@@ -158,37 +158,37 @@ sequenceDiagram
     participant AP as AP / Authenticator
     participant R as RADIUS / EAP server
     participant GW as L3 gateway / firewall
-    STA->>AP: Association với SSID Enterprise
-    AP->>STA: Yêu cầu bắt đầu EAP/802.1X
-    STA->>AP: Trao đổi EAP theo phương thức cấu hình
-    AP->>R: Đóng gói EAP trong RADIUS theo luồng AAA
-    R-->>AP: EAP server response chứa chứng chỉ khi phương thức áp dụng
-    AP-->>STA: Chuyển EAP server response cho supplicant
-    Note over STA: Client xác minh CA, danh tính server, policy chứng chỉ
-    STA->>AP: Chứng minh credential/chứng chỉ theo EAP method
-    AP->>R: Chuyển dữ liệu xác thực phù hợp
-    R-->>AP: Kết quả auth + attributes được cấp khi thành công
-    AP-->>STA: Hoàn tất bảo vệ link / cấp quyền theo role
-    STA->>GW: DHCP/IP traffic trong miền đã được cấp
+    STA->>AP: Associate with Enterprise SSID
+    AP->>STA: Request start of EAP/802.1X
+    STA->>AP: EAP exchange per configured method
+    AP->>R: Encapsulate EAP in RADIUS per AAA flow
+    R-->>AP: EAP server response containing certificate when applicable
+    AP-->>STA: Forward EAP server response to supplicant
+    Note over STA: Client verifies CA, server identity, certificate policy
+    STA->>AP: Prove credential/certificate per EAP method
+    AP->>R: Forward appropriate authentication data
+    R-->>AP: Auth result + assigned attributes on success
+    AP-->>STA: Complete link protection / assign role permissions
+    STA->>GW: DHCP/IP traffic in assigned domain
 ~~~
 
-Sơ đồ rút gọn để biểu diễn **ranh giới tin cậy**; số lượng và thứ tự thông điệp EAP thực tế tùy phương thức và nền tảng, và không nên dùng nó thay packet trace chính thức. Khóa phiên và 4-way handshake chỉ được diễn giải ở mức logic trong bài, không phải hướng dẫn tự triển khai giao thức mã hóa.
+This diagram is simplified to show **trust boundaries**; the actual number and sequence of EAP messages depend on the method and platform, and it should not replace an official packet trace. Session keys and the 4-way handshake are explained only at a logical level here, not as a guide to implementing cryptographic protocols yourself.
 
-### 5.1. EAP-TLS và xác thực hai phía
+### 5.1. EAP-TLS and mutual authentication
 
-Với **EAP-TLS**, client và server có thể sử dụng chứng chỉ số để xác thực theo thiết kế PKI. Để mô hình này thực sự có giá trị:
+With **EAP-TLS**, client and server can use digital certificates for authentication per PKI design. For this model to truly deliver value:
 
-- Client phải **xác minh chứng chỉ của authentication server**, chuỗi CA đáng tin và danh tính/tên máy chủ mong đợi; không được nhấn “Accept any certificate”.
-- Chứng chỉ client cần cơ chế cấp phát theo thiết bị/người dùng, rotation, thu hồi và quản lý khi thiết bị bị mất.
-- Authentication server cần kiểm tra tính hợp lệ của chứng chỉ và ánh xạ đúng sang danh tính/role được phê duyệt.
-- Hệ thống phải xử lý đúng ngày giờ, expiration, lỗi trust chain và các điều kiện xác thực thất bại.
-- Quyền truy cập vẫn cần **authorization**: chứng chỉ hợp lệ cho nhà thầu không tự biến người đó thành administrator.
+- The client must **verify the authentication server's certificate**, trusted CA chain, and expected server identity/hostname; never click “Accept any certificate.”
+- Client certificates require per-device/user provisioning, rotation, revocation, and lost-device management.
+- The authentication server must validate the certificate and map it accurately to an approved identity/role.
+- The system must properly handle date/time, expiration, trust-chain errors, and authentication failure conditions.
+- Access still requires **authorization**: a valid contractor certificate does not automatically turn that person into an administrator.
 
-**EAP method khác nhau có tính chất bảo mật khác nhau**. Nếu dùng phương thức dựa trên mật khẩu, cần kiểm tra cấu hình outer tunnel/server validation và chính sách credential; không coi mọi chế độ “802.1X Enterprise” là tương đương EAP-TLS.
+**Different EAP methods have different security properties.** If using a password-based method, inspect the outer tunnel/server validation configuration and credential policy; do not treat every “802.1X Enterprise” mode as equivalent to EAP-TLS.
 
-### 5.2. Sau RADIUS Access-Accept thì điều gì xảy ra?
+### 5.2. What happens after RADIUS Access-Accept?
 
-Một AAA response thành công có thể chứa thuộc tính cho role, VLAN, ACL hoặc chính sách khác **nếu AP/controller/switch hỗ trợ và được cấu hình đúng**. Sau đó thiết bị chuyển vào data plane đã được cấp, nhận IP từ phạm vi DHCP tương ứng.
+A successful AAA response can contain attributes for a role, VLAN, ACL, or other policy **if the AP/controller/switch supports and is properly configured for them**. Afterward, the device enters the assigned data plane and receives an IP from the corresponding DHCP scope.
 
 ~~~text
 Managed employee laptop
@@ -201,311 +201,311 @@ Managed employee laptop
   -> Application: session + object-level authorization
 ~~~
 
-Ví dụ trên là **mẫu logic**, không phải cú pháp RADIUS policy. Nếu mapping sai và laptop được đẩy sang VLAN quản trị, lỗi nằm ở **authorization/policy enforcement**, không phải vì “Wi-Fi đã bị giải mã”.
+The example above is a **logical pattern**, not RADIUS policy syntax. If the mapping is wrong and the laptop is placed onto the management VLAN, the fault lies in **authorization/policy enforcement**, not because “Wi-Fi was decrypted.”
 
-### 5.3. Trạng thái không xác thực và fail mode
+### 5.3. Unauthenticated states and fail modes
 
-Phải thiết kế rõ trường hợp AAA/RADIUS hoặc mạng tới AAA không khả dụng:
+You must explicitly design for when AAA/RADIUS or the network path to AAA is unavailable:
 
-- Có cho phép thiết bị mới vào mạng không?
-- Những phiên đã xác thực đang hoạt động được xử lý thế nào?
-- Có dùng VLAN cách ly/restricted role không; có đủ DHCP/DNS để hiển thị hướng dẫn sửa lỗi không?
-- Nếu cho phép cache hay chế độ dự phòng, phạm vi và thời hạn tin cậy là gì?
-- Khi AAA trở lại, client và policy có được cập nhật đúng không?
+- Are new devices allowed onto the network?
+- How are existing authenticated sessions handled?
+- Is an isolation/restricted VLAN role used; are DHCP/DNS sufficient to display remediation instructions?
+- If caching or fallback mode is allowed, what is the trust scope and lifetime?
+- When AAA returns, are clients and policies updated properly?
 
-Chọn **fail-open** bừa bãi cho SSID đặc quyền có thể làm nhiều thiết bị không xác thực vào zone nhạy cảm. Nhưng **fail-closed** toàn bộ cũng có thể ảnh hưởng dịch vụ quan trọng. Quyết định cần theo threat model, quy định vận hành và kiểm thử tình huống lỗi.
+Choosing **fail-open** indiscriminately for a privileged SSID can allow unauthenticated devices into sensitive zones. Yet full **fail-closed** can also disrupt critical services. The decision must follow the threat model, operational requirements, and failure-scenario testing.
 
-## 6. Thiết kế SSID-to-zone: mô hình doanh nghiệp mẫu
+## 6. SSID-to-zone design: a sample enterprise model
 
-Giả sử tổ chức quản lý khối IPv4 nội bộ `10.60.0.0/16` và muốn tách:
+Suppose an organization manages the internal IPv4 block `10.60.0.0/16` and wants to separate:
 
-| SSID/loại client | Xác thực gợi ý | Zone/VLAN mẫu | Prefix mẫu | Quyền tối thiểu |
+| SSID/client type | Suggested authentication | Sample zone/VLAN | Sample prefix | Least privilege |
 |---|---|---|---|---|
-| `Company-Staff` | WPA2/WPA3-Enterprise, EAP-TLS khi hỗ trợ | Employee / VLAN 110 | `10.60.10.0/24` | Business apps, DNS, egress theo policy |
-| `Company-Guest` | OWE hoặc guest onboarding/captive portal theo yêu cầu | Guest / VLAN 120 | `10.60.20.0/23` | Internet được phép, không vào server/management |
-| `Company-IoT` | 802.1X nếu có; credential riêng hoặc PPSK khi được hỗ trợ | IoT / VLAN 130 | `10.60.30.0/24` | Chỉ collector/endpoint cần thiết |
-| Quản trị AP/controller | Admin identity/MFA, quản trị bằng đường riêng | Management / VLAN 150 | `10.60.50.0/26` | Chỉ control plane được phê duyệt |
-| Thiết bị chưa đạt posture hoặc auth thất bại | Restricted policy khi có hỗ trợ | Quarantine / VLAN 160 | `10.60.60.0/26` | Chỉ remediation, DNS/IdP cần thiết |
+| `Company-Staff` | WPA2/WPA3-Enterprise, EAP-TLS where supported | Employee / VLAN 110 | `10.60.10.0/24` | Business apps, DNS, egress per policy |
+| `Company-Guest` | OWE or guest onboarding/captive portal as required | Guest / VLAN 120 | `10.60.20.0/23` | Allowed Internet, no servers/management |
+| `Company-IoT` | 802.1X if available; per-device credential or PPSK where supported | IoT / VLAN 130 | `10.60.30.0/24` | Only required collectors/endpoints |
+| AP/controller admin | Admin identity/MFA, dedicated admin path | Management / VLAN 150 | `10.60.50.0/26` | Approved control plane only |
+| Non-compliant posture or auth failed | Restricted policy where supported | Quarantine / VLAN 160 | `10.60.60.0/26` | Only remediation, required DNS/IdP |
 
-Đây là **bảng thiết kế minh họa**, không phải cấu hình bắt buộc. Bảng có thể được điều chỉnh khi cùng SSID dùng dynamic VLAN/role từ RADIUS hoặc khi nhiều site dùng nhiều subnet cho một zone. Nguồn địa chỉ được bảo vệ bởi DHCP relay/scope/IPAM; firewall phải thực thi policy độc lập với việc client nhận được IP.
+This is an **illustrative design table**, not a mandatory configuration. It can be adjusted when a single SSID uses dynamic VLAN/role assignment from RADIUS or when multiple sites use multiple subnets for one zone. Address sources are protected by DHCP relay/scope/IPAM; the firewall must enforce policy independently of the IP a client obtains.
 
-### 6.1. SSID không phải security boundary hoàn chỉnh
+### 6.1. An SSID is not a complete security boundary
 
-Nếu hai SSID được bridge vào cùng VLAN, client có thể ở chung miền L2 dù hiển thị hai tên mạng. Ngược lại, **một SSID** có thể đưa client vào nhiều role/VLAN nhờ AAA/RADIUS và WLAN policy.
+If two SSIDs are bridged into the same VLAN, clients can share the same L2 domain even though two network names appear. Conversely, **a single SSID** can place clients into multiple roles/VLANs via AAA/RADIUS and WLAN policy.
 
-Đặt câu hỏi về **data plane sau association**:
+Ask questions about the **post-association data plane**:
 
-1. Client được ánh xạ vào VLAN/VRF nào và ở interface nào?
-2. DHCP scope nào cấp IP và gateway nào xử lý L3?
-3. Lưu lượng east–west trong cùng VLAN có qua firewall không?
-4. AP có **client isolation** không? Điều đó áp cùng AP, cùng SSID, cùng VLAN hoặc toàn bộ fabric trong phạm vi nào?
-5. Với central tunneling, traffic bị kiểm tra ở controller/gateway hay ở switch access?
-6. IPv6 có cùng vùng và chính sách thực thi như IPv4 không?
+1. Which VLAN/VRF and on which interface is the client mapped?
+2. Which DHCP scope assigns the IP and which gateway handles L3?
+3. Does east–west traffic within the same VLAN pass through a firewall?
+4. Does the AP have **client isolation**? Does it apply within the same AP, same SSID, same VLAN, or across the whole fabric?
+5. With central tunneling, is traffic inspected at the controller/gateway or at the access switch?
+6. Does IPv6 share the same zone and enforcement policy as IPv4?
 
-### 6.2. Client isolation có tác dụng nhưng có giới hạn
+### 6.2. Client isolation works, but has limits
 
-**Wireless client isolation / peer-to-peer blocking** có thể ngăn hoặc giảm liên lạc trực tiếp giữa những STA qua AP trong phạm vi mà sản phẩm hỗ trợ. Điều này hữu ích cho guest, nhưng **không mặc định ngăn**:
+**Wireless client isolation / peer-to-peer blocking** can prevent or reduce direct communication between STAs through the AP within the scope supported by the product. This is useful for guests, but **does not by default prevent**:
 
-- Một client Wi-Fi kết nối với thiết bị có dây trong cùng VLAN.
-- Traffic được route qua gateway đến IP của một client khác.
-- Giao tiếp giữa client gắn trên AP khác nếu policy chỉ áp cục bộ.
-- Tấn công tại gateway, DNS hoặc ứng dụng được phép truy cập.
-- Tất cả các kiểu broadcast/multicast/IPv6 ND trên mọi sản phẩm.
+- A Wi-Fi client connecting to a wired device on the same VLAN.
+- Traffic routed through a gateway to another client's IP.
+- Communication between clients attached to different APs if the policy is applied only locally.
+- Attacks against the gateway, DNS, or permitted applications.
+- All types of broadcast/multicast/IPv6 ND across all products.
 
-Vì vậy hãy kiểm thử **peer isolation, L2 ACL, inter-VLAN firewall** trên toàn bộ hệ thống, không chỉ đánh dấu checkbox trên controller rồi kết luận toàn diện.
+Therefore, test **peer isolation, L2 ACLs, and inter-VLAN firewalls** across the entire system—do not just check a box on the controller and declare full isolation.
 
-## 7. Policy mạng sau khi client được cấp quyền
+## 7. Network policy after the client is authorized
 
-Một ma trận tối thiểu:
+A minimal matrix:
 
-| Nguồn → đích | Dịch vụ/mục đích | Quy tắc logic |
+| Source → destination | Service/purpose | Logical rule |
 |---|---|---|
-| Employee → internal DNS/IdP | Tên nội bộ và xác thực | ALLOW hẹp theo resolver/endpoint được quản lý |
-| Employee → business API | Công việc đã phê duyệt | ALLOW theo đích/service, ứng dụng tiếp tục AuthZ |
-| Employee → management plane | Quản trị thiết bị mạng | DENY mặc định; chỉ role admin qua bastion/ZTNA |
-| Guest → Internet | Web/DNS theo policy | ALLOW egress có kiểm soát, logging phù hợp |
-| Guest → Employee/IoT/Server/Management | Không có nhu cầu | DENY, bao gồm IPv4/IPv6 và đường định tuyến khác |
-| IoT → telemetry collector | Gửi trạng thái/điều khiển hợp lệ | ALLOW theo nguồn/đích/port và identity khi có |
-| IoT → workstation/management | Không có nhu cầu | DENY mặc định |
-| Quarantine → remediation/IdP | Cập nhật hoặc đăng ký thiết bị | ALLOW các luồng tối thiểu, thời hạn/owner rõ |
-| Admin/ZTNA → AP/controller | Quản trị có kiểm soát | ALLOW đúng jump host, MFA, audit; DENY từ guest |
+| Employee → internal DNS/IdP | Internal names and authentication | Narrow ALLOW to managed resolvers/endpoints |
+| Employee → business API | Approved work | ALLOW per destination/service; application continues AuthZ |
+| Employee → management plane | Network device administration | DENY by default; admin role only via bastion/ZTNA |
+| Guest → Internet | Web/DNS per policy | Controlled egress ALLOW, appropriate logging |
+| Guest → Employee/IoT/Server/Management | No business need | DENY, including IPv4/IPv6 and alternate routing paths |
+| IoT → telemetry collector | Valid status/control | ALLOW per source/dest/port and identity where available |
+| IoT → workstation/management | No business need | DENY by default |
+| Quarantine → remediation/IdP | Updates or device enrollment | ALLOW minimal flows, clear expiry/owner |
+| Admin/ZTNA → AP/controller | Controlled administration | ALLOW specific jump host, MFA, audit; DENY from guest |
 
-**Phân biệt được IP không có nghĩa được cấp quyền.** Một người lạ tự đặt IP trùng employee subnet có thể làm phát sinh xung đột hoặc traffic giả mạo; cần thiết kế switchport/VLAN, anti-spoofing, NAC, DHCP snooping, ACL và firewall để không tin duy nhất địa chỉ nguồn.
+**Having an IP does not mean being authorized.** An unauthorized person manually assigning an IP in the employee subnet can cause conflicts or spoofed traffic; switchports/VLANs, anti-spoofing, NAC, DHCP snooping, ACLs, and firewalls must be designed so source IP alone is never trusted.
 
-### 7.1. DHCP, DNS và default gateway nằm trong ranh giới nào?
+### 7.1. Where do DHCP, DNS, and the default gateway sit in the boundary?
 
-Client Guest có thể nhận `10.60.20.55/23`, gateway `10.60.20.1`, DNS do doanh nghiệp chỉ định. Điều đó không được dùng để mở quyền tới DNS management nội bộ hoặc các vùng dữ liệu.
+A Guest client might receive `10.60.20.55/23`, gateway `10.60.20.1`, and enterprise-specified DNS. That must not be used to open access to internal DNS management or data zones.
 
-- **DHCP:** bảo vệ đường relay, switch trusted ports, scope mapping và rogue DHCP; DHCP option gateway/DNS sai có thể đưa client vào đường ngoài ý định.
-- **DNS:** kiểm soát resolver được phép, split-horizon DNS và quyền truy cập private record; DNS answer không tự cấp quyền network.
-- **IPv6:** RA/SLAAC có thể cấp địa chỉ không qua DHCPv4, cần IPv6 firewall, RA Guard khi phù hợp, chặn route bypass.
-- **mDNS/SSDP/multicast:** discovery trong Wi-Fi (máy in, Chromecast, IoT) có thể cần service gateway được phép. Việc mở multicast rộng giữa zone để tiện sử dụng có thể tăng bề mặt lộ dịch vụ.
+- **DHCP:** protect relay paths, switch trusted ports, scope mapping, and against rogue DHCP; wrong DHCP gateway/DNS options can steer clients onto unintended paths.
+- **DNS:** control allowed resolvers, split-horizon DNS, and private record access; a DNS answer does not itself grant network permission.
+- **IPv6:** RA/SLAAC can assign addresses without going through DHCPv4, requiring an IPv6 firewall, RA Guard where appropriate, and blocking route bypasses.
+- **mDNS/SSDP/multicast:** discovery on Wi-Fi (printers, Chromecast, IoT) may require an approved service gateway. Opening broad multicast between zones for convenience can increase service exposure surface.
 
-### 7.2. Wi-Fi guest phải cách ly cả hai chiều
+### 7.2. Guest Wi-Fi must be isolated in both directions
 
-Không chỉ thử “guest không ping được server”. Cần kiểm tra:
+Do not just test that “guest cannot ping server.” Verify:
 
-- Guest không thể thiết lập TCP/UDP tới ứng dụng nội bộ ngoài danh sách cho phép, cả IPv4/IPv6.
-- Server/Employee không tùy ý khởi tạo phiên tới guest nếu policy không cho phép.
-- Lưu lượng guest Internet không bất ngờ đi qua tunnel VPN doanh nghiệp hoặc proxy nội bộ thiếu cách ly.
-- DNS, captive portal, authentication và các ngoại lệ cần thiết không tạo đường truy cập rộng tới management plane.
-- Client guest không thể truy cập **AP/controller management IP** hay sửa cấu hình DHCP/DNS.
+- Guests cannot establish TCP/UDP to internal applications outside the allowlist, over both IPv4 and IPv6.
+- Servers/Employees cannot arbitrarily initiate sessions to guests unless policy permits.
+- Guest Internet traffic does not unexpectedly traverse enterprise VPN tunnels or unisolated internal proxies.
+- DNS, captive portal, authentication, and required exceptions do not create broad access paths to the management plane.
+- Guest clients cannot reach **AP/controller management IPs** or alter DHCP/DNS configuration.
 
-ICMP echo có thể bị chặn riêng nên **ping thất bại không chứng minh mọi TCP/UDP đều bị deny**. Kiểm tra đúng dịch vụ và cổng theo danh sách được phê duyệt, dựa trên firewall logs và kết quả kết nối.
+ICMP echo may be blocked separately, so **a failed ping does not prove all TCP/UDP is denied**. Test actual approved services and ports, backed by firewall logs and connection outcomes.
 
-## 8. Các loại client và giới hạn của một chính sách chung
+## 8. Client types and the limits of a single shared policy
 
-### 8.1. Nhân viên và thiết bị được quản lý
+### 8.1. Employees and managed devices
 
-Mạng nhân viên nên có cách gắn danh tính người dùng hoặc thiết bị vào phiên truy cập. Với EAP-TLS, PKI/MDM có thể hỗ trợ cấp chứng chỉ, profile Wi-Fi và kiểm tra server certificate trên endpoint được quản lý.
+Employee networks should tie user or device identity to the access session. With EAP-TLS, PKI/MDM can support certificate issuance, Wi-Fi profiles, and server certificate validation on managed endpoints.
 
-Khuyến nghị:
+Recommendations:
 
-- Không cho client tự lựa chọn chế độ **không kiểm tra chứng chỉ RADIUS** chỉ để dễ kết nối.
-- Tách quyền employee thường khỏi quyền quản trị; không dùng một SSID “staff” như quyền admin toàn hệ thống.
-- Dùng device compliance/posture có kiểm chứng khi chính sách yêu cầu, nhưng không coi một lần kiểm tra là quyền vĩnh viễn.
-- Giới hạn kết nối nội bộ theo ứng dụng và danh tính; lưu audit phù hợp.
+- Do not allow clients to choose **not validating the RADIUS certificate** just for easy connectivity.
+- Separate ordinary employee permissions from admin permissions; do not treat a “staff” SSID as system-wide admin privilege.
+- Use verified device compliance/posture where policy requires, without treating a single check as permanent permission.
+- Restrict internal connectivity by application and identity; retain appropriate audit logs.
 
-### 8.2. BYOD và nhà thầu
+### 8.2. BYOD and contractors
 
-Thiết bị cá nhân/nhà thầu có thể không đủ điều kiện cài chứng chỉ thiết bị doanh nghiệp hoặc MDM. Có thể cấp **onboarding riêng**, credential có thời hạn, portal xác thực hoặc VPN/ZTNA vào ứng dụng cụ thể. Không gộp mặc định với nhân viên được quản lý chỉ vì họ biết mật khẩu Wi-Fi chung.
+Personal/contractor devices may not qualify for enterprise device certificates or MDM. You can provide **separate onboarding**, time-bound credentials, an authentication portal, or VPN/ZTNA to specific applications. Do not lump them with managed employees by default just because they know a shared Wi-Fi password.
 
-Phải xác định: người dùng được sử dụng **dịch vụ nào, trong bao lâu, trên thiết bị nào**, và thu hồi quyền khi hợp đồng hết hạn. Tránh thu thập quá mức thông tin cá nhân từ thiết bị BYOD.
+Define **which services, for how long, and on which device** the user may use, and revoke access when the contract expires. Avoid over-collecting personal information from BYOD devices.
 
-### 8.3. IoT/thiết bị cũ
+### 8.3. IoT/legacy devices
 
-Một số IoT không hỗ trợ EAP-TLS/WPA3, buộc dùng WPA2-Personal hoặc cơ chế credential khác. Cách giảm rủi ro:
+Some IoT devices do not support EAP-TLS/WPA3, requiring WPA2-Personal or another credential mechanism. Risk mitigation:
 
-1. Chỉ đưa IoT vào **zone riêng với default-deny east–west**.
-2. Ưu tiên credential riêng thiết bị hoặc nhóm nhỏ nếu AP/controller hỗ trợ **PPSK/DPSK/MPSK**; tính năng và cách mapping theo vendor.
-3. Giới hạn thiết bị chỉ tới collector, broker, DNS/NTP và endpoint cập nhật được phép.
-4. Kiểm kê firmware, chủ sở hữu, thời điểm thay, MAC randomization/chính sách thiết bị, khả năng thu hồi.
-5. Không để việc thiếu hỗ trợ WPA3 trở thành lý do tắt bảo vệ cho toàn bộ mạng nhân viên.
-6. Có kế hoạch thay thiết bị không còn nhận cập nhật bảo mật.
+1. Place IoT only into a **dedicated zone with default-deny east–west**.
+2. Prefer per-device or small-group credentials if the AP/controller supports **PPSK/DPSK/MPSK**; features and mapping depend on the vendor.
+3. Restrict devices solely to authorized collectors, brokers, DNS/NTP, and update endpoints.
+4. Inventory firmware, owner, replacement timeline, MAC randomization/device policy, and revocation capability.
+5. Do not let lack of WPA3 support become a reason to lower protections for the entire employee network.
+6. Maintain a plan to replace devices that no longer receive security updates.
 
-**Private/individual PSK** giúp thu hồi và phân loại dễ hơn PSK chung, nhưng bản thân secret vẫn có thể bị lộ/được chuyển giao; không thay danh tính thiết bị ở ứng dụng hay firewall.
+**Private/individual PSKs** make revocation and classification easier than a shared PSK, though the secret itself can still leak or be shared; they do not replace device identity at the application or firewall.
 
-### 8.4. Guest và captive portal
+### 8.4. Guests and captive portals
 
-Guest thường không cần truy cập LAN doanh nghiệp. Cấu hình nên ưu tiên Internet egress được phép, client isolation có kiểm chứng, hạn chế phát hiện tên dịch vụ nội bộ, bảo vệ portal và dữ liệu cá nhân. Captive portal có thể có voucher/điều khoản, nhưng **WPA/OWE và HTTPS** vẫn cần được đánh giá độc lập.
+Guests typically do not need access to the corporate LAN. Configuration should prioritize permitted Internet egress, verified client isolation, limiting internal service discovery, protecting the portal, and safeguarding personal data. Captive portals can use vouchers/terms, but **WPA/OWE and HTTPS** still require independent evaluation.
 
-Với môi trường khách đông người (hội nghị, trường học, sân bay), lưu ý NAT đông, rate limit theo IP có thể chặn nhiều người hợp lệ và DHCP pool/IPv6 phải đủ tải.
+In high-density guest environments (conferences, schools, airports), watch for heavy NAT, per-IP rate limits that can block legitimate users, and ensure DHCP pools/IPv6 have sufficient capacity.
 
-## 9. Wireless security boundary có liên quan gì tới radio/roaming?
+## 9. How does the wireless security boundary relate to radio/roaming?
 
-### 9.1. Ranh giới vật lý luôn không hoàn hảo
+### 9.1. Physical boundaries are always imperfect
 
-Tín hiệu Wi-Fi có thể lọt ra ngoài cửa, tường hoặc khuôn viên. Hạn chế công suất/hướng anten, quy hoạch AP và đo vùng phủ có thể giảm phơi bày không cần thiết nhưng **không bảo đảm giới hạn RF trùng hàng rào vật lý**.
+Wi-Fi signals can leak beyond doors, walls, or campuses. Limiting transmit power/antenna direction, AP planning, and coverage measurements can reduce unnecessary exposure, but **do not guarantee RF limits match physical fences**.
 
-Đừng giảm công suất quá mức chỉ để “an toàn”: client có thể tăng retry/roaming, hạ chất lượng dịch vụ hoặc gắn vào AP lạ mạnh hơn. Tối ưu sóng phải đồng thời cân bằng coverage, capacity, interference và security.
+Do not turn power down excessively just to feel “secure”: clients may increase retries/roaming, degrade service quality, or latch onto stronger rogue APs. RF optimization must balance coverage, capacity, interference, and security simultaneously.
 
-### 9.2. Roaming giữa nhiều AP
+### 9.2. Roaming across multiple APs
 
-Client di chuyển từ BSSID này sang BSSID khác trong cùng ESS. Các tính năng liên quan roaming (ví dụ các cơ chế 802.11k/v/r khi được hỗ trợ) có thể giúp tìm AP phù hợp hoặc giảm chi phí tái xác thực.
+Clients move from one BSSID to another within the same ESS. Roaming-related features (such as 802.11k/v/r mechanisms where supported) can help locate suitable APs or reduce reauthentication overhead.
 
-Nhưng roaming tạo ra các kiểm tra về boundary:
+However, roaming introduces boundary checks:
 
-- AP mới có áp **cùng identity/role/VLAN policy** với AP cũ không?
-- Session/authentication state được chuyển hoặc tái xác thực đúng không?
-- Có trường hợp roaming **giữa site/VLAN** dẫn tới đổi IP, DHCP hoặc route không?
-- Khi mất AAA, client đang roam bị fail-open vào role đặc quyền hay fail-closed theo thiết kế?
-- Chuyển AP có thay đổi đường đi qua controller, firewall và IDS/IPS không?
+- Does the new AP enforce the **same identity/role/VLAN policy** as the old AP?
+- Is session/authentication state transferred or properly reauthenticated?
+- Are there cases of roaming **across sites/VLANs** causing IP, DHCP, or route changes?
+- When AAA is lost, does a roaming client fail-open into a privileged role or fail-closed as designed?
+- Does switching APs change the path through controllers, firewalls, and IDS/IPS?
 
-Không áp một cấu hình fast roaming cho mọi IoT nếu thiết bị không hỗ trợ. Đặc biệt với những client cũ, có thể cần SSID riêng có quyền hạn hẹp thay vì làm giảm chế độ bảo mật chung.
+Do not apply a single fast-roaming configuration to all IoT devices if they do not support it. Especially for legacy clients, a separate SSID with narrow permissions may be needed rather than lowering general security settings.
 
-### 9.3. Công suất, nhiễu và DoS tầng RF
+### 9.3. Capacity, interference, and RF-layer DoS
 
-Sự cố Wi-Fi có thể đến từ quá nhiều client, nhiễu cùng kênh, thiết bị điện tử, AP cấu hình sai hoặc hành vi gây nhiễu. Không phải mọi đợt mất kết nối đều là tấn công.
+Wi-Fi issues can stem from too many clients, co-channel interference, electronic equipment, misconfigured APs, or jamming behavior. Not every drop in connectivity is an attack.
 
-Các công cụ phòng vệ có thể giám sát **channel utilization, retry, noise floor, association failures và deauth events**. PMF giúp chống một số loại frame giả mạo nhưng **không chống được jamming RF**. Khi thấy nhiều lần disassociation, cần đối chiếu RF và lý do kết nối, không kết luận chỉ từ một bộ đếm.
+Defensive tools can monitor **channel utilization, retries, noise floor, association failures, and deauth events**. PMF helps defend against certain spoofed frames but **does not prevent RF jamming**. When seeing many disassociations, correlate RF metrics and connection reasons rather than concluding from a single counter.
 
-## 10. Threat modeling: các đường vượt boundary
+## 10. Threat modeling: paths across boundaries
 
-| ID | Kịch bản rủi ro | Boundary bị thử thách | Dấu hiệu/nguồn kiểm chứng | Kiểm soát phòng vệ |
+| ID | Risk scenario | Challenged boundary | Signals/verification sources | Defensive controls |
 |---|---|---|---|---|
-| W01 | **Rogue AP** cắm vào cổng LAN doanh nghiệp | Wired access → wireless edge | Inventory AP, switchport/802.1X, WIDS và kiểm tra hiện trường | NAC/port policy, inventory, xử lý thiết bị lạ có phép |
-| W02 | **Evil twin** quảng bá SSID giống mạng thật | RF → client trust | Client profile/cert validation, cảnh báo AP mới | EAP server certificate validation, hướng dẫn người dùng |
-| W03 | Client chấp nhận RADIUS certificate không hợp lệ | STA → AAA identity | EAP failure/unknown server, cấu hình supplicant | PKI, pinned expected server identity, MDM policy |
-| W04 | PSK chung bị chia sẻ ngoài phạm vi | Link access → zone membership | Nhiều thiết bị lạ, credential lifecycle | EAP-TLS/credential riêng, rotation, NAC, segmentation |
-| W05 | Guest SSID gắn nhầm employee VLAN | AP/controller → L2/L3 | Lease subnet, role/VLAN logs, firewall path | Config review, dynamic VLAN tests, deny chéo zone |
-| W06 | Client isolation chỉ áp trong một AP | Peer-to-peer/L2 | Test client ở hai AP, wired peer trong cùng zone | L2 ACL/fabric enforcement, firewall khi đi L3 |
-| W07 | Management plane reachable từ guest | Client → AP/controller | Kết nối TCP/HTTPS tới admin interfaces | Admin VRF, management ACL, MFA, audit |
-| W08 | IoT bị chiếm truy cập data zone | IoT → trusted services | Flow logs, DNS anomalies, EDR/IDS | IoT zone, allowlist destination, service auth |
-| W09 | IPv6 RA/route ngoài dự kiến tạo bypass | Wi-Fi → L3 security | A/AAAA, RA, routes, IPv6 counters | RA Guard khi phù hợp, IPv6 ACL/firewall |
-| W10 | Captive portal bị coi là thay thế WPA | Guest RF → session | Hành vi TLS/captive portal, cấu hình WLAN | OWE/WPA khi phù hợp, HTTPS, hạn chế guest |
-| W11 | Deauth/disassoc giả hoặc RF interference | Management frames / availability | Deauth reason, RF utilization, retry | PMF khi hỗ trợ, RF monitoring, điều tra hiện trường |
-| W12 | Roam sang AP cấu hình khác role | AP1 → AP2 trust | RADIUS accounting, controller role change | Policy đồng bộ, positive/negative roaming tests |
-| W13 | DHCP/DNS giả cấp gateway/resolver sai | L2 access → dịch vụ nền | DHCP offer, DNS resolver, rogue server logs | DHCP snooping, trusted ports, DNS policy |
-| W14 | AP firmware/controller credential bị lộ | Control plane → nhiều SSID | Admin audit, firmware alerts, config change | MFA/RBAC, patching, management isolation, backup |
-| W15 | Shared proxy/NAT che danh tính client | WLAN → logging/SIEM | Nhiều client chung IP, missing session ID | Correlation AAA/lease/controller với quyền riêng tư |
-| W16 | Direct access tới ứng dụng dù DNS/SSID bị ẩn | Network → application/data | Firewall/WAF logs, direct IP route | Segmentation, AuthN/AuthZ, kiểm tra nguồn độc lập |
+| W01 | **Rogue AP** plugged into enterprise LAN port | Wired access → wireless edge | AP inventory, switchport/802.1X, WIDS, and physical check | NAC/port policy, inventory, authorized handling of unknown devices |
+| W02 | **Evil twin** advertising a lookalike SSID | RF → client trust | Client profile/cert validation, new AP alerts | EAP server certificate validation, user guidance |
+| W03 | Client accepts invalid RADIUS certificate | STA → AAA identity | EAP failure/unknown server, supplicant config | PKI, pinned expected server identity, MDM policy |
+| W04 | Shared PSK distributed outside scope | Link access → zone membership | Multiple unknown devices, credential lifecycle | EAP-TLS/per-device credentials, rotation, NAC, segmentation |
+| W05 | Guest SSID mapped to wrong employee VLAN | AP/controller → L2/L3 | Lease subnet, role/VLAN logs, firewall path | Config review, dynamic VLAN tests, cross-zone deny |
+| W06 | Client isolation enforced only within one AP | Peer-to-peer/L2 | Test clients on two APs, wired peer in same zone | L2 ACL/fabric enforcement, firewall when routed L3 |
+| W07 | Management plane reachable from guest | Client → AP/controller | TCP/HTTPS connections to admin interfaces | Admin VRF, management ACL, MFA, audit |
+| W08 | Compromised IoT accesses data zone | IoT → trusted services | Flow logs, DNS anomalies, EDR/IDS | IoT zone, destination allowlist, service auth |
+| W09 | Unexpected IPv6 RA/route creates bypass | Wi-Fi → L3 security | A/AAAA, RA, routes, IPv6 counters | RA Guard where appropriate, IPv6 ACL/firewall |
+| W10 | Captive portal treated as WPA replacement | Guest RF → session | TLS/captive portal behavior, WLAN config | OWE/WPA where appropriate, HTTPS, guest restrictions |
+| W11 | Forged deauth/disassoc or RF interference | Management frames / availability | Deauth reason, RF utilization, retries | PMF where supported, RF monitoring, site investigation |
+| W12 | Roaming to AP configured with different role | AP1 → AP2 trust | RADIUS accounting, controller role change | Policy sync, positive/negative roaming tests |
+| W13 | Rogue DHCP/DNS assigns wrong gateway/resolver | L2 access → core services | DHCP offer, DNS resolver, rogue server logs | DHCP snooping, trusted ports, DNS policy |
+| W14 | AP firmware/controller credentials compromised | Control plane → multiple SSIDs | Admin audit, firmware alerts, config changes | MFA/RBAC, patching, management isolation, backup |
+| W15 | Shared proxy/NAT masks client identity | WLAN → logging/SIEM | Multiple clients sharing IP, missing session ID | Correlate AAA/lease/controller with privacy controls |
+| W16 | Direct access to apps despite hidden DNS/SSID | Network → application/data | Firewall/WAF logs, direct IP route | Segmentation, AuthN/AuthZ, independent source checks |
 
-**Không biến mọi dấu hiệu thành một nhãn “đang bị tấn công”.** Ví dụ AP mới xuất hiện có thể là thiết bị hàng xóm; deauth nhiều có thể do sóng yếu hoặc client firmware; traffic IoT tới DNS có thể do thiết bị lỗi retry. Phân tích context, chủ sở hữu và bằng chứng trước khi phản ứng.
+**Do not turn every indicator into an “under attack” label.** For example, a new AP appearing could be a neighbor's device; frequent deauths could be weak signal or client firmware; IoT DNS traffic could be a buggy device retrying. Analyze context, ownership, and evidence before reacting.
 
-### 10.1. Rogue AP khác evil twin
+### 10.1. Rogue AP vs. evil twin
 
-- **Rogue AP** thường chỉ AP không được tổ chức cho phép nhưng có kết nối/ảnh hưởng tới hạ tầng được bảo vệ; rủi ro cao nếu nó mở một đường không kiểm soát vào mạng có dây.
-- **Evil twin** là AP giả mạo hoặc mô phỏng mạng mà client tin là hợp lệ; có thể nhằm lừa người dùng liên kết hoặc nhập thông tin.
-- Một AP **không nằm trong inventory** không mặc nhiên là rogue có dây: nó có thể thuộc doanh nghiệp bên cạnh. Cần chứng cứ về **kết nối, vị trí, chủ sở hữu và hành vi**.
-- Không phát deauth hoặc tự động tấn công vào AP lân cận để “chống rogue” khi chưa được ủy quyền; cơ chế WIPS chủ động có thể gây gián đoạn và cần đánh giá pháp lý/quy định vô tuyến.
+- **Rogue AP** usually refers to an AP unauthorized by the organization that connects to or impacts protected infrastructure; risk is high if it opens an uncontrolled path into the wired network.
+- **Evil twin** is an AP spoofing or mimicking a network that clients trust as legitimate; it may aim to trick users into associating or entering credentials.
+- An AP **not in inventory** is not automatically a wired rogue: it may belong to a neighboring business. Evidence of **connectivity, location, ownership, and behavior** is required.
+- Do not transmit deauths or automatically attack neighboring APs to “counter rogues” without authorization; active WIPS mechanisms can cause disruption and require legal/radio-regulatory assessment.
 
-### 10.2. Xử lý sự cố theo trust boundary
+### 10.2. Incident handling by trust boundary
 
 ~~~mermaid
 flowchart TD
-    A["Cảnh báo hoặc người dùng báo lỗi"] --> B{"RF hay authentication?"}
-    B -->|"RF / association"| R["Kiểm tra AP health, channel, RSSI, retries, PMF events"]
-    B -->|"Auth / AAA"| E["Kiểm tra EAP/RADIUS, server cert, role mapping"]
-    R --> C["Đối chiếu AP/BSSID, client, thời gian và site"]
+    A["Alert or user error report"] --> B{"RF or authentication?"}
+    B -->|"RF / association"| R["Check AP health, channel, RSSI, retries, PMF events"]
+    B -->|"Auth / AAA"| E["Check EAP/RADIUS, server cert, role mapping"]
+    R --> C["Correlate AP/BSSID, client, time, and site"]
     E --> C
-    C --> D{"Đã được cấp IP đúng zone?"}
-    D -->|"Không"| H["Kiểm tra VLAN, relay, DHCP scope, RA"]
-    D -->|"Có"| F["Kiểm tra DNS, firewall, routing, app authorization"]
-    H --> G["Khoanh vùng nguyên nhân và thay đổi có phê duyệt"]
+    C --> D{"Assigned IP in correct zone?"}
+    D -->|"No"| H["Check VLAN, relay, DHCP scope, RA"]
+    D -->|"Yes"| F["Check DNS, firewall, routing, app authorization"]
+    H --> G["Isolate root cause and make approved change"]
     F --> G
-    G --> T["Kiểm thử regression + giám sát + rollback nếu cần"]
+    G --> T["Regression testing + monitoring + rollback if needed"]
 ~~~
 
-## 11. Management plane: boundary dễ bị bỏ sót
+## 11. Management plane: an easily overlooked boundary
 
-Một kẻ có quyền admin trên controller/AP có thể thay SSID, giảm mức mã hóa, chuyển VLAN, tạo tài khoản quản trị, thay RADIUS server hoặc xuất dữ liệu nhạy cảm. Vì vậy bảo mật control plane không kém quan trọng so với WPA.
+Anyone with admin rights on a controller/AP can change SSIDs, lower encryption levels, switch VLANs, create admin accounts, swap RADIUS servers, or export sensitive data. Therefore, securing the control plane is no less important than WPA.
 
-### 11.1. Nguyên tắc bảo vệ
+### 11.1. Protection principles
 
-1. **Đặt AP/controller management vào vùng riêng**, chỉ mở tới hệ thống quản trị/automation đã được phê duyệt.
-2. Sử dụng MFA, RBAC/least privilege cho tài khoản quản trị; phân biệt read-only/operations/security admin.
-3. Không để giao diện quản trị AP lộ trực tiếp tới guest Wi-Fi hoặc Internet nếu không có giải pháp truy cập được bảo vệ.
-4. Quản lý chứng chỉ, thông tin đăng nhập và khóa kết nối AP/controller; xoay vòng, thu hồi khi thiết bị mất.
-5. Cập nhật firmware/OS có kiểm soát; kiểm tra tương thích WPA/EAP/PMF với client trước rollout diện rộng.
-6. Backup cấu hình WLAN, AAA mapping, VLAN, policy và lưu diff/audit cho mọi thay đổi.
-7. Kiểm tra AP/controller vẫn hoạt động theo chính sách khi mất kết nối cloud management.
-8. Bảo vệ kênh control/data AP-controller theo thiết kế nhà cung cấp; **không giả định mọi tunnel mặc định đều mã hóa và xác thực toàn bộ traffic**.
+1. **Place AP/controller management in a dedicated zone**, open only to approved management/automation systems.
+2. Use MFA and RBAC/least privilege for admin accounts; separate read-only/operations/security admin roles.
+3. Do not expose AP management interfaces directly to guest Wi-Fi or the Internet without a protected access solution.
+4. Manage certificates, credentials, and AP/controller join keys; rotate them and revoke them when devices are lost.
+5. Update firmware/OS in a controlled manner; test WPA/EAP/PMF compatibility with clients before broad rollout.
+6. Back up WLAN configuration, AAA mappings, VLANs, and policies, and retain diffs/audits for every change.
+7. Verify APs/controllers still enforce policy when cloud management connectivity is lost.
+8. Protect AP–controller control/data channels per vendor design; **do not assume every tunnel encrypts and authenticates all traffic by default**.
 
-### 11.2. Control-plane topology làm thay đổi nơi chặn
+### 11.2. Control-plane topology changes where blocking occurs
 
-| Triển khai | Đường client data có thể đi | Điều phải kiểm tra |
+| Deployment | Possible client data path | What must be verified |
 |---|---|---|
-| **Local bridging** | AP → switch VLAN/site gateway | Trunk allowed VLAN, ACL tại L2/L3, DHCP relay, local firewall |
-| **Central tunneling** | AP → WLAN controller/tunnel gateway → core | Tunnel endpoint, encryption/auth khi áp dụng, role và firewall tại nơi breakout |
-| **Cloud-managed AP** | Management qua cloud, client data có thể breakout local hoặc qua tunnel | Tách control plane khỏi client traffic, dependency khi mất cloud |
-| **Distributed/fabric WLAN** | Traffic được gắn role và thực thi tại nhiều node | Policy synchronization, roaming/role consistency, traffic bypass |
+| **Local bridging** | AP → switch VLAN/site gateway | Trunk allowed VLANs, L2/L3 ACLs, DHCP relay, local firewall |
+| **Central tunneling** | AP → WLAN controller/tunnel gateway → core | Tunnel endpoint, encryption/auth where applicable, role and firewall at breakout |
+| **Cloud-managed AP** | Management via cloud; client data may break out locally or via tunnel | Separation of control plane from client traffic, dependency on cloud loss |
+| **Distributed/fabric WLAN** | Traffic is role-tagged and enforced at multiple nodes | Policy synchronization, roaming/role consistency, traffic bypass |
 
-Không lấy tên “cloud-managed” để suy rằng mọi packet của khách được chuyển tới cloud. Các nền tảng khác nhau có cách truyền data khác nhau; cần xác minh **packet path thực tế** khi vẽ DFD và đặt firewall.
+Do not infer from the name “cloud-managed” that all guest packets are sent to the cloud. Different platforms route data differently; verify the **actual packet path** when drawing DFDs and placing firewalls.
 
-## 12. Quan sát và giám sát ranh giới Wi-Fi
+## 12. Observing and monitoring the Wi-Fi boundary
 
-### 12.1. Những dữ liệu hữu ích
+### 12.1. Useful data sources
 
-| Nguồn | Trường/thước đo | Dùng để phát hiện |
+| Source | Fields/metrics | Used to detect |
 |---|---|---|
-| **AP/RF telemetry** | SSID, BSSID, radio, channel, RSSI/SNR, retry, association/deauth count | Vấn đề phủ sóng, nhiễu, một số dạng bất thường RF |
-| **802.1X/RADIUS** | Result, EAP method, server identity, policy ID, role/VLAN được cấp, reason code | Xác thực sai, chứng chỉ lỗi, role mapping sai |
-| **WLAN controller** | Client session, AP change/roam, role, tunnel state, policy version | Roaming chéo quyền, cấu hình AP không đồng nhất |
-| **DHCP/DNS** | IP lease interval, VLAN/VRF, resolver, DNS query errors | Gán nhầm subnet hoặc mất DNS |
-| **Firewall/NGFW** | Zone, source/dest, action, rule hit, session state | Chặn/cho phép chéo zone và direct access |
-| **IDS/IPS/WIDS/WIPS** | Signature, sensor/PoP, severity, source evidence | Điều tra hành vi mạng/WLAN bất thường, không chỉ số cảnh báo |
-| **Application/IdP** | Login success/failure, MFA, 403/429, quyền nghiệp vụ | Lạm dụng sau khi Wi-Fi đã cho phép kết nối |
-| **Change/audit logs** | Operator, thời gian, WLAN/VLAN/AAA diff | Tìm cấu hình gây gián đoạn hoặc mở sai quyền |
+| **AP/RF telemetry** | SSID, BSSID, radio, channel, RSSI/SNR, retries, association/deauth counts | Coverage issues, interference, certain RF anomalies |
+| **802.1X/RADIUS** | Result, EAP method, server identity, policy ID, assigned role/VLAN, reason code | Bad auth, certificate errors, wrong role mapping |
+| **WLAN controller** | Client session, AP change/roam, role, tunnel state, policy version | Cross-privilege roaming, inconsistent AP configs |
+| **DHCP/DNS** | IP lease interval, VLAN/VRF, resolver, DNS query errors | Wrong subnet assignment or DNS failure |
+| **Firewall/NGFW** | Zone, source/dest, action, rule hits, session state | Cross-zone blocks/allows and direct access |
+| **IDS/IPS/WIDS/WIPS** | Signature, sensor/PoP, severity, source evidence | Investigating anomalous network/WLAN behavior, not just alert counts |
+| **Application/IdP** | Login success/failure, MFA, 403/429, business permissions | Abuse after Wi-Fi has allowed connectivity |
+| **Change/audit logs** | Operator, timestamp, WLAN/VLAN/AAA diffs | Finding misconfigurations causing outages or over-permissive access |
 
-### 12.2. Privacy và nhận diện client
+### 12.2. Privacy and client identification
 
-Wireless telemetry có thể chứa MAC (kể cả MAC ngẫu nhiên), username, chứng chỉ, IP lease, vị trí AP, khoảng thời gian di chuyển hoặc mức tín hiệu. Đây có thể là thông tin nhạy cảm về người dùng. Chỉ thu những gì cần để bảo mật/vận hành, hạn chế truy cập và lưu giữ, đồng bộ đồng hồ và ghi audit khi tra cứu.
+Wireless telemetry can contain MACs (including randomized MACs), usernames, certificates, IP leases, AP locations, movement durations, or signal levels. This can be sensitive user information. Collect only what is needed for security/operations, restrict access and retention, synchronize clocks, and audit lookups.
 
-**MAC không phải ID người dùng cố định**, nhất là khi client bật private/randomized MAC. Để điều tra, phải ghép bằng chứng một cách có trách nhiệm từ RADIUS session, lease time, AP association và firewall logs; không tuyên bố chính xác danh tính chỉ vì một MAC trong một log.
+**A MAC is not a fixed user ID**, especially when clients enable private/randomized MACs. To investigate, responsibly correlate evidence across RADIUS sessions, lease times, AP associations, and firewall logs; do not claim exact identity solely from a single MAC in one log.
 
-### 12.3. Chỉ số thành công của chính sách Wi-Fi
+### 12.3. Success metrics for Wi-Fi policy
 
-Không đánh giá theo “số AP phát hiện được” hoặc “số lần chặn” đơn thuần. Các chỉ số nên gồm:
+Do not evaluate purely by “number of APs detected” or “number of blocks.” Metrics should include:
 
-- Tỷ lệ xác thực thành công cho thiết bị hợp lệ theo SSID và EAP method.
-- Tỷ lệ gán role/VLAN đúng, lỗi DHCP/DNS sau authentication.
-- Số kết nối guest → management/server bị từ chối theo thiết kế và các trường hợp truy cập hợp lệ thành công.
-- Sự kiện rogue/evil twin đã được xác minh, không chỉ tên SSID trùng.
-- Roaming success, latency, packet loss, client retry, tác động thay đổi WPA/PMF.
-- Cảnh báo admin config drift, firmware thiếu cập nhật, RADIUS/tunnel unavailable.
-- False positive từ WIDS/WIPS hoặc NAC khiến người dùng/IoT hợp lệ bị ngắt.
+- Authentication success rate for legitimate devices by SSID and EAP method.
+- Correct role/VLAN assignment rate, post-authentication DHCP/DNS errors.
+- Count of guest → management/server connections denied as designed and legitimate accesses succeeding.
+- Verified rogue/evil twin events, not merely matching SSID names.
+- Roaming success, latency, packet loss, client retries, impact of WPA/PMF changes.
+- Alerts for admin config drift, outdated firmware, RADIUS/tunnel unavailability.
+- False positives from WIDS/WIPS or NAC disconnecting legitimate users/IoT.
 
-## 13. Thực hành quan sát an toàn và xác minh ranh giới
+## 13. Safe observation practice and boundary verification
 
-Chỉ thực hiện trên thiết bị/mạng do bạn quản lý hoặc được cấp quyền. Bài tập tập trung **đọc cấu hình và kiểm thử quyền**, không dùng công cụ tạo AP giả, phát deauthentication hoặc thu thập traffic của người khác.
+Perform these only on devices/networks you manage or are authorized to test. Exercises focus on **reading configuration and testing permissions**, without using tools to create rogue APs, send deauthentications, or capture others' traffic.
 
-### 13.1. Lệnh chỉ đọc trên Windows
+### 13.1. Read-only commands on Windows
 
 ~~~powershell
-# Xem kết nối WLAN hiện tại: SSID, BSSID, radio, tín hiệu...
+# View current WLAN connection: SSID, BSSID, radio, signal...
 netsh wlan show interfaces
 
-# Xem interface mạng, IP, gateway và DNS đã được cấu hình.
+# View configured network interfaces, IP, gateway, and DNS.
 Get-NetIPConfiguration
 Get-DnsClientServerAddress
 
-# Xem tuyến IPv4/IPv6 hiện tại, không đổi hệ thống.
+# View current IPv4/IPv6 routes without modifying the system.
 Get-NetRoute | Select-Object DestinationPrefix, NextHop, InterfaceAlias
 ~~~
 
-Lệnh có thể cho biết đang gắn vào SSID/BSSID nào, nhưng **không chứng minh AP hợp lệ hoặc RADIUS certificate đã được xác minh**. Một số thông tin còn phụ thuộc driver và phiên bản Windows. Không dán nguyên log chứa địa chỉ/danh tính nội bộ vào kênh công khai.
+Commands can show which SSID/BSSID you are attached to, but **do not prove the AP is legitimate or that the RADIUS certificate was verified**. Some fields also depend on the driver and Windows version. Do not paste raw logs containing internal addresses/identities into public channels.
 
-### 13.2. Lệnh chỉ đọc trên Linux
+### 13.2. Read-only commands on Linux
 
 ~~~bash
-# Chỉ liệt kê các interface wireless, nếu hệ thống có tiện ích iw.
+# List wireless interfaces only, if the system has the iw utility.
 iw dev
 
-# Kiểm tra IP và route được sử dụng thực tế.
+# Check the actual IP addresses and routes in use.
 ip -br address
 ip -4 route show
 ip -6 route show
 
-# Xem resolver nếu máy dùng systemd-resolved.
+# Check resolvers if the machine uses systemd-resolved.
 resolvectl status
 ~~~
 
-Không phải hệ thống Linux nào cũng cài `iw` hoặc `resolvectl`. Những lệnh này không chụp packet của người khác và không thay chính sách WLAN. Với laptop doanh nghiệp, vẫn cần dữ liệu **controller/RADIUS logs** mới xác nhận role và VLAN được cấp.
+Not every Linux system has `iw` or `resolvectl` installed. These commands do not capture others' packets and do not alter WLAN policy. For enterprise laptops, **controller/RADIUS logs** are still needed to confirm the assigned role and VLAN.
 
-### 13.3. Mẫu biểu mô tả policy (không phải cấu hình sản phẩm)
+### 13.3. Sample policy specification template (not product configuration)
 
 ~~~yaml
-# Pseudo-policy để review kiến trúc, không có tác dụng cấu hình AP/firewall.
+# Pseudo-policy for architecture review; has no effect configuring APs/firewalls.
 wirelessNetwork:
   ssid: Company-Guest
   expectedProtection: OWE-or-approved-guest-onboarding
@@ -537,110 +537,110 @@ wirelessNetwork:
     - captive-portal-not-treated-as-link-encryption
 ~~~
 
-**Đây là đặc tả để thảo luận**; không copy vào bộ điều khiển WLAN hay firewall như file cấu hình chạy được. Kiểm tra cách sản phẩm ánh xạ SSID/VLAN/role, khả năng OWE và client isolation, cũng như đường data thực tế trước khi viết policy có hiệu lực.
+**This is a specification for discussion**; do not copy it into a WLAN controller or firewall as an executable config file. Verify how your product maps SSIDs/VLANs/roles, supports OWE and client isolation, and handles the actual data path before writing active policies.
 
-### 13.4. Ma trận positive và negative tests
+### 13.4. Positive and negative test matrix
 
-| ID | Điểm kiểm thử | Kỳ vọng | Bằng chứng nên có |
+| ID | Test case | Expected result | Evidence to collect |
 |---|---|---|---|
-| P01 | Laptop managed kết nối `Company-Staff` | EAP/cert PASS, đúng employee role và DHCP scope | Supplicant + RADIUS + controller + lease logs |
-| N01 | Laptop có RADIUS server certificate không tin cậy | Auth thất bại theo chính sách; không silently accept | Endpoint policy và RADIUS failure reason |
-| P02 | Guest kết nối `Company-Guest` | Nhận guest IP/DNS và Internet theo policy | WLAN session, DHCP, firewall egress |
-| N02 | Guest thử kết nối server/management qua IPv4 | Bị từ chối theo rule | Firewall log/connection result |
-| N03 | Guest thử cùng mục tiêu qua IPv6 | Không tạo đường bypass | RA/IPv6 routes, firewall logs |
-| N04 | Hai guest ở AP khác nhau thử liên lạc peer | Bị từ chối theo phạm vi isolation đã chọn | AP policy, kết quả kết nối |
-| N05 | Guest truy cập AP/controller admin endpoint | Không được truy cập | Management ACL + audit |
-| P03 | IoT được phê duyệt gửi telemetry | Chỉ đến collector/broker hợp lệ | Role, lease, allow rule, application result |
-| N06 | IoT thử tới workstation hoặc data zone | Bị từ chối | Inter-zone firewall/ACL logs |
-| P04 | Employee roam sang AP khác | Giữ đúng role/segmentation, ứng dụng hoạt động | WLAN roam, RADIUS accounting, data-plane path |
-| N07 | Auth server không sẵn sàng trong lab | Hành vi fail mode đúng thiết kế, không mở admin role | Test plan, policy và logs |
-| P05 | Admin qua kênh quản trị được phép | MFA/role hoạt động, có audit | IdP, controller audit |
-| N08 | User Wi-Fi thường thử quản trị WLAN | Không có quyền đổi SSID/AAA/VLAN | RBAC/admin audit |
-| P06 | Thay đổi WPA/PMF ở canary AP | Client tương thích vẫn hoạt động, lỗi được ghi | Authentication, retry/roaming metrics |
+| P01 | Managed laptop connects to `Company-Staff` | EAP/cert PASS, correct employee role and DHCP scope | Supplicant + RADIUS + controller + lease logs |
+| N01 | Laptop presented untrusted RADIUS server cert | Auth fails per policy; does not silently accept | Endpoint policy and RADIUS failure reason |
+| P02 | Guest connects to `Company-Guest` | Receives guest IP/DNS and Internet per policy | WLAN session, DHCP, firewall egress |
+| N02 | Guest attempts server/management via IPv4 | Denied per rule | Firewall log/connection result |
+| N03 | Guest attempts same target via IPv6 | No bypass path created | RA/IPv6 routes, firewall logs |
+| N04 | Two guests on different APs attempt peer traffic | Denied per selected isolation scope | AP policy, connection result |
+| N05 | Guest accesses AP/controller admin endpoint | Denied access | Management ACL + audit |
+| P03 | Approved IoT sends telemetry | Reaches only valid collector/broker | Role, lease, allow rule, application result |
+| N06 | IoT attempts workstation or data zone | Denied | Inter-zone firewall/ACL logs |
+| P04 | Employee roams to another AP | Retains right role/segmentation, apps keep working | WLAN roam, RADIUS accounting, data-plane path |
+| N07 | Auth server unavailable in lab | Fail mode behaves as designed, does not open admin role | Test plan, policy, and logs |
+| P05 | Admin via approved management channel | MFA/role works, audited | IdP, controller audit |
+| N08 | Normal Wi-Fi user attempts WLAN administration | No permission to alter SSID/AAA/VLAN | RBAC/admin audit |
+| P06 | WPA/PMF change on canary AP | Compatible clients keep working, errors logged | Authentication, retry/roaming metrics |
 
-Trong các test “deny”, phải kiểm tra **đích thật sự hoạt động trên đường hợp lệ**; nếu server đích đang tắt, connection timeout không chứng minh firewall đã chặn đúng. Nên có test đối chứng từ role được phép và quan sát rule/action tại điểm enforcement.
+In “deny” tests, verify **the target actually works on a permitted path**; if the target server is down, a connection timeout does not prove the firewall blocked it properly. Include a positive control from an authorized role and observe rule hits/actions at the enforcement point.
 
-## 14. Quy trình triển khai và hardening WLAN
+## 14. WLAN deployment and hardening process
 
-### Bước 1 — Vẽ trust boundary theo luồng thật
+### Step 1 — Map trust boundaries along real flows
 
-Thu thập SSID, AP, BSSID, coverage, cáp uplink, VLAN/trunk, gateway, controller, AAA/RADIUS, DHCP/DNS, firewall, ứng dụng, Internet egress và cloud management. Ghi **đường dữ liệu** riêng với đường **quản trị**.
+Collect SSIDs, APs, BSSIDs, coverage, uplink cables, VLANs/trunks, gateways, controllers, AAA/RADIUS, DHCP/DNS, firewalls, applications, Internet egress, and cloud management. Document the **data path** separately from the **management path**.
 
-### Bước 2 — Phân loại người dùng và thiết bị
+### Step 2 — Classify users and devices
 
-Tách managed employee, BYOD, contractor, guest, IoT, admin và thiết bị chưa đủ posture. Mỗi nhóm cần owner, phương thức onboarding, credential lifecycle và danh sách dịch vụ được phép.
+Separate managed employees, BYOD, contractors, guests, IoT, admins, and non-compliant posture devices. Each group needs an owner, onboarding method, credential lifecycle, and list of permitted services.
 
-### Bước 3 — Chọn cơ chế bảo vệ link và identity
+### Step 3 — Choose link protection and identity mechanisms
 
-Đánh giá WPA3/WPA2 Enterprise với EAP-TLS cho managed device, OWE/guest policy nơi thích hợp, phương án riêng cho IoT/legacy. Kiểm tra server certificate validation, PMF, WPA3 transition mode và WPS; đừng giảm cấu hình chung chỉ để một client cũ kết nối.
+Evaluate WPA3/WPA2 Enterprise with EAP-TLS for managed devices, OWE/guest policy where appropriate, and separate approaches for IoT/legacy. Check server certificate validation, PMF, WPA3 transition mode, and WPS; never weaken global settings just to let one legacy client connect.
 
-### Bước 4 — Ánh xạ zone và thực thi quyền
+### Step 4 — Map zones and enforce permissions
 
-Tạo mapping SSID/role tới VLAN/VRF/subnet, DHCP/DNS phù hợp và firewall **default deny** giữa các zone. Xác định local switching/central tunneling, client isolation scope và IPv6 path. Khóa management plane.
+Create SSID/role mappings to VLAN/VRF/subnets, appropriate DHCP/DNS, and **default-deny** firewalls between zones. Define local switching/central tunneling, client isolation scope, and IPv6 paths. Lock down the management plane.
 
-### Bước 5 — Kiểm thử quan sát trước khi mở rộng
+### Step 5 — Observe and test before expanding
 
-Trên canary AP/site, thực hiện positive/negative tests, roaming, mất AAA, mất controller, đổi VPN/DNS, hết hạn certificate và khác biệt firmware/client. Không dùng thành công association làm proxy cho thành công authorization.
+On a canary AP/site, run positive/negative tests, roaming, AAA loss, controller loss, VPN/DNS changes, certificate expiration, and firmware/client differences. Do not use association success as a proxy for authorization success.
 
-### Bước 6 — Rollout có đo lường và rollback
+### Step 6 — Roll out with measurement and rollback
 
-Giới hạn phạm vi thay đổi, backup policy/config, có owner phê duyệt và tiêu chí rollback (xác thực lỗi tăng, role lệch, guest vào nội bộ, IoT mất kết nối, roaming suy giảm). Theo dõi ít nhất trọn chu kỳ nghiệp vụ liên quan, không chỉ vài phút ngay sau đổi cấu hình.
+Limit change blast radius, back up policies/configs, have owner approval and rollback criteria (rising auth failures, role drift, guest reaching internal, IoT disconnects, roaming degradation). Monitor for at least a full relevant business cycle, not just a few minutes after changing settings.
 
-### Bước 7 — Review liên tục
+### Step 7 — Continuous review
 
-Kiểm kê rogue/unknown AP, firmware, chứng chỉ, credential, SSID cũ, quyền management, RADIUS policy, DHCP pool, IPv6 và log access. Khi mở văn phòng, thuê nhà thầu hoặc thêm thiết bị IoT, review boundary trước khi cho phát SSID/đổi VLAN.
+Audit rogue/unknown APs, firmware, certificates, credentials, stale SSIDs, management permissions, RADIUS policies, DHCP pools, IPv6, and access logs. When opening offices, onboarding contractors, or adding IoT devices, review boundaries before broadcasting SSIDs or changing VLANs.
 
-## 15. Bài tập tình huống: một SSID sai, nhiều hệ thống bị ảnh hưởng
+## 15. Case study: one wrong SSID impacts many systems
 
-**Bối cảnh:** Tòa nhà có hai tầng, 14 AP, một controller và hai SSID `Office-Staff`/ `Office-Guest`. Nhân viên dùng EAP-TLS; khách dùng guest onboarding. Một đợt thay cấu hình cho phép SSID Guest trên AP tầng 2 nhưng ánh xạ nhầm VLAN `110` (Employee) thay vì `120`. Firewall đang cho phép Employee vào một số business API. Ngoài ra, một nhóm IoT vẫn dùng mật khẩu Wi-Fi chung và hệ thống giám sát nhận nhiều sự kiện deauth vào buổi trưa.
+**Context:** A two-story building has 14 APs, one controller, and two SSIDs: `Office-Staff` and `Office-Guest`. Employees use EAP-TLS; guests use guest onboarding. A configuration change enabled the Guest SSID on floor 2 APs, but accidentally mapped it to VLAN `110` (Employee) instead of `120`. The firewall currently allows Employee access to several business APIs. Additionally, a group of IoT devices still uses a shared Wi-Fi password, and monitoring receives many deauth events around noon.
 
-**Dữ kiện giả định:**
+**Synthetic observations:**
 
-| Quan sát | Đặt câu hỏi |
+| Observation | Question to ask |
 |---|---|
-| Khách tầng 2 nhận IP `10.60.10.77/24` thay vì `10.60.20.0/23` | Lỗi nằm ở portal, DHCP, AP/controller mapping hay relay? |
-| Khách tầng 1 vẫn nhận guest subnet đúng | Policy áp cục bộ theo AP/site hay có drift cấu hình? |
-| Một số TCP connection tới business API thành công | Firewall có đang phân loại theo zone gán sai hay API vẫn có AuthZ? |
-| Wi-Fi có nhiều event deauth | Do roaming, RF, firmware hay frame giả? PMF hỗ trợ tới mức nào? |
-| Một IoT không hỗ trợ WPA3 | Có nên hạ mức bảo mật của mọi nhân viên hay cô lập IoT? |
-| Nhân viên nhận cảnh báo chứng chỉ RADIUS không đúng | Cần xử lý thế nào để không khuyến khích bỏ qua validation? |
+| Floor 2 guest receives IP `10.60.10.77/24` instead of `10.60.20.0/23` | Is the fault in the portal, DHCP, AP/controller mapping, or relay? |
+| Floor 1 guests still get the correct guest subnet | Is policy applied locally per AP/site or is there configuration drift? |
+| Some TCP connections to business APIs succeed | Is the firewall classifying by the misassigned zone, or does the API still enforce AuthZ? |
+| Wi-Fi sees many deauth events | Due to roaming, RF, firmware, or forged frames? How far does PMF help? |
+| An IoT device does not support WPA3 | Should all employees be downgraded or should IoT be isolated? |
+| Employees receive wrong RADIUS certificate warnings | How should this be handled without encouraging users to skip validation? |
 
-**Câu hỏi thực hành:**
+**Practice questions:**
 
-1. Hãy vẽ ít nhất **năm trust boundary** từ điện thoại khách đến business API và chỉ ra vị trí mapping sai.
-2. Tại sao portal thành công hoặc SSID tên `Office-Guest` không chứng minh thiết bị ở guest zone?
-3. Cần điều tra những dữ liệu nào để xác định lỗi nằm tại AP/controller, RADIUS, VLAN, relay hoặc DHCP?
-4. Hãy lập ba kiểm thử **positive** và ba kiểm thử **negative** cho quá trình rollback.
-5. Nếu IoT không hỗ trợ EAP-TLS/WPA3, đề xuất giải pháp giảm blast radius mà không giảm bảo mật employee.
-6. Nên giải thích và xử lý những sự kiện deauth ra sao trước khi kết luận có kẻ tấn công?
+1. Draw at least **five trust boundaries** from a guest phone to the business API and mark where the mapping went wrong.
+2. Why does a successful portal login or an SSID named `Office-Guest` not prove the device is in the guest zone?
+3. Which data should be investigated to determine whether the fault lies at the AP/controller, RADIUS, VLAN, relay, or DHCP?
+4. Design three **positive** tests and three **negative** tests for the rollback process.
+5. If IoT devices do not support EAP-TLS/WPA3, propose a solution that reduces blast radius without weakening employee security.
+6. How should the deauth events be explained and investigated before concluding there is an attacker?
 
-**Gợi ý đối chiếu:**
+**Reference guidance:**
 
-- Trust boundaries: điện thoại ↔ sóng/association, AP ↔ WLAN role, role ↔ VLAN/SSID data path, VLAN ↔ DHCP/gateway/firewall, gateway ↔ business API AuthN/AuthZ. Lỗi VLAN ở AP tầng 2 có thể khiến guest được xử lý như employee ở network layer nếu policy kiểm tra nguồn dựa trên mapping đó.
-- Xác minh **role và VLAN thực tế theo client session** ở controller, AP profile/group, trunk allowed VLAN, DHCP lease/relay, firewall zone của traffic. Guest portal không xác thực EAP-TLS thay cho nhân viên và không tự enforce mọi ACL.
-- Kết quả IP `10.60.10.77` thuộc employee /24 là bằng chứng đáng điều tra, nhưng không tự chứng minh toàn bộ API đã bị truy cập trái quyền. Kiểm tra application authorization ở từng endpoint và log truy cập.
-- Positive: Employee vẫn được cấp employee role và làm việc được; Guest tầng 1/tầng 2 nhận guest subnet; IoT đã được phê duyệt gửi đúng telemetry. Negative: Guest không tới Employee/Server/Management qua IPv4, guest không bypass qua IPv6, user Wi-Fi không quản trị controller/AP.
-- Giữ IoT ở SSID/zone riêng, dùng credential riêng nếu hỗ trợ, chỉ allow collector/những endpoint tối thiểu, có kế hoạch nâng firmware/thay thiết bị. Không hạ cấu hình chung của `Office-Staff`.
-- Phân tích thời gian, BSSID, RSSI, roaming, kênh, lý do disassociation, PMF status và controller firmware. **Nhiều deauth không đồng nghĩa chắc chắn là giả mạo**; PMF không bảo vệ trước mọi gián đoạn RF.
+- Trust boundaries: phone ↔ radio/association, AP ↔ WLAN role, role ↔ VLAN/SSID data path, VLAN ↔ DHCP/gateway/firewall, gateway ↔ business API AuthN/AuthZ. A VLAN mistake on floor 2 APs can cause guests to be treated like employees at the network layer if policy checks source based on that mapping.
+- Verify **actual role and VLAN per client session** on the controller, AP profile/group, trunk allowed VLANs, DHCP lease/relay, and traffic firewall zone. A guest portal does not perform employee EAP-TLS authentication and does not itself enforce all ACLs.
+- Seeing IP `10.60.10.77` in the employee /24 is evidence worth investigating, but does not itself prove every API suffered unauthorized access. Check application authorization on each endpoint and access logs.
+- Positive: Employees still receive employee role and can work; Floor 1/2 guests receive the guest subnet; approved IoT sends telemetry properly. Negative: Guests cannot reach Employee/Server/Management via IPv4, guests cannot bypass via IPv6, regular Wi-Fi users cannot administer controller/APs.
+- Keep IoT on a dedicated SSID/zone, use per-device credentials if supported, allow only collectors/minimal endpoints, and plan firmware upgrades/device replacement. Do not weaken `Office-Staff` global settings.
+- Analyze timestamps, BSSID, RSSI, roaming, channel, disassociation reason codes, PMF status, and controller firmware. **Many deauths do not automatically mean spoofing**; PMF does not protect against all RF disruptions.
 
-## 16. Checklist rà soát Wi-Fi security boundary
+## 16. Wi-Fi security boundary review checklist
 
-- [ ] Đã xác định phạm vi sóng, loại AP/controller, SSID/BSSID, data plane và management plane.
-- [ ] Phân biệt association, authentication, authorization, DHCP/IP và quyền ứng dụng.
-- [ ] Không dựa vào SSID ẩn, MAC allowlist, captive portal hoặc IP được cấp như bằng chứng xác thực mạnh.
-- [ ] Managed employee dùng 802.1X/EAP-TLS và **xác minh server certificate** khi phù hợp với chính sách/hạ tầng.
-- [ ] WPA2/WPA3/OWE, PMF, WPS và client compatibility được chọn theo từng nhóm thiết bị.
-- [ ] Legacy IoT có zone và quyền riêng; không hạ cơ chế bảo vệ của toàn bộ nhân viên để hỗ trợ nó.
-- [ ] SSID/role-to-VLAN/VRF mapping, DHCP scope, DNS và IPv4/IPv6 được kiểm tra end-to-end.
-- [ ] Các rule guest → employee/server/management và IoT → data zone được deny theo nhu cầu, không chỉ tách subnet.
-- [ ] Client isolation được thử cả cùng AP, khác AP, wired peer và inter-VLAN routing.
-- [ ] Đã bảo vệ control plane AP/controller, RADIUS/IdP, admin UI, firmware và quyền đổi WLAN policies.
-- [ ] Có phương án rõ cho AAA/controller failure, roaming và cách xử lý session/role khi failover.
-- [ ] DHCP snooping, RA Guard, DNS policy và chống IP spoofing được đánh giá cho access layer.
-- [ ] Có telemetry RADIUS, WLAN, DHCP, firewall, DNS, WIDS/IPS và application correlation.
-- [ ] Không coi mọi unknown AP là rogue có dây, mọi deauth là tấn công hoặc PMF là giải pháp chống jamming.
-- [ ] Không chủ động gây nhiễu/deauth hoặc điều tra AP của bên khác ngoài phạm vi được phép.
-- [ ] Có ma trận kiểm thử positive/negative, canary rollout, change review, rollback và kiểm tra drift.
-- [ ] Log liên quan MAC, identity, AP location và session được bảo vệ theo chính sách riêng tư.
+- [ ] Identified RF scope, AP/controller types, SSIDs/BSSIDs, data plane, and management plane.
+- [ ] Distinguished association, authentication, authorization, DHCP/IP, and application permissions.
+- [ ] Do not rely on hidden SSIDs, MAC allowlists, captive portals, or assigned IPs as proof of strong authentication.
+- [ ] Managed employees use 802.1X/EAP-TLS and **verify server certificates** where aligned with policy/infrastructure.
+- [ ] WPA2/WPA3/OWE, PMF, WPS, and client compatibility are chosen per device group.
+- [ ] Legacy IoT has its own zone and permissions; global employee protections are not lowered to support it.
+- [ ] SSID/role-to-VLAN/VRF mappings, DHCP scopes, DNS, and IPv4/IPv6 are tested end-to-end.
+- [ ] Rules for guest → employee/server/management and IoT → data zone deny as needed, not just separate subnets.
+- [ ] Client isolation is tested on the same AP, across APs, against wired peers, and across inter-VLAN routing.
+- [ ] Protected the AP/controller control plane, RADIUS/IdP, admin UI, firmware, and WLAN policy modification permissions.
+- [ ] Clear plan exists for AAA/controller failures, roaming, and session/role handling during failover.
+- [ ] DHCP snooping, RA Guard, DNS policy, and IP anti-spoofing are evaluated for the access layer.
+- [ ] Correlated telemetry exists across RADIUS, WLAN, DHCP, firewall, DNS, WIDS/IPS, and applications.
+- [ ] Do not treat every unknown AP as a wired rogue, every deauth as an attack, or PMF as an anti-jamming solution.
+- [ ] Do not actively jam/deauth or investigate third-party APs outside authorized scope.
+- [ ] Positive/negative test matrix, canary rollout, change review, rollback, and drift checks are in place.
+- [ ] Logs involving MACs, identities, AP locations, and sessions are protected under privacy policy.
 
-**Ghi nhớ:** **Wi-Fi là một đường vào mạng qua môi trường vô tuyến, không tự tạo ranh giới tin cậy đủ mạnh bằng tên SSID hoặc mật khẩu.** Một thiết kế an toàn phải nối đúng **link protection → xác thực và quyền → zone/VLAN/VRF → DHCP/DNS → firewall → ứng dụng**, đồng thời bảo vệ management plane, quan sát được các thay đổi và kiểm thử cả những đường truy cập không được phép.
+**Remember:** **Wi-Fi is a network entry point over a wireless medium; an SSID name or password alone never creates a sufficiently strong trust boundary.** A secure design must properly connect **link protection → authentication and permissions → zone/VLAN/VRF → DHCP/DNS → firewall → application**, while protecting the management plane, observing changes, and testing unauthorized access paths.

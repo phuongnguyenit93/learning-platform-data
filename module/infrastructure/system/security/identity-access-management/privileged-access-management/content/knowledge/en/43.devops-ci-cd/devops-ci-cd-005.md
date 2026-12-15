@@ -1,160 +1,160 @@
-# PAM cho runner
+# PAM for Runners
 
-## 1. Runner là điểm thực thi có thể chạm tới đặc quyền
+## 1. Runners Are Execution Points That Can Touch Privileges
 
-Runner là máy, máy ảo, container hoặc môi trường thực thi nhận job từ hệ thống CI/CD. Nó checkout mã nguồn, chạy kiểm thử, đóng gói artifact và đôi khi triển khai lên môi trường vận hành. Khi một job có thể lấy credential triển khai, gọi API quản trị hay chạy lệnh trên hạ tầng nhạy cảm, runner trở thành một phần của đường truy cập đặc quyền.
+A runner is a machine, virtual machine, container, or execution environment that receives jobs from a CI/CD system. It checks out source code, runs tests, packages artifacts, and sometimes deploys to operational environments. When a job can obtain deployment credentials, call administrative APIs, or execute commands on sensitive infrastructure, the runner becomes part of the privileged access path.
 
-Trong PAM, câu hỏi cần trả lời không chỉ là “secret nằm ở đâu”. Cần xác định **job nào được làm hành động gì, trên tài nguyên nào, trong khoảng thời gian nào, dựa vào bằng chứng nào và ai chịu trách nhiệm**. Runner phải thực thi các giới hạn đó ngay cả khi một script trong repository bị sửa hoặc một dependency thực thi mã ngoài dự kiến.
+In PAM, the question to answer is not merely "where are secrets stored?" You must define **which job may perform which action, on which resource, during which time window, based on what evidence, and who is accountable**. The runner must enforce these limits even if a script in the repository is modified or a dependency executes unexpected code.
 
-Ví dụ, runner biên dịch ứng dụng thanh toán chỉ cần đọc mã nguồn và ghi artifact vào một vùng staging. Runner triển khai production có thể được phép cập nhật đúng một dịch vụ bằng artifact đã duyệt. Không có lý do để hai công việc này cùng dùng một tài khoản quản trị có quyền trên toàn bộ cluster.
+For example, a runner compiling the payment application only needs to read source code and write artifacts to a staging area. A production deployment runner might be permitted to update one exact service with an approved artifact. There is no reason for these two tasks to share an administrative account with permissions across the entire cluster.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt danh tính của người kích hoạt, runner, job và tài khoản đích.
-- Thiết kế quyền JIT theo job và phạm vi thao tác theo nguyên tắc least privilege.
-- Chọn mức cô lập phù hợp với mức độ tin cậy của mã nguồn.
-- Quản lý vòng đời credential, phiên truy cập và bằng chứng thực thi.
-- Xây dựng phương án xử lý khi runner bị nghi xâm nhập hoặc job bị hủy giữa chừng.
+- Distinguish identities of the triggerer, runner, job, and target account.
+- Design per-job JIT privileges and action scopes following least privilege.
+- Select isolation levels matching source code trust levels.
+- Manage lifecycles of credentials, access sessions, and execution evidence.
+- Build response plans when a runner is suspected of compromise or a job is canceled mid-run.
 
-Các chính sách và cấu hình trong bài là ví dụ thiết kế độc lập với nhà cung cấp. Khi triển khai, cần ánh xạ chúng sang khả năng thực tế của nền tảng CI, hệ thống PAM và hệ thống đích.
+Policies and configurations in this lesson are vendor-neutral design examples. During implementation, map them to the actual capabilities of the CI platform, PAM system, and target systems.
 
-## 2. Tách bốn loại danh tính trước khi cấp quyền
+## 2. Separate Four Identity Types Before Granting Privileges
 
-Một job thường liên quan đến nhiều chủ thể. Gộp tất cả thành một tài khoản như “ci-admin” làm mất khả năng giới hạn quyền và truy vết.
+A job typically involves multiple principals. Collapsing all of them into one account like "ci-admin" destroys the ability to constrain privileges and trace actions.
 
-| Danh tính | Đại diện cho điều gì? | Quyền nên có | Điều không nên suy ra |
+| Identity | What Does It Represent? | Privileges It Should Have | What Should Not Be Inferred |
 | --- | --- | --- | --- |
-| Người kích hoạt hoặc phê duyệt | Cá nhân tạo thay đổi, bấm chạy hoặc duyệt triển khai | Kích hoạt workflow, duyệt môi trường theo vai trò | Người được bấm chạy không mặc nhiên được cấp shell production |
-| Runner manager hoặc autoscaler | Thành phần tạo runner, đăng ký và điều phối năng lực thực thi | Tạo/hủy runner trong phạm vi được giao | Không nên truyền credential quản lý runner xuống job |
-| Runner host | Máy hoặc môi trường thực thi một hay nhiều job | Quyền vận hành tối thiểu của host | Host thuộc mạng nội bộ không đủ để tin mọi mã chạy trên đó |
-| Job/workload | Một lần thực thi cụ thể của workflow | Quyền ngắn hạn gắn với repository, workflow và môi trường | Tên job hoặc nhãn runner do người dùng chọn không phải bằng chứng danh tính |
-| Principal trên hệ thống đích | Tài khoản, role hoặc phiên mà PAM cấp để thực hiện thao tác | Chỉ thao tác cần thiết lên đúng tài nguyên | Một credential ngắn hạn vẫn có thể nguy hiểm nếu role quá rộng |
+| Triggerer or approver | Individual making changes, triggering runs, or approving deployments | Trigger workflows, approve environments by role | Someone allowed to trigger runs does not automatically get a production shell |
+| Runner manager or autoscaler | Component creating, registering, and orchestrating runner capacity | Create/destroy runners within assigned scope | Runner management credentials must not be passed down to jobs |
+| Runner host | Machine or environment executing one or more jobs | Minimal host operational permissions | Being on an internal network does not suffice to trust all code running on it |
+| Job/workload | A specific workflow execution | Short-lived privileges bound to repository, workflow, and environment | User-chosen job names or runner labels are not identity evidence |
+| Target system principal | Account, role, or session issued by PAM to perform operations | Only required actions on exact resources | A short-lived credential remains dangerous if the role is too broad |
 
-Một bản ghi truy cập cần nối được chuỗi:
+An access record must connect the chain:
 
-**Người yêu cầu → thay đổi mã nguồn → workflow/job → runner instance → quyết định PAM → principal đích → thao tác thực tế.**
+**Requester → code change → workflow/job → runner instance → PAM decision → target principal → actual operation.**
 
-Không phải workflow nào cũng có người bấm chạy trực tiếp. Với lịch chạy hoặc sự kiện máy, cần lưu loại trigger, danh tính dịch vụ điều phối và chủ sở hữu nghiệp vụ. Không gán tùy tiện mọi hành động tự động cho người viết commit cuối cùng.
+Not every workflow is triggered directly by a human clicking run. For scheduled runs or machine events, record trigger type, orchestrating service identity, and business owner. Do not arbitrarily attribute every automated action to the author of the last commit.
 
-### 2.1. Đăng ký runner và lấy quyền triển khai là hai việc riêng
+### 2.1. Registering Runners and Acquiring Deployment Privileges Are Separate
 
-Credential dùng để đăng ký runner với hệ thống CI chỉ phục vụ vòng đời runner. Nó không được trở thành credential triển khai production. Ngược lại, job có quyền triển khai cũng không nên được sửa cấu hình pool, đăng ký runner mới hoặc lấy token quản lý toàn tổ chức.
+Credentials used to register a runner with the CI system serve only the runner lifecycle. They must not become production deployment credentials. Conversely, a job with deployment privileges should not be able to edit pool configurations, register new runners, or obtain org-wide management tokens.
 
-Nếu job chiếm được quyền quản lý runner, kẻ tấn công có thể tạo điểm thực thi giả, nhận các job khác hoặc duy trì quyền ngoài vòng đời của job ban đầu. Vì vậy, quyền của runner manager là một tài sản đặc quyền riêng, cần được kiểm kê và kiểm soát.
+If a job captures runner management privileges, an attacker can create rogue execution nodes, intercept other jobs, or maintain access beyond the original job's lifecycle. Therefore, runner manager privileges are a separate privileged asset requiring inventory and control.
 
-### 2.2. Danh tính máy không thay thế danh tính job
+### 2.2. Machine Identity Does Not Replace Job Identity
 
-Một runner có workload identity của host không có nghĩa mọi job trên host được dùng toàn bộ quyền ấy. Nếu bất kỳ script nào cũng gọi được metadata endpoint hoặc lấy token của host, ranh giới quyền giữa các job gần như bị bỏ qua.
+A runner host having a workload identity does not mean every job on that host gets to use all of those privileges. If any script can query the metadata endpoint or pull host tokens, privilege boundaries between jobs are effectively bypassed.
 
-Thiết kế cần trả lời: script chạy trong job có thể lấy những danh tính nào ngoài credential được cấp riêng cho job? Phải xem cả danh tính cloud, service account gắn vào pod, credential agent, socket và tệp cấu hình có sẵn trên host.
+The design must answer: which identities can a script inside a job obtain besides credentials issued specifically for that job? Inspect cloud identities, pod-attached service accounts, credential agents, sockets, and configuration files available on the host.
 
-## 3. Mô hình đe dọa cho runner
+## 3. Threat Model for Runners
 
-Runner thực thi mã có khả năng thay đổi thường xuyên. Các nguồn mã gồm repository chính, pull request, script build, plugin, action, dependency và image build. Việc một job được hệ thống CI điều phối không làm cho toàn bộ những nguồn mã này đáng tin cậy.
+Runners execute code that changes frequently. Code sources include the main repository, pull requests, build scripts, plugins, actions, dependencies, and build images. Orchestration by the CI system does not render all of these code sources trustworthy.
 
-| Điểm xâm nhập | Hậu quả có thể xảy ra | Kiểm soát chính |
+| Entry Point | Potential Impact | Primary Control |
 | --- | --- | --- |
-| Pull request từ nguồn chưa tin cậy | Đọc secret được đưa vào job hoặc gọi API lấy token | Chạy ở pool không đặc quyền; không cấp production identity |
-| Workflow hoặc script triển khai bị sửa | Dùng quyền hợp lệ để thực hiện thao tác ngoài ý định | Bảo vệ thay đổi workflow; ràng buộc đúng phiên bản, approval và phạm vi đích |
-| Dependency hay công cụ build độc hại | Chạy mã trong tiến trình có credential | Giảm quyền job build; tách bước cấp quyền triển khai; kiểm soát nguồn dependency |
-| Runner dùng lại giữa các job | Đọc credential, tiến trình hoặc workspace còn sót | Cô lập theo job; hủy môi trường; kiểm tra cleanup và tiến trình nền |
-| Quyền quản trị host hoặc container quá rộng | Thoát khỏi phạm vi job, truy cập host hoặc job khác | Hạn chế quyền host, mount, socket và môi trường dùng chung |
-| Artifact hoặc cache bị đầu độc | Job production thực thi mã đã bị thay thế | Bảo vệ nguồn gốc artifact, digest, cache và đường thăng cấp |
-| Credential bị ghi ra log | Người đọc log hoặc artifact sử dụng được quyền | Không log bí mật; giảm thời hạn; giới hạn quyền; kiểm soát quyền đọc bằng chứng |
-| Runner manager bị chiếm | Tạo runner giả hoặc điều phối job sai nơi | Tách quản trị, giới hạn đăng ký, giám sát thay đổi pool và template |
+| Pull request from untrusted source | Reading secrets injected into job or calling APIs for tokens | Run in unprivileged pool; grant no production identity |
+| Modified workflow or deploy script | Using valid privileges for unintended operations | Protect workflow changes; bind exact version, approval, and target scope |
+| Malicious dependency or build tool | Running code in a process holding credentials | Reduce build job permissions; separate privilege issuance step; control dependency sources |
+| Runner reused across jobs | Reading leftover credentials, processes, or workspace | Isolate per job; destroy environment; check cleanup and background processes |
+| Overly broad host or container privileges | Escaping job scope, accessing host or other jobs | Restrict host permissions, mounts, sockets, and shared environments |
+| Poisoned artifact or cache | Production job executes substituted code | Protect artifact provenance, digests, caches, and promotion paths |
+| Credentials written to logs | Log or artifact readers use the privilege | Do not log secrets; shorten duration; restrict scope; control evidence access |
+| Compromised runner manager | Spawning rogue runners or misrouting jobs | Separate admin, restrict registration, monitor pool and template changes |
 
-### 3.1. Ranh giới tin cậy đi theo mã được thực thi
+### 3.1. Trust Boundaries Follow Executed Code
 
-Một workflow “tin cậy” nhưng checkout rồi chạy script từ một nhánh chưa tin cậy vẫn thực thi mã chưa tin cậy. Chỉ bảo vệ tệp workflow mà bỏ qua script gọi từ tệp đó sẽ để lại đường lấy quyền.
+A "trusted" workflow that checks out and runs a script from an untrusted branch is still executing untrusted code. Protecting only the workflow file while ignoring scripts invoked from it leaves a privilege acquisition path open.
 
-Tương tự, không được để job đặc quyền tải artifact tùy ý do một job không tin cậy tạo ra rồi thực thi artifact ấy như công cụ triển khai. Kiểm tra digest chỉ chứng minh các byte không đổi so với digest tham chiếu; còn phải chứng minh digest tham chiếu thuộc đúng nguồn và quy trình được phép.
+Similarly, privileged jobs must not download arbitrary artifacts produced by an untrusted job and execute them as deployment tools. Checking a digest proves only that bytes have not changed relative to a reference digest; you must still prove the reference digest came from the allowed source and process.
 
-### 3.2. Ephemeral giảm tồn lưu, không ngăn lạm dụng trong lúc chạy
+### 3.2. Ephemeral Reduces Persistence, Does Not Prevent Abuse During Execution
 
-Runner ephemeral được tạo cho một job rồi hủy có thể giảm nguy cơ lây nhiễm sang job kế tiếp. Tuy nhiên, mã độc vẫn có thể sử dụng hoặc đánh cắp credential ngay trong thời gian job đang chạy.
+Ephemeral runners created for a single job and destroyed afterward reduce the risk of cross-job contamination. However, malicious code can still use or exfiltrate credentials during the job's execution window.
 
-Do đó, ephemeral cần đi cùng quyền tối thiểu, phân tách mạng, kiểm soát nguồn workflow và giới hạn credential. Không coi việc “hủy máy sau job” là bằng chứng rằng quyền production đã được thu hồi.
+Therefore, ephemeral runners must be paired with least privilege, network segmentation, workflow source control, and credential constraints. Do not treat "destroying the machine after the job" as proof that production privileges have been revoked.
 
-## 4. Thiết kế runner pool theo mức độ tin cậy
+## 4. Designing Runner Pools by Trust Level
 
-Một pool dùng chung cho kiểm thử pull request, build release và triển khai production thường khiến quyền phải mở rộng đến mức công việc nhạy cảm nhất. Nên thiết kế các miền thực thi theo ranh giới tin cậy và loại thao tác.
+A single pool shared across pull request tests, release builds, and production deployments typically forces privileges to expand to the most sensitive workload. Execution domains should be designed around trust boundaries and operation types.
 
-| Pool | Nguồn công việc | Quyền đích | Đặc điểm vận hành |
+| Pool | Work Source | Target Privileges | Operational Characteristics |
 | --- | --- | --- | --- |
-| Kiểm thử mã chưa tin cậy | Pull request, nhánh thử nghiệm | Không có quyền vào hệ thống nhạy cảm | Không nhận production secret; hạn chế đường vào mạng nội bộ |
-| Build tin cậy | Mã đã qua điều kiện kiểm soát | Ghi đúng repository artifact hoặc vùng staging | Không có quyền triển khai production |
-| Triển khai staging | Artifact từ luồng build hợp lệ | Cập nhật đúng dịch vụ staging | Danh tính, secret và mạng tách production |
-| Triển khai production | Workflow được bảo vệ, artifact được duyệt | Thao tác triển khai hẹp trên dịch vụ production | Approval theo chính sách, credential theo job, bằng chứng đầy đủ |
-| Bảo trì đặc biệt | Nhiệm vụ quản trị có kế hoạch hoặc khẩn cấp | Quyền bổ sung được phê duyệt riêng | Job riêng, thời hạn riêng, giám sát và review sau thực thi |
+| Untrusted code testing | Pull requests, experimental branches | No access to sensitive systems | Receives no production secrets; restricted internal network paths |
+| Trusted build | Code passing control gates | Write to exact artifact repo or staging area | No permission to deploy to production |
+| Staging deployment | Artifacts from valid build flow | Update exact staging services | Identity, secrets, and network isolated from production |
+| Production deployment | Protected workflows, approved artifacts | Narrow deployment actions on production services | Policy-driven approval, per-job credentials, complete evidence |
+| Special maintenance | Planned or emergency admin tasks | Separately approved supplementary privileges | Dedicated jobs, separate timeouts, monitoring, post-execution review |
 
-Nhãn như “production-runner” chỉ có ý nghĩa định tuyến khi nền tảng CI thực sự giới hạn ai được dùng pool đó. Nếu mọi repository đều tự gắn nhãn để chạy vào pool production, nhãn không tạo được ranh giới bảo mật.
+A label like "production-runner" provides meaningful routing only if the CI platform actually restricts who can target that pool. If any repository can self-label to run on the production pool, the label creates no security boundary.
 
-### 4.1. Chọn đơn vị cô lập
+### 4.1. Choosing the Isolation Unit
 
-Có thể cô lập bằng máy ảo theo job, container theo job hoặc cơ chế sandbox khác. Mức phù hợp phụ thuộc vào mã được thực thi, đặc quyền cần thiết và rủi ro chia sẻ kernel/host.
+Isolation can use per-job virtual machines, per-job containers, or other sandboxes. The suitable level depends on executed code, required privileges, and kernel/host sharing risks.
 
-- Máy ảo theo job tạo một ranh giới khác với các container cùng host, nhưng template và quyền quản lý máy ảo vẫn phải được bảo vệ.
-- Container thông thường không đồng nghĩa với một máy độc lập. Mount socket quản lý container, thư mục host hoặc thiết bị nhạy cảm có thể trao quyền ngoài container.
-- Chạy không phải root giúp giảm một số quyền, nhưng không khắc phục credential có sẵn, API quản trị mở rộng hay socket cho phép điều khiển host.
-- Nếu buộc phải build theo cách cần đặc quyền cao, cần pool build chuyên biệt và đánh giá cơ chế build cách ly. Không mang toàn bộ quyền đó sang job triển khai.
+- Per-job VMs create a boundary different from co-located containers, yet VM templates and management privileges still require protection.
+- Standard containers do not equal isolated machines. Mounting container management sockets, host directories, or sensitive devices can grant host-level privileges outside the container.
+- Running non-root reduces certain privileges, yet does not fix pre-existing credentials, broad management APIs, or host-controlling sockets.
+- If builds truly require high privileges, use a dedicated build pool and assess isolated build mechanisms. Do not carry all those privileges over to deployment jobs.
 
-Với runner lâu sống vì lý do hiệu năng, cần nêu rõ giới hạn của cleanup. Xóa workspace không đảm bảo đã loại bỏ tiến trình nền, thay đổi hệ điều hành hay credential lưu ngoài workspace. Sau nghi ngờ xâm nhập, tái tạo host từ nguồn tin cậy đáng tin hơn việc chỉ chạy script dọn tệp.
+For long-lived runners kept for performance, explicitly document cleanup limitations. Deleting a workspace does not ensure background processes, OS modifications, or credentials stored outside the workspace are removed. After suspected compromise, rebuilding hosts from a trusted source is more reliable than merely running a file-cleanup script.
 
-### 4.2. Tách đường quản lý và đường thực thi
+### 4.2. Separating Management Path and Execution Path
 
-Runner manager cần giao tiếp với CI và nền tảng hạ tầng để tạo/hủy runner. Job cần giao tiếp với những dịch vụ phục vụ công việc. Hai luồng không nên tự động dùng chung credential hoặc quyền quản trị.
+The runner manager must communicate with CI and infrastructure platforms to create/destroy runners. Jobs must communicate with services supporting their tasks. These two flows should not automatically share credentials or administrative privileges.
 
-Quyền sửa runner image, startup script, network policy và mapping pool cũng là quyền có thể ảnh hưởng đến nhiều lần cấp quyền sau này. Người sửa template không nên tự động được bỏ qua quy trình kiểm soát thay đổi của template đó.
+Permissions to modify runner images, startup scripts, network policies, and pool mappings can also affect many future privilege grants. People editing templates should not automatically bypass change controls on those templates.
 
-## 5. Cấp quyền JIT bằng danh tính workload
+## 5. JIT Privilege Issuance via Workload Identity
 
-JIT, tức cấp quyền đúng lúc, giúp runner chỉ nhận quyền khi bước công việc thực sự cần. Nếu nền tảng hỗ trợ danh tính workload và hệ thống đích chấp nhận liên kết danh tính, có thể tránh lưu một mật khẩu triển khai dùng lâu dài trên runner.
+JIT, or just-in-time privilege issuance, ensures runners receive privileges only when the job step actually needs them. When platforms support workload identities and targets accept identity federation, storing long-lived deployment passwords on runners can be avoided.
 
-Một luồng điển hình:
+A typical flow:
 
-1. Nền tảng CI xác thực job và cung cấp assertion hoặc token danh tính thời hạn ngắn cho job đủ điều kiện.
-2. Job gửi bằng chứng danh tính đến broker/PAM.
-3. Broker xác minh bằng chứng và đánh giá chính sách cấp quyền.
-4. Broker tạo một credential động, phiên truy cập hoặc quyền tạm thời được giới hạn.
-5. Job thực hiện thao tác và các hệ thống ghi lại audit.
-6. Khi job kết thúc, bị hủy hoặc vượt thời hạn, cơ chế bên ngoài runner thực hiện thu hồi và xác minh kết quả.
+1. CI platform authenticates the job and supplies a short-lived assertion or identity token to eligible jobs.
+2. The job sends identity evidence to the broker/PAM.
+3. The broker verifies evidence and evaluates grant policies.
+4. The broker creates a dynamic credential, access session, or bounded temporary privilege.
+5. The job performs the operation and systems record audits.
+6. When the job ends, is canceled, or times out, a mechanism external to the runner performs revocation and verifies the outcome.
 
-Token danh tính của CI, token truy cập PAM và credential đích có thể là ba đối tượng khác nhau, với audience, quyền, thời hạn và cơ chế thu hồi khác nhau. Thu hồi một đối tượng không tự động chứng minh hai đối tượng còn lại đã mất hiệu lực.
+The CI identity token, PAM access token, and target credential can be three distinct objects with different audiences, permissions, lifetimes, and revocation mechanisms. Revoking one object does not automatically prove the other two have lost validity.
 
-### 5.1. Xác minh bằng chứng trước khi đọc các claim để quyết định
+### 5.1. Verify Evidence Before Reading Claims for Decisions
 
-Broker cần xác minh chữ ký bằng khóa của issuer được tin cậy, issuer, audience, thời hạn và các điều kiện hợp lệ của token. Việc giải mã payload để thấy tên repository không tương đương với xác thực token.
+The broker must verify signatures using trusted issuer keys, issuer, audience, expiration, and token validity constraints. Decoding a payload to see a repository name is not equivalent to validating the token.
 
-Sau đó mới dùng các claim có ngữ nghĩa đã biết để kiểm tra:
+Only then use claims with known semantics to check:
 
-- Tổ chức hoặc tenant và định danh repository chính xác.
-- Workflow nào được phép xin quyền và phiên bản hoặc nguồn workflow được tin cậy.
-- Loại trigger: release, lịch chạy, push hay pull request.
-- Nhánh, tag hoặc môi trường có thỏa chính sách bảo vệ hay không.
-- Run, job và lần chạy lại nào đang xin quyền.
-- Trạng thái phê duyệt nếu thao tác yêu cầu approval.
-- Pool hoặc môi trường thực thi có thuộc miền tin cậy cần thiết hay không.
+- Organization or tenant and exact repository identifier.
+- Which workflows may request privilege and trusted workflow version or origin.
+- Trigger type: release, schedule, push, or pull request.
+- Whether branch, tag, or environment satisfies protection policies.
+- Which run, job, and retry attempt is requesting privilege.
+- Approval status if the operation requires approval.
+- Whether the pool or execution environment belongs to the required trust domain.
 
-Không phải nền tảng nào cũng phát hành đủ những claim này trong token. Điều kiện nào không có bằng chứng đáng tin thì cần kiểm tra qua API CI đã xác thực hoặc nguồn chính sách bên ngoài. Không thay điều kiện thiếu bằng một biến môi trường do script tự khai báo.
+Not every platform issues all of these claims inside tokens. Conditions lacking trusted evidence must be checked via authenticated CI APIs or external policy sources. Never replace a missing condition with an environment variable self-declared by a script.
 
-Định danh bất biến của repository hoặc workflow, nếu được hỗ trợ, giúp tránh một số nhầm lẫn do đổi tên. Cần hiểu chính xác ngữ nghĩa claim của nền tảng đang dùng; không tự giả định tên hiển thị là bất biến.
+Immutable identifiers for repositories or workflows, if supported, help avoid confusion caused by renaming. Understand exact claim semantics of the platform in use; never assume display names are immutable.
 
-### 5.2. Ràng buộc approval với đúng thay đổi
+### 5.2. Binding Approval to the Exact Change
 
-Một approval triển khai nên gắn với đúng môi trường, artifact hoặc digest, workflow/run và phiên bản mã có ý nghĩa trong quy trình. Nếu artifact đổi sau approval, hệ thống cần đánh giá lại điều kiện thay vì dùng lại approval cũ.
+A deployment approval should bind to the exact environment, artifact or digest, workflow/run, and meaningful code version in the process. If the artifact changes post-approval, the system must re-evaluate conditions rather than reusing the old approval.
 
-Đối với thao tác rủi ro cao, có thể yêu cầu người duyệt độc lập theo vai trò. Người yêu cầu quyền không được sửa chính sách để tự miễn điều kiện duyệt.
+For high-risk operations, role-based independent approvers may be required. The privilege requester must not be allowed to edit policies to waive approval requirements for themselves.
 
-Chạy lại job cũng là một lần thực thi cần theo dõi. Chính sách phải quy định approval có còn hợp lệ hay cần duyệt lại; credential mới không nên âm thầm kế thừa mọi điều kiện của lần chạy cũ.
+Job reruns are also executions requiring tracking. Policy must specify whether approval remains valid or requires re-approval; fresh credentials must not silently inherit all conditions of a previous run.
 
-### 5.3. Ví dụ chính sách độc lập với sản phẩm
+### 5.3. Vendor-Neutral Policy Example
 
-Đây là mô hình mô tả quyết định, không phải cú pháp cấu hình của một hệ thống PAM cụ thể:
+This is a decision-modeling example, not configuration syntax for a specific PAM system:
 
 ~~~yaml
 policy_id: payments-prod-deploy
 trusted_identity:
-  issuer: "<CI_ISSUER_DA_XAC_MINH>"
+  issuer: "<VERIFIED_CI_ISSUER>"
   audience: pam-deployment-broker
 request_conditions:
   repository_id: repo-payments-017
@@ -182,171 +182,171 @@ audit:
     - policy_version
 ~~~
 
-Các tên trường trên thể hiện yêu cầu thiết kế. Broker phải lấy dữ liệu từ claim đã xác minh hoặc nguồn đáng tin; không tin trực tiếp một yêu cầu YAML do runner gửi.
+These field names express design requirements. The broker must derive data from verified claims or trusted sources; never trust a YAML request directly submitted by a runner.
 
-Role “payments-deployer” trên hệ thống đích cũng phải được giới hạn tương ứng. Chính sách broker ghi “chỉ payments-api” nhưng credential thực tế là cluster administrator thì giới hạn chỉ tồn tại trên giấy.
+The `payments-deployer` role on the target system must also be constrained correspondingly. If broker policy says "only payments-api" yet the actual credential is cluster administrator, the restriction exists only on paper.
 
-## 6. Giới hạn quyền trên đích: JIT cần đi cùng JEA
+## 6. Target-Side Constraints: JIT Needs JEA
 
-JIT trả lời khi nào runner có quyền. JEA, trong nghĩa chỉ cho phép các thao tác cần thiết, trả lời runner làm được gì sau khi đã được cấp quyền. Có thể thực hiện ý tưởng này bằng role IAM, API triển khai chuyên dụng, cơ chế chạy lệnh giới hạn hoặc endpoint quản trị được thiết kế hẹp; không nhất thiết dùng một công nghệ cụ thể.
+JIT answers when the runner has privilege. JEA, meaning permitting only necessary operations, answers what the runner can do once granted privilege. This idea can be implemented via IAM roles, dedicated deployment APIs, restricted command runners, or tightly scoped administrative endpoints; no single technology is mandatory.
 
-Một job triển khai có thể chỉ cần:
+A deployment job may only need to:
 
-- Đọc trạng thái của một dịch vụ.
-- Cập nhật dịch vụ đó sang artifact đã được phê duyệt.
-- Theo dõi rollout.
-- Khôi phục về một phiên bản được cho phép nếu điều kiện rollback thỏa mãn.
+- Read status of a single service.
+- Update that service to an approved artifact.
+- Monitor the rollout.
+- Revert to a permitted version if rollback conditions are met.
 
-Nó thường không cần tạo tài khoản quản trị, sửa chính sách IAM, đọc tất cả secret, mở shell tùy ý hay xóa namespace dùng chung.
+It typically does not need to create admin accounts, edit IAM policies, read all secrets, open arbitrary shells, or delete shared namespaces.
 
-### 6.1. Cẩn thận với thao tác có quyền gián tiếp
+### 6.1. Beware Operations with Indirect Privileges
 
-Một role chỉ được “cập nhật workload” vẫn có thể rất mạnh. Nếu người giữ role được thay image, command, volume, service account hoặc security context tùy ý, họ có thể tạo workload để đọc secret hoặc tiếp cận tài nguyên khác.
+A role limited to "update workload" can still be very powerful. If the holder can arbitrarily alter images, commands, volumes, service accounts, or security contexts, they can spawn workloads to read secrets or reach other resources.
 
-Vì vậy, ngoài việc giới hạn tên dịch vụ, cần kiểm soát những thuộc tính được thay đổi. Một dịch vụ triển khai trung gian có thể chỉ chấp nhận digest đã duyệt và một số tham số an toàn, thay vì nhận toàn bộ manifest do runner tự gửi.
+Therefore, beyond restricting service names, control which attributes can be modified. An intermediary deployment service might accept only an approved digest and safe parameters, rather than accepting full manifests self-submitted by the runner.
 
-Tương tự, danh sách cho phép một lệnh shell chưa chắc giới hạn được hành vi nếu đối số cho phép nạp script, đọc tệp tùy ý hoặc gọi chương trình khác. Với đặc quyền nhạy cảm, giao diện thao tác có cấu trúc thường dễ giới hạn và kiểm toán hơn shell tổng quát.
+Similarly, allowlisting a shell command may fail to constrain behavior if arguments allow loading scripts, reading arbitrary files, or invoking other programs. For sensitive privileges, structured operation interfaces are usually easier to restrict and audit than general shells.
 
-### 6.2. Không dùng tài khoản chung khi có thể cấp principal riêng
+### 6.2. Avoid Shared Accounts When Per-Job Principals Are Possible
 
-Principal hoặc phiên gắn với từng job giúp giới hạn thời gian, thu hồi và truy vết. Nếu hệ thống legacy buộc dùng tài khoản chung, cần giữ mapping phiên checkout credential với run/job, có cơ chế phối hợp truy cập, rotation và kiểm tra credential cũ.
+Per-job principals or sessions aid time-bounding, revocation, and traceability. If a legacy system forces shared accounts, keep checkout-session mappings to runs/jobs, coordinate access, rotate credentials, and check old credentials.
 
-Việc có một tài khoản riêng cho CI vẫn tốt hơn việc dùng tài khoản cá nhân của quản trị viên, nhưng chưa đủ nếu tài khoản đó tiếp tục có quyền toàn hệ thống và được hàng trăm job dùng chung.
+Having a dedicated CI account is better than using an administrator's personal account, yet remains insufficient if that account still holds system-wide permissions and is shared across hundreds of jobs.
 
-## 7. Quản lý credential trong suốt vòng đời job
+## 7. Managing Credentials Throughout the Job Lifecycle
 
-### 7.1. Chỉ lấy credential ở bước cần dùng
+### 7.1. Retrieve Credentials Only at the Step Requiring Them
 
-Job build không nên giữ credential production từ đầu pipeline để “chuẩn bị sẵn”. Chỉ lấy quyền sau khi đã xác minh artifact, điều kiện môi trường và approval. Khoảng thời gian credential tồn tại càng dài thì càng nhiều công đoạn có cơ hội sử dụng nó.
+Build jobs should not hold production credentials from the start of the pipeline "to have them ready." Obtain privileges only after verifying the artifact, environment conditions, and approval. The longer credentials exist, the more stages have an opportunity to use them.
 
-Tách một pipeline thành nhiều step không tự tạo ra cô lập. Nếu các step chạy trên cùng host và chia sẻ workspace hoặc tiến trình, mã độc ở step trước vẫn có thể chờ credential xuất hiện ở step sau. Việc tách job hoặc tách runner phải đi cùng ranh giới thực thi phù hợp.
+Splitting a pipeline into multiple steps does not by itself create isolation. If steps run on the same host and share a workspace or processes, malicious code in an earlier step can wait for credentials to appear in a later step. Separating jobs or runners must be accompanied by appropriate execution boundaries.
 
-### 7.2. Giảm chỗ lưu và số tiến trình nhìn thấy credential
+### 7.2. Minimize Storage Locations and Processes Seeing Credentials
 
-Tùy công cụ, credential có thể được chuyển qua API client, agent, biến môi trường hoặc tệp tạm. Không có cách nào tự động an toàn trong mọi hoàn cảnh:
+Depending on tooling, credentials may be passed via API clients, agents, environment variables, or temporary files. No single method is automatically safe in all circumstances:
 
-| Cách truyền | Rủi ro cần hiểu | Biện pháp thực tế |
+| Delivery Method | Risks to Understand | Practical Measures |
 | --- | --- | --- |
-| Biến môi trường | Tiến trình con kế thừa; diagnostic hoặc crash dump có thể làm lộ | Giới hạn môi trường của tiến trình, tránh dump, hủy sau bước dùng |
-| Tệp tạm | Bị đưa vào cache/artifact hoặc còn lại sau job | Quyền truy cập hẹp, vị trí tách workspace, không upload, có cleanup |
-| Tham số dòng lệnh | Có thể lộ trong log lệnh hoặc thông tin tiến trình tùy hệ thống | Tránh đặt secret trực tiếp trong đối số nếu công cụ hỗ trợ cách khác |
-| Agent/proxy | Có thể bị lợi dụng để thực hiện thao tác dù không lộ raw secret | Giới hạn kết nối, phiên, đích và khả năng gọi từ job |
-| Bộ nhớ tiến trình | Mã chạy cùng quyền hoặc dump có thể tiếp cận | Giảm phạm vi tiến trình, cô lập và hạn chế khả năng debug |
+| Environment variable | Inherited by child processes; diagnostics or crash dumps can leak it | Restrict process environment, avoid dumps, unset after step use |
+| Temporary file | Pulled into caches/artifacts or left behind after job | Narrow permissions, directory outside workspace, exclude from upload, clean up |
+| Command-line argument | May appear in command logs or process listings depending on system | Avoid placing secrets directly in arguments if tools support alternatives |
+| Agent/proxy | Can be abused to perform operations even without leaking raw secret | Restrict connections, sessions, targets, and job call rights |
+| Process memory | Same-privilege code or dumps can access it | Minimize process scope, isolate, and restrict debugging capabilities |
 
-Masking trên log là một lớp hỗ trợ. Nó không ngăn được mọi dạng biến đổi, chia nhỏ, mã hóa hoặc gửi bí mật qua mạng. Không tạo bản ghi credential để rồi dựa hoàn toàn vào masking để che.
+Log masking is a supporting layer. It cannot stop every form of transformation, splitting, encoding, or network exfiltration. Never log credentials and rely entirely on masking to hide them.
 
-Nếu công cụ hỗ trợ proxy truy cập đích mà không trả raw secret cho job, có thể giảm số nơi giữ secret. Tuy nhiên, job vẫn đang nắm khả năng sử dụng proxy trong phiên được cấp; khả năng ấy cũng phải được giới hạn và có audit.
+If tooling supports proxying target access without returning raw secrets to the job, the number of secret-holding locations decreases. However, the job still holds the capability to use the proxy during the granted session; that capability must also be constrained and audited.
 
-### 7.3. Kiểm soát thời hạn và gia hạn
+### 7.3. Control Expiration and Renewal
 
-Thời hạn phải phù hợp với thao tác và giới hạn rủi ro, không đặt theo toàn bộ tuổi thọ runner. Ví dụ minh họa: một rollout thường mất vài phút có thể nhận phiên tối đa mười phút, với timeout job và cơ chế dừng độc lập.
+Expiration must fit the operation and bound risk, not match the runner's entire lifespan. As an illustrative example, a rollout normally taking a few minutes might receive a session capped at ten minutes, with job timeouts and an independent stop mechanism.
 
-Nếu công việc dài hơn thời hạn, cần chọn rõ một trong hai hướng:
+If work runs longer than expiration, choose explicitly between two approaches:
 
-- Chia thao tác thành những phần có điểm kiểm tra, xin quyền riêng khi cần.
-- Cho phép gia hạn có điều kiện, kiểm tra job còn sống, approval còn hợp lệ và chưa vượt tổng thời gian tối đa.
+- Split operations into checkpointed parts, requesting fresh privileges when needed.
+- Allow conditional renewal, verifying the job is still alive, approval remains valid, and maximum total duration is not exceeded.
 
-Không gia hạn vô hạn chỉ vì một tiến trình còn gửi heartbeat. Job bị chiếm cũng có thể tiếp tục gửi heartbeat hợp lệ.
+Do not renew infinitely merely because a process still sends heartbeats. A compromised job can also continue sending valid heartbeats.
 
-### 7.4. Xử lý hệ thống legacy chỉ chấp nhận secret tĩnh
+### 7.4. Handling Legacy Systems Accepting Only Static Secrets
 
-Có thể lấy credential từ vault ngay trước khi dùng, kiểm soát checkout và rotate theo khả năng của đích. Cần xác minh quyền thực tế của tài khoản, số consumer dùng chung và việc credential có bị cache ở công cụ triển khai không.
+Credentials can be retrieved from a vault just before use, with checkouts controlled and rotated according to target capabilities. Verify effective permissions of the account, number of shared consumers, and whether deployment tools cache the credentials.
 
-Rotate sau mỗi job có thể gây gián đoạn nếu nhiều job cùng dùng một tài khoản. Cần thiết kế phối hợp hoặc tách principal, không để job cuối cùng vô hiệu hóa credential mà job khác đang sử dụng hợp lệ.
+Rotating after every job can cause disruptions if multiple jobs share an account. Coordinate access or separate principals so the last job does not invalidate credentials another job is validly using.
 
-Nếu hệ thống đích không hỗ trợ quyền ngắn hạn hoặc thu hồi phiên tức thì, phải ghi nhận rõ giới hạn đó. Có thể giảm rủi ro bằng proxy, giới hạn mạng, khóa tài khoản hoặc rotate credential khi phù hợp, nhưng không gọi một secret tĩnh vừa lấy từ vault là credential động.
+If the target system does not support short-lived privileges or instant session revocation, document that limitation clearly. Risk can be reduced via proxies, network restrictions, account locking, or rotation where appropriate, yet never call a static secret freshly pulled from a vault a dynamic credential.
 
-## 8. Cô lập mạng, cache và artifact
+## 8. Network, Cache, and Artifact Isolation
 
-### 8.1. Giới hạn đường đi của runner
+### 8.1. Restrict Runner Network Paths
 
-Runner production chỉ nên tiếp cận các endpoint cần thiết như CI, broker/PAM, kho artifact được tin cậy, dịch vụ triển khai và hệ thống log. Không nên có đường tới mọi cổng quản trị trong mạng nội bộ.
+Production runners should reach only necessary endpoints such as CI, broker/PAM, trusted artifact repositories, deployment services, and logging systems. They should not have paths to every administrative port on the internal network.
 
-Cần xét cả kết nối ra ngoài và kết nối vào runner. Nếu job không cần nhận kết nối quản trị từ mạng chung, không nên mở sẵn SSH/RDP để tiện xử lý sự cố. Truy cập bảo trì host phải qua đường quản trị có kiểm soát riêng.
+Evaluate both outbound egress and inbound ingress to the runner. If jobs do not require inbound administrative connections from general networks, do not leave SSH/RDP open for troubleshooting convenience. Host maintenance access must go through a separately controlled administrative path.
 
-Với metadata endpoint, workload identity hoặc socket nội bộ, cần kiểm tra khả năng truy cập từ đúng môi trường job. Chặn Internet nhưng để job lấy được credential quản trị host vẫn không đạt mục tiêu PAM.
+For metadata endpoints, workload identity, or local sockets, verify accessibility from the exact job environment. Blocking the Internet while letting jobs fetch host administrative credentials still fails PAM goals.
 
-Giới hạn mạng giúp giảm đường tiếp cận và đường đưa dữ liệu ra ngoài; nó không thay thế phân quyền. Một endpoint được phép có thể vẫn cho phép hành động nguy hiểm nếu principal quá mạnh.
+Network restrictions reduce access and exfiltration paths; they do not replace authorization. A permitted endpoint can still allow dangerous actions if the principal is overly powerful.
 
-### 8.2. Cache không phải kho bí mật
+### 8.2. Caches Are Not Secret Vaults
 
-Không đưa vào cache hay artifact các tệp như cấu hình CLI có token, khóa SSH, credential cloud, bản sao vault response hoặc thư mục home chứa thông tin đăng nhập.
+Do not put files such as CLI configs with tokens, SSH keys, cloud credentials, copies of vault responses, or home directories containing login material into caches or artifacts.
 
-Cache cần được phân vùng theo mức tin cậy. Job kiểm thử nguồn chưa tin cậy không nên được ghi vào cache mà job triển khai production tải về và thực thi. Với nội dung nhạy cảm, sử dụng nguồn artifact bất biến và metadata nguồn gốc được bảo vệ.
+Caches must be partitioned by trust level. Jobs testing untrusted code must not write into caches that production deployment jobs download and execute. For sensitive payloads, use immutable artifact sources and protected provenance metadata.
 
-### 8.3. Thăng cấp cùng một artifact
+### 8.3. Promote the Exact Same Artifact
 
-Một luồng tốt là build một lần, xác định digest, kiểm tra rồi triển khai chính artifact ấy. Nếu production job build lại từ một tag có thể thay đổi, kết quả triển khai có thể khác thứ đã được duyệt.
+A sound flow builds once, determines the digest, verifies checks, and deploys that exact artifact. If a production job rebuilds from a mutable tag, the deployed result may differ from what was approved.
 
-Bằng chứng nguồn gốc cần nối artifact với workflow tạo ra nó, mã nguồn và điều kiện kiểm soát tương ứng. Chữ ký artifact chỉ có ý nghĩa khi hệ thống xác minh đúng signer được tin cậy và đúng chính sách phát hành.
+Provenance evidence must link the artifact to the workflow that built it, source code, and corresponding control conditions. Artifact signatures carry meaning only when the system verifies the exact trusted signer and release policy.
 
-## 9. Kết thúc job phải kéo theo kết thúc đặc quyền
+## 9. Job Termination Must Terminate Privileges
 
-Script cleanup bên trong runner hữu ích nhưng có thể không chạy khi host bị tắt, job bị kill hoặc kết nối mạng hỏng. Thu hồi quyền cần có bộ điều khiển ở ngoài runner và một thời hạn cuối được hệ thống đích thực thi.
+Cleanup scripts inside the runner are helpful, yet may fail to execute if the host shuts down, the job is killed, or the network breaks. Privilege revocation requires a controller external to the runner and an ultimate deadline enforced by the target system.
 
-Một vòng đời có thể mô tả bằng các trạng thái:
+A lifecycle can be described by states:
 
 ~~~text
-YEU_CAU
-  -> XAC_MINH_DANH_TINH
-  -> KIEM_TRA_DIEU_KIEN_VA_APPROVAL
-  -> CAP_QUYEN
-  -> THUC_THI
-  -> THU_HOI
-  -> XAC_MINH_KET_THUC_QUYEN
-  -> DONG_JOB
+REQUESTED
+  -> IDENTITY_VERIFIED
+  -> CONDITIONS_AND_APPROVAL_CHECKED
+  -> GRANTED
+  -> EXECUTING
+  -> REVOKING
+  -> TERMINATION_VERIFIED
+  -> JOB_CLOSED
 
-Mọi trạng thái đã CAP_QUYEN:
-  khi cancel / timeout / mat-runner / nghi-xam-nhap
-  -> DUONG_THU_HOI_DOC_LAP
+Any state after GRANTED:
+  on cancel / timeout / lost-runner / suspected-compromise
+  -> INDEPENDENT_REVOCATION_PATH
 ~~~
 
-Đây là mô hình trạng thái mong muốn; cần ánh xạ từng chuyển trạng thái sang sự kiện, API và trách nhiệm vận hành cụ thể.
+This is the desired state model; map each transition to concrete events, APIs, and operational responsibilities.
 
-### 9.1. Phân biệt thu hồi lease, credential và phiên
+### 9.1. Distinguish Revoking Leases, Credentials, and Sessions
 
-Thu hồi lease tại vault/PAM không luôn kết thúc ngay phiên đang tồn tại trên đích. Ví dụ, một kết nối được xác thực trước đó có thể tiếp tục hoạt động tùy hành vi của hệ thống. Tương tự, một token tự chứa có thể tiếp tục được đích chấp nhận đến hết hạn nếu không có cơ chế kiểm tra thu hồi.
+Revoking a lease at the vault/PAM does not always immediately terminate active sessions on the target. For example, a previously authenticated connection may continue working depending on target behavior. Similarly, a self-contained token may remain accepted by the target until expiration if no revocation check exists.
 
-Cần xác minh riêng:
+Verify separately:
 
-1. Broker đã ngừng phát hoặc gia hạn quyền cho job.
-2. Credential hoặc role tạm đã hết hiệu lực theo cơ chế thực tế của đích.
-3. Các phiên, kết nối hoặc tác vụ đã tạo còn tiếp tục được hay không.
-4. Tài nguyên mà job đã tạo có chứa một quyền tồn lưu mới hay không.
+1. Broker has stopped issuing or renewing privileges for the job.
+2. Temporary credentials or roles have expired under the target's actual mechanisms.
+3. Whether already-created sessions, connections, or tasks can still continue.
+4. Whether resources created by the job contain newly established persistent privileges.
 
-Không kết luận “đã an toàn” chỉ vì runner bị xóa hoặc endpoint revoke trả thành công. Kiểm tra phải phản ánh hành vi từ chối trên đích và trạng thái phiên, trong phạm vi vận hành được phép.
+Do not conclude "everything is safe" simply because the runner was deleted or the revoke endpoint returned success. Verification must reflect denial behavior at the target and session status within permitted operational bounds.
 
-### 9.2. Cleanup có thể chạy lặp lại
+### 9.2. Idempotent Cleanup
 
-Bộ điều khiển có thể nhận sự kiện kết thúc nhiều lần hoặc retry sau lỗi mạng. Thao tác thu hồi nên được thiết kế chạy lặp lại an toàn, dùng định danh phiên/job rõ ràng và không ảnh hưởng các job khác.
+The controller may receive termination events multiple times or retry after network errors. Revocation operations should be designed to run idempotently and safely, using clear session/job IDs without affecting other jobs.
 
-Nếu thu hồi thất bại, ghi trạng thái cần xử lý, cảnh báo và retry có giới hạn theo chính sách. Không đánh dấu job đóng hoàn toàn chỉ vì phần triển khai đã thành công.
+If revocation fails, record an action-required state, alert, and retry with limits per policy. Do not mark a job fully closed merely because the deployment portion succeeded.
 
-### 9.3. Khi PAM hoặc đường audit không sẵn sàng
+### 9.3. When PAM or Audit Paths Are Unavailable
 
-Với cấp quyền nhạy cảm mới, nên từ chối cấp nếu không xác minh được điều kiện bắt buộc. Không tự chuyển sang một mật khẩu quản trị tĩnh chỉ vì broker đang lỗi.
+For new sensitive privilege grants, deny issuance if required preconditions cannot be verified. Never fail over to a static administrative password simply because the broker is throwing errors.
 
-Phiên đang tồn tại cần hành xử theo chính sách đã xác định: tiếp tục đến thời hạn ngắn đã cấp, dừng thao tác mới hoặc bị đóng qua bộ điều khiển độc lập. Cần biết trước hành vi này, nhất là với triển khai đang giữa chừng.
+Existing sessions must behave per predefined policy: continue until their short granted timeout, halt new actions, or be closed via an independent controller. Know this behavior beforehand, especially for mid-flight deployments.
 
-Nếu yêu cầu audit bắt buộc mà không thể ghi nhận, có thể từ chối cấp quyền mới hoặc dùng cơ chế đệm bền vững đã được phê duyệt. Không để runner tự quyết định bỏ audit rồi báo triển khai thành công.
+If mandatory auditing cannot record events, deny new grants or use an approved durable buffer. Never let the runner decide on its own to skip auditing and report deployment success.
 
-## 10. Ví dụ: triển khai payments-api lên production
+## 10. Example: Deploying `payments-api` to Production
 
-### 10.1. Bối cảnh và phân quyền
+### 10.1. Context and Privilege Separation
 
-Nhóm Payments có ứng dụng payments-api. Pipeline nhận thay đổi đã qua review, build artifact, kiểm thử ở staging rồi yêu cầu triển khai production.
+The Payments team owns the `payments-api` application. The pipeline receives reviewed changes, builds artifacts, tests in staging, and requests production deployment.
 
-Thiết kế chia thành ba miền:
+The design divides into three domains:
 
-- Build runner đọc mã nguồn, chạy kiểm thử và ghi artifact vào đúng vùng build.
-- Staging runner dùng principal staging để triển khai artifact đủ điều kiện.
-- Production runner chỉ nhận quyền triển khai payments-api sau khi kiểm tra approval và nguồn gốc artifact.
+- Build runners read source code, run tests, and write artifacts to the build area.
+- Staging runners use a staging principal to deploy eligible artifacts.
+- Production runners receive privileges to deploy `payments-api` only after checking approval and artifact provenance.
 
-Credential quản lý runner pool do thành phần điều phối giữ. Credential production không tồn tại trong image runner và không được dùng ở bước build.
+Runner pool management credentials are held by the orchestration component. Production credentials do not exist in runner images and are never used during build steps.
 
-### 10.2. Luồng thực thi minh họa
+### 10.2. Illustrative Execution Flow
 
-Đoạn dưới là mã giả mô tả trách nhiệm của các thành phần, không phải SDK hoặc workflow có thể chạy trực tiếp:
+Below is pseudocode describing component responsibilities, not a runnable SDK or workflow:
 
 ~~~text
 on_production_deployment_request(request):
@@ -388,104 +388,104 @@ external_job_lifecycle_controller.on_terminal_event(job_id, attempt_id):
     audit.record_cleanup_result(job_id, attempt_id)
 ~~~
 
-Dịch vụ triển khai phải thực thi giới hạn artifact và phạm vi tài nguyên; không chỉ kiểm tra ở runner. Broker cũng cần xử lý trường hợp hủy job trong lúc đang cấp quyền bằng việc kiểm tra trạng thái, phối hợp trạng thái grant và thu hồi độc lập.
+The deployment service must enforce artifact and resource-scope limits; do not check only at the runner. The broker must also handle job cancellation occurring mid-grant by checking state, coordinating grant status, and revoking independently.
 
-Lệnh triển khai có thể đã được đích chấp nhận trước thời điểm thu hồi. Thu hồi không tự hoàn tác thay đổi đã xảy ra. Vì vậy, ngoài kiểm soát quyền còn cần chính sách rollout, rollback và kiểm tra trạng thái dịch vụ.
+A deployment command may already have been accepted by the target prior to revocation. Revocation does not automatically revert changes that already occurred. Therefore, beyond privilege control, rollout, rollback, and service health verification policies are required.
 
-### 10.3. Những tình huống phải bị chặn
+### 10.3. Scenarios That Must Be Blocked
 
-| Yêu cầu | Kết quả mong muốn | Lý do |
+| Request | Expected Outcome | Reason |
 | --- | --- | --- |
-| Pull request xin role production | Từ chối cấp | Nguồn thực thi không thuộc luồng production |
-| Job staging đổi biến môi trường thành production | Từ chối cấp | Biến của job không thay được ngữ cảnh CI đã xác minh |
-| Đúng repository nhưng sai workflow | Từ chối cấp | Repository identity chưa đủ để cho phép đặc quyền |
-| Approval cho digest A nhưng triển khai digest B | Từ chối cấp hoặc yêu cầu duyệt lại | Approval không còn gắn với artifact thực thi |
-| Credential payments-api được dùng để sửa dịch vụ khác | Đích từ chối | Scope phải được thực thi tại đích |
-| Job đã bị hủy tiếp tục xin gia hạn | Từ chối và thu hồi quyền còn lại | Điều kiện job còn hoạt động không thỏa |
-| Job hợp lệ xin đọc toàn bộ secret production | Đích và chính sách từ chối | Đây không phải thao tác cần cho triển khai |
-| Runner tự gửi tên pool production giả | Từ chối hoặc không sử dụng giá trị tự khai | Pool phải được xác minh từ nguồn đáng tin |
+| Pull request requests production role | Deny grant | Execution source does not belong to production flow |
+| Staging job changes environment variable to production | Deny grant | Job variables cannot replace verified CI context |
+| Right repository but wrong workflow | Deny grant | Repository identity alone is insufficient for privilege |
+| Approval for digest A, deploying digest B | Deny grant or require re-approval | Approval is no longer bound to executed artifact |
+| `payments-api` credential used to modify another service | Target denies | Scope must be enforced at the target |
+| Canceled job continues requesting renewal | Deny and revoke remaining privileges | Active-job precondition not met |
+| Valid job requests reading all production secrets | Target and policy deny | Not a required operation for deployment |
+| Runner submits forged production pool name | Deny or ignore self-declared value | Pool must be verified from a trusted source |
 
-## 11. Audit và ứng phó khi runner bị nghi xâm nhập
+## 11. Audit and Responding When a Runner Is Suspected of Compromise
 
-### 11.1. Bằng chứng đủ để dựng lại hành động
+### 11.1. Evidence Sufficient to Reconstruct Actions
 
-Log build cho biết một số lệnh đã chạy, nhưng không thay thế audit từ broker và hệ thống đích. Một bản ghi cấp quyền nên có:
+Build logs show which commands ran, yet do not replace broker and target-system audits. A privilege grant record should include:
 
-- Repository/workflow định danh rõ ràng; commit hoặc revision liên quan.
-- Run ID, job ID, lần chạy lại và runner instance ID.
-- Artifact digest và môi trường đích.
-- Người hoặc dịch vụ yêu cầu; người duyệt và approval ID nếu có.
-- Policy ID, phiên bản chính sách và kết quả đánh giá.
-- Grant/lease/session ID, principal đích, scope và thời hạn.
-- Thời điểm cấp, sử dụng, gia hạn, thu hồi và xác minh kết thúc quyền.
-- Kết quả thao tác trên đích và trạng thái cleanup.
+- Clearly identified repository/workflow; associated commit or revision.
+- Run ID, job ID, retry attempt, and runner instance ID.
+- Artifact digest and target environment.
+- Requester user or service; approver and approval ID if applicable.
+- Policy ID, policy version, and evaluation outcome.
+- Grant/lease/session ID, target principal, scope, and expiration.
+- Grant, usage, renewal, revocation, and termination-verification timestamps.
+- Target operation results and cleanup status.
 
-Không đưa raw token, mật khẩu, private key hoặc payload nhạy cảm vào bằng chứng. Correlation ID giúp nối log mà không cần lưu bí mật.
+Do not place raw tokens, passwords, private keys, or sensitive payloads in evidence. Correlation IDs connect logs without storing secrets.
 
-Dùng thời gian thống nhất và kiểm soát đồng hồ giữa các hệ thống để có thể dựng lại thứ tự sự kiện. Nên chuyển audit ra khỏi runner sớm; khi host bị hủy hoặc bị chiếm, log chỉ nằm trên host có thể mất hoặc bị sửa.
+Use synchronized timestamps and monitor clock drift across systems so event ordering can be reconstructed. Ship audits off runners early; if a host is destroyed or compromised, logs stored solely on the host can be lost or altered.
 
-### 11.2. Tín hiệu cần theo dõi
+### 11.2. Signals to Monitor
 
-Các tín hiệu có giá trị gồm job không đủ điều kiện liên tục xin production role, yêu cầu gia hạn bất thường, truy cập đích ngoài scope, thay đổi runner template, credential sử dụng sau khi job kết thúc và cleanup thất bại.
+Valuable signals include ineligible jobs repeatedly requesting production roles, abnormal renewal requests, out-of-scope target access, runner template modifications, credential usage after job completion, and cleanup failures.
 
-Cần phân biệt cảnh báo sai cấu hình với dấu hiệu lạm dụng, nhưng không tự động mở rộng role chỉ để làm im các lỗi từ chối. Mỗi thay đổi quyền cần có nhu cầu nghiệp vụ và kiểm tra phạm vi rõ ràng.
+Distinguish misconfiguration alerts from abuse indicators, yet never automatically widen roles merely to silence denial errors. Every privilege change requires a clear business need and scope review.
 
-### 11.3. Quy trình xử lý sự cố
+### 11.3. Incident Response Procedure
 
-Khi nghi runner bị xâm nhập:
+When a runner is suspected of compromise:
 
-1. Ngừng nhận job mới trên instance/pool bị ảnh hưởng và cô lập đường truy cập phù hợp.
-2. Chặn cấp hoặc gia hạn grant liên quan, thu hồi quyền còn hiệu lực trên các hệ thống đích.
-3. Kiểm tra phiên đang mở, thao tác đang chạy và tài nguyên có quyền tồn lưu được job tạo ra.
-4. Bảo toàn bằng chứng cần thiết theo quy trình, đồng thời tránh để host tiếp tục gây hại.
-5. Xác định credential nào đã được đưa vào job hoặc có thể bị lấy từ host, cache, log và artifact.
-6. Rotate hoặc thay thế credential còn nguy cơ theo phạm vi ảnh hưởng đã xác định.
-7. Tái tạo runner từ nguồn tin cậy; kiểm tra image, workflow, dependency và cấu hình điều phối.
-8. Khôi phục pool có kiểm soát sau khi nguyên nhân và điều kiện cấp quyền đã được xử lý.
+1. Stop scheduling new jobs onto affected instances/pools and isolate access paths appropriately.
+2. Block granting or renewing related grants, and revoke active privileges on target systems.
+3. Inspect open sessions, running operations, and resources with persistent privileges created by the job.
+4. Preserve required forensic evidence per procedure while preventing the host from causing further harm.
+5. Identify which credentials were injected into the job or could have been extracted from host, caches, logs, and artifacts.
+6. Rotate or replace exposed credentials according to the identified blast radius.
+7. Rebuild runners from trusted sources; inspect images, workflows, dependencies, and orchestration configurations.
+8. Restore pools in a controlled manner once root cause and grant conditions are addressed.
 
-Không chỉ đổi mật khẩu một tài khoản rồi đưa lại host cũ vào pool nếu chưa hiểu đường xâm nhập. Với runner production, phạm vi điều tra có thể bao gồm thay đổi mà credential đã thực hiện trên đích, chứ không dừng ở bản thân runner.
+Do not simply change one account password and put the old host back into the pool without understanding the compromise path. For production runners, investigation scope may include changes performed by the credential on target systems, not stopping at the runner itself.
 
-Quyền khẩn cấp để xử lý sự cố cũng phải có danh tính riêng, phạm vi, thời hạn và bằng chứng. Không nên giữ sẵn một khóa quản trị không hết hạn trong mọi runner để phòng khi có sự cố.
+Emergency privileges for incident response must also have separate identities, scopes, lifetimes, and evidence. Do not keep a non-expiring administrative key inside every runner just in case an incident happens.
 
-## 12. Thực hành thiết kế và tiêu chí nghiệm thu
+## 12. Design Practice and Acceptance Criteria
 
-### 12.1. Bài tập
+### 12.1. Exercise
 
-Giả sử một đội đang dùng một runner lâu sống để build, test và deploy. Runner lưu credential có quyền quản trị cluster trong thư mục home. Các pull request đều có thể chạy trên runner này; credential được che bởi tính năng mask log.
+Suppose a team uses one long-lived runner to build, test, and deploy. The runner stores credentials with cluster-admin rights in its home directory. Any pull request can run on this runner; credentials are hidden by log masking.
 
-Hãy thiết kế lại luồng với yêu cầu:
+Redesign the flow with these requirements:
 
-- Pull request vẫn chạy kiểm thử được nhưng không có đường lấy đặc quyền production.
-- Chỉ workflow phát hành được bảo vệ mới xin quyền triển khai.
-- Quyền triển khai gắn với một artifact và một dịch vụ.
-- Hủy job phải dẫn đến thu hồi quyền bằng cơ chế ngoài runner.
-- Có bằng chứng nối người duyệt, artifact, job và thao tác trên đích.
+- Pull requests still run tests yet have no path to obtain production privileges.
+- Only protected release workflows request deployment privileges.
+- Deployment privileges bind to one artifact and one service.
+- Canceling a job leads to privilege revocation via an off-runner mechanism.
+- Evidence connects approver, artifact, job, and target operation.
 
-Một hướng giải quyết là tạo pool kiểm thử riêng không có production identity; tách build khỏi deploy; dùng runner production được tạo theo job; đưa credential ra khỏi image/home; sử dụng danh tính workload để broker cấp quyền JIT; áp dụng role triển khai hẹp và ghi audit ngoài runner.
+One solution creates a separate testing pool with no production identity; separates build from deploy; uses per-job ephemeral production runners; removes credentials from images/home directories; uses workload identity for the broker to grant JIT privileges; applies narrow deployment roles; and stores audits off-runner.
 
-Thiết kế chỉ được coi là đáp ứng khi hệ thống đích thực sự thực thi scope và quy trình thu hồi có bằng chứng. Việc đổi tên tài khoản “admin” thành “ci-deployer” không làm thay đổi quyền của nó.
+The design meets requirements only when the target system actually enforces scope and the revocation process produces verifiable evidence. Renaming an account from "admin" to "ci-deployer" does not alter its permissions.
 
-### 12.2. Các kiểm tra trong môi trường thử nghiệm
+### 12.2. Tests in a Staging/Test Environment
 
-| Kiểm tra | Bằng chứng cần quan sát |
+| Test | Evidence to Observe |
 | --- | --- |
-| Job chưa tin cậy gọi broker | Yêu cầu bị từ chối, có lý do và correlation ID |
-| Token có audience hoặc issuer sai | Bị từ chối trước khi cấp quyền |
-| Job hợp lệ triển khai đúng artifact | Được cấp đúng principal/scope và ghi nhận thao tác thành công |
-| Job hợp lệ thử sửa tài nguyên ngoài scope | Bị đích từ chối |
-| Artifact thay sau approval | Approval cũ không cho phép triển khai artifact mới |
-| Job bị hủy hoặc runner mất kết nối | Bộ điều khiển ngoài runner xử lý; quyền kết thúc theo chính sách |
-| Credential đã hết hạn được dùng lại | Đích từ chối; phiên cũ được kiểm tra theo cơ chế riêng |
-| Cleanup được gửi lặp lại | Không ảnh hưởng grant của job khác |
-| Thu hồi hoặc đích tạm thời lỗi | Có cảnh báo và trạng thái chưa đóng; không báo cleanup thành công |
-| Kiểm tra workspace, cache và artifact sau job | Không chứa credential đã cấp cho job |
+| Untrusted job calls broker | Request denied with reason and correlation ID |
+| Token with wrong audience or issuer | Denied before granting privilege |
+| Valid job deploys exact artifact | Granted exact principal/scope and operation logged |
+| Valid job tries to edit out-of-scope resource | Target denies |
+| Artifact changed post-approval | Old approval does not permit deploying new artifact |
+| Job canceled or runner loses connection | Off-runner controller acts; privilege terminates per policy |
+| Expired credential reused | Target denies; old sessions checked via separate mechanism |
+| Cleanup invoked repeatedly | Does not affect grants of other jobs |
+| Revocation or target temporarily fails | Alert raised and unclosed status recorded; never report cleanup succeeded |
+| Inspect workspace, cache, and artifact post-job | Contains no credentials issued to the job |
 
-Các thử nghiệm dùng tài nguyên giả lập hoặc sandbox được phép. Không cần đưa secret production thật vào bài kiểm tra.
+Tests may use simulated or sandbox resources. Do not put real production secrets into test cases.
 
-### 12.3. Các nguyên tắc cần giữ
+### 12.3. Principles to Uphold
 
-Runner là nơi mã được thực thi, nên quyền của nó phải đi theo mức tin cậy của mã và nhu cầu của từng job. Tách runner manager, host identity và job identity giúp tránh một tài khoản trở thành đường vượt mọi giới hạn.
+Runners are where code executes, so their privileges must follow the trust level of the code and the needs of each job. Separating runner manager, host identity, and job identity prevents one account from becoming a path around every limit.
 
-PAM cho runner cần kết hợp JIT với phạm vi thao tác hẹp, ranh giới thực thi, bảo vệ artifact và thu hồi ngoài runner. Ephemeral, vault và masking đều hữu ích trong đúng vai trò của chúng; không thành phần nào tự mình bảo đảm toàn bộ vòng đời truy cập đặc quyền.
+PAM for runners must combine JIT with narrow action scope, execution boundaries, artifact protection, and off-runner revocation. Ephemerality, vaults, and masking are useful in their respective roles; no single component guarantees the entire privileged access lifecycle on its own.
 
-Khi nhìn vào một lần triển khai, đội vận hành phải chứng minh được vì sao quyền đã được cấp, quyền thực tế là gì, nó đã được dùng ra sao và khi nào quyền ấy kết thúc.
+When looking at a deployment, operations teams must be able to prove why privilege was granted, what the actual privilege was, how it was used, and when that privilege ended.

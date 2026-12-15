@@ -1,27 +1,27 @@
-# Timeout và fallback trong OAuth 2.0 Token Introspection
+# Timeout and Fallback in OAuth 2.0 Token Introspection
 
-Một API thanh toán nhận `Authorization: Bearer <access-token>` từ client. API dùng **OAuth 2.0 Token Introspection (RFC 7662)** để hỏi authorization server (AS) liệu access token còn hiệu lực hay không, được cấp cho audience nào và có scope gì. Bình thường, câu trả lời đến nhanh. Nhưng nếu đường mạng tới AS chậm, TLS handshake bị treo hoặc introspection service quá tải, resource server (RS) phải quyết định thế nào khi người dùng đang chờ tạo đơn thanh toán?
+A payment API receives `Authorization: Bearer <access-token>` from a client. The API uses **OAuth 2.0 Token Introspection (RFC 7662)** to ask the authorization server (AS) whether the access token is still valid, which audience it was issued for, and what scopes it holds. Normally, the answer arrives quickly. Yet if the network path to the AS stalls, a TLS handshake hangs, or the introspection service is overloaded, how must the resource server (RS) decide while a user waits to create a payment?
 
-Hai cách xử lý tưởng tiện lợi nhưng nguy hiểm:
+Two convenient-sounding yet dangerous reactions:
 
-- «AS timeout thì cho qua cho đỡ gián đoạn»: token đã hết hạn hoặc bị thu hồi có thể tiếp tục được dùng.
-- «AS timeout tức là token sai»: RS đánh đồng **không kiểm chứng được** với **đã biết là không hợp lệ**, khiến client lặp refresh/login không cần thiết và che giấu sự cố hạ tầng.
+- "When the AS times out, let it through to avoid disruption": expired or revoked tokens may continue to be accepted.
+- "AS timeout means the token is wrong": the RS equates **unverifiable** with **known invalid**, triggering unnecessary client refreshes/logins and masking infrastructure incidents.
 
-**Timeout và fallback** là bài toán giới hạn thời gian dành cho introspection và chọn hành vi khi không nhận được kết luận đáng tin. Fallback không có nghĩa bỏ kiểm tra; nó phải là **phương thức xác minh thay thế đã được thiết kế, giới hạn và chấp thuận** hoặc **giảm chức năng an toàn**.
+**Timeout and fallback** is the discipline of bounding the time spent on introspection and choosing behavior when no trustworthy verdict arrives. Fallback does not mean skipping checks; it must be a **pre-designed, bounded, and approved alternative verification method** or **safe functional degradation**.
 
-Bài học thuộc chương **Introspection** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Các kiến thức liên quan gồm trust boundary AS–RS–client, JWT/opaque token, access token và refresh token, OAuth 2.0/OIDC, issuer, audience, scope, phát hành, kiểm tra, lưu trữ, thu hồi và phòng chống token bị đánh cắp/phát lại.
+This lesson belongs to the **Introspection** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Related topics include AS–RS–client trust boundaries, JWT/opaque tokens, access and refresh tokens, OAuth 2.0/OIDC, issuer, audience, scope, issuance, validation, storage, revocation, and defending against token theft/replay.
 
-> **Nguyên tắc:** khi introspection **không trả kết quả đáng tin**, RS chưa biết token active hay inactive. Mặc định với endpoint cần authorization là **fail closed** — không thực thi hành động cần quyền đó. Chỉ fallback khi có bằng chứng thay thế **đáp ứng đầy đủ policy**, không bao giờ biến timeout thành `active=true`.
+> **Principle:** when introspection **fails to return a trustworthy result**, the RS does not know whether the token is active or inactive. The default for endpoints requiring authorization is **fail closed** — do not execute the privileged action. Fall back only when alternative evidence **fully satisfies policy**, and never turn a timeout into `active=true`.
 
-## 1. Ôn lại: Token Introspection có nhiệm vụ gì?
+## 1. Review: What Is Token Introspection's Job?
 
-Theo **RFC 7662**, một bên được AS cho phép có thể hỏi introspection endpoint về trạng thái hiện tại và metadata của token. Trong mô hình phổ biến:
+Under **RFC 7662**, an AS-authorized party can query the introspection endpoint about a token's current state and metadata. In the typical model:
 
-1. OAuth client nhận access token sau một grant hợp lệ.
-2. Client trình access token tới RS.
-3. RS xác thực với introspection endpoint qua HTTPS, gửi token cần kiểm.
-4. AS trả JSON có `active` bắt buộc cùng metadata tùy chọn.
-5. RS kiểm tiếp audience, scope, token type, sender binding và authorization tài nguyên.
+1. The OAuth client receives an access token from a valid grant.
+2. The client presents the access token to the RS.
+3. The RS authenticates to the introspection endpoint over HTTPS, sending the token to check.
+4. The AS returns JSON with required `active` plus optional metadata.
+5. The RS further verifies audience, scope, token type, sender binding, and resource authorization.
 
 ```mermaid
 sequenceDiagram
@@ -33,12 +33,12 @@ sequenceDiagram
     C->>RS: POST /payments + Bearer T
     RS->>AS: POST /introspect token=T, RS authenticated
     AS-->>RS: 200 active=true, aud=payments-api, scope=payments:create
-    RS->>P: Kiểm token context và quyền trên payment
-    P-->>RS: Cho phép hoặc từ chối
-    RS-->>C: Kết quả API
+    RS->>P: Check token context and permission on payment
+    P-->>RS: Allow or deny
+    RS-->>C: API result
 ```
 
-### 1.1. Ví dụ request
+### 1.1. Request Example
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -49,9 +49,9 @@ Content-Type: application/x-www-form-urlencoded
 token=<opaque-access-token>&token_type_hint=access_token
 ```
 
-Đây là request minh họa. Trong request thật, `token` phải được form-encode; `token_type_hint` là gợi ý tùy chọn, không chứng minh token thuộc kiểu đó. Credential xác thực RS–AS cũng phải theo phương thức đăng ký, ví dụ client secret, `private_key_jwt` hoặc mTLS tùy AS. Không gửi raw token qua URL/query hoặc log.
+This is an illustrative request. In real requests, `token` must be form-encoded; `token_type_hint` is an optional hint and does not prove the token's type. RS–AS authentication credentials must also match registration, e.g., client secret, `private_key_jwt`, or mTLS depending on the AS. Never pass raw tokens in URLs/queries or logs.
 
-Response token active:
+Active token response:
 
 ```http
 HTTP/1.1 200 OK
@@ -72,7 +72,7 @@ Pragma: no-cache
 }
 ```
 
-Response token không active:
+Inactive token response:
 
 ```http
 HTTP/1.1 200 OK
@@ -83,25 +83,25 @@ Pragma: no-cache
 {"active":false}
 ```
 
-**Cả hai có thể mang HTTP 200.** Không được viết `if (httpStatus == 200) allow()`. Trường `active` trong response đáng tin quyết định trạng thái token theo AS; RS vẫn phải kiểm **đủ thuộc tính được policy yêu cầu**.
+**Both can carry HTTP 200.** Never write `if (httpStatus == 200) allow()`. The `active` field in a trusted response indicates AS token state; the RS must still check **all policy-required attributes**.
 
-### 1.2. `active=true` khác «được phép»
+### 1.2. `active=true` Differs from "Allowed"
 
-Một token active vẫn có thể bị RS từ chối vì:
+An active token can still be rejected by the RS because of:
 
-| Kiểm tra | Câu hỏi | Ví dụ lỗi |
+| Check | Question | Failure Example |
 | --- | --- | --- |
-| `iss` | AS nào phát token? | Issuer lạ |
-| `aud` | Token dành cho RS nào? | `aud=orders-api` đem tới `payments-api` |
-| `scope` | Có quyền cho thao tác này không? | Thiếu `payments:create` |
-| `exp`/`nbf` | Token đúng thời gian hiệu lực? | Đã hết hạn |
-| Token type/profile | Đây có phải access token được RS chấp nhận? | Dùng OIDC ID token hoặc refresh token thay bearer API |
-| Sender binding | Người gửi sở hữu khóa/cert gắn token? | DPoP proof hoặc mTLS certificate sai |
-| Resource authorization | Subject/tenant có quyền trên object? | Đơn hàng thuộc người khác |
+| `iss` | Which AS minted the token? | Unfamiliar issuer |
+| `aud` | Which RS is the token for? | `aud=orders-api` sent to `payments-api` |
+| `scope` | Does it grant permission for this action? | Missing `payments:create` |
+| `exp`/`nbf` | Is the token within valid time bounds? | Already expired |
+| Token type/profile | Is this an access token accepted by RS? | Using OIDC ID token or refresh token as bearer API token |
+| Sender binding | Does sender hold the bound key/cert? | Invalid DPoP proof or mTLS certificate |
+| Resource authorization | Does subject/tenant own the object? | Order belongs to someone else |
 
-Các trường ngoài `active` có thể **không được AS trả** theo RFC 7662. Nếu policy bắt buộc audience mà response không có `aud`, RS phải có **ràng buộc tương đương được AS bảo đảm cho đúng RS identity** hoặc **fail closed**, không suy token dùng được ở mọi API.
+Fields outside `active` may be **omitted by the AS** per RFC 7662. If policy mandates audience yet the response omits `aud`, the RS must have an **equivalent AS-guaranteed binding for that exact RS identity** or **fail closed**, never assuming the token works for every API.
 
-## 2. Ba kết quả cần phân biệt, không chỉ một boolean
+## 2. Three Outcomes to Distinguish, Not a Single Boolean
 
 ```text
 IntrospectionOutcome =
@@ -110,71 +110,71 @@ IntrospectionOutcome =
   | UNAVAILABLE(reason)
 ```
 
-| Outcome | Bằng chứng | Quyết định bảo mật |
+| Outcome | Evidence | Security Decision |
 | --- | --- | --- |
-| **ACTIVE** | AS trả `active=true` qua kênh đáng tin, metadata được kiểm đủ | Có thể tiếp tục scope/authorization, chưa tự động allow |
-| **INACTIVE** | AS trả `active=false` đáng tin | Không chấp nhận token |
-| **UNAVAILABLE** | Timeout, AS lỗi, kết nối/TLS/JSON bất thường, RS thiếu quyền introspect | Không có kết luận; fail closed hoặc fallback theo policy đã thiết kế |
+| **ACTIVE** | AS returned `active=true` over trusted channel, metadata verified | May proceed to scope/authorization; not an automatic allow |
+| **INACTIVE** | AS reliably returned `active=false` | Reject token |
+| **UNAVAILABLE** | Timeout, AS error, connection/TLS/JSON anomaly, RS lacks introspect permission | No conclusion; fail closed or fallback per pre-designed policy |
 
-Không biến `UNAVAILABLE` thành `INACTIVE` trong cache, cũng không coi `ACTIVE` là kết quả của một HTTP connection thành công nếu JSON sai cấu trúc.
+Never convert `UNAVAILABLE` into `INACTIVE` in caches, nor treat an HTTP connection success with broken JSON as `ACTIVE`.
 
-### 2.1. Tại sao `active=false` không nói rõ nguyên nhân?
+### 2.1. Why Doesn't `active=false` State the Exact Cause?
 
-Theo RFC 7662, AS có thể trả `active=false` cho token không tồn tại, đã hết hạn, đã bị thu hồi, không thuộc quyền được hỏi của bên introspect hoặc theo chính sách không tiết lộ. RS không cần và có thể không được biết chính xác lý do.
+Per RFC 7662, the AS can return `active=false` for tokens that do not exist, have expired, were revoked, are outside the caller's query permission, or are withheld by policy. The RS need not—and may not be allowed to—know the exact reason.
 
-**Không trả thông tin «token của user X đã bị thu hồi lúc Y»** chỉ dựa vào response `active=false`; tránh tạo oracle tiết lộ trạng thái token. Audit nội bộ có thể có dữ liệu sâu hơn theo quyền truy cập.
+**Never return messages like "user X's token was revoked at Y" solely from `active=false`**; avoid creating an oracle leaking token status. Internal audits may record deeper details per access controls.
 
-### 2.2. Timeout không chứng minh token revoked
+### 2.2. A Timeout Does Not Prove Token Revocation
 
 ```text
-10:00  Người dùng rút quyền thanh toán
-10:01  payments-api gọi introspection với Token T
-10:01  AS không phản hồi
+10:00  User revokes payment permission
+10:01  payments-api calls introspection with Token T
+10:01  AS does not respond
 
-Không thể kết luận chắc:
-    T còn active
-    hoặc T đã inactive
+Cannot determine with certainty:
+    T is still active
+    or T became inactive
 
-Chỉ biết:
-    Không có đủ bằng chứng xác minh tại thời điểm quyết định
+Known only:
+    Insufficient verification evidence at decision time
 ```
 
-Hành động chuẩn cho một thao tác thanh toán là **không tạo payment**. Một kết quả từ cache còn fresh theo security policy có thể là bằng chứng đã kiểm trước đó, nhưng phải hiểu cửa sổ stale sau revocation.
+The standard action for a payment operation is **do not create the payment**. A cache entry still fresh under security policy can serve as prior verified evidence, provided the post-revocation stale window is understood.
 
-## 3. Timeout có nhiều tầng
+## 3. Timeouts Exist at Multiple Layers
 
 ```text
 HTTP client
   |
-  +-- Chờ connection pool
+  +-- Waiting on connection pool
   +-- DNS lookup
   +-- TCP connect
   +-- TLS handshake
   +-- Write request
-  +-- Chờ response headers
-  +-- Đọc response body/parse JSON
+  +-- Wait for response headers
+  +-- Read response body / parse JSON
   |
   +-- Per-attempt deadline
   +-- Overall introspection budget
   +-- Caller/API request deadline
 ```
 
-| Loại timeout | Điều đang chờ | Nếu không giới hạn |
+| Timeout Type | What Is Waiting | If Unbounded |
 | --- | --- | --- |
-| Pool acquisition | Connection HTTP có sẵn | Request/worker bị kẹt trong hàng đợi |
-| DNS | Tìm địa chỉ endpoint AS | Lookup chậm, lỗi hoặc mất route |
-| Connect | Kết nối TCP | Gặp AS node chết gây treo |
-| TLS handshake | Thỏa thuận TLS và xác minh peer | Kẹt trước khi request được gửi |
-| Write | Gửi form body/token | I/O bị tắc |
-| Read | AS xử lý và gửi response | Database grant chậm, response không về |
-| Per-attempt | Một HTTP call | Thư viện tự kéo dài quá SLO |
-| **Overall budget** | Tất cả lần thử và backoff | Retry vượt deadline API |
+| Pool acquisition | Available HTTP connection | Requests/workers pile up in queues |
+| DNS | Resolving AS endpoint address | Slow lookups, failures, or lost routes |
+| Connect | TCP connection | Dead AS node hangs caller |
+| TLS handshake | TLS negotiation and peer verification | Stalls before request is even sent |
+| Write | Sending form body/token | Blocked I/O |
+| Read | AS processing and sending response | Slow grant DB, response never arrives |
+| Per-attempt | One HTTP call | Library extends beyond SLO |
+| **Overall budget** | All attempts and backoff | Retries exceed API deadline |
 
-**Trust failure không phải timeout bình thường.** TLS certificate sai, hostname mismatch hoặc endpoint bị redirect sang host lạ phải được coi là **sự cố an toàn kênh**, không chữa bằng cách tắt TLS validation hoặc fallback sang HTTP.
+**Trust failures are not ordinary timeouts.** Invalid TLS certificates, hostname mismatches, or redirects to unknown hosts must be treated as **channel security incidents**, never "fixed" by disabling TLS validation or falling back to HTTP.
 
-### 3.1. Chọn thời hạn theo API SLO
+### 3.1. Choosing Budgets Aligned with API SLOs
 
-Ví dụ minh họa cho một API có response deadline **500 ms**:
+Illustrative example for an API with a **500 ms** response deadline:
 
 ```text
 Total API deadline:             500 ms
@@ -185,11 +185,11 @@ Introspection overall budget:   250 ms
 Business + response reserve:    250 ms
 ```
 
-Đây **không phải con số quy định bởi RFC**. Tùy thực tế mạng, p95/p99 introspection, kết nối TLS reuse và số lượng AS replicas, cấu hình khác nhau. Nhưng **connect timeout 2 giây** sẽ không giúp đạt API SLO 500 ms.
+These **are not RFC-prescribed numbers**. Configurations vary by network conditions, p95/p99 introspection latency, TLS connection reuse, and AS replica count. However, a **2-second connect timeout** will never meet a 500 ms API SLO.
 
-### 3.2. Per-attempt timeout khác overall deadline
+### 3.2. Per-Attempt Timeout Differs from Overall Deadline
 
-Giả sử có budget 250 ms; attempt đầu mất 220 ms. Một retry khác mất 150 ms sẽ vượt budget. Quy tắc:
+Suppose the budget is 250 ms and attempt one takes 220 ms. Another retry taking 150 ms exceeds the budget. Rule:
 
 ```text
 remainingBudget = min(
@@ -201,35 +201,35 @@ if remainingBudget <= minimumUsefulAttemptBudget:
     return UNAVAILABLE
 ```
 
-Chỉ retry khi **còn thời gian** và lỗi có khả năng tạm thời. Không đặt `maxRetries=3` nhưng cho mỗi retry bắt đầu lại 250 ms, khiến một lần xác minh kéo dài 1 giây.
+Retry only while **budget remains** and the error appears transient. Never set `maxRetries=3` with each retry resetting a fresh 250 ms timer, turning one verification into a 1-second stall.
 
-### 3.3. Hủy I/O khi request hết hạn
+### 3.3. Canceling I/O When Requests Expire
 
-Khi client hủy hoặc deadline đã qua:
+When the client cancels or the deadline passes:
 
-- Không bắt đầu introspection/retry mới.
-- Cancel HTTP call còn chạy; giải phóng connection và concurrency slot.
-- Response đến muộn không được làm request đã kết thúc tự được chấp thuận.
-- Không tạo background queue âm thầm để «cập nhật authorization sau».
-- Ghi metric timeout theo tầng, **không log bearer token**.
+- Do not initiate new introspection attempts or retries.
+- Cancel in-flight HTTP calls; release connections and concurrency slots.
+- Late responses must never authorize an already-ended request.
+- Never push work into a silent background queue to "authorize later."
+- Emit per-stage timeout metrics **without logging bearer tokens**.
 
-Chỉ gọi `Future.get(timeout)` mà không hủy tác vụ HTTP bên dưới có thể tiếp tục giữ socket/thread sau khi API đã trả `503`.
+Calling `Future.get(timeout)` without canceling the underlying HTTP task can leak sockets and threads long after the API already returned `503`.
 
-## 4. Fail closed và HTTP response phù hợp
+## 4. Fail Closed and Appropriate HTTP Responses
 
-**Fail closed** nghĩa là **không thực hiện hành động cần quyền khi chưa có đủ bằng chứng**. Nó **không có nghĩa luôn trả `401 invalid_token`** cho mọi sự cố AS.
+**Fail closed** means **not executing a privileged action without sufficient evidence**. It **does not mean always returning `401 invalid_token`** for every AS problem.
 
-| Tình huống | Mã response API điển hình | Giải thích |
+| Scenario | Typical API Response Code | Explanation |
 | --- | --- | --- |
-| Thiếu bearer token bắt buộc | `401 Unauthorized` với Bearer challenge | Không có credential |
-| Introspection trả `active=false` | `401`, `invalid_token` khi phù hợp RFC 6750 | Token không được tiếp nhận |
-| Token active nhưng sai audience/type | `401`/`invalid_token` khi phù hợp | Token không hợp lệ tại RS này |
-| Token active đúng RS nhưng thiếu scope | `403`/`insufficient_scope` | Token hợp lệ nhưng không đủ quyền |
-| Token active, scope đủ nhưng sai owner/tenant | `403` hoặc `404` theo policy | Authorization nghiệp vụ từ chối |
-| **AS timeout/5xx, không có bằng chứng fresh** | **`503 Service Unavailable`** hoặc dependency error thích hợp | Không thể xác minh hiện tại; không được thực thi |
-| RS credential để gọi AS bị sai | `503`/internal dependency error đối với API caller | Cần alert vận hành; không kết luận token user sai |
+| Missing required bearer token | `401 Unauthorized` with Bearer challenge | No credential provided |
+| Introspection returns `active=false` | `401`, `invalid_token` per RFC 6750 | Token rejected |
+| Active token with wrong audience/type | `401`/`invalid_token` as appropriate | Token invalid at this RS |
+| Active token at right RS lacking scope | `403`/`insufficient_scope` | Valid token with insufficient permissions |
+| Active token, valid scope, wrong owner/tenant | `403` or `404` per policy | Business authorization denied |
+| **AS timeout/5xx, no fresh evidence** | **`503 Service Unavailable`** or dependency error | Cannot verify now; do not execute |
+| RS credential to call AS is wrong | `503`/internal dependency error to API caller | Alert ops; do not claim user token is invalid |
 
-Một response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -245,20 +245,20 @@ Retry-After: 3
 }
 ```
 
-`Retry-After: 3` chỉ là ví dụ theo chính sách. Không tiết lộ nội bộ AS, raw token, grant/consent của user hoặc secret trong body.
+`Retry-After: 3` is an example policy value only. Never leak AS internals, raw tokens, user grants/consents, or secrets in the body.
 
-### 4.1. Vì sao không trả `invalid_token` khi chưa biết?
+### 4.1. Why Avoid Returning `invalid_token` When Unknown?
 
-Client có thể diễn giải 401/`invalid_token` là phải refresh, đăng nhập lại hoặc xóa session. Nếu AS đang chết, lượng refresh/login phát sinh có thể làm lỗi nặng hơn. **503** nói đúng là dependency đang gián đoạn; client nên backoff thay vì tự suy token bị thu hồi.
+Clients may interpret `401`/`invalid_token` as a cue to refresh, re-authenticate, or wipe sessions. During an AS outage, the resulting refresh/login wave compounds the failure. **`503`** accurately signals a temporary dependency interruption so clients back off instead of concluding their tokens were revoked.
 
-### 4.2. Bảo đảm không có side effect
+### 4.2. Ensure Zero Side Effects
 
-Nếu endpoint là `POST /payments`, authentication và authorization phải được đánh giá **trước khi tạo payment**. Nếu request nhận 503, không được tồn tại một payment mới do code chạy trước filter authorization. Hệ thống cũng cần **idempotency key** và trạng thái giao dịch cho client retry an toàn khi mạng lỗi.
+On an endpoint like `POST /payments`, authentication and authorization must run **before creating the payment**. If the request receives `503`, no new payment record may exist from code executing ahead of the authorization filter. Systems also need **idempotency keys** and clear transaction states so clients can retry safely after transient network failures.
 
-### 4.3. Ví dụ fail-open nguy hiểm
+### 4.3. Dangerous Fail-Open Example
 
 ```java
-// SAI: timeout khiến mọi bearer token đều được nhận.
+// WRONG: timeouts cause every bearer token to be accepted.
 try {
     return introspection.isActive(token);
 } catch (Exception ex) {
@@ -266,86 +266,86 @@ try {
 }
 ```
 
-Một token hết hạn, giả mạo, sai audience hoặc đã revoke sẽ được sử dụng chỉ vì AS không trả lời. **Đây là bypass authorization**, không phải resilience.
+Expired, forged, wrong-audience, or revoked tokens all get accepted simply because the AS failed to answer. **This is an authorization bypass**, not resilience.
 
-## 5. Từ HTTP/transport tới outcome
+## 5. From HTTP/Transport to Outcome
 
-| AS/transport trả về | Ý nghĩa | Retry? |
+| AS/Transport Outcome | Meaning | Retry? |
 | --- | --- | --- |
-| HTTPS 200, JSON `{"active":true,...}` | Response introspection hợp lệ, cần kiểm metadata | Không |
-| HTTPS 200, JSON `{"active":false}` | Token inactive/không tiết lộ trạng thái | **Không** |
-| HTTPS 200, JSON không có `active` | Response malformed hoặc vi phạm contract | Không coi active |
-| HTTPS 200, `"active":"true"` | Sai kiểu boolean chuẩn | Không ép truthy |
-| HTTP `401`/`403` từ introspection endpoint | RS client authentication/authorization có vấn đề | Không retry cùng credential vô hạn |
-| HTTP `400`/`invalid_request` | Body/method/contract sai | Sửa cấu hình, không retry nguyên xi |
-| HTTP `429`/`Retry-After` | AS rate limit | Có thể retry rất hạn chế khi còn budget |
-| HTTP `500`/`502`/`503`/`504` | Lỗi AS/gateway tạm thời | Có thể retry ngắn, có circuit |
-| DNS/TCP/connect/read timeout | Không có conclusion đáng tin | Bounded retry hoặc unavailable |
-| TLS cert/hostname invalid | Đích không được tin | Không hạ cấp HTTP/tắt TLS |
-| JSON quá lớn hoặc sai cấu trúc | Không parse hợp đồng | Fail closed, cảnh báo |
-| Caller/API deadline hết | Request kết thúc | Cancel HTTP, không retry |
+| HTTPS 200, JSON `{"active":true,...}` | Valid introspection response; check metadata | No |
+| HTTPS 200, JSON `{"active":false}` | Token inactive/undisclosed | **No** |
+| HTTPS 200, JSON missing `active` | Malformed response or contract violation | Do not treat as active |
+| HTTPS 200, `"active":"true"` | Invalid non-boolean type | Do not coerce truthy |
+| HTTP `401`/`403` from introspection endpoint | RS client authentication/authorization issue | Do not retry endlessly with same bad credentials |
+| HTTP `400`/`invalid_request` | Bad form body/method/contract | Fix configuration, do not retry verbatim |
+| HTTP `429`/`Retry-After` | AS rate limiting | Very limited retry if budget and policy permit |
+| HTTP `500`/`502`/`503`/`504` | Temporary AS/gateway error | Short bounded retry, circuit-protected |
+| DNS/TCP/connect/read timeout | No reliable conclusion | Bounded retry or unavailable |
+| Invalid TLS cert/hostname | Untrusted peer | Never downgrade to HTTP/disable TLS |
+| Oversized or malformed JSON | Cannot parse per contract | Fail closed, alert |
+| Caller/API deadline expired | Request ended | Cancel HTTP, do not retry |
 
-**Không đồng nhất HTTP 401 ở introspection endpoint với HTTP 401 của RS gửi OAuth client.** Một trường hợp là RS không xác thực được với AS; trường hợp kia có thể là access token của client không hợp lệ tại RS.
+**Never equate HTTP 401 at the introspection endpoint with an HTTP 401 sent by the RS to an OAuth client.** One indicates the RS failed to authenticate to the AS; the other indicates the client's access token was rejected at the RS.
 
-## 6. Fallback: phân loại theo nguồn bằng chứng
+## 6. Fallback: Classifying by Source of Evidence
 
-| Phương án | Mức có thể dùng | Ràng buộc bắt buộc |
+| Option | Usability Level | Mandatory Constraints |
 | --- | --- | --- |
-| **Fail closed, không fallback** | Mặc định cho endpoint bảo vệ, nhất là rủi ro cao | Không thực thi, trả lỗi dependency |
-| **Cache introspection vẫn fresh** | Khi policy chấp nhận độ trễ revoke trong TTL | Từng entry verified, đúng issuer/RS/token, TTL không vượt `exp` |
-| **Introspection node dự phòng** | Khi cùng AS/trust domain và trạng thái grant đồng bộ phù hợp | HTTPS/auth, endpoint pin, replication/revoke freshness |
-| **JWT local verification** | Chỉ khi RS đã được thiết kế tin **JWT access token profile** từ đầu | Kiểm crypto/`iss`/`aud`/`typ`/`exp`/scope/binding, hiểu revocation gap |
-| **Degrade chức năng không cần quyền** | Khi có phần dữ liệu public độc lập | Không trả dữ liệu private, không side effect |
-| **Stale-grace có giới hạn** | Ngoại lệ đã risk-approve cho chức năng ít nhạy cảm | TTL tuyệt đối rất ngắn, cấm high-risk, không vượt `exp`, audit |
-| **Allow-all/accept token string** | **Không chấp nhận** | Bypass authentication |
+| **Fail closed, no fallback** | Default for protected endpoints, especially high-risk | Do not execute, return dependency error |
+| **Fresh introspection cache** | When policy accepts revocation lag within TTL | Verified entries, exact issuer/RS/token, TTL never past `exp` |
+| **Backup introspection node** | Within same AS/trust domain with adequate grant sync | HTTPS/auth, pinned endpoint, bounded replication/revocation lag |
+| **Local JWT verification** | Only when RS was designed from the start to trust a **JWT access token profile** | Verify crypto/`iss`/`aud`/`typ`/`exp`/scope/binding; accept revocation gap |
+| **Degrade non-privileged features** | When independent public data exists | Never return private data, zero side effects |
+| **Bounded stale-grace** | Risk-approved exception for low-sensitivity features | Hard short TTL, barred for high-risk, never past `exp`, audited |
+| **Allow-all/accept token string** | **Unacceptable** | Authentication bypass |
 
-### 6.1. Thứ tự quyết định có thể triển khai
+### 6.1. Implementable Decision Order
 
 ```text
-Endpoint có thật sự public? -> Có thể phục vụ public độc lập
-Nếu cần token:
-    Có cache entry fresh từ lần kiểm đáng tin?
-        -> kiểm tiếp audience/scope/binding/business policy
-    Có local JWT access-token validator được thiết kế theo profile?
-        -> verify đầy đủ, chỉ dùng nếu revocation policy cho phép
-    Token cần introspection?
-        -> gọi AS trong deadline, circuit + concurrency limit
-    AS trả active=true?
-        -> verify metadata, rồi kiểm business authorization
-    AS trả active=false?
-        -> từ chối token
+Is endpoint truly public? -> Can serve public independently
+If token required:
+    Fresh cache entry from prior trusted check?
+        -> still verify audience/scope/binding/business policy
+    Designed local JWT access-token validator matching profile?
+        -> verify fully; use only if revocation policy permits
+    Token requires introspection?
+        -> call AS within deadline, circuit + concurrency limits
+    AS returns active=true?
+        -> verify metadata, then check business authorization
+    AS returns active=false?
+        -> reject token
     AS unavailable?
-        -> fail closed / 503 / degrade public
-        -> stale-grace chỉ nếu có policy exception minh bạch
+        -> fail closed / 503 / degrade to public
+        -> stale-grace only under explicit policy exception
 ```
 
-**Không phải mọi RS đều có bước JWT offline**, đặc biệt khi chỉ dùng opaque token hoặc endpoint yêu cầu revocation gần thời gian thực. Không được «fallback decode JWT» chỉ vì token chứa dấu chấm.
+**Not every RS has an offline JWT path**, especially when only opaque tokens are used or endpoints demand near-real-time revocation. Never "fall back to decoding JWT" simply because a token string contains dots.
 
-### 6.2. Khi nào stale-grace có thể được cân nhắc?
+### 6.2. When Might Stale-Grace Be Considered?
 
-Ví dụ tổ chức chấp nhận một khoảng quyền có thể đã revoke với endpoint đọc dữ liệu ít nhạy cảm, nhưng chỉ khi:
+For example, an organization accepts brief potential use of revoked permissions on a low-sensitivity read endpoint, but only when:
 
-1. Trước đó đã có response `active=true` **được xác thực và đầy đủ metadata**.
-2. Token vẫn **chưa quá `exp`**, đúng issuer, audience, scope và sender constraint.
-3. Cửa sổ grace được **đo và chặn tuyệt đối**, không tăng tiếp mỗi lần outage.
-4. Quyết định đã có **risk owner/phê duyệt**, metric, audit, emergency disable và danh sách endpoint cho phép.
-5. Không bao gồm payment, admin, thay đổi quyền, export nhạy cảm hoặc hành động business có tác động cao.
+1. A prior **`active=true` response was verified with complete metadata**.
+2. The token has **not passed `exp`**, and matches issuer, audience, scope, and sender constraints.
+3. The grace window is **measured and strictly bounded**, never extending across repeated outages.
+4. The exception has **risk owner approval**, metrics, audits, an emergency kill switch, and an allowlisted endpoint list.
+5. Excluded are payments, admin actions, permission changes, sensitive exports, and high-impact business operations.
 
-**Mặc định không dùng stale-grace.** Một positive cache **đã hết TTL** không còn bằng chứng đủ mới theo policy; chỉ có yêu cầu availability không biến nó thành «fresh». Ưu tiên HA introspection và tối ưu cache trong TTL hợp lệ.
+**Never enable stale-grace by default.** A positive cache **whose TTL has expired** is no longer fresh enough under policy; availability pressure alone does not make it "fresh." Prefer HA introspection and caching within valid TTLs.
 
-## 7. Cache introspection: hiệu năng và revocation freshness
+## 7. Introspection Caching: Performance vs. Revocation Freshness
 
-### 7.1. Positive cache
+### 7.1. Positive Cache
 
 ```text
-t=00:00  RS introspect Token T: active=true, exp=00:10
-t=00:01  User revoke T ở AS
-t=00:02  RS dùng cache T đang trong TTL 120s
+t=00:00  RS introspects Token T: active=true, exp=00:10
+t=00:01  User revokes T at AS
+t=00:02  RS uses cached T within 120s TTL
 ```
 
-RS có thể **chưa biết** token bị revoke. Positive cache giúp giảm latency nhưng tạo cửa sổ stale; đó là trade-off phải được mô tả và kiểm thử. Với một API rủi ro cao, AS/RS có thể yêu cầu **online check mọi request** hoặc sự kiện thu hồi đủ tin cậy thay vì cache dài.
+The RS may **not yet know** the token was revoked. Positive caching reduces latency while creating a staleness window; that trade-off must be documented and tested. For high-risk APIs, the AS/RS may mandate **per-request online checks** or sufficiently reliable revocation events instead of long caches.
 
-### 7.2. TTL chặn bởi expiry và policy
+### 7.2. TTL Capped by Expiry and Policy
 
 ```text
 positiveCacheTtl = min(
@@ -355,32 +355,32 @@ positiveCacheTtl = min(
 )
 
 if no trustworthy token expiry / no bounded contract:
-    avoid positive caching (hoặc TTL cực ngắn theo policy)
+    avoid positive caching (or ultra-short TTL per policy)
 ```
 
-Không cache `active=true` vượt `exp` hay expiry/trạng thái grant đã biết. `expires_in` của **device code** hoặc **refresh token** không phải lifetime dùng để xác định TTL cache access token.
+Never cache `active=true` past `exp` or known grant expirations. `expires_in` from a **device code** or **refresh token** is not the lifetime for sizing access token caches.
 
-RFC 7662 đề xuất xử lý thông tin introspection nhạy cảm, thường có `Cache-Control: no-store` cho HTTP. Một **application-level security cache** nếu được thiết kế vẫn cần chính sách riêng, giới hạn TTL và bảo vệ storage; không được hiểu HTTP cache header là lời mời lưu response ở bất kỳ nơi nào.
+RFC 7662 notes that introspection info is sensitive, commonly returning `Cache-Control: no-store` for HTTP. Even if an **application-level security cache** is designed, it still requires its own policy, bounded TTL, and storage protection; never treat HTTP cache headers as permission to cache anywhere.
 
-### 7.3. Negative cache
+### 7.3. Negative Cache
 
-Cache `active=false` ngắn có thể giảm flood token rác, nhưng:
+Short caching of `active=false` can curb junk-token floods, yet:
 
-- **Không cache timeout/5xx/malformed như `active=false`**.
-- Giới hạn capacity để attacker không tạo một cache entry cho mỗi chuỗi token ngẫu nhiên.
-- Không để cache lộ token enumeration hoặc identifier người dùng.
-- Cẩn trọng trạng thái AS replication: false-negative tạm thời khi token vừa phát hoặc thay đổi trạng thái.
-- Giới hạn TTL và không coi kết luận inactive bất biến khi contract không bảo đảm.
+- **Never cache timeouts/5xx/malformed responses as `active=false`**.
+- Cap capacity so attackers cannot allocate a cache entry per random token string.
+- Never let the cache expose token enumeration or user identifiers.
+- Watch AS replication state: temporary false-negatives when tokens are newly issued or changing state.
+- Bound TTL and do not treat inactive verdicts as immutable unless contracted.
 
-### 7.4. Cache key phải có trust context
+### 7.4. Cache Keys Must Include Trust Context
 
-**Sai:**
+**Wrong:**
 
 ```text
 cache[rawToken] = {active:true, scope:"admin:write"}
 ```
 
-Nếu RS phục vụ nhiều issuer, tenant hoặc resource, một cache key chỉ theo token string có thể gây **cross-issuer/RS pollution**. Khóa logic phù hợp hơn:
+If an RS serves multiple issuers, tenants, or resources, keying solely by token string causes **cross-issuer/RS pollution**. A better logical key:
 
 ```text
 cacheKey = HMAC(cacheKeySecret,
@@ -394,79 +394,79 @@ cacheKey = HMAC(cacheKeySecret,
 )
 ```
 
-HMAC keyed fingerprint giúp tránh để raw token làm cache key hoặc log identifier có thể bị correlate không kiểm soát. Phải bảo vệ key và cache metadata. Cache content cần phân quyền, TTL, eviction và không lộ bearer credential qua telemetry.
+An HMAC keyed fingerprint avoids exposing raw tokens as cache keys or uncontrolled correlatable log identifiers. Protect the key and cached metadata. Cache entries need access controls, TTLs, eviction, and no bearer credential leakage via telemetry.
 
-Nếu introspection response phụ thuộc RS/caller identity hoặc AS chỉ tiết lộ metadata theo quyền của caller, **cache phải phân biệt caller/RS đó**. Với DPoP/mTLS, **sender proof phải được kiểm lại từng request**, không dùng cache proof cũ làm quyền mới.
+If introspection output depends on RS/caller identity or the AS restricts metadata by caller permission, **the cache must partition by that caller/RS**. For DPoP/mTLS, **sender proofs must be verified on every request**, never reusing old proof results for new access.
 
-### 7.5. Cache metadata không phải cache quyền với mọi object
+### 7.5. Caching Metadata Is Not Caching All-Object Permissions
 
-`active=true, aud=payments-api, scope=payments:create` **chưa** cho phép tạo mọi payment:
+`active=true, aud=payments-api, scope=payments:create` **does not** permit creating every payment:
 
-- Đơn hàng thuộc user/tenant nào?
-- Số tiền vượt hạn mức không?
-- Order đã paid/cancelled chưa?
-- Payment intent có idempotency key hợp lệ?
-- User có bị khóa hoặc vai trò vừa bị rút không?
+- Which user/tenant owns the order?
+- Does the amount exceed limits?
+- Is the order already paid or canceled?
+- Does the payment intent have a valid idempotency key?
+- Was the user locked or their role recently removed?
 
-**Không cache kết luận ALLOW chung theo token cho mọi endpoint và object.** Metadata token và authorization nghiệp vụ là hai lớp khác nhau.
+**Never cache a generic `ALLOW` verdict per token across all endpoints and objects.** Token metadata and business authorization are separate layers.
 
-## 8. Retry, circuit breaker, bulkhead và single-flight
+## 8. Retries, Circuit Breakers, Bulkheads, and Single-Flight
 
-### 8.1. Retry có giới hạn
+### 8.1. Bounded Retries
 
-Chỉ cân nhắc retry với lỗi có thể tạm thời như timeout, `502`/`503`, `429` (nếu còn budget và policy cho phép). Không retry:
+Consider retrying only potentially transient errors like timeouts, `502`/`503`, or `429` (when budget and policy permit). Never retry:
 
 - `active=false`.
-- Introspection `401`/`403` với cùng RS credential sai.
-- `invalid_request` do request form/contract sai.
-- TLS hostname/certificate verification failure.
-- Caller đã hủy hoặc overall deadline hết.
+- Introspection `401`/`403` with the same invalid RS credentials.
+- `invalid_request` from malformed form/contract.
+- TLS hostname/certificate verification failures.
+- Canceled caller or expired overall deadline.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Introspection overall budget: 250ms
 Max attempts: 2
 Attempt 1: <=150ms
-Nếu response transient và còn budget:
-    jitter nhỏ + attempt 2 <= remaining budget
-Ngược lại:
+If transient response and budget remains:
+    small jitter + attempt 2 <= remaining budget
+Otherwise:
     UNAVAILABLE
 ```
 
-**Không có con số retries/timeout bắt buộc từ RFC 7662.** Hệ thống có SLO rất ngắn có thể cần **không retry trong critical path**, thay bằng cache fresh và HA AS.
+**RFC 7662 mandates no specific retry/timeout numbers.** Systems with tight SLOs may allow **zero retries on the critical path**, relying instead on fresh caches and HA ASs.
 
-### 8.2. Circuit breaker
+### 8.2. Circuit Breaker
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Lỗi timeout/5xx vượt ngưỡng
-    Open --> HalfOpen: Hết cooldown
-    HalfOpen --> Closed: Probe thành công
-    HalfOpen --> Open: Probe thất bại
+    Closed --> Open: Timeouts/5xx exceed threshold
+    Open --> HalfOpen: Cooldown elapsed
+    HalfOpen --> Closed: Probe succeeds
+    HalfOpen --> Open: Probe fails
 ```
 
-Khi circuit **Open**, RS nhanh chóng báo dependency unavailable thay vì gửi hàng nghìn requests vào AS đang chết. Half-open giới hạn số probes; tránh thundering herd khi nhiều RS replicas cùng phục hồi.
+When **Open**, the RS fails fast with dependency unavailable instead of slamming thousands of requests into a struggling AS. Half-open caps probe counts; avoid thundering herds when multiple RS replicas recover together.
 
-**Không mở circuit chỉ vì `active=false` tăng**: attacker gửi token rác có thể làm AS trả inactive đúng chuẩn, không phải AS hỏng. Circuit dựa trên lỗi dependency thực, không dựa trên token validation failure.
+**Never open a circuit because `active=false` spikes**: an attacker sending garbage tokens makes the AS return inactive properly, not fail. Circuits track genuine dependency failures, not token validation rejections.
 
-### 8.3. Bulkhead / concurrency limit
+### 8.3. Bulkhead / Concurrency Limit
 
-Giới hạn số introspection requests in-flight, thời gian chờ connection pool và độ dài queue. Nếu limiter đã đầy, không xếp vô hạn. **UNAVAILABLE/fail closed** giúp RS không tự chết vì cạn thread/socket khi AS bị chậm.
+Cap in-flight introspection requests, connection-pool wait times, and queue depth. When full, do not queue endlessly. **UNAVAILABLE/fail closed** prevents the RS from crashing via thread/socket exhaustion during AS slowdowns.
 
-### 8.4. Single-flight
+### 8.4. Single-Flight
 
-Nếu 100 requests cùng mang Token T và cache miss, có thể hợp nhất thành **một introspection call đang chạy** theo token/trust context, các request còn lại đợi trong budget. Phải:
+If 100 concurrent requests present Token T on a cache miss, coalesce them into **one in-flight introspection call** per token/trust context, with remaining requests waiting within budget. Ensure:
 
-- Key theo issuer, RS identity và profile, không chỉ raw token.
-- Giới hạn waiters và timeout; không giữ shared result vô hạn.
-- Không để một waiter cancel cả shared call khi còn waiter hợp lệ.
-- Với mỗi request, **vẫn kiểm owner/tenant/business authorization riêng**.
+- Key by issuer, RS identity, and profile—not just raw token.
+- Bound waiters and timeouts; never retain shared results indefinitely.
+- Never let one canceled waiter abort the shared call while valid waiters remain.
+- For each request, **still enforce owner/tenant/business authorization individually**.
 
-## 9. Java pseudocode: ba outcome tại phía RS
+## 9. Java Pseudocode: Three Outcomes at the RS
 
-Các class sau là **abstraction minh họa**, không phải Spring Security API có sẵn. Mục tiêu là tránh hàm `boolean isValid()` che mất sự khác nhau giữa inactive và unavailable.
+The classes below are **illustrative abstractions**, not built-in Spring Security APIs. The goal is avoiding a `boolean isValid()` method that obscures the difference between inactive and unavailable.
 
 ```java
 sealed interface IntrospectionOutcome {
@@ -486,7 +486,7 @@ IntrospectionOutcome evaluateToken(
         context.expectedIssuer(), context.resourceServerId()
     );
 
-    // Cache phải được tạo từ AS response đã verify.
+    // Cache must be populated only from verified AS responses.
     Optional<VerifiedTokenMetadata> cached =
         cache.getFreshPositive(cfg.id(), context, rawToken);
     if (cached.isPresent()) {
@@ -507,8 +507,8 @@ IntrospectionOutcome evaluateToken(
     }
 
     try {
-        // Post qua fixed HTTPS endpoint, RS client auth,
-        // timeout toàn bộ, body-size limit, không log raw token.
+        // POST to fixed HTTPS endpoint, RS client auth,
+        // overall timeout, body-size limit, no raw token logging.
         IntrospectionResponse response = introspectionClient.call(
             cfg, rawToken, budget
         );
@@ -536,9 +536,9 @@ IntrospectionOutcome evaluateToken(
 }
 ```
 
-**Mã trên là pseudocode có chủ đích**, không triển khai full HTTP client, negative cache invalidation, client authentication, retry, single-flight, lock/atomics và metrics. Trong production phải phân biệt **metadata invalid vì token sai** với **response malformed/trust failure**, không để một exception chung làm token trở thành active.
+**This code is intentionally pseudocode**, omitting full HTTP client mechanics, negative-cache invalidation, client authentication, retries, single-flight, locks/atomics, and metrics. In production, distinguish **invalid metadata due to bad token** from **malformed responses/trust failures**, never letting a generic exception treat the token as active.
 
-### 9.1. Resource server dùng outcome để quyết định
+### 9.1. Resource Server Using the Outcome to Decide
 
 ```java
 ApiResponse createPayment(
@@ -554,7 +554,7 @@ ApiResponse createPayment(
         return unauthorizedBearer("invalid_token");
     }
     if (result instanceof IntrospectionOutcome.Unavailable) {
-        // Không side effect khi chưa xác minh được.
+        // Zero side effects when verification cannot complete.
         return serviceUnavailable("Authorization temporarily unavailable");
     }
 
@@ -577,9 +577,9 @@ ApiResponse createPayment(
 }
 ```
 
-Trong thiết kế thực, authorization middleware/filter nên kiểm token/proof **trước khi gọi business handler**, để không có đường code khác bỏ qua kiểm tra. `senderProofVerifier` có thể cần HTTP request method, URI, DPoP proof hoặc certificate của kết nối, không thể chỉ dựa vào metadata từ cache.
+In real designs, authorization middleware/filters check tokens/proofs **before business handlers run**, ensuring no alternate code path bypasses checks. `senderProofVerifier` needs the HTTP method, URI, DPoP proof, or connection certificate, never relying solely on cached metadata.
 
-## 10. Java pseudocode: HTTP client có overall deadline
+## 10. Java Pseudocode: HTTP Client with Overall Deadline
 
 ```java
 IntrospectionResponse introspectWithBudget(
@@ -636,78 +636,78 @@ IntrospectionResponse introspectWithBudget(
 }
 ```
 
-**Những điều pseudocode chưa tự bảo đảm:**
+**What this pseudocode does not automatically guarantee:**
 
-1. HTTPS endpoint **phải cố định từ AS/issuer đã tin**, không lấy từ JWT `iss` chưa verify hoặc user query (SSRF, token exfiltration).
-2. RS phải xác thực theo AS contract; không gửi credential sang host khác khi nhận HTTP 302.
-3. TLS certificate, hostname, trust chain phải được xác minh; **không hạ cấp HTTP** khi TLS lỗi.
-4. Overall deadline bao phủ pool acquisition, connect, TLS, read, retry và jitter; không được đặt lại từ đầu mỗi lần retry.
-5. HTTP client phải hủy I/O khi caller cancel, không tạo request treo phía sau.
-6. Parser kiểm content/JSON size và `active` boolean, không ép chuỗi thành truthy.
-7. `Retry-After` nếu có chỉ được dùng theo chính sách, không vượt deadline.
-8. Không retry lỗi client auth `401`/`403`, request `400` hoặc response `active=false` như lỗi mạng.
-9. Không log `Authorization` header, raw bearer token, form body hoặc response nhạy cảm.
+1. The HTTPS endpoint **must be fixed from a trusted AS/issuer**, never taken from an unverified JWT `iss` or user query (SSRF, token exfiltration).
+2. The RS must authenticate per AS contract; never forward credentials to another host on HTTP 302.
+3. TLS certificate, hostname, and trust chain must be verified; **never downgrade to HTTP** on TLS errors.
+4. The overall deadline spans pool acquisition, connect, TLS, read, retries, and jitter; never reset it from scratch on each retry.
+5. The HTTP client must cancel I/O when the caller cancels, avoiding orphaned background requests.
+6. The parser enforces content/JSON size limits and boolean `active`, never coercing strings to truthy.
+7. `Retry-After`, if honored, applies only per policy and never past the deadline.
+8. Never retry client auth errors (`401`/`403`), bad requests (`400`), or `active=false` responses as network errors.
+9. Never log `Authorization` headers, raw bearer tokens, form bodies, or sensitive responses.
 
-## 11. JWT access token: fallback local verification có thật sự an toàn?
+## 11. JWT Access Tokens: Is Local Verification Fallback Truly Safe?
 
-Một **JWT access token** có thể được RS xác minh offline nếu AS và RS đã thiết kế mô hình tin cậy này. Đó là một verifier **khác introspection**, không phải quyền đặc biệt xuất hiện khi AS timeout.
+A **JWT access token** can be verified offline by the RS if AS and RS designed that trust model beforehand. It is a **verifier distinct from introspection**, not an emergency privilege invented during an AS timeout.
 
-### 11.1. Các điều kiện bắt buộc
+### 11.1. Mandatory Conditions
 
-RS cần biết trước:
+The RS must know in advance:
 
-- **Issuer được tin:** `iss` phải khớp chính xác issuer trong cấu hình đáng tin.
-- **Khóa ký được tin:** JWKS/keys đến từ issuer registration được xác minh, không từ URI tùy ý trong token.
-- **Thuật toán được phép:** JOSE `alg` nằm trong allowlist, chữ ký hợp lệ, không algorithm confusion.
-- **Token type/profile:** JWT là access token theo profile RS chấp nhận (ví dụ RFC 9068), không phải OIDC ID token, client assertion hay DPoP proof.
-- **Audience và scope:** `aud` chứa logical resource của RS và `scope` cho phép hành động cụ thể.
-- **Lifetime:** `exp` chưa qua; `nbf`/`iat`/clock skew áp dụng đúng chính sách.
-- **Sender constraint:** `cnf`, DPoP hoặc mTLS được thực thi nếu token bound với sender.
-- **Revocation policy:** business chấp nhận độ trễ revoke của JWT offline hoặc có check trạng thái bổ sung.
+- **Trusted issuer:** `iss` must exactly match a trusted configured issuer.
+- **Trusted signing keys:** JWKS/keys originate from verified issuer registration, not arbitrary URLs in the token.
+- **Allowed algorithms:** JOSE `alg` is allowlisted and signature valid, preventing algorithm confusion.
+- **Token type/profile:** JWT is an access token matching an accepted RS profile (e.g., RFC 9068), not an OIDC ID token, client assertion, or DPoP proof.
+- **Audience and scope:** `aud` contains the RS's logical resource and `scope` permits the specific action.
+- **Lifetime:** `exp` has not passed; `nbf`/`iat`/clock skew enforced per policy.
+- **Sender constraint:** `cnf`, DPoP, or mTLS enforced if the token is sender-bound.
+- **Revocation policy:** business tolerates offline JWT revocation lag or supplements with state checks.
 
-**Không phải JWT nào cũng dùng `typ=at+jwt`** nếu tổ chức còn hỗ trợ profile legacy; khi đó phải có **validator và policy rõ cho từng profile**, không đơn giản tắt hết type checking để «hỗ trợ JWT».
+**Not every JWT uses `typ=at+jwt`** if an organization supports legacy profiles; in that case, maintain **explicit validators and policies per profile** rather than disabling type checking to "support JWT."
 
-### 11.2. Sơ đồ lựa chọn
+### 11.2. Selection Flowchart
 
 ```mermaid
 flowchart TD
-    A["RS nhận bearer token"] --> B{"Có profile JWT access token được cấu hình?"}
-    B -->|Không| C["Dùng introspection / fresh cache phù hợp"]
-    B -->|Có| D{"Token có đúng profile/issuer/alg/key không?"}
-    D -->|Không| REJECT["Từ chối token"]
-    D -->|Có| E{"Signature + aud + exp + scope + binding hợp lệ?"}
-    E -->|Không| REJECT
-    E -->|Có| F{"Endpoint yêu cầu online revocation check?"}
-    F -->|Có| C
-    F -->|Không| G["Tiếp tục authorization business"]
-    C --> H{"AS/cached proof trả kết luận đáng tin?"}
-    H -->|Có| I["Kiểm metadata và resource authorization"]
-    H -->|Không| UNAVAIL["Fail closed / 503"]
+    A["RS receives bearer token"] --> B{"JWT access token profile configured?"}
+    B -->|No| C["Use introspection / suitable fresh cache"]
+    B -->|Yes| D{"Token matches valid profile/issuer/alg/key?"}
+    D -->|No| REJECT["Reject token"]
+    D -->|Yes| E{"Signature + aud + exp + scope + binding valid?"}
+    E -->|No| REJECT
+    E -->|Yes| F{"Endpoint requires online revocation check?"}
+    F -->|Yes| C
+    F -->|No| G["Proceed to business authorization"]
+    C --> H{"AS/cached proof yields trusted verdict?"}
+    H -->|Yes| I["Check metadata and resource authorization"]
+    H -->|No| UNAVAIL["Fail closed / 503"]
 ```
 
-### 11.3. Điều không được làm
+### 11.3. What Must Never Be Done
 
 ```java
-// SAI: thấy 3 segment thì coi như JWT hợp lệ.
+// WRONG: seeing 3 segments is treated as a valid JWT.
 if (introspectionTimeout) {
     return rawToken.split("\\.").length == 3;
 }
 ```
 
-**Decode Base64URL không kiểm chữ ký.** Một JWT giả có thể chứa `{"scope":"admin:*","aud":"payments-api"}` trong payload; bất kỳ ai cũng tự tạo chuỗi này nếu validator chỉ parse JSON.
+**Base64URL decoding checks no signature.** A forged JWT can carry `{"scope":"admin:*","aud":"payments-api"}` in its payload; anyone can craft that string if a validator merely parses JSON.
 
-Một lỗi khác:
+Another bug:
 
 ```java
-// SAI: tin jku do attacker gửi để chọn key.
+// WRONG: trusting attacker-supplied jku to select key.
 URL keyUrl = jwt.header().getJku();
 PublicKey key = downloadFromArbitraryUrl(keyUrl);
 return verifySignature(jwt, key);
 ```
 
-Làm vậy có thể tạo SSRF hoặc để attacker đưa public key của chính mình rồi ký token giả. **Key resolver** phải giới hạn issuer/JWKS và `kid` vào tập khóa đã đăng ký/trusted; `kid` chỉ là gợi ý chọn key.
+This causes SSRF or lets an attacker supply their own public key to sign forged tokens. **Key resolvers** must restrict issuers/JWKS and `kid` to registered/trusted key sets; `kid` is only a lookup hint.
 
-### 11.4. Java pseudocode xác minh offline
+### 11.4. Offline Verification Java Pseudocode
 
 ```java
 VerifiedAccessToken verifyConfiguredJwtAccessToken(
@@ -737,211 +737,211 @@ VerifiedAccessToken verifyConfiguredJwtAccessToken(
 }
 ```
 
-Đây là **pseudocode**, chưa có đầy đủ skew, `cnf` và claims validation theo profile. Nếu sender-bound, RS phải xác minh DPoP/mTLS request proof riêng. Đặc biệt, kết quả `verifyConfiguredJwtAccessToken` là **valid theo những gì có thể xác minh offline**, không tự chứng minh **AS hiện chưa revoke grant**.
+This is **pseudocode**, omitting full skew, `cnf`, and profile-specific claim validation. If sender-bound, the RS must verify DPoP/mTLS request proofs separately. Crucially, `verifyConfiguredJwtAccessToken` confirms only **validity within what can be verified offline**, not that **the AS has not revoked the grant**.
 
-### 11.5. Revocation gap của JWT offline
+### 11.5. Revocation Gap of Offline JWTs
 
 ```text
-09:00  AS phát JWT T, exp=09:15
-09:05  Admin revoke grant
-09:06  Introspection endpoint timeout
-09:07  RS chỉ verify JWT signature/exp
+09:00  AS issues JWT T, exp=09:15
+09:05  Admin revokes grant
+09:06  Introspection endpoint times out
+09:07  RS verifies only JWT signature/exp
 ```
 
-Nếu RS cho phép JWT offline và không có denylist/online revocation, T **có thể tiếp tục được nhận đến `exp`**. Nếu policy của API thanh toán yêu cầu revoke gần tức thì thì signature/expiry đúng **vẫn không đủ**, và RS phải **fail closed** khi không lấy được trạng thái online.
+If the RS allows offline JWTs without denylists/online revocation, T **may continue working until `exp`**. If the payment API's policy demands near-instant revocation, valid signature/expiry **are still insufficient**, and the RS must **fail closed** when online state is unreachable.
 
-Không gọi đây là «fallback đã xác nhận `active=true`»: đó là **một mức bằng chứng khác** và cần chấp nhận rủi ro riêng.
+Never call this "fallback confirmed `active=true`": it is **a different level of evidence** requiring its own risk acceptance.
 
-## 12. Opaque token: không có cách tự decode để thoát timeout
+## 12. Opaque Tokens: No Way to Self-Decode Out of a Timeout
 
-Opaque token có thể là chuỗi ngẫu nhiên chỉ AS hiểu:
+An opaque token may be a random string understood only by the AS:
 
 ```text
 access_token = "Yq5u-...opaque...F9"
 ```
 
-RS **không thể** biết subject, audience, scope, expiry hoặc revocation bằng cách:
+The RS **cannot** learn subject, audience, scope, expiry, or revocation by:
 
-- Parse prefix, regex hoặc Base64.
-- Kiểm độ dài hoặc entropy của chuỗi.
-- So sánh với format của JWT.
-- Tin header `X-User-ID` hay `X-Scope` do client tự gửi.
-- Gọi introspection endpoint của một issuer đoán từ text token.
+- Parsing prefixes, regexes, or Base64.
+- Measuring string length or entropy.
+- Comparing against JWT formats.
+- Trusting client-sent `X-User-ID` or `X-Scope` headers.
+- Calling an introspection endpoint for an issuer guessed from the token text.
 
-Nếu RS cần online introspection mà không có cache fresh/trusted backup, **timeout phải dẫn đến fail closed**.
+If the RS requires online introspection without a fresh cache/trusted backup, **timeouts must fail closed**.
 
-### 12.1. Một service nội bộ có thể xác minh opaque token từ replica DB?
+### 12.1. Can an Internal Service Verify Opaque Tokens Against a DB Replica?
 
-Có thể nếu đó là **một verifier được thiết kế chính thức**, có quyền truy cập state và quy tắc tương đương AS. Cần kiểm:
+Possible if it is an **officially designed verifier** with equivalent state access and AS rules. Verify:
 
-- Token handle có được lưu dưới dạng HMAC/hash hoặc reference an toàn?
-- Replica có đủ current status, scope, issuer, client, resource binding và expiry?
-- Revocation và consent changes được đồng bộ trong SLA?
-- Có kiểm caller/RS identity trước khi trả metadata?
-- Bảo vệ DB snapshot/cache khỏi đọc chéo tenant?
+- Are token handles stored via HMAC/hash or secure references?
+- Does the replica hold current status, scopes, issuer, client, resource binding, and expiry?
+- Are revocations and consent changes replicated within SLA?
+- Is caller/RS identity verified before returning metadata?
+- Are DB snapshots/caches protected against cross-tenant reads?
 
-**Không đọc một bảng bất kỳ rồi suy active từ việc «có hàng tồn tại».** Row có thể là grant bị revoke, token đã tiêu thụ, refresh token chứ không phải access token, hoặc chỉ là audit history.
+**Never query an arbitrary table and infer active just because "a row exists."** The row might be a revoked grant, consumed token, refresh token rather than access token, or audit history.
 
-### 12.2. Dự phòng introspection trong cùng AS
+### 12.2. Introspection Redundancy Within the Same AS
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ```text
 payments-api
   |
   +-- Introspection AS region-A
   |
-  +-- Khi region-A unavailable:
+  +-- When region-A unavailable:
         Introspection AS region-B
         (fixed endpoint, same AS issuer, same policy,
          trusted RS client authentication, bounded revoke lag)
 ```
 
-Failover có thể giảm downtime nếu:
+Failover reduces downtime only when:
 
-1. Endpoint B được **cấu hình trước**, không do raw token hay HTTP redirect tự đề xuất.
-2. B thuộc **trust domain được AS cho phép**, xác thực RS đúng.
-3. Cùng token/grant state hoặc replication consistency đủ mới.
-4. Tổng thời gian failover **không vượt deadline**.
-5. RS có circuit breaker/rate limit, tránh đẩy toàn bộ tải từ vùng A sang B đến mức B cũng chết.
+1. Endpoint B is **preconfigured**, never suggested by raw tokens or HTTP redirects.
+2. B belongs to an **AS-authorized trust domain** and properly authenticates the RS.
+3. Same token/grant state or replication consistency is sufficiently fresh.
+4. Total failover time **stays within deadline**.
+5. The RS enforces circuit breakers/rate limits so shifting all load from A does not knock B down too.
 
-**Nếu B chậm đồng bộ revoke 30 giây**, một token vừa bị thu hồi có thể vẫn được đánh giá active ở B. Đây là vấn đề security SLA, không thể chỉ nhìn `HTTP 200`.
+**If B lags 30 seconds on revocation sync**, a recently revoked token can still evaluate active at B. This is a security SLA problem, not solved merely by observing `HTTP 200`.
 
-### 12.3. Không thử nhiều issuer cho tới khi được active
+### 12.3. Never Probe Multiple Issuers Until One Returns Active
 
-Một RS hỗ trợ AS-A và AS-B **không được gửi raw bearer token tới tất cả introspection endpoints** chỉ để tìm nơi trả `active=true`. Việc đó có thể làm lộ token của user/client cho provider không liên quan.
+An RS supporting AS-A and AS-B **must never send the raw bearer token to all introspection endpoints** just to find whichever returns `active=true`. Doing so leaks user/client tokens to unrelated providers.
 
-Chọn AS theo **route, tenant, client registration hoặc issuer binding đã được tin**, không dựa vào `iss` decoded chưa verify hoặc một query do caller nhập. Nếu không xác định được AS đáng tin, **không introspect ở nơi tùy ý**.
+Select the AS by **trusted route, tenant, client registration, or issuer binding**, never from an unverified decoded `iss` or caller-supplied query. If no trusted AS can be determined, **never introspect at an arbitrary host**.
 
-## 13. Sender-constrained token vẫn cần proof ở mỗi request
+## 13. Sender-Constrained Tokens Still Need Per-Request Proof
 
-Introspection trả `active=true` không biến token thành an toàn trước replay. Với bearer token thuần, người nắm được chuỗi token có thể thử trình nó tại đúng audience trong thời gian token còn hiệu lực.
+Introspection returning `active=true` does not make a token replay-proof. With plain bearer tokens, anyone holding the string can try presenting it to the matching audience while the token remains valid.
 
 ### 13.1. DPoP
 
-**DPoP (RFC 9449)** ràng buộc access token với public key của sender và yêu cầu proof JWT theo method/URI, thời gian, `jti`, `ath` và nonce khi áp dụng.
+**DPoP (RFC 9449)** binds access tokens to the sender's public key and requires a proof JWT matching method/URI, time, `jti`, `ath`, and nonce where applicable.
 
-Nếu introspection trả dữ liệu confirmation `cnf`/`jkt` theo profile, RS vẫn phải:
+Even if introspection returns `cnf`/`jkt` confirmation data per profile, the RS must still:
 
-1. Kiểm chữ ký DPoP proof bằng public key của caller.
-2. Kiểm `htm` và `htu` đúng HTTP request hiện tại.
-3. Kiểm `iat`, nonce, `jti` chống replay.
-4. Kiểm `ath`/hash token theo profile khi có.
-5. So khớp thumbprint/binding với token.
+1. Verify the DPoP proof signature with the caller's public key.
+2. Check `htm` and `htu` match the current HTTP request.
+3. Check `iat`, nonce, and `jti` anti-replay.
+4. Check `ath`/token hash per profile when present.
+5. Match thumbprint/binding against the token.
 
-**Không cache «DPoP proof đã đúng lần trước» rồi coi mọi request tiếp theo đều được phép.** Cache token metadata chỉ tiết kiệm lời gọi AS; proof mỗi request là một phần khác của trust model.
+**Never cache "DPoP proof passed last time" and treat all subsequent requests as allowed.** Token metadata caching saves AS calls only; per-request proof is a separate pillar of the trust model.
 
-### 13.2. mTLS-bound access token
+### 13.2. mTLS-Bound Access Tokens
 
-Với **RFC 8705**, token có thể gắn với certificate. RS phải xác minh connection/key possession tại TLS boundary và so token `cnf` với certificate được kiểm.
+Under **RFC 8705**, tokens can be bound to certificates. The RS must verify connection/key possession at the TLS boundary and match the token's `cnf` against the verified certificate.
 
-Khi gateway terminate TLS, một header `X-Client-Cert` do Internet client tự khai **không là bằng chứng**. Gateway phải xác minh certificate và truyền context qua kênh nội bộ có chứng thực, không cho backend bị gọi trực tiếp bằng header giả.
+When a gateway terminates TLS, a client-supplied `X-Client-Cert` header from the Internet **is not evidence**. The gateway must verify the certificate and pass context over an authenticated internal channel, preventing direct backend calls with spoofed headers.
 
-### 13.3. Timeout không được loại bỏ sender constraint
+### 13.3. Timeouts Never Waive Sender Constraints
 
-Ví dụ token đã được cache fresh nhưng DPoP proof lần này thiếu: RS vẫn từ chối. **Đang outage AS không phải lý do bỏ DPoP/mTLS**, tương tự không phải lý do bỏ kiểm scope hay tenant.
+For example, if a token is freshly cached yet this request omits its DPoP proof: the RS still rejects. **An AS outage is no reason to skip DPoP/mTLS**, just as it is no reason to skip scope or tenant checks.
 
-## 14. Introspection endpoint và OAuth token endpoint là hai dependency khác nhau
+## 14. The Introspection Endpoint and OAuth Token Endpoint Are Separate Dependencies
 
-AS thường vận hành:
+An AS typically operates:
 
-| Endpoint | Công dụng | Không nên suy |
+| Endpoint | Purpose | Must Not Infer |
 | --- | --- | --- |
-| `/authorize` | Login/consent, authorization response | Không chứng minh /introspect đang khỏe |
-| `/token` | Cấp/refresh/trao đổi token | Không đồng nghĩa introspection sẵn sàng |
-| `/introspect` | Trạng thái token và metadata cho authorized caller | Không phát token mới |
-| `/revoke` | Yêu cầu thu hồi credential/token/grant theo policy | Không bảo đảm JWT offline ngừng ngay |
-| `/.well-known/...` | Metadata/discovery của OP/AS | Không là kênh introspection status |
+| `/authorize` | Login/consent, authorization responses | Does not prove `/introspect` is healthy |
+| `/token` | Issue/refresh/exchange tokens | Does not mean introspection is available |
+| `/introspect` | Token state and metadata for authorized callers | Does not issue new tokens |
+| `/revoke` | Request credential/token/grant revocation per policy | Does not guarantee offline JWTs stop instantly |
+| `/.well-known/...` | OP/AS metadata/discovery | Not an introspection status channel |
 
-**Không tự dùng refresh token grant để «kiểm token hiện tại».** Refresh token grant tạo một giao dịch token issuance khác, có client binding và quyền riêng. Khi introspection timeout, client gửi request refresh hàng loạt có thể làm token endpoint quá tải, chưa kể refresh token rotation/reuse detection có thể khiến retry không đúng phá token family.
+**Never use the refresh token grant to "check the current token."** Refresh token grants trigger a separate token-issuance transaction with different client bindings and privileges. When introspection times out, flooding `/token` with refreshes can overload it, and refresh token rotation/reuse detection can break token families on improper retries.
 
-### 14.1. OAuth/OIDC và ID token không thay introspection access token
+### 14.1. OAuth/OIDC and ID Tokens Do Not Replace Access Token Introspection
 
-Trong OIDC:
+In OIDC:
 
-- **ID token** chứng minh Authentication Event cho RP, `aud` thường là `client_id`.
-- **Access token** dành cho RS/API, có audience/scope phù hợp.
-- **Refresh token** dùng tại AS/token endpoint để xin token mới theo grant.
+- **ID tokens** prove an Authentication Event to the RP; `aud` is normally `client_id`.
+- **Access tokens** target the RS/API with appropriate audience/scopes.
+- **Refresh tokens** go to the AS `/token` endpoint to obtain new tokens under a grant.
 
-**Không fallback từ opaque access token introspection timeout bằng cách xác minh một ID token cùng user**. ID token hợp lệ không chứng minh client có scope gọi `payments-api` hay grant chưa bị revoke. Tương tự, refresh token chưa hết hạn không làm access token cũ tự active.
+**Never fall back from an opaque access token introspection timeout by verifying an ID token for the same user.** A valid ID token does not prove the client holds scope for `payments-api` or that the grant was not revoked. Likewise, an unexpired refresh token does not make an old access token active.
 
-## 15. Vòng đời token và sự thay đổi trạng thái khi outage
+## 15. Token Lifecycle and State Changes During Outages
 
-| Sự kiện | AS biết gì? | RS biết gì nếu introspection unavailable? |
+| Event | What Does AS Know? | What Does RS Know If Introspection Is Unavailable? |
 | --- | --- | --- |
-| Access token vừa được phát | Issuer/grant, audience, scope, expiry | Chỉ biết nếu có response/cache/JWT verification phù hợp |
-| Access token hết `exp` | Token đã hết hiệu lực theo thời gian | Nếu metadata fresh/JWT đủ tin, có thể tự reject |
-| User revoke grant | Grant/token family không còn hiệu lực theo policy | Có thể **không biết** nếu chỉ cache hoặc JWT offline |
-| Refresh token bị rotate | Token cũ đã tiêu thụ, có thể dùng phát hiện replay | Không tự nói access token hiện tại còn hay đã revoke |
-| Consent bị rút | AS phải ngừng grant mới và áp dụng revocation policy | Cache có thể stale, phụ thuộc propagation |
-| Client bị disabled | AS có thể ngừng cấp token mới / đánh dấu inactive theo policy | Không nên suy tác động lên mọi token đã phát nếu thiếu contract |
-| Sender key bị compromise | Credential sender có nguy cơ dùng trái phép | Need sender proof, revoke/denylist/policy phù hợp |
+| Access token newly minted | Issuer/grant, audience, scope, expiry | Known only via suitable response/cache/JWT verification |
+| Access token past `exp` | Expired by clock | If metadata fresh/JWT trusted, RS can self-reject |
+| User revokes grant | Grant/token family invalid per policy | May be **unknown** with cache-only or offline JWTs |
+| Refresh token rotated | Old token consumed; usable for replay detection | Does not indicate whether current access token is active or revoked |
+| Consent withdrawn | AS stops new grants and applies revocation policy | Caches may be stale depending on propagation |
+| Client disabled | AS stops new issuance / marks inactive per policy | Do not assume effect on issued tokens without contract |
+| Sender key compromised | Sender credential at risk of misuse | Need sender proof, revocation/denylist/policy |
 
-**Không có quy tắc chung «revoke client secret tức thì revoke tất cả JWT đã phát».** Việc khóa OAuth client authentication có thể chặn việc xin token mới, nhưng JWT access token đã phát vẫn có `exp` và behavior RS riêng.
+**There is no universal rule that "revoking a client secret instantly revokes all issued JWTs."** Disabling OAuth client authentication blocks minting new tokens, while existing JWT access tokens keep their `exp` and RS behavior.
 
-### 15.1. Cache freshness là một phần của yêu cầu thu hồi
+### 15.1. Cache Freshness Is Part of Revocation Requirements
 
-Giả sử yêu cầu business là «sau khi admin revoke, tối đa 5 giây sau RS phải chặn quyền». Khi đó:
+Suppose the business requirement is "after an admin revokes access, the RS must block within at most 5 seconds." Then:
 
-- Positive cache TTL 60 giây **không thể** tự đáp ứng SLA 5 giây nếu không có invalidation đủ tin.
-- Secondary AS replication lag 20 giây cũng có thể làm SLA không đạt.
-- JWT offline TTL 15 phút không có denylist/online check không đáp ứng near-real-time revocation.
-- Có thể cần push revoke event, online authorization/introspection, TTL rất ngắn hoặc thiết kế khác.
+- A 60-second positive cache TTL **cannot** meet a 5-second SLA without reliable invalidation.
+- A 20-second secondary AS replication lag also breaks the SLA.
+- A 15-minute offline JWT TTL without denylists/online checks cannot meet near-real-time revocation.
+- You need push revocation events, online authorization/introspection, very short TTLs, or a different architecture.
 
-**SLA revocation phải được đo**, không chỉ ghi chú «token có hỗ trợ revoke».
+**Revocation SLAs must be measured**, not merely documented as "tokens support revocation."
 
-## 16. Bảo vệ tính sẵn sàng của hệ thống
+## 16. Protecting System Availability
 
-### 16.1. Health checks và readiness
+### 16.1. Health Checks and Readiness
 
-Nếu mỗi RS health probe đều gọi introspection thì khi AS chập chờn, cả cụm RS có thể bị load balancer đánh dấu unhealthy cùng lúc, dù phần business/public vẫn hoạt động. Cần phân biệt:
+If every RS health probe calls introspection, an AS hiccup causes the load balancer to mark the entire RS fleet unhealthy simultaneously, even if public/business parts work. Separate:
 
-- **Liveness:** process RS còn hoạt động; không phụ thuộc mọi lần introspection.
-- **Readiness:** các endpoint được đưa vào phục vụ có còn đáp ứng cam kết hay không, theo thiết kế dependency.
-- **Dependency health:** AS introspection latency/error/circuit state đo riêng.
-- **Synthetic test:** có thể dùng test token và đường kiểm an toàn, **không log raw credential**, không tạo tải lớn.
+- **Liveness:** RS process is alive; independent of every introspection call.
+- **Readiness:** served endpoints can still meet commitments per dependency design.
+- **Dependency health:** AS introspection latency/errors/circuit state measured separately.
+- **Synthetic tests:** can use test tokens and safe paths **without logging raw credentials** or adding heavy load.
 
-Không khởi động lại mọi pod RS chỉ vì AS outage. Restart có thể xóa cache fresh, đóng connections đang khỏe và tạo thundering herd.
+Never restart all RS pods just because the AS has an outage. Restarts flush fresh caches, close healthy connections, and trigger thundering herds.
 
-### 16.2. Đừng mở circuit vì token invalid nhiều
+### 16.2. Do Not Open the Circuit Because Invalid Tokens Spike
 
-`active=false` tăng mạnh có thể do attacker gửi token rác, chứ **không phải AS lỗi**. Mở circuit khi active=false tăng khiến token hợp lệ cũng không còn được kiểm — một dạng denial-of-service do người ngoài kích hoạt.
+A spike in `active=false` may reflect an attacker probing junk tokens, **not an AS outage**. Opening the circuit on rising `active=false` blocks valid tokens from verification — an externally triggered denial of service.
 
-Phân biệt:
+Distinguish:
 
 ```text
 Dependency failure signals:
-  AS 5xx/429 theo policy, timeout, TLS/connect errors, malformed response
+  AS 5xx/429 per policy, timeouts, TLS/connect errors, malformed responses
 
 Token invalid signals:
-  AS trả đúng 200 {"active":false}
-  RS kiểm issuer/audience/scope/expiry và từ chối
+  AS properly returns 200 {"active":false}
+  RS checks issuer/audience/scope/expiry and rejects
 ```
 
-### 16.3. Đừng để API tự queue vô hạn
+### 16.3. Never Queue API Requests Indefinitely
 
-Khi introspection chậm 2 giây, 500 concurrent requests có thể chiếm toàn bộ HTTP worker pool. Bulkhead, short overall deadline, circuit breaker, load shedding và fresh cache policy bảo vệ RS khỏi cạn tài nguyên. Một `503` nhanh có thể an toàn hơn việc giữ tất cả requests cho đến khi process chết.
+When introspection slows to 2 seconds, 500 concurrent requests can exhaust the HTTP worker pool. Bulkheads, short overall deadlines, circuit breakers, load shedding, and fresh cache policies keep the RS from crashing. A fast `503` is safer than hanging all requests until process failure.
 
-## 17. Observability, tracing và bảo vệ dữ liệu
+## 17. Observability, Tracing, and Data Protection
 
-| Metric/log | Câu hỏi cần trả lời |
+| Metric/Log | Question to Answer |
 | --- | --- |
-| `introspection_requests_total{result}` | ACTIVE/INACTIVE/UNAVAILABLE chiếm tỷ lệ bao nhiêu? |
-| `introspection_latency_ms` hoặc histogram | p50/p95/p99, timeout budget hợp lý chưa? |
-| `introspection_timeout_total{stage}` | Pool/DNS/connect/TLS/read/overall đang lỗi? |
-| `introspection_http_errors{status}` | 401/403 config hay AS 5xx/429? |
-| `introspection_cache_hit_total{type}` | Fresh positive/negative hit, miss và stale rejection? |
-| `introspection_cache_age_seconds` | Độ mới response và rủi ro stale? |
-| `introspection_circuit_state` | Circuit CLOSED/OPEN/HALF_OPEN ở issuer nào? |
-| `introspection_bulkhead_reject_total` | Concurrency budget đã bão hòa? |
-| `introspection_retry_total` | Retry amplification khi AS lỗi? |
-| `protected_api_auth_dependency_503_total` | Business impact trực tiếp của outage? |
-| `token_revoke_propagation_lag_seconds` | Từ revoke tới RS bắt đầu từ chối là bao lâu? |
-| `sender_proof_replay_rejected_total` | DPoP/mTLS/replay protections có vấn đề? |
+| `introspection_requests_total{result}` | Share of `ACTIVE`/`INACTIVE`/`UNAVAILABLE`? |
+| `introspection_latency_ms` or histogram | p50/p95/p99; are timeout budgets realistic? |
+| `introspection_timeout_total{stage}` | Failing in pool/DNS/connect/TLS/read/overall? |
+| `introspection_http_errors{status}` | 401/403 config error or AS 5xx/429? |
+| `introspection_cache_hit_total{type}` | Fresh positive/negative hits, misses, stale rejections? |
+| `introspection_cache_age_seconds` | Response freshness and stale risk? |
+| `introspection_circuit_state` | Circuit CLOSED/OPEN/HALF_OPEN per issuer? |
+| `introspection_bulkhead_reject_total` | Concurrency budget saturated? |
+| `introspection_retry_total` | Retry amplification during AS errors? |
+| `protected_api_auth_dependency_503_total` | Direct business impact of outage? |
+| `token_revoke_propagation_lag_seconds` | Time from revoke to RS rejection? |
+| `sender_proof_replay_rejected_total` | Issues with DPoP/mTLS/replay protections? |
 
-**Không log:** raw access token, refresh token, ID token, client secret, `Authorization` Basic, introspection body hoặc response có thông tin user nhạy cảm. Nếu cần correlation, dùng request ID và token fingerprint HMAC trong log phân quyền/retention phù hợp.
+**Never log:** raw access tokens, refresh tokens, ID tokens, client secrets, `Authorization` Basic headers, introspection bodies, or responses carrying sensitive user data. When correlation is required, use request IDs and HMAC token fingerprints in access-controlled, retention-bounded logs.
 
-### 17.1. Tách latency RS và AS
+### 17.1. Separating RS and AS Latency
 
 ```text
 API response latency
@@ -954,35 +954,35 @@ API response latency
   + serialization
 ```
 
-Nếu p99 API tăng do pool acquisition, chỉ scale AS chưa chắc giải quyết. Nếu AS xử lý chậm vì DB grant lock, tăng timeout có thể che triệu chứng nhưng làm request pool ở RS cạn.
+If API p99 rises due to pool acquisition, scaling the AS alone will not fix it. If the AS stalls on grant DB locks, raising timeouts hides symptoms while draining RS request pools.
 
-## 18. Chính sách fallback khác nhau theo độ nhạy cảm
+## 18. Tailoring Fallback Policies by Sensitivity
 
-| Nhóm API | Ví dụ | Khi không xác minh được token |
+| API Tier | Example | When Token Cannot Be Verified |
 | --- | --- | --- |
-| Public | Public docs, health status công khai | Có thể phục vụ **không dựa vào token** |
-| Đọc thông tin cá nhân | Xem lịch riêng | Mặc định fail closed; fresh cache ngắn theo policy |
-| Xuất dữ liệu nhạy cảm | Export hồ sơ hoặc dữ liệu tài chính | Fail closed, revocation freshness chặt |
-| Thay đổi business state | Tạo đơn, sửa thông tin liên hệ | Fail closed; idempotency và owner checks |
-| Thanh toán/hoàn tiền | `POST /payments`, refund | Fail closed, không stale-grace mặc định |
-| Quản trị phân quyền | Tạo API key, đổi role | Fail closed, thường cần live authorization |
+| Public | Public docs, public health status | Can serve **without relying on tokens** |
+| Read personal info | View private calendar | Fail closed by default; short fresh cache per policy |
+| Export sensitive data | Export records or financial data | Fail closed, tight revocation freshness |
+| Mutate business state | Create order, update contact info | Fail closed; idempotency and owner checks |
+| Payments/refunds | `POST /payments`, refunds | Fail closed, no stale-grace by default |
+| Privilege administration | Mint API keys, change roles | Fail closed, typically requires live authorization |
 
-**Không đồng nhất GET với ít rủi ro**: một GET xuất toàn bộ dữ liệu user có thể nhạy cảm hơn POST cập nhật preference. Phân loại theo confidentiality, integrity và tác động thu hồi, không chỉ HTTP method.
+**Never equate GET with low risk**: a GET exporting all user data can be more sensitive than a POST updating a preference. Classify by confidentiality, integrity, and revocation impact, not HTTP method alone.
 
-### 18.1. Degrade chức năng đúng cách
+### 18.1. Degrading Features Properly
 
-Một dashboard có thành phần public và private. Khi không thể xác minh token:
+A dashboard has public and private widgets. When the token cannot be verified:
 
-- Phần public có thể vẫn hiển thị nếu không mang user context.
-- Phần private phải ẩn **ở tầng backend**, không chỉ ẩn nút frontend trong khi JSON vẫn có dữ liệu.
-- Không trả private cache của user khác vì «mất AS nên dùng dữ liệu lần trước».
-- Client nhận thông báo tính năng riêng tư tạm không sẵn sàng.
+- Public widgets can render without user context.
+- Private widgets must be withheld **at the backend**, not merely hiding a frontend button while still sending JSON data.
+- Never serve another user's private cache because "the AS is down so use the last data."
+- Inform the client that private features are temporarily unavailable.
 
-Đây là **fallback giảm chức năng**, không phải **fallback bỏ kiểm token**.
+This is **functional degradation**, not **token-check bypass fallback**.
 
-## 19. Case study: checkout dùng opaque access token
+## 19. Case Study: Checkout Using an Opaque Access Token
 
-Hệ thống minh họa:
+Illustrative system:
 
 ```text
 AS issuer:            https://auth.example.test
@@ -991,22 +991,22 @@ OAuth client:         checkout-web
 Access token format:  opaque
 Audience:             payments-api
 Scope:                payments:create
-Introspection budget: 250 ms (ví dụ)
-Positive cache TTL:   15 giây (ví dụ)
+Introspection budget: 250 ms (example)
+Positive cache TTL:   15 seconds (example)
 API:                  POST /payments
 ```
 
-### 19.1. Bình thường
+### 19.1. Normal Flow
 
-`checkout-web` nhận access token do AS phát, rồi gọi `POST /payments`. RS introspect và nhận `active=true`, `aud=payments-api`, `scope=payments:create`. RS kiểm thêm subject/tenant/đơn hàng/hạn mức và idempotency key rồi mới tạo payment.
+`checkout-web` obtains an access token from the AS and calls `POST /payments`. RS introspects and gets `active=true`, `aud=payments-api`, `scope=payments:create`. RS also checks subject/tenant/order/limits and idempotency key before creating the payment.
 
-Cache metadata 15 giây chỉ hợp lệ **nếu business/security policy cho phép**; nếu cần revocation online từng lần thanh toán thì phải thay chính sách, không cache chỉ vì performance.
+A 15-second metadata cache is valid **only if business/security policy allows it**; if online revocation is required on every payment, change the policy rather than caching solely for performance.
 
-### 19.2. Token inactive
+### 19.2. Inactive Token
 
-AS trả `{"active":false}`. RS không tạo payment, trả `401 invalid_token` theo hợp đồng bearer. Không retry introspection 10 lần để hy vọng biến inactive thành active.
+The AS returns `{"active":false}`. The RS creates no payment and returns `401 invalid_token` per bearer contract. Do not retry introspection 10 times hoping inactive turns active.
 
-### 19.3. Introspection timeout và không có fresh cache
+### 19.3. Introspection Timeout Without Fresh Cache
 
 ```mermaid
 sequenceDiagram
@@ -1015,147 +1015,146 @@ sequenceDiagram
     participant AS as AS introspection
 
     C->>RS: POST /payments + opaque token + Idempotency-Key
-    RS->>AS: POST /introspect trong deadline
-    Note over AS: Timeout / không có response đáng tin
-    RS->>RS: Outcome=UNAVAILABLE, không tạo payment
-    RS-->>C: 503 + requestId / Retry-After theo policy
-    Note over C: Retry có giới hạn với cùng idempotency key
+    RS->>AS: POST /introspect within deadline
+    Note over AS: Timeout / no trustworthy response
+    RS->>RS: Outcome=UNAVAILABLE, do not create payment
+    RS-->>C: 503 + requestId / Retry-After per policy
+    Note over C: Bounded retry with same idempotency key
 ```
 
-Client không nên refresh/login lại vô hạn chỉ vì 503. Nó có thể hiển thị «Thanh toán tạm gián đoạn» và retry theo policy. RS phải bảo đảm **không side effect** khi chưa xác minh.
+The client should not infinitely refresh/re-login on 503. It can display "Payments temporarily interrupted" and retry per policy. The RS must guarantee **zero side effects** when verification fails.
 
-### 19.4. Cache vừa active trước outage
+### 19.4. Cache Active Shortly Before Outage
 
-Nếu RS introspect token T thành công lúc 10:01:55, cache TTL 15 giây và AS lỗi lúc 10:02:02, entry còn fresh đến 10:02:10. Theo policy cho phép cache đó, RS **có thể** sử dụng metadata đã xác minh và tiếp tục authorization. Nhưng nếu policy yêu cầu online revocation cho thanh toán giá trị cao, cache đó **không đủ** và vẫn trả 503.
+If the RS introspected token T successfully at 10:01:55 with a 15-second cache TTL and the AS fails at 10:02:02, the entry stays fresh until 10:02:10. Under a policy permitting that cache, the RS **may** use the verified metadata and continue authorization. Yet if policy demands online revocation for high-value payments, that cache **is insufficient** and still returns 503.
 
-### 19.5. User revoke đúng lúc outage
+### 19.5. User Revokes Right During Outage
 
-User revoke T lúc 10:02:00, trong khi cache còn hạn đến 10:02:10. Theo thiết kế TTL 15 giây, RS có thể chưa biết trạng thái mới. Cửa sổ stale này phải được **định lượng và phê duyệt**, không giấu dưới nhãn «cache giúp uptime».
+The user revokes T at 10:02:00 while cache remains valid until 10:02:10. Under a 15-second TTL design, the RS may not yet know the new state. This stale window must be **quantified and approved**, never hidden under "caching improves uptime."
 
-Nếu cần revoke trong 2 giây, cache TTL 15 giây không đạt SLA nếu thiếu invalidation đáng tin.
+If 2-second revocation is required, a 15-second cache TTL fails the SLA without reliable invalidation.
 
-### 19.6. Failover qua AS region B
+### 19.6. Failover to AS Region B
 
-AS region A chết, RS failover tới region B đã cấu hình. Nếu B chậm đồng bộ grant/revoke, có thể trả `active=true` cho token đã thu hồi. Cần kiểm **replication freshness**, endpoint identity, client auth, budget và circuit policy; không nhận B chỉ vì trả HTTP 200.
+AS region A dies; RS fails over to preconfigured region B. If B lags syncing grants/revocations, it may return `active=true` for a revoked token. Verify **replication freshness**, endpoint identity, client auth, budget, and circuit policy; never accept B merely because it returns HTTP 200.
 
-## 20. Ma trận kiểm thử timeout và fallback
+## 20. Timeout and Fallback Test Matrix
 
-| Ca | Input/sự kiện | Kết quả mong đợi |
+| Case | Input / Event | Expected Result |
 | --- | --- | --- |
-| Active hợp lệ | `active=true`, issuer/aud/scope đúng | Tiếp tục business auth |
-| Inactive hợp lệ | `active=false` | Từ chối token, không retry |
-| HTTP 200 nhưng thiếu `active` | JSON không hợp đồng | Fail closed, không coi true |
-| `active` là string | `"active":"true"` | Strict parser từ chối |
-| Active sai audience | `aud=orders-api` vào payments | Từ chối token |
-| Active thiếu scope | Không có `payments:create` | Từ chối scope |
-| Active nhưng expired | `now >= exp` | Từ chối |
-| Active nhưng sai owner | Payment của user khác | Từ chối business authorization |
-| Introspection `401` | RS client secret sai | Không kết luận user token inactive; alert |
-| Introspection `403` | RS không có quyền introspect | Fail closed và xử lý policy |
-| Introspection `400` | Form/method sai | Không retry y hệt |
-| Introspection `429` | AS rate limiting | Backoff bounded, hết budget thì 503 |
-| AS `502/503/504` | Dependency outage | Circuit/retry giới hạn; fail closed |
-| TCP connect timeout | Không kết nối AS | Không allow token |
-| Response read timeout | Không nhận đầy đủ JSON | UNAVAILABLE |
-| DNS timeout | Không resolve AS | UNAVAILABLE |
-| Connection pool exhausted | Không có slot | Bounded wait, fail closed |
-| TLS hostname mismatch | AS URL hoặc cert sai | Không disable TLS |
-| API deadline trước AS | Caller cancel | Hủy HTTP call, không chạy tiếp |
-| Retry không còn budget | Attempt 1 tốn gần hết thời gian | Không attempt 2 |
-| Malformed JSON | Response sai format/size | Fail closed |
-| Redirect sang host ngoài | Introspection response 302 | Không forward token/secret |
-| Issuer từ unverified JWT | Token khai host attacker | Không gọi tùy ý |
-| Opaque token | Raw string không thể parse JWT | Không fallback decode |
-| JWT access token trusted profile | Signature/issuer/aud/type/expiry đúng | Offline verify theo revocation policy |
-| JWT chữ ký giả | Payload bị sửa | Từ chối |
-| JWT sai `typ` | ID token hoặc client assertion | Từ chối token confusion |
-| JWT issuer khác | Token từ AS lạ | Từ chối |
-| JWT sai audience | Dùng token RS khác | Từ chối |
-| JWT bị revoke nhưng chưa hết hạn | Local validator offline | Không tuyên bố biết current revoke; kiểm policy |
-| Positive cache fresh | Entry còn TTL và token chưa `exp` | Có thể dùng theo policy |
-| Positive cache stale | AS outage sau TTL | Không mặc định nhận |
-| Cache vượt `exp` | Config TTL quá dài | Chặn bởi exp |
-| AS không trả expiry | `active=true` thiếu `exp` | Không cache dài vô căn cứ |
-| Negative cache active=false | Token rác lặp | Cache ngắn/có capacity |
-| Cache timeout thành inactive | AS đang outage | Không tạo negative entry từ timeout |
-| Cache key chỉ theo token string | Multi-tenant/issuer/RS | Test phát hiện cross-context reuse |
-| Scope cache nhầm resource | Token calendar vào payments | Từ chối |
-| DPoP replay | `jti` proof dùng lại | Từ chối dù token cache fresh |
-| mTLS sender mismatch | Certificate khác `cnf` | Từ chối |
-| Circuit OPEN | AS outage | Không flood AS; fail closed nhanh |
-| HalfOpen | AS phục hồi | Giới hạn probes, jitter |
-| Bulkhead hết slot | Nhiều calls đồng thời | Không queue vô hạn |
-| 100 calls cùng token | Cache miss đồng thời | Single-flight trong trust context |
-| Circuit bị inactive token spam | Attacker gửi token rác | Không mở circuit vì active=false |
-| Revoke trong positive TTL | Token vừa bị thu hồi | Đo stale window, kiểm SLA |
-| Replica AS trễ revoke | Secondary active trái trạng thái mới | Failover policy không hứa freshness sai |
-| User logout RP | Chỉ session logout | Không tự coi mọi access token revoked |
-| Refresh token bị revoke | Access token cũ | Hành vi theo AS grant policy, không suy tùy ý |
-| Public endpoint | AS unavailable | Phần public không phụ thuộc token vẫn hoạt động |
-| Private GET | Không kiểm được token | Fail closed theo policy |
-| Payment POST | AS timeout | 503, không tạo giao dịch |
-| Client retry payment | Dùng idempotency key | Không double-charge |
-| Raw token trong log | Bật HTTP debug | Redaction test phải phát hiện |
+| Valid active | `active=true`, valid issuer/aud/scope | Proceed to business auth |
+| Valid inactive | `active=false` | Reject token, no retry |
+| HTTP 200 missing `active` | Contract-violating JSON | Fail closed, do not treat as true |
+| `active` as string | `"active":"true"` | Strict parser rejects |
+| Active wrong audience | `aud=orders-api` at payments | Reject token |
+| Active missing scope | Missing `payments:create` | Reject scope |
+| Active yet expired | `now >= exp` | Reject |
+| Active yet wrong owner | Another user's payment | Business authorization rejects |
+| Introspection `401` | Wrong RS client secret | Do not conclude user token inactive; alert |
+| Introspection `403` | RS lacks permission to introspect | Fail closed and fix policy |
+| Introspection `400` | Bad form/method | Never retry identically |
+| Introspection `429` | AS rate limiting | Bounded backoff; 503 if budget exhausted |
+| AS `502/503/504` | Dependency outage | Bounded circuit/retries; fail closed |
+| TCP connect timeout | Cannot connect to AS | Do not allow token |
+| Response read timeout | Incomplete JSON received | `UNAVAILABLE` |
+| DNS timeout | Cannot resolve AS | `UNAVAILABLE` |
+| Connection pool exhausted | No free slot | Bounded wait, fail closed |
+| TLS hostname mismatch | Wrong AS URL or cert | Never disable TLS |
+| API deadline before AS | Caller cancels | Cancel HTTP call, stop processing |
+| No retry budget left | Attempt 1 used nearly all budget | No attempt 2 |
+| Malformed JSON | Bad response format/size | Fail closed |
+| Redirect to external host | Introspection returns 302 | Do not forward token/secret |
+| Issuer from unverified JWT | Token specifies attacker host | Do not call arbitrarily |
+| Opaque token | Raw unparseable string | Never fall back to decoding |
+| JWT access token trusted profile | Valid signature/issuer/aud/type/expiry | Offline verify per revocation policy |
+| Forged JWT signature | Tampered payload | Reject |
+| JWT wrong `typ` | ID token or client assertion | Reject token confusion |
+| Different JWT issuer | Token from unfamiliar AS | Reject |
+| JWT wrong audience | Token for another RS | Reject |
+| JWT revoked yet unexpired | Offline local validator | Never claim live revocation knowledge; check policy |
+| Fresh positive cache | Within TTL and before token `exp` | May use per policy |
+| Stale positive cache | AS outage past TTL | Do not accept by default |
+| Cache past `exp` | Overly long TTL config | Bounded by `exp` |
+| AS omits expiry | `active=true` lacks `exp` | Do not cache long without basis |
+| Negative cache `active=false` | Repeated junk tokens | Short/capacity-bounded cache |
+| Cache timeout as inactive | AS experiencing outage | Never create negative entry from timeout |
+| Cache key by token string only | Multi-tenant/issuer/RS | Test catches cross-context reuse |
+| Scope cache across resources | Calendar token at payments | Reject |
+| DPoP replay | Reused proof `jti` | Reject even if token cache fresh |
+| mTLS sender mismatch | Cert differs from `cnf` | Reject |
+| Circuit OPEN | AS outage | Do not flood AS; fail closed fast |
+| HalfOpen | AS recovering | Cap probes, jitter |
+| Bulkhead full | Many concurrent calls | Do not queue endlessly |
+| 100 calls same token | Concurrent cache miss | Single-flight within trust context |
+| Circuit tripped by inactive flood | Attacker sends junk tokens | Do not open circuit on `active=false` |
+| Revoked within positive TTL | Freshly revoked token | Measure stale window, check SLA |
+| Lagging AS replica | Secondary active vs. newer state | Failover policy does not promise false freshness |
+| User logs out of RP | Session logout only | Do not assume all access tokens revoked |
+| Refresh token revoked | Old access token | Behavior per AS grant policy, never guess |
+| Public endpoint | AS unavailable | Token-independent public features still work |
+| Private GET | Cannot verify token | Fail closed per policy |
+| Payment POST | AS timeout | 503, transaction not created |
+| Client retries payment | Uses idempotency key | No double-charge |
+| Raw token in logs | HTTP debug enabled | Redaction test catches leak |
 
-**Cách kiểm thử:** dùng fault injection ở kết nối/TLS/read, mock AS `429`/`5xx`/malformed JSON, test cache TTL và revoke lag bằng đồng hồ giả, integration test multi-region và DPoP/mTLS proofs thật. Unit test chỉ mock `active=false` không chứng minh hệ thống fail closed khi AS chết.
+**How to test:** inject faults at connect/TLS/read layers, mock AS `429`/`5xx`/malformed JSON, test cache TTLs and revocation lag with fake clocks, and run multi-region integration tests with real DPoP/mTLS proofs. Unit tests mocking only `active=false` do not prove fail-closed resilience when the AS dies.
 
-## 21. Anti-pattern cần tránh
+## 21. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Thay thế an toàn |
+| Anti-Pattern | Consequence | Safe Replacement |
 | --- | --- | --- |
-| `catch timeout -> true` | Fail-open authentication | Outcome UNAVAILABLE, fail closed |
-| Timeout thành `active=false` | Sai chẩn đoán, login/refresh storm | Tách INACTIVE và UNAVAILABLE |
-| HTTP 200 = active | Bỏ qua `active=false` | Parse JSON boolean và metadata |
-| `active=true` = authorized | Sai audience/scope/object | RS authorization riêng |
-| JWT 3 segments = valid | Nhận token giả/ID token | Validator crypto/profile đầy đủ |
-| Opaque token decode bằng regex | Không có bằng chứng | Introspection/fresh cache/trusted verifier |
-| Introspection URL từ `iss` chưa verify | SSRF, token exfiltration | Pin issuer/endpoint đáng tin |
-| Retry vô hạn khi AS lỗi | Retry storm, DoS | Overall deadline, jitter, circuit |
-| No pool timeout | Cạn worker/connection | Bulkhead và bounded pool wait |
-| Timeout Future mà không cancel HTTP | Tài nguyên background bị giữ | Cancel I/O và cleanup |
-| Retry `active=false` nhiều lần | Tăng tải vô ích | Inactive là kết quả hợp lệ |
-| Cache positive vượt `exp` | Nhận token hết hạn | TTL bounded by exp |
-| Cache timeout như negative | Pollution lúc outage | Không cache unknown như inactive |
-| Cache token string duy nhất | Cross-AS/RS confusion | Key kèm trust context |
-| Stale-grace không giới hạn | Revoked token dùng mãi | Cấm mặc định, exception bounded |
-| Mở circuit vì inactive nhiều | Attacker tạo DoS | Circuit theo dependency errors |
-| Fallback AS có revoke lag không đo | Sai freshness | Replication SLA |
-| AS 401 rồi trả user 401 invalid_token | Đổ lỗi client không đúng | 503/dependency alert khi cần |
-| Bỏ DPoP/mTLS khi cache hit | Bearer replay | Proof mỗi request |
-| Dùng ID token làm access token | Token purpose/aud sai | Access token RS validate |
-| Public cache chứa dữ liệu private | Rò thông tin | Degrade riêng phần public |
-| Token active bỏ owner/tenant check | BOLA/IDOR | Dynamic business authorization |
-| Log raw token để debug latency | Lộ credential | Redaction/fingerprint hạn quyền |
+| `catch timeout -> true` | Fail-open authentication | Outcome `UNAVAILABLE`, fail closed |
+| Timeout mapped to `active=false` | Misdiagnosis, login/refresh storms | Separate `INACTIVE` and `UNAVAILABLE` |
+| HTTP 200 = active | Ignores `active=false` | Parse JSON boolean and metadata |
+| `active=true` = authorized | Wrong audience/scope/object | Dedicated RS authorization |
+| 3 JWT segments = valid | Accepts forged/ID tokens | Full crypto/profile validator |
+| Regex-decoding opaque tokens | Zero cryptographic/AS proof | Introspection/fresh cache/trusted verifier |
+| Introspection URL from unverified `iss` | SSRF, token exfiltration | Pin trusted issuer/endpoint |
+| Unbounded retries on AS errors | Retry storms, DoS | Overall deadline, jitter, circuit |
+| No pool timeout | Exhausts workers/connections | Bulkhead and bounded pool waits |
+| Timing out `Future` without canceling HTTP | Leaks background resources | Cancel I/O and clean up |
+| Retrying `active=false` repeatedly | Wasted load | Inactive is a valid verdict |
+| Positive cache past `exp` | Accepts expired tokens | TTL bounded by `exp` |
+| Caching timeouts as negative | Pollution during outages | Never cache unknown as inactive |
+| Keying cache by token string alone | Cross-AS/RS confusion | Keys include trust context |
+| Unbounded stale-grace | Revoked tokens work forever | Prohibit by default, bounded exceptions |
+| Opening circuit on many inactives | Attacker-induced DoS | Trip circuit on dependency errors |
+| AS failover with unmeasured revoke lag | Broken freshness | Replication SLA |
+| AS 401 turned into user 401 `invalid_token` | Blames client wrongly | 503/dependency alert as needed |
+| Skipping DPoP/mTLS on cache hit | Bearer replay | Per-request proof check |
+| Using ID token as access token | Wrong token purpose/aud | RS access-token validation |
+| Public cache holding private data | Information leak | Degrade public parts separately |
+| Active token skipping owner/tenant checks | BOLA/IDOR | Dynamic business authorization |
+| Logging raw tokens to debug latency | Credential leak | Redaction/restricted HMAC fingerprints |
 
-## 22. Checklist production
+## 22. Production Checklist
 
-1. **Trust bootstrap:** RS biết đúng issuer/introspection endpoint từ config đáng tin, không dùng raw bearer token để chọn arbitrary host?
-2. **RS authentication:** introspection request dùng HTTPS, TLS hostname/cert đúng, client authentication/authorization hợp lệ và không forward secret qua redirect?
-3. **Outcome rõ ràng:** phân biệt ACTIVE, INACTIVE và UNAVAILABLE, không chuyển timeout thành true/false?
-4. **Validation:** `active=true` vẫn kiểm audience, scope, token type, expiry, sender proof và business owner/tenant?
-5. **Timeout budget:** DNS/pool/connect/TLS/read/overall request đều có giới hạn, không vượt API SLO?
-6. **Cancel I/O:** caller cancel hoặc deadline hết thì dừng retry và giải phóng socket/worker?
-7. **Retry policy:** chỉ transient errors, bounded attempts, jitter, tôn trọng Retry-After và không retry inactive/auth/TLS trust failures?
-8. **Circuit/bulkhead:** giới hạn concurrency, half-open probes, không dùng inactive token count như health failure?
-9. **Positive cache:** chỉ từ active đã verify, TTL <= exp và policy freshness, có audit/monitor revocation lag?
-10. **Negative cache:** chỉ từ active=false đáng tin, TTL ngắn, giới hạn memory/entry count?
-11. **Cache isolation:** key gồm issuer/RS identity/config/token fingerprint; không share across tenant/AS hoặc cache business decision?
-12. **Stale fallback:** mặc định cấm; nếu ngoại lệ, có risk owner, thời hạn tuyệt đối, cấm high-risk và emergency switch?
-13. **JWT fallback:** chỉ profile access token đã pin, kiểm crypto/iss/aud/typ/exp/scope/cnf và revocation tradeoff? Opaque không decode?
-14. **HA AS:** secondary thuộc cùng trust domain, authenticated, revoke replication đáp ứng SLA, failover trong deadline?
-15. **Status mapping:** inactive -> 401/invalid_token khi phù hợp; thiếu scope -> 403; unavailable -> dependency error/503, không tạo side effect?
-16. **Access vs refresh/ID:** không dùng refresh token hoặc OIDC ID token thay introspection access token; lifecycle revoke/rotation riêng?
-17. **Sender security:** DPoP/mTLS được kiểm per-request, không bỏ vì cache/fallback hoặc gateway header chưa xác thực?
-18. **Metrics và logs:** p95/p99 timeout stages, cache age, circuit, retry, 503, revoke lag; không log token/secret?
-19. **Tests:** đã inject network/AS/TLS failure, stale cache, JWT confusion, wrong audience, user revoke, sender replay và multi-instance race?
+1. **Trust bootstrap:** Does the RS get issuers/introspection endpoints from trusted config, never letting raw bearer tokens pick arbitrary hosts?
+2. **RS authentication:** Do introspection requests use HTTPS, valid TLS hostnames/certs, proper client auth/authorization, and zero secret forwarding on redirects?
+3. **Clear outcomes:** Are `ACTIVE`, `INACTIVE`, and `UNAVAILABLE` separated without converting timeouts to true/false?
+4. **Validation:** Does `active=true` still enforce audience, scope, token type, expiry, sender proof, and business owner/tenant checks?
+5. **Timeout budget:** Are DNS/pool/connect/TLS/read/overall request timeouts bounded within the API SLO?
+6. **Cancel I/O:** Do caller cancellations or expired deadlines stop retries and free sockets/workers?
+7. **Retry policy:** Retries limited to transient errors, bounded attempts, jitter, honoring `Retry-After`, never retrying inactive/auth/TLS trust failures?
+8. **Circuit/bulkhead:** Concurrency capped, half-open probes bounded, `active=false` counts excluded from health failures?
+9. **Positive cache:** Populated only from verified actives, TTL `<= exp` and freshness policy, auditing/monitoring revocation lag?
+10. **Negative cache:** Only from trusted `active=false`, short TTL, bounded memory/entry count?
+11. **Cache isolation:** Keys contain issuer/RS identity/config/token fingerprint; never shared across tenants/ASs or caching business decisions?
+12. **Stale fallback:** Barred by default; if an exception exists, has risk owner, hard time limit, high-risk exclusions, and emergency kill switch?
+13. **JWT fallback:** Restricted to pinned access token profiles verifying crypto/`iss`/`aud`/`typ`/`exp`/scope/`cnf` and accepted revocation trade-offs? Never decode opaque tokens?
+14. **HA AS:** Secondary in same trust domain, authenticated, revocation replication within SLA, failover within deadline?
+15. **Status mapping:** Inactive -> 401/`invalid_token` where appropriate; missing scope -> 403; unavailable -> dependency error/503 with zero side effects?
+16. **Access vs. refresh/ID:** Refresh tokens and OIDC ID tokens rejected at introspection/RS APIs; separate revoke/rotation lifecycles?
+17. **Sender security:** DPoP/mTLS verified per request, never bypassed via cache/fallback or untrusted gateway headers?
+18. **Metrics and logs:** p95/p99 per timeout stage, cache age, circuits, retries, 503s, revoke lag tracked without logging tokens/secrets?
+19. **Tests:** Injected network/AS/TLS failures, stale caches, JWT confusion, wrong audiences, user revocations, sender replays, and multi-instance races?
 
-## Tổng kết
+## Summary
 
-**Timeout trong token introspection không chứng minh token đã chết hay còn sống**; nó có nghĩa RS **không nhận được bằng chứng mới đáng tin**. Trong RFC 7662, `active=false` là một kết luận introspection hợp lệ, còn timeout, AS `5xx`, TLS lỗi hoặc JSON sai là **trạng thái không xác định**. Với API được bảo vệ, mặc định **fail closed**, trả lỗi dependency thích hợp và không thực hiện hành động cần quyền đó.
+**A timeout during token introspection proves neither that the token is dead nor alive**; it means the RS **failed to obtain fresh trustworthy evidence**. Under RFC 7662, `active=false` is a valid introspection verdict, whereas timeouts, AS `5xx`, TLS errors, or malformed JSON represent **indeterminate status**. For protected APIs, default to **fail closed**, returning an appropriate dependency error without executing the privileged action.
 
-Fallback an toàn phải giữ nguyên **trust boundary**: fresh introspection cache trong TTL và độ trễ thu hồi được chấp nhận, introspection node dự phòng cùng AS với trạng thái đủ mới, hoặc local JWT access token validation **chỉ khi profile/issuer/keys/audience/type/expiry/sender binding đã được tin trước và policy chấp nhận revocation gap**. Không có fallback hợp lệ bằng cách decode opaque token, chấp nhận mọi bearer, bỏ kiểm scope/tenant hoặc lấy AS URL từ token chưa xác minh.
+Safe fallback preserves **trust boundaries**: fresh introspection caches within accepted TTLs and revocation lag, backup introspection nodes of the same AS with adequate freshness, or local JWT access token validation **only when profile/issuer/keys/audience/type/expiry/sender bindings were pre-trusted and policy tolerates the revocation gap**. Never fall back by decoding opaque tokens, accepting any bearer string, skipping scope/tenant checks, or reading AS URLs from unverified tokens.
 
-**Timeout budget, bounded retry, jitter, circuit breaker, bulkhead, single-flight, cache isolation và observability** giúp giảm phụ thuộc hạ tầng mà không hạ cấp quyết định authorization. Sự khác nhau giữa **token active**, **token được phép thực hiện thao tác**, và **RS chưa thể kiểm chứng** phải được giữ rõ ràng trong code, HTTP response, logs và kiểm thử.
+**Timeout budgets, bounded retries, jitter, circuit breakers, bulkheads, single-flight, cache isolation, and observability** reduce infrastructure coupling without weakening authorization. Keep the distinctions between an **active token**, a **token authorized for the operation**, and an **RS temporarily unable to verify** crystal clear in code, HTTP responses, logs, and tests.
 
-**Tài liệu tham khảo:** RFC 7662 (OAuth 2.0 Token Introspection); RFC 6750 (OAuth 2.0 Bearer Token Usage); RFC 6749 (OAuth 2.0 Authorization Framework); RFC 7009 (OAuth 2.0 Token Revocation); RFC 7519 (JSON Web Token); RFC 8725 (JSON Web Token Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 9449 (DPoP); RFC 9700 (Best Current Practice for OAuth 2.0 Security); OpenID Connect Core 1.0.
-
+**References:** RFC 7662 (OAuth 2.0 Token Introspection); RFC 6750 (OAuth 2.0 Bearer Token Usage); RFC 6749 (OAuth 2.0 Authorization Framework); RFC 7009 (OAuth 2.0 Token Revocation); RFC 7519 (JSON Web Token); RFC 8725 (JSON Web Token Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 9449 (DPoP); RFC 9700 (Best Current Practice for OAuth 2.0 Security); OpenID Connect Core 1.0.

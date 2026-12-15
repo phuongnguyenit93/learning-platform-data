@@ -1,95 +1,95 @@
-# Thu thập packet capture và log liên quan
+# Collecting Packet Captures and Correlated Logs
 
-**Packet capture (PCAP)** ghi nhận các gói tin quan sát được tại một interface hoặc điểm giám sát mạng, trong khi **log** ghi lại sự kiện ở các lớp khác nhau: máy đầu cuối, firewall, DNS, VPN, proxy, IDS/IPS, máy chủ và SIEM. Khi sự cố mạng hoặc dấu hiệu xâm nhập xảy ra, chỉ một nguồn dữ liệu thường không đủ để trả lời toàn bộ câu hỏi: *gói tin có thực sự đi qua mạng không, hệ thống bảo mật đã xử lý thế nào, ứng dụng có nhận yêu cầu không và ai là chủ thể tạo kết nối?*
+**Packet capture (PCAP)** records packets observed at a network interface or monitoring point, whereas **logs** record events across different layers: endpoints, firewalls, DNS, VPNs, proxies, IDS/IPS, servers, and SIEMs. When a network outage or suspected intrusion occurs, a single data source is rarely enough to answer every question: *did the packet truly traverse the network, how did security controls handle it, did the application receive the request, and who initiated the connection?*
 
-Bài thực hành thuộc chương **Dự án thực hành bảo mật mạng** trong module **SECURITY_NETWORK_SECURITY**. Người học sẽ triển khai một lab nhỏ để **tạo lưu lượng giả lập, thu PCAP, lưu log liên quan, ghép sự kiện theo thời gian và định danh luồng, rồi viết báo cáo bằng chứng**. Kỹ năng này hỗ trợ kiểm tra phân đoạn mạng, firewall, VPN, DNS, IDS/IPS, mạng không dây, hệ thống cloud và xử lý sự cố an ninh.
+This lab belongs to the **Network Security Lab Project** chapter in the **SECURITY_NETWORK_SECURITY** module. Learners deploy a small lab to **generate simulated traffic, capture PCAP, save correlated logs, join events by time and flow identity, and write an evidence report**. These skills support verifying network segmentation, firewalls, VPNs, DNS, IDS/IPS, wireless networks, cloud infrastructure, and security incident response.
 
-**Giới hạn an toàn:** chỉ thu lưu lượng trên thiết bị, mạng và khoảng thời gian được cấp phép. Lab chính sử dụng **127.0.0.1 (loopback)**, dữ liệu tổng hợp và một web server cục bộ; không giám sát người dùng khác, không thu secret và không gửi dữ liệu tới Internet. Mọi ví dụ về mạng sản xuất chỉ nhằm mô tả phương pháp điều tra có thẩm quyền, không phải yêu cầu quét hoặc bắt gói trên hệ thống thật.
+**Safety boundary:** capture traffic only on authorized devices, networks, and time windows. The core lab uses **127.0.0.1 (loopback)**, synthetic data, and a local web server; never monitor other users, never collect secrets, and never send traffic to the Internet. All production-network examples describe authorized investigative methodology, not instructions to scan or sniff live systems.
 
-## 1. Mục tiêu học tập và sản phẩm bàn giao
+## 1. Learning Objectives and Deliverables
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Chọn đúng điểm capture và xác định giới hạn quan sát của từng vị trí.
-2. Thu gói tin có giới hạn bằng tcpdump hoặc Wireshark, phân biệt capture filter và display filter.
-3. Đọc được metadata TCP/IP, nhận diện phiên TCP, truy vấn DNS và dấu hiệu của TLS mà không suy đoán nội dung đã mã hóa.
-4. Đồng bộ mốc thời gian giữa PCAP và log, xử lý khác biệt timezone, NAT và các ID phiên.
-5. Đối chiếu bản ghi giữa máy phát, máy nhận và các thiết bị bảo mật để phân biệt **đã phát**, **đã đến**, **đã bị từ chối** và **chưa đủ bằng chứng**.
-6. Bảo đảm tính toàn vẹn, kiểm soát quyền truy cập và thời gian lưu giữ dữ liệu PCAP/log.
-7. Hoàn thành một báo cáo điều tra có timeline, bằng chứng, kết luận, giới hạn và kiến nghị.
+1. Select the proper capture point and state the visibility limitations of each location.
+2. Collect bounded packet captures with tcpdump or Wireshark, distinguishing capture filters from display filters.
+3. Read TCP/IP metadata, identify TCP sessions, DNS queries, and TLS indicators without guessing encrypted payloads.
+4. Synchronize timestamps between PCAP and logs, handling timezone differences, NAT, and session IDs.
+5. Cross-check records across sender, receiver, and security devices to distinguish **sent**, **arrived**, **denied**, and **insufficient evidence**.
+6. Ensure integrity, access control, and retention policies for PCAP/log files.
+7. Complete an investigation report containing a timeline, evidence, conclusions, limitations, and recommendations.
 
-**Sản phẩm mong đợi của lab:** một file PCAP chỉ chứa traffic mô phỏng, một file server log, bảng timeline ngắn, bảng đối chiếu trường dữ liệu, hash của file chứng cứ và báo cáo kết luận. Tên file sử dụng trong ví dụ là minh họa cho thư mục lab riêng của người học.
+**Expected lab deliverables:** one PCAP containing only simulated traffic, one server log file, a short timeline table, a field-correlation table, hashes of evidence files, and a conclusion report. Filenames in examples illustrate the learner's dedicated lab directory.
 
-## 2. Vì sao cần cả PCAP và log?
+## 2. Why Are Both PCAPs and Logs Needed?
 
-PCAP và log trả lời những nhóm câu hỏi khác nhau:
+PCAPs and logs answer different sets of questions:
 
-| Nguồn | Thường cho biết | Không tự chứng minh |
+| Source | Typically Shows | Does Not Prove Alone |
 | --- | --- | --- |
-| PCAP tại điểm quan sát | Gói tin thấy được, IP/port, TCP flags, thời gian, packet size và payload nếu capture có chứa | Gói có đi tới endpoint cuối hay được ứng dụng xử lý không |
-| Firewall log | Rule, interface/zone, verdict allow/deny, session, NAT theo nền tảng | Toàn bộ payload hoặc nguyên nhân lỗi ứng dụng |
-| DNS resolver log | Client, QNAME, QTYPE, trả lời hoặc chính sách từ chối | Client thực sự kết nối tới IP đã được phân giải |
-| Proxy/WAF log | HTTP host/path/status, rule ứng dụng, verdict theo khả năng visibility | Mọi luồng đi ngoài proxy hoặc hoạt động sau endpoint |
-| VPN log | User/tunnel, IP cấp phát, trạng thái kết nối, thời gian | Mọi giao dịch của user với ứng dụng |
-| IDS/IPS alert | Dấu hiệu khớp signature/behavior và liên quan flow | Tấn công chắc chắn thành công; alert có thể false positive |
-| Endpoint/EDR | Process, PID, account, socket hoặc sự kiện kết nối | Mọi hop trung gian có cho phép gói hay không |
-| Web/app server log | Request được nhận, xử lý và trả status | Từng gói bị mất trên đường mạng |
-| NetFlow/IPFIX/cloud flow log | Flow tuple, bytes/packets, thời gian, action nếu nguồn có | Payload đầy đủ hoặc handshake chi tiết |
+| PCAP at observation point | Observed packets, IPs/ports, TCP flags, timestamps, packet sizes, and payload if captured | Whether packets reached the final endpoint or were processed by the app |
+| Firewall log | Rule, interface/zone, allow/deny verdict, session, NAT per platform | Full payload or application-level error root cause |
+| DNS resolver log | Client, QNAME, QTYPE, answer or policy refusal | Client actually connected to the resolved IP |
+| Proxy/WAF log | HTTP host/path/status, app rule, verdict per visibility capability | Flows bypassing the proxy or downstream backend activity |
+| VPN log | User/tunnel, assigned IP, connection state, timestamps | Every user transaction inside applications |
+| IDS/IPS alert | Signature/behavior match and associated flow | Attack definitely succeeded; alert may be false positive |
+| Endpoint/EDR | Process, PID, account, socket, or connection event | Whether intermediate hops allowed packets through |
+| Web/app server log | Request received, processed, and returned status | Individual packets dropped on the network path |
+| NetFlow/IPFIX/cloud flow log | Flow tuple, bytes/packets, timestamps, action if source records it | Full payload or handshake details |
 
-**Tương quan đa nguồn** có thể chứng minh chuỗi: tiến trình phát kết nối → firewall cho phép → sensor nhìn thấy các gói → server nhận yêu cầu → server trả mã HTTP. Nếu một mắt xích thiếu, phải diễn đạt rõ giới hạn thay vì điền giả định.
+**Multi-source correlation** proves the full chain: process initiates connection → firewall allows → sensor observes packets → server receives request → server returns HTTP status. If any link in that chain is missing, state the limitation explicitly instead of filling gaps with assumptions.
 
-Ví dụ một firewall ghi **ALLOW** không có nghĩa kết nối ứng dụng thành công: gói có thể bị drop ở hop sau, DNS có thể sai hoặc server trả 503. Tương tự, không thấy gói trong một PCAP không chứng minh chưa từng có kết nối; có thể capture nhầm interface, sai filter, traffic đi tuyến khác hoặc sensor mất gói.
+For example, a firewall logging **ALLOW** does not guarantee application success: packets might drop at a later hop, DNS might be wrong, or the server might return 503. Conversely, seeing zero packets in one PCAP does not prove no connection occurred; you may have captured the wrong interface, used the wrong filter, traffic took an alternate route, or the sensor dropped packets.
 
-## 3. Các thuật ngữ cần nắm
+## 3. Essential Terminology
 
-- **Packet:** một đơn vị dữ liệu truyền trên mạng, có header và có thể có payload.
-- **Frame:** đơn vị ở lớp liên kết, có địa chỉ MAC/VLAN tùy công nghệ; không phải mọi capture đều chứa header Ethernet.
-- **Flow / five-tuple:** thường được mô tả bằng source IP, source port, destination IP, destination port và protocol.
-- **Session / connection:** ngữ cảnh giao tiếp; TCP có handshake và state, UDP không có handshake TCP.
-- **Capture point / vantage point:** vị trí thực tế mà công cụ nhìn lưu lượng; trước hay sau NAT, bên trong hay ngoài VPN, trước hay sau firewall.
-- **Capture filter:** điều kiện libpcap/BPF áp dụng lúc bắt gói để giảm dữ liệu thu.
-- **Display filter:** điều kiện hiển thị sau khi đã thu, ví dụ trong Wireshark; không làm thay đổi dữ liệu gốc.
-- **Snap length (snaplen):** số byte tối đa lưu từ mỗi gói; thấp hơn kích thước gói có thể khiến payload bị cắt.
-- **Promiscuous mode:** NIC nhận một số frame không nhắm tới chính nó khi hạ tầng cho phép; không đồng nghĩa nhìn thấy mọi traffic trong switch.
-- **Dropped packet:** gói bị mất tại kernel/capture buffer, sensor hoặc đường truyền; ảnh hưởng độ tin cậy của PCAP.
-- **Chain of custody:** quy trình ghi lại ai thu thập, xử lý, chuyển giao, lưu và sử dụng chứng cứ.
+- **Packet:** a unit of data transmitted over the network, containing headers and optionally payload.
+- **Frame:** a link-layer unit carrying MAC/VLAN addresses depending on technology; not every capture includes Ethernet headers.
+- **Flow / five-tuple:** commonly described by source IP, source port, destination IP, destination port, and protocol.
+- **Session / connection:** communication context; TCP has a handshake and state, whereas UDP has no TCP handshake.
+- **Capture point / vantage point:** actual location where a tool observes traffic; pre- or post-NAT, inside or outside VPN, before or after firewall.
+- **Capture filter:** libpcap/BPF expression applied while capturing to minimize collected data.
+- **Display filter:** post-capture view filter, e.g., in Wireshark; leaves underlying captured data unchanged.
+- **Snap length (snaplen):** maximum bytes saved per packet; smaller than packet size truncates payloads.
+- **Promiscuous mode:** NIC accepts frames not addressed to itself when infrastructure allows; does not mean seeing all switched traffic.
+- **Dropped packet:** packet lost at the kernel/capture buffer, sensor, or link; reduces reliability of negative conclusions from PCAP.
+- **Chain of custody:** process documenting who collected, handled, transferred, stored, and used evidence.
 
-PCAP ghi nhận dữ liệu ở **điểm nhìn của sensor**, không phải mô hình hoàn chỉnh của toàn bộ kết nối trên mọi thiết bị.
+PCAP records data from the **sensor's perspective**, not a complete view of every connection on every device.
 
-## 4. Xác định câu hỏi điều tra trước khi bắt gói
+## 4. Defining the Investigative Question Before Capturing
 
-Đặt câu hỏi cụ thể giúp chọn vị trí và bộ lọc đúng:
+Asking a concrete question guides capture placement and filtering:
 
-| Câu hỏi | Điểm quan sát hữu ích | Log hỗ trợ |
+| Question | Useful Vantage Point | Supporting Logs |
 | --- | --- | --- |
-| Client có gửi SYN tới API không? | Interface client hoặc phía trước firewall | Endpoint TCP log, firewall flow |
-| Firewall có chặn kết nối không? | Trước và sau firewall nếu có quyền | Firewall deny/allow log với rule ID |
-| DNS có trả lời sai hoặc bị policy chặn? | Resolver nội bộ hoặc client hợp lệ | DNS query/response log, DNS firewall |
-| VPN có mang traffic đến subnet đích? | Gateway/tunnel endpoint theo thiết kế | VPN session, route và NAT log |
-| IPS có tạo alert đúng lúc? | Sensor/TAP inline hoặc packet broker | IDS/IPS alert, signature ID, verdict |
-| Server có nhận HTTP request? | Server interface hoặc reverse proxy | Web/app access log và trace ID |
-| Cloud instance có thể truy cập dịch vụ? | ENI/cloud mirror nếu hỗ trợ | Cloud flow logs, SG/NACL policy, app logs |
+| Did the client send SYN to the API? | Client interface or before firewall | Endpoint TCP logs, firewall flows |
+| Did the firewall block the connection? | Before and after firewall if authorized | Firewall deny/allow logs with rule ID |
+| Did DNS return a wrong answer or get policy-blocked? | Internal resolver or valid client | DNS query/response logs, DNS firewall |
+| Did VPN carry traffic to the target subnet? | Gateway/tunnel endpoint per design | VPN session, route, and NAT logs |
+| Did IPS generate an alert on time? | Inline sensor/TAP or packet broker | IDS/IPS alerts, signature ID, verdict |
+| Did the server receive the HTTP request? | Server interface or reverse proxy | Web/app access logs and trace IDs |
+| Can the cloud instance reach the service? | ENI/cloud traffic mirror if supported | Cloud flow logs, SG/NACL policies, app logs |
 
-**Nguyên tắc chọn điểm capture:** ưu tiên nơi trả lời được câu hỏi, tối thiểu dữ liệu nhạy cảm và ít ảnh hưởng hiệu năng. Đừng bắt toàn bộ traffic của một VLAN sản xuất chỉ để điều tra một host và một cổng.
+**Capture-point selection rule:** prefer the point that answers the question, minimizes sensitive data, and minimizes performance impact. Never capture all traffic on a production VLAN merely to investigate one host and one port.
 
-## 5. Chuẩn bị quyền, phạm vi và an toàn dữ liệu
+## 5. Preparing Authority, Scope, and Data Safety
 
-Trước khi thu PCAP trên bất kỳ mạng nào, cần xác nhận bằng văn bản hoặc quy trình được chấp nhận:
+Before capturing PCAP on any network, confirm through written or accepted procedures:
 
-1. **Phạm vi:** asset, interface, subnet, IP, ứng dụng, vùng mạng, thời gian, protocol và câu hỏi điều tra.
-2. **Thẩm quyền:** người phê duyệt, chủ hệ thống, người xử lý dữ liệu và đầu mối xử lý sự cố.
-3. **Tính nhạy cảm:** PCAP có thể chứa cookie, token, session, thông tin nội bộ, dữ liệu người dùng hoặc payload ứng dụng chưa mã hóa.
-4. **Giới hạn lượng dữ liệu:** filter, snaplen, dung lượng đĩa, thời gian capture và giới hạn tải.
-5. **Phương án dừng:** hiệu năng giảm, capture gây disk pressure, phát hiện dữ liệu thật ngoài phạm vi, ảnh hưởng ứng dụng.
-6. **Lưu trữ:** phân quyền đọc, mã hóa khi lưu/chuyển, thời hạn giữ, cách xóa và người có thể tiếp cận chứng cứ.
-7. **Tính toàn vẹn:** thời điểm bắt đầu/kết thúc, phiên bản công cụ, hash và người bàn giao.
-8. **Không can thiệp:** không đổi firewall, VPN, DNS hoặc logging chỉ để tạo bằng chứng nếu không có change được phê duyệt.
+1. **Scope:** asset, interface, subnet, IP, application, network zone, timeframe, protocol, and investigative question.
+2. **Authority:** approver, system owner, data handler, and incident lead.
+3. **Sensitivity:** PCAPs can hold cookies, tokens, sessions, internal secrets, user data, or unencrypted app payloads.
+4. **Data volume limits:** filters, snaplen, disk quota, capture duration, and load limits.
+5. **Stop triggers:** performance degradation, capture causing disk pressure, out-of-scope real data encountered, or application impact.
+6. **Storage:** read permissions, encryption in transit/at rest, retention period, deletion method, and authorized evidence consumers.
+7. **Integrity:** start/end timestamps, tool version, cryptographic hashes, and custodian handoff.
+8. **Non-interference:** never alter firewalls, VPNs, DNS, or logging solely to generate evidence without an approved change.
 
-Với lab tại máy cá nhân, chỉ dùng nội dung tổng hợp. Với điều tra thật, ưu tiên metadata, rút ngắn thời gian thu, loại traffic không liên quan từ **lúc capture**, và áp dụng chính sách bảo vệ dữ liệu của tổ chức. Nếu cần ẩn dữ liệu khi báo cáo, giữ bản gốc được bảo vệ và tạo **bản sao đã biên tập** có hash riêng; không ghi đè file gốc.
+In a personal lab, use only synthetic content. In real investigations, prefer metadata, keep capture windows short, filter out unrelated traffic **at capture time**, and follow organizational data protection policy. When redaction is needed for reports, preserve the protected original and produce a **redacted copy** with its own hash; never overwrite the original.
 
-## 6. Topology của lab loopback
+## 6. Loopback Lab Topology
 
-Bài tập có một máy Linux với công cụ **Python 3, curl, tcpdump**; **Wireshark/TShark** là tùy chọn. Máy này tự chạy web server và client trên loopback:
+This exercise uses one Linux host with **Python 3, curl, tcpdump**; **Wireshark/TShark** is optional. The machine runs both the web server and client over loopback:
 
 ~~~mermaid
 flowchart LR
@@ -101,27 +101,27 @@ flowchart LR
     A --> T
 ~~~
 
-**Không có tuyến Internet.** Port 8765 chỉ được bind tới 127.0.0.1, nên máy khác không truy cập web server qua interface mạng thông thường. Giao tiếp HTTP không mã hóa chỉ được chấp nhận ở đây vì dữ liệu hoàn toàn là synthetic và không rời khỏi loopback.
+**No Internet path exists.** Port 8765 binds strictly to 127.0.0.1, so other machines cannot access the web server via standard network interfaces. Unencrypted HTTP is acceptable here solely because data is completely synthetic and never leaves loopback.
 
-Trên macOS, interface thường có tên **lo0**, không phải lo. Trên Windows, có thể dùng Npcap/Wireshark với loopback adapter được hỗ trợ hoặc chạy lab trong VM Linux được cô lập. Các thao tác thu bắt yêu cầu quyền hệ điều hành phù hợp; dùng quyền tối thiểu và theo chính sách lab.
+On macOS, the interface is typically named **lo0**, not lo. On Windows, you can use Npcap/Wireshark with a supported loopback adapter or run the lab inside an isolated Linux VM. Packet capture requires appropriate OS privileges; use least privilege per lab policy.
 
-### 6.1. Tài nguyên cần chuẩn bị
+### 6.1. Required Resources
 
-| Thành phần | Yêu cầu |
+| Component | Requirement |
 | --- | --- |
-| OS | Linux có loopback; terminal với quyền bắt gói được cho phép |
-| Python 3 | Chạy web server cục bộ, không cần cài package bên ngoài |
-| curl | Tạo một request HTTP với marker tổng hợp |
-| tcpdump | Bắt packet tại interface lo |
-| TShark/Wireshark (tùy chọn) | Kiểm tra HTTP request, stream và timeline |
-| Dung lượng | Một thư mục lab rỗng và vài MB dung lượng |
-| Dữ liệu | Tệp văn bản marker không chứa thông tin thật |
+| OS | Linux with loopback; terminal with authorized packet capture rights |
+| Python 3 | Runs local web server; no external packages required |
+| curl | Sends one HTTP request with a synthetic marker |
+| tcpdump | Captures packets on interface `lo` |
+| TShark/Wireshark (optional) | Inspects HTTP requests, streams, and timeline |
+| Disk space | One empty lab folder and a few MB free |
+| Data | Marker text file containing zero real info |
 
-**Không bắt đầu từ việc kết nối tới dịch vụ public hoặc tải một file từ Internet.** Mục tiêu bài này là học phương pháp thu và đối chiếu bằng chứng, không phải kiểm tra mục tiêu bên ngoài.
+**Never begin by connecting to public services or downloading Internet files.** The lab's purpose is learning evidence collection and correlation, not probing external targets.
 
-## 7. Bước 1 — Tạo dữ liệu synthetic và thư mục lab
+## 7. Step 1 — Create Synthetic Data and Lab Directory
 
-Trong môi trường Linux được ủy quyền, chuẩn bị thư mục lab riêng:
+In an authorized Linux environment, prepare a dedicated lab folder:
 
 ~~~bash
 mkdir -p lab-pcap-011
@@ -129,67 +129,67 @@ cd lab-pcap-011
 
 printf 'EXERCISE_ID=NET-PCAP-011\nDATA_CLASS=SYNTHETIC\n' > marker.txt
 
-# Kiểm tra đúng dữ liệu giả lập trước khi chạy server.
+# Confirm only synthetic data exists before starting the server.
 cat marker.txt
 ~~~
 
-Tệp marker.txt chỉ có hai dòng do người học tạo. Không copy tài liệu khách hàng, log thật, file cấu hình có secret hoặc backup vào thư mục này.
+`marker.txt` contains only two learner-authored lines. Never copy customer documents, real logs, configs with secrets, or backups into this folder.
 
-Ghi metadata cơ bản bằng lệnh:
+Record basic metadata:
 
 ~~~bash
 date -u '+%Y-%m-%dT%H:%M:%SZ'
 hostname
 ~~~
 
-**Không** cần ghi hostname thật vào tài liệu chia sẻ công khai. Trong báo cáo nội bộ, có thể dùng mã tài sản lab và xác định timezone, ví dụ UTC.
+Do **not** include real hostnames in publicly shared materials. In internal reports, use lab asset codes and specify the timezone, e.g., UTC.
 
-## 8. Bước 2 — Mở web server loopback và lưu log
+## 8. Step 2 — Start the Loopback Web Server and Save Logs
 
-Ở terminal thứ nhất, trong thư mục lab-pcap-011, chạy:
+In the first terminal, inside `lab-pcap-011`, run:
 
 ~~~bash
 python3 -u -m http.server 8765 --bind 127.0.0.1 2>&1 | tee http-server.log
 ~~~
 
-Các thuộc tính:
+Properties:
 
-- Dịch vụ chỉ lắng nghe trên **127.0.0.1:8765**.
-- Python SimpleHTTPRequestHandler phục vụ các file trong thư mục hiện tại; vì vậy chỉ chạy từ **thư mục lab chứa duy nhất dữ liệu không nhạy cảm**.
-- Log đầu ra có timestamp, IP client 127.0.0.1, request line và HTTP status.
-- Đường dẫn và query string được in trong log, do đó marker phải không mang secret.
-- Lệnh tee ghi log vào http-server.log phục vụ đối chiếu, ngoài bản log hiện ở terminal.
+- Service listens solely on **127.0.0.1:8765**.
+- Python's `SimpleHTTPRequestHandler` serves files in the current working directory; therefore run only from a **dedicated lab folder holding exclusively non-sensitive data**.
+- Output logs show timestamp, client IP 127.0.0.1, request line, and HTTP status.
+- Paths and query strings print to logs, so markers must carry no secrets.
+- `tee` saves logs to `http-server.log` for correlation while echoing to terminal.
 
-Nếu cổng 8765 đã được chương trình khác sử dụng, dừng và xác nhận chương trình đó trước; có thể chọn cổng lab khác, nhưng **phải thay nhất quán** ở server, capture, client và câu lệnh phân tích.
+If port 8765 is already used by another program, stop and identify that program first; you may choose another lab port, provided you **update it consistently** across server, capture, client, and analysis commands.
 
-**Giới hạn:** đây là web server đơn giản để thực hành, không phải hệ thống web server production, reverse proxy hay công cụ phân tích bảo mật.
+**Limitation:** this is a simple practice web server, not a production web server, reverse proxy, or security tool.
 
-## 9. Bước 3 — Bắt packet bằng tcpdump
+## 9. Step 3 — Capture Packets with tcpdump
 
-Ở terminal thứ hai, cùng thư mục lab, chạy trước khi phát request:
+In a second terminal, inside the same lab folder, start capture before issuing requests:
 
 ~~~bash
-# Trên Linux; quyền root/capture cần tuân thủ quy định hệ điều hành.
+# On Linux; root/capture privileges must comply with OS policy.
 sudo tcpdump -i lo -nn -s 256 -w lab-011.pcap 'tcp and port 8765'
 ~~~
 
-Giải thích:
+Explanation:
 
-| Tham số | Ý nghĩa |
+| Flag | Meaning |
 | --- | --- |
-| -i lo | Chỉ capture interface loopback trong lab Linux |
-| -nn | Không phân giải địa chỉ IP và tên dịch vụ trong output tcpdump |
-| -s 256 | Chỉ lưu tối đa 256 byte đầu mỗi gói, giảm dữ liệu cần lưu; có thể cắt payload |
-| -w lab-011.pcap | Ghi packet ở định dạng được tcpdump hỗ trợ (thường pcap) |
-| 'tcp and port 8765' | Capture filter libpcap/BPF chỉ thu TCP của port lab |
+| `-i lo` | Captures only the loopback interface on Linux lab |
+| `-nn` | Disables IP address and port-name resolution in tcpdump output |
+| `-s 256` | Captures at most the first 256 bytes per packet, limiting storage; may clip payloads |
+| `-w lab-011.pcap` | Writes packets in tcpdump's supported format (typically pcap) |
+| `'tcp and port 8765'` | libpcap/BPF capture filter capturing only TCP for the lab port |
 
-Sau khi chạy, đợi đến khi tcpdump báo đang lắng nghe rồi mới tạo request; sau khi thực hiện bài tập, **nhấn Ctrl+C** để tcpdump đóng file và in thống kê gói đã thu/được kernel drop. Nếu chưa có gói do chưa phát request, không cần thay filter bằng “capture tất cả”.
+Wait until tcpdump reports it is listening before sending requests; once testing finishes, press **Ctrl+C** so tcpdump closes the file cleanly and prints received/kernel-dropped counts. If no packets appear because no request ran yet, never swap the filter for “capture everything”.
 
-**Vì sao chọn snaplen 256?** Trong bài này chỉ cần IP/TCP và phần đầu request HTTP với marker ngắn. Khi phân tích ứng dụng phức tạp cần nhiều nội dung hơn, việc tăng snaplen chỉ được thực hiện theo phạm vi và kiểm soát dữ liệu đã duyệt. Nếu gói bị cắt, không được kết luận ứng dụng gửi payload ngắn.
+**Why choose snaplen 256?** Here we only need IP/TCP headers and the beginning of the HTTP request containing our short marker. When complex apps need fuller inspection, increase snaplen only under approved scope and data controls. If packets are truncated, never conclude the application sent a short payload.
 
-### 9.1. Các bộ lọc capture tham khảo
+### 9.1. Reference Capture Filters
 
-Ví dụ chỉ để hiểu cú pháp, không phải yêu cầu bắt gói tới địa chỉ ngoài lab:
+Examples purely for understanding syntax, not instructions to capture addresses outside the lab:
 
 ~~~text
 tcp port 8765
@@ -203,17 +203,17 @@ src host 192.0.2.10 and dst host 198.51.100.20
 (ip6 and tcp port 443) or (ip and tcp port 443)
 ~~~
 
-**192.0.2.0/24 và 198.51.100.0/24** là các dải địa chỉ phục vụ tài liệu, không đại diện một hệ thống thực. Capture filter dùng cú pháp BPF; Wireshark display filter dùng cú pháp khác, ví dụ **tcp.port == 8765**, **http.request** hoặc **ip.addr == 192.0.2.10**. Không đặt nguyên display filter vào tham số tcpdump rồi kỳ vọng hoạt động.
+**192.0.2.0/24 and 198.51.100.0/24** are documentation ranges, not real systems. Capture filters use BPF syntax; Wireshark display filters use a different syntax, such as **tcp.port == 8765**, **http.request**, or **ip.addr == 192.0.2.10**. Do not pass a display filter directly to tcpdump expecting it to work.
 
-### 9.2. Chọn điểm capture phù hợp
+### 9.2. Selecting an Appropriate Capture Point
 
-Trên Linux, -i any có thể tập hợp gói từ nhiều interface, nhưng metadata link-layer và khả năng xuất hiện bản ghi trùng tùy hạ tầng; nó **không tự giải quyết** bài toán lưu lượng qua nhiều node hoặc đường VPN. Trong lab biết chắc traffic đi qua **lo**, vì vậy chọn đúng interface thay vì any.
+On Linux, `-i any` aggregates packets across interfaces, yet link-layer metadata differs and duplicate records may appear depending on infrastructure; it **does not solve** multi-node or VPN tunnel visibility. In the lab we know traffic uses **lo**, so target that interface instead of `any`.
 
-Với mạng switch, capture trên cổng của một máy **không nhìn thấy mọi unicast** của các máy khác. Sensor cần TAP, SPAN/mirror, packet broker hoặc telemetry được triển khai đúng vị trí và có thẩm quyền. SPAN có thể drop gói khi quá tải; kiểm tra khả năng mất packet trước khi dùng PCAP làm bằng chứng phủ định.
+On switched networks, capturing on one host port **misses unicast traffic between other hosts**. Sensors need TAPs, SPAN/mirror ports, packet brokers, or properly placed, authorized telemetry. SPANs can drop packets under heavy load; check drop counters before using a PCAP as negative proof.
 
-## 10. Bước 4 — Tạo một yêu cầu có dấu mốc nhận diện
+## 10. Step 4 — Generate a Tagged Request
 
-Ở terminal thứ ba, cùng máy:
+In a third terminal on the same host:
 
 ~~~bash
 curl --noproxy '*' \
@@ -223,50 +223,50 @@ curl --noproxy '*' \
   'http://127.0.0.1:8765/marker.txt?exercise_id=NET-PCAP-011'
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 HTTP=200 bytes=46
 ~~~
 
-Con số byte có thể khác nếu sửa tệp marker hoặc encoding. **HTTP 200** cho biết server nhận và phục vụ file thành công trong lab. Nó không phải bằng chứng firewall ngoài mạng cho phép traffic, vì luồng này chỉ đi qua loopback.
+Byte counts vary if the marker file or line endings differ. **HTTP 200** shows the server received and served the file inside the lab. It is not proof that an external network firewall allowed traffic, as this flow stayed on loopback.
 
-Marker **NET-PCAP-011** giúp đối chiếu request trong PCAP và server log. Dấu mốc là thông tin synthetic, không được thay bằng session token hoặc ID người dùng thật.
+Marker **NET-PCAP-011** links requests across the PCAP and server logs. Markers must be synthetic, never replaced by real session tokens or user IDs.
 
-Ở terminal thứ nhất, có thể thấy dòng log gần dạng:
+In the first terminal, a log line similar to this should appear:
 
 ~~~text
 127.0.0.1 - - [28/Nov/2026 14:00:00] "GET /marker.txt?exercise_id=NET-PCAP-011 HTTP/1.1" 200 -
 ~~~
 
-Thời gian này chỉ là **ví dụ minh họa**; máy thực sẽ ghi giờ hiện tại theo cấu hình môi trường. Đảm bảo giờ máy và timezone được ghi vào báo cáo.
+This timestamp is **purely illustrative**; your machine prints current time per environment settings. Record host time and timezone in the report.
 
-Sau request, nhấn **Ctrl+C** ở terminal bắt gói để hoàn tất PCAP; sau khi đã xác minh log, nhấn Ctrl+C ở server để kết thúc lab.
+After the request, press **Ctrl+C** in the capture terminal to finalize the PCAP; once logs are verified, press Ctrl+C in the server terminal to finish the lab.
 
-## 11. Bước 5 — Đọc lại PCAP và đối chiếu log
+## 11. Step 5 — Re-Read the PCAP and Correlate Logs
 
-Trước hết kiểm tra file không rỗng và xem các gói đã thu:
+First verify files are non-empty and inspect captured packets:
 
 ~~~bash
 ls -lh lab-011.pcap http-server.log
 
-# Đọc PCAP ở chế độ không phân giải DNS/service name.
+# Read PCAP without DNS/service name resolution.
 tcpdump -nn -tttt -r lab-011.pcap 'tcp port 8765'
 ~~~
 
-Trong kết quả có thể xuất hiện:
+Output should include:
 
-- **SYN:** client đề nghị thiết lập kết nối TCP đến 127.0.0.1:8765.
-- **SYN, ACK:** server trả lời handshake nếu bắt đầu capture đủ sớm.
-- **ACK:** hoàn thành bắt tay TCP.
-- Các segment chứa HTTP request, HTTP response và ACK, sau đó kết thúc phiên.
-- Do chạy trên loopback, source và destination IP đều là 127.0.0.1; phân biệt hai phía dựa trên **port**, TCP flags và sequence/acknowledgment.
-- Nếu capture bắt đầu quá muộn, có thể không có SYN dù đã thấy request. Đó là **giới hạn điểm bắt đầu**, không có nghĩa kết nối không cần handshake.
+- **SYN:** client initiating a TCP connection to 127.0.0.1:8765.
+- **SYN, ACK:** server handshake reply if capture started early enough.
+- **ACK:** completion of the three-way TCP handshake.
+- Segments carrying the HTTP request, HTTP response, and ACKs, followed by connection teardown.
+- On loopback, source and destination IPs are both 127.0.0.1; distinguish endpoints by **ports**, TCP flags, and sequence/acknowledgment numbers.
+- If capture started late, SYN may be absent despite seeing the request. That is a **capture start-time limitation**, not proof the connection skipped a handshake.
 
-Với TShark nếu đã cài:
+With TShark if installed:
 
 ~~~bash
-# Ép dissector nhận TCP/8765 là HTTP cho bài lab.
+# Force dissector to treat TCP/8765 as HTTP for this lab.
 tshark -r lab-011.pcap \
   -d tcp.port==8765,http \
   -Y 'http.request' \
@@ -276,7 +276,7 @@ tshark -r lab-011.pcap \
   -e ip.dst -e tcp.dstport \
   -e http.request.method -e http.request.uri
 
-# Tìm HTTP response theo cùng cổng lab.
+# Find HTTP responses on the same lab port.
 tshark -r lab-011.pcap \
   -d tcp.port==8765,http \
   -Y 'http.response' \
@@ -284,65 +284,65 @@ tshark -r lab-011.pcap \
   -e frame.time_epoch -e http.response.code
 ~~~
 
-**Vì sao có -d?** HTTP server ở cổng 8765 không nhất thiết được Wireshark tự động nhận diện là HTTP. Cơ chế **Decode As** chỉ thay cách phân tích dữ liệu đã thu, không sửa packet thật. Nếu snaplen 256 khiến phần cần thiết bị cắt, TShark có thể không phân tích được request; tăng snaplen trên một lần thu lab **mới** nếu cần và vẫn chỉ dùng synthetic traffic.
+**Why `-d`?** HTTP on port 8765 is not always auto-dissected as HTTP by Wireshark. **Decode As** changes only post-capture parsing, not the packets themselves. If snaplen 256 truncated required headers, TShark may fail to parse the request; raise snaplen on a **fresh** lab capture if needed while keeping strictly synthetic traffic.
 
-Trong Wireshark, mở file **lab-011.pcap**, nhập display filter **tcp.port == 8765**, chọn packet, xem các lớp IP/TCP, xác định TCP stream rồi đọc phần HTTP không mã hóa của **lab synthetic**. Tắt name resolution nếu việc hiển thị hostname làm khó đối chiếu IP. **Follow TCP Stream** có thể ghép payload và vì thế cũng có thể làm lộ dữ liệu nếu áp dụng trên PCAP thật; phải bảo vệ quyền đọc.
+In Wireshark, open **lab-011.pcap**, apply display filter **tcp.port == 8765**, select a packet, inspect IP/TCP layers, find the TCP stream, and read the unencrypted **synthetic lab** HTTP exchange. Disable name resolution if hostname lookups obscure IP correlation. **Follow TCP Stream** reassembles payloads and can reveal sensitive data on real PCAPs; guard read permissions.
 
-### 11.1. Đối chiếu sự kiện theo marker
+### 11.1. Correlating Events by Marker
 
-| Bằng chứng | Tìm gì | Ý nghĩa |
+| Evidence | What to Look For | Meaning |
 | --- | --- | --- |
-| Lệnh curl | HTTP status và số byte | Client tạo và nhận phản hồi HTTP |
-| Server log | GET /marker.txt?... và mã 200 | HTTP server đã xử lý request synthetic |
-| PCAP | Cổng 8765, request URI, response code | Capture thấy một phần hoặc toàn bộ gói của phiên |
-| Timestamp | Thứ tự và độ lệch thời gian giữa nguồn | Có thể ghép đúng request theo thời gian |
-| Marker | NET-PCAP-011 | Tránh nhầm với request khác trong lab |
+| curl command | HTTP status and byte count | Client sent request and received HTTP reply |
+| Server log | `GET /marker.txt?...` and status 200 | HTTP server processed the synthetic request |
+| PCAP | Port 8765, request URI, response code | Capture observed partial or full session packets |
+| Timestamps | Ordering and offset across sources | Allows matching requests across time |
+| Marker | NET-PCAP-011 | Prevents mixing with other lab requests |
 
-Nếu một phía không có dấu mốc nhưng các phía khác có, kiểm tra **điểm capture, filter, thời gian, truncation, decoder và log buffering** trước khi kết luận có sự cố mạng.
+If one side lacks the marker while others show it, check **capture point, filters, timestamps, truncation, decoders, and log buffering** before concluding a network outage occurred.
 
-## 12. Khác biệt giữa PCAP và log về thời gian
+## 12. Timing Differences Between PCAPs and Logs
 
-### 12.1. Chuẩn hóa thời gian
+### 12.1. Timestamp Normalization
 
-Hầu hết bản ghi sự kiện có một hoặc nhiều thời gian:
+Most event records carry one or more timestamps:
 
-- **Event time:** thời điểm hành vi xảy ra theo đồng hồ hệ thống tạo log.
-- **Capture timestamp:** thời điểm sensor gắn timestamp khi quan sát packet.
-- **Ingest time:** thời điểm SIEM hoặc hệ thống log tập trung nhận record.
-- **Processing/alert time:** thời điểm rule phân tích tạo alert.
+- **Event time:** when activity happened per the log-producing host's clock.
+- **Capture timestamp:** when the sensor stamped an observed packet.
+- **Ingest time:** when SIEM or central log storage received the record.
+- **Processing/alert time:** when an analytics rule generated an alert.
 
-Các mốc này không bắt buộc trùng nhau. SIEM có thể nhận log trễ hàng chục giây hoặc phút, đặc biệt khi có hàng đợi mạng.
+These timestamps need not match. SIEMs can ingest logs tens of seconds or minutes late, especially across network queues.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Nguồn | Timestamp gốc | Chuẩn hóa UTC | Ghi chú |
+| Source | Original Timestamp | Normalized UTC | Notes |
 | --- | --- | --- | --- |
-| PCAP | Epoch 179585... (ví dụ) | Theo frame.time_epoch | Nên chuyển từ giá trị epoch thực |
-| Web server | 28/Nov/2026 14:00:00 +07:00 | 2026-11-28T07:00:00Z | Log Python mặc định có thể không ghi offset |
-| Firewall | 2026-11-28T07:00:00.130Z | Không đổi | Có thể phản ánh thời điểm policy xử lý |
-| SIEM ingest | 2026-11-28T07:00:03Z | Không đổi | Trễ ingest ≈ 3 giây |
+| PCAP | Epoch 179585... (example) | Per `frame.time_epoch` | Convert from actual epoch value |
+| Web server | 28/Nov/2026 14:00:00 +07:00 | 2026-11-28T07:00:00Z | Default Python log may omit offset |
+| Firewall | 2026-11-28T07:00:00.130Z | Unchanged | May reflect policy evaluation time |
+| SIEM ingest | 2026-11-28T07:00:03Z | Unchanged | Ingest lag ≈ 3 seconds |
 
-Giá trị epoch viết rút gọn trong bảng **không dùng để tính toán**; trong báo cáo thật phải lưu giá trị đầy đủ và định dạng nguồn.
+Abbreviated epoch values in the table **must not be used for calculations**; real reports must preserve full precision and source formats.
 
-**Quan trọng:** log Python http.server thường hiển thị giờ địa phương mà **không ghi timezone rõ ràng**. Khi ghép với PCAP, phải biết timezone cấu hình trên host và sai lệch đồng hồ. Không tự coi chuỗi thời gian thiếu offset là UTC.
+**Important:** Python `http.server` logs typically display local time **without an explicit timezone**. When joining with PCAP, verify the host's configured timezone and clock drift. Never assume an offset-less timestamp is UTC.
 
-### 12.2. Kiểm tra đồng hồ và thứ tự
+### 12.2. Checking Clocks and Ordering
 
-- Đồng bộ các thiết bị quan trọng bằng NTP hoặc cơ chế thời gian được tổ chức quản lý.
-- Ghi tình trạng clock sync và độ lệch được biết tại thời điểm thu, đặc biệt với firewall, endpoint và SIEM khác múi giờ.
-- Chuyển timestamp về UTC để sắp xếp; khi trình bày, có thể thêm timezone địa phương cho người vận hành.
-- Không sắp xếp theo **ingest time** rồi kết luận thứ tự sự kiện mạng nếu event time đáng tin cậy cho thấy điều khác.
-- Nếu hai record cách nhau 50 ms mà độ lệch đồng hồ có thể 2 giây, chỉ kết luận chúng **gần thời gian nhau**, chưa đủ chắc chắn thứ tự trước–sau.
+- Synchronize critical infrastructure via NTP or organization-managed time services.
+- Record clock sync status and known drift at collection time, especially across firewalls, endpoints, and SIEMs in different timezones.
+- Convert timestamps to UTC for sorting; local time may be shown alongside for operators.
+- Never sort by **ingest time** to infer network event ordering when reliable event times show otherwise.
+- If two records sit 50 ms apart while clock skew could be 2 seconds, conclude only that they occurred **close in time**, not a strict before–after sequence.
 
-### 12.3. Dùng marker và ID luồng
+### 12.3. Using Markers and Flow IDs
 
-Trong lab, marker ở URL là điểm nối mạnh giữa log HTTP và PCAP. Trong sản xuất, dùng các định danh do hệ thống sinh và được phép thu thập, chẳng hạn request ID, trace ID, session ID, DNS transaction ID, 5-tuple và timestamp.
+In the lab, the URL marker provides a strong link between HTTP logs and PCAP. In production, use authorized system-generated identifiers such as request IDs, trace IDs, session IDs, DNS transaction IDs, 5-tuples, and timestamps.
 
-Không đưa thông tin bí mật vào marker để “dễ tìm” trong log. Marker nên là ID ngẫu nhiên hoặc mã bài tập **không nhạy cảm** và có scope rõ.
+Never embed secrets in markers just to “search easily” in logs. Markers must be non-sensitive random IDs or exercise tags with clear scope.
 
-## 13. Đối chiếu flow qua nhiều thiết bị
+## 13. Correlating Flows Across Multiple Devices
 
-Trong điều tra mạng thật, một flow có thể xuất hiện ở nhiều dạng do **NAT**, load balancer, proxy và VPN:
+In real network investigations, one flow can take different forms due to **NAT**, load balancers, proxies, and VPNs:
 
 ~~~mermaid
 flowchart LR
@@ -357,70 +357,70 @@ flowchart LR
     SL --> COR
 ~~~
 
-Các địa chỉ thuộc 203.0.113.0/24 và 198.51.100.0/24 là **địa chỉ dành cho tài liệu**, không phải server thật. Số port cũng chỉ là giả định.
+Addresses in `203.0.113.0/24` and `198.51.100.0/24` are **documentation ranges**, not real servers. Port numbers are also hypothetical.
 
-### 13.1. Ghép bằng khóa nào?
+### 13.1. Which Keys Join Records?
 
-| Trường | Khả năng dùng | Giới hạn |
+| Field | Utility | Limitations |
 | --- | --- | --- |
-| Source/destination IP | Xác định hai phía tại một hop | NAT/proxy/IPv6 translation có thể đổi địa chỉ |
-| TCP/UDP ports | Phân biệt kết nối từ cùng IP | NAT có thể đổi source port; port có thể tái sử dụng |
-| Protocol | TCP, UDP, ICMP và các giao thức khác | Không đủ để định danh một phiên |
-| Timestamp | Thu hẹp cửa sổ liên hệ | Đồng hồ có thể lệch; ingest trễ |
-| NAT/session ID | Liên kết pre-NAT/post-NAT trên thiết bị cụ thể | Không có chung giữa các vendor |
-| HTTP request/trace ID | Liên kết proxy và ứng dụng | Có thể không được truyền qua mọi hop |
-| Zeek uid | Liên hệ các log Zeek cùng kết nối khi sensor ghi được | Không phải ID toàn cầu của mọi thiết bị |
-| Suricata EVE flow_id | Liên hệ các event thuộc cùng flow trên một nguồn quan sát | Không thay được kết hợp IP/port/time giữa nhiều sensor |
-| TCP stream index | Gom packet trong một file Wireshark/TShark | Chỉ có ý nghĩa cục bộ của phiên phân tích/file |
+| Source/destination IP | Identifies endpoints at a single hop | NAT/proxies/IPv6 translation alter addresses |
+| TCP/UDP ports | Separates connections sharing an IP | NAT may remap source ports; ports get reused |
+| Protocol | TCP, UDP, ICMP, etc. | Insufficient to identify a session |
+| Timestamp | Narrows correlation window | Clocks drift; ingest lags |
+| NAT/session ID | Connects pre-NAT/post-NAT on a specific device | Not standardized across vendors |
+| HTTP request/trace ID | Joins proxy and application logs | May not propagate across every hop |
+| Zeek `uid` | Joins Zeek logs for one connection when recorded | Not a global cross-device ID |
+| Suricata EVE `flow_id` | Joins events of one flow within a single sensor | Cannot replace IP/port/time across sensors |
+| TCP stream index | Groups packets inside one Wireshark/TShark file | Meaningful only locally to that file/session |
 
-**Không dùng chỉ một IP hoặc chỉ một thời điểm để ghép sự kiện** ở mạng có tải lớn. Một IP public NAT có thể đại diện cho hàng nghìn kết nối; cần tối thiểu protocol, port, cửa sổ thời gian và mapping NAT nếu có.
+**Never join events solely by a single IP or single timestamp** on busy networks. One public NAT IP can mask thousands of concurrent connections; require at least protocol, ports, time window, and NAT mappings if available.
 
-### 13.2. Quy tắc ghép đề xuất
+### 13.2. Recommended Correlation Rules
 
-1. Đặt **cửa sổ thời gian đủ hẹp** theo đồng hồ đã đồng bộ, nhưng không hẹp hơn độ trễ/sai lệch thực tế.
-2. So khớp protocol, 5-tuple tại mỗi điểm quan sát và xác định chiều luồng.
-3. Đọc NAT translation hoặc proxy request ID để nối các hop.
-4. Xem TCP flags, byte/packet counts, durations và response code để phân biệt các phiên gần giống.
-5. Đối chiếu sensor còn nhìn thấy cùng flow hay không; đánh dấu các nhánh không có bằng chứng.
-6. Ghi **mức tin cậy** của mối tương quan: chắc chắn, khả năng cao, chưa đủ bằng chứng.
+1. Use a **time window narrow enough** for synchronized clocks, yet no narrower than observed skew/lag.
+2. Match protocol and 5-tuple at each vantage point and confirm flow direction.
+3. Read NAT translations or proxy request IDs to bridge hops.
+4. Check TCP flags, byte/packet counts, durations, and response codes to distinguish similar sessions.
+5. Check whether other sensors saw the same flow; mark branches lacking evidence.
+6. Record correlation **confidence**: confirmed, high probability, or insufficient evidence.
 
-## 14. Mở rộng điều tra: DNS, HTTPS/TLS và VPN
+## 14. Extending Investigations: DNS, HTTPS/TLS, and VPN
 
-Lab loopback chỉ dùng HTTP để người học có thể thấy request/response rõ ràng. Hệ thống doanh nghiệp lại thường có DNS, HTTPS/TLS, VPN và QUIC.
+The loopback lab uses plain HTTP so request/response visibility is clear. Enterprise networks routinely involve DNS, HTTPS/TLS, VPNs, and QUIC.
 
 ### 14.1. DNS
 
-Trong một cuộc điều tra được cấp phép, đối chiếu:
+In an authorized investigation, verify:
 
-1. Client hỏi resolver nào, QNAME/QTYPE gì, lúc nào?
-2. Resolver trả IP nào, có NXDOMAIN/timeout/SERVFAIL hay bị DNS firewall từ chối?
-3. Client có tạo flow tới IP trả về ngay sau đó không?
-4. Domain có ánh xạ tới nhiều IP/CDN hoặc bị cache cũ làm sai kỳ vọng không?
+1. Which resolver did the client query, with what QNAME/QTYPE, and when?
+2. Which IP did the resolver return, or was there NXDOMAIN/timeout/SERVFAIL or a DNS firewall block?
+3. Did the client initiate a flow to the returned IP right afterward?
+4. Does the domain resolve to multiple CDN IPs or did stale cache alter expectations?
 
-Một truy vấn DNS thành công **không chứng minh** kết nối tới server đã thành công. DNS over HTTPS (DoH) hoặc DNS over TLS (DoT) có thể khiến truy vấn không hiện thành packet UDP/53 ở sensor thường; cần telemetry ở resolver/proxy/endpoint tương ứng.
+A successful DNS query **does not prove** the server connection succeeded. DNS over HTTPS (DoH) or DNS over TLS (DoT) prevents queries from appearing as UDP/53 packets on ordinary network sensors; inspect telemetry at the relevant resolver, proxy, or endpoint.
 
 ### 14.2. HTTPS/TLS
 
-PCAP thường thấy IP/port, TCP handshake, TLS handshake metadata có thể có, kích thước và hướng gói, nhưng **không tự đọc nội dung ứng dụng đã mã hóa**. Một số tên miền từ SNI có thể hiển thị tùy phiên bản giao thức/cấu hình và ECH; không giả định luôn có hostname trong PCAP.
+PCAP typically reveals IPs/ports, TCP handshakes, partial TLS handshake metadata, packet sizes, and direction, yet **cannot read encrypted application content**. Hostnames from SNI may appear depending on protocol/config and ECH; never assume SNI is always present in PCAP.
 
-Để giải thích HTTP status trên TLS, thường cần log của reverse proxy, load balancer, ứng dụng hoặc hệ thống inspection được phê duyệt. Không yêu cầu trích xuất private key, phá TLS hoặc bật giải mã lưu lượng thật chỉ để hoàn thành bài tập này.
+Investigating HTTP status codes over TLS typically requires reverse proxy, load balancer, application, or authorized inspection logs. Extracting private keys, breaking TLS, or enabling live traffic decryption is not required for this exercise.
 
-### 14.3. VPN, tunnel và overlay
+### 14.3. VPNs, Tunnels, and Overlays
 
-- Sensor ở **ngoài tunnel** có thể chỉ thấy hai tunnel endpoint và gói đã mã hóa.
-- Sensor ở **trong tunnel** hoặc tại gateway sau giải mã có thể thấy IP/port nội bộ theo khả năng quan sát.
-- Kiểm tra IPsec/IKE session, VPN user/session ID, route, NAT, policy selector và thời gian kết nối.
-- Trong cloud overlay và container networking, có thể cần telemetry từ host, CNI, virtual switch hoặc cloud flow logs.
+- Sensors **outside a tunnel** may see only tunnel endpoints and encrypted outer packets.
+- Sensors **inside a tunnel** or post-decryption at a gateway can see inner IPs/ports per visibility design.
+- Inspect IPsec/IKE sessions, VPN user/session IDs, routes, NAT, policy selectors, and session timestamps.
+- In cloud overlays and container networks, pull telemetry from hosts, CNIs, virtual switches, or cloud flow logs.
 
-Không kết luận một host không liên lạc với nhau chỉ vì outer interface thấy traffic mã hóa không thể đọc destination bên trong.
+Never conclude two hosts did not communicate simply because an outer interface captured encrypted tunnel packets hiding inner destinations.
 
-## 15. Liên hệ với firewall, IDS/IPS, DNS và cloud logs
+## 15. Connecting with Firewall, IDS/IPS, DNS, and Cloud Logs
 
-Một phương pháp điều tra có thể đi theo chuỗi **phát hiện → xác minh đường đi → đối chiếu policy → xác nhận tác động**.
+An investigative workflow often follows **detection → path verification → policy reconciliation → impact confirmation**.
 
-### 15.1. Firewall
+### 15.1. Firewalls
 
-Các trường cần ghi theo khả năng thiết bị:
+Fields to collect per device capability:
 
 ~~~text
 timestamp_utc
@@ -435,73 +435,73 @@ post_nat_src, post_nat_dst
 session_id, bytes_sent, bytes_received
 ~~~
 
-Không phải mọi firewall ghi đầy đủ trường trên. Một event DENY có thể chỉ chứng minh firewall xử lý packet ở vị trí nó nhìn thấy; để giải thích tại sao server không nhận request, cần kiểm tra đường khác và chính xác policy enforcement point.
+Not every firewall logs all of these. A DENY event only proves that firewall processed packets at its vantage point; explaining why a server missed a request still requires checking alternate paths and the exact policy enforcement point.
 
 ### 15.2. IDS/IPS
 
-IDS/IPS thường tạo alert chứa signature ID, action, severity, sensor interface, source/destination và thời gian. Alert cần được đối chiếu với PCAP/flow trước khi nhận định đây là traffic tấn công. IPS có thể drop, reject hoặc chỉ alert theo chế độ hoạt động; không tự suy ra block từ một event chỉ có tên signature.
+IDS/IPS alerts typically include signature ID, action, severity, sensor interface, source/destination, and timestamp. Reconcile alerts against PCAPs/flows before declaring traffic an active attack. Depending on operating mode, an IPS may drop, reject, or merely alert; never infer a block solely from a signature-name event.
 
-Với Zeek, một số log liên hệ theo **uid** và fields connection; với Suricata EVE, có thể nối các event cùng flow bằng **flow_id** trong phạm vi cùng nguồn. Các ID này **không phải request ID ứng dụng toàn hệ thống**.
+In Zeek, related logs join via **`uid`** and connection fields; in Suricata EVE, events on one flow join via **`flow_id`** within the same source. Neither ID is a global cross-system application request ID.
 
-### 15.3. Cloud flow logs
+### 15.3. Cloud Flow Logs
 
-Trong cloud, flow logs thường là metadata được tổng hợp theo khoảng, có thể có độ trễ và giới hạn phạm vi tùy dịch vụ. Một bản ghi ACCEPT/REJECT không cho biết payload hoặc nhất thiết xác định rule security group nào đã tác động. Phải kết hợp SG/NACL, route tables, NAT, endpoint policy và application logs.
+In cloud platforms, flow logs are typically interval-aggregated metadata carrying potential lag and service-specific scope limits. An ACCEPT/REJECT record does not reveal payload or necessarily pinpoint which security group rule matched. Combine with SGs/NACLs, route tables, NAT, endpoint policies, and application logs.
 
-### 15.4. Wi-Fi và truy cập từ xa
+### 15.4. Wi-Fi and Remote Access
 
-Với Wi-Fi, có thể cần log AP/controller, 802.1X/RADIUS, DHCP, roaming, VLAN assignment và association event. Nếu chỉ bắt Ethernet ở server, sẽ khó biết client đã rớt Wi-Fi hay 802.1X từ chối trước khi xuất hiện IP packet. Đặt capture và yêu cầu log đúng lớp gây nghi ngờ.
+For Wi-Fi, you may need AP/controller logs, 802.1X/RADIUS, DHCP, roaming, VLAN assignment, and association events. Capturing Ethernet solely at a server misses clients dropping off Wi-Fi or failing 802.1X before emitting IP packets. Place captures and pull logs at the suspected layer.
 
-## 16. Nhận diện các giai đoạn của một phiên TCP
+## 16. Recognizing Phases of a TCP Session
 
-Để diễn giải PCAP, cần hiểu các quan sát cơ bản:
+To interpret PCAPs accurately, understand basic signals:
 
-| Dấu hiệu | Cách diễn giải thường gặp | Cẩn trọng |
+| Signal | Common Interpretation | Caution |
 | --- | --- | --- |
-| SYN từ client | Client đề nghị mở TCP connection | Chưa chứng minh đích nhận |
-| SYN-ACK từ server | Đích phản hồi yêu cầu thiết lập | Cần đối chiếu vị trí sensor và phiên tương ứng |
-| ACK hoàn tất handshake | Ba bước handshake xuất hiện đầy đủ | Không chứng minh app đã xử lý request |
-| Retransmission | Segment cần gửi lại hoặc bị công cụ phân tích suy luận | Có thể do mất gói, capture loss, reorder, offload |
-| RST | Một phía hoặc thiết bị trung gian đóng/reset flow | Cần ngữ cảnh để biết ai/điểm nào gây ra |
-| FIN | Đóng kết nối theo luồng TCP | Không tự phản ánh lỗi ứng dụng |
-| HTTP 4xx/5xx | Ứng dụng hoặc proxy trả mã từ chối/lỗi | Có thể là policy ứng dụng chứ không phải firewall |
-| TLS alert | Thông báo thuộc giao thức TLS | Cần xem loại alert, chiều và phiên bản giao thức |
-| ICMP unreachable | Thông điệp về đường mạng/đích không tới được | Có thể bị firewall lọc hoặc không đại diện toàn tuyến |
+| SYN from client | Client proposes opening a TCP connection | Does not prove target received it |
+| SYN-ACK from server | Target replies to connection setup | Cross-check sensor placement and matching session |
+| ACK completing handshake | Three-way handshake visible | Does not prove app processed a request |
+| Retransmission | Segment resent or inferred as duplicate/missing by analyzer | Can stem from loss, capture drops, reordering, or offload |
+| RST | One endpoint or middlebox resets flow | Needs context to identify which actor/hop sent it |
+| FIN | Graceful TCP stream close | Does not by itself indicate app error |
+| HTTP 4xx/5xx | App or proxy returned refusal/error status | May be app policy rather than firewall |
+| TLS alert | TLS protocol message | Inspect alert level/description, direction, and protocol version |
+| ICMP unreachable | Network/destination reachability message | May be filtered by firewalls or unrepresentative of whole path |
 
-Không kết luận “bị tấn công”, “lỗi firewall” hay “mất packet” chỉ từ một cờ TCP. Cần xem **cả chuỗi phiên**, hành vi ứng dụng và điểm capture.
+Never conclude “under attack”, “firewall bug”, or “packet loss” from a single TCP flag. Inspect the **entire session sequence**, app behavior, and capture location.
 
-### 16.1. TCP retransmission có thật hay chỉ là artefact?
+### 16.1. Real TCP Retransmission or Capture Artifact?
 
-Trên máy chủ có NIC offload như TSO/GSO/GRO, capture gần host có thể cho thấy packet size hoặc checksum “lạ” so với các gói trên dây. Wireshark có thể đánh dấu checksum invalid do offload, không nhất thiết do packet hỏng thật. Trên loopback, một số kernel cũng xử lý gói theo cách không giống Ethernet vật lý.
+On hosts with NIC offloads like TSO/GSO/GRO, host-local captures can show unusual packet sizes or “bad” checksums compared to wire traffic. Wireshark may flag invalid checksums caused by offload rather than real corruption. On loopback, kernels also shortcut certain checks differently from physical Ethernet.
 
-Khi nghi mất gói, kết hợp sequence/ACK, TCP RTT, thống kê drop của capture, tình trạng NIC, interface error, đường truyền và log ứng dụng. Nếu có thể, so sánh PCAP ở **hai phía một đoạn mạng** dưới phạm vi được phép để xác nhận nơi gói biến mất.
+When suspecting packet loss, examine sequence/ACK numbers, TCP RTT, capture drop stats, NIC health, interface error counters, links, and app logs. Where authorized, compare PCAPs on **both ends of a link** to prove where packets disappeared.
 
-## 17. Thu đủ nhưng không thu quá nhiều
+## 17. Capturing Enough Without Over-Collecting
 
-Một bộ dữ liệu quá lớn làm tăng chi phí lưu trữ, lộ dữ liệu và thời gian phân tích. Một bộ dữ liệu quá nhỏ hoặc filter sai lại làm mất bằng chứng.
+Oversized captures bloat storage, expose sensitive data, and slow analysis. Undersized captures or bad filters lose critical proof.
 
-**Nguyên tắc thực hành:**
+**Practical principles:**
 
-- Chỉ capture **interface** thực sự chứa traffic cần khảo sát.
-- Chọn filter theo host/subnet/port/protocol và cửa sổ thời gian đã được phê duyệt.
-- Ghi mục tiêu snaplen: lấy metadata hoặc cần payload ở mức nào, vì sao.
-- Nếu traffic bùng nổ, dùng cơ chế ring buffer/rotation theo tài liệu công cụ và giới hạn đĩa đã phê duyệt; tránh để PCAP lấp đầy phân vùng.
-- Theo dõi dropped packets từ tcpdump/kernel và sensor; ghi cùng số lượng gói đã capture.
-- Giữ một khoảng **trước, trong và sau** sự kiện nếu có cơ chế ghi phù hợp; không chỉ thu đúng lúc alert xuất hiện khi triệu chứng đã qua.
-- Không chỉnh sửa file gốc sau thu; phân tích trên bản sao read-only.
-- Đảm bảo log ứng dụng, firewall và IDS/IPS có retention đủ để ghép với PCAP.
+- Capture only the **interface** carrying the target traffic.
+- Filter tightly by approved host/subnet/port/protocol and time window.
+- Document snaplen goals: metadata-only vs. exact payload slice needed and why.
+- For bursts, use ring buffers/rotation within disk limits per tool docs so PCAPs never fill partitions.
+- Track kernel/sensor dropped packets alongside captured counts.
+- Capture a brief window **before, during, and after** the event where automated triggers permit rather than starting only after an alert fires.
+- Never modify original captures; analyze read-only copies.
+- Ensure app, firewall, and IDS/IPS logs have long enough retention to correlate with PCAPs.
 
-**Giới hạn của lab:** dùng -s 256 và capture vài request là đủ để thực hành quy trình; chưa thể dùng đó làm baseline cho traffic sản xuất hoặc đánh giá hiệu năng IDS/IPS.
+**Lab limit:** `-s 256` and capturing a few requests suffices to practice the workflow; it is not a baseline for production traffic or IDS/IPS throughput benchmarking.
 
-## 18. Xác minh tính toàn vẹn và lưu bằng chứng
+## 18. Verifying Integrity and Preserving Evidence
 
-Sau khi dừng capture, ghi hash SHA-256 và metadata cho file PCAP và log:
+After stopping capture, compute SHA-256 hashes and metadata for PCAP and log files:
 
 ~~~bash
 sha256sum lab-011.pcap http-server.log
 ls -lh lab-011.pcap http-server.log
 ~~~
 
-Ví dụ bản ghi manifest, không phải kết quả chạy thật:
+Sample manifest record (not output from a live run):
 
 ~~~text
 exercise_id: NET-PCAP-011
@@ -520,46 +520,46 @@ retention: <approved period>
 notes: synthetic traffic only; no Internet destinations
 ~~~
 
-Hash giúp phát hiện file bị thay đổi sau khi ghi; **hash một mình không chứng minh nguồn thu đáng tin hoặc chuỗi bàn giao đầy đủ**. Phải ghi ai thu, trên thiết bị nào, đồng hồ và filter, thời gian, cách chuyển, quyền lưu và mọi thao tác biên tập.
+Hashes detect post-collection tampering; **hashes alone do not prove trustworthy provenance or unbroken chain of custody**. Record who captured, on which device, clock status, filters, timestamps, transfer steps, storage permissions, and any redactions.
 
-Nếu cần trích một subset PCAP để chia sẻ, giữ bản gốc được bảo vệ và tính **hash riêng cho bản trích**. Không đăng PCAP/log thật lên website phân tích công khai khi chưa có quyền và đánh giá bảo mật dữ liệu.
+If extracting a PCAP subset to share, protect the original and compute a **separate hash for the extract**. Never upload real PCAPs/logs to public online analysis tools without proper authorization and data-security review.
 
-## 19. Tổ chức timeline điều tra
+## 19. Organizing an Investigative Timeline
 
-Dùng cùng một timezone (ưu tiên UTC) và phân biệt **quan sát** với **suy luận**.
+Standardize on one timezone (preferably UTC) and separate **observations** from **inferences**.
 
-Ví dụ giả lập có chuỗi:
+Illustrative simulated sequence:
 
-| Thời gian UTC (minh họa) | Nguồn | Sự kiện | Độ tin cậy |
+| UTC Time (Illustrative) | Source | Event | Confidence |
 | --- | --- | --- | --- |
-| 07:00:00.000 | Client curl | Gửi GET marker | Cao nếu có log terminal |
-| 07:00:00.010 | PCAP lo | TCP SYN tới 127.0.0.1:8765 | Cao tại điểm capture |
-| 07:00:00.018 | PCAP lo | HTTP request URI mang exercise_id | Cao nếu payload không bị cắt |
-| 07:00:00.020 | Server log | GET marker, 200 | Cao về xử lý ứng dụng |
-| 07:00:00.024 | PCAP lo | HTTP response 200 | Cao nếu decoder nhận đúng |
-| 07:00:00.030 | Client curl | In HTTP=200 | Cao về kết quả client nhận |
+| 07:00:00.000 | Client curl | Sends GET marker | High with terminal log |
+| 07:00:00.010 | PCAP lo | TCP SYN to 127.0.0.1:8765 | High at capture point |
+| 07:00:00.018 | PCAP lo | HTTP request URI carries exercise_id | High if payload untruncated |
+| 07:00:00.020 | Server log | GET marker, 200 | High for app handling |
+| 07:00:00.024 | PCAP lo | HTTP response 200 | High if dissector matches |
+| 07:00:00.030 | Client curl | Prints HTTP=200 | High for client outcome |
 
-Các mốc chỉ là **số liệu dạy học giả định**. Trong log thật, cần lấy thời gian nguyên bản và quy đổi; không bịa millisecond nếu server chỉ ghi tới giây.
+Timestamps are **hypothetical teaching numbers**. In real logs, keep original precision and convert carefully; never invent milliseconds when servers log only seconds.
 
-### 19.1. Kết luận chính xác trong lab
+### 19.1. Accurate Lab Conclusion
 
-Nếu curl nhận 200, server log có request và PCAP chứa HTTP request/response, có thể kết luận:
+If curl receives 200, the server log records the request, and PCAP shows the HTTP request/response, you may conclude:
 
-> Trong lab loopback, client đã gửi request synthetic, web server đã xử lý và trả HTTP 200; capture ở interface lo có quan sát các gói của phiên tương ứng.
+> In the loopback lab, the client sent a synthetic request, the web server processed it and returned HTTP 200, and capture on interface `lo` observed packets of the corresponding session.
 
-Không thể kết luận:
+You cannot conclude:
 
-- Firewall Internet đã cho phép traffic.
-- IDS/IPS của tổ chức phát hiện được tấn công.
-- Dữ liệu đã đi ra ngoài máy.
-- TLS được bảo mật hay ứng dụng có xác thực đúng.
-- Tất cả packet đều được capture nếu chưa xem thống kê drop.
+- The corporate Internet firewall permitted traffic.
+- Organizational IDS/IPS detected an attack.
+- Data exited the host.
+- TLS is secure or the application properly authenticates users.
+- Every packet was captured if drop statistics were not inspected.
 
-**Viết điều gì PCAP/log thực sự chứng minh, không viết điều muốn chúng chứng minh.**
+**Write what the PCAP/logs actually prove, not what you wish they proved.**
 
-## 20. Bài tập phân tích tình huống nhiều nguồn log
+## 20. Multi-Source Log Case Study Exercise
 
-Một ứng dụng nội bộ được giả định có client **10.40.20.15** truy cập API **10.50.30.25:443** qua firewall. Client báo timeout. Các mẩu chứng cứ (tổng hợp, không phải log từ hệ thống thật):
+Assume an internal app has client **10.40.20.15** calling API **10.50.30.25:443** across a firewall. Client reports timeout. Evidence snippets (synthetic, not from a real system):
 
 ~~~text
 A - Endpoint:
@@ -570,91 +570,91 @@ B - Firewall:
   10:12:01.101Z src=10.40.20.15:50120 dst=10.50.30.25:443
   action=allow rule=APP_TO_API policy_version=42
 
-C - PCAP trước firewall:
+C - Pre-firewall PCAP:
   10:12:01.100Z SYN 10.40.20.15:50120 -> 10.50.30.25:443
-  10:12:02.200Z TCP SYN retransmission (theo phân tích)
+  10:12:02.200Z TCP SYN retransmission (per analyzer)
 
-D - PCAP sau firewall:
-  chưa có bản capture
+D - Post-firewall PCAP:
+  no capture available
 
 E - API server log:
-  chưa thấy request cho client này trong cửa sổ 10:11-10:13Z
+  no request seen for this client in window 10:11-10:13Z
 ~~~
 
-### 20.1. Câu hỏi cần trả lời
+### 20.1. Questions to Answer
 
-1. Đã chắc firewall làm rơi gói chưa?
-2. Firewall ALLOW chứng minh API nhận request không?
-3. Log API không có request có thể do những nguyên nhân nào?
-4. Cần đặt capture tiếp theo ở đâu với phạm vi nào?
-5. Nếu có NAT hoặc load balancer, cần trường bổ sung nào?
-6. Khi nào được gọi đây là sự cố mạng, và khi nào còn là **INCONCLUSIVE**?
+1. Is it proven the firewall dropped the packets?
+2. Does firewall ALLOW prove the API received the request?
+3. What could cause the API log to show no request?
+4. Where should the next capture be placed and with what scope?
+5. If NAT or a load balancer sits in between, what extra fields are needed?
+6. When is this a confirmed network outage versus **INCONCLUSIVE**?
 
-### 20.2. Hướng phân tích
+### 20.2. Analytical Approach
 
-- A, B và C cho thấy client phát SYN và firewall ghi một quyết định allow liên quan.
-- Chưa có D nên **không đủ chứng cứ** packet rời firewall hay tới API. Chưa có SYN-ACK ở capture trước firewall có thể do đường trả về, đích, filter, routing, packet loss hoặc sensor.
-- Không có API access log là điều dễ hiểu nếu TCP handshake chưa hoàn thành; ứng dụng HTTP chưa nhận request.
-- Cần thêm capture **sau firewall hoặc gần API**, firewall session/NAT log, route và interface counters theo đúng quyền kiểm thử.
-- Nếu có load balancer, kiểm tra target health, listener rule và proxy/app log. Nếu traffic qua tunnel, xác định phía trong hay ngoài tunnel của mỗi sensor.
-- Kết luận tạm: **client không thiết lập được TCP connection trong cửa sổ quan sát; nguyên nhân nằm ở một hoặc nhiều đoạn chưa có đủ bằng chứng**.
+- A, B, and C show the client emitted SYN and the firewall logged a matching allow decision.
+- Without D, there is **insufficient evidence** packets left the firewall or reached the API. Missing SYN-ACK pre-firewall could reflect return routing, destination failure, downstream filtering, routing, packet loss, or sensor limits.
+- Missing API access logs makes sense if the TCP handshake never finished; the HTTP app never received a request.
+- Next, add a capture **post-firewall or near the API**, check firewall session/NAT logs, routes, and interface counters under proper testing authority.
+- If a load balancer sits in front, inspect target health, listener rules, and proxy/app logs. If traffic traverses a tunnel, confirm whether sensors sit inside or outside the tunnel.
+- Interim conclusion: **the client failed to establish a TCP connection in the observation window; the fault lies in one or more segments lacking sufficient evidence**.
 
-Không tự thay firewall rule để “thử cho qua” trước khi có phê duyệt; việc mở tạm có thể làm đổi môi trường chứng cứ và tạo thêm rủi ro bảo mật.
+Never modify a firewall rule to “test letting it through” without approval; temporary changes can alter evidence and introduce security risk.
 
-## 21. Lỗi thường gặp trong thu thập và phân tích
+## 21. Common Mistakes in Collection and Analysis
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Bắt sai interface | Không thấy traffic rồi kết luận host không gửi | Xem route, tunnel/overlay, interface thực và điểm sensor |
-| Bắt quá muộn | Thiếu SYN, DNS query hoặc bước bắt đầu phiên | Ghi rõ cửa sổ, thu lại trong lab với trigger sớm |
-| Filter quá hẹp hoặc sai cú pháp | Mất packet quan trọng | Kiểm tra capture filter trước, phân biệt BPF và display filter |
-| Dùng -s quá ngắn | Không có payload cần phân tích | Ghi snaplen, thu lại synthetic với mức cho phép |
-| Bắt tất cả traffic trên production | Lộ dữ liệu, tăng tải, lấp đĩa | Scope hẹp, giới hạn thời gian/dung lượng và approval |
-| Không xem dropped packets | Kết luận phủ định từ PCAP không đầy đủ | Lưu thống kê drop, sensor health và giới hạn |
-| Tin checksum lỗi trên host capture | Chẩn đoán nhầm lỗi dây mạng | Xem offload/GRO/TSO và capture tại điểm khác |
-| Ghép sự kiện chỉ bằng IP sau NAT | Nhầm session của nhiều client | Correlate port, time, translation/session ID |
-| Đồng nhất SIEM ingest với event time | Timeline sai thứ tự | Chuẩn hóa UTC và xem clock skew |
-| Coi DNS query là HTTP connection | Gán nhầm hành vi | Tìm flow thực tới IP/port và log đích |
-| Coi TLS không thể giám sát | Bỏ qua metadata và endpoint evidence | Kết hợp flow, proxy, EDR và app logs được phép |
-| Coi firewall ALLOW là delivery | Bỏ sót hop sau hoặc lỗi ứng dụng | Ghép PCAP ở nhiều điểm và server log |
-| Coi IDS alert là exploit thành công | Sai mức độ sự cố | Xác minh traffic, payload khả dụng và hậu quả |
-| Sửa trực tiếp PCAP gốc | Mất khả năng kiểm chứng | Lưu bản gốc bất biến; làm việc trên bản sao |
-| Chia sẻ PCAP không kiểm soát | Lộ secret/PII | Phân quyền, mã hóa, giữ/chuyển/xóa theo chính sách |
+| Capturing wrong interface | Sees no traffic and wrongly concludes host never sent | Check routing, tunnels/overlays, real interfaces, and sensor placement |
+| Starting capture too late | Misses SYN, DNS query, or session setup | Note window; re-capture in lab with earlier trigger |
+| Overly narrow or bad filter syntax | Loses critical packets | Validate capture filter first; distinguish BPF vs. display filters |
+| Using `-s` too short | Loses payload needed for inspection | Document snaplen; re-capture synthetic traffic at permitted size |
+| Capturing all traffic in production | Data leakage, high load, full disks | Narrow scope, cap time/size, require approval |
+| Ignoring dropped packets | False negative conclusions from incomplete PCAP | Save drop stats, sensor health, and stated limitations |
+| Assuming offload checksum errors are wire faults | Misdiagnoses physical link faults | Account for TSO/GSO/GRO offload and capture elsewhere |
+| Joining events solely by post-NAT IP | Mixes up sessions of different clients | Correlate ports, timestamps, translation/session IDs |
+| Equating SIEM ingest time with event time | Broken timeline ordering | Normalize to UTC and account for clock skew |
+| Treating a DNS query as an HTTP connection | Misattributes behavior | Look for live flow to the IP/port and target logs |
+| Assuming TLS makes monitoring impossible | Overlooks metadata and endpoint evidence | Combine flows, proxy, EDR, and authorized app logs |
+| Treating firewall ALLOW as delivery | Misses downstream drops or app failures | Combine multi-point PCAPs and server logs |
+| Treating IDS alert as successful exploit | Misjudges incident severity | Verify traffic, applicable payload, and impact |
+| Editing the original PCAP | Destroys evidentiary integrity | Keep immutable original; work on read-only copies |
+| Sharing PCAPs without access control | Exposes secrets/PII | Restrict access, encrypt, retain/transfer/purge per policy |
 
-## 22. Đánh giá chất lượng bằng chứng
+## 22. Assessing Evidence Quality
 
-Có thể chấm chất lượng một bộ dữ liệu theo các trục:
+Evaluate dataset quality across these axes:
 
-| Trục | Câu hỏi | PASS khi |
+| Axis | Question | PASS When |
 | --- | --- | --- |
-| Authorization | Điểm capture và traffic trong phạm vi? | Có quyền và mục tiêu rõ |
-| Coverage | Đã thu đúng interface, thời điểm và giao thức? | Có log cấu hình capture và thống kê |
-| Integrity | File có hash, manifest, người thu và thời gian? | Có bản gốc được bảo vệ |
-| Clock accuracy | Thiết bị có timezone/độ lệch được xác định? | Timeline có thể quy về UTC |
-| Correlation | Các nguồn log có cùng marker/flow không? | Có bằng chứng đối chiếu nhiều trường |
-| Fidelity | Snapshot đủ dài, ít mất gói, snaplen phù hợp? | Đủ để trả lời câu hỏi trong scope |
-| Privacy | Chỉ có dữ liệu được phép, đã hạn chế chia sẻ? | Không tiết lộ dữ liệu ngoài scope |
-| Interpretation | Kết luận phản ánh bằng chứng hay suy đoán? | Nêu giới hạn và giả thuyết thay thế |
-| Actionability | Có bước tiếp theo hoặc kiểm thử lại? | Owner biết cần kiểm tra hoặc sửa gì |
+| Authorization | Were capture point and traffic in scope? | Clear authorization and purpose |
+| Coverage | Captured the right interface, window, and protocol? | Capture config log and stats exist |
+| Integrity | Do files have hashes, manifest, collector, and timestamps? | Protected immutable original exists |
+| Clock accuracy | Are device timezones/skews identified? | Timeline converts cleanly to UTC |
+| Correlation | Do log sources share markers/flows? | Multi-field cross-check evidence exists |
+| Fidelity | Duration adequate, low drops, suitable snaplen? | Sufficient to answer scoped question |
+| Privacy | Only authorized data collected, sharing restricted? | Zero out-of-scope data leaked |
+| Interpretation | Do conclusions reflect evidence vs. speculation? | Limitations and alternative hypotheses stated |
+| Actionability | Are next steps or retests clear? | Owner knows what to check or fix |
 
-Nên dùng **PASS / FAIL / INCONCLUSIVE** cho từng mục, không buộc mọi trường hợp thành nhị phân. Ví dụ packet capture thiếu handshake đầu nhưng còn log HTTP 200 có thể vẫn đủ cho câu hỏi “server đã xử lý request chưa”, nhưng không đủ để phân tích thời gian TCP connect.
+Apply **PASS / FAIL / INCONCLUSIVE** per axis rather than forcing everything into binary pass/fail. For instance, a PCAP missing the initial handshake alongside an HTTP 200 server log may still answer “did the server handle the request?”, yet cannot measure TCP connect latency.
 
-## 23. Mẫu báo cáo lab hoàn chỉnh
+## 23. Complete Lab Report Template
 
 ~~~text
-TITLE: Thu thập PCAP và đối chiếu HTTP server log
+TITLE: Collecting PCAP and Correlating HTTP Server Logs
 EXERCISE_ID: NET-PCAP-011
 
 SCOPE:
-  Host: Linux lab do người học quản lý
+  Host: Learner-managed Linux lab
   Interface: lo
   Network: 127.0.0.1 only
   Protocol/port: TCP/8765, HTTP synthetic
-  Authorization: lab cá nhân, không có traffic production
+  Authorization: personal lab, zero production traffic
 
 OBJECTIVE:
-  Chứng minh request synthetic xuất hiện trong PCAP
-  và server log, đối chiếu timestamp và kết quả HTTP.
+  Prove synthetic request appears in both PCAP and server logs,
+  correlating timestamps and HTTP outcome.
 
 TOOLS:
   tcpdump; curl; Python 3 http.server; TShark (optional)
@@ -663,88 +663,87 @@ COLLECTION:
   PCAP: lab-011.pcap
   Capture filter: tcp and port 8765
   Snaplen: 256
-  Capture start/end UTC: <ghi thời gian thực>
-  Packet captured/kernel dropped: <ghi thống kê thực>
+  Capture start/end UTC: <record actual times>
+  Packets captured/kernel dropped: <record actual stats>
   Server log: http-server.log
 
 INTEGRITY:
-  SHA-256 PCAP: <tính từ file thực>
-  SHA-256 server log: <tính từ file thực>
-  Người thu thập: <authorized operator>
-  Vị trí lưu: <đường dẫn lưu được kiểm soát>
+  SHA-256 PCAP: <computed from actual file>
+  SHA-256 server log: <computed from actual file>
+  Collector: <authorized operator>
+  Storage location: <access-controlled path>
 
 RESULT:
-  Client HTTP status: <thực tế>
-  Server request path: <thực tế>
-  PCAP request/response: <có hoặc không và packet number>
+  Client HTTP status: <actual>
+  Server request path: <actual>
+  PCAP request/response: <present or absent and packet numbers>
   Correlation marker: NET-PCAP-011
-  Clock offset / timezone: <ghi nhận>
+  Clock offset / timezone: <recorded>
 
 CONCLUSION:
-  <diễn giải dựa trên cả PCAP và log>
+  <interpretation grounded in both PCAP and logs>
 LIMITATIONS:
-  Loopback only; no Internet, firewall hoặc TLS inspection.
+  Loopback only; no Internet, firewall, or TLS inspection.
 NEXT STEPS:
-  <nếu có> cải thiện filter, timestamp, logging, retest.
+  <if any> improve filters, timestamps, logging, retest.
 CLEANUP:
-  Đã dừng server/capture; xử lý file theo retention của lab.
+  Stopped server/capture; handled files per lab retention.
 ~~~
 
-Nếu dùng report này trong điều tra thật, cần thêm incident/ticket ID, asset owner, chain of custody, approval, phân loại dữ liệu, đường lưu chứng cứ, thay đổi cấu hình liên quan và kiểm soát truy cập.
+When adapting this report for real investigations, add incident/ticket ID, asset owner, chain of custody, approvals, data classification, evidence storage links, related config changes, and access controls.
 
-## 24. Checklist thực hành
+## 24. Practice Checklist
 
-### Trước khi capture
+### Before Capture
 
-- [ ] Có câu hỏi điều tra và mục tiêu quan sát cụ thể.
-- [ ] Đã xác minh đúng owner, asset, interface và phạm vi thu.
-- [ ] Không có dữ liệu thật hoặc tài nguyên ngoài lab trong ví dụ loopback.
-- [ ] Có filter, thời lượng, snaplen và giới hạn dung lượng.
-- [ ] Đã biết timezone và tình trạng đồng hồ của các nguồn log.
-- [ ] Đã chọn nơi lưu file, quyền truy cập, retention và người xử lý.
+- [ ] Specific investigative question and observation goal defined.
+- [ ] Confirmed owner, asset, interface, and collection scope.
+- [ ] No real data or non-lab resources in loopback example.
+- [ ] Filters, duration, snaplen, and disk caps defined.
+- [ ] Timezones and clock status of log sources checked.
+- [ ] Storage location, read permissions, retention, and handler defined.
 
-### Trong khi capture
+### During Capture
 
-- [ ] Đã bắt đầu tcpdump trước request synthetic.
-- [ ] Client gửi marker NET-PCAP-011 tới 127.0.0.1:8765.
-- [ ] Server log ghi nhận request và mã phản hồi.
-- [ ] Dừng capture bằng Ctrl+C, ghi packet/drop stats.
-- [ ] Không đổi filter hoặc interface mà không ghi lại phiên thu mới.
+- [ ] Started `tcpdump` before issuing synthetic request.
+- [ ] Client sent marker `NET-PCAP-011` to `127.0.0.1:8765`.
+- [ ] Server log recorded request and response code.
+- [ ] Stopped capture with Ctrl+C and recorded packet/drop stats.
+- [ ] Did not change filters or interface without logging a new capture session.
 
-### Sau khi capture
+### After Capture
 
-- [ ] Kiểm tra PCAP/log tồn tại, đọc được và khớp phạm vi.
-- [ ] Đã tách capture filter khỏi display filter.
-- [ ] Đã đối chiếu timestamp, request marker, 5-tuple và status.
-- [ ] Đã ghi hash SHA-256 và thông tin bàn giao/bảo vệ file.
-- [ ] Đã mô tả những gì chứng cứ có thể và không thể chứng minh.
-- [ ] Đã viết timeline, kết luận và giới hạn rõ ràng.
-- [ ] Đã dừng tiến trình lab và dọn dữ liệu theo chính sách.
+- [ ] Verified PCAP/logs exist, are readable, and stay within scope.
+- [ ] Distinguished capture filters from display filters.
+- [ ] Correlated timestamps, request marker, 5-tuple, and status.
+- [ ] Recorded SHA-256 hashes and file custody/protection info.
+- [ ] Documented what evidence can and cannot prove.
+- [ ] Wrote clear timeline, conclusions, and limitations.
+- [ ] Stopped lab processes and cleaned up data per policy.
 
-## 25. Câu hỏi tự kiểm tra và mở rộng
+## 25. Self-Check and Extension Questions
 
-1. Một firewall ghi ALLOW nhưng ứng dụng không có access log: cần kiểm tra ở đâu và vì sao?
-2. Vì sao một PCAP không có SYN không nhất thiết chứng minh phiên TCP thiếu bắt tay ba bước?
-3. Khi capture -s 256, điểm giới hạn nào có thể ảnh hưởng phân tích HTTP hoặc TLS?
-4. Khác biệt giữa BPF capture filter và Wireshark display filter là gì?
-5. Vì sao không thể ghép log trên firewall pre-NAT với proxy post-NAT chỉ dựa vào IP nguồn?
-6. Nêu ba trường hữu ích giúp đối chiếu packet với DNS resolver log.
-7. TLS được mã hóa ảnh hưởng thế nào đến khả năng thấy URL, HTTP status và payload?
-8. Nếu server log thiếu timezone, phải làm gì trước khi ghép với frame.time_epoch?
-9. Vì sao hash SHA-256 là cần nhưng chưa đủ để đảm bảo chain of custody?
-10. Khi tcpdump báo kernel dropped packets, kết luận nào từ PCAP trở nên yếu hơn?
-11. Ở một mạng dùng IPsec, nên thu ở vị trí nào để thấy traffic nội bộ thay vì chỉ thấy tunnel endpoints?
-12. Tại sao IDS alert không đồng nghĩa có xâm nhập thành công?
-13. Trình bày tiêu chí PASS/FAIL/INCONCLUSIVE cho mục tiêu “server nhận được request synthetic”.
-14. Nếu một rule firewall mới gây timeout, nên thu gói và log trước/sau enforcement point như thế nào?
-15. Sau điều tra, những dữ liệu nào phải được hạn chế truy cập hoặc xóa theo retention?
+1. A firewall logs ALLOW yet the application has no access log: where should you investigate and why?
+2. Why does a PCAP missing SYN not automatically prove the TCP session lacked a three-way handshake?
+3. With `-s 256`, what truncation risks affect HTTP or TLS analysis?
+4. What is the difference between a BPF capture filter and a Wireshark display filter?
+5. Why can't you join a pre-NAT firewall log and post-NAT proxy log purely by source IP?
+6. Name three helpful fields for correlating packets with DNS resolver logs.
+7. How does encrypted TLS affect visibility into URLs, HTTP status codes, and payloads?
+8. If a server log omits timezone, what must you do before joining it with `frame.time_epoch`?
+9. Why is a SHA-256 hash necessary yet insufficient for chain of custody?
+10. When `tcpdump` reports kernel dropped packets, which conclusions from the PCAP become weaker?
+11. On an IPsec network, where should you capture to inspect inner traffic rather than only tunnel endpoints?
+12. Why does an IDS alert not equal a confirmed successful intrusion?
+13. State PASS/FAIL/INCONCLUSIVE criteria for the objective “server received the synthetic request”.
+14. If a new firewall rule causes timeouts, how should you collect packets and logs before/after the enforcement point?
+15. Post-investigation, which data must be access-restricted or purged per retention?
 
-### Bài tập nâng cao (không bắt buộc)
+### Optional Advanced Exercises
 
-- **Điều chỉnh snaplen trong lab:** so sánh hai bản capture với -s 96 và -s 256 trên lưu lượng synthetic, ghi rõ trường nào bị cắt và không thể kết luận.
-- **Thử nhiều request:** dùng hai marker synthetic khác nhau vào cùng server loopback, phân biệt bằng URI và TCP stream. Không dùng tài khoản hay token thật.
-- **Giả lập log trễ:** tạo bảng timeline mà SIEM ingest trễ hơn server event; sắp xếp theo event time thay vì ingest time.
-- **Bài phân tích thiếu chứng cứ:** dùng tình huống ở mục 20 để đề xuất capture point thứ hai, những trường log cần thu và kết luận tạm thời phù hợp.
+- **Adjust snaplen in the lab:** compare two captures at `-s 96` and `-s 256` on synthetic traffic, noting which fields truncate and become inconclusive.
+- **Test multiple requests:** send two distinct synthetic markers to the same loopback server, separating them by URI and TCP stream. Never use real accounts or tokens.
+- **Simulate delayed logs:** build a timeline table where SIEM ingest lags server events; sort by event time instead of ingest time.
+- **Missing-evidence analysis:** use Section 20's scenario to propose a second capture point, needed log fields, and an appropriate interim conclusion.
 
-**Ghi nhớ:** một bản PCAP chỉ phản ánh **những gói sensor đã quan sát tại vị trí và thời gian cụ thể**. Giá trị điều tra xuất hiện khi ghép PCAP với log nguồn/đích, firewall, DNS, VPN, IDS/IPS và ứng dụng bằng timestamp, 5-tuple, NAT/session ID và marker phù hợp. Thu thập an toàn, chứng minh tính toàn vẹn, mô tả giới hạn và tránh suy luận quá mức là điều kiện để biến dữ liệu mạng thành bằng chứng hữu ích cho vận hành và bảo mật.
-
+**Takeaway:** a PCAP reflects only **the packets observed by a sensor at a specific location and time**. Investigative value emerges when PCAPs are joined with source/destination, firewall, DNS, VPN, IDS/IPS, and application logs via timestamps, 5-tuples, NAT/session IDs, and markers. Safe collection, proven integrity, explicit limitations, and avoiding overreach turn raw network captures into reliable operational and security evidence.

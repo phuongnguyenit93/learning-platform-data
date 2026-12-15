@@ -1,291 +1,291 @@
-# Local storage control
+# Local Storage Control
 
-## 1. Dữ liệu trên máy quản trị có thể kéo dài hơn quyền truy cập
+## 1. Data on an administrative machine can outlast access privileges
 
-Local storage control là việc kiểm soát dữ liệu được ghi, giữ, đọc, sao chép và loại bỏ trên máy trạm quản trị. Phạm vi không chỉ gồm file mà người dùng chủ động lưu; còn có browser profile, token cache, command history, file tạm, log, crash dump và những bản sao do ứng dụng hoặc hệ điều hành tạo ra.
+Local storage control is the control of data written, retained, read, copied, and removed on an administrative workstation. Scope includes not only files a user intentionally saves, but also browser profiles, token caches, command history, temporary files, logs, crash dumps, and copies created by applications or the operating system.
 
-Trong PAM, một grant có thể hết hạn sau 20 phút nhưng file cấu hình đã tải, bản log đã xuất hoặc credential đã ghi ra đĩa vẫn tồn tại. Vì vậy, giới hạn thời gian quyền không tự giới hạn vòng đời dữ liệu trên endpoint.
+In PAM, a grant may expire after 20 minutes while downloaded configuration files, exported logs, or credentials written to disk persist. Therefore, time-limiting privileges does not automatically time-limit data lifecycle on the endpoint.
 
-Ví dụ, kỹ sư chỉ cần đọc trạng thái dịch vụ qua broker để chẩn đoán. Nếu công cụ tự lưu toàn bộ transcript chứa secret vào profile được đồng bộ cá nhân, đường truy cập có kiểm soát đã tạo thêm một kho dữ liệu không nằm trong quyết định ban đầu.
+For example, an engineer only needs to read service status through a broker for diagnostics. If the tool automatically saves a full transcript containing secrets into a personally synced profile, a controlled access path has created an additional data store outside the original decision.
 
-Cần phân biệt ba mục tiêu:
+Three objectives must be distinguished:
 
-| Mục tiêu | Câu hỏi |
+| Objective | Question |
 |---|---|
-| Giảm lưu cục bộ | Có cần tạo bản sao này không? |
-| Bảo vệ bản sao được phép | Ai hoặc process nào có thể đọc, sửa và chuyển nó? |
-| Quản lý vòng đời | Khi nào bản sao hết mục đích và kết quả xử lý được xác nhận ra sao? |
+| Minimize local storage | Does this copy need to be created at all? |
+| Protect permitted copies | Who or which process can read, modify, and move it? |
+| Manage lifecycle | When does the copy's purpose end and how is disposal confirmed? |
 
-Bài học thuộc chương Admin workstation, kết hợp kiểm soát lưu trữ với least privilege, JIT/JEA, vault, rotation, giám sát phiên và bằng chứng. Trong bài, “local storage” có nghĩa rộng là lưu trữ trên endpoint; API browser `localStorage` chỉ là một phần cụ thể.
+This lesson belongs to the Admin workstation chapter, combining storage control with least privilege, JIT/JEA, vaults, rotation, session monitoring, and evidence. Here, “local storage” means endpoint storage broadly; the browser `localStorage` API is just one specific subset.
 
-Các policy và luồng bên dưới là mô hình tham khảo. Không có một cờ “không lưu local” chung bảo đảm mọi ứng dụng và mọi lớp hệ điều hành không để lại dữ liệu.
+The policies and flows below are reference models. There is no single universal “no local storage” flag guaranteeing all applications and OS layers leave zero data behind.
 
-## 2. Kiểm kê dữ liệu theo nơi nó có thể xuất hiện
+## 2. Inventorying data by where it can appear
 
-### 2.1. Credential và bằng chứng có thể dùng để truy cập
+### 2.1. Credentials and evidence usable for access
 
-| Loại dữ liệu | Ví dụ | Rủi ro |
+| Data type | Examples | Risk |
 |---|---|---|
-| Secret đích | Mật khẩu quản trị, API key, connection string chứa password | Có thể dùng ngoài đường PAM |
-| Bằng chứng phiên | Cookie, access token, ticket, refresh token | Có thể tiếp tục hoặc tạo truy cập theo giao thức |
-| Private key | SSH key, key ứng dụng, key thiết bị khi được lưu bằng cơ chế đó | Có thể tham gia chứng minh danh tính |
-| Dữ liệu recovery | Mã recovery, bản xuất authenticator, khóa mở lại dữ liệu | Có thể mở đường khôi phục hoặc giải mã |
-| Cấu hình client | Cloud profile, file cấu hình SDK, cấu hình terminal | Có thể chứa hoặc chỉ tới credential |
+| Target secrets | Admin passwords, API keys, password-bearing connection strings | Can be used outside the PAM path |
+| Session evidence | Cookies, access tokens, tickets, refresh tokens | Can continue or create access per protocol |
+| Private keys | SSH keys, app keys, device keys when stored that way | Can participate in proving identity |
+| Recovery data | Recovery codes, authenticator exports, data-unlock keys | Can open recovery or decryption paths |
+| Client configurations | Cloud profiles, SDK config files, terminal configs | Can contain or point to credentials |
 
-Không phải mọi file cấu hình đều chứa secret. Một file chỉ có resource reference cũng cần được phân loại theo nội dung thực tế, không theo phần mở rộng.
+Not every configuration file contains secrets. A file containing only resource references still must be classified by actual contents, not by file extension.
 
-Tương tự, không nên áp một lệnh xóa hàng loạt lên mọi profile hoặc key của người dùng khi chỉ một artifact chịu ảnh hưởng. Kiểm kê tốt giúp xử lý đúng đối tượng và giữ được khả năng vận hành.
+Similarly, one should not run a mass deletion across all user profiles or keys when only one artifact is affected. Good inventory enables targeting the exact object while preserving operability.
 
-### 2.2. Dữ liệu nghiệp vụ và bằng chứng
+### 2.2. Business data and evidence
 
-Máy trạm có thể giữ log ứng dụng, database dump, file cấu hình, ảnh màn hình, recording hoặc báo cáo kiểm toán. Những dữ liệu đó có thể không cho đăng nhập nhưng vẫn chứa thông tin nhạy cảm.
+Workstations may hold application logs, database dumps, configuration files, screenshots, recordings, or audit reports. Such data might not grant sign-in yet still contain sensitive information.
 
-Một log vận hành có thể chứa tham số, tên máy nội bộ hoặc dữ liệu khách hàng. Một recording có thể chứa thông tin hiển thị trong phiên. Không nên coi chúng là “chỉ metadata” nếu chưa kiểm tra nội dung và mục đích.
+An operational log can contain parameters, internal hostnames, or customer data. A recording can contain information displayed during the session. Do not treat them as “just metadata” without checking content and purpose.
 
-### 2.3. Bản sao ngoài thư mục làm việc
+### 2.3. Copies outside the working directory
 
-Cần kiểm kê các nơi có thể tạo thêm bản:
+Inventory places where extra copies can be generated:
 
-- Downloads, Desktop và thư mục tạm của công cụ.
-- History, transcript, output hoặc debug log của terminal/CLI.
-- Cache browser, kho dữ liệu ứng dụng và profile.
-- File autosave, bản phục hồi của editor và file preview.
-- Crash dump, page/swap hoặc hibernation theo nền tảng.
-- Recycle bin, snapshot, backup và profile container.
-- Thư mục đồng bộ, file đính kèm và bản export của công cụ hỗ trợ.
+- Downloads, Desktop, and tool temporary directories.
+- Terminal/CLI history, transcripts, outputs, or debug logs.
+- Browser caches, application data stores, and profiles.
+- Editor autosave files, recovery files, and preview files.
+- Crash dumps, page/swap, or hibernation per platform.
+- Recycle bin, snapshots, backups, and profile containers.
+- Sync folders, attachments, and support-tool exports.
 
-Không cần khẳng định mọi loại ứng dụng luôn tạo mọi bản trên. Mục tiêu là xác định hành vi thực tế của tập công cụ được dùng cho nhiệm vụ đặc quyền.
+There is no need to assert every application always creates all of the above. The goal is determining actual behavior of the toolset used for privileged duties.
 
-## 3. Phân loại trước khi đặt quy tắc lưu
+## 3. Classify before setting storage rules
 
-Một mô hình phân loại cho PAW có thể là:
+A classification model for PAWs could be:
 
-| Nhóm | Chính sách minh họa | Ví dụ |
+| Category | Illustrative policy | Examples |
 |---|---|---|
-| Không cho lưu thành file tùy ý | Dùng qua cơ chế quản lý hoặc broker | Password đích, token có thể sử dụng |
-| Chỉ lưu trong cơ chế credential được phê duyệt | Có kiểm soát quyền và vòng đời riêng | Credential cache hoặc private key theo nền tảng |
-| Cho lưu tạm có điều kiện | Có mục đích, owner, nơi lưu và hạn | Bộ log chẩn đoán đã giới hạn |
-| Cho lưu lâu hơn trong kho được quản lý | Theo retention và quyền truy cập | Bằng chứng cần giữ cho kiểm toán |
-| Không nhạy cảm theo đánh giá | Vẫn chịu quản lý integrity phù hợp | Hướng dẫn công khai, cấu hình mẫu không có secret |
+| Do not allow saving as arbitrary files | Use via managed mechanism or broker | Target passwords, usable tokens |
+| Store only in approved credential mechanisms | Has dedicated access and lifecycle controls | Platform-managed credential cache or private keys |
+| Allow conditional temporary storage | Has purpose, owner, location, and expiration | Scoped diagnostic log bundle |
+| Allow longer retention in managed repository | Follows retention and access permissions | Evidence required for audit |
+| Non-sensitive per assessment | Still subject to appropriate integrity management | Public guides, sample configs without secrets |
 
-Đây là ví dụ thiết kế, không phải hệ phân loại bắt buộc cho mọi tổ chức. Một loại dữ liệu có thể phải xử lý khác tùy nội dung và tác động.
+This is a design example, not a mandatory taxonomy for every organization. One data type may need different handling depending on content and impact.
 
-### 3.1. Không đồng nhất secret với mọi private key trên thiết bị
+### 3.1. Do not equate secrets with all private keys on the device
 
-Một private key được giữ trong cơ chế bảo vệ của nền tảng khác với một file key có thể xuất và copy tùy ý. Cần đánh giá cả cách key được sử dụng, quyền gọi, khả năng xuất và nguồn quản lý.
+A private key held inside a platform-protection mechanism differs from a key file that can be exported and copied arbitrarily. Evaluate how the key is used, calling permissions, exportability, and management origin.
 
-Tuy nhiên, “không xuất được” không tự có nghĩa mã chạy trong ngữ cảnh được phép không thể yêu cầu dùng key. Bảo vệ endpoint và quyền process vẫn cần thiết.
+However, “non-exportable” does not automatically mean code running in a permitted context cannot request key usage. Endpoint protection and process permissions remain necessary.
 
-### 3.2. Quyền truy cập khác với quyền tạo bản sao
+### 3.2. Access rights differ from copy creation rights
 
-Một grant cho đọc dữ liệu trên đích không tự cho quyền tải toàn bộ dữ liệu về PAW. Quyền mở phiên cũng không tự cho phép export recording hoặc đọc credential từ vault.
+A grant to read data on a target does not automatically grant permission to download all data to the PAW. Permission to open a session also does not automatically permit exporting recordings or reading credentials from the vault.
 
-Khi cần một bản sao, nên xem đó là một hành động có mục đích, phạm vi và điều kiện riêng. Điều kiện có thể gồm dữ liệu tối thiểu, nơi nhận được quản lý, quyền xem, thời hạn và cách đối soát.
+When a copy is needed, treat it as an action with its own purpose, scope, and conditions. Conditions may include minimal data, managed destination, viewing permissions, duration, and reconciliation method.
 
-## 4. Giảm dữ liệu phát sinh ngay tại nguồn
+## 4. Minimize data generated at the source
 
-### 4.1. Không tạo secret local nếu tác vụ không cần
+### 4.1. Do not create local secrets if the task does not need them
 
-Nếu tác vụ chỉ cần mở phiên qua broker, vault có thể cung cấp credential cho broker theo tích hợp mà không tiết lộ cho người dùng. Cách này giảm một đường tạo bản sao secret trên endpoint.
+If a task only requires opening a session through a broker, the vault can supply credentials to the broker per integration without disclosing them to the user. This eliminates one path creating secret copies on the endpoint.
 
-Nó không bảo đảm endpoint không nhìn thấy dữ liệu phiên. Screen, clipboard, file transfer hoặc công cụ client vẫn có hành vi cần quản lý.
+It does not guarantee the endpoint cannot see session data. Screens, clipboards, file transfers, or client tools still have behaviors requiring management.
 
-Nếu phải tiết lộ credential, quyết định cần tính tới khả năng sao chép và dùng ngoài đường dự kiến. Thời hạn checkout không tự làm password đã nhận biến mất hoặc mất hiệu lực trên đích.
+If a credential must be disclosed, the decision must account for copying and out-of-path usage. Checkout duration does not automatically make a received password vanish or become invalid on the target.
 
-### 4.2. Giới hạn output và phạm vi thu thập
+### 4.2. Limit output and collection scope
 
-Thay vì tải toàn bộ database hoặc nhiều ngày log, có thể chọn dữ liệu đủ cho câu hỏi vận hành: khoảng thời gian, resource, loại sự kiện và trường cần thiết.
+Instead of downloading an entire database or many days of logs, select data sufficient for the operational question: time window, resource, event types, and required fields.
 
-Việc redaction nên có nguồn và khả năng kiểm tra. Chỉ đổi tên file hoặc che một cột trên giao diện không chứng minh bản export đã loại thông tin nhạy cảm.
+Redaction should have provenance and verifiability. Simply renaming a file or hiding a UI column does not prove an export removed sensitive data.
 
-Không chuyển toàn bộ output sang ticket để tránh lưu local rồi coi là đã giải quyết. Ticket là một kho lưu khác, có người xem, export và retention riêng.
+Do not dump entire outputs into tickets to avoid local storage and call it solved. A ticketing system is another repository with its own viewers, exports, and retention.
 
-### 4.3. Ưu tiên reference khi không cần nội dung
+### 4.3. Prefer references when content is unnecessary
 
-Request, grant và báo cáo công việc thường chỉ cần evidence reference hoặc log reference đã được kiểm soát truy cập, thay vì một bản sao đầy đủ.
+Requests, grants, and work reports often need only an access-controlled evidence reference or log reference rather than a full copy.
 
-Ví dụ, ghi “đã đối chiếu evidence E-518 cho máy A trong phiên S-884” có thể đủ cho một bước điều phối. Người có nhiệm vụ kiểm tra sau đó dùng quyền riêng để đọc nội dung trong kho bằng chứng.
+For instance, recording “reconciled evidence E-518 for machine A in session S-884” may suffice for coordination. Authorized reviewers later use separate permissions to read content inside the evidence store.
 
-## 5. Bảo vệ dữ liệu cục bộ được phép
+## 5. Protecting permitted local data
 
-### 5.1. Mã hóa ổ đĩa có mục tiêu cụ thể
+### 5.1. Disk encryption with a concrete purpose
 
-BitLocker là ví dụ mã hóa volume để giảm rủi ro lộ dữ liệu khi thiết bị bị mất, bị lấy cắp hoặc bị loại bỏ không phù hợp. [Microsoft — BitLocker](https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/)
+BitLocker is an example of volume encryption reducing exposure risk if a device is lost, stolen, or improperly disposed of. [Microsoft — BitLocker](https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/)
 
-Trong thiết kế PAW, cần xác minh đúng volume được bảo vệ, trạng thái có hiệu lực và cách quản lý recovery key. Một policy đã gửi xuống không đủ để kết luận mã hóa đang hoạt động.
+In PAW design, verify exact protected volumes, effective status, and recovery-key management. Pushing a policy down is insufficient to conclude encryption is active.
 
-Mã hóa dữ liệu trên đĩa không thay thế kiểm soát truy cập trong phiên đang mở. Một process được phép đọc file khi volume đã mở vẫn có thể lấy nội dung theo quyền của nó.
+Encrypting data on disk does not replace access control in an open session. A process permitted to read files while the volume is unlocked can still retrieve contents under its permissions.
 
-Nếu dùng thêm mã hóa ở mức file hoặc workspace, cần quản lý key riêng và xem quy trình mở file. Key hoặc password nằm cạnh ciphertext theo cách dễ lấy không tạo ra ranh giới bảo vệ có ý nghĩa.
+If file- or workspace-level encryption is added, manage keys separately and examine unlock flows. A key or password sitting next to ciphertext in an easily retrievable way does not create a meaningful protection boundary.
 
-### 5.2. Quyền file và process
+### 5.2. File and process permissions
 
-Thư mục làm việc nhạy cảm nên có quyền tối thiểu cho người dùng và dịch vụ cần thiết. Cần xét ACL kế thừa, quyền của nhóm, quyền hỗ trợ và khả năng đọc từ process khác.
+Sensitive working directories should grant least privilege to necessary users and services. Consider inherited ACLs, group permissions, support rights, and read capability from other processes.
 
-Không chỉ dựa vào tên thư mục “secure”. Một thư mục trong profile người dùng vẫn có thể bị ứng dụng chạy dưới cùng ngữ cảnh truy cập theo mô hình hệ điều hành.
+Do not rely solely on a folder named “secure”. A folder inside a user profile can still be accessed by applications running under the same context per the OS security model.
 
-Quyền quản trị local hoặc khả năng điều khiển hệ điều hành có thể vượt qua nhiều ranh giới file thông thường. Vì vậy, kiểm soát local privilege và phần mềm được chạy là phần liên quan trực tiếp tới local storage control.
+Local admin privileges or OS-level control capabilities can bypass many standard file boundaries. Thus, controlling local privileges and runnable software directly relates to local storage control.
 
-### 5.3. Workspace có quản lý tốt hơn nhiều thư mục tùy ý
+### 5.3. Managed workspaces beat arbitrary folders
 
-Một workspace tạm được quản lý có thể xác định:
+A managed temporary workspace can define:
 
-- Những loại dữ liệu được nhận.
-- Actor và device được phép mở.
-- Thư mục hoặc container lưu cụ thể.
-- Cơ chế mã hóa và kiểm tra trạng thái.
-- Ứng dụng được phép xử lý.
-- Hạn lưu, giới hạn dung lượng và cách chuyển bằng chứng.
-- Những đường sync, backup hoặc export được phép.
-- Quy tắc khắc phục và kết quả dọn dữ liệu.
+- Which data types are accepted.
+- Which actors and devices may open it.
+- Specific storage folders or containers.
+- Encryption mechanisms and status checks.
+- Applications permitted to process contents.
+- Retention limits, size caps, and evidence-transfer paths.
+- Permitted sync, backup, or export paths.
+- Remediation rules and cleanup verification.
 
-Giới hạn dung lượng giúp ngăn tích tụ và giữ tính sẵn sàng, nhưng không thay giới hạn nội dung. Một file secret rất nhỏ vẫn có thể có tác động lớn.
+Size caps curb accumulation and preserve availability, yet do not replace content restrictions. A tiny secret file can still carry huge impact.
 
-### 5.4. Lưu trữ tháo rời và chia sẻ từ xa
+### 5.4. Removable storage and remote shares
 
-USB, ổ ngoài, drive redirection và thư mục chia sẻ là các đường sao chép khác. Có thể cần giới hạn theo thiết bị, loại dữ liệu, chiều truyền và mục đích.
+USBs, external drives, drive redirection, and shared folders are additional copy paths. Restrictions may be needed by device, data type, direction, and purpose.
 
-Mã hóa USB không tự cho phép chép mọi dữ liệu ra đó. Quyền export vẫn phải được xét riêng, cùng người nhận và thời hạn giữ.
+Encrypting a USB drive does not automatically permit copying any data onto it. Export authorization still must be evaluated separately, along with recipient and retention.
 
-Không cần cấm mọi thiết bị ngoại vi một cách máy móc nếu công việc hoặc phương thức xác thực cần hỗ trợ. Điều quan trọng là không để một chính sách lưu trữ rộng vô tình mở mọi đường ra ngoài.
+There is no need to ban all peripherals mechanically if tasks or authentication methods require support. What matters is ensuring a loose storage policy does not inadvertently open every outbound path.
 
-## 6. Browser storage và phiên PAM
+## 6. Browser storage and PAM sessions
 
-### 6.1. Không coi localStorage là kho bí mật
+### 6.1. Do not treat `localStorage` as a secret store
 
-OWASP khuyến nghị tránh lưu dữ liệu nhạy cảm và session identifier trong browser local storage, vì JavaScript trong origin có thể truy cập và XSS có thể đọc hoặc sửa dữ liệu đó. Client-side storage cũng không thay kiểm tra authorization. [OWASP — HTML5 Local Storage](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage)
+OWASP recommends avoiding storing sensitive data and session identifiers in browser local storage, because JavaScript within the origin can access it and XSS can read or modify that data. Client-side storage also does not replace authorization checks. [OWASP — HTML5 Local Storage](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage)
 
-Đối với portal PAM, cần xem token, secret được hiển thị, response nhạy cảm và cấu hình frontend có bị giữ lại không. Đổi từ `localStorage` sang một kho client khác không tự tạo bảo vệ phù hợp.
+For PAM portals, check whether tokens, displayed secrets, sensitive responses, and frontend configs are retained. Moving from `localStorage` to another client store does not automatically provide adequate protection.
 
-Đóng tab, đăng xuất, xóa cache và vô hiệu hóa phiên là những hành động khác nhau. Ví dụ, token có thể đã bị sao chép trước đó; dọn bản local không làm bản sao kia hết hiệu lực.
+Closing a tab, logging out, clearing cache, and invalidating a session are distinct actions. For instance, a token may have been copied earlier; clearing the local copy does not invalidate the other copy.
 
-### 6.2. HTTP cache và cơ chế cache ứng dụng cần kiểm tra riêng
+### 6.2. HTTP caches and app caching require separate inspection
 
-Một response không được cache theo policy vẫn có thể bị mã ứng dụng chủ động ghi vào kho client hoặc tạo file. Cần kiểm tra hành vi frontend, service worker và công cụ tích hợp nếu có.
+A response marked uncacheable by policy could still be explicitly written by app code to a client store or file. Check frontend behavior, service workers, and integrated tools if present.
 
-Mục tiêu là những response nhạy cảm không bị lưu ngoài ý định. Không nên chỉ nhìn một header rồi tuyên bố mọi loại cache đã được kiểm soát.
+The goal is preventing unintended retention of sensitive responses. Do not inspect one header and declare all caches controlled.
 
-Một bản cache cũ cũng không được dùng để quyết định quyền hiện tại. Nếu frontend từng lưu “user is admin”, API vẫn phải kiểm tra quyền thật khi nhận hành động.
+A stale cached item also must not decide current permissions. Even if the frontend once saved “user is admin”, the API still must verify real privileges upon receiving actions.
 
-### 6.3. Profile, đồng bộ và chức năng nhớ đăng nhập
+### 6.3. Profiles, sync, and remember-sign-in features
 
-Browser profile có thể chứa cookie, dữ liệu website, lịch sử, thông tin autofill và cấu hình extension. Cần định nghĩa profile nào được dùng cho quản trị và có được đồng bộ không.
+Browser profiles can store cookies, site data, history, autofill info, and extension configs. Define which profiles are used for administration and whether they sync.
 
-Trong mô hình bài học, profile quản trị không đồng bộ sang tài khoản hoặc thiết bị cá nhân. Các chức năng lưu password, tải xuống và extension được quản lý theo nhiệm vụ.
+In this lesson's model, administrative profiles do not sync to personal accounts or devices. Password saving, downloads, and extensions are managed per duty.
 
-Chế độ duyệt riêng tư không thay chính sách dữ liệu: file người dùng tải xuống, nội dung đưa sang ứng dụng khác hoặc bằng chứng ở lớp hệ điều hành có thể có vòng đời riêng.
+Private browsing modes do not replace data policy: downloaded files, content moved to other apps, or OS-level artifacts may have separate lifecycles.
 
-## 7. CLI, editor, log và file tạm
+## 7. CLI, editors, logs, and temporary files
 
-### 7.1. Không đưa secret vào dòng lệnh tùy ý
+### 7.1. Do not put secrets onto arbitrary command lines
 
-Một lệnh có password hoặc token trong tham số có thể xuất hiện trong history, transcript, chẩn đoán hoặc những điểm quan sát của nền tảng. Cần dùng cơ chế cấp credential phù hợp với công cụ thay vì nhúng trực tiếp.
+A command carrying a password or token in arguments can appear in history, transcripts, diagnostics, or platform observation points. Use tool-appropriate credential-supply mechanisms instead of embedding directly.
 
-Không nên coi việc tắt một loại history là biện pháp đủ cho mọi kênh. Công cụ có thể tạo log riêng, editor có thể autosave và hệ điều hành có thể thu thập dữ liệu khi lỗi.
+Do not treat disabling one type of history as sufficient across all channels. Tools can write separate logs, editors can autosave, and the OS can collect error data.
 
-Các file cấu hình CLI/cloud cần được kiểm kê. Một cấu hình chỉ định provider để lấy credential ngắn hạn khác với file chứa access key dài hạn, nhưng cả hai cần quản lý integrity và người có quyền sửa.
+CLI/cloud configuration files must be inventoried. A config pointing to a provider for short-lived credentials differs from a file holding long-lived access keys, yet both require integrity management and control over who can modify them.
 
-### 7.2. Output chẩn đoán cũng có thể nhạy cảm
+### 7.2. Diagnostic output can also be sensitive
 
-OWASP lưu ý rằng access token, password, encryption key và các dữ liệu nhạy cảm khác thường không nên được ghi trực tiếp vào log. [OWASP — Logging: Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
+OWASP notes that access tokens, passwords, encryption keys, and other sensitive data generally should not be written directly to logs. [OWASP — Logging: Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
-Trong PAW, cần kiểm tra mức debug, log request/response và output công cụ hỗ trợ. Một chế độ debug tạm thời không nên trở thành cấu hình mặc định lâu dài.
+On PAWs, inspect debug levels, request/response logs, and support-tool outputs. A temporary debug mode must not become a long-term default configuration.
 
-Chỉ che secret lúc hiển thị log có thể chưa xử lý bản raw đã được ghi xuống hoặc chuyển tới hệ thống khác. Nên giới hạn dữ liệu ngay trước khi ghi ở nơi có thể thực hiện an toàn, rồi quản lý những bản có thể đã phát sinh.
+Masking secrets only at log display time may leave raw copies written to disk or forwarded elsewhere unhandled. Minimize data before writing where safely feasible, then manage any copies that may have been generated.
 
-### 7.3. File tạm phải có owner và đường xử lý
+### 7.3. Temp files must have owners and handling paths
 
-Ứng dụng có thể tạo file trung gian khi giải nén, preview, chỉnh sửa hoặc export. Cần biết file nằm ở đâu, có quyền gì và khi nào được dọn.
+Applications can create intermediate files during extraction, preview, editing, or export. Know where files land, their permissions, and when they are cleaned.
 
-Không nên chạy một cơ chế dọn toàn bộ profile không phân biệt dữ liệu công việc, bằng chứng và cấu hình vận hành. Cleanup phải nhận diện đúng phạm vi do công cụ hoặc workflow quản lý.
+Do not run indiscriminate profile-wide cleanup that fails to distinguish work data, evidence, and operational configs. Cleanup must identify exact scope managed by the tool or workflow.
 
-Nếu file tạm bị giữ do process còn mở hoặc thiết bị mất kết nối, trạng thái cần phản ánh chưa hoàn tất. Không báo “đã sạch” chỉ vì tác vụ dọn đã được lên lịch.
+If temp files remain locked by an open process or lost connectivity, status must reflect incomplete cleanup. Do not report “clean” merely because a cleanup job was scheduled.
 
-### 7.4. Crash dump, swap và hibernation
+### 7.4. Crash dumps, swap, and hibernation
 
-Dữ liệu trong bộ nhớ có thể liên quan tới các cơ chế lưu trạng thái hoặc chẩn đoán của hệ điều hành. Baseline cần đánh giá khả năng tạo, quyền đọc, mã hóa, nơi gửi và retention phù hợp.
+In-memory data can interact with OS state-saving or diagnostic mechanisms. The baseline must assess creation capability, read permissions, encryption, destinations, and appropriate retention.
 
-Không nên tắt mọi chức năng chẩn đoán một cách tùy tiện rồi mất khả năng điều tra lỗi. Có thể cần cấu hình phạm vi thu thập, bảo vệ và kênh tiếp nhận riêng.
+Do not disable all diagnostics arbitrarily and lose error-investigation capability. Collection scope, protection, and dedicated intake channels may need configuration.
 
-Cũng không được hứa “chỉ giữ trong RAM nên không thể có bản trên đĩa” khi chưa kiểm tra toàn bộ ứng dụng và cấu hình nền tảng.
+Nor should one promise “kept only in RAM so no copy can exist on disk” without checking all applications and platform settings.
 
-## 8. Đồng bộ, backup, snapshot và máy ảo
+## 8. Sync, backups, snapshots, and virtual machines
 
-### 8.1. Một lần lưu local có thể tạo nhiều bản
+### 8.1. One local save can create multiple copies
 
-Luồng dữ liệu có thể là:
+Data flow may look like:
 
 ```mermaid
 flowchart LR
-    A[Dữ liệu từ phiên hoặc công cụ] --> B[Workspace local]
-    B --> C[Autosave / file tạm]
-    B --> D[Sync hoặc backup được cấu hình]
+    A[Data from session or tool] --> B[Local workspace]
+    B --> C[Autosave / temp files]
+    B --> D[Configured sync or backup]
     C --> E[Snapshot / profile container]
-    D --> F[Bản sao ở hệ thống khác]
-    B --> G[Dọn bản local]
-    F --> H[Vòng đời riêng của bản sao]
+    D --> F[Copy in another system]
+    B --> G[Clean local copy]
+    F --> H[Separate lifecycle of copy]
     E --> H
 ```
 
-Dọn B không tự dọn C, D, E hoặc F. Vì vậy, retention cần được áp dụng theo luồng dữ liệu và nơi lưu, không chỉ theo một đường dẫn ban đầu.
+Cleaning B does not automatically clean C, D, E, or F. Therefore, retention must be applied across data flows and storage locations, not merely one initial path.
 
-### 8.2. Sync được phép phải có phạm vi rõ
+### 8.2. Permitted sync must have clear scope
 
-Không phải mọi sync đều bị cấm. Một tổ chức có thể cho phép dữ liệu loại nhất định trong kho đồng bộ quản lý với phân quyền, retention và audit phù hợp.
+Not all sync is forbidden. An organization may allow certain data classes in a managed sync store with proper permissions, retention, and audit.
 
-Nhưng không nên tự đồng bộ secret hoặc bằng chứng nhạy cảm sang tài khoản cá nhân. Tên file đã mã hóa hoặc đuôi file khác không tự làm nội dung đủ điều kiện sync.
+However, secrets or sensitive evidence should not automatically sync to personal accounts. Encrypted filenames or different file extensions do not automatically make content eligible for sync.
 
-Khi cấu hình loại trừ một workspace khỏi sync, cần kiểm tra thực tế. Bản sao có thể đã tồn tại từ trước hoặc ứng dụng có thể lưu một bản ở thư mục khác.
+When configuring exclusion of a workspace from sync, verify in practice. Copies may already exist from earlier, or the app may save a copy in another directory.
 
-### 8.3. Backup và khả năng phục hồi cũng là khả năng đọc dữ liệu
+### 8.3. Backups and recovery capability are also data-reading capabilities
 
-Người có quyền restore backup hoặc mở snapshot có thể tiếp cận dữ liệu đã không còn ở thư mục hiện hành. Những quyền đó thuộc phạm vi quản trị lưu trữ nhạy cảm.
+Whoever has permission to restore backups or open snapshots can access data no longer present in the live directory. Those permissions fall within sensitive storage administration.
 
-Cần xác định dữ liệu nào được backup, mã hóa ra sao, ai được phục hồi và khi nào bản sao hết mục đích. Nếu có yêu cầu giữ bằng chứng, không tự xóa backup chỉ để làm cho kết quả cleanup đẹp hơn.
+Define what data is backed up, how it is encrypted, who may restore, and when copies lose purpose. If evidence preservation is required, do not delete backups merely to make cleanup metrics look better.
 
-### 8.4. Non-persistent desktop không đồng nghĩa không có dữ liệu bền vững
+### 8.4. Non-persistent desktops do not mean zero persistent data
 
-Máy ảo được hủy sau phiên có thể vẫn dùng profile container, storage gắn ngoài, snapshot hoặc log tập trung. Hypervisor và hệ thống quản lý cũng có quyền riêng.
+VMs destroyed after a session may still use profile containers, external storage, snapshots, or centralized logs. The hypervisor and management systems also have separate privileges.
 
-Cần đánh giá cả lớp host, storage, profile và những bản sao phục vụ recovery. Đổi tên mô hình thành “ephemeral” không tự chứng minh không còn artifact.
+Evaluate the host layer, storage, profiles, and recovery copies. Renaming a model “ephemeral” does not prove zero artifacts remain.
 
-## 9. Retention, cleanup và sanitization là những việc khác nhau
+## 9. Retention, cleanup, and sanitization are distinct tasks
 
-### 9.1. Retention theo mục đích
+### 9.1. Retention by purpose
 
-Mỗi artifact được phép lưu nên có mục đích và điểm kết thúc: hoàn tất sự cố, chuyển vào kho bằng chứng hoặc hết thời hạn tạm được cấp.
+Each permitted stored artifact should have a purpose and endpoint: incident closure, transfer to an evidence store, or expiration of granted temporary period.
 
-Một thời hạn ví dụ như “xóa sau khi chuyển bằng chứng được xác nhận” phải có sự kiện xác nhận thật. Không bắt đầu dọn chỉ vì upload đã được gửi nhưng chưa biết bản trung tâm còn nguyên và có thể truy cập.
+A timeframe such as “delete after confirmed evidence transfer” requires an actual confirmation event. Do not start cleanup merely because an upload was sent without verifying the central copy is intact and accessible.
 
-Nếu có yêu cầu bảo toàn cho điều tra, cần chuyển sang luồng giữ có kiểm soát. Ngoại lệ retention phải có owner, phạm vi và lý do; không nên biến thành giữ vô thời hạn trên laptop.
+If investigative preservation is needed, move to a controlled hold flow. Retention exceptions need an owner, scope, and reason; they should not become indefinite retention on laptops.
 
-### 9.2. Xóa file không tự là sanitization
+### 9.2. File deletion is not sanitization on its own
 
-NIST mô tả media sanitization là quá trình làm cho việc truy cập dữ liệu mục tiêu trên phương tiện trở nên không khả thi ở một mức nỗ lực xác định. Cách thực hiện phải phù hợp loại phương tiện và mức nhạy cảm. [NIST SP 800-88 Rev. 2](https://csrc.nist.gov/pubs/sp/800/88/r2/final)
+NIST describes media sanitization as a process rendering access to target data on media infeasible for a given level of effort. Execution must match media type and sensitivity. [NIST SP 800-88 Rev. 2](https://csrc.nist.gov/pubs/sp/800/88/r2/final)
 
-Trong vận hành thường ngày, cleanup loại bỏ bản làm việc và giảm khả năng truy cập thông thường. Khi bàn giao, sửa chữa hoặc loại bỏ thiết bị, có thể cần quy trình sanitization ở mức phương tiện, với xác minh và bằng chứng riêng.
+In daily operations, cleanup removes working copies and reduces casual access. Upon handover, repair, or device retirement, media-level sanitization procedures with separate verification and evidence may be needed.
 
-Không nên ghi “đã xóa vĩnh viễn mọi nơi” chỉ từ kết quả một API xóa file.
+Do not record “permanently deleted everywhere” solely from a file-deletion API result.
 
-### 9.3. SSD và cryptographic erase cần hiểu đúng điều kiện
+### 9.3. SSDs and cryptographic erase require understanding conditions
 
-NIST lưu ý hạn chế của ghi đè qua giao diện thông thường với flash có wear levelling; cryptographic erase cũng phụ thuộc những điều kiện về mã hóa và quản lý key. [NIST SP 800-88 Rev. 2 — Sanitization methods](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-88r2.pdf)
+NIST notes limitations of standard-interface overwriting on wear-leveled flash; cryptographic erase also depends on encryption and key-management conditions. [NIST SP 800-88 Rev. 2 — Sanitization methods](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-88r2.pdf)
 
-Không nên áp một thói quen ghi đè file rồi coi là đủ cho mọi SSD, snapshot hoặc storage ảo. Cần chọn phương pháp theo thiết bị và bằng chứng từ cơ chế được hỗ trợ.
+Do not apply a file-overwrite habit and assume it suffices for every SSD, snapshot, or virtual storage. Choose methods per device and evidence from supported mechanisms.
 
-Xóa một file key không tự chứng minh đã loại mọi bản key hoặc xử lý dữ liệu từng tồn tại dạng rõ. Recovery key, bản escrow và backup có thể tạo quan hệ cần xử lý riêng.
+Deleting a key file does not prove all key copies were removed or data that once existed in plaintext was handled. Recovery keys, escrow copies, and backups can create relationships requiring separate handling.
 
-Bài học này không yêu cầu người vận hành tự xóa ổ hoặc phá dữ liệu. Những thao tác có tác động lớn cần thuộc quy trình và thẩm quyền cụ thể, sau khi xác định chính xác đối tượng và những bằng chứng phải giữ.
+This lesson does not ask operators to wipe drives or destroy data themselves. High-impact operations must belong to specific procedures and authority after accurately identifying targets and evidence that must be retained.
 
-## 10. Ví dụ: lấy bộ log chẩn đoán có thời hạn
+## 10. Example: retrieving a time-bound diagnostic log bundle
 
-### 10.1. Nhu cầu
+### 10.1. Need
 
-Kỹ sư cần phân tích một bộ log đã giới hạn của máy ứng dụng thanh toán. Tác vụ không cần database dump, password hay token. Một phần phân tích cần công cụ cục bộ nên tổ chức cho phép lưu tạm trên PAW.
+An engineer needs to analyze a bounded log bundle from a payment application machine. The task does not need a database dump, passwords, or tokens. Part of analysis requires local tools, so the organization permits temporary storage on the PAW.
 
-Yêu cầu export được xét riêng với quyền mở phiên. Bộ log có reference, phạm vi thời gian và quy tắc loại trường không cần thiết. Nơi nhận là workspace quản lý, không phải Downloads mặc định hoặc thư mục sync cá nhân.
+The export request is evaluated separately from session-opening permission. The log bundle has a reference, time range, and rules excluding unnecessary fields. The destination is a managed workspace, not default Downloads or personal sync folders.
 
-### 10.2. Policy ý định minh họa
+### 10.2. Illustrative intent policy
 
 ```yaml
 local_artifact_policy_ref: diagnostic-workspace-v3
@@ -312,132 +312,132 @@ audit:
   link_actor_device_export_upload_cleanup: true
 ```
 
-Đây là dữ liệu giả mô tả yêu cầu. Trường `credential_material: excluded` không tự chứng minh nội dung đã sạch; cần có cơ chế tạo/kiểm tra export phù hợp. Tương tự, `personal_sync: denied` cần được thực thi và kiểm tra tại endpoint.
+This is mock data describing requirements. The `credential_material: excluded` field does not automatically prove contents are clean; appropriate export generation/inspection mechanisms are needed. Similarly, `personal_sync: denied` must be enforced and checked at the endpoint.
 
-### 10.3. Luồng hợp lệ
+### 10.3. Valid flow
 
-1. Xác minh actor, grant và quyền export đúng bộ log.
-2. Tạo hoặc chọn bộ dữ liệu tối thiểu theo quy trình được phép.
-3. Xác nhận PAW và workspace đáp ứng điều kiện.
-4. Chuyển artifact qua kênh đã chọn, lưu reference và thông tin integrity cần thiết.
-5. Chỉ cho những công cụ được phép xử lý nội dung.
-6. Đưa kết quả cần giữ vào kho bằng chứng kiểm soát truy cập.
-7. Xác nhận nội dung trung tâm đã nhận đúng trước khi cleanup bản làm việc theo policy.
-8. Đối soát file trung gian, trạng thái sync/backup liên quan và phần chưa xử lý.
-9. Lưu kết quả hoàn tất hoặc lý do cần giữ thêm.
+1. Verify actor, grant, and export rights for the exact log bundle.
+2. Generate or select the minimal dataset per permitted procedure.
+3. Confirm PAW and workspace meet conditions.
+4. Transfer the artifact via the chosen channel, storing reference and needed integrity details.
+5. Allow only permitted tools to process the content.
+6. Place results needing retention into the access-controlled evidence store.
+7. Confirm the central copy was properly received before cleaning the working copy per policy.
+8. Reconcile intermediate files, related sync/backup state, and pending items.
+9. Record completion outcomes or reasons requiring extended retention.
 
-Một hash có thể hỗ trợ đối chiếu nội dung nhưng không mã hóa file và không chứng minh ai đã được phép xem nó. Kho bằng chứng vẫn cần quyền truy cập và quản lý integrity riêng.
+A hash can aid content verification, yet does not encrypt files or prove who was permitted to view them. The evidence store still needs its own access permissions and integrity management.
 
-### 10.4. Các nhánh lỗi
+### 10.4. Error branches
 
-| Tình huống | Hành vi cần thiết |
+| Scenario | Required behavior |
 |---|---|
-| Bộ log có token không dự kiến | Dừng luồng thông thường, hạn chế tiếp cận và xử lý theo phạm vi |
-| Workspace chưa xác nhận mã hóa | Chưa cho nhận dữ liệu theo policy này |
-| Upload trung tâm lỗi | Giữ trạng thái chưa hoàn tất, không tự tuyên bố bằng chứng đã lưu |
-| Hết hạn nhưng có yêu cầu bảo toàn được phép | Chuyển sang cơ chế giữ có owner, scope và thời hạn phù hợp |
-| Cleanup không xóa được file đang mở | Ghi phần còn chờ và khắc phục |
-| Phát hiện bản đã sync ra ngoài phạm vi | Xử lý bản sao và khả năng lộ, không chỉ xóa bản local |
-| Thiết bị mất trong lúc đang giữ dữ liệu | Đánh giá trạng thái thiết bị, lớp bảo vệ và dữ liệu chịu ảnh hưởng |
+| Log bundle contains unexpected tokens | Halt normal flow, restrict access, and handle per scope |
+| Workspace encryption unconfirmed | Do not accept data under this policy |
+| Central upload fails | Keep incomplete status, do not claim evidence saved |
+| Expired yet authorized preservation hold exists | Move to hold mechanism with suitable owner, scope, and duration |
+| Cleanup cannot delete open file | Record pending items and remediate |
+| Copy found synced outside scope | Handle external copy and exposure risk, not just local deletion |
+| Device lost while holding data | Assess device state, protection layers, and affected data |
 
-## 11. Credential bị lưu hoặc lộ cần xử lý vòng đời quyền
+## 11. Stored or exposed credentials require privilege-lifecycle handling
 
-Nếu phát hiện một password hoặc token đã nằm trong file local không được phép, việc xóa file chỉ xử lý một bản dữ liệu. Secret có thể đã được copy, sync hoặc đọc trước đó.
+If a password or token is discovered in an unpermitted local file, deleting the file addresses only one data copy. The secret may have already been copied, synced, or read earlier.
 
-Một luồng ứng phó có thể gồm:
+A response flow may include:
 
-1. Xác định loại credential, chủ thể/đích và phạm vi quyền.
-2. Hạn chế file hoặc đường phát tán theo thẩm quyền.
-3. Xác định những bản sao, phiên và consumer có thể liên quan.
-4. Thu hồi token hoặc xử lý credential đích theo cơ chế được hỗ trợ.
-5. Thực hiện rotation nếu cần, cân nhắc phụ thuộc và tác động.
-6. Xử lý phiên hiện hữu theo policy.
-7. Cleanup bản sao trong phạm vi sau khi đáp ứng yêu cầu bảo toàn.
-8. Xác nhận từng kết quả, giữ phần chưa biết để đối soát.
+1. Identify credential type, subject/target, and privilege scope.
+2. Restrict the file or distribution path under proper authority.
+3. Identify potentially related copies, sessions, and consumers.
+4. Revoke tokens or handle target credentials per supported mechanisms.
+5. Perform rotation if needed, weighing dependencies and impact.
+6. Handle active sessions per policy.
+7. Clean up in-scope copies after meeting preservation requirements.
+8. Confirm each outcome, retaining unknowns for reconciliation.
 
-Không mặc định mọi secret đều có cùng cơ chế thu hồi. Một access token, password cơ sở dữ liệu và private key có vòng đời khác nhau.
+Do not assume every secret shares the same revocation mechanism. An access token, database password, and private key have different lifecycles.
 
-Cũng không đổi mọi credential của cả môi trường chỉ vì một file cục bộ bị phân loại sai. Phạm vi ứng phó cần dựa trên bằng chứng và tác động thực tế.
+Nor should every credential across the environment be rotated because one local file was misclassified. Response scope must rest on evidence and actual impact.
 
-Nếu người dùng vẫn có thể lấy lại cùng secret qua một role quá rộng, chỉ xóa bản đã tìm thấy không sửa được đường tạo lại. Cần xem cả quyền đọc vault, profile và công cụ đã tạo bản đó.
+If the user can still retrieve the same secret through an overly broad role, deleting the discovered copy does not fix the re-creation path. Review vault read permissions, profiles, and the tool that generated that copy.
 
-## 12. Thực thi policy và giám sát
+## 12. Policy enforcement and monitoring
 
-### 12.1. Không chỉ dựa vào hướng dẫn người dùng
+### 12.1. Do not rely solely on user guidance
 
-Policy cần được chuyển thành kiểm soát phù hợp: quyền file, cấu hình ứng dụng, browser policy, hạn chế export, DLP khi được triển khai, managed workspace và kiểm tra posture.
+Policy must translate into suitable controls: file permissions, application settings, browser policies, export restrictions, DLP where deployed, managed workspaces, and posture checks.
 
-Không có một loại kiểm soát nào tự bao phủ mọi đường. DLP có thể có giới hạn với nội dung mã hóa, công cụ hoặc giao thức cụ thể; mã hóa ổ không chặn mọi lần sao chép khi người dùng được phép đọc.
+No single control covers every path on its own. DLP may have limits with encrypted content, specific tools, or protocols; disk encryption does not block copying when the user is authorized to read.
 
-Cần ghi rõ phạm vi đã kiểm tra thay vì tuyên bố “không thể rò rỉ local”.
+Document tested scope explicitly rather than claiming “local leakage is impossible”.
 
-### 12.2. Dữ liệu đo phải gắn đúng thiết bị và thời điểm
+### 12.2. Measurement data must bind to exact device and time
 
-Một trạng thái compliant cần có nguồn, device reference và độ mới. Không tin `disk_encrypted=true` hoặc `cleanup_complete=true` do client tùy ý gửi như bằng chứng đủ.
+A compliant state needs origin, device reference, and freshness. Do not trust client-sent `disk_encrypted=true` or `cleanup_complete=true` arbitrarily as sufficient evidence.
 
-Nếu policy yêu cầu workspace được quản lý mới được export, PAM hoặc điểm truyền dữ liệu phải nhận được kết quả phù hợp từ nguồn có thẩm quyền.
+If policy requires a managed workspace before exporting, PAM or the data-transfer point must receive a suitable result from an authoritative source.
 
-Không nhất thiết chặn mọi thao tác chỉ vì một tín hiệu chưa có. Nhưng hành động cần điều kiện đó không được tự bỏ kiểm tra trong đường thông thường.
+Not every operation must be blocked just because one signal is temporarily absent. Yet actions requiring that condition must not automatically skip checks on the normal path.
 
-### 12.3. Bằng chứng không cần chứa nội dung secret
+### 12.3. Evidence does not need to contain secret values
 
-Audit nên nối được:
+Audit should be able to link:
 
 ```text
-Actor và thiết bị
-    -> Mục đích và quyền export/checkout
-    -> Artifact hoặc credential reference
-    -> Workspace và policy được áp dụng
-    -> Chuyển giao, xử lý hoặc sử dụng
-    -> Bản trung tâm và xác nhận cần thiết
-    -> Cleanup, ngoại lệ giữ và phần còn chờ
-    -> Thu hồi/rotation nếu có lộ credential
+Actor and device
+    -> Purpose and export/checkout privilege
+    -> Artifact or credential reference
+    -> Workspace and applied policy
+    -> Transfer, processing, or usage
+    -> Central copy and required confirmation
+    -> Cleanup, hold exceptions, and pending items
+    -> Revocation/rotation if credential exposure occurred
 ```
 
-Nên lưu metadata cần thiết, không ghi chính password hoặc token để chứng minh hệ thống đã thấy chúng. Tên file, đường dẫn và resource reference cũng có thể nhạy cảm, nên quyền xem log phải phù hợp.
+Store necessary metadata without logging actual passwords or tokens to prove the system saw them. Filenames, paths, and resource references can also be sensitive, so log-viewing permissions must match.
 
-Người có quyền đọc artifact không mặc nhiên có quyền đổi retention, bỏ hạn chế sync hoặc xóa bằng chứng. Những quyền quản trị đó cũng cần được kiểm kê.
+Someone authorized to read artifacts does not inherently have permission to alter retention, remove sync restrictions, or delete evidence. Those administrative rights must also be inventoried.
 
-## 13. Kiểm tra và duy trì theo vòng đời
+## 13. Testing and maintaining across the lifecycle
 
-### 13.1. Kiểm tra hành vi thật của công cụ
+### 13.1. Verify actual tool behavior
 
-Một phiên bản mới có thể đổi thư mục cache, thêm tính năng sync, bật transcript hoặc tạo crash dump khác trước. Cần kiểm tra các luồng chính khi đổi công cụ, browser hoặc baseline.
+A new version can change cache directories, add sync features, enable transcripts, or generate crash dumps differently than before. Test core flows when changing tools, browsers, or baselines.
 
-Không chỉ tìm file theo tên chứa “password”. Credential có thể nằm trong cấu trúc khác; ngược lại, một file có tên đáng nghi có thể chỉ là dữ liệu mẫu. Việc phát hiện cần cân nhắc ngữ cảnh và tránh thu thập nội dung nhạy cảm ngoài phạm vi cần thiết.
+Do not search solely for filenames containing “password”. Credentials can sit in other structures; conversely, a suspiciously named file might be sample data. Detection must weigh context and avoid collecting sensitive content beyond necessary scope.
 
-### 13.2. Bàn giao và loại bỏ thiết bị
+### 13.2. Device handover and retirement
 
-Khi chuyển PAW cho người khác, thay ổ, gửi sửa hoặc ngừng sử dụng, cần xác định dữ liệu đang giữ, bản sao, key và device identity liên quan.
+When transferring a PAW to someone else, replacing drives, sending for repair, or decommissioning, identify held data, copies, keys, and related device identities.
 
-Cleanup phiên làm việc, thu hồi danh tính và sanitization phương tiện là những bước khác nhau. Quy trình phải chọn đúng cách cho tình huống, có người chịu trách nhiệm và kết quả được xác nhận.
+Session cleanup, identity revocation, and media sanitization are distinct steps. Procedures must choose the right method for the situation, with an accountable owner and confirmed results.
 
-Không nên để người nhận thiết bị mới thừa kế token, profile, artifact hoặc key của người trước chỉ vì đã đổi tên tài khoản đăng nhập.
+Do not let a new recipient inherit tokens, profiles, artifacts, or keys of the prior user merely because the login username changed.
 
-### 13.3. Đo kết quả có ý nghĩa
+### 13.3. Measure meaningful outcomes
 
-Các số liệu có thể gồm artifact tạm quá hạn, ngoại lệ retention chưa đóng, bản export không đúng workspace, thất bại cleanup, lần phát hiện secret trong log và thời gian xác nhận xử lý bản sao.
+Metrics may include overdue temporary artifacts, unclosed retention exceptions, exports to wrong workspaces, cleanup failures, secret detections in logs, and time to confirm copy remediation.
 
-Số GB đã dọn không tự chứng minh local storage control hiệu quả. Một token nhỏ chưa xử lý có thể quan trọng hơn nhiều file không nhạy cảm đã xóa.
+Gigabytes cleaned does not prove local storage control is effective. One unhandled small token can matter far more than many deleted non-sensitive files.
 
-## 14. Thực hành trên dữ liệu giả
+## 14. Practice on mock data
 
-Dùng một máy hoặc môi trường lab và nội dung tổng hợp không có secret thật. Mô phỏng một bộ log chẩn đoán, một artifact cần giữ và một chuỗi đánh dấu giả đại diện cho dữ liệu không được lưu.
+Use a lab machine or environment and synthetic content with no real secrets. Simulate a diagnostic log bundle, a retainable artifact, and a mock marker string representing data that must not be saved.
 
-Xác định nơi ứng dụng nhận file, nơi tạo autosave/cache, có đường sync hoặc backup nào và ai có quyền đọc. Không chạy dọn rộng trên profile thật để làm bài tập.
+Determine where the application saves files, where autosave/caches are created, which sync or backup paths exist, and who has read access. Do not run broad cleanup on real profiles for an exercise.
 
-Kiểm tra các tình huống:
+Test the scenarios:
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 |---|---|
-| Export đúng quyền vào workspace phù hợp | Được tiếp nhận và có reference |
-| Export vào thư mục không thuộc policy | Bị chặn hoặc xử lý theo cơ chế được thiết kế |
-| Công cụ tạo file tạm | File trung gian thuộc phạm vi quản lý |
-| Browser/frontend cố giữ dữ liệu nhạy cảm | Phát hiện khoảng trống và điều chỉnh thiết kế |
-| Bản local đã xóa nhưng snapshot còn | Không báo mọi bản đã biến mất |
-| Upload chưa xác nhận | Không coi bằng chứng trung tâm đã hoàn tất |
-| Cleanup thất bại | Có trạng thái và người xử lý tiếp |
-| Có yêu cầu bảo toàn hợp lệ | Giữ có scope và owner, không tự xóa |
-| Chuỗi secret giả xuất hiện trong log | Kiểm tra luồng phát hiện và xử lý mà không dùng credential thật |
+| Authorized export into suitable workspace | Accepted and assigned a reference |
+| Export into out-of-policy directory | Blocked or handled per designed mechanism |
+| Tool creates temporary files | Intermediate files fall within management scope |
+| Browser/frontend attempts to retain sensitive data | Gaps identified and design adjusted |
+| Local copy deleted yet snapshot remains | Does not report all copies vanished |
+| Unconfirmed upload | Central evidence not treated as complete |
+| Cleanup fails | Status recorded and next owner assigned |
+| Valid preservation hold exists | Retained with scope and owner, not auto-deleted |
+| Mock secret string appears in logs | Detection and handling flow tested without real credentials |
 
-Đầu ra nên là một bản đồ dữ liệu và vòng đời có thể đối soát: dữ liệu nào được tạo, được lưu ở đâu, ai được đọc, những bản sao nào tồn tại và điều kiện nào xác nhận đã kết thúc mục đích lưu. Khi có credential liên quan, phải thể hiện riêng kết quả thu hồi quyền thay vì coi xóa file là đã chấm dứt truy cập.
+The output should be a reconcilable data and lifecycle map: what data is created, where it is stored, who may read it, which copies exist, and what condition confirms storage purpose has ended. When credentials are involved, demonstrate privilege-revocation outcomes separately rather than treating file deletion as ending access.

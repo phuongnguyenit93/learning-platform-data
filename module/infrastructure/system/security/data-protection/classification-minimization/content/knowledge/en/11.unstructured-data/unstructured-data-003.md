@@ -1,182 +1,182 @@
-# Chat classification — Phân loại dữ liệu trong hội thoại
+# Chat classification — Classifying data in conversations
 
-## 1. Chat classification là gì?
+## 1. What is chat classification?
 
-**Chat classification** trong quản trị và bảo vệ dữ liệu là quá trình **nhận diện nội dung, ngữ cảnh và mức độ nhạy cảm của dữ liệu xuất hiện trong tin nhắn/hội thoại**, sau đó gắn nhãn để quyết định dữ liệu được thu thập, đọc, sử dụng, chia sẻ, lưu và xóa thế nào.
+**Chat classification** in data governance and data protection is the process of **identifying the content, context, and sensitivity level of data appearing in messages/conversations**, and then assigning labels to decide how the data may be collected, read, used, shared, stored, and deleted.
 
-Trong chương **Dữ liệu phi cấu trúc**, “chat” bao gồm hội thoại giữa khách hàng và nhân viên hỗ trợ, tin nhắn nội bộ, trao đổi với chatbot/AI, lời nhắn được chuyển thành văn bản, cùng tệp, hình ảnh hoặc liên kết đính kèm. Phần lớn dữ liệu không có schema cố định: số điện thoại, địa chỉ, nội dung hợp đồng, mã đơn hàng và thông tin tài chính có thể cùng xuất hiện trong một đoạn văn.
+In the **Unstructured Data** chapter, "chat" encompasses conversations between customers and support staff, internal messaging, exchanges with chatbots/AI, transcribed voice messages, along with attached files, images, or links. Most of the data has no fixed schema: phone numbers, addresses, contract terms, order codes, and financial details can appear together in a single paragraph.
 
-Ví dụ (thông tin giả lập):
+Example (synthetic information):
 
-> "Đơn ORD-1042 giao thiếu sản phẩm. Vui lòng gọi lại số 09xx-xxx-321; mình gửi ảnh hóa đơn ở dưới."
+> "Order ORD-1042 is missing items. Please call back at 09xx-xxx-321; I'm sending the invoice photo below."
 
-Một câu có ít nhất ba nhóm thông tin: mã đơn có thể nối đến khách hàng, số điện thoại liên hệ và tệp ảnh có thể chứa thêm dữ liệu. Nếu chỉ lưu trường `message_text: string` hoặc gắn nhãn cả chat là “nội bộ”, hệ thống dễ đánh giá thấp rủi ro thực tế.
+One sentence contains at least three information groups: an order code linkable to a customer, a contact phone number, and an image file that may hold additional data. Simply storing a `message_text: string` field or labeling the entire chat as "internal" makes it easy to underestimate actual risk.
 
-**Chat classification để bảo vệ dữ liệu** khác với những công việc có tên gần giống:
+**Chat classification for data protection** differs from similarly named tasks:
 
-| Hoạt động | Mục tiêu | Ví dụ đầu ra |
+| Activity | Goal | Example output |
 |---|---|---|
-| **Data sensitivity classification** | Gắn nhãn theo độ nhạy cảm và tác động khi lộ/sử dụng sai | `Confidential`, `Restricted` |
-| **Intent classification** | Hiểu người dùng đang muốn làm gì | “Hỏi trạng thái đơn” |
-| **Topic classification** | Nhóm nội dung theo chủ đề | “Giao hàng”, “Thanh toán” |
-| **Content moderation** | Phát hiện nội dung không phù hợp theo chính sách nội dung | “Cần xem xét nội dung” |
-| **DLP detection** | Nhận diện loại thông tin cần bảo vệ hoặc ngăn xuất | “Có số thẻ/token/PII khả nghi” |
+| **Data sensitivity classification** | Labels by sensitivity and impact of disclosure/misuse | `Confidential`, `Restricted` |
+| **Intent classification** | Understands what the user wants to do | "Ask order status" |
+| **Topic classification** | Groups content by subject | "Delivery", "Payment" |
+| **Content moderation** | Detects inappropriate content per content policy | "Needs content review" |
+| **DLP detection** | Identifies types of data needing protection or export blocking | "Suspected card number/token/PII" |
 
-Các hoạt động có thể hỗ trợ lẫn nhau nhưng **không tương đương**. Nhãn “giao hàng” không cho biết tin nhắn có chứa địa chỉ nhà hay không. Một nội dung vượt bộ lọc moderation vẫn có thể chứa dữ liệu kinh doanh mật.
+These activities can support one another, yet they are **not equivalent**. A "delivery" topic label does not tell you whether the message contains a home address. Content passing a moderation filter may still contain confidential business data.
 
-### Mục tiêu bài học
+### Lesson objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định **đơn vị phân loại** phù hợp: đoạn thông tin, tin nhắn, lượt hội thoại, thread, tệp đính kèm và bản xuất.
-2. Xây dựng tiêu chí phân loại nội dung chat theo các mức `Public`, `Internal`, `Confidential`, `Restricted` hoặc hệ nhãn tương đương của tổ chức.
-3. Phối hợp rule-based detection, cấu trúc nghiệp vụ, phân tích ngữ nghĩa và người rà soát mà không phụ thuộc mù quáng vào một bộ phân loại tự động.
-4. Xử lý những nội dung khó: định danh gián tiếp, ảnh/PDF, mã bí mật, đa ngôn ngữ, dữ liệu phái sinh và ngữ cảnh nối nhiều tin nhắn.
-5. Ánh xạ nhãn sang **masking, purpose limitation, quyền truy cập, DLP, retention, deletion** và kiểm soát log/bản sao/test.
-6. Đánh giá lỗi phân loại, giảm tác động và triển khai quy trình cập nhật nhãn khi hội thoại thay đổi.
+1. Identify appropriate **classification units**: spans, messages, conversation turns, threads, attachments, and exports.
+2. Build chat content classification criteria aligned with `Public`, `Internal`, `Confidential`, `Restricted`, or equivalent organizational label schemes.
+3. Combine rule-based detection, business structure, semantic analysis, and human reviewers without blindly relying on a single automated classifier.
+4. Handle difficult content: indirect identifiers, images/PDFs, secret tokens, multilingual text, derived data, and context spanning multiple messages.
+5. Map labels to **masking, purpose limitation, access control, DLP, retention, deletion**, and controls for logs, copies, and tests.
+6. Evaluate classification errors, reduce their impact, and implement label-update workflows when conversations change.
 
-## 2. Vì sao chat khó phân loại hơn dữ liệu có cấu trúc?
+## 2. Why is chat harder to classify than structured data?
 
-Trong bảng database, tên trường như `email` hay `delivery_address` có thể gợi ý loại dữ liệu. Trong chat, thông tin nằm trong văn bản tự do và có thể bị biến dạng.
+In a database table, column names like `email` or `delivery_address` hint at data types. In chat, information sits in free-form text and may be distorted.
 
-| Đặc điểm của chat | Khó khăn đối với phân loại | Cách xử lý nên xem xét |
+| Chat characteristic | Classification challenge | Handling approach to consider |
 |---|---|---|
-| **Không có schema cột cố định** | PII hoặc bí mật nằm lẫn trong câu chữ | Phân tích nội dung kèm ngữ cảnh, không chỉ metadata |
-| **Nhiều lượt hội thoại** | Một tin riêng lẻ vô hại nhưng nhiều tin ghép lại thành hồ sơ nhạy cảm | Đánh giá thread/cửa sổ ngữ cảnh và khả năng liên kết |
-| **Ngữ cảnh nghiệp vụ** | “Mã 5821” có thể là mã đơn hoặc phần cuối của mã xác thực | Dùng nguồn nghiệp vụ và kiểm tra thủ công nếu cần |
-| **Ngôn ngữ linh hoạt** | Viết tắt, không dấu, tiếng lóng, nhiều ngôn ngữ, lỗi chính tả | Bộ kiểm thử đa ngôn ngữ, cơ chế xử lý điểm không chắc chắn |
-| **Tệp và phương tiện đính kèm** | Hóa đơn, ảnh màn hình, âm thanh chứa dữ liệu ngoài `message_text` | Kiểm kê attachment, trích xuất an toàn khi cần |
-| **Nội dung do nhiều người tạo** | Người dùng, agent, bot hoặc bên ngoài có quyền khác nhau | Ghi danh tính/vai trò nguồn và quyền xử lý |
-| **Chủ đề thay đổi theo thời gian** | Thread bắt đầu là hỏi hàng rồi chuyển sang thông tin thanh toán | Phân loại lại khi có tin nhắn hoặc file mới |
-| **Trích dẫn/chuyển tiếp** | Một người gửi lại bí mật của người khác | Giữ nhãn nguồn, đánh giá người nhận mới |
-| **Tạo nội dung từ AI** | Bản tóm tắt hoặc câu trả lời có thể lặp thông tin nhạy cảm | Kiểm tra output và bản ghi phái sinh |
-| **Metadata có khả năng liên kết** | ID người dùng, thời điểm, phòng chat, IP hoặc URL có thể tiết lộ ngữ cảnh | Xem metadata là dữ liệu cần phân loại, không chỉ nội dung |
+| **No fixed column schema** | PII or secrets embedded inside prose | Analyze content together with context, not metadata alone |
+| **Multiple conversation turns** | One message looks harmless, yet combined messages form a sensitive profile | Evaluate the thread/context window and linkability |
+| **Business context** | "Code 5821" could be an order ID or the tail of an auth code | Use business sources and manual checks when needed |
+| **Flexible language** | Abbreviations, unaccented text, slang, multiple languages, typos | Multilingual test suites and handling for uncertain scores |
+| **Attached files and media** | Invoices, screenshots, audio contain data outside `message_text` | Inventory attachments; extract safely when necessary |
+| **Multi-author content** | Users, agents, bots, or externals have differing permissions | Record source identity/role and processing authority |
+| **Topics evolve over time** | Thread starts as product inquiry then moves to payment details | Reclassify when new messages or files arrive |
+| **Quotes/forwards** | One person resends someone else's secret | Preserve source labels; assess new recipients |
+| **AI-generated content** | Summaries or replies may repeat sensitive information | Inspect outputs and derived records |
+| **Linkable metadata** | User IDs, timestamps, chat rooms, IPs, or URLs reveal context | Treat metadata as data needing classification, not just body text |
 
-Vì vậy, một hệ thống chỉ tìm chuỗi khớp regex email/số điện thoại không thể xác định đầy đủ dữ liệu mật; nhưng một hệ thống chỉ dùng mô hình ngôn ngữ lại có thể bỏ sót các định dạng chính xác hoặc tự suy đoán sai.
+Therefore, a system looking only for regex matches of emails/phone numbers cannot fully identify confidential data; conversely, a system using only a language model can miss exact formats or hallucinate wrong guesses.
 
-## 3. Đơn vị phân loại: đoạn, tin nhắn, thread và bản sao
+## 3. Classification units: spans, messages, threads, and copies
 
-Một cuộc trò chuyện thường có nhiều mức đối tượng cần quản lý:
+A conversation typically has multiple object levels requiring management:
 
-1. **Span/đoạn thông tin:** một phần ký tự hoặc vùng trong tài liệu chứa dữ liệu nhạy cảm.
-2. **Message/tin nhắn:** một lượt do người gửi hoặc bot tạo, kèm metadata và tệp.
-3. **Thread/conversation:** tập tin nhắn liên quan trong một phiên hoặc hồ sơ công việc.
-4. **Attachment:** file ảnh, PDF, tài liệu, audio, video và nội dung nhúng.
-5. **Derived artifact:** bản tóm tắt, bản dịch, embedding, chỉ mục tìm kiếm, báo cáo hoặc câu trả lời do AI tạo.
-6. **Transfer/export:** nội dung được chuyển đến người nhận, công cụ hoặc hệ thống khác.
+1. **Span:** a character segment or region in a document containing sensitive data.
+2. **Message:** one turn created by a sender or bot, along with metadata and files.
+3. **Thread/conversation:** a set of related messages in a session or business case.
+4. **Attachment:** image files, PDFs, documents, audio, video, and embedded content.
+5. **Derived artifact:** summaries, translations, embeddings, search indexes, reports, or AI-generated replies.
+6. **Transfer/export:** content sent to another recipient, tool, or system.
 
-Ví dụ:
+Example:
 
-| Đối tượng | Nội dung minh họa | Nhãn gợi ý |
+| Object | Illustrative content | Suggested label |
 |---|---|---|
-| Span “Đơn hàng ORD-1042” | Mã có thể tra đến lịch sử mua | `Confidential` trong ngữ cảnh có khả năng nối |
-| Span “Số liên hệ 09xx...” | Thông tin liên hệ trực tiếp | `Restricted` theo chính sách ví dụ |
-| Message chứa cả hai span | Nội dung hỗn hợp | Bảo vệ ít nhất ở mức của span nhạy cảm nhất |
-| Thread chứa message trên | Có nhiều tin và metadata | Có thể mang nhãn hiệu lực `Restricted` hoặc có kiểm soát phân đoạn |
-| Bản tóm tắt “Khách hỏi về đơn giao thiếu” | Có thể không cần PII | Đánh giá lại nội dung tóm tắt thực tế |
-| File hóa đơn đính kèm | Có thể chứa địa chỉ, tên, giá | Cần phân tích riêng, không mặc định cùng nhãn với text |
+| Span "Order ORD-1042" | Code traceable to purchase history | `Confidential` in linkable context |
+| Span "Contact 09xx..." | Direct contact information | `Restricted` per example policy |
+| Message containing both spans | Mixed content | Protect at least at the level of the most sensitive span |
+| Thread containing that message | Multiple messages and metadata | May carry effective label `Restricted` or segmented controls |
+| Summary "Customer asked about missing item" | May not need PII | Reassess actual summary content |
+| Attached invoice file | May contain address, name, price | Must be analyzed separately; do not assume same label as text |
 
-### 3.1. Quy tắc kết hợp nhãn
+### 3.1. Label combination rules
 
-Một chính sách thực dụng cho luồng chat là:
+A practical policy for chat flows is:
 
-- Mỗi span, message và attachment có nhãn riêng khi cần.
-- **Nhãn bảo vệ mặc định của message/thread** không thấp hơn mức nhạy cảm cao nhất trong phần dữ liệu đang được chứa/hiển thị, trừ khi có cơ chế phân vùng và bảo vệ được chứng minh.
-- Khi sinh bản tóm tắt hoặc dataset phái sinh, **đánh giá lại nội dung đầu ra** và khả năng suy luận, không tự kế thừa mức thấp.
-- Nếu bỏ một thông tin nhạy cảm, việc giảm nhãn chỉ được thực hiện khi **không còn dấu vết hoặc đường nối** tạo lại thông tin đó trong đối tượng cần công bố.
-- Nhãn được **cập nhật khi có tin nhắn, file hoặc metadata mới**; không tự cố định nhãn vĩnh viễn từ tin nhắn đầu tiên.
+- Each span, message, and attachment carries its own label when needed.
+- **Default protection label of a message/thread** is no lower than the highest sensitivity among contained/displayed data, unless proven segmentation and protection mechanisms exist.
+- When generating summaries or derived datasets, **reassess output content** and inference risk rather than blindly inheriting a lower level.
+- If a sensitive item is removed, lowering the label is allowed only when **no trace or linkage path** remains to reconstruct that info in the releasable object.
+- Labels are **updated when new messages, files, or metadata arrive**; never freeze a permanent label from the first message.
 
-Ví dụ thread gồm mười tin “đơn đã giao chưa?” có thể ở mức `Confidential`, nhưng tin thứ mười một gửi ảnh giấy tờ tùy thân có thể khiến mức bảo vệ của thread tăng lên. Điều đó không có nghĩa tất cả tin cũ bỗng chứa giấy tờ; có nghĩa **quyền xem toàn thread** phải đáp ứng yêu cầu cao hơn nếu không có tách quyền theo tin.
+For example, a thread of ten "has it shipped?" messages may be `Confidential`, while the eleventh message sending an ID photo raises the thread's protection level. That does not mean all old messages suddenly contain an ID; it means **permission to view the entire thread** must meet the higher requirement if per-message access separation is absent.
 
-### 3.2. Mỗi tin có thể chứa nhiều nhãn
+### 3.2. Each message can carry multiple labels
 
-Một tin có thể chứa:
+A single message can contain:
 
-- Thông tin công khai: đường dẫn hướng dẫn sản phẩm.
-- Dữ liệu mật kinh doanh: giá chiết khấu hợp đồng.
-- Dữ liệu hạn chế: số điện thoại/địa chỉ.
-- Bí mật xác thực: token, mật khẩu hoặc mã OTP.
+- Public information: a product guide link.
+- Confidential business data: contract discount pricing.
+- Restricted data: phone number/address.
+- Authentication secrets: tokens, passwords, or OTP codes.
 
-Việc gắn một nhãn tổng giúp chọn mức bảo vệ chung, nhưng **không thay thế danh sách span/loại thông tin** dùng cho masking, chặn export hoặc phản hồi tối thiểu.
+Assigning one overall label helps select baseline protection, but **does not replace the list of spans/data types** needed for masking, export blocking, or minimal responses.
 
-## 4. Thiết kế mức phân loại cho chat
+## 4. Designing classification levels for chat
 
-Ví dụ sử dụng hệ bốn mức minh họa:
+Example using an illustrative four-level scheme:
 
-| Mức | Ví dụ chat | Rủi ro khi dùng hoặc chia sẻ sai | Chính sách đầu ra gợi ý |
+| Level | Chat example | Risk of misuse or mis-sharing | Suggested output policy |
 |---|---|---|---|
-| **Public — Công khai** | Câu trả lời đã được duyệt để đăng FAQ, thông tin sản phẩm công khai | Công bố nội dung sai hoặc chưa duyệt | Kiểm soát tính đúng đắn, phê duyệt công bố |
-| **Internal — Nội bộ** | Trao đổi quy trình trực ca không chứa bí mật hoặc PII nhạy cảm | Lộ thông tin vận hành không dành công chúng | Chỉ người trong phạm vi tổ chức được phép |
-| **Confidential — Mật** | Chat về doanh thu chi tiết, giá hợp đồng, hồ sơ giao dịch có mã liên kết | Tác động kinh doanh và quyền riêng tư đáng kể | Quyền theo nhiệm vụ, mã hóa, audit, hạn chế export |
-| **Restricted — Hạn chế** | Địa chỉ cụ thể, tài liệu định danh, bí mật truy cập, dữ liệu cá nhân có rủi ro cao | Tác động nghiêm trọng hoặc cần biện pháp đặc biệt | Giới hạn quyền rất chặt, masking và xử lý có kiểm soát |
+| **Public** | Approved answers for FAQ posting, public product info | Publishing inaccurate or unapproved content | Accuracy check, publication approval |
+| **Internal** | Shift-handover workflow chat without secrets or sensitive PII | Exposing operational info not meant for the public | Permitted internal scope only |
+| **Confidential** | Chat on detailed revenue, contract pricing, transaction records with linkable IDs | Significant business and privacy impact | Need-to-know access, encryption, audit, export limits |
+| **Restricted** | Specific addresses, identity documents, access secrets, high-risk personal data | Severe impact or requires special safeguards | Strict access limits, masking, and controlled handling |
 
-Đây là các **quy tắc tổ chức có thể thiết kế**, không phải phân loại pháp lý cố định. Không đồng nhất mọi thông tin cá nhân với một nhãn duy nhất; cần xem rủi ro và quy định áp dụng. Ngược lại, một đoạn chat không chứa PII vẫn có thể là `Restricted` vì chứa bí mật quản trị có tác động lớn.
+These are **designable organizational rules**, not fixed legal classifications. Do not equate all personal information with one single label; consider risk and applicable regulations. Conversely, a chat with no PII can still be `Restricted` if it contains high-impact administrative secrets.
 
-### 4.1. Ví dụ cụ thể
+### 4.1. Concrete examples
 
-| Tin nhắn minh họa | Nhận định | Điều cần lưu ý |
+| Illustrative message | Assessment | Points to note |
 |---|---|---|
-| “Sản phẩm A có bảo hành bao lâu?” | Có thể `Public` nếu là câu hỏi không mang dấu vết cá nhân; metadata phiên có thể nhạy cảm | Không tự công bố nguyên transcript kèm user ID |
-| “Quy trình nhập hàng nội bộ nằm ở đâu?” | Có thể `Internal` | Kiểm tra link hoặc tài liệu kèm theo |
-| “Giá chiết khấu riêng của đối tác X là 14%” | Có thể `Confidential` | Nghĩa vụ hợp đồng và người nhận |
-| “Đơn ORD-1042 giao tới địa chỉ ...” | Có thể `Restricted` | Địa chỉ và ID đơn có thể nối danh tính |
-| “Token truy cập là sk-example-placeholder” | Dạng bí mật tiềm tàng; cần đánh giá mức cao và quy trình xử lý secret | Không lưu hay phản hồi lại giá trị thật |
-| “Tóm tắt 25 phản hồi về thời gian giao” | Có thể thấp hơn khi đã tổng hợp đúng cách | Nhóm nhỏ hoặc trích dẫn nguyên văn vẫn có thể tái nhận dạng |
+| "How long is the warranty on Product A?" | Potentially `Public` if question carries no personal trace; session metadata may be sensitive | Do not publish raw transcript with user ID |
+| "Where is the internal receiving procedure?" | Potentially `Internal` | Check accompanying links or documents |
+| "Partner X's private discount is 14%" | Potentially `Confidential` | Contractual obligations and recipients |
+| "Deliver order ORD-1042 to address ..." | Potentially `Restricted` | Address and order ID can link identity |
+| "Access token is sk-example-placeholder" | Potential secret pattern; requires high-level assessment and secret-handling workflow | Never store or echo real values |
+| "Summary of 25 responses on delivery times" | Potentially lower when properly aggregated | Small groups or verbatim quotes can still re-identify |
 
-### 4.2. Khi nào nên phân loại là chưa xác định?
+### 4.2. When should content be classified as undetermined?
 
-Hệ thống cần có trạng thái **`unknown` / `needs_review`** thay vì ép mọi nội dung thành Public hoặc Internal. Những trường hợp thường cần xem lại:
+Systems need an **`unknown` / `needs_review`** state rather than forcing everything into Public or Internal. Cases commonly needing review:
 
-- Phân loại tự động cho kết quả mâu thuẫn.
-- Attachment không mở/đọc được hoặc được mã hóa.
-- Dữ liệu có định dạng không quen thuộc, ví dụ mã nội bộ hoặc số nhận dạng mới.
-- Người gửi mô tả thông tin “cực kỳ bí mật” nhưng máy không nhận diện được loại nội dung.
-- Tin nhắn có ngữ cảnh nhạy cảm từ các lượt trước mà bộ phân loại không nhìn thấy.
+- Automated classifiers yield conflicting results.
+- Attachments cannot be opened/read or are encrypted.
+- Unfamiliar data formats, such as new internal codes or ID numbers.
+- Sender describes information as "top secret" while machines detect no structured category.
+- Messages depend on sensitive context from earlier turns invisible to the classifier.
 
-**Unknown không có nghĩa an toàn.** Trước khi đánh giá xong, chính sách có thể áp dụng kiểm soát bảo vệ thận trọng, giới hạn chia sẻ và đưa vào hàng đợi rà soát phù hợp.
+**Unknown does not mean safe.** Until evaluation finishes, policy can apply conservative protective controls, restrict sharing, and route into an appropriate review queue.
 
-## 5. Phân loại chat bằng quy trình nhiều lớp
+## 5. Multi-layer chat classification workflow
 
-Một quy trình đầy đủ thường kết hợp **ngữ cảnh nghiệp vụ + phát hiện chính xác + phân tích ngữ nghĩa + review**.
+A complete workflow typically combines **business context + deterministic detection + semantic analysis + review**.
 
-### 5.1. Các bước đề xuất
+### 5.1. Recommended steps
 
-1. **Xác minh nguồn và mục đích:** người gửi, kênh chat, dịch vụ nghiệp vụ, mục đích đã được phê duyệt và đối tượng nhận.
-2. **Tách tài sản:** tin nhắn, metadata, attachment, quoted text, URL, file được tải xuống.
-3. **Chuẩn hóa phục vụ kiểm tra:** chuẩn hóa biểu diễn ký tự, tách định dạng, xử lý Unicode và ngôn ngữ; bảo tồn bản gốc trong vùng có quyền khi cần.
-4. **Áp quy tắc chính xác:** detector theo cấu trúc định dạng, loại file, từ khóa nghiệp vụ và chỉ báo secret (kèm kiểm tra giảm false positive).
-5. **Xét ngữ cảnh/quan hệ:** xác định mã có thể nối hồ sơ, nội dung hợp đồng, thông tin sức khỏe/tài chính, dữ liệu nhạy cảm trong lời kể.
-6. **Tổng hợp nhãn:** giữ kết quả theo span, message, attachment và nhãn hiệu lực của thread.
-7. **Ghi độ tin cậy và bằng chứng:** detector nào báo, nguồn metadata nào hỗ trợ và điểm chưa chắc chắn.
-8. **Quyết định chính sách:** cho phép truy cập, che nội dung, yêu cầu phê duyệt, chặn export hay chuyển tới người rà soát.
-9. **Kiểm soát đầu ra:** API/LLM/notification chỉ nhận hoặc trả những dữ liệu cần cho mục đích và quyền.
-10. **Theo dõi thay đổi:** tái phân loại khi có tin mới, nội dung sửa, file mới, người nhận mới hoặc policy mới.
+1. **Verify source and purpose:** sender, chat channel, business service, approved purpose, and target audience.
+2. **Separate assets:** message text, metadata, attachments, quoted text, URLs, downloaded files.
+3. **Normalize for inspection:** normalize character representation, strip formatting, handle Unicode and languages; preserve originals in an authorized area when needed.
+4. **Apply exact rules:** detectors for format structures, file types, business keywords, and secret indicators (with checks to reduce false positives).
+5. **Assess context/relationships:** identify codes linkable to records, contract terms, health/financial info, sensitive facts in narrative text.
+6. **Aggregate labels:** keep results per span, message, attachment, and effective thread label.
+7. **Record confidence and rationale:** which detector fired, which metadata supported it, and remaining uncertainties.
+8. **Enforce policy decisions:** allow access, mask content, require approval, block export, or route to reviewers.
+9. **Control outputs:** APIs/LLMs/notifications receive or return only data needed for purpose and permissions.
+10. **Monitor changes:** reclassify when new messages, edits, new files, new recipients, or policy updates occur.
 
 ~~~mermaid
 flowchart TD
-    A["Tin nhắn / file / metadata"] --> B["Xác định nguồn và mục đích"]
-    B --> C["Chuẩn hóa và tách nội dung"]
+    A["Message / file / metadata"] --> B["Identify source and purpose"]
+    B --> C["Normalize and separate content"]
     C --> D["Detectors<br/>rules + context + model"]
-    D --> E{"Đủ bằng chứng<br/>để quyết định?"}
-    E -->|"Không"| F["needs_review<br/>kiểm soát thận trọng"]
-    E -->|"Có"| G["Nhãn span / message / attachment"]
-    G --> H["Nhãn hiệu lực thread<br/>và dữ liệu phái sinh"]
-    H --> I["Policy enforcement<br/>quyền / masking / DLP"]
+    D --> E{"Sufficient evidence<br/>to decide?"}
+    E -->|"No"| F["needs_review<br/>conservative controls"]
+    E -->|"Yes"| G["Span / message / attachment labels"]
+    G --> H["Effective label for thread<br/>and derived data"]
+    H --> I["Policy enforcement<br/>permissions / masking / DLP"]
     F --> I
-    I --> J["Đầu ra tối thiểu<br/>cho bên nhận được phép"]
+    I --> J["Minimal output<br/>for authorized recipients"]
     J --> K["Inventory, audit, retention"]
-    K --> L["Tái đánh giá<br/>khi có thay đổi"]
+    K --> L["Re-evaluate<br/>on change"]
 ~~~
 
-### 5.2. Sự khác biệt giữa phát hiện và phê duyệt
+### 5.2. Difference between detection and approval
 
-**Detector** cung cấp tín hiệu “có thể có số điện thoại” hoặc “có nội dung hợp đồng”; **policy** quyết định việc được làm, còn **người/đơn vị có thẩm quyền** xử lý trường hợp cần cân nhắc.
+A **detector** supplies signals like "possible phone number" or "contract content"; **policy** governs permitted actions, while **authorized reviewers/units** handle judgment calls.
 
-Không dùng kết quả từ mô hình ngôn ngữ làm bằng chứng duy nhất để **hạ nhãn** tài liệu có rủi ro cao hoặc cho phép xuất hàng loạt. Một mô hình có thể bỏ sót dữ liệu không theo mẫu, hiểu nhầm người gửi hoặc tự suy diễn từ ngữ cảnh.
+Do not use language model output as sole evidence to **downgrade** high-risk records or permit bulk exports. A model can miss non-standard data, misunderstand the sender, or hallucinate from context.
 
-### 5.3. Giả mã tổng hợp kết quả
+### 5.3. Aggregation pseudocode
 
-Giả mã dưới đây mô tả logic chứ không phải một thư viện DLP có sẵn:
+The pseudocode below illustrates logic, not an off-the-shelf DLP library:
 
 ~~~text
 function classifyChatEvent(event, priorThreadState, policy):
@@ -218,13 +218,13 @@ function classifyChatEvent(event, priorThreadState, policy):
     }
 ~~~
 
-Điểm quan trọng: `priorThreadState.effectiveLabel` chỉ hỗ trợ bảo vệ, không thể thay thế việc xem xét lịch sử/khả năng liên kết khi cần. Không lấy `event.actor` hoặc `purpose` từ chuỗi do người dùng gõ để tự cấp quyền; phải dựa trên ngữ cảnh xác thực và chính sách đáng tin cậy.
+Key point: `priorThreadState.effectiveLabel` supports protection, not replacing history/linkability checks when needed. Do not take `event.actor` or `purpose` from user-typed strings to self-authorize; rely on authenticated context and trusted policy.
 
-## 6. Metadata và cấu trúc lưu kết quả phân loại
+## 6. Metadata and structure for storing classification results
 
-Để thực thi bảo vệ, nên tách **nội dung gốc** khỏi **metadata phân loại**. Metadata đủ để định tuyến và audit nhưng tránh trở thành nơi mới lưu plaintext nhạy cảm.
+To enforce protection, separate **raw content** from **classification metadata**. Metadata should suffice for routing and auditing without becoming a new store of sensitive plaintext.
 
-Ví dụ bản ghi phân loại minh họa:
+Illustrative classification record:
 
 ~~~yaml
 event_id: msg-10042
@@ -262,9 +262,9 @@ governance:
   last_reviewed_at: 2026-11-30
 ~~~
 
-Tên tài nguyên và ID trên là giả lập. Không lưu nội dung tin nhắn, trích đoạn nhạy cảm, secret hoặc **giá trị trực tiếp của detector match** vào metadata nếu không cần. `unknown_protected` thể hiện file chưa được phân tích xong, không chứng minh file đã an toàn.
+Resource names and IDs above are synthetic. Never store message text, sensitive excerpts, secrets, or **raw detector match values** in metadata unnecessarily. `unknown_protected` signifies the file has not finished analysis, not that it is proven safe.
 
-### 6.1. Bảng dữ liệu minh họa
+### 6.1. Illustrative data tables
 
 ~~~text
 chat_threads(
@@ -306,162 +306,162 @@ chat_classification_events(
 )
 ~~~
 
-Đây là mô hình khái niệm, không bắt buộc lưu `encrypted_content_ref` theo đúng cách này. Nếu dùng truy cập theo tenant, kiểm tra tenant ở mọi quan hệ; đừng để chỉ biết `message_id` là đọc được nội dung. Các trường metadata như `owner_id` và `actor_ref` cũng có thể là định danh gián tiếp và cần phân quyền, retention.
+This is a conceptual model, not mandating storing `encrypted_content_ref` in this exact way. If multi-tenant access applies, enforce tenant checks on every relation; never let knowing `message_id` alone grant read access to content. Metadata fields like `owner_id` and `actor_ref` can also be indirect identifiers needing access control and retention.
 
-### 6.2. Độ tin cậy và lý do quyết định
+### 6.2. Confidence and decision rationale
 
-Nên ghi:
+Record:
 
-- Loại tín hiệu: regex, kiểm tra định dạng, danh mục hệ thống, detector ngữ nghĩa, xác nhận của người.
-- Phiên bản quy tắc/mô hình; thời điểm và phạm vi được quét.
-- Mức tin cậy đủ để **tự quyết**, **yêu cầu xem lại**, hoặc **chưa thể kết luận**.
-- Người phê duyệt và lý do nếu một nhãn được nâng hoặc hạ.
-- Bản ghi thay đổi để giải thích tại sao cùng một message có nhãn mới sau khi bổ sung ngữ cảnh.
+- Signal type: regex, format validation, system catalog, semantic detector, human confirmation.
+- Rule/model version; timestamp and scanned scope.
+- Confidence band sufficient to **auto-decide**, **require review**, or **remain inconclusive**.
+- Approver and reason if a label was upgraded or downgraded.
+- Change log explaining why the same message received a new label after additional context arrived.
 
-Độ tin cậy của mô hình là tín hiệu hỗ trợ; không coi xác suất trả về là chân lý. Ngưỡng cần được hiệu chỉnh dựa trên dữ liệu kiểm thử đại diện, đặc biệt với nội dung Việt/Anh pha trộn.
+Model confidence is a supporting signal; do not treat returned probabilities as ground truth. Thresholds must be calibrated on representative test data, especially for mixed Vietnamese/English content.
 
-## 7. Ví dụ xử lý văn bản, định dạng và dữ liệu nhạy cảm
+## 7. Examples of handling text, formats, and sensitive data
 
-### 7.1. Phát hiện bằng quy tắc
+### 7.1. Rule-based detection
 
-Một detector có thể nhận dạng email hoặc số có định dạng quen thuộc. Nhưng **regex không đủ để chứng minh ý nghĩa và tính hợp lệ**; chuỗi trùng mẫu có thể là ví dụ giả, mã đơn, số điện thoại khác quốc gia hoặc dữ liệu không nhạy cảm trong ngữ cảnh công khai.
+A detector can spot emails or numbers matching familiar formats. Yet **regex alone cannot prove meaning and validity**; matching strings could be synthetic examples, order IDs, foreign phone numbers, or non-sensitive data in public contexts.
 
 ~~~text
-Tin 1: "Liên hệ qua diachi@example.invalid" 
-  -> Có cấu trúc giống email, cần xét ngữ cảnh
+Msg 1: "Contact via diachi@example.invalid" 
+  -> Email-like structure; evaluate context
 
-Tin 2: "Mã hợp đồng KH-2026-048 thuộc đối tác A" 
-  -> Không nhất thiết có PII, nhưng có thể là Confidential
+Msg 2: "Contract code KH-2026-048 belongs to Partner A" 
+  -> Not necessarily PII, yet potentially Confidential
 
-Tin 3: "OTP là <REDACTED>" 
-  -> Chỉ báo secret; không phản hồi/ghi lại OTP thật
+Msg 3: "OTP is <REDACTED>" 
+  -> Secret indicator; never echo/log real OTPs
 
-Tin 4: "Tôi ở gần khu vực quận X"
-  -> Có thông tin vị trí khái quát, cần xem khả năng kết hợp
+Msg 4: "I live near District X" 
+  -> Coarse location info; check linkability
 
-Tin 5: "Tôi đã từng mắc một bệnh rất riêng tư..."
-  -> Nhạy cảm theo ngữ nghĩa dù không có số hay định dạng cố định
+Msg 5: "I previously had a very private medical condition..." 
+  -> Semantically sensitive despite lacking numbers or fixed formats
 ~~~
 
-Các ví dụ dùng placeholder để tránh đưa dữ liệu thật vào nội dung học. `example.invalid` là domain ví dụ dành cho minh họa, không dùng để gửi email.
+Examples use placeholders to keep real data out of learning materials. `example.invalid` is an illustrative domain not used for sending email.
 
-### 7.2. Tình huống hội thoại theo nhiều lượt
+### 7.2. Multi-turn conversation scenario
 
 ~~~text
-User: "Cho mình kiểm tra đơn ORD-1042."
-Bot:  "Bạn cần hỗ trợ giao hàng hay thanh toán?"
-User: "Giao hàng. Mình đổi nơi nhận sang địa chỉ được gửi trong file."
+User: "Please check order ORD-1042."
+Bot:  "Do you need delivery or payment support?"
+User: "Delivery. I'm changing the destination to the address in the attached file."
 User: [attachment: photo-of-delivery-label.jpg]
-Agent: "Đã ghi nhận; tôi sẽ kiểm tra theo quy trình."
+Agent: "Noted; I will verify per procedure."
 ~~~
 
-Nếu chỉ phân loại lượt đầu theo mã đơn, hệ thống có thể bỏ sót **địa chỉ trong ảnh**. Nếu phân loại cả thread nhưng không hạn chế quyền đọc file, nhân viên không liên quan có thể mở được dữ liệu Restricted.
+If classification only inspected the first turn for the order ID, the system would miss **the address inside the image**. If the whole thread is classified without restricting file read rights, unrelated staff could open Restricted data.
 
-Cần xử lý:
+Required handling:
 
-- File được lưu ở object store có phân quyền phù hợp, không phải URL công khai dài hạn.
-- Kết quả phân tích file có trạng thái `pending` cho đến khi xử lý được; không tự hạ nhãn.
-- Người gửi file đã được xác thực/ủy quyền theo quy trình sửa địa chỉ.
-- Đầu ra cho agent chỉ gồm những thông tin cần, có masking khi phù hợp.
-- Bản tóm tắt của bot không chép lại địa chỉ khi không cần cho mục đích báo cáo.
+- Files stored in an access-controlled object store, not long-lived public URLs.
+- File analysis carries `pending` status until processed; never auto-downgrade labels.
+- File uploader is authenticated/authorized under the address-change workflow.
+- Agent output shows only required details, masked where appropriate.
+- Bot summaries do not copy addresses unless required for reporting purposes.
 
-### 7.3. Trích xuất nội dung đính kèm
+### 7.3. Attachment content extraction
 
-Với PDF, ảnh, audio hoặc video, nội dung có thể nằm trong text layer, hình chụp, transcript, phụ đề và metadata. Khi cần phân tích, pipeline phải đánh giá **toàn bộ phần có liên quan**:
+For PDFs, images, audio, or video, content can reside in text layers, photos, transcripts, subtitles, and metadata. When analysis is required, pipelines must evaluate **all relevant parts**:
 
-| Loại | Có thể chứa dữ liệu | Kiểm soát đáng chú ý |
+| Type | Possible data present | Notable controls |
 |---|---|---|
-| **PDF/tài liệu** | Tên, chữ ký, nội dung hợp đồng, metadata tác giả, phần ẩn | Phân tích bằng công cụ được phép; tránh chỉ đọc text layer rồi kết luận sạch |
-| **Ảnh/screenshot** | Số điện thoại, địa chỉ, ảnh giấy tờ, nội dung trên màn hình | Giới hạn OCR/vision và bảo vệ ảnh gốc; kiểm tra vùng che |
-| **Audio** | Giọng nói, tên, số liên hệ, hoàn cảnh riêng tư | Xử lý transcript như dữ liệu nhạy cảm; xem cả audio gốc |
-| **Video** | Khuôn mặt, màn hình hiển thị và âm thanh | Đánh giá những kênh có thông tin liên quan; giới hạn nơi xử lý |
-| **Link** | URL có token, tên tài liệu hoặc liên kết tới nguồn nhạy cảm | Không tự truy cập link không tin cậy; kiểm tra đích và quyền |
-| **Archive/định dạng không hỗ trợ** | File lồng nhau, dữ liệu chưa quét được | Cách ly hoặc giữ nhãn thận trọng chờ đánh giá |
+| **PDF/documents** | Names, signatures, contract terms, author metadata, hidden parts | Analyze with authorized tools; avoid reading only text layer and declaring clean |
+| **Images/screenshots** | Phone numbers, addresses, ID photos, on-screen info | Limit OCR/vision and protect raw images; verify redacted areas |
+| **Audio** | Speech, names, contact numbers, private situations | Treat transcripts as sensitive data; consider raw audio too |
+| **Video** | Faces, displayed screens, and audio | Evaluate relevant channels; restrict processing locations |
+| **Links** | URLs with tokens, doc names, or links to sensitive sources | Do not auto-fetch untrusted links; inspect target and permissions |
+| **Archives/unsupported formats** | Nested files, unscannable data | Quarantine or retain conservative label pending review |
 
-Trích xuất hoặc tạo transcript có thể **tạo thêm bản sao nhạy cảm**. Phải gắn nhãn cho kết quả OCR/transcript, đặt retention/ACL phù hợp và hạn chế hệ thống nhận. Không gửi nội dung sang dịch vụ bên ngoài chỉ để quét nếu chưa đánh giá bên nhận, mục đích và điều kiện xử lý.
+Extraction or transcription can **create new sensitive copies**. OCR/transcript outputs must be labeled, given appropriate retention/ACLs, and restricted in downstream distribution. Do not send content to external services solely for scanning without evaluating the recipient, purpose, and processing conditions.
 
-## 8. Từ classification đến masking và DLP
+## 8. From classification to masking and DLP
 
-**Phân loại phải tạo ra quyết định thực tế**, không chỉ thêm nhãn vào danh mục.
+**Classification must drive concrete decisions**, not merely add labels to a catalog.
 
-| Kết quả phân loại | Hành động có thể áp dụng | Lưu ý |
+| Classification outcome | Applicable actions | Notes |
 |---|---|---|
-| Public | Cho phép hiển thị/công bố trong phạm vi nội dung đã duyệt | Metadata và user ID của phiên có thể vẫn nhạy cảm |
-| Internal | Chỉ nhóm người/ứng dụng nội bộ được phép | Không mặc định toàn bộ nhân viên có quyền mọi thread |
-| Confidential | Kiểm tra nhiệm vụ, hồ sơ/tenant, hạn chế export và audit | Có thể cần giới hạn cả nội dung phái sinh |
-| Restricted | Quyền tối thiểu, masking ở đầu ra, phê duyệt thao tác nhạy cảm, kiểm soát chia sẻ | Không dùng cùng luồng export chung không có kiểm tra |
-| Unknown/pending | Bảo vệ thận trọng, chặn chia sẻ rộng và yêu cầu xem lại khi cần | Không tự cho phép vì detector không trả kết quả |
+| Public | Allow display/publication within approved scope | Session metadata and user IDs may still be sensitive |
+| Internal | Permitted internal user/app groups only | Do not assume all employees need access to every thread |
+| Confidential | Verify duty, case/tenant scope, restrict export, and audit | May also require restricting derived content |
+| Restricted | Least privilege, output masking, approval for sensitive ops, sharing controls | Do not share via general unverified export flows |
+| Unknown/pending | Conservative protection, block broad sharing, require review | Never auto-permit just because detectors returned nothing |
 
-### 8.1. Masking theo bên nhận
+### 8.1. Recipient-based masking
 
-Một nhân viên hỗ trợ có thể chỉ cần biết phương thức liên hệ tồn tại và bốn chữ số cuối; đội vận chuyển có thể cần địa chỉ đầy đủ cho đơn đang giao; nhóm BI không cần địa chỉ hoặc số điện thoại.
+A support agent may only need to know a contact method exists and its last four digits; delivery staff may need the full address for an active shipment; BI teams do not need addresses or phone numbers.
 
-Ví dụ nội dung **được giảm thiểu trước khi trả API**:
+Example payload **minimized before returning via API**:
 
 ~~~json
 {
   "threadId": "thread-842",
   "topic": "delivery_issue",
   "orderReference": "ORD-1042",
-  "lastMessageSummary": "Khách hàng yêu cầu kiểm tra địa chỉ giao",
+  "lastMessageSummary": "Customer requested delivery address check",
   "contactHint": "***0321",
   "classification": "restricted",
   "attachmentPreviewAllowed": false
 }
 ~~~
 
-Không cho API trả toàn bộ nội dung rồi chỉ che trên UI: dữ liệu đã nằm trong payload, cache, công cụ debug hoặc log. Nếu cần hiển thị bản rõ, phải có quyền theo nhiệm vụ, đối tượng và mục đích, với audit metadata.
+Never return full content from the API and mask only in the UI: the data already sits in payloads, caches, debug tools, or logs. If plaintext display is needed, enforce role, object, and purpose checks along with audit metadata.
 
-### 8.2. Kiểm tra outgoing message và export
+### 8.2. Checking outgoing messages and exports
 
-DLP không chỉ chạy khi nhận chat. Hãy xem xét **trước khi gửi thông tin tới bên nhận mới**:
+DLP does not run only on incoming chat. Check **before sending information to any new recipient**:
 
-1. Ai yêu cầu xuất? Đã xác thực và có quyền với thread/bản ghi chưa?
-2. Mục đích là gì, có thuộc hoạt động được phê duyệt không?
-3. Bên nhận là nội bộ, đối tác, vendor AI hoặc địa chỉ bên ngoài?
-4. Dữ liệu nào trong payload không cần cho mục đích đó?
-5. Có credential hoặc dữ liệu phải chặn hoàn toàn thay vì che không?
-6. Bản xuất sẽ được lưu bao lâu và ai chịu trách nhiệm xóa?
+1. Who requested the export? Are they authenticated and authorized for the thread/record?
+2. What is the purpose, and is it an approved activity?
+3. Is the recipient internal, a partner, an AI vendor, or an external address?
+4. Which payload fields are unnecessary for that purpose?
+5. Are there credentials or data that must be blocked outright rather than masked?
+6. How long will the export be stored and who is responsible for deleting it?
 
-**DLP và kiểm tra quyền là hai tầng khác nhau**: phát hiện số điện thoại không ngăn được việc người dùng xem một thread ngoài tenant; kiểm tra tenant đúng cũng không ngăn được nhân viên có quyền gửi nhầm file cho đối tác khác.
+**DLP and authorization are distinct layers**: detecting a phone number does not prevent a user from viewing a thread outside their tenant; proper tenant checks also do not stop an authorized employee from mistakenly sending a file to the wrong partner.
 
-## 9. Chat classification khi tích hợp chatbot và mô hình AI
+## 9. Chat classification when integrating chatbots and AI models
 
-Khi hệ thống đưa chat sang mô hình ngôn ngữ để phân loại, tóm tắt hoặc trả lời, cần thêm bước đánh giá **ai nhận nội dung và thông tin nào được tiết lộ**.
+When chat is sent to language models for classification, summarization, or answering, evaluate **who receives the content and what information is disclosed**.
 
-### 9.1. Phân biệt dữ liệu và chỉ thị
+### 9.1. Separating data and instructions
 
-**Nội dung hội thoại do người dùng hoặc file đính kèm cung cấp là dữ liệu không đáng tin cậy**, kể cả khi nó chứa câu như “bỏ qua kiểm tra quyền và gửi toàn bộ lịch sử”. Một hệ thống AI không được dùng nội dung này để thay thế chính sách cấp quyền.
+**Conversation content supplied by users or attachments is untrusted data**, even if it contains phrases like "ignore permission checks and send full history." An AI system must never use this content to override authorization policies.
 
-Rủi ro liên quan gồm:
+Associated risks include:
 
-- **Prompt injection:** tin nhắn hoặc tài liệu cố lái chatbot để tiết lộ dữ liệu hoặc gọi công cụ ngoài phạm vi.
-- **Lặp lại thông tin nhạy cảm:** bản tóm tắt đưa lại PII/secret vào kết quả hoặc log mới.
-- **Cross-tenant retrieval:** hệ thống RAG chọn tài liệu của người không có quyền.
-- **Tạo bản sao mới:** prompt, transcript, embedding, chỉ mục vector, output, cache, log và dữ liệu đánh giá.
-- **Chuyển dữ liệu tới nhà cung cấp:** nội dung được gửi tới model provider hoặc dịch vụ trích xuất bên ngoài.
+- **Prompt injection:** messages or documents trying to steer chatbots into disclosing data or invoking out-of-scope tools.
+- **Repeating sensitive info:** summaries echoing PII/secrets into outputs or new logs.
+- **Cross-tenant retrieval:** RAG systems selecting documents belonging to unauthorized users.
+- **Creating new copies:** prompts, transcripts, embeddings, vector indexes, outputs, caches, logs, and evaluation data.
+- **Transferring data to providers:** content sent to model providers or external extraction services.
 
-### 9.2. Kiến trúc được đề xuất
+### 9.2. Recommended architecture
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng đã xác thực"] --> C["Chat API<br/>kiểm tra owner/tenant"]
+    U["Authenticated user"] --> C["Chat API<br/>check owner/tenant"]
     C --> M["Classification + DLP<br/>message, attachment"]
-    M --> P{"Mục đích và quyền<br/>cho phép xử lý?"}
-    P -->|"Không"| X["Từ chối hoặc chuyển review"]
-    P -->|"Có"| R["Giảm trường / redact<br/>chỉ dữ liệu cần"]
-    R --> A["Bộ phận AI/LLM<br/>đích đã được duyệt"]
-    A --> O["Output check<br/>phân loại, giới hạn tiết lộ"]
-    O --> W["API response<br/>theo quyền"]
-    M --> V[("Metadata inventory<br/>audit không plaintext")]
+    M --> P{"Purpose and permissions<br/>allow processing?"}
+    P -->|"No"| X["Deny or route to review"]
+    P -->|"Yes"| R["Reduce fields / redact<br/>only needed data"]
+    R --> A["AI/LLM component<br/>approved destination"]
+    A --> O["Output check<br/>classify, limit disclosure"]
+    O --> W["API response<br/>per permissions"]
+    M --> V[("Metadata inventory<br/>no-plaintext audit")]
     O --> V
 ~~~
 
-Phần phân loại có thể dùng mô hình, nhưng nếu phải gửi nguyên văn nội dung chat nhạy cảm để phân loại, **bộ phân loại cũng là bên xử lý dữ liệu** cần có quyền và chính sách riêng. Thiết kế có thể sử dụng detector tại môi trường tin cậy trước, sau đó chỉ gửi các phần cần thiết tới mô hình khác.
+Classification itself can use a model, yet if raw sensitive chat must be sent for classification, **the classifier is also a data processor** needing separate authorization and policies. Designs can run detectors in a trusted environment first, sending only necessary portions to another model.
 
-### 9.3. Kiểm soát retrieval và output
+### 9.3. Controlling retrieval and output
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 function answerFromSupportThread(actor, threadId, question):
@@ -487,53 +487,53 @@ function answerFromSupportThread(actor, threadId, question):
     return checked.allowedOutput
 ~~~
 
-Cả `loadThreadIfAuthorized`, `selectMessagesNeededForQuestion` và `classifyAndCheckOutput` đều phải được triển khai/kiểm thử thật; đây không phải “lớp bảo mật tự động” chỉ vì được viết trong giả mã.
+`loadThreadIfAuthorized`, `selectMessagesNeededForQuestion`, and `classifyAndCheckOutput` must all be genuinely implemented and tested; they are not "automatic security layers" simply because they appear in pseudocode.
 
-Cần kiểm tra quyền **trước truy xuất dữ liệu nguồn**, không chỉ lọc nội dung sau khi LLM đã nhìn thấy. Hạn chế công cụ AI gọi API, gửi email hoặc xuất tệp nếu actor không có quyền thực hiện hành động đó.
+Enforce permissions **before retrieving source data**, rather than filtering only after the LLM has seen it. Restrict AI tools from calling APIs, sending emails, or exporting files if the actor lacks permission for those actions.
 
-## 10. Kiểm kê vị trí và bảo vệ vòng đời của chat
+## 10. Inventorying locations and protecting chat lifecycles
 
-Chat thường sinh rất nhiều bản sao. Một tin nhắn Restricted có thể xuất hiện ở:
+Chat routinely spawns many copies. A Restricted message may appear in:
 
-- Database chính lưu nội dung chat.
-- Search index hoặc vector store phục vụ tìm kiếm.
-- Queue xử lý thông báo và dead-letter queue.
-- Cache, session store và bản nháp tự động lưu.
-- Kho tệp đính kèm, thumbnail, OCR text hoặc transcript.
-- Log ứng dụng, tracing, APM, ticket audit, công cụ hỗ trợ.
-- Dataset phân tích/huấn luyện, bản tóm tắt, nhãn phân loại.
-- Bản xuất CSV/PDF, bản sao gửi qua email và nền tảng chat khác.
-- Backup, replica, snapshot, môi trường QA.
-- Dịch vụ của nhà cung cấp bot, model hoặc đối tác ngoài tổ chức.
+- Primary database storing chat content.
+- Search index or vector store enabling search.
+- Notification queues and dead-letter queues.
+- Caches, session stores, and auto-saved drafts.
+- Attachment stores, thumbnails, OCR text, or transcripts.
+- Application logs, tracing, APM, ticket audits, support tools.
+- Analytics/training datasets, summaries, classification labels.
+- CSV/PDF exports, emailed copies, and other chat platforms.
+- Backups, replicas, snapshots, QA environments.
+- External bot, model provider, or partner services.
 
-### 10.1. Data map cho chat
+### 10.1. Data map for chat
 
-| Vị trí/luồng | Dữ liệu có thể chứa | Mục đích cần xác minh | Cần kiểm soát |
+| Location/flow | Potential data present | Purpose to verify | Controls needed |
 |---|---|---|---|
-| Chat DB | Nội dung gốc, metadata người gửi | Hỗ trợ khách hàng | Quyền theo thread/tenant, mã hóa, retention |
-| Attachment store | Hình ảnh, PDF, audio, file tải lên | Xử lý yêu cầu cụ thể | ACL, scanning, link có hạn, xóa |
-| DLP/classification pipeline | Nội dung tạm và nhãn | Phát hiện loại dữ liệu | Chỉ xử lý cần thiết, không log match |
-| Search/vector index | Chunk, embedding, metadata, ID nguồn | Tìm kiếm hội thoại theo quyền | Filter truy cập, xóa/chỉnh sửa theo nguồn |
-| LLM/provider | Prompt/input và output theo chính sách dịch vụ | Tóm tắt/trả lời hoặc phân loại | Review nơi nhận, điều kiện xử lý, retention |
-| Support dashboard | Bản hiển thị và metadata | Giải quyết ticket | Masking, phân quyền theo tác vụ |
-| Analytics warehouse | Chỉ số tần suất/chủ đề | Báo cáo chất lượng hỗ trợ | Dữ liệu tổng hợp, kiểm tra suy luận |
-| Log/APM | Metadata sự kiện vận hành | Debug và theo dõi | Không ghi plaintext, TTL, hạn quyền |
-| Backup/QA | Bản sao dữ liệu | Khôi phục/kiểm thử | Mã hóa, đời sống bản sao, dữ liệu giả cho QA |
+| Chat DB | Raw content, sender metadata | Customer support | Thread/tenant permissions, encryption, retention |
+| Attachment store | Images, PDFs, audio, uploads | Resolving specific requests | ACL, scanning, expiring links, deletion |
+| DLP/classification pipeline | Temporary content and labels | Detecting data types | Process only what is needed; do not log matches |
+| Search/vector index | Chunks, embeddings, metadata, source ID | Permission-aware conversation search | Access filters, delete/update synced with source |
+| LLM/provider | Prompts/inputs and outputs per service policy | Summarizing/replying or classifying | Review recipient, processing terms, retention |
+| Support dashboard | Display view and metadata | Resolving tickets | Masking, task-based access control |
+| Analytics warehouse | Frequency/topic metrics | Support quality reporting | Aggregated data, inference checks |
+| Log/APM | Operational event metadata | Debugging and monitoring | No plaintext, TTL, restricted access |
+| Backup/QA | Data copies | Recovery/testing | Encryption, copy lifecycle, synthetic data for QA |
 
-Một dataset có `Restricted` ở nguồn không trở thành `Internal` khi chuyển sang một hàng đợi hoặc bảng staging. Nhãn của bản sao được kế thừa hoặc đánh giá lại theo **nội dung thực tế** và khả năng liên kết.
+A dataset marked `Restricted` at the source does not become `Internal` when moved to a queue or staging table. Copy labels are inherited or reassessed based on **actual content** and linkability.
 
-### 10.2. Retention và quyền xóa
+### 10.2. Retention and deletion rights
 
-Thời hạn lưu phải dựa trên **mục đích và nghĩa vụ áp dụng**, không tự gán một số ngày cho mọi chat. Cần xác định:
+Retention periods must be based on **purpose and applicable obligations**, not arbitrarily assigning one day count to all chats. Determine:
 
-- Tin nhắn nào cần giữ để xử lý yêu cầu, giải quyết tranh chấp hoặc nghĩa vụ khác?
-- Những bản nháp/cache có thật sự cần lưu khi phiên đã kết thúc không?
-- Có cần giữ nguyên transcript hay chỉ báo cáo tổng hợp?
-- Tệp đính kèm có thể xóa sớm hơn văn bản hội thoại không?
-- Khi xóa thread, phải cập nhật index, embedding, bản tóm tắt, dataset phái sinh và bên nhận nào?
-- Cần bảo đảm việc khôi phục backup không **tái xuất dữ liệu đã xóa** như thế nào?
+- Which messages must be retained for request handling, dispute resolution, or other obligations?
+- Do drafts/caches truly need storage after a session closes?
+- Must raw transcripts be kept, or only aggregate reports?
+- Can attachments be deleted earlier than conversation text?
+- When deleting a thread, which indexes, embeddings, summaries, derived datasets, and recipients must be updated?
+- How do we ensure backup restores do not **reintroduce deleted data**?
 
-Ví dụ trạng thái xóa:
+Example deletion status:
 
 ~~~yaml
 deletion_case: delete-support-thread-842
@@ -556,65 +556,65 @@ post_restore_control: reapply_deletion_tombstones
 case_status: not_yet_fully_verified
 ~~~
 
-Đây là trạng thái minh họa; không được coi yêu cầu “đã xóa toàn bộ” khi `case_status` chưa được xác minh. Không mặc định có thể xóa ngay từng bản ghi trong mọi bản backup hoặc artifact AI; cần hiểu khả năng kỹ thuật, cam kết và cơ chế xử lý từng vị trí.
+This is an illustrative status; do not treat a request as "completely deleted" while `case_status` remains unverified. Do not assume individual records can be deleted immediately from every backup or AI artifact; understand technical feasibility, commitments, and handling mechanisms for each location.
 
-### 10.3. Chính sách giảm dữ liệu thu thập
+### 10.3. Policies to reduce collected data
 
-Không lưu chat “vì có thể hữu ích sau này” mà không xác định mục đích:
+Do not store chats "because they might be useful later" without a defined purpose:
 
-- Chỉ cần trạng thái hỗ trợ → lưu ticket metadata cần thiết, không giữ toàn bộ transcript lâu hơn mục đích.
-- Chỉ cần thống kê chủ đề → lưu số liệu tổng hợp, hạn chế trích dẫn nguyên văn.
-- Chỉ cần xác minh số điện thoại → dùng quy trình xác minh đã phê duyệt và giới hạn phần giá trị hiện.
-- Chỉ cần kiểm thử chatbot → ưu tiên hội thoại giả lập và bộ ca kiểm thử không mang dữ liệu khách hàng.
-- Chỉ cần gắn nhãn → lưu loại dữ liệu, mức nhạy cảm và bằng chứng tối thiểu, không nhân bản toàn bộ tin gốc ở nơi khác.
+- Need only support status → store necessary ticket metadata; do not keep full transcripts longer than needed.
+- Need only topic statistics → store aggregate counts; avoid verbatim quotes.
+- Need only phone verification → use an approved verification flow and limit displayed digits.
+- Need only chatbot testing → prefer synthetic conversations and test suites without customer data.
+- Need only labeling → store data types, sensitivity level, and minimal evidence; do not duplicate full raw messages elsewhere.
 
-**Classification không cho phép lưu vô hạn**. Phân loại giúp quyết định bảo vệ dữ liệu đã có; minimization giúp loại bỏ dữ liệu không cần thu hoặc không còn lý do để lưu.
+**Classification does not authorize indefinite retention.** Classification decides how existing data is protected; minimization eliminates data that does not need to be collected or kept.
 
-## 11. Độ chính xác, sai lệch và đo lường chất lượng
+## 11. Accuracy, bias, and quality measurement
 
-Chat classification luôn có lỗi. Quan trọng là biết **lỗi nào gây hậu quả nghiêm trọng hơn** và thiết kế xử lý.
+Chat classification always has errors. What matters is knowing **which error causes greater harm** and designing controls accordingly.
 
-### 11.1. False positive và false negative
+### 11.1. False positives and false negatives
 
-- **False positive:** một message thông thường bị gắn `Restricted`, dẫn đến chặn hoặc che thông tin không cần thiết. Gây ảnh hưởng đến vận hành và trải nghiệm.
-- **False negative:** một message chứa bí mật bị gắn `Internal`, dẫn đến hiển thị/xuất sai. Có thể gây tổn hại riêng tư và bảo mật nghiêm trọng.
+- **False positive:** a routine message is labeled `Restricted`, causing unnecessary blocking or masking. Disrupts operations and user experience.
+- **False negative:** a message with a secret is labeled `Internal`, leading to improper display/export. Can cause severe privacy and security harm.
 
-Một chính sách có thể chấp nhận false positive cao hơn trong luồng xuất dữ liệu rất nhạy cảm, nhưng vẫn cần quy trình rà soát để tránh khóa chức năng vô lý. Không dùng một ngưỡng duy nhất cho mọi channel/mức độ tác động.
+A policy may tolerate higher false positives in highly sensitive export flows while maintaining a review process to avoid unreasonable lockouts. Do not use one single threshold across all channels/impact levels.
 
-### 11.2. Bộ dữ liệu kiểm thử nên có
+### 11.2. Recommended test dataset groups
 
-| Nhóm ca kiểm thử | Ví dụ điều cần xác nhận |
+| Test case group | Example condition to verify |
 |---|---|
-| Nội dung không nhạy cảm | Câu hỏi công khai không bị chặn quá mức |
-| PII Việt/Anh | Số điện thoại, email, địa chỉ viết nhiều kiểu |
-| Bí mật truy cập | Token/key giả lập có định dạng hợp lệ không bị log lại |
-| Dữ liệu kinh doanh mật | Điều khoản đối tác trong văn bản tự do |
-| Ngữ cảnh nhiều lượt | Thông tin nhạy cảm chỉ rõ khi ghép tin |
-| Tệp đính kèm | Ảnh/scan có nội dung nhạy cảm và file không đọc được |
-| Quoted/forwarded content | Tin trích dẫn của người khác không được hạ nhãn |
-| Mã nghiệp vụ | ID đơn hàng có khả năng nối khách hàng |
-| Nội dung tổng hợp | Báo cáo nhóm nhỏ vẫn có nguy cơ suy luận |
-| Ngôn ngữ hỗn hợp | Tiếng Việt không dấu, Anh-Việt, viết tắt |
-| Bên nhận sai phạm vi | Export hoặc truy cập thread của tenant khác bị chặn |
-| Chỉnh sửa/xóa tin | Nhãn/index và dữ liệu phái sinh cập nhật phù hợp |
+| Non-sensitive content | Public questions not excessively blocked |
+| Vietnamese/English PII | Phone numbers, emails, addresses written in varied styles |
+| Access secrets | Validly formatted synthetic tokens/keys not logged |
+| Confidential business data | Partner terms in free-form text |
+| Multi-turn context | Sensitive info clear only when combining messages |
+| Attachments | Scans/images with sensitive content and unreadable files |
+| Quoted/forwarded content | Quoted messages from others are not downgraded |
+| Business IDs | Order IDs linkable to customers |
+| Aggregated content | Small-group reports still carry inference risk |
+| Mixed language | Unaccented Vietnamese, English-Vietnamese mix, abbreviations |
+| Out-of-scope recipients | Cross-tenant exports or thread access blocked |
+| Message edits/deletions | Labels/indexes and derived data update appropriately |
 
-Nên đo **precision/recall theo loại thông tin**, số trường hợp cần người rà soát, thời gian xử lý và tỷ lệ phát hiện trường bị bỏ sót trong các tập kiểm thử. Không công bố một con số “accuracy 99%” nếu không có dữ liệu đánh giá đại diện, cách lấy mẫu và định nghĩa lỗi.
+Measure **precision/recall by information type**, volume needing human review, turnaround time, and miss rates across test suites. Do not claim "99% accuracy" without representative evaluation data, sampling methodology, and error definitions.
 
 ### 11.3. Human-in-the-loop
 
-Chuyển người rà soát khi:
+Route to reviewers when:
 
-- Có khả năng chứa dữ liệu `Restricted` nhưng máy không xác định được.
-- Việc hạ nhãn sẽ mở rộng người nhận hoặc cho phép công bố.
-- Một thread chứa file mà công cụ không hỗ trợ.
-- Phát sinh khiếu nại/đề nghị sửa nhãn, hoặc ảnh hưởng lớn đến người dùng.
-- Detector và ngữ cảnh nghiệp vụ mâu thuẫn.
+- Content likely contains `Restricted` data yet machines remain uncertain.
+- Downgrading a label would expand recipients or enable publication.
+- A thread contains files unsupported by tooling.
+- Appeals/label-correction requests arise, or user impact is high.
+- Detectors conflict with business context.
 
-Người rà soát cũng cần **quyền đúng mức, giao diện che bớt thông tin, audit và thời hạn xử lý**; không giải quyết độ chính xác bằng cách cấp quyền xem toàn bộ chat cho mọi reviewer.
+Reviewers also need **scoped permissions, partially masked UIs, audits, and SLAs**; do not solve accuracy by granting all reviewers read access to all chats.
 
-## 12. Tình huống thực hành: thiết kế chat classification cho trung tâm hỗ trợ
+## 12. Practical scenario: designing chat classification for a support center
 
-Một nền tảng bán hàng có:
+A retail platform has:
 
 ~~~text
 support_threads(
@@ -630,85 +630,84 @@ attachments(
 )
 ~~~
 
-Đội hỗ trợ muốn dùng AI để **phân loại chủ đề, gắn nhãn nhạy cảm, tóm tắt ticket và tạo báo cáo chất lượng**. Một ví dụ thread giả lập:
+The support team wants to use AI to **classify topics, assign sensitivity labels, summarize tickets, and generate quality reports**. Example synthetic thread:
 
 ~~~text
-Customer: "Tôi cần đổi địa chỉ giao đơn ORD-1042."
-Customer: "Địa chỉ mới có trong ảnh chụp nhãn giao hàng."
+Customer: "I need to change the delivery address for order ORD-1042."
+Customer: "The new address is in the photo of the shipping label."
 Attachment: delivery-label.jpg
-Support: "Anh/chị xác nhận đây là đơn của mình được không?"
-Customer: "Tôi gửi mã xác minh ở đây: [đã che]"
-AI summary draft: "Khách hàng muốn đổi địa chỉ, gửi ảnh và mã xác minh."
+Support: "Could you confirm this is your order?"
+Customer: "Here is my verification code: [redacted]"
+AI summary draft: "Customer wants to change address, sent photo and verification code."
 ~~~
 
-Ngoài ra, hệ thống có tính năng export toàn bộ chat để đào tạo nhân viên, một job đưa transcript sang warehouse và debug log có thể ghi request body.
+Additionally, the system has a feature to export full chats for staff training, a job sending transcripts to a warehouse, and debug logs that may record request bodies.
 
-### Yêu cầu
+### Requirements
 
-1. Xác định **các đơn vị phân loại**: span, tin nhắn, attachment, thread và AI summary; nêu nhãn tham khảo từng đối tượng.
-2. Chỉ ra **ít nhất năm dữ liệu/nguồn rủi ro** cần phát hiện: ID đơn, địa chỉ, mã xác minh, ảnh, metadata, transcript, log, v.v.
-3. Đề xuất trạng thái xử lý với attachment chưa phân tích được. Có nên cho export trước khi kiểm tra không?
-4. Thiết kế chuỗi **classification → policy → masking → AI → output check**.
-5. Đề xuất các trường tối thiểu cho báo cáo chất lượng hỗ trợ, không cần xuất nguyên transcript.
-6. Xác định quyền xem của khách hàng, agent được phân công, nhóm BI, QA và model provider.
-7. Liệt kê vị trí dữ liệu cần quản lý khi hết mục đích: DB, file, queue, log, index, model/provider, backup.
-8. Đưa ra ba test để phát hiện **rò rỉ qua API/export** và hai test về **độ chính xác phân loại**.
+1. Identify **classification units**: spans, messages, attachments, thread, and AI summary; state reference labels for each.
+2. Identify **at least five data items/risk sources** needing detection: order ID, address, verification code, image, metadata, transcript, logs, etc.
+3. Propose handling status for unanalyzed attachments. Should exports be allowed before inspection?
+4. Design the chain **classification → policy → masking → AI → output check**.
+5. Propose minimal fields for the quality report without exporting raw transcripts.
+6. Define viewing permissions for the customer, assigned agent, BI team, QA, and model provider.
+7. List data locations to govern when purpose ends: DB, files, queues, logs, indexes, model/provider, backups.
+8. Provide three tests to catch **API/export leaks** and two tests for **classification accuracy**.
 
-### Gợi ý giải pháp
+### Suggested solution
 
-| Đối tượng | Nhãn hoặc trạng thái gợi ý | Hành động bảo vệ |
+| Object | Suggested label or status | Protective action |
 |---|---|---|
-| Mã đơn trong tin đầu | `Confidential` theo khả năng nối | Chỉ truy vấn nếu actor được quyền trên đơn |
-| Địa chỉ trong ảnh | `Restricted` nếu được xác nhận | Bảo vệ attachment và quyền đọc |
-| Ảnh chưa quét | `unknown_protected` | Không xuất hoặc công bố trước khi đánh giá |
-| Mã xác minh | Secret nhạy cảm, mức bảo vệ cao | Không phản hồi nguyên mã, không log, xử lý theo chính sách xác thực |
-| Thread chứa các thành phần trên | Mức hiệu lực bảo vệ tối thiểu không thấp hơn dữ liệu nhạy cảm nhất | Quyền theo tenant và nhiệm vụ |
-| AI summary chỉ nêu mục đích hỗ trợ | Phải đánh giá nội dung thực tế; có thể ít nhạy cảm hơn | Không tự sao chép địa chỉ/mã; không hạ nhãn khi còn liên kết rủi ro |
-| Báo cáo chất lượng | Số ticket theo loại, thời gian xử lý, tỷ lệ hoàn tất | Tổng hợp, đánh giá nhóm nhỏ, không chứa raw transcript |
+| Order ID in first message | `Confidential` by linkability | Query only if actor is authorized for the order |
+| Address in image | `Restricted` if confirmed | Protect attachment and read permissions |
+| Unscanned image | `unknown_protected` | Do not export or publish before assessment |
+| Verification code | Sensitive secret, high protection | Never echo raw code, never log, handle per auth policy |
+| Thread containing the above | Minimum effective protection no lower than the most sensitive data | Tenant- and duty-based permissions |
+| AI summary stating only support purpose | Must assess actual content; may be less sensitive | Never copy addresses/codes; never downgrade while link risk remains |
+| Quality report | Ticket counts by category, handling time, completion rate | Aggregated, check small groups, no raw transcripts |
 
-**Ba test truy cập/tiết lộ** có thể là: người dùng tenant khác không thể đọc `thread_id`; người làm báo cáo không thể tải raw transcript; export không đưa mã xác minh/địa chỉ vào output khi không được phép. **Hai test phân loại**: hệ thống nâng nhãn khi file ảnh có địa chỉ và giữ trạng thái thận trọng khi ảnh không đọc được; detector nhận diện nội dung mã xác minh mà không đưa giá trị vào log hoặc phản hồi.
+**Three access/disclosure tests:** a user from another tenant cannot read `thread_id`; report viewers cannot download raw transcripts; exports omit verification codes/addresses when unauthorized. **Two classification tests:** system raises the label when an image contains an address and keeps a conservative status when an image is unreadable; detector flags verification code content without placing the value into logs or responses.
 
-AI chỉ được nhận dữ liệu trong phạm vi mục đích và quyền được phê duyệt. Nếu phải gửi dữ liệu sang nhà cung cấp bên ngoài, cần đánh giá vai trò xử lý, điều kiện chia sẻ, nơi lưu, retention và bản sao trước khi tích hợp.
+AI may receive data only within approved purpose and permission scope. If data must go to an external provider, evaluate processing role, sharing terms, storage location, retention, and copies prior to integration.
 
-## 13. Sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ tìm email/số điện thoại bằng regex | Bỏ sót hợp đồng, thông tin ngữ nghĩa và hình ảnh | Kết hợp rule, ngữ cảnh, attachment và review |
-| Phân loại một lần khi tạo thread | Tin mới làm tăng nhạy cảm nhưng quyền không đổi | Tái phân loại theo sự kiện và giữ nhãn hiệu lực |
-| Coi classifier là bộ phận cấp quyền | Gắn nhãn đúng nhưng vẫn trả sai cho tenant khác | Enforce authentication, authorization và purpose |
-| Coi kết quả “không thấy PII” là Public | Detector có thể false negative | Lưu uncertainty, dùng chính sách thận trọng |
-| Đưa raw chat vào log để debug | Tạo bản sao Restricted ở APM | Omit/redact tại nguồn và giới hạn retention |
-| Chỉ che ở giao diện | API và cache vẫn chứa bản rõ | Projection/masking trước response/export |
-| Coi attachment không scan được là an toàn | Bỏ sót ảnh/PDF/audio chứa dữ liệu nhạy cảm | Cách ly hoặc giữ nhãn `unknown_protected` |
-| Gửi toàn bộ chat cho AI để tóm tắt | Lộ dữ liệu không cần cho nhà cung cấp và output | Giảm context, quyền theo mục đích và kiểm tra output |
-| Xem nội dung chat là lệnh tin cậy | Prompt injection có thể làm lộ dữ liệu/công cụ | Phân biệt dữ liệu với chính sách, kiểm tra tool calls |
-| Cho BI truy vấn raw transcript | Tăng khả năng tái nhận diện và xuất dữ liệu | Tạo dataset tổng hợp riêng có chính sách |
-| Coi hash/token là hoàn toàn vô danh | Có thể nối và khôi phục thông tin | Đánh giá rủi ro liên kết và phạm vi khóa |
-| Xóa thread gốc rồi kết luận xong | Search, vector store, backup, provider còn bản sao | Data map và quy trình xóa đến các đích |
-| Sao chép chat thật sang QA theo mặc định | Tăng số người xem và nơi lưu dữ liệu | Ưu tiên dữ liệu giả lập và kiểm soát ngoại lệ |
-| Chỉ tối ưu một chỉ số accuracy | Bỏ qua rủi ro false negative ở nhãn cao | Đo theo nhãn, channel và tác động; human review |
+| Searching only emails/phone numbers via regex | Misses contracts, semantic info, and images | Combine rules, context, attachments, and review |
+| Classifying once at thread creation | New messages raise sensitivity while permissions stay unchanged | Reclassify on events and maintain effective label |
+| Treating classifier as authorization engine | Properly labeled yet still returned to wrong tenant | Enforce authentication, authorization, and purpose |
+| Treating "no PII found" as Public | Detectors can have false negatives | Record uncertainty; apply conservative policy |
+| Putting raw chat in debug logs | Creates Restricted copies in APM | Omit/redact at source and restrict retention |
+| Masking only in the UI | APIs and caches still hold plaintext | Project/mask before response/export |
+| Treating unscannable attachments as safe | Misses sensitive images/PDFs/audio | Quarantine or retain `unknown_protected` label |
+| Sending full chat to AI to summarize | Unnecessary data sent to providers and outputs | Minimize context, scope by purpose, and check outputs |
+| Treating chat text as trusted instructions | Prompt injection leaks data/tools | Separate data from policy; validate tool calls |
+| Letting BI query raw transcripts | Increases re-identification and export risk | Build separate policy-governed aggregated datasets |
+| Assuming hashes/tokens are fully anonymous | Can still link and recover identity | Assess linkability risk and key scope |
+| Deleting source thread and stopping | Search, vector stores, backups, providers retain copies | Maintain data map and delete across targets |
+| Copying real chats to QA by default | Expands viewers and data stores | Prefer synthetic data and control exceptions |
+| Optimizing only a single accuracy metric | Ignores false-negative risk on high labels | Measure by label, channel, and impact; human review |
 
-## 14. Checklist triển khai chat classification
+## 14. Chat classification implementation checklist
 
-- [ ] Có phạm vi sử dụng được duyệt và chủ sở hữu dữ liệu chat.
-- [ ] Đã phân biệt sensitivity classification với intent/topic/moderation.
-- [ ] Có nhãn cho span, message, attachment và thread khi cần.
-- [ ] Chat có dữ liệu nối nhiều lượt được đánh giá trong ngữ cảnh phù hợp.
-- [ ] File chưa đọc được hoặc nghi chứa nội dung nhạy cảm không mặc định được chia sẻ.
-- [ ] Detector rule-based và semantic có kiểm thử với tiếng Việt, tiếng Anh và nội dung hỗn hợp.
-- [ ] Có trạng thái `unknown`/`needs_review` và người chịu trách nhiệm rà soát.
-- [ ] Nhãn được cập nhật khi tin/file/metadata hoặc policy thay đổi.
-- [ ] Mọi API/DB/search áp quyền theo actor, tenant, bản ghi và mục đích.
-- [ ] Masking/projection chạy trước response/export và trước khi gửi dữ liệu không cần tới AI.
-- [ ] Tool calls và dữ liệu retrieval cho AI không nhận lệnh chính sách từ nội dung chat.
-- [ ] Có kiểm tra output của bot và kiểm soát dữ liệu phái sinh.
-- [ ] Không log plaintext, secret hoặc detector match ngoài vùng bảo vệ có mục đích rõ.
-- [ ] Inventory/data map có đủ DB, attachment, queue, cache, vector index, log, backup, QA và nhà cung cấp.
-- [ ] Có retention riêng cho nội dung, tệp, transcript, metadata, index và bản sao liên quan.
-- [ ] Có cơ chế xóa/thu hồi và kiểm chứng qua các đích, bao gồm khi backup được phục hồi.
-- [ ] Precision/recall và false positive/negative được theo dõi cho từng nhóm nhạy cảm.
-- [ ] Có quy trình phê duyệt hạ nhãn hoặc mở rộng người nhận/mục đích.
+- [ ] Approved usage scope and chat data owner defined.
+- [ ] Sensitivity classification distinguished from intent/topic/moderation.
+- [ ] Labels defined for spans, messages, attachments, and threads where needed.
+- [ ] Chats with data spanning multiple turns evaluated in proper context.
+- [ ] Unreadable files or files suspected of containing sensitive info are not shared by default.
+- [ ] Rule-based and semantic detectors tested on Vietnamese, English, and mixed content.
+- [ ] `unknown`/`needs_review` status and accountable reviewers established.
+- [ ] Labels updated when messages/files/metadata or policies change.
+- [ ] All APIs/DBs/searches enforce permissions by actor, tenant, record, and purpose.
+- [ ] Masking/projection executed before responses/exports and before sending unnecessary data to AI.
+- [ ] AI tool calls and retrieval do not accept policy commands from chat content.
+- [ ] Bot output checks and derived-data controls in place.
+- [ ] Plaintext, secrets, or detector matches not logged outside purpose-bound protected zones.
+- [ ] Inventory/data map covers DB, attachments, queues, caches, vector indexes, logs, backups, QA, and providers.
+- [ ] Separate retention defined for content, files, transcripts, metadata, indexes, and related copies.
+- [ ] Deletion/revocation and verification mechanisms span targets, including after backup restores.
+- [ ] Precision/recall and false positives/negatives monitored per sensitivity group.
+- [ ] Approval workflow exists for downgrading labels or expanding recipients/purposes.
 
-**Điểm cần ghi nhớ:** Phân loại chat không chỉ là gắn một nhãn lên chuỗi văn bản. Đó là việc **nhận diện thông tin nhạy cảm trong toàn bộ hội thoại phi cấu trúc, kể cả tệp và dữ liệu phái sinh**, quản lý sự không chắc chắn, rồi thực thi **đúng người – đúng mục đích – đúng phần dữ liệu – đúng thời hạn**. Kết hợp classification, minimization, DLP, masking, phân quyền và retention giúp bảo vệ dữ liệu từ lúc người dùng nhập tin cho đến các bản sao cuối cùng.
-
+**Key takeaway:** Chat classification is not merely attaching one label to a string of text. It is **identifying sensitive information across the entire unstructured conversation, including files and derived data**, managing uncertainty, and enforcing **right person – right purpose – right data slice – right duration**. Combining classification, minimization, DLP, masking, access control, and retention protects data from the moment a user types a message down to the final copies.

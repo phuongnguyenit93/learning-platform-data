@@ -1,63 +1,63 @@
-# Old phone number notification — Thông báo tới số điện thoại cũ
+# Old phone number notification
 
-## 1. Vai trò của cảnh báo trong khôi phục tài khoản
+## 1. The role of alerts in account recovery
 
-Trong chương **Phone Number Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, thay số điện thoại có thể chuyển nơi nhận mã đăng nhập, mã khôi phục hoặc thông báo bảo mật. Nếu kẻ tấn công thực hiện được thay đổi một cách âm thầm, họ có thể củng cố quyền kiểm soát trước khi chủ tài khoản phát hiện.
+In the **Phone Number Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, changing a phone number can redirect where sign-in codes, recovery codes, or security alerts are delivered. If an attacker makes the change silently, they can consolidate control before the account owner detects it.
 
-**Old phone number notification** là cảnh báo về một sự kiện liên quan đến việc thay thế hoặc gỡ số điện thoại, được gửi đến số đã được thiết lập hợp lệ trước thay đổi. Mục đích là giúp phát hiện và phản ứng với hành vi bất thường. Việc gửi cảnh báo không tự chứng minh người yêu cầu có quyền đổi số.
+**Old phone number notification** is an alert about an event related to replacing or removing a phone number, sent to the number validly established prior to the change. Its purpose is to help detect and respond to anomalous activity. Sending an alert does not by itself prove the requester has authority to change the number.
 
-Ví dụ, Lan đăng ký số A làm kênh bảo mật. Một yêu cầu đề xuất chuyển sang số B xuất hiện sau khi session của Lan bị đánh cắp. Cảnh báo tới A có thể giúp Lan phát hiện yêu cầu trước khi B được kích hoạt. Nhưng nếu A đã bị SIM swap hoặc cấp lại cho người khác, người nhận cảnh báo có thể không còn là Lan.
+For example, Lan registered number A as her security channel. A request proposing to switch to number B appears after Lan's session is stolen. An alert to A can help Lan spot the request before B is activated. However, if A has suffered a SIM swap or been reassigned to someone else, the recipient of the alert may no longer be Lan.
 
-Bởi vậy, một thiết kế an toàn phải trả lời đồng thời ba câu hỏi: số nào thực sự là số cũ của tài khoản, người đang giữ số đó được phép biết hoặc làm gì, và hệ thống xử lý thế nào khi cảnh báo không tới được chủ thật.
+Therefore, a secure design must simultaneously answer three questions: which number is actually the account's old number, what the current holder of that number is permitted to know or do, and how the system handles cases where the alert cannot reach the real owner.
 
-OWASP coi thay thế yếu tố MFA là thao tác rủi ro cao, khuyến nghị xác thực lại bằng yếu tố đã đăng ký và thông báo qua kênh ngoài giao dịch như email hoặc push. Cảnh báo tới số cũ là một thành phần của thiết kế phát hiện, cần kết hợp với bằng chứng cấp quyền và các kênh độc lập phù hợp. [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP considers replacing MFA factors a high-risk operation, recommending re-authentication with a registered factor and notification via an out-of-band channel such as email or push. Alerting the old number is one component of a detection design, to be combined with authorization evidence and appropriate independent channels. [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-## 2. Phân biệt cảnh báo, xác minh và quyền phê duyệt
+## 2. Distinguishing alerts, verification, and approval authority
 
-Ba loại thông điệp sau có thể cùng dùng SMS nhưng phục vụ các mục đích khác nhau:
+The following three message types may all use SMS, yet serve different purposes:
 
-| Loại thông điệp | Chứng minh hoặc hỗ trợ điều gì? | Không được suy ra điều gì? |
+| Message type | What does it prove or support? | What must not be inferred? |
 | --- | --- | --- |
-| Cảnh báo tới số cũ | Có một sự kiện bảo mật cần người dùng kiểm tra | Người nhận hiện tại chắc chắn là chủ tài khoản |
-| Mã xác minh số mới | Người trình mã có khả năng nhận thông điệp tại số mới trong lần kiểm tra đó | Họ có quyền quản lý tài khoản đang bị thay đổi |
-| Thử thách xác thực qua số đã gắn | Một bằng chứng sở hữu theo cơ chế và mức tin cậy được chính sách chấp nhận | Mọi rủi ro SIM swap hoặc thu hồi quyền đều đã được loại bỏ |
+| Alert to old number | A security event occurred that the user should review | The current recipient is definitely the account owner |
+| New number verification code | The presenter can receive messages at the new number during that check | They have authority to manage the account being modified |
+| Authentication challenge via bound number | Possession evidence according to a policy-accepted mechanism and trust level | All SIM swap or privilege revocation risks have been eliminated |
 
-Không dùng cùng một token cho cả ba mục đích. Nếu sản phẩm yêu cầu phê duyệt qua số cũ, đó phải là một bước cấp quyền riêng với điều kiện, giới hạn thử và xử lý trường hợp mất số. Một tin nhắn mang tên “cảnh báo” không được âm thầm trở thành bằng chứng phê duyệt chỉ vì có phản hồi.
+Do not use the same token for all three purposes. If a product requires approval via the old number, that must be a separate authorization step with conditions, attempt limits, and lost-number handling. A message labeled an "alert" must not silently become proof of approval merely because someone replies to it.
 
-NIST SP 800-63B-4 yêu cầu thông báo độc lập cho những sự kiện như account recovery và gắn authenticator, đồng thời cung cấp hướng dẫn khi người dùng phủ nhận sự kiện. Điều này hỗ trợ thiết kế phát hiện gian lận; nó không biến việc giao thông báo thành xác thực người nhận. [NIST — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
+NIST SP 800-63B-4 requires independent notification for events such as account recovery and authenticator binding, along with instructions when the user repudiates the event. This supports fraud detection design; it does not turn delivering a notification into authenticating the recipient. [NIST — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
 
-### Phải xác định vai trò của số đang thay
+### Must identify the role of the number being changed
 
-Một tài khoản có thể có số giao hàng, số liên hệ, số nhận SMS MFA và số khôi phục khác nhau. Cảnh báo cho thay đổi số giao hàng không tự áp dụng cho việc thay authenticator; ngược lại, đổi trường liên hệ không được làm số nhận OTP thay đổi theo nếu chưa được cấp quyền.
+An account may have separate delivery, contact, SMS MFA, and recovery phone numbers. An alert for a delivery number change does not automatically apply to replacing an authenticator; conversely, editing a contact field must not alter the OTP-receiving number without authorization.
 
-Sự kiện cần nêu rõ phạm vi, chẳng hạn `REPLACE_SMS_AUTHENTICATOR` hoặc `CHANGE_RECOVERY_PHONE`. Những dịch vụ dùng số điện thoại phải phân biệt vai trò thay vì cùng đọc một trường `phoneNumber` rồi tự suy ra quyền.
+The event must state the exact scope, such as `REPLACE_SMS_AUTHENTICATOR` or `CHANGE_RECOVERY_PHONE`. Services using phone numbers must distinguish roles rather than all reading a single `phoneNumber` field and inferring privileges.
 
-Thay số cũng không tự gỡ MFA khác, xóa passkey, phát hành recovery code mới hoặc tạo một session đăng nhập. Các tác động đó cần chính sách và bằng chứng tương ứng.
+Changing a number also does not automatically remove other MFA, delete passkeys, issue new recovery codes, or create a sign-in session. Those effects require corresponding policies and evidence.
 
-## 3. “Số cũ” phải đến từ dữ liệu có thẩm quyền
+## 3. The "old number" must come from authoritative data
 
-### 3.1. Không để client chọn người nhận cảnh báo
+### 3.1. Do not let the client choose the alert recipient
 
-Trước khi thay đổi có hiệu lực, máy chủ lấy bản ghi kênh đã đăng ký từ tài khoản và lưu tham chiếu hoặc snapshot người nhận cho sự kiện. Không nhận một trường `oldPhoneNumber` tùy ý từ client để quyết định gửi SMS bảo mật.
+Before a change takes effect, the server retrieves the registered channel record from the account and stores a recipient reference or snapshot for the event. Never accept an arbitrary `oldPhoneNumber` field from the client to decide where to send security SMS messages.
 
-Một yêu cầu có thể có dạng:
+A request might look like:
 
 ```json
 {
-  "proposedPhoneNumber": "<so-moi-theo-dinh-dang-duoc-ho-tro>",
-  "reauthenticationProof": "<bang-chung-duoc-may-chu-kiem-tra>"
+  "proposedPhoneNumber": "<new-number-in-supported-format>",
+  "reauthenticationProof": "<server-verified-evidence>"
 }
 ```
 
-Máy chủ tự xác định tài khoản từ ngữ cảnh đã cấp quyền, tự phân giải kênh cũ và tự kiểm tra bằng chứng. Những trường như `oldPhoneVerified=true`, `skipOldNotification=true` hoặc `recoveryApproved=true` không có giá trị chỉ vì client gửi chúng.
+The server determines the account from the authorized context, resolves the old channel itself, and verifies the evidence itself. Fields such as `oldPhoneVerified=true`, `skipOldNotification=true`, or `recoveryApproved=true` carry no authority merely because the client sends them.
 
-Chỉ biết số A từng xuất hiện trong đơn hàng hoặc danh bạ của tài khoản không đủ để coi A là kênh cảnh báo bảo mật đã được thiết lập.
+Knowing that number A once appeared in an order or the account's address book is not sufficient to treat A as an established security alert channel.
 
-### 3.2. Chụp đúng mốc trước thay đổi
+### 3.2. Snapshot the exact pre-change point
 
-Giả sử hệ thống cập nhật `account.phone` từ A sang B rồi worker mới đọc `account.phone` để gửi cảnh báo “tới số cũ”. Thông báo sẽ tới B, có thể chính là số của kẻ tấn công.
+Suppose the system updates `account.phone` from A to B and a worker later reads `account.phone` to send an alert "to the old number." The notification would go to B—potentially the attacker's number.
 
-Cần gắn sự kiện với bản ghi người nhận tại thời điểm trước thay đổi:
+The event must be bound to the recipient record as of the moment before the change:
 
 ```text
 PhoneBinding
@@ -73,153 +73,153 @@ PhoneChangeEvent
   occurredAt, dispatchDeadline
 ```
 
-Đây là mô hình khái niệm. Nếu chỉ lưu `oldBindingId`, bản ghi được tham chiếu phải giữ được đích cũ trong thời gian xử lý; không được sửa số bên trong cùng bản ghi rồi làm mọi sự kiện lịch sử trỏ sang B.
+This is a conceptual model. If only `oldBindingId` is stored, the referenced record must preserve the old destination throughout processing; never mutate the number inside the same record and cause historical events to point to B.
 
-Snapshot có thể chứa dữ liệu liên hệ được mã hóa hoặc tham chiếu đến kho được bảo vệ. Không đưa số dạng rõ vào tên job, URL theo dõi hoặc khóa log.
+The snapshot may contain encrypted contact data or a reference to a protected store. Never place plaintext numbers in job names, tracking URLs, or log keys.
 
-### 3.3. Snapshot không có nghĩa được gửi mãi mãi
+### 3.3. A snapshot does not mean indefinite sending
 
-Số điện thoại là đích có thể đổi người sử dụng. Một sự kiện cảnh báo cần hạn gửi và chính sách về việc đích còn phù hợp để nhận thông tin hay không.
+A phone number is a destination that can change holders. An alert event needs a dispatch deadline and a policy on whether the destination remains appropriate to receive information.
 
-Worker dùng snapshot để tránh gửi nhầm sang số mới, nhưng vẫn kiểm tra trạng thái thu hồi, báo cáo số cấp lại và các hạn chế gửi hiện tại. Nếu snapshot không còn được phép sử dụng, ghi nhận lý do không gửi và chọn kênh khác đã thiết lập; không tự thay người nhận bằng dữ liệu mới.
+The worker uses the snapshot to avoid sending to the new number by mistake, while still checking revocation status, reassigned-number reports, and current sending restrictions. If the snapshot is no longer permitted for use, record the suppression reason and select another established channel; never substitute the new number as recipient.
 
-Sau khi đổi số, một cảnh báo hoàn tất có thể được gửi trong cửa sổ chuyển tiếp ngắn đến A theo chính sách. Quyền nhận cảnh báo chuyển tiếp này không giữ A làm kênh đăng nhập hoặc nhận mã recovery lâu dài.
+After a number change, a completion alert may be sent within a short transition window to A per policy. This transition alert entitlement does not keep A as a long-term sign-in or recovery code channel.
 
-Nếu A và B được chuẩn hóa thành cùng một đích theo quy tắc hợp lệ của hệ thống, cần nhận diện đây là yêu cầu không thay đổi thực chất. Không tạo vô hạn cảnh báo chỉ vì khác dấu cách hoặc cách nhập mã quốc gia.
+If A and B normalize to the same destination under valid system rules, recognize this as a no-op request. Do not generate endless alerts merely for whitespace or country-code formatting differences.
 
-## 4. Khi số cũ không còn đáng tin cậy
+## 4. When the old number is no longer trustworthy
 
-### 4.1. SIM swap, chuyển mạng và thiết bị bị mất
+### 4.1. SIM swap, porting, and lost devices
 
-Người tấn công có thể chiếm khả năng nhận SMS tại A mà không thay giá trị số trong cơ sở dữ liệu. Khi đó cảnh báo vẫn được giao “đúng số” nhưng tới sai người.
+An attacker can hijack SMS reception at A without changing the number value in the database. The alert is then delivered to the "right number" yet reaches the wrong person.
 
-NIST lưu ý cần cân nhắc các chỉ dấu như thay SIM, thay thiết bị và chuyển số trước khi dùng PSTN để chuyển bí mật xác thực ngoài băng. Các chỉ dấu này liên quan đến độ tin cậy của kênh; cảnh báo gửi qua chính số bị chiếm không tạo thêm một bằng chứng độc lập. [NIST SP 800-63B-4 — Authentication Using the PSTN](https://pages.nist.gov/800-63-4/sp800-63b.html).
+NIST notes considering indicators such as SIM changes, device changes, and number porting before using PSTN to deliver out-of-band authentication secrets. These indicators relate to channel trustworthiness; an alert sent over the compromised number itself does not create independent evidence. [NIST SP 800-63B-4 — Authentication Using the PSTN](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Đối với luồng cảnh báo, có thể bổ sung email bảo mật hoặc push tới thiết bị đã gắn từ trước. Một push đến chính thiết bị vừa được đăng ký trong yêu cầu đang xét chưa có cùng giá trị phát hiện cho chủ cũ.
+For alerting flows, security email or push notifications to previously bound devices can be added. A push to a device newly enrolled within the request under consideration does not have the same detection value for the previous owner.
 
-Nếu có căn cứ rằng A đã bị chiếm, không gửi mã có quyền đặt lại mật khẩu hoặc đăng nhập đến A chỉ để duy trì quy trình quen thuộc. Xử lý quyền xác thực của A theo quy trình sự cố; một cảnh báo tối thiểu, nếu chính sách vẫn cho phép gửi, không được mang theo quyền khôi phục tài khoản.
+If there are grounds that A is compromised, do not send password reset or sign-in codes to A merely to preserve a familiar workflow. Handle A's authentication privileges under incident procedures; a minimal warning, if policy still allows sending it, must carry no account recovery authority.
 
-### 4.2. Số đã bị nhà mạng cấp lại
+### 4.2. Number reassigned by the carrier
 
-Một số được xác minh từ nhiều năm trước không bảo đảm người giữ hiện tại là người đăng ký ban đầu. Cảnh báo có thể tiết lộ rằng một cá nhân hoặc một tài khoản từng dùng dịch vụ.
+A number verified years ago does not guarantee the current holder is the original registrant. An alert could disclose that an individual or account once used the service.
 
-Hệ thống cần lưu trạng thái phù hợp như `ACTIVE`, `SUSPECTED_COMPROMISED`, `RETIRED` hoặc `REASSIGNMENT_REPORTED`, cùng thời điểm và căn cứ cập nhật. Đây là mô hình của bài học, không phải danh sách trạng thái bắt buộc từ một chuẩn.
+The system should store appropriate statuses such as `ACTIVE`, `SUSPECTED_COMPROMISED`, `RETIRED`, or `REASSIGNMENT_REPORTED`, along with update timestamps and grounds. This is the lesson's model, not a mandatory status list from a standard.
 
-Nếu đã có căn cứ đáng tin rằng số được cấp lại, không tiếp tục gửi cảnh báo tiết lộ tài khoản hoặc token phản đối đến đó. Khi cần liên hệ chủ tài khoản, dùng kênh độc lập đã thiết lập hoặc nhánh hỗ trợ phù hợp.
+If credible grounds exist that the number was reassigned, stop sending account-disclosing alerts or dispute tokens there. When needing to reach the account owner, use an established independent channel or an appropriate support branch.
 
-Báo cáo “tôi không còn dùng số này” và “số này không thuộc về tôi” đều cần đánh giá nguồn và tác động. Một báo cáo công khai không được tự trao quyền đổi số hoặc chiếm tài khoản; đồng thời hệ thống cần có cách tiếp nhận báo cáo để giảm gửi nhầm người.
+Reports of "I no longer use this number" and "this number does not belong to me" both require evaluating source and impact. A public report must not automatically grant authority to change numbers or take over an account; at the same time, the system needs a way to accept reports to reduce misdirected messages.
 
-### 4.3. Mất số cũ không đồng nghĩa mất mọi khả năng recovery
+### 4.3. Losing the old number does not mean losing all recovery capability
 
-Nếu người dùng không còn nhận SMS tại A nhưng còn passkey hoặc phương thức đã gắn khác đáp ứng chính sách, có thể dùng phương thức đó cho bước cấp quyền thay số. Cảnh báo tới A không được trở thành điều kiện bắt buộc duy nhất khiến người thật bế tắc.
+If a user can no longer receive SMS at A yet still has a passkey or another bound method meeting policy, that method can be used for the replacement authorization step. Alerts to A must not become the sole mandatory requirement trapping legitimate users.
 
-Nếu họ mất cả các bằng chứng xác thực cần thiết, cần luồng account recovery có chứng cứ phù hợp. Không chấp nhận “tôi không nhận được SMS cũ” rồi chỉ xác minh B để chuyển tài khoản sang B.
+If they have lost all necessary authentication evidence, an account recovery flow with appropriate evidence is needed. Never accept "I cannot receive the old SMS" and verify only B to transfer the account to B.
 
-Kênh thay thế phải được chọn từ quan hệ đã thiết lập hoặc quy trình xác minh được phê duyệt. Không lấy một email mới do người gọi khai báo rồi gọi đó là thông báo độc lập.
+Alternative channels must be chosen from established relationships or approved verification procedures. Never take a new email declared by the caller and call it an independent notification.
 
-## 5. Gửi cảnh báo ở thời điểm nào?
+## 5. When should alerts be sent?
 
-Không phải mọi lần nhập số mới đều cần một SMS tới số cũ. Một người gọi công khai có thể thử vô hạn đầu vào; nếu mỗi lần thử đều tạo cảnh báo, tính năng bảo vệ trở thành công cụ quấy rối.
+Not every entry of a new number warrants an SMS to the old number. A public caller could try unlimited inputs; if every attempt triggers an alert, a protective feature becomes a harassment tool.
 
-Chính sách minh họa phân biệt các sự kiện:
+An illustrative policy distinguishes milestones:
 
-| Mốc | Có thể gửi thông tin gì tới số cũ? | Điều kiện quan trọng |
+| Milestone | What can be sent to the old number? | Key condition |
 | --- | --- | --- |
-| Yêu cầu công khai chưa xác minh | Thường không phát cảnh báo cá nhân cho từng lần gọi | Không để người ngoài tạo spam hoặc khóa tài khoản |
-| Yêu cầu đã vượt bước cấp quyền tiếp nhận | Cảnh báo đang có đề nghị thay số | Nội dung chưa được nói rằng thay đổi đã hoàn tất |
-| Yêu cầu vào thời gian chờ hoặc bị giữ | Cập nhật cần thiết, có giới hạn tần suất | Chỉ gửi khi có ích cho việc phản ứng |
-| Thay số đã commit thành công | Cảnh báo số bảo mật đã thay đổi | Phân giải người nhận từ dữ liệu cũ, không từ số chính hiện tại |
-| Yêu cầu được hủy hoặc kết thúc | Thông báo kết quả nếu chính sách cần | Không khôi phục quyền xác thực cho số cũ chỉ vì đã gửi thông báo |
+| Unverified public request | Usually no individual alert per call | Prevent outsiders from generating spam or account lockouts |
+| Request passed intake authorization | Alert that a number replacement was proposed | Content must not state the change is already complete |
+| Request entered waiting period or hold | Necessary updates, frequency-capped | Send only when helpful for response |
+| Number change committed successfully | Alert that security number changed | Resolve recipient from old data, not current primary number |
+| Request cancelled or closed | Outcome notice if required by policy | Do not restore auth privileges to old number solely because a notice was sent |
 
-Các mốc này là lựa chọn thiết kế, không phải yêu cầu rằng mọi hệ thống phải gửi đủ năm loại SMS. Có thể dùng email hoặc push cho một số mốc để giảm nhiễu và giữ khả năng liên hệ đáng tin cậy.
+These milestones are design choices, not a requirement that every system send all five SMS types. Email or push can be used for some milestones to reduce noise and preserve reliable reachability.
 
-### Gửi trước để có cơ hội phản ứng
+### Send beforehand to give a chance to respond
 
-Cảnh báo bắt đầu có ích khi còn khả năng giữ hoặc hủy yêu cầu trước lúc B có quyền xác thực. Nếu sản phẩm có thời gian chờ, cần nêu rõ khi nào khoảng chờ bắt đầu và sự cố gửi cảnh báo ảnh hưởng thế nào đến việc hoàn tất.
+Alerts become useful while there is still an opportunity to hold or cancel the request before B gains authentication privileges. If the product has a waiting period, clearly define when the wait begins and how alert delivery failures affect completion.
 
-Tạo một bản ghi outbox không có nghĩa chủ tài khoản đã được cảnh báo. Nếu chính sách đòi phát hành cảnh báo trước khi chuyển, cần định nghĩa mức chứng cứ chấp nhận, ví dụ nhà cung cấp đã chấp nhận thông báo qua một kênh độc lập phù hợp. Mức đó vẫn không chứng minh người dùng đã đọc.
+Creating an outbox row does not mean the account owner has been alerted. If policy requires issuing an alert before switching, define the accepted evidence threshold—for example, the provider accepted the notification across an appropriate independent channel set. That threshold still does not prove the user read it.
 
-Không để lỗi gửi tới A làm mọi yêu cầu hợp lệ mắc kẹt vô hạn. Chính sách cần có đường chuyển sang kênh thay thế hoặc quy trình xử lý ngoại lệ đã cấp quyền. Không tự bỏ điều kiện cấp quyền vì “SMS lỗi quá nhiều”.
+Do not let delivery errors to A trap every legitimate request forever. Policy needs a fallback to an alternative channel or an authorized exception process. Never drop authorization conditions because "SMS failed too often."
 
-### Gửi sau để phát hiện thay đổi đã xảy ra
+### Send afterward to detect changes that already occurred
 
-Cảnh báo hoàn tất chỉ được phát hành từ sự kiện đã commit. Nếu giao dịch cập nhật số rollback, hệ thống không được gửi SMS khẳng định số đã đổi.
+Completion alerts must only be issued from committed events. If the number update transaction rolls back, the system must not send an SMS claiming the number changed.
 
-Khi một yêu cầu bị hủy rất nhanh nhưng cảnh báo bắt đầu còn nằm trong queue, worker phải xét tính phù hợp của thông điệp cũ. Có thể bỏ cảnh báo khởi tạo đã lỗi thời và gửi kết quả phù hợp theo chính sách. Không sửa nội dung thành một kết luận khác nhưng giữ nguyên loại sự kiện và dấu vết ban đầu.
+When a request is cancelled very quickly while the initiation alert is still in the queue, the worker must check whether the old message remains appropriate. Outdated initiation alerts can be suppressed and an appropriate outcome sent per policy. Never rewrite the content into a different conclusion while keeping the original event type and trace.
 
-Một cảnh báo hoàn tất tới A không có nghĩa A còn được nhận OTP. Quyền thông báo chuyển tiếp và quyền xác thực cần được tách ở dữ liệu và các endpoint sử dụng số.
+A completion alert to A does not mean A can still receive OTPs. Transition notification eligibility and authentication privileges must remain separated in data and across endpoints using the number.
 
-## 6. Viết nội dung hữu ích nhưng hạn chế tiết lộ
+## 6. Writing helpful content while limiting disclosure
 
-SMS có thể xuất hiện trên màn hình khóa, thiết bị dùng chung hoặc máy của người mới được cấp số. Nội dung nên đủ để người dùng hiểu việc cần làm, đồng thời tránh đưa dữ liệu tài khoản không cần thiết vào thông điệp.
+SMS messages can appear on lock screens, shared devices, or the phone of a newly assigned holder. Content should be sufficient for the user to know what to do while avoiding unnecessary account data in the message.
 
-Một mẫu cảnh báo bắt đầu:
+An illustrative initiation alert:
 
-> Có yêu cầu thay số điện thoại bảo mật trong ứng dụng lúc 14:20, giờ Việt Nam. Nếu bạn không yêu cầu, hãy tự mở ứng dụng, vào Bảo mật để kiểm tra.
+> A request was made to change your security phone number in the app at 14:20 ICT. If you did not request this, open the app yourself and go to Security to review.
 
-Một mẫu cảnh báo hoàn tất:
+An illustrative completion alert:
 
-> Số điện thoại bảo mật đã được thay đổi lúc 09:15, giờ Việt Nam. Nếu không phải bạn thực hiện, hãy dùng mục Trợ giúp bảo mật trong ứng dụng chính thức.
+> Your security phone number was changed at 09:15 ICT. If you did not perform this change, use Security Help inside the official app.
 
-Đây là nội dung minh họa, không phải cam kết rằng mọi nhà cung cấp hoặc quốc gia hỗ trợ cùng một cách gửi. Tên dịch vụ, ngôn ngữ và định dạng cần phù hợp với sản phẩm và kênh được triển khai.
+This is illustrative content, not a guarantee that every provider or country supports the exact same delivery format. Service names, languages, and formatting must fit the deployed product and channel.
 
-| Nên cân nhắc đưa vào | Nên tránh nếu không thật sự cần |
+| Consider including | Avoid unless strictly necessary |
 | --- | --- |
-| Loại sự kiện và trạng thái chính xác | Mật khẩu, OTP, recovery code hoặc liên kết đăng nhập |
-| Thời điểm kèm múi giờ rõ ràng | Email đầy đủ, username hoặc danh sách tài khoản |
-| Hướng dẫn tự mở ứng dụng hoặc tên miền chính thức | Số mới đầy đủ, dữ liệu giao dịch hoặc hồ sơ cá nhân |
-| Cách báo không nhận ra sự kiện | Vị trí chính xác, IP đầy đủ hoặc dữ liệu thiết bị chi tiết |
-| Nhắc rằng hỗ trợ không cần người dùng cung cấp mã bí mật | Yêu cầu gọi lại một số điện thoại tùy ý từ request |
+| Exact event type and status | Passwords, OTPs, recovery codes, or sign-in links |
+| Timestamp with explicit timezone | Full email, username, or list of accounts |
+| Instruction to open official app or domain directly | Full new number, transaction data, or personal profile |
+| How to report unrecognized activity | Exact location, full IP, or detailed device data |
+| Reminder that support never asks for secret codes | Requesting a callback to an arbitrary phone number from the request |
 
-Ngay tên dịch vụ cũng có thể tiết lộ mối liên hệ với một tổ chức nhạy cảm. Che số hoặc bỏ username không làm SMS trở thành vô danh. Khi kênh cũ đã được xác định không phù hợp, lựa chọn đúng có thể là không gửi dữ liệu sự kiện qua kênh đó.
+Even the service name can reveal an association with a sensitive organization. Masking the number or omitting the username does not make an SMS anonymous. When the old channel is determined inappropriate, the right choice may be not sending event data over that channel.
 
-Có thể hiển thị một phần số mới sau khi người dùng mở ứng dụng và xác thực phù hợp. Không cần nhét toàn bộ chi tiết vào SMS để người nhận ra quyết định ngay trên màn hình khóa.
+Partial new numbers can be shown after the user opens the app and authenticates appropriately. There is no need to cram full details into an SMS for someone to make decisions right on a lock screen.
 
-### Tránh hình thành thói quen bấm liên kết và đọc mã cho hỗ trợ
+### Avoid training users to click links and read codes to support
 
-Thiết kế ưu tiên hướng dẫn người dùng tự mở ứng dụng chính thức. Nếu SMS có URL, origin phải đến từ cấu hình tin cậy, dùng HTTPS và không cho client chèn đích chuyển hướng.
+Designs should prioritize instructing users to open the official app directly. If an SMS includes a URL, the origin must come from trusted configuration, use HTTPS, and never allow clients to inject redirect targets.
 
-Không dùng tên miền rút gọn không rõ nguồn trong một thông điệp đòi phản ứng khẩn cấp. Tránh lời nhắn kiểu “gửi lại OTP để ngăn mất tài khoản”, vì nó khuyến khích đúng hành vi mà kẻ lừa đảo thường khai thác.
+Do not use unfamiliar shortened domains in a message demanding urgent action. Avoid messages like "reply with OTP to prevent losing your account," as that encourages the exact behavior scammers exploit.
 
-Nhân viên hỗ trợ không cần người dùng đọc mật khẩu, OTP hay recovery code qua điện thoại để xác nhận đã nhận cảnh báo. Mã sự kiện phục vụ tra cứu, nếu có, không được đồng thời là bí mật cấp quyền truy cập tài khoản.
+Support staff do not need users to read passwords, OTPs, or recovery codes over the phone to confirm receiving an alert. Lookup event IDs, if present, must never simultaneously act as secrets granting account access.
 
-## 7. Người nhận cảnh báo được phép làm gì?
+## 7. What is the alert recipient permitted to do?
 
-### 7.1. Quyền phản đối phải hẹp hơn quyền recovery
+### 7.1. Dispute authority must be narrower than recovery authority
 
-Ứng dụng có thể cung cấp mục “Tôi không yêu cầu thay đổi này”. Khi người dùng còn phương thức xác thực hợp lệ, họ đăng nhập hoặc xác thực lại để xem và xử lý yêu cầu đúng tài khoản.
+The application may offer an "I did not request this change" option. When the user still has a valid authentication method, they sign in or re-authenticate to view and handle the request for the exact account.
 
-Nếu cần liên kết báo cáo không đòi đăng nhập, token chỉ nên có một mục đích hẹp, ví dụ `REPORT_PHONE_CHANGE`, ràng buộc với `changeId`, phiên bản, hạn dùng và trạng thái chưa sử dụng. Nó không được cấp một session, gỡ MFA, đặt lại mật khẩu, thay số mới hoặc xem toàn bộ hồ sơ.
+If an unauthenticated reporting link is needed, the token must have a single narrow purpose, such as `REPORT_PHONE_CHANGE`, bound to `changeId`, revision, expiration, and unused state. It must not grant a session, remove MFA, reset passwords, set a new number, or view the full profile.
 
-Báo cáo có thể đưa yêu cầu vào `HELD` để kiểm tra. Đó là phản ứng bảo vệ trước một dấu hiệu; chưa phải kết luận người giữ A là chủ hợp lệ. Nếu cho phép token trực tiếp hủy yêu cầu, phải chấp nhận và kiểm soát nguy cơ người giữ số cấp lại gây từ chối dịch vụ.
+A report can place the request into `HELD` for review. That is a protective response to an indicator; it is not yet a conclusion that the holder of A is the legitimate owner. If the token is allowed to cancel the request directly, you must accept and control the risk of a reassigned-number holder causing denial of service.
 
-Không dùng số gọi đến, tên người gửi SMS hoặc một tin nhắn trả lời “KHONG” đơn lẻ làm bằng chứng mạnh để thay đổi tài khoản. Cơ chế hai chiều cần được đánh giá theo giao thức thực tế; một chuỗi trả lời không tự mang được ngữ cảnh và quyền của đúng yêu cầu.
+Do not use caller ID, SMS sender name, or a single `"NO"` text reply as strong evidence to modify an account. Two-way mechanisms must be evaluated against the actual protocol; a reply string does not inherently carry the context and authority of the exact request.
 
-### 7.2. Tránh tác động từ việc mở URL tự động
+### 7.2. Preventing automated URL fetching side effects
 
-Một URL có token báo cáo nên mở trang xác nhận. Thay đổi trạng thái được thực hiện bằng thao tác có chủ ý như `POST`, kiểm tra token và chống CSRF phù hợp. Không hủy yêu cầu chỉ vì một bộ quét liên kết đã thực hiện `GET`.
+A URL carrying a reporting token should open a confirmation page. State changes are executed via an intentional action such as `POST`, checking the token and appropriate CSRF protection. Never cancel a request solely because a link scanner performed a `GET`.
 
-Token bearer cần đủ entropy từ nguồn ngẫu nhiên mật mã, có thời hạn, dùng một lần và được bảo vệ khi lưu. Không để token lọt vào log, analytics, referrer hoặc hệ thống theo dõi liên kết không cần thiết.
+Bearer tokens need sufficient entropy from a cryptographic random source, an expiration, single use, and protected storage. Prevent tokens from leaking into logs, analytics, referrers, or unnecessary link-tracking systems.
 
-Nếu việc báo cáo thành công, trang chỉ cần xác nhận đã ghi nhận phản đối và hướng dẫn tiếp theo. Không trả username, email, số mới đầy đủ hoặc dữ liệu riêng chỉ vì người gọi có token báo cáo.
+If reporting succeeds, the page only needs to confirm the dispute was recorded and give next instructions. Never return username, email, full new number, or private data merely because the caller holds a reporting token.
 
-### 7.3. Phản đối đến sau khi đổi số đã hoàn tất
+### 7.3. Disputes arriving after the number change completed
 
-Trước khi chuyển số, hệ thống có thể hủy hoặc giữ yêu cầu theo điều kiện đã định. Sau khi chuyển đã commit, cần một luồng xử lý sự cố riêng.
+Before switching numbers, the system can cancel or hold the request under defined conditions. After the switch commits, a separate incident-handling workflow is required.
 
-Không cho liên kết cũ tự phục hồi A làm authenticator. Người giữ A có thể là người tấn công, chủ thuê bao mới hoặc người không còn được phép quản lý tài khoản.
+Do not allow an old link to automatically restore A as an authenticator. The holder of A could be an attacker, a new subscriber, or someone no longer permitted to manage the account.
 
-Nếu người dùng báo chiếm đoạt sau khi đổi số, hệ thống cần đánh giá các session, authenticator và giao dịch liên quan. Thu hồi session hoặc hạn chế thao tác nhạy cảm phải dựa trên chính sách xử lý sự cố, không chỉ dựa vào việc một URL công khai được mở.
+If the user reports a takeover after the number change, the system must evaluate related sessions, authenticators, and transactions. Revoking sessions or restricting sensitive operations must follow incident-handling policy, not merely opening a public URL.
 
-Việc giữ yêu cầu và việc xác minh chủ tài khoản nên có dấu vết riêng. Nếu người giữ A phản đối một yêu cầu hợp lệ của chủ thật, nhánh kiểm tra độc lập cần có cách giải quyết; không để mỗi lần phản đối đẩy người thật vào vòng chờ không có lối ra.
+Holding a request and verifying the account owner should have separate audit trails. If the holder of A disputes a legitimate request from the real owner, the independent verification branch needs a resolution path; do not let every dispute trap the real owner in an endless wait loop.
 
-## 8. Gửi bền vững mà không gửi nhầm hoặc gửi lặp
+## 8. Durable delivery without misdirected or duplicate sends
 
-### 8.1. Ghi sự kiện cùng giao dịch nghiệp vụ
+### 8.1. Recording events alongside the business transaction
 
-Một cách triển khai là dùng transactional outbox: ghi yêu cầu hoặc kết quả thay số cùng sự kiện cần thông báo trong một giao dịch dữ liệu, rồi worker gửi sau commit.
+One implementation approach uses a transactional outbox: write the number change request or result alongside the notification event in one database transaction, then have a worker send post-commit.
 
-Mã giả dưới đây minh họa phần tiếp nhận một yêu cầu đã có bằng chứng phù hợp; nó không phải thư viện có thể chạy ngay:
+The pseudocode below illustrates accepting a request that already has appropriate evidence; it is not a runnable library:
 
 ```text
 createPhoneChange(accountId, proposedNumber, proof, idempotencyKey):
@@ -254,193 +254,193 @@ createPhoneChange(accountId, proposedNumber, proof, idempotencyKey):
     return change
 ```
 
-Nếu chưa có số cũ hợp lệ cho vai trò đó, không được tự bịa người nhận; chính sách chọn kênh đã thiết lập khác hoặc ghi nhận không có đích cũ phù hợp. Các nhánh trả về cần kết thúc giao dịch và giải phóng khóa theo cơ chế quản lý giao dịch của chương trình.
+If no valid old number exists for that role, never fabricate a recipient; policy either selects another established channel or records that no old target exists. Return paths must end the transaction and release locks per the program's transaction management.
 
-Khi thay số hoàn tất, giao dịch cần đọc và kiểm tra lại trạng thái yêu cầu, phiên bản kênh nguồn, bằng chứng còn hiệu lực và các phản đối đã ghi nhận. Ghi sự kiện `PHONE_CHANGE_APPLIED` cùng lần cập nhật thành công; sự kiện dùng tham chiếu số cũ đã bảo vệ, không truy vấn số hiện tại để suy ra người nhận.
+When the number change completes, the transaction must re-read and re-check the request state, source channel version, valid proofs, and recorded disputes. Write the `PHONE_CHANGE_APPLIED` event alongside the successful update; the event uses the protected old-number reference rather than querying the current number to infer the recipient.
 
-### 8.2. Worker đọc sự kiện, rồi kiểm tra chính sách hiện tại
+### 8.2. Worker reads event, then checks current policy
 
 ```mermaid
 flowchart TD
-    A[Sự kiện bảo mật đã commit] --> B[Đọc snapshot số cũ]
-    B --> C{Còn hạn gửi và được phép liên hệ?}
-    C -- Không --> D[Ghi lý do không gửi; xét kênh thay thế]
-    C -- Có --> E{Thông điệp còn phù hợp với trạng thái hiện tại?}
-    E -- Không --> F[Bỏ thông điệp lỗi thời theo chính sách]
-    E -- Có --> G[Giữ ngân sách gửi và delivery ID ổn định]
-    G --> H[Gửi qua nhà cung cấp]
-    H --> I[Ghi kết quả theo hợp đồng của nhà cung cấp]
-    I --> J[Theo dõi lỗi và phản hồi qua luồng riêng]
+    A[Committed security event] --> B[Read old number snapshot]
+    B --> C{Within dispatch deadline and contactable?}
+    C -- No --> D[Log suppression reason; consider alt channel]
+    C -- Yes --> E{Message still appropriate for current state?}
+    E -- No --> F[Suppress stale message per policy]
+    E -- Yes --> G[Reserve send budget and stable delivery ID]
+    G --> H[Send via provider]
+    H --> I[Record outcome per provider contract]
+    I --> J[Monitor failures and responses via separate flow]
 ```
 
-Trước khi gửi, worker cần bảo đảm sự kiện thuộc đúng tài khoản, vai trò và phiên bản người nhận, chưa quá hạn và chưa bị quyết định an ninh mới làm không phù hợp. Không thay A bằng B chỉ vì việc dùng A bị lỗi.
+Before sending, the worker must ensure the event belongs to the exact account, role, and recipient version, is not past its deadline, and has not been invalidated by a newer security decision. Never replace A with B merely because using A failed.
 
-Việc kiểm tra và giữ lượt gửi cần nhất quán với cơ chế xử lý trùng. Nếu hai worker cùng xử lý, không được cùng tạo hai delivery mới cho một cảnh báo chỉ vì đều thấy trạng thái chưa gửi.
+Checking and reserving a send slot must be consistent with deduplication. If two workers process simultaneously, they must not both create two new deliveries for one alert merely because both saw an unsent status.
 
-Một khóa chống trùng có thể dựa trên `eventId + recipientBindingVersion + notificationType`. Nó không chỉ là `phoneNumber`: cùng số có thể có những sự kiện bảo mật khác nhau cần thông báo riêng.
+A deduplication key can be based on `eventId + recipientBindingVersion + notificationType`. It is not just `phoneNumber`: the same number can have distinct security events requiring separate alerts.
 
-### 8.3. Timeout và retry có giới hạn
+### 8.3. Timeouts and bounded retries
 
-Nếu nhà cung cấp hỗ trợ idempotency, các lần thử lại cùng một delivery dùng cùng ID theo hợp đồng của họ. Timeout có thể xảy ra sau khi yêu cầu đã được chấp nhận; tạo delivery mới một cách mù quáng có thể gửi trùng.
+If the provider supports idempotency, retries for the same delivery use the same ID per their contract. Timeouts can happen after the request was already accepted; blindly creating a new delivery can cause duplicate sends.
 
-Nếu nhà cung cấp không hỗ trợ idempotency, trạng thái “chưa biết đã gửi hay chưa” cần được biểu diễn và xử lý theo chính sách retry hữu hạn. Không tuyên bố toàn bộ tác động bên ngoài chắc chắn đúng một lần chỉ nhờ giao dịch cơ sở dữ liệu.
+If the provider does not support idempotency, the "unknown whether sent" state must be represented and handled per a bounded retry policy. Never claim external side effects are guaranteed exactly-once solely through database transactions.
 
-Đặt hạn gửi, số lần thử và backoff phù hợp. Cảnh báo bắt đầu bị kẹt nhiều ngày không nên tiếp tục được gửi như thể sự kiện vừa xảy ra, nhất là khi A đã bị gỡ hoặc có báo cáo cấp lại.
+Set appropriate dispatch deadlines, retry counts, and backoff. An initiation alert stuck for days should not continue being sent as though the event just happened, especially if A was removed or reported reassigned.
 
-Một delivery bị hạn chế hoặc bị bỏ qua cần có lý do vận hành. Không đánh dấu `DELIVERED` chỉ để đóng queue và không coi việc không gửi được là chấp thuận của người dùng.
+A restricted or skipped delivery needs an operational reason. Never mark `DELIVERED` just to clear a queue, and never treat delivery failure as user consent.
 
-## 9. Trạng thái giao nhận không phải trạng thái cấp quyền
+## 9. Delivery status is not authorization status
 
-Cần định nghĩa trạng thái theo giao thức của từng nhà cung cấp. Một mô hình nội bộ có thể phân biệt:
+Statuses must be defined according to each provider's contract. An internal model may distinguish:
 
-| Trạng thái nội bộ | Ý nghĩa trong hệ thống | Không được suy ra |
+| Internal state | Meaning in system | Must not be inferred |
 | --- | --- | --- |
-| `QUEUED` | Công việc đã được lưu để gửi | Nhà cung cấp đã nhận |
-| `RESERVED` | Đã giữ ngân sách và quyền xử lý delivery | SMS đã ra khỏi hệ thống |
-| `PROVIDER_ACCEPTED` | Nhà cung cấp chấp nhận yêu cầu theo hợp đồng | Người dùng đã nhận hoặc đọc |
-| `DELIVERY_REPORTED` | Có báo cáo giao nhận từ hạ tầng gửi | Người nhận là chủ tài khoản hoặc đã đồng ý |
-| `FAILED` | Có căn cứ thất bại ở một công đoạn | Có thể bỏ mọi điều kiện bảo vệ tài khoản |
-| `UNCERTAIN` | Chưa xác định được tác động bên ngoài | Chắc chắn chưa gửi, nên cứ tạo thông báo mới |
-| `SUPPRESSED` | Không gửi theo chính sách, có lý do | Cảnh báo đã hoàn thành thành công |
+| `QUEUED` | Job persisted for sending | Provider has received it |
+| `RESERVED` | Budget and delivery processing lock acquired | SMS has left the system |
+| `PROVIDER_ACCEPTED` | Provider accepted request per contract | User has received or read it |
+| `DELIVERY_REPORTED` | Delivery report received from sending infrastructure | Recipient is account owner or consented |
+| `FAILED` | Grounded failure at some stage | All account protections can be skipped |
+| `UNCERTAIN` | External side effect undetermined | Definitely unsent, so create a new alert |
+| `SUPPRESSED` | Not sent per policy, with reason | Alert completed successfully |
 
-Một báo cáo giao SMS có thể chỉ phản ánh mốc giao nhận mà nhà cung cấp và nhà mạng hỗ trợ. Không đặt tên metric là `owner_notified` hoặc `user_approved` nếu dữ liệu thực tế chỉ là `provider_accepted`.
+An SMS delivery report may only reflect a delivery milestone supported by the provider and carrier. Never name metrics `owner_notified` or `user_approved` if the underlying data is only `provider_accepted`.
 
-Đặc biệt, callback giao nhận không được tự chuyển yêu cầu thay số sang `APPROVED` hay `APPLIED`. Giao thông báo và cấp quyền thay authenticator là hai quyết định khác nhau.
+Specifically, a delivery callback must never transition a number change request to `APPROVED` or `APPLIED`. Delivering an alert and authorizing an authenticator change are two distinct decisions.
 
-### Kiểm tra callback và dữ liệu đến muộn
+### Verifying callbacks and late data
 
-Webhook từ nhà cung cấp cần được xác thực bằng cơ chế mà họ hỗ trợ, kiểm tra đúng tài khoản gửi và ánh xạ tới delivery đã tồn tại. Trường `deliveryId` do một request bất kỳ gửi tới không đủ để cập nhật trạng thái.
+Webhooks from providers must be authenticated via the mechanism they support, checked for the exact sending account, and mapped to an existing delivery. A `deliveryId` sent by an arbitrary request is not enough to update state.
 
-Xử lý trùng callback bằng ID sự kiện hoặc cơ chế tương ứng. Callback có thể tới lệch thứ tự; logic cập nhật cần tuân theo hợp đồng trạng thái của nhà cung cấp, không đơn giản lấy sự kiện đến sau cùng làm sự thật mới nhất.
+Deduplicate callbacks using event IDs or equivalent mechanisms. Callbacks can arrive out of order; update logic must follow the provider's state contract rather than simply treating the last arriving event as the latest truth.
 
-Một callback tới muộn sau khi yêu cầu đã hủy có thể cập nhật kết quả giao của delivery, nhưng không mở lại yêu cầu. Dữ liệu giao nhận phục vụ quan sát và đánh giá chính sách, không ghi đè vòng đời thay số.
+A late callback arriving after the request was cancelled can update the delivery's send outcome, yet must not reopen the request. Delivery data serves observability and policy evaluation, never overriding the number-change lifecycle.
 
-Nếu không có callback, dùng timeout và trạng thái chưa xác định theo thiết kế. Không suy ra chủ tài khoản đã im lặng chấp thuận vì hệ thống không nhận được báo lỗi.
+If no callback arrives, use timeouts and an uncertain state per design. Never infer the account owner silently consented simply because the system received no error report.
 
-## 10. Chống spam, quấy rối và dò tài khoản
+## 10. Anti-spam, anti-harassment, and anti-enumeration
 
-### 10.1. Giới hạn cả request lẫn số SMS thực tế
+### 10.1. Rate-limit both requests and actual SMS messages
 
-Một request có thể tạo cảnh báo bắt đầu, lời nhắc và thông báo kết thúc. Nếu chỉ đếm request, số SMS thực tế có thể cao hơn dự kiến nhiều lần.
+A single request might trigger an initiation alert, a reminder, and a completion notice. Counting only requests can result in actual SMS volume being many times higher than expected.
 
-Cần xác định đơn vị riêng cho:
+Separate units should be tracked for:
 
-- Request nhận vào và số yêu cầu thay số đang hoạt động.
-- Sự kiện bảo mật được phép tạo cảnh báo.
-- SMS thực tế theo đích nhận, tài khoản, tenant và tổng dịch vụ.
-- Số lần thử gửi, số callback được xử lý và lần thử token báo cáo.
+- Incoming requests and active number-change requests.
+- Security events permitted to generate alerts.
+- Actual SMS messages per recipient, account, tenant, and service total.
+- Send attempts, processed callbacks, and reporting token attempts.
 
-Một số dùng chung giữa nhiều tài khoản cần ngân sách theo đích nhận để tránh nhân lượng SMS theo số tài khoản. Nhưng gộp đích nhận không đồng nghĩa gộp quyền tài khoản hoặc tiết lộ danh sách tài khoản cho người giữ số.
+A number shared across multiple accounts needs per-destination budgets to avoid multiplying SMS volume by the number of accounts. However, pooling destination budgets does not mean pooling account privileges or disclosing the list of accounts to the number holder.
 
-Các ngưỡng phải dựa trên lưu lượng, rủi ro và khả năng chặn nhầm của hệ thống. Bài học không đặt một quota SMS cố định là mức an toàn cho mọi sản phẩm.
+Thresholds must reflect the system's traffic, risk, and false-positive impact. This lesson does not prescribe a fixed SMS quota as safe for every product.
 
-Giới hạn ở API không thay được giới hạn tại tầng gửi. Worker retry, yêu cầu từ API quản trị hoặc một luồng hỗ trợ cũ cũng có thể tạo SMS; chúng cần đi qua chính sách gửi phù hợp.
+API-layer limits do not replace send-layer limits. Worker retries, admin API requests, or a legacy support flow can also generate SMS; they must pass through appropriate sending policies.
 
-### 10.2. Đừng để quota che khuất một sự kiện nghiêm trọng
+### 10.2. Do not let quotas obscure a critical event
 
-Một người tấn công có thể cố làm cạn ngân sách thông báo trước khi thực hiện thay đổi thật. Vì vậy, khi cảnh báo bị hạn chế, hệ thống cần ghi nhận và đánh giá việc còn kênh độc lập nào khác có thể dùng.
+An attacker may try to exhaust notification budgets before making a real change. Therefore, when alerts are throttled, the system must log this and evaluate what other independent channels remain usable.
 
-Có thể ưu tiên sự kiện mới có mức nghiêm trọng cao hơn, gộp cập nhật trùng hoặc dùng đường thông báo thay thế đã thiết lập. Quy tắc ưu tiên phải do máy chủ quyết định; client không được tự gắn `critical=true` để gửi vô hạn.
+Higher-severity new events can be prioritized, duplicate updates coalesced, or established alternative notification paths used. Priority rules must be decided by the server; clients must never attach `critical=true` to send without limit.
 
-Không bỏ mọi quota chỉ vì thông báo mang tên “bảo mật”. Thay vào đó, giới hạn tác động và định nghĩa rõ trường hợp phải giữ yêu cầu thay số khi không phát hành được cảnh báo theo chính sách.
+Never remove all quotas simply because a notification is labeled "security." Instead, bound impact and clearly define when a number-change request must be held if policy-required alerts cannot be issued.
 
-Khi số cũ không còn là đích được phép, không tự động chuyển mọi SMS sang số mới rồi tuyên bố đã có cảnh báo độc lập. Một đích thay thế phải được đánh giá theo quan hệ và mức tin cậy của nó.
+When the old number is no longer an allowed destination, never automatically forward all SMS to the new number and claim an independent alert occurred. An alternative destination must be evaluated based on its relationship and trust level.
 
-### 10.3. Không trả trạng thái riêng tư cho người ngoài
+### 10.3. Do not return private state to outsiders
 
-Endpoint công khai không nên trả “số này đang là số MFA của ba tài khoản” hoặc “đã gửi cảnh báo tới số cũ kết thúc bằng 1234” trước khi có quyền xem thông tin đó.
+Public endpoints should not return "this number is currently the MFA number of three accounts" or "alert sent to old number ending in 1234" before authorization to view that information exists.
 
-Ngay cả trạng thái `notificationSuppressed`, lý do số cũ bị thu hồi hoặc báo cáo cấp lại cũng có thể làm lộ dữ liệu tài khoản. Reason code chi tiết phục vụ hệ thống nội bộ; người dùng đã xác thực nhận thông tin cần thiết để tiếp tục theo quyền của họ.
+Even `notificationSuppressed` status, the reason the old number was revoked, or a reassignment report can leak account data. Detailed reason codes serve internal systems; authenticated users receive the information needed to continue per their privileges.
 
-Một API theo dõi delivery không được mở công khai chỉ vì biết `changeId`. ID khó đoán hỗ trợ giảm dò, nhưng không thay thế kiểm tra quyền truy cập.
+A delivery tracking API must not be publicly accessible merely by knowing `changeId`. Unpredictable IDs help reduce guessing, yet never replace access control checks.
 
-## 11. Hai ví dụ áp dụng
+## 11. Two applied examples
 
-### 11.1. Người dùng hợp lệ thay số, cảnh báo giúp phát hiện sai sót
+### 11.1. Legitimate user replaces number, alert helps catch a mistake
 
-Giả sử Lan còn passkey đã gắn và dùng nó để xác thực lại. Số A đang là kênh recovery; Lan đề xuất B.
+Suppose Lan still has a bound passkey and uses it to re-authenticate. Number A is the recovery channel; Lan proposes B.
 
-| Thời điểm | Sự kiện | Cách xử lý cảnh báo |
+| Time | Event | Alert handling |
 | --- | --- | --- |
-| 14:20 | Yêu cầu hợp lệ được lưu | Chụp người nhận A từ bản ghi trước thay đổi và tạo sự kiện bắt đầu |
-| 14:21 | Nhà cung cấp chấp nhận cảnh báo tới A | Ghi đúng trạng thái giao, chưa coi Lan đã đọc |
-| 14:22 | Lan nhập mã xác minh gửi tới B | Ghi nhận khả năng nhận tại B, chưa chuyển quyền chỉ vì bước này |
-| 14:25 | Lan nhận ra mình nhập nhầm B | Tự mở ứng dụng và hủy yêu cầu bằng quyền hợp lệ |
-| 14:26 | Job cũ thử hoàn tất | Đọc trạng thái đã hủy và dừng |
-| Sau đó | Tạo yêu cầu mới tới C | Cấp quyền, xác minh và phát sự kiện mới theo chính sách |
+| 14:20 | Valid request saved | Snapshot recipient A from pre-change record and create initiation event |
+| 14:21 | Provider accepts alert to A | Record accurate send status; do not assume Lan read it |
+| 14:22 | Lan enters verification code sent to B | Record reception capability at B; do not transfer privileges from this step alone |
+| 14:25 | Lan realizes she mistyped B | Opens app herself and cancels request using valid authority |
+| 14:26 | Old job tries to finalize | Reads cancelled state and stops |
+| Later | Creates new request for C | Authorizes, verifies, and emits new event per policy |
 
-Nếu có thời gian chờ, nó được áp dụng theo chính sách thay số riêng. Nhận được SMS tới A không tự làm hết thời gian chờ; không bấm gì cũng không phải chấp thuận.
+If there is a waiting period, it is enforced under the separate number-replacement policy. Receiving an SMS at A does not automatically end the waiting period; clicking nothing does not constitute approval either.
 
-Nếu yêu cầu thực sự hoàn tất, SMS kết thúc gửi tới A dựa trên snapshot còn được phép dùng. B có thể nhận thông báo về việc được kích hoạt, nhưng đó là thông điệp ở vai trò khác; không thay thế cảnh báo tới kênh đã thiết lập trước yêu cầu.
+If the request genuinely completes, the completion SMS goes to A based on the snapshot if still permitted. B may receive a notification about activation, yet that is a message in a different role; it does not replace alerting the channel established prior to the request.
 
-### 11.2. Số cũ đã được cấp lại cho người khác
+### 11.2. Old number has been reassigned to someone else
 
-Minh hiện giữ số A, trong khi tài khoản của Lan vẫn còn một liên kết lịch sử tới A. Minh nhận SMS báo có đề nghị thay số nhưng không hề sở hữu tài khoản của Lan.
+Minh now holds number A, while Lan's account still has a historical link to A. Minh receives an SMS reporting a proposed number change despite not owning Lan's account.
 
-Thiết kế có vấn đề là gửi SMS kèm username, email đầy đủ và liên kết “lấy lại tài khoản ngay”. Minh có thể đọc dữ liệu riêng hoặc dùng đường phản hồi để chiếm tài khoản.
+A flawed design sends an SMS containing the username, full email, and a "recover account now" link. Minh could read private data or use the response path to take over the account.
 
-Thiết kế hạn chế tác động hơn là thông điệp tối thiểu, không mang bí mật đăng nhập hoặc quyền recovery. Nếu có token phản đối, quyền chỉ gắn với sự kiện và có phạm vi hẹp; hệ thống không kết luận Minh là chủ tài khoản từ việc token được trình.
+A lower-impact design uses a minimal message carrying no login secrets or recovery authority. If a dispute token exists, its privilege is bound solely to the event with narrow scope; the system does not conclude Minh is the account owner from presenting the token.
 
-Khi có báo cáo số đã cấp lại, hệ thống cần đánh giá và cập nhật quan hệ nhận cảnh báo theo quy trình. Không yêu cầu Minh đăng nhập tài khoản của Lan mới có thể báo gửi nhầm; nhưng báo cáo gửi nhầm cũng không được trở thành quyền đổi cấu hình tài khoản không qua xác minh.
+When a reassigned-number report arrives, the system must evaluate and update the alert-receiving relationship per procedure. Do not require Minh to sign in to Lan's account just to report a misdirected message; yet a misdirected report must not become authority to alter account settings without verification.
 
-Lan dùng kênh độc lập hoặc quy trình recovery để chứng minh quyền quản lý tài khoản. Việc giải quyết tranh chấp giữa liên kết cũ và chủ số hiện tại cần tách khỏi quyết định ai được kiểm soát tài khoản.
+Lan uses an independent channel or recovery process to prove account management authority. Resolving a conflict between an old binding and the current number holder must stay separate from deciding who controls the account.
 
-Ví dụ này thể hiện một giới hạn quan trọng: tính đúng của số điện thoại trong cơ sở dữ liệu và tính đúng của chủ thể đang cầm điện thoại là hai thuộc tính khác nhau.
+This example illustrates an important boundary: the accuracy of a phone number in the database and the identity of the person holding the phone are two distinct attributes.
 
-## 12. Quan sát và kiểm thử khi triển khai
+## 12. Observability and testing in deployment
 
-### 12.1. Ghi sự kiện đủ để giải thích quyết định
+### 12.1. Record events sufficient to explain decisions
 
-Các sự kiện nên cho phép trả lời: cảnh báo thuộc yêu cầu nào, dùng phiên bản kênh cũ nào, được phép gửi theo chính sách nào, gửi lúc nào và kết quả được biết ở mức nào.
+Events should answer: which request an alert belonged to, which old channel version was used, under which policy it was permitted to send, when it was sent, and to what level the outcome is known.
 
-Reason code nội bộ có thể gồm `OLD_CHANNEL_UNAVAILABLE`, `REASSIGNMENT_REPORTED`, `DISPATCH_DEADLINE_EXCEEDED`, `RECIPIENT_BUDGET_EXHAUSTED`, `STALE_EVENT_SUPPRESSED` và `PROVIDER_OUTCOME_UNKNOWN`.
+Internal reason codes may include `OLD_CHANNEL_UNAVAILABLE`, `REASSIGNMENT_REPORTED`, `DISPATCH_DEADLINE_EXCEEDED`, `RECIPIENT_BUDGET_EXHAUSTED`, `STALE_EVENT_SUPPRESSED`, and `PROVIDER_OUTCOME_UNKNOWN`.
 
-Log không chứa OTP, token phản đối, recovery code hoặc nội dung SMS đầy đủ nếu không cần thiết. Dữ liệu số điện thoại và lịch sử kênh cần được giới hạn quyền đọc, thời gian lưu và phạm vi sử dụng.
+Logs must not contain OTPs, dispute tokens, recovery codes, or full SMS content unnecessarily. Phone number data and channel history need restricted read access, retention limits, and usage bounds.
 
-Các metric hữu ích gồm:
+Useful metrics include:
 
-- Số sự kiện đủ điều kiện thông báo và số delivery thực sự tạo.
-- Độ trễ từ sự kiện nghiệp vụ đến lần phát hành đầu.
-- Tỷ lệ nhà cung cấp chấp nhận, báo lỗi và kết quả chưa xác định.
-- Số cảnh báo bị bỏ qua theo từng lý do.
-- Số phản đối hợp lệ, thời gian xử lý và kết quả của yêu cầu thay số.
-- Số người dùng cần nhánh hỗ trợ vì mất số cũ hoặc thiếu kênh độc lập.
+- Eligible notification events vs. deliveries actually created.
+- Latency from business event to first dispatch attempt.
+- Provider acceptance, failure, and uncertain outcome rates.
+- Suppressed alerts broken down by reason.
+- Valid disputes, handling time, and outcomes of number-change requests.
+- Users needing support branches due to lost old numbers or lack of independent channels.
 
-Không dùng số điện thoại, token hoặc ID riêng của từng người làm nhãn metric có số giá trị không giới hạn. Dùng ID nội bộ có quyền truy cập phù hợp cho việc điều tra cụ thể.
+Never use phone numbers, tokens, or individual user IDs as unbounded-cardinality metric labels. Use internal IDs with appropriate access controls for specific investigations.
 
-Tỷ lệ gửi SMS cao chưa chứng minh cơ chế phát hiện hiệu quả. Cần quan sát độ trễ, khả năng người thật phản ứng và số trường hợp thông báo đi tới kênh đã mất tin cậy. Những dữ liệu này phải được thu thập theo phạm vi thực sự cần thiết.
+A high SMS send rate does not prove the detection mechanism is effective. Observe latency, real users' ability to respond, and cases where notifications went to untrusted channels. Collect this data strictly within necessary scope.
 
-### 12.2. Bảng tình huống kiểm thử
+### 12.2. Test scenario matrix
 
-Bảng sau là tiêu chí cho hệ thống hiện thực, không phải kết quả kiểm thử đã chạy trên một sản phẩm.
+The following table lists criteria for the implemented system, not test results already run on a product.
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Required outcome |
 | --- | --- |
-| Client gửi `oldPhoneNumber` khác số đã gắn | Không điều khiển được người nhận cảnh báo |
-| Cập nhật số chính từ A sang B trước khi worker chạy | Cảnh báo cũ vẫn phân giải A từ snapshot, không gửi nhầm B |
-| Bản ghi kênh bị sửa tại chỗ | Sự kiện lịch sử không trỏ sang địa chỉ mới ngoài ý muốn |
-| Chỉ có request công khai chưa cấp quyền | Không tạo spam cá nhân hoặc tác động khóa tài khoản |
-| Chỉ xác minh được B | Không đủ để cấp quyền thay số của tài khoản |
-| A được báo đã cấp lại | Xử lý theo chính sách đích nhận; không gửi bí mật hoặc dữ liệu riêng tới đích không còn phù hợp |
-| A bị SIM swap | Không coi SMS tới A là một bằng chứng độc lập để cứu tài khoản |
-| Không còn nhận SMS tại A nhưng còn authenticator hợp lệ khác | Có nhánh cấp quyền phù hợp, không buộc kẹt ở số cũ |
-| SMS lỗi hoặc bị nhà cung cấp từ chối | Ghi trạng thái chính xác, dùng nhánh thay thế hoặc giữ yêu cầu theo chính sách |
-| Có báo cáo giao thành công | Không chuyển yêu cầu sang chấp thuận hoặc hoàn tất chỉ vì báo cáo đó |
-| Callback bị giả mạo hoặc gửi sai tài khoản nhà cung cấp | Không cập nhật delivery hoặc vòng đời thay số |
-| Callback trùng, tới muộn hoặc lệch thứ tự | Không nhân tác động hoặc mở lại yêu cầu đã kết thúc |
-| Hai worker xử lý cùng một cảnh báo | Không tạo delivery độc lập ngoài chính sách chống trùng |
-| Timeout sau khi nhà cung cấp có thể đã nhận | Không gửi mới vô hạn hoặc tự hoàn lại mọi quota |
-| Queue chậm vượt hạn gửi | Không tiếp tục phát thông điệp lỗi thời như sự kiện vừa xảy ra |
-| Cảnh báo khởi tạo còn chờ nhưng yêu cầu đã hủy | Xử lý tính phù hợp của thông điệp, không khẳng định sai trạng thái |
-| Bộ quét mở URL phản đối | Không thay đổi trạng thái chỉ bằng `GET` |
-| Token báo cáo của yêu cầu X dùng cho yêu cầu Y | Bị từ chối vì sai phạm vi hoặc phiên bản |
-| Người giữ A trình token báo cáo | Không nhận session, hồ sơ, quyền gỡ MFA hay đặt lại mật khẩu |
-| Phản đối đến cùng lúc với thao tác hoàn tất | Quyết định nhất quán theo trạng thái và giao dịch có thẩm quyền |
-| Token hủy cũ được dùng sau khi B đã có hiệu lực | Không tự khôi phục A làm authenticator |
-| Một số cũ dùng chung nhiều tài khoản | Có giới hạn theo đích, không tiết lộ danh sách tài khoản |
-| Ngân sách SMS bị làm cạn | Có lý do và nhánh xử lý cảnh báo, không coi việc thiếu cảnh báo là phê duyệt |
-| API quản trị hoặc hỗ trợ thực hiện thay số | Vẫn ghi sự kiện và thực thi chính sách thông báo phù hợp |
+| Client sends `oldPhoneNumber` different from bound number | Cannot control alert recipient |
+| Primary number updated from A to B before worker runs | Old alert still resolves A from snapshot, never misdirects to B |
+| Channel record edited in place | Historical events do not unintentionally point to new address |
+| Unauthenticated public request only | Does not generate personal spam or account lockout effects |
+| Only B verified | Insufficient to grant account number-replacement authority |
+| A reported reassigned | Handled per recipient policy; no secrets or private data sent to unsuitable target |
+| A suffered SIM swap | Do not treat SMS to A as independent proof to rescue the account |
+| Cannot receive SMS at A but another valid authenticator remains | Appropriate authorization branch exists; not stuck on old number |
+| SMS fails or rejected by provider | Records accurate status, uses fallback branch or holds request per policy |
+| Successful delivery report arrives | Does not transition request to approved or completed solely from that report |
+| Forged callback or wrong provider account | Does not update delivery or number-change lifecycle |
+| Duplicate, late, or out-of-order callbacks | Does not multiply effects or reopen closed requests |
+| Two workers process the same alert | Does not create independent deliveries outside deduplication policy |
+| Timeout after provider may have accepted | Does not infinitely send new messages or auto-refund all quotas |
+| Queue delayed past dispatch deadline | Does not continue sending stale messages as though event just occurred |
+| Initiation alert pending while request already cancelled | Evaluates message appropriateness, does not assert wrong state |
+| Link scanner opens dispute URL | Does not alter state via `GET` alone |
+| Dispute token from request X used for request Y | Rejected due to wrong scope or revision |
+| Holder of A presents dispute token | Does not receive session, profile, MFA removal, or password reset authority |
+| Dispute arrives concurrently with completion | Consistent decision per authoritative state and transaction |
+| Old cancel token used after B took effect | Does not automatically restore A as authenticator |
+| One old number shared across multiple accounts | Destination-level limits applied; no account list disclosure |
+| SMS budget exhausted | Clear reason and alert handling branch; missing alert is not treated as approval |
+| Admin or support API performs number change | Still records events and enforces appropriate notification policy |
 
-Trước khi triển khai, cần ghi rõ cách chọn số cũ, phạm vi dữ liệu được gửi, thời hạn cảnh báo, quyền phản đối và điều kiện dùng kênh thay thế. Chính sách cũng cần giải thích mối liên hệ giữa thông báo, thời gian chờ, bằng chứng cấp quyền và xử lý session.
+Before deployment, explicitly document how the old number is selected, scope of transmitted data, alert deadlines, dispute rights, and conditions for using alternative channels. Policy must also explain the relationship between notifications, waiting periods, authorization evidence, and session handling.
 
-Cảnh báo tới số cũ phục vụ phát hiện và phản ứng với một thay đổi có thể nguy hiểm. Giá trị bảo vệ đến từ việc chọn đúng kênh còn phù hợp, thông báo đúng sự kiện và giữ quyền của người nhận trong phạm vi cần thiết, đồng thời duy trì một đường khôi phục an toàn khi số cũ không còn thuộc về chủ tài khoản.
+Old phone number notifications serve detection and response for a potentially dangerous change. Protective value comes from choosing an appropriate remaining channel, reporting the exact event, and keeping recipient privileges within necessary bounds—while maintaining a safe recovery path when the old number no longer belongs to the account owner.

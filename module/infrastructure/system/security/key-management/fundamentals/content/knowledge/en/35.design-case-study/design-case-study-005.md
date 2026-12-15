@@ -1,125 +1,125 @@
-# Thiết kế certificate lifecycle
+# Designing Certificate Lifecycle
 
-Case study này thiết kế vòng đời chứng thư số cho một nền tảng gồm API gateway, các dịch vụ backend, workload chạy trên Kubernetes, hệ thống quản trị nội bộ và các client tích hợp qua mutual TLS. Mục tiêu là xây dựng quy trình quản lý chứng thư nhất quán từ khi yêu cầu, xác minh danh tính, tạo khóa, cấp phát, phân phối, kích hoạt, gia hạn, xoay vòng, thu hồi đến khi ngừng sử dụng.
+This case study designs the digital certificate lifecycle for a platform consisting of an API gateway, backend services, workloads running on Kubernetes, internal administrative systems, and clients integrating via mutual TLS. The goal is to build a consistent certificate management process from request, identity verification, key generation, issuance, distribution, activation, renewal, rotation, and revocation through decommissioning.
 
-Chứng thư số liên kết một danh tính với public key thông qua chữ ký của Certificate Authority (CA). Private key tương ứng chứng minh quyền sở hữu khóa và phải được bảo vệ trong suốt vòng đời. Vì vậy, thiết kế certificate lifecycle là một phần của quản lý khóa mật mã: cần xác định nơi tạo và lưu private key, ai được sử dụng khóa, cách thay thế khóa, cách kiểm tra trạng thái chứng thư và cách xử lý khi khóa hoặc chứng thư bị compromise.
+A digital certificate binds an identity to a public key via the signature of a Certificate Authority (CA). The corresponding private key proves possession of the key and must be protected throughout its lifecycle. Consequently, certificate lifecycle design is part of cryptographic key management: it requires defining where private keys are generated and stored, who may use the keys, how keys are replaced, how certificate status is checked, and how to respond if a key or certificate is compromised.
 
-## 1. Mục tiêu của case study
+## 1. Objectives of the Case Study
 
-Sau khi hoàn thành case study, bạn có thể:
+After completing this case study, you will be able to:
 
-- Phân tích yêu cầu và threat model của một hệ thống dùng chứng thư số.
-- Thiết kế PKI hierarchy, trust boundary và certificate profile.
-- Xây dựng inventory và ownership cho chứng thư, khóa và endpoint.
-- Thiết kế quy trình enrollment, issuance, deployment, renewal, rotation, revocation và decommission.
-- Chọn phương thức enrollment như ACME, EST hoặc quy trình PKI nội bộ.
-- Kết hợp CA với KMS/HSM, secret manager, workload identity và automation.
-- Xây dựng kiểm soát quyền, audit, monitoring và xử lý sự cố.
-- Đề xuất test strategy và tiêu chí nghiệm thu cho toàn bộ vòng đời.
+- Analyze requirements and the threat model for a system using digital certificates.
+- Design a PKI hierarchy, trust boundaries, and certificate profiles.
+- Build an inventory and ownership model for certificates, keys, and endpoints.
+- Design processes for enrollment, issuance, deployment, renewal, rotation, revocation, and decommissioning.
+- Select enrollment methods such as ACME, EST, or internal PKI workflows.
+- Combine a CA with KMS/HSM, secret managers, workload identity, and automation.
+- Establish access controls, auditing, monitoring, and incident response.
+- Propose a test strategy and acceptance criteria for the entire lifecycle.
 
-## 2. Bối cảnh doanh nghiệp
+## 2. Enterprise Context
 
-Một doanh nghiệp cung cấp nền tảng thương mại điện tử có các thành phần:
+An enterprise operates an e-commerce platform with the following components:
 
-- Public API gateway nhận kết nối HTTPS từ trình duyệt và ứng dụng di động.
-- Các backend như Order, Payment, Inventory và Customer Profile.
-- Workload chạy trên nhiều Kubernetes cluster ở hai vùng triển khai.
-- Service mesh dùng mTLS để xác thực service-to-service.
-- Nhân viên vận hành truy cập portal quản trị nội bộ.
-- Một số đối tác gọi API B2B bằng client certificate.
-- Pipeline CI/CD triển khai service, ingress và certificate configuration.
+- A public API gateway accepting HTTPS connections from browsers and mobile apps.
+- Backend services such as Order, Payment, Inventory, and Customer Profile.
+- Workloads running across multiple Kubernetes clusters in two deployment regions.
+- A service mesh using mTLS for service-to-service authentication.
+- Operations staff accessing an internal administrative portal.
+- Partners calling B2B APIs with client certificates.
+- CI/CD pipelines deploying services, ingress, and certificate configurations.
 
-Hiện trạng có nhiều vấn đề: một số chứng thư được cấp thủ công, owner không rõ, ngày hết hạn được theo dõi bằng bảng tính, private key được lưu trong secret khác nhau giữa các cluster, một số service dùng chung certificate và chưa có quy trình thu hồi thống nhất. Khi certificate sắp hết hạn, đội vận hành phải phối hợp nhiều nhóm để tìm endpoint và triển khai thủ công.
+The current state has several problems: some certificates are issued manually, owners are unclear, expiration dates are tracked in spreadsheets, private keys are stored in differing secrets across clusters, several services share a single certificate, and there is no unified revocation process. When a certificate nears expiration, operations must coordinate multiple teams to locate endpoints and deploy manually.
 
-Doanh nghiệp muốn chuẩn hóa certificate lifecycle để giảm nguy cơ hết hạn, hạn chế private key bị sao chép, truy vết được mọi lần cấp phát và thay đổi, đồng thời có thể xử lý nhanh khi certificate hoặc private key bị compromise.
+The enterprise wants to standardize the certificate lifecycle to reduce expiration risks, limit private key duplication, trace every issuance and change, and respond rapidly when a certificate or private key is compromised.
 
-## 3. Phạm vi và giả định thiết kế
+## 3. Scope and Design Assumptions
 
-Case study tập trung vào chứng thư X.509 dùng cho TLS server authentication, TLS client authentication và một số danh tính workload nội bộ. Các chứng thư ký code hoặc ký tài liệu có thể dùng chung nền tảng PKI nhưng cần certificate profile và quy trình phê duyệt riêng.
+This case study focuses on X.509 certificates used for TLS server authentication, TLS client authentication, and internal workload identities. Code-signing or document-signing certificates can share the PKI platform but require separate certificate profiles and approval workflows.
 
-Các giả định:
+Assumptions:
 
-- Public endpoint dùng CA công khai được client phổ biến tin cậy.
-- Workload nội bộ và mTLS dùng private PKI do doanh nghiệp quản lý.
-- Root CA được giữ offline hoặc trong ranh giới kiểm soát cao.
-- Issuing CA được bảo vệ bằng HSM hoặc dịch vụ CA có key protection tương đương.
-- Workload có thể được xác thực bằng workload identity để enrollment tự động.
-- Private key được tạo tại nơi sử dụng hoặc trong HSM/KMS; không gửi private key đến CA.
-- Chứng thư có thời hạn hữu hạn và renewal được tự động hóa.
-- Mọi certificate phải có owner, purpose, environment và endpoint sử dụng.
+- Public endpoints use a public CA trusted by common clients.
+- Internal workloads and mTLS use an enterprise-managed private PKI.
+- The Root CA is kept offline or inside a high-control boundary.
+- Issuing CAs are protected by HSMs or CA services with equivalent key protection.
+- Workloads can authenticate via workload identity for automated enrollment.
+- Private keys are generated where they are used or inside an HSM/KMS; private keys are never sent to the CA.
+- Certificates have finite validity periods and renewal is automated.
+- Every certificate must have an owner, purpose, environment, and consuming endpoint.
 
-Thiết kế cần xác nhận các giả định này với yêu cầu thực tế trước khi triển khai. Nếu nền tảng không hỗ trợ một cơ chế như workload identity, cần có phương án thay thế và đánh giá rủi ro riêng.
+The design must validate these assumptions against real-world requirements prior to deployment. If a platform does not support a mechanism such as workload identity, an alternative approach and separate risk assessment are required.
 
-## 4. Yêu cầu nghiệp vụ và bảo mật
+## 4. Business and Security Requirements
 
-### 4.1. Yêu cầu chức năng
+### 4.1. Functional Requirements
 
-Hệ thống cần:
+The system must:
 
-1. Đăng ký và quản lý danh tính của service, workload, endpoint và đối tác.
-2. Cấp chứng thư theo profile và danh tính đã được xác minh.
-3. Phân phối certificate chain và tham chiếu private key đến đúng consumer.
-4. Theo dõi ngày bắt đầu, ngày hết hạn, trạng thái và nơi sử dụng.
-5. Tự động renewal trước khi chứng thư hết hạn.
-6. Hỗ trợ xoay vòng private key khi policy hoặc rủi ro yêu cầu.
-7. Thu hồi chứng thư khi private key bị lộ, danh tính không còn hợp lệ hoặc dịch vụ ngừng hoạt động.
-8. Kiểm tra certificate status và trust chain theo chính sách client.
-9. Lưu audit trail cho enrollment, issuance, deployment, renewal, revocation và thay đổi policy.
-10. Cung cấp dashboard và cảnh báo cho owner, vận hành và security.
+1. Register and manage identities for services, workloads, endpoints, and partners.
+2. Issue certificates according to profiles and verified identities.
+3. Distribute certificate chains and private key references to the right consumers.
+4. Track start dates, expiration dates, status, and usage locations.
+5. Automatically renew certificates before expiration.
+6. Support private key rotation when required by policy or risk.
+7. Revoke certificates when private keys are exposed, identities become invalid, or services are decommissioned.
+8. Check certificate status and trust chains according to client policies.
+9. Maintain an audit trail for enrollment, issuance, deployment, renewal, revocation, and policy changes.
+10. Provide dashboards and alerts for owners, operations, and security.
 
-### 4.2. Yêu cầu bảo mật
+### 4.2. Security Requirements
 
-- Chỉ CA được ủy quyền mới có thể phát hành chứng thư trong namespace của mình.
-- CSR phải được liên kết với danh tính đã xác thực và SAN được phép.
-- Private key không xuất hiện trong request gửi CA, log, source code hoặc container image.
-- Workload chỉ được đọc hoặc sử dụng private key của chính nó.
-- Quyền quản trị CA, quyền phê duyệt và quyền vận hành workload được tách biệt.
-- Certificate profile giới hạn key usage, EKU, thuật toán và thời hạn.
-- Certificate bị thu hồi phải được xử lý theo chính sách revocation của hệ thống.
-- Root CA và issuing CA có quy trình bảo vệ, backup và recovery riêng.
-- Có khả năng phát hiện certificate không có owner hoặc endpoint trình certificate ngoài inventory.
+- Only authorized CAs may issue certificates within their namespace.
+- CSRs must be bound to verified identities and allowed SANs.
+- Private keys must not appear in CA requests, logs, source code, or container images.
+- A workload may only read or use its own private key.
+- CA administration, approval, and workload operation privileges must be separated.
+- Certificate profiles must restrict key usage, EKU, algorithms, and validity.
+- Revoked certificates must be handled per the system's revocation policy.
+- Root CA and issuing CAs must have dedicated protection, backup, and recovery procedures.
+- It must be possible to detect ownerless certificates or endpoints presenting out-of-inventory certificates.
 
-### 4.3. Yêu cầu vận hành
+### 4.3. Operational Requirements
 
-Hệ thống phải có khả năng mở rộng đến nhiều cluster và endpoint, chịu được lỗi tạm thời của CA hoặc DNS provider, hỗ trợ triển khai rolling, có cảnh báo trước expiry và cho phép khôi phục khi renewal hoặc deployment thất bại.
+The system must scale across multiple clusters and endpoints, tolerate transient CA or DNS provider failures, support rolling deployments, alert ahead of expiry, and allow recovery when renewal or deployment fails.
 
-## 5. Phân loại certificate và danh tính
+## 5. Classifying Certificates and Identities
 
-Không nên dùng một certificate profile chung cho mọi loại consumer.
+Do not use a single shared certificate profile for every type of consumer.
 
-| Loại certificate | Subject/SAN điển hình | EKU | Owner |
+| Certificate Type | Typical Subject/SAN | EKU | Owner |
 |---|---|---|---|
-| Public TLS server | DNS name của API hoặc website | serverAuth | API/platform team |
-| Internal service identity | DNS/SPIFFE URI hoặc danh tính workload theo PKI profile | serverAuth và/hoặc clientAuth theo thiết kế | Service owner |
-| mTLS client | Danh tính service hoặc đối tác | clientAuth | Client/application owner |
-| Admin endpoint | Tên portal hoặc endpoint quản trị | serverAuth | Platform/security team |
-| Device/workload certificate | Device ID hoặc workload identity | Theo profile riêng | Device/platform owner |
+| Public TLS server | DNS name of API or website | serverAuth | API/platform team |
+| Internal service identity | DNS/SPIFFE URI or workload identity per PKI profile | serverAuth and/or clientAuth per design | Service owner |
+| mTLS client | Service or partner identity | clientAuth | Client/application owner |
+| Admin endpoint | Administrative portal name or endpoint | serverAuth | Platform/security team |
+| Device/workload certificate | Device ID or workload identity | Per dedicated profile | Device/platform owner |
 
-Certificate profile cần xác định:
+A certificate profile must specify:
 
-- Subject và SAN được phép.
-- CA hoặc issuing CA được phép phát hành.
-- Public key algorithm, key size hoặc curve.
-- Key Usage và Extended Key Usage.
-- Thời hạn hiệu lực tối đa.
-- Chính sách private key: nơi tạo, exportability, backup và rotation.
-- Cơ chế enrollment và challenge.
-- Quyền renewal và thu hồi.
-- Quy tắc đặt tên, owner và metadata.
+- Allowed Subject and SANs.
+- Authorized CA or issuing CA.
+- Public key algorithm, key size, or curve.
+- Key Usage and Extended Key Usage.
+- Maximum validity period.
+- Private key policy: generation location, exportability, backup, and rotation.
+- Enrollment and challenge mechanisms.
+- Renewal and revocation permissions.
+- Naming conventions, owner, and metadata.
 
-Không dựa vào Common Name để thay thế SAN trong các triển khai TLS hiện đại. Client cần kiểm tra hostname hoặc danh tính theo SAN và chính sách xác minh phù hợp.
+Do not rely on Common Name in place of SAN in modern TLS deployments. Clients must verify hostnames or identities using SANs and appropriate verification policies.
 
-## 6. Thiết kế PKI hierarchy
+## 6. Designing the PKI Hierarchy
 
-Một kiến trúc tham khảo gồm:
+A reference architecture includes:
 
-1. **Offline Root CA:** trust anchor của private PKI; chỉ kích hoạt trong quy trình đặc biệt.
-2. **Policy hoặc Intermediate CA:** phân tách miền phát hành nếu cần, ví dụ production và non-production.
-3. **Issuing CA:** cấp leaf certificate cho service, workload hoặc client theo profile.
-4. **Registration Authority (RA):** xác minh danh tính, owner và quyền yêu cầu trước khi CA phát hành.
-5. **Certificate repository:** lưu certificate, chain, metadata và trạng thái.
-6. **Revocation service:** cung cấp CRL hoặc OCSP theo mô hình hỗ trợ.
-7. **Enrollment agents:** ACME client, EST client hoặc agent tích hợp với nền tảng workload.
+1. **Offline Root CA:** trust anchor for the private PKI; activated only during special procedures.
+2. **Policy or Intermediate CA:** separates issuing domains if needed, such as production and non-production.
+3. **Issuing CA:** issues leaf certificates to services, workloads, or clients per profile.
+4. **Registration Authority (RA):** verifies identity, owner, and request authorization before CA issuance.
+5. **Certificate repository:** stores certificates, chains, metadata, and status.
+6. **Revocation service:** provides CRL or OCSP according to supported models.
+7. **Enrollment agents:** ACME clients, EST clients, or agents integrated with the workload platform.
 
 ~~~mermaid
 flowchart TD
@@ -139,388 +139,388 @@ flowchart TD
     D --> J
 ~~~
 
-Root CA không nên được dùng để cấp leaf certificate hằng ngày. Tách issuing CA theo môi trường hoặc miền tin cậy giúp giới hạn tác động khi một issuing CA bị compromise. Cần cân bằng số lượng CA với độ phức tạp vận hành và khả năng quản lý trust store.
+The Root CA should not be used to issue leaf certificates day-to-day. Separating issuing CAs by environment or trust domain limits blast radius if an issuing CA is compromised. Balance the number of CAs against operational complexity and trust store manageability.
 
-Public TLS certificate có thể được cấp bởi public CA và không nhất thiết đi qua private PKI hierarchy. Inventory vẫn cần quản lý thống nhất cả public và private certificate.
+Public TLS certificates may be issued by a public CA and do not necessarily traverse the private PKI hierarchy. The inventory must still manage both public and private certificates uniformly.
 
-## 7. Trust boundary và luồng tin cậy
+## 7. Trust Boundaries and Trust Flows
 
-Thiết kế phải xác định ai tin cậy CA nào và vì lý do gì:
+The design must specify who trusts which CA and why:
 
-- Browser và mobile client tin cậy public root CA trong trust store của nền tảng.
-- Internal workload chỉ tin cậy private root/intermediate được phân phối qua kênh quản lý cấu hình.
-- B2B partner có thể cần trust private CA hoặc public CA tùy hợp đồng.
-- CA chỉ phát hành cho danh tính đã được RA hoặc enrollment policy xác minh.
-- Deployment controller chỉ phân phối artifact đến workload có owner và identity phù hợp.
+- Browsers and mobile clients trust public root CAs in their platform trust stores.
+- Internal workloads trust only private root/intermediate CAs distributed through configuration management channels.
+- B2B partners may need to trust a private CA or public CA depending on contract.
+- A CA issues certificates only for identities verified by the RA or enrollment policy.
+- Deployment controllers distribute artifacts only to workloads with matching owners and identities.
 
-Không đưa private root CA vào trust store của mọi thiết bị chỉ để giải quyết một kết nối nội bộ. Cần giới hạn trust anchor theo domain, môi trường và consumer. Khi thay CA hoặc intermediate, phải có kế hoạch phân phối trust chain và thời gian overlap.
+Do not place a private root CA into every device's trust store merely to fix a single internal connection. Scope trust anchors by domain, environment, and consumer. When replacing a CA or intermediate, plan trust chain distribution and an overlap period.
 
-## 8. Certificate inventory và ownership
+## 8. Certificate Inventory and Ownership
 
-Inventory là nền tảng của lifecycle. Nếu không biết chứng thư nào đang tồn tại và được dùng ở đâu, renewal và revocation không thể hoàn tất đáng tin cậy.
+Inventory is the foundation of the lifecycle. Without knowing which certificates exist and where they are used, renewal and revocation cannot complete reliably.
 
-Mỗi record nên có:
+Each record should contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Certificate ID | Định danh record trong inventory |
-| Serial number | Nhận diện certificate do issuer cấp |
-| Fingerprint | Đối chiếu certificate cụ thể |
-| Subject và SAN | Danh tính được chứng thư bảo vệ |
-| Issuer và chain | CA phát hành và trust path |
-| Public key algorithm | RSA, EC hoặc thuật toán được policy cho phép |
-| Key Usage/EKU | Mục đích sử dụng |
-| Not Before/Not After | Thời hạn hiệu lực |
-| Private key reference | Tham chiếu đến KMS/HSM/secret store, không lưu key material |
-| Owner/service/environment | Trách nhiệm và phạm vi |
-| Deployment targets | Endpoint, cluster, node hoặc client sử dụng |
-| Renewal method | ACME, EST, CA API hoặc enrollment agent |
-| Revocation status | Good, revoked, unknown hoặc trạng thái nội bộ tương ứng |
+| Certificate ID | Record identifier in the inventory |
+| Serial number | Identifies the certificate issued by the issuer |
+| Fingerprint | Matches a specific certificate |
+| Subject and SAN | Identities protected by the certificate |
+| Issuer and chain | Issuing CA and trust path |
+| Public key algorithm | RSA, EC, or policy-approved algorithm |
+| Key Usage/EKU | Intended usage |
+| Not Before/Not After | Validity period |
+| Private key reference | Reference to KMS/HSM/secret store; never stores key material |
+| Owner/service/environment | Accountability and scope |
+| Deployment targets | Endpoints, clusters, nodes, or clients using it |
+| Renewal method | ACME, EST, CA API, or enrollment agent |
+| Revocation status | Good, revoked, unknown, or corresponding internal status |
 | Lifecycle state | Pending, active, renewing, retiring, revoked, expired |
 
-Inventory nên được đồng bộ với CA, Kubernetes secret metadata, load balancer, ingress, service mesh và endpoint scan. Cần phát hiện certificate được triển khai ngoài inventory và record không còn endpoint sử dụng.
+The inventory should synchronize with CAs, Kubernetes secret metadata, load balancers, ingress, service mesh, and endpoint scans. Detect certificates deployed outside the inventory and records with no remaining active endpoints.
 
-Private key reference chỉ là định danh hoặc đường dẫn đến nơi quản lý khóa. Không lưu private key hoặc credential trong inventory.
+The private key reference is solely an identifier or path to where the key is managed. Never store private keys or credentials in the inventory.
 
-## 9. Thiết kế enrollment và issuance
+## 9. Enrollment and Issuance Design
 
-Enrollment là quá trình một principal yêu cầu chứng thư. Issuance là bước CA phát hành sau khi xác minh yêu cầu.
+Enrollment is the process by which a principal requests a certificate. Issuance is the step where the CA issues it after verifying the request.
 
-Luồng đề xuất:
+Proposed flow:
 
-1. Workload được tạo trong hệ thống deployment và nhận workload identity.
-2. Owner đăng ký service, environment, SAN và certificate profile.
-3. RA kiểm tra principal, owner, namespace, DNS ownership và quyền yêu cầu.
-4. Workload hoặc HSM tạo key pair tại ranh giới bảo vệ.
-5. CSR được tạo và ký bằng private key tương ứng.
-6. Enrollment agent gửi CSR cùng identity proof đến CA.
-7. CA kiểm tra profile, SAN, algorithm, key usage và policy.
-8. CA phát hành leaf certificate và trả certificate chain.
-9. Agent kiểm tra certificate có public key khớp với private key đã tạo.
-10. Certificate được ghi vào inventory và chuyển đến deployment workflow.
+1. A workload is created in the deployment system and receives a workload identity.
+2. The owner registers the service, environment, SANs, and certificate profile.
+3. The RA checks the principal, owner, namespace, DNS ownership, and request permissions.
+4. The workload or HSM generates a key pair inside a protected boundary.
+5. A CSR is generated and signed with the corresponding private key.
+6. The enrollment agent sends the CSR and identity proof to the CA.
+7. The CA validates profile, SANs, algorithm, key usage, and policy.
+8. The CA issues the leaf certificate and returns the certificate chain.
+9. The agent verifies the certificate's public key matches the generated private key.
+10. The certificate is recorded in inventory and passed to the deployment workflow.
 
-Private key không được gửi cho CA. CSR chỉ chứa public key và các thuộc tính yêu cầu. CA không nên tin SAN do requester tự khai báo nếu danh tính chưa được phép yêu cầu SAN đó.
+Private keys must never be sent to the CA. The CSR contains only the public key and requested attributes. The CA must not trust requester-declared SANs if the identity is not authorized to claim those SANs.
 
-## 10. Chọn giao thức enrollment
+## 10. Selecting an Enrollment Protocol
 
-Phương thức enrollment tùy loại consumer và khả năng của CA:
+The enrollment method depends on consumer type and CA capabilities:
 
-| Phương thức | Trường hợp phù hợp | Điểm cần kiểm soát |
+| Method | Suitable Use Cases | Controls Required |
 |---|---|---|
-| ACME | Public TLS hoặc workload có thể chứng minh quyền kiểm soát identifier | Account key, challenge, DNS/API credential, rate limit |
-| EST | Thiết bị hoặc workload doanh nghiệp cần enrollment qua TLS | Bootstrap identity, CA trust và client authentication |
-| SCEP | Một số thiết bị mạng hoặc hệ thống legacy | Challenge password, profile và giới hạn khả năng giao thức |
-| CA API nội bộ | Hệ thống tích hợp sâu với IAM/workload identity | Authentication, authorization, schema và audit |
-| Manual CSR approval | Trường hợp đặc biệt hoặc thiết bị không tự động hóa | Phê duyệt, xác minh CSR và quy trình vận hành |
+| ACME | Public TLS or workloads able to prove identifier control | Account keys, challenges, DNS/API credentials, rate limits |
+| EST | Enterprise devices or workloads needing enrollment over TLS | Bootstrap identity, CA trust, and client authentication |
+| SCEP | Certain network devices or legacy systems | Challenge passwords, profiles, and protocol capability limits |
+| Internal CA API | Systems deeply integrated with IAM/workload identity | Authentication, authorization, schema, and auditing |
+| Manual CSR approval | Special cases or non-automatable devices | Approvals, CSR validation, and operational procedures |
 
-Không chọn giao thức chỉ vì client có hỗ trợ. Cần đánh giá khả năng xác minh danh tính, bảo vệ credential, giới hạn SAN, quản lý retry và thu hồi. Đối với ACME DNS-01, credential DNS phải bị giới hạn theo zone và quyền record cần thiết.
+Do not pick a protocol merely because a client supports it. Evaluate identity verification strength, credential protection, SAN restrictions, retry handling, and revocation. For ACME DNS-01, DNS credentials must be scoped to the required zone and record permissions.
 
-## 11. Tạo và bảo vệ private key
+## 11. Generating and Protecting Private Keys
 
-Private key cần được tạo gần nơi sử dụng hoặc trong thiết bị bảo vệ khóa. Phương án tham khảo:
+Private keys should be generated close to where they are used or inside a key protection device. Reference options:
 
-- Public web endpoint: key pair tạo trên host hoặc secret/certificate controller được bảo vệ.
-- Workload quan trọng: key pair tạo trong HSM/KMS nếu tích hợp hỗ trợ TLS signing hoặc key operation.
-- Kubernetes workload: dùng CSI driver hoặc certificate agent lấy private key từ provider và mount vào pod theo policy.
-- B2B client: private key tạo trong client keystore, HSM hoặc thiết bị của đối tác.
+- Public web endpoints: key pairs generated on protected hosts or secret/certificate controllers.
+- Critical workloads: key pairs generated in HSM/KMS if integration supports TLS signing or key operations.
+- Kubernetes workloads: use a CSI driver or certificate agent to fetch private keys from the provider and mount them into pods per policy.
+- B2B clients: private keys generated inside the partner's client keystore, HSM, or device.
 
-Các yêu cầu:
+Requirements:
 
-1. Dùng CSPRNG hoặc key generation function của KMS/HSM.
-2. Chọn RSA/EC theo policy và khả năng tương thích.
-3. Giới hạn exportability; ưu tiên non-exportable key khi nền tảng hỗ trợ.
-4. Không commit key vào Git, không đóng gói vào container image và không gửi qua ticket.
-5. Phân quyền đọc key cho đúng process hoặc workload.
-6. Bảo vệ backup và recovery theo chính sách riêng.
-7. Ghi metadata key ID, algorithm, purpose, owner và version.
+1. Use a CSPRNG or the KMS/HSM key generation function.
+2. Choose RSA/EC per policy and compatibility.
+3. Restrict exportability; prefer non-exportable keys where platform-supported.
+4. Never commit keys to Git, bake them into container images, or send them in tickets.
+5. Grant key read permissions only to the exact process or workload.
+6. Protect backups and recovery under a dedicated policy.
+7. Record metadata: key ID, algorithm, purpose, owner, and version.
 
-Certificate có thể công khai, nhưng private key phải luôn được xem là secret có mức nhạy cảm cao.
+Certificates may be public, but private keys must always be treated as highly sensitive secrets.
 
-## 12. Kiểm tra certificate trước khi kích hoạt
+## 12. Validating Certificates Before Activation
 
-Certificate mới phải được xác minh trước khi triển khai:
+New certificates must be verified prior to deployment:
 
-- Issuer nằm trong danh sách CA được phê duyệt.
-- Chain có thể xây dựng đến trust anchor đúng.
-- SAN khớp chính xác danh tính endpoint.
-- Not Before/Not After phù hợp và đồng hồ hệ thống đồng bộ.
-- Key Usage và EKU đúng certificate profile.
-- Algorithm và key size/curve đáp ứng policy.
-- Public key trong certificate khớp key pair đang giữ.
-- Basic Constraints và extension liên quan đúng vai trò leaf certificate.
-- Serial number và fingerprint được ghi vào inventory.
-- Trạng thái revocation và policy kiểm tra phù hợp với loại certificate.
+- The issuer is on the approved CA list.
+- A chain can be built to the proper trust anchor.
+- SANs match the endpoint's exact identity.
+- Not Before/Not After are valid and system clocks are synchronized.
+- Key Usage and EKU conform to the certificate profile.
+- Algorithm and key size/curve meet policy.
+- The public key in the certificate matches the held key pair.
+- Basic Constraints and related extensions match a leaf certificate role.
+- Serial number and fingerprint are recorded in inventory.
+- Revocation status and checking policy match the certificate type.
 
-Nếu một kiểm tra bắt buộc thất bại, không thay certificate đang hoạt động. Giữ artifact mới ở trạng thái rejected hoặc quarantined, ghi lý do và thông báo owner.
+If any mandatory check fails, do not replace the active certificate. Hold the new artifact in a rejected or quarantined state, log the reason, and notify the owner.
 
-## 13. Phân phối và triển khai
+## 13. Distribution and Deployment
 
-Sau validation, certificate chain và private key reference được phân phối đến endpoint theo cách an toàn.
+After validation, the certificate chain and private key reference are distributed securely to endpoints.
 
-Một quy trình triển khai:
+A deployment workflow:
 
-1. Tạo phiên bản secret hoặc certificate bundle mới.
-2. Kiểm tra owner, file permission, format và key/certificate match.
-3. Cập nhật tham chiếu của ingress, gateway, service mesh hoặc server.
-4. Dùng rolling deployment hoặc canary cho hệ thống nhiều replica.
-5. Reload graceful hoặc restart theo cơ chế của consumer.
-6. Kiểm tra certificate fingerprint thực tế đang được trình ra.
-7. Chạy TLS handshake và health check.
-8. Xác nhận mọi endpoint/region đã chuyển sang phiên bản mới.
-9. Cập nhật inventory và audit state thành active.
+1. Create a new versioned secret or certificate bundle.
+2. Verify owner, file permissions, format, and key/certificate match.
+3. Update references in ingress, gateway, service mesh, or servers.
+4. Use rolling deployment or canary for multi-replica systems.
+5. Perform graceful reload or restart per consumer mechanism.
+6. Verify the live certificate fingerprint presented at endpoints.
+7. Run TLS handshakes and health checks.
+8. Confirm all endpoints/regions transitioned to the new version.
+9. Update inventory and audit state to active.
 
-Không đánh dấu certificate là active chỉ vì file đã được ghi vào secret store. Cần kiểm tra từ phía client hoặc endpoint thực tế để xác nhận chứng thư đã được nạp và sử dụng.
+Never mark a certificate active solely because a file was written to a secret store. Probe from a client or live endpoint to confirm the certificate is loaded and served.
 
-## 14. Renewal và lịch gia hạn
+## 14. Renewal and Renewal Scheduling
 
-Renewal tạo chứng thư mới để tiếp tục duy trì danh tính và dịch vụ. Scheduler theo dõi Not After và bắt đầu renewal trước khi chứng thư hết hạn.
+Renewal creates a new certificate to maintain identity and service continuity. A scheduler tracks `Not After` and initiates renewal prior to expiration.
 
-Thời điểm renewal cần có khoảng đệm cho:
+Renewal timing needs buffer for:
 
-- CA xử lý order hoặc phê duyệt.
-- DNS propagation hoặc challenge.
-- Retry khi mạng hoặc provider gặp sự cố.
-- Phân phối tới nhiều cluster và endpoint.
-- Reload và xác minh dịch vụ.
-- Xử lý ngoại lệ hoặc cần owner can thiệp.
+- CA order processing or approvals.
+- DNS propagation or challenges.
+- Retries during network or provider failures.
+- Distribution across multiple clusters and endpoints.
+- Service reloads and verification.
+- Exception handling or owner intervention.
 
-Không dùng một ngưỡng duy nhất cho mọi certificate. Public certificate, internal service certificate và certificate thiết bị có thời hạn, khả năng enrollment và mức độ sẵn sàng khác nhau. Policy có thể dùng số ngày còn lại hoặc tỷ lệ lifetime.
+Do not use one uniform threshold for all certificates. Public certificates, internal service certificates, and device certificates differ in lifetime, enrollment mechanism, and availability sensitivity. Policies may use remaining days or a fraction of lifetime.
 
-Scheduler cần idempotent, tránh tạo nhiều order cho cùng certificate và có jitter để không dồn renewal vào cùng một thời điểm.
+Schedulers must be idempotent, avoid creating duplicate orders for the same certificate, and apply jitter so renewals do not spike simultaneously.
 
-## 15. Renewal có giữ private key hay tạo key pair mới?
+## 15. Should Renewal Keep the Private Key or Generate a New Key Pair?
 
-Renewal có thể tái sử dụng key pair hiện tại hoặc tạo key pair mới. Quyết định này cần được ghi rõ trong certificate profile.
+Renewal can reuse the existing key pair or generate a new key pair. This decision must be stated explicitly in the certificate profile.
 
-| Lựa chọn | Lợi ích | Rủi ro/chi phí |
+| Option | Benefits | Risks / Costs |
 |---|---|---|
-| Giữ key pair | Ít thay đổi, giảm yêu cầu phối hợp với consumer | Private key tồn tại lâu hơn; nếu đã lộ thì renewal không khắc phục compromise |
-| Tạo key pair mới | Thực hiện key rotation đồng thời, giảm thời gian sử dụng key cũ | Cần phân phối private key mới, cập nhật pinning/trust và kiểm tra consumer |
+| Keep key pair | Fewer changes, less coordination with consumers | Private key lives longer; if already exposed, renewal does not remediate compromise |
+| Generate new key pair | Performs key rotation simultaneously, limits old key exposure window | Requires distributing new private key, updating pinning/trust, and testing consumers |
 
-Nếu có nghi ngờ private key bị lộ, phải tạo key pair mới. Cấp certificate mới nhưng tiếp tục dùng private key cũ không xử lý được nguyên nhân compromise.
+If private key exposure is suspected, a new key pair must be generated. Issuing a new certificate while continuing to use the old private key does not remediate the compromise.
 
-## 16. Rotation và cutover
+## 16. Rotation and Cutover
 
-Rotation thay private key hoặc chuyển sang key version mới. Cutover là thời điểm endpoint bắt đầu sử dụng certificate/private key mới.
+Rotation replaces the private key or switches to a new key version. Cutover is the moment endpoints begin serving the new certificate/private key.
 
-Một quy trình ít gián đoạn:
+A low-disruption workflow:
 
-1. Tạo key pair mới.
-2. Tạo CSR và xin certificate mới.
-3. Validate certificate, chain và key match.
-4. Phân phối bundle mới đến một nhóm canary.
-5. Kiểm tra handshake, mTLS và health.
-6. Mở rộng triển khai tới các endpoint còn lại.
-7. Xác minh fingerprint tại tất cả target.
-8. Cập nhật inventory và ghi nhận thời điểm cutover.
-9. Thu hồi hoặc retire certificate cũ theo policy.
+1. Generate a new key pair.
+2. Generate a CSR and obtain a new certificate.
+3. Validate the certificate, chain, and key match.
+4. Distribute the new bundle to a canary group.
+5. Verify handshakes, mTLS, and health.
+6. Expand deployment to remaining endpoints.
+7. Verify fingerprints across all targets.
+8. Update inventory and record the cutover timestamp.
+9. Revoke or retire the old certificate per policy.
 
-Trong giai đoạn chuyển tiếp, một số consumer có thể cần chấp nhận cả trust chain cũ và mới. Overlap phải có thời hạn và theo dõi; không để trust cũ tồn tại vô thời hạn.
+During transition, some consumers may need to accept both old and new trust chains. Overlaps must be time-bound and monitored; never leave old trust active indefinitely.
 
-## 17. Revocation và kiểm tra trạng thái
+## 17. Revocation and Status Checking
 
-Certificate cần được thu hồi khi:
+A certificate must be revoked when:
 
-- Private key bị lộ hoặc nghi bị lộ.
-- Certificate được cấp sai SAN, purpose hoặc danh tính.
-- Owner hoặc workload không còn hợp lệ.
-- Thiết bị hoặc client bị mất quyền kiểm soát.
-- Issuing CA hoặc trust relationship bị compromise.
-- Certificate không còn cần thiết và policy yêu cầu thu hồi.
+- The private key is exposed or suspected exposed.
+- The certificate was issued with wrong SANs, purpose, or identity.
+- The owner or workload is no longer valid.
+- Control over a device or client is lost.
+- The issuing CA or trust relationship is compromised.
+- The certificate is no longer needed and policy requires revocation.
 
-Hai cơ chế thường gặp:
+Two common mechanisms:
 
-- **CRL:** CA công bố danh sách serial number đã bị thu hồi. Client tải và kiểm tra danh sách theo cơ chế hỗ trợ.
-- **OCSP:** client hoặc responder truy vấn trạng thái của một certificate cụ thể.
+- **CRL:** the CA publishes a list of revoked serial numbers. Clients download and check the list per supported mechanisms.
+- **OCSP:** clients or responders query the status of a specific certificate.
 
-Không giả định mọi client kiểm tra revocation theo cùng cách. Một số client có thể soft-fail khi OCSP không khả dụng; một số môi trường dùng stapling hoặc cache. Thiết kế phải xác định hành vi khi status là revoked, unknown hoặc responder unavailable.
+Do not assume every client checks revocation identically. Some clients soft-fail when OCSP is unavailable; some environments use stapling or caches. The design must define behavior when status is revoked, unknown, or responder unavailable.
 
-Revocation không xóa private key khỏi mọi nơi và không đảm bảo mọi client lập tức ngừng tin cậy certificate. Cần kết hợp triển khai certificate mới, loại bỏ certificate cũ khỏi endpoint, cập nhật trust và xử lý cache.
+Revocation does not erase private keys from all locations and does not guarantee every client immediately stops trusting the certificate. Combine it with deploying a new certificate, removing the old certificate from endpoints, updating trust, and clearing caches.
 
-## 18. Decommission và thu hồi tài nguyên
+## 18. Decommissioning and Resource Cleanup
 
-Khi service hoặc endpoint ngừng hoạt động:
+When a service or endpoint is retired:
 
-1. Owner xác nhận service đã ngừng và không còn consumer phụ thuộc.
-2. Ngừng renewal tự động và enrollment binding.
-3. Gỡ certificate khỏi endpoint, load balancer, secret store hoặc trust configuration.
-4. Thu hồi certificate nếu policy hoặc rủi ro yêu cầu.
-5. Thu hồi workload identity và quyền đọc private key.
-6. Xử lý private key theo retention và destruction policy.
-7. Cập nhật inventory thành retired/revoked/destroyed theo trạng thái thực tế.
-8. Lưu audit record và change reference.
+1. The owner confirms the service has stopped and no consumers remain dependent.
+2. Stop automated renewals and enrollment bindings.
+3. Remove certificates from endpoints, load balancers, secret stores, or trust configurations.
+4. Revoke the certificate if required by policy or risk.
+5. Revoke workload identity and private key read permissions.
+6. Dispose of private keys per retention and destruction policy.
+7. Update inventory to retired/revoked/destroyed reflecting actual state.
+8. Archive audit records and change references.
 
-Không xóa inventory record ngay khi service bị xóa. Record lịch sử cần được giữ trong thời hạn audit để điều tra và chứng minh certificate đã được xử lý.
+Do not delete inventory records immediately when a service is removed. Historical records must be kept for the audit retention period to investigate and prove certificates were properly handled.
 
-## 19. KMS/HSM và CA key protection
+## 19. KMS/HSM and CA Key Protection
 
-CA private key là tài sản có tác động rất lớn: nếu issuing CA key bị lộ, attacker có thể phát hành certificate giả trong phạm vi CA đó. Root CA key còn nhạy cảm hơn vì ảnh hưởng đến toàn bộ trust hierarchy.
+CA private keys are ultra-high-impact assets: if an issuing CA key is exposed, an attacker can mint fraudulent certificates within that CA's scope. The Root CA key is even more sensitive because it affects the entire trust hierarchy.
 
-Thiết kế bảo vệ:
+Protection design:
 
-- Root CA key được giữ offline hoặc trong HSM với quy trình kích hoạt đặc biệt.
-- Issuing CA key được bảo vệ trong HSM hoặc dịch vụ CA có security boundary phù hợp.
-- CA signing operation được giới hạn theo role và certificate policy.
-- Backup/restore CA key có dual control hoặc quorum nếu yêu cầu.
-- Audit cho mọi lần ký, thay đổi CA config, backup, restore và administrator access.
-- Tách quyền vận hành CA khỏi quyền quản trị host và quyền phê duyệt enrollment.
+- Keep the Root CA key offline or inside an HSM with special activation procedures.
+- Protect issuing CA keys inside an HSM or CA service with an appropriate security boundary.
+- Restrict CA signing operations by role and certificate policy.
+- Require dual control or quorum for CA key backup/restore where demanded.
+- Audit every signing operation, CA config change, backup, restore, and administrator access.
+- Separate CA administration privileges from host administration and enrollment approval.
 
-KMS có thể quản lý một số key operation hoặc secret liên quan, nhưng không phải mọi KMS đều cung cấp đầy đủ chức năng CA. Cần xác định ranh giới giữa CA software, HSM, KMS và enrollment service.
+KMS can manage certain key operations or related secrets, though not every KMS provides full CA capabilities. Define clear boundaries across CA software, HSM, KMS, and enrollment services.
 
-## 20. RBAC và separation of duties
+## 20. RBAC and Separation of Duties
 
-Các vai trò tham khảo:
+Reference roles:
 
-| Vai trò | Quyền chính | Giới hạn |
+| Role | Primary Permissions | Restrictions |
 |---|---|---|
-| PKI Administrator | Quản lý CA hierarchy, profile và cấu hình | Không tự phê duyệt mọi enrollment hoặc xuất CA key |
-| Registration Authority | Xác minh owner, identity và SAN request | Không trực tiếp truy cập private key của CA |
-| Certificate Operator | Theo dõi issuance, renewal và deployment | Không thay đổi root trust hoặc cấp quyền ngoài scope |
-| Workload Identity | Yêu cầu và sử dụng certificate của chính workload | Không yêu cầu SAN tùy ý hoặc đọc private key của workload khác |
-| Security Approver | Phê duyệt thay đổi nhạy cảm và ngoại lệ | Không tự phê duyệt yêu cầu do chính mình khởi tạo |
-| Auditor | Đọc inventory, policy và audit log | Không ký, thu hồi hoặc thay đổi policy |
-| Incident Responder | Giới hạn quyền, thu hồi hoặc kích hoạt quy trình khẩn cấp | Quyền tạm thời, có cảnh báo và hậu kiểm |
+| PKI Administrator | Manages CA hierarchy, profiles, and configuration | Cannot self-approve all enrollments or export CA keys |
+| Registration Authority | Verifies owners, identities, and SAN requests | No direct access to CA private keys |
+| Certificate Operator | Monitors issuance, renewal, and deployment | Cannot modify root trust or grant out-of-scope permissions |
+| Workload Identity | Requests and uses only its own workload certificate | Cannot request arbitrary SANs or read other workloads' private keys |
+| Security Approver | Approves sensitive changes and exceptions | Cannot self-approve requests they initiated |
+| Auditor | Reads inventory, policies, and audit logs | Cannot sign, revoke, or modify policies |
+| Incident Responder | Restricts access, revokes, or triggers emergency flows | Time-bound privileges with alerts and post-review |
 
-Áp dụng least privilege theo CA, profile, namespace, environment và operation. Thay đổi trust anchor, cấp SAN wildcard, export CA key hoặc revoke diện rộng cần quy trình phê duyệt riêng.
+Apply least privilege by CA, profile, namespace, environment, and operation. Trust anchor changes, wildcard SAN issuance, CA key exports, or broad revocations require dedicated approval workflows.
 
-## 21. Monitoring và cảnh báo
+## 21. Monitoring and Alerting
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-| Metric/tín hiệu | Mục đích | Điều kiện cảnh báo |
+| Metric / Signal | Purpose | Alert Condition |
 |---|---|---|
-| Certificate remaining lifetime | Phát hiện sắp hết hạn | Vào renewal window nhưng chưa có order |
-| Renewal success rate | Đánh giá chất lượng automation | Giảm dưới ngưỡng vận hành |
-| Pending order age | Phát hiện enrollment bị treo | Vượt thời gian xử lý dự kiến |
-| Deployment coverage | Xác nhận mọi target đã cập nhật | Một hoặc nhiều target còn certificate cũ |
-| Endpoint fingerprint drift | Phát hiện endpoint trình sai certificate | Fingerprint khác inventory sau cutover |
-| Revocation status | Theo dõi trạng thái chứng thư | Certificate bị revoke vẫn được endpoint sử dụng |
-| Unknown certificate | Phát hiện certificate ngoài inventory | Endpoint trình certificate chưa đăng ký |
-| CA signing activity | Theo dõi hoạt động phát hành | Tăng đột biến hoặc profile/SAN bất thường |
-| Private key access | Theo dõi truy cập khóa | Principal hoặc nguồn truy cập lạ |
-| CA/HSM health | Đảm bảo khả năng cấp và ký | HSM unavailable, audit gap hoặc quorum issue |
+| Certificate remaining lifetime | Detect approaching expiration | Enters renewal window with no active order |
+| Renewal success rate | Assess automation health | Drops below operational threshold |
+| Pending order age | Detect stalled enrollments | Exceeds expected processing time |
+| Deployment coverage | Confirm all targets updated | One or more targets still serve the old certificate |
+| Endpoint fingerprint drift | Detect endpoints serving wrong certificate | Fingerprint differs from inventory post-cutover |
+| Revocation status | Track certificate status | A revoked certificate is still served by an endpoint |
+| Unknown certificate | Detect out-of-inventory certificates | Endpoint presents an unregistered certificate |
+| CA signing activity | Track issuance activity | Unexpected spikes or anomalous profiles/SANs |
+| Private key access | Track key access | Unusual principals or access sources |
+| CA/HSM health | Ensure issuance and signing availability | HSM unavailable, audit gaps, or quorum issues |
 
-Alert phải có certificate ID, SAN, issuer, owner, environment, endpoint và thời gian còn lại. Cần gắn với runbook và người chịu trách nhiệm.
+Alerts must include certificate ID, SAN, issuer, owner, environment, endpoint, and remaining lifetime. Link each alert to a runbook and responsible owner.
 
-## 22. Audit trail
+## 22. Audit Trail
 
-Audit trail cần ghi lại:
+The audit trail must capture:
 
-- Ai hoặc workload nào yêu cầu enrollment.
-- Danh tính, SAN, profile và CA được chọn.
-- CSR fingerprint và public key metadata; không ghi private key.
-- Ai phê duyệt và căn cứ phê duyệt.
-- CA phát hành serial number và fingerprint nào.
-- Khi nào certificate được phân phối, kích hoạt và xác minh.
-- Renewal, rotation, revocation và decommission do ai thực hiện.
-- Key ID/version hoặc HSM reference liên quan.
-- Lỗi, retry, rollback và trạng thái cuối.
+- Which user or workload requested enrollment.
+- Requested identity, SANs, profile, and selected CA.
+- CSR fingerprint and public key metadata; never log private keys.
+- Who approved and the approval basis.
+- Which serial number and fingerprint the CA issued.
+- When the certificate was distributed, activated, and verified.
+- Who executed renewal, rotation, revocation, and decommissioning.
+- Related key ID/version or HSM references.
+- Failures, retries, rollbacks, and final state.
 
-Audit store cần được tách quyền với CA administration, có kiểm soát truy cập, bảo vệ tính toàn vẹn và retention phù hợp. Không ghi private key, ACME account secret, DNS token hoặc credential vào log.
+Audit stores should be permission-separated from CA administration, access-controlled, integrity-protected, and appropriately retained. Never log private keys, ACME account secrets, DNS tokens, or credentials.
 
-## 23. Threat model và tình huống sự cố
+## 23. Threat Model and Incident Scenarios
 
-| Mối đe dọa | Tác động | Kiểm soát |
+| Threat | Impact | Controls |
 |---|---|---|
-| Private key của leaf certificate bị lộ | Giả mạo server/client trong phạm vi chứng thư | Key rotation, certificate revocation, điều tra endpoint |
-| Issuing CA key bị lộ | Phát hành certificate giả | Cô lập CA, revoke/replace CA chain, cập nhật trust |
-| Root CA key bị lộ | Trust hierarchy bị ảnh hưởng nghiêm trọng | Incident cấp cao, xây trust anchor mới và migration trust |
-| SAN request bị giả mạo | Cấp certificate cho danh tính ngoài quyền | RA, workload identity và SAN allowlist |
-| DNS challenge credential bị lộ | Chiếm quyền xác minh domain hoặc thay DNS | Thu hồi token, giới hạn zone, audit DNS |
-| Renewal automation bị chiếm | Phát hành hoặc triển khai certificate trái phép | Workload identity, RBAC, approval và audit |
-| Certificate hết hạn | TLS/mTLS gián đoạn | Inventory, renewal automation và alert |
-| Revocation không được client kiểm tra | Certificate bị thu hồi vẫn được chấp nhận | Client policy, OCSP/CRL testing và emergency block |
-| Certificate ngoài inventory | Không có owner và không được giám sát | Endpoint discovery, inventory reconciliation |
+| Leaf certificate private key exposed | Server/client impersonation within certificate scope | Key rotation, certificate revocation, endpoint investigation |
+| Issuing CA key exposed | Fraudulent certificate issuance | Isolate CA, revoke/replace CA chain, update trust |
+| Root CA key exposed | Entire trust hierarchy severely compromised | High-severity incident, build new trust anchor and migrate trust |
+| Forged SAN request | Certificate issued for unauthorized identity | RA, workload identity, and SAN allowlists |
+| DNS challenge credential exposed | Domain validation hijacked or DNS altered | Revoke token, scope to zone, audit DNS |
+| Renewal automation hijacked | Unauthorized certificate issuance or deployment | Workload identity, RBAC, approvals, and auditing |
+| Certificate expired | TLS/mTLS outage | Inventory, renewal automation, and alerts |
+| Revocation unchecked by clients | Revoked certificates still accepted | Client policies, OCSP/CRL testing, and emergency blocks |
+| Out-of-inventory certificate | Ownerless and unmonitored | Endpoint discovery, inventory reconciliation |
 
-### 23.1. Kịch bản: private key của API gateway bị lộ
+### 23.1. Scenario: API Gateway Private Key Exposed
 
-Một cảnh báo phát hiện private key TLS production xuất hiện trong artifact registry có quyền đọc rộng.
+An alert detects a production TLS private key in an artifact registry with overly broad read permissions.
 
-Phản ứng:
+Response:
 
-1. Mở incident và xác định certificate serial, SAN, fingerprint, owner và endpoint.
-2. Bảo toàn bằng chứng về artifact, quyền truy cập và thời điểm phát hiện.
-3. Thu hồi credential hoặc quyền truy cập registry có liên quan.
-4. Tạo key pair mới trong môi trường bảo vệ, tạo CSR và xin certificate mới.
-5. Validate certificate và triển khai theo canary/rolling.
-6. Xác minh mọi gateway endpoint đang trình fingerprint mới.
-7. Revoke certificate cũ và kiểm tra trạng thái revocation theo client policy.
-8. Tìm nơi artifact bị tải xuống và đánh giá khả năng key đã bị sử dụng.
-9. Cập nhật inventory, audit record và khắc phục pipeline đã làm lộ private key.
+1. Open an incident and identify certificate serial, SANs, fingerprint, owner, and endpoints.
+2. Preserve evidence regarding the artifact, access permissions, and discovery time.
+3. Revoke related credentials or registry permissions.
+4. Generate a new key pair in a protected environment, create a CSR, and obtain a new certificate.
+5. Validate the certificate and deploy via canary/rolling rollout.
+6. Verify every gateway endpoint presents the new fingerprint.
+7. Revoke the old certificate and check revocation status per client policies.
+8. Trace where the artifact was downloaded and assess whether the key was used.
+9. Update inventory, audit records, and remediate the pipeline that leaked the private key.
 
-Chỉ phát hành certificate mới mà không thay private key sẽ không xử lý được sự cố.
+Issuing a new certificate alone without replacing the private key fails to resolve the incident.
 
-### 23.2. Kịch bản: issuing CA có dấu hiệu compromise
+### 23.2. Scenario: Signs of Issuing CA Compromise
 
-Nếu issuing CA key hoặc hệ thống ký bị nghi xâm phạm, phạm vi có thể bao gồm mọi certificate do CA đó phát hành. Đội ứng phó cần cô lập issuing CA, ngừng issuance, bảo toàn audit và xác định thời điểm sớm nhất có thể bị compromise.
+If an issuing CA key or signing system is suspected compromised, the blast radius may encompass every certificate issued by that CA. Responders must isolate the issuing CA, halt issuance, preserve audits, and determine the earliest possible compromise timestamp.
 
-Sau khi đánh giá, tổ chức có thể phải tạo issuing CA mới, ký chain mới từ intermediate/root đáng tin cậy, phát hành lại leaf certificate, cập nhật trust bundle và thu hồi certificate do CA cũ phát hành. Việc chuyển đổi cần kế hoạch phối hợp client/server vì trust store có thể cache chain và trạng thái.
+Following assessment, the organization may have to stand up a new issuing CA, sign a new chain from a trusted intermediate/root, reissue leaf certificates, update trust bundles, and revoke certificates issued by the old CA. Transitions require coordinated client/server planning because trust stores may cache chains and status.
 
-## 24. Kế hoạch triển khai theo giai đoạn
+## 24. Phased Implementation Plan
 
-Không nên chuyển toàn bộ certificate cùng lúc nếu inventory và automation chưa được kiểm chứng.
+Do not migrate all certificates at once before inventory and automation are proven.
 
-| Giai đoạn | Phạm vi | Kết quả |
+| Phase | Scope | Outcome |
 |---|---|---|
-| 1. Discover | Thu thập certificate từ CA, endpoint, cluster, gateway và secret store | Inventory ban đầu, owner và khoảng trống |
-| 2. Standardize | Định nghĩa CA hierarchy, profile, naming, owner và policy | Chuẩn phát hành và trust boundary |
-| 3. Protect | Chuyển CA key và private key quan trọng vào HSM/KMS hoặc store phù hợp | Key protection và RBAC |
-| 4. Automate pilot | Chọn một nhóm service ít rủi ro, tích hợp enrollment và renewal | Quy trình tự động đã kiểm chứng |
-| 5. Expand | Mở rộng sang production, mTLS và partner certificate | Phủ inventory và automation |
-| 6. Enforce | Áp dụng policy, revoke certificate cũ và xử lý ngoại lệ | Chuẩn vận hành thống nhất |
-| 7. Optimize | Tối ưu alert, latency, quota, renewal window và recovery | Vòng đời được giám sát liên tục |
+| 1. Discover | Collect certificates from CAs, endpoints, clusters, gateways, and secret stores | Initial inventory, owners, and gaps |
+| 2. Standardize | Define CA hierarchy, profiles, naming, owners, and policies | Issuance standards and trust boundaries |
+| 3. Protect | Move CA keys and critical private keys into HSM/KMS or appropriate stores | Key protection and RBAC |
+| 4. Automate pilot | Select low-risk services and integrate enrollment and renewal | Proven automated workflow |
+| 5. Expand | Extend to production, mTLS, and partner certificates | Full inventory and automation coverage |
+| 6. Enforce | Enforce policies, revoke legacy certificates, and address exceptions | Unified operational standards |
+| 7. Optimize | Tune alerts, latency, quotas, renewal windows, and recovery | Continuously monitored lifecycle |
 
-Trong pilot, cần kiểm tra cả happy path và failure path: CA unavailable, DNS challenge chậm, secret store lỗi, node offline, certificate sai SAN, reload thất bại và revocation responder không khả dụng.
+During the pilot, test both happy paths and failure paths: CA unavailable, slow DNS challenges, secret store errors, offline nodes, wrong SAN certificates, failed reloads, and unavailable revocation responders.
 
-## 25. Test strategy và tiêu chí nghiệm thu
+## 25. Test Strategy and Acceptance Criteria
 
-### 25.1. Kiểm thử chức năng
+### 25.1. Functional Testing
 
-- Enrollment tạo CSR và certificate có đúng SAN/profile.
-- Certificate chain xác minh được tới trust anchor mong muốn.
-- Certificate được triển khai và endpoint trình đúng fingerprint.
-- Renewal diễn ra trước expiry và không tạo order trùng.
-- Rotation thay private key khi policy yêu cầu.
-- Revocation cập nhật trạng thái và được client xử lý theo policy.
-- Decommission gỡ certificate, thu hồi identity và cập nhật inventory.
+- Enrollment produces CSRs and certificates with accurate SANs/profiles.
+- Certificate chains validate to the intended trust anchor.
+- Certificates deploy and endpoints present the expected fingerprint.
+- Renewals execute ahead of expiry without creating duplicate orders.
+- Rotation replaces private keys when required by policy.
+- Revocation updates status and is honored by clients per policy.
+- Decommissioning removes certificates, revokes identities, and updates inventory.
 
-### 25.2. Kiểm thử bảo mật
+### 25.2. Security Testing
 
-- Principal không có quyền không thể yêu cầu SAN ngoài scope.
-- Workload A không thể lấy private key hoặc certificate của workload B.
-- CA private key không export nếu policy yêu cầu non-exportable.
-- Credential DNS chỉ có quyền trên zone cần thiết.
-- Certificate sai EKU, issuer, SAN hoặc key algorithm bị từ chối.
-- Certificate revoked hoặc expired bị xử lý đúng theo client policy.
-- Audit log không chứa private key hoặc enrollment credential.
+- Unauthorized principals cannot request out-of-scope SANs.
+- Workload A cannot retrieve workload B's private key or certificate.
+- CA private keys cannot be exported when policy mandates non-exportable.
+- DNS credentials hold permissions only on required zones.
+- Certificates with wrong EKU, issuer, SAN, or key algorithm are rejected.
+- Revoked or expired certificates are handled properly per client policy.
+- Audit logs contain no private keys or enrollment credentials.
 
-### 25.3. Kiểm thử khả năng phục hồi
+### 25.3. Resilience Testing
 
-- Renewal tiếp tục được sau controller restart.
-- Retry không phát hành hoặc triển khai certificate trùng lặp.
-- Một node offline không làm đánh dấu toàn bộ deployment thành công.
-- Rollback không quay về certificate/private key đã compromise.
-- CA/HSM outage có cảnh báo và quy trình phục hồi.
-- Restore CA/key backup theo dual control và xác minh audit.
+- Renewals resume after controller restarts.
+- Retries do not issue or deploy duplicate certificates.
+- An offline node does not cause the overall deployment to report success.
+- Rollback never reverts to compromised/revoked certificates/private keys.
+- CA/HSM outages trigger alerts and recovery procedures.
+- CA/key backups restore under dual control with verified audits.
 
-### 25.4. Tiêu chí nghiệm thu
+### 25.4. Acceptance Criteria
 
-Thiết kế được xem là sẵn sàng khi:
+The design is considered ready when:
 
-1. Tất cả certificate production có owner, purpose, expiry và deployment target.
-2. CA hierarchy và certificate profile được phê duyệt.
-3. Private key được tạo/lưu theo policy và không xuất hiện trong log hoặc repository.
-4. Enrollment xác minh danh tính và SAN.
-5. Renewal hoàn tất trước expiry với đủ thời gian dự phòng.
-6. Tất cả endpoint được xác minh sau deployment.
-7. Revocation behavior được kiểm thử trên các client thực tế.
-8. Rotation và incident runbook đã được diễn tập.
-9. Audit trail có thể truy vấn theo certificate ID, serial, fingerprint, principal và thời gian.
-10. Không còn certificate production không có owner hoặc endpoint không được quản lý, trừ ngoại lệ có phê duyệt và thời hạn.
+1. All production certificates have an owner, purpose, expiry, and deployment targets.
+2. The CA hierarchy and certificate profiles are approved.
+3. Private keys are generated/stored per policy and never appear in logs or repositories.
+4. Enrollment verifies identities and SANs.
+5. Renewals complete prior to expiry with sufficient buffer.
+6. All endpoints are verified post-deployment.
+7. Revocation behavior is tested against real clients.
+8. Rotation and incident runbooks have been rehearsed.
+9. The audit trail is queryable by certificate ID, serial, fingerprint, principal, and timestamp.
+10. Zero ownerless production certificates or unmanaged endpoints remain, barring approved time-bound exceptions.
 
-## 26. Ví dụ policy certificate profile
+## 26. Certificate Profile Policy Example
 
-Một profile minh họa cho internal service TLS:
+An illustrative profile for internal service TLS:
 
 ~~~yaml
 profile:
@@ -556,44 +556,44 @@ profile:
     san_from_identity: true
 ~~~
 
-Đây là policy khái niệm, không phải cấu hình dùng trực tiếp cho một CA hoặc ACME client cụ thể. Cần ánh xạ sang certificate template, profile hoặc policy syntax của nền tảng được chọn. Thời hạn và thuật toán phải theo chuẩn hiện hành, khả năng tương thích và chính sách nội bộ.
+This is a conceptual policy, not a configuration ready for direct import into a specific CA or ACME client. Map it to the certificate template, profile, or policy syntax of the chosen platform. Lifetimes and algorithms must align with current standards, compatibility, and internal policies.
 
-## 27. Quyết định thiết kế và trade-off
+## 27. Design Decisions and Trade-Offs
 
-| Quyết định | Phương án đề xuất | Trade-off cần chấp nhận |
+| Decision | Recommended Approach | Accepted Trade-off |
 |---|---|---|
-| CA hierarchy | Offline root và issuing CA tách theo trust domain | Tăng vận hành nhưng giới hạn blast radius |
-| Enrollment | Tự động cho workload, approval cho trường hợp đặc biệt | Cần quản lý identity và automation credential |
-| Private key | Tạo tại consumer/HSM, non-exportable khi khả thi | Có thể tăng độ phức tạp tích hợp và recovery |
-| Renewal | Tự động, bắt đầu sớm, có retry và alert | Cần inventory chính xác và quản lý quota CA |
-| Key rotation | Tạo key pair mới theo profile hoặc risk trigger | Cần phối hợp endpoint và trust cache |
-| Revocation | CRL/OCSP theo khả năng client, kết hợp emergency controls | Client behavior khác nhau, cần kiểm thử thực tế |
-| Deployment | Versioned secret và rolling rollout | Cần theo dõi trạng thái từng node |
-| Audit | Tập trung ở vùng riêng và bảo vệ toàn vẹn | Tăng chi phí lưu trữ và vận hành |
+| CA hierarchy | Offline root and issuing CAs split by trust domain | More operational work, but bounds blast radius |
+| Enrollment | Automated for workloads, approval-gated for special cases | Requires managing identities and automation credentials |
+| Private keys | Generated at consumer/HSM, non-exportable where feasible | Can raise integration and recovery complexity |
+| Renewal | Automated, early start, with retries and alerts | Requires accurate inventory and CA quota management |
+| Key rotation | Generate new key pairs per profile or risk trigger | Requires coordinating endpoints and trust caches |
+| Revocation | CRL/OCSP per client capability, paired with emergency controls | Client behavior varies; requires real-world testing |
+| Deployment | Versioned secrets and rolling rollouts | Requires tracking per-node status |
+| Auditing | Centralized in a separate integrity-protected domain | Increases storage and operational costs |
 
-Không có một cấu hình duy nhất phù hợp mọi môi trường. Thiết kế cần cân bằng mức bảo vệ, khả năng tương thích, độ sẵn sàng, chi phí và năng lực vận hành của tổ chức.
+No single configuration suits every environment. The design must balance protection strength, compatibility, availability, cost, and organizational operational capacity.
 
-## 28. Checklist thiết kế certificate lifecycle
+## 28. Certificate Lifecycle Design Checklist
 
-- [ ] Đã phân loại public, internal, mTLS, device và certificate đặc biệt.
-- [ ] Có PKI hierarchy, trust boundary và owner cho từng CA.
-- [ ] Root CA được bảo vệ riêng; issuing CA key nằm trong ranh giới bảo vệ phù hợp.
-- [ ] Mỗi certificate profile xác định SAN, EKU, Key Usage, algorithm và validity.
-- [ ] Enrollment xác minh workload/user identity và quyền yêu cầu SAN.
-- [ ] Private key được tạo an toàn, tách khỏi CSR và không gửi đến CA.
-- [ ] Certificate được validate chain, SAN, key match và thời hạn trước deployment.
-- [ ] Inventory có serial, fingerprint, issuer, owner, expiry và deployment target.
-- [ ] Renewal tự động có khoảng đệm, idempotency, retry và jitter.
-- [ ] Rotation xác định rõ có thay private key hay không.
-- [ ] Deployment có rolling/canary và kiểm tra fingerprint ở endpoint.
-- [ ] Revocation behavior được kiểm thử với client thực tế.
-- [ ] Decommission thu hồi identity, certificate và quyền truy cập key.
-- [ ] RBAC tách CA administration, RA, operator, workload và auditor.
-- [ ] Audit và monitoring theo dõi issuance, renewal, rotation, revocation và CA activity.
-- [ ] Có runbook cho leaf key compromise và CA compromise.
-- [ ] Backup/restore CA key và trust migration được diễn tập.
-- [ ] Có test cho lỗi CA, DNS, HSM, secret store, node offline và rollout.
+- [ ] Public, internal, mTLS, device, and special certificates classified.
+- [ ] PKI hierarchy, trust boundaries, and owners defined for each CA.
+- [ ] Root CA protected separately; issuing CA keys inside appropriate protection boundaries.
+- [ ] Each certificate profile defines SANs, EKU, Key Usage, algorithm, and validity.
+- [ ] Enrollment verifies workload/user identity and SAN authorization.
+- [ ] Private keys generated securely, separated from CSRs, and never sent to CAs.
+- [ ] Certificates validated for chain, SANs, key match, and validity before deployment.
+- [ ] Inventory captures serial, fingerprint, issuer, owner, expiry, and deployment targets.
+- [ ] Automated renewal includes buffers, idempotency, retries, and jitter.
+- [ ] Rotation explicitly specifies whether private keys are replaced.
+- [ ] Deployments use rolling/canary rollouts and verify live endpoint fingerprints.
+- [ ] Revocation behavior tested with real clients.
+- [ ] Decommissioning revokes identities, certificates, and key access permissions.
+- [ ] RBAC separates CA administration, RA, operators, workloads, and auditors.
+- [ ] Auditing and monitoring track issuance, renewal, rotation, revocation, and CA activity.
+- [ ] Runbooks exist for leaf key compromise and CA compromise.
+- [ ] CA key backup/restore and trust migrations are rehearsed.
+- [ ] Tests cover CA, DNS, HSM, secret store failures, offline nodes, and rollouts.
 
-## Kết luận
+## Conclusion
 
-Thiết kế certificate lifecycle cần quản lý đồng thời danh tính, chứng thư, private key, CA, endpoint và quy trình vận hành. Một kiến trúc tốt có PKI hierarchy và trust boundary rõ ràng, certificate profile giới hạn đúng SAN và mục đích, enrollment xác minh danh tính, private key được bảo vệ trong KMS/HSM hoặc key provider phù hợp, cùng inventory có owner và endpoint đầy đủ. Renewal, rotation, revocation và decommission phải là các trạng thái được điều phối và xác minh đến tận consumer. Monitoring, audit, test và incident runbook giúp phát hiện certificate bất thường, xử lý compromise và khôi phục dịch vụ. Khi mọi bước được liên kết bằng metadata và bằng chứng, chứng thư không còn là file cấu hình được gia hạn thủ công mà trở thành tài sản có vòng đời được quản trị xuyên suốt.
+Certificate lifecycle design must simultaneously manage identities, certificates, private keys, CAs, endpoints, and operational processes. A sound architecture features a clear PKI hierarchy and trust boundaries, certificate profiles scoped to exact SANs and purposes, identity-verifying enrollment, private keys protected in KMS/HSM or suitable key providers, and a complete inventory with owners and endpoints. Renewal, rotation, revocation, and decommissioning must be orchestrated states verified all the way to consumers. Monitoring, auditing, testing, and incident runbooks detect anomalous certificates, contain compromises, and restore services. When every step is linked by metadata and evidence, certificates stop being manually renewed config files and become governed assets across their entire lifecycle.

@@ -1,94 +1,94 @@
-# Refresh token — Gia hạn quyền truy cập an toàn
+# Refresh Token — Securely Extending Access
 
-**Refresh token** là credential do authorization server cấp cho OAuth client để client có thể yêu cầu access token mới sau khi access token hiện tại hết hạn hoặc không còn phù hợp. Refresh token thường có thời hạn dài hơn access token và chỉ được gửi tới **token endpoint** của authorization server đã phát hành nó. Resource server/API không được dùng refresh token để xác thực request nghiệp vụ.
+A **refresh token** is a credential issued by an authorization server to an OAuth client so the client can request a new access token after the current access token expires or is no longer suitable. Refresh tokens usually have a longer lifetime than access tokens and must only be sent to the **token endpoint** of the authorization server that issued them. Resource servers/APIs must never use refresh tokens to authenticate business requests.
 
-Trong hệ thống authentication, refresh token duy trì quyền truy cập mà không buộc người dùng nhập lại mật khẩu hoặc thực hiện passkey/MFA ở mọi request. Đổi lại, refresh token trở thành credential có giá trị cao: nếu bị đánh cắp, attacker có thể liên tục xin access token mới trong phạm vi grant cho đến khi token hết hạn, bị thu hồi hoặc bị phát hiện reuse. Vì vậy cần quản lý vòng đời, lưu trữ, rotation, ràng buộc client, giới hạn scope, phát hiện tái sử dụng và logout một cách nhất quán.
+In authentication systems, refresh tokens sustain access without forcing users to re-enter passwords or repeat passkey/MFA prompts on every request. In return, refresh tokens become high-value credentials: if stolen, an attacker can continuously obtain new access tokens within the grant scope until the token expires, is revoked, or triggers reuse detection. Therefore, lifecycle management, storage, rotation, client binding, scope limits, reuse detection, and logout must be handled consistently.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt access token, refresh token, ID token và session cookie.
-2. Mô tả vai trò của authorization server, OAuth client và resource server trong refresh grant.
-3. Thiết kế thời hạn, scope, audience/resource, client binding và điều kiện cấp refresh token.
-4. Triển khai refresh token rotation, token family và phát hiện reuse.
-5. Xử lý request refresh đồng thời, retry, timeout và lỗi mạng mà không vô tình làm mất phiên hợp lệ.
-6. Bảo vệ refresh token ở web, mobile, backend và workload.
-7. Thu hồi token khi logout, đổi credential, mất thiết bị, nghi ngờ compromise hoặc thay đổi quyền.
-8. Viết threat model và bộ kiểm thử cho token theft, replay, rotation race, downgrade và revocation.
+1. Distinguish access tokens, refresh tokens, ID tokens, and session cookies.
+2. Describe the roles of the authorization server, OAuth client, and resource server in the refresh grant.
+3. Design lifetimes, scopes, audience/resource constraints, client binding, and issuance conditions for refresh tokens.
+4. Implement refresh token rotation, token families, and reuse detection.
+5. Handle concurrent refresh requests, retries, timeouts, and network errors without inadvertently breaking legitimate sessions.
+6. Protect refresh tokens across web, mobile, backend, and workload environments.
+7. Revoke tokens on logout, credential changes, lost devices, suspected compromise, or permission changes.
+8. Write a threat model and test suite for token theft, replay, rotation races, downgrades, and revocation.
 
-## 2. Access token và refresh token khác nhau thế nào?
+## 2. How Do Access Tokens and Refresh Tokens Differ?
 
-| Thuộc tính | Access token | Refresh token |
+| Attribute | Access token | Refresh token |
 | --- | --- | --- |
-| Mục đích | Gọi resource server/API để truy cập tài nguyên | Xin access token mới tại authorization server |
-| Bên nhận | API/resource server có audience phù hợp | Token endpoint của authorization server đã phát hành |
-| Thời hạn | Thường ngắn | Thường dài hơn, có giới hạn inactivity/absolute expiry theo policy |
-| Nội dung/quyền | Có thể mang scope, audience, subject, expiry và claims cần thiết | Thường là opaque secret tham chiếu tới grant/session; không cần mang quyền API trực tiếp |
-| Mức độ nhạy cảm | Cao; bearer access token bị lộ có thể bị dùng tới khi hết hạn/thu hồi | Rất cao; có thể tạo ra nhiều access token mới |
-| Rotation | Có thể cấp token mới theo mỗi lần refresh | Có thể xoay mỗi lần sử dụng để phát hiện reuse |
-| Nơi sử dụng | Gửi tới API/resource server | Chỉ gửi tới token endpoint được phép |
+| Purpose | Call resource servers/APIs to access resources | Obtain new access tokens at the authorization server |
+| Recipient | API/resource server with matching audience | Token endpoint of the issuing authorization server |
+| Lifetime | Usually short | Usually longer, with inactivity/absolute expiry limits per policy |
+| Contents/permissions | May carry scope, audience, subject, expiry, and necessary claims | Usually an opaque secret referencing the grant/session; need not carry API permissions directly |
+| Sensitivity | High; a leaked bearer access token can be used until expiry/revocation | Very high; can generate many new access tokens |
+| Rotation | New tokens can be issued per refresh | Can be rotated on every use to detect reuse |
+| Usage location | Sent to APIs/resource servers | Sent only to the allowed token endpoint |
 
-**ID token** trong OpenID Connect (OIDC) có mục đích khác: nó mang khẳng định về sự kiện xác thực và subject tới OIDC client. ID token không phải access token để gọi API và cũng không phải refresh token. Không dùng ID token hoặc refresh token thay cho session cookie tùy tiện.
+An **ID token** in OpenID Connect (OIDC) has a different purpose: it conveys assertions about the authentication event and subject to the OIDC client. An ID token is neither an access token for calling APIs nor a refresh token. Never arbitrarily substitute ID tokens or refresh tokens for session cookies.
 
-Refresh token thường là chuỗi opaque ngẫu nhiên được authorization server tra cứu ở phía server. Một số hệ thống có thể dùng token tự chứa, nhưng chữ ký JWT hợp lệ không tự giải quyết được rotation, phát hiện reuse, ràng buộc grant và thu hồi tức thời. Nếu cần các thuộc tính đó, vẫn phải có trạng thái server-side hoặc cơ chế tương đương.
+Refresh tokens are commonly random opaque strings looked up server-side by the authorization server. Some systems may use self-contained tokens, yet a valid JWT signature alone does not solve rotation, reuse detection, grant binding, and immediate revocation. If those properties are required, server-side state or an equivalent mechanism is still necessary.
 
-## 3. Thành phần và ranh giới tin cậy
+## 3. Components and Trust Boundaries
 
-| Thành phần | Vai trò | Trách nhiệm |
+| Component | Role | Responsibilities |
 | --- | --- | --- |
-| **Resource owner / người dùng** | Cấp quyền truy cập hoặc đăng nhập qua authorization server | Quản lý tài khoản và có thể thu hồi consent/session theo chính sách. |
-| **OAuth client** | Ứng dụng yêu cầu access token và lưu refresh token | Bảo vệ token, xác thực client nếu là confidential client, chỉ refresh đúng grant. |
-| **Authorization server** | Phát hành, xoay vòng, kiểm tra và thu hồi token | Kiểm soát client, grant, scope, thời hạn, token family và reuse detection. |
-| **Resource server/API** | Nhận access token để bảo vệ tài nguyên | Kiểm tra access token, audience, scope/permission và trạng thái theo policy; không nhận refresh token. |
-| **Client storage / device** | Nơi refresh token được giữ giữa các lần gọi | Cần bảo vệ khỏi XSS, malware, backup không an toàn, debug log và truy cập trái phép. |
+| **Resource owner / user** | Grants access or authenticates via the authorization server | Manages account and can revoke consent/sessions per policy. |
+| **OAuth client** | Application requesting access tokens and storing refresh tokens | Protects tokens, authenticates as confidential client if applicable, refreshes only authorized grants. |
+| **Authorization server** | Issues, rotates, validates, and revokes tokens | Enforces client, grant, scope, lifetime, token family, and reuse detection controls. |
+| **Resource server/API** | Accepts access tokens to protect resources | Verifies access tokens, audience, scope/permission, and state per policy; never accepts refresh tokens. |
+| **Client storage / device** | Where the refresh token is persisted between calls | Must be protected from XSS, malware, insecure backups, debug logs, and unauthorized access. |
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as OAuth Client
     participant AS as Authorization Server
     participant RS as Resource Server
-    U->>C: Đăng nhập và cấp quyền
+    U->>C: Log in and grant permission
     C->>AS: Authorization Code + PKCE
     AS-->>C: Access token + refresh token
-    C->>RS: Request với access token
+    C->>RS: Request with access token
     RS-->>C: Resource response
-    Note over C,AS: Khi access token hết hạn hoặc cần thay mới
-    C->>AS: Refresh grant với refresh token
-    AS->>AS: Kiểm tra client, grant, token và trạng thái
-    AS-->>C: Access token mới + refresh token mới (nếu rotation)
-    C->>RS: Request với access token mới
+    Note over C,AS: When access token expires or needs renewal
+    C->>AS: Refresh grant with refresh token
+    AS->>AS: Validate client, grant, token, and status
+    AS-->>C: New access token + new refresh token (if rotation enabled)
+    C->>RS: Request with new access token
     RS-->>C: Resource response
 ~~~
 
-Ranh giới quan trọng nhất là **client → authorization server** khi refresh. Client phải gửi token tới đúng issuer/token endpoint; không gửi qua resource server hoặc URL tùy ý. Authorization server chỉ cấp token mới khi refresh token hợp lệ, còn hiệu lực, gắn với đúng client/grant và đáp ứng policy.
+The most critical boundary is **client → authorization server** during refresh. The client must send the token only to the exact issuer/token endpoint; never route it through a resource server or arbitrary URLs. The authorization server issues new tokens only when the refresh token is valid, unexpired, bound to the right client/grant, and satisfies policy.
 
-## 4. Khi nào cấp refresh token?
+## 4. When Should Refresh Tokens Be Issued?
 
-Refresh token thường được cấp trong luồng authorization phù hợp sau khi người dùng hoặc chính sách đã cho phép client truy cập. Trong OAuth 2.0 hiện đại, ứng dụng web/mobile thường dùng **Authorization Code Flow + PKCE**; không sử dụng Resource Owner Password Credentials grant cho ứng dụng mới. Implicit flow cũng không nên dùng cho ứng dụng mới theo hướng dẫn bảo mật hiện hành.
+Refresh tokens are usually issued during an appropriate authorization flow after the user or policy grants the client access. In modern OAuth 2.0, web/mobile applications typically use **Authorization Code Flow + PKCE**; do not use the Resource Owner Password Credentials grant for new applications. Implicit flow should also not be used for new applications per current security guidance.
 
-Refresh token có thể được cấp khi:
-- Client cần duy trì quyền truy cập lâu hơn tuổi thọ của access token.
-- Người dùng đã cấp consent/grant phù hợp.
-- Client và authorization server có cơ chế bảo vệ refresh token tương ứng với loại client.
-- Scope/resource được cấp rõ ràng và có thể giới hạn.
-- Chính sách session, inactivity và absolute lifetime được xác định.
+A refresh token may be issued when:
+- The client needs to maintain access longer than the access token's lifetime.
+- The user has granted appropriate consent/authorization.
+- Both client and authorization server have refresh token protections suited to the client type.
+- Granted scopes/resources are explicit and bounded.
+- Session policies, inactivity timeouts, and absolute lifetimes are defined.
 
-Không phải mọi client đều cần refresh token. Một client có thể yêu cầu người dùng đăng nhập lại khi access token hết hạn, đặc biệt nếu dữ liệu nhạy cảm hoặc thời gian truy cập cần ngắn. Cấp refresh token cho một ứng dụng chỉ để tránh mọi tương tác người dùng có thể làm tăng đáng kể hậu quả khi thiết bị bị chiếm.
+Not every client needs a refresh token. A client can require the user to log in again when the access token expires, especially if data is sensitive or access windows should remain short. Issuing refresh tokens merely to avoid all user interaction can dramatically increase impact if a device is compromised.
 
-### 4.1. Confidential client và public client
+### 4.1. Confidential Clients and Public Clients
 
-| Loại client | Ví dụ | Kiểm soát cần có |
+| Client type | Examples | Required controls |
 | --- | --- | --- |
-| **Confidential client** | Backend web app có thể giữ client credential an toàn | Client authentication tại token endpoint, bảo vệ refresh token server-side, rotation/reuse detection và giới hạn grant. |
-| **Public client** | SPA chạy trong browser, mobile app, desktop app không thể giữ client secret bí mật | Không nhúng client secret; dùng PKCE cho authorization code; bảo vệ refresh token bằng rotation hoặc sender-constraining theo yêu cầu hiện hành. |
+| **Confidential client** | Backend web app capable of keeping client credentials secret | Client authentication at the token endpoint, server-side refresh token protection, rotation/reuse detection, and grant restrictions. |
+| **Public client** | Browser-based SPA, mobile app, desktop app unable to keep a client secret confidential | Never embed client secrets; use PKCE for authorization code; protect refresh tokens with rotation or sender-constraining per current standards. |
 
-Một client secret được nhúng trong JavaScript hoặc mobile binary không còn là bí mật đáng tin. Không dùng nó như bằng chứng xác thực client mạnh. Với public clients, RFC 9700 yêu cầu biện pháp phát hiện replay phù hợp cho refresh token, như rotation hoặc sender-constrained refresh token.
+A client secret embedded in JavaScript or a mobile binary is no longer a trustworthy secret. Never rely on it as strong client authentication. For public clients, RFC 9700 requires suitable replay-detection mechanisms for refresh tokens, such as rotation or sender-constrained refresh tokens.
 
-## 5. Refresh grant diễn ra như thế nào?
+## 5. How Does the Refresh Grant Work?
 
-Khi access token hết hạn, client gửi refresh token tới token endpoint. Một request minh họa theo OAuth 2.0:
+When an access token expires, the client sends the refresh token to the token endpoint. An illustrative OAuth 2.0 request:
 
 ~~~http
 POST /oauth/token HTTP/1.1
@@ -100,19 +100,19 @@ refresh_token=<refresh-token-value>&
 client_id=studyhub-web
 ~~~
 
-Với confidential client, request còn phải xác thực client theo phương thức đã đăng ký (ví dụ client authentication ở token endpoint). Với public client, không gửi client secret giả; authorization server áp policy phù hợp và kiểm tra ràng buộc client/token.
+For confidential clients, the request must also authenticate the client using its registered method (e.g., client authentication at the token endpoint). For public clients, do not send fake client secrets; the authorization server applies public client policies and verifies client/token bindings.
 
-Server kiểm tra:
-1. Token có tồn tại, đúng issuer và đúng loại refresh token không?
-2. Token còn hạn, chưa bị revoke, chưa bị tiêu thụ và grant vẫn active không?
-3. Token được cấp cho client này không? Client authentication/sender constraint có hợp lệ không?
-4. Người dùng, session và consent/grant có còn hợp lệ không?
-5. Scope/resource yêu cầu có nằm trong phạm vi đã được cấp không?
-6. Token family có dấu hiệu reuse, rotation bất thường hoặc compromise không?
+The server checks:
+1. Does the token exist, match the issuer, and have the refresh token type?
+2. Is the token unexpired, unrevoked, unconsumed, and is the grant still active?
+3. Was the token issued to this client? Is client authentication/sender constraint valid?
+4. Are the user, session, and consent/grant still valid?
+5. Are the requested scopes/resources within the originally granted bounds?
+6. Does the token family show signs of reuse, anomalous rotation, or compromise?
 
-Nếu hợp lệ, authorization server cấp access token mới. Khi rotation được bật, server đồng thời phát hành refresh token mới, vô hiệu refresh token cũ và lưu quan hệ giữa hai token trong cùng family. Client phải thay token cũ bằng token mới một cách an toàn.
+If valid, the authorization server issues a new access token. When rotation is enabled, the server simultaneously issues a new refresh token, invalidates the old refresh token, and records the lineage between the two tokens in the same family. The client must securely replace the old token with the new one.
 
-### 5.1. Sequence diagram có rotation
+### 5.1. Sequence Diagram with Rotation
 
 ~~~mermaid
 sequenceDiagram
@@ -120,43 +120,43 @@ sequenceDiagram
     participant AS as Authorization Server
     participant DB as Token Store
     C->>AS: refresh_token = R1
-    AS->>DB: Kiểm tra R1, client, grant và trạng thái
+    AS->>DB: Validate R1, client, grant, and status
     DB-->>AS: R1 active
-    AS->>DB: Atomic consume R1, tạo R2 trong cùng family
+    AS->>DB: Atomically consume R1, create R2 in same family
     DB-->>AS: Rotation committed
     AS-->>C: Access token A2 + refresh token R2
-    C->>C: Lưu R2 an toàn, loại R1 khỏi storage
-    Note over AS,DB: Nếu R1 được dùng lại sau khi đã rotate
-    C->>AS: Refresh với R1 cũ
-    AS->>DB: Phát hiện reuse của token đã tiêu thụ
-    AS->>DB: Revoke token family theo policy
-    AS-->>C: invalid_grant / yêu cầu xác thực lại
+    C->>C: Store R2 securely, remove R1 from storage
+    Note over AS,DB: If R1 is reused after rotation
+    C->>AS: Refresh with old R1
+    AS->>DB: Detect reuse of consumed token
+    AS->>DB: Revoke token family per policy
+    AS-->>C: invalid_grant / require re-authentication
 ~~~
 
-Rotation phải được thực hiện **nguyên tử**: không để hai request đồng thời cùng tiêu thụ một refresh token và tạo ra hai nhánh token hợp lệ ngoài dự kiến.
+Rotation must be performed **atomically**: two concurrent requests must never consume the same refresh token and produce two unexpected valid token branches.
 
-## 6. Refresh token rotation và token family
+## 6. Refresh Token Rotation and Token Families
 
-**Refresh token rotation** thay token hiện tại bằng token mới mỗi khi refresh thành công. Token cũ trở thành không hợp lệ. Authorization server lưu trạng thái và quan hệ lineage/family để phát hiện một token đã bị tiêu thụ nhưng xuất hiện lại.
+**Refresh token rotation** replaces the current token with a new one upon each successful refresh. The old token becomes invalid. The authorization server tracks state and lineage/family relationships to detect when a consumed token reappears.
 
-Ví dụ:
-- R1 được cấp ban đầu.
-- Client dùng R1 và nhận A2 + R2.
-- R1 được đánh dấu consumed/revoked; R2 active.
-- Nếu R1 xuất hiện lần nữa, server có thể suy ra token đã bị sao chép hoặc một client cũ đang dùng dữ liệu stale.
-- Vì server không luôn biết bên nào là attacker và bên nào là client hợp lệ, policy thường revoke **active token family** và yêu cầu authorization lại.
+Example:
+- R1 is initially issued.
+- The client uses R1 and receives A2 + R2.
+- R1 is marked consumed/revoked; R2 is active.
+- If R1 appears again, the server can infer the token was copied or an old client instance is sending stale data.
+- Because the server cannot always tell which party is the attacker and which is the legitimate client, policy typically revokes the **active token family** and requires re-authorization.
 
-Token family là nhóm refresh token thuộc cùng một grant/session lineage. Việc revoke family ngăn các token kế tiếp tiếp tục được dùng sau khi phát hiện reuse.
+A token family is the group of refresh tokens belonging to the same grant/session lineage. Revoking the family prevents subsequent tokens from continuing to work once reuse is detected.
 
-### 6.1. Tại sao reuse detection quan trọng?
+### 6.1. Why Is Reuse Detection Important?
 
-Nếu refresh token chỉ là bearer secret sống lâu và không rotate, attacker có thể sử dụng nó nhiều lần cho tới khi hết hạn hoặc bị revoke. Rotation làm cho token cũ chỉ được sử dụng một lần. Nếu token cũ bị dùng lại, server có tín hiệu replay và có thể chặn toàn bộ chuỗi refresh.
+If a refresh token is just a long-lived bearer secret without rotation, an attacker can use it repeatedly until it expires or is revoked. Rotation makes each token single-use. If an old token is reused, the server gets a replay signal and can block the entire refresh chain.
 
-Tuy nhiên, reuse không luôn chứng minh có attacker: request đồng thời, retry sau timeout hoặc client lưu token mới không thành công cũng có thể làm token cũ xuất hiện lại. Vì vậy client phải quản lý refresh một cách có phối hợp, còn server phải thiết kế trạng thái và lỗi rõ ràng.
+However, reuse does not always prove an attacker is present: concurrent requests, retries after timeouts, or a client failing to persist the new token can also cause an old token to reappear. Clients must therefore coordinate refreshes properly, while servers must design clear state transitions and error handling.
 
-### 6.2. Atomic rotation
+### 6.2. Atomic Rotation
 
-Server cần thực hiện logic gần với compare-and-swap/transaction:
+The server needs logic close to compare-and-swap/transactions:
 
 ~~~text
 rotate(refreshToken, client):
@@ -187,129 +187,129 @@ rotate(refreshToken, client):
     return new access token and new refresh token
 ~~~
 
-Pseudocode minh họa các bất biến. Việc so khớp token, khóa dòng, cập nhật family và ghi audit phải được thiết kế để hai request đồng thời không thể cùng thắng. Không giữ transaction database mở trong lúc gọi dịch vụ ngoài không cần thiết.
+This pseudocode illustrates the invariants. Token matching, row locking, family updates, and audit logging must be designed so two concurrent requests cannot both win. Avoid holding database transactions open while making unnecessary external service calls.
 
-### 6.3. Race condition và refresh đồng thời
+### 6.3. Race Conditions and Concurrent Refreshes
 
-Một số client có nhiều request cùng phát hiện access token hết hạn và cùng gọi refresh. Nếu cả hai gửi R1:
-- Request thứ nhất rotate R1 thành R2.
-- Request thứ hai có thể bị coi là reuse và khiến family bị revoke.
-- Nếu response thứ nhất bị mất hoặc client không lưu R2, client có thể chỉ còn R1 đã bị tiêu thụ.
+Some clients have multiple requests that simultaneously notice the access token has expired and all call refresh. If both send R1:
+- The first request rotates R1 to R2.
+- The second request may be treated as reuse, causing the family to be revoked.
+- If the first response is lost or the client fails to save R2, the client may be left holding only the already-consumed R1.
 
-Biện pháp phía client:
-- Dùng **single-flight refresh**: chỉ một refresh request được thực hiện cho mỗi session/token tại một thời điểm.
-- Các request khác chờ kết quả và dùng access token mới.
-- Cập nhật token store nguyên tử trước khi giải phóng các request đang chờ.
-- Không tự retry vô hạn bằng refresh token cũ sau timeout.
-- Nếu response mất sau khi server đã rotate, áp dụng recovery/re-auth theo policy; không giả định server có thể phát lại token mới nếu không có cơ chế idempotency an toàn.
+Client-side measures:
+- Use **single-flight refresh**: execute only one refresh request per session/token at a time.
+- Have other requests wait for the result and use the new access token.
+- Update the token store atomically before releasing waiting requests.
+- Do not blindly retry indefinitely with the old refresh token after a timeout.
+- If a response is lost after server rotation, apply recovery/re-auth per policy; do not assume the server can replay the new token without a safe idempotency mechanism.
 
-Biện pháp phía server:
-- Rotation atomic và có token family.
-- Có telemetry phân biệt reuse, duplicate request và lỗi vận hành nếu có đủ tín hiệu.
-- Nếu thiết kế grace window hoặc idempotency, phải ràng buộc chặt với client, sender key, request ID và thời gian; tránh tạo cơ hội dùng lại token cũ cho attacker.
-- Không dùng grace period rộng như cách chữa mặc định cho race condition.
+Server-side measures:
+- Atomic rotation with token families.
+- Telemetry distinguishing reuse, duplicate requests, and operational errors when sufficient signals exist.
+- If designing a grace window or idempotency, bind it tightly to client, sender key, request ID, and time; avoid creating a replay window for attackers.
+- Never use a broad grace period as a default fix for race conditions.
 
-## 7. Lưu trữ refresh token an toàn
+## 7. Secure Refresh Token Storage
 
-Refresh token có giá trị cao vì có thể tạo access token mới. Cách lưu phụ thuộc loại client.
+Refresh tokens are high-value because they mint new access tokens. Storage depends on client type.
 
-| Môi trường | Hướng lưu trữ | Rủi ro cần xử lý |
+| Environment | Storage approach | Risks to mitigate |
 | --- | --- | --- |
-| Backend web app/BFF | Server-side session/token store hoặc secret store được bảo vệ | Database dump, log, quyền vận hành, backup, server compromise. |
-| SPA trong browser | Ưu tiên Backend-for-Frontend (BFF) để giữ refresh token phía server; nếu kiến trúc browser-only, đánh giá kỹ rotation/sender constraint và nguy cơ XSS | JavaScript có thể đọc localStorage/sessionStorage; XSS có thể đánh cắp token hoặc thực hiện refresh thay người dùng. |
-| Mobile app | Secure storage do hệ điều hành cung cấp (Keychain/Keystore hoặc tương đương), bảo vệ thiết bị và backup | Root/jailbreak, malware, backup/restore, thiết bị bị mất. |
-| Desktop app | OS credential vault/keychain hoặc cơ chế lưu secret phù hợp nền tảng | Token trong file cấu hình, profile, crash dump và process memory. |
-| Service-to-service | Secret manager, workload identity hoặc cơ chế OAuth client phù hợp | Shared secret, quyền rộng, rotation và quản lý vòng đời workload. |
+| Backend web app/BFF | Protected server-side session/token store or secret store | Database dumps, logs, operational privileges, backups, server compromise. |
+| Browser SPA | Prefer a Backend-for-Frontend (BFF) to keep refresh tokens server-side; if browser-only, rigorously evaluate rotation/sender constraints and XSS risks | JavaScript can read `localStorage`/`sessionStorage`; XSS can steal tokens or perform refreshes on the user's behalf. |
+| Mobile app | OS-provided secure storage (Keychain/Keystore or equivalent), device and backup protection | Root/jailbreak, malware, backup/restore, lost devices. |
+| Desktop app | OS credential vault/keychain or platform-appropriate secret storage | Tokens in config files, profiles, crash dumps, and process memory. |
+| Service-to-service | Secret manager, workload identity, or appropriate OAuth client mechanisms | Shared secrets, broad permissions, rotation, and workload lifecycle management. |
 
-### 7.1. Browser và cookie
+### 7.1. Browsers and Cookies
 
-Không lưu refresh token dài hạn trong localStorage nếu có thể tránh. JavaScript chạy cùng origin có thể đọc localStorage; XSS có thể lấy token và gửi ra ngoài. Một BFF giữ refresh token ở server và cấp cookie session cho browser thường giảm việc browser trực tiếp giữ refresh token.
+Avoid storing long-lived refresh tokens in `localStorage` whenever possible. Same-origin JavaScript can read `localStorage`; XSS can exfiltrate the token. A BFF keeping refresh tokens server-side and issuing session cookies to the browser generally reduces browser exposure to refresh tokens.
 
-Nếu dùng cookie:
-- Đặt Secure, HttpOnly, SameSite phù hợp.
-- Có CSRF protection cho các request làm thay đổi trạng thái hoặc dùng cookie phiên.
-- Không đưa refresh token vào URL.
-- Giới hạn cookie theo host/path và thời hạn cần thiết.
-- Chống XSS; HttpOnly ngăn đọc cookie nhưng script độc hại vẫn có thể gọi request dưới phiên nạn nhân.
+If using cookies:
+- Set `Secure`, `HttpOnly`, and appropriate `SameSite` attributes.
+- Apply CSRF protection for state-changing requests or session-cookie endpoints.
+- Never put refresh tokens in URLs.
+- Scope cookies by host/path and necessary lifetime.
+- Defend against XSS; `HttpOnly` prevents reading cookies, but malicious scripts can still issue requests under the victim's session.
 
-Cookie bảo vệ token khi lưu và truyền theo một số điều kiện, nhưng không tự giải quyết mọi tấn công. BFF cũng cần kiểm tra session, authorization, logout và thu hồi token ở backend.
+Cookies protect tokens during storage and transmission under certain conditions, but do not automatically stop every attack. A BFF still needs proper session checks, authorization, logout, and backend token revocation.
 
-### 7.2. Không log hoặc telemetry refresh token
+### 7.2. Never Log or Send Refresh Tokens to Telemetry
 
-Không ghi refresh token vào access log, application log, trace, crash report, analytics, exception hoặc metrics label. Redact header/body token ở proxy, APM và công cụ hỗ trợ. Log token ID/family ID đã chuẩn hóa nếu cần điều tra, không log giá trị bí mật.
+Never write refresh tokens to access logs, application logs, traces, crash reports, analytics, exceptions, or metrics labels. Redact token headers/bodies at proxies, APMs, and support tools. Log normalized token IDs/family IDs when needed for investigation, never the secret value.
 
-## 8. Thời hạn, inactivity và phạm vi grant
+## 8. Lifetimes, Inactivity, and Grant Scope
 
-Refresh token thường có thời hạn dài hơn access token, nhưng không nên tồn tại vô thời hạn. Policy có thể bao gồm:
+Refresh tokens usually outlive access tokens, but should not live indefinitely. Policies may include:
 
-- **Absolute lifetime:** thời điểm tối đa từ lúc cấp token/grant, sau đó phải xác thực/ủy quyền lại.
-- **Idle/inactivity timeout:** thu hồi nếu không được sử dụng trong một khoảng thời gian.
-- **Rotation lifetime:** token cũ hết hiệu lực sau mỗi lần sử dụng; family có thể có thời hạn tổng thể.
-- **Grant/session status:** consent bị thu hồi, account bị khóa hoặc session bị chấm dứt thì refresh token không còn hợp lệ.
-- **Risk policy:** hoạt động bất thường, thiết bị bị mất hoặc credential bị đổi có thể dẫn tới revoke.
-- **Scope/resource restriction:** access token mới không được mở rộng quyền vượt grant ban đầu.
+- **Absolute lifetime:** maximum duration from token/grant issuance, after which re-authentication/re-authorization is required.
+- **Idle/inactivity timeout:** revoke if unused for a specified period.
+- **Rotation lifetime:** old tokens become invalid after each use; the family itself can have an overall lifetime.
+- **Grant/session status:** if consent is revoked, the account is locked, or the session ends, refresh tokens become invalid.
+- **Risk policy:** anomalous activity, lost devices, or credential changes can trigger revocation.
+- **Scope/resource restriction:** new access tokens must not expand permissions beyond the original grant.
 
-Khi client gửi scope mới trong refresh request, authorization server không được cấp rộng hơn quyền đã được người dùng/authorization grant chấp thuận; nếu scope được gửi, nó phải nằm trong phạm vi được phép theo OAuth. Một refresh token không phải cơ chế xin quyền mới vô hạn.
+When a client sends a scope parameter in a refresh request, the authorization server must not grant broader permissions than approved by the user/authorization grant; any requested scope must stay within the OAuth-allowed bounds. A refresh token is not a mechanism to request unlimited new permissions.
 
-### 8.1. Token không thay thế quyền nghiệp vụ
+### 8.1. Tokens Do Not Replace Business Authorization
 
-Refresh token chỉ giúp xin access token mới. Resource server vẫn phải kiểm tra access token có đúng issuer, audience, thời hạn, scope và các ràng buộc cần thiết. Sau đó API còn phải kiểm tra quyền đối với resource/tenant và hành động cụ thể. Không suy ra “có refresh token” đồng nghĩa với “được quyền làm mọi việc”.
+A refresh token only helps obtain new access tokens. The resource server must still validate that the access token matches the issuer, audience, expiration, scope, and required constraints. Then the API must check permissions on the specific resource/tenant and action. Never infer "has refresh token" means "allowed to do anything."
 
-## 9. Revocation, logout và thay đổi trạng thái tài khoản
+## 9. Revocation, Logout, and Account State Changes
 
-Refresh token có thể bị revoke khi:
-- Người dùng logout hoặc thu hồi consent.
-- Người dùng thay đổi mật khẩu, passkey hoặc phương thức MFA trong một sự cố cần chấm dứt phiên cũ.
-- Thiết bị bị mất hoặc bị nghi compromise.
-- Client bị gỡ bỏ, secret client bị lộ hoặc integration bị dừng.
-- Tài khoản bị khóa, xóa hoặc deprovisioned.
-- Token family có dấu hiệu reuse hoặc replay.
-- Grant/scope bị thay đổi hoặc hết hạn.
+Refresh tokens may be revoked when:
+- The user logs out or revokes consent.
+- The user changes password, passkey, or MFA methods in an event requiring old sessions to terminate.
+- A device is lost or suspected of compromise.
+- A client is uninstalled, a client secret leaks, or an integration is disabled.
+- An account is locked, deleted, or deprovisioned.
+- A token family exhibits signs of reuse or replay.
+- A grant/scope changes or expires.
 
-OAuth có **revocation endpoint** theo RFC 7009 để client yêu cầu thu hồi token. Authorization server cần áp dụng policy cho token và token liên quan. Một số hệ thống thu hồi refresh token family hoặc grant; access token tự chứa có thể tiếp tục hợp lệ đến khi hết hạn nếu resource server không kiểm tra trạng thái. Vì vậy hãy kết hợp access token ngắn hạn, introspection/revocation hoặc cơ chế session version/denylist khi yêu cầu thu hồi nhanh.
+OAuth defines a **revocation endpoint** per RFC 7009 for clients to request token revocation. The authorization server must apply policy to the token and related tokens. Some systems revoke the refresh token family or grant; self-contained access tokens may remain valid until expiration if resource servers do not check status. Therefore, combine short-lived access tokens, introspection/revocation, or session version/denylist mechanisms when fast revocation is needed.
 
-### 9.1. Local logout và federated logout
+### 9.1. Local Logout vs. Federated Logout
 
-Logout khỏi ứng dụng có thể:
-1. Xóa cookie/session local.
-2. Revoke refresh token hoặc grant phía authorization server.
-3. Revoke/expire refresh token family.
-4. Thu hồi access token nếu kiến trúc hỗ trợ.
-5. Điều phối logout với IdP khi ứng dụng dùng OIDC SSO.
+Logging out of an application may:
+1. Clear local cookies/sessions.
+2. Revoke the refresh token or grant at the authorization server.
+3. Revoke/expire the refresh token family.
+4. Revoke access tokens if supported by the architecture.
+5. Coordinate logout with the IdP when using OIDC SSO.
 
-Chỉ xóa cookie ở browser không bảo đảm refresh token phía server đã bị revoke. Ngược lại, revoke refresh token không nhất thiết kết thúc ngay mọi access token đã được phát hành. Cần xác định rõ phạm vi logout và thông báo đúng cho người dùng.
+Merely clearing browser cookies does not ensure server-side refresh tokens are revoked. Conversely, revoking a refresh token does not necessarily terminate all already-issued access tokens immediately. Define the exact logout scope and communicate it accurately to users.
 
-### 9.2. Đổi mật khẩu hoặc mất thiết bị
+### 9.2. Password Changes or Lost Devices
 
-Sau thay đổi credential nhạy cảm, authorization server có thể revoke refresh token/session cũ theo policy. Không phải mọi đổi mật khẩu đều bắt buộc chấm dứt mọi session trong mọi sản phẩm, nhưng hệ thống phải có quyết định rõ dựa trên rủi ro. Với báo mất thiết bị, revoke token family/refresh token gắn với thiết bị đó và xử lý access token còn hiệu lực.
+After sensitive credential changes, the authorization server can revoke old refresh tokens/sessions per policy. Not every password change strictly terminates every session in every product, but the system must make an explicit risk-based decision. For lost device reports, revoke the token family/refresh tokens associated with that device and handle any still-valid access tokens.
 
-## 10. Sender-constrained refresh token
+## 10. Sender-Constrained Refresh Tokens
 
-Bearer token có thể bị sử dụng bởi bất kỳ bên nào lấy được giá trị. **Sender-constrained token** bổ sung ràng buộc với một khóa hoặc client, khiến token chỉ có thể dùng khi request chứng minh sở hữu khóa tương ứng.
+Bearer tokens can be used by any party that obtains the value. **Sender-constrained tokens** add binding to a key or client, allowing the token to be used only when the request proves possession of the corresponding key.
 
-Hai cơ chế phổ biến:
-- **mTLS-bound token:** ràng buộc token với chứng chỉ client; request tới token/resource endpoint phải chứng minh sở hữu private key tương ứng.
-- **DPoP:** client ký một proof JWT gắn với HTTP method, URI, thời điểm, nonce (khi áp dụng) và key; server xác minh proof và ràng buộc token với public key thumbprint.
+Two common mechanisms:
+- **mTLS-bound token:** binds the token to a client certificate; requests to token/resource endpoints must prove possession of the corresponding private key.
+- **DPoP:** the client signs a proof JWT bound to HTTP method, URI, timestamp, nonce (when applicable), and key; the server verifies the proof and binds the token to the public key thumbprint.
 
-Sender-constraining có thể giảm tác động token bị sao chép, nhưng không làm token an toàn tuyệt đối: attacker có thể chiếm cả môi trường giữ private key, lạm dụng client đang hoạt động hoặc tấn công ứng dụng. Rotation/reuse detection và bảo vệ storage vẫn cần được đánh giá theo threat model.
+Sender-constraining reduces the impact of copied tokens, but does not make tokens invulnerable: attackers could compromise the environment holding the private key, abuse an active client, or attack the application. Rotation/reuse detection and storage protection must still be evaluated under the threat model.
 
-## 11. Lỗi refresh và cách xử lý
+## 11. Refresh Errors and Handling
 
-| Lỗi | Ý nghĩa thường gặp | Cách xử lý |
+| Error | Common meaning | Handling |
 | --- | --- | --- |
-| invalid_grant | Refresh token sai, hết hạn, revoked, đã dùng hoặc grant không còn hợp lệ | Dừng refresh với token đó; xóa token stale; yêu cầu authorization lại theo policy. |
-| invalid_client | Client authentication thất bại hoặc client không hợp lệ | Kiểm tra cấu hình client ở server; không retry vô hạn. |
-| unauthorized_client | Client không được phép dùng grant này | Kiểm tra registration và policy. |
-| invalid_scope | Scope yêu cầu không hợp lệ/vượt grant | Không tự mở rộng scope; yêu cầu consent/authorization phù hợp. |
-| temporarily_unavailable / lỗi mạng | Authorization server hoặc đường truyền tạm thời lỗi | Retry có backoff/jitter khi an toàn; không gửi lại token cũ một cách mù quáng sau khi chưa biết rotation đã commit hay chưa. |
-| Response timeout sau rotation | Server có thể đã tiêu thụ token cũ nhưng client chưa nhận token mới | Không lặp vô hạn; dùng single-flight, trạng thái client rõ ràng và yêu cầu authorization lại khi không thể phục hồi an toàn. |
-| Reuse detected | Token đã tiêu thụ được gửi lại | Revoke family theo policy, ghi audit và yêu cầu xác thực/ủy quyền lại. |
+| `invalid_grant` | Invalid, expired, revoked, already used refresh token, or invalid grant | Stop refreshing with that token; purge stale token; require re-authorization per policy. |
+| `invalid_client` | Client authentication failed or invalid client | Check server-side client config; do not retry indefinitely. |
+| `unauthorized_client` | Client is not permitted to use this grant | Check registration and policy. |
+| `invalid_scope` | Requested scope is invalid/exceeds grant | Do not expand scope; request appropriate consent/authorization. |
+| `temporarily_unavailable` / network error | Authorization server or network temporarily failing | Retry with backoff/jitter when safe; do not blindly resend old token if uncertain whether rotation committed. |
+| Response timeout after rotation | Server may have consumed old token while client missed new token | Do not loop endlessly; use single-flight, clear client state, and require re-authorization when safe recovery is impossible. |
+| Reuse detected | Consumed token was resent | Revoke family per policy, write audit log, and require re-authentication/re-authorization. |
 
-Không hiển thị raw token endpoint response hoặc token trong giao diện. Client cần phân biệt lỗi cần tương tác người dùng với lỗi tạm thời có thể retry. Retry phải có giới hạn, backoff và idempotency/rotation semantics rõ.
+Do not display raw token endpoint responses or tokens in the UI. Clients must distinguish errors requiring user interaction from transient errors safe to retry. Retries must have caps, backoff, and clear idempotency/rotation semantics.
 
-## 12. Pseudocode phía client và authorization server
+## 12. Client and Authorization Server Pseudocode
 
-### 12.1. Client: single-flight refresh
+### 12.1. Client: Single-Flight Refresh
 
 ~~~text
 getValidAccessToken():
@@ -343,9 +343,9 @@ getValidAccessToken():
         release refreshLock
 ~~~
 
-Pseudocode chỉ mô tả điều phối. Trong môi trường nhiều process/device, lock phải phù hợp với cách token store được chia sẻ; mutex trong một process không ngăn hai instance backend cùng refresh một token. Không ghi token vào log khi debug.
+This pseudocode only illustrates coordination. In multi-process/multi-device environments, locking must match how the token store is shared; an in-process mutex does not stop two backend instances from refreshing the same token simultaneously. Never log tokens while debugging.
 
-### 12.2. Authorization server: kiểm tra refresh grant
+### 12.2. Authorization Server: Refresh Grant Verification
 
 ~~~text
 handleRefreshGrant(request, authenticatedClient):
@@ -382,83 +382,83 @@ handleRefreshGrant(request, authenticatedClient):
     return accessToken + nextRefreshToken
 ~~~
 
-Đây là logic khái niệm. Trong triển khai, phải xác minh dữ liệu đầu vào, ràng buộc database, transaction và audit một cách rõ ràng. Token secret có thể được lưu dưới dạng verifier/hash; server không cần lưu token rõ để tra cứu.
+This is conceptual logic. In implementation, explicitly validate inputs, database constraints, transactions, and audit logging. Token secrets can be stored as verifiers/hashes; the server does not need to store plaintext tokens for lookup.
 
-## 13. Bài thực hành: thiết kế refresh token cho StudyHub
+## 13. Lab: Designing Refresh Tokens for StudyHub
 
-**Bối cảnh:** StudyHub có web app dùng BFF, mobile app và API. Access token có thời hạn ngắn; refresh token được cấp cho grant đọc tài liệu và hồ sơ. Giảng viên có thể truy cập dữ liệu điểm; quản trị viên có quyền nhạy cảm hơn. Ứng dụng hỗ trợ logout, thu hồi consent và đăng nhập passkey/MFA qua OIDC.
+**Context:** StudyHub has a web app using a BFF, a mobile app, and APIs. Access tokens are short-lived; refresh tokens are issued for grants reading course materials and profiles. Instructors can access grade data; admins hold more sensitive privileges. The app supports logout, consent revocation, and passkey/MFA login via OIDC.
 
-### 13.1. Quyết định thiết kế
+### 13.1. Design Decisions
 
-Hãy lập bảng policy cho:
-- Client type (confidential/public) và cách xác thực client.
-- Refresh token có được cấp không; grant và scope tương ứng.
-- Rotation bật ở đâu, token family lưu thế nào và reuse xử lý ra sao.
-- Absolute lifetime, inactivity timeout và thời gian access token.
-- Lưu token ở BFF, mobile secure storage và browser.
-- Xử lý đồng thời, timeout sau rotation và retry.
-- Logout, đổi mật khẩu, mất thiết bị, deprovisioning và consent revocation.
-- Có cần sender-constrained token bằng DPoP hoặc mTLS không.
+Create a policy table covering:
+- Client type (confidential/public) and client authentication method.
+- Whether refresh tokens are issued; corresponding grants and scopes.
+- Where rotation is enabled, how token families are stored, and how reuse is handled.
+- Absolute lifetime, inactivity timeout, and access token lifetime.
+- Token storage in BFF, mobile secure storage, and browser.
+- Concurrency handling, post-rotation timeouts, and retries.
+- Logout, password changes, lost devices, deprovisioning, and consent revocation.
+- Whether sender-constrained tokens via DPoP or mTLS are needed.
 
-### 13.2. Bộ ca kiểm thử chấp nhận
+### 13.2. Acceptance Test Suite
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Refresh token hợp lệ, đúng client và grant | Cấp access token mới; rotation phát hành refresh token mới nếu policy bật. |
-| Refresh token hết hạn hoặc revoked | Trả lỗi phù hợp; không cấp access token. |
-| Refresh token của client A dùng tại client B | Bị từ chối. |
-| Refresh token gửi tới resource server | API từ chối; refresh token chỉ được gửi tới token endpoint. |
-| Refresh token cũ dùng lại sau rotation | Phát hiện reuse và revoke family theo policy. |
-| Hai request đồng thời refresh cùng token | Client single-flight; server atomic; không tạo hai nhánh token hợp lệ. |
-| Response timeout sau khi server đã rotate | Client không retry mù quáng bằng token cũ; xử lý trạng thái theo policy hoặc yêu cầu authorization lại. |
-| Scope refresh rộng hơn grant ban đầu | Bị từ chối hoặc chỉ cấp phạm vi không vượt grant. |
-| Client secret của public app được gửi | Không được xem là xác thực client đáng tin; áp policy public client. |
-| Logout local | Session local bị vô hiệu; refresh token/grant được revoke theo yêu cầu đã công bố. |
-| Mất thiết bị | Token family/phiên liên quan bị thu hồi; access token còn hiệu lực được xử lý theo policy. |
-| Tài khoản bị deprovisioned | Refresh grant không còn hợp lệ; không phát access token mới. |
-| Sender-constrained proof sai hoặc thiếu | Token endpoint từ chối. |
-| Refresh token xuất hiện trong log | Kiểm thử thất bại; hệ thống phải redact. |
-| Reuse bị phát hiện | Có audit event; người dùng được yêu cầu xác thực/ủy quyền lại. |
-| ID token được gửi như refresh token | Bị từ chối do sai loại token/grant. |
+| Valid refresh token, matching client and grant | Issues new access token; rotation issues new refresh token if policy enabled. |
+| Expired or revoked refresh token | Returns appropriate error; does not issue access token. |
+| Client A's refresh token used at Client B | Rejected. |
+| Refresh token sent to resource server | API rejects; refresh tokens must only go to token endpoint. |
+| Old refresh token reused after rotation | Reuse detected and family revoked per policy. |
+| Two concurrent requests refresh the same token | Client single-flight; server atomic; does not create two valid token branches. |
+| Response timeout after server rotated | Client does not blindly retry with old token; handles state per policy or requires re-authorization. |
+| Refresh scope broader than initial grant | Rejected or capped within original grant bounds. |
+| Client secret from public app sent | Not treated as trusted client authentication; public client policy applied. |
+| Local logout | Local session invalidated; refresh token/grant revoked per published requirements. |
+| Lost device | Associated token family/session revoked; still-valid access tokens handled per policy. |
+| Deprovisioned account | Refresh grant no longer valid; no new access tokens issued. |
+| Missing or invalid sender-constrained proof | Token endpoint rejects. |
+| Refresh token appears in logs | Test fails; system must redact. |
+| Reuse detected | Audit event recorded; user prompted to re-authenticate/re-authorize. |
+| ID token sent as refresh token | Rejected due to wrong token type/grant. |
 
-### 13.3. Câu hỏi tự đánh giá
+### 13.3. Self-Assessment Questions
 
-1. Vì sao refresh token có giá trị cao hơn access token trong nhiều kiến trúc?
-2. Refresh token có được gửi tới resource server không? Vì sao?
-3. Rotation và reuse detection hoạt động thế nào?
-4. Vì sao cần token family thay vì chỉ lưu token hiện tại?
-5. Điều gì xảy ra nếu hai request đồng thời cùng refresh một token?
-6. Vì sao timeout sau khi server rotate nguy hiểm cho retry?
-7. BFF giúp giảm rủi ro nào khi browser sử dụng refresh token?
-8. Logout khỏi ứng dụng có tự động thu hồi mọi access token không?
-9. Sender-constrained token khác bearer token ra sao?
-10. Vì sao một JWT refresh token có chữ ký hợp lệ vẫn cần trạng thái thu hồi/rotation trong nhiều hệ thống?
+1. Why are refresh tokens higher-value than access tokens in many architectures?
+2. Can refresh tokens be sent to resource servers? Why or why not?
+3. How do rotation and reuse detection work?
+4. Why is a token family needed rather than storing only the current token?
+5. What happens if two concurrent requests refresh the same token?
+6. Why is a timeout after server rotation dangerous for retries?
+7. What risks does a BFF mitigate when browsers use refresh tokens?
+8. Does logging out of an application automatically revoke all access tokens?
+9. How do sender-constrained tokens differ from bearer tokens?
+10. Why does a JWT refresh token with a valid signature still require revocation/rotation state in many systems?
 
-**Tiêu chí hoàn thành:** Người học có thể vẽ refresh grant, xác định đúng nơi token được gửi, giải thích token family và reuse detection, xử lý concurrency/timeout, bảo vệ token storage và chứng minh bằng test rằng token hết hạn, bị thu hồi hoặc bị replay không tạo access token mới.
+**Completion criteria:** Learners can diagram the refresh grant, identify where tokens must be sent, explain token families and reuse detection, handle concurrency/timeouts, protect token storage, and prove via tests that expired, revoked, or replayed tokens cannot mint new access tokens.
 
-## 14. Vận hành và giám sát
+## 14. Operations and Monitoring
 
-Các sự kiện nên theo dõi:
-- Refresh thành công/thất bại theo client, grant và token family ID.
-- Token family bị revoke và lý do (logout, reuse, account disabled, incident).
-- Tỷ lệ reuse detected và refresh failure bất thường.
-- Tần suất refresh, độ tuổi token và inactivity.
-- Request refresh đồng thời hoặc retry tăng đột biến.
-- Thiết bị/client mới dùng refresh token.
-- Thay đổi scope/consent, credential, MFA và trạng thái tài khoản.
-- Thời gian từ yêu cầu revoke tới khi access token không còn được chấp nhận theo thiết kế.
+Events to monitor:
+- Successful/failed refreshes by client, grant, and token family ID.
+- Revoked token families and reasons (logout, reuse, account disabled, incident).
+- Reuse detection rates and anomalous refresh failure spikes.
+- Refresh frequency, token age, and inactivity.
+- Spikes in concurrent refresh requests or retries.
+- New devices/clients using a refresh token.
+- Changes to scope/consent, credentials, MFA, and account state.
+- Elapsed time from revocation request until access tokens are no longer accepted per design.
 
-Audit chỉ lưu token ID/family ID đã chuẩn hóa, client ID, subject nội bộ, thời gian, kết quả và lý do. Không log refresh token, access token, ID token hoặc client secret. Hạn chế quyền truy cập log và thiết lập retention theo chính sách.
+Audit logs should record only normalized token IDs/family IDs, client ID, internal subject, timestamp, outcome, and reason. Never log refresh tokens, access tokens, ID tokens, or client secrets. Restrict log access and set retention per policy.
 
-Khi phát hiện reuse, có thể cần revoke family, đánh dấu phiên nghi ngờ, thông báo người dùng, yêu cầu authorization lại và điều tra nguồn lộ. Đội vận hành cần phân biệt token theft với lỗi concurrency/retry để giảm false positive, nhưng không được âm thầm chấp nhận token cũ vô thời hạn.
+When reuse is detected, it may be necessary to revoke the family, flag the suspicious session, notify the user, require re-authorization, and investigate the leak source. Operations teams should distinguish token theft from concurrency/retry bugs to minimize false positives, but must never silently accept old tokens indefinitely.
 
-## 15. Tài liệu nên đọc tiếp
+## 15. Further Reading
 
-- **RFC 6749 — OAuth 2.0 Authorization Framework**: refresh token grant và quy tắc scope.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: bảo vệ refresh token cho public client, rotation, sender-constraining và phát hiện replay.
-- **RFC 7009 — OAuth 2.0 Token Revocation**: thu hồi token.
-- **OpenID Connect Core**: phân biệt ID token, access token và refresh token trong OIDC.
-- **OAuth 2.0 Security Best Current Practice / OAuth browser-based apps guidance**: lưu trữ token và mô hình BFF.
-- **OWASP OAuth 2.0 Cheat Sheet và ASVS**: chuyển các yêu cầu thành kiểm soát và test.
+- **RFC 6749 — OAuth 2.0 Authorization Framework**: refresh token grant and scope rules.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: protecting refresh tokens for public clients, rotation, sender-constraining, and replay detection.
+- **RFC 7009 — OAuth 2.0 Token Revocation**: token revocation.
+- **OpenID Connect Core**: distinguishing ID tokens, access tokens, and refresh tokens in OIDC.
+- **OAuth 2.0 Security Best Current Practice / OAuth browser-based apps guidance**: token storage and BFF architecture.
+- **OWASP OAuth 2.0 Cheat Sheet and ASVS**: translating requirements into controls and tests.
 
-Khi triển khai thật, hãy xác định loại client, grant, token audience, scope, thời hạn, rotation semantics và cách thu hồi trước khi chọn thư viện. **Refresh token chỉ nên được chấp nhận tại authorization server, trong đúng grant và client đã được cấp; rotation hoàn tất khi token cũ không thể tiếp tục tạo access token và hành vi đó được kiểm chứng.**
+In production implementations, define client types, grants, token audiences, scopes, lifetimes, rotation semantics, and revocation mechanisms before picking libraries. **Refresh tokens should only be accepted at the authorization server, within the exact grant and client they were issued to; rotation is complete when old tokens can no longer mint access tokens and that behavior is verified.**

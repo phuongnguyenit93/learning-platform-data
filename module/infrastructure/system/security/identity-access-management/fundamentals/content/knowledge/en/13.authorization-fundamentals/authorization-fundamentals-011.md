@@ -1,169 +1,169 @@
-# Need to know — Chỉ truy cập thông tin cần thiết cho nhiệm vụ
+# Need to Know — Access Only Information Required for the Task
 
-## 1. Need to know giải quyết vấn đề gì?
+## 1. What problem does need to know solve?
 
-Một nhân viên hỗ trợ khách hàng có thể cần xem tình trạng đăng nhập của một người học để xử lý yêu cầu trợ giúp. Điều đó không có nghĩa nhân viên ấy cần xem mọi bài làm, lịch sử thanh toán hoặc nội dung trao đổi riêng của người học. Cùng một người, cùng một tài khoản đã xác thực, nhưng mỗi nhiệm vụ tạo ra một phạm vi thông tin cần thiết khác nhau.
+A customer support agent may need to view a learner's login status to resolve a help request. That does not mean the agent needs to view all submissions, payment history, or private messages of the learner. Same person, same authenticated account, yet each task creates a different required information scope.
 
-**Need to know** là nguyên tắc chỉ cho phép chủ thể tiếp cận thông tin khi việc tiếp cận đó cần thiết để thực hiện một nhiệm vụ hợp lệ đã được cho phép. Câu hỏi trung tâm là: **“Vì nhiệm vụ cụ thể nào mà chủ thể này cần biết thông tin này?”**
+**Need to know** is the principle of allowing a subject to access information only when that access is necessary to perform a valid, authorized task. The central question is: **“For which specific task does this subject need to know this information?”**
 
-Thuật ngữ có nguồn gốc sử dụng chặt chẽ trong quản lý thông tin chính thức và thông tin được phân loại. NIST Glossary mô tả việc xác định nhu cầu truy cập thông tin cụ thể để thực hiện nhiệm vụ được phép; định nghĩa cần được đọc trong đúng bối cảnh của tài liệu nguồn. Bài này vận dụng nguyên tắc đó vào thiết kế IAM của ứng dụng doanh nghiệp, không coi mọi hệ thống thương mại là một hệ thống quản lý thông tin mật. Tham khảo [NIST Glossary — need-to-know](https://csrc.nist.gov/glossary/term/need_to_know).
+The term originates with strict usage in formal information management and classified information. The NIST Glossary describes determining the need for access to specific information to perform authorized tasks; the definition must be read in the exact context of the source document. This lesson applies that principle to enterprise application IAM design rather than treating every commercial system as a classified-information system. Reference [NIST Glossary — need-to-know](https://csrc.nist.gov/glossary/term/need_to_know).
 
-Trong nền tảng quản lý danh tính và quyền truy cập, need to know nối kết ba phần thường bị tách rời: người đang truy cập là ai, nhiệm vụ hiện tại của họ là gì, và dữ liệu nào thực sự cần cho nhiệm vụ đó. Sự kết nối này giúp quyết định quyền đi xa hơn một câu kiểm tra “đã đăng nhập” hoặc “có role nhân viên”.
+In an identity and access management platform, need to know connects three parts often kept separate: who is accessing, what their current task is, and what data is truly needed for that task. Connecting them pushes permission decisions beyond checking “logged in” or “holds staff role.”
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Diễn đạt nhu cầu thông tin bằng chủ thể, nhiệm vụ, tài nguyên, thao tác và thời hạn.
-- Phân biệt need to know với least privilege, mức tin cậy danh tính và chức danh tổ chức.
-- Chuyển một yêu cầu nghiệp vụ thành điều kiện phân quyền ở cấp đối tượng và trường dữ liệu.
-- Nhận ra các đường truy cập phụ qua danh sách, export, tìm kiếm, workload và cache.
-- Thiết kế cấp quyền, kiểm toán và thu hồi sao cho nhu cầu đã hết thì khả năng truy cập cũng kết thúc theo yêu cầu đã đặt ra.
+- Express information needs by subject, task, resource, operation, and duration.
+- Distinguish need to know from least privilege, identity assurance level, and organizational title.
+- Translate a business requirement into object-level and field-level authorization conditions.
+- Spot secondary access paths via lists, exports, search, workloads, and caches.
+- Design granting, auditing, and revocation so access ends per requirements once the need ends.
 
-## 2. Nhu cầu biết phải gắn với nhiệm vụ được phép
+## 2. Information need must tie to an authorized task
 
-### 2.1. Có ích không đồng nghĩa với cần thiết
+### 2.1. Useful is not synonymous with necessary
 
-Một người quản lý có thể thấy dữ liệu lương toàn công ty “hữu ích để tham khảo”, nhưng tính hữu ích không tự tạo quyền xem. Một lập trình viên có thể muốn tải dữ liệu production để tái hiện lỗi, nhưng nhu cầu sửa lỗi chưa đủ chứng minh cần toàn bộ dữ liệu định danh của khách hàng.
+A manager may find company-wide salary data “useful for reference,” yet usefulness does not create view rights. A developer may want to download production data to reproduce a bug, yet debugging needs do not automatically justify full customer PII.
 
-Khi đánh giá, cần hỏi liệu có thể hoàn thành nhiệm vụ bằng ít dữ liệu hơn: bản tổng hợp, trường đã che, tập dữ liệu giả lập hoặc hồ sơ của đúng giao dịch đang xử lý. Nếu câu trả lời là có, phạm vi được cấp cần phản ánh phương án phù hợp ấy.
+When evaluating, ask whether the task can be completed with less data: aggregates, masked fields, synthetic datasets, or only the record of the exact transaction under review. If yes, the granted scope must reflect that appropriate option.
 
-Need to know không có nghĩa luôn giấu mọi thông tin cho đến khi có một người phê duyệt thủ công. Những nhu cầu ổn định, lặp lại có thể được thể hiện bằng policy và phân công có sẵn. Ví dụ, giảng viên được phân công một lớp có thể xem bài nộp của lớp đó trong thời gian chấm; hệ thống tự kiểm tra quan hệ phân công mà không cần xin duyệt từng lần mở bài.
+Need to know does not mean hiding everything until someone grants manual approval every time. Stable, recurring needs can be expressed via existing policies and assignments. For example, an instructor assigned to a class can view that class's submissions during grading; the system checks the assignment relationship automatically without requiring per-submission approval.
 
-### 2.2. Lời khai của người yêu cầu chưa phải bằng chứng
+### 2.2. Requester claims are not proof
 
-Trường `reason="support"` trong request chỉ là dữ liệu người gọi gửi. Nếu server coi trường này là căn cứ đủ để cấp quyền thì bất kỳ ai cũng có thể tự khai một lý do hợp lệ.
+A field `reason="support"` in a request is merely caller-supplied data. If the server treats that field as sufficient grounds to grant access, anyone can self-declare a valid reason.
 
-Căn cứ cần được xác minh từ quy trình và nguồn tin cậy: ticket có thật, đúng tenant, còn mở, đang được giao cho người gọi, và loại yêu cầu của ticket thực sự cần loại dữ liệu đó. Người phê duyệt cũng phải có thẩm quyền đối với phạm vi được cấp. Một ticket giả hoặc một người phê duyệt không có quyền không làm cho nhu cầu truy cập trở nên hợp lệ.
+Grounds must be verified from workflows and trusted sources: the ticket exists, matches the tenant, is still open, is assigned to the caller, and the ticket's request type actually requires that kind of data. Approvers must also hold authority for the granted scope. A fake ticket or an unauthorized approver does not make an access need valid.
 
-### 2.3. Nhu cầu có thời điểm bắt đầu và kết thúc
+### 2.3. Needs have start and end times
 
-Nhu cầu truy cập có thể thay đổi khi một ticket đóng, người học chuyển lớp, nhân viên đổi bộ phận hoặc workload hoàn thành tác vụ. Một phân công từng hợp lệ không phải là quyền vĩnh viễn.
+Access needs can change when a ticket closes, a learner switches classes, an employee transfers departments, or a workload finishes its job. A once-valid assignment is not a permanent permission.
 
-Thời hạn có thể được xác định bằng mốc thời gian, trạng thái nghiệp vụ hoặc cả hai. Ví dụ: quyền xem transcript hỗ trợ có hiệu lực trong ca làm việc và chỉ khi ticket vẫn mở. Hết một trong hai điều kiện thì request tiếp theo cần bị từ chối theo policy của hệ thống.
+Duration can be defined by timestamps, business state, or both. For instance, permission to view support transcripts is valid during the work shift and only while the ticket remains open. Once either condition ends, subsequent requests must be denied per system policy.
 
-## 3. Phân biệt với các khái niệm gần nhau
+## 3. Distinguishing from nearby concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ trong nền tảng học tập |
+| Concept | Core question | Example in learning platform |
 | --- | --- | --- |
-| Authentication | Chủ thể nào đang sử dụng danh tính này? | Xác minh tài khoản nhân viên qua SSO và MFA |
-| Authorization | Chủ thể có được thực hiện thao tác này trên tài nguyên này không? | Cho phép hoặc từ chối mở ticket cụ thể |
-| Need to know | Nhiệm vụ được phép nào đòi hỏi thông tin này? | Nhân viên đang xử lý ticket đăng nhập của đúng người học |
-| Least privilege | Tập quyền tối thiểu nào đủ để hoàn thành nhiệm vụ? | Chỉ đọc phần chẩn đoán cần thiết, không sửa tài khoản hoặc xuất toàn bộ hồ sơ |
-| Separation of duties | Những trách nhiệm nào cần được tách biệt? | Người xin quyền xem dữ liệu đặc biệt không tự phê duyệt yêu cầu của mình |
-| Data minimization | Dữ liệu được thu thập, xử lý hoặc cung cấp có vượt mục đích không? | Chỉ trả trạng thái giao dịch thay vì toàn bộ thông tin thanh toán |
+| Authentication | Which subject is using this identity? | Verifying staff account via SSO and MFA |
+| Authorization | May the subject perform this operation on this resource? | Allow or deny opening a specific ticket |
+| Need to know | Which authorized task demands this information? | Agent currently handling that exact learner's login ticket |
+| Least privilege | What minimal permission set suffices to complete the task? | Read only required diagnostics; do not edit account or export entire profile |
+| Separation of duties | Which responsibilities must stay separated? | Requester asking to view special data cannot self-approve their request |
+| Data minimization | Does collected, processed, or provided data exceed purpose? | Return transaction status instead of full payment details |
 
-Need to know và least privilege hỗ trợ nhau, nhưng không phải hai hộp hoàn toàn tách biệt. Least privilege cũng xét phạm vi tài nguyên và thời gian, không chỉ các động từ `read`, `write`, `delete`. Need to know nhấn mạnh căn cứ nghiệp vụ cho việc tiếp cận thông tin; từ căn cứ đó có thể suy ra một phần phạm vi quyền tối thiểu.
+Need to know and least privilege reinforce each other, yet are not completely separate boxes. Least privilege also considers resource scope and duration, not just verbs like `read`, `write`, `delete`. Need to know emphasizes the business justification for accessing information; from that justification, part of the minimal permission scope can be derived.
 
-Một tài khoản có quyền chỉ đọc vẫn có thể vượt need to know nếu đọc toàn bộ hồ sơ của mọi tenant. Ngược lại, việc cần xem một hồ sơ không tạo quyền sửa, xóa hoặc cấp lại quyền đối với hồ sơ đó.
+A read-only account can still violate need to know if it reads every profile across every tenant. Conversely, needing to view a profile does not create edit, delete, or re-grant rights over that profile.
 
-MFA làm tăng độ tin cậy của quá trình xác thực theo cơ chế được triển khai. Nó không tự chứng minh rằng người vừa xác thực cần biết dữ liệu của một dự án khác. Tương tự, SSO giúp sử dụng danh tính giữa các hệ thống, nhưng ứng dụng đích vẫn cần xác định nhu cầu và quyền của danh tính đó trong miền dữ liệu của mình.
+MFA increases confidence in authentication per the deployed mechanism. It does not prove the newly authenticated person needs to know another project's data. Similarly, SSO enables using an identity across systems, while the target application must still determine that identity's needs and rights in its own data domain.
 
-## 4. Một mô hình diễn đạt nhu cầu truy cập
+## 4. A model for expressing access needs
 
-Thay vì mô tả “bộ phận hỗ trợ được đọc dữ liệu người dùng”, có thể mô tả một nhu cầu cụ thể bằng bộ thông tin sau:
-
-```text
-Chủ thể:       nhân viên hỗ trợ đang hoạt động
-Nhiệm vụ:      xử lý ticket T-842 được giao cho chính nhân viên đó
-Tài nguyên:    bản tóm tắt chẩn đoán gắn với ticket T-842
-Thao tác:      đọc
-Phạm vi:       cùng tenant, đúng người học của ticket
-Điều kiện:     ticket còn mở, grant còn hiệu lực
-Thời hạn:      từ lúc được cấp đến mốc hết hạn hoặc khi ticket đóng
-Nguồn cấp:     quy trình phân công và phê duyệt hợp lệ
-Mức dữ liệu:   các trường cần cho chẩn đoán; không bao gồm secret
-```
-
-Đây là mô hình thiết kế của ví dụ, không phải một chuẩn token hay một schema IAM bắt buộc. Tùy nghiệp vụ, một số điều kiện có thể được suy ra từ dữ liệu phân công thay vì lưu thành grant riêng.
-
-Một quyết định minh họa có thể được diễn đạt như sau:
+Instead of describing “support department may read user data,” a specific need can be described by the following set of details:
 
 ```text
-ALLOW nếu đồng thời:
-    danh tính và tài khoản hợp lệ
-    AND chủ thể thuộc đúng tenant đang xét
-    AND có năng lực nghiệp vụ phù hợp
-    AND nhiệm vụ hợp lệ đang được giao cho chủ thể
-    AND tài nguyên thuộc đúng nhiệm vụ
-    AND thao tác và mức dữ liệu nằm trong phạm vi cho phép
-    AND grant, thời hạn và trạng thái hiện tại đều đạt policy
+Subject:     active support agent
+Task:        handle ticket T-842 assigned to that exact agent
+Resource:    diagnostic summary linked to ticket T-842
+Operation:   read
+Scope:       same tenant, exact learner of the ticket
+Conditions:  ticket open, grant active
+Duration:    from grant issuance until expiration or ticket closure
+Grant src:   valid assignment and approval workflow
+Data level:  fields needed for diagnostics; excludes secrets
 ```
 
-Không nên chuyển mô hình này thành một công thức cố định áp dụng cho mọi hệ thống. Ví dụ, truy cập nội dung công khai không cần một ticket. Mục tiêu là nhận diện căn cứ cần kiểm tra cho đúng loại truy cập, thay vì thêm điều kiện máy móc hoặc bỏ qua căn cứ nghiệp vụ.
+This is an example design model, not a token standard or mandatory IAM schema. Depending on business logic, some conditions may be derived from assignment data rather than stored as a separate grant.
 
-## 5. Chức danh, role và mức phân loại chưa đủ
+An illustrative decision can be expressed as:
 
-### 5.1. Cùng role vẫn có phạm vi khác nhau
+```text
+ALLOW when simultaneously:
+    identity and account are valid
+    AND subject belongs to the exact target tenant
+    AND holds appropriate business capability
+    AND valid task is currently assigned to the subject
+    AND resource belongs to that exact task
+    AND operation and data level lie within permitted scope
+    AND grant, validity window, and current state all satisfy policy
+```
 
-Lan và Minh đều có role `SUPPORT_AGENT`. Lan đang xử lý ticket T-842 của tenant A; Minh đang xử lý ticket T-901 của cùng tenant. Nếu API chỉ kiểm tra role hỗ trợ, Minh có thể đọc transcript của ticket T-842 dù chưa được phân công.
+Do not turn this model into a rigid formula applied to every system. For example, accessing public content does not require a ticket. The goal is identifying the grounds needing verification for the exact access type, rather than adding mechanical conditions or skipping business rationale.
 
-Kiểm tra role phù hợp cho biết chủ thể thuộc nhóm chức năng nào. Kiểm tra phân công cho biết chủ thể có nhiệm vụ với đối tượng cụ thể nào. Hệ thống có thể cần cả hai, cùng các giới hạn khác.
+## 5. Titles, roles, and classification levels are not enough
 
-Chức danh quản lý cũng không tự tạo quyền xem mọi dữ liệu cấp dưới có thể thấy. Người quản lý có thể chỉ cần một báo cáo tổng hợp. Nếu sản phẩm cần quyền giám sát hồ sơ chi tiết, quyền đó phải được xác định riêng, gắn với nhiệm vụ giám sát và phạm vi tương ứng.
+### 5.1. Same role still has different scopes
 
-### 5.2. Clearance và compartment trong mô hình có phân loại
+Lan and Minh both hold the `SUPPORT_AGENT` role. Lan is handling ticket T-842 in tenant A; Minh is handling ticket T-901 in the same tenant. If the API checks only the support role, Minh can read ticket T-842's transcript despite not being assigned.
 
-Trong một hệ thống minh họa dùng phân loại thông tin, policy có thể yêu cầu người nhận đạt mức chấp thuận tương ứng, thuộc đúng miền thông tin và có nhiệm vụ cần tài liệu. Việc đáp ứng một ngưỡng phân loại không tự động đáp ứng quan hệ dự án hoặc nhiệm vụ.
+Checking appropriate roles tells which functional group the subject belongs to. Checking assignments tells which specific objects the subject has a task for. The system may need both, alongside other limits.
 
-Ví dụ, một người đủ điều kiện tiếp cận tài liệu ở mức nhạy cảm X vẫn có thể không được đọc tài liệu dự án Y nếu chưa được phân công và chưa đáp ứng điều kiện của miền Y. Nhãn chính xác và cách kết hợp điều kiện phụ thuộc policy của từng tổ chức; không suy ra một quy tắc phổ quát từ ví dụ này.
+A manager title also does not automatically create rights to read everything subordinates can see. A manager may only need an aggregate report. If the product requires detailed profile supervision rights, that permission must be defined separately, tied to the supervision task and matching scope.
 
-Không nên gắn nhãn “mật” như một giải pháp duy nhất. Nhãn cho biết cách bảo vệ tài nguyên; hệ thống vẫn cần nguồn đáng tin cậy để xác định ai có nhiệm vụ với tài nguyên và nơi nào thực thi điều kiện ấy.
+### 5.2. Clearances and compartments in classified models
 
-## 6. Thể hiện need to know bằng mô hình phân quyền
+In an illustrative system using information classification, policy may require the recipient to hold corresponding clearance, belong to the right information compartment, and have a task requiring the document. Meeting a classification threshold does not automatically satisfy project or task relationships.
 
-### 6.1. RBAC cho nhóm chức năng
+For instance, someone cleared for sensitivity level X may still be barred from reading project Y documents without an assignment and compartment conditions for Y. Exact labels and condition combining depend on each organization's policy; never infer a universal rule from this example.
 
-RBAC dùng role để tập hợp các permission. Nó phù hợp với những nhu cầu tương đối ổn định như giảng viên, người học hoặc nhân viên hỗ trợ. Tuy nhiên, một role quá rộng thường không thể hiện hết lớp học, dự án, tenant và thời hạn của từng phân công.
+Do not treat labeling “confidential” as a standalone solution. Labels state how resources should be protected; systems still need trustworthy sources to establish who has a task on the resource and where those conditions are enforced.
 
-Một cách kết hợp là role cho phép tham gia chức năng chấm bài, còn quan hệ giảng viên–lớp và trạng thái kỳ chấm quyết định bài nộp nào được mở. Không cần tạo một role mới cho từng người học nếu quan hệ dữ liệu đã biểu diễn được phạm vi đó.
+## 6. Expressing need to know with authorization models
 
-### 6.2. ABAC cho thuộc tính và điều kiện
+### 6.1. RBAC for functional groups
 
-ABAC đánh giá thuộc tính của chủ thể, đối tượng, thao tác và có thể cả môi trường theo policy. Đây là một cách biểu diễn các điều kiện như loại dữ liệu, đơn vị, nhiệm vụ đang hoạt động và thời gian truy cập. Cách hiểu nền tảng này được trình bày trong [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+RBAC uses roles to group permissions. It fits relatively stable needs like instructors, learners, or support agents. However, a broad role rarely captures individual classes, projects, tenants, and assignment durations.
 
-Trong thiết kế minh họa, policy có thể dùng `actor.active`, `ticket.assigneeId`, `ticket.tenantId`, `resource.ticketId` và thời điểm server. Điều quan trọng là nguồn và vòng đời của thuộc tính: `actor.department` do hệ thống nhân sự quản lý khác với một trường cùng tên trong body do trình duyệt gửi.
+One combination lets the role grant participation in grading features, while the instructor–class relationship and grading-period state determine which submissions open. There is no need to create a new role per learner if data relationships already express that scope.
 
-Một thuộc tính có chữ ký không mặc nhiên phù hợp cho mọi ứng dụng. Cần tin cậy nguồn phát hành cho đúng thuộc tính, đúng audience và mục đích sử dụng. Một role do tổ chức đối tác gán có thể cần ánh xạ trước khi dùng trong tenant local.
+### 6.2. ABAC for attributes and conditions
 
-### 6.3. Quan hệ và ACL cho đối tượng cụ thể
+ABAC evaluates attributes of subjects, objects, operations, and potentially environment against policy. This is one way to express conditions like data type, unit, active task, and access time. This foundational approach is presented in [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-Quan hệ “được giao xử lý ticket”, “là giảng viên của lớp”, hoặc “là thành viên dự án” thường thể hiện nhu cầu rõ hơn chức danh chung. ACL có thể ghi danh sách chủ thể được đọc một tài liệu; hệ thống dựa trên quan hệ có thể suy ra quyền từ các quan hệ đã quản lý.
+In an illustrative design, policy can use `actor.active`, `ticket.assigneeId`, `ticket.tenantId`, `resource.ticketId`, and server timestamp. What matters is attribute source and lifecycle: `actor.department` managed by HR differs from a same-named field sent in a browser body.
 
-Tên gọi mô hình không thay thế tính đúng của dữ liệu. Nếu ai cũng có thể tự thêm mình vào nhóm dự án, kiểm tra thành viên dự án không còn là bằng chứng đủ mạnh. Cần bảo vệ cả thao tác tạo, sửa và thu hồi quan hệ làm đầu vào của policy.
+A signed attribute is not implicitly suitable for every application. Trust the issuer for the exact attribute, audience, and intended usage. A role assigned by a partner organization may need mapping before use in a local tenant.
 
-## 7. Luồng cấp và sử dụng quyền theo nhu cầu
+### 6.3. Relationships and ACLs for specific objects
 
-Một luồng cho quyền xem transcript hỗ trợ nhạy cảm có thể gồm các bước:
+Relationships like “assigned to ticket,” “instructor of class,” or “project member” often express needs more clearly than generic job titles. ACLs can list subjects allowed to read a document; relationship-based systems can derive rights from managed relationships.
 
-1. Nhân viên được xác thực và nhận phân công ticket qua quy trình hợp lệ.
-2. Hệ thống xác định loại dữ liệu cần cho việc xử lý; nếu bản tóm tắt đủ dùng thì chưa cấp transcript đầy đủ.
-3. Nếu cần mở rộng, yêu cầu được gửi đến người có thẩm quyền với lý do, phạm vi và thời hạn rõ ràng.
-4. Quyết định phê duyệt tạo grant gắn với chủ thể, ticket, loại dữ liệu và hành động được phép.
-5. Mỗi truy cập được kiểm tra theo grant và trạng thái nghiệp vụ hiện tại; kết quả được ghi audit phù hợp.
-6. Ticket đóng, grant hết hạn, phân công bị thay đổi hoặc grant bị thu hồi sẽ làm mất điều kiện cho phép.
+Model names do not replace data accuracy. If anyone can add themselves to a project group, checking project membership ceases to be strong proof. Protect creation, editing, and revocation of relationships used as policy inputs.
+
+## 7. Flow for granting and using permissions by need
+
+A flow for permission to view sensitive support transcripts might include:
+
+1. Staff member is authenticated and receives a ticket assignment through a valid workflow.
+2. System determines what data type is needed to resolve it; if a summary suffices, do not grant full transcripts.
+3. If expansion is needed, a request goes to an authority with clear reason, scope, and expiration.
+4. Approval creates a grant bound to subject, ticket, data type, and permitted actions.
+5. Each access is checked against the grant and current business state; results are logged for audit appropriately.
+6. Ticket closure, grant expiration, reassignment, or grant revocation removes the allow condition.
 
 ```mermaid
 flowchart TD
-    A[Nhiệm vụ hợp lệ] --> B[Xác định thông tin cần thiết]
-    B --> C[Phân công hoặc phê duyệt đúng thẩm quyền]
-    C --> D[Grant có phạm vi và thời hạn]
-    D --> E[Yêu cầu đọc tài nguyên]
-    E --> F[Kiểm tra danh tính, nhiệm vụ, tài nguyên và grant]
-    F --> G{Đủ điều kiện?}
-    G -- Có --> H[Trả phần dữ liệu được phép]
-    G -- Không --> I[Từ chối truy cập]
-    H --> J[Ghi audit phù hợp]
+    A[Valid task] --> B[Determine required information]
+    B --> C[Assignment or authoritative approval]
+    C --> D[Scoped and time-bounded grant]
+    D --> E[Request to read resource]
+    E --> F[Check identity, task, resource, and grant]
+    F --> G{Conditions met?}
+    G -- Yes --> H[Return only permitted data]
+    G -- No --> I[Deny access]
+    H --> J[Record appropriate audit]
     I --> J
-    K[Đóng nhiệm vụ hoặc thu hồi] --> L[Cập nhật trạng thái và nơi thực thi]
+    K[Close task or revoke] --> L[Update state and enforcement points]
     L --> F
 ```
 
-Không phải mọi quyền đều cần quy trình phê duyệt hai bước. Luồng trên phù hợp để minh họa một trường hợp nhạy cảm; quyền thường xuyên có thể được cấp tự động từ một phân công đã được kiểm soát. Dù tự động hay thủ công, phải giải thích được vì sao quyền tồn tại và điều gì làm nó hết hiệu lực.
+Not every permission needs a two-step approval workflow. The flow above fits illustrating a sensitive case; routine permissions may be granted automatically from controlled assignments. Whether automatic or manual, it must be explainable why a right exists and what terminates it.
 
-## 8. Ví dụ Java: đọc dữ liệu của đúng ticket được giao
+## 8. Java example: reading data of the exact assigned ticket
 
-Ví dụ sau dùng cú pháp record của Java 17 trở lên và chỉ minh họa phần quyết định. Ứng dụng đã xác thực người gọi; service nạp actor, ticket và grant từ các nguồn server đáng tin cậy. Client có thể gửi ID muốn truy cập, nhưng không được tự cung cấp một `Actor` hay `Grant` để làm bằng chứng cho phép.
+The example below uses Java 17+ `record` syntax and illustrates only the decision portion. The application has authenticated the caller; the service loads actor, ticket, and grant from trusted server sources. The client may pass the ID to access, but must never supply an `Actor` or `Grant` as allow proof.
 
-Policy giả định việc đọc bản tóm tắt và đọc transcript là hai hành động riêng. Grant cho bản tóm tắt không tự suy ra grant cho transcript.
+Policy assumes reading summary and reading transcript are two separate actions. A summary grant does not imply a transcript grant.
 
 ```java
 import java.time.Clock;
@@ -255,31 +255,31 @@ public final class SupportAccessPolicy {
 }
 ```
 
-Khoảng hiệu lực trong ví dụ là `[validFrom, validUntil)`: bắt đầu được tính, thời điểm kết thúc không được tính. `Clock` do server quản lý giúp tránh dùng thời gian do người gọi tự khai và cho phép kiểm tra các mốc thời gian một cách xác định khi ứng dụng triển khai kiểm thử.
+The validity range in the example is `[validFrom, validUntil)`: start is inclusive, end is exclusive. A server-managed `Clock` avoids relying on caller-declared timestamps and enables deterministic timestamp testing when the application runs tests.
 
-Tập `actions` được sao chép khi tạo grant để tránh một thay đổi vô tình ở collection gốc làm đổi quyền của đối tượng đang dùng. Grant có khoảng thời gian không hợp lệ bị từ chối ngay khi dựng. Trong ứng dụng thật, bước nạp dữ liệu còn phải xác thực schema, định danh và nguồn dữ liệu; lỗi nạp policy không được biến thành allow.
+The `actions` set is copied upon grant construction to prevent accidental mutation of the source collection from altering rights of an active object. Grants with invalid time ranges are rejected immediately upon construction. In a real application, data loading must also validate schemas, identifiers, and data sources; policy-loading errors must never turn into allow.
 
-Điểm kiểm tra `ticket.assigneeId` thể hiện căn cứ nhiệm vụ. Điểm kiểm tra `grant.ticketId` gắn grant với đối tượng cụ thể. Điểm kiểm tra `actions` giới hạn loại thông tin được mở. Ba kiểm tra này xử lý những vấn đề khác nhau; không được bỏ một kiểm tra chỉ vì hai kiểm tra còn lại đã đạt.
+Checking `ticket.assigneeId` expresses task justification. Checking `grant.ticketId` binds the grant to the specific object. Checking `actions` bounds the kind of information exposed. These three checks address different problems; none may be dropped simply because the other two passed.
 
-Đây chưa phải toàn bộ đường bảo vệ. Service gọi policy phải:
+This is not the entire protection path yet. The service calling policy must:
 
-- Dừng việc đọc và trả dữ liệu nếu `allowed` là `false`; một kết quả quyết định bị bỏ qua không bảo vệ được gì.
-- Xác minh tài nguyên transcript hoặc summary thực sự thuộc ticket đã kiểm tra, không kiểm tra ticket A rồi trả file của ticket B.
-- Dùng DTO riêng để chỉ trả các trường được phép; không trả toàn bộ entity rồi để trình duyệt tự che.
-- Bảo vệ mọi điểm vào tương đương như endpoint tải xuống, export và tác vụ nền.
-- Xử lý thay đổi phân công, grant hoặc tài nguyên xảy ra giữa thời điểm đánh giá và thực thi theo mức nhất quán yêu cầu.
+- Stop reading and returning data if `allowed` is `false`; an ignored decision protects nothing.
+- Verify the transcript or summary resource actually belongs to the checked ticket, not checking ticket A and returning ticket B's file.
+- Use dedicated DTOs returning only allowed fields; never return the full entity and rely on the browser to hide fields.
+- Protect every equivalent entry point such as download endpoints, exports, and background tasks.
+- Handle assignment, grant, or resource changes occurring between evaluation and execution per required consistency levels.
 
-Nếu tài nguyên được lưu ở object storage, việc quyết định allow trước khi tạo đường tải xuống vẫn phải gắn với đúng object. Một URL ký sẵn thường có đặc tính quyền và thời hạn riêng; thu hồi grant trong ứng dụng không mặc nhiên vô hiệu hóa mọi URL đã phát hành. Thiết kế cần xét cách giới hạn thời hạn và khả năng thu hồi của cơ chế lưu trữ được chọn.
+If resources sit in object storage, deciding allow before generating a download link must still bind to the exact object. A pre-signed URL often carries its own permission and expiration traits; revoking a grant in the application does not automatically invalidate every issued URL. Design must account for lifetime limits and revocation capabilities of the chosen storage mechanism.
 
-## 9. Kiểm tra ở cấp bản ghi và trường dữ liệu
+## 9. Checking at record and field levels
 
-### 9.1. Quyền mở ticket không đồng nghĩa mở toàn bộ hồ sơ
+### 9.1. Opening a ticket does not mean opening the entire profile
 
-Một ticket có thể tham chiếu người học, đơn hàng và khóa học. Không nên suy ra quyền đọc toàn bộ ba đối tượng chỉ vì người gọi được mở ticket.
+A ticket may reference a learner, orders, and courses. Never infer permission to read all three objects solely because the caller may open the ticket.
 
-Hãy xác định dữ liệu cần cho từng chức năng. Với lỗi đăng nhập, bản tóm tắt có thể chỉ chứa mã người học nội bộ, thời điểm đăng nhập gần nhất và mã lỗi đã làm sạch. Không cần trả password hash, seed MFA, recovery code, cookie phiên hoặc access token. Những bí mật xác thực đó không nên xuất hiện trong giao diện chẩn đoán thông thường.
+Determine the data needed for each function. For login issues, the summary might hold only internal learner ID, last login time, and sanitized error code. There is no need to return password hashes, MFA seeds, recovery codes, session cookies, or access tokens. Those authentication secrets should never appear in routine diagnostic views.
 
-Hai DTO có thể biểu diễn hai mức dữ liệu khác nhau:
+Two DTOs can express two data levels:
 
 ```text
 SupportSummary:
@@ -289,63 +289,63 @@ SupportTranscript:
     ticketId, messagesAllowedForSupport, redactedAttachments
 ```
 
-Các tên trường chỉ minh họa. `redactedAttachments` không phải cam kết rằng việc đặt tên như vậy đã thực hiện che dữ liệu; hệ thống phải có logic và kiểm chứng tương ứng. Khi lấy một view đã được rút gọn, vẫn cần kiểm tra người gọi có được đọc đúng view của đúng đối tượng hay không.
+Field names are illustrative. `redactedAttachments` is not a guarantee that naming it so performed redaction; the system needs corresponding logic and verification. When retrieving a reduced view, still verify the caller is permitted to read that exact view of that exact object.
 
-### 9.2. Danh sách, tìm kiếm và thống kê
+### 9.2. Lists, searches, and statistics
 
-Một API có thể bảo vệ tốt `GET /tickets/{id}` nhưng để `GET /tickets` trả mọi ticket. Người gọi vẫn biết tên người học, tiêu đề yêu cầu và thời điểm phát sinh ngoài nhiệm vụ của mình.
+An API might protect `GET /tickets/{id}` well yet let `GET /tickets` return every ticket. Callers still learn learner names, request titles, and timestamps outside their tasks.
 
-Phạm vi cần được áp dụng cả cho dữ liệu và metadata của kết quả: số lượng bản ghi, phân trang, gợi ý tìm kiếm, tên tệp đính kèm hoặc dashboard tổng hợp. Nếu actor chỉ được xem ticket đang được giao, truy vấn danh sách phải thể hiện phạm vi ấy theo policy tương ứng.
+Scope must apply to both data and result metadata: record counts, pagination, search suggestions, attachment names, or summary dashboards. If an actor may view only assigned tickets, list queries must reflect that scope per the corresponding policy.
 
-Không tải tất cả dữ liệu xuống frontend rồi ẩn những dòng không được phép. Khi dữ liệu đã tới client, điều kiện hiển thị không còn là ranh giới bảo mật.
+Do not load all data to the frontend and hide unauthorized rows. Once data reaches the client, display conditions are no longer a security boundary.
 
-OWASP khuyến nghị từ chối mặc định và kiểm tra quyền trên mỗi request; điểm kiểm tra phải được thực thi nhất quán trong ứng dụng. Các nguyên tắc triển khai này hỗ trợ việc chuyển một nhu cầu nghiệp vụ thành quyết định truy cập thực tế. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends deny by default and checking permissions on every request; check points must be consistently enforced across the application. These implementation principles help turn a business need into real access decisions. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 10. Workload, tích hợp và xử lý bất đồng bộ
+## 10. Workloads, integrations, and asynchronous processing
 
-### 10.1. Danh tính workload cũng cần phạm vi nhiệm vụ
+### 10.1. Workload identities also need task scope
 
-Need to know không chỉ áp dụng cho người dùng giao diện. Một workload tổng hợp số lượng người học theo lớp có thể không cần email hoặc nội dung bài làm. Một service gửi thông báo có thể chỉ cần địa chỉ nhận và mẫu thông báo đã được chọn, thay vì quyền đọc toàn bộ hồ sơ.
+Need to know does not apply only to interactive UI users. A workload counting learners per class may not need emails or submission content. A notification service may need only recipient addresses and selected message templates rather than read access to entire profiles.
 
-Workload identity giúp biết tiến trình nào đang gọi, nhưng vẫn cần xác định dữ liệu và thao tác của tiến trình đó. Dùng một tài khoản service dùng chung với quyền rộng cho mọi tác vụ làm giảm khả năng giới hạn và giải thích nhu cầu của từng tác vụ.
+Workload identity identifies which process is calling, yet still requires specifying that process's data and operations. Sharing one broad-privilege service account across all tasks undermines bounding and explaining each task's needs.
 
-### 10.2. Quyền của service không phải quyền của mọi người gọi
+### 10.2. Service permissions are not every caller's permissions
 
-Một service có kết nối database đủ rộng để vận hành không được dùng quyền đó để đáp ứng mọi yêu cầu từ client. Ví dụ, chức năng export báo cáo phải xác minh người yêu cầu được xuất lớp hoặc tenant nào trước khi service đọc dữ liệu.
+A service with database connectivity broad enough to operate must not use that privilege to serve arbitrary client requests. For instance, a report export feature must verify which classes or tenants the requester may export before the service reads data.
 
-Thông tin `requestedBy`, `tenantId` hoặc `purpose` trong message không tự chứng minh việc ủy quyền. Cần xác minh bên phát hành message, danh tính được đại diện, phạm vi được giao và quan hệ giữa chúng. Nếu dùng token hoặc capability cho tác vụ, cần giới hạn audience, tài nguyên, hành động và thời hạn phù hợp.
+`requestedBy`, `tenantId`, or `purpose` fields inside a message do not by themselves prove delegation. Verify message origin, represented identity, assigned scope, and relationships among them. If tokens or capabilities are used for tasks, constrain audience, resource, action, and lifetime appropriately.
 
-### 10.3. Nhu cầu có thể hết trước khi job chạy
+### 10.3. Needs can end before a job runs
 
-Giả sử nhân viên xin xuất transcript lúc 09:00 nhưng job bắt đầu lúc 09:10, sau khi ticket đã chuyển người xử lý. Hệ thống cần xác định rõ dùng quyền tại thời điểm tiếp nhận hay kiểm tra lại lúc thực thi.
+Suppose an agent requests a transcript export at 09:00, yet the job starts at 09:10 after the ticket was reassigned. The system must specify clearly whether to use permissions at intake time or re-check at execution time.
 
-Với policy yêu cầu còn phân công tại thời điểm truy cập, job phải kiểm tra lại. Nếu nghiệp vụ cho phép một yêu cầu đã được duyệt tiếp tục chạy, cần một ủy quyền cho chính job với phạm vi và vòng đời rõ ràng. Không để cách triển khai hàng đợi vô tình quyết định semantics quyền thay cho policy.
+For policies requiring active assignment at access time, the job must re-check. If business rules allow an approved request to proceed, an explicit delegation for the job itself with clear scope and lifecycle is needed. Never let queue implementation details accidentally dictate permission semantics instead of policy.
 
-## 11. Vòng đời quyền và độ trễ thu hồi
+## 11. Permission lifecycle and revocation latency
 
-### 11.1. Thay đổi nhiệm vụ phải đi đến nơi thực thi
+### 11.1. Task changes must reach enforcement points
 
-Đánh dấu ticket “đã đóng” trong một database chưa đủ nếu service đọc transcript vẫn dùng cache phân công cũ. Tương tự, xóa role ở hệ thống quản trị không tự xóa các claim đã nằm trong token còn hiệu lực.
+Marking a ticket “closed” in one database is not enough if the transcript-reading service uses a stale assignment cache. Similarly, removing a role in an admin system does not strip claims from an unexpired token.
 
-Cần xác định những nơi đang dùng dữ liệu quyền: application server, policy engine, cache, API gateway, worker nền hoặc hệ thống lưu trữ. Sau đó chọn cơ chế phù hợp như đọc trạng thái hiện tại, vô hiệu hóa cache, quản lý phiên hoặc credential có thời hạn ngắn. Mỗi cơ chế có giới hạn riêng; thời hạn token ngắn giới hạn một số khoảng trễ nhưng không thay thế mọi yêu cầu thu hồi tức thời.
+Identify everywhere permission data is used: application servers, policy engines, caches, API gateways, background workers, or storage systems. Then pick suitable mechanisms such as reading current state, cache invalidation, session management, or short-lived credentials. Each mechanism has limits; short token lifetimes bound some delays yet do not replace all immediate revocation requirements.
 
-### 11.2. Quyết định cache phải đủ ngữ cảnh
+### 11.2. Decision caches need sufficient context
 
-Cache chỉ theo `actorId` có thể dùng nhầm quyết định của ticket A cho ticket B. Cache chỉ theo role có thể dùng nhầm quyết định giữa các thành viên cùng bộ phận.
+Caching solely by `actorId` can reuse ticket A's decision for ticket B. Caching solely by role can confuse decisions across members of the same department.
 
-Một thiết kế cache quyết định cần xét những dữ kiện thực sự ảnh hưởng policy: chủ thể, tenant, action, tài nguyên, phiên bản policy và các phiên bản hoặc trạng thái thuộc tính liên quan. TTL phải tôn trọng thời điểm hết hạn của grant; vẫn cần xem xét cách xử lý thu hồi trước hạn và thay đổi phân công.
+A decision cache design must consider facts actually affecting policy: subject, tenant, action, resource, policy version, and relevant attribute versions or states. TTLs must respect grant expiration times; early revocation and assignment changes still need explicit handling.
 
-### 11.3. Kiểm tra gần thời điểm sử dụng
+### 11.3. Check close to time of use
 
-Nếu kiểm tra allow rồi thực hiện một thao tác đọc nhạy cảm sau một khoảng dài, nhu cầu có thể đã thay đổi. Có thể cần transaction, phiên bản tài nguyên, kiểm tra lại hoặc cơ chế nhất quán khác tùy hệ thống.
+If allow is checked and a sensitive read occurs much later, the need may have changed. Transactions, resource versions, re-checks, or other consistency mechanisms may be needed depending on the system.
 
-Transaction của một database không tự bảo đảm tính nhất quán với một kho grant từ xa. Cần nói rõ phạm vi bảo đảm và khoảng trễ chấp nhận được thay vì hứa rằng mọi thành phần đều thấy thay đổi ngay lập tức.
+One database's transaction does not automatically guarantee consistency with a remote grant store. State guaranteed bounds and acceptable lag explicitly rather than promising every component sees changes instantaneously.
 
-## 12. Audit và khả năng giải thích nhu cầu
+## 12. Auditing and ability to explain needs
 
-Một bản ghi audit nên giúp trả lời: ai truy cập, theo nhiệm vụ nào, dữ liệu nào, thao tác gì, dựa vào grant hoặc policy nào và kết quả ra sao. Chỉ ghi “user mở trang thành công” thường không đủ để giải thích vì sao người đó được xem thông tin.
+An audit record should help answer: who accessed, under which task, which data, which operation, based on which grant or policy, and with what outcome. Logging only “user opened page successfully” is rarely enough to explain why they were allowed to view information.
 
-Ví dụ sự kiện nội bộ:
+Illustrative internal event:
 
 ```text
 event_type=SUPPORT_DATA_ACCESS
@@ -361,58 +361,58 @@ policy_version=support-access-v3
 request_id=req-764
 ```
 
-Các ID và reason code là dữ liệu minh họa của ứng dụng. Response ra ngoài không nhất thiết nên trả toàn bộ lý do nội bộ, vì có thể làm lộ tài nguyên tồn tại hoặc cách tổ chức phân quyền. Chọn thông báo theo hợp đồng API và quyền của bên nhận.
+IDs and reason codes are illustrative application data. External responses should not necessarily return full internal reasons, as they can disclose resource existence or authorization structure. Pick messages per the API contract and recipient rights.
 
-Không ghi nội dung transcript, credential hoặc secret vào log chỉ để chứng minh có truy cập. Audit cũng là một nguồn thông tin cần được bảo vệ và có thời gian lưu phù hợp. Người xử lý ticket không mặc nhiên được đọc hoặc xóa toàn bộ audit của tổ chức.
+Do not log transcript contents, credentials, or secrets just to prove access occurred. Audits are also sensitive information requiring protection and proper retention. Ticket handlers must not implicitly be allowed to read or delete the entire organization's audit logs.
 
-Rà soát có thể tìm các grant không còn nhiệm vụ hoạt động, tài khoản đã chuyển bộ phận nhưng vẫn có quyền, workload đọc nhiều dữ liệu hơn yêu cầu và quyền tạm không hết hạn đúng cách. Ít sử dụng quyền là tín hiệu cần điều tra, chưa tự đủ để kết luận mọi quyền dự phòng đều không cần thiết.
+Reviews can hunt for grants with no active task, accounts that switched departments yet kept rights, workloads reading more data than needed, and temporary grants that failed to expire properly. Low usage is a signal to investigate, not by itself enough to conclude every standby privilege is unnecessary.
 
-## 13. Các sai lầm thường gặp
+## 13. Common mistakes
 
-| Cách làm | Vì sao chưa đáp ứng need to know | Hướng xử lý |
+| Practice | Why it fails need to know | Remediation |
 | --- | --- | --- |
-| Mọi nhân viên hỗ trợ đọc mọi ticket | Role chức năng không thể hiện nhiệm vụ với từng ticket | Kiểm tra phân công, tenant và phạm vi dữ liệu |
-| Có MFA nên được mở hồ sơ nhạy cảm | Mức xác thực không tạo căn cứ nghiệp vụ | Kiểm tra nhu cầu và grant riêng |
-| Người gọi gửi `purpose=support` là đủ | Mục đích tự khai có thể bị giả mạo | Ràng buộc với nhiệm vụ và quy trình server đã xác minh |
-| Có quyền đọc nên cho tải toàn bộ database | Chế độ chỉ đọc vẫn có thể lộ lượng dữ liệu quá lớn | Giới hạn tập bản ghi, trường, cách xuất và thời gian |
-| Đóng ticket nhưng giữ grant không hạn | Nhu cầu kết thúc mà quyền vẫn tồn tại | Kết hợp trạng thái nhiệm vụ với thời hạn và thu hồi |
-| Chỉ bảo vệ trang chi tiết | Danh sách, tìm kiếm, file và export còn lộ dữ liệu | Bao phủ mọi đường đọc cùng dữ liệu |
-| Quản trị hạ tầng luôn được xem mọi nội dung | Quyền vận hành chưa chứng minh nhu cầu đọc nội dung | Tách quyền vận hành và quyền đọc theo nghiệp vụ |
-| Mã hóa dữ liệu là đủ | Người được giải mã vẫn có thể nhận quá phạm vi cần biết | Kiểm soát điều kiện giải mã và quyền truy cập đầu ra |
+| Every support agent reads every ticket | Functional role does not express per-ticket tasks | Check assignment, tenant, and data scope |
+| MFA allows opening sensitive profiles | Auth level does not create business rationale | Check task need and grant separately |
+| Caller sending `purpose=support` suffices | Self-declared purpose can be spoofed | Bind to verified server tasks and workflows |
+| Read permission allows dumping entire DB | Read-only mode can still leak massive data | Bound record sets, fields, export paths, and time |
+| Close ticket yet keep unbounded grant | Need ended while access remains | Tie task state to expiration and revocation |
+| Protect only detail pages | Lists, search, files, and exports still leak data | Cover every read path touching the same data |
+| Infra admins always see all content | Operational rights do not prove business need to read content | Separate operational rights from business read rights |
+| Encrypting data is enough | Those able to decrypt can still receive excess scope | Control decryption conditions and output access |
 
-Nguyên tắc cũng không ngăn tuyệt đối việc người đã được đọc hợp lệ nhớ, chụp hoặc sao chép dữ liệu. Sau khi thông tin đã được tiết lộ, thu hồi quyền không làm người nhận quên nội dung. Vì vậy, việc chọn mức dữ liệu ban đầu, giới hạn tải xuống, bảo vệ thiết bị và quy trình quản lý thông tin cần hỗ trợ nhau theo bối cảnh.
+The principle also cannot strictly prevent someone who legitimately read data from remembering, photographing, or copying it. Once information is disclosed, revoking permissions does not make the recipient forget the content. Thus, choosing initial data levels, download limits, device protections, and information-handling processes must support one another per context.
 
-## 14. Truy cập khẩn cấp và ngoại lệ có kiểm soát
+## 14. Emergency access and controlled exceptions
 
-Một sự cố có thể khiến người trực cần dữ liệu ngoài phân công thông thường. Cách xử lý phù hợp là xác định một nhiệm vụ khẩn cấp hợp lệ và một luồng cấp quyền tương ứng, thay vì coi từ “khẩn cấp” do người gọi nhập là điều kiện bỏ qua mọi kiểm tra.
+An incident may require an on-call responder to access data outside normal assignments. Proper handling defines a valid emergency task and corresponding grant flow, rather than treating a caller-entered word “emergency” as a condition bypassing all checks.
 
-Ví dụ, người trực được chỉ định có thể xin quyền xem một tập hồ sơ trong thời gian ngắn để điều tra sự cố diện rộng. Quyền có thể yêu cầu xác thực bổ sung, lý do sự cố, phạm vi dữ liệu, thông báo đến người chịu trách nhiệm và hậu kiểm, tùy policy. Quyền kích hoạt ngoại lệ cũng phải được bảo vệ.
+For instance, a designated responder may request short-term access to a set of profiles to investigate a widespread outage. Access may require step-up authentication, incident reference, data scope, notifications to owners, and post-incident review per policy. Authority to activate exceptions must also be protected.
 
-Không dùng tài khoản chia sẻ vô thời hạn như một ngoại lệ mặc định. Cần giữ khả năng quy trách nhiệm cho danh tính cụ thể, chấm dứt quyền sau sự cố và kiểm tra các artifact đã tạo như file export hoặc credential phục vụ điều tra.
+Never use shared indefinite accounts as a default exception. Preserve accountability to specific identities, end access after the incident, and inspect generated artifacts such as export files or investigation credentials.
 
-Một số vai trò phản ứng sự cố có thể cần phạm vi rộng ngay từ trước để bảo đảm khả năng vận hành. Phạm vi ấy vẫn cần một nhiệm vụ được định nghĩa, chủ thể chịu trách nhiệm và cơ chế sử dụng phù hợp. Need to know không có nghĩa cố ý làm chậm mọi hoạt động cần thiết; nó yêu cầu quyền có căn cứ rõ ràng.
+Some incident-response roles may require pre-established broad scope to ensure operability. That scope still needs a defined task, accountable subject, and appropriate usage controls. Need to know does not mean intentionally slowing down essential operations; it demands clear grounds for access.
 
-## 15. Tình huống vận dụng
+## 15. Applied scenario
 
-Giả sử policy của nền tảng yêu cầu: nhân viên hỗ trợ đang hoạt động, cùng tenant, đang được giao ticket còn mở và có grant còn hạn cho từng loại dữ liệu. Xét các request sau:
+Suppose platform policy requires: active support agent, same tenant, currently assigned to an open ticket, and unexpired grant for each data type. Consider these requests:
 
-| Tình huống | Quyết định theo policy minh họa | Căn cứ |
+| Scenario | Decision under illustrative policy | Rationale |
 | --- | --- | --- |
-| Lan được giao T-842, grant cho summary còn hạn, đọc summary của T-842 | Cho phép nếu mọi điều kiện còn lại đạt | Đúng nhiệm vụ, dữ liệu và hành động |
-| Lan chỉ có grant summary nhưng xin transcript của T-842 | Từ chối | Chưa có phạm vi cho loại dữ liệu ấy |
-| Minh có cùng role với Lan nhưng không được giao T-842 | Từ chối | Thiếu phân công đang hoạt động |
-| Lan được giao T-842 nhưng request trả file thuộc T-901 | Từ chối | Tài nguyên không thuộc nhiệm vụ đã kiểm tra |
-| Lan có grant còn hạn nhưng ticket đã đóng | Từ chối | Điều kiện nhiệm vụ không còn |
-| Một quản lý hoàn tất MFA rồi mở mọi transcript để tham khảo | Từ chối nếu không có quyền giám sát tương ứng | Chức danh và MFA không tự tạo nhu cầu đọc |
-| Workload thống kê chỉ cần số lượng nhưng xin toàn bộ nội dung bài nộp | Không cấp phạm vi đó nếu chưa có nhu cầu hợp lệ khác | Dữ liệu yêu cầu vượt nhiệm vụ đã mô tả |
+| Lan assigned T-842, valid summary grant, reads T-842 summary | Allow if remaining conditions hold | Matching task, data, and action |
+| Lan holds summary grant only, requests T-842 transcript | Deny | Lacks scope for that data type |
+| Minh holds same role as Lan but not assigned T-842 | Deny | Missing active assignment |
+| Lan assigned T-842, request returns file of T-901 | Deny | Resource does not belong to checked task |
+| Lan holds unexpired grant but ticket is closed | Deny | Task condition no longer holds |
+| Manager completes MFA and opens all transcripts for reference | Deny without matching supervision authority | Title and MFA do not create read need |
+| Analytics workload needs counts only but requests all submission texts | Do not grant that scope without another valid need | Requested data exceeds described task |
 
-Hãy thiết kế policy cho ba nhiệm vụ: giảng viên chấm bài của lớp được giao, kế toán đối soát một giao dịch và workload gửi thông báo đổi lịch học. Với mỗi nhiệm vụ, xác định:
+Design policy for three tasks: an instructor grading an assigned class, an accountant reconciling a transaction, and a workload sending schedule-change notifications. For each task, identify:
 
-1. Nguồn nào xác nhận chủ thể và phân công là hợp lệ?
-2. Bản ghi và trường dữ liệu nào thực sự cần thiết?
-3. Hành động nào được phép, hành động nào cần grant khác?
-4. Sự kiện nào kết thúc nhu cầu, và nơi thực thi thấy sự kiện ấy sau bao lâu?
-5. Danh sách, export, tệp đính kèm và tác vụ nền có cùng giới hạn hay không?
-6. Audit nào đủ giải thích quyết định mà không ghi thừa dữ liệu nhạy cảm?
+1. Which source confirms the subject and assignment are valid?
+2. Which records and fields are truly necessary?
+3. Which actions are permitted, and which actions require a different grant?
+4. Which event terminates the need, and how soon do enforcement points see that event?
+5. Do lists, exports, attachments, and background tasks share the same limits?
+6. What audit trail explains decisions without over-logging sensitive data?
 
-Một thiết kế áp dụng need to know phải giải thích được mối liên hệ giữa chủ thể, nhiệm vụ và thông tin được tiết lộ. Khi liên hệ đó thay đổi, quyết định quyền cũng phải thay đổi theo policy đã xác định.
+A design applying need to know must explain the link between subject, task, and disclosed information. When that link changes, access decisions must change according to defined policy.

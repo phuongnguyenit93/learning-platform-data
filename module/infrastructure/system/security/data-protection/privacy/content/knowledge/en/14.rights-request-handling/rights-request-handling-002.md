@@ -1,398 +1,398 @@
-# Xác minh danh tính người yêu cầu
+# Requester Identity Verification
 
-Trong chương **Tiếp nhận và xử lý yêu cầu** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, xác minh danh tính người yêu cầu là một điểm kiểm soát quan trọng: tổ chức cần hỗ trợ chủ thể dữ liệu thực hiện quyền của mình nhưng **không được cung cấp, sửa, xóa hoặc chuyển dữ liệu cá nhân của một người chỉ vì người gửi yêu cầu biết tên, email hay một vài thông tin về người đó**.
+Within the **Request Intake and Handling** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, requester identity verification is a critical control point: organizations must help data subjects exercise their rights while **never disclosing, modifying, deleting, or transferring an individual’s personal data merely because a requester knows a name, email address, or a few details about that person**.
 
-Ví dụ, một nền tảng học tập nhận được email: “Tôi đã mất quyền truy cập tài khoản, hãy gửi cho tôi lịch sử học và điểm số của tài khoản này.” Nếu gửi ngay dữ liệu về địa chỉ người gửi thì có nguy cơ làm lộ thông tin cho kẻ mạo danh. Nhưng nếu bắt mọi người gửi ảnh giấy tờ tùy thân, ảnh chân dung và địa chỉ cư trú chỉ để hỏi cách nền tảng sử dụng dữ liệu, tổ chức lại tạo ra **hoạt động thu thập dữ liệu mới không tương xứng**. Cả hai cách đều có vấn đề.
+For example, a learning platform receives an email: “I’ve lost access to my account—please send me this account’s learning history and grades.” Sending the data immediately to the sender’s address risks exposing information to an impostor. Yet demanding ID photos, selfies, and home addresses from everyone just to ask how the platform uses data creates **disproportionate new data collection**. Both extremes are problematic.
 
-Giải pháp là **xác minh theo rủi ro, đúng mục đích, đúng đối tượng, đúng phạm vi và có thể kiểm chứng**. Hệ thống phải phân biệt người yêu cầu là ai, họ có thẩm quyền yêu cầu điều gì, mức tin cậy của kênh hiện có ra sao, phản hồi hoặc thao tác dự kiến có thể gây hậu quả gì, và cần thêm bằng chứng đến mức nào.
+The solution is **risk-based, purpose-bound, targeted, scoped, and verifiable verification**. The system must determine who the requester is, what they are authorized to request, how trustworthy the current channel is, what consequences the proposed response or action carries, and what level of additional evidence is actually warranted.
 
-Bài học kết nối việc xác minh với toàn bộ vòng đời dữ liệu cá nhân của module **SECURITY_DATA_PROTECTION_PRIVACY**: xác định mục đích, giảm thu thập, thông báo minh bạch, lựa chọn/consent, quyền chủ thể dữ liệu, chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư theo **Privacy by Design**.
+This lesson connects verification to the entire personal data lifecycle of **SECURITY_DATA_PROTECTION_PRIVACY**: purpose specification, data minimization, transparent notice, choice/consent, data subject rights, sharing, retention, deletion, and privacy impact assessment under **Privacy by Design**.
 
-> **Nguyên tắc thực hành:** Xác minh đủ để tránh đáp ứng nhầm người, nhưng không thu thập bằng chứng nhiều hơn mức cần thiết. Xác minh **danh tính** và xác minh **thẩm quyền** là hai việc riêng. Các bước xác minh, thời hạn, ngoại lệ và quyền yêu cầu bổ sung thông tin phải tuân theo luật áp dụng và quy trình đã được phê duyệt; không có một cách xác minh phù hợp cho mọi yêu cầu.
+> **Practical Principle:** Verify enough to avoid responding to the wrong person, without collecting more evidence than necessary. Verifying **identity** and verifying **authority** are two separate steps. Verification steps, deadlines, exceptions, and requests for additional information must comply with applicable law and approved procedures; no single verification method fits every request.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò của xác minh danh tính trong việc xử lý yêu cầu thực hiện quyền của chủ thể dữ liệu (data subject rights request).
-2. Phân biệt **nhận diện (identification)**, **xác thực (authentication)**, **xác minh danh tính (identity verification)** và **xác minh thẩm quyền đại diện (authorization)**.
-3. Lựa chọn mức xác minh tương xứng với loại yêu cầu, độ nhạy cảm của dữ liệu, rủi ro mạo danh và mức đảm bảo đã có.
-4. Hiểu vì sao **email, số điện thoại, mã học viên, giấy tờ và phiên đăng nhập** đều có giới hạn trong việc chứng minh đúng người.
-5. Thiết kế quy trình cho người dùng đang đăng nhập, người đã mất quyền truy cập, người chưa có tài khoản, người đại diện, trẻ em và những tình huống có dấu hiệu gian lận.
-6. Áp dụng nguyên tắc tối thiểu hóa trong việc **thu, sử dụng, lưu giữ và xóa bằng chứng xác minh**.
-7. Kiểm soát kênh trả dữ liệu và thao tác thay đổi quyền sau xác minh, tránh gửi nhầm hoặc dùng bằng chứng sai phạm vi.
-8. Lập mô hình trạng thái, bảng quyết định, log kiểm toán tối thiểu, quy trình xử lý ngoại lệ và các tình huống kiểm thử.
-9. Phân biệt yêu cầu xác minh bổ sung hợp lý với việc dựng rào cản không cần thiết đối với quyền của cá nhân.
+1. Explain the role of identity verification in handling data subject rights requests.
+2. Distinguish **identification**, **authentication**, **identity verification**, and **authority verification (authorization)**.
+3. Select a verification level proportionate to request type, data sensitivity, impersonation risk, and existing assurance.
+4. Understand why **email addresses, phone numbers, student IDs, documents, and login sessions** each have limitations in proving the right person.
+5. Design workflows for logged-in users, users who lost access, non-account individuals, representatives, children, and scenarios showing fraud indicators.
+6. Apply minimization principles to **collecting, using, retaining, and deleting verification evidence**.
+7. Control delivery channels and post-verification permission changes to avoid misdelivery or out-of-scope evidence reuse.
+8. Model state transitions, decision tables, minimal audit logs, exception handling, and test cases.
+9. Distinguish reasonable requests for additional verification from erecting unnecessary barriers against individual rights.
 
-## 2. Vì sao xác minh danh tính là một bước bắt buộc phải xem xét?
+## 2. Why Identity Verification Is a Mandatory Consideration
 
-Một yêu cầu về dữ liệu có thể dẫn tới nhiều hành động: giải thích cách xử lý, xuất dữ liệu cá nhân, sửa thông tin, xóa bản ghi, hạn chế xử lý, thay đổi lựa chọn, hoặc chuyển dữ liệu đến địa chỉ mới. Mỗi hành động có **mức hậu quả khác nhau**.
+A data request can lead to many actions: explaining processing practices, exporting personal data, correcting details, deleting records, restricting processing, changing preferences, or transferring data to a new address. Each action carries **different consequences**.
 
-### 2.1. Hai rủi ro đối nghịch
+### 2.1. Two Opposing Risks
 
-**Rủi ro xác minh không đủ:**
+**Insufficient verification risks:**
 
-- Kẻ mạo danh biết email và mã học viên yêu cầu nhận toàn bộ lịch sử điểm.
-- Người khác trong gia đình dùng chung thiết bị tự nhận là chủ tài khoản.
-- Kẻ tấn công chiếm quyền hộp thư yêu cầu đổi địa chỉ nhận bản xuất dữ liệu.
-- Nhân viên hỗ trợ nhầm hai người có cùng họ tên.
-- Một người được phép xem tiến độ lớp A lại yêu cầu dữ liệu của lớp B.
-- Một hồ sơ có nhiều tài khoản trùng email bị ghép sai, dẫn tới gửi nhầm dữ liệu.
+- An impostor knowing an email and student ID requests the entire grade history.
+- Another family member using a shared device claims to be the account owner.
+- An attacker who compromised a mailbox asks to change the destination address for a data export.
+- Support staff confuse two individuals with the same full name.
+- Someone authorized to view Class A progress requests Class B data.
+- A profile with multiple accounts sharing an email gets wrongly merged, leading to misdelivery.
 
-**Rủi ro xác minh quá mức:**
+**Excessive verification risks:**
 
-- Hỏi ảnh giấy tờ tùy thân cho một câu hỏi chung về chính sách.
-- Đòi địa chỉ nhà, số giấy tờ, ảnh khuôn mặt để tắt bản tin tiếp thị trong phiên đăng nhập đã đủ tin cậy.
-- Giữ bản sao giấy tờ vô thời hạn dù không còn mục đích.
-- Buộc người dùng tải một ứng dụng hoặc sử dụng thiết bị mà họ không thể tiếp cận.
-- Dùng tiêu chí xác minh phức tạp để ngầm gây khó cho yêu cầu xóa hoặc truy cập.
+- Demanding government ID photos for a general policy question.
+- Requiring home address, ID number, and facial photo just to opt out of a marketing newsletter inside an already trusted login session.
+- Keeping ID document copies indefinitely after the purpose has ended.
+- Forcing users to install an app or use a device they cannot access.
+- Using complex verification hurdles to covertly obstruct access or deletion requests.
 
-Mục tiêu không phải **xác minh càng nhiều càng tốt**, mà là **đạt mức tin cậy đủ cho thao tác dự kiến với ít dữ liệu và ít cản trở hợp lý nhất**.
+The goal is not **maximum possible verification**, but **achieving sufficient assurance for the intended action with minimal data and minimal reasonable friction**.
 
-### 2.2. Xác minh bảo vệ cả quyền và tính bảo mật
+### 2.2. Verification Protects Both Rights and Security
 
-Nếu trả dữ liệu cho sai người, tổ chức có thể làm lộ dữ liệu cá nhân, ảnh hưởng **tính bí mật**. Nếu sửa hoặc xóa theo yêu cầu mạo danh, tổ chức có thể phá vỡ **tính toàn vẹn** và khả năng phục hồi. Nếu xác minh quá khó, người dùng có thể không thực hiện được quyền, ảnh hưởng **khả năng tiếp cận và quyền kiểm soát**.
+Returning data to the wrong person leaks personal data, harming **confidentiality**. Altering or deleting data on an impostor’s request undermines **integrity** and recoverability. Making verification overly burdensome prevents users from exercising rights, harming **accessibility and control**.
 
-Vì thế, xác minh cần được thiết kế như một bước của quy trình quyền riêng tư và an toàn thông tin, không phải chỉ là một màn hình kiểm tra giấy tờ.
+Therefore, verification must be designed as an integral step of privacy and security workflows, not merely a document upload screen.
 
-## 3. Bốn khái niệm cần phân biệt
+## 3. Four Concepts to Distinguish
 
-| Khái niệm | Câu hỏi | Ví dụ | Điều chưa được chứng minh |
+| Concept | Question | Example | What Remains Unproven |
 | --- | --- | --- | --- |
-| **Nhận diện (identification)** | Yêu cầu liên quan đến người hoặc tài khoản nào? | Người gửi cung cấp mã học viên và địa chỉ email. | Chưa chứng minh họ thực sự là chủ thể dữ liệu. |
-| **Xác thực (authentication)** | Người thao tác đã chứng minh kiểm soát một thông tin xác thực hoặc phiên hợp lệ chưa? | Đăng nhập bằng mật khẩu và yếu tố bổ sung. | Chưa chứng minh họ có quyền đối với mọi tài khoản/dữ liệu khác. |
-| **Xác minh danh tính (identity verification)** | Có đủ bằng chứng tin cậy để gắn người yêu cầu với chủ thể dữ liệu liên quan không? | Xác minh thông qua phiên đã kiểm tra cùng thuộc tính đáng tin cậy. | Chưa nhất thiết chứng minh thẩm quyền thay người khác. |
-| **Xác minh thẩm quyền (authorization)** | Người đã được nhận diện/xác thực có quyền đưa ra yêu cầu này trong phạm vi nào? | Phụ huynh hoặc người được ủy quyền được xác minh quyền hợp lệ. | Không có nghĩa được truy cập mọi dữ liệu hoặc mọi mục đích. |
+| **Identification** | Which person or account does the request concern? | Sender provides a student ID and email address. | Does not prove they are actually the data subject. |
+| **Authentication** | Has the actor proven control over a credential or valid session? | Signing in with a password and a second factor. | Does not prove rights over other accounts or unrelated datasets. |
+| **Identity verification** | Is there reliable evidence linking the requester to the relevant data subject? | Verification via a checked session combined with trusted attributes. | Does not necessarily prove authority to act for someone else. |
+| **Authority verification (authorization)** | What is the identified/authenticated person permitted to request and within what scope? | A parent or authorized agent with validly verified standing. | Does not mean access to every dataset or every purpose. |
 
-Một phiên đăng nhập đã xác thực có thể là **bằng chứng mạnh trong một số tình huống**, nhưng không tự động đủ cho mọi thao tác nhạy cảm; cần xét dấu hiệu chiếm tài khoản, thay đổi thông tin liên hệ, thời điểm đăng nhập và mức rủi ro.
+An authenticated login session can be **strong evidence in some scenarios**, yet insufficient on its own for every sensitive action; account takeover signals, contact detail changes, login recency, and risk level must be considered.
 
-Một tấm ảnh giấy tờ tùy thân cũng **không tự chứng minh** người gửi email là chủ thể hoặc người đó có quyền thay chủ thể thực hiện yêu cầu. Việc xác minh tính xác thực của giấy tờ, mối liên hệ với người thao tác và tính cần thiết của việc thu thập là những câu hỏi khác nhau.
+A photo of an ID document also **does not by itself prove** that an email sender is the data subject or holds authority to act on the subject’s behalf. Verifying document authenticity, linkage to the actor, and necessity of collection are distinct questions.
 
-### 3.1. Xác minh người, tài khoản và bộ dữ liệu
+### 3.1. Distinguishing Person, Account, and Dataset
 
-Ba thực thể này có thể không trùng nhau:
+These three entities may not align one-to-one:
 
-- **Người**: cá nhân được dữ liệu đề cập.
-- **Tài khoản**: thông tin đăng nhập và hồ sơ trong một sản phẩm.
-- **Bộ dữ liệu**: dữ liệu từ nhiều nguồn, hệ thống và mục đích, có thể được liên kết với cá nhân.
+- **Person:** the individual to whom data relates.
+- **Account:** login credentials and profile within a product.
+- **Dataset:** data across multiple sources, systems, and purposes linkable to an individual.
 
-Một người có thể có hai tài khoản, một tài khoản có thể được quản trị bởi người đại diện, và một bộ dữ liệu có thể chứa thông tin về nhiều người. **Không gộp dữ liệu chỉ vì trùng tên hoặc email**, và không gửi bản xuất của toàn bộ nhóm nếu người yêu cầu chỉ có thẩm quyền với bản ghi của mình.
+One person may hold two accounts, an account may be administered by a representative, and a dataset may contain information about multiple people. **Never merge records based solely on matching names or emails**, and never export an entire group dataset when the requester only holds authority over their own records.
 
-## 4. Xác định yêu cầu trước khi chọn cách xác minh
+## 4. Scoped Request Triage Before Choosing Verification
 
-Không phải mọi tương tác với trung tâm quyền riêng tư đều cần xác minh danh tính cá nhân.
+Not every interaction with a privacy center requires verifying personal identity.
 
-### 4.1. Phân nhóm yêu cầu
+### 4.1. Grouping Requests
 
-| Loại yêu cầu | Ví dụ | Định hướng xác minh |
+| Request Category | Example | Verification Direction |
 | --- | --- | --- |
-| **Hỏi thông tin công khai** | “Các bạn giữ log bao lâu?” | Thông thường có thể trả lời từ nội dung đã kiểm chứng mà không cần thu giấy tờ người hỏi. |
-| **Hỏi về cách hoạt động chung** | “Có dùng dữ liệu học để cá nhân hóa quảng cáo không?” | Trả lời chính sách thực tế, không tiết lộ hồ sơ cụ thể; chỉ xác minh nếu cần cung cấp dữ liệu gắn với người. |
-| **Xem thông tin cơ bản của chính tài khoản** | “Tài khoản tôi lưu email nào?” | Có thể sử dụng phiên đăng nhập đáng tin cậy, kiểm tra mức rủi ro và phạm vi. |
-| **Xuất hồ sơ cá nhân chi tiết** | “Gửi toàn bộ tiến độ, điểm, lịch sử hỗ trợ.” | Cần mức tin cậy tương xứng và kênh nhận an toàn; xem lại nếu có dữ liệu nhạy cảm hoặc dấu hiệu gian lận. |
-| **Đính chính dữ liệu** | “Sửa một điểm hoàn thành bị sai.” | Kiểm tra đúng người và bằng chứng nghiệp vụ cho nội dung cần sửa. |
-| **Xóa hoặc thay đổi dữ liệu khó phục hồi** | “Xóa toàn bộ hồ sơ và chứng chỉ.” | Đánh giá thẩm quyền và tác động; có thể cần bước xác nhận tăng cường phù hợp. |
-| **Thay đổi đầu mối nhận dữ liệu** | “Gửi bản xuất sang email mới.” | Đánh giá rủi ro chuyển hướng dữ liệu; không tin địa chỉ mới chỉ vì nó nằm trong email yêu cầu. |
-| **Yêu cầu thay người khác** | “Tôi là người giám hộ, gửi lịch sử của trẻ.” | Xác minh cả danh tính người gửi và căn cứ đại diện đúng phạm vi. |
+| **Public information inquiry** | “How long do you keep logs?” | Usually answerable from verified public content without collecting ID documents. |
+| **General processing inquiry** | “Do you use study data for ad personalization?” | Answer with actual policy without disclosing specific records; verify only if providing person-linked data. |
+| **Viewing basic account info** | “Which email is saved on my account?” | Can leverage a trusted login session while checking risk and scope. |
+| **Exporting detailed personal records** | “Send all progress, grades, and support history.” | Requires proportionate assurance and a secure delivery channel; review if sensitive data or fraud indicators exist. |
+| **Data rectification** | “Fix an inaccurate completion grade.” | Verify the right person and business evidence for the item to be corrected. |
+| **Deleting or altering hard-to-recover data** | “Delete my entire profile and certificates.” | Assess authority and impact; may require appropriate step-up confirmation. |
+| **Changing data delivery destination** | “Send the export to a new email.” | Assess redirection risk; do not trust a new address just because it appears in the request email. |
+| **Request on behalf of another** | “I am a guardian—send the child’s history.” | Verify both sender identity and legal representation grounds within scope. |
 
-Đây là **bảng định hướng kỹ thuật**, không phải khẳng định mức xác minh bắt buộc trong mọi khu vực pháp lý. Tổ chức cần có quy tắc đã được đánh giá và linh hoạt khi bằng chứng khác đủ tin cậy.
+This is a **technical orientation table**, not a claim of mandatory verification tiers across all jurisdictions. Organizations need assessed rules that remain flexible when other evidence provides sufficient reliability.
 
-### 4.2. Không xác minh cao hơn cần thiết để trả lời thông tin chung
+### 4.2. Do Not Over-Verify Just to Answer General Questions
 
-Nếu câu hỏi có thể được trả lời bằng thông báo quyền riêng tư và mô tả công khai đã kiểm chứng, không nên đòi người hỏi đăng nhập hoặc tải giấy tờ. Cần phân biệt **hỗ trợ đọc thông tin** và **tiết lộ dữ liệu cá nhân của một tài khoản**.
+If a question can be answered using verified privacy notices and public documentation, do not require login or ID uploads. Distinguish **helping someone read public info** from **disclosing an account’s personal data**.
 
-### 4.3. Phân loại yêu cầu mơ hồ
+### 4.3. Handling Ambiguous Requests
 
-Một câu “Hãy cho tôi biết các bạn có thông tin gì về tôi” có thể là **yêu cầu tiếp cận dữ liệu cá nhân**. Không nên trả lời tự động bằng một link chung rồi đóng yêu cầu nếu nội dung cho thấy người dùng muốn thông tin cụ thể. Có thể hỏi một câu làm rõ phù hợp, song không dùng việc làm rõ để cố ý trì hoãn thực hiện quyền.
+A message like “Tell me what information you have about me” may be a **personal data access request**. Do not auto-reply with a generic link and close the case when the text indicates the user wants specific personal data. A concise clarification question may be asked, but clarification must never be used to intentionally delay rights fulfillment.
 
-## 5. Xác minh theo rủi ro (risk-based verification)
+## 5. Risk-Based Verification
 
-Mức xác minh cần xét **hậu quả nếu đáp ứng nhầm người**, độ nhạy cảm của dữ liệu, mức tin cậy của bằng chứng hiện có và những dấu hiệu bất thường.
+Verification strength should consider the **consequences of responding to the wrong person**, data sensitivity, reliability of existing evidence, and anomaly signals.
 
-### 5.1. Những yếu tố rủi ro
+### 5.1. Risk Factors
 
-1. **Loại dữ liệu:** tiến độ học cơ bản, thông tin hỗ trợ riêng tư, dữ liệu trẻ em, sức khỏe hoặc dữ liệu nhạy cảm theo luật áp dụng.
-2. **Khối lượng và khả năng liên kết:** một trường đơn lẻ hay toàn bộ dữ liệu nhiều năm, gồm dữ liệu suy diễn và bên thứ ba.
-3. **Hành động được yêu cầu:** xem, xuất, sửa, xóa, thay đổi điểm liên hệ, chuyển dữ liệu sang người nhận mới.
-4. **Tính đảo ngược:** một việc dễ sửa hay một thao tác ảnh hưởng chứng chỉ, quyền lợi, lịch sử không thể phục hồi ngay.
-5. **Kênh và ngữ cảnh:** trong phiên đăng nhập, email chưa xác thực, cuộc gọi, tài khoản vừa khôi phục hoặc thiết bị có dấu hiệu bất thường.
-6. **Lịch sử và tính nhất quán:** dữ liệu yêu cầu có khớp hồ sơ không, tài khoản gần đây có bị thay email hoặc reset mật khẩu không.
-7. **Đại diện và phạm vi quyền:** người yêu cầu thay người khác, giấy ủy quyền có hiệu lực ở thời điểm và hoạt động liên quan không.
-8. **Khả năng tiếp cận:** người dùng mất quyền truy cập, không có điện thoại, thiết bị cũ hỏng hoặc cần cách xác minh thay thế.
+1. **Data category:** basic learning progress, private support details, children’s data, health data, or sensitive data under applicable law.
+2. **Volume and linkability:** a single field vs. years of records including inferred and third-party data.
+3. **Requested action:** viewing, exporting, correcting, deleting, changing contact endpoints, transferring to a new recipient.
+4. **Reversibility:** an easily reversible edit vs. actions affecting certificates, entitlements, or unrecoverable history.
+5. **Channel and context:** active login session, unverified email, phone call, recently recovered account, or anomalous device.
+6. **History and consistency:** does the requested data match the profile, was email or password recently reset?
+7. **Representation and permission scope:** acting for another person, whether power of attorney is valid at the relevant time and activity.
+8. **Accessibility:** user lost access, has no phone, old device broke, or requires an alternative verification path.
 
-### 5.2. Ma trận mức bảo đảm minh họa
+### 5.2. Illustrative Assurance Matrix
 
-| Tình huống | Rủi ro tiết lộ/thao tác | Hướng xử lý tham khảo |
+| Scenario | Disclosure / Action Risk | Reference Handling Direction |
 | --- | --- | --- |
-| Hỏi bản thông báo công khai | Thấp | Không yêu cầu danh tính nếu không cần dữ liệu cá nhân cụ thể. |
-| Xem dữ liệu tài khoản trong phiên hợp lệ | Phụ thuộc dữ liệu và ngữ cảnh | Có thể dùng xác thực hiện có và kiểm tra phạm vi quyền. |
-| Tải bản xuất toàn bộ lịch sử học | Cao hơn do khối lượng và khả năng tái sử dụng | Kiểm tra trạng thái phiên, kênh nhận, nguy cơ chiếm tài khoản; có thể cần xác nhận tăng cường. |
-| Thay email nhận bản xuất sau khi mất tài khoản | Cao do thay điểm đến | Cần quy trình khôi phục và xác minh độc lập phù hợp. |
-| Người khác yêu cầu dữ liệu trẻ em | Có thêm rủi ro về thẩm quyền | Xác minh người đại diện và phạm vi quyền theo luật/bối cảnh. |
-| Yêu cầu xóa chứng chỉ và dữ liệu khó khôi phục | Cao về tính toàn vẹn | Kiểm tra danh tính, thẩm quyền, nghĩa vụ giữ và xác nhận tác động phù hợp. |
-| Có dấu hiệu gian lận hoặc kiểm soát tài khoản bất thường | Cao/không chắc chắn | Tạm dừng hành động tiết lộ hoặc phá hủy, chuyển đánh giá an toàn, không mặc định từ chối mọi quyền. |
+| Asking for public privacy notice | Low | No identity proof required if no specific personal data is needed. |
+| Viewing account data in a valid session | Depends on data and context | Can use existing auth combined with permission-scope checks. |
+| Downloading full learning history export | Higher due to volume and reuse potential | Check session state, delivery channel, takeover risk; step-up confirmation may apply. |
+| Changing export email after losing account | High due to destination change | Requires controlled recovery and independent verification. |
+| Another person requesting a child’s data | Additional authority risk | Verify representative and permission scope per law and context. |
+| Requesting deletion of certificates and hard-to-recover data | High integrity impact | Verify identity, authority, retention obligations, and appropriate impact confirmation. |
+| Indicators of fraud or anomalous account control | High / uncertain | Hold destructive or disclosure actions, escalate for security review; do not blanket-deny all rights. |
 
-Không nên coi các mức trong bảng là ngưỡng pháp lý phổ quát. **“Cao” không có nghĩa phải luôn yêu cầu bản chụp căn cước**; có thể dùng xác thực tăng cường, kênh đáng tin cậy đã có, quy trình khôi phục hoặc bằng chứng thích hợp khác.
+Do not treat matrix tiers as universal legal thresholds. **“High” does not mean always demanding an ID card scan**; step-up authentication, existing trusted channels, recovery flows, or other suitable evidence can be used.
 
-### 5.3. Quy tắc “không có dữ liệu thì không có bước xác minh dư”
+### 5.3. Rule: “No Personal Data Disclosed, No Excessive Verification”
 
-Nếu bước tiếp theo chỉ cung cấp tài liệu công khai, có thể bỏ qua xác minh cá nhân. Nếu bước tiếp theo là xuất dữ liệu gắn với người, mức đảm bảo phải được xác định **trước khi tiết lộ**, không dựa vào hy vọng rằng người gửi email là đúng người.
+If the next step only provides public documentation, personal verification can be skipped. If the next step exports person-linked data, assurance must be established **before disclosure**, never relying on hope that an email sender is the right person.
 
-## 6. Phương pháp và bằng chứng xác minh
+## 6. Verification Methods and Evidence
 
-Không có phương pháp hoàn hảo. Mỗi phương pháp chứng minh một điều nhất định và có giới hạn; cần phối hợp theo tình huống.
+No method is perfect. Each proves something specific and carries limits; combine them situationally.
 
-### 6.1. Phiên đăng nhập đã xác thực
+### 6.1. Authenticated Login Session
 
-Ưu điểm:
+Strengths:
 
-- Sử dụng cơ chế định danh tài khoản sẵn có, không cần thu thêm giấy tờ trong nhiều trường hợp.
-- Có thể liên kết yêu cầu với định danh nội bộ, hoạt động và quyền cụ thể.
-- Có thể áp dụng xác thực lại hoặc bước tăng cường cho hành động nhạy cảm.
+- Leverages existing account identity mechanisms without collecting extra documents in many cases.
+- Links requests cleanly to internal identifiers, activities, and specific permissions.
+- Supports re-authentication or step-up checks for sensitive actions.
 
-Giới hạn:
+Limitations:
 
-- Tài khoản có thể bị chiếm quyền hoặc sử dụng chung.
-- Phiên đăng nhập cũ không đủ tin cậy nếu có thay đổi yếu tố xác thực mới xảy ra.
-- Một tài khoản được người quản trị tạo hộ không đồng nghĩa người đăng nhập là chủ thể của toàn bộ dữ liệu.
-- Phiên đăng nhập không cấp quyền đối với tài khoản khác.
+- Accounts can be compromised or shared.
+- Stale sessions are untrustworthy if authentication factors were recently changed.
+- An admin-provisioned account does not mean the user signing in is the subject of all data.
+- Logging into one account grants no authority over another account.
 
-**Thực hành tốt:** dùng xác thực hiện có khi tương xứng; yêu cầu xác thực lại chỉ khi có cơ sở rủi ro hoặc điều kiện phù hợp, và kiểm tra cả **quyền trên tài nguyên**.
+**Good practice:** use existing authentication when proportionate; require re-authentication only when risk or conditions justify it, and always enforce **resource-level authorization**.
 
-### 6.2. Xác minh qua email
+### 6.2. Email Verification
 
-Một liên kết hoặc mã gửi đến địa chỉ email đã xác minh có thể giúp xác nhận **người thao tác kiểm soát hộp thư đó tại thời điểm xác minh**.
+A link or code sent to a verified email address helps confirm **the actor controls that mailbox at the moment of verification**.
 
-Nhưng email không tự chứng minh:
+However, email alone does not prove:
 
-- Người kiểm soát hộp thư chính là chủ thể dữ liệu.
-- Hộp thư chưa bị chiếm đoạt hoặc chuyển tiếp tự động.
-- Địa chỉ email không được dùng chung.
-- Người gửi có quyền với mọi dữ liệu gắn với địa chỉ đó.
-- Địa chỉ email mới tự khai là kênh an toàn để nhận dữ liệu nhạy cảm.
+- The mailbox controller is the data subject.
+- The mailbox has not been compromised or set to auto-forward.
+- The email address is not shared.
+- The sender has rights to all data associated with that address.
+- A newly self-declared email address is a safe channel for receiving sensitive data.
 
-Không nên gửi **bản xuất đầy đủ** ngay trong email chỉ vì người gửi điền đúng địa chỉ trong biểu mẫu. Kiểm tra và lựa chọn kênh giao dữ liệu cần là bước riêng.
+Never send a **full export** directly by email simply because the sender typed a matching address in a form. Checking and selecting the delivery channel must remain a separate control.
 
-### 6.3. Xác minh qua điện thoại hoặc SMS
+### 6.3. Phone or SMS Verification
 
-Kiểm soát số điện thoại có thể là một tín hiệu, nhưng phải xét rủi ro **SIM swap, số dùng chung, số đã tái cấp, thiết bị bị mất** và việc một số người không có khả năng dùng SMS. Đây không phải lựa chọn mặc định cho mọi người.
+Control over a phone number can be one signal, but risks include **SIM swapping, shared numbers, recycled numbers, lost devices**, and users unable to receive SMS. It is not a universal default for everyone.
 
-### 6.4. Yếu tố xác thực bổ sung
+### 6.4. Additional Authentication Factors
 
-Xác thực đa yếu tố (MFA) hoặc bước xác thực lại có thể tăng mức tin cậy trong một số tình huống. Tuy nhiên:
+Multi-factor authentication (MFA) or re-authentication can increase assurance in some scenarios. However:
 
-- Không dùng yếu tố mà tổ chức chưa xác minh hoặc vừa bị kẻ tấn công thay thế để cấp bản xuất ngay lập tức.
-- Cần cơ chế khôi phục khi người dùng mất thiết bị.
-- Không yêu cầu người dùng cung cấp mã OTP hoặc mật khẩu cho nhân viên hỗ trợ.
-- Phải kiểm soát phiên, thời hạn và chống phát lại phù hợp.
+- Do not rely on a factor the organization never verified or that an attacker just replaced to immediately grant a data export.
+- Provide recovery paths when users lose devices.
+- Never ask users to read OTP codes or passwords to support agents.
+- Enforce proper session lifetime, expiration, and replay protection.
 
-### 6.5. Giấy tờ hoặc bằng chứng pháp lý
+### 6.5. Documents or Legal Evidence
 
-Đôi khi có trường hợp cần kiểm tra giấy tờ nhận diện hoặc chứng cứ thẩm quyền theo luật, hợp đồng và mức rủi ro. Nếu dùng:
+Sometimes identity documents or authority records are needed depending on law, contracts, and risk. When used:
 
-1. Ghi lý do **vì sao bằng chứng nhẹ hơn chưa đủ**.
-2. Chỉ yêu cầu những trường/thành phần cần thiết, cho phép che bớt thông tin không liên quan khi phù hợp.
-3. Sử dụng kênh nộp an toàn và quyền truy cập giới hạn.
-4. Không mặc định rằng ảnh chụp giấy tờ chứng minh người gửi chính là người trong ảnh.
-5. Tránh dùng công cụ nhận dạng sinh trắc học mới nếu chưa đánh giá mục đích, cơ sở, tác động và phương án ít xâm lấn.
-6. Có lịch xóa hoặc hạn chế giữ bằng chứng sau khi hoàn thành mục đích và các nghĩa vụ liên quan.
+1. Record **why lighter evidence was insufficient**.
+2. Request only necessary fields/elements, allowing redaction of unrelated details where appropriate.
+3. Use a secure submission channel with restricted access.
+4. Do not assume a document photo proves the email sender is the person pictured.
+5. Avoid introducing new biometric recognition tools without assessing purpose, legal basis, impact, and less intrusive options.
+6. Enforce a deletion or retention schedule once the purpose and related obligations end.
 
-Cách làm “yêu cầu mọi người gửi hai mặt giấy tờ tùy thân” có thể **không tương xứng**, đặc biệt với yêu cầu chỉ liên quan thông tin công khai hoặc tài khoản đã được xác thực đủ tin cậy.
+A blanket rule to “upload both sides of a government ID for everyone” can be **disproportionate**, especially for general inquiries or sufficiently authenticated accounts.
 
-### 6.6. Câu hỏi tri thức cá nhân (knowledge-based questions)
+### 6.6. Knowledge-Based Questions
 
-Hỏi ngày sinh, tên trường, số điện thoại hoặc khóa học đã tham gia **không đủ đáng tin trong nhiều bối cảnh** vì thông tin có thể đã công khai, bị rò rỉ hoặc người quen biết được. Hỏi lịch sử học chi tiết còn có thể làm tăng tiết lộ dữ liệu và gây khó cho người dùng.
+Asking date of birth, school name, phone number, or courses taken is **unreliable in many contexts** because such facts may be public, leaked, or known to acquaintances. Asking detailed study history can also increase data exposure and frustrate legitimate users.
 
-Nên hạn chế coi những câu hỏi dễ đoán như **bằng chứng duy nhất** cho một hành động nhạy cảm; đánh giá phương án xác thực hiện đại và ít xâm lấn hơn.
+Avoid relying on easily guessable questions as **sole proof** for sensitive actions; evaluate modern, less intrusive authentication options.
 
-## 7. Xác minh thẩm quyền của người yêu cầu thay người khác
+## 7. Verifying Authority When Acting on Behalf of Another
 
-**Danh tính hợp lệ không tự động tạo thẩm quyền hợp lệ.** Đây là sai sót đặc biệt nguy hiểm khi yêu cầu đến từ phụ huynh, người giám hộ, người được ủy quyền, người quản lý lớp hoặc tổ chức tuyển dụng.
+**Valid identity does not automatically create valid authority.** This mistake is especially dangerous for requests from parents, guardians, authorized agents, class managers, or employers.
 
-### 7.1. Các câu hỏi bắt buộc phải đặt
+### 7.1. Mandatory Questions to Ask
 
-- Người gửi thực sự là ai?
-- Người gửi yêu cầu thay **chủ thể dữ liệu nào**?
-- Họ dựa trên **quan hệ hoặc văn bản thẩm quyền nào**, có được công nhận trong bối cảnh này không?
-- Thẩm quyền có áp dụng **đúng loại yêu cầu**: xem, đính chính, xóa, chia sẻ hoặc nhận bản sao?
-- Thẩm quyền có còn hiệu lực tại thời điểm xử lý không?
-- Có giới hạn theo **loại dữ liệu, khóa học, thời gian hoặc hệ thống** không?
-- Có xung đột quyền lợi hoặc dấu hiệu yêu cầu gây bất lợi cho chủ thể không?
-- Có cần liên hệ hoặc kiểm tra với chủ thể dữ liệu theo luật/bối cảnh áp dụng không?
+- Who is the actual sender?
+- On behalf of **which data subject** are they acting?
+- What **relationship or legal authority document** are they relying on, and is it recognized in this context?
+- Does the authority cover **the specific request type**: access, rectification, erasure, sharing, or receiving copies?
+- Is the authority still valid at the time of processing?
+- Are there limits by **data category, course, timeframe, or system**?
+- Is there any conflict of interest or sign the request harms the data subject?
+- Must the data subject be contacted or consulted under applicable law/context?
 
-### 7.2. Phụ huynh và người giám hộ
+### 7.2. Parents and Guardians
 
-Một phụ huynh có thể có quyền đại diện trong điều kiện pháp luật và hoàn cảnh cụ thể. Tuy nhiên:
+A parent may hold representative rights depending on applicable law and circumstances. However:
 
-- Việc đã thanh toán học phí không tự chứng minh quyền xem mọi dữ liệu cá nhân của trẻ.
-- Việc nắm email và mật khẩu của người học không phải bằng chứng thẩm quyền pháp lý.
-- Tuổi, năng lực, loại thông tin và lợi ích của trẻ có thể ảnh hưởng phạm vi đại diện.
-- Dữ liệu tư vấn hoặc thông tin nhạy cảm cần được xem xét thận trọng.
-- Không tự đặt một ngưỡng tuổi chung đúng cho mọi quốc gia.
+- Having paid tuition does not by itself prove entitlement to view all of a child’s personal data.
+- Knowing a learner’s email and password is not proof of legal authority.
+- Age, capacity, data type, and the child’s best interests can affect representation scope.
+- Counseling notes or sensitive information require careful review.
+- Do not hardcode one universal age threshold across all countries.
 
-Thiết kế phải tách **xác minh danh tính của người gửi** khỏi **xác minh thẩm quyền đại diện**, đồng thời cung cấp giải thích dễ hiểu và kênh hỗ trợ phù hợp.
+Design must separate **verifying the sender’s identity** from **verifying representative authority**, while offering clear explanations and supportive channels.
 
-### 7.3. Người được ủy quyền
+### 7.3. Authorized Agents
 
-Một giấy ủy quyền hoặc cơ chế đại diện phải được đánh giá về tính xác thực, phạm vi và hiệu lực. Ví dụ người được ủy quyền **xin bản sao chứng chỉ** không tự có quyền yêu cầu xóa hồ sơ, đổi email hoặc gửi dữ liệu cho một đối tác quảng cáo.
+A power of attorney or authorization must be checked for authenticity, scope, and validity. For example, someone authorized to **request a certificate copy** does not automatically have authority to delete the profile, change the email, or transfer data to an ad partner.
 
-Không lưu trữ giấy ủy quyền vượt nhu cầu; cần bảo vệ bằng chứng và xem xét thu hồi/thay đổi thẩm quyền.
+Do not store authorization documents beyond need; protect evidence and track revocation or changes in authority.
 
-### 7.4. Người quản trị và nhân viên nội bộ
+### 7.4. Administrators and Internal Staff
 
-Nhân viên hỗ trợ có quyền xem một phần tài khoản để giải quyết yêu cầu không có nghĩa nhân viên **được nhân danh người dùng khởi tạo mọi yêu cầu xóa hoặc xuất dữ liệu**. Tương tự, giảng viên có quyền xem kết quả lớp mình không được mặc nhiên xuất toàn bộ dữ liệu của lớp khác.
+Support staff authorized to view part of an account for troubleshooting are not thereby **authorized to initiate every deletion or export on a user’s behalf**. Likewise, an instructor allowed to view grades for their own class cannot arbitrarily export data from another class.
 
-Hệ thống cần phân biệt:
+Systems must distinguish:
 
-- Quyền xử lý yêu cầu (case handling).
-- Quyền xem dữ liệu nguồn cần thiết.
-- Quyền phê duyệt hành động nhạy cảm.
-- Quyền thực hiện thao tác trên dữ liệu.
-- Quyền nhận dữ liệu sau khi hoàn thành.
+- Case-handling permission.
+- Permission to view required source data.
+- Permission to approve sensitive actions.
+- Permission to execute data operations.
+- Permission to receive output after completion.
 
-## 8. Các tình huống kênh liên hệ đặc biệt
+## 8. Special Contact-Channel Scenarios
 
-### 8.1. Người dùng đã mất quyền truy cập tài khoản
+### 8.1. Users Who Lost Account Access
 
-Đây không phải bằng chứng rằng người gửi không có quyền; cũng không phải lý do để **bỏ qua xác minh**.
+Losing access is neither proof the sender lacks rights nor a reason to **skip verification**.
 
-Hướng xử lý:
+Handling approach:
 
-1. Xác định tài khoản được yêu cầu qua thông tin tối thiểu.
-2. Dùng quy trình khôi phục được phê duyệt, kiểm tra dấu hiệu đổi email/thiết bị.
-3. Tránh tiết lộ quá sớm rằng một người cụ thể có tài khoản hoặc kết quả nhạy cảm nếu bối cảnh yêu cầu hạn chế.
-4. Cung cấp phương án thay thế cho người mất thiết bị hoặc không còn dùng số điện thoại cũ.
-5. Sau khi đủ tin cậy, tách việc khôi phục tài khoản và việc thực hiện quyền theo phạm vi.
-6. Chọn kênh giao dữ liệu an toàn; không mặc định email vừa cung cấp là kênh tin cậy.
+1. Identify the requested account using minimal information.
+2. Use an approved recovery flow, checking for recent email/device changes.
+3. Avoid prematurely confirming whether a specific individual holds an account or sensitive records in restricted contexts.
+4. Provide alternatives for users who lost a device or no longer use an old phone number.
+5. Once sufficient assurance is achieved, separate account recovery from scoped rights execution.
+6. Select a secure delivery channel; never assume a newly supplied email is automatically trusted.
 
-### 8.2. Người chưa từng có tài khoản
+### 8.2. Users Who Never Had an Account
 
-Một người có thể là chủ thể dữ liệu dù chưa tạo tài khoản: dữ liệu từ trường liên kết, biểu mẫu sự kiện, danh sách đối tác hoặc tài liệu hỗ trợ có thể liên quan đến họ.
+An individual can be a data subject without creating an account: partner-school rosters, event forms, vendor lists, or support tickets may hold their data.
 
-Không được trả lời “không có tài khoản nên không có quyền”. Cần xác định loại dữ liệu, nguồn, tổ chức chịu trách nhiệm và **cách xác minh phù hợp với dữ liệu không gắn tài khoản**, tránh thu thêm hồ sơ chỉ để tra cứu.
+Never reply “you have no account so you have no rights.” Identify data categories, sources, responsible entity, and **appropriate verification for non-account data**, avoiding creating a new profile just to look them up.
 
-### 8.3. Tài khoản bị vô hiệu hóa hoặc đã xóa
+### 8.3. Deactivated or Deleted Accounts
 
-Dữ liệu có thể vẫn còn trong hồ sơ giao dịch, báo cáo, sao lưu hoặc các luồng giữ hợp lệ. Cần đánh giá yêu cầu theo **dữ liệu thực sự đang được xử lý** chứ không chỉ theo trạng thái tài khoản đăng nhập.
+Data may still exist in transaction records, reports, backups, or valid retention workflows. Evaluate requests based on **data actually still processed**, not merely login account status.
 
-Nếu không còn thông tin để xác định người một cách đáng tin cậy, phải xử lý theo quy định và giới hạn thực tế; không suy diễn hoặc cố thu thập thêm quá mức.
+If insufficient information remains to reliably identify the person, handle according to applicable rules and practical limits; do not guess or over-collect additional data.
 
-### 8.4. Tài khoản dùng chung hoặc tổ chức tạo hộ
+### 8.4. Shared or Organization-Provisioned Accounts
 
-Không nên trả lại dữ liệu của tất cả người sử dụng cùng tài khoản khi chỉ có một người xác thực. Cần xác định quan hệ giữa cá nhân, định danh và bộ dữ liệu; nếu không thể phân tách an toàn, chuyển đánh giá chuyên môn và giải thích phù hợp.
+Do not return data belonging to everyone using a shared account when only one individual verified. Determine relationships between individuals, identifiers, and datasets; if safe separation is impossible, escalate for specialist review and explain appropriately.
 
-### 8.5. Yêu cầu từ người có nhu cầu tiếp cận đặc biệt
+### 8.5. Users with Accessibility Needs
 
-Người không thể dùng SMS, người khiếm thị, người không có smartphone hoặc ở khu vực không có kết nối ổn định cần **phương án xác minh thay thế hợp lý**. Một cơ chế an toàn nhưng chỉ dùng được với một nhóm người có thể tạo rào cản không cần thiết đối với quyền.
+People unable to use SMS, visually impaired users, individuals without smartphones, or users in low-connectivity regions need **reasonable alternative verification options**. A mechanism that is secure yet usable by only one group creates unnecessary barriers to rights.
 
-### 8.6. Yêu cầu có dấu hiệu mạo danh hoặc lừa đảo
+### 8.6. Requests Showing Impersonation or Social Engineering Indicators
 
-Ví dụ một người gửi email giả tên giám đốc trường, đòi bản xuất toàn bộ hồ sơ trước một thời hạn ngắn và gây áp lực không qua quy trình.
+For example, an email impersonating a school director demands a full profile export under an urgent deadline while bypassing standard procedures.
 
-Cần tạm ngừng hành động nhạy cảm khi chưa đủ căn cứ, dùng kênh xác minh độc lập và báo nhóm liên quan theo quy trình. Không nên tiết lộ dữ liệu trong lúc “hỏi lại” qua chính địa chỉ khả nghi. Đồng thời không tự xem mọi yêu cầu bất thường là gian lận đã được chứng minh.
+Hold sensitive actions when grounds are insufficient, verify via an independent channel, and notify relevant teams per procedure. Do not disclose data while “checking back” over the suspicious address itself. At the same time, avoid treating every unusual request as proven fraud.
 
-## 9. Quy trình xác minh trong luồng xử lý yêu cầu
+## 9. Verification Workflow Inside Request Handling
 
-Một quy trình rõ ràng giúp nhân viên không tự tạo điều kiện tùy tiện cho từng trường hợp.
+A clear workflow prevents staff from inventing ad-hoc conditions per case.
 
-### Bước 1 — Ghi nhận và phân loại yêu cầu
+### Step 1 — Log and Triage the Request
 
-Tạo mã vụ việc, kênh nhận và loại quyền có thể liên quan. Đọc nội dung để biết yêu cầu công khai, dữ liệu cá nhân, xuất bản sao, đính chính, xóa hay thay người khác.
+Assign a case ID, intake channel, and potentially implicated rights. Read the content to distinguish public inquiries, personal data, exports, corrections, deletions, or third-party representation.
 
-Không thu bản sao giấy tờ ngay ở bước tiếp nhận mặc định.
+Do not collect ID document copies by default at initial intake.
 
-### Bước 2 — Xác định dữ liệu và hành động có thể phát sinh
+### Step 2 — Identify Data and Potential Actions
 
-Tìm nhóm dữ liệu, hệ thống nguồn, bên nhận và mức tác động. Dựa trên đó phân loại rủi ro tiết lộ, thay đổi dữ liệu, khả năng đảo ngược và tình huống thẩm quyền.
+Locate data categories, source systems, recipients, and impact level. Assess disclosure risk, tampering risk, reversibility, and authority context.
 
-### Bước 3 — Kiểm tra mức tin cậy đã có
+### Step 3 — Check Existing Assurance
 
-Người dùng có phiên đăng nhập đáng tin, một phương thức xác thực mạnh đã thiết lập hoặc kênh phù hợp khác không? Có dấu hiệu bất thường không? **Dùng bằng chứng sẵn có khi đủ**, tránh hỏi lại thông tin không cần.
+Does the user have a trusted login session, an established strong auth method, or another suitable channel? Are there anomaly indicators? **Use existing evidence when sufficient**, avoiding redundant questions.
 
-### Bước 4 — Xác định liệu có cần bước bổ sung
+### Step 4 — Determine Whether Extra Steps Are Needed
 
-Nếu có rủi ro không được giải quyết, chọn phương pháp **ít xâm lấn nhất có thể cung cấp mức đảm bảo phù hợp**. Giải thích rõ mục đích yêu cầu thêm, kênh gửi, cách sử dụng và phương án thay thế.
+If unaddressed risks remain, choose the **least intrusive method capable of providing appropriate assurance**. Clearly explain why extra verification is needed, the submission channel, how it will be used, and alternative options.
 
-### Bước 5 — Xác minh thẩm quyền và phạm vi
+### Step 5 — Verify Authority and Scope
 
-Nếu người gửi đại diện cho người khác, kiểm tra quan hệ, chứng cứ, hiệu lực và giới hạn; không gộp quyền quản lý tài khoản với quyền nhận dữ liệu cá nhân.
+If acting on behalf of someone else, verify relationship, proof, validity, and limits; never conflate account management permission with entitlement to receive personal data.
 
-### Bước 6 — Ghi kết quả và quyết định có kiểm soát
+### Step 6 — Record Outcome and Decision Under Control
 
-Ghi trạng thái xác minh, mức đảm bảo, phương pháp, tham chiếu bằng chứng và người kiểm tra nếu cần. Không lưu bí mật xác thực, mã OTP, mật khẩu hoặc ảnh giấy tờ đầy đủ trong log mở rộng.
+Record verification status, assurance level, method, evidence reference, and reviewer if required. Never store auth secrets, OTPs, passwords, or full ID photos in broad logs.
 
-### Bước 7 — Tạo phản hồi hoặc thao tác trên dữ liệu đúng phạm vi
+### Step 7 — Generate Scoped Response or Data Action
 
-Sau khi đủ điều kiện, hệ thống vẫn phải kiểm tra **quyền đối với từng tài nguyên**, dữ liệu người thứ ba, các nghĩa vụ giữ và ngoại lệ của quyền yêu cầu. Xác minh danh tính không thay thế việc đánh giá phạm vi quyền.
+Even after verification passes, systems must check **resource-level permissions**, third-party data, retention obligations, and applicable rights exceptions. Identity verification never replaces rights-scope assessment.
 
-### Bước 8 — Xác nhận điểm đến, bàn giao và đóng vụ việc
+### Step 8 — Confirm Destination, Deliver, and Close
 
-Trước khi xuất dữ liệu hoặc tác động không thể đảo ngược, xác nhận đúng người nhận, kênh an toàn, thời hạn truy cập và biện pháp phòng sai sót. Đóng yêu cầu khi kết quả thực tế được kiểm tra; lưu chứng cứ tối thiểu và xử lý xóa theo lịch phù hợp.
+Before exporting data or performing irreversible changes, confirm the exact recipient, secure channel, access expiry, and safeguard checks. Close the request once actual results are verified; retain minimal evidence and delete verification artifacts on schedule.
 
 ~~~mermaid
 flowchart TD
-    A["Tiếp nhận yêu cầu quyền"] --> B["Phân loại: thông tin chung hay dữ liệu cá nhân?"]
-    B --> C{"Có tiết lộ/thay đổi dữ liệu cá nhân?"}
-    C -->|"Không"| D["Trả thông tin công khai đã xác minh"]
-    C -->|"Có"| E["Đánh giá rủi ro và bằng chứng sẵn có"]
-    E --> F{"Đủ đảm bảo danh tính?"}
-    F -->|"Chưa"| G["Yêu cầu xác minh bổ sung tương xứng"]
-    G --> H{"Xác minh thành công?"}
-    H -->|"Không / chưa rõ"| I["Giữ hành động nhạy cảm, làm rõ hoặc chuyển đánh giá"]
+    A["Receive rights request"] --> B["Classify: general info or personal data?"]
+    B --> C{"Discloses or alters personal data?"}
+    C -->|"No"| D["Return verified public information"]
+    C -->|"Yes"| E["Assess risk and existing evidence"]
+    E --> F{"Sufficient identity assurance?"}
+    F -->|"Not yet"| G["Request proportionate extra verification"]
+    G --> H{"Verification succeeded?"}
+    H -->|"No / unclear"| I["Hold sensitive action; clarify or escalate"]
     I --> E
-    H -->|"Có"| J["Kiểm tra thẩm quyền và phạm vi"]
-    F -->|"Có"| J
-    J --> K{"Người gửi có thẩm quyền cho thao tác này?"}
-    K -->|"Chưa"| I
-    K -->|"Có"| L["Đánh giá quyền, ngoại lệ và dữ liệu người khác"]
-    L --> M["Tạo kết quả đúng phạm vi và kiểm tra kênh giao"]
-    M --> N["Phản hồi / thực thi / xác minh kết quả"]
-    N --> O["Lưu chứng cứ tối thiểu, đóng và giám sát"]
+    H -->|"Yes"| J["Check authority and scope"]
+    F -->|"Yes"| J
+    J --> K{"Authorized for this action?"}
+    K -->|"Not yet"| I
+    K -->|"Yes"| L["Assess rights, exceptions, and third-party data"]
+    L --> M["Produce scoped output and check delivery channel"]
+    M --> N["Respond / execute / verify outcome"]
+    N --> O["Store minimal evidence, close, and monitor"]
 ~~~
 
-Sơ đồ là khung vận hành. Các quyết định về quyền, ngoại lệ, mốc thời hạn, cách làm rõ và xử lý khi không xác minh được phải được xây theo quy định áp dụng, không tự suy từ các nhánh kỹ thuật.
+This diagram is an operational framework. Decisions on rights, exceptions, deadlines, clarification rules, and handling unverified cases must follow applicable regulations rather than being inferred purely from technical branches.
 
-## 10. Xác minh tối thiểu theo Privacy by Design
+## 10. Minimal Verification Under Privacy by Design
 
-Quy trình xác minh tạo ra **dữ liệu cá nhân mới**: log phiên, địa chỉ liên hệ, câu trả lời, bằng chứng thẩm quyền, thời gian và quyết định của nhân viên. Tất cả đều cần mục đích và lịch giữ.
+Verification workflows create **new personal data**: session logs, contact details, answers, authority proofs, timestamps, and staff decisions. All of these require defined purposes and retention schedules.
 
-### 10.1. Thu đúng mức
+### 10.1. Collect Proportionately
 
-Nên ưu tiên:
+Prioritize:
 
-- Phiên đăng nhập đã được xác thực nếu phù hợp.
-- Định danh nội bộ đã có thay vì thu thêm số giấy tờ.
-- Xác thực lại bằng phương thức đã đăng ký nếu mức rủi ro đòi hỏi.
-- Xác minh thẩm quyền từ cơ chế có thể kiểm tra mà không cần lưu toàn bộ hồ sơ.
-- Chỉ yêu cầu bằng chứng bổ sung khi đã chỉ ra lý do phương thức nhẹ hơn chưa đủ.
+- Authenticated login sessions where appropriate.
+- Existing internal identifiers instead of collecting new ID numbers.
+- Re-authentication using registered methods if risk warrants.
+- Verifying authority via inspectable mechanisms without archiving whole dossiers.
+- Requesting extra evidence only after documenting why lighter methods were insufficient.
 
-**Không nên yêu cầu tải bản chụp giấy tờ qua email cá nhân của nhân viên**, để tài liệu nằm rải rác trên máy và hộp thư.
+**Never ask users to email ID scans to individual staff mailboxes**, scattering documents across laptops and inboxes.
 
-### 10.2. Che bớt thông tin không cần
+### 10.2. Redact Unnecessary Fields
 
-Nếu phải thu một tài liệu, cân nhắc cho phép người gửi **che những thuộc tính không phục vụ xác minh** khi phù hợp, hoặc cung cấp cách xác nhận thẩm quyền mà không lưu toàn bộ tài liệu. Cần xác định những trường nào thực sự quan trọng và cách kiểm tra không làm sai mục đích.
+If a document must be collected, consider letting the sender **mask attributes not serving verification** where appropriate, or provide ways to confirm authority without storing the full document. Define which fields actually matter and how checks avoid purpose creep.
 
-### 10.3. Hạn chế truy cập
+### 10.3. Restrict Access
 
-Chỉ người xử lý yêu cầu và chuyên môn cần thiết được tiếp cận bằng chứng. Không để tệp xác minh xuất hiện trong ticket dùng chung, thông báo chat, ảnh đính kèm công khai hoặc log hệ thống.
+Only case handlers and necessary specialists should access evidence. Verification files must never appear in shared tickets, chat alerts, public attachments, or broad system logs.
 
-### 10.4. Giới hạn thời hạn giữ
+### 10.4. Limit Retention Periods
 
-Bằng chứng xác minh có thể cần một mức lưu trữ để giải trình hoặc giải quyết tranh chấp theo nghĩa vụ áp dụng. Nhưng cần phân biệt:
+Verification evidence may need some retention for accountability or dispute resolution under applicable obligations. Distinguish among:
 
-- **Kết quả xác minh:** đã xác minh bằng phương pháp nào và khi nào.
-- **Bằng chứng gốc:** ảnh giấy tờ, tài liệu, tệp đính kèm.
-- **Log truy cập và quyết định:** ai đã xem và phê duyệt.
+- **Verification outcome:** which method verified identity and when.
+- **Raw evidence:** document photos, certificates, attachments.
+- **Access and decision logs:** who reviewed and approved.
 
-Không mặc định mọi thành phần phải giữ cùng thời hạn. Có thể lưu **tham chiếu hoặc kết quả đánh giá tối thiểu** thay vì toàn bộ bằng chứng gốc khi đủ cho mục đích và nghĩa vụ.
+Do not assume every component requires the same retention period. Retain **minimal references or assessment outcomes** instead of raw evidence whenever sufficient for purpose and obligations.
 
-### 10.5. Xóa và kiểm tra bản sao
+### 10.5. Delete and Check Copies
 
-Sau khi hết mục đích/điều kiện giữ, rà soát bằng chứng ở cổng tiếp nhận, ticket, kho tệp, hệ thống chống gian lận, backup và bản xuất. Xóa một file đính kèm khỏi giao diện không chứng minh nó đã được xử lý trong mọi hệ thống liên quan.
+Once retention purposes/conditions expire, inspect intake portals, tickets, file stores, anti-fraud systems, backups, and exports. Deleting an attachment from a UI does not prove it was cleared across all connected systems.
 
-## 11. Thiết kế mô hình dữ liệu vụ việc và trạng thái xác minh
+## 11. Case Data Model and Verification Statuses
 
-Một hệ thống nội bộ có thể dùng metadata để mô tả kết quả xác minh mà không lưu quá mức.
+Internal systems can use metadata to represent verification outcomes without over-storing raw data.
 
 ~~~yaml
 rights_request:
@@ -425,33 +425,33 @@ rights_request:
     retention_schedule_ref: approved_rights_case_schedule
 ~~~
 
-Mẫu chỉ là ví dụ về dữ liệu vận hành; **không đại diện một vụ việc đã xử lý hoặc một tiêu chuẩn pháp lý mặc định**. Trạng thái pending không được chuyển thành “verified” chỉ vì có giá trị existing_session_checked = true. Phải áp dụng quy tắc được phê duyệt cho loại hành động và rủi ro cụ thể.
+This sample illustrates operational metadata; it **neither represents a completed real case nor a default legal standard**. A `pending` status must not transition to “verified” merely because `existing_session_checked = true`. Approved rules for the specific action and risk level must be applied.
 
-### 11.1. Một số trạng thái nên phân biệt
+### 11.1. Statuses Worth Distinguishing
 
-| Trạng thái | Ý nghĩa | Điều hệ thống nên làm |
+| Status | Meaning | Expected System Behavior |
 | --- | --- | --- |
-| **NotRequired** | Không cần xác minh cá nhân cho nội dung sẽ cung cấp. | Trả thông tin công khai theo chính sách phù hợp. |
-| **NotStarted** | Chưa bắt đầu bước xác minh cần thiết. | Không xuất/sửa/xóa dữ liệu nhạy cảm. |
-| **PendingEvidence** | Đã yêu cầu bằng chứng có lý do. | Hiển thị hướng dẫn an toàn và lựa chọn thay thế phù hợp. |
-| **InReview** | Bằng chứng đã nhận, cần kiểm tra. | Giới hạn người xem, tránh log giá trị nhạy cảm. |
-| **VerifiedForScope** | Đủ mức tin cậy cho phạm vi/hành động xác định. | Vẫn kiểm tra thẩm quyền, quyền và kênh giao. |
-| **Insufficient** | Chưa có đủ cơ sở cho hành động. | Giải thích hướng tiếp theo theo quy trình và luật áp dụng. |
-| **Escalated** | Có xung đột, gian lận nghi vấn hoặc trường hợp đặc biệt. | Chuyển chuyên môn, giữ nguyên tắc bảo mật và quyền. |
-| **Expired/RecheckNeeded** | Bằng chứng hoặc phiên không còn đủ giá trị cho hành động mới. | Đánh giá lại mức tin cậy, không dùng trạng thái cũ vô hạn. |
+| **NotRequired** | No personal verification needed for content to be provided. | Return public information per appropriate policy. |
+| **NotStarted** | Required verification step has not begun. | Do not export, edit, or delete sensitive data. |
+| **PendingEvidence** | Reasonable evidence has been requested. | Display secure instructions and appropriate alternatives. |
+| **InReview** | Evidence received, awaiting review. | Restrict viewers; avoid logging sensitive values. |
+| **VerifiedForScope** | Sufficient assurance for the defined scope/action. | Still verify authority, rights, and delivery channel. |
+| **Insufficient** | Inadequate basis for the requested action. | Explain next steps per workflow and applicable law. |
+| **Escalated** | Conflict, suspected fraud, or edge case. | Route to specialists while upholding security and rights principles. |
+| **Expired/RecheckNeeded** | Evidence or session is no longer valid for a new action. | Re-evaluate assurance rather than reusing old status indefinitely. |
 
-**VerifiedForScope** không phải cờ “đã xác minh vĩnh viễn cho mọi dữ liệu”. Người được xác minh để nhận thông tin cơ bản có thể chưa đủ điều kiện đổi địa chỉ nhận dữ liệu nhạy cảm hoặc xóa chứng chỉ.
+**VerifiedForScope** is not a “permanently verified for all data” flag. Someone verified to view basic profile details may not yet qualify to change a sensitive export destination or delete certificates.
 
-### 11.2. Trường dữ liệu không nên ghi
+### 11.2. Data Fields Not to Log
 
-- Mật khẩu và mã OTP người dùng đọc cho hỗ trợ.
-- Ảnh chụp toàn bộ giấy tờ trong log không kiểm soát.
-- Token phiên, cookie xác thực hoặc khóa bảo mật.
-- Câu trả lời câu hỏi bảo mật ở dạng rõ nếu không có nhu cầu và biện pháp bảo vệ thích hợp.
-- Toàn bộ nội dung bản xuất dữ liệu trong log xác minh.
-- Thông tin người thứ ba không cần thiết.
+- Passwords and OTP codes read aloud to support.
+- Full ID document scans in unrestricted logs.
+- Session tokens, auth cookies, or security keys.
+- Cleartext security-question answers absent genuine need and safeguards.
+- Full contents of data exports inside verification logs.
+- Unnecessary third-party details.
 
-## 12. Mã giả kiểm soát trước khi xử lý yêu cầu
+## 12. Pre-Processing Control Pseudocode
 
 ~~~text
 function handleRightsRequest(request):
@@ -495,366 +495,366 @@ function handleRightsRequest(request):
     return confirmActualOutcome()
 ~~~
 
-Mã giả mô tả **thứ tự kiểm soát**, không phải một bộ máy quyết định pháp lý hoàn chỉnh. “Được xác minh” không thay thế việc đánh giá phạm vi quyền hoặc các ngoại lệ. Không nên để một client tự truyền thuộc tính “isVerified = true” rồi dùng nó làm bằng chứng truy cập.
+This pseudocode shows **control ordering**, not a complete legal decision engine. Being “verified” never replaces evaluating rights scope or exceptions. Clients must never be allowed to pass `isVerified = true` and rely on it as proof of access.
 
-### 12.1. Đóng gói kết quả xác minh theo phạm vi
+### 12.1. Binding Verification Outcomes to Scope
 
-Một quyết định xác minh nên gắn với:
+A verification decision should be bound to:
 
-- Định danh **chủ thể** và **người thao tác**.
-- Loại hành động và loại dữ liệu được xét.
-- Thời điểm và mức đảm bảo phù hợp.
-- Phiên/kênh xác minh hoặc tham chiếu đáng tin.
-- Kết quả kiểm tra thẩm quyền (nếu có).
-- Thời hạn sử dụng kết quả hoặc điều kiện cần kiểm tra lại.
-- Quyết định và lý do ở mức đủ cho kiểm toán.
+- **Subject** and **actor** identifiers.
+- Evaluated action type and data categories.
+- Timestamp and appropriate assurance level.
+- Verification session/channel or trusted reference.
+- Authority check result (if applicable).
+- Result validity window or recheck conditions.
+- Decision and rationale sufficient for audit.
 
-Không phát một “verified token” không giới hạn cho mọi bộ dữ liệu của tổ chức.
+Never issue an unbounded “verified token” valid across all organizational datasets.
 
-## 13. Giao dữ liệu sau xác minh: vẫn có thể tiết lộ sai
+## 13. Post-Verification Data Delivery: Misdisclosure Can Still Happen
 
-Quá trình xác minh người yêu cầu và quá trình **bàn giao dữ liệu** phải được thiết kế liên kết nhưng tách biệt.
+Requester verification and **data handoff** must be linked yet designed as distinct controls.
 
-### 13.1. Ví dụ gửi đến email mới
+### 13.1. Example: Sending to a New Email
 
-Người dùng đã xác minh qua tài khoản muốn gửi bản sao tiến độ tới một email vừa nhập. Đây là **thay đổi điểm đến**. Cần đánh giá:
+A user verified via their account asks to send a progress export to a newly entered email address. This is a **destination change**. Evaluate:
 
-- Email mới có thực sự thuộc phạm vi yêu cầu và người nhận hợp lệ không?
-- Có nguy cơ địa chỉ bị gõ nhầm hoặc kẻ tấn công thay đổi không?
-- Có cách giao an toàn hơn trong cổng tài khoản không?
-- Có cần bước xác nhận riêng đối với đích nhận theo mức rủi ro không?
-- Nếu bản xuất chứa thông tin của người thứ ba, phần nào phải được bảo vệ?
+- Does the new email genuinely belong within the request scope and valid recipient?
+- Is there risk of a typo or attacker tampering?
+- Is safer in-portal delivery available?
+- Is a separate destination confirmation step needed based on risk?
+- If the export contains third-party data, which parts must be protected?
 
-Một **địa chỉ đã tồn tại trong hồ sơ** cũng có thể đã bị thay đổi gần đây hoặc dùng chung; không nên coi là an toàn tuyệt đối.
+Even an **address already on file** may have been recently altered or shared; do not treat it as unconditionally safe.
 
-### 13.2. Bản xuất, liên kết và thời hạn truy cập
+### 13.2. Exports, Links, and Access Expiry
 
-Có thể cân nhắc:
+Consider:
 
-- Giao qua cổng đăng nhập đã kiểm tra phiên.
-- Liên kết giới hạn thời gian và số lần truy cập khi phù hợp.
-- Kiểm soát quyền truy cập theo người nhận và phạm vi.
-- Mã hóa hoặc bảo vệ nội dung theo rủi ro.
-- Thông báo riêng về việc có dữ liệu sẵn sàng, tránh đưa dữ liệu nhạy cảm trực tiếp vào thông báo.
-- Hạn chế số bản sao làm việc và dọn sau khi giao.
+- Delivery via a session-checked authenticated portal.
+- Time- and download-count-limited links when appropriate.
+- Recipient- and scope-bound access checks.
+- Risk-proportionate encryption or content protection.
+- Out-of-band readiness notices without putting sensitive data directly inside notifications.
+- Limiting working copies and cleaning up after delivery.
 
-**Liên kết có token** không tự an toàn nếu token bị log trong URL, gửi nhầm, lưu lâu hoặc có thể chuyển tiếp mà không kiểm soát. Cần kiểm thử toàn bộ đường giao dữ liệu.
+**Tokenized links** are not automatically safe if tokens are logged in URLs, misdelivered, kept too long, or freely forwarded. Test the entire delivery pipeline.
 
-### 13.3. Hành động xóa và sửa
+### 13.3. Deletion and Modification Actions
 
-Nếu thao tác không dễ đảo ngược, cần kiểm tra đúng chủ thể, thẩm quyền, phạm vi dữ liệu, yêu cầu lưu giữ hợp lệ, phụ thuộc và xác nhận ảnh hưởng. Một yêu cầu xác minh danh tính thành công **không đủ** để xóa mọi tài sản theo suy đoán.
+If an action is not easily reversible, check the right subject, authority, data scope, valid retention obligations, dependencies, and impact confirmation. Passing identity verification **is not enough** to delete every asset by assumption.
 
-## 14. Xử lý ngoại lệ và không thể xác minh ngay
+## 14. Handling Exceptions and Unverifiable Requests
 
-### 14.1. Không có đủ bằng chứng
+### 14.1. Insufficient Evidence
 
-Nếu không đủ căn cứ xác minh trong một yêu cầu có thể tiết lộ dữ liệu, cần tránh thực hiện hành động nhạy cảm. Nhưng phản hồi nên giải thích:
+When verification is insufficient for a request that would disclose data, withhold sensitive actions. Explain in the reply:
 
-- Tại sao cần bước bổ sung phù hợp với rủi ro.
-- Có những phương thức xác minh hoặc kênh thay thế nào.
-- Dữ liệu nào chưa thể cung cấp và quyền nào vẫn có thể tiếp tục xử lý.
-- Cách người yêu cầu nhờ hỗ trợ hoặc khiếu nại theo quy định.
-- Thời hạn và cách xử lý tình trạng chưa đủ chứng cứ theo luật áp dụng.
+- Why an extra risk-proportionate step is needed.
+- Which verification methods or alternative channels are available.
+- Which data cannot yet be disclosed and which rights can still proceed.
+- How the requester can get assistance or lodge a complaint under rules.
+- Deadlines and how unverified cases are handled under applicable law.
 
-Không nên tự động từ chối vĩnh viễn và đóng hồ sơ ngay khi người dùng không có smartphone hoặc giấy tờ yêu cầu ban đầu.
+Do not permanently reject and close a file immediately just because a user lacks a smartphone or the initially requested document.
 
-### 14.2. Bằng chứng mâu thuẫn
+### 14.2. Conflicting Evidence
 
-Ví dụ email trùng nhưng tên tài khoản khác, hoặc người gửi đưa ra chứng cứ cho một người nhưng yêu cầu dữ liệu của người khác. Chuyển sang đánh giá chuyên môn, kiểm tra nguồn đáng tin và tránh ghép hồ sơ tự động.
+For example, email matches while account name differs, or a sender presents evidence for one person while requesting another’s data. Escalate to specialist review, check trusted sources, and prevent automated profile merging.
 
-Không nên dùng phương pháp “thử bằng cách đọc một phần dữ liệu nhạy cảm cho người gọi để hỏi có đúng không”; đó đã có thể là **tiết lộ không có thẩm quyền**.
+Never “test” callers by reading out partial sensitive data and asking “Is this yours?”—doing so can already constitute **unauthorized disclosure**.
 
-### 14.3. Hạn xử lý và xác minh
+### 14.3. Deadlines and Verification
 
-Thời hạn phản hồi, khả năng yêu cầu làm rõ, gia hạn hay từ chối theo điều kiện cụ thể là những vấn đề phải được xác định theo luật áp dụng. **Không tự đặt một thời hạn pháp lý chung cho mọi nơi** và không giả định việc yêu cầu bổ sung giấy tờ luôn làm đồng hồ thời hạn tự dừng.
+Response deadlines, clarification windows, extensions, and refusal grounds under specific conditions must be determined under applicable law. **Do not set one universal legal deadline everywhere**, and do not assume requesting extra documents automatically stops the clock.
 
-Hệ thống nên theo dõi riêng mốc nhận, yêu cầu thông tin bổ sung, nhận bằng chứng, hoàn tất xác minh, phê duyệt và phản hồi cuối cùng.
+Systems should separately log timestamps for receipt, extra-info request, evidence receipt, verification completion, approval, and final response.
 
-### 14.4. Thất bại kỹ thuật
+### 14.4. Technical Outages
 
-Nếu dịch vụ xác thực gián đoạn, không nên tự mặc định tất cả yêu cầu đã xác minh. Có thể giữ yêu cầu trong trạng thái chờ bảo vệ, thông báo phù hợp và sử dụng phương án thay thế được phê duyệt.
+If an authentication service is down, never default requests to verified. Hold cases in a protective waiting state, communicate appropriately, and use approved fallback workflows.
 
-Tránh xóa hoặc khóa dữ liệu theo một yêu cầu mà hệ thống chưa thể xác minh do lỗi dịch vụ.
+Avoid deleting or locking data on a request that could not be verified due to service outages.
 
-## 15. Nhật ký và bằng chứng xác minh
+## 15. Verification Logs and Evidence
 
-Để giải trình và kiểm soát sai sót, cần ghi **đủ để biết quyết định được thực hiện thế nào**, nhưng không biến nhật ký thành bản sao dữ liệu nhạy cảm.
+For accountability and error control, record **enough to see how decisions were made**, without turning logs into duplicates of sensitive data.
 
-### 15.1. Nên ghi gì?
+### 15.1. What Should Be Logged?
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Mã yêu cầu và loại quyền | Liên kết quyết định với vụ việc đúng. |
-| Kênh nhận và thời điểm | Truy vết mốc xử lý. |
-| Phạm vi chủ thể/hành động | Biết xác minh được dùng để làm gì. |
-| Mức rủi ro/đảm bảo và chính sách tham chiếu | Giải thích tại sao chọn phương pháp. |
-| Loại phương pháp xác minh | Kiểm tra tính nhất quán, không nhất thiết giữ bí mật gốc. |
-| Kết quả và thời điểm | Xác định bước nào hoàn thành. |
-| Kết quả thẩm quyền đại diện | Ngăn dùng quyền quá phạm vi. |
-| Người/cơ chế phê duyệt và ngoại lệ | Trách nhiệm giải trình. |
-| Kênh bàn giao và kết quả thực tế | Đảm bảo phản hồi tới đúng nơi. |
-| Thời hạn lưu hồ sơ/bằng chứng | Thực hiện retention và xóa phù hợp. |
+| Request ID and right category | Link decisions to the right case. |
+| Intake channel and timestamp | Trace processing milestones. |
+| Subject/action scope | Know what verification authorized. |
+| Risk/assurance level and policy ref | Explain why the method was chosen. |
+| Verification method category | Audit consistency without keeping raw secrets. |
+| Outcome and timestamp | Track completed steps. |
+| Representative authority result | Prevent out-of-scope use of permissions. |
+| Approver/mechanism and exceptions | Accountability. |
+| Delivery channel and actual outcome | Ensure responses reached the right destination. |
+| Record/evidence retention schedule | Enforce proper retention and deletion. |
 
-### 15.2. Đừng ghi dữ liệu để “chứng minh” một cách vô hạn
+### 15.2. Do Not Retain Data Indefinitely “Just to Prove It”
 
-Nếu cần lưu một dấu hiệu rằng “đã kiểm tra tài liệu”, hãy đánh giá liệu **loại tài liệu, kết quả kiểm tra và mã tham chiếu** đã đủ hay chưa. Không giữ bản chụp giấy tờ, sinh trắc học, IP chi tiết hoặc bản ghi âm mặc định vô hạn mà không có lý do, điều kiện và biện pháp tương ứng.
+To record that “a document was checked,” evaluate whether **document type, check result, and reference ID** suffice. Do not retain ID scans, biometrics, detailed IPs, or call recordings indefinitely by default without valid grounds, conditions, and controls.
 
-Nhật ký về yêu cầu quyền có thể tiết lộ ai đã yêu cầu xóa, ai có vấn đề sức khỏe hoặc tranh chấp với tổ chức; **nó cũng là dữ liệu cá nhân cần bảo vệ**.
+Rights-request logs can reveal who requested deletion, who had health issues, or who had disputes with the organization; **they are also personal data requiring protection**.
 
-## 16. Các tình huống minh họa trong nền tảng học tập
+## 16. Illustrative Learning-Platform Scenarios
 
-### Tình huống A — Yêu cầu thông tin công khai
+### Scenario A — Public Information Inquiry
 
-Một người chưa đăng nhập hỏi: “Hệ thống có ghi thời điểm hoàn thành bài và giữ bao lâu?”
+An unauthenticated visitor asks: “Does the system record lesson completion times and how long are they kept?”
 
-**Phân tích:** có thể trả lời từ thông tin minh bạch và lịch giữ đã xác minh, không cần yêu cầu họ gửi giấy tờ. Nếu hỏi về bản ghi của chính mình, cần phân loại tiếp và xác minh mức tương xứng.
+**Analysis:** Answerable from verified transparency notices and retention schedules without asking for ID documents. If they ask about their own records, triage further and verify proportionately.
 
-**Bài học:** không xác minh người khi **không cần tiết lộ dữ liệu cá nhân**.
+**Lesson:** Do not verify individuals when **no personal data is disclosed**.
 
-### Tình huống B — Học viên đang đăng nhập muốn xem tiến độ
+### Scenario B — Logged-In Learner Viewing Progress
 
-Một học viên đăng nhập qua kênh đáng tin cậy và muốn tải bảng tiến độ của chính tài khoản.
+A learner signs in through a trusted channel and wants to download their own account progress sheet.
 
-**Phân tích:** kiểm tra độ tin cậy của phiên, quyền với dữ liệu được yêu cầu, dấu hiệu bất thường và mức độ nhạy cảm của bản xuất. Có thể sử dụng xác thực sẵn có nếu đủ; không mặc định bắt nộp giấy tờ.
+**Analysis:** Check session reliability, permissions on requested data, anomaly signals, and export sensitivity. Existing authentication can be used if sufficient; do not demand ID documents by default.
 
-**Bài học:** tận dụng bằng chứng đáng tin cậy hiện có, và **kiểm tra quyền trên từng tài nguyên**.
+**Lesson:** Leverage existing reliable evidence and enforce **per-resource authorization**.
 
-### Tình huống C — Email mạo danh muốn điểm số
+### Scenario C — Impostor Email Requesting Grades
 
-Một email ngoài hệ thống cung cấp đúng tên và mã học viên, yêu cầu gửi bảng điểm tới một địa chỉ mới.
+An external email supplies a valid name and student ID and asks for transcripts to be sent to a new address.
 
-**Phân tích:** tên và mã học viên là thông tin nhận diện, không đủ xác minh. Email mới chưa phải kênh nhận dữ liệu an toàn. Cần phương pháp xác minh phù hợp và điểm giao dữ liệu được phê duyệt.
+**Analysis:** Name and student ID are identification attributes, not sufficient verification. The new email is not yet a safe delivery channel. Apply appropriate verification and an approved delivery destination.
 
-**Bài học:** biết thông tin về người **không chứng minh** là người đó.
+**Lesson:** Knowing facts about a person **does not prove** you are that person.
 
-### Tình huống D — Người học mất email và số điện thoại cũ
+### Scenario D — Learner Lost Old Email and Phone Number
 
-Học viên muốn xóa dữ liệu cá nhân nhưng không còn truy cập email/số điện thoại đã đăng ký.
+A learner wants to delete personal data but no longer has access to their registered email or phone.
 
-**Phân tích:** không mặc định từ chối vì thiếu hai kênh cũ; cần quy trình khôi phục/xác minh thay thế, đánh giá mức tác động của việc xóa và phạm vi nghĩa vụ giữ.
+**Analysis:** Do not automatically refuse due to missing old channels; provide a controlled recovery/alternative verification workflow, and evaluate deletion impact and retention obligations.
 
-**Bài học:** xác minh an toàn phải đồng thời **khả thi với người dùng hợp lệ**.
+**Lesson:** Secure verification must remain **practical for legitimate users**.
 
-### Tình huống E — Phụ huynh yêu cầu dữ liệu học sinh
+### Scenario E — Parent Requesting Student Data
 
-Người tự nhận là phụ huynh xuất trình bằng chứng quan hệ và yêu cầu toàn bộ lịch sử tư vấn, điểm và trao đổi cá nhân của trẻ.
+Someone claiming to be a parent provides relationship proof and asks for all counseling logs, grades, and private messages of a minor.
 
-**Phân tích:** cần đánh giá danh tính, thẩm quyền theo luật áp dụng, tuổi, quyền và lợi ích của trẻ, phạm vi dữ liệu và những hạn chế liên quan. Bằng chứng quan hệ không tự mở quyền xem mọi nội dung.
+**Analysis:** Assess identity, authority under applicable law, age, the child’s rights and best interests, data scope, and relevant limits. Relationship proof does not unlock all content automatically.
 
-**Bài học:** xác minh **thẩm quyền theo mục đích** chứ không chỉ xác minh quan hệ.
+**Lesson:** Verify **purpose-bound authority**, not merely family relationship.
 
-### Tình huống F — Giảng viên có quyền xem lớp A
+### Scenario F — Instructor Authorized for Class A
 
-Một giảng viên dùng tài khoản hợp lệ để yêu cầu dữ liệu đầy đủ của một học viên thuộc lớp B.
+An instructor uses a valid account to request full personal profiles of a learner in Class B.
 
-**Phân tích:** xác thực giảng viên không chứng minh họ có quyền với lớp B. Kiểm tra phân quyền theo lớp/khóa, mục đích và phạm vi, không dựa vào chức danh.
+**Analysis:** Authenticating as an instructor does not grant rights to Class B. Check per-class/course permissions, purpose, and scope rather than relying on job title.
 
-**Bài học:** authentication không thay authorization.
+**Lesson:** Authentication does not replace authorization.
 
-### Tình huống G — Đổi điểm nhận sau khi chiếm tài khoản
+### Scenario G — Destination Changed After Account Compromise
 
-Tài khoản học viên vừa đổi mật khẩu và email phục hồi, sau đó có yêu cầu xuất toàn bộ hồ sơ sang email mới.
+A learner account recently changed its password and recovery email, immediately followed by a full profile export request to the new email.
 
-**Phân tích:** đây là tín hiệu rủi ro cao hơn, cần đánh giá trạng thái phiên, lịch thay đổi và quy trình xác minh tăng cường phù hợp trước khi giao dữ liệu. Không tự kết luận chắc chắn có tấn công, nhưng cũng không coi mọi tín hiệu là bình thường.
+**Analysis:** Higher-risk indicator requiring session checks, change history review, and appropriate step-up verification before data release. Do not presume guilt automatically, but do not treat anomalies as routine either.
 
-**Bài học:** xác minh phải xét **ngữ cảnh và điểm đến**.
+**Lesson:** Verification must consider **context and destination**.
 
-### Tình huống H — Xóa chứng chỉ theo yêu cầu không rõ
+### Scenario H — Ambiguous Group Certificate Deletion
 
-Một tài khoản đăng nhập yêu cầu xóa mọi thông tin tiến độ và chứng chỉ của nhiều học viên trong cùng nhóm.
+One logged-in account requests deleting all progress and certificates for multiple learners in a cohort.
 
-**Phân tích:** cần tách dữ liệu từng chủ thể, thẩm quyền từng người, nghĩa vụ giữ và hệ quả xóa. Không áp dụng xác minh của một người cho toàn bộ nhóm.
+**Analysis:** Separate each subject’s data, individual authority, retention duties, and deletion impact. One person’s verification never extends to an entire group.
 
-**Bài học:** xác minh danh tính thành công không tự tạo quyền **xóa dữ liệu của người khác**.
+**Lesson:** Passing identity verification never creates permission to **delete others’ data**.
 
-### Tình huống I — Hỗ trợ gửi bản xuất trước rồi mới xác minh
+### Scenario I — Support Sends Preview Before Verifying
 
-Nhân viên hỗ trợ muốn rút ngắn thời gian bằng cách gửi bản xem trước gồm mười dòng điểm học tập và hỏi “Đây đúng là dữ liệu của bạn chứ?”
+A support agent tries to save time by sending a 10-row grade preview asking “Is this your data?”
 
-**Phân tích:** mười dòng đó đã là dữ liệu cá nhân, có thể tiết lộ trước khi xác minh. Cần dùng bằng chứng không tiết lộ dữ liệu nhạy cảm và kênh xác minh được phê duyệt.
+**Analysis:** Those 10 rows are already personal data disclosed prior to verification. Use non-disclosing evidence and approved verification channels.
 
-**Bài học:** không dùng **tiết lộ dữ liệu** như bước kiểm tra người nhận.
+**Lesson:** Never use **data disclosure** as a recipient test.
 
-### Tình huống J — Thu ảnh giấy tờ để trả FAQ
+### Scenario J — Collecting ID Photos to Read FAQs
 
-Website yêu cầu tất cả người đọc gửi ảnh căn cước khi muốn xem thông báo quyền riêng tư.
+A website requires every reader to upload an ID photo before viewing the privacy notice.
 
-**Phân tích:** thông tin công khai không cần xác minh cá nhân như vậy; cách làm có nguy cơ thu thập quá mức và cản trở quyền được biết.
+**Analysis:** Public notices need no such personal verification; this practice risks over-collection and obstructs the right to be informed.
 
-**Bài học:** phải hỏi “có cần xác minh không?” trước “xác minh bằng gì?”.
+**Lesson:** Ask “is verification needed?” before “what verification method?”
 
-## 17. Kiểm thử và đánh giá an toàn
+## 17. Testing and Security Evaluation
 
-### 17.1. Ma trận kiểm thử trước phát hành
+### 17.1. Pre-Release Test Matrix
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| Người không đăng nhập yêu cầu FAQ công khai | Xem được thông tin không cần tải giấy tờ. |
-| Người đăng nhập yêu cầu xem dữ liệu chính mình | Chỉ xem đúng dữ liệu và phạm vi được phép. |
-| Người có mã học viên của người khác gửi email | Không nhận được bản xuất nếu chưa đủ xác minh. |
-| Một phiên đăng nhập yêu cầu tài khoản khác | Bị kiểm tra quyền riêng; không tự ghép dữ liệu. |
-| Người vừa đổi email muốn xuất hồ sơ | Có đánh giá điểm đến và tín hiệu rủi ro thích hợp. |
-| Người dùng không có điện thoại | Có phương án xác minh thay thế đã phê duyệt. |
-| Phụ huynh yêu cầu hồ sơ trẻ | Kiểm tra danh tính và phạm vi đại diện theo bối cảnh. |
-| Giảng viên lớp A yêu cầu lớp B | Không có quyền tự động dù đã đăng nhập hợp lệ. |
-| Xác minh hết hạn sau thời gian dài | Không tiếp tục dùng cho mọi hành động nhạy cảm. |
-| Job xuất dữ liệu mất kết nối xác minh | Không bỏ qua kiểm soát rồi gửi dữ liệu. |
-| Gửi liên kết tải xuống | Có giới hạn, không dễ đoán, không lộ qua log, đúng người nhận. |
-| Khôi phục từ sao lưu | Không khôi phục quyền hoặc trạng thái xác minh đã hết hiệu lực. |
-| Nhân viên mở ticket chứa bằng chứng | Chỉ người được phân quyền thấy phần cần thiết. |
-| Đã đóng yêu cầu và hết thời hạn bằng chứng | Có quy trình xử lý bằng chứng cũ phù hợp. |
+| Unauthenticated user requests public FAQ | Views info without uploading ID documents. |
+| Logged-in user requests own data | Sees only authorized data and scope. |
+| Someone with another learner’s ID sends email | Receives no export without sufficient verification. |
+| One login session requests another account | Independent permission check blocks cross-account merging. |
+| User who just changed email requests export | Destination and risk signals evaluated appropriately. |
+| User without a phone | Approved alternative verification path available. |
+| Parent requests child’s file | Identity and representation scope checked per context. |
+| Class A instructor requests Class B data | No automatic access despite valid login. |
+| Verification expires after long delay | Cannot be reused indefinitely for new sensitive actions. |
+| Export job loses verification connection | Fails closed rather than bypassing controls to send data. |
+| Download link issued | Scoped, unguessable, excluded from logs, bound to recipient. |
+| Backup restore | Does not reactivate expired permissions or verification states. |
+| Staff opens ticket containing evidence | Only authorized roles see necessary portions. |
+| Request closed and evidence retention expired | Old evidence processed per deletion/retention workflow. |
 
-### 17.2. Đánh giá rủi ro còn lại
+### 17.2. Assessing Residual Risk
 
-Ngay cả khi có MFA, kẻ tấn công có thể chiếm tài khoản. Ngay cả khi có giấy tờ, tài liệu có thể giả. Không nên hứa “xác minh bảo đảm tuyệt đối”.
+Even with MFA, accounts can be hijacked. Even with ID documents, forgeries happen. Never promise “100% foolproof verification.”
 
-Đánh giá:
+Evaluate:
 
-- Khả năng mạo danh, chiếm quyền hoặc lừa nhân viên.
-- Mức tác động nếu dữ liệu gửi nhầm hoặc xóa sai.
-- Khả năng phát hiện và ứng phó khi sai sót xảy ra.
-- Trách nhiệm và quyền truy cập vào hồ sơ xác minh.
-- Phương án cho người dùng hợp lệ bị thất bại xác minh.
-- Mức xâm lấn của dữ liệu bằng chứng đang thu/giữ.
+- Likelihood of impersonation, takeover, or social engineering of staff.
+- Impact if data is misdelivered or wrongly deleted.
+- Ability to detect and respond when mistakes happen.
+- Accountability and access controls over verification files.
+- Fallback options for legitimate users failing standard verification.
+- Intrusiveness of collected and retained evidence.
 
-Khi có loại xử lý hoặc rủi ro đặc biệt, cần xem xét **PIA/DPIA** hoặc cập nhật đánh giá theo điều kiện áp dụng. Việc PIA/DPIA bắt buộc hay không, thời điểm và thủ tục cụ thể không thể suy chỉ từ sơ đồ trong bài.
+Where specific processing or risk warrants, consider a **PIA/DPIA** or update assessments under applicable conditions. Whether a PIA/DPIA is mandatory, its timing, and procedure cannot be deduced solely from diagrams in this lesson.
 
-## 18. Những sai lầm cần tránh
+## 18. Mistakes to Avoid
 
-| Sai lầm | Vì sao không phù hợp | Cách khắc phục |
+| Mistake | Why Inappropriate | Fix |
 | --- | --- | --- |
-| **Email trùng nên chắc chắn đúng người.** | Email có thể chung, bị chiếm hoặc bị tái cấp. | Xem ngữ cảnh, quyền và bằng chứng khác khi cần. |
-| **Biết mã học viên đủ để lấy bảng điểm.** | Mã học viên thường chỉ là thông tin nhận diện. | Xác minh kiểm soát tài khoản/người phù hợp. |
-| **Bắt tất cả người gửi giấy tờ.** | Thu thập quá mức, có thể cản trở quyền. | Xác minh theo mức rủi ro và dùng bằng chứng sẵn có. |
-| **Đã đăng nhập thì được xóa mọi thứ.** | Xác thực không tự cấp thẩm quyền cho dữ liệu của người khác. | Kiểm tra tài nguyên, loại yêu cầu và nghĩa vụ giữ. |
-| **Phụ huynh luôn có quyền xem toàn bộ.** | Phụ thuộc tuổi, luật, quyền và loại dữ liệu. | Xem phạm vi đại diện và lợi ích chủ thể. |
-| **Nhân viên hỗ trợ có thể xem toàn bộ bằng chứng.** | Tăng nguy cơ lộ và sử dụng ngoài mục đích. | Phân quyền theo vụ việc, nhật ký tối thiểu. |
-| **Xác minh danh tính đồng nghĩa có consent.** | Consent là lựa chọn theo mục đích, không phải kết quả xác minh. | Quản lý riêng bằng chứng lựa chọn và căn cứ xử lý. |
-| **Gửi dữ liệu thử để hỏi có đúng người không.** | Đã có thể tiết lộ dữ liệu cho người chưa xác minh. | Dùng quy trình không tiết lộ dữ liệu để xác minh. |
-| **Hỏi OTP qua tổng đài là nhanh nhất.** | Có thể tạo lỗ hổng bảo mật và lừa đảo. | Không yêu cầu chia sẻ bí mật xác thực. |
-| **Giữ mọi ảnh giấy tờ vô hạn.** | Dữ liệu xác minh cũng cần mục đích và lịch giữ. | Giảm giữ bản gốc, quản trị bằng chứng. |
-| **Không có điện thoại nên không có quyền.** | Loại trừ người dùng hợp lệ không cần thiết. | Phương án thay thế tương xứng. |
-| **Đã xác minh một lần thì vĩnh viễn.** | Rủi ro thay đổi theo hành động và thời gian. | Gắn quyết định với phạm vi, thời điểm và điều kiện kiểm tra lại. |
-| **Một cờ verified=true là đủ.** | Không nêu xác minh cho ai, làm gì và khi nào. | Lưu trạng thái theo chủ thể, hành động, mức đảm bảo. |
-| **Sau khi xác minh không cần kiểm tra nơi nhận.** | Bản xuất vẫn có thể bị gửi nhầm. | Tách bước kiểm tra kênh giao và phạm vi dữ liệu. |
-| **Bỏ qua yêu cầu nếu thấy bất thường.** | Có thể làm mất quyền của người dùng hợp lệ. | Giữ hành động nhạy cảm, chuyển xác minh/chuyên môn và phản hồi phù hợp. |
+| **Email matches, so it must be the right person.** | Emails can be shared, compromised, or recycled. | Check context, permissions, and extra evidence when needed. |
+| **Knowing a student ID suffices for transcripts.** | Student IDs are usually identifiers only. | Verify control over the account/subject appropriately. |
+| **Make everyone upload ID documents.** | Over-collection that can obstruct rights. | Use risk-based verification and existing assurance. |
+| **Logged in means free to delete everything.** | Authentication does not grant authority over others’ data. | Check resource, request type, and retention obligations. |
+| **Parents always have full access.** | Depends on age, law, rights, and data sensitivity. | Assess representation scope and child’s interests. |
+| **All support staff can view all evidence.** | Increases exposure and secondary-use risk. | Enforce case-level access controls and minimal logs. |
+| **Identity verification equals consent.** | Consent is a purpose-specific choice, not verification status. | Manage choice records and legal bases separately. |
+| **Send sample data to confirm identity.** | Already discloses data to an unverified actor. | Use non-disclosing verification workflows. |
+| **Ask for OTPs over the hotline—it’s fastest.** | Creates security and phishing vulnerabilities. | Never ask users to share auth secrets. |
+| **Keep all ID photos forever.** | Verification data also needs purpose and retention limits. | Minimize raw copies; manage evidence lifecycle. |
+| **No phone means no rights.** | Unnecessarily excludes legitimate users. | Offer proportionate alternative paths. |
+| **Verified once means verified forever.** | Risk shifts across actions and time. | Bind decisions to scope, time, and recheck conditions. |
+| **A single `verified=true` flag suffices.** | Omits who, what action, and when. | Store status per subject, action, and assurance level. |
+| **Skip destination checks after verifying.** | Exports can still go to the wrong recipient. | Separate delivery-channel checks and scope checks. |
+| **Drop requests that look anomalous.** | Can strip legitimate users’ rights. | Hold sensitive actions, escalate verification/specialists, respond appropriately. |
 
-## 19. Chỉ số vận hành có ý nghĩa
+## 19. Meaningful Operational Metrics
 
-Có thể theo dõi hiệu quả của quy trình mà không thu thêm hồ sơ cá nhân quá mức.
+Process effectiveness can be tracked without over-collecting personal records.
 
-| Chỉ số | Định nghĩa tham khảo | Lưu ý |
+| Metric | Reference Definition | Caveat |
 | --- | --- | --- |
-| **Tỷ lệ yêu cầu phân loại đúng** | Hồ sơ được phân loại đúng quyền và loại dữ liệu / hồ sơ đã đánh giá. | Đừng ép mọi yêu cầu vào nhóm xuất dữ liệu. |
-| **Tỷ lệ dùng được bằng chứng sẵn có** | Vụ việc đủ xác minh từ phiên/kênh đã có / tổng vụ việc cần xác minh. | Không giảm an toàn chỉ để tăng chỉ số. |
-| **Số yêu cầu bằng chứng bổ sung không cần thiết** | Trường hợp bị đòi thêm dữ liệu dù phương thức nhẹ hơn đủ. | Giúp cải thiện tối thiểu hóa và trải nghiệm. |
-| **Số vụ việc cần xác minh thẩm quyền đại diện** | Phân nhóm trẻ em, đại diện, ủy quyền theo quy trình. | Không tự suy thẩm quyền từ quan hệ. |
-| **Tỷ lệ giao dữ liệu đúng kênh** | Bản xuất được kiểm tra điểm đến / bản xuất trong phạm vi. | Phát hiện gửi nhầm và lỗ hổng liên kết tải. |
-| **Số sự cố tiết lộ hoặc sửa/xóa nhầm** | Vụ việc phát sinh sai sót đã được xác minh. | Đo tác động, nguyên nhân gốc và biện pháp khắc phục. |
-| **Thời gian xử lý và điểm nghẽn** | Mốc nhận → xác minh → phản hồi, theo loại yêu cầu. | Thời hạn pháp lý tùy luật; không tự ấn định chung. |
-| **Độ bao phủ phương án tiếp cận thay thế** | Các tình huống mất thiết bị/không có điện thoại có đường xử lý. | Không tạo rào cản cho người hợp lệ. |
-| **Tỷ lệ bằng chứng hết hạn được xử lý** | Tài liệu cần xóa/hạn chế đã được xử lý theo lịch. | Không coi số byte giữ càng nhiều là càng an toàn. |
+| **Accurate triage rate** | Cases classified to correct right/data type / evaluated cases. | Do not force every inquiry into data export. |
+| **Existing-evidence reuse rate** | Cases verified via existing session/channel / total needing verification. | Do not lower security just to boost the metric. |
+| **Unnecessary extra-evidence prompts** | Cases where extra info was demanded despite lighter methods sufficing. | Helps improve minimization and UX. |
+| **Representative-authority cases** | Breakdown of child, guardian, agent cases per workflow. | Never infer authority merely from relationship claims. |
+| **Verified delivery-channel rate** | Exports with verified destination / in-scope exports. | Catches misdelivery and download-link gaps. |
+| **Misdisclosure or wrong edit/delete incidents** | Verified error cases. | Measure impact, root cause, and remediation. |
+| **Cycle time and bottlenecks** | Receipt → verification → response by request type. | Statutory deadlines vary by law; do not hardcode one. |
+| **Alternative-access coverage** | Device-loss / no-phone scenarios with working paths. | Avoid creating barriers for eligible users. |
+| **Expired-evidence disposal rate** | Verification artifacts deleted/restricted on schedule. | Retaining more bytes does not equal greater safety. |
 
-Một mục tiêu vận hành như “xác minh nhanh nhất có thể” không nên khiến nhóm bỏ qua kiểm tra thẩm quyền; mục tiêu “không có sai sót” cũng không nên biến thành yêu cầu giấy tờ quá mức cho mọi trường hợp.
+An operational goal like “verify as fast as possible” must never skip authority checks; likewise, “zero errors” must never turn into excessive ID demands for every request.
 
-## 20. Bài tập thực hành: thiết kế một quy trình xác minh
+## 20. Practical Exercise: Designing a Verification Flow
 
-### 20.1. Đề bài
+### 20.1. Prompt
 
-Bạn phụ trách trung tâm quyền riêng tư của một nền tảng học tập. Một người gửi yêu cầu qua biểu mẫu:
+You run the privacy center of a learning platform. A user submits a form:
 
-> “Tôi muốn bản sao toàn bộ dữ liệu học tập, kể cả ghi chú tư vấn. Tôi đổi số điện thoại và không dùng email cũ nữa. Hãy gửi vào email mới này. Nếu không xử lý ngay, tôi sẽ khiếu nại.”
+> “I want a copy of all my learning data, including counseling notes. I changed my phone number and no longer use my old email. Send it to this new email. If you don’t handle it right away, I will file a complaint.”
 
-Hệ thống thấy một tài khoản khớp tên và ngày sinh, nhưng chưa có phiên đăng nhập tin cậy. Một phần dữ liệu chứa ghi chú về người khác.
+The system finds an account matching the name and date of birth, but there is no trusted login session. Part of the data includes notes mentioning other individuals.
 
-### 20.2. Câu hỏi
+### 20.2. Questions
 
-1. Đây là yêu cầu loại nào và những dữ liệu nào có thể được tiết lộ?
-2. Thông tin trùng tên và ngày sinh có đủ xác minh không?
-3. Vì sao gửi tới email mới là một rủi ro riêng?
-4. Có thể yêu cầu thêm những bằng chứng nào **ít xâm lấn và phù hợp**?
-5. Nếu người dùng không có điện thoại cũ, cách hỗ trợ thay thế là gì?
-6. Dữ liệu về người thứ ba phải được xem xét ra sao?
-7. Cần ghi gì trong hồ sơ quyết định?
-8. Nếu xác minh thất bại, làm sao phản hồi mà không tiết lộ dữ liệu và không gây cản trở quyền không cần thiết?
+1. What category of request is this, and what data could potentially be disclosed?
+2. Do matching name and date of birth suffice for verification?
+3. Why is sending to the new email an independent risk?
+4. What **least intrusive, appropriate** extra evidence could be requested?
+5. If the user lacks their old phone, what alternative support path applies?
+6. How must third-party data be assessed?
+7. What should be logged in the decision record?
+8. If verification fails, how should you respond without disclosing data or obstructing rights?
 
-### 20.3. Gợi ý lời giải
+### 20.3. Suggested Solution
 
-- Phân loại là yêu cầu truy cập/nhận bản sao dữ liệu cá nhân theo quyền áp dụng, với phạm vi nhạy cảm hơn dữ liệu cơ bản.
-- Tên và ngày sinh **chưa đủ**; cần gắn người yêu cầu với chủ thể dữ liệu bằng quy trình có mức tin cậy phù hợp.
-- Email mới là **điểm nhận** chưa được xác minh, có thể bị người khác kiểm soát hoặc nhập sai.
-- Xem cơ chế khôi phục, xác thực tin cậy khác hoặc phương án xác minh có thể thực hiện được; chỉ yêu cầu giấy tờ nếu có lý do và kiểm soát tương xứng.
-- Không ép sử dụng số điện thoại đã mất; có đường hỗ trợ thay thế.
-- Phân tách dữ liệu người khác, đánh giá ngoại lệ và nội dung có thể cung cấp; không xuất nguyên tệp hỗ trợ chứa cả người thứ ba.
-- Lưu mã yêu cầu, phạm vi, mức rủi ro, phương pháp, kết quả, thẩm quyền, kênh giao và thời điểm ở mức cần thiết.
-- Nếu chưa đủ xác minh, không gửi bản sao nhạy cảm; giải thích bước tiếp theo, kênh hỗ trợ và xử lý theo thời hạn/quy định áp dụng.
+- Classify as an access/copy request under applicable rights, covering a scope more sensitive than basic profile data.
+- Name and date of birth are **insufficient**; link the requester to the data subject through an appropriately reliable process.
+- The new email is an unverified **destination**, potentially controlled by someone else or mistyped.
+- Check recovery flows, other trusted auth, or feasible verification alternatives; request documents only with justification and proportionate safeguards.
+- Never force use of a lost phone number; provide an alternative support channel.
+- Separate third-party data, assess exceptions and disclosable content; never export raw support files exposing third parties.
+- Log request ID, scope, risk level, method, outcome, authority, delivery channel, and timestamps minimally as needed.
+- If verification remains insufficient, withhold sensitive copies; explain next steps, support paths, and handle within applicable timelines/rules.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Vì sao một mã học viên không đủ chứng minh danh tính chủ thể dữ liệu?
+**Question 1.** Why is a student ID insufficient to prove a data subject’s identity?
 
-*Gợi ý:* Mã là công cụ nhận diện và có thể bị biết bởi người khác; cần bằng chứng người thao tác có liên hệ hợp lệ với chủ thể.
+*Hint:* An ID is an identifier that others may know; proof is needed that the actor holds a valid link to the subject.
 
-**Câu 2.** Khi nào có thể trả lời mà không yêu cầu giấy tờ?
+**Question 2.** When can you reply without requesting identity documents?
 
-*Gợi ý:* Khi chỉ trả thông tin công khai đã xác minh, không tiết lộ hoặc thay đổi dữ liệu gắn với người.
+*Hint:* When providing only verified public information without disclosing or altering person-linked data.
 
-**Câu 3.** Vì sao phiên đăng nhập chưa chắc đủ cho mọi yêu cầu?
+**Question 3.** Why is a login session not necessarily enough for every request?
 
-*Gợi ý:* Tài khoản có thể bị chiếm quyền, yêu cầu có mức nhạy cảm hoặc hậu quả mới; cần kiểm tra quyền trên từng tài nguyên và dấu hiệu rủi ro.
+*Hint:* Accounts can be compromised, or requests carry new sensitivity/consequences; resource-level permissions and risk signals must be checked.
 
-**Câu 4.** Đã xác minh danh tính phụ huynh có nghĩa được xuất toàn bộ dữ liệu trẻ không?
+**Question 4.** Does verifying a parent’s identity entitle them to export all of a child’s data?
 
-*Gợi ý:* Chưa. Phải đánh giá thẩm quyền, tuổi, phạm vi, quyền và lợi ích của trẻ theo luật áp dụng.
+*Hint:* No. Authority, age, scope, and the child’s rights and interests must be evaluated under applicable law.
 
-**Câu 5.** Thu ảnh giấy tờ của mọi người có giúp chương trình luôn tuân thủ hơn không?
+**Question 5.** Does collecting ID photos from everyone always make a program more compliant?
 
-*Gợi ý:* Không. Có thể thu thập quá mức, gây rủi ro và cản trở quyền; nên dùng phương thức tương xứng.
+*Hint:* No. It can cause over-collection, add risk, and obstruct rights; use proportionate methods.
 
-**Câu 6.** Nếu người dùng rút lại consent tiếp thị và yêu cầu xóa dữ liệu, xác minh có thay thế đánh giá quyền xóa không?
+**Question 6.** If a user withdraws marketing consent and requests deletion, does verification replace assessing the deletion right?
 
-*Gợi ý:* Không. Xác minh trả lời “ai yêu cầu”; đánh giá quyền trả lời “được xử lý tới đâu, trên cơ sở nào, có ngoại lệ nào”.
+*Hint:* No. Verification answers “who is asking”; rights assessment answers “how far can it be fulfilled, on what basis, and under what exceptions.”
 
-**Câu 7.** Nếu đã xác minh thành công, có được gửi dữ liệu qua mọi địa chỉ người dùng nhập không?
+**Question 7.** After verification succeeds, can data be sent to any address the user types in?
 
-*Gợi ý:* Không. Phải bảo vệ điểm giao, kiểm tra người nhận, phạm vi dữ liệu, thời hạn liên kết và nguy cơ chuyển hướng.
+*Hint:* No. Delivery destinations, recipient identity, data scope, link expiry, and redirection risks must be checked.
 
-**Câu 8.** Vì sao log xác minh cũng cần tối thiểu hóa và retention?
+**Question 8.** Why do verification logs also require minimization and retention limits?
 
-*Gợi ý:* Log chứa dữ liệu về cá nhân, việc yêu cầu quyền, các bằng chứng và quyết định có thể nhạy cảm.
+*Hint:* Logs contain personal data about rights requests, evidence, and potentially sensitive decisions.
 
-## 22. Checklist khi triển khai
+## 22. Implementation Checklist
 
-- [ ] Đã phân loại yêu cầu, tách thông tin chung khỏi yêu cầu tiết lộ/thay đổi dữ liệu cá nhân.
-- [ ] Đã xác định phạm vi quyền, điều kiện, ngoại lệ và mốc thời gian theo pháp luật áp dụng.
-- [ ] Có chính sách xác minh theo rủi ro được phê duyệt; không dùng một phương pháp cho mọi yêu cầu.
-- [ ] Đã đánh giá loại dữ liệu, số lượng, độ nhạy cảm, khả năng đảo ngược và điểm nhận dự kiến.
-- [ ] Đã kiểm tra bằng chứng tin cậy sẵn có trước khi yêu cầu thêm giấy tờ.
-- [ ] Không dùng thông tin nhận diện công khai, mã học viên hoặc email tự khai như bằng chứng duy nhất cho thao tác nhạy cảm.
-- [ ] Phiên đăng nhập và kết quả xác minh được liên kết đúng chủ thể và hành động.
-- [ ] Có cách phát hiện dấu hiệu chiếm tài khoản, đổi kênh liên hệ và yêu cầu bất thường.
-- [ ] Có phương án thay thế khi người dùng mất thiết bị, email, số điện thoại hoặc có nhu cầu tiếp cận đặc biệt.
-- [ ] Đã xác minh danh tính và **thẩm quyền riêng biệt** đối với người đại diện, phụ huynh, người được ủy quyền.
-- [ ] Quyền được kiểm tra ở cấp tài nguyên và mục đích, không suy từ chức danh hay một cờ verified chung.
-- [ ] Không yêu cầu người dùng gửi mật khẩu, OTP hoặc token cho nhân viên hỗ trợ.
-- [ ] Nếu cần giấy tờ hoặc bằng chứng bổ sung, đã giải thích lý do, giới hạn dữ liệu, kênh an toàn và thời hạn giữ.
-- [ ] Đã bảo vệ tài liệu xác minh khỏi log, ticket công khai, quyền truy cập quá rộng và sao chép không kiểm soát.
-- [ ] Đã phân biệt trạng thái chờ, xác minh đủ phạm vi, chưa đủ bằng chứng, hết hiệu lực và chuyển chuyên môn.
-- [ ] Có kiểm tra dữ liệu người thứ ba và ngoại lệ trước khi tạo bản xuất hoặc sửa/xóa dữ liệu.
-- [ ] Điểm nhận, liên kết tải và thời hạn truy cập được kiểm tra trước khi gửi dữ liệu.
-- [ ] Có bằng chứng kết quả xác minh tối thiểu, người phụ trách và mốc xử lý.
-- [ ] Bằng chứng gốc, log và bản sao có lịch giữ/xóa phù hợp.
-- [ ] Khi không thể xác minh, có cách giải thích bước tiếp theo và hỗ trợ hợp lý, không tự động cản trở quyền.
-- [ ] Các tình huống gian lận, sự cố và gửi nhầm được kiểm thử cùng quy trình ứng phó.
-- [ ] Đã xem xét PIA/DPIA nếu loại dữ liệu, quy mô, công nghệ xác minh hoặc mức rủi ro đòi hỏi.
-- [ ] Đã rà soát chính sách định kỳ khi kênh xác thực, dữ liệu, quyền hoặc quy định thay đổi.
+- [ ] Requests triaged, separating general inquiries from requests disclosing/altering personal data.
+- [ ] Rights scope, conditions, exceptions, and timelines determined under applicable law.
+- [ ] Approved risk-based verification policy in place; no single method forced for all requests.
+- [ ] Data category, volume, sensitivity, reversibility, and intended destination evaluated.
+- [ ] Existing trusted evidence checked before requesting documents.
+- [ ] Public identifiers, student IDs, or self-declared emails never used as sole proof for sensitive actions.
+- [ ] Login sessions and verification results bound to the exact subject and action.
+- [ ] Detection in place for account takeover signals, contact-channel changes, and anomalous requests.
+- [ ] Alternatives provided when users lost devices, emails, phone numbers, or have accessibility needs.
+- [ ] Separate identity and **authority verification** enforced for representatives, parents, and agents.
+- [ ] Permissions checked at resource and purpose levels, not inferred from job titles or a generic verified flag.
+- [ ] Users never asked to send passwords, OTPs, or tokens to support agents.
+- [ ] Whenever extra documents/evidence are needed, purpose, data limits, secure channel, and retention are explained.
+- [ ] Verification materials protected from logs, public tickets, overly broad access, and uncontrolled copying.
+- [ ] Statuses distinguish pending, scoped verification, insufficient evidence, expired, and escalated.
+- [ ] Third-party data and exceptions checked prior to generating exports or modifying/deleting data.
+- [ ] Destination, download links, and access expiry verified before sending data.
+- [ ] Minimal verification outcomes, owners, and timestamps logged.
+- [ ] Raw evidence, logs, and copies follow appropriate retention/deletion schedules.
+- [ ] When verification fails, next steps and reasonable help are explained without arbitrarily obstructing rights.
+- [ ] Fraud, incident, and misdelivery scenarios tested alongside response workflows.
+- [ ] PIA/DPIA considered where data type, scale, verification technology, or risk requires.
+- [ ] Policy reviewed periodically as auth channels, data, rights, or regulations change.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Xác minh danh tính người yêu cầu** nhằm bảo đảm việc trả lời, cung cấp bản sao, sửa, xóa hoặc hạn chế dữ liệu được thực hiện **cho đúng người, đúng thẩm quyền và đúng phạm vi**, không để kẻ mạo danh lợi dụng quy trình thực hiện quyền. Cần phân biệt **nhận diện**, **xác thực**, **xác minh danh tính** và **xác minh thẩm quyền đại diện**; không coi tên, email hay mã học viên là bằng chứng đủ trong mọi trường hợp.
+**Requester identity verification** ensures that replies, copies, edits, deletions, or restrictions are performed **for the right person, with valid authority, and within proper scope**, preventing impostors from exploiting rights workflows. Distinguish **identification**, **authentication**, **identity verification**, and **authority verification**; never treat names, emails, or student IDs as sufficient proof in every case.
 
-Cách tiếp cận hiệu quả là **dựa trên rủi ro và bằng chứng sẵn có**, chỉ thu thêm thông tin khi thực sự cần, có phương án thay thế cho người dùng hợp lệ, bảo vệ tài liệu xác minh và kiểm tra kênh giao dữ liệu sau khi xác minh. Việc xác minh thành công không thay thế đánh giá quyền, ngoại lệ, nghĩa vụ giữ hoặc dữ liệu người thứ ba.
+An effective approach is **risk-based and builds on existing evidence**, collecting extra data only when genuinely necessary, offering accessible alternatives for legitimate users, safeguarding verification artifacts, and checking delivery channels after verification. Successful verification never replaces evaluating rights, exceptions, retention duties, or third-party data.
 
-Trong **SECURITY_DATA_PROTECTION_PRIVACY**, đây là một kiểm soát **Privacy by Design** nằm trong toàn bộ vòng đời dữ liệu: bảo vệ quyền của chủ thể, minh bạch về cách thực hiện, giảm dữ liệu thu thêm, quản lý việc chia sẻ, lưu giữ/xóa bằng chứng và đánh giá tác động khi cần.
+In **SECURITY_DATA_PROTECTION_PRIVACY**, this is a **Privacy by Design** control spanning the entire data lifecycle: protecting subject rights, ensuring transparency, minimizing extra data collection, governing sharing, retaining/deleting evidence properly, and assessing impact when needed.
 
-**Một quy trình tốt không bắt tất cả mọi người chứng minh danh tính theo cách nặng nề nhất; nó đưa ra mức xác minh đủ an toàn cho từng yêu cầu và không biến việc bảo vệ dữ liệu thành rào cản vô lý đối với người có quyền.**
+**A sound workflow does not force everyone through the heaviest possible identity hurdle; it applies assurance strong enough for each request without turning data protection into an unreasonable barrier against rightful individuals.**

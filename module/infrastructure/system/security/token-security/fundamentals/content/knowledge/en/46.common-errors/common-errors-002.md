@@ -1,10 +1,10 @@
-# Tin token chỉ vì decode được
+# Trusting a Token Just Because It Can Be Decoded
 
-## 1. Lỗi phổ biến: đọc được JWT rồi coi là hợp lệ
+## 1. Common Error: Reading a JWT and Assuming It Is Valid
 
-Một lỗi bảo mật thường gặp khi làm việc với JSON Web Token (JWT) là **decode được header và payload rồi kết luận token hợp lệ**. JWT compact thường dùng Base64URL để biểu diễn dữ liệu; bất kỳ ai có chuỗi token đều có thể tách và đọc phần header/payload của một JWS mà không cần biết private key ký token.
+A common security mistake when working with JSON Web Tokens (JWT) is **decoding the header and payload and then concluding the token is valid**. Compact JWTs typically use Base64URL to represent data; anyone holding the token string can split and read the header/payload of a JWS without knowing the private key that signed it.
 
-Ví dụ, một token có thể chứa:
+For example, a token might contain:
 
 ```json
 {
@@ -17,23 +17,23 @@ Ví dụ, một token có thể chứa:
 }
 ```
 
-Các claim trên trông có vẻ đáng tin, nhưng attacker cũng có thể tự tạo payload khác với `sub=admin`, `scope=admin:*` hoặc `tid=northwind`. Nếu ứng dụng chỉ decode JSON rồi tin các giá trị đó, attacker có thể tự khai danh tính và quyền.
+The claims above look trustworthy, yet an attacker can forge a different payload with `sub=admin`, `scope=admin:*`, or `tid=northwind`. If an application only decodes the JSON and trusts those values, the attacker can declare their own identity and permissions.
 
-**Decode chỉ trả lời “token đang chứa dữ liệu gì?”. Verify mới trả lời “dữ liệu có được ký bởi issuer mà ta tin và có còn hợp lệ theo policy không?”.** Sau khi verify chữ ký, Resource Server vẫn phải kiểm tra issuer, audience, thời hạn, token type, scope, tenant và quyền trên tài nguyên.
+**Decoding only answers "what data is inside the token?". Verification answers "was the data signed by an issuer we trust and is it still valid under policy?".** Even after verifying the signature, the Resource Server must still check the issuer, audience, expiration, token type, scope, tenant, and resource permissions.
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, lỗi này liên quan trực tiếp tới mô hình tin cậy và vòng đời token: JWT, opaque token, access token, refresh token, OAuth 2.0/OIDC, claims, scope, audience, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this error is directly tied to trust models and token lifecycles: JWTs, opaque tokens, access tokens, refresh tokens, OAuth 2.0/OIDC, claims, scopes, audiences, revocation, and preventing token theft or replay.
 
-## 2. Decode và verify khác nhau thế nào?
+## 2. How Are Decoding and Verification Different?
 
-| Thao tác | Làm gì? | Có chứng minh token đáng tin không? |
+| Operation | What does it do? | Does it prove the token is trustworthy? |
 |---|---|---|
-| **Decode header/payload** | Base64URL-decode các phần dữ liệu | Không |
-| **Parse JWT** | Kiểm tra cấu trúc và đọc claims | Không tự chứng minh chữ ký |
-| **Verify signature** | Kiểm tra chữ ký bằng key và thuật toán được tin cậy | Có, nếu key/algorithm/trust chain đúng |
-| **Validate claims** | Kiểm tra `iss`, `aud`, `exp`, `nbf`, token profile... | Xác nhận token phù hợp ngữ cảnh |
-| **Authorize request** | Kiểm tra scope, role, tenant, ownership và policy nghiệp vụ | Quyết định principal được làm hành động hay không |
+| **Decode header/payload** | Base64URL-decodes the data segments | No |
+| **Parse JWT** | Checks structure and reads claims | Does not prove the signature on its own |
+| **Verify signature** | Checks the signature using a trusted key and algorithm | Yes, if key/algorithm/trust chain are correct |
+| **Validate claims** | Checks `iss`, `aud`, `exp`, `nbf`, token profile, etc. | Confirms the token fits the context |
+| **Authorize request** | Checks scope, role, tenant, ownership, and business policy | Decides whether the principal is allowed to perform the action |
 
-Một JWT JWS compact thường có ba phần ngăn bởi dấu chấm:
+A compact JWS JWT typically has three dot-separated parts:
 
 ```text
 BASE64URL(protected-header).
@@ -41,26 +41,26 @@ BASE64URL(payload).
 BASE64URL(signature)
 ```
 
-Hai phần đầu không được mã hóa bí mật. Base64URL chỉ là encoding. Người nhận không cần khóa để đọc chúng. Chữ ký được tính trên dữ liệu header và payload; sửa bất kỳ claim nào sau khi ký sẽ làm chữ ký không còn khớp.
+The first two parts are not secretly encrypted. Base64URL is just encoding. A recipient does not need a key to read them. The signature is computed over the header and payload data; modifying any claim after signing causes the signature to no longer match.
 
-Ví dụ một payload đã decode có thể hiển thị `"role":"ADMIN"`. Điều đó **không có nghĩa** người gửi có role ADMIN. Chỉ khi chữ ký được xác minh bằng public key/secret thuộc issuer tin cậy, claim mới có thể được xem là do issuer phát hành. Sau đó, ứng dụng còn phải quyết định role đó có được phép cho endpoint và resource hiện tại hay không.
+For example, a decoded payload might show `"role":"ADMIN"`. That **does not mean** the sender has the ADMIN role. Only when the signature is verified with a public key/secret belonging to a trusted issuer can the claim be considered issued by that issuer. Afterward, the application must still decide whether that role is permitted for the current endpoint and resource.
 
-### 2.1. JWS không giống JWE
+### 2.1. JWS Is Not the Same as JWE
 
-JWT là một định dạng claims; nó có thể được bảo vệ bằng JWS (chữ ký/MAC) hoặc JWE (mã hóa), và có thể có cấu trúc nested theo profile.
+JWT is a claims format; it can be protected with JWS (signature/MAC) or JWE (encryption), and it can have a nested structure per profile.
 
-- **JWS compact:** thường có 3 phần; payload có thể đọc sau khi Base64URL-decode.
-- **JWE compact:** thường có 5 phần; nội dung được mã hóa và cần decryption key phù hợp mới đọc được.
-- **Nested JWT:** một JWT có thể được bọc trong một JWT khác, ví dụ ký rồi mã hóa; phải tuân theo đúng profile và thứ tự xử lý.
+- **Compact JWS:** typically has 3 parts; the payload can be read after Base64URL-decoding.
+- **Compact JWE:** typically has 5 parts; the content is encrypted and requires the appropriate decryption key to read.
+- **Nested JWT:** a JWT can be wrapped inside another JWT, for example signed then encrypted; the exact profile and processing order must be followed.
 
-Không được suy luận rằng “JWT luôn bí mật”. JWS thông thường bảo vệ tính toàn vẹn và nguồn ký, không che giấu payload. Không đưa password, private key, refresh token hoặc dữ liệu nhạy cảm vào claim chỉ vì payload có chữ ký.
+Do not assume that "JWTs are always secret." Standard JWS protects integrity and signing origin; it does not conceal the payload. Do not put passwords, private keys, refresh tokens, or sensitive data into claims just because the payload is signed.
 
-## 3. Minh họa cách attacker lợi dụng decode-only
+## 3. Illustrating How Attackers Exploit Decode-Only Handling
 
-Giả sử API có đoạn xử lý sai:
+Suppose an API has flawed handling like this:
 
 ```java
-// KHÔNG AN TOÀN: pseudocode
+// INSECURE: pseudocode
 Map<String, Object> claims = decodeJwtPayload(token);
 String subject = (String) claims.get("sub");
 String role = (String) claims.get("role");
@@ -70,7 +70,7 @@ if ("ADMIN".equals(role)) {
 }
 ```
 
-Attacker không cần lấy signing key. Họ có thể tạo token giả:
+An attacker does not need to steal the signing key. They can craft a forged token:
 
 ```json
 {
@@ -81,133 +81,133 @@ Attacker không cần lấy signing key. Họ có thể tạo token giả:
 }
 ```
 
-Sau đó encode header/payload thành chuỗi JWT và gửi tới API. Nếu server chỉ đọc claim, nó sẽ tin dữ liệu do attacker tự tạo.
+Then they encode the header/payload into a JWT string and send it to the API. If the server only reads claims, it will trust data fabricated by the attacker.
 
-Luồng đúng phải là:
+The correct flow must be:
 
-1. Nhận token qua cơ chế truyền được cho phép, thường là `Authorization: Bearer`.
-2. Chọn issuer và key set từ cấu hình tin cậy của API.
-3. Parse header không tin cậy chỉ để lấy selector như `kid`.
-4. Kiểm tra thuật toán được cho phép và key type tương ứng.
-5. Verify chữ ký bằng public key/secret đúng.
-6. Validate issuer, audience, thời hạn, token type và profile.
-7. Chuyển claims đã xác minh thành principal.
-8. Kiểm tra scope/authority và policy trên tài nguyên.
+1. Receive the token through an allowed transport mechanism, typically `Authorization: Bearer`.
+2. Select the issuer and key set from the API's trusted configuration.
+3. Parse the untrusted header only to extract a selector such as `kid`.
+4. Check allowed algorithms and corresponding key types.
+5. Verify the signature using the right public key/secret.
+6. Validate the issuer, audience, timestamps, token type, and profile.
+7. Convert verified claims into a principal.
+8. Check scope/authority and resource-level policies.
 
-**Không dùng claim chưa verify để chọn tenant, mở database connection, chọn key URL hoặc quyết định quyền.**
+**Never use unverified claims to select a tenant, open a database connection, choose a key URL, or make authorization decisions.**
 
-## 4. Vì sao chữ ký phải được xác minh bằng key đáng tin?
+## 4. Why Must a Signature Be Verified With a Trusted Key?
 
-Một chữ ký hợp lệ chỉ có ý nghĩa khi verifier biết **key đó thuộc issuer nào và được phép dùng cho mục đích nào**.
+A valid signature is only meaningful when the verifier knows **which issuer owns that key and what purpose it is allowed to serve**.
 
-Với chữ ký bất đối xứng như RS256, PS256 hoặc ES256:
+With asymmetric signatures such as RS256, PS256, or ES256:
 
-- Authorization Server giữ private signing key.
-- Resource Server nhận public verification key qua JWKS hoặc key registry tin cậy.
-- Resource Server xác minh chữ ký mà không có khả năng ký token mới chỉ từ public key.
+- The Authorization Server holds the private signing key.
+- The Resource Server receives the public verification key via JWKS or a trusted key registry.
+- The Resource Server verifies signatures without having the ability to sign new tokens using only the public key.
 
-Với chữ ký đối xứng như HS256:
+With symmetric signatures such as HS256:
 
-- Issuer và verifier cùng giữ secret HMAC.
-- Bất kỳ thành phần nào có secret đều có thể tạo chữ ký hợp lệ.
-- Nếu nhiều Resource Server cùng chia sẻ secret, một service bị xâm nhập có thể có khả năng ký token giả.
+- The issuer and verifier share the HMAC secret.
+- Any component holding the secret can generate a valid signature.
+- If multiple Resource Servers share the secret, a single compromised service could gain the ability to sign forged tokens.
 
-Khi nhiều API chỉ cần xác minh, asymmetric signing thường tạo ranh giới quyền rõ hơn. Lựa chọn thuật toán còn phụ thuộc Authorization Server, thư viện, profile và threat model; điều bắt buộc là **allowlist thuật toán cố định và key tương thích**, không để token tự quyết định thuật toán.
+When multiple APIs only need to verify tokens, asymmetric signing usually establishes clearer permission boundaries. Algorithm choice also depends on the Authorization Server, libraries, profiles, and threat model; the mandatory requirement is **a fixed algorithm allowlist and compatible keys**, never letting the token dictate the algorithm.
 
-### 4.1. Key phải đến từ trust configuration
+### 4.1. Keys Must Come From Trust Configuration
 
-Một quy trình an toàn:
+A secure workflow:
 
-- Cấu hình chính xác issuer mà API chấp nhận.
-- Lấy JWKS URI từ metadata/configuration của issuer đã tin cậy.
-- Cache public keys theo chính sách; xử lý rotation và unknown `kid` có giới hạn.
-- Không lấy public key từ URL bất kỳ do token hoặc request cung cấp.
-- Không tin key chỉ vì `kid` có tên giống tenant hoặc client.
-- Không dùng cùng một key namespace cho các issuer khác nhau nếu không có mapping và validation rõ ràng.
+- Configure the exact issuers that the API accepts.
+- Retrieve the JWKS URI from metadata/configuration of the trusted issuer.
+- Cache public keys according to policy; handle rotation and unknown `kid` with rate/fetch limits.
+- Do not fetch public keys from an arbitrary URL supplied by the token or request.
+- Do not trust a key just because `kid` has a name matching a tenant or client.
+- Do not share the same key namespace across different issuers without explicit mapping and validation.
 
-Header JWT là dữ liệu **chưa được xác minh**. `kid` chỉ là gợi ý tìm key trong tập key đã tin cậy, không phải chứng cứ về danh tính.
+The JWT header is **unverified** data. `kid` is only a hint to locate a key within an already-trusted key set, not proof of identity.
 
-### 4.2. Không tải jku hoặc x5u tùy ý
+### 4.2. Do Not Fetch Arbitrary `jku` or `x5u`
 
-JOSE header có thể có các tham số như `jku` hoặc `x5u` trong một số profile. Nếu Resource Server tự động tải URL do token đưa ra, attacker có thể khiến server truy cập host nội bộ (SSRF) hoặc tải public key do attacker kiểm soát rồi dùng nó để xác minh token giả.
+A JOSE header may contain parameters such as `jku` or `x5u` in certain profiles. If a Resource Server automatically fetches a URL provided by the token, an attacker can cause the server to access internal hosts (SSRF) or download an attacker-controlled public key and use it to verify forged tokens.
 
-Verifier nên dùng JWKS URI được cấu hình hoặc discovery từ issuer đã được tin cậy. Nếu profile có yêu cầu xử lý URL trong header, phải có quy tắc allowlist và kiểm soát chặt chẽ; không được mặc định fetch mọi URL.
+The verifier should use a configured JWKS URI or discovery from a trusted issuer. If a profile requires processing URLs in headers, strict allowlist rules and controls must be enforced; never fetch arbitrary URLs by default.
 
-### 4.3. Unknown kid và JWKS refresh
+### 4.3. Unknown `kid` and JWKS Refresh
 
-Khi `kid` không có trong cache, Resource Server có thể refresh JWKS từ endpoint tin cậy một lần theo cơ chế có giới hạn. Nếu key vẫn không tồn tại, từ chối token. Cần rate limit hoặc single-flight để hàng loạt token giả với `kid` ngẫu nhiên không tạo JWKS refresh storm.
+When `kid` is not in the cache, the Resource Server may refresh JWKS from the trusted endpoint once using a bounded mechanism. If the key still does not exist, reject the token. Rate limiting or single-flight deduplication is required so a flood of forged tokens with random `kid` values cannot trigger a JWKS refresh storm.
 
-Khi rotation bình thường, issuer publish public key mới trước khi ký token mới; giữ key cũ trong overlap cho tới khi token cũ hết hạn theo policy. Với key compromise, có thể phải loại key cũ nhanh hơn và phối hợp cache invalidation/revocation.
+During normal rotation, the issuer publishes the new public key before signing new tokens and keeps the old key during an overlap period until old tokens expire per policy. On key compromise, the old key may need to be removed sooner alongside coordinated cache invalidation/revocation.
 
-## 5. Các claim cần validate theo token profile
+## 5. Claims to Validate per Token Profile
 
-Không có một danh sách claim bắt buộc giống nhau cho mọi JWT. JWT core định nghĩa nhiều registered claims là tùy chọn; OAuth/OIDC profile và hợp đồng của hệ thống có thể yêu cầu một tập cụ thể. Resource Server cần xác định rõ profile mà nó chấp nhận.
+There is no single mandatory claim list identical across all JWTs. JWT core defines many registered claims as optional; OAuth/OIDC profiles and system contracts may require a specific subset. The Resource Server needs to clearly define the profile it accepts.
 
-| Claim/thuộc tính | Cần kiểm tra | Lỗi thường gặp nếu bỏ qua |
+| Claim/Attribute | What to check | Common error if omitted |
 |---|---|---|
-| `iss` | Khớp chính xác issuer được cấu hình tin cậy | Chấp nhận token từ issuer khác |
-| `aud` | Chứa đúng resource server hiện tại | Token dành cho API khác bị dùng chéo |
-| `exp` | Chưa hết hạn, tính clock skew theo policy | Token hết hạn vẫn được chấp nhận |
-| `nbf` | Token đã tới thời điểm có hiệu lực | Chấp nhận token chưa được phép sử dụng |
-| `iat` | Hợp lý theo policy; không ở tương lai bất thường | Token có thời điểm phát hành không hợp lý |
-| `sub` | Đúng ngữ nghĩa subject của issuer/profile | Nhầm user, client hoặc service identity |
-| `scope` | Map đúng scope/authority cho endpoint | Có token hợp lệ nhưng quyền bị cấp quá rộng |
-| `client_id` | Khớp client semantics khi policy yêu cầu | Nhầm workload/client |
-| `jti` | Dùng cho audit/revocation/replay policy nếu được triển khai | Không có định danh token để xử lý một số sự cố |
-| `typ` | Phân biệt token profile, ví dụ access token JWT | Nhận nhầm ID token hoặc JWT loại khác |
-| Tenant claim | Khớp tenant context đã xác minh | Cross-tenant token substitution |
+| `iss` | Exact match against configured trusted issuer | Accepting tokens from another issuer |
+| `aud` | Contains the current resource server | Tokens meant for another API used cross-service |
+| `exp` | Not expired, accounting for clock skew per policy | Expired tokens still accepted |
+| `nbf` | Token has reached its valid-from time | Tokens not yet permitted for use accepted |
+| `iat` | Reasonable per policy; not unusually far in the future | Tokens with unreasonable issuance times accepted |
+| `sub` | Matches subject semantics of the issuer/profile | Confusing user, client, or service identity |
+| `scope` | Maps accurately to endpoint scope/authority | Valid token but overly broad permissions granted |
+| `client_id` | Matches client semantics when required by policy | Confusing workload/client |
+| `jti` | Used for audit/revocation/replay policy if implemented | Missing token identifier to handle certain incidents |
+| `typ` | Distinguishes token profile, e.g., JWT access token | Mistaking an ID token or other JWT type |
+| Tenant claim | Matches verified tenant context | Cross-tenant token substitution |
 
-Không phải claim nào cũng luôn bắt buộc. Ví dụ, `jti` không tự chống replay nếu server không lưu/kiểm tra trạng thái. `iat` không thay thế `exp`. `scope` không tự chứng minh user có quyền với mọi object.
+Not every claim is always mandatory. For example, `jti` does not prevent replay on its own if the server does not store/check state. `iat` does not replace `exp`. `scope` does not on its own prove the user has permissions on every object.
 
-### 5.1. Issuer phải khớp chính xác
+### 5.1. Issuer Must Match Exactly
 
-Không kiểm tra issuer bằng một phép so chuỗi lỏng lẻo như `contains("auth.example.com")` hoặc chỉ so hostname khi policy yêu cầu issuer URI đầy đủ. Scheme, host, path và dấu slash cuối có thể thuộc định danh issuer theo cấu hình.
+Do not check the issuer with a loose string check such as `contains("auth.example.com")` or by comparing only the hostname when the policy requires the full issuer URI. Scheme, host, path, and trailing slash can all be part of the configured issuer identifier.
 
-Token từ staging, tenant issuer hoặc identity provider khác không được chấp nhận chỉ vì chữ ký dùng cùng thuật toán. Nếu hệ thống chấp nhận nhiều issuer, phải có danh sách rõ ràng và quy tắc mapping issuer → key set → audience/profile.
+Tokens from staging, another tenant issuer, or a different identity provider must not be accepted just because the signature uses the same algorithm. If the system accepts multiple issuers, there must be an explicit list and a mapping rule: issuer → key set → audience/profile.
 
-### 5.2. Audience phải dành cho API đang nhận token
+### 5.2. Audience Must Target the API Receiving the Token
 
-Một access token dành cho `inventory-api` không tự động hợp lệ ở `orders-api`. Chỉ verify signature mà bỏ qua `aud` tạo điều kiện token substitution giữa các resource server.
+An access token intended for `inventory-api` is not automatically valid at `orders-api`. Verifying only the signature while skipping `aud` enables token substitution across resource servers.
 
-Nếu `aud` là array, kiểm tra API hiện tại có nằm trong array theo profile. Không dùng substring matching. Không tự thêm audience bằng cách sửa payload; chỉ Authorization Server/STS có quyền phát hành token mới với audience phù hợp.
+If `aud` is an array, verify that the current API is in the array per profile. Do not use substring matching. Do not add an audience yourself by editing the payload; only the Authorization Server/STS has authority to issue a new token with the appropriate audience.
 
-### 5.3. Thời hạn và clock skew
+### 5.3. Expiration and Clock Skew
 
-Kiểm tra `exp` và `nbf` bằng clock được kiểm soát. Cho phép clock skew nhỏ theo policy để tránh lỗi do đồng hồ giữa các máy lệch, nhưng không kéo dài token tùy tiện. Test cần có trường hợp vừa hết hạn, vừa tới `nbf`, clock skew trong giới hạn và ngoài giới hạn.
+Check `exp` and `nbf` using a controlled clock. Allow a small clock skew per policy to avoid errors from clock drift between machines, but do not arbitrarily extend token lifetimes. Tests should cover just-expired, just-before `nbf`, within-skew, and outside-skew cases.
 
-## 6. Tránh nhầm access token, ID token và refresh token
+## 6. Avoiding Confusion Between Access Tokens, ID Tokens, and Refresh Tokens
 
-Một JWT có chữ ký hợp lệ vẫn có thể **sai loại token cho API**.
+A JWT with a valid signature can still be **the wrong token type for the API**.
 
-| Token | Mục đích | Có dùng làm Bearer access token cho Resource Server không? |
+| Token | Purpose | Should it be used as a Bearer access token for a Resource Server? |
 |---|---|---|
-| OAuth access token | Truy cập resource server | Có, nếu issuer/audience/profile/claims hợp lệ |
-| OIDC ID token | Thông báo kết quả xác thực cho OIDC client | Không dùng thay access token |
-| Refresh token | Xin access token mới tại Authorization Server | Không |
-| Client assertion | Xác thực OAuth client hoặc làm grant theo profile | Không mặc định |
-| JWT-SVID/workload assertion | Chứng minh workload theo trust profile riêng | Chỉ nếu API/STS có contract chấp nhận loại đó |
+| OAuth access token | Accesses a resource server | Yes, if issuer/audience/profile/claims are valid |
+| OIDC ID token | Communicates authentication result to an OIDC client | Do not use in place of an access token |
+| Refresh token | Requests a new access token at the Authorization Server | No |
+| Client assertion | Authenticates an OAuth client or serves as a grant per profile | Not by default |
+| JWT-SVID/workload assertion | Proves workload identity under a dedicated trust profile | Only if the API/STS has a contract accepting that type |
 
-OIDC ID token thường có `aud` là client OIDC nhận kết quả đăng nhập, không phải API resource server. Không chấp nhận ID token làm access token chỉ vì nó được ký bởi cùng issuer.
+An OIDC ID token usually has `aud` set to the OIDC client receiving the login result, not an API resource server. Do not accept an ID token as an access token just because it was signed by the same issuer.
 
-Với JWT access token theo RFC 9068, token profile có thể sử dụng `typ=at+jwt` cùng các claim được profile quy định. Resource Server nên áp dụng profile cụ thể và không chấp nhận mọi JWT có chữ ký hợp lệ.
+For JWT access tokens per RFC 9068, the token profile may use `typ=at+jwt` along with profile-mandated claims. The Resource Server should enforce a specific profile and not accept arbitrary JWTs just because they have a valid signature.
 
-Refresh token thường chỉ được gửi tới token endpoint theo grant hợp lệ. Nếu một API nghiệp vụ nhận refresh token, đó là dấu hiệu token type boundary đang bị phá vỡ.
+A refresh token should generally only be sent to the token endpoint under a valid grant. If a business API receives a refresh token, it is a sign that token type boundaries are broken.
 
-## 7. alg confusion và các lỗi xác minh chữ ký
+## 7. `alg` Confusion and Signature Verification Errors
 
-Một số lỗi triển khai thường gặp:
+Some common implementation mistakes:
 
-- Cho phép `alg=none` hoặc thuật toán không nằm trong allowlist.
-- Chọn thuật toán dựa hoàn toàn trên header chưa xác minh.
-- Dùng HMAC secret như RSA public key hoặc nhầm key type giữa các thuật toán.
-- Dùng cùng một key cho nhiều profile token mà không tách issuer/audience/type.
-- Chấp nhận token có chữ ký từ key không còn được tin cậy.
-- Không kiểm tra key usage/algorithm compatibility theo cấu hình.
-- Tự viết hàm crypto hoặc so sánh chữ ký không an toàn thay vì dùng thư viện JOSE được duy trì.
+- Allowing `alg=none` or algorithms outside the allowlist.
+- Choosing the algorithm based solely on the unverified header.
+- Using an HMAC secret as an RSA public key or mixing up key types across algorithms.
+- Using the same key for multiple token profiles without separating issuer/audience/type.
+- Accepting tokens signed by keys that are no longer trusted.
+- Failing to check key usage/algorithm compatibility against configuration.
+- Writing custom crypto functions or insecure signature comparisons instead of using a maintained JOSE library.
 
-Verifier nên cấu hình thuật toán cho phép ở phía server. Key type, curve/modulus và algorithm phải tương thích. `alg` trong header chỉ là dữ liệu đầu vào để đối chiếu policy; nó không được quyền mở rộng policy.
+The verifier should configure allowed algorithms server-side. Key type, curve/modulus, and algorithm must be compatible. `alg` in the header is only input data to check against policy; it has no authority to broaden policy.
 
-Ví dụ nguyên tắc:
+Principle example:
 
 ```text
 trusted issuer = https://auth.example.com/
@@ -221,11 +221,11 @@ JWT header says alg=RS256, kid=key-2026-01
 otherwise reject
 ```
 
-## 8. Opaque token không thể được xử lý như JWT
+## 8. Opaque Tokens Cannot Be Processed Like JWTs
 
-Opaque access token thường là chuỗi không mang cấu trúc JWT có thể kiểm tra offline. Không cố tách chuỗi theo dấu chấm hoặc Base64URL-decode rồi tự suy luận claims.
+An opaque access token is typically a string without a JWT structure that can be verified offline. Do not attempt to split the string on dots or Base64URL-decode it to infer claims.
 
-Với opaque token, Resource Server thường gọi introspection endpoint theo RFC 7662:
+For opaque tokens, the Resource Server typically calls the introspection endpoint per RFC 7662:
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -236,7 +236,7 @@ Authorization: Basic <resource-server-client-credentials>
 token=<opaque-access-token>
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -249,15 +249,15 @@ Response minh họa:
 }
 ```
 
-Resource Server cần kiểm tra `active` và metadata bắt buộc theo contract: issuer, audience, scope, expiry, tenant và subject. `active=true` không có nghĩa token tự động có quyền gọi mọi endpoint. Nếu introspection timeout hoặc response malformed, không được tự coi token là active.
+The Resource Server must verify `active` and required metadata per contract: issuer, audience, scope, expiry, tenant, and subject. `active=true` does not mean the token automatically has permission to call every endpoint. If introspection times out or returns a malformed response, never assume the token is active.
 
-JWT cũng có thể được introspect nếu kiến trúc yêu cầu kiểm tra revocation tập trung. Ngược lại, opaque token không nên được decode như JWT.
+JWTs can also be introspected if the architecture requires centralized revocation checks. Conversely, opaque tokens should never be decoded like JWTs.
 
-## 9. Ví dụ Spring Security: để framework verify JWT
+## 9. Spring Security Example: Let the Framework Verify JWTs
 
-Với Spring Security Resource Server, nên dùng `JwtDecoder` và validator do framework/thư viện JOSE cung cấp. Không tự decode payload trong controller để tạo principal.
+In a Spring Security Resource Server, use the `JwtDecoder` and validators provided by the framework/JOSE library. Never manually decode payloads inside a controller to build a principal.
 
-Cấu hình issuer URI minh họa:
+Illustrative issuer URI configuration:
 
 ```yaml
 spring:
@@ -268,7 +268,7 @@ spring:
           issuer-uri: https://auth.example.com/
 ```
 
-Nếu API cần audience cụ thể, cấu hình validator bổ sung. Ví dụ Java theo Spring Security/Nimbus:
+If the API requires a specific audience, configure an additional validator. Java example using Spring Security/Nimbus:
 
 ```java
 @Bean
@@ -300,32 +300,32 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-Đây là ví dụ cấu hình validator, cần điều chỉnh import và bean theo phiên bản Spring Security. `issuer-uri` giúp framework khám phá metadata/JWKS và kiểm tra issuer theo cấu hình; audience validator ở trên bổ sung kiểm tra `orders-api`. Ứng dụng vẫn cần cấu hình scope/authority mapping, token profile/type và authorization trên tài nguyên.
+This is a validator configuration example; adjust imports and beans to match your Spring Security version. `issuer-uri` enables the framework to discover metadata/JWKS and verify the configured issuer; the audience validator above adds verification for `orders-api`. The application still needs to configure scope/authority mapping, token profile/type, and resource-level authorization.
 
-Không đưa raw token vào log khi decoder ném exception. Error response nên được chuẩn hóa; không trả ra client nội dung exception nội bộ hoặc key metadata.
+Do not log raw tokens when the decoder throws an exception. Error responses should be standardized; do not return internal exception details or key metadata to the client.
 
-### 9.1. Scope mapping không phải verify chữ ký
+### 9.1. Scope Mapping Is Not Signature Verification
 
-Spring Security có thể map claim `scope` hoặc `scp` thành authorities như `SCOPE_orders:read`. Việc mapping chỉ có ý nghĩa **sau khi token đã được xác minh**. Nếu ứng dụng tự decode claim rồi tạo `GrantedAuthority`, attacker có thể tự cấp quyền cho mình.
+Spring Security can map the `scope` or `scp` claim to authorities such as `SCOPE_orders:read`. Mapping is only meaningful **after the token has been verified**. If the application decodes claims itself and creates `GrantedAuthority` instances, an attacker can grant themselves permissions.
 
-### 9.2. JWT decoder test khác decode helper test
+### 9.2. JWT Decoder Tests Differ From Decode Helper Tests
 
-Test dùng helper tạo `Jwt` hoặc mock `JwtDecoder` có thể kiểm tra authorization logic, nhưng không chứng minh chữ ký thật được xác minh. Muốn test authentication cần ký JWT bằng test private key, publish public key test qua JWKS và gửi request qua Security Filter Chain thật.
+Tests that use a helper to construct a `Jwt` or mock `JwtDecoder` can verify authorization logic, but they do not prove that real signatures are verified. To test authentication, sign a JWT with a test private key, publish the test public key via JWKS, and send the request through the real Security Filter Chain.
 
-## 10. Quy trình xác minh đúng tại Resource Server
+## 10. Proper Verification Pipeline at the Resource Server
 
-Một pipeline nên có thứ tự rõ ràng:
+A pipeline should have a clear order:
 
-1. **Extract:** lấy Bearer token từ header theo HTTP/OAuth contract.
-2. **Parse safely:** kiểm tra cấu trúc token, giới hạn kích thước và parse header; chưa tin claims.
-3. **Resolve trust:** chọn issuer/key set từ cấu hình tin cậy, không từ URL do token tự khai.
-4. **Verify cryptography:** kiểm tra chữ ký bằng thuật toán allowlist và key phù hợp.
-5. **Validate profile:** kiểm tra issuer, audience, expiry, not-before, token type và các claim bắt buộc theo profile.
-6. **Build principal:** chỉ sử dụng claims đã xác minh; chuẩn hóa subject/client/tenant.
-7. **Authorize:** kiểm tra scope, role, tenant, object ownership, actor/delegation và policy nghiệp vụ.
-8. **Observe safely:** ghi outcome/reason code đã làm sạch; không ghi token hoặc private data.
+1. **Extract:** extract the Bearer token from the header per the HTTP/OAuth contract.
+2. **Parse safely:** check token structure, enforce size limits, and parse the header; do not trust claims yet.
+3. **Resolve trust:** select the issuer/key set from trusted configuration, not from a URL declared by the token.
+4. **Verify cryptography:** check the signature using an allowlisted algorithm and appropriate key.
+5. **Validate profile:** check issuer, audience, expiry, not-before, token type, and profile-mandated claims.
+6. **Build principal:** use only verified claims; normalize subject/client/tenant.
+7. **Authorize:** check scope, role, tenant, object ownership, actor/delegation, and business policy.
+8. **Observe safely:** record sanitized outcome/reason codes; do not log tokens or private data.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -341,120 +341,120 @@ flowchart TD
     G -->|"Allowed"| Z["Execute operation"]
 ```
 
-Từng bước có thể được triển khai bởi framework/filter khác nhau, nhưng thứ tự logic phải được bảo toàn. Controller không nên nhận một object principal được tạo từ claim chưa verify.
+Each step may be implemented by different frameworks/filters, but the logical order must be preserved. Controllers should never receive a principal object constructed from unverified claims.
 
-## 11. Cách xử lý lỗi và status code
+## 11. Error Handling and Status Codes
 
-| Lỗi | Phân loại | HTTP thường dùng |
+| Error | Classification | Typical HTTP Status |
 |---|---|---|
-| Không có Bearer token khi endpoint yêu cầu | Thiếu authentication | 401 |
-| Token malformed hoặc chữ ký sai | Invalid credential | 401 |
-| Issuer/audience/token type sai | Token không dành cho resource/profile này | 401 |
-| Token hết hạn/chưa có hiệu lực | Invalid credential | 401 |
-| Token active nhưng thiếu scope | Authorization denial | 403 |
-| Token đúng scope nhưng tenant/object không phù hợp | Authorization denial | 403 hoặc 404 theo anti-enumeration policy |
-| Introspection/JWKS/STS timeout | Authentication dependency unavailable | 503/502 theo API contract, không tự chấp nhận |
-| Token hợp lệ, đủ quyền | Authorized | 2xx hoặc business response |
+| Missing Bearer token when endpoint requires it | Missing authentication | 401 |
+| Malformed token or invalid signature | Invalid credential | 401 |
+| Wrong issuer/audience/token type | Token not meant for this resource/profile | 401 |
+| Expired/not-yet-valid token | Invalid credential | 401 |
+| Active token but missing scope | Authorization denial | 403 |
+| Token has right scope but wrong tenant/object | Authorization denial | 403 or 404 per anti-enumeration policy |
+| Introspection/JWKS/STS timeout | Authentication dependency unavailable | 503/502 per API contract, never accept by default |
+| Valid token, sufficient permissions | Authorized | 2xx or business response |
 
-Với Bearer token, response 401 thường có `WWW-Authenticate: Bearer` và error `invalid_token` khi phù hợp RFC 6750. 403 có thể dùng `insufficient_scope` cho trường hợp thiếu scope; không phải mọi 403 đều là lỗi scope.
+For Bearer tokens, a 401 response typically includes `WWW-Authenticate: Bearer` and error `invalid_token` where appropriate per RFC 6750. A 403 can use `insufficient_scope` for missing scopes; not every 403 is a scope error.
 
-Không biến lỗi dependency thành “token invalid” nếu hệ thống có thể phân biệt. Client nhận 401 có thể yêu cầu đăng nhập hoặc refresh token không cần thiết; client nhận 503 có thể retry theo policy.
+Do not turn dependency errors into "token invalid" if the system can distinguish them. A client receiving 401 may unnecessarily prompt for login or refresh tokens; a client receiving 503 can retry according to policy.
 
-## 12. Những biến thể decode-only nguy hiểm
+## 12. Dangerous Decode-Only Variants
 
-### 12.1. Tin claim role hoặc scope
+### 12.1. Trusting `role` or `scope` Claims
 
-Attacker sửa payload thành `role=ADMIN` hoặc thêm `admin:write`. Nếu server không verify signature, quyền có thể bị nâng cấp. Dùng authority được tạo từ verified token và policy server-side.
+An attacker edits the payload to `role=ADMIN` or adds `admin:write`. If the server does not verify the signature, privileges can be escalated. Use authorities derived from verified tokens and server-side policies.
 
-### 12.2. Tin claim tid để chọn tenant
+### 12.2. Trusting the `tid` Claim to Select a Tenant
 
-Attacker đổi `tid=acme` thành `tid=northwind`. Nếu server chọn database hoặc key set dựa trên claim chưa verify, có thể truy cập sai tenant. Tenant context phải được resolve từ nguồn tin cậy, sau đó so sánh với tenant claim đã xác minh.
+An attacker changes `tid=acme` to `tid=northwind`. If the server chooses a database or key set based on an unverified claim, it may access the wrong tenant. Tenant context must be resolved from a trusted source and then compared against the verified tenant claim.
 
-### 12.3. Tin aud vì nó ghi tên API
+### 12.3. Trusting `aud` Because It Lists the API Name
 
-Attacker tự đặt `aud=admin-api`. Audience chỉ đáng tin sau khi verify chữ ký và phải được so khớp với resource server hiện tại.
+An attacker sets `aud=admin-api` themselves. Audience is only trustworthy after signature verification and must be matched against the current resource server.
 
-### 12.4. Tin exp do payload tự khai
+### 12.4. Trusting `exp` Declared by the Payload
 
-Attacker đặt `exp` rất xa trong tương lai. Nếu server không verify signature và kiểm tra thời hạn, token giả có thể tồn tại vô hạn theo ý attacker.
+An attacker sets `exp` far into the future. If the server does not verify the signature and check timestamps, a forged token can remain valid indefinitely at the attacker's discretion.
 
-### 12.5. Tin kid hoặc tải key từ token
+### 12.5. Trusting `kid` or Fetching Keys From the Token
 
-Attacker tự đặt `kid` để chọn key không đúng hoặc thêm `jku` trỏ tới host do họ kiểm soát. Key resolver phải giới hạn trong issuer/JWKS tin cậy.
+An attacker sets `kid` to select an unintended key or adds `jku` pointing to a host they control. Key resolvers must be restricted to trusted issuers/JWKS.
 
-### 12.6. Dùng ID token ở API
+### 12.6. Using an ID Token at an API
 
-ID token được ký hợp lệ nhưng audience là OIDC client. API không được nhận token đó làm access token chỉ vì parse và verify được bằng cùng issuer.
+An ID token has a valid signature, but its audience is the OIDC client. An API must not accept that token as an access token merely because it parses and verifies under the same issuer.
 
-### 12.7. Dùng refresh token làm Bearer token
+### 12.7. Using a Refresh Token as a Bearer Token
 
-Refresh token có mục đích khác và thường có quyền nhạy cảm hơn. Chỉ token endpoint được phép xử lý refresh grant theo client/session policy; business API phải từ chối.
+Refresh tokens serve a different purpose and usually carry more sensitive permissions. Only the token endpoint is allowed to process refresh grants per client/session policy; business APIs must reject them.
 
-## 13. Kiểm thử để chứng minh server không chỉ decode
+## 13. Testing to Prove the Server Does Not Merely Decode
 
-Một bộ test nên bao gồm positive và negative cases:
+A test suite should include positive and negative cases:
 
-| Ca test | Setup | Kết quả |
+| Test Case | Setup | Result |
 |---|---|---|
-| JWT hợp lệ | Đúng key, issuer, audience, expiry và token profile | Authentication thành công |
-| Payload bị sửa sau khi ký | Giữ signature cũ, đổi `sub` hoặc `scope` | 401 |
-| Token tự ký bằng key attacker | Header `kid` giống key hợp lệ nhưng public key không khớp | 401 |
-| Sai issuer | Chữ ký hợp lệ nhưng `iss` khác cấu hình | 401 |
-| Sai audience | Chữ ký hợp lệ nhưng `aud` dành cho API khác | 401 |
-| Hết hạn | `exp` đã qua | 401 |
-| Chưa có hiệu lực | `nbf` ở tương lai ngoài clock skew | 401 |
-| Thuật toán ngoài allowlist | `alg=none` hoặc thuật toán không được phép | 401 |
-| Unknown `kid` | Key không có trong trusted JWKS | Refresh có giới hạn rồi 401 |
-| ID token | Token có profile/audience OIDC client | API từ chối |
-| Refresh token | Gửi vào resource endpoint | API từ chối |
-| Thiếu scope | JWT hợp lệ nhưng không có scope cần thiết | 403 |
-| Tenant mismatch | Claim đã ký khác tenant context | 403/404 theo policy |
-| Opaque active | Introspection trả `active=true`, đúng metadata | Qua authentication |
-| Opaque inactive | Introspection trả `active=false` | 401 |
+| Valid JWT | Correct key, issuer, audience, expiry, and token profile | Authentication succeeds |
+| Payload modified after signing | Keep old signature, change `sub` or `scope` | 401 |
+| Self-signed token with attacker key | Header `kid` matches valid key but public key does not match | 401 |
+| Wrong issuer | Valid signature but `iss` differs from configuration | 401 |
+| Wrong audience | Valid signature but `aud` is for another API | 401 |
+| Expired | `exp` is in the past | 401 |
+| Not yet valid | `nbf` in the future beyond clock skew | 401 |
+| Disallowed algorithm | `alg=none` or unpermitted algorithm | 401 |
+| Unknown `kid` | Key not in trusted JWKS | Bounded refresh then 401 |
+| ID token | Token has OIDC client profile/audience | API rejects |
+| Refresh token | Sent to resource endpoint | API rejects |
+| Missing scope | Valid JWT without required scope | 403 |
+| Tenant mismatch | Signed claim differs from tenant context | 403/404 per policy |
+| Active opaque token | Introspection returns `active=true`, valid metadata | Passes authentication |
+| Inactive opaque token | Introspection returns `active=false` | 401 |
 | Introspection outage | Timeout/5xx | Fail closed, dependency error |
-| Log redaction | Gửi token canary | Raw token không xuất hiện trong logs/traces |
+| Log redaction | Send canary token | Raw token does not appear in logs/traces |
 
-Điểm then chốt là test **JWT có chữ ký sai nhưng payload vẫn đọc được**. Nếu API vẫn chấp nhận request, nó đang tin dữ liệu decode chứ chưa verify chữ ký.
+The key test is **a JWT with an invalid signature whose payload is still readable**. If the API still accepts the request, it is trusting decoded data rather than verifying the signature.
 
-### 13.1. Ví dụ test tampering
+### 13.1. Tampering Test Example
 
-Quy trình kiểm thử:
+Test procedure:
 
-1. Dùng test private key ký JWT hợp lệ với `sub=alice`, `scope=orders:read`.
-2. Gửi token tới API và xác nhận request được xác thực.
-3. Decode payload trong test harness, thay `sub=admin` hoặc thêm `admin:write`.
-4. Encode lại header/payload nhưng giữ signature cũ.
-5. Gửi token đã sửa tới API.
-6. Xác nhận API trả 401 và không gọi business service.
+1. Use a test private key to sign a valid JWT with `sub=alice`, `scope=orders:read`.
+2. Send the token to the API and verify the request is authenticated.
+3. Decode the payload in the test harness, change `sub=admin` or add `admin:write`.
+4. Re-encode the header/payload while keeping the old signature.
+5. Send the modified token to the API.
+6. Verify the API returns 401 and does not invoke the business service.
 
-Không dùng token production cho test tampering. Tạo key pair và issuer riêng cho test; token canary phải không có quyền thật.
+Never use production tokens for tampering tests. Create dedicated test key pairs and issuers; canary tokens must have no real permissions.
 
-## 14. Checklist sửa lỗi decode-only trong code review
+## 14. Code Review Checklist for Fixing Decode-Only Bugs
 
-1. Tìm mọi chỗ gọi `decode`, `parseClaims`, `getPayload` hoặc tự split token để tạo principal.
-2. Xác định decode helper chỉ dùng để hiển thị/debug hay đang quyết định authentication/authorization.
-3. Nếu dùng cho security decision, thay bằng JOSE/JWT verifier hoặc Resource Server framework có cấu hình issuer/key trust.
-4. Cấu hình allowlist thuật toán và key type; từ chối `none` và algorithm confusion.
-5. Lấy JWKS từ issuer được cấu hình tin cậy; không fetch URL do token/request cung cấp.
-6. Validate issuer, audience, expiry, not-before và token profile.
-7. Phân biệt access token, ID token, refresh token, client assertion và workload assertion.
-8. Chỉ map scope/role sau khi token được verify.
-9. So sánh tenant claim đã verify với tenant context đáng tin cậy; kiểm tra ownership của resource.
-10. Với opaque token, dùng introspection hoặc cơ chế xác minh đã thỏa thuận; không giả định token là JWT.
-11. Bảo đảm dependency outage không fail open và lỗi 401/403/503 được phân loại đúng.
-12. Thêm regression test token payload tampering, forged signature, wrong issuer/audience, wrong token type và token expiry.
-13. Không log raw token hoặc đưa token production vào công cụ decode công khai.
+1. Search for every call to `decode`, `parseClaims`, `getPayload`, or manual token splitting used to create a principal.
+2. Determine whether the decode helper is only used for display/debugging or is making authentication/authorization decisions.
+3. If used for security decisions, replace it with a JOSE/JWT verifier or Resource Server framework configured with issuer/key trust.
+4. Configure an allowlist of algorithms and key types; reject `none` and algorithm confusion.
+5. Fetch JWKS from a configured trusted issuer; never fetch URLs supplied by the token/request.
+6. Validate issuer, audience, expiry, not-before, and token profile.
+7. Distinguish access tokens, ID tokens, refresh tokens, client assertions, and workload assertions.
+8. Only map scopes/roles after the token is verified.
+9. Compare the verified tenant claim against trusted tenant context; check resource ownership.
+10. For opaque tokens, use introspection or an agreed verification mechanism; never assume the token is a JWT.
+11. Ensure dependency outages do not fail open and 401/403/503 errors are classified accurately.
+12. Add regression tests for token payload tampering, forged signatures, wrong issuer/audience, wrong token type, and token expiry.
+13. Never log raw tokens or paste production tokens into public decoding tools.
 
-**Nguyên tắc cốt lõi:** Decode chỉ cho biết nội dung token. Chỉ chữ ký được xác minh bằng key thuộc issuer tin cậy, kết hợp validation claims/profile và authorization policy, mới cho phép Resource Server dựa vào token để cấp quyền.
+**Core principle:** Decoding only reveals token contents. Only a signature verified with a key belonging to a trusted issuer, combined with claims/profile validation and authorization policies, allows a Resource Server to rely on a token to grant access.
 
-### Tài liệu tiêu chuẩn tham khảo
+### Standard References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cách tạo và xác minh chữ ký JWS.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWT/JWE và nội dung được mã hóa.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn key và JWKS.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT compact serialization và registered claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thuật toán, issuer/audience validation và ngăn JWT confusion.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): introspection cho token và trạng thái `active`.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0 hiện đại.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): xác minh JWT trong Resource Server.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): creating and verifying JWS signatures.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWT/JWE and encrypted content.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation and JWKS.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT compact serialization and registered claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithms, issuer/audience validation, and preventing JWT confusion.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): token introspection and `active` status.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): modern OAuth 2.0 security recommendations.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT verification in a Resource Server.

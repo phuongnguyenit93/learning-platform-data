@@ -1,426 +1,426 @@
-# Penetration test (kiểm thử xâm nhập)
+# Penetration Test
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mục tiêu, phạm vi và giới hạn của penetration test trong quản lý bề mặt tấn công.
-- Phân biệt penetration test với vulnerability scanning, security assessment và red team exercise.
-- Xây dựng phạm vi, Rules of Engagement (ROE), tiêu chí dừng và cơ chế liên lạc trước khi kiểm thử.
-- Lập kế hoạch kiểm thử theo tài sản, điểm vào, luồng dữ liệu, danh tính và ranh giới tin cậy.
-- Xác minh lỗ hổng bằng phương pháp có kiểm soát, giảm thiểu tác động tới hệ thống và dữ liệu thật.
-- Thu thập bằng chứng, đánh giá tác động, lập báo cáo và đề xuất khắc phục có thể kiểm chứng.
-- Thực hiện cleanup, retest và cập nhật inventory cùng attack path sau kiểm thử.
+- Explain the objectives, scope, and limitations of penetration testing in attack surface management.
+- Distinguish penetration testing from vulnerability scanning, security assessments, and red team exercises.
+- Establish scope, Rules of Engagement (ROE), stop criteria, and communication protocols prior to testing.
+- Plan testing around assets, entry points, data flows, identities, and trust boundaries.
+- Validate vulnerabilities using controlled methods that minimize impact on live systems and real data.
+- Collect evidence, evaluate impact, write reports, and propose verifiable remediations.
+- Perform cleanup, retest, and update inventories and attack paths after testing.
 
-## 1. Penetration test là gì?
+## 1. What is a penetration test?
 
-Penetration test (kiểm thử xâm nhập, thường gọi là pentest) là hoạt động đánh giá bảo mật có ủy quyền, trong đó người kiểm thử mô phỏng hành vi của đối tượng tấn công trong phạm vi đã thỏa thuận để xác định liệu các điểm yếu có thể bị khai thác và dẫn tới tác động thực tế hay không.
+A penetration test (commonly called a pentest) is an authorized security evaluation in which testers simulate adversary behavior within an agreed scope to determine whether weaknesses can be exploited and lead to real-world impact.
 
-Pentest không chỉ tìm ra phiên bản phần mềm có lỗ hổng. Nó kiểm tra chuỗi điều kiện từ điểm vào tới tài sản đích: khả năng tiếp cận, xác thực, phân quyền, cấu hình, trust boundary, quyền của workload, luồng dữ liệu và các kiểm soát phát hiện. Một finding có giá trị khi có bằng chứng đủ để giải thích điều kiện khai thác, phạm vi ảnh hưởng và cách giảm rủi ro.
+A pentest does not merely find vulnerable software versions. It examines the chain of conditions from an entry point to a target asset: reachability, authentication, authorization, configuration, trust boundaries, workload privileges, data flows, and detection controls. A finding is valuable when backed by sufficient evidence explaining exploitation preconditions, blast radius, and how to reduce risk.
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, pentest hỗ trợ xác minh bề mặt tấn công của ứng dụng, API, hạ tầng cloud, danh tính, mạng và chuỗi cung ứng. Kết quả cần được nối với asset inventory, điểm vào, luồng dữ liệu, ranh giới tin cậy và attack path để ưu tiên gia cố, kiểm thử có phạm vi và theo dõi thay đổi.
+In the SECURITY_SECURITY_DESIGN_ATTACK_SURFACE module, pentesting supports validating the attack surface of applications, APIs, cloud infrastructure, identities, networks, and supply chains. Results must connect to asset inventories, entry points, data flows, trust boundaries, and attack paths to prioritize hardening, scoped testing, and change monitoring.
 
-Pentest là hoạt động kiểm thử có giới hạn, không phải quyền tự do tấn công bất kỳ hệ thống nào. Chỉ thực hiện khi có ủy quyền rõ ràng, phạm vi hợp lệ, Rules of Engagement và cơ chế bảo vệ hệ thống cũng như dữ liệu.
+A pentest is a bounded testing activity, not blanket permission to attack any system. Execute it only with explicit authorization, valid scope, Rules of Engagement, and safeguards for systems and data.
 
-## 2. Phân biệt pentest với các hoạt động khác
+## 2. Distinguishing pentesting from other activities
 
-| Hoạt động | Mục tiêu chính | Đặc điểm |
+| Activity | Primary Objective | Characteristics |
 |---|---|---|
-| Vulnerability scanning | Phát hiện dấu hiệu lỗ hổng và cấu hình yếu trên diện rộng. | Tự động, lặp lại thường xuyên; có thể có false positive và ít ngữ cảnh khai thác. |
-| Security assessment | Đánh giá thiết kế, cấu hình, quy trình và mức tuân thủ. | Có thể gồm review tài liệu, phỏng vấn, kiểm tra cấu hình và bằng chứng. |
-| Penetration test | Xác minh có kiểm soát khả năng khai thác và tác động của điểm yếu. | Có kiểm thử chủ động, chuỗi bước và bằng chứng khai thác trong scope. |
-| Red team exercise | Đánh giá khả năng phòng thủ trước một mục tiêu mô phỏng rộng hơn. | Thường kiểm tra con người, quy trình, detection/response và nhiều lớp kỹ thuật. |
-| Bug bounty | Tiếp nhận báo cáo lỗ hổng từ cộng đồng theo chương trình và quy tắc riêng. | Phạm vi, điều kiện và phần thưởng do chương trình quy định. |
+| Vulnerability scanning | Broadly detect signs of vulnerabilities and weak configurations. | Automated, runs frequently; can produce false positives with little exploitation context. |
+| Security assessment | Evaluate design, configuration, processes, and compliance. | May include document reviews, interviews, configuration checks, and evidence reviews. |
+| Penetration test | Validate exploitability and impact of weaknesses under control. | Includes active testing, multi-step chains, and in-scope exploitation evidence. |
+| Red team exercise | Evaluate defensive readiness against a broader simulated objective. | Typically tests people, processes, detection/response, and multiple technical layers. |
+| Bug bounty | Intake vulnerability reports from the community under program rules. | Scope, conditions, and rewards are governed by program policy. |
 
-Các hoạt động có thể bổ sung cho nhau nhưng không thay thế hoàn toàn. Scanner có thể phát hiện hàng nghìn phiên bản cần cập nhật; pentest giúp xác minh một số finding quan trọng có thực sự tạo ra đường khai thác trong bối cảnh cụ thể. Red team có thể kiểm tra năng lực phát hiện và phản ứng ở cấp tổ chức, trong khi pentest thường tập trung vào một phạm vi và mục tiêu kỹ thuật rõ ràng.
+These activities complement each other without fully replacing one another. Scanners may flag thousands of outdated packages; pentesting validates whether key findings genuinely form an exploitable path in context. Red teaming tests org-wide detection and response, whereas pentesting typically focuses on a clear technical scope and objective.
 
-## 3. Mục tiêu và câu hỏi kiểm thử
+## 3. Objectives and testing questions
 
-Trước khi bắt đầu, xác định câu hỏi mà pentest cần trả lời. Ví dụ:
+Before starting, define the questions the pentest must answer. For example:
 
-- Người dùng Internet có thể truy cập endpoint nào và có thể thực hiện hành động nào?
-- Một người dùng thông thường có thể truy cập dữ liệu của tenant khác không?
-- API có thực thi đúng authorization ở cấp object, function và field không?
-- Một workload bị xâm nhập có thể truy cập secret, database hoặc control plane nào?
-- Ranh giới giữa mạng public, application, data và management có được thực thi không?
-- Quy trình CI/CD hoặc dependency có cho phép thay đổi artifact ngoài kiểm soát không?
-- Các kiểm soát logging, alerting và response có phát hiện được hành vi kiểm thử không?
+- Which endpoints can an Internet user reach and which actions can they execute?
+- Can a regular user access data belonging to another tenant?
+- Do APIs enforce authorization at the object, function, and field levels?
+- Which secrets, databases, or control planes can a compromised workload reach?
+- Are boundaries enforced between public, application, data, and management zones?
+- Do CI/CD workflows or dependencies allow unauthorized artifact modification?
+- Do logging, alerting, and response controls detect testing activity?
 
-Mục tiêu phải đo được và gắn với tài sản. Tránh mục tiêu mơ hồ như “kiểm tra toàn bộ hệ thống có an toàn không”. Nên xác định phạm vi, loại kiểm thử, điều kiện thành công, bằng chứng cần thu và giới hạn tác động.
+Objectives must be measurable and tied to assets. Avoid vague goals such as "check if the whole system is secure". Define scope, test types, success criteria, required evidence, and impact bounds.
 
-## 4. Ủy quyền, phạm vi và Rules of Engagement
+## 4. Authorization, scope, and Rules of Engagement
 
-Đây là điều kiện bắt buộc trước mọi hoạt động kiểm thử chủ động. Tài liệu ủy quyền và ROE cần được chủ sở hữu hệ thống, đơn vị vận hành và bên kiểm thử thống nhất.
+This is mandatory before any active testing. Authorization and ROE documents must be agreed upon by system owners, operations teams, and testers.
 
-### 4.1 Thông tin tối thiểu của phạm vi
+### 4.1 Minimum scope details
 
-- Tên dự án, mục tiêu, người phê duyệt và đầu mối liên lạc.
-- Domain, IP range, ứng dụng, API, cloud account, subscription, project, cluster hoặc môi trường được phép kiểm thử.
-- Tài sản thuộc bên thứ ba, SaaS, nhà cung cấp hoặc đối tác có được phép kiểm thử hay không.
-- Thành phần nằm ngoài phạm vi (out of scope), kể cả hệ thống dùng chung và hạ tầng quản lý.
-- Loại kiểm thử được phép: external, internal, authenticated, unauthenticated, API, web, cloud, mobile hoặc network.
-- Khoảng thời gian, múi giờ, cửa sổ thay đổi và giới hạn tốc độ.
-- Tài khoản thử nghiệm, role, tenant và dữ liệu giả được cung cấp.
-- Cơ chế lưu trữ bằng chứng, xử lý dữ liệu nhạy cảm và thời hạn xóa.
-- Quy tắc liên lạc, escalation, tiêu chí dừng và quy trình xử lý sự cố.
+- Project name, objectives, approvers, and points of contact.
+- Authorized domains, IP ranges, applications, APIs, cloud accounts, subscriptions, projects, clusters, or environments.
+- Whether third-party, SaaS, vendor, or partner assets are authorized for testing.
+- Out-of-scope components, including shared systems and management infrastructure.
+- Permitted test types: external, internal, authenticated, unauthenticated, API, web, cloud, mobile, or network.
+- Timeframe, timezone, change windows, and rate limits.
+- Provided test accounts, roles, tenants, and synthetic data.
+- Evidence storage mechanisms, sensitive data handling, and deletion timelines.
+- Communication rules, escalation, stop criteria, and incident response procedures.
 
 ### 4.2 Rules of Engagement
 
-ROE mô tả cách kiểm thử được tiến hành để tránh gây gián đoạn hoặc vượt quyền. Cần nêu rõ:
+ROE describe how testing proceeds to avoid disruption or overstepping boundaries. They must specify:
 
-1. Hoạt động được phép và hoạt động bị cấm.
-2. Mức độ chủ động, giới hạn concurrency, request rate và thời lượng.
-3. Có cho phép kiểm thử xác thực, phân quyền, upload, SSRF, injection hoặc privilege boundary không.
-4. Có cho phép kiểm thử khai thác đến mức chứng minh quyền truy cập hay chỉ xác minh dấu hiệu an toàn.
-5. Không thực hiện destructive test, denial of service, xóa dữ liệu, mã hóa dữ liệu, persistence hoặc exfiltration dữ liệu thật nếu không có phê duyệt riêng và phương án bảo vệ.
-6. Cách sử dụng tài khoản thử nghiệm, secret, token và dữ liệu test.
-7. Kênh liên lạc khi phát hiện critical finding hoặc có dấu hiệu ảnh hưởng dịch vụ.
-8. Điều kiện tạm dừng, rollback và người có quyền ra quyết định.
+1. Permitted activities and prohibited activities.
+2. Aggressiveness, concurrency limits, request rates, and duration.
+3. Whether testing authentication, authorization, uploads, SSRF, injection, or privilege boundaries is permitted.
+4. Whether exploitation is permitted up to proving access or limited to validating safe indicators.
+5. Prohibition on destructive tests, denial of service, data deletion, data encryption, persistence, or real data exfiltration without separate approval and safeguards.
+6. Handling of test accounts, secrets, tokens, and test data.
+7. Communication channels when critical findings or service-impact signs arise.
+8. Pause conditions, rollback plans, and authorized decision-makers.
 
-### 4.3 Xác định bên có quyền cho phép
+### 4.3 Identifying proper authorization authority
 
-Quyền truy cập vào một hệ thống không đồng nghĩa có quyền kiểm thử hệ thống đó. Cần xác nhận quyền từ chủ sở hữu tài sản hoặc người đại diện có thẩm quyền. Nếu mục tiêu nằm trên cloud/SaaS hoặc thuộc nhà cung cấp, phải kiểm tra điều khoản và chính sách kiểm thử của nhà cung cấp; không mặc định hợp đồng sử dụng dịch vụ cho phép pentest.
+Having access to a system does not equate to permission to pentest it. Confirm authorization from the asset owner or an authorized representative. If targets run on cloud/SaaS or belong to a provider, check provider testing terms and policies; never assume a service agreement permits pentesting.
 
-Không kiểm thử hệ thống bên thứ ba chỉ vì nó xuất hiện trong DNS, certificate, network route hoặc attack path. Chỉ kiểm tra phần thuộc phạm vi được ủy quyền và phối hợp với chủ sở hữu liên quan.
+Never test third-party systems simply because they appear in DNS, certificates, network routes, or attack paths. Test only within authorized scope and coordinate with relevant owners.
 
-## 5. Chuẩn bị trước khi kiểm thử
+## 5. Pre-testing preparation
 
-Chuẩn bị tốt giúp giảm false positive, giảm tác động và tăng chất lượng bằng chứng:
+Thorough preparation reduces false positives, minimizes impact, and improves evidence quality:
 
-1. Đọc mục tiêu, scope, ROE và xác nhận người liên hệ trực ca.
-2. Đối chiếu scope với asset inventory, service catalog, DNS, network và cloud resource.
-3. Xác định môi trường production, staging, test và các dependency dùng chung.
-4. Xác minh tài khoản, role, tenant và dữ liệu thử nghiệm đã được cấp đúng quyền.
-5. Xác định cửa sổ bảo trì, baseline hiệu năng và chỉ số cần giám sát.
-6. Chuẩn bị kế hoạch dừng và rollback nếu có lỗi hoặc tác động ngoài dự kiến.
-7. Đồng bộ thời gian của công cụ và hệ thống để đối chiếu log.
-8. Chuẩn bị nơi lưu bằng chứng có kiểm soát truy cập, mã hóa và retention rõ ràng.
-9. Kiểm tra công cụ, phiên bản, cấu hình và nguồn scan; loại bỏ target ngoài scope.
-10. Gửi thông báo cần thiết cho SOC, NOC, service owner hoặc đội hỗ trợ theo thỏa thuận.
+1. Review objectives, scope, ROE, and confirm on-call contacts.
+2. Reconcile scope against asset inventories, service catalogs, DNS, networks, and cloud resources.
+3. Identify production, staging, test environments, and shared dependencies.
+4. Verify test accounts, roles, tenants, and test data carry the intended permissions.
+5. Confirm maintenance windows, performance baselines, and metrics to monitor.
+6. Prepare stop and rollback plans for bugs or unexpected impact.
+7. Synchronize tool and system clocks for log correlation.
+8. Set up evidence storage with access controls, encryption, and clear retention.
+9. Verify tools, versions, configs, and scan targets; remove out-of-scope targets.
+10. Send required notifications to SOC, NOC, service owners, or support teams per agreement.
 
-Không dùng dữ liệu production làm dữ liệu thử nếu có thể tạo dữ liệu giả. Nếu cần kiểm tra hành vi trên dữ liệu thật, phải xác định cách giảm thiểu, giới hạn bản ghi và người phê duyệt.
+Avoid using production data as test data when synthetic data can be created. If testing behavior on real data is unavoidable, define minimization, record caps, and approvers.
 
-## 6. Phương pháp và các giai đoạn pentest
+## 6. Pentest methodology and phases
 
-Một quy trình pentest thường gồm các giai đoạn sau. Tùy loại mục tiêu, một số giai đoạn có thể lặp lại hoặc không áp dụng.
+A pentest typically follows these phases. Depending on the target, some phases may iterate or not apply.
 
-### 6.1 Reconnaissance trong phạm vi
+### 6.1 In-scope reconnaissance
 
-Thu thập thông tin về tài sản và điểm vào được phép: domain, endpoint, ứng dụng, API, cổng, dịch vụ, certificate, phiên bản công khai và công nghệ liên quan. Phân biệt dữ liệu công khai, dữ liệu do khách hàng cung cấp và dữ liệu thu được từ kiểm thử chủ động.
+Gather information on authorized assets and entry points: domains, endpoints, apps, APIs, ports, services, certificates, public versions, and technologies. Distinguish public data, client-supplied data, and data gathered via active checks.
 
-Mục tiêu là hiểu bề mặt kiểm thử, không mở rộng sang tài sản không được ủy quyền. Nếu phát hiện domain hoặc IP có vẻ liên quan nhưng không nằm trong scope, ghi nhận và hỏi người phê duyệt trước khi tương tác.
+The goal is understanding the test surface, not expanding to unauthorized assets. If related domains or IPs appear outside scope, record them and ask approvers before interacting.
 
-### 6.2 Mapping và enumeration
+### 6.2 Mapping and enumeration
 
-Lập bản đồ route, API, method, role, tenant, chức năng, network segment, service identity và quan hệ phụ thuộc. Với ứng dụng, ghi lại luồng đăng nhập, session, upload/download, webhook, callback và chức năng quản trị. Với cloud, xem resource, role, policy và đường kết nối trong phạm vi được phép.
+Map routes, APIs, methods, roles, tenants, features, network segments, service identities, and dependencies. For applications, trace login, session, upload/download, webhook, callback, and admin flows. For cloud, inspect in-scope resources, roles, policies, and network paths.
 
-Enumeration cần có giới hạn. Không tạo lượng request lớn hoặc dò tìm tài nguyên không giới hạn. Dùng danh sách endpoint được phê duyệt, tài khoản test và rate limit.
+Enumeration must stay bounded. Never send excessive requests or perform unbounded resource discovery. Use approved endpoint lists, test accounts, and rate limits.
 
-### 6.3 Phân tích lỗ hổng
+### 6.3 Vulnerability analysis
 
-Đối chiếu phiên bản, cấu hình, input handling, authentication, authorization, crypto, session, dependency và trust boundary. Kết hợp kết quả scanner với kiểm tra thủ công để xác định điều kiện thực tế. Một banner phiên bản hoặc thông báo lỗi đơn lẻ không đủ chứng minh có thể khai thác.
+Evaluate versions, configurations, input handling, authentication, authorization, cryptography, sessions, dependencies, and trust boundaries. Combine scanner findings with manual inspection to confirm real preconditions. A lone version banner or error message is insufficient proof of exploitability.
 
-### 6.4 Xác minh khai thác có kiểm soát
+### 6.4 Controlled exploitation verification
 
-Khi ROE cho phép, dùng kiểm thử tối thiểu để xác nhận lỗ hổng. Ưu tiên bằng chứng không phá hủy, dữ liệu giả và tài khoản test. Mức chứng minh phải dừng ở điểm đủ để xác nhận tác động, không tiếp tục mở rộng quyền hoặc truy cập dữ liệu ngoài nhu cầu.
+When permitted by ROE, use minimal checks to confirm vulnerabilities. Prefer non-destructive evidence, synthetic data, and test accounts. Proof must stop at the point needed to confirm impact without expanding privileges or reading extraneous data.
 
-Ví dụ về bằng chứng an toàn:
+Examples of safe evidence:
 
-- Xác nhận một endpoint trả về object test không thuộc principal hiện tại, không truy xuất hồ sơ khách hàng thật.
-- Chứng minh role test có thể gọi một hành động quản trị bằng tài nguyên giả, không thay đổi cấu hình production.
-- Xác minh một network boundary cho phép kết nối tới service test, không quét lan sang subnet ngoài scope.
-- Dùng marker vô hại để chứng minh khả năng xử lý input, không thực thi hành động phá hoại.
+- Confirming an endpoint returns a test object not owned by the current principal, without retrieving real customer records.
+- Demonstrating a test role can invoke an admin action on a synthetic resource without modifying production configurations.
+- Confirming a network boundary permits connections to a test service without scanning into out-of-scope subnets.
+- Using a benign marker to prove input handling behavior without running destructive actions.
 
-### 6.5 Đánh giá tác động và phạm vi lan rộng
+### 6.5 Impact and blast radius assessment
 
-Xác định quyền đạt được, loại dữ liệu có thể truy cập, tài sản phụ thuộc và khả năng pivot. Chỉ kiểm tra quan hệ tiếp theo nếu đã được cho phép. Không tự động coi quyền trên một host là quyền trên toàn bộ mạng hoặc cloud account.
+Determine attainable privileges, accessible data types, dependent assets, and pivot potential. Check follow-on relationships only if authorized. Never automatically equate foothold on one host with access to an entire network or cloud account.
 
-### 6.6 Báo cáo và retest
+### 6.6 Reporting and retesting
 
-Tổng hợp finding, bằng chứng, điều kiện khai thác, tác động, mức độ tin cậy, khuyến nghị và ưu tiên. Sau khi đội phụ trách khắc phục, kiểm tra lại đúng điều kiện ban đầu và các đường bypass liên quan.
+Compile findings, evidence, preconditions, impact, confidence levels, recommendations, and priorities. After responsible teams remediate, retest under the exact original conditions and related bypass paths.
 
 ~~~mermaid
 flowchart TD
-    A[Authorization và ROE] --> B[Scope validation]
-    B --> C[Recon và mapping]
-    C --> D[Phân tích điểm yếu]
-    D --> E{Có thể xác minh an toàn?}
-    E -- Có --> F[Controlled validation]
-    E -- Không --> G[Ghi nhận giới hạn và bằng chứng thay thế]
-    F --> H[Đánh giá impact và attack path]
+    A[Authorization and ROE] --> B[Scope validation]
+    B --> C[Recon and mapping]
+    C --> D[Weakness analysis]
+    D --> E{Safely verifiable?}
+    E -- Yes --> F[Controlled validation]
+    E -- No --> G[Record limits and alternative evidence]
+    F --> H[Assess impact and attack paths]
     G --> H
-    H --> I[Report và remediation]
-    I --> J[Retest và close]
+    H --> I[Report and remediation]
+    I --> J[Retest and close]
 ~~~
 
-## 7. Kiểm thử theo lớp của attack surface
+## 7. Testing across attack surface layers
 
-### 7.1 Ứng dụng web
+### 7.1 Web applications
 
-- Xác minh authentication, session lifecycle, logout, timeout và cơ chế reset.
-- Kiểm tra authorization ở cấp function, object, field và tenant bằng tài khoản test có role khác nhau.
-- Kiểm tra input validation, output encoding, upload/download và xử lý lỗi.
-- Xem xét CSRF, CORS, cache, redirect, SSRF và business logic theo scope.
-- Kiểm tra endpoint debug, admin, health và API version cũ.
-- Xác minh dữ liệu trả về có đúng mức tối thiểu và không lộ secret.
+- Verify authentication, session lifecycles, logout, timeouts, and reset flows.
+- Test authorization at function, object, field, and tenant levels using test accounts across roles.
+- Test input validation, output encoding, uploads/downloads, and error handling.
+- Review CSRF, CORS, caching, redirects, SSRF, and business logic per scope.
+- Check debug, admin, health endpoints, and legacy API versions.
+- Verify returned data is minimized and leaks no secrets.
 
-### 7.2 API và microservices
+### 7.2 APIs and microservices
 
-- Lập danh sách route, method, version và consumer.
-- Kiểm tra token audience, issuer, scope, expiry và cơ chế thu hồi.
-- Xác minh object-level và function-level authorization.
-- Kiểm tra rate limit, quota, pagination, batch operation và giới hạn tài nguyên.
-- Đánh giá webhook, callback, signature validation và replay protection.
-- Xác minh service-to-service identity, mTLS và quyền của workload.
-- Kiểm tra schema validation và xử lý dữ liệu không tin cậy.
+- Enumerate routes, methods, versions, and consumers.
+- Check token audience, issuer, scope, expiry, and revocation mechanisms.
+- Verify object-level and function-level authorization.
+- Check rate limits, quotas, pagination, batch operations, and resource caps.
+- Assess webhooks, callbacks, signature validation, and replay protection.
+- Verify service-to-service identities, mTLS, and workload privileges.
+- Test schema validation and untrusted data handling.
 
-### 7.3 Mạng và hạ tầng
+### 7.3 Networks and infrastructure
 
-- Kiểm tra khả năng tiếp cận các listener trong scope từ những trust zone được xác định.
-- Đối chiếu firewall, security group, route, network ACL và NetworkPolicy.
-- Xác minh phân đoạn giữa public ingress, application, data và management plane.
-- Kiểm tra dịch vụ quản trị và cổng không cần thiết theo ROE.
-- Đánh giá cấu hình TLS, protocol version và chứng thư.
-- Xác minh không có đường truy cập ngoài dự kiến qua IPv6, VPN, bastion hoặc interface phụ.
+- Check reachability of in-scope listeners from defined trust zones.
+- Reconcile firewalls, security groups, routes, network ACLs, and NetworkPolicies.
+- Verify segmentation across public ingress, application, data, and management planes.
+- Check administrative services and unnecessary ports per ROE.
+- Evaluate TLS configurations, protocol versions, and certificates.
+- Verify no unintended paths exist via IPv6, VPN, bastions, or secondary interfaces.
 
-### 7.4 Cloud và control plane
+### 7.4 Cloud and control plane
 
-- Kiểm tra IAM role, trust policy, federation và workload identity.
-- Đánh giá quyền quá rộng, cross-account trust và quyền assume role.
-- Kiểm tra storage exposure, snapshot, backup và secret access.
-- Đánh giá public endpoint, load balancer, serverless trigger và metadata access theo phương pháp được phê duyệt.
-- Xác minh audit logging, organization policy và khả năng phát hiện thay đổi.
-- Không thử xóa resource, thay policy production hoặc tạo persistence nếu không có phê duyệt riêng.
+- Inspect IAM roles, trust policies, federation, and workload identities.
+- Evaluate overly broad permissions, cross-account trusts, and role assumption rights.
+- Check storage exposure, snapshots, backups, and secret access.
+- Assess public endpoints, load balancers, serverless triggers, and metadata access using approved methods.
+- Verify audit logging, organization policies, and change detection.
+- Never attempt to delete resources, alter production policies, or install persistence without separate approval.
 
-### 7.5 Danh tính và quyền truy cập
+### 7.5 Identity and access
 
-- Kiểm tra MFA, password reset, account recovery và enrollment.
-- Đánh giá session, refresh token, API key và service account.
-- Kiểm tra phân tách nhiệm vụ, role assignment và deprovisioning.
-- Xác minh quyền của user thường, operator, administrator và workload.
-- Chỉ dùng tài khoản thử nghiệm; không thử credential stuffing hoặc password spraying trên người dùng thật nếu không có kế hoạch và phê duyệt riêng.
+- Test MFA, password resets, account recovery, and enrollment.
+- Evaluate sessions, refresh tokens, API keys, and service accounts.
+- Verify separation of duties, role assignments, and deprovisioning.
+- Check privileges of regular users, operators, administrators, and workloads.
+- Use only test accounts; never run credential stuffing or password spraying against real users without a dedicated plan and approval.
 
-### 7.6 Chuỗi cung ứng và CI/CD
+### 7.6 Supply chain and CI/CD
 
-- Kiểm tra quyền truy cập repository, artifact registry, build runner và deployment environment.
-- Xác minh bảo vệ branch, review, signing và provenance của artifact.
-- Kiểm tra secret exposure bằng dữ liệu test hoặc công cụ được phê duyệt.
-- Đánh giá quyền pipeline tới cloud và production.
-- Xác minh dependency và image được pin, cập nhật và kiểm tra nguồn gốc.
-- Không thay đổi pipeline hoặc phát hành artifact vào production trong quá trình kiểm thử nếu không nằm trong ROE.
+- Check access permissions on repositories, artifact registries, build runners, and deployment environments.
+- Verify branch protection, code reviews, artifact signing, and provenance.
+- Check secret exposure using test data or approved tools.
+- Evaluate pipeline permissions into cloud and production.
+- Verify dependencies and images are pinned, updated, and origin-checked.
+- Never alter pipelines or push artifacts to production during testing unless explicitly included in ROE.
 
-## 8. Bằng chứng và mức độ chứng minh
+## 8. Evidence and proof standards
 
-Bằng chứng phải đủ để người khác tái kiểm tra nhưng không gây thêm rủi ro. Mỗi finding nên lưu:
+Evidence must allow others to re-verify findings without introducing further risk. Each finding should store:
 
-- Mã finding và tài sản liên quan.
-- Thời điểm, múi giờ, tester và môi trường.
-- Endpoint, request/response đã được khử nhạy cảm hoặc cấu hình liên quan.
-- Tài khoản/role test sử dụng, không lưu mật khẩu hoặc token bí mật.
-- Điều kiện tiền đề, các bước ở mức cần thiết để tái hiện trong scope.
-- Kết quả mong đợi và kết quả quan sát.
-- Ảnh chụp hoặc log có che dữ liệu nhạy cảm.
-- Mức độ tin cậy và giới hạn kiểm thử.
-- Liên kết tới asset inventory, business service và attack path.
+- Finding ID and affected asset.
+- Timestamp, timezone, tester, and environment.
+- Redacted endpoint, request/response, or relevant configuration.
+- Test account/role used, without saving plaintext passwords or secret tokens.
+- Preconditions and minimal reproduction steps within scope.
+- Expected result and observed result.
+- Redacted screenshots or logs.
+- Confidence level and testing limitations.
+- Links to asset inventory, business service, and attack path.
 
-Không thu thập nhiều dữ liệu hơn cần thiết để chứng minh. Nếu phát hiện dữ liệu thật không thuộc tài khoản test, dừng truy cập, không tải xuống hoặc sao chép; ghi nhận tối thiểu metadata cần thiết và thông báo theo ROE.
+Collect no more data than needed to prove the issue. If real data outside test accounts is encountered, stop accessing it, do not download or copy it, record only minimal required metadata, and report per ROE.
 
-### Phân biệt finding đã xác minh và giả thuyết
+### Distinguishing verified findings from hypotheses
 
-| Trạng thái | Ý nghĩa | Cách báo cáo |
+| Status | Meaning | Reporting Approach |
 |---|---|---|
-| Confirmed | Có bằng chứng trực tiếp trong scope chứng minh điều kiện và tác động. | Nêu bằng chứng, điều kiện và mức ảnh hưởng. |
-| Likely | Có nhiều dấu hiệu phù hợp nhưng chưa thể kiểm chứng an toàn hoặc đủ quyền. | Nêu giả định và phần chưa xác minh. |
-| Potential | Scanner hoặc review phát hiện dấu hiệu nhưng chưa xác nhận điều kiện. | Ghi rõ cần validation bổ sung. |
-| Not reproducible | Không tái hiện được trong điều kiện kiểm thử hiện tại. | Không kết luận chắc chắn không có lỗ hổng; nêu giới hạn. |
-| False positive | Bằng chứng cho thấy finding không đúng với tài sản/phiên bản/điều kiện. | Giải thích căn cứ loại trừ và giữ lịch sử. |
+| Confirmed | Direct in-scope evidence proves preconditions and impact. | Present evidence, preconditions, and impact. |
+| Likely | Multiple consistent indicators exist, but safe verification or privileges were insufficient. | State assumptions and unverified portions. |
+| Potential | Scanner or review flagged indicators without confirming preconditions. | Note that additional validation is required. |
+| Not reproducible | Could not reproduce under current test conditions. | Do not declare absence of vulnerability; state limitations. |
+| False positive | Evidence shows the finding does not apply to the asset/version/conditions. | Document exclusion rationale and preserve history. |
 
-## 9. An toàn vận hành trong khi kiểm thử
+## 9. Operational safety during testing
 
-Pentest có thể tạo tải, kích hoạt cảnh báo, làm thay đổi trạng thái hoặc chạm tới dữ liệu nhạy cảm. Các nguyên tắc sau giúp giảm rủi ro:
+Pentests can generate load, trigger alerts, alter state, or touch sensitive data. Follow these principles to reduce risk:
 
-- Chỉ tương tác với tài sản và thời gian được ủy quyền.
-- Dùng rate limit, concurrency và timeout phù hợp; tăng tải từ từ nếu được cho phép.
-- Tránh kiểm thử DoS, stress, destructive payload và hành động làm gián đoạn.
-- Dùng tài khoản, tenant, record và file test; không dùng danh tính hoặc dữ liệu khách hàng thật.
-- Không đọc, tải xuống hoặc sao chép dữ liệu ngoài mục tiêu tối thiểu đã được phê duyệt.
-- Không cài persistence, backdoor, scheduled task hoặc tài khoản mới để duy trì truy cập.
-- Không thay đổi firewall, IAM, DNS, database hoặc cấu hình production ngoài phạm vi.
-- Theo dõi health, latency, error rate và cảnh báo trong suốt cửa sổ kiểm thử.
-- Dừng ngay khi có dấu hiệu ảnh hưởng availability, integrity hoặc dữ liệu ngoài dự kiến.
-- Thông báo đầu mối và lưu lại thời điểm dừng cùng lý do.
+- Interact only with authorized assets during approved windows.
+- Apply suitable rate limits, concurrency, and timeouts; ramp load gradually if allowed.
+- Avoid DoS, stress tests, destructive payloads, and disruptive actions.
+- Use test accounts, tenants, records, and files; avoid real customer identities or data.
+- Never read, download, or copy data beyond the minimal approved target.
+- Never plant persistence, backdoors, scheduled tasks, or new accounts to maintain access.
+- Never alter firewalls, IAM, DNS, databases, or production settings out of scope.
+- Monitor health, latency, error rates, and alerts throughout the test window.
+- Halt immediately upon signs of availability, integrity, or unintended data impact.
+- Notify contacts and record stop time and reason.
 
-Nếu phát hiện sự cố đang diễn ra hoặc dấu hiệu xâm nhập thật, không tự ý mở rộng kiểm thử. Bảo toàn bằng chứng tối thiểu và chuyển sang quy trình incident response theo hướng dẫn của tổ chức.
+If an active incident or signs of real intrusion are discovered, do not expand testing on your own. Preserve minimal evidence and transition to the organization's incident response process.
 
-## 10. Báo cáo penetration test
+## 10. Penetration test reporting
 
-Báo cáo cần phục vụ cả đội kỹ thuật lẫn người ra quyết định. Cấu trúc đề xuất:
+Reports must serve both technical teams and decision-makers. Suggested structure:
 
-1. **Executive summary:** mục tiêu, phạm vi, thời gian, kết luận chính và rủi ro nổi bật.
-2. **Scope and ROE:** tài sản được kiểm thử, loại kiểm thử, giới hạn và ngoại lệ.
-3. **Methodology:** phương pháp, công cụ ở mức khái quát, nguồn dữ liệu và giới hạn.
-4. **Overall results:** số finding theo mức độ và trạng thái xác minh.
-5. **Attack path:** chuỗi điểm yếu, quyền, trust boundary và tài sản đích đã được xác minh.
-6. **Detailed findings:** mô tả, asset, điều kiện, bằng chứng, impact, likelihood và mức độ tin cậy.
-7. **Business impact:** dịch vụ, dữ liệu, khách hàng, vận hành và phạm vi ảnh hưởng.
-8. **Recommendations:** biện pháp khắc phục ưu tiên, owner đề xuất và tiêu chí hoàn tất.
-9. **Positive observations:** kiểm soát hoạt động tốt hoặc điểm đã được bảo vệ.
-10. **Limitations:** tài sản không kiểm thử, quyền không có, thời gian và giả định.
-11. **Appendix:** timeline, evidence index, test account class và thuật ngữ.
+1. **Executive summary:** objectives, scope, timeframe, key conclusions, and top risks.
+2. **Scope and ROE:** tested assets, test types, limits, and exclusions.
+3. **Methodology:** approach, high-level tools, data sources, and limits.
+4. **Overall results:** finding counts by severity and verification status.
+5. **Attack paths:** verified chains of weaknesses, privileges, trust boundaries, and target assets.
+6. **Detailed findings:** descriptions, assets, preconditions, evidence, impact, likelihood, and confidence.
+7. **Business impact:** affected services, data, customers, operations, and blast radius.
+8. **Recommendations:** prioritized remediations, proposed owners, and completion criteria.
+9. **Positive observations:** well-functioning controls or effectively protected areas.
+10. **Limitations:** untested assets, missing permissions, time constraints, and assumptions.
+11. **Appendix:** timeline, evidence index, test account classes, and glossary.
 
-### Mẫu cấu trúc một finding
+### Finding structure template
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Finding ID / Title | Mã và tên ngắn, dễ tra cứu. |
-| Asset / Service | Asset ID, endpoint, môi trường và business service. |
-| Severity | Mức kỹ thuật và phương pháp đánh giá. |
-| Business impact | Hậu quả thực tế hoặc kịch bản có cơ sở. |
-| Preconditions | Quyền, cấu hình và điều kiện cần có. |
-| Evidence | Request/response đã khử nhạy cảm, log, ảnh hoặc config. |
-| Attack path | Điểm vào, bước chuyển quyền và tài sản đích. |
-| Recommendation | Cách khắc phục ở nguyên nhân gốc và kiểm soát bù trừ. |
-| Retest criteria | Kết quả cụ thể cần đạt để xác nhận đã xử lý. |
+| Finding ID / Title | Short, searchable identifier and title. |
+| Asset / Service | Asset ID, endpoint, environment, and business service. |
+| Severity | Technical rating and scoring methodology. |
+| Business impact | Realistic consequences or grounded scenarios. |
+| Preconditions | Required privileges, configurations, and conditions. |
+| Evidence | Redacted requests/responses, logs, screenshots, or configs. |
+| Attack path | Entry point, privilege transitions, and target asset. |
+| Recommendation | Root-cause remediation and compensating controls. |
+| Retest criteria | Specific outcomes needed to confirm remediation. |
 
-Không dùng ảnh chụp hoặc payload chứa bí mật trong báo cáo. Lưu bằng chứng đầy đủ trong kho được kiểm soát và chỉ đưa bản đã khử nhạy cảm vào báo cáo phân phối rộng.
+Never include screenshots or payloads containing real secrets in reports. Store full evidence in an access-controlled vault and put only sanitized versions into widely distributed reports.
 
-## 11. Ưu tiên khắc phục
+## 11. Remediation prioritization
 
-Ưu tiên dựa trên nhiều yếu tố:
+Prioritize across multiple dimensions:
 
-- Mức nghiêm trọng kỹ thuật và độ tin cậy của finding.
-- Khả năng khai thác, exploit công khai và dấu hiệu khai thác thực tế.
-- Exposure từ Internet, partner, user zone hoặc management plane.
-- Business criticality, độ nhạy cảm dữ liệu và quyền đạt được.
-- Blast radius, tenant và dependency.
-- Hiệu quả của compensating controls đã được xác minh.
-- Thời gian khắc phục, khả năng rollback và cửa sổ rủi ro.
+- Technical severity and finding confidence.
+- Exploitability, public exploits, and active exploitation signs.
+- Exposure from the Internet, partners, user zones, or management plane.
+- Business criticality, data sensitivity, and attainable privileges.
+- Blast radius, tenants, and dependencies.
+- Effectiveness of verified compensating controls.
+- Remediation effort, rollback feasibility, and exposure window.
 
-Một lỗ hổng có thể khai thác từ Internet trên dịch vụ xác thực hoặc API dữ liệu khách hàng thường cần ưu tiên hơn một finding cùng severity trên tài sản test cô lập. Tuy nhiên, không hạ mức chỉ vì nhãn môi trường; cần xác minh tài sản không chứa secret, dữ liệu thật hoặc quyền production.
+An Internet-exploitable vulnerability in an authentication service or customer data API typically outranks an equal-severity finding on an isolated test asset. However, never downgrade solely because of an environment label; verify the asset holds no secrets, real data, or production permissions.
 
-Khi chưa thể khắc phục ngay, ghi nhận mitigation tạm thời, owner, approver, thời hạn và điều kiện review. Risk acceptance phải có giới hạn thời gian và được phê duyệt theo chính sách tổ chức.
+When immediate remediation is impossible, record interim mitigations, owner, approver, expiration, and review conditions. Risk acceptances must be time-bound and approved per organizational policy.
 
-## 12. Retest và xác minh khắc phục
+## 12. Retesting and remediation verification
 
-Retest xác nhận remediation thực sự loại bỏ nguyên nhân và không tạo bypass mới:
+Retesting confirms remediation genuinely eliminates the root cause without introducing new bypasses:
 
-1. Đối chiếu finding gốc, asset, version và điều kiện tái hiện.
-2. Xác nhận thay đổi đã triển khai đúng môi trường và đúng phạm vi.
-3. Lặp lại test case gốc với cùng role, tenant và điều kiện.
-4. Kiểm tra negative case để xác minh truy cập trái phép bị từ chối.
-5. Kiểm tra đường bypass hoặc endpoint/phiên bản tương tự trong scope.
-6. Xác minh chức năng hợp lệ vẫn hoạt động và không gây regression.
-7. Lưu bằng chứng trước/sau, phiên bản cấu hình và thời điểm retest.
-8. Cập nhật finding: fixed, partially fixed, not fixed, accepted hoặc unable to retest.
+1. Reference the original finding, asset, version, and reproduction steps.
+2. Confirm the fix deployed to the right environment and scope.
+3. Repeat original test cases using the same roles, tenants, and preconditions.
+4. Run negative cases to confirm unauthorized access is denied.
+5. Check bypass vectors or similar endpoints/versions in scope.
+6. Verify valid functionality continues working with no regressions.
+7. Save before/after evidence, config versions, and retest timestamp.
+8. Update finding status: fixed, partially fixed, not fixed, accepted, or unable to retest.
 
-Không đóng finding chỉ vì ticket đã hoàn tất hoặc package version đã đổi. Cần xác minh hành vi và điều kiện lỗ hổng. Nếu không thể retest, ghi rõ lý do và trạng thái chưa xác minh.
+Never close a finding merely because a ticket closed or a package version changed. Verify live behavior and underlying preconditions. If retesting is not possible, clearly state the reason and unverified status.
 
-## 13. Cleanup và kết thúc engagement
+## 13. Cleanup and engagement wrap-up
 
-Trước khi kết thúc, đối chiếu các tài nguyên do tester tạo hoặc thay đổi:
+Before concluding, reconcile all resources created or modified by testers:
 
-- Xóa tài khoản, token, key, file, marker và dữ liệu test đã được phép tạo.
-- Thu hồi credential test và xác nhận quyền đã được thu hồi.
-- Xóa allowlist, firewall exception hoặc cấu hình tạm do engagement tạo nếu có.
-- Dừng agent hoặc service kiểm thử theo kế hoạch đã phê duyệt.
-- Xác minh không còn session, job hoặc process thử nghiệm ngoài dự kiến.
-- Bàn giao evidence, báo cáo, timeline và danh sách finding cho owner.
-- Xác nhận dữ liệu kiểm thử được lưu hoặc xóa theo retention đã thỏa thuận.
-- Ghi nhận sự cố, gián đoạn hoặc sai lệch ROE nếu có.
+- Delete permitted test accounts, tokens, keys, files, markers, and test data.
+- Revoke test credentials and confirm access is removed.
+- Remove any temporary allowlists, firewall exceptions, or engagement configs.
+- Stop testing agents or services per approved plan.
+- Confirm no unintended test sessions, jobs, or processes remain.
+- Hand over evidence, reports, timelines, and finding lists to owners.
+- Confirm test data is retained or purged per agreed retention rules.
+- Record any incidents, disruptions, or ROE deviations.
 
-Cleanup phải có bằng chứng. Không xóa log hoặc dấu vết hệ thống để “dọn sạch” hoạt động kiểm thử; audit log thuộc hệ thống vận hành cần được giữ theo chính sách.
+Cleanup must be evidenced. Never delete operational logs or audit trails to "tidy up" testing activity; operational audit logs must be preserved per policy.
 
-## 14. Ví dụ thực tế: kiểm thử authorization của API
+## 14. Practical example: testing API authorization
 
-Một API quản lý đơn hàng cung cấp dữ liệu theo order ID. Mục tiêu là xác minh người dùng không thể đọc hoặc sửa đơn hàng thuộc tài khoản khác.
+An order management API serves data by order ID. The goal is verifying users cannot read or modify orders belonging to other accounts.
 
-Kế hoạch an toàn:
+Safe plan:
 
-1. Owner cấp hai tài khoản test và các đơn hàng giả thuộc hai tài khoản.
-2. ROE cho phép kiểm tra object-level authorization trên môi trường staging, không dùng dữ liệu khách hàng thật.
-3. Tester đăng nhập bằng tài khoản A và truy cập đơn hàng test của A để tạo baseline hợp lệ.
-4. Dùng phiên của A thử truy cập object test thuộc B trong phạm vi cho phép.
-5. Ghi lại response đã khử nhạy cảm và xác nhận server từ chối hoặc trả dữ liệu ngoài quyền.
-6. Nếu phát hiện truy cập chéo, dừng ở object giả, không enumerate ID khác và không tải dữ liệu thật.
-7. Đánh giá API route, role, tenant context và kiểm tra authorization phía server.
-8. Đề xuất kiểm tra quyền trên từng request, không dựa vào ID khó đoán hoặc ẩn nút giao diện.
-9. Retest với cả positive case của A và negative case của A truy cập đơn hàng B.
+1. Owner provisions two test accounts and synthetic orders belonging to each account.
+2. ROE permits testing object-level authorization in staging without real customer data.
+3. Tester logs into account A and accesses A's test order to establish a valid baseline.
+4. Using A's session, attempts to access B's test object within permitted bounds.
+5. Records sanitized responses and confirms whether the server denies or leaks unauthorized data.
+6. If cross-account access occurs, stops at the synthetic object without enumerating other IDs or downloading real data.
+7. Inspects API routes, roles, tenant context, and server-side authorization checks.
+8. Recommends per-request permission checks rather than relying on hard-to-guess IDs or hidden UI buttons.
+9. Retests both positive access for A and negative access by A on B's order.
 
-Kết quả tốt là server chỉ trả dữ liệu trong phạm vi principal được phép; thay đổi ID hoặc bỏ qua giao diện không làm vượt quyền. Bằng chứng phải thể hiện điều kiện và hành vi mà không tiết lộ dữ liệu thật.
+A sound result is that the server returns only data within the principal's permitted scope; changing IDs or bypassing the UI does not escalate access. Evidence must demonstrate conditions and behavior without exposing real data.
 
-## 15. Ví dụ thực tế: kiểm thử phân đoạn mạng
+## 15. Practical example: testing network segmentation
 
-Một ứng dụng được thiết kế theo ba vùng: public ingress, application và database. Mục tiêu là xác minh chỉ workload ứng dụng được phép kết nối database.
+An application is designed with three zones: public ingress, application, and database. The goal is confirming only application workloads can connect to the database.
 
-- Xác định subnet, security group, route, network policy và listener trong scope.
-- Dùng điểm kiểm thử được phê duyệt ở public ingress và application zone.
-- Xác minh luồng hợp lệ từ application workload tới database hoạt động.
-- Xác minh nguồn không được phép không thể thiết lập kết nối tới database.
-- Đối chiếu kết quả với firewall log và flow log.
-- Không quét hoặc thử kết nối sang subnet khác ngoài scope.
-- Nếu phát hiện đường truy cập ngoài dự kiến, ghi source, destination, protocol, thời gian và rule liên quan; không thực hiện hành động phá hoại.
+- Identify in-scope subnets, security groups, routes, network policies, and listeners.
+- Use approved test vantage points in the public ingress and application zones.
+- Verify legitimate traffic from application workloads to the database succeeds.
+- Verify unauthorized sources cannot establish database connections.
+- Reconcile results against firewall logs and flow logs.
+- Never scan or attempt connections to out-of-scope subnets.
+- If an unintended path is found, record source, destination, protocol, timestamp, and matching rules without destructive actions.
 
-Kết quả cần nối với trust boundary và owner của từng vùng. Một firewall rule có vẻ đúng trên tài liệu chưa đủ; cần xác minh hành vi mạng thực tế từ các điểm đại diện.
+Results must link to trust boundaries and zone owners. A firewall rule that looks right on paper is insufficient; actual network behavior must be verified from representative vantage points.
 
-## 16. Sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why It Is Dangerous | Improvement |
 |---|---|---|
-| Bắt đầu khi chưa có ủy quyền rõ | Có thể vượt quyền hoặc vi phạm hợp đồng. | Xác nhận owner, scope, ROE và quyền kiểm thử bằng văn bản. |
-| Chỉ dựa vào scanner | Có thể bỏ sót logic nghiệp vụ hoặc tạo false positive. | Kết hợp scanner, review thủ công và validation có kiểm soát. |
-| Không kiểm tra out of scope | Có thể tác động vendor, tenant hoặc hạ tầng dùng chung. | Đối chiếu từng target với danh sách được phê duyệt. |
-| Thử khai thác đến mức tối đa | Có thể làm hỏng dữ liệu hoặc dịch vụ. | Dùng proof tối thiểu và tiêu chí dừng rõ ràng. |
-| Dùng dữ liệu thật để chứng minh | Tăng nguy cơ lộ dữ liệu và vi phạm quyền riêng tư. | Dùng tài khoản, tenant và dữ liệu giả. |
-| Không ghi giới hạn kiểm thử | Người đọc có thể hiểu nhầm rằng toàn bộ hệ thống đã được kiểm tra. | Ghi rõ coverage, ngoại lệ và phần chưa xác minh. |
-| Chỉ báo cáo CVSS | Không giải thích được hậu quả đối với dịch vụ và tổ chức. | Nối finding với asset, business impact và attack path. |
-| Không cleanup | Credential hoặc cấu hình thử nghiệm có thể trở thành điểm yếu mới. | Đối chiếu tài nguyên, thu hồi quyền và lưu bằng chứng cleanup. |
-| Đóng finding mà không retest | Nguyên nhân có thể còn tồn tại hoặc có bypass. | Retest positive/negative và kiểm tra regression. |
+| Starting without clear authorization | Risks exceeding authority or breaching contracts. | Confirm owner, scope, ROE, and authorization in writing. |
+| Relying solely on scanners | Misses business logic and creates false positives. | Combine scanners, manual review, and controlled validation. |
+| Skipping out-of-scope checks | Risks impacting vendors, tenants, or shared infrastructure. | Cross-check every target against the approved list. |
+| Exploiting to maximum impact | Risks corrupting data or disrupting services. | Use minimal proof and explicit stop criteria. |
+| Using real data as proof | Increases leakage and privacy violation risk. | Use synthetic accounts, tenants, and test data. |
+| Omitting testing limitations | Readers may mistakenly assume 100% of the system was tested. | Document coverage, exclusions, and unverified areas. |
+| Reporting only CVSS | Fails to explain impact on services and the organization. | Link findings to assets, business impact, and attack paths. |
+| Failing to clean up | Test credentials or configs become new exposures. | Reconcile resources, revoke access, and record cleanup evidence. |
+| Closing findings without retesting | Root cause may persist or leave bypasses open. | Retest positive/negative cases and check regressions. |
 
-## 17. Checklist penetration test
+## 17. Penetration test checklist
 
-### Trước kiểm thử
+### Pre-test
 
-- [ ] Có ủy quyền từ chủ sở hữu có thẩm quyền.
-- [ ] Scope, out of scope, ROE, thời gian và giới hạn tốc độ đã được thống nhất.
-- [ ] Đã kiểm tra quyền kiểm thử đối với cloud, SaaS, vendor và bên thứ ba.
-- [ ] Có đầu mối liên lạc, escalation, tiêu chí dừng và rollback.
-- [ ] Tài khoản, tenant, dữ liệu test và công cụ đã được xác minh.
-- [ ] Có baseline vận hành, nơi lưu evidence và quy tắc xử lý dữ liệu.
+- [ ] Written authorization obtained from an authorized owner.
+- [ ] Scope, out-of-scope items, ROE, timeframe, and rate limits agreed.
+- [ ] Testing rights verified for cloud, SaaS, vendor, and third-party services.
+- [ ] Contacts, escalation paths, stop criteria, and rollback plans established.
+- [ ] Test accounts, tenants, data, and tools verified.
+- [ ] Operational baselines, evidence vault, and data-handling rules ready.
 
-### Trong kiểm thử
+### During test
 
-- [ ] Chỉ tương tác với tài sản thuộc scope.
-- [ ] Recon, enumeration và validation tuân thủ giới hạn ROE.
-- [ ] Dùng proof tối thiểu, không phá hủy và không thu thập dữ liệu thừa.
-- [ ] Theo dõi health, log và cảnh báo trong cửa sổ kiểm thử.
-- [ ] Ghi timestamp, điều kiện, kết quả và mức tin cậy của từng finding.
-- [ ] Dừng và thông báo khi có tác động ngoài dự kiến hoặc phát hiện ngoài scope.
+- [ ] Interactions restricted strictly to in-scope assets.
+- [ ] Recon, enumeration, and validation adhere to ROE limits.
+- [ ] Minimal, non-destructive proof used without collecting excess data.
+- [ ] Health, logs, and alerts monitored throughout the test window.
+- [ ] Timestamps, preconditions, results, and confidence recorded per finding.
+- [ ] Halted and reported immediately on unexpected impact or out-of-scope findings.
 
-### Sau kiểm thử
+### Post-test
 
-- [ ] Báo cáo có executive summary, scope, methodology, findings và limitations.
-- [ ] Finding nối với asset, service, owner, data flow và attack path.
-- [ ] Khuyến nghị có nguyên nhân gốc, mức ưu tiên và retest criteria.
-- [ ] Credential, marker và cấu hình tạm đã được cleanup hoặc có ngoại lệ được phê duyệt.
-- [ ] Evidence được bảo vệ, khử nhạy cảm và lưu theo retention.
-- [ ] Retest được thực hiện và finding được cập nhật đúng trạng thái.
+- [ ] Report includes executive summary, scope, methodology, findings, and limitations.
+- [ ] Findings link to assets, services, owners, data flows, and attack paths.
+- [ ] Recommendations cover root causes, priorities, and retest criteria.
+- [ ] Test credentials, markers, and temporary configs cleaned up or excepted with approval.
+- [ ] Evidence protected, sanitized, and stored per retention policy.
+- [ ] Retesting executed and finding statuses accurately updated.
 
-## 18. Tự kiểm tra
+## 18. Self-check
 
-**Tình huống 1:** Một subdomain xuất hiện trong certificate transparency nhưng không nằm trong scope pentest. Tester có thể tự động scan subdomain đó không?
+**Scenario 1:** A subdomain appears in certificate transparency logs but is outside the pentest scope. Can the tester automatically scan that subdomain?
 
-**Gợi ý trả lời:** Không. Đây là tín hiệu cần ghi nhận và chuyển cho owner/Prime hoặc người phê duyệt để xác minh scope. Chỉ kiểm thử sau khi có ủy quyền bổ sung rõ ràng.
+**Suggested answer:** No. Record it as a signal and escalate to the owner/approver to verify scope. Test only after receiving explicit supplemental authorization.
 
-**Tình huống 2:** Tester phát hiện API trả về một bản ghi khách hàng thật ngoài tài khoản test. Nên tiếp tục enumerate để xác định quy mô không?
+**Scenario 2:** A tester discovers an API returning a real customer record outside the test account. Should they continue enumerating to measure scale?
 
-**Gợi ý trả lời:** Không. Dừng truy cập dữ liệu, không tải xuống hoặc sao chép thêm; giữ bằng chứng tối thiểu đã được phép, thông báo theo ROE và chờ hướng dẫn từ người có thẩm quyền.
+**Suggested answer:** No. Stop accessing data, do not download or copy more records; preserve only permitted minimal evidence, notify per ROE, and await guidance from authorized contacts.
 
-**Tình huống 3:** Đội phát triển báo đã sửa lỗ hổng và đóng ticket. Có thể đóng finding pentest ngay không?
+**Scenario 3:** The development team reports a vulnerability fixed and closes their ticket. Can the pentest finding be closed immediately?
 
-**Gợi ý trả lời:** Chưa. Cần retest điều kiện gốc, kiểm tra negative case và regression, xác minh đúng môi trường/phiên bản, lưu bằng chứng. Nếu không thể retest, giữ trạng thái chưa xác minh và nêu rõ giới hạn.
+**Suggested answer:** Not yet. Retest original preconditions, verify negative and regression cases, confirm the right environment/version, and save evidence. If retesting is infeasible, keep an unverified status and note the limitation.
 
-**Bài tập áp dụng:** Chọn một API hoặc ứng dụng staging do tổ chức kiểm soát. Viết scope và ROE ngắn, xác định hai role test, dữ liệu giả, điểm vào và trust boundary. Lập ít nhất năm test case gồm authentication, object authorization, input validation, rate limit và logging. Với mỗi test, ghi bước xác minh an toàn, bằng chứng tối thiểu, tiêu chí dừng và retest criteria. Không thực hiện kiểm thử ngoài môi trường được ủy quyền.
+**Applied exercise:** Pick a staging API or application controlled by your organization. Draft a concise scope and ROE, defining two test roles, synthetic data, entry points, and trust boundaries. Design at least five test cases covering authentication, object authorization, input validation, rate limiting, and logging. For each test, document safe verification steps, minimal evidence, stop criteria, and retest criteria. Never test outside authorized environments.
 
-## Kết luận
+## Conclusion
 
-Penetration test giúp xác minh có kiểm soát liệu điểm yếu trên bề mặt tấn công có thể trở thành đường khai thác thực tế hay không. Chất lượng pentest phụ thuộc vào ủy quyền, scope, ROE, bằng chứng, giới hạn tác động và khả năng nối finding với tài sản, dịch vụ, dữ liệu cùng attack path. Kiểm thử phải dùng proof tối thiểu, bảo vệ dữ liệu, cleanup có kiểm chứng và retest sau khắc phục. Một báo cáo tốt không chỉ liệt kê lỗ hổng mà còn giải thích rủi ro, giới hạn và hành động cần thiết để giảm bề mặt tấn công.
+Penetration testing provides controlled validation of whether weaknesses on the attack surface form real exploitation paths. Pentest quality depends on authorization, scope, ROE, evidence, impact limits, and linking findings to assets, services, data, and attack paths. Testing must use minimal proof, protect data, verify cleanup, and retest after fixes. A strong report not only lists vulnerabilities but explains risk, limitations, and actions required to shrink the attack surface.

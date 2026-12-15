@@ -1,839 +1,839 @@
-# Buộc reset mật khẩu
+# Forced password reset
 
-Khi xảy ra sự cố credential, nhóm vận hành phải quyết định tài khoản nào cần đổi mật khẩu, khi nào phải chặn đăng nhập bằng mật khẩu cũ và cách thu hồi các phiên đã được cấp trước đó. **Buộc reset mật khẩu** là biện pháp ứng phó có tác động trực tiếp tới người dùng: hệ thống đánh dấu tài khoản thuộc phạm vi rủi ro, yêu cầu thiết lập mật khẩu mới trước khi tiếp tục dùng phương thức xác thực bằng mật khẩu, đồng thời xử lý session và token có thể đã bị chiếm.
+When a credential incident occurs, operations teams must decide which accounts need to change their passwords, when to block logins with old passwords, and how to revoke previously issued sessions. **Forced password reset** is a response measure with direct user impact: the system flags accounts within the risk scope, requires setting a new password before continuing to use password-based authentication, and handles sessions and tokens that may have been compromised.
 
-Bài **“Buộc reset mật khẩu”** thuộc chương **Sự cố credential** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Nội dung tập trung vào việc đưa ra quyết định dựa trên bằng chứng, xác định đúng nhóm tài khoản bị ảnh hưởng, triển khai luồng reset an toàn, đánh giá rủi ro khi password hash bị lộ và phối hợp thu hồi session, refresh token, API key hoặc credential liên quan.
+This lesson **"Forced password reset"** belongs to the **Credential incidents** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. It focuses on evidence-based decision making, accurately scoping affected account cohorts, implementing secure reset flows, assessing risk when password hashes are exposed, and coordinating the revocation of sessions, refresh tokens, API keys, or related credentials.
 
-> **Nguyên tắc:** Buộc reset khi có bằng chứng hoặc cơ sở đáng tin cậy cho thấy mật khẩu trong phạm vi có thể đã bị lộ, bị đoán hoặc bị sử dụng trái phép. Việc reset phải đi kèm containment và thu hồi quyền truy cập còn hiệu lực; chỉ đổi mật khẩu mà để session bị đánh cắp tiếp tục hoạt động thì sự cố chưa được xử lý đầy đủ.
+> **Principle:** Force a reset when there is evidence or credible grounds indicating that passwords in scope may have been exposed, guessed, or used without authorization. Resets must accompany containment and revocation of active access; merely changing passwords while leaving stolen sessions active does not fully resolve the incident.
 
-## 1. Buộc reset mật khẩu là gì?
+## 1. What is a forced password reset?
 
-Buộc reset mật khẩu là một trạng thái bảo mật được áp dụng cho một tài khoản hoặc một nhóm tài khoản. Khi trạng thái này có hiệu lực:
+A forced password reset is a security state applied to an account or group of accounts. While this state is active:
 
-- Người dùng không thể tiếp tục đăng nhập bằng mật khẩu hiện tại.
-- Hệ thống hướng họ qua một quy trình khôi phục danh tính và đặt mật khẩu mới.
-- Mật khẩu mới được lưu bằng password hashing phù hợp với policy hiện hành.
-- Các session/refresh token hoặc credential liên quan được thu hồi theo phạm vi sự cố.
-- Hệ thống ghi nhận trạng thái xử lý để hỗ trợ điều tra, audit và báo cáo.
+- Users cannot continue logging in with their current password.
+- The system directs them through an identity recovery and new password setup flow.
+- New passwords are stored using password hashing compliant with current policy.
+- Associated sessions, refresh tokens, or related credentials are revoked per the incident scope.
+- The system records the remediation state to support investigation, auditing, and reporting.
 
-Biện pháp này thường xuất hiện sau sự cố rò rỉ password, lộ database hash, phishing có khả năng lấy được mật khẩu, credential stuffing thành công, malware/keylogger hoặc lỗi ứng dụng làm lộ password.
+This measure typically follows password leaks, database hash exposures, phishing capable of capturing passwords, successful credential stuffing, malware/keyloggers, or application bugs that expose passwords.
 
-### 1.1. Các hành động khác nhau cần phối hợp
+### 1.1. Distinct actions that must be coordinated
 
-| Hành động | Mục đích | Có thay thế buộc reset không? |
+| Action | Purpose | Replaces forced reset? |
 | --- | --- | --- |
-| Buộc reset password | Ngăn dùng password cũ và yêu cầu đặt password mới | Là hành động chính khi password có nguy cơ bị lộ |
-| Revoke session | Chấm dứt phiên đã xác thực trước đó | Không; session có thể còn hiệu lực dù password đã đổi |
-| Revoke refresh token | Ngăn cấp access token mới từ refresh credential cũ | Không; cần làm song song khi có nguy cơ token bị lộ |
-| Revoke API key | Chấm dứt quyền truy cập bằng key bị ảnh hưởng | Không; API key không được thay thế bằng password reset |
-| Rotate service credential | Thay secret của workload/service identity | Không; cần quy trình riêng cho máy và dịch vụ |
-| Disable account | Chặn toàn bộ truy cập trong khi điều tra | Có thể cần trong tình huống nghiêm trọng, nhưng tác động rộng hơn |
-| Rehash-on-login | Nâng cost/format hash sau khi xác minh password đúng | Không; không làm password cũ mất hiệu lực |
+| Forced password reset | Prevents use of old password and requires setting a new one | Primary action when passwords are at risk of exposure |
+| Revoke sessions | Terminates previously authenticated sessions | No; sessions may remain valid even after password change |
+| Revoke refresh tokens | Prevents minting new access tokens from old refresh credentials | No; must be done in parallel when token exposure is possible |
+| Revoke API keys | Terminates access using affected keys | No; API keys are not replaced by a password reset |
+| Rotate service credentials | Replaces secrets for workloads/service identities | No; requires separate procedures for machines and services |
+| Disable account | Blocks all access during investigation | May be needed in severe situations, but has broader impact |
+| Rehash-on-login | Upgrades hash cost/format after verifying correct password | No; does not invalidate old passwords |
 
-**Password reset không tự động thu hồi mọi session.** Một ứng dụng phải có cơ chế session version, token family revocation hoặc danh sách revoke tương đương để các credential đã cấp trước sự cố không tiếp tục dùng được.
+**A password reset does not automatically revoke all sessions.** An application must implement session versioning, token family revocation, or an equivalent revocation list so credentials issued before the incident cannot continue to be used.
 
-### 1.2. Phân biệt reset bắt buộc và đổi mật khẩu thông thường
+### 1.2. Distinguishing forced resets from routine password changes
 
-Đổi mật khẩu thông thường do người dùng chủ động thực hiện, thường bắt đầu từ một session đang hợp lệ và có thể yêu cầu nhập password hiện tại hoặc step-up authentication.
+Routine password changes are user-initiated, typically starting from an active valid session and often requiring the current password or step-up authentication.
 
-Reset bắt buộc do tổ chức khởi tạo theo một incident policy. Người dùng có thể bị yêu cầu xác minh qua email, MFA, recovery code hoặc quy trình hỗ trợ danh tính. Nếu password cũ được xem là đã lộ, không nên dựa vào chính password đó làm bằng chứng duy nhất để cho phép reset.
+Forced resets are organization-initiated under an incident policy. Users may be required to verify via email, MFA, recovery codes, or identity support procedures. If the old password is considered exposed, that password should not be relied upon as the sole proof authorizing a reset.
 
-## 2. Khi nào cần buộc reset?
+## 2. When is a forced reset necessary?
 
-Quyết định phải dựa trên loại dữ liệu bị lộ, khả năng attacker sử dụng credential và phạm vi tài khoản liên quan. Không phải mọi cảnh báo đăng nhập đều cần reset toàn bộ người dùng.
+Decisions must be based on the type of data exposed, the attacker's ability to use the credential, and the scope of related accounts. Not every login alert requires resetting all users.
 
-### 2.1. Trường hợp thường cần buộc reset
+### 2.1. Cases that typically require a forced reset
 
-| Tín hiệu/sự cố | Phạm vi xem xét | Hướng xử lý |
+| Signal / incident | Scope to examine | Handling approach |
 | --- | --- | --- |
-| Password plaintext xuất hiện trong log, trace, crash dump hoặc ticket | Mọi account có password nằm trong dữ liệu đó | Buộc reset ngay cho cohort bị lộ; thu hồi session liên quan |
-| Database chứa password hash bị truy cập trái phép | Account có record trong snapshot/bản sao bị lấy | Đánh giá KDF, tham số, pepper và thời gian attacker có dữ liệu; có thể buộc reset theo mức độ nghiêm trọng |
-| Password bị phishing/keylogger thu thập | Người dùng/nhóm thiết bị hoặc tenant liên quan | Buộc reset password bị lộ, revoke session/token và xử lý endpoint |
-| Credential stuffing thành công | Account có dấu hiệu đăng nhập bằng credential tái sử dụng | Reset account bị xâm nhập hoặc có rủi ro cao; điều tra nguồn password |
-| Password bị gửi tới endpoint/recipient sai do lỗi ứng dụng | Account và khoảng thời gian bị ảnh hưởng | Contain luồng lỗi, xác định cohort và buộc reset |
-| Secret backup chứa dữ liệu password có thể giải mã hoặc plaintext | Cohort nằm trong backup bị lộ | Xử lý như sự cố lộ credential tương ứng |
-| Pepper hoặc key bảo vệ password bị lộ | Record phụ thuộc key đó | Đánh giá khả năng offline verification; áp dụng reset/rotation theo threat model |
+| Plaintext passwords appear in logs, traces, crash dumps, or tickets | All accounts whose passwords appear in that data | Force reset immediately for exposed cohort; revoke related sessions |
+| Database containing password hashes accessed without authorization | Accounts with records in the copied snapshot/dump | Assess KDF, parameters, pepper, and duration attacker held data; may force reset depending on severity |
+| Passwords captured via phishing/keylogger | Affected users, device groups, or tenants | Force reset exposed passwords, revoke sessions/tokens, and remediate endpoints |
+| Successful credential stuffing | Accounts showing login activity with reused credentials | Reset compromised or high-risk accounts; investigate password source |
+| Passwords sent to wrong endpoint/recipient due to app bug | Affected accounts and time window | Contain faulty flow, identify cohort, and force reset |
+| Secret backup containing decryptable or plaintext password data | Cohort present in exposed backup | Handle as corresponding credential exposure incident |
+| Pepper or key protecting passwords exposed | Records dependent on that key | Assess offline verification capability; apply reset/rotation per threat model |
 
-### 2.2. Trường hợp cần điều tra trước khi reset hàng loạt
+### 2.2. Cases requiring investigation before mass reset
 
-- Một IP có nhiều lần đăng nhập sai nhưng không có đăng nhập thành công.
-- Một người dùng đăng nhập từ thiết bị hoặc vị trí mới nhưng MFA và tín hiệu khác vẫn bình thường.
-- Một cảnh báo threat intelligence chưa xác nhận password của dịch vụ này bị lộ.
-- Một file log có username nhưng không chứa password hoặc token.
-- Một database query bất thường chưa chứng minh có dữ liệu credential bị đọc ra ngoài.
+- An IP generates many failed login attempts with no successful logins.
+- A user logs in from a new device or location, but MFA and other signals appear normal.
+- A threat intelligence alert has not confirmed that passwords for this specific service were leaked.
+- A log file contains usernames but no passwords or tokens.
+- An anomalous database query has not been proven to have extracted credential data.
 
-Trong các trường hợp này, có thể cần rate limit, step-up authentication, revoke session của account cụ thể hoặc giám sát tăng cường. Không nên mặc định reset toàn bộ người dùng chỉ từ một chỉ báo đơn lẻ.
+In these cases, rate limiting, step-up authentication, revoking specific account sessions, or heightened monitoring may be warranted. Do not default to resetting all users based on a single isolated indicator.
 
-### 2.3. Ma trận quyết định
+### 2.3. Decision matrix
 
-| Mức độ bằng chứng | Ví dụ | Hành động gợi ý |
+| Evidence level | Example | Recommended action |
 | --- | --- | --- |
-| Xác nhận password plaintext bị lộ | Secret xuất hiện trong log công khai | Buộc reset ngay cohort xác định được |
-| Xác nhận hash store bị exfiltrate | Có bản sao database hash ngoài vùng kiểm soát | Incident commander đánh giá toàn bộ cohort và quyết định reset theo severity; cân nhắc buộc reset diện rộng |
-| Xác nhận một số account bị chiếm | Có session/token bất thường và hành động trái phép | Revoke session/token, reset account bị ảnh hưởng, điều tra lan rộng |
-| Nghi ngờ credential reuse | Credential stuffing có match ở một số account | Reset account bị xác nhận/high-risk; tăng bảo vệ các account còn lại |
-| Chỉ có tín hiệu yếu | Login fail tăng, chưa có match | Điều tra và bảo vệ online; chưa đủ cơ sở reset hàng loạt |
+| Confirmed plaintext password exposure | Secrets appear in public logs | Immediately force reset for the identified cohort |
+| Confirmed hash store exfiltration | Copy of hash database outside control boundary | Incident commander assesses entire cohort and decides resets by severity; consider broad forced reset |
+| Confirmed compromise of specific accounts | Anomalous sessions/tokens and unauthorized actions | Revoke sessions/tokens, reset affected accounts, investigate spread |
+| Suspected credential reuse | Credential stuffing matches on some accounts | Reset confirmed/high-risk accounts; strengthen protection on remaining accounts |
+| Weak signals only | Failed logins increase without matches | Investigate and protect online; insufficient basis for mass reset |
 
-Đây là khung ra quyết định, không thay thế incident policy, yêu cầu pháp lý hoặc đánh giá của người chịu trách nhiệm. Nếu tổ chức có nghĩa vụ thông báo hoặc mốc thời gian bắt buộc, incident commander cần phối hợp với pháp chế/privacy và security leadership.
+This is a decision framework, not a substitute for incident policy, legal requirements, or accountable owner judgment. If the organization has notification obligations or mandatory timelines, the incident commander must coordinate with legal/privacy and security leadership.
 
-## 3. Xác định phạm vi tài khoản bị ảnh hưởng
+## 3. Determining the scope of affected accounts
 
-Reset đúng cohort quan trọng không kém reset nhanh. Phạm vi quá hẹp bỏ sót tài khoản; phạm vi quá rộng gây gián đoạn, tăng tải KDF, tạo áp lực cho support và làm người dùng mất niềm tin.
+Resetting the right cohort is as important as resetting quickly. Too narrow a scope leaves accounts exposed; too broad a scope causes disruption, spikes KDF load, strains support, and erodes user trust.
 
-### 3.1. Dựa trên bằng chứng và mốc thời gian
+### 3.1. Based on evidence and timelines
 
-Xác định:
+Determine:
 
-1. Dữ liệu nào bị lộ: password plaintext, hash, salt, pepper, reset token, session token hay API key.
-2. Khoảng thời gian dữ liệu bị truy cập.
-3. Hệ thống, tenant, region, database, backup hoặc log stream liên quan.
-4. Tài khoản có record trong nguồn dữ liệu đó.
-5. Tài khoản đã đổi password sau mốc bị lộ hay chưa.
-6. Có credential reuse hoặc session activity đáng ngờ sau mốc đó không.
+1. Which data was exposed: plaintext passwords, hashes, salts, peppers, reset tokens, session tokens, or API keys.
+2. The time window during which the data was accessed.
+3. Involved systems, tenants, regions, databases, backups, or log streams.
+4. Accounts with records in that data source.
+5. Whether accounts changed their passwords after the exposure point.
+6. Whether credential reuse or suspicious session activity occurred after that point.
 
-Không dùng riêng thời điểm phát hiện làm thời điểm bắt đầu. Attacker có thể đã truy cập trước khi alert được kích hoạt; cần xác định earliest plausible compromise.
+Do not use detection time alone as the start time. The attacker may have accessed data before the alert triggered; establish the earliest plausible compromise.
 
-### 3.2. Xây dựng cohort
+### 3.2. Building the cohort
 
-Một cohort nên được xác định bằng tiêu chí có thể tái lập, ví dụ:
+A cohort should be defined using reproducible criteria, for example:
 
-- Account ID có credential record trong snapshot bị lấy.
-- Account thuộc tenant sử dụng phiên bản ứng dụng có lỗi.
-- Account đã đăng nhập qua endpoint bị lộ trong khoảng thời gian xác định.
-- Account có API key/session family được tạo trong giai đoạn bị xâm phạm.
+- Account IDs with credential records in the stolen snapshot.
+- Accounts belonging to tenants running the buggy application version.
+- Accounts that logged in through an exposed endpoint within a defined time window.
+- Accounts with API keys or session families created during the compromise window.
 
-Ưu tiên dùng ID nội bộ và truy vấn có audit. Tránh xuất danh sách email/password ra file không kiểm soát chỉ để điều phối reset.
+Prefer internal IDs and audited queries. Avoid exporting email/password lists into uncontrolled files just to coordinate resets.
 
-### 3.3. Loại trừ có căn cứ
+### 3.3. Justified exclusions
 
-Một tài khoản có thể không cần reset nếu có bằng chứng rõ ràng rằng:
+An account may not need a reset if there is clear evidence that:
 
-- Password được thay sau thời điểm compromise và credential store mới chưa bị ảnh hưởng.
-- Account không có password credential trong hệ thống bị lộ.
-- Dữ liệu liên quan đã được mã hóa/bảo vệ theo cách khiến attacker không có khả năng sử dụng, và security review xác nhận rủi ro thấp.
+- The password was changed after the compromise time and the new credential store was unaffected.
+- The account has no password credential in the exposed system.
+- Related data was encrypted or protected in a way that renders it unusable by the attacker, and security review confirms low risk.
 
-Việc loại trừ cần ghi lại tiêu chí và người phê duyệt. Không loại trừ chỉ vì người dùng chưa đăng nhập kể từ incident.
+Exclusions must document criteria and approvers. Do not exclude an account merely because the user has not logged in since the incident.
 
-### 3.4. Tách người dùng, admin và service identity
+### 3.4. Separating users, admins, and service identities
 
-Không nên xử lý mọi credential như nhau:
+Not all credentials should be treated identically:
 
-- Người dùng tương tác: password, MFA, recovery channel, session.
-- Admin/privileged user: ưu tiên containment, step-up, xác minh ngoài băng và thu hồi session/token.
-- Service account: secret/API key/certificate, workload identity, rotation và deployment.
-- Vendor/partner identity: phối hợp owner và kênh liên lạc đã xác thực.
-- Emergency/break-glass account: quy trình đặc biệt, kiểm tra khả năng truy cập dự phòng và audit.
+- Interactive users: passwords, MFA, recovery channels, sessions.
+- Admins/privileged users: prioritize containment, step-up, out-of-band verification, and session/token revocation.
+- Service accounts: secrets/API keys/certificates, workload identities, rotation, and deployment.
+- Vendor/partner identities: coordinate with owners and verified communication channels.
+- Emergency/break-glass accounts: special procedures, verify fallback access and auditing.
 
-Reset password người dùng không xoay vòng secret của service account. Mỗi loại identity phải có danh sách credential và owner riêng.
+Resetting user passwords does not rotate service account secrets. Each identity type must have its own credential inventory and owner.
 
-## 4. Đánh giá sự cố lộ password hash
+## 4. Assessing password hash exposure incidents
 
-Password hashing được thiết kế để làm chậm việc đoán password ngoại tuyến. Tuy nhiên, hash store bị lấy vẫn là sự cố credential: attacker có thể thử password candidate mà không bị rate limit của login endpoint.
+Password hashing is designed to slow down offline password guessing. However, a stolen hash store is still a credential incident: attackers can test password candidates without being constrained by login endpoint rate limits.
 
-### 4.1. Thông tin cần thu thập
+### 4.1. Information to collect
 
-- Thuật toán: Argon2id, bcrypt, scrypt, PBKDF2 hoặc thuật toán cũ.
-- Tham số cost trong từng record.
-- Salt có riêng cho từng password và đủ ngẫu nhiên không.
-- Password input có bị truncate/normalize khác nhau giữa các phiên bản không.
-- Pepper có được dùng không và key có bị lộ cùng database không.
-- Có bản backup, replica, export hoặc log chứa cùng dữ liệu không.
-- Attacker có thể đã lấy dữ liệu từ thời điểm nào và giữ bản sao bao lâu.
+- Algorithm: Argon2id, bcrypt, scrypt, PBKDF2, or legacy algorithms.
+- Cost parameters per record.
+- Whether salts are unique per password and sufficiently random.
+- Whether password inputs were truncated/normalized differently across versions.
+- Whether a pepper was used and whether the key was exposed alongside the database.
+- Whether backups, replicas, exports, or logs contain the same data.
+- Earliest point the attacker could have obtained the data and how long they held a copy.
 
-### 4.2. KDF mạnh làm giảm rủi ro nhưng không xóa incident
+### 4.2. Strong KDFs reduce risk but do not erase the incident
 
-Argon2id với memory/time cost phù hợp, salt ngẫu nhiên riêng và triển khai đúng làm tăng chi phí đoán offline. bcrypt, scrypt và PBKDF2 cũng có thể bảo vệ password store nếu được cấu hình đúng theo policy và môi trường.
+Argon2id with appropriate memory/time costs, unique random salts, and proper implementation raises offline guessing costs. bcrypt, scrypt, and PBKDF2 can also protect password stores if configured properly for the policy and environment.
 
-Nhưng:
+However:
 
-- Password yếu vẫn có thể bị đoán.
-- Hash legacy với cost thấp dễ bị ưu tiên thử trước.
-- Password reuse khiến một password bị đoán ở một dịch vụ có thể mở đường vào dịch vụ khác.
-- Salt không phải bí mật và không ngăn đoán offline; nó ngăn việc tái sử dụng precomputation/rainbow table theo cùng salt.
-- Pepper chỉ có ích khi attacker không lấy được key và hệ thống quản lý key đúng cách.
+- Weak passwords can still be guessed.
+- Legacy hashes with low costs are easily prioritized first.
+- Password reuse means a password guessed on one service can unlock another.
+- Salts are not secret and do not stop offline guessing; they prevent reusing precomputation/rainbow tables across identical salts.
+- Peppers only help when attackers do not obtain the key and keys are managed properly.
 
-Không thể kết luận “hash an toàn nên không cần reset” chỉ từ tên thuật toán. Phải xem tham số, password population, key exposure và thời gian attacker có dữ liệu.
+You cannot conclude "hashes are safe so no reset is needed" solely from the algorithm name. You must evaluate parameters, password population, key exposure, and how long the attacker has had the data.
 
-### 4.3. Đánh giá theo cohort và profile
+### 4.3. Assessment by cohort and profile
 
-| Record | Yếu tố rủi ro | Câu hỏi cần trả lời |
+| Record | Risk factors | Questions to answer |
 | --- | --- | --- |
-| Argon2id profile hiện tại | Memory/time cost, password strength | Attacker có thể thử được bao nhiêu candidate trong ngân sách khả dĩ? |
-| Argon2id legacy | Cost thấp hơn policy hiện tại | Có cần ưu tiên reset hoặc rehash sau xác minh không? |
-| bcrypt | Cost và giới hạn input lịch sử | Password dài có bị truncate theo implementation không? |
-| scrypt | N/r/p và memory cap | Có profile yếu hoặc parser cho phép cost quá lớn không? |
-| PBKDF2 | PRF và iterations | Iterations có thấp so với policy hiện hành không? |
-| Hash tự thiết kế/fast hash | Không có password KDF phù hợp | Coi là rủi ro nghiêm trọng; cần kế hoạch reset và migration |
+| Current Argon2id profile | Memory/time cost, password strength | How many candidates can an attacker test within a plausible budget? |
+| Legacy Argon2id | Lower cost than current policy | Should resets or post-verification rehashes be prioritized? |
+| bcrypt | Cost and historical input length limits | Were long passwords truncated by the implementation? |
+| scrypt | `N`/`r`/`p` and memory caps | Are there weak profiles or parsers allowing excessive cost? |
+| PBKDF2 | PRF and iterations | Are iterations low compared to current policy? |
+| Custom/fast hash | Lacks proper password KDF | Treat as critical risk; requires reset and migration plan |
 
-Nếu attacker có hash store nhưng không có pepper, rủi ro khác với trường hợp họ lấy cả pepper. Nếu key/pepper bị lộ, đánh giá cần tính đến khả năng attacker kiểm tra candidate ngoại tuyến mà không còn lớp bí mật đó.
+If an attacker has the hash store without the pepper, the risk differs from obtaining both. If the key/pepper was exposed, assessment must account for the attacker's ability to verify candidates offline without that secret layer.
 
-### 4.4. Không “nâng cấp” hash bị lộ bằng cách hash lại chuỗi hash
+### 4.4. Do not "upgrade" exposed hashes by re-hashing the hash string
 
-Không thể đổi hash cũ thành hash mới tương đương password gốc bằng cách bọc encoded hash trong Argon2id. Làm vậy biến encoded hash thành password giả và có thể tạo ra credential mới sai semantics.
+You cannot turn an old hash into a new hash equivalent to the original password by wrapping the encoded hash in Argon2id. Doing so turns the encoded hash into a surrogate password and can produce new credentials with incorrect semantics.
 
-Các cách hợp lệ:
+Valid approaches:
 
-- Sau khi người dùng chứng minh password cũ đúng và policy cho phép, hash password vừa nhập theo profile mới.
-- Buộc người dùng đặt password mới qua recovery flow an toàn.
-- Vô hiệu hóa password credential cũ nếu không còn được phép xác minh.
+- After the user proves the old password is correct and policy permits, hash the entered password using the new profile.
+- Force the user to set a new password through a secure recovery flow.
+- Invalidate old password credentials if they are no longer permitted for verification.
 
-Không yêu cầu người dùng gửi password qua email/chat/support để “rehash thủ công”.
+Never ask users to send passwords via email, chat, or support for "manual rehashing."
 
-## 5. Mô hình trạng thái account khi buộc reset
+## 5. Account state model during forced resets
 
-Trạng thái reset nên được lưu rõ ràng, có version và có audit. Tránh chỉ dùng một thông báo UI hoặc một cờ tạm thời ở frontend.
+Reset state should be stored explicitly, versioned, and audited. Avoid relying solely on a UI prompt or temporary frontend flag.
 
-### 5.1. Trạng thái tối thiểu
+### 5.1. Minimum states
 
-Ví dụ các trạng thái logic:
+Example logical states:
 
-| Trạng thái | Ý nghĩa | Đăng nhập bằng password |
+| State | Meaning | Password login |
 | --- | --- | --- |
-| `ACTIVE` | Account hoạt động bình thường | Cho phép sau khi verify và các kiểm soát khác |
-| `RESET_REQUIRED` | Cần hoàn tất reset trước khi dùng password | Không cho cấp session ứng dụng |
-| `RECOVERY_PENDING` | Đang xác minh danh tính/khôi phục | Chỉ cho phép recovery flow giới hạn |
-| `DISABLED` | Account bị vô hiệu hóa do incident hoặc quyết định quản trị | Không cho phép |
-| `ACTIVE_AFTER_RESET` | Reset hoàn tất và credential mới đã được lưu | Cho phép theo policy |
+| `ACTIVE` | Account operating normally | Allowed after verification and other controls |
+| `RESET_REQUIRED` | Must complete reset before using password | Application session issuance blocked |
+| `RECOVERY_PENDING` | Undergoing identity verification/recovery | Only limited recovery flow allowed |
+| `DISABLED` | Account disabled due to incident or administrative decision | Disallowed |
+| `ACTIVE_AFTER_RESET` | Reset complete and new credential saved | Allowed per policy |
 
-Đây là ví dụ mô hình; hệ thống có thể dùng state machine khác. Điều quan trọng là backend enforce state trên mọi đường đăng nhập, refresh và token exchange.
+This is an example model; systems may use a different state machine. What matters is backend enforcement across all login, refresh, and token exchange paths.
 
-### 5.2. Cờ reset phải gắn với credential version
+### 5.2. Reset flags must tie to credential versions
 
-Một thiết kế có thể lưu:
+A design may store:
 
-- `password_version` hoặc `credential_version`.
+- `password_version` or `credential_version`.
 - `password_reset_required_at`.
-- `password_reset_incident_id` hoặc reference nội bộ.
+- `password_reset_incident_id` or internal reference.
 - `password_changed_at`.
-- `session_epoch` hoặc `tokens_valid_after`.
+- `session_epoch` or `tokens_valid_after`.
 
-Khi buộc reset, tăng version/epoch phù hợp và đánh dấu password reset required. Khi reset thành công, cập nhật password hash và version trong transaction nhất quán.
+When forcing a reset, increment the appropriate version/epoch and mark password reset required. When the reset succeeds, update the password hash and version in a consistent transaction.
 
-Không đưa incident ID nhạy cảm hoặc dữ liệu điều tra chi tiết vào response người dùng nếu có thể làm lộ phạm vi investigation.
+Do not expose sensitive incident IDs or detailed investigation data in user responses if doing so could reveal investigation scope.
 
-### 5.3. Atomic update
+### 5.3. Atomic updates
 
-Việc reset cần tránh trạng thái nửa chừng:
+Resets must avoid half-completed states:
 
-1. Kiểm tra recovery proof còn hợp lệ và chưa được dùng.
-2. Tạo password hash mới với policy hiện tại.
-3. Trong transaction, kiểm tra version/state chưa thay đổi ngoài dự kiến.
-4. Lưu hash mới, clear reset-required, tăng credential/session version.
-5. Đánh dấu recovery token đã dùng một cách atomic.
-6. Ghi audit event không chứa password/hash/token.
-7. Sau commit, thu hồi hoặc làm mất hiệu lực session/token cũ theo thiết kế.
+1. Verify the recovery proof is still valid and unused.
+2. Compute the new password hash under current policy.
+3. Within a transaction, check that version/state has not changed unexpectedly.
+4. Store the new hash, clear reset-required, and increment credential/session version.
+5. Atomically mark the recovery token as consumed.
+6. Emit an audit event containing no passwords, hashes, or tokens.
+7. After commit, revoke or invalidate old sessions/tokens per design.
 
-Nếu transaction thất bại, không đánh dấu token đã dùng trước khi biết credential update có thành công hay không. Nếu DB không thể cập nhật nguyên tử tất cả record, thiết kế saga/state rõ ràng và có retry idempotent.
+If the transaction fails, do not mark the token consumed before knowing whether the credential update succeeded. If the DB cannot atomically update all records, design an explicit saga/state flow with idempotent retries.
 
-## 6. Luồng reset bắt buộc an toàn
+## 6. Secure forced reset flow
 
-Một luồng tham khảo:
+A reference flow:
 
 ```mermaid
 flowchart TD
-    A[Incident được xác nhận] --> B[Xác định cohort]
-    B --> C[Đánh dấu RESET_REQUIRED]
-    C --> D[Revoke session và refresh token]
-    D --> E[Thông báo qua kênh đã xác minh]
-    E --> F[Người dùng mở recovery flow]
-    F --> G[Xác minh recovery proof]
-    G --> H{Proof hợp lệ và chưa dùng?}
-    H -- Không --> I[Từ chối và ghi audit an toàn]
-    H -- Có --> J[Thiết lập password mới]
-    J --> K[Hash theo policy hiện tại]
-    K --> L[Atomic update credential và token]
-    L --> M[Revoke credential còn sót / cập nhật epoch]
-    M --> N[Account hoạt động theo policy]
+    A[Incident confirmed] --> B[Identify cohort]
+    B --> C[Flag RESET_REQUIRED]
+    C --> D[Revoke sessions and refresh tokens]
+    D --> E[Notify via verified channel]
+    E --> F[User opens recovery flow]
+    F --> G[Verify recovery proof]
+    G --> H{Proof valid and unused?}
+    H -- No --> I[Reject and log safe audit]
+    H -- Yes --> J[Set new password]
+    J --> K[Hash per current policy]
+    K --> L[Atomic update credential and token]
+    L --> M[Revoke remaining credentials / update epoch]
+    M --> N[Account active per policy]
 ```
 
-### 6.1. Đánh dấu account trước khi gửi thông báo
+### 6.1. Flag accounts before sending notifications
 
-Khi đã có quyết định incident:
+Once the incident decision is made:
 
-- Ghi danh sách cohort hoặc tiêu chí truy vấn có thể tái lập.
-- Đặt `RESET_REQUIRED` ở backend.
-- Ngăn login password tạo session.
-- Thu hồi session/refresh token theo phạm vi đã duyệt.
-- Sau đó gửi thông báo hướng dẫn.
+- Record the cohort list or reproducible query criteria.
+- Set `RESET_REQUIRED` in the backend.
+- Block password logins from issuing sessions.
+- Revoke sessions/refresh tokens per approved scope.
+- Only then send instructional notifications.
 
-Nếu gửi email trước rồi mới đánh dấu account, người dùng có thể tiếp tục đăng nhập bằng password cũ trong khoảng trống đó. Với incident đang diễn ra, thứ tự này có thể tạo cửa sổ rủi ro.
+If emails are sent before flagging accounts, users can continue logging in with old passwords during that gap. In an active incident, this ordering leaves an exposure window open.
 
-### 6.2. Không khóa đường recovery
+### 6.2. Do not lock out the recovery path
 
-`RESET_REQUIRED` không nên đồng nghĩa chặn mọi request. Người dùng cần tiếp cận recovery flow, xác minh danh tính và đặt password mới. Hãy phân biệt:
+`RESET_REQUIRED` should not mean blocking every request. Users must still reach the recovery flow, verify their identity, and set a new password. Distinguish:
 
-- Password login: bị chặn.
-- Recovery endpoint: được phép với rate limit và token proof.
-- MFA/recovery method: chỉ dùng theo policy, không tự động bỏ qua.
-- Admin/support override: có kiểm soát, audit và step-up.
+- Password login: blocked.
+- Recovery endpoint: allowed with rate limiting and token proof.
+- MFA/recovery methods: enforced per policy, not automatically bypassed.
+- Admin/support override: controlled, audited, and step-up verified.
 
-### 6.3. Không cấp session đầy đủ trước khi reset xong
+### 6.3. Do not issue full sessions before reset completion
 
-Nếu recovery flow cần session tạm để điều hướng, dùng một recovery context có quyền tối thiểu, TTL ngắn và scope giới hạn. Không phát access token đầy đủ rồi chỉ dựa vào frontend để nhắc reset.
+If the recovery flow needs a temporary session for navigation, use a recovery context with least privilege, short TTL, and restricted scope. Do not issue full access tokens and rely only on the frontend to prompt for a reset.
 
-## 7. Recovery token và liên kết reset
+## 7. Recovery tokens and reset links
 
-Liên kết reset là credential bearer: ai có token có thể hoàn tất recovery nếu không có bước xác minh bổ sung. Vì vậy, token phải được bảo vệ như secret đăng nhập.
+Reset links are bearer credentials: anyone holding the token can complete recovery if no additional verification step exists. Therefore, tokens must be protected like login secrets.
 
-### 7.1. Sinh token
+### 7.1. Token generation
 
-- Dùng CSPRNG của nền tảng.
-- Có entropy đủ lớn; token ngẫu nhiên tối thiểu 128 bit, thường chọn 256 bit.
-- Không dùng timestamp, username, account ID hoặc UUID dự đoán được làm bí mật duy nhất.
-- Token gắn với account, mục đích, incident/cohort và thời hạn.
-- Mỗi token có thể dùng một lần.
+- Use the platform's CSPRNG.
+- Provide sufficient entropy; random tokens of at least 128 bits, commonly 256 bits.
+- Do not use timestamps, usernames, account IDs, or predictable UUIDs as the sole secret.
+- Bind tokens to the account, purpose, incident/cohort, and expiration time.
+- Make each token single-use.
 
-Ví dụ dạng token minh họa:
+Illustrative token format example:
 
 ```text
 reset_token = BASE64URL(CSPRNG(32 bytes))
 ```
 
-Đây là ví dụ cấu trúc; dùng API CSPRNG và encoding an toàn của runtime. Không tự viết bộ sinh số ngẫu nhiên.
+This is a structural example; use your runtime's CSPRNG API and safe encoding. Never implement your own random number generator.
 
-### 7.2. Lưu token an toàn
+### 7.2. Storing tokens securely
 
-Không cần lưu token plaintext trong database. Có thể lưu digest/HMAC của token để khi người dùng gửi token, hệ thống tính lại và so sánh:
+Plaintext tokens do not need to be stored in the database. Store a digest/HMAC of the token so when a user submits it, the system recomputes and compares:
 
 - Token digest/HMAC.
-- Account ID nội bộ.
-- Purpose = password-reset.
+- Internal Account ID.
+- Purpose = `password-reset`.
 - Incident/cohort reference.
 - `expires_at`.
-- `consumed_at` hoặc trạng thái consumed.
-- Credential version lúc token được phát hành.
+- `consumed_at` or consumed status.
+- Credential version at the time the token was issued.
 
-Nếu dùng HMAC key, quản lý key trong secret manager/KMS và có quy trình rotation. Không log token hoặc URL chứa token.
+If using an HMAC key, manage the key in a secret manager/KMS with a rotation process. Never log tokens or URLs containing tokens.
 
-### 7.3. TTL và one-time use
+### 7.3. TTL and one-time use
 
-Đặt TTL ngắn theo threat model và trải nghiệm recovery; không có một giá trị đúng cho mọi hệ thống. Khi token hết hạn, người dùng yêu cầu token mới qua cùng luồng đã rate limit.
+Set a short TTL aligned with the threat model and recovery experience; no single value fits every system. When a token expires, users request a new one through the same rate-limited flow.
 
-Token phải được consume atomically. Hai request đồng thời không được cùng dùng một token để reset hai lần. Dùng transaction, conditional update hoặc compare-and-swap để chỉ một request thắng.
+Tokens must be consumed atomically. Two concurrent requests must not both use one token to reset twice. Use transactions, conditional updates, or compare-and-swap so only one request wins.
 
-### 7.4. Không rò token qua URL
+### 7.4. Preventing token leaks via URLs
 
-URL reset có thể xuất hiện trong:
+Reset URLs can appear in:
 
-- Reverse proxy/access log.
+- Reverse proxy / access logs.
 - Browser history.
-- Referrer header khi trang tải tài nguyên bên thứ ba.
-- Analytics, session replay hoặc crash reporting.
-- Email security scanner và link preview.
-- Screenshot hoặc support ticket.
+- `Referer` headers when pages load third-party resources.
+- Analytics, session replay, or crash reporting.
+- Email security scanners and link previews.
+- Screenshots or support tickets.
 
-Giảm rủi ro bằng cách:
+Mitigate risk by:
 
-- Dùng HTTPS.
-- Không tải script/analytics bên thứ ba trên trang reset nhạy cảm.
-- Đặt `Referrer-Policy: no-referrer`.
-- Redact query/path token khỏi proxy, APM và application logs.
-- Sau khi xác minh token, đổi sang recovery session giới hạn rồi loại token khỏi URL bằng redirect an toàn.
-- Không đặt token trong fragment/query mà client gửi tiếp tới dịch vụ bên thứ ba.
+- Using HTTPS.
+- Loading no third-party scripts/analytics on sensitive reset pages.
+- Setting `Referrer-Policy: no-referrer`.
+- Redacting query/path tokens from proxy, APM, and application logs.
+- After verifying the token, exchanging it for a restricted recovery session and stripping the token from the URL via a safe redirect.
+- Never placing tokens in fragments/queries that clients forward to third-party services.
 
-### 7.5. Chống CSRF và replay
+### 7.5. Preventing CSRF and replay
 
-Recovery flow cần chống CSRF theo mô hình ứng dụng. Token reset chứng minh quyền sở hữu liên kết, nhưng không tự động bảo vệ mọi request tiếp theo. Dùng CSRF token/origin checks phù hợp, cookie `Secure`, `HttpOnly`, `SameSite` và kiểm tra method/content type.
+Recovery flows require CSRF protection suited to the application model. A reset token proves possession of the link, but does not automatically protect subsequent requests. Use appropriate CSRF tokens/origin checks, `Secure`, `HttpOnly`, `SameSite` cookies, and method/content-type validation.
 
-Không cho phép GET request thực hiện thay đổi password. Email scanner có thể tự mở link; GET chỉ nên hiển thị trang xác nhận hoặc khởi tạo bước không làm consume token. Hành động reset cuối cùng phải là POST có xác nhận rõ ràng.
+Never allow `GET` requests to execute password changes. Email scanners may automatically open links; `GET` should only display a confirmation page or initiate a step that does not consume the token. The final reset action must be an explicit `POST` confirmation.
 
-## 8. Xác minh người dùng và chống account enumeration
+## 8. User verification and preventing account enumeration
 
-### 8.1. Phản hồi yêu cầu reset phải chung
+### 8.1. Reset request responses must be generic
 
-Khi người dùng yêu cầu reset, response không nên tiết lộ account có tồn tại, có nằm trong incident cohort hay không.
+When a user requests a reset, the response should not reveal whether an account exists or whether it belongs to the incident cohort.
 
-Ví dụ:
-
-```text
-Nếu tài khoản đủ điều kiện, hướng dẫn sẽ được gửi qua
-kênh liên hệ đã đăng ký. Nếu không, hãy kiểm tra thông tin
-hoặc liên hệ bộ phận hỗ trợ.
-```
-
-Nội dung này là ví dụ. Cần giữ response code, body và hành vi đủ tương đồng giữa account tồn tại/không tồn tại trong phạm vi có thể, đồng thời tránh gửi thông báo lặp vô hạn.
-
-### 8.2. Xác minh recovery channel
-
-Kênh email/điện thoại phải được xem xét theo threat model:
-
-- Nếu email account có thể đã bị chiếm, email reset một mình không đủ bảo đảm.
-- Nếu MFA bị phishing hoặc thiết bị bị malware kiểm soát, không mặc định MFA hiện tại vẫn an toàn.
-- Recovery code nên được dùng một lần và có thể bị thu hồi.
-- Với privileged account, có thể cần xác minh ngoài băng hoặc quy trình hai người phê duyệt.
-
-### 8.3. Không dựa vào password cũ khi nó đã bị lộ
-
-Trong luồng đổi mật khẩu thông thường, nhập password hiện tại là biện pháp re-auth hữu ích. Trong incident buộc reset do password có thể bị lộ, password cũ không nên là bằng chứng duy nhất. Hãy dùng recovery proof độc lập và step-up phù hợp.
-
-### 8.4. Account không có recovery channel
-
-Không tạo mật khẩu tạm chung cho nhóm người dùng và không gửi password mới qua email/chat. Chuyển sang quy trình hỗ trợ danh tính có:
-
-- Kiểm tra bằng chứng phù hợp với loại tài khoản.
-- Xác nhận qua kênh liên hệ đã biết từ trước khi incident.
-- Audit người xử lý và lý do override.
-- Giới hạn thời gian/quyền của recovery context.
-- Quy trình escalation cho admin/privileged identity.
-
-Không thu thập quá mức giấy tờ hoặc dữ liệu nhạy cảm nếu không cần thiết cho mục tiêu xác minh.
-
-## 9. Password mới phải được lưu như thế nào?
-
-Sau khi recovery proof hợp lệ, password mới được xử lý theo policy password storage hiện hành.
-
-### 9.1. Hash bằng password KDF
-
-- Ưu tiên Argon2id khi môi trường và thư viện hỗ trợ phù hợp.
-- Dùng salt ngẫu nhiên riêng cho mỗi password.
-- Chọn memory/time/parallelism theo benchmark và security policy.
-- Lưu encoded hash có algorithm/version/parameters để có thể verify và nâng cấp.
-- Không mã hóa reversible password để có thể gửi lại cho người dùng.
-- Không log password, salt, hash output hoặc token.
-
-Nếu phải dùng bcrypt, scrypt hoặc PBKDF2 vì tương thích/tuân thủ, dùng cấu hình đã được security review và có lộ trình nâng cấp.
-
-### 9.2. Kiểm tra password yếu hoặc đã bị lộ
-
-Trong reset flow, có thể kiểm tra password mới với danh sách password phổ biến/bị lộ bằng phương thức bảo vệ quyền riêng tư phù hợp. Không gửi password plaintext tới dịch vụ bên ngoài nếu chưa có đánh giá dữ liệu và pháp lý.
-
-Khuyến khích passphrase dài, cho phép password manager và paste. Tránh quy tắc thành phần máy móc khiến người dùng chọn password dễ đoán. Không bắt buộc thay đổi định kỳ vô lý sau khi incident đã được xử lý, trừ khi policy/risk yêu cầu.
-
-### 9.3. Unicode và độ dài
-
-Giữ semantics nhất quán giữa đăng ký, login và reset:
-
-- Không âm thầm truncate input.
-- Giới hạn byte/code point hợp lý để chống DoS nhưng vẫn cho phép passphrase dài.
-- Nếu normalize Unicode, phải áp dụng cùng quy tắc ở mọi luồng và có kiểm thử tương thích.
-- Không trim hoặc biến đổi password theo cách bất ngờ.
-- Với bcrypt, xử lý rõ giới hạn input của implementation và tránh tạo hành vi khác nhau giữa reset và login.
-
-### 9.4. Không tái sử dụng credential cũ
-
-Sau reset, hash mới phải đại diện password mới. Không tái dùng encoded hash cũ, salt cũ hoặc password tạm được chia sẻ. Nếu dùng password history, chỉ lưu verifier phù hợp theo policy; không lưu plaintext lịch sử.
-
-## 10. Thu hồi session, refresh token và các credential khác
-
-Đổi password không tự động làm access token đã cấp mất hiệu lực. Cần xử lý toàn bộ đường truy cập có liên quan.
-
-### 10.1. Session cookie
-
-Khi buộc reset:
-
-- Revoke session server-side hoặc tăng `session_epoch`.
-- Xóa/đánh dấu session store record theo account/cohort.
-- Kiểm tra session trên mọi request nhạy cảm.
-- Đặt cookie hết hạn ở client nếu có thể, nhưng không dựa riêng vào cookie deletion.
-- Không để session cũ được khôi phục qua backup/cache stale.
-
-Nếu session là stateless JWT, cần chiến lược version/epoch, denylist hoặc thời hạn ngắn kết hợp refresh revocation. JWT đã ký không tự biến mất chỉ vì password hash đổi.
-
-### 10.2. Refresh token family
-
-Revoke refresh token family bị ảnh hưởng. Nếu token rotation được dùng, phát hiện reuse của token cũ và revoke cả family theo policy. Đảm bảo refresh endpoint kiểm tra credential/session epoch hoặc trạng thái revoke.
-
-### 10.3. Access token
-
-Nếu access token sống lâu và resource server không kiểm tra trạng thái tập trung, nó có thể tiếp tục hoạt động tới khi hết hạn. Đánh giá:
-
-- TTL hiện tại.
-- Có introspection hoặc revocation check không.
-- Có `credential_version`/`session_epoch` trong claim và được resource server enforce không.
-- Có thể thu hồi ngay ở mọi region hay không.
-
-Đừng tuyên bố “đã revoke toàn bộ” nếu chỉ xóa refresh token nhưng access token vẫn hợp lệ trong nhiều giờ.
-
-### 10.4. API key, personal access token và OAuth grant
-
-Credential stuffing hoặc database incident có thể ảnh hưởng token riêng biệt. Xác định token nào được lưu ở đâu, scope nào, owner nào và thời gian truy cập. Thu hồi/rotate các token có khả năng bị lộ; yêu cầu tích hợp tạo token mới qua luồng quản trị an toàn.
-
-Không hiển thị lại secret mới nhiều lần. Chỉ hiển thị một lần khi phát hành và hướng dẫn cập nhật secret trong hệ thống tiêu thụ.
-
-### 10.5. Service account và workload identity
-
-Service identity thường không thể tự đặt password qua email. Thực hiện rotation có phối hợp:
-
-1. Xác định service owner và dependency.
-2. Cấp secret/key/certificate mới trong secret manager hoặc workload identity provider.
-3. Cập nhật consumer và triển khai theo rollout.
-4. Xác minh traffic dùng credential mới.
-5. Thu hồi credential cũ.
-6. Theo dõi lỗi và có rollback có kiểm soát.
-
-Không reset một service account bằng mật khẩu tạm dùng chung; không để credential cũ và mới cùng tồn tại vô thời hạn.
-
-## 11. Thông báo người dùng trong incident
-
-Thông báo cần rõ hành động, thời hạn và kênh hỗ trợ, đồng thời không tiết lộ dữ liệu điều tra vượt mức cần thiết.
-
-### 11.1. Nội dung nên có
-
-- Vì sao người dùng cần hành động ở mức có thể công bố.
-- Việc cần làm: mở trang chính thức, xác minh và đặt password mới.
-- Session hoặc thiết bị có thể đã bị đăng xuất.
-- Hướng dẫn kiểm tra MFA/recovery method.
-- Kênh hỗ trợ chính thức và cách nhận diện phishing.
-- Điều tổ chức đã làm: chặn password cũ, thu hồi session/token trong phạm vi phù hợp.
-- Mốc thời gian nếu có deadline thực sự.
-
-### 11.2. Kênh thông báo
-
-Ưu tiên kênh đã xác minh và kênh thứ hai cho nhóm rủi ro cao. Không chỉ gửi email nếu chính email có thể đã bị chiếm. Có thể kết hợp banner sau đăng nhập bằng recovery context, thông báo trong ứng dụng, hotline đã công bố hoặc liên hệ quản trị tenant.
-
-### 11.3. Tránh tạo thêm phishing opportunity
-
-- Không yêu cầu người dùng reply email kèm password.
-- Không yêu cầu gửi MFA code, recovery code hoặc session cookie.
-- Không dùng link rút gọn hoặc domain gần giống domain chính thức.
-- Nêu domain chính thức để người dùng tự nhập nếu họ không tin link.
-- Nhắc rằng support không bao giờ cần password hoặc one-time code.
-
-### 11.4. Ví dụ thông báo
+Example:
 
 ```text
-Tiêu đề: Cần đặt lại mật khẩu để bảo vệ tài khoản
-
-Chúng tôi đang xử lý một sự cố liên quan đến thông tin xác thực
-và yêu cầu bạn đặt mật khẩu mới trước lần sử dụng tiếp theo.
-
-Hãy tự mở ứng dụng hoặc truy cập domain chính thức đã biết,
-sau đó làm theo hướng dẫn khôi phục tài khoản. Bạn có thể cần
-đăng nhập lại trên các thiết bị sau khi hoàn tất.
-
-Không gửi mật khẩu, mã MFA hoặc recovery code qua email hay chat.
-Nếu cần hỗ trợ, hãy dùng kênh hỗ trợ được công bố trong ứng dụng.
+If the account is eligible, instructions will be sent through
+the registered contact channel. Otherwise, check your details
+or contact support.
 ```
 
-Điều chỉnh câu chữ theo sự kiện đã được xác nhận. Không khẳng định password plaintext bị lộ nếu evidence chỉ cho thấy hash store bị truy cập.
+This text is an example. Keep response codes, bodies, and behavior sufficiently uniform between existing and non-existing accounts where feasible, while preventing unbounded notification flooding.
 
-## 12. Runbook ứng phó buộc reset
+### 8.2. Verifying recovery channels
 
-Một runbook giúp các nhóm thực hiện đúng thứ tự và tránh bỏ sót session/token.
+Email/phone channels must be evaluated against the threat model:
 
-### 12.1. Chuẩn bị
+- If the email account may have been compromised, email reset alone is insufficient assurance.
+- If MFA was phished or the device is malware-controlled, do not assume existing MFA remains safe.
+- Recovery codes should be single-use and revocable.
+- For privileged accounts, out-of-band verification or two-person approval may be necessary.
 
-1. Mở incident record và chỉ định incident commander.
-2. Xác nhận loại credential/dữ liệu bị ảnh hưởng.
-3. Ghi mốc thời gian compromise sớm nhất có thể.
-4. Xác định cohort và nguồn bằng chứng.
-5. Đánh giá severity, blast radius và nghĩa vụ thông báo.
-6. Chốt hành động: reset cohort nào, revoke gì, disable account nào.
-7. Xác nhận capacity cho reset traffic và KDF workload.
-8. Chuẩn bị support playbook và thông báo.
+### 8.3. Do not rely on old passwords when they are exposed
+
+In routine password change flows, entering the current password is a useful re-auth measure. In forced reset incidents where passwords may be exposed, the old password should not be the sole proof. Use independent recovery proofs and appropriate step-up checks.
+
+### 8.4. Accounts lacking a recovery channel
+
+Do not create shared temporary passwords for groups of users and do not send new passwords via email/chat. Route to an identity support process featuring:
+
+- Evidence checks appropriate to the account type.
+- Verification via a contact channel known prior to the incident.
+- Auditing of the handler and override reason.
+- Time/permission limits on the recovery context.
+- Escalation procedures for admin/privileged identities.
+
+Do not over-collect identity documents or sensitive data unnecessarily for verification goals.
+
+## 9. How should new passwords be stored?
+
+Once the recovery proof is valid, the new password is processed under current password storage policy.
+
+### 9.1. Hash using a password KDF
+
+- Prefer Argon2id where environments and libraries provide proper support.
+- Use a unique random salt for each password.
+- Select memory/time/parallelism based on benchmarks and security policy.
+- Store encoded hashes containing algorithm/version/parameters to enable verification and upgrades.
+- Never use reversible encryption so passwords can be sent back to users.
+- Never log passwords, salts, hash outputs, or tokens.
+
+If bcrypt, scrypt, or PBKDF2 must be used for compatibility/compliance, use a security-reviewed configuration with an upgrade path.
+
+### 9.2. Checking for weak or breached passwords
+
+During the reset flow, check new passwords against common/breached password lists using privacy-preserving methods. Do not send plaintext passwords to external services without a data and legal review.
+
+Encourage long passphrases and allow password managers and pasting. Avoid rigid composition rules that push users toward predictable passwords. Do not mandate arbitrary periodic rotations after an incident is resolved unless policy or risk requires it.
+
+### 9.3. Unicode and length
+
+Maintain consistent semantics across registration, login, and reset:
+
+- Do not silently truncate input.
+- Enforce reasonable byte/code-point limits for DoS defense while still permitting long passphrases.
+- If normalizing Unicode, apply identical rules across all flows and verify with compatibility tests.
+- Do not trim or transform passwords in unexpected ways.
+- For bcrypt, explicitly handle implementation input limits and avoid divergent behavior between reset and login.
+
+### 9.4. Do not reuse old credentials
+
+After reset, the new hash must represent the new password. Do not reuse old encoded hashes, old salts, or shared temporary passwords. If password history is enforced, store only appropriate verifiers per policy; never store plaintext history.
+
+## 10. Revoking sessions, refresh tokens, and other credentials
+
+Changing a password does not automatically invalidate already-issued access tokens. All related access paths must be addressed.
+
+### 10.1. Session cookies
+
+When forcing a reset:
+
+- Revoke server-side sessions or increment `session_epoch`.
+- Delete or flag session store records by account/cohort.
+- Check session validity on every sensitive request.
+- Expire client cookies where possible, but do not rely solely on cookie deletion.
+- Prevent stale backups or caches from restoring old sessions.
+
+If sessions are stateless JWTs, a version/epoch strategy, denylist, or short TTL combined with refresh revocation is needed. Signed JWTs do not disappear just because the password hash changed.
+
+### 10.2. Refresh token families
+
+Revoke affected refresh token families. When token rotation is used, detect reuse of old tokens and revoke the entire family per policy. Ensure the refresh endpoint checks credential/session epoch or revocation state.
+
+### 10.3. Access tokens
+
+If access tokens are long-lived and resource servers do not perform centralized state checks, they can continue working until expiration. Assess:
+
+- Current TTL.
+- Whether introspection or revocation checks exist.
+- Whether `credential_version`/`session_epoch` claims exist and are enforced by resource servers.
+- Whether immediate revocation across all regions is possible.
+
+Do not claim "everything is revoked" if only refresh tokens were deleted while access tokens remain valid for hours.
+
+### 10.4. API keys, personal access tokens, and OAuth grants
+
+Credential stuffing or database incidents can affect standalone tokens. Determine which tokens are stored where, their scopes, owners, and access windows. Revoke/rotate potentially exposed tokens; require integrations to generate new tokens through secure admin flows.
+
+Do not display new secrets repeatedly. Display once upon issuance and instruct updating secrets in consuming systems.
+
+### 10.5. Service accounts and workload identities
+
+Service identities generally cannot reset passwords via email. Execute a coordinated rotation:
+
+1. Identify service owners and dependencies.
+2. Issue new secrets/keys/certificates in the secret manager or workload identity provider.
+3. Update consumers and roll out changes.
+4. Verify traffic uses the new credentials.
+5. Revoke old credentials.
+6. Monitor for errors and maintain a controlled rollback plan.
+
+Do not reset a service account with a shared temporary password; do not leave old and new credentials active indefinitely.
+
+## 11. Notifying users during an incident
+
+Notifications must clearly state actions, deadlines, and support channels, while not disclosing investigation details beyond what is necessary.
+
+### 11.1. Content to include
+
+- Why users need to act, at a publishable level of detail.
+- Required steps: open the official site, verify identity, and set a new password.
+- That sessions or devices may have been signed out.
+- Guidance to review MFA/recovery methods.
+- Official support channels and how to recognize phishing.
+- Actions the organization has taken: blocking old passwords, revoking sessions/tokens within scope.
+- Deadlines if an actual cutoff applies.
+
+### 11.2. Notification channels
+
+Prefer verified channels, plus a secondary channel for high-risk groups. Do not rely solely on email if email itself may be compromised. Combine post-login banners within a recovery context, in-app notifications, published hotlines, or tenant administrator outreach.
+
+### 11.3. Avoiding creating phishing opportunities
+
+- Never ask users to reply to emails with passwords.
+- Never ask for MFA codes, recovery codes, or session cookies.
+- Do not use shortened links or lookalike domains.
+- State the official domain so users can type it themselves if they distrust links.
+- Remind users that support never needs passwords or one-time codes.
+
+### 11.4. Notification example
+
+```text
+Subject: Password reset required to protect your account
+
+We are addressing a credential-related security incident
+and require you to set a new password before your next use.
+
+Please open our app directly or navigate to our known official domain,
+then follow the account recovery instructions. You may need to
+sign in again on your devices after completing the reset.
+
+Never share your password, MFA codes, or recovery codes over email or chat.
+If you need assistance, use the support channels published inside the app.
+```
+
+Tailor the wording to confirmed facts. Do not state that plaintext passwords were exposed if evidence only shows the hash store was accessed.
+
+## 12. Forced reset response runbook
+
+A runbook helps teams execute steps in the right order and avoid missing sessions/tokens.
+
+### 12.1. Preparation
+
+1. Open an incident record and designate an incident commander.
+2. Confirm the type of credentials/data affected.
+3. Record the earliest plausible compromise timestamp.
+4. Define the cohort and evidence sources.
+5. Assess severity, blast radius, and notification obligations.
+6. Finalize actions: which cohorts to reset, what to revoke, which accounts to disable.
+7. Confirm capacity for reset traffic and KDF workloads.
+8. Prepare support playbooks and notifications.
 
 ### 12.2. Containment
 
-- Vá hoặc tắt endpoint/feature làm lộ credential.
-- Thu hồi quyền truy cập của attacker và containment hệ thống nguồn.
-- Đóng đường truy cập tới log/backup/database bị lộ.
-- Đánh dấu cohort `RESET_REQUIRED`.
-- Chặn login bằng password cũ cho cohort.
-- Revoke session, refresh token và credential khác theo phạm vi.
-- Bảo toàn evidence cần cho điều tra; tránh phá hủy log/bản sao pháp chứng.
+- Patch or disable the endpoint/feature leaking credentials.
+- Revoke attacker access and contain source systems.
+- Close access paths to exposed logs/backups/databases.
+- Flag the cohort as `RESET_REQUIRED`.
+- Block logins with old passwords for the cohort.
+- Revoke sessions, refresh tokens, and other credentials within scope.
+- Preserve evidence needed for investigation; avoid destroying logs or forensic copies.
 
 ### 12.3. Recovery
 
-- Mở recovery flow đã kiểm thử.
-- Rate limit request và giới hạn KDF concurrency.
-- Gửi thông báo theo cohort và mức độ ưu tiên.
-- Xác minh recovery proof và MFA/recovery channel.
-- Hash password mới theo policy.
-- Consume reset token atomic.
-- Cập nhật credential/session version.
-- Revoke token cũ và xác minh không còn đường refresh.
-- Theo dõi tỷ lệ hoàn tất, lỗi và account bị khóa ngoài ý muốn.
+- Open the tested recovery flow.
+- Rate limit requests and cap KDF concurrency.
+- Send notifications by cohort and priority.
+- Verify recovery proofs and MFA/recovery channels.
+- Hash new passwords per policy.
+- Consume reset tokens atomically.
+- Update credential/session versions.
+- Revoke old tokens and confirm no refresh path remains.
+- Monitor completion rates, errors, and unintended lockouts.
 
-### 12.4. Sau recovery
+### 12.4. Post-recovery
 
-- Xác nhận mọi account trong cohort đã reset hoặc có disposition được phê duyệt.
-- Điều tra account chưa hoàn tất và đường hỗ trợ.
-- Kiểm tra session/token còn hiệu lực.
-- Theo dõi credential stuffing, phishing và login anomaly sau incident.
-- Xác nhận backup/replica/exports không còn đường truy cập của attacker.
-- Hoàn thiện timeline, root cause, impact và corrective actions.
+- Confirm every account in the cohort has reset or has an approved disposition.
+- Investigate incomplete accounts and support channels.
+- Audit remaining active sessions/tokens.
+- Monitor for credential stuffing, phishing, and login anomalies post-incident.
+- Confirm backups/replicas/exports no longer retain attacker access paths.
+- Finalize timeline, root cause, impact, and corrective actions.
 
-## 13. Capacity và vận hành trong đợt reset diện rộng
+## 13. Capacity and operations during a broad reset wave
 
-Buộc reset hàng loạt có thể tạo burst đăng nhập, email, recovery token, DB write và password hashing. Một đợt reset thiếu chuẩn bị có thể khiến hệ thống tự gây outage.
+Mass forced resets can generate bursts in logins, emails, recovery tokens, DB writes, and password hashing. An unprepared reset wave can trigger a self-inflicted outage.
 
-### 13.1. Dự báo tải
+### 13.1. Load forecasting
 
-Ước lượng:
+Estimate:
 
-- Số account trong cohort.
-- Tỷ lệ người dùng hoàn tất trong 1 giờ/1 ngày.
-- Reset token issue/verify rate.
-- Hash mới mỗi giây.
-- Tỷ lệ retry, token expired và support-assisted recovery.
-- Tải MFA, email/SMS provider, DB, Redis và session store.
+- Number of accounts in the cohort.
+- Completion rate in the first hour / first day.
+- Reset token issuance/verification rate.
+- New hashes per second.
+- Retry, token expiration, and support-assisted recovery rates.
+- Load on MFA, email/SMS providers, DB, Redis, and session stores.
 
-Không giả định toàn bộ người dùng reset cùng lúc. Tuy vậy, cần kiểm tra burst khi thông báo được gửi đồng loạt hoặc khi người dùng quay lại đầu ngày làm việc.
+Do not assume all users reset simultaneously. Nevertheless, test for bursts when notifications go out in bulk or when users return at the start of the workday.
 
-### 13.2. Giới hạn KDF
+### 13.2. KDF limits
 
-Password hash mới phải dùng policy được duyệt. Đặt semaphore/bounded queue cho hash operations và rate limit recovery endpoint. Tách quota cho login bình thường, reset và admin-assisted recovery nếu cần, nhưng tổng budget phải tuân thủ RAM/CPU của instance.
+New password hashes must adhere to the approved policy. Place semaphores/bounded queues around hash operations and rate limit the recovery endpoint. Separate quotas for normal logins, resets, and admin-assisted recovery if needed, while keeping total budget within instance RAM/CPU limits.
 
-Không giảm work factor cho đợt reset chỉ để tăng throughput. Nếu capacity không đủ, phân đợt thông báo, mở rộng hạ tầng, dùng queue cho **email notification** và kiểm soát tốc độ recovery. Không đưa plaintext password vào queue.
+Do not reduce work factors for a reset wave just to boost throughput. If capacity is insufficient, batch notifications, scale infrastructure, queue **email notifications**, and throttle recovery pace. Never put plaintext passwords into queues.
 
-### 13.3. Idempotency và retry
+### 13.3. Idempotency and retries
 
-Người dùng có thể bấm link nhiều lần, refresh trang hoặc gửi lại request do mạng chập chờn. Dùng idempotency/state machine để:
+Users may click links multiple times, refresh pages, or resend requests over flaky networks. Use idempotency and state machines to:
 
-- Không consume token hai lần.
-- Không tạo nhiều password update cạnh tranh.
-- Không gửi vô hạn email/SMS.
-- Cho phép yêu cầu token mới khi token hết hạn.
-- Trả kết quả chung, không tiết lộ trạng thái account.
+- Prevent consuming a token twice.
+- Prevent competing password updates.
+- Prevent sending unbounded emails/SMS.
+- Allow requesting a new token when the previous one expires.
+- Return generic responses that do not disclose account state.
 
-### 13.4. Phân đợt và ưu tiên
+### 13.4. Batching and prioritization
 
-Có thể triển khai theo cohort/tenant/region, nhưng phải giữ một policy bảo mật nhất quán. Ưu tiên account admin/privileged hoặc account có dấu hiệu bị chiếm theo incident commander. Không để account rủi ro cao tiếp tục dùng password cũ chỉ vì muốn giảm tải support.
+Roll out by cohort, tenant, or region, while maintaining one consistent security policy. Prioritize admin/privileged accounts or accounts showing signs of compromise per the incident commander. Never let high-risk accounts keep using old passwords just to reduce support load.
 
-## 14. Audit, logging và telemetry
+## 14. Auditing, logging, and telemetry
 
-Audit cần đủ để tái dựng sự kiện mà không tạo thêm kho bí mật.
+Auditing must suffice to reconstruct events without creating another secret store.
 
-### 14.1. Event nên ghi
+### 14.1. Events to log
 
 - Incident/cohort reference.
-- Account ID nội bộ hoặc pseudonymous ID được kiểm soát.
-- Thời điểm đặt `RESET_REQUIRED`.
-- Session/refresh token revoke outcome.
-- Reset token issued/expired/consumed (không ghi token).
-- Recovery proof type và kết quả ở mức không tiết lộ secret.
+- Internal Account ID or controlled pseudonymous ID.
+- Timestamp when `RESET_REQUIRED` was set.
+- Session/refresh token revocation outcomes.
+- Reset token issued/expired/consumed (without logging the token).
+- Recovery proof type and result without leaking secrets.
 - Password hash update success/failure.
-- Credential/session version change.
-- Support/admin override và approver.
+- Credential/session version changes.
+- Support/admin overrides and approvers.
 
-### 14.2. Không ghi
+### 14.2. Never log
 
-- Password cũ hoặc mới.
-- Encoded password hash, salt hoặc pepper.
-- Reset URL đầy đủ hoặc reset token.
-- MFA code/recovery code.
-- Session cookie, access token hoặc refresh token.
-- Toàn bộ request body chứa credential.
+- Old or new passwords.
+- Encoded password hashes, salts, or peppers.
+- Full reset URLs or reset tokens.
+- MFA codes / recovery codes.
+- Session cookies, access tokens, or refresh tokens.
+- Full request bodies containing credentials.
 
-### 14.3. Metrics tổng hợp
+### 14.3. Aggregate metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `credential_reset_required_total` | Số account được đánh dấu theo cohort |
-| `credential_reset_completed_total` | Số reset hoàn tất |
-| `credential_reset_failed_total` | Lỗi recovery/reset |
-| `credential_reset_token_issued_total` | Số token phát hành |
-| `credential_reset_token_rejected_total` | Token sai/hết hạn/đã dùng |
-| `credential_session_revoked_total` | Session revoke outcomes |
-| `credential_refresh_revoked_total` | Refresh token family revoke outcomes |
-| `credential_reset_kdf_duration_seconds` | Thời gian hash password mới |
-| `credential_reset_queue_wait_seconds` | Thời gian chờ KDF admission |
+| `credential_reset_required_total` | Number of accounts flagged per cohort |
+| `credential_reset_completed_total` | Number of completed resets |
+| `credential_reset_failed_total` | Recovery/reset failures |
+| `credential_reset_token_issued_total` | Number of tokens issued |
+| `credential_reset_token_rejected_total` | Invalid/expired/consumed tokens |
+| `credential_session_revoked_total` | Session revocation outcomes |
+| `credential_refresh_revoked_total` | Refresh token family revocation outcomes |
+| `credential_reset_kdf_duration_seconds` | Duration to hash new passwords |
+| `credential_reset_queue_wait_seconds` | Wait time for KDF admission |
 
-Labels chỉ nên là cohort type, operation, outcome, region hoặc profile ID hữu hạn. Không gắn email, username, account ID, token hoặc hash làm metric label.
+Labels should only be bounded values such as cohort type, operation, outcome, region, or profile ID. Never attach emails, usernames, account IDs, tokens, or hashes as metric labels.
 
-## 15. Kiểm soát quyền và phê duyệt
+## 15. Access control and approvals
 
-Buộc reset là hành động có ảnh hưởng lớn. Quyền kích hoạt phải được giới hạn và audit.
+Forcing resets is a high-impact action. Triggering permissions must be restricted and audited.
 
-### 15.1. Phân quyền
+### 15.1. Separation of duties
 
-- Incident commander quyết định phạm vi và thời điểm theo policy.
-- Security engineer thực hiện containment và cấu hình.
-- Identity/platform owner kiểm tra state, token và session semantics.
-- Support xử lý recovery khó nhưng không được xem password.
-- Legal/privacy/comms tham gia khi cần thông báo hoặc nghĩa vụ pháp lý.
+- Incident commander decides scope and timing per policy.
+- Security engineer executes containment and configuration.
+- Identity/platform owner verifies state, token, and session semantics.
+- Support handles difficult recoveries without viewing passwords.
+- Legal/privacy/comms engage when notifications or legal obligations apply.
 
-### 15.2. Hai người phê duyệt
+### 15.2. Two-person approval
 
-Với reset toàn tenant, privileged identities hoặc hành động diện rộng, cân nhắc approval hai người. Approval cần xác nhận:
+For tenant-wide resets, privileged identities, or broad actions, consider two-person approval. Approvals should verify:
 
 - Cohort query/version.
-- Số lượng account dự kiến.
-- Tác động login/session/API.
-- Recovery channel đã sẵn sàng.
-- Capacity và support readiness.
+- Expected account count.
+- Login/session/API impact.
+- Recovery channel readiness.
+- Capacity and support readiness.
 - Rollback/exception plan.
 
-Không để một tài khoản support có thể tự ý bỏ `RESET_REQUIRED` cho chính mình hoặc một nhóm admin mà không có audit.
+Do not allow a single support account to unilaterally clear `RESET_REQUIRED` for itself or a group of admins without auditing.
 
 ### 15.3. Break-glass
 
-Break-glass account phải có cách recovery riêng, được lưu giữ an toàn, theo dõi chặt và kiểm thử định kỳ. Khi incident ảnh hưởng cả identity provider hoặc recovery channel, phải bảo đảm còn một đường quản trị độc lập đã được phê duyệt.
+Break-glass accounts must have dedicated recovery paths, be stored securely, monitored closely, and tested periodically. When an incident impacts the identity provider or recovery channel itself, ensure an independent approved administrative path remains available.
 
-## 16. Rollback và xử lý ngoại lệ
+## 16. Rollback and exception handling
 
-Một khi password cũ có khả năng bị lộ, không nên rollback bằng cách cho phép password cũ đăng nhập trở lại chỉ để giảm support load.
+Once old passwords are potentially exposed, do not roll back by allowing old passwords to log in again just to reduce support load.
 
-### 16.1. Rollback kỹ thuật
+### 16.1. Technical rollback
 
-Nếu recovery flow mới lỗi:
+If a new recovery flow fails:
 
-- Tắt rollout mới hoặc quay về phiên bản code tương thích.
-- Giữ trạng thái `RESET_REQUIRED` cho cohort.
-- Khôi phục recovery flow đã được kiểm thử.
-- Không xóa reset marker hoặc mở lại password cũ.
-- Kiểm tra token đã phát hành và trạng thái consume để tránh replay.
+- Disable the new rollout or revert to a compatible code version.
+- Keep the `RESET_REQUIRED` state for the cohort.
+- Restore the tested recovery flow.
+- Do not clear reset markers or re-enable old passwords.
+- Check issued tokens and consumption states to prevent replay.
 
-### 16.2. Account bị đánh dấu nhầm
+### 16.2. Accounts flagged in error
 
-Nếu phát hiện cohort query sai:
+If a cohort query error is discovered:
 
-1. Dừng mở rộng cohort.
-2. Xác định chính xác account bị ảnh hưởng nhầm.
-3. Đánh giá xem password/session của họ có thực sự an toàn không.
-4. Có phê duyệt trước khi gỡ reset-required.
-5. Thông báo minh bạch và hỗ trợ người dùng nếu họ đã bị đăng xuất.
-6. Ghi lại nguyên nhân và biện pháp ngăn tái diễn.
+1. Stop expanding the cohort.
+2. Precisely identify mistakenly affected accounts.
+3. Verify whether their passwords/sessions are genuinely safe.
+4. Obtain approval before clearing reset-required.
+5. Communicate transparently and assist users who were signed out.
+6. Document root cause and preventive measures.
 
-Không gỡ cờ hàng loạt bằng một câu lệnh không có điều kiện hoặc audit.
+Never bulk-clear flags with an unconditioned or unaudited command.
 
-### 16.3. Người dùng không hoàn tất reset
+### 16.3. Users who do not complete reset
 
-Theo incident policy, account có thể tiếp tục bị chặn password login cho tới khi hoàn tất. Có thể gửi nhắc nhở qua kênh đã xác minh, nhưng không kéo dài token cũ vô hạn. Account quan trọng cần escalation tới owner/support.
+Under incident policy, accounts may remain blocked from password login until reset completion. Reminders can be sent via verified channels, but do not extend old tokens indefinitely. Important accounts require escalation to owners/support.
 
-## 17. Các sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Chỉ đổi password mà không revoke session | Attacker giữ session cũ | Tăng epoch/revoke session và refresh token |
-| Reset mọi account từ một alert yếu | Gián đoạn diện rộng và mất niềm tin | Dựa trên evidence và cohort |
-| Chỉ reset account đã báo cáo sự cố | Bỏ sót các account khác trong blast radius | Truy vấn cohort theo nguồn dữ liệu và thời gian |
-| Dùng password cũ làm bằng chứng reset | Attacker biết password cũng có thể reset | Recovery proof độc lập |
-| Gửi password tạm qua email | Email bị chiếm có thể chiếm tiếp account | Link/token one-time; người dùng tự đặt password |
-| Token reset sống quá lâu | Tăng cửa sổ replay | TTL theo policy và one-time atomic consume |
-| Log đầy đủ reset URL | Token trở thành secret bị lộ trong log | Redact query/path và referrer |
-| GET link lập tức đổi password | Email scanner có thể consume token | GET chỉ hiển thị; POST xác nhận |
-| Chỉ xóa cookie ở trình duyệt | Session server-side vẫn còn | Revoke server-side/epoch |
-| Chỉ revoke refresh token | Access token cũ có thể còn hiệu lực | Xem xét access token TTL/introspection/epoch |
-| Hash lại encoded hash cũ | Tạo credential sai semantics | Hash password mới sau proof hợp lệ |
-| Giảm KDF cost khi reset hàng loạt | Làm yếu password storage | Capacity plan, admission và phân đợt |
-| Dùng cùng một pool không giới hạn | Reset traffic làm nghẽn login | Bounded pool và quota theo workload |
-| Gửi thông báo trước khi chặn password cũ | Có cửa sổ tiếp tục đăng nhập | Đánh dấu/chặn và revoke trước khi thông báo |
-| Chỉ gửi email tới mailbox có thể bị chiếm | Attacker kiểm soát recovery | Step-up/out-of-band phù hợp |
-| Bỏ qua service account | Workload credential vẫn bị lộ | Rotation theo owner/dependency |
+| Changing passwords without revoking sessions | Attackers retain old sessions | Increment epoch / revoke sessions and refresh tokens |
+| Resetting all accounts on a weak alert | Widespread disruption and loss of trust | Base decisions on evidence and cohorts |
+| Resetting only the account that reported the incident | Misses other accounts in the blast radius | Query cohorts by data source and time window |
+| Using old password as proof for reset | Attackers who know the password can also reset | Use independent recovery proofs |
+| Sending temporary passwords via email | Compromised email leads to account takeover | One-time links/tokens; users set their own passwords |
+| Reset tokens valid too long | Expands replay window | Policy-defined TTL and atomic one-time consumption |
+| Logging full reset URLs | Tokens become exposed secrets in logs | Redact query/path and referrer |
+| `GET` link immediately changes password | Email scanners can consume tokens | `GET` only displays; `POST` confirms |
+| Deleting browser cookies only | Server-side sessions remain valid | Server-side / epoch revocation |
+| Revoking refresh tokens only | Old access tokens may stay valid | Address access token TTL / introspection / epoch |
+| Re-hashing old encoded hashes | Produces credentials with wrong semantics | Hash new password after valid proof |
+| Reducing KDF cost during mass resets | Weakens password storage | Capacity planning, admission control, and batching |
+| Sharing one unbounded pool | Reset traffic starves logins | Bounded pools and per-workload quotas |
+| Notifying before blocking old passwords | Leaves a window for continued logins | Flag/block and revoke before notifying |
+| Emailing only a potentially compromised mailbox | Attacker controls recovery | Appropriate step-up / out-of-band checks |
+| Ignoring service accounts | Workload credentials remain exposed | Rotate per owner/dependency |
 
-## 18. Ví dụ tình huống
+## 18. Scenario examples
 
-### Tình huống A: Database hash bị exfiltrate
+### Scenario A: Database hashes exfiltrated
 
-Điều tra xác nhận attacker tải một bản sao bảng credential. Bảng chứa Argon2id và một phần bcrypt/PBKDF2 legacy.
+Investigation confirms an attacker downloaded a copy of the credentials table. The table contains Argon2id and some legacy bcrypt/PBKDF2 hashes.
 
-**Cách xử lý:**
+**Handling:**
 
-1. Xác định snapshot, thời điểm và account cohort.
-2. Phân loại hash theo scheme/profile và kiểm tra pepper exposure.
-3. Đánh giá password strength/reuse và khả năng cracking.
-4. Incident commander quyết định phạm vi buộc reset; ưu tiên record yếu hoặc account privileged theo policy.
-5. Chặn password login cho cohort đã chọn và revoke session/token theo risk.
-6. Mở recovery flow, hash password mới theo policy hiện tại.
-7. Theo dõi completion, login anomalies và credential stuffing.
+1. Identify the snapshot, timestamp, and account cohort.
+2. Classify hashes by scheme/profile and check pepper exposure.
+3. Assess password strength/reuse and cracking feasibility.
+4. Incident commander decides forced reset scope; prioritize weak records or privileged accounts per policy.
+5. Block password login for the selected cohort and revoke sessions/tokens per risk.
+6. Open recovery flow, hashing new passwords per current policy.
+7. Monitor completion, login anomalies, and credential stuffing.
 
-Không kết luận tất cả hash đã bị crack; cũng không kết luận Argon2id khiến incident vô hại.
+Do not conclude all hashes were cracked; nor conclude Argon2id makes the incident harmless.
 
-### Tình huống B: Password plaintext xuất hiện trong log
+### Scenario B: Plaintext passwords appear in logs
 
-Một lỗi debug ghi password vào log stream có quyền truy cập rộng. Log đã được replicate sang hệ thống phân tích.
+A debug bug wrote passwords to a log stream with broad access. Logs were replicated to an analytics system.
 
-**Cách xử lý:** Tắt logging lỗi, hạn chế truy cập và bảo toàn evidence; tìm cohort theo request/account reference trong log mà không xuất password thêm lần nữa; buộc reset account bị ảnh hưởng; thu hồi session/token; xóa hoặc xử lý bản sao log theo retention/legal hold policy.
+**Handling:** Disable the buggy logging, restrict access, and preserve evidence; identify the cohort via request/account references in logs without exporting passwords again; force reset affected accounts; revoke sessions/tokens; purge or handle log copies per retention/legal hold policy.
 
-### Tình huống C: Credential stuffing có đăng nhập thành công
+### Scenario C: Credential stuffing with successful logins
 
-Một nhóm account đăng nhập thành công từ nguồn tự động, có hành vi tạo API token và đổi recovery email.
+A group of accounts logged in successfully from automated sources, exhibiting API token creation and recovery email changes.
 
-**Cách xử lý:** Revoke session và token, khóa các hành động nhạy cảm, khôi phục recovery channel sau xác minh, buộc reset account bị chiếm và điều tra token/API key được tạo. Không chỉ gửi email yêu cầu đổi password.
+**Handling:** Revoke sessions and tokens, lock sensitive actions, restore recovery channels after verification, force reset compromised accounts, and investigate created tokens/API keys. Do not merely send an email asking users to change passwords.
 
-### Tình huống D: Phishing lấy password và session
+### Scenario D: Phishing steals passwords and sessions
 
-Người dùng nhập password vào trang giả và có thể đã bị lấy cookie/session.
+Users entered passwords into a fake site and may have had cookies/sessions captured.
 
-**Cách xử lý:** Revoke session ngay, buộc reset password, kiểm tra MFA method/recovery method, thu hồi refresh token và token tích hợp có dấu hiệu bị truy cập. Hướng dẫn kiểm tra thiết bị và cảnh báo phishing.
+**Handling:** Revoke sessions immediately, force password resets, check MFA/recovery methods, and revoke refresh tokens and integration tokens showing signs of access. Advise device checks and phishing alerts.
 
-### Tình huống E: Reset campaign gây quá tải
+### Scenario E: Reset campaign causes overload
 
-Thông báo tới hàng trăm nghìn người dùng cùng lúc. Email provider, Redis và Argon2id worker pool đều có backlog.
+Notifications went out to hundreds of thousands of users simultaneously. Email providers, Redis, and Argon2id worker pools all backlogged.
 
-**Cách xử lý:** Bounded queue cho notification, rate limit yêu cầu reset, admission control cho KDF, phân đợt theo cohort và scale hạ tầng theo benchmark. Giữ password cũ bị chặn cho cohort đã đánh dấu; không hạ cost để giảm backlog.
+**Handling:** Bounded queues for notifications, rate limit reset requests, admission control for KDF, batch by cohort, and scale infrastructure per benchmarks. Keep old passwords blocked for flagged cohorts; do not lower costs to clear the backlog.
 
-### Tình huống F: Email reset bị chiếm
+### Scenario F: Reset email compromised
 
-Attacker kiểm soát mailbox của một người dùng và có thể lấy link reset.
+An attacker controls a user's mailbox and can intercept reset links.
 
-**Cách xử lý:** Không xem email là bằng chứng đủ trong mọi tình huống. Dùng step-up/recovery method độc lập, kiểm tra thay đổi mailbox gần đây, revoke session và escalation hỗ trợ danh tính nếu có dấu hiệu mailbox compromise.
+**Handling:** Do not treat email as sufficient proof in all situations. Use independent step-up/recovery methods, check recent mailbox changes, revoke sessions, and escalate to identity support if signs of mailbox compromise exist.
 
-### Tình huống G: Token reset bị mở bởi email scanner
+### Scenario G: Reset token opened by email scanner
 
-Một hệ thống bảo vệ email tự truy cập URL trước người dùng.
+An email security gateway fetches URLs automatically before the user clicks them.
 
-**Cách xử lý:** GET không consume token và không đổi password. Chỉ POST sau hành động xác nhận của người dùng mới thực hiện reset; token vẫn phải one-time và atomic.
+**Handling:** `GET` does not consume the token and does not change the password. Only a `POST` after explicit user confirmation executes the reset; tokens remain one-time and atomic.
 
-### Tình huống H: Access JWT tiếp tục hoạt động
+### Scenario H: Access JWTs continue working
 
-Nhóm vận hành đã xóa refresh token nhưng access JWT có TTL dài và resource server không introspect.
+Operations deleted refresh tokens, but access JWTs have long TTLs and resource servers do not introspect.
 
-**Cách xử lý:** Đánh giá khả năng revoke bằng epoch/version hoặc denylist, giảm TTL cho tương lai và xác định thời điểm token cũ hết hiệu lực. Báo cáo incident phải nói rõ giới hạn revoke nếu chưa thể vô hiệu hóa ngay.
+**Handling:** Evaluate revocation via epoch/version or denylist, shorten TTLs for the future, and determine when old tokens expire. The incident report must explicitly state revocation limits if immediate invalidation is not possible.
 
-### Tình huống I: Admin bị đánh dấu reset nhưng không có recovery channel
+### Scenario I: Admin flagged for reset without recovery channel
 
-Admin account thuộc cohort bị ảnh hưởng và mailbox công ty cũng nằm trong incident.
+An admin account is in the affected cohort and corporate mailboxes are also part of the incident.
 
-**Cách xử lý:** Dùng quy trình xác minh ngoài băng, hai người phê duyệt, thiết bị quản trị tin cậy hoặc break-glass đã được chuẩn bị. Giữ account bị chặn cho tới khi proof đủ mạnh.
+**Handling:** Use out-of-band verification, two-person approval, trusted admin devices, or pre-prepared break-glass accounts. Keep the account blocked until proof is sufficiently strong.
 
-### Tình huống J: Service account dùng chung secret
+### Scenario J: Service accounts share a secret
 
-Nhiều workload dùng chung một password/API key bị lộ trong backup.
+Multiple workloads share one password/API key exposed in a backup.
 
-**Cách xử lý:** Lập dependency map, xác định owner, cấp credential riêng mới cho từng workload, rollout consumer, quan sát traffic và revoke secret cũ. Sau incident, loại bỏ shared secret và chuyển sang workload identity khi phù hợp.
+**Handling:** Map dependencies, identify owners, issue distinct new credentials per workload, roll out consumers, observe traffic, and revoke the old secret. Post-incident, eliminate shared secrets and migrate to workload identity where appropriate.
 
-## 19. Ma trận kiểm thử recovery
+## 19. Recovery testing matrix
 
-| Test | Mục tiêu | Kết quả mong đợi |
+| Test | Objective | Expected result |
 | --- | --- | --- |
-| Account `RESET_REQUIRED` đăng nhập password | Chặn password cũ | Không cấp session ứng dụng |
-| Account không nằm cohort | Không ảnh hưởng ngoài phạm vi | Luồng bình thường theo policy |
-| Reset token hợp lệ | Hoàn tất recovery | Hash mới lưu thành công |
-| Token hết hạn | Chặn replay | Yêu cầu token mới |
-| Token đã consume | Chặn dùng lại | Không có lần reset thứ hai |
-| Hai request consume đồng thời | Atomicity | Chỉ một request thành công |
-| Token sai account/purpose | Chống substitution | Từ chối |
-| Token credential version cũ | Chống stale proof | Từ chối hoặc yêu cầu proof mới |
-| Email scanner GET | Không làm reset | Token chưa consume |
-| CSRF/origin sai | Bảo vệ recovery action | Request bị từ chối |
-| Account không tồn tại | Anti-enumeration | Response chung |
-| Rate limit reset | Chống abuse | Bounded traffic và audit |
-| KDF quá tải | Admission control | Reject/queue bounded, không fallback yếu |
-| Password mới yếu/bị lộ | Enforce policy | Yêu cầu password khác |
-| Hash update lỗi | Transaction correctness | Không clear reset-required |
-| Session cũ | Thu hồi quyền | Session không còn truy cập |
-| Refresh token cũ | Chặn refresh | Token family bị revoke |
-| Access JWT cũ | Kiểm tra giới hạn revoke | Epoch/introspection/TTL được enforce |
-| API key bị ảnh hưởng | Credential rotation | Key cũ không còn hiệu lực |
-| Service identity | Rotation workload | Consumer chuyển sang credential mới |
-| Audit/telemetry | Bảo vệ bí mật | Không log password/hash/token/URL |
-| Rollback recovery service | Duy trì containment | Password cũ vẫn bị chặn |
+| `RESET_REQUIRED` account password login | Block old password | No application session issued |
+| Account outside cohort | No out-of-scope impact | Normal flow per policy |
+| Valid reset token | Complete recovery | New hash saved successfully |
+| Expired token | Block replay | Require new token |
+| Consumed token | Block reuse | No second reset occurs |
+| Two concurrent consume requests | Atomicity | Only one request succeeds |
+| Wrong account/purpose token | Prevent substitution | Rejected |
+| Token with old credential version | Prevent stale proof | Rejected or new proof required |
+| Email scanner `GET` | Does not execute reset | Token remains unconsumed |
+| Invalid CSRF/origin | Protect recovery action | Request rejected |
+| Non-existent account | Anti-enumeration | Generic response |
+| Reset rate limit | Anti-abuse | Bounded traffic and audit |
+| KDF overload | Admission control | Bounded reject/queue, no weak fallback |
+| Weak/breached new password | Enforce policy | Require different password |
+| Hash update error | Transaction correctness | Do not clear reset-required |
+| Old session | Revoke access | Session no longer grants access |
+| Old refresh token | Block refresh | Token family revoked |
+| Old access JWT | Verify revocation limits | Epoch/introspection/TTL enforced |
+| Affected API key | Credential rotation | Old key no longer valid |
+| Service identity | Workload rotation | Consumers switch to new credentials |
+| Audit/telemetry | Protect secrets | No passwords/hashes/tokens/URLs logged |
+| Rollback recovery service | Maintain containment | Old passwords remain blocked |
 
-## 20. Checklist vận hành
+## 20. Operational checklist
 
-- [ ] Incident có owner/incident commander và severity rõ ràng.
-- [ ] Đã xác định loại dữ liệu credential bị lộ và thời điểm compromise sớm nhất.
-- [ ] Cohort được xác định bằng tiêu chí có thể tái lập và có audit.
-- [ ] Quyết định reset có căn cứ và đã được phê duyệt theo policy.
-- [ ] Đã đánh dấu `RESET_REQUIRED` ở backend trước khi gửi thông báo.
-- [ ] Password login bị chặn nhưng recovery flow vẫn truy cập được.
-- [ ] Session và refresh token được revoke theo blast radius.
-- [ ] Access token, API key, OAuth grant và service credential đã được đánh giá riêng.
-- [ ] Recovery token ngẫu nhiên, TTL hữu hạn, one-time và consume atomic.
-- [ ] Token không bị lộ qua log, analytics, referrer hoặc email tooling.
-- [ ] GET không thực hiện reset; POST có CSRF/origin protection.
-- [ ] Recovery proof độc lập với password cũ khi password có thể đã lộ.
-- [ ] Anti-enumeration và rate limit được kiểm tra.
-- [ ] Password mới được hash theo policy KDF hiện hành.
-- [ ] Không có password tạm, password plaintext trong queue hoặc log.
-- [ ] KDF capacity, bounded queue và reset campaign được kiểm thử.
-- [ ] Admin/service identity có quy trình riêng.
-- [ ] Support có hướng dẫn xác minh và escalation; không yêu cầu secret.
-- [ ] Metrics/audit đủ để theo dõi completion nhưng không chứa bí mật.
-- [ ] Rollback không mở lại password cũ hoặc session đã revoke.
-- [ ] Account chưa hoàn tất reset có disposition rõ ràng.
-- [ ] Incident report ghi impact, timeline, root cause và corrective actions.
+- [ ] Incident has clear owner/incident commander and severity.
+- [ ] Type of exposed credential data and earliest compromise time identified.
+- [ ] Cohort defined using reproducible, auditable criteria.
+- [ ] Reset decision justified and approved per policy.
+- [ ] `RESET_REQUIRED` flagged in backend before sending notifications.
+- [ ] Password login blocked while recovery flow remains accessible.
+- [ ] Sessions and refresh tokens revoked per blast radius.
+- [ ] Access tokens, API keys, OAuth grants, and service credentials evaluated separately.
+- [ ] Recovery tokens random, finite-TTL, one-time, and atomically consumed.
+- [ ] Tokens not exposed via logs, analytics, referrer, or email tooling.
+- [ ] `GET` does not execute resets; `POST` has CSRF/origin protection.
+- [ ] Recovery proof independent of old password when passwords may be exposed.
+- [ ] Anti-enumeration and rate limiting verified.
+- [ ] New passwords hashed per current KDF policy.
+- [ ] No temporary passwords or plaintext passwords in queues or logs.
+- [ ] KDF capacity, bounded queues, and reset campaign tested.
+- [ ] Admin/service identities have separate procedures.
+- [ ] Support has verification and escalation guides; never asks for secrets.
+- [ ] Metrics/audits sufficient to track completion without containing secrets.
+- [ ] Rollback does not reopen old passwords or revoked sessions.
+- [ ] Accounts not completing reset have clear disposition.
+- [ ] Incident report records impact, timeline, root cause, and corrective actions.
 
-**Kết luận:** **Buộc reset mật khẩu** là một quyết định ứng phó dựa trên bằng chứng và phạm vi ảnh hưởng. Quy trình hiệu quả phải xác định cohort chính xác, chặn password cũ, xác minh recovery an toàn, lưu password mới bằng KDF phù hợp và thu hồi session/token đã cấp. Với sự cố lộ hash, cần đánh giá thuật toán, tham số, salt, pepper và password reuse thay vì chỉ nhìn tên KDF. Kết hợp runbook, rate limit, capacity planning, audit an toàn và truyền thông rõ ràng giúp khôi phục tài khoản mà không tạo thêm đường chiếm quyền trong lúc xử lý incident.
+**Conclusion:** A **forced password reset** is a response decision grounded in evidence and impact scope. An effective process accurately defines the cohort, blocks old passwords, verifies recovery securely, stores new passwords with an appropriate KDF, and revokes issued sessions/tokens. For hash exposure incidents, evaluate algorithms, parameters, salts, peppers, and password reuse rather than looking solely at the KDF name. Combining runbooks, rate limits, capacity planning, safe auditing, and clear communication restores accounts without creating new takeover paths during incident handling.

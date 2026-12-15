@@ -1,23 +1,23 @@
-# Tính tự chứa và giới hạn của mô hình không lưu trạng thái
+# Self-Containment and Limitations of the Stateless Model
 
-## 1. Vì sao JWT thường được gọi là “self-contained” và “stateless”?
+## 1. Why Is JWT Often Called "Self-Contained" and "Stateless"?
 
-Trong một hệ thống có nhiều API hoặc nhiều máy chủ xử lý yêu cầu, mỗi yêu cầu cần được gắn với một chủ thể và một tập quyền phù hợp. Một cách làm truyền thống là cấp **session ID** cho client; mỗi lần client gửi yêu cầu, máy chủ tra cứu bản ghi phiên để biết ai đang đăng nhập và phiên còn hoạt động hay không.
+In a system with multiple APIs or multiple servers processing requests, each request needs to be associated with an appropriate subject and permission set. A traditional approach is issuing a **session ID** to the client; each time the client sends a request, the server looks up the session record to know who is logged in and whether the session is still active.
 
-Một cách khác là dùng **JWT tự chứa (self-contained JWT)**. Token mang các claims cần thiết, được issuer bảo vệ bằng chữ ký/MAC hoặc mã hóa. Nếu verifier có sẵn khóa và chính sách tin cậy, nó có thể kiểm tra token ngay tại chỗ mà không phải tra cứu bản ghi phiên trung tâm ở mỗi yêu cầu.
+Another approach is using a **self-contained JWT**. The token carries the necessary claims, protected by the issuer via signature/MAC or encryption. If the verifier already has trusted keys and policies, it can validate the token locally without looking up a central session record on every request.
 
-Điều này thường được mô tả là xác minh *stateless* — không cần đọc trạng thái phiên chia sẻ cho từng yêu cầu. Tuy nhiên, hai khái niệm cần được phân biệt:
+This is often described as *stateless* validation — no need to read shared session state for every request. However, two concepts must be distinguished:
 
-- **Self-contained** mô tả token mang theo thông tin/claims để bên nhận diễn giải sau khi xác minh.
-- **Stateless validation** mô tả cách verifier kiểm tra token mà không phải tra cứu trạng thái phiên/token trong một kho trung tâm cho từng yêu cầu.
+- **Self-contained** describes a token carrying information/claims for the recipient to interpret after verification.
+- **Stateless validation** describes how the verifier checks the token without looking up session/token state in a central store on every request.
 
-JWT có thể hỗ trợ xác minh không cần tra cứu phiên, nhưng **không biến toàn bộ hệ thống thành stateless**. Quản lý khóa, thu hồi token, trạng thái tài khoản, quyền thay đổi, chống phát lại, giới hạn tốc độ và dữ liệu nghiệp vụ vẫn có thể cần trạng thái.
+JWT can support validation without session lookups, yet **does not turn the entire system stateless**. Key management, token revocation, account status, changing permissions, replay protection, rate limiting, and business data may still require state.
 
-Nội dung thuộc phạm vi **Security - JSON Web Token (JWT)** theo hướng bảo mật tổng quát, không phụ thuộc ngôn ngữ lập trình hay framework.
+This content falls under the **Security - JSON Web Token (JWT)** domain from a general security perspective, independent of programming languages or frameworks.
 
-## 2. JWT tự chứa những gì?
+## 2. What Does a JWT Self-Contain?
 
-JWT được định nghĩa trong [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519) là một cách biểu diễn tập claims JSON dưới dạng token. Ví dụ payload:
+JWT is defined in [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519) as a way to represent a JSON claims set as a token. Example payload:
 
 ```json
 {
@@ -32,122 +32,122 @@ JWT được định nghĩa trong [RFC 7519](https://www.rfc-editor.org/rfc/rfc7
 }
 ```
 
-Ý nghĩa các trường minh họa:
+Meaning of the illustrative fields:
 
-- `iss`: issuer — bên phát hành được khẳng định.
-- `sub`: subject — chủ thể mà claims đề cập.
-- `aud`: audience — bên nhận dự kiến.
-- `iat`: thời điểm phát hành.
-- `nbf`: thời điểm bắt đầu hiệu lực.
-- `exp`: thời điểm hết hạn.
-- `jti`: định danh của JWT.
-- `scope`: claim theo hợp đồng ứng dụng hoặc hồ sơ token; không phải registered claim bắt buộc của JWT cốt lõi.
+- `iss`: issuer — asserted issuing party.
+- `sub`: subject — subject referred to by the claims.
+- `aud`: audience — intended recipient.
+- `iat`: issuance time.
+- `nbf`: validity start time.
+- `exp`: expiration time.
+- `jti`: JWT identifier.
+- `scope`: claim per application contract or token profile; not a mandatory core JWT registered claim.
 
-Các thời điểm `iat`, `nbf`, `exp` dùng kiểu **NumericDate**, thường được biểu diễn bằng số giây tính từ Unix epoch. Ví dụ trên có khoảng thời gian từ `iat` đến `exp` là 15 phút.
+The `iat`, `nbf`, and `exp` times use the **NumericDate** type, typically represented as seconds since the Unix epoch. The example above has a span from `iat` to `exp` of 15 minutes.
 
-Với JWT dạng JWS compact, token thường có ba phần:
+With a compact JWS-formatted JWT, the token typically has three parts:
 
 ```text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Chữ ký/MAC cho phép verifier kiểm tra tính toàn vẹn và nguồn gốc theo khóa đã được tin cậy. Base64url chỉ là cách biểu diễn dữ liệu, **không phải mã hóa bí mật**; payload JWS thường có thể đọc được bởi bất kỳ ai sở hữu token. JWE có thể bảo vệ tính bí mật của nội dung, nhưng không tự giải quyết những giới hạn về trạng thái và thu hồi được trình bày bên dưới.
+The signature/MAC enables the verifier to verify integrity and origin according to a trusted key. Base64url is only a data representation method, **not confidential encryption**; a JWS payload can generally be read by anyone holding the token. JWE can protect content confidentiality, yet does not by itself resolve the state and revocation limitations presented below.
 
-### 2.1. Vì sao claims tự chứa giúp xác minh cục bộ?
+### 2.1. Why Do Self-Contained Claims Help Local Verification?
 
-Giả sử API đơn hàng đã có:
+Suppose the orders API already has:
 
-- Cấu hình issuer được tin cậy.
-- Tập khóa xác minh phù hợp với issuer.
-- Danh sách thuật toán được phép.
-- Chính sách audience, thời gian và claims bắt buộc.
-- Quy tắc ủy quyền đối với thao tác và tài nguyên.
+- Configured trusted issuers.
+- Verification key set matching the issuer.
+- List of allowed algorithms.
+- Audience, time, and required claims policies.
+- Authorization rules for operations and resources.
 
-Khi nhận JWT, API có thể xác minh chữ ký, kiểm tra `iss`, `aud`, `exp`, `nbf` và các claims cần thiết ngay tại API. Nếu tất cả điều kiện đạt, API có thể sử dụng claims như đầu vào cho quyết định truy cập mà không phải hỏi dịch vụ danh tính về bản ghi phiên ở mỗi lần gọi.
+Upon receiving a JWT, the API can verify the signature and check `iss`, `aud`, `exp`, `nbf`, and required claims right at the API. If all conditions pass, the API can use the claims as inputs to access decisions without querying the identity service for a session record on every call.
 
 ```mermaid
 sequenceDiagram
     participant I as Issuer
     participant C as Client
     participant A as API / Verifier
-    I-->>C: JWT đã ký, có claims
-    C->>A: Yêu cầu + JWT
-    A->>A: Xác minh chữ ký bằng khóa tin cậy
-    A->>A: Kiểm tra issuer, audience, thời gian, claims
-    A->>A: Áp dụng chính sách cục bộ
-    A-->>C: Chấp nhận hoặc từ chối
+    I-->>C: Signed JWT with claims
+    C->>A: Request + JWT
+    A->>A: Verify signature using trusted key
+    A->>A: Check issuer, audience, time, claims
+    A->>A: Apply local policy
+    A-->>C: Accept or reject
 ```
 
-Luồng này loại bỏ một lần tra cứu phiên trung tâm **trong đường xử lý xác minh token**. Nó không loại bỏ việc API đọc dữ liệu đơn hàng, kiểm tra quyền trên tài nguyên hoặc ghi nhận hoạt động nghiệp vụ.
+This flow eliminates a central session lookup **in the token validation path**. It does not eliminate the API reading order data, checking resource permissions, or recording business activity.
 
-### 2.2. So sánh với session ID hoặc reference token
+### 2.2. Comparison with Session ID or Reference Token
 
-| Đặc điểm | JWT tự chứa | Session ID / reference token |
+| Characteristic | Self-contained JWT | Session ID / reference token |
 | --- | --- | --- |
-| Thông tin cần để kiểm tra | Claims trong token, khóa và chính sách tin cậy | Giá trị tham chiếu và bản ghi trạng thái phía máy chủ |
-| Mỗi yêu cầu | Có thể xác minh cục bộ | Thường cần tra cứu hoặc cache trạng thái |
-| Cập nhật quyền | Claims đã phát hành có thể cũ | Bản ghi có thể cập nhật tại nguồn quản lý |
-| Thu hồi trước hạn | Cần cơ chế bổ sung | Có thể vô hiệu hóa bản ghi tham chiếu |
-| Phụ thuộc trung tâm | Có thể giảm trong đường xác minh | Thường phụ thuộc kho phiên/token hoặc dịch vụ introspection |
-| Độ mới dữ liệu | Phụ thuộc thời điểm phát hành và kiểm tra bổ sung | Phụ thuộc dữ liệu tra cứu và chính sách cache |
+| Info needed to check | Claims in token, keys, and trust policy | Reference value and server-side state record |
+| Per request | Can verify locally | Usually requires lookup or state cache |
+| Permission updates | Issued claims can become stale | Record can be updated at the managing source |
+| Early revocation | Requires additional mechanism | Can invalidate the reference record |
+| Central dependency | Can be reduced in the verification path | Usually depends on session/token store or introspection service |
+| Data freshness | Depends on issuance time and extra checks | Depends on looked-up data and caching policy |
 
-JWT phù hợp khi cần chuyển claims có thể xác minh giữa nhiều bên đã thiết lập quan hệ tin cậy. Session ID hoặc reference token phù hợp khi hệ thống cần quản lý trạng thái tập trung và muốn các quyết định dựa trên bản ghi hiện tại. Có thể kết hợp hai cách trong cùng kiến trúc.
+JWT is suitable when verifiable claims need to be transferred across multiple parties with established trust relationships. Session IDs or reference tokens are suitable when the system needs centralized state management and wants decisions based on current records. Both approaches can be combined in the same architecture.
 
-## 3. “Stateless” thực sự có nghĩa gì?
+## 3. What Does "Stateless" Actually Mean?
 
-Một hệ thống được gọi là stateless trong ngữ cảnh xác minh JWT thường có nghĩa **verifier không cần truy vấn trạng thái phiên hoặc token dùng chung trong mọi yêu cầu**. Mỗi yêu cầu mang token; verifier xác minh token bằng thông tin tin cậy đã có và quyết định dựa trên claims cùng chính sách.
+A system called stateless in the context of JWT validation usually means **the verifier does not need to query shared session or token state on every request**. Each request carries the token; the verifier validates the token using existing trust info and decides based on claims plus policy.
 
-Nó không có nghĩa:
+It does not mean:
 
-- Không có trạng thái ở bất kỳ thành phần nào.
-- Không cần lưu hoặc phân phối khóa.
-- Không cần biết tài khoản còn hoạt động hay không.
-- Quyền trong token tự cập nhật khi quản trị viên đổi quyền.
-- Token bị lộ có thể tự mất hiệu lực.
-- Người dùng đăng xuất thì mọi token đã cấp tự động bị thu hồi.
-- Không cần kho dữ liệu, cache, nhật ký, bộ đếm hoặc trạng thái nghiệp vụ.
+- No state exists in any component.
+- No need to store or distribute keys.
+- No need to know whether an account is still active.
+- Permissions in the token update automatically when an administrator changes permissions.
+- A leaked token can invalidate itself.
+- When a user logs out, all issued tokens are automatically revoked.
+- No data stores, caches, logs, counters, or business state are needed.
 
-### 3.1. Những trạng thái vẫn tồn tại
+### 3.1. States That Still Exist
 
-| Thành phần | Trạng thái có thể vẫn cần quản lý |
+| Component | State that may still need management |
 | --- | --- |
-| Issuer | Khóa ký, lịch sử phát hành, phiên đăng nhập, refresh token, chính sách cấp quyền |
-| Verifier | Khóa công khai đã cache, chính sách issuer/audience, denylist hoặc cache trạng thái nếu dùng |
-| Quản lý danh tính | Trạng thái tài khoản, phương thức xác thực, khóa tài khoản, quyền hiện tại |
-| API nghiệp vụ | Quyền trên từng tài nguyên, dữ liệu đơn hàng, giao dịch, giới hạn sử dụng |
-| Vận hành | Nhật ký bảo mật, cảnh báo, rate limit, theo dõi sự kiện bất thường |
+| Issuer | Signing keys, issuance history, login sessions, refresh tokens, grant policies |
+| Verifier | Cached public keys, issuer/audience policies, denylist or status cache if used |
+| Identity management | Account status, authentication methods, account locks, current permissions |
+| Business API | Per-resource permissions, order data, transactions, usage limits |
+| Operations | Security logs, alerts, rate limits, anomaly tracking |
 
-Do đó, phát biểu chính xác hơn là: **JWT có thể giúp xác minh token theo cách không cần tra cứu phiên tập trung ở mỗi yêu cầu**, chứ không phải “JWT làm cho toàn bộ hệ thống không có trạng thái”.
+Therefore, a more accurate statement is: **JWT can help validate tokens without requiring a central session lookup on every request**, rather than "JWT makes the entire system stateless."
 
-### 3.2. Stateless không đồng nghĩa không cần giao tiếp mạng
+### 3.2. Stateless Does Not Mean No Network Communication
 
-Verifier vẫn có thể cần:
+The verifier may still need to:
 
-- Lấy hoặc làm mới tập khóa công khai từ nguồn phân phối đáng tin cậy.
-- Tra cứu trạng thái thu hồi khi yêu cầu nghiệp vụ cần hiệu lực tức thì.
-- Kiểm tra tài khoản hoặc quyền hiện tại.
-- Truy cập dữ liệu nghiệp vụ để xác định chủ thể có quyền trên tài nguyên hay không.
+- Fetch or refresh public key sets from a trusted distribution source.
+- Query revocation status when business requirements demand immediate effect.
+- Check current account or permission status.
+- Access business data to determine whether the subject has permissions on the resource.
 
-Khác biệt nằm ở chỗ **những lần tra cứu này không nhất thiết phải xảy ra trong mọi yêu cầu xác minh JWT**. Kiến trúc có thể lựa chọn cache, đồng bộ sự kiện hoặc kiểm tra tập trung tùy yêu cầu.
+The difference is that **these lookups do not necessarily have to occur on every JWT verification request**. The architecture can choose caching, event synchronization, or centralized checks depending on requirements.
 
-## 4. Lợi ích của xác minh JWT không cần tra cứu phiên trung tâm
+## 4. Benefits of JWT Verification Without Central Session Lookup
 
-### 4.1. Giảm phụ thuộc vào một dịch vụ trạng thái dùng chung
+### 4.1. Reducing Dependency on a Shared State Service
 
-Khi mỗi API phải hỏi một dịch vụ phiên cho mọi yêu cầu, dịch vụ ấy có thể trở thành điểm phụ thuộc về khả năng sẵn sàng. Nếu JWT được xác minh cục bộ, API có thể tiếp tục xác minh token trong phạm vi khóa và chính sách đã cache, kể cả khi dịch vụ danh tính tạm thời không phục vụ yêu cầu tra cứu phiên.
+When every API must query a session service on every request, that service can become an availability bottleneck. If JWT is verified locally, the API can continue validating tokens within the bounds of cached keys and policies even if the identity service is temporarily unavailable for session lookup requests.
 
-Điều này chỉ đúng khi API vẫn có đủ thông tin tin cậy và **chính sách cho phép xử lý offline**. Nếu nguồn khóa đã hết thời hạn tin cậy, khóa bị thu hồi, hoặc hệ thống bắt buộc kiểm tra trạng thái hiện tại mà không thể làm được, API phải xử lý theo chính sách an toàn, thường là từ chối.
+This holds true only when the API still has sufficient trust information and **policy permits offline processing**. If the key source's trust lifetime has expired, a key is revoked, or the system mandates a current status check that cannot be performed, the API must follow a safe policy, typically rejecting.
 
-### 4.2. Hỗ trợ nhiều API và nhiều instance
+### 4.2. Supporting Multiple APIs and Multiple Instances
 
-Trong kiến trúc có nhiều API, mỗi verifier có thể kiểm tra JWT bằng khóa công khai và cấu hình chung. Không cần đồng bộ một bản ghi session giữa tất cả instance chỉ để xác minh chữ ký.
+In an architecture with multiple APIs, each verifier can verify JWTs using public keys and shared configuration. There is no need to synchronize a session record across all instances just to verify signatures.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
-    I["Issuer<br/>Ký JWT bằng khóa riêng"] --> C["Client"]
-    I -.-> K["Nguồn khóa tin cậy<br/>Khóa công khai / metadata"]
+    I["Issuer<br/>Signs JWT with private key"] --> C["Client"]
+    I -.-> K["Trusted key source<br/>Public keys / metadata"]
     C --> A1["orders-api<br/>Verifier"]
     C --> A2["profile-api<br/>Verifier"]
     C --> A3["reports-api<br/>Verifier"]
@@ -156,244 +156,244 @@ flowchart TD
     K -.-> A3
 ```
 
-Mỗi API vẫn phải kiểm tra audience và chính sách riêng. Việc cùng tin một issuer không có nghĩa mọi API phải chấp nhận cùng một token.
+Each API must still check its own audience and policy. Trusting the same issuer does not mean every API should accept the same token.
 
-### 4.3. Giảm độ trễ tra cứu trong đường xác minh
+### 4.3. Reducing Lookup Latency in the Verification Path
 
-Nếu không phải gọi dịch vụ introspection hoặc kho phiên cho từng yêu cầu, hệ thống có thể giảm một lượt mạng và giảm tải lên dịch vụ trạng thái. Lợi ích thực tế phụ thuộc kích thước token, chi phí xác minh mật mã, số lần tra cứu bổ sung và cách quản lý khóa.
+Without having to call an introspection service or session store on every request, the system can eliminate a network round-trip and reduce load on the state service. Actual gains depend on token size, cryptographic verification cost, additional lookups, and key management.
 
-### 4.4. Tách issuer khỏi các API tiêu thụ token
+### 4.4. Decoupling the Issuer from Token-Consuming APIs
 
-Issuer có thể phát hành token và công bố khóa xác minh; các API tiêu thụ token có thể xác minh độc lập. Điều này hỗ trợ phân tách trách nhiệm giữa nơi phát hành danh tính/quyền và nơi cung cấp tài nguyên.
+The issuer can issue tokens and publish verification keys; token-consuming APIs can verify independently. This supports separation of responsibilities between where identity/permissions are issued and where resources are served.
 
-Tuy nhiên, việc phân tách chỉ an toàn khi các API thiết lập đúng quan hệ tin cậy, xác minh đúng audience, thuật toán, loại token và claims. **Chia sẻ khóa hoặc chia sẻ issuer không thay thế chính sách riêng cho từng API.**
+However, decoupling is safe only when APIs establish proper trust relationships and verify audience, algorithms, token type, and claims. **Sharing keys or sharing an issuer does not replace per-API policies.**
 
-## 5. Giới hạn 1 — Thu hồi token trước khi hết hạn
+## 5. Limitation 1 — Token Revocation Before Expiration
 
-### 5.1. Vì sao JWT khó thu hồi tức thì nếu chỉ xác minh cục bộ?
+### 5.1. Why Is Immediate JWT Revocation Hard with Local-Only Verification?
 
-Giả sử issuer phát hành JWT có thời hạn 30 phút. Sau 5 phút, người dùng báo token bị đánh cắp. Nếu verifier chỉ:
+Suppose the issuer issues a JWT with a 30-minute lifetime. After 5 minutes, the user reports the token stolen. If the verifier only:
 
-1. Xác minh chữ ký.
-2. Kiểm tra issuer và audience.
-3. Kiểm tra `exp`.
+1. Verifies the signature.
+2. Checks issuer and audience.
+3. Checks `exp`.
 
-thì token vẫn có thể vượt qua những phép kiểm tra ấy trong 25 phút còn lại. Việc issuer biết token đã bị lộ **không tự truyền sự kiện đó vào JWT đã phát hành**.
+then the token can continue passing those checks for the remaining 25 minutes. The issuer learning that the token was leaked **does not automatically propagate that event into the already-issued JWT**.
 
-JWT không có cơ chế thu hồi tức thì chung được nhúng sẵn trong chuỗi. Claim `jti` chỉ là định danh token; nó không tự tạo ra nơi lưu danh sách thu hồi hoặc khiến verifier biết một token đã bị vô hiệu hóa.
+JWT has no universal immediate revocation mechanism embedded in the string. The `jti` claim is merely a token identifier; it does not create storage for a revocation list or inform verifiers that a token has been invalidated.
 
-### 5.2. Các cách xử lý
+### 5.2. Mitigation Approaches
 
-| Cách làm | Cơ chế | Đánh đổi |
+| Approach | Mechanism | Trade-offs |
 | --- | --- | --- |
-| **Access token sống ngắn** | Giảm khoảng thời gian token cũ có thể được sử dụng | Không thu hồi ngay; token vẫn có thể dùng đến khi hết hạn |
-| **Denylist theo `jti` hoặc dấu vết token** | Verifier kiểm tra token có nằm trong danh sách bị chặn không | Phải lưu trạng thái và tra cứu; cần đồng bộ giữa các verifier |
-| **Introspection** | Hỏi authorization server về trạng thái hiện tại | Tăng phụ thuộc mạng, độ trễ và yêu cầu khả dụng |
-| **Kiểm tra trạng thái phiên/tài khoản** | Đối chiếu với nguồn trạng thái có thẩm quyền | Không còn hoàn toàn offline; phải xác định tần suất và chính sách cache |
-| **Ngừng tin khóa ký** | Từ chối token được ký bằng khóa bị loại | Có thể ảnh hưởng nhiều token hợp lệ cùng khóa; cần quản lý chuyển khóa |
+| **Short-lived access tokens** | Shrinks the window an old token remains usable | Does not revoke immediately; token remains usable until expiration |
+| **Denylist by `jti` or token fingerprint** | Verifier checks whether token is in the blocked list | Must store state and query it; requires synchronization across verifiers |
+| **Introspection** | Queries authorization server for current status | Increases network dependency, latency, and availability requirements |
+| **Session/account status check** | Checks against an authoritative status source | No longer purely offline; must define frequency and caching policy |
+| **Distrusting the signing key** | Rejects tokens signed with the removed key | Can impact many valid tokens sharing the key; requires key transition management |
 
-Nếu dùng denylist, verifier phải có cách nhận biết token. Có thể dùng `jti` cùng issuer hoặc một định danh khác đã được thiết kế an toàn. **Chỉ thêm `jti` vào payload mà không có nơi lưu và kiểm tra danh sách thì không có tác dụng thu hồi.**
+If using a denylist, the verifier must have a way to identify the token. `jti` together with the issuer or another securely designed identifier can be used. **Merely adding `jti` to the payload without storing and checking the list provides no revocation effect.**
 
-### 5.3. Chọn độ dài thời hạn theo rủi ro
+### 5.3. Choosing Lifetime Length Based on Risk
 
-Thời hạn ngắn giúp thu hẹp cửa sổ rủi ro nhưng làm tăng nhu cầu cấp mới token. Thời hạn dài giảm tần suất làm mới nhưng kéo dài thời gian token bị lộ có thể được dùng.
+Short lifetimes narrow the risk window but increase token renewal demand. Long lifetimes reduce refresh frequency but extend how long a leaked token can be used.
 
-Không có một TTL phù hợp cho mọi hệ thống. Cần cân nhắc:
+There is no single TTL suitable for every system. Consider:
 
-- Độ nhạy cảm của tài nguyên và thao tác.
-- Khả năng bảo vệ nơi lưu token ở client.
-- Yêu cầu thu hồi và tốc độ phản ánh thay đổi quyền.
-- Khả năng sẵn sàng của issuer và quy trình làm mới.
-- Rủi ro gián đoạn khi token hết hạn mà client không xin được token mới.
+- Sensitivity of resources and operations.
+- Ability to protect client-side token storage.
+- Revocation requirements and speed of reflecting permission changes.
+- Availability of the issuer and refresh flow.
+- Disruption risk if a token expires and the client cannot obtain a new one.
 
-## 6. Giới hạn 2 — Claims có thể cũ so với trạng thái hiện tại
+## 6. Limitation 2 — Claims Can Be Stale Compared to Current State
 
-### 6.1. JWT là ảnh chụp tại thời điểm phát hành
+### 6.1. A JWT Is a Snapshot at Issuance Time
 
-Một claim quyền trong JWT phản ánh điều issuer đã đưa vào token lúc phát hành. Nó không tự thay đổi khi:
+A permission claim in a JWT reflects what the issuer put into the token when issuing it. It does not automatically change when:
 
-- Quản trị viên gỡ quyền của người dùng.
-- Tài khoản bị khóa hoặc xóa.
-- Người dùng rời khỏi tổ chức.
-- Quan hệ sở hữu tài nguyên thay đổi.
-- Một giao dịch hoặc trạng thái nghiệp vụ bị cập nhật.
+- An administrator removes a user's permissions.
+- An account is locked or deleted.
+- A user leaves an organization.
+- Resource ownership changes.
+- A transaction or business state is updated.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Sự kiện | Điều JWT đang thể hiện |
+| Time | Event | What the JWT still indicates |
 | --- | --- | --- |
-| 09:00 | Issuer cấp token có `scope: "orders:read"` | Claims phản ánh quyền tại thời điểm cấp |
-| 09:05 | Quản trị viên gỡ quyền đọc đơn hàng | JWT cũ vẫn chứa `orders:read` |
-| 09:06 | Client trình token cũ | Chữ ký và thời gian có thể vẫn hợp lệ |
+| 09:00 | Issuer issues token with `scope: "orders:read"` | Claims reflect permissions at issuance time |
+| 09:05 | Administrator removes read-orders permission | Old JWT still contains `orders:read` |
+| 09:06 | Client presents old token | Signature and time may still be valid |
 
-Nếu API chỉ dựa vào claims đã ký, nó có thể tiếp tục cho phép yêu cầu đến khi token hết hạn. Nếu yêu cầu nghiệp vụ là quyền bị gỡ phải có hiệu lực ngay, API phải tham khảo trạng thái hiện tại hoặc một cơ chế đồng bộ phù hợp.
+If the API relies solely on signed claims, it may continue permitting requests until the token expires. If business requirements dictate that revoked permissions take effect immediately, the API must consult current status or an appropriate synchronization mechanism.
 
-### 6.2. Phân biệt quyền tĩnh và quyền động
+### 6.2. Distinguishing Static vs. Dynamic Permissions
 
-- **Quyền tương đối ổn định:** có thể phù hợp để đưa vào JWT thời hạn ngắn hoặc vừa phải, nếu chấp nhận một khoảng trễ khi quyền thay đổi.
-- **Quyền thay đổi thường xuyên hoặc cần hiệu lực tức thì:** nên cân nhắc tra cứu chính sách/trạng thái tại thời điểm sử dụng, dùng token tham chiếu, hoặc kết hợp JWT với kiểm tra bổ sung.
-- **Quyền theo tài nguyên cụ thể:** thường cần kiểm tra dữ liệu nghiệp vụ. Claim `orders:read` không tự chứng minh người dùng được xem mọi đơn hàng.
+- **Relatively stable permissions:** may be suitable to place in a short- or moderate-lived JWT, if a delay when permissions change is acceptable.
+- **Frequently changing permissions or immediate enforcement:** consider querying current policy/status at usage time, using reference tokens, or combining JWT with additional checks.
+- **Resource-specific permissions:** usually require checking business data. The claim `orders:read` does not prove a user is permitted to view every order.
 
-Một kiến trúc có thể đưa các quyền nền tảng vào JWT nhưng vẫn kiểm tra quan hệ sở hữu, trạng thái tài nguyên và điều kiện nghiệp vụ tại API.
+An architecture can put baseline permissions into the JWT while still checking ownership relationships, resource status, and business conditions at the API.
 
-## 7. Giới hạn 3 — Quản lý khóa và phân phối tin cậy
+## 7. Limitation 3 — Key Management and Trust Distribution
 
-Xác minh JWT không cần tra cứu phiên vẫn cần verifier có khóa xác minh đáng tin cậy. Với chữ ký bất đối xứng, issuer giữ khóa riêng để ký và phân phối khóa công khai cho verifier. Các verifier có thể lấy tập khóa từ một nguồn đã được xác thực và cache theo chính sách.
+JWT verification without session lookups still requires the verifier to have trusted verification keys. With asymmetric signatures, the issuer keeps the private key for signing and distributes the public key to verifiers. Verifiers can retrieve the key set from an authenticated source and cache it per policy.
 
-### 7.1. Cache khóa có giới hạn tin cậy
+### 7.1. Key Caches Have Trust Bounds
 
-Nếu verifier cache khóa công khai, nó cần biết:
+If a verifier caches public keys, it needs to know:
 
-- Cache lấy từ issuer/nguồn nào và được xác thực ra sao.
-- Thời hạn cache và cách làm mới.
-- Xử lý `kid` không tìm thấy như thế nào.
-- Xử lý khóa mới khi issuer luân chuyển khóa ra sao.
-- Cách ngừng tin khóa cũ hoặc khóa bị lộ.
+- Which issuer/source the cache comes from and how it is authenticated.
+- Cache lifetime and refresh strategy.
+- How to handle an unfound `kid`.
+- How to handle new keys when the issuer rotates keys.
+- How to stop trusting old or compromised keys.
 
-Header `kid` chỉ là gợi ý chọn khóa. Verifier phải chọn trong tập khóa đã thiết lập tin cậy, không lấy khóa tùy ý từ URL hoặc dữ liệu do token điều khiển.
+The `kid` header is only a key-selection hint. The verifier must select from keys within the established trust set, never fetching keys arbitrarily from URLs or token-controlled data.
 
-### 7.2. Luân chuyển khóa
+### 7.2. Key Rotation
 
-Một quy trình luân chuyển thông thường có thể:
+A typical rotation process might:
 
-1. Công bố khóa công khai mới qua nguồn tin cậy.
-2. Chờ verifier nhận hoặc cập nhật khóa mới theo quy trình.
-3. Issuer bắt đầu ký token mới bằng khóa mới.
-4. Duy trì khóa cũ trong khoảng cần thiết để xác minh token cũ còn hiệu lực.
-5. Ngừng tin khóa cũ khi không còn cần, hoặc sớm hơn nếu có sự cố.
+1. Publish the new public key via a trusted source.
+2. Wait for verifiers to fetch or update the new key per procedure.
+3. Issuer begins signing new tokens with the new key.
+4. Retain the old key for the period needed to verify old tokens still in their validity window.
+5. Stop trusting the old key when no longer needed, or sooner during an incident.
 
-Nếu khóa riêng bị lộ, kẻ tấn công có thể tạo JWT có chữ ký trông hợp lệ. Khi đó chỉ dựa vào `exp` là chưa đủ; cần xử lý sự cố, ngừng tin khóa bị lộ, đánh giá token liên quan và cấp lại credential theo chính sách.
+If a private key is compromised, an attacker can create JWTs with valid-looking signatures. In that case, relying only on `exp` is insufficient; incident response, distrusting the compromised key, assessing affected tokens, and re-issuing credentials per policy are required.
 
-### 7.3. Nguồn khóa tạm thời không sẵn sàng
+### 7.3. Key Source Temporarily Unavailable
 
-Một verifier có thể tiếp tục dùng khóa đã cache nếu chính sách cho phép và khóa còn trong thời gian tin cậy. Nếu gặp `kid` mới mà không thể lấy khóa, verifier không nên tự bỏ qua chữ ký hoặc tin một khóa chưa xác thực. Cách xử lý phụ thuộc chính sách khả dụng và bảo mật; mặc định an toàn là từ chối khi không có đủ bằng chứng.
+A verifier can continue using cached keys if policy permits and the keys remain within their trust window. If encountering a new `kid` without being able to fetch the key, the verifier must not bypass signature checking or trust an unverified key. Handling depends on availability and security policy; the safe default is rejecting when lacking sufficient proof.
 
-## 8. Giới hạn 4 — Phát lại token và chiếm đoạt bearer credential
+## 8. Limitation 4 — Token Replay and Bearer Credential Theft
 
-JWT có chữ ký hợp lệ không ngăn người khác sao chép token rồi gửi lại. Với **bearer token**, ai có được chuỗi token thường có thể sử dụng token trong phạm vi và thời hạn được cấp.
+A JWT with a valid signature does not prevent someone from copying the token and resending it. With a **bearer token**, whoever obtains the token string can generally use it within the granted scope and lifetime.
 
-Các biện pháp giảm thiểu:
+Mitigations:
 
-- Truyền token qua HTTPS/TLS.
-- Không ghi token nguyên văn vào log, URL hoặc dữ liệu phân tích.
-- Lưu token ở nơi phù hợp với mô hình đe dọa và hạn chế quyền truy cập.
-- Dùng thời hạn ngắn và quyền tối thiểu.
-- Cân nhắc sender-constrained token khi cần chứng minh bên trình kiểm soát khóa hoặc kênh liên quan.
-- Với thao tác nhạy cảm, cân nhắc nonce, idempotency key hoặc cơ chế chống phát lại phù hợp với giao thức và nghiệp vụ.
+- Transmit tokens over HTTPS/TLS.
+- Do not log raw tokens or place them in URLs or analytics data.
+- Store tokens in locations suited to the threat model and restrict access.
+- Use short lifetimes and least privilege.
+- Consider sender-constrained tokens when needing proof that the presenter controls an associated key or channel.
+- For sensitive operations, consider nonces, idempotency keys, or anti-replay mechanisms suited to the protocol and business logic.
 
-Claim `jti` chỉ cung cấp một định danh. Nó không tự bảo đảm token chỉ dùng được một lần. Muốn chống phát lại theo `jti`, hệ thống phải lưu dấu đã sử dụng và kiểm tra nó, tức là đưa trạng thái trở lại luồng xử lý.
+The `jti` claim provides only an identifier. It does not guarantee a token can be used only once. To prevent replay via `jti`, the system must store used markers and check them, thereby bringing state back into the processing flow.
 
-## 9. Giới hạn 5 — Kích thước token và chi phí truyền
+## 9. Limitation 5 — Token Size and Transmission Cost
 
-Vì JWT mang claims, token có thể lớn khi chứa nhiều thuộc tính, danh sách quyền hoặc metadata. Token thường được gửi trong mỗi yêu cầu, nên kích thước có thể ảnh hưởng:
+Because a JWT carries claims, the token can grow large when containing many attributes, permission lists, or metadata. Tokens are typically sent on every request, so size can affect:
 
-- Dung lượng header HTTP và giới hạn của proxy/gateway/server.
-- Băng thông và chi phí truyền lặp lại.
-- Bộ nhớ, log và hệ thống quan sát.
-- Khả năng bị từ chối do giới hạn kích thước đầu vào.
-- Nguy cơ vô tình đưa quá nhiều dữ liệu cá nhân vào nhiều thành phần trung gian.
+- HTTP header capacity and limits of proxies/gateways/servers.
+- Bandwidth and repeated transmission overhead.
+- Memory, logs, and observability systems.
+- Risk of rejection due to input size limits.
+- Risk of inadvertently exposing excessive personal data across many intermediary components.
 
-Không nên biến JWT thành nơi lưu toàn bộ hồ sơ người dùng hoặc danh sách quyền quá lớn. Chỉ đưa claims cần thiết cho mục đích và audience cụ thể. Dữ liệu lớn hoặc thay đổi thường xuyên nên được truy vấn từ nguồn có thẩm quyền.
+Do not turn JWT into storage for an entire user profile or an oversized list of permissions. Include only claims necessary for the specific purpose and audience. Large or frequently changing data should be queried from an authoritative source.
 
-## 10. Giới hạn 6 — Quyền riêng tư và khả năng đọc claims
+## 10. Limitation 6 — Privacy and Claim Readability
 
-Với JWS compact, header và payload thường có thể được giải mã mà không cần khóa. Chữ ký bảo vệ tính toàn vẹn chứ không che giấu nội dung. Vì vậy:
+With compact JWS, the header and payload can generally be decoded without a key. The signature protects integrity, not secrecy of content. Therefore:
 
-- Không đưa mật khẩu, khóa bí mật hoặc credential khác vào payload.
-- Hạn chế thông tin cá nhân và dữ liệu nghiệp vụ nhạy cảm.
-- Không coi Base64url là mã hóa.
-- Dùng JWE nếu thực sự cần bảo vệ tính bí mật nội dung và có mô hình quản lý khóa phù hợp.
-- Dù dùng JWE, vẫn phải bảo vệ token khỏi bị đánh cắp và kiểm tra quyền sử dụng.
+- Do not put passwords, secret keys, or other credentials into the payload.
+- Minimize personal information and sensitive business data.
+- Do not treat Base64url as encryption.
+- Use JWE if content confidentiality is genuinely needed and an appropriate key management model exists.
+- Even when using JWE, still protect the token against theft and verify usage rights.
 
-Token được mã hóa không tự trở thành token có thể thu hồi, không tự chứng minh người cầm token là subject và không tự đảm bảo claims còn mới.
+An encrypted token does not automatically become revocable, does not prove the holder is the subject, and does not ensure claims are fresh.
 
-## 11. Giới hạn 7 — Audience, phạm vi và nhầm lẫn giữa các loại token
+## 11. Limitation 7 — Audience, Scope, and Confusion Between Token Types
 
-Một JWT tự chứa claims không có nghĩa mọi API đều nên chấp nhận nó. Mỗi verifier phải kiểm tra:
+A JWT carrying self-contained claims does not mean every API should accept it. Each verifier must check:
 
-- Issuer có nằm trong tập nguồn tin cậy không?
-- Audience có bao gồm chính API nhận không?
-- Token có đúng loại và đúng mục đích không?
-- Thuật toán và khóa có đúng chính sách không?
-- Claims bắt buộc, thời gian và scope có đạt không?
+- Is the issuer in the trusted source set?
+- Does the audience include the receiving API itself?
+- Is the token of the right type and for the right purpose?
+- Do the algorithm and key comply with policy?
+- Do required claims, time, and scope pass?
 
-Một access token dành cho `orders-api` không tự nhiên dùng được ở `payments-api`. Một ID token dành cho client theo OpenID Connect cũng không mặc nhiên là access token cho resource server.
+An access token intended for `orders-api` is not automatically usable at `payments-api`. Nor is an ID token intended for a client under OpenID Connect automatically an access token for a resource server.
 
-**Chữ ký hợp lệ chỉ là một điều kiện trong quá trình xác minh.** Không được bỏ qua audience, loại token và chính sách riêng chỉ vì các API cùng tin một issuer.
+**A valid signature is only one condition in the verification process.** Never skip audience, token type, and per-API policies simply because APIs trust the same issuer.
 
-## 12. Kiến trúc lai: kết hợp JWT với trạng thái có kiểm soát
+## 12. Hybrid Architecture: Combining JWT with Controlled State
 
-Trong nhiều hệ thống, lựa chọn thực tế không phải “hoàn toàn stateless” hoặc “mọi yêu cầu đều tra cứu trung tâm”. Có thể sử dụng JWT cho xác minh cục bộ và chỉ tra cứu trạng thái ở những điểm cần thiết.
+In many systems, the practical choice is not "purely stateless" versus "central lookup on every request." JWT can be used for local verification while looking up state only where necessary.
 
-Ví dụ một kiến trúc lai:
+Example of a hybrid architecture:
 
 ```mermaid
 flowchart TD
-    I["Issuer"] -->|"JWT ngắn hạn"| C["Client"]
-    C -->|"Yêu cầu + JWT"| V["API / Verifier"]
-    K["Khóa tin cậy được cache"] --> V
-    V -->|"Xác minh cục bộ"| D{"Token đạt kiểm tra?"}
-    D -->|"Không"| R["Từ chối"]
-    D -->|"Có"| Q{"Thao tác cần kiểm tra trạng thái mới?"}
-    Q -->|"Không"| P["Áp dụng chính sách cục bộ"]
-    Q -->|"Có"| S["Tra cứu trạng thái phiên / thu hồi / quyền"]
+    I["Issuer"] -->|"Short-lived JWT"| C["Client"]
+    C -->|"Request + JWT"| V["API / Verifier"]
+    K["Cached trusted keys"] --> V
+    V -->|"Local verification"| D{"Does token pass checks?"}
+    D -->|"No"| R["Reject"]
+    D -->|"Yes"| Q{"Operation needs fresh state check?"}
+    Q -->|"No"| P["Apply local policy"]
+    Q -->|"Yes"| S["Look up session / revocation / permission state"]
     S --> P
-    P --> A["Quyết định truy cập"]
+    P --> A["Access decision"]
 ```
 
-Một số chiến lược lai:
+Several hybrid strategies:
 
-1. **JWT ngắn hạn + refresh token có trạng thái:** access token xác minh cục bộ; refresh token được quản lý và thu hồi tập trung.
-2. **JWT + denylist:** xác minh chữ ký cục bộ, chỉ tra cứu danh sách chặn khi cần.
-3. **JWT + introspection chọn lọc:** chỉ kiểm tra trạng thái trung tâm cho thao tác nhạy cảm hoặc token có rủi ro cao.
-4. **JWT + kiểm tra quyền tài nguyên:** token xác nhận danh tính/phạm vi nền tảng; API vẫn kiểm tra quyền trên dữ liệu hiện tại.
-5. **JWT + sự kiện thu hồi:** issuer phát sự kiện để verifier cập nhật cache hoặc danh sách chặn; cần thiết kế độ tin cậy, thứ tự và khả năng phục hồi khi mất sự kiện.
+1. **Short-lived JWT + stateful refresh token:** access token is verified locally; refresh token is centrally managed and revoked.
+2. **JWT + denylist:** verify signature locally, check blocked list only when needed.
+3. **JWT + selective introspection:** check central status only for sensitive operations or high-risk tokens.
+4. **JWT + resource permission check:** token confirms baseline identity/scope; API still checks permissions against current data.
+5. **JWT + revocation events:** issuer emits events for verifiers to update caches or denylists; requires designing reliability, ordering, and recovery from missed events.
 
-Mô hình lai cho phép cân bằng độ trễ, khả năng sẵn sàng và yêu cầu thu hồi. Nhưng nó đòi hỏi xác định rõ dữ liệu nào được cache, thời gian cache, cách đồng bộ và hành vi khi dịch vụ trạng thái không khả dụng.
+Hybrid models allow balancing latency, availability, and revocation needs. However, they require clearly specifying which data is cached, cache duration, synchronization method, and behavior when the state service is unavailable.
 
-## 13. Chọn JWT tự chứa hay mô hình tham chiếu?
+## 13. Choosing Self-Contained JWT or Reference Model?
 
-| Nhu cầu / điều kiện | JWT tự chứa | Reference token / session lookup |
+| Need / condition | Self-contained JWT | Reference token / session lookup |
 | --- | --- | --- |
-| Nhiều API cần xác minh cục bộ | Phù hợp nếu chia sẻ quan hệ tin cậy và chính sách đúng | Cần cache hoặc dịch vụ tra cứu sẵn sàng |
-| Cần thu hồi tức thì | Cần bổ sung denylist/introspection/trạng thái | Thuận lợi hơn nếu bản ghi được tra cứu trực tiếp và không có cache dài |
-| Quyền thay đổi thường xuyên | Có nguy cơ claims cũ; cần kiểm tra bổ sung | Dễ phản ánh cập nhật qua nguồn trạng thái |
-| Yêu cầu giảm phụ thuộc trung tâm | Có thể giảm tra cứu mỗi yêu cầu | Thường phụ thuộc kho token/phiên |
-| Claims cần chuyển giữa nhiều bên tin cậy | JWT hỗ trợ đóng gói và xác minh | Cần quy trình tra cứu hoặc trao đổi metadata |
-| Dữ liệu nhạy cảm không nên lộ ở client | JWS không che giấu; JWE có thêm quản lý khóa | Token tham chiếu ít tự bộc lộ dữ liệu hơn |
-| Quyền theo từng tài nguyên thay đổi liên tục | Vẫn cần truy vấn dữ liệu/chính sách hiện tại | Có thể lấy trạng thái trung tâm, nhưng cũng cần kiểm tra tài nguyên |
+| Multiple APIs need local verification | Suitable if issuer/keys/audience and policies are properly set | Requires cache or available lookup service |
+| Need immediate revocation | Requires adding denylist/introspection/status | More advantageous if records are queried directly without long caches |
+| Permissions change frequently | Risk of stale claims; requires extra checks | Easier to reflect updates via state source |
+| Requirement to reduce central dependency | Can reduce per-request lookups | Usually depends on token/session store |
+| Claims need to pass across multiple trusted parties | JWT supports packaging and verification | Requires lookup flow or metadata exchange |
+| Sensitive data should not be exposed to client | JWS does not hide; JWE adds key management | Reference token reveals less data on its own |
+| Per-resource permissions change continuously | Still requires querying current data/policy | Can fetch central state, yet still needs resource checks |
 
-Không nên chọn JWT chỉ vì nghe nói nó “nhanh hơn” hoặc “stateless”. Cần đo tải thực tế và xem phần nào đang tạo chi phí: xác minh mật mã, tra cứu phiên, lấy khóa, truy cập dữ liệu nghiệp vụ hay đồng bộ trạng thái. Tương tự, reference token không mặc nhiên tốt hơn nếu kho trạng thái trở thành điểm nghẽn hoặc điểm lỗi đơn.
+Do not choose JWT merely because you heard it is "faster" or "stateless." Measure actual load and examine which part incurs cost: cryptographic verification, session lookups, fetching keys, accessing business data, or state synchronization. Likewise, reference tokens are not automatically better if the state store becomes a bottleneck or single point of failure.
 
-## 14. Checklist thiết kế một hệ thống dùng JWT
+## 14. Design Checklist for a System Using JWT
 
-Trước khi triển khai xác minh JWT không cần tra cứu phiên ở mỗi yêu cầu, hãy trả lời:
+Before deploying JWT verification without per-request session lookups, answer:
 
-1. **Claims nào thực sự cần có?** Có thể bỏ bớt dữ liệu hoặc quyền ít dùng không?
-2. **Ai phát hành và ai xác minh?** Quan hệ issuer, khóa, thuật toán và audience có được cấu hình rõ không?
-3. **Token sống bao lâu?** TTL có phù hợp rủi ro và khả năng làm mới không?
-4. **Quyền thay đổi được phản ánh thế nào?** Có chấp nhận claims cũ đến khi hết hạn không?
-5. **Thu hồi trước hạn ra sao?** Có denylist, introspection, trạng thái phiên hoặc cơ chế sự kiện không?
-6. **Khóa được luân chuyển và thu hồi thế nào?** Verifier cache trong bao lâu và xử lý khóa bị lộ ra sao?
-7. **Token có thể bị phát lại không?** Nơi lưu, kênh truyền và cơ chế sender constraint có phù hợp không?
-8. **Kích thước và quyền riêng tư?** Token có quá lớn hoặc chứa dữ liệu nhạy cảm không cần thiết không?
-9. **API có kiểm tra quyền trên tài nguyên không?** Claims có đang bị coi là giấy phép truy cập tuyệt đối không?
-10. **Khi không xác minh được thì sao?** Có chính sách fail closed hoặc quy tắc ngoại lệ được đánh giá rõ không?
+1. **Which claims are truly needed?** Can unnecessary data or rarely used permissions be omitted?
+2. **Who issues and who verifies?** Are issuer, key, algorithm, and audience relationships explicitly configured?
+3. **How long does the token live?** Does TTL match risk and refresh capability?
+4. **How are permission changes reflected?** Are stale claims acceptable until expiration?
+5. **How is early revocation handled?** Is there a denylist, introspection, session state, or event mechanism?
+6. **How are keys rotated and revoked?** How long do verifiers cache keys and how are compromised keys handled?
+7. **Can tokens be replayed?** Are storage, transport channel, and sender-constraint mechanisms appropriate?
+8. **Size and privacy?** Is the token too large or carrying unnecessary sensitive data?
+9. **Does the API check resource permissions?** Are claims mistakenly treated as absolute access passes?
+10. **What happens when verification fails?** Is there an explicitly evaluated fail-closed policy or exception rule?
 
-## 15. Kết luận
+## 15. Conclusion
 
-JWT tự chứa claims và có thể hỗ trợ verifier xác minh token mà không cần tra cứu phiên trung tâm trong mọi yêu cầu. Đây là lợi ích quan trọng cho kiến trúc phân tán: giảm phụ thuộc vào dịch vụ trạng thái, hỗ trợ nhiều API xác minh độc lập và giảm một số lượt tra cứu trong đường xử lý.
+JWT self-contains claims and can enable verifiers to validate tokens without a central session lookup on every request. This is a significant benefit for distributed architectures: reducing dependency on a state service, supporting independent verification across multiple APIs, and eliminating some lookups in the request path.
 
-Tuy nhiên, **stateless chỉ mô tả một phần cách xác minh**. JWT không tự giải quyết thu hồi trước hạn, quyền thay đổi, trạng thái tài khoản, luân chuyển khóa, phát lại token, dữ liệu nhạy cảm hoặc quyền trên từng tài nguyên. Những yêu cầu đó có thể khiến hệ thống cần trạng thái bổ sung hoặc một kiến trúc lai.
+However, **stateless describes only part of the validation process**. JWT does not by itself solve early revocation, changing permissions, account status, key rotation, token replay, sensitive data exposure, or per-resource authorization. Those requirements may necessitate additional state or a hybrid architecture.
 
-Thiết kế tốt là lựa chọn rõ ràng **thông tin nào có thể tin từ claims đã ký, thông tin nào phải kiểm tra mới, khi nào cần tra cứu trạng thái và hệ thống xử lý ra sao khi không thể xác minh**.
+Good design explicitly chooses **which information can be trusted from signed claims, which must be freshly checked, when state lookups are needed, and how the system behaves when verification cannot complete**.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định dạng JWT và registered claims.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): chữ ký và bảo vệ tính toàn vẹn.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): mã hóa nội dung JWT.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành bảo mật khi sử dụng JWT.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): tra cứu trạng thái token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token trong OAuth 2.0.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): sử dụng bearer token và các rủi ro.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT format and registered claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signatures and integrity protection.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWT content encryption.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security practices when using JWT.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): looking up token status.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation in OAuth 2.0.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer token usage and risks.

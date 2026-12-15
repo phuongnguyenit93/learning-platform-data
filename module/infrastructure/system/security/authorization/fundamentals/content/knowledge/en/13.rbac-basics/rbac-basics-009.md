@@ -1,155 +1,155 @@
-# Role review: Rà soát vai trò và quyền được cấp trong RBAC
+# Role Review: Reviewing Roles and Granted Permissions in RBAC
 
-## 1. Role review là gì?
+## 1. What Is a Role Review?
 
-Trong **Role-Based Access Control (RBAC)**, **role** là tập quyền gắn với một trách nhiệm hoặc chức năng nghiệp vụ, ví dụ `viewer`, `editor`, `finance_approver` hoặc `tenant_admin`. Người dùng được **gán role** trong một phạm vi xác định; hệ thống dùng role cùng các điều kiện khác để quyết định người đó được thực hiện action nào trên resource nào.
+In **Role-Based Access Control (RBAC)**, a **role** is a set of permissions tied to a business responsibility or function, such as `viewer`, `editor`, `finance_approver`, or `tenant_admin`. Users are **assigned roles** within a defined scope; the system uses roles together with other conditions to decide which actions a user may perform on which resources.
 
-**Role review (rà soát vai trò)** là hoạt động có kiểm soát nhằm trả lời hai nhóm câu hỏi:
+A **role review** is a controlled activity that answers two groups of questions:
 
-1. **Định nghĩa vai trò có còn phù hợp không?** Một role bao gồm những permission nào, có quyền quá rộng, quyền không còn sử dụng, quyền nhạy cảm hoặc kế thừa ngoài ý muốn không?
-2. **Việc gán vai trò có còn hợp lệ không?** Ai đang sở hữu role đó, trong tenant/project nào, vì lý do công việc gì, được cấp từ khi nào, có cần giữ hoặc thu hồi không?
+1. **Are role definitions still appropriate?** Which permissions does a role contain, and are there overly broad, unused, sensitive, or unintended inherited permissions?
+2. **Are role assignments still valid?** Who holds the role, in which tenant/project, for what business reason, since when, and should it be retained or revoked?
 
-Ví dụ, trong ứng dụng SaaS, Bình từng là `editor` tại tenant `T1` để chỉnh sửa báo cáo. Sau khi chuyển sang nhóm kiểm toán, Bình chỉ cần quyền `viewer`. Nếu binding `editor@T1` vẫn tồn tại, Bình đang có quyền vượt nhu cầu dù mọi middleware RBAC đều hoạt động đúng theo cấu hình hiện tại. Role review giúp phát hiện và giải quyết việc đó.
+For example, in a SaaS application, Bình used to be `editor` in tenant `T1` to edit reports. After moving to the audit team, Bình only needs `viewer` access. If the `editor@T1` binding remains, Bình holds excessive privileges even though every RBAC middleware component is operating accurately under the current configuration. Role review helps uncover and remediate that drift.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, role review bổ sung cho việc học **subject – action – resource – context**, RBAC/ABAC, phân quyền ở mức đối tượng và tenant, thực thi tại server, quản lý policy, kiểm toán và kiểm thử lỗ hổng truy cập. **Review không phải một lần kiểm tra giao diện; đó là quá trình xác minh và cải thiện trạng thái quyền thực tế của hệ thống.**
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, role review complements **subject – action – resource – context**, RBAC/ABAC, object-level and tenant authorization, server-side enforcement, policy management, auditing, and testing access vulnerabilities. **Review is not a one-time UI check; it is a process to verify and improve the system's real entitlement state.**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **review định nghĩa role**, **review gán role** và **kiểm tra authorization trên từng request**.
-2. Đọc ma trận role–permission và xác định quyền hiệu lực theo tenant, nhóm, kế thừa hoặc ngoại lệ.
-3. Phát hiện quyền vượt nhu cầu, gán role đã lỗi thời, quyền nhạy cảm và xung đột nhiệm vụ (*Separation of Duties – SoD*).
-4. Thiết kế quy trình role review có owner, reviewer, bằng chứng, quyết định, thời hạn và bước thực thi thu hồi.
-5. Viết tiêu chí kiểm thử chứng minh việc sửa role hoặc thu hồi binding đã thay đổi **quyền thực thi ở server**, kể cả khi có cache, ACL hoặc policy bổ sung.
+1. Distinguish **role definition review**, **role assignment review**, and **per-request authorization checks**.
+2. Read a role–permission matrix and determine effective permissions across tenants, groups, inheritance, or exceptions.
+3. Detect excessive permissions, stale role assignments, sensitive permissions, and *Separation of Duties (SoD)* conflicts.
+4. Design a role review workflow with owners, reviewers, evidence, decisions, deadlines, and revocation execution steps.
+5. Write test criteria proving that modifying a role or revoking a binding changed **actual server-side enforcement**, even with caches, ACLs, or supplemental policies.
 
-## 2. Phân biệt role review với các hoạt động liên quan
+## 2. Distinguishing Role Review from Related Activities
 
-| Hoạt động | Câu hỏi trọng tâm | Kết quả |
+| Activity | Core Question | Outcome |
 | --- | --- | --- |
-| **Role design / role engineering** | Nên có những vai trò nào cho nghiệp vụ? | Danh mục role, cấu trúc và permission dự kiến |
-| **Role definition review** | Permission bên trong mỗi role có còn đúng? | Giữ, sửa, tách, gộp hoặc loại bỏ role |
-| **Role assignment review / access certification** | Chủ thể nào còn cần role được gán? | Giữ, giảm, thu hồi, chuyển phạm vi hoặc yêu cầu xác minh |
-| **Authorization decision** | Request này có được thực hiện trên object này không? | `PERMIT`, `DENY` hoặc kết quả đánh giá tương ứng |
-| **Policy change management** | Thay đổi rule được kiểm thử, duyệt và phát hành thế nào? | Policy/version đã được phê duyệt, rollout và rollback |
-| **Audit** | Ai đã thay đổi quyền, quyết định gì và khi nào? | Dấu vết truy vết và bằng chứng kiểm soát |
+| **Role design / role engineering** | Which roles should exist for the business? | Role catalog, structure, and planned permissions |
+| **Role definition review** | Are the permissions inside each role still accurate? | Keep, modify, split, merge, or retire role |
+| **Role assignment review / access certification** | Which subjects still need their assigned roles? | Retain, downgrade, revoke, re-scope, or request verification |
+| **Authorization decision** | Should this request execute on this object? | `PERMIT`, `DENY`, or corresponding evaluation result |
+| **Policy change management** | How are rule changes tested, approved, and released? | Approved policy/version, rollout, and rollback |
+| **Audit** | Who changed permissions, what was decided, and when? | Traceability trail and control evidence |
 
-**Một role đã qua review không đồng nghĩa mọi request của người giữ role đều được phép.** Ví dụ, `editor` có `document:update-content` tại `T1` vẫn có thể bị từ chối sửa tài liệu không thuộc mình, tài liệu đã `published` hoặc thuộc `T2`.
+**A reviewed role does not mean every request by its holder is permitted.** For example, an `editor` with `document:update-content` in `T1` can still be denied when editing someone else's document, a `published` document, or a document in `T2`.
 
-Ngược lại, kết quả `DENY` của API không thay thế review role. Một role chưa từng được dùng trong ba tháng vẫn cần xem nó có còn phù hợp với công việc không, dù chưa ghi nhận truy cập bị cấm.
+Conversely, an API `DENY` does not replace role review. A role unused for three months still needs verification of whether it remains appropriate for the job, even if no unauthorized access was logged.
 
-### Hai câu hỏi phải luôn đi cùng nhau
+### Two Questions Must Always Go Together
 
 ```text
 ROLE DEFINITION:
   editor@tenant -> document:read, document:update-content
 
 ROLE BINDING:
-  user:u17 -> editor ở tenant:T1
+  user:u17 -> editor in tenant:T1
 
 EFFECTIVE AUTHORIZATION:
   can(u17, document:update-content, document:D42, context) ?
 ```
 
-Định nghĩa role và binding chỉ là **đầu vào** cho authorization. Quyết định cuối còn có thể phụ thuộc resource ID, ownership, ACL, tenant, trạng thái, MFA và policy bổ sung.
+Role definitions and bindings are only **inputs** to authorization. The final decision may still depend on resource ID, ownership, ACLs, tenant, state, MFA, and supplemental policies.
 
-## 3. Những thành phần cần rà soát trong mô hình RBAC
+## 3. Components to Review in an RBAC Model
 
-Một hệ thống có thể có các thực thể sau:
+A system may contain these entities:
 
-| Thành phần | Ví dụ | Câu hỏi khi review |
+| Component | Example | Review Questions |
 | --- | --- | --- |
-| **Role definition** | `finance_approver` | Mục đích nghiệp vụ và owner còn rõ không? |
-| **Permission** | `invoice:approve`, `invoice:export` | Action nào thực sự cần, action nào nhạy cảm? |
-| **Role–permission mapping** | `finance_approver` → `invoice:approve` | Có quyền mới được thêm vào mà chưa review không? |
-| **Subject–role binding** | `u17` → `finance_approver@T1` | Subject còn cần quyền tại `T1` không? |
-| **Scope** | Tenant `T1`, project `P8`, global | Quyền có vượt phạm vi công việc không? |
-| **Role hierarchy** | `lead` kế thừa `agent` | Quyền kế thừa có mở rộng vượt dự kiến không? |
-| **Group/IdP mapping** | Nhóm IAM → role ứng dụng | Binding bắt nguồn từ đâu? Thu hồi ở nguồn nào? |
-| **Temporal grant** | Role khẩn cấp đến hết ngày | Role có hết hạn đúng không? |
-| **Constraint** | MFA, SoD, không truy cập chéo tenant | Có được enforcement đúng lúc không? |
-| **Ownership và audit** | Role owner, approver, ticket cấp quyền | Ai chịu trách nhiệm giải thích và chứng nhận? |
+| **Role definition** | `finance_approver` | Are its business purpose and owner still clear? |
+| **Permission** | `invoice:approve`, `invoice:export` | Which actions are truly needed, and which are sensitive? |
+| **Role–permission mapping** | `finance_approver` → `invoice:approve` | Were new permissions added without review? |
+| **Subject–role binding** | `u17` → `finance_approver@T1` | Does the subject still need access in `T1`? |
+| **Scope** | Tenant `T1`, project `P8`, global | Do privileges exceed job scope? |
+| **Role hierarchy** | `lead` inherits `agent` | Do inherited permissions expand beyond intent? |
+| **Group/IdP mapping** | IAM group → application role | Where did the binding originate? Where must revocation happen? |
+| **Temporal grant** | Emergency role until end of day | Did the role expire as scheduled? |
+| **Constraints** | MFA, SoD, no cross-tenant access | Are constraints enforced when needed? |
+| **Ownership and audit** | Role owner, approver, grant ticket | Who is accountable for explaining and certifying? |
 
-Đặc biệt, **binding nên được hiểu như một quan hệ có phạm vi**:
+In particular, **a binding should be understood as a scoped relation**:
 
 ```text
 (subjectId, roleId, scopeType, scopeId, grantedBy, grantedAt, expiresAt)
 
-Ví dụ:
+Example:
   (u17, editor, tenant, T1, admin-T1, 2026-06-01, null)
 ```
 
-Không được diễn giải binding `editor@T1` thành `editor` trên toàn hệ thống. Nếu role global thực sự tồn tại, nó phải là một loại scope riêng có chủ sở hữu và yêu cầu phê duyệt mạnh hơn.
+Never interpret an `editor@T1` binding as `editor` across the entire platform. If a truly global role exists, it must be a distinct scope with a dedicated owner and stronger approval requirements.
 
-### Role đang được gán khác quyền thực tế
+### Assigned Roles Differ from Effective Access
 
-Ví dụ role `analyst` trực tiếp có `report:read`, nhưng một nhóm `report-specialists` cấp thêm `report:export`. Nếu chỉ đọc bảng gán role chính, reviewer có thể bỏ sót quyền export hiệu lực. Bởi vậy, cần tính tới:
+Suppose the `analyst` role directly carries `report:read`, while a `report-specialists` group grants `report:export`. Reading only the primary role assignment table misses effective export capability. Therefore, account for:
 
-- Gán role trực tiếp, qua nhóm, SSO/IdP, đồng bộ SCIM hoặc qua vai trò kế thừa.
-- ACL hoặc quan hệ chia sẻ riêng theo đối tượng, nếu hệ thống có kết hợp RBAC với ReBAC/ABAC.
-- Quyền gắn trực tiếp cho tài khoản, đặc quyền của service account, cơ chế ủy nhiệm hoặc break-glass.
-- Điều kiện policy có thể làm giảm phạm vi thực thi, như tenant, owner, trạng thái `draft` hoặc MFA.
+- Direct role assignments, group/SSO/IdP assignments, SCIM sync, or inherited roles.
+- ACLs or per-object share relationships if the system combines RBAC with ReBAC/ABAC.
+- Permissions attached directly to accounts, service account privileges, delegations, or break-glass access.
+- Policy conditions that narrow runtime execution, such as tenant, owner, `draft` state, or MFA.
 
-Không phải nguồn nào cũng là một role binding trong RBAC thuần. **Báo cáo review cần ghi rõ quyền đến từ role, ACL, group hay policy khác**, thay vì gộp chúng một cách khiến người kiểm toán hiểu sai.
+Not every source is a pure RBAC role binding. **Review reports should state clearly whether access comes from a role, ACL, group, or another policy**, rather than merging them in ways that mislead auditors.
 
-## 4. Khi nào nên tổ chức role review?
+## 4. When Should Role Reviews Be Conducted?
 
-Không có một chu kỳ duy nhất phù hợp cho mọi hệ thống. Tần suất và độ sâu nên dựa trên độ nhạy của action, loại chủ thể và mức thay đổi của tổ chức.
+No single cadence fits every system. Frequency and depth should reflect action sensitivity, subject type, and organizational change rate.
 
-| Tác nhân kích hoạt | Ví dụ | Điều cần kiểm tra |
+| Trigger | Example | What to Inspect |
 | --- | --- | --- |
-| **Định kỳ** | Rà soát quyền nhạy cảm theo lịch nội bộ | Quyền còn cần thiết, owner còn hợp lệ |
-| **Thay đổi nhân sự** | Chuyển nhóm, nghỉ việc, hết hợp đồng | Thu hồi hoặc giảm role và các grant liên quan |
-| **Thay đổi trách nhiệm** | Agent được chuyển thành auditor | Permission cũ có cần loại bỏ không? |
-| **Thay đổi policy/role** | Role `editor` được thêm `document:export` | Những người đang giữ role có được hưởng quyền mới một cách hợp lệ không? |
-| **Tạo/chia tách tenant** | Chuyển dữ liệu sang tenant mới | Scope binding có còn chính xác? |
-| **Sự cố hoặc phát hiện bất thường** | Role được cấp hàng loạt, admin ngoài giờ | Đánh giá lại và xử lý cấp thiết |
-| **Vai trò đặc quyền/khẩn cấp** | `platform_admin`, `break_glass` | Thời hạn, MFA, phê duyệt, kiểm toán sau sử dụng |
-| **Tài khoản máy và tích hợp** | Job dùng service principal không còn cần thiết | Phạm vi, khóa/credential, owner kỹ thuật, thời hạn |
+| **Periodic** | Scheduled review of sensitive privileges | Access still needed, owner still valid |
+| **Personnel changes** | Team transfer, offboarding, contract end | Revoke or downgrade roles and related grants |
+| **Duty changes** | Support agent moves to auditor | Should old permissions be removed? |
+| **Policy/role changes** | `document:export` added to `editor` | Should current role holders legitimately gain the new permission? |
+| **Tenant creation/split** | Data migrated to a new tenant | Are binding scopes still accurate? |
+| **Incidents or anomalies** | Bulk role grants, after-hours admin activity | Re-evaluate and remediate urgently |
+| **Privileged/emergency roles** | `platform_admin`, `break_glass` | Expiration, MFA, approval, post-use audit |
+| **Machine accounts and integrations** | Job using an unneeded service principal | Scope, keys/credentials, technical owner, expiration |
 
-**Không chờ kỳ review định kỳ để xử lý nghỉ việc hoặc thu hồi khẩn cấp.** Cơ chế lifecycle identity (joiner–mover–leaver) và khóa tài khoản cần chủ động theo chính sách tổ chức; review định kỳ là lớp phát hiện bổ sung.
+**Do not wait for a periodic review to handle offboarding or emergency revocations.** Identity lifecycle controls (joiner–mover–leaver) and account disabling must act proactively per organizational policy; periodic review is an additional detective layer.
 
-## 5. Chuẩn bị dữ liệu: tạo snapshot quyền có thể giải thích
+## 5. Preparing Data: Building an Explainable Entitlement Snapshot
 
-Muốn reviewer quyết định chính xác, cần cho họ thấy **quyền thực tế** chứ không chỉ tên role. Một gói review tối thiểu nên có:
+For reviewers to decide accurately, show them **effective access**, not just role names. A minimal review package should include:
 
-1. **Subject:** ID, loại tài khoản, bộ phận/chủ sở hữu, trạng thái còn hoạt động, thời hạn hợp đồng nếu áp dụng.
-2. **Binding:** role, scope tenant/project, nguồn cấp, người cấp, ngày cấp, ngày hết hạn, lý do và ticket.
-3. **Permission:** các action/resource type được cấp qua role, quyền thừa kế và độ nhạy.
-4. **Dữ liệu hỗ trợ:** lần dùng cuối hoặc dữ liệu sử dụng được phép thu thập, thay đổi công việc, cảnh báo xung đột SoD.
-5. **Điều kiện runtime:** giới hạn tenant/object, MFA, state, ACL, policy dùng để giảm hoặc bổ sung quyền.
-6. **Phiên bản:** snapshot thời điểm nào, version policy/role nào, mapping group từ hệ thống nào.
+1. **Subject:** ID, account type, department/owner, active status, contract end date if applicable.
+2. **Binding:** role, tenant/project scope, grant source, grantor, grant date, expiration date, reason, and ticket.
+3. **Permissions:** actions/resource types granted via the role, inherited rights, and sensitivity.
+4. **Supporting evidence:** last-used or permitted usage telemetry, job changes, and SoD conflict alerts.
+5. **Runtime conditions:** tenant/object boundaries, MFA, state, ACLs, and policies narrowing or supplementing access.
+6. **Versioning:** snapshot timestamp, policy/role version, and upstream group-mapping source.
 
-Các trường nhạy cảm như danh sách tài nguyên riêng tư, dữ liệu nhân sự hoặc nội dung audit phải được **giới hạn cho reviewer có quyền**. Người duyệt role tại tenant `T1` không được nhìn thấy người dùng/role binding của tenant `T2` chỉ vì cùng một màn hình review.
+Sensitive fields such as private resource lists, HR records, or audit details must be **restricted to authorized reviewers**. A reviewer for tenant `T1` must not see users or role bindings of tenant `T2` just by sharing a review screen.
 
-### Tại sao phải có snapshot và độ tươi?
+### Why Capture Snapshots and Track Freshness?
 
-Giả sử reviewer mở chiến dịch review vào ngày `D1`, nhưng trước khi duyệt vào `D7`, role được bổ sung permission `export`. Nếu màn hình chỉ hiển thị tên role ở `D1`, quyết định “giữ role” có thể vô tình giữ **quyền mới** mà reviewer chưa từng xem.
+Suppose a reviewer starts a review campaign on day `D1`, and before they approve on `D7`, an `export` permission is added to the role. If the screen shows only the role name from `D1`, clicking "retain role" may unintentionally preserve a **new permission** the reviewer never saw.
 
-Nên ghi **revision hoặc digest của định nghĩa role và binding**, hiển thị thay đổi phát sinh, và yêu cầu review lại khi phạm vi quyền thay đổi đáng kể. Chỉ ghi “approved” mà không biết reviewer đã xem tập quyền nào sẽ làm bằng chứng review yếu.
+Record the **revision or digest of role definitions and bindings**, highlight diffs, and require re-review when permission scope expands materially. Recording "approved" without knowing which permission set the reviewer inspected produces weak audit evidence.
 
-## 6. Review định nghĩa role: role có đang quá rộng?
+## 6. Reviewing Role Definitions: Is a Role Overly Broad?
 
-### 6.1. Bắt đầu từ nhiệm vụ, không bắt đầu từ tên
+### 6.1. Start from Duties, Not from Names
 
-Một role có tên `manager` không mặc nhiên cần mọi quyền quản trị. Role owner phải mô tả **nhiệm vụ được phép** và chứng minh từng permission hỗ trợ nhiệm vụ đó.
+A role named `manager` does not automatically need every administrative permission. The role owner must describe **permitted duties** and justify how each permission supports them.
 
-Ví dụ:
+Example:
 
-| Permission | `support_agent` | `support_lead` | Câu hỏi review |
+| Permission | `support_agent` | `support_lead` | Review Questions |
 | --- | --- | --- | --- |
-| `ticket:read` | Có, ticket được phân công | Có, ticket cùng tenant | Scope theo object/tenant có rõ không? |
-| `ticket:update-description` | Có, ticket đang `open` được phân công | Có, ticket cùng tenant khi `open` | Trường nhạy cảm có bị giới hạn? |
-| `ticket:assign` | Không | Có | Người được phân công có phải thành viên tenant không? |
-| `ticket:close` | Không | Có với điều kiện workflow | Có phê duyệt hoặc điều kiện state? |
-| `ticket:export` | Không | Chưa có | Export là action nhạy cảm riêng hay bị gộp vào read? |
-| `user:manage-role` | Không | Không | Có quyền leo thang đặc quyền qua role không? |
+| `ticket:read` | Yes, assigned tickets | Yes, same-tenant tickets | Are object/tenant scopes clear? |
+| `ticket:update-description` | Yes, assigned `open` tickets | Yes, same-tenant `open` tickets | Are sensitive fields restricted? |
+| `ticket:assign` | No | Yes | Must assignees be tenant members? |
+| `ticket:close` | No | Yes with workflow conditions | Are approvals or state checks required? |
+| `ticket:export` | No | Not yet | Is export a separate sensitive action or bundled into read? |
+| `user:manage-role` | No | No | Is there a privilege escalation path via roles? |
 
-Một role có vài trăm permission không nhất thiết sai, nhưng cần chứng minh được **mối liên hệ giữa permission và nhiệm vụ**. Ngược lại, quá nhiều role nhỏ không có owner cũng làm tăng chi phí review và sai sót vận hành.
+A role with several hundred permissions is not necessarily wrong, provided **every permission links back to a justified duty**. Conversely, proliferating tiny ownerless roles raises review cost and operational mistakes.
 
-### 6.2. Rà soát role hierarchy
+### 6.2. Reviewing the Role Hierarchy
 
-Trong RBAC có hierarchy, role cấp trên có thể kế thừa quyền của role cấp dưới. Ví dụ:
+In hierarchical RBAC, senior roles can inherit permissions from junior roles. Example:
 
 ```mermaid
 flowchart BT
@@ -158,184 +158,184 @@ flowchart BT
     Lead --> Admin["tenant_admin: manage-settings"]
 ```
 
-Sơ đồ là **mô hình minh họa**: mỗi role ở trên kế thừa quyền ở dưới theo quy ước đã chọn. Khi thêm `ticket:export` cho `viewer`, mọi role phía trên **có thể được hưởng quyền mới**. Review phải xét quyền **sau khi mở rộng kế thừa**, không chỉ permission gán trực tiếp. Kiến trúc có thể chọn hierarchy khác hoặc không dùng hierarchy; không tự suy luận từ tên role.
+This diagram is an **illustrative model**: each higher role inherits lower permissions under the chosen convention. Adding `ticket:export` to `viewer` may grant that new permission to **every role above it**. Reviews must inspect permissions **after inheritance expansion**, not solely direct permissions. Architectures may pick a different hierarchy or omit inheritance altogether; never infer inheritance from role names.
 
-### 6.3. Tách, gộp và loại bỏ role
+### 6.3. Splitting, Merging, and Retiring Roles
 
-Một số tín hiệu:
+Common signals:
 
-- **Role quá rộng:** một nhóm cần `report:read` nhưng role đang có cả `report:export` và `report:delete`.
-- **Role bị trùng:** hai role có cùng permission và cùng scope, khác tên nhưng không khác mục đích rõ ràng.
-- **Role không còn owner:** không ai xác nhận tại sao permission vẫn tồn tại.
-- **Role có quyền từ legacy service:** API đã ngừng nhưng permission chưa được quản lý.
-- **Role explosion:** mỗi user được tạo role riêng, gây khó chứng nhận và thay đổi quyền nhất quán.
+- **Overprivileged role:** a group needs `report:read`, yet the role includes `report:export` and `report:delete`.
+- **Duplicate roles:** two roles share identical permissions and scopes under different names without distinct purposes.
+- **Ownerless role:** nobody can confirm why its permissions still exist.
+- **Legacy service permissions:** an API was retired while its permissions remain unmanaged.
+- **Role explosion:** a dedicated role is created per user, hindering certification and consistent policy updates.
 
-Hành động đề xuất có thể là tách `report_reader` và `report_exporter`, áp dụng quyền theo object/context qua policy bổ sung, gộp role trùng và loại bỏ role không dùng **sau khi đánh giá tác động**. Không xóa permission ngay khi đang phục vụ luồng nghiệp vụ thiết yếu mà chưa có kế hoạch chuyển đổi.
+Recommended actions include splitting `report_reader` and `report_exporter`, enforcing object/context rules via supplemental policy, merging duplicate roles, and retiring unused roles **after impact assessment**. Never delete permissions still serving vital workflows without a migration plan.
 
-## 7. Review gán role: ai còn cần quyền?
+## 7. Reviewing Role Assignments: Who Still Needs Access?
 
-Mỗi binding nên có một quyết định rõ ràng. Một bảng review có thể như sau:
+Every binding should receive an explicit decision. A review table might look like:
 
-| Subject | Role/scope | Lý do ban đầu | Quan sát hiện tại | Kết luận |
+| Subject | Role/Scope | Original Justification | Current Observation | Conclusion |
 | --- | --- | --- | --- | --- |
-| `u17` | `editor@T1` | Soạn báo cáo nhóm A | Đã chuyển sang bộ phận kiểm toán | Giảm xuống role đọc phù hợp sau xác minh |
-| `u24` | `finance_approver@T1` | Duyệt hóa đơn | Vẫn là approver hợp lệ | Giữ, có xác nhận owner |
-| `u31` | `tenant_admin@T2` | Xử lý sự cố ngắn hạn | Thời hạn cấp khẩn đã hết | Thu hồi hoặc hết hạn ngay theo policy |
-| `svc-export` | `report_exporter@T1` | Job xuất báo cáo | Job còn hoạt động; owner rõ | Giữ với scope và credential kiểm soát |
-| `u40` | `viewer@T1` | Truy cập một dự án | Không tìm được owner/yêu cầu hiện tại | Cần điều tra, có thời hạn chốt quyết định |
+| `u17` | `editor@T1` | Drafting Team A reports | Moved to audit department | Downgrade to appropriate read role after verification |
+| `u24` | `finance_approver@T1` | Invoice approval | Still a valid approver | Retain, with owner confirmation |
+| `u31` | `tenant_admin@T2` | Short-term incident response | Emergency window expired | Revoke or expire immediately per policy |
+| `svc-export` | `report_exporter@T1` | Report export job | Job active; clear owner | Retain with controlled scope and credentials |
+| `u40` | `viewer@T1` | Project access | No current owner or justification found | Investigate with decision deadline |
 
-**Không sử dụng dữ liệu “lần truy cập cuối” như bằng chứng duy nhất để tự động thu hồi:** một tài khoản có quyền hiếm khi dùng nhưng vẫn cần cho nghiệp vụ mùa vụ, hoặc hệ thống log chưa đủ. Dữ liệu sử dụng là tín hiệu hỗ trợ reviewer, không thay thế xác nhận nhu cầu công việc và rủi ro.
+**Do not use "last access timestamp" as the sole signal to auto-revoke:** an account may hold rarely used yet critical seasonal privileges, or telemetry may be incomplete. Usage telemetry assists reviewers; it does not replace verifying business need and risk.
 
-### Các quyết định nên có trạng thái riêng
+### Decisions Should Have Explicit States
 
-- **Retain / giữ:** xác nhận còn cần role với scope hiện tại, người xác nhận và bằng chứng.
-- **Revoke / thu hồi:** gỡ role binding hoặc thu hẹp scope; kiểm tra hoàn tất ở nguồn có thẩm quyền.
-- **Modify / giảm hoặc thay đổi:** thay role/permission/scope thành cấu hình đã được review.
-- **Investigate / cần làm rõ:** yêu cầu xác minh owner hoặc nhu cầu trong một thời hạn; không coi “đã gửi email” là quyết định đã hoàn tất.
-- **Escalate / nâng cấp kiểm tra:** quyền đặc biệt, role global, xung đột SoD hoặc thiếu người duyệt hợp lệ.
+- **Retain:** confirm the role is still needed in its current scope, recording certifier and evidence.
+- **Revoke:** remove the role binding or narrow scope; verify completion at the authoritative source.
+- **Modify:** switch to a reviewed role, permission set, or scope.
+- **Investigate:** require verifying the owner or business need by a deadline; never treat "sent an email" as a completed decision.
+- **Escalate:** special privileges, global roles, SoD conflicts, or lack of an eligible approver.
 
-Quy trình nghiệp vụ có thể đặt tên trạng thái khác, nhưng **kết quả review và kết quả thực thi thay đổi là hai sự kiện riêng**. `REVOKE_APPROVED` không có nghĩa quyền thực tế đã bị thu hồi.
+Business workflows may use different state names, yet **review decision and change execution remain two separate events**. `REVOKE_APPROVED` does not mean access has actually been revoked.
 
-## 8. Separation of Duties (SoD) và các tổ hợp quyền nguy hiểm
+## 8. Separation of Duties (SoD) and Dangerous Permission Combinations
 
-**SoD** giúp giảm rủi ro một chủ thể tự hoàn thành những bước lẽ ra cần kiểm soát độc lập, ví dụ **tạo nhà cung cấp** và **duyệt thanh toán**.
+**SoD** reduces the risk of one subject completing steps that require independent oversight, such as **creating a vendor** and **approving payouts**.
 
-| Tình huống | Xung đột | Hướng kiểm soát |
+| Scenario | Conflict | Control Direction |
 | --- | --- | --- |
-| `vendor:create` + `payment:approve` | Có thể tự tạo đối tác rồi duyệt thanh toán | Tách role hoặc yêu cầu phê duyệt độc lập |
-| `invoice:create` + `invoice:approve-own` | Tự duyệt hóa đơn do mình tạo | ABAC: không duyệt resource do mình tạo |
-| `policy:edit` + `policy:publish` | Tự sửa và phát hành quy tắc cấp quyền | Tách author/approver/publisher cho thay đổi nhạy cảm |
-| `user:grant-admin` + `audit:delete` | Nâng quyền và xóa dấu vết | Hạn chế hành động/khóa xóa log, tách quyền |
-| `report:export` + quyền xem dữ liệu mật toàn tenant | Xuất dữ liệu vượt nhu cầu | Role chuyên biệt, MFA, hạn thời gian và audit |
+| `vendor:create` + `payment:approve` | Could create a fake vendor and approve payment | Separate roles or require independent approval |
+| `invoice:create` + `invoice:approve-own` | Self-approve an invoice they created | ABAC: forbid approving resources created by oneself |
+| `policy:edit` + `policy:publish` | Edit and publish authorization rules unilaterally | Separate author/approver/publisher for sensitive changes |
+| `user:grant-admin` + `audit:delete` | Elevate privileges and erase tracks | Restrict/lock log deletion, separate privileges |
+| `report:export` + tenant-wide confidential read | Bulk extract data beyond need | Dedicated role, MFA, time limits, and auditing |
 
-**Static SoD** chặn việc cùng một subject được gán đồng thời những role hoặc permission xung đột. **Dynamic SoD** cho phép chủ thể mang nhiều vai trò nhưng ngăn các hành động trái ngược trong **cùng một quy trình, phiên hoặc resource**, ví dụ người lập hóa đơn không được duyệt chính hóa đơn đó.
+**Static SoD** prevents assigning conflicting roles or permissions simultaneously to the same subject. **Dynamic SoD** lets a subject hold multiple roles while prohibiting conflicting actions within **the same workflow, session, or resource**, such as preventing an invoice creator from approving that same invoice.
 
-Role review phải phân biệt:
+Role reviews must distinguish:
 
-1. **Xung đột ở tầng entitlement:** subject đang có cả hai role nguy hiểm không?
-2. **Xung đột ở hành vi thực tế:** subject có thể hoàn thành cả hai bước trên cùng đối tượng không?
-3. **Kiểm soát bù:** nếu không thể tách vai trò, có phê duyệt độc lập, giới hạn đối tượng, audit hoặc MFA phù hợp không?
+1. **Entitlement-layer conflicts:** does the subject currently hold both dangerous roles?
+2. **Behavioral conflicts:** can the subject execute both steps on the same object?
+3. **Compensating controls:** if roles cannot be split, are independent approvals, object limits, audits, or MFA in place?
 
-Chỉ nhìn tên role `creator` và `approver` chưa đủ nếu quyền còn được gán qua group hoặc kế thừa. Cũng không nên kết luận hai quyền luôn nguy hiểm trong mọi nghiệp vụ: phải có **danh sách xung đột được owner và bảo mật phê duyệt**.
+Looking only at role names `creator` and `approver` misses access coming from groups or inheritance. Nor should two permissions be labeled globally toxic in every business case: maintain a **conflict matrix approved by owners and security**.
 
-## 9. Độ nhạy của role, scope và quyền đặc biệt
+## 9. Role Sensitivity, Scope, and Privileged Access
 
-Không phải mọi binding cần cùng một mức review. Chẳng hạn:
+Not every binding needs the same review rigor. For example:
 
-| Mức rủi ro minh họa | Đặc điểm | Cách review phù hợp |
+| Illustrative Risk Tier | Characteristics | Appropriate Review |
 | --- | --- | --- |
-| **Thông thường** | `viewer@T1` trên dữ liệu nội bộ ít nhạy cảm | Owner xác nhận nhu cầu và scope |
-| **Cao** | `report_exporter`, `invoice_approver`, role trên dữ liệu hạn chế | Reviewer hiểu nghiệp vụ và điều kiện MFA/SoD |
-| **Rất cao** | `tenant_admin`, `policy_publisher`, `security_admin` | Phê duyệt độc lập, kiểm tra kỹ scope, thời hạn, audit |
-| **Khẩn cấp** | `break_glass` có quyền rộng trong thời gian ngắn | Hạn dùng, giám sát sử dụng và review sau sự kiện |
+| **Standard** | `viewer@T1` on low-sensitivity internal data | Owner confirms business need and scope |
+| **High** | `report_exporter`, `invoice_approver`, roles on restricted data | Reviewer with business understanding plus MFA/SoD checks |
+| **Very High** | `tenant_admin`, `policy_publisher`, `security_admin` | Independent approval, strict scope, time-bound, and audit checks |
+| **Emergency** | `break_glass` with broad short-term privileges | Expiration, active monitoring, and post-incident review |
 
-Đây là ví dụ về **phân tầng theo rủi ro**, không phải chu kỳ hay cấp bậc bắt buộc cho mọi tổ chức. Nên quy định thời hạn chứng nhận, quy trình xử lý quá hạn và yêu cầu đối với từng loại quyền trong chính sách nội bộ.
+This illustrates **risk-based tiering**, not mandatory cycles or tiers for every organization. Internal policy should define certification windows, overdue handling, and requirements for each privilege tier.
 
-### Bẫy “admin là admin”
+### The "Admin Is Admin" Trap
 
-`tenant_admin@T1` chỉ có thẩm quyền ở `T1` theo mô hình SaaS thông thường. Nếu cần quản trị đa tenant, hãy định nghĩa role/scope riêng có kiểm soát, thay vì triển khai một điều kiện:
+`tenant_admin@T1` has authority only in `T1` in a standard SaaS model. When multi-tenant administration is needed, define a dedicated controlled role/scope rather than writing:
 
 ```ts
-// SAI: role đúng tên nhưng không ràng buộc tenant/resource/action.
+// WRONG: matching role name without binding tenant/resource/action.
 if (subject.role === "admin") return true;
 ```
 
-Ngay cả role rất cao cũng có thể cần policy bổ sung cho thao tác như `export-restricted`, `manage-policy`, `transfer-ownership` hoặc `delete-audit-record`.
+Even highly privileged roles may require extra policies for operations like `export-restricted`, `manage-policy`, `transfer-ownership`, or `delete-audit-record`.
 
-## 10. Quy trình role review từ chuẩn bị đến xác nhận thu hồi
+## 10. End-to-End Role Review Workflow: From Preparation to Verified Revocation
 
-Một quy trình có thể chia thành các bước sau:
+A review workflow can follow these steps:
 
 ```mermaid
 flowchart TD
-    A["Xác định scope và owner"] --> B["Chụp snapshot role / binding / effective permissions"]
-    B --> C["Phân loại theo rủi ro và SoD"]
-    C --> D["Gửi bằng chứng cho reviewer được ủy quyền"]
-    D --> E{"Quyết định review"}
-    E -->|Giữ| F["Ghi lý do, phiên bản và thời hạn chứng nhận"]
-    E -->|Giảm / thu hồi| G["Tạo thay đổi quyền được phê duyệt"]
-    E -->|Chưa rõ| H["Điều tra và escalation theo deadline"]
-    G --> I["Thực thi ở nguồn có thẩm quyền"]
-    I --> J["Đọc lại quyền hiệu lực và xác minh PEP"]
-    J --> K["Ghi audit + đóng finding"]
+    A["Define scope and owners"] --> B["Capture snapshot of roles / bindings / effective permissions"]
+    B --> C["Classify by risk and SoD"]
+    C --> D["Send evidence to authorized reviewers"]
+    D --> E{"Review decision"}
+    E -->|Retain| F["Record reason, version, and certification expiry"]
+    E -->|Downgrade / Revoke| G["Create approved entitlement change"]
+    E -->|Unclear| H["Investigate and escalate by deadline"]
+    G --> I["Execute at authoritative source"]
+    I --> J["Re-read effective access and verify PEP"]
+    J --> K["Log audit + close finding"]
     F --> K
     H --> D
 ```
 
-### Bước 1: Xác định phạm vi
+### Step 1: Define Scope
 
-Chọn tenant, hệ thống, tập role và nhóm chủ thể. Với hệ thống nhiều tenant, reviewer chỉ được thấy **tenant mình phụ trách**, trừ khi có quyền hợp lệ để review toàn nền tảng.
+Select tenants, systems, role sets, and subject groups. In multi-tenant systems, reviewers must see **only tenants they oversee**, unless validly authorized for platform-wide reviews.
 
-### Bước 2: Tạo snapshot được kiểm chứng
+### Step 2: Capture a Verified Snapshot
 
-Gom role definition, permission trực tiếp/kế thừa, binding, nguồn group/IdP và các thuộc tính làm thay đổi quyền thực tế. Đánh dấu thời gian và phiên bản để reviewer biết chính xác mình đang xem gì.
+Gather role definitions, direct/inherited permissions, bindings, group/IdP origins, and attributes affecting effective privileges. Timestamp and version the snapshot so reviewers know precisely what they examined.
 
-### Bước 3: Đánh giá rủi ro và chọn reviewer
+### Step 3: Assess Risk and Assign Reviewers
 
-Role owner đánh giá permission; quản lý nghiệp vụ hoặc data owner xác nhận người nào còn cần role; đội bảo mật rà soát các quyền nhạy cảm hoặc SoD. **Không để một người tự chứng nhận quyền đặc biệt của chính mình** nếu chính sách yêu cầu tách trách nhiệm.
+Role owners evaluate permissions; business managers or data owners confirm who still needs each role; security reviews sensitive privileges and SoD. **Never let a person self-certify their own privileged access** when policy requires independent oversight.
 
-### Bước 4: Ghi quyết định có bằng chứng
+### Step 4: Record Evidence-Backed Decisions
 
-Với mỗi binding, lưu quyết định, reviewer, lý do, thời điểm, version snapshot, thời hạn xử lý và ticket thay đổi. Quyết định hàng loạt chỉ hợp lý nếu reviewer nhìn rõ **tất cả binding và quyền** trong nhóm đó.
+For every binding, store decision, reviewer, reason, timestamp, snapshot version, remediation deadline, and change ticket. Bulk decisions are valid only if the reviewer visibly inspected **all bindings and permissions** in that batch.
 
-### Bước 5: Thực thi thay đổi ở nguồn sự thật
+### Step 5: Execute Changes at the Source of Truth
 
-Nếu quyền được cấp từ nhóm IdP, cần thu hồi **tại nhóm đó** hoặc tại cơ chế liên kết hiệu lực; chỉ xóa bản sao trong ứng dụng có thể khiến đồng bộ kế tiếp cấp lại quyền. Nếu role được gán trực tiếp trong tenant, sửa binding tại kho có thẩm quyền theo quy trình kiểm soát.
+If access comes from an IdP group, revoke it **in that group** or the authoritative binding mechanism; deleting only an app-local mirror risks re-provisioning on the next sync. If assigned directly in the tenant, update the binding in the authoritative store under change controls.
 
-### Bước 6: Xác minh hiệu lực và đóng finding
+### Step 6: Verify Effectiveness and Close the Finding
 
-Đọc lại binding/quyền, kiểm tra cache và session theo yêu cầu thu hồi, thử các action quan trọng tại PEP và ghi kết quả. Không đóng finding chỉ vì một job revoke được xếp hàng nhưng chưa thực sự áp dụng.
+Re-read bindings/permissions, verify caches and sessions against revocation SLAs, test key actions through the PEP, and log outcomes. Never close a finding just because a revocation job was queued without verifying application.
 
-### Bước 7: Theo dõi quá hạn và cải tiến
+### Step 7: Track Overdue Items and Continuously Improve
 
-Các mục “cần điều tra”, tài khoản không rõ owner, role toàn cục và quyền đặc biệt không thể để tồn tại vô thời hạn. Quy trình cần deadline/escalation phù hợp và xử lý khẩn cấp độc lập với chiến dịch định kỳ.
+Items marked "investigate," ownerless accounts, global roles, and privileged grants cannot linger indefinitely. Enforce deadlines/escalation, and run urgent revocations independently of scheduled campaigns.
 
-## 11. Ví dụ xuyên suốt: review role của hệ thống ticket đa tenant
+## 11. Running Example: Reviewing Roles in a Multi-Tenant Ticketing System
 
-Giả sử một ứng dụng có các role `agent`, `lead`, `auditor`, `tenant_admin`. Ticket có `tenantId`, `assigneeId`, `status`, `classification`.
+Suppose an app has `agent`, `lead`, `auditor`, and `tenant_admin`. Tickets have `tenantId`, `assigneeId`, `status`, and `classification`.
 
-Quy tắc nghiệp vụ:
+Business rules:
 
-- `agent` được xem và sửa mô tả ticket `internal`, còn `open`, được phân công cho mình, trong tenant đã xác minh.
-- `lead` được phân công ticket `open` cho user có membership hợp lệ trong cùng tenant; ticket `restricted` yêu cầu MFA.
-- `auditor` đọc ticket trong tenant theo policy nhưng **không có** quyền sửa hoặc phân công.
-- `tenant_admin` quản trị membership tại tenant của mình, không tự trở thành `platform_admin`.
+- `agent` may view and edit descriptions of `internal`, `open` tickets assigned to them in the verified tenant.
+- `lead` may assign `open` tickets to users with active membership in the same tenant; `restricted` tickets require MFA.
+- `auditor` reads tenant tickets per policy yet has **no** edit or assign permissions.
+- `tenant_admin` manages memberships in their own tenant and never becomes `platform_admin`.
 
-### Snapshot trước review
+### Pre-Review Snapshot
 
-| Subject | Binding tại snapshot | Công việc hiện tại | Finding |
+| Subject | Binding in Snapshot | Current Duties | Finding |
 | --- | --- | --- | --- |
-| An | `agent@T1` | Hỗ trợ ticket của T1 | Phù hợp nếu chỉ có quyền đúng đối tượng |
-| Bình | `lead@T1` | Đã chuyển sang kiểm toán T1 | Role có thể vượt nhu cầu; cần đổi sang `auditor@T1` |
-| Chi | `tenant_admin@T1` | Còn là admin T1 | Giữ nếu owner xác nhận, MFA và audit đạt |
-| Dũng | `agent@T1`, `agent@T2` | Chỉ làm cho T2 | Cần xác minh và có thể thu hồi `agent@T1` |
-| `svc-sync` | `tenant_admin@T1` | Chỉ đồng bộ dữ liệu ticket | Quyền quản trị có thể quá rộng; thiết kế role service riêng |
+| An | `agent@T1` | Supports T1 tickets | Appropriate if object-level checks hold |
+| Bình | `lead@T1` | Moved to T1 audit | Likely overprivileged; change to `auditor@T1` |
+| Chi | `tenant_admin@T1` | Still T1 admin | Retain if owner confirms and MFA/audit pass |
+| Dũng | `agent@T1`, `agent@T2` | Works only on T2 | Verify and likely revoke `agent@T1` |
+| `svc-sync` | `tenant_admin@T1` | Only syncs ticket data | Admin privilege too broad; design dedicated service role |
 
-### Kế hoạch xử lý
+### Remediation Plan
 
-1. **Bình:** xác nhận chuyển việc; cấp role mới thích hợp theo quy trình và thu hồi `lead@T1`. Kiểm tra không còn `ticket:assign` qua group/ACL khác.
-2. **Dũng:** nếu thực sự không còn nhiệm vụ ở T1, thu hồi binding ở đúng nguồn cấp; giữ `agent@T2`, tránh xóa toàn bộ role của người này.
-3. **`svc-sync`:** đánh giá tập action thực sự cần; tạo role kỹ thuật hạn chế, chuyển job sang role mới, kiểm thử trước khi thu hồi quyền cũ.
-4. **Chi:** rà soát định nghĩa `tenant_admin`; nếu role mới được bổ sung `ticket:export-restricted`, phải review lại tác động thay vì mặc định kế thừa quyền mới.
+1. **Bình:** confirm job transfer; grant the new appropriate role through workflow and revoke `lead@T1`. Verify `ticket:assign` is not retained via another group or ACL.
+2. **Dũng:** if no duties remain in T1, revoke the binding at the proper grant source; keep `agent@T2` without wiping all of the user's roles.
+3. **`svc-sync`:** identify minimal required actions; create a restricted technical role, migrate the job, and test before revoking old privileges.
+4. **Chi:** inspect the `tenant_admin` definition; if `ticket:export-restricted` was recently added, review impact rather than silently accepting expanded inheritance.
 
-### Vì sao review role không được thay thế policy theo đối tượng?
+### Why Role Review Does Not Replace Object-Level Policy
 
-Sau khi Bình được đổi sang `auditor@T1`, một request đọc ticket `K42` vẫn phải có:
+After Bình is switched to `auditor@T1`, a request to read ticket `K42` still requires:
 
 ```text
-subject: Binh, membership auditor@T1 active
+subject: Binh, active auditor@T1 membership
 action: ticket:read
-resource: K42 với tenantId/status/classification thật
-context: activeTenantId=T1, MFA theo yêu cầu
+resource: K42 with real tenantId/status/classification
+context: activeTenantId=T1, MFA as required
 
-PEP chỉ tiếp tục nếu PDP trả PERMIT cuối cùng hợp lệ.
+PEP proceeds only if PDP returns a valid final PERMIT.
 ```
 
-**Không được cho phép** dựa trên thông tin “Bình đã qua role review”. Quyền role là điều kiện đầu vào; kiểm tra resource và context vẫn cần ở server.
+**Never permit access** based on "Bình passed role review." Role privileges are an input; server-side resource and context checks remain mandatory.
 
-## 12. Ví dụ TypeScript: phát hiện finding trong snapshot role
+## 12. TypeScript Example: Detecting Findings in a Role Snapshot
 
-Đoạn mã dưới đây chỉ **phát hiện ứng viên cần review**, không tự cấp hay thu hồi quyền. Nó cho thấy tại sao role, scope, nguồn grant và SoD nên được biểu diễn tường minh.
+The snippet below only **detects candidates needing review**; it does not grant or revoke privileges itself. It shows why roles, scopes, grant sources, and SoD must be represented explicitly.
 
 ```ts
 type Role = "agent" | "lead" | "auditor" | "tenant_admin";
@@ -378,23 +378,23 @@ function inspectBindings(
       findings.push({
         bindingId: binding.id,
         kind: "INACTIVE",
-        details: "Binding không còn active; cần kiểm tra trạng thái đồng bộ",
+        details: "Binding is no longer active; verify sync state",
       });
     }
     if (binding.expiresAt !== null) {
       const expiry = Date.parse(binding.expiresAt);
-      // Timestamp sai cũng cần được xử lý ở lớp validate nguồn dữ liệu.
+      // Malformed timestamps should also be caught at source data validation.
       if (!Number.isFinite(expiry)) {
         findings.push({
           bindingId: binding.id,
           kind: "ROLE_UNMAPPED",
-          details: "Ngày hết hạn không hợp lệ; yêu cầu sửa dữ liệu",
+          details: "Invalid expiration date; data remediation required",
         });
       } else if (expiry <= evaluatedAt.getTime()) {
         findings.push({
           bindingId: binding.id,
           kind: "EXPIRED",
-          details: "Binding đã quá hạn, cần xác minh thu hồi thực tế",
+          details: "Binding has expired; verify actual revocation",
         });
       }
     }
@@ -402,14 +402,14 @@ function inspectBindings(
       findings.push({
         bindingId: binding.id,
         kind: "ROLE_UNMAPPED",
-        details: "Không tìm thấy định nghĩa role ở snapshot",
+        details: "Role definition missing from snapshot",
       });
     }
     if (binding.active && sensitiveRoles.has(binding.role)) {
       findings.push({
         bindingId: binding.id,
         kind: "SENSITIVE_ROLE",
-        details: "Role nhạy cảm cần reviewer có thẩm quyền chứng nhận",
+        details: "Sensitive role requires authorized reviewer certification",
       });
     }
   }
@@ -417,35 +417,35 @@ function inspectBindings(
 }
 ```
 
-Trong một hệ thống sản xuất, `ROLE_UNMAPPED` nên được tách thành mã finding riêng cho schema/timestamp lỗi. Ví dụ trên gộp lại cho gọn. **Một finding là tín hiệu cần hành động hoặc xác minh**, không tự là quyết định `DENY` tại runtime. Dữ liệu role binding hết hạn hoặc không hợp lệ cũng phải được **PEP/PDP từ chối sử dụng khi cấp quyền**, chứ không chờ chiến dịch review phát hiện.
+In production, split `ROLE_UNMAPPED` into distinct finding codes for schema/timestamp errors. The sample merges them for brevity. **A finding is a signal requiring action or verification**, not a runtime `DENY` decision by itself. Expired or invalid role bindings must also be **rejected by the PEP/PDP at authorization time**, without waiting for a review campaign to spot them.
 
-### Thử role–permission và quyền kế thừa
+### Checking Role–Permissions and Inherited Access
 
-Nếu role definition có hierarchy, thuật toán review cần tính **tập permission hiệu lực** sau khi mở rộng kế thừa, rồi so sánh với *baseline* đã được nghiệp vụ chấp thuận. Không được tạo vòng kế thừa (`role A` kế thừa `B`, `B` kế thừa `A`) mà không phát hiện. Nếu có `deny` hoặc điều kiện ABAC, tập permission chỉ phản ánh **khả năng hành động tiềm năng**, chưa phải quyết định truy cập mọi đối tượng.
+If role definitions use a hierarchy, the review logic must compute **effective permissions** after expanding inheritance, then compare against an approved business *baseline*. Prevent undetected inheritance cycles (`role A` inherits `B`, `B` inherits `A`). When `deny` rules or ABAC conditions exist, the permission set reflects only **potential action capabilities**, not unconditional access to every object.
 
-Ví dụ pseudocode:
+Illustrative pseudocode:
 
 ```text
 effectivePermissions(role) =
   directPermissions(role)
-  UNION effectivePermissions(parentRole) theo hierarchy hợp lệ
+  UNION effectivePermissions(parentRole) along valid hierarchy
 
-finding khi:
-  permission không thuộc baseline được duyệt
-  OR role không có owner hợp lệ
-  OR binding hết hạn / sai scope / không có nhu cầu
-  OR effective permissions tạo SoD conflict
+finding when:
+  permission is not in approved baseline
+  OR role lacks a valid owner
+  OR binding is expired / wrong scope / unjustified
+  OR effective permissions create an SoD conflict
 
-review finding -> quyết định -> thực thi -> xác minh quyền thật
+review finding -> decision -> execution -> verify real access
 ```
 
-## 13. Truy vấn minh họa để chuẩn bị dữ liệu review
+## 13. Illustrative Query to Prepare Review Data
 
-Ví dụ SQL lấy binding và metadata role **trong một tenant đã được server xác minh**:
+SQL example loading bindings and role metadata **within a server-verified tenant**:
 
 ```sql
--- Ví dụ cơ sở dữ liệu tự thiết kế.
--- :verified_tenant_id không lấy trực tiếp từ header client.
+-- Illustrative custom database schema.
+-- :verified_tenant_id must never come directly from a client header.
 SELECT
     rb.id AS binding_id,
     rb.user_id,
@@ -464,25 +464,25 @@ WHERE rb.tenant_id = :verified_tenant_id
 ORDER BY rb.role_id, rb.user_id;
 ```
 
-**Đây là truy vấn lập báo cáo review, không phải hàm kiểm tra quyền hoàn chỉnh.** Server phải xác minh reviewer được xem binding của tenant này. Truy vấn còn cần xử lý role bị thiếu định nghĩa (có thể dùng phép đối chiếu/outer join để phát hiện dữ liệu mồ côi), binding từ nhóm/IdP, hierarchy, trạng thái nhân sự và các quyền ACL nếu sản phẩm sử dụng.
+**This is a review reporting query, not a complete authorization check.** The server must verify the reviewer is permitted to view bindings for this tenant. Queries should also account for missing role definitions (e.g., via outer joins to spot orphaned bindings), group/IdP bindings, hierarchies, HR status, and ACLs if the product uses them.
 
-Quan trọng hơn, khi reviewer phê duyệt thu hồi, hệ thống cần **áp dụng tại nguồn gốc** (`grant_source`) và sau đó kiểm chứng quyền hiệu lực. Không xóa chỉ bản ghi được đồng bộ rồi cho rằng kết quả đã vĩnh viễn.
+Crucially, when a reviewer approves revocation, the system must **apply it at the origin** (`grant_source`) and verify effective access afterward. Do not delete only a synced copy and assume the revocation will stick.
 
-## 14. Thực thi thay đổi role phải an toàn và có kiểm toán
+## 14. Executing Role Changes Safely with Auditing
 
-Role review có thể dẫn đến **thay đổi quyền trực tiếp**. Chính thao tác approve/revoke này là một action nhạy cảm cần authorization riêng.
+Role review can lead to **direct privilege modifications**. The approve/revoke actions themselves are sensitive operations requiring separate authorization.
 
-| Action quản trị | Điều kiện tối thiểu cần thiết |
+| Admin Action | Minimum Required Conditions |
 | --- | --- |
-| `role-review:view` | Reviewer có phạm vi được ủy quyền, không lộ dữ liệu tenant khác |
-| `role-review:certify` | Reviewer đúng trách nhiệm và thấy snapshot/version cần duyệt |
-| `role-binding:revoke` | Actor có quyền thu hồi trong scope; binding thật thuộc scope đó |
-| `role-definition:update` | Actor có quyền quản trị policy, có review/version/diff theo rủi ro |
-| `role-definition:publish` | Chỉ bản được duyệt, đúng digest và phạm vi phát hành |
+| `role-review:view` | Reviewer has delegated scope; no cross-tenant data leaked |
+| `role-review:certify` | Reviewer holds proper authority and sees current snapshot/version |
+| `role-binding:revoke` | Actor is permitted to revoke in scope; binding genuinely belongs to that scope |
+| `role-definition:update` | Actor holds policy admin rights, with risk-based review/version/diff |
+| `role-definition:publish` | Approved version only, matching digest and release scope |
 
-### Thu hồi binding trong điều kiện concurrent update
+### Revoking a Binding Under Concurrent Updates
 
-Nếu reviewer duyệt thu hồi binding `b17` nhưng người khác đã sửa scope/role của binding đó sau snapshot, không nên thực thi “xóa theo ID” bất chấp mọi thay đổi. Một lệnh ghi có thể dùng **expected revision** và scope đã được xác minh:
+If a reviewer approves revoking binding `b17`, yet someone modified that binding's scope or role after the snapshot, never blindly execute "delete by ID." Use **expected revision** and verified scope:
 
 ```sql
 UPDATE role_bindings
@@ -495,18 +495,18 @@ WHERE id = :binding_id
 RETURNING id, user_id, role_id, tenant_id, revision;
 ```
 
-Câu lệnh này **không tự thay thế authorization của người thao tác**; API phải xác minh người gọi có quyền thu hồi binding ấy. Nếu không cập nhật được bản ghi, cần tìm nguyên nhân conflict hoặc binding không còn hiệu lực, **không công bố thành công vô điều kiện**.
+This statement **does not replace the caller's authorization check**; the API must confirm the caller has authority to revoke that binding. If no row updates, investigate the conflict or inactive state rather than **unconditionally reporting success**.
 
-Khi thực thi nhiều thay đổi role, cần xác định transaction/all-or-nothing hay kết quả một phần, xử lý idempotency, nguồn IdP, cache và thời hạn thu hồi. Một role bị thu hồi có thể vẫn còn hiệu lực trong phiên/token cũ nếu kiến trúc xác thực và cache không có cơ chế cập nhật phù hợp.
+When applying multiple role changes, define transaction/all-or-nothing vs. partial-result semantics, idempotency, IdP sources, caches, and revocation windows. A revoked role can stay effective in old sessions/tokens unless the authentication and caching layers refresh appropriately.
 
-## 15. Bằng chứng review, audit và chỉ số vận hành
+## 15. Review Evidence, Auditing, and Operational Metrics
 
-Để review có thể kiểm toán, nên lưu **hai chuỗi bằng chứng**:
+To make reviews auditable, retain **two evidence trails**:
 
-1. **Decision evidence:** reviewer nào, được ủy quyền cho scope nào, đã xem snapshot/role revision nào, quyết định gì, lý do và thời điểm.
-2. **Remediation evidence:** job/ticket thay đổi nào, cập nhật tại nguồn có thẩm quyền thành công hay thất bại, thời gian nào, quyền hiệu lực sau thay đổi ra sao.
+1. **Decision evidence:** which reviewer, authorized for which scope, inspected which snapshot/role revision, made what decision, why, and when.
+2. **Remediation evidence:** which change job/ticket ran, whether the authoritative source update succeeded or failed, when, and what effective access remained afterward.
 
-Ví dụ log nội bộ:
+Internal log example:
 
 ```json
 {
@@ -524,84 +524,84 @@ Ví dụ log nội bộ:
 }
 ```
 
-Mã log `PENDING` cho thấy **quyết định đã có nhưng thu hồi chưa được xác minh**. Khi xử lý xong cần có sự kiện kết quả khác để đóng vòng đời. Không ghi access token, bí mật IdP, nội dung tài liệu nhạy cảm hoặc toàn bộ dữ liệu nhân sự không cần thiết vào audit.
+`PENDING` shows **the decision was recorded while revocation has not yet been verified**. Emit a closing event once remediation finishes. Never log access tokens, IdP secrets, sensitive document contents, or unnecessary HR data.
 
-Các chỉ số nên phân biệt:
+Metrics to distinguish:
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation Warning |
 | --- | --- | --- |
-| % binding được review đúng hạn | Độ phủ chiến dịch | Không chứng minh quyền đã thực sự được sửa |
-| % finding cần thu hồi | Tín hiệu quyền có thể vượt nhu cầu | Mẫu và phạm vi review khác nhau không so sánh trực tiếp |
-| Thời gian từ quyết định đến revoke hiệu lực | Hiệu quả remediation | Phải đo ở **quyền hiệu lực**, không chỉ khi gửi lệnh |
-| Số quyền đặc biệt chưa có owner | Rủi ro thiếu trách nhiệm | Cần ưu tiên theo mức nhạy cảm |
-| Số SoD conflict chưa xử lý | Rủi ro phối hợp đặc quyền | Phân biệt conflict thật và ngoại lệ có kiểm soát |
-| Thay đổi `DENY → PERMIT` ở role mới | Mức mở rộng quyền khi publish | Phải được review riêng, không suy từ tên role |
+| % bindings reviewed on time | Campaign completion coverage | Does not prove privileges were actually fixed |
+| % findings requiring revocation | Signal of potential excess access | Campaigns with different scopes/samples cannot be compared directly |
+| Time from decision to effective revocation | Remediation effectiveness | Measure against **effective access**, not command dispatch |
+| Ownerless privileged grants | Accountability gap | Prioritize by sensitivity tier |
+| Unresolved SoD conflicts | Conflicting privilege risk | Distinguish real conflicts from controlled exceptions |
+| `DENY → PERMIT` shifts in updated roles | Privilege expansion on publish | Must be reviewed explicitly, never inferred from role name |
 
-Đặc biệt, **“100% review completed” không đồng nghĩa “100% excess access removed”**: cần kiểm tra các finding đang chờ thu hồi, quyền gán qua nhiều nguồn và quyền còn hiệu lực do cache/session.
+Specifically, **"100% review completed" does not mean "100% excess access removed"**: verify pending revocations, multi-source grants, and access persisting in caches or sessions.
 
-## 16. Ma trận kiểm thử role review và thu hồi
+## 16. Testing Matrix for Role Review and Revocation
 
-Kiểm thử cả **màn hình/quy trình review** lẫn **quyền truy cập thực tế sau remediation**.
+Test both **the review UI/workflow** and **actual access after remediation**.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Reviewer T1 yêu cầu xem binding T2 | Bị từ chối; không lộ người dùng T2 |
-| User thường gọi API `role-review:certify` | Bị chặn ở server |
-| Reviewer tự duyệt quyền nhạy cảm của mình khi SoD yêu cầu độc lập | Bị từ chối hoặc chuyển cho approver khác |
-| Reviewer duyệt binding từ snapshot cũ, role đã thêm quyền | Yêu cầu review lại hoặc cảnh báo khác biệt theo chính sách |
-| Role không có owner hoặc permission không rõ mục đích | Tạo finding, không tự chứng nhận hợp lệ |
-| Binding được gán qua IdP group | Thu hồi tại đúng nguồn; không bị đồng bộ cấp lại |
-| Binding hết hạn nhưng session còn cache `PERMIT` | PEP/PDP từ chối ngoài giới hạn thu hồi đã định nghĩa |
-| User giữ `editor@T2` nhưng bị thu hồi `editor@T1` | Không mất quyền hợp lệ ở T2; không còn quyền ở T1 |
-| Role `lead` kế thừa quyền `agent` | Review hiển thị cả quyền kế thừa |
-| Role hierarchy có chu trình hoặc định nghĩa lỗi | Không publish cấu trúc sai; cảnh báo lỗi |
-| Subject có hai role tạo SoD conflict | Cảnh báo và xử lý theo rule được phê duyệt |
-| Quyết định `REVOKE` nhưng job thực thi lỗi | Finding chưa đóng, có cảnh báo và lịch retry phù hợp |
-| API revoke với binding ID khác tenant | Không thay đổi role binding khác tenant |
-| Binding revision đổi trước khi revoke | Cập nhật có điều kiện không ghi đè thay đổi mới |
-| Thu hồi role nhưng ACL khác vẫn cấp cùng permission | Báo cáo **quyền hiệu lực** phản ánh quyền vẫn còn từ ACL |
-| Role definition được sửa, thêm quyền `export` | Review diff cho tất cả binding bị ảnh hưởng |
-| Service account có role global thiếu owner | Escalation theo mức rủi ro, không mặc định giữ |
-| API, GraphQL, tải file, job nền sử dụng quyền đã thu hồi | Enforcement không dùng entitlement stale ngoài chính sách |
+| T1 reviewer requests viewing T2 bindings | Denied; no T2 users disclosed |
+| Regular user calls `role-review:certify` API | Blocked on the server |
+| Reviewer self-approves sensitive privileges when SoD requires independence | Denied or routed to another approver |
+| Reviewer approves binding from stale snapshot after permissions were added | Requires re-review or flags diff per policy |
+| Role lacks owner or permission lacks clear purpose | Generates finding; not auto-certified |
+| Binding granted via IdP group | Revoked at authoritative source; not re-added by sync |
+| Binding expired while session retains cached `PERMIT` | PEP/PDP denies past configured revocation window |
+| User holds `editor@T2` and loses `editor@T1` | Retains valid T2 access; loses T1 access |
+| `lead` role inherits `agent` permissions | Review displays inherited permissions too |
+| Role hierarchy has a cycle or broken definition | Blocks publishing flawed structure; raises error |
+| Subject holds two roles creating an SoD conflict | Flagged and handled per approved rule |
+| `REVOKE` decision while execution job fails | Finding stays open, alerts and schedules retry |
+| Revoke API called with binding ID from another tenant | Does not alter other tenant's role bindings |
+| Binding revision changed before revocation | Conditional update does not overwrite newer edit |
+| Role revoked while an ACL still grants the same permission | **Effective access** report reflects remaining ACL privilege |
+| Role definition updated to add `export` permission | Diff reviewed across all affected bindings |
+| Service account holds ownerless global role | Escalated by risk; never retained by default |
+| API, GraphQL, file download, background job use revoked access | Enforcement rejects stale entitlements per policy |
 
-### Bất biến cần chứng minh
+### Invariants to Prove
 
 ```text
-Review scope của tenant T1
-  => Không xem/sửa binding chỉ thuộc tenant T2.
+Review scoped to tenant T1
+  => Never views or modifies bindings belonging solely to T2.
 
-Binding đã được thu hồi ở nguồn có thẩm quyền
-  => Không được dùng binding đó để tạo PERMIT mới
-     ngoài giới hạn nhất quán/thu hồi đã được chấp thuận.
+Binding revoked at authoritative source
+  => Never used to produce new PERMITs
+     outside approved consistency/revocation bounds.
 
-Quyết định review = REVOKE
-  => Không đánh dấu remediation COMPLETED
-     trước khi xác minh quyền hiệu lực.
+Review decision = REVOKE
+  => Remediation never marked COMPLETED
+     until effective access is verified.
 
-Role definition thay đổi
-  => Các binding bị ảnh hưởng phải được đánh giá tác động.
+Role definition changes
+  => Impact on all affected bindings is evaluated.
 ```
 
-Có thể dùng test bảng, property-based testing và integration test với IAM/PIP, PDP, API thực tế, cache và hàng đợi. Chỉ kiểm tra DB role binding chưa đủ nếu token hoặc ACL vẫn cho phép thực thi action.
+Use table-driven tests, property-based testing, and integration tests against IAM/PIP, PDP, live APIs, caches, and queues. Checking only the role-binding table is insufficient if tokens or ACLs still allow the action.
 
-## 17. Những lỗi thường gặp khi rà soát role
+## 17. Common Mistakes When Conducting Role Reviews
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ liệt kê role name | Không thấy permission thực tế và kế thừa | Hiển thị effective permissions và nguồn grant |
-| Giả định một role áp dụng global | Quyền vượt tenant/project | Luôn gắn binding với scope |
-| Chỉ review role admin | Bỏ sót quyền nhạy cảm như export/approve | Phân loại theo action và rủi ro |
-| Cho reviewer tự duyệt quyền đặc biệt của mình | Xung đột lợi ích | Áp SoD và approver độc lập khi cần |
-| Chỉ nhìn lần đăng nhập cuối | Thu hồi nhầm quyền nghiệp vụ ít dùng | Kết hợp chứng cứ công việc, owner và rủi ro |
-| Giữ binding không rõ owner vô thời hạn | Privilege creep | Deadline, escalation và xử lý tạm thời theo rủi ro |
-| Xóa role tại bản sao ứng dụng | Đồng bộ IdP cấp lại | Thu hồi ở nguồn có thẩm quyền |
-| Đánh dấu xong khi lệnh revoke vừa gửi | Quyền vẫn tồn tại | Xác minh ở nguồn, cache và enforcement |
-| Sửa role definition không đánh giá người đang giữ | Mở quyền hàng loạt ngoài ý định | Phân tích diff `DENY → PERMIT` và review tác động |
-| Nghĩ review thành công là đủ bảo vệ object | BOLA/IDOR ở API vẫn tồn tại | PEP luôn kiểm tra subject/action/resource/context |
+| Listing only role names | Hides actual and inherited permissions | Display effective permissions and grant provenance |
+| Assuming a role applies globally | Cross-tenant/project privilege bleed | Always bind scope to every assignment |
+| Reviewing only admin roles | Misses sensitive actions like export/approve | Categorize by action and risk |
+| Letting reviewers self-certify their own special access | Conflict of interest | Enforce SoD and independent approvers when needed |
+| Relying solely on last login | Accidentally revokes legitimate seasonal access | Combine business evidence, owner confirmation, and risk |
+| Leaving ownerless bindings open indefinitely | Privilege creep | Deadlines, escalation, and risk-based interim actions |
+| Deleting roles in an app-local copy | IdP sync re-provisions them | Revoke at the authoritative source |
+| Marking complete as soon as revoke request is sent | Access remains active | Verify at source, caches, and enforcement points |
+| Editing role definitions without checking holders | Unintended bulk privilege expansion | Analyze `DENY → PERMIT` diffs and review impact |
+| Assuming a successful review protects objects | BOLA/IDOR persists in APIs | PEP always verifies subject/action/resource/context |
 
-## 18. Bài tập thực hành: role review trước đợt kiểm toán
+## 18. Practical Exercise: Pre-Audit Role Review
 
-Một ứng dụng quản lý chi phí có các role:
+An expense management application has these roles:
 
 ```text
 expense_viewer:
@@ -617,44 +617,44 @@ finance_admin:
   expense:read, expense:approve, expense:export, user:grant-role
 ```
 
-Các binding tại snapshot:
+Bindings in the snapshot:
 
-| Subject | Role/scope | Thông tin công việc |
+| Subject | Role/Scope | Job Context |
 | --- | --- | --- |
-| Lan | `finance_approver@T1` | Đang duyệt chi phí T1 |
-| Minh | `finance_admin@T1` | Đã chuyển sang nhóm báo cáo |
-| Hà | `expense_creator@T1`, `finance_approver@T1` | Tạo và phê duyệt chi phí |
-| Phúc | `finance_admin@T2` | Admin kỹ thuật T2 có phê duyệt tạm thời |
-| `svc-export` | `finance_admin@T1` | Chỉ cần xuất báo cáo cuối tháng |
+| Lan | `finance_approver@T1` | Currently approves T1 expenses |
+| Minh | `finance_admin@T1` | Transferred to reporting team |
+| Hà | `expense_creator@T1`, `finance_approver@T1` | Creates and approves expenses |
+| Phúc | `finance_admin@T2` | T2 technical admin with temporary approval |
+| `svc-export` | `finance_admin@T1` | Only needs month-end report export |
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xác định quyền nhạy cảm và role nào có nguy cơ chứa quá nhiều permission.
-2. Nêu ít nhất ba finding cần reviewer xác nhận; không tự suy diễn người dùng đã mất quyền chỉ từ mô tả công việc.
-3. Xác định cặp action có SoD conflict, và đề xuất cách cấm người tạo chi phí tự duyệt chính chi phí đó.
-4. Thiết kế role riêng cho `svc-export` theo nguyên tắc ít đặc quyền nhất, kèm scope/TTL/owner.
-5. Viết một bản ghi review cho binding của Minh gồm role revision, reviewer, quyết định, lý do, remediation status.
-6. Thiết kế bước thu hồi từ IdP hoặc nguồn ứng dụng, và cách xác minh sau thu hồi qua API.
-7. Lập ít nhất tám test: reviewer T1 xem binding T2, sửa role nhạy cảm, dữ liệu cache cũ, binding thay đổi revision, ACL còn quyền, role hierarchy, thiếu owner, job export.
+1. Identify sensitive permissions and which role risks holding excessive privileges.
+2. Name at least three findings requiring reviewer confirmation; do not assume a user already lost access based solely on job description.
+3. Identify the action pair with an SoD conflict and propose how to prevent an expense creator from approving their own expense.
+4. Design a dedicated least-privilege role for `svc-export`, including scope/TTL/owner.
+5. Write a review record for Minh's binding with role revision, reviewer, decision, reason, and remediation status.
+6. Design revocation steps for IdP or application sources, plus post-revocation API verification.
+7. List at least eight tests: T1 reviewer viewing T2 bindings, sensitive role edits, stale cache, binding revision mismatch, residual ACL access, role hierarchy, missing owner, and export job.
 
-**Gợi ý tự đối chiếu:** role `finance_admin` có cả `user:grant-role` nên không nên là quyền mặc định của job chỉ xuất báo cáo. Hà mang hai role có nguy cơ SoD, nhưng cấm tự duyệt chi phí còn cần **điều kiện tại resource** (`expense.createdBy != subject.id`). Minh cần xác minh trách nhiệm mới rồi mới quyết định giảm role. Phúc ở `T2` không được dùng quyền admin để truy cập `T1`. Review phải kết thúc bằng **quyền hiệu lực đúng**, không chỉ bằng dấu phê duyệt trên màn hình.
+**Self-check hints:** `finance_admin` holds `user:grant-role`, so it must not be the default privilege for a report-exporting job. Hà holds two roles with SoD risk, yet blocking self-approval also requires a **resource-level condition** (`expense.createdBy != subject.id`). Minh's new responsibilities must be verified before deciding to downgrade. Phúc in `T2` must never use admin access in `T1`. Reviews must conclude with **verified effective privileges**, not merely an on-screen approval checkmark.
 
-## 19. Checklist dành cho người thực hiện role review
+## 19. Role Reviewer Checklist
 
-- [ ] Mỗi role có mục đích nghiệp vụ, owner, scope và version rõ ràng.
-- [ ] Danh sách permission trực tiếp **và kế thừa** đã được đối chiếu với nhu cầu.
-- [ ] Binding từ direct, group/IdP, service account và ủy quyền có nguồn gốc rõ.
-- [ ] Người review được phân quyền đúng tenant và không tự duyệt quyền nhạy cảm trái SoD.
-- [ ] Role nhạy cảm, role global, quyền export/approve/manage-policy được đánh giá theo rủi ro.
-- [ ] Các xung đột SoD và quyền tới resource của người khác được đánh giá đúng.
-- [ ] Bản snapshot và revision phản ánh tập quyền người duyệt đã xem.
-- [ ] Mỗi binding có quyết định **retain/revoke/modify/investigate** và bằng chứng.
-- [ ] Quyết định thu hồi đã được thực thi tại **nguồn có thẩm quyền**.
-- [ ] Quyền hiệu lực sau thay đổi, token/cache và đường API/job được xác minh.
-- [ ] Tài khoản không owner, kết quả review quá hạn hoặc remediation thất bại có escalation.
-- [ ] Audit phân biệt quyết định review, thay đổi quyền và kết quả thực thi.
-- [ ] Những quyền theo tenant/object/field/context vẫn được enforcement tại server.
+- [ ] Every role has a clear business purpose, owner, scope, and version.
+- [ ] Direct **and inherited** permissions are reconciled against actual need.
+- [ ] Bindings from direct grants, groups/IdP, service accounts, and delegations have clear provenance.
+- [ ] Reviewers are scoped to the right tenant and cannot self-certify sensitive privileges violating SoD.
+- [ ] Sensitive roles, global roles, and export/approve/manage-policy permissions are assessed by risk.
+- [ ] SoD conflicts and access to other users' resources are evaluated properly.
+- [ ] Snapshots and revisions reflect the exact permission set inspected by the reviewer.
+- [ ] Every binding receives a documented **retain/revoke/modify/investigate** decision with evidence.
+- [ ] Revocation decisions are executed at the **authoritative source**.
+- [ ] Effective permissions post-change, tokens/caches, and API/job paths are verified.
+- [ ] Ownerless accounts, overdue reviews, and failed remediations trigger escalation.
+- [ ] Audits separate review decisions, entitlement changes, and execution outcomes.
+- [ ] Tenant, object, field, and context checks remain enforced on the server.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Role review là hoạt động kiểm tra lại cả role được định nghĩa lẫn việc role được gán có còn cần thiết và đúng phạm vi hay không.** Review tốt phải xuất phát từ nhiệm vụ nghiệp vụ, so sánh quyền hiệu lực với nguyên tắc ít đặc quyền nhất, kiểm tra kế thừa và xung đột nhiệm vụ, xác định owner/reviewer, lưu bằng chứng phê duyệt và **xác minh việc giảm/thu hồi quyền đã thực sự có hiệu lực**. Trong hệ thống đa tenant, review phải giữ ranh giới tenant, nhưng không thay thế kiểm tra authorization của từng request: PEP vẫn phải đánh giá **chủ thể – action – resource – context** tại server và chỉ thực thi khi có quyết định `PERMIT` cuối cùng hợp lệ.
+**Role review examines both defined roles and role assignments to confirm they remain necessary and properly scoped.** Good reviews start from business duties, compare effective privileges against least privilege, inspect inheritance and separation of duties, establish accountable owners/reviewers, preserve approval evidence, and **verify that downgrades or revocations actually took effect**. In multi-tenant systems, reviews must respect tenant boundaries without replacing per-request authorization: the PEP must still evaluate **subject – action – resource – context** server-side and execute only upon a valid final `PERMIT`.

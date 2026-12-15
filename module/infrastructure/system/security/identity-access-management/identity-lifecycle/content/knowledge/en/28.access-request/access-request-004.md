@@ -1,177 +1,177 @@
-# Chọn vai trò trong Access request: cấp đúng quyền, đúng phạm vi và đúng thời hạn
+# Role Selection in Access Requests: Granting the Right Access, Scope, and Duration
 
-## 1. Vì sao bước chọn vai trò quan trọng?
+## 1. Why Is Role Selection Important?
 
-Trong quản lý **Identity and Access Management (IAM)**, **Access request** là quy trình một người hoặc đơn vị được ủy quyền yêu cầu cấp, thay đổi hoặc gia hạn quyền truy cập ứng dụng và tài nguyên. Bước **chọn vai trò** (*role selection*) chuyển nhu cầu nghiệp vụ thành một hoặc nhiều **role có định nghĩa quyền rõ ràng** để tổ chức kiểm tra, phê duyệt và cấp phát.
+In **Identity and Access Management (IAM)**, an **Access request** is the process by which a person or authorized entity requests granting, modifying, or extending access to applications and resources. The **role selection** step translates business needs into one or more **roles with well-defined permissions** for the organization to inspect, approve, and provision.
 
-Ví dụ, nhân viên Mai cần **xem báo cáo doanh thu của Dự án Atlas**. Hệ thống có ba vai trò:
+For example, employee Mai needs to **view revenue reports for Project Atlas**. The system offers three roles:
 
-| Vai trò | Quyền chính | Có phù hợp với nhu cầu của Mai? |
+| Role | Primary Permissions | Suitable for Mai's Need? |
 | --- | --- | --- |
-| **Atlas Report Viewer** | Đọc báo cáo Atlas | **Phù hợp**, nếu Mai có quan hệ công việc hợp lệ với Atlas |
-| **Atlas Report Editor** | Đọc và chỉnh sửa báo cáo Atlas | Quá rộng nếu Mai chỉ cần xem |
-| **Atlas Report Administrator** | Quản trị truy cập, thay đổi cấu hình, quản lý dữ liệu | Không phù hợp nếu không có trách nhiệm quản trị |
+| **Atlas Report Viewer** | Read Atlas reports | **Suitable**, if Mai holds a valid work relationship with Atlas |
+| **Atlas Report Editor** | Read and edit Atlas reports | Too broad if Mai only needs to view |
+| **Atlas Report Administrator** | Administer access, change configuration, manage data | Inappropriate without administrative duties |
 
-Nếu Mai chọn **Administrator** chỉ để tránh bị thiếu quyền, hệ thống có thể tạo **đặc quyền thừa** (*overprivilege*), tăng rủi ro thao tác nhầm hoặc lạm dụng tài khoản. Ngược lại, nếu ứng dụng chỉ cung cấp một vai trò quá hạn chế và Mai không thể hoàn thành công việc, bước chọn vai trò phải chỉ ra **khoảng thiếu quyền**, không tự động cho phép chọn quyền cao nhất.
+If Mai picks **Administrator** merely to avoid lacking permissions, the system can introduce **overprivilege**, increasing accidental damage or account abuse risks. Conversely, if the application only offers an overly restrictive role that prevents Mai from doing her job, role selection must highlight the **permission gap** rather than automatically defaulting to the highest role.
 
-Một yêu cầu đúng phải trả lời đủ **ai cần quyền gì, để làm gì, trên tài nguyên nào, thuộc tổ chức nào, từ khi nào đến khi nào và ai được phép phê duyệt**.
+A proper request must fully answer **who needs what permission, for what purpose, on which resource, within which organization, from when until when, and who is authorized to approve**.
 
-Trong module vòng đời danh tính **Joiner–Mover–Leaver (JML)**, việc chọn role gắn với xác minh nguồn nhân sự, tạo tài khoản, cấp quyền theo vai trò, đối soát khi chuyển công việc và thu hồi khi kết thúc quan hệ làm việc. Các hệ thống **HRIS, IdP, SSO, SCIM, RBAC/ABAC, ứng dụng đích và kiểm toán** phải phối hợp để ngăn quyền tồn dư.
+Within the **Joiner–Mover–Leaver (JML)** identity lifecycle module, role selection ties into HR source verification, account creation, role-based provisioning, reconciliation upon job transfer, and revocation when employment ends. **HRIS, IdP, SSO, SCIM, RBAC/ABAC, target apps, and auditing** must coordinate to prevent residual access.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **business role**, **technical role**, **entitlement** và thuộc tính chính sách.
-2. Tìm role phù hợp từ **role catalog** dựa trên nhiệm vụ, chủ thể và phạm vi tài nguyên.
-3. Kiểm tra **eligibility, least privilege, separation of duties (SoD), thời hạn và mức rủi ro** trước khi gửi yêu cầu.
-4. Hiểu cách lựa chọn role được phê duyệt, provisioning và xác minh quyền thực tế.
-5. Xử lý yêu cầu cho nhân viên mới, nhân viên đổi vị trí, đối tác và workload.
-6. Phân biệt trạng thái **requested, approved, provisioned và effective access verified**.
+1. Distinguish **business roles**, **technical roles**, **entitlements**, and policy attributes.
+2. Locate suitable roles from a **role catalog** based on task, subject, and resource scope.
+3. Check **eligibility, least privilege, separation of duties (SoD), duration, and risk level** prior to submitting requests.
+4. Understand how role selections are approved, provisioned, and verified for effective access.
+5. Handle requests for new hires, transferring employees, contractors, and workloads.
+6. Distinguish **requested, approved, provisioned, and effective access verified** states.
 
-## 2. Chọn vai trò nằm ở bước nào của Access request?
+## 2. Where Does Role Selection Sit in an Access Request?
 
-Luồng thông thường:
+Typical flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu công việc hoặc sự kiện JML"] --> B["Xác minh chủ thể và quan hệ hợp lệ"]
-    B --> C["Chọn ứng dụng, tenant, tài nguyên"]
-    C --> D["Xem role catalog và chọn vai trò tối thiểu"]
-    D --> E["Xác định lý do, thời hạn và phạm vi"]
-    E --> F["Kiểm tra eligibility, SoD, role hierarchy và rủi ro"]
-    F --> G{"Được phép gửi yêu cầu?"}
-    G -->|"Không"| X["Giải thích từ chối hoặc điều chỉnh nhu cầu"]
-    G -->|"Có"| H["Phê duyệt theo owner và chính sách"]
-    H --> I{"Được phê duyệt?"}
-    I -->|"Không"| X
-    I -->|"Có"| J["Provisioning IdP/SCIM/API hoặc JIT/PAM"]
-    J --> K["Đọc lại quyền tại ứng dụng đích"]
-    K --> L{"Effective access đúng?"}
-    L -->|"Có"| M["Audit và đóng request"]
-    L -->|"Không/Unknown"| N["Exception, owner và remediation"]
+    A["Business need or JML event"] --> B["Verify subject and valid relationship"]
+    B --> C["Select application, tenant, resource"]
+    C --> D["Browse role catalog and choose minimal role"]
+    D --> E["Specify justification, duration, and scope"]
+    E --> F["Check eligibility, SoD, role hierarchy, and risk"]
+    F --> G{"Allowed to submit request?"}
+    G -->|"No"| X["Explain denial or adjust need"]
+    G -->|"Yes"| H["Approval per owner and policy"]
+    H --> I{"Approved?"}
+    I -->|"No"| X
+    I -->|"Yes"| J["IdP/SCIM/API or JIT/PAM provisioning"]
+    J --> K["Read back permissions on target application"]
+    K --> L{"Effective access accurate?"}
+    L -->|"Yes"| M["Audit and close request"]
+    L -->|"No/Unknown"| N["Exception, owner, and remediation"]
     N --> K
 ~~~
 
-**Chọn vai trò không phải hành động cấp quyền.** Người dùng có thể chọn một role trên biểu mẫu, nhưng quyền chỉ có hiệu lực sau khi **policy và phê duyệt phù hợp**, hệ thống đích xử lý provisioning, và ứng dụng thực thi đúng.
+**Selecting a role is not the act of granting access.** A user can select a role on a form, yet access only takes effect after **policy and proper approval**, target system provisioning, and accurate application enforcement.
 
-Cần phân biệt bốn kết quả:
+Distinguish four outcomes:
 
-| Trạng thái | Ý nghĩa | Chưa chứng minh điều gì? |
+| Status | Meaning | What Has Not Yet Been Proven? |
 | --- | --- | --- |
-| **REQUESTED** | Người dùng đã đề nghị role | Chưa có phê duyệt |
-| **APPROVED** | Người có thẩm quyền đã duyệt role và phạm vi | Chưa chắc ứng dụng đã cấp |
-| **PROVISIONED** | Connector báo thao tác cấp role/nhóm thành công | Chưa chắc quyền thực sự đúng |
-| **VERIFIED_EFFECTIVE** | Readback và kiểm tra quyền tại đích đạt tiêu chí | Chỉ xác minh trong phạm vi và thời điểm đã kiểm tra |
+| **REQUESTED** | User has proposed the role | Not yet approved |
+| **APPROVED** | Authorized party approved the role and scope | Target app may not have applied it |
+| **PROVISIONED** | Connector reported role/group assignment succeeded | Actual access may still be inaccurate |
+| **VERIFIED_EFFECTIVE** | Target readback and access tests meet criteria | Only verified within tested scope and time |
 
-Trong vận hành, các trạng thái thất bại như **REJECTED, EXPIRED, PARTIAL, BLOCKED, UNVERIFIED** phải được giữ rõ ràng; không biến timeout thành thành công.
+Operationally, failure states such as **REJECTED, EXPIRED, PARTIAL, BLOCKED, UNVERIFIED** must remain distinct; never turn timeouts into successes.
 
-## 3. Role, entitlement, group và attribute khác nhau thế nào?
+## 3. How Do Roles, Entitlements, Groups, and Attributes Differ?
 
-| Khái niệm | Ý nghĩa | Ví dụ | Vai trò trong lựa chọn quyền |
+| Concept | Meaning | Example | Role in Access Selection |
 | --- | --- | --- | --- |
-| **Business role** | Trách nhiệm nghiệp vụ dễ hiểu | Financial Analyst | Giúp mô tả người dùng làm gì |
-| **Technical/application role** | Vai trò kỹ thuật do ứng dụng định nghĩa | ReportReader | Chuyển nhu cầu thành permission được hệ thống hỗ trợ |
-| **Entitlement** | Quyền cụ thể tại một hệ thống/tài nguyên | READ report của Atlas | Kết quả cần được kiểm chứng |
-| **Group** | Tập thành viên có thể ánh xạ sang quyền | atlas-analysts | Cơ chế triển khai, không luôn trùng role |
-| **Subject attribute** | Thuộc tính của chủ thể | departmentId, employmentStatus | Điều kiện để được xét quyền theo ABAC |
-| **Resource attribute** | Thuộc tính tài nguyên | ownerOrgId, projectId | Giới hạn tài nguyên được truy cập |
-| **OAuth scope** | Khả năng mà client/token được cấp đối với API | reports:read | Điều kiện token, không thay quyền trên object |
-| **Policy** | Quy tắc Permit/Deny theo ngữ cảnh | Analyst chỉ được đọc report thuộc dự án | Quyết định quyền hiệu lực |
+| **Business role** | Understandable business responsibility | Financial Analyst | Describes what the user does |
+| **Technical/application role** | Technical role defined by the application | `ReportReader` | Translates need into system-supported permissions |
+| **Entitlement** | Specific permission on a system/resource | `READ` Atlas reports | Outcome to be verified |
+| **Group** | Set of members mapped to permissions | `atlas-analysts` | Implementation mechanism, not always 1:1 with roles |
+| **Subject attribute** | Attribute of the subject | `departmentId`, `employmentStatus` | Condition for ABAC evaluation |
+| **Resource attribute** | Attribute of the resource | `ownerOrgId`, `projectId` | Bounds accessible resources |
+| **OAuth scope** | Capability granted to a client/token for an API | `reports:read` | Token constraint, does not replace object permissions |
+| **Policy** | Contextual Permit/Deny rule | Analyst may only read assigned project reports | Determines effective access |
 
-Một nhân viên có business role **Data Analyst** không tự động được cấp technical role **Cloud Administrator** chỉ vì cùng từ “analyst” xuất hiện trên một biểu mẫu. Ánh xạ giữa business role và entitlement phải được **chủ quyền phê duyệt, tài liệu hóa và quản lý phiên bản**.
+An employee holding the **Data Analyst** business role is not automatically granted the **Cloud Administrator** technical role just because "analyst" appears on a form. Mappings between business roles and entitlements must be **approved by owners, documented, and version-controlled**.
 
-**Group và role không phải một-một trong mọi ứng dụng.** Một nhóm SCIM có thể ánh xạ tới nhiều role, một role có thể kế thừa role khác hoặc ứng dụng dùng direct ACL thay vì group. Khi chọn role cần xem **quyền thực sự được mở**, không chỉ tên hiển thị.
+**Groups and roles are not 1:1 in every application.** One SCIM group may map to multiple roles, one role may inherit another, or an app may use direct ACLs instead of groups. When selecting a role, examine **the permissions actually unlocked**, not just the display name.
 
-## 4. Một role catalog hữu ích cần chứa gì?
+## 4. What Should a Useful Role Catalog Contain?
 
-**Role catalog** là danh mục có thể tra cứu những vai trò được tổ chức cho phép yêu cầu. Một bản ghi role nên cho người yêu cầu và người duyệt hiểu đầy đủ tác động.
+A **role catalog** is a searchable directory of roles permitted for request by the organization. Each role record should clearly convey its full impact to both requester and approver.
 
-| Thuộc tính catalog | Vì sao cần? | Ví dụ |
+| Catalog Attribute | Why Needed? | Example |
 | --- | --- | --- |
-| **roleId** ổn định | Không nhầm khi đổi tên role | reports.viewer.v2 |
-| **displayName** | Người dùng hiểu vai trò | Atlas Report Viewer |
-| **businessDescription** | Nêu nhiệm vụ phù hợp | Đọc báo cáo của dự án được phân công |
-| **targetSystem** | Xác định ứng dụng được cấp | Reports SaaS |
-| **resource/tenant scope** | Giới hạn organization, project, môi trường | org-a / atlas |
-| **allowedActions** | Cho thấy quyền thực tế | READ_REPORT |
-| **riskTier / classification** | Định tuyến kiểm soát | LOW, MODERATE, HIGH, PRIVILEGED |
-| **eligibleSubjects** | Ai có thể yêu cầu | Employee ACTIVE, contractor được sponsor |
-| **roleOwner** | Ai chịu trách nhiệm định nghĩa role | Reports Product Owner |
-| **approvalPolicy** | Ai duyệt và những điều kiện gì | Manager + Resource Owner |
-| **SoD conflicts** | Phát hiện quyền không tương thích | Requester không tự phê duyệt |
-| **maxDuration/defaultDuration** | Ngăn cấp vô thời hạn ngoài nhu cầu | 30 ngày cho quyền tạm thời |
-| **provisioningMapping** | Role triển khai thành group/permission nào | SCIM Group atlas-readers |
-| **status/version** | Loại role cũ hoặc chưa được công bố | ACTIVE, v2 |
-| **reviewCadence** | Căn cứ tái chứng thực quyền | Theo risk tier |
+| Stable **roleId** | Avoids confusion when display names change | `reports.viewer.v2` |
+| **displayName** | Helps users recognize the role | Atlas Report Viewer |
+| **businessDescription** | States appropriate duties | Read reports of assigned projects |
+| **targetSystem** | Identifies the target application | Reports SaaS |
+| **resource/tenant scope** | Bounds organization, project, environment | `org-a / atlas` |
+| **allowedActions** | Shows actual permissions | `READ_REPORT` |
+| **riskTier / classification** | Routes controls | `LOW`, `MODERATE`, `HIGH`, `PRIVILEGED` |
+| **eligibleSubjects** | Who may request | ACTIVE employee, sponsored contractor |
+| **roleOwner** | Accountable for role definition | Reports Product Owner |
+| **approvalPolicy** | Who approves and under what conditions | Manager + Resource Owner |
+| **SoD conflicts** | Detects incompatible permissions | Requester cannot self-approve |
+| **maxDuration/defaultDuration** | Prevents indefinite grants beyond need | 30 days for temporary access |
+| **provisioningMapping** | What group/permission the role maps to | SCIM Group `atlas-readers` |
+| **status/version** | Retires old or unpublished roles | `ACTIVE`, `v2` |
+| **reviewCadence** | Basis for access recertification | Based on risk tier |
 
-Role catalog nên được **kiểm soát bởi chủ tài nguyên hoặc bộ phận IGA**, không để mọi người tự định nghĩa role có quyền tùy ý. Những role ngừng sử dụng cần được **deprecated**, giới hạn yêu cầu mới và có kế hoạch chuyển đổi, thay vì đổi tên rồi mất dấu quyền cũ.
+The role catalog should be **governed by resource owners or IGA**, rather than letting anyone define arbitrary roles. Retired roles must be marked **deprecated**, restricted from new requests, and given a migration plan instead of being renamed and losing history.
 
-### Cảnh báo với tên vai trò mơ hồ
+### Warning on Ambiguous Role Names
 
-Các nhãn như **Power User**, **Owner**, **Full Access**, **Admin** hoặc **Member** có ý nghĩa khác nhau giữa các SaaS. Catalog phải liệt kê chức năng và phạm vi. Không lấy role **Member** ở ứng dụng A làm tương đương **Member** ở ứng dụng B khi chưa có mapping đã xác minh.
+Labels like **Power User**, **Owner**, **Full Access**, **Admin**, or **Member** mean different things across SaaS apps. The catalog must list actual capabilities and scopes. Never assume **Member** in App A equals **Member** in App B without a verified mapping.
 
-## 5. Bắt đầu từ nhiệm vụ, không bắt đầu từ tên role
+## 5. Start From the Task, Not the Role Name
 
-Người yêu cầu thường biết **mục tiêu công việc** hơn là tên permission. Biểu mẫu tốt nên dẫn dắt theo nhu cầu:
+Requesters usually know their **work goal** better than permission names. Good forms guide users by need:
 
-1. Bạn cần làm gì: xem, tạo, sửa, xuất, phê duyệt hay quản lý quyền?
-2. Bạn làm việc với ứng dụng, dự án và organization nào?
-3. Bạn cần quyền từ ngày nào và trong bao lâu?
-4. Bạn đang thực hiện nhiệm vụ thường xuyên, dự án ngắn hạn hay xử lý sự cố?
-5. Bạn đã có quyền nào đáp ứng một phần nhu cầu?
-6. Hành động có chạm dữ liệu nhạy cảm, thay đổi cấu hình hoặc cấp quyền người khác không?
+1. What do you need to do: view, create, edit, export, approve, or administer access?
+2. Which application, project, and organization are you working in?
+3. From what date and for how long do you need access?
+4. Is this an ongoing duty, a short-term project, or incident handling?
+5. Which existing permissions already satisfy part of the need?
+6. Does the action touch sensitive data, change configurations, or grant access to others?
 
-Ví dụ:
+Examples:
 
-| Nhiệm vụ | Hành động tối thiểu | Role nên cân nhắc |
+| Task | Minimal Action | Role to Consider |
 | --- | --- | --- |
-| Xem dashboard Atlas | READ | Atlas Viewer |
-| Chuẩn bị dữ liệu dự án Atlas | READ, EDIT đúng dữ liệu | Atlas Editor nếu owner duyệt |
-| Xuất báo cáo nhạy cảm theo kỳ | EXPORT với phê duyệt/thời hạn | Exporter có giới hạn |
-| Phê duyệt thanh toán | APPROVE theo số tiền/pháp nhân | Payment Approver có SoD |
-| Xử lý incident production | Một số thao tác vận hành hẹp | JIT Operator thay vì thường trực Admin |
-| Tạo account cho người khác | CREATE_USER trong phạm vi quản trị | IAM Provisioner, không mặc nhiên SystemAdmin |
+| View Atlas dashboard | `READ` | Atlas Viewer |
+| Prepare Atlas project data | `READ`, scoped `EDIT` | Atlas Editor if owner approves |
+| Periodic sensitive report export | `EXPORT` with approval/expiry | Bounded Exporter |
+| Approve payments | `APPROVE` per amount/legal entity | Payment Approver with SoD |
+| Handle production incident | Narrow operational actions | JIT Operator instead of standing Admin |
+| Create accounts for others | `CREATE_USER` within admin scope | IAM Provisioner, not default SystemAdmin |
 
-**Người dùng không nên tự chọn role cao hơn chỉ vì sợ thiếu quyền**. Nếu catalog chưa có role đáp ứng chức năng tối thiểu, cần tạo yêu cầu thiết kế role hoặc ngoại lệ có kiểm soát, không coi quyền cao nhất là mặc định.
+**Users must not pick a higher role merely out of fear of lacking permissions.** If the catalog lacks a role meeting minimal needs, submit a role design request or controlled exception rather than defaulting to maximum privilege.
 
-## 6. Xác định đúng chủ thể trước khi cho chọn vai trò
+## 6. Identify the Exact Subject Before Allowing Role Selection
 
-Trong Access request, cần phân biệt:
+In an access request, distinguish:
 
-| Thực thể | Câu hỏi |
+| Entity | Question |
 | --- | --- |
-| **Requester** | Ai tạo yêu cầu? |
-| **Beneficiary/target subject** | Ai hoặc workload nào sẽ nhận quyền? |
-| **Manager/sponsor** | Ai chịu trách nhiệm với nhu cầu công việc của đối tượng? |
-| **Resource owner** | Ai có thẩm quyền với dữ liệu hoặc ứng dụng? |
-| **Approver** | Ai được quyền phê duyệt theo chính sách? |
-| **Provisioning actor** | Automation/nhân viên nào thực hiện thay đổi? |
+| **Requester** | Who creates the request? |
+| **Beneficiary/target subject** | Which person or workload receives the access? |
+| **Manager/sponsor** | Who is accountable for the subject's business need? |
+| **Resource owner** | Who holds authority over the data or application? |
+| **Approver** | Who is authorized to approve per policy? |
+| **Provisioning actor** | Which automation/staff executes the change? |
 
-Người yêu cầu **có thể không phải người nhận quyền**. Ví dụ manager xin role cho nhân viên mới, sponsor xin quyền cho nhà thầu, đội DevOps xin role cho workload. Không được tự lấy identity của requester làm beneficiary nếu request có mục tiêu khác.
+The requester **may not be the beneficiary**. For instance, a manager requests roles for a new hire, a sponsor requests access for a contractor, or DevOps requests roles for a workload. Never default the requester's identity as beneficiary if the request targets someone else.
 
-**Identity correlation** phải dùng ID đáng tin: personId, workerId, employmentId, IAM identityId, IdP issuer + subject và target account ID. Không tự gộp người theo email, tên hoặc số điện thoại vì những giá trị đó có thể đổi hoặc tái sử dụng.
+**Identity correlation** must use trusted IDs: `personId`, `workerId`, `employmentId`, IAM `identityId`, IdP `issuer + subject`, and target account ID. Never merge people by email, name, or phone number alone, as those values can change or be recycled.
 
-Nếu thông tin không xác định hoặc có nhiều account ứng viên, nên đưa yêu cầu vào **NEEDS_IDENTITY_VERIFICATION**, không cấp quyền cho account đoán được.
+If information is uncertain or multiple candidate accounts exist, route to **NEEDS_IDENTITY_VERIFICATION** instead of provisioning to a guessed account.
 
-## 7. Eligibility: ai đủ điều kiện yêu cầu vai trò nào?
+## 7. Eligibility: Who Qualifies to Request Which Role?
 
-**Eligibility** là điều kiện trước khi vai trò được hiển thị, cho phép chọn hoặc gửi xét duyệt. Những thuộc tính có thể liên quan:
+**Eligibility** governs the conditions before a role is displayed, selectable, or submitted for review. Relevant attributes may include:
 
-- **identityType:** employee, contractor, partner, temporary worker hay workload.
-- **employmentStatus:** ACTIVE, PENDING, SUSPENDED, TERMINATED theo nguồn có thẩm quyền.
-- **organizationMemberships:** thuộc pháp nhân hoặc tenant nào.
-- **jobCode/department/projectAssignment:** có nhiệm vụ phù hợp hay không.
-- **employmentStart/end:** role có thể có hiệu lực trong khoảng nào.
-- **training/certification:** đã đáp ứng điều kiện nghiệp vụ hoặc đào tạo bắt buộc nếu policy yêu cầu.
-- **privilegedEligibility:** có được phép yêu cầu role quản trị hoặc tham gia quy trình PAM không.
-- **resource sensitivity:** loại dữ liệu yêu cầu có cần duyệt mức cao hơn hay không.
+- **identityType:** employee, contractor, partner, temporary worker, or workload.
+- **employmentStatus:** `ACTIVE`, `PENDING`, `SUSPENDED`, `TERMINATED` from an authoritative source.
+- **organizationMemberships:** which legal entity or tenant.
+- **jobCode/department/projectAssignment:** whether duties align.
+- **employmentStart/end:** window during which the role can be effective.
+- **training/certification:** whether mandatory business or compliance training is satisfied per policy.
+- **privilegedEligibility:** whether permitted to request admin roles or enter PAM workflows.
+- **resource sensitivity:** whether requested data demands higher-tier approval.
 
-Các điều kiện này phải có **source authority**. HRIS hoặc sponsor thường xác nhận quan hệ lao động; project registry xác nhận phân công; IGA/owner xác nhận entitlement; IdP xác minh phiên/assurance; resource owner xác nhận dữ liệu.
+These conditions require an **authoritative source**. HRIS or sponsors typically confirm employment; project registries confirm assignments; IGA/owners confirm entitlements; IdP verifies session/assurance; resource owners verify data.
 
-**Ẩn một role khỏi giao diện không phải biện pháp bảo mật đủ.** Backend vẫn phải kiểm tra eligibility, authorization của requester và quyền phê duyệt khi nhận API request. Người dùng có thể tự sửa request để gửi roleId không hiển thị.
+**Hiding a role in the UI is not a sufficient security control.** The backend must still enforce eligibility, requester authorization, and approval authority upon receiving API calls. Users can craft requests submitting hidden `roleId` values.
 
-### Ví dụ eligibility
+### Eligibility Example
 
 ~~~text
 Role: atlas-report-editor
@@ -185,11 +185,11 @@ Eligible IF:
     AND noHardDenyCondition
 ~~~
 
-Đây là **mã giả chính sách**, không phải cú pháp chạy trực tiếp của sản phẩm. Người đủ điều kiện **chưa tự có quyền**; họ mới đủ căn cứ để đi qua quy trình phê duyệt tương ứng.
+This is **policy pseudocode**, not runnable syntax for a specific product. Being eligible **does not grant access automatically**; it simply establishes standing to enter the appropriate approval workflow.
 
-## 8. Chọn vai trò theo phạm vi tổ chức và tài nguyên
+## 8. Selecting Roles by Organization and Resource Scope
 
-Một role thường phải được hiểu cùng **scope**:
+A role must usually be interpreted alongside its **scope**:
 
 ~~~text
 roleId        = ReportReader
@@ -202,162 +202,162 @@ effectiveFrom = 2026-12-01T09:00:00+07:00
 effectiveTo   = 2026-12-31T18:00:00+07:00
 ~~~
 
-Nếu chỉ ghi **ReportReader** mà không ghi tenant/project, người cấp quyền có thể áp dụng role ở toàn organization. Ngược lại một role “Viewer” có thể chỉ dùng ở workspace cụ thể.
+Writing only **ReportReader** without tenant/project may cause the role to be applied organization-wide. Conversely, a "Viewer" role may only apply to a specific workspace.
 
-### Quy tắc chống nhầm tenant
+### Anti-Tenant-Confusion Rules
 
-| Điều kiện | Kiểm tra |
+| Condition | Check |
 | --- | --- |
-| Người nhận có nhiều organization | Request phải chỉ rõ quyền từ quan hệ nào |
-| Role chỉ hợp lệ cho project Atlas | Không được dùng role đó cho Nova nếu không có duyệt riêng |
-| Người dùng có quyền Admin ở org-a | Không suy quyền Admin ở org-b |
-| Resource thuộc org-b | Backend phải đối chiếu ownership, không tin tenantId client tự gửi |
-| Role cần áp dụng trên nhiều tenant | Đánh giá từng tenant hoặc phê duyệt phạm vi cross-tenant rõ ràng |
+| Beneficiary belongs to multiple organizations | Request must specify which relationship backs the access |
+| Role valid only for project Atlas | Must not be used for Nova without separate approval |
+| User holds Admin in `org-a` | Do not infer Admin in `org-b` |
+| Resource belongs to `org-b` | Backend must check ownership, never trusting client-sent `tenantId` |
+| Role must span multiple tenants | Evaluate per tenant or require explicit cross-tenant approval |
 
-Chính sách **RBAC/ABAC** tại API phải kiểm tra tài nguyên cụ thể. Một token có OAuth scope **reports:read** vẫn không tự cấp quyền đọc báo cáo của tổ chức khác.
+**RBAC/ABAC** policies at the API must validate the exact resource. A token carrying OAuth scope **reports:read** does not grant permission to read reports of another organization.
 
-## 9. Áp dụng Least Privilege khi chọn vai trò
+## 9. Applying Least Privilege When Selecting Roles
 
-**Least Privilege** không nhất thiết là “chọn role có ít permission nhất bất kể có làm được việc hay không”. Mục tiêu là chọn **tập quyền tối thiểu vẫn đáp ứng toàn bộ nhiệm vụ đã duyệt**, có phạm vi tài nguyên và thời hạn đúng.
+**Least Privilege** does not mean "pick the role with the fewest permissions regardless of whether the job can get done." The objective is selecting the **minimal permission set that still fulfills the entire approved task**, with proper resource scope and duration.
 
-Quy trình đơn giản:
+Simple procedure:
 
-1. Liệt kê các thao tác bắt buộc của nhiệm vụ.
-2. Loại những thao tác không có nhu cầu rõ ràng.
-3. Đối chiếu role catalog xem role nào bao phủ các thao tác cần thiết.
-4. Tính **quyền phát sinh do kế thừa, group lồng nhau hoặc mapping ứng dụng**.
-5. Ưu tiên role có **phạm vi hẹp hơn**, không phải chỉ ít tên permission hơn.
-6. Nếu quyền nhạy cảm chỉ dùng thỉnh thoảng, cân nhắc **JIT/PAM hoặc role tạm thời**.
-7. Kiểm tra với owner khi không có role phù hợp, tránh dùng full-admin như giải pháp mặc định.
+1. List mandatory task operations.
+2. Eliminate operations lacking clear need.
+3. Check the role catalog for roles covering required operations.
+4. Compute **inherited permissions, nested groups, or app mappings**.
+5. Prefer roles with **narrower scope**, not just shorter permission lists.
+6. If sensitive permissions are only needed occasionally, consider **JIT/PAM or temporary roles**.
+7. Consult owners when no suitable role exists rather than defaulting to full-admin.
 
-### Ví dụ độ rộng của role
+### Role Breadth Example
 
-| Role | READ | EDIT | DELETE | MANAGE_ACCESS | Phạm vi |
+| Role | READ | EDIT | DELETE | MANAGE_ACCESS | Scope |
 | --- | --- | --- | --- | --- | --- |
-| Viewer | Có | Không | Không | Không | Atlas |
-| Editor | Có | Có | Không | Không | Atlas |
-| Administrator | Có | Có | Có | Có | Toàn tenant |
+| Viewer | Yes | No | No | No | Atlas |
+| Editor | Yes | Yes | No | No | Atlas |
+| Administrator | Yes | Yes | Yes | Yes | Entire tenant |
 
-Nếu nghiệp vụ chỉ là **xem báo cáo Atlas**, Viewer có thể đáp ứng đầy đủ. Nếu cần chỉnh sửa, Editor có thể phù hợp; vẫn phải kiểm tra role có bất ngờ cấp quyền ở tài nguyên khác không.
+If the task is purely **viewing Atlas reports**, Viewer suffices. If editing is required, Editor may fit—still verify it does not unexpectedly grant access to unrelated resources.
 
-**Một quyền chưa sử dụng trong log không tự chứng minh thừa.** Log thiếu coverage, tác vụ cuối quý hoặc quyền khẩn cấp có thể cần thiết. Ngược lại quyền được dùng thường xuyên vẫn có thể quá rộng so với nhiệm vụ.
+**An unused permission in logs does not prove it is unnecessary.** Logs may lack coverage, or quarterly/emergency tasks may require it. Conversely, a frequently used permission can still be broader than necessary for the task.
 
-## 10. Chọn một role hay kết hợp nhiều role?
+## 10. Single Role vs. Combining Multiple Roles
 
-Một người có thể cần nhiều vai trò hợp lệ. Tuy nhiên, **kết hợp role** có thể tạo đặc quyền lớn hơn từng role đơn lẻ.
+One person may validly need multiple roles. However, **combining roles** can produce privileges greater than each role individually.
 
-Ví dụ:
+Example:
 
-- Role **InvoiceCreator** cho phép tạo hóa đơn.
-- Role **InvoiceApprover** cho phép phê duyệt hóa đơn.
-- Nếu một người giữ cả hai, họ có thể tự tạo và tự phê duyệt nếu ứng dụng không có **Separation of Duties (SoD)**.
+- **InvoiceCreator** allows creating invoices.
+- **InvoiceApprover** allows approving invoices.
+- Holding both allows someone to create and self-approve invoices unless the application enforces **Separation of Duties (SoD)**.
 
-Một yêu cầu gồm nhiều role cần kiểm tra:
+A multi-role request must verify:
 
-1. Mỗi role có đủ nhu cầu và approval riêng không?
-2. Role nào đã được cấp, role nào thực sự mới?
-3. Có **role hierarchy** khiến một role bao gồm quyền của role kia không?
-4. Có xung đột **SoD tĩnh** hoặc **SoD động** không?
-5. Có quyền cấp tiếp/ủy quyền/đổi cấu hình dẫn đến **privilege escalation** không?
-6. Role của nhiều tenant có bị trộn quyền sai không?
-7. Phê duyệt một role có tự động kéo theo role khác mà reviewer chưa được thông báo không?
+1. Does each role have a distinct need and approval?
+2. Which roles are already held vs. genuinely new?
+3. Does a **role hierarchy** cause one role to subsume another?
+4. Are there **static SoD** or **dynamic SoD** conflicts?
+5. Do permissions to re-grant/delegate/reconfigure enable **privilege escalation**?
+6. Are roles across multiple tenants improperly mixed?
+7. Does approving one role automatically pull in another role undisclosed to the reviewer?
 
-**Chọn vai trò là chọn tập khả năng cuối cùng**, không chỉ từng mục riêng trên biểu mẫu. Người duyệt phải thấy **effective permission delta** khi nhiều role được kết hợp.
+**Role selection selects the resulting capability set**, not isolated form items. Approvers should see the **effective permission delta** when roles are combined.
 
-## 11. SoD: kiểm tra xung đột trước khi gửi và trước khi cấp
+## 11. SoD: Checking Conflicts Before Submission and Provisioning
 
-**Separation of Duties** là kiểm soát phân tách những nhiệm vụ không nên do cùng một chủ thể thực hiện độc lập.
+**Separation of Duties** separates tasks that no single subject should execute unchecked.
 
-| Role được yêu cầu | Role hiện có | Loại rủi ro | Kiểm soát |
+| Requested Role | Existing Role | Risk Type | Control |
 | --- | --- | --- | --- |
-| PaymentApprover | PaymentCreator | Tự tạo và phê duyệt thanh toán | Tách vai trò hoặc chặn tự duyệt giao dịch |
-| IAMRoleApprover | IAMRoleProvisioner | Tự duyệt và tự cấp quyền | Phân tách phê duyệt và thực thi |
-| ProductionDeployer | UnreviewedCodeApprover | Có thể bỏ qua code review | Quy tắc deployment approval |
-| SecretManager | AuditLogAdministrator | Có thể truy cập secret và sửa dấu vết | Tách nhiệm vụ hoặc giám sát độc lập |
-| UserAdministrator | PrivilegeGrantAdministrator | Có thể tạo account rồi cấp đặc quyền | Approval và SoD theo chính sách |
+| `PaymentApprover` | `PaymentCreator` | Creating and approving own payment | Separate roles or block self-approval per transaction |
+| `IAMRoleApprover` | `IAMRoleProvisioner` | Approving and provisioning own access | Separate approval from execution |
+| `ProductionDeployer` | `UnreviewedCodeApprover` | Bypassing code review | Deployment approval rules |
+| `SecretManager` | `AuditLogAdministrator` | Reading secrets and altering audit trails | Duty separation or independent monitoring |
+| `UserAdministrator` | `PrivilegeGrantAdministrator` | Creating accounts then granting privileges | Policy-based approval and SoD |
 
-**SoD tĩnh:** không cho một chủ thể đồng thời giữ hai role xung đột trong một scope.
+**Static SoD:** prohibits one subject from simultaneously holding two conflicting roles within a scope.
 
-**SoD động:** có thể giữ hai role trong những điều kiện nhất định, nhưng không được tự phê duyệt **chính giao dịch mình tạo**. Dynamic SoD phải được thực thi tại workflow/resource server, không chỉ ở lúc người dùng gửi yêu cầu.
+**Dynamic SoD:** allows holding both roles under certain conditions, yet prohibits approving **the exact transaction the user created**. Dynamic SoD must be enforced at the workflow/resource server, not only at request submission.
 
-Nếu xuất hiện xung đột, hệ thống nên giải thích lý do, đề nghị role thay thế hoặc chuyển phê duyệt ngoại lệ đúng người. **Không tự bỏ qua SoD chỉ vì manager đã duyệt một yêu cầu thông thường**.
+When conflicts arise, the system should explain why, suggest alternatives, or route to an authorized exception approver. **Never override SoD merely because a manager approved a routine request.**
 
-## 12. Role thường trực, role có thời hạn và JIT
+## 12. Standing Roles, Time-Bound Roles, and JIT
 
-Không phải role nào cũng nên được giữ vĩnh viễn. Khi chọn vai trò, phải xác định **thời điểm bắt đầu và thời điểm kết thúc**.
+Not every role should be held indefinitely. When selecting a role, specify **start and end timestamps**.
 
-| Nhu cầu | Phương án phù hợp | Nguy cơ nếu cấp thường trực |
+| Need | Suitable Option | Risk of Standing Grant |
 | --- | --- | --- |
-| Đọc dashboard hằng ngày | Role thường trực được review định kỳ | Quyền có thể cũ sau Mover |
-| Tham gia dự án 2 tuần | Role theo dự án, expiresAt rõ | Tiếp tục truy cập sau khi dự án kết thúc |
-| Bảo trì production 1 giờ | **JIT/PAM** hoặc quyền quản trị có hạn | Standing admin tăng rủi ro |
-| Xử lý sự cố khẩn cấp | Break-glass có kiểm soát, audit | Bỏ qua approval/SoD nếu thiết kế yếu |
-| Xuất dữ liệu một lần | Temporary export entitlement | Giữ quyền export lâu hơn nhu cầu |
+| Daily dashboard reading | Standing role reviewed periodically | Access becomes stale after Mover |
+| 2-week project participation | Project-scoped role with clear `expiresAt` | Ongoing access after project ends |
+| 1-hour production maintenance | **JIT/PAM** or time-limited admin | Standing admin increases exposure |
+| Emergency incident handling | Controlled, audited break-glass | Bypasses approval/SoD if poorly designed |
+| One-time data export | Temporary export entitlement | Retains export rights longer than needed |
 
-**Just-in-Time (JIT)** cấp/activate quyền khi cần và tự kết thúc sau khoảng phù hợp. **Privileged Access Management (PAM)** quản lý hoạt động đặc quyền, approval, credential hoặc session theo mô hình sản phẩm. Không được coi JIT là đủ an toàn nếu role cấp rồi **không thực sự hết hiệu lực** tại ứng dụng.
+**Just-in-Time (JIT)** grants/activates privileges on demand and ends them after an appropriate window. **Privileged Access Management (PAM)** governs privileged operations, approvals, credentials, or sessions per product architecture. JIT is not secure if a granted role **fails to actually expire** in the target application.
 
-Phải phân biệt:
+Distinguish:
 
-- **requestedStartAt/requestedEndAt** của người dùng;
-- **approvedStartAt/approvedEndAt** do policy/owner quyết định;
-- **provisionedAt** tại hệ thống đích;
-- **revokedAt/effectiveDeniedAt** khi quyền thực sự mất hiệu lực.
+- **`requestedStartAt`/`requestedEndAt`** from the user;
+- **`approvedStartAt`/`approvedEndAt`** decided by policy/owner;
+- **`provisionedAt`** on the target system;
+- **`revokedAt`/`effectiveDeniedAt`** when access actually stops working.
 
-Một ngày kết thúc dạng **date-only** cần quy tắc rõ về timezone và “ngày cuối còn quyền”, không tự suy một instant tùy ý.
+A **date-only** end date needs explicit timezone and "last valid day" semantics, never an arbitrary assumed instant.
 
-## 13. Đánh giá rủi ro của role trước khi quyết định tuyến phê duyệt
+## 13. Assessing Role Risk Before Routing Approvals
 
-Mức rủi ro phụ thuộc vào **role + resource scope + actor + thời hạn + những quyền hiện có**.
+Risk depends on **role + resource scope + actor + duration + existing permissions**.
 
-| Yếu tố | Ví dụ rủi ro thấp hơn | Ví dụ rủi ro cao hơn |
+| Factor | Lower-Risk Example | Higher-Risk Example |
 | --- | --- | --- |
-| Loại thao tác | READ một dashboard | DELETE, EXPORT dữ liệu nhạy cảm, MANAGE_ACCESS |
-| Phạm vi | Một dự án | Toàn tổ chức hoặc nhiều tenant |
-| Dữ liệu | Nội dung công khai nội bộ | Tài chính, nhân sự, bí mật sản xuất |
-| Thời hạn | Hết hạn sau nhiệm vụ | Standing privilege vô hạn |
-| Loại chủ thể | Nhân viên đang có assignment | Account chưa rõ sponsor hoặc Leaver |
-| Credential/assurance | Xác thực phù hợp, session đủ mới | Legacy password-only cho hành động quản trị |
-| Quyền hiện hữu | Không có xung đột | SoD/toxic combination |
-| Đường cấp quyền | IGA/SCIM được kiểm toán | Local manual grant không quản trị |
+| Action type | `READ` a dashboard | `DELETE`, sensitive `EXPORT`, `MANAGE_ACCESS` |
+| Scope | Single project | Entire org or multi-tenant |
+| Data | Internal public content | Financial, HR, trade secrets |
+| Duration | Expires after task | Indefinite standing privilege |
+| Subject type | Employee with active assignment | Unsponsored account or Leaver |
+| Credential/assurance | Appropriate auth, fresh session | Legacy password-only for admin actions |
+| Existing access | No conflicts | SoD/toxic combination |
+| Granting path | Audited IGA/SCIM | Unmanaged manual local grant |
 
-Tổ chức có thể tính **risk tier**, nhưng điểm rủi ro là **tín hiệu định tuyến** chứ không thay bằng chứng nghiệp vụ. Role đặc quyền có thể cần **resource owner, security hoặc PAM owner** duyệt, trong khi Viewer được cấp tự động nếu đủ điều kiện đã công bố.
+Organizations can compute a **risk tier**, yet risk scores serve as **routing signals**, not substitutes for business justification. Privileged roles may require **resource owner, security, or PAM owner** approval, whereas Viewer may auto-approve if published criteria are met.
 
-**Một role có tên “ReadOnly” chưa chắc có rủi ro thấp**: khả năng đọc secret, khóa riêng hoặc dữ liệu nhạy cảm có thể tương đương khả năng mở đường truy cập khác.
+**A role named "ReadOnly" is not automatically low-risk**: reading secrets, private keys, or sensitive data can still open pathways to further compromise.
 
-## 14. Ai được phép chọn và ai được phép duyệt?
+## 14. Who May Select and Who May Approve?
 
-| Người/nhóm | Quyền hạn có thể có | Không nên được mặc định |
+| Person/Group | Permitted Capabilities | Should Not Be Defaulted |
 | --- | --- | --- |
-| **Beneficiary** | Chọn role cho nhu cầu của mình nếu policy cho phép | Tự duyệt quyền rủi ro cao |
-| **Manager** | Xác nhận nhiệm vụ, tổ chức, thời hạn | Duyệt mọi quyền dữ liệu ngoài thẩm quyền |
-| **Sponsor** | Bảo trợ contractor/partner | Bỏ qua kiểm tra identity hoặc tenant |
-| **Resource owner** | Duyệt quyền trên dữ liệu/ứng dụng mình sở hữu | Tự bỏ chính sách an ninh bắt buộc |
-| **Security/IAM governance** | Kiểm tra SoD, rủi ro và chính sách | Trở thành owner nghiệp vụ thay cho tất cả |
-| **PAM/privileged role owner** | Duyệt đặc quyền nhạy cảm | Cho phép standing admin không thời hạn mặc định |
-| **Provisioning service** | Thực thi grant đã được phê duyệt | Tự quyết định cấp quyền cao hơn approval |
+| **Beneficiary** | Select roles for their own needs per policy | Self-approve high-risk privileges |
+| **Manager** | Confirm task, organization, duration | Approve data access outside authority |
+| **Sponsor** | Vouch for contractor/partner | Bypass identity or tenant checks |
+| **Resource owner** | Approve access to owned data/apps | Override mandatory security policies |
+| **Security/IAM governance** | Check SoD, risk, and policies | Act as business owner for everything |
+| **PAM/privileged role owner** | Approve sensitive privileges | Permit standing admin indefinitely by default |
+| **Provisioning service** | Execute approved grants | Independently escalate beyond approval |
 
-Một số role có thể **auto-approve** dựa trên policy, chẳng hạn baseline access của Joiner đã xác minh. Điều này vẫn là **quyết định theo chính sách đã phê duyệt trước**, không phải “không cần kiểm soát”.
+Some roles can **auto-approve** via policy—such as verified Joiner baseline access. This remains a **pre-approved policy decision**, not "uncontrolled access."
 
-Quy trình phê duyệt nên ngăn **self-approval** khi có xung đột lợi ích, quản lý tình huống manager vắng mặt và xác định người thay thế được ủy quyền. Nếu resource owner không còn tồn tại, không mặc định chuyển mọi yêu cầu sang Administrator toàn hệ thống.
+Approval workflows should prevent conflicting **self-approval**, handle absent managers, and specify authorized delegates. If a resource owner no longer exists, never default all requests to a global Administrator.
 
-## 15. Chọn vai trò cho contractor, partner và tài khoản bên ngoài
+## 15. Selecting Roles for Contractors, Partners, and External Accounts
 
-Nhà thầu và đối tác có thể không có bản ghi HRIS giống nhân viên. Nguồn có thẩm quyền có thể là **vendor management system** hoặc **sponsor registry**, nhưng vẫn phải cung cấp:
+Contractors and partners may lack standard employee HRIS records. The authoritative source may be a **vendor management system** or **sponsor registry**, yet must still supply:
 
-- Danh tính đã được xác minh và **sponsor** hợp lệ.
-- Tổ chức/tenant, hợp đồng, nhiệm vụ và thời hạn.
-- Role nào được phép cho **identityType** tương ứng.
-- Quyền trên dữ liệu cá nhân hoặc sản xuất nếu có, với approval bổ sung.
-- Cơ chế xác thực/SSO/MFA thích hợp cho phía đối tác.
-- Quy trình deprovision khi hợp đồng kết thúc hoặc sponsor không còn.
+- Verified identity and a valid **sponsor**.
+- Organization/tenant, contract, task, and duration.
+- Which roles are permitted for that **identityType**.
+- Access to personal or production data if applicable, with extra approvals.
+- Appropriate partner authentication/SSO/MFA.
+- Deprovisioning workflow when the contract ends or the sponsor leaves.
 
-Ví dụ contractor chỉ cần đọc tài liệu dự án Atlas trong 14 ngày. Role nên được **giới hạn vào Atlas, READ và 14 ngày**, thay vì cấp role Member của toàn tenant nếu Member chứa quyền truy cập các dự án khác.
+For example, a contractor needs to read Project Atlas docs for 14 days. The role should be **scoped to Atlas, READ, and 14 days**, instead of tenant-wide Member if Member accesses other projects.
 
-Không coi **email domain** là bằng chứng đủ để nhận dạng contractor hoặc quyết định quyền; các miền email có thể dùng chung, chuyển sở hữu hoặc không phản ánh quan hệ công việc đang hiệu lực.
+Never treat **email domain** as sufficient proof to identify contractors or authorize permissions; email domains can be shared, transferred, or outlast active work relationships.
 
-## 16. Chọn vai trò cho người có nhiều employment/organization
+## 16. Selecting Roles for Multi-Employment / Multi-Organization Users
 
-Một person có thể có nhiều quan hệ làm việc, ví dụ một hợp đồng ở **org-a** và một hợp đồng độc lập tại **org-b**. Quy trình chọn role nên gắn yêu cầu với **quan hệ đúng**.
+A single person may hold multiple work relationships, such as one contract in **org-a** and an independent one in **org-b**. Role selection must bind requests to the **correct relationship**.
 
 ~~~json
 {
@@ -379,59 +379,59 @@ Một person có thể có nhiều quan hệ làm việc, ví dụ một hợp �
 }
 ~~~
 
-Khi yêu cầu role **Atlas Viewer**, điều kiện có thể dựa trên **emp-org-a-01**. Nếu quan hệ org-a kết thúc, quyền Atlas phải thu hồi theo policy, ngay cả khi person vẫn **ACTIVE tại org-b**. Không gộp role của nhiều organization thành một tập quyền chung rồi áp dụng cho mọi tenant.
+When requesting **Atlas Viewer**, eligibility may rely on **`emp-org-a-01`**. If the `org-a` relationship ends, Atlas access must be revoked per policy even if the person remains **ACTIVE in `org-b`**. Never merge roles across organizations into one shared set applied across tenants.
 
-Với **rehire**, không tự khôi phục toàn bộ role/grant từ hợp đồng cũ. Cần xác minh employment mới, role catalog hiện hành và các approval cần thiết.
+For a **rehire**, never automatically restore roles/grants from an earlier contract. Re-verify the new employment, current role catalog, and required approvals.
 
-## 17. Role không có trong catalog hoặc yêu cầu role mới
+## 17. Role Missing From Catalog or Requesting a New Role
 
-Nhiều ứng dụng có quyền quá thô. Nếu nhu cầu READ và UPDATE hạn chế nhưng catalog chỉ có Viewer hoặc Administrator, không nên cấp Administrator như lối tắt.
+Many applications have coarse-grained permissions. If a need requires `READ` and limited `UPDATE`, yet the catalog only lists Viewer or Administrator, never grant Administrator as a shortcut.
 
-Quy trình phù hợp:
+Proper procedure:
 
-1. Ghi rõ **business action**, tài nguyên, thời hạn và vì sao role hiện tại không đáp ứng.
-2. Kiểm tra xem có thể **kết hợp role hẹp** mà không tạo xung đột hay không.
-3. Kiểm tra **ABAC/resource policy** có thể giới hạn scope của role hiện có không.
-4. Nếu cần, tạo yêu cầu **Role Design/Role Change** gửi owner và IAM governance.
-5. Phân tích permission, SoD, least privilege, chi phí vận hành và phương án migration.
-6. Cập nhật catalog, mapping và kiểm thử trên môi trường được phép.
-7. Chỉ sau đó cho chọn role mới theo quy trình phê duyệt.
+1. State the exact **business action**, resource, duration, and why existing roles fall short.
+2. Check whether **combining narrower roles** works without conflict.
+3. Check whether **ABAC/resource policies** can constrain an existing role's scope.
+4. If needed, open a **Role Design/Role Change** request to owners and IAM governance.
+5. Analyze permissions, SoD, least privilege, operational cost, and migration plan.
+6. Update the catalog, mappings, and test in authorized environments.
+7. Only then enable requesting the new role via approval workflows.
 
-**Role creation không phải chức năng tùy ý của requester trong Access request.** Tạo role mới có thể ảnh hưởng nhiều người hiện có nếu group hoặc hierarchy thay đổi.
+**Role creation is not an ad-hoc requester action inside an Access request.** Creating or altering a role can impact many existing users if groups or hierarchies shift.
 
-## 18. Thiết kế biểu mẫu chọn vai trò
+## 18. Designing the Role Selection Form
 
-Một biểu mẫu tốt nên giới hạn lựa chọn bằng **điều kiện đáng tin**, đồng thời cung cấp đủ thông tin để người dùng không phải đoán.
+A well-designed form constrains options using **trusted criteria** while giving enough context so users never guess.
 
-Các trường thường cần:
+Commonly needed fields:
 
-| Trường | Bắt buộc khi nào? | Giá trị ví dụ |
+| Field | When Required? | Example Value |
 | --- | --- | --- |
-| **beneficiaryIdentityId** | Luôn cần liên kết người nhận chính xác | iam-482 |
-| **employmentRelationId/sponsorId** | Khi role phụ thuộc quan hệ | emp-org-a-01 |
-| **targetSystem** | Luôn cho role ứng dụng | reports-saas |
-| **roleId** | Luôn | reports.viewer.v2 |
-| **targetTenant/resourceScope** | Khi role có ranh giới tài nguyên | org-a/atlas |
-| **businessJustification** | Theo chính sách, đặc biệt quyền nhạy cảm | Xem báo cáo tổng kết Atlas |
-| **requestedFrom/requestedUntil** | Role tạm thời/JIT hoặc chính sách yêu cầu | 01–31/12/2026 |
-| **ticket/projectRef** | Khi gắn dự án hoặc incident | project-atlas |
-| **requesterIdentityId** | Luôn cần audit | iam-manager-17 |
-| **existingRoleContext** | Do hệ thống tính | Các role/quyền beneficiary đang có |
+| **beneficiaryIdentityId** | Always, to bind the exact recipient | `iam-482` |
+| **employmentRelationId/sponsorId** | When the role depends on a relationship | `emp-org-a-01` |
+| **targetSystem** | Always for app roles | `reports-saas` |
+| **roleId** | Always | `reports.viewer.v2` |
+| **targetTenant/resourceScope** | When the role has resource boundaries | `org-a/atlas` |
+| **businessJustification** | Per policy, especially for sensitive access | View Atlas summary reports |
+| **requestedFrom/requestedUntil** | Temporary/JIT roles or policy-required | 01–31 Dec 2026 |
+| **ticket/projectRef** | When linked to a project or incident | `project-atlas` |
+| **requesterIdentityId** | Always required for audit | `iam-manager-17` |
+| **existingRoleContext** | System-computed | Roles/permissions beneficiary already holds |
 
-Giao diện có thể hiển thị **đề xuất role ít quyền nhất**, mô tả sự khác nhau giữa Viewer/Editor/Admin và đánh dấu role cần phê duyệt bổ sung.
+The UI can highlight **least-privilege role suggestions**, explain differences between Viewer/Editor/Admin, and flag roles requiring extra approval.
 
-**Không chỉ lọc ở frontend.** Backend phải xác minh:
+**Do not filter solely on the frontend.** The backend must verify:
 
-- roleId thực sự đang **ACTIVE và requestable**;
-- targetSystem và tenant nằm trong danh mục hợp lệ;
-- beneficiary và requester có quyền thực hiện quy trình tương ứng;
-- thời hạn không vượt policy;
-- eligibility, SoD và approval chain được tính lại từ dữ liệu hiện hành;
-- ID và quyền tại đích không do client tự định nghĩa.
+- `roleId` is genuinely **ACTIVE and requestable**;
+- `targetSystem` and tenant exist in the valid catalog;
+- beneficiary and requester are authorized for their respective steps;
+- duration complies with policy;
+- eligibility, SoD, and approval chain are recomputed from live data;
+- target IDs and permissions are never client-defined.
 
-## 19. Ví dụ dữ liệu Access request
+## 19. Access Request Data Example
 
-Một bản ghi yêu cầu tối giản nhưng có kiểm soát có thể như sau:
+A minimal yet controlled request record might look like:
 
 ~~~json
 {
@@ -444,7 +444,7 @@ Một bản ghi yêu cầu tối giản nhưng có kiểm soát có thể như s
   "resourceScope": "project-atlas",
   "requestedRoleId": "reports.viewer.v2",
   "roleCatalogVersion": "roles-v24",
-  "businessJustification": "Xem báo cáo dự án Atlas phục vụ tổng kết",
+  "businessJustification": "View Atlas project reports for wrap-up",
   "requestedStartAt": "2026-12-01T09:00:00+07:00",
   "requestedEndAt": "2026-12-31T18:00:00+07:00",
   "riskTier": "LOW",
@@ -453,11 +453,11 @@ Một bản ghi yêu cầu tối giản nhưng có kiểm soát có thể như s
 }
 ~~~
 
-**Đây là schema minh họa**, không phải định dạng chuẩn của SCIM, OIDC hay một hệ thống access request cụ thể. RoleCatalogVersion cần được dùng để biết **role có ngữ nghĩa gì lúc người dùng chọn**. Khi quyền của role thay đổi giữa lúc gửi yêu cầu và lúc cấp, hệ thống cần đánh giá lại theo chính sách, không âm thầm áp dụng quyền mới rộng hơn approval.
+**This is an illustrative schema**, not a standard format of SCIM, OIDC, or a specific access request product. `roleCatalogVersion` records **what the role meant when the user selected it**. If a role's permissions change between submission and provisioning, the system must re-evaluate per policy instead of silently granting broader permissions than approved.
 
-**Không ghi password, token, client secret, TOTP seed hoặc private key** trong request hay audit. Nếu justification chứa dữ liệu nhạy cảm, phải có chính sách lưu giữ và phân quyền đọc.
+**Never log or store passwords, tokens, client secrets, TOTP seeds, or private keys** in requests or audits. If justification contains sensitive data, enforce retention and read-access controls.
 
-## 20. Logic chọn role theo chính sách: pseudocode
+## 20. Policy-Based Role Selection Logic: Pseudocode
 
 ~~~text
 selectRole(request):
@@ -510,69 +510,69 @@ selectRole(request):
     )
 ~~~
 
-Mã giả chỉ minh họa, **không tự cấp role sau khi chọn**. Khi role, employment, resource scope hoặc policy thay đổi trong thời gian phê duyệt, cần **revalidate trước provisioning**, không chỉ dựa trên kết quả kiểm tra ban đầu.
+This pseudocode is illustrative only and **does not auto-provision the role upon selection**. When role definitions, employment, resource scope, or policy change during approval, **revalidate prior to provisioning** instead of relying solely on initial checks.
 
-Nếu không đọc được effective access hoặc relation đang có, trạng thái là **NEEDS_EVIDENCE**; không mặc định không có quyền rồi cấp thêm role rộng.
+If existing effective access or relations cannot be read, set state to **NEEDS_EVIDENCE**; never assume zero prior access and blindly add broad roles.
 
-## 21. Chính sách phê duyệt cho từng loại role
+## 21. Approval Policies by Role Type
 
-| Loại role | Tuyến phê duyệt ví dụ | Điều kiện bổ sung |
+| Role Category | Example Approval Route | Additional Conditions |
 | --- | --- | --- |
-| Baseline Viewer theo job đã xác minh | Auto-approval theo policy hoặc manager | Eligibility, resource scope và hạn |
-| Editor dữ liệu nghiệp vụ | Manager + Resource Owner | Nhu cầu sửa và đánh giá data classification |
-| Export dữ liệu nhạy cảm | Resource Owner + Data/Security policy approver | Thời hạn, logging, MFA/step-up |
+| Job-based Baseline Viewer | Policy auto-approval or manager | Eligibility, resource scope, and expiry |
+| Business Data Editor | Manager + Resource Owner | Edit need and data classification review |
+| Sensitive Data Export | Resource Owner + Data/Security policy approver | Duration, logging, MFA/step-up |
 | IAM Role Administrator | Privileged Role Owner + Security | SoD, phishing-resistant MFA, PAM |
-| Production Operator JIT | Incident owner/PAM workflow | Ticket, thời lượng, phạm vi service |
-| Cross-tenant role | Owner liên quan ở mỗi tổ chức | Phạm vi tenant và ranh giới dữ liệu |
-| Contractor temporary role | Sponsor + resource owner khi cần | Hợp đồng, expiry, loại danh tính |
+| JIT Production Operator | Incident owner/PAM workflow | Ticket, duration, service scope |
+| Cross-tenant role | Relevant owners in each organization | Tenant scope and data boundaries |
+| Contractor temporary role | Sponsor + resource owner when needed | Contract, expiry, identity type |
 
-Các tuyến này là **ví dụ thiết kế**, không phải quy tắc chung cho mọi tổ chức. Một số request có thể được duyệt tự động khi role thuộc baseline đã phê duyệt. Với role rủi ro cao, cần đảm bảo **người phê duyệt không chính là beneficiary hoặc actor có xung đột lợi ích**, trừ cơ chế khẩn cấp được quy định rõ.
+These routes are **design examples**, not universal mandates. Some requests may auto-approve when roles belong to pre-approved baselines. For high-risk roles, ensure **the approver is not the beneficiary or a conflicted actor**, barring explicitly defined emergency procedures.
 
-**Quyết định phê duyệt cần gắn với phiên bản và phạm vi role**. Một approval cho Viewer tại org-a/Atlas không thể được dùng lại để cấp Administrator tại org-b.
+**Approval decisions must bind to role version and scope.** An approval for Viewer in `org-a/Atlas` cannot be reused to provision Administrator in `org-b`.
 
-## 22. Sau phê duyệt: từ role sang group, ACL và entitlement
+## 22. Post-Approval: From Role to Groups, ACLs, and Entitlements
 
-Quy trình cấp quyền có thể gồm:
+Provisioning may consist of:
 
-1. Xác nhận **approval còn hiệu lực** tại thời điểm cấp.
-2. Kiểm tra role version, beneficiary, tenant và hạn theo policy hiện hành.
-3. Liên kết **identity → account tại target** bằng ID đáng tin.
-4. Nếu account chưa tồn tại, xử lý **provisioning User** theo đúng quy trình.
-5. Ánh xạ role sang **group, application role, ACL, entitlement hoặc policy assignment**.
-6. Gửi thay đổi qua connector/SCIM/API hoặc thao tác có kiểm soát.
-7. Đọc lại assigned access; tính/kiểm tra **effective access** tại resource server.
-8. Tạo job expiration/revocation và audit nếu quyền có hạn.
+1. Confirm **approval remains valid** at grant time.
+2. Verify role version, beneficiary, tenant, and expiry under current policy.
+3. Map **identity → target account** using trusted IDs.
+4. If no account exists yet, run **User provisioning** per proper procedure.
+5. Map the role to **groups, application roles, ACLs, entitlements, or policy assignments**.
+6. Push changes via connectors/SCIM/APIs or controlled operations.
+7. Read back assigned access; compute/test **effective access** at the resource server.
+8. Schedule expiration/revocation jobs and audit for time-bound access.
 
-### SCIM làm được gì?
+### What Can SCIM Do?
 
-**SCIM 2.0** thường hỗ trợ quản lý **User/Group**. Có thể thêm người vào Group.members hoặc cập nhật thuộc tính user theo contract ứng dụng. Nhưng **SCIM không quy định một chuẩn chung rằng mỗi Group tương đương một business role hay mỗi response thành công mở quyền như thế nào**.
+**SCIM 2.0** typically handles **User/Group** management. It can add users to `Group.members` or update user attributes per application contract. However, **SCIM does not establish a universal standard equating every Group to a business role or dictating how a successful response unlocks permissions**.
 
-Nếu SaaS ánh xạ Group **atlas-readers** sang ReportReader, cần kiểm tra mapping tại SaaS. **SCIM PATCH thành công không tự chứng minh RBAC/ABAC đã cho phép đúng tài nguyên**.
+If a SaaS maps Group **atlas-readers** to `ReportReader`, verify that mapping on the SaaS app. **A successful SCIM PATCH does not prove RBAC/ABAC permits the exact right resources.**
 
-Với ứng dụng không hỗ trợ SCIM, dùng connector/API quản trị được phê duyệt hoặc quy trình manual có audit. Không vì thiếu connector mà cho phép provision trực tiếp bằng credential dùng chung không kiểm soát.
+For apps lacking SCIM, use approved admin connectors/APIs or audited manual procedures. Never bypass controls with unmanaged shared credentials just because a connector is unavailable.
 
-## 23. IdP, SSO, MFA không thay việc chọn và cấp role
+## 23. IdP, SSO, and MFA Do Not Replace Role Selection and Provisioning
 
-**Identity Provider (IdP)** quản lý xác thực và có thể nắm group; **Single Sign-On (SSO)** cho phép ứng dụng tin kết quả đăng nhập; **Multi-Factor Authentication (MFA)** nâng độ bảo đảm chủ thể.
+The **Identity Provider (IdP)** handles authentication and may hold groups; **Single Sign-On (SSO)** lets apps trust login assertions; **Multi-Factor Authentication (MFA)** raises subject assurance.
 
-| Điều kiện | Vai trò trong Access request |
+| Condition | Role in Access Requests |
 | --- | --- |
-| Người dùng có thể đăng nhập IdP | Điều kiện xác thực, **không chứng minh** có entitlement tại SaaS |
-| Đã đăng ký MFA | Bảo vệ đăng nhập, không tự cấp Viewer/Editor/Admin |
-| Có phiên SSO hợp lệ | Có thể dùng để xác thực với RP/SP, vẫn phải kiểm tra quyền |
-| Có role được duyệt trong IGA | Căn cứ cấp, chưa chắc target đã cập nhật |
-| Có group trong IdP/SCIM | Một đường triển khai role, cần mapping và readback |
-| API đang ALLOW hành động | Bằng chứng quyền hiệu lực tại thời điểm được kiểm tra |
+| User can sign in to IdP | Authentication condition; **does not prove** SaaS entitlement |
+| Registered MFA | Protects login; does not auto-grant Viewer/Editor/Admin |
+| Valid SSO session | Authenticates to RP/SP; authorization must still be checked |
+| Approved role in IGA | Basis for provisioning; target may not be updated yet |
+| Group in IdP/SCIM | One role implementation path; needs mapping and readback |
+| API returns ALLOW on action | Evidence of effective access at check time |
 
-Role đặc quyền có thể yêu cầu **phishing-resistant MFA** và phiên đủ mới trước khi thao tác. Với OIDC, các tín hiệu như **amr, acr, auth_time** có thể hỗ trợ nếu issuer/RP thống nhất ngữ nghĩa và kiểm chứng phù hợp.
+Privileged roles may demand **phishing-resistant MFA** and sufficiently fresh sessions before acting. With OIDC, claims such as **`amr`, `acr`, `auth_time`** can assist if issuer and RP agree on semantics and verify properly.
 
-**Step-up authentication không tự tạo entitlement**. Một người xác thực mạnh vẫn không được quản trị dữ liệu của tenant khác nếu không có quyền.
+**Step-up authentication does not create entitlements.** A strongly authenticated user still cannot administer another tenant's data without authorization.
 
-## 24. RBAC, ABAC và Policy-Based Access Control khi chọn role
+## 24. RBAC, ABAC, and Policy-Based Access Control During Role Selection
 
-**RBAC** giúp gán role theo trách nhiệm. **ABAC** giúp hạn chế quyền bằng thuộc tính và ngữ cảnh. **Policy-Based Access Control (PBAC)** có thể kết hợp các điều kiện thành quy tắc đánh giá tại **Policy Decision Point (PDP)**, còn **Policy Enforcement Point (PEP)** thực thi.
+**RBAC** assigns permissions by role. **ABAC** constrains access via attributes and context. **Policy-Based Access Control (PBAC)** combines conditions into rules evaluated at a **Policy Decision Point (PDP)** and enforced by a **Policy Enforcement Point (PEP)**.
 
-Ví dụ một quyết định đọc báo cáo:
+Example decision to read a report:
 
 ~~~text
 ALLOW READ(report) IF:
@@ -583,54 +583,54 @@ ALLOW READ(report) IF:
     AND noPriorityDeny
 ~~~
 
-Ngay cả khi chọn và provision **ReportViewer**, nếu người đó đã **Mover** sang project khác, ABAC/PBAC có thể từ chối quyền trên report cũ. Ngược lại, nếu một PEP bị thiếu kiểm tra object-level authorization, role Viewer có thể trở nên rộng hơn dự kiến.
+Even after selecting and provisioning **ReportViewer**, if the user undergoes a **Mover** event to another project, ABAC/PBAC can deny access to the old report. Conversely, if a PEP lacks object-level authorization checks, a Viewer role becomes broader than intended.
 
-**Role selection không thể thay backend authorization**. Hệ thống phải kiểm tra resource owner, tenant và action ở API, không chỉ giới hạn danh sách role hiển thị trên portal.
+**Role selection cannot replace backend authorization.** Systems must enforce resource owner, tenant, and action checks in the API, rather than merely filtering roles displayed in the portal.
 
-## 25. OAuth scope và workload roles: đừng đánh đồng
+## 25. OAuth Scopes and Workload Roles: Do Not Equate Them
 
-Trong OAuth 2.0, **scope** giới hạn khả năng của token/client đối với API. Scope như **reports:read** không tự nghĩa người dùng có role ReportReader ở mọi tenant.
+In OAuth 2.0, a **scope** limits what a token/client can request against an API. A scope like **reports:read** does not imply the user holds `ReportReader` across every tenant.
 
-Hai mô hình cần phân biệt:
+Two models to distinguish:
 
-| Trường hợp | Chủ thể | Quyền cần lựa chọn |
+| Case | Subject | Access to Select |
 | --- | --- | --- |
-| Người dùng đăng nhập ứng dụng qua OIDC | Human identity và OAuth client | Role/entitlement nghiệp vụ + scope token phù hợp |
-| Client thay mặt người dùng gọi API | User-delegated access | Giao quyền không vượt entitlement người dùng |
-| Service-to-service bằng client credentials | Workload/service principal | Machine role, OAuth scopes, audience, tenant/resource |
-| Bot chạy production | Workload identity | Quyền giới hạn theo job, service owner và môi trường |
+| User signs in to app via OIDC | Human identity and OAuth client | Business role/entitlement + appropriate token scope |
+| Client calls API on user's behalf | User-delegated access | Intersection never exceeding user's entitlements |
+| Service-to-service via client credentials | Workload/service principal | Machine role, OAuth scopes, audience, tenant/resource |
+| Production bot | Workload identity | Access scoped to job, service owner, and environment |
 
-Một request xin role cho workload cần nêu **serviceId, ownerTeam, environment, application purpose, required API actions, TTL và credential model**, thay vì tự chọn nhân viên làm người nhận quyền.
+A request for a workload role must state **`serviceId`, `ownerTeam`, `environment`, application purpose, required API actions, TTL, and credential model**, instead of naming a human employee as beneficiary.
 
-Không bắt bot phải nhờ nhân viên bấm MFA push mỗi lần gọi API. Dùng **managed identity, workload federation, certificate/khóa riêng hoặc token ngắn hạn** theo nền tảng hỗ trợ, với quyền tối thiểu và cơ chế thu hồi riêng.
+Do not force a bot to rely on an employee approving MFA pushes on every API call. Use **managed identities, workload federation, certificates/private keys, or short-lived tokens** supported by the platform, with minimal privileges and dedicated revocation paths.
 
-## 26. Role dành cho workload và tài khoản dịch vụ
+## 26. Roles for Workloads and Service Accounts
 
-Một workload có thể cần role khác người dùng:
+Workloads often need roles distinct from human users:
 
-| Workload | Nhiệm vụ | Role phù hợp | Role nên tránh |
+| Workload | Task | Suitable Role | Role to Avoid |
 | --- | --- | --- | --- |
-| report-exporter | Đọc nguồn và xuất báo cáo định kỳ | ReportExporter trên scope đã duyệt | OrganizationAdministrator |
-| metrics-collector | Đọc chỉ số giám sát | MetricsReader | ClusterAdmin |
-| deploy-pipeline | Triển khai một service | ScopedDeployer theo môi trường | GlobalCloudOwner |
-| billing-sync | Đọc hóa đơn của một tenant | BillingReadOnly của tenant đó | BillingAdmin tất cả tenant |
+| `report-exporter` | Read source and export scheduled reports | `ReportExporter` on approved scope | `OrganizationAdministrator` |
+| `metrics-collector` | Read monitoring metrics | `MetricsReader` | `ClusterAdmin` |
+| `deploy-pipeline` | Deploy a single service | Environment-scoped `ScopedDeployer` | `GlobalCloudOwner` |
+| `billing-sync` | Read invoices for one tenant | `BillingReadOnly` for that tenant | `BillingAdmin` across all tenants |
 
-Kiểm tra:
+Verify:
 
-- **Owner** còn có trách nhiệm với workload không?
-- **Môi trường** có bị trộn dev/test/prod không?
-- Workload có cần **quyền quản lý IAM/secret** hay chỉ gọi API đọc/ghi dữ liệu?
-- Có thể dùng quyền **theo tài nguyên cụ thể** thay wildcard không?
-- Credential và grant có hạn, rotation/revocation và kiểm toán không?
-- Người từng vận hành workload đã Mover/Leaver có giữ PAT hoặc secret cá nhân không?
+- Is the **owner** still accountable for the workload?
+- Are dev/test/prod **environments** separated?
+- Does the workload need **IAM/secret management rights** or just data read/write APIs?
+- Can **resource-specific permissions** replace wildcards?
+- Do credentials and grants have expiry, rotation/revocation, and auditing?
+- Did an engineer who previously operated the workload and left/moved retain personal PATs or secrets?
 
-Khi owner nghỉ việc, không tự xóa bot production còn nhiệm vụ; cần **chuyển ownership, rà soát secret, thu hồi PAT cá nhân và xác minh quyền máy**.
+When an owner leaves, do not blindly delete active production bots; **transfer ownership, review secrets, revoke personal PATs, and verify machine permissions**.
 
-## 27. Role hierarchy, group nesting và quyền phát sinh gián tiếp
+## 27. Role Hierarchy, Group Nesting, and Indirectly Inherited Access
 
-Một role có thể **kế thừa** các permission khác. Một SCIM Group có thể là thành viên nhóm khác hoặc ánh xạ đến nhiều quyền ở SaaS. Do đó, trước khi duyệt phải tính **permission expansion**.
+A role can **inherit** other permissions. A SCIM Group can belong to another group or map to multiple SaaS rights. Therefore, compute **permission expansion** prior to approval.
 
-Ví dụ:
+Example:
 
 ~~~text
 Business role: ProjectEditor
@@ -644,151 +644,151 @@ Business role: ProjectEditor
        -> Permission: READ_ALL_WORKSPACES
 ~~~
 
-Nếu người dùng chỉ cần chỉnh sửa Atlas, **READ_ALL_WORKSPACES** có thể là quyền phát sinh ngoài mong muốn. Trình duyệt role catalog chỉ hiển thị “ProjectEditor” nhưng không hiển thị quyền phát sinh sẽ khiến cả requester và approver quyết định trên thông tin thiếu.
+If the user only needs to edit Atlas, **READ_ALL_WORKSPACES** is an unintended inherited permission. A role catalog showing only "ProjectEditor" without displaying expanded rights leaves both requester and approver making uninformed decisions.
 
-Nên có **effective permissions preview** từ cấu hình role, membership và policy được kiểm chứng. Nếu không thể tính được, ghi rõ **UNVERIFIED_EXPANSION** và cần owner xác nhận thay vì khẳng định role là quyền tối thiểu.
+Provide an **effective permissions preview** from verified role configurations, memberships, and policies. If expansion cannot be computed, flag **UNVERIFIED_EXPANSION** and require owner confirmation rather than claiming the role is least privilege.
 
-## 28. Chọn role trong Joiner lifecycle
+## 28. Role Selection in the Joiner Lifecycle
 
-**Joiner** bắt đầu khi HRIS hoặc nguồn sponsor xác nhận người mới, quan hệ làm việc, vị trí và ngày bắt đầu. Access request có thể được tạo tự động từ **birthright access** hoặc do manager chọn thêm role.
+**Joiner** starts when HRIS or a sponsor source confirms the new hire, employment relation, position, and start date. Access requests may be auto-generated from **birthright access** or manually supplemented by the manager.
 
-Quy trình:
+Process:
 
-1. Xác minh **person, worker/employment ID, identityId**, tránh nối theo email đơn thuần.
-2. Lấy **jobCode, department, organization, project assignment và start date** từ nguồn có thẩm quyền.
-3. Tính **baseline role** theo chính sách được phê duyệt, không mặc định admin.
-4. Nếu cần role ngoài baseline, manager/requester chọn từ catalog và cung cấp justification.
-5. Kiểm tra eligibility, SoD, risk và phạm vi.
-6. Phê duyệt hoặc auto-approve theo policy.
-7. Provision User/Group/role tại target, cấu hình SSO/MFA nếu yêu cầu.
-8. Kiểm tra **allowed actions và denied actions** trên tài nguyên kiểm thử.
-9. Chỉ đóng các cổng Joiner đã có bằng chứng; hạng mục khác giữ **PENDING/BLOCKED**.
+1. Verify **person, worker/employment ID, `identityId`**, avoiding email-only matching.
+2. Fetch **`jobCode`, department, organization, project assignment, and start date** from authoritative sources.
+3. Compute **baseline roles** per approved policy, never defaulting to admin.
+4. If non-baseline roles are needed, manager/requester selects from the catalog with justification.
+5. Evaluate eligibility, SoD, risk, and scope.
+6. Approve or auto-approve per policy.
+7. Provision User/Group/role at the target and configure SSO/MFA if required.
+8. Test **allowed actions and denied actions** on test resources.
+9. Close only Joiner items backed by evidence; keep others **PENDING/BLOCKED**.
 
-### Ngày bắt đầu chưa tới
+### Prior to Start Date
 
-Tài khoản có thể được tạo trước để chuẩn bị onboarding nhưng quyền nghiệp vụ chưa được phép hoạt động. Role chọn ngày 01/12 không đồng nghĩa có thể dùng ngày 23/11. Cần **time-bound policy** và kiểm tra thực tế, không chỉ đặt một ngày trên biểu mẫu.
+Accounts may be pre-created to prepare onboarding, yet business permissions must not activate early. Selecting a role for Dec 1 does not mean it works on Nov 23. Enforce **time-bound policies** and live checks rather than relying solely on a form date field.
 
-## 29. Chọn role khi Mover và thu hồi role cũ
+## 29. Role Selection Upon Mover and Revoking Old Roles
 
-**Mover** là sự kiện thay đổi vai trò, dự án, đơn vị hoặc mức đặc quyền. Điều cần làm không chỉ là **chọn role mới** mà còn tính **toàn bộ tập quyền mong muốn sau thay đổi**.
+**Mover** is a change in role, project, unit, or privilege level. It requires not just **selecting new roles** but computing the **entire desired permission set after the change**.
 
-| Phân công | Trước Mover | Sau Mover mong muốn |
+| Assignment | Before Mover | Desired After Mover |
 | --- | --- | --- |
-| Project Atlas | ReportEditor | Không còn quyền, trừ ngoại lệ bàn giao |
-| Project Nova | Chưa có | ReportViewer |
-| Organization | org-a | org-a |
-| Admin privileges | Không | Không |
+| Project Atlas | `ReportEditor` | No access, unless handover exception |
+| Project Nova | None | `ReportViewer` |
+| Organization | `org-a` | `org-a` |
+| Admin privileges | No | No |
 
-Một quy trình đúng:
+Proper workflow:
 
-1. Đọc thay đổi HR/project có **effectiveAt và sourceVersion**.
-2. Tính role mới từ job/assignment và các approval.
-3. So với **existing role và direct ACL** để xác định **grant, revoke, keep**.
-4. Kiểm tra quyền bàn giao có hạn và tránh privilege accumulation.
-5. Cập nhật IdP/SCIM/SaaS, không chỉ thêm nhóm Nova.
-6. Xử lý JWT/refresh token/session hoặc cache còn chứa role cũ theo SLA.
-7. Đối soát **READ Nova = ALLOW**, **READ Atlas = DENY** khi mốc chuyển đã có hiệu lực.
+1. Read HR/project change with **`effectiveAt` and `sourceVersion`**.
+2. Compute new roles from job/assignment and approvals.
+3. Compare against **existing roles and direct ACLs** to determine **grant, revoke, keep**.
+4. Gate time-bound handover access to prevent privilege accumulation.
+5. Update IdP/SCIM/SaaS rather than only adding the Nova group.
+6. Clear JWTs/refresh tokens/sessions or caches carrying old roles per SLA.
+7. Reconcile **`READ` Nova = ALLOW**, **`READ` Atlas = DENY** once the move takes effect.
 
-Không lấy kết quả “role mới provisioned” làm bằng chứng Mover hoàn tất nếu role cũ vẫn có thể dùng.
+Do not treat "new role provisioned" as proof of Mover completion if old roles remain usable.
 
-## 30. Leaver, quyền hết hạn và tái tuyển dụng
+## 30. Leaver, Expired Access, and Rehire
 
-Khi quan hệ làm việc kết thúc, các role được cấp dựa trên quan hệ đó thường phải **hết hiệu lực theo thời điểm được duyệt**.
+When employment ends, roles granted under that relationship must **expire or revoke at the approved milestone**.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Role cấp theo employment nào; người đó còn quan hệ khác hợp lệ không?
-- Account local, ACL, group, owner role hoặc quyền chia sẻ trực tiếp nào còn tồn tại?
-- Có **OAuth grant, refresh token, access token, PAT/API key, session** nào tiếp tục dùng được?
-- Có job provisioning cũ có thể **tái cấp role** sau Leaver không?
-- Những quyền cần giữ vì pháp lý/nghiệp vụ có được chuyển thành **quyền của người kế nhiệm** theo quy trình, thay vì để nguyên cho Leaver?
+- Which employment granted each role; does the person retain any other valid relationship?
+- Which local accounts, ACLs, groups, owner roles, or direct shares remain?
+- Which **OAuth grants, refresh tokens, access tokens, PATs/API keys, sessions** stay usable?
+- Could stale provisioning jobs **re-grant roles** after Leaver?
+- Is access needed for legal/business continuity transferred to **a successor** via process rather than left on the Leaver?
 
-**SCIM deactivate** và khóa IdP không mặc nhiên làm mọi ứng dụng chấm dứt session hoặc token. Với JWT offline, resource server có thể còn cho phép đến khi hết hạn nếu không có denylist, security epoch, introspection hoặc policy recheck phù hợp.
+**SCIM deactivation** and IdP locking do not automatically terminate all application sessions or tokens. With offline JWTs, resource servers may keep trusting tokens until expiry absent denylists, security epochs, introspection, or policy rechecks.
 
-Khi **rehire**, không tự khôi phục quyền từ employment cũ. Vai trò phải được tính từ **job/organization/phê duyệt mới**, dù personId hoặc username trùng giai đoạn trước.
+Upon **rehire**, never auto-restore permissions from prior employment. Compute roles from the **new job/organization/approvals**, even if `personId` or username matches earlier employment.
 
-## 31. Phát hiện role request bất thường hoặc quá rộng
+## 31. Detecting Anomalous or Overly Broad Role Requests
 
-Một số tín hiệu đáng chú ý:
+Signals worth monitoring:
 
-| Tín hiệu | Vì sao đáng xem xét | Cách xử lý |
+| Signal | Why Worth Reviewing | How to Handle |
 | --- | --- | --- |
-| Nhân viên chỉ cần đọc nhưng xin Administrator | Overprivilege | Gợi ý Viewer, yêu cầu justification |
-| Contractor xin role không có hạn | Vượt thời hạn hợp đồng | Giới hạn theo sponsor/contract |
-| Role cross-tenant ngoài assignment | Khả năng vượt tổ chức | Eligibility/owner approval theo tenant |
-| Requester xin và tự duyệt cùng quyền | Xung đột phê duyệt | SoD và approver independence |
-| Role có quyền IAM/secret mà không thuộc nhiệm vụ | Privilege escalation | Security review, PAM |
-| User đã được cấp role tương đương | Duplicate/privilege accumulation | Đọc existing effective access |
-| Request đổi roleId sau khi approval | Approval mismatch | Phê duyệt lại delta thay đổi |
-| Role deprecated vẫn được yêu cầu | Catalog drift | Chặn request mới hoặc chuyển role |
-| Mover xin role mới nhưng giữ role cũ | Residual access | Recompute expected access |
-| Leaver hoặc sponsor hết hiệu lực vẫn xin quyền | Lỗi lifecycle | Hard deny theo nguồn có thẩm quyền |
+| Employee needing only read requests Administrator | Overprivilege | Suggest Viewer, require justification |
+| Contractor requests non-expiring role | Exceeds contract term | Bound to sponsor/contract |
+| Cross-tenant role outside assignment | Potential org boundary crossing | Per-tenant eligibility/owner approval |
+| Requester self-approves same access | Approval conflict | SoD and approver independence |
+| Role holds IAM/secret rights unrelated to task | Privilege escalation | Security review, PAM |
+| User already holds equivalent role | Duplicate/privilege accumulation | Read existing effective access |
+| Request alters `roleId` post-approval | Approval mismatch | Re-approve the change delta |
+| Deprecated role still requested | Catalog drift | Block new requests or migrate role |
+| Mover requests new role while retaining old | Residual access | Recompute expected access |
+| Leaver or expired sponsor still requests access | Lifecycle failure | Hard deny per authoritative source |
 
-Các tín hiệu là **căn cứ kiểm tra**, không phải bằng chứng cá nhân có ý đồ xấu. Một request có quyền cao có thể hợp lệ khi nhiệm vụ yêu cầu, nhưng phải có **đúng phê duyệt, giới hạn và kiểm soát bù trừ**.
+Signals are **triggers for inspection**, not proof of malicious intent. A high-privilege request may be valid when required by the job, provided it receives **proper approval, scoping, and compensating controls**.
 
-## 32. Lỗi kỹ thuật thường gặp trong bước chọn và cấp role
+## 32. Common Technical Errors in Role Selection and Provisioning
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Role không hiển thị trong portal | Không đủ eligibility, catalog bị ẩn/deprecated, dữ liệu nguồn sai | Kiểm tra role policy và thuộc tính có thẩm quyền |
-| Role hiển thị nhưng submit bị chặn | Backend recheck khác dữ liệu frontend | Xem policy version, scope, SoD, employment |
-| Được duyệt nhưng không có quyền | Provisioning thất bại, target mapping sai, cache chưa cập nhật | Kiểm tra connector và quyền thực tế ở SaaS/API |
-| Role đã cấp nhưng không đủ hành động | Role technical thiếu permission hoặc ABAC chặn | Kiểm tra resource/action và catalog mapping |
-| Role cấp rộng hơn yêu cầu | Group nesting, local default role, wildcard | Thu hẹp, sửa mapping, kiểm thử negative cases |
-| Mover đã cấp quyền mới nhưng vẫn có quyền cũ | Direct ACL/PAT/token cũ còn hiệu lực | Thu hồi đúng nguồn và target |
-| Cùng tên role nhưng khác tenant | Namespace/mapping nhầm | Lưu roleId + tenant + app + version |
-| Request bị gửi hai lần | Retry hoặc người dùng nhấn lại | Idempotency orchestration và kiểm tra duplicate |
-| Request hết hạn nhưng role vẫn active | Expiration job lỗi hoặc target không áp TTL | Reconciliation và revoke theo SLA |
-| User bị từ chối 403 | Có thể là denial đúng, không luôn là lỗi | Kiểm tra expected vs effective access |
+| Role missing in portal | Ineligible, catalog hidden/deprecated, bad source data | Inspect role policy and authoritative attributes |
+| Role visible yet submit blocked | Backend recheck differs from frontend data | Inspect policy version, scope, SoD, employment |
+| Approved yet no access | Provisioning failed, wrong target mapping, stale cache | Check connector and live SaaS/API rights |
+| Role granted yet lacks actions | Technical role lacks permission or ABAC blocks | Check resource/action and catalog mapping |
+| Role broader than requested | Group nesting, local default role, wildcard | Narrow scope, fix mapping, test negative cases |
+| Mover got new role yet retains old | Direct ACL/PAT/old token still active | Revoke exact source and target |
+| Same role name across wrong tenant | Namespace/mapping confusion | Store `roleId` + tenant + app + version |
+| Request submitted twice | Retries or double-click | Idempotent orchestration and duplicate checks |
+| Request expired yet role stays active | Expiration job failed or target lacks TTL | Reconcile and revoke per SLA |
+| User gets 403 | May be proper denial, not always a bug | Compare expected vs. effective access |
 
-**Không xử lý mọi lỗi 403 bằng cấp Administrator**. Nếu nguyên nhân là sai tenant, thiếu MFA, token sai audience hoặc ứng dụng lỗi chính sách, cấp thêm role có thể vừa không giải quyết được vấn đề vừa tạo quyền thừa.
+**Never fix every 403 error by granting Administrator.** If the cause is wrong tenant, missing MFA, wrong token audience, or an app policy bug, adding roles fails to solve the root issue while creating excess privilege.
 
-## 33. Request idempotency và chống cấp lại role từ sự kiện cũ
+## 33. Request Idempotency and Preventing Stale Events From Re-Granting Roles
 
-Trong hệ thống bất đồng bộ, cùng một Access request có thể được xử lý lặp do retry, timeout hoặc message redelivery. Cần ngăn:
+In asynchronous systems, the same Access request may be processed repeatedly due to retries, timeouts, or message redelivery. Prevent:
 
-- Tạo nhiều bản ghi approval khác nhau cho cùng một yêu cầu.
-- Cấp cùng role nhiều lần qua những đường khác nhau.
-- Mất thông tin role đã cấp khi response của connector bị timeout.
-- **Event cũ tái cấp quyền** sau khi Mover/Leaver đã rút.
-- Kéo dài expiresAt ngoài phê duyệt khi retry.
+- Creating duplicate approval records for the same request.
+- Granting the same role multiple times across distinct paths.
+- Losing track of granted roles when a connector response times out.
+- **Stale events re-granting access** after Mover/Leaver removal.
+- Extending `expiresAt` beyond approval during retries.
 
-Một record orchestration nên liên kết **requestId, beneficiary, roleId, target, tenant, scope, approvedVersion, sourceVersion và effectiveAt**. Trước khi retry, đọc trạng thái mong muốn hiện tại và **target readback**. Không coi một POST/SCIM request không trả lời là chắc chắn chưa được áp dụng.
+An orchestration record should correlate **`requestId`, beneficiary, `roleId`, target, tenant, scope, `approvedVersion`, `sourceVersion`, and `effectiveAt`**. Before retrying, read current desired state and perform **target readback**. Never assume an unanswered POST/SCIM call was not applied.
 
-Nếu role đã được cấp trước khi một yêu cầu mới được duyệt, cần xác minh **cùng role và scope/expiry**. Không tự kết luận request mới đã hoàn tất chỉ vì thấy một role trùng tên.
+If a role already existed prior to a new request's approval, verify **exact role, scope, and expiry**. Do not assume a new request succeeded merely because a similarly named role exists.
 
-## 34. Kiểm chứng effective access sau khi chọn và cấp role
+## 34. Verifying Effective Access After Role Selection and Provisioning
 
-**Role selection đúng chưa đủ**. Một yêu cầu chỉ được coi là đã thực hiện đầy đủ khi quyền thực tế khớp quyết định được phê duyệt.
+**Choosing the right role is not enough.** A request is fulfilled only when actual access matches the approved decision.
 
-### Ba lớp kiểm tra
+### Three Verification Layers
 
-| Lớp | Cần chứng minh |
+| Layer | What Must Be Proven |
 | --- | --- |
-| **Approval correctness** | Đúng beneficiary, role, scope, tenant, thời hạn, owner và policy version |
-| **Assigned access readback** | Target lưu đúng group/role/ACL/entitlement, không phát sinh quyền ngoài phê duyệt |
-| **Effective access test** | API cho phép hành động hợp lệ và từ chối hành động ngoài phạm vi tại thời điểm kiểm tra |
+| **Approval correctness** | Exact beneficiary, role, scope, tenant, duration, owner, and policy version |
+| **Assigned access readback** | Target stores exact group/role/ACL/entitlement without unapproved extras |
+| **Effective access test** | API allows valid actions and denies out-of-scope actions at check time |
 
-Ví dụ ma trận:
+Example matrix:
 
-| Subject | Action | Resource | Kết quả mong muốn |
+| Subject | Action | Resource | Expected Outcome |
 | --- | --- | --- | --- |
-| Mai – Atlas Viewer | READ | Report Atlas | ALLOW |
-| Mai – Atlas Viewer | EDIT | Report Atlas | DENY |
-| Mai – Atlas Viewer | READ | Report Nova | DENY |
-| Mai – Atlas Viewer | MANAGE_ACCESS | Atlas workspace | DENY |
-| Người chưa ACTIVE | READ | Atlas report | DENY theo chính sách |
-| Người đã Leaver org-a | READ | Report org-a | DENY |
+| Mai – Atlas Viewer | `READ` | Atlas Report | `ALLOW` |
+| Mai – Atlas Viewer | `EDIT` | Atlas Report | `DENY` |
+| Mai – Atlas Viewer | `READ` | Nova Report | `DENY` |
+| Mai – Atlas Viewer | `MANAGE_ACCESS` | Atlas workspace | `DENY` |
+| Non-ACTIVE user | `READ` | Atlas report | `DENY` per policy |
+| `org-a` Leaver | `READ` | `org-a` Report | `DENY` |
 
-Nếu connector không thể kiểm tra API hoặc đọc quyền target do giới hạn quyền, trạng thái phải là **UNVERIFIED**, có owner và deadline; không tự gắn nhãn VERIFIED_EFFECTIVE.
+If a connector cannot query APIs or read target roles due to permission limits, keep status **UNVERIFIED** with an owner and deadline; never mark it `VERIFIED_EFFECTIVE`.
 
-**Sự thành công của group mapping không bảo đảm JWT/phiên cũ đã mang role mới hoặc đã mất role cũ.** Cần kiểm tra cache/policy/token lifecycle theo mức rủi ro của hệ thống.
+**Successful group mapping does not ensure stale JWTs/sessions have picked up new roles or dropped old ones.** Check cache/policy/token lifecycles according to system risk.
 
-## 35. Kiểm toán lựa chọn và phê duyệt vai trò
+## 35. Auditing Role Selection and Approval
 
-Một bản ghi audit hữu ích cần trả lời **ai yêu cầu, cho ai, role nào, phạm vi gì, lý do, ai duyệt, thực tế đã cấp gì và quyền đã được kiểm tra ra sao**.
+A useful audit record must answer **who requested, for whom, which role, what scope, why, who approved, what was actually provisioned, and how access was verified**.
 
-Ví dụ JSON audit metadata:
+Audit metadata JSON example:
 
 ~~~json
 {
@@ -814,150 +814,150 @@ Ví dụ JSON audit metadata:
 }
 ~~~
 
-Đây là **bản ghi minh họa**, không phải schema bắt buộc. Trong thực tế nên lưu thêm correlation ID, source event/version, approval policy, trạng thái SoD, cấp phát và kết quả thu hồi. **Không ghi credential hoặc toàn bộ dữ liệu nhân sự** vào log.
+This is an **illustrative record**, not a mandatory schema. In practice, also log correlation IDs, source event/version, approval policy, SoD state, provisioning, and revocation outcomes. **Never log credentials or full HR records.**
 
-Người có quyền đọc audit phải được giới hạn vì role, project, approval và tổ chức của người dùng có thể là dữ liệu nhạy cảm. Đặt thời gian lưu và quyền truy cập phù hợp chính sách.
+Restrict audit read permissions since roles, projects, approvals, and organizational structures can be sensitive. Apply retention and access controls per policy.
 
-## 36. Chỉ số đánh giá chất lượng bước chọn role
+## 36. Metrics for Evaluating Role Selection Quality
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation Caveat |
 | --- | --- | --- |
-| **Least-privilege match rate** | Tỷ lệ request chọn role khớp nhu cầu đã được xác minh | Chỉ có nghĩa nếu có tiêu chí nghiệp vụ rõ |
-| **Overprivileged requests detected** | Yêu cầu vượt nhiệm vụ/policy được phát hiện | Nhiều finding có thể do coverage tốt hơn |
-| **SoD conflict rate** | Tỷ lệ role request xung đột | Cần phân biệt conflict hợp lệ và false positive |
-| **Role selection correction rate** | Tỷ lệ người dùng phải đổi role trước approval | Giúp cải thiện catalog/UI |
-| **Time to approval** | Tốc độ từ gửi request tới quyết định | Không được tối ưu bằng bỏ kiểm soát |
-| **Time to verified access** | Từ approval tới effective access xác minh | Cần đo đúng các target quan trọng |
-| **Expired roles still effective** | Quyền quá hạn nhưng vẫn ALLOW | Chỉ đóng sau khi quyền thật mất |
-| **Mover stale roles** | Quyền cũ còn sau chuyển việc | Gắn với thời điểm hiệu lực |
-| **Leaver residual roles** | Quyền còn tồn dư sau nghỉ việc | Phân loại theo độ nhạy và hệ thống |
-| **Unverified role assignments** | Phần quyền không thể đọc lại tại target | Không suy UNKNOWN = an toàn |
-| **Temporary vs standing privilege ratio** | Mức độ sử dụng quyền có hạn/JIT | Phải xét độ tin cậy vận hành |
+| **Least-privilege match rate** | Share of requests picking roles matching verified need | Meaningful only with clear business criteria |
+| **Overprivileged requests detected** | Requests exceeding duties/policies caught | Higher counts may reflect better coverage |
+| **SoD conflict rate** | Share of conflicting role requests | Distinguish real conflicts from false positives |
+| **Role selection correction rate** | Share of users switching roles pre-approval | Helps refine catalog/UI |
+| **Time to approval** | Speed from submission to decision | Must not be optimized by dropping controls |
+| **Time to verified access** | From approval to verified effective access | Measure accurately for critical targets |
+| **Expired roles still effective** | Overdue roles still yielding `ALLOW` | Close only once actual access stops |
+| **Mover stale roles** | Old roles lingering post-transfer | Anchor to effective timestamp |
+| **Leaver residual roles** | Residual roles post-departure | Classify by sensitivity and system |
+| **Unverified role assignments** | Rights unreadable at the target | Never equate `UNKNOWN` with safe |
+| **Temporary vs. standing privilege ratio** | Adoption of time-bound/JIT access | Consider operational reliability |
 
-KPI nên phân loại theo **role risk tier, application, tenant, identityType và JML event**, tránh trung bình che giấu một vài quyền đặc biệt nguy hiểm.
+Break down KPIs by **role risk tier, application, tenant, `identityType`, and JML event** so averages do not mask a few critical privileges.
 
-## 37. Kiểm thử workflow chọn role
+## 37. Testing the Role Selection Workflow
 
-| Test case | Tình huống | Kết quả mong muốn |
+| Test Case | Scenario | Expected Outcome |
 | --- | --- | --- |
-| T01 | Nhân viên ACTIVE xin Viewer đúng project | Cho gửi request nếu đủ eligibility |
-| T02 | Người chỉ cần READ xin Administrator | Cảnh báo/risk review hoặc chặn theo policy |
-| T03 | Contractor xin role không có hạn | Yêu cầu giới hạn thời hạn/sponsor |
-| T04 | Beneficiary đã Leaver org-a | Không được cấp quyền từ quan hệ đã hết |
-| T05 | Person còn ACTIVE org-b nhưng Leaver org-a | Chỉ giữ quyền org-b hợp lệ |
-| T06 | Requester sửa roleId thành admin qua API | Backend từ chối hoặc yêu cầu quy trình đặc quyền |
-| T07 | Role v1 đã bị deprecated | Không cấp âm thầm theo mapping cũ |
-| T08 | Role có nested group phát sinh quyền ngoài scope | Phát hiện qua effective permission preview |
-| T09 | Hai role vi phạm SoD | Chặn hoặc kích hoạt quy trình ngoại lệ phù hợp |
-| T10 | Requester đồng thời là approver trái chính sách | Self-approval bị ngăn |
-| T11 | Approval thành công nhưng SCIM timeout | Giữ trạng thái UNKNOWN và reconciliation |
-| T12 | Group đã cấp nhưng API vẫn 403 | Điều tra AuthN/scope/ABAC, không auto-admin |
-| T13 | Group đã gỡ nhưng direct ACL còn ALLOW | Không coi revocation hoàn tất |
-| T14 | Quyền tạm thời qua hạn nhưng vẫn active | Cảnh báo và revoke theo playbook |
-| T15 | Job Mover cũ chạy sau Leaver | Không tái cấp quyền |
-| T16 | Role workload dev dùng để gọi prod | DENY vì môi trường/phạm vi |
-| T17 | Role read được nhưng EDIT/DELETE ngoài quyền | PEP phải DENY |
-| T18 | Role được thay đổi quyền sau approval | Tái đánh giá delta và chính sách trước khi cấp |
+| T01 | ACTIVE employee requests Viewer for right project | Submission allowed if eligible |
+| T02 | User needing `READ` requests Administrator | Warning/risk review or block per policy |
+| T03 | Contractor requests non-expiring role | Requires expiry limit/sponsor |
+| T04 | Beneficiary is Leaver in `org-a` | Denied access from ended relationship |
+| T05 | Person ACTIVE in `org-b` yet Leaver in `org-a` | Retains only valid `org-b` access |
+| T06 | Requester alters `roleId` to admin via API | Backend denies or triggers privileged workflow |
+| T07 | Role v1 is deprecated | Not silently provisioned under old mapping |
+| T08 | Role uses nested group granting out-of-scope rights | Caught via effective permission preview |
+| T09 | Two roles violate SoD | Blocked or routed to proper exception flow |
+| T10 | Requester equals approver against policy | Self-approval blocked |
+| T11 | Approval succeeds yet SCIM times out | Remains `UNKNOWN` and reconciles |
+| T12 | Group provisioned yet API returns 403 | Investigate AuthN/scope/ABAC, no auto-admin |
+| T13 | Group removed yet direct ACL still yields `ALLOW` | Do not mark revocation complete |
+| T14 | Temporary role expired yet remains active | Alert and revoke per playbook |
+| T15 | Stale Mover job runs after Leaver | Does not re-grant access |
+| T16 | Dev workload role used to call prod | `DENY` due to environment/scope |
+| T17 | Read role attempts out-of-scope `EDIT`/`DELETE` | PEP must `DENY` |
+| T18 | Role permissions changed post-approval | Re-evaluate delta and policy before granting |
 
-**Unit test catalog/policy chưa đủ**; cần integration test ở provisioning connector và API/PEP. Những test có thể gây thay đổi quyền nên dùng account/tài nguyên kiểm thử được ủy quyền, không can thiệp người dùng sản xuất.
+**Catalog/policy unit tests are insufficient**; integration tests covering provisioning connectors and APIs/PEPs are necessary. Tests that mutate permissions should use authorized test accounts/resources without touching production users.
 
-## 38. Tình huống thực hành: chọn role cho một nhân viên chuyển dự án
+## 38. Practical Scenario: Selecting Roles for a Project-Transferring Employee
 
-**Bối cảnh:** Huy là nhân viên kỹ thuật thuộc **org-a**, chuyển từ Dự án Atlas sang Nova từ **01/12/2026, 09:00 +07:00**. Huy chỉ cần xem dashboard giám sát Nova và chạy một tác vụ khôi phục dịch vụ trong những đợt trực được phân công.
+**Context:** Huy is a technical employee in **org-a**, moving from Project Atlas to Nova effective **01/12/2026, 09:00 +07:00**. Huy only needs to view Nova monitoring dashboards and run one service recovery action during assigned on-call shifts.
 
-Catalog có:
+The catalog offers:
 
-- **Nova Viewer**: READ dashboard thuộc Nova, role thông thường.
-- **Nova Operator**: READ và RESTART một số service Nova, có điều kiện.
-- **Global Platform Administrator**: MANAGE_ACCESS, DELETE và thao tác rộng toàn môi trường production.
+- **Nova Viewer**: `READ` Nova dashboards, standard role.
+- **Nova Operator**: `READ` and `RESTART` certain Nova services, conditional.
+- **Global Platform Administrator**: `MANAGE_ACCESS`, `DELETE`, and broad production actions.
 
-### Bước 1: Tách nhiệm vụ thường xuyên và nhiệm vụ đặc quyền
+### Step 1: Separate Routine Duties From Privileged Duties
 
-Huy cần READ dashboard hàng ngày, nên **Nova Viewer** phù hợp cho công việc thường xuyên. Quyền RESTART chỉ cần khi trực xử lý sự cố, nên cân nhắc **Nova Operator qua JIT/PAM**, với ticket và thời hạn đã duyệt. **Global Administrator** quá rộng so với hai nhiệm vụ.
+Huy needs daily dashboard `READ`, so **Nova Viewer** suits routine work. `RESTART` is only needed during incident on-call shifts, pointing to **Nova Operator via JIT/PAM** with an approved ticket and duration. **Global Administrator** is far too broad for both tasks.
 
-### Bước 2: Kiểm tra căn cứ chọn role
+### Step 2: Verify Role Selection Criteria
 
-IAM xác minh Huy có employment ACTIVE tại org-a và assignment Nova bắt đầu đúng mốc; role catalog chỉ cho phép các role thuộc tổ chức. Resource owner/PAM owner duyệt Operator theo policy.
+IAM confirms Huy holds ACTIVE employment in `org-a` and a Nova assignment starting on schedule; the role catalog permits organization roles. The resource owner/PAM owner approves Operator per policy.
 
-### Bước 3: Tính quyền mới và quyền phải rút
+### Step 3: Compute New Access and Access to Revoke
 
-| Quyền | Trước Mover | Sau Mover mong muốn |
+| Permission | Before Mover | Desired After Mover |
 | --- | --- | --- |
-| READ dashboard Atlas | Có | DENY khi assignment cũ hết |
-| RESTART Atlas | Có trong ca trực cũ | DENY trừ ngoại lệ bàn giao |
-| READ dashboard Nova | Không | ALLOW sau khi cấp Viewer |
-| RESTART Nova | Không | ALLOW chỉ khi JIT Operator được activate hợp lệ |
-| Global Admin | Không | DENY |
+| `READ` Atlas dashboard | Yes | `DENY` when old assignment ends |
+| `RESTART` Atlas | Yes during past on-call | `DENY` barring handover exception |
+| `READ` Nova dashboard | No | `ALLOW` after granting Viewer |
+| `RESTART` Nova | No | `ALLOW` only with valid activated JIT Operator |
+| Global Admin | No | `DENY` |
 
-### Bước 4: Phê duyệt và triển khai
+### Step 4: Approval and Deployment
 
-Access request **Nova Viewer** được duyệt/cấp theo chính sách baseline nếu đủ eligibility. Operator được đưa qua workflow đặc quyền có approval, step-up phù hợp và expiration. SCIM/API provisioning cập nhật group/entitlement theo mapping của ứng dụng; IAM đồng thời thu hồi vai trò Atlas hết căn cứ.
+The **Nova Viewer** request is approved/provisioned per baseline policy if eligible. Operator enters a privileged workflow with approval, appropriate step-up, and expiration. SCIM/API provisioning updates groups/entitlements per app mapping while IAM revokes unsupported Atlas roles.
 
-### Bước 5: Kiểm chứng
+### Step 5: Verification
 
-Trong tài nguyên kiểm thử, hệ thống xác nhận:
+On test resources, the system confirms:
 
 ~~~text
 READ Nova dashboard          -> ALLOW
 READ Atlas dashboard         -> DENY
 RESTART Nova without JIT     -> DENY
-RESTART Nova with valid JIT  -> ALLOW khi đủ điều kiện
+RESTART Nova with valid JIT  -> ALLOW when eligible
 MANAGE_ACCESS production     -> DENY
 RESTART Atlas                -> DENY
 ~~~
 
-Nếu **READ Atlas** vẫn ALLOW vì JWT claim/ACL cũ, không được coi Mover hoàn tất. Phải kiểm tra quyền tồn dư và token/session theo chính sách.
+If **`READ` Atlas** still returns `ALLOW` due to old JWT claims/ACLs, Mover is not yet complete. Residual access and tokens/sessions must be remediated per policy.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1:** Vì sao không chọn Global Platform Administrator cho Huy?
+**Question 1:** Why not choose Global Platform Administrator for Huy?
 
-**Trả lời:** Quyền đó vượt nhiệm vụ READ/RESTART đã mô tả, có phạm vi production quá rộng và có thể cho phép MANAGE_ACCESS/DELETE không cần thiết.
+**Answer:** It exceeds the described `READ`/`RESTART` duties, spans excessive production scope, and unnecessarily exposes `MANAGE_ACCESS`/`DELETE`.
 
-**Câu 2:** Nova Viewer có đủ cho một lần RESTART khi incident không?
+**Question 2:** Is Nova Viewer enough for a single `RESTART` during an incident?
 
-**Trả lời:** Không. Nếu RESTART thực sự là nhiệm vụ hợp lệ, cần một entitlement/role phù hợp, có thể qua JIT/PAM với approval và thời hạn.
+**Answer:** No. If `RESTART` is a genuine authorized task, use an appropriate role/entitlement—such as via JIT/PAM with approval and expiry.
 
-**Câu 3:** Cấp Nova Viewer thành công có nghĩa quyền Atlas đã bị thu hồi?
+**Question 3:** Does successfully granting Nova Viewer mean Atlas permissions are revoked?
 
-**Trả lời:** Không. Phải đối soát riêng role, ACL, token, session và effective access của Atlas.
+**Answer:** No. Roles, ACLs, tokens, sessions, and effective access on Atlas must be reconciled independently.
 
-**Câu 4:** Người đã đăng nhập bằng MFA mạnh có được tự chọn Admin?
+**Question 4:** Can someone authenticated with strong MFA self-select Admin?
 
-**Trả lời:** Không. Xác thực không thay eligibility, SoD, phê duyệt và resource authorization.
+**Answer:** No. Authentication never replaces eligibility, SoD, approval, and resource authorization.
 
-**Câu 5:** Role request đã APPROVED nhưng SaaS chưa xác nhận có quyền thì nên đóng request chưa?
+**Question 5:** If a role request is `APPROVED` yet the SaaS app has not confirmed access, should the request be closed?
 
-**Trả lời:** Chưa. Cần provisioning/readback và effective access test trong phạm vi bắt buộc; nếu chưa rõ phải giữ PARTIAL/UNVERIFIED.
+**Answer:** No. Provisioning/readback and effective access tests within required scope are needed; otherwise keep `PARTIAL`/`UNVERIFIED`.
 
-## 39. Checklist chọn vai trò trong Access request
+## 39. Role Selection Checklist in Access Requests
 
-| Câu hỏi | Bằng chứng mong đợi |
+| Question | Expected Evidence |
 | --- | --- |
-| Có xác định đúng requester và beneficiary? | Stable identity/account mapping, đúng subject |
-| Quan hệ lao động/bảo trợ đang hợp lệ? | HRIS/sponsor, employmentId, status, effectiveAt |
-| Đã chọn đúng app và resource owner? | Target system, tenant, project, owner |
-| Role có trong catalog đang ACTIVE? | roleId, roleVersion, mô tả và allowed actions |
-| Business need đã rõ? | Task, justification, business outcome |
-| Role có theo least privilege? | Permission delta so với nhiệm vụ, không cấp admin mặc định |
-| Phạm vi tenant/resource có đúng? | Organization/project/resource binding và role scope |
-| Có kiểm tra group nesting/role hierarchy? | Effective permissions preview |
-| SoD và kết hợp role đã được đánh giá? | Conflict matrix và approved exception nếu có |
-| Role đặc quyền có yêu cầu bổ sung? | PAM/JIT, approver, MFA/assurance và hạn |
-| Thời hạn cấp quyền hợp lý? | startAt/endAt, expiration job và policy |
-| Đã phê duyệt đúng người? | Manager, sponsor, resource/security owner theo risk tier |
-| Có chống tự duyệt sai chính sách? | SoD giữa requester, beneficiary và approver |
-| Có phân biệt approval với provisioning? | Trạng thái workflow và target results |
-| Có xác minh role tại target? | Readback User/Group/ACL/role và session/token khi cần |
-| Có kiểm thử ALLOW/DENY trên tài nguyên? | Effective access được kiểm tra ở PEP/API |
-| Joiner có được cấp baseline đúng? | Account, MFA/SSO readiness và role phù hợp |
-| Mover có thu hồi role cũ? | Expected rights mới và residual access checks |
-| Leaver có ngăn quyền còn lại? | Local role, PAT, token, session và revocation |
-| Workload có identity/owner riêng? | serviceId, purpose, environment, scope, expiry |
-| Có audit và lịch review/expiration? | RequestId, approvals, grant, verifiedAt, owner |
+| Are requester and beneficiary accurately identified? | Stable identity/account mapping, exact subject |
+| Is employment/sponsorship currently valid? | HRIS/sponsor, `employmentId`, status, `effectiveAt` |
+| Are the right app and resource owner chosen? | Target system, tenant, project, owner |
+| Is the role ACTIVE in the catalog? | `roleId`, `roleVersion`, description, and allowed actions |
+| Is the business need clear? | Task, justification, business outcome |
+| Does the role follow least privilege? | Permission delta vs. task, no default admin |
+| Is tenant/resource scope accurate? | Organization/project/resource binding and role scope |
+| Were group nesting/role hierarchy checked? | Effective permissions preview |
+| Were SoD and role combinations assessed? | Conflict matrix and approved exceptions if any |
+| Do privileged roles carry extra requirements? | PAM/JIT, approver, MFA/assurance, and expiry |
+| Is the grant duration reasonable? | `startAt`/`endAt`, expiration job, and policy |
+| Did the rightful people approve? | Manager, sponsor, resource/security owner per risk tier |
+| Is policy-violating self-approval blocked? | SoD across requester, beneficiary, and approver |
+| Are approval and provisioning separated? | Workflow states and target outcomes |
+| Is the role verified at the target? | User/Group/ACL/role readback and session/token checks |
+| Were `ALLOW`/`DENY` tested on resources? | Effective access verified at PEP/API |
+| Did Joiner receive accurate baseline access? | Account, MFA/SSO readiness, and fitting roles |
+| Did Mover revoke old roles? | New expected rights and residual access checks |
+| Did Leaver block remaining paths? | Local roles, PATs, tokens, sessions, and revocation |
+| Do workloads have separate identities/owners? | `serviceId`, purpose, environment, scope, expiry |
+| Are audits and review/expiration schedules set? | `RequestId`, approvals, grant, `verifiedAt`, owner |
 
-## 40. Tổng kết
+## 40. Summary
 
-**Chọn vai trò** trong quy trình **Access request** là bước chuyển **nhu cầu công việc** thành một **role và phạm vi truy cập có thể kiểm tra, phê duyệt và triển khai**. Vai trò phù hợp không phải vai trò có quyền cao nhất hoặc dễ cấp nhất, mà là vai trò có **permission, tài nguyên, tenant, thời hạn và điều kiện xác thực vừa đủ** để hoàn thành nhiệm vụ hợp lệ. Việc chọn role phải xét **role catalog, eligibility, least privilege, SoD, role hierarchy, risk tier và người có thẩm quyền phê duyệt**.
+**Role selection** in an **Access request** translates **business need** into a **verifiable, approvable, and deployable role and access scope**. The right role is not the highest-privileged or easiest one to grant, but the one carrying **just enough permissions, resources, tenant boundaries, duration, and authentication conditions** to fulfill an authorized task. Selection must consider **role catalog, eligibility, least privilege, SoD, role hierarchy, risk tier, and authorized approvers**.
 
-Trong vòng đời **Joiner–Mover–Leaver**, **HRIS/nguồn bảo trợ** cung cấp căn cứ về người và quan hệ việc làm; **IAM/IGA** quản lý catalog, yêu cầu và approval; **IdP/SSO/MFA** xác thực; **SCIM/API** provision User/Group hoặc entitlement; **RBAC/ABAC/PBAC** quyết định quyền theo vai trò và ngữ cảnh; còn **PEP/resource server** kiểm soát hành động thực tế. **Service/workload identities** có role, owner và credential riêng. Chỉ khi **role được chọn đúng, phê duyệt đúng, cấp đúng và đối soát effective access tại hệ thống đích**, tổ chức mới duy trì được **least privilege**, tránh cấp quyền quá rộng và giảm **quyền truy cập tồn dư** khi nhiệm vụ hoặc quan hệ làm việc thay đổi.
+Across the **Joiner–Mover–Leaver** lifecycle, **HRIS/sponsorship sources** supply authoritative person and employment evidence; **IAM/IGA** manages catalogs, requests, and approvals; **IdP/SSO/MFA** handles authentication; **SCIM/APIs** provision Users/Groups or entitlements; **RBAC/ABAC/PBAC** decide access by role and context; and **PEPs/resource servers** enforce live actions. **Service/workload identities** require distinct roles, owners, and credentials. Only when **roles are properly selected, approved, provisioned, and reconciled for effective access on target systems** can organizations maintain **least privilege**, prevent overprivilege, and reduce **residual access** when duties or employment relationships change.

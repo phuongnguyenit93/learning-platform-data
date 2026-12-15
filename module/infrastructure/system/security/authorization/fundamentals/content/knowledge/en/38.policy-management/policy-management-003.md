@@ -1,49 +1,49 @@
-# Policy version: quản lý phiên bản chính sách phân quyền
+# Policy version: versioning authorization policies
 
-## 1. Tại sao chính sách phân quyền phải có phiên bản?
+## 1. Why must authorization policies be versioned?
 
-Trong một hệ thống nhiều người dùng và tenant, chính sách có thể thay đổi liên tục: một vai trò mất quyền xuất báo cáo, tài liệu mật bắt đầu yêu cầu MFA, chủ sở hữu không còn được tự phê duyệt hóa đơn, hoặc tenant được áp dụng quy định chặt hơn. Khi một request bị từ chối, đội vận hành cần biết **chính sách chính xác nào đã đưa ra quyết định đó**, thay vì chỉ xem bản chính sách mới nhất.
+In a multi-user, multi-tenant system, policies change continuously: a role loses report export rights, confidential documents begin requiring MFA, owners can no longer self-approve invoices, or stricter regulations are applied to a tenant. When a request is denied, operations teams need to know **which exact policy made that decision**, rather than merely looking at the latest policy version.
 
-**Policy version** là định danh cho một **phiên bản bất biến của logic/quy tắc phân quyền**. Kết hợp `policy_id` và `policy_version` giúp xác định rule set được dùng khi đánh giá **subject (chủ thể), action (hành động), resource (tài nguyên), context (ngữ cảnh)**. Việc gắn phiên bản vào quyết định là nền tảng cho kiểm toán, so sánh thay đổi, triển khai an toàn, rollback và quản lý cache.
+A **policy version** is an identifier for an **immutable version of authorization logic/rules**. Combining `policy_id` and `policy_version` identifies the rule set used when evaluating **subject, action, resource, and context**. Attaching versions to decisions is foundational for auditing, change diffing, safe deployment, rollback, and cache management.
 
-Ví dụ: lúc 10:00, policy `documents.read@v7` cho phép `viewer` xem tài liệu nội bộ trong cùng tenant. Lúc 10:30, bản `v8` bổ sung điều kiện chỉ tài khoản có MFA gần đây mới được xem tài liệu phân loại `RESTRICTED`. Đến 10:45, một yêu cầu truy cập bị `DENY`. Nếu log chỉ chứa `policy_id = documents.read`, người điều tra không biết `v7` hay `v8` đã tác động. Nếu lưu `policy_version = v8`, có thể lấy lại định nghĩa bất biến của bản `v8` để kiểm tra lý do quyết định.
+Example: at 10:00, policy `documents.read@v7` allows `viewer` to view internal documents within the same tenant. At 10:30, `v8` adds a condition requiring recent MFA to read documents classified as `RESTRICTED`. At 10:45, an access request receives `DENY`. If logs only record `policy_id = documents.read`, investigators cannot tell whether `v7` or `v8` took effect. Storing `policy_version = v8` lets them retrieve the immutable definition of `v8` to inspect the cause of the decision.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, việc quản lý policy version phục vụ RBAC, ABAC, quyền cấp đối tượng (object-level authorization), giới hạn tenant và thực thi trên server. **Xác thực token hoặc session hợp lệ không tự chứng minh người dùng có quyền**: PEP/PDP vẫn cần đánh giá chính sách đúng phiên bản cùng dữ liệu hiện hành.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, policy version management supports RBAC, ABAC, object-level authorization, tenant boundaries, and server-side enforcement. **A valid token or session authentication does not by itself prove the user has permission**: the PEP/PDP must still evaluate the right policy version alongside current data.
 
-## 2. Phân biệt các loại phiên bản
+## 2. Distinguishing different types of versions
 
-Trong triển khai thực tế, nhiều khái niệm đều được gọi là “version”, nhưng không nên gộp vào một trường:
+In real-world implementations, several concepts are called "version", yet should not be collapsed into a single field:
 
-| Trường / khái niệm | Đại diện cho điều gì? | Ví dụ |
+| Field / concept | What does it represent? | Example |
 |---|---|---|
-| `policy_id` | Chính sách logic dùng cho một loại quyết định | `documents.read` |
-| `policy_version` | Bản định nghĩa **bất biến** của chính sách | `v8` |
-| `bundle_version` / `bundle_hash` | Tập nhiều policy, rule, schema hoặc dependency được đóng gói và phát hành cùng nhau | `authorization-bundle@2026.11.4`, `sha256:...` |
-| `deployment_revision` | Bản build/cấu hình của service hoặc PDP đang chạy | `pdp-2026.11.28.2` |
-| `activation_revision` / `rollout_id` | Lần thay đổi **phiên bản đang có hiệu lực** trong một phạm vi | `rollout-184` |
-| `subject_entitlement_version` | Phiên bản quyền/role/group membership của chủ thể | `user-17-roles@23` |
-| `resource_authz_version` | Phiên bản thuộc tính tài nguyên ảnh hưởng quyền (owner, ACL, tenant, status) | `doc-42@12` |
+| `policy_id` | Logical policy used for a decision category | `documents.read` |
+| `policy_version` | **Immutable** definition of the policy | `v8` |
+| `bundle_version` / `bundle_hash` | Set of policies, rules, schemas, or dependencies packaged and released together | `authorization-bundle@2026.11.4`, `sha256:...` |
+| `deployment_revision` | Build/configuration of the running service or PDP | `pdp-2026.11.28.2` |
+| `activation_revision` / `rollout_id` | Change event for the **effective version** in a scope | `rollout-184` |
+| `subject_entitlement_version` | Version of the subject's permissions/roles/group memberships | `user-17-roles@23` |
+| `resource_authz_version` | Version of permission-affecting resource attributes (owner, ACL, tenant, status) | `doc-42@12` |
 
-Ví dụ một người rời nhóm `finance-reviewer`: **policy có thể vẫn ở `v8`**, nhưng dữ liệu quyền của subject đã đổi. Ngược lại, đổi rule trong policy từ `v8` sang `v9` làm quyết định khác đi dù user và resource không đổi. Các dependency này cần được xử lý riêng trong việc đánh giá quyền, cache và audit.
+For instance, someone leaves the `finance-reviewer` group: **the policy may still be at `v8`**, while the subject's permission data changed. Conversely, modifying a rule in the policy from `v8` to `v9` alters decisions even when user and resource remain unchanged. These dependencies must be handled separately in permission evaluation, caching, and auditing.
 
-**Version không phải timestamp tùy tiện:** ghi một `updated_at` vẫn chưa đủ nếu định nghĩa cũ bị ghi đè. Cần có khả năng tra cứu lại chính xác nội dung của `policy_id@policy_version` sau nhiều lần phát hành và rollback.
+**A version is not an arbitrary timestamp:** storing an `updated_at` field is insufficient if the old definition is overwritten. You must be able to look up the exact content of `policy_id@policy_version` across multiple releases and rollbacks.
 
-## 3. Những thành phần cần được phiên bản hóa
+## 3. Components that need versioning
 
-Một quyết định phân quyền có thể chịu ảnh hưởng của nhiều lớp:
+An authorization decision can be influenced by multiple layers:
 
-- **RBAC:** mapping `role -> permission`, các vai trò hệ thống, quyền đặc biệt và quy tắc xung đột; thay mapping nên tạo phiên bản policy mới.
-- **ABAC:** biểu thức theo classification, trạng thái, thời điểm, MFA, thuộc tính chủ thể hoặc tài nguyên; thay điều kiện hoặc cách hiểu thuộc tính cần một phiên bản mới.
-- **Object-level / ACL:** logic diễn giải owner, shared users, quyền kế thừa hoặc object relation có thể được phiên bản hóa bằng policy; **dữ liệu ACL cụ thể** còn có phiên bản/thời điểm thay đổi riêng.
-- **Tenant:** rule xác nhận tenant, cơ chế cho phép ủy quyền xuyên tenant, thứ tự áp dụng policy toàn cục và tenant override; nếu chính sách tenant khác nhau, cần biết bản nào áp dụng cho tenant nào.
-- **Default/deny precedence:** thay đổi từ “mặc định cho phép” sang “mặc định từ chối”, thứ tự ưu tiên rule hoặc cách xử lý lỗi là thay đổi hành vi có tác động bảo mật cao.
-- **Dependency kỹ thuật:** schema input, phiên bản policy engine và các hàm custom được dùng khi đánh giá. Nếu một thay đổi runtime làm cùng bundle có hành vi khác, phải quản lý tính tương thích và dấu vết phiên bản triển khai.
+- **RBAC:** `role -> permission` mappings, system roles, special privileges, and conflict rules; modifying mappings should produce a new policy version.
+- **ABAC:** expressions over classification, status, time, MFA, and subject or resource attributes; changing conditions or attribute interpretation requires a new version.
+- **Object-level / ACL:** logic interpreting owners, shared users, inherited permissions, or object relations can be versioned via policies; **specific ACL data** also carries its own version/modification timestamp.
+- **Tenant:** tenant verification rules, cross-tenant delegation mechanisms, and precedence between global policies and tenant overrides; if tenant policies differ, you must know which version applies to which tenant.
+- **Default/deny precedence:** shifting from "allow by default" to "deny by default", rule precedence order, or error handling are high-impact security behavioral changes.
+- **Technical dependencies:** input schemas, policy engine versions, and custom functions used during evaluation. If a runtime change alters how the same bundle behaves, compatibility and deployment version traces must be managed.
 
-Một `policy_version` chỉ có ý nghĩa nếu người vận hành xác định được **artifact logic đi kèm**. Đối với một PDP kết hợp nhiều policy, sự kiện quyết định nên ghi `bundle_hash`/`bundle_version` và, khi cần, tập policy/rule ID đã tham gia.
+A `policy_version` is meaningful only if operators can pinpoint the **accompanying logic artifact**. For a PDP combining multiple policies, decision events should record `bundle_hash`/`bundle_version` and, where needed, the set of participating policy/rule IDs.
 
-## 4. Thiết kế vòng đời: Draft → Review → Published → Active → Retired
+## 4. Designing the lifecycle: Draft → Review → Published → Active → Retired
 
-Không nên sửa trực tiếp policy production mỗi khi muốn thử một điều kiện. Một quy trình có kiểm soát giúp thay đổi có thể được xét duyệt và truy vết.
+Production policies must not be edited directly whenever someone wants to test a condition. A controlled workflow makes changes reviewable and traceable.
 
 ```mermaid
 flowchart LR
@@ -53,29 +53,29 @@ flowchart LR
     D --> E[Staging / Shadow evaluation]
     E --> F[Canary / Phased activation]
     F --> G[Active v9]
-    G --> H[Retired khi đổi bản khác]
-    G --> I{Cần rollback?}
-    I -->|Có| J[Đổi active pointer sang bản đã duyệt]
+    G --> H[Retired when replaced]
+    G --> I{Rollback needed?}
+    I -->|Yes| J[Switch active pointer to approved version]
     J --> K[Audit rollback + revalidate]
 ```
 
-| Trạng thái | Điều được phép / cần bảo đảm |
+| State | Allowed actions / guarantees |
 |---|---|
-| `DRAFT` | Có thể sửa, chạy lint/schema validation và unit test. Không dùng làm policy mặc định cho traffic production. |
-| `REVIEWED` / `APPROVED` | Nội dung và tác động thay đổi đã được xét duyệt; lưu người duyệt và bằng chứng kiểm thử. |
-| `PUBLISHED` | Artifact trở thành **bất biến**, có version duy nhất và content hash; không chỉnh sửa âm thầm sau khi phát hành. |
-| `ACTIVE` | Registry ánh xạ phạm vi (environment/tenant/service) tới version được dùng cho quyết định. |
-| `RETIRED` | Ngừng lựa chọn cho request mới nhưng lưu artifact đủ thời gian để điều tra và tái dựng quyết định lịch sử. |
+| `DRAFT` | Editable, lint/schema validation and unit tests can run. Never used as default policy for production traffic. |
+| `REVIEWED` / `APPROVED` | Content and change impact reviewed; approvers and test evidence recorded. |
+| `PUBLISHED` | Artifact becomes **immutable**, with a unique version and content hash; never silently modified after publishing. |
+| `ACTIVE` | Registry maps scope (environment/tenant/service) to the version used for decisions. |
+| `RETIRED` | Stops being selected for new requests, while retaining the artifact long enough for investigations and reconstructing historical decisions. |
 
-Đây là **mô hình minh họa**: nhiều phiên bản có thể đồng thời `ACTIVE` trong các phạm vi/canary khác nhau. Không nên coi `ACTIVE` là thuộc tính duy nhất của artifact nếu môi trường staging và production dùng khác nhau; nên quản lý bằng **activation record** tách biệt.
+This is an **illustrative model**: multiple versions may be concurrently `ACTIVE` across different scopes or canaries. `ACTIVE` should not be treated as a single property on the artifact if staging and production differ; manage it with separate **activation records**.
 
-Quyền *soạn*, *duyệt*, *phát hành* và *kích hoạt/rollback* policy cũng phải được phân quyền tại server và ghi audit. Với thay đổi mở rộng quyền nhạy cảm, có thể yêu cầu hai người phê duyệt, tách nhiệm vụ và kiểm tra điều kiện trước khi thao tác.
+Permissions to *author*, *review*, *publish*, and *activate/roll back* policies must themselves be authorized server-side and audited. Sensitive permission-expanding changes may require two approvers, separation of duties, and precondition checks before execution.
 
-## 5. Định danh version và lưu artifact bất biến
+## 5. Version identification and storing immutable artifacts
 
-Có thể đặt `policy_version = v9`, revision tăng đơn điệu hoặc dùng release ID. SemVer (`MAJOR.MINOR.PATCH`) hữu ích cho trao đổi tương thích, nhưng **không tự xác định mức rủi ro bảo mật**: một thay đổi nhỏ về điều kiện `OR`/`AND` cũng có thể vô tình cấp quyền rộng. Không suy luận thứ tự ưu tiên chính sách bằng cách so sánh chuỗi version theo thứ tự từ điển.
+Versions can be named `policy_version = v9`, monotonically increasing revisions, or release IDs. SemVer (`MAJOR.MINOR.PATCH`) helps communicate compatibility, yet **does not inherently measure security risk**: a small change in an `OR`/`AND` condition can inadvertently grant broad access. Never infer policy precedence by comparing version strings lexicographically.
 
-Ví dụ một policy release record có cấu trúc:
+Example of a structured policy release record:
 
 ```json
 {
@@ -86,20 +86,20 @@ Ví dụ một policy release record có cấu trúc:
   "created_at": "2026-11-28T09:00:00Z",
   "created_by": "policy-author-21",
   "approved_by": ["security-reviewer-4"],
-  "change_reason": "Yêu cầu MFA khi đọc tài liệu RESTRICTED",
+  "change_reason": "Require MFA when reading RESTRICTED documents",
   "status": "PUBLISHED",
   "rules": [
-    "subject và resource phải cùng tenant",
-    "subject có role viewer hoặc là owner",
-    "resource RESTRICTED yêu cầu mfa_level >= 2",
-    "mặc định từ chối"
+    "subject and resource must share the same tenant",
+    "subject has viewer role or is owner",
+    "RESTRICTED resource requires mfa_level >= 2",
+    "deny by default"
   ]
 }
 ```
 
-`content_hash` bên trên là **giá trị minh họa**, không phải SHA-256 thật. Trong hệ thống chạy thực tế, tính hash từ một biểu diễn **canonical, có quy tắc chuẩn hóa** của artifact. Có thể ký artifact hoặc dùng kho artifact kiểm soát quyền và tính toàn vẹn. Một `policy_id + policy_version` không được trỏ tới nội dung khác sau khi đã `PUBLISHED`; nếu sửa rule, xuất bản **phiên bản mới**.
+`content_hash` above is an **illustrative value**, not a real SHA-256 digest. In real systems, compute hashes from a **canonical, normalized** representation of the artifact. Artifacts may be signed or stored in an access- and integrity-controlled artifact repository. A single `policy_id + policy_version` must never point to different content after being `PUBLISHED`; modifying rules requires publishing a **new version**.
 
-Phân biệt rõ **artifact** và **activation**:
+Clearly distinguish **artifact** from **activation**:
 
 ```json
 {
@@ -113,41 +113,41 @@ Phân biệt rõ **artifact** và **activation**:
 }
 ```
 
-Version được yêu cầu trong HTTP header như `X-Policy-Version: v8` từ client **không phải nguồn tin cậy** để quyết định bản nào được áp dụng. PEP/PDP phải tự lấy active version từ registry đã bảo vệ hoặc từ ngữ cảnh phục vụ canary **do server điều khiển**.
+A version requested in an HTTP header like `X-Policy-Version: v8` from the client is **not a trusted source** for deciding which version applies. The PEP/PDP must resolve the active version from a protected registry or from a **server-controlled** canary context.
 
-## 6. Phiên bản ảnh hưởng thế nào tới quyết định RBAC/ABAC?
+## 6. How do versions affect RBAC/ABAC decisions?
 
-Giả sử `documents.read@v8` áp dụng các quy tắc:
+Suppose `documents.read@v8` applies these rules:
 
-1. User và document phải thuộc cùng tenant.
-2. User phải là owner **hoặc** có vai trò `viewer`.
-3. Nếu tài liệu là `RESTRICTED`, không có điều kiện MFA bổ sung.
-4. Mọi trường hợp không thỏa điều kiện đều `DENY`.
+1. User and document must belong to the same tenant.
+2. User must be the owner **or** hold the `viewer` role.
+3. If the document is `RESTRICTED`, no extra MFA condition applies.
+4. Any case failing conditions results in `DENY`.
 
-Bản `v9` giữ các quy tắc trên nhưng thêm điều kiện **`mfa_level >= 2` đối với tài liệu `RESTRICTED`**. Cùng một request có thể đổi từ `ALLOW` thành `DENY`:
+Version `v9` keeps these rules while adding **`mfa_level >= 2` for `RESTRICTED` documents**. The exact same request can flip from `ALLOW` to `DENY`:
 
-| Chủ thể / tài nguyên / ngữ cảnh | Quyết định `v8` | Quyết định `v9` |
+| Subject / resource / context | `v8` decision | `v9` decision |
 |---|---|---|
-| Viewer, cùng tenant, `INTERNAL`, không MFA | `ALLOW` | `ALLOW` |
-| Owner, cùng tenant, `RESTRICTED`, MFA mức 1 | `ALLOW` | `DENY` |
-| Owner, cùng tenant, `RESTRICTED`, MFA mức 2 | `ALLOW` | `ALLOW` |
-| Viewer tenant A đọc tài liệu tenant B | `DENY` | `DENY` |
-| User không phải owner và không có role viewer | `DENY` | `DENY` |
+| Viewer, same tenant, `INTERNAL`, no MFA | `ALLOW` | `ALLOW` |
+| Owner, same tenant, `RESTRICTED`, MFA level 1 | `ALLOW` | `DENY` |
+| Owner, same tenant, `RESTRICTED`, MFA level 2 | `ALLOW` | `ALLOW` |
+| Viewer tenant A reads tenant B document | `DENY` | `DENY` |
+| User is neither owner nor viewer role | `DENY` | `DENY` |
 
-Một thay đổi policy phải được mô tả **bằng hành vi quan sát được** với các test case như trên. Nếu chỉ nhìn diff dòng cấu hình, reviewer có thể bỏ sót trường hợp tác động tới admin, owner, object được chia sẻ hoặc các tenant có override.
+A policy change must be described **by observable behavior** via test cases like those above. Looking only at configuration line diffs can cause reviewers to miss impacts on admins, owners, shared objects, or tenant overrides.
 
-Lưu ý: `policy_version` ở đây phiên bản hóa **logic**. Muốn tái dựng một quyết định cũ còn cần biết giá trị **vai trò, owner, classification và MFA tại thời điểm đánh giá**; đọc dữ liệu hiện tại rồi chạy lại `v8` chưa chắc tạo ra kết quả lịch sử.
+Note: `policy_version` here versions **logic**. Reconstructing an old decision also requires knowing **role, owner, classification, and MFA values at evaluation time**; reading current data and re-running `v8` will not necessarily reproduce the historical result.
 
-## 7. Ví dụ TypeScript: chọn bản đang hiệu lực và ghi version vào quyết định
+## 7. TypeScript example: resolving the active version and logging version in decisions
 
-Đoạn mã sau minh họa việc **PDP dùng policy snapshot bất biến được server chọn**. Logic rút gọn cho bài học; adapter registry, repository, audit và lớp lỗi cần triển khai ở hệ thống thực.
+The code below illustrates a **PDP using a server-selected immutable policy snapshot**. Logic is simplified for the lesson; registry adapters, repositories, audits, and error classes must be implemented in real systems.
 
 ```ts
 type Effect = "ALLOW" | "DENY" | "ERROR";
 
 type Subject = {
   id: string;
-  tenantId: string; // từ danh tính + tenant membership đã xác minh
+  tenantId: string; // from verified identity + tenant membership
   roles: string[];
   mfaLevel: number;
 };
@@ -212,8 +212,8 @@ function evaluateDocumentRead(
 }
 
 async function readDocument(subject: Subject, documentId: string) {
-  // Chọn phiên bản theo registry/rollout đáng tin cậy, không dùng version client.
-  // Registry và artifact store phải đáp ứng độ nhất quán đã cam kết.
+  // Select version from a trusted registry/rollout, never use client version.
+  // Registry and artifact store must satisfy committed consistency guarantees.
   const active = await policyRegistry.resolveActive({
     policyId: "documents.read",
     service: "document-api",
@@ -245,7 +245,7 @@ async function readDocument(subject: Subject, documentId: string) {
 
   if (decision.effect !== "ALLOW") throw new ForbiddenError();
 
-  // Phải bảo vệ lúc dùng dữ liệu, tránh TOCTOU giữa policy check và truy vấn.
+  // Must enforce at data-use time to prevent TOCTOU between policy check and query.
   return documentRepository.readWithAuthorizedPredicates({
     documentId,
     tenantId: subject.tenantId,
@@ -257,15 +257,15 @@ async function readDocument(subject: Subject, documentId: string) {
 }
 ```
 
-Hàm `readWithAuthorizedPredicates` chỉ là **giao diện minh họa**: triển khai thật phải enforce đúng tất cả nhánh chính sách (owner/role, classification/MFA, tenant và phiên bản dữ liệu) hoặc dùng cơ chế transaction phù hợp. Không được coi việc truyền `policyVersion` vào repository tự động mang lại bảo mật. Nếu policy engine/registry không sẵn sàng, hệ thống phải xử lý theo nguyên tắc **fail closed** cho hành động được bảo vệ, có log/metric lỗi riêng, thay vì dùng một bản policy cũ có thể cấp quyền rộng hơn.
+`readWithAuthorizedPredicates` is only an **illustrative interface**: real implementations must strictly enforce all policy branches (owner/role, classification/MFA, tenant, and data version) or use an appropriate transaction mechanism. Never assume passing `policyVersion` into a repository automatically confers security. If the policy engine/registry is unavailable, the system must **fail closed** for protected actions, with dedicated error logs/metrics, rather than falling back to an older policy that might grant broader permissions.
 
-Ví dụ này chỉ phiên bản hóa thuộc tính `requiresMfaForRestricted`; production thường lưu **định nghĩa policy hoàn chỉnh** (DSL, AST, rule data, bytecode hoặc bundle) và engine giải thích nó. Cần đảm bảo phép ánh xạ giữa nội dung artifact và hành vi runtime được kiểm soát; không tự ý cho phép một trường chính sách tùy ý thực thi mã không tin cậy.
+This example versions only the `requiresMfaForRestricted` flag; production systems typically store **complete policy definitions** (DSL, AST, rule data, bytecode, or bundles) interpreted by an engine. Ensure the mapping between artifact content and runtime behavior is controlled; never allow arbitrary policy fields to execute untrusted code.
 
-## 8. Chính sách đang hiệu lực trong hệ thống nhiều service và tenant
+## 8. Effective policy in multi-service and multi-tenant systems
 
-Một bản `v9` đã published chưa đồng nghĩa mọi PDP đều dùng `v9`. Có thể có nhiều môi trường, tenant override, rollout theo nhóm hoặc nhiều policy được ghép lại. Cần định nghĩa **scope có hiệu lực** và **thứ tự áp dụng**.
+A published `v9` does not mean every PDP is using `v9`. Multiple environments, tenant overrides, cohort rollouts, or composed policies may exist. Define **effective scope** and **application order**.
 
-Ví dụ:
+Example:
 
 ```text
 global/default: documents.read@v8
@@ -273,39 +273,39 @@ production/document-api/tenant-A: documents.read@v9
 production/document-api/tenant-B: documents.read@v8
 ```
 
-Nếu có policy tổng quát và policy tenant, phải ghi rõ tenant override được **siết thêm** hay có thể **mở rộng** quyền, xử lý `DENY`/`ALLOW`/`NOT_APPLICABLE` thế nào và policy nào có ưu tiên cao. Việc vô tình áp dụng quy tắc `ALLOW` của tenant A cho tenant B là lỗi ranh giới tenant nghiêm trọng. Những quy tắc chặn truy cập chéo tenant nên là invariant được thực thi từ nguồn tin cậy, không phụ thuộc một tenant override thiếu kiểm soát.
+When global and tenant policies coexist, specify whether tenant overrides can **further restrict** or **expand** permissions, how `DENY`/`ALLOW`/`NOT_APPLICABLE` are handled, and which policy holds higher precedence. Accidentally applying tenant A's `ALLOW` rule to tenant B is a severe tenant boundary violation. Rules blocking cross-tenant access should be invariants enforced from trusted sources rather than relying on unchecked tenant overrides.
 
-Một request qua `gateway -> document-service -> export-worker` có thể được kiểm tra nhiều lần. Cần thiết kế để các lần kiểm tra liên quan dùng một **policy snapshot nhất quán** khi cần, hoặc ghi đầy đủ phiên bản của từng quyết định để hiểu tình huống hỗn hợp. Nếu `document-service` dùng `v9` nhưng `export-worker` vẫn dùng `v8`, worker có thể vô tình thực hiện thao tác mà policy mới đã thu hồi.
+A single request flowing through `gateway -> document-service -> export-worker` may be checked multiple times. Design related checks to share a **consistent policy snapshot** when required, or log full versions for each decision to understand mixed states. If `document-service` uses `v9` while `export-worker` still uses `v8`, the worker could inadvertently perform an operation revoked by the new policy.
 
-Các cơ chế thường áp dụng gồm registry có revision, bundle bất biến, cập nhật active pointer nguyên tử, subscriber đồng bộ phiên bản và health check cho PDP. Khi cần chặn quyền ngay sau activation, **chỉ phát event bất đồng bộ là chưa đủ**: có thể phải kiểm tra active revision mới nhất tại đường thực thi hoặc tạm dừng thao tác nhạy cảm tới khi các thành phần xác nhận đã đồng bộ.
+Commonly used mechanisms include versioned registries, immutable bundles, atomic active-pointer updates, version-sync subscribers, and PDP health checks. When immediate blocking after activation is required, **emitting an asynchronous event alone is insufficient**: you may need to verify the latest active revision on the execution path or pause sensitive operations until components confirm synchronization.
 
-### Tránh ghi đè kích hoạt đồng thời
+### Avoiding concurrent activation overwrites
 
-Hai quản trị viên có thể đồng thời phát hành `v9` và `v10`. Nếu API kích hoạt không kiểm tra phiên bản active hiện tại, bản cập nhật sau cùng có thể ghi đè bản trước mà không ai nhận ra. Dùng **optimistic concurrency**: mỗi thao tác kích hoạt kèm `expected_activation_revision`; registry chỉ đổi active pointer khi revision hiện tại khớp, rồi tăng revision. Nếu không khớp, trả lỗi conflict và yêu cầu người quản trị xem lại tình trạng mới.
+Two administrators could concurrently publish `v9` and `v10`. If the activation API fails to verify the current active version, the later update can silently overwrite the earlier one. Use **optimistic concurrency**: each activation call includes `expected_activation_revision`; the registry moves the active pointer only if the current revision matches, then increments the revision. On mismatch, return a conflict error and require the administrator to inspect the current state.
 
-## 9. Quy trình triển khai phiên bản mới an toàn
+## 9. Safe rollout workflow for new versions
 
-Quản lý policy giống một thay đổi bảo mật có tác động trực tiếp tới hành vi hệ thống:
+Manage policies like security changes that directly impact system behavior:
 
-1. **Đề xuất:** ghi policy ID, bản gốc, bản dự kiến, lý do nghiệp vụ, phạm vi action/resource/tenant và thay đổi quyền nào được mong đợi.
-2. **Phân tích khác biệt:** so sánh cả định nghĩa rule và **decision matrix** cho các trường hợp điển hình, ranh giới tenant, vai trò đặc quyền, đối tượng do người khác sở hữu và dữ liệu nhạy cảm.
-3. **Kiểm tra:** schema/lint, test đơn vị, integration với PEP, kiểm thử default deny, negative tests cho BOLA/IDOR và BFLA; kiểm tra compatibility giữa bundle và engine.
-4. **Review/phê duyệt:** người đủ thẩm quyền xác nhận tác động và mức mở rộng/thu hồi quyền; lưu dấu vết reviewer, commit/release ID và kết quả kiểm thử.
-5. **Publish artifact bất biến:** tạo version và hash; lưu bản gốc trong kho có kiểm soát quyền, không sửa lại cùng version.
-6. **Shadow evaluation (nếu phù hợp):** chạy policy mới song song để so sánh kết quả **mà không dùng kết quả shadow để cấp quyền**; bảo vệ input và log của quá trình so sánh.
-7. **Canary/rollout:** dùng selector đáng tin cậy và ổn định (ví dụ theo tenant hoặc service cohort), giám sát tỷ lệ `ALLOW`/`DENY`, `ERROR`, latency, khiếu nại quyền và sai khác dự kiến.
-8. **Activation đầy đủ:** cập nhật registry, xác minh các PDP/PEP đồng bộ trong giới hạn đã cam kết; cảnh báo instance còn policy cũ.
-9. **Hậu kiểm và rollback khi cần:** xem audit, test quyền nhạy cảm và thực thi quy trình rollback có phê duyệt.
+1. **Proposal:** record policy ID, base version, target version, business justification, affected action/resource/tenant scope, and expected permission changes.
+2. **Differential analysis:** compare both rule definitions and the **decision matrix** across typical cases, tenant boundaries, privileged roles, objects owned by others, and sensitive data.
+3. **Testing:** schema/lint, unit tests, PEP integration, default-deny checks, negative tests for BOLA/IDOR and BFLA; bundle-to-engine compatibility checks.
+4. **Review/approval:** authorized reviewers confirm impact and extent of permission expansion/revocation; store reviewer identities, commit/release IDs, and test results.
+5. **Publish immutable artifact:** generate version and hash; store originals in an access-controlled repository without ever mutating the same version.
+6. **Shadow evaluation (when appropriate):** run the new policy in parallel to compare decisions **without using shadow outcomes to grant access**; protect comparison inputs and logs.
+7. **Canary/rollout:** use a trusted, deterministic selector (e.g., by tenant or service cohort); monitor `ALLOW`/`DENY` ratios, `ERROR` rates, latency, permission complaints, and expected diffs.
+8. **Full activation:** update the registry, confirm PDPs/PEPs sync within committed bounds; alert on instances still running old policies.
+9. **Post-check and rollback if needed:** review audits, test sensitive permissions, and execute an approved rollback workflow.
 
-**Canary theo tenant** thường dễ kiểm soát hơn canary ngẫu nhiên theo từng request nếu một quy trình nghiệp vụ đi qua nhiều dịch vụ. Nếu quyết định version khác nhau theo request mà không có chủ đích, có thể tạo ra kết quả khó giải thích và cache sai. Selector canary không được cho client tự lựa chọn để né policy mới.
+**Tenant-based canary** is typically easier to control than per-request random canarying if a business workflow spans multiple services. Unintentionally varying versions mid-request produces hard-to-explain results and corrupted caches. Canary selectors must never let clients choose a version to evade the new policy.
 
-### Rollback không đồng nghĩa quay lại trạng thái an toàn
+### Rollback does not equate to returning to a safe state
 
-Rollback thường là đổi active pointer từ `v9` về artifact bất biến `v8`, kèm `activation_revision` mới, sự kiện audit mới và làm mới cache. **Không xóa lịch sử `v9`**. Nếu `v9` vá một lỗ hổng cấp quyền và `v8` từng cho phép quá rộng, quay lại `v8` có thể tái tạo lỗ hổng; cần đánh giá rủi ro trước khi rollback hoặc phát hành bản hotfix `v10`. Rollback policy cũng không hoàn tác các thao tác nghiệp vụ đã xảy ra trong thời gian `v9` đang active.
+Rollback usually points the active pointer from `v9` back to immutable artifact `v8`, accompanied by a new `activation_revision`, a new audit event, and cache refreshes. **Do not delete `v9` history.** If `v9` patched an authorization vulnerability where `v8` was overly permissive, reverting to `v8` reintroduces the vulnerability; evaluate risks beforehand or issue a hotfix `v10`. Policy rollback also does not undo business actions committed while `v9` was active.
 
-## 10. Cache quyền và thay đổi policy version
+## 10. Permission caching and policy version changes
 
-Kết quả `ALLOW` được cache dưới `documents.read@v8` **không được dùng lại** sau khi request phải áp dụng `v9`. Một cache key phù hợp có thể chứa:
+An `ALLOW` result cached under `documents.read@v8` **must not be reused** once a request is subject to `v9`. A suitable cache key might contain:
 
 ```text
 authz:{service}:{tenant}:{policy_id}:{policy_version}:{bundle_hash}:
@@ -313,15 +313,15 @@ authz:{service}:{tenant}:{policy_id}:{policy_version}:{bundle_hash}:
      {resource_id}:{resource_authz_version}:{context_fingerprint}
 ```
 
-Khi active pointer chuyển sang `v9`, hệ thống lấy key khác và đánh giá lại. Có thể xóa các entry thuộc `v8` để thu hồi tài nguyên, nhưng xóa cache không phải bằng chứng đủ rằng tất cả instance đã ngừng sử dụng policy cũ. TTL hạn chế thời gian tồn tại; **TTL không bảo đảm thu hồi quyền tức thì**.
+When the active pointer switches to `v9`, the system computes a different key and re-evaluates. Entries under `v8` can be evicted to reclaim memory, yet cache deletion is not sufficient proof that all instances have stopped using the old policy. TTL bounds lifetime; **TTL does not guarantee immediate revocation**.
 
-Đừng lấy `policy_version` từ một cache stale rồi coi key mới an toàn. Version selector phải có mức nhất quán đáp ứng thời điểm policy có hiệu lực; nếu registry không khả dụng thì phải có chính sách fail closed hoặc quy trình dự phòng đã được kiểm chứng. Cache còn phải thay đổi khi role, membership, ACL, owner, tenant hoặc context đổi dù policy logic vẫn cùng phiên bản.
+Do not fetch `policy_version` from a stale cache and treat the resulting new key as safe. The version selector must provide consistency matching policy activation guarantees; if the registry is unavailable, apply a fail-closed policy or a verified fallback procedure. Caches must also vary when roles, memberships, ACLs, owners, tenants, or context change even if policy logic stays on the same version.
 
-Đối với dữ liệu nhạy cảm, repository vẫn cần ràng buộc quyền tại thời điểm đọc/cập nhật để xử lý trường hợp **TOCTOU**: quyền hoặc resource thay đổi giữa lúc PDP đánh giá và lúc DB thực thi. Khi có nhiều policy phối hợp, cache cần phản ánh **toàn bộ phiên bản phụ thuộc**, không chỉ một `policy_version` tùy chọn.
+For sensitive data, repositories still need permission predicates at read/update time to handle **TOCTOU**: permissions or resources changing between PDP evaluation and DB execution. When multiple policies interact, cache keys must reflect **all dependent versions**, not just an arbitrary single `policy_version`.
 
-## 11. Audit: tái dựng quyết định được tính từ phiên bản nào
+## 11. Auditing: reconstructing which version computed a decision
 
-Mỗi authorization decision event nên chứa tối thiểu `subject`, `action`, `resource`, phạm vi tenant, `decision`, `reason_code`, `policy_id`, `policy_version`, thời điểm UTC và `request_id`/`trace_id`. Với PDP nhiều rule hoặc canary, nên lưu thêm `bundle_hash`, `activation_revision`, `rollout_id`, `enforcement_point`, phiên bản dữ liệu ảnh hưởng quyền và mã rule nếu hỗ trợ.
+Each authorization decision event should minimally include `subject`, `action`, `resource`, tenant scope, `decision`, `reason_code`, `policy_id`, `policy_version`, UTC timestamp, and `request_id`/`trace_id`. With multi-rule PDPs or canaries, also store `bundle_hash`, `activation_revision`, `rollout_id`, `enforcement_point`, permission-affecting data versions, and rule IDs where supported.
 
 ```json
 {
@@ -343,59 +343,59 @@ Mỗi authorization decision event nên chứa tối thiểu `subject`, `action`
 }
 ```
 
-Audit **policy management** cũng cần lưu riêng các hành động `DRAFT_CREATED`, `POLICY_APPROVED`, `VERSION_PUBLISHED`, `POLICY_ACTIVATED`, `POLICY_ROLLED_BACK`, `POLICY_RETIRED`: ai thực hiện, thời điểm, version trước/sau, phạm vi ảnh hưởng và lý do. Hệ thống truy cập/xuất log hoặc thay đổi policy phải tự áp dụng authorization tại server.
+**Policy management** audits must separately capture `DRAFT_CREATED`, `POLICY_APPROVED`, `VERSION_PUBLISHED`, `POLICY_ACTIVATED`, `POLICY_ROLLED_BACK`, and `POLICY_RETIRED`: actor, timestamp, before/after versions, affected scope, and reason. Systems querying/exporting logs or altering policies must themselves enforce server-side authorization.
 
-**Tái dựng lịch sử** không chỉ là chạy lại `v9` trên dữ liệu hiện tại. Role/entitlement, resource ownership, classification, context MFA và cấu hình liên quan có thể đã đổi. Để điều tra, cần snapshot tối thiểu hoặc tham chiếu bất biến tới dữ liệu quyền tại thời điểm đánh giá, với quyền truy cập và retention phù hợp. Không dump JWT, token, nội dung tài liệu hay dữ liệu cá nhân nhạy cảm vào audit log chỉ để có “đầy đủ context”.
+**Historical reconstruction** is not just re-running `v9` on current data. Roles/entitlements, resource ownership, classifications, MFA contexts, and related configs may have changed. Investigations require minimal snapshots or immutable references to the entitlement data at evaluation time, subject to proper access control and retention. Never dump JWTs, tokens, document contents, or sensitive PII into audit logs just to capture "full context".
 
-## 12. Kiểm thử versioning và đường triển khai
+## 12. Testing versioning and deployment paths
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| `v8` và `v9` cho quyết định khác nhau với resource `RESTRICTED` thiếu MFA | Test khẳng định `v8=ALLOW`, `v9=DENY` theo specification, có reason code đúng. |
-| Subject tenant A truy cập object tenant B ở cả hai version | `DENY` ở mọi phiên bản, không bị tenant override bỏ qua ranh giới. |
-| Hai user có role giống nhau nhưng ownership khác | Policy đánh giá đúng object-level, không chỉ theo role. |
-| Client tự gửi `policyVersion=v8` sau activation `v9` | Bị bỏ qua/từ chối; server tự xác định active version. |
-| Publish cùng `policy_id@v9` với nội dung khác | Bị từ chối; artifact đã published bất biến. |
-| Hai admin cùng kích hoạt version khác | Một thao tác conflict theo activation revision; không ghi đè im lặng. |
-| Một PDP còn dùng `v8` khi chính sách mới có hiệu lực | Bị phát hiện theo health/metric; hành vi tuân thủ cam kết consistency của hệ thống. |
-| Cache `ALLOW` từ `v8` sau khi chuyển sang `v9` | Không được tái sử dụng cho request áp dụng `v9`. |
-| Subject role/ACL/resource đổi nhưng policy version giữ nguyên | Decision được tính lại theo dữ liệu quyền hiện hành; không dùng cache stale. |
-| Policy registry/artifact store lỗi hoặc hash không khớp | Fail closed cho thao tác nhạy cảm, có event/metric phân biệt `ERROR` với `DENY`. |
-| Rollback `v9 -> v8` | Tạo activation revision/audit mới; xác minh rủi ro mở rộng quyền trước khi thực hiện. |
-| Version mới dùng thuộc tính ABAC chưa có ở PDP cũ | Schema compatibility test thất bại hoặc policy đánh giá fail closed theo thiết kế. |
-| Một luồng xử lý nhiều service | Có thể truy vết phiên bản tại mỗi PEP/PDP; không service nào thực thi quyền cũ trái cam kết. |
-| Thử BOLA/IDOR và BFLA sau deployment | User không đọc object người khác/tenant khác hoặc gọi chức năng đặc quyền chỉ bằng cách đổi URL/body. |
+| `v8` and `v9` produce different decisions for `RESTRICTED` resource without MFA | Tests assert `v8=ALLOW`, `v9=DENY` per specification, with matching reason codes. |
+| Tenant A subject accesses tenant B object on both versions | `DENY` on every version; tenant override never bypasses boundary. |
+| Two users hold identical roles but different ownership | Policy evaluates object-level rules accurately, not just roles. |
+| Client sends `policyVersion=v8` after `v9` activation | Ignored/rejected; server resolves active version independently. |
+| Publishing same `policy_id@v9` with altered content | Rejected; published artifacts are immutable. |
+| Two admins concurrently activate different versions | One operation conflicts on activation revision; no silent overwrite. |
+| One PDP still uses `v8` when new policy takes effect | Caught by health/metrics; behavior adheres to system consistency commitments. |
+| Cached `ALLOW` from `v8` after switching to `v9` | Never reused for requests governed by `v9`. |
+| Subject role/ACL/resource changes while policy version stays constant | Decision recomputed from current authorization data; no stale cache reuse. |
+| Policy registry/artifact store fails or hash mismatches | Fails closed for sensitive actions, emitting events/metrics distinguishing `ERROR` from `DENY`. |
+| Rollback `v9 -> v8` | Creates a new activation revision/audit; permission-expansion risks verified beforehand. |
+| New version references ABAC attribute absent on older PDPs | Schema compatibility check fails or policy evaluates fail-closed as designed. |
+| Multi-service execution flow | Versions traceable at every PEP/PDP; no service enforces stale permissions violating commitments. |
+| Post-deployment BOLA/IDOR and BFLA probes | Users cannot read others'/cross-tenant objects or invoke privileged actions merely by altering URL/body. |
 
-Khi thực hiện kiểm thử hồi quy, chạy cùng tập subject/resource/context trên cả policy hiện hành và policy dự kiến, rồi lập bảng **`ALLOW -> DENY`** và **`DENY -> ALLOW`**. Chênh lệch thứ nhất có thể gây mất quyền nghiệp vụ; chênh lệch thứ hai có thể là **mở rộng bề mặt truy cập**. Cả hai đều cần giải thích và phê duyệt, nhất là với hành động xuất dữ liệu, quản lý user hoặc thay đổi quyền.
+During regression testing, run identical subject/resource/context sets across both the current and proposed policies, generating **`ALLOW -> DENY`** and **`DENY -> ALLOW`** tables. The former can disrupt valid business access; the latter represents **expanded access surface**. Both require explanation and approval, particularly for data export, user management, or permission-changing actions.
 
-## 13. Bài thực hành: chính sách đọc tài liệu có MFA
+## 13. Practical exercise: MFA-gated document reading policy
 
-Hệ thống có hai bản của `documents.read`:
+A system has two versions of `documents.read`:
 
 ```text
 v12:
-  allow nếu cùng tenant VÀ (owner HOẶC role=viewer)
+  allow if same tenant AND (owner OR role=viewer)
 
 v13:
-  allow nếu cùng tenant VÀ (owner HOẶC role=viewer)
-       VÀ (classification != RESTRICTED HOẶC mfa_level >= 2)
+  allow if same tenant AND (owner OR role=viewer)
+       AND (classification != RESTRICTED OR mfa_level >= 2)
 ```
 
-Trước khi triển khai, đã cache `ALLOW` của `v12` cho `user-7`, `doc-90` thuộc cùng tenant. Tài liệu phân loại `RESTRICTED`; user là owner nhưng `mfa_level = 1`. Admin kích hoạt `v13` cho production lúc 14:00.
+Before deployment, an `ALLOW` from `v12` was cached for `user-7` and `doc-90` in the same tenant. The document is classified `RESTRICTED`; the user is the owner with `mfa_level = 1`. An admin activates `v13` in production at 14:00.
 
-**Yêu cầu:** xác định quyết định đúng lúc 14:01, các trường cần có trong audit, cách tránh dùng cache cũ và các điều kiện phải xem trước khi rollback.
+**Task:** determine the right decision at 14:01, fields needed in audit, how to prevent stale cache reuse, and conditions to check before rolling back.
 
-**Gợi ý lời giải:** Theo `v13`, request phải `DENY` với mã như `MFA_REQUIRED`. Audit lưu `documents.read@v13`, subject/action/resource/tenant, policy hoặc bundle hash, activation revision, dữ liệu ngữ cảnh tối thiểu `mfa_level` hoặc điều kiện MFA không đạt, thời điểm và correlation ID. Cache key phải gắn phiên bản `v13` cùng dependency liên quan; PEP lấy active version từ registry đủ mới, không dùng `ALLOW` của `v12`. Nếu đổi về `v12`, yêu cầu MFA lại biến mất, do đó rollback có thể **mở rộng quyền** và cần xét duyệt rủi ro/hotfix thay thế. Để bảo đảm phân quyền khi cập nhật resource đồng thời, vẫn phải kiểm soát ở bước truy xuất dữ liệu.
+**Suggested solution:** Under `v13`, the request must `DENY` with a code like `MFA_REQUIRED`. Audit records `documents.read@v13`, subject/action/resource/tenant, policy or bundle hash, activation revision, minimal context showing `mfa_level` or unmet MFA condition, timestamp, and correlation ID. Cache keys must incorporate `v13` and relevant dependencies; the PEP fetches a sufficiently fresh active version from the registry rather than reusing `v12`'s `ALLOW`. Reverting to `v12` removes the MFA requirement, so rollback could **expand permissions** and requires risk review or an alternative hotfix. Authorization must still be guarded at data retrieval to handle concurrent resource updates.
 
-## 14. Checklist trước khi đưa policy version vào production
+## 14. Pre-production checklist for policy versions
 
-1. **Định danh rõ:** mỗi policy có `policy_id`, `policy_version` bất biến, nội dung lưu và hash/bundle có thể tra cứu lại.
-2. **Tách publish và activate:** phiên bản phát hành không tự động có hiệu lực; activation gắn environment, service, tenant và rollout revision.
-3. **Kiểm soát thay đổi:** giới hạn người tạo/duyệt/kích hoạt/rollback; lưu phê duyệt, diff và kiểm thử.
-4. **Quản lý compatibility:** xác thực schema input, engine, precedence, default deny, role/ABAC/object/tenant trước khi rollout.
-5. **Nhất quán tại runtime:** PEP/PDP sử dụng snapshot policy đáng tin cậy; xử lý version cũ, sự kiện trễ, registry lỗi và TOCTOU theo yêu cầu bảo mật.
-6. **Version-aware cache:** không dùng `ALLOW` của policy cũ hoặc khi subject/resource/context thay đổi; TTL chỉ là lớp bảo vệ bổ sung.
-7. **Audit và giám sát:** ghi version/hash/activation revision trong decision log, audit quá trình quản lý policy và theo dõi rollout, `DENY`, `ERROR`, độ trễ cập nhật.
-8. **Rollback có kiểm soát:** đánh giá tác động quyền, xác nhận bản cũ còn an toàn, lưu activation history và kiểm thử sau khi chuyển.
+1. **Clear identification:** each policy has a `policy_id`, immutable `policy_version`, stored content, and retrievable hash/bundle.
+2. **Separate publish and activate:** published versions do not automatically take effect; activation binds environment, service, tenant, and rollout revision.
+3. **Change control:** restrict who can author/approve/activate/roll back; store approvals, diffs, and test results.
+4. **Compatibility management:** validate input schemas, engines, precedence, default deny, and RBAC/ABAC/object/tenant logic before rollout.
+5. **Runtime consistency:** PEPs/PDPs use trusted policy snapshots; handle stale versions, delayed events, registry outages, and TOCTOU per security requirements.
+6. **Version-aware caching:** never reuse `ALLOW` from older policies or when subject/resource/context changes; TTL is only a secondary safeguard.
+7. **Auditing and monitoring:** record version/hash/activation revision in decision logs, audit policy management actions, and monitor rollout, `DENY`, `ERROR`, and update latency.
+8. **Controlled rollback:** assess permission impact, confirm the older version remains safe, preserve activation history, and retest after switching.
 
-**Policy version** cho phép hệ thống giải thích chính xác một quyết định phân quyền được tính theo quy tắc nào, đưa thay đổi vào production có kiểm soát và quay lại điều tra khi phát sinh sự cố. Giá trị bảo mật chỉ thực sự đạt được khi phiên bản bất biến, bản đang hoạt động do server quyết định, dữ liệu subject/resource/context được kiểm tra đúng thời điểm và tất cả PEP thực thi kết quả phân quyền.
+**Policy versioning** allows a system to explain precisely which rules produced an authorization decision, deploy changes into production safely, and investigate incidents retrospectively. Security value is achieved only when versions are immutable, active versions are server-determined, subject/resource/context data is verified at the right time, and all PEPs enforce authorization outcomes.

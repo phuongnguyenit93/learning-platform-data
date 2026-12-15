@@ -1,71 +1,71 @@
-# Directory replication – nhân bản dữ liệu thư mục trong IAM lifecycle
+# Directory Replication – Replicating Directory Data in the IAM Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **directory replication** là gì, vì sao cần nhân bản danh tính giữa các máy chủ thư mục và phân biệt nó với **LDAP query**, **đồng bộ HRIS–IdP**, **SCIM provisioning** và sao lưu.
-- Mô tả cách **Active Directory Domain Services (AD DS)** nhân bản dữ liệu giữa các domain controller; phân biệt **domain, site, naming context/partition, Global Catalog (GC)** và **Read-Only Domain Controller (RODC)**.
-- Hiểu các khái niệm **multi-master**, **eventual consistency**, **replication topology**, **update sequence number (USN)**, **invocation ID**, **high-watermark**, **up-to-dateness vector**, metadata thay đổi, đối tượng bị xóa và xung đột.
-- Nhận biết mô hình nhân bản của một số hệ thư mục LDAP khác, chẳng hạn **OpenLDAP syncrepl**, mà không đồng nhất giao thức LDAP với một thuật toán replication duy nhất.
-- Phân tích tác động của replication delay đến **Joiner–Mover–Leaver (JML)**, **IdP/SSO**, xác thực, **RBAC/ABAC**, đồng bộ **SCIM**, tài khoản dịch vụ và thu hồi quyền truy cập.
-- Đề xuất kiến trúc, kiểm soát bảo mật, giám sát, khắc phục sự cố và bằng chứng kiểm toán cho hệ thống thư mục phân tán.
+- Explain what **directory replication** is, why identity data must be replicated across directory servers, and distinguish it from **LDAP queries**, **HRIS–IdP synchronization**, **SCIM provisioning**, and backups.
+- Describe how **Active Directory Domain Services (AD DS)** replicates data between domain controllers; distinguish **domain, site, naming context/partition, Global Catalog (GC)**, and **Read-Only Domain Controller (RODC)**.
+- Understand **multi-master**, **eventual consistency**, **replication topology**, **update sequence number (USN)**, **invocation ID**, **high-watermark**, **up-to-dateness vector**, change metadata, deleted objects, and conflicts.
+- Recognize replication models of other LDAP directory systems, such as **OpenLDAP syncrepl**, without conflating the LDAP protocol with a single replication algorithm.
+- Analyze the impact of replication delay on **Joiner–Mover–Leaver (JML)**, **IdP/SSO**, authentication, **RBAC/ABAC**, **SCIM** synchronization, service accounts, and access revocation.
+- Propose architectures, security controls, monitoring, troubleshooting, and audit evidence for distributed directory systems.
 
-## 1. Directory replication là gì?
+## 1. What Is Directory Replication?
 
-**Directory replication (nhân bản dữ liệu thư mục)** là quá trình **truyền và áp dụng những thay đổi của dữ liệu thư mục giữa các bản sao** để các máy chủ phục vụ truy vấn/xác thực có thể tiến tới trạng thái nhất quán theo cơ chế của hệ thư mục.
+**Directory replication** is the process of **propagating and applying changes to directory data across replicas** so that servers handling queries and authentication converge toward a consistent state per the directory system's mechanism.
 
-Dữ liệu thường được quản lý trong directory service gồm:
+Data commonly managed in a directory service includes:
 
-- Đối tượng người dùng, nhóm và máy tính.
-- Thuộc tính định danh: mã đối tượng, tên, đơn vị, bộ phận, trạng thái tài khoản.
-- Tư cách thành viên nhóm và một số dữ liệu liên quan tới phân quyền.
-- Đối tượng chính sách, cấu hình hoặc tài nguyên phụ thuộc nền tảng.
-- Danh tính phi con người: service principal, service account, tài khoản máy tính, một số nhóm hoặc credential metadata.
+- User, group, and computer objects.
+- Identity attributes: object IDs, names, organizational units, departments, account status.
+- Group memberships and certain authorization-related data.
+- Policy objects, configuration, or platform-dependent resources.
+- Non-human identities: service principals, service accounts, computer accounts, certain groups, or credential metadata.
 
-**Ví dụ:** tổ chức có hai domain controller (DC) đặt tại Hà Nội và Thành phố Hồ Chí Minh. IAM vô hiệu hóa tài khoản người đã nghỉ trên một DC. Nếu DC còn lại chưa nhận thay đổi, một ứng dụng vẫn truy vấn bản sao cũ có thể tiếp tục thấy tài khoản ở trạng thái trước khi vô hiệu hóa.
+**Example:** An organization has two domain controllers (DCs) located in Hanoi and Ho Chi Minh City. IAM disables a departed employee's account on one DC. If the other DC has not yet received the change, an application querying the older replica may continue seeing the account in its pre-disable state.
 
-Replication giúp các DC **hội tụ dữ liệu**, nhưng không có nghĩa mọi DC lập tức có cùng trạng thái tại mọi thời điểm. Cửa sổ chưa hội tụ là rủi ro đặc biệt quan trọng đối với **thu hồi quyền sau Mover hoặc Leaver**.
+Replication helps DCs **converge data**, but does not mean all DCs immediately share the exact same state at every instant. The pre-convergence window poses a particularly significant risk for **access revocation after a Mover or Leaver event**.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, replication là lớp hạ tầng hỗ trợ danh tính số được dùng xuyên suốt **Joiner–Mover–Leaver**. Nó không thay thế identity proofing, quản trị nguồn nhân sự, authorization hay đối soát quyền thực tế ở các ứng dụng.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, replication is the infrastructure layer supporting digital identities across **Joiner–Mover–Leaver**. It does not replace identity proofing, HR source governance, authorization, or actual permission reconciliation across applications.
 
-### 1.1. Vì sao cần nhiều bản sao?
+### 1.1. Why Are Multiple Replicas Needed?
 
-| Nhu cầu | Giá trị của replication | Giới hạn cần kiểm soát |
+| Need | Value of replication | Limits requiring control |
 | --- | --- | --- |
-| **Sẵn sàng** | Một DC ngừng hoạt động, DC khác vẫn phục vụ trong phạm vi khả năng hệ thống | Bản sao còn hoạt động có thể chưa có cập nhật mới nhất |
-| **Hiệu năng** | Người dùng truy vấn/xác thực qua DC gần hơn | Việc chọn DC ảnh hưởng thời điểm thấy thay đổi |
-| **Phân tán địa lý** | Nhiều site dùng chung dữ liệu danh tính cần thiết | WAN, lịch replication và topology tạo độ trễ |
-| **Quản lý tập trung** | Thay đổi từ nơi được phép có thể lan sang các bản sao | Không được giả định mọi thành phần IAM đều cùng dùng một nguồn |
-| **Khả năng phục hồi** | Dữ liệu được lưu ở nhiều nơi và có thể tiếp tục phục vụ khi một nút lỗi | Replication không phải backup hoặc cách khôi phục mọi sai sót |
+| **Availability** | If one DC goes down, another DC continues serving within system limits | Surviving replicas may lack the latest updates |
+| **Performance** | Users query/authenticate against a closer DC | DC selection affects when changes become visible |
+| **Geographic distribution** | Multiple sites share required identity data | WAN, replication schedules, and topology introduce latency |
+| **Centralized management** | Changes made at authorized points propagate to replicas | Never assume all IAM components use the same source |
+| **Resilience** | Data resides in multiple places and continues serving if one node fails | Replication is not backup or a recovery method for all mistakes |
 
-**Một thay đổi sai cũng có thể được nhân bản rất nhanh.** Nếu quản trị viên vô tình thêm người dùng vào nhóm đặc quyền, replication sẽ lan truyền trạng thái sai; nó không tự kiểm chứng sự thay đổi có được phê duyệt hay không.
+**Erroneous changes also replicate very quickly.** If an administrator accidentally adds a user to a privileged group, replication spreads that erroneous state; it does not verify whether the change was approved.
 
-## 2. Replication khác query, synchronization, provisioning và backup
+## 2. Replication vs. Query, Synchronization, Provisioning, and Backup
 
-| Hoạt động | Mục đích chính | Ví dụ |
+| Activity | Primary purpose | Example |
 | --- | --- | --- |
-| **Directory query** | Đọc dữ liệu đã có ở một máy chủ thư mục | Ứng dụng gọi LDAP search tìm user và group |
-| **Directory replication** | Truyền thay đổi giữa các bản sao trong cùng cơ chế thư mục | AD DS nhân bản đối tượng từ DC A sang DC B |
-| **Directory synchronization** | Chuyển đổi/đồng bộ dữ liệu giữa các hệ thống hoặc miền khác nhau | HRIS cập nhật thuộc tính vào AD hoặc AD đồng bộ với cloud IdP |
-| **Account provisioning** | Tạo, sửa, cấp quyền hoặc vô hiệu hóa account ở hệ thống đích | IAM dùng SCIM để disable user SaaS |
-| **Federation/SSO** | Sử dụng kết quả xác thực của IdP cho ứng dụng | OIDC/SAML SSO vào cổng báo cáo |
-| **Backup/restore** | Có điểm khôi phục dữ liệu khi lỗi, xóa nhầm hoặc sự cố lớn | System State backup hoặc bản sao lưu theo sản phẩm |
-| **Reconciliation** | So sánh quyền/tài khoản mong muốn với trạng thái thực tế | Đọc lại AD và SaaS để phát hiện quyền còn tồn dư |
+| **Directory query** | Read existing data from a directory server | Application calls LDAP search to find user and groups |
+| **Directory replication** | Propagate changes across replicas within the same directory mechanism | AD DS replicates objects from DC A to DC B |
+| **Directory synchronization** | Transform/sync data across different systems or domains | HRIS updates attributes into AD or AD syncs to a cloud IdP |
+| **Account provisioning** | Create, modify, grant access, or disable accounts in target systems | IAM uses SCIM to disable a SaaS user |
+| **Federation/SSO** | Consume IdP authentication outcomes for applications | OIDC/SAML SSO into a reporting portal |
+| **Backup/restore** | Maintain recovery points for failures, accidental deletions, or major incidents | System State backup or product-supported backups |
+| **Reconciliation** | Compare desired access/accounts against actual state | Read back AD and SaaS to detect residual permissions |
 
-**LDAP không tự định nghĩa một cơ chế replication duy nhất.** LDAP là giao thức truy cập và thay đổi thư mục; AD DS, OpenLDAP và các sản phẩm khác có mô hình sao chép, topology, metadata và conflict resolution khác nhau.
+**LDAP does not define a single universal replication mechanism.** LDAP is a protocol for accessing and modifying directory data; AD DS, OpenLDAP, and other products use different replication models, topologies, metadata, and conflict resolution.
 
-**SCIM không phải giao thức replication giữa các AD domain controller.** SCIM phục vụ quản lý tài khoản/nhóm qua ranh giới hệ thống. Việc SCIM trả thành công cũng không chứng minh mọi DC hay mọi ứng dụng đã hội tụ dữ liệu.
+**SCIM is not a replication protocol between AD domain controllers.** SCIM manages accounts/groups across system boundaries. SCIM returning success also does not prove every DC or every application has converged data.
 
-### 2.1. Ví dụ hai đường truyền thay đổi
+### 2.1. Example of Two Change Propagation Paths
 
 ~~~text
-Nguồn HRIS phát Leaver
+HRIS source emits Leaver
    |
    v
 IAM / IGA / provisioning
    |
-   +--> AD DS trên DC-A
+   +--> AD DS on DC-A
    |       |
    |       +--(AD replication)--> DC-B
    |       +--(AD replication)--> DC-C
@@ -75,25 +75,25 @@ IAM / IGA / provisioning
    +--(Cloud IAM API)--> Cloud permissions
 ~~~
 
-Hai nhóm mũi tên phục vụ mục đích khác nhau. Việc DC-B đã nhận thay đổi từ DC-A **không bảo đảm** SaaS X nhận được lệnh deprovision. Ngược lại, SaaS X đã vô hiệu hóa user cũng không chứng minh mọi DC đã cập nhật.
+The two sets of arrows serve different purposes. DC-B receiving the change from DC-A **does not guarantee** SaaS X received its deprovision command. Conversely, SaaS X disabling the user does not prove every DC has updated.
 
-## 3. Những dữ liệu nào nằm trong thư mục?
+## 3. What Data Resides in a Directory?
 
-Một hệ directory thường tổ chức dữ liệu theo **đối tượng (object)** và **thuộc tính (attribute)**. Ví dụ:
+A directory system typically organizes data into **objects** and **attributes**. For example:
 
-| Đối tượng | Thuộc tính hoặc liên kết | Vì sao ảnh hưởng IAM |
+| Object | Attributes or links | Why it impacts IAM |
 | --- | --- | --- |
-| **User** | ID bền vững, tên, UPN, account status, thông tin tổ chức | Xác thực và ánh xạ danh tính |
-| **Group** | ID nhóm, loại nhóm, membership | Nhiều chính sách RBAC dựa vào tư cách thành viên |
-| **Computer / device** | Định danh máy, trust liên quan | Xác thực thiết bị và điều kiện truy cập |
-| **Service account** | Account phục vụ tác vụ hoặc dịch vụ | Phải có owner, quyền và credential lifecycle |
-| **Organizational Unit (OU)** | Cấu trúc tổ chức và policy delegation | Ảnh hưởng quản trị và một số chính sách |
-| **Directory configuration** | Metadata schema, topology, policy tùy nền tảng | Quyết định hệ thống hoạt động ra sao |
-| **Deletion metadata** | Trạng thái đã xóa và marker hỗ trợ nhân bản | Giúp DC khác biết đối tượng cần bị loại bỏ |
+| **User** | Persistent ID, name, UPN, account status, org info | Authentication and identity mapping |
+| **Group** | Group ID, group type, membership | Many RBAC policies rely on membership |
+| **Computer / device** | Machine ID, related trusts | Device authentication and conditional access |
+| **Service account** | Account serving jobs or services | Must have owner, permissions, and credential lifecycle |
+| **Organizational Unit (OU)** | Org structure and policy delegation | Affects administration and certain policies |
+| **Directory configuration** | Schema metadata, topology, platform policies | Governs how the system operates |
+| **Deletion metadata** | Deleted state and markers supporting replication | Tells other DCs the object must be removed |
 
-**Distinguished Name (DN)** giúp định vị đối tượng trong cây LDAP, nhưng có thể thay đổi khi đối tượng được đổi tên hoặc chuyển OU. Trong AD, nên phân biệt DN với **objectGUID**, **objectSID** và các mã định danh nghiệp vụ. Không dùng mỗi DN hoặc email làm khóa duy nhất cho account linking qua vòng đời JML.
+**Distinguished Name (DN)** locates an object in the LDAP tree, yet can change when the object is renamed or moved across OUs. In AD, distinguish DNs from **objectGUID**, **objectSID**, and business identifiers. Never rely solely on DN or email as the unique key for account linking across JML.
 
-### 3.1. Ví dụ biểu diễn user theo LDAP
+### 3.1. Example User Representation in LDAP
 
 ~~~ldif
 dn: cn=an.nguyen,ou=Employees,dc=example,dc=org
@@ -105,323 +105,323 @@ mail: an.nguyen@example.org
 employeeNumber: 1042
 ~~~
 
-Đoạn LDIF chỉ **minh họa dạng dữ liệu LDAP**. Không phải bản ghi AD DS có thể import nguyên xi; schema của AD có object classes, thuộc tính và quy tắc khác. Mã employeeNumber có thể thay đổi hoặc chịu ràng buộc nghiệp vụ; không nên tự xem nó luôn là ID bền vững toàn doanh nghiệp.
+This LDIF snippet only **illustrates LDAP data formatting**. It is not an AD DS record ready for verbatim import; AD's schema has different object classes, attributes, and rules. `employeeNumber` may change or carry business constraints; do not assume it is always an enterprise-wide persistent ID.
 
-## 4. Nhân bản trong Active Directory Domain Services
+## 4. Replication in Active Directory Domain Services
 
-**AD DS** là một ví dụ phổ biến của directory service hỗ trợ replication giữa các **domain controller**. Trong một domain thông thường, các DC có thể nhận thay đổi vào những bản sao có thể ghi và sao chép sang đối tác theo topology được hệ thống quản lý.
+**AD DS** is a widely used example of a directory service supporting replication across **domain controllers**. In a typical domain, DCs can accept changes on writable replicas and replicate them to partners according to a system-managed topology.
 
-### 4.1. Những phạm vi dữ liệu chính
+### 4.1. Key Data Scopes
 
-| Phạm vi | Mô tả | Ghi chú về replication |
+| Scope | Description | Replication notes |
 | --- | --- | --- |
-| **Domain naming context** | Người dùng, nhóm và đối tượng trong một domain | Được nhân bản giữa các DC lưu partition của domain đó |
-| **Configuration partition** | Cấu hình dùng ở mức forest | Được nhân bản trong phạm vi DC của forest |
-| **Schema partition** | Định nghĩa object classes và attributes | Được nhân bản trong phạm vi forest |
-| **Application partition** | Dữ liệu ứng dụng sử dụng partition riêng | Chỉ tới các DC được chỉ định lưu partition |
-| **Global Catalog (GC)** | Bản sao đầy đủ domain local và bản sao một phần các domain khác trong forest | Không đồng nghĩa giữ mọi thuộc tính của mọi domain |
+| **Domain naming context** | Users, groups, and objects within one domain | Replicated among DCs hosting that domain's partition |
+| **Configuration partition** | Forest-wide configuration | Replicated across DCs in the forest |
+| **Schema partition** | Object class and attribute definitions | Replicated across the forest |
+| **Application partition** | Application-specific data using a dedicated partition | Replicated only to DCs designated to host that partition |
+| **Global Catalog (GC)** | Full copy of local domain plus partial copy of other domains in forest | Does not hold every attribute of every domain |
 
-**Không phải mọi DC trong forest lưu bản sao ghi được của tất cả domain.** Một DC thông thường lưu domain partition của domain nó thuộc về và những partition khác theo vai trò được cấu hình. GC chứa **partial attribute set** của các domain khác, nên không thể mặc định đọc mọi thuộc tính nhạy cảm từ GC.
+**Not every DC in a forest stores a writable copy of every domain.** A typical DC stores its own domain partition and other partitions according to configured roles. A GC holds a **partial attribute set** for other domains, so sensitive attributes cannot be assumed readable from a GC by default.
 
-### 4.2. RODC – domain controller chỉ đọc
+### 4.2. RODC – Read-Only Domain Controller
 
-**Read-Only Domain Controller (RODC)** giữ một bản sao chỉ đọc theo mô hình AD DS và có quy tắc riêng về dữ liệu/credential được lưu đệm. RODC phù hợp một số chi nhánh có mức độ tin cậy vật lý thấp hơn.
+A **Read-Only Domain Controller (RODC)** holds a read-only copy under the AD DS model and applies specific rules regarding cached data/credentials. RODCs fit branch offices with lower physical trust.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- RODC **nhận** dữ liệu nhân bản theo mô hình hệ thống; không tiếp nhận các thay đổi ghi như writable DC.
-- **Password Replication Policy** và các cơ chế bảo vệ thuộc tính/secret ảnh hưởng dữ liệu nhạy cảm nào có thể được lưu đệm tại RODC.
-- Ứng dụng cần ghi dữ liệu phải được dẫn đến DC có khả năng ghi phù hợp.
-- Một RODC mất kết nối có thể tiếp tục phục vụ một số thao tác dựa trên dữ liệu đã có, nhưng không được xem là nguồn dữ liệu JML mới nhất.
+- An RODC **receives** replicated data per system model; it does not accept writes like a writable DC.
+- **Password Replication Policy** and secret/attribute protections govern which sensitive data may be cached on an RODC.
+- Applications needing to write data must be routed to an appropriate writable DC.
+- A disconnected RODC may continue serving certain operations from existing data, yet must not be treated as the latest JML data source.
 
-RODC **không phải** cách thay thế cho offboarding ở ứng dụng. Quyền còn ở phiên SaaS hoặc cloud API vẫn phải xử lý riêng.
+An RODC **is not** a substitute for application offboarding. Permissions remaining in SaaS sessions or cloud APIs must still be handled separately.
 
-## 5. Topology: nhân bản giữa DC và các site
+## 5. Topology: Replication Between DCs and Sites
 
-**Replication topology** là tập quan hệ kết nối giúp các bản sao nhận thay đổi. Trong AD DS, cấu hình **site, subnet, site link** và cơ chế tự tạo kết nối hỗ trợ việc lựa chọn các đường replication.
+**Replication topology** is the set of connection relationships enabling replicas to receive changes. In AD DS, **site, subnet, site link** configurations and automated connection generation support selecting replication paths.
 
 ~~~mermaid
 flowchart LR
-  subgraph HA["Site Hà Nội"]
+  subgraph HA["Hanoi Site"]
     A["DC-HN-01"]
     B["DC-HN-02"]
-    A <-->|"Trong site"| B
+    A <-->|"Intra-site"| B
   end
-  subgraph HCM["Site TP.HCM"]
+  subgraph HCM["HCMC Site"]
     C["DC-HCM-01"]
     D["DC-HCM-02"]
-    C <-->|"Trong site"| D
+    C <-->|"Intra-site"| D
   end
   B <-->|"Site link / WAN"| C
-  IAM["IAM / HRIS workflow"] -->|"Cập nhật user"| A
-  APP["Ứng dụng ở TP.HCM"] -->|"LDAP / auth query"| D
+  IAM["IAM / HRIS workflow"] -->|"Update user"| A
+  APP["App in HCMC"] -->|"LDAP / auth query"| D
 ~~~
 
-Sơ đồ biểu diễn cấu trúc logic minh họa. Topology thực có thể phức tạp hơn, do AD tự tính toán và thay đổi theo kết nối, site hoặc trạng thái DC.
+This diagram depicts an illustrative logical topology. Real topologies can be more complex, as AD recalculates and adjusts them dynamically based on connectivity, sites, or DC health.
 
-### 5.1. Intra-site và inter-site
+### 5.1. Intra-Site and Inter-Site
 
-- **Intra-site replication:** thường được tối ưu để thay đổi lan nhanh trong cùng site có kết nối tốt.
-- **Inter-site replication:** có thể được quản lý theo site link, lịch, chi phí đường truyền và cơ chế topology phù hợp.
-- **Knowledge Consistency Checker (KCC):** thành phần của AD DS hỗ trợ tạo/quản lý topology kết nối replication.
-- **Bridgehead/connection objects:** tham gia vận chuyển thay đổi giữa đối tác/site trong cấu trúc AD.
+- **Intra-site replication:** typically optimized so changes propagate quickly within well-connected sites.
+- **Inter-site replication:** governed by site links, schedules, link costs, and appropriate topology mechanisms.
+- **Knowledge Consistency Checker (KCC):** an AD DS component that generates and manages replication connection topology.
+- **Bridgehead/connection objects:** participate in transporting changes between partners/sites in AD structures.
 
-**Site không phải domain.** Một domain có thể trải nhiều site, và một site có thể chứa DC của nhiều domain. Không thiết kế quyền IAM dựa trên giả định “người cùng domain luôn đọc cùng một DC”.
+**A site is not a domain.** One domain can span multiple sites, and one site can contain DCs from multiple domains. Never design IAM permissions assuming "users in the same domain always read the same DC."
 
-### 5.2. Hệ quả của độ trễ WAN
+### 5.2. Consequences of WAN Latency
 
-Nếu người dùng bị vô hiệu hóa lúc 18:00 tại DC-A nhưng một site kết nối WAN chập chờn, DC-B có thể vẫn giữ dữ liệu cũ cho tới khi nhân bản thành công. Điều này ảnh hưởng các thành phần phụ thuộc vào **bản sao nào được truy vấn** và **cơ chế xác thực nào được dùng**.
+If a user is disabled at 18:00 on DC-A, but another site has an unstable WAN link, DC-B may continue holding old data until replication succeeds. This affects components depending on **which replica is queried** and **which authentication mechanism is used**.
 
-Không được lấy thời gian gửi lệnh ở DC-A làm bằng chứng rằng tất cả site đã cập nhật. Với các thao tác rủi ro cao, cần có chiến lược **phủ quyết truy cập ở lớp ứng dụng/API**, thu hồi phiên và theo dõi hội tụ.
+Never treat the time a command was sent to DC-A as proof that all sites have updated. For high-risk operations, strategies must include **access overrides at the application/API layer**, session revocation, and convergence monitoring.
 
-## 6. Multi-master, single-writer và hướng replication
+## 6. Multi-Master, Single-Writer, and Replication Direction
 
-### 6.1. Multi-master là gì?
+### 6.1. What Is Multi-Master?
 
-Trong một mô hình **multi-master**, nhiều bản sao có thể nhận thao tác ghi và các thay đổi được lan truyền. AD DS hỗ trợ nhiều DC ghi được cho nhiều loại dữ liệu directory, thay vì chỉ một máy chủ duy nhất giữ quyền ghi mọi đối tượng.
+In a **multi-master** model, multiple replicas can accept writes and changes propagate outward. AD DS supports multiple writable DCs for many kinds of directory data, rather than relying on a single server for all object writes.
 
-Ưu điểm:
+Advantages:
 
-- Có thể thực hiện thay đổi gần nơi người dùng hoặc ứng dụng hoạt động.
-- Không phụ thuộc vào duy nhất một DC ghi cho mọi thao tác.
-- Tăng khả năng tiếp tục phục vụ khi một DC lỗi.
+- Changes can be performed closer to where users or applications operate.
+- No single point of failure for all write operations.
+- Improved continuity when one DC fails.
 
-Thách thức:
+Challenges:
 
-- Có thể có **hai thay đổi cạnh tranh** trên cùng đối tượng/thuộc tính.
-- Các DC không luôn nhìn thấy các thay đổi theo cùng thứ tự.
-- Hệ thống cần metadata, quy tắc xử lý xung đột và cơ chế chống trùng.
+- **Two competing updates** may occur on the same object/attribute.
+- DCs do not always observe updates in the same order.
+- Systems require metadata, conflict resolution rules, and deduplication mechanisms.
 
-### 6.2. Multi-master không có nghĩa mọi thao tác đều multi-master
+### 6.2. Multi-Master Does Not Mean Every Operation Is Multi-Master
 
-AD DS còn có các vai trò **Flexible Single Master Operations (FSMO)**, dùng cho các thao tác đặc thù như schema, domain naming, RID allocation, PDC emulator và infrastructure master. Vì vậy:
+AD DS also has **Flexible Single Master Operations (FSMO)** roles for specialized operations such as schema, domain naming, RID allocation, PDC emulator, and infrastructure master. Therefore:
 
-**Không kết luận “AD multi-master nên có thể ghi mọi loại thay đổi ở bất cứ DC nào mà không có ràng buộc”.** Loại đối tượng/thuộc tính, role, quyền ghi và yêu cầu nghiệp vụ có thể giới hạn nguồn thay đổi.
+**Never conclude "AD is multi-master, so any change can be written on any DC without constraints."** Object/attribute types, roles, write permissions, and business rules may constrain where updates occur.
 
-### 6.3. Single-provider hoặc consumer replica ở sản phẩm khác
+### 6.3. Single-Provider or Consumer Replicas in Other Products
 
-Một sản phẩm LDAP có thể dùng mô hình **một provider ghi, nhiều consumer nhận**, hoặc mô hình đa provider được cấu hình riêng. Không dùng cùng một thuật toán hòa giải cho mọi công nghệ chỉ vì chúng đều giao tiếp qua LDAP.
+An LDAP product may use a **single writable provider with multiple consumers**, or custom multi-provider topologies. Never apply the exact same reconciliation algorithm across technologies merely because they all speak LDAP.
 
-## 7. Cơ chế thay đổi và hội tụ trong AD DS
+## 7. Change Mechanisms and Convergence in AD DS
 
-AD DS không đơn thuần copy toàn bộ tệp cơ sở dữ liệu theo định kỳ. Nó theo dõi những thay đổi và metadata để gửi phần cần thiết cho replication partner.
+AD DS does not simply copy the entire database file periodically. It tracks changes and metadata to transmit only necessary updates to replication partners.
 
-### 7.1. Những khái niệm quan trọng
+### 7.1. Key Concepts
 
-| Khái niệm | Ý nghĩa | Điều không nên nhầm |
+| Concept | Meaning | What not to confuse it with |
 | --- | --- | --- |
-| **Update Sequence Number (USN)** | Số thứ tự thay đổi được quản lý trong ngữ cảnh một DC/database | USN không phải đồng hồ tăng thống nhất toàn forest |
-| **Invocation ID** | Định danh một phiên bản instance cơ sở dữ liệu AD trên DC | Không đồng nhất vĩnh viễn với hostname hoặc objectGUID DC |
-| **High-watermark** | Dấu mốc giúp một đối tác biết những cập nhật đã nhận từ một nguồn cụ thể | Không đủ để suy ra mọi DC đã hội tụ |
-| **Up-to-dateness vector** | Thông tin giúp theo dõi cập nhật nguồn gốc đã biết, tránh gửi lại không cần thiết | Cần diễn giải theo nguồn và partition |
-| **Originating update metadata** | Metadata về cập nhật gốc, phiên bản và nguồn | Không đồng nhất với ngày giờ theo đồng hồ địa phương của người dùng |
-| **Replicated update** | Thay đổi nhận từ đối tác và được áp vào bản sao | Không có nghĩa đây là một thay đổi nghiệp vụ mới |
-| **Link-value replication** | Cách AD nhân bản một số thuộc tính liên kết đa giá trị, như membership | Không nên xem mọi group membership là một chuỗi text duy nhất |
+| **Update Sequence Number (USN)** | Sequential change number managed within the context of one DC/database | USN is not a globally increasing clock across the forest |
+| **Invocation ID** | Identifier of a specific instance of the AD database on a DC | Not permanently synonymous with the DC's hostname or objectGUID |
+| **High-watermark** | Watermark helping a partner know which updates it received from a specific source | Insufficient to infer all DCs have converged |
+| **Up-to-dateness vector** | Tracking data for known originating updates to avoid redundant resends | Must be interpreted per source and partition |
+| **Originating update metadata** | Metadata about the originating update, version, and source | Not identical to local user wall-clock time |
+| **Replicated update** | Change received from a partner and applied to the replica | Does not indicate a brand-new business event |
+| **Link-value replication** | How AD replicates certain multi-valued linked attributes such as membership | Do not treat all group memberships as a single plain text blob |
 
-### 7.2. USN là cục bộ, không phải mã sự kiện HRIS
+### 7.2. USN Is Local, Not an HRIS Event ID
 
-Một DC có USN 150000 và DC khác có USN 500000 **không chứng minh DC thứ hai “mới hơn”** về mọi đối tượng. USN là cơ chế theo dõi thay đổi của một replica trong phạm vi cụ thể.
+One DC having USN 150000 and another having USN 500000 **does not prove the second DC is "newer"** for all objects. A USN tracks changes for a specific replica within its own scope.
 
-Khi quản trị IAM cần xác định người dùng đã Leaver hay chưa, **không so sánh USN giữa hai DC rồi chọn số lớn**. Cần đọc trạng thái từ nguồn có thẩm quyền và quan sát tình trạng replication của các bản sao liên quan.
+When IAM administration needs to check whether a user is a Leaver, **never compare USNs between two DCs and pick the larger number**. Read state from the authoritative source and observe replication health across relevant replicas.
 
-### 7.3. Invocation ID và những trường hợp phải cảnh giác
+### 7.3. Invocation ID and Caution Scenarios
 
-Invocation ID giúp phân biệt một instance dữ liệu trong quá trình replication. Khi database được phục hồi hoặc có những thay đổi trạng thái nhất định, ngữ nghĩa invocation ID và USN cần được hệ thống bảo vệ để tránh **USN rollback** hoặc mất dấu thay đổi.
+The Invocation ID distinguishes a database instance during replication. When databases are restored or undergo specific state transitions, Invocation ID and USN semantics must be protected by the system to prevent **USN rollback** or lost change tracking.
 
-**Không khôi phục một DC bằng cách sao chép tùy tiện snapshot đĩa/VM rồi cho nó hoạt động như replica bình thường** nếu không theo quy trình backup/restore và khả năng hỗ trợ của AD DS/hypervisor. Thiết kế phục hồi phải tuân theo hướng dẫn sản phẩm và kiểm tra metadata replication.
+**Never restore a DC by arbitrarily copying disk/VM snapshots and letting it run as a normal replica** outside supported backup/restore workflows and AD DS/hypervisor capabilities. Recovery design must follow vendor guidance and inspect replication metadata.
 
-### 7.4. Replication metadata giúp điều tra gì?
+### 7.4. What Does Replication Metadata Help Investigate?
 
-Metadata cấp đối tượng hoặc thuộc tính giúp trả lời:
+Object-level or attribute-level metadata helps answer:
 
-- Bản sao nhận thay đổi gốc từ DC nào?
-- Thuộc tính department, userAccountControl hoặc group membership đổi khi nào?
-- Có một thay đổi khác ghi đè sau đó không?
-- Đối tác replication nào chưa nhận đủ cập nhật?
-- Lỗi là **chưa nhân bản**, **thay đổi bị xung đột** hay **đã nhân bản nhưng ứng dụng vẫn cache quyền**?
+- Which DC originated the change?
+- When did `department`, `userAccountControl`, or group membership change?
+- Did another change overwrite it afterward?
+- Which replication partner has not yet received sufficient updates?
+- Is the failure **unreplicated data**, **conflicting updates**, or **replicated data while the app still caches permissions**?
 
-**Audit nghiệp vụ vẫn cần nguồn riêng.** Replication metadata có thể cho biết attribute được thay ở đâu, nhưng không luôn nói đủ **vì sao**, ai phê duyệt, ticket nào hay quyền nào đáng lẽ phải tồn tại.
+**Business audits still need separate sources.** Replication metadata may show where an attribute changed, yet rarely captures **why**, who approved it, which ticket authorized it, or which permissions should exist.
 
-## 8. Ví dụ diễn tiến replication và độ trễ
+## 8. Replication Timeline and Latency Example
 
-Giả sử:
+Suppose:
 
 ~~~text
-17:59:55  HRIS phát Leaver cho identity person-1042
-18:00:00  IAM gửi lệnh disable account lên DC-HN-01
-18:00:02  DC-HN-01 ghi thay đổi thành công
-18:00:03  Ứng dụng A đọc DC-HN-01 -> account disabled
-18:00:04  Ứng dụng B đọc DC-HCM-02 -> vẫn thấy trạng thái cũ
-18:00:12  Replication tới DC-HN-02 thành công
-18:01:30  Replication liên site tới DC-HCM-01 thành công
-18:01:32  Replication tới DC-HCM-02 thành công
-18:01:34  Ứng dụng B đọc lại -> account disabled
+17:59:55  HRIS emits Leaver for identity person-1042
+18:00:00  IAM sends disable-account command to DC-HN-01
+18:00:02  DC-HN-01 commits the change
+18:00:03  Application A queries DC-HN-01 -> account disabled
+18:00:04  Application B queries DC-HCM-02 -> still sees old state
+18:00:12  Replication to DC-HN-02 succeeds
+18:01:30  Inter-site replication to DC-HCM-01 succeeds
+18:01:32  Replication to DC-HCM-02 succeeds
+18:01:34  Application B re-queries -> account disabled
 ~~~
 
-Các thời điểm là **giả định minh họa**, không phản ánh SLA mặc định của AD DS. Độ trễ thực phụ thuộc site topology, cấu hình, trạng thái mạng, đối tác, tải và các cơ chế phát hiện/thông báo thay đổi.
+Timestamps are **illustrative assumptions**, not default AD DS SLAs. Actual latency depends on site topology, configuration, network health, partners, load, and change notification mechanisms.
 
-### 8.1. Ba thời điểm không được gộp
+### 8.1. Three Timestamps That Must Not Be Merged
 
-1. **RequestedAt:** IAM yêu cầu thay đổi.
-2. **AppliedAt:** DC nhận lệnh ghi đã áp dụng.
-3. **Converged/VerifiedAt:** các replica nằm trong **phạm vi yêu cầu** đã được kiểm tra và đạt trạng thái mong muốn.
+1. **RequestedAt:** IAM requested the change.
+2. **AppliedAt:** the target DC applied the write.
+3. **Converged/VerifiedAt:** replicas within the **required scope** have been checked and match the desired state.
 
-Đối với Leaver, thêm một mốc khác: **AccessRevokedAt** tại ứng dụng/API/phiên. Nó không nhất thiết trùng với thời điểm tất cả DC hội tụ, do có cache, token hoặc hệ thống không phụ thuộc AD ở thời điểm truy cập.
+For a Leaver, add another milestone: **AccessRevokedAt** at applications/APIs/sessions. It does not necessarily coincide with all DCs converging, due to caches, tokens, or systems independent of AD at access time.
 
-### 8.2. Eventual consistency
+### 8.2. Eventual Consistency
 
-**Eventual consistency** có nghĩa các bản sao có thể nhất thời khác nhau nhưng sẽ tiến tới cùng trạng thái khi thay đổi được phân phối thành công và xung đột được giải quyết theo cơ chế hệ thống.
+**Eventual consistency** means replicas may diverge temporarily while converging toward the same state as updates propagate and conflicts resolve per system rules.
 
-Điều đó **không đảm bảo**:
+This **does not guarantee**:
 
-- Thời gian hội tụ luôn bằng một giá trị cố định.
-- Mọi lần truy vấn LDAP đều trả trạng thái mới nhất.
-- Toàn bộ ứng dụng SaaS được cập nhật khi DC hội tụ.
-- Phiên hiện tại của người dùng tự mất quyền khi dữ liệu directory được cập nhật.
-- Một thay đổi hợp lệ có thể được xem là hoàn tất dù một replica lỗi kéo dài không có người xử lý.
+- That convergence time is always a fixed constant.
+- That every LDAP query returns the newest state.
+- That all SaaS apps update when DCs converge.
+- That active user sessions automatically lose access when directory data updates.
+- That a valid change can be considered complete while a broken replica stays stale indefinitely without remediation.
 
-## 9. Xử lý cập nhật cạnh tranh và xung đột
+## 9. Handling Competing Updates and Conflicts
 
-Trong hệ multi-master, hai DC có thể nhận cập nhật gần như đồng thời cho cùng đối tượng hoặc thuộc tính. Hệ thống cần cơ chế **conflict resolution** dựa trên metadata.
+In a multi-master system, two DCs can receive nearly simultaneous updates for the same object or attribute. Systems need **conflict resolution** based on metadata.
 
-### 9.1. Cạnh tranh trên thuộc tính
+### 9.1. Attribute Contention
 
-Ví dụ:
+Example:
 
 ~~~text
-DC-A: department của An được đổi từ Support -> Finance
-DC-B: department của An được đổi từ Support -> Operations
+DC-A: An's department changed from Support -> Finance
+DC-B: An's department changed from Support -> Operations
 
-Hai thay đổi xuất phát trước khi mỗi DC nhận cập nhật của bên kia.
-Cơ chế directory cần xác định một trạng thái cuối.
+Both updates originate before either DC receives the other's update.
+The directory mechanism must settle on a final state.
 ~~~
 
-Trong AD DS, những cơ chế giải quyết xung đột sử dụng metadata như **version, timestamp và định danh nguồn** theo loại thay đổi và quy tắc hệ thống. Không nên diễn giải đơn giản rằng “DC nhận trước thắng” hoặc “thời gian đồng hồ lớn nhất luôn thắng” cho mọi trường hợp.
+In AD DS, conflict resolution uses metadata such as **version, timestamp, and originating identifier** according to change type and system rules. Do not oversimplify this as "first DC wins" or "largest wall clock always wins" for every scenario.
 
-**Trạng thái hội tụ kỹ thuật vẫn có thể sai nghiệp vụ.** Nếu hai hệ thống tích hợp cùng có quyền ghi department, AD có thể chọn ra một giá trị cuối nhưng điều đó không chứng minh đây là giá trị **được HRIS phê duyệt**.
+**A technically converged state can still be wrong from a business standpoint.** If two integrations both have write access to `department`, AD can pick a final value, yet that does not prove it is the value **approved by HRIS**.
 
-### 9.2. Conflict resolution không thay thế source of truth
+### 9.2. Conflict Resolution Does Not Replace Source of Truth
 
-Để tránh xung đột nghiệp vụ:
+To avoid business conflicts:
 
-- Chỉ rõ hệ thống có thẩm quyền cho từng thuộc tính.
-- Giới hạn quyền ghi ở connector và quản trị viên.
-- Không để HRIS, script riêng và portal tự phục vụ đồng thời ghi những thuộc tính có chính sách sở hữu độc lập mà không có điều phối.
-- Dùng version, correlation ID và audit nghiệp vụ khi triển khai update từ nhiều nguồn.
-- Đối soát trạng thái directory với HRIS/IGA sau khi hội tụ.
+- Specify the authoritative system per attribute.
+- Restrict write permissions on connectors and administrators.
+- Do not let HRIS, custom scripts, and self-service portals simultaneously write attributes with independent ownership policies without orchestration.
+- Use versions, correlation IDs, and business audits when applying multi-source updates.
+- Reconcile directory state against HRIS/IGA after convergence.
 
-### 9.3. Group membership và cập nhật song song
+### 9.3. Group Membership and Concurrent Updates
 
-Các nhóm có thể được cập nhật bởi nhiều người hoặc hệ thống. Với một số thuộc tính liên kết đa giá trị trong AD, **link-value replication** giúp xử lý thay đổi membership theo từng liên kết thay vì ghi đè cả danh sách như một trường text đơn giản.
+Groups may be updated by multiple people or systems. For certain multi-valued linked attributes in AD, **link-value replication** handles membership updates per link rather than overwriting the entire list as a plain text blob.
 
-Dù vậy, nếu nhóm đặc quyền được thêm thành viên sai, replication vẫn lan truyền membership đó. **Least privilege, phê duyệt và kiểm tra SoD** phải bảo vệ quyền ghi và quá trình cấp nhóm.
+Even so, if a privileged group receives a wrong member, replication still spreads that membership. **Least privilege, approvals, and SoD checks** must protect write permissions and group assignment workflows.
 
-## 10. Xóa đối tượng, tombstone và lingering objects
+## 10. Object Deletion, Tombstones, and Lingering Objects
 
-Xóa user hoặc group trong một directory phân tán không chỉ là xóa bản ghi tại một máy chủ. Các DC khác cần **biết rằng đối tượng đã bị xóa** để không coi nó là bản ghi mới cần phục hồi.
+Deleting a user or group in a distributed directory is not simply removing a record on one server. Other DCs must **learn that the object was deleted** so they do not treat it as a new record to resurrect.
 
-### 10.1. Tombstone và trạng thái xóa
+### 10.1. Tombstones and Deletion State
 
-AD DS sử dụng những trạng thái/metadata liên quan tới deletion và garbage collection; cách giữ và khôi phục đối tượng chịu ảnh hưởng cấu hình như **tombstone lifetime** và **Active Directory Recycle Bin** khi được bật.
+AD DS uses deletion and garbage collection states/metadata; retention and recovery of objects are governed by settings such as **tombstone lifetime** and **Active Directory Recycle Bin** when enabled.
 
-Các khái niệm cần phân biệt:
+Key concepts to distinguish:
 
-- **Disable account:** tài khoản vẫn tồn tại nhưng bị hạn chế đăng nhập theo trạng thái/chính sách.
-- **Delete account:** đối tượng được chuyển qua vòng đời xóa, thông tin xóa cần được nhân bản.
-- **Tombstone/deleted object:** dạng biểu diễn giúp các replica biết việc xóa đã xảy ra.
-- **Garbage collection:** cuối vòng giữ, dữ liệu có thể được loại bỏ theo cơ chế hệ thống.
-- **Recycle Bin:** nếu được hỗ trợ/bật, giúp phục hồi một số đối tượng/thuộc tính theo điều kiện; không đồng nghĩa backup toàn hệ thống.
+- **Disable account:** account still exists, but login is restricted per status/policy.
+- **Delete account:** object enters the deletion lifecycle; deletion info must replicate.
+- **Tombstone/deleted object:** representation telling replicas that the deletion happened.
+- **Garbage collection:** at the end of retention, data is purged per system mechanism.
+- **Recycle Bin:** when supported/enabled, helps restore certain objects/attributes under conditions; not a substitute for full system backups.
 
-**Không dùng thao tác delete vội vàng thay cho Leaver.** Offboarding thường cần chặn truy cập, bàn giao dữ liệu, áp retention và audit trước khi xóa account theo policy.
+**Never rush to delete as a substitute for Leaver.** Offboarding typically requires blocking access, handing over data, enforcing retention, and auditing before deleting accounts per policy.
 
-### 10.2. Lingering object
+### 10.2. Lingering Objects
 
-**Lingering object** có thể xuất hiện khi một DC không nhận được cập nhật xóa trong thời gian dài, ví dụ offline vượt quá cửa sổ phù hợp, trong khi thông tin deletion đã bị dọn khỏi các replica khác.
+A **lingering object** can appear when a DC misses deletion updates for an extended period—for instance, staying offline longer than the applicable window—while deletion metadata has already been purged on other replicas.
 
-Vì sao nguy hiểm?
+Why is it dangerous?
 
-- DC cũ còn đối tượng mà các DC khác xem đã xóa.
-- Một số quá trình replication có thể phát hiện/từ chối trạng thái không nhất quán.
-- Truy vấn từ site phụ thuộc DC cũ có thể phản ánh account không đáng tồn tại.
-- Khắc phục không đúng cách có thể làm mất hoặc làm tái xuất dữ liệu.
+- The stale DC retains objects other DCs consider deleted.
+- Replication processes may detect/reject the inconsistent state.
+- Queries from a site hitting the stale DC may surface accounts that should not exist.
+- Improper cleanup can cause data loss or object resurrection.
 
-**Không tự sửa lingering object bằng cách chỉnh metadata hoặc bật các tùy chọn replication rủi ro mà không có runbook và backup hợp lệ.** Cần đánh giá tình trạng forest, thời gian offline, strict replication consistency và tài liệu vận hành của nền tảng trước khi xử lý.
+**Never attempt to fix lingering objects by editing metadata or toggling risky replication flags without a valid runbook and backups.** Assess forest health, offline duration, strict replication consistency, and vendor operational docs before acting.
 
-### 10.3. Sao lưu không phải nhân bản
+### 10.3. Backup Is Not Replication
 
-Nếu quản trị viên xóa nhầm một OU, việc xóa hợp lệ có thể được nhân bản tới mọi DC. **Replication sẽ lan truyền thao tác sai**, còn backup phù hợp và quy trình khôi phục được kiểm soát mới giúp phục hồi trạng thái theo chính sách.
+If an administrator accidentally deletes an OU, that valid deletion replicates to every DC. **Replication propagates mistakes**, whereas proper backups and controlled recovery procedures restore state per policy.
 
-## 11. OpenLDAP và các mô hình replication khác
+## 11. OpenLDAP and Other Replication Models
 
-Không chỉ AD DS mới có nhân bản directory. Ví dụ **OpenLDAP** hỗ trợ các cấu hình replication dựa trên **syncrepl**; tùy thiết kế có thể có một provider và nhiều consumer hoặc các mô hình đa provider được cấu hình riêng.
+AD DS is not the only directory with replication. For example, **OpenLDAP** supports replication configurations based on **syncrepl**; depending on design, there may be one provider and multiple consumers or configured multi-provider topologies.
 
-### 11.1. Syncrepl ở mức khái niệm
+### 11.1. Syncrepl at a Conceptual Level
 
-- **Provider:** bên cung cấp trạng thái/thay đổi LDAP cho consumer.
-- **Consumer:** bản sao nhận và áp dụng dữ liệu từ provider.
-- **refreshOnly:** consumer định kỳ đồng bộ theo chu kỳ.
-- **refreshAndPersist:** consumer duy trì việc theo dõi thay đổi sau giai đoạn refresh.
-- **Cookie/CSN:** hỗ trợ theo dõi điểm tiến độ đồng bộ của consumer/nguồn theo mô hình sản phẩm.
-- **Delta-syncrepl:** có thể dùng dữ liệu log thay đổi hỗ trợ đồng bộ theo delta trong cấu hình phù hợp.
+- **Provider:** supplies LDAP state/changes to consumers.
+- **Consumer:** replica receiving and applying data from the provider.
+- **refreshOnly:** consumer syncs periodically on a schedule.
+- **refreshAndPersist:** consumer maintains ongoing change tracking after the initial refresh phase.
+- **Cookie/CSN:** tracks synchronization progress of the consumer/source per product model.
+- **Delta-syncrepl:** can use change-log data for delta synchronization in suitable configurations.
 
-Ví dụ logic:
+Logical flow example:
 
 ~~~text
-Ứng dụng IAM ghi vào OpenLDAP Provider
+IAM application writes to OpenLDAP Provider
            |
            v
-Provider cập nhật entry/attribute
+Provider updates entry/attribute
            |
            +--(syncrepl)--> Consumer A
            +--(syncrepl)--> Consumer B
            |
            v
-Consumer cập nhật và lưu tiến độ
+Consumer updates and saves sync progress
 ~~~
 
-**Không dùng từ USN/high-watermark theo AD để giải thích mọi trường hợp OpenLDAP.** Metadata như contextCSN, cookie và mô hình đồng bộ phải được diễn giải theo phiên bản/cấu hình OpenLDAP thực tế.
+**Do not use AD terms like USN/high-watermark to explain every OpenLDAP case.** Metadata like `contextCSN`, cookies, and sync behavior must be interpreted according to the actual OpenLDAP version and configuration.
 
-### 11.2. Multi-provider cần thiết kế xung đột
+### 11.2. Multi-Provider Requires Conflict Design
 
-Khi cấu hình nhiều provider có thể ghi, đội vận hành phải hiểu giới hạn conflict resolution, uniqueness và quy tắc sở hữu thuộc tính của giải pháp. **Không giả định syncrepl là giao thức consensus** hoặc tự bảo đảm mọi thay đổi nghiệp vụ được tuần tự hóa tuyệt đối.
+When configuring multiple writable providers, operations teams must understand the solution's limits around conflict resolution, uniqueness, and attribute ownership rules. **Never assume syncrepl is a consensus protocol** or guarantees strict total serialization of all business changes.
 
-### 11.3. Khi nào cần chọn công nghệ nào?
+### 11.3. When to Choose Which Technology?
 
-Việc chọn AD DS, OpenLDAP hoặc một directory khác phụ thuộc kiến trúc hạ tầng, ứng dụng LDAP/Kerberos cần dùng, sơ đồ identity, cơ chế replication, bảo mật, khả năng giám sát và vận hành. **Bài học tập trung vào nguyên lý replication**, không khuyến nghị thay thế một sản phẩm bằng sản phẩm khác chỉ dựa trên một tính năng.
+Choosing AD DS, OpenLDAP, or another directory depends on infrastructure architecture, required LDAP/Kerberos apps, identity schemas, replication mechanisms, security, monitoring, and operations. **This lesson focuses on replication principles**, rather than recommending replacing one product with another over a single feature.
 
-## 12. Tác động tới xác thực, SSO và IdP
+## 12. Impact on Authentication, SSO, and IdP
 
-Một IdP có thể đọc tài khoản, group hoặc trạng thái từ directory; nhưng tác động của replication phụ thuộc vào kiến trúc cụ thể.
+An IdP may read accounts, groups, or status from a directory, yet replication's impact depends on the specific architecture.
 
-### 12.1. LDAP bind, Kerberos và directory lookup
+### 12.1. LDAP Bind, Kerberos, and Directory Lookup
 
-Một hệ thống có thể:
+A system may:
 
-- Dùng LDAP để tìm account và thuộc tính.
-- Sử dụng cơ chế xác thực được hỗ trợ bởi directory/AD DS, chẳng hạn Kerberos.
-- Đồng bộ danh tính vào IdP cloud rồi xác thực ở cloud.
-- Dùng federation OIDC/SAML qua IdP trong khi ứng dụng giữ session riêng.
+- Use LDAP to look up accounts and attributes.
+- Use authentication mechanisms backed by directory/AD DS, such as Kerberos.
+- Sync identities to a cloud IdP and authenticate in the cloud.
+- Use OIDC/SAML federation through an IdP while apps maintain their own sessions.
 
-**Không phải mọi lần OIDC/SAML login đều trực tiếp truy vấn một DC tại thời điểm đó.** IdP cloud có thể dùng dữ liệu đã đồng bộ hoặc nguồn xác thực riêng. Vì vậy khi đánh giá Leaver, cần biết **đường đi thực tế từ directory tới quyết định truy cập**.
+**Not every OIDC/SAML login queries a DC directly at login time.** A cloud IdP may rely on previously synced data or its own credential store. Thus, when evaluating a Leaver, know the **actual path from directory to access decision**.
 
-### 12.2. Nhóm được nhân bản, nhưng token có thể giữ quyền cũ
+### 12.2. Group Replicated, Yet Tokens May Hold Old Rights
 
-Một membership bị gỡ ở AD có thể cần thời gian để:
+A membership removed in AD may take time to:
 
-1. Replicate đến DC mà dịch vụ đăng nhập thực sự dùng.
-2. Được IdP hoặc ứng dụng đọc/đồng bộ lại.
-3. Làm mới token, ticket hoặc cache/phiên liên quan.
-4. Ảnh hưởng tới authorization ở tài nguyên cuối.
+1. Replicate to the DC actually used by the login service.
+2. Be re-read or re-synced by the IdP or application.
+3. Refresh related tokens, tickets, or caches/sessions.
+4. Take effect on authorization at the final resource.
 
-Trong một số môi trường Kerberos, thông tin group có thể được đưa vào ticket/PAC và tiếp tục có ý nghĩa trong thời gian ticket còn hiệu lực. Với OIDC, group claim trong ID/access token cũng có thể còn cũ. **Replication hoàn tất chỉ giải quyết một lớp**, không đồng nghĩa mọi phiên đã mất quyền.
+In some Kerberos environments, group info may be embedded in tickets/PACs and remain meaningful for the ticket's lifetime. With OIDC, group claims in ID/access tokens can also go stale. **Completed replication resolves only one layer**, and does not mean all sessions have lost access.
 
-### 12.3. SSO không thay thế deprovisioning
+### 12.3. SSO Does Not Replace Deprovisioning
 
-Nếu account đã bị vô hiệu hóa trong directory nhưng ứng dụng SaaS có user local, API token và session độc lập, quy trình Leaver cần **SCIM/API deprovisioning, token/session controls và reconciliation** bên cạnh thay đổi directory.
+If an account is disabled in the directory while a SaaS app retains local users, API tokens, and independent sessions, the Leaver workflow needs **SCIM/API deprovisioning, token/session controls, and reconciliation** alongside directory changes.
 
-## 13. Directory replication và đồng bộ cloud/hybrid
+## 13. Directory Replication and Cloud/Hybrid Synchronization
 
-Trong môi trường hybrid, dữ liệu có thể đi qua nhiều pipeline:
+In hybrid environments, data may traverse multiple pipelines:
 
 ~~~mermaid
 flowchart TD
@@ -430,177 +430,177 @@ flowchart TD
   A --> SYNC["Hybrid identity synchronization"]
   SYNC --> CLOUD["Cloud IdP"]
   CLOUD -->|"OIDC / SAML"| SAAS["SaaS SSO"]
-  CLOUD -->|"SCIM hoặc API riêng"| TARGET["SaaS account / groups"]
+  CLOUD -->|"SCIM or native API"| TARGET["SaaS accounts / groups"]
   TARGET --> VERIFY["Observed state / audit"]
   B --> VERIFY
   SAAS --> VERIFY
 ~~~
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **AD DC replication:** cập nhật giữa các replica của AD DS.
-- **Hybrid synchronization:** chuyển/ánh xạ thay đổi từ on-prem directory sang cloud IdP theo khả năng công cụ.
-- **Cloud directory internal replication:** cơ chế nội bộ nhà cung cấp cloud; người dùng dịch vụ thường không kiểm soát chi tiết DC như AD on-prem.
-- **SCIM provisioning:** quản lý user/group ở SaaS đích.
-- **Federation/OIDC/SAML:** xác thực đăng nhập qua IdP.
-- **Authorization:** role/permission thực thi tại ứng dụng/API.
+- **AD DC replication:** updates among AD DS replicas.
+- **Hybrid synchronization:** transforms/maps changes from an on-prem directory to a cloud IdP per tool capabilities.
+- **Cloud directory internal replication:** cloud provider's internal mechanism; customers typically do not manage individual DCs as in on-prem AD.
+- **SCIM provisioning:** manages users/groups in target SaaS apps.
+- **Federation/OIDC/SAML:** login authentication via the IdP.
+- **Authorization:** roles/permissions enforced at applications/APIs.
 
-**Một dấu tích “sync thành công” ở pipeline hybrid không đủ chứng minh mọi SaaS đã thu hồi quyền và mọi local session đã hết hạn.** Cần đánh giá độ trễ end-to-end và trạng thái đích.
+**A "sync succeeded" checkmark in a hybrid pipeline is not enough to prove all SaaS apps revoked access and all local sessions expired.** End-to-end latency and target state must be evaluated.
 
-### 13.1. Những câu hỏi thiết kế quan trọng
+### 13.1. Key Design Questions
 
-- Thuộc tính nào có nguồn HRIS, thuộc tính nào do AD hoặc cloud IdP quản lý?
-- Khi cùng người có cả account on-prem và cloud, bản đồ identity/account được xác minh bằng khóa nào?
-- Nếu AD replication đang lỗi, hybrid sync đọc DC nào và dữ liệu mới đến đâu?
-- Nếu pipeline tạm ngừng, có cơ chế cảnh báo Leaver chậm không?
-- Ứng dụng SaaS có dữ liệu quyền cục bộ hoặc JIT account ngoài SCIM không?
-- Ai sở hữu quy trình khắc phục khi AD đã đúng nhưng cloud/SaaS còn sai?
+- Which attributes are sourced from HRIS, and which are managed by AD or the cloud IdP?
+- When the same person has both on-prem and cloud accounts, which key verifies the identity/account map?
+- If AD replication is broken, which DC does hybrid sync read and how fresh is that data?
+- If the pipeline stalls, are there alerts for delayed Leavers?
+- Do SaaS apps hold local permission data or JIT accounts outside SCIM?
+- Who owns remediation when AD is correct yet cloud/SaaS remains out of date?
 
-## 14. Joiner: nhân bản tài khoản mới và điều kiện kích hoạt
+## 14. Joiner: Replicating New Accounts and Activation Conditions
 
-Trong Joiner lifecycle, HRIS hoặc nguồn hợp đồng xác nhận một người bắt đầu quan hệ làm việc. IAM sau đó có thể tạo account directory, gán nhóm và đồng bộ các ứng dụng.
+In the Joiner lifecycle, HRIS or a contract source confirms someone is starting work. IAM can then create the directory account, assign groups, and sync to applications.
 
-### 14.1. Quy trình Joiner minh họa
+### 14.1. Illustrative Joiner Flow
 
-1. Xác minh nguồn, identityId, loại quan hệ, **effectiveAt** và người quản lý.
-2. Thực hiện identity proofing và liên kết đúng tài khoản cần tạo.
-3. IAM tạo object user và các thuộc tính được phép ở writable DC.
-4. Directory replication lan thay đổi tới những DC trong scope.
-5. IdP/SSO và ứng dụng lấy dữ liệu, provisioning SCIM/API hoặc JIT theo thiết kế.
-6. RBAC/ABAC tính quyền tối thiểu và approval phù hợp.
-7. Reconciliation xác minh account/entitlement thật tại từng đích.
+1. Verify source, `identityId`, relationship type, **`effectiveAt`**, and manager.
+2. Perform identity proofing and link the exact account to be created.
+3. IAM creates the user object and allowed attributes on a writable DC.
+4. Directory replication propagates the change to in-scope DCs.
+5. IdP/SSO and apps pull data via SCIM/API provisioning or JIT per design.
+6. RBAC/ABAC calculates least-privilege access and required approvals.
+7. Reconciliation verifies actual accounts/entitlements at each target.
 
-### 14.2. Tạo account trước ngày đi làm
+### 14.2. Pre-Start-Date Account Creation
 
-Tổ chức có thể **pre-provision** account trước effectiveAt nhưng hạn chế đăng nhập/quyền. Nếu tài khoản đã được nhân bản tới các DC, điều đó **không tự hợp thức hóa việc mở quyền trước ngày bắt đầu**.
+Organizations may **pre-provision** accounts before `effectiveAt` while restricting login/permissions. Even if the account has replicated across DCs, that **does not validate opening access before the start date**.
 
-Khi HRIS thay đổi ngày hoặc hủy nhận việc, cần:
+If HRIS changes the start date or cancels the hire:
 
-- Hủy lịch kích hoạt cũ.
-- Cập nhật account và các nhóm đã chuẩn bị.
-- Đảm bảo thao tác hủy/disable được nhân bản tới các DC liên quan.
-- Thu hồi account/quyền đã provision ở ứng dụng khác.
-- Kiểm tra sự kiện trễ hoặc workflow cũ không tạo lại tài khoản.
+- Cancel the old activation schedule.
+- Update the prepared account and groups.
+- Ensure the cancellation/disable replicates to relevant DCs.
+- Revoke accounts/permissions already provisioned in other applications.
+- Ensure late events or old workflows do not recreate the account.
 
-### 14.3. Thấy account ở DC này, không thấy ở DC khác
+### 14.3. Account Visible on One DC, Missing on Another
 
-Với Joiner, độ trễ có thể khiến người mới đăng nhập thất bại khi ứng dụng liên hệ DC chưa nhận user. Đây có thể là **MISSING_ACCOUNT tạm thời**, nhưng cần phân biệt với lỗi nguồn, account linking, định tuyến site hoặc quyền ứng dụng chưa được cấp.
+For a Joiner, lag can cause a new user's login to fail if the app hits a DC that has not received the user yet. This may be a **temporary `MISSING_ACCOUNT`**, yet must be distinguished from source errors, account linking bugs, site routing issues, or missing app permissions.
 
-**Không xử lý bằng cách tạo thêm account thứ hai ở DC khác** nếu nguyên nhân là replication lag. Điều đó dễ gây trùng định danh và sự cố account linking.
+**Never fix this by creating a second account on another DC** when the cause is replication lag. That easily causes duplicate identities and account-linking failures.
 
-## 15. Mover: group, thuộc tính và quyền tồn dư
+## 15. Mover: Groups, Attributes, and Residual Access
 
-**Mover** xảy ra khi người dùng thay đổi bộ phận, vị trí, dự án, người quản lý, pháp nhân hoặc nhiệm vụ. Một thay đổi có thể ảnh hưởng cùng lúc:
+A **Mover** occurs when a user changes department, role, project, manager, legal entity, or duties. A single change can affect simultaneously:
 
-- **Department / manager / OU** và những policy dùng các thuộc tính đó.
-- **Group membership** tại directory.
-- **Vai trò ứng dụng** được ánh xạ từ nhóm.
-- **RBAC/ABAC** tại API và tài nguyên.
-- **Phiên/token** mang thông tin cũ.
-- **Service account ownership** nếu người dùng đang quản lý workload.
+- **Department / manager / OU** and policies using those attributes.
+- **Group membership** in the directory.
+- **Application roles** mapped from groups.
+- **RBAC/ABAC** at APIs and resources.
+- **Sessions/tokens** carrying stale claims.
+- **Service account ownership** if the user manages workloads.
 
-### 15.1. Ví dụ thay đổi vai trò
+### 15.1. Role Transfer Example
 
 ~~~text
-Trước Mover:
+Before Mover:
   department = Support
   group      = CRM-SupportReaders
   app role   = SupportRead
 
-Sau Mover được phê duyệt:
+After approved Mover:
   department = Finance
   group      = FinanceReaders
   app role   = FinanceRead
 
-Tại DC-A:
+On DC-A:
   Support group = removed; Finance group = added
 
-Tại DC-B (chưa hội tụ):
+On DC-B (not yet converged):
   Support group = present; Finance group = missing
 
-Tại SaaS:
-  SupportRead vẫn còn vì session hoặc provisioning chậm
+In SaaS:
+  SupportRead remains due to stale session or slow provisioning
 ~~~
 
-Nếu chỉ nhìn DC-A, đội IAM dễ kết luận đã gỡ quyền Support, nhưng người dùng vẫn có thể sở hữu quyền qua DC-B hoặc SaaS. Cần theo dõi **cả directory convergence lẫn quyền hiệu lực** tại đích.
+Looking only at DC-A can mislead IAM into thinking Support access is gone, yet the user may retain access via DC-B or SaaS. Monitor **both directory convergence and effective permissions** at targets.
 
-### 15.2. Quyền mẫu tích lũy
+### 15.2. Privilege Accumulation Pattern
 
-Một chiến lược sai là chỉ **thêm nhóm mới** khi Mover. Qua nhiều lần chuyển bộ phận, người dùng tích lũy nhóm, gây **privilege creep**.
+A flawed strategy is only **adding new groups** on Mover. Across multiple transfers, users accumulate groups, causing **privilege creep**.
 
-Thực hiện đúng:
+Proper execution:
 
-1. Tính **desired access** từ role/thuộc tính/approval hiện hành.
-2. So với **observed access**, bao gồm group directory, role trực tiếp và quyền SaaS.
-3. Thu hồi những quyền không còn hợp lệ.
-4. Kiểm tra replication và trạng thái ứng dụng.
-5. Xử lý token/phiên cũ khi chính sách cần thu hồi nhanh.
-6. Lưu audit từ sự kiện HRIS đến bằng chứng cuối.
+1. Compute **desired access** from current roles/attributes/approvals.
+2. Compare against **observed access**, including directory groups, direct roles, and SaaS rights.
+3. Revoke permissions that are no longer valid.
+4. Verify replication and application state.
+5. Handle old tokens/sessions when policy demands rapid revocation.
+6. Store audits from the HRIS event to final verification evidence.
 
-## 16. Leaver: tốc độ vô hiệu hóa và rủi ro còn truy cập
+## 16. Leaver: Deactivation Speed and Residual Access Risk
 
-**Leaver** là thời điểm dữ liệu replication có tác động bảo mật rất rõ. Một chênh lệch nhỏ ở trạng thái **enabled/disabled** hoặc group đặc quyền có thể mở thêm cửa sổ truy cập.
+**Leaver** is when replication data has its clearest security impact. Even a small lag in **enabled/disabled** status or privileged groups can leave an access window open.
 
-### 16.1. Một luồng Leaver cần nhiều kiểm soát
+### 16.1. A Leaver Flow Requiring Layered Controls
 
 ~~~mermaid
 flowchart TD
-  HR["HRIS: Leaver có hiệu lực"] --> IAM["IAM: tính trạng thái cần thu hồi"]
-  IAM --> AD["Disable / remove groups ở writable DC"]
-  AD --> R["Directory replication giữa các DC"]
-  IAM --> S["SCIM/API: thu hồi SaaS và cloud"]
-  IAM --> T["Thu hồi session/token/credential trong scope"]
+  HR["HRIS: Effective Leaver"] --> IAM["IAM: compute state to revoke"]
+  IAM --> AD["Disable / remove groups on writable DC"]
+  AD --> R["Directory replication across DCs"]
+  IAM --> S["SCIM/API: revoke SaaS and cloud"]
+  IAM --> T["Revoke in-scope sessions/tokens/credentials"]
   R --> V["Reconciliation"]
   S --> V
   T --> V
-  V --> X{"Các đường truy cập bắt buộc đã chặn?"}
-  X -->|"Chưa"| E["Exception + owner + escalation"]
-  X -->|"Đã có bằng chứng"| F["Đóng workflow + audit"]
+  V --> X{"Required access paths blocked?"}
+  X -->|"Not yet"| E["Exception + owner + escalation"]
+  X -->|"Evidenced"| F["Close workflow + audit"]
   E --> V
 ~~~
 
-### 16.2. Trạng thái disabled không tự là bằng chứng hoàn tất
+### 16.2. Disabled Status Alone Is Not Proof of Completion
 
-Một tài khoản có thể đã disabled trên DC chính nhưng:
+An account may be disabled on the primary DC while:
 
-- DC ở site khác chưa nhận thay đổi.
-- IdP cloud chưa đồng bộ.
-- Ứng dụng SaaS giữ local account.
-- Phiên OIDC/SAML đã lập vẫn hoạt động.
-- API token, SSH key, chứng chỉ hoặc quyền cloud IAM độc lập chưa bị xử lý.
-- Nhóm đặc quyền đã gỡ trong directory nhưng quyền kế thừa hoặc cache vẫn tồn tại.
+- A DC at another site has not received the change.
+- The cloud IdP has not synced.
+- A SaaS app retains a local account.
+- Established OIDC/SAML sessions stay active.
+- API tokens, SSH keys, certificates, or standalone cloud IAM permissions remain unhandled.
+- Privileged groups were removed in the directory, yet inherited rights or caches persist.
 
-Do đó, **không kết luận Leaver hoàn tất chỉ bằng một lệnh LDAP modify hoặc một bản ghi HRIS TERMINATED**. Cần chứng minh các đường truy cập nằm trong scope đã bị vô hiệu hóa hoặc có biện pháp kiểm soát phù hợp.
+Therefore, **never declare a Leaver complete based on a single LDAP modify command or an `HRIS TERMINATED` record**. Prove that in-scope access paths have been disabled or mitigated by appropriate controls.
 
-### 16.3. Biện pháp bổ sung khi thu hồi khẩn cấp
+### 16.3. Additional Measures for Urgent Revocation
 
-Với tài khoản bị nghi chiếm quyền hoặc nghỉ việc rủi ro cao, việc chờ replication hội tụ có thể chưa đủ. Tùy kiến trúc và thẩm quyền, tổ chức có thể cần:
+For suspected account compromise or high-risk termination, waiting for replication convergence may not suffice. Depending on architecture and authority, organizations may need to:
 
-- Vô hiệu hóa account tại các control plane quan trọng.
-- Chấm dứt phiên và revoke token có thể thu hồi.
-- Gỡ/khóa quyền trực tiếp tại cloud/SaaS/ứng dụng.
-- Tăng kiểm tra quyền hiện hành ở backend cho hành động nhạy cảm.
-- Hạn chế credential hoặc đường truy cập thiết bị riêng.
-- Theo dõi các DC/đích chưa hội tụ và xử lý ngoại lệ đến khi có bằng chứng.
+- Disable the account across critical control planes.
+- Terminate sessions and revoke revocable tokens.
+- Remove/lock direct permissions in cloud/SaaS/applications.
+- Increase live permission checks on backends for sensitive actions.
+- Restrict credentials or dedicated device access paths.
+- Track unconverged DCs/targets and manage exceptions until evidence arrives.
 
-**Không biến thao tác “force replicate” thành thay thế cho khẩn cấp deprovisioning** ở các hệ thống không chia sẻ directory.
+**Never treat a "force replicate" action as a substitute for urgent deprovisioning** on systems that do not share the directory.
 
-## 17. RBAC/ABAC và độ mới của dữ liệu
+## 17. RBAC/ABAC and Data Freshness
 
-### 17.1. RBAC dựa trên group
+### 17.1. Group-Based RBAC
 
-Nhiều ứng dụng ánh xạ directory group sang role. Khi group được thêm hoặc gỡ:
+Many applications map directory groups to roles. When a group is added or removed:
 
-- Replication phải đưa group membership tới DC liên quan.
-- IdP/ứng dụng có thể cần đọc lại hoặc đồng bộ group.
-- Token/ticket hoặc session cũ có thể giữ các claim trước thay đổi.
-- Tài nguyên cuối cùng vẫn phải kiểm tra role/permission phù hợp.
+- Replication must carry group membership to relevant DCs.
+- The IdP/application may need to re-read or re-sync groups.
+- Old tokens/tickets or sessions may retain pre-change claims.
+- The final resource must still enforce appropriate roles/permissions.
 
-Đó là lý do **directory replication hoàn tất không bằng authorization convergence**.
+That is why **completed directory replication does not equal authorization convergence**.
 
-### 17.2. ABAC dựa trên thuộc tính
+### 17.2. Attribute-Based ABAC
 
-Một policy minh họa:
+Illustrative policy:
 
 ~~~text
 ALLOW invoice.read IF
@@ -611,277 +611,277 @@ ALLOW invoice.read IF
 ELSE DENY
 ~~~
 
-Nếu **department** chưa replicate hoặc dữ liệu trong token cũ, ABAC có thể ra quyết định theo thuộc tính cũ. Chính sách phải xác định:
+If **department** has not replicated or token data is stale, ABAC may decide using old attributes. Policies must specify:
 
-- Nguồn nào có thẩm quyền cho department.
-- Tuổi dữ liệu tối đa cho phép.
-- Có cần truy vấn quyền/thông tin mới trước hành động nhạy cảm không.
-- Cách phản ứng nếu nguồn không sẵn sàng.
-- Cơ chế chặn trong sự cố Leaver hoặc tài khoản bị khóa.
+- Which source is authoritative for department.
+- Maximum acceptable data age.
+- Whether live permission/attribute queries are needed before sensitive actions.
+- How to respond if the source is unavailable.
+- Blocking mechanisms during Leaver or locked-account incidents.
 
-### 17.3. Quyền hiệu lực khác membership được lưu
+### 17.3. Effective Entitlements Differ from Stored Membership
 
-Một người có thể có group FinanceReaders tại directory nhưng ứng dụng vẫn từ chối vì **resource scope không khớp**. Ngược lại, người đã bị gỡ khỏi nhóm có thể còn quyền trực tiếp ở ứng dụng.
+A person may hold the `FinanceReaders` group in the directory yet still be denied by the app due to a **resource scope mismatch**. Conversely, someone removed from the group may retain direct rights in the app.
 
-Do đó reconciliation cần kiểm tra **effective entitlement** ở đích, không chỉ nhóm AD.
+Thus, reconciliation must verify **effective entitlements** at targets, not just AD groups.
 
-## 18. Replication với tài khoản dịch vụ và danh tính phi con người
+## 18. Replication for Service Accounts and Non-Human Identities
 
-**Service account, computer account, group-managed service account (gMSA), workload identity** hoặc principal phục vụ connector là những danh tính có vòng đời riêng.
+**Service accounts, computer accounts, group-managed service accounts (gMSAs), workload identities**, or connector principals have their own lifecycles.
 
-### 18.1. Điều gì có thể bị nhân bản?
+### 18.1. What Can Be Replicated?
 
-Tùy công nghệ, directory có thể chứa:
+Depending on technology, the directory may hold:
 
-- Object service account hoặc computer account.
-- Group membership và thuộc tính quyền liên quan.
-- Metadata cho các cơ chế credential/secret của hệ thống.
-- Các thuộc tính phục vụ việc xác định máy/dịch vụ được phép sử dụng một principal.
+- Service account or computer objects.
+- Group memberships and permission-related attributes.
+- Metadata for system credential/secret mechanisms.
+- Attributes identifying which machines/services are authorized to use a principal.
 
-**Không phải mọi workload credential đều được lưu hoặc nhân bản trong AD DS.** Managed identity của cloud, khóa trong secret manager hoặc OAuth client credential có thể nằm ở control plane khác.
+**Not all workload credentials are stored or replicated inside AD DS.** Cloud managed identities, secret manager keys, or OAuth client credentials may reside in separate control planes.
 
-### 18.2. Rủi ro và kiểm soát
+### 18.2. Risks and Controls
 
-| Tình huống | Rủi ro | Biện pháp |
+| Scenario | Risk | Control |
 | --- | --- | --- |
-| Owner service account Mover/Leaver | Quyền quản trị của người cũ còn tồn tại | Chuyển owner, gỡ quyền người cũ, xác minh trên mọi hệ thống |
-| Secret/credential thay đổi | Replica hoặc consumer cũ chưa cập nhật | Theo dõi khả năng hội tụ và phụ thuộc ứng dụng |
-| Workload bị decommission | Service account/group vẫn hoạt động | Inventory, end-of-life, thu hồi quyền và audit |
-| Replication lỗi ở site đặt workload | Dịch vụ đọc dữ liệu cũ | Xác định mục tiêu RPO/availability và cơ chế khôi phục |
-| Service principal có quyền replication cao | Kẻ tấn công có thể khai thác dữ liệu directory nhạy cảm | Least privilege, phân quyền chặt, giám sát hành vi và credential |
-| RODC ở chi nhánh | Rủi ro lộ thông tin xác thực nếu thiết bị bị chiếm | Cấu hình Password Replication Policy và bảo vệ thiết bị |
+| Service account owner Mover/Leaver | Former owner's admin access lingers | Transfer owner, remove former owner's access, verify across systems |
+| Secret/credential rotation | Old replica or consumer hasn't updated | Monitor convergence and app dependencies |
+| Workload decommissioned | Service account/group stays active | Inventory, end-of-life, revoke rights, and audit |
+| Replication fails at workload site | Service reads stale data | Define RPO/availability targets and recovery procedures |
+| Service principal holds high replication rights | Attacker can extract sensitive directory data | Least privilege, strict permissions, behavior and credential monitoring |
+| RODC at branch office | Risk of credential exposure if device compromised | Configure Password Replication Policy and protect hardware |
 
-**Không dùng event Leaver của owner để xóa ngay workload còn phục vụ sản xuất.** Cần gỡ quyền người cũ, bàn giao owner và quản trị credential mà không gây gián đoạn ngoài ý muốn.
+**Do not use an owner's Leaver event to immediately delete a production workload account.** Remove the departed person's rights, transfer ownership, and manage credentials without unintended disruption.
 
-## 19. Bảo vệ kênh replication và dữ liệu nhạy cảm
+## 19. Protecting Replication Channels and Sensitive Data
 
-Nhân bản directory có thể chuyển dữ liệu quan trọng đối với toàn bộ tổ chức. Một sự cố ở DC hoặc tài khoản có quyền replication cao có thể lan ảnh hưởng lớn hơn lỗi của một ứng dụng.
+Directory replication can transmit data critical to the entire organization. Compromising a DC or an account with high replication privileges can have wider impact than a single application breach.
 
-### 19.1. Các kiểm soát chính
+### 19.1. Core Controls
 
-1. **Giới hạn quyền quản trị:** chỉ tài khoản/dịch vụ thực sự cần mới có quyền thao tác replication hoặc thay đổi topology.
-2. **Bảo vệ danh tính DC:** hardening hệ điều hành, quản lý bản vá, truy cập vật lý và bảo vệ khóa/credential.
-3. **Bảo vệ kênh:** dùng giao thức xác thực và bảo mật được nền tảng hỗ trợ cho replication; tránh cấu hình hạ bảo mật.
-4. **Phân đoạn mạng:** chỉ cho lưu lượng replication cần thiết giữa các DC/site, theo sơ đồ và chính sách mạng.
-5. **Giám sát thay đổi đặc quyền:** theo dõi bổ sung membership nhóm đặc quyền, thay đổi quyền replication, sửa chính sách xác thực và trust.
-6. **Quản lý credential:** secret/khóa phải được bảo vệ theo cơ chế sản phẩm; không log dữ liệu bí mật.
-7. **Bảo vệ backup:** quyền truy cập, mã hóa, thử khôi phục và quy trình xử lý sự cố phù hợp.
-8. **Bảo vệ audit:** ghi thay đổi cấu hình, danh tính quản trị, lỗi replication và xử lý ngoại lệ.
-9. **Giới hạn DC/site bị rủi ro:** đánh giá RODC, credential caching, phân quyền chi nhánh.
-10. **Định nghĩa nguồn có thẩm quyền:** replication không có trách nhiệm hợp thức hóa dữ liệu bị viết sai.
+1. **Restrict administrative rights:** only accounts/services genuinely needing them should hold replication or topology-change permissions.
+2. **Protect DC identities:** OS hardening, patch management, physical security, and key/credential protection.
+3. **Protect channels:** use platform-supported authenticated and secure protocols for replication; avoid security-downgrade settings.
+4. **Network segmentation:** permit only required replication traffic between DCs/sites per network architecture and policy.
+5. **Monitor privileged changes:** track privileged group additions, replication permission edits, authentication policy changes, and trusts.
+6. **Credential management:** protect secrets/keys per product guidance; never log secret data.
+7. **Protect backups:** access control, encryption, restore testing, and incident response procedures.
+8. **Protect audits:** log configuration edits, admin identities, replication errors, and exception handling.
+9. **Limit exposed DCs/sites:** evaluate RODCs, credential caching, and branch delegation.
+10. **Define authoritative sources:** replication is not responsible for validating erroneously written business data.
 
-### 19.2. Cẩn trọng với quyền nhân bản dữ liệu nhạy cảm
+### 19.2. Caution with Sensitive Data Replication Rights
 
-Một số quyền replication trong AD có thể cho phép đọc những loại dữ liệu rất nhạy cảm qua cơ chế riêng của directory. Không cấp quyền nhân bản rộng chỉ để một connector đọc vài thuộc tính cơ bản.
+Certain replication rights in AD permit reading highly sensitive directory data via directory-specific mechanisms. Never grant broad replication permissions merely so a connector can read a few basic attributes.
 
-**Đừng coi quyền đọc LDAP bình thường và quyền replication đặc quyền là tương đương.** Khi connector hoặc service principal có quyền cao, phải phân loại rủi ro, giám sát và có quy trình rotation/revoke phù hợp.
+**Never equate normal LDAP read rights with privileged replication rights.** When connectors or service principals hold elevated rights, classify risk, monitor closely, and enforce rotation/revocation.
 
-### 19.3. Quyền riêng tư và kiểm toán
+### 19.3. Privacy and Auditing
 
-Directory có thể chứa email, thông tin tổ chức, người quản lý, số nhân viên và thuộc tính nhạy cảm. Log replication không nên trở thành nơi sao chép toàn bộ dữ liệu cá nhân hoặc bí mật. Nên lưu **object reference, thời điểm, loại thay đổi, trạng thái, người chịu trách nhiệm và correlation ID** ở mức cần thiết.
+Directories may contain emails, org details, managers, employee IDs, and sensitive attributes. Replication logs must not become copies of full personal data or secrets. Store **object reference, timestamp, change type, status, accountable owner, and correlation ID** at the necessary level.
 
-## 20. Giám sát replication và chẩn đoán lỗi
+## 20. Monitoring Replication and Diagnosing Errors
 
-### 20.1. Các nhóm tín hiệu
+### 20.1. Signal Categories
 
-| Tín hiệu | Mục tiêu | Rủi ro khi bỏ qua |
+| Signal | Goal | Risk if ignored |
 | --- | --- | --- |
-| **Replication health** | Biết cặp DC/partition nào lỗi hoặc quá hạn | Replica giữ dữ liệu cũ |
-| **Last successful replication** | Đo thời gian từ lần nhân bản thành công | Leaver có thể không lan tới site |
-| **Replication queue/backlog** | Theo dõi thay đổi đang chờ xử lý | Độ trễ tăng dù kết nối còn |
-| **Topology/site link health** | Kiểm tra đường truyền, lịch, đối tác | Site bị cô lập |
-| **DNS/DC locator** | Đảm bảo ứng dụng và DC tìm đúng dịch vụ | Gặp DC không mong muốn hoặc không thể kết nối |
-| **Authentication/time health** | Hỗ trợ giao thức bảo mật và xử lý metadata | Lỗi Kerberos, RPC hoặc chẩn đoán sai |
-| **Lingering object/tombstone warnings** | Phát hiện DC quá lâu không nhận dữ liệu xóa | Đối tượng cũ tồn tại hoặc replication bị chặn |
-| **Provisioning vs observed data** | Đối chiếu IAM và directory | Lệnh thành công nhưng quyền sai |
-| **Token/session propagation** | Phát hiện đường truy cập tồn dư sau Mover/Leaver | Nhân bản xong nhưng vẫn truy cập được |
+| **Replication health** | Know which DC/partition pairs fail or are overdue | Replicas hold stale data |
+| **Last successful replication** | Measure elapsed time since last successful sync | Leaver may fail to reach a site |
+| **Replication queue/backlog** | Track pending changes | Latency climbs even while network stays up |
+| **Topology/site link health** | Check links, schedules, partners | Sites become isolated |
+| **DNS/DC locator** | Ensure apps and DCs locate the right services | Hitting unintended DCs or connection failures |
+| **Authentication/time health** | Support security protocols and metadata handling | Kerberos/RPC failures or skewed diagnostics |
+| **Lingering object/tombstone warnings** | Detect DCs missing deletion data for too long | Stale objects persist or replication stalls |
+| **Provisioning vs. observed data** | Reconcile IAM and directory | Commands succeed while permissions stay wrong |
+| **Token/session propagation** | Detect residual paths after Mover/Leaver | Replication completes while access continues |
 
-### 20.2. Ví dụ công cụ kiểm tra AD DS
+### 20.2. AD DS Inspection Tool Examples
 
-Các lệnh sau chỉ để **minh họa lệnh kiểm tra/troubleshooting**, không được thực thi trong bài học và cần quyền/công cụ thích hợp khi áp dụng thực tế:
+The commands below are for **illustrating diagnostic/troubleshooting commands only**, not executed in this lesson, and require appropriate permissions and tools in real operations:
 
 ~~~powershell
-# Tóm tắt tình trạng replication giữa các DC.
+# Summarize replication status across DCs.
 repadmin /replsummary
 
-# Xem trạng thái inbound replication trên DC liên quan.
+# View inbound replication status on the relevant DC.
 repadmin /showrepl DC-HN-01
 
-# Kiểm thử sức khỏe replication với dcdiag.
+# Test replication health with dcdiag.
 dcdiag /test:Replications
 
-# Ví dụ PowerShell Active Directory module khi có sẵn:
+# Active Directory PowerShell module example when available:
 Get-ADReplicationPartnerMetadata -Target "DC-HN-01" -Scope Server
 ~~~
 
-**Đọc kết quả theo forest/domain/site/partition thực tế.** Một báo cáo không có lỗi ở một DC chưa chứng minh mọi DC khác hoặc tất cả ứng dụng đã hội tụ.
+**Interpret results against the actual forest/domain/site/partition.** A clean report on one DC does not prove all other DCs or applications have converged.
 
-### 20.3. Cách tiếp cận OpenLDAP
+### 20.3. OpenLDAP Approach
 
-Có thể kiểm tra trạng thái provider/consumer, kết quả syncrepl, các giá trị theo dõi **contextCSN** nếu hệ thống công bố và log phù hợp.
+Inspect provider/consumer status, syncrepl outcomes, **`contextCSN`** tracking values if exposed, and relevant logs.
 
-Không tự giả định **contextCSN giống USN của AD** hoặc chỉ so một chuỗi timestamp là đủ chứng minh toàn bộ nội dung đã nhất quán. Cần xét quyền đọc, scope, cookie/CSN và cơ chế sản phẩm.
+Do not assume **`contextCSN` behaves like AD's USN** or that comparing a single timestamp string proves full content consistency. Account for read permissions, scope, cookies/CSN, and product mechanisms.
 
-## 21. Quy trình xử lý lỗi nhân bản
+## 21. Replication Failure Response Workflow
 
-### 21.1. Các bước điều tra an toàn
+### 21.1. Safe Investigation Steps
 
-1. **Khoanh vùng:** DC, site, domain, partition, đối tượng và thời gian bắt đầu sai lệch.
-2. **Gắn mức rủi ro:** có liên quan Leaver, quyền admin, credential hoặc dữ liệu nhạy cảm không?
-3. **Kiểm tra nguồn nghiệp vụ:** HRIS/IGA đang yêu cầu trạng thái nào? Có sự kiện Mover/Leaver mới hơn không?
-4. **Đọc trạng thái từng replica liên quan:** xác minh ID đối tượng và giá trị, không so theo email đơn thuần.
-5. **Kiểm replication health:** đối tác, lần thành công gần nhất, mạng, DNS, thời gian, lỗi xác thực và backlog.
-6. **Đánh giá topology/site link:** xác định site bị cô lập hoặc schedule không phù hợp.
-7. **Xác định dạng sự cố:** lag tạm thời, quyền truy cập, conflict, dữ liệu xóa, snapshot/restore lỗi hay lingering object.
-8. **Chọn biện pháp có runbook:** sửa kết nối/cấu hình hoặc khôi phục theo tài liệu sản phẩm; tránh thao tác phá hủy khi chưa rõ nguyên nhân.
-9. **Đọc lại và đối soát:** xác minh trạng thái directory và các hệ thống đích, gồm token/phiên khi có yêu cầu.
-10. **Đóng sự cố với audit:** nguyên nhân, thời điểm phát hiện, hành động, ai duyệt và bằng chứng hội tụ.
+1. **Scope:** DC, site, domain, partition, objects, and when divergence started.
+2. **Assign risk severity:** does it involve a Leaver, admin privileges, credentials, or sensitive data?
+3. **Check business source:** what state does HRIS/IGA demand? Are there newer Mover/Leaver events?
+4. **Read state across relevant replicas:** verify object IDs and values rather than comparing emails alone.
+5. **Check replication health:** partners, last success, network, DNS, time sync, auth errors, and backlog.
+6. **Assess topology/site links:** identify isolated sites or unsuitable schedules.
+7. **Classify the failure:** transient lag, access permissions, conflict, deleted objects, broken snapshot/restore, or lingering objects.
+8. **Select a runbook-backed fix:** fix connectivity/config or recover per vendor docs; avoid destructive commands before confirming root cause.
+9. **Read back and reconcile:** verify directory and target systems, including tokens/sessions where required.
+10. **Close incident with audit:** root cause, detection time, actions, approver, and convergence evidence.
 
-### 21.2. Phân loại lỗi để xử lý
+### 21.2. Classifying Failures for Remediation
 
-| Hiện tượng | Khả năng nguyên nhân | Kiểm tra/điều phối |
+| Symptom | Likely causes | Checks/coordination |
 | --- | --- | --- |
-| DC trong site có user mới, DC khác chưa có | Replication lag hoặc lỗi đối tác | Kiểm trạng thái liên kết và thời gian replication |
-| Không có thay đổi giữa hai site | WAN, site link, lịch, topology | Kiểm site/network, lịch và đối tác |
-| Chỉ một loại object/attribute không như mong đợi | Scope partition, GC/RODC, schema, ACL hoặc mapping | Kiểm thuộc tính/partition và khả năng replica |
-| Xóa đối tượng nhưng site cũ còn | Offline lâu, deletion metadata, lingering object | Điều tra theo runbook, không vội cho phép replication rủi ro |
-| IdP vẫn thấy department cũ dù AD DC đã đúng | Hybrid sync/cache hoặc đọc replica khác | Kiểm đường đồng bộ end-to-end |
-| Sai role dù group đúng ở AD | Mapping, quyền local, token/session cũ | Kiểm RBAC/ABAC và ứng dụng đích |
-| Event Leaver cũ bị đảo bằng Joiner trễ | Lỗi version guard ở provisioning | Chặn task cũ, so trạng thái nguồn hiện hành |
-| Service account không còn owner | Quy trình bàn giao/IGA thiếu | Gắn owner và kiểm credential, không xóa tùy tiện |
+| In-site DC has new user, others do not | Replication lag or partner failure | Check link state and replication timing |
+| No changes cross between two sites | WAN, site link, schedule, topology | Check site/network, schedules, and partners |
+| Only one object/attribute type mismatches | Partition scope, GC/RODC, schema, ACL, or mapping | Check attribute/partition and replica capabilities |
+| Deleted object persists at an old site | Extended offline period, deletion metadata, lingering object | Investigate per runbook; avoid risky replication overrides |
+| IdP sees old department despite updated AD DC | Hybrid sync/cache or reading a different replica | Check end-to-end sync path |
+| Wrong role despite accurate AD group | Mapping, local permissions, stale tokens/sessions | Check RBAC/ABAC and target application |
+| Old Joiner overwrites a Leaver event | Missing version guard in provisioning | Block stale tasks; compare against current source state |
+| Service account lacks owner | Missing handover/IGA process | Assign owner and review credentials; avoid blind deletion |
 
-### 21.3. Không dùng “ép đồng bộ” như thuốc chữa mọi lỗi
+### 21.3. Do Not Treat "Force Sync" as a Cure-All
 
-Một hành động yêu cầu replication ngay có thể hữu ích trong điều kiện thích hợp, nhưng nếu lỗi là **sai nguồn thuộc tính, account linking, cache token hoặc SCIM thất bại**, chạy replication lại sẽ không giải quyết gốc vấn đề. Cần xác minh **đúng lớp bị lỗi** trước khi khắc phục.
+Triggering immediate replication can help under the right conditions, yet if the root cause is **wrong attribute source, account linking, token caches, or SCIM failure**, re-running replication will not fix the underlying bug. Verify the **exact failing layer** before remediating.
 
-## 22. Thiết kế chỉ số và SLA cho IAM
+## 22. Designing IAM Metrics and SLAs
 
-| Chỉ số | Cách hiểu | Ý nghĩa |
+| Metric | How to interpret | Meaning |
 | --- | --- | --- |
-| **Replication success rate** | Tỷ lệ lần nhân bản thành công trong phạm vi giám sát | Độ tin cậy directory |
-| **Replication latency** | Khoảng từ thay đổi gốc tới lúc replica liên quan áp dụng | Nhìn thấy cửa sổ dữ liệu cũ |
-| **Last successful replication age** | Thời gian kể từ lần đối tác đồng bộ thành công | Phát hiện DC/site cô lập |
-| **Backlog size** | Số thay đổi hoặc độ chênh tồn đọng theo công cụ | Nguy cơ hội tụ chậm |
-| **JML provisioning latency** | Từ effectiveAt tới khi account/quyền đích đúng | Ảnh hưởng hoạt động Joiner |
-| **Mover revoke latency** | Từ khi quyền cũ hết hợp lệ tới khi được xác minh đã gỡ | Đo privilege creep |
-| **Leaver access revocation latency** | Từ thời điểm Leaver có hiệu lực tới bằng chứng chặn truy cập | Đo quyền tồn dư |
-| **Inconsistent replica count** | Số replica nằm ngoài trạng thái mong muốn trong scope | Điểm mù dữ liệu |
-| **Account-linking exceptions** | Account chưa nối hoặc nối mơ hồ | Nguy cơ sai chủ thể |
-| **Unresolved replication incidents** | Sự cố quá hạn remediation | Tích tụ rủi ro vận hành |
-| **Stale authorization evidence** | Số quyết định quyền dùng claim/phiên quá cũ | Khoảng trống giữa directory và ứng dụng |
-| **Workload owner coverage** | Tỷ lệ service identity có owner hợp lệ | Giảm principal mồ côi |
+| **Replication success rate** | Proportion of successful sync cycles in monitored scope | Directory reliability |
+| **Replication latency** | Interval from originating change to application on relevant replicas | Exposes stale-data window |
+| **Last successful replication age** | Elapsed time since last successful partner sync | Detects isolated DCs/sites |
+| **Backlog size** | Pending changes or delta backlog per tools | Risk of slow convergence |
+| **JML provisioning latency** | From `effectiveAt` until target account/rights match | Impacts Joiner readiness |
+| **Mover revoke latency** | From when old rights lose validity until verified removed | Measures privilege creep |
+| **Leaver access revocation latency** | From Leaver effective time until evidence of blocked access | Measures residual access |
+| **Inconsistent replica count** | Replicas outside desired state within scope | Data blind spots |
+| **Account-linking exceptions** | Unlinked or ambiguously linked accounts | Risk of wrong subject |
+| **Unresolved replication incidents** | Incidents past remediation SLA | Accumulating operational risk |
+| **Stale authorization evidence** | Access decisions relying on overly stale claims/sessions | Gap between directory and apps |
+| **Workload owner coverage** | Proportion of service identities with valid owners | Reduces orphaned principals |
 
-**Không đặt một con số SLA chung cho mọi thành phần** rồi cho rằng đó là đặc tính mặc định của AD/LDAP. Mỗi tổ chức cần xác định tiêu chí theo **site, loại thay đổi, mức nhạy cảm và đường truy cập cuối cùng**.
+**Never set one universal SLA number across all components** and assume AD/LDAP guarantees it natively. Define targets by **site, change type, sensitivity, and final access path**.
 
-Ví dụ: yêu cầu chuẩn bị user cho Joiner có thể cho phép thời gian hội tụ lâu hơn so với thu hồi quyền admin production trong tình huống khẩn cấp. Một hệ thống yêu cầu revoke tức thời phải có **kiểm soát tại điểm thực thi**, không chỉ dựa vào eventual consistency.
+For example, staging a Joiner user may allow longer convergence than revoking production admin access in an urgent incident. Systems requiring near-instant revocation must enforce **checks at the enforcement point**, rather than relying solely on eventual consistency.
 
-## 23. Tình huống tổng hợp: Joiner, Mover và Leaver qua hai site
+## 23. Comprehensive Scenario: Joiner, Mover, and Leaver Across Two Sites
 
-Giả sử doanh nghiệp có DC-A ở site Hà Nội và DC-B ở site TP.HCM, một IdP tích hợp directory và một SaaS có SCIM provisioning.
+Suppose an enterprise operates DC-A in Hanoi and DC-B in Ho Chi Minh City, a directory-integrated IdP, and a SaaS app with SCIM provisioning.
 
-### 23.1. Joiner – ngày đầu đi làm
+### 23.1. Joiner – First Day of Work
 
-Nhân viên **Lan** bắt đầu ngày 01/12/2026.
+Employee **Lan** starts on Dec 1, 2026.
 
-- HRIS xác nhận nguồn, ngày hiệu lực, bộ phận Finance và manager.
-- IAM tạo account ở DC-A, gán nhóm FinanceReaders.
-- DC-B chưa nhận thay đổi vì WAN bị gián đoạn trong thời gian ngắn.
-- Người dùng ở TP.HCM thử đăng nhập ứng dụng đang truy vấn DC-B và gặp lỗi chưa thấy user.
-- Đội vận hành kiểm tra replication thay vì tạo thêm một account Lan mới.
-- Sau khi DC-B hội tụ, IdP và ứng dụng nhận dữ liệu phù hợp; reconciliation xác minh đúng account/quyền.
+- HRIS confirms source, effective date, Finance department, and manager.
+- IAM creates the account on DC-A and assigns the `FinanceReaders` group.
+- DC-B has not received the change due to a brief WAN disruption.
+- In HCMC, the user tries signing into an app querying DC-B and gets a user-not-found error.
+- Operations checks replication instead of creating a second account for Lan.
+- Once DC-B converges, the IdP and app receive proper data; reconciliation verifies accurate account/rights.
 
-**Kết luận:** tạo account ở DC-A thành công chưa đồng nghĩa mọi điểm truy vấn đã có user.
+**Conclusion:** creating an account successfully on DC-A does not mean every query point already sees the user.
 
-### 23.2. Mover – chuyển sang Operations
+### 23.2. Mover – Transferring to Operations
 
-Ba tháng sau, Lan chuyển Finance sang Operations:
+Three months later, Lan transfers from Finance to Operations:
 
-- IAM gỡ FinanceReaders, thêm OperationsReaders trên directory.
-- Một site nhận cập nhật muộn; IdP vẫn giữ claim Finance trong phiên cũ.
-- SaaS còn role FinanceReportRead dù claim directory hiện hành đã đổi.
-- Reconciliation phát hiện **EXTRA_ACCESS** ở SaaS và tiếp tục yêu cầu thu hồi.
-- Đối với dữ liệu nhạy cảm, API kiểm tra quyền hiện hành thay vì chỉ tin token cũ.
+- IAM removes `FinanceReaders` and adds `OperationsReaders` in the directory.
+- One site receives the update late; the IdP retains Finance claims in an existing session.
+- SaaS still holds `FinanceReportRead` despite current directory claims changing.
+- Reconciliation flags `EXTRA_ACCESS` in SaaS and triggers revocation.
+- For sensitive data, APIs verify live permissions rather than trusting stale tokens alone.
 
-**Kết luận:** nhân bản group và thay đổi token/role ứng dụng là các bước riêng. Step-up, nếu có, chỉ bổ sung bảo đảm xác thực; **không thay thế gỡ quyền**.
+**Conclusion:** group replication and updating app tokens/roles are separate steps. Step-up auth, if present, only increases authentication assurance; **it never substitutes for revoking permissions**.
 
-### 23.3. Leaver – nghỉ việc
+### 23.3. Leaver – Departure
 
-Lan nghỉ lúc 18:00 theo HRIS:
+Lan leaves at 18:00 per HRIS:
 
-- IAM yêu cầu disable account tại writable DC và đồng thời deprovision SaaS.
-- DC-B đang lỗi replication nên vẫn thấy trạng thái trước 18:00.
-- Quy trình offboarding khẩn cấp chặn phiên IdP/SaaS theo khả năng, thu hồi role nhạy cảm tại ứng dụng và tạo exception cho DC-B.
-- Sau sửa kết nối, DC-B nhận thay đổi; đội vận hành đọc lại trạng thái và so với desired state.
-- Audit ghi rõ **requestedAt, appliedAt, verifiedAt**, đường truy cập đã chặn và ngoại lệ nào đã đóng.
+- IAM issues account disable on a writable DC while simultaneously deprovisioning SaaS.
+- DC-B has a replication error and still reflects pre-18:00 state.
+- Emergency offboarding blocks IdP/SaaS sessions where supported, revokes sensitive app roles, and opens an exception for DC-B.
+- After connectivity recovers, DC-B receives the change; operations reads back state and compares against desired state.
+- Audits record **requestedAt, appliedAt, verifiedAt**, blocked paths, and closed exceptions.
 
-**Kết luận:** nếu chỉ nhìn log “disable user thành công trên DC-A”, tổ chức chưa đủ cơ sở chứng minh Leaver hoàn tất.
+**Conclusion:** looking solely at a "disable user succeeded on DC-A" log does not suffice to prove Leaver completion.
 
-## 24. Checklist triển khai directory replication
+## 24. Directory Replication Implementation Checklist
 
-| Câu hỏi | Bằng chứng mong đợi |
+| Question | Expected evidence |
 | --- | --- |
-| Đã xác định domain, DC, site, partition trong scope? | Topology và danh mục DC được quản lý |
-| Có phân biệt AD DS replication, LDAP query và SCIM provisioning? | Sơ đồ các đường dữ liệu và chủ sở hữu |
-| Có hiểu GC/RODC giữ dữ liệu gì? | Partition/attribute/credential caching policy |
-| Có cấu hình site link, lịch và khả năng WAN phù hợp? | Health và latency theo site |
-| Có theo dõi USN/invocation ID/metadata theo ngữ cảnh đúng? | Báo cáo replication, không so USN thô giữa DC |
-| Có giám sát tombstone và DC offline quá lâu? | Cảnh báo, runbook lingering object |
-| Có quy trình backup/restore phù hợp AD DS? | Backup đã được thử, runbook được phê duyệt |
-| Connector có quyền tối thiểu để đọc/ghi directory? | Role/ACL, inventory và audit |
-| Có bảo vệ các quyền replication đặc quyền? | Review quyền, giám sát, credential security |
-| Có đồng bộ source-of-truth cho từng thuộc tính? | HRIS/IGA ownership và conflict handling |
-| Có đo độ trễ từ HRIS tới từng replica quan trọng? | EffectiveAt, appliedAt, verifiedAt |
-| Có kiểm tra account linking bằng ID bền vững? | identityId, objectGUID/SID theo scope, target IDs |
-| Joiner có tránh tạo account trùng khi lag? | Retry/idempotency và xác minh danh tính |
-| Mover có gỡ nhóm/role cũ trên mọi đích cần thiết? | Desired vs observed, reconciliation |
-| Leaver có chặn token/phiên độc lập directory? | Session controls, SCIM/API và audit |
-| Có kiểm tra GC, token cache và SSO khi truy cập nhạy cảm? | Policy kiểm quyền hiện hành phù hợp |
-| Có quản lý service account/gMSA và owner? | Inventory, quyền và credential lifecycle |
-| Có báo cáo UNKNOWN khi replica/connector không đọc được? | Completeness flag, exception có owner |
-| Có test WAN outage và DC restore? | Kế hoạch sự cố và kết quả kiểm thử |
-| Có KPI cho latency, failure, backlog và quyền tồn dư? | Dashboard theo rủi ro và site |
+| Are in-scope domains, DCs, sites, and partitions identified? | Managed topology and DC inventory |
+| Are AD DS replication, LDAP queries, and SCIM provisioning distinguished? | Data flow diagrams and owners |
+| Is GC/RODC data scope understood? | Partition/attribute/credential caching policies |
+| Are site links, schedules, and WAN capacity configured appropriately? | Per-site health and latency |
+| Are USN/invocation ID/metadata tracked in proper context? | Replication reports without raw cross-DC USN comparisons |
+| Are tombstones and long-offline DCs monitored? | Alerts and lingering-object runbooks |
+| Are AD DS-supported backup/restore workflows in place? | Tested backups and approved runbooks |
+| Do connectors use least privilege to read/write the directory? | Roles/ACLs, inventory, and audits |
+| Are privileged replication permissions protected? | Access reviews, monitoring, credential security |
+| Is source-of-truth synchronized per attribute? | HRIS/IGA ownership and conflict handling |
+| Is latency measured from HRIS to each critical replica? | `EffectiveAt`, `appliedAt`, `verifiedAt` |
+| Is account linking verified via persistent IDs? | `identityId`, scoped `objectGUID`/`SID`, target IDs |
+| Does Joiner avoid duplicate accounts during lag? | Idempotent retries and identity verification |
+| Does Mover remove old groups/roles across all necessary targets? | Desired vs. observed, reconciliation |
+| Does Leaver block tokens/sessions independent of the directory? | Session controls, SCIM/APIs, and audits |
+| Are GC, token caches, and SSO checked for sensitive access? | Appropriate live permission check policies |
+| Are service accounts/gMSAs and owners governed? | Inventory, permissions, and credential lifecycles |
+| Are unreadable replicas/connectors reported as `UNKNOWN`? | Completeness flags and owned exceptions |
+| Have WAN outages and DC restores been tested? | Incident plans and test results |
+| Are KPIs tracked for latency, failures, backlogs, and residual access? | Risk- and site-based dashboards |
 
-## 25. Những nhầm lẫn thường gặp
+## 25. Common Misconceptions
 
-1. **“LDAP có sẵn một thuật toán replication chung.”** LDAP là giao thức truy cập; cơ chế nhân bản do sản phẩm định nghĩa.
-2. **“Ghi vào một DC nghĩa là mọi DC đã cập nhật.”** Replication có thể trễ hoặc thất bại.
-3. **“USN lớn hơn nghĩa là DC mới hơn.”** USN có ý nghĩa trong ngữ cảnh DC/database, không phải số toàn cục.
-4. **“Multi-master có nghĩa mọi thuộc tính/operation đều ghi ở mọi DC.”** Cần xét FSMO, schema, partition và quyền.
-5. **“Global Catalog giữ mọi thuộc tính của mọi domain.”** GC chứa một phần thông tin của các domain khác theo mô hình AD.
-6. **“RODC có thể ghi mọi thay đổi user như writable DC.”** RODC là mô hình chỉ đọc với quy tắc replication riêng.
-7. **“Đã xóa user ở một DC thì không thể còn đối tượng ở DC cũ.”** Cần xử lý deletion metadata và lingering object.
-8. **“Replication là backup.”** Thao tác xóa/cấu hình sai cũng được nhân bản.
-9. **“AD replication hoàn tất thì SaaS đã disable.”** SCIM/API và local account có pipeline riêng.
-10. **“IdP bị disable là mọi phiên OIDC/Kerberos tự chấm dứt.”** Session và ticket/token có vòng đời khác.
-11. **“Group đã gỡ nghĩa là không còn quyền hiệu lực.”** Token cũ hoặc role cục bộ có thể còn.
-12. **“Ép đồng bộ là chữa mọi lỗi IAM.”** Sai nguồn, mapping, JIT account hoặc cache cần cách khác.
-13. **“Không thấy account từ một replica là account đã bị xóa.”** Có thể lag, sai partition, GC partial hoặc lỗi truy vấn.
-14. **“Replication tự biết thay đổi HRIS nào đúng.”** Conflict resolution kỹ thuật không thay thế source of truth nghiệp vụ.
-15. **“Service account phải Leaver cùng lúc owner.”** Workload có vòng đời riêng; owner transfer và revoke quyền người cũ là trọng tâm.
+1. **"LDAP includes a single built-in replication algorithm."** LDAP is an access protocol; replication mechanisms are product-defined.
+2. **"Writing to one DC means every DC updated."** Replication can lag or fail.
+3. **"A higher USN means a newer DC."** USN only has meaning within a DC/database context, not as a global counter.
+4. **"Multi-master means any attribute/operation can be written on any DC."** Account for FSMO, schemas, partitions, and permissions.
+5. **"The Global Catalog stores every attribute of every domain."** GC stores a partial set of attributes for other domains per AD design.
+6. **"An RODC can write all user changes like a writable DC."** RODCs follow a read-only model with specific replication rules.
+7. **"Deleting a user on one DC means it cannot remain on an old DC."** Deletion metadata and lingering objects must be managed.
+8. **"Replication is backup."** Erroneous deletions and bad configs also replicate.
+9. **"Completed AD replication means SaaS is disabled."** SCIM/APIs and local accounts have separate pipelines.
+10. **"Disabling at the IdP automatically terminates all OIDC/Kerberos sessions."** Sessions and tickets/tokens have distinct lifecycles.
+11. **"Removing a group means no effective permissions remain."** Old tokens or local roles may persist.
+12. **"Forcing sync fixes every IAM error."** Wrong sources, mappings, JIT accounts, or caches require different fixes.
+13. **"Not seeing an account on one replica means it was deleted."** Could be lag, wrong partition, partial GC, or query failure.
+14. **"Replication knows which HRIS update is correct."** Technical conflict resolution never replaces business source of truth.
+15. **"A service account must become a Leaver along with its owner."** Workloads have their own lifecycles; focus on owner transfer and revoking the former owner's access.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-1. Directory replication giải quyết nhu cầu gì và vì sao nó không đồng nghĩa LDAP search hoặc backup?
-2. Phân biệt AD DC writable, Global Catalog và Read-Only Domain Controller.
-3. Domain naming context, Configuration và Schema partition khác nhau thế nào?
-4. Intra-site và inter-site replication có thể tạo độ trễ khác nhau vì sao?
-5. Tại sao không so hai USN của hai DC để quyết định bản sao nào mới hơn?
-6. Invocation ID, high-watermark và up-to-dateness vector giúp quản lý điều gì?
-7. Trong multi-master, việc hai DC sửa cùng department dẫn đến rủi ro nào cho IAM?
-8. Vì sao conflict resolution không bảo đảm thuộc tính cuối cùng là giá trị HRIS có thẩm quyền?
-9. Tombstone/deletion metadata dùng để giải quyết vấn đề gì? Lingering object thường xuất hiện trong bối cảnh nào?
-10. OpenLDAP syncrepl khác gì với việc gán một cơ chế replication chung cho mọi hệ LDAP?
-11. Tại sao người dùng mới có thể đăng nhập lỗi ở DC-B khi account đã được tạo ở DC-A?
-12. Khi Mover gỡ nhóm Support ở một DC, còn những lớp nào cần xác minh trước khi kết luận đã thu hồi quyền?
-13. Vì sao Leaver cần SCIM/API, thu hồi phiên và kiểm tra ứng dụng, không chỉ disable user trong directory?
-14. Nếu hybrid sync đọc DC chưa hội tụ, cloud IdP hoặc SaaS có thể chịu tác động gì?
-15. Một người là owner của gMSA và nghỉ việc. Những bước nào giảm rủi ro mà không làm gián đoạn workload?
-16. Khi thấy replica lỗi, tại sao không tự restore snapshot tùy tiện?
-17. Những chỉ số nào đo được độ trễ directory và quyền truy cập tồn dư end-to-end?
-18. Nếu AD replication đã ổn nhưng SaaS vẫn giữ role cũ, nên điều tra ở tầng nào?
+1. What need does directory replication address, and why is it not synonymous with LDAP search or backup?
+2. Distinguish writable AD DCs, Global Catalogs, and Read-Only Domain Controllers.
+3. How do Domain naming contexts, Configuration, and Schema partitions differ?
+4. Why can intra-site and inter-site replication exhibit different latencies?
+5. Why should you not compare USNs across two DCs to decide which replica is fresher?
+6. What do Invocation ID, high-watermark, and up-to-dateness vectors help manage?
+7. In multi-master setups, what IAM risk arises when two DCs edit the same department?
+8. Why does conflict resolution not guarantee the final attribute matches the authoritative HRIS value?
+9. What problem do tombstones/deletion metadata solve, and when do lingering objects typically appear?
+10. How does OpenLDAP syncrepl differ from assuming a universal replication mechanism across all LDAP systems?
+11. Why might a new user fail to log into DC-B after their account was created on DC-A?
+12. When Mover removes a Support group on one DC, which additional layers need verification before concluding access is revoked?
+13. Why does Leaver require SCIM/APIs, session revocation, and app checks rather than just disabling the directory user?
+14. If hybrid sync reads an unconverged DC, how can cloud IdP or SaaS apps be impacted?
+15. A gMSA owner leaves the company. What steps reduce risk without disrupting the workload?
+16. When a replica appears broken, why should you not arbitrarily restore a snapshot?
+17. Which metrics measure end-to-end directory latency and residual access?
+18. If AD replication is healthy yet SaaS still holds old roles, which layer should be investigated?
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**Directory replication** là cơ chế nhân bản **đối tượng, thuộc tính và thay đổi** giữa các bản sao của một dịch vụ thư mục để tăng khả năng sẵn sàng và phục vụ truy vấn phân tán. Trong **AD DS**, việc hiểu **DC, domain/site/partition, topology, USN, invocation ID, metadata và deletion lifecycle** giúp chẩn đoán sự không nhất quán; trong **OpenLDAP**, cần hiểu mô hình **syncrepl** và cấu hình provider/consumer riêng. **LDAP không tự đồng nghĩa một giao thức replication duy nhất**.
+**Directory replication** replicates **objects, attributes, and changes** across replicas of a directory service to improve availability and serve distributed lookups. In **AD DS**, understanding **DCs, domains/sites/partitions, topology, USNs, invocation IDs, metadata, and deletion lifecycles** enables diagnosing inconsistencies; in **OpenLDAP**, understand **syncrepl** and dedicated provider/consumer configs. **LDAP does not imply a single replication protocol.**
 
-Đối với IAM **Joiner–Mover–Leaver**, replication chỉ là một lớp trong luồng cập nhật. **HRIS/IGA** xác định danh tính và trạng thái nghiệp vụ, **directory** lưu bản sao dữ liệu, **IdP/SSO** phục vụ xác thực, **SCIM/API** quản lý account ứng dụng, **RBAC/ABAC** quyết định quyền và **reconciliation/audit** chứng minh quyền đã được cấp/đổi/thu hồi. Vì dữ liệu có thể nhất thời khác nhau và phiên/token có vòng đời riêng, **một thao tác thành công trên một DC không chứng minh mọi đường truy cập đã bị chặn**. Thiết kế an toàn phải giám sát hội tụ, xử lý ngoại lệ, bảo vệ quyền replication đặc quyền và xác minh quyền thực tế để giảm **tài khoản mồ côi, privilege creep và quyền truy cập tồn dư**.
+For IAM **Joiner–Mover–Leaver**, replication is just one layer in the update flow. **HRIS/IGA** establishes identities and business states, the **directory** holds a copy of data, **IdP/SSO** handles authentication, **SCIM/APIs** manage app accounts, **RBAC/ABAC** govern permissions, and **reconciliation/audits** prove permissions were granted, updated, or revoked. Because data can temporarily diverge and sessions/tokens have independent lifecycles, **a successful write on one DC does not prove all access paths are blocked**. Safe designs monitor convergence, handle exceptions, protect privileged replication rights, and verify actual permissions to curb **orphaned accounts, privilege creep, and residual access**.

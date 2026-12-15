@@ -1,440 +1,440 @@
-# Tài khoản quản trị bị chiếm và cô lập quyền truy cập
+# Compromised Admin Account and Access Isolation
 
-## 1. Mục tiêu ứng phó
+## 1. Response Objectives
 
-Tài khoản quản trị Keycloak bị chiếm có thể ảnh hưởng vượt xa một lần đăng nhập. Tùy quyền thực tế, kẻ tấn công có thể sửa client, thay authentication flow, đặt lại credentials, cấp quyền cho tài khoản khác, tạo service account hoặc thay đổi nguồn danh tính được tin cậy. Vì vậy, đổi mật khẩu tài khoản bị nghi ngờ chỉ là một phần của ứng phó.
+A compromised Keycloak admin account can impact far more than a single login. Depending on effective permissions, an attacker can modify clients, alter authentication flows, reset credentials, grant privileges to other accounts, create service accounts, or change trusted identity sources. Therefore, simply changing the suspected account's password is only one part of the response.
 
-Mục tiêu của bài học là xây dựng cách cô lập quyền truy cập, giành lại quyền quản trị đáng tin cậy, đánh giá phạm vi và phục hồi có kiểm chứng. Nội dung áp dụng cho Keycloak như một nền tảng quản lý danh tính chung, không phụ thuộc ngôn ngữ hay framework ứng dụng.
+The objective of this lesson is to establish an approach for isolating access, regaining trustworthy administrative control, assessing scope, and performing verifiable recovery. The content applies to Keycloak as a general identity management platform, independent of application programming languages or frameworks.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân loại tài khoản quản trị và phạm vi realm chịu ảnh hưởng.
-- Cô lập đường quản trị mà vẫn có kênh xử lý sự cố đáng tin cậy.
-- Phân biệt khóa đăng nhập mới, thu hồi quyền, kết thúc phiên và xử lý token đã phát hành.
-- Rà soát các thay đổi duy trì quyền truy cập ngoài tài khoản ban đầu.
-- Lập tiêu chí kiểm chứng trước khi mở lại truy cập quản trị.
+- Classify admin accounts and affected realm scopes.
+- Isolate the administrative path while retaining a trustworthy incident-handling channel.
+- Distinguish between blocking new logins, revoking permissions, terminating sessions, and handling already-issued tokens.
+- Review persistence changes outside the original account.
+- Establish verification criteria before reopening administrative access.
 
-Đây là runbook học thuật cần được điều chỉnh theo phiên bản, topology và quyền vận hành của tổ chức. Các thao tác được mô tả phải thực hiện trong phạm vi hệ thống mình quản lý. Không áp dụng hàng loạt lệnh vào production chỉ từ một dấu hiệu chưa được phân loại.
+This is an academic runbook that must be adapted to the organization's version, topology, and operational permissions. The described operations must be performed strictly within the scope of systems you manage. Do not apply bulk commands to production based solely on an unclassified indicator.
 
-## 2. Nhận diện sự cố và mức độ tin cậy
+## 2. Incident Identification and Confidence Levels
 
-Các dấu hiệu đáng điều tra:
+Indicators worth investigating:
 
-- Đăng nhập quản trị từ thiết bị, vị trí hoặc thời điểm không phù hợp hoạt động đã biết.
-- Tài khoản quản trị mới, service account mới hoặc quyền quản trị được cấp ngoài quy trình.
-- MFA, email hoặc credentials của một quản trị viên bị thay đổi bất ngờ.
-- Client redirect, client authentication, identity provider hoặc flow bị chỉnh sửa không có thay đổi được phê duyệt.
-- Admin events bị tắt, thời gian lưu log bị rút ngắn hoặc lịch sử không còn liên tục.
-- Một quản trị viên không còn đăng nhập được trong khi vẫn có thao tác quản trị phát sinh dưới danh tính đó.
+- Administrative logins from a device, location, or time inconsistent with known activity.
+- A new admin account, new service account, or administrative privileges granted out-of-band.
+- Unexpected changes to an administrator's MFA, email, or credentials.
+- Client redirects, client authentication, identity providers, or flows modified without an approved change.
+- Admin events disabled, log retention shortened, or discontinuous history.
+- An administrator is no longer able to log in while administrative actions continue to originate under that identity.
 
-Một IP lạ hoặc user-agent khác chưa tự chứng minh tài khoản bị chiếm. Cần đối chiếu VPN, proxy, lịch làm việc và thay đổi hợp lệ. Ngược lại, không có cảnh báo đăng nhập lạ cũng không loại trừ việc token hoặc cookie phiên đã bị lấy cắp.
+An unfamiliar IP or different user-agent alone does not prove an account compromise. Cross-check against VPNs, proxies, work schedules, and legitimate changes. Conversely, the absence of anomalous login alerts does not rule out theft of session tokens or cookies.
 
-Phân loại thông tin đang có:
+Classifying available information:
 
-| Mức | Ví dụ | Ý nghĩa vận hành |
+| Level | Example | Operational Meaning |
 | --- | --- | --- |
-| Dấu hiệu chưa xác minh | Đăng nhập từ IP mới | Mở điều tra, kiểm tra bằng chứng và chuẩn bị cô lập |
-| Nghi ngờ có cơ sở | User phủ nhận phiên, có thay đổi quyền không có hồ sơ | Ưu tiên hạn chế đường quản trị và kiểm tra danh tính |
-| Đã xác nhận hành vi trái phép | Cấu hình bị sửa hoặc quyền được cấp bởi phiên không hợp lệ | Cô lập, thu hồi và rà soát phạm vi ngay |
-| Mất tin cậy rộng hơn | Có chứng cứ xâm nhập host, database hoặc hệ thống triển khai | Mở rộng ứng phó ra ngoài tài khoản Keycloak |
+| Unverified indicator | Login from a new IP | Open investigation, verify evidence, and prepare isolation |
+| Credible suspicion | User denies session, undocumented permission changes exist | Prioritize restricting administrative paths and verifying identity |
+| Confirmed unauthorized activity | Configuration modified or permissions granted by an invalid session | Isolate, revoke, and review scope immediately |
+| Broader loss of trust | Evidence of host, database, or deployment system compromise | Expand response beyond Keycloak accounts |
 
-Ghi rõ điều gì đã biết, điều gì là giả thuyết và điều gì chưa kiểm chứng. Thời điểm thấy cảnh báo không nhất thiết là thời điểm bắt đầu bị chiếm.
+Clearly record what is known, what is a hypothesis, and what remains unverified. The time an alert is observed is not necessarily the time the compromise began.
 
-## 3. Xác định đúng phạm vi quyền
+## 3. Accurately Determining Permission Scope
 
-### 3.1. Quản trị viên không phải một loại quyền duy nhất
+### 3.1. Administrators Are Not a Single Permission Type
 
-| Loại chủ thể | Phạm vi cần điều tra |
+| Subject Type | Scope Requiring Investigation |
 | --- | --- |
-| User có `admin` trong master realm | Có thể quản trị mọi realm trên hệ thống theo mô hình quyền của Keycloak |
-| Admin từ master chỉ được cấp một số realm | Các realm và thao tác được cấp thực tế |
-| Realm admin của realm nghiệp vụ | Realm đó và những hệ thống bị ảnh hưởng qua cấu hình/credentials của realm |
-| Admin được ủy quyền hạn chế | Đối tượng và thao tác mà permission/role cho phép |
-| Service account có quyền quản trị | Client credentials, quy trình tự động và các realm được quản trị |
+| User with `admin` in the master realm | Can administer all realms on the system per Keycloak's permission model |
+| Admin from master granted access to only certain realms | The realms and operations actually granted |
+| Realm admin of a business realm | That realm and systems affected via the realm's configuration/credentials |
+| Delegated admin with restricted scope | The objects and operations allowed by the permission/role |
+| Service account with admin permissions | Client credentials, automated workflows, and administered realms |
 
-Keycloak phân biệt superuser ở master realm và quản trị viên theo realm; quyền còn có thể đi qua group và composite role. Không suy phạm vi chỉ từ tên tài khoản hoặc việc nó mở được Admin Console. [Quyền quản trị trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_per_realm_admin_permissions)
+Keycloak distinguishes between superusers in the master realm and per-realm administrators; permissions can also flow through groups and composite roles. Do not infer scope solely from an account name or whether it can open the Admin Console. [Admin permissions in Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_per_realm_admin_permissions)
 
-Tài khoản nằm trong master realm không tự động có mọi quyền. Ngược lại, một tài khoản tên “automation-reader” vẫn có thể nguy hiểm nếu được cấp quyền rộng ngoài tên gọi.
+An account residing in the master realm does not automatically hold all permissions. Conversely, an account named “automation-reader” can still be dangerous if granted broad permissions beyond what its name implies.
 
-### 3.2. Vẽ chuỗi ảnh hưởng
+### 3.2. Mapping the Impact Chain
 
 ```mermaid
 flowchart TD
-    A[Chủ thể quản trị bị chiếm] --> R[Quyền hiệu lực và realm]
-    R --> U[User, group, role và credentials]
-    R --> C[Client, service account và secret]
-    R --> F[Flow, MFA và recovery]
-    R --> I[Identity provider và federation]
-    R --> K[Khóa và cấu hình tin cậy]
-    R --> E[Audit và cấu hình vận hành liên quan]
-    U --> D[Phiên và dữ liệu ở ứng dụng]
+    A[Compromised admin subject] --> R[Effective permissions and realms]
+    R --> U[Users, groups, roles, and credentials]
+    R --> C[Clients, service accounts, and secrets]
+    R --> F[Flows, MFA, and recovery]
+    R --> I[Identity providers and federation]
+    R --> K[Keys and trust configuration]
+    R --> E[Audit and related operational configuration]
+    U --> D[Sessions and data in applications]
     C --> D
     I --> D
     K --> D
 ```
 
-Điều tra cả đối tượng mà chủ thể có thể tác động và những thay đổi đã xảy ra. Có quyền đọc một secret không chứng minh secret đã bị lấy, nhưng nếu không thể loại trừ việc truy cập thì phải đưa nó vào quyết định thay thế credentials theo phạm vi rủi ro.
+Investigate both the objects the subject could affect and the changes that actually occurred. Having read access to a secret does not prove the secret was exfiltrated, but if access cannot be ruled out, it must be included in credential-rotation decisions according to the risk scope.
 
-## 4. Ưu tiên ban đầu: có kênh quản trị sạch
+## 4. Initial Priority: Establish a Clean Admin Channel
 
-Không xử lý bằng chính trình duyệt hoặc máy trạm đang bị nghi lấy cookie/credentials. Dùng thiết bị và kênh truy cập được tin cậy; xác minh danh tính người vận hành qua kênh đã biết.
+Do not respond using the same browser or workstation suspected of having cookies or credentials stolen. Use a trusted device and access channel; verify operator identities through an established out-of-band channel.
 
-Trước khi khóa tài khoản hoặc thu hẹp mạng, xác nhận có ít nhất một đường quản trị phục hồi hợp lệ do nhóm ứng phó kiểm soát. Đường đó có thể là tài khoản khẩn cấp đã chuẩn bị, tài khoản quản trị khác đã được xác minh hoặc quyền truy cập hạ tầng để thực hiện quy trình recovery chính thức.
+Before locking accounts or narrowing network access, confirm there is at least one valid recovery administrative path controlled by the response team. This path may be a prepared emergency account, another verified administrator account, or infrastructure access to execute the official recovery procedure.
 
-Các nguyên tắc:
+Principles:
 
-- Quyền xử lý sự cố phải được giới hạn về người dùng, nguồn mạng và thời gian.
-- Không chia sẻ một access token quản trị qua chat để nhiều người cùng thao tác.
-- Ghi lại chủ thể và mục đích của các thay đổi ứng phó để phân biệt với hành vi tấn công.
-- Hạn chế thay đổi không liên quan trong thời gian điều tra để giảm nhiễu.
-- Không tạo một tài khoản quản trị tạm rồi để tồn tại như quyền thường trực.
+- Incident-handling permissions must be restricted by user, network source, and time.
+- Do not share a single admin access token over chat for multiple people to operate with simultaneously.
+- Record the actor and purpose of response changes to distinguish them from attacker activity.
+- Limit unrelated changes during the investigation to reduce noise.
+- Do not create a temporary admin account and leave it standing as permanent access.
 
-Nếu đang có thao tác phá hoại hoặc mở rộng quyền, ưu tiên ngăn tác động tiếp diễn. Thu thập bằng chứng tối thiểu và bảo toàn nguồn log có thể thực hiện trong khi tổ chức cô lập; không chờ hoàn thành mọi báo cáo mới hạn chế truy cập.
+If destructive actions or privilege escalation are actively occurring, prioritize stopping ongoing impact. Minimal evidence collection and log preservation can be performed while organizing isolation; do not wait for every report to finish before restricting access.
 
-Cách phối hợp phát hiện, ứng phó và phục hồi phải được chuẩn bị từ trước như một phần quản trị rủi ro, không chỉ là một chuỗi thao tác kỹ thuật lúc sự cố xảy ra. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final)
+Coordinating detection, response, and recovery must be prepared in advance as part of risk management, not merely improvised as a sequence of technical steps when an incident occurs. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final)
 
-## 5. Cô lập đường quản trị ở lớp ngoài Keycloak
+## 5. Isolating the Admin Path Outside Keycloak
 
-### 5.1. Chặn đúng bề mặt quản trị
+### 5.1. Blocking the Right Administrative Surface
 
-Nếu có quyền quản trị hạ tầng độc lập, giới hạn đường Admin Console và Admin REST API chỉ còn nguồn xử lý sự cố đã xác minh. Với sự cố liên quan master realm, xem xét cả đường xác thực của realm quản trị theo thiết kế của tổ chức.
+If independent infrastructure administration is available, restrict the Admin Console and Admin REST API paths exclusively to verified incident-response sources. For incidents involving the master realm, also evaluate the authentication path of the management realm according to the organization's design.
 
-Hướng dẫn reverse proxy của Keycloak khuyến nghị chỉ mở nội bộ `/admin/` và, trong mô hình master realm mặc định, giới hạn `/realms/master/` khỏi public internet. Khi có context path, phải tính cả prefix thực tế. [Các đường dẫn công khai và quản trị](https://www.keycloak.org/server/reverseproxy)
+Keycloak's reverse proxy guide recommends exposing `/admin/` internally only and, in the default master realm model, restricting `/realms/master/` from the public internet. When a context path is configured, the actual prefix must be accounted for as well. [Public and administrative paths](https://www.keycloak.org/server/reverseproxy)
 
-Một chính sách cô lập cần kiểm tra:
+Checks for an isolation policy:
 
-| Đường đi | Cần chứng minh |
+| Path | What Must Be Proven |
 | --- | --- |
-| Hostname quản trị riêng | Chỉ nguồn đã cho phép truy cập được |
-| Hostname đăng nhập công khai | Không còn một đường Admin API tương đương bị bỏ sót |
-| Địa chỉ backend trực tiếp | Không thể đi vòng qua proxy/ingress |
-| Các ingress/load balancer khác | Cùng thực thi chính sách cô lập |
-| Context path và rewrite | Không tạo một route thay thế ngoài phạm vi kiểm soát |
-| Nguồn xử lý sự cố | Vẫn có đường quản trị hợp lệ và được giám sát |
+| Dedicated admin hostname | Only authorized sources can reach it |
+| Public login hostname | No equivalent Admin API path has been overlooked |
+| Direct backend address | Cannot bypass the proxy/ingress |
+| Other ingresses/load balancers | Enforce the same isolation policy |
+| Context paths and rewrites | Do not create an uncontrolled alternate route |
+| Incident-response sources | Retain a valid and monitored administrative path |
 
-Chỉ ẩn link tới Admin Console hoặc chặn trang console không chặn được token đang gọi Admin REST API.
+Merely hiding the link to the Admin Console or blocking the console page does not stop a token from calling the Admin REST API.
 
-### 5.2. Hostname quản trị không tự tạo cách ly
+### 5.2. An Admin Hostname Does Not Automatically Enforce Isolation
 
-`hostname-admin` giúp xác định URL quản trị, nhưng không tự ngăn Admin REST API được truy cập qua frontend URL. Hạn chế truy cập cần được thực thi ở proxy/lớp mạng phù hợp. [Giới hạn của hostname-admin](https://www.keycloak.org/server/hostname)
+`hostname-admin` helps define the administrative URL, but does not by itself prevent the Admin REST API from being accessed via the frontend URL. Access restrictions must be enforced at the appropriate proxy/network layer. [Limitations of hostname-admin](https://www.keycloak.org/server/hostname)
 
-Đây là điểm cần kiểm chứng bằng request thực tế từ nguồn được phép và nguồn bị chặn. Không coi việc đổi domain quản trị là bằng chứng đã cô lập.
+This must be verified using real requests from both permitted and blocked sources. Do not treat changing the admin domain as proof of isolation.
 
-### 5.3. Giữ dịch vụ theo phạm vi rủi ro
+### 5.3. Preserving Services According to Risk Scope
 
-Ưu tiên cô lập đường quản trị khi có thể giữ các luồng nghiệp vụ an toàn. Tuy nhiên, nếu attacker vẫn có đường phát hành token hoặc thay đổi cấu hình gây hại, có thể cần hạn chế thêm một realm, client hoặc nhóm dịch vụ.
+Prioritize isolating the administrative path when business flows can be kept safe. However, if the attacker still has a path to issue tokens or make harmful configuration changes, it may be necessary to further restrict a realm, client, or service group.
 
-Ghi rõ lựa chọn và tác động: ai bị yêu cầu đăng nhập lại, tích hợp nào bị dừng, liệu còn token cũ tại API và có đường phục hồi nào. Không tắt toàn bộ hệ thống chỉ vì đó là thao tác dễ làm nhất, cũng không giữ mọi truy cập mở khi chưa kiểm soát được đường quản trị.
+Document the choice and its impact: who will be required to re-authenticate, which integrations will stop, whether old tokens remain valid at APIs, and what recovery path exists. Do not shut down the entire system simply because it is the easiest action, nor leave all access open before the administrative path is under control.
 
-## 6. Thu hồi chủ thể và phương tiện truy cập
+## 6. Revoking Subjects and Access Mechanisms
 
-### 6.1. Bốn hành động khác nhau
+### 6.1. Four Distinct Actions
 
-| Hành động | Mục tiêu | Giới hạn cần nhớ |
+| Action | Objective | Limitation to Remember |
 | --- | --- | --- |
-| Disable tài khoản | Ngăn đăng nhập mới theo trạng thái user | Không phải bằng chứng mọi token/phiên ở mọi dịch vụ đã vô hiệu |
-| Thu hồi quyền quản trị | Loại bỏ khả năng quản trị qua role/permission | Cần xét group, composite và chủ thể khác được cấp quyền |
-| Kết thúc phiên | Ngắt phiên liên quan và khả năng tiếp tục theo thiết kế | Phải xét phiên online, offline và phiên cục bộ ứng dụng |
-| Thay credentials | Loại bí mật hoặc yếu tố đã bị lộ/đăng ký trái phép | Không tự xóa quyền duy trì qua một tài khoản khác |
+| Disable account | Prevent new logins based on user state | Not proof that all tokens/sessions across all services are invalidated |
+| Revoke admin permissions | Remove administrative capability via roles/permissions | Must examine groups, composite roles, and other subjects granted privileges |
+| Terminate sessions | Cut relevant sessions and continuation capability per design | Must account for online sessions, offline access, and local application sessions |
+| Rotate credentials | Eliminate exposed or unauthorized secrets/factors | Does not automatically remove persistent access via another account |
 
-Với tài khoản đã xác nhận bị chiếm, có thể disable và thu hồi quyền theo phạm vi ứng phó, kết thúc phiên và xử lý credentials sau khi có kênh quản trị sạch. Giữ định danh và dữ liệu cần điều tra; xóa user ngay lập tức có thể làm mất quan hệ hoặc khó đối chiếu bằng chứng.
+For an account confirmed to be compromised, you can disable it and revoke permissions within the response scope, terminate sessions, and handle credentials once a clean admin channel is available. Preserve identities and data needed for investigation; deleting the user immediately may destroy relationships or complicate evidence correlation.
 
-### 6.2. Kiểm tra quyền hiệu lực
+### 6.2. Checking Effective Permissions
 
-Rà soát:
+Review:
 
-- Role gán trực tiếp cho user.
-- Role được cấp qua group và group kế thừa.
-- Composite role có chứa quyền quản trị.
-- Permission quản trị được ủy quyền trên user/client/realm cụ thể.
-- Quyền mà attacker vừa cấp cho user hoặc service account khác.
-- Những thay đổi ở nguồn federation hoặc broker làm quyền quay trở lại khi đăng nhập.
+- Roles assigned directly to the user.
+- Roles granted through groups and inherited groups.
+- Composite roles containing administrative permissions.
+- Delegated administrative permissions on specific users/clients/realms.
+- Privileges the attacker recently granted to other users or service accounts.
+- Changes in federation or broker sources that restore permissions upon login.
 
-Chỉ bỏ một direct role mà quyền vẫn đi qua group không đạt mục tiêu. Đổi tên tài khoản cũng không thay đổi quyền của nó.
+Removing only a direct role while permissions continue to flow through a group fails to achieve the goal. Renaming an account does not change its permissions either.
 
-### 6.3. Phiên online, refresh và offline access
+### 6.3. Online Sessions, Refresh, and Offline Access
 
-Dùng khả năng quản lý phiên của đúng phiên bản Keycloak để kết thúc các phiên liên quan, rồi kiểm chứng kết quả. Admin REST API có thao tác user logout; API và giao diện còn có các thao tác đối với consent/offline access theo phạm vi cụ thể. Đối chiếu tên realm, user ID và client ID nội bộ trước khi gọi. [User sessions và consent trong Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html)
+Use the session-management capabilities of your exact Keycloak version to terminate relevant sessions, then verify the result. The Admin REST API provides a user logout operation; the API and UI also offer operations for consents/offline access within specific scopes. Verify the realm name, user ID, and internal client ID before invoking them. [User sessions and consents in the Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html)
 
-Không giả định logout online tự thu hồi mọi offline token. Offline access được thiết kế có vòng đời khác phiên SSO online, vì vậy phải kiểm kê và xử lý riêng nếu chủ thể hoặc client bị ảnh hưởng có khả năng đó.
+Do not assume online logout automatically revokes all offline tokens. Offline access is designed with a lifecycle separate from online SSO sessions, so it must be inventoried and handled separately if the affected subject or client has that capability.
 
-Kiểm tra sau thu hồi:
-
-```text
-Đăng nhập mới bằng tài khoản bị cô lập -> bị từ chối
-Refresh dựa vào phiên bị thu hồi -> không tiếp tục cấp quyền ngoài dự kiến
-Offline access thuộc phạm vi -> đã bị xử lý và kiểm chứng riêng
-Admin API từ nguồn bị chặn -> không thể tiếp cận theo chính sách cô lập
-```
-
-Không dùng token bị lấy cắp thật trong một công cụ bên ngoài để kiểm tra. Khi cần xác minh hành vi thu hồi, dùng phương pháp kiểm thử nội bộ được kiểm soát và tránh đưa credentials vào log.
-
-### 6.4. Access token đã phát hành
-
-Resource server xác minh JWT cục bộ có thể còn chấp nhận token đã phát hành tới khi hết hạn nếu không có cơ chế trạng thái/thu hồi bổ sung. Hành vi tại Admin API của Keycloak và tại một API nghiệp vụ không nhất thiết giống nhau.
-
-Với not-before/revocation policy, phải xác định thành phần nào thực sự thực thi. Không mặc định một thư viện JWT bất kỳ sẽ biết mốc thu hồi mới chỉ vì Keycloak đã cập nhật chính sách. Nếu cần chặn nhanh, có thể cần biện pháp tại gateway/resource server hoặc cơ chế kiểm tra trạng thái đã được thiết kế.
-
-Trong khi chưa chứng minh các token cũ đã hết tác dụng, giữ lớp cô lập bên ngoài đối với bề mặt quản trị. Đây là lý do đổi mật khẩu rồi mở lại Admin API ngay là kết luận quá sớm.
-
-## 7. Khôi phục và thay credentials một cách đáng tin cậy
-
-### 7.1. Đừng chỉ đổi mật khẩu
-
-Xem những yếu tố attacker có thể đã kiểm soát:
-
-| Thành phần | Điều cần rà soát |
-| --- | --- |
-| Mật khẩu quản trị | Đã lộ, bị reset hay bị tái sử dụng ở nơi khác? |
-| OTP/WebAuthn/passkey | Có credential mới không thuộc chủ tài khoản? |
-| Recovery codes | Có khả năng bị đọc, tái tạo hoặc sử dụng trái phép? |
-| Email/recovery path | Địa chỉ có bị đổi hoặc tài khoản email có bị chiếm? |
-| Federated identity link | Có liên kết ngoài dự kiến tới IdP khác? |
-| Phiên máy trạm | Cookie/token có thể tiếp tục bị lấy sau khi reset? |
-
-Xác minh chủ tài khoản qua kênh tin cậy rồi đăng ký lại các yếu tố cần thiết. Không gửi credentials mới qua email hoặc máy trạm vẫn đang bị nghi ngờ bị kiểm soát.
-
-Nếu nguồn danh tính nằm ở LDAP hoặc IdP khác, phối hợp xử lý ở nguồn có thẩm quyền. Reset một giá trị cục bộ trong Keycloak không tự sửa tài khoản nguồn hoặc phiên ở IdP bên ngoài.
-
-### 7.2. Service account và automation
-
-Nếu bị chiếm là service account, tập trung vào client credentials, khóa, grant được cho phép, role và pipeline sử dụng nó. Service account không được bảo vệ bằng việc buộc một người dùng nhập OTP ở Browser flow.
-
-Nếu client secret hoặc private key có khả năng bị lộ, thay thế theo quy trình triển khai phù hợp, xác nhận mọi instance đã nạp credentials mới và loại bỏ credentials cũ theo chính sách. Trong thời gian chuyển tiếp, quyền quản trị của client phải được giới hạn hoặc client bị vô hiệu hóa nếu cần ngăn tác động tiếp diễn.
-
-Không chỉ regenerate secret rồi giữ nguyên một pipeline có thể tiếp tục làm lộ secret mới. Kiểm tra kho secrets, CI/CD, máy chạy tác vụ và quyền đọc credentials.
-
-### 7.3. Recovery khi không còn admin hợp lệ
-
-Keycloak có quy trình bootstrap/recovery tạo user hoặc service account quản trị tạm. Việc dùng lệnh recovery phải tuân thủ điều kiện của đúng phiên bản, cấu hình database và trạng thái các node; đây không phải cách tạo thêm admin trong khi bỏ qua mọi bước vận hành. [Bootstrap và recovery admin chính thức](https://www.keycloak.org/server/bootstrap-admin-recovery)
-
-Một trình tự kiểm soát cần có:
-
-1. Xác minh quyền hạ tầng và máy thực thi là đáng tin cậy.
-2. Bảo toàn dữ liệu/log liên quan và xác định ảnh hưởng của cửa sổ bảo trì.
-3. Thực hiện recovery theo tài liệu phiên bản, bao gồm yêu cầu dừng các node khi dùng công cụ yêu cầu thao tác offline.
-4. Tạo lại đường quản trị an toàn với quyền cần thiết và MFA/chính sách phù hợp.
-5. Xóa thủ công tài khoản/service account tạm sau khi đã khôi phục quyền quản trị bền vững.
-6. Kiểm tra không còn bootstrap credentials hoặc secret tạm trong cấu hình triển khai.
-
-Không sửa trực tiếp bảng cơ sở dữ liệu để tự gán quyền theo một đoạn hướng dẫn không phù hợp phiên bản. Nó có thể làm mất tính nhất quán, bỏ sót cấu trúc liên quan và khó đối chiếu audit.
-
-## 8. Bảo toàn bằng chứng và dựng timeline
-
-### 8.1. Những nguồn cần giữ
-
-| Nguồn | Câu hỏi có thể hỗ trợ |
-| --- | --- |
-| User events | Đăng nhập, lỗi, thay đổi credentials và hành vi phiên nào được ghi? |
-| Admin events | Tài nguyên nào được tạo/sửa/xóa, bởi chủ thể nào? |
-| Reverse proxy/ingress | Request từ đâu, tới path nào, lúc nào? |
-| Hệ thống quan sát độc lập | Log có tiếp tục sau khi audit nội bộ bị thay đổi không? |
-| Cấu hình/backup đã biết tốt | Những khác biệt nào xuất hiện trong thời gian nghi ngờ? |
-| CI/CD, secret manager và hạ tầng | Có truy cập hoặc thay đổi ngoài Keycloak không? |
-| Ứng dụng sử dụng danh tính | Có phiên, quyền hoặc thao tác nghiệp vụ bất thường không? |
-
-Admin events ghi nhận thao tác quản trị qua Admin Console/REST khi tính năng audit được cấu hình. Include representation có thể thêm nội dung tài nguyên vào sự kiện; cần bảo vệ dữ liệu đó và không tự bật thu thập rộng mà chưa xét thông tin nhạy cảm. [Auditing admin events](https://www.keycloak.org/docs/latest/server_admin/index.html#_admin_events)
-
-Nếu attacker có quyền quản trị audit, log trong Keycloak không nên là nguồn duy nhất được tin cậy. Việc không tìm thấy sự kiện có thể do chưa bật lưu, hết retention hoặc log bị ảnh hưởng; nó không chứng minh không có thay đổi.
-
-### 8.2. Bảo quản có nguồn gốc
-
-Bản thu thập cần có thời điểm, timezone, nguồn, người thực hiện và dấu kiểm tra tính toàn vẹn theo quy trình của tổ chức. Giữ bản gốc ở nơi được kiểm soát truy cập; phân tích trên bản làm việc. Backup/export có thể chứa secrets và dữ liệu cá nhân nên cần bảo vệ tương xứng.
-
-Không xóa log hoặc khôi phục ghi đè trước khi xác định dữ liệu nào cần giữ, trừ khi ngăn tác động đang xảy ra đòi hỏi hành động khẩn cấp. Khi phải hành động trước, ghi lại quyết định và khoảng bằng chứng bị hạn chế.
-
-### 8.3. Timeline phải có nhiều mốc
+Post-revocation verification:
 
 ```text
-T_last_good: mốc cấu hình/hoạt động cuối đã biết tốt
-T_first_suspicious: dấu hiệu sớm nhất đang điều tra
-T_first_confirmed: hành vi trái phép sớm nhất đã xác nhận
-T_containment: lớp cô lập bắt đầu có hiệu lực
-T_revocation: các thu hồi quan trọng được thực hiện
-T_validation: kiểm thử chứng minh đường cũ bị chặn
-T_recovery: mở lại truy cập theo giai đoạn
+New login with the isolated account -> rejected
+Refresh relying on the revoked session -> does not continue granting unexpected access
+Offline access in scope -> handled and verified separately
+Admin API from blocked sources -> unreachable under the isolation policy
 ```
 
-Không gộp `T_first_suspicious` và `T_first_confirmed` nếu chứng cứ khác mức tin cậy. Kiểm tra độ lệch đồng hồ giữa nguồn log trước khi xếp thứ tự các thao tác sát nhau.
+Do not test using real stolen tokens in an external tool. When revocation behavior must be verified, use controlled internal testing methods and avoid putting credentials into logs.
 
-## 9. Tìm các đường duy trì quyền truy cập
+### 6.4. Already-Issued Access Tokens
 
-Sau khi chủ thể ban đầu bị cô lập, so sánh cấu hình hiện tại với baseline đáng tin cậy. Không chỉ tìm tài khoản được tạo sau cảnh báo; attacker có thể sửa một đối tượng đã tồn tại.
+Resource servers performing local JWT verification may continue accepting already-issued tokens until expiration unless an additional state/revocation check exists. Behavior at the Keycloak Admin API and at a business API is not necessarily identical.
 
-### 9.1. Danh tính và quyền
+For not-before/revocation policies, identify which component actually enforces them. Do not assume an arbitrary JWT library will become aware of a new revocation cutoff just because Keycloak updated its policy. If rapid blocking is required, measures at the gateway/resource server or a designed state-checking mechanism may be necessary.
 
-- User mới, user được bật lại hoặc credentials bị thay.
-- Group được gắn admin role hoặc user được thêm vào group đó.
-- Composite role bị mở rộng.
-- Service account được cấp quyền quản trị.
-- Quyền quản trị hạn chế bị nới rộng hoặc gán cho chủ thể khác.
-- Hành vi impersonation và những tài khoản đích liên quan nếu có.
+Until old tokens are proven ineffective, maintain the external isolation layer on the administrative surface. This is why changing a password and immediately reopening the Admin API is a premature conclusion.
 
-### 9.2. Client và token issuance
+## 7. Restoring and Rotating Credentials Trustworthily
 
-- Redirect URI, Web Origins hoặc post-logout redirect bị mở rộng.
-- Client authentication hoặc grant bị thay đổi.
-- Client secret, khóa xác thực client hoặc cấu hình service account được thêm/thay.
-- Client scope, protocol mapper và role scope mapping bị sửa.
-- Client dùng cho tự động hóa quản trị không có chủ sở hữu rõ ràng.
+### 7.1. Do Not Only Change the Password
 
-Một client cũ với secret mới và quyền lớn có thể tạo ra đường truy cập lâu dài mà không cần tài khoản quản trị ban đầu.
+Examine the factors the attacker may have controlled:
 
-### 9.3. Flow, MFA và recovery
-
-- Flow binding hoặc override của client bị đổi.
-- Bước MFA, required action hoặc điều kiện xác thực bị hạ yêu cầu.
-- Quy trình reset/recovery bị sửa.
-- Cấu hình SMTP hoặc email của user bị thay.
-- Session/token lifetime bị kéo dài ngoài baseline.
-
-Không chỉ kiểm tra một trang flow có đúng tên hay không; đối chiếu nội dung thực thi và client đang sử dụng flow nào.
-
-### 9.4. Nguồn danh tính và cấu hình tin cậy
-
-- Identity provider mới hoặc URL/khóa của provider hiện có bị đổi.
-- Mapper từ IdP hoặc LDAP cấp thêm quyền không chủ định.
-- Federation configuration, sync mode hoặc nguồn dữ liệu bị thay.
-- Cấu hình khóa ký/xác minh có khác baseline không.
-- Event listener, cấu hình audit và những thành phần có khả năng xuất dữ liệu bị thay đổi.
-
-Rà soát theo quyền mà attacker có thể thực hiện, không tự kết luận mọi loại thành phần đều bị sửa. Mỗi phát hiện phải có chủ thể/tài nguyên/thời điểm và mức chứng cứ.
-
-## 10. Quyết định thay secrets và khóa theo phạm vi
-
-### 10.1. Không đồng nhất admin compromise với mọi khóa đều bị lộ
-
-Một tài khoản quản trị bị chiếm chưa tự chứng minh private key của realm đã bị lấy. Tuy nhiên, khả năng sửa cấu hình khóa hoặc quyền truy cập host/database có thể làm thay đổi đánh giá tin cậy.
-
-| Bằng chứng/phạm vi | Hướng xử lý cần đánh giá |
+| Component | What to Review |
 | --- | --- |
-| Chỉ phiên của admin bị lấy, chưa thấy truy cập secrets | Thu hồi phiên, phục hồi credentials và rà soát thay đổi/phạm vi quyền |
-| Client secret có thể đã được đọc | Đưa client đó vào kế hoạch thay credentials và chặn credentials cũ |
-| Bind/SMTP/IdP credentials có thể lộ | Thay ở hệ thống nguồn và cập nhật các bên dùng |
-| Cấu hình khóa bị thay trái phép | Khôi phục trust và kiểm tra token/assertion do khóa liên quan tạo |
-| Private key hoặc kho chứa khóa bị xâm nhập | Thực hiện quy trình compromised-key và phối hợp toàn bộ bên xác minh |
-| Host/database/CI bị kiểm soát | Phục hồi trên nền tảng đáng tin cậy, không chỉ reset user |
+| Admin password | Was it exposed, reset, or reused elsewhere? |
+| OTP/WebAuthn/passkey | Are there new credentials not belonging to the account owner? |
+| Recovery codes | Could they have been read, regenerated, or used without authorization? |
+| Email/recovery path | Was the address changed or the email account compromised? |
+| Federated identity link | Are there unexpected links to other IdPs? |
+| Workstation sessions | Could cookies/tokens continue to be stolen after reset? |
 
-Không xoay hàng loạt mọi secret mà không biết nơi sử dụng rồi tạo gián đoạn khó kiểm soát. Cũng không loại bỏ một secret khỏi phạm vi chỉ vì log chưa ghi nhận thao tác đọc khi khả năng quan sát không đầy đủ.
+Verify the account owner over a trusted channel before re-registering required factors. Do not send new credentials via an email address or workstation still suspected of being controlled.
 
-### 10.2. Khóa ký bị nghi lộ là một nhánh riêng
+If the identity source resides in LDAP or another IdP, coordinate remediation at the authoritative source. Resetting a local value in Keycloak does not automatically fix the upstream account or sessions at an external IdP.
 
-Khi xác nhận hoặc có cơ sở coi khóa ký bị lộ, cần phối hợp thay khóa và loại bỏ khóa không còn tin cậy theo hướng dẫn Keycloak, cùng kế hoạch cho JWKS cache và bên xác minh. Chỉ thêm khóa mới nhưng vẫn tin khóa bị lộ không loại bỏ khả năng chấp nhận dữ liệu do khóa cũ tạo.
+### 7.2. Service Accounts and Automation
 
-Ngược lại, xóa khóa ngay có thể làm những token/assertion hợp lệ cũ bị từ chối và ảnh hưởng dịch vụ. Quyết định khẩn cấp cần được ghi cùng phạm vi và cách kiểm chứng. Không giả định mọi API sẽ tải lại JWKS tức thời khi Keycloak thay cấu hình.
+If a service account is compromised, focus on client credentials, keys, allowed grants, roles, and the pipelines using it. A service account is not protected by forcing a human user to enter OTP in the Browser flow.
 
-## 11. Khôi phục cấu hình bằng baseline đáng tin cậy
+If a client secret or private key may have been exposed, rotate it through the appropriate deployment workflow, confirm all instances have loaded the new credentials, and remove the old credentials per policy. During the transition, the client's administrative permissions must be restricted or the client disabled if needed to stop ongoing impact.
 
-Không khôi phục toàn bộ một snapshot chỉ vì nó có trước thời điểm cảnh báo. Cần đánh giá mốc snapshot có trước thời điểm xâm nhập thực sự hay không và những thay đổi hợp lệ nào sẽ bị mất.
+Do not merely regenerate a secret while leaving intact a pipeline that could continue exposing the new secret. Inspect secret stores, CI/CD, task runners, and credential read permissions.
 
-Một cách phục hồi có kiểm soát:
+### 7.3. Recovery When No Valid Admin Remains
 
-1. Giữ bản trạng thái hiện tại để điều tra.
-2. Xác định baseline từ quản lý cấu hình/backup đã được xác minh.
-3. Phân loại khác biệt thành hợp lệ, trái phép và chưa rõ.
-4. Loại bỏ hoặc sửa đối tượng trái phép theo thứ tự phụ thuộc.
-5. Thay credentials liên quan mà không đưa bí mật cũ trở lại từ backup.
-6. Kiểm thử trên môi trường phục hồi trước khi mở phạm vi truy cập rộng hơn nếu điều kiện cho phép.
-7. Đối chiếu trạng thái sau thay đổi với mục tiêu và log ứng phó.
+Keycloak provides a bootstrap/recovery procedure to create a temporary admin user or service account. Running the recovery command must follow the conditions of the exact version, database configuration, and node states; it is not a way to create another admin while bypassing operational steps. [Official admin bootstrap and recovery](https://www.keycloak.org/server/bootstrap-admin-recovery)
 
-Nếu host/runtime bị mất tin cậy, một cấu hình realm sạch trên cùng nền tảng bị xâm nhập chưa đủ. Cần phục hồi từ nền tảng và chuỗi triển khai đáng tin cậy, đồng thời điều tra quyền hạ tầng đã bị ảnh hưởng.
+A controlled sequence should include:
 
-## 12. Kiểm chứng cô lập và điều kiện mở lại
+1. Verify infrastructure privileges and ensure the executing host is trustworthy.
+2. Preserve relevant data/logs and assess maintenance-window impact.
+3. Execute recovery per version documentation, including stopping nodes when using a tool that requires offline operation.
+4. Re-establish a secure admin path with necessary permissions and appropriate MFA/policies.
+5. Manually delete the temporary account/service account after durable administrative access is restored.
+6. Verify no bootstrap credentials or temporary secrets remain in deployment configurations.
 
-### 12.1. Kiểm tra từ nhiều phía
+Do not directly edit database tables to assign permissions using a snippet unsuitable for the version. This can break consistency, miss related structures, and complicate audit correlation.
 
-| Phép kiểm tra | Điều cần chứng minh |
+## 8. Preserving Evidence and Building a Timeline
+
+### 8.1. Sources to Preserve
+
+| Source | Questions It Can Help Answer |
 | --- | --- |
-| Nguồn ngoài danh sách quản trị | Không tới được Admin API/Console theo chính sách cô lập |
-| Nguồn xử lý sự cố được phép | Quản trị viên sạch vẫn làm được thao tác cần thiết |
-| Tài khoản ban đầu | Không đăng nhập hoặc lấy thêm quyền quản trị ngoài kế hoạch |
-| Quyền kế thừa | Không còn đường group/composite cấp lại quyền đã thu hồi |
-| Service account liên quan | Credentials và quyền cũ đã bị chặn theo phạm vi |
-| Phiên/refresh/offline access | Không tiếp tục duy trì quyền ngoài quyết định ứng phó |
-| Cấu hình client/flow/IdP | Khớp baseline đã phê duyệt |
-| Ứng dụng nghiệp vụ | Không giữ phiên/quyền trái phép theo cam kết thu hồi |
-| Audit độc lập | Thao tác quản trị mới được ghi và quan sát được |
+| User events | Which logins, errors, credential changes, and session behaviors were recorded? |
+| Admin events | Which resources were created/modified/deleted, and by which subject? |
+| Reverse proxy/ingress | Where did requests come from, to which paths, and when? |
+| Independent observability systems | Did logging continue after internal auditing was altered? |
+| Known-good configs/backups | What differences appeared during the suspected timeframe? |
+| CI/CD, secret managers, and infrastructure | Were there accesses or changes outside Keycloak? |
+| Applications consuming identities | Were there anomalous sessions, permissions, or business actions? |
 
-Dùng tài khoản và token thử nghiệm có kiểm soát để kiểm tra cơ chế; không phát tán credentials bị chiếm để “mọi người cùng xác minh”. Một phản hồi HTTP từ proxy cần được phân biệt với phản hồi xác thực/ủy quyền từ Keycloak để biết lớp nào đang ngăn truy cập.
+Admin events record administrative operations via the Admin Console/REST when auditing is configured. Include representation may add resource contents to events; that data must be protected, and broad collection should not be enabled blindly without evaluating sensitive information. [Auditing admin events](https://www.keycloak.org/docs/latest/server_admin/index.html#_admin_events)
 
-### 12.2. Cổng quyết định mở lại
+If the attacker had audit-administration permissions, logs inside Keycloak should not be trusted as the sole source of truth. Failing to find an event may mean logging was not enabled, retention expired, or logs were tampered with; it does not prove no changes occurred.
 
-Chỉ mở lại theo giai đoạn khi có cơ sở rằng:
+### 8.2. Preservation with Provenance
 
-- Đường xâm nhập hoặc điều kiện cho phép chiếm tài khoản đã được xử lý trong phạm vi biết được.
-- Chủ thể và credentials trái phép không còn quyền tiếp tục.
-- Những thay đổi có khả năng duy trì quyền truy cập đã được rà soát và xử lý.
-- Các token/phiên cũ đã bị chặn hoặc giới hạn còn lại đã được xác định rõ.
-- Đường quản trị mới có MFA, quyền tối thiểu và giới hạn mạng phù hợp.
-- Giám sát tăng cường có thể phát hiện lại hành vi quan trọng.
+Collected artifacts need timestamps, timezone, source, collector, and integrity checksums per organizational procedure. Store originals in an access-controlled location; perform analysis on working copies. Backups/exports may contain secrets and personal data and must be protected accordingly.
 
-Không dùng “không thấy thêm cảnh báo trong vài phút” làm bằng chứng duy nhất. Thời gian quan sát và phạm vi mở lại cần dựa trên rủi ro, mức chứng cứ và khả năng phát hiện.
+Do not delete logs or perform overwriting restores before determining what data must be preserved, unless stopping ongoing impact demands emergency action. When emergency action must come first, document the decision and the resulting evidence gap.
 
-## 13. Mẫu hồ sơ ứng phó
+### 8.3. A Timeline Must Have Multiple Milestones
+
+```text
+T_last_good: last known-good configuration/activity milestone
+T_first_suspicious: earliest indicator under investigation
+T_first_confirmed: earliest confirmed unauthorized action
+T_containment: isolation layer takes effect
+T_revocation: critical revocations executed
+T_validation: tests proving old paths are blocked
+T_recovery: phased reopening of access
+```
+
+Do not merge `T_first_suspicious` and `T_first_confirmed` if the evidence carries different confidence levels. Check clock skew across log sources before ordering closely spaced operations.
+
+## 9. Finding Persistence Paths
+
+Once the initial subject is isolated, compare the current configuration against a trusted baseline. Do not look only for accounts created after the alert; an attacker may modify an existing object.
+
+### 9.1. Identities and Permissions
+
+- New users, re-enabled users, or modified credentials.
+- Groups attached to admin roles or users added to those groups.
+- Expanded composite roles.
+- Service accounts granted administrative permissions.
+- Restricted admin permissions broadened or assigned to other subjects.
+- Impersonation activity and any associated target accounts, if applicable.
+
+### 9.2. Clients and Token Issuance
+
+- Expanded Redirect URIs, Web Origins, or post-logout redirects.
+- Modified client authentication or grants.
+- Client secrets, client authentication keys, or service account configurations added/changed.
+- Modified client scopes, protocol mappers, and role scope mappings.
+- Clients used for administrative automation without a clear owner.
+
+An old client with a new secret and broad permissions can provide long-term access without needing the original admin account.
+
+### 9.3. Flows, MFA, and Recovery
+
+- Changed flow bindings or client overrides.
+- Downgraded MFA steps, required actions, or authentication conditions.
+- Modified reset/recovery procedures.
+- Changed SMTP configuration or user email addresses.
+- Session/token lifetimes extended beyond the baseline.
+
+Do not check only whether a flow page has the expected name; verify its actual execution content and which clients use which flow.
+
+### 9.4. Identity Sources and Trust Configuration
+
+- New identity providers or modified URLs/keys on existing providers.
+- Mappers from an IdP or LDAP granting unintended extra permissions.
+- Altered federation configurations, sync modes, or data sources.
+- Whether signing/verification key configurations differ from the baseline.
+- Modified event listeners, audit configurations, and components capable of exporting data.
+
+Review according to the permissions the attacker could have exercised; do not automatically conclude every component type was altered. Each finding must have a subject/resource/timestamp and evidence level.
+
+## 10. Scoping Secret and Key Replacement
+
+### 10.1. Do Not Equate Admin Compromise with Every Key Being Exposed
+
+A compromised admin account does not automatically prove the realm's private key was exfiltrated. However, the ability to modify key configuration or access to the host/database can alter the trust assessment.
+
+| Evidence/Scope | Response Option to Evaluate |
+| --- | --- |
+| Only admin session stolen, no secret access observed | Revoke sessions, restore credentials, and review changes/permission scope |
+| Client secret may have been read | Put that client into the credential-rotation plan and block old credentials |
+| Bind/SMTP/IdP credentials may be exposed | Rotate at the source system and update consumers |
+| Key configuration altered without authorization | Restore trust and inspect tokens/assertions generated by the involved key |
+| Private key or keystore compromised | Execute compromised-key procedure and coordinate across all verifiers |
+| Host/database/CI controlled | Rebuild/recover on a trustworthy platform, not just user resets |
+
+Do not blindly rotate every secret without knowing where each is used and causing uncontrolled outages. Nor should you exclude a secret from scope simply because logs did not record a read operation when observability is incomplete.
+
+### 10.2. Suspected Signing Key Compromise Is a Separate Branch
+
+When a signing key is confirmed or reasonably believed compromised, coordinate key rotation and removal of the untrusted key per Keycloak guidance, along with a plan for JWKS caches and verifiers. Merely adding a new key while still trusting the compromised key does not eliminate acceptance of material forged with the old key.
+
+Conversely, deleting the key immediately can cause valid existing tokens/assertions to be rejected and impact services. Emergency decisions must be recorded along with their scope and verification method. Do not assume every API refreshes JWKS instantaneously when Keycloak changes configuration.
+
+## 11. Restoring Configuration Using a Trusted Baseline
+
+Do not restore an entire snapshot solely because it predates the alert timestamp. Assess whether the snapshot predates the actual intrusion time and which legitimate changes would be lost.
+
+A controlled recovery approach:
+
+1. Preserve a copy of the current state for investigation.
+2. Identify the baseline from verified configuration management/backups.
+3. Classify differences into legitimate, unauthorized, and unknown.
+4. Remove or fix unauthorized objects in dependency order.
+5. Rotate affected credentials without reintroducing old secrets from backup.
+6. Test in a recovery environment before opening broader access, if conditions permit.
+7. Reconcile the post-change state against objectives and response logs.
+
+If trust in the host/runtime has been lost, a clean realm configuration on the same compromised platform is not sufficient. Recover from a trustworthy platform and deployment chain while investigating affected infrastructure privileges.
+
+## 12. Verifying Isolation and Reopening Conditions
+
+### 12.1. Multi-Perspective Checks
+
+| Check | What Must Be Proven |
+| --- | --- |
+| Sources outside the admin allowlist | Cannot reach the Admin API/Console under the isolation policy |
+| Permitted incident-response sources | Clean administrators can still perform necessary operations |
+| Original account | Cannot log in or obtain unplanned admin permissions |
+| Inherited permissions | No group/composite paths remain that re-grant revoked permissions |
+| Related service accounts | Old credentials and permissions are blocked within scope |
+| Sessions/refresh/offline access | Do not continue maintaining permissions outside response decisions |
+| Client/flow/IdP configuration | Matches the approved baseline |
+| Business applications | Do not retain unauthorized sessions/permissions per revocation commitments |
+| Independent audit | New administrative actions are recorded and observable |
+
+Use controlled test accounts and tokens to verify mechanisms; do not distribute compromised credentials so “everyone can verify.” An HTTP response from a proxy must be distinguished from an authentication/authorization response from Keycloak to know which layer is blocking access.
+
+### 12.2. Reopening Decision Gate
+
+Proceed with phased reopening only when there is sufficient basis that:
+
+- The entry vector or conditions enabling account takeover have been addressed within known scope.
+- Unauthorized subjects and credentials no longer hold continuing permissions.
+- Changes capable of maintaining access persistence have been reviewed and remediated.
+- Old tokens/sessions have been blocked or remaining limits are clearly defined.
+- The new administrative path has MFA, least privilege, and appropriate network restrictions.
+- Enhanced monitoring can detect critical behaviors again.
+
+Do not use “no new alerts seen for a few minutes” as the sole evidence. Observation duration and reopening scope must be based on risk, evidence strength, and detection capability.
+
+## 13. Response Record Template
 
 ```text
 Incident ID:
-Người điều phối:
-Thời điểm và timezone:
+Coordinator:
+Timestamp and timezone:
 
-Chủ thể bị ảnh hưởng:
-Realm và quyền hiệu lực:
-Dấu hiệu đã xác nhận:
-Giả thuyết đang điều tra:
-Khoảng thời gian cần rà soát:
+Affected subject:
+Realm and effective permissions:
+Confirmed indicators:
+Hypotheses under investigation:
+Timeframe to review:
 
-Biện pháp cô lập:
-    đối tượng/đường dẫn/nguồn mạng
-    thời điểm có hiệu lực
-    người thực hiện
-    kết quả kiểm chứng
+Isolation measures:
+    object/path/network source
+    effective timestamp
+    executor
+    verification result
 
-Thu hồi và phục hồi:
-    user, role, group, session, client, credentials
-    trạng thái trước/sau
-    bằng chứng không chứa bí mật
+Revocation and recovery:
+    users, roles, groups, sessions, clients, credentials
+    before/after state
+    evidence without secrets
 
-Đối tượng thay đổi trái phép:
-Secrets/khóa trong phạm vi đánh giá:
-Ảnh hưởng tới dịch vụ và người dùng:
-Giới hạn bằng chứng:
-Điều kiện mở lại:
-Việc còn phải làm và người phụ trách:
+Objects altered without authorization:
+Secrets/keys in assessment scope:
+Impact on services and users:
+Evidence limitations:
+Reopening conditions:
+Remaining actions and owners:
 ```
 
-Hồ sơ phải phân biệt hành vi attacker với thao tác do nhóm ứng phó thực hiện. Ghi nhận quyết định không thay một secret hoặc không thu hồi cả realm cũng quan trọng nếu quyết định đó dựa trên chứng cứ và giới hạn đã đánh giá.
+The record must distinguish attacker actions from actions taken by the response team. Documenting a decision not to rotate a secret or not to revoke an entire realm is equally important when based on assessed evidence and bounds.
 
-## 14. Tình huống minh họa
+## 14. Illustrative Scenario
 
-Một quản trị viên của realm `workforce` phát hiện MFA của mình bị thay đổi. Admin events cho thấy phiên cùng chủ thể đã tạo một client có service account và cấp role quản trị. Chưa có chứng cứ host hoặc database bị xâm nhập.
+An administrator of the `workforce` realm discovers their MFA has been changed. Admin events show a session of that same subject created a client with a service account and granted it an admin role. There is no evidence of host or database compromise yet.
 
-Trình tự hợp lý:
+Logical sequence:
 
-1. Dùng máy sạch và admin khác đã xác minh, đồng thời giới hạn đường quản trị tại ingress.
-2. Bảo toàn log liên quan và trạng thái user/client mới.
-3. Disable tài khoản bị chiếm, thu hồi quyền/phiên và kiểm tra offline access theo phạm vi.
-4. Vô hiệu hóa chủ thể service account trái phép và xử lý credentials/quyền của nó.
-5. Rà soát khoảng thời gian liên quan để tìm những thay đổi client, flow, IdP, group và role khác.
-6. Phục hồi credentials của chủ tài khoản qua kênh tin cậy, xác minh thiết bị và email recovery.
-7. Kiểm tra quyền cũ không dùng được, cấu hình mới khớp baseline và đường quản trị chỉ mở cho nguồn được phép.
-8. Mở lại từng phần kèm giám sát, ghi rõ điều gì chưa chứng minh được.
+1. Use a clean machine and another verified admin, while restricting the administrative path at the ingress.
+2. Preserve relevant logs and the state of the new user/client.
+3. Disable the compromised account, revoke permissions/sessions, and check offline access within scope.
+4. Disable the unauthorized service account subject and handle its credentials/permissions.
+5. Review the relevant timeframe for other client, flow, IdP, group, and role changes.
+6. Restore the account owner's credentials via a trusted channel, verifying device and recovery email.
+7. Verify old permissions no longer work, the new configuration matches the baseline, and the admin path is open only to authorized sources.
+8. Reopen partially with monitoring, explicitly recording what has not yet been proven.
 
-Nếu chỉ đổi mật khẩu user ban đầu, service account mới có thể vẫn là đường quản trị. Nếu chỉ xóa client mới mà không kiểm tra phiên và credentials của admin, attacker vẫn có thể tiếp tục sửa cấu hình. Tình huống cho thấy cần xử lý cả chủ thể, phương tiện truy cập và thay đổi đã để lại.
+If you only change the original user's password, the new service account may still provide an administrative path. If you only delete the new client without checking the admin's sessions and credentials, the attacker may still continue modifying configuration. The scenario demonstrates the need to address the subject, access mechanisms, and left-behind changes together.
 
-## 15. Bài thực hành
+## 15. Lab Exercise
 
-Trên realm và hạ tầng thử nghiệm, mô phỏng một thay đổi trái phép bằng tài khoản kiểm thử có phạm vi rõ ràng; không dùng tài khoản quản trị sản xuất.
+In a test realm and test infrastructure, simulate an unauthorized change using a clearly scoped test account; do not use production admin accounts.
 
-Chuẩn bị hai admin thử nghiệm, một client và log độc lập. Đưa vào kịch bản một quyền gán qua group và một service account để buộc người học kiểm tra quyền hiệu lực thay vì chỉ direct roles.
+Prepare two test admins, one client, and independent logs. Include in the scenario one permission assigned via a group and one service account so learners must verify effective permissions rather than direct roles alone.
 
-Thực hiện:
+Steps:
 
-1. Phân loại dấu hiệu và xác định phạm vi quyền của chủ thể giả lập bị chiếm.
-2. Lập bảng các đường truy cập quản trị, gồm frontend URL và backend trực tiếp nếu có.
-3. Thiết kế cô lập còn giữ kênh quản trị sạch; thử nguồn được phép và nguồn bị chặn.
-4. Thu hồi các phương tiện truy cập của chủ thể thử nghiệm trong phạm vi bài lab.
-5. Tìm quyền kế thừa và chủ thể mới còn có thể quản trị.
-6. Đối chiếu cấu hình, phiên và audit trước/sau.
-7. Viết điều kiện mở lại cùng giới hạn của kết quả.
+1. Classify indicators and determine the permission scope of the simulated compromised subject.
+2. Tabulate administrative access paths, including frontend URLs and direct backend paths if present.
+3. Design isolation that preserves a clean admin channel; test both permitted and blocked sources.
+4. Revoke access mechanisms of the test subject within the lab scope.
+5. Find inherited permissions and newly created subjects that still have administrative access.
+6. Reconcile before/after configuration, sessions, and audit logs.
+7. Write reopening conditions along with the limitations of the findings.
 
-Bài thực hành đạt yêu cầu khi người học chứng minh được đường quản trị trái phép đã bị chặn, quyền không quay lại qua nguồn khác và dữ liệu cần điều tra được giữ có nguồn gốc. Kết quả cũng phải chỉ ra phần chưa kiểm chứng, đặc biệt là token cũ ở resource server, offline access và phạm vi tin cậy của hạ tầng.
+The lab is complete when learners prove the unauthorized administrative path is blocked, permissions do not return through another source, and investigative data is preserved with provenance. Results must also state what remains unverified, especially old tokens at resource servers, offline access, and infrastructure trust boundaries.

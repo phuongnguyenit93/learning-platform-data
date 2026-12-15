@@ -1,25 +1,25 @@
-# SQL injection là gì?
+# What Is SQL Injection?
 
-> **Chương:** SQL injection  
-> **Bài học:** SQL injection là gì  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Nội dung module bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng các kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** SQL injection  
+> **Lesson:** What is SQL injection  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — exploring injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax. The module covers SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-specific defenses.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích **SQL injection (SQLi)** bằng khái niệm ranh giới giữa dữ liệu đầu vào và cú pháp truy vấn.
-2. Nhận diện nguồn dữ liệu không tin cậy, đường đi đến câu SQL và *sink* dễ bị tấn công.
-3. Phân biệt các dạng SQLi thông dụng và biết giới hạn của từng cách phân loại.
-4. Minh họa sự khác biệt giữa **ghép chuỗi SQL** và **truy vấn tham số hóa** trên một tình huống đơn giản.
-5. Áp dụng các biện pháp phòng vệ chính: bind parameter, allowlist cho cấu trúc động, phân quyền DB tối thiểu, validation và kiểm thử hồi quy.
-6. Phân biệt SQLi với lỗi validation, lỗi phân quyền đối tượng, NoSQL injection và các ngữ cảnh diễn giải khác.
+1. Explain **SQL injection (SQLi)** using the concept of the boundary between input data and query syntax.
+2. Identify untrusted data sources, paths to SQL statements, and vulnerable *sinks*.
+3. Distinguish common forms of SQLi and understand the limitations of each classification.
+4. Illustrate the difference between **SQL string concatenation** and **parameterized queries** on a simple scenario.
+5. Apply core defenses: bind parameters, allowlists for dynamic structures, least-privilege DB accounts, validation, and regression testing.
+6. Distinguish SQLi from validation errors, object authorization errors, NoSQL injection, and other interpretation contexts.
 
-## 1. Định nghĩa SQL injection
+## 1. Definition of SQL Injection
 
-**SQL injection** là lỗ hổng xảy ra khi một ứng dụng đưa dữ liệu không đáng tin cậy vào câu lệnh SQL theo cách khiến cơ sở dữ liệu **diễn giải một phần dữ liệu thành cú pháp hoặc logic truy vấn** thay vì coi toàn bộ nó là một giá trị.
+**SQL injection** is a vulnerability that occurs when an application includes untrusted data in a SQL statement in a way that causes the database to **interpret part of the data as query syntax or logic** instead of treating the entire input as a value.
 
-Ví dụ ứng dụng muốn tìm khách hàng theo email:
+For example, an application wants to find a customer by email:
 
 ```sql
 SELECT id, email
@@ -27,58 +27,58 @@ FROM customers
 WHERE email = 'alice@example.test';
 ```
 
-Trong chức năng này, cấu trúc `SELECT ... FROM ... WHERE email = ...` do ứng dụng quyết định; email người dùng nhập chỉ nên là **giá trị cần so sánh**.
+In this feature, the structure `SELECT ... FROM ... WHERE email = ...` is decided by the application; the email entered by the user should only be the **value to compare against**.
 
-Một cách tạo câu SQL có nguy cơ là nối trực tiếp text người dùng vào SQL:
+A risky way to construct the SQL statement is to concatenate user text directly into SQL:
 
 ```python
 sql = "SELECT id, email FROM customers WHERE email = '" + email + "'"
 ```
 
-Nếu `email` chứa dấu nháy hoặc cấu trúc mang ý nghĩa SQL, câu truy vấn sau khi nối có thể mang logic khác thiết kế ban đầu. Khi đó, ứng dụng đã để **ranh giới dữ liệu → mã truy vấn** bị phá vỡ.
+If `email` contains a quote or a structure carrying SQL meaning, the concatenated query may carry logic different from the original design. At that point, the application has allowed the **data → query code boundary** to be broken.
 
-Điểm mấu chốt: **một chuỗi có ký tự đặc biệt tự nó không phải SQL injection**. SQLi đòi hỏi đường đi đưa dữ liệu ấy vào nơi SQL parser có thể hiểu nó như cú pháp truy vấn. Dữ liệu có cùng nội dung, nếu được bind làm tham số đúng cách, vẫn là giá trị bình thường.
+Key point: **a string containing special characters is not SQL injection by itself**. SQLi requires a path that carries that data into a place where the SQL parser can understand it as query syntax. Data with the same content, if bound properly as a parameter, remains an ordinary value.
 
-## 2. Hình dung ranh giới giữa dữ liệu và cú pháp
+## 2. Visualizing the Boundary Between Data and Syntax
 
 ```text
 [HTTP / API / form / file / database / message queue]
                       |
                       v
-              Input không tin cậy
+               Untrusted input
                       |
                       v
-              Controller / service
+               Controller / service
                       |
             +---------+----------+
             |                    |
             v                    v
-   Nối text vào SQL        Truy vấn tham số hóa
+  Concatenate text into SQL  Parameterized query
             |                    |
             v                    v
-   SQL parser có thể       SQL parser nhận cấu trúc
-   hiểu input như cú pháp  truy vấn do code quyết định
+  SQL parser may interpret   SQL parser receives query
+  input as syntax            structure decided by code
             |                    |
             v                    v
-   Nguy cơ SQL injection   Giá trị được bind tách biệt
+  SQL injection risk         Values are bound separately
                                  |
                                  v
-                          Truy vấn đúng ý định
+                           Intended query execution
 ```
 
-Các khái niệm liên quan:
+Related concepts:
 
-- **Source:** nơi dữ liệu bị người dùng hoặc hệ thống ngoài kiểm soát, chẳng hạn tham số URL, JSON body, cookie, header, CSV import, tên tệp, phản hồi bên thứ ba hoặc dữ liệu lưu từ trước.
-- **Dataflow:** các bước xử lý, chuyển kiểu, chuẩn hóa, lưu DB, đưa vào queue, truyền qua helper trước khi câu SQL được hình thành.
-- **Sink:** lời gọi tạo/thực thi SQL, như `execute(sql)`, `query(sql)`, raw SQL của ORM hoặc dynamic SQL trong stored procedure.
-- **Interpreter:** bộ phân tích cú pháp và thực thi SQL của DBMS. Truy vấn có thể khác nhau về cú pháp và khả năng theo PostgreSQL, MySQL, SQL Server, SQLite, Oracle...
-- **Trust boundary:** ranh giới nơi một giá trị do phía không tin cậy quyết định được trao ý nghĩa điều khiển mà nó không được phép có.
+- **Source:** where data is controlled by a user or an external system, such as URL parameters, JSON bodies, cookies, headers, CSV imports, file names, third-party responses, or previously stored data.
+- **Dataflow:** processing steps, type conversions, normalization, DB storage, queueing, and passing through helpers before the SQL statement is formed.
+- **Sink:** the call that constructs/executes SQL, such as `execute(sql)`, `query(sql)`, ORM raw SQL, or dynamic SQL in a stored procedure.
+- **Interpreter:** the DBMS SQL parser and execution engine. Queries can differ in syntax and capabilities across PostgreSQL, MySQL, SQL Server, SQLite, Oracle, and others.
+- **Trust boundary:** the boundary where a value decided by an untrusted party is granted control semantics it is not permitted to have.
 
-Một giá trị đã đi qua validation ở giao diện hoặc đã được lưu vào database **không mặc nhiên đáng tin**. Nguồn có thể nằm rất xa sink, đặc biệt trong hệ thống legacy nhiều lớp và tác vụ batch.
+A value that has passed UI validation or has already been stored in the database is **not automatically trusted**. The source can be very far from the sink, especially in multi-layered legacy systems and batch jobs.
 
-## 3. Ví dụ đơn giản: truy vấn thay đổi ý nghĩa thế nào?
+## 3. Simple Example: How Does a Query Change Meaning?
 
-Giả sử ứng dụng có bảng `customers` với ba dòng:
+Suppose the application has a `customers` table with three rows:
 
 | id | email |
 |---|---|
@@ -86,9 +86,9 @@ Giả sử ứng dụng có bảng `customers` với ba dòng:
 | 2 | `bob@example.test` |
 | 3 | `carol@example.test` |
 
-Mục tiêu chức năng là trả về bản ghi đúng email được yêu cầu.
+The functional goal is to return the record matching the requested email.
 
-### 3.1. Cách không an toàn: nối chuỗi SQL
+### 3.1. Unsafe Approach: SQL String Concatenation
 
 ```python
 def find_customer_unsafe(conn, email):
@@ -96,7 +96,7 @@ def find_customer_unsafe(conn, email):
     return conn.execute(sql).fetchall()
 ```
 
-Với input `alice@example.test`, câu truy vấn sau khi ghép là:
+With the input `alice@example.test`, the concatenated query is:
 
 ```sql
 SELECT id, email
@@ -104,13 +104,13 @@ FROM customers
 WHERE email = 'alice@example.test';
 ```
 
-Đến đây mọi thứ có vẻ hoạt động bình thường. Nhưng trong dữ liệu mẫu có chủ đích để minh họa, giả sử giá trị email do người gửi kiểm soát là:
+So far, everything appears to work normally. However, in intentionally crafted sample data for illustration, suppose the email value controlled by the sender is:
 
 ```text
 ' OR '1'='1
 ```
 
-Câu SQL được tạo ra sẽ giống:
+The resulting SQL statement will look like:
 
 ```sql
 SELECT id, email
@@ -118,13 +118,13 @@ FROM customers
 WHERE email = '' OR '1'='1';
 ```
 
-Vế `'1'='1'` là điều kiện đúng; do đó điều kiện `WHERE` có thể đúng với mọi dòng, khiến truy vấn trả nhiều bản ghi hơn ý định. Đây là **ví dụ khái niệm trong môi trường học tập** cho thấy dữ liệu đã trở thành *cấu trúc điều kiện SQL*. Khả năng khai thác cụ thể phụ thuộc câu truy vấn, DBMS, API thực thi và quyền DB.
+The `'1'='1'` clause is a true condition; therefore, the `WHERE` condition can evaluate to true for every row, causing the query to return more records than intended. This is a **conceptual example in a learning environment** showing that data has become *SQL conditional structure*. Specific exploitability depends on the query, DBMS, execution API, and DB privileges.
 
-Lưu ý: ví dụ không yêu cầu phải chạy lệnh SQL thứ hai hoặc truy cập mạng. Một SQLi có thể chỉ là **thay đổi ý nghĩa của chính truy vấn đang chạy**.
+Note: the example does not require running a second SQL command or accessing the network. A SQLi vulnerability can simply be **changing the meaning of the currently running query**.
 
-### 3.2. Cách an toàn: bind parameter
+### 3.2. Safe Approach: Bind Parameters
 
-Với `sqlite3` của Python:
+With Python's `sqlite3`:
 
 ```python
 def find_customer(conn, email):
@@ -134,134 +134,134 @@ def find_customer(conn, email):
     ).fetchall()
 ```
 
-Ở đây `?` là **placeholder** đại diện cho một giá trị. Driver truyền câu SQL và tập tham số bằng cơ chế bind của nó. Nội dung `email`, bao gồm dấu nháy, toán tử trông giống SQL hoặc ký tự đặc biệt khác, được dùng làm **một giá trị** để so sánh với cột `email`.
+Here `?` is a **placeholder** representing a single value. The driver passes the SQL statement and the parameter set using its binding mechanism. The contents of `email`, including quotes, SQL-like operators, or other special characters, are used as **a single value** to compare against the `email` column.
 
-Nếu truyền chuỗi minh họa ở trên qua `email`, câu truy vấn vẫn chỉ tìm khách hàng có email **trùng đúng toàn bộ chuỗi đó**. Giá trị không thể tự tạo thêm vế `OR` trong cấu trúc SQL.
+If the illustrative string above is passed through `email`, the query still only searches for a customer whose email **matches that entire string exactly**. The value cannot create an additional `OR` clause inside the SQL structure.
 
-### 3.3. Minh họa theo thời điểm phân tích cú pháp
+### 3.3. Illustration by Parse Time
 
 ```text
-Nối chuỗi (rủi ro)
------------------
-Query text = phần SQL cố định + INPUT + phần SQL cố định
-                                      |
-                                      v
-                          DB phân tích toàn bộ chuỗi
-                          như một câu SQL
+String concatenation (risky)
+----------------------------
+Query text = fixed SQL part + INPUT + fixed SQL part
+                                 |
+                                 v
+                     DB parses the entire string
+                     as a single SQL statement
 
-Bind parameter (phòng vệ)
--------------------------
+Bind parameter (defense)
+------------------------
 Query text = SELECT ... WHERE email = ?
 Parameter  = INPUT
               |
               v
-         Driver/DB coi INPUT là giá trị
-         ở vị trí placeholder, không phải
-         phần cú pháp SELECT/WHERE/OR
+         Driver/DB treats INPUT as a value
+         at the placeholder position, not
+         part of SELECT/WHERE/OR syntax
 ```
 
-**Kết luận từ ví dụ:** nguyên nhân SQLi không phải dấu nháy trong email, mà là **việc ghép input vào văn bản câu lệnh**. Cách khắc phục chính là API tham số hóa thích hợp với driver/DBMS đang sử dụng.
+**Takeaway from the example:** the cause of SQLi is not the quote in the email, but **concatenating input into statement text**. The primary remediation is the parameterization API appropriate for the driver/DBMS in use.
 
-## 4. SQLi có thể gây hậu quả gì?
+## 4. What Consequences Can SQLi Cause?
 
-Hậu quả phụ thuộc quyền của tài khoản DB, cấu trúc truy vấn, dữ liệu trong DB, việc ứng dụng hiển thị lỗi/kết quả và các cơ chế bảo vệ ở những tầng khác.
+Consequences depend on the DB account's privileges, query structure, data in the DB, whether the application displays errors/results, and protections at other layers.
 
-| Nhóm tác động | Ví dụ hậu quả | Điều kiện ảnh hưởng |
+| Impact Category | Example Consequence | Influencing Conditions |
 |---|---|---|
-| **Rò rỉ thông tin** | Đọc bản ghi ngoài phạm vi người dùng được phép; lấy thông tin nhạy cảm | Truy vấn có thể bị thay logic và tài khoản DB đọc được dữ liệu |
-| **Sai lệch kết quả truy vấn** | Bỏ qua bộ lọc, tìm kiếm trả thêm dòng, báo cáo sai | Dữ liệu điều khiển mệnh đề điều kiện hoặc cấu trúc truy vấn |
-| **Vượt kiểm tra đăng nhập** | Logic xác thực tự viết trả sai bản ghi | Ứng dụng dùng truy vấn SQL thiếu an toàn và tin kết quả không đúng cách |
-| **Thay đổi/xóa dữ liệu** | Cập nhật hoặc xóa bản ghi ngoài ý muốn | Điểm injection và quyền DB cho phép thao tác ghi |
-| **Gián đoạn dịch vụ** | Truy vấn quá nặng, khóa tài nguyên hoặc làm lỗi ứng dụng | DB phải xử lý truy vấn bị thay đổi hoặc tốn chi phí |
-| **Tác động mở rộng** | Dùng quyền đặc biệt hoặc chức năng DB vượt nhu cầu ứng dụng | DBMS/cấu hình có khả năng tương ứng và tài khoản DB có quyền cao |
+| **Information disclosure** | Reading records outside the user's allowed scope; extracting sensitive information | The query logic can be altered and the DB account can read the data |
+| **Query result distortion** | Bypassing filters, searches returning extra rows, incorrect reports | Data controls conditional clauses or query structure |
+| **Login check bypass** | Custom authentication logic returns the wrong record | Application uses unsafe SQL queries and improperly trusts the result |
+| **Data modification/deletion** | Unintended updating or deleting of records | Injection point and DB privileges permit write operations |
+| **Service disruption** | Overly expensive queries, resource locking, or application errors | DB has to process altered or costly queries |
+| **Extended impact** | Using special privileges or DB features beyond application needs | DBMS/configuration has corresponding capabilities and the DB account has high privileges |
 
-Không phải mọi SQLi đều cho phép đọc toàn bộ database, chạy nhiều câu SQL hay thực thi lệnh hệ điều hành. Những khả năng này thay đổi theo DBMS, connector, quyền và tính năng đã bật. Khi đánh giá một lỗi, cần chứng minh **đường đi dữ liệu, khả năng thay đổi truy vấn và mức tác động thực tế**.
+Not every SQLi allows reading the entire database, running multiple SQL statements, or executing OS commands. These capabilities vary by DBMS, connector, permissions, and enabled features. When assessing a vulnerability, it is necessary to demonstrate **the data path, the ability to alter the query, and the actual impact level**.
 
-## 5. Các dạng SQL injection thường gặp
+## 5. Common Types of SQL Injection
 
-Có nhiều cách phân loại SQLi. Một cách phổ biến là xét **kênh quan sát kết quả**:
+There are several ways to classify SQLi. A common approach looks at the **result observation channel**:
 
-### 5.1. In-band SQL injection
+### 5.1. In-band SQL Injection
 
-Kẻ tấn công tác động truy vấn và nhận thông tin qua **cùng kênh phản hồi** của ứng dụng, ví dụ response hiển thị danh sách bản ghi bất thường hoặc lỗi SQL chi tiết. Thuộc nhóm này thường nhắc đến:
+The attacker influences the query and receives information through the **same response channel** of the application—for example, a response displaying an abnormal list of records or detailed SQL errors. Commonly mentioned under this category:
 
-- **Error-based:** thông báo lỗi DB tiết lộ cấu trúc hoặc dữ liệu hỗ trợ suy luận.
-- **Union-based:** cấu trúc truy vấn cho phép ghép kết quả của truy vấn khác theo quy tắc SQL tương ứng.
+- **Error-based:** DB error messages reveal structure or data that aids inference.
+- **Union-based:** the query structure allows combining results from another query according to the corresponding SQL rules.
 
-Không nên xem việc **không hiển thị lỗi SQL** là đã hết SQLi. Tắt chi tiết lỗi chỉ giảm thông tin lộ ra, không sửa đường dữ liệu tới sink.
+**Not displaying SQL errors** must not be treated as eliminating SQLi. Turning off error details only reduces leaked information; it does not fix the data path to the sink.
 
-### 5.2. Blind SQL injection
+### 5.2. Blind SQL Injection
 
-Ứng dụng không phản hồi trực tiếp kết quả truy vấn bị thay đổi, nhưng vẫn có thể để lộ sự khác biệt qua **hành vi quan sát được**. Hai dạng thường được nói đến là:
+The application does not directly return the results of the altered query, but may still leak differences through **observable behavior**. Two commonly discussed forms are:
 
-- **Boolean-based:** phản hồi khác nhau khi một điều kiện được đánh giá là đúng hoặc sai.
-- **Time-based:** thời gian xử lý phản hồi khác nhau do truy vấn làm phát sinh hành vi tốn thời gian.
+- **Boolean-based:** responses differ when a condition evaluates to true versus false.
+- **Time-based:** response processing times differ because the query triggers time-consuming behavior.
 
-Việc phân loại giúp hiểu cách phát hiện, nhưng nguyên nhân vẫn là dữ liệu bị diễn giải thành cú pháp SQL. Một endpoint không trả dữ liệu DB thô vẫn có thể mắc SQLi.
+Classification helps understand detection methods, but the root cause remains data being interpreted as SQL syntax. An endpoint that returns no raw DB data can still suffer from SQLi.
 
-### 5.3. Out-of-band SQL injection
+### 5.3. Out-of-band SQL Injection
 
-Một số tình huống và DBMS có chức năng tạo tương tác ngoài kênh HTTP thông thường. Nếu SQL bị điều khiển có thể kích hoạt một tương tác như vậy, thông tin có thể bị quan sát qua **kênh khác**. Điều này phụ thuộc tính năng DBMS, quyền và mạng; không phải đặc tính mặc định của mọi SQLi.
+Certain scenarios and DBMSs have functionality to generate interactions outside the normal HTTP channel. If controlled SQL can trigger such an interaction, information may be observed through **another channel**. This depends on DBMS features, privileges, and network rules; it is not a default characteristic of every SQLi.
 
-### 5.4. First-order và second-order
+### 5.4. First-order and Second-order
 
-Đây là một trục phân loại **khác** với in-band/blind/out-of-band:
+This is a **different** classification axis from in-band/blind/out-of-band:
 
-- **First-order:** input không tin cậy đi đến sink dễ bị injection trong cùng luồng xử lý hoặc thời điểm gần.
-- **Second-order (stored SQLi):** input được lưu an toàn trước đó, nhưng **khi đọc lại**, code ghép nội dung đã lưu vào SQL khác một cách không an toàn.
+- **First-order:** untrusted input reaches a vulnerable sink within the same processing flow or shortly thereafter.
+- **Second-order (stored SQLi):** input is stored safely beforehand, but **when read back**, code unsafely concatenates the stored content into another SQL statement.
 
-Ví dụ:
+Example:
 
 ```text
-Request → lưu displayName bằng prepared statement
+Request → save displayName using a prepared statement
                        |
                        v
                 Database record
                        |
-                Job báo cáo ngày sau
+             Reporting job the next day
                        |
                        v
-             Đọc displayName rồi ghép
-             vào câu SQL động (rủi ro)
+           Read displayName and concatenate
+           into dynamic SQL (risky)
 ```
 
-Một dữ liệu đã nằm trong DB không tự động trở thành dữ liệu đáng tin. Mỗi nơi **sử dụng** cần bảo vệ đúng theo sink.
+Data already residing in the DB does not automatically become trusted data. Every place it is **used** must protect it appropriately for the sink.
 
-## 6. Những nguồn dữ liệu không tin cậy dễ bị bỏ sót
+## 6. Untrusted Data Sources Often Overlooked
 
-Ứng dụng dễ tập trung vào form và body, nhưng SQLi có thể bắt nguồn từ nhiều nơi:
+Applications easily focus on forms and bodies, but SQLi can originate from many places:
 
-| Nguồn | Ví dụ | Rủi ro thường gặp |
+| Source | Example | Common Risk |
 |---|---|---|
-| Path parameter | `/orders/{orderId}` | Ghép `orderId` vào `WHERE` hoặc `ORDER BY` |
-| Query parameter | `?sort=created&filter=active` | Đưa tên cột/toán tử do client chọn trực tiếp vào SQL |
-| Request body | JSON trường `email`, `search` | Nối chuỗi vào câu tìm kiếm hoặc cập nhật |
-| HTTP header/cookie | Host, User-Agent, session value | Ghi log rồi đưa lại vào truy vấn báo cáo; ghép vào SQL ngay lúc xử lý |
-| Tệp import | CSV, JSON, XLSX | Tên người/cột từ file được dùng trực tiếp trong bulk query |
-| Database đã lưu | profile, ghi chú, tên báo cáo | Second-order SQLi khi job đọc lại và tạo SQL động |
-| Message queue/webhook | Payload do đối tác gửi | Consumer bỏ qua validation của API public và ghép query |
-| Nội dung do LLM/agent tạo | Tên cột/truy vấn được gợi ý | Ứng dụng tin nội dung sinh ra và thực thi raw SQL có quyền |
+| Path parameter | `/orders/{orderId}` | Concatenating `orderId` into `WHERE` or `ORDER BY` |
+| Query parameter | `?sort=created&filter=active` | Putting client-chosen column names/operators directly into SQL |
+| Request body | JSON fields `email`, `search` | String concatenation into search or update statements |
+| HTTP header/cookie | Host, User-Agent, session value | Logging then feeding back into reporting queries; concatenating into SQL during handling |
+| Imported files | CSV, JSON, XLSX | Person/column names from files used directly in bulk queries |
+| Stored database data | profiles, notes, report names | Second-order SQLi when a job reads them back and builds dynamic SQL |
+| Message queue/webhook | Partner-submitted payloads | Consumers bypass public API validation and concatenate queries |
+| LLM/agent-generated content | Suggested column names/queries | Application trusts generated content and executes raw SQL with privileges |
 
-Tất cả những nơi đó có thể chứa dữ liệu hợp lệ; vấn đề là **cách dữ liệu được chuyển tới SQL**. Đầu vào đi từ dịch vụ nội bộ hoặc cache cũng cần xét nguồn gốc và quyền kiểm soát thực tế.
+All of these places can contain valid data; the issue is **how data is transferred to SQL**. Inputs arriving from internal services or caches also require examining their origin and actual control boundaries.
 
-## 7. Vì sao validation đơn thuần không đủ?
+## 7. Why Validation Alone Is Not Enough
 
-Giả sử tên người dùng `O'Reilly` là dữ liệu hợp lệ. Nếu ứng dụng ghép trực tiếp vào SQL text, dấu nháy có thể làm sai cấu trúc truy vấn dù người dùng không có ý đồ xấu.
+Suppose a user's name `O'Reilly` is valid data. If the application concatenates it directly into SQL text, the quote can break query structure even though the user has no malicious intent.
 
-Ngược lại, một chuỗi có các ký tự mang nghĩa SQL vẫn chỉ là một giá trị khi được bind đúng. Do vậy:
+Conversely, a string containing characters with SQL meaning remains just a value when bound properly. Therefore:
 
-- **Validation** trả lời “giá trị này có hợp lệ với nghiệp vụ không?”.
-- **Parameterization** trả lời “DB có luôn coi giá trị này là dữ liệu không?”.
-- **Authorization** trả lời “người gọi có quyền với đối tượng được truy vấn không?”.
-- **Least privilege** trả lời “tài khoản DB có thể gây tác động tới đâu nếu một lỗi còn tồn tại?”.
+- **Validation** answers "is this value valid for the business rules?".
+- **Parameterization** answers "will the DB always treat this value as data?".
+- **Authorization** answers "does the caller have permission for the queried object?".
+- **Least privilege** answers "how much impact can the DB account cause if a bug remains?".
 
-Không nên chỉ cấm dấu nháy, dấu chấm phẩy, từ khóa `SELECT`/`UNION` hay mã hóa ký tự đầu vào bằng một hàm tự viết. Cách làm đó khó bao phủ grammar SQL và các biến thể encoding/DBMS, đồng thời phá vỡ dữ liệu hợp lệ.
+Do not merely forbid quotes, semicolons, `SELECT`/`UNION` keywords, or encode input characters with a custom function. That approach struggles to cover SQL grammar and encoding/DBMS variations while breaking legitimate data.
 
-Cũng không được nhầm SQLi với **lỗi validation**: nhận số lượng `-5` là lỗi nghiệp vụ/validation nếu giá trị chỉ được bind vào DB; không đủ để gọi là SQLi. Trái lại, đầu vào “đúng định dạng” vẫn có thể gây SQLi khi được ghép vào cú pháp.
+Also do not confuse SQLi with a **validation bug**: accepting quantity `-5` is a business/validation bug if the value is only bound into the DB; it is not sufficient to call it SQLi. Conversely, "well-formatted" input can still cause SQLi when concatenated into syntax.
 
-## 8. Biện pháp chủ đạo: truy vấn tham số hóa
+## 8. Primary Defense: Parameterized Queries
 
-**Prepared statement với bind parameter** là biện pháp cốt lõi để bảo vệ những vị trí SQL cần nhận **giá trị dữ liệu**. Câu SQL có các placeholder; giá trị được cung cấp qua API riêng của driver.
+**Prepared statements with bind parameters** are the core defense to protect SQL positions that expect **data values**. The SQL statement contains placeholders; values are supplied via a separate driver API.
 
 ### 8.1. Python sqlite3
 
@@ -273,17 +273,17 @@ def get_order(conn, order_id: int):
     ).fetchone()
 ```
 
-Không viết:
+Do not write:
 
 ```python
-# Dễ lỗi và có nguy cơ nếu order_id là dữ liệu ngoài.
+# Fragile and risky if order_id comes from external data.
 sql = "SELECT id FROM orders WHERE id = " + str(order_id)
 conn.execute(sql)
 ```
 
-Ngay cả khi tầng controller đã kiểm tra số nguyên, tiếp tục bind tại sink giúp hợp đồng bảo mật rõ ràng và giảm phụ thuộc vào các giả định ở caller.
+Even if the controller layer has already checked for an integer, continuing to bind at the sink keeps the security contract explicit and reduces reliance on caller assumptions.
 
-### 8.2. Node.js với PostgreSQL (`pg`)
+### 8.2. Node.js with PostgreSQL (`pg`)
 
 ```javascript
 async function getCustomer(db, email) {
@@ -295,7 +295,7 @@ async function getCustomer(db, email) {
 }
 ```
 
-PostgreSQL driver `pg` dùng placeholder `$1`, `$2`... cho vị trí giá trị. Các thư viện DB khác có cú pháp placeholder khác. Hãy sử dụng **cơ chế của chính driver/ORM**, không nối chuỗi để giả lập “placeholder”.
+The PostgreSQL `pg` driver uses placeholders `$1`, `$2`... for value positions. Other DB libraries have different placeholder syntaxes. Use the **driver/ORM's own mechanism**, not string concatenation simulating a "placeholder".
 
 ### 8.3. Java JDBC
 
@@ -306,46 +306,46 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setString(1, emailFromRequest);
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Xử lý dữ liệu trong ResultSet.
+            // Process data in ResultSet.
         }
     }
 }
 ```
 
-`PreparedStatement` định nghĩa cấu trúc truy vấn cố định; dữ liệu được set bằng phương thức có kiểu.
+`PreparedStatement` defines a fixed query structure; data is set using typed methods.
 
-### 8.4. Ý nghĩa và giới hạn của parameterization
+### 8.4. Meaning and Limitations of Parameterization
 
-| Vị trí trong SQL | Có thể bind như giá trị? | Cách làm |
+| Position in SQL | Can it be bound as a value? | Approach |
 |---|---|---|
-| `WHERE email = ?` | Có | Bind email |
-| `WHERE id = ?` | Có | Bind ID |
-| `INSERT ... VALUES (?, ?)` | Có | Bind từng giá trị |
-| `UPDATE ... SET name = ?` | Có | Bind giá trị cập nhật |
-| Tên bảng hoặc tên cột | Thường **không** | Chọn tên được định nghĩa trong allowlist của server |
-| Hướng `ASC` / `DESC` | Thường **không** | Map enum sang keyword hằng |
-| Phần biểu thức SQL bất kỳ | Không dùng placeholder như mã | Giữ cấu trúc SQL do code/query builder quyết định |
+| `WHERE email = ?` | Yes | Bind email |
+| `WHERE id = ?` | Yes | Bind ID |
+| `INSERT ... VALUES (?, ?)` | Yes | Bind each value |
+| `UPDATE ... SET name = ?` | Yes | Bind update value |
+| Table name or column name | Usually **no** | Select a name defined in a server-side allowlist |
+| `ASC` / `DESC` direction | Usually **no** | Map an enum to a constant keyword |
+| Arbitrary SQL expression fragment | Do not use placeholders as code | Keep SQL structure decided by code/query builder |
 
-Prepared statement tách cú pháp khỏi **giá trị được bind**. Nó không biến một đoạn SQL bất kỳ mà ứng dụng tự ghép trước khi prepare thành an toàn. Nếu câu SQL đã chứa cấu trúc lấy từ input, parameterization của phần giá trị khác không sửa được phần cấu trúc động đó.
+Prepared statements separate syntax from **bound values**. They do not make an arbitrary SQL snippet that the application concatenated before preparing safe. If a SQL statement already contains structure taken from input, parameterizing other value parts does not fix that dynamic structure.
 
-## 9. Cấu trúc SQL động: dùng allowlist và mapping
+## 9. Dynamic SQL Structure: Use Allowlists and Mapping
 
-Một API cần sắp xếp khách hàng theo tên hoặc ngày tạo:
+An API needs to sort customers by name or creation date:
 
 ```http
 GET /customers?sort=created&direction=desc HTTP/1.1
 Host: example.test
 ```
 
-Nối `sort` trực tiếp vào `ORDER BY` có thể biến giá trị client thành một phần câu SQL:
+Concatenating `sort` directly into `ORDER BY` can turn a client value into part of the SQL statement:
 
 ```javascript
-// Không nên:
+// Avoid:
 const sql = "SELECT id, display_name FROM customers ORDER BY " +
             req.query.sort;
 ```
 
-Dùng danh sách khóa hợp lệ và ánh xạ sang tên cột/keyword do ứng dụng định nghĩa:
+Use a list of valid keys and map them to column names/keywords defined by the application:
 
 ```javascript
 const SORT_COLUMNS = Object.freeze({
@@ -382,13 +382,13 @@ const result = await db.query(
 );
 ```
 
-Trong ví dụ, `ordering` chỉ được tạo từ các **hằng số cố định**. Giá trị `tenant_id` tiếp tục được bind. Đó là hai biện pháp khác nhau cần phối hợp.
+In the example, `ordering` is built solely from **fixed constants**. The `tenant_id` value continues to be bound. These are two distinct measures that must work together.
 
-**Không dùng dynamic identifier nếu không cần.** Nhiều thiết kế có thể thay bằng các câu SQL riêng hoặc query builder đã định nghĩa sẵn. Nếu thật sự cần tên bảng/cột động, phải ràng buộc nó với chức năng nghiệp vụ và dùng API quote identifier an toàn của driver/DBMS khi phù hợp, cùng allowlist do server kiểm soát.
+**Do not use dynamic identifiers unless necessary.** Many designs can replace them with separate SQL statements or predefined query builder clauses. If dynamic table/column names are genuinely required, bind them to business functionality and use a safe driver/DBMS identifier-quoting API where appropriate, alongside a server-controlled allowlist.
 
-## 10. Tìm kiếm bằng LIKE: phân biệt injection với wildcard
+## 10. Searching with LIKE: Distinguishing Injection from Wildcards
 
-Một API tìm tên theo tiền tố có thể dùng:
+An API searching names by prefix might use:
 
 ```python
 rows = conn.execute(
@@ -398,11 +398,11 @@ rows = conn.execute(
 ).fetchall()
 ```
 
-Đây là truy vấn tham số hóa: input không thể tạo thêm từ khóa SQL. Tuy nhiên, trong cú pháp `LIKE`, các ký tự `%` và `_` có ý nghĩa **wildcard**. Nếu `prefix` chứa những ký tự đó, ý nghĩa phép tìm kiếm có thể rộng hơn “tìm đúng chuỗi”.
+This is a parameterized query: input cannot introduce additional SQL keywords. However, in `LIKE` syntax, `%` and `_` have **wildcard** meaning. If `prefix` contains those characters, the search semantics may be broader than "exact string match".
 
-Đây là **vấn đề ngữ nghĩa mẫu tìm kiếm**, không phải bằng chứng SQL injection khi query đã bind đúng.
+This is a **search pattern semantics issue**, not evidence of SQL injection when the query is properly bound.
 
-Nếu tính năng cần tìm chuỗi literal, phải xử lý wildcard theo quy tắc DB và khai báo ký tự escape nhất quán. Ví dụ với SQLite/PostgreSQL trong một trường hợp dùng `!` làm ký tự escape:
+If the feature requires literal string matching, wildcards must be handled according to DB rules and a consistent escape character must be declared. For example, with SQLite/PostgreSQL in a case using `!` as the escape character:
 
 ```python
 def escape_like_literal(value: str) -> str:
@@ -419,20 +419,20 @@ rows = conn.execute(
 ).fetchall()
 ```
 
-Ví dụ này yêu cầu DB/driver hỗ trợ cú pháp `ESCAPE` tương ứng; cần kiểm thử thực tế với DBMS được dùng. Điều quan trọng là **bind giá trị** chống SQLi, trong khi **escape wildcard của LIKE** giải quyết yêu cầu tìm literal.
+This example requires the DB/driver to support the corresponding `ESCAPE` syntax; test against the actual DBMS used. The key distinction is that **binding values** prevents SQLi, whereas **escaping LIKE wildcards** solves literal matching requirements.
 
-## 11. Các tình huống thực tế khác
+## 11. Other Practical Scenarios
 
-### 11.1. Mệnh đề IN có số phần tử thay đổi
+### 11.1. IN Clauses with a Variable Number of Elements
 
-Không nối một danh sách ID do client gửi thành SQL text:
+Do not concatenate a client-sent ID list into SQL text:
 
 ```python
-# Không nên: cấu trúc SQL nhận nguyên chuỗi từ client.
+# Avoid: SQL structure accepts a raw string from the client.
 sql = "SELECT id FROM products WHERE id IN (" + ids_from_request + ")"
 ```
 
-Với `sqlite3`, nếu server đã kiểm tra danh sách số nguyên, tạo số placeholder theo số phần tử và bind riêng:
+With `sqlite3`, once the server has validated the list of integers, generate placeholders matching the element count and bind each separately:
 
 ```python
 def find_products_by_ids(conn, ids):
@@ -446,54 +446,54 @@ def find_products_by_ids(conn, ids):
     return conn.execute(sql, ids).fetchall()
 ```
 
-Ở đây số lượng `?` do server tạo; các **giá trị ID không được đưa vào cú pháp SQL**. Đồng thời cần giới hạn tổng số phần tử để giảm chi phí truy vấn và tuân giới hạn driver/DBMS.
+Here, the number of `?` markers is server-generated; the **ID values are not placed into SQL syntax**. Also limit the total element count to reduce query cost and comply with driver/DBMS limits.
 
-### 11.2. Truy vấn báo cáo hoặc xuất dữ liệu
+### 11.2. Reporting or Data Export Queries
 
-Tính năng `filter`, `groupBy`, `sort`, `columns` có thể cho client kiểm soát nhiều phần cấu trúc. Dùng schema và một DSL có **field/operator/aggregate được phép**, rồi biên dịch sang query builder. Giá trị trong điều kiện vẫn được bind; loại báo cáo, bảng hoặc aggregate được chọn từ danh sách do server kiểm soát.
+`filter`, `groupBy`, `sort`, and `columns` features can let clients control many structural parts. Use a schema and a DSL with **allowed fields/operators/aggregates**, then compile to a query builder. Condition values remain bound; report types, tables, or aggregates are chosen from a server-controlled list.
 
-Một JSON object “đã parse thành công” không có nghĩa an toàn nếu được đưa trực tiếp vào hàm tạo raw SQL. Nguy cơ nằm ở bước **chuyển dữ liệu thành một ngôn ngữ truy vấn có quyền mạnh hơn hợp đồng**.
+A JSON object that "parsed successfully" is not inherently safe if passed directly into a raw SQL generator. The risk lies in **translating data into a query language with broader capabilities than the contract**.
 
-### 11.3. Stored procedure
+### 11.3. Stored Procedures
 
-Stored procedure có thể được gọi qua bind parameter, nhưng bản thân procedure có thể xây dynamic SQL bằng ghép chuỗi rồi thực thi. Ví dụ trong code SQL động, **giá trị** cần dùng cơ chế bind của DBMS, không nối vào query string. Phải review cả đoạn SQL bên trong procedure.
+A stored procedure can be invoked with bind parameters, yet the procedure itself may construct dynamic SQL via string concatenation and execute it. For instance, inside dynamic SQL code, **values** must use the DBMS's binding mechanism rather than being concatenated into the query string. SQL inside procedures must also be reviewed.
 
-### 11.4. ORM
+### 11.4. ORMs
 
-ORM thường hỗ trợ query builder an toàn khi dùng API có cấu trúc. Nhưng một ORM có thể cung cấp các lối thoát như `raw`, `literal` hoặc ghép mảnh SQL tùy ý. Những chỗ này cần được kiểm tra như **sink SQL** bình thường.
+ORMs generally support safe query builders when using structured APIs. However, an ORM may offer escape hatches such as `raw`, `literal`, or arbitrary SQL fragment concatenation. These spots must be reviewed like ordinary **SQL sinks**.
 
-Không đánh giá bảo mật chỉ bằng việc dự án “có ORM”. Hãy xét câu truy vấn cuối cùng được xây dựng thế nào, input có được bind không, và phần cấu trúc do ai kiểm soát.
+Do not evaluate security solely by whether a project "uses an ORM". Examine how the final query is constructed, whether input is bound, and who controls the structural parts.
 
-### 11.5. Tác vụ batch và dữ liệu lưu từ trước
+### 11.5. Batch Jobs and Previously Stored Data
 
-Một trường `reportName` được lưu an toàn hôm nay có thể được cron đọc lại ngày mai để tạo tên cột, tên bảng hoặc câu lệnh lọc. Nếu cron nối giá trị vào SQL, đây vẫn là SQLi dù không có request HTTP tại thời điểm thực thi.
+A `reportName` field saved safely today may be read back tomorrow by a cron job to build column names, table names, or filter statements. If the cron job concatenates the value into SQL, this is still SQLi even though no HTTP request occurs at execution time.
 
-Sửa ở **sink của tác vụ batch**, đồng thời có thể siết hợp đồng dữ liệu và làm sạch những bản ghi lịch sử sai định dạng theo kế hoạch chuyển đổi có kiểm soát.
+Fix this at the **batch job's sink**, while also tightening the data contract and cleaning malformed historical records under a controlled migration plan.
 
-## 12. Vai trò của phân quyền DB và phòng vệ nhiều lớp
+## 12. Role of DB Privileges and Defense in Depth
 
-Parameterization bảo vệ ranh giới dữ liệu/cú pháp nhưng hệ thống vẫn cần thiết kế quyền và vận hành an toàn.
+Parameterization protects the data/syntax boundary, yet the system still needs secure privilege design and operations.
 
-### Tài khoản DB có quyền tối thiểu
+### Least-Privilege DB Accounts
 
-Một ứng dụng chỉ cần đọc báo cáo không nên dùng tài khoản DB có quyền sửa schema hoặc quản trị. Phân tách quyền đọc/ghi, giới hạn bảng/schema, tránh cho tài khoản ứng dụng đặc quyền hệ thống hoặc quyền thực thi tính năng ngoài nhu cầu.
+An application that only reads reports should not use a DB account with schema modification or administrative privileges. Separate read/write permissions, restrict tables/schemas, and avoid granting application accounts system privileges or features beyond operational needs.
 
-Quyền DB tối thiểu **không sửa SQLi**; nó giảm mức độ thiệt hại nếu còn lỗi hoặc nếu một lớp khác bị vượt qua.
+Least DB privilege **does not fix SQLi**; it limits the extent of damage if a bug remains or if another layer is bypassed.
 
-### Kiểm tra quyền trên tài nguyên
+### Resource-Level Authorization Checks
 
-Truy vấn có thể được tham số hóa hoàn toàn nhưng vẫn trả dữ liệu không thuộc quyền người gọi:
+A query can be completely parameterized yet still return data not belonging to the caller:
 
 ```python
-# Query có bind, nhưng nếu endpoint không kiểm soát chủ sở hữu
-# thì user có thể xem tài liệu của người khác khi biết ID.
+# Query uses binding, but if the endpoint does not enforce ownership
+# a user can view someone else's document by knowing the ID.
 row = conn.execute(
     "SELECT id, title FROM documents WHERE id = ?",
     (document_id,)
 ).fetchone()
 ```
 
-Phòng vệ cần kiểm tra quyền theo danh tính hoặc ràng buộc điều kiện chủ sở hữu/tenant:
+Defenses must verify identity-based permissions or enforce owner/tenant conditions:
 
 ```python
 row = conn.execute(
@@ -503,86 +503,86 @@ row = conn.execute(
 ).fetchone()
 ```
 
-Đây là vấn đề **authorization/IDOR/BOLA**, khác với SQLi. Tránh bỏ qua lỗi phân quyền chỉ vì query đã bind đúng.
+This is an **authorization/IDOR/BOLA** issue, distinct from SQLi. Avoid overlooking authorization flaws simply because the query uses proper binding.
 
-### Xử lý lỗi và quan sát
+### Error Handling and Observability
 
-Lỗi SQL nên được log đủ cho người vận hành, đồng thời response public không lộ chi tiết DB, stack trace hoặc dữ liệu nhạy cảm. Log phải có giới hạn độ dài, cơ chế loại bỏ bí mật và format có cấu trúc; ứng dụng hiển thị log cần output encoding để tránh thêm XSS.
+SQL errors should be logged sufficiently for operators while public responses do not expose DB details, stack traces, or sensitive data. Logs must enforce length limits, secret scrubbing, and structured formatting; applications rendering logs need output encoding to avoid introducing XSS.
 
-Thông báo lỗi gọn **không chứng minh** SQLi đã được sửa; cần đổi cơ chế tạo truy vấn tại sink.
+Terse error messages **do not prove** SQLi is fixed; query construction at the sink must be changed.
 
-### Cơ chế hỗ trợ
+### Supporting Mechanisms
 
-- Validation ở server: kiểu, độ dài, enum, phạm vi, giới hạn danh sách và quy tắc nghiệp vụ.
-- Giới hạn tài nguyên: timeout query, phân trang, hạn mức kết nối, giới hạn dữ liệu trả về.
-- Security review cho thay đổi dùng raw SQL hoặc query động.
-- SAST/DAST và kiểm thử tích hợp cho đường đi đến sink.
-- WAF/rate limit có thể giảm một số lưu lượng bất thường, nhưng không thay parameterization.
+- Server-side validation: type, length, enum, range, list bounds, and business rules.
+- Resource limits: query timeouts, pagination, connection quotas, and returned data limits.
+- Security review for changes using raw SQL or dynamic queries.
+- SAST/DAST and integration testing for paths reaching sinks.
+- WAF/rate limiting can reduce certain anomalous traffic, but cannot replace parameterization.
 
-## 13. SQLi khác các dạng injection khác như thế nào?
+## 13. How Does SQLi Differ from Other Injection Types?
 
-Module injection prevention gồm nhiều interpreter. Mẫu tư duy “dữ liệu bị diễn giải thành cú pháp” là chung, nhưng **ngôn ngữ và cách phòng vệ phải tương ứng với sink**.
+The injection prevention module covers multiple interpreters. The mental model "data interpreted as syntax" is shared, but **the language and defenses must match the sink**.
 
-| Nhóm | Interpreter/sink | Cơ chế phòng vệ chính |
+| Category | Interpreter/Sink | Primary Defense Mechanism |
 |---|---|---|
-| **SQL injection** | SQL parser của relational DB | Prepared statements/bind values; allowlist cấu trúc động |
-| **NoSQL injection** | Filter/operator/pipeline của NoSQL DB | Server tự dựng filter, schema nghiêm ngặt, giới hạn toán tử |
-| **OS command injection** | Shell hoặc chương trình đích | Không ghép chuỗi shell; executable + argv; kiểm soát option |
-| **LDAP injection** | LDAP filter/DN parser | API xây dựng filter và escaping theo filter hoặc DN |
-| **XPath injection** | XPath expression parser | Bind XPath variable, cấu trúc expression do ứng dụng quản lý |
-| **Template injection** | Template engine | Template nguồn đáng tin; dữ liệu qua biến; hạn chế capability |
-| **XSS** | HTML/DOM/JavaScript interpreter trong trình duyệt | Output encoding theo ngữ cảnh, text API, sanitizer khi cho HTML |
-| **Prompt injection** | LLM/agent có thể hiểu nội dung ngoài thành chỉ thị | Tách nguồn dữ liệu/chỉ thị, giới hạn quyền công cụ, kiểm tra hành động |
+| **SQL injection** | Relational DB SQL parser | Prepared statements/bind values; allowlist dynamic structures |
+| **NoSQL injection** | NoSQL DB filters/operators/pipelines | Server-constructed filters, strict schemas, operator restrictions |
+| **OS command injection** | Shell or target program | Avoid shell string concatenation; executable + argv; option controls |
+| **LDAP injection** | LDAP filter/DN parser | Filter-building APIs and filter- or DN-specific escaping |
+| **XPath injection** | XPath expression parser | Bind XPath variables, application-managed expression structure |
+| **Template injection** | Template engine | Trusted template sources; data passed via variables; restricted capabilities |
+| **XSS** | Browser HTML/DOM/JavaScript interpreter | Context-aware output encoding, text APIs, sanitizers when allowing HTML |
+| **Prompt injection** | LLM/agent that may interpret external content as instructions | Separate data/instruction sources, limit tool permissions, verify actions |
 
-Không dùng HTML encoding để chữa SQLi, SQL quoting để chữa XSS hoặc regex lọc từ khóa để chữa prompt injection. Từng sink cần **API an toàn đúng với ngữ cảnh diễn giải**.
+Do not use HTML encoding to fix SQLi, SQL quoting to fix XSS, or keyword-filtering regexes to fix prompt injection. Each sink requires **a safe API matched to its interpretation context**.
 
-## 14. Quy trình tìm và xác minh SQLi trong codebase
+## 14. Process for Finding and Verifying SQLi in a Codebase
 
-Việc điều tra nên tập trung vào **dataflow và sink**, thay vì đánh giá một chuỗi có “trông đáng ngờ” hay không.
+Investigation should focus on **dataflows and sinks**, rather than judging whether a string "looks suspicious".
 
-1. **Liệt kê sink SQL:** gọi query/execute, raw query của ORM, stored procedure, report builder, dynamic SQL và code trong các tác vụ nền.
-2. **Truy ngược nguồn:** tham số HTTP, dữ liệu file, queue, DB, cấu hình người dùng, kết quả tìm kiếm và giá trị được LLM/tool tạo ra.
-3. **Đánh dấu nơi tạo SQL text:** chuỗi được nối/interpolate thế nào; phần nào là giá trị cần bind, phần nào là identifier/keyword cần allowlist?
-4. **Kiểm tra đường bảo vệ:** có prepared statement thực sự cho giá trị không; validation có được áp ở đúng boundary không; DB account có quyền gì?
-5. **Đánh giá tác động:** cấu trúc truy vấn có thể bị đổi không; truy vấn đọc/ghi bảng nào; người dùng có quyền gì và có lớp authorization riêng không?
-6. **Tái hiện trong môi trường kiểm thử được phép:** dùng dữ liệu mẫu, so sánh bản ghi trả về và hành vi quan sát được; tránh kiểm thử gây phá hoại dữ liệu thật.
-7. **Khắc phục tại sink rồi kiểm thử hồi quy:** bind parameter, mapping cấu trúc động, giới hạn quyền và xác minh behavior.
+1. **Enumerate SQL sinks:** query/execute calls, ORM raw queries, stored procedures, report builders, dynamic SQL, and background job code.
+2. **Trace back to sources:** HTTP parameters, file data, queues, DBs, user settings, search results, and LLM/tool-generated values.
+3. **Mark where SQL text is constructed:** how strings are concatenated/interpolated; which parts are values to bind, and which parts are identifiers/keywords requiring an allowlist?
+4. **Inspect protection paths:** is there an actual prepared statement for values; is validation applied at the right boundary; what privileges does the DB account have?
+5. **Assess impact:** can query structure be altered; which tables does the query read/write; what privileges does the user hold and is there a separate authorization layer?
+6. **Reproduce in an authorized test environment:** use sample data, compare returned records and observable behavior; avoid destructive testing on real data.
+7. **Remediate at the sink and run regression tests:** bind parameters, map dynamic structures, restrict privileges, and verify behavior.
 
-Mẫu code nên xem kỹ:
+Code patterns to inspect closely:
 
 ```python
-# Candidate sink: giá trị được nối vào câu SQL.
+# Candidate sink: value concatenated into SQL statement.
 sql = "SELECT * FROM users WHERE name = '" + name + "'"
 rows = conn.execute(sql).fetchall()
 
-# Candidate sink: cột động nhận thẳng text client.
+# Candidate sink: dynamic column directly accepts client text.
 sql = "SELECT * FROM users ORDER BY " + request_sort
 ```
 
-Nhưng **không phải mọi lời gọi `execute()` đều dễ bị SQLi**. Một truy vấn hằng với placeholder và bind đúng là an toàn đối với loại injection của giá trị tại vị trí đó. Ngược lại, helper có tên `safeQuery()` vẫn có thể nguy hiểm nếu bên trong tự nối input vào SQL.
+However, **not every `execute()` call is vulnerable to SQLi**. A constant query with placeholders and proper binding is safe against value injection at those positions. Conversely, a helper named `safeQuery()` can still be dangerous if it concatenates input into SQL internally.
 
-## 15. Kiểm thử SQL injection có ý nghĩa
+## 15. Meaningful SQL Injection Testing
 
-Một bộ test tốt cần kiểm tra **dữ liệu hợp lệ**, **giá trị có ký tự đặc biệt**, **cấu trúc động** và **hành vi tại database thực tế**.
+A good test suite should check **valid data**, **values with special characters**, **dynamic structures**, and **behavior on a real database**.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Email thông thường `alice@example.test` | Tìm đúng bản ghi |
-| Email/tên chứa dấu nháy như `O'Reilly` | Được xem là dữ liệu; không lỗi parser và không đổi WHERE |
-| Một chuỗi chứa ký tự/trình tự trông giống SQL | Chỉ so sánh nguyên chuỗi, không tạo điều kiện mới |
-| `sort=name` | Map tới cột hằng đúng |
-| `sort` ngoài allowlist | Từ chối hoặc áp mặc định đã định nghĩa; không ghép raw input |
-| Danh sách ID gồm 1–100 phần tử hợp lệ | Sinh đúng số placeholder và bind từng giá trị |
-| Danh sách quá dài hoặc sai kiểu | Bị từ chối với lỗi hợp đồng |
-| `LIKE` với `%` và `_` | Hành vi đúng đặc tả: wildcard có chủ đích hoặc tìm literal |
-| Stored procedure với input đặc biệt | Dynamic SQL bên trong vẫn bind/escape cấu trúc phù hợp |
-| Dữ liệu từ DB được job đọc lại | Không tạo second-order SQLi |
-| ID hợp lệ nhưng người gọi sai quyền | Không trả dữ liệu ngoài quyền |
-| Lỗi DB xảy ra | Response công khai không tiết lộ stack trace/secret |
+| Ordinary email `alice@example.test` | Finds the exact record |
+| Email/name containing a quote like `O'Reilly` | Treated as data; no parser error and does not alter WHERE |
+| String containing SQL-like characters/sequences | Compared only as a literal string, creates no new condition |
+| `sort=name` | Maps to the correct constant column |
+| `sort` outside allowlist | Rejected or applies defined default; never concatenates raw input |
+| ID list of 1–100 valid elements | Generates exact number of placeholders and binds each value |
+| Overly long or mistyped list | Rejected with contract error |
+| `LIKE` with `%` and `_` | Matches specification: intentional wildcards or literal search |
+| Stored procedure with special input | Dynamic SQL inside still binds/escapes structure appropriately |
+| DB data read back by a job | Does not produce second-order SQLi |
+| Valid ID but wrong caller permissions | Does not return out-of-scope data |
+| DB error occurs | Public response does not leak stack traces/secrets |
 
-### Ví dụ kiểm thử hành vi bằng SQLite
+### Behavior Test Example Using SQLite
 
-Đoạn Python minh họa một test nhỏ với dữ liệu mẫu. Nó sử dụng **truy vấn tham số hóa**; không cần tạo câu truy vấn không an toàn để xác minh phòng vệ:
+The Python snippet illustrates a small test with sample data. It uses **parameterized queries**; there is no need to build an unsafe query to verify the defense:
 
 ```python
 import sqlite3
@@ -611,63 +611,63 @@ def test_email_is_always_a_value():
         conn.close()
 ```
 
-Test minh họa sự bất biến: **nội dung đầu vào có hình dạng giống điều kiện SQL vẫn không thể thay đổi cấu trúc truy vấn**. Đối với dự án thực tế, nên kiểm thử qua cùng repository/driver và đường gọi mà ứng dụng production sử dụng, chứ không chỉ test một helper riêng rẽ.
+The test demonstrates the invariant: **input shaped like a SQL condition still cannot change the query structure**. For real projects, test through the same repository/driver and call path used by the production application, rather than testing a standalone helper in isolation.
 
-### Tại sao chỉ test regex/blacklist là chưa đủ?
+### Why Regex/Blacklist Testing Alone Is Not Enough
 
-Một test xác nhận dấu `'` bị chặn không chứng minh hệ thống an toàn trước các đầu vào khác, và có thể làm hỏng tên hợp lệ. Các test nên xác minh **hành vi truy vấn và quyền thực tế**: số bản ghi trả về, phạm vi tenant, lệnh UPDATE/DELETE không bị mở rộng, và thông tin không bị lộ qua response.
+A test confirming that `'` is blocked does not prove the system is safe against other inputs, and it can break legitimate names. Tests should verify **actual query behavior and permissions**: returned record counts, tenant scope, `UPDATE`/`DELETE` statements not being broadened, and information not leaking via responses.
 
-## 16. Những hiểu nhầm phổ biến
+## 16. Common Misconceptions
 
-### “SQL injection chỉ xảy ra trong màn hình đăng nhập”
+### "SQL injection only happens in login screens"
 
-Không đúng. Bất kỳ chức năng nào tạo SQL từ nguồn không tin cậy đều có thể rủi ro: tìm kiếm, lọc, báo cáo, export, quản trị, API nội bộ hoặc job nền.
+False. Any feature building SQL from untrusted sources can be at risk: search, filtering, reporting, export, administration, internal APIs, or background jobs.
 
-### “Nếu đầu vào được xác nhận là số thì SQLi không còn là vấn đề”
+### "If input is validated as numeric, SQLi is no longer an issue"
 
-Kiểm tra kiểu giúp đáp ứng hợp đồng dữ liệu, nhưng bind parameter vẫn là thiết kế an toàn tại sink. Ngoài ra, dữ liệu khác như tên cột, hướng sắp xếp hay từ khóa có thể chưa được kiểm soát.
+Type checks satisfy the data contract, yet bind parameters remain the safe design at the sink. Moreover, other inputs such as column names, sort directions, or keywords may remain uncontrolled.
 
-### “Chỉ cần escape dấu nháy đơn”
+### "Just escaping single quotes is enough"
 
-Escape thủ công phụ thuộc DBMS, encoding, ngữ cảnh chuỗi/identifier và cấu hình. Prepared statement/bind values là cơ chế chính cho giá trị. Đối với cấu trúc không thể bind, dùng mapping allowlist.
+Manual escaping depends on the DBMS, encoding, string/identifier context, and configuration. Prepared statements/bind values are the primary mechanism for values. For unbindable structures, use allowlist mapping.
 
-### “Stored procedure hoặc ORM mặc định chặn mọi SQLi”
+### "Stored procedures or ORMs block all SQLi by default"
 
-Stored procedure có thể chứa dynamic SQL ghép chuỗi; ORM có raw SQL và literal API. Phải xem đúng câu SQL cuối cùng và cách dữ liệu đi vào đó.
+Stored procedures can contain string-concatenated dynamic SQL; ORMs have raw SQL and literal APIs. You must inspect the final SQL statement and how data enters it.
 
-### “Ẩn lỗi DB thì không thể khai thác”
+### "Hiding DB errors makes exploitation impossible"
 
-Blind SQLi có thể được quan sát qua sự thay đổi hành vi hoặc thời gian; tắt thông báo chi tiết chỉ giảm bớt rò rỉ thông tin. Cần sửa query construction.
+Blind SQLi can be observed through behavioral or timing differences; disabling detailed errors only reduces information leakage. Query construction must be fixed.
 
-### “Dữ liệu đã lưu trong DB là đáng tin”
+### "Data stored in the DB is trusted"
 
-Second-order SQLi xuất hiện khi dữ liệu được ghi an toàn nhưng tái sử dụng không an toàn ở một sink khác.
+Second-order SQLi emerges when data is written safely but reused unsafely at another sink.
 
-### “WAF chặn các chuỗi nguy hiểm là đủ”
+### "A WAF blocking dangerous strings is enough"
 
-WAF có thể giảm một số mẫu tấn công nhưng không hiểu toàn bộ ngữ nghĩa ứng dụng, biến thể encoding và nguồn dữ liệu nội bộ. Code cần bind parameter và kiểm soát cấu trúc.
+A WAF can mitigate some attack patterns, yet it does not understand full application semantics, encoding variants, or internal data sources. Code must bind parameters and control structure.
 
-### “Một input gây lỗi SQL chắc chắn là SQL injection”
+### "An input causing a SQL error is definitely SQL injection"
 
-Lỗi cú pháp có thể là dấu hiệu query construction không an toàn, nhưng cần xác minh **đường đi dữ liệu và khả năng thay đổi ý nghĩa SQL**. Không nên suy kết luận chỉ từ một lỗi hoặc một dấu nháy trong log.
+A syntax error can signal unsafe query construction, yet you must verify **the data path and the ability to alter SQL meaning**. Do not jump to conclusions from a single error or a quote in logs alone.
 
-## 17. Checklist triển khai và review
+## 17. Implementation and Review Checklist
 
-- [ ] Đã xác định các source không tin cậy và mọi sink SQL, kể cả raw query trong ORM, stored procedure và batch job.
-- [ ] Mọi giá trị trong `WHERE`, `INSERT`, `UPDATE` hoặc điều kiện khác được bind qua API của driver/query builder.
-- [ ] Identifier và keyword động (tên cột, bảng, `ORDER BY`, hướng sort) được lấy từ hằng số/allowlist phía server.
-- [ ] Không dùng blacklist từ khóa hay quote escaping tự viết thay prepared statement.
-- [ ] Validation phía server xác định kiểu, độ dài, enum, khoảng giá trị, số phần tử và ràng buộc nghiệp vụ.
-- [ ] Authorization trên đối tượng, owner và tenant được kiểm tra độc lập với SQLi.
-- [ ] DB account có quyền tối thiểu và giới hạn tài nguyên phù hợp.
-- [ ] Error handling không lộ chi tiết DB/secret; log an toàn và đủ quan sát.
-- [ ] Test cả dữ liệu hợp lệ chứa ký tự đặc biệt, cấu trúc động, wildcard `LIKE` và input ngoài hợp đồng.
-- [ ] Test second-order injection khi dữ liệu được lưu rồi được job/consumer khác dùng lại.
-- [ ] Integration test xác minh bản ghi và side effect trên DBMS/driver thực tế.
-- [ ] Các biện pháp hỗ trợ như WAF, rate limit và SAST không thay trách nhiệm bảo vệ tại sink.
+- [ ] Untrusted sources and all SQL sinks are identified, including ORM raw queries, stored procedures, and batch jobs.
+- [ ] Every value in `WHERE`, `INSERT`, `UPDATE`, or other conditions is bound via the driver/query builder API.
+- [ ] Dynamic identifiers and keywords (column/table names, `ORDER BY`, sort direction) come from server-side constants/allowlists.
+- [ ] Keyword blacklists or custom quote escaping are not used instead of prepared statements.
+- [ ] Server-side validation enforces type, length, enum, range, element count, and business constraints.
+- [ ] Object, owner, and tenant authorization is checked independently of SQLi.
+- [ ] DB accounts follow least privilege with appropriate resource limits.
+- [ ] Error handling does not expose DB details/secrets; logs are safe and provide sufficient observability.
+- [ ] Tests cover valid data with special characters, dynamic structures, `LIKE` wildcards, and out-of-contract inputs.
+- [ ] Tests cover second-order injection when data is stored and later reused by another job/consumer.
+- [ ] Integration tests verify records and side effects on the actual DBMS/driver.
+- [ ] Supporting measures like WAF, rate limits, and SAST do not replace sink-level protection.
 
-## 18. Tổng kết
+## 18. Summary
 
-**SQL injection xảy ra khi ứng dụng để dữ liệu không tin cậy tham gia định nghĩa cấu trúc hoặc logic SQL**. Một câu truy vấn hoạt động đúng với đầu vào thông thường vẫn có thể dễ bị injection nếu được tạo bằng cách ghép chuỗi rồi gửi cho SQL parser.
+**SQL injection occurs when an application lets untrusted data participate in defining SQL structure or logic.** A query that works normally with typical inputs can still be vulnerable to injection if constructed by string concatenation and sent to the SQL parser.
 
-Biện pháp phòng vệ quan trọng nhất là **tham số hóa truy vấn và bind dữ liệu đúng cơ chế driver**, kết hợp **allowlist cho cấu trúc SQL động**, validation theo nghiệp vụ, phân quyền và nguyên tắc tài khoản DB ít quyền. Cần lần theo dữ liệu qua tất cả các nguồn, kể cả giá trị được lưu trước đó, và kiểm thử **hành vi truy vấn thực sự**. Kỹ thuật này phản ánh nguyên lý chung của module injection prevention: **dữ liệu phải giữ vai trò dữ liệu, không được tự biến thành câu lệnh hay chỉ thị thực thi**.
+The most important defense is **parameterizing queries and binding data via the driver's mechanism**, combined with **allowlists for dynamic SQL structure**, business validation, authorization, and least-privilege DB accounts. Data must be traced across all sources—including previously stored values—and tested for **actual query behavior**. This technique reflects the core principle of the injection prevention module: **data must remain data and must never become executable statements or instructions**.

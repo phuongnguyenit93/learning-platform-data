@@ -1,212 +1,212 @@
-# Classification matrix – Ma trận phân loại mức độ dữ liệu
+# Classification matrix
 
-**Classification matrix (ma trận phân loại dữ liệu)** là bảng quy tắc giúp tổ chức quyết định **dữ liệu thuộc mức bảo vệ nào** và **cần áp dụng những kiểm soát gì ở mỗi mức**. Ma trận phải đưa ra tiêu chí đủ rõ để hai người đánh giá cùng một tài sản có thể giải thích được vì sao họ chọn cùng một nhãn hoặc vì sao cần xem xét lại khi có khác biệt.
+**A classification matrix** is a rule table helping an organization decide **which protection tier data belongs to** and **which controls must be applied at each tier**. The matrix must establish criteria clear enough that two evaluators assessing the same asset can explain why they chose the same label or why differences warrant review.
 
-Ví dụ: một tài liệu hướng dẫn đã công bố có thể thuộc mức PUBLIC; thông tin vận hành chưa công khai có thể thuộc INTERNAL; hồ sơ hỗ trợ chứa email và nội dung riêng tư có thể thuộc CONFIDENTIAL; khóa bí mật hệ thống sản xuất có thể thuộc RESTRICTED. Tên và số mức chỉ là **mô hình minh họa**. Tổ chức phải xác định nhãn chính thức, ngưỡng tác động, quy tắc xử lý và người chịu trách nhiệm phù hợp với đặc thù của mình.
+For example: a published user guide may sit at PUBLIC; unpublished operational information may sit at INTERNAL; support tickets holding emails and private details may sit at CONFIDENTIAL; production system secret keys may sit at RESTRICTED. Level names and counts are **illustrative models**. Organizations must define official labels, impact thresholds, handling rules, and accountable owners suited to their own context.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, ma trận là điểm nối giữa **kiểm kê dữ liệu, gắn nhãn nhạy cảm, mục đích sử dụng và phạm vi chia sẻ** với các biện pháp như masking, hạn chế thu thập, quyền truy cập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, the matrix bridges **data inventory, sensitivity labeling, usage purposes, and sharing scope** with safeguards such as masking, collection limits, access permissions, retention, deletion, and protecting logs, copies, and test data across the full lifecycle.
 
-## 1. Ma trận phân loại giải quyết vấn đề gì?
+## 1. What problem does a classification matrix solve?
 
-Không có ma trận, việc phân loại dễ trở thành đánh giá cảm tính: nhóm phát triển gọi mọi bảng trong production là “mật”, nhóm phân tích cho rằng file CSV xuất ra là “nội bộ”, còn nhóm vận hành lại xem log kỹ thuật là dữ liệu không nhạy cảm. Các cách gọi khác nhau khiến quyền truy cập và thời hạn lưu giữ không nhất quán.
+Without a matrix, classification quickly degrades into guesswork: developers label every production table "secret," analysts treat exported CSVs as "internal," while operations treats technical logs as non-sensitive. Divergent labels produce inconsistent access permissions and retention schedules.
 
-Một classification matrix tốt giúp:
+A sound classification matrix helps:
 
-1. **Chọn mức có căn cứ:** sử dụng tác động của việc tiết lộ, sử dụng sai, sửa đổi trái phép và bối cảnh dữ liệu thay vì dựa vào tên file.
-2. **Liên kết mức với biện pháp xử lý:** xác định giới hạn người đọc, phương thức chia sẻ, yêu cầu ghi log và kiểm soát bản sao.
-3. **Áp dụng thống nhất:** cùng một loại dữ liệu ở database, object storage, cache hoặc file xuất vẫn được đánh giá theo nội dung thực tế.
-4. **Hỗ trợ thiết kế ngay từ đầu:** biết trường nào không nên thu thập, không nên gửi sang service khác hoặc không nên ghi vào log.
-5. **Tạo bằng chứng giải trình:** ghi nhãn, lý do, chủ sở hữu, phiên bản ma trận, ngoại lệ và lần rà soát.
-6. **Phát hiện thay đổi rủi ro:** dữ liệu được ghép nối, chuyển mục đích, mở rộng người nhận hoặc bổ sung thông tin mới cần đánh giá lại.
+1. **Choose tiers with justification:** rely on impacts of disclosure, misuse, unauthorized modification, and data context rather than file names.
+2. **Tie tiers to handling controls:** define reader limits, sharing methods, logging rules, and copy safeguards.
+3. **Apply consistently:** the same data type in a database, object storage, cache, or export file is evaluated by its actual content.
+4. **Support design early:** identify which fields must not be collected, sent to other services, or written to logs.
+5. **Create accountability evidence:** record labels, rationales, owners, matrix versions, exceptions, and review dates.
+6. **Catch risk shifts:** data joined across sources, repurposed, shared with wider audiences, or enriched with new fields triggers re-evaluation.
 
-Ma trận cần có **hai phần bổ sung cho nhau**: *ma trận tiêu chí phân loại* trả lời “chọn mức nào?” và *ma trận xử lý* trả lời “với mức này cần làm gì?”. Chỉ có danh sách nhãn nhưng không có quy tắc kỹ thuật sẽ không tạo ra kiểm soát thực tế.
+The matrix needs **two complementary parts**: a *classification criteria matrix* answering "which tier?" and a *handling matrix* answering "what must be done at this tier?" A list of labels without technical rules produces no real enforcement.
 
-## 2. Phân biệt mức bí mật với tính toàn vẹn và sẵn sàng
+## 2. Distinguishing confidentiality from integrity and availability
 
-Trong bảo mật thông tin, ba thuộc tính thường được nhắc đến là:
+In information security, three attributes are commonly referenced:
 
-| Thuộc tính | Câu hỏi | Ví dụ |
+| Attribute | Question | Examples |
 | --- | --- | --- |
-| **Confidentiality – Bí mật** | Nếu người không có quyền xem được dữ liệu, hậu quả ra sao? | Lộ email, nội dung hỗ trợ, token hay giấy tờ định danh. |
-| **Integrity – Toàn vẹn** | Nếu dữ liệu bị sửa sai hoặc giả mạo, hậu quả ra sao? | Giá đơn hàng, số dư hoặc cấu hình quyền truy cập bị thay đổi. |
-| **Availability – Sẵn sàng** | Nếu không truy cập được khi cần, hậu quả ra sao? | Hệ thống xử lý giao dịch dừng hoạt động hoặc mất bản ghi cần cho khôi phục. |
+| **Confidentiality** | If unauthorized parties view the data, what are the consequences? | Leaked emails, support contents, tokens, or identity documents. |
+| **Integrity** | If data is altered inaccurately or forged, what are the consequences? | Order prices, balances, or access permission configs tampered with. |
+| **Availability** | If inaccessible when needed, what are the consequences? | Transaction processing halts or records needed for recovery are lost. |
 
-Một ma trận bốn nhãn PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED thường chủ yếu mô tả **mức hạn chế tiết lộ**. Không nên đơn giản lấy giá trị cao nhất của cả ba thuộc tính rồi gán nhãn RESTRICTED cho mọi tài sản có yêu cầu sẵn sàng cao. Ví dụ, trang trạng thái dịch vụ có thể được phép công khai nhưng vẫn đòi hỏi tính toàn vẹn và sẵn sàng rất cao.
+A four-label matrix—PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED—usually focuses on **disclosure restriction levels**. Do not blindly take the max of all three attributes and slap RESTRICTED onto every asset needing high availability. For example, a service status page may be public while still demanding very high integrity and availability.
 
-Thiết kế thực tế có thể giữ:
+A practical design can maintain:
 
-- **Nhãn nhạy cảm/bí mật (sensitivity label):** mức giới hạn đọc, truyền và tiết lộ.
-- **Đánh giá tính toàn vẹn và sẵn sàng:** mức tác động LOW/MEDIUM/HIGH hoặc tiêu chí riêng, dùng để xác định kiểm soát chỉnh sửa, phục hồi và liên tục dịch vụ.
-- **Thuộc tính bổ sung:** dữ liệu cá nhân, bí mật xác thực, dữ liệu chịu ràng buộc hợp đồng, mức độ ảnh hưởng khi kết hợp nguồn khác.
+- **Sensitivity / confidentiality label:** degree of restriction on reading, transmitting, and disclosing.
+- **Integrity and availability ratings:** LOW/MEDIUM/HIGH impact tiers or separate criteria driving edit protection, recovery, and service continuity.
+- **Supplementary attributes:** personal data, authentication secrets, contractually bound data, combination impact across sources.
 
-Những trục này có quan hệ nhưng không thay thế nhau. Bài học dưới đây dùng **ma trận nhãn bí mật làm ví dụ chính**, đồng thời ghi nhận yêu cầu toàn vẹn và sẵn sàng riêng để tránh bỏ sót rủi ro.
+These axes relate yet do not substitute for one another. This lesson uses **a confidentiality label matrix as its primary example**, while recording integrity and availability requirements separately so risks are not missed.
 
-## 3. Ma trận bốn mức tham khảo
+## 3. Four-level reference matrix
 
-Ma trận sau là **chính sách ví dụ để luyện thiết kế**. Ngưỡng tác động và biện pháp cụ thể phải được tổ chức phê duyệt trước khi dùng trong môi trường thật.
+The following matrix is an **illustrative policy for practicing design**. Specific impact thresholds and safeguards must be approved by the organization before production use.
 
-| Mức | Tiêu chí về tiết lộ/sử dụng sai | Dữ liệu minh họa | Nguyên tắc tiếp cận |
+| Level | Criteria for disclosure / misuse | Illustrative data | Access principles |
 | --- | --- | --- | --- |
-| **PUBLIC – Công khai** | Nội dung đã được duyệt để công bố; tiết lộ đúng bản đã công bố không gây tác động đáng kể về bí mật. | FAQ xuất bản, thông cáo công khai, tài liệu API public đã rà soát. | Có thể công bố theo quy trình được duyệt; vẫn bảo vệ tính toàn vẹn và nguồn phát hành. |
-| **INTERNAL – Nội bộ** | Thông tin phục vụ hoạt động trong tổ chức; tiết lộ không được phép có thể gây ảnh hưởng hạn chế. | Quy trình nội bộ thông thường, lịch triển khai chưa công bố, hướng dẫn vận hành chung. | Chỉ người và hệ thống nội bộ có nhu cầu công việc được truy cập. |
-| **CONFIDENTIAL – Mật** | Tiết lộ hoặc dùng sai có thể gây tác động đáng kể đến khách hàng, nhân viên, đối tác hoặc hoạt động kinh doanh. | Ticket chứa dữ liệu cá nhân, báo giá chưa công bố, hồ sơ giao dịch gắn với cá nhân. | Giới hạn theo vai trò và mục đích, kiểm soát xuất/chia sẻ, bảo vệ bản sao và log. |
-| **RESTRICTED – Hạn chế nghiêm ngặt** | Tiết lộ hoặc lạm dụng có thể gây hậu quả đặc biệt nghiêm trọng; chỉ một nhóm nhỏ được phép sử dụng. | Khóa bí mật sản xuất, token có quyền rộng, một số hồ sơ định danh hoặc dữ liệu cực kỳ nhạy cảm theo bối cảnh. | Quyền rất hạn chế, kiểm soát đặc biệt, theo dõi truy cập và đường chia sẻ chặt chẽ. |
+| **PUBLIC** | Content approved for release; disclosing the approved release causes minimal confidentiality impact. | Published FAQs, public press releases, reviewed public API docs. | Publishable via approved workflows; still protect integrity and publication sources. |
+| **INTERNAL** | Information supporting internal operations; unauthorized disclosure causes limited harm. | Routine internal procedures, unpublished rollout schedules, general runbooks. | Accessible only to internal personnel and systems with a business need. |
+| **CONFIDENTIAL** | Disclosure or misuse could cause significant harm to customers, employees, partners, or business operations. | Tickets holding personal data, unpublished quotes, person-linked transaction records. | Restrict by role and purpose; control exports/sharing; protect copies and logs. |
+| **RESTRICTED** | Disclosure or abuse could cause severe consequences; only a tiny group is permitted access. | Production secret keys, broadly privileged tokens, certain identity docs or ultra-sensitive contextual data. | Ultra-restricted rights, specialized controls, tight access monitoring and sharing paths. |
 
-**PUBLIC không đồng nghĩa với “không cần bảo vệ”.** Một trang niêm yết giá công khai vẫn cần được bảo vệ khỏi thay đổi trái phép. **INTERNAL cũng không phải quyền xem mặc định của toàn bộ nhân viên**, mà chỉ ra nội dung không dành cho công chúng; phạm vi cần thiết được xác định thêm bằng vai trò và mục đích.
+**PUBLIC does not mean "needs no protection."** A public price list still needs protection against unauthorized edits. **INTERNAL likewise is not default read access for every employee**—it indicates content is not for the general public; actual scope narrows further by role and purpose.
 
-**Dữ liệu cá nhân không mặc nhiên luôn cùng một nhãn.** Mức phù hợp phụ thuộc loại thông tin, khả năng liên kết, hậu quả, phạm vi sử dụng, nghĩa vụ và chính sách. Ngược lại, bí mật kỹ thuật không chứa dữ liệu cá nhân vẫn có thể cần mức RESTRICTED.
+**Personal data does not automatically share one label.** The right tier depends on information type, linkability, consequences, usage scope, obligations, and policy. Conversely, technical secrets containing no personal data may still require RESTRICTED.
 
-### Cần định nghĩa ngưỡng tác động, không chỉ tên mức
+### Define impact thresholds, not just tier names
 
-Đội phụ trách chính sách nên mô tả thế nào là tác động “hạn chế”, “đáng kể” và “đặc biệt nghiêm trọng” đối với các đối tượng bị ảnh hưởng. Có thể xét mức độ thiệt hại, số lượng người hoặc hệ thống chịu ảnh hưởng, khả năng khắc phục, nguy cơ gian lận, gián đoạn hoặc vi phạm nghĩa vụ đã xác định.
+Policy teams should articulate what "limited," "significant," and "severe" impact mean for affected parties. Consider damage magnitude, number of affected individuals or systems, recoverability, fraud risk, disruption, or breach of defined obligations.
 
-Không nên đưa ra một mức tiền phạt, số người bị ảnh hưởng hoặc số ngày gián đoạn chung cho mọi tổ chức nếu chưa được phê duyệt. Ngưỡng phải phù hợp lĩnh vực, quy mô, hợp đồng và rủi ro thực tế.
+Do not cite universal fine amounts, headcount thresholds, or outage durations across all organizations without approval. Thresholds must fit the sector, scale, contracts, and real risk.
 
-## 4. Ma trận tiêu chí lựa chọn mức
+## 4. Criteria matrix for selecting a tier
 
-Người đánh giá cần xem **hậu quả của việc tiết lộ không được phép** trong bối cảnh dữ liệu có thể bị sử dụng và kết hợp. Bảng dưới cho thấy các dấu hiệu có thể dẫn đến từng mức, không phải điều kiện pháp lý cứng.
+Evaluators must examine **consequences of unauthorized disclosure** in the context where data may be used and combined. The table below presents signals pointing toward each tier, not rigid legal rules.
 
-| Nhóm tiêu chí | PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED |
+| Criterion group | PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED |
 | --- | --- | --- | --- | --- |
-| **Quyền công bố** | Đã được duyệt công khai | Chỉ dùng nội bộ | Chỉ nhóm được ủy quyền cần biết | Chỉ số rất ít vai trò được chỉ định |
-| **Định danh và riêng tư** | Không chứa dữ liệu riêng tư ngoài phần được công bố hợp lệ | Thông tin vận hành ít khả năng liên kết cá nhân | Có thể nhận diện, liên kết, mô tả hành vi hoặc nội dung riêng tư | Có nội dung đặc biệt nhạy cảm hoặc khả năng lạm dụng gây hậu quả rất lớn |
-| **Nghĩa vụ và hợp đồng** | Không có hạn chế công bố áp dụng đối với bản này | Có quy định dùng nội bộ | Có cam kết giữ bí mật hoặc hạn chế người nhận | Có yêu cầu nghiêm ngặt đặc biệt theo ngữ cảnh |
-| **Tác động tiết lộ** | Thấp đối với bản đã được phát hành | Hạn chế | Đáng kể | Đặc biệt nghiêm trọng |
-| **Phạm vi truy cập dự kiến** | Công chúng theo kênh chính thức | Vai trò nội bộ có nhu cầu | Vai trò có nhiệm vụ và mục đích cụ thể | Danh sách vai trò/người dùng tối thiểu, được phê duyệt riêng |
-| **Ví dụ dấu hiệu cảnh báo** | Chưa được công bố thì chưa đủ tiêu chí PUBLIC | Sơ đồ nội bộ thường không nên đưa lên web | Email kết hợp nội dung ticket | Token có quyền truy cập production rộng |
+| **Publication authority** | Approved for public release | Internal use only | Authorized need-to-know groups only | Minimal designated roles only |
+| **Identifiability and privacy** | No private info outside validly released parts | Operational info unlikely to link to individuals | Identifiable, linkable, behavioral, or private content | Ultra-sensitive content or abuse causing major harm |
+| **Obligations and contracts** | No publication restrictions on this version | Designated internal use | Confidentiality commitments or recipient limits | Specially strict contextual requirements |
+| **Disclosure impact** | Low for released version | Limited | Significant | Particularly severe |
+| **Expected access scope** | Public via official channels | Internal roles with need | Roles with specific tasks and purposes | Minimal list of individually approved roles/users |
+| **Warning signal example** | Unpublished content is not yet PUBLIC | Internal diagrams usually stay off public websites | Emails combined with ticket contents | Tokens with broad production access |
 
-Các tiêu chí được đánh giá **cùng nhau**. Ví dụ, file CSV gồm hàng triệu dòng giao dịch không thể tự coi là INTERNAL vì không chứa tên. Khi ghép mã giao dịch, thời gian, cửa hàng và nguồn bên ngoài, khả năng nhận diện có thể tăng đáng kể.
+Criteria are evaluated **together**. For instance, a CSV with millions of transaction rows cannot automatically be labeled INTERNAL merely because names are absent. Joining transaction IDs, timestamps, stores, and external sources can raise identifiability markedly.
 
-Mặt khác, tài liệu đã công khai có thể vẫn chứa một URL cấu hình nhạy cảm vô tình bị chèn thêm. Khi đó **nội dung thực tế** phải được xem xét; tên tài liệu “public-guide” không bảo đảm toàn bộ file an toàn để công bố.
+On the flip side, an already public document might accidentally contain an inserted sensitive config URL. **Actual content** must be inspected; a filename like `public-guide` does not guarantee the entire file is safe to publish.
 
-### Dữ liệu chưa rõ mức phải xử lý ra sao?
+### How to handle data of unclear tier?
 
-Nếu chưa đủ thông tin để xếp mức, không tự động coi đó là PUBLIC hoặc INTERNAL. Có thể dùng trạng thái **PENDING_REVIEW / UNCLASSIFIED** với các biện pháp bảo vệ tạm thời thận trọng, quy định người chịu trách nhiệm, hạn xử lý và hạn chế chia sẻ cho đến khi quyết định được phê duyệt.
+If evidence is insufficient to assign a tier, never default to PUBLIC or INTERNAL. Use **PENDING_REVIEW / UNCLASSIFIED** with cautious interim safeguards, an assigned owner, resolution deadline, and restricted sharing until an approved decision lands.
 
-Trạng thái “chưa phân loại” **không phải mức nhạy cảm thấp nhất**. Nó biểu thị còn thiếu bằng chứng, vì vậy cần được theo dõi trong catalog và đưa vào hàng đợi rà soát.
+An "unclassified" status **is not the lowest sensitivity tier**. It signals missing evidence and must be tracked in the catalog and routed to a review queue.
 
-## 5. Quy trình phân loại có thể lặp lại
+## 5. Repeatable classification workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn tài sản hoặc tập trường cần phân loại"] --> B["Tra inventory, SoR, owner và các bản sao"]
-    B --> C["Xác định nội dung, mục đích, người nhận, nghĩa vụ"]
-    C --> D["Đánh giá tác động khi tiết lộ và khả năng kết hợp"]
-    D --> E{"Đủ cơ sở xác định mức?"}
-    E -->|Chưa| F["PENDING_REVIEW; giới hạn truy cập tạm thời"]
+    A["Select asset or field group to classify"] --> B["Check inventory, SoR, owner, and copies"]
+    B --> C["Identify content, purpose, recipients, obligations"]
+    C --> D["Assess disclosure impact and combination risk"]
+    D --> E{"Sufficient basis to pick tier?"}
+    E -->|Not yet| F["PENDING_REVIEW; temporarily restrict access"]
     F --> C
-    E -->|Có| G["Chọn mức bí mật và ghi lý do"]
-    G --> H["Đánh giá riêng toàn vẹn và sẵn sàng"]
-    H --> I["Ánh xạ kiểm soát, retention và quyền chia sẻ"]
-    I --> J["Data owner phê duyệt; ghi nhãn và policy version"]
-    J --> K["Thực thi, kiểm tra và theo dõi"]
-    K -->|Dữ liệu, mục đích hoặc người nhận thay đổi| C
+    E -->|Yes| G["Select confidentiality tier and record rationale"]
+    G --> H["Separately rate integrity and availability"]
+    H --> I["Map controls, retention, and sharing permissions"]
+    I --> J["Data owner approves; record label and policy version"]
+    J --> K["Enforce, verify, and monitor"]
+    K -->|Data, purpose, or recipients change| C
 ~~~
 
-Một trình tự triển khai cụ thể:
+A concrete implementation sequence:
 
-1. **Xác định đơn vị phân loại:** trường, bảng, dataset, file, event hoặc bản xuất; xác định phạm vi quyền đọc thực tế.
-2. **Tra inventory và data map:** nguồn có thẩm quyền, các luồng phát sinh, người sở hữu, nơi lưu và bản sao.
-3. **Hiểu dữ liệu thật:** định dạng, khả năng nhận diện, dữ liệu kết hợp, quyền công bố và những ràng buộc áp dụng.
-4. **Đánh giá tác động:** việc tiết lộ, lạm dụng, sửa đổi hoặc mất khả năng truy cập gây hại gì, cho ai; ghi C và yêu cầu I/A phù hợp.
-5. **Đề xuất nhãn:** so sánh với tiêu chí ma trận, ghi lý do và những trường hợp chưa chắc chắn.
-6. **Phê duyệt và ghi metadata:** data owner hoặc người được ủy quyền xác nhận; liên kết nhãn với assetId, policy version và ngày rà soát.
-7. **Áp dụng kiểm soát:** quyền truy cập, masking, mã hóa khi phù hợp, kiểm soát export, log, backup, retention và xóa.
-8. **Rà soát khi có thay đổi:** bổ sung cột, dùng cho mục đích mới, tăng phạm vi chia sẻ, xuất dữ liệu, kết hợp nguồn hoặc phát hiện sự cố.
+1. **Define classification unit:** field, table, dataset, file, event, or export; determine effective read scope.
+2. **Consult inventory and data map:** authoritative source, originating flows, owners, storage locations, and copies.
+3. **Inspect actual data:** format, identifiability, joined data, publication rights, and applicable constraints.
+4. **Assess impact:** whom does disclosure, misuse, alteration, or unavailability harm and how; record C and suitable I/A requirements.
+5. **Propose label:** compare against matrix criteria; document rationale and uncertainties.
+6. **Approve and record metadata:** data owner or delegate confirms; bind label to assetId, policy version, and review date.
+7. **Apply controls:** authorization, masking, encryption where suitable, export controls, logs, backups, retention, and deletion.
+8. **Review on change:** added columns, new purposes, expanded sharing, exports, source joins, or incidents.
 
-Việc xếp mức nên dựa trên **tác động vốn có của dữ liệu trong bối cảnh xử lý** trước khi tính đến các biện pháp bảo vệ đang áp dụng. Ví dụ, một khóa API RESTRICTED không tự trở thành INTERNAL vì được mã hóa khi lưu. Mã hóa là kiểm soát làm giảm nguy cơ khai thác, không thay đổi bản chất thông tin khi được giải mã.
+Tier assignment should reflect the **inherent impact of data in its processing context** prior to factoring in active safeguards. For instance, a RESTRICTED API key does not become INTERNAL because it is encrypted at rest. Encryption mitigates exploitation risk; it does not change the information's nature once decrypted.
 
-## 6. Phân loại theo trường, tài sản và bản sao
+## 6. Classification by field, asset, and copy
 
-Một bảng có thể chứa trường với nhiều nhãn:
+One table can contain fields carrying multiple labels:
 
-| Trường trong bảng ticket | Nhãn minh họa | Lý do |
+| Field in ticket table | Illustrative label | Rationale |
 | --- | --- | --- |
-| issueType | INTERNAL | Mã phân loại vấn đề nội bộ khi đứng độc lập |
-| ticketId | INTERNAL hoặc CONFIDENTIAL tùy khả năng liên kết | Có thể dẫn đến hồ sơ cụ thể qua API hoặc nguồn khác |
-| contactEmail | CONFIDENTIAL | Nhận diện hoặc liên hệ cá nhân |
-| customerMessage | CONFIDENTIAL hoặc cao hơn theo nội dung | Văn bản tự do có thể chứa nhiều thông tin riêng tư |
-| identityDocument | RESTRICTED khi có căn cứ thu thập đặc biệt | Tài liệu định danh có nguy cơ lạm dụng cao |
-| accessToken bị ghi sai vào cột/log | RESTRICTED | Có thể cấp quyền truy cập trái phép nếu bị lộ |
+| issueType | INTERNAL | Internal issue category code when standalone |
+| ticketId | INTERNAL or CONFIDENTIAL depending on linkability | Can lead to specific profiles via APIs or other sources |
+| contactEmail | CONFIDENTIAL | Identifies or contacts an individual |
+| customerMessage | CONFIDENTIAL or higher depending on content | Free text may contain diverse private information |
+| identityDocument | RESTRICTED when specially justified for collection | Identity documents carry high misuse risk |
+| accessToken mistakenly logged to column/log | RESTRICTED | Grants unauthorized access if leaked |
 
-**Nhãn cấp trường** giúp che hoặc giới hạn từng thuộc tính. Nhưng nếu một API, tài khoản database hoặc file CSV cho phép đọc toàn bộ các trường cùng lúc, **tài sản được cung cấp qua đường truy cập đó phải được bảo vệ phù hợp với dữ liệu nhạy cảm nhất mà người nhận có thể thấy**.
+**Field-level labels** support masking or restricting individual attributes. Yet if an API, DB account, or CSV file grants read access to all fields together, **the asset exposed across that path must be protected at the level of the most sensitive data the recipient can read**.
 
-Quy tắc thực hành:
+Practical rules:
 
-- **Bản sao nguyên vẹn:** kế thừa yêu cầu bảo vệ tương ứng với nội dung nguồn.
-- **Bản sao chỉ một số trường:** đánh giá nội dung còn lại và khả năng liên kết, đồng thời xác minh người đọc không thể truy cập trường đã bỏ qua qua đường khác.
-- **Bản đã masking hoặc bút danh hóa:** xem dữ liệu gốc, bảng ánh xạ và khả năng nhận diện lại; không tự động hạ nhãn.
-- **Bản tổng hợp:** đánh giá nguy cơ suy luận từ nhóm nhỏ hoặc kết hợp nguồn trước khi hạ mức hoặc công bố.
-- **Dữ liệu ghép nhiều nguồn:** đánh giá lại theo sản phẩm cuối cùng; dữ liệu kết hợp có thể nhạy cảm hơn từng nguồn riêng.
-- **Backup, cache, file tạm, log, dữ liệu test:** phân loại theo dữ liệu thực tế có thể truy cập, không dựa trên tên môi trường hoặc thời hạn dự kiến.
+- **Exact copies:** inherit protections matching source content.
+- **Partial-field copies:** assess remaining content and linkability, while confirming readers cannot reach omitted fields via another path.
+- **Masked or pseudonymized copies:** inspect underlying data, mapping tables, and re-identifiability; do not auto-downgrade.
+- **Aggregated copies:** evaluate small-group or cross-source inference risk before downgrading or publishing.
+- **Multi-source joined data:** re-evaluate the final product; combined data can be more sensitive than each source alone.
+- **Backups, caches, temp files, logs, test data:** classify by accessible live content, not environment name or expected lifetime.
 
-Phân loại cấp tài sản và cấp trường cần được thiết kế sao cho **không có khoảng trống enforcement**: gắn nhãn một trường RESTRICTED nhưng cấp cho người đọc quyền SELECT toàn bảng không đáp ứng mục tiêu kiểm soát cấp trường.
+Asset- and field-level classification must leave **no enforcement gaps**: labeling a column RESTRICTED while granting readers table-wide SELECT fails field-level control goals.
 
-## 7. Ma trận xử lý theo mức phân loại
+## 7. Handling matrix by classification level
 
-Sau khi chọn nhãn, cần đưa ra hướng dẫn kỹ thuật và quy trình đủ rõ để sử dụng. Ma trận sau là **baseline minh họa**; tổ chức có thể yêu cầu mức kiểm soát mạnh hơn hoặc ngoại lệ có căn cứ theo môi trường.
+After picking a label, provide technical guidance and procedures clear enough to apply. The matrix below is an **illustrative baseline**; organizations may mandate stronger controls or justified environment-specific exceptions.
 
-| Biện pháp | PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED |
+| Control | PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED |
 | --- | --- | --- | --- | --- |
-| **Đối tượng đọc** | Theo kênh công bố được duyệt | Vai trò nội bộ có nhu cầu | Vai trò có nhiệm vụ cụ thể | Nhóm rất hạn chế, được phê duyệt riêng |
-| **Xác thực và phân quyền** | Kiểm soát quyền sửa/công bố | Xác thực và phân vai | Phân quyền theo vai trò, tài nguyên, mục đích | Quyền tối thiểu, kiểm soát đặc quyền và rà soát chặt |
-| **Lưu trữ** | Bảo vệ toàn vẹn bản phát hành | Vùng nội bộ được quản lý | Mã hóa và giới hạn truy cập theo chính sách | Vùng/vault chuyên dụng nếu phù hợp, quản lý khóa nghiêm ngặt |
-| **Truyền dữ liệu** | Bảo vệ tính toàn vẹn và kênh khi cần | Kênh truyền được bảo vệ | Kênh truyền được bảo vệ, xác thực nơi nhận | Kênh được kiểm soát nghiêm ngặt, giới hạn đích và quyền |
-| **Hiển thị** | Theo nội dung đã duyệt | Chỉ chức năng nội bộ cần xem | Có thể che trường không cần thiết | Chỉ hiện phần tối thiểu cho người được ủy quyền |
-| **Xuất và chia sẻ** | Theo quy trình công bố | Theo quy tắc chia sẻ nội bộ | Kiểm tra mục đích, người nhận và giới hạn trường | Phê duyệt rõ ràng, hạn chế bản sao và giám sát truy cập |
-| **Audit truy cập** | Ưu tiên thao tác quản trị/công bố | Theo mức rủi ro | Theo yêu cầu truy vết và chính sách | Theo dõi truy cập nhạy cảm và thay đổi quyền chặt chẽ |
+| **Audience** | Approved publication channels | Internal roles with need | Roles with specific tasks | Ultra-narrow group, individually approved |
+| **Auth and access control** | Control edit/publish rights | Authentication and role checks | Permissions by role, resource, purpose | Least privilege, privileged controls, tight reviews |
+| **Storage** | Protect release integrity | Managed internal zones | Encryption and restricted access per policy | Dedicated zones/vaults if suitable; strict key management |
+| **Data transit** | Protect integrity and channel as needed | Protected transport channels | Protected channels, recipient authentication | Tightly controlled channels, destination and permission limits |
+| **Display** | Per approved content | Internal features needing view | Mask unneeded fields if applicable | Show minimal portion to authorized users |
+| **Export and sharing** | Per publication workflow | Per internal sharing rules | Check purpose, recipient, and field limits | Explicit approval, restrict copies, monitor access |
+| **Access auditing** | Prioritize admin/publish actions | Proportional to risk | Per traceability and policy needs | Tightly monitor sensitive access and permission edits |
 
-### Quy tắc dùng ma trận
+### Rules for using the matrix
 
-Ma trận bảo vệ không cho phép tự động kết luận rằng “người có quyền đọc đều được phép dùng dữ liệu cho mọi mục đích”. Người dùng có thể cần truy cập một trường để hỗ trợ khách hàng nhưng không được dùng nó để tiếp thị.
+The protection matrix does not permit concluding "anyone with read access may use the data for any purpose." A user may need a field for customer support yet remain barred from using it for marketing.
 
-Với dữ liệu CONFIDENTIAL và RESTRICTED, quyền thường cần kiểm tra ít nhất **chủ thể, tài sản, hành động, bản ghi, mục đích và người nhận**, tùy thiết kế. Có thể kết hợp role-based access, attribute-based access, row/column security, view/API theo mục đích và kiểm soát export.
+For CONFIDENTIAL and RESTRICTED data, authorization generally needs to evaluate at least **subject, asset, action, record, purpose, and recipient**, depending on design. Combine RBAC, ABAC, row/column security, purpose-scoped views/APIs, and export controls.
 
-Ngoài các biện pháp gắn với nhãn, mọi hệ thống vẫn cần các yêu cầu bảo mật cơ bản như quản lý cấu hình, kiểm soát thay đổi, sao lưu khi cần, xử lý sự cố và bảo vệ tài khoản quản trị. Ma trận không thay thế những yêu cầu này.
+Beyond label-driven measures, every system still requires baseline security hygiene—configuration management, change control, backups where needed, incident response, and admin account hardening. The matrix does not replace those fundamentals.
 
-## 8. Ma trận kiểm soát theo vòng đời dữ liệu
+## 8. Control matrix across the data lifecycle
 
-Một nhãn phải đi xuyên suốt vòng đời, kể cả các nơi chỉ giữ dữ liệu tạm thời:
+Labels must persist across the lifecycle, including temporary storage locations:
 
-| Giai đoạn | Câu hỏi dùng classification matrix | Biện pháp triển khai |
+| Stage | Classification matrix question | Implementation measure |
 | --- | --- | --- |
-| **Thu thập** | Có cần thu thập trường nhạy cảm này cho mục đích hiện tại? | Loại trường thừa; dùng thu thập theo tình huống, không yêu cầu tài liệu định danh mặc định. |
-| **Validation và nhập liệu** | Có khả năng người dùng đưa dữ liệu nhạy cảm vào trường văn bản tự do? | Giới hạn input, hướng dẫn, xử lý file đính kèm và dữ liệu ngoài dự kiến. |
-| **Lưu trữ** | Vùng lưu và người quản trị có phù hợp với nhãn? | Phân vùng, phân quyền, mã hóa và quản lý khóa theo chính sách. |
-| **Truy vấn/hiển thị** | Người xem có cần toàn bộ trường hoặc bản ghi? | Projection, row/column filtering, masking, giới hạn kết quả. |
-| **API, event, chia sẻ** | Dữ liệu được chuyển đi đâu và người nhận cần trường nào? | DTO/schema riêng, hạn chế payload, kiểm soát quyền và nơi nhận. |
-| **Logging/tracing** | Những giá trị nào thực sự cần ghi để điều tra lỗi? | Chỉ log metadata an toàn; chặn token, request body và nội dung nhạy cảm không cần. |
-| **Cache, queue, file tạm** | Bản sao có được quản lý như tài sản có nhãn? | Giới hạn trường, TTL, quyền đọc, cleanup, retry/DLQ và kiểm tra orphan. |
-| **Backup/restore** | Bản sao có chứa dữ liệu ở mức nào, ai được khôi phục? | Bảo vệ theo nội dung, kiểm soát quyền, vòng đời và xử lý dữ liệu được xóa sau restore. |
-| **Phát triển/kiểm thử** | Có thể dùng dữ liệu giả thay dữ liệu thật? | Ưu tiên synthetic data; ngoại lệ phải có đánh giá, giới hạn và xóa. |
-| **Retention/xóa** | Mục đích và nghĩa vụ giữ dữ liệu còn tồn tại? | Chính sách theo mục đích/loại dữ liệu, xử lý nguồn và các bản sao liên quan. |
+| **Collection** | Must this sensitive field be collected for the current purpose? | Drop excess fields; conditional collection; avoid requesting ID docs by default. |
+| **Validation and input** | Might users enter sensitive info into free-text fields? | Input limits, guidance, attachment handling, unexpected data handling. |
+| **Storage** | Do storage zone and admins match the label? | Partitioning, permissions, encryption, and key management per policy. |
+| **Query / display** | Does the viewer need all fields or records? | Projections, row/column filtering, masking, result limits. |
+| **APIs, events, sharing** | Where does data travel and which fields do recipients need? | Dedicated DTOs/schemas, payload limits, permission and destination controls. |
+| **Logging / tracing** | Which values are genuinely needed to debug errors? | Log only safe metadata; block tokens, request bodies, and unneeded sensitive content. |
+| **Caches, queues, temp files** | Are copies governed like labeled assets? | Field limits, TTLs, read rights, cleanup, retry/DLQ and orphan checks. |
+| **Backup / restore** | What tier do copies contain, and who may restore? | Protect by content, control permissions, lifecycle, handle deleted data post-restore. |
+| **Development / testing** | Can mock data replace real data? | Prefer synthetic data; exceptions require assessment, reduction, and deletion. |
+| **Retention / deletion** | Do purposes and retention duties still exist? | Policies by purpose/data category; handle source and related copies. |
 
-**Retention không thể suy ra chỉ từ nhãn.** Một trường PUBLIC không được mặc nhiên giữ mãi; một bản ghi RESTRICTED cũng có thể cần giữ trong thời gian xác định theo nghĩa vụ. Thời hạn phải căn cứ mục đích, điều kiện xử lý, nghĩa vụ và chính sách cụ thể.
+**Retention cannot be inferred from labels alone.** PUBLIC fields are not automatically kept forever; RESTRICTED records may still require defined retention under obligations. Durations must rely on purpose, processing conditions, obligations, and specific policies.
 
-**Masking, mã hóa và ẩn danh không đồng nghĩa.** Masking thường chỉ giảm thông tin hiển thị, mã hóa bảo vệ dữ liệu trong một trạng thái hoặc kênh, còn kết luận ẩn danh phải dựa trên đánh giá khả năng nhận diện lại trong ngữ cảnh thực tế. Chỉ được xem xét hạ mức nhãn của một bản biến đổi sau khi có bằng chứng và phê duyệt phù hợp.
+**Masking, encryption, and anonymization are not synonyms.** Masking generally reduces displayed characters, encryption protects data in a given state or channel, and anonymization claims require assessing re-identification risk in real context. Downgrading a transformed copy requires evidence and proper approval.
 
-## 9. Tình huống xây dựng matrix cho hệ thống hỗ trợ
+## 9. Scenario: building a matrix for a support system
 
-Giả sử hệ thống nhận yêu cầu báo lỗi giao hàng. Nhóm thiết kế kiểm kê các tài sản:
+Suppose a system receives delivery error reports. The design team inventories these assets:
 
-| Tài sản | Nội dung | Nhãn đề xuất | Quyết định xử lý |
+| Asset | Content | Suggested label | Handling decision |
 | --- | --- | --- | --- |
-| FAQ đã được công bố | Hướng dẫn dùng cho khách hàng | PUBLIC | Cho truy cập công khai bản đã phê duyệt; kiểm soát cập nhật. |
-| Runbook hỗ trợ nội bộ | Quy trình thao tác nhân viên | INTERNAL | Chỉ vai trò nội bộ liên quan. |
-| Support ticket | Mã ticket, email, nội dung riêng tư | CONFIDENTIAL | Chỉ nhóm phụ trách đọc; không tự động xuất toàn bộ sang log. |
-| Ảnh giấy tờ trong ticket đặc biệt | Tài liệu định danh được thu thập có căn cứ | RESTRICTED | Lưu tách nếu cần; quyền hạn chế, không gửi vào analytics. |
-| Thông tin đăng nhập ứng dụng | Token hoặc bí mật xác thực | RESTRICTED | Quản lý bí mật chuyên dụng; không ghi trong log. |
-| Cache trang ticket | Bản sao có nội dung ticket | CONFIDENTIAL hoặc cao hơn theo bản sao | Chỉ giữ trường cần, TTL và kiểm soát quyền đọc. |
-| CSV export từ ticket | Có email và nội dung gốc | CONFIDENTIAL hoặc cao hơn theo nội dung | Quản lý mục đích, nơi nhận, quyền tải và thời hạn xóa. |
-| Log sự kiện xử lý | Mã sự kiện, trạng thái và correlation ID | Đánh giá theo khả năng liên kết, thường INTERNAL/CONFIDENTIAL | Không mặc định thấp hơn chỉ vì không có tên. |
-| Log vô tình chứa access token | Token production | RESTRICTED | Ngăn phát sinh, đánh giá ảnh hưởng, xử lý bí mật và bản sao. |
-| Báo cáo số ticket theo tháng | Số liệu tổng hợp không trực tiếp nhận diện | Có thể INTERNAL; chỉ PUBLIC sau khi duyệt | Kiểm tra nhóm nhỏ, khả năng liên kết và quyền công bố. |
+| Published FAQ | Customer user guides | PUBLIC | Public access to approved versions; control updates. |
+| Internal support runbook | Staff operating procedures | INTERNAL | Relevant internal roles only. |
+| Support tickets | Ticket ID, email, private details | CONFIDENTIAL | Assigned teams only; do not auto-dump to logs. |
+| Document photos in special tickets | Identity documents collected with valid basis | RESTRICTED | Store separately if needed; narrow access; exclude from analytics. |
+| Application credentials | Tokens or auth secrets | RESTRICTED | Dedicated secret management; never log. |
+| Ticket page cache | Copies containing ticket info | CONFIDENTIAL or higher per copy | Keep only needed fields, TTL, and read permissions. |
+| CSV export from tickets | Contains emails and raw content | CONFIDENTIAL or higher per content | Govern purpose, recipient, download rights, and deletion deadline. |
+| Processing event logs | Event IDs, statuses, correlation IDs | Assess by linkability; typically INTERNAL/CONFIDENTIAL | Do not default lower merely because names are absent. |
+| Logs accidentally containing access tokens | Production tokens | RESTRICTED | Halt emission, assess impact, remediate secrets and log copies. |
+| Monthly ticket count report | Aggregated non-directly-identifying counts | Potentially INTERNAL; PUBLIC only after approval | Check small groups, linkability, and publication rights. |
 
-Điểm đáng chú ý là **một hệ thống có nhiều loại dữ liệu và nhiều nhãn**. Không cần gán một nhãn duy nhất cho toàn bộ domain hỗ trợ nếu có thể phân vùng, tách field và đặt chính sách truy cập đúng. Ngược lại, nếu một kho hoặc API không phân tách được đường truy cập, phải bảo vệ nó theo phạm vi nhạy cảm mà người dùng có thể đọc.
+Notice that **one system holds multiple data types and multiple labels**. There is no need to assign one uniform label across the entire support domain if storage, fields, and access policies can be properly separated. Conversely, if a store or API cannot separate access paths, protect it according to the highest sensitivity accessible to users.
 
-### Minh họa một bản export thừa dữ liệu
+### Illustrating an over-broad export
 
-Nhóm phân tích chỉ cần số lượng ticket theo tháng. Bản export sau chứa quá nhiều trường:
+Analytics only needs monthly ticket counts. This export carries far too many fields:
 
 ~~~json
 {
@@ -214,12 +214,12 @@ Nhóm phân tích chỉ cần số lượng ticket theo tháng. Bản export sau
   "createdAt": "2026-11-30T09:00:00Z",
   "issueType": "DELIVERY_DELAY",
   "contactEmail": "customer@example.test",
-  "customerMessage": "Vấn đề riêng tư của khách hàng",
-  "identityDocument": "<tep-dinh-danh>"
+  "customerMessage": "Customer's private issue",
+  "identityDocument": "<identity-file>"
 }
 ~~~
 
-Việc chỉ thêm nhãn RESTRICTED cho bản export không giải quyết hết vấn đề. Trước hết cần xem **mục đích có cần những trường đó không**. Nếu chỉ báo cáo số lượng theo tháng và loại lỗi, có thể tổng hợp tại môi trường được cấp quyền rồi chỉ xuất:
+Merely slapping a RESTRICTED label on this export does not solve the problem. First ask **does the purpose need those fields?** If reporting only counts issues by month and error type, aggregate inside an authorized environment and export only:
 
 ~~~json
 {
@@ -229,11 +229,11 @@ Việc chỉ thêm nhãn RESTRICTED cho bản export không giải quyết hết
 }
 ~~~
 
-Bản tổng hợp có thể được đánh giá nhãn riêng, nhưng phải xét khả năng tái nhận diện khi chỉ có rất ít ticket trong một nhóm. **Tối thiểu hóa** giúp giảm dữ liệu cần bảo vệ; **phân loại** giúp quyết định bảo vệ phần dữ liệu còn lại.
+The aggregated output can be evaluated for its own label, checking re-identification risks when a bucket contains very few tickets. **Minimization** reduces what needs protecting; **classification** determines how to protect what remains.
 
-## 10. Biểu diễn ma trận trong data catalog
+## 10. Representing the matrix in a data catalog
 
-Có thể lưu nhãn và bằng chứng trong metadata để hỗ trợ kiểm kê, review và thực thi. Ví dụ sau **không phải cấu hình mặc định của một công cụ**:
+Labels and evidence can live in metadata to support inventory, review, and enforcement. The example below is **not a default configuration for any specific tool**:
 
 ~~~yaml
 classificationPolicy:
@@ -260,19 +260,19 @@ dataAsset:
   fields:
     ticketId:
       sensitivity: CONFIDENTIAL
-      reason: "Có thể liên kết tới hồ sơ khách hàng"
+      reason: "Linkable to customer profile"
     issueType:
       sensitivity: INTERNAL
-      reason: "Mã phân loại vấn đề"
+      reason: "Issue classification code"
     contactEmail:
       sensitivity: CONFIDENTIAL
-      reason: "Định danh liên hệ của khách hàng"
+      reason: "Customer contact identifier"
     customerMessage:
       sensitivity: CONFIDENTIAL
-      reason: "Có thể chứa nội dung riêng tư"
+      reason: "May contain private content"
     identityDocument:
       sensitivity: RESTRICTED
-      reason: "Tài liệu định danh nhạy cảm khi được phép thu thập"
+      reason: "Sensitive identity document when collection is permitted"
   handlingPolicyRef: SUPPORT_DATA_HANDLING
   retentionPolicyRef: SUPPORT_TICKET_RETENTION
   backupPolicyRef: SUPPORT_BACKUP_POLICY
@@ -288,50 +288,50 @@ dataAsset:
     evidenceRef: CLASSIFICATION_ASSESSMENT_001
 ~~~
 
-Trong ví dụ, mức của tài sản là CONFIDENTIAL nhưng có một trường RESTRICTED. Đây **không phải mâu thuẫn** nếu hệ thống có kiểm soát cấp trường và tách quyền truy cập phù hợp. Nếu bất kỳ người nào có quyền đọc cả identityDocument thông qua asset, mức bảo vệ tại điểm truy cập đó phải phản ánh RESTRICTED. Hồ sơ đang PENDING_REVIEW nên không được coi là phê duyệt thực tế.
+In this example, the asset tier is CONFIDENTIAL while one field is RESTRICTED. This is **not a contradiction** if the system enforces field-level controls and isolates access properly. If any user can read `identityDocument` through the asset, protection at that access point must reflect RESTRICTED. Since the record is `PENDING_REVIEW`, it must not be treated as live approval.
 
-### Những metadata quan trọng cần có
+### Key metadata to include
 
-- **assetId và vị trí:** phân biệt nguồn có thẩm quyền, bảng dẫn xuất, cache, log, backup, file export.
-- **dataOwner và technicalOwner:** ai quyết định nhãn, ai triển khai quyền và kiểm soát.
-- **sensitivity và reason:** nhãn kèm lý do dựa trên tác động, không chỉ một chuỗi chữ.
-- **purposeRefs và recipients:** dữ liệu được sử dụng/chia sẻ để làm gì và với ai.
-- **fieldLabels và accessBoundary:** cấp trường hay cấp tập, quyền đọc thực tế có được phân tách không.
-- **handlingPolicy và retentionPolicy:** tham chiếu tới kiểm soát có hiệu lực và vòng đời.
-- **policyVersion, reviewer, reviewDate, evidenceRef:** phục vụ đánh giá lại và truy vết quyết định.
+- **assetId and locations:** distinguish authoritative source, derived tables, caches, logs, backups, and exports.
+- **dataOwner and technicalOwner:** who decides labels versus who implements permissions and controls.
+- **sensitivity and reason:** label paired with impact-based rationale, not just a bare string.
+- **purposeRefs and recipients:** why and with whom data is used/shared.
+- **fieldLabels and accessBoundary:** field-level versus dataset-level; whether read permissions are separated in practice.
+- **handlingPolicy and retentionPolicy:** links to active controls and lifecycle rules.
+- **policyVersion, reviewer, reviewDate, evidenceRef:** supports re-assessment and decision traceability.
 
-Không nên đưa dữ liệu cá nhân hoặc bí mật thật vào metadata catalog chỉ để giải thích nhãn. Có thể dùng mô tả, tên trường và tham chiếu tới hồ sơ đánh giá có phân quyền.
+Never insert real personal data or secrets into catalog metadata just to explain labels. Use descriptions, field names, and references to access-controlled assessment records.
 
-## 11. Áp dụng nhãn vào ứng dụng và pipeline
+## 11. Applying labels in applications and pipelines
 
-Ma trận cần được liên kết với cơ chế thực thi, nếu không nhãn chỉ là văn bản. Một pipeline đơn giản:
+A matrix must connect to enforcement mechanisms, or labels remain paper-only. A simple pipeline:
 
 ~~~mermaid
 flowchart LR
-    A["Data catalog và ma trận mức"] --> B["Policy registry"]
-    C["Ứng dụng / job / người dùng"] --> D["Xác thực chủ thể và mục đích"]
+    A["Data catalog and tier matrix"] --> B["Policy registry"]
+    C["App / job / user"] --> D["Authenticate principal and purpose"]
     D --> E["Policy enforcement"]
     B --> E
-    E --> F{"Được phép với trường và bản ghi?"}
-    F -->|Không| X["Từ chối và ghi sự kiện kiểm toán an toàn"]
-    F -->|Có| G["Projection, masking, giới hạn phạm vi"]
-    G --> H["API, báo cáo hoặc chia sẻ đã duyệt"]
-    H --> I["Theo dõi bản sao và retention"]
+    E --> F{"Allowed for fields and records?"}
+    F -->|No| X["Deny and log safe security audit event"]
+    F -->|Yes| G["Projection, masking, scope restriction"]
+    G --> H["Approved API, report, or share"]
+    H --> I["Track copies and retention"]
 ~~~
 
-Một số cách triển khai:
+Implementation patterns:
 
-1. **Schema/DTO theo mục đích:** API chỉ trả các trường được phê duyệt thay vì tuần tự hóa toàn bộ entity.
-2. **Kiểm soát role, scope và tài nguyên:** người có role hỗ trợ chỉ xem ticket được giao; role báo cáo chỉ xem số liệu tổng hợp.
-3. **Kiểm soát truy vấn:** view, row-level security, column-level security hoặc truy vấn có tham số khi phù hợp với nền tảng.
-4. **Kiểm soát luồng dữ liệu:** event chỉ mang trường cần, chặn export sang người nhận chưa được duyệt.
-5. **Redaction và logging schema:** không ghi password, access token hoặc request body không cần thiết; không tin lời gọi in trực tiếp object.
-6. **DLP và kiểm tra cấu hình:** phát hiện khi dữ liệu nhạy cảm xuất hiện ở bucket, index, log hoặc môi trường không phù hợp.
-7. **Metadata propagation:** khi tạo bản sao hoặc dataset mới, kế thừa nhãn thận trọng rồi đánh giá lại nếu dữ liệu đã biến đổi.
+1. **Purpose-driven schemas/DTOs:** APIs return only approved fields instead of serializing full entities.
+2. **Role, scope, and resource checks:** support agents view only assigned tickets; reporting roles view only aggregates.
+3. **Query controls:** views, row-level security, column-level security, or parameterized queries where supported by the platform.
+4. **Data flow controls:** events carry only needed fields; block exports to unapproved recipients.
+5. **Redaction and logging schemas:** never log passwords, access tokens, or unneeded request bodies; do not trust direct object-printing calls.
+6. **DLP and config checks:** detect when sensitive data lands in unintended buckets, indexes, logs, or environments.
+7. **Metadata propagation:** when creating copies or derived datasets, inherit labels cautiously and re-evaluate if data was transformed.
 
-### Mã giả kiểm tra mức trước khi xuất
+### Pre-export tier check pseudocode
 
-Mã giả dưới đây minh họa bước quyết định. Việc cấp quyền thực tế cần policy engine và tích hợp với xác thực, kiểm tra mục đích, tài nguyên và người nhận:
+The pseudocode below illustrates decision logic. Real authorization requires a policy engine integrated with authentication, purpose checks, resources, and recipients:
 
 ~~~text
 function exportData(actor, purpose, assetId, requestedFields, recipient):
@@ -354,126 +354,126 @@ function exportData(actor, purpose, assetId, requestedFields, recipient):
     return output
 ~~~
 
-Không nên tin mức phân loại, purpose ID hoặc vai trò do client tự khai báo. Những thông tin đó phải được giải quyết từ danh tính đã xác thực và nguồn chính sách đáng tin cậy. Không ghi dữ liệu xuất nguyên vẹn vào audit log; chỉ giữ các trường sự kiện cần thiết.
+Never trust classification tiers, purpose IDs, or roles self-reported by clients. Resolve those from authenticated identities and trusted policy sources. Never write full exported data into audit logs; keep only necessary event fields.
 
-## 12. Quản trị thay đổi và hạ mức phân loại
+## 12. Change governance and label downgrading
 
-Ma trận cần có **quyền sở hữu và quy trình thay đổi**. Mỗi nhãn trong catalog phải gắn được với phiên bản chính sách và quyết định phê duyệt. Nếu ma trận thay đổi, những tài sản đang dùng phiên bản cũ cần được rà soát theo mức ảnh hưởng.
+Matrices require **ownership and change workflows**. Every catalog label must link to a policy version and approval decision. If the matrix changes, assets referencing prior versions need impact-based review.
 
-### Khi nào cần phân loại lại?
+### When is reclassification needed?
 
-| Sự kiện | Câu hỏi cần xem xét |
+| Event | Questions to examine |
 | --- | --- |
-| Thêm trường mới vào bảng | Trường này có làm tăng độ nhạy cảm của tài sản/API/bản xuất không? |
-| Ghép hai nguồn dữ liệu | Khả năng nhận diện, suy luận hoặc tái tạo hành vi có tăng không? |
-| Tạo dữ liệu tổng hợp hoặc masking | Rủi ro thực tế còn lại có cho phép gán mức thấp hơn không? |
-| Mở người nhận hoặc đối tác | Cùng nội dung có bị dùng ở ngữ cảnh gây tác động lớn hơn không? |
-| Di chuyển dữ liệu sang test/AI/log | Có tạo thêm bản sao hoặc đường truy cập mới không? |
-| Cập nhật yêu cầu pháp luật, hợp đồng hoặc policy | Tiêu chí và kiểm soát có cần thay đổi không? |
-| Xảy ra sự cố lộ dữ liệu hoặc truy cập sai | Đánh giá trước đây có bỏ sót trường, bản sao hoặc khả năng liên kết không? |
+| Adding a new field to a table | Does this field raise sensitivity of the asset/API/export? |
+| Joining two data sources | Does identifiability, inference, or behavior reconstruction increase? |
+| Generating aggregated or masked data | Does remaining real risk justify assigning a lower tier? |
+| Adding recipients or partners | Could the same content see higher-impact use in the new context? |
+| Moving data to test / AI / logs | Does it create new copies or access paths? |
+| Updating legal, contract, or policy rules | Do criteria and controls require updates? |
+| Data leak or mis-access incident | Did prior reviews miss fields, copies, or linkage paths? |
 
-**Hạ mức nhãn** cần có đánh giá và phê duyệt, đặc biệt khi dữ liệu được masking, bút danh hóa hoặc tổng hợp. Chỉ dựa vào việc mã hóa, chuyển sang định dạng khác, xóa cột tên hoặc chuyển sang môi trường thử nghiệm là chưa đủ.
+**Downgrading labels** requires evaluation and approval, especially for masked, pseudonymized, or aggregated data. Relying solely on encryption, format conversion, dropping name columns, or moving to test environments is insufficient.
 
-Nếu nhãn thay đổi, phải xem xét các bản sao, index, kho tìm kiếm, dashboard, chính sách chia sẻ và quyền truy cập hiện tại. Việc hạ mức tài sản nguồn không tự động hạ nhãn mọi bản xuất cũ vì nội dung có thể khác nhau.
+When a label changes, check copies, search indexes, dashboards, sharing policies, and current access permissions. Downgrading a source asset does not automatically downgrade all historical exports, because their contents may differ.
 
-### Trách nhiệm quản trị
+### Governance responsibilities
 
-- **Data owner:** quyết định mức, mục đích và phạm vi xử lý trong quyền hạn.
-- **Data steward:** duy trì inventory, metadata, lịch rà soát, đối soát nhãn của các bản sao.
-- **Bảo mật/quyền riêng tư:** hỗ trợ tiêu chí tác động, biện pháp kiểm soát, đánh giá dữ liệu nhạy cảm và nghĩa vụ liên quan.
-- **Technical owner:** triển khai phân quyền, masking, log, backup, truy vấn và các biện pháp tương ứng.
-- **Consumer owner:** chứng minh dữ liệu được nhận là cần thiết, bảo vệ bản sao, retention và đường xóa.
+- **Data owner:** decides tiers, purposes, and processing scope within authority.
+- **Data steward:** maintains inventory, metadata, review schedules, and copy label reconciliation.
+- **Security / privacy:** supports impact criteria, safeguards, sensitive data reviews, and applicable obligations.
+- **Technical owner:** implements permissions, masking, logs, backups, queries, and corresponding measures.
+- **Consumer owner:** justifies necessity of received data, protects copies, and enforces retention and deletion paths.
 
-Một tổ chức nhỏ có thể gộp vai trò, nhưng cần rõ ai **chịu trách nhiệm quyết định** và ai **chịu trách nhiệm thực thi**.
+Small organizations can combine roles, yet must keep clear who **owns decisions** versus who **owns execution**.
 
-## 13. Những sai lầm thường gặp với classification matrix
+## 13. Common mistakes with classification matrices
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why it is dangerous | How to fix |
 | --- | --- | --- |
-| Mọi dữ liệu production đều RESTRICTED | Khó ưu tiên bảo vệ, tăng chi phí và không phản ánh đúng rủi ro | Đánh giá theo nội dung, tác động và quyền đọc thực tế. |
-| Dữ liệu trong test/log luôn INTERNAL | Bản sao có thể chứa PII, token hoặc dữ liệu từ production | Phân loại theo nội dung, bảo vệ toàn tuyến. |
-| Có quyền đọc là được dùng cho mọi mục đích | Phân loại không thay thế purpose limitation | Gắn nhãn với mục đích và quyền từng thao tác. |
-| Mã hóa rồi có thể hạ nhãn | Khi giải mã, dữ liệu vẫn gây cùng tác động | Mã hóa là kiểm soát; không tự thay đổi nhãn. |
-| Chỉ phân loại bảng, bỏ qua field | Một trường nhạy cảm có thể nằm trong bảng đa mục đích | Gắn nhãn cấp trường và kiểm tra access boundary. |
-| Masking vài ký tự nghĩa là đã ẩn danh | Vẫn có thể tái nhận diện hoặc ghép nguồn khác | Đánh giá phép biến đổi và rủi ro còn lại. |
-| Nhãn CONFIDENTIAL nghĩa là giữ lâu hơn | Nhãn không định nghĩa thời hạn retention | Chọn thời hạn theo mục đích, nghĩa vụ và chính sách. |
-| Nhãn chỉ nằm trong slide/policy | API, export và log không tự bị chặn | Liên kết với policy enforcement và ca kiểm tra. |
-| Dùng timestamp mới nhất để chọn SoR | Bản sao hoặc dữ liệu chưa xác minh có thể mới hơn | Dựa trên quyền thẩm định và quy tắc nghiệp vụ. |
-| Không cập nhật ma trận khi có dữ liệu mới | Nhãn và biện pháp xử lý nhanh lỗi thời | Đặt review trigger, owner và version chính sách. |
+| Labeling all production data RESTRICTED | Hurts protection prioritization, raises cost, misrepresents risk | Assess by content, impact, and actual read scope. |
+| Assuming test/log data is always INTERNAL | Copies can hold PII, tokens, or production records | Classify by content; protect end-to-end. |
+| Read access equals permission for any purpose | Classification does not replace purpose limitation | Bind labels to purposes and per-operation rights. |
+| Downgrading after encryption | Once decrypted, data still carries the same impact | Encryption is a control; does not alter labels by itself. |
+| Classifying tables only, ignoring fields | One sensitive field can sit inside a multi-purpose table | Label at field level and inspect access boundaries. |
+| Masking a few characters equals anonymity | Can still re-identify or join with external sources | Assess transformation and residual risk. |
+| CONFIDENTIAL label means keep longer | Labels do not define retention periods | Pick durations by purpose, obligations, and policy. |
+| Matrix lives only in slides/policies | APIs, exports, and logs are not blocked automatically | Connect to policy enforcement and verification tests. |
+| Using latest timestamp to pick SoR | Copies or unverified records may be newer | Base on authoritative governance and business rules. |
+| Failing to update matrix as new data arrives | Labels and handling rules turn stale quickly | Set review triggers, owners, and policy versions. |
 
-## 14. Kiểm chứng classification matrix trong thực tế
+## 14. Verifying a classification matrix in practice
 
-Những ca kiểm tra sau có thể dùng khi review một tính năng mới hoặc định kỳ đánh giá dữ liệu:
+Use the following checks when reviewing a new feature or conducting periodic data reviews:
 
-1. **Thêm trường RESTRICTED vào bảng:** xác minh API dùng chung không vô tình trả trường mới; người có quyền CONFIDENTIAL không tự đọc được nó.
-2. **Tạo CSV export từ hồ sơ khách hàng:** xác minh đúng trường, đúng người nhận, nơi lưu được bảo vệ và thời hạn xóa.
-3. **Bật DEBUG khi lỗi:** log ứng dụng, proxy, collector không ghi token hoặc toàn bộ nội dung nhạy cảm.
-4. **Tạo cache/read model:** nhãn, quyền, TTL và cơ chế xử lý khi dữ liệu nguồn bị xóa được xác định rõ.
-5. **Tạo báo cáo tổng hợp:** đánh giá khả năng suy luận từ nhóm nhỏ trước khi đề xuất hạ mức hoặc công bố.
-6. **Sao chép dữ liệu sang test:** mặc định dùng dữ liệu giả; ngoại lệ có phê duyệt, giảm dữ liệu và retention riêng.
-7. **Đổi vai trò nhân viên:** quyền đọc, tìm kiếm và export dữ liệu nhạy cảm được rà soát/thu hồi.
-8. **Restore backup:** khôi phục không làm dữ liệu đã được xử lý/xóa hợp lệ xuất hiện trở lại mà thiếu đối soát.
-9. **Chỉnh sửa tài liệu PUBLIC:** kiểm soát tính toàn vẹn hoạt động dù dữ liệu có thể công khai.
-10. **Tài sản PENDING_REVIEW:** kiểm tra không có quyền xuất/chia sẻ rộng trong lúc chưa phân loại.
+1. **Add a RESTRICTED field to a table:** confirm shared APIs do not accidentally return the new field; CONFIDENTIAL roles cannot read it automatically.
+2. **Generate a CSV export from customer records:** confirm exact fields, recipient, protected storage, and deletion deadline.
+3. **Enable DEBUG on errors:** application logs, proxies, and collectors record no tokens or full sensitive contents.
+4. **Build caches / read models:** labels, permissions, TTLs, and cleanup when source records delete are explicitly defined.
+5. **Create aggregated reports:** assess small-group inference risk before proposing downgrades or publication.
+6. **Copy data to testing:** default to synthetic data; exceptions carry approval, data reduction, and separate retention.
+7. **Employee role changes:** read, search, and export permissions on sensitive data are reviewed/revoked.
+8. **Restore backups:** restoration does not bring validly deleted/processed records back without reconciliation.
+9. **Edit PUBLIC docs:** integrity controls work even though data is public.
+10. **PENDING_REVIEW assets:** verify no broad export/sharing rights exist while unclassified.
 
-Các chỉ báo để theo dõi gồm tỷ lệ asset có nhãn và owner, số tài sản chưa được phân loại, thời gian xử lý PENDING_REVIEW, số lần phát hiện trường nhạy cảm trong log, số export thiếu mục đích/retention, và số bản sao có nhãn không nhất quán với nội dung nguồn. Việc thu thập chỉ báo cũng phải tránh tạo thêm dữ liệu nhạy cảm trong hệ thống giám sát.
+Metrics to track include % of assets with labels and owners, count of unclassified assets, PENDING_REVIEW turnaround time, sensitive fields detected in logs, exports lacking purpose/retention, and copies whose labels diverge from source content. Collecting metrics itself must avoid introducing extra sensitive data into monitoring tools.
 
-## 15. Bài tập: xây dựng ma trận cho một hệ thống bán hàng
+## 15. Exercise: building a matrix for an e-commerce system
 
-Một hệ thống gồm các tài sản sau:
+A system consists of these assets:
 
 ~~~text
-public-faq: bài trợ giúp đã phát hành
-internal-runbook: hướng dẫn thao tác nhân viên
-order-db: mã đơn, trạng thái, mã tài khoản, địa chỉ giao hàng
-support-db: ticketId, email, nội dung yêu cầu, ảnh giấy tờ đính kèm
-secrets-store: khóa truy cập dịch vụ production
-shipping-cache: trạng thái đơn + địa chỉ giao đầy đủ
-support-debug-log: lỗi xử lý + request body có thể chứa token
-analytics-warehouse: số đơn giao chậm theo tuần và khu vực
-test-dataset: bản sao support-db đã che email nhưng còn ticketId
+public-faq: published help articles
+internal-runbook: staff operating guides
+order-db: order ID, status, account ID, delivery address
+support-db: ticketId, email, inquiry content, attached ID photo
+secrets-store: production service access keys
+shipping-cache: order status + full delivery address
+support-debug-log: processing errors + request bodies that may contain tokens
+analytics-warehouse: weekly late-delivery counts by region
+test-dataset: support-db copy with masked emails but intact ticketId
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đề xuất nhãn bí mật cho từng tài sản; chỉ ra tài sản nào cần phân loại chi tiết theo trường.
-2. Nêu ít nhất ba trường hợp cần xem xét **toàn vẹn hoặc sẵn sàng** độc lập với nhãn bí mật.
-3. Chỉ ra dữ liệu nào không cần sao chép để tạo báo cáo giao trễ.
-4. Nêu cách xử lý log có token và bản sao test chứa ticketId.
-5. Chọn hai ca kiểm tra chứng minh chính sách thực sự được thực thi.
+1. Propose confidentiality labels per asset; identify assets needing field-level classification.
+2. Name at least three cases requiring **integrity or availability** checks independent of confidentiality labels.
+3. Identify which data needs not be copied to generate the late-delivery report.
+4. State how to remediate logs holding tokens and test copies containing `ticketId`.
+5. Choose two verification tests proving the policy is genuinely enforced.
 
-### Gợi ý lời giải
+### Suggested solution guide
 
-| Tài sản | Nhãn tham khảo | Lý do và kiểm soát chính |
+| Asset | Reference label | Rationale and key controls |
 | --- | --- | --- |
-| public-faq | PUBLIC | Đã được công bố; vẫn cần kiểm soát ai được sửa. |
-| internal-runbook | INTERNAL | Dành cho người vận hành có nhu cầu. |
-| order-db | CONFIDENTIAL hoặc theo field | Có dữ liệu liên kết khách hàng và địa chỉ; kiểm soát row/column. |
-| support-db | CONFIDENTIAL, với trường ảnh có thể RESTRICTED | Bảng chứa thông tin riêng tư; file đính kèm cần phân quyền riêng. |
-| secrets-store | RESTRICTED | Bí mật truy cập production; quản lý khóa và quyền đặc biệt. |
-| shipping-cache | CONFIDENTIAL | Bản sao địa chỉ vẫn cần quyền và TTL tương ứng. |
-| support-debug-log | RESTRICTED nếu đang chứa token | Chặn nguồn ghi token, xử lý sự cố và các bản sao log. |
-| analytics-warehouse | INTERNAL hoặc mức được đánh giá theo nội dung | Tổng hợp có thể ít nhạy cảm hơn; xem nguy cơ nhóm nhỏ. |
-| test-dataset | Không tự hạ mức | Email đã che không chứng minh ẩn danh; ticketId vẫn có thể liên kết. |
+| public-faq | PUBLIC | Already published; still restrict who may edit. |
+| internal-runbook | INTERNAL | For operations staff with need. |
+| order-db | CONFIDENTIAL or by field | Contains customer-linked data and addresses; row/column controls. |
+| support-db | CONFIDENTIAL, with photo field potentially RESTRICTED | Table holds private details; attachments need separate authorization. |
+| secrets-store | RESTRICTED | Production access secrets; key management and special privileges. |
+| shipping-cache | CONFIDENTIAL | Address copies still require matching permissions and TTLs. |
+| support-debug-log | RESTRICTED while holding tokens | Stop token logging, run incident handling, remediate log copies. |
+| analytics-warehouse | INTERNAL or tier assessed by content | Aggregates may be less sensitive; inspect small-group risk. |
+| test-dataset | Do not auto-downgrade | Masked emails do not prove anonymity; ticketId remains linkable. |
 
-**Toàn vẹn/sẵn sàng:** public-faq cần tính toàn vẹn của nội dung phát hành; order-db cần toàn vẹn trạng thái và lịch sử giao dịch; secrets-store cần toàn vẹn cấu hình quyền, trong khi order service có thể cần sẵn sàng cao. Những yêu cầu này được đánh giá riêng, không chỉ dựa vào nhãn CONFIDENTIAL hay PUBLIC.
+**Integrity / availability:** `public-faq` needs content release integrity; `order-db` needs state and transaction history integrity; `secrets-store` needs permission-config integrity, while order service may need high availability. These requirements are assessed independently rather than derived solely from CONFIDENTIAL or PUBLIC labels.
 
-**Tối thiểu hóa báo cáo:** đếm số đơn giao trễ theo tuần/khu vực thường không cần email, địa chỉ đầy đủ, nội dung ticket hoặc token. Có thể tổng hợp từ các trường thời gian, trạng thái và khu vực ở độ chi tiết phù hợp, rồi xuất số đếm thay vì dữ liệu gốc.
+**Report minimization:** counting weekly late deliveries by region generally needs no emails, full addresses, ticket bodies, or tokens. Aggregate from timestamps, statuses, and regions at suitable granularity, exporting counts rather than raw records.
 
-**Log có token:** ngừng ghi bí mật, đánh giá nơi log đã được gửi, xử lý token theo quy trình và xem các bản sao/index/backup. **Test dataset:** ưu tiên dữ liệu giả; nếu cần giữ dữ liệu thật trong một ngoại lệ được duyệt thì phải đánh giá khả năng liên kết, quyền, vị trí, nhãn và thời hạn.
+**Logs with tokens:** halt secret logging, evaluate where logs were shipped, remediate tokens per workflow, and inspect log copies/indexes/backups. **Test dataset:** prefer mock data; if real data must stay under an approved exception, evaluate linkability, permissions, location, labels, and duration.
 
-**Kiểm tra:** (a) người xem dashboard không thể truy cập địa chỉ và email ở API hoặc export; (b) request lỗi chứa token giả không khiến giá trị đó xuất hiện trong application log, collector hoặc dashboard. Có thể bổ sung kiểm tra backup/restore và yêu cầu xóa.
+**Verification:** (a) dashboard viewers cannot access addresses and emails via APIs or exports; (b) erroring requests holding mock tokens never leak those values into app logs, collectors, or dashboards. Backup/restore and deletion request tests can be added.
 
-### Checklist tự đánh giá
+### Self-assessment checklist
 
-- Tôi đã phân biệt **ma trận chọn nhãn** và **ma trận kiểm soát theo nhãn** chưa?
-- Tiêu chí nhãn có dựa trên **nội dung, tác động, mục đích và khả năng liên kết**, thay vì tên hệ thống?
-- Tôi có đánh giá riêng **bí mật, toàn vẹn và sẵn sàng**?
-- Khi asset có nhiều trường, tôi biết **phạm vi quyền đọc thực tế** và trường nhạy cảm nhất người nhận có thể xem?
-- Bản sao, log, backup, file tạm, dữ liệu kiểm thử và bản xuất có được **phân loại theo nội dung**?
-- Quyết định hạ mức có **lý do, bằng chứng và người phê duyệt**, không chỉ dựa vào masking hay mã hóa?
-- Quyền sử dụng có xét **mục đích và sự cần thiết**, ngoài nhãn bí mật?
-- Retention và xóa có dựa trên **mục đích và nghĩa vụ cụ thể**?
-- Có owner, policy version, review trigger và các **ca kiểm tra enforcement**?
+- Have I separated the **label selection matrix** from the **label-based control matrix**?
+- Do label criteria rely on **content, impact, purpose, and linkability** rather than system names?
+- Did I assess **confidentiality, integrity, and availability** separately?
+- When an asset holds multiple fields, do I know the **effective read scope** and the most sensitive field a reader can view?
+- Are copies, logs, backups, temp files, test data, and exports **classified by content**?
+- Do downgrade decisions have **rationale, evidence, and approvers**, rather than relying solely on masking or encryption?
+- Do usage permissions check **purpose and necessity**, beyond confidentiality labels?
+- Are retention and deletion based on **specific purposes and obligations**?
+- Are owners, policy versions, review triggers, and **enforcement tests** in place?
 
-**Kết quả học tập mong đợi:** người học có thể thiết kế một classification matrix có tiêu chí và mức bảo vệ rõ ràng, phân loại tài sản và trường dữ liệu theo tác động thực tế, kết hợp yêu cầu toàn vẹn/sẵn sàng, ánh xạ nhãn thành quyền truy cập và biện pháp xử lý, đồng thời kiểm chứng việc phân loại được duy trì qua các luồng chia sẻ, masking, log, bản sao, retention, xóa và môi trường kiểm thử.
+**Expected learning outcome:** learners can design a classification matrix with clear criteria and protection tiers, classify assets and fields by real impact, integrate integrity/availability needs, map labels into access rights and handling measures, and verify classifications hold across sharing flows, masking, logs, copies, retention, deletion, and test environments.

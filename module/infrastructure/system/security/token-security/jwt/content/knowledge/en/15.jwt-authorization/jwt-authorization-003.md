@@ -1,31 +1,31 @@
-# Giới hạn của quyền được chụp tại thời điểm cấp phát
+# Limitations of Snapshot Privileges Captured at Issuance Time
 
-## 1. Vấn đề: token vẫn hợp lệ nhưng quyền đã thay đổi
+## 1. The Problem: The Token Is Still Valid, Yet Permissions Have Changed
 
-Một access token dạng JSON Web Token (JWT) thường mang các claims mô tả danh tính, scope, role, permission hoặc ngữ cảnh tổ chức tại thời điểm token được phát hành. Khi API xác minh chữ ký và các điều kiện của token, API có thể đọc những claims đó mà không cần hỏi lại bên phát hành trong mỗi yêu cầu.
+A JSON Web Token (JWT) access token often carries claims describing identity, scope, roles, permissions, or organization context at the moment the token was issued. Once the API verifies the signature and token constraints, it can read those claims without querying the issuer on every request.
 
-Đặc điểm này hữu ích cho hệ thống phân tán: nhiều API có thể tự xác minh token, giảm số lần gọi đến hệ thống định danh và tránh một điểm kiểm tra tập trung cho mọi request. Tuy nhiên, nó tạo ra một giới hạn quan trọng:
+This property is useful for distributed systems: multiple APIs can verify tokens independently, reducing calls to the identity system and avoiding a central bottleneck on every request. However, it introduces a major limitation:
 
-> **Một JWT tự xác minh chỉ cho biết những phát biểu đã được ký tại thời điểm phát hành. Chữ ký hợp lệ không chứng minh rằng quyền đó vẫn còn hiệu lực ở thời điểm hiện tại.**
+> **A self-contained JWT only proves statements signed at issuance time. A valid signature does not prove those permissions are still active right now.**
 
-Ví dụ:
+Example:
 
-- 09:00, nhân viên được cấp role **invoice_approver** và access token có permission **invoice.approve**.
-- 09:10, quản trị viên gỡ role phê duyệt vì nhân viên chuyển bộ phận.
-- 09:12, nhân viên vẫn gửi token cũ đến API.
-- 09:30, token mới hết hạn.
+- 09:00: an employee is granted the **invoice_approver** role and an access token containing the **invoice.approve** permission.
+- 09:10: an administrator revokes the approval role because the employee transferred departments.
+- 09:12: the employee still sends the old token to the API.
+- 09:30: the token finally expires.
 
-Nếu API chỉ xác minh chữ ký, issuer, audience và thời hạn rồi tin vào claim permission, token cũ có thể tiếp tục được dùng đến khi hết hạn. Hệ thống đã thay đổi quyền lúc 09:10 nhưng các API không nhận biết thay đổi đó.
+If the API only verifies signature, issuer, audience, and expiration and trusts the permission claim, the old token can continue to be used until expiration. The system changed permissions at 09:10, yet the APIs remain unaware of that change.
 
-Đây là **độ trễ thu hồi quyền (revocation latency)** hoặc **khoảng thời gian quyền cũ còn được chấp nhận**. Nó là hệ quả của việc đóng gói trạng thái quyền vào một bằng chứng có thời hạn và xác minh độc lập.
+This is **revocation latency** or the **stale permission acceptance window**. It is an inherent consequence of packaging authorization state into a time-bounded, independently verifiable credential.
 
-Bài này thuộc phạm vi Security chung của JSON Web Token (JWT), áp dụng cho API, dịch vụ phân tán và ứng dụng nhiều tổ chức. Trọng tâm là vòng đời của quyền sau khi token được cấp, cách giới hạn rủi ro và lựa chọn cơ chế thu hồi phù hợp; không phụ thuộc một ngôn ngữ lập trình hoặc framework cụ thể.
+This article falls under general Security for JSON Web Tokens (JWT), applying to APIs, distributed services, and multi-tenant applications. The focus is on the lifecycle of privileges after token issuance, risk bounding, and choosing suitable revocation mechanisms, independent of any programming language or framework.
 
-## 2. Vì sao quyền trong JWT bị cũ?
+## 2. Why Do Privileges in a JWT Become Stale?
 
-JWT là một thông điệp có cấu trúc. Với JWT có chữ ký, bên nhận có thể xác minh rằng payload không bị sửa kể từ khi issuer ký token. Chữ ký không làm cho dữ liệu tự cập nhật khi trạng thái bên ngoài thay đổi.
+A JWT is a structured message. With a signed JWT, the recipient can verify that the payload has not been altered since the issuer signed it. Signing does not make the data update automatically when external state changes.
 
-Giả sử token chứa:
+Suppose a token contains:
 
 ~~~json
 {
@@ -41,123 +41,123 @@ Giả sử token chứa:
 }
 ~~~
 
-Payload trên là ví dụ đã giải mã, không phải token có thể dùng thực tế. Những claim **roles**, **permissions** và **tenant_id** là quy ước của ứng dụng. Khi issuer ký token, chúng phản ánh trạng thái mà issuer đã dùng để ra quyết định lúc phát hành. Nếu role, quyền thành viên, tenant, chính sách hoặc trạng thái tài khoản thay đổi sau đó, các byte trong token vẫn giữ nguyên.
+The payload above is a decoded example, not a live usable token. The claims **roles**, **permissions**, and **tenant_id** are application conventions. When the issuer signs the token, they reflect the state the issuer used to decide at issuance time. If roles, membership, tenant, policy, or account status change afterward, the bytes inside the token remain unchanged.
 
-### 2.1. Những loại thay đổi có thể làm claims lỗi thời
+### 2.1. Types of Changes That Can Make Claims Stale
 
-| Thay đổi sau khi phát hành | Claim hoặc quyết định có thể bị cũ | Rủi ro |
+| Change After Issuance | Claim or Decision That May Become Stale | Risk |
 | --- | --- | --- |
-| Người dùng bị khóa hoặc vô hiệu hóa | Trạng thái tài khoản/đăng nhập | Token vẫn được chấp nhận dù tài khoản không còn được phép hoạt động. |
-| Người dùng bị gỡ khỏi tổ chức | **tenant_id**, role hoặc permission theo tenant | Truy cập tiếp vào dữ liệu tổ chức sau khi tư cách thành viên kết thúc. |
-| Role bị thu hồi hoặc thay đổi | **roles** | Người dùng tiếp tục nhận quyền suy ra từ role cũ. |
-| Permission trực tiếp bị thu hồi | **permissions** | Thao tác nhạy cảm vẫn được thực hiện theo quyền cũ. |
-| Ứng dụng khách bị thu hồi quyền | **client_id**, scope hoặc grant | Client tiếp tục gọi API bằng token đã phát hành trước khi thu hồi grant. |
-| Phiên đăng nhập bị kết thúc | ID phiên hoặc trạng thái phiên | Token bị đánh cắp vẫn dùng được dù người dùng đã đăng xuất. |
-| Chính sách nghiệp vụ thay đổi | Điều kiện suy ra từ role/permission | Một quyền từng hợp lệ có thể không còn phù hợp với quy định mới. |
-| Tài nguyên đổi chủ hoặc trạng thái | Quyền trên đối tượng | Token hợp lệ nhưng chủ thể không còn được truy cập tài nguyên hiện tại. |
+| User locked or disabled | Account/login status | Token is still accepted even though the account is no longer permitted to operate. |
+| User removed from organization | **tenant_id**, tenant roles, or tenant permissions | Continued access to organization data after membership ends. |
+| Role revoked or modified | **roles** | User keeps receiving permissions derived from the old role. |
+| Direct permission revoked | **permissions** | Sensitive operations continue under stale permissions. |
+| Client application authorization revoked | **client_id**, scope, or grant | Client keeps calling APIs with tokens issued before grant revocation. |
+| Login session terminated | Session ID or session state | Stolen tokens continue working even after the user logged out. |
+| Business policy changed | Conditions derived from roles/permissions | A previously valid privilege may violate new rules. |
+| Resource changed owner or state | Object-level access | Token is valid, yet the principal may no longer access the current resource. |
 
-Một số thay đổi có thể được kiểm tra ngoài JWT. Ví dụ, API có thể luôn tải bản ghi hóa đơn và kiểm tra **owner_id** hoặc trạng thái hiện tại. Nhưng những thay đổi về trạng thái tài khoản, membership, role hoặc grant sẽ không tự xuất hiện trong token cũ nếu API không có một nguồn trạng thái bổ sung.
+Some changes can be checked outside the JWT. For example, an API can always load the invoice record and check **owner_id** or current state. However, changes to account status, membership, roles, or grants will not appear in old tokens unless the API consults an additional state source.
 
-### 2.2. Cấp quyền mới cũng có độ trễ
+### 2.2. Newly Granted Privileges Also Lag
 
-Vấn đề không chỉ là thu hồi. Nếu một người vừa được cấp thêm quyền **invoice.export**, token cũ có thể chưa chứa permission đó. Kết quả là:
+The issue is not solely revocation. If a user is newly granted **invoice.export**, an existing token may not yet include that permission. As a result:
 
-- Quyền bị thu hồi: token cũ có thể **cho phép quá lâu**.
-- Quyền mới được cấp: token cũ có thể **không cho phép đủ sớm**.
+- Revoked privileges: old tokens may **allow for too long**.
+- Newly granted privileges: old tokens may **not allow soon enough**.
 
-Đây là hai phía của cùng một hiện tượng: token là ảnh chụp tại thời điểm phát hành. API chỉ có thể biết quyền mới khi token được phát hành lại hoặc khi API tra cứu trạng thái quyền hiện hành.
+These are two sides of the same phenomenon: a token is a snapshot at issuance time. The API only learns about new privileges when the token is re-issued or when the API queries live authorization state.
 
-## 3. Phân biệt thời hạn token, kết thúc phiên và thu hồi quyền
+## 3. Distinguishing Token Expiration, Session Termination, and Permission Revocation
 
-Ba khái niệm này có liên quan nhưng không giống nhau.
+These three concepts are related but distinct.
 
-| Khái niệm | Điều gì xảy ra? | Có tự làm JWT access token cũ mất hiệu lực ngay không? |
+| Concept | What Happens? | Does It Immediately Invalidate Old JWT Access Tokens? |
 | --- | --- | --- |
-| **Token hết hạn** | Thời điểm **exp** đã đến; API không còn chấp nhận token theo chính sách thời gian. | Có, khi API kiểm tra thời gian đúng và không áp dụng sai lệch vượt chính sách. |
-| **Đăng xuất/kết thúc phiên** | Hệ thống đánh dấu phiên hoặc thông tin xác thực không còn hoạt động. | Không, nếu API chỉ xác minh JWT độc lập và không kiểm tra trạng thái phiên. |
-| **Thu hồi refresh token** | Không cho phép tiếp tục dùng refresh token để lấy access token mới. | Không nhất thiết; access token đã phát hành có thể vẫn dùng đến khi hết hạn. |
-| **Thu hồi access token** | Một token cụ thể hoặc một nhóm token bị đánh dấu không còn được chấp nhận. | Chỉ khi API có cách nhận biết trạng thái thu hồi, ví dụ introspection, denylist hoặc phiên bản quyền. |
-| **Thu hồi role/permission** | Quyền của chủ thể thay đổi trong hệ thống phân quyền. | Không, nếu quyền cũ đã được đóng gói vào JWT và API không kiểm tra nguồn quyền hiện hành. |
-| **Thu hồi khóa ký** | API ngừng tin một khóa hoặc bộ khóa phát hành token. | Có thể làm nhiều token mất hiệu lực, nhưng phạm vi rộng và phụ thuộc cách phân phối khóa. |
+| **Token expiration** | The **exp** time arrives; the API stops accepting the token per time policy. | Yes, when the API enforces time checks properly without excessive clock skew. |
+| **Logout / session termination** | The system marks the session or authentication state inactive. | No, if the API only verifies JWTs independently without checking session state. |
+| **Refresh token revocation** | Prevents further use of the refresh token to obtain new access tokens. | Not necessarily; already-issued access tokens may remain valid until expiration. |
+| **Access token revocation** | A specific token or group of tokens is marked unacceptable. | Only when the API can detect revocation status, e.g., via introspection, denylist, or authz version. |
+| **Role/permission revocation** | The principal's privileges change in the authorization system. | No, if old privileges are embedded in the JWT and the API does not check live privilege sources. |
+| **Signing key revocation** | The API stops trusting a token-signing key or key set. | Can invalidate many tokens, though its blast radius is broad and depends on key distribution. |
 
-**Đăng xuất không đồng nghĩa thu hồi mọi access token đã phát hành.** Một ứng dụng có thể xóa token khỏi thiết bị của người dùng nhưng token bị sao chép trước đó vẫn có thể được dùng ở nơi khác. Muốn chặn token đã bị sao chép, hệ thống cần một cơ chế mà API kiểm tra được.
+**Logging out does not mean revoking all issued access tokens.** An application may delete the token from the user's device, yet a previously copied token can still be used elsewhere. To block copied tokens, the system needs a mechanism the API actually checks.
 
-Tương tự, thu hồi refresh token chủ yếu ngăn việc nhận token mới. Nó không tự thay đổi chữ ký, claims hoặc **exp** của access token đã tồn tại.
+Similarly, revoking a refresh token primarily stops obtaining new tokens. It does not alter the signature, claims, or **exp** of existing access tokens.
 
-## 4. Định lượng khoảng thời gian quyền cũ còn hiệu lực
+## 4. Quantifying the Stale-Privilege Acceptance Window
 
-Giả sử:
+Suppose:
 
-- Access token được phát hành lúc \(t_i\).
-- Token hết hạn lúc \(t_e\).
-- Quyền bị thu hồi lúc \(t_r\).
-- API chỉ xác minh JWT ngoại tuyến và không kiểm tra trạng thái thu hồi.
+- An access token is issued at \(t_i\).
+- The token expires at \(t_e\).
+- Permissions are revoked at \(t_r\).
+- The API verifies JWTs offline and does not check revocation state.
 
-Khi đó, khoảng thời gian tối đa còn lại mà token cũ có thể được chấp nhận xấp xỉ:
+Then the maximum remaining time an old token can still be accepted is approximately:
 
 \[
 W = \max(0, t_e - t_r)
 \]
 
-Đây là **cửa sổ phơi nhiễm** sau thời điểm thu hồi. Nếu token có thời hạn 30 phút và quyền bị thu hồi ngay sau khi phát hành, cửa sổ có thể gần 30 phút. Nếu quyền bị thu hồi ngay trước khi token hết hạn, cửa sổ nhỏ hơn.
+This is the **exposure window** after revocation. If a token has a 30-minute lifetime and privileges are revoked right after issuance, the window can be nearly 30 minutes. If revoked right before expiration, the window is smaller.
 
-Ví dụ:
+Example:
 
-Ví dụ với token có TTL 30 phút, phát hành lúc 09:00 và quyền bị thu hồi lúc 09:10:
+Consider a token with a 30-minute TTL issued at 09:00, with permissions revoked at 09:10:
 
-| Thời điểm | Sự kiện | API chỉ xác minh JWT ngoại tuyến |
+| Time | Event | API Verifying JWT Offline Only |
 | --- | --- | --- |
-| **09:00** | Phát hành token | Chấp nhận token hợp lệ. |
-| **09:10** | Quyền bị thu hồi ở hệ thống nguồn | Vẫn có thể chấp nhận token cũ vì claims chưa thay đổi. |
-| **09:30** | Token hết hạn | Từ chối token theo kiểm tra **exp**. |
+| **09:00** | Token issued | Accepts valid token. |
+| **09:10** | Permission revoked at source system | Still accepts old token because claims have not changed. |
+| **09:30** | Token expires | Rejects token via **exp** check. |
 
-**Cửa sổ quyền cũ có thể còn được chấp nhận: 20 phút** (từ 09:10 đến 09:30).
+**Window where stale permissions may still be accepted: 20 minutes** (from 09:10 to 09:30).
 
-Thời gian thực tế còn phụ thuộc sai lệch đồng hồ được chấp nhận, độ trễ phân phối khóa, cache hoặc chính sách triển khai. Không nên mô tả token ngắn hạn là “thu hồi tức thì”; nó chỉ **giới hạn** khoảng thời gian còn lại.
+Actual time also depends on allowed clock skew, key distribution delay, caching, or deployment policies. Short-lived tokens must not be described as "instant revocation"; they only **bound** the remaining window.
 
-### 4.1. Khi có cache hoặc cơ chế cập nhật trạng thái
+### 4.1. When Caching or State Propagation Is Involved
 
-Nếu API kiểm tra một nguồn trạng thái nhưng cache kết quả, cửa sổ rủi ro phụ thuộc:
+If an API queries a state source but caches results, the risk window depends on:
 
-- Thời gian cache còn hiệu lực.
-- Độ trễ phát sự kiện thu hồi và phân phối đến các API.
-- Độ trễ cập nhật kho trạng thái.
-- Cách xử lý khi cache hoặc dịch vụ kiểm tra không khả dụng.
-- Sai lệch đồng hồ và cách áp dụng thời hạn.
+- Cache entry lifetime (TTL).
+- Delay in publishing and delivering revocation events to APIs.
+- Delay in updating the state store.
+- Behavior when the cache or check service is unavailable.
+- Clock skew and how expiration limits are applied.
 
-Ví dụ, một hệ thống có cache quyền 60 giây và sự kiện thu hồi thường đến các API trong 5 giây có thể có độ trễ đáng kể gần bằng thời gian cache còn hiệu lực, tùy cách invalidation. **Không được cộng hoặc lấy min các con số một cách máy móc** nếu kiến trúc không xác định thứ tự kiểm tra và cache.
+For example, a system with a 60-second permission cache whose revocation events normally reach APIs within 5 seconds can still suffer latency close to the full cache TTL depending on invalidation behavior. **Do not mechanically add or take the minimum of numbers** without modeling the exact lookup and cache order.
 
-Điều cần thiết là định nghĩa một **SLO về thời gian thu hồi**: ví dụ, quyền nhạy cảm phải bị chặn trong tối đa 10 giây sau khi thao tác thu hồi được xác nhận. Sau đó thiết kế các đường dữ liệu và xử lý lỗi để đáp ứng SLO đó, thay vì chỉ đặt một con số TTL.
+What is essential is defining a **revocation latency SLO**: for example, sensitive privileges must be blocked within at most 10 seconds after revocation is committed. Then design data paths and failure handling to meet that SLO rather than picking an arbitrary TTL.
 
-## 5. Các chiến lược giới hạn quyền cũ
+## 5. Strategies for Limiting Stale Privileges
 
-Không có một chiến lược phù hợp với mọi API. Những phương án dưới đây có thể dùng riêng hoặc kết hợp.
+No single strategy fits every API. The following approaches can be used individually or combined.
 
-### 5.1. Access token có thời hạn ngắn
+### 5.1. Short-Lived Access Tokens
 
-Đặt **exp** gần thời điểm phát hành hơn, ví dụ 5–10 phút tùy rủi ro và trải nghiệm. Khi quyền thay đổi, token cũ sớm hết hạn và client phải lấy token mới.
+Set **exp** closer to issuance time, such as 5–10 minutes depending on risk and UX. When permissions change, old tokens expire sooner and the client must acquire a new token.
 
-**Ưu điểm**
+**Advantages**
 
-- Resource server vẫn có thể xác minh token ngoại tuyến.
-- Không cần lưu trạng thái từng access token.
-- Giới hạn rõ cửa sổ rủi ro theo thời gian còn lại.
-- Dễ áp dụng cho nhiều API nếu các bên thống nhất chính sách TTL.
+- Resource servers can still verify tokens offline.
+- No per-access-token state storage required.
+- Clearly bounds the exposure window to remaining lifetime.
+- Easy to roll out across multiple APIs if TTL policies align.
 
-**Giới hạn**
+**Limitations**
 
-- Không chặn ngay token bị đánh cắp hoặc quyền vừa bị thu hồi.
-- Tăng tần suất refresh hoặc yêu cầu cấp token mới.
-- Nếu refresh token vẫn hợp lệ và issuer không kiểm tra quyền mới, client có thể liên tục nhận access token chứa quyền cũ.
-- TTL quá ngắn có thể gây tải lên issuer và làm trải nghiệm kém khi mạng chập chờn.
+- Does not immediately block stolen tokens or newly revoked privileges.
+- Increases refresh or re-issuance frequency.
+- If the refresh token remains valid and the issuer skips reading current privileges, the client may keep getting new access tokens with old permissions.
+- Overly short TTLs can overload the issuer and degrade UX on unstable networks.
 
-**Điều kiện quan trọng:** lúc cấp access token mới, issuer phải đọc trạng thái quyền hiện hành hoặc một nguồn cache có giới hạn độ trễ phù hợp. Chỉ giảm TTL mà không cập nhật logic phát hành thì không giải quyết được việc token mới tiếp tục chứa quyền đã thu hồi.
+**Critical condition:** when issuing a new access token, the issuer must read live privilege state or a cache with bounded staleness. Simply reducing TTL without updating issuance logic fails to stop new tokens from carrying revoked permissions.
 
-### 5.2. Token introspection
+### 5.2. Token Introspection
 
-Với **introspection**, resource server hỏi authorization server hoặc dịch vụ quản lý token xem token có còn active hay không. RFC 7662 mô tả OAuth 2.0 Token Introspection.
+With **introspection**, the resource server asks the authorization server or token management service whether a token is still active. RFC 7662 describes OAuth 2.0 Token Introspection.
 
-Một phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -170,53 +170,53 @@ Một phản hồi minh họa:
 }
 ~~~
 
-Phản hồi thực tế phụ thuộc hợp đồng introspection và có thể chứa thêm hoặc ít trường hơn. Resource server phải xác thực kênh giao tiếp, quyền gọi introspection, kiểu token và ngữ nghĩa trường **active** theo nhà cung cấp.
+Actual responses depend on the introspection contract and may contain more or fewer fields. The resource server must authenticate the communication channel, verify authorization to call introspection, check token type, and follow the provider's semantics for the **active** field.
 
-Khi quyền bị thu hồi, authorization server có thể trả **active: false** hoặc cung cấp claims hiện hành tùy thiết kế. Resource server có thể từ chối ngay khi nhận trạng thái không còn hoạt động.
+When permissions are revoked, the authorization server can return **active: false** or updated claims depending on design. The resource server can reject immediately upon seeing an inactive state.
 
-**Ưu điểm**
+**Advantages**
 
-- Có nguồn trạng thái tập trung để nhận biết token hoặc grant bị thu hồi.
-- Có thể hỗ trợ thu hồi theo token, phiên hoặc quyền.
-- Không buộc mọi API phải tự duy trì danh sách token bị thu hồi.
+- Provides a centralized source of state to detect revoked tokens or grants.
+- Can support revocation by token, session, or permission.
+- Avoids forcing every API to maintain its own revocation list.
 
-**Giới hạn**
+**Limitations**
 
-- Mỗi lần kiểm tra có thể tạo thêm độ trễ và tải mạng.
-- Authorization server trở thành phụ thuộc về khả dụng.
-- Cache phản hồi introspection tạo ra một cửa sổ stale mới.
-- Phải bảo vệ endpoint introspection và kiểm soát bên nào được tra cứu token.
+- Each check adds latency and network load.
+- The authorization server becomes an availability dependency.
+- Caching introspection responses introduces a new staleness window.
+- The introspection endpoint must be protected and callers authorized.
 
-Một hệ thống có thể introspect mỗi request nhạy cảm và cache request ít nhạy cảm trong thời gian ngắn. Chính sách cache phải được thiết kế theo SLO thu hồi.
+A system may introspect every sensitive request while briefly caching less sensitive requests. Caching policies must align with the revocation SLO.
 
-### 5.3. Denylist theo định danh token
+### 5.3. Denylist by Token Identifier
 
-JWT có thể chứa **jti** (JWT ID), một định danh token. Khi một access token bị thu hồi, hệ thống ghi lại định danh đó vào denylist. Resource server kiểm tra **jti** trước khi chấp nhận token.
+A JWT can include **jti** (JWT ID), a token identifier. When an access token is revoked, the system records that identifier in a denylist. Resource servers check **jti** before accepting a token.
 
-Khóa lưu trữ nên có phạm vi issuer, ví dụ:
+Storage keys should be scoped by issuer, for example:
 
 ~~~text
 revoked-token:<issuer-id>:<jti>
 ~~~
 
-Không chỉ dùng **jti** toàn cục nếu nhiều issuer có thể phát hành cùng giá trị. Cũng không nên lưu nguyên JWT làm khóa hoặc log, vì token là bearer credential.
+Do not use a global **jti** key alone if multiple issuers could generate colliding values. Also avoid storing raw JWTs as keys or in logs, since tokens are bearer credentials.
 
-**Thời hạn bản ghi denylist:** thường có thể giữ đến sau thời điểm token hết hạn cộng sai lệch đồng hồ cho phép. Khi token không còn được chấp nhận ở bất kỳ API nào, bản ghi mới hết giá trị.
+**Denylist entry retention:** entries typically only need to remain until after the token's expiration plus allowed clock skew. Once a token cannot be accepted by any API, the record is no longer needed.
 
-**Ưu điểm**
+**Advantages**
 
-- Thu hồi một token cụ thể mà không ảnh hưởng token khác của cùng người dùng.
-- Có thể hỗ trợ xử lý token bị lộ hoặc đăng xuất khỏi một thiết bị.
-- Có thể kết hợp với JWT tự xác minh.
+- Revokes a specific token without affecting other tokens of the same user.
+- Supports handling compromised tokens or single-device logout.
+- Combines well with self-contained JWT verification.
 
-**Giới hạn**
+**Limitations**
 
-- Resource server phải tra cứu trạng thái hoặc nhận bản sao denylist.
-- Số lượng bản ghi tăng theo lượng token bị thu hồi.
-- Các API phải đồng bộ dữ liệu thu hồi; cache hoặc replication chậm làm tăng độ trễ.
-- Nếu kẻ tấn công dùng token trước khi thông tin thu hồi tới API, request vẫn có thể thành công.
+- Resource servers must query state or replicate the denylist.
+- Record count grows with the number of revoked tokens.
+- APIs must synchronize revocation data; slow caches or replication increase latency.
+- If an attacker uses the token before revocation reaches the API, the request may still succeed.
 
-Ví dụ quyết định:
+Example decision:
 
 ~~~text
 verify JWT signature and standard claims
@@ -226,11 +226,11 @@ else:
     continue with authorization policy
 ~~~
 
-### 5.4. Phiên bản quyền hoặc phiên đăng nhập
+### 5.4. Authorization Version or Session Version
 
-Thay vì lưu từng token bị thu hồi, hệ thống có thể lưu một **phiên bản trạng thái** ở phía server. Token mang phiên bản tại thời điểm phát hành; API hoặc dịch vụ kiểm tra so sánh với phiên bản hiện tại.
+Instead of storing every revoked token, the system can store a **state version** server-side. Tokens carry the version from issuance time; APIs or verification services compare it against the current version.
 
-Token minh họa:
+Illustrative token:
 
 ~~~json
 {
@@ -243,42 +243,42 @@ Token minh họa:
 }
 ~~~
 
-Giá trị **authz_version** và **session_version** là custom claims do ứng dụng định nghĩa. Chúng không phải registered claims của JWT.
+The fields **authz_version** and **session_version** are application-defined custom claims, not standard JWT registered claims.
 
-Ví dụ, khi role của người dùng thay đổi:
+For example, when a user's roles change:
 
 ~~~text
-Token đã phát hành: authz_version = 12
-Trạng thái hiện tại: authz_version = 13
-So sánh: 12 != 13 -> token không còn phù hợp
+Issued token:   authz_version = 12
+Current state:  authz_version = 13
+Comparison:     12 != 13 -> token is no longer valid
 ~~~
 
-**Các phạm vi version có thể khác nhau:**
+**Version scopes can vary:**
 
-- **User authorization version:** thu hồi mọi token cũ của một người dùng khi quyền của họ thay đổi.
-- **Session version:** kết thúc một hoặc nhiều phiên theo mô hình lưu trữ.
-- **Tenant membership version:** thay đổi membership của một người trong một tổ chức.
-- **Client/grant version:** thu hồi quyền cấp cho một ứng dụng khách.
-- **Global policy version:** buộc đánh giá lại token khi chính sách chung thay đổi.
+- **User authorization version:** invalidates all older tokens for a user when their permissions change.
+- **Session version:** terminates one or more sessions according to the session store model.
+- **Tenant membership version:** invalidates tokens when a user's membership in an organization changes.
+- **Client/grant version:** revokes permissions granted to a client application.
+- **Global policy version:** forces re-evaluation of tokens when global policy changes.
 
-**Ưu điểm**
+**Advantages**
 
-- Không cần lưu từng **jti** nếu mục tiêu là vô hiệu hóa cả nhóm token cũ.
-- Dễ biểu diễn sự thay đổi quyền ở cấp người dùng, tenant hoặc client.
-- Có thể giảm dữ liệu trạng thái so với denylist token.
+- Avoids storing individual **jti** values when invalidating a group of old tokens.
+- Easily models permission changes at user, tenant, or client level.
+- Reduces state size compared to per-token denylists.
 
-**Giới hạn**
+**Limitations**
 
-- Vẫn cần truy vấn hoặc cache phiên bản hiện tại.
-- Thay đổi version quá rộng có thể buộc người dùng lấy token mới ở nhiều thiết bị/phiên.
-- Phải xác định rõ phạm vi version và sự kiện nào làm tăng version.
-- Cache version cũ vẫn tạo độ trễ thu hồi.
+- Still requires querying or caching the current version.
+- Broad version bumps may force users to acquire new tokens across many devices or sessions.
+- Requires defining version scope and exactly which events increment the version.
+- Stale version caches still introduce revocation latency.
 
-Nếu chỉ tăng **authz_version** khi đổi role nhưng quên tăng khi gỡ membership hoặc thu hồi quyền trực tiếp, cơ chế sẽ không bảo vệ được những thay đổi bị bỏ sót. Danh sách sự kiện làm tăng version phải là một phần của hợp đồng nghiệp vụ.
+If you increment **authz_version** on role changes but forget to increment it when removing membership or revoking direct permissions, the mechanism fails to cover the omitted changes. The list of version-bumping events must be part of the business contract.
 
-### 5.5. Kiểm tra quyền hiện hành tại thời điểm yêu cầu
+### 5.5. Checking Live Permissions at Request Time
 
-API có thể xác minh token để nhận diện chủ thể, rồi lấy role, permission hoặc membership hiện hành từ nguồn dữ liệu quyền:
+An API can verify the token to identify the principal, then load current roles, permissions, or membership from an authoritative data source:
 
 ~~~text
 principal = verifyAndResolvePrincipal(accessToken)
@@ -292,105 +292,105 @@ if requiredAction not in currentPermissions:
 continue with resource-specific policy
 ~~~
 
-**Ưu điểm**
+**Advantages**
 
-- Quyền có thể phản ánh trạng thái hiện hành thay vì ảnh chụp trong token.
-- Thu hồi quyền có thể có hiệu lực nhanh theo độ nhất quán của nguồn dữ liệu.
-- Dễ áp dụng chính sách phức tạp theo tenant hoặc nghiệp vụ.
+- Permissions reflect current state rather than a token snapshot.
+- Revocations take effect quickly, bounded by data-source consistency.
+- Supports complex tenant- or business-specific policies easily.
 
-**Giới hạn**
+**Limitations**
 
-- Tăng độ trễ và tải cho kho dữ liệu hoặc dịch vụ phân quyền.
-- Cần thiết kế cache và xử lý khi nguồn quyền không khả dụng.
-- Cần tránh việc API khác nhau tự triển khai các cách tính quyền không nhất quán.
+- Increases latency and load on the data store or authorization service.
+- Requires caching design and handling when the permission source is unavailable.
+- Requires preventing different APIs from implementing inconsistent permission calculation rules.
 
-Không nhất thiết phải bỏ mọi claims phân quyền khỏi JWT. Một thiết kế có thể dùng scope/permission trong token như **giới hạn trên**, rồi giao quyền hiện hành ở backend quyết định có cho phép hay không. Điều này ngăn token tự tạo thêm quyền khi trạng thái server đã thu hẹp.
+You do not necessarily have to remove all authorization claims from the JWT. One design treats token scopes/permissions as an **upper bound**, while live backend privileges decide whether to allow. This prevents tokens from gaining privileges when server state narrows.
 
-### 5.6. Thu hồi theo khóa ký
+### 5.6. Signing Key Revocation
 
-Nếu một khóa ký bị lộ hoặc không còn đáng tin, hệ thống có thể ngừng chấp nhận khóa đó trong tập khóa được tin cậy. Các JWT được ký bằng khóa đó sẽ không vượt qua xác minh sau khi thay đổi khóa được phân phối đến resource server.
+If a signing key is compromised or no longer trusted, the system can remove it from the trusted key set. JWTs signed with that key will fail verification once the key removal propagates to resource servers.
 
-Đây là biện pháp có phạm vi rộng:
+This is a broad-impact measure:
 
-- Có thể ảnh hưởng mọi token được ký bằng khóa đó, kể cả token của người dùng không liên quan.
-- Resource server có thể cache JWKS nên việc loại bỏ khóa không lan tới tất cả API tức thì.
-- Nếu khóa cũ vẫn cần để xác minh token hợp lệ trong thời gian chuyển tiếp, phải cân bằng giữa khả năng tương thích và rủi ro.
+- Affects all tokens signed by that key, including tokens of unrelated users.
+- Resource servers may cache JWKS, so key removal does not reach every API instantaneously.
+- If the old key is still needed to verify valid tokens during a transition period, compatibility and risk must be balanced.
 
-Thu hồi khóa phù hợp với sự cố khóa ký hoặc thay đổi trust anchor, **không phải** lựa chọn thông thường để thu hồi quyền của một người dùng.
+Key revocation is appropriate for key compromise or trust-anchor changes, **not** as a routine mechanism to revoke one user's privileges.
 
-## 6. So sánh các chiến lược
+## 6. Comparing the Strategies
 
-| Chiến lược | Thu hồi cá thể | Cần trạng thái ngoài JWT khi gọi API? | Độ trễ thu hồi | Chi phí/chú ý |
+| Strategy | Individual Revocation | Requires External State on API Call? | Revocation Latency | Cost / Notes |
 | --- | --- | --- | --- | --- |
-| Token TTL ngắn | Không trực tiếp | Không | Tối đa phần thời hạn còn lại | Tăng tần suất cấp/refresh; không tức thì. |
-| Introspection | Có thể | Có, gọi dịch vụ hoặc cache | Theo tính nhất quán và cache | Phụ thuộc dịch vụ introspection. |
-| Denylist **jti** | Có | Có, tra cứu denylist | Theo thời gian phân phối/tra cứu | Lưu trạng thái token bị thu hồi. |
-| Authorization/session version | Theo phạm vi version | Có, so sánh version | Theo độ trễ đọc/cập nhật version | Có thể thu hồi cả nhóm token. |
-| Tra quyền hiện hành | Theo chủ thể, tenant, tài nguyên | Có | Theo độ nhất quán nguồn quyền | Tăng tải; phù hợp quyết định động. |
-| Thu hồi khóa ký | Không chọn lọc theo người dùng | Cập nhật trust/key set | Theo phân phối khóa/cache | Phạm vi ảnh hưởng rất rộng. |
+| Short token TTL | Not directly | No | Up to remaining lifetime | Increases issuance/refresh rate; not instant. |
+| Introspection | Possible | Yes, service call or cache | Per consistency and cache | Depends on introspection service availability. |
+| **jti** denylist | Yes | Yes, denylist lookup | Per distribution/lookup delay | Stores state for revoked tokens. |
+| Authorization/session version | By version scope | Yes, version comparison | Per version read/update delay | Can revoke groups of tokens. |
+| Live permission lookup | By principal, tenant, resource | Yes | Per permission source consistency | Increases load; fits dynamic decisions. |
+| Signing key revocation | Not per-user selective | Trust/key set update | Per key distribution/cache | Very wide blast radius. |
 
-Các cơ chế có thể kết hợp, ví dụ:
+Mechanisms can be combined, for example:
 
-- JWT ngắn hạn + refresh token được quản lý theo phiên.
-- JWT + denylist cho sự cố token bị lộ.
-- JWT + authorization version cho thay đổi quyền theo người dùng.
-- JWT + kiểm tra membership hiện hành cho hệ thống đa tổ chức.
-- JWT + introspection hoặc tra quyền trực tiếp cho thao tác rủi ro cao.
+- Short-lived JWTs + session-managed refresh tokens.
+- JWT + denylist for compromised-token incidents.
+- JWT + authorization version for per-user permission changes.
+- JWT + live membership check for multi-tenant systems.
+- JWT + introspection or direct permission lookup for high-risk operations.
 
-## 7. Refresh token không thay thế cơ chế thu hồi access token
+## 7. Refresh Tokens Do Not Replace Access Token Revocation
 
-Một luồng thường gặp:
+A common flow:
 
-1. Người dùng xác thực và nhận access token cùng refresh token.
-2. Access token được gửi tới resource server.
-3. Khi access token hết hạn, client gửi refresh token tới authorization server để lấy access token mới.
-4. Authorization server kiểm tra refresh token, trạng thái phiên, grant và quyền hiện hành rồi mới phát hành token mới.
+1. The user authenticates and receives an access token and a refresh token.
+2. The access token is sent to resource servers.
+3. When the access token expires, the client sends the refresh token to the authorization server to obtain a new access token.
+4. The authorization server checks the refresh token, session state, grant, and current permissions before issuing a new token.
 
-**Refresh token** có vòng đời và mục đích khác access token. Nó thường được gửi tới authorization server, không gửi cho API tài nguyên để truy cập dữ liệu.
+**Refresh tokens** have a different lifecycle and purpose from access tokens. They are typically sent only to the authorization server, not to resource APIs to access data.
 
-Nếu quyền bị thu hồi:
+When privileges are revoked:
 
-- Thu hồi refresh token hoặc phiên có thể ngăn token mới được phát hành.
-- Access token cũ vẫn có thể được chấp nhận cho đến khi hết hạn, trừ khi resource server có cơ chế thu hồi/kiểm tra trạng thái.
-- Nếu authorization server không đọc quyền hiện hành khi refresh, nó có thể tiếp tục cấp token mới chứa quyền cũ.
+- Revoking the refresh token or session prevents new tokens from being issued.
+- Existing access tokens may still be accepted until expiration unless resource servers check revocation or live state.
+- If the authorization server fails to read live permissions during refresh, it may continue issuing new tokens carrying old permissions.
 
-### 7.1. Rotation và phát hiện tái sử dụng refresh token
+### 7.1. Refresh Token Rotation and Reuse Detection
 
-Với refresh token rotation, mỗi lần refresh thành công, hệ thống phát hành refresh token mới và vô hiệu hóa token cũ. Nếu refresh token cũ bị sử dụng lại, hệ thống có thể phát hiện dấu hiệu token bị sao chép và thu hồi cả nhóm token/phiên liên quan theo chính sách.
+With refresh token rotation, each successful refresh issues a new refresh token and invalidates the previous one. If an old refresh token is reused, the system can detect potential token theft and revoke the entire associated token family or session per policy.
 
-Rotation giúp kiểm soát vòng đời refresh token, nhưng không tự thu hồi access token JWT đã được phát hành trước đó. Muốn giảm cửa sổ rủi ro của access token, cần TTL phù hợp hoặc một cơ chế kiểm tra trạng thái bổ sung.
+Rotation helps govern the refresh token lifecycle, but it does not automatically revoke previously issued JWT access tokens. To shrink the access token risk window, appropriate TTLs or supplemental state checks are needed.
 
-### 7.2. Khi cấp token mới phải tính lại quyền
+### 7.2. Recomputing Permissions on Token Issuance
 
-Khi refresh, authorization server nên:
+On refresh, the authorization server should:
 
-- Kiểm tra refresh token còn hiệu lực và gắn với đúng client/grant.
-- Kiểm tra người dùng, tài khoản dịch vụ và phiên còn được phép hoạt động.
-- Đọc quyền hiện hành hoặc cache quyền có giới hạn độ trễ đã định nghĩa.
-- Không cấp scope rộng hơn quyền được yêu cầu và được chấp thuận.
-- Áp dụng lại ràng buộc audience và mục đích của access token.
-- Ghi nhận việc refresh và sự kiện thu hồi theo chính sách audit.
+- Verify the refresh token is valid and bound to the right client/grant.
+- Verify the user, service account, and session remain active.
+- Read live permissions or a cache with bounded staleness.
+- Never grant scopes broader than requested and approved.
+- Re-apply audience and purpose constraints on the access token.
+- Audit refresh and revocation events per policy.
 
-## 8. Độ nhất quán trong hệ thống phân tán
+## 8. Consistency in Distributed Systems
 
-Ngay cả khi đã có denylist, introspection hoặc authorization version, “thu hồi ngay lập tức” vẫn là một yêu cầu kiến trúc. Một API có thể đang đọc cache cũ, một vùng triển khai có thể chưa nhận sự kiện, hoặc dịch vụ quyền có thể tạm thời không khả dụng.
+Even with denylists, introspection, or authorization versions, "instant revocation" remains an architectural challenge. An API might read stale cache, a deployment region might miss an event, or the authorization service might be temporarily unavailable.
 
-### 8.1. Mô hình phân phối sự kiện thu hồi
+### 8.1. Revocation Event Distribution Model
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ~~~mermaid
 flowchart LR
-    A["Quản trị viên thu hồi quyền"] --> B["Authorization service"]
-    B --> C["Cập nhật trạng thái quyền"]
-    C --> D["Phát sự kiện thu hồi"]
-    D --> E["Cache/API vùng 1"]
-    D --> F["Cache/API vùng 2"]
-    E --> G["Từ chối token cũ"]
-    F --> H["Từ chối token cũ"]
+    A["Administrator revokes permission"] --> B["Authorization service"]
+    B --> C["Update permission state"]
+    C --> D["Publish revocation event"]
+    D --> E["Cache/API region 1"]
+    D --> F["Cache/API region 2"]
+    E --> G["Reject old tokens"]
+    F --> H["Reject old tokens"]
 ~~~
 
-Sự kiện có thể mang:
+An event payload might carry:
 
 ~~~json
 {
@@ -404,125 +404,125 @@ Sự kiện có thể mang:
 }
 ~~~
 
-Đây là payload sự kiện nội bộ minh họa, không phải định dạng chuẩn của JWT hoặc OAuth. Không đưa access token hoặc bí mật vào sự kiện.
+This is an illustrative internal event payload, not a JWT or OAuth standard format. Never include access tokens or secrets inside events.
 
-### 8.2. Các yêu cầu để sự kiện thu hồi đáng tin cậy
+### 8.2. Requirements for Reliable Revocation Events
 
-- **Xác thực nguồn phát:** chỉ nguồn quản trị quyền có thẩm quyền mới được phát sự kiện.
-- **Idempotency:** nhận lại cùng event không làm sai trạng thái.
-- **Ordering:** nếu sự kiện version 13 đến sau version 14, consumer không được hạ trạng thái về 13.
-- **Durability:** sự kiện không bị mất khi consumer tạm dừng hoặc mạng gián đoạn.
-- **Replay/recovery:** consumer có thể đọc lại sự kiện sau checkpoint hoặc đối chiếu snapshot trạng thái hiện hành.
-- **Bounded cache:** cache có TTL và cơ chế invalidation được định nghĩa.
-- **Observability:** theo dõi thời điểm thu hồi được xác nhận, thời điểm từng vùng áp dụng và độ trễ lớn nhất.
+- **Source authentication:** only authorized privilege-management sources may publish events.
+- **Idempotency:** receiving the same event multiple times does not corrupt state.
+- **Ordering:** if a version 13 event arrives after version 14, consumers must not downgrade state to 13.
+- **Durability:** events are not lost when consumers pause or networks hiccup.
+- **Replay/recovery:** consumers can replay events from a checkpoint or reconcile against a current state snapshot.
+- **Bounded cache:** caches have defined TTLs and invalidation mechanisms.
+- **Observability:** track when revocation was committed, when each region applied it, and maximum lag.
 
-Sự kiện thường nên chứa **version tăng đơn điệu** hoặc sequence để consumer nhận biết trạng thái mới/cũ. Không nên chỉ dựa vào timestamp do nhiều hệ thống có thể lệch đồng hồ.
+Events should typically include a **monotonically increasing version** or sequence number so consumers can distinguish newer from older state. Do not rely solely on timestamps because clocks can skew across systems.
 
-### 8.3. Đặt mục tiêu thu hồi có thể đo được
+### 8.3. Setting Measurable Revocation Targets
 
-Ví dụ một hệ thống đặt:
+For example, a system might set:
 
 ~~~text
-SLO: 99.9% API nhạy cảm chặn quyền đã thu hồi trong <= 10 giây.
+SLO: 99.9% of sensitive API calls block revoked privileges in <= 10 seconds.
 
-Các mốc cần đo:
-T0: thao tác thu hồi được commit
-T1: sự kiện được phát bền vững
-T2: API/region nhận sự kiện
-T3: cache quyền cũ bị vô hiệu
-T4: request tiếp theo bị từ chối
+Milestones to measure:
+T0: revocation operation committed
+T1: event durably published
+T2: API/region receives event
+T3: stale permission cache invalidated
+T4: subsequent request rejected
 
 Revocation latency = T4 - T0
 ~~~
 
-Nếu một vùng không nhận được sự kiện, hệ thống cần có cơ chế đối chiếu hoặc đường kiểm tra đồng bộ. Nếu không, SLO chỉ đúng ở vùng khỏe mạnh và không phản ánh trường hợp lỗi.
+If a region misses events, the system needs a reconciliation mechanism or synchronous check path. Otherwise, the SLO only holds in healthy regions and masks failure modes.
 
-## 9. Cache và chính sách khi nguồn trạng thái không khả dụng
+## 9. Caching and Policies When the State Source Is Unavailable
 
-Cache giúp giảm độ trễ và tải, nhưng cache một kết quả **ALLOW** cũng có nghĩa hệ thống có thể tiếp tục cho phép dựa trên dữ liệu đã cũ.
+Caching reduces latency and load, yet caching an **ALLOW** decision also means the system might keep allowing access based on stale data.
 
-### 9.1. Cache kết quả nào?
+### 9.1. What Can Be Cached?
 
-Có thể cache:
+Candidates for caching:
 
-- Trạng thái token introspection theo định danh token.
-- Phiên bản quyền theo chủ thể hoặc tenant.
-- Membership và tập permission hiện hành.
-- Kết quả đánh giá chính sách cho một tài nguyên cụ thể.
+- Token introspection state keyed by token identifier.
+- Authorization version per principal or tenant.
+- Current membership and permission sets.
+- Policy evaluation results for a specific resource.
 
-Mỗi loại cache cần key đủ hẹp. Một kết quả cho phép **user-514 đọc invoice-100** không được dùng cho **invoice-200** hoặc hành động **invoice.approve**. Cache phải xét đúng issuer, principal, tenant, action, resource và version/policy liên quan.
+Every cache type needs a sufficiently narrow key. A result permitting **user-514 to read invoice-100** must never be reused for **invoice-200** or action **invoice.approve**. Caches must key on the exact issuer, principal, tenant, action, resource, and relevant version/policy.
 
-### 9.2. Fail-open và fail-closed
+### 9.2. Fail-Open and Fail-Closed
 
-Khi dịch vụ kiểm tra quyền không truy cập được:
+When the authorization check service is unreachable:
 
-- **Fail-closed:** từ chối hoặc tạm dừng thao tác cần kiểm tra vì không đủ bằng chứng cho phép.
-- **Fail-open:** tiếp tục cho phép dựa trên token hoặc cache cũ để duy trì khả dụng.
+- **Fail-closed:** deny or halt the checked operation because there is insufficient evidence to allow.
+- **Fail-open:** continue allowing based on the token or stale cache to preserve availability.
 
-Không có lựa chọn nào miễn phí. Fail-closed có thể làm gián đoạn dịch vụ; fail-open làm tăng nguy cơ chấp nhận quyền đã bị thu hồi. Cần phân loại thao tác:
+Neither option is free. Fail-closed can disrupt service; fail-open increases the risk of accepting revoked permissions. Operations must be classified:
 
-| Loại thao tác | Hướng xử lý thường phù hợp |
+| Operation Category | Typical Appropriate Approach |
 | --- | --- |
-| Chuyển tiền, hoàn tiền, thay đổi tài khoản quản trị | Fail-closed khi không thể xác minh quyền hiện hành. |
-| Đọc dữ liệu nội bộ nhạy cảm | Thường fail-closed hoặc dùng cache rất ngắn có SLO rõ. |
-| Đọc nội dung ít nhạy cảm, có thể công khai | Có thể chấp nhận cache lâu hơn nếu chính sách dữ liệu cho phép. |
-| Ghi dữ liệu làm thay đổi quyền hoặc chính sách | Cần kiểm tra quyền tin cậy tại thời điểm thực thi. |
+| Money transfer, refund, admin account changes | Fail-closed when current permissions cannot be verified. |
+| Reading sensitive internal data | Usually fail-closed or very short cache with clear SLO. |
+| Reading low-sensitivity or public-eligible content | May tolerate longer caching if data policy permits. |
+| Writes that alter permissions or policies | Require trusted permission verification at execution time. |
 
-Nếu hệ thống cho phép dùng cache cũ trong một khoảng thời gian khi nguồn trạng thái lỗi, khoảng thời gian đó phải được tính vào **cửa sổ thu hồi tối đa**. Không gọi đó là thu hồi tức thì.
+If the system allows using stale cache briefly during state-source outages, that duration must be counted in the **maximum revocation window**. Do not call that instant revocation.
 
-## 10. Quyền thay đổi giữa lúc kiểm tra và lúc thực thi
+## 10. Permissions Changing Between Check Time and Execution Time
 
-Ngay cả khi API kiểm tra quyền hiện hành, vẫn có thể xuất hiện một khoảng trống:
+Even when an API queries live permissions, a gap can still exist:
 
-1. 09:10:00.000, API kiểm tra người dùng còn quyền duyệt.
-2. 09:10:00.050, quản trị viên thu hồi quyền.
-3. 09:10:00.100, API ghi trạng thái hóa đơn đã duyệt.
+1. 09:10:00.000: API checks that the user still holds approval permission.
+2. 09:10:00.050: administrator revokes the permission.
+3. 09:10:00.100: API writes the invoice status as approved.
 
-Đây là vấn đề **time-of-check to time-of-use (TOCTOU)**. Với thao tác quan trọng, cần xem xét kiểm tra quyền và thay đổi dữ liệu trong cùng một ranh giới nhất quán:
+This is the **time-of-check to time-of-use (TOCTOU)** problem. For critical operations, consider evaluating authorization and mutating data within a consistent boundary:
 
-- Đánh giá quyền bên trong giao dịch hoặc cơ chế đồng bộ phù hợp.
-- Dùng điều kiện ghi có xét version/trạng thái quyền hoặc trạng thái tài nguyên.
-- Khóa hoặc kiểm soát đồng thời khi cần.
-- Đối với hành động tài chính, có thể yêu cầu xác nhận/step-up gần thời điểm thực thi.
-- Ghi lại chủ thể, hành động, tài nguyên và quyết định đã được áp dụng.
+- Evaluate permissions inside a transaction or appropriate synchronization mechanism.
+- Use conditional writes checking permission version/status or resource version/state.
+- Apply locking or concurrency control where necessary.
+- For financial actions, consider requiring confirmation or step-up authentication close to execution.
+- Audit the principal, action, resource, and applied decision.
 
-Không phải mọi thao tác đều cần khóa giao dịch dài. Mục tiêu là bảo đảm mức nhất quán tương ứng với hậu quả của hành động, đồng thời tránh tạo điểm nghẽn không cần thiết.
+Not every operation requires long-held transaction locks. The goal is ensuring a consistency level proportional to the action's consequences without creating unnecessary bottlenecks.
 
-## 11. Lựa chọn cơ chế theo mức độ rủi ro
+## 11. Choosing Mechanisms by Risk Level
 
-Một cách thiết kế thực tế là xác định **thời gian tối đa chấp nhận được cho quyền cũ** trước khi chọn cơ chế.
+A practical design approach is defining the **maximum acceptable stale-privilege window** before choosing mechanisms.
 
-| Mức rủi ro ví dụ | Mục tiêu thu hồi gợi ý | Cách tiếp cận có thể cân nhắc |
+| Example Risk Tier | Suggested Revocation Target | Approaches to Consider |
 | --- | --- | --- |
-| Nội dung ít nhạy cảm, chỉ đọc | Vài phút có thể chấp nhận tùy dữ liệu | JWT TTL ngắn/vừa, kiểm tra tài nguyên cơ bản. |
-| Dữ liệu doanh nghiệp theo tenant | Trong thời gian ngắn và có kiểm soát | JWT + membership/version hiện hành, cache ngắn, kiểm tra tenant. |
-| Dữ liệu cá nhân hoặc báo cáo nhạy cảm | Rất ngắn, có khả năng chặn phiên cụ thể | Introspection hoặc version/denylist kết hợp cache ngắn. |
-| Duyệt giao dịch, chuyển tiền, thay đổi quyền quản trị | Gần thời điểm thực thi | Kiểm tra quyền hiện hành, fail-closed, kiểm soát TOCTOU và audit. |
-| Khóa ký bị xâm phạm | Phản ứng khẩn cấp ở phạm vi khóa | Ngừng tin khóa, phân phối cấu hình mới và đánh giá toàn bộ token liên quan. |
+| Low-sensitivity read-only content | A few minutes acceptable depending on data | Short/medium JWT TTL, basic resource checks. |
+| Per-tenant enterprise data | Short and bounded window | JWT + live membership/version, short cache, tenant checks. |
+| Personal data or sensitive reports | Very short, able to block specific sessions | Introspection or version/denylist with short caching. |
+| Transaction approvals, transfers, admin changes | Near execution time | Live permission checks, fail-closed, TOCTOU controls, and audit. |
+| Signing key compromise | Emergency key-wide response | Untrust key, distribute new config, and evaluate all affected tokens. |
 
-Đây là gợi ý phân loại, không phải ngưỡng tuân thủ cố định. Thời hạn thực tế phải dựa trên phân tích tác động, yêu cầu nghiệp vụ, kiến trúc triển khai và khả năng vận hành.
+These are classification guidelines, not fixed compliance thresholds. Actual limits must derive from impact analysis, business requirements, deployment architecture, and operational capability.
 
-### 11.1. Một ma trận quyết định đơn giản
+### 11.1. A Simple Decision Matrix
 
-Trước tiên hỏi:
+First ask:
 
-1. Nếu quyền cũ được dùng thêm 5 phút, hậu quả là gì?
-2. Có cần thu hồi **một token**, **một phiên**, **mọi token của người dùng**, hay **mọi token của một client/issuer**?
-3. API có thể phụ thuộc vào dịch vụ kiểm tra trực tuyến không?
-4. Khi dịch vụ kiểm tra lỗi, thao tác có thể tạm dừng hay phải tiếp tục?
-5. Mục tiêu thu hồi có đo được và kiểm thử được không?
+1. If stale permissions work for 5 extra minutes, what is the consequence?
+2. Do we need to revoke **one token**, **one session**, **all tokens of a user**, or **all tokens of a client/issuer**?
+3. Can the API depend on an online verification service?
+4. When the check service fails, can operations pause or must they continue?
+5. Are the revocation targets measurable and testable?
 
-Ví dụ lựa chọn:
+Example choices:
 
-- Cần thu hồi một thiết bị bị mất: có thể quản lý session hoặc denylist token/session.
-- Cần thu hồi mọi quyền của một người trong một tenant: có thể tăng authorization version theo tenant hoặc tra membership hiện hành.
-- Cần thu hồi grant của một ứng dụng: kiểm tra client/grant state hoặc introspection.
-- Cần chặn ngay thao tác chuyển tiền khi role bị gỡ: kiểm tra quyền hiện hành và trạng thái giao dịch tại thời điểm ghi.
-- Cần xử lý khóa ký bị lộ: thu hồi khóa và chấp nhận tác động tới tất cả token phụ thuộc khóa đó.
+- Need to revoke a lost device: manage sessions or denylist token/session.
+- Need to revoke all of a user's rights in a tenant: bump per-tenant authorization version or query live membership.
+- Need to revoke an application's grant: check client/grant state or use introspection.
+- Need to immediately block transfers when a role is removed: check live permissions and transaction state at write time.
+- Need to respond to a compromised signing key: revoke the key and accept the impact on all dependent tokens.
 
-## 12. Ví dụ pseudocode cho nhiều lớp kiểm tra
+## 12. Pseudocode Example for Multi-Layer Checks
 
-Ví dụ dưới đây mô tả API hóa đơn có JWT access token. Claims trong token là giới hạn quyền tại lúc phát hành; trạng thái phiên, membership và permission hiện tại được lấy từ nguồn tin cậy.
+The example below illustrates an invoice API using JWT access tokens. Claims in the token serve as issuance-time bounds; session, membership, and live permissions come from trusted sources.
 
 ~~~text
 function authorizeSensitiveInvoiceAction(request, action):
@@ -577,113 +577,113 @@ function authorizeSensitiveInvoiceAction(request, action):
     return ALLOW
 ~~~
 
-Đây là pseudocode, không phải thư viện hoặc thuật toán triển khai hoàn chỉnh. API phải định nghĩa rõ trường hợp version không khớp được ánh xạ sang lỗi nào, cache trạng thái có độ trễ tối đa bao lâu, và thao tác ghi được bảo vệ khỏi TOCTOU ra sao. Nếu không cần denylist hoặc version cho một loại API, có thể bỏ lớp đó theo hợp đồng; không nên thêm kiểm tra mà không có chủ sở hữu dữ liệu và chính sách cập nhật rõ ràng.
+This is pseudocode, not a complete library or implementation algorithm. The API must define which error a version mismatch maps to, maximum allowable state cache staleness, and how writes are protected against TOCTOU. If a particular API does not need a denylist or version check, omit that layer per contract; never add checks without clear data ownership and update policies.
 
-## 13. Quan sát, audit và vận hành thu hồi
+## 13. Observability, Auditing, and Revocation Operations
 
-Một cơ chế thu hồi chỉ đáng tin khi đội vận hành biết nó có hoạt động không. Nên theo dõi:
+A revocation mechanism is only trustworthy when operations teams can verify it works. Track:
 
-- Số lượng token bị từ chối do hết hạn, denylist, version không khớp hoặc introspection trả inactive.
-- Độ trễ từ lúc thao tác thu hồi được commit đến lúc API cuối cùng áp dụng.
-- Số lượng API/vùng chưa nhận sự kiện hoặc đang dùng cache quá thời hạn.
-- Lỗi và độ trễ của dịch vụ introspection/authorization state.
-- Tỷ lệ request bị từ chối khi nguồn trạng thái không khả dụng.
-- Số lần refresh token bị từ chối và dấu hiệu refresh token reuse.
-- Các thay đổi role, permission, membership, grant và khóa ký.
+- Count of tokens rejected due to expiration, denylist, version mismatch, or introspection returning inactive.
+- Latency from revocation commit until the last API applies it.
+- Number of APIs/regions that missed events or are running on stale caches.
+- Error rates and latency of introspection / authorization-state services.
+- Rate of requests rejected when state sources are unavailable.
+- Rejected refresh token attempts and refresh token reuse signals.
+- Changes to roles, permissions, memberships, grants, and signing keys.
 
-Log/audit nên ghi **định danh cần thiết** như issuer, subject, tenant, client, jti đã được xử lý theo chính sách, hành động, tài nguyên, kết quả, lý do và thời điểm. Tránh ghi nguyên access token, refresh token, secret hoặc payload có dữ liệu nhạy cảm.
+Logs and audits should record **necessary identifiers** such as issuer, subject, tenant, client, policy-redacted jti, action, resource, decision, reason, and timestamp. Avoid logging raw access tokens, refresh tokens, secrets, or payloads containing sensitive data.
 
-Khi người dùng báo “đã bị gỡ quyền nhưng vẫn truy cập được”, việc điều tra cần xác định:
+When a user reports "permissions were revoked yet access still works," investigations should determine:
 
-1. Token được phát hành lúc nào, **exp** là gì, audience và issuer nào?
-2. API có chỉ xác minh JWT hay còn tra cứu trạng thái?
-3. Thay đổi quyền đã commit ở nguồn nào và có tăng version/phát sự kiện không?
-4. API đang dùng cache nào, cache key và TTL ra sao?
-5. Các vùng triển khai đã nhận sự kiện thu hồi chưa?
-6. Request cuối cùng được cho phép ở thời điểm nào và dựa trên dữ kiện nào?
+1. When was the token issued, what is its **exp**, and what are its audience and issuer?
+2. Does the API only verify the JWT or also query live state?
+3. In which source was the permission change committed, and did it bump version / publish an event?
+4. What caches is the API using, with what cache keys and TTLs?
+5. Have all deployment regions received the revocation event?
+6. When was the last request allowed and based on which facts?
 
-Không thể kết luận chỉ từ việc “token vẫn còn hạn”; cần kiểm tra đường quyết định thực tế.
+You cannot diagnose solely from "the token is not expired yet"; inspect the actual decision path.
 
-## 14. Những sai lầm phổ biến
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách xử lý |
+| Mistake | Why It Is Dangerous | Mitigation |
 | --- | --- | --- |
-| Nghĩ chữ ký hợp lệ nghĩa là quyền hiện tại còn đúng | Chữ ký chỉ bảo vệ nội dung đã ký. | Tách xác minh token khỏi kiểm tra quyền hiện hành. |
-| Nghĩ logout làm mọi JWT mất hiệu lực | Token đã sao chép vẫn có thể được dùng ngoại tuyến. | Quản lý session/denylist/introspection/version tùy yêu cầu. |
-| Thu hồi refresh token nhưng bỏ qua access token cũ | Access token vẫn có thể dùng đến **exp**. | Giới hạn TTL hoặc kiểm tra trạng thái access token. |
-| Rút ngắn TTL nhưng issuer vẫn phát hành quyền cũ | Token mới tiếp tục chứa trạng thái đã bị thu hồi. | Tính lại quyền hiện hành mỗi lần cấp/refresh. |
-| Dùng denylist nhưng API không tra cứu hoặc cache quá lâu | Thông tin thu hồi không tới điểm thực thi. | Kiểm tra đường phân phối và đặt SLO cache/invalidation. |
-| Tăng version nhưng bỏ sót một loại thay đổi quyền | Một số token cũ vẫn vượt kiểm tra. | Xác định mọi sự kiện phải làm tăng version. |
-| Coi event đã publish là mọi API đã áp dụng | Có thể có consumer lỗi hoặc vùng bị phân vùng mạng. | Đo xác nhận theo từng consumer/region và có cơ chế recovery. |
-| Fail-open không giới hạn khi nguồn quyền lỗi | Token cũ có thể tiếp tục cấp quyền không còn phù hợp. | Phân loại thao tác và giới hạn thời gian dùng cache cũ. |
-| Thu hồi khóa để xử lý một người dùng | Tác động tới mọi token phụ thuộc khóa. | Chọn cơ chế theo phạm vi cần thu hồi. |
-| Kiểm tra quyền rồi ghi dữ liệu sau một khoảng không kiểm soát | Quyền có thể bị thu hồi giữa hai bước (TOCTOU). | Đồng bộ quyết định và thao tác nhạy cảm. |
-| Cache ALLOW chỉ theo user | Quyền của một tenant/tài nguyên bị áp dụng sang nơi khác. | Cache key gồm issuer, principal, tenant, action, resource và version cần thiết. |
+| Assuming a valid signature means current permissions are still valid | Signatures only protect signed contents at issuance. | Separate token verification from live permission checks. |
+| Assuming logout invalidates all JWTs | Copied tokens can still be used offline. | Manage sessions, denylists, introspection, or versions per requirements. |
+| Revoking refresh tokens while ignoring existing access tokens | Access tokens remain usable until **exp**. | Bound TTL or check access token status. |
+| Shortening TTL while the issuer keeps issuing stale permissions | New tokens keep carrying revoked state. | Recompute live permissions on every issuance/refresh. |
+| Using a denylist that APIs skip checking or cache too long | Revocation never reaches enforcement points. | Verify propagation paths and enforce cache/invalidation SLOs. |
+| Bumping version while missing one type of permission change | Some stale tokens keep passing checks. | Enumerate every event that must increment the version. |
+| Treating event published as applied everywhere | Consumers may fail or regions may partition. | Measure per-consumer/region acknowledgments and provide recovery. |
+| Unbounded fail-open when the permission source errors | Old tokens keep granting inappropriate privileges. | Classify operations and bound stale cache usage. |
+| Revoking a signing key to handle a single user | Disrupts all tokens tied to that key. | Match the mechanism to the required revocation scope. |
+| Checking permissions then writing later without concurrency guards | Permissions can be revoked between the two steps (TOCTOU). | Synchronize decisions and sensitive writes. |
+| Caching ALLOW keyed only by user | Privileges from one tenant/resource leak elsewhere. | Key caches on issuer, principal, tenant, action, resource, and required versions. |
 
-## 15. Kịch bản kiểm thử cần có
+## 15. Essential Test Scenarios
 
-Kiểm thử phải xác nhận thời điểm và phạm vi thu hồi, không chỉ xác nhận token hết hạn.
+Tests must verify revocation timing and scope, not merely token expiration.
 
 ~~~text
-1. Token hợp lệ, quyền hiện hành còn hiệu lực
-   -> ALLOW nếu tài nguyên và hành động phù hợp.
+1. Valid token, active live permissions
+   -> ALLOW if resource and action match.
 
-2. Quyền bị thu hồi, API chỉ xác minh JWT offline
-   -> token cũ còn có thể được chấp nhận cho tới exp.
-   -> đo cửa sổ rủi ro dự kiến.
+2. Permissions revoked, API verifies JWT offline only
+   -> old token may still be accepted until exp.
+   -> measure expected exposure window.
 
-3. Quyền bị thu hồi, API dùng authorization version
-   -> token version cũ bị từ chối sau khi API nhận version mới.
+3. Permissions revoked, API uses authorization version
+   -> old-version token rejected once API receives new version.
 
-4. Một jti bị denylist
-   -> đúng token bị từ chối; token khác không bị ảnh hưởng nếu policy không yêu cầu.
+4. Single jti denylisted
+   -> exact token rejected; other tokens unaffected unless policy requires otherwise.
 
-5. Refresh token bị thu hồi, access token cũ chưa hết hạn
-   -> refresh bị từ chối; access token cũ chỉ bị chặn nếu có cơ chế riêng.
+5. Refresh token revoked, old access token unexpired
+   -> refresh rejected; old access token blocked only if a separate mechanism exists.
 
-6. Sự kiện thu hồi bị gửi trùng hoặc sai thứ tự
-   -> trạng thái không bị lùi; xử lý idempotent.
+6. Duplicate or out-of-order revocation events
+   -> state does not regress; handling is idempotent.
 
-7. Một vùng không nhận được sự kiện
-   -> phát hiện qua monitoring; recovery/đối chiếu đưa vùng về trạng thái đúng.
+7. One region misses events
+   -> detected via monitoring; recovery/reconciliation restores correct state.
 
-8. Dịch vụ kiểm tra quyền không khả dụng
-   -> hành vi fail-open/fail-closed đúng phân loại rủi ro đã công bố.
+8. Authorization check service unavailable
+   -> fail-open/fail-closed behavior matches published risk tier.
 
-9. Quyền bị thu hồi giữa kiểm tra và thao tác ghi
-   -> hành vi tuân theo chính sách nhất quán/TOCTOU.
+9. Permissions revoked between check and write
+   -> behavior follows consistency/TOCTOU policy.
 
-10. Token có issuer, audience hoặc jti khác
-    -> không nhầm trạng thái thu hồi giữa các issuer hoặc token.
+10. Tokens with different issuers, audiences, or jtis
+    -> no cross-issuer or cross-token revocation confusion.
 ~~~
 
-Nên có kiểm thử tích hợp trên các API thực sự thực thi thao tác. Kiểm thử riêng hàm so sánh version không chứng minh tất cả resource server đều nhận và áp dụng version đó.
+Integration tests should invoke actual APIs performing real operations. Unit-testing a version-comparison helper alone does not prove every resource server receives and enforces that version.
 
-## 16. Checklist thiết kế chính sách thu hồi
+## 16. Revocation Policy Design Checklist
 
-Trước khi phát hành một loại access token, hãy trả lời:
+Before issuing a type of access token, answer:
 
-1. **Quyền nào được chụp vào token?** Scope, role, permission, tenant, client và session có ý nghĩa gì?
-2. **Những thay đổi nào làm claims cũ?** Khóa tài khoản, gỡ membership, thay role, thu hồi grant, kết thúc phiên, đổi chủ tài nguyên?
-3. **Cửa sổ rủi ro tối đa là bao lâu?** Tính từ lúc thao tác thu hồi được commit đến lúc request bị chặn.
-4. **Phạm vi thu hồi là gì?** Một token, một phiên, một user, một tenant membership, một client/grant hay một khóa?
-5. **Nguồn trạng thái hiện hành ở đâu?** Ai sở hữu dữ liệu và đảm bảo tính nhất quán?
-6. **Cơ chế nào được chọn?** TTL, introspection, denylist, version, tra quyền trực tiếp hay kết hợp?
-7. **Cache và sự kiện hoạt động thế nào?** TTL, invalidation, ordering, replay, recovery và SLO?
-8. **Khi nguồn kiểm tra lỗi thì sao?** Hành động nào fail-closed, hành động nào được dùng cache cũ trong giới hạn?
-9. **Refresh có tính lại quyền không?** Access token cũ còn được chấp nhận trong bao lâu?
-10. **Có bảo vệ TOCTOU không?** Kiểm tra quyền có nhất quán với thời điểm thực thi thao tác nhạy cảm?
-11. **Có đo được không?** Audit và metric cho biết mọi API đã chặn quyền cũ hay chưa?
-12. **Có diễn tập không?** Thử thu hồi token bị lộ, người dùng bị khóa, quyền tenant bị gỡ, sự cố khóa ký và vùng mất kết nối.
+1. **Which privileges are snapshotted into the token?** What do scope, roles, permissions, tenant, client, and session mean?
+2. **Which changes make claims stale?** Account lock, membership removal, role change, grant revocation, session end, resource owner change?
+3. **What is the maximum exposure window?** Measured from revocation commit until requests are blocked.
+4. **What is the revocation scope?** One token, one session, one user, one tenant membership, one client/grant, or one key?
+5. **Where does live state reside?** Who owns the data and guarantees consistency?
+6. **Which mechanism is chosen?** TTL, introspection, denylist, version, direct permission lookup, or a combination?
+7. **How do caches and events work?** TTL, invalidation, ordering, replay, recovery, and SLO?
+8. **What happens when the check source fails?** Which actions fail-closed, and which may use bounded stale cache?
+9. **Does refresh recompute permissions?** How long do old access tokens stay accepted?
+10. **Is TOCTOU prevented?** Are permission checks consistent with sensitive execution time?
+11. **Is it measurable?** Do audits and metrics confirm all APIs block stale permissions?
+12. **Is it rehearsed?** Test compromised token revocation, locked accounts, removed tenant rights, key compromise, and disconnected regions.
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key Takeaways
 
-- Claims phân quyền trong JWT là **ảnh chụp tại thời điểm phát hành**; chữ ký hợp lệ không làm chúng cập nhật theo trạng thái hiện tại.
-- Token tự xác minh ngoại tuyến thường còn có thể được chấp nhận đến **exp** nếu API không có cơ chế kiểm tra thu hồi.
-- Thu hồi role, logout hoặc thu hồi refresh token **không tự động** vô hiệu hóa mọi access token đã phát hành.
-- TTL ngắn giới hạn cửa sổ rủi ro; introspection, denylist, version và tra quyền hiện hành cung cấp những cách nhận biết trạng thái bổ sung.
-- Cache và phân phối sự kiện tạo ra độ trễ; cần đặt và đo **SLO thu hồi** trên toàn bộ API/vùng triển khai.
-- Quyền cho thao tác nhạy cảm cần được kiểm tra sát thời điểm thực thi và có kiểm soát TOCTOU.
-- Chọn cơ chế theo phạm vi thu hồi, mức độ rủi ro, yêu cầu khả dụng và độ trễ chấp nhận được; không có một kỹ thuật duy nhất giải quyết mọi tình huống.
+- Authorization claims in a JWT are a **snapshot at issuance time**; a valid signature does not keep them synchronized with live state.
+- Offline-verified tokens can usually still be accepted until **exp** unless the API checks revocation status.
+- Revoking roles, logging out, or revoking refresh tokens **does not automatically** invalidate previously issued access tokens.
+- Short TTLs bound the exposure window; introspection, denylists, versions, and live permission checks offer supplemental state awareness.
+- Caching and event distribution introduce lag; define and measure a **revocation SLO** across all APIs and deployment regions.
+- Permissions for sensitive operations must be checked close to execution time with TOCTOU controls.
+- Choose mechanisms according to revocation scope, risk level, availability requirements, and acceptable latency; no single technique fits every situation.
 
-**Tài liệu tham khảo kỹ thuật:** RFC 7519 (JSON Web Token, các registered claims như **exp**, **iat**, **jti**); RFC 8725 (JWT Best Current Practices); RFC 7662 (OAuth 2.0 Token Introspection); RFC 7009 (OAuth 2.0 Token Revocation); RFC 6749 (OAuth 2.0 Authorization Framework); RFC 9700 (Best Current Practice for OAuth 2.0 Security). Các RFC mô tả cơ chế token và giao thức; chính sách thu hồi quyền, SLO và nhất quán phân tán vẫn phải được hệ thống cụ thể thiết kế.
+**Technical references:** RFC 7519 (JSON Web Token, registered claims such as **exp**, **iat**, **jti**); RFC 8725 (JWT Best Current Practices); RFC 7662 (OAuth 2.0 Token Introspection); RFC 7009 (OAuth 2.0 Token Revocation); RFC 6749 (OAuth 2.0 Authorization Framework); RFC 9700 (Best Current Practice for OAuth 2.0 Security). RFCs specify token mechanisms and protocols; permission revocation policies, SLOs, and distributed consistency must still be designed per system.

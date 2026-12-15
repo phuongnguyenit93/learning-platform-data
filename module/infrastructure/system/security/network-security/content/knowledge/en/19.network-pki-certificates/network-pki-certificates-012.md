@@ -1,30 +1,30 @@
-# Kiểm kê certificate và phát hiện certificate sắp hết hạn
+# Certificate Inventory and Expiring Certificate Detection
 
-Một dịch vụ có thể chạy ổn định trong nhiều tháng rồi bất ngờ ngừng phục vụ HTTPS, VPN hoặc xác thực Wi-Fi chỉ vì **certificate (chứng chỉ số) hết hạn**. Mức độ ảnh hưởng có thể vượt ra ngoài một website: API đối tác từ chối kết nối, VPN gateway không xác thực được, thiết bị không vào được mạng 802.1X, hoặc microservice thất bại khi thiết lập mutual TLS (mTLS). Khó khăn lớn nhất thường không phải cách đọc ngày hết hạn, mà là **biết mọi certificate đang tồn tại ở đâu, cái nào thực sự đang được sử dụng, ai chịu trách nhiệm và thay thế nó thế nào trước khi gây gián đoạn**.
+A service can run reliably for months and suddenly stop serving HTTPS, VPN, or Wi-Fi authentication simply because a **digital certificate expired**. Impact extends well beyond a single website: partner APIs fail, VPN gateways stop authenticating, devices drop off 802.1X networks, or microservices break mutual TLS (mTLS). Often the hardest problem is not reading an expiration date, but **knowing where every certificate lives, which ones are actively served, who owns them, and replacing them before outages occur**.
 
-**Kiểm kê certificate** là quá trình ghi nhận, đối chiếu và duy trì thông tin vòng đời của chứng chỉ: danh tính, mục đích, chủ sở hữu, điểm triển khai, quan hệ CA, thời hạn, trạng thái và kế hoạch gia hạn. **Phát hiện certificate sắp hết hạn** là xây dựng cơ chế quan sát và cảnh báo có đủ thời gian hành động, sau đó xác minh rằng **chứng chỉ mới đã thực sự phục vụ ở mọi điểm kết thúc kết nối**, không chỉ đã được cấp phát trong hệ thống PKI.
+**Certificate inventory** is the process of recording, reconciling, and maintaining certificate lifecycle metadata: identity, purpose, owner, deployment locations, CA relationships, validity, status, and renewal plans. **Expiring certificate detection** builds actionable observability and early warnings, followed by verifying that **the new certificate is actively served at every termination point**—not merely issued inside the PKI.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, quản trị certificate liên kết trực tiếp với TLS, VPN, firewall, NAC/802.1X, IDS/IPS, bảo vệ DNS, Wi-Fi, phân đoạn mạng và cloud. Bài này tập trung vào **quan sát, vận hành phòng thủ, tự động hóa có kiểm soát và phản ứng sự cố**. Không yêu cầu truy cập private key của hệ thống thật hoặc thực hiện quét mạng ngoài phạm vi được cấp phép.
+In the **SECURITY_NETWORK_SECURITY** module, certificate governance links directly to TLS, VPNs, firewalls, NAC/802.1X, IDS/IPS, DNS security, Wi-Fi, network segmentation, and cloud. This lesson focuses on **observability, defensive operations, controlled automation, and incident response**. It requires no access to real system private keys or unauthorized network scanning.
 
-> **Nguyên tắc cốt lõi:** Certificate còn hạn trên CA/secret store **không chứng minh** dịch vụ đang dùng certificate ấy; một HTTPS probe PASS từ một địa điểm **không chứng minh** mọi node, hostname, client và đường dự phòng đều PASS.
+> **Core principle:** an unexpired certificate in the CA or secret store **does not prove** the service is serving it; a passing HTTPS probe from one vantage point **does not prove** all nodes, hostnames, clients, and standby paths pass.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **certificate inventory**, **asset inventory**, **certificate discovery** và **certificate lifecycle management**.
-2. Đọc đúng những trường X.509 liên quan như **Subject, Subject Alternative Name (SAN), Issuer, Serial, Not Before, Not After, fingerprint và Extended Key Usage**.
-3. Phân biệt **leaf certificate, intermediate CA, root/trust anchor, server certificate, client certificate** và các trường hợp certificate không dùng cho TLS.
-4. Xác định nguồn kiểm kê từ **CA/PKI, load balancer, CDN, reverse proxy, API gateway, VPN, RADIUS/NAC, endpoint, Kubernetes và cloud certificate manager**.
-5. Thiết kế **schema kiểm kê, quan hệ certificate–service–endpoint–owner và cơ chế đối soát desired state với observed state**.
-6. Tính thời gian còn hiệu lực, phân loại rủi ro, cấu hình **cảnh báo nhiều cấp với owner/escalation** và tránh báo động trùng.
-7. Sử dụng các công cụ **OpenSSL, PowerShell, keytool** theo hướng chỉ đọc để thu thập metadata được phép.
-8. Thiết kế **quy trình gia hạn, triển khai, kiểm chứng, thu hồi và rollback** mà không làm lộ private key.
-9. Điều tra những tình huống **gia hạn thành công nhưng dịch vụ vẫn trình bày chứng chỉ cũ**, chứng chỉ hết hạn ở node dự phòng hoặc trust chain sai.
+1. Distinguish **certificate inventory**, **asset inventory**, **certificate discovery**, and **certificate lifecycle management**.
+2. Read key X.509 fields accurately: **Subject, Subject Alternative Name (SAN), Issuer, Serial, Not Before, Not After, fingerprint, and Extended Key Usage**.
+3. Distinguish **leaf certificates, intermediate CAs, roots/trust anchors, server certificates, client certificates**, and non-TLS certificates.
+4. Identify inventory sources across **CA/PKI, load balancers, CDNs, reverse proxies, API gateways, VPNs, RADIUS/NAC, endpoints, Kubernetes, and cloud certificate managers**.
+5. Design an **inventory schema, certificate–service–endpoint–owner relationships, and desired-vs.-observed state reconciliation**.
+6. Calculate remaining lifetime, classify risk, configure **multi-tier alerts with owners/escalation**, and avoid duplicate noise.
+7. Use **OpenSSL, PowerShell, and `keytool`** in read-only mode to collect authorized metadata.
+8. Design **renewal, deployment, verification, revocation, and rollback workflows** without exposing private keys.
+9. Investigate cases where **renewal succeeded yet endpoints still serve the old certificate**, standby nodes expire, or trust chains break.
 
-## 2. Certificate giải quyết vấn đề gì trong mạng?
+## 2. What Problem Do Certificates Solve in Networks?
 
-Một certificate X.509 chứa **khóa công khai, danh tính hoặc các thuộc tính được chứng nhận, thời hạn, thuật toán/chữ ký và các extension**, được ký bởi một CA hoặc có dạng phù hợp với mô hình tin cậy đang sử dụng. Client dựa vào **chuỗi tin cậy và chính sách xác minh** để quyết định có tin khóa công khai đó cho một mục đích nhất định hay không.
+An X.509 certificate holds a **public key, certified identity or attributes, validity dates, algorithms/signatures, and extensions**, signed by a CA or conforming to the active trust model. Clients rely on **trust chains and validation policies** to decide whether to trust that public key for a specific purpose.
 
 ~~~text
          PKI / CA hierarchy
@@ -44,32 +44,32 @@ Một certificate X.509 chứa **khóa công khai, danh tính hoặc các thuộ
          Policy + authorization
 ~~~
 
-**Certificate không tự cấp quyền nghiệp vụ.** Một client mTLS có chứng chỉ hợp lệ có thể vẫn bị từ chối một API nếu không có authorization. Tương tự, một HTTPS server có certificate hợp lệ vẫn có thể chạy dịch vụ bị lỗi hoặc bị firewall từ chối.
+**Certificates do not grant business privileges.** An mTLS client with a valid certificate can still be denied an API if it lacks authorization. Likewise, an HTTPS server with a valid certificate may still fail at the app or firewall layer.
 
-### Những loại certificate trong phạm vi kiểm kê
+### Certificate Types in Inventory Scope
 
-| Loại | Ví dụ nơi dùng | Cần kiểm kê điều gì? |
+| Type | Usage Examples | What to Inventory? |
 |---|---|---|
-| **TLS server leaf** | Website, API, proxy, database, VPN portal | SAN, issuer, expiry, điểm kết thúc TLS, trust policy |
-| **TLS client leaf** | mTLS API client, service mesh, máy/ứng dụng được quản lý | Định danh client, phạm vi cấp, nơi cài, chủ sở hữu, rotation |
-| **802.1X/EAP-TLS** | Laptop, thiết bị Wi-Fi, RADIUS authentication server | Certificate client và server, CA trust, onboarding/offboarding |
-| **VPN peer/gateway** | IPsec/IKEv2 hoặc cổng VPN dùng certificate | Peer identity, chain, expiry, rollover và fallback |
-| **Intermediate CA** | Issuing CA doanh nghiệp, cấp leaf | Hiệu lực, khả năng phát hành, path building, các CA phụ thuộc |
-| **Root/trust anchor** | Enterprise trust store, thiết bị, runtime | Phân phối trust, vòng đời, thay thế có kiểm soát |
-| **Các loại X.509 khác** | S/MIME, code signing, ký thiết bị/hệ thống | Chính sách riêng; không gộp tất cả vào TLS server testing |
+| **TLS server leaf** | Websites, APIs, proxies, databases, VPN portals | SAN, issuer, expiry, TLS termination points, trust policy |
+| **TLS client leaf** | mTLS API clients, service meshes, managed machines/apps | Client identity, issuance scope, install location, owner, rotation |
+| **802.1X/EAP-TLS** | Laptops, Wi-Fi devices, RADIUS auth servers | Client and server certs, CA trust, onboarding/offboarding |
+| **VPN peer/gateway** | IPsec/IKEv2 or certificate-based VPN portals | Peer identity, chain, expiry, rollover, fallback |
+| **Intermediate CA** | Enterprise issuing CAs signing leaves | Validity, issuance capability, path building, dependent CAs |
+| **Root/trust anchor** | Enterprise trust stores, devices, runtimes | Trust rollout, lifecycle, controlled replacement |
+| **Other X.509 types** | S/MIME, code signing, device/system signing | Separate policies; do not lump into TLS server testing |
 
-**SSH host keys, API tokens, OAuth access tokens và mật khẩu không mặc nhiên là X.509 certificates**. Chúng cũng cần quản trị vòng đời nhưng phải đưa vào **inventory/secret-management riêng hoặc mô hình chung có loại đối tượng rõ ràng**, tránh áp một phép kiểm tra Not After cho mọi bí mật.
+**SSH host keys, API tokens, OAuth access tokens, and passwords are not X.509 certificates by default.** They also need lifecycle management, yet belong in **separate secret inventories or typed object models** rather than applying X.509 `Not After` checks indiscriminately.
 
-## 3. Bốn lớp dữ liệu: issued, stored, deployed và observed
+## 3. Four Data Layers: Issued, Stored, Deployed, and Observed
 
-Một hệ thống PKI có thể phát hành certificate nhưng chứng chỉ ấy chưa bao giờ được gắn lên dịch vụ. Ngược lại, một ứng dụng có thể đang sử dụng certificate không được ghi trong kho trung tâm.
+A PKI can issue a certificate that never reaches a service. Conversely, an app may serve a certificate absent from the central store.
 
-| Trạng thái cần quan sát | Ví dụ nguồn | Câu hỏi được trả lời |
+| State to Observe | Source Examples | Question Answered |
 |---|---|---|
-| **Issued** – đã phát hành | CA database, ACME records, PKI portal | CA đã cấp certificate nào, khi nào, cho chủ thể nào? |
-| **Stored** – đã lưu trữ | Secret manager, certificate store, keystore, vault | Certificate nào có mặt ở kho hoặc thiết bị? |
-| **Deployed** – đã gắn cấu hình | IaC, ingress TLS secret reference, LB listener, gateway policy | Dịch vụ được cấu hình dùng certificate nào? |
-| **Observed/served** – đang được trình bày | TLS handshake ở endpoint, synthetic probe, gateway telemetry | Client thật được trình bày certificate nào trên đường kết nối này? |
+| **Issued** | CA database, ACME records, PKI portal | Which cert did the CA issue, when, and for whom? |
+| **Stored** | Secret managers, certificate stores, keystores, vaults | Which cert resides in a store or on a host? |
+| **Deployed** | IaC, ingress TLS Secret refs, LB listeners, gateway policies | Which cert is the service configured to use? |
+| **Observed/served** | Endpoint TLS handshakes, synthetic probes, gateway telemetry | Which cert do real clients actually receive on this path? |
 
 ~~~text
     [PKI / CA issued certificates]
@@ -92,50 +92,50 @@ Một hệ thống PKI có thể phát hành certificate nhưng chứng chỉ �
                [Service + Owner]
 ~~~
 
-**Khoảng trống quan trọng nhất:** CA báo đã cấp chứng chỉ mới, nhưng **node đang phục vụ hoặc đường dự phòng vẫn trình bày certificate cũ**. Vì vậy chỉ đếm chứng chỉ trong kho hoặc chỉ xem ngày ở CA là chưa đủ để bảo vệ availability.
+**The biggest operational blind spot:** CA reports a new cert issued, yet **serving nodes or standby paths still present the old certificate**. Counting certs in a store or checking CA timestamps alone cannot protect availability.
 
-### Certificate không có nghĩa là một endpoint
+### One Certificate Does Not Mean One Endpoint
 
-- Một wildcard/multi-SAN certificate có thể phục vụ **nhiều hostname**.
-- Một hostname có thể đi tới **nhiều địa chỉ IP, POP/CDN edge, load balancer và origin**.
-- Một gateway có thể có **nhiều certificate được chọn theo SNI/ALPN hoặc chính sách**.
-- Một service có thể dùng **server certificate và client certificate** ở các luồng khác nhau.
-- Một file keystore có thể chứa nhiều alias; chỉ một alias được app chọn.
+- One wildcard/multi-SAN certificate can serve **many hostnames**.
+- One hostname can route across **multiple IPs, CDN POPs, load balancers, and origins**.
+- One gateway can host **multiple certificates chosen by SNI/ALPN or policy**.
+- One service can hold **both server and client certificates** for different flows.
+- One keystore file can contain multiple aliases while the app selects only one.
 
-Mô hình inventory phải hỗ trợ quan hệ **nhiều–nhiều** và giữ lịch sử theo thời gian.
+Your inventory schema must support **many-to-many** relationships with historical tracking.
 
-## 4. Những trường X.509 cần đọc chính xác
+## 4. X.509 Fields to Read Accurately
 
-| Trường | Ý nghĩa | Lưu ý khi làm inventory |
+| Field | Meaning | Inventory Notes |
 |---|---|---|
-| **Subject** | Danh tính/thuộc tính chủ thể theo định dạng của chứng chỉ | Không coi CN đủ để xác minh hostname HTTPS hiện đại |
-| **SAN** | Tập DNS name, IP hoặc các định danh khác được chứng nhận | Có thể có nhiều tên; wildcard có quy tắc khớp giới hạn |
-| **Issuer** | CA ký chứng chỉ theo tên hiển thị | Tên Issuer không đủ để định danh khóa CA duy nhất |
-| **Serial number** | Giá trị CA dùng để phân biệt chứng chỉ do mình phát hành | Kết hợp với issuer/CA identity khi định danh |
-| **Not Before** | Thời điểm bắt đầu khoảng hiệu lực | Certificate mới có thể chưa có hiệu lực ở thời gian thử |
-| **Not After** | Ranh giới kết thúc khoảng hiệu lực | Đây là mốc trọng tâm để cảnh báo hết hạn |
-| **Public key / algorithm** | Khóa công khai và thuật toán | Không cần hoặc không được thu private key để đọc trường này |
-| **Signature algorithm** | Cách issuer ký certificate | Đối chiếu security baseline, không suy chỉ từ tên CA |
-| **Key Usage / EKU** | Mục đích sử dụng được phép trong ngữ cảnh xác minh | ServerAuth và ClientAuth không thay thế authorization ứng dụng |
-| **Basic Constraints / CA** | Certificate có được xem là CA và giới hạn path hay không | Rất quan trọng khi kiểm kê intermediate/root |
-| **SKI/AKI** | Hỗ trợ liên hệ khóa chủ thể và issuer | Có ích khi nhiều CA cùng tên hoặc có cross-sign |
-| **Fingerprint** | Hash của toàn bộ certificate dạng DER | Dùng để so sánh bản certificate; không phải ID của service |
+| **Subject** | Subject identity/attributes per cert format | CN alone is insufficient for modern HTTPS hostname validation |
+| **SAN** | Certified DNS names, IPs, or other identities | May list many names; wildcards have strict matching limits |
+| **Issuer** | Issuing CA display name | Issuer name alone does not uniquely identify a CA key |
+| **Serial number** | CA-assigned value distinguishing its issued certs | Combine with issuer/CA identity to identify uniquely |
+| **Not Before** | Start of validity window | New certs may not yet be effective during tests |
+| **Not After** | End of validity window | Primary anchor for expiration alerting |
+| **Public key / algorithm** | Public key and algorithm | Private key is never needed or allowed to read this |
+| **Signature algorithm** | How issuer signed the certificate | Check against security baselines, not just CA name |
+| **Key Usage / EKU** | Permitted usages in validation contexts | `serverAuth`/`clientAuth` never replace app authorization |
+| **Basic Constraints / CA** | Whether cert acts as CA and path limits | Critical when inventorying intermediates/roots |
+| **SKI/AKI** | Links subject and issuer keys | Essential when CAs share names or cross-sign |
+| **Fingerprint** | Hash of the full DER-encoded certificate | Uniquely identifies cert bytes; not a service ID |
 
-### Fingerprint, serial và alias khác nhau
+### Fingerprint, Serial, and Alias Differ
 
-**SHA-256 fingerprint** định danh chính xác **nội dung của một certificate**. Khi tái phát hành certificate mới, fingerprint thay đổi dù Subject và SAN vẫn giống. **Serial number** chỉ có ý nghĩa kết hợp với CA phát hành. **Alias của keystore** là tên cục bộ do ứng dụng/quản trị viên gán và không nhất thiết giống SAN.
+A **SHA-256 fingerprint** uniquely identifies **exact certificate content**. Reissuing a certificate changes the fingerprint even if Subject and SAN remain unchanged. A **serial number** is meaningful only alongside its issuing CA. A **keystore alias** is a local label chosen by admins/apps and need not match SANs.
 
-Trong inventory, nên lưu **fingerprint + issuer/serial + SAN + deployment binding** để phân biệt bản cũ/bản mới và xác minh node nào đang sử dụng chúng.
+Store **fingerprint + issuer/serial + SAN + deployment binding** to separate old vs. new certs and pinpoint which node serves which.
 
-### Không dùng một trường để kết luận trust
+### Never Judge Trust from One Field
 
-Certificate có ngày hợp lệ nhưng vẫn có thể thất bại vì **SAN không khớp, trust store thiếu CA, chain không xây được, EKU không phù hợp, trạng thái thu hồi hoặc thuật toán bị client từ chối**. Kiểm tra hạn dùng là một lớp trong chương trình quản lý PKI, không phải bài kiểm tra bảo mật TLS toàn diện.
+An unexpired certificate can still fail due to **SAN mismatch, missing CA in trust store, broken chain, wrong EKU, revocation, or rejected algorithms**. Expiry tracking is one pillar of PKI governance, not a complete TLS security check.
 
-## 5. Not Before, Not After, múi giờ và cách tính thời hạn
+## 5. Not Before, Not After, Timezones, and Remaining Lifetime
 
-Khoảng hiệu lực X.509 được xác định bằng **Not Before và Not After** theo quy tắc xác minh của client. Khi giám sát, hãy chuẩn hóa thời điểm về **UTC** để tính toán và lưu kết quả, rồi hiển thị bằng múi giờ người vận hành nếu cần.
+X.509 validity boundaries use **Not Before and Not After** per client validation rules. Normalize timestamps to **UTC** for calculations and storage, converting to operator local timezones only for UI display.
 
-### Ví dụ tính toán giả định
+### Hypothetical Calculation Example
 
 ~~~text
 Not Before (UTC):    2026-07-01 00:00:00Z
@@ -143,65 +143,65 @@ Not After  (UTC):    2026-12-31 23:59:59Z
 Observed at (UTC):   2026-12-17 00:00:00Z
 
 Remaining = NotAfter - ObservedAt
-          = 15 ngày trừ 1 giây
-          (đây là thời gian còn lại, không phải ngày lịch làm tròn)
+          = 15 days minus 1 second
+          (exact remaining duration, not rounded calendar days)
 ~~~
 
-Đối với cảnh báo:
+Alerting classifications:
 
-- **EXPIRED:** thời điểm quan sát đã qua mốc Not After theo quy tắc hiệu lực.
-- **NOT_YET_VALID:** hiện tại sớm hơn Not Before.
-- **EXPIRING_SOON:** còn trong cửa sổ cảnh báo được xác định **theo rủi ro và lead time**, không phải chuẩn chung bắt buộc cho mọi dịch vụ.
-- **VALID_FOR_NOW:** certificate còn trong khoảng thời gian hợp lệ, nhưng chưa thể suy trust/identity PASS.
-- **UNKNOWN:** chưa lấy được metadata đáng tin cậy hoặc phép đo thất bại.
+- **`EXPIRED`:** observed time passed `Not After` per validity rules.
+- **`NOT_YET_VALID`:** current time precedes `Not Before`.
+- **`EXPIRING_SOON`:** falls inside the alert window defined **by risk and lead time**, not one rigid universal standard.
+- **`VALID_FOR_NOW`:** within validity window, though not implying trust/identity PASS.
+- **`UNKNOWN`:** unable to collect trustworthy metadata or probes failed.
 
-**Không làm tròn số ngày theo cách che mất vài giờ cuối.** Một certificate hết hạn lúc nửa đêm UTC có thể được đội vận hành ở Việt Nam nhìn thấy vào buổi sáng theo giờ địa phương. Nếu so sánh chuỗi ngày hiển thị mà không xử lý timezone, alert có thể quá muộn.
+**Never round days in a way that hides the final hours.** A certificate expiring at UTC midnight hits teams in Vietnam (UTC+7) in the morning. Comparing display date strings without timezone awareness delays alerts dangerously.
 
-### Ba nguồn sai lệch thời gian
+### Three Sources of Time Skew
 
-1. **Đồng hồ trên hệ thống giám sát sai:** tạo báo động sớm hoặc bỏ sót.
-2. **Đồng hồ client/server sai:** certificate có thể bị coi là chưa hiệu lực hoặc hết hạn dù máy khác vẫn kết nối được.
-3. **Giờ ghi log không nhất quán:** gây khó liên kết sự kiện deploy, renewal và handshake failure.
+1. **Wrong monitoring clock:** causes premature or missed alerts.
+2. **Wrong client/server clock:** triggers false not-yet-valid or expired rejections while other machines work.
+3. **Inconsistent log timestamps:** complicates correlating deploy, renewal, and handshake failure events.
 
-Giữ thời gian từ nguồn tin cậy, ghi **timestamp kèm timezone**, và trong incident nhớ xem cả clock skew.
+Sync clocks from trusted NTP sources, log **timestamps with timezones**, and check clock skew during incidents.
 
-## 6. Xây bản đồ nơi certificate có thể nằm
+## 6. Mapping Where Certificates Can Live
 
-Kiểm kê bắt đầu từ **điểm sử dụng và hệ thống cấp phát**, không phải từ danh sách file PEM tìm thấy trên một máy.
+Start inventory from **usage points and issuance systems**, not from PEM files found on a single host.
 
-| Khu vực | Ví dụ certificate | Nguồn inventory/telemetry |
+| Area | Certificate Examples | Inventory/Telemetry Source |
 |---|---|---|
-| **Public edge** | CDN, WAF, reverse proxy, public LB | Provider/API, listener configuration, SNI live probe |
-| **Origin/private app** | API gateway, web server, service TLS | IaC, app config, secret store, internal probe |
-| **Mạng nội bộ** | VPN, RADIUS/EAP-TLS, thiết bị quản trị, Wi-Fi controller | Device inventory, controller, PKI, endpoint management |
-| **Cloud** | Managed certificate, listener, private endpoint, workload secret | Cloud certificate manager, API audit, load balancer config |
-| **Kubernetes/containers** | Ingress TLS Secret, cert-manager Certificate, mesh workloads | Cluster API được cấp quyền, controller events, live service probe |
-| **Runtime/OS** | Windows Cert Store, Java keystore, PKCS#12, service trust bundle | MDM/EDR, keytool, OS inventory, app owner |
-| **Database/messaging** | Database TLS, message broker, MQTT, queue gateway | Service config, certificate file metadata, authenticated probe |
-| **Internal CA** | Intermediate, issuing CA, subordinate CA | CA database, HSM/PKI inventory, trust-store distribution |
-| **Khách hàng/đối tác** | Client mTLS cho API, certificate của peer hợp đồng | API management, partner register và owner của contract |
-| **DR/backup** | Standby ingress, failover gateway, region dự phòng | Backup IaC, offline manifest, thử failover được duyệt |
+| **Public edge** | CDN, WAF, reverse proxy, public LB | Provider/API, listener configs, SNI live probes |
+| **Origin/private app** | API gateway, web server, service TLS | IaC, app config, secret stores, internal probes |
+| **Internal network** | VPN, RADIUS/EAP-TLS, management gear, Wi-Fi controllers | Device inventory, controllers, PKI, endpoint management |
+| **Cloud** | Managed certs, listeners, private endpoints, workload secrets | Cloud cert managers, API audits, LB configs |
+| **Kubernetes/containers** | Ingress TLS Secrets, `cert-manager` Certificates, mesh workloads | Authorized cluster APIs, controller events, live service probes |
+| **Runtime/OS** | Windows Cert Store, Java keystores, PKCS#12, trust bundles | MDM/EDR, `keytool`, OS inventory, app owners |
+| **Database/messaging** | Database TLS, message brokers, MQTT, queue gateways | Service configs, cert file metadata, authenticated probes |
+| **Internal CA** | Intermediates, issuing CAs, subordinate CAs | CA database, HSM/PKI inventory, trust-store rollout |
+| **Customers/partners** | API mTLS clients, contracted peer certs | API management, partner registries, contract owners |
+| **DR/backup** | Standby ingresses, failover gateways, backup regions | Backup IaC, offline manifests, approved failover drills |
 
-**Không mở rộng quét toàn Internet** để tìm tài sản chỉ vì các tên miền giống tên công ty. Phát hiện phải dựa trên **asset inventory, quyền kiểm tra và nguồn dữ liệu đã được phê duyệt**. Scan một mạng lớn hoặc nhiều TLS variants có thể tạo tải/cảnh báo, cần quy trình riêng.
+**Never run broad Internet scans** hunting assets merely because domains resemble your company name. Discovery must rely on **asset inventories, authorized probes, and approved data sources**. High-volume scans or probing multiple TLS variants can trigger alerts or load and require explicit authorization.
 
-### Chứng chỉ “ẩn” trong tài sản khó thấy
+### “Hidden” Certificates in Easy-to-Miss Places
 
-- Chứng chỉ **client** trên laptop, thiết bị mạng, IoT hoặc service account.
-- Intermediate CA nằm trong **chain bundle** nhưng không xuất hiện như leaf trên endpoint.
-- Keystore Java chứa nhiều alias, nhưng app cấu hình một alias cụ thể.
-- TLS trên cổng không mặc định như **8443, 9443** hoặc cổng database.
-- Thiết bị ở chi nhánh lâu ngày không cập nhật, dùng CA/certificate đã cũ.
-- Các kết nối chỉ xuất hiện lúc **DR, blue/green deploy hoặc failover**.
+- **Client** certificates on laptops, network devices, IoT, or service accounts.
+- Intermediate CAs inside **chain bundles** that do not appear as endpoint leaves.
+- Java keystores containing multiple aliases where the app reads a specific alias.
+- TLS on non-default ports such as **8443, 9443**, or database ports.
+- Long-offline branch devices holding stale CAs/certificates.
+- Connections active only during **DR, blue/green deploys, or failover**.
 
-Vì thế inventory tốt phải có nguồn từ **chủ ứng dụng, cấu hình và vận hành**, không chỉ scanner ở edge.
+Sound inventory integrates **app owners, configurations, and operations**, not just edge scanners.
 
-## 7. Discovery theo hướng ít tác động và có kiểm chứng
+## 7. Low-Impact Discovery and Verification
 
-Có ba cách thu thập bổ trợ:
+Combine three complementary collection methods:
 
-1. **API/inventory-based:** đọc certificate đã phát hành, cấu hình listener, secret reference, CA record và asset register.
-2. **Host/container-based:** trên máy được quản lý, đọc metadata trong certificate store/keystore được phép, không xuất private key.
-3. **Connection-based:** kết nối TLS hợp lệ tới hostname/port cụ thể để quan sát certificate mà server thực sự trình bày.
+1. **API/inventory-based:** pull issued certificates, listener configs, secret references, CA records, and asset registries.
+2. **Host/container-based:** on managed hosts, read authorized certificate store/keystore metadata without exporting private keys.
+3. **Connection-based:** initiate legitimate TLS connections to target hostnames/ports to observe the actually presented certificate.
 
 ~~~text
   CA/PKI issued list ----+
@@ -217,39 +217,39 @@ Có ba cách thu thập bổ trợ:
                                            Drift / expiry alert
 ~~~
 
-### Tại sao active probe dễ bỏ sót?
+### Why Active Probes Miss Things
 
-- Load balancer có **nhiều backend hoặc node**: một probe chỉ đến một node.
-- CDN có **nhiều POP**: nơi thử có thể chưa thấy cert cũ ở nơi khác.
-- Một IP phục vụ **nhiều hostname theo SNI**: kết nối thiếu SNI có thể trả certificate mặc định.
-- Dịch vụ chỉ reachable qua **VPN, private DNS, IPv6 hoặc mạng quản trị**.
-- Endpoint yêu cầu **mTLS**: probe không có client certificate có thể thất bại trước khi thu đủ bằng chứng.
-- Một số giao thức dùng **STARTTLS** hoặc quy trình bắt tay riêng, không thể kiểm tra bằng HTTPS handshake mặc định.
+- Load balancers sit in front of **multiple backends/nodes**: one probe hits only one node.
+- CDNs operate **many POPs**: a clean test locally misses a stale POP elsewhere.
+- One IP serves **multiple SNI hostnames**: probing without SNI returns a default certificate.
+- Services reachable only over **VPN, private DNS, IPv6, or management networks**.
+- Endpoints enforcing **mTLS**: uncertified probes fail before completing observation.
+- Protocols using **STARTTLS** or custom handshakes invisible to plain HTTPS probes.
 
-**Probe failure không tự đồng nghĩa certificate hết hạn.** Có thể do route, DNS, ACL, mTLS, proxy, application downtime hoặc lỗi công cụ. Ghi trạng thái **UNKNOWN/INCONCLUSIVE** và đối chiếu nhiều nguồn.
+**Probe failure does not mean the certificate expired.** Routing, DNS, ACLs, mTLS, proxies, app downtime, or tool errors can fail probes. Log **`UNKNOWN`/`INCONCLUSIVE`** and corroborate across sources.
 
-### Khi nào không nên probe trực tiếp?
+### When to Avoid Direct Probing
 
-Khi thiết bị nhạy cảm, nhiều phiên TLS gây tải, endpoint không có quyền thử, cổng dùng giao thức riêng hoặc certificate chỉ được phép đọc qua một hệ thống quản lý. Khi đó ưu tiên **API/telemetry và owner confirmation**, rồi thiết kế probe có phê duyệt nếu thật sự cần.
+Skip direct probes on fragile devices, rate-sensitive endpoints, unauthorized ports, custom protocols, or systems allowing reads only via a management plane. Prefer **API/telemetry and owner confirmation**, adding approved probes only if truly needed.
 
-## 8. Schema kiểm kê: từ “file cert” đến “dịch vụ có chủ”
+## 8. Inventory Schema: From “Cert File” to “Owned Service”
 
-Nên thiết kế **một bản ghi certificate** và **nhiều bản ghi nơi triển khai/điểm quan sát**, thay vì đặt tất cả vào một cột tên máy.
+Maintain **one certificate record** linked to **many deployment/observation records**, rather than stuffing everything into one hostname column.
 
-| Nhóm | Trường đề xuất | Ý nghĩa |
+| Group | Suggested Fields | Meaning |
 |---|---|---|
-| **Certificate identity** | Fingerprint SHA-256, serial, issuer identifier | Phân biệt các phiên bản chứng chỉ |
-| **Certificate metadata** | Subject, SAN, NotBefore, NotAfter, EKU, algorithm | Xác định mục đích và hạn |
-| **PKI source** | CA, trust domain, issuance request/order, source system | Tìm lịch phát hành, gia hạn |
-| **Service binding** | Service ID, owner, environment, criticality | Gắn trách nhiệm và tác động |
-| **Deployment binding** | Endpoint, SNI, port, protocol, LB listener, secret ID, namespace | Biết nơi certificate được dùng |
-| **Observation** | Served fingerprint, observed_at, source/region, verify outcome | Biết client thật nhận certificate nào |
-| **Renewal** | Manual/ACME/controller/CA API, lead time, last attempt, next action | Vận hành vòng đời |
-| **Incident/change** | Ticket, expiry alert, change window, rollback owner | Truy vết quyết định |
-| **Security** | Trust policy, revocation status nếu kiểm được, exception expiry | Không đánh đồng ngày còn hạn với an toàn |
-| **Lifecycle** | Active, standby, planned, replaced, revoked, archived | Tránh báo lỗi cho những certificate không còn sử dụng |
+| **Certificate identity** | SHA-256 fingerprint, serial, issuer identifier | Distinguishes cert versions |
+| **Certificate metadata** | Subject, SAN, `NotBefore`, `NotAfter`, EKU, algorithm | Defines purpose and validity |
+| **PKI source** | CA, trust domain, issuance request/order, source system | Traces issuance and renewal history |
+| **Service binding** | Service ID, owner, environment, criticality | Establishes accountability and impact |
+| **Deployment binding** | Endpoint, SNI, port, protocol, LB listener, secret ID, namespace | Tracks where the cert is configured |
+| **Observation** | Served fingerprint, `observed_at`, source/region, verify outcome | Confirms what clients actually receive |
+| **Renewal** | Manual/ACME/controller/CA API, lead time, last attempt, next action | Operationalizes lifecycle |
+| **Incident/change** | Ticket, expiry alert, change window, rollback owner | Audit trail for decisions |
+| **Security** | Trust policy, revocation status if checked, exception expiry | Prevents equating validity dates with security |
+| **Lifecycle** | Active, standby, planned, replaced, revoked, archived | Suppresses false alerts on retired certs |
 
-### Ví dụ một đối tượng kiểm kê (dữ liệu tổng hợp)
+### Example Inventory Object (Synthetic Data)
 
 ~~~yaml
 certificate:
@@ -284,62 +284,62 @@ renewal:
   next_action: "verify-all-edge-nodes"
 ~~~
 
-Đây **không phải schema tiêu chuẩn của một sản phẩm**; mọi tên miền và giá trị đều minh họa. Trong triển khai thực tế, tách bảng **certificate**, **deployment**, **endpoint**, **service** và **observation history** để hỗ trợ một certificate nhiều điểm triển khai hoặc một endpoint có nhiều certificate theo SNI.
+This is **not a product-standard schema**; all domains and values are illustrative. In production, normalize into separate **certificate**, **deployment**, **endpoint**, **service**, and **observation history** tables to model one cert across many deployments and one endpoint serving multiple SNI certs.
 
-### Quy tắc dữ liệu quan trọng
+### Critical Data Hygiene Rules
 
-- Mỗi service phải có **owner chính và escalation owner**, không để “team unknown” mãi.
-- Certificate **không còn phục vụ** nhưng vẫn nằm trong kho phải có trạng thái được xác minh, tránh tạo cảnh báo nhầm.
-- Certificate **đã thu hồi** không được coi an toàn chỉ vì NotAfter còn xa.
-- Nên phân biệt **cert inventory record** với **deployment record**; việc renew tạo fingerprint mới không đồng nghĩa tạo service mới.
-- Với secret manager, **không copy private key vào inventory**; chỉ lưu reference/metadata và quyền xem phù hợp.
+- Every service needs a **primary owner and escalation owner**—never leave “team unknown” unresolved.
+- Retired certificates still sitting in vaults must be marked verified-retired to prevent alert fatigue.
+- **Revoked** certificates must never look healthy just because `NotAfter` is distant.
+- Separate **cert inventory records** from **deployment records**; renewing a cert creates a new fingerprint, not a new service.
+- With secret managers, **never copy private keys into inventory**; store only references/metadata with scoped read controls.
 
-## 9. Phân loại certificate theo mức độ rủi ro và tác động
+## 9. Risk and Impact Classification
 
-Không phải mọi certificate sắp hết hạn có cùng mức ưu tiên. Một leaf trên website public đang có hàng triệu người sử dụng khác với certificate test đã bị thay thế, nhưng một **intermediate CA** phục vụ nhiều hệ thống nội bộ còn có thể tạo tác động lớn hơn leaf đơn lẻ.
+Not every expiring certificate carries identical urgency. A public website leaf serving millions differs from a retired staging cert, while an **intermediate CA** backing dozens of internal systems carries greater blast radius than a single leaf.
 
-| Yếu tố | Rủi ro tăng khi | Ví dụ |
+| Factor | Risk Increases When | Example |
 |---|---|---|
-| **Criticality** | Dịch vụ doanh thu, IAM, VPN, DNS, database, quản trị | Remote-access VPN không xác thực được |
-| **Blast radius** | Nhiều dịch vụ/tài sản phụ thuộc cùng cert/CA | Issuing CA phục vụ EAP-TLS và mTLS |
-| **Exposure** | Public, đối tác, nhiều region, thiết bị rải rác | CDN có nhiều hostname/POP |
-| **Renewal complexity** | Manual approval, CA ngoài, thiết bị khó cập nhật | Certificate ký tay trên network appliance |
-| **Lead time** | Thời gian cấp, triển khai, kiểm thử và rollback dài | Thiết bị cần maintenance window theo quý |
-| **Ownership clarity** | Không có owner, tài khoản cũ hoặc phụ thuộc vendor | Webhook đối tác không có người phụ trách |
-| **Observability** | Không có probe, log hoặc inventory chính xác | Certificate chỉ nằm ở DR site |
-| **Security posture** | Private key nghi bị lộ, CA trust thay đổi, chain sai | Cert chưa hết hạn nhưng phải thu hồi |
+| **Criticality** | Revenue, IAM, VPN, DNS, database, management | Remote-access VPN auth fails |
+| **Blast radius** | Many services/assets share cert/CA | Issuing CA serving EAP-TLS and mTLS |
+| **Exposure** | Public, partners, multi-region, distributed devices | CDN with many hostnames/POPs |
+| **Renewal complexity** | Manual approval, external CA, hard-to-update gear | Manually loaded network appliance cert |
+| **Lead time** | Long issue, deploy, test, rollback durations | Hardware needing quarterly maintenance windows |
+| **Ownership clarity** | No owner, stale accounts, vendor dependency | Partner webhook lacking clear owner |
+| **Observability** | No probes, logs, or accurate inventory | Certificate hidden in a DR site |
+| **Security posture** | Suspected private key leak, CA trust shift, broken chain | Unexpired cert needing urgent revocation |
 
-### Cần lưu cả thời gian xử lý, không chỉ ngày hết hạn
+### Track Remediation Time, Not Just Expiration Date
 
 ~~~text
 Time to expiry
      |
-     +-- Thời gian phát hiện + triage
-     +-- Thời gian phê duyệt/issue certificate mới
-     +-- Thời gian cập nhật secret/config và rollout
-     +-- Thời gian kiểm thử mọi endpoint/client
-     +-- Thời gian dự phòng cho lỗi + rollback
+     +-- Detection + triage time
+     +-- Approval/issuance time for new cert
+     +-- Secret/config update and rollout time
+     +-- Cross-endpoint/client testing time
+     +-- Error + rollback contingency time
 
-Alert lead time phải lớn hơn tổng công việc cần làm
-với mức dự phòng phù hợp mức quan trọng của dịch vụ.
+Alert lead time must exceed total required work
+plus buffer matched to service criticality.
 ~~~
 
-Một certificate còn 14 ngày có thể **khẩn cấp** nếu phải xin phê duyệt vendor trong 3 tuần; một certificate được tự động rotate an toàn mỗi ngày có thể cần alert theo **số lần renewal thất bại và thời gian còn lại**, không chỉ mốc cố định 30 ngày.
+14 days remaining is **critical** if vendor sign-off takes three weeks; a daily auto-rotated cert needs alerts on **consecutive renewal failures and remaining lifetime**, not a 30-day threshold.
 
-## 10. Thiết kế ngưỡng cảnh báo trước hạn
+## 10. Designing Pre-Expiry Alert Thresholds
 
-Các ngưỡng có thể bắt đầu bằng **45/30/14/7/1 ngày** hoặc chính sách tương đương, sau đó hiệu chỉnh theo **criticality, renewal lead time, tự động hóa và lịch bảo trì**. Đây là **ví dụ gợi ý**, không phải chuẩn bắt buộc.
+Thresholds can start at **45/30/14/7/1 days** or equivalent policy tiers, then tune by **criticality, renewal lead time, automation, and maintenance calendars**. These are **illustrative suggestions**, not rigid mandates.
 
-| Mức ví dụ | Khi nào tạo? | Hành động chính |
+| Example Tier | Trigger Condition | Primary Action |
 |---|---|---|
-| **Planning** | Còn không nhiều hơn 45 ngày, phù hợp hệ thống cần chuẩn bị | Tạo work item, xác nhận owner và phương án renew |
-| **Warning** | Còn không nhiều hơn 30 ngày | Xác nhận renewal job, chuẩn bị triển khai/compatibility test |
-| **High** | Còn không nhiều hơn 14 ngày | Escalate tới service owner/on-call, xác minh lịch thay |
-| **Critical** | Còn không nhiều hơn 7 ngày | Kích hoạt quy trình khẩn cấp, có người theo dõi tới khi verified |
-| **Immediate** | Còn không nhiều hơn 1 ngày hoặc đã expired | Incident/ưu tiên tối đa phù hợp ảnh hưởng, xác minh đường thực |
-| **Unknown health** | Không có phép quan sát mới hoặc endpoint probe liên tục lỗi | Điều tra khoảng trống telemetry; không gắn nhãn expired khi chưa có bằng chứng |
+| **Planning** | ≤ 45 days left, for systems needing prep | Open work item; confirm owner and renewal path |
+| **Warning** | ≤ 30 days left | Verify renewal job; prep deploy/compatibility tests |
+| **High** | ≤ 14 days left | Escalate to service owner/on-call; confirm swap schedule |
+| **Critical** | ≤ 7 days left | Trigger emergency workflow; track actively until verified |
+| **Immediate** | ≤ 1 day left or expired | High-severity incident per impact; verify live paths |
+| **Unknown health** | Missing fresh observation or failing probes | Investigate telemetry gap; never label expired without proof |
 
-### Một logic cảnh báo minh họa
+### Illustrative Alerting Logic
 
 ~~~text
 For each active deployment:
@@ -360,15 +360,15 @@ For each active deployment:
     all required deployment endpoints are verified.
 ~~~
 
-**Không đánh giá hạn cho mọi certificate trong kho như thể chúng đều active.** Cần xét trạng thái **deployed/observed**, mức tác động và ca thay thế đã được duyệt. Nhưng cũng **không bỏ qua intermediate/root**: những chứng chỉ CA/trust được dùng bởi nhiều hệ thống cần chiến lược và cảnh báo riêng.
+**Never evaluate every vault cert identically as if all were active.** Factor in **deployed/observed** status, impact, and approved replacements. Conversely, **never overlook intermediates/roots**: shared CA/trust certs warrant dedicated alerts and longer lead times.
 
-### Mốc hết hạn và độ chính xác
+### Expiration Boundary Precision
 
-Nên tính **remaining seconds** hoặc duration rồi quy về bucket cho dashboard. Không chỉ lưu số ngày dạng số nguyên làm tròn: trường hợp còn 23 giờ không nên hiện thành 1 ngày theo cách khiến người vận hành tưởng còn cả ngày làm việc.
+Compute **remaining seconds** or exact durations before grouping into dashboard buckets. Never store rounded integer days alone: 23 hours left must not display as “1 day” and trick operators into thinking a full workday remains.
 
-## 11. Alert có chất lượng: gắn certificate với người và hành động
+## 11. Actionable Alerts: Tying Certificates to Owners and Actions
 
-Một alert tốt tối thiểu phải có:
+A quality alert includes at minimum:
 
 ~~~text
 Alert type:          CERT_EXPIRING_SOON
@@ -387,20 +387,20 @@ Expected action:     [renew, deploy, test, acknowledge]
 Escalation:          [on-call/owner]
 ~~~
 
-### Giảm noise mà không che sự cố
+### Cutting Noise Without Hiding Incidents
 
-- **Deduplicate** theo certificate + service/deployment + severity window, không tạo hàng trăm ticket vì cùng một fingerprint xuất hiện ở nhiều endpoint.
-- Nhưng **không gộp mất coverage**: cần liệt kê những node/edge có certificate khác, cả khi cùng hostname.
-- Duy trì trạng thái acknowledgement, owner, next action và lần cập nhật cuối.
-- Escalate nếu owner không phản hồi hoặc **renewal job thất bại lặp lại**, không chỉ do đếm ngày.
-- Khi certificate đã được thay ở một node nhưng chưa thay ở node khác, giữ alert mở theo **deployment chưa đạt**.
-- Các ngoại lệ có thời hạn và người duyệt; không dùng “snooze vô thời hạn” để lờ chứng chỉ production.
+- **Deduplicate** by certificate + service/deployment + severity window, avoiding hundreds of tickets for one fingerprint across nodes.
+- **Never hide partial coverage**: list every node/edge still serving a different certificate even under the same hostname.
+- Track acknowledgement, owner, next action, and last update timestamp.
+- Escalate when owners do not respond or **renewal jobs fail repeatedly**, not just on countdown ticks.
+- When one node updated yet another did not, keep the alert open under **incomplete deployment**.
+- Exceptions require expiration dates and approvers; forbid indefinite snoozing on production certificates.
 
-**Điểm đo cần đủ mới.** Nếu probe cuối cùng cách đây 20 ngày, không được báo “certificate đang hoạt động còn 40 ngày” như một thông tin thời gian thực.
+**Keep measurements fresh.** If the last probe ran 20 days ago, never claim “actively served cert has 40 days left” as live truth.
 
-## 12. Renewal workflow: issue mới chưa phải là deploy thành công
+## 12. Renewal Workflow: Issuance Is Not Successful Deployment
 
-Một vòng đời certificate vận hành có kiểm soát:
+Controlled operational lifecycle:
 
 ~~~text
   [Inventory + Owner]
@@ -430,39 +430,39 @@ Một vòng đời certificate vận hành có kiểm soát:
   [Update inventory + close alert]
 ~~~
 
-**Tách trách nhiệm:** PKI/CA team có thể chịu trách nhiệm phát hành, nhưng application/platform owner chịu trách nhiệm deployment, gateway owner chịu trách nhiệm listener, và SOC/operations cần kết quả kiểm chứng từ điểm quan sát thực.
+**Separation of responsibilities:** the PKI/CA team handles issuance, application/platform owners handle deployment, gateway owners manage listeners, and SOC/operations verifies live observations.
 
-### Gia hạn thủ công, tự động và managed certificates
+### Manual, Automated, and Managed Certificates
 
-| Phương án | Ưu điểm | Rủi ro cần quản lý |
+| Approach | Advantages | Risks to Manage |
 |---|---|---|
-| **Manual issuance/renewal** | Linh hoạt với thiết bị cũ và PKI đặc thù | Dễ quên, phụ thuộc cá nhân, cần nhiều bước có lỗi |
-| **ACME/automation** | Có thể tự cấp/gia hạn với điều kiện kiểm soát domain | Challenge, DNS, permission, quota, propagation, deploy hook có thể lỗi |
-| **Cloud managed certificate** | Nhà cung cấp hỗ trợ cấp/phân phối theo dịch vụ | Không phải mọi loại cert/domain/CA và origin đều tự được quản lý |
-| **Internal CA autoenrollment** | Phù hợp nhiều endpoint domain-managed/MDM | Phụ thuộc CA availability, policy, trust distribution |
-| **Service mesh/workload identity** | Certificate thường ngắn hạn và luân chuyển theo controller | Controller/identity/clock failure gây ảnh hưởng nhiều service |
+| **Manual issuance/renewal** | Flexible for legacy gear and bespoke PKIs | Easy to forget, person-dependent, error-prone |
+| **ACME/automation** | Auto-issues/renews with domain checks | Challenge, DNS, permission, quota, propagation, deploy-hook failures |
+| **Cloud managed certificate** | Provider handles issuance/distribution | Does not automatically cover every cert/domain/CA or origin |
+| **Internal CA autoenrollment** | Scales across domain-joined/MDM fleets | Depends on CA availability, policy, trust distribution |
+| **Service mesh/workload identity** | Short-lived certs rotated by controller | Controller/identity/clock bugs impact many services |
 
-**Không đồng nhất tự động renew với tự động deploy.** Một job hoàn tất tại CA nhưng gateway chưa reload hoặc app vẫn gắn secret cũ có thể tiếp tục phục vụ certificate sắp hết hạn.
+**Never equate auto-renewal with auto-deployment.** A job succeeding at the CA while the gateway fails to reload or apps keep mounting stale secrets still serves expiring certs.
 
-## 13. ACME, chứng minh quyền và nguồn sự cố gia hạn
+## 13. ACME, Authorization Proofs, and Renewal Failure Modes
 
-**Automated Certificate Management Environment (ACME)** hỗ trợ các quy trình tự động hóa certificate trong những triển khai tương thích. Tùy yêu cầu CA và ứng dụng, kiểm chứng quyền đối với tên có thể dùng những challenge phù hợp.
+**Automated Certificate Management Environment (ACME)** automates certificate lifecycles in compatible stacks. Depending on CA and app requirements, domain control uses matching challenges.
 
-| Challenge/khâu | Vấn đề cần quan sát |
+| Challenge/Stage | What to Monitor |
 |---|---|
-| **HTTP-01** | Domain HTTP được định tuyến và phục vụ challenge đúng; proxy/WAF/redirect hoặc DNS có thể ảnh hưởng |
-| **DNS-01** | Có quyền cập nhật record DNS tương ứng; kiểm tra propagation, split DNS và API permission |
-| **TLS-ALPN-01** | Cần endpoint và ALPN challenge đúng; load balancer/proxy có thể ảnh hưởng |
-| **CA rate limits/quota** | Retry vòng lặp có thể bị giới hạn, làm chậm phát hành |
-| **Certificate issuance** | SAN và issuer/policy đúng, không chỉ trạng thái job SUCCESS |
-| **Secret deployment** | File, secret version, listener và workload có reload được không? |
-| **Verification** | Mọi hostname/region/route cần phục vụ chứng chỉ mới hay chưa? |
+| **HTTP-01** | HTTP domain routes and serves challenge cleanly; watch proxies/WAFs/redirects/DNS |
+| **DNS-01** | Permissions to update TXT records; watch propagation, split DNS, API scopes |
+| **TLS-ALPN-01** | Proper endpoint and ALPN challenge handling; watch LBs/proxies |
+| **CA rate limits/quotas** | Retry loops hit throttling and delay issuance |
+| **Certificate issuance** | Verify SAN and issuer/policy, not just job `SUCCESS` |
+| **Secret deployment** | Confirm files, secret versions, listeners, and workloads reload |
+| **Verification** | Confirm all required hostnames/regions/routes serve the new cert |
 
-Không phải CA nào cũng hỗ trợ mọi challenge hay tất cả loại certificate. Khi sửa lỗi, cần dựa vào **provider, phiên bản ACME client, cấu hình DNS/HTTP và log của job**.
+Not all CAs support every challenge or certificate type. Diagnose using **provider docs, ACME client version, DNS/HTTP configs, and job logs**.
 
-### Giám sát cả pipeline
+### Monitor Every Pipeline State
 
-Nên tách các trạng thái:
+Separate states cleanly:
 
 ~~~text
 RENEWAL_REQUESTED
@@ -476,13 +476,13 @@ APPLICATION_VALIDATED
 RENEWAL_CLOSED
 ~~~
 
-Nếu tự động hóa dừng ở **CERTIFICATE_ISSUED**, cảnh báo hết hạn của endpoint **không được đóng**. Ngược lại, một renewal job từng lỗi có thể đã tự phục hồi; cần đối chiếu certificate thực tế đang được trình bày thay vì giữ kết luận “hệ thống lỗi” mãi.
+If automation stops at **`CERTIFICATE_ISSUED`**, keep endpoint expiry alerts **open**. Conversely, if a previously failed job later self-healed, compare against the live served certificate rather than staying stuck on stale failure flags.
 
-## 14. Kiểm tra metadata certificate bằng OpenSSL
+## 14. Inspecting Certificate Metadata with OpenSSL
 
-Trong một hệ thống được cấp quyền, **OpenSSL** có thể giúp đọc certificate X.509 public và quan sát một kết nối TLS cụ thể. Những lệnh này **không tạo certificate, không export private key và không thay đổi cấu hình server**. Cần ghi bản OpenSSL vì cú pháp/output có thể khác giữa các phiên bản.
+In an authorized system, **OpenSSL** reads public X.509 metadata and probes specific TLS endpoints. These commands **create no certs, export no private keys, and change no server configs**. Note OpenSSL version, as syntax/output varies.
 
-### 14.1. Xem certificate public được cung cấp
+### 14.1. Inspecting a Public Certificate File
 
 ~~~bash
 openssl version
@@ -497,20 +497,20 @@ openssl x509 \
   -noout -ext subjectAltName
 ~~~
 
-**server-public-cert.pem** là file chứa certificate công khai được chủ tài sản cho phép kiểm tra, **không phải file private key**. Những thông tin cần ghi gồm fingerprint, issuer, SAN và hai mốc thời gian. Với chain gồm nhiều certificate, phải xác định **leaf hay intermediate** đang được đọc; không nhầm NotAfter của intermediate thành hạn của leaf.
+**`server-public-cert.pem`** holds an owner-authorized public certificate, **never a private key**. Record fingerprint, issuer, SAN, and both validity dates. For multi-cert chain files, distinguish **leaf vs. intermediate**—never mistake an intermediate's `NotAfter` for the leaf's expiry.
 
-### 14.2. Dùng -checkend để kiểm tra cửa sổ sắp hết hạn
+### 14.2. Checking Expiry Windows with `-checkend`
 
 ~~~bash
-# 2.592.000 giây = 30 ngày; ví dụ ngưỡng cần xác minh theo policy
+# 2,592,000 seconds = 30 days; adjust threshold per policy
 openssl x509 \
   -in server-public-cert.pem \
   -noout -checkend 2592000
 ~~~
 
-Ở các phiên bản OpenSSL hỗ trợ tùy chọn này, mã thoát **0** thường cho biết certificate **không hết hạn trong số giây được kiểm tra**, còn mã thoát **khác 0** cho biết certificate đã hết hạn hoặc sẽ hết hạn trong cửa sổ đó; lỗi đọc file cũng có thể tạo mã lỗi. Khi xây script thật, **phân biệt lỗi công cụ/file với kết quả kiểm tra hạn**, không quy mọi lệnh lỗi thành chứng chỉ hết hạn.
+On supporting OpenSSL versions, exit code **0** indicates the certificate **does not expire within the specified seconds**, while **non-zero** indicates expired or expiring within that window—though file-read errors also return non-zero. In automation scripts, **separate file/tool errors from expiry outcomes** rather than flagging broken paths as expired certs.
 
-### 14.3. Quan sát certificate mà một endpoint đang trình bày
+### 14.3. Observing What Certificate an Endpoint Serves
 
 ~~~bash
 openssl s_client \
@@ -521,19 +521,19 @@ openssl s_client \
   -showcerts
 ~~~
 
-**Phải thay api.example.test bằng endpoint thuộc phạm vi được phép**. Lệnh thiết lập một kết nối tới server và hiển thị certificate được trình bày trong handshake. Tham số **-servername** gửi SNI; **-verify_hostname** kiểm tra định danh DNS; **-verify_return_error** yêu cầu lỗi xác minh được phản ánh ở quá trình bắt tay thay vì đơn giản tiếp tục.
+**Replace `api.example.test` strictly with an authorized endpoint.** This establishes a TLS connection and prints presented certs. **`-servername`** sends SNI; **`-verify_hostname`** checks DNS identity; **`-verify_return_error`** ensures verification failures affect the return status.
 
-Khi thu bằng chứng:
+When capturing evidence:
 
-1. Ghi hostname, port, IP thực sự kết nối, SNI, nguồn mạng và timestamp.
-2. Xác định **leaf được trình bày** và các intermediate trong chain.
-3. Đối chiếu leaf fingerprint với certificate trong inventory/secret manager.
-4. Kiểm tra NotAfter, SAN và kết quả trust/hostname riêng biệt.
-5. Nếu endpoint có nhiều node/region, không suy một lần thử là đại diện toàn hệ thống.
+1. Record hostname, port, actual resolved IP, SNI, network vantage point, and timestamp.
+2. Identify the **presented leaf** and chain intermediates.
+3. Match the leaf fingerprint against inventory/secret manager.
+4. Track `NotAfter`, SAN, and trust/hostname results separately.
+5. For multi-node/multi-region endpoints, never generalize from a single probe.
 
-**-showcerts hiển thị những certificate peer gửi**, không phải bảo đảm bạn đã thu được chain hoàn chỉnh mà mọi client xây được. Trust store của máy test cũng có thể khác trust store của JVM, điện thoại hoặc thiết bị mạng đang phục vụ người dùng thật.
+**`-showcerts` displays certificates sent by the peer**, not proving every client can build a full valid chain. Your test box's trust store may differ from JVMs, mobile OSes, or network appliances used in production.
 
-### 14.4. Kiểm tra qua IP cụ thể nhưng giữ đúng SNI
+### 14.4. Probing a Specific IP While Preserving SNI
 
 ~~~bash
 openssl s_client \
@@ -543,37 +543,37 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-**192.0.2.20** là địa chỉ tài liệu, không phải IP để đem đi kiểm thử. Mẫu này minh họa việc **địa chỉ vận chuyển và danh tính hostname có thể khác nhau**. Chỉ thay bằng IP được cấp quyền, chẳng hạn một node trong load balancer do đội mình quản lý.
+**`192.0.2.20`** is a documentation IP, not a real test target. This pattern highlights that **transport IP and hostname identity can be decoupled**. Substitute strictly authorized IPs, such as a single backend node behind your load balancer.
 
-### Những điều OpenSSL không tự làm giúp
+### What OpenSSL Does Not Do for You
 
-- Không suy được toàn bộ mapping giữa leaf certificate và mọi service nếu không có inventory.
-- Không chứng minh certificate có thể được tự động renew hoặc deploy.
-- Không xác nhận quyền ứng dụng chỉ từ TLS handshake.
-- Không đại diện cho mọi trust store, CDN POP, IPv6 và cổng ứng dụng.
-- Không cho phép bỏ qua xác minh hostname/CA để đánh dấu PASS.
+- Does not map a leaf certificate across every consuming service without an inventory.
+- Does not prove the certificate can auto-renew or auto-deploy.
+- Does not verify app authorization from a TLS handshake.
+- Does not represent all trust stores, CDN POPs, IPv6 paths, or app ports.
+- Must never justify skipping hostname/CA verification to get a PASS.
 
-## 15. Kiểm kê chỉ đọc trên Windows, Java và thiết bị nội bộ
+## 15. Read-Only Inventory on Windows, Java, and Internal Appliances
 
-Nhiều certificate doanh nghiệp nằm trong OS trust store, keystore hoặc thiết bị mạng không được công bố qua HTTPS public. Chỉ sử dụng tài khoản và quyền được phân cho công tác inventory.
+Many enterprise certificates reside in OS stores, keystores, or network appliances unpublished over public HTTPS. Use strictly authorized read-only accounts.
 
 ### 15.1. Windows Certificate Store
 
 ~~~powershell
-# Certificate trong Personal store của máy
+# Certificates in the machine Personal store
 Get-ChildItem Cert:\LocalMachine\My |
   Select-Object Subject, Issuer, NotBefore, NotAfter, Thumbprint
 
-# Certificate trong Personal store của người dùng hiện tại
+# Certificates in the current user Personal store
 Get-ChildItem Cert:\CurrentUser\My |
   Select-Object Subject, Issuer, NotBefore, NotAfter, Thumbprint
 ~~~
 
-**LocalMachine\My** và **CurrentUser\My** chỉ là những store cụ thể, không phải toàn bộ certificate/trust store của Windows. Một certificate trong store không nhất thiết đang được IIS, VPN client hay RADIUS sử dụng. Cần kiểm tra **binding của dịch vụ** qua nguồn cấu hình được cấp quyền.
+**`LocalMachine\My`** and **`CurrentUser\My`** are specific stores, not the entirety of Windows certificate/trust stores. A certificate present in a store is not necessarily bound to IIS, VPN, or RADIUS. Verify **service bindings** via authorized configuration queries.
 
-Không export certificate kèm private key, không dùng lệnh thay đổi store và không đưa nội dung private key vào ticket. **Thumbprint** là fingerprint của certificate; nên chuẩn hóa thuật toán hash/format để ghép đúng với inventory.
+Never export certificates with private keys, alter stores during read-only inventory, or paste private keys into tickets. **Thumbprint** identifies the cert; normalize hash/formatting when reconciling with inventory.
 
-### 15.2. Java keystore/truststore
+### 15.2. Java Keystore/Truststore
 
 ~~~bash
 keytool -list -v \
@@ -581,26 +581,26 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-Lệnh đọc metadata keystore được cấp quyền, có thể yêu cầu mật khẩu **qua cơ chế nhập an toàn**. Không đặt mật khẩu trong command line hoặc log. Những thông tin có thể xem gồm **alias, entry type, owner/issuer, serial, validity và chain length** tùy loại entry.
+Reads authorized keystore metadata, prompting for passwords **via secure input**. Never supply passwords in CLI flags or logs. Visible details include **alias, entry type, owner/issuer, serial, validity, and chain length** per entry type.
 
-**Java runtime có thể dùng keystore hoặc truststore khác với file người quản trị vừa kiểm tra.** Hãy đối chiếu đường dẫn thực trong app configuration, container image, JVM runtime và secret mount. Một certificate hợp lệ nằm trong truststore không chứng minh ứng dụng đang dùng nó làm server certificate.
+**The Java runtime may read a different keystore/truststore than the file you inspected.** Check app flags, container images, JVM paths, and secret mounts. A valid certificate in a truststore does not prove the app serves it as a server cert.
 
-### 15.3. Thiết bị mạng, VPN và appliance
+### 15.3. Network Devices, VPNs, and Appliances
 
-Đối với firewall, VPN concentrator, RADIUS/NAC, Wi-Fi controller hoặc load balancer:
+For firewalls, VPN concentrators, RADIUS/NAC, Wi-Fi controllers, or load balancers:
 
-- Ưu tiên **read-only API/CLI được nhà sản xuất hỗ trợ**.
-- Ghi serial/fingerprint, SAN/identity, NotAfter và mục đích/binding.
-- Xem certificate dùng cho **management HTTPS, VPN peer, EAP server và mTLS** dưới dạng những role khác nhau.
-- Kiểm tra trust chain/CA certificate đi kèm.
-- Lưu tình trạng active/standby và cấu hình HA đồng bộ.
-- Nếu thiết bị không xuất certificate public một cách an toàn, dùng API metadata hoặc bằng chứng từ kết nối đã được cấp phép.
+- Prefer **vendor-supported read-only APIs/CLIs**.
+- Capture serial/fingerprint, SAN/identity, `NotAfter`, and role/binding.
+- Track certificates for **management HTTPS, VPN peers, EAP servers, and mTLS** as separate roles.
+- Inspect accompanying trust chains/CA certificates.
+- Verify active/standby HA synchronization.
+- If devices disallow safe public-cert export, read API metadata or probe authorized listeners.
 
-Không mặc định toàn bộ certificate import lên một thiết bị đều được sử dụng. **Certificate binding** và **đường đang phục vụ** cần được xác minh riêng.
+Never assume all certificates uploaded onto an appliance are active. Verify **certificate bindings** and **live served paths** separately.
 
-## 16. Cloud và Kubernetes: vì sao đã renew vẫn có thể hết hạn?
+## 16. Cloud and Kubernetes: Why Renewed Certs Still Expire
 
-Các nền tảng cloud/Kubernetes thường có nhiều lớp lưu certificate:
+Cloud/Kubernetes stacks layer certificate storage:
 
 ~~~text
            [CA / Managed Certificate Service]
@@ -617,76 +617,76 @@ Các nền tảng cloud/Kubernetes thường có nhiều lớp lưu certificate:
                   Inventory compare
 ~~~
 
-### 16.1. Certificate manager của cloud
+### 16.1. Cloud Certificate Managers
 
-Nhà cung cấp có thể quản lý cấp/gia hạn một số loại certificate, nhưng **phạm vi hỗ trợ thay đổi theo dịch vụ và loại certificate**. Cần hỏi:
+Providers auto-issue/renew certain certs, yet **coverage varies by service and certificate class**. Verify:
 
-1. Certificate đã được hệ thống provider quản lý gia hạn hay chỉ được **import thủ công**?
-2. Certificate được gắn vào những **LB listener, API gateway, CDN distribution hoặc endpoint** nào?
-3. Có nhiều **region/account/subscription** không?
-4. Origin hoặc máy chủ bên dưới có **TLS riêng** không?
-5. Gia hạn có yêu cầu DNS/domain validation vẫn còn hợp lệ không?
-6. Khi thay certificate, các node/failover/edge có đồng bộ trong thời gian mong muốn không?
+1. Is the cert provider-managed for renewal or **manually imported**?
+2. Which **LB listeners, API gateways, CDN distributions, or endpoints** attach it?
+3. Are multiple **regions/accounts/subscriptions** involved?
+4. Do origins or backend servers use **separate TLS certs**?
+5. Do ongoing renewals require valid DNS/domain validation?
+6. Upon renewal, do all failover/edge nodes sync within acceptable windows?
 
-**Managed certificate không có nghĩa tự động quản lý mọi certificate sau gateway.** Không được đóng alert về origin chỉ vì edge certificate còn hạn.
+**Managed certificates do not manage downstream certs behind the gateway.** Never close an origin expiry alert just because the edge cert is fresh.
 
-### 16.2. Kubernetes và cert-manager
+### 16.2. Kubernetes and `cert-manager`
 
-Nếu cluster có **cert-manager CRD**, thông tin về Certificate resource, trạng thái Ready và renewal events hữu ích:
+Where clusters run **`cert-manager` CRDs**, inspect Certificate resources, `Ready` status, and renewal events:
 
 ~~~bash
-# Chỉ dùng trên cluster/namespace được cấp quyền
+# Run strictly on authorized clusters/namespaces
 kubectl get certificate -n app-prod
 kubectl describe certificate app-api -n app-prod
 
-# Xem ingress references, không đọc secret payload
+# Inspect ingress references without printing secret payloads
 kubectl get ingress -n app-prod
 ~~~
 
-**Lưu ý:** Các lệnh trên phụ thuộc cluster có cert-manager, resource/namespace thật và quyền RBAC của tài khoản. Không dùng để quét namespace ngoài phạm vi. Tránh xuất dữ liệu Secret kiểu TLS ra console, đặc biệt trường chứa **tls.key**.
+**Note:** commands depend on cluster `cert-manager`, real resource/namespace names, and RBAC rights. Never scan unauthorized namespaces or print raw TLS Secret contents, especially **`tls.key`**.
 
-Những chỗ dễ lệch:
+Common drift points:
 
-- **Certificate Ready=True** nhưng ingress tham chiếu **Secret khác**.
-- Secret chứa cert mới nhưng ingress controller **chưa reload** hoặc một replica còn bản cũ.
-- Certificate đúng trong cluster A nhưng cluster B/region DR chưa được cập nhật.
-- Một **service mesh** cấp chứng chỉ ngắn hạn bằng controller riêng, không thuộc cert-manager nói trên.
-- Ingress public certificate hợp lệ nhưng kết nối **ingress → backend** dùng mTLS identity khác đã hết hạn.
+- **`Certificate Ready=True`** while ingress references a **different Secret**.
+- Secret holds new cert yet ingress controller **failed to reload** or one replica holds old state.
+- Cluster A updated while Cluster B/DR lagged behind.
+- A **service mesh** rotates short-lived certs via a separate controller outside `cert-manager`.
+- Public ingress cert is valid while **ingress → backend** mTLS identity expired.
 
-### 16.3. Chứng chỉ ngắn hạn
+### 16.3. Short-Lived Certificates
 
-Workload identities đôi khi dùng certificate có lifetime rất ngắn, được rotate tự động. Với những đối tượng này, ngưỡng 30 ngày thường vô nghĩa. Cần theo dõi **thời gian còn lại so với chu kỳ refresh, tỷ lệ rotation thành công, độ mới của secret, controller health và lỗi xác thực của workload**.
+Workload identities often use very short-lived auto-rotated certificates. Thirty-day thresholds are meaningless here. Track **remaining lifetime vs. refresh cadence, rotation success rate, secret freshness, controller health, and workload auth errors**.
 
-**Short-lived không có nghĩa không cần kiểm kê:** cần biết CA/trust domain, workload owner, chính sách refresh và **phạm vi lỗi khi controller ngừng cấp cert**.
+**Short-lived does not exempt inventory:** track CAs/trust domains, workload owners, refresh policies, and **blast radius if the issuing controller stalls**.
 
-## 17. VPN, 802.1X/EAP-TLS và PKI mạng không dây
+## 17. VPNs, 802.1X/EAP-TLS, and Wireless PKI
 
-Certificate expiry ở mạng thường gây tác động khó quan sát từ ngoài Internet. Thiết bị có thể truy cập được Wi-Fi radio nhưng **không hoàn tất xác thực**; VPN gateway có thể còn online nhưng peer hoặc user không lập được kết nối bảo vệ.
+Network-layer expirations often stay invisible from the public Internet. Devices connect to Wi-Fi radios yet **fail authentication**; VPN gateways stay online while peers/users cannot build protected tunnels.
 
-| Hệ thống | Certificate cần quản lý | Dấu hiệu khi lỗi |
+| System | Certificates to Manage | Failure Symptoms |
 |---|---|---|
-| **IPsec/IKEv2 VPN** | Peer/gateway certificate và CA trust | Xác thực peer thất bại, SA không được thiết lập/đổi khóa lỗi |
-| **Remote-access VPN** | Server certificate, client certificate nếu có, chuỗi CA | Client không tin gateway, phiên đăng nhập lỗi |
-| **802.1X/EAP-TLS** | Client device certificate, RADIUS server certificate và CA trust | EAP authentication bị từ chối, client không được cấp quyền mạng |
-| **WPA2/WPA3-Enterprise** | RADIUS/EAP server identity, client cert nếu EAP-TLS | Lỗi kết nối/auth hoặc client hiện cảnh báo chứng chỉ |
-| **Network appliance HTTPS** | Management TLS certificate | Công cụ quản trị/API hoặc automation mất khả năng xác thực |
-| **Machine-to-machine mTLS** | Server/client workload certificates | API/service kết nối được mạng nhưng handshake/identity fail |
+| **IPsec/IKEv2 VPN** | Peer/gateway certs and CA trust | Peer auth fails; SA setup/rekey breaks |
+| **Remote-access VPN** | Server cert, optional client cert, CA chain | Clients distrust gateway; logins fail |
+| **802.1X/EAP-TLS** | Device client certs, RADIUS server cert, CA trust | EAP auth denied; devices get no network access |
+| **WPA2/WPA3-Enterprise** | RADIUS/EAP server identity, client certs if EAP-TLS | Auth drops or clients pop certificate warnings |
+| **Network appliance HTTPS** | Management TLS certificate | Admin tools/APIs/automation fail verification |
+| **Machine-to-machine mTLS** | Server/client workload certificates | Network reachable yet handshake/identity fails |
 
-### Điều kiện đặc biệt của 802.1X
+### Special Conditions in 802.1X
 
-- Không chỉ kiểm tra **certificate máy tính của người dùng**; cần kiểm tra cả **RADIUS server certificate** được client xác minh.
-- Chứng chỉ client có thể được cấp qua **MDM/autoenrollment** hoặc PKI nội bộ và tự renew theo quy trình riêng.
-- Thiết bị offline lâu ngày có thể **bỏ lỡ vòng gia hạn**; khi quay lại, nó không xác thực để lấy bản cập nhật như bình thường.
-- **CA trust rollover** phải được phân phối trước cho các nhóm thiết bị đại diện; không đợi tới ngày hết hạn của CA.
-- Có thể cần **đường phục hồi/onboarding có kiểm soát** cho thiết bị không thể vào mạng do chứng chỉ hết hạn, không mở Wi-Fi nội bộ thành mạng không bảo vệ.
+- Track not just **user device certs**, but also the **RADIUS server cert** checked by clients.
+- Client certs may auto-renew via **MDM/autoenrollment** or internal PKI workflows.
+- Long-offline devices **miss renewal cycles** and cannot authenticate to pull updates upon return.
+- **CA trust rollovers** must reach representative fleets early—never wait until CA expiry.
+- Provide **controlled onboarding/recovery paths** for expired-cert devices without opening internal Wi-Fi unauthenticated.
 
-### Đối chiếu danh tính và phân quyền
+### Reconciling Identity and Access Control
 
-Mất certificate hợp lệ có thể tạo lỗi authentication; **certificate còn hạn** vẫn có thể thuộc **thiết bị đã bị thu hồi hoặc người dùng không còn quyền**. NAC và IAM phải tiếp tục xét tình trạng thiết bị, chứng chỉ bị revoke, role, policy truy cập và thời gian phiên.
+Missing valid certs break authentication; **unexpired certs** can still belong to **revoked devices or offboarded users**. NAC and IAM must still evaluate device state, cert revocation, roles, access policies, and session lifetimes.
 
-## 18. Intermediate CA, root CA và trust anchor rollover
+## 18. Intermediate CA, Root CA, and Trust Anchor Rollover
 
-Chương trình quản trị certificate không chỉ nhìn leaf. **Intermediate CA** hết hạn có thể làm client không xây được chuỗi tin cậy cho nhiều dịch vụ. Việc đổi **root/trust anchor** thường phức tạp hơn vì cần cập nhật nhiều trust store, thiết bị và client.
+Inventory cannot ignore CAs. An expiring **Intermediate CA** breaks chain building across many services. Rotating a **root/trust anchor** affects numerous trust stores, devices, and clients.
 
 ~~~text
              Old Root CA       New Root CA
@@ -699,69 +699,69 @@ Chương trình quản trị certificate không chỉ nhìn leaf. **Intermediate
                      + staged rollout
 ~~~
 
-### Điều cần biết về CA rollover
+### CA Rollover Essentials
 
-1. **NotAfter của CA** phải được giám sát riêng, với lead time dài phù hợp phụ thuộc nhiều hệ thống.
-2. Lập danh sách **certificate/ứng dụng được phát hành bởi CA đó**, trust store nào đang tin, và thiết bị nào khó cập nhật.
-3. **Cross-signing và nhiều đường xây chain** có thể khiến hai client chọn đường khác nhau; không kết luận từ một file chain đơn lẻ.
-4. Một root trong **trust store được xem là trust anchor** có thể được xử lý theo chính sách khác so với intermediate trong path; việc hết hạn root không tự chứng minh mọi client chắc chắn ngừng hoạt động cùng thời điểm.
-5. Tập thiết bị offline, firmware cũ, HSM, Java runtime và các cloud service cần kiểm thử tương thích.
-6. Giai đoạn **phân phối trust mới → triển khai cert mới → đo tình trạng client → thu hồi trust cũ** phải được lên kế hoạch có phê duyệt.
+1. Monitor **CA `NotAfter`** independently with long lead times reflecting wide dependencies.
+2. Map **dependent certs/apps**, trusting stores, and hard-to-update endpoints.
+3. **Cross-signing and multiple paths** can cause clients to select differing chains; never extrapolate from one chain file.
+4. Roots acting as **trust anchors** may follow distinct expiry semantics across clients compared to intermediates; root expiry does not guarantee uniform simultaneous client failures.
+5. Test offline hardware, legacy firmware, HSMs, Java runtimes, and cloud services for compatibility.
+6. Execute **distribute new trust → deploy new certs → measure client coverage → remove old trust** under formal change control.
 
-### Rủi ro nếu thay trust quá sớm hoặc quá muộn
+### Risks of Premature or Delayed Trust Changes
 
-- **Thu hồi root cũ quá sớm:** client chưa nhận root mới có thể mất kết nối hàng loạt.
-- **Giữ root không còn được tin quá lâu:** tăng phạm vi khóa/CA có thể bị lạm dụng sau khi hết yêu cầu.
-- **Thiếu intermediate trên server:** một số client có cache sẽ chạy, client khác lỗi.
-- **Không kiểm chứng client group:** browser public PASS trong khi Java app, RADIUS hoặc thiết bị mạng vẫn FAIL.
+- **Removing old root too early:** lagging clients suffer mass outages.
+- **Retaining retired root too long:** prolongs exposure of obsolete keys/CAs.
+- **Missing intermediate on server:** cache-warm clients pass while fresh clients fail.
+- **Untested client groups:** public browsers pass while Java apps, RADIUS, or appliances fail.
 
-**Kiểm kê CA cần có quan hệ phụ thuộc tới các certificate và trust store**, không chỉ một hàng “Root NotAfter”.
+**CA inventory must map dependencies to leaf certs and trust stores**, not just list one “Root `NotAfter`” row.
 
-## 19. Revocation và Certificate Transparency không thay thế inventory
+## 19. Revocation and Certificate Transparency Do Not Replace Inventory
 
-**Hết hạn (expiration)** khác **thu hồi (revocation)**:
+**Expiration** differs from **revocation**:
 
-- Certificate hết hạn khi đi qua ranh giới hiệu lực được quy định.
-- Certificate có thể bị **revoked trước NotAfter** vì lộ khóa, sai cấp phát hoặc lý do khác.
-- Client xử lý revocation theo chính sách/khả năng khác nhau, ví dụ **CRL, OCSP, OCSP stapling** hoặc cơ chế riêng.
-- Có những môi trường không thể quan sát revocation đầy đủ từ một probe.
+- Certificates expire upon crossing their validity boundary.
+- Certificates can be **revoked prior to `NotAfter`** due to key leaks, misissuance, or decommissioning.
+- Clients enforce revocation differently across **CRL, OCSP, OCSP stapling**, or custom mechanisms.
+- Single probes rarely capture full revocation behavior across environments.
 
-**Certificate Transparency (CT)** là nguồn thông tin bổ sung cho chứng chỉ TLS công khai trong phạm vi áp dụng, giúp phát hiện chứng chỉ được phát hành cho domain ngoài dự kiến. Tuy vậy:
+**Certificate Transparency (CT)** supplements public TLS visibility by exposing certificates issued for monitored domains. However:
 
-1. CT **không phải danh sách đầy đủ các private PKI certificates** của tổ chức.
-2. Certificate xuất hiện trong CT **không chứng minh** đang được triển khai.
-3. Không phải mọi trường SAN của một chứng chỉ tìm được đều thuộc tài sản mà nhóm khảo sát có quyền quản trị.
-4. Dữ liệu CT, CA inventory và live TLS scan có **vai trò khác nhau**; cần liên kết chứ không thay thế lẫn nhau.
+1. CT **is not a full catalog of your organization's private PKI**.
+2. A certificate in CT **is not proof it is actively deployed**.
+3. Not every SAN inside a logged certificate belongs to assets your team administers.
+4. CT feeds, CA inventories, and live TLS probes serve **distinct roles** and must be correlated, not swapped.
 
-Trong phát hiện certificate sắp hết hạn, **NotAfter từ bản đang phục vụ** là tín hiệu mạnh cho đoạn TLS đó. CT và CA giúp phát hiện **cấp phát mới/bất thường** hoặc thiếu inventory, nhưng không tự xác nhận một endpoint đang dùng certificate nào.
+For expiry detection, **`NotAfter` on the actively served certificate** is the authoritative signal for that TLS hop. CT and CA logs catch **unexpected/untracked issuance**, not which cert an endpoint serves live.
 
-## 20. Phân biệt false positive, false negative và khoảng trống quan sát
+## 20. Distinguishing False Positives, False Negatives, and Visibility Gaps
 
-| Tình huống | Có thể bị hiểu nhầm | Cách xác minh |
+| Situation | How It Misleads | How to Verify |
 |---|---|---|
-| Certificate đã **retired** vẫn còn trong vault | Alert sắp hết hạn dù không còn dùng | Xem deployment binding và owner xác nhận |
-| Probe thiếu SNI | Server trả default certificate sắp hết hạn | Gửi đúng hostname/SNI được phép |
-| CDN nhiều POP/region | Probe PASS ở vùng A, nhưng vùng B vẫn dùng cert cũ | Đối chiếu provider API và các nguồn probe được duyệt |
-| Keystore có nhiều alias | Đọc cert hết hạn không phải alias đang dùng | Kiểm tra runtime service binding |
-| Cloud managed certificate mới đã issued | Tưởng hoàn tất renew trong khi listener còn cert cũ | Kiểm tra served fingerprint từng endpoint |
-| Certificate chain gồm intermediate cũ | Tưởng leaf đang hết hạn hoặc ngược lại | Phân biệt leaf và từng CA certificate |
-| Client trust store khác | Một máy PASS, thiết bị khác FAIL | Kiểm tra trust chain và client classes |
-| Dịch vụ không reachable | Tự báo cert expired khi không thấy handshake | Phân loại UNKNOWN + telemetry mạng |
-| SSL inspection proxy có certificate riêng | Ghi nhận nhầm fingerprint của origin | Ghi rõ điểm nhìn và termination hop |
-| Cert ngắn hạn được rotate mỗi giờ | Cảnh báo sát hạn liên tục dù automation khỏe | Theo dõi rotation SLA, issuer/controller health |
+| **Retired** cert left in vault | Alerts on unused cert expiry | Check deployment bindings and confirm with owner |
+| Probe omits SNI | Server returns expiring default cert | Probe with exact authorized hostname/SNI |
+| Multi-POP/region CDN | Region A passes while Region B serves old cert | Reconcile provider APIs and multi-region authorized probes |
+| Keystore holds multiple aliases | Reading expired alias app never uses | Verify runtime service binding |
+| Cloud managed cert newly issued | Mistaken for complete renewal while listener holds old cert | Check served fingerprint per endpoint |
+| Chain includes expiring intermediate | Confused with leaf expiry or vice versa | Inspect leaf vs. each CA cert |
+| Differing client trust stores | One machine passes while another fails | Check trust chains across client classes |
+| Unreachable service | Blindly reported as cert expired when handshake never ran | Classify `UNKNOWN` + check network telemetry |
+| SSL inspection proxy serves own cert | Records proxy fingerprint instead of origin | Record vantage point and termination hop |
+| Hourly-rotated short-lived cert | Constant “expiring soon” noise despite healthy automation | Alert on rotation SLA and controller/issuer health |
 
-**False positive** khiến đội vận hành bớt tin alert, nhưng **false negative** có thể làm gián đoạn dịch vụ quan trọng. Đừng giải quyết noise bằng cách bỏ giám sát toàn bộ wildcard/short-lived certificates; hãy cải thiện **binding, trạng thái sử dụng, lead time và phương pháp đối chiếu**.
+**False positives** erode operator trust, while **false negatives** trigger production outages. Never silence noise by ignoring wildcards or short-lived certs; refine **bindings, active states, lead times, and reconciliation**.
 
-### Hai loại bằng chứng nên giữ riêng
+### Keep Two Evidence Types Separate
 
-- **Certificate fact:** một fingerprint cụ thể có NotAfter và Issuer như thế nào.
-- **Deployment fact:** tại thời điểm và nguồn đo nào, một endpoint/SNI đã phục vụ fingerprint đó.
+- **Certificate fact:** a specific fingerprint's `NotAfter` and Issuer.
+- **Deployment fact:** at timestamp $T$ from source $S$, endpoint/SNI served that fingerprint.
 
-Khi không có bằng chứng thứ hai, kết luận chỉ nên là **“certificate trong inventory sắp hết hạn”**, không được khẳng định “người dùng đang nhận certificate sắp hết hạn”.
+Without the second fact, report only **“inventoried certificate expiring”**, never “users are actively served an expiring certificate.”
 
-## 21. Thiết kế giám sát theo luồng dữ liệu nhiều nguồn
+## 21. Designing Multi-Source Monitoring Pipelines
 
-Một hệ thống giám sát liên tục nên có các bước:
+A continuous monitoring flow:
 
 ~~~text
         [CA / Cloud / Vault / OS / Kubernetes]
@@ -790,76 +790,76 @@ Một hệ thống giám sát liên tục nên có các bước:
                    Verified replacement
 ~~~
 
-### Các yêu cầu vận hành
+### Operational Requirements
 
-- Collector chỉ nhận **quyền tối thiểu**, không cần đọc private key để xem metadata certificate.
-- Dữ liệu API, trust chain, endpoint và owner phải có **timestamp/source**.
-- Cảnh báo **stale observation** khi không probe được hoặc collector ngừng hoạt động.
-- Không chỉ giám sát public TLS; thêm những dịch vụ **chỉ reachable qua VPN/internal DNS**.
-- Có mapping từ service tới **business owner, on-call, region, trust domain và policy**.
-- Tách **inventory drift alert** (bản phục vụ khác bản dự kiến) khỏi **expiry alert**.
-- Chú ý **quyền riêng tư**: client cert subject có thể chứa username/device ID, log cần giảm dữ liệu và kiểm soát retention.
+- Collectors run with **least privilege** and never read private keys just to gather cert metadata.
+- API, trust chain, endpoint, and owner records carry **timestamps and sources**.
+- Alert on **stale observations** when probes fail or collectors stall.
+- Cover **VPN/internal-DNS-only** services alongside public TLS.
+- Map services to **business owners, on-call rotations, regions, trust domains, and policies**.
+- Separate **inventory drift alerts** (served differs from desired) from **expiry alerts**.
+- Respect **privacy**: client cert subjects can hold usernames/device IDs; minimize logged fields and control retention.
 
-### Ví dụ các trạng thái kiểm soát
+### Example Operational States
 
-| Trạng thái | Nghĩa vận hành |
+| State | Operational Meaning |
 |---|---|
-| **HEALTHY_VERIFIED** | Bản triển khai được quan sát, thời hạn và policy phù hợp theo phạm vi test |
-| **EXPIRING** | Bản active nằm trong lead-time alert |
-| **EXPIRED** | Bản active đã vượt NotAfter và có bằng chứng đáng tin |
-| **ROTATED_UNVERIFIED** | Cert mới đã được issue/deploy nhưng chưa xác minh toàn bộ điểm phục vụ |
-| **DEPLOYMENT_DRIFT** | Served fingerprint khác desired/approved version |
-| **OBSERVATION_STALE** | Không có dữ liệu đo mới đủ tin |
-| **RETIRED_CONFIRMED** | Certificate không còn thuộc active service sau xác minh |
-| **INCONCLUSIVE** | Bằng chứng mâu thuẫn hoặc chưa đủ |
+| **`HEALTHY_VERIFIED`** | Observed deployed, time-valid, and policy-compliant within test scope |
+| **`EXPIRING`** | Active deployment inside lead-time alert window |
+| **`EXPIRED`** | Active deployment verified past `NotAfter` |
+| **`ROTATED_UNVERIFIED`** | New cert issued/deployed yet not confirmed across all serving points |
+| **`DEPLOYMENT_DRIFT`** | Served fingerprint differs from desired/approved version |
+| **`OBSERVATION_STALE`** | No fresh, trustworthy measurement available |
+| **`RETIRED_CONFIRMED`** | Verified no longer tied to active services |
+| **`INCONCLUSIVE`** | Conflicting or insufficient evidence |
 
-**Mục tiêu cuối không phải làm mọi certificate “xanh” trong kho**, mà là bảo đảm các kết nối hợp lệ vẫn xác thực đúng danh tính và không bị gián đoạn do vòng đời certificate.
+**The end goal is not making every vault record “green,”** but ensuring legitimate connections authenticate accurately without lifecycle outages.
 
-## 22. Runbook xử lý certificate sắp hết hạn hoặc đã hết hạn
+## 22. Runbook for Expiring or Expired Certificates
 
-### Giai đoạn 1 — Triage
+### Phase 1 — Triage
 
-1. Xác nhận **certificate fingerprint, issuer, NotAfter**, dữ liệu quan sát và thời gian UTC.
-2. Tìm **service/owner/criticality/endpoint/SNI** liên quan.
-3. Phân biệt certificate **đang phục vụ, chỉ nằm trong kho, đã retired hay thuộc CA**.
-4. Kiểm tra **renewal job, ticket, trạng thái deployment và các node còn dùng bản cũ**.
-5. Xem health người dùng/API và log TLS handshake, không suy outage từ NotAfter của một file bất kỳ.
+1. Confirm **certificate fingerprint, issuer, `NotAfter`**, observation data, and UTC time.
+2. Identify **service, owner, criticality, endpoint, and SNI**.
+3. Distinguish **actively served, vault-only, retired, or CA certificates**.
+4. Check **renewal jobs, tickets, deployment states, and lagging nodes**.
+5. Inspect user/API health and TLS handshake logs rather than assuming outage from a stray file's `NotAfter`.
 
-### Giai đoạn 2 — Đánh giá tác động
+### Phase 2 — Impact Assessment
 
-- **Public edge:** có nhiều hostname/region/POP bị ảnh hưởng không?
-- **Origin/private:** edge vẫn tốt nhưng proxy–origin hoặc service mesh có lỗi mTLS không?
-- **RADIUS/VPN:** certificate nào khiến thiết bị/người dùng không thể xác thực?
-- **CA/trust:** nhiều service dựa vào một intermediate hoặc root sắp hết hạn không?
-- **Client versions:** chỉ một số JVM, mobile OS hoặc thiết bị cũ bị lỗi trust không?
-- **Dự phòng:** node standby/DR có certificate cũ sẽ gây lỗi khi failover không?
+- **Public edge:** multiple hostnames, regions, or POPs impacted?
+- **Origin/private:** edge healthy yet proxy–origin or service mesh mTLS failing?
+- **RADIUS/VPN:** which certificate blocks device/user auth?
+- **CA/trust:** do many services depend on an expiring intermediate or root?
+- **Client versions:** failures isolated to specific JVMs, mobile OSes, or legacy gear?
+- **Standby:** do standby/DR nodes hold stale certs ready to fail during failover?
 
-### Giai đoạn 3 — Khắc phục có phê duyệt
+### Phase 3 — Approved Remediation
 
-1. Xác định cách renew phù hợp (ACME, PKI nội bộ, cloud managed, vendor).
-2. Kiểm tra **SAN, chain, EKU, issuer, thuật toán và trust compatibility** của bản mới.
-3. Cấp và bảo vệ private key theo secret-management policy, không sao chép qua ticket.
-4. Triển khai theo thứ tự an toàn, có **canary/rolling/HA plan** khi nền tảng hỗ trợ.
-5. Xác minh reload, listener/ingress binding, route, SNI và vùng dự phòng.
-6. Với nghi ngờ lộ khóa, tuân theo quy trình **revocation/incident response**; không rollback về khóa đã bị lộ hoặc xâm phạm.
+1. Pick the right renewal path (ACME, internal PKI, cloud managed, vendor).
+2. Validate **SAN, chain, EKU, issuer, algorithms, and trust compatibility** on the new cert.
+3. Generate and store private keys per secret-management policy; never pass keys in tickets.
+4. Roll out safely via **canary/rolling/HA plans** where supported.
+5. Verify reloads, listener/ingress bindings, routing, SNI, and DR sites.
+6. On suspected key compromise, follow **revocation/incident response**; never roll back to a compromised key.
 
-### Giai đoạn 4 — Xác minh end-to-end
+### Phase 4 — End-to-End Verification
 
-- Certificate mới **đang được trình bày** ở từng điểm kết thúc đã cam kết.
-- Hostname/trust chain và mục đích sử dụng được client phù hợp xác minh.
-- mTLS/802.1X/VPN auth hoặc ứng dụng nghiệp vụ thực sự hoàn tất.
-- Không tạo lỗi mới trên IPv4/IPv6, trong VPN, ở origin/DR hoặc những client đại diện.
-- Cảnh báo được đóng dựa trên **bằng chứng deployment**, không chỉ sau khi nhấn nút Renew.
+- New certificate **actively served** at every committed termination point.
+- Target clients verify hostname/trust chain and purpose.
+- mTLS/802.1X/VPN auth and business transactions complete cleanly.
+- No regressions on IPv4/IPv6, VPNs, origin/DR, or representative clients.
+- Close alerts solely on **live deployment evidence**, not on clicking Renew.
 
-### Giai đoạn 5 — Hậu kiểm
+### Phase 5 — Post-Incident Review
 
-Lưu nguyên nhân gốc, thay đổi, thời gian phát hiện/phục hồi, owner/escalation, lỗ hổng inventory, cách cập nhật automation và các phép kiểm thử hồi quy. Khi một dịch vụ mất owner hoặc chỉ có manual renewal, ưu tiên sửa **quy trình sở hữu/vòng đời** chứ không chỉ gia hạn thêm một lần.
+Document root cause, changes, detection/recovery times, owners/escalations, inventory gaps, automation fixes, and regression tests. When services lack owners or rely on manual renewals, fix **ownership/lifecycle processes** rather than merely renewing once more.
 
-## 23. Case study 1: CA đã gia hạn nhưng node dự phòng vẫn dùng certificate cũ
+## 23. Case Study 1: CA Renewed Yet Standby Node Serves Old Certificate
 
-**Bối cảnh giả định:** API production **api.example.test** được phục vụ qua hai vùng cloud, có load balancing và đường failover. Certificate được gia hạn qua certificate manager. Dashboard CA báo issuance thành công, nhưng một số API client đột ngột gặp lỗi xác thực sau khi một vùng bị chuyển tải.
+**Hypothetical scenario:** Production API **`api.example.test`** spans two cloud regions with load balancing and failover. Certificate manager renewed the cert, showing issuance SUCCESS on the CA dashboard. Later, traffic fails over and API clients report authentication errors.
 
-### Bằng chứng ban đầu (giả định)
+### Initial Evidence (Hypothetical)
 
 ~~~text
 Service:               api.example.test
@@ -871,81 +871,81 @@ Old cert fingerprint:  FP_OLD_EXAMPLE
 Old NotAfter:          2026-11-28T03:00:00Z
 Region-a served cert:  FP_NEW_EXAMPLE
 Region-b served cert:  FP_OLD_EXAMPLE
-Incident symptom:      một số TLS handshake fail sau failover
-Business impact:       API requests timeout / TLS errors tăng
+Incident symptom:      TLS handshakes fail after failover
+Business impact:       API timeouts / TLS errors spike
 ~~~
 
-**Dữ liệu này minh họa nguy cơ “renewed but not fully deployed”**, không nói tới một hệ thống thật.
+**This illustrates the “renewed but not fully deployed” failure mode** and does not describe a live system.
 
-### Các giả thuyết cần kiểm tra
+### Hypotheses to Test
 
-1. Secret đã cập nhật ở region A nhưng **replication/certificate binding của region B chưa cập nhật**.
-2. Gateway B đã nhận secret mới nhưng **process chưa reload**.
-3. Một listener/SNI hostname ở B vẫn tham chiếu certificate alias cũ.
-4. Client của một nhóm đối tác có trust store khác, gây lỗi độc lập với expiry.
-5. DNS/traffic steering thay đổi đưa request tới một điểm phục vụ chưa có trong danh sách kiểm tra.
+1. Secret updated in region A, yet **replication/cert binding in region B lagged**.
+2. Gateway B received the secret yet **its process never reloaded**.
+3. A listener/SNI entry in B still points to the old certificate alias.
+4. A subset of partner clients holds differing trust stores unrelated to expiry.
+5. DNS/traffic steering shifted requests to an unmonitored endpoint.
 
-### Chuỗi kiểm chứng
+### Verification Chain
 
-1. Ghi thời gian, lỗi TLS đầy đủ, IP/region/POP và SNI của request thất bại.
-2. Kiểm tra leaf fingerprint và NotAfter mà mỗi điểm **thực sự trình bày**.
-3. So sánh certificate manager, secret store và listener/ingress configuration với dữ liệu served.
-4. Xem lịch rollout, reload và các sự kiện failover/HA.
-5. Triển khai bản mới ở node B qua quy trình được duyệt; kiểm tra cả handshake và API transaction.
-6. Sau khắc phục, kiểm tra region A/B, các hostname và đường fallback.
-7. Chỉnh monitor thành **theo deployment/node và trạng thái served**, không chỉ theo CA issuance status.
+1. Record timestamps, full TLS errors, IPs/regions/POPs, and SNI for failing calls.
+2. Inspect leaf fingerprint and `NotAfter` **actually served** by each endpoint.
+3. Reconcile certificate manager, secret stores, and listener/ingress configs against live served certs.
+4. Review rollout logs, reloads, and HA/failover events.
+5. Deploy the new cert to node B via approved change control; test both handshakes and API calls.
+6. Re-verify region A/B, all hostnames, and fallback paths post-fix.
+7. Update monitoring to track **per-deployment/node served state**, not just CA issuance.
 
-**Kết luận khi đã xác minh:** API outage có thể phát sinh do **node dự phòng tiếp tục phục vụ bản certificate đã hết hạn**, dù issuance mới ở CA thành công. Giải pháp mang tính hệ thống là tăng khả năng kiểm chứng **từng điểm phục vụ** và tự động hóa rollout/owner tracking.
+**Verified conclusion:** API outages can strike when a **standby node continues serving an expired certificate** despite CA renewal success. Systematic prevention tracks **every serving point** and automates rollout/owner verification.
 
-## 24. Case study 2: thiết bị Wi-Fi không thể xác thực sau kỳ nghỉ
+## 24. Case Study 2: Wi-Fi Devices Fail Auth After Holidays
 
-**Bối cảnh giả định:** Nhân viên trở lại sau kỳ nghỉ dài. Một nhóm laptop quản lý bởi MDM không kết nối được SSID doanh nghiệp dùng EAP-TLS; các laptop khác vẫn vào được. RADIUS server còn hoạt động, Wi-Fi radio và DHCP hạ tầng không ghi nhận lỗi diện rộng.
+**Hypothetical scenario:** Employees return from an extended break. One batch of MDM-managed laptops fails to connect to the EAP-TLS corporate SSID while others succeed. RADIUS servers, Wi-Fi radios, and DHCP show no broad outages.
 
-### Các giả thuyết cần phân biệt
+### Hypotheses to Separate
 
-- Certificate client đã **hết hạn khi thiết bị offline**, không hoàn tất autoenrollment.
-- Chứng chỉ RADIUS server đã được thay, nhưng **trust store của nhóm laptop chưa cập nhật CA**.
-- MDM profile trỏ sai certificate alias/identity sau thay đổi.
-- NTP/time của thiết bị không đúng.
-- NAC/802.1X policy không còn cấp quyền cho nhóm user/device.
-- Lỗi radio/roaming hoặc DNS/route khác khiến trải nghiệm bị hiểu nhầm là auth issue.
+- Client certificates **expired while laptops sat offline**, missing autoenrollment.
+- RADIUS server certificate rotated while **those laptops lacked the updated CA trust store**.
+- MDM profile points to the wrong certificate alias/identity after a config push.
+- Device clocks/NTP drifted badly.
+- NAC/802.1X policy revoked authorization for that user/device group.
+- Radio/roaming or DNS/routing issues disguised as auth failures.
 
-### Cách xử lý
+### Remediation Workflow
 
-1. Lấy mã lỗi EAP/RADIUS và timestamp, không tự kết luận từ câu “không vào được Wi-Fi”.
-2. Đọc certificate metadata của **client thiết bị và RADIUS server**, đối chiếu issuer, EKU, NotAfter và trust.
-3. Kiểm tra autoenrollment/MDM job, lịch offline và certificate lifecycle record.
-4. Xác minh thiết bị vẫn thuộc quyền quản lý và user còn quyền truy cập.
-5. Thực hiện phục hồi certificate qua **đường onboarding được phê duyệt**, không bỏ xác thực 802.1X toàn doanh nghiệp.
-6. Kiểm thử nối mạng, phân đoạn VLAN, DNS và ứng dụng sau khi certificate hợp lệ.
+1. Pull exact EAP/RADIUS error codes and timestamps rather than guessing from “Wi-Fi broken.”
+2. Inspect cert metadata on **client devices and RADIUS servers**, checking issuer, EKU, `NotAfter`, and trust.
+3. Check autoenrollment/MDM jobs, offline history, and cert lifecycle logs.
+4. Confirm devices remain managed and users remain authorized.
+5. Re-issue/recover certs via an **approved onboarding path**, never disabling enterprise 802.1X auth.
+6. Verify network attachment, VLAN assignment, DNS, and app access once certs validate.
 
-**Bài học:** Certificate inventory cần bao phủ cả **client-side certificates**, không chỉ web server; cần cách phục hồi cho thiết bị không thể vào mạng để tự gia hạn.
+**Lesson:** Certificate inventory must cover **client-side certificates**, not only web servers; design recovery paths for devices unable to join the network to renew themselves.
 
-## 25. Bài thực hành an toàn: phân loại expiry từ dữ liệu tổng hợp
+## 25. Safe Lab Exercise: Triaging Expiries from Synthetic Data
 
-Bài thực hành sử dụng **bảng giả lập**, không cần quét mạng, xin certificate từ CA thật hoặc truy cập private key. Thời điểm giả định của bài tập: **2026-12-01 00:00:00 UTC**.
+This exercise uses a **synthetic table** requiring no network scans, real CA requests, or private key access. Assumed assessment time: **2026-12-01 00:00:00 UTC**.
 
-| ID | Tài sản | NotAfter (UTC) | Trạng thái | Observed/deployment | Câu hỏi |
+| ID | Asset | NotAfter (UTC) | Status | Observed/Deployment | Question |
 |---|---|---|---|---|---|
-| **CERT-A** | Public API edge | 2026-12-06 00:00 | Active | Served fingerprint xác minh hôm nay | Ưu tiên nào? |
-| **CERT-B** | Website staging cũ | 2026-12-03 00:00 | Retired (chưa xác nhận) | Không có probe mới 40 ngày | Có nên tự đóng? |
-| **CERT-C** | Issuing CA cho VPN/Wi-Fi | 2027-01-10 00:00 | Active | Nhiều client phụ thuộc | Lead time nào phù hợp? |
-| **CERT-D** | Cloud managed API | 2026-12-20 00:00 | Active | CA báo mới; node DR chưa xác minh | Đóng renewal được chưa? |
-| **CERT-E** | mTLS client workload | 2026-12-01 02:00 | Active, short-lived | Controller rotate theo giờ, log mới nhất trễ | Alert theo tiêu chí nào? |
-| **CERT-F** | Internal API origin | 2026-11-30 00:00 | Active | Edge→origin lỗi handshake | Cần xác minh gì ngay? |
+| **CERT-A** | Public API edge | 2026-12-06 00:00 | Active | Served fingerprint verified today | What priority? |
+| **CERT-B** | Legacy staging site | 2026-12-03 00:00 | Retired (unconfirmed) | No probes for 40 days | Safe to auto-close? |
+| **CERT-C** | Issuing CA for VPN/Wi-Fi | 2027-01-10 00:00 | Active | Many dependent clients | Appropriate lead time? |
+| **CERT-D** | Cloud managed API | 2026-12-20 00:00 | Active | CA shows new; DR node unverified | Close renewal yet? |
+| **CERT-E** | mTLS client workload | 2026-12-01 02:00 | Active, short-lived | Controller rotates hourly; latest log delayed | Alert criteria? |
+| **CERT-F** | Internal API origin | 2026-11-30 00:00 | Active | Edge→origin handshake errors | Immediate checks? |
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân loại từng trường hợp theo **EXPIRED / EXPIRING / OBSERVATION_STALE / ROTATED_UNVERIFIED / INCONCLUSIVE** phù hợp; một trường hợp có thể cần nhiều tín hiệu.
-2. Xếp thứ tự xử lý theo **criticality, blast radius, time-to-fix**, không chỉ ngày hết hạn.
-3. Viết **một alert** cho CERT-A với đủ owner, endpoint, fingerprint, NotAfter và next action.
-4. Với CERT-B, cần bằng chứng gì để gọi **RETIRED_CONFIRMED**?
-5. Với CERT-C, vì sao lịch CA rollover cần chuẩn bị sớm hơn một server leaf thông thường?
-6. Với CERT-D, những nguồn dữ liệu nào chứng minh node DR đã phục vụ cert mới?
-7. Với CERT-E, vì sao một ngưỡng cảnh báo 30 ngày không hữu ích? Nên đo controller/rotation thế nào?
-8. Với CERT-F, khi nào có thể kết luận outage do expiry, khi nào vẫn là **INCONCLUSIVE**?
+1. Classify each case using **`EXPIRED` / `EXPIRING` / `OBSERVATION_STALE` / `ROTATED_UNVERIFIED` / `INCONCLUSIVE`** as appropriate; cases may carry multiple signals.
+2. Prioritize by **criticality, blast radius, and time-to-fix**, not expiry date alone.
+3. Draft **one alert** for CERT-A containing owner, endpoint, fingerprint, `NotAfter`, and next action.
+4. For CERT-B, what evidence justifies marking **`RETIRED_CONFIRMED`**?
+5. For CERT-C, why must CA rollover start earlier than a normal server leaf?
+6. For CERT-D, which sources prove the DR node serves the new cert?
+7. For CERT-E, why is a 30-day alert useless? How should controller/rotation health be measured?
+8. For CERT-F, when can you conclude expiry caused the outage vs. **`INCONCLUSIVE`**?
 
-### Mẫu biên bản kiểm thử
+### Sample Lab Report Template
 
 ~~~text
 Exercise / Incident ID: PKI-EXPIRY-01
@@ -964,93 +964,93 @@ Next action / owner:    [responsible person/team]
 Evidence:              [approved metadata, not private keys]
 ~~~
 
-### Tiêu chí hoàn thành bài lab
+### Exercise Completion Criteria
 
-Người học không cần “đoán đúng một câu trả lời” khi thiếu bằng chứng; cần biết **gắn nhãn UNKNOWN/INCONCLUSIVE**, yêu cầu dữ liệu nào trước khi chặn/đổi cấu hình, và giải thích **vì sao cùng một ngày hết hạn có thể tạo mức rủi ro khác nhau**.
+Learners need not “guess one magic answer” when evidence is missing; demonstrate knowing **when to label `UNKNOWN`/`INCONCLUSIVE`**, what evidence to request before blocking/changing configs, and explaining **why identical expiry dates yield different risk tiers**.
 
-## 26. Ma trận kiểm thử hệ thống kiểm kê và cảnh báo
+## 26. Inventory and Alerting System Test Matrix
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expectation |
 |---|---|---|
-| **PKI-01** | Certificate active còn dưới warning lead time | Có alert đúng service/owner, không bị bỏ qua |
-| **PKI-02** | Certificate expired đang được endpoint phục vụ | Escalation/incident theo impact, đầy đủ endpoint evidence |
-| **PKI-03** | Chứng chỉ retired đã được xác nhận | Không tạo production outage alert, vẫn có audit/history |
-| **PKI-04** | Secret mới đã cấp nhưng listener chưa reload | Không tự đóng; trạng thái DEPLOYED_NOT_VERIFIED/DRIFT |
-| **PKI-05** | Một CDN/DR node còn cert cũ | Alert liệt kê đúng node và fingerprint khác biệt |
-| **PKI-06** | Endpoint cần SNI | Probe dùng đúng hostname, không nhầm cert mặc định |
-| **PKI-07** | Host có IPv4 và IPv6 | Kiểm tra coverage theo cả address family được hỗ trợ |
-| **PKI-08** | mTLS yêu cầu client certificate | Probe fail được phân loại đúng, không tự báo leaf expired |
-| **PKI-09** | JVM/Windows trust store khác nhau | Báo rõ client trust basis và kết quả từng nhóm |
-| **PKI-10** | Issuing CA/intermediate sắp hết hạn | Cảnh báo CA riêng và liệt kê dịch vụ phụ thuộc |
-| **PKI-11** | Renewal job fail nhưng vẫn đủ thời hạn | Ghi lỗi automation và owner xử lý trước expiry |
-| **PKI-12** | Rotation của short-lived workload | Dùng ngưỡng phù hợp vòng đời và phát hiện controller ngừng hoạt động |
-| **PKI-13** | Collector mất quyền/không thể đọc API | Cảnh báo visibility gap, không báo giả là chứng chỉ hết hạn |
-| **PKI-14** | Client cert 802.1X của thiết bị offline hết hạn | Có quy trình phát hiện và onboarding phục hồi hợp lệ |
-| **PKI-15** | Certificate thay đổi fingerprint nhưng SAN/service giữ nguyên | Inventory giữ continuity theo service/deployment |
-| **PKI-16** | Thay cert trong môi trường production | Mọi endpoint cần phục vụ chứng chỉ mới được xác minh, không giảm SLO |
-| **PKI-17** | Chứng chỉ bị revoked trước NotAfter | Không coi VALID_FOR_NOW chỉ từ ngày hết hạn |
-| **PKI-18** | Endpoint handshake lỗi do DNS/firewall | Gắn INCONCLUSIVE/NETWORK_FAILURE thay vì EXPIRED |
-| **PKI-19** | Owner đổi bộ phận hoặc rời tổ chức | Alert không rơi vào hộp thư vô chủ, có escalation path |
-| **PKI-20** | CA trust rollover được phê duyệt | Client đại diện và đường failover tiếp tục xác thực đúng |
+| **PKI-01** | Active cert enters warning lead window | Alert routes to right service/owner without dropping |
+| **PKI-02** | Expired cert actively served by endpoint | High-severity escalation per impact with endpoint evidence |
+| **PKI-03** | Confirmed-retired certificate | Suppresses production outage alerts while keeping audit history |
+| **PKI-04** | New Secret provisioned yet listener un-reloaded | Remains open as `DEPLOYED_NOT_VERIFIED`/drift |
+| **PKI-05** | One CDN/DR node holds stale cert | Alert pinpoints exact node and mismatched fingerprint |
+| **PKI-06** | Endpoint requires SNI | Probe sends right hostname, avoiding default cert traps |
+| **PKI-07** | Host serves IPv4 and IPv6 | Coverage validates both supported address families |
+| **PKI-08** | mTLS requires client cert | Probe failure categorized accurately, not mislabeled expired leaf |
+| **PKI-09** | JVM/Windows trust stores differ | Clearly reports client trust basis and per-group outcomes |
+| **PKI-10** | Issuing CA/intermediate nearing expiry | Dedicated CA alert lists dependent services |
+| **PKI-11** | Renewal job fails with time remaining | Logs automation failure so owners fix ahead of expiry |
+| **PKI-12** | Short-lived workload rotation | Uses lifetime-appropriate alerts; detects stalled controller |
+| **PKI-13** | Collector loses API read permissions | Raises visibility gap alert instead of false expiry |
+| **PKI-14** | Offline device's 802.1X client cert expires | Detection and compliant onboarding recovery workflow exist |
+| **PKI-15** | Cert fingerprint changes while SAN/service stay constant | Inventory maintains service/deployment continuity |
+| **PKI-16** | Production cert rotation | All target endpoints verified serving new cert without SLO drop |
+| **PKI-17** | Cert revoked prior to `NotAfter` | Not labeled `VALID_FOR_NOW` from date alone |
+| **PKI-18** | Handshake fails on DNS/firewall | Labeled `INCONCLUSIVE`/`NETWORK_FAILURE`, not `EXPIRED` |
+| **PKI-19** | Owner transfers teams or leaves | Alerts escalate rather than rotting in an unowned inbox |
+| **PKI-20** | Approved CA trust rollover | Representative clients and failover paths continue validating cleanly |
 
-**Chỉ kiểm thử trên hệ thống được phép**, ưu tiên staging/lab với certificate giả lập cho trường hợp hết hạn hoặc trust sai. Không cố tạo expired certificate trên production, không rút root CA của thiết bị người dùng và không ép failover ngoài change window.
+**Test only on authorized systems**, preferring staging/labs with synthetic certs for expired or untrusted cases. Never plant expired certs in production, yank roots off live user devices, or force unscheduled failovers.
 
-## 27. Những sai lầm phổ biến
+## 27. Common Mistakes
 
-| Sai lầm | Vì sao gây rủi ro | Cách làm đúng |
+| Mistake | Why It Creates Risk | Right Practice |
 |---|---|---|
-| Chỉ nhìn certificate đã phát hành ở CA | Có thể còn bản cũ tại LB/edge | Ghép issued–stored–deployed–observed |
-| Chỉ scan HTTPS public | Bỏ sót mTLS, VPN, Wi-Fi, RADIUS, origin và DR | Kiểm kê theo asset + service owner |
-| Coi một hostname là một certificate cố định | SNI, CDN POP, nhiều node và region có thể khác | Lưu nhiều deployment bindings |
-| Dùng CN thay SAN để kiểm tra hostname | Hostname verification hiện đại dựa chủ yếu trên SAN | Đọc SAN và dùng phép xác minh phù hợp |
-| Nghĩ NotAfter còn hạn chứng minh TLS an toàn | Trust chain, EKU, revocation, hostname có thể sai | Tách expiry khỏi TLS posture |
-| Đếm số ngày theo giờ địa phương không nhất quán | Alert sai lệch gần thời điểm hết hạn | Chuẩn hóa UTC, lưu timestamp |
-| Đặt warning 30 ngày cho tất cả certificate | Short-lived/multi-year/manual workflows rất khác nhau | Ngưỡng theo rotation/lead-time/risk |
-| Đóng alert ngay khi renewal job SUCCESS | Triển khai hoặc reload có thể chưa hoàn tất | Xác minh served fingerprint |
-| Bỏ qua node dự phòng | Failover có thể kích hoạt certificate hết hạn | Kiểm tra HA, DR và mọi region |
-| Tưởng có certificate trong keystore là app đang dùng | Alias/binding có thể khác | Xác minh config/runtime và endpoint |
-| Bỏ qua intermediate/root CA | Mất trust có thể ảnh hưởng nhiều service | CA dependency mapping và rollover plan |
-| Dùng cert public làm bằng chứng danh tính user | TLS server cert không xác nhận end-user | IAM/authorization riêng |
-| Tắt certificate verification để tránh outage | Mất xác thực server, tăng nguy cơ MITM | Khắc phục chain/identity/trust đúng cách |
-| Lưu private key trong inventory | Lộ bí mật bảo mật | Chỉ lưu metadata và secret reference |
-| Báo expired khi probe timeout | Có thể DNS/firewall/VPN lỗi | Trạng thái UNKNOWN và điều tra lớp mạng |
-| Coi CT là danh mục đầy đủ của PKI | CT không bao phủ private PKI và cert chưa triển khai | Kết hợp nhiều nguồn |
-| Dùng certificate chung cho nhiều thiết bị | Không thể thu hồi/quy trách nhiệm riêng | Ưu tiên danh tính thiết bị/workload riêng phù hợp |
-| Không có owner/escalation | Alert không được hành động dù phát hiện sớm | Gắn trách nhiệm và SLO xử lý |
-| Rollback sang key đã lộ | Khôi phục dịch vụ nhưng tái mở rủi ro | Kế hoạch thay key an toàn và incident response |
-| Không kiểm thử luồng DENY | Có thể vô tình mở quyền sau sửa TLS/mTLS | Kiểm tra cả quyền hợp lệ và bị từ chối |
+| Looking only at CA-issued certs | Old cert may still sit on LB/edge | Reconcile issued–stored–deployed–observed |
+| Scanning only public HTTPS | Misses mTLS, VPN, Wi-Fi, RADIUS, origins, DR | Inventory via assets + service owners |
+| Treating one hostname as one fixed cert | SNI, CDN POPs, nodes, and regions diverge | Store many-to-many deployment bindings |
+| Using CN instead of SAN for hostnames | Modern hostname checks rely on SAN | Read SANs and use standard verifiers |
+| Assuming unexpired `NotAfter` means safe TLS | Chain, EKU, revocation, or hostname may still fail | Separate expiry from full TLS posture |
+| Counting days in inconsistent local timezones | Alerts drift near expiration boundaries | Standardize on UTC timestamps |
+| Setting 30-day alerts for every certificate | Short-lived/multi-year/manual flows differ vastly | Tune thresholds by rotation/lead-time/risk |
+| Closing alerts on renewal job `SUCCESS` | Rollout or process reload may be incomplete | Verify live served fingerprints |
+| Skipping standby nodes | Failover activates expired standby cert | Test HA, DR, and all regions |
+| Assuming keystore presence equals active usage | App may read another alias/binding | Check runtime configs and live endpoints |
+| Ignoring intermediate/root CAs | Lost CA trust breaks many services at once | Map CA dependencies and plan rollovers |
+| Treating public server cert as user identity | TLS server cert never authenticates end-users | Enforce separate IAM/authorization |
+| Disabling cert checks to dodge outages | Strips server auth and enables MITM | Fix chains/identities/trust properly |
+| Storing private keys in inventory | Exposes sensitive secrets | Store metadata and secret references only |
+| Reporting `expired` on probe timeouts | DNS/firewall/VPN may be broken | Mark `UNKNOWN` and inspect network layers |
+| Treating CT as complete PKI catalog | CT misses private PKIs and undeployed certs | Correlate multiple data sources |
+| Sharing one cert across many devices | Prevents per-device revocation/attribution | Issue per-device/workload identities where feasible |
+| Lacking owners/escalations | Early alerts go un-acted upon | Assign clear accountability and SLAs |
+| Rolling back to compromised keys | Restores uptime while reopening severe risk | Rotate safely and trigger incident response |
+| Skipping DENY test cases | Fixes may accidentally widen access/mTLS trust | Test both allow and must-deny flows |
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Tại sao certificate đã cấp phát thành công chưa đủ chứng minh website đang phục vụ certificate mới?
-2. Phân biệt **issued, stored, deployed, observed/served** bằng một ví dụ CDN có hai vùng.
-3. Những trường X.509 nào tối thiểu cần đọc để biết certificate đang kiểm tra là bản nào và sắp hết hạn không?
-4. Vì sao **SAN** quan trọng hơn Subject CN khi xác minh tên HTTPS hiện đại?
-5. **Not Before** và **Not After** có ý nghĩa gì? Vì sao phải chuẩn hóa thời gian về UTC?
-6. Fingerprint khác serial, issuer và keystore alias như thế nào?
-7. Tại sao một certificate có NotAfter còn xa vẫn có thể bị client từ chối?
-8. Dùng **openssl x509 -checkend** thế nào và phải xử lý lỗi file/công cụ ra sao để không báo expired giả?
-9. Khi dùng **openssl s_client**, vì sao cần truyền đúng **-servername**?
-10. Vì sao một node/CDN POP khác có thể trả certificate cũ dù DNS hostname giống nhau?
-11. Những nguồn inventory nào bổ sung cho public TLS scan để bao phủ **mTLS, EAP-TLS và VPN**?
-12. Khi dùng **Windows Certificate Store** hoặc **Java keystore**, vì sao certificate có mặt chưa chứng minh đang được ứng dụng sử dụng?
-13. Tại sao chứng chỉ intermediate CA sắp hết hạn thường cần lead time và dependency mapping lớn hơn leaf thông thường?
-14. Root CA được xem là trust anchor có xử lý expiry hoàn toàn giống intermediate CA trên mọi client không?
-15. Certificate Transparency giúp phát hiện điều gì và không thể xác nhận điều gì?
-16. Đối với short-lived certificate tự rotate mỗi giờ, nên theo dõi những metric nào thay vì ngưỡng 30 ngày?
-17. Vì sao một client Wi-Fi EAP-TLS sau kỳ nghỉ dài có thể mất quyền mạng dù SSID và RADIUS đang hoạt động?
-18. Nếu certificate manager báo SUCCESS nhưng ingress chưa reload, alert nên hiển thị trạng thái gì?
-19. Những bước nào giúp điều tra một handshake failure mà không tự động kết luận do certificate expired?
-20. Khi gia hạn certificate cho API production, phải kiểm chứng cả **client hợp lệ và client không có quyền** như thế nào?
-21. Hãy thiết kế alert bao gồm certificate identity, owner, endpoint, last observed, lead time và next action.
-22. Sau khi sửa certificate cho region A, cần bằng chứng nào để xác nhận cả DR region B đã an toàn?
-23. Nếu một private key bị lộ, vì sao không nên chỉ gia hạn rồi tiếp tục dùng lại quy trình cũ mà không đánh giá incident response?
-24. Trong bài thực hành giả lập, vì sao CERT-B có thể là false positive còn CERT-F cần xử lý khẩn?
+1. Why is successful CA issuance insufficient to prove a website serves the new certificate?
+2. Contrast **issued, stored, deployed, and observed/served** using a two-region CDN example.
+3. Which minimum X.509 fields identify the exact certificate version and whether expiry is near?
+4. Why does **SAN** matter more than Subject CN in modern HTTPS name validation?
+5. What do **Not Before** and **Not After** mean, and why standardize on UTC?
+6. How do fingerprint, serial, issuer, and keystore alias differ?
+7. Why can a certificate with a distant `NotAfter` still be rejected by clients?
+8. How do you use **`openssl x509 -checkend`** and handle tool/file errors to avoid false expiry alerts?
+9. Why pass the right **`-servername`** to **`openssl s_client`**?
+10. Why can a different node/CDN POP return an old cert for the exact same DNS hostname?
+11. Which inventory sources complement public TLS scans to cover **mTLS, EAP-TLS, and VPNs**?
+12. In **Windows Certificate Store** or **Java keystores**, why doesn't a certificate's presence prove the app uses it?
+13. Why does an expiring intermediate CA usually demand longer lead times and dependency mapping than an ordinary leaf?
+14. Do all clients treat an expired root CA trust anchor identically to an expired intermediate CA?
+15. What does Certificate Transparency help detect, and what can it not confirm?
+16. For hourly-rotated short-lived certs, which metrics replace a 30-day threshold?
+17. Why might a Wi-Fi EAP-TLS client returning from a long vacation lose network access despite healthy SSIDs and RADIUS?
+18. If certificate manager reports `SUCCESS` yet ingress hasn't reloaded, what alert state should show?
+19. Which steps diagnose a handshake failure without assuming certificate expiration?
+20. After renewing a production API certificate, how do you verify both **authorized and unauthorized clients**?
+21. Design an alert containing certificate identity, owner, endpoint, last observed, lead time, and next action.
+22. After fixing region A's certificate, what evidence proves DR region B is safe?
+23. Upon private-key compromise, why avoid simply renewing with the same process without running incident response?
+24. In the synthetic lab exercise, why might CERT-B be a false positive while CERT-F demands urgent action?
 
-## 29. Ghi nhớ trọng tâm
+## 29. Key Takeaways
 
-**Kiểm kê certificate là kiểm kê mối quan hệ giữa chứng chỉ, PKI, tài sản, điểm triển khai và người chịu trách nhiệm theo thời gian.** Thấy certificate còn hạn trong CA hoặc secret store chưa đủ: phải đối chiếu **issued, stored, deployed và observed**, đặc biệt ở CDN, origin, ingress, load balancer, gateway VPN, 802.1X, service mesh và đường DR. Thông tin trọng yếu gồm **SAN, issuer, fingerprint/serial, NotBefore, NotAfter theo UTC, trust policy, lifecycle, service owner và served fingerprint**.
+**Certificate inventory tracks relationships among certificates, PKIs, assets, deployment points, and accountable owners over time.** Seeing an unexpired cert in the CA or secret store is never enough: reconcile **issued, stored, deployed, and observed** states across CDNs, origins, ingresses, load balancers, VPN gateways, 802.1X, service meshes, and DR paths. Essential fields include **SAN, issuer, fingerprint/serial, `NotBefore`/`NotAfter` in UTC, trust policy, lifecycle state, service owner, and served fingerprint**.
 
-**Phát hiện sắp hết hạn chỉ có ích khi tạo ra hành động trước lúc người dùng bị ảnh hưởng.** Ngưỡng phải dựa vào **criticality, blast radius, thời gian gia hạn–triển khai–kiểm thử, khả năng tự động hóa và chất lượng telemetry**; CA/root, short-lived workload và manual appliance không thể dùng một ngưỡng giống nhau. Cảnh báo phải gắn owner, nguồn bằng chứng, endpoint, thời điểm quan sát, kế hoạch renew và escalation; **không đóng chỉ vì CA báo SUCCESS** nếu chưa xác minh bản mới tại mọi điểm phục vụ liên quan.
+**Expiring certificate detection only pays off when it drives action before users feel impact.** Base thresholds on **criticality, blast radius, issue–deploy–test lead times, automation reliability, and telemetry freshness**—CAs/roots, short-lived workloads, and manual appliances cannot share one static rule. Alerts must name owners, evidence sources, endpoints, observation times, renewal plans, and escalations; **never close on CA `SUCCESS`** until every target listener is verified live.
 
-Kiểm thử có phép bằng **OpenSSL, PowerShell, keytool, API của cloud/Kubernetes và live TLS probes** giúp củng cố inventory nhưng không cần đọc private key hoặc quét mạng ngoài quyền. Sau khi sửa, hãy xác nhận **hostname/trust, mTLS/VPN/EAP-TLS, giao dịch ứng dụng, đường dự phòng và quy tắc phân quyền**. Kết luận cuối cùng phải phân biệt **đã quan sát, chưa thể kiểm chứng và đã phục hồi thành công**, vì **certificate lifecycle là bài toán an ninh và availability cùng lúc**.
+Authorized verification with **OpenSSL, PowerShell, `keytool`, cloud/Kubernetes APIs, and live TLS probes** strengthens inventory without touching private keys or scanning out-of-scope networks. After changes, confirm **hostname/trust, mTLS/VPN/EAP-TLS, business transactions, failover paths, and authorization policies**. Final reports must clearly separate **observed, unverified, and recovered**, because **certificate lifecycle management is simultaneously a security and availability discipline**.

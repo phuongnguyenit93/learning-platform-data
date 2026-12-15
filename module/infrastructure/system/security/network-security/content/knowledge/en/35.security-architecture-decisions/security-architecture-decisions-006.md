@@ -1,113 +1,113 @@
-# Thiết kế multi-region và failover trong kiến trúc bảo mật mạng
+# Multi-Region and Failover Design in Network Security Architecture
 
-**Chương:** Quyết định kiến trúc bảo mật mạng  
-**Chủ đề:** Thiết kế multi-region và failover  
-**Phạm vi:** Kiến trúc hệ thống phân tán qua nhiều vùng địa lý, bảo đảm liên tục dịch vụ và giữ nguyên các lớp phòng vệ mạng khi xảy ra sự cố.
+**Chapter:** Network Security Architecture Decisions  
+**Topic:** Multi-Region and Failover Design  
+**Scope:** Architecting systems distributed across geographic regions, ensuring service continuity while preserving network defense layers during disruptions.
 
-## 1. Vì sao phải thiết kế multi-region?
+## 1. Why Design for Multi-Region?
 
-Một hệ thống chỉ triển khai ở một vùng (region) có thể sử dụng nhiều availability zone (AZ), nhiều máy chủ và load balancer dự phòng mà vẫn chịu một **miền lỗi chung**: gián đoạn dịch vụ cấp vùng, hỏng đường kết nối diện rộng, mất phụ thuộc dùng chung hoặc sự cố cấu hình trên toàn vùng. Kiến trúc **multi-region** đặt năng lực cung cấp dịch vụ ở ít nhất hai region với khả năng chuyển lưu lượng và vận hành khi một region không còn đủ điều kiện phục vụ.
+A system deployed in a single region may span multiple availability zones (AZs), servers, and redundant load balancers while still sharing one **common failure domain**: regional service outages, wide-area circuit cuts, loss of shared dependencies, or region-wide configuration failures. A **multi-region** architecture places service capacity across at least two regions with the ability to shift traffic and operations when one region is no longer fit to serve.
 
-Tuy nhiên, tăng độ sẵn sàng không đồng nghĩa tăng an toàn nếu đường dự phòng đi vòng qua WAF, firewall, quản lý danh tính, ghi log hay kiểm soát khóa. **Thiết kế failover đúng phải duy trì các ranh giới bảo mật cốt lõi ngay cả ở chế độ suy giảm.**
+However, raising availability does not raise security if backup paths bypass WAFs, firewalls, identity management, logging, or key controls. **Sound failover design must preserve core security boundaries even in degraded mode.**
 
-Trong module `SECURITY_NETWORK_SECURITY`, bài này kết nối các lớp phòng vệ như phân đoạn, firewall, VPN, IDS/IPS, xác thực, DNS, giám sát lưu lượng, hạ tầng cloud và threat modeling với quyết định về khả năng khôi phục, vận hành và chi phí multi-region.
+Within the `SECURITY_NETWORK_SECURITY` module, this lesson ties defensive layers—segmentation, firewalls, VPNs, IDS/IPS, authentication, DNS, traffic monitoring, cloud infrastructure, and threat modeling—into multi-region recovery, operational, and cost decisions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt region, AZ, failure domain, failover, failback, disaster recovery (DR), high availability (HA) và business continuity.
-2. Chuyển yêu cầu kinh doanh thành RTO, RPO, SLO và kịch bản mất vùng có thể kiểm chứng.
-3. So sánh active–passive, warm standby, pilot light, active–active và mô hình đa vùng tự chủ.
-4. Thiết kế ingress, DNS/routing, mạng nội bộ, phân đoạn, egress, VPN, danh tính, khóa, giám sát và dữ liệu khi một region hỏng.
-5. Nhận diện rủi ro split-brain, stale DNS, capacity thiếu, drift chính sách bảo mật và phụ thuộc điều khiển tập trung.
-6. Lập decision record, runbook failover/failback và kiểm thử có điều kiện dừng, có chứng cứ.
+1. Distinguish region, AZ, failure domain, failover, failback, disaster recovery (DR), high availability (HA), and business continuity.
+2. Translate business requirements into verifiable RTO, RPO, SLO, and regional-loss scenarios.
+3. Compare active–passive, warm standby, pilot light, active–active, and autonomous multi-region models.
+4. Design ingress, DNS/routing, internal networking, segmentation, egress, VPN, identity, keys, monitoring, and data handling when one region fails.
+5. Identify risks of split-brain, stale DNS, insufficient capacity, security policy drift, and centralized control dependencies.
+6. Produce decision records, failover/failback runbooks, and tests with stop conditions and evidence.
 
-## 2. Khái niệm và ranh giới lỗi
+## 2. Concepts and Failure Boundaries
 
-| Thuật ngữ | Ý nghĩa thực tế | Câu hỏi cần đặt ra |
+| Term | Practical meaning | Questions to ask |
 |---|---|---|
-| **Availability zone (AZ)** | Miền lỗi độc lập tương đối về điện, mạng và cơ sở hạ tầng trong một region | Sự cố một AZ có làm sập toàn bộ dịch vụ không? |
-| **Region** | Vùng địa lý/logical deployment gồm một hoặc nhiều AZ | Những thành phần nào vẫn dùng chung giữa các region? |
-| **HA** | Giữ dịch vụ hoạt động khi một thành phần thông thường lỗi | Có loại bỏ được điểm lỗi đơn ở mỗi region không? |
-| **DR** | Khôi phục sau sự cố vượt quá khả năng chịu lỗi thông thường | Bao lâu chuyển được sang vùng dự phòng? Có mất dữ liệu không? |
-| **Failover** | Chuyển xử lý/lưu lượng từ hệ thống không đủ điều kiện sang hệ thống thay thế | Ai hoặc cơ chế nào quyết định chuyển? |
-| **Failback** | Đưa hệ thống trở lại trạng thái phục vụ mong muốn sau khi khôi phục | Dữ liệu và phiên có được đồng bộ/đối soát trước khi quay về? |
-| **Fault domain / failure domain** | Tập tài nguyên có thể cùng bị ảnh hưởng bởi một sự cố | Có phụ thuộc ẩn nào khiến hai region cùng lỗi không? |
-| **Control plane** | Nơi thiết lập cấu hình, cấp quyền và thay đổi trạng thái hạ tầng | Nếu control plane lỗi, data plane đang chạy có tiếp tục phục vụ không? |
-| **Data plane** | Nơi luồng yêu cầu và dữ liệu thực tế được xử lý | Luồng người dùng có phụ thuộc quá chặt vào một API điều khiển không? |
-| **Blast radius** | Quy mô hệ thống, danh tính hoặc dữ liệu bị tác động từ một lỗi/sự cố | Một thay đổi sai hoặc danh tính bị lộ có ảnh hưởng cả hai vùng không? |
+| **Availability zone (AZ)** | Relatively independent fault domain for power, network, and infra within one region | Does losing one AZ take down the entire service? |
+| **Region** | Geographic/logical deployment area containing one or more AZs | Which components remain shared across regions? |
+| **HA** | Keep service running when a routine component fails | Are single points of failure eliminated within each region? |
+| **DR** | Recover from major incidents beyond ordinary fault tolerance | How fast can traffic shift to backup? Is any data lost? |
+| **Failover** | Shift processing/traffic from an unfit system to an alternate system | Who or what mechanism triggers the shift? |
+| **Failback** | Return the system to desired serving state after recovery | Are data and sessions reconciled/synced before switching back? |
+| **Fault domain / failure domain** | Set of resources potentially impacted together by a single failure | Are there hidden dependencies causing both regions to fail together? |
+| **Control plane** | Where configurations, privileges, and infra state changes occur | If the control plane fails, can the active data plane keep serving? |
+| **Data plane** | Where live requests and actual data traffic are processed | Does the user flow depend too tightly on a control API? |
+| **Blast radius** | Scale of systems, identities, or data impacted by one error/incident | Can a bad change or leaked identity impact both regions? |
 
-**Multi-AZ** chủ yếu chống lỗi ở cấp zone. **Multi-region** tăng khả năng chịu lỗi cấp vùng nhưng cũng mở thêm đường mạng, điểm điều khiển, quyền truy cập và luồng dữ liệu liên vùng. Hai region có chung một nhà cung cấp, cùng hệ thống triển khai, cùng kho bí mật hoặc cùng root account vẫn có những rủi ro tương quan.
+**Multi-AZ** primarily mitigates zone-level faults. **Multi-region** extends resilience to regional outages, yet introduces extra network paths, control points, access rights, and cross-region data flows. Two regions sharing the same provider, deployment pipeline, secret store, or root account still carry correlated risks.
 
-### Không đánh đồng tính sẵn sàng với tính nhất quán
+### Do Not Equate Availability with Consistency
 
-Một region phụ có thể vẫn nhận HTTP request nhưng không xử lý đúng nếu database replica chưa đồng bộ, kho khóa không giải mã được dữ liệu hoặc hệ thống thanh toán bên ngoài mất kết nối. Health check chỉ kiểm tra `HTTP 200` tại trang chủ thường không đủ để xác định vùng đó **sẵn sàng phục vụ nghiệp vụ**.
+A secondary region might accept HTTP requests yet fail to process properly if database replicas lag, key vaults cannot decrypt data, or external payment systems lose connectivity. Health checks verifying only `HTTP 200` on a landing page rarely suffice to determine whether a region is **fit to serve business traffic**.
 
-## 3. Xác định yêu cầu trước khi chọn kiến trúc
+## 3. Define Requirements Before Choosing an Architecture
 
-### 3.1. RTO, RPO và SLO
+### 3.1. RTO, RPO, and SLO
 
-**Recovery Time Objective (RTO)** là thời gian tối đa mong muốn để khôi phục chức năng sau gián đoạn. **Recovery Point Objective (RPO)** là mức mất dữ liệu tối đa chấp nhận theo thời gian. Đây là **mục tiêu thiết kế**, không phải con số bảo đảm nếu chưa diễn tập và đo.
+**Recovery Time Objective (RTO)** is the maximum desired time to restore functionality after an outage. **Recovery Point Objective (RPO)** is the maximum tolerable data loss measured in time. These are **design targets**, not guaranteed figures without drills and measurements.
 
-Ví dụ đối với ứng dụng giao dịch nội bộ:
+Example for an internal transaction application:
 
-| Chức năng | RTO giả định | RPO giả định | Hướng thiết kế |
+| Function | Assumed RTO | Assumed RPO | Design direction |
 |---|---:|---:|---|
-| Trang thông tin công khai | 15 phút | 1 giờ với nội dung tĩnh | CDN đa vùng, origin dự phòng |
-| Đăng nhập và API người dùng | 5 phút | Phiên có thể đăng nhập lại | Identity có khả năng phục hồi, ứng dụng stateless |
-| Lệnh thanh toán/đơn hàng | 10 phút | Gần 0 hoặc mức được nghiệp vụ duyệt | Cơ chế ghi có kiểm soát, đối soát, chống ghi trùng |
-| Báo cáo phân tích | 4 giờ | 30 phút | Replica/batch và phục hồi bất đồng bộ |
+| Public informational site | 15 minutes | 1 hour for static content | Multi-region CDN, backup origins |
+| User login and API | 5 minutes | Sessions can re-login | Resilient identity, stateless apps |
+| Payment/order submission | 10 minutes | Near 0 or business-approved level | Controlled writes, reconciliation, duplicate-write prevention |
+| Analytics reports | 4 hours | 30 minutes | Replicas/batch and async recovery |
 
-RPO = 0 cho dữ liệu nghiệp vụ quan trọng có thể đòi hỏi cơ chế ghi đồng bộ/quorum hoặc giao thức nghiệp vụ đặc thù; không thể suy ra từ việc “đã bật replication”. Đồng bộ liên vùng cũng làm tăng độ trễ và có thể giảm khả năng ghi khi đường liên vùng mất.
+RPO = 0 for critical business data may require synchronous/quorum writes or specialized transaction protocols; it cannot be inferred merely from “enabling replication.” Cross-region sync also adds latency and can block writes if inter-region links break.
 
-Đối với SLO, phải thống nhất **người dùng đo được gì**: tỷ lệ request thành công, độ trễ p95/p99, khả năng hoàn thành giao dịch và tính đúng của dữ liệu. Thời gian DNS cập nhật chưa chắc là thời gian khôi phục được nghiệp vụ.
+For SLOs, agree on **what users actually experience**: request success rate, p95/p99 latency, transaction completion, and data correctness. DNS propagation time alone rarely equals business recovery time.
 
-Ví dụ: mục tiêu RTO = 10 phút nhưng quy trình phải chờ 12 phút để một nhóm trực on-call nhận cuộc gọi thì mục tiêu này không khả thi ngay từ thiết kế tổ chức.
+Example: targeting RTO = 10 minutes while procedures wait 12 minutes for an on-call responder to answer a page is organizationally infeasible from the start.
 
-### 3.2. Danh sách kịch bản lỗi có thể kiểm thử
+### 3.2. Testable Failure Scenarios
 
-Ít nhất cần phân biệt:
+At minimum, distinguish:
 
-- **Lỗi một AZ:** kiểm tra autoscaling/load balancing trong region hiện tại.
-- **Lỗi data plane một region:** request hoặc giao dịch thất bại dù control plane vẫn truy cập được.
-- **Lỗi control plane:** không tạo hoặc cập nhật được tài nguyên nhưng các đường dữ liệu hiện hữu có thể vẫn chạy.
-- **Đứt tuyến liên vùng:** hai phía còn sống nhưng không liên lạc/đồng bộ; nguy cơ split-brain.
-- **Lỗi DNS/traffic management:** backend khỏe nhưng không định tuyến được người dùng.
-- **Sự cố danh tính, KMS, chứng chỉ hoặc secret store:** máy ứng dụng khỏe nhưng không thể xác thực/giải mã/khởi động.
-- **Lỗi triển khai đồng thời:** một bản cấu hình sai được đẩy sang cả hai region.
-- **Sự cố bảo mật tại region chính:** cần cô lập và chuyển vùng mà không đồng bộ hóa dữ liệu/cấu hình đã bị xâm phạm.
+- **Single-AZ failure:** verify autoscaling/load balancing within the active region.
+- **Regional data-plane failure:** requests or transactions fail even while control planes stay reachable.
+- **Control-plane failure:** cannot provision or update resources, while active data paths may continue serving.
+- **Inter-region link cut:** both sides stay alive yet cannot communicate/sync; split-brain risk.
+- **DNS/traffic management failure:** healthy backends cannot receive routed users.
+- **Identity, KMS, certificate, or secret-store outage:** app hosts are healthy yet cannot authenticate/decrypt/boot.
+- **Simultaneous deployment failure:** a flawed configuration pushes to both regions.
+- **Security compromise in primary region:** must isolate and switch regions without syncing compromised data/configs.
 
-Mỗi kịch bản phải có tiêu chí **không đưa vào phục vụ**: region dự phòng thiếu log bắt buộc, không có WAF, chứng chỉ không hợp lệ, replica chưa nhất quán, thiếu năng lực xử lý hoặc chưa khẳng định được quyền truy cập.
+Each scenario needs **do-not-serve criteria**: the backup region lacks mandatory logs, lacks WAF, holds invalid certs, has inconsistent replicas, lacks capacity, or cannot verify access controls.
 
-## 4. Các mẫu kiến trúc multi-region
+## 4. Multi-Region Architecture Patterns
 
-| Mẫu | Cách hoạt động | Ưu điểm | Điểm cần kiểm soát |
+| Pattern | How it works | Pros | Control points |
 |---|---|---|---|
-| **Backup & restore** | Region phụ được dựng lại từ backup và cấu hình hạ tầng | Chi phí thường thấp, phù hợp RTO dài | Thời gian dựng, kiểm chứng backup, khóa giải mã, nguồn artifact |
-| **Pilot light** | Chỉ duy trì dữ liệu và các thành phần tối thiểu ở vùng phụ | Giảm chi phí so với chạy hai stack đầy đủ | Thời gian scale-out và khởi tạo lớp mạng/bảo mật |
-| **Warm standby** | Region phụ chạy sẵn nhưng năng lực thấp hơn | Chuyển nhanh hơn pilot light | Phải tăng công suất trước/đúng lúc sự cố; tắc nghẽn khi tải tăng |
-| **Active–passive/hot standby** | Vùng phụ gần như đầy đủ nhưng bình thường không nhận hoặc nhận ít tải | Quy trình sở hữu ghi đơn giản hơn | Tài nguyên nhàn rỗi; cấu hình có thể drift; cần diễn tập |
-| **Active–active** | Hai hoặc nhiều region cùng phục vụ lưu lượng thật | Khai thác tài nguyên và giảm độ trễ theo địa lý | Phân phối dữ liệu, nhất quán, routing, lỗi tương quan và dư tải khi một vùng hỏng |
+| **Backup & restore** | Secondary region rebuilt from backups and infra configs | Typically lower cost, fits long RTO | Rebuild speed, backup verification, decryption keys, artifact sources |
+| **Pilot light** | Keeps only data and minimal core components in backup region | Cheaper than running two full stacks | Scale-out duration and initializing network/security layers |
+| **Warm standby** | Secondary region runs pre-provisioned at reduced capacity | Faster cutover than pilot light | Scaling up before/during incidents; bottlenecks under traffic spikes |
+| **Active–passive/hot standby** | Secondary nearly full-scale yet normally takes no or minimal load | Simpler write-ownership flow | Idle resources; config drift risk; requires drills |
+| **Active–active** | Two or more regions serve live production traffic simultaneously | Uses capacity and cuts geographic latency | Data distribution, consistency, routing, correlated faults, single-region surge headroom |
 
-Tên gọi có thể khác giữa tổ chức; hãy mô tả **hành vi thực tế**, mức tải bình thường và cách chuyển khi lỗi thay vì chỉ ghi “active–active”.
+Terminology varies across organizations; describe **actual behavior**, normal load split, and failure cutover mechanics rather than simply writing “active–active.”
 
-### Hướng lựa chọn
+### Selection Guidelines
 
-- RTO vài giờ, chấp nhận RPO theo chu kỳ backup: có thể bắt đầu bằng **backup & restore**.
-- RTO vài chục phút, hạ tầng có thể tái dựng bằng IaC: cân nhắc **pilot light** hoặc **warm standby**.
-- RTO vài phút, cần đường thay thế có sẵn: cân nhắc **hot standby** hoặc **active–active** kèm điều kiện kiểm thử nghiêm ngặt.
-- Yêu cầu giao dịch đồng thời đa vùng với RPO rất thấp: phải giải quyết mô hình ghi, xung đột và tính nhất quán ngay từ tầng dữ liệu; chỉ thêm load balancer không giải quyết được.
+- RTO in hours, RPO matching backup cadence: start with **backup & restore**.
+- RTO in tens of minutes, infra rebuildable via IaC: consider **pilot light** or **warm standby**.
+- RTO in minutes, needing ready alternate paths: consider **hot standby** or **active–active** with strict test gates.
+- Concurrent multi-region transactions with ultra-low RPO: solve write models, conflicts, and consistency at the data layer first; adding load balancers alone will not solve it.
 
-Thiết kế luôn phải đi kèm phân tích chi phí, kỹ năng vận hành và kịch bản lỗi tương quan, không chỉ so sánh thông số “uptime”.
+Designs must always include cost analysis, operational skills, and correlated-fault scenarios—not merely comparing “uptime” percentages.
 
-## 5. Kiến trúc tham chiếu: hai region, các lớp phòng vệ tương đương
+## 5. Reference Architecture: Two Regions, Equivalent Defensive Layers
 
-Giả sử hệ thống có **Region A** và **Region B**, mỗi vùng có nhiều AZ, ingress, web/API, dữ liệu, egress, firewall và telemetry riêng. DNS/traffic steering định tuyến đến region đủ điều kiện phục vụ. Hệ thống danh tính, bí mật và quản lý khóa được thiết kế để không tạo điểm lỗi đơn trên đường khôi phục.
+Suppose a system spans **Region A** and **Region B**, each with multiple AZs, ingress, web/API, data, egress, firewalls, and dedicated telemetry. DNS/traffic steering routes to eligible serving regions. Identity, secrets, and key management are architected to avoid single points of failure on the recovery path.
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / đối tác"]
+    U["Users / partners"]
     D["Authoritative DNS / Global traffic manager<br/>health-based routing"]
     U --> D
     subgraph A["Region A"]
@@ -137,207 +137,207 @@ flowchart TD
     D --> IA
     D --> IB
     DA <-->|"Replication / controlled promotion"| DB
-    LA --> SIEM["Tập trung và lưu trữ sự kiện<br/>trong failure domain độc lập"]
+    LA --> SIEM["Event aggregation and retention<br/>in an independent failure domain"]
     LB --> SIEM
 ~~~
 
-**Các đặc điểm quan trọng:**
+**Key characteristics:**
 
-1. Region B có đủ **WAF, chứng chỉ, policy, nhóm mạng, IAM/service identity, KMS/key access, logging** và nguồn cấu hình cần thiết trước khi được phép nhận tải.
-2. Region A và B có ranh giới mạng rõ; không mở “allow all” liên vùng để đơn giản hóa replication.
-3. Đường dữ liệu cần vận hành mà không phụ thuộc vào thao tác tạo tài nguyên hoặc cấp quyền khẩn cấp trong một control plane đang lỗi.
-4. DNS/traffic manager phải được xem là một phụ thuộc riêng với độ sẵn sàng, bảo vệ và kế hoạch vận hành.
-5. Mô hình sao chép dữ liệu phụ thuộc yêu cầu nghiệp vụ; sơ đồ hai chiều **không mặc định có nghĩa cả hai bên cùng được ghi**.
+1. Region B possesses full **WAF, certificates, policies, network groups, IAM/service identities, KMS/key access, logging**, and required configs before accepting live load.
+2. Regions A and B enforce clear network boundaries; never open cross-region “allow all” merely to simplify replication.
+3. Data paths must operate without requiring emergency resource creation or privilege grants in a broken control plane.
+4. DNS/traffic managers must be treated as dedicated dependencies with their own availability, protection, and ops plans.
+5. Data replication models follow business rules; bidirectional arrows **do not imply both sides accept concurrent writes**.
 
-### Lưu ý về phụ thuộc chung
+### Watch for Shared Dependencies
 
-Sơ đồ có hai region chưa đủ nếu cả hai phụ thuộc vào một NAT gateway, một VPN concentrator, một IdP endpoint, một key vault, một kho container image, một máy chủ DNS nội bộ hoặc một pipeline triển khai ở Region A. Cần vẽ **dependency graph** đến tầng vận hành, không chỉ luồng HTTP công khai.
+Drawing two regions means little if both depend on one NAT gateway, one VPN concentrator, one IdP endpoint, one key vault, one container registry, one internal DNS server, or one deployment pipeline in Region A. Draw a **dependency graph** down to the operational layer, not just public HTTP paths.
 
-## 6. Thiết kế lưu lượng vào: DNS, CDN, Anycast và load balancer
+## 6. Designing Inbound Traffic: DNS, CDN, Anycast, and Load Balancers
 
-### 6.1. Lựa chọn cơ chế chuyển hướng
+### 6.1. Selecting Redirection Mechanisms
 
-| Cơ chế | Ưu điểm | Giới hạn và điều kiện |
+| Mechanism | Pros | Limits and conditions |
 |---|---|---|
-| **DNS health-based / weighted routing** | Dễ tích hợp, không cần một IP toàn cục | TTL không bảo đảm mọi resolver/client đổi ngay; cache, kết nối cũ và negative caching |
-| **Global L7 load balancing** | Có thể đo health ở lớp ứng dụng và chuyển vùng nhanh | Là một phụ thuộc toàn cục; phải xem năng lực chống DDoS, WAF, chứng chỉ và nơi xử lý TLS |
-| **Anycast / BGP steering** | Cho phép một IP công bố ở nhiều điểm mạng | Tốc độ hội tụ và trạng thái phiên phụ thuộc thiết kế mạng; cần quyền vận hành định tuyến, chống route leak/hijack |
-| **CDN + nhiều origin** | Bảo vệ ingress, cache giảm tải và chuyển origin | Không che được lỗi của chức năng động khi origin/data thiếu; cache policy phải đúng |
-| **Client-side failover** | Ứng dụng client biết nhiều endpoint | Cần xử lý retry, idempotency, bảo mật chứng chỉ và tránh retry storm |
+| **DNS health-based / weighted routing** | Easy integration, no global IP required | TTL does not guarantee immediate client switch; caches, sticky connections, and negative caching |
+| **Global L7 load balancing** | Measures app-layer health and shifts regions quickly | Becomes a global dependency; check DDoS capacity, WAF, certs, and TLS termination location |
+| **Anycast / BGP steering** | Advertises one IP from multiple network locations | Convergence speed and session state depend on routing; requires BGP ops and anti-route-leak/hijack controls |
+| **CDN + multiple origins** | Protects ingress, caches load, fails over origins | Cannot mask dynamic failures when origin/data is missing; cache policies must be right |
+| **Client-side failover** | Clients know multiple endpoints | Must handle retries, idempotency, cert security, and prevent retry storms |
 
-Không nên dùng đồng thời nhiều cơ chế chuyển hướng với quyền quyết định độc lập mà thiếu thứ tự ưu tiên; nếu chúng đánh giá health khác nhau, client có thể bị đẩy qua lại giữa các region.
+Avoid running multiple independent traffic-steering mechanisms without clear precedence; if their health checks disagree, clients can bounce back and forth between regions.
 
-### 6.2. TTL và thời gian chuyển
+### 6.2. TTL and Cutover Time
 
-Giả sử TTL bản ghi DNS là 60 giây và hệ thống health check nhận ra lỗi sau 30 giây. Không thể kết luận RTO = 90 giây: một số resolver kéo dài cache; client có thể giữ kết nối, có DNS cache riêng hoặc retry đến IP cũ. Thời gian chuyển quan sát được là tổng hợp của phát hiện lỗi, quyết định, phân phối tuyến, tái kết nối, warm-up và khả năng xử lý nghiệp vụ.
+Suppose DNS TTL is 60 seconds and health checks detect failure after 30 seconds. You cannot conclude RTO = 90 seconds: some resolvers honor longer caches; clients keep persistent connections, maintain local DNS caches, or retry old IPs. Observed failover time sums fault detection, decision, route propagation, reconnection, warm-up, and business processing readiness.
 
-Sử dụng DNSSEC nếu kiến trúc/threat model yêu cầu bảo vệ tính toàn vẹn trả lời DNS; bảo đảm cấu hình ký và quản lý khóa tồn tại trên toàn bộ đường chuyển. Cần kiểm tra việc đổi đích có giữ đúng hostname, chứng chỉ TLS và chính sách mTLS hay không.
+Use DNSSEC if architecture/threat models demand DNS response integrity; verify signing configs and key management survive across cutover paths. Confirm destination changes preserve expected hostnames, TLS certificates, and mTLS policies.
 
-### 6.3. Health check phải đại diện cho nghiệp vụ
+### 6.3. Health Checks Must Represent Business Readiness
 
-Một thiết kế hữu ích dùng nhiều tầng:
+A practical design layers checks:
 
-| Tầng health | Ví dụ | Mục đích |
+| Health layer | Example | Purpose |
 |---|---|---|
-| L3/L4 | Kết nối đến endpoint trên port yêu cầu | Loại bỏ hỏng đường hoặc listener |
-| L7 | API probe có deadline, trả status đúng | Phát hiện web/API không phản hồi |
-| Readiness | Ứng dụng kết nối được DB/cache/secret store cần thiết | Ngăn chuyển vào vùng ứng dụng không sẵn sàng |
-| Business canary | Giao dịch giả lập được phép, không tạo dữ liệu thật | Kiểm tra toàn tuyến phục vụ nghiệp vụ |
-| Security readiness | WAF, xác thực, chứng chỉ, rate limit, logging bắt buộc | Ngăn chuyển vùng vào đường kém bảo vệ |
+| L3/L4 | Connect to endpoint on required port | Eliminate broken paths or listeners |
+| L7 | API probe with deadline returning valid status | Detect unresponsive web/API tiers |
+| Readiness | App reaches required DB/cache/secret stores | Prevent routing into an unready region |
+| Business canary | Authorized synthetic transaction creating no real data | Verify end-to-end business path |
+| Security readiness | Mandatory WAF, auth, certs, rate limits, logging | Prevent failing over into under-protected paths |
 
-Đừng để một kiểm tra quá nặng tạo thêm tải và làm cả hai region suy giảm. Probe nên có ngưỡng, timeout, retry có kiểm soát, nhiều vị trí quan sát và chống dao động (hysteresis). **Một region mất monitoring** không đương nhiên tương đương **region đã chết**.
+Do not let overly heavy health checks generate load that degrades both regions. Probes need thresholds, timeouts, controlled retries, multiple vantage points, and anti-flap hysteresis. **Losing monitoring in a region** is not automatically equivalent to **the region being dead**.
 
-## 7. Mạng và phân đoạn liên vùng
+## 7. Inter-Region Networking and Segmentation
 
-### 7.1. Kế hoạch địa chỉ và routing
+### 7.1. Addressing and Routing Plans
 
-Ví dụ phân bổ CIDR không trùng lặp:
+Example non-overlapping CIDR allocation:
 
-| Vùng | Dải ví dụ | Các phân đoạn trong vùng |
+| Region | Example range | Regional segments |
 |---|---|---|
 | Region A | `10.84.0.0/16` | Ingress `10.84.10.0/24`, App `10.84.20.0/24`, Data `10.84.30.0/24`, Management `10.84.40.0/24` |
 | Region B | `10.85.0.0/16` | Ingress `10.85.10.0/24`, App `10.85.20.0/24`, Data `10.85.30.0/24`, Management `10.85.40.0/24` |
 
-Dải này minh họa cách tránh CIDR chồng lấn; triển khai thật phải kiểm tra va chạm với mạng on-premises, VPN, peering và nhà cung cấp. Cần thiết kế route table theo miền tin cậy, tránh default route hoặc quảng bá prefix rộng khiến luồng từ App vùng A đi vào Data vùng B không được kiểm soát.
+These ranges illustrate avoiding CIDR overlap; real deployments must check collisions against on-premises networks, VPNs, peering, and vendors. Design route tables by trust domain, avoiding default routes or overly broad prefixes that let Region A's App zone reach Region B's Data zone unchecked.
 
-Inter-region networking có thể dùng peering, transit hub, mạng backbone của cloud, IPsec VPN hoặc kết nối riêng. Các lựa chọn khác nhau về tính sẵn sàng, mã hóa in transit, throughput, chi phí truyền dữ liệu và điểm kiểm soát. Khi dùng VPN, nên đánh giá gateway, đường ISP, khóa/chứng chỉ, cấu hình IKE/IPsec và cơ chế tái lập tunnel ở cả hai đầu. Một cặp đường hầm đi qua cùng một thiết bị biên vẫn có điểm lỗi chung.
+Inter-region networking can use peering, transit hubs, cloud backbones, IPsec VPNs, or private circuits. Options differ in availability, in-transit encryption, throughput, data-transfer cost, and control points. When using VPNs, inspect gateways, ISP circuits, keys/certs, IKE/IPsec parameters, and tunnel re-establishment on both ends. A tunnel pair traversing the same edge device retains a common fault point.
 
-### 7.2. Ma trận kiểm soát east–west
+### 7.2. East–West Control Matrix
 
-| Source | Destination | Giao thức/dịch vụ | Nguyên tắc |
+| Source | Destination | Protocol/service | Principle |
 |---|---|---|---|
-| Internet | Public ingress A/B | HTTPS 443 | Chỉ qua lớp DDoS/WAF, không vào thẳng app/data |
-| Public ingress trong region | App cùng region | Cổng dịch vụ đã công bố | Allow theo workload identity/nhóm, giới hạn nguồn |
-| App trong region | Database cùng region | Cổng DB được phê duyệt | Chỉ định danh dịch vụ cần thiết; tối thiểu quyền |
-| DB A | DB B | Kênh replication cụ thể | mTLS/IPsec theo khả năng, chỉ các endpoint replication |
-| Management A/B | Workload được quản trị | Giao thức quản trị theo role | JIT/PAM, MFA ở điểm vào, audit hoạt động |
-| App A | Data B | Mặc định deny | Chỉ mở khi kiến trúc nghiệp vụ yêu cầu cụ thể |
-| Internet | Management/Data | Deny | Không công bố trực tiếp endpoint nhạy cảm |
+| Internet | Public ingress A/B | HTTPS 443 | Only through DDoS/WAF layer, never direct to app/data |
+| Regional public ingress | Same-region App | Published service ports | Allow by workload identity/group, restrict sources |
+| Regional App | Same-region Database | Approved DB port | Specific service identities only; least privilege |
+| DB A | DB B | Specific replication channel | mTLS/IPsec where supported, replication endpoints only |
+| Management A/B | Managed workloads | Role-based admin protocols | JIT/PAM, entry MFA, activity auditing |
+| App A | Data B | Default deny | Open only when explicitly required by business architecture |
+| Internet | Management/Data | Deny | Never expose sensitive endpoints directly |
 
-Các quy tắc phải được áp dụng **theo cả hai chiều của phiên phù hợp**, đặc biệt với firewall stateful, NAT và route bất đối xứng. Network ACL/stateless firewall cần cho phép luồng phản hồi theo thiết kế; mở port ephemeral tùy tiện có thể làm tăng bề mặt tấn công.
+Rules must apply **to both directions of applicable sessions**, especially with stateful firewalls, NAT, and asymmetric routes. Network ACLs/stateless firewalls must permit return flows per design; arbitrarily opening ephemeral ports widens attack surfaces.
 
-### 7.3. Điểm khó với firewall stateful và NAT
+### 7.3. Stateful Firewall and NAT Challenges
 
-Khi chuyển region, bảng trạng thái kết nối (conntrack), phiên NAT và TCP/TLS thường **không được chuyển theo**; client cần tái kết nối. Nếu có stateful inspection ở đường liên vùng, cần kiểm tra đường đi và về đi qua cùng thiết bị/cặp thiết bị. Route bất đối xứng có thể khiến firewall đánh rớt gói hợp lệ sau failover.
+During regional failover, connection tracking (conntrack) tables, NAT sessions, and TCP/TLS states **normally do not transfer**; clients must reconnect. If stateful inspection sits on inter-region paths, verify forward and return paths hit the same appliance/pair. Asymmetric routing causes stateful firewalls to drop valid post-failover packets.
 
-Egress cũng cần được dự phòng. Nếu vùng phụ có IP egress khác, đối tác sử dụng allowlist địa chỉ IP có thể chặn yêu cầu. Tránh giải pháp mở toàn bộ egress lúc khẩn cấp; hãy đăng ký dải egress dự phòng, giới hạn đích và kiểm thử kết nối từ trước.
+Egress requires redundancy too. If the secondary region uses different egress IPs, partners enforcing IP allowlists may block requests. Never open all egress during emergencies; pre-register backup egress ranges, restrict destinations, and test connectivity beforehand.
 
-## 8. Giữ nguyên bảo mật trong chế độ failover
+## 8. Preserving Security During Failover Mode
 
-### 8.1. Identity, quyền và xác thực
+### 8.1. Identity, Privileges, and Authentication
 
-- Bảo đảm người dùng và service identity được xác thực ở vùng dự phòng theo kiến trúc đã duyệt; phân biệt **IdP control plane** với token validation cục bộ ở data plane.
-- Nếu một IdP trung tâm không sẵn sàng, xác định chính xác tác vụ nào vẫn được phép nhờ token đã cấp, thời hạn token và thời điểm cần refresh. Không mặc định gia hạn vô hạn hoặc bỏ xác thực.
-- Cấu hình RBAC/IAM, policy network, service account, role trust và scope dữ liệu tương đương về **mức bảo vệ**; có thể khác định danh tài nguyên giữa vùng nhưng cùng ý định chính sách.
-- Quản trị viên dùng MFA, PAM/JIT và tài khoản khẩn cấp có kiểm soát, có audit, kiểm tra định kỳ. Tránh yêu cầu phát sinh quyền admin diện rộng trong lúc failover.
-- Nếu sử dụng hệ thống directory tự quản trị, kiểm tra DNS, replication, sites/subnets, thời gian và điều kiện đăng nhập khi mất một region.
+- Ensure users and service identities authenticate in the backup region per approved architecture; separate the **IdP control plane** from local token validation in the data plane.
+- If a central IdP goes unreachable, define precisely which actions remain permitted via already-issued tokens, token lifetimes, and refresh limits. Never grant indefinite extensions or drop authentication.
+- Maintain equivalent **protection levels** across RBAC/IAM, network policies, service accounts, role trusts, and data scopes; resource IDs may differ across regions while policy intent matches.
+- Administrators use MFA, PAM/JIT, and audited, periodically tested emergency accounts. Avoid needing ad-hoc broad admin rights during a failover.
+- If running self-managed directories, verify DNS, replication, sites/subnets, time sync, and login behavior when one region drops.
 
-**Mấu chốt:** phiên mới trên region B phải có khả năng xác thực hợp lệ trong điều kiện lỗi đã giả định, nhưng vẫn tuân thủ chính sách truy cập bắt buộc.
+**Core principle:** new sessions in Region B must authenticate validly under assumed failure conditions while still obeying mandatory access policies.
 
-### 8.2. Mã hóa, khóa, chứng chỉ và secrets
+### 8.2. Encryption, Keys, Certificates, and Secrets
 
-Với dữ liệu mã hóa bằng KMS/HSM theo region, chỉ sao chép ciphertext là chưa đủ: region B còn cần cơ chế sử dụng khóa hợp lệ. Lựa chọn key replication, multi-region keys hoặc thiết kế decrypt/re-encrypt phải dựa vào mô hình quản lý khóa thực tế và quy định dữ liệu; các nhà cung cấp có ngữ nghĩa khác nhau.
+For data encrypted with regional KMS/HSMs, replicating ciphertext alone is insufficient: Region B needs valid key access. Choosing key replication, multi-region keys, or decrypt/re-encrypt workflows depends on actual key management models and data laws; cloud providers implement differing semantics.
 
-Nên kiểm thử:
+Tests to run:
 
-1. Region B khởi chạy ứng dụng và đọc secrets khi Region A không thể truy cập.
-2. Region B giải mã được dữ liệu sao chép đúng quyền; không yêu cầu root/admin thao tác khẩn cấp.
-3. Chứng chỉ TLS/mTLS, chuỗi tin cậy, revocation policy và vòng đời gia hạn hoạt động độc lập với region lỗi.
-4. Backup chứa dữ liệu mã hóa có thể phục hồi bằng khóa hợp lệ; khóa backup phải có chính sách phục hồi và kiểm soát truy cập.
-5. Khóa/secrets bị nghi xâm phạm phải có luồng **rotate/revoke/contain** riêng; failover không được nhân bản bí mật đã bị chiếm mà không đánh giá.
+1. Region B boots applications and reads secrets while Region A is unreachable.
+2. Region B decrypts replicated data under least-privilege roles without emergency root/admin intervention.
+3. TLS/mTLS certificates, trust chains, revocation policies, and renewal lifecycles run independently of the failed region.
+4. Backups holding encrypted data restore using valid keys; backup keys have dedicated recovery and access controls.
+5. Suspected compromised keys/secrets follow a dedicated **rotate/revoke/contain** flow; failover must never replicate compromised secrets blindly.
 
-### 8.3. WAF, DDoS, IDS/IPS và quan sát
+### 8.3. WAF, DDoS, IDS/IPS, and Observability
 
-- WAF/rate limit/bot defense cần có chính sách tương đương ở cả hai ingress, bao gồm ngoại lệ, rule cập nhật và phương án rollback.
-- DDoS protection phải bao phủ endpoint thực tế sau khi DNS/Anycast chuyển; tải chuyển vùng có thể bị hiểu nhầm là spike tấn công.
-- IDS/IPS, NDR và EDR phải giám sát được mạng east–west lẫn luồng management của region B. Nếu cần kiểm tra mã hóa, xác định điểm TLS termination và vấn đề riêng tư.
-- Log xác thực, truy cập mạng, WAF, firewall, DNS và audit control plane phải tồn tại khi vùng chính mất. Cân nhắc lưu trữ/tổng hợp log trong failure domain độc lập với nguồn sinh sự kiện, có retention và quyền read riêng.
-- Quy tắc SIEM nên nhận biết `region_id`, `failover_event_id`, thay đổi lưu lượng, destination và status của dịch vụ để không mất ngữ cảnh.
+- WAF/rate-limit/bot defenses need equivalent policies on both ingresses, including exceptions, rule updates, and rollback plans.
+- DDoS protection must cover post-cutover endpoints after DNS/Anycast shifts; failover traffic surges can be misread as attack spikes.
+- IDS/IPS, NDR, and EDR must cover Region B's east–west and management flows. If decrypting for inspection, define TLS termination points and privacy controls.
+- Auth, network, WAF, firewall, DNS, and control-plane audit logs must survive primary-region loss. Consider aggregating/storing logs in an independent failure domain with dedicated retention and read access.
+- SIEM rules should recognize `region_id`, `failover_event_id`, traffic shifts, destinations, and service states to retain context.
 
-Không nên tắt WAF, MFA, mTLS hoặc logging chỉ để tăng tỷ lệ thành công trong một sự cố. Nếu có chế độ **degraded operation** được duyệt, phải mô tả rõ chức năng nào tạm ngưng và dữ liệu nào vẫn được bảo vệ.
+Never disable WAF, MFA, mTLS, or logging just to raise success rates during an incident. Any approved **degraded operation** mode must specify which functions pause and which data remains protected.
 
-## 9. Dữ liệu: replication, split-brain và giao dịch
+## 9. Data: Replication, Split-Brain, and Transactions
 
-### 9.1. Các cách sao chép dữ liệu
+### 9.1. Replication Models
 
-| Mô hình | Đặc điểm | Rủi ro chính |
+| Model | Characteristics | Primary risk |
 |---|---|---|
-| **Asynchronous replication** | Vùng phụ nhận thay đổi sau vùng chính | Có replication lag, RPO có thể lớn hơn 0 |
-| **Synchronous replication** | Ghi chỉ hoàn thành theo điều kiện ack/quorum | Độ trễ liên vùng, giảm khả năng ghi khi đứt kết nối |
-| **Single-writer + replica promotion** | Chỉ một writer hợp lệ tại một thời điểm | Cần fencing writer cũ trước khi promote vùng phụ |
-| **Multi-writer** | Nhiều vùng nhận ghi đồng thời | Xung đột, thứ tự cập nhật, partition, logic hòa giải |
-| **Backup/snapshot** | Khôi phục trạng thái ở một thời điểm | Khả năng mất dữ liệu và tốc độ restore; kiểm tra backup độc lập |
+| **Asynchronous replication** | Secondary receives changes after primary | Replication lag, RPO likely > 0 |
+| **Synchronous replication** | Writes complete only upon ack/quorum | Cross-region latency, reduced write availability if link cuts |
+| **Single-writer + replica promotion** | Only one valid writer at a time | Must fence old writer before promoting secondary |
+| **Multi-writer** | Multiple regions accept writes concurrently | Conflicts, ordering, partitions, reconciliation logic |
+| **Backup/snapshot** | Restore state at a point in time | Potential data loss and restore speed; test backups independently |
 
-Chọn mô hình theo **bất biến nghiệp vụ**: một đơn hàng chỉ được ghi nhận thanh toán một lần, tồn kho không âm, số dư phải đối soát, sự kiện phải xử lý idempotent. Không được để traffic manager tự quyết định hai vùng đều được ghi nếu database không hỗ trợ nhất quán tương ứng.
+Select models around **business invariants**: an order is charged once, inventory stays non-negative, balances reconcile, events process idempotently. Never let a traffic manager send writes to both regions if the database lacks matching consistency guarantees.
 
-### 9.2. Split-brain và fencing
+### 9.2. Split-Brain and Fencing
 
-Tình huống: liên kết giữa A và B mất, nhưng cả hai còn sống. Nếu mỗi bên tự coi bên kia đã chết và cùng nhận write, dữ liệu có thể phân nhánh. Health check từ một vị trí duy nhất không đủ để phân biệt **region down** với **network partition**.
+Scenario: the A–B link breaks while both regions stay alive. If each assumes the other died and accepts writes, data diverges. Health checks from one vantage point cannot distinguish **region down** from **network partition**.
 
-Phòng ngừa gồm các cơ chế tùy nền tảng:
+Platform-dependent mitigations:
 
-- Có một **nguồn thẩm quyền xác định writer** (quorum/consensus/lease với điều kiện phù hợp), không dùng hai bộ điều khiển failover độc lập.
-- **Fencing** writer cũ trước khi promote writer mới; đối với nền tảng thiếu fencing tin cậy, ưu tiên ngừng ghi hơn là nhận ghi sai.
-- Dùng transaction ID, idempotency key, outbox/inbox hoặc cơ chế chống xử lý trùng khi retry.
-- Giữ cơ chế đối soát và xác nhận replication lag/commit index/LSN theo loại database trước khi tiếp tục.
-- Nếu failover do xâm nhập, xác định **mốc dữ liệu sạch**; replica đồng bộ có thể đã nhận dữ liệu bị sửa độc hại.
+- Establish a single **authoritative writer arbiter** (quorum/consensus/lease under valid conditions) rather than two independent failover controllers.
+- **Fence** the old writer before promoting the new one; on platforms lacking reliable fencing, prefer halting writes over accepting conflicting writes.
+- Use transaction IDs, idempotency keys, outbox/inbox patterns, or duplicate-processing guards on retries.
+- Reconcile and verify replication lag/commit index/LSN per database engine before resuming.
+- If failing over due to intrusion, establish a **clean recovery point**; synchronous replicas may already hold maliciously altered data.
 
-### 9.3. Phân biệt failover ứng dụng và failover dữ liệu
+### 9.3. Distinguish Application Failover from Data Failover
 
-Có thể chuyển web/API sang B rất nhanh trong khi database vẫn là A. Kiến trúc như vậy vẫn phụ thuộc A ở lớp dữ liệu; nếu mất toàn Region A thì ứng dụng B không hoạt động đúng. Cần ghi rõ đường dữ liệu bình thường và đường dữ liệu khi A thật sự biến mất.
+Web/API tiers can shift to B rapidly while the database stays in A. Such designs remain dependent on A at the data tier; losing all of Region A breaks apps in B. Explicitly document both normal data paths and paths when A vanishes completely.
 
-## 10. Tính toán năng lực dự phòng và giới hạn tải
+## 10. Calculating Spare Capacity and Load Limits
 
-Giả sử tải giờ cao điểm của hệ thống là **9.000 request/giây**, hai region phục vụ 50/50. Bình thường mỗi region nhận 4.500 request/giây.
+Suppose system peak load is **9,000 requests/second**, split 50/50 across two regions. Normally each region serves 4,500 requests/second.
 
-Nếu mỗi region chỉ có khả năng xử lý tối đa 6.500 request/giây, sau khi A mất thì B phải nhận 9.000 request/giây và sẽ quá tải **2.500 request/giây**. Gọi đây là “active–active, nên có HA” là đánh giá thiếu cơ sở.
+If each region caps at 6,500 requests/second, losing A forces B to receive 9,000 requests/second—overloading by **2,500 requests/second**. Calling this “active–active, therefore HA” is unsubstantiated.
 
-Mô hình đơn giản:
-
-\[
-C_{\text{mỗi vùng}} \geq \frac{L_{\text{đỉnh còn phục vụ}}}{N-k} \times (1+m)
-\]
-
-Trong đó `N` là số region hoạt động bình thường, `k` là số region phải chịu lỗi đồng thời, `L` là tổng tải cần phục vụ, `m` là hệ số dự phòng (headroom). Với hai region và yêu cầu chịu lỗi một region, `N-k=1`. Nếu chọn headroom 25%:
+Simple sizing model:
 
 \[
-C_{\text{mỗi vùng}} \geq 9{,}000 \times 1{,}25 = 11{,}250\ \text{request/giây}.
+C_{\text{per region}} \geq \frac{L_{\text{peak remaining load}}}{N-k} \times (1+m)
 \]
 
-Đây chỉ là **ước lượng capacity ở tầng request**, chưa tính giới hạn DB connections, queue, cache miss, upstream API, WAF/DDoS rate limit, NAT ports, băng thông egress hay chi phí cross-region. Với warm standby, cần đo **thời gian scale thành công khi vùng còn lại cũng đang có tải cao** và giới hạn quota của nhà cung cấp.
+Where `N` is normal active regions, `k` is simultaneous regional failures tolerated, `L` is total load to serve, and `m` is headroom factor. With two regions surviving one regional loss, `N-k=1`. With 25% headroom:
 
-Nên áp dụng load shedding, backpressure, queue có giới hạn, exponential backoff có jitter và retry budget. Một cơn bão retry từ client có thể khiến vùng dự phòng sập dù có đủ capacity theo lưu lượng bình thường.
+\[
+C_{\text{per region}} \geq 9{,}000 \times 1.25 = 11{,}250\ \text{requests/second}.
+\]
 
-## 11. Tự động hóa failover: điều kiện kích hoạt và chặn chuyển sai
+This is only a **request-layer capacity estimate**, excluding DB connection limits, queues, cache misses, upstream APIs, WAF/DDoS rate limits, NAT ports, egress bandwidth, and cross-region transfer costs. For warm standby, measure **scale-out duration while the surviving region is already under heavy load** and verify cloud provider quotas.
 
-### 11.1. Mẫu state machine
+Apply load shedding, backpressure, bounded queues, exponential backoff with jitter, and retry budgets. Client retry storms can topple a backup region even when sized for normal peak traffic.
+
+## 11. Failover Automation: Triggers and Preventing Bad Cutovers
+
+### 11.1. State Machine Pattern
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Normal
-    Normal --> Suspect: Dấu hiệu lỗi
-    Suspect --> Normal: Phục hồi trong cửa sổ xác nhận
-    Suspect --> Assess: Lỗi bền vững và đủ chứng cứ
-    Assess --> Blocked: Không đạt security/data/capacity readiness
-    Blocked --> Assess: Đã khắc phục, xác nhận lại
-    Assess --> Failover: Đủ điều kiện và có quyền chuyển
-    Failover --> ServingB: Chuyển tuyến + xác nhận nghiệp vụ
-    Failover --> Blocked: Kiểm tra sau chuyển thất bại
-    ServingB --> Recovery: A phục hồi / đối soát dữ liệu
-    Recovery --> ServingB: Chưa đạt điều kiện failback
-    Recovery --> Normal: Failback được phê duyệt và xác minh
+    Normal --> Suspect: Fault indicators
+    Suspect --> Normal: Recovers within confirmation window
+    Suspect --> Assess: Persistent fault with sufficient evidence
+    Assess --> Blocked: Fails security/data/capacity readiness
+    Blocked --> Assess: Remediated, re-verify
+    Assess --> Failover: Eligible and authorized to switch
+    Failover --> ServingB: Steer traffic + business verification
+    Failover --> Blocked: Post-cutover checks fail
+    ServingB --> Recovery: A recovers / data reconciled
+    Recovery --> ServingB: Failback criteria not yet met
+    Recovery --> Normal: Failback approved and verified
 ~~~
 
-Một lỗi “probe thất bại một lần” không đủ để quyết định failover. Quy trình chuyển nên yêu cầu:
+A “single failed probe” never justifies failover. Triggers should require:
 
-1. Tín hiệu lỗi từ nhiều vantage point, vượt ngưỡng về thời gian/số lần, có đánh giá tính xác thực.
-2. Vùng đích vượt qua kiểm tra application + data + security readiness.
-3. Database có chủ sở hữu write rõ ràng; nếu cần promote, thực hiện fencing và kiểm tra trạng thái theo cơ chế được hỗ trợ.
-4. Vùng đích còn đủ capacity, quota, đường mạng/egress và logging.
-5. Quyết định chuyển có audit, người/quy trình chịu trách nhiệm, giới hạn quyền và rollback plan.
-6. Sau chuyển, xác thực giao dịch thử nghiệm và error budget, không chỉ ping/health HTTP.
+1. Multi-vantage failure signals exceeding duration/count thresholds, verified for authenticity.
+2. Target region passing application + data + security readiness gates.
+3. Database holding unambiguous write ownership; if promoting, execute fencing and state checks per supported mechanics.
+4. Target region confirming sufficient capacity, quotas, network/egress paths, and logging.
+5. Audited cutover decision with accountable owner/process, scoped rights, and rollback plan.
+6. Post-cutover verification of synthetic transactions and error budgets—not merely HTTP ping/health.
 
-### 11.2. Pseudocode quyết định
+### 11.2. Decision Pseudocode
 
 ~~~text
 if persistent_region_failure(A) and confidence_from_multiple_probes():
@@ -360,42 +360,42 @@ else:
     keep_current_state_and_investigate()
 ~~~
 
-Đây là **logic minh họa**, không phải script có thể chạy nguyên xi. Những phép kiểm `data_promotion_safe` và `fence_old_writer_A` phải dựa vào khả năng thật của database/cluster. Đặc biệt, rollback traffic không có nghĩa tự động đảo ngược được dữ liệu đã ghi vào B.
+This is **illustrative logic**, not a runnable script. Checks like `data_promotion_safe` and `fence_old_writer_A` must map to real database/cluster capabilities. Crucially, rolling back traffic routing does not automatically undo data already written in B.
 
-### 11.3. Tránh flapping và tự động hóa nguy hiểm
+### 11.3. Avoiding Flapping and Hazardous Automation
 
-Cần hysteresis, cooldown, minimum dwell time và quyền xác nhận đối với failback. Failback thường phức tạp hơn failover vì phải hòa giải dữ liệu, làm nóng cache, tái đồng bộ secrets/certificates, kiểm tra tuyến về và trạng thái security policy. Trong sự cố đang bị tấn công, tự động chuyển hướng theo traffic anomaly có thể chuyển kẻ tấn công sang vùng dự phòng; hãy kết hợp tín hiệu an ninh với health signal.
+Require hysteresis, cooldowns, minimum dwell times, and explicit approval for failback. Failback is typically harder than failover because it requires data reconciliation, cache warming, secret/cert re-sync, return-path checks, and security policy verification. During an active attack, auto-steering based purely on traffic anomalies can simply redirect attackers to the backup region; combine security signals with health signals.
 
-## 12. Threat modeling cho multi-region
+## 12. Threat Modeling for Multi-Region
 
-| Tình huống | Tác động | Kiểm soát thiết kế | Phép kiểm chứng |
+| Scenario | Impact | Design control | Verification test |
 |---|---|---|---|
-| Region A bị mất hoàn toàn | Gián đoạn ingress/data plane | Region B độc lập, health routing, dữ liệu và secret sẵn sàng | Cô lập A trong lab/staging; đo RTO/RPO |
-| A–B đứt mạng nhưng cả hai còn chạy | Split-brain, mất/ghi trùng dữ liệu | Quorum, fencing, one-writer policy, retry idempotent | Network partition có kiểm soát |
-| Một tài khoản CI/CD bị chiếm | Triển khai cấu hình độc hại sang cả hai vùng | Phân quyền, yêu cầu phê duyệt, ký artifact, rollout theo đợt | Thử revoke quyền pipeline trong staging |
-| WAF của B thiếu rule | Failover thành đường bypass | Policy-as-code, drift detection, security readiness gate | So policy giữa các vùng trước khi chuyển |
-| KMS/secrets chỉ sẵn có tại A | B có dữ liệu nhưng không giải mã được | Kế hoạch khóa đa vùng, grant tối thiểu, kiểm thử decrypt | Mất kết nối tới A và chạy canary ở B |
-| DNS bị sửa trái phép | Chuyển người dùng đến endpoint giả | IAM tối thiểu cho DNS, MFA/approval, audit, DNSSEC khi phù hợp | Diễn tập phát hiện đổi bản ghi không được duyệt |
-| DDoS chuyển từ A sang B | B quá tải | DDoS controls cả hai vùng, capacity, rate limiting | Load test/attack simulation hợp pháp trong môi trường tách biệt |
-| Backup bị mã hóa/xóa bởi attacker | Không thể phục hồi sạch | Immutable/isolated backup, quyền xóa tách biệt, restore drill | Khôi phục từ điểm sạch kiểm chứng được |
-| Tất cả traffic/log đều đi qua một trung tâm | Trung tâm lỗi gây mất phục vụ/khả năng điều tra | Local buffering, log sink độc lập, đường truyền dự phòng | Cắt đường kết nối tới log collector, kiểm tra lưu đệm |
+| Complete loss of Region A | Ingress/data-plane disruption | Independent Region B, health routing, ready data and secrets | Isolate A in lab/staging; measure RTO/RPO |
+| A–B network cut while both live | Split-brain, data loss/duplication | Quorum, fencing, single-writer policy, idempotent retries | Controlled network partition drill |
+| Compromised CI/CD account | Malicious config deployed to both regions | Least privilege, required approvals, signed artifacts, staggered rollouts | Test revoking pipeline rights in staging |
+| B lacks WAF rules | Failover becomes a bypass path | Policy-as-code, drift detection, security readiness gate | Compare policies cross-region before switching |
+| KMS/secrets available only in A | B has data yet cannot decrypt | Multi-region key plan, minimal grants, decrypt tests | Sever connectivity to A and run canary in B |
+| Unauthorized DNS alteration | Redirects users to rogue endpoints | Minimal DNS IAM, MFA/approval, audit, DNSSEC where appropriate | Drill detecting unapproved record edits |
+| DDoS shifts from A to B | B saturates | DDoS controls in both regions, capacity, rate limiting | Authorized load/attack simulation in isolated env |
+| Backups encrypted/wiped by attacker | Cannot restore cleanly | Immutable/isolated backups, separate delete rights, restore drills | Restore from verified clean checkpoint |
+| All traffic/logs route through one hub | Hub failure kills service/forensics | Local buffering, independent log sinks, backup paths | Cut path to log collector, verify buffering |
 
-**Đặc điểm cần nhớ:** một lỗi hệ thống vật lý và một sự cố bị xâm nhập không nhất thiết có cùng runbook. Khi nghi mã độc đã chiếm quyền tài khoản/CI/CD hoặc dữ liệu đã bị sửa, ưu tiên **containment và phục hồi từ trạng thái sạch**; promote một replica chứa cùng thay đổi độc hại có thể làm sự cố lan rộng.
+**Key distinction:** a physical hardware failure and an intrusion incident rarely share the same runbook. When suspecting malware compromised CI/CD/accounts or tampered with data, prioritize **containment and clean-state recovery**; promoting a replica carrying the same malicious edits spreads the breach.
 
-## 13. Configuration parity, IaC và triển khai an toàn
+## 13. Configuration Parity, IaC, and Safe Releases
 
-### 13.1. Những thành phần phải kiểm soát drift
+### 13.1. Components Requiring Drift Control
 
-- Security groups, network firewall, route tables, endpoint policies, ingress WAF và rate limit.
-- IAM roles, trust policy, workload identity, PAM/JIT, quyền truy cập service-to-service.
-- TLS/mTLS, CA trust, renewal, bí mật, KMS grants, backup encryption policy.
-- DNS/health-check policy, traffic weights, LB listeners, canary và rollback.
-- Logging sinks, SIEM agents, alert thresholds, retention, time sync và cấu hình EDR/NDR.
-- Quotas, auto-scaling, reserved capacity, NAT/egress, private endpoints, kết nối bên ngoài.
+- Security groups, network firewalls, route tables, endpoint policies, ingress WAF, and rate limits.
+- IAM roles, trust policies, workload identities, PAM/JIT, service-to-service access rights.
+- TLS/mTLS, CA trust, renewals, secrets, KMS grants, backup encryption policies.
+- DNS/health-check policies, traffic weights, LB listeners, canaries, and rollbacks.
+- Logging sinks, SIEM agents, alert thresholds, retention, time sync, and EDR/NDR configs.
+- Quotas, auto-scaling, reserved capacity, NAT/egress, private endpoints, external links.
 
-Các region cần cùng **bất biến bảo mật** nhưng không phải mọi ID/IP đều giống nhau. Hãy mô tả chính sách thành template/biến được review, kiểm thử liên vùng và so sánh kết quả triển khai (drift), tránh sao chép thủ công các tài nguyên mạng.
+Regions need identical **security invariants**, not necessarily identical IDs/IPs. Express policies via reviewed templates/variables, test cross-region, and compare deployed states (drift) rather than copying network resources manually.
 
-### 13.2. Mẫu khai báo chính sách bất biến (minh họa)
+### 13.2. Illustrative Invariant Policy Specification
 
 ~~~yaml
 service: order-api
@@ -420,134 +420,134 @@ failover_gates:
   replication_state: acceptable_to_rpo
 ~~~
 
-Mẫu trên là **policy specification tự định nghĩa**, không phải cú pháp mặc định của Terraform/Kubernetes/cloud. Nó có thể được chuyển thành policy-as-code và kiểm tra trước triển khai/cho phép failover. Cần quyết định cụ thể công cụ nào là nguồn sự thật và cách xử lý trường hợp kiểm tra thất bại.
+The snippet above is a **custom conceptual policy specification**, not default Terraform/Kubernetes/cloud syntax. It can translate into policy-as-code evaluated before deployment or failover approval. Explicitly decide which tool is the source of truth and how failed checks behave.
 
-### 13.3. Tránh lỗi tương quan khi release
+### 13.3. Avoiding Correlated Release Faults
 
-Triển khai đồng thời một cấu hình sai đến A và B làm mất lợi ích dự phòng. Có thể phân tách pipeline thành từng đợt (region canary/staggered rollout), có test bảo mật và thời gian quan sát trước khi áp dụng rộng hơn. Song song, phải tránh để region B “đứng yên” quá lâu khiến phiên bản phần mềm, schema, WAF rule và chứng chỉ không còn tương thích với luồng traffic mới.
+Pushing a bad config simultaneously to A and B defeats redundancy. Split pipelines into staggered waves (regional canary/staggered rollout) with security tests and observation windows before wider release. Simultaneously, avoid leaving Region B “frozen” too long, lest software versions, schemas, WAF rules, and certs grow incompatible with live traffic.
 
-## 14. Runbook failover và failback
+## 14. Failover and Failback Runbooks
 
-Runbook phải được thử nghiệm; tài liệu chỉ ghi “chuyển DNS sang B” là chưa đủ.
+Runbooks must be rehearsed; a document merely saying “switch DNS to B” is inadequate.
 
-| Giai đoạn | Thao tác | Bằng chứng tối thiểu |
+| Phase | Action | Minimum evidence |
 |---|---|---|
-| **Detect** | Xác nhận sự cố và phạm vi với nhiều tín hiệu; ghi thời điểm bắt đầu | SLO/error/latency, network health, incident ID |
-| **Assess** | Kiểm tra B có app, dữ liệu, quyền, khóa, WAF, log và capacity đáp ứng không | Readiness report theo region |
-| **Decision** | Xác định người/cơ chế có thẩm quyền; chốt kịch bản failover hoặc cô lập | Quyết định được audit |
-| **Protect data** | Kiểm soát writer, fencing/replica promotion nếu cần | Trạng thái replication, write owner |
-| **Switch traffic** | Thay đổi traffic weight, global LB hoặc DNS theo kiến trúc | Change event, bản ghi route |
-| **Verify** | Chạy canary đọc/ghi hợp lệ, kiểm tra xác thực, nghiệp vụ, latency, bảo mật | Transaction IDs, SIEM/EDR/network logs |
-| **Stabilize** | Quan sát tải và error budget, bảo đảm không retry storm, giữ nguyên chính sách | Dashboard, incident timeline |
-| **Recover & failback** | Khôi phục A, đối soát/sync, kiểm tra bảo mật, lên lịch chuyển có kiểm soát | Reconciliation, readiness, approval, kết quả canary |
-| **Review** | Tính RTO/RPO thực đo, gaps, hành động cải tiến | Postmortem và backlog có owner |
+| **Detect** | Confirm incident and scope via multiple signals; record start time | SLO/errors/latency, network health, incident ID |
+| **Assess** | Check B's app, data, privileges, keys, WAF, logs, and capacity readiness | Per-region readiness report |
+| **Decision** | Engage authorized person/mechanism; finalize failover or isolation plan | Audited decision |
+| **Protect data** | Control writer, execute fencing/replica promotion if needed | Replication state, write owner |
+| **Switch traffic** | Adjust traffic weights, global LB, or DNS per architecture | Change event, route records |
+| **Verify** | Run valid read/write canaries; verify auth, business logic, latency, security | Transaction IDs, SIEM/EDR/network logs |
+| **Stabilize** | Watch load and error budgets, prevent retry storms, maintain policies | Dashboards, incident timeline |
+| **Recover & failback** | Restore A, reconcile/sync, verify security, schedule controlled return | Reconciliation, readiness, approval, canary results |
+| **Review** | Compute actual RTO/RPO, gaps, improvement actions | Postmortem and owned backlog |
 
-### Ví dụ timeline giả lập
+### Illustrative Simulated Timeline
 
-| UTC | Sự kiện | Diễn giải |
+| UTC | Event | Interpretation |
 |---|---|---|
-| 08:00:00 | Region A suy giảm, canary nghiệp vụ lỗi | Điểm bắt đầu tính thời gian gián đoạn |
-| 08:00:45 | Bộ đo xác nhận lỗi liên tục từ nhiều điểm | Chưa chuyển cho đến khi kiểm tra B |
-| 08:02:10 | B vượt qua security/capacity readiness, dữ liệu đủ điều kiện | Quyết định chuyển được ghi nhận |
-| 08:03:20 | Hoàn thành chuyển traffic | Lưu lượng mới bắt đầu đổ về B |
-| 08:05:40 | Giao dịch thử nghiệm và phần lớn SLI về ngưỡng | Thời điểm khôi phục nghiệp vụ theo định nghĩa |
+| 08:00:00 | Region A degrades, business canary fails | Start of outage measurement window |
+| 08:00:45 | Monitors confirm sustained failure from multiple vantage points | Hold switch until B is verified |
+| 08:02:10 | B passes security/capacity readiness, data eligible | Switch decision logged |
+| 08:03:20 | Traffic shift completes | New traffic flows to B |
+| 08:05:40 | Synthetic transactions and most SLIs return within thresholds | Business recovery point per definition |
 
-Nếu định nghĩa phục hồi là giao dịch thành công đạt SLO ở 08:05:40, **RTO thực đo = 5 phút 40 giây**, không phải 3 phút 20 giây (thời điểm đổi routing). RPO phải lấy từ bằng chứng về bản ghi cuối cùng còn nguyên vẹn, xác định theo loại dữ liệu/transaction; không suy diễn chỉ từ replication lag dashboard.
+If recovery is defined as transactions passing SLO at 08:05:40, **measured RTO = 5 minutes 40 seconds**, not 3 minutes 20 seconds (when routing flipped). RPO must derive from evidence of the last intact committed records by transaction/data class—never inferred solely from a replication-lag dashboard.
 
-### Failback: không vội quay lại
+### Failback: Never Rush Back
 
-Sau khi Region A phục hồi, cần đối soát các write trong B, xác định lại writer chính, đồng bộ dữ liệu, kiểm tra phiên và kết nối, chạy tải thử, xác thực IAM/WAF/log và chuẩn bị kế hoạch rollback. Một số hệ thống vận hành tốt nhất khi **giữ B làm chính lâu hơn** thay vì tự động chuyển ngược khi A vừa “xanh” trở lại.
+Once Region A recovers, reconcile writes in B, re-establish the primary writer, sync data, check sessions and connections, load-test, validate IAM/WAF/logs, and prepare a rollback plan. Many systems operate safest by **keeping B primary longer** rather than auto-failing back the instant A turns “green.”
 
-## 15. Kiểm thử có kiểm soát và tiêu chí nghiệm thu
+## 15. Controlled Testing and Acceptance Criteria
 
-Một chương trình diễn tập có thể tăng dần mức độ:
+A drill program can progress across tiers:
 
-1. **Tabletop:** mô phỏng sự cố trên sơ đồ, rà quyết định, người trực, phụ thuộc, thời điểm và bằng chứng cần thu.
-2. **Readiness test:** kiểm tra chạy canary ở region B, khớp chính sách bảo mật, khóa, định danh và log mà chưa chuyển người dùng thật.
-3. **Partial traffic shift:** chuyển một tỷ lệ nhỏ lưu lượng thử nghiệm được giám sát, bảo đảm xử lý giao dịch/phiên đúng.
-4. **Controlled regional failover:** thực hiện trong staging hoặc production được phê duyệt, có rollback, người chịu trách nhiệm, giới hạn tác động.
-5. **Failure injection:** cô lập link, làm lỗi service/dns/egress phụ thuộc trong môi trường phù hợp để xác nhận hành vi trước các kiểu lỗi khác nhau.
-6. **Failback rehearsal:** chuyển trở lại sau đối soát, đo tác động và xác minh security posture.
+1. **Tabletop:** walk through outage scenarios on diagrams, reviewing decisions, responders, dependencies, timing, and required evidence.
+2. **Readiness test:** run canaries in Region B, matching security policies, keys, identities, and logs without shifting real users.
+3. **Partial traffic shift:** steer a small supervised percentage of test traffic, confirming transaction/session handling.
+4. **Controlled regional failover:** execute in staging or approved production with rollback, accountable owner, and blast-radius limits.
+5. **Failure injection:** isolate links or fault dependent services/DNS/egress in appropriate environments to verify fault behaviors.
+6. **Failback rehearsal:** return traffic post-reconciliation, measure impact, and verify security posture.
 
-**Điều kiện dừng:** phát hiện mất toàn vẹn dữ liệu, hai writer không xác định, nghi xâm nhập thật, không có telemetry bắt buộc, vượt ngưỡng lỗi cho phép, hoặc phương án khôi phục không còn thực hiện được. Với chaos/failure injection, chỉ tác động đến tài nguyên và khung thời gian đã duyệt.
+**Stop conditions:** any data integrity loss, ambiguous dual-writers, suspected real intrusion, missing mandatory telemetry, breached error thresholds, or broken recovery paths. For chaos/failure injection, impact only pre-approved resources and time windows.
 
-### Tiêu chí nghiệm thu tham khảo
+### Reference Acceptance Criteria
 
-| Nhóm | Ví dụ tiêu chí có thể kiểm chứng |
+| Group | Example verifiable criteria |
 |---|---|
-| Sẵn sàng | Các chức năng trọng yếu phục hồi trong RTO đã thống nhất |
-| Dữ liệu | Mất dữ liệu thực đo không vượt RPO; không tạo double-write hoặc sai giao dịch |
-| Bảo mật | WAF/TLS/identity/segment/egress vẫn cưỡng chế đúng policy ở B |
-| Năng lực | B chịu được tải lỗi vùng + retry hợp lý với độ trễ trong SLO |
-| Quan sát | Có log điều khiển, xác thực, ứng dụng, mạng ở từng region và correlation theo incident |
-| Điều hành | Có người/cơ chế quyết định, bằng chứng thay đổi, cleanup và lịch failback |
-| Phục hồi | Khôi phục được từ backup sạch, thử được khi key/secret hoặc vùng chính mất |
+| Availability | Critical functions recover within agreed RTO |
+| Data | Measured data loss does not exceed RPO; zero double-writes or corrupted transactions |
+| Security | WAF/TLS/identity/segmentation/egress enforce exact policies in B |
+| Capacity | B handles regional failover load + reasonable retries within SLO latency |
+| Observability | Control, auth, app, and network logs exist per region and correlate by incident |
+| Governance | Authorized decision-maker, change evidence, cleanup, and failback schedule exist |
+| Recovery | Restorable from clean backups, tested even when keys/secrets or primary region are lost |
 
-Không tuyên bố “PASS” dựa trên việc health check trở lại `green`; phải đối chiếu với các tiêu chí đã duyệt trước diễn tập.
+Never declare “PASS” just because health checks turn `green`; verify against pre-approved drill criteria.
 
-## 16. Quyết định kiến trúc bằng ADR
+## 16. Architectural Decisions via ADR
 
-**Architecture Decision Record (ADR)** giúp lưu lại vì sao chọn phương án, những rủi ro chấp nhận và điều kiện xem xét lại.
+An **Architecture Decision Record (ADR)** preserves why an option was chosen, accepted risks, and review triggers.
 
-Ví dụ:
+Example:
 
 ~~~text
-ADR-006: Multi-region cho order-api
+ADR-006: Multi-region for order-api
 Status: Proposed
 
 Context:
-- Cần phục hồi API đơn hàng trong <= 10 phút.
-- Nghiệp vụ yêu cầu xác định được giao dịch nào đã ghi nhận.
-- Mỗi region có >= 2 AZ; không phụ thuộc DB ở region đang lỗi.
-- Giữ WAF, TLS, IAM, firewall segmentation và audit ở region dự phòng.
+- Need order API recovery within <= 10 minutes.
+- Business requires tracking exact committed transactions.
+- Each region has >= 2 AZs; cannot rely on DB in a failed region.
+- Preserve WAF, TLS, IAM, firewall segmentation, and audits in backup region.
 
 Decision:
-- Chọn active-passive với Region B hot standby.
-- Chỉ một database writer; promotion phải có fencing/quorum theo công nghệ DB.
-- Global routing chuyển traffic khi health, security và data gates đều đạt.
-- Cấu hình bằng IaC, kiểm tra drift, kiểm thử DR theo lịch.
+- Adopt active-passive with Region B hot standby.
+- Single database writer; promotion requires DB-supported fencing/quorum.
+- Global routing shifts traffic only when health, security, and data gates pass.
+- Manage config via IaC, monitor drift, drill DR on schedule.
 
 Consequences:
-- Chi phí duy trì B cao hơn backup-and-restore.
-- Cần kiểm thử replication, routing và capacity.
-- Failback là tác vụ riêng, có phê duyệt sau đối soát.
+- Higher cost to maintain B than backup-and-restore.
+- Must regularly test replication, routing, and capacity.
+- Failback is a separate approved operation post-reconciliation.
 
 Rejected alternatives:
-- Chỉ multi-AZ: không đáp ứng kịch bản mất toàn region.
-- Active-active multi-writer: tăng độ phức tạp nhất quán và xử lý trùng
-  trong khi nhu cầu hiện tại chưa biện minh được.
+- Multi-AZ only: fails full-region loss scenario.
+- Active-active multi-writer: raises consistency and dedup complexity
+  unjustified by current needs.
 
 Review triggers:
-- Tải tăng vượt capacity B, thay đổi RTO/RPO,
-  phát sinh giới hạn dữ liệu theo quốc gia hoặc thay đổi nền tảng DB.
+- Load exceeds B's capacity, RTO/RPO changes,
+  national data-residency limits emerge, or DB platform changes.
 ~~~
 
-Con số và quyết định trên mang tính **ví dụ**. Trong ADR thật, thêm sơ đồ luồng, dependency inventory, threat model, kết quả benchmark, chi phí và người phê duyệt.
+Numbers and decisions above are **examples**. Real ADRs should add flow diagrams, dependency inventories, threat models, benchmark results, costs, and approvers.
 
-### Câu hỏi khi review một thiết kế
+### Questions When Reviewing a Design
 
-1. Nếu toàn bộ Region A bị mất **ngay lúc giao dịch đang ghi**, đâu là writer hợp lệ và làm sao chống xử lý trùng?
-2. Với Region B còn sống nhưng IdP/KMS/secret store của A mất, những request nào thực sự còn chạy được?
-3. Luồng vào B có đi qua WAF, TLS, cơ chế xác thực và segmentation như ở A không? Có lối đi tắt nào?
-4. Nếu traffic toàn bộ chuyển về B vào giờ cao điểm, giới hạn đầu tiên là CPU, database, NAT, WAF hay đối tác?
-5. Trong trường hợp đứt link A–B mà cả hai region vẫn sống, ai quyết định chuyển writer và bằng chứng fencing là gì?
-6. Khi kẻ tấn công đã kiểm soát pipeline hoặc account điều hành, liệu hai region có bị thay đổi cùng lúc không?
-7. RTO/RPO được đo bằng bài diễn tập thực tế hay chỉ suy ra từ cam kết của nhà cung cấp?
+1. If all of Region A vanishes **mid-write**, who is the valid writer and how are duplicate writes prevented?
+2. With Region B alive yet A's IdP/KMS/secret store down, which requests can genuinely still execute?
+3. Does inbound traffic to B traverse WAF, TLS, auth, and segmentation identically to A? Are there shortcuts?
+4. If 100% of peak traffic lands on B, what saturates first: CPU, database, NAT, WAF, or partners?
+5. If the A–B link cuts while both regions live, who decides writer promotion and what proves fencing?
+6. If an attacker hijacks the pipeline or admin account, can both regions be altered simultaneously?
+7. Are RTO/RPO measured via real drills or merely inferred from cloud vendor SLAs?
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercise
 
-**Bối cảnh:** một nền tảng API đang hoạt động ở Region A với hai AZ, có WAF phía trước, database primary và SIEM đặt tại A. Region B đã có web/API nhưng **chưa có bản sao KMS key đủ điều kiện** và firewall egress B chưa được đối tác cho phép. Hệ thống dùng DNS health-based routing TTL = 60 giây. Mục tiêu nghiệp vụ là RTO 8 phút, RPO 2 phút.
+**Context:** an API platform runs in Region A across two AZs, fronted by WAF, with primary database and SIEM in A. Region B already has web/API tiers yet **lacks eligible KMS key copies**, and B's egress firewall is not yet allowlisted by partners. The system uses DNS health-based routing with TTL = 60 seconds. Business targets are RTO 8 minutes, RPO 2 minutes.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chỉ ra ít nhất bốn lý do khiến hiện trạng **chưa đạt** mục tiêu failover.
-2. Xây checklist readiness trước khi B được đưa vào tập endpoint phục vụ.
-3. Chọn cách xử lý database sao cho có writer rõ và đo được RPO.
-4. Đề xuất nguồn telemetry để phân biệt lỗi DNS, lỗi dữ liệu và lỗi identity.
-5. Lập phương pháp đo RTO mà không dùng thời điểm thay đổi DNS làm mốc hoàn tất.
+1. List at least four reasons the current state **fails** failover targets.
+2. Build a readiness checklist before B enters the serving endpoint pool.
+3. Choose database handling guaranteeing a clear writer and measurable RPO.
+4. Propose telemetry sources to distinguish DNS, data, and identity faults.
+5. Define an RTO measurement method that does not treat the DNS switch timestamp as completion.
 
-**Hướng giải:** cần xác minh quyền giải mã bằng KMS ở B, allowlist egress đối tác, khả năng hoạt động của log/SIEM khi A mất, dữ liệu/replication và năng lực tải của B; kiểm tra readiness gồm WAF/TLS/IAM, firewall, EDR/IDS, canary nghiệp vụ, backup/restore và quota. Sử dụng cơ chế một writer với quy trình fencing/promotion phù hợp, thu bằng chứng các giao dịch cuối cùng để tính RPO. Đối chiếu DNS answers, LB/HTTP metrics, ứng dụng, DB, KMS/IdP, firewall và egress logs. Mốc kết thúc RTO là khi giao dịch trọng yếu lại thành công trong ngưỡng SLO đã thống nhất.
+**Solution guidance:** verify KMS decryption rights in B, partner egress allowlists, log/SIEM continuity when A drops, data/replication, and B's load capacity; readiness checks cover WAF/TLS/IAM, firewalls, EDR/IDS, business canaries, backup/restore, and quotas. Use a single-writer model with proper fencing/promotion and gather evidence of the last committed transactions to measure RPO. Correlate DNS answers, LB/HTTP metrics, apps, DB, KMS/IdP, firewall, and egress logs. RTO ends when critical business transactions succeed again within agreed SLO thresholds.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Một kiến trúc multi-region chỉ thực sự có khả năng phục hồi nếu **vùng dự phòng có thể phục vụ nghiệp vụ một cách an toàn trong các failure mode đã giả định**. Phải thiết kế đồng thời luồng truy cập, dữ liệu, quyết định writer, danh tính, khóa, firewall, DNS, WAF, telemetry, capacity và con người. Failover là một **quy trình vận hành có điều kiện và bằng chứng**, không chỉ là thao tác chuyển DNS; failback là một quyết định độc lập cần đối soát và kiểm thử.
+A multi-region architecture is truly resilient only when **the backup region can serve business safely under assumed failure modes**. Design access flows, data, writer arbitration, identity, keys, firewalls, DNS, WAF, telemetry, capacity, and people together. Failover is a **conditional, evidence-backed operational procedure**, not just a DNS flip; failback is an independent decision requiring reconciliation and verification.

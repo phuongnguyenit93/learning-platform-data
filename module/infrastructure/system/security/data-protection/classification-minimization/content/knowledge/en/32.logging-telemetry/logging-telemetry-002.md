@@ -1,65 +1,65 @@
 # Audit trail
 
-## 1. Tình huống mở đầu: “Ai đã tải bảng điểm này?”
+## 1. Opening scenario: “Who downloaded this grade transcript?”
 
-Một nền tảng học tập dùng Spring Boot, PostgreSQL, object storage và các dịch vụ analytics. Một đối tác báo cáo đã nhận một bảng điểm chứa thông tin cá nhân mà họ không được phép xem. Bộ phận bảo mật cần biết:
+A learning platform uses Spring Boot, PostgreSQL, object storage, and analytics services. A partner reports receiving a grade transcript containing personal information they were not authorized to view. The security team needs to know:
 
-- Ai tạo bản export, bằng danh tính hoặc service account nào?
-- Trên tài sản/tenant/khóa học nào, đã truy cập loại dữ liệu gì?
-- Quyền và nhãn phân loại tại thời điểm ấy là gì?
-- Hành động có bị policy chặn, được cho phép hay dùng ngoại lệ?
-- File được gửi tới người nhận nào, bằng kênh nào?
-- Có thay đổi classification hoặc sharing rule trước khi export không?
-- Hệ thống đã thực sự cung cấp dữ liệu hay chỉ nhận một yêu cầu?
-- Các bản sao, log, ticket và bên nhận hiện nằm ở đâu?
+- Who created the export, using which identity or service account?
+- On which asset/tenant/course, and what categories of data were accessed?
+- What were the permissions and classification labels at that exact time?
+- Was the action blocked by policy, allowed, or executed under an exception?
+- Which recipient received the file, and through which channel?
+- Were classification or sharing rules changed prior to the export?
+- Did the system actually deliver the data or merely receive a request?
+- Where do copies, logs, tickets, and recipients currently reside?
 
-Giả sử application log chỉ có:
+Suppose application logs contain only:
 
 ```text
 2026-11-30 08:30:12 INFO Download requested
 2026-11-30 08:30:13 INFO 200 OK
 ```
 
-Hai dòng này không đủ giải trình danh tính, tài nguyên, quyền, quyết định, mục đích hay phạm vi. Ngược lại, nếu log nguyên request, token xác thực và toàn bộ CSV, đội vận hành đã tạo thêm một bản sao dữ liệu nhạy cảm, có thể lưu lâu hơn nguồn và được đọc bởi nhiều người hơn.
+These two lines cannot account for identity, resource, permissions, decisions, purpose, or scope. Conversely, if operations log the raw request, authentication tokens, and the entire CSV, they have created another copy of sensitive data—potentially retained longer than the source and readable by far more people.
 
-**Audit trail** là chuỗi bản ghi có cấu trúc về những sự kiện và quyết định cần giải trình, được thiết kế với khả năng truy vết, bảo vệ tính toàn vẹn, phân quyền, retention và kiểm chứng. Mục tiêu không phải “ghi tất cả mọi thứ”, mà là **ghi đủ để tái dựng những hành động có ý nghĩa bảo mật/nghiệp vụ mà không nhân bản dữ liệu không cần thiết**.
+An **audit trail** is a structured sequence of records covering events and decisions requiring accountability, designed with traceability, integrity protection, access control, retention, and verifiability. The goal is not “record everything,” but to **record enough to reconstruct security- and business-significant actions without duplicating unnecessary data**.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, bài **Audit trail** thuộc chương **Logging và telemetry**. Module hướng tới phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích/phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa và bảo vệ log/bản sao/dữ liệu thử trong toàn bộ vòng đời. Audit trail là lớp bằng chứng hỗ trợ các kiểm soát đó, nhưng chính audit cũng phải chịu data protection.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, the **Audit trail** lesson belongs to the **Logging and telemetry** chapter. The module aims at classifying and minimizing data from inventory, sensitivity labeling, and defining purpose/sharing scope through masking, collection limits, retention, deletion, and protecting logs/copies/test data across the entire lifecycle. The audit trail is the evidence layer supporting those controls, yet the audit itself must also comply with data protection.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **audit trail**, application/diagnostic logs, access logs, security events, metrics và distributed tracing.
-2. Thiết kế audit event đủ trả lời **ai – hành động nào – tài sản gì – khi nào – trong context/purpose nào – quyết định/kết quả thế nào**.
-3. Áp dụng **data minimization, classification và masking/redaction** vào audit payload, metadata, IDs và logs phát sinh từ chính pipeline.
-4. Đánh giá **actor identity, delegation, workload identity, authenticated subject, on-behalf-of, tenant, resource và transaction boundaries**.
-5. Thiết kế đường audit **đáng tin cậy, có kiểm tra toàn vẹn, chống sửa/xóa trái phép, phát hiện gaps**, không phóng đại khả năng của hash chain hay write-once storage.
-6. Giải thích at-least-once delivery, transactional outbox, idempotency, event ordering, clock skew, replay và failure modes.
-7. Quản lý **retention, legal hold, xóa dữ liệu, quyền xem evidence và phân tách nhiệm vụ**.
-8. Xây audit events cho data classification, masking, export, public sharing, retention/deletion và privileged operations.
-9. Viết ví dụ **JSON/YAML, SQL/PostgreSQL, Java/Spring Boot và Mermaid** có ghi rõ giới hạn kỹ thuật.
-10. Lập ma trận kiểm thử, đánh giá false-success/false-negative, response khi thiếu hoặc bị sửa audit và checklist vận hành.
+1. Distinguish **audit trails**, application/diagnostic logs, access logs, security events, metrics, and distributed tracing.
+2. Design audit events that answer **who – what action – which asset – when – under what context/purpose – what decision/outcome**.
+3. Apply **data minimization, classification, and masking/redaction** to audit payloads, metadata, IDs, and logs produced by the pipeline itself.
+4. Evaluate **actor identity, delegation, workload identity, authenticated subjects, on-behalf-of, tenants, resources, and transaction boundaries**.
+5. Design an audit path that is **reliable, integrity-checked, tamper-resistant, and detects gaps**, without overstating the capabilities of hash chains or write-once storage.
+6. Explain at-least-once delivery, transactional outboxes, idempotency, event ordering, clock skew, replay, and failure modes.
+7. Manage **retention, legal holds, data deletion, evidence viewing permissions, and separation of duties**.
+8. Build audit events for data classification, masking, exports, public sharing, retention/deletion, and privileged operations.
+9. Write examples in **JSON/YAML, SQL/PostgreSQL, Java/Spring Boot, and Mermaid** with explicit technical limitations.
+10. Build a test matrix, evaluate false-success/false-negative cases, handle missing or tampered audits, and apply an operational checklist.
 
-## 2. Audit trail là gì và khác log thông thường ra sao?
+## 2. What is an audit trail and how does it differ from ordinary logs?
 
-### 2.1. Các loại tín hiệu cần phân biệt
+### 2.1. Signals to distinguish
 
-| Tín hiệu | Mục đích chính | Ví dụ | Không nên tự suy ra |
+| Signal | Primary purpose | Example | What not to infer |
 | --- | --- | --- | --- |
-| **Audit event/trail** | Giải trình hành động, quyền, thay đổi và kết quả | `DATA_EXPORT_APPROVED` bởi workload S | Một record chắc chắn bao phủ toàn bộ hệ thống |
-| **Application log** | Chẩn đoán lỗi và hành vi chương trình | `connection pool exhausted` | Có đủ bằng chứng chính sách và actor |
-| **Security event** | Nhận diện/điều tra nguy cơ bảo mật | `ACCESS_DENIED`, `POLICY_TAMPER_ATTEMPT` | Mỗi alert là sự cố đã xác nhận |
-| **HTTP/access log** | Request/response metadata | Method, path template, status | 200 đồng nghĩa người nhận đã đọc nội dung |
-| **Metrics** | Định lượng xu hướng/SLO | Count denied export requests | Giữ đủ ai/đối tượng của từng case |
-| **Trace/span** | Xâu chuỗi các bước xử lý phân tán | Span API → policy → storage | Span sampling cho đủ mọi audit-critical event |
-| **Business ledger** | Ghi sự kiện có nghĩa nghiệp vụ/tài chính | Hồ sơ chứng chỉ được phát hành | Tự thay toàn bộ audit của quyền truy cập |
+| **Audit event/trail** | Account for actions, permissions, changes, and outcomes | `DATA_EXPORT_APPROVED` by workload S | One record covers the entire system |
+| **Application log** | Diagnose bugs and program behavior | `connection pool exhausted` | Contains sufficient policy and actor evidence |
+| **Security event** | Identify/investigate security threats | `ACCESS_DENIED`, `POLICY_TAMPER_ATTEMPT` | Every alert is a confirmed incident |
+| **HTTP/access log** | Request/response metadata | Method, path template, status | 200 means the recipient read the content |
+| **Metrics** | Quantify trends/SLOs | Count of denied export requests | Retains who/which subject for each case |
+| **Trace/span** | Chain distributed processing steps | Span API -> policy -> storage | Span sampling covers every audit-critical event |
+| **Business ledger** | Record business/financial-meaningful events | Certificate record issued | Replaces full access-permission auditing |
 
-Một audit event có thể được gửi tới SIEM và cũng dùng tạo metrics, nhưng không nên thay thế audit bằng một distributed trace được sampling 1% hoặc bằng exception log vô cấu trúc.
+An audit event may be sent to a SIEM and also used to generate metrics, yet auditing should never be replaced by a 1%-sampled distributed trace or unstructured exception logs.
 
-### 2.2. Audit trail là một chuỗi bằng chứng, không chỉ “danh sách text”
+### 2.2. An audit trail is a chain of evidence, not just a “text list”
 
-Audit trail hữu ích khi có các mối liên hệ:
+An audit trail is valuable when relationships exist:
 
 ```text
 AUTHENTICATION_SUCCEEDED
@@ -73,26 +73,26 @@ AUTHENTICATION_SUCCEEDED
   -> DELIVERY_OR_ACCESS_OBSERVED
 ```
 
-Không phải bước nào cũng có trong mọi workflow. Cần phân biệt rõ bước **yêu cầu**, **quyết định**, **thực thi** và **quan sát kết quả**. Nếu chỉ có `DATA_EXPORT_REQUESTED`, không được kết luận file đã được tạo/giao. Nếu chỉ có `HTTP_200`, không biết nội dung thực được trả cho ai hay quyền được kiểm tra ở đâu.
+Not every step occurs in every workflow. Clearly distinguish **request**, **decision**, **execution**, and **observed outcome**. If only `DATA_EXPORT_REQUESTED` exists, do not conclude the file was created/delivered. If only `HTTP_200` exists, you do not know who received the actual content or where permissions were checked.
 
-### 2.3. Phạm vi câu hỏi audit cần trả lời
+### 2.3. Range of questions an audit should answer
 
-Một hệ thống trưởng thành có thể cần trả lời:
+A mature system may need to answer:
 
-- Ai thay nhãn `CONFIDENTIAL` thành `PUBLIC_APPROVED`?
-- Quyền thay nhãn được cấp bởi policy nào?
-- Ai approve ngoại lệ export học viên?
-- Một service account đã đọc những nhóm tài sản nào?
-- Có ai truy cập hồ sơ ngoài tenant/người học được phân công?
-- Retention rule nào dẫn tới xóa dữ liệu?
-- Một deletion handler có hoàn thành, và verifier kiểm tra những đâu?
-- Có quyền public ACL mới xuất hiện ở object storage không?
-- Một audit viewer có mở hồ sơ điều tra trái vai trò không?
-- Có gaps, late events hoặc thay đổi trong policy/schema của audit không?
+- Who changed the label `CONFIDENTIAL` to `PUBLIC_APPROVED`?
+- Under which policy was the label-change permission granted?
+- Who approved the learner export exception?
+- Which asset groups did a service account read?
+- Did anyone access records outside their assigned tenant/learners?
+- Which retention rule triggered data deletion?
+- Did a deletion handler complete, and where did the verifier check?
+- Did a new public ACL appear on object storage?
+- Did an audit viewer open an investigation record outside their role?
+- Are there gaps, late events, or changes in audit policy/schema?
 
-### 2.4. “Đủ dùng” không phải “ghi nguyên payload”
+### 2.4. “Sufficient” does not mean “recording raw payloads”
 
-Ví dụ hành động export bảng điểm cần:
+For example, exporting a grade transcript needs:
 
 ```json
 {
@@ -109,41 +109,41 @@ Ví dụ hành động export bảng điểm cần:
 }
 ```
 
-Không cần ghi email, toàn bộ điểm, access token, file bytes hoặc SQL bind values. Các references vẫn có thể liên kết cá nhân, nên metadata cũng cần phân quyền và retention.
+There is no need to record emails, full grades, access tokens, file bytes, or SQL bind values. References can still link to individuals, so metadata also requires access control and retention.
 
-## 3. Nguyên tắc nền tảng: trách nhiệm giải trình đi cùng tối thiểu hóa
+## 3. Core principles: accountability alongside minimization
 
-### 3.1. Các nguyên tắc
+### 3.1. Principles
 
-1. **Purpose-bound:** Ghi để đáp ứng nhu cầu security, compliance, incident, accountability cụ thể.
-2. **Event-driven:** Ghi các hành động/decision có ý nghĩa, không “dump mọi request”.
-3. **Trusted context:** Actor, tenant, resource classification, authority lấy từ nguồn tin cậy.
-4. **Minimum necessary:** Chỉ trường và độ hạt cần để điều tra.
-5. **Tamper-evident:** Có thể phát hiện sự sửa đổi/bỏ sót trong phạm vi được bảo vệ.
-6. **Durable and observable:** Có tín hiệu khi mất sự kiện, queue backlog hoặc sink unavailable.
-7. **Least privilege:** Producer không tự xóa lịch sử; người xem chỉ thấy case có thẩm quyền.
-8. **Lifecycle-aware:** Retention, holds, disposition/deletion và backup áp cho audit.
-9. **Versioned:** Event schema và policy quyết định có version, lịch sử có thể diễn giải.
-10. **Evidence-honest:** Chỉ nói điều bản ghi thực hỗ trợ, nêu rõ gaps/limitations.
+1. **Purpose-bound:** Record to meet specific security, compliance, incident, and accountability needs.
+2. **Event-driven:** Record meaningful actions/decisions, do not “dump every request”.
+3. **Trusted context:** Source actor, tenant, resource classification, and authority from trusted origins.
+4. **Minimum necessary:** Only fields and granularity needed for investigation.
+5. **Tamper-evident:** Able to detect unauthorized modification/omission within protected scope.
+6. **Durable and observable:** Signals when events are lost, queues backlog, or sinks become unavailable.
+7. **Least privilege:** Producers cannot delete history; viewers see only authorized cases.
+8. **Lifecycle-aware:** Retention, holds, disposition/deletion, and backups apply to audits.
+9. **Versioned:** Event schemas and decision policies are versioned so history remains interpretable.
+10. **Evidence-honest:** State only what records actually support; disclose gaps/limitations.
 
-### 3.2. Audit có thể là dữ liệu cá nhân
+### 3.2. Audits can be personal data
 
-Ngay cả khi không lưu email, một trail chứa `subjectRef`, IP, account, thời gian, course ID và hành vi truy cập vẫn có thể xác định người. “Opaque ID” không tự làm dữ liệu vô danh. Cần:
+Even without storing emails, a trail containing `subjectRef`, IP, account, timestamp, course ID, and access behavior can still identify a person. An “opaque ID” does not automatically anonymize data. You must:
 
-- Phân loại audit dataset.
-- Xác định mục đích xử lý.
-- Hạn người xem và loại truy vấn.
-- Retention và deletion/hold có giải trình.
-- Bảo vệ export/screenshot/incident ticket.
-- Không cho analytics thứ cấp dùng audit ngoài purpose được duyệt.
+- Classify the audit dataset.
+- Define processing purposes.
+- Restrict viewers and query types.
+- Justify retention and deletion/hold rules.
+- Protect exports/screenshots/incident tickets.
+- Prohibit secondary analytics from using audits outside approved purposes.
 
-### 3.3. Không nhầm “phải audit” với “được phép giữ vô hạn”
+### 3.3. Do not confuse “must audit” with “may keep forever”
 
-Một số audit events có thể cần lưu để đáp ứng pháp luật, điều tra hoặc an ninh. Nhưng thời hạn/độ chi tiết phải dựa trên nghĩa vụ và rủi ro áp dụng, không viện “security” để thu thập và lưu toàn bộ PII mãi mãi. Nên tách **minimal event metadata** khỏi **raw evidence** chỉ được giữ khi có case và authority.
+Some audit events may need retention for legal, investigative, or security obligations. However, duration and granularity must be grounded in applicable duties and risks—never cite “security” to collect and store all PII forever. Separate **minimal event metadata** from **raw evidence** retained only with an active case and authority.
 
-### 3.4. Ghi audit trước khi dữ liệu rời trust boundary
+### 3.4. Record audits before data crosses a trust boundary
 
-Với thao tác nhạy cảm:
+For sensitive operations:
 
 ```mermaid
 flowchart TD
@@ -158,50 +158,50 @@ flowchart TD
     REQ --> AUTH --> POL --> A1 --> ACT --> A2 --> VERIFY --> A3
 ```
 
-Đây là sơ đồ khái niệm. Nếu event được ghi trước action, audit `ATTEMPTED/APPROVED` chưa chứng minh action thành công. Nếu chỉ ghi sau action, khi audit sink lỗi có thể không còn bằng chứng; phải chọn **reliability strategy theo mức rủi ro** (transactional outbox, synchronous guard, durable queue, fail closed/fail restricted).
+This is a conceptual diagram. If an event is recorded before the action, `ATTEMPTED/APPROVED` does not yet prove the action succeeded. If recorded only after the action, an audit sink failure leaves no evidence; select a **risk-appropriate reliability strategy** (transactional outbox, synchronous guard, durable queue, fail closed/fail restricted).
 
-### 3.5. Đánh giá trade-off
+### 3.5. Evaluating trade-offs
 
-- Audit quá ít: thiếu truy vết, không biết actor/data access.
-- Audit quá nhiều: leakage, cost, cardinality, retention complexity.
-- Audit đồng bộ mọi thao tác: có thể làm giảm availability.
-- Audit bất đồng bộ không có durability: có thể mất sự kiện.
-- Hash mọi event nhưng không bảo vệ keys/checkpoints: dễ tạo cảm giác toàn vẹn giả.
+- Too little auditing: missing traceability, blind to actors/data access.
+- Too much auditing: leakage, cost, cardinality, retention complexity.
+- Synchronous auditing on every operation: can degrade availability.
+- Asynchronous auditing without durability: can lose events.
+- Hashing every event without protecting keys/checkpoints: creates an illusion of integrity.
 
-Thiết kế cần cân bằng khả năng giải trình, privacy, độ bền, hiệu năng và mức độ rủi ro nghiệp vụ.
+Design must balance accountability, privacy, durability, performance, and business risk.
 
-## 4. Audit event model: ai – làm gì – với cái gì – lúc nào – vì sao – kết quả
+## 4. Audit event model: who – did what – to what – when – why – outcome
 
-### 4.1. Trường cốt lõi
+### 4.1. Core fields
 
-| Field | Ý nghĩa | Nguồn đáng tin |
+| Field | Meaning | Trusted source |
 | --- | --- | --- |
-| `eventId` | ID duy nhất để dedup/truy xuất | Audit producer/server |
-| `eventType` | Loại hành động có version | Registry event taxonomy |
-| `schemaVersion` | Định dạng giải mã lịch sử | Schema registry |
-| `occurredAt` | Thời gian phát sinh theo clock của nguồn | Clock được quản trị |
-| `observedAt` | Thời gian collector/sink nhận | Collector/sink |
-| `actorRef` | Người/workload thực hiện | Verified auth context |
+| `eventId` | Unique ID for dedup/lookup | Audit producer/server |
+| `eventType` | Versioned action type | Event taxonomy registry |
+| `schemaVersion` | Format for decoding history | Schema registry |
+| `occurredAt` | Occurrence time per source clock | Governed clock |
+| `observedAt` | Time collector/sink received it | Collector/sink |
+| `actorRef` | Executing person/workload | Verified auth context |
 | `actorType` | Human/service/automation/delegated | Identity provider/workload identity |
-| `onBehalfOfRef` | Principal được đại diện nếu có | Trusted delegation context |
-| `tenantRef` | Ranh giới tenant | Authorized server context |
-| `resourceRef` | Đối tượng tác động | Trusted data catalog/DB |
-| `resourceType` | File, record, report, policy, classification… | Resource schema |
-| `dataCategory` | PII/grades/secret… | Trusted classification/catalog |
-| `classification` | Mức nhạy cảm ở thời điểm action | Versioned label source |
-| `action` | READ/EXPORT/SHARE/DELETE/CHANGE_LABEL… | Server action registry |
-| `purposeRef` | Mục đích được phê duyệt | Trusted policy/workflow |
+| `onBehalfOfRef` | Represented principal if any | Trusted delegation context |
+| `tenantRef` | Tenant boundary | Authorized server context |
+| `resourceRef` | Target object | Trusted data catalog/DB |
+| `resourceType` | File, record, report, policy, classification... | Resource schema |
+| `dataCategory` | PII/grades/secrets... | Trusted classification/catalog |
+| `classification` | Sensitivity level at action time | Versioned label source |
+| `action` | READ/EXPORT/SHARE/DELETE/CHANGE_LABEL... | Server action registry |
+| `purposeRef` | Approved purpose | Trusted policy/workflow |
 | `decision` | ALLOW/DENY/REVIEW/HOLD | Authorization/policy engine |
 | `outcome` | SUCCEEDED/FAILED/PARTIAL/UNKNOWN | Executor/verifier |
-| `policyRef` | Rule/policy version đã quyết định | Policy engine |
-| `reasonCode` | Lý do, không cần raw data | Normalized code |
+| `policyRef` | Deciding rule/policy version | Policy engine |
+| `reasonCode` | Reason without raw data | Normalized code |
 | `requestRef` | Correlate API request | Server-generated context |
-| `traceRef` | Liên kết distributed trace khi an toàn | Tracing context đã kiểm chứng |
-| `evidenceRef` | Liên kết evidence riêng nếu cần | Protected evidence store |
+| `traceRef` | Link distributed trace when safe | Verified tracing context |
+| `evidenceRef` | Link separate evidence if needed | Protected evidence store |
 
-Không phải event nào cũng cần mọi field. Một `LOGIN_FAILED` có thể không có resourceRef; một `CLASSIFICATION_CHANGED` cần old/new labels và approved version. Event phải có **schema theo use case** thay vì một DTO với 100 fields có thể bị ghi thừa.
+Not every event needs every field. A `LOGIN_FAILED` may lack `resourceRef`; a `CLASSIFICATION_CHANGED` needs old/new labels and an approved version. Events should follow **use-case-specific schemas** rather than a 100-field DTO prone to over-logging.
 
-### 4.2. Mẫu JSON tổng quát
+### 4.2. General JSON template
 
 ```json
 {
@@ -232,22 +232,22 @@ Không phải event nào cũng cần mọi field. Một `LOGIN_FAILED` có thể
 }
 ```
 
-Đây là **schema minh họa**, không có thật trong cloud/Spring Boot. Mọi reference là synthetic; data producer cần xác minh được danh tính/scope từ nguồn tin cậy thay vì chấp nhận JSON do client gửi.
+This is an **illustrative schema**, not built into cloud services or Spring Boot. All references are synthetic; data producers must verify identity/scope from trusted sources instead of accepting client-sent JSON.
 
-### 4.3. Ý nghĩa bốn thời điểm cần phân biệt
+### 4.3. Four timestamps to distinguish
 
-| Tên thời gian | Câu hỏi |
+| Timestamp name | Question |
 | --- | --- |
-| `requestedAt` | Actor yêu cầu lúc nào? |
-| `decisionAt` | Policy cho phép/từ chối lúc nào? |
-| `executedAt` | Action được thực thi hoặc commit lúc nào? |
-| `observedAt` | Audit sink thấy event lúc nào? |
+| `requestedAt` | When did the actor make the request? |
+| `decisionAt` | When did policy allow/deny? |
+| `executedAt` | When was the action executed or committed? |
+| `observedAt` | When did the audit sink see the event? |
 
-Không dùng `observedAt` làm bằng chứng chắc chắn thứ tự xử lý nếu collector có queue, retry và clock lệch. Tách event time, ingestion time và logical ordering/sequence.
+Do not use `observedAt` as definitive proof of processing order when collectors have queues, retries, and clock skew. Separate event time, ingestion time, and logical ordering/sequence.
 
-### 4.4. Decision không phải outcome
+### 4.4. Decision is not outcome
 
-Ví dụ:
+Examples:
 
 ```text
 decision = ALLOW
@@ -255,7 +255,7 @@ outcome = FAILED
 reasonCode = STORAGE_UNAVAILABLE
 ```
 
-Hoặc:
+Or:
 
 ```text
 decision = DENY
@@ -263,44 +263,44 @@ outcome = NOT_EXECUTED
 reasonCode = CLASSIFICATION_RESTRICTED
 ```
 
-Không ghi `ACCESS_GRANTED` chỉ vì policy trả ALLOW nếu thao tác chưa thực hiện; và không kết luận có rò thông tin từ một yêu cầu bị chặn.
+Never record `ACCESS_GRANTED` merely because policy returned ALLOW if the operation did not execute; and do not conclude data leaked from a blocked request.
 
-### 4.5. Actor không phải luôn là end user
+### 4.5. Actors are not always end users
 
-Một hệ thống batch có thể dùng `SERVICE_ACCOUNT_REPORTER` thay người dùng; một nhân viên admin có thể hỗ trợ người học; một delegated OAuth workflow có `initiating actor`, `workload identity` và `on-behalf-of subject` khác nhau. Nếu chỉ ghi `system` hoặc `admin`, nhiều cuộc điều tra sẽ không có giá trị.
+A batch system may run under `SERVICE_ACCOUNT_REPORTER` for users; a support admin may assist a learner; a delegated OAuth workflow has distinct `initiating actor`, `workload identity`, and `on-behalf-of subject`. Recording only `system` or `admin` renders many investigations useless.
 
-Audit nên ghi:
+Audits should record:
 
-- Principal đã được xác thực thực tế.
-- Workload/service phát lệnh.
-- Actor chủ động yêu cầu (nếu có).
-- Bằng chứng delegation/impersonation đã xác minh.
-- Thông tin auth assurance/role theo mức tối thiểu.
+- Actual authenticated principal.
+- Issuing workload/service.
+- Initiating requesting actor (if applicable).
+- Verified delegation/impersonation evidence.
+- Minimal auth assurance/role details.
 
-Không tự tin `X-User-Id` header từ Internet là danh tính người thao tác.
+Never trust an `X-User-Id` header from the Internet as the acting identity.
 
-### 4.6. Resource identity và version
+### 4.6. Resource identity and version
 
-Một tài liệu có nhiều phiên bản. Nếu policy thay từ private sang public ở bản v3, audit `resourceRef` không đủ nếu không biết:
+A document has multiple versions. If policy changed from private to public at v3, auditing `resourceRef` is insufficient without:
 
-- `resourceVersion` hoặc content digest (khi phù hợp).
+- `resourceVersion` or content digest (when appropriate).
 - Tenant/project.
-- Label và policy version tại thời điểm.
-- Action target cụ thể (file, folder, group, object version).
+- Label and policy version at that moment.
+- Specific target (file, folder, group, object version).
 
-Không lưu filename chứa tên học viên nếu assetRef opaque đủ để tra cứu trong vùng có quyền.
+Do not store filenames containing learner names if an opaque `assetRef` suffices for authorized lookup.
 
-## 5. Event taxonomy theo mục đích bảo vệ dữ liệu
+## 5. Event taxonomy by data protection purpose
 
-### 5.1. Một taxonomy minh họa
+### 5.1. An illustrative taxonomy
 
-| Nhóm | Event type | Điểm phải ghi |
+| Group | Event type | Key items to record |
 | --- | --- | --- |
-| Identity | `AUTHENTICATION_SUCCEEDED/FAILED` | Actor, mechanism, outcome; tránh credential |
+| Identity | `AUTHENTICATION_SUCCEEDED/FAILED` | Actor, mechanism, outcome; avoid credentials |
 | Authorization | `DATA_ACCESS_ALLOWED/DENIED` | Resource/action/policy/context |
 | Classification | `CLASSIFICATION_ASSIGNED/CHANGED` | Old/new label, approver, asset version |
 | Minimization | `DATA_EXPORT_POLICY_EVALUATED` | Purpose, category, allowed field set ref |
-| Masking | `MASKING_POLICY_APPLIED/BYPASSED` | View/policy, actor authority; không raw value |
+| Masking | `MASKING_POLICY_APPLIED/BYPASSED` | View/policy, actor authority; no raw values |
 | External sharing | `SHARE_REQUESTED/APPROVED/REVOKED` | Actual audience scope, channel, expiry |
 | Public publishing | `PUBLICATION_REQUESTED/ENABLED` | Asset/version, classification, approval |
 | Retention | `RETENTION_POLICY_CHANGED` | Affected category, old/new policy version |
@@ -310,38 +310,38 @@ Không lưu filename chứa tên học viên nếu assetRef opaque đủ để t
 | Privileged actions | `ROLE_GRANTED/REVOKED`, `AUDIT_SETTING_CHANGED` | Delegation, policy, outcome |
 | Audit integrity | `AUDIT_GAP_DETECTED`, `SIGNATURE_INVALID` | Segment/checkpoint ref, incident |
 
-Tránh ghi tất cả HTTP GET nếu không cần; chọn các điểm truy cập **tài nguyên nhạy cảm, privileged actions, policy/permission changes, exports, downloads, deletion và audit access** theo risk.
+Avoid logging every HTTP GET unnecessarily; choose access points for **sensitive resources, privileged actions, policy/permission changes, exports, downloads, deletions, and audit access** based on risk.
 
 ### 5.2. Risk-tiered coverage
 
-| Risk tier | Ví dụ | Tính chất đề xuất |
+| Risk tier | Example | Recommended properties |
 | --- | --- | --- |
-| High | RESTRICTED export, override DLP, admin access, delete, modify audit | Durable audit bắt buộc, failure policy chặt, review định kỳ |
-| Medium | CONFIDENTIAL reads, named partner shares | Event đủ định danh actor/action/scope, retention phù hợp |
-| Lower | Public catalog view count, routine health check | Có thể dùng metrics/access logs tổng hợp, hạn per-user capture |
+| High | RESTRICTED exports, DLP overrides, admin access, deletion, audit changes | Mandatory durable audit, strict failure policy, periodic review |
+| Medium | CONFIDENTIAL reads, named partner shares | Sufficient events to identify actor/action/scope, appropriate retention |
+| Lower | Public catalog view counts, routine health checks | Aggregate metrics/access logs, limit per-user capture |
 
-Không có mức sampling chung bảo đảm mọi tổ chức. Các sự kiện audit-critical không được bỏ ngẫu nhiên vì cấu hình telemetry sampling dành cho trace.
+No single sampling rate suits every organization. Audit-critical events must not be randomly dropped by trace telemetry sampling configurations.
 
-### 5.3. Audit truy cập dữ liệu có thể phát sinh khối lượng lớn
+### 5.3. Data access audits can generate high volume
 
-Nếu API đọc từng dòng trong 10.000 records, ghi 10.000 event kèm user ID có thể vượt mục đích. Có thể cân nhắc:
+If an API reads 10,000 records row-by-row, writing 10,000 events with user IDs may exceed purpose. Consider:
 
-- Ghi một event `BULK_READ` với data category, scope, authorized query/report ref, range/count và policy.
-- Ghi riêng per-record access với dữ liệu rất nhạy cảm nếu threat model yêu cầu và nền tảng đáp ứng.
-- Không ghi raw row content.
-- Có cách trace tới chính xác tài sản cần điều tra theo quyền mà không lưu mọi giá trị.
+- Emitting one `BULK_READ` event with data category, scope, authorized query/report ref, range/count, and policy.
+- Recording per-record access separately for ultra-sensitive data if required by the threat model and supported by the platform.
+- Never logging raw row contents.
+- Maintaining an authorized way to trace the exact asset under investigation without storing all values.
 
-Thiết kế cấp độ hạt theo purpose và nguy cơ; **không để “batch audit” che mất quyền truy cập trái phạm vi**.
+Design granularity by purpose and threat; **never let “batch auditing” hide out-of-scope access**.
 
-### 5.4. Audit denial cũng quan trọng
+### 5.4. Denial audits matter too
 
-Một loạt `DENY` có thể cho thấy probing, BOLA/IDOR, credential misuse hoặc policy defect. Nhưng số lượng deny tăng cũng có thể do UI bug. Tách:
+A burst of `DENY` events may indicate probing, BOLA/IDOR, credential misuse, or a policy bug. Yet rising denials can also stem from a UI bug. Separate:
 
 `DENY_EXPECTED`, `DENY_INVALID_SCOPE`, `DENY_CLASSIFICATION`, `DENY_RATE_LIMIT`, `DENY_ERROR_UNKNOWN`
 
-và alert theo bối cảnh, không coi mỗi deny là confirmed attack.
+and alert with context rather than treating every denial as a confirmed attack.
 
-### 5.5. Audit thay đổi nhãn và quyền phải có old/new state
+### 5.5. Label and permission change audits require old/new state
 
 ```json
 {
@@ -357,9 +357,9 @@ và alert theo bối cảnh, không coi mỗi deny là confirmed attack.
 }
 ```
 
-Sự kiện này chỉ phản ánh thay đổi nhãn; không tự chứng minh đổi từ CONFIDENTIAL sang INTERNAL là hợp lệ nếu approver, purpose hoặc policy không có thật.
+This event only reflects the label change; it does not prove downgrading from CONFIDENTIAL to INTERNAL is valid if the approver, purpose, or policy is illegitimate.
 
-## 6. Trusted context: danh tính, tenant, purpose và actor delegation
+## 6. Trusted context: identity, tenant, purpose, and actor delegation
 
 ### 6.1. Data trust boundaries
 
@@ -380,81 +380,81 @@ flowchart LR
     POL --> AUD --> SINK
 ```
 
-Không phải mọi gateway đều tạo trusted headers; phải có cơ chế bảo vệ trust boundary (mTLS/network identity, header stripping, signed assertions hoặc phương án phù hợp). Không nhận `X-Actor`/`X-Tenant` từ client rồi đưa thẳng vào audit như verified identity.
+Not every gateway produces trusted headers; enforce trust-boundary protections (mTLS/network identity, header stripping, signed assertions, or equivalent mechanisms). Never accept `X-Actor`/`X-Tenant` from clients and feed them straight into audits as verified identities.
 
-### 6.2. ActorRef và subjectRef là hai thứ khác nhau
+### 6.2. `actorRef` and `subjectRef` are two different things
 
-Ví dụ giảng viên X xem bài của học viên Y:
+For instance, instructor X views learner Y's submission:
 
 - `actorRef = INSTRUCTOR-X`.
-- `subjectRef = LEARNER-Y` hoặc resourceRef đại diện hồ sơ của Y.
+- `subjectRef = LEARNER-Y` or a `resourceRef` representing Y's record.
 - `action = READ_ASSESSMENT`.
 - `purpose = GRADING_C07`.
 
-Nếu ghi Y là actor, cuộc điều tra sẽ kết luận sai rằng học viên đã truy cập dữ liệu của mình. Khi user tự xóa dữ liệu, actor và subject có thể trùng, nhưng đó là tình huống cụ thể chứ không là mặc định.
+Recording Y as the actor would mislead investigations into concluding the learner accessed their own data. When a user deletes their own data, actor and subject may coincide, which is a specific case rather than the default.
 
-### 6.3. Delegated action
+### 6.3. Delegated actions
 
-Nhân viên hỗ trợ “thay mặt học viên” cần:
+A support agent acting “on behalf of a learner” needs:
 
-- Danh tính support agent đã xác minh.
-- Học viên bị tác động.
+- Verified support agent identity.
+- Affected learner.
 - Case/authorization ref.
-- Quyền delegated và thời hạn.
-- Lý do/purpose.
-- Kết quả thực thi.
+- Delegated permission and expiry.
+- Reason/purpose.
+- Execution outcome.
 
-Không ghi duy nhất `actor=user` khiến không thấy hành động của support agent.
+Never log only `actor=user` and hide the support agent's involvement.
 
-### 6.4. Service account và workload identity
+### 6.4. Service accounts and workload identity
 
-`actorType=SERVICE` không đủ để biết job nào. Cần workload ref, deployment/service identity được tin cậy và initiating job/campaign/purpose ref nếu có; tránh credential hoặc private token. Với một cron job tạo report, audit phải phân biệt **job requested**, **policy evaluated**, **report generated** và **recipients sent**.
+`actorType=SERVICE` is insufficient to identify which job ran. Record the trusted workload ref, deployment/service identity, and initiating job/campaign/purpose ref if applicable; avoid credentials or private tokens. For a report-generating cron job, audits should distinguish **job requested**, **policy evaluated**, **report generated**, and **recipients sent**.
 
-### 6.5. Tenant/purpose trong audit không được lấy từ body tự khai
+### 6.5. Tenant/purpose in audits must not come from self-declared bodies
 
-Client gửi `tenantId=A` nhưng authenticated session có tenant B. Nếu service vẫn query tenant A và audit tenant B, evidence bị lệch. Cần authorize actual resource scope, và audit sử dụng **normalized verified tenant/resource từ server**.
+A client sends `tenantId=A` while their authenticated session holds tenant B. If the service queries tenant A yet audits tenant B, evidence is corrupted. Authorize the actual resource scope, and audit using **server-normalized verified tenant/resource values**.
 
-### 6.6. Authentication context cũng có giới hạn
+### 6.6. Authentication context also has limits
 
-Một JWT valid chưa chắc user được phép truy cập mọi record trong tenant. Audit nên có policy decision áp trên **actor + action + resource + context**, không ghi `AUTHENTICATED` như `AUTHORIZED`. Với admin override, ghi authority/case, time-bounded scope và review.
+A valid JWT does not guarantee a user may access every record in a tenant. Audits should record policy decisions evaluated on **actor + action + resource + context**, rather than equating `AUTHENTICATED` with `AUTHORIZED`. For admin overrides, log authority/case, time-bounded scope, and review.
 
-## 7. Không đưa PII, secrets và raw payload vào audit
+## 7. Keeping PII, secrets, and raw payloads out of audits
 
-### 7.1. Trường thường không được ghi nguyên
+### 7.1. Fields that must generally never be logged raw
 
-| Giá trị | Vì sao nhạy cảm | Thay thế |
+| Value | Why sensitive | Replacement |
 | --- | --- | --- |
-| Password, OTP, recovery code | Chiếm quyền tài khoản | Không ghi; event type/reason code |
-| Session cookie, bearer/access/refresh token | Có thể tái sử dụng quyền | Token ref không thể dùng đăng nhập, nếu thật cần |
-| API key, client secret, private key | Truy cập hệ thống | Credential type/rotation ref |
-| Email/phone/full name | Direct PII | Opaque subjectRef có kiểm soát |
-| Số định danh/ảnh giấy tờ | Sensitive identification data | Category + assetRef |
-| Điểm học viên, ghi chú | Sensitive/business data | Resource category, action, outcome |
-| Raw SQL bind values | Có thể chứa PII và secret | Query template ref/operation code |
-| Full HTTP URL query | Signed URLs và identifiers có thể lộ | Route template, loại bỏ query secret |
-| Headers/body request | Token, PII, internal data | Allowlisted safe metadata |
-| Stack trace có payload | Error message có thể in dữ liệu | Error code + protected diagnostic ref |
-| IP/device fingerprint | Có thể nhận diện hoặc link | Chỉ giữ khi purpose cần, có retention/masking |
-| Search query text | User có thể nhập PII | Query category/ref hoặc phân tích cục bộ |
+| Password, OTP, recovery code | Account takeover | Do not log; event type/reason code |
+| Session cookie, bearer/access/refresh token | Replayable access | Non-login token ref, if truly needed |
+| API key, client secret, private key | System access | Credential type/rotation ref |
+| Email/phone/full name | Direct PII | Controlled opaque subjectRef |
+| ID numbers/document images | Sensitive identification data | Category + assetRef |
+| Learner grades, notes | Sensitive/business data | Resource category, action, outcome |
+| Raw SQL bind values | May hold PII and secrets | Query template ref/operation code |
+| Full HTTP URL query | Signed URLs and identifiers may leak | Route template, strip secret queries |
+| Request headers/body | Tokens, PII, internal data | Allowlisted safe metadata |
+| Stack traces with payloads | Error messages may print data | Error code + protected diagnostic ref |
+| IP/device fingerprint | Can identify or link | Keep only when purpose demands, with retention/masking |
+| Search query text | Users may enter PII | Query category/ref or local analysis |
 
-### 7.2. Allowlist tốt hơn redaction sau khi đã ghi
+### 7.2. Allowlists beat post-write redaction
 
-Sai:
+Wrong:
 
 ```java
-// Anti-pattern: DTO có thể chứa OTP, điểm, email, token.
+// Anti-pattern: DTO may contain OTP, grades, email, token.
 log.info("Audit {}", requestDto);
 ```
 
-Tốt hơn là xây event schema chỉ nhận những field an toàn, không serialize toàn entity/HTTP request. Redaction ở pipeline là **defense-in-depth**, không thay loại bỏ dữ liệu ngay tại producer.
+Better: build an event schema accepting only safe fields rather than serializing full entities or HTTP requests. Pipeline redaction is **defense in depth**, not a substitute for excluding data at the producer.
 
-### 7.3. Redaction/masking không bảo đảm dữ liệu đã vô danh
+### 7.3. Redaction/masking does not guarantee anonymization
 
-`l***@example.test`, masked phone hoặc HMAC(userId) vẫn có thể linkable với actor/tenant/time. Audit trail còn metadata nhạy cảm; phải phân loại đúng và hạn quyền. Không gắn `PUBLIC` cho audit chỉ vì đã ẩn email.
+`l***@example.test`, masked phone numbers, or `HMAC(userId)` can still link to actors/tenants/times. Audit trails still carry sensitive metadata; classify accurately and restrict access. Never mark an audit `PUBLIC` simply because emails were masked.
 
-### 7.4. Chi tiết vụ việc lưu ở kho evidence riêng
+### 7.4. Store incident details in a separate evidence vault
 
-Khi điều tra cần raw file/screenshot, không đưa payload vào audit trail có phạm vi rộng. Có thể tạo:
+When investigations need raw files/screenshots, keep payloads out of broad-access audit trails. Structure it as:
 
 ```text
 audit event:
@@ -469,76 +469,76 @@ protected evidence store:
   raw payload = only if necessary and authorized
 ```
 
-Quyền đọc evidence và thao tác export evidence cũng nên phát sinh audit event riêng, tránh recursion vô hạn bằng thiết kế hệ thống.
+Reading and exporting evidence should also emit dedicated audit events, designed so they do not trigger infinite recursion.
 
-### 7.5. Không dùng audit như kho dữ liệu analytics phụ
+### 7.5. Do not use audits as a secondary analytics warehouse
 
-Một team muốn phân tích hành vi học tập có thể bị cám dỗ dùng toàn bộ access events. Nếu purpose được duyệt chỉ là security/accountability, tái sử dụng audit cho marketing/cohort profiling cần review purpose, minimization và governance riêng. Không xem “đã có sẵn” là căn cứ xử lý hợp lệ.
+A team studying learning behavior may be tempted to query all access events. If the approved purpose is strictly security/accountability, reusing audits for marketing/cohort profiling requires separate purpose, minimization, and governance reviews. Never treat “already collected” as a valid processing basis.
 
-### 7.6. Bảo vệ nội dung đã được xuất sang SIEM
+### 7.6. Protecting content exported to a SIEM
 
-SIEM có thể có quyền đọc rộng hơn DB. Khi chuyển:
+A SIEM may have broader read access than a database. When shipping events:
 
-- Loại raw PII/secret từ nguồn.
-- Dùng secure transport và authentication cho collector.
-- Kiểm soát tenant boundaries, indexes và dashboards.
-- Retention/copies theo data class.
-- Hạn export từ SIEM sang CSV/email.
-- Giám sát truy cập privileged search và evidence.
+- Strip raw PII/secrets at the source.
+- Use secure transport and authentication for collectors.
+- Enforce tenant boundaries, indexes, and dashboards.
+- Apply retention/copies by data class.
+- Restrict SIEM exports to CSV/email.
+- Monitor privileged search and evidence access.
 
-Không sửa lỗi ghi token vào audit bằng cách chỉ ẩn cột trên dashboard; raw event vẫn còn ở storage/search.
+Do not fix token logging by merely hiding a dashboard column; raw events remain in storage/search.
 
-## 8. Tính toàn vẹn và tamper evidence
+## 8. Integrity and tamper evidence
 
-### 8.1. Integrity và non-repudiation không giống nhau
+### 8.1. Integrity and non-repudiation are not the same
 
-Các thuật ngữ cần phân biệt:
+Terms to distinguish:
 
-| Thuộc tính | Mục tiêu | Ví dụ |
+| Property | Goal | Example |
 | --- | --- | --- |
-| **Integrity** | Phát hiện dữ liệu bị đổi trái phép | Event hash/signature không còn khớp |
-| **Tamper evidence** | Có dấu hiệu khi sửa/xóa/chèn không hợp lệ | Chain/checkpoint bị đứt |
-| **Durability** | Bản ghi không mất trong failure model đã thiết kế | Persisted queue/sink replication |
-| **Completeness** | Những sự kiện yêu cầu đã được capture | Sequence/gap monitoring + reconciliation |
-| **Authenticity** | Producer/nguồn được tin cậy | Signed authenticated pipeline |
-| **Confidentiality** | Chỉ người có quyền đọc event | Encryption + access controls |
-| **Availability** | Truy vấn được khi cần điều tra | SLO, backups và recovery |
-| **Non-repudiation** | Khó phủ nhận một hành động trong mô hình tin cậy cụ thể | Danh tính và chữ ký/evidence đáng tin |
+| **Integrity** | Detect unauthorized data changes | Event hash/signature no longer matches |
+| **Tamper evidence** | Leaves signs of invalid edit/delete/insert | Broken chain/checkpoint |
+| **Durability** | Records survive within designed failure model | Persisted queue/sink replication |
+| **Completeness** | Required events were captured | Sequence/gap monitoring + reconciliation |
+| **Authenticity** | Trusted producer/origin | Signed authenticated pipeline |
+| **Confidentiality** | Only authorized users read events | Encryption + access controls |
+| **Availability** | Queryable when needed for investigation | SLOs, backups, and recovery |
+| **Non-repudiation** | Hard to deny an action in a specific trust model | Trusted identity and signatures/evidence |
 
-Không tự tuyên bố “có SHA-256 nên non-repudiation được bảo đảm”. Một hash không có khóa/nguồn đáng tin không chứng minh ai đã tạo event, và không cho biết event bị bỏ trước khi ghi.
+Never claim “SHA-256 guarantees non-repudiation”. An unkeyed hash without a trusted source does not prove who created an event, nor reveal events omitted before writing.
 
-### 8.2. Audit append-only có ý nghĩa gì?
+### 8.2. What does an append-only audit mean?
 
-**Append-only** trong application/API thường có nghĩa producer chỉ được thêm record, không update/delete. Nhưng nếu admin DB hoặc storage owner vẫn có thể sửa tất cả, cần kiểm soát thêm:
+**Append-only** at the application/API layer usually means producers can only insert records, not update or delete them. However, if DB admins or storage owners can still alter everything, add controls:
 
-- Tách quyền producer, reader, administrator và compliance reviewer.
-- Chặn SQL `UPDATE/DELETE` với vai trò producer.
-- Database/storage permissions và immutable/retention mechanisms nếu có.
-- Integrity chain/checkpoints hoặc independent replicas.
-- Alert khi retention/configuration thay đổi.
-- Bảo vệ credentials và backup.
+- Separate roles for producers, readers, administrators, and compliance reviewers.
+- Block SQL `UPDATE/DELETE` for the producer role.
+- Database/storage permissions and immutable/retention mechanisms where supported.
+- Integrity chains/checkpoints or independent replicas.
+- Alerts on retention/configuration changes.
+- Credential and backup protection.
 
-Một bảng chỉ cấm sửa ở ứng dụng không chống privileged DB operator hoặc compromised service owner.
+A table prohibiting edits only in application code does not stop a privileged DB operator or compromised service owner.
 
-### 8.3. Hash chain minh họa
+### 8.3. Illustrative hash chain
 
-Với chuỗi event được canonicalize:
+For a canonicalized event sequence:
 
 \[
 h_i = H(h_{i-1} \parallel \operatorname{Canonical}(e_i) \parallel s_i),
 \]
 
-trong đó \(H\) là cryptographic hash, \(e_i\) là event, \(s_i\) là sequence hoặc metadata có định nghĩa, và \(\parallel\) là phép nối bytes theo encoding được đặc tả. Nếu một record trong chuỗi được đổi nhưng checkpoint tin cậy vẫn còn, verifier có thể phát hiện hash mismatch.
+where \(H\) is a cryptographic hash, \(e_i\) is the event, \(s_i\) is a defined sequence or metadata, and \(\parallel\) is byte concatenation under a specified encoding. If a record in the chain is altered while a trusted checkpoint remains intact, a verifier can detect the hash mismatch.
 
-**Giới hạn trọng yếu:**
+**Critical limitations:**
 
-- Ai có quyền sửa tất cả event và tính lại toàn chuỗi vẫn có thể làm chain mới nếu không có trusted checkpoint độc lập.
-- Không phát hiện những events **chưa bao giờ được tạo** ở producer nếu thiếu coverage/gap controls.
-- Không chứng minh thời gian thực nếu clock/event source bị giả.
-- Không chứng minh actor identity nếu event fields do client tự khai.
-- Không thay encryption, access control, retention và protected key management.
+- Anyone permitted to modify all events and recompute the chain can forge a new chain absent an independent trusted checkpoint.
+- Does not detect events **never emitted** at the producer without coverage/gap controls.
+- Does not prove real wall-clock time if clocks/sources are forged.
+- Does not prove actor identity if event fields were client-supplied.
+- Does not replace encryption, access control, retention, or protected key management.
 
-### 8.4. Ví dụ chuỗi và checkpoint
+### 8.4. Chain and checkpoint example
 
 ```text
 e1 -> h1
@@ -553,55 +553,55 @@ signed_checkpoint:
   checkpointTime = trusted_observed_time
 ```
 
-Để chống thay toàn lịch sử, checkpoint cuối cần được lưu/công bố tới trust boundary khác dưới quyền bảo vệ riêng (hoặc cơ chế anchoring tương đương). Không nên lưu signing key trong cùng DB/app config mà attacker có thể sửa cùng audit.
+To prevent rewriting entire histories, store/publish the latest checkpoint across a separate trust boundary under dedicated protection (or an equivalent anchoring mechanism). Never store signing keys in the same DB/app config an attacker could alter alongside the audit.
 
-### 8.5. Canonicalization là điều kiện, không phải chi tiết trang trí
+### 8.5. Canonicalization is a prerequisite, not decoration
 
-Hai JSON objects có cùng nội dung logic nhưng thứ tự keys, timezone hoặc biểu diễn số khác nhau có thể tạo bytes khác. Nếu dùng hash/signature:
+Two JSON objects with identical logic but different key order, timezones, or number formatting produce different bytes. When using hashes/signatures:
 
-- Định nghĩa canonical serialization và encoding.
-- Định nghĩa thứ tự trường và các giá trị null.
-- Loại trường mang tính ingest-time thay đổi nếu không thuộc signed payload.
-- Ràng buộc eventId, streamRef, schemaVersion và sequence.
-- Định nghĩa xử lý duplicate/retry, late events.
+- Define canonical serialization and encoding.
+- Define field ordering and null representation.
+- Exclude mutable ingest-time fields if outside the signed payload.
+- Bind `eventId`, `streamRef`, `schemaVersion`, and `sequence`.
+- Define duplicate/retry and late-event handling.
 
-Không ký một JSON string bất kỳ rồi mong mọi parser có cùng digest.
+Never sign an arbitrary JSON string and expect every parser to produce the same digest.
 
-### 8.6. Chữ ký/HMAC và quản lý khóa
+### 8.6. Signatures/HMACs and key management
 
-- HMAC chứng minh event/checkpoint được tạo bởi principal có shared secret trong threat model, nhưng mọi bên giữ secret đều có thể tạo MAC.
-- Digital signature với private signing key được bảo vệ có thể phân tách verifier khỏi signer.
-- Rotation phải duy trì khả năng verify records cũ theo key version được lưu an toàn.
-- Khi key compromise, cần incident assessment, key rotation, checkpoint review và giới hạn khoảng lịch sử còn tin cậy.
-- Key destruction sau retention có thể làm khó xác minh lịch sử còn phải giữ; đặt lifecycle có authority.
+- HMAC proves an event/checkpoint came from a principal holding the shared secret in the threat model, though any party with that secret can generate MACs.
+- Digital signatures with a protected private signing key separate verifiers from signers.
+- Rotation must preserve verification of older records via safely stored key versions.
+- Upon key compromise, conduct an incident assessment, rotate keys, review checkpoints, and bound the trusted historical window.
+- Key destruction after retention can hinder verifying still-retained history; govern lifecycles with authority.
 
-Không đưa signing key/HMAC secret vào log, exception, event payload hoặc artifact test.
+Never place signing keys/HMAC secrets in logs, exceptions, event payloads, or test artifacts.
 
-### 8.7. Merkle tree và immutable storage
+### 8.7. Merkle trees and immutable storage
 
-Với khối lượng lớn, hệ thống có thể dùng batch digests, Merkle trees, periodic signed roots/checkpoints hoặc storage có immutability. Đây là các thiết kế nâng cao; không có một cấu hình mặc định phù hợp mọi threat model. Mọi thuật toán cần định nghĩa phạm vi và cách kiểm chứng **thêm/sửa/xóa và missing events**.
+At high volume, systems may use batch digests, Merkle trees, periodic signed roots/checkpoints, or storage with immutability. These are advanced designs; no single configuration fits every threat model. Every mechanism must define scope and how **insertions, edits, deletions, and missing events** are verified.
 
-### 8.8. Chain gap và producer outage
+### 8.8. Chain gaps and producer outages
 
-Giả sử sequence `1001, 1002, 1004` xuất hiện. Có thể thiếu event `1003`, cũng có thể sequence được cấp nhưng producer transaction rollback. Cần **semantics sequence rõ** và đối soát với source of truth/outbox. Không báo incident chỉ từ một gap không giải thích; cũng không bỏ qua gap không có nguồn bằng chứng.
+Suppose sequences `1001, 1002, 1004` appear. Event `1003` could be missing, or the sequence was allocated before a producer transaction rolled back. Define **clear sequence semantics** and reconcile against the source of truth/outbox. Neither declare an incident from one unexplained gap nor ignore gaps lacking evidence.
 
-### 8.9. Audit integrity là một kiểm tra lặp lại
+### 8.9. Audit integrity is a recurring check
 
-Không chỉ verify lúc ingest. Có thể kiểm tra:
+Do not verify only at ingest. Verify:
 
-1. Tính hợp lệ chữ ký/chain khi nhận.
-2. Batch/checkpoint định kỳ.
-3. Trước khi xuất evidence cho điều tra.
-4. Khi khôi phục backup.
-5. Sau migration/storage policy change.
+1. Signature/chain validity upon receipt.
+2. Periodic batch/checkpoint checks.
+3. Prior to exporting evidence for investigations.
+4. During backup restores.
+5. After migrations/storage policy changes.
 
-Kết quả phải ghi scope/chunk/time và limitations, không tạo event vòng lặp vô hạn cho mỗi lần tự xác minh.
+Results must record scope/chunk/time and limitations without spawning infinite self-verification event loops.
 
-## 9. Completeness: biết điều gì bị mất hoặc không ghi
+## 9. Completeness: knowing what was lost or unrecorded
 
-### 9.1. Thiếu event là rủi ro khác bị sửa event
+### 9.1. Missing events are a distinct risk from altered events
 
-Một ứng dụng có thể chỉ gọi audit nếu code path thành công, bỏ tất cả exception hoặc HTTP timeout. Hash chain của những event đã nhận vẫn hợp lệ nhưng **không hề biết thao tác bị thiếu**. Cần xác định những hành động nào **bắt buộc phát sinh audit** và thử nghiệm toàn bộ branches.
+An application might log audits only on the happy path, skipping all exceptions or HTTP timeouts. The hash chain of received events remains valid, yet **missing operations go completely unnoticed**. Identify which actions **must emit audits** and test all branches.
 
 ### 9.2. Event coverage contract
 
@@ -628,36 +628,36 @@ audit_coverage_contract:
   payload_capture: ALLOWLIST_ONLY
 ```
 
-Đây là taxonomy giả định; có hành động deny không bước execute, một số operation nhiều stages. Coverage contract nên được quản trị theo risk, không đòi event không có nghĩa.
+This is a hypothetical taxonomy; denied actions lack an execute step, while some operations span multiple stages. Govern coverage contracts by risk rather than demanding meaningless events.
 
-### 9.3. Compare expected vs observed
+### 9.3. Comparing expected vs. observed
 
-Một số tín hiệu đối soát:
+Reconciliation signals include:
 
-- Successful exports trong business ledger vs audited `EXPORT_CREATED`.
-- Privileged IAM changes vs `ROLE_CHANGED` audit stream.
-- Object ACL change feed vs `SHARE_APPLIED` records.
-- Deletion ledger outcomes vs `DELETION_VERIFIED`.
-- Transactional outbox pending events vs published audit sink events.
-- DLP enforcement counters vs audit decisions.
+- Successful exports in the business ledger vs. audited `EXPORT_CREATED`.
+- Privileged IAM changes vs. the `ROLE_CHANGED` audit stream.
+- Object ACL change feeds vs. `SHARE_APPLIED` records.
+- Deletion ledger outcomes vs. `DELETION_VERIFIED`.
+- Transactional outbox pending events vs. published audit sink events.
+- DLP enforcement counters vs. audit decisions.
 
-**Không đồng nhất hai nguồn sai**: nếu cả business code và audit producer có cùng bug, việc so sánh chúng không phát hiện được. Với sự kiện high risk, cân nhắc nguồn độc lập (provider control-plane logs, DB change capture đã bảo vệ), trong phạm vi privacy và năng lực.
+**Do not equate two flawed sources**: if both business code and the audit producer share a bug, comparing them misses it. For high-risk events, consider independent sources (provider control-plane logs, protected DB change capture) within privacy and capacity bounds.
 
-### 9.4. Heartbeat không chứng minh mọi event đã ghi
+### 9.4. Heartbeats do not prove every event was recorded
 
-Một collector vẫn gửi heartbeat trong khi một route cụ thể không ghi audit. Health checks phải bao gồm:
+A collector may still send heartbeats while one specific route stops writing audits. Health checks must include:
 
-- End-to-end synthetic canary event.
+- End-to-end synthetic canary events.
 - Producer/queue/consumer/sink lag.
-- Schema errors và dropped-event counters.
+- Schema error and dropped-event counters.
 - Per-service coverage.
 - Checkpoint verification.
 
-Heartbeat pass không là chứng nhận toàn bộ audit complete.
+A passing heartbeat does not certify full audit completeness.
 
-### 9.5. Unknown vs zero
+### 9.5. Unknown vs. zero
 
-Nếu audit pipeline mất quyền kết nối một cluster trong 30 phút, dashboard đếm “0 suspicious events” là misleading. Đúng hơn:
+If the audit pipeline loses connectivity to a cluster for 30 minutes, a dashboard showing “0 suspicious events” is misleading. Better:
 
 ```text
 event_count = unavailable
@@ -667,33 +667,33 @@ reason = AUDIT_SINK_TIMEOUT
 next_action = RECONCILE_FROM_DURABLE_SOURCE
 ```
 
-Không báo “không xảy ra hành động” khi thực tế **không quan sát được hành động**.
+Never report “no actions occurred” when in reality **actions could not be observed**.
 
-### 9.6. Anti-spam và rate limiting
+### 9.6. Anti-spam and rate limiting
 
-Một attacker có thể tạo hàng triệu denied requests để bão hòa audit pipeline. Cần bounded resources, quotas/rate limiting, priority classes, backpressure, safe summarization cho lower-risk events và giữ critical events. Không tắt audit của privileged actions chỉ vì burst traffic mà không có risk-based degraded mode và escalation.
+An attacker can fire millions of denied requests to saturate the audit pipeline. Use bounded resources, quotas/rate limiting, priority classes, backpressure, safe summarization for lower-risk events, and preserve critical events. Never turn off auditing of privileged actions over traffic bursts without a risk-based degraded mode and escalation.
 
-### 9.7. Metrics cần phân biệt mất và trễ
+### 9.7. Metrics must distinguish lost from delayed
 
-| Metric | Giải thích |
+| Metric | Explanation |
 | --- | --- |
-| `audit_events_created` | Số events producers dự kiến đã tạo |
-| `audit_events_enqueued` | Số events vào durable channel |
-| `audit_events_persisted` | Số vào authoritative sink |
-| `audit_events_duplicate` | Số được dedup khi retry |
-| `audit_events_rejected_schema` | Số lỗi schema |
-| `audit_queue_lag_seconds` | Độ trễ backlog |
-| `audit_gap_unresolved` | Các gaps chưa đối soát |
-| `audit_integrity_check_failures` | Checkpoint/signature mismatch |
-| `audit_producer_coverage_unknown` | Nguồn chưa có quan sát đáng tin |
+| `audit_events_created` | Events producers intended to create |
+| `audit_events_enqueued` | Events entering durable channels |
+| `audit_events_persisted` | Events persisted in the authoritative sink |
+| `audit_events_duplicate` | Events deduplicated on retry |
+| `audit_events_rejected_schema` | Events failing schema checks |
+| `audit_queue_lag_seconds` | Backlog latency |
+| `audit_gap_unresolved` | Unreconciled gaps |
+| `audit_integrity_check_failures` | Checkpoint/signature mismatches |
+| `audit_producer_coverage_unknown` | Sources lacking reliable observation |
 
-Đừng dùng labels như raw user email/token ở metrics vì cardinality/cost và privacy risk.
+Never use labels like raw user email/token in metrics due to cardinality/cost and privacy risks.
 
-## 10. Ordering, timestamps và correlation trong hệ phân tán
+## 10. Ordering, timestamps, and correlation in distributed systems
 
-### 10.1. Thời gian tường vs thứ tự nhân quả
+### 10.1. Wall-clock time vs. causal order
 
-Nhiều services có clock lệch; event `B` nhận ở sink trước event `A` dù action A xảy ra trước. Phân biệt:
+Distributed services experience clock skew; event `B` may arrive at the sink before event `A` even though action A occurred first. Distinguish:
 
 - Event occurred time.
 - Collector receive time.
@@ -701,13 +701,13 @@ Nhiều services có clock lệch; event `B` nhận ở sink trước event `A` 
 - Transaction/order sequence.
 - Causal parent/correlation ref.
 
-Không sắp xếp toàn trail bằng timestamp rồi khẳng định thứ tự nhân quả tuyệt đối.
+Never sort an entire trail solely by timestamp and assert absolute causal order.
 
 ### 10.2. Time synchronization
 
-Sử dụng time synchronization được quản trị (ví dụ NTP hoặc cơ chế phù hợp), giám sát drift, timezone và clock health. Timestamp nên có offset/UTC rõ như ISO 8601, tránh local times không timezone. Nhưng clock sync tốt vẫn không thay transaction/correlation semantics.
+Use governed time synchronization (e.g., NTP or equivalent mechanisms), monitor drift, timezones, and clock health. Timestamps should include explicit offsets/UTC such as ISO 8601, avoiding local times without timezones. Even good clock sync does not replace transaction/correlation semantics.
 
-### 10.3. Correlation request → policy → action → verification
+### 10.3. Correlating request -> policy -> action -> verification
 
 ```mermaid
 sequenceDiagram
@@ -729,34 +729,34 @@ sequenceDiagram
     end
 ```
 
-Trong hệ thống thật, một durable outbox có thể lưu event cùng transaction nghiệp vụ, sau đó chuyển sink bất đồng bộ. Sơ đồ không bảo đảm audit persistence atomic với storage operation nếu không có cơ chế transaction/saga thích hợp.
+In real systems, a durable outbox can store events within the business transaction and ship them asynchronously. This diagram does not guarantee audit persistence is atomic with storage operations without proper transactions/sagas.
 
-### 10.4. Trace IDs là correlation, không là quyền
+### 10.4. Trace IDs are correlation, not authorization
 
-OpenTelemetry trace/span context hữu ích cho debugging, nhưng:
+OpenTelemetry trace/span contexts help debugging, yet:
 
-- Trace có thể sampling.
-- Baggage propagation có thể lan tới downstream vendors.
-- Trace ID không xác minh danh tính hoặc quyền.
-- Trace context từ client có thể bị điều chỉnh hoặc không tin cậy.
+- Traces can be sampled.
+- Baggage propagation can leak to downstream vendors.
+- Trace IDs do not verify identity or permissions.
+- Client-supplied trace contexts can be manipulated or untrusted.
 
-Ghi `traceRef` để liên hệ, không chép PII vào baggage, span attributes hoặc links và không dùng trace như audit source of truth.
+Record `traceRef` for correlation, keep PII out of baggage, span attributes, or links, and never use traces as the audit source of truth.
 
-### 10.5. MDC và request context leakage
+### 10.5. MDC and request context leakage
 
-Trong Java server sử dụng thread pools/reactive processing, diagnostic context (MDC) có thể bị giữ lại nếu không cleanup, dẫn đến log event của user A mang tenant/user B. Cần đảm bảo context propagation và clear trong `finally` hoặc scoped mechanism tương ứng với runtime; với Reactor không giả định ThreadLocal tự đi xuyên asynchronous boundaries.
+In Java servers using thread pools/reactive processing, diagnostic context (MDC) can linger if uncleaned, causing user A's logs to carry tenant/user B. Ensure proper context propagation and clearing in `finally` or runtime-appropriate scoped mechanisms; in Reactor, never assume `ThreadLocal` crosses async boundaries automatically.
 
-### 10.6. Correlation IDs cần bảo vệ
+### 10.6. Correlation IDs need protection
 
-Opaque requestRef/eventId có thể dùng để liên kết tới hồ sơ khi tra cứu bằng hệ thống khác; vẫn là metadata nhạy cảm trong một số ngữ cảnh. Không lộ internal case IDs nếu có thể giúp enumerate resources; authorization khi mở detail là bắt buộc.
+Opaque `requestRef`/`eventId` values can link back to records via lookups in other systems; they remain sensitive metadata in some contexts. Avoid exposing internal case IDs if they allow resource enumeration; authorization on detail views is mandatory.
 
-### 10.7. Duplicate và late events
+### 10.7. Duplicate and late events
 
-At-least-once delivery có thể tạo duplicate; late event có thể xuất hiện sau event mới. Dùng eventId, streamRef, source sequence/operationRef và dedup phù hợp, **không dựa vào thứ tự nhận mạng** để xóa/đè lịch sử.
+At-least-once delivery creates duplicates; late events can arrive after newer ones. Use `eventId`, `streamRef`, source sequence/`operationRef`, and proper deduplication—**never rely on network arrival order** to delete/overwrite history.
 
-## 11. Durable delivery: từ producer tới audit sink
+## 11. Durable delivery: from producer to audit sink
 
-### 11.1. Failure modes thường gặp
+### 11.1. Common failure modes
 
 ```mermaid
 flowchart LR
@@ -768,22 +768,22 @@ flowchart LR
     APP --> OUT --> Q --> COL --> STORE
 ```
 
-Các điểm lỗi:
+Failure points:
 
-- DB commit thành công, process crash trước log event.
-- Audit event vào in-memory queue rồi mất khi restart.
-- Broker ack bị mất, producer retry và tạo duplicate.
-- Collector không parse schema và drop event.
-- Sink throttled, queue backlog hoặc vượt retention.
-- Key/signature validation lỗi, event bị quarantine.
-- Network partition/clock skew.
-- Service tự catch audit exception rồi vẫn trả success.
+- DB commits, process crashes before emitting the audit event.
+- Audit event enters an in-memory queue and is lost on restart.
+- Broker ack is lost; producer retries and creates duplicates.
+- Collector fails schema parsing and drops the event.
+- Sink is throttled; queues backlog or exceed retention.
+- Key/signature validation fails; event is quarantined.
+- Network partitions/clock skew.
+- Service catches an audit exception and still returns success.
 
-Không chỉ “log.error” cho một audit failure; cần **health, retry, alert, reconciliation và policy khi sink unavailable**.
+Do not merely `log.error` on an audit failure; define **health checks, retries, alerts, reconciliation, and policies when sinks are unavailable**.
 
 ### 11.2. Transactional outbox
 
-Với những hành động gắn một DB transaction, có thể ghi **business change và audit/outbox record** trong cùng transaction. Sau commit, background publisher gửi event tới sink:
+For actions tied to a DB transaction, write **the business change and the audit/outbox record** in the same transaction. After commit, a background publisher delivers events to the sink:
 
 ```text
 BEGIN TRANSACTION
@@ -796,52 +796,52 @@ COMMIT
   6. Collector persists, acknowledges, reconciles lag
 ```
 
-Điều này giảm nguy cơ **DB mutation committed nhưng audit intent bị mất trước publish**, nhưng không tạo giao dịch atomic với cloud object storage, Kafka hoặc external vendor. Với multi-system actions cần choreography/saga, per-stage outcomes và reconciliation.
+This reduces the risk of **DB mutations committing while audit intent is lost before publishing**, though it does not create an atomic transaction across cloud object storage, Kafka, or external vendors. Multi-system actions need choreography/sagas, per-stage outcomes, and reconciliation.
 
-### 11.3. Outbox không tự bảo đảm “exactly once”
+### 11.3. Outboxes do not automatically guarantee “exactly once”
 
-Một publish có thể thành công rồi ack mất, producer gửi lại. Consumer nên deduplicate eventId và xử lý at-least-once. Không hứa “exactly once toàn hệ thống” chỉ vì broker có transactional options; cần xét end-to-end side effects.
+A publish can succeed and lose its ack, causing the producer to retry. Consumers must deduplicate `eventId` and handle at-least-once semantics. Never promise “system-wide exactly-once” merely because a broker offers transactional options; evaluate end-to-end side effects.
 
-### 11.4. Failure policy theo rủi ro
+### 11.4. Risk-based failure policies
 
-| Sự kiện | Nếu durable audit unavailable | Lựa chọn cần đánh giá |
+| Event | If durable audit is unavailable | Option to evaluate |
 | --- | --- | --- |
-| Public catalog read | Có thể tiếp tục, ghi coverage gap | Risk-based degrade |
-| CONFIDENTIAL export | Có thể queue hoặc từ chối xuất | Không cho data leave unlogged nếu policy cấm |
-| Privileged role grant | Cần bảo đảm evidence hoặc deny/defer | High integrity requirement |
-| DLP override | Không bypass khi audit/approval không thể bảo đảm | Mandatory deny/fail closed |
-| Routine app debug | Drop/aggregate khi quá tải nếu phù hợp | Không áp cho audit-critical events |
-| Incident evidence export | Có thể yêu cầu durable audit trước hành động | SoD và forensic accountability |
+| Public catalog read | May proceed, log coverage gap | Risk-based degradation |
+| CONFIDENTIAL export | Queue or reject export | Block unlogged data egress if policy forbids |
+| Privileged role grant | Guarantee evidence or deny/defer | High integrity requirement |
+| DLP override | Never bypass if audit/approval unassured | Mandatory deny/fail closed |
+| Routine app debug | Drop/aggregate under overload if appropriate | Never apply to audit-critical events |
+| Incident evidence export | Require durable audit prior to action | SoD and forensic accountability |
 
-Fail closed không phải luôn miễn phí: có thể làm hệ thống ngưng hoạt động. Phải có business continuity design, fail-safe behavior được duyệt và tình trạng audit-degraded rõ ràng.
+Fail-closed is not free: it can halt operations. Design business continuity, approved fail-safe behaviors, and explicit audit-degraded states.
 
-### 11.5. Buffering và backpressure
+### 11.5. Buffering and backpressure
 
-Durable queues không vô hạn. Cần:
+Durable queues are finite. Require:
 
-- Capacity budget theo event types.
+- Capacity budgets per event type.
 - Retention/backlog monitoring.
 - Quotas/protection against audit flooding.
-- Priority cho critical events.
-- Producer behavior khi queue full.
-- Dead-letter/quarantine policy cho malformed events.
-- Re-drive/reconciliation bảo đảm không bỏ raw PII vào DLQ.
+- Priority tiers for critical events.
+- Defined producer behavior when queues fill.
+- Dead-letter/quarantine policies for malformed events.
+- Re-drive/reconciliation ensuring no raw PII enters DLQs.
 
-Không dùng event chứa nguyên request body trong DLQ rồi quên retention.
+Never place events carrying full request bodies into a DLQ and forget retention.
 
-### 11.6. Schema validation failure
+### 11.6. Schema validation failures
 
-Nếu event không đúng schema, không được drop im lặng. Có thể đưa vào protected quarantine với **minimal safe metadata và non-sensitive error code**, không cần lưu raw payload vô hạn. Phải phân biệt lỗi parser và sự kiện business thật sự không xảy ra.
+If an event violates schema, never drop it silently. Route it to a protected quarantine with **minimal safe metadata and non-sensitive error codes**, without retaining raw payloads indefinitely. Distinguish parser bugs from business events that genuinely never occurred.
 
-### 11.7. Delivery acknowledgments vs persisted truth
+### 11.7. Delivery acknowledgments vs. persisted truth
 
-Broker ack có thể chỉ xác nhận message đã nhận tại broker, không phải đã được ghi vào authoritative audit store. Một collector ack cũng có thể trước khi secondary indexes hoàn tất. Chọn “persisted” theo semantics thực tế và ghi status rõ.
+A broker ack may confirm only that the broker received the message, not that it reached the authoritative audit store. A collector ack may occur before secondary indexes finish. Define “persisted” according to real semantics and label statuses clearly.
 
-## 12. Audit store: kiến trúc lưu trữ và quyền
+## 12. Audit store: storage architecture and permissions
 
-### 12.1. Tách producer, sink và viewer
+### 12.1. Separating producers, sinks, and viewers
 
-Một mô hình:
+One model:
 
 ```mermaid
 flowchart TD
@@ -858,71 +858,71 @@ flowchart TD
     HOT -->|"Policy-approved aggregate"| AN
 ```
 
-Không để producer có quyền `DELETE/TRUNCATE` lịch sử; không cho mọi admin đọc raw audit của mọi tenant chỉ vì họ có quyền debug một ứng dụng.
+Never give producers `DELETE/TRUNCATE` permissions on history; never let every admin read raw audits across all tenants simply because they debug one application.
 
 ### 12.2. Data at rest/in transit
 
-- TLS/mTLS hoặc authenticated transport từ producer/collector đến sink.
-- Encryption at rest theo provider và key management phù hợp.
-- Access control riêng với business DB.
-- Account/tenant isolation hoặc authorized query enforcement.
-- Network boundaries, service identities và secret rotation.
-- Protected backups và restore rehearsals cho audit.
-- Audit khi thay cấu hình/key/retention.
+- TLS/mTLS or authenticated transport from producer/collector to sink.
+- Encryption at rest per provider and proper key management.
+- Separate access controls from business DBs.
+- Account/tenant isolation or authorized query enforcement.
+- Network boundaries, service identities, and secret rotation.
+- Protected backups and restore rehearsals for audits.
+- Auditing configuration/key/retention changes.
 
-Encryption giảm rủi ro disclosure, **không tự bảo đảm integrity hoặc completeness**.
+Encryption reduces disclosure risk; **it does not automatically ensure integrity or completeness**.
 
-### 12.3. Append-only ở PostgreSQL là một phần của giải pháp
+### 12.3. Append-only in PostgreSQL is only part of the solution
 
-Có thể cấp cho producer role chỉ `INSERT` và không cấp `UPDATE/DELETE` trên audit table. Nhưng privileged DB roles hoặc storage admins có thể sửa. Kết hợp access controls, independent checkpoints/replicas, monitoring, audit of privileged access và retention controls, không quảng bá bảng SQL là immutable tuyệt đối.
+Grant the producer role only `INSERT` and revoke `UPDATE/DELETE` on the audit table. However, privileged DB roles or storage admins can still modify data. Combine access controls, independent checkpoints/replicas, monitoring, privileged-access auditing, and retention controls—never advertise a SQL table as strictly immutable.
 
-### 12.4. Partitioning và retention
+### 12.4. Partitioning and retention
 
-Audit trail có thể lớn. Partition theo time/tenant theo risk và truy vấn có thể giúp retention, nhưng:
+Audit trails grow large. Partitioning by time/tenant per risk and query patterns aids retention, but:
 
-- Partition drops là xóa khối lớn cần đúng policy.
-- Có legal hold trên subset phải tách hoặc xử lý đúng.
-- Các indexes/materialized views/exports cũng có lifecycle.
-- Backup không biến mất ngay khi drop partition.
-- Từ chối truy vấn rộng không có purpose có thể cần.
+- Dropping partitions is bulk deletion requiring policy compliance.
+- Legal holds on subsets must be isolated or handled properly.
+- Indexes/materialized views/exports also have lifecycles.
+- Backups do not vanish when a partition is dropped.
+- Broad purposeless queries may need to be blocked.
 
-Không đặt một TTL áp cho mọi audit category nếu pháp luật, mục đích và data sensitivity khác nhau.
+Never enforce one TTL across all audit categories when legal, purpose, and sensitivity requirements differ.
 
-### 12.5. Query surface cũng phải audit
+### 12.5. The query surface must also be audited
 
-Ai đã xem audit? Ai export case evidence? Ai thay retention policy? Những thao tác đó có thể cần audit event. Nhưng “audit của việc xem audit” dễ tạo recursive loops nếu implementation không tách control-plane/security events; thiết kế cách ghi ổn định và không nhân bản raw query/result.
+Who viewed the audit? Who exported case evidence? Who altered retention policy? These operations may require audit events. Yet “auditing audit views” easily causes infinite recursion if implementations fail to separate control-plane/security events; design stable logging that does not duplicate raw queries/results.
 
 ### 12.6. Multi-tenant isolation
 
-Một audit sink chung cho nhiều tenant phải:
+A shared multi-tenant audit sink must:
 
-- Ràng buộc tenant từ trusted context.
-- Tách quyền query, exports và evidence.
-- Test other-tenant user không xem trail của tenant khác.
-- Không để dashboard cache/search index hiển thị snippets khác tenant.
-- Hạn central-admin break-glass có approval và review.
+- Bind tenant from trusted context.
+- Separate query, export, and evidence permissions.
+- Test that cross-tenant users cannot read another tenant's trail.
+- Prevent dashboard caches/search indexes from displaying cross-tenant snippets.
+- Gate central-admin break-glass access with approval and review.
 
-Không chỉ thêm `WHERE tenant_id = :query_param` nếu actor được phép sửa query param.
+Never rely solely on `WHERE tenant_id = :query_param` if actors can tamper with query parameters.
 
 ### 12.7. Backup integrity
 
-Backup audit store phải:
+Audit store backups must:
 
-- Được bảo vệ theo classification và retention.
-- Có khả năng verify/checkpoint sau restore.
-- Không restore bản lịch sử bị tampered hoặc mất recent events một cách im lặng.
-- Có kế hoạch key availability cho việc verify lịch sử.
-- Có reconciliation với current event streams/checkpoint ledger.
+- Be protected according to classification and retention.
+- Support checkpoint/integrity verification after restore.
+- Never silently restore tampered histories or drop recent events.
+- Plan key availability for verifying historical records.
+- Reconcile against current event streams/checkpoint ledgers.
 
-Một “immutable audit trail” không thể tin cậy nếu backup/restore vô tình thay thế lịch sử mới bằng bản cũ rồi không phát hiện.
+An “immutable audit trail” cannot be trusted if a backup/restore accidentally overwrites recent history with an older snapshot undetected.
 
-## 13. SQL/PostgreSQL: schema audit có kiểm soát
+## 13. SQL/PostgreSQL: controlled audit schema
 
-### 13.1. Bảng event mẫu
+### 13.1. Sample event table
 
 ```sql
 -- PostgreSQL illustrative schema.
--- Không dùng trực tiếp production trước khi thiết kế IAM/retention.
+-- Do not use directly in production before designing IAM/retention.
 CREATE TABLE audit_event (
     event_id           UUID PRIMARY KEY,
     schema_version     VARCHAR(30) NOT NULL,
@@ -965,18 +965,18 @@ CREATE INDEX idx_audit_request
   ON audit_event (request_ref);
 ```
 
-Lược đồ chỉ làm rõ event metadata. Trong thực tế cần cân nhắc partitioning, write volume, unique constraints cho `(streamRef, sequence)`, data types cho status code, index privacy, retention và migration. Các indexed refs vẫn có thể linkable; không đưa tenant/request IDs vào báo cáo public.
+This schema illustrates event metadata. In practice, consider partitioning, write volume, unique constraints on `(streamRef, sequence)`, status code data types, index privacy, retention, and migrations. Indexed refs remain linkable; keep tenant/request IDs out of public reports.
 
-### 13.2. JSONB không phải license lưu toàn payload
+### 13.2. JSONB is not a license to store full payloads
 
-Đôi khi cần event-specific fields. Một cột `safe_details JSONB` có thể dùng với **allowlist theo eventType** và schema validation để tránh 100 cột thừa; không cho serialize arbitrary DTO/headers. Đặc biệt:
+Sometimes event-specific fields are needed. A `safe_details JSONB` column can work with a **per-`eventType` allowlist** and schema validation to avoid 100 sparse columns; never serialize arbitrary DTOs/headers. Specifically:
 
-- Giới hạn kích thước.
-- Cấm raw secrets và personal-data fields không thuộc contract.
-- Có enum reason/action codes.
-- Sanitize cả error messages.
-- Version schema khi thêm trường.
-- Có tests cho unsafe additions.
+- Enforce size limits.
+- Prohibit raw secrets and out-of-contract personal-data fields.
+- Use enum reason/action codes.
+- Sanitize error messages too.
+- Version schemas when adding fields.
+- Write tests catching unsafe additions.
 
 ### 13.3. Transactional outbox schema
 
@@ -999,15 +999,15 @@ CREATE INDEX idx_outbox_pending
   WHERE publish_state = 'PENDING';
 ```
 
-`safe_payload` chỉ được phép chứa **schema audit tối thiểu**. Nếu outbox nằm cùng DB chứa hồ sơ, cần role, retention, encryption và data minimization. Nếu producer bị crash sau commit, publisher có thể resume; nếu publish ack mất, eventId giúp dedup tại sink.
+`safe_payload` may hold **only the minimal audit schema**. If the outbox shares a DB with personal records, enforce roles, retention, encryption, and data minimization. If a producer crashes post-commit, the publisher can resume; if publish acks drop, `eventId` enables sink deduplication.
 
-### 13.4. Một transaction minh họa
+### 13.4. An illustrative transaction
 
 ```sql
 BEGIN;
 
--- Data mutation được kiểm tra authorization ở server trước đó
--- và cần revalidate state/version trước commit khi phù hợp.
+-- Data mutation was server-authorized beforehand
+-- and should revalidate state/version before commit when appropriate.
 UPDATE dataset_sharing_policy
 SET visibility = 'NAMED_RECIPIENTS_ONLY',
     policy_version = policy_version + 1
@@ -1015,8 +1015,8 @@ WHERE asset_ref = :verified_asset_ref
   AND tenant_ref = :verified_tenant_ref
   AND policy_version = :expected_policy_version;
 
--- Chỉ insert event nếu UPDATE có đúng điều kiện hậu thực thi
--- được ứng dụng kiểm tra (affected row count).
+-- Insert event only if UPDATE met postconditions
+-- checked by the application (affected row count).
 INSERT INTO audit_outbox (
     event_id, producer_ref, business_ref,
     event_type, safe_payload, created_at, publish_state
@@ -1034,15 +1034,15 @@ VALUES (
 COMMIT;
 ```
 
-**Lưu ý:** SQL block không tự kiểm tra affected-row count; ứng dụng phải xác minh đúng một row đã được update hoặc rollback, và không insert `SUCCEEDED` nếu update fail. Có thể dùng `UPDATE ... RETURNING` trong transaction và kiểm tra ở code/stored procedure. Row-level version checks giúp tránh audit trạng thái stale.
+**Note:** A SQL block does not check affected-row counts by itself; the application must verify exactly one row updated or roll back, and never insert `SUCCEEDED` if the update failed. Use `UPDATE ... RETURNING` inside the transaction and check in code/stored procedures. Row-level version checks prevent auditing stale states.
 
-### 13.5. Đối chiếu audit và operational ledger
+### 13.5. Reconciling audits and operational ledgers
 
-Ví dụ tìm policy changes đã commit nhưng không có event record theo business ref và phạm vi:
+Example finding committed policy changes lacking an event record by business ref and scope:
 
 ```sql
--- Minh họa kiểm tra coverage; có thể cần đối chiếu
--- cả outbox PENDING/PROCESSED trước khi báo missing.
+-- Illustrative coverage check; may need to reconcile
+-- PENDING/PROCESSED outbox rows before flagging missing.
 SELECT
     p.asset_ref,
     p.policy_version,
@@ -1057,13 +1057,13 @@ WHERE NOT EXISTS (
 );
 ```
 
-`policy_change_ledger` là bảng giả định. Query có thể phát hiện missing/mismatched event, nhưng cần xét lag và quy tắc version mapping; không tự coi mọi row chưa tìm thấy trong audit sink là intentional tampering.
+`policy_change_ledger` is a hypothetical table. Queries can detect missing/mismatched events, though lag and version-mapping rules must be considered; never assume every row absent from the audit sink is intentional tampering.
 
-### 13.6. Tìm audit access ngoài tenant
+### 13.6. Finding out-of-tenant access audits
 
 ```sql
--- Bảng role assignments/approved access grants là nguồn
--- tin cậy, không phải được lưu sẵn theo ví dụ.
+-- Role assignments/approved access grants tables are trusted
+-- sources, not pre-defined by this example.
 SELECT
     a.event_id,
     a.occurred_at,
@@ -1080,25 +1080,25 @@ WHERE a.event_type = 'DATA_ACCESS_DECISION'
   AND a.occurred_at < :approved_end;
 ```
 
-Đây là query triage, không chứng minh actor cố ý tấn công hoặc data đã bị trả. Việc mở query trong SIEM/DB phải có authority và audit phù hợp.
+This is a triage query; it does not prove malicious intent or that data was returned. Running queries in a SIEM/DB requires proper authority and auditing.
 
-### 13.7. Chống ghi đè lịch sử ở mức role
+### 13.7. Role-level protection against overwriting history
 
-Ví dụ định hướng, không triển khai tự động:
+Directional example, not automated deployment:
 
 ```sql
--- Chỉ quản trị viên DB được phê duyệt mới cấp grants.
--- Role tên giả; access policy đầy đủ chưa thể hiện.
+-- Only approved DB admins grant privileges.
+-- Role names are illustrative; full access policy not shown.
 REVOKE UPDATE, DELETE, TRUNCATE ON audit_event
   FROM audit_event_writer;
 GRANT INSERT ON audit_event TO audit_event_writer;
 ```
 
-Tùy schema owner, role inheritance và PostgreSQL privileges, producer role có thể vẫn có quyền gián tiếp; cần review grants/owners và privileged operators. Câu lệnh không ngăn superuser hoặc storage admin; cần separate control-plane audit và integrity checks.
+Depending on schema ownership, role inheritance, and PostgreSQL privileges, the producer role might still hold indirect rights; audit grants/owners and privileged operators. These statements do not stop superusers or storage admins; add separate control-plane audits and integrity checks.
 
-### 13.8. Query retention và legal hold
+### 13.8. Retention and legal hold queries
 
-Một audit store có thể partition theo tháng; trước khi expire partition, cần:
+An audit store may be partitioned monthly; before expiring a partition:
 
 ```text
 for each candidate audit partition:
@@ -1110,24 +1110,24 @@ for each candidate audit partition:
     verify correct records/partitions were affected
 ```
 
-Không drop partition chứa records cần hold chỉ để giải phóng dung lượng, cũng không giữ mọi partition vô hạn bằng cách áp một hold quá rộng.
+Never drop a partition holding records under hold just to free disk, nor retain every partition forever under an overly broad hold.
 
-## 14. Java/Spring Boot: tạo audit event từ server context
+## 14. Java/Spring Boot: generating audit events from server context
 
-### 14.1. Không tin client fields
+### 14.1. Do not trust client fields
 
 Anti-pattern:
 
 ```java
-// Không dùng request body tự khai để ghi evidence.
+// Do not use self-declared request body fields as evidence.
 var audit = new AuditEvent(
     request.actorId(), request.tenantId(),
     request.classification(), request.isAuthorized());
 ```
 
-Actor, tenant, resource classification và policy decision phải lấy từ **Spring Security authenticated context + trusted services/catalog**, không lấy trực tiếp từ dữ liệu tùy ý của HTTP caller.
+Actor, tenant, resource classification, and policy decision must come from **Spring Security authenticated context + trusted services/catalogs**, never directly from arbitrary HTTP caller inputs.
 
-### 14.2. Domain model tối thiểu
+### 14.2. Minimal domain model
 
 ```java
 package com.example.learning.audit;
@@ -1156,9 +1156,9 @@ public record AuditEventPayload(
 ) {}
 ```
 
-Record dùng các types đơn giản để mô tả schema; production cần validation, length limits, enums, schema versioning, provenance và action-specific requirements. Không thêm field `rawRequest` hoặc `studentEmail` chỉ để debug.
+The record uses simple types to depict the schema; production needs validation, length limits, enums, schema versioning, provenance, and action-specific constraints. Do not add `rawRequest` or `studentEmail` just for debugging.
 
-### 14.3. Context lấy từ nguồn tin cậy
+### 14.3. Context sourced from trusted origins
 
 ```java
 package com.example.learning.audit;
@@ -1175,7 +1175,7 @@ public interface VerifiedAuditContextProvider {
 }
 ```
 
-Implementation có thể dùng authenticated principal/claims đã kiểm chứng, workload identity và trusted tenant mapping. Cần xử lý các request chạy async/service-to-service; **không mặc định ThreadLocal SecurityContext/MDC được propagate qua mọi thread**.
+Implementations can use verified authenticated principals/claims, workload identities, and trusted tenant mappings. Handle async/service-to-service calls properly; **never assume ThreadLocal `SecurityContext`/`MDC` propagates across every thread**.
 
 ### 14.4. Policy-aware service skeleton
 
@@ -1244,23 +1244,23 @@ public final class SharingPolicyApplicationService {
 }
 ```
 
-Các interfaces/classes `TrustedAssetCatalog`, `SharingAuthorizationPolicy`, `SharingPolicyRepository`, `AuditOutboxRepository`, `ChangeResult` và methods là **application-specific**, không có sẵn trong Spring Boot. Nếu bean chưa được quản lý/transaction proxy chưa áp đúng, `@Transactional` sẽ không tạo semantics như ví dụ. Cần bảo đảm `sharing` và `outbox` dùng **cùng transactional resource**; nếu repository gửi tới hệ thống khác, không có atomicity.
+Interfaces/classes `TrustedAssetCatalog`, `SharingAuthorizationPolicy`, `SharingPolicyRepository`, `AuditOutboxRepository`, `ChangeResult`, and their methods are **application-specific**, not built into Spring Boot. If beans are unmanaged or transaction proxies misapplied, `@Transactional` will not provide the illustrated semantics. Ensure `sharing` and `outbox` share **the same transactional resource**; if a repository writes to a separate system, there is no atomicity.
 
-Đặc biệt, event mô tả `CONFLICT` vẫn hữu ích; nếu transaction bị rollback vì exception, outbox record trong cùng transaction cũng rollback. Với **failed attempts** cần audit nhưng transaction business rollback, có thể thiết kế một đường durable audit riêng và correlation để ghi denial/failure đúng semantics, không dùng `REQUIRES_NEW` thiếu phân tích làm mất atomicity/inconsistency.
+Note that an event describing `CONFLICT` is still useful; if the transaction rolls back on an exception, the outbox record in the same transaction also rolls back. For **failed attempts** needing audits despite business transaction rollbacks, design a separate durable audit path and correlation to record denials/failures with accurate semantics, avoiding unanalyzed `REQUIRES_NEW` calls that break atomicity/consistency.
 
-### 14.5. Tách audit decision và action outcome
+### 14.5. Separating audit decisions and action outcomes
 
-Một method chỉ ghi event sau khi mutation thành công sẽ bỏ denied attempts. Một method chỉ ghi event trước mutation sẽ thiếu outcome. Thiết kế có thể phát:
+A method emitting events only after a mutation succeeds misses denied attempts. A method emitting only before mutation lacks outcomes. Designs can emit:
 
 - `SHARE_POLICY_DECISION` (ALLOW/DENY).
 - `SHARE_POLICY_CHANGE_COMMITTED` (SUCCEEDED/FAILED/CONFLICT).
-- `SHARE_POLICY_STATE_VERIFIED` (optional, với readback/provider state).
+- `SHARE_POLICY_STATE_VERIFIED` (optional, via readback/provider state).
 
-Mỗi event có `decisionRef/operationRef` và severity/risk tương ứng; không tạo duplicate bất tận do retry.
+Each event carries `decisionRef`/`operationRef` and appropriate severity/risk; avoid endless duplicates from retries.
 
 ### 14.6. Security exception handling
 
-Không đưa full exception message nếu chứa payload, query binds hoặc endpoint URL có token. Dùng:
+Never include full exception messages if they contain payloads, query binds, or tokenized endpoint URLs. Use:
 
 ```java
 auditWriter.recordFailure(
@@ -1269,80 +1269,80 @@ auditWriter.recordFailure(
     "EXECUTION_UNKNOWN");
 ```
 
-`auditWriter` là interface giả định. `EXECUTION_UNKNOWN` phù hợp khi provider timeout sau khi request có thể đã được thực thi; không kết luận `FAILED_NO_EFFECT` nếu chưa reconcile.
+`auditWriter` is an illustrative interface. `EXECUTION_UNKNOWN` fits when a provider times out after the request may already have executed; never conclude `FAILED_NO_EFFECT` without reconciliation.
 
-### 14.7. Controller phải trả đúng thông tin
+### 14.7. Controllers must return appropriate details
 
-User-facing API có thể trả 202/403/409 tùy hành động, nhưng không cần công khai policy nội bộ hoặc sensitive asset refs cho actor không có quyền. Audit trail có chi tiết protected hơn response; không serialize audit DTO vào HTTP error response.
+User-facing APIs may return 202/403/409 depending on action, without exposing internal policies or sensitive asset refs to unauthorized actors. Audit trails hold more protected detail than responses; never serialize audit DTOs into HTTP error responses.
 
-## 15. Spring Security, JPA Auditing và audit nghiệp vụ
+## 15. Spring Security, JPA Auditing, and business audits
 
 ### 15.1. Authentication events
 
-Spring Security có các extension points/events phù hợp để theo dõi authentication successes/failures và authorization flows tùy phiên bản/cấu hình. Tuy nhiên:
+Spring Security provides extension points/events suitable for tracking authentication successes/failures and authorization flows depending on version/configuration. However:
 
-- Không phải mọi thành công/thất bại đều được phát mặc định theo cách bạn giả định.
-- Authentication events không biết business purpose của export điểm.
-- Không được log raw password, bearer token, auth headers hoặc response body.
-- Đừng lưu toàn principal object có attributes nhạy cảm.
+- Not every success/failure is emitted by default the way you might assume.
+- Authentication events do not know the business purpose of a grade export.
+- Never log raw passwords, bearer tokens, auth headers, or response bodies.
+- Never store full principal objects containing sensitive attributes.
 
-Lấy đúng extension point và test theo phiên bản Spring Security đang dùng thay vì tin rằng một listener duy nhất bao phủ mọi entrypoint.
+Use the right extension points and test against your exact Spring Security version instead of trusting a single listener to cover every entrypoint.
 
 ### 15.2. JPA auditing
 
-`@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy` hỗ trợ **entity-level metadata** khi cấu hình, nhưng không thay một audit trail hoàn chỉnh:
+`@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, and `@LastModifiedBy` support **entity-level metadata** when configured, yet do not replace a complete audit trail:
 
-- Không ghi đầy đủ READ/EXPORT/DOWNLOAD.
-- Không luôn có old/new classification và reason/approval.
-- Bulk/native SQL có thể bypass entity listeners tùy triển khai.
-- Không bao phủ external storage, SIEM, vendor hoặc Kafka.
-- Có thể thiếu evidence về authorization/denial.
+- Does not record full READ/EXPORT/DOWNLOAD operations.
+- Lacks old/new classifications and reasons/approvals.
+- Bulk/native SQL can bypass entity listeners depending on implementation.
+- Does not cover external storage, SIEMs, vendors, or Kafka.
+- Often lacks authorization/denial evidence.
 
-Một `updatedBy` field là thông tin hữu ích, không là bất biến lịch sử nhiều sự kiện.
+An `updatedBy` field is useful metadata, not an immutable multi-event history.
 
 ### 15.3. Database triggers
 
-DB trigger có thể ghi old/new row metadata trong cùng transaction, hữu ích cho update/delete coverage. Nhưng:
+DB triggers can record old/new row metadata within the same transaction, helpful for update/delete coverage. However:
 
-- Không biết đầy đủ HTTP actor/purpose/delegation nếu application context không được truyền an toàn.
-- Có thể ghi nhầm raw PII hoặc toàn row.
-- Có thể gây overhead/transaction failures.
-- Không bao phủ cloud API, broker và external actions.
-- Superuser hoặc migration có thể bypass/change tùy DB controls.
+- They lack full HTTP actor/purpose/delegation unless application context is passed securely.
+- They can accidentally capture raw PII or whole rows.
+- They add overhead and potential transaction failures.
+- They miss cloud APIs, brokers, and external actions.
+- Superusers or migrations may bypass/alter them depending on DB controls.
 
-Thiết kế trigger nên theo allowlist/categorized fields và audit integrity; không “serialize OLD/NEW toàn bộ” khi chỉ cần tên policy/action.
+Design triggers around allowlisted/categorized fields and audit integrity; do not “serialize all of OLD/NEW” when only policy/action names are needed.
 
-### 15.4. AOP/interceptors và giới hạn
+### 15.4. AOP/interceptors and limitations
 
-Annotation/AOP có thể giảm boilerplate audit, nhưng:
+Annotations/AOP reduce audit boilerplate, yet:
 
-- Self-invocation/proxy behavior có thể làm advice không chạy.
-- Exceptions, retries và async thread context khác nhau.
-- Annotations không tự kiểm tra actual resource permissions.
-- Nếu advice chạy trước commit, outcome có thể chưa chắc.
-- Nếu advice chạy sau commit và sink fail, event có thể mất.
+- Self-invocation/proxy behavior can skip advice execution.
+- Exceptions, retries, and async thread contexts behave differently.
+- Annotations do not verify actual resource permissions by themselves.
+- If advice runs before commit, the outcome is uncertain.
+- If advice runs after commit and the sink fails, events can be lost.
 
-Phải có integration/negative tests cho các đường nghiệp vụ nhạy cảm, không dựa vào “đã gắn annotation” như bằng chứng.
+Write integration/negative tests for sensitive business paths instead of treating “annotation present” as proof.
 
-### 15.5. Servlet filters và HTTP audit
+### 15.5. Servlet filters and HTTP audits
 
-Filter hữu ích để ghi method/route/status/requestRef và xác thực context. Nhưng không nên coi mọi HTTP 200 là business success; một request có thể trả 200 với workflow pending, hoặc response streaming fail giữa chừng. Với action nhạy cảm, **service/domain audit** cần bổ sung authorization decision và outcome.
+Filters are useful for logging method/route/status/`requestRef` and verifying context. Yet never treat every HTTP 200 as business success; a request may return 200 with a pending workflow, or response streaming may fail mid-flight. For sensitive actions, **service/domain audits** must add authorization decisions and outcomes.
 
 ### 15.6. Reactive/async contexts
 
-Trong WebFlux, Reactor context và instrumentation khác ThreadLocal/MDC truyền thống. Một event async phát sau request có thể mất initiating actor nếu không chuyển **verified context** an toàn qua message/job metadata. Không copy entire JWT/token làm context để “dễ truyền”.
+In WebFlux, Reactor context and instrumentation differ from traditional ThreadLocal/MDC. An async event emitted post-request can lose the initiating actor unless **verified context** is passed securely in message/job metadata. Never copy entire JWTs/tokens as context “for convenience”.
 
-## 16. Audit schema evolution và versioning
+## 16. Audit schema evolution and versioning
 
-### 16.1. Vì sao cần schema version?
+### 16.1. Why schema versioning is needed
 
-Event v1 có `decision = GRANTED`, event v2 dùng `ALLOW`; nếu parser cũ không biết mapping, dashboard có thể báo sai. Cần schema version, enum normalization, migration/compatibility plan và tests trên archived events.
+Event v1 used `decision = GRANTED`, while event v2 uses `ALLOW`; if older parsers lack mapping, dashboards report errors. Maintain schema versions, enum normalization, migration/compatibility plans, and tests over archived events.
 
-### 16.2. Version theo nghĩa, không chỉ theo cú pháp
+### 16.2. Version by meaning, not syntax alone
 
-Nếu `ACCESS_GRANTED` trước đây nghĩa “policy allow” nhưng hiện nghĩa “data delivered”, đó là thay đổi semantic quan trọng; nên đổi event type/schema hoặc ghi stages riêng. Không sử dụng một tên event cho hai nghĩa rồi kỳ vọng investigators hiểu đúng.
+If `ACCESS_GRANTED` previously meant “policy allowed” and now means “data delivered”, that is a major semantic shift; change the event type/schema or log separate stages. Never reuse one event name for two meanings and expect investigators to guess right.
 
-### 16.3. Ví dụ registry metadata
+### 16.3. Registry metadata example
 
 ```yaml
 audit_event_contract:
@@ -1371,44 +1371,44 @@ audit_event_contract:
   compatible_read_versions: ["1.0", "2.0"]
 ```
 
-Đây là YAML dạy học, không phải config tự chạy trong Spring/OTel. Validate field names/semantics ở producer và sink, không chỉ rely on documentation.
+This is educational YAML, not auto-executing Spring/OTel configuration. Validate field names/semantics at producers and sinks rather than relying solely on documentation.
 
 ### 16.4. Backward/forward compatibility
 
-Khi thêm field optional, consumer cũ có thể bỏ qua nhưng vẫn giữ nghĩa event. Khi đổi meaning/type hoặc loại field bắt buộc, phải có migration và dual-read/dual-write plan có thời hạn nếu cần. Bất kỳ dual-write nào cũng làm tăng duplication/PII risk nếu payload không tối thiểu.
+When adding optional fields, older consumers can ignore them while preserving event meaning. When changing semantics/types or removing required fields, establish a migration and time-bounded dual-read/dual-write plan if needed. Any dual-write multiplies duplication/PII risk unless payloads are minimal.
 
-### 16.5. Default value nguy hiểm
+### 16.5. Dangerous default values
 
-Khi event thiếu `tenantRef`, đừng mặc định `tenant="GLOBAL"` rồi cho phép mọi reviewer xem. Khi thiếu `decision`, đừng default `ALLOW`. Dùng `UNKNOWN/SCHEMA_INVALID` và xử lý theo policy, ghi coverage gap.
+When an event lacks `tenantRef`, never default to `tenant="GLOBAL"` and let every reviewer view it. When `decision` is missing, never default to `ALLOW`. Use `UNKNOWN/SCHEMA_INVALID`, handle per policy, and log a coverage gap.
 
-### 16.6. Event replay và schema migration
+### 16.6. Event replay and schema migration
 
-Khi replay archived events vào sink mới:
+When replaying archived events into a new sink:
 
-- Bảo toàn original event IDs/occurredAt và provenance.
-- Tách replay ingestion time khỏi event time.
-- Không nhân đôi count alerts nếu chỉ là migration.
-- Verify integrity checkpoints/sequence.
-- Không đổi classification/retention trái policy.
+- Preserve original `eventId`/`occurredAt` and provenance.
+- Separate replay ingestion time from event time.
+- Suppress duplicate alert counts during pure migrations.
+- Verify integrity checkpoints/sequences.
+- Never alter classification/retention against policy.
 
-### 16.7. Kiểm thử tính nhất quán xuyên service
+### 16.7. Cross-service consistency testing
 
-Nếu Service A gọi `DATA_EXPORT_DECISION` là ALLOW, Service B gọi là GRANTED, warehouse cần mapping chính thức. Tách `decision`, `outcome`, `deliveryStatus` và `verificationStatus` để tránh “eventName = SUCCEEDED” khó hiểu.
+If Service A labels `DATA_EXPORT_DECISION` as `ALLOW` and Service B labels it `GRANTED`, the warehouse needs formal mapping. Separate `decision`, `outcome`, `deliveryStatus`, and `verificationStatus` to avoid confusing `eventName = SUCCEEDED` records.
 
-## 17. Audit trail cho data classification và thay đổi nhãn
+## 17. Audit trail for data classification and label changes
 
-### 17.1. Vì sao đổi nhãn là privileged action?
+### 17.1. Why changing a label is a privileged action
 
-Một file `CONFIDENTIAL` bị hạ thành `PUBLIC_APPROVED` có thể được gửi ra CDN hoặc đối tác. Nếu audit chỉ biết “file updated”, khó xác định ai hạ nhãn, với lý do nào và file phiên bản nào. Cần lưu:
+A `CONFIDENTIAL` file downgraded to `PUBLIC_APPROVED` could be pushed to a CDN or partner. If the audit records only “file updated”, it is hard to tell who lowered the label, why, and on which file version. Store:
 
-- Asset ref và content/version ref.
+- Asset ref and content/version ref.
 - Old/new classification.
-- Actor khởi tạo và reviewer có thẩm quyền.
-- Policy/approval và purpose.
-- Trạng thái request, decision, mutation và verification.
-- Thời điểm và các bản dẫn xuất bị ảnh hưởng.
+- Initiating actor and authorized reviewer.
+- Policy/approval and purpose.
+- Request, decision, mutation, and verification states.
+- Timestamps and affected derived copies.
 
-Không log file bytes hoặc raw PII chỉ để giải thích vì sao nhãn đã đổi.
+Never log file bytes or raw PII just to justify why a label changed.
 
 ### 17.2. Example event sequence
 
@@ -1421,7 +1421,7 @@ CLASSIFICATION_CHANGE_REQUESTED
   -> PUBLIC_ACCESS_VERIFIED_OR_DENIED
 ```
 
-`CLASSIFICATION_CHANGE_APPROVED` không tự chứng minh nhãn đã được thay. Một consumer có thể thất bại, search index giữ label cũ hoặc file copy mất nhãn; verify actual state và access paths.
+`CLASSIFICATION_CHANGE_APPROVED` alone does not prove the label changed. A consumer might fail, a search index might keep the old label, or file copies might lose labels; verify actual state and access paths.
 
 ### 17.3. Anti-pattern: client self-declares public
 
@@ -1434,33 +1434,33 @@ CLASSIFICATION_CHANGE_REQUESTED
 }
 ```
 
-Payload này có thể là **yêu cầu**, không là bằng chứng thẩm quyền. Audit phải phản ánh trusted catalog state, actor identity và decision đã được server xác minh.
+This payload can only represent a **request**, not proof of authority. Audits must reflect trusted catalog state, verified actor identity, and server-verified decisions.
 
-### 17.4. Nhãn thay đổi theo thời gian
+### 17.4. Labels evolve over time
 
-Khi hỏi “ai đã đọc file hôm qua”, reviewer cần classification **tại thời điểm access**, không chỉ current label hôm nay. Có thể lưu `classificationAtDecision` và `classificationPolicyVersion` hoặc link tới history có integrity. Nếu event chỉ chứa label hiện tại tính khi truy vấn, kết luận quá khứ dễ sai.
+When asking “who read the file yesterday?”, reviewers need the classification **at the time of access**, not just today's current label. Store `classificationAtDecision` and `classificationPolicyVersion`, or link to integrity-protected history. Querying only the current label easily leads to false conclusions about past events.
 
-### 17.5. Ghi audit của người phê duyệt
+### 17.5. Auditing approvers
 
-Quyền `APPROVE_DOWNGRADE` cần:
+`APPROVE_DOWNGRADE` privileges require:
 
-- Actor và approver độc lập theo policy khi rủi ro cao.
-- ReviewRef, reasonCode, validity period.
+- Independent actor and approver per policy for high risk.
+- `reviewRef`, `reasonCode`, validity period.
 - Resource/field/audience scope.
-- Không cấp blanket permission cho toàn bucket.
-- Audit khi approval được xem, sửa, hủy hoặc hết hạn.
+- No blanket permissions across entire buckets.
+- Audits when approvals are viewed, edited, revoked, or expired.
 
-SoD có thể là hai con người hoặc các kiểm soát thay thế trong tổ chức nhỏ, nhưng không nên để một actor tự tạo bằng chứng và tự xóa dấu vết.
+Separation of duties can involve two individuals or compensating controls in small teams, but one actor must never both fabricate evidence and erase tracks.
 
 ### 17.6. External data lineage
 
-Nếu file được hạ nhãn rồi export, audit cần tương quan: `label decision ref → export decision → created artifact → recipient/share channel`. Không cần đưa toàn file vào trail; refs và permissions giúp investigator có thể truy vấn đúng dữ liệu trong vùng có quyền.
+If a file is downgraded and then exported, audits must correlate: `label decision ref -> export decision -> created artifact -> recipient/share channel`. Whole files need not sit in the trail; refs and permissions let authorized investigators query the exact data inside protected zones.
 
-## 18. Audit trail cho data minimization, masking và export
+## 18. Audit trail for data minimization, masking, and exports
 
-### 18.1. Ghi evidence rằng output contract đã được áp dụng
+### 18.1. Recording evidence that an output contract was applied
 
-Một báo cáo đối tác chỉ cần số hoàn thành theo khóa. Audit nên ghi:
+A partner report needs only completion counts by course. Audits should record:
 
 ```json
 {
@@ -1478,11 +1478,11 @@ Một báo cáo đối tác chỉ cần số hoàn thành theo khóa. Audit nên
 }
 ```
 
-Sau khi tạo file, ghi event riêng `EXPORT_ARTIFACT_CREATED` gắn output version/content digest/size band/category/retention ref. Audit không cần danh sách email hoặc điểm.
+Once the file is created, emit a separate `EXPORT_ARTIFACT_CREATED` linking output version/content digest/size band/category/retention ref. Audits do not need email lists or grades.
 
-### 18.2. Masking applied khác masking verified
+### 18.2. Masking applied vs. masking verified
 
-Một UI có thể chọn policy `MASK_CONTACT_DETAILS`, nhưng API response do bug vẫn trả email. Event `MASKING_POLICY_SELECTED` không chứng minh output thực đã được masking. Cần negative tests và, khi rủi ro cao, output contract validation/verification:
+A UI may select `MASK_CONTACT_DETAILS`, yet an API bug still returns emails. `MASKING_POLICY_SELECTED` does not prove actual output was masked. Add negative tests and, for high risk, output contract validation/verification:
 
 ```text
 requested_view = SUPPORT_CASE_SUMMARY
@@ -1492,61 +1492,61 @@ response_schema_validation = PASS_FOR_TESTED_VERSION
 raw_payload_stored_in_audit = false
 ```
 
-Không “verify” bằng cách log lại toàn response rồi chạy regex tại sink, vì thế lại tạo PII copy trước redaction.
+Never “verify” by logging the entire response and running regex at the sink, as that creates another PII copy before redaction.
 
-### 18.3. Field-level policy reference
+### 18.3. Field-level policy references
 
-Nếu mỗi báo cáo có 500 fields, audit có thể lưu **approvedOutputContractRef** và schema/content digest thay vì ghi mọi giá trị. Với high-impact export có thể thêm số trường, category set, record count hoặc approximate range theo policy; không lưu raw subject list nếu không cần.
+If a report has 500 fields, audits can record `approvedOutputContractRef` and a schema/content digest instead of logging every value. For high-impact exports, add field count, category set, record count, or approximate ranges per policy; omit raw subject lists when unnecessary.
 
-### 18.4. Export outcome và delivery outcome
+### 18.4. Export outcomes and delivery outcomes
 
-Phân biệt:
+Distinguish:
 
-| Event | Chứng minh điều gì |
+| Event | What it proves |
 | --- | --- |
-| `EXPORT_REQUESTED` | Có yêu cầu |
-| `EXPORT_AUTHORIZED` | Policy cho phép tại thời điểm đánh giá |
-| `EXPORT_GENERATED` | Artifact đã được tạo |
-| `FILE_TRANSFER_SUBMITTED` | Đã gửi tới transport/provider |
-| `FILE_DELIVERY_CONFIRMED` | Có evidence giao theo scope provider |
-| `RECIPIENT_ACCESS_OBSERVED` | Access logs thấy request/truy cập |
-| `EXTERNAL_COPY_DISPOSITION_REPORTED` | Bên nhận xác nhận hành động cụ thể |
+| `EXPORT_REQUESTED` | Request submitted |
+| `EXPORT_AUTHORIZED` | Policy permitted at evaluation time |
+| `EXPORT_GENERATED` | Artifact generated |
+| `FILE_TRANSFER_SUBMITTED` | Handed off to transport/provider |
+| `FILE_DELIVERY_CONFIRMED` | Delivery evidence exists within provider scope |
+| `RECIPIENT_ACCESS_OBSERVED` | Access logs observed request/access |
+| `EXTERNAL_COPY_DISPOSITION_REPORTED` | Recipient confirmed specific action |
 
-Không đồng nhất “SMTP accepted” với “mọi người nhận đã đọc”; hoặc “CDN served 200” với bằng chứng xác định chính xác người bên ngoài đã tải file.
+Never equate “SMTP accepted” with “all recipients read it”, or “CDN served 200” with definitive proof of which external individual downloaded the file.
 
-### 18.5. DLP alert và audit trail
+### 18.5. DLP alerts and audit trails
 
-DLP detector match có thể là false positive hoặc uninspectable file. Audit:
+A DLP detector match may be a false positive or an uninspectable file. Audit:
 
-- Detector result/confidence category khi có.
+- Detector result/confidence category when available.
 - Policy action: block/hold/review/allow.
 - Actor/recipient scope.
 - Scanner coverage/limitations.
-- Evidence reference và reviewer state.
+- Evidence reference and reviewer state.
 
-Không ghi matched PII/token nguyên văn vào audit chung hoặc coi mọi detector match là confirmed leak.
+Never write verbatim matched PII/tokens into general audits or treat every detector match as a confirmed leak.
 
-### 18.6. Masked data có thể vẫn là dữ liệu cá nhân
+### 18.6. Masked data can still be personal data
 
-Một event chứa `learnerRef` và `courseId` ổn định có thể liên kết học viên dù email đã ẩn. Privacy policy và retention cần xét linkability của audit refs, nhất là khi logs được chia sẻ tới analytics/vendor.
+An event pairing stable `learnerRef` and `courseId` can still link a learner even with emails hidden. Privacy policies and retention must account for audit ref linkability, especially if logs go to analytics/vendors.
 
-## 19. Audit trail cho sharing, public exposure và truy cập theo tenant
+## 19. Audit trail for sharing, public exposure, and tenant access
 
-### 19.1. Vì sao “file được share” là chưa đủ?
+### 19.1. Why “file was shared” is insufficient
 
-Một chia sẻ có thể:
+Sharing can take many forms:
 
-- Chỉ cho named users.
-- Cho nhóm/guest trong tenant.
-- Mở organization-wide.
-- Tạo bearer link `Anyone with the link`.
-- Tạo signed URL TTL ngắn.
-- Đổi ACL cho anonymous read/write.
-- Xuất file qua email hoặc partner API.
+- Named users only.
+- Groups/guests within a tenant.
+- Organization-wide access.
+- Bearer links (`Anyone with the link`).
+- Short-TTL signed URLs.
+- ACL changes allowing anonymous read/write.
+- Sending files via email or partner APIs.
 
-Audit phải ghi **effective requested audience và action**, không chỉ `share=true`.
+Audits must record **effective requested audience and action**, not just `share=true`.
 
-### 19.2. Mẫu chia sẻ
+### 19.2. Sharing sample
 
 ```json
 {
@@ -1565,27 +1565,27 @@ Audit phải ghi **effective requested audience và action**, không chỉ `shar
 }
 ```
 
-Nếu có được phép share với partner, event phải dùng named recipient scope ref/approved channel và expiry, không cần raw email list.
+When partner sharing is allowed, events must reference a named recipient scope ref/approved channel and expiry, without raw email lists.
 
-### 19.3. Effective permissions vs requested permissions
+### 19.3. Effective permissions vs. requested permissions
 
-Một user nhấn “Share with X” nhưng inherited group permissions vẫn rộng. Có thể cần event `EFFECTIVE_ACCESS_VERIFIED` hoặc detection event từ IAM/Drive provider sau mutation. Audit request/approval không tự chứng minh ACL thực tế.
+A user clicks “Share with X,” yet inherited group permissions remain broad. Emit `EFFECTIVE_ACCESS_VERIFIED` or detection events from the IAM/Drive provider post-mutation. Request/approval audits alone do not prove the actual ACL state.
 
-### 19.4. Signed URLs và audit
+### 19.4. Signed URLs and audits
 
-Một signed URL là bearer capability trong một số hệ thống. **Không ghi nguyên URL/query signature** vào audit hoặc SIEM. Ghi URL issuance reference, resource/action scope, TTL/expiry, actor, audience type và result; link ref cần quyền khi lookup.
+Signed URLs act as bearer capabilities in many systems. **Never log raw URLs/query signatures** into audits or SIEMs. Log an issuance reference, resource/action scope, TTL/expiry, actor, audience type, and result; restrict lookup access on the link ref.
 
-### 19.5. Public vs internal
+### 19.5. Public vs. internal
 
-Audit event `EXTERNAL_SHARE` có thể hợp lệ với named partner. Ngược lại `INTERNAL_SHARE` tới all-staff group có thể quá rộng. Phân tích scope theo data classification, purpose, recipient/effective audience, không chỉ domain suffix.
+An `EXTERNAL_SHARE` event with a named partner may be legitimate. Conversely, `INTERNAL_SHARE` to an all-staff group may be excessive. Evaluate scope by data classification, purpose, and effective audience—not domain suffixes alone.
 
-### 19.6. API multi-tenant
+### 19.6. Multi-tenant APIs
 
-Một unauthorized request tới `/api/learners/{id}` ở tenant khác phải được ghi `DATA_ACCESS_DENIED` với route template, verified actor/tenant, protected resourceRef và reasonCode. Tránh log raw URL chứa IDs nếu không cần. Không ghi `SUCCESS` nếu endpoint trả data bất chấp deny policy do bug; cần detection/verification độc lập.
+An unauthorized request to `/api/learners/{id}` in another tenant must log `DATA_ACCESS_DENIED` with route template, verified actor/tenant, protected `resourceRef`, and `reasonCode`. Avoid raw URLs containing IDs if unnecessary. Never log `SUCCESS` if a buggy endpoint returns data despite a deny policy; add independent detection/verification.
 
-## 20. Audit trail cho retention và data deletion
+## 20. Audit trail for retention and data deletion
 
-### 20.1. Yêu cầu xóa tạo một chuỗi hành động
+### 20.1. Deletion requests spawn an action chain
 
 ```text
 DATA_DELETION_REQUEST_RECEIVED
@@ -1598,9 +1598,9 @@ DATA_DELETION_REQUEST_RECEIVED
   -> DELETE_CASE_PARTIAL_OR_COMPLETE
 ```
 
-Không gọi “đã xóa” khi mới dispatch event hoặc provider ack. Cần phân biệt đối tượng đã purge, đang hold hợp lệ, bản sao chưa xử lý, backup chờ lifecycle và external vendor confirmation.
+Never call it “deleted” upon dispatching the event or receiving a provider ack. Distinguish purged targets, objects under valid hold, unprocessed copies, backups awaiting lifecycle expiry, and external vendor confirmations.
 
-### 20.2. Mẫu audit khi verified một target
+### 20.2. Sample audit when one target is verified
 
 ```json
 {
@@ -1619,62 +1619,62 @@ Không gọi “đã xóa” khi mới dispatch event hoặc provider ack. Cần
 }
 ```
 
-Đây là evidence metadata giả lập. Nó không chứng minh mọi copies đã bị xóa; overall case vẫn `PARTIAL` nếu còn mandatory target chưa xác minh.
+This is synthetic evidence metadata. It does not prove all copies were erased; the overall case remains `PARTIAL` while mandatory targets stay unverified.
 
-### 20.3. Audit của việc xóa chính audit
+### 20.3. Auditing deletion of the audit itself
 
-Một yêu cầu xóa personal data có thể ảnh hưởng audit events chứa linkable identifiers. Tuy nhiên, một số evidence có thể đang chịu retention/hold hợp lệ. Thiết kế:
+Personal data deletion requests can affect audit events holding linkable identifiers. However, some evidence may be subject to valid retention/holds. Design:
 
-- Event schemas hạn PII ngay từ đầu.
-- Separate minimal immutable ledger và raw evidence nếu cần.
-- Disposition riêng theo purpose/category.
-- SoD cho retention exception và approved purge.
-- Audit việc thay policy retention, expiry hoặc deletion.
-- Backup/restore alignment và verification.
+- Minimize PII in event schemas upfront.
+- Separate minimal immutable ledgers from raw evidence if needed.
+- Apply per-purpose/category disposition.
+- Enforce SoD for retention exceptions and approved purges.
+- Audit changes to retention policies, expirations, or deletions.
+- Align and verify backups/restores.
 
-Không giữ vĩnh viễn raw hồ sơ trong audit bằng lý do “bằng chứng xóa”, và cũng không tự xóa audit đang chịu preservation duty.
+Never retain raw profiles indefinitely in audits as “proof of deletion,” nor arbitrarily erase audits under preservation duties.
 
-### 20.4. Tamper evidence vs right to deletion
+### 20.4. Tamper evidence vs. right to deletion
 
-Một hash chain sẽ thay đổi nếu xóa record giữa chuỗi. Không vì thế mà kết luận không bao giờ được xử lý record theo retention/quyền dữ liệu. Có thể thiết kế **time-bounded segments, signed checkpoints, key lifecycle, controlled expiry hoặc cơ chế tombstone/disposition** được thẩm định theo policy. Những lựa chọn có trade-off về khả năng verify lịch sử; cần reviewer/authority xác nhận.
+A hash chain breaks if a record is removed mid-chain. Do not conclude records can never be processed under retention/data rights. Use **time-bounded segments, signed checkpoints, key lifecycles, controlled expirations, or tombstone/disposition mechanisms** vetted by policy. Each choice involves historical verification trade-offs requiring reviewer/authority sign-off.
 
-### 20.5. Backup restore làm audit trôi ngược
+### 20.5. Backup restores rolling back audits
 
-Khi restore audit DB từ snapshot cũ, events sau snapshot có thể mất khỏi bản phục hồi. Cần reconcile với durable event source/checkpoint ledger, phát hiện missing sequence và không mở kết luận điều tra từ lịch sử thiếu mà không ghi gap.
+Restoring an audit DB from an older snapshot can drop post-snapshot events. Reconcile against durable event sources/checkpoint ledgers, detect missing sequences, and never open investigation conclusions on incomplete history without noting the gap.
 
-### 20.6. Legal hold và evidence
+### 20.6. Legal holds and evidence
 
-Hold phải có authority, scope và review; không để admin tự gắn hold toàn bộ log mãi mãi. Một record được bảo toàn không có nghĩa mọi analyst có quyền xem. Phân quyền evidence và thao tác `EVIDENCE_VIEWED/EXPORTED` cũng cần audit tối thiểu.
+Holds require authority, scope, and review; never let admins slap perpetual holds across all logs. Preserved records do not become open to every analyst. Restrict evidence access and log minimal audits for `EVIDENCE_VIEWED/EXPORTED`.
 
-## 21. Audit trail của audit system (meta-audit)
+## 21. Audit trail of the audit system (meta-audit)
 
-### 21.1. Các privileged operations cần ghi
+### 21.1. Privileged operations to record
 
-- Bật/tắt audit hoặc thay coverage rule.
-- Thay retention/partition/drop policies.
-- Tạo/xóa key ký/verify, đổi signer/checkpoint destination.
-- Thêm/xóa producer/collector/sink.
-- Thay schema registry hoặc parser.
-- Thêm access grant cho audit viewer.
-- Export audit evidence, truy vấn bulk events.
-- Sửa event tags/classification.
-- Thay immutable/object lock settings.
-- Restore archive, replay events, purge/quarantine.
+- Enabling/disabling auditing or altering coverage rules.
+- Modifying retention/partition/drop policies.
+- Creating/deleting signing/verification keys, changing signer/checkpoint destinations.
+- Adding/removing producers/collectors/sinks.
+- Modifying schema registries or parsers.
+- Granting access to audit viewers.
+- Exporting audit evidence, running bulk event queries.
+- Editing event tags/classifications.
+- Changing immutable/object lock settings.
+- Restoring archives, replaying events, purging/quarantining.
 
-Không nên cho một người có khả năng vô hiệu audit và sửa hết lịch sử mà không có independent alert/checkpoint.
+Never allow one person to disable auditing and rewrite all history without independent alerts/checkpoints.
 
-### 21.2. Nguy cơ vòng lặp đệ quy
+### 21.2. Recursive loop risk
 
-Nếu mỗi event `AUDIT_READ` lại tự sinh `AUDIT_READ` khi sink ghi nó vào DB và một listener theo dõi truy vấn DB, có thể tạo infinite recursion. Thiết kế scope:
+If every `AUDIT_READ` generates another `AUDIT_READ` when written to the DB and a listener watches DB queries, infinite recursion can occur. Scope carefully:
 
-- Audit privileged access ở API/view layer.
-- Ghi metadata quản trị ở control-plane stream tách biệt khi cần.
-- Giảm/hạn tự audit operations nội bộ không có actor business.
-- Không bỏ toàn bộ meta-audit chỉ vì lo recursion; đặt boundary rõ.
+- Audit privileged access at the API/view layer.
+- Write administrative metadata to a separate control-plane stream when needed.
+- Suppress/bound self-auditing of internal operations lacking a business actor.
+- Do not abandon meta-audits out of fear of recursion; set clear boundaries.
 
 ### 21.3. Break-glass access
 
-Khi incident responder cần xem dữ liệu nhạy cảm ngoài scope thường ngày:
+When an incident responder needs sensitive data outside normal scope:
 
 ```yaml
 break_glass_audit_access:
@@ -1690,122 +1690,122 @@ break_glass_audit_access:
   raw_payload_export: false
 ```
 
-Các IDs/times là minh họa. Một break-glass không nên là bypass vô hạn; ghi quyền, thời hạn, actions, reviewer và hậu kiểm.
+IDs/times are illustrative. Break-glass must never be an unbounded bypass; log scope, expiry, actions, reviewer, and post-access review.
 
 ### 21.4. Separation of duties
 
-| Vai trò | Có thể | Không nên tự có quyền |
+| Role | Can | Should not hold unilaterally |
 | --- | --- | --- |
 | Application producer | Append safe events | Edit/drop stored history |
-| Collector operator | Validate, route và monitor | Đọc mọi raw evidence không có case |
-| Audit store admin | Vận hành storage/backup | Vô hiệu independent checkpoints |
-| Security investigator | Search events theo case | Sửa event hoặc xóa gaps |
-| Privacy reviewer | Review personal-data scope/retention | Xem mọi business raw payload |
-| Data owner | Quyết định purpose, category | Tự xóa audit của quyết định mình |
-| Compliance/auditor | Read evidence theo quyền | Cấp quyền producer hoặc sửa policy |
-| Key custodian | Quản lý signing keys theo SoD | Quyền truy cập toàn bộ event raw mặc định |
+| Collector operator | Validate, route, and monitor | Read all raw evidence without a case |
+| Audit store admin | Operate storage/backups | Disable independent checkpoints |
+| Security investigator | Search events per case | Edit events or erase gaps |
+| Privacy reviewer | Review personal-data scope/retention | View all raw business payloads |
+| Data owner | Decide purposes, categories | Delete audits of their own decisions |
+| Compliance/auditor | Read authorized evidence | Grant producer roles or alter policies |
+| Key custodian | Manage signing keys under SoD | Default read access to all raw events |
 
-Tổ chức nhỏ có thể gộp vai trò nhưng cần compensating controls, approvals hoặc independent checkpoints.
+Small organizations may combine roles with compensating controls, approvals, or independent checkpoints.
 
-### 21.5. Re-check privileged access
+### 21.5. Re-checking privileged access
 
-Không chỉ audit khi cấp role. Cần periodic access review, detect dormant accounts, excessive privileges, external guests trong audit workspace và keys quá hạn. Khi revoke, kiểm tra actual grant/cache/session theo provider, không tự coi UI đã đổi là mọi phiên đăng nhập cũ mất quyền.
+Do not audit only at role grant time. Run periodic access reviews to catch dormant accounts, excessive privileges, external guests in audit workspaces, and expired keys. On revocation, verify actual grants/caches/sessions per provider rather than assuming UI updates killed existing sessions.
 
-### 21.6. Integrity alert của chính audit
+### 21.6. Integrity alerts for the audit itself
 
-Nếu audit sink báo `CHAIN_MISMATCH`, `UNAUTHORIZED_RETENTION_CHANGE` hoặc `MISSING_SEQUENCE`, đó là security event cần protected alternate channel. Không gửi duy nhất cảnh báo vào chính sink đang không tin cậy mà không có secondary alert/recovery procedure.
+If the audit sink reports `CHAIN_MISMATCH`, `UNAUTHORIZED_RETENTION_CHANGE`, or `MISSING_SEQUENCE`, treat it as a security event needing a protected alternate channel. Never route alerts solely into the untrusted sink without secondary alerts/recovery procedures.
 
-## 22. Audit investigation: từ events tới bằng chứng có thể sử dụng
+## 22. Audit investigation: from events to usable evidence
 
-### 22.1. Một playbook truy vấn
+### 22.1. A query playbook
 
-Khi nhận câu hỏi “ai xuất điểm của khóa C-07?”, một quy trình:
+When asked “who exported course C-07 grades?”, follow a workflow:
 
-1. Xác định asset/category/tenant và thời gian xảy ra.
-2. Xác định đúng audit index/stream và coverage window.
-3. Lọc `DATA_EXPORT_*` và các quyền/masking/classification liên quan.
-4. Correlate requestRef/operationRef/policy decision với artifact/delivery.
-5. Kiểm tra signer/checkpoint, late events và known gaps.
-6. So với business/export ledger hoặc provider logs có thẩm quyền.
-7. Phân biệt requested/allowed/executed/delivered/observed.
-8. Đưa ra timeline với mức bằng chứng và giới hạn.
+1. Identify asset/category/tenant and timeframe.
+2. Identify the right audit index/stream and coverage window.
+3. Filter `DATA_EXPORT_*` and related permission/masking/classification events.
+4. Correlate `requestRef`/`operationRef`/policy decisions with artifacts/deliveries.
+5. Check signers/checkpoints, late events, and known gaps.
+6. Cross-check authoritative business/export ledgers or provider logs.
+7. Separate requested/allowed/executed/delivered/observed.
+8. Produce a timeline stating evidence levels and limitations.
 
-Không tìm kiếm trực tiếp toàn SIEM bằng email người học nếu không cần; dùng case/asset refs, quyền và điều kiện được phép.
+Avoid searching the entire SIEM directly by learner email unless necessary; use case/asset refs, permissions, and authorized conditions.
 
-### 22.2. Investigation timeline mẫu
+### 22.2. Sample investigation timeline
 
-| Thời điểm UTC giả lập | Sự kiện | Diễn giải |
+| Simulated UTC time | Event | Interpretation |
 | --- | --- | --- |
-| 08:10:02 | `LABEL_CHANGE_REQUESTED` | Có yêu cầu hạ nhãn |
-| 08:10:07 | `LABEL_CHANGE_DENIED` | Không thay nhãn |
-| 08:11:14 | `EXPORT_REQUESTED` | Workload đề nghị xuất raw data |
-| 08:11:15 | `EXPORT_POLICY_DENIED` | Policy chặn |
-| 08:12:00 | `AGGREGATE_EXPORT_APPROVED` | Chỉ cho output contract tối thiểu |
-| 08:12:09 | `AGGREGATE_EXPORT_CREATED` | Đã tạo file aggregate |
-| 08:12:12 | `DELIVERY_SUBMITTED` | Gửi tới provider |
-| 08:12:20 | `DELIVERY_STATUS_UNKNOWN` | Không có xác nhận giao đầy đủ |
+| 08:10:02 | `LABEL_CHANGE_REQUESTED` | Downgrade requested |
+| 08:10:07 | `LABEL_CHANGE_DENIED` | Label unchanged |
+| 08:11:14 | `EXPORT_REQUESTED` | Workload requested raw data export |
+| 08:11:15 | `EXPORT_POLICY_DENIED` | Policy blocked |
+| 08:12:00 | `AGGREGATE_EXPORT_APPROVED` | Allowed minimal output contract only |
+| 08:12:09 | `AGGREGATE_EXPORT_CREATED` | Aggregate file generated |
+| 08:12:12 | `DELIVERY_SUBMITTED` | Sent to provider |
+| 08:12:20 | `DELIVERY_STATUS_UNKNOWN` | No full delivery confirmation |
 
-Không nói “đối tác đã nhận bảng điểm thô”: evidence chỉ thấy raw export bị deny, aggregate created và delivery uncertain.
+Do not say “partner received raw grade transcript”: evidence shows raw export was denied, aggregate was created, and delivery remains uncertain.
 
-### 22.3. Request vs result correlation
+### 22.3. Request vs. result correlation
 
-Một operationRef có thể có nhiều retries. Khi investigator thấy hai `EXPORT_GENERATED` events, cần phân biệt:
+An `operationRef` may span multiple retries. When seeing two `EXPORT_GENERATED` events, distinguish:
 
-- Hai artifacts thật được tạo.
-- Một artifact, hai audit events bị duplicate.
-- Một request có attempt 1 fail/attempt 2 succeed.
-- Hai người yêu cầu độc lập.
+- Two distinct artifacts created.
+- One artifact, duplicate audit events.
+- One request where attempt 1 failed and attempt 2 succeeded.
+- Two independent requesters.
 
-Kết hợp eventId, idempotency key ref, operationRef, business transaction ID và artifact version, không chỉ đếm event names.
+Combine `eventId`, idempotency key ref, `operationRef`, business transaction ID, and artifact version rather than counting event names alone.
 
 ### 22.4. Evidence chain of custody
 
-Nếu phải đưa audit evidence vào điều tra chính thức:
+When supplying audit evidence to formal investigations:
 
-- Ghi ai tạo/đọc/export evidence, lúc nào, từ source nào.
-- Verify integrity/checkpoint trước khi dùng.
-- Dùng protected storage và access controls.
-- Ghi checksum/digest và signer/version khi phù hợp.
-- Không thay nội dung gốc khi format hoặc redact bản chia sẻ.
-- Lưu bản redacted và raw (nếu cần hợp lệ) ở hai scope rõ.
-- Ghi gaps/unknown và phương pháp diễn giải.
+- Log who created/read/exported evidence, when, and from which source.
+- Verify integrity/checkpoints before use.
+- Use protected storage and access controls.
+- Record checksums/digests and signers/versions where appropriate.
+- Preserve original content untouched when formatting or redacting shared copies.
+- Store redacted and raw versions (when legitimately needed) in separate scopes.
+- Document gaps/unknowns and interpretation methods.
 
-Hash một screenshot không đủ chứng minh nó phản ánh trung thực toàn bộ hệ thống nếu source capture bị sai.
+Hashing a screenshot cannot prove it faithfully represents the whole system if source capture was flawed.
 
-### 22.5. Các kết luận nên dùng
+### 22.5. Phrasing conclusions accurately
 
-| Câu viết chính xác | Tránh |
+| Accurate phrasing | Avoid |
 | --- | --- |
-| “Policy đã từ chối yêu cầu xuất raw.” | “Đã ngăn mọi khả năng rò ở mọi kênh.” |
-| “DB mutation được ghi nhận là đã commit.” | “Mọi downstream stores đã thay đổi.” |
-| “Access request được ghi nhận trên route X.” | “User đã nhìn thấy file.” |
-| “Không thấy event trong khoảng có coverage được xác minh.” | “Không ai từng làm hành động đó.” |
-| “Có gap 08:00–08:10 đang đối soát.” | “Không có sự kiện trong thời gian mất collector.” |
-| “Vendor báo giao thành công cho recipient ref.” | “Recipient chắc chắn đã đọc nội dung.” |
+| “Policy denied the raw export request.” | “Prevented all leaks across every channel.” |
+| “DB mutation was recorded as committed.” | “All downstream stores changed.” |
+| “Access request was logged on route X.” | “User saw the file.” |
+| “No events observed during verified coverage window.” | “Nobody ever performed that action.” |
+| “Gap from 08:00–08:10 under reconciliation.” | “No events occurred during collector outage.” |
+| “Vendor reported delivery success to recipient ref.” | “Recipient definitely read the content.” |
 
-### 22.6. Sự khác biệt giữa forensic và operational telemetry
+### 22.6. Forensic vs. operational telemetry
 
-Operational trace có thể giúp debug request latency, nhưng thường bị sampling hoặc retention ngắn. Audit forensic cần được thiết kế ngay từ đầu theo rủi ro; không thể tạo lại những events chưa bao giờ được ghi chỉ bằng cách tăng log level sau sự cố.
+Operational traces help debug request latency, yet often undergo sampling or short retention. Forensic auditing must be designed upfront by risk; you cannot reconstruct events never recorded simply by raising log levels post-incident.
 
-## 23. Alerting, detection và audit anomaly monitoring
+## 23. Alerting, detection, and audit anomaly monitoring
 
-### 23.1. Các phát hiện có ý nghĩa
+### 23.1. Meaningful detections
 
-- Nhiều deny tới asset/tenant ngoài scope.
-- Xuất khối lượng lớn từ tài khoản mới được cấp role.
-- Thay classification ngay trước khi tạo public link.
-- Admin vô hiệu rule DLP hoặc retention.
-- Break-glass access ngoài giờ/case/approval.
-- Audit sink backlog hoặc missing stream.
+- Repeated denials against out-of-scope assets/tenants.
+- High-volume exports from newly privileged accounts.
+- Classification changes immediately preceding public link creation.
+- Admins disabling DLP or retention rules.
+- Break-glass access outside hours/cases/approvals.
+- Audit sink backlogs or missing streams.
 - Invalid signatures/checkpoint drift.
-- Evidence export nhiều lần không có case.
-- Một service identity thực hiện action ngoài baseline được duyệt.
-- Deletion policy change rồi audit deletion trong khoảng ngắn.
-- Reviewer tự approve ngoại lệ của chính mình khi policy yêu cầu SoD.
+- Repeated evidence exports without an active case.
+- A service identity acting outside its approved baseline.
+- Deletion policy change followed shortly by audit deletion.
+- Reviewer approving their own exception when policy requires SoD.
 
-Không dựa vào một threshold global; contextual policy cần business calendar, environment, actor role, sensitivity, false-positive feedback.
+Never rely on one global threshold; contextual policies require business calendars, environments, actor roles, sensitivity, and false-positive feedback.
 
-### 23.2. Security alert vs confirmed incident
+### 23.2. Security alert vs. confirmed incident
 
 ```text
 RULE_MATCH:
@@ -1821,30 +1821,30 @@ CONCLUSION:
   suspected misuse / confirmed unauthorized transfer
 ```
 
-Một alert chỉ là tín hiệu; không cáo buộc con người có hành vi cố ý khi chưa có bằng chứng.
+An alert is only a signal; never accuse people of malicious intent without evidence.
 
 ### 23.3. Detector quality
 
-Có thể theo dõi:
+Track:
 
-- True/false positives trên case review.
-- Missed events từ incident postmortem.
-- Coverage theo service/action/category.
+- True/false positives across case reviews.
+- Missed events surfaced in incident postmortems.
+- Coverage by service/action/category.
 - Time-to-detect/time-to-triage.
-- Unreviewed cases và escalation overdue.
+- Unreviewed cases and overdue escalations.
 - Integrity/availability gaps.
 
-Precision/recall của alert detection không tự chứng minh audit pipeline đầy đủ; cần đo riêng **capture coverage, delivery durability và integrity**.
+Alert precision/recall alone does not prove audit pipeline completeness; measure **capture coverage, delivery durability, and integrity** separately.
 
-### 23.4. Tránh phơi dữ liệu trong alert
+### 23.4. Avoid exposing data in alerts
 
-Một alert đến email/chat/ticket có thể lộ PII qua matched value. Thay:
+An alert sent to email/chat/tickets can leak PII via matched values. Replace:
 
 ```text
 ALERT: learner@example.test exported full grade file...
 ```
 
-bằng:
+with:
 
 ```text
 ALERT: CONFIDENTIAL export rule triggered.
@@ -1853,51 +1853,51 @@ assetCategory=ACADEMIC_RECORD, decision=DENY.
 Open protected case for details if authorized.
 ```
 
-### 23.5. Dữ liệu audit cũng có retention
+### 23.5. Audit data also has retention
 
-Alert replicas trong pager, email/chat, ticket comments và screenshots cần được kiểm kê cùng lifecycle. Nếu raw audit chứa secret từ lỗi cũ, sửa event producer là ưu tiên; đồng thời xử lý bản copy đã tạo theo incident/retention policy, không chỉ đổi dashboard query.
+Alert replicas in pagers, emails/chats, ticket comments, and screenshots must be inventoried under lifecycle governance. If raw audits hold secrets from an old bug, fixing the producer comes first; simultaneously remediate created copies per incident/retention policy rather than merely changing dashboard queries.
 
-### 23.6. Tự động chặn dựa trên audit
+### 23.6. Automated blocking based on audits
 
-Audit có thể kích hoạt phản ứng như revoke privileged session hoặc tạm ngừng export. Nhưng:
+Audits can trigger responses such as revoking privileged sessions or pausing exports. However:
 
-- Bảo đảm signals đáng tin và actor scope đúng.
-- Phân biệt nhiều deny hợp lệ từ lỗi UI với attack.
-- Có safe rollback, owner, evidence và abuse controls.
-- Không để actor tạo log giả khiến tự động chặn tài khoản người khác.
+- Ensure signals are trustworthy and actor scopes accurate.
+- Distinguish legitimate denial spikes from UI bugs vs. attacks.
+- Maintain safe rollbacks, owners, evidence, and abuse controls.
+- Prevent actors from forging logs to auto-block someone else's account.
 
-**Detection và enforcement là hai hệ thống khác nhau** dù có thể tích hợp; decisions cần policy có authority và khả năng giải trình.
+**Detection and enforcement are distinct systems** even when integrated; decisions require authoritative policy and accountability.
 
-## 24. Retention, disposition và quản trị dữ liệu audit
+## 24. Retention, disposition, and audit data governance
 
-### 24.1. Audit là một data product riêng
+### 24.1. Audits are a dedicated data product
 
-Một audit trail có thể chứa:
+An audit trail may contain:
 
-- Hành động của người dùng/nhân viên.
-- Định danh workload và metadata tenant.
-- Resource refs và classification.
-- Địa chỉ IP hoặc network metadata theo nhu cầu.
+- User/staff actions.
+- Workload identities and tenant metadata.
+- Resource refs and classifications.
+- IP addresses or network metadata as needed.
 - Policy decisions, incident case IDs.
 - Evidence/checkpoint refs.
 
-Nó có **business/security purpose, data classification, owner, consumer và retention** riêng. Không mặc định rằng audit không phải personal data chỉ vì dùng ID ngẫu nhiên.
+It has its own **business/security purpose, data classification, owner, consumers, and retention**. Never assume audits are non-personal data simply because random IDs are used.
 
-### 24.2. Retention policy theo event class
+### 24.2. Retention policies by event class
 
-| Event group | Câu hỏi khi thiết kế retention |
+| Event group | Questions when designing retention |
 | --- | --- |
-| Authentication & account access | Cần giữ bao lâu để phát hiện/điều tra misuse? |
-| RESTRICTED data reads/exports | Thời hạn accountability và nghĩa vụ liên quan? |
-| Classification/policy changes | Có cần liên hệ với lifetime của dataset/release? |
-| Deletion/retention events | Bằng chứng xóa và nghĩa vụ kiểm toán? |
-| Incident evidence/hold | Case/legal preservation scope và re-review? |
-| Routine diagnostics | Có thể giữ ngắn/aggregate thay raw events không? |
-| Integrity checkpoints | Có thể verify events đã giữ và keys còn hạn không? |
+| Authentication & account access | How long needed to detect/investigate misuse? |
+| RESTRICTED data reads/exports | Accountability period and related obligations? |
+| Classification/policy changes | Must it align with dataset/release lifetime? |
+| Deletion/retention events | Proof of erasure and audit obligations? |
+| Incident evidence/holds | Case/legal preservation scope and re-review? |
+| Routine diagnostics | Can short/aggregated forms replace raw events? |
+| Integrity checkpoints | Can retained events be verified and are keys still valid? |
 
-Không tự áp một số ngày chung cho mọi tổ chức hoặc mọi loại dữ liệu. Chọn thời hạn theo pháp luật/hợp đồng/nhu cầu an ninh/chi phí và approval thích hợp; cần xử lý backups và archived copies.
+Never apply one arbitrary day count across all organizations or data types. Set durations based on legal/contractual/security/cost requirements and proper approvals; address backups and archived copies too.
 
-### 24.3. Separation of metadata và evidence
+### 24.3. Separation of metadata and evidence
 
 ```mermaid
 flowchart LR
@@ -1913,140 +1913,140 @@ flowchart LR
     H --> V
 ```
 
-Mục tiêu là người vận hành truy vấn được action/outcome mà **không cần raw hồ sơ học viên**. Bằng chứng có nội dung nhạy cảm chỉ được lưu nơi có scope, keys, retention và approval chặt hơn khi thật sự cần.
+The goal is for operators to query actions/outcomes **without raw learner records**. Evidence holding sensitive content belongs in tighter scope, keys, retention, and approvals only when genuinely required.
 
-### 24.4. Retention expiry là một workflow có kiểm chứng
+### 24.4. Retention expiry is a verifiable workflow
 
-Một partition hoặc object audit đến hạn xóa có thể đang:
+An audit partition or object due for deletion may be:
 
-- Chịu legal/preservation hold.
-- Được viện dẫn bởi case điều tra mở.
-- Có backup/replica riêng.
-- Là một mắt xích của integrity chain.
-- Có downstream SIEM copy.
+- Under legal/preservation hold.
+- Referenced by an open investigation.
+- Replicated to separate backups/replicas.
+- A link in an integrity chain.
+- Copied downstream in a SIEM.
 
-Workflow cần review policy/holds, tính toán vùng xóa, ghi event về disposition, kiểm chứng postconditions và cập nhật registry. Không coi “TTL đã qua” là bản ghi vật lý chắc chắn biến mất.
+The workflow must check policies/holds, compute deletion scope, log a disposition audit event, verify postconditions, and update registries. Never treat “TTL elapsed” as guaranteed physical disappearance.
 
-### 24.5. Xử lý yêu cầu xóa liên quan audit
+### 24.5. Handling deletion requests affecting audits
 
-Không tự xóa mọi audit event ngay khi user đóng tài khoản nếu một số metadata cần giữ có căn cứ hợp lệ. Nhưng phải:
+Do not automatically erase all audit events when a user closes their account if metadata retention rests on valid grounds. However, you must:
 
-- Xác định audit fields còn liên kết tới subject.
-- Kiểm tra business purpose/retention/holds cho chúng.
-- Restrict secondary use và raw data access.
-- Xóa/giảm dữ liệu không còn mục đích đúng policy.
-- Kiểm chứng những bản sao/exports liên quan.
+- Identify audit fields still linked to the subject.
+- Verify business purpose/retention/holds for them.
+- Restrict secondary use and raw data access.
+- Delete/minimize data lacking purpose per policy.
+- Verify associated copies/exports.
 
-Không viện “audit immutable” để tiếp tục lưu password/token/full profile vốn không nên có ngay từ đầu.
+Never invoke “immutable audits” to keep storing passwords/tokens/full profiles that should never have been logged in the first place.
 
-### 24.6. Integrity chain và expiration
+### 24.6. Integrity chains and expiration
 
-Nếu xóa các segment cũ, verifier cần biết đâu là **retention boundary** hợp lệ, signed checkpoints nào được giữ và lịch sử nào không còn trong scope. Không báo chain tampering chỉ vì segment expired hợp lệ, cũng không để operator xóa bất kỳ segment nào rồi ghi reasonCode giả “expired”.
+When expiring older segments, verifiers must know the valid **retention boundary**, which signed checkpoints remain, and which history is out of scope. Never flag tampering solely because a segment expired legitimately, nor let operators delete arbitrary segments under a fake `expired` reasonCode.
 
-### 24.7. Privacy impact assessment
+### 24.7. Privacy impact assessments
 
-Một audit redesign tạo user behavior timeline dài hoặc gửi metadata cho vendor mới có thể thay đổi mục đích xử lý, privacy risk và access. Cần review dữ liệu, recipients, retention, region, opt-in/rights theo pháp luật áp dụng và biện pháp giảm thiểu; không tự kết luận audit là ngoại lệ mọi nguyên tắc data minimization.
+An audit redesign creating long user behavioral timelines or shipping metadata to new vendors can shift processing purposes, privacy risk, and access. Review data, recipients, retention, regions, opt-in/rights under applicable laws, and mitigations; never declare audits exempt from data minimization principles.
 
-### 24.8. Xóa dữ liệu trong test/sandbox
+### 24.8. Deleting data in test/sandboxes
 
-Một team có thể copy audit production sang staging để debug. Nếu cần, ưu tiên events synthetic; khi không thể, áp quyền, masking/de-identification theo đánh giá, hạn scope/time/retention và audit quá trình copy. Không công khai staging dashboard chứa logs production.
+A team might copy production audits to staging for debugging. Prefer synthetic events; when impossible, enforce access controls, evaluated masking/de-identification, bounded scope/time/retention, and copy auditing. Never expose staging dashboards holding production logs publicly.
 
-## 25. Threat model của audit trail
+## 25. Audit trail threat model
 
-### 25.1. Những attacker hoặc failure modes
+### 25.1. Threat actors and failure modes
 
-| Tác nhân/lỗi | Mục tiêu hoặc hệ quả | Kiểm soát |
+| Actor/failure | Goal or consequence | Control |
 | --- | --- | --- |
-| Người dùng không được cấp quyền | Xem audit của người khác | Query authz/tenant isolation |
-| Compromised application | Ghi event giả/bỏ event/đưa PII | Trusted context, outbox, independent checks |
-| Insider admin | Sửa/xóa evidence | SoD, checkpoints, immutable storage, monitoring |
-| Stolen collector credential | Inject hoặc đọc events | Credential scope/rotation, authentication |
-| Queue outage | Mất hoặc trễ events | Durable buffering, health/lag/alerts |
+| Unauthorized user | View another's audits | Query authz/tenant isolation |
+| Compromised application | Forge/drop events/insert PII | Trusted context, outbox, independent checks |
+| Insider admin | Alter/delete evidence | SoD, checkpoints, immutable storage, monitoring |
+| Stolen collector credential | Inject or read events | Credential scope/rotation, authentication |
+| Queue outage | Lost or delayed events | Durable buffering, health/lag/alerts |
 | Schema regression | Drop critical fields | Contract/CI tests/quarantine |
-| Clock skew | Timeline sai | Time sync + sequences/correlation |
-| Log injection | Giả định newline hoặc cấu trúc event | Structured encoding/validation |
-| Audit flooding | Bão hòa pipeline | Rate control/backpressure/critical priority |
-| Secret leak | Tokens xuất hiện trong audit | Source allowlist + redaction/detection |
-| Retention misconfiguration | Xóa sớm hoặc giữ vô hạn | Policy-as-code, approvals, audit |
-| Backup restore | Lùi lịch sử và mất checkpoint | Reconciliation/restore drills |
-| Vendor exposure | Audit metadata chuyển ngoài policy | Contract, minimization, IAM |
+| Clock skew | Distorted timeline | Time sync + sequences/correlation |
+| Log injection | Inject newlines or event structure | Structured encoding/validation |
+| Audit flooding | Saturate pipeline | Rate control/backpressure/critical priority |
+| Secret leak | Tokens appear in audits | Source allowlist + redaction/detection |
+| Retention misconfiguration | Premature deletion or endless retention | Policy-as-code, approvals, audits |
+| Backup restore | Roll back history and lose checkpoints | Reconciliation/restore drills |
+| Vendor exposure | Audit metadata sent out of policy | Contracts, minimization, IAM |
 
 ### 25.2. Log injection
 
-Một input chưa sanitize có thể chứa newline hoặc chuỗi giả:
+Unsanitized inputs may hold newlines or forged lines:
 
 ```text
 username = "guest\nAUDIT USER_ADMIN ROLE_GRANTED"
 ```
 
-Nếu ghép text thủ công, log có thể hiển thị như hai events. Giải pháp:
+With manual string concatenation, logs appear as two events. Mitigations:
 
-- Structured events, encoding/escaping rõ.
-- Không đưa untrusted input làm eventType/action/status.
-- Validation độ dài/Unicode/control characters theo policy.
-- Event integrity/IDs và viewer an toàn.
-- Không render user-supplied data thành HTML/script trong audit UI.
+- Structured events with clear encoding/escaping.
+- Never let untrusted input set `eventType`/action/status.
+- Validate length/Unicode/control characters per policy.
+- Event integrity/IDs and safe viewers.
+- Never render user-supplied data as raw HTML/script in audit UIs.
 
-### 25.3. Audit forgery qua actor header
+### 25.3. Audit forgery via actor headers
 
-Nếu app tin `X-Actor: admin` do client gửi và ghi audit “admin đã export”, attacker có thể tạo bằng chứng giả. Lấy actor từ verified authentication, gateway trust boundary, service credential và delegated authorization. Trường `claimedActor` nếu thực sự cần giữ cho forensic phải được phân biệt với `verifiedActor`.
+If an app trusts client-sent `X-Actor: admin` and logs “admin exported,” an attacker can fabricate evidence. Source actors from verified authentication, gateway trust boundaries, service credentials, and delegated authorization. Any `claimedActor` retained for forensics must be strictly separated from `verifiedActor`.
 
-### 25.4. Audit omission vì logic sai
+### 25.4. Audit omission from logic flaws
 
-Một path dùng native SQL bỏ qua JPA listener; một cron job không gọi service interceptor; một emergency admin console thay ACL trực tiếp. Giải pháp: inventory **mọi entrypoint cho critical actions**, test coverage và bổ sung provider/control-plane audit độc lập khi phù hợp.
+A native SQL path bypasses JPA listeners; a cron job skips service interceptors; an emergency admin console edits ACLs directly. Mitigate by inventorying **every entrypoint for critical actions**, testing coverage, and adding independent provider/control-plane audits where appropriate.
 
-### 25.5. Ghi audit bí mật vẫn có thể bị inference
+### 25.5. Confidential audits can still leak via inference
 
-Nếu một analyst không có quyền xem grade nhưng thấy mọi `READ_ASSESSMENT` event gắn user/course/time, họ có thể suy ra hành vi hoặc tình trạng học tập. Privacy là vấn đề của **metadata** không kém payload. Hạn query dimensions, results, exports, correlation và retention.
+If an analyst lacking grade access sees every `READ_ASSESSMENT` event tagged with user/course/time, they can infer behavior or academic status. Privacy applies to **metadata** as much as payloads. Restrict query dimensions, results, exports, correlation, and retention.
 
-### 25.6. Threat model của hash chain
+### 25.6. Hash chain threat model
 
-Hash chain giúp phát hiện sửa lịch sử so với checkpoint đáng tin. Nhưng nếu attacker kiểm soát producer trước khi event được tạo, chain có thể hoàn toàn hợp lệ mà thiếu event. Cần **independent capture/reconciliation**, không chỉ cryptographic integrity.
+Hash chains detect history edits against a trusted checkpoint. Yet if an attacker controls the producer before event creation, the chain stays valid despite missing events. Require **independent capture/reconciliation**, not cryptographic integrity alone.
 
-### 25.7. Khi audit pipeline tê liệt
+### 25.7. When the audit pipeline fails
 
-Xây runbook:
+Build a runbook:
 
-1. Phát hiện gap/lag/auth failure.
-2. Ngăn high-risk action không được phép khi không có durable evidence.
-3. Bảo vệ durable outbox/buffer.
-4. Xác minh không có raw PII spill vào diagnostics.
-5. Recover collector/sink và reconcile.
-6. Mark gap windows/unknown coverage.
-7. Kiểm tra tính toàn vẹn và retrospective event quality.
-8. Chỉ quay về normal mode khi critical capture đạt chính sách.
+1. Detect gaps/lag/auth failures.
+2. Block unauthorized high-risk actions lacking durable evidence.
+3. Protect durable outboxes/buffers.
+4. Verify no raw PII spills into diagnostics.
+5. Recover collectors/sinks and reconcile.
+6. Mark gap windows/`UNKNOWN` coverage.
+7. Check integrity and retrospective event quality.
+8. Return to normal mode only once critical capture meets policy.
 
-Không lấy “dashboard giờ có events” làm bằng chứng tự động đã khôi phục mọi event bị mất trong outage.
+Never treat “the dashboard shows events again” as automatic proof that events lost during the outage were recovered.
 
-## 26. Case study A: truy cập trái phạm vi và export dữ liệu học viên
+## 26. Case study A: out-of-scope access and learner data export
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Một hệ thống đào tạo có:
+A training platform has:
 
-- Spring Boot API cho giảng viên và học viên.
+- Spring Boot API for instructors and learners.
 - PostgreSQL `assessment_results`.
-- Object store lưu export CSV.
-- DLP/policy service kiểm tra phạm vi.
-- Audit outbox, Kafka/collector và SIEM.
-- Đối tác nhận aggregate báo cáo theo quý.
+- Object store holding export CSVs.
+- DLP/policy service checking scope.
+- Audit outbox, Kafka/collector, and SIEM.
+- Partner receiving quarterly aggregate reports.
 
-Một giảng viên được phân công khóa C-07 nhưng một request cố xem điểm khóa C-09 của tenant khác. Sau đó, một service reporting tạo yêu cầu xuất raw bảng điểm cho partner ngoài scope.
+An instructor is assigned course C-07, yet a request attempts to view course C-09 grades in another tenant. Later, a reporting service attempts to export raw grade transcripts to an out-of-scope partner.
 
-### 26.2. Evidence cần thiết
+### 26.2. Required evidence
 
-| Step | Audit event | Thông tin hữu ích |
+| Step | Audit event | Useful details |
 | --- | --- | --- |
-| Login | `AUTHENTICATION_SUCCEEDED` | Verified actorRef/session strength |
-| Read wrong tenant | `DATA_ACCESS_DENIED` | Actor, verified tenant, resource scope, reason |
+| Login | `AUTHENTICATION_SUCCEEDED` | Verified `actorRef`/session strength |
+| Cross-tenant read | `DATA_ACCESS_DENIED` | Actor, verified tenant, resource scope, reason |
 | Report request | `DATA_EXPORT_REQUESTED` | Workload, purpose, output contract |
-| Policy denial | `DATA_EXPORT_POLICY_EVALUATED` | DENY, classification, policyRef |
+| Policy denial | `DATA_EXPORT_POLICY_EVALUATED` | DENY, classification, `policyRef` |
 | Allowed aggregate | `DATA_EXPORT_APPROVED` | Minimal output contract/version |
 | Artifact creation | `EXPORT_ARTIFACT_CREATED` | Asset/version, controlled destination |
 | Delivery | `DELIVERY_SUBMITTED` | Named recipient/channel ref, not raw email |
-| Verification | `DELIVERY_RESULT_OBSERVED` | Provider result và limitations |
+| Verification | `DELIVERY_RESULT_OBSERVED` | Provider result and limitations |
 
-### 26.3. Timeline minh họa
+### 26.3. Illustrative timeline
 
 ```text
 08:00:01  AUTHN_SUCCEEDED                 actor=INSTRUCTOR-TEST-017
@@ -2059,49 +2059,49 @@ Một giảng viên được phân công khóa C-07 nhưng một request cố xe
 08:05:45  DELIVERY_STATUS_UNCERTAIN      reason=PROVIDER_TIMEOUT
 ```
 
-Tất cả events giả lập. Không suy ra một người đã “ăn cắp bảng điểm” chỉ từ `DENY` và không suy ra partner đã nhận từ `SUBMITTED` khi provider timeout.
+All events are synthetic. Do not conclude someone “stole grade transcripts” from `DENY` alone, nor conclude the partner received data from `SUBMITTED` when the provider timed out.
 
-### 26.4. Lỗ hổng audit gây điều tra sai
+### 26.4. Audit flaws causing flawed investigations
 
-Giả sử một team ghi full HTTP URL có learner ID và signed token trong audit. Investigator có thể lần theo link, nhưng cùng lúc token đã bị nhân bản sang SIEM và email cảnh báo, làm tăng rủi ro. Sửa bằng:
+Suppose a team logged full HTTP URLs containing learner IDs and signed tokens in audits. Investigators could trace links, yet tokens were simultaneously replicated to the SIEM and alert emails, raising risk. Fix with:
 
-- Route template thay raw URL.
-- AssetRef opaque, quyền lookup riêng.
-- Không ghi bearer/signed URL.
-- Tách delivery reference và protected metadata.
-- Theo dõi bản sao đã được tạo do lỗi logging.
+- Route templates instead of raw URLs.
+- Opaque `assetRef` with separate lookup permissions.
+- No bearer/signed URLs logged.
+- Separating delivery references from protected metadata.
+- Tracking copies already created by the logging bug.
 
-### 26.5. Kiểm tra coverage
+### 26.5. Coverage checks
 
-Một API `/api/grades/export` có path qua controller có audit, nhưng một scheduled batch job có thể ghi trực tiếp object store mà không audit. Cần test tất cả entrypoints với same authorization/purpose policy và control-plane evidence nếu có.
+An API `/api/grades/export` through a controller may have auditing, while a scheduled batch job writes directly to object storage without auditing. Test all entrypoints under the same authorization/purpose policy and independent control-plane evidence where available.
 
-### 26.6. Kiểm tra business outcome
+### 26.6. Verifying business outcomes
 
-Audit sự kiện `EXPORT_ARTIFACT_CREATED` không tự chứng minh nội dung file thật chỉ có aggregate. Bổ sung data contract validation tests hoặc verification metadata phù hợp; không log raw CSV để chứng minh thiếu PII.
+An `EXPORT_ARTIFACT_CREATED` audit does not itself prove the file holds only aggregates. Add data contract validation tests or appropriate verification metadata; never log raw CSVs to prove PII absence.
 
-### 26.7. Kết luận có thể đưa ra
+### 26.7. Supportable conclusions
 
-Trong phạm vi events và khoảng thời gian có coverage được verify: request đọc ngoài phạm vi bị policy deny; raw export bị deny; aggregate export được tạo; delivery outcome chưa xác định vì timeout. Cần đối soát provider và actual artifact access trước khi kết luận đã chuyển dữ liệu hay chưa.
+Within the verified event scope and time window: the out-of-scope read request was denied by policy; raw export was denied; an aggregate export was created; delivery outcome remains uncertain due to timeout. Reconcile provider and actual artifact access before concluding whether data transferred.
 
-### 26.8. Khắc phục sau case
+### 26.8. Post-case remediation
 
-- Thêm negative test cross-tenant/BOLA.
-- Tách raw/report output contracts.
-- Bảo vệ artifact/link và SIEM logs.
-- Thêm audit coverage cho scheduled jobs.
+- Add cross-tenant/BOLA negative tests.
+- Separate raw/report output contracts.
+- Protect artifacts/links and SIEM logs.
+- Add audit coverage for scheduled jobs.
 - Reconcile delivery statuses.
-- Xác minh integrity và gap window.
-- Review role assignments, classification và least privilege.
+- Verify integrity and gap windows.
+- Review role assignments, classifications, and least privilege.
 
-## 27. Case study B: thay nhãn tài liệu và cố vô hiệu audit
+## 27. Case study B: document relabeling and attempted audit disablement
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Một administrator có quyền cấu hình object storage, một analyst có quyền xuất báo cáo, và data owner có quyền phê duyệt public content. Một file `CONFIDENTIAL` chứa dữ liệu cá nhân bị đề nghị hạ nhãn để phát hành public. Sau đó, một operator thay cấu hình collector khiến events trong vài phút không được gửi tới SIEM.
+An administrator configures object storage, an analyst exports reports, and a data owner approves public content. A `CONFIDENTIAL` file with personal data is proposed for downgrade to public release. Shortly afterward, an operator changes collector settings so events fail to reach the SIEM for several minutes.
 
-Câu hỏi điều tra: hai hành động có cùng actor không, nhãn có thực sự thay đổi, có public ACL không, và liệu trail có gap/tampering?
+Investigative questions: did the same actor perform both actions, did the label actually change, was a public ACL applied, and does the trail show gaps/tampering?
 
-### 27.2. Chuỗi audit tối thiểu
+### 27.2. Minimal audit sequence
 
 ```json
 [
@@ -2132,13 +2132,13 @@ Câu hỏi điều tra: hai hành động có cùng actor không, nhãn có th�
 ]
 ```
 
-Đây chỉ là ba sự kiện giả, **không có kết luận rằng operator đã cố ý che dấu**. Điều tra cần IAM/control-plane events, audit checkpoints, incident timeline, ticket/approval và phỏng vấn phù hợp.
+These are three synthetic events, **not proof that the operator intended to cover anything up**. Investigation requires IAM/control-plane events, audit checkpoints, incident timelines, tickets/approvals, and appropriate interviews.
 
-### 27.3. Vì sao cần independent checkpoint?
+### 27.3. Why independent checkpoints matter
 
-Nếu operator có toàn quyền sửa audit DB và tính lại hash chain, một chain mới có thể trông hợp lệ. Đặt signed checkpoints ở security-managed boundary khác, tách quyền signing keys và bật alert về collector/config changes. Nhưng vẫn cần reconcile với source operations để phát hiện events chưa được tạo.
+If an operator holds full permissions to edit the audit DB and recompute hash chains, a forged chain can look valid. Place signed checkpoints across a separate security-managed boundary, segregate signing keys, and alert on collector/config changes. Still reconcile against source operations to catch unemitted events.
 
-### 27.4. Khi collector outage
+### 27.4. During a collector outage
 
 ```text
 collector_config_change_at = 09:12Z
@@ -2149,55 +2149,55 @@ outbox_backlog = pending
 reconciliation_state = IN_PROGRESS
 ```
 
-Không ghi “không có hành động 09:13–09:17” vì absence of data. Nếu outbox durable có đầy đủ events và đã replay/verify, có thể giảm gap; nếu không, state phải giữ `UNKNOWN_COVERAGE`.
+Never write “no actions from 09:13–09:17” based on absence of data. If a durable outbox preserved all events and replayed/verified them, the gap can shrink; otherwise state must stay `UNKNOWN_COVERAGE`.
 
-### 27.5. Data exposure cần chứng cứ riêng
+### 27.5. Data exposure needs separate evidence
 
-Một nhãn bị đề nghị hạ không chứng minh file đã public. Phải kiểm tra label state, ACL/resource policy, CDN/signed links và actual access. Ghi audit `PUBLIC_SHARE_APPLIED` và `EFFECTIVE_PUBLIC_ACCESS_VERIFIED` khi có, không tự suy từ pending request.
+A proposed downgrade does not prove the file went public. Check actual label state, ACL/resource policies, CDN/signed links, and actual access. Emit `PUBLIC_SHARE_APPLIED` and `EFFECTIVE_PUBLIC_ACCESS_VERIFIED` when applicable rather than inferring from pending requests.
 
-### 27.6. SoD và review
+### 27.6. SoD and reviews
 
-- Analyst request.
-- Data owner review classification.
-- Publisher deploy approved content/version.
-- Platform operator quản lý technical ACL.
-- Security reviewer kiểm tra audit integrity.
+- Analyst requests.
+- Data owner reviews classification.
+- Publisher deploys approved content/versions.
+- Platform operator manages technical ACLs.
+- Security reviewer checks audit integrity.
 
-Không để một người vừa tự approve downgrade, tự public file, tự thay collector và tự ghi report “no incident” mà không có independent oversight.
+Never allow one individual to approve downgrades, publish files, reconfigure collectors, and file a “no incident” report without independent oversight.
 
-### 27.7. Hướng khắc phục
+### 27.7. Remediation path
 
-1. Khôi phục audit pipeline và đối soát backlog.
-2. Verify source/backend policy/ACL và version.
-3. Đánh giá log gaps và checkpoint trust.
-4. Hạn quyền thay audit config; implement approval/alert.
-5. Kiểm tra classification change permissions/SoD.
-6. Chặn public release không có valid approval.
-7. Thực hiện end-to-end synthetic tests cho critical event capture.
+1. Restore the audit pipeline and reconcile backlogs.
+2. Verify source/backend policies/ACLs and versions.
+3. Assess log gaps and checkpoint trust.
+4. Restrict audit config changes; implement approvals/alerts.
+5. Audit classification-change permissions/SoD.
+6. Block public releases lacking valid approval.
+7. Run end-to-end synthetic tests for critical event capture.
 
-### 27.8. Kết luận
+### 27.8. Conclusion
 
-Audit trail hữu ích khi vừa bảo vệ **data handling decisions** vừa bảo vệ **bản thân khả năng quan sát**. Một hệ thống không phát hiện audit collector bị tắt khó có thể đưa ra kết luận chắc chắn rằng không có thay đổi quyền hoặc export trong khoảng trống.
+An audit trail is effective only when it protects both **data handling decisions** and **observability itself**. A system that fails to detect a disabled audit collector cannot credibly assert no permission changes or exports occurred during the blind spot.
 
-## 28. Incident response khi audit trail bị mất, lộ hoặc sửa
+## 28. Incident response when audit trails are lost, leaked, or tampered
 
-### 28.1. Phân loại sự cố
+### 28.1. Incident classification
 
-| Loại | Ví dụ | Nguy cơ |
+| Type | Example | Risk |
 | --- | --- | --- |
-| Missing events | Service không phát audit khi export | Thiếu accountability |
-| Delivery gap | Kafka/collector outage | Mất coverage window |
-| Integrity mismatch | Signed checkpoint không khớp | Lịch sử bị sửa/lỗi |
-| Confidentiality leak | SIEM nhận access tokens hoặc raw grades | Audit trở thành nguồn rò mới |
-| Retention violation | Xóa sớm evidence hoặc giữ quá hạn | Compliance/forensic risk |
-| Unauthorized audit access | Nhân viên xem case ngoài nhiệm vụ | Lộ hành vi/người dùng |
-| False attribution | Actor/tenant do client header giả | Kết luận sai về người thao tác |
-| Restore divergence | DB phục hồi thiếu events mới | Timeline mất hoặc rollback |
-| Malicious/accidental flooding | Deny events bão hòa queue | High-risk events chậm/mất |
+| Missing events | Service skips audits on export | Missing accountability |
+| Delivery gap | Kafka/collector outage | Coverage window lost |
+| Integrity mismatch | Signed checkpoint mismatch | History altered/corrupted |
+| Confidentiality leak | SIEM receives access tokens or raw grades | Audit becomes a new leak source |
+| Retention violation | Premature evidence deletion or over-retention | Compliance/forensic risk |
+| Unauthorized audit access | Staff reads out-of-duty cases | Behavioral/user exposure |
+| False attribution | Client header spoofs actor/tenant | Wrong actor conclusions |
+| Restore divergence | Restored DB lacks recent events | Timeline lost or rolled back |
+| Malicious/accidental flooding | Deny events saturate queues | High-risk events delayed/dropped |
 
-Không mặc định mọi mismatch là tấn công có chủ đích; lỗi implementation/migration/time skew cũng có thể tạo hiện tượng tương tự. Nhưng với critical events phải có triage và preservation phù hợp.
+Never assume every mismatch is intentional attack; implementation bugs, migrations, or clock skew can produce similar symptoms. Critical events still require proper triage and preservation.
 
-### 28.2. Phản ứng theo từng loại
+### 28.2. Response per incident type
 
 ```mermaid
 flowchart TD
@@ -2213,36 +2213,36 @@ flowchart TD
     D --> S --> C --> E --> R --> V --> F --> T --> P
 ```
 
-Một số việc diễn ra đồng thời. Nếu audit chính đang bị nghi ngờ, không dùng mỗi nó làm nguồn evidence độc nhất; có thể cần independent control-plane logs/checkpoints với permissions chặt.
+Some steps run concurrently. If the main audit is suspect, do not rely on it as the sole evidence source; use tightly permissioned independent control-plane logs/checkpoints.
 
 ### 28.3. Audit gap triage
 
-1. Xác định producer/service/tenant/region và thời gian gap.
-2. Phân biệt producer không tạo events hay sink không nhận.
-3. Kiểm tra durable outbox, broker offsets, DLQ/quarantine, ingestion errors.
-4. Xác minh đồng hồ và sequence/correlation trước khi kết luận thiếu.
-5. Đối chiếu với business transaction ledger, provider logs hoặc database changes.
-6. Re-drive safe events có idempotency; không tạo events giả như thể đã ghi realtime.
-7. Ghi `recoveredFromSource`, replay time, provenance và gaps còn lại.
-8. Báo unknown intervals và owner xử lý nếu không thể reconstruct.
+1. Identify affected producer/service/tenant/region and gap window.
+2. Separate producer non-emission from sink non-receipt.
+3. Check durable outboxes, broker offsets, DLQ/quarantine, and ingestion errors.
+4. Verify clocks and sequences/correlations before concluding loss.
+5. Reconcile against business transaction ledgers, provider logs, or database changes.
+6. Re-drive safe events idempotently; never fabricate events pretending they were logged in real time.
+7. Record `recoveredFromSource`, replay time, provenance, and remaining gaps.
+8. Report unknown intervals and accountable owners if unrecoverable.
 
-Không tự tạo “retroactive event” với `occurredAt` giả để che thiếu coverage. Nếu reconstruct từ source khác, phải thể hiện **provenance và mức độ suy luận**.
+Never fabricate “retroactive events” with fake `occurredAt` values to hide coverage gaps. Any reconstruction from secondary sources must state **provenance and inference level**.
 
-### 28.4. Khi có token/PII trong audit
+### 28.4. When tokens/PII appear in audits
 
-- Hạn/thu hồi quyền xem và export trên sink.
-- Xác định event types và downstream copies bị ảnh hưởng.
-- Nếu token/credential còn hiệu lực, rotate/revoke theo incident policy.
-- Sửa producer allowlist để ngăn ghi tiếp.
-- Đánh giá retention/holds và cách xử lý copies hiện có.
-- Không xóa bừa audit history đang chịu preservation nếu có nghĩa vụ.
-- Thêm negative tests với synthetic canaries.
+- Restrict/revoke view and export access on the sink.
+- Identify affected event types and downstream copies.
+- If tokens/credentials remain valid, rotate/revoke per incident policy.
+- Fix producer allowlists to stop further writes.
+- Assess retention/holds and handle existing copies.
+- Never blindly erase audit history under preservation duties.
+- Add negative tests with synthetic canaries.
 
-Xóa token khỏi dashboard không làm nó biến mất khỏi raw index, backup hay bản exported CSV.
+Removing a token from a dashboard does not erase it from raw indexes, backups, or exported CSVs.
 
-### 28.5. Khi integrity chain sai
+### 28.5. When the integrity chain fails
 
-Ghi:
+Record:
 
 ```json
 {
@@ -2256,23 +2256,23 @@ Ghi:
 }
 ```
 
-Không ghi key/signing secret hoặc toàn raw event vào alert. Kiểm tra schema canonicalization, checkpoint provenance, key rotation và storage changes trước khi quy kết chủ ý.
+Never put signing keys/secrets or full raw events into alerts. Check schema canonicalization, checkpoint provenance, key rotation, and storage changes before attributing intent.
 
-### 28.6. Khi sai actor attribution
+### 28.6. When actor attribution is wrong
 
-Một audit event ghi `actor=admin` nhưng thực tế client spoofed header. Cần:
+An audit recorded `actor=admin`, yet the client spoofed a header. You must:
 
-- Xác nhận source của actor field.
-- Điều tra trust boundary/gateway.
-- Ghi correction event liên kết event cũ, không sửa âm thầm lịch sử.
-- Đánh giá các kết luận/incident dựa trên event sai.
-- Sửa auth context và test forgery.
+- Confirm the source of the actor field.
+- Investigate trust boundaries/gateways.
+- Write a correction event linked to the old event rather than silently editing history.
+- Re-evaluate conclusions/incidents built on the wrong event.
+- Fix auth context and test against forgery.
 
-Audit trail cần ghi nhận event đã sai **và** quá trình sửa/đánh giá, không xóa sạch bản cũ rồi giả như chưa từng có lỗi.
+The audit trail must document both the erroneous event **and** the correction/assessment, rather than wiping old records and pretending no bug occurred.
 
-### 28.7. Unknown status là đầu ra có giá trị
+### 28.7. Unknown status is a valuable output
 
-Nếu không thể reconstruct sự kiện 10 phút do in-memory queue bị mất, báo:
+If 10 minutes of events cannot be reconstructed after an in-memory queue loss, report:
 
 ```text
 auditCoverage = UNKNOWN
@@ -2283,136 +2283,136 @@ confidence = limited
 followUp = policy review + control-plane reconciliation
 ```
 
-Không khẳng định “không có exports” chỉ vì audit query trả rỗng.
+Never claim “no exports occurred” simply because an audit query returned empty.
 
-### 28.8. Postmortem làm tăng khả năng chứng minh
+### 28.8. Postmortems strengthen evidentiary value
 
-Một hậu kiểm nên dẫn tới:
+A postmortem should lead to:
 
-- Bổ sung events ở code path thiếu.
-- Durable outbox/backpressure/dedup.
+- Adding events in missed code paths.
+- Durable outboxes/backpressure/dedup.
 - Independent checkpoints/access alerts.
-- Schema validation/PII allowlist.
-- Restore rehearsal và provider reconciliation.
-- Owner/escalation/deadline cho gaps.
-- Updated risk model và test fixtures.
+- Schema validation/PII allowlists.
+- Restore rehearsals and provider reconciliation.
+- Owners/escalations/deadlines for gaps.
+- Updated risk models and test fixtures.
 
-## 29. Ma trận kiểm thử chấp nhận Audit trail
+## 29. Audit trail acceptance test matrix
 
-### 29.1. Schema và identity
+### 29.1. Schema and identity
 
-| Test | Tình huống | Kết quả kỳ vọng |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| Actor verified | Authenticated human actor | Ghi đúng verifiedActorRef |
-| Client spoofed actor | `X-Actor=admin` từ Internet | Không tin client input |
-| Client spoofed tenant | Body chứa tenant khác | Ghi/truy cập theo authorized tenant |
-| Service account | Scheduled export | Workload identity và job purpose được ghi |
-| Delegation | Support thao tác thay user | Actor và subject/on-behalf-of tách biệt |
-| Unknown actor | Chưa xác thực | Event AUTHN_FAILED hoặc UNKNOWN theo schema, không tự gán admin |
-| Resource version | Classification change v3 | Audit đúng version/old/new label |
-| Policy/version | Rule thay trong lúc request | Decision bound với rule thực đã dùng |
-| Event schema version | Consumer cũ/new field | Compatible hoặc quarantine rõ |
-| Action enum | Untrusted eventType nhập từ request | Validation/deny không biến thành eventType hệ thống |
-| Timestamp | Clock skew/negative difference | Không suy thứ tự chỉ từ wall clock |
-| Correlation | API → policy → storage | request/operation refs thống nhất |
-| Invalid JSON | Missing mandatory field | Quarantine/alert, không silently drop |
-| Null tenant | Resource cần tenant nhưng thiếu | SCHEMA_INVALID/UNKNOWN, không GLOBAL allow |
-| Oversize payload | JSON quá lớn | Safe bounded behavior, không ảnh hưởng critical queue |
-| Log injection | Newline trong untrusted field | Structured encoding, không tạo fake event |
+| Actor verified | Authenticated human actor | Records exact `verifiedActorRef` |
+| Client spoofed actor | `X-Actor=admin` from Internet | Client input untrusted |
+| Client spoofed tenant | Body holds another tenant | Logged/accessed under authorized tenant |
+| Service account | Scheduled export | Workload identity and job purpose recorded |
+| Delegation | Support acts for user | Actor and subject/on-behalf-of separated |
+| Unknown actor | Unauthenticated | `AUTHN_FAILED` or `UNKNOWN` per schema, never auto-admin |
+| Resource version | Classification change v3 | Audits exact version/old/new label |
+| Policy/version | Rule changes mid-request | Decision bound to rule actually evaluated |
+| Event schema version | Old consumer/new field | Compatible or explicitly quarantined |
+| Action enum | Untrusted `eventType` in request | Validated/denied, never becomes system `eventType` |
+| Timestamp | Clock skew/negative delta | Order never inferred from wall clock alone |
+| Correlation | API -> policy -> storage | Consistent request/operation refs |
+| Invalid JSON | Missing mandatory field | Quarantined/alerted, not silently dropped |
+| Null tenant | Resource needs tenant but missing | `SCHEMA_INVALID`/`UNKNOWN`, never `GLOBAL` allow |
+| Oversize payload | Huge JSON | Safe bounded behavior, critical queue unaffected |
+| Log injection | Newlines in untrusted field | Structured encoding, no fake events forged |
 
-### 29.2. Privacy và data minimization
+### 29.2. Privacy and data minimization
 
-| Test | Đầu vào | Kết quả kỳ vọng |
+| Test | Input | Expected outcome |
 | --- | --- | --- |
-| Password | Login failure | Không ghi password |
-| Access token | Authorization header | Không ghi bearer/refresh token |
-| Signed URL | File download | Không ghi nguyên query signature |
-| Email | Profile export request | Dùng opaque ref/category, không raw email nếu không cần |
-| Learner grades | Export decision | Không lưu raw rows/CSV |
-| Support notes | Search request/error | Không copy free text |
-| SQL bind values | DB error | Chỉ operation/query-template ref |
-| Full exception | Error có payload | ReasonCode, protected diagnostic ref |
-| Quasi-identifiers | ActorRef/course/timestamp | Classification và RBAC/retention phù hợp |
-| IP metadata | Login anomaly | Chỉ ghi nếu purpose/risk cần, retention rõ |
-| Metrics tags | Per-user email tag | Không có high-cardinality PII label |
-| Tracing baggage | Header chứa PII | Không propagate PII downstream |
+| Password | Login failure | Password never logged |
+| Access token | Authorization header | Bearer/refresh token never logged |
+| Signed URL | File download | Full query signature never logged |
+| Email | Profile export request | Opaque ref/category used, no raw email if unneeded |
+| Learner grades | Export decision | Raw rows/CSV not stored |
+| Support notes | Search request/error | Free text not copied |
+| SQL bind values | DB error | Operation/query-template ref only |
+| Full exception | Error with payload | `ReasonCode`, protected diagnostic ref |
+| Quasi-identifiers | `ActorRef`/course/timestamp | Appropriate classification and RBAC/retention |
+| IP metadata | Login anomaly | Logged only when purpose/risk demands, clear retention |
+| Metric tags | Per-user email tag | No high-cardinality PII labels |
+| Tracing baggage | Header contains PII | PII not propagated downstream |
 | Evidence screenshot | Raw document in ticket | Separate protected evidence access |
-| SIEM export | Analyst bulk search | Hạn quyền và ghi meta-audit |
-| Staging clone | Production audit copied | Deny/unless approved and protected; synthetic preferred |
+| SIEM export | Analyst bulk search | Access restricted and meta-audited |
+| Staging clone | Production audits copied | Denied unless approved and protected; synthetic preferred |
 
 ### 29.3. Workflow correctness
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expected |
 | --- | --- | --- |
 | Policy ALLOW | Storage operation fails | Decision ALLOW, outcome FAILED/UNKNOWN |
-| Policy DENY | Export request | Không thực thi, audit denial |
-| Request accepted | Async worker pending | Không ghi execution SUCCESS |
-| DB rollback | Business transaction rollback | Không ghi committed success |
-| DB success | Outbox same transaction | Event durable intent trước publish |
-| Provider timeout | May have executed | UNKNOWN, reconcile |
+| Policy DENY | Export request | Not executed, denial audited |
+| Request accepted | Async worker pending | Execution SUCCESS not logged |
+| DB rollback | Business transaction rolls back | Committed success not logged |
+| DB success | Outbox in same transaction | Durable event intent before publish |
+| Provider timeout | May have executed | UNKNOWN, reconciled |
 | Duplicate publish | Ack lost | Idempotent sink/dedup |
-| Out-of-order arrival | Event B arrives before A | Preserve causal refs/source order |
+| Out-of-order arrival | Event B arrives before A | Causal refs/source order preserved |
 | Unregistered action | AOP annotation missing | Coverage test fails |
-| Native SQL | Bypass JPA listeners | Domain/control-plane audit still captures |
-| Scheduled job | Not HTTP request | Trusted workload audit works |
-| Multiple recipients | Share to guest/named users | Correct audience scope ref |
-| Label downgrade | Approved v3, content v4 | Re-evaluate; stale approval blocked |
-| Deletion event | Only dispatched | Outcome not VERIFIED |
+| Native SQL | Bypasses JPA listeners | Domain/control-plane audit still captures |
+| Scheduled job | Non-HTTP request | Trusted workload audit works |
+| Multiple recipients | Share to guests/named users | Accurate audience scope ref |
+| Label downgrade | Approved v3, content v4 | Re-evaluated; stale approval blocked |
+| Deletion event | Dispatched only | Outcome not VERIFIED |
 | Deletion verified | One target unresolved | Overall PARTIAL |
-| Audit reader | Search/export case | Meta-audit without recursive explosion |
+| Audit reader | Searches/exports case | Meta-audited without recursive explosion |
 
-### 29.4. Durability và completeness
+### 29.4. Durability and completeness
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected |
 | --- | --- | --- |
 | Producer crash before commit | DB rollback | No false committed event |
 | Producer crash after commit | Outbox pending | Publisher resumes |
-| Queue unavailable | Audit-critical action | Correct deny/defer/durable buffer policy |
-| Queue full | Flood of deny events | Critical audit protected, alert/backpressure |
+| Queue unavailable | Audit-critical action | Proper deny/defer/durable buffer policy |
+| Queue full | Flood of deny events | Critical audits protected, alert/backpressure |
 | Collector restart | Events in durable queue | No unreported loss |
 | Schema incompatible | Parser cannot read | Safe quarantine + coverage alert |
 | DLQ retention | Quarantined event pending | Owner/TTL and protection |
-| Consumer retry | Duplicate eventId | Persist once or logically dedup |
-| Event missing | Sequence gap | Detection + reconcile |
+| Consumer retry | Duplicate `eventId` | Persisted once or logically deduped |
+| Event missing | Sequence gap | Detected + reconciled |
 | Unsampled trace | Trace dropped | Critical audit still present |
 | Heartbeat passes | Specific route audit missing | Coverage test detects |
 | Metrics zero | Collector disconnected | Coverage UNKNOWN, not zero events |
-| WAN outage | Delayed ingestion | Distinguish occurredAt/observedAt |
-| Business ledger differs | Privileged action no audit | Gap alert |
+| WAN outage | Delayed ingestion | `occurredAt`/`observedAt` distinguished |
+| Business ledger differs | Privileged action lacks audit | Gap alert |
 | Outbox publisher stuck | Backlog grows | SLO alert and runbook |
 
-### 29.5. Integrity và access controls
+### 29.5. Integrity and access controls
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expected |
 | --- | --- | --- |
 | Producer tries DELETE | Audit table history | Permission denied |
-| Audit viewer crosses tenant | Search query for another tenant | Deny and audit attempt |
-| Admin modifies event | Checkpoint unchanged | Detect mismatch |
-| Attacker recomputes chain | Independent checkpoint persists | Detect divergence |
+| Audit viewer crosses tenant | Query targeting another tenant | Denied and attempt audited |
+| Admin modifies event | Checkpoint unchanged | Mismatch detected |
+| Attacker recomputes chain | Independent checkpoint persists | Divergence detected |
 | Signing key changed | Rotation at boundary | Historic signatures verify with key version |
 | Signing key leaked | Integrity guarantee suspect | Incident, rotate and assess scope |
 | Event omitted before hash | Producer bug | Independent coverage controls detect |
-| Canonical serialization changed | Upgrade JSON library | Compatibility tests/checkpoints |
-| Clock skew | Events order unusual | Correlation/sequence and drift monitoring |
-| Restore old audit DB | Missing recent events | Reconcile authoritative checkpoint/source |
+| Canonical serialization changed | JSON library upgrade | Compatibility tests/checkpoints |
+| Clock skew | Unusual event order | Correlation/sequence and drift monitoring |
+| Restore old audit DB | Missing recent events | Reconciled against authoritative checkpoint/source |
 | Privileged audit export | Break-glass actor | Approval/TTL/meta-audit |
-| Retention expiry | Archive segment with hold | Do not delete held records |
+| Retention expiry | Archive segment with hold | Held records not deleted |
 | Retention policy altered | Admin config change | Independent alert and approval |
-| Storage ACL broadened | SIEM public access | Block/detect, incident response |
-| Audit event replay | Archived restore | Preserve provenance, no duplicate alerts |
+| Storage ACL broadened | SIEM public access | Blocked/detected, incident response |
+| Audit event replay | Archived restore | Provenance preserved, no duplicate alerts |
 
 ### 29.6. Positive tests
 
-Security không chỉ đo bằng những tình huống bị chặn. Cần chứng minh:
+Security is not measured solely by blocked scenarios. Prove that:
 
-- Học viên xem hồ sơ của chính mình vẫn thành công đúng quyền.
-- Giảng viên có phân công xem lớp được phép.
-- Data owner hạ nhãn tài liệu public-approved đúng workflow.
-- Đối tác nhận aggregate approved theo purpose mà không thấy raw grades.
-- Worker audit bị retry vẫn lưu event có integrity.
-- Auditor có quyền mở case hợp lệ mà không xem case khác.
-- Restore hệ thống vẫn giữ integrity/checkpoint trong scope.
-- Retention expiry xử lý đúng segment không có hold.
+- Learners viewing their own profiles succeed as authorized.
+- Assigned instructors view authorized classes.
+- Data owners downgrade `public-approved` documents via the right workflow.
+- Partners receive purpose-approved aggregates without seeing raw grades.
+- Retried audit workers still store integrity-protected events.
+- Auditors open authorized cases without viewing unrelated cases.
+- System restores preserve integrity/checkpoints within scope.
+- Retention expiry processes segments lacking holds accurately.
 
 ### 29.7. Synthetic fixtures
 
@@ -2443,319 +2443,319 @@ audit_acceptance_fixture:
     - retention_hold_blocks_expiry
 ```
 
-Chỉ dùng dữ liệu synthetic và credentials giả trong tests; không copy password, API key hoặc học viên production vào CI artifacts để thử log redaction.
+Use only synthetic data and fake credentials in tests; never copy production passwords, API keys, or learner records into CI artifacts to test log redaction.
 
-### 29.8. Test evidence phải trung thực
+### 29.8. Test evidence must be honest
 
-Một unit test xác nhận `auditWriter.emit()` được gọi không chứng minh event đã persist. Kết hợp:
+A unit test confirming `auditWriter.emit()` was called does not prove an event persisted. Combine:
 
-1. Unit tests event schema/allowlist.
-2. Integration tests transaction/outbox/broker/sink.
-3. End-to-end test critical action và expected audit trail.
+1. Unit tests for event schemas/allowlists.
+2. Integration tests for transactions/outboxes/brokers/sinks.
+3. End-to-end tests of critical actions and expected audit trails.
 4. Negative tests for missing/duplicate/late/malformed events.
-5. Security tests tenant/actor spoofing, query/export permissions.
+5. Security tests for tenant/actor spoofing and query/export permissions.
 6. Tamper/canonicalization/restore tests.
-7. Post-deploy synthetic canary và monitoring coverage.
+7. Post-deploy synthetic canaries and coverage monitoring.
 
-Không báo 100% audit completeness từ code coverage hoặc chỉ một happy-path test.
+Never report 100% audit completeness from code coverage or a single happy-path test.
 
-## 30. Những nhầm lẫn thường gặp
+## 30. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách xử lý |
+| Misconception | Why it is wrong | How to handle it |
 | --- | --- | --- |
-| “Log mọi request là có audit.” | Thiếu actor/resource/policy/outcome | Event taxonomy theo critical actions |
-| “HTTP 200 nghĩa đã được phép.” | Có thể bỏ authorization | Ghi policy decision và actual outcome |
-| “Client gửi actorRef là đáng tin.” | Có thể giả mạo | Trusted authentication/workload identity |
-| “Ghi full request giúp điều tra tốt hơn.” | Có thể nhân bản PII, passwords và tokens | Allowlist + protected evidence refs |
-| “Hash user ID đồng nghĩa anonymous.” | Stable identifier còn linkable | Phân loại metadata và hạn quyền |
-| “Có trace ID là đủ.” | Trace bị sampling, không là actor authority | Audit riêng, trace chỉ correlation |
-| “Một hash làm trail bất biến.” | Người sửa có thể tính lại hash | Independent checkpoints, keys, SoD |
-| “Hash chain chứng minh không thiếu sự kiện.” | Event chưa tạo không có trong chain | Coverage reconciliation |
-| “Kafka ack nghĩa là audit đã persist.” | Ack chỉ một giai đoạn | Phân biệt enqueue/persist/verify |
-| “Outbox bảo đảm exactly once.” | Retries tạo duplicates | Idempotent sink + eventId |
-| “Không thấy audit event là không có hành động.” | Có thể gap, outage hoặc bypass | Coverage UNKNOWN và independent checks |
-| “Một timestamp quyết định thứ tự thật.” | Clock lệch/queue trễ | Sequence và causal refs |
-| “JPA audit bao phủ mọi truy cập.” | Không ghi READ/EXPORT và paths ngoài JPA | Domain/control-plane audit |
-| “Producer chỉ INSERT là WORM tuyệt đối.” | Admin/owner vẫn có quyền | Protected storage + checkpoints |
-| “Audit không có PII vì đã che email.” | Opaque IDs/times vẫn linkable | Privacy/retention/least privilege |
-| “Security được giữ logs mãi.” | Over-retention có rủi ro | Purpose-based retention/holds |
-| “Mọi alert là hành vi tấn công.” | False positives/business events | Investigation theo evidence |
-| “Đóng case là đã chứng minh không rò.” | Coverage và copies có thể thiếu | Scoped findings và limitations |
+| “Logging every request gives an audit.” | Lacks actor/resource/policy/outcome | Event taxonomy per critical actions |
+| “HTTP 200 means it was authorized.” | Authorization may have been bypassed | Record policy decision and actual outcome |
+| “Client-sent `actorRef` is trustworthy.” | Easily spoofed | Trusted authentication/workload identity |
+| “Logging full requests aids investigation.” | Duplicates PII, passwords, and tokens | Allowlist + protected evidence refs |
+| “Hashing user IDs makes them anonymous.” | Stable identifiers remain linkable | Classify metadata and restrict access |
+| “A trace ID is enough.” | Traces are sampled, not actor authority | Dedicated audits; traces only for correlation |
+| “One hash makes the trail immutable.” | Editors can recompute hashes | Independent checkpoints, keys, SoD |
+| “Hash chains prove no events are missing.” | Uncreated events are absent from the chain | Coverage reconciliation |
+| “Kafka ack means the audit persisted.” | Ack covers only one hop | Distinguish enqueue/persist/verify |
+| “Outboxes guarantee exactly once.” | Retries create duplicates | Idempotent sinks + `eventId` |
+| “No audit event means no action occurred.” | Gaps, outages, or bypasses may exist | `UNKNOWN` coverage and independent checks |
+| “Timestamps determine true order.” | Clock skew/queue delays occur | Sequences and causal refs |
+| “JPA auditing covers all access.” | Misses READ/EXPORT and non-JPA paths | Domain/control-plane audits |
+| “Producer INSERT-only is absolute WORM.” | Admins/owners still hold rights | Protected storage + checkpoints |
+| “Audits hold no PII since emails are masked.” | Opaque IDs/times remain linkable | Privacy/retention/least privilege |
+| “Security gets to keep logs forever.” | Over-retention carries risk | Purpose-based retention/holds |
+| “Every alert is an attack.” | False positives/business events | Evidence-based investigation |
+| “Closing a case proves no leak occurred.” | Coverage and copies may be incomplete | Scoped findings and limitations |
 
-## 31. Câu hỏi thường gặp
+## 31. Frequently asked questions
 
-**Q1. Audit trail khác application log?** Audit trail phục vụ giải trình actor/action/resource/policy/outcome với durability, integrity, access/retention controls. Debug logs có thể thiếu các yếu tố đó và không nên thay audit.
+**Q1. How does an audit trail differ from application logs?** Audit trails account for actor/action/resource/policy/outcome with durability, integrity, and access/retention controls. Debug logs may lack those elements and must not replace audits.
 
-**Q2. Có cần log mọi HTTP request body?** Không. Raw bodies có thể chứa password, PII và tokens; chỉ ghi metadata có mục đích, bảo vệ evidence đặc biệt riêng.
+**Q2. Should every HTTP request body be logged?** No. Raw bodies can contain passwords, PII, and tokens; record only purposeful metadata and protect special evidence separately.
 
-**Q3. Có nên ghi denial?** Có với những action có ý nghĩa bảo mật, nhưng denied attempt không tự chứng minh một vụ tấn công hay dữ liệu đã được trả.
+**Q3. Should denials be logged?** Yes for security-significant actions, though a denied attempt alone neither proves an attack nor proves data was returned.
 
-**Q4. Trace ID có phải identity?** Không. Trace ID chỉ liên kết xử lý và có thể do client/trace context tác động; actor identity phải đến từ verified authentication.
+**Q4. Is a trace ID an identity?** No. Trace IDs only correlate processing and can be influenced by client/trace contexts; actor identity must come from verified authentication.
 
-**Q5. SHA-256 event bảo đảm không sửa?** Hash có thể tính lại. Cần protected checkpoints, signing keys, SoD và đối soát missing events.
+**Q5. Does SHA-256 on events prevent tampering?** Hashes can be recomputed. You need protected checkpoints, signing keys, SoD, and reconciliation for missing events.
 
-**Q6. HMAC user ID làm event anonymous?** Không tự động: digest ổn định còn linkable, chủ khóa có thể đối chiếu. Audit metadata vẫn cần classification/retention.
+**Q6. Does HMAC on user IDs make events anonymous?** Not automatically: deterministic digests stay linkable and key holders can match them. Audit metadata still needs classification/retention.
 
-**Q7. Spring Data JPA auditing là đủ?** Không. CreatedBy/UpdatedBy có ích nhưng không bao phủ reads, denied requests, exports, policy decisions và cloud actions.
+**Q7. Is Spring Data JPA auditing sufficient?** No. CreatedBy/UpdatedBy help, yet miss reads, denied requests, exports, policy decisions, and cloud actions.
 
-**Q8. Khi nào event được coi “đã lưu”?** Phải định nghĩa durability/ack boundary của authoritative audit store; queue ack không bằng sink persistence.
+**Q8. When is an event considered “stored”?** Define the durability/ack boundary of the authoritative audit store; a queue ack does not equal sink persistence.
 
-**Q9. Có nên fail closed khi audit sink unavailable?** Với privileged export/override có thể cần deny/defer hoặc durable buffer theo policy. Không dùng một mặc định cho tất cả actions mà không xem availability.
+**Q9. Should we fail closed when the audit sink is unavailable?** For privileged exports/overrides you may need to deny/defer or use durable buffers per policy. Never apply one default blindly without weighing availability.
 
-**Q10. Audit event bị duplicate là hai hành động?** Không chắc. Retry at-least-once tạo duplicate; dùng eventId/operationRef và business state để phân biệt.
+**Q10. Are duplicate audit events two separate actions?** Not necessarily. At-least-once retries create duplicates; use `eventId`/`operationRef` and business state to tell them apart.
 
-**Q11. Timestamp đủ để xếp events?** Không: có clock skew và async queue. Cần sequence/correlation và phân biệt occurredAt/observedAt.
+**Q11. Are timestamps enough to order events?** No: clock skew and async queues exist. Use sequences/correlation and separate `occurredAt`/`observedAt`.
 
-**Q12. Nếu audit không thấy export, có thể khẳng định không có export?** Chỉ được đánh giá theo coverage đã kiểm chứng; nếu gap, cần đối soát business/provider evidence và nêu UNKNOWN.
+**Q12. If audits show no exports, can we state none happened?** Only within verified coverage; if gaps exist, reconcile business/provider evidence and note `UNKNOWN`.
 
-**Q13. Có cần ghi old/new classification?** Nên ghi theo contract cho change event, kèm asset version/actor/reviewer, nhưng không cần raw content.
+**Q13. Should old/new classifications be recorded?** Yes, per the change-event contract alongside asset version/actor/reviewer, without raw content.
 
-**Q14. Signed URL có được ghi nguyên trong SIEM?** Tránh ghi bearer URLs và query signatures; dùng issuanceRef/scope/expiry có quyền.
+**Q14. Should raw signed URLs be written into a SIEM?** Avoid bearer URLs and query signatures; use an authorized `issuanceRef`/scope/expiry.
 
-**Q15. Audit data có cần retention và xóa?** Có. Xác định mục đích/luật/hợp đồng, holds và bản sao, tách metadata tối thiểu khỏi raw evidence.
+**Q15. Do audit data need retention and deletion?** Yes. Define legal/contractual/purpose bases, holds, and copies, keeping minimal metadata separate from raw evidence.
 
-**Q16. Vì sao cần audit việc truy cập audit?** Vì trail tiết lộ hành vi người dùng và thông tin điều tra; audit search/export và break-glass theo scope, tránh recursion.
+**Q16. Why audit access to the audit?** Because trails reveal user behavior and investigative details; scope search/export and break-glass audits to avoid recursion.
 
-**Q17. Chữ ký của collector chứng minh người dùng đã ký event?** Không. Nó chứng minh signer/key đã ký bytes, còn actor attribution cần identity provenance riêng.
+**Q17. Does a collector signature prove a user signed the event?** No. It proves the signer/key signed the bytes; actor attribution requires separate identity provenance.
 
-**Q18. Xử lý khi event có PII/secret?** Ngăn nguồn ghi tiếp, hạn copies, rotate secrets nếu cần, xử lý theo retention/incident và thêm negative tests.
+**Q18. How to respond when events contain PII/secrets?** Stop the source from writing more, restrict copies, rotate secrets if needed, handle per retention/incident rules, and add negative tests.
 
-**Q19. Alert từ audit có là confirmed incident?** Không; cần điều tra, correlation, loại trừ false positives và đánh giá evidence.
+**Q19. Is an audit alert a confirmed incident?** No; investigate, correlate, rule out false positives, and weigh evidence.
 
-**Q20. Có thể chứng minh không có rò dữ liệu từ audit một mình?** Không. Audit phụ thuộc scope, completeness, trust boundaries và retention; phải đối chiếu quyền thực và các nguồn độc lập khi phù hợp.
+**Q20. Can audits alone prove no data leaked?** No. Audits depend on scope, completeness, trust boundaries, and retention; cross-check real permissions and independent sources as appropriate.
 
-## 32. Bài tập vận dụng
+## 32. Applied exercises
 
-Nền tảng học tập có Spring Boot, PostgreSQL, Redis, object storage, Kafka, SIEM, data warehouse và một đối tác nhận báo cáo aggregate. Dữ liệu gồm `learner_profiles`, `assessment_results`, `verification_documents`, `support_tickets` và `completion_reports`, với các nhãn `PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED`.
+A learning platform runs Spring Boot, PostgreSQL, Redis, object storage, Kafka, a SIEM, a data warehouse, and an aggregate-report partner. Data includes `learner_profiles`, `assessment_results`, `verification_documents`, `support_tickets`, and `completion_reports`, labeled `PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED`.
 
-### 32.1. Thiết kế event và dữ liệu
+### 32.1. Event and data design
 
-1. Phân biệt audit, application log, metric, trace và security alert.
-2. Vẽ sơ đồ request → authorization → mutation → audit outbox → sink.
-3. Thiết kế audit schema cho `DATA_ACCESS_DENIED`.
-4. Thiết kế event cho `DATA_EXPORT_APPROVED` và `EXPORT_ARTIFACT_CREATED`.
-5. Phân biệt actor, subject, tenant và on-behalf-of trong support workflow.
-6. Giải thích vì sao client-supplied actorRef không đáng tin.
-7. Thiết kế event thay nhãn CONFIDENTIAL → INTERNAL có old/new label.
-8. Ghi verified actor, policy, purpose và outcome mà không lưu raw PII.
-9. Liệt kê năm dữ liệu không nên ghi trong audit.
-10. Thử log injection bằng chuỗi có newline, kiểm tra structured parser.
-11. Giải thích vì sao hashed learner ID vẫn có thể là dữ liệu cá nhân.
-12. Thiết kế schemaVersion và event contract cho batch export.
-13. Thiết kế audit của named-partner share khác public-link issuance.
-14. Thiết kế event cho deletion request, target execution và verification riêng.
-15. Thiết kế audit cho người xem/export chính audit evidence.
+1. Distinguish audits, application logs, metrics, traces, and security alerts.
+2. Diagram request -> authorization -> mutation -> audit outbox -> sink.
+3. Design an audit schema for `DATA_ACCESS_DENIED`.
+4. Design events for `DATA_EXPORT_APPROVED` and `EXPORT_ARTIFACT_CREATED`.
+5. Separate actor, subject, tenant, and on-behalf-of in a support workflow.
+6. Explain why client-supplied `actorRef` is untrustworthy.
+7. Design an event for relabeling CONFIDENTIAL -> INTERNAL with old/new labels.
+8. Record verified actor, policy, purpose, and outcome without raw PII.
+9. List five data items that should not be written to audits.
+10. Test log injection with newline strings and verify structured parsing.
+11. Explain why a hashed learner ID can still be personal data.
+12. Design `schemaVersion` and an event contract for batch exports.
+13. Design audits separating named-partner shares from public-link issuance.
+14. Design separate events for deletion requests, target execution, and verification.
+15. Design audits for viewing/exporting audit evidence itself.
 
-### 32.2. Integrity, durability và phân tán
+### 32.2. Integrity, durability, and distribution
 
-16. Mô tả hash chain và điều kiện checkpoint độc lập.
-17. Giải thích vì sao hash chain không chứng minh events chưa từng được tạo.
-18. Thiết kế key rotation cho signed checkpoints.
-19. Thiết kế monitoring khi sequence bị thiếu.
-20. Thiết kế transactional outbox cùng DB mutation.
-21. Giải thích at-least-once và idempotency khi broker ack bị mất.
-22. Tạo test producer crash sau DB commit nhưng trước publish.
-23. Thiết kế failure policy khi audit sink không phục vụ RESTRICTED export.
-24. Xây test queue backlog và DLQ chứa malformed events.
-25. So sánh occurredAt với observedAt khi clock lệch.
-26. Thiết kế correlation giữa requestRef, operationRef và eventId.
-27. Giải thích tại sao OpenTelemetry sampling không đủ cho audit-critical events.
-28. Tạo kiểm thử khi DB trigger/JPA listener bị bypass bởi native SQL.
-29. Thiết kế restore rehearsal cho audit DB và integrity checkpoints.
-30. Thiết kế cảnh báo khi nguồn dữ liệu có mutation nhưng audit stream thiếu.
+16. Describe hash chains and requirements for independent checkpoints.
+17. Explain why hash chains do not prove events were never omitted.
+18. Design key rotation for signed checkpoints.
+19. Design monitoring for missing sequences.
+20. Design a transactional outbox alongside DB mutations.
+21. Explain at-least-once delivery and idempotency when broker acks drop.
+22. Create a test where the producer crashes post-DB-commit before publishing.
+23. Design a failure policy when the audit sink cannot serve a RESTRICTED export.
+24. Build a test for queue backlogs and DLQs holding malformed events.
+25. Compare `occurredAt` vs. `observedAt` under clock skew.
+26. Design correlation across `requestRef`, `operationRef`, and `eventId`.
+27. Explain why OpenTelemetry sampling is insufficient for audit-critical events.
+28. Create a test where native SQL bypasses DB triggers/JPA listeners.
+29. Design a restore rehearsal for the audit DB and integrity checkpoints.
+30. Design an alert when the data source mutates while the audit stream is silent.
 
-### 32.3. Governance, điều tra và vận hành
+### 32.3. Governance, investigation, and operations
 
-31. Lập RACI cho producer, audit admin, reviewer, data owner và key custodian.
-32. Thiết kế quyền query audit theo tenant và scope của case.
-33. Thiết kế break-glass có approval/expiry/post-access review.
-34. Đề xuất retention/disposition cho authentication, export và incident evidence.
-35. Phân biệt raw evidence vault với audit metadata index.
-36. Xử lý deletion request khi audit event còn subjectRef.
-37. Thiết kế audit việc thay retention policy hoặc signing key.
-38. Xây timeline điều tra “ai đã xuất bảng điểm C-07?”.
-39. Phân biệt policy ALLOW, export CREATED, provider SUBMITTED, delivery VERIFIED.
-40. Xác định những gì không được kết luận từ một HTTP 200.
-41. Thiết kế dashboard với dropped events, lag, gaps, signature failures.
-42. Phân biệt alert match với confirmed unauthorized access.
-43. Thiết kế process khi một collector bị tắt 10 phút.
-44. Lập kế hoạch xử lý nếu API token bị ghi vào SIEM.
-45. Giải thích vì sao audit access qua support tickets cũng cần retention.
+31. Build a RACI across producers, audit admins, reviewers, data owners, and key custodians.
+32. Design audit query permissions by tenant and case scope.
+33. Design break-glass access with approval/expiry/post-access review.
+34. Propose retention/disposition for authentication, export, and incident evidence.
+35. Separate raw evidence vaults from audit metadata indexes.
+36. Handle a deletion request when audit events still contain `subjectRef`.
+37. Design audits for changing retention policies or signing keys.
+38. Build an investigation timeline for “who exported C-07 grades?”.
+39. Distinguish policy ALLOW, export CREATED, provider SUBMITTED, and delivery VERIFIED.
+40. Identify what cannot be concluded from an HTTP 200.
+41. Design a dashboard showing dropped events, lag, gaps, and signature failures.
+42. Distinguish alert matches from confirmed unauthorized access.
+43. Design a procedure for a 10-minute collector outage.
+44. Plan response if an API token was written into the SIEM.
+45. Explain why audit accesses via support tickets also need retention.
 
-### 32.4. Mini-lab synthetic
+### 32.4. Synthetic mini-lab
 
-1. Tạo hai actors giả `SYNTH-INSTRUCTOR-A` và `SYNTH-INSTRUCTOR-B`.
-2. Tạo synthetic assets PUBLIC catalog và CONFIDENTIAL grades khác tenant.
-3. Phát event cho một read hợp lệ và một read bị deny.
-4. Ghi policy decision và execution outcome thành hai stages rõ ràng.
-5. Kiểm tra JSON schema không chứa email/OTP/access token.
-6. Ghi DB mutation cùng outbox, mô phỏng publisher restart và dedup.
-7. Thay một event đã persist và kiểm tra integrity mismatch với checkpoint.
-8. Bỏ một event ngay từ producer và chứng minh hash chain đơn độc không phát hiện, rồi dùng coverage test.
-9. Thử một user tenant khác truy vấn trail và kỳ vọng DENY.
-10. Mô phỏng sink outage, đánh dấu UNKNOWN coverage và kiểm tra recovery.
-11. Thử retention expiry với một synthetic hold vẫn còn hiệu lực.
-12. Xuất báo cáo điều tra chỉ có safe refs, findings và known limitations.
+1. Create two fake actors `SYNTH-INSTRUCTOR-A` and `SYNTH-INSTRUCTOR-B`.
+2. Create synthetic assets: PUBLIC catalog and cross-tenant CONFIDENTIAL grades.
+3. Emit events for one authorized read and one denied read.
+4. Record policy decision and execution outcome as two clear stages.
+5. Verify the JSON schema omits emails/OTPs/access tokens.
+6. Write a DB mutation with an outbox row; simulate publisher restart and dedup.
+7. Modify a persisted event and verify integrity mismatch against the checkpoint.
+8. Omit an event at the producer and show a hash chain alone misses it, then catch it with a coverage test.
+9. Have a cross-tenant user query the trail and expect DENY.
+10. Simulate a sink outage, mark `UNKNOWN` coverage, and test recovery.
+11. Test retention expiry while a synthetic hold remains active.
+12. Export an investigation report containing only safe refs, findings, and known limitations.
 
-### 32.5. Tiêu chí chấm bài
+### 32.5. Grading criteria
 
-Bài giải tốt phải **rõ semantics request/decision/outcome**, tách actor và subject, xây event schema được tin cậy, không ghi raw PII, có transactional/reliable capture và gap detection, integrity checkpoint có threat model, quyền xem theo case/tenant, retention/hold và kiểm thử positive/negative. Không ghi “audit complete” khi còn producer/collector coverage không xác định.
+A strong solution must **clarify request/decision/outcome semantics**, separate actor and subject, build trusted event schemas, avoid logging raw PII, provide transactional/reliable capture and gap detection, ground integrity checkpoints in a threat model, enforce case/tenant viewing permissions, handle retention/holds, and include positive/negative tests. Never report “audit complete” while producer/collector coverage remains unknown.
 
-## 33. Rollout và vận hành liên tục
+## 33. Rollout and continuous operations
 
-### 33.1. Triển khai theo mức rủi ro
+### 33.1. Risk-based rollout
 
-Một lộ trình thực hành:
+A practical roadmap:
 
-1. **Inventory:** Lập danh sách critical actions và tất cả entrypoints (HTTP, batch, admin console, Kafka, cloud).
-2. **Data contract:** Thiết kế event types, required fields, forbidden fields, schema/version và owner.
-3. **Trust:** Chứng minh actor/tenant/resource/purpose lấy từ trusted contexts.
-4. **Durability:** Tích hợp outbox/durable queue/sink và idempotency ở chặng phù hợp.
-5. **Privacy:** Áp allowlist, redact tại source, kiểm tra SIEM/alerts/exports.
-6. **Integrity:** Bảo vệ write permissions, key/checkpoint, chống sửa/xóa theo threat model.
-7. **Controls:** RBAC/ABAC, tenant isolation, case access, retention và holds.
-8. **Testing:** Negative/positive end-to-end, gap/replay/restore/forgery tests.
-9. **Pilot:** Đo event volume, lag, completeness, false-positive alerts và privacy overhead.
-10. **Operate:** Theo dõi drift, sign-off, runbook, periodic review và incident escalation.
+1. **Inventory:** List critical actions and all entrypoints (HTTP, batch, admin consoles, native SQL, Kafka, cloud).
+2. **Data contract:** Design event types, required fields, forbidden fields, schemas/versions, and owners.
+3. **Trust:** Prove actor/tenant/resource/purpose come from trusted contexts.
+4. **Durability:** Integrate outboxes/durable queues/sinks and idempotency at proper stages.
+5. **Privacy:** Enforce allowlists, redact at source, verify SIEM/alerts/exports.
+6. **Integrity:** Protect write permissions, keys/checkpoints, and tamper resistance per threat model.
+7. **Controls:** Enforce RBAC/ABAC, tenant isolation, case access, retention, and holds.
+8. **Testing:** Run negative/positive end-to-end, gap/replay/restore/forgery tests.
+9. **Pilot:** Measure event volume, lag, completeness, false-positive alerts, and privacy overhead.
+10. **Operate:** Monitor drift, sign-offs, runbooks, periodic reviews, and incident escalations.
 
-Không đánh dấu rollout thành công chỉ vì sink chứa dữ liệu. **Phải chứng minh mỗi critical action phát audit event đúng contract và những trường không được phép không xuất hiện.**
+Never mark a rollout successful merely because the sink holds data. **Prove every critical action emits contract-compliant audits and prohibited fields stay absent.**
 
-### 33.2. Quality gates khi thay đổi code
+### 33.2. Quality gates on code changes
 
-Một pull request thêm `ExportLearnerGrades` nên kiểm tra:
+A pull request adding `ExportLearnerGrades` should check:
 
-- Resource/action classification và business purpose.
-- Policy invocation và event taxonomy.
-- Safe event schema, không raw DTO/logging.
+- Resource/action classification and business purpose.
+- Policy invocation and event taxonomy.
+- Safe event schema, no raw DTO/logging.
 - Denied/success/failure/unknown branches.
-- DB commit và outbox atomicity khi dùng cùng transaction.
-- Producer identities và tenant boundary.
-- Retry/idempotency, audit queue behavior.
-- Test gọi entrypoints khác ngoài controller.
-- Performance/backpressure và protected evidence access.
+- DB commit and outbox atomicity when sharing a transaction.
+- Producer identities and tenant boundaries.
+- Retry/idempotency and audit queue behavior.
+- Tests covering non-controller entrypoints.
+- Performance/backpressure and protected evidence access.
 
-### 33.3. Khi thêm cloud/SaaS provider
+### 33.3. Adding cloud/SaaS providers
 
-Không tự giả định provider logs tương đương application audit. Xác định:
+Never assume provider logs equal application audits. Identify:
 
-- Control-plane events provider hỗ trợ.
-- Actor attribution ở resource actions.
-- Delivery/retention/availability.
-- Scope, IAM và granularity của audit data.
-- Các thao tác không được provider log.
-- Khả năng export tới sink bảo vệ.
-- Những giới hạn khi cần khôi phục/đối soát.
+- Control-plane events supported by the provider.
+- Actor attribution on resource actions.
+- Delivery/retention/availability guarantees.
+- Scope, IAM, and granularity of audit data.
+- Actions the provider does not log.
+- Export capabilities to protected sinks.
+- Limitations during recovery/reconciliation.
 
-### 33.4. Chế độ degraded
+### 33.4. Degraded mode
 
-Nếu sink bị outage:
+If the sink suffers an outage:
 
-- Biết critical actions nào phải deny/defer/queue theo policy.
-- Ghi coverage windows và trách nhiệm owner.
-- Không để in-memory buffer im lặng tràn.
-- Không ghi raw payload ra debug console để “lưu tạm”.
-- Đối soát từ durable source sau phục hồi.
-- Chỉ kết luận verified khi bằng chứng đủ scope.
+- Know which critical actions must deny/defer/queue per policy.
+- Record coverage windows and owner responsibilities.
+- Never let in-memory buffers overflow silently.
+- Never write raw payloads to debug consoles “temporarily”.
+- Reconcile from durable sources upon recovery.
+- Conclude verified only when evidence covers the scope.
 
-### 33.5. Chu kỳ review
+### 33.5. Review triggers
 
-| Trigger | Cần xem lại |
+| Trigger | What to re-examine |
 | --- | --- |
-| Thêm field/entity nhạy cảm | Event schema và privacy allowlist |
-| Thay classification/purpose | Data category audit/retention |
-| Thay identity provider | Actor/delegation provenance |
-| Nâng cấp Spring Security/SDK | Authentication listener/AOP coverage |
-| Thay broker/SIEM | Delivery/ack semantics và data retention |
-| Thay storage/key management | Integrity, restore, key availability |
-| Thay export/partner integration | Recipient/delivery evidence coverage |
+| Sensitive field/entity added | Event schema and privacy allowlist |
+| Classification/purpose changed | Data category audits/retention |
+| Identity provider changed | Actor/delegation provenance |
+| Spring Security/SDK upgraded | Authentication listener/AOP coverage |
+| Broker/SIEM changed | Delivery/ack semantics and data retention |
+| Storage/key management changed | Integrity, restores, key availability |
+| Export/partner integration changed | Recipient/delivery evidence coverage |
 | Incident/postmortem | Missing events, false attribution, PII exposure |
 
-Một thành phần audit không phải “cài một lần rồi không cần bảo trì”; data flows thay đổi liên tục và chính audit có thể trở thành nguồn rủi ro nếu không được quản trị.
+An audit component is never “set once and forget”; data flows evolve continuously, and the audit itself can become a risk source if ungoverned.
 
-## 34. Checklist triển khai Audit trail
+## 34. Audit trail implementation checklist
 
-### A. Purpose, coverage và event contracts
+### A. Purpose, coverage, and event contracts
 
-- [ ] Đã xác định critical actions theo data classification, purpose và risk.
-- [ ] Có event taxonomy và owner cho authn, authz, classification, masking, sharing, export, deletion, audit access.
-- [ ] Đã kiểm kê HTTP, scheduled jobs, admin operations, native SQL, storage/cloud APIs và external connectors.
-- [ ] Event contract định nghĩa request, decision, execution, delivery và verification rõ.
-- [ ] Có các trường actor, resource, tenant, action, time, policy/decision/outcome ở nơi cần.
-- [ ] Có schemaVersion và semantic compatibility strategy.
-- [ ] Có expected coverage và đối soát missing/late events.
-- [ ] Không coi trace sampling hoặc HTTP access logs là toàn bộ audit-critical trail.
-- [ ] Có phân biệt coverage UNKNOWN với zero events.
+- [ ] Identified critical actions by data classification, purpose, and risk.
+- [ ] Event taxonomy and owners defined for authn, authz, classification, masking, sharing, export, deletion, and audit access.
+- [ ] Inventoried HTTP, scheduled jobs, admin operations, native SQL, storage/cloud APIs, and external connectors.
+- [ ] Event contracts clearly define request, decision, execution, delivery, and verification.
+- [ ] Actor, resource, tenant, action, time, and policy/decision/outcome fields included where needed.
+- [ ] `schemaVersion` and semantic compatibility strategy defined.
+- [ ] Expected coverage and missing/late-event reconciliation in place.
+- [ ] Trace sampling or HTTP access logs not treated as a complete audit-critical trail.
+- [ ] `UNKNOWN` coverage distinguished from zero events.
 
-### B. Identity, authorization và scope
+### B. Identity, authorization, and scope
 
-- [ ] Actor identity lấy từ verified authn/workload context, không tin header/body tùy ý.
-- [ ] Phân biệt actor, subject, delegated on-behalf-of và service account.
-- [ ] Tenant/resourceRef/classification lấy từ nguồn trusted.
-- [ ] Có policy decision theo actor/action/resource/purpose.
-- [ ] Có kiểm tra BOLA/IDOR, other-tenant access và failed authorization.
-- [ ] Có audit cho classification downgrade, public share, DLP override, privileged role grant.
-- [ ] Có actual outcome/verification, không kết luận từ ALLOW alone.
+- [ ] Actor identity comes from verified authn/workload context, never trusting arbitrary headers/bodies.
+- [ ] Actor, subject, delegated on-behalf-of, and service accounts separated.
+- [ ] Tenant/`resourceRef`/classification taken from trusted sources.
+- [ ] Policy decisions evaluated per actor/action/resource/purpose.
+- [ ] Tested for BOLA/IDOR, cross-tenant access, and failed authorizations.
+- [ ] Audits cover classification downgrades, public shares, DLP overrides, and privileged role grants.
+- [ ] Actual outcomes/verification recorded; never inferred from ALLOW alone.
 
-### C. Data minimization và privacy
+### C. Data minimization and privacy
 
-- [ ] Event fields theo allowlist, không serialize raw request/response/DTO/entity.
-- [ ] Không log passwords, OTPs, tokens, private keys hoặc signed URLs.
-- [ ] Không lưu raw student grades, chứng từ, free-text notes và email nếu không cần.
-- [ ] Error logging dùng reason codes, không dump SQL bind values.
-- [ ] Audit refs, IP/time/tenant IDs được phân loại và có retention phù hợp.
-- [ ] Không đưa PII vào OpenTelemetry baggage, spans hoặc high-cardinality metric tags.
-- [ ] Evidence raw có kho quyền riêng và justification, không trộn vào SIEM.
-- [ ] Alerts/tickets/exports không copy matched secrets hoặc raw payload.
-- [ ] Có negative tests cho redaction, nested JSON, files và exception paths.
+- [ ] Event fields allowlisted; raw requests/responses/DTOs/entities never serialized.
+- [ ] Passwords, OTPs, tokens, private keys, or signed URLs never logged.
+- [ ] Raw learner grades, documents, free-text notes, and emails excluded when unneeded.
+- [ ] Error logging uses reason codes, never dumping SQL bind values.
+- [ ] Audit refs, IPs/times/tenant IDs classified with proper retention.
+- [ ] PII excluded from OpenTelemetry baggage, spans, or high-cardinality metric tags.
+- [ ] Raw evidence kept in a separately permissioned vault with justification, not mixed into SIEM.
+- [ ] Alerts/tickets/exports never copy matched secrets or raw payloads.
+- [ ] Negative tests cover redaction, nested JSON, files, and exception paths.
 
-### D. Delivery, completeness và integrity
+### D. Delivery, completeness, and integrity
 
-- [ ] Có durable audit strategy cho mọi critical action (outbox/queue hoặc tương đương).
-- [ ] Đã kiểm tra DB commit vs event persistence và retry/rollback.
-- [ ] Có eventId, operationRef, deduplication/idempotency.
-- [ ] Đã quy định producer/collector/sink acknowledgment boundaries.
-- [ ] Có backpressure, queue lag, DLQ/quarantine và schema errors monitoring.
-- [ ] Có fail/defer/buffer policy khi sink unavailable theo risk tier.
-- [ ] Có kiểm chứng độc lập để phát hiện missing events trước khi hash.
-- [ ] Có append-only permissions, privileged access monitoring và SoD.
-- [ ] Có tamper evidence/checkpoints/key management theo threat model.
-- [ ] Đã kiểm thử canonicalization, event modification, deletion, replay và key rotation.
-- [ ] Có time sync, occurredAt/observedAt, stream ordering và correlation.
-- [ ] Không tự tuyên bố hash chain bảo đảm completeness/non-repudiation tuyệt đối.
+- [ ] Durable audit strategy exists for every critical action (outbox/queue or equivalent).
+- [ ] Checked DB commit vs. event persistence, retries, and rollbacks.
+- [ ] `eventId`, `operationRef`, and deduplication/idempotency implemented.
+- [ ] Producer/collector/sink acknowledgment boundaries defined.
+- [ ] Backpressure, queue lag, DLQs/quarantine, and schema errors monitored.
+- [ ] Fail/defer/buffer policies defined by risk tier when sinks are unavailable.
+- [ ] Independent checks detect missing events prior to hashing.
+- [ ] Append-only permissions, privileged-access monitoring, and SoD enforced.
+- [ ] Tamper evidence/checkpoints/key management aligned with threat model.
+- [ ] Tested canonicalization, event modification, deletion, replay, and key rotation.
+- [ ] Time sync, `occurredAt`/`observedAt`, stream ordering, and correlation implemented.
+- [ ] Hash chains never claimed to guarantee absolute completeness/non-repudiation.
 
-### E. Storage, access, retention và evidence
+### E. Storage, access, retention, and evidence
 
-- [ ] Producer không có quyền sửa/xóa audit history.
-- [ ] Audit readers có quyền theo role/case/tenant và break-glass có time limit.
-- [ ] Truy cập/export audit evidence cũng có meta-audit phù hợp.
-- [ ] Audit store, archive, SIEM và backups có IAM/encryption/retention.
-- [ ] Có policy xử lý deletion requests/holds trên audit metadata.
-- [ ] Có kiểm tra bản sao trong alerts, tickets, dashboards, exports, backups.
-- [ ] Có procedure expire partitions/segments mà không phá hold hoặc integrity chain.
-- [ ] Có restore rehearsal/checkpoint reconciliation.
-- [ ] Incident evidence có chain-of-custody và scope, không nhân bản raw không cần.
-- [ ] Không dùng audit cho marketing/profiling ngoài approved purpose.
+- [ ] Producers lack permissions to modify/delete audit history.
+- [ ] Audit readers scoped by role/case/tenant; break-glass access time-limited.
+- [ ] Viewing/exporting audit evidence appropriately meta-audited.
+- [ ] Audit stores, archives, SIEMs, and backups enforce IAM/encryption/retention.
+- [ ] Policies cover deletion requests/holds on audit metadata.
+- [ ] Copies checked across alerts, tickets, dashboards, exports, and backups.
+- [ ] Procedures expire partitions/segments without breaking holds or integrity chains.
+- [ ] Restore rehearsals/checkpoint reconciliation practiced.
+- [ ] Incident evidence maintains chain of custody and scope without unnecessary raw copies.
+- [ ] Audits never repurposed for marketing/profiling outside approved purpose.
 
-### F. Kiểm thử và vận hành
+### F. Testing and operations
 
-- [ ] Có unit tests event schema, unsafe field rejection và normalized errors.
-- [ ] Có integration tests transaction/outbox/broker/sink.
-- [ ] Có end-to-end tests cho các privileged action ở cả allow/deny/fail branches.
-- [ ] Có test spoof actor/tenant, permission escalation và audit query isolation.
-- [ ] Có test queue outage, event duplicate, late arrival và missing event.
-- [ ] Có test tamper/independent checkpoint/restore integrity.
-- [ ] Có test AOP/JPA/native SQL/batch paths không bỏ audit.
-- [ ] Có synthetic canary và metrics coverage/lag/drop/gap.
-- [ ] Có incident runbook cho audit gap, PII leak, signing key compromise.
-- [ ] Có owner, escalation và lịch review sau thay provider/data flow/policy.
-- [ ] Kết luận điều tra nêu rõ **bằng chứng hiện có, khoảng thiếu và những gì chưa thể xác nhận**.
+- [ ] Unit tests cover event schemas, unsafe-field rejection, and normalized errors.
+- [ ] Integration tests cover transactions/outboxes/brokers/sinks.
+- [ ] End-to-end tests cover privileged actions across allow/deny/fail branches.
+- [ ] Tested actor/tenant spoofing, privilege escalation, and audit query isolation.
+- [ ] Tested queue outages, duplicate events, late arrivals, and missing events.
+- [ ] Tested tampering/independent checkpoints/restore integrity.
+- [ ] Tested AOP/JPA/native SQL/batch paths so audits are never skipped.
+- [ ] Synthetic canaries and coverage/lag/drop/gap metrics active.
+- [ ] Incident runbooks exist for audit gaps, PII leaks, and signing key compromises.
+- [ ] Owners, escalations, and review schedules defined for provider/data-flow/policy changes.
+- [ ] Investigation conclusions state **available evidence, gaps, and what cannot yet be confirmed**.
 
-## 35. Ghi nhớ
+## 35. Takeaways
 
-**Audit trail không phải “log càng nhiều càng tốt”, mà là hệ thống bằng chứng giúp xác minh ai đã yêu cầu, được phép hay bị từ chối, đã thực thi và quan sát được điều gì trên loại dữ liệu nào, ở phạm vi nào.** Audit phải có trusted identity/resource/purpose context, event schemas tối thiểu, durability, integrity protection, least privilege và retention — đồng thời không biến quyền truy vết thành lý do giữ raw personal data hay secrets vô hạn.
+**An audit trail is not “log as much as possible,” but an evidence system verifying who requested, was allowed or denied, executed, and observed what on which data category and scope.** Audits require trusted identity/resource/purpose contexts, minimal event schemas, durability, integrity protection, least privilege, and retention—without turning traceability into an excuse to store raw personal data or secrets indefinitely.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, một chuỗi thiết kế đáng nhớ là: **kiểm kê dữ liệu và hành động nhạy cảm → xác định audit purpose và event taxonomy → kiểm tra actor/tenant/resource từ nguồn tin cậy → tách decision, execution và verification → chỉ ghi safe metadata theo schema version → bảo đảm durable delivery và phát hiện missing events → bảo vệ bằng append-only/SoD/checkpoints và independent checks → phân quyền xem và quản trị retention/holds → điều tra có chứng cứ, nêu rõ gaps và giới hạn → kiểm thử lại khi data flows thay đổi**.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, a memorable design sequence is: **inventory sensitive data and actions -> define audit purpose and event taxonomy -> verify actor/tenant/resource from trusted sources -> separate decision, execution, and verification -> record only safe metadata per schema version -> ensure durable delivery and detect missing events -> protect with append-only/SoD/checkpoints and independent checks -> enforce viewing permissions and manage retention/holds -> investigate with evidence while disclosing gaps and limits -> re-test when data flows change**.
 
-Thành công không đo bằng số gigabyte logs hoặc số alert càng cao, mà bằng **khả năng trả lời đúng câu hỏi quan trọng, không bỏ sót các hành động bắt buộc trong phạm vi được bảo đảm, phát hiện sự sửa/mất bằng chứng và giảm tối đa việc audit tạo thêm dữ liệu nhạy cảm không cần thiết**.
+Success is not measured in gigabytes of logs or higher alert counts, but in **the ability to answer critical questions accurately, capture mandatory actions within verified scope, detect altered or missing evidence, and minimize unnecessary sensitive data created by the audit itself**.
 
-**Tài liệu tham khảo định hướng:** OWASP Logging Cheat Sheet, Authorization Cheat Sheet và các nguyên tắc Data Protection; NIST SP 800-53 (audit and accountability, access controls, system integrity), NIST Privacy Framework; tài liệu OpenTelemetry về logs/traces/context propagation; tài liệu PostgreSQL về transaction/MVCC/role permissions, Spring Security/Spring Boot/Spring Data Auditing và các hệ thống broker/SIEM/object storage đang triển khai. Các ví dụ JSON, YAML, SQL, Java, Mermaid, synthetic IDs và giả định policy trong bài **chỉ phục vụ học tập**, chưa phải cấu hình production hay bằng chứng tuân thủ. Cần kiểm tra phiên bản sản phẩm, semantics ack/retention, luật/hợp đồng, threat model và quyền thực tế trước khi triển khai.
+**Guided references:** OWASP Logging Cheat Sheet, Authorization Cheat Sheet, and Data Protection principles; NIST SP 800-53 (audit and accountability, access controls, system integrity) and NIST Privacy Framework; OpenTelemetry documentation on logs/traces/context propagation; PostgreSQL documentation on transactions/MVCC/role permissions, Spring Security/Spring Boot/Spring Data Auditing, and deployed broker/SIEM/object storage systems. JSON, YAML, SQL, Java, Mermaid examples, synthetic IDs, and policy assumptions in this lesson **are solely for learning**, not production configurations or compliance proof. Verify product versions, ack/retention semantics, laws/contracts, threat models, and real permissions before deployment.

@@ -1,101 +1,101 @@
 # Key version rollout
 
-**Key version rollout** là quá trình đưa một phiên bản khóa mới vào hệ thống, chuyển các ứng dụng và workload sang sử dụng phiên bản đó theo từng giai đoạn, đồng thời duy trì khả năng xử lý dữ liệu đã được bảo vệ bằng các phiên bản trước. Quy trình này thường diễn ra khi xoay vòng khóa, thay đổi thuật toán, khắc phục sự cố lộ khóa hoặc đáp ứng chính sách bảo mật.
+**Key version rollout** is the process of introducing a new key version into a system, migrating applications and workloads to use that version in phases, while maintaining the ability to process data protected by previous versions. This process typically occurs during key rotation, algorithm migration, key compromise remediation, or to satisfy security policies.
 
-Một lần tạo key version mới chưa có nghĩa mọi dữ liệu đã được chuyển sang khóa mới. Ciphertext cũ vẫn phụ thuộc vào khóa đã mã hóa nó. Ứng dụng phải biết phiên bản nào cần dùng cho thao tác mã hóa mới và phiên bản nào cần dùng để giải mã dữ liệu hiện có.
+Creating a new key version does not mean all data has been switched to the new key. Old ciphertexts still depend on the key that encrypted them. Applications must know which version to use for new encryption operations and which version to use to decrypt existing data.
 
-Một chiến lược rollout phổ biến là **single-write, multi-read**: sau khi chuyển đổi, hệ thống chỉ mã hóa dữ liệu mới bằng phiên bản khóa đang hoạt động, nhưng vẫn có thể đọc dữ liệu được mã hóa bằng các phiên bản cũ còn được phép sử dụng. Sau đó, tổ chức có thể re-encrypt dữ liệu cũ theo kế hoạch trước khi vô hiệu hóa hoặc hủy khóa cũ.
+A common rollout strategy is **single-write, multi-read**: after cutover, the system encrypts new data only with the active key version, while remaining able to read data encrypted with older versions still permitted for use. Afterward, the organization can re-encrypt older data as planned before disabling or destroying the old key.
 
-Rollout an toàn cần phối hợp key management, ứng dụng, metadata dữ liệu, KMS/HSM, cache, bản sao lưu, monitoring và quy trình rollback. Nếu chỉ thay alias hoặc cấu hình ở một nơi, các consumer còn lại có thể tiếp tục dùng phiên bản cũ hoặc mất khả năng giải mã dữ liệu.
+A safe rollout requires coordinating key management, applications, data metadata, KMS/HSM, caches, backups, monitoring, and rollback procedures. Changing an alias or configuration in only one place can leave remaining consumers using the old version or losing the ability to decrypt data.
 
-## 1. Key version là gì?
+## 1. What is a key version?
 
-Key version là một phiên bản cụ thể của vật liệu khóa hoặc một khóa được quản lý trong một vòng đời có version. Mỗi version có định danh riêng và các metadata như thuật toán, trạng thái, thời điểm tạo, mục đích sử dụng và chính sách truy cập.
+A key version is a specific version of key material or a key managed within a versioned lifecycle. Each version has its own identifier and metadata such as algorithm, state, creation timestamp, intended purpose, and access policy.
 
-Ví dụ, một khóa mã hóa dữ liệu có thể có các phiên bản:
+For example, a data encryption key may have these versions:
 
-| Key version | Trạng thái | Vai trò |
+| Key version | State | Role |
 |---|---|---|
-| v1 | Decrypt-only | Giải mã dữ liệu đã mã hóa trước đây |
-| v2 | Active | Mã hóa dữ liệu mới và giải mã dữ liệu v2 |
-| v3 | Pending rollout | Đã tạo, đang kiểm thử trước khi đưa vào sử dụng |
+| v1 | Decrypt-only | Decrypts previously encrypted data |
+| v2 | Active | Encrypts new data and decrypts v2 data |
+| v3 | Pending rollout | Created and undergoing testing before production use |
 
-Tên trạng thái và khả năng quản lý version phụ thuộc KMS/HSM hoặc nền tảng. Một số dịch vụ có key object và các version bên dưới; một số hệ thống biểu diễn mỗi version như một key resource riêng; một số dùng alias hoặc primary version để chọn khóa hiện hành.
+State names and version management capabilities depend on the KMS/HSM or platform. Some services have a key object with versions underneath; some represent each version as a separate key resource; some use aliases or a primary version to select the active key.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Key identity:** định danh ổn định của đối tượng khóa hoặc logical key.
-- **Key version ID:** định danh của một phiên bản cụ thể.
-- **Alias:** tên tham chiếu có thể trỏ tới key hoặc version hiện hành.
-- **Key material:** vật liệu mật mã thực tế của phiên bản.
-- **Key metadata:** thuật toán, trạng thái, usage, thời điểm tạo và các thuộc tính quản lý.
+- **Key identity:** the stable identifier of the key object or logical key.
+- **Key version ID:** the identifier of a specific version.
+- **Alias:** a reference name that can point to a key or current version.
+- **Key material:** the actual cryptographic material of the version.
+- **Key metadata:** algorithm, state, usage, creation time, and management attributes.
 
-Alias giúp ứng dụng không phải thay đổi cấu hình mỗi khi có version mới, nhưng dữ liệu đã mã hóa vẫn cần lưu đủ thông tin để xác định đúng version khi giải mã. Không nên dựa vào alias hiện tại để giải mã ciphertext cũ vì alias có thể đã được chuyển sang version khác.
+Aliases prevent applications from changing configuration on every new version, yet encrypted data must still store enough information to identify the exact version upon decryption. Never rely on the current alias to decrypt old ciphertexts because the alias may have moved to another version.
 
-## 2. Vì sao cần rollout theo giai đoạn?
+## 2. Why roll out in phases?
 
-Key version rollout thường liên quan đến nhiều consumer và dữ liệu được tạo ở các thời điểm khác nhau. Chuyển đổi tức thời có thể làm gián đoạn dịch vụ hoặc khiến dữ liệu cũ không thể đọc.
+Key version rollouts often involve multiple consumers and data created at different times. An instant switchover can disrupt services or render legacy data unreadable.
 
-Các nguyên nhân phổ biến cần rollout:
+Common reasons for a rollout:
 
-- **Scheduled rotation:** thay khóa theo chu kỳ để giới hạn thời gian sử dụng một phiên bản.
-- **Key compromise:** thay phiên bản bị nghi ngờ hoặc xác nhận đã lộ.
-- **Algorithm migration:** chuyển từ thuật toán hoặc tham số cũ sang cấu hình mới.
-- **Policy change:** đáp ứng yêu cầu về độ dài khóa, thuật toán, vùng lưu trữ hoặc HSM.
-- **Operational recovery:** thay khóa sau khi khôi phục hệ thống hoặc thay đổi ranh giới tin cậy.
+- **Scheduled rotation:** periodically replacing keys to limit how long a version is used.
+- **Key compromise:** replacing a version suspected or confirmed to be exposed.
+- **Algorithm migration:** transitioning from legacy algorithms or parameters to new configurations.
+- **Policy change:** meeting requirements for key length, algorithm, storage region, or HSM.
+- **Operational recovery:** replacing keys after system recovery or trust boundary changes.
 
-Rollout theo giai đoạn giúp kiểm tra tính tương thích, giới hạn phạm vi lỗi và quan sát hành vi của từng consumer. Tuy nhiên, nếu khóa cũ bị xâm phạm, thời gian chuyển tiếp phải được rút ngắn theo kế hoạch ứng phó sự cố. Không giữ khóa bị lộ chỉ vì quy trình rollout thông thường cần thời gian dài; cần đánh giá riêng việc chấp nhận rủi ro, re-encrypt dữ liệu và thu hồi.
+Phased rollout enables compatibility testing, limits failure blast radius, and lets you observe each consumer's behavior. However, if the old key is compromised, the transition period must be shortened per the incident response plan. Do not keep an exposed key solely because standard rollout takes longer; separately evaluate risk acceptance, data re-encryption, and revocation.
 
 ## 3. Single-write, multi-read
 
-Mô hình single-write, multi-read tách biệt hai quyết định:
+The single-write, multi-read model separates two decisions:
 
-- **Write version:** phiên bản được dùng để mã hóa hoặc bảo vệ dữ liệu mới.
-- **Read versions:** các phiên bản còn được phép dùng để giải mã hoặc xử lý dữ liệu cũ.
+- **Write version:** the version used to encrypt or protect new data.
+- **Read versions:** the versions still permitted for decrypting or processing older data.
 
-Ví dụ, khi v2 được kích hoạt:
+For example, when v2 is activated:
 
-- Tất cả thao tác mã hóa mới chọn v2.
-- Dữ liệu cũ có key version v1 tiếp tục được giải mã bằng v1.
-- Dữ liệu tạo sau thời điểm rollout mang key version v2.
-- Khi dữ liệu v1 được đọc và ghi lại, hệ thống có thể mã hóa lại bằng v2.
+- All new encryption operations select v2.
+- Legacy data tagged with key version v1 continues to be decrypted with v1.
+- Data created after rollout carries key version v2.
+- When v1 data is read and rewritten, the system can re-encrypt it with v2.
 
-Mô hình này tránh việc phải chuyển toàn bộ dữ liệu trong cùng một thời điểm. Nó cũng giúp triển khai ứng dụng theo từng nhóm: phiên bản ứng dụng mới hiểu cả v1 và v2, trong khi phiên bản cũ có thể được giữ lại trong thời gian kiểm soát trước khi bị loại bỏ.
+This model avoids migrating all data at once. It also allows deploying applications in groups: the new application version understands both v1 and v2, while older instances can remain in a controlled window before removal.
 
-Không nên để ứng dụng thử lần lượt mọi khóa cho đến khi giải mã thành công. Cách đó làm tăng chi phí, tạo hành vi khó kiểm toán và có thể che giấu lỗi metadata. Ciphertext cần mang key version ID hoặc một định danh có thể phân giải chính xác.
+Do not let applications try every key sequentially until decryption succeeds. That increases cost, produces hard-to-audit behavior, and can mask metadata errors. Ciphertext must carry a key version ID or an identifier that resolves deterministically.
 
-## 4. Metadata cần gắn với ciphertext
+## 4. Metadata to attach to ciphertext
 
-Mỗi bản ghi được mã hóa nên mang metadata đủ để giải mã trong tương lai. Tùy định dạng, metadata có thể gồm:
+Every encrypted record must carry enough metadata for future decryption. Depending on the format, metadata may include:
 
-- Format version của bản ghi.
-- Key ID hoặc key version ID.
-- Thuật toán và profile tham số nếu giao thức cho phép nhiều lựa chọn.
-- Nonce hoặc IV.
-- Ciphertext và authentication tag.
-- Encrypted data key nếu sử dụng envelope encryption.
-- Context hoặc metadata cần thiết để tái tạo AAD.
+- Record format version.
+- Key ID or key version ID.
+- Algorithm and parameter profile if the protocol allows multiple choices.
+- Nonce or IV.
+- Ciphertext and authentication tag.
+- Encrypted data key if using envelope encryption.
+- Context or metadata required to reconstruct AAD.
 
-Key version ID cần được lưu cùng dữ liệu đã mã hóa. Nếu chỉ lưu alias, sau khi alias chuyển sang version mới, ứng dụng có thể không biết ciphertext cũ cần khóa nào.
+The key version ID must be stored alongside encrypted data. If only an alias is stored, once the alias moves to a new version, the application may not know which key old ciphertexts require.
 
-Với AEAD như AES-GCM, metadata ảnh hưởng đến việc giải mã cần được xác thực. Có thể đưa format version, key ID, tenant ID hoặc record ID vào Additional Authenticated Data (AAD) theo một encoding chuẩn hóa. Nếu metadata bị thay đổi, xác thực tag phải thất bại thay vì giải mã dữ liệu trong ngữ cảnh sai.
+With AEAD such as AES-GCM, metadata affecting decryption must be authenticated. Format version, key ID, tenant ID, or record ID can be placed in Additional Authenticated Data (AAD) using a canonical encoding. If metadata is tampered with, tag verification must fail instead of decrypting data in the wrong context.
 
-Không lưu key material bí mật trong metadata. Key ID, version và nonce thường có thể công khai; encrypted data key có thể được lưu cùng ciphertext trong envelope encryption. Quyền đọc metadata và ciphertext vẫn phải tuân theo chính sách dữ liệu của hệ thống.
+Do not store secret key material in metadata. Key ID, version, and nonce can typically be public; an encrypted data key can be stored alongside ciphertext in envelope encryption. Read permissions for metadata and ciphertext must still obey the system's data policies.
 
 ## 5. Rollout state machine
 
-Một phiên bản khóa có thể đi qua các trạng thái quản lý như sau:
+A key version can move through the following management states:
 
-1. **Created:** version mới đã được tạo nhưng chưa dùng cho dữ liệu sản xuất.
-2. **Validated:** thuật toán, policy, quyền, backup/recovery và khả năng tương thích đã được kiểm tra.
-3. **Canary:** một nhóm nhỏ workload hoặc một tỷ lệ traffic dùng version mới.
-4. **Active for write:** version mới trở thành lựa chọn mã hóa mặc định.
-5. **Read-compatible:** các phiên bản cũ còn được phép giải mã trong giai đoạn chuyển tiếp.
-6. **Decrypt-only:** version cũ không còn được dùng để mã hóa mới nhưng vẫn được giữ để đọc dữ liệu cũ.
-7. **Retired:** version không còn được dùng trong hoạt động thường ngày; việc giải mã có thể bị giới hạn theo quy trình riêng.
-8. **Destroyed:** vật liệu khóa được hủy theo chính sách sau khi đã xử lý mọi dependency và yêu cầu lưu giữ.
+1. **Created:** new version created but not yet used for production data.
+2. **Validated:** algorithm, policy, permissions, backup/recovery, and compatibility verified.
+3. **Canary:** a small group of workloads or percentage of traffic uses the new version.
+4. **Active for write:** new version becomes the default encryption choice.
+5. **Read-compatible:** old versions remain permitted for decryption during the transition window.
+6. **Decrypt-only:** old version is no longer used for new encryption but retained to read old data.
+7. **Retired:** version is no longer used in routine operations; decryption may be restricted to a dedicated workflow.
+8. **Destroyed:** key material is destroyed per policy after handling all dependencies and retention requirements.
 
-Tên và số lượng trạng thái thực tế tùy hệ thống. Không phải mọi KMS đều có trạng thái canary hoặc decrypt-only ở cấp key version; có thể cần triển khai trạng thái ở control plane của ứng dụng.
+Actual state names and counts vary by system. Not every KMS provides canary or decrypt-only states at the key-version level; you may need to implement states in the application's control plane.
 
 ~~~text
 Created -> Validated -> Canary -> Active for write
@@ -113,155 +113,155 @@ Created -> Validated -> Canary -> Active for write
                              Destroyed
 ~~~
 
-Không được chuyển version cũ sang trạng thái không thể giải mã chỉ vì rollout mới đã thành công ở một vài instance. Phải xác minh toàn bộ dữ liệu, backup, replica, consumer offline và yêu cầu lưu trữ trước khi loại bỏ khả năng giải mã.
+Never transition an old version to an undecryptable state simply because the new rollout succeeded on a few instances. Verify all data, backups, replicas, offline consumers, and retention requirements before removing decryption capability.
 
-## 6. Chuẩn bị trước rollout
+## 6. Preparation before rollout
 
-Trước khi tạo và kích hoạt version mới, cần lập danh mục những thành phần phụ thuộc vào khóa:
+Before creating and activating a new version, catalog all components depending on the key:
 
-- Ứng dụng và workload đang mã hóa hoặc giải mã.
-- Dịch vụ dùng alias, key ID hoặc version cụ thể.
-- Cơ sở dữ liệu, object storage, message queue và file archive chứa ciphertext.
-- Envelope encryption metadata và encrypted data key.
-- Backup, snapshot, bản sao ở region khác và dữ liệu lưu trữ dài hạn.
-- Batch job, worker ít chạy, consumer offline và hệ thống khôi phục thảm họa.
-- Chứng chỉ, chữ ký hoặc token có quan hệ với cặp khóa bất đối xứng nếu phạm vi rollout liên quan.
+- Applications and workloads performing encryption or decryption.
+- Services using aliases, key IDs, or specific versions.
+- Databases, object storage, message queues, and file archives holding ciphertexts.
+- Envelope encryption metadata and encrypted data keys.
+- Backups, snapshots, cross-region replicas, and long-term archival data.
+- Batch jobs, infrequently run workers, offline consumers, and disaster recovery systems.
+- Certificates, signatures, or tokens tied to asymmetric key pairs if within rollout scope.
 
-Ghi lại version hiện tại, policy, key usage, số lượng dữ liệu phụ thuộc và baseline của thao tác mã hóa/giải mã. Xác định rõ chủ sở hữu, người phê duyệt, thời gian triển khai, tiêu chí thành công và điều kiện dừng.
+Record the current version, policy, key usage, volume of dependent data, and baseline of encryption/decryption operations. Clearly identify owners, approvers, deployment schedule, success criteria, and stop conditions.
 
-Cần kiểm tra version mới có tương thích với mọi provider và runtime cần dùng hay không. Nếu KMS/HSM có quota, giới hạn request hoặc độ trễ khác nhau giữa các region, phải đánh giá trước khi đưa traffic lớn vào.
+Verify whether the new version is compatible with all required providers and runtimes. If the KMS/HSM has different quotas, request limits, or latency across regions, assess them before routing heavy traffic.
 
-## 7. Các giai đoạn rollout
+## 7. Rollout phases
 
-Một quy trình rollout có kiểm soát có thể chia thành các giai đoạn:
+A controlled rollout workflow can be split into phases:
 
-| Giai đoạn | Hoạt động | Tiêu chí đi tiếp |
+| Phase | Activities | Gate to proceed |
 |---|---|---|
-| Prepare | Tạo version mới, policy, backup và metadata | Version tồn tại, policy đúng |
-| Validate | Kiểm tra encrypt/decrypt, provider, quyền và tương thích | Kiểm thử thành công, audit đầy đủ |
-| Deploy reader | Triển khai ứng dụng hiểu version mới nhưng vẫn đọc version cũ | Các consumer đã hỗ trợ format/version |
-| Canary writer | Chuyển một nhóm nhỏ thao tác ghi sang version mới | Error rate và latency trong ngưỡng |
-| Expand | Tăng dần workload hoặc traffic dùng version mới | Không có lỗi nghiêm trọng, consumer ổn định |
-| Promote | Chuyển version mới thành write version mặc định | Tất cả writer đã cập nhật |
-| Migrate | Re-encrypt dữ liệu cũ nếu chính sách yêu cầu | Dependency cũ đã giảm hoặc bằng 0 |
-| Retire old | Chặn encrypt mới bằng version cũ, giữ decrypt theo policy | Không còn writer và dữ liệu phụ thuộc đã được xử lý |
-| Destroy | Hủy vật liệu khóa theo quy trình được phê duyệt | Recovery, retention và audit đã xác nhận |
+| Prepare | Create new version, policy, backup, and metadata | Version exists, policy is accurate |
+| Validate | Test encrypt/decrypt, provider, permissions, and compatibility | Tests pass, audits complete |
+| Deploy reader | Deploy application understanding the new version while still reading the old version | Consumers support format/version |
+| Canary writer | Route a small set of writes to the new version | Error rate and latency within bounds |
+| Expand | Gradually increase workloads or traffic using the new version | No severe errors, consumers stable |
+| Promote | Set the new version as the default write version | All writers updated |
+| Migrate | Re-encrypt old data if required by policy | Old dependencies reduced or zero |
+| Retire old | Block new encryption with old version; retain decrypt per policy | No remaining writers and dependent data handled |
+| Destroy | Destroy key material following an approved workflow | Recovery, retention, and audits confirmed |
 
-Không nhất thiết phải re-encrypt toàn bộ dữ liệu ngay sau khi promote. Với một số hệ thống, dữ liệu cũ có thể tiếp tục được giải mã bằng version cũ cho đến khi hết retention hoặc được đọc và ghi lại. Quyết định này phụ thuộc vào chính sách bảo mật, tình trạng khóa và chi phí vận hành.
+It is not always necessary to re-encrypt all data immediately after promotion. In some systems, old data can continue to be decrypted using the old version until retention expires or it is read and rewritten. This decision depends on security policy, key condition, and operational cost.
 
-## 8. Canary và progressive rollout
+## 8. Canary and progressive rollout
 
-Canary rollout đưa version mới vào một phạm vi nhỏ trước khi áp dụng toàn hệ thống. Có thể chọn theo:
+Canary rollout introduces the new version to a small scope before system-wide adoption. Selection can be by:
 
-- Một nhóm workload hoặc service instance.
-- Một tenant hoặc phân vùng dữ liệu.
-- Một region hoặc availability zone.
-- Một tỷ lệ request được kiểm soát.
-- Một nhóm dữ liệu thử nghiệm có thể xác minh độc lập.
+- A subset of workloads or service instances.
+- A single tenant or data partition.
+- One region or availability zone.
+- A controlled percentage of requests.
+- A test dataset that can be independently verified.
 
-Theo dõi ít nhất:
+Monitor at least:
 
-- Tỷ lệ encrypt thành công bằng version mới.
-- Tỷ lệ decrypt theo từng version.
-- Lỗi policy, provider, invalid parameter và authentication tag.
-- Latency và số request KMS/HSM.
-- Số lượng consumer vẫn ghi bằng version cũ.
-- Số bản ghi không có key version ID hoặc metadata không hợp lệ.
+- Encryption success rate with the new version.
+- Decryption rate per version.
+- Policy, provider, invalid-parameter, and authentication tag errors.
+- Latency and KMS/HSM request volume.
+- Count of consumers still writing with the old version.
+- Count of records missing a key version ID or carrying invalid metadata.
 
-Không chỉ quan sát việc ứng dụng nhận được response thành công. Cần xác minh dữ liệu tạo ra thực sự có version mới trong metadata và có thể giải mã bằng đúng version đó ở các consumer khác.
+Do not observe only whether the application received a success response. Verify that created data actually contains the new version in metadata and can be decrypted with that exact version by other consumers.
 
-Nếu canary phát sinh lỗi, dừng tăng traffic và giữ lại khả năng đọc cả hai version. Chỉ tiếp tục sau khi xác định nguyên nhân và có bằng chứng kiểm thử.
+If the canary produces errors, halt traffic expansion and preserve readability of both versions. Proceed only after identifying the root cause and obtaining test evidence.
 
-## 9. Chuyển write version và duy trì read compatibility
+## 9. Switching write version and preserving read compatibility
 
-Khi version mới đủ điều kiện, control plane hoặc cấu hình ứng dụng có thể chuyển write version. Cần có một nguồn sự thật rõ ràng để mọi writer đọc cùng quyết định, ví dụ cấu hình có version, key alias được quản lý hoặc API của KMS.
+Once the new version qualifies, the control plane or application configuration can switch the write version. There must be a clear single source of truth so all writers read the same decision—such as versioned configuration, a managed key alias, or a KMS API.
 
-Một số lưu ý:
+Key considerations:
 
-- Ghi lại version được chọn tại thời điểm bắt đầu operation.
-- Không thay đổi version giữa một transaction hoặc batch đang thực hiện.
-- Cập nhật cache theo version và có thời hạn phù hợp.
-- Xử lý các instance chưa nhận cấu hình mới.
-- Dùng optimistic concurrency hoặc version check để tránh hai rollout đồng thời ghi đè nhau.
-- Đảm bảo read path có thể phân giải version cũ trong toàn bộ giai đoạn chuyển tiếp.
+- Record the selected version when an operation starts.
+- Do not switch versions mid-transaction or mid-batch.
+- Update caches by version and apply appropriate TTLs.
+- Handle instances that have not yet received the new configuration.
+- Use optimistic concurrency or version checks to avoid two concurrent rollouts overwriting each other.
+- Ensure the read path can resolve the old version throughout the entire transition period.
 
-Một instance có thể tiếp tục dùng write version cũ nếu nó giữ cache quá lâu. Vì vậy, cần kiểm soát thời gian cache, cơ chế invalidation và khả năng quan sát version thực tế được dùng trong từng request.
+An instance may keep using the old write version if it caches configuration too long. Therefore, control cache TTLs, invalidation mechanisms, and observability of the actual version used in each request.
 
-Sau khi chuyển write version, vẫn phải giữ read compatibility cho các dữ liệu cũ. Đừng xóa key cũ khỏi key resolver chỉ vì alias đã trỏ sang version mới.
+After switching the write version, retain read compatibility for legacy data. Do not remove the old key from the key resolver simply because the alias now points to the new version.
 
-## 10. Re-encryption và migration dữ liệu
+## 10. Re-encryption and data migration
 
-Re-encryption là quá trình giải mã dữ liệu bằng version cũ rồi mã hóa lại bằng version mới. Nó có thể được thực hiện theo hai cách:
+Re-encryption is the process of decrypting data with the old version and re-encrypting it with the new version. It can be performed in two ways:
 
-- **Bulk migration:** quét và chuyển đổi dữ liệu theo batch.
-- **Lazy migration:** chuyển đổi một bản ghi khi nó được đọc hoặc cập nhật trong luồng nghiệp vụ.
+- **Bulk migration:** scanning and converting data in batches.
+- **Lazy migration:** converting a record when it is read or updated in business flows.
 
-Bulk migration giúp đo được tiến độ và giảm thời gian dữ liệu phụ thuộc khóa cũ, nhưng có thể tạo tải lớn cho KMS/HSM và storage. Lazy migration giảm tải tức thời nhưng có thể để lại dữ liệu ít truy cập phụ thuộc version cũ trong thời gian dài.
+Bulk migration allows measuring progress and shortening the time data depends on the old key, but can place heavy load on KMS/HSM and storage. Lazy migration reduces immediate load but can leave rarely accessed data dependent on the old version for a long time.
 
-Khi migration:
+During migration:
 
-1. Đọc metadata và xác định key version chính xác.
-2. Xác minh quyền và trạng thái version cũ.
-3. Giải mã dữ liệu, chỉ giữ plaintext trong bộ nhớ cần thiết.
-4. Mã hóa bằng write version mới.
-5. Ghi ciphertext và metadata mới theo transaction hoặc cơ chế atomic update.
-6. Xác minh dữ liệu mới có thể giải mã.
-7. Ghi nhận kết quả migration và version cũ/mới mà không ghi plaintext hoặc khóa.
-8. Chỉ đánh dấu bản ghi hoàn tất khi bước ghi và xác minh thành công.
+1. Read metadata and identify the exact key version.
+2. Verify permissions and state of the old version.
+3. Decrypt data, keeping plaintext in memory only as needed.
+4. Encrypt with the new write version.
+5. Write the new ciphertext and metadata in a transaction or atomic update mechanism.
+6. Verify the new data can be decrypted.
+7. Record migration outcome and old/new versions without logging plaintext or keys.
+8. Mark the record complete only after write and verification succeed.
 
-Nếu ứng dụng dùng envelope encryption, có thể chỉ cần re-wrap data encryption key (DEK) bằng key-encryption key (KEK) mới thay vì giải mã và mã hóa lại toàn bộ dữ liệu. Điều này giảm chi phí nhưng phụ thuộc định dạng envelope và khả năng quản lý encrypted DEK.
+If the application uses envelope encryption, you may only need to re-wrap the data encryption key (DEK) with the new key-encryption key (KEK) rather than decrypting and re-encrypting all data. This reduces cost but depends on envelope format and encrypted DEK management capabilities.
 
-## 11. Envelope encryption trong key version rollout
+## 11. Envelope encryption in key version rollout
 
-Trong envelope encryption, dữ liệu được mã hóa bằng DEK; DEK được bảo vệ bằng KEK do KMS/HSM quản lý. Khi rollout KEK version mới, hệ thống có thể re-wrap DEK:
+In envelope encryption, data is encrypted with a DEK; the DEK is protected by a KEK managed by the KMS/HSM. When rolling out a new KEK version, the system can re-wrap DEKs:
 
-- Đọc encrypted DEK hiện tại và metadata version của KEK cũ.
-- Yêu cầu KMS/HSM unwrap DEK bằng KEK cũ.
-- Yêu cầu bảo vệ lại DEK bằng KEK version mới.
-- Lưu encrypted DEK mới cùng key version ID mới.
-- Giữ nguyên ciphertext dữ liệu nếu thuật toán và DEK không thay đổi.
+- Read the current encrypted DEK and old KEK version metadata.
+- Call the KMS/HSM to unwrap the DEK using the old KEK.
+- Request re-protecting the DEK using the new KEK version.
+- Persist the new encrypted DEK along with the new key version ID.
+- Leave the data ciphertext unchanged if the algorithm and DEK have not changed.
 
-Re-wrap không thay đổi plaintext hoặc ciphertext dữ liệu chính, nhưng vẫn là thao tác nhạy cảm vì DEK được xử lý trong quá trình chuyển đổi. Nếu KMS hỗ trợ thao tác re-encrypt hoặc re-wrap nội bộ, ưu tiên thực hiện trong dịch vụ để hạn chế đưa DEK ra ứng dụng.
+Re-wrapping does not alter plaintext or primary data ciphertext, yet remains sensitive because the DEK is handled during conversion. If the KMS supports internal re-encrypt or key-translation operations, prefer executing inside the service to avoid bringing DEKs back into the application.
 
-Không được xóa KEK cũ ngay sau khi re-wrap một phần. Phải xác minh tất cả encrypted DEK, backup, snapshot, archive và replica đã được chuyển đổi hoặc có kế hoạch giữ version cũ.
+Never delete the old KEK right after partial re-wrapping. Verify that all encrypted DEKs, backups, snapshots, archives, and replicas have been migrated or have a retention plan for the old version.
 
-## 12. Rollback khi rollout gặp lỗi
+## 12. Rollback when a rollout fails
 
-Rollback cần được thiết kế trước khi rollout. Có thể cần đưa write pointer về version trước, dừng batch migration hoặc triển khai lại phiên bản ứng dụng tương thích.
+Rollback must be designed before rollout begins. It may require reverting the write pointer to the previous version, halting batch migration, or redeploying a compatible application version.
 
-Một quy tắc quan trọng: **rollback write version không làm cho ciphertext đã tạo bằng version mới tự giải mã được bằng version cũ**. Nếu dữ liệu mới đã được mã hóa bằng v2, hệ thống vẫn phải giữ khả năng giải mã v2 ngay cả khi quay write version về v1.
+A critical rule: **rolling back the write version does not make ciphertexts already created with the new version decryptable by the old version**. If new data has already been encrypted with v2, the system must retain decryption capability for v2 even when reverting the write version to v1.
 
-Rollback an toàn thường gồm:
+Safe rollback typically includes:
 
-- Dừng mở rộng canary hoặc rollout.
-- Chuyển writer về version đã được xác nhận ổn định nếu policy cho phép.
-- Giữ cả v1 và v2 trong read resolver.
-- Không xóa ciphertext hoặc metadata đã được tạo trong giai đoạn rollout.
-- Xác định dữ liệu đã migrate và chưa migrate.
-- Khôi phục cấu hình ứng dụng và cache theo version có kiểm soát.
-- Điều tra lỗi và chỉ retry migration sau khi có kế hoạch khắc phục.
+- Stopping canary or rollout expansion.
+- Switching writers back to the verified stable version if policy permits.
+- Keeping both v1 and v2 in the read resolver.
+- Never deleting ciphertexts or metadata created during the rollout window.
+- Identifying which data was migrated and which was not.
+- Restoring application configurations and caches in a version-controlled manner.
+- Investigating the failure and retrying migration only after a remediation plan exists.
 
-Nếu nguyên nhân là key compromise, không được rollback về khóa bị lộ chỉ để khôi phục dịch vụ. Khi đó cần quy trình incident response riêng: thu hồi quyền, cô lập principal, thay khóa, đánh giá dữ liệu bị ảnh hưởng và phục hồi bằng khóa an toàn.
+If the cause is key compromise, never roll back to the exposed key solely to restore service. In that case, a dedicated incident response workflow is required: revoke permissions, isolate principals, replace the key, assess affected data, and recover with a clean key.
 
-## 13. Retirement và destruction của version cũ
+## 13. Retirement and destruction of old versions
 
-Retirement là ngừng dùng version cũ trong hoạt động bình thường. Destruction là hủy vật liệu khóa theo quy trình không thể đảo ngược hoặc theo khả năng của KMS/HSM.
+Retirement means ceasing use of an old version in normal operations. Destruction means irreversibly destroying key material or acting per KMS/HSM capabilities.
 
-Trước khi retire hoặc destroy, cần xác minh:
+Before retiring or destroying, verify:
 
-- Không còn writer nào mã hóa bằng version cũ.
-- Không còn ciphertext cần đọc bằng version đó, hoặc đã có kế hoạch xử lý.
-- Backup, snapshot, archive và replica đã được chuyển đổi hoặc có khả năng khôi phục khác.
-- Các consumer offline hoặc batch job dài hạn đã được cập nhật.
-- Audit và retention không yêu cầu giữ khả năng xác minh hoặc giải mã.
-- Quy trình khôi phục thảm họa đã được kiểm thử với version còn lại.
-- Các phê duyệt và bằng chứng cần thiết đã được lưu.
+- No writers remain encrypting with the old version.
+- No ciphertexts remain needing that version for reading, or a handling plan exists.
+- Backups, snapshots, archives, and replicas have been converted or have alternative recovery paths.
+- Offline consumers and long-running batch jobs have been updated.
+- Audit and retention policies do not require keeping verification or decryption capabilities.
+- Disaster recovery procedures have been tested with remaining versions.
+- Required approvals and evidence have been recorded.
 
-Đối với khóa ký, public key và chứng chỉ có thể vẫn cần giữ để xác minh chữ ký được tạo trước đó, ngay cả khi private key đã ngừng ký. Đối với khóa mã hóa, hủy vật liệu khóa trước khi hết thời hạn lưu trữ có thể làm dữ liệu backup không thể giải mã. Phải phân biệt ngừng sử dụng, disable, revoke, schedule deletion và destruction.
+For signing keys, public keys and certificates may still need to be kept to verify previously generated signatures, even after the private key stops signing. For encryption keys, destroying key material before the retention period ends can render backup data undecryptable. Distinguish stopping usage, disabling, revoking, scheduling deletion, and destruction.
 
-## 14. Java: lưu key version trong envelope metadata
+## 14. Java: storing key version in envelope metadata
 
-Ứng dụng nên lưu key version ID cùng ciphertext. Ví dụ sau mô tả một abstraction cho KMS/HSM; adapter có thể thực hiện AES-GCM trực tiếp bằng provider hoặc dùng envelope encryption với DEK.
+Applications should store the key version ID alongside ciphertext. The following example describes an abstraction for a KMS/HSM; the adapter may perform AES-GCM directly via a provider or use envelope encryption with a DEK.
 
 ~~~java
 import java.security.SecureRandom;
@@ -396,19 +396,19 @@ public final class VersionedEncryption {
 }
 ~~~
 
-Ví dụ có các điểm chính:
+Key points in the example:
 
-- Encrypt luôn hỏi client phiên bản write hiện tại.
-- EncryptedPayload lưu key version ID, nonce, format version và ciphertext.
-- Decrypt chọn key version theo metadata của payload thay vì alias hiện hành.
-- Format version và key version ID được đưa vào AAD để metadata không thể bị thay đổi mà vẫn vượt qua xác thực AEAD.
-- KeyVersionClient là ranh giới với KMS/HSM; ứng dụng không cần nhận vật liệu khóa thô.
+- Encrypt always queries the client's current write version.
+- `EncryptedPayload` stores key version ID, nonce, format version, and ciphertext.
+- Decrypt selects the key version from payload metadata rather than the active alias.
+- Format version and key version ID are included in AAD so metadata cannot be altered while still passing AEAD authentication.
+- `KeyVersionClient` is the boundary to the KMS/HSM; the application does not need to receive raw key material.
 
-Ví dụ giả định adapter thực hiện xác thực AEAD đúng cách và bảo đảm nonce không lặp với cùng khóa. Trong môi trường phân tán, nonce cần có chiến lược cấp phát phù hợp với lưu lượng và số instance. Nếu dùng envelope encryption, payload thường cần lưu thêm encrypted DEK và metadata của KEK version.
+The example assumes the adapter performs AEAD authentication properly and ensures nonces never repeat under the same key. In distributed environments, nonces need an allocation strategy suited to throughput and instance count. If envelope encryption is used, the payload typically also stores the encrypted DEK and KEK version metadata.
 
-## 15. Java: migration theo batch có kiểm soát
+## 15. Java: controlled batch migration
 
-Migration cần idempotent để có thể tiếp tục sau lỗi hoặc restart. Mỗi bản ghi nên có version hiện tại và trạng thái migration. Một thao tác cập nhật cần dùng optimistic locking hoặc compare-and-set để tránh ghi đè thay đổi mới hơn.
+Migration must be idempotent so it can resume after failures or restarts. Each record should track its current version and migration state. Updates must use optimistic locking or compare-and-set to avoid overwriting newer modifications.
 
 ~~~java
 import java.security.MessageDigest;
@@ -499,72 +499,72 @@ public final class KeyMigration {
 }
 ~~~
 
-Đây là hợp đồng migration minh họa. Trong triển khai thật, cần xử lý record không tồn tại, retry conflict, audit, giới hạn tốc độ và lỗi KMS/HSM. Nếu compare-and-set thất bại, bản ghi có thể đã được một request khác cập nhật; worker migration cần đọc lại và quyết định có cần tiếp tục hay không.
+This is an illustrative migration contract. Real implementations must handle missing records, conflict retries, auditing, rate limiting, and KMS/HSM errors. If compare-and-set fails, the record may have been updated by another request; the migration worker must re-read and decide whether to proceed.
 
-Không nên đánh dấu migration thành công chỉ vì lệnh encrypt trả về dữ liệu. Cần xác minh metadata version, tính toàn vẹn và khả năng đọc lại theo quy trình kiểm thử. Với dữ liệu quan trọng, có thể cần ghi bản mới vào vùng staging, xác minh rồi mới atomically thay con trỏ bản ghi.
+Do not mark migration successful solely because encryption returned data. Verify version metadata, integrity, and readability per testing procedures. For critical data, you may need to write the new copy to a staging area, verify it, and then atomically swap the record pointer.
 
-## 16. Monitoring và tiêu chí hoàn tất rollout
+## 16. Monitoring and rollout completion criteria
 
-Rollout phải có số liệu để xác nhận hệ thống thực sự chuyển đổi. Các chỉ số hữu ích:
+Rollout requires metrics to confirm the system actually transitioned. Useful metrics:
 
-- Số request encrypt theo key version.
-- Số request decrypt theo key version.
-- Tỷ lệ lỗi theo operation và version.
-- Latency và throttling của KMS/HSM.
-- Số lượng bản ghi còn phụ thuộc version cũ.
-- Số lượng encrypted DEK đã re-wrap.
-- Số consumer còn dùng alias hoặc cấu hình cũ.
-- Số migration thành công, thất bại, retry và conflict.
-- Số request bị từ chối do key state hoặc policy.
-- Tình trạng backup và khôi phục với các version còn hiệu lực.
+- Encryption requests by key version.
+- Decryption requests by key version.
+- Error rate by operation and version.
+- KMS/HSM latency and throttling.
+- Count of records still dependent on the old version.
+- Count of encrypted DEKs re-wrapped.
+- Count of consumers still using old aliases or configurations.
+- Migration successes, failures, retries, and conflicts.
+- Requests rejected due to key state or policy.
+- Backup and recovery status across active versions.
 
-Tiêu chí promote có thể yêu cầu canary không có lỗi nghiêm trọng, latency trong ngưỡng, mọi writer đã hỗ trợ format mới và audit ghi nhận đúng version. Tiêu chí retire cần nghiêm ngặt hơn: không còn writer cũ, dữ liệu phụ thuộc đã xử lý, backup đã được đánh giá và khôi phục đã được kiểm thử.
+Promotion criteria may require a canary with zero severe errors, latency within threshold, all writers supporting the new format, and audits recording the right version. Retirement criteria must be stricter: no old writers remain, dependent data is handled, backups have been assessed, and recovery has been tested.
 
-Không dùng một metric duy nhất như “100% writer đã chuyển” để kết luận version cũ có thể bị hủy. Một archive ít truy cập hoặc backup nhiều tháng tuổi vẫn có thể cần khóa cũ.
+Do not use a single metric such as "100% of writers switched" to conclude the old version can be destroyed. A rarely accessed archive or multi-month-old backup may still need the old key.
 
-## 17. Xử lý sự cố trong rollout
+## 17. Incident handling during rollout
 
-| Sự cố | Nguyên nhân có thể | Hành động |
+| Incident | Possible cause | Action |
 |---|---|---|
-| Decrypt thất bại sau promote | Reader chưa hỗ trợ version mới hoặc resolver sai | Giữ version mới và cũ, kiểm tra metadata và adapter |
-| Một số instance vẫn encrypt bằng version cũ | Cache hoặc cấu hình chưa cập nhật | Dừng promote, cập nhật cache/invalidation và xác minh writer |
-| KMS/HSM throttling | Canary hoặc migration tạo quá nhiều request | Giảm tốc độ, backoff, giới hạn concurrency |
-| Migration ghi đè dữ liệu mới | Thiếu optimistic locking | Dùng compare-and-set và đọc lại khi conflict |
-| Alias trỏ nhầm version | Cập nhật control plane sai hoặc race condition | Khôi phục pointer có kiểm soát, kiểm tra key ID thực tế |
-| Backup không giải mã được | Backup phụ thuộc version cũ đã bị retire | Khôi phục quyền đọc version cũ theo quy trình được phê duyệt |
-| Key version mới bị nghi lộ | Credential, policy hoặc key material bị xâm phạm | Dừng rollout, revoke quyền và kích hoạt incident response |
-| Re-wrap DEK thất bại một phần | KMS lỗi hoặc dữ liệu envelope không đồng nhất | Lưu trạng thái từng record, retry idempotent và giữ KEK cũ |
+| Decrypt fails after promotion | Reader does not support new version or resolver misconfigured | Keep both old and new versions, inspect metadata and adapters |
+| Some instances still encrypt with old version | Un-updated cache or configuration | Halt promotion, update cache/invalidation, and verify writers |
+| KMS/HSM throttling | Canary or migration generating excessive requests | Slow down rate, backoff, limit concurrency |
+| Migration overwrites newer data | Missing optimistic locking | Use compare-and-set and re-read on conflict |
+| Alias points to wrong version | Wrong control-plane update or race condition | Restore pointer safely, inspect actual key ID |
+| Backups cannot be decrypted | Backups depend on retired old version | Restore read permissions for old version via approved workflow |
+| New key version suspected exposed | Credentials, policy, or key material compromised | Stop rollout, revoke permissions, and trigger incident response |
+| Partial DEK re-wrap failure | KMS error or inconsistent envelope data | Persist per-record state, idempotent retry, keep old KEK |
 
-Trong sự cố, phải bảo toàn khả năng giải mã dữ liệu hợp lệ và giữ bằng chứng audit. Không xóa key version cũ, encrypted DEK hoặc metadata chỉ để làm sạch trạng thái rollout.
+During an incident, preserve the ability to decrypt valid data and keep audit evidence. Never delete old key versions, encrypted DEKs, or metadata merely to clean up rollout state.
 
-## 18. Lỗi thường gặp và cách phòng tránh
+## 18. Common mistakes and how to avoid them
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chuyển alias rồi coi rollout đã hoàn tất | Consumer cache hoặc ciphertext cũ không được xử lý | Theo dõi writer, reader và metadata version |
-| Không lưu key version ID trong ciphertext | Không thể chọn đúng khóa để giải mã | Lưu version ID hoặc định danh bất biến trong envelope |
-| Chỉ hỗ trợ version mới trên reader | Dữ liệu cũ không giải mã được | Duy trì multi-read trong thời gian chuyển tiếp |
-| Giữ writer dùng version cũ quá lâu | Dữ liệu mới tiếp tục phụ thuộc khóa cũ | Theo dõi encrypt theo version và chặn writer cũ |
-| Hủy key cũ ngay sau promote | Backup hoặc archive có thể mất khả năng giải mã | Kiểm kê dependency và retention trước destruction |
-| Rollback writer nhưng bỏ reader version mới | Dữ liệu tạo trong canary không đọc được | Giữ reader cho mọi version đã phát sinh ciphertext |
-| Re-encrypt không atomic | Dữ liệu có thể mất hoặc metadata không khớp | Transaction, staging hoặc compare-and-set |
-| Migration không idempotent | Retry tạo trạng thái khó xác định | Lưu version và trạng thái từng record |
-| Chuyển quá nhiều traffic cùng lúc | Quota, latency và lỗi tăng diện rộng | Canary và progressive rollout |
-| Không kiểm thử restore | Backup không thể giải mã sau khi retire | Diễn tập khôi phục với version thực tế |
+| Switching alias and treating rollout as done | Consumer caches or old ciphertexts go unhandled | Track writers, readers, and version metadata |
+| Omitting key version ID from ciphertext | Cannot select the right key to decrypt | Store version ID or immutable identifier in envelope |
+| Readers supporting only the new version | Legacy data becomes undecryptable | Maintain multi-read during transition |
+| Leaving writers on old version too long | New data keeps depending on the old key | Monitor encrypts by version and block old writers |
+| Destroying old key right after promotion | Backups or archives may lose decryption capability | Inventory dependencies and retention before destruction |
+| Rolling back writer while dropping new-version reader | Data created during canary becomes unreadable | Keep readers for every version that produced ciphertext |
+| Non-atomic re-encryption | Data loss or metadata mismatch | Transactions, staging, or compare-and-set |
+| Non-idempotent migration | Retries produce indeterminate state | Persist version and status per record |
+| Shifting too much traffic simultaneously | Quota, latency, and errors spike widely | Canary and progressive rollout |
+| Failing to test restore | Backups cannot decrypt after retirement | Drill recovery with actual versions |
 
-## 19. Nguyên tắc triển khai an toàn
+## 19. Safe implementation principles
 
-- Tạo version mới và xác minh policy, key usage, provider, backup trước khi dùng production.
-- Dùng key version ID bất biến trong metadata của ciphertext hoặc envelope.
-- Áp dụng single-write, multi-read để chuyển đổi có kiểm soát.
-- Triển khai reader tương thích trước khi chuyển writer.
-- Dùng canary và progressive rollout, theo dõi metric theo từng version.
-- Không thử mọi khóa để tìm khóa giải mã; chọn version từ metadata đã xác thực.
-- Re-encrypt hoặc re-wrap theo batch có giới hạn, idempotency và atomic update.
-- Khi rollback, có thể đổi write version nhưng vẫn phải đọc được dữ liệu tạo bằng version mới.
-- Chỉ retire hoặc destroy version cũ sau khi kiểm kê ciphertext, backup, archive, replica và consumer offline.
-- Giữ audit cho việc tạo, promote, rotate, migrate, disable và destroy version.
-- Tách quyền tạo version, promote, thay policy và hủy khóa theo nguyên tắc separation of duties.
-- Kiểm thử sự cố KMS/HSM, cache stale, migration conflict, rollback và disaster recovery trước rollout lớn.
+- Create the new version and verify policy, key usage, provider, and backups before production use.
+- Store an immutable key version ID in ciphertext or envelope metadata.
+- Apply single-write, multi-read for controlled transitions.
+- Deploy compatible readers before switching writers.
+- Use canary and progressive rollouts, monitoring metrics per version.
+- Do not try every key to find the decryption key; select the version from authenticated metadata.
+- Re-encrypt or re-wrap in bounded batches with idempotency and atomic updates.
+- When rolling back, you may switch the write version, yet must remain able to read data written with the new version.
+- Retire or destroy the old version only after inventorying ciphertexts, backups, archives, replicas, and offline consumers.
+- Keep audits for version creation, promotion, rotation, migration, disabling, and destruction.
+- Separate permissions for creating versions, promoting, modifying policies, and destroying keys per separation of duties.
+- Test KMS/HSM failures, stale caches, migration conflicts, rollbacks, and disaster recovery before major rollouts.
 
-Key version rollout là một thay đổi có ảnh hưởng xuyên suốt dữ liệu và ứng dụng. Một quy trình tốt xác định rõ version dùng để ghi, các version được phép đọc, metadata gắn với ciphertext, tiến độ migration và điều kiện retire. Khi triển khai theo giai đoạn, có khả năng rollback và giữ bằng chứng audit, tổ chức có thể thay khóa mà vẫn duy trì tính sẵn sàng và khả năng truy cập dữ liệu trong suốt vòng đời khóa.
+A key version rollout is a change whose impact spans both data and applications. A sound process clearly defines the version used for writing, the versions permitted for reading, metadata bound to ciphertexts, migration progress, and retirement gates. By deploying in phases, maintaining rollback readiness, and preserving audit evidence, organizations can replace keys while maintaining availability and data accessibility across the key lifecycle.

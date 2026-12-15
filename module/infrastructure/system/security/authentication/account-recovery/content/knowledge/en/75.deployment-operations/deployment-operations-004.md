@@ -1,70 +1,70 @@
-# Feature flag rollout — Triển khai có kiểm soát luồng khôi phục tài khoản
+# Feature Flag Rollout — Controlled Deployment of Account Recovery Flows
 
-## 1. Feature flag rollout giải quyết vấn đề gì?
+## 1. What problem does a feature flag rollout solve?
 
-**Feature flag rollout** là việc điều khiển phạm vi sử dụng một hành vi mới bằng cấu hình trong khi mã nguồn hỗ trợ hành vi đó đã được triển khai. Đội vận hành có thể bắt đầu với một nhóm nhỏ, quan sát kết quả rồi mở rộng, tạm dừng hoặc kết thúc rollout theo điều kiện đã định.
+**Feature flag rollout** controls the active scope of new behavior via configuration while the supporting source code is already deployed. Operations can start with a small group, observe outcomes, and then expand, pause, or terminate the rollout under defined conditions.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, hành vi được rollout có thể là màn hình khôi phục mới, cách chọn nhà cung cấp xác minh, định dạng token mới hoặc quy trình đăng ký lại authenticator khi người dùng mất MFA, passkey hay thiết bị xác thực.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, the rolled-out behavior might be a new recovery UI screen, how verification providers are selected, a new token format, or an authenticator re-enrollment workflow when users lose MFA, passkeys, or authentication devices.
 
-Recovery khác một thay đổi giao diện thông thường ở chỗ một yêu cầu có thể kéo dài qua email, nhiều thiết bị, thời gian chờ và xét duyệt hỗ trợ. Một lỗi cấu hình có thể không chỉ gây lỗi trang mà còn làm thay đổi điều kiện được cấp lại quyền truy cập tài khoản.
+Recovery differs from an ordinary UI change because a single request can span emails, multiple devices, waiting periods, and support reviews. A misconfiguration may not merely break a page; it can alter the conditions for regaining access to an account.
 
-Ví dụ, hệ thống bật luồng `candidate` cho 1% tài khoản. Người dùng nhận email theo luồng đó, nhưng khi mở liên kết, một node khác đánh giá flag lại và chuyển sang `baseline`. Nếu hai luồng dùng bằng chứng hoặc token khác nhau, người dùng có thể bị mắc kẹt; nếu hệ thống tự bỏ qua kiểm tra để cho đi tiếp, rủi ro còn lớn hơn lỗi trải nghiệm.
+For example, the system enables a `candidate` flow for 1% of accounts. A user receives an email under that flow, but upon opening the link, another node re-evaluates the flag and switches to `baseline`. If the two flows use different evidence or tokens, the user gets stuck; if the system bypasses checks to let them proceed, the risk far exceeds a UX glitch.
 
-Vì vậy, rollout recovery phải kiểm soát đồng thời việc chọn nhóm, phiên bản chính sách, trạng thái đang chạy, khả năng tương thích và điều kiện thu hồi. Việc đổi một flag từ `false` sang `true` chưa đủ mô tả toàn bộ tác động.
+Consequently, a recovery rollout must simultaneously govern cohort selection, policy versioning, in-flight state, compatibility, and revocation conditions. Flipping a flag from `false` to `true` does not capture the full impact.
 
-Các schema, tên flag, revision, ngày giờ, tỷ lệ và mã Java trong bài là thiết kế minh họa. Chúng không phải giá trị mặc định của một nền tảng feature flag, không phải ngưỡng bảo mật dùng chung và không thể hiện một deployment thật.
+Schemas, flag names, revisions, timestamps, percentages, and Java code in this lesson are illustrative designs. They are not defaults of any feature flag platform, not universal security thresholds, and do not represent a real deployment.
 
-## 2. Phân biệt deployment, activation và quyết định bảo mật
+## 2. Distinguishing deployment, activation, and security decisions
 
-Một thay đổi recovery thường đi qua ba quyết định riêng:
+A recovery change typically passes through three distinct decisions:
 
-1. **Deployment:** đưa mã nguồn và thành phần cần thiết vào môi trường chạy.
-2. **Activation:** chọn phạm vi được dùng hành vi mới.
-3. **Authorization:** xác định một yêu cầu cụ thể có đủ điều kiện thực hiện thao tác khôi phục hay không.
+1. **Deployment:** placing source code and required components into the runtime environment.
+2. **Activation:** selecting the scope permitted to use the new behavior.
+3. **Authorization:** determining whether a specific request meets eligibility conditions to execute a recovery operation.
 
-Feature flag chủ yếu tham gia activation. Nó không thay thế việc xác minh recovery token, quyền đối với tài khoản đích hoặc mức bằng chứng cần có để gỡ MFA.
+Feature flags participate primarily in activation. They do not replace verifying recovery tokens, permissions on the target account, or the evidence level needed to remove MFA.
 
 ```mermaid
 flowchart TD
-    A[Artifact ứng dụng và cấu hình đã được kiểm chứng] --> B[Bộ chọn rollout phía máy chủ]
-    C[Context từ nguồn có thẩm quyền] --> B
-    B --> D[Biến thể và policy revision được chọn]
-    D --> E[Lưu vào recovery request]
-    E --> F[Kiểm tra bằng chứng và trạng thái hiện hành]
-    G[Thu hồi và hạn chế khẩn cấp] --> F
-    F --> H[Cho phép hoặc từ chối thao tác cụ thể]
+    A[Verified application and config artifacts] --> B[Server-side rollout selector]
+    C[Context from authoritative source] --> B
+    B --> D[Selected variant and policy revision]
+    D --> E[Persisted on recovery request]
+    E --> F[Verify evidence and current state]
+    G[Revocations and emergency restrictions] --> F
+    F --> H[Allow or deny specific operation]
 ```
 
-Các điều kiện nền không được biến mất khi chọn nhánh khác. Ví dụ, token vẫn phải gắn với đúng tài khoản và mục đích; bằng chứng vẫn phải hợp lệ; việc tiêu thụ grant một lần vẫn cần cơ chế đồng thời phù hợp; token bị thu hồi không được dùng lại chỉ vì flag thay đổi.
+Baseline conditions must not vanish when a different branch is chosen. For instance, tokens must still bind to the right account and purpose; evidence must still be valid; single-use grant consumption still requires proper concurrency controls; revoked tokens must never become reusable merely because a flag changed.
 
-Đối với khôi phục MFA, OWASP nhấn mạnh rằng cơ chế lấy lại quyền truy cập không được tạo đường cho kẻ tấn công bỏ qua MFA và chiếm tài khoản. Đây là lý do rollout phải đánh giá cả đường fallback, không chỉ luồng chính. Xem [OWASP — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
+Regarding MFA recovery, OWASP emphasizes that mechanisms to regain access must not create paths for attackers to bypass MFA and take over accounts. This is why rollouts must evaluate fallback paths as well, not only the primary flow. See [OWASP — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
 
-Một bản mới không nhất thiết mạnh hơn ở mọi chiều. Nó có thể rút ngắn thời gian chờ nhưng thay nhà cung cấp; hoặc tăng yêu cầu bằng chứng nhưng có lỗi tương thích. Không dùng số revision lớn hơn làm tiêu chí duy nhất để kết luận một policy phù hợp.
+A newer release is not necessarily stronger in every dimension. It might shorten wait times while changing providers, or strengthen evidence checks while introducing compatibility bugs. Never use a higher revision number as the sole criterion for concluding a policy is fit for use.
 
-## 3. Tách mục đích của từng loại flag
+## 3. Separating the purpose of each flag type
 
-Nên đặt tên và ngữ nghĩa theo hành vi cần điều khiển. Một flag chung như `recovery.enabled` dễ bị dùng cho quá nhiều tác vụ khác nhau.
+Name and define flags according to the behavior they control. A broad flag like `recovery.enabled` is easily overloaded across too many unrelated tasks.
 
-| Loại điều khiển | Mục đích | Ví dụ minh họa | Điểm phải quy định rõ |
+| Control type | Purpose | Illustrative example | Point that must be specified |
 | --- | --- | --- | --- |
-| Chọn biến thể | Phân phối yêu cầu mới sang luồng đã được chấp nhận | `recovery.password_reset.flow` | Biến thể nào tương ứng policy nào |
-| Admission control | Cho phép tiếp nhận yêu cầu mới | `recovery.new_requests.mode` | Dừng tất cả hay chỉ một phương thức/phạm vi |
-| Shadow evaluation | Tính thử quyết định mà không áp dụng side effect | `recovery.risk.shadow_mode` | Thành phần nào được chạy và không được ghi |
-| Routing nhà cung cấp | Chọn dịch vụ bên ngoài được phép | `recovery.identity_provider.route` | Bằng chứng cũ có chuyển được sang provider mới không |
-| Hạn chế khẩn cấp | Chặn một hành động hoặc thế hệ credential có rủi ro | `recovery.emergency.restriction` | Hiệu lực với yêu cầu mới, cũ và độ trễ phân phối |
-| Giao diện | Điều khiển cách hiển thị | `recovery.ui.variant` | Không được thay quyền thực hiện ở backend |
+| Variant selection | Direct new requests to an approved flow | `recovery.password_reset.flow` | Which variant maps to which policy |
+| Admission control | Permit intake of new requests | `recovery.new_requests.mode` | Halt all or only a specific method/scope |
+| Shadow evaluation | Trial-compute decisions without applying side effects | `recovery.risk.shadow_mode` | Which components execute and must not write |
+| Provider routing | Select permitted external service | `recovery.identity_provider.route` | Whether old evidence can transition to the new provider |
+| Emergency restriction | Block a risky action or credential generation | `recovery.emergency.restriction` | Effect on new/old requests and distribution lag |
+| UI presentation | Control display behavior | `recovery.ui.variant` | Must never substitute for backend execution authority |
 
-Một thao tác “tắt candidate” có thể có ít nhất ba ý nghĩa: ngừng nhận yêu cầu candidate mới, dừng xử lý yêu cầu candidate đang chạy hoặc thu hồi credential đã phát hành bởi candidate. Ba ý nghĩa này cần ba hành vi được mô tả rõ; không mặc định chúng xảy ra đồng thời.
+An operation to “turn off candidate” can mean at least three different things: stop accepting new candidate requests, stop processing in-flight candidate requests, or revoke credentials issued by the candidate. These three meanings require three explicitly defined behaviors; never assume they happen together.
 
-Hạn chế khẩn cấp có thẩm quyền có thể phủ quyết yêu cầu đang chạy. Ngược lại, việc thay đổi tỷ lệ canary thông thường không nên vô tình sửa lại hợp đồng của mọi yêu cầu đã được tạo.
+Authoritative emergency restrictions can veto in-flight requests. Conversely, adjusting an ordinary canary percentage should not accidentally rewrite the contract of already-created requests.
 
-Các flag làm thay đổi bằng chứng cần có hoặc đường fallback phải được quản lý như cấu hình bảo mật. Không tạo một flag kiểu `skip_identity_verification` rồi dùng nó như công cụ chữa lỗi nhà cung cấp mà không có quy trình quyết định tương ứng.
+Flags that alter required evidence or fallback paths must be governed as security configuration. Never create a flag like `skip_identity_verification` and treat it as an ad-hoc fix for provider outages without a formal decision process.
 
-## 4. Mô hình cấu hình rollout có phiên bản
+## 4. Versioned rollout configuration model
 
-Thay vì đọc nhiều boolean độc lập có thể lệch phiên bản, có thể dùng một snapshot cấu hình chứa bộ giá trị tương thích. Mỗi snapshot cần được kiểm tra schema, phạm vi, policy tham chiếu và quyền phát hành trước khi dùng.
+Instead of reading multiple independent booleans whose versions can drift apart, use a configuration snapshot holding a compatible set of values. Every snapshot must be validated for schema, scope, referenced policies, and publisher authority before use.
 
-Ví dụ dưới đây minh họa rollout một thay đổi cho email đặt lại mật khẩu tại một khu vực:
+The example below illustrates rolling out a password-reset email change in one region:
 
 ```yaml
 schema_version: 1
@@ -113,56 +113,56 @@ approved_record_ref: APPROVAL-0028
 not_before: '2030-05-12T08:00:00Z'
 ```
 
-Trong ví dụ, 100 basis point trên 10.000 bucket tương ứng 1%. Đây là tỷ lệ đối tượng đủ điều kiện được chọn candidate theo quy tắc của sản phẩm; không tự có nghĩa 1% HTTP request, 1% máy chủ hoặc chính xác 1% lưu lượng thực tế.
+In this example, 100 basis points out of 10,000 buckets equals 1%. That is the percentage of eligible entities assigned to the candidate under product rules; it does not automatically mean 1% of HTTP requests, 1% of hosts, or exactly 1% of live traffic.
 
-Một tài khoản có thể tạo nhiều request, một tenant lớn có thể tạo phần lớn lưu lượng và nhiều đối tượng không bao giờ dùng recovery. Vì thế, tỷ lệ cấu hình và tỷ lệ quan sát cần được đo riêng.
+One account may generate many requests, one large tenant may dominate traffic, and many entities never use recovery. Therefore, configured percentages and observed percentages must be measured separately.
 
-`approved_record_ref` hoặc tên file cấu hình không tự chứng minh cấu hình đáng tin. Hệ thống cần kiểm chứng nguồn, quyền phát hành và artifact thực tế. Snapshot có chữ ký hợp lệ cũng chỉ chứng minh một số thuộc tính của nguồn/tính toàn vẹn theo thiết kế; nó không chứng minh policy bên trong không có lỗi.
+`approved_record_ref` or a config filename does not by itself prove the configuration is trustworthy. The system must verify the source, publisher authority, and actual artifact. Even a validly signed snapshot proves only certain source/integrity properties per design; it does not prove the policy inside is bug-free.
 
-Khi thay đổi, cần phân biệt deployment cấu hình tới các host với chọn cohort nghiệp vụ. Một nền tảng có thể phân phối config dần theo host, trong khi ứng dụng dùng config đó để chọn người dùng. Nếu không quản lý cả hai lớp, phạm vi thực tế có thể khác phạm vi dự kiến. Ví dụ cơ chế deployment theo application, environment, configuration version và strategy được mô tả trong [AWS AppConfig — Deploying a configuration](https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-deploying.html).
+When making changes, distinguish deploying configuration to hosts from selecting business cohorts. A platform may gradually distribute config across hosts while the application uses that config to select users. Without managing both layers, the effective blast radius can diverge from expectations. Deployment mechanisms by application, environment, configuration version, and strategy are described in [AWS AppConfig — Deploying a configuration](https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-deploying.html).
 
-## 5. Chọn cohort ổn định và context đáng tin
+## 5. Stable cohort selection and trusted context
 
-### 5.1. Chọn đúng đơn vị rollout
+### 5.1. Choosing the right rollout unit
 
-Đơn vị rollout có thể là tenant, tài khoản, recovery request hoặc một nhóm triển khai. Lựa chọn phụ thuộc mục tiêu:
+The rollout unit can be a tenant, an account, a recovery request, or a deployment group. The choice depends on the objective:
 
-| Đơn vị | Ưu điểm | Giới hạn |
+| Unit | Advantages | Limitations |
 | --- | --- | --- |
-| Tenant | Dễ phối hợp chính sách và hỗ trợ của một tổ chức | Tenant lớn có thể tạo phạm vi ảnh hưởng lớn dù số tenant ít |
-| Tài khoản trong tenant | Giữ trải nghiệm tương đối ổn định giữa các lần dùng | Cần mapping ổn định và bảo vệ thông tin định danh |
-| Recovery request | Dễ cố định một lần thực thi | Cùng tài khoản có thể gặp các biến thể khác nhau qua nhiều request |
-| Host hoặc region | Thuận tiện triển khai hạ tầng | Người dùng đi qua nhiều host/region có thể nhận hành vi khác nhau nếu không lưu assignment |
+| Tenant | Simplifies policy coordination and support for an organization | A large tenant can create broad impact even with few tenants selected |
+| Account within tenant | Keeps experience relatively stable across attempts | Requires stable mapping and protection of identifying information |
+| Recovery request | Easy to pin a single execution | Same account may see different variants across consecutive requests |
+| Host or region | Convenient for infrastructure rollout | Users crossing hosts/regions may see inconsistent behavior unless assignment is persisted |
 
-Không chọn ngẫu nhiên lại ở mỗi bước. Người dùng mở email trên điện thoại, resend hoặc được chuyển node vẫn phải có cách tiếp tục đúng request đã được tạo.
+Do not re-randomize at each step. A user opening an email on a phone, resending, or failing over to another node must still be able to continue the exact request that was created.
 
-### 5.2. Context phải được dựng ở phía máy chủ
+### 5.2. Context must be constructed server-side
 
-OpenFeature định nghĩa evaluation context và targeting key để nhận diện đối tượng đánh giá. Tùy provider, thiếu targeting key có thể làm hành vi fractional targeting không như mong muốn. Xem [OpenFeature — Evaluation Context](https://openfeature.dev/specification/sections/evaluation-context/).
+OpenFeature defines an evaluation context and targeting key to identify the subject being evaluated. Depending on the provider, omitting a targeting key can cause fractional targeting to behave unexpectedly. See [OpenFeature — Evaluation Context](https://openfeature.dev/specification/sections/evaluation-context/).
 
-Trong recovery, tenant, account, phương thức và region có ý nghĩa bảo mật phải được lấy từ nguồn phía máy chủ có thẩm quyền. Không cho query parameter như `cohort=baseline`, header tự khai `risk=low` hoặc cookie frontend quyết định đường kiểm tra bằng chứng.
+In recovery, security-relevant tenant, account, method, and region attributes must come from authoritative server-side sources. Never let query parameters like `cohort=baseline`, self-asserted headers like `risk=low`, or frontend cookies decide the evidence-verification path.
 
-Một thuộc tính như locale có thể do người dùng lựa chọn cho giao diện, nhưng không vì vậy mà được dùng để bỏ qua một bước xác minh. Mỗi thuộc tính targeting cần có nguồn, mức tin cậy và mục đích rõ ràng.
+An attribute such as locale may be user-selected for UI, but must never be used to bypass a verification step. Every targeting attribute needs a clear source, trust level, and purpose.
 
-### 5.3. Tính ổn định của bucket
+### 5.3. Bucket stability
 
-Một thiết kế có thể ánh xạ bộ `(tenant_id, account_id, rollout_id)` vào bucket bằng thuật toán xác định. Nếu dùng HMAC để hạn chế tiết lộ định danh gốc, cần canonical encoding không mơ hồ, key version ổn định và cùng thuật toán ở mọi nơi tham gia quyết định.
+A design might deterministically map `(tenant_id, account_id, rollout_id)` to a bucket. If using HMAC to limit exposure of raw identifiers, use unambiguous canonical encoding, a stable key version, and identical algorithms everywhere decisions are made.
 
-Không dùng bucket do client gửi và không dùng bucket như bằng chứng được phép recovery. Khi tăng candidate từ 1% lên 5%, một cách chọn có tính lồng nhau là giữ nguyên bucket và tăng ngưỡng từ 100 lên 500 trên 10.000 bucket. Nếu thay key hoặc cách mã hóa cùng lúc, nhóm có thể bị phân lại và mất tính ổn định đó.
+Never use client-supplied buckets and never treat bucket membership as proof of recovery eligibility. When ramping candidate from 1% to 5%, a nested selection approach keeps buckets fixed and raises the threshold from 100 to 500 out of 10,000 buckets. Changing the key or encoding at the same time can reshuffle cohorts and break that stability.
 
-HMAC không làm dữ liệu trở thành vô danh tuyệt đối. Targeting key vẫn có thể liên kết các sự kiện và cần được bảo vệ, giới hạn mục đích và quản lý lưu giữ. Tránh gửi email, số điện thoại, hồ sơ xác minh hoặc token tới hệ thống flag nếu không cần cho quyết định.
+HMAC does not make data completely anonymous. Targeting keys can still correlate events and require protection, purpose limitation, and retention management. Avoid sending emails, phone numbers, verification records, or tokens to flag systems unless strictly needed for decisions.
 
-### 5.4. Không để bắt đầu nhiều request thành cách chọn luồng yếu hơn
+### 5.4. Do not let starting multiple requests become a way to pick a weaker flow
 
-Nếu một tài khoản được bốc lại ngẫu nhiên cho mỗi lần thử, người dùng hoặc kẻ lạm dụng có thể tạo nhiều request đến khi gặp biến thể mong muốn. Cách chia nhóm và giới hạn lạm dụng phải được đánh giá cùng nhau.
+If an account is randomly re-drawn on every attempt, a user or abuser can spawn repeated requests until landing on a preferred variant. Cohort assignment and abuse limits must be evaluated together.
 
-Các biến thể đưa vào production đều phải đáp ứng điều kiện tối thiểu hiện hành. Nếu baseline đã có lỗ hổng không còn được chấp nhận, không giữ nó như nhóm đối chứng rồi cho rằng tỷ lệ nhỏ làm rủi ro trở nên hợp lệ.
+Every variant shipped to production must meet current minimum security requirements. If baseline already carries an unacceptable flaw, do not keep it around as a control group assuming a small percentage makes the risk acceptable.
 
-## 6. Cố định quyết định cho request đang chạy
+## 6. Pinning decisions for in-flight requests
 
-Khi tạo một recovery request, nên lưu những định danh đủ để tiếp tục và giải thích hành vi. Không chỉ lưu `candidate=true` vì ý nghĩa của candidate có thể đổi ở lần cấu hình sau.
+When creating a recovery request, persist identifiers sufficient to resume and explain behavior. Do not store merely `candidate=true`, because what “candidate” means can change in a later configuration.
 
-Ví dụ metadata phía máy chủ:
+Example server-side metadata:
 
 ```json
 {
@@ -180,162 +180,162 @@ Ví dụ metadata phía máy chủ:
 }
 ```
 
-Đây là metadata nội bộ, không phải token cho phép hành động. Việc client biết request reference không tự cấp quyền hoàn tất recovery.
+This is internal metadata, not an action-authorizing token. Knowing the request reference on the client does not grant completion rights.
 
-Tại bước resend, xác minh mã hoặc hoàn tất, hệ thống nạp request và dùng assignment đã lưu. Nếu cần chuyển policy, phải có quy trình migration cụ thể: điều kiện chuyển, bằng chứng được giữ, bằng chứng phải xác minh lại và cách xử lý phần trạng thái không tương thích.
+During resend, code verification, or completion, the system loads the request and honors its persisted assignment. If migrating policies is necessary, define a concrete migration workflow: transition conditions, retained evidence, evidence needing re-verification, and handling of incompatible state.
 
-### Policy được cố định không loại bỏ kiểm tra hiện hành
+### Pinned policy does not bypass current checks
 
-Lưu revision không có nghĩa yêu cầu được phép bỏ qua token đã dùng, tài khoản bị khóa, lệnh thu hồi hoặc một ràng buộc khẩn cấp có thẩm quyền. Một quyết định hoàn tất vẫn cần kiểm tra cả hợp đồng của request và trạng thái bảo mật hiện tại.
-
-```text
-Tiếp tục request = policy revision đã lưu
-                  + bằng chứng và trạng thái của request
-                  + trạng thái tài khoản hiện tại
-                  + ràng buộc thu hồi/hạn chế hiện hành
-```
-
-Dấu cộng là tập điều kiện phải thỏa. Không trộn tùy ý một số trường của policy cũ với một số trường của policy mới rồi coi kết quả là policy đã được phê duyệt.
-
-Nếu policy được gắn không thể nạp hoặc không còn được phép sử dụng, hệ thống cần trì hoãn, yêu cầu xác minh bổ sung hoặc bắt đầu lại theo quyết định đã định. Không âm thầm chuyển một request mất MFA sang một luồng đặt lại password dễ hơn chỉ vì flag đang trả baseline.
-
-## 7. Default, lỗi provider và snapshot cũ
-
-Một giá trị mặc định phải được chọn theo ý nghĩa của hành động. “Luôn trả false khi lỗi” không phải quy tắc an toàn dùng cho mọi flag.
-
-Ví dụ, với `use_new_screen`, false có thể chỉ là quay về màn hình cũ. Với `require_additional_verification`, false có thể bỏ một điều kiện bảo vệ. Với `allow_new_requests`, false có thể dừng admission. Cùng giá trị boolean nhưng hậu quả khác nhau.
-
-OpenFeature quy định evaluation trả default khi có lỗi bất thường; khi không có provider, no-op provider cũng trả default. Detailed evaluation cung cấp thông tin như error code, reason hoặc variant, nhưng một số metadata là best effort. Vì vậy, không coi “có value” hoặc “không ném exception” là bằng chứng đã nhận cấu hình hợp lệ. Xem [OpenFeature — Flag Evaluation API](https://openfeature.dev/specification/sections/flag-evaluation/).
-
-### 7.1. Dùng trạng thái rõ nghĩa ở tầng tích hợp
-
-Một adapter của sản phẩm có thể chuẩn hóa kết quả thành các trạng thái như:
-
-- `RESOLVED`: đã phân giải được một cấu hình trong phạm vi và điều kiện cho phép.
-- `LAST_KNOWN_GOOD`: dùng snapshot đã kiểm chứng còn trong thời hạn được chấp nhận.
-- `UNAVAILABLE`: chưa có hoặc không thể xác định snapshot có thể dùng.
-- `INVALID`: sai schema, sai phạm vi, biến thể không được nhận diện hoặc tham chiếu policy không hợp lệ.
-
-Các tên này là thiết kế của ứng dụng, không phải trạng thái mà mọi SDK tự trả về. Tầng tích hợp cần kiểm tra giá trị và metadata thực tế của provider, cùng các bằng chứng về revision/phạm vi mà sản phẩm yêu cầu.
-
-Một biến thể không biết như `candidate-v-next` không được tự chuyển thành cho phép mặc định. Node không hỗ trợ biến thể cần hành vi lỗi rõ ràng và tín hiệu vận hành tương ứng.
-
-### 7.2. Last-known-good cần có giới hạn
-
-Snapshot đã dùng tốt trước đó chỉ được tiếp tục dùng khi còn phù hợp với chính sách hiện hành. Cần xác định nguồn, revision, thời hạn được phép dùng, phạm vi và điều kiện khiến nó không còn hợp lệ.
-
-Không mỗi lần đọc cache lại kéo dài thời hạn của snapshot. Nếu nguồn không còn kết nối, cách gia hạn đó có thể giữ một cấu hình cũ vô hạn và khiến lệnh dừng không bao giờ tới điểm thực thi.
-
-Tách việc được dùng snapshot rollout cũ với việc kiểm tra thu hồi hiện tại. Một snapshot chọn cohort còn trong hạn không đủ chứng minh một token chưa bị thu hồi hoặc tài khoản chưa bị chặn.
-
-### 7.3. Chọn hành vi lỗi theo từng hoạt động
-
-| Hoạt động | Một lựa chọn có thể được thiết kế | Điều không được suy ra |
-| --- | --- | --- |
-| Tạo request mới khi không có snapshot | Trì hoãn có kiểm soát hoặc dùng baseline còn được phép theo hợp đồng rõ ràng | Mọi baseline đều an toàn để fallback |
-| Tiếp tục request đã lưu policy | Nạp policy đã gắn nếu còn được phép và đủ trạng thái hiện hành | Phải đánh giá lại tỷ lệ canary |
-| Không nạp được policy đã gắn | Trì hoãn hoàn tất hoặc chuyển xử lý theo quy trình | Được tự bỏ kiểm tra để giảm lỗi |
-| Không xác định được trạng thái thu hồi cần thiết | Chặn thao tác nhạy cảm đến khi có trạng thái đáng tin | Cache rollout có thể thay trạng thái thu hồi |
-| Mất telemetry của canary | Tạm dừng tăng phạm vi và điều tra | Không thấy alarm là rollout khỏe |
-
-Provider có thể cung cấp status và chi tiết lỗi riêng; những dữ liệu đó hỗ trợ quyết định vận hành nhưng không thay nghiệp vụ recovery. Vai trò và hợp đồng resolution của provider được mô tả trong [OpenFeature — Provider](https://openfeature.dev/specification/sections/providers/).
-
-## 8. Triển khai theo giai đoạn và giới hạn ảnh hưởng
-
-Canary là triển khai giới hạn phạm vi và thời gian để đánh giá có nên mở rộng thay đổi. Cách tiếp cận này được trình bày trong [Google SRE Workbook — Canarying Releases](https://sre.google/workbook/canarying-releases/). Với recovery, cần bổ sung tiêu chí về bằng chứng, token và hậu quả sau khôi phục, thay vì chỉ nhìn lỗi HTTP.
-
-Một kế hoạch minh họa:
-
-| Giai đoạn | Phạm vi | Mục tiêu trước khi chuyển tiếp |
-| --- | --- | --- |
-| Kiểm thử trước production | Dữ liệu tổng hợp, môi trường kiểm thử | Đúng luồng, tương thích và xử lý lỗi |
-| Shadow giới hạn | Tính thử quyết định trên luồng cho phép | So sánh kết quả không tạo side effect recovery |
-| Nhóm kiểm chứng có kiểm soát | Tài khoản thử nghiệm được quản lý | Kiểm tra hành trình đầu cuối và bằng chứng audit |
-| Canary nhỏ | Nhóm production đủ điều kiện đã được xác định | Đủ quan sát về an toàn, khả dụng và hỗ trợ |
-| Mở rộng theo đợt | Tăng tỷ lệ hoặc thêm region/tenant | Không vượt tiêu chí dừng và có khả năng vận hành |
-| Hoàn tất | Toàn phạm vi được chấp thuận | Kiểm chứng yêu cầu cũ, rollback và kế hoạch bỏ flag |
-
-Không mặc định tài khoản nhân viên đại diện được mọi hành vi của người dùng. Họ có thể dùng một loại thiết bị, ngôn ngữ hoặc phương thức xác minh khác. Phải xem xét độ bao phủ của phương thức recovery, client và nhóm người dùng chịu tác động.
-
-### Shadow phải thực sự không tạo tác động
-
-Shadow phù hợp cho việc tính thử quyết định thuần hoặc so sánh kết quả trên dữ liệu được phép. Không chạy song song hai luồng thật rồi gọi một luồng là shadow nếu cả hai đều gửi OTP, tiêu thụ grant, cập nhật MFA hoặc chuyển hồ sơ sang nhà cung cấp ngoài.
-
-Nếu cần gọi dịch vụ ngoài để đánh giá, phải xác định riêng quyền gửi dữ liệu, chi phí, giới hạn và side effect. Cách đo rollout không tự cấp quyền mở rộng phạm vi xử lý dữ liệu.
-
-### Tăng một chiều có kiểm soát
-
-Nếu vừa đổi thuật toán rủi ro, provider, token format và session policy trong cùng đợt, khó xác định nguyên nhân khi kết quả xấu đi. Nên tách thay đổi khi có thể, hoặc quản lý chúng như một bundle tương thích đã được đánh giá và có quan sát đủ chi tiết.
-
-## 9. Tương thích token, dữ liệu và nhiều phiên bản ứng dụng
-
-Feature flag không sửa được việc một node cũ không đọc được token mới. Trước activation, phải kiểm tra năng lực của mọi thành phần có thể nhận request trong phạm vi rollout, kể cả worker, callback handler và dịch vụ hỗ trợ.
-
-Một trình tự tương thích thường được thiết kế là:
-
-1. Triển khai khả năng đọc cả dữ liệu cũ và dữ liệu mới trong phạm vi được phép.
-2. Kiểm chứng reader, routing và schema trước khi writer mới phát hành dữ liệu.
-3. Bật phát hành dữ liệu mới cho cohort giới hạn.
-4. Theo dõi yêu cầu cũ đến khi hết vòng đời hoặc được xử lý theo policy.
-5. Chỉ bỏ reader/schema cũ khi đã đạt điều kiện kết thúc tương thích.
-
-Đây là thứ tự thiết kế, không phải yêu cầu phải chấp nhận mọi định dạng cũ vô hạn. Nếu định dạng cũ có rủi ro không chấp nhận được, có thể cần thu hồi và yêu cầu bắt đầu lại; quyết định đó phải được thể hiện rõ.
-
-### Ví dụ đổi token format
-
-Baseline phát hành format 2, candidate phát hành format 3. Trước khi bật candidate, các node có thể nhận liên kết format 3 phải biết cách phân giải và kiểm tra format đó. Khi tắt phát hành format 3, token format 3 đã phát hành vẫn cần một hành vi xác định: tiếp tục được xác minh đúng policy hoặc bị thu hồi có chủ đích.
-
-Không thử parser format 2 rồi format 3 rồi một parser “dễ tính” mà bỏ qua mục đích, tenant hoặc các kiểm tra chữ ký cần thiết. Hỗ trợ nhiều định dạng phải có phân loại và kiểm tra rõ ràng, không phải thử mọi đường đến khi một đường chấp nhận.
-
-### Schema migration và callback
-
-Thay đổi schema nên tránh khiến bản ứng dụng còn phục vụ traffic không thể đọc/ghi dữ liệu. Nếu thêm field `policy_revision`, phải xác định ý nghĩa của record legacy không có field đó; không mặc định gán revision mới nhất cho mọi record cũ.
-
-Callback từ provider cần liên kết với request và provider transaction đã lưu. Nếu flag routing đổi từ provider A sang B, callback cũ từ A không được tự chuyển thành bằng chứng của B hoặc bị xác nhận chỉ vì B đang là provider mặc định.
-
-Rollback ứng dụng chỉ khả thi nếu bản đích còn hiểu dữ liệu và trạng thái đã được phát hành. “Có thể tắt flag” không đồng nghĩa “có thể quay về bất kỳ binary cũ nào”.
-
-## 10. Đo rollout bằng chỉ số đúng mẫu số và thời gian
-
-Recovery có nhiều độ trễ. Email có thể đến muộn, người dùng có thể mở liên kết sau vài phút, xác minh thủ công có thể kéo dài lâu hơn một cửa sổ theo dõi hạ tầng. Vì vậy, cần đo theo cohort và thời điểm tạo request, không chỉ đếm response trong phút hiện tại.
-
-### 10.1. Nhóm chỉ số
-
-| Nhóm | Ví dụ | Cách đọc đúng |
-| --- | --- | --- |
-| Khả dụng | Lỗi tạo request, timeout provider, lỗi nạp policy | Tách theo biến thể, phương thức, region và revision |
-| Hành trình | Tỷ lệ đi tới bước xác minh, hoàn tất, hết hạn, bắt đầu lại | Dùng cohort đã có đủ thời gian quan sát |
-| An toàn | Tái sử dụng grant, sai tenant, thiếu bằng chứng bắt buộc | Xác định sự kiện có độ tin cậy và ưu tiên điều tra |
-| Session/credential | Thu hồi thất bại, token cũ tiếp tục được chấp nhận | Đối chiếu ranh giới thu hồi đã cam kết |
-| Chống lạm dụng | Resend, số lần thử sai, số lần tạo request | Giữ kiểm soát chung, không cho đổi biến thể để reset hạn mức |
-| Hỗ trợ và tiếp cận | Chuyển hỗ trợ, bỏ cuộc, lỗi theo client/ngôn ngữ | Không chỉ nhìn số ticket tổng |
-| Cấu hình | Snapshot lỗi, stale, chênh lệch revision giữa node | Phân biệt mất quan sát với hoạt động bình thường |
-
-Một tỷ lệ hoàn tất có thể được định nghĩa là:
+Storing a revision does not permit a request to ignore consumed tokens, locked accounts, revocation orders, or authoritative emergency constraints. Completion decisions must still validate both the request's contract and current security state.
 
 ```text
-tỷ lệ hoàn tất của cohort
-    = số request trong cohort đạt trạng thái hoàn tất theo định nghĩa
-      / số request đủ điều kiện trong cùng cohort đã có đủ cửa sổ quan sát
+Continue request = persisted policy revision
+                  + request evidence and state
+                  + current account state
+                  + active revocation/restriction constraints
 ```
 
-Cần định nghĩa rõ request trùng, retry, synthetic account và traffic lạm dụng được tính thế nào. Không chuyển các trường hợp lỗi ra khỏi mẫu số để làm chỉ số đẹp hơn.
+The plus signs represent a conjunction of conditions that must all hold. Never arbitrarily mix some fields from an old policy with some fields from a new policy and treat the result as an approved policy.
 
-Nếu candidate mới được bật năm phút trong khi baseline đã được quan sát một giờ, so sánh trực tiếp tỷ lệ hoàn tất có thể sai do độ trễ. Cũng cần xem xét phân phối tenant, thiết bị và phương thức; hai cohort không tương đương có thể cho kết quả khác dù implementation không thay đổi chất lượng.
+If the pinned policy can no longer be loaded or is no longer permitted, the system must defer, require additional verification, or restart per defined rules. Never silently drop an MFA-loss request into an easier password-reset flow just because a flag now returns baseline.
 
-### 10.2. Tiêu chí dừng và tăng phạm vi
+## 7. Defaults, provider errors, and stale snapshots
 
-Nên xác định trước các sự kiện phải dừng ngay để điều tra và các chỉ số cần quan sát đủ lâu. Ví dụ, một lần chấp nhận grant sai tenant được xác nhận không phải vấn đề có thể bỏ qua chỉ vì tỷ lệ lỗi tổng còn thấp.
+Default values must be chosen according to the semantics of the action. “Always return false on error” is not a universally safe rule for every flag.
 
-Các ngưỡng khả dụng cần căn cứ baseline, SLO, lượng request và độ tin cậy của phép đo. Không dùng một ngưỡng phần trăm sao chép từ hệ thống khác để kết luận canary an toàn. Không có sự kiện xấu trong một mẫu rất nhỏ không chứng minh không tồn tại lỗi.
+For example, for `use_new_screen`, false may simply show the old UI. For `require_additional_verification`, false drops a security check. For `allow_new_requests`, false halts admission. Same boolean value, entirely different consequences.
 
-Nếu tự động rollback dựa vào alarm, phải kiểm chứng alarm và quyền thực thi thực sự hoạt động. AWS AppConfig là một ví dụ có cơ chế theo dõi CloudWatch alarm để rollback cấu hình, với các điều kiện vận hành được mô tả trong [AWS AppConfig — Monitoring deployments](https://docs.aws.amazon.com/appconfig/latest/userguide/monitoring-deployments.html). Việc rollback config của nền tảng không tự đảo ngược thay đổi credential hoặc thông báo đã gửi của ứng dụng.
+OpenFeature specifies that evaluation returns the default upon abnormal errors; when no provider is registered, the no-op provider likewise returns the default. Detailed evaluation supplies error codes, reasons, or variants, though some metadata is best-effort. Thus, never treat “got a value” or “did not throw an exception” as proof that valid configuration was received. See [OpenFeature — Flag Evaluation API](https://openfeature.dev/specification/sections/flag-evaluation/).
 
-## 11. Ví dụ Java: chọn policy cho yêu cầu mới
+### 7.1. Using explicit states in the integration layer
 
-Ví dụ Java 17 sau tách quyết định phân phối khỏi việc cho phép recovery. Nó không phụ thuộc một SDK flag cụ thể: một adapter phía trước chịu trách nhiệm tạo snapshot đã kiểm chứng và cohort assignment từ nguồn có thẩm quyền.
+A product adapter can normalize outcomes into states such as:
 
-Selector chỉ xử lý **request mới**. Request đã tồn tại phải nạp assignment đã lưu, không gọi selector để bốc lại biến thể.
+- `RESOLVED`: resolved a configuration within permitted scope and conditions.
+- `LAST_KNOWN_GOOD`: using a verified snapshot still within its acceptable window.
+- `UNAVAILABLE`: no usable snapshot is available or determinable.
+- `INVALID`: bad schema, out of scope, unrecognized variant, or invalid policy reference.
+
+These names are an application design, not states returned automatically by every SDK. The integration layer must inspect actual provider values and metadata alongside revision/scope evidence required by the product.
+
+An unknown variant such as `candidate-v-next` must not silently coerce into a permissive default. Nodes that do not support a variant need clear failure behavior and corresponding operational signals.
+
+### 7.2. Last-known-good must be bounded
+
+A previously valid snapshot may remain in use only while still compliant with current policy. Define its source, revision, maximum usable lifetime, scope, and invalidation conditions.
+
+Never extend a snapshot's expiration on every cache read. If the source becomes unreachable, that pattern can preserve stale configuration forever and prevent stop commands from ever taking effect.
+
+Separate eligibility to use an old rollout snapshot from current revocation checks. A still-valid cohort-selection snapshot does not prove a token is unrevoked or an account is unblocked.
+
+### 7.3. Choosing error behavior per operation
+
+| Operation | A designable choice | What must not be inferred |
+| --- | --- | --- |
+| Create new request when snapshot missing | Controlled deferral or fallback to baseline if still allowed by explicit contract | Every baseline is safe to fall back to |
+| Resume request with persisted policy | Load pinned policy if still permitted and current state holds | Must re-evaluate canary percentage |
+| Cannot load pinned policy | Defer completion or route per defined workflow | May drop checks to reduce errors |
+| Cannot determine required revocation state | Block sensitive operations until reliable state is available | Rollout cache can substitute for revocation state |
+| Canary telemetry lost | Pause scope expansion and investigate | No alarms means the rollout is healthy |
+
+Providers may surface custom statuses and error details; these assist operational decisions but do not replace recovery business logic. Provider roles and resolution contracts are described in [OpenFeature — Provider](https://openfeature.dev/specification/sections/providers/).
+
+## 8. Staged deployment and blast-radius limitation
+
+Canarying is a bounded-scope, time-bounded deployment to evaluate whether a change should expand. This approach is detailed in [Google SRE Workbook — Canarying Releases](https://sre.google/workbook/canarying-releases/). For recovery, criteria around evidence, tokens, and post-recovery effects must be added rather than watching HTTP error rates alone.
+
+An illustrative plan:
+
+| Stage | Scope | Gate before advancing |
+| --- | --- | --- |
+| Pre-production testing | Synthetic data, test environments | Correct flow, compatibility, and error handling |
+| Bounded shadow | Trial-compute decisions on allowed flows | Compare outcomes without creating recovery side effects |
+| Controlled verification group | Managed test accounts | End-to-end journey checks and audit evidence |
+| Small canary | Defined eligible production group | Adequate observability across security, availability, and support |
+| Wave expansion | Increase percentage or add regions/tenants | No stop criteria breached and operational readiness confirmed |
+| Completion | Full approved scope | Verify legacy requests, rollback readiness, and flag-removal plan |
+
+Do not assume employee accounts represent all user behavior. They may use different devices, languages, or verification methods. Account for coverage across recovery methods, clients, and affected user populations.
+
+### Shadow mode must truly produce zero side effects
+
+Shadowing fits pure decision computation or comparing outcomes on authorized data. Never run two live flows in parallel and call one “shadow” if both send OTPs, consume grants, update MFA, or forward records to external providers.
+
+If calling an external service is required for evaluation, separately authorize data transmission, cost, limits, and side effects. Rollout measurement techniques do not automatically authorize expanding data-processing scope.
+
+### Controlled single-dimension changes
+
+Changing risk algorithms, providers, token formats, and session policies in a single wave makes root-causing regressions difficult. Split changes when possible, or manage them as an evaluated, compatible bundle with fine-grained observability.
+
+## 9. Token, data, and multi-version application compatibility
+
+Feature flags cannot fix an old node that cannot parse a new token. Prior to activation, verify capabilities across every component that may receive requests within rollout scope, including workers, callback handlers, and supporting services.
+
+A standard compatibility sequence is typically designed as:
+
+1. Deploy ability to read both old and new data within permitted scope.
+2. Verify readers, routing, and schemas before new writers emit new data.
+3. Enable emitting new data for a bounded cohort.
+4. Track legacy requests until their lifecycles end or they are handled per policy.
+5. Remove old readers/schemas only after compatibility exit criteria are met.
+
+This is a design ordering, not a requirement to accept every legacy format forever. If an old format carries unacceptable risk, revocation and restart may be necessary; that decision must be explicit.
+
+### Example: changing token formats
+
+Baseline issues format 2; candidate issues format 3. Before enabling candidate, nodes that might receive format-3 links must know how to parse and validate format 3. When disabling format-3 issuance, already-issued format-3 tokens still require deterministic handling: continue verifying per policy or explicitly revoke.
+
+Never chain format-2 parsers, format-3 parsers, and a “permissive” parser that skips purpose, tenant, or required signature checks. Supporting multiple formats requires explicit classification and validation, not trying every parser until one accepts.
+
+### Schema migrations and callbacks
+
+Schema changes should avoid breaking application versions still serving traffic. When adding a `policy_revision` field, define what legacy records lacking that field mean; do not implicitly assign the latest revision to every old record.
+
+Provider callbacks must correlate to persisted requests and provider transactions. If a routing flag flips from provider A to B, late callbacks from A must not silently become evidence for B or be validated solely because B is now the default provider.
+
+Application rollback is feasible only if the target version still understands the data and states already emitted. “Can flip the flag off” does not mean “can revert to any old binary”.
+
+## 10. Measuring rollouts with accurate denominators and timing
+
+Recovery involves long latencies. Emails may arrive late, users may open links minutes later, and manual reviews may outlast infrastructure monitoring windows. Therefore, measure by cohort and request-creation time rather than just counting current-minute responses.
+
+### 10.1. Metric groups
+
+| Group | Examples | Proper interpretation |
+| --- | --- | --- |
+| Availability | Request-creation errors, provider timeouts, policy-load errors | Slice by variant, method, region, and revision |
+| Funnel | Rates reaching verification, completion, expiration, restart | Use cohorts that have matured through the observation window |
+| Security | Grant reuse, tenant mismatch, missing mandatory evidence | Treat as high-confidence alerts and prioritize investigation |
+| Session/credential | Revocation failures, old tokens still accepted | Compare against committed revocation boundaries |
+| Anti-abuse | Resends, failed attempts, request-creation counts | Enforce unified controls; never let variant switches reset quotas |
+| Support & accessibility | Support escalations, drop-offs, client/locale errors | Look beyond aggregate ticket counts |
+| Configuration | Failed/stale snapshots, cross-node revision skew | Distinguish blind spots from normal operation |
+
+A completion rate can be defined as:
+
+```text
+cohort completion rate
+    = requests in cohort reaching defined completion state
+      / eligible requests in the same cohort with sufficient observation window
+```
+
+Clearly define how duplicates, retries, synthetic accounts, and abusive traffic are counted. Do not drop failure cases out of the denominator just to make metrics look healthier.
+
+If candidate has been live for five minutes while baseline has an hour of history, direct completion-rate comparisons can skew due to latency. Also examine tenant, device, and method distributions; two non-equivalent cohorts can diverge even when implementation quality is unchanged.
+
+### 10.2. Stop and expansion criteria
+
+Pre-define events that require an immediate halt for investigation alongside metrics needing longer observation windows. For example, a single confirmed cross-tenant grant acceptance is never something to ignore just because overall error rates are low.
+
+Availability thresholds must reflect baselines, SLOs, request volume, and measurement confidence. Never copy a percentage threshold from another system to declare a canary safe. Seeing zero bad events in a tiny sample does not prove zero bugs exist.
+
+If automating rollbacks via alarms, verify that both alarms and execution permissions actually work. AWS AppConfig is an example supporting CloudWatch alarms to roll back configurations, under operational conditions described in [AWS AppConfig — Monitoring deployments](https://docs.aws.amazon.com/appconfig/latest/userguide/monitoring-deployments.html). Platform config rollback does not automatically undo application-level credential changes or already-sent notifications.
+
+## 11. Java example: selecting policy for a new request
+
+The following Java 17 example separates distribution decisions from recovery authorization. It does not depend on a specific flag SDK: an upstream adapter supplies a verified snapshot and cohort assignment from authoritative sources.
+
+The selector handles **new requests** only. Existing requests must load persisted assignments rather than calling the selector to re-roll variants.
 
 ```java
 import java.time.Instant;
@@ -457,127 +457,127 @@ public final class RecoveryRolloutSelector {
 }
 ```
 
-Một bộ ví dụ đầu vào có thể dùng thời điểm `2030-05-12T08:05:00Z`, snapshot còn hạn đến `08:15:00Z`, tỷ lệ 100 basis point và bucket 42. Nếu policy candidate được admission hiện hành cho phép, selector trả `ASSIGNED` với candidate policy. Bucket 420 trả baseline policy theo cùng điều kiện. Đây là kết quả lựa chọn luồng, chưa phải quyền đổi password hoặc MFA.
+A sample input set might use timestamp `2030-05-12T08:05:00Z`, snapshot valid until `08:15:00Z`, rate 100 basis points, and bucket 42. If the candidate policy is permitted by current admission, the selector returns `ASSIGNED` with the candidate policy. Bucket 420 returns the baseline policy under the same conditions. This is a flow-selection result, not permission to change passwords or MFA.
 
-Những giới hạn cần hiểu khi tích hợp:
+Integration boundaries to keep in mind:
 
-- Java record chỉ giữ dữ liệu; nó không chứng minh snapshot đã được phê duyệt hoặc assignment chưa bị giả mạo.
-- Bucket phải được tạo phía máy chủ theo đúng thuật toán và key version; không bind trực tiếp record từ request body của client.
-- `usableUntil` do cơ chế kiểm chứng freshness quản lý; không tự kéo dài khi đọc cache.
-- `CurrentPolicyAdmission` phải dựa trên trạng thái có thẩm quyền và xử lý tình huống không xác định được trạng thái. Ví dụ quy ước trả `UNAVAILABLE`; lỗi hạ tầng không được đổi thành `ALLOWED`.
-- Nếu admission ném exception, tầng ứng dụng phải xử lý thành lỗi/trì hoãn có kiểm soát; không cấp policy fallback trong catch để tiếp tục bằng mọi giá.
-- Trước khi phát hành credential hoặc commit side effect, tầng nghiệp vụ cần bảo đảm trạng thái hiện hành và assignment còn hợp lệ theo cơ chế đồng thời của hệ thống.
+- Java records only hold data; they do not prove a snapshot was approved or an assignment was not forged.
+- Buckets must be computed server-side using the right algorithm and key version; never bind records directly from client request bodies.
+- `usableUntil` is governed by freshness validation; never extend it upon cache reads.
+- `CurrentPolicyAdmission` must consult authoritative state and handle indeterminate states. The convention returns `UNAVAILABLE`; infrastructure errors must never be converted to `ALLOWED`.
+- If admission throws an exception, the application layer must treat it as a controlled error/deferral; never supply a fallback policy in a catch block to forge ahead at all costs.
+- Before issuing credentials or committing side effects, the business layer must ensure current state and assignment remain valid under the system's concurrency guarantees.
 
-Sau `ASSIGNED`, việc lưu policy revision cùng request, phát hành token và ghi outbox cần được phối hợp theo transaction của sản phẩm. Nếu có retry tạo request, cần idempotency phù hợp để không tạo hai request với hai quyết định khác nhau ngoài ý muốn.
+After `ASSIGNED`, persisting the policy revision alongside the request, issuing tokens, and writing outbox entries must be coordinated within the product's transaction model. If request creation is retried, use proper idempotency so retries do not spawn two requests with different decisions unexpectedly.
 
-## 12. Kill switch và rollback có phạm vi cụ thể
+## 12. Scoped kill switches and rollbacks
 
-Một kill switch tốt phải nêu rõ đối tượng bị dừng. Hành vi minh họa:
+An effective kill switch must specify exactly what is being halted. Illustrative behaviors:
 
-| Lệnh vận hành | Yêu cầu mới | Yêu cầu đang chạy | Credential đã phát hành |
+| Operational command | New requests | In-flight requests | Already-issued credentials |
 | --- | --- | --- | --- |
-| Giảm candidate về 0% | Chọn baseline nếu baseline còn được phép | Giữ assignment đã lưu theo policy | Không tự thay hạn hoặc thu hồi |
-| Dừng admission một phương thức | Tạm không tạo request mới cho phương thức đó | Tiếp tục hoặc dừng theo lệnh có ngữ nghĩa riêng | Không mặc định mất hiệu lực |
-| Dừng completion theo phạm vi | Có thể vẫn cho nhận yêu cầu nếu policy cho phép | Chặn commit thao tác trong phạm vi đã định | Cần cơ chế kiểm tra hạn chế hiện hành |
-| Thu hồi một thế hệ token | Phát hành mới theo quyết định riêng | Token thuộc thế hệ bị thu hồi không được dùng | Bị từ chối theo nguồn trạng thái thu hồi |
-| Rollback binary | Phụ thuộc khả năng bản đích và routing | Chỉ tiếp tục nếu bản đích hiểu trạng thái | Không làm sống lại token đã dùng/thu hồi |
+| Reduce candidate to 0% | Select baseline if baseline is still allowed | Keep persisted assignment per policy | Does not alter lifetimes or revoke |
+| Pause admission for one method | Temporarily stop creating new requests for that method | Continue or stop via separate command semantics | Not invalidated by default |
+| Pause completion by scope | May still accept requests if policy allows | Block commits within defined scope | Requires active restriction enforcement |
+| Revoke a token generation | New issuance follows separate decision | Tokens from revoked generation cannot be used | Rejected against revocation state source |
+| Binary rollback | Depends on target binary capability and routing | Continues only if target understands state | Must not revive consumed/revoked tokens |
 
-Không đặt lại security epoch, khôi phục cờ `consumed=false` hoặc nạp dữ liệu token cũ để “quay về như trước”. Những thao tác này có thể làm sống lại quyền khôi phục đã kết thúc.
+Never reset security epochs, flip `consumed=false`, or reload old token data to “go back to how things were”. Those actions can resurrect expired recovery authority.
 
-Một rollout tạo password mới, gỡ MFA hoặc đăng ký authenticator không được hoàn tác bằng cách khôi phục toàn bộ database snapshot cũ. Các hậu quả bảo mật cần được xử lý bằng quy trình có chủ đích cho đúng tài khoản và bằng chứng.
+A rollout that created new passwords, removed MFA, or enrolled authenticators cannot be undone by restoring an entire old database snapshot. Security consequences must be remediated intentionally for the exact affected accounts and evidence.
 
-### Khi baseline không còn được phép
+### When baseline is no longer allowed
 
-Giả sử candidate thay một lỗ hổng nghiêm trọng của baseline nhưng candidate gặp lỗi gửi email. Tắt candidate và quay lại baseline có thể không phải phương án được chấp thuận. Có thể cần dừng một phương thức, sửa lỗi hoặc dùng tuyến xử lý khác đã được đánh giá.
+Suppose candidate fixed a critical vulnerability in baseline, yet candidate hits email-delivery errors. Disabling candidate and returning to baseline may not be an approved option. You may need to halt that method, patch the bug, or use another evaluated route.
 
-Vì vậy, runbook nên có danh sách policy còn được phép dùng hiện tại và điều kiện rollback. Không chỉ lưu một ô “previous version” rồi tự động coi mọi phiên bản trước là an toàn.
+Runbooks should therefore list currently permitted policies and rollback conditions—never store just a “previous version” slot and blindly assume every prior version is safe.
 
-### Độ trễ của lệnh dừng
+### Propagation latency of stop commands
 
-Control plane cập nhật flag không bảo đảm mọi node nhận ngay. Cần đo độ trễ, xác nhận revision quan sát được và có hành vi khi node không thể nhận cấu hình mới.
+Updating a flag in the control plane does not guarantee every node receives it instantly. Measure propagation latency, confirm observed revisions, and define behavior when nodes cannot fetch new config.
 
-Nếu một thao tác đòi hỏi hạn chế có hiệu lực chặt chẽ hơn độ trễ phân phối flag, cần cơ chế enforcement phù hợp tại điểm thực hiện. Không dùng dashboard hiển thị `OFF` làm bằng chứng duy nhất rằng mọi request ở mọi node đã bị chặn.
+If an operation requires tighter enforcement than flag-distribution latency allows, place enforcement at the execution point itself. Never use a dashboard showing `OFF` as sole proof that every request on every node has been blocked.
 
-## 13. Bảo vệ control plane và dữ liệu targeting
+## 13. Protecting the control plane and targeting data
 
-Quyền sửa flag recovery có thể làm thay đổi trải nghiệm, nhà cung cấp hoặc đường đi xác minh của một lượng lớn tài khoản. Cần phân quyền theo môi trường, loại thay đổi và phạm vi tác động phù hợp.
+Permission to edit recovery flags can alter the experience, providers, or verification paths for large numbers of accounts. Scope permissions by environment, change type, and blast radius.
 
-Một quy trình có thể phân biệt người soạn cấu hình, người phê duyệt thay đổi nhạy cảm và người được thực hiện lệnh khẩn cấp. Thao tác khẩn cấp vẫn cần ghi nhận ai làm, lúc nào, phạm vi nào và revision nào được áp dụng; không ghi ngược thời điểm để làm lịch sử trông như triển khai theo kế hoạch.
+A workflow can separate config authors, sensitive-change approvers, and emergency-command operators. Emergency actions must still record who acted, when, which scope, and which revision took effect; never backdate timestamps to make history look like a planned deployment.
 
-Client phía trình duyệt chỉ nên nhận dữ liệu giao diện cần thiết. Không đưa key quản trị, điều kiện phát hiện lạm dụng hoặc khả năng override backend cho client. Một checkbox hoặc local storage có thể thay UI, nhưng không được trở thành quyền chọn policy recovery.
+Browser clients should receive only UI-relevant data. Never pass admin keys, abuse-detection rules, or backend override capabilities to clients. A checkbox or local storage value may alter UI, but must never become authority to pick recovery policies.
 
-### Giới hạn context và log
+### Limiting context and logs
 
-Chỉ truyền thuộc tính cần cho việc đánh giá. Ưu tiên tham chiếu ổn định được bảo vệ phù hợp thay vì gửi đầy đủ email, số điện thoại, hồ sơ định danh, địa chỉ IP hoặc kết quả xác minh ra một dịch vụ bên ngoài theo mặc định.
+Pass only attributes needed for evaluation. Prefer protected stable references rather than sending raw emails, phone numbers, identity profiles, IP addresses, or verification outcomes to external services by default.
 
-Không ghi raw recovery token, OTP, recovery code, cookie session hoặc tài liệu xác minh trong evaluation context, tracing baggage hoặc log của flag. Metadata evaluation cũng có thể chứa dữ liệu nhạy cảm nên cần kiểm tra trước khi xuất telemetry.
+Never log raw recovery tokens, OTPs, recovery codes, session cookies, or verification documents inside evaluation contexts, tracing baggage, or flag logs. Evaluation metadata can also contain sensitive data and must be vetted before emitting telemetry.
 
-### Ngăn thay đổi cấu hình bị xé lẻ
+### Preventing torn configuration changes
 
-Nếu policy yêu cầu provider A và token format 3 đi cùng nhau, không đọc hai flag độc lập tại hai thời điểm rồi chấp nhận tổ hợp chưa được đánh giá. Có thể dùng snapshot/bundle có revision hoặc một cơ chế compatibility kiểm chứng tổ hợp.
+If policy requires provider A and token format 3 together, do not read two independent flags at two different timestamps and accept an unevaluated combination. Use revisioned snapshots/bundles or a compatibility mechanism that validates combinations.
 
-Khi control plane hỗ trợ cập nhật có điều kiện theo revision, nên dùng để tránh hai người ghi đè kế hoạch của nhau. Nếu không có cơ chế đó, cần thiết kế tương đương ở pipeline, thay vì để bản cấu hình tải muộn ghi đè một lệnh dừng mới hơn.
+When the control plane supports revision-conditional updates, use them to prevent two operators from overwriting each other's plans. Otherwise, build equivalent safeguards in the pipeline so late-loading configs cannot overwrite a newer stop order.
 
-## 14. Kiểm thử các ranh giới rollout
+## 14. Testing rollout boundaries
 
-Bộ kiểm thử cần tập trung vào các tình huống có thể thay đổi quyền khôi phục hoặc làm request bị mắc kẹt. Kiểm tra một flag trả `true` chưa chứng minh rollout đúng.
+Test suites should target scenarios capable of altering recovery authority or stranding requests. Checking that a flag returns `true` does not prove a rollout is sound.
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Cùng tài khoản, cùng rollout qua nhiều node | Assignment ổn định theo hợp đồng đã chọn |
-| Tăng tỷ lệ với cùng thuật toán/key | Nhóm cũ được giữ nếu thiết kế yêu cầu cohort lồng nhau |
-| Resend hoặc mở liên kết trên thiết bị khác | Tiếp tục đúng request/policy đã lưu |
-| Đổi region trong lúc request đang chạy | Không mất assignment hoặc được hạ mức xác minh |
-| Flag đổi sau phát hành token | Hạn, mục đích và policy của token không bị tính lại ngầm |
-| Biến thể hoặc schema không nhận diện | Không tự chuyển thành một nhánh cho phép |
-| Provider chưa sẵn sàng hoặc không có provider | Hành vi default của adapter đúng chính sách sản phẩm |
-| Snapshot hết thời hạn được dùng | Không tiếp tục gia hạn cục bộ vô hạn |
-| Client giả tenant, cohort hoặc risk | Không điều khiển được quyết định backend |
-| Policy đã lưu bị cấm hiện hành | Không tiếp tục chỉ vì đã pin revision |
-| Callback provider cũ đến sau đổi routing | Được xử lý đúng request/provider transaction |
-| Node cũ nhận token mới | Routing hoặc compatibility xử lý đúng, không có parser fallback yếu |
-| Kill switch được phát khi request đang commit | Ranh giới dừng phù hợp cam kết và cơ chế đồng thời |
-| Rollback sau tiêu thụ token | Token đã dùng vẫn bị từ chối |
-| Đổi biến thể hoặc tạo request liên tục | Không reset kiểm soát lạm dụng ngoài ý muốn |
-| Mất telemetry hoặc alarm bị vô hiệu | Không tự tăng rollout vì thiếu tín hiệu lỗi |
+| Same account, same rollout across multiple nodes | Assignment stays stable per chosen contract |
+| Ramp percentage with same algorithm/key | Existing cohort is preserved if nested cohorts are required |
+| Resend or open link on another device | Resumes the exact persisted request/policy |
+| Region switch mid-request | Does not lose assignment or downgrade verification |
+| Flag changes after token issuance | Token lifetime, purpose, and policy are not silently recomputed |
+| Unrecognized variant or schema | Does not automatically fall into a permissive branch |
+| Provider unready or absent | Adapter defaults match product policy |
+| Snapshot exceeds usable lifetime | Does not renew locally forever |
+| Client spoofs tenant, cohort, or risk | Cannot steer backend decisions |
+| Persisted policy becomes banned | Does not continue solely due to pinned revision |
+| Old provider callback arrives after route change | Correlated to the right request/provider transaction |
+| Old node receives new token | Routing or compatibility handles it cleanly without weak fallback parsers |
+| Kill switch issued mid-commit | Stop boundary matches commitments and concurrency guarantees |
+| Rollback after token consumption | Consumed token remains rejected |
+| Switching variants or spawning continuous requests | Does not accidentally reset abuse controls |
+| Telemetry lost or alarms disabled | Rollout does not advance due to missing error signals |
 
-Nên có kiểm thử hồi quy cho các bất biến dùng chung của mọi biến thể: đúng subject/tenant, đúng mục đích, tiêu thụ một lần, giới hạn thử sai và hành vi session sau recovery.
+Include regression tests for shared invariants across every variant: accurate subject/tenant, accurate purpose, single-use consumption, attempt limits, and post-recovery session behavior.
 
-Các kiểm thử đồng thời cần điều khiển được lịch thực thi. Ví dụ giữ một request trước bước hoàn tất, áp dụng hạn chế khẩn cấp rồi cho request tiếp tục để kiểm tra điểm enforcement. Chỉ chạy hai thread ngẫu nhiên không bảo đảm đã kiểm chứng được ranh giới quan trọng.
+Concurrency tests must control execution schedules. For instance, hold a request right before completion, trigger an emergency restriction, and release the request to verify enforcement points. Running two random threads does not guarantee critical boundaries are tested.
 
-Kiểm thử fault injection cũng cần có phạm vi rõ ràng: mất kết nối provider, cache stale, config đến không theo thứ tự và callback trễ. Chạy trong môi trường hoặc nhóm được phép, không biến canary production thành một thử nghiệm gây lỗi ngoài kế hoạch.
+Fault-injection tests also need clear boundaries: provider disconnects, stale caches, out-of-order configs, and delayed callbacks. Run them in permitted environments or groups rather than turning a production canary into an unplanned chaos experiment.
 
-## 15. Runbook minh họa cho một đợt rollout
+## 15. Illustrative rollout runbook
 
-Giả sử đội identity đưa luồng email reset từ policy r21 sang r22. Cả hai policy đều được chấp thuận cho nhóm mục tiêu trong thời điểm thử nghiệm. R22 thay đổi xử lý một bước của hành trình, còn các điều kiện xác minh nền vẫn được thực thi.
+Suppose the identity team moves email password reset from policy r21 to r22. Both policies are approved for the target population during testing. R22 modifies one step of the journey while baseline verification checks remain enforced.
 
-### Trước activation
+### Before activation
 
-Người phụ trách xác nhận artifact ứng dụng, schema và reader có khả năng xử lý trạng thái r22. Kế hoạch định nghĩa scope region A, bộ chọn cohort, revision config, tiêu chí dừng, người trực và cách xử lý request đang chạy.
+Owners confirm application artifacts, schemas, and readers can handle r22 state. The plan defines region A scope, cohort selector, config revision, stop criteria, on-call owner, and handling for in-flight requests.
 
-Hệ thống hỗ trợ cần biết cách tra request theo policy revision. Email template và UI phải mô tả đúng hành vi; không để thông báo của r21 hướng dẫn một bước không còn tồn tại trong r22.
+Support tools must be able to look up requests by policy revision. Email templates and UI must describe actual behavior; do not let r21 notifications instruct users through steps that no longer exist in r22.
 
-### Canary đầu tiên
+### Initial canary
 
-Config r104 chọn 1% đối tượng đủ điều kiện. Các request mới được gắn r21 hoặc r22 và lưu assignment. Đội vận hành xác nhận cả số request được gán và revision thực tế ở các node, không chỉ nhìn tỷ lệ trên trang quản trị flag.
+Config r104 selects 1% of eligible entities. New requests are pinned to r21 or r22 with persisted assignments. Operations verifies both assigned request counts and actual node revisions rather than looking only at percentages in the flag admin UI.
 
-Sau đó, quan sát theo cửa sổ đủ dài cho vòng đời request và những độ trễ liên quan. Tỷ lệ hoàn tất, lỗi provider, bắt đầu lại và các tín hiệu an toàn được đối chiếu theo phương thức, region và cohort tương ứng.
+Then observe across a window long enough for request lifecycles and associated latencies. Compare completion rates, provider errors, restarts, and security signals by method, region, and cohort.
 
-### Khi phát hiện lỗi tương thích
+### When compatibility errors appear
 
-Giả sử một nhóm client không thể hoàn tất màn hình r22. Nếu r21 vẫn được phép, đội có thể dừng nhận request r22 mới trong phạm vi liên quan. Các request r22 đang tồn tại được xử lý theo runbook: tiếp tục sau bản sửa, chuyển xử lý đã đánh giá hoặc yêu cầu bắt đầu lại có giải thích.
+Suppose a subset of clients cannot complete the r22 screen. If r21 remains permitted, the team can pause new r22 request admission within the affected scope. Existing r22 requests are handled per runbook: resume after a fix, route to an evaluated flow, or ask users to restart with explanation.
 
-Không lấy token r22 đang chạy rồi xác minh theo r21 chỉ để làm tỷ lệ lỗi giảm. Nếu có migration hợp lệ, migration phải quy định bằng chứng được chấp nhận và những trạng thái cần kiểm tra lại.
+Never take an in-flight r22 token and verify it under r21 merely to lower error rates. If a valid migration exists, the migration must specify accepted evidence and which states require re-checking.
 
-### Khi mở rộng
+### When expanding
 
-Chỉ tăng phạm vi sau khi đạt điều kiện của đợt trước và vẫn còn khả năng quan sát, hỗ trợ, rollback phù hợp. Nếu tăng từ 1% lên 5%, giữ quy tắc cohort ổn định và ghi revision mới. Không đồng thời đổi key chia nhóm hoặc gộp thêm một thay đổi policy chưa được đánh giá.
+Increase scope only after meeting the previous wave's gates while maintaining observability, support readiness, and rollback capability. When ramping from 1% to 5%, keep cohort rules stable and record a new revision. Never change bucketing keys or bundle in unevaluated policy changes simultaneously.
 
-### Bằng chứng cần lưu
+### Evidence to preserve
 
-Mỗi đợt có thể ghi Change ID, rollout/config revision, policy mapping, scope, thời điểm yêu cầu activation, thời điểm quan sát thực thi, kết quả kiểm thử và quyết định mở rộng hoặc dừng. Nếu các node nhận lệch thời điểm, báo cáo phải phản ánh khoảng chuyển tiếp đó.
+Each wave can record Change ID, rollout/config revision, policy mapping, scope, activation request time, observed enforcement time, test results, and expand/halt decisions. If nodes receive updates at different times, the report must reflect that transition window.
 
-Một ví dụ audit event nội bộ:
+An example internal audit event:
 
 ```json
 {
@@ -594,23 +594,23 @@ Một ví dụ audit event nội bộ:
 }
 ```
 
-Chỉ phát sự kiện với ngữ nghĩa quan sát như trên khi đã có bằng chứng tương ứng. Một request cập nhật config được API chấp nhận chưa đủ để tuyên bố toàn scope đã sử dụng revision mới.
+Emit an observed-scope event like this only once matching evidence exists. A config-update request accepted by an API does not prove the entire scope is running the new revision.
 
-## 16. Hoàn tất rollout và loại bỏ flag đúng lúc
+## 16. Completing the rollout and retiring flags on time
 
-Đạt 100% candidate chưa có nghĩa đã kết thúc mọi trách nhiệm của rollout. Có thể còn request baseline đang chạy, token cũ chưa hết hạn, callback provider cũ hoặc nhiệm vụ hỗ trợ còn tham chiếu policy trước.
+Reaching 100% candidate does not end rollout responsibilities. Baseline requests may still be in flight, old tokens unexpired, old provider callbacks pending, or support tickets still referencing the prior policy.
 
-Điều kiện hoàn tất cần bao gồm phạm vi đã quan sát, chất lượng hành trình, các bất biến bảo mật, khả năng xử lý trạng thái cũ và quyết định giữ hay bỏ đường rollback.
+Completion criteria must cover observed scope, journey quality, security invariants, legacy-state handling, and the decision to keep or retire rollback paths.
 
-Một kế hoạch bỏ flag có thể theo thứ tự:
+A flag retirement sequence may follow:
 
-1. Xác nhận candidate đã trở thành hành vi chính thức trong phạm vi được duyệt.
-2. Ngừng tạo request mới theo baseline khi baseline không còn thuộc kế hoạch.
-3. Xử lý request/token legacy theo vòng đời và quyết định thu hồi đã định.
-4. Cập nhật runbook, tài liệu hỗ trợ và bằng chứng thay đổi.
-5. Gỡ mã nhánh cũ và cấu hình không còn cần sau khi compatibility cho phép.
-6. Gỡ quyền override, allowlist và flag tạm; giữ lịch sử theo chính sách lưu giữ.
+1. Confirm candidate is the official behavior across the approved scope.
+2. Stop creating new baseline requests once baseline is no longer part of the plan.
+3. Resolve legacy requests/tokens per defined lifecycle and revocation decisions.
+4. Update runbooks, support docs, and change evidence.
+5. Remove legacy branch code and obsolete configuration once compatibility permits.
+6. Remove override permissions, allowlists, and temporary flags; retain history per retention policy.
 
-Không xóa flag trước rồi để default ngầm trở thành hành vi production. Khi loại bỏ một key, mã còn đọc key đó phải có kết quả đã được xác định hoặc được loại bỏ cùng kế hoạch tương thích.
+Never delete a flag first and let an implicit default become production behavior. When removing a key, code still reading that key must either produce deterministic outcomes or be removed alongside the compatibility plan.
 
-Feature flag rollout giúp hạn chế phạm vi ảnh hưởng khi thay đổi recovery, nhưng hiệu quả của nó phụ thuộc vào những ranh giới cụ thể: biến thể chỉ chọn luồng đã được phép, assignment được lưu ổn định, trạng thái thu hồi vẫn có hiệu lực và rollback không làm sống lại credential cũ. Khi các ranh giới đó rõ ràng, đội vận hành mới có thể mở rộng luồng khôi phục bằng bằng chứng thay vì chỉ dựa vào trạng thái bật/tắt của một flag.
+Feature flag rollouts limit blast radius when changing recovery, but their effectiveness rests on concrete boundaries: variants select only permitted flows, assignments are stably persisted, revocation state stays enforced, and rollbacks never revive old credentials. When those boundaries are clear, operations can expand recovery flows backed by evidence rather than relying solely on a flag's on/off toggle.

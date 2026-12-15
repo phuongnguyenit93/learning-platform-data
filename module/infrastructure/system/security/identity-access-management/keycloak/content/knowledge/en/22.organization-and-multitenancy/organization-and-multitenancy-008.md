@@ -1,8 +1,8 @@
-# Giới hạn của group khi được dùng thay ranh giới tenant
+# Limitations of Groups When Used as Tenant Boundaries
 
-## Mục tiêu và bối cảnh
+## Objective and Context
 
-Một cách bắt đầu đơn giản cho SaaS đa tenant là tạo cây group trong Keycloak:
+A simple way to start with multi-tenant SaaS is to create a group tree in Keycloak:
 
 ```text
 /tenants/acme/admins
@@ -11,92 +11,92 @@ Một cách bắt đầu đơn giản cho SaaS đa tenant là tạo cây group t
 /tenants/globex/viewers
 ```
 
-Cấu trúc này giúp quản lý thành viên và gán role. Tuy nhiên, tên group không tự tạo ranh giới dữ liệu, issuer, phiên, client hay cấu hình độc lập cho từng tenant. Nếu ứng dụng chỉ kiểm tra một role chung hoặc nhìn người dùng thuộc một group bất kỳ, dữ liệu vẫn có thể bị truy cập chéo tenant.
+This structure helps manage members and assign roles. However, group names do not automatically create data boundaries, issuers, sessions, clients, or independent configurations per tenant. If the application checks only a generic role or looks at whether a user belongs to some group, data can still be accessed cross-tenant.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt công dụng của group với yêu cầu cách ly tenant.
-- Nhận ra lỗi kế thừa role, mất ngữ cảnh tenant và diễn giải group path quá đơn giản.
-- Dùng group làm đầu vào quyền theo một hợp đồng rõ ràng.
-- Bảo vệ API, truy vấn, cache và tác vụ nền theo tenant.
-- Chọn khi nào mô hình group còn phù hợp, khi nào cần Organizations hoặc realm riêng.
+- Distinguish the purpose of groups from tenant isolation requirements.
+- Identify role-inheritance bugs, loss of tenant context, and overly simplistic group-path parsing.
+- Use groups as authorization inputs under an explicit contract.
+- Protect APIs, queries, caches, and background tasks per tenant.
+- Decide when a group model suffices and when Organizations or separate realms are needed.
 
-Các ví dụ áp dụng cho security và ứng dụng nói chung, không phụ thuộc ngôn ngữ hay framework.
+Examples apply to security and applications generally, independent of language or framework.
 
-## 1. Group quản lý tập người dùng và quyền được gán
+## 1. Groups Manage Sets of Users and Assigned Roles
 
-Trong Keycloak, realm group tập hợp người dùng với attributes và role mappings chung. Group có thể có nhóm con; người dùng có thể thuộc nhiều nhóm và nhận các role/attributes theo quan hệ kế thừa. Xem [Groups trong hướng dẫn quản trị Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_groups).
+In Keycloak, realm groups collect users with shared attributes and role mappings. Groups can have subgroups; users can belong to multiple groups and receive roles/attributes via inheritance. See [Groups in the Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/#_groups).
 
-Điều đó rất hữu ích cho các trách nhiệm như nhóm kế toán, nhóm vận hành hoặc người xem báo cáo. Nhưng một tenant nghiệp vụ có nhiều chiều khác:
+That is useful for responsibilities such as accounting teams, operations teams, or report viewers. However, a business tenant has many other dimensions:
 
-| Chiều cần quản lý | Group có tự giải quyết toàn bộ không? |
+| Dimension to Manage | Does a Group Solve It Completely by Itself? |
 |---|---|
-| Danh sách thành viên | Có thể biểu diễn membership theo thiết kế |
-| Gán một số role/attributes | Có hỗ trợ, kèm kế thừa cần quản trị |
-| Quyền trên từng hóa đơn hoặc file | Không tự áp dụng vào database của ứng dụng |
-| Issuer và nguồn khóa riêng | Không, realm group vẫn ở trong cùng realm |
-| Client/flow/session policy riêng cho mỗi tenant | Không tự được tạo chỉ bởi group |
-| Cách ly cache, hàng đợi, object storage | Không |
-| Quản trị giới hạn đúng tenant | Cần quyền quản trị và kiểm chứng riêng |
-| Vòng đời tenant, mời thành viên, liên kết IdP | Cần mô hình/quy trình bổ sung hoặc tính năng phù hợp |
+| Member lists | Can represent membership by design |
+| Assigning some roles/attributes | Supported, with inheritance that requires governance |
+| Permissions on individual invoices or files | Not automatically enforced in the application database |
+| Separate issuer and key sources | No, realm groups remain within the same realm |
+| Per-tenant client/flow/session policies | Not automatically created by groups alone |
+| Cache, queue, and object storage isolation | No |
+| Administration scoped strictly to the tenant | Requires separate administrative permissions and verification |
+| Tenant lifecycle, member invitations, IdP links | Requires additional models/workflows or appropriate features |
 
-Có thể xây một hệ thống an toàn dùng group để biểu diễn tenant membership. Nhưng an toàn đến từ các kiểm soát được thiết kế xung quanh dữ liệu nhóm, không đến từ việc có một nhánh tên `/tenants`.
+It is possible to build a secure system using groups to represent tenant membership. However, security comes from the controls designed around group data, not from having a tree named `/tenants`.
 
-## 2. Ranh giới tenant phải tồn tại trên đường truy cập dữ liệu
+## 2. Tenant Boundaries Must Exist on the Data Access Path
 
-Tenant thường là phạm vi tổ chức mà dữ liệu và quyền cần được cách ly. Với một request, hệ thống phải xác định:
+A tenant is typically an organizational scope within which data and permissions must be isolated. For any request, the system must determine:
 
 ```text
-Principal nào đang gọi?
-Muốn thao tác trong tenant nào?
-Principal có quyền trong tenant đó không?
-Tài nguyên thực sự thuộc tenant nào?
-Hành động đang thực hiện có được cấp trong tenant đó không?
+Which principal is calling?
+In which tenant does it want to act?
+Does the principal have permission in that tenant?
+Which tenant does the resource actually belong to?
+Is the action being performed granted in that tenant?
 ```
 
-Ví dụ:
+Example:
 
 ```http
 GET /tenants/globex/invoices/INV-204
 Authorization: Bearer <access-token>
 ```
 
-`globex` trong route là tenant caller yêu cầu truy cập. Nó chưa phải tenant đã được cấp quyền. `INV-204` cũng cần được đối chiếu với tenant thật của bản ghi.
+`globex` in the route is the tenant the caller requests to access. It is not yet an authorized tenant. `INV-204` must also be matched against the record's actual tenant.
 
-Ngay cả khi token đã có group Acme được phát hành hợp lệ, API vẫn phải chặn yêu cầu tới dữ liệu Globex nếu người dùng không có quyền tương ứng.
+Even when a token carries a validly issued Acme group, the API must still block requests to Globex data if the user lacks corresponding permissions.
 
-Đường đi bảo vệ:
+Protection path:
 
 ```mermaid
 flowchart LR
-    T[Access token] --> V[Xác thực issuer, audience, thời hạn và profile]
-    R[Route hoặc tenant selector] --> Q[Tenant được yêu cầu]
-    V --> A[Đối chiếu membership và quyền trong tenant]
+    T[Access token] --> V[Verify issuer, audience, expiration, and profile]
+    R[Route or tenant selector] --> Q[Requested tenant]
+    V --> A[Check membership and permissions in tenant]
     Q --> A
-    A --> D[Truy vấn có phạm vi tenant đã được cấp quyền]
-    D --> O[Kiểm tra tài nguyên và hành động]
-    O --> C[Trả dữ liệu hoặc thực hiện thay đổi]
+    A --> D[Query scoped to authorized tenant]
+    D --> O[Verify resource and action]
+    O --> C[Return data or apply change]
 ```
 
-Group có thể tham gia bước đối chiếu membership và quyền. Nó không tự thêm điều kiện tenant vào mọi truy vấn phía sau.
+Groups can participate in the membership and permission verification step. They do not automatically inject tenant conditions into every downstream query.
 
-## 3. Lỗi nguy hiểm: làm phẳng role rồi quên tenant của role
+## 3. A Dangerous Bug: Flattening Roles and Forgetting the Role's Tenant
 
-Giả sử Minh thuộc:
+Suppose Minh belongs to:
 
 ```text
 /tenants/acme/admins
 /tenants/globex/viewers
 ```
 
-Hai group được gán role:
+Two groups are assigned roles:
 
 ```text
-acme/admins   → tenant-admin
+acme/admins    → tenant-admin
 globex/viewers → tenant-viewer
 ```
 
-Một payload minh họa có thể chứa:
+An illustrative payload might contain:
 
 ```json
 {
@@ -111,40 +111,40 @@ Một payload minh họa có thể chứa:
 }
 ```
 
-Đây là ví dụ về một cấu hình mapper/role dự kiến, không phải tập claim bắt buộc của mọi token Keycloak.
+This is an example of an expected mapper/role configuration, not a mandatory claim set for every Keycloak token.
 
-Logic sai:
+Flawed logic:
 
 ```text
 isMemberOfRequestedTenant(principal, "globex")
 AND hasRole(principal, "tenant-admin")
-→ Cho phép quản trị Globex
+→ Allow administering Globex
 ```
 
-Minh có membership Globex nhưng chỉ là viewer. Role admin đến từ Acme. Hai điều kiện đều đúng nhưng bị kết hợp sai ngữ cảnh, khiến quyền quản trị Acme rò sang Globex.
+Minh has Globex membership, but only as a viewer. The admin role came from Acme. Both conditions are true yet combined out of context, leaking Acme administrative privileges into Globex.
 
-Điều cần diễn đạt là:
+What needs to be expressed is:
 
 ```text
 hasPermissionInTenant(principal, "globex", "tenant:admin")
 ```
 
-Một mô hình quyền khái niệm phải giữ được cặp tenant–quyền:
+A conceptual permission model must preserve the tenant–permission pair:
 
 ```text
 acme   → admin
 globex → viewer
 ```
 
-Đây có thể là quan hệ trong kho phân quyền ứng dụng hoặc dữ liệu token được thiết kế có ngữ cảnh. Không được suy ra cặp đó chỉ từ hai tập độc lập gồm “các tenant” và “các role”.
+This can be a relationship in an application authorization store or context-preserving token data designed intentionally. Never infer that pair from two independent sets of "tenants" and "roles".
 
-Tách role theo tên tenant có thể giải quyết một số trường hợp nhỏ, nhưng khi tenant và quyền tăng, số role và cấu hình cũng tăng theo. Cần đánh giá chi phí quản trị thay vì tiếp tục ghép tên vào role vô hạn.
+Splitting roles by tenant name can solve some small cases, but as tenants and permissions grow, role count and configuration grow alongside them. Evaluate governance cost instead of concatenating tenant names onto roles indefinitely.
 
-## 4. Kế thừa trong cây nhóm có thể mở rộng phạm vi ngoài dự kiến
+## 4. Group Tree Inheritance Can Expand Scope Unexpectedly
 
-Cây nhóm không chỉ là cách sắp xếp giao diện. Gán role ở nhóm cha có thể làm role đó được kế thừa xuống nhiều nhánh.
+A group tree is not merely UI organization. Assigning a role to a parent group can cause that role to be inherited down multiple branches.
 
-Ví dụ:
+Example:
 
 ```text
 /tenants                  role: tenant-admin
@@ -154,90 +154,90 @@ Ví dụ:
     /viewers
 ```
 
-Nếu thiết kế gán role như trên, người ở nhóm viewer có thể nhận quyền rộng từ nhóm cha. Nhãn cuối đường dẫn là `viewers` không loại bỏ role kế thừa.
+With roles assigned as above, someone in a viewer group can inherit broad privileges from the parent group. A trailing path label of `viewers` does not strip inherited roles.
 
-Một lỗi khác là policy bảo vệ tài nguyên Acme nhưng chọn group `/tenants` và mở rộng sang nhóm con. Khi đó cả nhánh Globex có thể đáp ứng điều kiện membership.
+Another mistake is a policy protecting Acme resources that selects the `/tenants` group and extends to children. Then the entire Globex branch can satisfy the membership condition.
 
-Group-based policy của Authorization Services có tùy chọn `Extend to Children` và nguồn `Groups Claim`; phạm vi được chọn phải được hiểu đúng. Xem [Group-based policy](https://www.keycloak.org/docs/latest/authorization_services/index.html#_policy_group).
+Authorization Services' group-based policy has an `Extend to Children` option and a `Groups Claim` source; the selected scope must be understood accurately. See [Group-based policy](https://www.keycloak.org/docs/latest/authorization_services/index.html#_policy_group).
 
-Các thay đổi cần xem như thay đổi quyền:
+Changes that must be treated as permission changes:
 
-- Thêm role vào nhóm cha.
-- Di chuyển một nhóm sang cha khác.
-- Thêm subgroup dưới một policy đã mở rộng phạm vi.
-- Thay mapper nhóm hoặc role.
-- Thay default group cho tài khoản mới.
-- Thay mapping từ nhóm bên ngoài qua identity broker/federation.
+- Adding a role to a parent group.
+- Moving a group under a different parent.
+- Adding a subgroup under a policy with extended scope.
+- Changing group or role mappers.
+- Changing default groups for new accounts.
+- Changing mappings from external groups via identity broker/federation.
 
-Không nên coi những thao tác này chỉ là chỉnh cơ cấu tổ chức không ảnh hưởng bảo mật.
+Do not treat these operations as purely organizational restructuring with no security impact.
 
-## 5. Group path là dữ liệu cần quản trị, không phải tenant ID bền vững tự nhiên
+## 5. Group Paths Are Governed Data, Not Naturally Stable Tenant IDs
 
-Một ứng dụng có thể tách tenant bằng cách đọc đoạn thứ hai trong `/tenants/acme/admins`. Cách đó tạo phụ thuộc chặt giữa tên hiển thị/cây nhóm và hợp đồng quyền của API.
+An application might extract the tenant by reading the second segment of `/tenants/acme/admins`. That creates tight coupling between display names/tree paths and the API's permission contract.
 
-Các tình huống gây lỗi:
+Error-inducing scenarios:
 
-| Thay đổi hoặc dữ liệu | Hậu quả có thể gặp |
+| Change or Data | Potential Consequence |
 |---|---|
-| Đổi tên acme | Ứng dụng không tìm thấy membership hoặc ánh xạ sai tenant |
-| Di chuyển group | Đường dẫn đổi dù thành viên vẫn là những người cũ |
-| Tên nhóm giống nhau ở nhiều nhánh | Chỉ đọc tên ngắn làm mất phạm vi |
-| Kiểm tra prefix quá rộng | `/tenants/acme2` có thể bị hiểu như Acme |
-| Tên chứa ký tự phân tách | Tự split path có thể diễn giải sai cấu trúc |
-| Mapper không phát full path | API nhận ít ngữ cảnh hơn thiết kế |
+| Renaming acme | Application fails to find membership or maps the wrong tenant |
+| Moving a group | Path changes even though members remain the same people |
+| Identical group names in multiple branches | Reading only short names loses scope |
+| Overly broad prefix check | `/tenants/acme2` may be misinterpreted as Acme |
+| Name containing delimiter characters | Naive path splitting misparses structure |
+| Mapper not emitting full path | API receives less context than designed |
 
-Nếu dùng group để biểu diễn tenant, nên có danh mục ánh xạ được quản trị giữa group cụ thể và tenant ID. Khi cần dùng group ID, phải thiết kế cách có được ID đó từ nguồn tin cậy; không giả định group ID luôn được phát hành mặc định trong token.
+If using groups to represent tenants, maintain a governed mapping catalog between specific groups and tenant IDs. When group IDs are needed, design how to obtain those IDs from a trusted source; do not assume group IDs are emitted in tokens by default.
 
-Full group path giúp phân biệt các nhóm trùng tên, nhưng vẫn là một biểu diễn cần quản trị khi đổi cây nhóm. Không sửa chuỗi trên frontend để tự tạo một tenant membership mới.
+Full group paths help disambiguate identically named groups, yet remain a representation requiring governance when changing the tree. Do not edit strings on the frontend to fabricate a new tenant membership.
 
-Đặc biệt, việc một claim có chữ ký bảo vệ nguyên vẹn giá trị path không giải quyết việc API đang diễn giải sai ý nghĩa path đó.
+In particular, having a signature protect the integrity of a path string does not fix an API misinterpreting the semantics of that path.
 
-## 6. Membership trong token có giới hạn về phạm vi và độ mới
+## 6. Membership in Tokens Has Scope and Freshness Limits
 
-Token không phải bản sao trực tiếp, tức thời của toàn bộ cấu hình nhóm. Mapper, client scope, role scope và loại token quyết định dữ liệu có mặt.
+A token is not a live, instantaneous mirror of all group configurations. Mappers, client scopes, role scopes, and token types dictate what data is present.
 
-Không nên suy luận:
+Do not infer:
 
 ```text
-Không thấy groups → người dùng chắc chắn không thuộc tenant nào.
-Có group Acme → có mọi quyền trên Acme.
-Có tenant-admin → là admin của mọi tenant đã tham gia.
-Vừa gỡ group → mọi token cũ đã mất hiệu lực.
+No groups visible → user definitely belongs to no tenant.
+Has Acme group → has all permissions in Acme.
+Has tenant-admin → is admin of every joined tenant.
+Just removed group → all old tokens are immediately invalid.
 ```
 
-Cần có hợp đồng rõ:
+An explicit contract is needed:
 
-- API đọc membership từ access token hay tra nguồn hiện hành?
-- Claim nào, kiểu dữ liệu nào và mapper nào tạo nó?
-- Độ cũ tối đa được chấp nhận sau khi membership thay đổi?
-- Nếu claim thiếu hoặc nguồn membership lỗi thì xử lý thế nào?
-- Token dành cho API nào và đại diện người dùng hay service account?
+- Does the API read memberships from the access token or query a live source?
+- Which claim, data type, and mapper produces it?
+- What is the maximum acceptable staleness after membership changes?
+- How are missing claims or membership-source errors handled?
+- Which API is the token for, and does it represent a user or a service account?
 
-Không dùng một header tự khai như `X-Groups` hoặc `X-Tenant-Id` làm bằng chứng được cấp quyền. Những trường đó có thể biểu diễn yêu cầu truy cập, nhưng phải được kiểm tra với ngữ cảnh đã xác thực.
+Do not use self-declared headers like `X-Groups` or `X-Tenant-Id` as proof of granted authorization. Those fields can express an access request, but must be validated against authenticated context.
 
-Khi gỡ membership, cần tính đến token còn hiệu lực, phiên BFF, cache quyền, nhóm được đồng bộ lại từ IdP và tác vụ đã xếp hàng. Nếu nguồn đồng bộ tự thêm người trở lại, việc Leave Group trên giao diện có thể không hoàn thành mục tiêu offboarding.
+When removing membership, account for still-valid tokens, BFF sessions, permission caches, groups re-synced from IdPs, and queued jobs. If a sync source automatically re-adds the person, clicking Leave Group in the UI may not accomplish offboarding.
 
-## 7. Quản trị group cần được giới hạn giống một quyền quản trị đặc quyền
+## 7. Group Administration Must Be Restricted Like a Privileged Admin Role
 
-Nếu group quyết định quyền tenant, người có khả năng thêm thành viên hoặc sửa role của group có thể cấp quyền cho chính mình hoặc người khác.
+If groups determine tenant permissions, someone able to add members or edit a group's roles can grant permissions to themselves or others.
 
-Một quản trị viên Acme không nên tự động có quyền:
+An Acme administrator should not automatically be able to:
 
-- Thêm mình vào nhóm Globex.
-- Gán realm role rộng cho nhóm mình quản lý.
-- Di chuyển nhóm Acme dưới một nhóm cha đặc quyền.
-- Xem hoặc chỉnh tài khoản ngoài phạm vi được giao.
-- Thay mapper/IdP mapping làm tăng quyền toàn realm.
+- Add themselves to a Globex group.
+- Assign broad realm roles to groups they manage.
+- Move the Acme group under a privileged parent group.
+- View or edit accounts outside their assigned scope.
+- Modify mappers/IdP mappings to escalate privileges realm-wide.
 
-Keycloak có các cơ chế phân quyền quản trị, nhưng phạm vi và semantics khác nhau theo phiên bản. Tạo group tên Acme không tự tạo một tài khoản quản trị chỉ có quyền trên Acme.
+Keycloak provides administrative permission mechanisms, though scope and semantics vary by version. Creating a group named Acme does not automatically create an admin account scoped solely to Acme.
 
-Cần kiểm chứng bằng giao diện và Admin API thật với tài khoản được ủy quyền. Tài khoản toàn quyền realm không phải tài khoản phù hợp để chứng minh giới hạn quản trị của khách hàng.
+Test through both the real UI and the Admin API with the delegated account. A realm-wide privileged account is not the right account to prove customer administrative boundaries.
 
-Với người dùng thuộc nhiều tenant, việc được quản lý membership Acme không có nghĩa người quản trị Acme phải được xem toàn bộ hồ sơ hoặc membership Globex của người đó. Phạm vi dữ liệu quản trị cũng cần được xác định riêng.
+For multi-tenant users, being allowed to manage Acme memberships does not mean the Acme administrator should view that person's entire profile or Globex memberships. Administrative data scope must also be defined separately.
 
-## 8. Cách ly phải tiếp tục tại database, cache, file và hàng đợi
+## 8. Isolation Must Continue Across Databases, Caches, Files, and Queues
 
-### 8.1. Truy vấn dữ liệu cần tenant đã được cấp quyền
+### 8.1. Data Queries Require the Authorized Tenant
 
 Pseudocode:
 
@@ -256,9 +256,9 @@ invoice = repository.findInvoice(
 return mapAllowedFields(invoice)
 ```
 
-`authorizeInTenant` là logic khái niệm của ứng dụng. Nó có thể sử dụng group làm một nguồn dữ kiện, nhưng phải trả về kết quả gắn với đúng tenant và hành động.
+`authorizeInTenant` is conceptual application logic. It can use groups as one source of facts, but must return an outcome bound to the exact tenant and action.
 
-Ví dụ truy vấn có tham số:
+Parameterized query example:
 
 ```sql
 SELECT id, number, total_amount
@@ -267,96 +267,96 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :invoice_id;
 ```
 
-`authorized_tenant_id` đến từ kết quả kiểm tra quyền, không lấy nguyên từ body request. Tham số hóa SQL giúp xử lý giá trị an toàn; bản thân nó không chứng minh tenant đã được cấp quyền.
+`authorized_tenant_id` comes from the authorization check result, not verbatim from the request body. SQL parameterization handles values safely; by itself it does not prove the tenant was authorized.
 
-Nếu dùng row-level security hoặc schema/database riêng, cần cấu hình và kiểm chứng tương ứng, bao gồm kết nối được tái sử dụng. Không để context tenant của request trước tồn tại trên một connection phục vụ request sau.
+If using row-level security or separate schemas/databases, configure and test accordingly, including connection reuse. Never let a previous request's tenant context linger on a connection serving a subsequent request.
 
-### 8.2. Cache phải giữ ngữ cảnh tenant và quyền
+### 8.2. Caches Must Preserve Tenant and Permission Context
 
-Một cache key như:
+A cache key such as:
 
 ```text
 invoice:INV-204
 ```
 
-có thể không đủ nếu ID chỉ duy nhất trong mỗi tenant hoặc giá trị phụ thuộc tenant. Một mẫu khái niệm rõ hơn là:
+may be insufficient if IDs are unique only per tenant or values depend on the tenant. A clearer conceptual pattern is:
 
 ```text
 tenant:{authorizedTenantId}:invoice:{invoiceId}:view:{permissionVersion}
 ```
 
-Nếu dữ liệu khác nhau theo người dùng, cần thêm phạm vi subject/quyền phù hợp. Dù key đã tách tenant, phải kiểm tra quyền trước khi trả dữ liệu cache.
+If data varies per user, include the appropriate subject/permission scope. Even when keys separate tenants, verify permissions before returning cached data.
 
-OWASP nhấn mạnh việc tenant context phải được thực thi tại dữ liệu, cache và các thành phần dùng chung. Xem [Multi-Tenant Application Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+OWASP emphasizes that tenant context must be enforced across data, caches, and shared components. See [Multi-Tenant Application Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
 
-### 8.3. File và tác vụ nền cũng cần ràng buộc tenant
+### 8.3. Files and Background Tasks Also Need Tenant Constraints
 
-Đường dẫn object có prefix tenant hỗ trợ tổ chức dữ liệu nhưng không tự là phân quyền. API tải file, signed URL, quyền kho đối tượng và quy trình export phải được giới hạn tương ứng.
+Object paths with tenant prefixes help organize data, but are not authorization by themselves. File download APIs, signed URLs, object store permissions, and export workflows must be restricted accordingly.
 
-Worker không có cây group của browser theo một cách tự nhiên. Job cần tenant và phạm vi xử lý được server tạo hoặc xác minh, gắn với yêu cầu đã được cấp quyền. Không cho caller đưa một tenant ID vào hàng đợi rồi để worker đặc quyền tin ngay.
+Workers do not naturally possess a browser's group tree. Jobs need a server-created or server-verified tenant and processing scope tied to an authorized request. Do not let callers push an arbitrary tenant ID onto a queue for a privileged worker to trust blindly.
 
-Tương tự, API tìm kiếm và xuất danh sách không được bảo vệ chỉ vì API chi tiết đã kiểm tra group. Mọi đường trả dữ liệu đều cần cùng nguyên tắc tenant.
+Similarly, search and list-export APIs are not protected just because the detail API checks groups. Every data-returning path requires the same tenant discipline.
 
-## 9. Organization groups giải quyết thêm cấu trúc, nhưng vẫn cần kiểm soát dữ liệu
+## 9. Organization Groups Add Structure, Yet Still Require Data Controls
 
-Organizations cung cấp mô hình tổ chức và membership rõ hơn cho một số trường hợp B2B. Từ Keycloak 26.6, organization groups có cây nhóm riêng theo organization; hai tổ chức có thể có cùng đường dẫn nhóm mà không phải cùng một nhóm. Xem [Keycloak 26.6 release](https://www.keycloak.org/2026/04/keycloak-2660-released).
+Organizations provides clearer organization and membership modeling for certain B2B scenarios. Since Keycloak 26.6, organization groups have their own per-organization group tree; two organizations can share the same group path without being the same group. See [Keycloak 26.6 release](https://www.keycloak.org/2026/04/keycloak-2660-released).
 
-Điều này giảm phụ thuộc vào một cây realm group dùng chung cho mọi khách hàng. Nhưng organization group không tự thêm tenant filter vào API hoặc tạo issuer riêng.
+This reduces reliance on a single shared realm group tree for all customers. However, organization groups do not automatically add tenant filters to APIs or create separate issuers.
 
-Từ mốc 26.7, khả năng gán realm/client role cho organization groups được mở rộng; mapper có thể đưa thông tin role theo ngữ cảnh organization. Cần đối chiếu cấu trúc token thực tế trước khi diễn giải quyền, theo [Keycloak 26.7 release](https://www.keycloak.org/2026/07/keycloak-2670-released).
+From milestone 26.7, assigning realm/client roles to organization groups was expanded; mappers can emit role info within organization context. Check the actual token structure before interpreting permissions, per [Keycloak 26.7 release](https://www.keycloak.org/2026/07/keycloak-2670-released).
 
-Đừng làm phẳng mọi role từ các organization rồi quay lại lỗi “admin ở một nơi là admin ở mọi nơi”. Ngữ cảnh cần được giữ tới điểm thực thi.
+Do not flatten all roles across organizations and fall back into the "admin in one place is admin everywhere" bug. Context must be preserved all the way to the enforcement point.
 
-Organization groups cũng có giới hạn tích hợp riêng; tài liệu phiên bản hiện hành không coi chúng là thay thế trực tiếp cho realm group trong Authorization Services group policies. Vì vậy, lựa chọn Organizations cần được kiểm chứng theo các chức năng mà ứng dụng thực sự dùng.
+Organization groups also have their own integration limitations; current version documentation does not treat them as a direct drop-in replacement for realm groups in Authorization Services group policies. Therefore, choosing Organizations must be verified against the features the application actually uses.
 
-## 10. Chọn mô hình theo mức cách ly cần thiết
+## 10. Choose a Model Based on Required Isolation Level
 
-| Mô hình | Có thể phù hợp khi | Trách nhiệm còn lại |
+| Model | May Fit When | Remaining Responsibilities |
 |---|---|---|
-| Một realm, dùng group làm dữ kiện membership | Mô hình đơn giản, cùng chính sách danh tính, ứng dụng kiểm soát tenant đầy đủ | Quyền theo tenant, quản trị group, mapping, dữ liệu và cache |
-| Một realm, dùng Organizations | Cần mô hình tổ chức, onboarding và IdP/membership B2B theo khả năng phiên bản | Phân quyền nghiệp vụ và cách ly dữ liệu vẫn tại ứng dụng |
-| Realm riêng theo tenant | Cần miền issuer, người dùng, client và cấu hình danh tính tách rõ hơn | Vận hành nhiều realm và cấu hình API chấp nhận đúng issuer |
-| Deployment/hạ tầng riêng theo tenant | Yêu cầu cách ly tài nguyên hoặc phạm vi sự cố mạnh hơn | Chi phí vận hành, đồng bộ chính sách và tích hợp ứng dụng |
+| One realm, groups as membership facts | Simple model, shared identity policies, full tenant enforcement in application | Per-tenant permissions, group governance, mapping, data, and caches |
+| One realm, using Organizations | Need organization model, B2B onboarding, and IdP/membership per version capabilities | Business authorization and data isolation still remain in the application |
+| Dedicated realm per tenant | Need stronger separation of issuers, users, clients, and identity configurations | Operating multiple realms and configuring APIs to accept exact issuers |
+| Dedicated deployment/infrastructure per tenant | Require stronger resource isolation or blast-radius containment | Operational cost, policy sync, and application integration |
 
-Realm riêng cũng không tự làm database SaaS được cách ly nếu API vẫn truy vấn sai phạm vi. Ngược lại, nhiều tenant dùng chung realm có thể được bảo vệ nếu mọi kiểm soát ứng dụng phù hợp và yêu cầu cách ly cho phép mô hình đó.
+Separate realms also do not automatically isolate the SaaS database if APIs still query the wrong scope. Conversely, multiple tenants sharing a realm can be protected if all appropriate application controls are in place and isolation requirements allow that model.
 
-Nếu nhận token từ nhiều realm, API cần danh mục issuer được phép và quy tắc ánh xạ issuer–tenant. Không tin một issuer bất kỳ chỉ vì nó xuất hiện trong token rồi tự tải khóa từ URL tương ứng.
+If accepting tokens from multiple realms, the API needs an allowlist of permitted issuers and issuer–tenant mapping rules. Do not trust an arbitrary issuer just because it appears in a token and dynamically fetch keys from its URL.
 
-Mục tiêu là chọn ranh giới đáp ứng yêu cầu cụ thể, không dùng nhiều group hơn để mô phỏng những đặc tính mà group không cung cấp.
+The goal is selecting a boundary that meets specific requirements, rather than adding more groups to simulate properties groups do not provide.
 
-## 11. Dấu hiệu cần xem lại mô hình group hiện tại
+## 11. Signs It Is Time to Revisit a Group Model
 
-Những dấu hiệu thường gặp:
+Common signs:
 
-- Số group/role tăng theo mọi tổ hợp tenant, dự án và hành động.
-- API phải tự parse nhiều quy ước tên group khác nhau.
-- Một user có nhiều tenant khiến quyền bắt đầu bị gộp sai.
-- Đổi cây nhóm làm client mất quyền hoặc mở quyền ngoài dự kiến.
-- Quản trị viên tenant cần thao tác ngày càng rộng trong realm.
-- Chính sách đăng nhập, IdP hoặc vòng đời tài khoản giữa khách hàng khác nhau rõ rệt.
-- Các lỗi cách ly chỉ được phát hiện ở export, cache hoặc worker sau khi UI đã có kiểm tra group.
+- Group/role counts grow with every combination of tenant, project, and action.
+- APIs must parse multiple custom group-naming conventions.
+- Multi-tenant users start having permissions merged erroneously.
+- Changing the group tree breaks client permissions or opens unintended access.
+- Tenant administrators need increasingly broad operations within the realm.
+- Login policies, IdPs, or account lifecycles diverge markedly between customers.
+- Isolation bugs are caught only in exports, caches, or workers after the UI already had group checks.
 
-Khi chuyển mô hình, cần duy trì mapping giữa danh tính, tenant và quyền; không tạo các group mới rồi gán chồng trong thời gian dài mà chưa xác định nhánh nào là nguồn quyền chính.
+When transitioning models, maintain mappings between identities, tenants, and permissions; do not create new groups and overlap assignments indefinitely without defining which branch is authoritative.
 
-Một kế hoạch chuyển đổi có thể bắt đầu bằng danh mục group hiện tại, quyền kế thừa, mapper, các API tiêu thụ claim và nguồn đồng bộ membership. Sau đó xác định hợp đồng tenant mới và chạy đối chiếu các ca cho phép/từ chối trước khi bỏ cơ chế cũ.
+A transition plan can start by inventorying current groups, inherited roles, mappers, claim-consuming APIs, and membership sync sources. Then define the new tenant contract and run allow/deny verification cases before retiring the legacy mechanism.
 
-## 12. Ma trận kiểm chứng ranh giới tenant
+## 12. Tenant Boundary Verification Matrix
 
-Bảng này là tiêu chí kiểm chứng, chưa phải kết quả chạy thử một deployment cụ thể.
+This table defines verification criteria, not test execution results from a specific deployment.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Admin Acme, viewer Globex yêu cầu quản trị Globex | Từ chối; không dùng role admin Acme để vượt quyền |
-| Thành viên Acme sửa tenant ID trên route | Không truy cập dữ liệu tenant khác |
-| Role được thêm vào nhóm cha | Phạm vi kế thừa được phát hiện và rà soát |
-| Policy mở Extend to Children ở nhóm rộng | Không cấp quyền các nhánh tenant ngoài mục tiêu |
-| Group đổi tên hoặc di chuyển | Mapping được cập nhật có kiểm soát, không diễn giải sai tenant |
-| Token không có claim nhóm theo mapper hiện tại | Không fallback thành truy cập toàn bộ tenant |
-| Token cũ sau khi rời group | Quyền bị thu hồi trong giới hạn thời gian đã định nghĩa |
-| Quản trị viên Acme gọi Admin API sửa Globex | Bị từ chối theo cơ chế quản trị được cấu hình |
-| Cache đã có dữ liệu cùng ID từ tenant khác | Không trả nhầm dữ liệu |
-| Connection/job được tái sử dụng | Không giữ context tenant của công việc trước |
-| Export hoặc tìm kiếm nhiều bản ghi | Chỉ trả dữ liệu thuộc phạm vi đã được cấp quyền |
-| Nâng cấp Organization groups/role mapper | Cấu trúc và semantics quyền theo tenant vẫn đúng |
+| Acme admin, Globex viewer requests Globex admin action | Denied; Acme admin role cannot escalate privileges |
+| Acme member tampers with tenant ID in route | Cannot access other tenant's data |
+| Role added to parent group | Inheritance scope is detected and reviewed |
+| Policy enables Extend to Children on a broad group | Does not grant access to unintended tenant branches |
+| Group renamed or moved | Mapping updated under control, no misparsed tenant |
+| Token lacks group claim per current mapper | Does not fall back to accessing all tenants |
+| Stale token after leaving group | Access revoked within defined time bound |
+| Acme admin calls Admin API to edit Globex | Denied per configured administrative mechanism |
+| Cache already holds data with same ID from another tenant | Does not return wrong data |
+| Reused connection/job | Does not retain previous job's tenant context |
+| Multi-record export or search | Returns only data within authorized scope |
+| Upgrading Organization groups/role mappers | Per-tenant permission structure and semantics remain accurate |
 
-Một ranh giới tenant có hiệu lực khi principal chỉ dùng được quyền đã cấp trong đúng phạm vi dữ liệu, kể cả khi đổi ID, chuyển client, dùng token cũ hoặc đi qua tác vụ nền. Group hỗ trợ quản lý người dùng và truyền dữ kiện quyền; ứng dụng phải giữ ngữ cảnh tenant và thực thi ranh giới đó ở mọi đường truy cập.
+A tenant boundary is effective when a principal can exercise only granted permissions within the exact data scope, even when altering IDs, switching clients, reusing old tokens, or going through background tasks. Groups help manage users and carry permission facts; the application must preserve tenant context and enforce that boundary on every access path.

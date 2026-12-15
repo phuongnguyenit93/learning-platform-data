@@ -1,151 +1,151 @@
 # Rotate key permission
 
-Rotate key permission là quá trình luân chuyển quyền truy cập đối với khóa mật mã theo vòng đời của workload, nhân sự, ứng dụng và chính sách bảo mật. Quá trình có thể gồm cấp quyền mới cho principal hoặc vai trò thay thế, xác minh quyền mới hoạt động đúng, sau đó thu hồi grant cũ. Mục tiêu là duy trì quyền truy cập cần thiết trong khi loại bỏ grant đã lỗi thời, quá rộng hoặc không còn thuộc phạm vi tin cậy.
+Rotate key permission is the process of rotating access permissions for cryptographic keys across the lifecycle of workloads, personnel, applications, and security policies. The process may include granting new permissions to a replacement principal or role, verifying the new permissions work properly, and then revoking old grants. The goal is to maintain required access while removing grants that are outdated, overly broad, or no longer within the trust scope.
 
-Trong module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, permission rotation là một phần của access control cho key. Nó liên quan đến danh tính, policy, quyền thao tác, audit và khả năng khôi phục. Cần phân biệt việc luân chuyển quyền với cryptographic key rotation: thay quyền không thay key material; thay key material cũng không tự động loại bỏ principal cũ khỏi policy.
+In the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, permission rotation is part of key access control. It involves identities, policies, operation permissions, auditing, and recoverability. Distinguish rotating permissions from cryptographic key rotation: changing permissions does not change key material; changing key material likewise does not automatically remove old principals from policies.
 
-## 1. Rotate key permission là gì?
+## 1. What is rotate key permission?
 
-Quyền truy cập key thường được cấp cho một principal như machine identity, service account, ứng dụng, nhóm vận hành hoặc vai trò quản trị. Một grant có thể cho phép principal thực hiện một số thao tác trên một key resource trong những điều kiện cụ thể.
+Key access permissions are typically granted to a principal such as a machine identity, service account, application, operations group, or administrative role. A grant may permit a principal to perform certain operations on a key resource under specific conditions.
 
-Permission rotation là việc thay thế hoặc làm mới các grant theo kế hoạch. Ví dụ:
+Permission rotation is the planned replacement or renewal of grants. Examples:
 
-- Một dịch vụ chuyển từ service account cũ sang workload identity mới.
-- Một nhóm vận hành thay đổi thành viên và cần thu hồi quyền của nhân sự đã rời nhóm.
-- Một ứng dụng được chuyển từ quyền Decrypt rộng sang quyền chỉ áp dụng cho một key và một tenant.
-- Một access role cũ được thay bằng role mới có thời hạn và điều kiện chặt hơn.
-- Một credential quản trị bị nghi ngờ lộ và các quyền gắn với principal đó phải được thay thế hoặc thu hồi.
+- A service migrates from an old service account to a new workload identity.
+- An operations team changes members and needs to revoke permissions of departed personnel.
+- An application transitions from broad `Decrypt` permissions to permissions restricted to a single key and a single tenant.
+- An old access role is replaced with a new role having tighter durations and conditions.
+- An administrative credential is suspected compromised and permissions tied to that principal must be replaced or revoked.
 
-Permission rotation không chỉ là đổi tên role hoặc tạo policy version mới. Quá trình cần bảo đảm principal mới thực sự có đúng quyền, principal cũ mất quyền đúng thời điểm và mọi thao tác đều được ghi nhận.
+Permission rotation is not merely renaming a role or creating a new policy version. The process must ensure the new principal truly has the exact right permissions, the old principal loses permissions at the right time, and all operations are recorded.
 
-## 2. Phân biệt permission rotation và key rotation
+## 2. Distinguishing permission rotation and key rotation
 
-Hai hoạt động thường diễn ra cùng nhau nhưng giải quyết rủi ro khác nhau:
+These two activities often occur together but address different risks:
 
-| Hoạt động | Thay đổi | Mục tiêu | Ví dụ |
+| Activity | What changes | Goal | Example |
 |---|---|---|---|
-| Permission rotation | Principal, role, grant, policy hoặc credential được phép dùng key | Loại bỏ quyền cũ, giảm phạm vi truy cập và duy trì quyền cho workload hợp lệ | Chuyển ứng dụng sang machine identity mới rồi thu hồi identity cũ |
-| Cryptographic key rotation | Key material hoặc phiên bản khóa mật mã | Giảm thời gian sử dụng key material, đáp ứng cryptoperiod hoặc xử lý nghi ngờ lộ khóa | Tạo key version mới và mã hóa dữ liệu mới bằng phiên bản đó |
-| Credential rotation | Token, password, access key hoặc certificate dùng để chứng minh danh tính | Giảm rủi ro credential bị sao chép hoặc tồn tại quá lâu | Thay client secret và thu hồi secret cũ |
+| Permission rotation | Principals, roles, grants, policies, or credentials allowed to use the key | Remove old permissions, reduce access scope, and maintain access for valid workloads | Migrate an application to a new machine identity then revoke the old identity |
+| Cryptographic key rotation | Key material or cryptographic key version | Reduce key material usage duration, meet cryptoperiod, or respond to suspected key exposure | Generate a new key version and encrypt new data with that version |
+| Credential rotation | Tokens, passwords, access keys, or certificates proving identity | Reduce risk of credentials being copied or persisting too long | Replace a client secret and revoke the old secret |
 
-Đổi quyền không làm dữ liệu đã mã hóa bằng key cũ được mã hóa lại. Đổi key material cũng không đảm bảo principal cũ mất quyền nếu policy mới vẫn cho phép principal đó. Một kế hoạch vận hành phải xác định rõ hoạt động nào cần thực hiện và thứ tự phụ thuộc giữa chúng.
+Changing permissions does not re-encrypt data already encrypted under the old key. Changing key material also does not guarantee the old principal loses access if the new policy still permits that principal. An operational plan must specify which activities are required and the dependency order between them.
 
-## 3. Khi nào cần luân chuyển quyền truy cập key?
+## 3. When is key access permission rotation needed?
 
-Permission rotation có thể được kích hoạt theo lịch hoặc theo sự kiện:
+Permission rotation can be triggered on a schedule or by events:
 
-- Workload được triển khai lại, chuyển cluster, namespace, tài khoản dịch vụ hoặc nền tảng.
-- Nhân sự thay đổi vai trò, chuyển nhóm hoặc rời tổ chức.
-- Một ứng dụng được chia tách thành nhiều dịch vụ với ranh giới quyền riêng.
-- Quyền đã cấp không còn phù hợp với chức năng thực tế hoặc vượt quá nhu cầu.
-- Credential, token, certificate hoặc máy chạy workload bị nghi ngờ xâm nhập.
-- Chính sách bảo mật thay đổi, yêu cầu giảm thời hạn grant hoặc bổ sung điều kiện context.
-- Hệ thống chuyển từ static credential sang workload identity hoặc credential ngắn hạn.
-- Một key được chuyển sang KMS/HSM, tenant khác hoặc ranh giới quản trị mới.
+- Workloads are redeployed, or change clusters, namespaces, service accounts, or platforms.
+- Personnel change roles, switch teams, or leave the organization.
+- An application is split into multiple services with separate permission boundaries.
+- Granted permissions no longer match actual duties or exceed needs.
+- Credentials, tokens, certificates, or workload hosts are suspected compromised.
+- Security policies change, requiring shorter grant lifetimes or additional context conditions.
+- Systems migrate from static credentials to workload identities or short-lived credentials.
+- A key moves to another KMS/HSM, tenant, or new governance boundary.
 
-Không nên chờ đến kỳ rà soát định kỳ nếu đã có sự kiện làm mất niềm tin vào principal hoặc credential. Trong trường hợp khẩn cấp, cần thu hồi quyền bị ảnh hưởng theo quy trình incident response và đánh giá tác động tới workload phụ thuộc.
+Do not wait for periodic review cycles if an event has undermined trust in a principal or credential. In emergencies, revoke affected permissions per incident response workflows and assess impact on dependent workloads.
 
-## 4. Mô hình quyền cần xem xét trước khi rotation
+## 4. Permission model to review before rotation
 
-Trước khi thay grant, cần hiểu đầy đủ quyền hiện tại. Một policy thường được đánh giá theo các thành phần:
+Before replacing grants, fully understand current permissions. A policy is typically evaluated across these components:
 
-1. **Principal:** ai hoặc workload nào đang được cấp quyền.
-2. **Action:** được thực hiện thao tác gì, chẳng hạn Encrypt, Decrypt, GenerateDataKey, Sign, WrapKey hoặc UnwrapKey.
-3. **Resource:** key hoặc nhóm key nào được truy cập.
-4. **Condition:** điều kiện về môi trường, tenant, thời gian, nguồn gọi, workload claim hoặc encryption context.
-5. **Effect:** cho phép hay từ chối; cần tính cả các policy khác có thể áp dụng.
+1. **Principal:** which user or workload is granted permissions.
+2. **Action:** which operations are allowed, such as `Encrypt`, `Decrypt`, `GenerateDataKey`, `Sign`, `WrapKey`, or `UnwrapKey`.
+3. **Resource:** which key or group of keys is accessed.
+4. **Condition:** conditions regarding environment, tenant, time, call source, workload claims, or encryption context.
+5. **Effect:** allow or deny; must account for other applicable policies.
 
-Quyền hiệu lực có thể là kết quả kết hợp nhiều lớp policy: IAM, key policy, grant, resource policy, session policy, permission boundary hoặc policy của HSM. Xóa một grant chưa chắc đã loại bỏ quyền nếu principal vẫn được cấp quyền qua một đường khác.
+Effective permissions can result from combining multiple policy layers: IAM, key policies, grants, resource policies, session policies, permission boundaries, or HSM policies. Deleting a single grant does not guarantee permissions are gone if the principal is still granted access through another path.
 
 ~~~mermaid
 flowchart TD
-    A[Principal yêu cầu key operation] --> B[Identity policy]
+    A[Principal requests key operation] --> B[Identity policy]
     B --> C[Key/resource policy]
-    C --> D[Grant và session constraints]
+    C --> D[Grants and session constraints]
     D --> E[Condition/context]
-    E --> F{Quyền hiệu lực cho phép?}
-    F -->|Có| G[Thực hiện thao tác]
-    F -->|Không| H[Từ chối]
+    E --> F{Effective permissions allow?}
+    F -->|Yes| G[Execute operation]
+    F -->|No| H[Deny]
 ~~~
 
-Khi rà soát, cần kiểm tra cả quyền trực tiếp và quyền kế thừa qua nhóm, role assumption, service account binding hoặc wildcard. Một policy chỉ giới hạn Decrypt trên key cụ thể có thể vẫn bị mở rộng bởi policy khác cho phép kms:* hoặc quyền trên mọi key.
+During review, inspect both direct permissions and permissions inherited through groups, role assumption, service account bindings, or wildcards. A policy restricting `Decrypt` to a specific key might still be broadened by another policy granting `kms:*` or permissions across all keys.
 
-## 5. Nguyên tắc thiết kế permission rotation
+## 5. Permission rotation design principles
 
-Một quy trình tốt tuân theo các nguyên tắc:
+A sound process follows these principles:
 
-- **Least privilege:** quyền mới chỉ gồm action và resource workload thực sự cần.
-- **Identity riêng:** tránh chuyển một grant dùng chung từ principal cũ sang một principal tổng quát khác.
-- **Thay đổi có thể kiểm chứng:** xác minh grant mới bằng thao tác thực tế và audit log.
-- **Thu hồi rõ ràng:** xác định chính xác grant, policy statement, role binding hoặc credential cũ cần loại bỏ.
-- **Không để khoảng trống quyền ngoài dự kiến:** phối hợp thời điểm thay đổi với workload và connection/session đang hoạt động.
-- **Có khả năng rollback:** giữ policy version hoặc cấu hình trước đó trong thời gian chuyển đổi có kiểm soát.
-- **Separation of duties:** người đề xuất, phê duyệt và thực hiện thay đổi nhạy cảm không nên mặc nhiên là cùng một principal.
-- **Audit đầy đủ:** ghi người/identity thực hiện, phạm vi thay đổi, lý do, thời điểm và kết quả.
+- **Least privilege:** new permissions include only the actions and resources the workload genuinely needs.
+- **Dedicated identity:** avoid transferring a shared grant from an old principal to another generic principal.
+- **Verifiable change:** confirm the new grant via real operations and audit logs.
+- **Explicit revocation:** pinpoint the exact old grants, policy statements, role bindings, or credentials to remove.
+- **Avoid unintended permission gaps:** coordinate change timing with active workloads and live connections/sessions.
+- **Rollback capability:** retain prior policy versions or configurations during a controlled transition window.
+- **Separation of duties:** requester, approver, and executor of sensitive changes should not implicitly be the same principal.
+- **Complete audit:** log the acting identity, change scope, justification, timestamp, and outcome.
 
-Permission rotation không nên tạo thêm một grant mới có quyền rộng hơn chỉ để tránh gián đoạn. Nếu quyền cũ không rõ ràng, hãy xác định nhu cầu thực tế trước khi tạo quyền thay thế.
+Permission rotation should not create a new grant with broader permissions simply to avoid disruption. If old permissions are unclear, determine actual needs before creating replacement permissions.
 
-## 6. Quy trình rotation theo giai đoạn
+## 6. Phased rotation workflow
 
-Một lần chuyển quyền thông thường có thể chia thành các giai đoạn:
+A typical permission transition can be divided into phases:
 
 ~~~mermaid
 flowchart TD
-    A[Inventory quyền hiện tại] --> B[Thiết kế principal/policy mới]
-    B --> C[Phê duyệt thay đổi]
-    C --> D[Cấp grant mới]
-    D --> E[Kiểm thử thao tác và audit]
-    E --> F{Workload mới hoạt động đúng?}
-    F -->|Không| R[Rollback hoặc điều chỉnh]
-    F -->|Có| G[Chuyển workload sang identity mới]
-    G --> H[Theo dõi kết nối và lỗi]
-    H --> I[Thu hồi grant cũ]
-    I --> J[Xác minh quyền cũ đã mất]
-    J --> K[Đóng hồ sơ và audit]
+    A[Inventory current permissions] --> B[Design new principal/policy]
+    B --> C[Approve change]
+    C --> D[Issue new grant]
+    D --> E[Test operations and audit]
+    E --> F{New workload operates properly?}
+    F -->|No| R[Rollback or adjust]
+    F -->|Yes| G[Migrate workload to new identity]
+    G --> H[Monitor connections and errors]
+    H --> I[Revoke old grant]
+    I --> J[Verify old permissions removed]
+    J --> K[Close record and audit]
 ~~~
 
-**Giai đoạn 1 – Inventory:** liệt kê key resource, principal, grant, policy statement, credential, workload phụ thuộc và thao tác thực tế trong audit log. Phân biệt quyền đang được dùng với quyền tồn tại nhưng không còn nhu cầu.
+**Phase 1 – Inventory:** list key resources, principals, grants, policy statements, credentials, dependent workloads, and actual operations in audit logs. Distinguish actively used permissions from permissions that exist without remaining need.
 
-**Giai đoạn 2 – Thiết kế:** xác định principal mới, action, resource và condition cần thiết. Xem xét thời hạn credential, cơ chế làm mới token và cách ứng dụng nhận identity mới.
+**Phase 2 – Design:** define the new principal, actions, resources, and required conditions. Review credential lifetimes, token refresh mechanisms, and how the application obtains the new identity.
 
-**Giai đoạn 3 – Phê duyệt:** ghi nhận lý do, phạm vi, người chịu trách nhiệm, thời gian triển khai, tiêu chí thành công và phương án rollback.
+**Phase 3 – Approval:** document justification, scope, accountable owner, deployment window, success criteria, and rollback plan.
 
-**Giai đoạn 4 – Cấp quyền mới:** thêm grant hoặc policy cho principal mới. Nếu nền tảng hỗ trợ grant có thời hạn, đặt expiration phù hợp với mục đích và thời gian chuyển đổi.
+**Phase 4 – Issue new permissions:** add grants or policies for the new principal. If the platform supports time-bound grants, set expiration matching the purpose and transition window.
 
-**Giai đoạn 5 – Kiểm thử:** thực hiện đúng thao tác cần thiết trên đúng key trong môi trường phù hợp. Kiểm tra cả trường hợp được phép và trường hợp phải bị từ chối.
+**Phase 5 – Test:** execute the exact required operations on the exact keys in the appropriate environment. Test both permitted cases and cases that must be denied.
 
-**Giai đoạn 6 – Chuyển workload:** cấu hình workload dùng identity mới, cập nhật credential provider và làm mới session theo hướng dẫn nền tảng.
+**Phase 6 – Migrate workload:** configure workloads to use the new identity, update credential providers, and refresh sessions per platform guidance.
 
-**Giai đoạn 7 – Thu hồi quyền cũ:** sau khi xác nhận workload mới hoạt động ổn định, xóa grant, policy statement hoặc role binding cũ; thu hồi credential cũ nếu cần.
+**Phase 7 – Revoke old permissions:** once the new workload operates stably, remove old grants, policy statements, or role bindings; revoke old credentials if needed.
 
-**Giai đoạn 8 – Xác minh:** kiểm tra principal cũ bị từ chối, principal mới chỉ có quyền dự kiến và audit log phản ánh đúng thay đổi.
+**Phase 8 – Verify:** verify the old principal is denied, the new principal retains only intended permissions, and audit logs accurately reflect the change.
 
-## 7. Cấp quyền mới trước, thu hồi quyền cũ sau
+## 7. Grant new permissions first, revoke old permissions later
 
-Với thay đổi không khẩn cấp, mô hình chuyển đổi theo hai pha giúp giảm gián đoạn:
+For non-emergency changes, a two-phase transition reduces disruption:
 
-1. Cấp quyền tối thiểu cho principal mới trong phạm vi và thời gian chuyển đổi.
-2. Chuyển workload sang principal mới và xác minh các thao tác hợp lệ.
-3. Thu hồi grant cũ sau khi workload không còn sử dụng nó.
+1. Grant minimum permissions to the new principal within the transition scope and timeframe.
+2. Switch workloads to the new principal and verify valid operations.
+3. Revoke old grants once workloads no longer use them.
 
-Trong giai đoạn chuyển tiếp, cả principal cũ và mới có thể cùng được phép. Đây là cửa sổ quyền mở rộng tạm thời, vì vậy cần đặt thời hạn kết thúc, giám sát usage và không để trạng thái kép kéo dài vô hạn.
+During the transition window, both the old and new principals may be allowed simultaneously. This is a temporary expanded-access window, so set an end deadline, monitor usage, and never let the dual state linger indefinitely.
 
-Nếu credential cũ bị nghi ngờ đã lộ hoặc principal cũ đang bị kẻ tấn công kiểm soát, ưu tiên thu hồi khẩn cấp có thể quan trọng hơn tính liên tục. Khi đó, cần chấp nhận khả năng workload bị gián đoạn, giới hạn network hoặc dừng dịch vụ trong khi cấp identity mới.
+If old credentials are suspected exposed or the old principal is attacker-controlled, emergency revocation takes priority over continuity. In that case, accept potential workload disruption, restrict network access, or halt services while provisioning the new identity.
 
-Không xóa quyền cũ chỉ dựa vào việc deploy thành công. Cần xác nhận instance, job, worker, batch process và connection pool cũ đã chuyển sang identity mới; một số tiến trình có thể giữ credential trong cache lâu hơn thời gian triển khai.
+Do not delete old permissions solely based on a successful deployment. Confirm old instances, jobs, workers, batch processes, and connection pools have switched to the new identity; some processes cache credentials longer than deployment duration.
 
-## 8. Thay đổi policy an toàn và quản lý phiên bản
+## 8. Safe policy modification and versioning
 
-Policy của key là cấu hình nhạy cảm. Nên quản lý policy dưới dạng thay đổi có phiên bản và có khả năng xem lại:
+Key policies are sensitive configurations. Manage policies as versioned, reviewable changes:
 
-- Lưu policy mong muốn trong hệ thống quản lý cấu hình được kiểm soát.
-- Review diff để xác định principal, action, resource và condition được thêm/xóa.
-- Dùng kiểm tra tự động để phát hiện wildcard, quyền quản trị trong runtime và quyền cross-environment.
-- Áp dụng thay đổi theo đợt hoặc môi trường trước khi triển khai rộng.
-- Lưu bản policy trước và sau cùng metadata phê duyệt.
-- Kiểm tra policy hiệu lực sau khi cập nhật, vì policy ở nhiều lớp có thể tương tác.
+- Store desired policies in a controlled configuration management system.
+- Review diffs to identify added/removed principals, actions, resources, and conditions.
+- Use automated checks to detect wildcards, runtime administrative permissions, and cross-environment permissions.
+- Roll out changes in waves or by environment before broad deployment.
+- Save before/after policy snapshots alongside approval metadata.
+- Verify effective policies after updates, because multi-layer policies can interact.
 
-Ví dụ minh họa diff khái niệm:
+Conceptual diff illustration:
 
 ~~~diff
 - principal: workload://prod/legacy-invoice
@@ -159,49 +159,49 @@ Ví dụ minh họa diff khái niệm:
 +   purpose: invoice-read
 ~~~
 
-Đây chỉ là minh họa cách thu hẹp quyền. Cú pháp policy thực tế phụ thuộc KMS/IAM provider. Không triển khai một diff dạng này nếu chưa xác định CreateGrant có được workload cũ sử dụng hay không và workload mới có thật sự chỉ cần Decrypt không.
+This only illustrates narrowing permissions. Actual policy syntax depends on the KMS/IAM provider. Never apply a diff like this without first confirming whether `CreateGrant` was used by the old workload and whether the new workload genuinely needs only `Decrypt`.
 
-Nếu nền tảng hỗ trợ policy versioning, cần biết phiên bản nào đang có hiệu lực và cách rollback. Rollback policy không nên khôi phục một quyền đã bị thu hồi vì lý do sự cố bảo mật nếu chưa có phê duyệt incident response.
+If the platform supports policy versioning, know which version is active and how to rollback. Policy rollbacks should not restore permissions previously revoked for a security incident without incident response approval.
 
-## 9. Permission rotation với KMS và HSM
+## 9. Permission rotation with KMS and HSM
 
-KMS có thể quản lý grant, key policy và quyền IAM ở lớp dịch vụ. HSM có thể quản lý user, role, partition, session, key object attribute và quyền thao tác theo thiết bị. Cơ chế cụ thể khác nhau theo nhà cung cấp.
+A KMS may manage grants, key policies, and IAM permissions at the service layer. An HSM may manage users, roles, partitions, sessions, key object attributes, and per-device operation permissions. Specific mechanisms differ across providers.
 
-Khi rotation quyền trong KMS:
+When rotating permissions in a KMS:
 
-- Kiểm tra cả IAM policy và key policy; một lớp có thể cấp hoặc giới hạn quyền của lớp còn lại.
-- Kiểm tra grant đang hoạt động và principal được ủy quyền tạo grant.
-- Thu hồi grant cũ theo grant ID hoặc cơ chế tương đương.
-- Xác minh thời gian lan truyền policy và hành vi credential/session đã cấp.
-- Theo dõi audit event cho CreateGrant, RevokeGrant, PutKeyPolicy hoặc thao tác tương ứng.
+- Check both IAM policies and key policies; one layer can grant or constrain permissions of the other.
+- Inspect active grants and principals authorized to create grants.
+- Revoke old grants by grant ID or equivalent mechanism.
+- Verify policy propagation time and behavior of already-issued credentials/sessions.
+- Monitor audit events for `CreateGrant`, `RevokeGrant`, `PutKeyPolicy`, or equivalent operations.
 
-Khi rotation quyền trong HSM:
+When rotating permissions in an HSM:
 
-- Xác định client, token, partition và role đang được dùng.
-- Tạo hoặc cấp credential mới theo quy trình quản trị HSM.
-- Gán quyền object tối thiểu cho thao tác cần thiết.
-- Kiểm thử bằng đúng provider/PKCS#11 library và key object trên thiết bị.
-- Thu hồi credential hoặc quyền của client cũ.
-- Kiểm tra session đăng nhập cũ và audit log của HSM.
+- Identify clients, tokens, partitions, and roles currently in use.
+- Create or issue new credentials per HSM administration procedures.
+- Assign minimum object permissions for required operations.
+- Test using the exact provider/PKCS#11 library and key objects on the device.
+- Revoke old client credentials or permissions.
+- Inspect active login sessions and HSM audit logs.
 
-Không giả định thu hồi IAM grant sẽ tự động kết thúc một phiên HSM đã đăng nhập, hoặc thay đổi policy KMS sẽ lập tức vô hiệu hóa mọi credential/session đã cấp. Cần kiểm tra semantics và thời gian hiệu lực của đúng nền tảng.
+Do not assume revoking an IAM grant automatically terminates an already-authenticated HSM session, or that changing a KMS policy immediately invalidates all issued credentials/sessions. Verify the exact platform semantics and effective lifetimes.
 
-## 10. Ví dụ: chuyển quyền của một Java workload
+## 10. Example: migrating permissions for a Java workload
 
-Giả sử dịch vụ invoice-api hiện dùng machine identity cũ invoice-service-v1. Dịch vụ cần quyền Decrypt trên key invoice-data để đọc dữ liệu. Nhóm vận hành chuyển sang identity mới invoice-service-v2.
+Suppose the `invoice-api` service currently uses an old machine identity `invoice-service-v1`. The service needs `Decrypt` permission on the `invoice-data` key to read data. The operations team transitions to a new identity `invoice-service-v2`.
 
-| Bước | Principal v1 | Principal v2 | Kiểm tra |
+| Step | Principal v1 | Principal v2 | Verification |
 |---|---|---|---|
-| Trước thay đổi | Có Decrypt | Chưa có quyền | Ghi nhận audit và workload đang hoạt động |
-| Cấp quyền mới | Có Decrypt | Được cấp Decrypt đúng key | Kiểm thử positive/negative |
-| Chuyển workload | Có thể còn grant nhưng không còn được workload mới dùng | Workload mới dùng v2 | Xác nhận request log ghi principal v2 |
-| Thu hồi | Bị xóa grant | Có Decrypt | Request từ v1 phải bị từ chối |
-| Hoàn tất | Không còn quyền | Chỉ giữ quyền cần thiết | Kiểm tra policy hiệu lực và audit |
+| Before change | Has `Decrypt` | No permissions yet | Record baseline audits and confirm active workload |
+| Grant new permissions | Has `Decrypt` | Granted `Decrypt` on exact key | Positive/negative testing |
+| Migrate workload | May retain grant, no longer used by new workload | New workload uses v2 | Confirm request logs record principal v2 |
+| Revoke | Grant removed | Has `Decrypt` | Requests from v1 must be denied |
+| Complete | No remaining permissions | Retains only required permissions | Verify effective policies and audits |
 
-Pseudocode kiểm tra ở phía ứng dụng:
+Application-side verification pseudocode:
 
 ~~~java
-// Pseudocode: API cụ thể phụ thuộc KMS SDK.
+// Pseudocode: specific APIs depend on the KMS SDK.
 Identity identity = workloadIdentityProvider.currentIdentity();
 
 if (!identity.subject().equals("workload://prod/invoice-service-v2")) {
@@ -215,82 +215,82 @@ byte[] plaintextDataKey = kms.decrypt(
         authenticatedContext);
 ~~~
 
-Ứng dụng không nên tự coi chuỗi subject do nó đọc được là bằng chứng xác thực. SDK hoặc identity provider phải xác minh credential; KMS phải kiểm tra principal thực tế theo policy. Kiểm tra trong ứng dụng chỉ là lớp bảo vệ bổ sung và không thay thế authorization tại KMS.
+An application should not treat a subject string it reads as standalone authentication proof. The SDK or identity provider must verify credentials; the KMS must evaluate the actual principal against policy. Application checks are only an additional defense layer and do not replace KMS authorization.
 
-Sau khi chuyển đổi, cần kiểm tra audit log từ KMS cho thấy request mới được gắn với identity v2. Sau khi thu hồi v1, thực hiện một yêu cầu kiểm thử có kiểm soát để xác nhận v1 bị từ chối.
+After cutover, inspect KMS audit logs to confirm new requests are attributed to identity v2. After revoking v1, perform a controlled verification request to confirm v1 is denied.
 
-## 11. Thu hồi quyền khẩn cấp
+## 11. Emergency permission revocation
 
-Nếu principal hoặc credential bị xâm nhập, không nhất thiết phải chờ cấp quyền thay thế hoàn tất. Quy trình khẩn cấp có thể gồm:
+If a principal or credential is compromised, there is no need to wait for replacement provisioning to complete. An emergency workflow may include:
 
-1. Xác định principal và key resource có khả năng bị ảnh hưởng.
-2. Disable credential, revoke grant hoặc deny principal theo cơ chế nền tảng.
-3. Chặn workload hoặc giới hạn network nếu cần để ngăn yêu cầu mới.
-4. Kiểm tra session/token còn hiệu lực và thu hồi hoặc chờ hết hạn theo mức rủi ro.
-5. Tạo identity/credential mới từ nguồn tin cậy sau khi xử lý nguyên nhân xâm nhập.
-6. Cấp quyền tối thiểu cho workload sạch và xác minh bằng thao tác thực tế.
-7. Kiểm tra audit log để xác định các key operation đã xảy ra.
-8. Đánh giá xem plaintext key/data key có thể đã bị lấy hay không; nếu có, cân nhắc cryptographic key rotation và re-encryption riêng.
+1. Identify affected principals and key resources.
+2. Disable credentials, revoke grants, or deny the principal per platform mechanisms.
+3. Block workloads or restrict network access if needed to stop new requests.
+4. Check active sessions/tokens and revoke or wait out expiration according to risk level.
+5. Create a new identity/credential from a trusted source after addressing the compromise root cause.
+6. Grant minimum permissions to clean workloads and verify with real operations.
+7. Inspect audit logs to determine which key operations occurred.
+8. Assess whether plaintext keys/data keys could have been extracted; if so, consider cryptographic key rotation and separate re-encryption.
 
-Thu hồi quyền ngăn principal thực hiện thao tác mới khi policy đã có hiệu lực. Nó không thể xóa bản plaintext data key hoặc dữ liệu đã được giải mã mà attacker đã lấy trước đó. Nếu có khả năng key material đã bị lộ, cần đánh giá riêng việc thay key và mã hóa lại dữ liệu.
+Revoking permissions prevents a principal from performing new operations once the policy takes effect. It cannot erase plaintext data keys or decrypted data an attacker already obtained earlier. If key material may be exposed, separately evaluate rotating keys and re-encrypting data.
 
-## 12. Kiểm thử quyền mới và quyền đã thu hồi
+## 12. Testing new permissions and revoked permissions
 
-Không chỉ kiểm tra rằng workload mới có thể thực hiện thao tác mong muốn. Cần kiểm tra cả các trường hợp phải bị từ chối:
+Do not verify only that the new workload can perform desired operations. Also test cases that must be denied:
 
-- Principal mới được phép dùng đúng key resource và action.
-- Principal mới bị từ chối khi truy cập key của môi trường khác.
-- Principal mới bị từ chối với action quản trị như ScheduleDeletion hoặc PutKeyPolicy.
-- Principal cũ bị từ chối sau khi grant đã thu hồi và thời gian propagation đã qua.
-- Token hết hạn hoặc sai audience không được chấp nhận.
-- Workload khác cùng cluster không thể mượn danh tính của workload mới.
-- Context sai tenant hoặc purpose không được dùng để vượt policy.
+- New principal is allowed to use the exact key resource and action.
+- New principal is denied when accessing keys in another environment.
+- New principal is denied administrative actions such as `ScheduleDeletion` or `PutKeyPolicy`.
+- Old principal is denied after grant revocation and propagation delay.
+- Expired tokens or wrong-audience tokens are rejected.
+- Other workloads on the same cluster cannot borrow the new workload's identity.
+- Wrong-tenant or wrong-purpose context cannot bypass policy.
 
-Kiểm thử phải chạy với danh tính thật hoặc test principal tương đương trong môi trường được kiểm soát. Không dùng key production hoặc dữ liệu nhạy cảm thật để thử policy rộng nếu không có phê duyệt và kế hoạch an toàn.
+Tests must run with real identities or equivalent test principals in a controlled environment. Do not use production keys or real sensitive data to test broad policies without approval and a safety plan.
 
-## 13. Audit và bằng chứng hoàn tất
+## 13. Auditing and completion evidence
 
-Một lần permission rotation cần có hồ sơ đủ để người khác xác minh:
+A permission rotation needs enough documentation for someone else to verify:
 
-- Principal và grant trước thay đổi.
-- Principal, action, resource và condition mới.
-- Lý do thay đổi, người yêu cầu, người phê duyệt và người thực hiện.
-- Thời điểm cấp quyền mới, thời điểm chuyển workload và thời điểm thu hồi quyền cũ.
-- Kết quả kiểm thử positive và negative.
-- Audit event của KMS/HSM hoặc IAM cho từng thay đổi.
-- Kết quả xác minh principal cũ không còn quyền hiệu lực.
-- Policy version cuối cùng và phương án rollback đã đóng hoặc được giữ theo yêu cầu.
+- Principals and grants before the change.
+- New principal, actions, resources, and conditions.
+- Justification, requester, approver, and executor.
+- Timestamps for granting new permissions, workload migration, and revoking old permissions.
+- Positive and negative test results.
+- KMS/HSM or IAM audit events for each change.
+- Verification results showing the old principal has no effective permissions remaining.
+- Final policy version and whether rollback plans were closed or retained per requirements.
 
-Không ghi token, private key hoặc plaintext data key vào hồ sơ. Audit nên lưu định danh principal và metadata thao tác, không lưu bí mật xác thực.
+Do not record tokens, private keys, or plaintext data keys in records. Audits should store principal identifiers and operation metadata, not authentication secrets.
 
-## 14. Rủi ro và lỗi thường gặp
+## 14. Risks and common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Thêm quyền mới nhưng quên thu hồi quyền cũ | Quyền tích lũy, tăng bề mặt tấn công | Có deadline thu hồi và xác minh policy hiệu lực |
-| Thu hồi quyền cũ trước khi workload mới sẵn sàng | Gián đoạn dịch vụ hoặc không thể đọc dữ liệu | Kiểm thử identity mới và lập kế hoạch chuyển đổi |
-| Chỉ sửa IAM policy mà quên key policy/grant | Principal cũ vẫn có quyền qua lớp khác | Đánh giá effective permission trên mọi lớp policy |
-| Cấp quyền wildcard để tránh lỗi vận hành | Workload có thể truy cập nhiều key ngoài nhu cầu | Giới hạn action/resource/condition cụ thể |
-| Không kiểm tra token/session cache | Credential cũ vẫn có thể hoạt động | Kiểm tra TTL, revocation, propagation và session semantics |
-| Dùng chung principal mới cho nhiều workload | Mất khả năng truy vết và thu hồi độc lập | Cấp identity riêng theo workload |
-| Rollback policy cũ sau sự cố | Khôi phục quyền đã bị thu hồi vì rủi ro | Yêu cầu phê duyệt bảo mật trước rollback |
-| Nhầm permission rotation với key rotation | Key material hoặc quyền cũ vẫn tồn tại | Lập kế hoạch riêng cho identity, grant và key version |
-| Không thử negative case | Không phát hiện quyền ngoài dự kiến | Kiểm thử cả allow và deny |
-| Không có audit evidence | Khó chứng minh quyền cũ đã bị loại bỏ | Lưu policy diff, approval và audit event |
+| Adding new permissions while forgetting to revoke old ones | Permissions accumulate, expanding attack surface | Set revocation deadlines and verify effective policies |
+| Revoking old permissions before new workload is ready | Service disruption or inability to read data | Test new identity and plan the transition |
+| Editing IAM policy while forgetting key policies/grants | Old principal retains access via another layer | Evaluate effective permissions across all policy layers |
+| Granting wildcard permissions to avoid operational errors | Workloads can access keys outside needs | Restrict specific actions/resources/conditions |
+| Ignoring token/session caches | Old credentials may continue working | Check TTL, revocation, propagation, and session semantics |
+| Sharing the new principal across multiple workloads | Loss of individual traceability and revocation | Provision dedicated identities per workload |
+| Rolling back to old policy after an incident | Restores permissions revoked due to risk | Require security approval before rollback |
+| Confusing permission rotation with key rotation | Old key material or old permissions persist | Plan separately for identities, grants, and key versions |
+| Not testing negative cases | Fails to catch unintended permissions | Test both allow and deny |
+| Lacking audit evidence | Hard to prove old permissions were removed | Save policy diffs, approvals, and audit events |
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-- [ ] Xác định rõ đây là permission rotation, credential rotation hay cryptographic key rotation.
-- [ ] Lập inventory principal, key resource, action, grant, policy và workload phụ thuộc.
-- [ ] Xác định quyền hiệu lực qua IAM, key policy, grant, session và điều kiện context.
-- [ ] Thiết kế principal mới và cấp đúng quyền tối thiểu.
-- [ ] Phê duyệt policy diff và thời gian chuyển đổi.
-- [ ] Cấp quyền mới trước trong trường hợp chuyển đổi có kiểm soát.
-- [ ] Kiểm thử thao tác được phép và các thao tác phải bị từ chối.
-- [ ] Chuyển workload và xác minh request sử dụng identity mới.
-- [ ] Thu hồi grant, role binding, credential và session cũ theo semantics của nền tảng.
-- [ ] Xác minh principal cũ không còn quyền hiệu lực sau thời gian propagation.
-- [ ] Lưu audit event, policy version, người phê duyệt và kết quả kiểm thử.
-- [ ] Đánh giá riêng việc thay key material nếu có nghi ngờ lộ khóa hoặc plaintext data key.
+- [ ] Clearly distinguish permission rotation, credential rotation, and cryptographic key rotation.
+- [ ] Inventory principals, key resources, actions, grants, policies, and dependent workloads.
+- [ ] Determine effective permissions across IAM, key policies, grants, sessions, and context conditions.
+- [ ] Design the new principal and grant strictly minimum permissions.
+- [ ] Approve policy diffs and the transition schedule.
+- [ ] Grant new permissions first during controlled transitions.
+- [ ] Test allowed operations and operations that must be denied.
+- [ ] Migrate workloads and verify requests use the new identity.
+- [ ] Revoke old grants, role bindings, credentials, and sessions per platform semantics.
+- [ ] Verify old principals retain no effective permissions after propagation time.
+- [ ] Record audit events, policy versions, approvers, and test results.
+- [ ] Separately evaluate replacing key material if key or plaintext data key exposure is suspected.
 
-Rotate key permission giúp quyền truy cập khóa luôn gắn với đúng workload và nhu cầu hiện tại. Quy trình an toàn cần kiểm kê quyền hiệu lực, cấp quyền mới có kiểm soát, xác minh hoạt động, thu hồi grant cũ và lưu bằng chứng audit; đồng thời xử lý cryptographic key rotation riêng khi key material có nguy cơ bị lộ.
+Rotate key permission keeps key access aligned with the exact workloads and current needs. A secure workflow requires inventorying effective permissions, granting new permissions under control, verifying operation, revoking old grants, and preserving audit evidence—while handling cryptographic key rotation separately whenever key material is at risk of exposure.

@@ -1,102 +1,102 @@
 # Cloud workload identity
 
-**Cloud workload identity** là cách một ứng dụng, dịch vụ, container hoặc job tự động có danh tính được nền tảng đám mây nhận biết để truy cập tài nguyên. Thay vì đưa một access key dài hạn vào mã nguồn, hệ thống gắn workload với danh tính được quản lý hoặc thiết lập quan hệ tin cậy với nguồn danh tính của workload, rồi cấp thông tin xác thực phù hợp khi chạy.
+**Cloud workload identity** is how an application, service, container, or automated job obtains an identity recognized by a cloud platform to access resources. Instead of placing a long-lived access key into source code, the system binds the workload to a managed identity or establishes a trust relationship with the workload's identity source, then issues appropriate credentials at runtime.
 
-Ví dụ, dịch vụ `invoice-reader` cần đọc hóa đơn từ kho lưu trữ cloud. Dịch vụ không cần tài khoản cá nhân của lập trình viên và cũng không cần quyền quản trị toàn bộ tài khoản cloud. Nó cần một danh tính production riêng, được phép đọc đúng vùng dữ liệu hóa đơn và có thể được theo dõi trong nhật ký truy cập.
+For example, the `invoice-reader` service needs to read invoices from cloud storage. The service does not need a developer's personal account, nor does it need administrative permissions over the entire cloud account. It needs a dedicated production identity, permitted to read the exact invoice data area and trackable in access logs.
 
-Trong IAM, mục tiêu là quản lý được ai hoặc thành phần nào đang truy cập, vì sao workload được sử dụng danh tính đó, danh tính có quyền gì và cách thu hồi quyền khi workload ngừng hoạt động.
+In IAM, the goal is to govern who or which component is accessing resources, why the workload is allowed to use that identity, what permissions the identity holds, and how to revoke access when the workload stops operating.
 
-## 1. Danh tính, credentials và quyền là ba phần khác nhau
+## 1. Identity, credentials, and permissions are three separate parts
 
-Một workload có tên hoặc nhãn chưa đồng nghĩa nó đã có quyền truy cập cloud. Cần phân biệt:
+A workload having a name or label does not mean it already has cloud access permissions. Distinguish:
 
-| Thành phần | Vai trò | Ví dụ với invoice-reader |
+| Component | Role | Example with invoice-reader |
 |---|---|---|
-| Danh tính workload | Đại diện cho phần mềm hoặc nhiệm vụ đang chạy | Danh tính dành cho dịch vụ đọc hóa đơn production |
-| Bằng chứng từ môi trường chạy | Giúp nền tảng nhận biết workload phù hợp | Token do nền tảng đã tin cậy cấp hoặc cơ chế nhận credentials tại runtime |
-| Quan hệ tin cậy | Xác định workload nào được dùng danh tính hoặc đổi lấy credentials | Chỉ chấp nhận ServiceAccount đã chỉ định trong cluster production |
-| Credentials sử dụng tài nguyên | Thông tin xác thực để gọi dịch vụ cloud | Access token hoặc bộ credentials tạm thời dùng ký request |
-| Chính sách quyền | Xác định hành động và tài nguyên được phép | Đọc đối tượng trong vùng hóa đơn, không xóa hoặc sửa |
+| Workload identity | Represents the running software or task | Identity dedicated to the production invoice-reading service |
+| Runtime environment evidence | Helps the platform recognize the appropriate workload | Token issued by a trusted platform or runtime credential retrieval mechanism |
+| Trust relationship | Defines which workload may use the identity or exchange for credentials | Accepts only the designated ServiceAccount in the production cluster |
+| Resource-usage credentials | Authentication info for calling cloud services | Access token or temporary credential set used to sign requests |
+| Permission policy | Defines allowed actions and resources | Read objects in the invoice area, no delete or modify |
 
-Credentials ngắn hạn không phải lúc nào cũng là JWT mà ứng dụng gửi dưới dạng Bearer token. Tùy nền tảng, ứng dụng có thể nhận một access token hoặc một bộ credentials tạm thời để ký request theo giao thức của dịch vụ cloud.
+Short-lived credentials are not always a JWT that the application sends as a Bearer token. Depending on the platform, the application may receive an access token or a set of temporary credentials to sign requests according to the cloud service protocol.
 
-Danh tính workload cũng không phải danh tính người dùng đang gọi ứng dụng. Nếu Mai mở một hóa đơn qua `invoice-reader`, hệ thống có thể cần kiểm tra cả quyền của Mai đối với hóa đơn và quyền cloud của dịch vụ đối với kho lưu trữ. Việc dịch vụ đọc được đối tượng không tự chứng minh Mai được xem nó.
+Workload identity is also not the identity of the user calling the application. If Mai opens an invoice via `invoice-reader`, the system may need to check both Mai's permission on the invoice and the service's cloud permission on the storage repository. The service being able to read an object does not by itself prove Mai is allowed to view it.
 
-## 2. Hai mô hình thường gặp
+## 2. Two common models
 
-### Danh tính do môi trường cloud quản lý
+### Identity managed by the cloud environment
 
-Nền tảng gắn một danh tính với tài nguyên chạy ứng dụng, chẳng hạn VM, task hoặc dịch vụ được quản lý. Ứng dụng dùng SDK hoặc cơ chế được nền tảng cung cấp để nhận credentials cho danh tính đó.
+The platform attaches an identity to the resource running the application, such as a VM, task, or managed service. The application uses an SDK or platform-provided mechanism to obtain credentials for that identity.
 
-Trong mô hình này, nhóm vận hành không phải đặt một khóa dài hạn của tài khoản cá nhân vào cấu hình ứng dụng. Tuy vậy, cần biết chính xác ranh giới gắn danh tính là VM, task, Pod hay tài nguyên khác. Nếu nhiều ứng dụng dùng chung ranh giới đó, chúng có thể dùng chung khả năng truy cập được cấp.
+In this model, operators do not have to place a personal account's long-lived key into application configuration. However, you must know the exact boundary to which the identity is attached: VM, task, Pod, or another resource. If multiple applications share that boundary, they may share the granted access.
 
-### Federation từ nguồn danh tính khác
+### Federation from another identity source
 
-Workload chạy trong Kubernetes, hệ thống CI/CD, on-premises hoặc cloud khác có thể có bằng chứng danh tính từ một nguồn đã được cloud đích tin cậy. Cơ chế federation kiểm tra bằng chứng và điều kiện liên kết trước khi cho workload truy cập với quyền tương ứng.
+Workloads running in Kubernetes, CI/CD systems, on-premises, or other clouds can hold identity evidence from a source trusted by the target cloud. The federation mechanism checks the evidence and binding conditions before granting the workload access with corresponding permissions.
 
-Với một luồng federation dùng OIDC, việc kiểm tra thường liên quan đến issuer, subject, audience và các thuộc tính được cấu hình. Nhưng không phải mọi cơ chế workload identity đều là cùng một luồng OIDC hoặc dùng cùng tên tham số.
+For an OIDC-based federation flow, checks typically involve issuer, subject, audience, and configured attributes. However, not every workload identity mechanism uses the same OIDC flow or the same parameter names.
 
-Google Cloud Workload Identity Federation, chẳng hạn, hỗ trợ cấp quyền trực tiếp cho principal liên kết hoặc truy cập thông qua service account impersonation; không nên coi impersonation là bước bắt buộc trong mọi triển khai. Xem [Google Cloud: Workload Identity Federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation).
+Google Cloud Workload Identity Federation, for instance, supports granting permissions directly to federated principals or accessing via service account impersonation; impersonation should not be treated as a mandatory step in every implementation. See [Google Cloud: Workload Identity Federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation).
 
-## 3. Một luồng federation minh họa
+## 3. An illustrative federation flow
 
-Giả sử `invoice-reader` chạy trong cluster Kubernetes production và cần truy cập kho hóa đơn ở cloud đích:
+Suppose `invoice-reader` runs in a production Kubernetes cluster and needs to access an invoice store in the target cloud:
 
 ```mermaid
 sequenceDiagram
     participant W as invoice-reader
-    participant P as Nền tảng nguồn danh tính
-    participant C as Dịch vụ danh tính cloud
-    participant R as Kho hóa đơn
-    W->>P: Nhận bằng chứng danh tính cho workload
-    P-->>W: Bằng chứng có phạm vi và thời hạn phù hợp
-    W->>C: Yêu cầu credentials theo quan hệ federation
-    C->>C: Xác minh nguồn và điều kiện sử dụng danh tính
-    C-->>W: Credentials ngắn hạn theo cơ chế của cloud
-    W->>R: Request được xác thực
-    R->>R: Đánh giá quyền trên hành động và tài nguyên
-    R-->>W: Trả dữ liệu hoặc từ chối
+    participant P as Identity source platform
+    participant C as Cloud identity service
+    participant R as Invoice store
+    W->>P: Obtain identity evidence for workload
+    P-->>W: Evidence with appropriate scope and lifetime
+    W->>C: Request credentials per federation relationship
+    C->>C: Verify source and identity usage conditions
+    C-->>W: Short-lived credentials per cloud mechanism
+    W->>R: Authenticated request
+    R->>R: Evaluate permissions on action and resource
+    R-->>W: Return data or deny
 ```
 
-Đây là luồng logic tự tạo để giải thích trách nhiệm. SDK, agent hoặc dịch vụ nền tảng có thể thực hiện một số bước thay cho ứng dụng. Sơ đồ không yêu cầu ứng dụng phải tự tải, parse và trao đổi token bằng mã viết tay.
+This is a custom logical flow to explain responsibilities. An SDK, agent, or platform service may perform several steps on behalf of the application. The diagram does not require applications to manually download, parse, and exchange tokens with hand-written code.
 
-Có hai quyết định riêng cần kiểm tra khi tích hợp:
+There are two separate decisions to verify during integration:
 
-1. Workload hiện tại có được dùng danh tính cloud đã chọn không?
-2. Với danh tính đó, request có được đọc đối tượng hóa đơn đang yêu cầu không?
+1. Is the current workload allowed to use the chosen cloud identity?
+2. With that identity, is the request allowed to read the requested invoice object?
 
-Nếu bước thứ nhất thành công nhưng quyền đọc chưa được cấp, request đến kho lưu trữ vẫn bị từ chối. Nếu quyền đọc đã cấp nhưng quan hệ federation không khớp, workload có thể thất bại ngay khi nhận credentials.
+If the first step succeeds but read permission has not been granted, requests to the storage repository are still denied. If read permission is granted but the federation relationship does not match, the workload may fail immediately when retrieving credentials.
 
-## 4. Đối chiếu một số cách triển khai trên cloud
+## 4. Comparing several cloud implementations
 
-Tên sản phẩm và đối tượng IAM khác nhau giữa các nhà cung cấp. Có thể đối chiếu ở mức khái niệm như sau:
+Product names and IAM objects differ across providers. They can be compared conceptually as follows:
 
-| Nền tảng | Cơ chế minh họa | Điểm cần quản lý |
+| Platform | Illustrative mechanism | Items to govern |
 |---|---|---|
-| AWS | IAM role cho workload và temporary security credentials | Ai được sử dụng role, quyền của role và phạm vi credentials |
-| Azure | Managed identity và các quan hệ workload identity federation phù hợp | Tài nguyên nào được dùng danh tính, quyền trên dịch vụ đích và vòng đời danh tính |
-| Google Cloud | Danh tính service account hoặc principal qua Workload Identity Federation | Principal nào được tin, quyền truy cập trực tiếp hoặc quyền impersonation nếu dùng |
+| AWS | IAM roles for workloads and temporary security credentials | Who may use the role, role permissions, and credential scope |
+| Azure | Managed identities and appropriate workload identity federation relationships | Which resources may use the identity, permissions on target services, and identity lifecycle |
+| Google Cloud | Service account identities or principals via Workload Identity Federation | Which principals are trusted, direct access permissions, or impersonation permissions if used |
 
-Trên Amazon EC2, ứng dụng có thể dùng credentials tạm thời của IAM role được gắn với instance. AWS cũng phân biệt role ở cấp task trong ECS với role của instance bên dưới. Không nên suy ra mọi tiến trình trên cùng VM tự có danh tính ứng dụng tách biệt. Xem [AWS: IAM roles for applications running on EC2](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2.html).
+On Amazon EC2, an application can use temporary credentials from an IAM role attached to the instance. AWS also distinguishes task-level roles in ECS from the underlying instance role. One should not assume every process on the same VM automatically has separate application identities. See [AWS: IAM roles for applications running on EC2](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2.html).
 
-Azure có managed identity system-assigned gắn vòng đời với tài nguyên và user-assigned có vòng đời độc lập, có thể được gắn cho nhiều tài nguyên. Khi xóa workload, cần kiểm tra loại danh tính thực tế để xử lý quyền và các tham chiếu còn lại. Xem [Microsoft: Managed identities overview](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview).
+Azure has system-assigned managed identities whose lifecycle is tied to the resource, and user-assigned managed identities with an independent lifecycle that can be attached to multiple resources. When deleting a workload, check the actual identity type to handle remaining permissions and references. See [Microsoft: Managed identities overview](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview).
 
-Không chuyển nguyên cấu hình trust của nhà cung cấp này sang nhà cung cấp khác chỉ bằng cách đổi tên role. Cách định danh principal, audience, điều kiện liên kết và nguồn cung cấp credentials phải được cấu hình theo sản phẩm đang dùng.
+Do not copy one provider's trust configuration directly to another simply by renaming roles. Principal identifiers, audiences, binding conditions, and credential sources must be configured according to the product being used.
 
-## 5. Thiết kế quan hệ tin cậy đủ hẹp
+## 5. Designing sufficiently narrow trust relationships
 
-Một issuer có thể cấp token cho rất nhiều workload. Chỉ tin issuer mà không giới hạn workload cụ thể có thể khiến một ứng dụng ngoài dự kiến sử dụng danh tính cloud production.
+An issuer can issue tokens for a vast number of workloads. Trusting only the issuer without restricting specific workloads can allow an unintended application to use a production cloud identity.
 
-Với `invoice-reader`, nhóm thiết kế có thể ghi hợp đồng minh họa:
+For `invoice-reader`, the design team can document an illustrative contract:
 
 ```yaml
-# Mô tả thiết kế; không phải manifest triển khai của nhà cung cấp.
+# Design description; not a provider deployment manifest.
 workload: invoice-reader
 environment: production
 source:
   issuer: https://cluster-prod.example.com
   subject: system:serviceaccount:billing:invoice-reader
-  expectedAudience: <AUDIENCE_DA_CAU_HINH_CHO_CO_CHE_TRAO_DOI>
+  expectedAudience: <AUDIENCE_CONFIGURED_FOR_EXCHANGE_MECHANISM>
 targetIdentity: invoice-reader-prod
 allowedAccess:
   action: read-invoice-objects
@@ -104,51 +104,51 @@ allowedAccess:
 owner: billing-platform-team
 ```
 
-Các giá trị này chỉ giải thích ý định. `expectedAudience`, tên danh tính và hành động trong ví dụ không phải giá trị có thể dùng chung cho AWS, Azure hoặc Google Cloud. Cấu hình thực phải dựa trên hợp đồng của cơ chế trao đổi đã chọn.
+These values only explain intent. `expectedAudience`, identity names, and actions in the example are not values reusable across AWS, Azure, or Google Cloud. Actual configuration must follow the contract of the chosen exchange mechanism.
 
-Issuer và subject cần được xem cùng nhau. ServiceAccount có cùng tên trong cluster thử nghiệm không tự là workload production. Namespace cũng không phải bằng chứng độc lập nếu bên không đáng tin cậy có thể tạo workload hoặc nhận token dưới ServiceAccount được phép.
+Issuer and subject must be evaluated together. A ServiceAccount with the same name in a test cluster is not automatically a production workload. A namespace is also not independent proof if untrusted parties can create workloads or obtain tokens under an allowed ServiceAccount.
 
-Microsoft Entra dùng cấu hình federated identity credential để mô tả nguồn token được tin cậy, với các giá trị issuer, subject và audience tương ứng của mô hình đó. Xem [Microsoft: Federated identity credentials overview](https://learn.microsoft.com/graph/api/resources/federatedidentitycredentials-overview?view=graph-rest-1.0).
+Microsoft Entra uses federated identity credential configurations to describe trusted token sources, with corresponding issuer, subject, and audience values for that model. See [Microsoft: Federated identity credentials overview](https://learn.microsoft.com/graph/api/resources/federatedidentitycredentials-overview?view=graph-rest-1.0).
 
-Với CI/CD, quan hệ trust cần xét repository, nhánh hoặc môi trường triển khai theo claims và cơ chế thực tế của nền tảng. Không cho một job chạy mã từ pull request chưa được tin cậy sử dụng danh tính deploy production chỉ vì nó xuất phát từ cùng hệ thống CI.
+For CI/CD, trust relationships must check repository, branch, or deployment environment according to the platform's actual claims and mechanisms. Do not allow a job running untrusted pull-request code to use a production deployment identity merely because it originates from the same CI system.
 
-## 6. Tách quyền sử dụng danh tính khỏi quyền trên tài nguyên
+## 6. Separating permission to use an identity from permissions on resources
 
-Một workload chỉ đọc hóa đơn nên có quyền phục vụ nhiệm vụ đó. Nó không cần được sửa IAM policy, tạo khóa dài hạn hoặc thay quan hệ federation của chính mình.
+A workload that only reads invoices should have permissions serving that task. It does not need permission to edit IAM policies, create long-lived keys, or alter its own federation relationships.
 
-Đặc biệt, cần quản lý cả những quyền gián tiếp:
+In particular, indirect permissions must also be governed:
 
-- Ai được gắn danh tính có quyền cao vào một VM hoặc ứng dụng mới?
-- Ai được triển khai mã chạy dưới danh tính production?
-- Ai được tạo Pod dùng ServiceAccount đã được liên kết với quyền cloud?
-- Ai được sửa issuer, subject hoặc điều kiện của quan hệ federation?
-- Ai được cấp thêm quyền cho danh tính đích?
+- Who is allowed to attach a high-privilege identity to a new VM or application?
+- Who is allowed to deploy code running under a production identity?
+- Who is allowed to create Pods using a ServiceAccount federated with cloud permissions?
+- Who is allowed to modify the issuer, subject, or conditions of a federation relationship?
+- Who is allowed to grant additional permissions to the target identity?
 
-Nếu một người có thể thay mã của `invoice-reader`, họ có thể tác động đến những request mà workload thực hiện với quyền của nó. Vì vậy, quyền triển khai mã vào workload đặc quyền cũng là một phần của ranh giới bảo mật, dù người đó không trực tiếp cầm credentials cloud.
+If someone can replace the code of `invoice-reader`, they can influence the requests that workload makes using its permissions. Therefore, permission to deploy code into a privileged workload is also part of the security boundary, even if that person never directly holds cloud credentials.
 
-Trong ví dụ, pipeline deploy và ứng dụng runtime nên có danh tính riêng. Pipeline có thể cần cập nhật phiên bản dịch vụ nhưng không cần đọc nội dung hóa đơn. Dịch vụ runtime cần đọc dữ liệu nhưng không cần triển khai phiên bản khác hay cấp quyền cho một client mới.
+In the example, the deployment pipeline and the runtime application should have separate identities. The pipeline may need to update the service version without needing to read invoice contents. The runtime service needs to read data without needing to deploy other versions or grant permissions to a new client.
 
-Ở lớp ứng dụng, quyền cloud cũng cần đủ hẹp cho vùng dữ liệu được phép. Nếu danh tính workload đọc được toàn bộ kho của nhiều tenant, ứng dụng vẫn phải áp dụng chính sách tenant cho người dùng; đồng thời nhóm thiết kế nên đánh giá có thể chia nhỏ quyền cloud để giảm phạm vi ảnh hưởng khi workload bị chiếm hay không.
+At the application layer, cloud permissions also need to be narrow enough for the permitted data area. If the workload identity can read an entire multi-tenant store, the application must still enforce tenant policies for users; meanwhile, the design team should evaluate whether cloud permissions can be subdivided to reduce blast radius if the workload is compromised.
 
-## 7. Kubernetes ServiceAccount không tự là cloud identity
+## 7. A Kubernetes ServiceAccount is not automatically a cloud identity
 
-Kubernetes ServiceAccount là danh tính trong ngữ cảnh cluster. Danh tính đó có thể tham gia quan hệ với cloud API, nhưng không tự có quyền cloud chỉ vì một Pod khai báo `serviceAccountName`.
+A Kubernetes ServiceAccount is an identity within a cluster context. That identity can participate in relationships with cloud APIs, but does not automatically hold cloud permissions just because a Pod specifies `serviceAccountName`.
 
-Kubernetes hỗ trợ token ServiceAccount ngắn hạn qua TokenRequest và projected volume; token có thể được cấp cho audience phù hợp. Phải có cơ chế cloud integration và trust tương ứng để sử dụng nó bên ngoài cluster. Xem [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Kubernetes supports short-lived ServiceAccount tokens via TokenRequest and projected volumes; tokens can be issued for appropriate audiences. Corresponding cloud integration and trust mechanisms are required to use them outside the cluster. See [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Khi triển khai `invoice-reader`, nhóm vận hành cần đối chiếu đủ các phần: ServiceAccount của Pod, cơ chế nhận credentials cloud, quan hệ liên kết, quyền trên tài nguyên và SDK hỗ trợ cách nhận credentials đó. Không chỉ kiểm tra tên ServiceAccount rồi kết luận tích hợp đã hoạt động.
+When deploying `invoice-reader`, operations must cross-check all pieces: the Pod's ServiceAccount, the mechanism to obtain cloud credentials, the binding relationship, resource permissions, and SDK support for that credential retrieval method. Do not merely check the ServiceAccount name and conclude the integration works.
 
-Danh tính ở cấp Pod cũng không thay thế cách ly runtime. Nếu ứng dụng còn truy cập được credentials quyền rộng của node hoặc một workload khác, việc cấu hình danh tính riêng chưa đủ để bảo đảm phạm vi truy cập thực tế.
+Pod-level identity also does not replace runtime isolation. If the application can still access broad-privileged node credentials or another workload's credentials, configuring a separate identity is insufficient to guarantee actual access boundaries.
 
-AWS lưu ý việc hạn chế truy cập Instance Metadata Service liên quan đến cách ly credentials khi dùng IAM roles for service accounts; container cũng không trở thành một ranh giới bảo mật độc lập chỉ nhờ cơ chế danh tính. Xem [AWS EKS: IAM roles for service accounts](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html).
+AWS notes restricting access to the Instance Metadata Service in connection with credential isolation when using IAM roles for service accounts; containers also do not become an independent security boundary solely through an identity mechanism. See [AWS EKS: IAM roles for service accounts](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html).
 
-Do đó, cần đánh giá quyền đọc file token, quyền truy cập agent hoặc metadata endpoint, đặc quyền container và cách ly giữa các workload. Có credentials ngắn hạn vẫn không có nghĩa mã đang chạy trong workload không thể sử dụng chúng trái mục đích nếu workload bị chiếm.
+Consequently, evaluate token file read permissions, agent or metadata endpoint access permissions, container privileges, and isolation between workloads. Having short-lived credentials still does not mean code running inside a compromised workload cannot misuse them.
 
-## 8. Nhận và làm mới credentials trong ứng dụng
+## 8. Obtaining and renewing credentials in the application
 
-Ứng dụng nên dùng cơ chế credentials provider được SDK và nền tảng hỗ trợ cho môi trường chạy. Provider thường có thể xử lý nhận credentials và làm mới theo vòng đời, nhưng khả năng cụ thể phụ thuộc SDK, phiên bản và cấu hình.
+Applications should use credential providers supported by the SDK and platform for the runtime environment. Providers can typically handle credential acquisition and lifecycle renewal, though specific capabilities depend on the SDK, version, and configuration.
 
-Mã giả tự tạo sau diễn tả cách tổ chức trách nhiệm:
+The following invented pseudocode illustrates responsibility organization:
 
 ```text
 credentialsProvider = configureProviderForApprovedRuntimeIdentity()
@@ -159,41 +159,41 @@ for each invoiceRequest:
     storageClient.read(approvedInvoiceLocation(invoiceRequest))
 ```
 
-Ứng dụng không chép một lần credentials tạm thời vào biến cố định rồi giả định chúng tồn tại mãi. Với token được cập nhật trong file, cách đọc hoặc provider phải hỗ trợ nhận bản mới theo cơ chế tích hợp; chỉ đọc file lúc khởi động có thể khiến một tiến trình chạy lâu lỗi khi token cũ hết hạn.
+Applications must not copy temporary credentials once into a fixed variable and assume they last forever. For tokens updated in files, the reader or provider must support picking up new versions via the integration mechanism; reading the file only at startup can cause long-running processes to fail when the old token expires.
 
-Trong production, cần kiểm tra danh tính thực tế mà SDK đã chọn. Một chuỗi tìm credentials có thể tìm thấy biến môi trường hoặc cấu hình khác ngoài ý định. Kết quả gọi API thành công chưa chứng minh ứng dụng đang dùng đúng danh tính workload có quyền tối thiểu.
+In production, verify the actual identity selected by the SDK. A credential search chain might pick up environment variables or other configurations unintentionally. A successful API call does not prove the application is using the intended least-privilege workload identity.
 
-Khi làm mới thất bại, hệ thống cần cảnh báo và thử lại có giới hạn phù hợp. Không chuyển sang khóa quản trị dự phòng được giấu trong cấu hình để giữ ứng dụng hoạt động, vì cách đó làm mất ranh giới quyền đã thiết kế.
+When renewal fails, the system needs alerts and appropriately bounded retries. Do not fall back to an administrative key hidden in configuration just to keep the application running, as that breaks the designed permission boundary.
 
-## 9. Vòng đời, thu hồi và sự cố
+## 9. Lifecycle, revocation, and incidents
 
-Một danh tính workload cần có chủ sở hữu, môi trường sử dụng và nhiệm vụ được phê duyệt. Khi dịch vụ bị thay thế hoặc ngừng hoạt động, phải rà soát danh tính, binding quyền và quan hệ federation còn lại.
+A workload identity needs a clear owner, target environment, and approved task. When a service is replaced or retired, review remaining identities, permission bindings, and federation relationships.
 
-Với danh tính có vòng đời độc lập hoặc được nhiều tài nguyên dùng chung, xóa một instance không đủ để kết luận danh tính không còn được dùng. Ngược lại, xóa một danh tính dùng chung mà chưa kiểm kê phụ thuộc có thể làm gián đoạn nhiều workload.
+For identities with independent lifecycles or shared across multiple resources, deleting one instance is not enough to conclude the identity is no longer used. Conversely, deleting a shared identity without inventorying dependencies can disrupt multiple workloads.
 
-Khi nghi ngờ `invoice-reader` bị chiếm, kế hoạch xử lý có thể gồm cô lập workload, chặn nguồn mã hoặc nguồn token bị lạm dụng, thu hẹp trust, thu hồi quyền và điều tra những request đã thực hiện. Cần phân biệt việc ngừng cấp credentials mới với tác động lên credentials đã phát hành.
+When suspecting `invoice-reader` is compromised, a response plan may include isolating the workload, blocking the abused code or token source, narrowing trust, revoking permissions, and investigating executed requests. Distinguish between stopping new credential issuance and the effect on already issued credentials.
 
-Hiệu lực thu hồi phụ thuộc loại credentials, chính sách dịch vụ và cache của từng nền tảng. Không tự hứa rằng xóa một federation binding sẽ ngay lập tức làm mọi token hoặc phiên credentials đang có mất hiệu lực ở mọi API.
+Revocation effectiveness depends on credential type, service policy, and caching on each platform. Do not assume that deleting a federation binding will immediately invalidate every existing token or credential session across all APIs.
 
-Credentials ngắn hạn giảm khoảng thời gian sử dụng của một bản bị lộ, nhưng kẻ kiểm soát workload vẫn có thể nhận bản mới nếu quan hệ trust và khả năng chạy mã của họ còn tồn tại. Xử lý sự cố cần giải quyết quyền tiếp tục nhận credentials, không chỉ chờ bản hiện tại hết hạn.
+Short-lived credentials reduce the usage window of a leaked copy, but an attacker controlling the workload can still obtain new copies while the trust relationship and their ability to run code remain. Incident response must address ongoing ability to obtain credentials, not just wait for the current copy to expire.
 
-## 10. Kiểm chứng và kiểm toán triển khai
+## 10. Verification and deployment auditing
 
-Các tình huống sau là gợi ý kiểm chứng cho dịch vụ đọc hóa đơn:
+The following scenarios are verification suggestions for the invoice-reading service:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Workload production đúng danh tính | Đọc được đúng vùng hóa đơn đã cấp |
-| Cùng tên ServiceAccount trong cluster thử nghiệm | Không sử dụng được danh tính production ngoài trust đã duyệt |
-| Subject hoặc audience của bằng chứng không khớp | Bị từ chối tại cơ chế nhận credentials |
-| Danh tính hợp lệ nhưng gọi thao tác xóa | Bị từ chối theo quyền tài nguyên |
-| Đọc dữ liệu ngoài vùng cho phép | Không vượt qua giới hạn tài nguyên đã cấu hình |
-| Credentials đến hạn làm mới | Ứng dụng nhận bản mới qua provider theo thiết kế |
-| Dịch vụ cấp credentials tạm không khả dụng | Có quan sát lỗi và hành vi phù hợp, không dùng quyền cao dự phòng |
-| Còn khóa tĩnh trong biến môi trường | Phát hiện nguồn credentials thực tế, không nhầm với workload identity |
-| Một workload khác trên cùng môi trường chạy | Không sử dụng được danh tính đặc quyền ngoài ranh giới đã phê duyệt |
-| Workload ngừng hoạt động | Danh tính và các binding dư được xử lý theo vòng đời và phụ thuộc |
+| Production workload with correct identity | Reads the granted invoice area only |
+| Same ServiceAccount name in test cluster | Cannot use production identity outside approved trust |
+| Evidence subject or audience mismatch | Rejected at credential issuance mechanism |
+| Valid identity calls delete operation | Denied by resource permissions |
+| Reading data outside permitted area | Blocked by configured resource boundaries |
+| Credentials reach renewal window | Application receives new copy via provider as designed |
+| Credential issuance service temporarily unavailable | Proper error observability and behavior, no high-privilege fallback |
+| Static key left in environment variables | Detects actual credential source, not confused with workload identity |
+| Another workload in the same runtime environment | Cannot use privileged identity outside approved boundaries |
+| Workload retired | Identity and leftover bindings handled per lifecycle and dependencies |
 
-Nhật ký kiểm toán nên liên hệ được workload nguồn, danh tính hoặc phiên credentials đích, hành động, tài nguyên và thời điểm. Khi có impersonation, cần bảo toàn khả năng truy vết chuỗi sử dụng danh tính theo dữ liệu nền tảng cung cấp. Không ghi source token, access token hoặc secret của bộ credentials vào log thông thường.
+Audit logs should link the source workload, target identity or credential session, action, resource, and timestamp. When impersonation is involved, preserve traceability of the identity usage chain per platform-provided data. Do not write source tokens, access tokens, or credential secrets to standard logs.
 
-Cloud workload identity giúp giảm việc phân phối khóa dài hạn cho ứng dụng, nhưng giá trị quản trị nằm ở cả chuỗi: nguồn chứng minh workload, điều kiện sử dụng danh tính, quyền tài nguyên, cách ly runtime và vòng đời thu hồi. Đó là những phần cần được thiết kế cùng nhau để workload có đúng quyền cho đúng nhiệm vụ trong hệ thống IAM.
+Cloud workload identity reduces the distribution of long-lived keys to applications, but governance value lies across the entire chain: workload proof source, identity usage conditions, resource permissions, runtime isolation, and revocation lifecycle. Those parts must be designed together so a workload has the right permissions for the right task in the IAM system.

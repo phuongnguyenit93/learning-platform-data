@@ -1,96 +1,96 @@
 # Policy
 
-Trong phân quyền, **policy** là chính sách mô tả chủ thể nào được hoặc không được thực hiện một hành động trên tài nguyên trong những điều kiện xác định. Policy biến yêu cầu nghiệp vụ như “chỉ người được phân công mới được duyệt chứng từ” thành quy tắc mà hệ thống có thể đánh giá và thực thi nhất quán.
+In authorization, a **policy** specifies which subjects are or are not permitted to perform an action on a resource under defined conditions. Policy turns business requirements such as “only assigned individuals may approve invoices” into rules a system can evaluate and enforce consistently.
 
-Một policy không chỉ là danh sách tên vai trò. Nó có thể xét vai trò, quyền được cấp, thuộc tính tài nguyên, quan hệ sở hữu, tenant, trạng thái nghiệp vụ và mức xác thực. Cũng cần quy định hành vi khi không có quy tắc phù hợp, thiếu dữ liệu hoặc nhiều quy tắc cho kết quả khác nhau.
+A policy is not merely a list of role names. It can consider roles, granted permissions, resource attributes, ownership relationships, tenants, business states, and authentication levels. It must also define behavior when no rule matches, data is missing, or multiple rules yield conflicting outcomes.
 
-Trong nền tảng IAM, policy kết nối danh tính đã xác thực với quyền truy cập thực tế. Mật khẩu, MFA, phiên hoặc SSO giúp thiết lập bằng chứng về chủ thể; policy phân quyền quyết định chủ thể đó được làm gì ở thời điểm yêu cầu.
+In an IAM platform, policy connects an authenticated identity to actual access rights. Passwords, MFA, sessions, or SSO establish evidence of the subject; authorization policy decides what that subject may do at request time.
 
-Sau bài này, người học có thể mô tả đầu vào của quyết định phân quyền, phân biệt policy với cơ chế thực thi, đọc một ví dụ chính sách và xác định những lỗi làm quyền được cấp rộng hơn dự định.
+After this lesson, learners can describe the inputs to an authorization decision, distinguish policy from enforcement mechanisms, read a policy example, and identify flaws that grant broader access than intended.
 
-## 1. Policy trả lời câu hỏi nào?
+## 1. What question does a policy answer?
 
-Một yêu cầu phân quyền thường được biểu diễn bằng:
+An authorization request is commonly represented as:
 
 ```text
 Request = (subject, action, resource, context)
 Decision = evaluate(policySet, Request, trustedData)
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| `subject` | Chủ thể đang yêu cầu truy cập | Người dùng, workload, dịch vụ có quyền được ủy nhiệm |
-| `action` | Hành động muốn thực hiện | `invoice.read`, `invoice.approve`, `invoice.export` |
-| `resource` | Tài nguyên cụ thể hoặc tập tài nguyên | Một chứng từ của tenant A |
-| `context` | Ngữ cảnh được dùng để quyết định | Tenant đang hoạt động, thời điểm, mức xác thực, kênh truy cập |
+| `subject` | Subject requesting access | User, workload, service with delegated authority |
+| `action` | Action requested | `invoice.read`, `invoice.approve`, `invoice.export` |
+| `resource` | Specific resource or set of resources | An invoice of tenant A |
+| `context` | Context used for decision-making | Active tenant, timestamp, authentication level, access channel |
 
-NIST mô tả ABAC là việc xác định quyền thực hiện thao tác bằng cách đánh giá thuộc tính của chủ thể, đối tượng, thao tác và có thể cả môi trường theo các quy tắc hoặc quan hệ. Đây là một cách thể hiện policy, không phải yêu cầu mọi ứng dụng phải dùng cùng một ngôn ngữ. [NIST SP 800-162 — ABAC Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
+NIST describes ABAC as determining permission to perform operations by evaluating attributes of the subject, object, operation, and potentially environment against rules or relationships. This is one way of expressing policy, not a requirement that every application use the same language. [NIST SP 800-162 — ABAC Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
 
-Một người đã đăng nhập hợp lệ vẫn có thể nhận quyết định từ chối. Ví dụ người có quyền đọc chứng từ chưa chắc có quyền duyệt, và người có quyền duyệt ở tenant A chưa chắc có quyền trên cùng loại tài nguyên ở tenant B.
+A validly logged-in user can still receive a deny decision. For example, someone allowed to read invoices may not be allowed to approve them, and someone allowed to approve in tenant A may not have rights over the same resource type in tenant B.
 
-Hành động cũng nên gắn với nghiệp vụ, không chỉ với HTTP method. Hai endpoint POST có thể thực hiện “lưu nháp” và “phê duyệt”; dùng cùng một quyền chung cho cả hai dễ làm mất khác biệt nghiệp vụ.
+Actions should also align with business semantics, not just HTTP methods. Two POST endpoints might perform “save draft” and “approve”; using the same generic permission for both blurs business distinctions.
 
-## 2. Policy khác role, permission và kiểm tra trên giao diện
+## 2. Policy vs. role, permission, and UI checks
 
-| Khái niệm | Trách nhiệm |
+| Concept | Responsibility |
 |---|---|
-| Role | Gom nhóm trách nhiệm hoặc tập quyền, chẳng hạn nhân viên kế toán |
-| Permission | Khả năng thực hiện một hành động trong phạm vi được định nghĩa |
-| Policy | Quy tắc quyết định permission hoặc quyền truy cập có áp dụng cho yêu cầu cụ thể không |
-| Policy engine | Thành phần đánh giá quy tắc với đầu vào |
-| Điểm thực thi | Thành phần chặn hoặc cho phép thao tác theo quyết định |
-| Giao diện | Hiển thị khả năng thao tác để hỗ trợ trải nghiệm |
+| Role | Groups responsibilities or permission sets, e.g., accountant |
+| Permission | Capability to perform an action within a defined scope |
+| Policy | Rules deciding whether a permission or access right applies to a specific request |
+| Policy engine | Component evaluating rules against inputs |
+| Enforcement point | Component blocking or allowing operations per the decision |
+| User interface | Displays available actions to support user experience |
 
-Ẩn nút “Duyệt” không bảo vệ endpoint nếu khách vẫn có thể gửi yêu cầu trực tiếp. Tương tự, một giá trị `canApprove: true` do trình duyệt gửi không phải bằng chứng máy chủ phải chấp nhận.
+Hiding the “Approve” button does not protect the endpoint if a client can still send requests directly. Likewise, a `canApprove: true` value sent by the browser is not evidence the server should accept.
 
-RBAC có thể thể hiện policy bằng quan hệ người dùng, vai trò và quyền. ABAC bổ sung điều kiện theo thuộc tính. Kiểm soát theo quan hệ có thể xét ai là chủ sở hữu, thành viên dự án hoặc người được giao tài nguyên. Những mô hình này có thể được kết hợp khi có mục đích rõ ràng.
+RBAC can express policy via user, role, and permission relationships. ABAC adds attribute-based conditions. Relationship-based control can check who is the owner, project member, or resource assignee. These models can be combined with clear intent.
 
-Ví dụ:
+Example:
 
 ```text
-Vai trò: kế toán
-Permission được cấp trong tenant: invoice.approve
-Policy trên một chứng từ:
-    đúng tenant
-    chứng từ đang chờ duyệt
-    người duyệt không phải người lập
-    số tiền không vượt hạn mức được cấp
-    bằng chứng xác thực đáp ứng yêu cầu
+Role: accountant
+Granted permission in tenant: invoice.approve
+Policy on an invoice:
+    right tenant
+    invoice pending approval
+    approver is not creator
+    amount does not exceed granted limit
+    authentication proof meets requirements
 ```
 
-Có permission là một điều kiện cần trong ví dụ, chưa phải điều kiện đủ. Policy còn kiểm tra nó có áp dụng cho tài nguyên và ngữ cảnh hiện tại hay không.
+Having the permission is a necessary condition in the example, not a sufficient one. The policy also checks whether it applies to the current resource and context.
 
-## 3. Những thành phần cơ bản của một policy
+## 3. Basic components of a policy
 
-Một mô hình chính sách thường cần xác định:
+A policy model typically needs to specify:
 
-1. **Phạm vi áp dụng:** loại chủ thể, hành động và tài nguyên mà quy tắc xét đến.
-2. **Điều kiện:** các quan hệ hoặc thuộc tính phải thỏa mãn.
-3. **Tác động:** cho phép hoặc từ chối khi quy tắc phù hợp.
-4. **Cách kết hợp:** xử lý khi có nhiều quy tắc liên quan.
-5. **Mặc định:** hành vi khi chưa có căn cứ cho phép.
-6. **Phiên bản và chủ sở hữu:** ai chịu trách nhiệm, phiên bản nào đang được dùng.
+1. **Scope of applicability:** types of subjects, actions, and resources considered by the rule.
+2. **Conditions:** relationships or attributes that must be satisfied.
+3. **Effect:** allow or deny when the rule matches.
+4. **Combining behavior:** handling when multiple relevant rules apply.
+5. **Default:** behavior when no allow basis exists.
+6. **Version and owner:** who is accountable and which version is active.
 
-Policy cũng có thể yêu cầu việc thực thi đi kèm một giới hạn, chẳng hạn chỉ trả các trường được phép hoặc chỉ cấp đường tải xuống trong khoảng ngắn. Cần phân biệt một điều kiện bắt buộc của quyết định với một gợi ý chỉ dùng cho trải nghiệm.
+A policy may also require enforcement to carry a constraint, such as returning only permitted fields or issuing short-lived download links. Distinguish a mandatory condition of the decision from a hint used solely for UX.
 
-Ví dụ “được xem hồ sơ nhưng phải che trường nhạy cảm” chưa được thực thi nếu backend trả toàn bộ dữ liệu rồi chỉ ẩn trường ở trình duyệt. Thành phần trả dữ liệu phải thực hiện việc giới hạn trước khi dữ liệu rời ranh giới được bảo vệ.
+For example, “allowed to view profile but must mask sensitive fields” is not enforced if the backend returns all data and merely hides fields in the browser. The data-returning component must enforce the restriction before data leaves the protected boundary.
 
-Tên `ADMIN`, `SUPER_USER` hay `OWNER` không có sức mạnh đặc biệt nếu hệ thống chưa định nghĩa ý nghĩa của nó. Không tự thêm một nhánh “admin luôn được phép” vào mọi policy nếu chính sách còn yêu cầu giới hạn tenant hoặc phân tách nhiệm vụ.
+Names like `ADMIN`, `SUPER_USER`, or `OWNER` carry no special power unless the system explicitly defines their meaning. Do not add an “admin is always allowed” branch to every policy if policy still requires tenant bounds or separation of duties.
 
-## 4. Ví dụ chính sách duyệt chứng từ
+## 4. Invoice approval policy example
 
-Giả sử một hệ thống nhiều tenant có yêu cầu:
+Suppose a multi-tenant system requires:
 
-- Chủ thể phải đang hoạt động và có quyền duyệt trong tenant đang xét.
-- Chứng từ thuộc đúng tenant đã được máy chủ xác minh.
-- Chứng từ ở trạng thái chờ duyệt.
-- Người duyệt không phải người lập chứng từ.
-- Số tiền và loại tiền nằm trong phạm vi hạn mức được cấp.
-- Ngữ cảnh xác thực đáp ứng chính sách của thao tác duyệt.
+- Subject must be active and hold approval permission in the target tenant.
+- Invoice belongs to the exact server-verified tenant.
+- Invoice is in pending-approval state.
+- Approver is not the invoice creator.
+- Amount and currency fall within the granted limit.
+- Authentication context satisfies the approval operation's policy.
 
-Biểu diễn dưới đây là **mô hình YAML minh họa tự định nghĩa**, không phải cú pháp được bảo đảm chạy trên XACML, Cedar, OPA hay một framework Java:
+The representation below is a **self-defined illustrative YAML model**, not syntax guaranteed to run on XACML, Cedar, OPA, or a Java framework:
 
 ```yaml
 id: invoice-approve
@@ -113,121 +113,121 @@ conditions:
 defaultDecision: DENY
 ```
 
-`context.tenantId` ở đây là ngữ cảnh đã được máy chủ kiểm tra, không chỉ là `tenantId` khách tự gửi. Tài khoản có thể thuộc nhiều tenant; ứng dụng phải kiểm tra quan hệ thành viên và quyền theo tenant đang hoạt động.
+`context.tenantId` here is the server-verified context, not just a client-sent `tenantId`. Accounts can belong to multiple tenants; the application must check membership and permissions for the active tenant.
 
-`resource.amount`, `resource.createdBy` và `resource.status` cần đến từ dữ liệu tài nguyên đáng tin cậy. Không dùng các giá trị tương ứng trong body của yêu cầu duyệt nếu khách có thể tự sửa chúng để làm điều kiện đạt.
+`resource.amount`, `resource.createdBy`, and `resource.status` must come from trusted resource data. Do not use corresponding values in the approval request body if a client could modify them to satisfy conditions.
 
-So sánh số tiền cần thống nhất kiểu số và đơn vị. Không so sánh chuỗi ký tự hoặc so một số tiền thuộc loại tiền này với hạn mức của loại tiền khác. Các chi tiết dữ liệu như vậy ảnh hưởng trực tiếp đến ý nghĩa của policy.
+Comparing amounts requires consistent numeric types and units. Do not compare strings or compare an amount in one currency against a limit in another currency. Such data details directly affect policy semantics.
 
-Trong tập chính sách minh họa chỉ có căn cứ cho phép đã nêu, các trường hợp sau có thể được đánh giá:
+In an illustrative policy set containing only the allow basis stated above, the following cases evaluate as:
 
-| Yêu cầu | Kết quả dự kiến |
+| Request | Expected outcome |
 |---|---|
-| Đủ quyền, đúng tenant, đúng trạng thái, không tự duyệt, trong hạn mức | Cho phép nếu mọi điều kiện còn lại đạt |
-| Có quyền nhưng tài nguyên thuộc tenant khác | Từ chối |
-| Là người lập chứng từ | Từ chối theo yêu cầu phân tách nhiệm vụ |
-| Chứng từ đã được duyệt | Không được duyệt lại qua cùng quy tắc |
-| Số tiền vượt hạn mức | Từ chối |
-| Thiếu thuộc tính bắt buộc hoặc dữ liệu sai kiểu | Không cấp quyền trên cơ sở dữ liệu chưa xác định |
+| Sufficient permission, right tenant, right state, not self-approving, within limit | Allow if all remaining conditions hold |
+| Has permission but resource belongs to another tenant | Deny |
+| Is the invoice creator | Deny per separation-of-duties requirement |
+| Invoice already approved | Cannot re-approve via the same rule |
+| Amount exceeds limit | Deny |
+| Missing mandatory attribute or mismatched data type | Do not grant permission on undetermined data |
 
-Nếu sau này bổ sung một policy khác cho cùng hành động, phải kiểm tra rằng nó không mở đường bỏ qua các ràng buộc bắt buộc. Một điều kiện trong policy A không tự trở thành hàng rào toàn cục cho mọi policy B.
+If another policy is later added for the same action, verify it does not open a path bypassing mandatory constraints. A condition in policy A does not automatically become a global guardrail for every policy B.
 
-## 5. Nguồn thuộc tính quyết định độ tin cậy của policy
+## 5. Attribute sources determine policy trustworthiness
 
-Một biểu thức đúng vẫn có thể cấp quyền sai nếu đầu vào do người yêu cầu tự khai. Cần quản lý cả quy tắc và nguồn dữ liệu của nó.
+A correct expression can still grant access erroneously if inputs are self-declared by the requester. Both the rules and their data sources must be governed.
 
-| Thuộc tính | Nguồn nên được xác lập |
+| Attribute | Source to establish |
 |---|---|
-| Danh tính chủ thể | Kết quả xác thực và ánh xạ danh tính đã được kiểm tra |
-| Trạng thái tài khoản | Kho danh tính hoặc dịch vụ quản lý có trách nhiệm |
-| Vai trò và quyền theo tenant | Dữ liệu cấp quyền còn hiệu lực |
-| Chủ sở hữu, tenant, trạng thái tài nguyên | Kho hoặc dịch vụ sở hữu tài nguyên |
-| Thời điểm xác thực và phương thức đã dùng | Phiên hoặc bằng chứng được máy chủ xác minh |
-| Thời gian đánh giá | Nguồn thời gian phía máy chủ |
-| Quan hệ được ủy nhiệm | Bằng chứng ủy nhiệm và phạm vi được xác minh |
+| Subject identity | Verified authentication result and identity mapping |
+| Account status | Authoritative identity store or management service |
+| Tenant roles and permissions | Currently effective grant data |
+| Resource owner, tenant, state | Store or service owning the resource |
+| Authentication timestamp and method used | Server-verified session or proof |
+| Evaluation time | Server-side time source |
+| Delegation relationship | Verified delegation proof and scope |
 
-Một token có chữ ký hợp lệ chưa có nghĩa mọi claim đều được dùng cho mọi mục đích. Cần kiểm tra issuer, audience, loại bằng chứng và ý nghĩa thuộc tính theo thỏa thuận. Một claim mô tả chức danh không tự tương đương permission duyệt một loại tài nguyên.
+A validly signed token does not mean every claim may be used for every purpose. Check issuer, audience, proof type, and attribute meaning per agreement. A claim describing a job title is not automatically equivalent to permission to approve a resource type.
 
-Thuộc tính còn có độ mới. Người dùng có thể vừa bị rút quyền hoặc tài nguyên vừa chuyển tenant trong khi cache vẫn giữ trạng thái cũ. Thiết kế phải xác định khoảng trễ có thể chấp nhận và cách cập nhật hoặc vô hiệu hóa dữ liệu phân quyền.
+Attributes also have freshness. A user may have just had permissions revoked or a resource may have just moved tenants while a cache still holds stale state. Design must define acceptable latency and how authorization data is updated or invalidated.
 
-Thiếu dữ liệu không nên được đổi thành một giá trị thuận tiện làm điều kiện đạt. Ví dụ thiếu hạn mức không có nghĩa hạn mức vô hạn; thiếu tenant không có nghĩa tài nguyên dùng chung toàn hệ thống.
+Missing data should not be turned into a convenient value that makes conditions pass. For instance, a missing limit does not mean an unlimited limit; a missing tenant does not mean a system-wide shared resource.
 
-Định danh tham chiếu trong policy cũng cần ổn định. Nếu cấp quyền cho một tên có thể bị tái sử dụng, người nhận tên đó sau này có thể vô tình hưởng quyền của người trước. Nên dùng định danh nội bộ có vòng đời và phạm vi rõ, thay vì dựa duy nhất vào tên hiển thị.
+Identifiers referenced in policies also need stability. If permissions are granted to a reusable name, a later holder of that name could inadvertently inherit the previous holder's rights. Use internal identifiers with clear lifecycles and scopes rather than relying solely on display names.
 
-## 6. Ai quản lý, đánh giá và thực thi policy?
+## 6. Who manages, evaluates, and enforces policy?
 
-Một kiến trúc phân quyền có thể tách các trách nhiệm logic:
+An authorization architecture can separate logical responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| PAP — Policy Administration Point | Quản lý và phát hành chính sách |
-| PDP — Policy Decision Point | Đánh giá và đưa ra quyết định |
-| PIP — Policy Information Point | Cung cấp thuộc tính cần cho đánh giá |
-| PEP — Policy Enforcement Point | Yêu cầu quyết định và thực thi tại ranh giới truy cập |
+| PAP — Policy Administration Point | Manages and publishes policies |
+| PDP — Policy Decision Point | Evaluates and produces decisions |
+| PIP — Policy Information Point | Supplies attributes needed for evaluation |
+| PEP — Policy Enforcement Point | Requests decisions and enforces them at the access boundary |
 
-XACML sử dụng các khái niệm PDP, PEP và PIP để mô tả việc quyết định, thực thi và cung cấp thuộc tính. Tách trách nhiệm giúp nhìn rõ nơi nào phải chặn hành động, dù các thành phần có thể nằm cùng tiến trình. [OASIS XACML 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
+XACML uses the concepts PDP, PEP, and PIP to describe deciding, enforcing, and providing attributes. Separating responsibilities clarifies where actions must be blocked, even if the components reside in the same process. [OASIS XACML 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu đã xác lập chủ thể] --> B[PEP tại dịch vụ bảo vệ tài nguyên]
-    B --> C[PDP đánh giá policy]
-    D[PAP quản lý phiên bản policy] --> C
-    E[PIP hoặc nguồn thuộc tính tin cậy] --> C
-    C --> F[Quyết định và giới hạn kèm theo]
+    A[Request with established subject] --> B[PEP at resource-protecting service]
+    B --> C[PDP evaluates policy]
+    D[PAP manages policy versions] --> C
+    E[PIP or trusted attribute sources] --> C
+    C --> F[Decision and accompanying constraints]
     F --> B
-    B --> G[Chặn hoặc thực hiện thao tác đúng phạm vi]
+    B --> G[Block or execute operation within scope]
 ```
 
-PDP trả “Deny” nhưng controller vẫn gọi thao tác ghi thì policy chưa có hiệu lực. Ngược lại, frontend hiển thị “không có quyền” không chứng minh backend có PEP ở đúng chỗ.
+If the PDP returns “Deny” yet the controller still executes the write operation, the policy has no effect. Conversely, the frontend displaying “unauthorized” does not prove the backend has a PEP in the right place.
 
-Không bắt buộc mọi yêu cầu đều gọi một máy chủ PDP từ xa. Policy có thể được đánh giá trong thư viện, sidecar hoặc dịch vụ tập trung. Lựa chọn triển khai cần cân nhắc tính nhất quán, độ trễ, khả năng sẵn sàng và cách phân phối dữ liệu; trách nhiệm thực thi vẫn phải tồn tại.
+Not every request must call a remote PDP server. Policies can be evaluated in a library, sidecar, or centralized service. Deployment choices must weigh consistency, latency, availability, and data distribution; enforcement responsibility must always exist.
 
-Một gateway có thể kiểm tra quyền tổng quát trước khi định tuyến, nhưng dịch vụ sở hữu tài nguyên thường còn cần kiểm tra đối tượng cụ thể và trạng thái nghiệp vụ. Gateway chỉ thấy URL chưa chắc biết ai tạo chứng từ hoặc chứng từ đã được duyệt hay chưa.
+A gateway can check coarse permissions before routing, but the resource-owning service typically still needs to check specific objects and business state. A gateway seeing only a URL often cannot tell who created an invoice or whether it is already approved.
 
-## 7. Kết quả không chỉ là một giá trị boolean
+## 7. Outcomes are not just a boolean value
 
-Một engine có thể phân biệt cho phép, từ chối, không có policy áp dụng hoặc không đánh giá được. Ví dụ XACML có các kết quả `Permit`, `Deny`, `NotApplicable` và `Indeterminate`; cách kết hợp được quy định trong mô hình của nó.
+An engine may distinguish allow, deny, no applicable policy, or unable to evaluate. For example, XACML has `Permit`, `Deny`, `NotApplicable`, and `Indeterminate` outcomes; combining rules are specified in its model.
 
-Đối với ứng dụng sử dụng quyết định, cần đặt câu hỏi: **Kết quả nào thực sự cho phép thao tác này?**
+For applications consuming decisions, ask: **Which exact outcome actually permits this operation?**
 
-| Tình huống | Cách xử lý theo mô hình an toàn của ví dụ |
+| Situation | Handling under the example's safe model |
 |---|---|
-| Có kết quả cho phép rõ ràng và đáp ứng giới hạn bắt buộc | Thực hiện đúng phạm vi |
-| Có kết quả từ chối | Không thực hiện |
-| Không có policy cho hành động mới | Không mặc nhiên cấp quyền |
-| Thiếu dữ liệu hoặc lỗi đánh giá | Không chuyển thành cho phép |
-| Engine không phản hồi | Xử lý lỗi dịch vụ hoặc từ chối theo hợp đồng, không bỏ qua kiểm tra |
+| Clear allow outcome and mandatory constraints met | Execute within scope |
+| Deny outcome | Do not execute |
+| No policy for a new action | Do not implicitly grant permission |
+| Missing data or evaluation error | Do not convert into allow |
+| Engine unresponsive | Handle service error or deny per contract; never skip check |
 
-OWASP khuyến nghị deny by default và kiểm tra quyền trên mọi yêu cầu. Ý nghĩa thực tế là mọi quyền được cấp cần có căn cứ, và một đường truy cập bị bỏ sót có thể làm mất hiệu lực cơ chế ở các đường còn lại. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+OWASP recommends deny by default and checking permissions on every request. Practically, every granted right needs a basis, and a single missed access path can undermine controls on all other paths. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-Một ứng dụng có thể trả trạng thái cần step-up khi chưa đủ mức xác thực. Trạng thái đó không được coi là cho phép hành động nhạy cảm. Sau khi xác thực bổ sung, cần đánh giá lại với dữ liệu và trạng thái hiện tại.
+An application may return a step-up-required status when authentication strength is insufficient. That status must not be treated as permitting the sensitive action. After additional authentication, re-evaluate using current data and state.
 
-Nếu quyết định có yêu cầu bắt buộc như che trường dữ liệu, PEP phải thực hiện được yêu cầu đó trước khi trả dữ liệu. Không bỏ qua yêu cầu vì engine đã có một giá trị “Allow” ở phần khác của phản hồi.
+If a decision carries mandatory requirements such as masking fields, the PEP must fulfill them before returning data. Do not ignore the requirement simply because an “Allow” value appears elsewhere in the response.
 
-Thông báo cho khách không cần phơi bày toàn bộ nội dung policy, thuộc tính nhạy cảm hoặc sự tồn tại của tài nguyên. Cách dùng 403, 404 hoặc mã lỗi nghiệp vụ cần nhất quán với yêu cầu không tiết lộ và hợp đồng API.
+Messages to clients should not expose full policy contents, sensitive attributes, or resource existence. Usage of 403, 404, or business error codes must align with non-disclosure requirements and the API contract.
 
-## 8. Nhiều policy cùng áp dụng: phải định nghĩa cách kết hợp
+## 8. Multiple applicable policies: combining rules must be defined
 
-Giả sử có hai quy tắc:
+Suppose two rules exist:
 
 ```text
-Policy A: người có permission invoice.approve được duyệt.
-Policy B: người lập không được tự duyệt chứng từ của mình.
+Policy A: anyone with invoice.approve permission may approve.
+Policy B: creators may not self-approve their own invoices.
 ```
 
-Nếu người lập cũng có permission duyệt, hai quy tắc có thể cho kết quả trái nhau. Hệ thống cần quy tắc kết hợp rõ ràng, không phụ thuộc policy nào vô tình được đọc trước từ database.
+If a creator also holds the approval permission, the two rules yield conflicting outcomes. The system needs explicit combining rules, independent of which policy happens to be read first from the database.
 
-Một số mô hình có thể dùng ưu tiên từ chối, ưu tiên cho phép hoặc thứ tự xác định. Tên và hành vi cụ thể phụ thuộc engine; không được lấy hiểu biết từ một công cụ áp sang mọi công cụ khác.
+Some models use deny-overrides, permit-overrides, or ordered evaluation. Specific names and behaviors depend on the engine; never take knowledge from one tool and blindly apply it to all others.
 
-Ví dụ Cedar có ngữ nghĩa mặc định từ chối và một policy `forbid` phù hợp sẽ thắng các policy `permit` phù hợp. Đây là hành vi được định nghĩa của Cedar, không phải quy tắc tự động của mọi ngôn ngữ policy. [Cedar — Policy Effects](https://docs.cedarpolicy.com/policies/syntax-policy.html#effect)
+For example, Cedar has deny-by-default semantics where any matching `forbid` policy overrides matching `permit` policies. This is Cedar's defined behavior, not an automatic rule of every policy language. [Cedar — Policy Effects](https://docs.cedarpolicy.com/policies/syntax-policy.html#effect)
 
-Ngay cả khi chọn ưu tiên từ chối, vẫn cần hiểu cách engine xử lý lỗi và thuộc tính thiếu. Một điều kiện “không được tự duyệt” bị lỗi vì thiếu `createdBy` không nên trở thành lý do cho một nhánh cho phép rộng bỏ qua yêu cầu nghiệp vụ.
+Even when choosing deny-overrides, understand how the engine handles errors and missing attributes. A “no self-approval” condition failing due to missing `createdBy` must not let a broad allow branch bypass the business requirement.
 
-Các ràng buộc bắt buộc như biên tenant, trạng thái tài khoản và phân tách nhiệm vụ cần được kiểm tra trên **quyết định cuối cùng**, kể cả khi có ngoại lệ hoặc vai trò đặc quyền.
+Mandatory constraints such as tenant boundaries, account state, and separation of duties must be checked on the **final decision**, even when exceptions or privileged roles exist.
 
-## 9. Thực thi tại tài nguyên và tránh lỗi thời điểm
+## 9. Enforcement at the resource and avoiding timing bugs
 
-Một luồng xử lý minh họa cho hành động duyệt:
+An illustrative processing flow for the approval action:
 
 ```text
 subject = resolveVerifiedSubject(request)
@@ -242,33 +242,33 @@ decision = evaluatePolicies(
     verifiedAuthenticationContext
 )
 
-nếu không có quyền cho phép rõ ràng:
-    không duyệt chứng từ
+if no explicit allow permission:
+    do not approve invoice
 
-thực thi các giới hạn bắt buộc của quyết định
-cập nhật chứng từ có điều kiện trên trạng thái và phiên bản đã kiểm tra
-ghi kết quả kiểm toán phù hợp
+enforce mandatory decision constraints
+update invoice conditionally on checked state and version
+record appropriate audit result
 ```
 
-Lấy tài nguyên để đánh giá không đồng nghĩa được phép trả toàn bộ tài nguyên cho khách. Chỉ đọc dữ liệu cần thiết qua một đường nội bộ được kiểm soát, và chưa tiết lộ dữ liệu được bảo vệ trước quyết định.
+Loading a resource to evaluate does not mean permission to return the whole resource to the client. Read only necessary data through a controlled internal path, and never disclose protected data before the decision.
 
-### Kiểm tra rồi dữ liệu thay đổi
+### Checked, then data changes
 
-Ví dụ lúc 10:00:00 policy cho phép duyệt vì số tiền nằm trong hạn mức. Trước khi thao tác ghi chốt, một yêu cầu khác tăng số tiền. Nếu lệnh duyệt không kiểm tra trạng thái hoặc phiên bản, nó có thể duyệt một chứng từ khác với dữ liệu đã được xét.
+For example, at 10:00:00 the policy allows approval because the amount is within limit. Before the write commits, another request increases the amount. If the approval write does not check state or version, it may approve an invoice different from the data evaluated.
 
-Đây là vấn đề thời điểm kiểm tra và thời điểm sử dụng. Có thể cần giao dịch, khóa hoặc cập nhật có điều kiện theo version và trạng thái tùy kiến trúc. Một quyết định đúng trên snapshot cũ không tự bảo vệ thao tác diễn ra trên dữ liệu mới.
+This is the time-of-check to time-of-use problem. Transactions, locks, or conditional updates on version and state may be needed depending on architecture. A valid decision on a stale snapshot does not protect an operation running on new data.
 
-### Danh sách, xuất dữ liệu và xử lý hàng loạt
+### Lists, exports, and bulk operations
 
-Policy phải có ý nghĩa nhất quán khi đọc một đối tượng, tìm kiếm danh sách, xuất file và thực hiện thao tác hàng loạt. Không lọc quyền chỉ ở màn hình chi tiết trong khi endpoint export trả toàn bộ dữ liệu tenant khác.
+Policy must carry consistent meaning across reading one object, searching lists, exporting files, and bulk operations. Do not filter permissions only on the detail screen while an export endpoint returns all data from other tenants.
 
-Có thể áp phạm vi truy vấn ngay trong tầng dữ liệu để chỉ lấy các bản ghi được phép. Cần bảo đảm bộ lọc thực thi đúng ngữ nghĩa policy, bao gồm phân trang, số lượng kết quả và các trường nhạy cảm; không chỉ lọc vài phần tử sau khi đã đưa dữ liệu ra khỏi ranh giới bảo vệ.
+Query scoping can be pushed into the data layer to fetch only permitted records. Ensure filters implement exact policy semantics, including pagination, result counts, and sensitive fields; do not merely filter a few elements after data has left the protected boundary.
 
-## 10. Cache, token và độ mới của quyền
+## 10. Caches, tokens, and permission freshness
 
-Một quyết định phụ thuộc vào nhiều dữ liệu. Cache chỉ theo `subjectId` dễ làm quyết định cho hành động hoặc tài nguyên này bị dùng lại cho trường hợp khác.
+A decision depends on multiple pieces of data. Caching solely by `subjectId` easily causes a decision for one action or resource to be reused for another.
 
-Một khóa cache, nếu có, cần phản ánh những đầu vào có ảnh hưởng và phiên bản phù hợp, chẳng hạn:
+A cache key, if used, must reflect influential inputs and appropriate versions, such as:
 
 ```text
 subject + entitlementVersion
@@ -279,65 +279,65 @@ relevantAuthenticationContext
 policyVersion
 ```
 
-Danh sách trên là gợi ý thiết kế, không phải cứ ghép đủ trường thì cache chắc chắn đúng. Điều kiện theo thời gian, quan hệ hoặc trạng thái động còn giới hạn tuổi thọ quyết định.
+This list is a design suggestion, not a guarantee that concatenating these fields makes caching automatically correct. Time-based, relational, or dynamic state conditions further bound decision lifetime.
 
-Người vừa bị thu hồi quyền có thể vẫn mang token chưa hết hạn chứa quyền cũ. Hệ thống phải xác định nơi nào kiểm tra độ mới, khoảng trễ được chấp nhận và cơ chế đồng bộ hoặc thu hồi cần có. Một chữ ký token hợp lệ không tự cập nhật việc cấp quyền đã thay đổi sau lúc phát hành.
+Someone whose rights were just revoked may still carry an unexpired token holding old rights. The system must define where freshness is checked, acceptable latency, and required synchronization or revocation mechanisms. A valid token signature does not update grants that changed after issuance.
 
-Với workload gọi thay người dùng, cần phân biệt danh tính dịch vụ, danh tính người dùng và phạm vi ủy nhiệm. Không tin một header `userId` tùy ý từ mạng nội bộ để suy ra quyền. Đồng thời, không dùng quyền rất rộng của dịch vụ để thực hiện mọi yêu cầu người dùng gửi đến.
+For workloads calling on behalf of users, distinguish service identity, user identity, and delegation scope. Do not trust an arbitrary `userId` header from an internal network to infer permissions. At the same time, do not use a service's broad permissions to fulfill every user-submitted request.
 
-Việc xem xét quyền cũng thuộc vòng đời tài khoản: đổi tổ chức, chuyển công việc, kết thúc ủy nhiệm hoặc vô hiệu hóa danh tính có thể làm policy cần dữ liệu mới. Không chỉ đánh giá quyền tại lần đăng nhập đầu tiên rồi giữ mãi trong phiên.
+Reviewing permissions is also part of the account lifecycle: switching organizations, changing jobs, ending delegations, or disabling identities can require fresh policy data. Do not evaluate permissions only at initial login and keep them indefinitely in the session.
 
-## 11. Policy là một sản phẩm cần quản lý vòng đời
+## 11. Policy is a product requiring lifecycle management
 
-Một thay đổi policy có thể mở quyền cho nhiều tài khoản cùng lúc. Cần quản lý nó như thay đổi có tác động, dù policy nằm trong mã, database hay kho cấu hình riêng.
+A policy change can open permissions for many accounts simultaneously. Treat it as an impactful change, whether policy lives in code, a database, or a separate configuration store.
 
-Một quy trình có thể gồm:
+A workflow may include:
 
-1. Mô tả yêu cầu nghiệp vụ và các ràng buộc bắt buộc.
-2. Xác định chủ sở hữu, phạm vi và nguồn thuộc tính.
-3. Viết policy có schema, kiểu dữ liệu và ngữ nghĩa kết hợp rõ.
-4. Kiểm tra các tình huống được phép và phải bị chặn.
-5. Review thay đổi quyền và phát hành phiên bản có thể đối chiếu.
-6. Triển khai, theo dõi quyết định và tác động đến người dùng.
-7. Thu hồi ngoại lệ hết hạn và cập nhật theo vòng đời quyền.
+1. Describe business requirements and mandatory constraints.
+2. Identify owners, scope, and attribute sources.
+3. Author policy with clear schemas, data types, and combining semantics.
+4. Test both permitted scenarios and scenarios that must be blocked.
+5. Review permission changes and release traceable versions.
+6. Deploy, monitor decisions, and track user impact.
+7. Revoke expired exceptions and update per the entitlement lifecycle.
 
-Không để người chỉ có quyền sử dụng ứng dụng tự sửa policy hoặc nguồn cấp permission của chính mình. Quyền viết, phê duyệt và phát hành policy nên được phân tách khi mức rủi ro yêu cầu.
+Do not allow users who merely hold application usage rights to modify policies or their own permission sources. Authoring, approving, and publishing policies should be separated when risk warrants it.
 
-Một ngoại lệ đặc quyền cần xác định ai được dùng, cho hành động nào, trong phạm vi nào và hết hạn khi nào. Không biến một cờ bypass không được kiểm toán thành cơ chế hỗ trợ khẩn cấp mặc định.
+A privileged exception must specify who can use it, for which actions, in which scope, and when it expires. Do not turn an unaudited bypass flag into the default emergency-support mechanism.
 
-Rollback cũng là một thay đổi quyền. Nếu phiên bản cũ có quyền đã bị thu hồi vì sự cố, quay lại phiên bản đó có thể mở lại quyền không còn hợp lệ. Cần đánh giá nội dung được khôi phục, không chỉ việc hệ thống có tải được file cũ hay không.
+A rollback is also a permission change. If an older version contained rights revoked due to an incident, reverting to that version can reopen invalid permissions. Review the restored content, not merely whether the system can load the old file.
 
-## 12. Kiểm chứng và kiểm toán quyết định
+## 12. Verifying and auditing decisions
 
-Các bài kiểm tra policy cần bao gồm cả những yêu cầu bị từ chối, dữ liệu thiếu, biên tenant và thay đổi trạng thái. Công cụ như OPA có cơ chế kiểm thử policy, nhưng khả năng đánh giá một biểu thức vẫn phải đi cùng kiểm tra tích hợp ở nơi thực thi. [Open Policy Agent — Policy Testing](https://www.openpolicyagent.org/docs/policy-testing)
+Policy tests must cover denied requests, missing data, tenant boundaries, and state changes. Tools like OPA provide policy testing mechanisms, yet evaluating an expression must still pair with integration tests at the enforcement point. [Open Policy Agent — Policy Testing](https://www.openpolicyagent.org/docs/policy-testing)
 
-Với ví dụ duyệt chứng từ, có thể kiểm chứng các bất biến:
+For the invoice-approval example, invariants to verify include:
 
-- Thay ID tài nguyên không tạo quyền ở tenant khác.
-- Một quyền đọc không đủ để duyệt hoặc xuất dữ liệu.
-- Người lập không tự duyệt khi chính sách cấm.
-- Thiếu trạng thái, hạn mức hoặc nguồn dữ liệu bắt buộc không làm quyền rộng hơn.
-- Hành động mới chưa được cấu hình không tự có quyền.
-- Endpoint trực tiếp, tác vụ hàng loạt và đường quản trị không bỏ qua quyết định.
-- Engine lỗi hoặc phản hồi không được hiểu không dẫn tới thực hiện thao tác.
-- Thay đổi tài nguyên sau đánh giá không làm chốt một thao tác ngoài phạm vi đã cho phép.
+- Changing the resource ID does not grant permission in another tenant.
+- A read permission is insufficient to approve or export data.
+- Creators cannot self-approve when prohibited by policy.
+- Missing status, limits, or mandatory data sources do not broaden permissions.
+- Newly added unconfigured actions do not automatically gain permission.
+- Direct endpoints, bulk jobs, and admin paths do not bypass decisions.
+- Engine errors or unrecognized responses do not lead to executing the operation.
+- Resource changes after evaluation do not commit an operation outside permitted bounds.
 
-Một sự kiện quyết định có thể ghi:
+A decision event can record:
 
 ```text
-decisionId: mã đối chiếu
-subjectReference: định danh chủ thể phù hợp cho kiểm toán
+decisionId: correlation ID
+subjectReference: subject identifier suitable for auditing
 action: invoice.approve
-resourceReference: mã tham chiếu tài nguyên
-tenantReference: tenant đã được xác minh
+resourceReference: resource reference ID
+tenantReference: verified tenant
 decision: DENY
 reasonCode: SEPARATION_OF_DUTIES
-policySetVersion: phiên bản đã đánh giá
-occurredAt: thời điểm quyết định
+policySetVersion: evaluated version
+occurredAt: decision timestamp
 ```
 
-Không ghi mật khẩu, OTP, bearer token hoặc toàn bộ tài liệu nghiệp vụ vào log policy. Cần lưu đủ để giải thích quyết định mà vẫn hạn chế dữ liệu và quyền truy cập theo chức năng.
+Do not log passwords, OTPs, bearer tokens, or full business documents into policy logs. Store enough to explain decisions while restricting data and read access by function.
 
-Một log “Allow” chỉ cho biết một quyết định đã được tạo; nó không tự chứng minh thao tác đã được thực thi thành công hoặc mọi nghĩa vụ kèm theo đã được áp dụng. Nên đối chiếu cả quyết định và kết quả nghiệp vụ khi điều tra.
+An “Allow” log only shows that a decision was generated; it does not prove the operation executed successfully or that all accompanying obligations were applied. Cross-check both decisions and business outcomes during investigations.
 
-Policy có hiệu lực khi quy tắc đúng, dữ liệu đáng tin và mọi đường truy cập cần bảo vệ đều thực thi quyết định tương ứng. Thiếu một trong ba phần đó, một tài liệu chính sách chi tiết vẫn có thể không giữ được giới hạn quyền mà hệ thống mong muốn.
+Policy is effective when rules are sound, data is trustworthy, and every protected access path enforces the corresponding decision. Missing any one of those three parts, even a detailed policy document may fail to uphold the permission boundaries the system intends.

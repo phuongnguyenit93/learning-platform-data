@@ -1,127 +1,127 @@
-# Xác định identity source trong thiết kế chương trình IAM
+# Defining the Identity Source in IAM Program Design
 
-Trong một chương trình Identity and Access Management (IAM), câu hỏi đầu tiên khi tạo, cập nhật hoặc thu hồi tài khoản không phải là “cấp quyền ở ứng dụng nào?”, mà là **“hệ thống nào được phép xác nhận danh tính này tồn tại, đang thuộc tổ chức và có những thuộc tính nào?”**. Hệ thống trả lời câu hỏi đó là *identity source* — nguồn dữ liệu danh tính được tổ chức công nhận cho một phạm vi cụ thể.
+In an Identity and Access Management (IAM) program, the first question when creating, updating, or revoking an account is not "which application should grant permissions?", but **"which system is authorized to confirm that this identity exists, belongs to the organization, and has which attributes?"**. The system that answers that question is the *identity source* — the identity data source recognized by the organization for a specific scope.
 
-Việc chọn sai nguồn có thể khiến nhân viên đã nghỉ việc vẫn đăng nhập được, nhà thầu hết hợp đồng vẫn giữ quyền, hoặc một lần thay đổi phòng ban tạo ra hai hồ sơ danh tính. Với vòng đời **Joiner–Mover–Leaver (JML)**, xác định đúng nguồn là điều kiện để IdP, SSO, SCIM, RBAC/ABAC, kiểm toán và quy trình thu hồi quyền hoạt động nhất quán.
+Choosing the wrong source can allow former employees to continue signing in, contractors with expired contracts to retain permissions, or a single department change to create two identity profiles. For the **Joiner–Mover–Leaver (JML)** lifecycle, identifying the right source is a prerequisite for IdP, SSO, SCIM, RBAC/ABAC, auditing, and entitlement revocation workflows to operate consistently.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt *identity source*, kho danh tính, Identity Provider (IdP) và hệ thống đích nhận tài khoản.
-2. Chỉ định nguồn có thẩm quyền theo **loại danh tính, thuộc tính và sự kiện vòng đời**, thay vì mặc định một hệ thống làm chủ mọi dữ liệu.
-3. Thiết kế bảng quản trị nguồn, khóa định danh, quy tắc xử lý xung đột và hợp đồng đồng bộ.
-4. Xác định nguồn phát tín hiệu JML để cấp, đổi, thu hồi truy cập đúng thời điểm và có thể kiểm toán.
-5. Nhận diện trường hợp đặc biệt: nhà thầu, đối tác, tài khoản dịch vụ, danh tính máy và trạng thái khóa khẩn cấp.
+1. Distinguish between an *identity source*, an identity registry, an Identity Provider (IdP), and target systems receiving accounts.
+2. Designate authoritative sources by **identity type, attribute, and lifecycle event**, rather than defaulting to a single system owning all data.
+3. Design a source governance matrix, identifier keys, conflict resolution rules, and synchronization contracts.
+4. Identify the sources emitting JML signals to grant, change, and revoke access on time and in an auditable manner.
+5. Recognize special cases: contractors, partners, service accounts, machine identities, and emergency lock states.
 
-## 2. Identity source là gì?
+## 2. What Is an Identity Source?
 
-**Identity source** là hệ thống hoặc quy trình được giao trách nhiệm cung cấp bản ghi hoặc sự kiện đáng tin cậy để IAM xác định một thực thể danh tính và các thuộc tính thuộc quyền quản lý của nguồn đó. Trong thực tế, thuật ngữ *authoritative source* nhấn mạnh rằng hệ thống ấy **có thẩm quyền** đối với một tập thông tin xác định, ví dụ HRIS có thẩm quyền đối với trạng thái tuyển dụng của nhân viên.
+An **identity source** is a system or process assigned the responsibility of providing trustworthy records or events so IAM can identify an identity entity and the attributes under that source's authority. In practice, the term *authoritative source* emphasizes that the system **has authority** over a defined set of information—for example, HRIS has authority over an employee's employment status.
 
-Không có quy tắc rằng mọi thông tin về một người phải thuộc một nguồn. HRIS có thể sở hữu mã nhân viên và ngày chấm dứt hợp đồng; cổng hồ sơ cá nhân sở hữu tên hiển thị ưa thích; hệ thống phê duyệt truy cập sở hữu quyết định cấp một quyền đặc biệt. IAM phải biết nguồn nào được chấp nhận cho từng dữ kiện và vì sao.
+There is no rule stating that all information about a person must belong to one source. HRIS may own the employee ID and termination date; a self-service profile portal may own the preferred display name; an access approval system may own the decision to grant a special privilege. IAM must know which source is accepted for each fact and why.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ trách nhiệm |
+| Component | Question Answered | Example Responsibility |
 |---|---|---|
-| **Identity source / system of record** | “Ai là thực thể này? Quan hệ với tổ chức và dữ kiện gốc có hiệu lực ra sao?” | HRIS xác nhận nhân viên đang làm việc; hệ thống quản lý nhà thầu xác nhận ngày hết hạn hợp đồng. |
-| **Identity registry / IGA** | “Làm sao liên kết bản ghi, áp chính sách vòng đời và điều phối phê duyệt?” | Chuẩn hóa nguồn, lập hồ sơ danh tính, theo dõi quyền và thực hiện JML. |
-| **Directory / IdP** | “Ai có thể xác thực và nhận phiên đăng nhập?” | Entra ID, Okta hoặc dịch vụ danh mục điều khiển tài khoản và phiên xác thực. |
-| **SSO** | “Người dùng đăng nhập vào các ứng dụng thế nào?” | SAML/OIDC cho đăng nhập liên kết, truyền thông tin xác thực hoặc claim. |
-| **SCIM / provisioning API** | “Tài khoản, nhóm ở hệ thống đích được tạo/cập nhật/vô hiệu hóa ra sao?” | Đồng bộ tài khoản từ nền tảng IAM/IdP xuống ứng dụng SaaS. |
-| **Ứng dụng và công cụ PAM** | “Quyền cụ thể nào tồn tại trong tài nguyên?” | Quyền quản trị, nhóm ứng dụng, quyền truy cập đặc quyền hoặc quyền theo phiên. |
+| **Identity source / system of record** | "Who is this entity? What is their relationship with the organization and effective baseline facts?" | HRIS confirms the employee is currently employed; contractor management system confirms contract expiration date. |
+| **Identity registry / IGA** | "How do we correlate records, apply lifecycle policies, and orchestrate approvals?" | Normalize sources, build identity profiles, track entitlements, and execute JML. |
+| **Directory / IdP** | "Who can authenticate and receive a sign-in session?" | Entra ID, Okta, or a directory service controlling accounts and authentication sessions. |
+| **SSO** | "How do users sign in to applications?" | SAML/OIDC for federated sign-in, transmitting authentication information or claims. |
+| **SCIM / provisioning API** | "How are accounts and groups created/updated/disabled in target systems?" | Synchronize accounts from the IAM/IdP platform down to SaaS applications. |
+| **Applications and PAM tools** | "Which specific permissions exist within resources?" | Administrative privileges, application groups, privileged access, or session-based access. |
 
-Ví dụ, IdP có thể đang hiển thị người dùng **Active**, nhưng trạng thái này chưa chứng minh người đó vẫn là nhân viên. Nếu HRIS cho biết hợp đồng đã chấm dứt, IAM cần xử lý thu hồi quyền dù thư mục hiện chưa đồng bộ. Ngược lại, nếu đội an ninh đã chủ động khóa tài khoản, một sự kiện HRIS **Active** không được tự động gỡ khóa bảo mật.
+For example, an IdP may show a user as **Active**, but that status does not prove the person is still an employee. If HRIS indicates the contract has been terminated, IAM must process entitlement revocation even if the directory has not yet synchronized. Conversely, if the security team has proactively locked an account, an HRIS **Active** event must not automatically lift the security lock.
 
-> **Nguyên tắc thiết kế:** “Có bản ghi trong IdP” không tương đương “đủ điều kiện truy cập”; “đủ điều kiện truy cập” cũng không tự động tương đương “được cấp mọi quyền”. Nguồn danh tính, điều kiện đăng nhập và quyết định phân quyền là ba trách nhiệm liên quan nhưng khác nhau.
+> **Design Principle:** "Having a record in the IdP" is not equivalent to "being eligible for access"; "being eligible for access" is also not automatically equivalent to "being granted all permissions." Identity source, authentication eligibility, and authorization decisions are three related but distinct responsibilities.
 
-## 3. Chọn nguồn theo nhóm danh tính
+## 3. Selecting Sources by Identity Group
 
-Trước khi thiết kế đồng bộ, hãy liệt kê toàn bộ nhóm danh tính có quyền truy cập vào hệ thống, bao gồm cả con người lẫn máy. Một công ty có thể phải dùng nhiều nguồn cùng lúc:
+Before designing synchronization, list every identity group that has access to systems, including both humans and machines. A company may need to use multiple sources simultaneously:
 
-| Nhóm danh tính | Nguồn có thẩm quyền thường gặp | Dữ kiện vòng đời quan trọng | Rủi ro nếu chọn sai |
+| Identity Group | Common Authoritative Source | Critical Lifecycle Facts | Risk if Chosen Incorrectly |
 |---|---|---|---|
-| **Nhân viên** | HRIS/hệ thống nhân sự | Mã nhân viên, ngày bắt đầu, trạng thái lao động, phòng ban, người quản lý, ngày nghỉ việc | Tạo tài khoản trước thời điểm cho phép, không thu hồi khi nghỉ việc, giữ quyền sau khi chuyển nhóm. |
-| **Nhà thầu/thời vụ** | Vendor Management System, hồ sơ hợp đồng có người bảo trợ | Mã hợp đồng, đơn vị cung cấp, người bảo trợ, ngày hết hạn, trạng thái hợp đồng | Không có ngày kết thúc rõ ràng; tài khoản còn hoạt động khi hợp đồng đã hết. |
-| **Đối tác B2B** | Cổng đối tác/CRM kết hợp đăng ký và phê duyệt người bảo trợ | Tổ chức đối tác, người phụ trách, phạm vi hợp tác, ngày chấm dứt quan hệ | Quan hệ doanh nghiệp hết hiệu lực nhưng tài khoản đối tác còn quyền. |
-| **Khách hàng B2C** | CIAM/hệ thống đăng ký người dùng và xác minh tương ứng | Mã khách hàng, trạng thái tài khoản, xác thực email/điện thoại, yêu cầu khóa/xóa | Nhầm người sở hữu tài khoản, dựa vào thông tin chưa xác minh, xử lý sai yêu cầu xóa. |
-| **Tài khoản dịch vụ** | Service catalog/CMDB, nền tảng quản lý workload và người sở hữu kỹ thuật | Mã dịch vụ, môi trường, workload, chủ sở hữu, ngày hết hạn hoặc mốc đánh giá | Tài khoản không còn chủ sở hữu, credential tồn dư, quyền cao không được rà soát. |
-| **Danh tính máy/workload** | Cloud IAM, orchestration, inventory workload hoặc cơ chế cấp danh tính theo thời gian chạy | Workload ID, môi trường, trust boundary, vòng đời triển khai và hủy | Tái sử dụng credential tĩnh, danh tính còn tồn tại sau khi workload bị xóa. |
+| **Employees** | HRIS / HR system | Employee ID, start date, employment status, department, manager, termination date | Creating accounts before the allowed time, failing to revoke on termination, retaining permissions after team transfer. |
+| **Contractors / temps** | Vendor Management System, contract records with sponsor | Contract ID, vendor company, sponsor, expiration date, contract status | No clear end date; accounts remain active after the contract has expired. |
+| **B2B partners** | Partner portal / CRM combined with sponsor registration and approval | Partner organization, point of contact, collaboration scope, relationship termination date | Business relationship expires while partner accounts retain permissions. |
+| **B2C customers** | CIAM / user registration and corresponding verification system | Customer ID, account status, email/phone verification, lock/deletion requests | Misidentifying account ownership, relying on unverified data, mishandling deletion requests. |
+| **Service accounts** | Service catalog / CMDB, workload management platform, and technical owner | Service ID, environment, workload, owner, expiration date or review milestone | Ownerless accounts, residual credentials, unreviewed high privileges. |
+| **Machine / workload identities** | Cloud IAM, orchestration, workload inventory, or runtime identity issuance mechanism | Workload ID, environment, trust boundary, deployment and decommissioning lifecycle | Reusing static credentials, identities persisting after the workload is deleted. |
 
-Những nguồn trên là **mẫu tham khảo**, không phải cấu hình bắt buộc. Chẳng hạn công ty nhỏ có thể chưa có VMS; lúc đó quy trình quản lý hợp đồng có người chịu trách nhiệm, mã định danh và kiểm soát phê duyệt vẫn có thể đóng vai trò nguồn chuẩn tạm thời. Điều quan trọng là ghi rõ **ai chịu trách nhiệm tính đúng đắn của dữ liệu và ai có thể thay đổi nó**.
+The sources above are **reference patterns**, not mandatory configurations. For instance, a small company might not yet have a VMS; in that case, a contract management process with an accountable person, identifier, and approval controls can still serve as a temporary authoritative source. What matters is explicitly recording **who is responsible for data accuracy and who is allowed to change it**.
 
-### Khi một người xuất hiện trong nhiều nguồn
+### When One Person Appears in Multiple Sources
 
-Một cá nhân có thể vừa là nhân viên cũ, vừa là nhà thầu, hoặc có tài khoản khách hàng cá nhân. Không nên gộp tất cả bản ghi chỉ vì chúng trùng email, họ tên hay số điện thoại. Các giá trị này có thể thay đổi, trùng nhau hoặc bị tái sử dụng.
+An individual can simultaneously be a former employee, a contractor, or hold a personal customer account. You should not merge all records merely because they share an email, full name, or phone number. These values can change, collide, or be reused.
 
-Nên tách ba lớp:
+Three layers should be separated:
 
-- **Khóa bản ghi nguồn:** cặp `(sourceSystem, sourceRecordId)`, chẳng hạn `(HRIS, EMP-1042)`; phải duy nhất trong phạm vi nguồn.
-- **Identity ID nội bộ:** khóa ổn định của hồ sơ IAM, độc lập với email hoặc username.
-- **Liên kết đến một con người:** chỉ tạo sau khi có đủ bằng chứng đối chiếu và quy trình xử lý sai ghép; một người vẫn có thể sở hữu nhiều danh tính ứng với nhiều mối quan hệ.
+- **Source record key:** the pair `(sourceSystem, sourceRecordId)`, such as `(HRIS, EMP-1042)`; must be unique within the source scope.
+- **Internal Identity ID:** a stable key for the IAM profile, independent of email or username.
+- **Link to a human person:** created only after sufficient correlation evidence and a mismatch-resolution process; one person can still own multiple identities corresponding to multiple relationships.
 
-Nếu nguồn tái sử dụng mã nhân viên hoặc thay đổi khóa chính, cần quy trình đổi khóa có kiểm chứng. Tuyệt đối không coi email là khóa chính của vòng đời truy cập.
+If a source reuses employee IDs or changes its primary key, a verified key-change procedure is required. Never treat email as the primary key of the access lifecycle.
 
-## 4. Thiết lập ma trận thẩm quyền dữ liệu
+## 4. Establishing a Data Authority Matrix
 
-“HRIS là nguồn của nhân viên” vẫn còn quá chung. Một chương trình IAM có thể nhận tên hiển thị từ cổng nhân sự, nhóm công tác từ HRIS, yêu cầu quyền bổ sung từ hệ thống phê duyệt và trạng thái khóa khẩn cấp từ bộ phận an ninh. Vì vậy nên tạo **ma trận thẩm quyền theo từng thuộc tính**.
+"HRIS is the source for employees" is still too generic. An IAM program might receive display names from an HR portal, work groups from HRIS, additional access requests from an approval system, and emergency lock status from the security team. Therefore, create an **attribute-level authority matrix**.
 
-Ví dụ cho danh tính nhân viên:
+Example for an employee identity:
 
-| Thuộc tính hoặc quyết định | Nguồn được quyền thay đổi | Cách IAM dùng thông tin |
+| Attribute or Decision | Source Authorized to Modify | How IAM Uses the Information |
 |---|---|---|
-| `employeeId`, quan hệ lao động, ngày bắt đầu/kết thúc | HRIS | Định danh bản ghi và xác định điều kiện vòng đời. |
-| `departmentId`, `managerId`, địa điểm làm việc | HRIS hoặc hệ thống tổ chức được chỉ định | Tính lại thuộc tính ABAC, vai trò cơ sở và người phê duyệt. |
-| Tên hiển thị ưa thích | Cổng hồ sơ nhân viên đã xác minh | Hiển thị và đồng bộ xuống hệ thống phù hợp, không làm khóa liên kết. |
-| Tài khoản bị khóa vì sự cố bảo mật | SOC/IdP theo quy trình an ninh | Chặn truy cập cho đến khi lệnh khóa được gỡ bởi đúng chủ thể có quyền. |
-| Quyền cơ sở cho chức danh | Bộ chính sách IAM được phê duyệt | Xác định entitlement từ RBAC/ABAC, không sao chép trực tiếp tên phòng ban thành quyền tùy ý. |
-| Quyền đặc biệt, đặc quyền quản trị | Người quản lý ứng dụng/PAM và quy trình phê duyệt | Cấp có điều kiện, thời hạn, người sở hữu và lịch sử phê duyệt. |
-| `lastLoginAt`, trạng thái MFA | IdP | Quan sát hành vi xác thực và đánh giá bảo mật, không thay thế dữ kiện nhân sự. |
+| `employeeId`, employment relationship, start/end dates | HRIS | Identify the record and determine lifecycle eligibility. |
+| `departmentId`, `managerId`, work location | HRIS or designated organizational system | Recalculate ABAC attributes, baseline roles, and approvers. |
+| Preferred display name | Verified employee profile portal | Display and synchronize to appropriate systems; do not use as correlation key. |
+| Account locked due to security incident | SOC / IdP per security procedure | Block access until the lock is lifted by an authorized subject. |
+| Baseline permissions for a job role | Approved IAM policy set | Determine entitlements via RBAC/ABAC; do not directly copy department names into arbitrary permissions. |
+| Special permissions, administrative privileges | Application manager / PAM and approval workflow | Grant conditionally, with expiration, owner, and approval history. |
+| `lastLoginAt`, MFA status | IdP | Observe authentication behavior and evaluate security posture; do not replace HR facts. |
 
-Ma trận nên ghi thêm: **owner nghiệp vụ, owner kỹ thuật, kiểu dữ liệu, độ nhạy, quy tắc ghi đè, thời gian hiệu lực, độ trễ mục tiêu và cách xử lý khi không có dữ liệu**. Mỗi thuộc tính quan trọng cần một thẩm quyền chính và quy tắc ngoại lệ rõ ràng.
+The matrix should also record: **business owner, technical owner, data type, sensitivity, override rules, effective time, target latency, and handling when data is missing**. Each critical attribute needs a primary authority and clear exception rules.
 
-### Quy tắc xử lý xung đột
+### Conflict Resolution Rules
 
-Giả sử IdP nhận `department=Finance` trong khi HRIS đã đổi sang `Engineering`. Nếu HRIS là nguồn có thẩm quyền cho phòng ban, IAM phải cập nhật hồ sơ chuẩn theo HRIS và điều phối việc sửa dữ liệu ở các hệ thống đích, đồng thời ghi nhận xung đột. Không áp dụng quy tắc “bên nào cập nhật sau cùng thì thắng” giữa hai hệ thống có thẩm quyền khác nhau.
+Suppose the IdP receives `department=Finance` while HRIS has already changed to `Engineering`. If HRIS is the authoritative source for department, IAM must update the canonical profile according to HRIS and orchestrate data correction in target systems, while logging the conflict. Do not apply a "last write wins" rule between two systems with different authorities.
 
-Thực hành thường dùng:
+Common practices:
 
-1. **Quy định thứ tự ưu tiên theo thuộc tính**, không dùng một thứ tự ưu tiên chung cho mọi dữ kiện.
-2. **Chỉ chấp nhận bản cập nhật có nguồn hợp lệ**, khóa nguồn xác định được và phiên bản/thời điểm phù hợp.
-3. **Phân biệt dữ kiện gốc và quyết định bảo mật:** HRIS `ACTIVE` là điều kiện cần cho nhân viên truy cập, nhưng không ghi đè `securityHold=true`.
-4. **Thao tác ghi đè khẩn cấp phải có hạn sử dụng**, lý do, người phê duyệt, lịch sử và quy trình hòa giải lại với nguồn.
-5. **Thiếu dữ liệu không có nghĩa dữ liệu đã bị xóa:** mất kết nối nguồn không được tự động hiểu là tất cả nhân viên đều đã nghỉ việc.
+1. **Specify precedence order per attribute**, rather than using a single global priority order for all facts.
+2. **Accept updates only from a valid source**, with an identifiable source key and appropriate version/timestamp.
+3. **Distinguish baseline facts from security decisions:** HRIS `ACTIVE` is a necessary condition for an employee to access systems, but it does not override `securityHold=true`.
+4. **Emergency overrides must have an expiration**, reason, approver, history, and a reconciliation process back to the source.
+5. **Missing data does not mean deleted data:** losing connection to a source must not automatically be interpreted as all employees having terminated.
 
-## 5. Kết nối nguồn với Joiner–Mover–Leaver
+## 5. Connecting Sources to Joiner–Mover–Leaver
 
-Một nguồn hữu ích cho IAM phải cung cấp **sự kiện có nghĩa nghiệp vụ**, không chỉ danh sách tài khoản hiện tại.
+A useful source for IAM must provide **business-meaningful events**, not just a current list of accounts.
 
-### Joiner — bắt đầu quan hệ
+### Joiner — Starting a Relationship
 
-HRIS tạo bản ghi nhân viên với trạng thái hợp lệ, mã định danh và thời điểm bắt đầu. IAM xác minh các trường bắt buộc, tính thời điểm được cấp truy cập, tạo danh tính nội bộ, sau đó mới điều phối tài khoản IdP và quyền cơ sở. Ngày lập hồ sơ nhân sự có thể **sớm hơn ngày được phép truy cập**; hai thời điểm này không nên bị đồng nhất.
+HRIS creates an employee record with a valid status, identifier, and start date. IAM validates required fields, computes the access activation time, creates the internal identity, and only then orchestrates the IdP account and baseline permissions. The HR record creation date can be **earlier than the date access is permitted**; these two timestamps should not be conflated.
 
-Ví dụ: hồ sơ được nhập ngày 01/06 nhưng ngày vào làm là 15/06. Quy trình có thể chuẩn bị tài khoản trước ngày 15/06 theo chính sách, nhưng trạng thái đăng nhập và quyền sử dụng hệ thống chỉ có hiệu lực vào thời điểm được phê duyệt.
+For example: the record is entered on 01/06, but the start date is 15/06. The workflow may prepare the account before 15/06 per policy, but sign-in status and system permissions only take effect at the approved time.
 
-### Mover — thay đổi quan hệ hoặc vai trò
+### Mover — Changing Relationship or Role
 
-Khi nguồn có thẩm quyền đổi `departmentId`, `managerId`, địa điểm, loại hợp đồng hoặc nhóm công việc, IAM phải tính lại điều kiện RBAC/ABAC. Mover không chỉ là “thêm quyền mới”: quyền cũ không còn hợp lệ cần được thu hồi, và quyền đặc biệt có thể phải phê duyệt lại.
+When the authoritative source changes `departmentId`, `managerId`, location, contract type, or work group, IAM must recalculate RBAC/ABAC conditions. Mover is not just "adding new permissions": old permissions that are no longer valid must be revoked, and special privileges may require re-approval.
 
-Ví dụ: nhân viên chuyển từ bộ phận kế toán sang kỹ thuật. Trạng thái làm việc vẫn là `ACTIVE`, nhưng nhóm truy cập dữ liệu tài chính có thể phải được gỡ. Nên đánh giá chênh lệch quyền trước/sau thay đổi, xử lý quyền có rủi ro cao theo thứ tự kiểm soát phù hợp, sau đó đối soát quyền thực tế ở ứng dụng đích.
+For example: an employee transfers from Accounting to Engineering. Employment status remains `ACTIVE`, but financial data access groups may need to be removed. Evaluate the permission diff before and after the change, process high-risk permissions in the appropriate control order, and then reconcile actual permissions in target applications.
 
-### Leaver — kết thúc hoặc mất điều kiện
+### Leaver — Ending or Losing Eligibility
 
-Khi HRIS xác nhận nghỉ việc, hoặc hệ thống quản lý hợp đồng xác nhận hợp đồng nhà thầu đã hết hiệu lực, IAM phát hành yêu cầu thu hồi đăng nhập, phiên đăng nhập/token còn hiệu lực và quyền ứng dụng theo chính sách. Việc vô hiệu hóa truy cập phải **tách khỏi xóa hồ sơ**, vì hồ sơ có thể cần được giữ cho kiểm toán, pháp lý hoặc xử lý tái tuyển dụng.
+When HRIS confirms termination, or the contract management system confirms a contractor's contract has expired, IAM issues requests to revoke sign-in, active sessions/tokens, and application entitlements per policy. Disabling access must be **separated from deleting the profile**, because the profile may need to be retained for auditing, legal, or rehire handling.
 
-Thông điệp Leaver cần phân biệt:
+Leaver messages must distinguish:
 
-- **Nghỉ việc theo kế hoạch:** thời điểm hiệu lực rõ ràng, cho phép chuẩn bị hành động thu hồi.
-- **Chấm dứt ngay lập tức:** sự kiện ưu tiên cao, cần kênh xử lý khẩn cấp và bằng chứng hoàn thành.
-- **Nghỉ phép dài hạn hoặc tạm đình chỉ:** có thể yêu cầu trạng thái truy cập riêng; không tự đồng nhất với nghỉ việc.
-- **Đổi loại quan hệ:** nhân viên chuyển thành nhà thầu có thể cần kết thúc một hồ sơ quan hệ và khởi tạo hồ sơ khác với quyền phù hợp.
+- **Planned termination:** clear effective time, allowing preparation of revocation actions.
+- **Immediate termination:** high-priority event requiring an expedited processing channel and completion evidence.
+- **Long-term leave or temporary suspension:** may require a separate access state; do not automatically equate with termination.
+- **Change in relationship type:** an employee becoming a contractor may require ending one relationship profile and initiating another with appropriate permissions.
 
-Ngay cả khi một IdP ngăn đăng nhập thành công, token phiên cũ, khóa API, tài khoản cục bộ hoặc quyền trực tiếp tại ứng dụng vẫn có thể tồn tại. Vì vậy **khóa đăng nhập không chứng minh đã thu hồi toàn bộ quyền**. Cần đối soát entitlement và phiên/credential tại các hệ thống đích.
+Even when an IdP prevents successful sign-in, old session tokens, API keys, local accounts, or direct application permissions may still exist. Therefore, **locking sign-in does not prove all access has been revoked**. Entitlements and sessions/credentials must be reconciled across target systems.
 
-### Trạng thái nguồn khác trạng thái truy cập
+### Source Status Differs from Access Status
 
-Một mô hình tối giản có thể tính điều kiện truy cập nhân viên như sau:
+A minimalist model can compute employee access eligibility as follows:
 
 ~~~text
 eligibleForAccess =
@@ -132,46 +132,46 @@ eligibleForAccess =
     AND mandatoryChecksPassed == true
 ~~~
 
-Đây là **minh họa chính sách**, không phải công thức dùng nguyên xi cho mọi tổ chức. Tài khoản có thể còn cần MFA, phê duyệt, đánh giá rủi ro, giới hạn thời gian và chính sách của từng tài nguyên. Điều kiện trong nguồn chỉ là một phần của quyết định cấp quyền.
+This is a **policy illustration**, not a formula to copy verbatim for every organization. An account may also require MFA, approvals, risk evaluation, time limits, and resource-specific policies. Source conditions are only one part of the access decision.
 
-## 6. Kiến trúc tham chiếu cho luồng identity source
+## 6. Reference Architecture for the Identity Source Flow
 
 ~~~mermaid
 flowchart LR
-    H["HRIS<br/>Nhân viên"] --> N["Tiếp nhận, xác minh<br/>và chuẩn hóa"]
-    V["VMS / cổng đối tác<br/>Nhà thầu, đối tác"] --> N
-    C["CIAM / đăng ký<br/>Khách hàng"] --> N
-    W["Service catalog / Cloud<br/>Workload, service account"] --> N
-    N --> R["Identity registry<br/>Khóa nguồn + nguồn thuộc tính"]
-    R --> L["Lifecycle / IGA<br/>JML, chính sách, phê duyệt"]
-    L --> I["IdP / Directory<br/>Đăng nhập, MFA"]
+    H["HRIS<br/>Employees"] --> N["Ingestion, validation,<br/>and normalization"]
+    V["VMS / partner portal<br/>Contractors, partners"] --> N
+    C["CIAM / registration<br/>Customers"] --> N
+    W["Service catalog / Cloud<br/>Workloads, service accounts"] --> N
+    N --> R["Identity registry<br/>Source keys + attribute provenance"]
+    R --> L["Lifecycle / IGA<br/>JML, policies, approvals"]
+    L --> I["IdP / Directory<br/>Sign-in, MFA"]
     I --> S["SSO<br/>OIDC / SAML"]
     L --> P["Provisioning<br/>SCIM / API"]
-    P --> A["Ứng dụng / tài nguyên"]
+    P --> A["Applications / resources"]
     L --> D["Audit & reconciliation"]
     I --> D
     A --> D
 ~~~
 
-Luồng này cho thấy nguồn dữ liệu **không bắt buộc phải trực tiếp tạo tài khoản trong từng ứng dụng**. Nguồn phát dữ kiện; lớp chuẩn hóa ghi rõ xuất xứ và thẩm quyền; bộ điều phối vòng đời đánh giá chính sách; IdP xác thực; SCIM/API cấp và thu hồi tài khoản tại đích; kiểm toán xác minh kết quả. Một sản phẩm thực tế có thể gộp vài thành phần vào một nền tảng, nhưng trách nhiệm logic vẫn cần được mô tả riêng.
+This flow shows that data sources **do not have to create accounts directly in every application**. Sources emit facts; the normalization layer records provenance and authority; the lifecycle orchestrator evaluates policies; the IdP authenticates; SCIM/APIs provision and revoke accounts at targets; and auditing verifies results. A real-world product may combine several components into one platform, yet logical responsibilities still need to be described separately.
 
-SSO giúp giảm số lần đăng nhập; SCIM giúp đồng bộ tài khoản. Cả hai **không tự quyết định** một người đã nghỉ việc hay nhà thầu đã hết hợp đồng. Quyết định đó phải bắt nguồn từ dữ kiện vòng đời có thẩm quyền và chính sách IAM.
+SSO reduces the number of sign-ins; SCIM synchronizes accounts. Neither **autonomously decides** whether a person has left or a contractor's contract has expired. That decision must originate from authoritative lifecycle facts and IAM policies.
 
-## 7. Thiết kế hợp đồng dữ liệu nguồn
+## 7. Designing the Source Data Contract
 
-Để kết nối một identity source, nhóm IAM cần thống nhất hợp đồng dữ liệu với owner của hệ thống nguồn. Hợp đồng tối thiểu gồm:
+To connect an identity source, the IAM team needs to agree on a data contract with the source system owner. At a minimum, the contract includes:
 
-- **Danh tính nguồn:** tên hệ thống, owner nghiệp vụ/kỹ thuật, loại danh tính được phép phát hành và phạm vi tổ chức.
-- **Khóa và liên kết:** ID bản ghi nguồn ổn định, quy tắc không tái sử dụng, ánh xạ tới identity ID nội bộ; quy trình sửa bản ghi trùng/ghép nhầm.
-- **Thuộc tính:** schema, kiểu dữ liệu, trường bắt buộc, nguồn có thẩm quyền cho từng trường, yêu cầu kiểm tra tính hợp lệ.
-- **Sự kiện và thời gian:** Joiner/Mover/Leaver, version hoặc sequence, thời điểm phát sinh, thời điểm hiệu lực, múi giờ, sự kiện xóa/khóa.
-- **Vận hành:** cơ chế xác thực nguồn, tần suất phát sự kiện, SLA truyền nhận và xử lý, retry, kênh xử lý lỗi và đối soát toàn lượng.
-- **Kiểm toán và riêng tư:** correlation ID, nhật ký thay đổi, mức dữ liệu cá nhân tối thiểu, giới hạn truy cập và chính sách lưu giữ.
+- **Source identity:** system name, business/technical owner, allowed identity types to emit, and organizational scope.
+- **Keys and correlation:** stable source record ID, non-reuse rule, mapping to internal identity ID, and procedure for fixing duplicates/mis-correlations.
+- **Attributes:** schema, data types, required fields, authoritative source per field, and validation requirements.
+- **Events and timing:** Joiner/Mover/Leaver, version or sequence, occurrence time, effective time, timezone, and delete/lock events.
+- **Operations:** source authentication mechanism, event emission frequency, delivery and processing SLAs, retries, error handling channel, and full reconciliation.
+- **Audit and privacy:** correlation ID, change logs, data minimization for personal data, access restrictions, and retention policy.
 
-Ví dụ hợp đồng cấu hình để thảo luận giữa HRIS và IAM:
+Example configuration contract for discussion between HRIS and IAM:
 
 ~~~yaml
-# Ví dụ minh họa, không phải schema bắt buộc của sản phẩm cụ thể
+# Illustrative example, not a mandatory schema for a specific product
 identityType: EMPLOYEE
 source:
   system: HRIS
@@ -193,11 +193,11 @@ controls:
   targetLeaverProcessing: PT15M
 ~~~
 
-Giá trị `PT24H` và `PT15M` ở đây chỉ minh họa cách biểu diễn chu kỳ/SLA; thời hạn thực tế phải xuất phát từ đánh giá rủi ro và khả năng của hệ thống. Đặc biệt, kết thúc khẩn cấp có thể cần luồng ưu tiên nhanh hơn đồng bộ định kỳ.
+The values `PT24H` and `PT15M` here only illustrate how to express intervals/SLAs; actual deadlines must come from risk assessment and system capabilities. In particular, emergency terminations may require a faster priority flow than periodic synchronization.
 
-### Hồ sơ danh tính chuẩn hóa
+### Normalized Identity Profile
 
-Một sự kiện sau khi chuẩn hóa có thể có dạng:
+A normalized event might look like:
 
 ~~~json
 {
@@ -223,13 +223,13 @@ Một sự kiện sau khi chuẩn hóa có thể có dạng:
 }
 ~~~
 
-Ở đây `identityId` là định danh nội bộ, còn `sourceRef` giữ dấu vết bản ghi gốc. Dữ liệu sử dụng mã phòng ban/người quản lý để tránh phụ thuộc vào chuỗi tên hiển thị có thể đổi. Các hệ thống đích có thể ánh xạ sang username, email hoặc group name riêng; các giá trị đó không thay thế khóa danh tính chuẩn.
+Here `identityId` is the internal identifier, while `sourceRef` preserves traceability to the original record. The data uses department/manager codes to avoid depending on display name strings that can change. Target systems may map to their own usernames, emails, or group names; those values do not replace the canonical identity key.
 
-## 8. Đồng bộ đáng tin cậy và kiểm soát chất lượng
+## 8. Reliable Synchronization and Quality Controls
 
-Một identity source đúng vẫn có thể tạo rủi ro nếu sự kiện đến trễ, bị nhân đôi hoặc bị mất. Vì vậy cần thiết kế tiếp nhận dữ liệu như một quy trình có thể phục hồi.
+Even a correct identity source can introduce risk if events arrive late, are duplicated, or are lost. Therefore, data ingestion must be designed as a recoverable process.
 
-**Xử lý sự kiện theo phiên bản và tính lặp an toàn (idempotency):**
+**Versioned event processing and idempotency:**
 
 ~~~text
 receive(event):
@@ -248,91 +248,91 @@ receive(event):
     recordAuditAndCompletionStatus()
 ~~~
 
-Đây là giả mã để chỉ ra các kiểm soát cần có. Nếu nguồn không cung cấp phiên bản tăng đơn điệu, phải thỏa thuận cơ chế thay thế như snapshot sequence hoặc event ordering có bảo đảm. Không thể dựa duy nhất vào thời gian máy nhận để quyết định sự kiện nào có hiệu lực nghiệp vụ; một thay đổi có thể được lên lịch cho tương lai.
+This is pseudocode illustrating the required controls. If the source does not provide a monotonically increasing version, an alternative mechanism such as snapshot sequences or guaranteed event ordering must be agreed upon. You cannot rely solely on the receiver's clock to decide which event is effective in business terms; a change may be scheduled for the future.
 
-**Đồng bộ sự kiện** giúp phản ứng nhanh khi nhân viên nghỉ việc hoặc đổi vai trò; **đối soát định kỳ** giúp tìm bản ghi/sự kiện bị bỏ sót và sai lệch giữa IAM, IdP và ứng dụng. Hai cơ chế bổ trợ nhau:
+**Event-driven synchronization** enables fast response when employees leave or change roles; **periodic reconciliation** detects missed records/events and drift between IAM, the IdP, and applications. The two mechanisms complement each other:
 
-| Tình huống | Cách xử lý cần thiết |
+| Scenario | Required Handling |
 |---|---|
-| Một event Joiner được gửi hai lần | Không tạo hai identity; xác định bằng khóa nguồn và event ID. |
-| Event Mover cũ đến sau event mới | Không ghi đè trạng thái mới nếu version/sequence đã lạc hậu. |
-| Kết nối HRIS gián đoạn | Ghi nhận trễ và cảnh báo; hạn chế cấp quyền mới khi chưa xác minh; không vô hiệu hóa hàng loạt chỉ vì mất feed. |
-| Hệ thống đích SCIM trả lỗi | Retry có kiểm soát, theo dõi hàng đợi và ticket ngoại lệ; coi thu hồi chưa hoàn tất đến khi có bằng chứng ở đích. |
-| Ứng dụng có tài khoản không liên kết với nguồn | Phân loại orphan account, xác minh owner và xử lý theo chính sách; không tự ghép vào người có email trùng. |
-| Sự kiện nghỉ việc khẩn cấp nhưng feed thường chậm | Cho phép kênh lệnh khẩn cấp đã xác thực, có thẩm quyền và kiểm toán; sau đó hòa giải với nguồn gốc. |
+| A Joiner event is sent twice | Do not create two identities; identify via source key and event ID. |
+| An older Mover event arrives after a newer event | Do not overwrite the newer state if version/sequence is stale. |
+| HRIS connection is interrupted | Log delay and alert; restrict new permission grants while unverified; do not mass-disable merely due to feed loss. |
+| SCIM target system returns an error | Retry with controls, monitor queue and exception ticket; consider revocation incomplete until confirmed at target. |
+| Application has an account unlinked to any source | Classify as orphan account, verify owner, and handle per policy; do not auto-merge based on matching email. |
+| Emergency termination while regular feed is slow | Allow an authenticated, authorized, and audited emergency command channel; reconcile later with the source of record. |
 
-Đối với dữ liệu nhạy cảm, luồng đồng bộ nên dùng kết nối được xác thực, kiểm soát phạm vi truy cập và không ghi PII/credential không cần thiết vào log. Bản ghi kiểm toán cần trả lời được: ai hoặc hệ thống nào phát thay đổi, thay đổi thuộc tính nào, khi nào có hiệu lực, hệ thống nào đã thực thi, và bước nào chưa hoàn tất.
+For sensitive data, the synchronization pipeline should use authenticated connections, restrict access scope, and avoid logging unnecessary PII/credentials. Audit records must answer: who or which system issued the change, which attributes changed, when it took effect, which systems executed it, and which steps remain incomplete.
 
-## 9. Ba tình huống thiết kế cần quyết định rõ
+## 9. Three Design Scenarios Requiring Clear Decisions
 
-### Tình huống A — HRIS nói “Active”, IdP đang khóa bảo mật
+### Scenario A — HRIS Says "Active", IdP Has Security Lock
 
-Nhân viên vẫn có hợp đồng hợp lệ nhưng SOC đã khóa đăng nhập do nghi ngờ chiếm đoạt tài khoản. Một event HRIS cập nhật phòng ban đến sau đó.
+The employee still has a valid contract, but the SOC locked sign-in due to suspected account compromise. An HRIS department update event arrives afterward.
 
-**Quyết định:** HRIS chỉ cập nhật dữ kiện do HRIS sở hữu. IAM có thể tính lại nhóm quyền theo phòng ban, nhưng không được xóa `securityHold` hoặc tự bật đăng nhập. Chỉ quy trình bảo mật được phép gỡ lệnh khóa. Đây là lý do phải phân biệt *source of employment status* với *source of security restriction*.
+**Decision:** HRIS updates only the facts owned by HRIS. IAM can recalculate permission groups by department, but must not clear `securityHold` or automatically re-enable sign-in. Only the security workflow is permitted to lift the lock. This is why *source of employment status* must be separated from *source of security restriction*.
 
-### Tình huống B — Nhà thầu hết hợp đồng, SaaS vẫn còn tài khoản
+### Scenario B — Contractor Contract Expires, SaaS Account Remains
 
-VMS ghi nhận hợp đồng kết thúc lúc 18:00 ngày 30/09, nhưng một ứng dụng SaaS vẫn liệt kê nhà thầu là active vào ngày hôm sau.
+VMS records the contract ending at 18:00 on 30/09, but a SaaS application still lists the contractor as active the next day.
 
-**Quyết định:** thời điểm và trạng thái hợp đồng từ VMS kích hoạt Leaver; lớp IAM phát yêu cầu vô hiệu hóa và thu hồi quyền ở SaaS, kiểm tra kết quả và đưa lỗi vào hàng đợi xử lý. Trạng thái active ở SaaS là **sai lệch cần đối soát**, không phải căn cứ gia hạn hợp đồng.
+**Decision:** the contract end time and status from VMS trigger Leaver; the IAM layer issues disable and entitlement revocation requests to the SaaS app, verifies the outcome, and routes errors to a remediation queue. The active state in SaaS is **drift requiring reconciliation**, not grounds to extend the contract.
 
-### Tình huống C — Tài khoản dịch vụ mất chủ sở hữu
+### Scenario C — Ownerless Service Account
 
-Một service account dùng cho tác vụ đồng bộ dữ liệu vẫn hoạt động sau khi kỹ sư phụ trách rời công ty. HRIS chỉ cho biết người đó đã nghỉ việc, không cho biết liệu workload còn cần tài khoản.
+A service account used for a data sync job remains active after the responsible engineer leaves the company. HRIS only shows that the person has terminated, not whether the workload still needs the account.
 
-**Quyết định:** catalog dịch vụ hoặc hệ thống quản lý workload phải sở hữu thông tin service account, mục đích, owner, môi trường và thời điểm đánh giá lại. Khi owner nghỉ, IAM tạo sự kiện **rà soát/chuyển giao owner**; tùy rủi ro có thể cách ly hoặc thu hồi quyền, thay vì tự giả định tài khoản máy đã hết nhu cầu. Các credential gắn với người đã nghỉ phải được luân chuyển hoặc thay thế theo chính sách.
+**Decision:** the service catalog or workload management system must own service account metadata, purpose, owner, environment, and review date. When the owner leaves, IAM creates an **owner review/transfer** event; depending on risk, it may quarantine or revoke privileges, rather than assuming the machine account is no longer needed. Credentials tied to the departed person must be rotated or replaced per policy.
 
-## 10. Cách xác định identity source cho một chương trình IAM
+## 10. How to Determine Identity Sources for an IAM Program
 
-Có thể triển khai theo sáu bước, với đầu ra cụ thể ở từng bước:
+This can be rolled out in six steps, with concrete outputs at each step:
 
-1. **Lập inventory danh tính:** thống kê ứng dụng, directory, tài khoản cục bộ, tài khoản đặc quyền, người dùng bên ngoài và workload. Đầu ra là danh mục loại identity, hệ thống hiện chứa bản ghi và owner tương ứng.
-2. **Tìm nguồn sự thật nghiệp vụ:** phỏng vấn HR, quản lý nhà thầu, đối tác, sản phẩm và chủ sở hữu dịch vụ. Kiểm tra ai có quyền xác nhận một quan hệ bắt đầu/kết thúc, không chỉ ai đang lưu bản sao dữ liệu.
-3. **Chốt ma trận thẩm quyền:** lập bảng identity type × attribute × source × owner × rule. Giải quyết xung đột giữa HRIS, IdP và ứng dụng trước khi tự động hóa.
-4. **Định nghĩa khóa định danh và hợp đồng sự kiện:** ID ổn định, mapping/correlation, version, ngày hiệu lực, xác thực nguồn, SLA, trường bắt buộc và trường hợp dữ liệu sai.
-5. **Pilot một luồng JML có đo lường:** dùng nhóm nhân viên và một ứng dụng đích có khả năng kiểm tra, diễn tập Joiner, chuyển phòng ban, nghỉ việc và khóa khẩn cấp. Đo sự khác biệt giữa “đã gửi yêu cầu” và “đích đã thu hồi”.
-6. **Mở rộng và đối soát liên tục:** bổ sung nhà thầu, đối tác, service account; vận hành cảnh báo, báo cáo chênh lệch, rà soát owner và quy trình xử lý orphan account.
+1. **Build an identity inventory:** inventory applications, directories, local accounts, privileged accounts, external users, and workloads. Output is a catalog of identity types, systems currently holding records, and corresponding owners.
+2. **Find business sources of truth:** interview HR, contractor management, partner management, product teams, and service owners. Check who is authorized to confirm a relationship starting/ending, not just who stores a copy of the data.
+3. **Finalize the authority matrix:** build the identity type × attribute × source × owner × rule table. Resolve conflicts between HRIS, IdP, and applications before automating.
+4. **Define identifier keys and event contracts:** stable IDs, mapping/correlation, versions, effective dates, source authentication, SLAs, required fields, and invalid data handling.
+5. **Pilot one measurable JML flow:** use an employee group and an auditable target application to rehearse Joiner, department transfer, termination, and emergency lock. Measure the difference between "request sent" and "target revoked."
+6. **Expand and continuously reconcile:** add contractors, partners, and service accounts; operate alerts, drift reports, owner reviews, and orphan account remediation workflows.
 
-### Hồ sơ quyết định nguồn cần lưu lại
+### Source Decision Records to Maintain
 
-Với mỗi identity source, nhóm thiết kế nên có bản ghi ít nhất gồm: tên nguồn và phạm vi, chủ sở hữu nghiệp vụ/kỹ thuật, loại danh tính, khóa bản ghi, các thuộc tính có thẩm quyền, sự kiện JML, độ trễ cho phép, quy tắc xung đột, đường xử lý lỗi, kế hoạch đối soát, căn cứ phê duyệt và ngày rà soát tiếp theo. Đây là tài liệu nền để đội IAM và chủ hệ thống ứng dụng trao đổi khi có sai lệch.
+For each identity source, the design team should maintain a record containing at least: source name and scope, business/technical owners, identity types, record key, authoritative attributes, JML events, allowable latency, conflict rules, error handling path, reconciliation plan, approval rationale, and next review date. This serves as the baseline document for the IAM team and application owners when discrepancies arise.
 
-### Chỉ số kiểm chứng sau khi vận hành
+### Post-Launch Verification Metrics
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to Observe |
 |---|---|
-| **Authoritative coverage** | Tỷ lệ danh tính có nguồn, khóa nguồn và owner hợp lệ. |
-| **Orphan identity count** | Tài khoản tại IdP/ứng dụng không gắn được với danh tính hoặc nguồn được công nhận. |
-| **Leaver deprovision latency** | Thời gian từ mốc nghỉ việc có hiệu lực đến khi các quyền bắt buộc đã bị thu hồi ở đích; nên theo dõi percentile và trường hợp vi phạm SLA. |
-| **Attribute conflict / stale event rate** | Tần suất tranh chấp dữ liệu, bản cập nhật sai thẩm quyền hoặc sự kiện lạc hậu. |
-| **Reconciliation drift** | Số sai lệch giữa trạng thái mong muốn theo IAM và trạng thái thực tế ở IdP/ứng dụng. |
-| **Ownerless service account count** | Tài khoản phi con người thiếu owner, mục đích sử dụng hoặc lịch rà soát. |
+| **Authoritative coverage** | Percentage of identities with a valid source, source key, and owner. |
+| **Orphan identity count** | Accounts in IdP/applications that cannot be linked to a recognized identity or source. |
+| **Leaver deprovision latency** | Time from effective termination milestone until required entitlements are revoked at targets; track percentiles and SLA breaches. |
+| **Attribute conflict / stale event rate** | Frequency of data conflicts, unauthorized updates, or stale events. |
+| **Reconciliation drift** | Number of discrepancies between desired state per IAM and actual state in IdP/applications. |
+| **Ownerless service account count** | Non-human accounts lacking an owner, purpose, or review schedule. |
 
-Những chỉ số này giúp đánh giá **chất lượng quyết định về nguồn** bằng kết quả vận hành. Tỷ lệ provisioning thành công cao chưa đủ nếu các trường hợp Leaver hoặc thu hồi đặc quyền vẫn tồn dư ở ứng dụng.
+These metrics evaluate the **quality of source decisions** through operational outcomes. A high provisioning success rate is insufficient if Leaver cases or privilege revocations still linger in applications.
 
-## 11. Sai lầm thường gặp
+## 11. Common Pitfalls
 
-- **Chọn IdP là nguồn cho toàn bộ nhân viên vì “IdP có đủ username”.** Directory thường chứa bản sao thông tin nhân sự và có thể chưa cập nhật khi quan hệ lao động thay đổi.
-- **Dùng email làm định danh chính.** Email có thể đổi, trùng hoặc được cấp lại; dùng khóa ổn định của nguồn và identity ID nội bộ.
-- **Chỉ định một nguồn cho toàn bộ thuộc tính.** Trạng thái nhân sự, khóa bảo mật và quyết định phân quyền có owner khác nhau.
-- **Chỉ đồng bộ thêm người mà không xử lý Mover/Leaver.** Hệ thống sẽ tích lũy quyền cũ dù tài khoản vẫn đăng nhập hợp lệ.
-- **Tin rằng SCIM thành công là hoàn thành mọi thu hồi.** Một số quyền cục bộ, token, phiên và tài khoản phụ cần đường thu hồi/đối soát riêng.
-- **Quên danh tính máy và tài khoản dịch vụ.** Các identity này có vòng đời riêng, phải có owner và chính sách hết hạn/luân chuyển.
-- **Không ghi trạng thái thực thi và sai lệch.** Không thể chứng minh đã thu hồi nếu chỉ có log gửi event mà thiếu xác nhận từ hệ thống đích.
+- **Choosing the IdP as the source for all employees because "the IdP has all usernames."** Directories typically hold copies of HR data and may lag behind when employment relationships change.
+- **Using email as the primary identifier.** Emails can change, collide, or be reassigned; use a stable source key and internal identity ID.
+- **Designating one source for all attributes.** HR status, security holds, and authorization decisions have different owners.
+- **Syncing only additions without handling Mover/Leaver.** Systems accumulate stale permissions even though accounts still sign in validly.
+- **Believing SCIM success completes all revocations.** Local permissions, tokens, sessions, and secondary accounts require separate revocation/reconciliation paths.
+- **Forgetting machine identities and service accounts.** These identities have their own lifecycle and must have owners and expiration/rotation policies.
+- **Failing to record execution status and drift.** You cannot prove revocation with only event-dispatch logs lacking target confirmation.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Giả sử doanh nghiệp có: HRIS cho nhân viên, cổng quản lý hợp đồng cho nhà thầu, IdP hỗ trợ SSO, một ứng dụng SaaS hỗ trợ SCIM và một service account chạy tích hợp ban đêm.
+Suppose an enterprise has: HRIS for employees, a contract management portal for contractors, an IdP supporting SSO, a SaaS application supporting SCIM, and a service account running nightly integrations.
 
-Hãy xây dựng một **ma trận thẩm quyền** với năm thuộc tính: `employmentStatus`, `contractEndAt`, `departmentId`, `securityHold` và `serviceOwnerId`. Sau đó trả lời:
+Build an **authority matrix** with five attributes: `employmentStatus`, `contractEndAt`, `departmentId`, `securityHold`, and `serviceOwnerId`. Then answer:
 
-1. Hệ thống nào được phép thay đổi từng thuộc tính? Ai chịu trách nhiệm xác nhận khi dữ liệu sai?
-2. Sự kiện nào kích hoạt Joiner, Mover và Leaver của nhân viên và nhà thầu? Thời điểm hiệu lực nằm ở đâu?
-3. Khi HRIS trả `ACTIVE` nhưng IdP có `securityHold=true`, điều kiện truy cập cuối cùng nên xử lý thế nào?
-4. Sau khi SaaS nhận yêu cầu vô hiệu hóa tài khoản, bạn cần bằng chứng nào mới kết luận quá trình Leaver hoàn tất?
-5. Khi owner của service account nghỉ việc, nguồn nào cho biết service vẫn còn hoạt động và ai được phê duyệt chuyển giao?
+1. Which system is authorized to modify each attribute? Who is responsible for confirming when data is incorrect?
+2. Which events trigger Joiner, Mover, and Leaver for employees and contractors? Where is the effective timestamp defined?
+3. When HRIS returns `ACTIVE` but the IdP has `securityHold=true`, how should the final access eligibility be handled?
+4. After the SaaS app receives an account disable request, what evidence do you need before concluding the Leaver process is complete?
+5. When the owner of the service account leaves, which source indicates whether the service is still active and who is authorized to approve ownership transfer?
 
-**Tiêu chí hoàn thành:** mỗi loại danh tính có nguồn và owner rõ ràng; mỗi thuộc tính nhạy cảm có thẩm quyền xác định; mỗi sự kiện JML có khóa, thời điểm hiệu lực và quy tắc xung đột; trạng thái truy cập được phân biệt với trạng thái quan hệ; mỗi hành động cấp/thu hồi có đường kiểm chứng ở đích.
+**Completion criteria:** every identity type has a clear source and owner; every sensitive attribute has defined authority; every JML event has keys, effective timestamps, and conflict rules; access status is distinguished from relationship status; every grant/revoke action has a target verification path.
 
-Khi các quyết định này đã rõ, tổ chức mới có cơ sở để thiết kế provisioning qua SCIM/API, chính sách RBAC/ABAC, kiểm soát đặc quyền và kiểm toán JML mà không để quyền truy cập tồn dư phát sinh từ một nguồn danh tính mơ hồ.
+Only when these decisions are clear does the organization have the foundation to design SCIM/API provisioning, RBAC/ABAC policies, privilege controls, and JML auditing without residual access arising from an ambiguous identity source.

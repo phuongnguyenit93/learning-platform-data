@@ -1,280 +1,280 @@
-# Bảo vệ chức năng impersonation và quản lý role
+# Protecting Impersonation and Role Management
 
-Impersonation cho phép quản trị viên sử dụng một phiên dưới danh tính người dùng để hỗ trợ hoặc tái hiện lỗi. Quản lý role cho phép thay đổi những khả năng mà một danh tính có thể sử dụng. Cả hai đều có thể ảnh hưởng trực tiếp đến quyền truy cập dữ liệu và khả năng quy trách nhiệm.
+Impersonation allows an administrator to use a session under a user's identity to provide support or reproduce an issue. Role management allows modifying the capabilities an identity can exercise. Both can directly impact data access and accountability.
 
-Một thiết kế chỉ kiểm tra “đã là admin chưa” thường quá rộng. Cần xác định ai được impersonate ai, được gán role nào cho đối tượng nào, những đường thừa kế nào có thể tạo thêm đặc quyền và bằng chứng nào được ghi lại khi thao tác xảy ra.
+A design that only checks "is the user an admin?" is usually too broad. You must determine who may impersonate whom, which roles may be assigned to which targets, which inheritance paths could grant additional privileges, and what evidence is recorded when operations occur.
 
-Bài học tham chiếu Keycloak 26.8.2, tập trung vào quản trị chung qua Admin Console và API, không phụ thuộc Java hoặc Spring.
+This lesson references Keycloak 26.8.2 and focuses on general administration via the Admin Console and API, independent of Java or Spring.
 
-## 1. Hiểu đúng impersonation
+## 1. Understanding Impersonation Correctly
 
-Một quản trị viên có quyền phù hợp có thể bắt đầu impersonation để điều tra vấn đề của người dùng. Trong mô hình Keycloak, role quản trị `impersonation` là một khả năng mạnh; ngoài role rộng, các cơ chế phân quyền quản trị chi tiết có thể giới hạn đối tượng theo khả năng phiên bản. Xem [Impersonating a user](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_impersonation).
+An administrator with appropriate permissions can initiate impersonation to investigate a user issue. In the Keycloak model, the `impersonation` admin role is a powerful capability; beyond broad roles, fine-grained admin permission mechanisms can constrain targets per version capability. See [Impersonating a user](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_impersonation).
 
-Impersonation không phải lấy mật khẩu của người dùng. Nó cũng không chứng minh người dùng thật đang có mặt hoặc vừa hoàn tất MFA cho thao tác được thực hiện.
+Impersonation is not obtaining the user's password. Nor does it prove the real user is present or has just completed MFA for the operation performed.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Actor quản trị | Người hoặc danh tính máy khởi tạo hỗ trợ |
-| Target user | Người dùng được chọn làm danh tính đích |
-| Phiên impersonation | Phiên dùng danh tính đích theo cơ chế tích hợp |
-| Kết quả nghiệp vụ | Những gì ứng dụng thực sự đã đọc hoặc thay đổi trong phiên đó |
+| Administrative actor | Human or machine identity initiating support |
+| Target user | User selected as the target identity |
+| Impersonation session | Session using the target identity per integration mechanism |
+| Business outcome | What the application actually read or modified during that session |
 
-Nếu ứng dụng chỉ thấy subject của target, hành động của quản trị viên có thể trông giống hành động của người dùng thật. Vì vậy khả năng quan sát actor gốc là một yêu cầu thiết kế quan trọng.
+If the application sees only the target's subject, the administrator's actions may look identical to the real user's actions. Therefore, visibility of the original actor is a critical design requirement.
 
-### 1.1. Impersonation không tự là chế độ chỉ đọc
+### 1.1. Impersonation Is Not Automatically Read-Only Mode
 
-Nếu target có quyền sửa hồ sơ, duyệt tài liệu hoặc quản lý tenant, phiên hoạt động dưới danh tính đó có thể có khả năng tương ứng theo cách ứng dụng xác thực và phân quyền.
+If the target has permission to edit profiles, approve documents, or manage a tenant, a session acting under that identity may carry corresponding capabilities depending on how the application authenticates and authorizes.
 
-Không coi thao tác “mở xem như người dùng” là một chế độ read-only mặc định. Muốn hạn chế thao tác trong phiên hỗ trợ, ứng dụng và điểm thực thi phải có bằng chứng đáng tin về loại phiên và kiểm tra giới hạn đó. Một banner hoặc nút bị ẩn ở frontend không đủ chặn request trực tiếp.
+Do not treat "open as user" as a default read-only mode. To restrict actions during a support session, the application and enforcement points must have trustworthy evidence of the session type and enforce that restriction. A banner or hidden button in the frontend is insufficient to block direct requests.
 
-### 1.2. Không trộn với mọi cơ chế token delegation
+### 1.2. Do Not Conflate with Every Token Delegation Mechanism
 
-Admin impersonation, token exchange và một luồng hỗ trợ do sản phẩm tự xây không phải cùng API hay cùng ngữ nghĩa audit. Không suy ra một endpoint quản trị sẽ trả access token dùng được cho mọi ứng dụng hoặc có sẵn mọi claim về actor gốc.
+Admin impersonation, token exchange, and a custom-built support flow do not share the same APIs or audit semantics. Do not infer that an admin endpoint returns an access token usable across all applications or automatically includes all claims about the original actor.
 
-Khi tích hợp, đối chiếu loại phiên, cookie, response và quyền đúng endpoint trong phiên bản đang vận hành.
+During integration, verify session types, cookies, responses, and permissions of the exact endpoint in the running version.
 
-## 2. Đánh giá nhu cầu trước khi cấp khả năng impersonate
+## 2. Evaluate the Need Before Granting Impersonation Capability
 
-Không phải mọi tình huống hỗ trợ đều cần dùng danh tính thật của người dùng. Nhiều lỗi có thể được điều tra bằng log có mã tương quan, dữ liệu chẩn đoán đã giới hạn hoặc tài khoản thử có cấu hình tương đương.
+Not every support scenario requires acting under a real user's identity. Many issues can be investigated using logs with correlation IDs, scoped diagnostic data, or test accounts with equivalent configuration.
 
-Khi impersonation thật sự cần thiết, yêu cầu nên có phạm vi cụ thể:
+When impersonation is genuinely necessary, the requirement should carry explicit scope:
 
 ```text
-Actor: nhân viên hỗ trợ đã được phân công
-Target: user thuộc tập khách hàng được giao
-Mục đích: tái hiện lỗi đã xác định
-Phạm vi ứng dụng: các chức năng hỗ trợ được phép
-Thời gian: trong cửa sổ hỗ trợ đã được quản lý
-Audit: nối được actor gốc, target và hành động
+Actor: assigned support staff
+Target: users in the assigned customer set
+Purpose: reproduce an identified issue
+Application scope: permitted support features
+Time window: within a governed support window
+Audit: links original actor, target, and actions
 ```
 
-Đây là mẫu yêu cầu vận hành, không phải một object cấu hình mặc định của Keycloak.
+This is an operational requirement template, not a default Keycloak configuration object.
 
-Nên tách khả năng impersonation khỏi quyền xem user thông thường. Đọc hồ sơ để hỗ trợ không mặc nhiên cần quyền hoạt động dưới danh tính đó.
+Separate impersonation capability from routine user-viewing permissions. Reading a profile for support does not inherently require permission to operate under that identity.
 
-## 3. Giới hạn cả actor lẫn target
+## 3. Constrain Both the Actor and the Target
 
-Một policy impersonation cần trả lời hai câu hỏi:
+An impersonation policy must answer two questions:
 
-1. Actor có được dùng khả năng này trong hoàn cảnh hiện tại không?
-2. Target có thuộc tập danh tính được phép impersonate không?
+1. Is the actor permitted to use this capability under current circumstances?
+2. Does the target belong to the set of identities permitted to be impersonated?
 
-Những target cần được đánh giá riêng thường gồm quản trị viên nền tảng, tài khoản khẩn cấp, người có quyền tài chính hoặc tài khoản dùng ở nhiều tenant nhạy cảm. Quy tắc cụ thể phụ thuộc sản phẩm, nhưng không nên vô tình cho impersonate mọi user chỉ vì actor thuộc nhóm helpdesk.
+Targets requiring separate evaluation typically include platform administrators, emergency accounts, users with financial authority, or accounts operating across sensitive tenants. Exact rules depend on the product, but helpdesk group membership must not accidentally allow impersonating every user.
 
-### 3.1. FGAP phải thực sự là đường kiểm soát
+### 3.1. FGAP Must Actually Be the Control Path
 
-Keycloak có các scope quản trị như `impersonate` đối với user và `impersonate-members` đối với group theo phiên bản tham chiếu. Các scope group có thể áp dụng qua cấu trúc nhóm, nên phải kiểm tra cả thành viên nhóm con và các ngoại lệ. Xem [fine-grained admin permissions](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_fine_grain_permissions).
+Keycloak includes administrative scopes such as `impersonate` for users and `impersonate-members` for groups in the referenced version. Group scopes can apply across group hierarchies, so subgroup members and exceptions must be checked. See [fine-grained admin permissions](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_fine_grain_permissions).
 
-Nếu actor vẫn giữ role quản trị rộng có thể bỏ qua kiểm soát chi tiết, một policy hẹp không tự làm role đó yếu đi. Không cấp role `impersonation` hoặc `realm-admin` rộng rồi kỳ vọng một permission cho nhóm nhỏ tự chặn mọi target khác.
+If the actor retains a broad administrative role that bypasses fine-grained controls, a narrow policy will not weaken that role. Do not grant broad `impersonation` or `realm-admin` roles expecting a permission on a small group to automatically block all other targets.
 
-Cần kiểm tra quyền nhận trực tiếp, qua group, composite và mapper. Một actor không có role mạnh trực tiếp vẫn có thể thừa kế nó.
+Inspect permissions received directly, via groups, via composites, and via mappers. An actor lacking a strong direct role may still inherit it.
 
-### 3.2. Tách danh tính người hỗ trợ với quyền khẩn cấp
+### 3.2. Separate Support Identities from Emergency Privileges
 
-Tài khoản quản trị cần xác thực phù hợp, như MFA theo chính sách, và có khả năng quy trách nhiệm cho từng người. Không dùng một tài khoản helpdesk chung nếu cần biết ai bắt đầu phiên hỗ trợ.
+Administrative accounts need appropriate authentication, such as policy-required MFA, and individual accountability. Do not use a shared helpdesk account if you need to know who started a support session.
 
-Nếu yêu cầu step-up hoặc ghi lý do trước mỗi lần impersonate, phải có luồng hoặc thành phần điều phối thực thi thật. Không giả định nút Impersonate mặc định đã yêu cầu một lần MFA mới, một ticket hay xác nhận của target.
+If step-up authentication or justification logging is required before each impersonation, a real orchestrating flow or component must enforce it. Do not assume the default Impersonate button automatically requires a fresh MFA challenge, a ticket, or target confirmation.
 
-Quyền tạm thời cũng cần cơ chế hết hạn/thu hồi. Một dòng ghi chú “chỉ dùng hôm nay” không tự làm admin role hết hiệu lực vào cuối ngày.
+Temporary permissions also require an expiration/revocation mechanism. A note reading "use only today" does not automatically expire an admin role at the end of the day.
 
-## 4. Giữ rõ actor gốc trong suốt phiên hỗ trợ
+## 4. Preserve the Original Actor Throughout the Support Session
 
 ```mermaid
 flowchart LR
-    A[Actor quản trị đã xác thực] --> G[Kiểm tra quyền và phạm vi hỗ trợ]
-    G --> I[Khởi tạo impersonation cho target]
-    I --> S[Phiên hỗ trợ có liên kết audit]
-    S --> P[Ứng dụng thực thi quyền]
-    P --> L[Audit actor gốc + target + hành động]
+    A[Authenticated admin actor] --> G[Check permissions and support scope]
+    G --> I[Initiate impersonation for target]
+    I --> S[Support session with audit linkage]
+    S --> P[Application enforces permissions]
+    P --> L[Audit original actor + target + action]
 ```
 
-Ứng dụng cần biết nguồn bằng chứng nào cho phép liên kết actor và target. Không tin một query parameter như `impersonation=true` hoặc header do browser tự gửi để thay thế thông tin được kiểm chứng.
+The application must know which evidence source links actor and target reliably. Do not trust a query parameter such as `impersonation=true` or browser-supplied headers in place of verified information.
 
-Cũng không giả định token của mọi phiên impersonation luôn có sẵn một claim actor chuẩn. Phải kiểm tra phiên bản, dữ liệu thực tế và hợp đồng tích hợp. Nếu ứng dụng cần phân biệt phiên hỗ trợ để chặn tác động nhạy cảm, phải có một cơ chế được hỗ trợ và đáng tin cho việc đó.
+Nor should you assume every impersonation session token always contains a standard actor claim. Verify the version, actual payloads, and integration contract. If the application must distinguish support sessions to block sensitive side effects, a supported and trustworthy mechanism must exist for doing so.
 
-### 4.1. Dấu hiệu giao diện có ích nhưng không thay kiểm soát máy chủ
+### 4.1. UI Indicators Help but Do Not Replace Server Controls
 
-Banner nên cho người hỗ trợ biết đang sử dụng danh tính target nào và tenant nào. Nó giúp giảm lỗi thao tác, nhất là khi nhiều tab hoặc ứng dụng dùng chung SSO.
+A banner should inform support staff which target identity and tenant they are currently using. It reduces operator mistakes, especially when multiple tabs or applications share SSO.
 
-Mọi giới hạn như “không đổi email”, “không duyệt chi” hoặc “chỉ xem dữ liệu” cần được áp dụng ở API hoặc điểm thực thi. Nếu không có khả năng phân biệt đáng tin ở backend, không được báo rằng phiên đã được giới hạn chỉ đọc chỉ vì UI đã ẩn nút.
+Any restriction such as "no email changes", "no payout approvals", or "read-only data access" must be enforced at the API or enforcement point. Without reliable backend distinction, never claim a session is read-only simply because the UI hid buttons.
 
-Nên dùng môi trường phiên trình duyệt tách biệt cho công việc hỗ trợ khi cần tránh nhầm cookie/session. Hành vi thay đổi phiên quản trị và phiên đích phụ thuộc topology realm và cách triển khai; cần kiểm chứng thay vì mặc định đóng tab sẽ quay lại trạng thái trước đó.
+Use an isolated browser session profile for support work when needed to avoid mixing cookies/sessions. How admin sessions and target sessions change depends on realm topology and deployment; verify behavior rather than assuming closing a tab reverts to the prior state.
 
-### 4.2. Kết thúc phiên có chủ đích
+### 4.2. End Sessions Intentionally
 
-Khi hoàn thành hỗ trợ, cần kết thúc đúng phiên và dọn trạng thái liên quan. Không mặc định gỡ role impersonation sẽ làm mọi token hoặc session đã tạo biến mất ngay ở tất cả ứng dụng.
+When support concludes, terminate the proper session and clean up related state. Do not assume removing the `impersonation` role immediately makes all created tokens or sessions vanish across all applications.
 
-Nếu cần thu hồi phiên khẩn cấp, xác định đúng phiên hỗ trợ để tránh vô tình ngắt toàn bộ công việc hợp lệ của người dùng thật. Đồng thời xem thời hạn token và cache của resource server.
+If emergency session revocation is needed, target the exact support session to avoid accidentally terminating all legitimate work of the real user. Also account for token lifetimes and resource server caches.
 
-## 5. Quản lý role gồm nhiều khả năng khác nhau
+## 5. Role Management Encompasses Multiple Distinct Capabilities
 
-“Được quản lý role” là yêu cầu chưa đủ cụ thể. Cần tách:
+"Allowed to manage roles" is insufficiently specific. Separate the following:
 
-| Khả năng | Tác động |
+| Capability | Impact |
 |---|---|
-| Tạo/sửa/xóa định nghĩa role | Thay mô hình quyền và các tham chiếu |
-| Gán hoặc gỡ role cho user | Thay quyền của danh tính cụ thể |
-| Gán role cho group | Thay quyền của các thành viên liên quan |
-| Thay composite role | Làm những người nhận composite thừa kế thêm hoặc mất quyền |
-| Thay group membership | Có thể cấp quyền gián tiếp qua role của group |
-| Thay role scope mapping của client | Thay phạm vi role có thể được phát hành/sử dụng qua client theo cấu hình |
+| Create/edit/delete role definitions | Alters the permission model and references |
+| Assign or remove roles on a user | Alters privileges of a specific identity |
+| Assign roles to a group | Alters privileges of associated members |
+| Modify composite roles | Causes composite recipients to inherit or lose privileges |
+| Modify group membership | Can grant privileges indirectly via group roles |
+| Modify client role scope mappings | Alters the scope of roles issuable/usable through a client per config |
 
-Một người được cấp khả năng gán role nghiệp vụ cơ bản không nên vì thế được sửa nội dung một composite quản trị hoặc gán role quản trị cho chính mình.
+Someone granted permission to assign basic business roles should not thereby be able to edit an administrative composite or assign administrative roles to themselves.
 
-Cần phân biệt role realm với client role. Role tên `manager` của hai client khác nhau không tự là cùng một quyền. Trong tài liệu và allowlist, ghi rõ namespace client/realm cùng định danh đối tượng.
+Distinguish realm roles from client roles. A role named `manager` in two different clients is not automatically the same permission. In documentation and allowlists, specify the client/realm namespace alongside object identifiers.
 
-## 6. Role mapping phải kiểm tra cả role và người nhận
+## 6. Role Mapping Must Constrain Both Role and Recipient
 
-Một yêu cầu gán role có hai đầu:
+A role assignment request has two ends:
 
 ```text
-Role nào được gán?
-Gán cho user hoặc group nào?
+Which role is being assigned?
+To which user or group is it assigned?
 ```
 
-Chỉ cho phép actor quản lý user A chưa có nghĩa actor được gán mọi role cho A. Ngược lại, cho phép actor gán role `course-viewer` chưa có nghĩa actor được sửa role mapping của mọi user trong realm.
+Allowing an actor to manage user A does not mean the actor may assign every role to A. Conversely, allowing an actor to assign role `course-viewer` does not mean the actor may edit role mappings for every user in the realm.
 
-Trong FGAP của phiên bản tham chiếu, các khả năng như `map-role`, `map-role-composite`, `map-role-client-scope` và quyền role mapping trên đối tượng nhận có mục đích khác nhau. Xem [Roles resource type và scopes](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_fine_grain_permissions).
+In FGAP of the referenced version, capabilities such as `map-role`, `map-role-composite`, `map-role-client-scope`, and role-mapping permissions on the recipient target serve different purposes. See [Roles resource type and scopes](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_fine_grain_permissions).
 
-Một yêu cầu cấp quyền tốt có thể là:
+A well-formed permission request might look like:
 
 ```text
 Actor: tenant-support-acme
-Tập người nhận: user thuộc phạm vi Acme được giao
-Tập role được gán: role học tập cơ bản đã xác định
-Loại thao tác: gán/gỡ mapping tương ứng
-Quyền sửa role definition/composite: không thuộc nhiệm vụ này
+Recipient set: users within assigned Acme scope
+Assignable roles: defined basic learning roles
+Operation type: assign/unassign corresponding mappings
+Edit role definitions/composites: out of scope for this task
 ```
 
-Các giới hạn phải được thực thi ở Admin API hoặc lớp điều phối đáng tin theo kiến trúc. Một dropdown chỉ hiện role cơ bản không chặn được caller tự gọi API với role ID khác.
+Constraints must be enforced at the Admin API or a trusted orchestration layer per architecture. A dropdown showing only basic roles does not stop a caller from calling the API directly with a different role ID.
 
-### 6.1. Không kiểm soát chỉ bằng tên role
+### 6.1. Do Not Control by Role Name Alone
 
-Tên có thể không phản ánh toàn bộ quyền. Một role được phép gán có thể là composite chứa quyền mạnh hoặc có thể được sửa sau thời điểm đưa vào allowlist.
+A name may not reflect full privileges. An assignable role could be a composite containing strong privileges or could be modified after being placed on an allowlist.
 
-Quy trình cần đánh giá nội dung role và đường thừa kế. Nếu dùng allowlist, cần biết role thuộc realm/client nào, ID nào và thay đổi định nghĩa được quản lý như thế nào.
+Processes must inspect role contents and inheritance paths. If using an allowlist, track which realm/client owns the role, its ID, and how definition changes are governed.
 
-Không coi mọi role có prefix `business-` là an toàn để gán nếu hệ thống vẫn cho phép thêm composite quản trị vào những role đó.
+Do not treat every role prefixed `business-` as safe to assign if the system allows adding administrative composites to those roles.
 
-### 6.2. Group membership cũng là đường cấp quyền
+### 6.2. Group Membership Is Also a Permission-Granting Path
 
-Nếu group `tenant-admins` có role mạnh, thêm chính mình vào group đó có thể tương đương tự cấp đặc quyền. Cần kiểm tra cả quyền quản lý thành viên group và role mà group mang.
+If group `tenant-admins` holds strong roles, adding oneself to that group can be equivalent to self-granting privileges. Check both group membership management permissions and the roles that the group carries.
 
-Tương tự, di chuyển group trong hierarchy hoặc sửa role mapping của group có thể làm nhiều user nhận quyền khác. Đừng chỉ audit endpoint gán role trực tiếp mà bỏ qua những thay đổi quan hệ này.
+Likewise, moving a group in the hierarchy or editing a group's role mappings can alter permissions for many users. Do not audit only direct role-assignment endpoints while ignoring these relational changes.
 
-## 7. Hai chức năng có thể kết hợp thành chuỗi leo thang
+## 7. Two Capabilities Can Combine into an Escalation Chain
 
-Xem ví dụ khái niệm:
+Consider a conceptual example:
 
 ```text
-Actor được sửa quyền của một user thử nghiệm
-    -> gán thêm quyền mạnh cho user đó
-    -> actor được impersonate user đó
-    -> thực hiện chức năng mạnh trong ứng dụng
+Actor is permitted to edit permissions of a test user
+    -> assigns stronger permissions to that user
+    -> actor impersonates that user
+    -> executes privileged functions in the application
 ```
 
-Hoặc:
+Or:
 
 ```text
-Actor được sửa composite đang gán cho nhóm hỗ trợ
-    -> thêm role mạnh vào composite
-    -> mọi thành viên nhóm nhận thêm khả năng
+Actor is permitted to edit a composite assigned to the support group
+    -> adds a strong role to the composite
+    -> all group members gain the capability
 ```
 
-Các kiểm soát cụ thể của Keycloak có thể từ chối những bước ngoài quyền hoặc các thao tác được bảo vệ trong phiên bản đang dùng. Bài học từ các chuỗi này là phải kiểm chứng **tổ hợp quyền hiệu lực**, không đánh giá từng nhãn quyền riêng lẻ rồi kết luận chúng an toàn.
+Specific Keycloak controls may reject out-of-bounds steps or protected operations in the running version. The lesson from these chains is to verify **effective permission combinations**, rather than evaluating each permission label in isolation and declaring it safe.
 
-Rà những đường gián tiếp như role mapping, group membership, mapper IdP và policy quản trị. Nếu actor có thể sửa chính policy đang giới hạn mình hoặc tự chọn nguồn cấp role mạnh, ranh giới ban đầu có thể không còn ý nghĩa.
+Review indirect paths such as role mappings, group memberships, IdP mappers, and administrative policies. If an actor can edit the very policy constraining them or pick their own source of strong roles, initial boundaries may become meaningless.
 
-Một thiết kế hữu ích thường tách khả năng duyệt thay đổi quyền, khả năng áp dụng mapping và khả năng dùng danh tính đích theo nhu cầu tổ chức. Cơ chế tách trách nhiệm cần được triển khai thật, không chỉ ghi trong tài liệu.
+A useful design often separates the ability to approve permission changes, the ability to apply mappings, and the ability to act under a target identity per organizational needs. Separation of duties must be genuinely enforced, not merely documented.
 
-## 8. API và công cụ quản trị phải giữ cùng kiểm soát
+## 8. APIs and Admin Tools Must Maintain the Same Controls
 
-Admin API có thao tác impersonation, biểu diễn khái quát:
+The Admin API provides an impersonation operation, generally represented as:
 
 ```http
 POST /admin/realms/{realm}/users/{user-id}/impersonation
 Authorization: Bearer <ADMIN_ACCESS_TOKEN>
 ```
 
-Đối chiếu response, cookie và quyền đúng phiên bản trong [Keycloak Admin REST API](https://www.keycloak.org/docs-api/26.8.0/rest-api/#_users). Đây không phải endpoint “trả mật khẩu của user” hay một API token exchange chung.
+Check version-accurate responses, cookies, and permissions in the [Keycloak Admin REST API](https://www.keycloak.org/docs-api/26.8.0/rest-api/#_users). This is not an endpoint that "returns the user's password" or a generic token exchange API.
 
-Không bảo vệ chỉ bằng cách bỏ nút Impersonate trên Admin Console. Quyền phải được kiểm tra ở đường API và mọi portal hỗ trợ gọi thay.
+Do not protect solely by hiding the Impersonate button in the Admin Console. Permissions must be enforced along the API path and any support portal acting on behalf of users.
 
-Nếu backend portal dùng service account quản trị, nó phải kiểm tra actor thật, target, tenant và role được yêu cầu trước khi dùng quyền của mình. Không nhận user ID hoặc role ID tùy ý rồi chuyển tiếp nguyên request với token quản trị mạnh.
+If a backend portal uses an administrative service account, it must verify the real actor, target, tenant, and requested role before exercising its own permissions. Do not accept arbitrary user IDs or role IDs and forward requests with a strong admin token.
 
-### 8.1. Xem quyền hiệu lực trước thay đổi
+### 8.1. Inspect Effective Roles Before Changes
 
-Một ví dụ đọc bằng Admin CLI sau khi đã có phiên được cấp quyền phù hợp:
+An example read via Admin CLI after obtaining an appropriately authorized session:
 
 ```powershell
 kcadm.bat get-roles -r learning-prod --uusername helpdesk-lan --cclientid realm-management --effective
 ```
 
-Lệnh minh họa cách xem role hiệu lực của client quản trị trong realm đích, không phải thao tác cấp quyền. Cần kết hợp với việc kiểm tra nguồn gán, group/composite và quyền FGAP; một danh sách role không mô tả mọi điều kiện policy.
+This command illustrates viewing effective administrative client roles in the target realm, not granting permissions. Combine it with checking assignment sources, groups/composites, and FGAP permissions; a role list does not describe every policy condition.
 
-Cú pháp được mô tả trong [Admin CLI — role operations](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_admin_cli).
+Syntax is documented in [Admin CLI — role operations](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_admin_cli).
 
-### 8.2. Đọc lại sau thay đổi
+### 8.2. Read Back After Changes
 
-Khi áp dụng role mapping, đọc lại đúng user/group và namespace role để xác nhận kết quả. Không coi HTTP thành công là bằng chứng rằng quyền hiệu lực đúng ý định: một mapping khác có thể vẫn cấp role đã muốn thu hồi.
+When applying role mappings, read back the exact user/group and role namespace to confirm the outcome. Do not treat HTTP success as proof that effective permissions match intent: another mapping may still grant the role you intended to revoke.
 
-Với thao tác hàng loạt, ghi rõ target realm, tập target, diff trước/sau và kết quả từng mục. Xử lý retry theo trạng thái hiện có thay vì gán/xóa lặp một cách mù quáng.
+For bulk operations, record target realm, target set, before/after diffs, and per-item outcomes. Handle retries against current state rather than blindly repeating additions or removals.
 
-## 9. Audit cần nối được actor, target và quyền thay đổi
+## 9. Audits Must Link Actor, Target, and Permission Changes
 
-Đối với impersonation, dữ liệu điều tra nên cho phép xác định:
+For impersonation, investigative data should allow identifying:
 
-- Actor gốc và realm/danh tính quản trị.
-- Target user, tenant và mục đích hỗ trợ theo quy trình.
-- Thời điểm bắt đầu, kết thúc và mã tương quan/phiên nếu có.
-- Những hành động nghiệp vụ thực tế và kết quả.
+- Original actor and administrative realm/identity.
+- Target user, tenant, and support purpose per workflow.
+- Start time, end time, and correlation/session ID if available.
+- Actual business actions and outcomes.
 
-Đối với quản lý role, cần biết actor, đối tượng nhận, namespace/ID role, mapping trực tiếp hay gián tiếp và thay đổi composite/group liên quan.
+For role management, capture actor, recipient, role namespace/ID, direct vs. indirect mapping, and related composite/group modifications.
 
-Không giả định một event Keycloak tự chứa toàn bộ ticket hỗ trợ và audit nghiệp vụ. Kiểm chứng loại event, nội dung và liên kết phiên thực tế; bổ sung audit của portal/ứng dụng nếu cần.
+Do not assume a single Keycloak event automatically contains the full support ticket and business audit. Verify actual event types, contents, and session linkages; supplement with portal/application audits where necessary.
 
-Không ghi token, session cookie, client secret hoặc dữ liệu nhạy cảm không cần thiết vào log. Nếu lưu representation của admin event, đánh giá dữ liệu nó chứa và quyền được đọc.
+Do not log tokens, session cookies, client secrets, or unnecessary sensitive data. If storing admin event representations, evaluate what data they contain and who may read them.
 
-### 9.1. Phát hiện hành vi ngoài thông lệ
+### 9.1. Detecting Anomalous Behavior
 
-Những tín hiệu có thể cần điều tra gồm impersonate tài khoản nhạy cảm, tần suất impersonation tăng, tự gán role, sửa composite đặc quyền hoặc thêm user vào group mạnh ngoài quy trình.
+Signals warranting investigation include impersonating sensitive accounts, spikes in impersonation frequency, self-assigning roles, editing privileged composites, or adding users to strong groups outside process.
 
-Một cảnh báo tốt cần bối cảnh: actor có được giao nhiệm vụ đó không, target có nằm trong phạm vi không và hành động sau impersonation là đọc hay thay đổi. Số lượng event đơn lẻ chưa giải thích được toàn bộ ý nghĩa.
+A good alert carries context: was the actor assigned that task, was the target in scope, and were post-impersonation actions reads or writes? Isolated event counts alone do not explain full intent or impact.
 
-## 10. Thu hồi và xử lý khi phát hiện lạm dụng
+## 10. Revoking and Responding When Abuse Is Detected
 
-Nếu quyền hỗ trợ bị dùng sai, cần tách các việc:
+If support privileges are misused, separate the actions:
 
-1. Chặn khả năng tiếp tục khởi tạo impersonation hoặc thay role.
-2. Xác định phiên/token đã tạo và phạm vi còn có thể sử dụng.
-3. Khôi phục những mapping/group/composite bị thay đổi theo trạng thái mong muốn.
-4. Kiểm tra nguồn đồng bộ hoặc mapper có thể cấp lại quyền.
-5. Đối chiếu hành động nghiệp vụ đã xảy ra dưới danh tính target.
+1. Block further ability to initiate impersonation or modify roles.
+2. Identify created sessions/tokens and where they remain usable.
+3. Restore altered mappings/groups/composites to desired state.
+4. Check sync sources or mappers that could re-grant privileges.
+5. Reconcile business actions that occurred under the target identity.
 
-Gỡ role trực tiếp của actor chưa chắc đủ nếu role vẫn được thừa kế. Gỡ một quyền mới gán cho target cũng chưa chứng minh mọi token hoặc cache của ứng dụng đã cập nhật ngay.
+Removing the actor's direct role may be insufficient if the role remains inherited. Removing a newly granted permission from the target also does not prove every application token or cache updated immediately.
 
-Không xóa actor hoặc target quá sớm nếu điều đó làm mất liên kết điều tra mà quy trình cần giữ. Lựa chọn hành động cụ thể phải theo phạm vi và kế hoạch ứng phó của hệ thống, với quyền truy cập bằng chứng phù hợp.
+Do not delete the actor or target prematurely if doing so destroys investigative linkages required by procedure. Specific response steps must follow system scope and incident response plans, with proper evidence access controls.
 
-## 11. Ma trận kiểm chứng cho một thiết kế được giới hạn
+## 11. Verification Matrix for a Constrained Design
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to confirm |
 |---|---|
-| Helpdesk impersonate user trong phạm vi | Được phép theo quy trình và có liên kết audit |
-| Helpdesk impersonate user ngoài phạm vi | Bị từ chối qua cả UI và API |
-| Target có role quản trị hoặc thuộc nhóm bị loại | Giới hạn target vẫn có hiệu lực |
-| User ở nhóm con hoặc nhiều group | Quy tắc hierarchy và quyền hiệu lực đúng dự kiến |
-| Actor thử gán role mạnh ngoài allowlist | Bị từ chối, kể cả gọi API trực tiếp |
-| Actor gán role cơ bản cho user ngoài phạm vi | Bị từ chối |
-| Actor thêm mình vào group đặc quyền | Không tạo đường nhận quyền ngoài nhiệm vụ |
-| Actor sửa composite có quyền thừa kế | Không mở rộng đặc quyền ngoài phạm vi được giao |
-| Có role rộng đồng thời với FGAP hẹp | Phát hiện và loại đường bypass ngoài ý định |
-| Kết thúc phiên hỗ trợ hoặc thu hồi quyền | Không còn khả năng tiếp tục ngoài thời hạn đã thiết kế |
-| Ứng dụng tuyên bố hỗ trợ chỉ đọc | API thật sự chặn thao tác ghi bằng bằng chứng đáng tin |
+| Helpdesk impersonates in-scope user | Permitted per workflow with audit linkage |
+| Helpdesk impersonates out-of-scope user | Denied across both UI and API |
+| Target holds admin roles or belongs to excluded group | Target restrictions remain effective |
+| User in subgroups or multiple groups | Hierarchy rules and effective permissions match design |
+| Actor tries assigning strong role outside allowlist | Denied, including direct API calls |
+| Actor assigns basic role to out-of-scope user | Denied |
+| Actor adds self to privileged group | Opens no out-of-task permission path |
+| Actor modifies composite with inherited permissions | Does not expand privileges beyond assigned scope |
+| Broad role coexists with narrow FGAP | Unintended bypass path detected and eliminated |
+| Support session ends or permissions are revoked | No capability to continue beyond designed lifetime |
+| Application claims read-only support | API genuinely blocks writes using trustworthy evidence |
 
-Nên thử bằng chính danh tính được giới hạn, đúng client và luồng cấp token. Token của tài khoản toàn quyền không thể dùng để chứng minh policy delegated hoạt động đúng.
+Test using the constrained identity itself, with the right client and token issuance flow. A fully privileged account's token cannot prove delegated policies work properly.
 
-## 12. Nguyên tắc thiết kế cần giữ
+## 12. Design Principles to Preserve
 
-Impersonation cần giới hạn nguồn khởi tạo, target và tác động, đồng thời giữ khả năng phân biệt actor thật với danh tính đích. Quản lý role cần giới hạn cả role được gán, người nhận và những đường thừa kế tạo quyền gián tiếp.
+Impersonation must constrain initiator, target, and impact while preserving the distinction between the true actor and target identity. Role management must constrain assignable roles, recipients, and inheritance paths that create indirect privileges.
 
-Một hệ thống bảo vệ tốt không chỉ ghi rằng “helpdesk có quyền hạn chế”. Nó chứng minh được giới hạn đó qua API, composite, group, session và audit nghiệp vụ, kể cả khi nhiều quyền được kết hợp hoặc khi quyền vừa bị thu hồi.
+A well-protected system does not merely state that "helpdesk has restricted permissions." It proves those boundaries across APIs, composites, groups, sessions, and business audits—even when multiple privileges combine or right after permissions are revoked.

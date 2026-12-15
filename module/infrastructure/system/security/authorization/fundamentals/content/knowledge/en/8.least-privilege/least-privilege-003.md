@@ -1,16 +1,16 @@
-# Vertical least privilege — Giới hạn đặc quyền theo cấp quyền
+# Vertical least privilege — Limiting privileges by authorization tier
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, mô hình quyết định phân quyền gồm **subject (chủ thể), action (hành động), resource (tài nguyên) và context (ngữ cảnh)**. Nguyên tắc **least privilege** yêu cầu mỗi chủ thể chỉ được cấp những quyền cần thiết để hoàn thành công việc, trong phạm vi và khoảng thời gian cần thiết. **Vertical least privilege** tập trung vào việc giới hạn **mức đặc quyền** giữa các cấp vai trò và thao tác, đặc biệt là những quyền quản trị có khả năng ảnh hưởng tới người dùng hoặc tài nguyên khác.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, the authorization decision model consists of **subject, action, resource, and context**. The principle of **least privilege** requires that each subject be granted only the permissions necessary to complete their job, within the required scope and duration. **Vertical least privilege** focuses on limiting **privilege levels** across role tiers and operations, especially administrative capabilities that can affect other users or resources.
 
-Ví dụ, nhân viên có quyền xem báo cáo không vì thế được phép sửa báo cáo; người được sửa nội dung không mặc nhiên được chia sẻ, cấp quyền cho đồng nghiệp hay quản lý tenant; quản trị viên tenant A không đương nhiên có quyền quản trị tenant B hoặc toàn bộ nền tảng.
+For example, an employee allowed to view reports is not thereby allowed to edit reports; someone allowed to edit content is not automatically allowed to share it, grant permissions to colleagues, or administer the tenant; an administrator of tenant A does not automatically hold administrative rights over tenant B or the entire platform.
 
-Một hệ thống tuân thủ vertical least privilege không chỉ “ẩn nút quản trị” mà phải **từ chối yêu cầu vượt cấp ở server**, bất kể người gọi truy cập qua giao diện, API trực tiếp hay một dịch vụ trung gian.
+A system adhering to vertical least privilege does not merely "hide admin buttons"—it must **reject privilege-escalation requests on the server**, regardless of whether the caller connects through the UI, a direct API call, or an intermediary service.
 
-## 1. Vertical least privilege là gì?
+## 1. What is vertical least privilege?
 
-**Vertical least privilege** có thể hiểu là **nguyên tắc quyền tối thiểu theo chiều cấp độ đặc quyền**: mỗi loại principal chỉ có đúng những action cần thiết ở mức quyền được phê duyệt, không tự động kế thừa các khả năng nhạy cảm hơn chỉ vì đã được xác thực hoặc sở hữu một quyền thông thường.
+**Vertical least privilege** can be understood as **the principle of least privilege along the privilege-tier dimension**: each type of principal holds only the exact actions needed at its approved authority level, without automatically inheriting more sensitive capabilities merely by authenticating or holding a standard permission.
 
-Ví dụ các nhóm hành động có mức tác động tăng dần:
+Example groups of actions with increasing impact:
 
 ```text
 document:read
@@ -20,77 +20,77 @@ document:read
                    └─ tenant:configure-security
 ```
 
-Sơ đồ trên chỉ biểu diễn **mức tác động giả định**; đây **không phải** quan hệ kế thừa quyền mặc định. Một người có quyền `document:share` vẫn có thể **không** được `document:update` nếu chính sách doanh nghiệp tách hai nhiệm vụ. Vai trò cũng không phải lúc nào tạo thành một thứ tự tuyến tính “role cao hơn có mọi quyền của role thấp hơn”.
+This diagram illustrates **assumed impact levels**; it is **not** a default permission inheritance hierarchy. Someone with `document:share` might still **not** have `document:update` if business policy separates those duties. Roles also do not always form a strict linear order where "a higher role has every permission of a lower role."
 
-Nguyên tắc thiết kế là:
+The design rule is:
 
-> **Không có quyền vì “đã đăng nhập”, “có role nào đó”, “đã truy cập được trang” hay “đã được phép làm một hành động gần giống”. Chỉ cho phép khi subject có quyền chính xác với action và resource đang yêu cầu, theo chính sách và context hợp lệ.**
+> **No access is granted simply for "being logged in," "having some role," "reaching a page," or "being allowed a similar action." Permit only when the subject holds exact permission for the requested action and resource under valid policy and context.**
 
-### Phân biệt theo chiều dọc, chiều ngang và phạm vi tenant
+### Distinguishing vertical, horizontal, and tenant scope
 
-| Khía cạnh | Câu hỏi kiểm tra | Ví dụ vi phạm |
+| Dimension | Verification question | Violation example |
 | --- | --- | --- |
-| **Vertical authorization / privilege** | Chủ thể có được làm **loại hành động có đặc quyền cao hơn** không? | `viewer` gửi API `member:grant-role` để tự nâng thành admin |
-| **Horizontal authorization** | Chủ thể có được thao tác **đối tượng ngang cấp của người khác** không? | Editor của tài liệu A sửa tài liệu riêng của editor B |
-| **Tenant/scoped authorization** | Quyền đang xét có đúng **tenant, tổ chức, dự án** không? | Admin của tenant A quản lý thành viên tenant B |
+| **Vertical authorization / privilege** | Is the subject permitted to perform a **higher-privilege action type**? | A `viewer` calls `member:grant-role` to promote themselves to admin |
+| **Horizontal authorization** | Is the subject permitted to act on a **peer's object at a similar privilege tier**? | Editor of document A edits editor B's private document |
+| **Tenant/scoped authorization** | Is the permission valid for this **tenant, organization, or project**? | Admin of tenant A manages members of tenant B |
 
-Ba chiều có thể giao nhau. Một admin được phép cấp role **tại tenant A** nhưng dùng API đó để nâng role ở tenant B là lỗi **phạm vi** và có thể gây **leo thang đặc quyền**. Một `viewer` sửa tài liệu trong chính tenant mình là lỗi **theo chiều dọc** dù không truy cập chéo tenant.
+The three dimensions can intersect. An admin permitted to assign roles **in tenant A** who uses that API to elevate a role in tenant B is committing a **scope** error that can cause **privilege escalation**. A `viewer` editing a document within their own tenant is a **vertical** error even without crossing tenants.
 
-## 2. Vì sao giới hạn đặc quyền dọc đặc biệt quan trọng?
+## 2. Why limiting vertical privilege is critical
 
-Các action được cấp đặc quyền cao thường có tác động lan rộng:
+High-privilege actions typically have broad blast radius:
 
-- **Thay đổi nội dung hoặc cấu hình:** `document:update`, `tenant:configure`.
-- **Thay đổi quyền của người khác:** `share:create`, `member:grant-role`, `group:add-member`.
-- **Truy xuất dữ liệu diện rộng:** `report:export-all` hoặc truy vấn không giới hạn, dù user chỉ cần một báo cáo.
-- **Quản trị an ninh:** reset MFA, quản lý key/credential, sửa policy hoặc bật/tắt kiểm toán.
-- **Thao tác có hệ quả khó hoàn tác:** xóa hàng loạt, chuyển owner, duyệt khoản chi, đổi tenant sở hữu resource.
+- **Modifying content or configuration:** `document:update`, `tenant:configure`.
+- **Changing others' permissions:** `share:create`, `member:grant-role`, `group:add-member`.
+- **Broad data extraction:** `report:export-all` or unbounded queries, even when a user needs only one report.
+- **Security administration:** resetting MFA, managing keys/credentials, editing policies, or toggling auditing.
+- **Hard-to-reverse operations:** bulk deletion, transferring ownership, approving disbursements, or changing a resource's owning tenant.
 
-Nếu một endpoint chỉ kiểm tra “đã đăng nhập” rồi cho phép hành động thuộc nhóm trên, mọi tài khoản hợp lệ đều có thể trở thành điểm xuất phát cho **vertical privilege escalation**. Khi tài khoản hoặc token bị lộ, quyền quá rộng cũng làm tăng đáng kể phạm vi thiệt hại.
+If an endpoint only checks "is logged in" before allowing actions in the list above, every valid account becomes a starting point for **vertical privilege escalation**. When an account or token is compromised, overly broad privileges also dramatically expand the damage.
 
-Vertical least privilege vì thế không phải quy tắc giao diện; nó là yêu cầu **mô hình quyền, cách cấp role, chính sách runtime, vòng đời ủy quyền và kiểm toán**.
+Vertical least privilege is therefore not a UI rule; it is a requirement spanning **permission modeling, role assignment, runtime policy, authorization lifecycle, and auditing**.
 
-## 3. Thiết kế ma trận quyền theo action, không theo cảm tính về tên role
+## 3. Designing action-based permission matrices, not role-name intuition
 
-Giả sử một ứng dụng SaaS quản lý tài liệu sử dụng các role trong **mỗi tenant**:
+Suppose a document-management SaaS uses roles within **each tenant**:
 
 | Action / role | `viewer` | `editor` | `tenant_admin` |
 | --- | :---: | :---: | :---: |
-| `document:read` đối tượng được phép | Có | Có | Có, theo quy tắc resource |
-| `document:update` đối tượng được phép | Không | Có | Có, theo quy tắc resource |
-| `document:share` | Không | Chỉ khi được ủy quyền riêng | Theo chính sách chia sẻ |
-| `member:invite` | Không | Không | Có |
-| `member:grant-basic-role` | Không | Không | Có |
-| `member:grant-tenant-admin` | Không | Không | Không qua API thông thường |
-| `tenant:configure-security` | Không | Không | Theo chính sách bổ sung |
-| `platform:admin` | Không | Không | Không |
+| `document:read` on permitted objects | Yes | Yes | Yes, per resource rules |
+| `document:update` on permitted objects | No | Yes | Yes, per resource rules |
+| `document:share` | No | Only when explicitly delegated | Per sharing policy |
+| `member:invite` | No | No | Yes |
+| `member:grant-basic-role` | No | No | Yes |
+| `member:grant-tenant-admin` | No | No | Not via standard API |
+| `tenant:configure-security` | No | No | Per additional policy |
+| `platform:admin` | No | No | No |
 
-Đây là **ma trận nghiệp vụ minh họa**. Một sản phẩm khác có thể thiết kế `editor` không được share hoặc `tenant_admin` không được đọc tài liệu riêng của thành viên. Không dùng bảng này làm quyền mặc định nếu chưa được chủ sở hữu chính sách phê duyệt.
+This is an **illustrative business matrix**. Another product might forbid `editor` from sharing or forbid `tenant_admin` from reading members' private documents. Never adopt this table as default permissions without policy-owner approval.
 
-Điểm quan trọng:
+Key points:
 
-1. **Mỗi action được định danh rõ**; quyền `update` không tự kéo theo `share`, `delete` hoặc `grant-role`.
-2. **Role phải gắn với phạm vi**; `tenant_admin` ở A không đồng nghĩa `tenant_admin` ở B.
-3. **Role chỉ là một đầu vào**; còn cần kiểm tra resource, ownership, quan hệ, phân loại và context.
-4. **Quyền nhạy cảm cần quy trình riêng**; ví dụ cấp `tenant_admin` phải có phê duyệt độc lập, không tái sử dụng API cấp role cơ bản.
+1. **Every action is explicitly identified**; `update` does not imply `share`, `delete`, or `grant-role`.
+2. **Roles must be scoped**; `tenant_admin` in A does not mean `tenant_admin` in B.
+3. **Role is only one input**; you must still check resource, ownership, relationships, classification, and context.
+4. **Sensitive rights need separate workflows**; for example, granting `tenant_admin` must require independent approval rather than reusing the basic role-assignment API.
 
-### Không nên dùng thứ bậc số cho mọi quyết định
+### Avoid numeric rank hierarchies for all decisions
 
-Thiết kế dưới đây có thể gây hiểu nhầm:
+The following design can be misleading:
 
 ```ts
-// Không nên giả định: mọi action đều phụ thuộc rank tuyến tính.
+// Do not assume every action depends on a linear rank.
 const rank = { viewer: 1, editor: 2, tenant_admin: 3 };
 if (rank[actor.role] >= rank[requiredRole]) {
   allowEverything();
 }
 ```
 
-Xếp hạng số có thể hữu ích cho một quy tắc phân cấp **được xác định tường minh**, nhưng dễ cấp thêm quyền nếu áp vào mọi action. Ví dụ quyền đọc tài liệu mật có thể phụ thuộc `classification` và quan hệ owner, không phụ thuộc duy nhất role tenant. Hãy ưu tiên **permission/action cụ thể** và ràng buộc policy.
+Numeric ranking can help for an **explicitly defined** hierarchy rule, yet easily over-grants if applied to every action. For example, reading a confidential document may depend on `classification` and owner relationships, not solely on tenant role. Prefer **explicit permissions/actions** and policy constraints.
 
-## 4. Áp dụng mô hình subject–action–resource–context
+## 4. Applying the subject–action–resource–context model
 
-Một yêu cầu nâng quyền như `PUT /tenants/org_a/members/usr_51/role` phải được diễn giải thành quyết định:
+An elevation request such as `PUT /tenants/org_a/members/usr_51/role` must be represented as a decision over:
 
 ```json
 {
@@ -112,62 +112,62 @@ Một yêu cầu nâng quyền như `PUT /tenants/org_a/members/usr_51/role` ph�
 }
 ```
 
-Các trường này là **mô hình kết quả đã được server dựng và kiểm tra**, không phải cấu trúc JSON mà client được quyền khai là sự thật. Client chỉ có thể yêu cầu đổi role; server phải truy xuất actor, tenant, target membership, chính sách và thông tin xác thực nâng mức từ các nguồn đáng tin.
+These fields represent a **server-constructed and server-verified model**, not a JSON structure that the client may assert as fact. The client can only request a role change; the server must fetch actor, tenant, target membership, policy, and step-up authentication proof from trusted sources.
 
-Để cho phép cấp role, cần đánh giá đồng thời:
+To permit a role grant, evaluate all of the following together:
 
-- Actor là ai? Tài khoản có còn hoạt động và phiên có hợp lệ không?
-- Actor có quyền `member:grant-role` **trong tenant của target** không?
-- Role yêu cầu có nằm trong **tập role actor được phép cấp** không?
-- Có đang tự cấp quyền cho mình hoặc người không thuộc tenant không?
-- Chính sách có yêu cầu MFA/step-up mới, phê duyệt hoặc tách nhiệm vụ không?
-- Target và role assignment có còn ở trạng thái cho phép cập nhật ngay trước lúc ghi không?
+- Who is the actor? Is the account active and the session valid?
+- Does the actor hold `member:grant-role` **within the target's tenant**?
+- Is the requested role in the **set of roles the actor is allowed to grant**?
+- Is the actor attempting self-granting or targeting someone outside the tenant?
+- Does policy require recent MFA/step-up, approval, or separation of duties?
+- Are the target and role assignment still in a valid state to update right before writing?
 
-Một token có chữ ký hợp lệ chỉ giúp xác thực chủ thể theo giao thức; nó **không chứng minh** các điều kiện phân quyền trên đã đáp ứng.
+A validly signed token only authenticates the subject at the protocol level; it **does not prove** that the authorization conditions above are met.
 
-## 5. Cấu trúc thực thi: PEP không được tin giao diện
+## 5. Enforcement structure: the PEP must never trust the UI
 
 ```mermaid
 flowchart TD
-    A[Client gọi action có đặc quyền] --> B[PEP tại server xác thực]
-    B -->|Không hợp lệ| U[401: chưa xác thực]
-    B --> C[Đọc actor và role assignment hiệu lực]
-    C --> D[Tải resource hoặc target từ server]
-    D --> E[Đọc policy, tenant và context đáng tin]
-    E --> F{PDP có cho action này?}
-    F -->|Deny / lỗi / thiếu dữ liệu| G[Từ chối an toàn]
-    F -->|Permit| H[Kiểm tra điều kiện bắt buộc]
-    H -->|Không đáp ứng| G
-    H -->|Đáp ứng| I[Thực thi có kiểm tra nhất quán]
-    I --> J[Ghi audit]
-    G --> K[Ghi sự kiện từ chối phù hợp]
+    A[Client calls privileged action] --> B[Server PEP authenticates]
+    B -->|Invalid| U[401: unauthenticated]
+    B --> C[Load actor and active role assignments]
+    C --> D[Load resource or target from server]
+    D --> E[Load trusted policy, tenant, and context]
+    E --> F{Does PDP permit this action?}
+    F -->|Deny / error / missing data| G[Fail-closed deny]
+    F -->|Permit| H[Verify mandatory conditions]
+    H -->|Not met| G
+    H -->|Met| I[Execute with consistency checks]
+    I --> J[Write audit log]
+    G --> K[Log appropriate deny event]
 ```
 
-Trong kiến trúc này:
+In this architecture:
 
-| Thành phần | Trách nhiệm đối với vertical least privilege |
+| Component | Responsibility for vertical least privilege |
 | --- | --- |
-| **PEP — Policy Enforcement Point** | Chặn các API quản trị nếu không có quyết định `Permit` hợp lệ |
-| **PDP — Policy Decision Point** | Kiểm tra action, role, scope, resource, context và chính sách |
-| **PIP — Policy Information Point** | Cung cấp membership, role assignment, quan hệ owner, phân loại tài nguyên từ nguồn tin cậy |
-| **PAP — Policy Administration Point** | Quản lý permission matrix, quy trình sửa policy và kiểm soát ai được thay quyền |
+| **PEP — Policy Enforcement Point** | Blocks administrative APIs unless a valid `Permit` decision is obtained |
+| **PDP — Policy Decision Point** | Evaluates action, role, scope, resource, context, and policy |
+| **PIP — Policy Information Point** | Supplies membership, role assignments, ownership, and resource classification from trusted sources |
+| **PAP — Policy Administration Point** | Manages the permission matrix, policy change workflow, and who can modify permissions |
 
-Đặt kiểm tra ở **server**, không chỉ trong client. Các lớp như middleware có thể chặn nhóm endpoint theo permission, nhưng kiểm tra ở tầng nghiệp vụ vẫn cần thiết khi action phụ thuộc vào **ID đối tượng, tenant và trạng thái hiện tại**. Nếu endpoint có thể gọi trực tiếp qua HTTP, nó phải bảo vệ ngay cả khi giao diện không hiển thị nút đó.
+Place checks on the **server**, not just in the client. Layers like middleware can gate endpoint groups by permission, yet business-layer checks remain necessary when an action depends on **object ID, tenant, and current state**. If an endpoint can be invoked directly via HTTP, it must be protected even when the UI does not render the button.
 
-## 6. Ví dụ TypeScript: ngăn cấp role vượt thẩm quyền
+## 6. TypeScript example: preventing out-of-authority role grants
 
-Xét API đổi role của **thành viên đã tồn tại trong tenant**. Chính sách ví dụ:
+Consider an API for changing the role of an **existing tenant member**. Example policy:
 
-1. Chỉ user `active` có role `tenant_admin` đang hiệu lực trong **chính tenant cần thay** mới được dùng API này.
-2. Không cấp role cho tài khoản `disabled` hoặc cho user không phải thành viên hiệu lực của tenant.
-3. Không dùng API này để **tự thay role**.
-4. API thông thường chỉ được chọn role `viewer` hoặc `editor`. Role `tenant_admin` cần quy trình cấp quyền riêng với điều kiện kiểm soát bổ sung.
-5. Mọi thay đổi đều yêu cầu bằng chứng MFA nâng mức do server xác minh, còn hiệu lực trong **5 phút** tính theo đồng hồ server.
-6. Nếu thiếu điều kiện bắt buộc thì từ chối theo mặc định.
+1. Only an `active` user holding an active `tenant_admin` role in the **exact target tenant** may call this API.
+2. Do not grant roles to `disabled` accounts or users who are not active members of the tenant.
+3. This API must not be used for **self role changes**.
+4. The standard API may only assign `viewer` or `editor`. The `tenant_admin` role requires a separate grant workflow with additional controls.
+5. Every change requires server-verified step-up MFA evidence valid within **5 minutes** on the server clock.
+6. Deny by default if any mandatory condition is missing.
 
-Đây là **chính sách giả định để học**, không phải quy định chung cho tất cả ứng dụng. Đặc biệt, việc ngăn tự đổi role chỉ là **một** kiểm soát; nếu actor có thể tạo tài khoản phụ và tự cấp quyền cho nó, hệ thống vẫn cần quy trình phê duyệt, kiểm toán và các giới hạn khác.
+This is a **hypothetical policy for learning**, not a universal rule for all applications. In particular, blocking self role changes is only **one** control; if an actor can create a secondary account and grant permissions to it, the system still needs approval workflows, auditing, and other guardrails.
 
-### Mô hình dữ liệu và hàm policy
+### Data model and policy function
 
 ```ts
 type TenantRole = "viewer" | "editor" | "tenant_admin";
@@ -182,8 +182,8 @@ type Membership = {
 type UserPrincipal = {
   id: string;
   accountStatus: "active" | "disabled";
-  memberships: readonly Membership[]; // từ kho quyền phía server
-  mfaVerifiedAtMs: number | null; // server xác minh nguồn bằng chứng
+  memberships: readonly Membership[]; // from server-side permission store
+  mfaVerifiedAtMs: number | null; // server-verified evidence source
 };
 
 type Tenant = {
@@ -244,7 +244,7 @@ function canGrantTenantRole(
     return { allow: false, reason: "SELF_ROLE_CHANGE" };
   }
 
-  // Role nhạy cảm không thuộc API cấp role cơ bản này.
+  // Sensitive roles do not belong to this basic role-granting API.
   if (requestedRole === "tenant_admin") {
     return {
       allow: false,
@@ -269,18 +269,18 @@ function canGrantTenantRole(
 }
 ```
 
-Kiểu `BasicGrantRole` mô tả tập role mà API có thể ghi khi đã được phê duyệt. API cần **kiểm tra schema đầu vào** và giới hạn role được yêu cầu trước khi gọi policy; kiểu của TypeScript không bảo vệ dữ liệu JSON nhận lúc runtime. Nhánh `tenant_admin` được từ chối tường minh để minh họa **trần đặc quyền**. Hệ thống nên có một policy và workflow khác cho việc cấp admin, thay vì thêm `tenant_admin` vào danh sách role hợp lệ của endpoint này.
+`BasicGrantRole` describes the set of roles this API may write once approved. The API must **validate the input schema** and restrict requested roles before invoking the policy; TypeScript types do not protect JSON received at runtime. The `tenant_admin` branch is explicitly denied to illustrate a **privilege ceiling**. The system should have a separate policy and workflow for granting admin, rather than adding `tenant_admin` to this endpoint's allowed role list.
 
-### Gắn policy vào server endpoint
+### Wiring the policy into a server endpoint
 
 ```ts
-// Giả mã tích hợp; các hàm nạp dữ liệu/transaction do ứng dụng triển khai.
+// Integration pseudocode; data loaders/transactions are app-implemented.
 const sessionPrincipal = await authenticateRequest(request);
 if (!sessionPrincipal) {
   return reply.status(401).send({ error: "UNAUTHENTICATED" });
 }
 
-const input = parseRequestedRole(request.body); // chỉ nhận role đã định nghĩa
+const input = parseRequestedRole(request.body); // accepts only defined roles
 if (!input.ok) {
   return reply.status(400).send({ error: "INVALID_INPUT" });
 }
@@ -311,8 +311,8 @@ return db.transaction(async (tx) => {
     return reply.status(403).send({ error: "ACCESS_DENIED" });
   }
 
-  // Bước ghi phải dựa trên assignment/version còn hiệu lực,
-  // không tự tin vào snapshot có thể đã thay đổi.
+  // The write step must rely on currently valid assignment/version,
+  // not blindly trust a snapshot that may have changed.
   await tx.changeBasicMemberRoleWithGuards({
     actorId: actor.id,
     targetId: target.id,
@@ -329,66 +329,66 @@ return db.transaction(async (tx) => {
 });
 ```
 
-Các hàm `authenticateRequest`, `parseRequestedRole`, `loadCurrentPrincipal`, `changeBasicMemberRoleWithGuards` và ghi audit là **điểm tích hợp minh họa**, không phải API có sẵn. Khi triển khai thật, cần bảo đảm kết quả transaction và HTTP response tuân theo framework, kiểm soát race condition, rollback và audit theo yêu cầu. Một thao tác thay quyền thường cần cập nhật **authz version/invalidation** để decision cache khác không tiếp tục dùng quyền cũ.
+Functions like `authenticateRequest`, `parseRequestedRole`, `loadCurrentPrincipal`, `changeBasicMemberRoleWithGuards`, and audit logging are **illustrative integration points**, not ready-made APIs. In real implementations, ensure transaction outcomes and HTTP responses match framework semantics, handle race conditions, rollbacks, and auditing properly. A permission change typically also requires updating **authz version/invalidation** so other decision caches do not keep using stale privileges.
 
-### Trần đặc quyền khác giới hạn phạm vi
+### Privilege ceiling vs. scope boundaries
 
-- **Trần đặc quyền:** API này chỉ có thể cấp `viewer` hoặc `editor`, không có nhánh cấp `tenant_admin`.
-- **Giới hạn phạm vi:** ngay cả với `editor`, actor chỉ được đổi role của thành viên **đúng tenant** mà actor có quyền quản trị.
-- **Giới hạn đối tượng:** target phải là thành viên hiệu lực, không phải chính actor theo chính sách ví dụ.
-- **Giới hạn ngữ cảnh:** cần step-up MFA mới và các quy tắc đồng thời tại bước ghi.
+- **Privilege ceiling:** this API can only grant `viewer` or `editor`, with no branch allowing `tenant_admin`.
+- **Scope boundary:** even for `editor`, the actor can only change roles of members **in the exact tenant** where the actor holds administrative authority.
+- **Object boundary:** the target must be an active member, and not the actor themselves per the example policy.
+- **Context boundary:** requires fresh step-up MFA and concurrency rules at write time.
 
-Một quyết định `Permit` cần đáp ứng **tất cả** các giới hạn trên, không phải bất kỳ giới hạn nào riêng lẻ.
+A `Permit` decision requires satisfying **all** of these bounds, not any single one in isolation.
 
-## 7. Những kỹ thuật chống leo thang đặc quyền dọc
+## 7. Techniques to prevent vertical privilege escalation
 
-### 7.1. Phân quyền theo chức năng và tách riêng action nhạy cảm
+### 7.1. Function-level authorization and isolating sensitive actions
 
-Thay một kiểm tra chung `isAdmin` bằng permission cụ thể: `member:invite`, `member:change-role`, `member:grant-admin`, `tenant:delete`, `policy:edit`. Mỗi action có thể có điều kiện phê duyệt, phạm vi và người thực hiện khác nhau. Tránh thiết kế API `POST /admin/action` nhận một tên thao tác tùy ý rồi cho chạy với quyền rộng.
+Replace a generic `isAdmin` check with specific permissions: `member:invite`, `member:change-role`, `member:grant-admin`, `tenant:delete`, `policy:edit`. Each action can have distinct approval conditions, scopes, and eligible actors. Avoid designing an API like `POST /admin/action` that takes an arbitrary operation name and executes it with broad privileges.
 
-### 7.2. Không dựa vào UI hay route name
+### 7.2. Never rely on UI or route names
 
-Ẩn nút “Cấp quyền quản trị” trên UI không bảo vệ endpoint `/api/admin/grant-role`. Một request HTTP thủ công có thể bỏ qua giao diện. Cần thực thi quyền trên **tất cả** đường gọi: HTTP API, GraphQL mutation, RPC, job, CLI quản trị và luồng nội bộ.
+Hiding the "Grant admin access" button in the UI does not protect `/api/admin/grant-role`. A manual HTTP request bypasses the UI. Enforce permissions across **all** invocation paths: HTTP APIs, GraphQL mutations, RPCs, jobs, admin CLIs, and internal flows.
 
-### 7.3. Xác định chính xác quyền được cấp và được ủy quyền
+### 7.3. Precisely determine granted vs. delegated authority
 
-Một `editor` được chia sẻ tài liệu có thể sửa nội dung, nhưng không được cấp role editor cho người khác trừ khi policy có quyền `share` riêng. Với ủy quyền thay người dùng, quyền hiệu lực nên bị ràng buộc bởi **quyền của actor/service**, **phạm vi được ủy quyền** và **quyền của subject được đại diện** theo mô hình chính sách đã xác định.
+An `editor` shared on a document can edit its content, yet cannot grant the editor role to someone else unless policy explicitly includes a separate `share` permission. For acting on a user's behalf, effective privilege should be bounded by the **actor/service permissions**, the **delegated scope**, and the **represented subject's permissions** according to the defined policy model.
 
-### 7.4. Separation of duties — tách nhiệm vụ
+### 7.4. Separation of duties
 
-Không nên để một người vừa tạo đề nghị chi vừa duyệt chính đề nghị đó nếu nghiệp vụ yêu cầu kiểm soát độc lập. Tương tự, người yêu cầu cấp quyền admin có thể cần người khác phê duyệt. Tách nhiệm vụ áp dụng ở **từng đối tượng và từng giao dịch**, chứ không chỉ ở tên role.
+Do not allow one person to both create an expense request and approve that same request when business rules require independent oversight. Similarly, someone requesting admin access may require another person's approval. Separation of duties applies at the **per-object and per-transaction** level, not just by role name.
 
-### 7.5. Step-up, JIT và thời hạn quyền
+### 7.5. Step-up, JIT, and time-bound privileges
 
-- **Step-up authentication:** yêu cầu xác thực tăng cường hoặc MFA mới trước hành động nhạy cảm.
-- **Just-in-time (JIT) privilege:** cấp quyền quản trị khi thực sự cần, có thời hạn và thu hồi tự động theo thiết kế.
-- **Time-bound permission:** bản ghi role/grant có `validUntil`, được kiểm tra bằng thời điểm server và không dùng lại khi đã hết hiệu lực.
-- **Break-glass:** tài khoản/quyền khẩn cấp có phạm vi, lý do, thời hạn, ghi audit và hậu kiểm chặt chẽ; không phải cách bỏ qua mọi chính sách thường xuyên.
+- **Step-up authentication:** require stronger or fresh MFA before sensitive actions.
+- **Just-in-time (JIT) privilege:** grant administrative access only when genuinely needed, time-bounded and automatically revoked by design.
+- **Time-bound permission:** role/grant records carry `validUntil`, checked against server time and unusable once expired.
+- **Break-glass:** emergency accounts/permissions with strict scope, justification, expiration, audit logging, and post-incident review; never a routine way to bypass policy.
 
-Các biện pháp này **bổ sung** kiểm tra action/resource. MFA không biến `viewer` thành admin; một ticket đã phê duyệt không tự cấp quyền nếu principal hoặc tenant không còn hợp lệ.
+These measures **supplement** action/resource checks. MFA does not turn a `viewer` into an admin; an approved ticket does not grant access if the principal or tenant is no longer valid.
 
-## 8. Đặc quyền của service account và hạ tầng
+## 8. Privileges of service accounts and infrastructure
 
-Vertical least privilege cũng áp dụng cho **workload identity, service account, API key và token máy–máy**. Một service chỉ thực hiện báo cáo không nên có quyền quản lý người dùng hoặc sửa mọi tài nguyên.
+Vertical least privilege also applies to **workload identities, service accounts, API keys, and machine-to-machine tokens**. A service that only generates reports should not hold permissions to manage users or edit all resources.
 
-Ví dụ:
+Examples:
 
-| Thành phần | Nhu cầu hợp lệ | Quyền không nên cấp chỉ để tiện triển khai |
+| Component | Legitimate need | Privileges NOT to grant merely for convenience |
 | --- | --- | --- |
-| `svc_report_reader` | `report:read` trên dataset được phê duyệt | `report:delete`, `tenant:grant-role` |
-| `svc_notification` | Gửi thông báo theo sự kiện đã cho phép | Đọc toàn bộ tài liệu, đổi role user |
-| `svc_membership_admin` | Thực thi thay đổi membership đã được kiểm tra | Tự phát sinh cấp `platform_admin` |
-| Build/deploy worker | Triển khai ở môi trường/tài nguyên đã định | Secret hoặc quyền production ngoài nhiệm vụ |
+| `svc_report_reader` | `report:read` on approved datasets | `report:delete`, `tenant:grant-role` |
+| `svc_notification` | Send notifications for permitted events | Reading all documents, changing user roles |
+| `svc_membership_admin` | Execute verified membership changes | Self-issuing `platform_admin` grants |
+| Build/deploy worker | Deploy to designated environment/resources | Production secrets or permissions outside its task |
 
-Token nên có **audience và scope** đúng service/resource, hạn sử dụng phù hợp, khả năng thu hồi và kiểm soát cách cấp phát. Không dùng một token có đặc quyền tổ chức toàn cục cho mọi service vì “dễ cấu hình”.
+Tokens should have **audience and scope** matching the target service/resource, appropriate lifetimes, revocation support, and issuance controls. Never share one organization-wide privileged token across every service simply because it is "easy to configure."
 
-### Nguy cơ confused deputy
+### The confused deputy risk
 
-Giả sử `svc_membership_admin` có credential đủ mạnh để sửa bảng role. Nếu service nhận `targetUserId` và `newRole` từ client rồi thực thi ngay mà không kiểm tra **caller có quyền ra lệnh cấp role đó không**, service trở thành *confused deputy* (bên có đặc quyền bị lợi dụng). Cần xác thực actor, đánh giá ủy quyền đúng action/target, rồi chỉ dùng credential của service để **thực thi quyết định đã hợp lệ**, không thay thế quyết định.
+Suppose `svc_membership_admin` holds credentials powerful enough to update the roles table. If the service accepts `targetUserId` and `newRole` from a client and executes immediately without checking **whether the caller is authorized to command that role grant**, the service becomes a *confused deputy* (a privileged intermediary abused by a caller). Authenticate the actor, evaluate authorization for the exact action/target, and use the service credential solely to **execute an already-authorized decision**, never to replace the decision.
 
-## 9. Ranh giới tenant, đối tượng và các điều kiện ABAC
+## 9. Tenant boundaries, objects, and ABAC conditions
 
-Quyền “admin” không nên tồn tại độc lập với câu hỏi **admin ở đâu?**:
+"Admin" privilege must never exist independently of the question **admin of where?**:
 
 ```text
 principal usr_42:
@@ -397,113 +397,113 @@ principal usr_42:
 
 request:
     action   = member:grant-role
-    resource = membership của usr_51 tại tenant B
+    resource = membership of usr_51 in tenant B
 
 decision = Deny
 ```
 
-Chủ thể có role quản trị ở A nhưng request hướng vào tài nguyên B thì không có quyền theo A. ID tenant gửi từ client phải được so với **tenant thật của đối tượng**. Đặc biệt, role `platform_operator` dành cho vận hành hạ tầng cũng **không nhất thiết** có quyền đọc dữ liệu khách hàng; những quyền truy cập dữ liệu nên được giới hạn bởi policy riêng, sự chấp thuận và audit nếu có.
+A subject with an admin role in A requesting a resource in B has no authority derived from A. A client-sent tenant ID must be checked against the **actual tenant of the object**. Notably, a `platform_operator` role for infrastructure operations does **not necessarily** grant permission to read customer data; data access permissions should be gated by separate policies, approvals, and audits where applicable.
 
-Với **ABAC**, một user cùng role có thể chỉ được thao tác khi:
+With **ABAC**, users sharing the same role may only act when:
 
-- Tài nguyên có phân loại phù hợp (`classification` và `clearance`).
-- Quy trình chưa đóng (`invoice.status === "submitted"`).
-- Số tiền nằm trong hạn mức đã được server xác minh.
-- MFA hoặc một điều kiện ngữ cảnh đủ mới.
-- Quan hệ owner, project hoặc tenant đáp ứng đúng policy.
+- The resource classification aligns (`classification` and `clearance`).
+- The workflow is still open (`invoice.status === "submitted"`).
+- The amount is within a server-verified limit.
+- MFA or contextual checks are sufficiently fresh.
+- Owner, project, or tenant relationships match policy.
 
-Với **quyền theo từng đối tượng** và **ReBAC**, quyền trên document A không tự lan sang document B dù cả hai cùng tenant; ngược lại, quyền thông qua folder/group chỉ có hiệu lực nếu chính sách cho phép kế thừa. Thiết kế thiếu những điều kiện này có thể tạo lỗ hổng truy cập ngang hoặc vượt tenant ngay cả khi ma trận role trông hợp lý.
+With **per-object permissions** and **ReBAC**, access on document A does not automatically spill over to document B even in the same tenant; conversely, access via a folder/group applies only if policy allows inheritance. Designs missing these conditions can introduce horizontal or cross-tenant flaws even when the role matrix looks sound.
 
-## 10. Những lỗ hổng phổ biến cần phòng ngừa
+## 10. Common vulnerabilities to prevent
 
-| Lỗi | Kịch bản | Cách phòng ngừa |
+| Flaw | Scenario | Prevention |
 | --- | --- | --- |
-| **Broken Function Level Authorization (BFLA)** | `viewer` gọi API `/admin/export-all` không được bảo vệ | Kiểm tra permission/action trên từng endpoint server |
-| **Vertical privilege escalation** | User tự gọi `role:grant` để thành `tenant_admin` | Trần role được cấp, kiểm tra actor và quy trình phê duyệt |
-| **Mass assignment** | Client gửi `isAdmin=true`, `role="owner"` trong payload cập nhật profile | DTO/schema allowlist; field đặc quyền do server quản lý |
-| **Role confusion** | API coi `editor` đồng nghĩa `admin` | Ma trận quyền tường minh theo từng action |
-| **Cross-tenant escalation** | Dùng role `tenant_admin` ở A cho tài nguyên B | Scope role theo tenant resource thực tế |
-| **IDOR/BOLA** | User có quyền `update` nhưng sửa ID tài liệu người khác | Kiểm tra quyền trên đúng resource, owner và quan hệ |
-| **Confused deputy** | Service có quyền rộng chạy lệnh từ caller không được phép | Kiểm tra caller, actor, scope ủy quyền và target trước khi thực thi |
-| **Stale privilege** | Role đã bị thu hồi nhưng `Permit` trong cache vẫn còn | Version/invalidation và kiểm tra độ tươi phù hợp |
-| **TOCTOU** | Membership/role đổi giữa kiểm tra và ghi | Transaction/locking hoặc cập nhật có điều kiện và kiểm tra lại |
-| **Audit bypass** | Action đặc quyền chạy qua job không ghi nhận | Enforce và audit ở mọi lối thực thi, kể cả đường nội bộ |
+| **Broken Function Level Authorization (BFLA)** | `viewer` calls unprotected `/admin/export-all` API | Check permission/action on every server endpoint |
+| **Vertical privilege escalation** | User calls `role:grant` to become `tenant_admin` | Ceiling on grantable roles, actor checks, and approval workflow |
+| **Mass assignment** | Client sends `isAdmin=true`, `role="owner"` in profile update payload | DTO/schema allowlist; server-managed privileged fields |
+| **Role confusion** | API treats `editor` as equivalent to `admin` | Explicit per-action permission matrix |
+| **Cross-tenant escalation** | Using `tenant_admin` from A on B's resources | Scope roles to the actual resource's tenant |
+| **IDOR/BOLA** | User with `update` edits another user's document ID | Check permissions on exact resource, owner, and relationships |
+| **Confused deputy** | Over-privileged service executes commands from unauthorized caller | Verify caller, actor, delegated scope, and target before executing |
+| **Stale privilege** | Role revoked while cached `Permit` persists | Versioning/invalidation and appropriate freshness checks |
+| **TOCTOU** | Membership/role changes between check and write | Transactions/locking or conditional updates and re-checks |
+| **Audit bypass** | Privileged action executes via job without logging | Enforce and audit across all execution paths, including internal ones |
 
-Đặc biệt, API như `PATCH /users/me` không được tự cập nhật các trường `role`, `permissions`, `tenantId` hoặc `ownerId` chỉ vì chúng có trong JSON. Các trường đặc quyền phải có **đường quản trị riêng** với policy riêng; dùng whitelist trường được sửa và không để ORM tự động ghi mọi thuộc tính từ client.
+In particular, an endpoint like `PATCH /users/me` must never update fields such as `role`, `permissions`, `tenantId`, or `ownerId` simply because they appear in JSON. Privileged fields require **dedicated administrative endpoints** with dedicated policies; enforce a field allowlist and prevent ORMs from auto-binding arbitrary client properties.
 
-## 11. Quản lý vòng đời đặc quyền và kiểm toán
+## 11. Privilege lifecycle management and auditing
 
-Quyền tối thiểu chỉ tồn tại bền vững khi có quy trình vận hành:
+Least privilege remains sustainable only with an operational process:
 
-1. **Cấp quyền:** chủ sở hữu quyền định nghĩa nhu cầu, phạm vi, người phê duyệt và thời hạn; không cấp role rộng chỉ vì tiện.
-2. **Sử dụng:** PEP kiểm tra policy ở server; các thao tác nhạy cảm có thể yêu cầu step-up hoặc hai người phê duyệt.
-3. **Giám sát:** audit ai đã thực hiện action gì, tại tenant/resource nào, theo policy version và vì sao `Permit`/`Deny`.
-4. **Rà soát định kỳ:** tìm tài khoản không hoạt động, quyền quản trị không dùng đến, nhóm có quyền chồng chéo và service token quá rộng.
-5. **Thu hồi:** khi đổi nhiệm vụ, rời tổ chức, hết thời hạn hoặc xảy ra sự cố, thu hồi role, phiên/credential liên quan và làm mất hiệu lực quyết định đã cache.
+1. **Granting:** permission owners define the need, scope, approver, and expiration; never grant broad roles for convenience.
+2. **Usage:** PEPs enforce policy on the server; sensitive operations may require step-up or two-person approval.
+3. **Monitoring:** audit who performed which action, on which tenant/resource, under which policy version, and why `Permit`/`Deny` occurred.
+4. **Periodic review:** identify inactive accounts, unused admin permissions, overlapping group memberships, and overly broad service tokens.
+5. **Revocation:** when duties change, a member leaves, a grant expires, or an incident occurs, revoke roles, related sessions/credentials, and invalidate cached decisions.
 
-Bản ghi kiểm toán nên bao gồm `actorId`, `subjectId` (nếu ủy quyền), `action`, `resourceId`, `tenantId`, role trước/sau, kết quả quyết định, dấu thời gian và policy version khi có ích. Không ghi nguyên access token, secret hay dữ liệu nhạy cảm không phục vụ mục tiêu kiểm toán.
+Audit records should include `actorId`, `subjectId` (if delegated), `action`, `resourceId`, `tenantId`, before/after roles, decision outcome, timestamp, and policy version when useful. Never log raw access tokens, secrets, or sensitive data unrelated to audit goals.
 
-Để ngăn việc thay policy trở thành đường leo thang quyền, **PAP** cần có quyền sửa chính sách riêng, phê duyệt thay đổi và khả năng truy vết. Người có quyền cấp role thông thường không nên mặc định được phép sửa toàn bộ permission matrix.
+To prevent policy edits from becoming an escalation path, the **PAP** needs separate policy-editing permissions, change approval, and traceability. Anyone holding routine role-granting privileges should not automatically be allowed to edit the entire permission matrix.
 
-## 12. Ma trận kiểm thử vertical least privilege
+## 12. Vertical least privilege test matrix
 
-Kiểm thử phải thử **cố tình vượt quyền**, không chỉ xác nhận role cao được thao tác:
+Tests must **actively attempt privilege escalation**, not merely verify that a high role succeeds:
 
-| Trường hợp | Kỳ vọng |
+| Test case | Expected |
 | --- | --- |
-| Chưa xác thực gọi API quản trị | Không dựng principal hợp lệ; trả `401` hoặc tương đương |
-| `viewer` truy cập `document:read` hợp lệ | Có thể `Permit` nếu resource/context phù hợp |
-| `viewer` gọi `document:update` | `Deny` |
-| `editor` gọi `member:grant-role` | `Deny` |
-| `tenant_admin` ở A cấp `editor` cho thành viên A, MFA hợp lệ | `Permit` theo chính sách ví dụ |
-| Cùng admin A cấp role cho thành viên B | `Deny` |
-| Admin A yêu cầu cấp `tenant_admin` qua API cấp role cơ bản | `Deny`, chuyển quy trình riêng |
-| Admin tự sửa role của mình qua API không cho tự thay | `Deny` |
-| Admin có MFA hết hạn | `Deny` và thực hiện step-up thông qua cơ chế xác thực |
-| Actor hoặc target disabled / tenant suspended | `Deny` |
-| Client sửa `isAdmin` hoặc `role` trong payload profile | Không thay được quyền server; không cập nhật field nhạy cảm |
-| Bỏ qua UI, gọi trực tiếp URL quản trị | Server vẫn từ chối nếu không đủ quyền |
-| Service thay user nhưng thiếu quyền ủy quyền | `Deny`, không dùng quyền service để nâng caller |
-| Thu hồi role ngay trước khi ghi | Không ghi dựa trên membership đã lỗi thời |
-| Actor có nhiều role tại cùng tenant | Áp dụng quy tắc gộp role rõ ràng, không phụ thuộc thứ tự bản ghi |
-| Policy đổi hoặc role bị thu hồi sau khi cache có `Permit` | Cache không tiếp tục cho quyền quá giới hạn thu hồi đã cam kết |
-| Endpoint được gọi qua REST, RPC và background job | Các đường gọi đều enforce cùng chính sách hoặc tương đương |
+| Unauthenticated call to admin API | No valid principal built; return `401` or equivalent |
+| `viewer` accesses valid `document:read` | May `Permit` if resource/context match |
+| `viewer` calls `document:update` | `Deny` |
+| `editor` calls `member:grant-role` | `Deny` |
+| `tenant_admin` in A grants `editor` to member in A with valid MFA | `Permit` per example policy |
+| Same admin A grants role to member in B | `Deny` |
+| Admin A requests granting `tenant_admin` via basic role API | `Deny`, routed to separate workflow |
+| Admin edits their own role via non-self-change API | `Deny` |
+| Admin has expired MFA | `Deny` and require step-up through authentication mechanism |
+| Actor or target disabled / tenant suspended | `Deny` |
+| Client sends `isAdmin` or `role` in profile payload | Server permissions unchanged; sensitive fields not updated |
+| Bypass UI, call admin URL directly | Server still denies if lacking authority |
+| Service acts on user's behalf without delegation rights | `Deny`, do not use service privileges to elevate caller |
+| Role revoked right before write | Do not commit based on stale membership |
+| Actor holds multiple roles in the same tenant | Apply deterministic role-combination rules independent of record order |
+| Policy changes or role revoked after cache holds `Permit` | Cache does not continue granting beyond committed revocation window |
+| Endpoint invoked via REST, RPC, and background job | All paths enforce the same or equivalent policy |
 
-Một kỹ thuật kiểm thử quan trọng: **giữ nguyên request body nhưng thay subject từ tenant_admin thành editor/viewer**, rồi **giữ subject nhưng thay target tenant**. Nếu một biến thể bị cho phép trái chính sách, hệ thống đang thiếu kiểm tra chiều đặc quyền hoặc phạm vi.
+A crucial testing technique: **keep the request body identical while swapping the subject from `tenant_admin` to `editor`/`viewer`**, then **keep the subject identical while swapping the target tenant**. If any variant succeeds against policy, the system lacks vertical privilege or scope checks.
 
-### Bài tập tình huống
+### Scenario exercises
 
-**Tình huống A.** Minh là `editor` của tenant A, được sửa tài liệu nhưng không có `member:grant-role`. Minh dùng trình duyệt gọi trực tiếp `PUT /tenants/A/members/B/role`. Có thể cấp role không?
+**Scenario A.** Minh is an `editor` in tenant A, allowed to edit documents but lacking `member:grant-role`. Minh uses the browser to send `PUT /tenants/A/members/B/role` directly. Can the role be granted?
 
-**Đáp án:** Không. Quyền sửa tài liệu không tự bao gồm quyền quản lý thành viên; PEP phải kiểm tra action quản trị tại server.
+**Answer:** No. Permission to edit documents does not automatically include member management; the PEP must check the administrative action on the server.
 
-**Tình huống B.** Lan là `tenant_admin` tại tenant A, `viewer` tại B. Lan muốn cấp role editor cho một người ở B qua API quản trị chung. Quyền admin ở A có đủ không?
+**Scenario B.** Lan is `tenant_admin` in tenant A and `viewer` in B. Lan tries to grant the editor role to someone in B via a shared admin API. Is admin authority in A sufficient?
 
-**Đáp án:** Không. Role có phạm vi; phải có quyền quản trị thích hợp tại **tenant B**, không được dùng role A.
+**Answer:** No. Roles are scoped; appropriate admin authority in **tenant B** is required, never role A.
 
-**Tình huống C.** Hệ thống cho phép admin A tự cấp role `platform_admin` vì dùng điều kiện `rank(actor.role) >= rank(requestedRole)` bị viết sai. Đây là lỗi gì?
+**Scenario C.** A system allows admin A to self-grant `platform_admin` due to a flawed `rank(actor.role) >= rank(requestedRole)` check. What flaw is this?
 
-**Đáp án:** Leo thang đặc quyền dọc do policy không giới hạn role được cấp và phạm vi. Cần kiểm tra tường minh `requestedRole`, hành động quản trị, chính sách phê duyệt và các quyền phân tách.
+**Answer:** Vertical privilege escalation caused by failing to restrict grantable roles and scope. Explicitly check `requestedRole`, administrative actions, approval policies, and separated permissions.
 
-**Tình huống D.** Một service chạy bằng token `super_admin` để gửi email thông báo và nhận trực tiếp `newRole` từ client. Nếu endpoint không kiểm tra quyền caller, chuyện gì xảy ra?
+**Scenario D.** A service runs with a `super_admin` token to send notification emails and accepts `newRole` directly from the client. If the endpoint skips checking caller permissions, what happens?
 
-**Đáp án:** Dịch vụ có thể bị lợi dụng làm *confused deputy* để thay role. Chỉ cấp scope cần thiết cho service và xác thực/ủy quyền caller trên mỗi yêu cầu quản trị.
+**Answer:** The service can be exploited as a *confused deputy* to change roles. Grant the service only its needed scope and authenticate/authorize the caller on every admin request.
 
-## 13. Checklist thực hành
+## 13. Practical checklist
 
-- [ ] Có danh sách action nhạy cảm: cấp role, sửa policy, xuất dữ liệu diện rộng, đổi owner, xóa hàng loạt?
-- [ ] Mỗi action có permission độc lập và được **enforce ở server**?
-- [ ] Role/assignment được gắn scope tenant/project/resource, không suy quyền toàn cục từ tên role?
-- [ ] API cấp role có giới hạn **role nào được cấp**, ai có quyền cấp và quy trình nâng admin riêng?
-- [ ] Không cho client tự cập nhật field đặc quyền qua mass assignment?
-- [ ] Với action nhạy cảm có kiểm soát MFA/step-up, tách nhiệm vụ, thời hạn và audit khi cần?
-- [ ] Các quyết định dựa trên membership, owner, resource và context **đủ mới**?
-- [ ] Quyền của service, delegation và credential hạ tầng tuân thủ least privilege?
-- [ ] Kiểm thử vượt cấp, cross-tenant, đổi đối tượng, cache cũ và race condition?
-- [ ] Quyền được rà soát, thu hồi và cập nhật policy theo quy trình có kiểm toán?
+- [ ] Is there an inventory of sensitive actions: granting roles, editing policies, bulk exports, changing owners, bulk deletions?
+- [ ] Does each action have an independent permission **enforced on the server**?
+- [ ] Are roles/assignments scoped to tenant/project/resource rather than inferring global power from a role name?
+- [ ] Does the role-granting API restrict **which roles can be granted**, who may grant them, and separate admin elevation workflows?
+- [ ] Is the client prevented from updating privileged fields via mass assignment?
+- [ ] Are sensitive actions protected with MFA/step-up, separation of duties, expiration, and auditing where needed?
+- [ ] Are decisions based on **sufficiently fresh** membership, owner, resource, and context data?
+- [ ] Do service accounts, delegation, and infrastructure credentials follow least privilege?
+- [ ] Have vertical escalation, cross-tenant access, object swapping, stale caches, and race conditions been tested?
+- [ ] Are permissions reviewed, revoked, and policies updated through an auditable process?
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Vertical least privilege bảo đảm một principal không được thực hiện action có đặc quyền cao hơn mức cần thiết và được phê duyệt.** Giới hạn này áp dụng cho user, role, service account, API và cả thao tác quản lý quyền. Nó không đồng nghĩa với việc tạo một “thang role” tuyến tính rồi cho role cao làm tất cả; cần **quy tắc tường minh theo action, resource, scope và context**.
+**Vertical least privilege ensures a principal cannot perform actions of a higher privilege tier than required and approved.** This boundary applies to users, roles, service accounts, APIs, and permission-management operations themselves. It does not mean building a linear "role ladder" where higher roles do everything; it requires **explicit rules by action, resource, scope, and context**.
 
-Để ngăn leo thang đặc quyền dọc, hãy tách quyền thông thường khỏi quyền quản trị, bảo vệ API tại PEP phía server, kiểm tra nguồn dữ liệu quyền đáng tin, giới hạn việc cấp role và ủy quyền, bổ sung kiểm soát cho hành động nhạy cảm, kiểm toán thay đổi đặc quyền và kiểm thử cả trường hợp `Deny`. Khi kết hợp với phân quyền ngang và ranh giới tenant, những nguyên tắc này giúp duy trì **đặc quyền tối thiểu** xuyên suốt hệ thống.
+To prevent vertical privilege escalation, separate routine permissions from administrative privileges, protect APIs at server-side PEPs, check trusted permission sources, constrain role grants and delegation, add safeguards for sensitive actions, audit privilege changes, and test `Deny` cases thoroughly. Combined with horizontal authorization and tenant isolation, these practices uphold **least privilege** across the entire system.

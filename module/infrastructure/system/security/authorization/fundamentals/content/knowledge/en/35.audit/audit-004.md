@@ -1,41 +1,41 @@
-# Audit policy change: Kiểm toán thay đổi chính sách phân quyền
+# Auditing Policy Changes: Auditing Authorization Policy Modifications
 
-## 1. Vì sao thay đổi policy phải được kiểm toán?
+## 1. Why Must Policy Changes Be Audited?
 
-Một chính sách phân quyền quyết định **ai được làm gì, trên tài nguyên nào, trong ngữ cảnh nào**. Chỉ một dòng cấu hình sai có thể mở quyền đọc dữ liệu của toàn tenant, tăng hạn mức phê duyệt hoặc cho phép người dùng cấp quyền quản trị cho chính mình. Vì vậy, hệ thống cần có khả năng trả lời không chỉ câu hỏi “Ai đã truy cập tài liệu?” mà còn câu hỏi **“Ai đã thay đổi quy tắc khiến lượt truy cập đó được cho phép?”**.
+An authorization policy determines **who can do what, on which resource, under what context**. A single misconfigured line can open read access to an entire tenant's data, raise approval limits, or allow users to grant themselves administrative privileges. Therefore, a system must be able to answer not only “Who accessed the document?” but also **“Who changed the rule that allowed that access?”**.
 
-Ví dụ, ngày thứ Hai chỉ role `FINANCE_MANAGER` được phép duyệt giao dịch trên 100 triệu đồng. Ngày thứ Ba, một thay đổi policy mở hành động `payment.approve` cho role `FINANCE_VIEWER`. Từ ngày thứ Ba, các quyết định cấp quyền có thể hợp lệ theo **policy đang chạy**, nhưng thay đổi policy lại có thể trái với quy trình phê duyệt của tổ chức. Nếu chỉ ghi log các request bị từ chối hoặc được cho phép, người điều tra rất khó tái hiện nguyên nhân thay đổi quyền.
+For example, on Monday only the `FINANCE_MANAGER` role is allowed to approve transactions over 100 million VND. On Tuesday, a policy change opens the `payment.approve` action to the `FINANCE_VIEWER` role. Starting Tuesday, individual authorization decisions may be valid under the **running policy**, yet the policy change itself may violate the organization's approval process. If only allowed or denied requests are logged, investigators will struggle to reconstruct why permissions shifted.
 
-**Audit policy change** là việc thu thập và bảo vệ bằng chứng về **vòng đời sửa đổi chính sách**: ai yêu cầu, sửa những gì, tại sao, ai kiểm tra và phê duyệt, phiên bản nào được triển khai, khi nào bắt đầu có hiệu lực, có rollback hay không và kết quả thực tế ra sao. Phạm vi bao gồm cả lần thử thay đổi thất bại, nếu cần cho phát hiện lạm dụng.
+**Auditing policy changes** is the collection and protection of evidence across the **policy modification lifecycle**: who requested it, what was changed, why, who reviewed and approved it, which version was deployed, when it took effect, whether it was rolled back, and what the actual outcome was. The scope includes failed change attempts where needed to detect abuse.
 
-Bài học thuộc chương **Audit** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nó gắn kết mô hình chủ thể – hành động – tài nguyên – ngữ cảnh, RBAC, ABAC, ACL cấp đối tượng, tenant, thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **Audit** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It ties together the subject – action – resource – context model, RBAC, ABAC, object-level ACLs, tenants, server-side enforcement, policy management, auditing, and testing access control vulnerabilities.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thay đổi chính sách với quyết định cấp quyền tại runtime và thay đổi quyền cấp cho chủ thể/tài nguyên.
-- Thiết kế luồng đề xuất – kiểm tra – phê duyệt – xuất bản – kích hoạt – rollback có bằng chứng kiểm toán.
-- Xây audit event theo cấu trúc, gắn với actor, policy ID, version, diff, lý do và phạm vi ảnh hưởng.
-- Bảo vệ toàn vẹn, độ bền, khả năng truy vết và quyền đọc audit trail.
-- Phát hiện thay đổi nguy hiểm như mở quyền trên tenant khác, thay đổi `default deny` hoặc nâng quyền người phê duyệt.
-- Kiểm thử cả quyền sửa policy, phê duyệt độc lập, tính nhất quán khi triển khai và tái hiện lịch sử.
+- Distinguish policy changes from runtime authorization decisions and subject/resource permission grants.
+- Design a proposal – validation – approval – publication – activation – rollback workflow with audit evidence.
+- Build structured audit events bound to actor, policy ID, version, diff, rationale, and impact scope.
+- Protect integrity, durability, traceability, and read access of the audit trail.
+- Detect dangerous changes such as opening cross-tenant permissions, altering `default deny`, or elevating approver privileges.
+- Test policy editing permissions, independent approvals, deployment consistency, and historical reconstruction.
 
-## 2. Phân biệt các loại thay đổi liên quan quyền truy cập
+## 2. Distinguishing Access-Related Change Types
 
-Không phải mọi thay đổi quyền truy cập đều là một **policy definition change**. Tuy nhiên, tất cả các thay đổi có thể ảnh hưởng quyền đều cần mức kiểm toán phù hợp.
+Not every access change is a **policy definition change**. However, all changes that can affect permissions require an appropriate level of auditing.
 
-| Loại sự kiện | Ví dụ | Điều cần audit |
+| Event type | Example | What needs to be audited |
 | --- | --- | --- |
-| **Policy definition change** | Thêm rule cho role `EDITOR` được `document.export` | Trước/sau, policy ID, version, người yêu cầu, phê duyệt |
-| **Policy configuration change** | Đổi hạn mức duyệt từ 100 lên 500 triệu | Giá trị cũ/mới, đơn vị, phạm vi, thời điểm có hiệu lực |
-| **Role/permission mapping change** | Gắn permission `user.delete` cho role `SUPPORT` | Vai trò, permission, người sửa, tenant/scope |
-| **Role/membership assignment change** | Cấp role `ADMIN` cho An ở tenant Acme | Chủ thể được cấp, role, scope, người cấp, hạn sử dụng |
-| **Object ACL change** | Chia sẻ tài liệu `D41` cho Bình | Resource, grantee, permission, người thực hiện |
-| **Policy engine/deployment change** | Đưa policy bundle v12 lên PDP | Bundle hash, môi trường, người/công cụ triển khai, kết quả |
-| **Emergency override** | Cấp quyền break-glass tạm thời | Lý do, người chịu trách nhiệm, TTL, quyền cấp, thời điểm thu hồi |
+| **Policy definition change** | Adding a rule allowing `EDITOR` to `document.export` | Before/after, policy ID, version, requester, approval |
+| **Policy configuration change** | Raising approval limit from 100 to 500 million | Old/new values, unit, scope, effective time |
+| **Role/permission mapping change** | Binding permission `user.delete` to role `SUPPORT` | Role, permission, editor, tenant/scope |
+| **Role/membership assignment change** | Granting role `ADMIN` to An in tenant Acme | Grantee, role, scope, granter, expiration |
+| **Object ACL change** | Sharing document `D41` with Binh | Resource, grantee, permission, actor |
+| **Policy engine/deployment change** | Deploying policy bundle v12 to PDP | Bundle hash, environment, deployer/tool, outcome |
+| **Emergency override** | Granting temporary break-glass access | Reason, responsible owner, TTL, granted access, revocation time |
 
-Ví dụ, thay đổi nội dung rule `document.read` là thay đổi **định nghĩa policy**; cấp `document.read` cho một user thông qua ACL là thay đổi **grant**. Cả hai đều có thể dẫn đến quyền mới nhưng có cách phục hồi, phê duyệt và kiểm toán khác nhau. Nếu sử dụng chung kênh audit, event phải ghi rõ `change_type`.
+For instance, modifying the `document.read` rule body is a **policy definition** change; granting `document.read` to a user via an ACL is a **grant** change. Both can result in new access, but they differ in recovery, approval, and auditing. If sharing an audit channel, events must explicitly specify `change_type`.
 
-Ngoài ra cần phân biệt **policy change** với **authorization decision**:
+Additionally, distinguish a **policy change** from an **authorization decision**:
 
 ~~~text
 Policy change:
@@ -47,70 +47,70 @@ Authorization decision:
   policy_version=v12 decision=ALLOW
 ~~~
 
-Dấu vết thứ nhất cho biết chính sách v12 đã trở thành chính sách có hiệu lực. Dấu vết thứ hai cho biết một quyết định cụ thể được tính theo v12. Nối hai loại sự kiện bằng `policy_id` và `policy_version` là chìa khóa để điều tra thay đổi quyền.
+The first trail shows policy v12 became the active policy. The second shows a specific decision was evaluated under v12. Linking both event types via `policy_id` and `policy_version` is key to investigating permission shifts.
 
-## 3. Threat model: vì sao audit policy change khó?
+## 3. Threat Model: Why Is Auditing Policy Changes Hard?
 
-Những mối đe dọa thường gặp bao gồm:
+Common threats include:
 
-1. **Nâng quyền trái phép:** user có quyền chỉnh một rule nhỏ nhưng lợi dụng API để mở quyền `role.grant`, `payment.approve` hoặc `document.export`.
-2. **Tự phê duyệt:** người đề xuất dùng tài khoản/role khác trong cùng danh tính để vượt quy tắc hai người.
-3. **Bỏ qua quy trình:** thay file policy trực tiếp lên production, sửa database hoặc gọi API publish ẩn mà không qua review.
-4. **Thay đổi không được nhìn thấy:** audit chỉ ghi `policy.updated`, không ghi before/after hoặc policy version; không thể tái hiện đã thay gì.
-5. **Mạo danh actor:** log ghi service account deploy mà bỏ mất người thật đã ra yêu cầu.
-6. **Xóa hoặc sửa dấu vết:** người có quyền thay policy đồng thời có quyền xóa audit event.
-7. **Khác biệt giữa ý định và hiệu lực:** policy đã được approve nhưng không đến mọi PDP; một số region vẫn chạy version cũ.
-8. **Rollback khó truy vết:** trả lại nội dung cũ nhưng ghi đè lịch sử v12, làm mất bằng chứng policy đã từng có hiệu lực.
-9. **Rò rỉ thông tin qua log:** diff chứa mật khẩu, đường dẫn bí mật, điều kiện bảo mật nội bộ hoặc dữ liệu cá nhân.
-10. **Phụ thuộc quá mức vào CI:** Git có commit hợp lệ nhưng endpoint runtime vẫn cho phép policy change không qua CI.
+1. **Unauthorized privilege elevation:** a user permitted to edit a minor rule abuses the API to open `role.grant`, `payment.approve`, or `document.export`.
+2. **Self-approval:** the proposer uses another account or role tied to the same identity to bypass two-person rules.
+3. **Process bypass:** editing policy files directly in production, modifying the database, or calling hidden publish APIs without review.
+4. **Opaque changes:** audit logs only `policy.updated` without before/after or policy version; impossible to reconstruct what changed.
+5. **Actor spoofing:** logs record the deployment service account while omitting the real person who initiated the request.
+6. **Trail deletion or tampering:** someone authorized to edit policies also has permission to delete audit events.
+7. **Gap between intent and effect:** a policy is approved but fails to reach every PDP; some regions still run an older version.
+8. **Untraceable rollbacks:** restoring old content by overwriting v12 history, erasing proof that the policy was ever active.
+9. **Information leakage via logs:** diffs expose passwords, secret paths, internal security conditions, or personal data.
+10. **Over-reliance on CI:** Git has valid commits, yet runtime endpoints still permit policy edits bypassing CI.
 
-Một mục tiêu thiết kế là: **mọi đường thay đổi policy có hiệu lực phải tạo được chuỗi bằng chứng đáng tin cậy từ yêu cầu đến kích hoạt thực tế**. Cần kiểm soát cả giao diện quản trị, API, CLI, CI/CD, migration, tác vụ nền và emergency path.
+A design objective is: **every path that makes a policy change effective must produce a trustworthy chain of evidence from request to actual activation**. You must control admin UIs, APIs, CLIs, CI/CD, migrations, background jobs, and emergency paths alike.
 
-## 4. Mô hình vòng đời thay đổi policy
+## 4. Policy Change Lifecycle Model
 
-Một luồng điển hình có thể biểu diễn:
+A typical flow can be represented as:
 
 ~~~mermaid
 flowchart TD
-  A[Đề xuất thay đổi] --> B[Kiểm tra quyền người đề xuất]
-  B --> C[Thẩm định cú pháp và impact]
-  C --> D{Có cần phê duyệt độc lập?}
-  D -- Có --> E[Review và approval]
-  D -- Không --> F[Tạo phiên bản bất biến]
-  E --> G{Được phê duyệt?}
-  G -- Không --> R[REJECTED + audit]
-  G -- Có --> F
+  A[Propose change] --> B[Check proposer permissions]
+  B --> C[Validate syntax and impact]
+  C --> D{Independent approval needed?}
+  D -- Yes --> E[Review and approval]
+  D -- No --> F[Create immutable version]
+  E --> G{Approved?}
+  G -- No --> R[REJECTED + audit]
+  G -- Yes --> F
   F --> H[Publish policy bundle]
-  H --> I[Triển khai đến PDP/PEP]
-  I --> J{Xác nhận đã kích hoạt?}
-  J -- Có --> K[ACTIVE + audit]
-  J -- Một phần/lỗi --> L[FAILED hoặc PARTIAL + alert]
-  K --> M{Cần rollback?}
-  M -- Có --> N[Tạo phiên bản mới và triển khai rollback]
+  H --> I[Deploy to PDP/PEP]
+  I --> J{Activation confirmed?}
+  J -- Yes --> K[ACTIVE + audit]
+  J -- Partial/error --> L[FAILED or PARTIAL + alert]
+  K --> M{Rollback needed?}
+  M -- Yes --> N[Create new version and deploy rollback]
   N --> I
 ~~~
 
-Không phải mọi tổ chức cần cùng số cấp duyệt. Một chỉnh sửa mô tả không ảnh hưởng quyền có thể theo quy trình nhẹ hơn; thay đổi cấp quyền quản trị, tắt deny rule hoặc nới hạn mức giao dịch nhạy cảm thường cần review độc lập.
+Not every organization needs the same number of approval tiers. Updating a description that does not affect permissions can follow a lighter path; changing administrative grants, disabling deny rules, or relaxing sensitive transaction thresholds usually requires independent review.
 
-Một trạng thái gợi ý:
+Suggested states:
 
-| Trạng thái | Ý nghĩa | Audit nên ghi |
+| State | Meaning | What the audit should record |
 | --- | --- | --- |
-| `DRAFT` | Bản đề xuất chưa có hiệu lực | Người tạo, phiên bản base, lý do |
-| `VALIDATED` | Đã qua kiểm tra cú pháp/chính sách tự động | Kết quả validator, test, impact |
-| `PENDING_APPROVAL` | Đang chờ người đủ thẩm quyền | Phạm vi yêu cầu, approver hợp lệ |
-| `APPROVED` | Đã được chấp thuận, chưa chắc triển khai | Người duyệt, digest bản đã duyệt |
-| `PUBLISHED` | Bundle sẵn sàng được tải | Bundle ID/digest, môi trường |
-| `ACTIVATED` | PDP/PEP xác nhận version có hiệu lực | Thời gian và phạm vi activation |
-| `REJECTED` | Đề xuất bị từ chối | Mã lý do, người từ chối |
-| `FAILED/PARTIAL` | Publish hoặc rollout gặp sự cố | Phạm vi bị ảnh hưởng, hành động khắc phục |
-| `ROLLED_BACK` | Một phiên bản mới phục hồi hành vi cũ | Version nguồn, version rollback |
+| `DRAFT` | Proposed version not yet effective | Creator, base version, rationale |
+| `VALIDATED` | Passed automated syntax/policy checks | Validator results, tests, impact |
+| `PENDING_APPROVAL` | Awaiting authorized reviewer | Requested scope, eligible approvers |
+| `APPROVED` | Approved, not necessarily deployed | Approver, digest of approved candidate |
+| `PUBLISHED` | Bundle ready to be fetched | Bundle ID/digest, environment |
+| `ACTIVATED` | PDP/PEP confirms version is active | Activation timestamp and scope |
+| `REJECTED` | Proposal declined | Reason code, rejector |
+| `FAILED/PARTIAL` | Publish or rollout encountered errors | Affected scope, remediation action |
+| `ROLLED_BACK` | A new version restores previous behavior | Source version, rollback version |
 
-**Approval không đồng nghĩa activation.** Khi điều tra một quyết định cấp quyền tại thời điểm T, phải dùng version thực sự có hiệu lực ở điểm thực thi tại T, không chỉ version mới nhất đã được phê duyệt.
+**Approval does not equal activation.** When investigating an authorization decision at time T, you must use the version actually active at the enforcement point at T, not merely the latest approved version.
 
-## 5. Kiểm soát quyền thay đổi chính policy
+## 5. Controlling Who Can Modify Policies
 
-API quản lý policy cũng là một tài nguyên cần phân quyền theo mô hình **subject – action – resource – context**.
+The policy management API itself is a resource requiring authorization under the **subject – action – resource – context** model.
 
 ~~~text
 authorize(
@@ -121,62 +121,62 @@ authorize(
 )
 ~~~
 
-Ví dụ một người có quyền chỉnh rule của tenant Acme không tự động có quyền thay global policy hoặc policy của Beta. Một người có thể được phép tạo nháp nhưng không được tự approve hoặc publish.
+For example, someone authorized to edit rules for tenant Acme is not automatically authorized to modify global policies or Beta's policies. Someone may be allowed to create drafts without being allowed to self-approve or publish.
 
-| Action | Điều kiện ví dụ |
+| Action | Example conditions |
 | --- | --- |
-| `policy.view` | Thành viên phù hợp và quyền đọc metadata policy |
-| `policy.edit` | Được giao quản trị policy trong tenant/scope cụ thể |
-| `policy.approve` | Vai trò approver, không phải người đề xuất, đủ cấp phê duyệt |
-| `policy.publish` | Bundle đã được duyệt, digest khớp, môi trường/scope cho phép |
-| `policy.rollback` | Có quyền vận hành và rollback target hợp lệ |
-| `audit.policy.read` | Được phép xem lịch sử thay đổi theo phạm vi và mục đích |
-| `audit.policy.export` | Quyền riêng để xuất dữ liệu kiểm toán nhạy cảm |
+| `policy.view` | Appropriate membership and permission to read policy metadata |
+| `policy.edit` | Assigned policy administration within a specific tenant/scope |
+| `policy.approve` | Approver role, not the proposer, sufficient approval tier |
+| `policy.publish` | Bundle approved, matching digest, permitted environment/scope |
+| `policy.rollback` | Operational permission and valid rollback target |
+| `audit.policy.read` | Authorized to view change history for the scope and purpose |
+| `audit.policy.export` | Separate permission to export sensitive audit data |
 
-RBAC xác định nhóm role có thể thực hiện action. ABAC xét môi trường, tenant, giờ, rủi ro, mức độ thay đổi, trạng thái nhân sự và yêu cầu xác thực tăng cường. Quyền cấp theo object/tenant giới hạn chính sách cụ thể. **Separation of duties** (SoD) ngăn một người tự đề xuất – tự duyệt – tự xóa dấu vết.
+RBAC defines which roles can invoke actions. ABAC evaluates environment, tenant, time, risk, change magnitude, employment status, and step-up authentication requirements. Object/tenant-level permissions constrain specific policies. **Separation of duties** (SoD) prevents one person from proposing, approving, and erasing their own trail.
 
-Không tin `actorId`, `role`, `tenantId`, `approvedBy` hoặc `policyVersion` do client tự khai trong body. Server đối chiếu danh tính đã xác thực, membership, quyền hiện hành và phiên bản tồn tại thật.
+Never trust client-supplied `actorId`, `role`, `tenantId`, `approvedBy`, or `policyVersion` in the request body. The server checks the authenticated identity, memberships, current permissions, and actual existing versions.
 
-## 6. Những thông tin audit event phải trả lời được
+## 6. Questions an Audit Event Must Answer
 
-Một audit record tốt giúp người điều tra trả lời các câu hỏi:
+A good audit record enables investigators to answer:
 
-- **Who:** ai thực hiện, ai đề xuất, ai phê duyệt, service account nào triển khai?
-- **What:** chính sách nào, loại thay đổi gì, rule nào, trước/sau như thế nào?
-- **Where:** tenant, namespace, môi trường, cluster, region, PDP/PEP nào?
-- **When:** khi nào yêu cầu, phê duyệt, publish và thực sự có hiệu lực?
-- **Why:** change ticket, lý do, risk assessment hay incident reference nào?
-- **How:** nguồn thay đổi từ UI, API, CLI, Git/CI, migration hoặc emergency?
-- **Outcome:** thay đổi được chấp thuận, bị từ chối, áp dụng thành công, áp dụng một phần, đã rollback?
-- **Evidence:** policy digest/version, approval reference, commit ID, kết quả validation và trace/correlation ID.
+- **Who:** who executed, who proposed, who approved, and which service account deployed?
+- **What:** which policy, what change type, which rules, and what before/after?
+- **Where:** which tenant, namespace, environment, cluster, region, and PDP/PEP?
+- **When:** when requested, approved, published, and actually effective?
+- **Why:** which change ticket, rationale, risk assessment, or incident reference?
+- **How:** change source—UI, API, CLI, Git/CI, migration, or emergency path?
+- **Outcome:** was the change approved, rejected, fully applied, partially applied, or rolled back?
+- **Evidence:** policy digest/version, approval reference, commit ID, validation results, and trace/correlation IDs.
 
-Schema đề xuất:
+Proposed schema:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `schema_version` | Phiên bản hợp đồng event |
-| `event_id` | ID duy nhất, hỗ trợ deduplicate |
-| `event_type` | `policy.change_requested`, `policy.change_approved`, `policy.activated`... |
-| `occurred_at` | Thời điểm phát sinh tại nguồn, ISO 8601 UTC |
-| `actor.id`, `actor.type` | User, service, automation; từ định danh đã xác thực |
-| `on_behalf_of` | Người hoặc yêu cầu nghiệp vụ khởi tạo thay đổi qua service |
-| `policy.id`, `policy.scope` | Chính sách đích và phạm vi tenant/global |
-| `environment`, `region` | Nơi thay đổi có hiệu lực |
-| `change_id`, `request_id`, `trace_id` | Liên kết các bước cùng thay đổi |
-| `base_version`, `candidate_version` | Phiên bản gốc và ứng viên |
-| `before_digest`, `after_digest` | Dấu vân tay bản chính sách trước/sau |
-| `change_summary` / `diff_ref` | Tóm tắt an toàn hoặc tham chiếu bản diff được bảo vệ |
-| `approval_ref` / `approver_ids` | Bằng chứng người duyệt độc lập |
-| `reason_code` / `ticket_ref` | Lý do và yêu cầu thay đổi |
-| `decision`, `outcome` | ALLOW/DENY/ERROR và kết quả nghiệp vụ |
-| `policy_engine_version` | Phiên bản engine/evaluator nếu ảnh hưởng ngữ nghĩa |
-| `effective_at` | Thời gian hiệu lực thực tế khi đã xác nhận |
+| `schema_version` | Event contract version |
+| `event_id` | Unique ID supporting deduplication |
+| `event_type` | `policy.change_requested`, `policy.change_approved`, `policy.activated`, etc. |
+| `occurred_at` | Origin timestamp, ISO 8601 UTC |
+| `actor.id`, `actor.type` | User, service, automation; from verified identity |
+| `on_behalf_of` | User or business request initiating a change via a service |
+| `policy.id`, `policy.scope` | Target policy and tenant/global scope |
+| `environment`, `region` | Where the change takes effect |
+| `change_id`, `request_id`, `trace_id` | Links steps of the same change |
+| `base_version`, `candidate_version` | Original and candidate versions |
+| `before_digest`, `after_digest` | Fingerprints of before/after policy documents |
+| `change_summary` / `diff_ref` | Safe summary or reference to a protected diff |
+| `approval_ref` / `approver_ids` | Evidence of independent approvers |
+| `reason_code` / `ticket_ref` | Reason and change request |
+| `decision`, `outcome` | ALLOW/DENY/ERROR and business outcome |
+| `policy_engine_version` | Engine/evaluator version if it affects evaluation semantics |
+| `effective_at` | Actual effective time once confirmed |
 
-Không phải mọi event có đầy đủ các trường: event đề xuất có `candidate_version` nhưng chưa có `effective_at`; event từ chối không được giả định có `after_digest` đã triển khai. Trường absent/null nên có nghĩa rõ ràng trong schema.
+Not every event carries every field: a proposal event has `candidate_version` without `effective_at`; a rejection event must not imply an `after_digest` was deployed. Absent/null fields should have clear semantics in the schema.
 
-## 7. Ví dụ event đề xuất và kích hoạt
+## 7. Proposal and Activation Event Examples
 
-Giả sử policy `document-access` của Acme có một rule:
+Suppose Acme's `document-access` policy contains one rule:
 
 ~~~yaml
 policy_id: document-access
@@ -190,9 +190,9 @@ rules:
       max_rows: 100
 ~~~
 
-Người đề xuất muốn thêm role `FINANCE_ANALYST` và nâng `max_rows` lên 1000. Đây là thay đổi có thể tăng phạm vi dữ liệu rời hệ thống, cần kiểm tra tác động và phê duyệt.
+A proposer wants to add the `FINANCE_ANALYST` role and raise `max_rows` to 1000. This change expands the volume of data that can leave the system, requiring impact inspection and approval.
 
-Event lúc đề xuất:
+Event at proposal time:
 
 ~~~json
 {
@@ -233,9 +233,9 @@ Event lúc đề xuất:
 }
 ~~~
 
-Đây là ví dụ minh họa; các chuỗi `sha256:example-*` không phải giá trị hash thật. `change_summary` chỉ chứa các trường được phép đưa vào kênh audit này. Với diff nhạy cảm, event có thể giữ `diff_ref` trỏ đến kho giới hạn truy cập.
+This is an illustrative example; the `sha256:example-*` strings are not real hashes. `change_summary` includes only fields permitted in this audit channel. For sensitive diffs, the event can hold a `diff_ref` pointing to an access-restricted store.
 
-Khi PDP ở production xác nhận bundle mới, tạo một **event khác**:
+When the production PDP confirms the new bundle, emit a **separate event**:
 
 ~~~json
 {
@@ -262,36 +262,36 @@ Khi PDP ở production xác nhận bundle mới, tạo một **event khác**:
 }
 ~~~
 
-Trong hệ thống nhiều cluster, một event `ACTIVATED` của cluster A **không chứng minh** toàn bộ cluster B/C đã chạy v12. Cần ghi phạm vi đích và trạng thái từng phần, đồng thời có event hoặc báo cáo tổng hợp khi toàn bộ mục tiêu đạt yêu cầu.
+In a multi-cluster system, an `ACTIVATED` event from cluster A **does not prove** clusters B/C are already running v12. You must record target scopes and per-target states, plus an aggregate event or report when all targets satisfy the rollout.
 
-## 8. Before/after và thay đổi thực sự về quyền
+## 8. Before/After and Actual Permission Changes
 
-“Policy changed” không đủ. Cần biết *đã thay đổi theo hướng nào* để điều tra hậu quả.
+“Policy changed” is insufficient. You need to know *in what direction it changed* to investigate consequences.
 
-Các mức độ biểu diễn:
+Levels of representation:
 
-1. **Metadata:** policy ID, version, loại thay đổi, author, timestamps.
-2. **Diff có cấu trúc:** rule ID, field được sửa, giá trị cũ/mới hoặc danh mục thay đổi.
-3. **Digest và tham chiếu:** `before_digest`, `after_digest`, `diff_ref`, `bundle_ref`.
-4. **Snapshot bất biến:** bản policy hoàn chỉnh đã biên dịch hoặc phiên bản nguồn dùng để tái hiện khi được phép truy cập.
+1. **Metadata:** policy ID, version, change type, author, timestamps.
+2. **Structured diff:** rule ID, modified field, old/new values, or change category.
+3. **Digests and references:** `before_digest`, `after_digest`, `diff_ref`, `bundle_ref`.
+4. **Immutable snapshots:** complete compiled policy or source version for authorized reconstruction.
 
-Nếu policy lớn, ghi nguyên cả hai bản vào từng event có thể gây trùng lặp, tăng chi phí và rủi ro lộ bí mật. Một lựa chọn là lưu snapshot/version bất biến trong policy registry có bảo vệ; audit event ghi hash và tham chiếu chính xác.
+For large policies, embedding both full versions in every event causes bloat, cost, and secret-exposure risks. One option is storing immutable snapshots/versions in a protected policy registry while audit events record exact hashes and references.
 
-**Khác biệt cú pháp chưa chắc là khác biệt quyền:** đổi format YAML hoặc sắp xếp rule có thể tạo diff lớn nhưng không đổi hành vi. Ngược lại, thay một biểu thức `deny` thành `allow` có thể mở quyền hàng triệu tài nguyên. Vì vậy, ngoài source diff, cần đánh giá **semantic impact**:
+**Syntactic differences do not always mean permission differences:** reformatting YAML or reordering rules can produce a huge diff without altering behavior. Conversely, changing one `deny` expression to `allow` can expose millions of resources. Thus, beyond source diffs, assess **semantic impact**:
 
-- Hành động nào được mở rộng/thu hẹp?
-- Chủ thể, role, group, tenant và loại tài nguyên nào bị ảnh hưởng?
-- Điều kiện ABAC, thời hạn, hạn mức hoặc ngưỡng nào thay đổi?
-- Quy tắc `deny-overrides`, default deny, inheritance và thứ tự ưu tiên có bị thay?
-- Có cấp mới quyền `policy.edit`, `policy.publish` hoặc `audit.delete` không?
+- Which actions were widened or narrowed?
+- Which subjects, roles, groups, tenants, and resource types are affected?
+- Which ABAC conditions, durations, limits, or thresholds changed?
+- Were `deny-overrides`, default deny, inheritance, or precedence rules altered?
+- Does it newly grant `policy.edit`, `policy.publish`, or `audit.delete`?
 
-Không khẳng định toàn bộ tác động có thể được chứng minh chỉ bằng parser. Khi điều kiện phụ thuộc dữ liệu runtime, impact analyzer có thể cần chạy trên tập tình huống đại diện hoặc mô hình bất biến đã định nghĩa.
+Do not claim every impact can be proven by a parser alone. When conditions depend on runtime data, an impact analyzer may need to run against representative scenarios or defined invariants.
 
-## 9. Ràng buộc approval với chính xác bản policy được duyệt
+## 9. Binding Approval to the Exact Approved Policy
 
-Một lỗ hổng nghiêm trọng xuất hiện khi approver duyệt phiên bản A nhưng publisher lại phát hành phiên bản B. Ví dụ, người duyệt thấy `max_rows=100` nhưng trước khi publish, một user sửa thành `max_rows=10000`. Nếu hệ thống chỉ lưu `approved=true` trên một policy ID, sự phê duyệt có thể bị tái sử dụng sai.
+A severe vulnerability arises when an approver approves version A but the publisher releases version B. For instance, the reviewer sees `max_rows=100`, yet before publishing someone edits it to `max_rows=10000`. If the system only stores `approved=true` on a policy ID, approval can be improperly reused.
 
-Giải pháp: approval phải gắn với **nội dung chính xác, version và phạm vi**.
+Solution: approval must bind to the **exact content, version, and scope**.
 
 ~~~text
 candidate_digest = HASH(
@@ -314,41 +314,41 @@ approval = {
 }
 ~~~
 
-Một số điểm cần kiểm soát:
+Controls to enforce:
 
-- Chuẩn hóa biểu diễn policy trước khi hash: thứ tự field, kiểu dữ liệu, encoding, giá trị mặc định và dependency.
-- Khi sửa rule quan trọng sau khi duyệt, tạo ứng viên/version mới và yêu cầu duyệt lại.
-- Người publish phải kiểm tra digest khớp bản được approve.
-- Không để client tự gửi `approvedBy` hoặc `approvedDigest` rồi xem đó là bằng chứng hợp lệ.
-- Step-up authentication có thể được yêu cầu khi approve/publish policy rủi ro cao; MFA không thay thế quyền `policy.approve`.
-- Kiểm tra giới hạn quyền theo tenant, phạm vi và môi trường tại thời điểm thực hiện.
+- Canonicalize policy representation before hashing: field order, data types, encoding, defaults, and dependencies.
+- When substantive rules change after approval, create a new candidate/version and require re-approval.
+- Publishers must verify the digest matches the approved candidate.
+- Never allow clients to submit `approvedBy` or `approvedDigest` as valid proof.
+- Step-up authentication may be required when approving/publishing high-risk policies; MFA does not replace the `policy.approve` permission.
+- Verify tenant, scope, and environment constraints at execution time.
 
-Nếu policy được biên dịch thành bundle, audit nên liên kết cả **source revision** và **bundle digest**. Khi build không xác định (nondeterministic), việc cùng source tạo nhiều bundle khác nhau cần được kiểm soát và ghi nhận.
+If policies are compiled into bundles, audits should link both **source revision** and **bundle digest**. When builds are nondeterministic, producing different bundles from identical source must be controlled and recorded.
 
-## 10. Maker-checker và quản lý đặc quyền
+## 10. Maker-Checker and Privilege Governance
 
-Thay đổi policy có thể tạo ra quyền để che giấu chính hành vi của người sửa, do đó cần phân tách nhiệm vụ rõ.
+Policy changes can grant permissions to conceal the editor's own actions, so duties must be clearly separated.
 
-Ví dụ:
+Example:
 
-| Vai trò | Có thể | Giới hạn |
+| Role | Can | Restrictions |
 | --- | --- | --- |
-| `POLICY_EDITOR` | Tạo/sửa đề xuất trong phạm vi được giao | Không tự approve thay đổi của mình |
-| `POLICY_REVIEWER` | Xem diff, risk và kết quả test | Không mặc nhiên có quyền publish |
-| `POLICY_APPROVER` | Phê duyệt ứng viên hợp lệ | Không được là cùng chủ thể với người đề xuất nếu policy yêu cầu |
-| `POLICY_DEPLOYER` | Publish bundle đã duyệt | Không sửa bundle trước khi publish |
-| `AUDITOR` | Xem lịch sử và kết quả | Không có quyền sửa/xóa sự kiện |
-| `BREAK_GLASS_OPERATOR` | Thao tác khẩn cấp trong phạm vi chặt | Có TTL, lý do, cảnh báo và rà soát hậu kiểm |
+| `POLICY_EDITOR` | Create/edit proposals within assigned scope | Cannot self-approve own changes |
+| `POLICY_REVIEWER` | View diffs, risk, and test results | Does not automatically hold publish permission |
+| `POLICY_APPROVER` | Approve valid candidates | Cannot be the same principal as the proposer if policy requires |
+| `POLICY_DEPLOYER` | Publish approved bundles | Cannot alter bundles prior to publish |
+| `AUDITOR` | Read history and outcomes | Cannot edit/delete events |
+| `BREAK_GLASS_OPERATOR` | Emergency actions within strict bounds | Enforced TTL, reason, alerts, and post-incident review |
 
-**Một người có nhiều role vẫn là một người.** Việc user vừa có `POLICY_EDITOR` vừa có `POLICY_APPROVER` không tự thỏa nguyên tắc hai người. So sánh danh tính ổn định, không chỉ hai phiên hoặc hai token. Với yêu cầu tách độc lập cao, có thể cần cấm người cùng nhóm lợi ích tự phê duyệt, hoặc có thêm người phê duyệt thuộc bộ phận khác.
+**One person holding multiple roles is still one person.** A user holding both `POLICY_EDITOR` and `POLICY_APPROVER` does not satisfy two-person control. Compare stable identity, not just two sessions or two tokens. For strict independence, you may need to forbid approval by peers in the same interest group or require cross-department approval.
 
-Quyền khẩn cấp nên có giới hạn thời gian, tài nguyên và hành động rõ. Audit phải ghi người thực hiện, lý do, phạm vi, lúc kích hoạt, lúc thu hồi và kết quả kiểm tra sau sự kiện. **Break-glass là đường quản trị cần kiểm toán đặc biệt**, không phải tài khoản admin thường trực được phép xóa log.
+Emergency privileges should have strict time, resource, and action bounds. Audits must record the executor, rationale, scope, activation time, revocation time, and post-event review findings. **Break-glass is an administrative path requiring heightened auditing**, not a permanent admin account allowed to erase logs.
 
-## 11. Audit thao tác bị từ chối và thao tác thất bại
+## 11. Auditing Denied and Failed Operations
 
-Không chỉ các thay đổi thành công mới đáng lưu. Ví dụ, người dùng Acme gọi `PATCH /policies/global/root-admin` để cấp quyền toàn hệ thống. Server phải từ chối, nhưng nỗ lực này là tín hiệu quan trọng.
+Successful changes are not the only ones worth keeping. For example, an Acme user calls `PATCH /policies/global/root-admin` to grant system-wide privileges. The server must deny it, and that attempt is a critical signal.
 
-Phân biệt các trạng thái:
+Distinguish states:
 
 ~~~text
 REQUESTED -> DENIED_BY_AUTHORIZATION
@@ -359,17 +359,17 @@ REQUESTED -> APPROVED -> PUBLISHED -> PARTIALLY_ACTIVATED
 REQUESTED -> APPROVED -> PUBLISHED -> ACTIVATED
 ~~~
 
-Từng nhánh có ý nghĩa điều tra khác nhau. Không log một event `policy.activated` nếu API chỉ chấp nhận request nhưng chưa triển khai xong. Không đánh dấu `DENY` do policy khi thực tế PDP timeout: đây là `ERROR/INDETERMINATE`, vẫn chặn thao tác nhưng cần giám sát sự cố.
+Each branch carries a different investigative meaning. Never log `policy.activated` when the API merely accepted the request and has not finished deploying. Never label a PDP timeout as a policy `DENY`: that is an `ERROR/INDETERMINATE`, which still blocks the operation but requires incident monitoring.
 
-Đối với thao tác bị từ chối, log tối thiểu có thể gồm action, subject đã xác thực, policy scope đã kiểm chứng, attempted reference an toàn, reason code và request ID. Nếu ID do client nhập không tồn tại hoặc thuộc tenant khác, không khẳng định đó là policy thật trong trường `resolved_policy_id`.
+For denied operations, minimal safe logs can include action, verified subject, verified policy scope, safe attempted reference, reason code, and request ID. If a client-supplied ID does not exist or belongs to another tenant, do not confirm it as a real policy in a `resolved_policy_id` field.
 
-Response công khai cũng phải an toàn: không tiết lộ policy rule bí mật, danh sách người duyệt hoặc tenant mà người gọi không có quyền biết.
+Public responses must also be safe: do not expose secret policy rules, approver lists, or tenants the caller has no right to know about.
 
-## 12. Lưu audit bền vững cùng thời điểm đổi chính sách
+## 12. Persisting Audits Durably Alongside Policy Changes
 
-Một lỗi thường gặp là cập nhật policy trong database, sau đó gọi hệ thống log bất đồng bộ; nếu ứng dụng crash giữa hai bước, chính sách đã đổi nhưng không có audit.
+A common bug is updating a policy in the database and then calling an async logger; if the app crashes in between, the policy changed without an audit.
 
-Có thể dùng **transactional outbox** khi policy state và outbox cùng nằm trong một database:
+A **transactional outbox** can be used when policy state and the outbox reside in the same database:
 
 ~~~sql
 BEGIN;
@@ -383,8 +383,8 @@ WHERE id = :policy_id
   AND version = :expected_version
   AND tenant_id = :verified_tenant_id;
 
--- Ứng dụng phải xác nhận đúng một row được cập nhật;
--- nếu không, ROLLBACK và xử lý version conflict.
+-- The application must verify exactly one row was updated;
+-- otherwise, ROLLBACK and handle the version conflict.
 
 INSERT INTO policy_audit_outbox (
   event_id, change_id, policy_id, event_type, payload, created_at
@@ -396,25 +396,25 @@ INSERT INTO policy_audit_outbox (
 COMMIT;
 ~~~
 
-Ví dụ SQL minh họa ranh giới transaction; để đúng, code phải kiểm tra số row cập nhật và chỉ chèn outbox khi update thực sự thành công. Bản policy candidate, digest và approval cũng phải được xác minh trước transaction và đối chiếu lại version/authorization khi commit. Nếu dùng nhiều database, object storage hoặc dịch vụ PDP, cần thiết kế cơ chế nhất quán giữa các thành phần thay vì giả định một transaction phủ toàn hệ thống.
+This SQL illustrates the transaction boundary; to be correct, code must check the updated row count and insert into the outbox only when the update succeeds. Candidate policy, digest, and approvals must also be verified before the transaction and reconciled with version/authorization at commit time. When spanning multiple databases, object storage, or PDP services, design cross-component consistency rather than assuming a single system-wide transaction.
 
-Outbox worker có thể gửi event nhiều lần khi retry. Mỗi event cần ID ổn định; consumer phải idempotent và không tạo “hai lần thay đổi” chỉ vì nhận event trùng. Hệ thống cần theo dõi event pending, lỗi publish và thời gian tồn đọng.
+Outbox workers may deliver an event multiple times on retries. Every event needs a stable ID; consumers must be idempotent and never create “two changes” from duplicate deliveries. The system should monitor pending events, publish errors, and backlog age.
 
-Với policy được lưu trong Git, có thể thu thập cả event từ hệ thống review/CI và event runtime. **Git history một mình không chứng minh một bản policy đã chạy trên production**; audit activation phải đến từ đường triển khai/điểm thực thi có thẩm quyền.
+For Git-backed policies, you can collect events from both review/CI systems and runtime. **Git history alone does not prove a policy version ran in production**; activation audits must originate from an authoritative deployment/enforcement point.
 
-## 13. Chống sửa đổi dấu vết audit
+## 13. Preventing Audit Trail Tampering
 
-Audit trail có giá trị khi người có quyền sửa policy không thể dễ dàng thay đổi hoặc xóa chứng cứ. Những biện pháp quan trọng:
+An audit trail has value only when those authorized to modify policies cannot easily alter or erase evidence. Key measures:
 
-- **Append-only:** tạo event mới cho thay đổi, rollback, correction; không ghi đè event lịch sử.
-- **Tách quyền:** policy editor không có quyền xóa/ghi lại audit. Dịch vụ ghi event có credential riêng, quyền tối thiểu.
-- **Immutable/WORM storage:** cân nhắc cơ chế lưu trữ chỉ ghi thêm hoặc retention lock tùy mức yêu cầu.
-- **Tính toàn vẹn:** chữ ký số, HMAC, hash chain hoặc checkpoint có chữ ký để phát hiện sửa sự kiện.
-- **Bản sao độc lập:** đưa chứng cứ sang miền tin cậy khác khi cần chống một admin chiếm toàn bộ ứng dụng.
-- **Kiểm soát thời gian:** dùng UTC, ghi thời gian nguồn và thời gian ingestion; quản lý đồng bộ đồng hồ.
-- **Giám sát thiếu sự kiện:** đối chiếu trạng thái policy hiện hành với audit/registry/deployment, cảnh báo chênh lệch.
+- **Append-only:** emit new events for changes, rollbacks, and corrections; never overwrite historical events.
+- **Privilege separation:** policy editors have no permission to delete/rewrite audits. Event writers use separate least-privilege credentials.
+- **Immutable/WORM storage:** consider append-only storage or retention locks depending on assurance needs.
+- **Integrity:** digital signatures, HMACs, hash chains, or signed checkpoints to detect event tampering.
+- **Independent copies:** ship evidence to a separate trust boundary when defending against an admin compromising the whole application.
+- **Time controls:** use UTC, record origin and ingestion timestamps; manage clock synchronization.
+- **Missing-event monitoring:** reconcile active policy state against audit/registry/deployment records and alert on discrepancies.
 
-Một chuỗi hash có thể có cấu trúc:
+A hash chain can be structured as:
 
 ~~~text
 event_hash[n] = HASH(
@@ -422,25 +422,25 @@ event_hash[n] = HASH(
 )
 ~~~
 
-Hash chain giúp phát hiện sửa nội dung hoặc thay đổi thứ tự khi có checkpoint đáng tin cậy. **Nó không tự bảo đảm chống xóa cả chuỗi** nếu kẻ tấn công kiểm soát nơi lưu và có thể tính lại mọi hash; cần bảo vệ checkpoint/khóa, quyền truy cập và bản sao phù hợp.
+A hash chain detects content edits or reordering when paired with a trusted checkpoint. **It does not by itself prevent truncation of the entire tail or full recomputation** if an attacker controls storage and can recompute hashes; protect checkpoints/keys, access controls, and independent replicas accordingly.
 
-Không khẳng định mọi event là “không thể sửa” chỉ vì lưu trong bảng tên `audit_log`. Sự tin cậy phụ thuộc cả quyền người vận hành, backup, replication, khóa và khả năng kiểm tra toàn vẹn.
+Never claim events are “immutable” merely because they live in a table named `audit_log`. Trustworthiness depends on operator privileges, backups, replication, keys, and integrity verification.
 
-## 14. Tái hiện quyết định lịch sử: policy version là then chốt
+## 14. Reconstructing Historical Decisions: Policy Version Is Key
 
-Giả sử một request ngày 01/11 được PDP ở region A quyết định `ALLOW`. Ngày 10/11, policy bị thu hẹp. Khi điều tra ngày 28/11, không thể chạy quyết định lịch sử chỉ bằng policy mới nhất vì kết quả có thể đã đổi.
+Suppose a request on Nov 1 was decided as `ALLOW` by a PDP in region A. On Nov 10, the policy is tightened. During an investigation on Nov 28, you cannot replay the historical decision against the latest policy because the outcome may have changed.
 
-Muốn tái hiện cần lưu hoặc truy xuất được:
+Reconstruction requires storing or retrieving:
 
-- Policy version/bundle digest thực sự được dùng.
-- Phiên bản engine/evaluator nếu thay đổi ngữ nghĩa đánh giá.
-- Các thuộc tính liên quan tại thời điểm đó: membership, role, ACL, trạng thái resource, tenant, context.
-- Thời điểm đánh giá, action, resource reference an toàn và quyết định ghi nhận.
-- Dữ liệu bên ngoài ảnh hưởng quyết định như risk score, network context hoặc thời hạn nếu có thể sử dụng hợp pháp.
+- Actual policy version/bundle digest used.
+- Engine/evaluator version if evaluation semantics changed.
+- Relevant attributes at that moment: memberships, roles, ACLs, resource status, tenant, context.
+- Evaluation timestamp, action, safe resource reference, and recorded decision.
+- External inputs affecting the decision such as risk score, network context, or deadlines where lawfully retained.
 
-**Không phải mọi sự kiện đều có thể tái chạy chính xác** nếu hệ thống chỉ lưu dữ liệu hiện tại. Vì vậy, cần quyết định mức độ bằng chứng cần thiết từ trước: snapshot của facts, version PIP hoặc bản ghi input đã tối thiểu hóa và bảo vệ. Giữ toàn bộ dữ liệu đầu vào có thể phát sinh rủi ro riêng tư, nên cân nhắc mục đích, quyền truy cập và retention.
+**Not every event can be replayed identically** if the system only retains current state. Therefore, decide the required level of evidence up front: fact snapshots, PIP versioning, or minimized, protected input records. Retaining raw inputs indiscriminately introduces privacy risk, so weigh purpose, access controls, and retention.
 
-Mẫu liên kết:
+Correlation example:
 
 ~~~json
 {
@@ -458,65 +458,65 @@ Mẫu liên kết:
 }
 ~~~
 
-`facts_snapshot_ref` chỉ nên có nếu tổ chức thực sự có kho snapshot đủ bảo vệ. Không tự thu thập mọi thông tin nhạy cảm vào log khi chưa có mục đích và quyền xử lý.
+`facts_snapshot_ref` should exist only if the organization operates a properly protected snapshot store. Never dump sensitive details into logs without a defined purpose and processing authority.
 
-## 15. Rollout từng phần và propagation đến PDP/PEP
+## 15. Partial Rollouts and Propagation to PDPs/PEPs
 
-Một thay đổi policy có thể đi từ registry đến nhiều PDP, API gateway, sidecar hoặc cache. Trong thời gian triển khai, các điểm thực thi có thể dùng các phiên bản khác nhau.
+A policy change can flow from a registry to multiple PDPs, API gateways, sidecars, or caches. During rollout, enforcement points may run different versions.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Đích | Policy version | Trạng thái |
+| Time | Target | Policy version | Status |
 | --- | --- | --- | --- |
 | 08:25 | PDP cluster A | v12 | ACTIVE |
 | 08:27 | PDP cluster B | v12 | ACTIVE |
 | 08:28 | PDP cluster C | v11 | PENDING |
 | 08:31 | PDP cluster C | v12 | ACTIVE |
 
-Nếu chỉ ghi `policy.published@08:25`, hệ thống có thể kết luận sai rằng tất cả request từ 08:25 trở đi dùng v12. Cần theo dõi:
+Logging only `policy.published@08:25` could falsely imply all requests from 08:25 onward used v12. Track:
 
-1. `target_id`/environment/region, version đã tải và digest thực tế.
-2. Kết quả xác thực bundle: chữ ký/digest, schema, engine compatibility.
-3. Thời điểm tải, kích hoạt và thời điểm xác nhận health.
-4. Danh sách target chưa cập nhật, timeout hoặc lỗi.
-5. Runtime authorization event ghi đúng version mà điểm thực thi đã dùng.
+1. `target_id`/environment/region, loaded version, and actual digest.
+2. Bundle verification outcomes: signature/digest, schema, engine compatibility.
+3. Load time, activation time, and health verification time.
+4. List of targets not yet updated, timed out, or errored.
+5. Runtime authorization events recording the exact version used by the enforcement point.
 
-Nếu thay đổi nhằm **thu hồi quyền khẩn cấp**, độ trễ propagation có thể khiến quyền cũ tiếp tục hiệu lực. Policy triển khai phải định nghĩa yêu cầu nhất quán, cách vô hiệu cache và hành vi khi PDP không lấy được version mới. Với thao tác nhạy cảm, có thể cần kiểm tra tại nguồn quyền có thẩm quyền theo chính sách fail closed.
+When a change performs an **emergency permission revocation**, propagation lag can leave old permissions active. Deployment policies must define consistency requirements, cache invalidation, and behavior when a PDP cannot fetch the new version. For sensitive actions, fail-closed checks against an authoritative permission source may be required.
 
-## 16. Rollback là một thay đổi mới, không xóa lịch sử
+## 16. Rollback Is a New Change, Never Erasing History
 
-Rollback khôi phục hành vi của một phiên bản trước, nhưng cũng là hành động cần cấp quyền, phê duyệt và audit. Ví dụ:
+A rollback restores an earlier version's behavior, yet it is still an action requiring authorization, approval, and auditing. Example:
 
 ~~~text
-v11 (cũ) -> v12 (mở quyền sai) -> v13 (rollback về nội dung tương đương v11)
+v11 (old) -> v12 (misconfigured open access) -> v13 (rollback to content equivalent to v11)
 ~~~
 
-Vẫn phải lưu rằng v12 đã có hiệu lực trong một khoảng thời gian và những request nào sử dụng v12. Không ghi đè v12 bằng nội dung v11 hoặc xóa `policy.activated(v12)` để “dọn lịch sử”.
+You must still retain that v12 was active during an interval and which requests ran under v12. Never overwrite v12 with v11's content or delete `policy.activated(v12)` to “clean up history”.
 
-Event rollback nên có `change_id` riêng, `rollback_of_change_id`, version trước/sau, actor, lý do, trạng thái từng target và thời điểm có hiệu lực. Rollback có thể khôi phục quyền cũ nhưng không hoàn tác được dữ liệu đã bị đọc, export hoặc thao tác nhạy cảm đã thực hiện dưới v12; do đó cần điều tra mức độ tác động.
+Rollback events should have their own `change_id`, `rollback_of_change_id`, before/after versions, actor, rationale, per-target status, and effective time. Rolling back restores old rules, but it cannot undo data already read, exported, or sensitive operations executed under v12; impact assessment is still necessary.
 
-Một chính sách rollback cũng cần kiểm tra khả năng tương thích với dữ liệu và engine hiện tại. Không giả định mọi bundle cũ đều chạy được trên runtime mới.
+A rollback policy must also verify compatibility with current data and engine versions. Never assume every older bundle runs cleanly on newer runtimes.
 
-## 17. Phát hiện thay đổi nguy hiểm và policy drift
+## 17. Detecting Dangerous Changes and Policy Drift
 
-Audit trail không chỉ dùng khi xảy ra sự cố; nó còn là nguồn tín hiệu để phát hiện sai lệch:
+An audit trail is not only reactive; it also feeds anomaly detection:
 
-| Tín hiệu | Ý nghĩa cần kiểm tra |
+| Signal | What needs to be checked |
 | --- | --- |
-| Rule `deny` bị xóa hoặc chuyển thành `allow` | Có thể mở rộng quyền nghiêm trọng |
-| `default deny` bị thay bằng default allow | Hầu hết thao tác không khớp rule có thể được phép |
-| Cấp `policy.edit`/`policy.publish` cho role ít đặc quyền | Có thể tạo đường nâng quyền tiếp |
-| Thêm wildcard action/resource/tenant | Có thể bỏ ranh giới tenant hoặc phạm vi object |
-| Nâng hạn mức `payment.approve` bất thường | Có thể vượt phê duyệt giao dịch nhạy cảm |
-| Bỏ MFA/step-up/approval requirement | Thay đổi lớp bảo vệ cho action rủi ro cao |
-| Publish không có approval hợp lệ | Bỏ qua quy trình maker-checker |
-| Runtime digest khác approved digest | Bundle có thể bị thay sau duyệt |
-| PDP report version khác policy registry | Policy drift hoặc rollout chưa hoàn tất |
-| Thay đổi ngoài cửa sổ triển khai | Cần xác minh change/incident ticket |
+| `deny` rule deleted or flipped to `allow` | May severely broaden permissions |
+| `default deny` replaced by default allow | Most unmatched operations may be permitted |
+| Granting `policy.edit`/`policy.publish` to a low-privilege role | May create a further escalation path |
+| Adding wildcard action/resource/tenant | May break tenant isolation or object boundaries |
+| Unusually high `payment.approve` threshold | May bypass sensitive transaction approvals |
+| Removing MFA/step-up/approval requirements | Weakens defenses on high-risk actions |
+| Publishing without valid approval | Bypasses maker-checker process |
+| Runtime digest differs from approved digest | Bundle may have been altered post-approval |
+| PDP reports version differing from policy registry | Policy drift or incomplete rollout |
+| Change outside deployment window | Verify against change/incident ticket |
 
-Cảnh báo nên gửi về nơi có người chịu trách nhiệm và có quy trình xử lý. Không kết luận mọi thay đổi tăng quyền đều là tấn công: chúng có thể thuộc một yêu cầu hợp lệ đã được duyệt. Tín hiệu từ audit cần được đối chiếu ticket, policy impact và trạng thái triển khai.
+Alerts should route to accountable owners with an operational triage workflow. Do not conclude every permission-widening change is an attack: it may belong to an approved request. Audit signals should be correlated with tickets, policy impact, and deployment state.
 
-Một số **bất biến** đáng đưa vào kiểm tra tự động:
+Important **invariants** worth encoding into automated checks:
 
 ~~~text
 assert activated_bundle_digest == approved_bundle_digest
@@ -527,28 +527,28 @@ assert every_runtime_policy_version_is_traceable_to_approved_or_emergency_change
 assert cross_tenant_change_is_rejected_without_explicit_authority
 ~~~
 
-Với global policy, đừng suy ra quyền toàn hệ thống từ quyền tenant admin. Phải có scope và action riêng.
+For global policies, never infer system-wide authority from a tenant admin role. Require dedicated scopes and actions.
 
-## 18. Bảo vệ dữ liệu nhạy cảm trong audit
+## 18. Protecting Sensitive Data in Audits
 
-Policy có thể chứa điều kiện liên quan đến địa chỉ mạng nội bộ, nhóm đặc biệt, ngưỡng cảnh báo hoặc định danh người dùng. Audit cần đủ chứng cứ nhưng không nên đẩy mọi chi tiết ra hệ thống log rộng.
+Policies can encode internal network ranges, special groups, alert thresholds, or user identifiers. Audits need sufficient evidence without broadcasting every detail to general log systems.
 
-Các biện pháp:
+Measures:
 
-- Ghi mã rule và loại thay đổi thay vì copy nguyên policy vào access log.
-- Lưu full diff hoặc snapshot trong policy registry/audit store có quyền đọc riêng.
-- Redact secret, token, credential và dữ liệu cá nhân trong payload, error và ticket.
-- Hạn chế người đọc các event liên quan global policy, tenant khác và break-glass.
-- Không dùng `policy_id` nhạy cảm, user ID hoặc tenant ID làm metric label có cardinality cao.
-- Phân quyền cả API tìm kiếm audit, dashboard, export, backup và snapshot.
-- Chỉ lưu theo mục đích kiểm toán, thời hạn retention và nghĩa vụ pháp lý/nội bộ.
-- Không cho client yêu cầu “debug=true” để nhận toàn bộ diff hoặc reason code của policy bí mật.
+- Record rule IDs and change types instead of copying entire policies into access logs.
+- Store full diffs or snapshots in a policy registry/audit store with separate read permissions.
+- Redact secrets, tokens, credentials, and personal data in payloads, errors, and tickets.
+- Restrict read access for events touching global policies, other tenants, and break-glass actions.
+- Do not use sensitive `policy_id`, user IDs, or tenant IDs as high-cardinality metric labels.
+- Enforce authorization on audit search APIs, dashboards, exports, backups, and snapshots.
+- Retain data only per audit purpose, retention schedule, and legal/internal obligations.
+- Never allow clients to pass `debug=true` to retrieve full diffs or confidential policy reason codes.
 
-Cần phân biệt **ẩn nội dung với người dùng cuối** và **giữ bằng chứng đầy đủ trong vùng được phân quyền**. Nếu audit chỉ chứa `"changed": true`, khó điều tra; nếu mọi người vận hành đều xem được toàn bộ policy, hệ thống mất lợi ích từ phân quyền log.
+Distinguish **hiding content from end users** from **retaining full evidence inside an authorized zone**. If audits only record `"changed": true`, investigations stall; if every operator can read every policy, log access control loses its value.
 
-## 19. Ví dụ TypeScript: service quản lý thay đổi policy
+## 19. TypeScript Example: Policy Change Management Service
 
-Đoạn pseudocode sau minh họa trách nhiệm ở server. Nó giả định các service `authz`, `policyRepo`, `auditOutbox` và `approvalRepo` đã có contract đáng tin cậy.
+The pseudocode below illustrates server responsibilities. It assumes `authz`, `policyRepo`, `auditOutbox`, and `approvalRepo` implement trustworthy contracts.
 
 ~~~ts
 async function publishPolicy(
@@ -556,7 +556,7 @@ async function publishPolicy(
   changeId: string,
   expectedVersion: number
 ) {
-  // Lấy thay đổi đã lưu từ server; không tin actor/approver do client gửi.
+  // Fetch stored change from server; never trust client-sent actor/approver.
   const change = await policyRepo.getChange(changeId);
   if (!change) throw publicError(404, "CHANGE_NOT_FOUND");
 
@@ -585,7 +585,7 @@ async function publishPolicy(
       : publicError(403, "ACCESS_DENIED");
   }
 
-  // Bằng chứng phê duyệt phải gắn với đúng nội dung/scope ứng viên.
+  // Approval evidence must bind to the exact candidate content/scope.
   const candidate = await policyRepo.getCandidate(changeId);
   const digest = digestCanonicalPolicy(candidate);
   const approvals = await approvalRepo.getValidApprovals(changeId);
@@ -599,7 +599,7 @@ async function publishPolicy(
     throw publicError(409, "APPROVAL_REQUIRED");
   }
 
-  // Transaction có optimistic lock và outbox.
+  // Transaction with optimistic locking and outbox.
   const result = await policyRepo.transaction(async (tx) => {
     const current = await tx.getPolicyForUpdate(change.policyId);
     if (current.version !== expectedVersion) {
@@ -625,42 +625,42 @@ async function publishPolicy(
     return published;
   });
 
-  // Triển khai và xác nhận ACTIVATED là bước riêng, được audit riêng.
+  // Deployment and ACTIVATED confirmation are separate steps, audited separately.
   return { changeId, version: result.version, status: "PUBLISHED" };
 }
 ~~~
 
-Pseudocode tập trung vào nguyên tắc; triển khai thật cần xử lý concurrency, kiểm tra lại trạng thái approver và quyền hiện hành tại commit, các trường bắt buộc của event, đảm bảo không bỏ sót log của trường hợp approval fail, và liên kết chặt với outbox/deploy service. Nếu outbox lỗi trong transaction, không được commit một thay đổi bắt buộc phải có audit.
+This pseudocode focuses on principles; real implementations must handle concurrency, re-check approver status and active permissions at commit time, include mandatory event fields, ensure approval-failure logs are not missed, and integrate tightly with outbox/deployment services. If outbox insertion fails in the transaction, a change requiring mandatory auditing must not commit.
 
-**Không ghi `ACTIVATED` ngay khi hàm trả `PUBLISHED`.** Chỉ tạo event kích hoạt sau khi điểm thực thi xác minh version/digest thực tế. Nếu deployment chạy ngoài transaction, cần trạng thái/timeout/retry rõ và theo dõi kết quả từng target.
+**Never emit `ACTIVATED` as soon as the function returns `PUBLISHED`.** Emit activation events only after the enforcement point verifies the actual version/digest. When deployment runs outside the transaction, define clear states, timeouts, retries, and per-target outcome tracking.
 
-## 20. Kiểm thử audit policy change
+## 20. Testing Policy Change Auditing
 
-Tạo fixture với hai tenant Acme/Beta; một policy reader, một editor, hai approver độc lập, một deployer, service account CI, tài khoản break-glass và policy phân quyền nội dung/giới hạn hành động. Có các version v11, v12 và runtime target.
+Create fixtures with two tenants Acme/Beta, a policy reader, an editor, two independent approvers, a deployer, a CI service account, a break-glass account, and policies governing content/action limits. Include versions v11, v12, and runtime targets.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| User không có `policy.edit` tạo thay đổi | Bị từ chối; audit ghi nỗ lực an toàn; policy không đổi |
-| Tenant admin Acme sửa policy Beta hoặc global | Từ chối theo scope, không vượt tenant |
-| Editor cố tự approve | Từ chối nếu yêu cầu SoD; không có approval hợp lệ |
-| Approver duyệt candidate A, sau đó A bị sửa thành B | Approval không còn hợp lệ; publish B bị chặn |
-| Có hai request publish đồng thời cùng expected version | Chỉ một chuyển trạng thái phù hợp; request còn lại conflict |
-| PDP/PIP lỗi khi kiểm tra quyền publish | Không cho publish; phân biệt ERROR và DENY |
-| Publish thiếu approval hoặc step-up bắt buộc | Không đổi policy active |
-| Publish bundle hợp lệ nhưng chỉ 2/3 PDP được cập nhật | Audit là PARTIAL; không báo toàn hệ thống ACTIVE |
-| Một request runtime dùng v11 trong lúc rollout v12 | Decision log ghi đúng v11 và evaluator tương ứng |
-| Rollback v12 | Sinh version và event mới; lịch sử v12 giữ nguyên |
-| CI triển khai thay đổi từ user đề xuất | Audit có service actor và on-behalf-of/truy vết người đề xuất |
-| Cố sửa/xóa audit sau deploy | Bị ngăn hoặc phát hiện qua kiểm tra toàn vẹn/quyền |
-| Policy diff chứa token/secret | Event/log công khai không chứa secret; snapshot được bảo vệ |
-| Audit delivery retry | Event ID ngăn nhân đôi kết quả kiểm toán |
-| User Acme tìm audit policy của Beta | Truy vấn bị phân quyền; không lộ rule/tenant bí mật |
-| Thay đổi default deny hoặc wildcard privilege | Cảnh báo/impact check theo quy tắc đã định |
-| Lỗi mất kết nối audit bắt buộc trong transaction | Không commit thay đổi policy nếu không đảm bảo bằng chứng bền vững |
+| User lacking `policy.edit` creates a change | Denied; audit safely logs attempt; policy unchanged |
+| Acme tenant admin edits Beta or global policy | Denied by scope, no cross-tenant modification |
+| Editor attempts self-approval | Denied if SoD required; no valid approval created |
+| Approver approves candidate A, then A is altered to B | Approval invalidated; publishing B blocked |
+| Two concurrent publish requests with same expected version | Only one transitions state properly; the other hits conflict |
+| PDP/PIP fails during publish authorization check | Publish blocked; distinguish ERROR from DENY |
+| Publishing without required approval or step-up | Active policy unchanged |
+| Valid bundle published but only 2/3 PDPs updated | Audit reflects PARTIAL; do not mark system-wide ACTIVE |
+| Runtime request uses v11 during v12 rollout | Decision log accurately records v11 and matching evaluator |
+| Rolling back v12 | Produces new version and event; v12 history preserved |
+| CI deploys user-proposed change | Audit records service actor and on-behalf-of/proposer trail |
+| Attempt to edit/delete audit post-deploy | Prevented or detected via integrity/access controls |
+| Policy diff contains token/secret | Public events/logs exclude secret; snapshot protected |
+| Audit delivery retries | Event ID prevents duplicate audit outcomes |
+| Acme user searches Beta policy audits | Query authorized per tenant; no secret rules/tenants leaked |
+| Disabling default deny or adding wildcard privilege | Alerts/impact checks trigger per defined rules |
+| Mandatory audit connection fails in transaction | Policy change does not commit without durable evidence |
 
-Ngoài unit test cho authorization rules và schema validator, cần integration test luồng đề xuất – duyệt – publish – activate – rollback, thử nhiều tenant/role, cùng lúc, retry và lỗi từng phần. Có thể bổ sung property-based test để sinh thay đổi rule và kiểm tra các bất biến quan trọng.
+Beyond unit tests for authorization rules and schema validators, run integration tests covering propose – approve – publish – activate – rollback across tenants/roles, concurrency, retries, and partial failures. Property-based tests can also generate rule mutations to verify key invariants.
 
-Ví dụ assertion:
+Assertion examples:
 
 ~~~text
 for every activated_policy_version:
@@ -676,32 +676,32 @@ for every rejected_policy_change:
     assert no_unauthorized_mutation_to_active_policy
 ~~~
 
-**Kiểm tra cả đường đọc audit.** Một hệ thống ghi đầy đủ nhưng để user thường xem toàn bộ diff policy hoặc xóa lịch sử vẫn không đạt yêu cầu bảo mật.
+**Test the audit read path too.** A system that logs everything yet lets ordinary users read full policy diffs or delete history still fails security requirements.
 
-## 21. Bài tập thực hành: audit thay đổi quyền export
+## 21. Hands-on Exercise: Auditing Export Permission Changes
 
-Giả sử tenant Acme có policy `document.export`: chỉ role `FINANCE_MANAGER` được export tối đa 100 bản ghi. User `Lan` đề xuất cho phép role `FINANCE_ANALYST` export tối đa 1000 bản ghi trong 30 ngày. Bộ phận an ninh phải phê duyệt; CI triển khai đến hai PDP; sau đó có thể rollback.
+Suppose tenant Acme has policy `document.export`: only role `FINANCE_MANAGER` can export up to 100 records. User `Lan` proposes letting role `FINANCE_ANALYST` export up to 1000 records for 30 days. Security must approve; CI deploys to two PDPs; afterward a rollback may occur.
 
-Hãy thiết kế:
+Design the following:
 
-1. Định nghĩa chính sách cấp quyền `policy.edit`, `policy.approve`, `policy.publish` và `audit.policy.read` theo role, tenant và ngữ cảnh.
-2. Mô tả schema cho `policy.change_requested`, `policy.change_approved`, `policy.published`, `policy.activated` và `policy.rolled_back`.
-3. Lưu bản candidate bất biến, tính digest, bảo đảm approval gắn với đúng bản và hết hiệu lực khi thay rule.
-4. Viết impact check phát hiện việc thêm role `FINANCE_ANALYST`, tăng giới hạn và thời hạn 30 ngày.
-5. Dùng event outbox để bảo đảm thay đổi policy bền vững luôn có chứng cứ audit.
-6. Mô phỏng hai PDP cập nhật không đồng thời; decision log phải ghi policy version đang dùng.
-7. Viết test chặn Lan tự duyệt, user thuộc Beta sửa policy Acme, sửa bundle sau approval và xóa audit event.
-8. Thực hiện rollback bằng một version mới và tái hiện lịch sử những quyết định đã chạy bằng version cũ.
+1. Authorization policies for `policy.edit`, `policy.approve`, `policy.publish`, and `audit.policy.read` by role, tenant, and context.
+2. Schemas for `policy.change_requested`, `policy.change_approved`, `policy.published`, `policy.activated`, and `policy.rolled_back`.
+3. Immutable candidate storage and digest computation, ensuring approval binds to the exact candidate and expires when rules change.
+4. Impact checks detecting the addition of `FINANCE_ANALYST`, limit increase, and 30-day window.
+5. An event outbox ensuring durable policy changes always carry audit evidence.
+6. Simulation of two PDPs updating asynchronously; decision logs must record the active policy version used.
+7. Tests blocking Lan from self-approving, Beta users from editing Acme's policy, post-approval bundle edits, and audit event deletion.
+8. Performing a rollback using a new version and reconstructing historical decisions evaluated under the old version.
 
-Các câu hỏi tự kiểm tra trước khi triển khai:
+Self-check questions before implementation:
 
-- Audit có liên kết được **người đề xuất, approver, deployer và người/nguồn yêu cầu thực tế** không?
-- Version và digest có được gắn với **đúng policy, tenant, environment và phạm vi** không?
-- Có phân biệt lúc approve, publish và lúc PDP thực sự kích hoạt không?
-- Mọi đường sửa policy (UI, API, CLI, CI, migration, emergency) có được kiểm soát và ghi nhận không?
-- Có thể chứng minh approval áp dụng cho chính xác nội dung được deploy không?
-- Audit có độ bền, quyền đọc, cơ chế phát hiện sửa/xóa và retention thích hợp không?
-- Khi rollback, có giữ nguyên lịch sử phiên bản gây sự cố và các quyết định runtime không?
-- Các thay đổi nới quyền, cross-tenant hoặc phá SoD có được kiểm thử và cảnh báo không?
+- Does the audit link the **proposer, approver, deployer, and actual requester/source**?
+- Are version and digest bound to the **exact policy, tenant, environment, and scope**?
+- Does it distinguish approval time, publication time, and when the PDP actually activates?
+- Are all policy modification paths (UI, API, CLI, CI, migration, emergency) controlled and recorded?
+- Can you prove the approval applied to the exact content deployed?
+- Does the audit have appropriate durability, read permissions, tamper detection, and retention?
+- On rollback, are the incident-causing version history and runtime decisions preserved?
+- Are privilege-widening, cross-tenant, or SoD-breaking changes tested and alerted?
 
-**Ghi nhớ:** Kiểm toán thay đổi policy giúp trả lời **vì sao một quyết định phân quyền đã thay đổi theo thời gian**. Một audit trail đáng tin cậy phải gắn đúng chủ thể, hành động, policy, phạm vi tenant, nội dung/version, sự phê duyệt, thời điểm có hiệu lực và kết quả thực thi; được lưu bền vững, kiểm soát quyền đọc và không thể dễ dàng bị xóa dấu vết bởi người có quyền sửa chính sách.
+**Takeaway:** Auditing policy changes answers **why an authorization decision changed over time**. A trustworthy audit trail must bind subject, action, policy, tenant scope, content/version, approval, effective timestamp, and execution outcome; be durably stored, read-protected, and resistant to erasure by those authorized to modify policies.

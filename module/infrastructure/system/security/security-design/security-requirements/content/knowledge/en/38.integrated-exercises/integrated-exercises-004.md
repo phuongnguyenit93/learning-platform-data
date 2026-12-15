@@ -1,137 +1,137 @@
-# Thực hành tổng hợp: lập data flow diagram cho yêu cầu bảo mật
+# Integrated Practice: Creating a Data Flow Diagram for Security Requirements
 
-## 1. Mục tiêu và sản phẩm cần bàn giao
+## 1. Objectives and Deliverables
 
-**Data flow diagram**, viết tắt là DFD, mô tả dữ liệu đi từ đâu, qua xử lý nào, được lưu ở đâu và được chuyển tới ai. Trong thiết kế yêu cầu bảo mật, DFD giúp nhận diện tài sản, ranh giới tin cậy, danh tính và những điểm có thể đọc, sửa hoặc tiết lộ dữ liệu.
+A **Data Flow Diagram**, abbreviated DFD, describes where data originates, through which processes it passes, where it is stored, and to whom it is transferred. In security requirements engineering, a DFD helps identify assets, trust boundaries, identities, and points where data can be read, modified, or disclosed.
 
-Một sơ đồ có biểu tượng máy chủ và mũi tên chưa đủ nếu không biết mũi tên mang dữ liệu gì. Ngược lại, DFD không cần thể hiện từng lớp mã hoặc từng gói mạng để trở nên hữu ích. Độ chi tiết phải đủ để đặt câu hỏi và viết yêu cầu kiểm chứng được.
+A diagram of server icons and arrows is insufficient if you do not know what data the arrows carry. Conversely, a DFD need not show individual code classes or network packets to be useful. The level of detail must suffice to ask questions and write verifiable requirements.
 
-Bài thực hành yêu cầu tạo:
+This practice exercise requires creating:
 
-1. Tuyên bố phạm vi, giả định và các câu hỏi chưa được xác nhận.
-2. Sơ đồ ngữ cảnh cho toàn hệ thống đang xét.
-3. Sơ đồ phân rã cho một luồng nghiệp vụ có rủi ro.
-4. Danh mục thành phần, từ điển luồng và dữ liệu lưu trữ.
-5. Ranh giới tin cậy và nguồn có thẩm quyền cho các quyết định quan trọng.
-6. Các yêu cầu về xác thực, phân quyền, dữ liệu, audit và phục hồi được suy ra từ mô hình.
-7. Liên kết tới tiêu chí chấp nhận và bằng chứng xác minh.
+1. A scope statement, assumptions, and unconfirmed questions.
+2. A context diagram for the entire system under consideration.
+3. A decomposition diagram for a risky business flow.
+4. A component catalog, flow dictionary, and data stores list.
+5. Trust boundaries and authoritative sources for critical decisions.
+6. Authentication, authorization, data, audit, and recovery requirements derived from the model.
+7. Links to acceptance criteria and verification evidence.
 
-Người học nên tự vẽ bản đầu trước khi đối chiếu với phần mẫu. Các tên, định danh và thời hạn trong bài là giả định phục vụ bài tập, không phải cấu hình hoặc mức bảo vệ mặc định cho mọi hệ thống.
+Learners should draw an initial draft before comparing with the sample section. Names, identifiers, and durations in the exercise are assumptions for practice, not default configurations or protection levels for every system.
 
-## 2. Đề bài: xuất báo cáo học viên cho nhiều tổ chức
+## 2. Problem Statement: Multi-Organization Learner Report Export
 
-### 2.1. Luồng nghiệp vụ hợp lệ
+### 2.1. Valid Business Flow
 
-Nền tảng phục vụ các tổ chức độc lập. Người dùng có quyền xuất yêu cầu tạo báo cáo học viên. API xác minh danh tính, kiểm tra quyền và tạo tác vụ. Hàng đợi chuyển thông điệp tới worker; worker đọc dữ liệu, tạo tệp trong kho kết quả. Người yêu cầu xem trạng thái rồi tải qua cổng cấp nội dung.
+The platform serves independent organizations. Authorized users request learner report exports. The API verifies identity, checks permissions, and creates a job. A queue delivers the message to a worker; the worker reads data and writes a file in the results store. The requester views status and downloads through a content-delivery gateway.
 
-Mỗi báo cáo chỉ thuộc một tổ chức. Người dùng có thể là thành viên của nhiều tổ chức với quyền khác nhau. Trong phạm vi bài tập, chỉ người yêu cầu ban đầu, khi vẫn đủ quyền xuất đối với phạm vi báo cáo, được xem trạng thái và tải kết quả.
+Each report belongs to only one organization. A user may belong to multiple organizations with different permissions. Within the exercise scope, only the original requester, while still holding sufficient export permissions for the report scope, may view status and download results.
 
-### 2.2. Các giả định kiến trúc của bản mẫu
+### 2.2. Architectural Assumptions of the Sample
 
-- Dịch vụ danh tính là một hệ thống bên ngoài phạm vi ứng dụng. Trong thiết kế minh họa, API và cổng tải gọi dịch vụ để xác minh bằng chứng mà người dùng gửi.
-- Nguồn quyền nghiệp vụ và quan hệ sở hữu nằm trong kho dữ liệu ứng dụng. Dịch vụ danh tính xác minh danh tính; nó không thay nguồn quyền trên báo cáo.
-- Worker dùng danh tính kỹ thuật riêng, đồng thời giữ liên hệ với người khởi tạo và phạm vi tác vụ. Nó không được coi quyền đọc kỹ thuật là quyền nghiệp vụ của mọi yêu cầu.
-- Kho kết quả không cung cấp đường tải công khai hoặc URL truy cập trực tiếp cho trình duyệt. Mọi lần cấp nội dung trong bản mẫu đều qua cổng tải.
-- Mã hóa lưu trữ do nền tảng kho dữ liệu cung cấp. Ứng dụng không gọi dịch vụ khóa để giải mã từng tệp trong bản mẫu này; quản lý khóa là phụ thuộc phải được làm rõ trong góc nhìn lưu trữ và phục hồi.
-- Có bộ tiếp nhận audit riêng, giữ sự kiện trong kho audit. Các thao tác nhạy cảm cần biết sự kiện đã được ghi bền vững hay chưa theo yêu cầu sẽ đặc tả.
+- The identity service is an external system outside the application scope. In the illustrative design, the API and download gateway call the service to verify caller-submitted credentials.
+- Business permission sources and ownership relationships reside in the application data store. The identity service verifies identity; it does not replace permission sources on reports.
+- The worker uses its own technical identity while maintaining linkage to the initiator and job scope. It must not treat technical read privileges as business permissions for arbitrary requests.
+- The results store provides no public download paths or direct-access URLs to browsers. All content delivery in the sample goes through the download gateway.
+- Storage encryption is provided by the data-store platform. The application does not call a key service to decrypt individual files in this sample; key management is a dependency to clarify in storage and recovery views.
+- A dedicated audit receiver persists events in an audit store. Sensitive operations need to know whether events were durably recorded per specifications to be defined.
 
-Đây là giả định của bài tập, không phải kết luận về một hệ thống đang vận hành. Nếu kiến trúc thật dùng xác minh token cục bộ, URL trực tiếp hoặc mã hóa phía ứng dụng, phải sửa mô hình và các luồng liên quan.
+These are exercise assumptions, not conclusions about an operating system. If a real architecture uses local token verification, direct URLs, or application-level encryption, update the model and related flows.
 
-### 2.3. Dữ liệu và trạng thái cần bảo vệ
+### 2.3. Data and States to Protect
 
-Báo cáo chứa định danh học viên, tên hiển thị, thông tin liên hệ và tiến độ học, được giả định là dữ liệu nhạy cảm. Còn có bằng chứng danh tính, quyền xuất, định danh tác vụ, quan hệ tổ chức, tệp tạm, cấu hình và dữ liệu audit.
+Reports contain learner IDs, display names, contact details, and learning progress, assumed to be sensitive data. There are also identity credentials, export permissions, job IDs, organization relationships, temporary files, configurations, and audit data.
 
-Phạm vi chính bắt đầu từ yêu cầu xuất, bao gồm xử lý nền, công bố kết quả và cấp nội dung. Vòng đời audit, xóa dữ liệu và phục hồi được biểu diễn bằng các góc nhìn bổ sung. Không bỏ chúng chỉ vì chúng không nằm trên đường người dùng bấm nút tải.
+The primary scope begins at the export request, covering background processing, result publication, and content delivery. Audit lifecycles, data deletion, and recovery are represented in supplementary views. Do not omit them simply because they are not on the path where users click a download button.
 
-## 3. Dùng đúng các thành phần của DFD
+## 3. Using DFD Elements Properly
 
-| Thành phần | Ý nghĩa | Ví dụ trong bài | Lỗi cần tránh |
+| Element | Meaning | Examples in the exercise | Mistakes to avoid |
 | --- | --- | --- | --- |
-| Thực thể ngoài | Nguồn hoặc nơi nhận nằm ngoài hệ thống đang mô hình hóa | Trình duyệt người dùng, dịch vụ danh tính | Hiểu ngoài phạm vi là không cần phân tích |
-| Tiến trình | Biến đổi, kiểm tra hoặc điều phối dữ liệu | API xuất, worker, cổng tải, bộ tiếp nhận audit | Chỉ ghi tên máy chủ mà không biết nó làm gì |
-| Kho dữ liệu | Nơi dữ liệu được giữ để dùng sau | Kho nghiệp vụ, hàng đợi, kho tệp, kho audit | Bỏ cache và tệp tạm có ảnh hưởng bảo mật |
-| Luồng dữ liệu | Một tập dữ liệu chuyển theo hướng xác định | Thông điệp tác vụ, bản ghi báo cáo, kết quả xác minh | Đặt tên bằng thao tác điều khiển nhưng không nêu dữ liệu |
-| Ranh giới tin cậy | Điểm thay đổi giả định về quyền, chủ thể quản lý hoặc độ tin cậy | Trình duyệt sang dịch vụ, dịch vụ sang kho dùng chung | Đồng nhất hoàn toàn với sơ đồ mạng |
+| External entity | Source or sink outside the modeled system | User browser, identity service | Assuming out-of-scope means no analysis needed |
+| Process | Transforms, checks, or orchestrates data | Export API, worker, download gateway, audit receiver | Listing server names without knowing what they do |
+| Data store | Place where data rests for later use | Business store, queue, file store, audit store | Omitting security-relevant caches and temporary files |
+| Data flow | A dataset moving in a defined direction | Job message, report record, verification result | Naming by control actions without stating data |
+| Trust boundary | Point where privilege, administrative owner, or trust assumptions change | Browser to service, service to shared store | Conflating completely with a network diagram |
 
-### 3.1. DFD khác sơ đồ trình tự
+### 3.1. DFDs Differ from Sequence Diagrams
 
-Mũi tên DFD biểu diễn dữ liệu, không tự khẳng định thứ tự thực hiện. Đọc hình từ trái sang phải không chứng minh API đã kiểm tra quyền trước khi tạo tác vụ. Thứ tự đó phải có yêu cầu và có thể cần sơ đồ trình tự hoặc trạng thái bổ sung.
+DFD arrows represent data, not execution order. Reading left to right does not prove the API checked permissions before creating a job. That order requires requirements and may need supplementary sequence or state diagrams.
 
-Một lời gọi và kết quả trả về là hai hướng dữ liệu. Trong sơ đồ chi tiết, nên tách để thấy dữ liệu nhạy cảm đi ngược về đâu. Nếu gộp nhiều thông điệp thành một nhóm để hình dễ đọc, từ điển phải nói rõ nội dung và hướng từng phần.
+A call and its returned result are two data directions. In detailed diagrams, separate them to see where sensitive data flows back. If grouping messages for diagram readability, the dictionary must specify the content and direction of each part.
 
-### 3.2. Mô hình logic không bị buộc vào một máy hoặc một công cụ
+### 3.2. Logical Models Are Not Tied to One Machine or Tool
 
-Một tiến trình có thể chạy trên nhiều nút; nhiều tiến trình có thể cùng nằm trên một hạ tầng. Hàng đợi là kho giữ thông điệp trong mô hình logic dù nền tảng thực thi có nhiều thành phần bên trong.
+One process may run on multiple nodes; multiple processes may share infrastructure. A queue is a message store in the logical model even if its runtime platform has multiple internal components.
 
-Sơ đồ triển khai có thể bổ sung vùng mạng, tài khoản nền tảng và giao thức. DFD vẫn cần giữ được quan hệ dữ liệu và quyền khi đổi công nghệ triển khai.
+Deployment diagrams may add network zones, platform accounts, and protocols. The DFD must still preserve data and permission relationships when deployment technologies change.
 
-### 3.3. Kiểm tra quy tắc kết nối
+### 3.3. Checking Connection Rules
 
-Dữ liệu đi giữa một thực thể ngoài và một kho thường cần đi qua tiến trình thực sự tiếp nhận hoặc cấp dữ liệu. Nếu người dùng tải trực tiếp từ kho, mô hình phải thể hiện giao diện cấp nội dung của kho như một tiến trình hoặc dịch vụ liên quan, cùng cơ chế quyền; không chỉ bỏ đường đó khỏi hình.
+Data moving between an external entity and a store usually needs to pass through a process that actually receives or serves the data. If users download directly from storage, the model must depict the storage's content-serving interface as a relevant process or service along with its permission mechanism, rather than omitting that path from the diagram.
 
-Khi hai kho trao đổi dữ liệu, cần biết tiến trình sao chép hoặc đồng bộ nào thực hiện và bằng danh tính nào. Một mũi tên “backup” không có chủ thể hay dữ liệu rõ sẽ khó suy ra yêu cầu bảo mật.
+When two stores exchange data, identify which copy or sync process performs it and under which identity. A "backup" arrow without a clear principal or data description makes deriving security requirements difficult.
 
-## 4. Bước 1: chốt phạm vi và lập sơ đồ ngữ cảnh
+## 4. Step 1: Lock Scope and Draw Context Diagram
 
-### 4.1. Ghi rõ quy ước cấp độ
+### 4.1. State Level Conventions Clearly
 
-Trong bài, sơ đồ ngữ cảnh chỉ có một tiến trình đại diện toàn bộ chức năng được xét; sơ đồ Level 1 phân rã chức năng đó. Tên cấp có thể khác giữa các nhóm. Cần ghi quy ước thay vì tranh luận từ tên gọi khi cấu trúc đã rõ.
+In this exercise, the context diagram has a single process representing the entire function under review; the Level 1 diagram decomposes that function. Level names may vary across teams. Record the convention rather than debating terminology when the structure is clear.
 
-Ở mức ngữ cảnh, các kho nội bộ không phải thực thể bên ngoài. Dịch vụ danh tính bên ngoài vẫn cần hiện ra vì có trao đổi ảnh hưởng quyết định xác thực.
+At the context level, internal stores are not external entities. The external identity service still appears because its exchanges affect authentication decisions.
 
 ```mermaid
 flowchart LR
-    E1["E1 - Trình duyệt người dùng"]
-    S(("S - Chức năng xuất báo cáo"))
-    E2["E2 - Dịch vụ danh tính"]
-    E1 -->|C01: yêu cầu và bằng chứng danh tính| S
-    S -->|C02: trạng thái, nội dung hoặc lỗi| E1
-    S -->|C03: yêu cầu xác minh danh tính| E2
-    E2 -->|C04: kết quả xác minh| S
+    E1["E1 - User browser"]
+    S(("S - Report export function"))
+    E2["E2 - Identity service"]
+    E1 -->|C01: request and identity credentials| S
+    S -->|C02: status, content, or error| E1
+    S -->|C03: identity verification request| E2
+    E2 -->|C04: verification result| S
 ```
 
-### 4.2. Giữ cân bằng khi phân rã
+### 4.2. Preserve Balance When Decomposing
 
-Các luồng qua ranh giới của sơ đồ cha phải xuất hiện tương ứng trong sơ đồ con, có thể được tách nhỏ hơn. Trong bài:
+Flows crossing the boundary of the parent diagram must appear equivalently in child diagrams, possibly split finer. In this exercise:
 
-- C01 được phân thành yêu cầu tạo hoặc xem tác vụ và yêu cầu tải.
-- C02 được phân thành phản hồi tác vụ và phản hồi nội dung tải.
-- C03, C04 được phân thành trao đổi xác minh của API và của cổng tải.
+- C01 decomposes into job create/view requests and download requests.
+- C02 decomposes into job responses and download content responses.
+- C03, C04 decompose into verification exchanges from the API and from the download gateway.
 
-Nếu thêm một đối tác bên ngoài ở Level 1 mà sơ đồ ngữ cảnh không có, cần cập nhật ngữ cảnh hoặc giải thích đó là góc nhìn mở rộng. Không làm mất một đường dữ liệu chỉ vì chia sơ đồ thành nhiều trang.
+If adding an external partner at Level 1 missing from the context diagram, update the context or explain it as an expanded view. Do not lose data paths simply by splitting diagrams across pages.
 
-## 5. Bước 2: phân rã luồng chính
+## 5. Step 2: Decompose the Main Flow
 
-### 5.1. Danh mục thành phần
+### 5.1. Component Catalog
 
-| Định danh | Thành phần | Trách nhiệm và dữ liệu liên quan |
+| ID | Component | Responsibilities and related data |
 | --- | --- | --- |
-| P1 | API tác vụ | Tiếp nhận yêu cầu, xác minh danh tính, kiểm tra quyền, quản lý tác vụ và trạng thái |
-| P2 | Worker báo cáo | Nhận tác vụ, kiểm tra điều kiện thực thi, đọc đúng dữ liệu, tạo kết quả |
-| P3 | Cổng tải | Xác minh người gọi, quyền hiện hành và quan hệ báo cáo trước khi cấp nội dung |
-| P4 | Bộ tiếp nhận audit | Kiểm tra sự kiện, ghi bền vững và trả trạng thái tiếp nhận |
-| D1 | Kho nghiệp vụ | Dữ liệu học viên, nguồn quyền, quan hệ tổ chức, tác vụ và metadata báo cáo |
-| D2 | Hàng đợi | Thông điệp tác vụ đang chờ xử lý và thông tin thử lại được quản lý |
-| D3 | Kho kết quả | Tệp báo cáo cùng metadata cần cho truy cập và vòng đời |
-| D4 | Kho audit | Sự kiện nhạy cảm, nguồn phát, thời điểm và liên hệ điều tra |
+| P1 | Job API | Receives requests, verifies identity, checks permissions, manages jobs and status |
+| P2 | Report worker | Receives jobs, checks execution conditions, reads right data, generates results |
+| P3 | Download gateway | Verifies caller, current permissions, and report relationship before serving content |
+| P4 | Audit receiver | Validates events, persists durably, and returns ingestion status |
+| D1 | Business store | Learner data, permission sources, org relationships, jobs, and report metadata |
+| D2 | Queue | Pending job messages and managed retry metadata |
+| D3 | Results store | Report files and metadata required for access and lifecycle |
+| D4 | Audit store | Sensitive events, sources, timestamps, and investigation references |
 
-P4 và D4 được trình bày trong góc nhìn audit để sơ đồ chính còn đọc được. Tệp tạm trong P2 và bản sao dữ liệu được khai báo ở các phần sau; chúng không được coi là dữ liệu không tồn tại chỉ vì không vẽ thành kho riêng trong hình này.
+P4 and D4 are shown in the audit view so the main diagram stays readable. Temporary files inside P2 and data backups are declared in subsequent sections; they are not treated as non-existent merely because they are not drawn as separate stores in this diagram.
 
-### 5.2. Sơ đồ Level 1 cho tạo và tải báo cáo
+### 5.2. Level 1 Diagram for Creating and Downloading Reports
 
 ```mermaid
 flowchart LR
-    E1["E1 - Trình duyệt"]
-    E2["E2 - Dịch vụ danh tính"]
-    subgraph APP["Vùng xử lý ứng dụng"]
-        P1(("P1 - API tác vụ"))
+    E1["E1 - Browser"]
+    E2["E2 - Identity service"]
+    subgraph APP["Application processing zone"]
+        P1(("P1 - Job API"))
         P2(("P2 - Worker"))
-        P3(("P3 - Cổng tải"))
+        P3(("P3 - Download gateway"))
     end
-    subgraph DATA["Các dịch vụ dữ liệu được quản lý"]
-        D1[("D1 - Kho nghiệp vụ")]
-        D2[("D2 - Hàng đợi")]
-        D3[("D3 - Kho kết quả")]
+    subgraph DATA["Managed data services"]
+        D1[("D1 - Business store")]
+        D2[("D2 - Queue")]
+        D3[("D3 - Results store")]
     end
     E1 -->|F01| P1
     P1 -->|F02| E1
@@ -155,69 +155,69 @@ flowchart LR
     P3 -->|F20| E1
 ```
 
-Vùng DATA chỉ là nhóm bố cục. Nó không khẳng định D1, D2 và D3 có cùng tài khoản, quyền hoặc ranh giới quản trị. Từng dịch vụ vẫn cần danh tính truy cập và chính sách riêng.
+The DATA zone is only a layout grouping. It does not assert that D1, D2, and D3 share accounts, permissions, or administrative boundaries. Each service still requires its own access identities and policies.
 
-Các mã F giúp hình gọn; ý nghĩa nằm trong từ điển bắt buộc đi kèm. Nếu tách F05 hoặc F09 thành đọc và ghi chi tiết, phải cập nhật liên kết ở sơ đồ và các yêu cầu phụ thuộc.
+F-codes keep the diagram compact; meanings reside in the mandatory accompanying dictionary. If splitting F05 or F09 into detailed reads and writes, update links in the diagram and dependent requirements.
 
-## 6. Bước 3: lập từ điển luồng và dữ liệu
+## 6. Step 3: Build the Flow and Data Dictionary
 
-### 6.1. Luồng chính
+### 6.1. Main Flows
 
-| Luồng | Nguồn → đích | Nội dung và ý nghĩa |
+| Flow | Source → destination | Content and meaning |
 | --- | --- | --- |
-| F01 | E1 → P1 | Yêu cầu tạo hoặc xem tác vụ, bằng chứng danh tính, định danh tổ chức hoặc tác vụ do người gọi đề xuất |
-| F02 | P1 → E1 | Kết quả tạo, trạng thái được phép xem hoặc lỗi theo hợp đồng; không phải nội dung tệp |
-| F03 | P1 → E2 | Yêu cầu xác minh bằng chứng qua giao diện được phép, có danh tính kỹ thuật của P1 |
-| F04 | E2 → P1 | Kết quả xác minh và ngữ cảnh danh tính; không tự là quyết định quyền xuất |
-| F05 | P1 → D1 | Truy vấn thành viên, quyền, quan hệ tài nguyên và lệnh ghi trạng thái tác vụ hợp lệ |
-| F06 | D1 → P1 | Quan hệ, quyền, metadata tác vụ và kết quả ghi theo phạm vi truy vấn |
-| F07 | P1 → D2 | Thông điệp tác vụ đã ràng buộc người yêu cầu, tổ chức, phạm vi dữ liệu và định danh tác vụ |
-| F08 | D2 → P2 | Thông điệp được giao và metadata xử lý, có thể gồm lần thử lại; không mặc định chỉ giao đúng một lần |
-| F09 | P2 → D1 | Truy vấn quyền tại thời điểm cần thiết, truy vấn dữ liệu và lệnh cập nhật trạng thái, metadata kết quả |
-| F10 | D1 → P2 | Dữ liệu học viên được chọn, ngữ cảnh quyền và kết quả truy cập hoặc ghi |
-| F11 | P2 → D3 | Nội dung báo cáo và metadata lưu trữ theo phạm vi tác vụ |
-| F12 | D3 → P2 | Kết quả ghi, tham chiếu và phiên bản đối tượng; không phải URL công khai tự cấp quyền |
-| F13 | E1 → P3 | Yêu cầu tải, định danh báo cáo và bằng chứng danh tính |
-| F14 | P3 → E2 | Yêu cầu xác minh danh tính cho đường tải |
-| F15 | E2 → P3 | Kết quả xác minh theo chính sách; quyền nghiệp vụ vẫn cần F16, F17 |
-| F16 | P3 → D1 | Truy vấn người yêu cầu ban đầu, tổ chức sở hữu, trạng thái báo cáo và quyền hiện hành |
-| F17 | D1 → P3 | Metadata và quyết định đầu vào để xác lập phạm vi được phép |
-| F18 | P3 → D3 | Yêu cầu đọc đúng đối tượng và phiên bản theo quan hệ được hệ thống quản lý |
-| F19 | D3 → P3 | Nội dung tệp hoặc lỗi; có thể là dữ liệu rõ ở lớp ứng dụng dù kho được mã hóa khi lưu |
-| F20 | P3 → E1 | Nội dung được phép hoặc lỗi không tiết lộ dữ liệu ngoài quyền |
+| F01 | E1 → P1 | Request to create or view job, identity credentials, caller-proposed org or job ID |
+| F02 | P1 → E1 | Creation result, viewable status, or contracted error; not file content |
+| F03 | P1 → E2 | Credential verification request via allowed interface, with P1's technical identity |
+| F04 | E2 → P1 | Verification result and identity context; not itself an export-permission decision |
+| F05 | P1 → D1 | Queries for membership, permissions, resource relationships, and valid job-state writes |
+| F06 | D1 → P1 | Relationships, permissions, job metadata, and write results within query scope |
+| F07 | P1 → D2 | Job message bound with requester, organization, data scope, and job ID |
+| F08 | D2 → P2 | Delivered message and processing metadata, potentially including retries; do not assume exactly-once |
+| F09 | P2 → D1 | Permission query at needed time, data query, and status/metadata update commands |
+| F10 | D1 → P2 | Selected learner data, permission context, and access or write results |
+| F11 | P2 → D3 | Report content and storage metadata per job scope |
+| F12 | D3 → P2 | Write result, reference, and object version; not a self-authorizing public URL |
+| F13 | E1 → P3 | Download request, report ID, and identity credentials |
+| F14 | P3 → E2 | Identity verification request for the download path |
+| F15 | E2 → P3 | Policy-compliant verification result; business permissions still need F16, F17 |
+| F16 | P3 → D1 | Queries for original requester, owning organization, report status, and current permissions |
+| F17 | D1 → P3 | Metadata and decision inputs to establish permitted scope |
+| F18 | P3 → D3 | Request to read exact object and version per system-managed relationships |
+| F19 | D3 → P3 | File content or error; may be plaintext at application layer despite encryption at rest |
+| F20 | P3 → E1 | Permitted content or error without disclosing out-of-scope data |
 
-F07 không chứa mật khẩu, token người dùng hoặc toàn bộ dữ liệu học viên chỉ để worker khỏi truy vấn lại. Nếu thiết kế cần một bằng chứng ủy nhiệm riêng, phải mô tả vòng đời, phạm vi, xác minh và thu hồi; không tự coi một trường trong thông điệp là bằng chứng đáng tin cậy.
+F07 contains no passwords, user tokens, or full learner datasets just to save the worker from re-querying. If the design requires a dedicated delegation credential, describe its lifecycle, scope, verification, and revocation; do not treat a plain message field as trustworthy proof.
 
-F09, F10 bao gồm cả trạng thái công bố kết quả. Việc D3 đã ghi tệp thành công không tự cho phép đánh dấu báo cáo sẵn sàng: còn điều kiện quyền và audit cần được thực thi theo yêu cầu.
+F09 and F10 include publication state. D3 successfully writing a file does not automatically allow marking a report ready: permission and audit conditions must still be enforced per requirements.
 
-### 6.2. Dữ liệu lưu và bản sao
+### 6.2. Stored Data and Copies
 
-| Vị trí | Dữ liệu đáng chú ý | Câu hỏi cần ghi trong mô hình |
+| Location | Notable data | Questions to record in the model |
 | --- | --- | --- |
-| D1 | Dữ liệu học viên, quyền, tác vụ, quan hệ sở hữu | Ai đọc, sửa, xóa; lịch sử quyền và trạng thái có thể đối chiếu không? |
-| D2 | Phạm vi tác vụ, người yêu cầu, metadata thử lại | Hết hạn, xử lý trùng, hàng đợi lỗi và quyền đọc thông điệp thế nào? |
-| D3 | Kết quả xuất, tham chiếu phiên bản | Có đường trực tiếp ngoài P3 không; ai có thể thay nội dung hoặc metadata? |
-| D4 | Sự kiện, chủ thể và liên hệ tài nguyên | Có bí mật hoặc dữ liệu cá nhân vượt mục đích không; ai sửa và xuất được? |
-| Tệp tạm của P2 | Dữ liệu đang tạo hoặc tải trung gian | Lưu ở đâu, khi lỗi có dọn không, có thể bị tiến trình khác đọc không? |
-| Cache hoặc bản sao đọc nếu có | Quyền, metadata hoặc dữ liệu | Các thuộc tính nào ảnh hưởng quyết định, giới hạn stale và thu hồi là gì? |
-| Bản sao phục hồi | Dữ liệu, cấu hình, metadata và phụ thuộc khóa | Có thể phục hồi đúng quyền hiện hành không, có bản nào đã chứa thay đổi độc hại? |
+| D1 | Learner data, permissions, jobs, ownership relations | Who reads, edits, deletes; can permission history and state be reconciled? |
+| D2 | Job scope, requester, retry metadata | Expiration, duplicate handling, dead-letter queue, and message read permissions? |
+| D3 | Export results, version references | Any direct path bypassing P3; who can alter content or metadata? |
+| D4 | Events, principals, resource links | Any out-of-purpose secrets or personal data; who can edit and export? |
+| P2 temporary files | In-progress or intermediate download data | Where stored, cleaned on failure, readable by other processes? |
+| Caches or read replicas if any | Permissions, metadata, or data | Which attributes affect decisions, staleness limits, and revocation? |
+| Recovery backups | Data, config, metadata, and key dependencies | Can current permissions be restored accurately; could a backup contain malicious changes? |
 
-Trong bản nộp thực tế, không dùng “nếu có” để che một thành phần đã biết tồn tại. Cần xác minh có hay không, ghi người phụ trách và cập nhật sơ đồ trước khi chốt đánh giá phụ thuộc vào câu trả lời đó.
+In an actual submission, do not use "if any" to hide a component known to exist. Verify existence, assign an owner, and update the diagram before finalizing evaluations dependent on that answer.
 
-## 7. Bước 4: bổ sung audit, lỗi và phục hồi
+## 7. Step 4: Add Audit, Errors, and Recovery
 
-### 7.1. Góc nhìn audit của cùng hệ thống
+### 7.1. Audit View of the Same System
 
-Sơ đồ dưới phân rã phần audit nội bộ chưa đặt trong hình luồng chính. P1, P2 và P3 giữ nguyên định danh. Đây không phải sơ đồ con mô tả thứ tự; cam kết chỉ công bố dữ liệu sau khi audit được ghi bền vững cần yêu cầu riêng.
+The diagram below decomposes internal audit parts omitted from the main flow drawing. P1, P2, and P3 keep their IDs. This is not a sequence diagram showing ordering; commitments to publish data only after durable audit writes require separate requirements.
 
 ```mermaid
 flowchart LR
-    P1(("P1 - API tác vụ"))
+    P1(("P1 - Job API"))
     P2(("P2 - Worker"))
-    P3(("P3 - Cổng tải"))
-    subgraph OBS["Miền tiếp nhận và bảo quản audit"]
-        P4(("P4 - Tiếp nhận audit"))
-        D4[("D4 - Kho audit")]
+    P3(("P3 - Download gateway"))
+    subgraph OBS["Audit ingestion and preservation domain"]
+        P4(("P4 - Audit receiver"))
+        D4[("D4 - Audit store")]
     end
     P1 -->|A01| P4
     P2 -->|A02| P4
@@ -229,268 +229,267 @@ flowchart LR
     P4 -->|A08| P3
 ```
 
-| Luồng | Nội dung cần mô tả |
+| Flow | Content to describe |
 | --- | --- |
-| A01, A02, A03 | Sự kiện từ từng tiến trình: chủ thể khởi tạo, danh tính thực thi, tổ chức, tài nguyên, hành động, kết quả và định danh tương quan |
-| A04 | Sự kiện được chấp nhận cùng metadata nguồn và thu nhận để lưu bền vững |
-| A05 | Kết quả ghi hoặc lỗi; không được coi bộ đệm chưa bền vững là đã đáp ứng nếu yêu cầu đòi ghi bền vững |
-| A06, A07, A08 | Trạng thái tiếp nhận có thể liên hệ tới đúng sự kiện của từng tiến trình, hoặc lỗi và timeout |
+| A01, A02, A03 | Events from each process: initiating principal, executing identity, organization, resource, action, outcome, and correlation ID |
+| A04 | Accepted events with source and ingestion metadata for durable storage |
+| A05 | Write result or error; non-durable buffers do not count as satisfied if durable writes are required |
+| A06, A07, A08 | Ingestion status correlatable to each process's exact event, or error and timeout |
 
-Không ghi nội dung báo cáo, mật khẩu, token hoặc URL có khả năng cấp quyền vào sự kiện. D4 là tài sản cần bảo vệ, không phải nơi được phép chứa mọi thông tin để tiện điều tra.
+Do not write report contents, passwords, tokens, or capability-bearing URLs into events. D4 is an asset to protect, not a place permitted to hold everything for investigative convenience.
 
-Nếu sự kiện được nhận bất đồng bộ, phải làm rõ điểm xác nhận nào đáp ứng cam kết. Nếu dùng hàng đợi bền vững thay cho ghi trực tiếp D4, cần đưa hàng đợi đó vào mô hình và phân biệt ghi bền vững với có thể tra cứu.
+If events are accepted asynchronously, clarify which acknowledgment satisfies the commitment. If using a durable queue instead of writing directly to D4, include that queue in the model and distinguish durable recording from searchability.
 
-### 7.2. Góc nhìn phục hồi
+### 7.2. Recovery View
 
-Bổ sung P5 là tiến trình sao lưu và phục hồi do nền tảng quản lý, D5 là kho bản sao. Chúng thuộc phạm vi nội bộ của hệ thống mẫu, có ranh giới và danh tính riêng. Không phải mũi tên nào sau đây cũng là một lần sao chép do ứng dụng gọi; đây là mô hình logic của khả năng nền tảng phải cung cấp.
+Add P5 as the platform-managed backup and recovery process, and D5 as the backup store. They are within the internal scope of the sample system, with their own boundaries and identities. Not every arrow below is an application-invoked copy; this is a logical model of platform capabilities that must be provided.
 
-| Luồng | Nguồn → đích | Dữ liệu và mục đích |
+| Flow | Source → destination | Data and purpose |
 | --- | --- | --- |
-| B01 | D1 → P5 | Dữ liệu, metadata và trạng thái có thể thu theo cơ chế sao lưu đã chọn |
-| B02 | D3 → P5 | Nội dung, phiên bản hoặc tham chiếu được bảo toàn theo chính sách bản sao |
-| B03 | P5 → D5 | Gói bản sao và thông tin cần xác minh, nhận diện điểm phục hồi |
-| B04 | D5 → P5 | Bản sao được chọn cho diễn tập hoặc phục hồi có thẩm quyền |
-| B05 | P5 → D1 | Dữ liệu và cấu hình khôi phục theo quy tắc đối chiếu quyền hiện hành |
-| B06 | P5 → D3 | Đối tượng, metadata hoặc tham chiếu khôi phục trước khi cho phép cấp nội dung |
+| B01 | D1 → P5 | Data, metadata, and states capturable per chosen backup mechanism |
+| B02 | D3 → P5 | Content, versions, or references preserved per backup policy |
+| B03 | P5 → D5 | Backup packages and info needed to verify and identify recovery points |
+| B04 | D5 → P5 | Selected backup for authorized drills or recovery |
+| B05 | P5 → D1 | Data and configs restored per current-permission reconciliation rules |
+| B06 | P5 → D3 | Objects, metadata, or references restored before allowing content delivery |
 
-B01 và B02 không tự hứa rằng mọi bản sao nhất quán tại cùng một thời điểm. Cần xác định cách phối hợp điểm phục hồi của dữ liệu tác vụ, metadata và tệp. Nếu D1 nói báo cáo sẵn sàng nhưng D3 chưa có đúng phiên bản, chức năng phải xử lý theo yêu cầu, không trả một tệp khác cho cùng định danh.
+B01 and B02 do not automatically promise point-in-time consistency across all backups. Define how recovery points of job data, metadata, and files are coordinated. If D1 says a report is ready while D3 lacks the right version, the function must handle it per requirements rather than returning a different file under the same ID.
 
-D4 có chính sách giữ, toàn vẹn và phục hồi riêng. Nếu kiến trúc sử dụng P5 để sao lưu D4, cần thêm luồng tương ứng; bản mẫu không mặc định B01 hoặc B02 đã bao phủ audit.
+D4 has its own retention, integrity, and recovery policy. If the architecture uses P5 to back up D4, add corresponding flows; the sample does not assume B01 or B02 covers audit.
 
-Các phụ thuộc khóa do nền tảng quản lý phải được ghi trong hồ sơ D1, D3 và D5: bên quản lý, quyền sử dụng, phiên bản cần giữ và khả năng phục hồi. Nếu khóa được truy xuất qua một dịch vụ riêng bởi P5, phải thêm thực thể hoặc tiến trình, yêu cầu và kết quả thực tế vào góc nhìn này. Không vẽ dữ liệu mã hóa rồi bỏ qua điều kiện đọc lại hợp lệ.
+Platform-managed key dependencies must be documented in the profiles of D1, D3, and D5: managing party, usage permissions, versions to retain, and recoverability. If keys are retrieved via a separate service by P5, add that entity or process, requests, and actual results to this view. Do not draw encrypted data while ignoring valid decryption conditions.
 
-### 7.3. Luồng lỗi cũng mang dữ liệu
+### 7.3. Error Flows Also Carry Data
 
-Thông báo lỗi có thể chứa tên tệp, định danh tổ chức, nội dung truy vấn hoặc dữ liệu đầu vào. F02, F12, F19, F20 và các luồng phản hồi audit phải được mô tả cả khi thất bại.
+Error messages may contain filenames, organization IDs, query content, or input data. F02, F12, F19, F20, and audit response flows must be described for failures as well.
 
-Các trường hợp cần xét gồm nguồn quyền không khả dụng, ghi tệp thành công nhưng ghi metadata thất bại, audit timeout, thông điệp được giao lại và dữ liệu trong kho thay đổi giữa kiểm tra với sử dụng. Cần biết tài nguyên nào được tạo, được công bố, bị giữ lại hoặc được dọn.
+Cases to examine include unavailable permission source, file write succeeds while metadata write fails, audit timeout, redelivered messages, and store data changing between check and use. Know which resources are created, published, retained, or cleaned up.
 
-Không cần vẽ một mũi tên riêng cho mọi loại lỗi nếu nhóm luồng đã có hợp đồng đầy đủ. Nhưng một phản hồi lỗi phải có nơi nhận và dữ liệu được phép rõ ràng, không bị bỏ khỏi phân tích bảo mật.
+You need not draw a separate arrow for every error type if flow groups have complete contracts. However, error responses must have clear recipients and allowed data, not be omitted from security analysis.
 
-## 8. Bước 5: đánh dấu ranh giới tin cậy
+## 8. Step 5: Mark Trust Boundaries
 
-### 8.1. Danh mục ranh giới
+### 8.1. Boundary Catalog
 
-| Định danh | Ranh giới | Thay đổi về giả định tin cậy | Luồng liên quan |
+| ID | Boundary | Change in trust assumptions | Related flows |
 | --- | --- | --- | --- |
-| TB-01 | Trình duyệt ↔ ứng dụng | Dữ liệu và định danh do người gọi đề xuất cần được kiểm tra; phản hồi có thể tiết lộ dữ liệu | F01, F02, F13, F20 |
-| TB-02 | Ứng dụng ↔ dịch vụ danh tính | Phụ thuộc danh tính kỹ thuật, đối tác và ý nghĩa kết quả xác minh | F03, F04, F14, F15 |
-| TB-03 | Tiến trình ↔ kho nghiệp vụ | Quyền đọc, sửa dữ liệu và nguồn quan hệ sở hữu, quyền nghiệp vụ | F05, F06, F09, F10, F16, F17 |
-| TB-04 | API ↔ hàng đợi ↔ worker | Chuyển từ yêu cầu tương tác sang xử lý bất đồng bộ; quyền có thể đổi giữa hai thời điểm | F07, F08 |
-| TB-05 | Worker, cổng tải ↔ kho kết quả | Danh tính kỹ thuật cấp dữ liệu, phiên bản đối tượng và quyền công bố | F11, F12, F18, F19 |
-| TB-06 | Ứng dụng ↔ miền audit | Quyền phát sự kiện khác quyền đọc hoặc quản trị bằng chứng | A01–A08 |
-| TB-07 | Dữ liệu hoạt động ↔ miền bản sao | Quyền sao lưu, xóa, phục hồi và trạng thái lịch sử khác hiện trạng | B01–B06 |
-| TB-L | Giữa dữ liệu các tổ chức | Ranh giới quyền logic dù cùng tiến trình, bảng hoặc kho | Các luồng mang tổ chức, truy vấn dữ liệu và kết quả báo cáo |
+| TB-01 | Browser ↔ application | Caller-proposed data and IDs need verification; responses may disclose data | F01, F02, F13, F20 |
+| TB-02 | Application ↔ identity service | Depends on technical identity, partner, and meaning of verification results | F03, F04, F14, F15 |
+| TB-03 | Processes ↔ business store | Read/write permissions and sources of ownership relationships and business permissions | F05, F06, F09, F10, F16, F17 |
+| TB-04 | API ↔ queue ↔ worker | Shift from interactive request to async processing; permissions may change in between | F07, F08 |
+| TB-05 | Worker, download gateway ↔ results store | Data-serving technical identity, object versions, and publication rights | F11, F12, F18, F19 |
+| TB-06 | Application ↔ audit domain | Event-emission permissions differ from evidence read or admin permissions | A01–A08 |
+| TB-07 | Operational data ↔ backup domain | Backup, delete, recovery permissions and historical state differ from current state | B01–B06 |
+| TB-L | Between organization datasets | Logical permission boundary even within the same process, table, or store | Flows carrying organizations, data queries, and report results |
 
-TB-L không nhất thiết là một đường mạng hoặc một hộp riêng. Nó cần thể hiện trong thuộc tính và điều kiện truy cập. Một hệ thống cùng mạng nội bộ vẫn có nhiều ranh giới quyền.
+TB-L is not necessarily a network line or separate box. It must appear in attributes and access conditions. Systems on the same internal network still have multiple permission boundaries.
 
-Một luồng có thể cắt nhiều ranh giới và một vùng có thể chứa nhiều quyền khác nhau. Không suy ra mọi thứ trong một subgraph Mermaid đều được phép tin nhau.
+One flow may cross multiple boundaries, and one zone may contain varying permission levels. Do not infer that everything inside one Mermaid subgraph can trust everything else.
 
-### 8.2. Câu hỏi tại mỗi lần vượt ranh giới
+### 8.2. Questions at Every Boundary Crossing
 
-Với từng luồng, trả lời:
+For each flow, answer:
 
-1. Ai là người khởi tạo và danh tính nào thực hiện giao dịch?
-2. Nguồn nào được phép khẳng định danh tính, tổ chức, chủ sở hữu và quyền?
-3. Bên nhận có thể kiểm chứng thông tin đó bằng cách nào?
-4. Dữ liệu có nhạy cảm, có thể bị sửa, phát lại hoặc chuyển sai đối tượng không?
-5. Bên nhận có đặc quyền lớn hơn người yêu cầu không?
-6. Có thay đổi quyền, thời gian hoặc trạng thái giữa kiểm tra và sử dụng không?
-7. Khi lỗi, hệ thống từ chối, thử lại, giữ dữ liệu hay công bố kết quả?
-8. Bằng chứng nào xác nhận quyết định, và log có tạo thêm đường lộ dữ liệu không?
+1. Who is the initiator and which identity executes the transaction?
+2. Which source is authorized to assert identity, organization, owner, and permissions?
+3. How can the receiver verify that information?
+4. Is the data sensitive, or can it be altered, replayed, or routed to the wrong object?
+5. Does the receiver hold higher privileges than the requester?
+6. Can permissions, time, or state change between check and use?
+7. On failure, does the system deny, retry, retain data, or publish results?
+8. What evidence confirms the decision, and do logs create an extra data-leakage path?
 
-Bước này tạo cơ sở cho yêu cầu; nó chưa phải bằng chứng rằng triển khai đã kiểm tra đúng.
+This step forms the basis for requirements; it is not proof that the implementation checks them properly.
 
-## 9. Bước 6: suy ra yêu cầu bảo mật cụ thể
+## 9. Step 6: Derive Concrete Security Requirements
 
-### 9.1. Từ mũi tên đến cam kết
+### 9.1. From Arrows to Commitments
 
-Không nên đặt một nhãn “HTTPS” lên mọi mũi tên rồi coi phân tích đã hoàn tất. Kênh bảo vệ giải quyết một phần rủi ro truyền tải; nó không tự kiểm tra đúng tổ chức, hạn thu hồi hoặc việc worker dùng quyền rộng.
+Do not slap an "HTTPS" label onto every arrow and consider the analysis done. Transport protection addresses part of transit risk; it does not verify the right organization, revocation deadlines, or overly broad worker permissions.
 
-| Định danh | Yêu cầu minh họa | Luồng hoặc đối tượng | Tiêu chí xác minh chính |
+| ID | Illustrative requirement | Flows or objects | Key verification criteria |
 | --- | --- | --- | --- |
-| SR-DFD-01 | P1 và P3 phải xác minh danh tính theo chính sách, đúng đối tác và ngữ cảnh; thiếu bằng chứng hợp lệ không được cấp dữ liệu | F01, F03, F04, F13, F14, F15 | Thử bằng chứng hợp lệ, không hợp lệ, thiếu và lỗi dịch vụ; không chỉ kiểm tra giao diện |
-| SR-DFD-02 | Quyền dựa trên tổ chức sở hữu và quan hệ tài nguyên do hệ thống quản lý, không theo riêng định danh người gọi khai | F05, F06, F09, F10, F16, F17 | Người A tham chiếu tài nguyên thật của B phải bị từ chối, kể cả API trạng thái |
-| SR-DFD-03 | Thông điệp tác vụ phải ràng buộc người yêu cầu, tổ chức và phạm vi; worker kiểm tra điều kiện thực thi theo quyền hiện hành | F07–F10 | Sửa phạm vi, giao lại thông điệp và thu hồi quyền khi đang chờ không tạo xử lý ngoài quyền |
-| SR-DFD-04 | Chỉ người khởi tạo còn đủ quyền được xem hoặc tải; mọi điểm cấp nội dung phải phản ánh thu hồi chủ động trong giới hạn đã chốt | F02, F13, F16–F20 | Thử người khác cùng tổ chức, phiên cũ và yêu cầu sau mốc hiệu lực |
-| SR-DFD-05 | Báo cáo, tệp tạm và bản sao phải đáp ứng chính sách bảo vệ dữ liệu khi lưu và truyền; danh tính ngoài phạm vi không được đọc rõ | D1–D5 và dữ liệu tạm | Kiểm tra quyền, cấu hình, đường ghi tạm và dữ liệu sau phục hồi |
-| SR-DFD-06 | Các thao tác nhạy cảm phải có sự kiện đủ liên hệ chủ thể, tổ chức, tài nguyên, kết quả và thời điểm; không ghi bí mật hoặc nội dung báo cáo | A01–A08, D4 | Truy được chuỗi tạo, xử lý, cấp nội dung và từ chối qua các lớp |
-| SR-DFD-07 | Không công bố kết quả hoặc cấp nội dung trước khi audit bắt buộc được ghi bền vững theo hợp đồng | P1–P4, F02, F20 | Mất hoặc timeout đường audit không tạo phản hồi thành công giả hay tệp được công bố ngoài điều kiện |
-| SR-DFD-08 | Lỗi và yêu cầu bị từ chối không tạo tác vụ, tệp có thể tải hoặc thay đổi quyền ngoài hợp đồng; dữ liệu tạm được xử lý theo vòng đời | F02, F07, F11, F12, F19, F20 | Quan sát cả kho, hàng đợi và metadata; không chỉ nhìn mã phản hồi |
-| SR-DFD-09 | Phục hồi phải giữ quan hệ dữ liệu, phiên bản tệp và quyền hiện hành; quyền cũ không tự được tái kích hoạt | B01–B06, D1, D3, D5 | Diễn tập bản sao trước thu hồi, thiếu phiên bản tệp và phụ thuộc khóa |
+| SR-DFD-01 | P1 and P3 must verify identity per policy, matching partner and context; missing valid credentials yield no data | F01, F03, F04, F13, F14, F15 | Test valid, invalid, missing credentials, and service errors; do not test UI alone |
+| SR-DFD-02 | Permissions rely on system-managed owning org and resource relations, not caller-asserted IDs alone | F05, F06, F09, F10, F16, F17 | User A referencing real resources of B must be denied, including status API |
+| SR-DFD-03 | Job messages must bind requester, org, and scope; worker evaluates execution conditions against current permissions | F07–F10 | Scope tampering, redelivery, and revocation while queued produce no out-of-scope processing |
+| SR-DFD-04 | Only the initiator still holding sufficient permissions may view or download; all delivery points reflect active revocation within finalized limits | F02, F13, F16–F20 | Test other users in same org, stale sessions, and requests past effective deadline |
+| SR-DFD-05 | Reports, temp files, and backups must satisfy storage and transit protection policies; out-of-scope identities read no plaintext | D1–D5 and temporary data | Check permissions, configs, temp write paths, and post-recovery data |
+| SR-DFD-06 | Sensitive operations must produce events correlating principal, org, resource, outcome, and time; no secrets or report contents logged | A01–A08, D4 | Trace create, process, delivery, and denial chains across layers |
+| SR-DFD-07 | Do not publish results or serve content before mandatory audit is durably recorded per contract | P1–P4, F02, F20 | Lost or timed-out audit path produces no false success or unauthorized published files |
+| SR-DFD-08 | Errors and denied requests create no jobs, downloadable files, or out-of-contract permission changes; temp data obeys lifecycle | F02, F07, F11, F12, F19, F20 | Observe stores, queues, and metadata; do not inspect response codes alone |
+| SR-DFD-09 | Recovery preserves data relations, file versions, and current permissions; old permissions are not reactivated | B01–B06, D1, D3, D5 | Drill pre-revocation backups, missing file versions, and key dependencies |
 
-Các hàng là bản tóm tắt cần được triển khai thành bản ghi yêu cầu đầy đủ. Giữ định danh, nguồn, phạm vi, người chịu trách nhiệm, hành vi lỗi và tiêu chí chấp nhận phù hợp. Không dùng tên một công cụ làm nội dung duy nhất của yêu cầu.
+Rows are summaries that must be expanded into full requirement records. Retain IDs, sources, scope, owners, failure behavior, and proper acceptance criteria. Do not use a tool name as the sole content of a requirement.
 
-### 9.2. Ví dụ đặc tả giới hạn thu hồi
+### 9.2. Example Revocation-Limit Specification
 
-Giả sử nghiệp vụ chọn giới hạn 60 giây cho yêu cầu tải mới. Một yêu cầu chi tiết có thể viết:
+Suppose the business chooses a 60-second limit for new download requests. A detailed requirement may read:
 
 ```text
-Khi thu hồi quyền được ghi nhận thành công tại nguồn có thẩm quyền ở T0,
-mọi điểm cấp nội dung thuộc phạm vi phải từ chối yêu cầu tải mới của chủ thể
-không còn quyền kể từ T0 + 60 giây.
+When a permission revocation is successfully recorded at the authoritative source at T0,
+all in-scope content-delivery points must reject new download requests from the
+no-longer-authorized principal starting at T0 + 60 seconds.
 
-Phạm vi bao gồm đường được cấp trước T0, các cache và điểm tải liên quan.
-Không xác minh được điều kiện quyền còn hiệu lực thì từ chối theo chính sách.
+Scope includes paths issued prior to T0, caches, and related download endpoints.
+If valid permission conditions cannot be verified, deny per policy.
 
-Việc xử lý luồng đang truyền phải có yêu cầu riêng nếu cần ngắt.
-Dữ liệu đã tải về không thể được thu hồi chỉ bằng thay đổi quyền phía máy chủ.
+Handling of active in-flight streams requires a separate requirement if interruption is needed.
+Already-downloaded data cannot be revoked merely via server-side permission changes.
 ```
 
-Trước hạn, hệ thống có thể từ chối sớm; không được viết ca thử bắt buộc cho phép tới giây 59. Nếu kiến trúc có đường tải trực tiếp, phải thêm vào DFD và đánh giá giới hạn trên đường đó. Không giữ hình cũ để tránh thấy thiết kế vi phạm.
+Before the deadline, the system may reject early; do not write tests requiring access to stay allowed until second 59. If the architecture has a direct download path, add it to the DFD and evaluate limits on that path. Do not keep old diagrams to avoid seeing design violations.
 
-### 9.3. Quyền của worker và tác vụ cũ
+### 9.3. Worker Permissions and Stale Jobs
 
-Giả sử P1 đã tạo tác vụ hợp lệ, sau đó người yêu cầu mất quyền trước lúc P2 đọc dữ liệu. Quy tắc thời điểm cần được ghi rõ: P2 phải dùng điều kiện thực thi hiện hành tương thích với giới hạn thay đổi quyền, không chỉ tin kết quả lúc tạo.
+Suppose P1 created a valid job, then the requester lost permissions before P2 read data. Timing rules must be explicit: P2 must use current execution conditions compatible with permission-change limits rather than trusting creation-time results alone.
 
-Trước khi công bố và tại P3, tiếp tục kiểm tra các điều kiện được yêu cầu quy định. Tệp đã được tạo không có nghĩa được phép cấp cho bất kỳ ai biết tham chiếu.
+Before publication and at P3, continue checking required conditions. An already-created file does not mean anyone knowing its reference may receive it.
 
-Nếu có cache quyền, thêm vị trí, phạm vi khóa cache và đường làm mới vào mô hình đủ chi tiết. Một cache chỉ phân biệt tài nguyên nhưng bỏ tổ chức hoặc chủ thể có thể làm hai luồng hợp lệ riêng lẻ kết hợp thành tiết lộ dữ liệu.
+If a permission cache exists, add its location, cache-key scope, and refresh path to the model in sufficient detail. A cache keyed only on resource while omitting organization or principal can allow two individually valid flows to combine into data disclosure.
 
-## 10. Bước 7: kiểm tra mô hình bằng tình huống và bằng chứng
+## 10. Step 7: Validate the Model with Scenarios and Evidence
 
-### 10.1. Đi qua đường hợp lệ rồi thử đường ngoài quyền
+### 10.1. Walk the Happy Path Then Test Unauthorized Paths
 
-Một phiên rà soát nên theo trọn luồng: F01 tới lưu tác vụ, qua F07, F08, đọc dữ liệu, tạo kết quả, cập nhật metadata, rồi F13 tới F20. Tại mỗi bước, nêu dữ liệu nào được dùng và ai có quyền kiểm soát nó.
+A review session should trace the full flow: F01 through job persistence, F07, F08, data read, result creation, metadata update, then F13 through F20. At each step, state what data is used and who controls it.
 
-Sau đó thử các biến thể:
+Then test variants:
 
-- Người A thay định danh tổ chức hoặc báo cáo sang B.
-- Người cùng tổ chức nhưng không phải người khởi tạo xem trạng thái hoặc tải.
-- Quyền bị thu hồi khi thông điệp đang chờ hoặc tệp đã tạo.
-- Thông điệp bị giao lại, tác vụ thử lại hoặc metadata không khớp đối tượng.
-- Kho ghi thành công nhưng API hoặc worker mất phản hồi.
-- Audit không xác nhận, dữ liệu quyền không lấy được hoặc tệp tạm không dọn.
-- Một bản sao cũ được phục hồi sau khi quyền đã bị thu hồi.
+- User A swaps organization or report ID to B.
+- Another user in the same organization but not the initiator views status or downloads.
+- Permissions are revoked while the message is queued or after the file is created.
+- Messages are redelivered, jobs retry, or metadata mismatches the object.
+- Store write succeeds but API or worker stops responding.
+- Audit fails to acknowledge, permission data is unreachable, or temp files are not cleaned up.
+- An old backup is restored after permissions were revoked.
 
-DFD giúp nhận ra những câu hỏi này; nó không thực hiện chúng. Các quy tắc thứ tự, giao dịch và trạng thái cần được kiểm chứng ở thiết kế hoặc triển khai tương ứng.
+DFDs help uncover these questions; they do not enforce them. Ordering, transactional, and state rules must be verified in the corresponding design or implementation.
 
-### 10.2. Ma trận xác minh
+### 10.2. Verification Matrix
 
-| Ca | Điều kiện | Bằng chứng cần thu |
+| Case | Condition | Evidence to collect |
 | --- | --- | --- |
-| TC-DFD-01 | Người có quyền tạo và tải báo cáo | Chuỗi định danh tác vụ, người khởi tạo, dữ liệu đúng tổ chức và audit tương quan |
-| TC-DFD-02 | Tài nguyên tồn tại nhưng thuộc tổ chức khác | Từ chối ở điểm áp dụng, không trả nội dung hoặc metadata ngoài quyền |
-| TC-DFD-03 | Thông điệp không khớp tác vụ, tổ chức hoặc phạm vi đăng ký | Worker không đọc ngoài quyền; trạng thái và tác dụng phụ đúng đặc tả |
-| TC-DFD-04 | Thu hồi quyền khi tác vụ đang chờ và sau khi tệp được tạo | Mốc nguồn quyền và kết quả từng điểm thực thi theo giới hạn đã chốt |
-| TC-DFD-05 | Giao lại cùng thông điệp sau mất phản hồi | Không công bố sai tài nguyên hoặc tạo hiệu ứng ngoài quy tắc thử lại |
-| TC-DFD-06 | Lỗi audit trước công bố hoặc cấp nội dung | Kết quả tiếp nhận, trạng thái tác vụ, kho tệp và phản hồi không mâu thuẫn yêu cầu |
-| TC-DFD-07 | Danh tính không được cấp quyền gọi kho trực tiếp | Không đọc rõ hoặc lấy được nội dung qua một đường không có trong mô hình |
-| TC-DFD-08 | Phục hồi dữ liệu và tệp lệch phiên bản, quyền cũ | Không cấp tệp sai hoặc làm sống lại quyền; ghi rõ phần phục hồi chưa đạt |
+| TC-DFD-01 | Authorized user creates and downloads report | Chain of job ID, initiator, right-org data, and correlated audit |
+| TC-DFD-02 | Existing resource belonging to another organization | Denial at enforcement point; no out-of-scope content or metadata returned |
+| TC-DFD-03 | Message mismatches registered job, org, or scope | Worker does not read out of scope; state and side effects match spec |
+| TC-DFD-04 | Permission revocation while queued and after file creation | Permission-source timestamp and each enforcement point's result per finalized limit |
+| TC-DFD-05 | Redelivery of same message after lost response | Does not publish wrong resource or create effects beyond retry rules |
+| TC-DFD-06 | Audit failure before publication or content delivery | Ingestion result, job state, file store, and response do not contradict requirements |
+| TC-DFD-07 | Unauthorized identity calls store directly | Cannot read plaintext or obtain content through an unmodeled path |
+| TC-DFD-08 | Restoring mismatched data/file versions and old permissions | Does not serve wrong files or revive permissions; explicitly records unmet recovery aspects |
 
-Dữ liệu thử phải phân biệt được các tổ chức và có tài nguyên thật ngoài quyền. Chỉ gửi một định danh không tồn tại rồi nhận lỗi chưa chứng minh phân quyền đúng.
+Test data must distinguish organizations and include real out-of-scope resources. Sending a non-existent ID and receiving an error does not prove authorization is right.
 
-### 10.3. Kiểm tra tính đúng của chính sơ đồ
+### 10.3. Check the Correctness of the Diagram Itself
 
-Rà xem:
+Verify whether:
 
-1. Mọi luồng qua phạm vi cha có được cân bằng ở phần phân rã không?
-2. Mỗi mũi tên có tên hoặc định danh và mục từ điển tương ứng không?
-3. Chiều phản hồi, dữ liệu nhạy cảm và nhánh lỗi có được mô tả không?
-4. Có tiến trình nào tạo dữ liệu mà không có đầu vào hoặc nguồn xác định không?
-5. Có kho nào bị người dùng đọc trực tiếp nhưng đường đó bị bỏ khỏi mô hình không?
-6. Các dữ liệu tạm, cache, hàng đợi lỗi và bản sao đã được xác minh tồn tại hay chưa?
-7. Ranh giới được giải thích bằng quyền hoặc mức tin cậy, hay chỉ là vị trí hộp trên hình?
-8. Điều nào đã biết từ hệ thống, điều nào chỉ là giả định thiết kế?
+1. All flows across the parent boundary are balanced in the decomposition.
+2. Every arrow has a name or ID and a matching dictionary entry.
+3. Return directions, sensitive data, and error branches are described.
+4. Any process generates data without inputs or an identified source.
+5. Any store is read directly by users while that path was omitted from the model.
+6. Temporary data, caches, dead-letter queues, and backups have been verified to exist or not.
+7. Boundaries are explained by permissions or trust levels rather than box positions on the canvas.
+8. What is known from the system versus what is merely a design assumption.
 
-Không tự động coi mọi tiến trình không có đầu vào trên hình là lỗi sản phẩm: có thể mô hình đã bỏ đầu vào định thời hoặc quản trị. Cần làm rõ, không đoán.
+Do not automatically treat every process without visible inputs as a product bug: the model may have omitted scheduled or admin inputs. Clarify instead of guessing.
 
-## 11. Quản lý phiên bản và truy vết khi kiến trúc đổi
+## 11. Version Management and Traceability When Architecture Changes
 
-### 11.1. Giữ định danh và nguồn thông tin
+### 11.1. Preserve Identifiers and Information Sources
 
-Mỗi sơ đồ nên có phạm vi, phiên bản, ngày rà soát, người phụ trách, căn cứ và danh sách giả định còn mở. Bản vẽ “hiện trạng” cần bằng chứng phù hợp như cấu hình, tài liệu giao diện hoặc quan sát được phép; một hình do nhóm tự suy ra chưa tự là hiện trạng đã xác nhận.
+Every diagram should include scope, version, review date, owner, basis, and a list of open assumptions. An "as-is" drawing requires appropriate evidence such as configs, interface docs, or authorized observation; a diagram inferred by a team is not yet a confirmed current state.
 
-Giữ định danh E, P, D, F cùng liên kết yêu cầu khi đổi công nghệ. Nếu tách, gộp hoặc loại bỏ, ghi quan hệ thay thế. Không tái dùng F18 cho một luồng hoàn toàn khác rồi để yêu cầu cũ trỏ nhầm.
+Keep E, P, D, and F IDs along with requirement links when technologies change. When splitting, merging, or removing elements, record replacement relationships. Do not reuse F18 for a completely different flow and leave old requirements pointing incorrectly.
 
-### 11.2. Ví dụ thay đổi: thêm URL tải trực tiếp
+### 11.2. Example Change: Adding a Direct Download URL
 
-Nếu P1 hoặc P3 bắt đầu cấp URL trực tiếp, phải thêm dữ liệu URL đi tới E1, tiến trình dịch vụ nhận URL và đường trả nội dung từ dịch vụ đó về E1. D3 không còn chỉ là kho được P3 đọc trong mô hình sử dụng của người dùng.
+If P1 or P3 begins issuing direct URLs, add the URL data flowing to E1, the service process receiving the URL, and the content-return path from that service to E1. D3 is no longer merely a store read by P3 in the user-facing model.
 
-Cần xem lại ít nhất SR-DFD-02, SR-DFD-04, SR-DFD-05 và SR-DFD-06: quyền gắn với URL, khả năng thu hồi, dữ liệu được trả, xác định người thực hiện và audit thay đổi ra sao? Tuổi thọ URL cần được xét trong toàn bộ ngân sách thu hồi, không tách riêng khỏi cache và lan truyền.
+Re-examine at least SR-DFD-02, SR-DFD-04, SR-DFD-05, and SR-DFD-06: how do permissions bind to the URL, revocation capability, returned data, actor identification, and audit change? URL lifetime must be evaluated within the overall revocation budget, not isolated from caches and propagation.
 
-Một sơ đồ trình tự bổ sung có thể mô tả thời điểm cấp và kiểm tra URL. Nó không thay cho cập nhật đường dữ liệu trên DFD.
+A supplementary sequence diagram can describe when the URL is issued and checked. It does not replace updating data paths on the DFD.
 
-### 11.3. Chuỗi truy vết cần giữ
+### 11.3. Traceability Chain to Maintain
 
 ```text
-Rủi ro: người A tải dữ liệu B hoặc tiếp tục tải sau thu hồi
-  -> TB-01, TB-03, TB-05 và ranh giới logic TB-L
+Risk: user A downloads B's data or continues downloading after revocation
+  -> TB-01, TB-03, TB-05, and logical boundary TB-L
   -> F13, F16, F17, F18, F19, F20
   -> SR-DFD-02, SR-DFD-04
-  -> Thiết kế quan hệ sở hữu, nguồn quyền và cổng tải
+  -> Ownership relationships, permission source, and download gateway design
   -> TC-DFD-02, TC-DFD-04, TC-DFD-07
-  -> Bằng chứng theo phiên bản, cấu hình và phạm vi
+  -> Evidence by version, configuration, and scope
 ```
 
-Một yêu cầu có thể liên hệ nhiều luồng. Một luồng cũng có thể cần xác thực, phân quyền, mã hóa và audit đồng thời. Không cố biến mọi mũi tên thành đúng một yêu cầu nếu nó làm mất ý nghĩa.
+One requirement may relate to multiple flows. One flow may also require authentication, authorization, encryption, and audit simultaneously. Do not force every arrow into exactly one requirement if doing so loses meaning.
 
-Một sơ đồ được phê duyệt không tự chứng minh mã nguồn hoặc cấu hình đã thực thi đúng. Báo cáo trạng thái thiết kế và trạng thái xác minh triển khai riêng.
+An approved diagram does not by itself prove source code or configuration enforces it properly. Report design status and implementation-verification status separately.
 
-## 12. Tiêu chí tự đánh giá bài làm
+## 12. Submission Self-Evaluation Criteria
 
-| Nhóm tiêu chí | Điểm tối đa | Dấu hiệu bài làm tốt |
+| Criterion group | Max points | Signs of a strong submission |
 | --- | --- | --- |
-| Phạm vi và ngữ cảnh | 15 | Biết bên ngoài, nội bộ, giả định và quy ước cấp độ |
-| Thành phần và luồng | 25 | Tiến trình, kho, hai chiều dữ liệu và ý nghĩa từng luồng rõ |
-| Ranh giới và nguồn tin cậy | 20 | Tách danh tính, quyền, tổ chức và đặc quyền kỹ thuật |
-| Suy ra yêu cầu | 20 | Có cam kết đo được, hành vi lỗi và phạm vi đầu cuối |
-| Kiểm chứng và truy vết | 15 | Có ca thử cùng bằng chứng, không nhầm hình với triển khai |
-| Vòng đời và thay đổi | 5 | Xét audit, dữ liệu tạm, phục hồi và cập nhật mô hình |
+| Scope and context | 15 | Clear externals, internals, assumptions, and level conventions |
+| Components and flows | 25 | Clear processes, stores, bidirectional data, and per-flow meaning |
+| Boundaries and trust sources | 20 | Separates identity, permissions, organizations, and technical privileges |
+| Deriving requirements | 20 | Measurable commitments, failure behavior, and end-to-end scope |
+| Verification and traceability | 15 | Test cases with evidence; does not confuse diagrams with implementation |
+| Lifecycle and change | 5 | Considers audit, temporary data, recovery, and model updates |
 
-Tổng điểm không thay việc xử lý lỗi cốt lõi. Một sơ đồ đẹp nhưng bỏ đường tải trực tiếp hoặc coi worker có quyền đọc mọi thứ vẫn chưa đủ cơ sở đánh giá bảo mật.
+Total points do not substitute for fixing core flaws. A neat diagram that omits a direct download path or assumes the worker can read everything still lacks sufficient security evaluation basis.
 
-Điểm của một nhóm cũng không phải tỷ lệ rủi ro đã loại bỏ. Thang điểm chỉ hỗ trợ người học tự rà chất lượng bản nộp.
+Group scores also do not equal percentage of risk eliminated. The rubric merely helps learners self-review submission quality.
 
-## 13. Những lỗi thường gặp khi lập DFD bảo mật
+## 13. Common Mistakes in Security DFDs
 
-| Biểu hiện | Điều bị bỏ sót | Cách sửa |
+| Symptom | What is missed | How to fix |
 | --- | --- | --- |
-| Chỉ vẽ máy chủ và mạng | Không biết dữ liệu nào, quyền nào đi qua | Gắn tiến trình, kho, luồng và từ điển dữ liệu |
-| Mũi tên chỉ ghi “API” hoặc “HTTPS” | Tên giao diện hoặc giao thức không nói nội dung và quyền | Nêu tập dữ liệu, chiều và danh tính liên quan |
-| Dùng hình để khẳng định thứ tự kiểm tra | DFD không tự thể hiện trình tự | Thêm yêu cầu, sơ đồ trình tự hoặc trạng thái phù hợp |
-| Token hợp lệ nên mọi luồng được phép | Xác thực bị nhầm thành phân quyền | Tách nguồn danh tính và nguồn quyền trên tài nguyên |
-| Cùng mạng nên cùng mức tin cậy | Bỏ ranh giới quản trị và đặc quyền | Đánh dấu từng thay đổi về quyền và chủ thể quản lý |
-| Tenant chỉ lấy từ đầu vào | Người gọi có thể đề xuất phạm vi ngoài quyền | Dùng quan hệ sở hữu có thẩm quyền và kiểm tra tương ứng |
-| Worker không còn người khởi tạo | Đặc quyền dịch vụ có thể che quyền nghiệp vụ | Giữ liên hệ chủ thể, tác vụ và phạm vi được phép |
-| Bỏ chiều trả dữ liệu | Không thấy đường tiết lộ hoặc lỗi chứa dữ liệu | Vẽ hoặc mô tả phản hồi với nội dung rõ |
-| Bỏ tệp tạm, hàng đợi lỗi và bản sao | Dữ liệu tồn tại ngoài đường chính không được bảo vệ | Khai báo vị trí, vòng đời, quyền và góc nhìn bổ sung |
-| Có mã hóa nên không cần quyền đọc | Kho có thể giải mã cho một danh tính quá rộng | Kiểm tra cả cấu hình lẫn quyền cấp dữ liệu rõ |
-| Audit chỉ là mũi tên một chiều | Không rõ ghi bền vững, lỗi hoặc xác nhận | Mô hình tiếp nhận, lưu và kết quả theo yêu cầu |
-| Phục hồi chỉ sao chép tệp | Thiếu metadata, khóa và quyền hiện hành | Diễn tập toàn bộ điều kiện mở lại hợp lệ |
-| Đổi kiến trúc nhưng giữ hình cũ | Yêu cầu và kiểm thử trỏ tới đường không còn đúng | Đánh giá tác động, cập nhật phiên bản và bằng chứng |
+| Drawing servers and networks only | Unclear which data and permissions traverse | Attach processes, stores, flows, and data dictionary |
+| Arrows labeled only "API" or "HTTPS" | Interface or protocol names omit content and permissions | State dataset, direction, and relevant identities |
+| Using the diagram to assert check ordering | DFDs do not inherently show sequence | Add requirements, sequence diagrams, or state diagrams |
+| Valid token means all flows allowed | Authentication confused with authorization | Separate identity source and resource permission source |
+| Same network means same trust level | Omits administrative and privilege boundaries | Mark every change in permissions and managing principals |
+| Tenant taken only from input | Caller can propose out-of-scope bounds | Use authoritative ownership relations and matching checks |
+| Worker loses initiator linkage | Service privileges can mask business permissions | Keep link to principal, job, and permitted scope |
+| Omitting data-return directions | Hides disclosure paths or data-bearing errors | Draw or describe responses with clear contents |
+| Omitting temp files, dead-letter queues, backups | Data resting outside main path goes unprotected | Declare locations, lifecycles, permissions, and supplementary views |
+| Encryption means no read permissions needed | Store may decrypt for an overly broad identity | Check both configuration and plaintext-serving permissions |
+| Audit as a single one-way arrow | Unclear durability, errors, or acknowledgment | Model ingestion, storage, and outcomes per requirements |
+| Recovery as file copying only | Lacks metadata, keys, and current permissions | Drill all conditions for valid reopening |
+| Changing architecture while keeping old diagram | Requirements and tests point to obsolete paths | Assess impact, update versions, and evidence |
 
-## 14. Cách thực hành và điều kiện bàn giao
+## 14. Practice Approach and Handover Conditions
 
-### 14.1. Các bước tự thực hiện
+### 14.1. Steps to Execute Yourself
 
-1. Viết tuyên bố phạm vi và liệt kê giả định của luồng xuất báo cáo.
-2. Vẽ sơ đồ ngữ cảnh một tiến trình, ghi rõ dữ liệu ra vào.
-3. Phân rã thành các tiến trình và kho; kiểm tra cân bằng với ngữ cảnh.
-4. Lập từ điển luồng, tách thông tin danh tính, quyền, tổ chức và dữ liệu nội dung.
-5. Bổ sung audit, lỗi, dữ liệu tạm, bản sao và các phụ thuộc phục hồi.
-6. Đánh dấu ranh giới tin cậy, kể cả ranh giới logic giữa các tổ chức.
-7. Chọn ít nhất một kịch bản sai danh tính, một kịch bản ngoài quyền và một kịch bản thay đổi trạng thái.
-8. Viết yêu cầu đo được cùng tiêu chí chấp nhận cho từng kịch bản.
-9. Liên kết yêu cầu tới luồng, điểm thực thi, phương pháp xác minh và bằng chứng dự kiến.
-10. Đổi một giả định, chẳng hạn thêm tải trực tiếp, rồi ghi những phần phải cập nhật.
+1. Write the scope statement and list assumptions for the report export flow.
+2. Draw a single-process context diagram, clearly noting inbound and outbound data.
+3. Decompose into processes and stores; check balance with the context diagram.
+4. Build the flow dictionary, separating identity, permission, organization, and payload data.
+5. Add audit, errors, temporary data, backups, and recovery dependencies.
+6. Mark trust boundaries, including logical boundaries between organizations.
+7. Pick at least one wrong-identity scenario, one unauthorized scenario, and one state-change scenario.
+8. Write measurable requirements with acceptance criteria for each scenario.
+9. Link requirements to flows, enforcement points, verification methods, and planned evidence.
+10. Change one assumption, such as adding direct downloads, and note what must be updated.
 
-Bài tập không yêu cầu truy cập hoặc thử nghiệm trên hệ thống thật. Nếu thực hiện phần triển khai riêng, dùng dữ liệu và môi trường được phép; ghi rõ đâu là mô hình giả định, đâu là quan sát đã xác nhận.
+The exercise does not require accessing or testing a real system. If performing optional hands-on implementation, use permitted data and environments; state clearly what is an assumed model and what is confirmed observation.
 
-### 14.2. Điểm kiểm tra khi bàn giao
+### 14.2. Handover Checkpoints
 
-- Phạm vi, quy ước cấp và giả định được ghi rõ.
-- Sơ đồ ngữ cảnh và phân rã cân bằng về dữ liệu qua ranh giới.
-- Mỗi tiến trình, kho và luồng có định danh ổn định cùng ý nghĩa cụ thể.
-- Có nguồn và đích cho dữ liệu nhạy cảm, phản hồi và lỗi.
-- Danh tính khởi tạo, danh tính kỹ thuật, quyền và quan hệ tổ chức được phân biệt.
-- Ranh giới tin cậy phản ánh quyền và mức tin cậy, không chỉ bố cục.
-- Luồng bất đồng bộ, dữ liệu tạm, audit và phục hồi không bị bỏ ngoài phân tích.
-- Những thuộc tính như kênh truyền, mã hóa và quyền khóa có nơi ghi nhận phù hợp.
-- Yêu cầu có phạm vi, nguồn có thẩm quyền, thời điểm và hành vi lỗi.
-- Tiêu chí chấp nhận kiểm tra đường hợp lệ, ngoài quyền và trạng thái thay đổi.
-- Có truy vết, người phụ trách và câu hỏi mở ảnh hưởng kết luận.
-- Thiết kế và bằng chứng triển khai được báo cáo bằng các trạng thái riêng.
+- Scope, level conventions, and assumptions are clearly recorded.
+- Context and decomposition diagrams balance across boundary data.
+- Each process, store, and flow has a stable ID and concrete meaning.
+- Sources and destinations exist for sensitive data, responses, and errors.
+- Initiating identity, technical identity, permissions, and organization relations are distinguished.
+- Trust boundaries reflect permissions and trust levels, not layout alone.
+- Async flows, temporary data, audit, and recovery are not excluded from analysis.
+- Properties such as transport, encryption, and key permissions have appropriate documentation places.
+- Requirements have scope, authoritative sources, timing, and failure behavior.
+- Acceptance criteria test valid, unauthorized, and changed-state paths.
+- Traceability, owners, and conclusion-impacting open questions exist.
+- Design and implementation verification are reported with separate statuses.
 
-Một DFD hữu ích giúp nhóm chỉ ra dữ liệu có thể được tạo, đọc, thay đổi và tiết lộ ở đâu, rồi chuyển từng điểm quan trọng thành yêu cầu có thể kiểm chứng. Giá trị của bản vẽ nằm ở các quyết định bảo vệ mà nó làm rõ và những đường còn thiếu mà nó giúp phát hiện, cùng khả năng cập nhật khi hệ thống thay đổi.
-
+A useful DFD helps a team pinpoint where data can be created, read, altered, and disclosed, then turn each critical point into verifiable requirements. The value of the drawing lies in the protection decisions it clarifies, the missing paths it reveals, and its ability to stay updated as the system evolves.

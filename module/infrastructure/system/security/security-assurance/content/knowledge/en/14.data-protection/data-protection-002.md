@@ -1,243 +1,243 @@
-# Chủ sở hữu dữ liệu
+# Data Owner
 
-Trong chương **Data protection**, **chủ sở hữu dữ liệu** (*data owner*) là vai trò chịu trách nhiệm quản trị một tập dữ liệu hoặc miền dữ liệu trong tổ chức: xác định mục đích và giá trị sử dụng, mức độ nhạy cảm, yêu cầu bảo vệ, quyền truy cập hợp lệ, thời hạn lưu giữ, cách chia sẻ và các quyết định rủi ro thuộc thẩm quyền. Data owner phải bảo đảm có người vận hành kiểm soát và có bằng chứng để kiểm tra các yêu cầu đã được đáp ứng.
+In the **Data protection** chapter, the **data owner** is the role accountable for governing a dataset or data domain within the organization: defining business purpose and usage value, sensitivity level, protection requirements, valid access permissions, retention periods, sharing rules, and risk decisions within delegated authority. The data owner must ensure that someone operates the controls and that evidence exists to verify requirements have been met.
 
-Ví dụ, nền tảng học trực tuyến lưu thông tin học viên, bài nộp, kết quả học tập và lịch sử thanh toán. Backend có thể do đội Engineering vận hành, cơ sở dữ liệu do DBA quản lý, còn quyền quyết định ai được dùng kết quả học tập để chấm điểm, phân tích hay xuất cho đối tác thuộc trách nhiệm quản trị nghiệp vụ được giao. **Người có quyền quản trị database không tự trở thành người được phép định đoạt mọi cách sử dụng dữ liệu trong database đó.**
+For example, an online learning platform stores learner profiles, submissions, academic results, and payment history. The backend may be operated by Engineering, the database managed by DBAs, while authority to decide who may use academic results for grading, analytics, or partner exports belongs to the assigned business governance responsibility. **Having database administration privileges does not automatically grant authority to dictate every use of the data inside that database.**
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật: từ phân tích rủi ro, security requirements và controls đến kiểm thử, audit, khắc phục finding và bảo đảm liên tục trong phát triển/vận hành. Vì thế, bài học không dừng ở việc gắn tên một cá nhân vào cột “Owner”. Cần đi tới câu hỏi: **Người chịu trách nhiệm đã được xác định đúng chưa; họ đã đưa ra yêu cầu bảo vệ có thể thực thi chưa; kiểm soát do các nhóm khác triển khai có hiệu quả không; và bằng chứng nào cho phép kết luận điều đó?**
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is to evaluate with evidence whether a system meets security objectives: from risk analysis, security requirements, and controls to testing, auditing, finding remediation, and continuous assurance across development and operations. Therefore, this lesson does not stop at putting an individual's name in an "Owner" column. It goes further: **Has the accountable party been properly identified; have they established enforceable protection requirements; are controls implemented by other teams effective; and what evidence supports that conclusion?**
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò **data owner** và phân biệt nó với data steward, data custodian, system owner, data product owner, risk owner và các vai trò bảo vệ dữ liệu cá nhân theo khung áp dụng.
-2. Xác định **đối tượng sở hữu**, phạm vi, nguồn dữ liệu, mức phân loại, luồng chia sẻ và vòng đời của từng tập dữ liệu.
-3. Giao accountability, quyền quyết định và trách nhiệm vận hành theo mô hình RACI phù hợp, tránh dữ liệu mồ côi hoặc nhiều người tự nhận có quyền quyết định cuối cùng.
-4. Chuyển mục tiêu dữ liệu thành security requirements và controls đo được về truy cập, tính toàn vẹn, dữ liệu tối thiểu, mã hóa, lưu giữ, sao lưu, chia sẻ và hủy bỏ.
-5. Hiểu giới hạn quyền của data owner: quyền phê duyệt nội bộ **không thay thế** nghĩa vụ pháp lý, không tự cấp quyền truy cập kỹ thuật và không xóa rủi ro đã được chứng minh.
-6. Thiết kế ma trận **risk → data owner decision → control → test/evidence → assurance conclusion**.
-7. Lập data ownership register và hồ sơ evidence có owner, nguồn, phiên bản, thời kỳ, phạm vi, điều kiện chấp nhận và lịch tái đánh giá.
-8. Xử lý các tình huống về dữ liệu phái sinh, data lake, dữ liệu dùng chung, chuyển hệ thống, bên thứ ba, incident và quyền truy cập khẩn cấp.
-9. Phân biệt **control failure**, **evidence gap**, ngoại lệ và residual risk để báo cáo trung thực.
+1. Explain the **data owner** role and distinguish it from data steward, data custodian, system owner, data product owner, risk owner, and personal-data protection roles under applicable frameworks.
+2. Identify the **owned object**, scope, data sources, classification level, sharing flows, and lifecycle of each dataset.
+3. Assign accountability, decision rights, and operational responsibilities using an appropriate RACI model, avoiding orphaned data or multiple parties claiming final decision authority.
+4. Translate data objectives into measurable security requirements and controls for access, integrity, data minimization, encryption, retention, backup, sharing, and disposal.
+5. Understand the boundaries of a data owner's authority: internal approval **does not replace** legal obligations, does not grant technical access on its own, and does not erase proven risks.
+6. Design the traceability matrix **risk -> data owner decision -> control -> test/evidence -> assurance conclusion**.
+7. Establish a data ownership register and evidence package capturing owner, source, version, period, scope, acceptance criteria, and reassessment schedule.
+8. Handle scenarios involving derived data, data lakes, shared datasets, system migrations, third parties, incidents, and emergency access.
+9. Distinguish **control failure**, **evidence gap**, exceptions, and residual risk for honest reporting.
 
-## 2. Chủ sở hữu dữ liệu là gì?
+## 2. What Is a Data Owner?
 
-### 2.1. Một vai trò accountability, không phải quyền chiếm hữu tuyệt đối
+### 2.1. An Accountability Role, Not Absolute Proprietary Ownership
 
-**Data owner** thường là vai trò nghiệp vụ hoặc quản trị được tổ chức giao trách nhiệm đối với một miền/tập dữ liệu. Data owner quyết định hoặc tham gia quyết định trong thẩm quyền về:
+A **data owner** is typically a business or governance role assigned accountability by the organization for a data domain or dataset. Within delegated authority, the data owner decides or participates in decisions regarding:
 
-- Dữ liệu được thu thập và dùng cho **mục đích** nào.
-- Dữ liệu được **phân loại** theo tác động khi lộ, sai lệch hoặc không sẵn sàng ra sao.
-- Những nhóm chủ thể nào **cần truy cập**, vì mục đích gì và trong điều kiện nào.
-- Dữ liệu nào có thể **chia sẻ với hệ thống, tổ chức hoặc nhà cung cấp** khác.
-- Các yêu cầu về **chất lượng, tính toàn vẹn, khả dụng và thời gian lưu giữ**.
-- Những control nào phải được triển khai để đáp ứng rủi ro và nghĩa vụ.
-- Khi phát sinh thay đổi hoặc sự cố, ai phải đánh giá tác động và cập nhật quyết định.
-- Evidence và báo cáo nào cần để kiểm tra mức bảo đảm.
+- For what **purposes** data is collected and used.
+- How data is **classified** based on the impact of disclosure, corruption, or unavailability.
+- Which groups of subjects **need access**, for what purpose, and under what conditions.
+- Which data may be **shared with other systems, organizations, or vendors**.
+- Requirements for **quality, integrity, availability, and retention period**.
+- Which controls must be deployed to meet risks and obligations.
+- Who must assess impact and update decisions when changes or incidents arise.
+- What evidence and reporting are required to verify assurance levels.
 
-Từ “sở hữu” trong quản trị dữ liệu **không đồng nghĩa quyền sở hữu tài sản tuyệt đối theo pháp luật**. Không nên suy ra data owner là người có thể bán, công khai, xóa hoặc xử lý dữ liệu cá nhân theo ý muốn. Quyền của người có dữ liệu, nghĩa vụ của tổ chức và điều khoản hợp đồng vẫn áp dụng theo phạm vi pháp lý liên quan.
+The word "ownership" in data governance **does not equate to absolute legal property ownership**. One must not assume a data owner may sell, publish, delete, or process personal data at will. Data subject rights, organizational obligations, and contractual terms continue to apply under the relevant legal scope.
 
-### 2.2. “Sở hữu” phạm vi gì?
+### 2.2. What Scope Is "Owned"?
 
-Đơn vị quản trị có thể là:
+Governance units may include:
 
-- **Data domain:** thông tin học viên, dữ liệu chấm điểm, dữ liệu thanh toán.
-- **Dataset/data product:** bảng học viên, báo cáo tiến độ, data mart cho phân tích.
-- **Data element nhạy cảm:** mã định danh, thông tin liên hệ, trường dữ liệu hạn chế.
-- **Data flow/use case:** luồng xuất file, tích hợp với SaaS phân tích, pipeline machine learning.
-- **Derived data:** bộ chỉ số, bản tổng hợp hoặc tập dự đoán được tạo từ dữ liệu nguồn.
+- **Data domain:** Learner information, grading data, payment data.
+- **Dataset/data product:** Learner table, progress report, analytics data mart.
+- **Sensitive data element:** Identifier codes, contact details, restricted fields.
+- **Data flow/use case:** File export flow, analytics SaaS integration, machine learning pipeline.
+- **Derived data:** Metric sets, aggregates, or prediction sets generated from source data.
 
-Thường nên xác định accountability ở **data domain**, sau đó bổ sung owner/đầu mối ở dataset và quy tắc quyền với data elements hoặc use cases nhạy cảm. Không bắt buộc mỗi cột phải có một data owner riêng, nhưng các tình huống dữ liệu được sử dụng theo mục đích mới phải có người chịu trách nhiệm được xác định.
+Accountability should typically be established at the **data domain** level, then supplemented with dataset-level owners/points of contact and permission rules for sensitive data elements or use cases. Not every column requires a separate data owner, but scenarios where data is used for new purposes must have an identified accountable person.
 
-### 2.3. Một người có thể giữ nhiều vai trò nhưng trách nhiệm phải phân biệt
+### 2.3. One Person May Hold Multiple Roles, Yet Responsibilities Must Remain Distinct
 
-Ở tổ chức nhỏ, Product Manager có thể vừa là business owner, data owner và risk owner trong phạm vi được ủy quyền. Tuy nhiên cần ghi rõ **họ quyết định điều gì, control nào do đội khác vận hành và ai đánh giá độc lập**. Không nên mặc định người sở hữu dữ liệu tự cho rằng control đã đạt chỉ vì họ phê duyệt kế hoạch.
+In small organizations, a Product Manager might serve as business owner, data owner, and risk owner within delegated authority. However, it must be documented **what they decide, which controls another team operates, and who performs independent assessment**. A data owner should not assume a control passes simply because they approved the plan.
 
-## 3. Data owner khác các vai trò liên quan
+## 3. How Data Owner Differs from Related Roles
 
-| Vai trò | Trọng tâm | Quyết định hoặc hoạt động điển hình | Không được tự suy ra |
+| Role | Focus | Typical Decisions or Activities | Must Not Be Assumed |
 |---|---|---|---|
-| **Data owner** | Accountability đối với giá trị, mục đích, quy tắc và rủi ro của data domain | Phê duyệt phạm vi sử dụng/chia sẻ, phân loại, yêu cầu bảo vệ, review quyền | Không mặc nhiên là DBA hay người sở hữu pháp lý của mọi bản ghi |
-| **Data steward** | Chăm sóc định nghĩa, metadata, chất lượng và quy trình dữ liệu hằng ngày | Duy trì data dictionary, lineage, quality rules, hỗ trợ phân loại | Không tự quyết định ngoại lệ bảo mật vượt thẩm quyền |
-| **Data custodian** | Bảo quản và vận hành kỹ thuật đối với dữ liệu/hạ tầng | Backup, storage, encryption config, quyền DB, logging | Không mặc nhiên có quyền dùng dữ liệu cho mục đích khác |
-| **System/application owner** | Hệ thống xử lý/lưu dữ liệu hoạt động đúng yêu cầu | Triển khai app controls, release, availability và incident response | Không tự quyết định mọi policy nghiệp vụ của dữ liệu đi qua hệ thống |
-| **Data product owner** | Giá trị và vòng đời của sản phẩm dữ liệu | Chất lượng, SLA, người sử dụng, version/data contract | Không tự thay thế data owner gốc hoặc nghĩa vụ privacy |
-| **Information/security owner** | Một vai trò có thể được tổ chức định nghĩa gần data owner | Phân loại và control yêu cầu theo chính sách | Không nên coi tên vai trò giống nhau ở mọi tổ chức |
-| **Risk owner** | Chịu trách nhiệm phương án xử lý residual risk theo ủy quyền | Chấp nhận, giảm thiểu, tránh/chuyển rủi ro trong thẩm quyền | Không đồng nghĩa mọi data owner có quyền chấp nhận risk vượt ngưỡng |
-| **Security/GRC/CISO** | Thiết lập policy, hỗ trợ risk assessment, đánh giá và giám sát | Baseline, assurance, finding, escalation | Không tự thay business owner quyết định mục đích sử dụng dữ liệu |
-| **Privacy/Legal/DPO khi áp dụng** | Diễn giải và giám sát nghĩa vụ dữ liệu cá nhân theo tổ chức/pháp luật | Tư vấn vai trò, mục đích, thời hạn, quyền chủ thể dữ liệu | Không được đánh đồng DPO với data owner hoặc data controller |
-| **Data subject** | Cá nhân mà dữ liệu cá nhân liên quan tới | Thực hiện các quyền được pháp luật áp dụng bảo vệ | Không phải “data owner” nội bộ theo nghĩa RACI |
-| **Data controller/processor** | Vai trò pháp lý về quyết định mục đích/phương tiện và xử lý dữ liệu theo khung cụ thể | Phân chia trách nhiệm và nghĩa vụ với đối tác | Không nên dịch một-một thành data owner/data custodian |
-| **Assessor/auditor** | Kiểm chứng các claim/control trong phạm vi được giao | Đánh giá evidence, test, báo finding | Không tự chuyển kết quả fail thành pass vì owner đồng ý |
+| **Data owner** | Accountability for value, purpose, rules, and risk of a data domain | Approves usage/sharing scope, classification, protection requirements, access reviews | Not automatically a DBA or legal proprietor of every record |
+| **Data steward** | Day-to-day care of definitions, metadata, quality, and data processes | Maintains data dictionary, lineage, quality rules, supports classification | Does not unilaterally approve security exceptions beyond authority |
+| **Data custodian** | Technical safekeeping and operation of data/infrastructure | Backups, storage, encryption config, DB permissions, logging | Does not automatically have permission to use data for other purposes |
+| **System/application owner** | Ensuring systems processing/storing data operate per requirements | Implements app controls, releases, availability, and incident response | Does not decide all business policies for data passing through the system |
+| **Data product owner** | Value and lifecycle of a data product | Quality, SLA, consumers, version/data contracts | Does not replace the source data owner or privacy obligations |
+| **Information/security owner** | A role an organization may define close to data owner | Classification and control requirements per policy | Do not assume identical role titles mean the same thing across organizations |
+| **Risk owner** | Accountable for residual risk treatment plans per delegation | Accepts, mitigates, avoids/transfers risk within authority | Not every data owner has authority to accept risk above thresholds |
+| **Security/GRC/CISO** | Sets policy, supports risk assessment, evaluates, and monitors | Baselines, assurance, findings, escalation | Does not replace the business owner in deciding data usage purposes |
+| **Privacy/Legal/DPO where applicable** | Interprets and oversees personal data obligations per organization/law | Advises on roles, purposes, retention, data subject rights | Must not be equated with data owner or data controller |
+| **Data subject** | Individual to whom personal data relates | Exercises rights protected under applicable law | Not an internal "data owner" in the RACI sense |
+| **Data controller/processor** | Legal roles regarding determining purposes/means and processing data under specific frameworks | Allocation of responsibilities and obligations with partners | Should not be translated one-to-one into data owner/data custodian |
+| **Assessor/auditor** | Verifies claims/controls within assigned scope | Evaluates evidence, tests, reports findings | Cannot turn a failing result into pass merely because an owner agrees |
 
-**Một ranh giới rất quan trọng:** trong các khung pháp luật về dữ liệu cá nhân, *controller* và *processor* là những vai trò pháp lý có định nghĩa và hệ quả riêng, có thể thay đổi theo pháp luật và hoạt động xử lý. **Data owner** ở đây là chức danh quản trị nội bộ. Hai hệ thống vai trò có thể liên quan nhưng không thay thế nhau.
+**A critical boundary:** under personal data protection legal frameworks, *controller* and *processor* are legal roles with specific definitions and consequences that may vary by law and processing activity. **Data owner** here is an internal governance title. The two role systems may relate, but do not replace each other.
 
-### 3.1. Tình huống minh họa
+### 3.1. Illustrative Scenario
 
-Nền tảng học thuê một nhà cung cấp cloud để lưu cơ sở dữ liệu điểm:
+A learning platform uses a cloud provider to store its grade database:
 
-- Academic Business Owner có thể là **data owner** của kết quả học tập.
-- DBA/Cloud Platform là **data custodian** trong phạm vi vận hành kỹ thuật.
-- Learning API team là **application owner** của luồng đọc/sửa điểm.
-- Privacy/Legal đánh giá **nghĩa vụ** khi dữ liệu cá nhân được xử lý.
-- Risk owner phê duyệt rủi ro còn lại theo **thẩm quyền**.
-- Cloud provider có **trách nhiệm dịch vụ riêng** được xác định theo hợp đồng và mô hình shared responsibility.
+- The Academic Business Owner may be the **data owner** for academic results.
+- DBA/Cloud Platform acts as the **data custodian** within technical operations scope.
+- The Learning API team is the **application owner** for read/write grade flows.
+- Privacy/Legal evaluates **obligations** when personal data is processed.
+- The Risk owner approves residual risk within **authority**.
+- The Cloud provider has **separate service responsibilities** defined by contract and the shared responsibility model.
 
-Nếu data owner phê duyệt cho một nhóm giảng viên xem điểm, backend vẫn phải kiểm tra **quyền theo từng lớp/học viên**, không chỉ gán một quyền đọc toàn DB cho nhóm giảng viên.
+If the data owner approves a group of instructors to view grades, the backend must still check **permissions per class/learner**, rather than simply granting full-DB read access to the instructor group.
 
-## 4. Vì sao dữ liệu phải có owner được chỉ định rõ?
+## 4. Why Data Must Have a Clearly Designated Owner
 
-### 4.1. Dữ liệu không có owner gây lỗ hổng ra quyết định
+### 4.1. Ownerless Data Creates Decision Gaps
 
-Khi không ai chịu trách nhiệm:
+When no one is accountable:
 
-- Dữ liệu được giữ “để sau này có thể dùng” mà không có mục đích, kỳ lưu hoặc phân loại.
-- Nhân sự IT không biết ai có thể phê duyệt truy cập đến hồ sơ nhạy cảm.
-- Quyền đã cấp không được rà soát sau khi người dùng chuyển vị trí.
-- File xuất và dataset phái sinh tiếp tục nằm trong object storage mà không có kế hoạch xóa.
-- Bộ dữ liệu được chia sẻ tới vendor dù chưa làm rõ giới hạn dữ liệu và nghĩa vụ.
-- Sự cố ảnh hưởng dữ liệu không có người xác định tác động, ưu tiên và nguồn liên lạc.
-- Audit thu thập được cấu hình nhưng không có tiêu chí nghiệp vụ để kết luận “đúng quyền”.
+- Data is retained "in case it's useful later" without purpose, retention period, or classification.
+- IT staff do not know who can approve access to sensitive records.
+- Granted permissions are not reviewed after users change positions.
+- Export files and derived datasets remain in object storage with no deletion plan.
+- Datasets are shared with vendors without clarifying data boundaries and obligations.
+- Data incidents lack someone to determine impact, priority, and communication contacts.
+- Audits gather configurations yet lack business criteria to conclude "appropriate access."
 
-### 4.2. Owner không rõ dẫn đến trách nhiệm chồng chéo
+### 4.2. Unclear Ownership Leads to Overlapping Responsibilities
 
-Một data lake có dữ liệu học viên, thanh toán và hỗ trợ khách hàng. Nếu đội Data Engineering được coi là “owner mọi dữ liệu” vì họ vận hành pipeline, họ có thể bị buộc quyết định những vấn đề **thuộc mục đích và mức độ nhạy cảm nghiệp vụ** mà họ không có thẩm quyền. Ngược lại, nếu Product tự nhận owner thì có thể bỏ sót trách nhiệm vận hành và privacy.
+A data lake holds learner, payment, and customer support data. If Data Engineering is treated as the "owner of everything" because they run the pipeline, they may be forced to make decisions **concerning business purpose and sensitivity** where they lack authority. Conversely, if Product claims ownership, operational and privacy duties may be overlooked.
 
-Giải pháp là **tách data ownership khỏi custody, system ownership và pháp lý**, đồng thời định rõ người có trách nhiệm cuối cùng đối với từng loại quyết định.
+The solution is to **separate data ownership from custody, system ownership, and legal roles**, while clearly specifying who holds final accountability for each decision type.
 
-### 4.3. Owner là điều kiện hỗ trợ assurance
+### 4.3. Ownership Is a Prerequisite Supporting Assurance
 
-Một auditor có thể hỏi: “Tại sao nhóm hỗ trợ được đọc thông tin liên hệ học viên?” Câu trả lời đáng tin phải truy vết đến:
+An auditor may ask: "Why is the support team allowed to read learner contact details?" A credible answer must trace back to:
 
-1. **Mục đích và yêu cầu nghiệp vụ** được data owner xác lập.
-2. **Data classification** và nghĩa vụ áp dụng.
-3. **Quy tắc quyền** theo vai trò, hành động, đối tượng, thời gian.
-4. **Approval và provisioned entitlement** theo đúng quy trình.
-5. **Actual runtime control** được triển khai.
-6. **Test/log/review evidence** cho thấy control hoạt động.
-7. **Exception/risk record** nếu có trường hợp sai lệch.
+1. **Business purpose and requirements** established by the data owner.
+2. **Data classification** and applicable obligations.
+3. **Access rules** by role, action, object, and time.
+4. **Approvals and provisioned entitlements** following proper process.
+5. **Actual runtime controls** deployed.
+6. **Test/log/review evidence** showing the control operates.
+7. **Exception/risk records** if deviations exist.
 
-Một tên owner trong Excel mới chỉ hỗ trợ bước đầu, chưa chứng minh sáu bước tiếp theo.
+An owner name in a spreadsheet only supports step one; it does not prove the following six steps.
 
-## 5. Nền tảng của data ownership: mục tiêu, dữ liệu, rủi ro
+## 5. Foundations of Data Ownership: Objectives, Data, Risk
 
-Data owner cần hiểu **dữ liệu của mình** trước khi đưa ra yêu cầu bảo vệ.
+A data owner must understand **their data** before issuing protection requirements.
 
-### 5.1. Bộ câu hỏi nhận diện
+### 5.1. Discovery Questions
 
-1. Dữ liệu biểu diễn điều gì, được tạo và thu thập từ đâu?
-2. Ai là người tạo, ai là người dùng hợp lệ, ai có thể bị tác động?
-3. Dữ liệu có chứa thông tin cá nhân, bí mật kinh doanh, kết quả học tập hoặc thông tin bảo mật hệ thống không?
-4. Dữ liệu ảnh hưởng **confidentiality, integrity, availability** như thế nào?
-5. Dữ liệu có được tổng hợp, suy luận, chuyển đổi, đào tạo mô hình hoặc tái sử dụng không?
-6. Đi qua những hệ thống, tenant, service, storage, backup, data lake, đối tác nào?
-7. Cần dữ liệu bao lâu, khi nào archive hoặc xóa?
-8. Một thay đổi sai có thể gây hậu quả gì cho người dùng, vận hành và nghĩa vụ hợp đồng?
-9. Ai quyết định chia sẻ và ai thực thi quyền?
-10. Những thông tin nào vẫn chưa rõ và cần điều tra trước khi phê duyệt?
+1. What does the data represent, and where is it created and collected?
+2. Who are the creators, who are legitimate users, and who could be impacted?
+3. Does it contain personal data, trade secrets, academic results, or system security information?
+4. How does the data affect **confidentiality, integrity, and availability**?
+5. Is the data aggregated, inferred, transformed, used for model training, or reused?
+6. Which systems, tenants, services, storage, backups, data lakes, and partners does it traverse?
+7. How long is the data needed, and when is it archived or deleted?
+8. What consequences could an improper change cause to users, operations, and contractual obligations?
+9. Who decides sharing and who enforces permissions?
+10. What information remains unclear and requires investigation prior to approval?
 
-### 5.2. Data ownership khác risk ownership như thế nào?
+### 5.2. How Data Ownership Differs from Risk Ownership
 
-Data owner chịu trách nhiệm **làm rõ yêu cầu và tác động đối với dữ liệu**. Người có thẩm quyền chấp nhận residual risk có thể là data owner hoặc một cấp khác, tùy risk governance.
+The data owner is accountable for **clarifying data requirements and impact**. The party authorized to accept residual risk may be the data owner or a higher tier, depending on risk governance.
 
-Ví dụ, data owner có thể đánh giá rằng chia sẻ hồ sơ học viên sang hệ thống phân tích mới làm tăng tác động lộ dữ liệu. Nếu rủi ro vượt ngưỡng được ủy quyền, không được tự chấp nhận chỉ vì họ là owner của dataset; cần **escalation** lên đúng cấp và tham vấn Privacy/Legal khi áp dụng.
+For instance, a data owner may assess that sharing learner profiles with a new analytics system increases data exposure impact. If the risk exceeds delegated thresholds, they must not self-accept it merely because they own the dataset; **escalation** to the proper authority and consultation with Privacy/Legal (where applicable) are required.
 
-### 5.3. CIA và ngoài CIA
+### 5.3. CIA and Beyond CIA
 
-| Thuộc tính | Data owner cần xác định | Ví dụ |
+| Attribute | What the Data Owner Must Define | Example |
 |---|---|---|
-| **Confidentiality** | Ai được biết dữ liệu và giới hạn tiết lộ | Điểm cá nhân không hiển thị cho người không có quyền |
-| **Integrity** | Điều gì làm dữ liệu đúng và ai được phép thay | Chỉ giảng viên được phân công sửa điểm theo quy trình |
-| **Availability** | Dữ liệu cần sẵn sàng khi nào; khôi phục ở mức nào | Lịch thi hoặc điểm phải truy cập được trong kỳ công bố |
-| **Authenticity/provenance** | Có kiểm tra nguồn tạo/sửa và nguồn hệ thống không | Điểm được tạo qua quy trình chấm được kiểm soát |
-| **Accountability** | Có thể truy vết thay đổi và quyết định quan trọng không | Ghi ai sửa điểm, thời điểm, lý do, approval |
-| **Privacy/purpose limitation** | Dữ liệu cá nhân được xử lý đúng mục đích và điều kiện | Không tự dùng bài nộp để huấn luyện mô hình mới |
-| **Data quality/fitness for use** | Quy tắc đầy đủ, đúng định dạng, kịp thời và nhất quán | Điểm tổng hợp không chứa bản ghi trùng hoặc sai học kỳ |
-| **Resilience** | Giữ khả năng phục hồi và di chuyển khi phụ thuộc thất bại | Có restore test cho bảng điểm và file bài nộp |
+| **Confidentiality** | Who may know the data and disclosure limits | Individual grades are not displayed to unauthorized parties |
+| **Integrity** | What makes data accurate and who may alter it | Only assigned instructors update grades through the workflow |
+| **Availability** | When data must be ready; at what level it must recover | Exam schedules or grades must be accessible during publication windows |
+| **Authenticity/provenance** | Are creation/modification sources and system sources verified? | Grades are generated via a controlled grading workflow |
+| **Accountability** | Can key changes and decisions be traced? | Record who modified grades, timestamp, reason, approval |
+| **Privacy/purpose limitation** | Is personal data processed strictly for valid purposes and conditions? | Do not automatically use submissions to train new models |
+| **Data quality/fitness for use** | Completeness, formatting, timeliness, and consistency rules | Summary grades contain no duplicate records or wrong semesters |
+| **Resilience** | Maintain recovery and portability when dependencies fail | Perform restore tests for gradebooks and submission files |
 
-**Security assurance** chủ yếu đánh giá các mục tiêu bảo vệ và controls, nhưng có thể cần bằng chứng về chất lượng/lineage vì dữ liệu sai ảnh hưởng tính toàn vẹn và quyết định nghiệp vụ.
+**Security assurance** primarily evaluates protection objectives and controls, yet may require quality/lineage evidence because corrupted data impacts integrity and business decisions.
 
-## 6. Phân loại dữ liệu là trách nhiệm quản trị quan trọng
+## 6. Data Classification as a Key Governance Duty
 
-### 6.1. Classification có mục tiêu gì?
+### 6.1. What Is the Goal of Classification?
 
-Phân loại giúp lựa chọn kiểm soát tương xứng với tác động khi mất bảo mật. Các cấp có thể được tổ chức tự đặt, ví dụ:
+Classification guides selecting controls commensurate with impact if security is lost. Tiers may be defined by the organization, for example:
 
-| Cấp minh họa | Đặc điểm | Cách xử lý dự kiến |
+| Illustrative Tier | Characteristics | Expected Handling |
 |---|---|---|
-| **Public** | Đã được phê duyệt công khai | Kiểm soát tính toàn vẹn và thẩm quyền công bố |
-| **Internal** | Phục vụ công việc nội bộ, lộ có thể gây ảnh hưởng hạn chế | Truy cập theo nhu cầu, kiểm soát chia sẻ |
-| **Confidential** | Thông tin nhạy cảm hoặc có tác động đáng kể nếu tiết lộ | Scope quyền cụ thể, bảo vệ lưu/truyền, audit phù hợp |
-| **Restricted** | Dữ liệu/tài sản có tác động nghiêm trọng nếu bị lộ hoặc thay đổi | Controls mạnh hơn theo baseline, review kỹ, giới hạn xuất và giám sát |
+| **Public** | Approved for public release | Control integrity and publication authority |
+| **Internal** | Supports internal work; disclosure causes limited impact | Need-to-know access, sharing controls |
+| **Confidential** | Sensitive information or significant impact upon disclosure | Specific permission scoping, storage/transit protection, appropriate audit |
+| **Restricted** | Data/assets with severe impact if disclosed or altered | Stronger controls per baseline, thorough review, export limits, and monitoring |
 
-Đây là **ví dụ classification scheme nội bộ**, không phải nghĩa vụ phân loại chung do một chuẩn quy định cho mọi tổ chức. Một tập dữ liệu có thể có nhiều chiều như mức bí mật, yêu cầu tính toàn vẹn, thời gian phục hồi và cờ dữ liệu cá nhân.
+This is an **illustrative internal classification scheme**, not a universal classification mandate prescribed by a single standard for every organization. A dataset may carry multiple dimensions such as confidentiality level, integrity requirement, recovery time, and a personal data flag.
 
-### 6.2. Data owner làm gì?
+### 6.2. What Does the Data Owner Do?
 
-- Xác định ý nghĩa/tác động nghiệp vụ của dữ liệu.
-- Đề xuất hoặc phê duyệt classification theo chính sách được giao.
-- Đối chiếu dữ liệu thực tế với metadata/data dictionary.
-- Ghi quy tắc chia sẻ và biện pháp tối thiểu được áp dụng.
-- Yêu cầu kiểm tra lại khi dữ liệu mới, mục đích mới hoặc công nghệ xử lý mới xuất hiện.
-- Bảo đảm quyền phân loại **không vượt** các điều kiện bắt buộc của pháp luật/hợp đồng.
+- Determine the business meaning and impact of the data.
+- Propose or approve classification per assigned policy.
+- Reconcile actual data against metadata/data dictionaries.
+- Document sharing rules and minimum applied safeguards.
+- Request re-evaluation when new data, new purposes, or new processing technologies emerge.
+- Ensure classification authority **does not override** mandatory legal or contractual conditions.
 
-### 6.3. Khi một dataset có nhiều loại dữ liệu
+### 6.3. When a Dataset Contains Multiple Data Types
 
-Một file export kết hợp điểm học viên, email, tên và ghi chú hỗ trợ có thể có tác động cao hơn từng trường riêng. Data owner và Privacy/Security cần xác định **classification của kết quả kết hợp**, tránh tự xem từng trường là “ít nhạy cảm” rồi cho phép xuất toàn bộ.
+An export file combining learner grades, emails, names, and support notes may carry higher impact than individual fields alone. The data owner and Privacy/Security must determine the **classification of the combined output**, avoiding treating each field as "low sensitivity" and permitting full export.
 
-Một tập thống kê được gọi là “ẩn danh” chưa chắc không thể tái nhận dạng nếu có trường định danh gián tiếp, bộ lọc quá nhỏ hoặc dữ liệu phụ trợ. Muốn giảm mức phân loại cần căn cứ phương pháp và đánh giá phù hợp; **đổi tên trường hoặc hash ID không tự tạo dữ liệu ẩn danh**.
+A statistical dataset labeled "anonymous" is not guaranteed to resist re-identification if indirect identifiers, overly small filters, or auxiliary data exist. Downgrading classification requires an appropriate methodology and evaluation; **renaming fields or hashing IDs does not automatically create anonymous data**.
 
-## 7. Data inventory và data catalog có owner
+## 7. Data Inventory and Owner-Assigned Data Catalog
 
-### 7.1. Danh mục tối thiểu
+### 7.1. Minimum Catalog Entries
 
-Một data ownership register có thể ghi:
+A data ownership register may record:
 
-- **Data domain ID**, dataset ID, tên và mô tả.
-- **Data owner** chịu trách nhiệm cuối, người thay thế và cách liên hệ theo chức danh.
-- **Data steward/custodian/system owner** và các team kỹ thuật liên quan.
-- **Source of truth** và nguồn dữ liệu phát sinh.
-- **Data classification** và loại dữ liệu cá nhân/nhạy cảm nếu có.
-- **Business purposes** được phê duyệt; những cách sử dụng bị cấm hoặc cần review.
-- **System/tenant/environment** lưu hoặc xử lý; vị trí data lake, object storage, backup.
-- **Data subjects** hoặc đối tượng bị ảnh hưởng khi thích hợp.
-- **Data consumers, recipients, vendors/subprocessors** quan trọng.
-- **Retention, archival, deletion rules** và nghĩa vụ liên quan.
-- **Access policy**, control mappings và kiểm thử quan trọng.
-- **Owner review date, change triggers, approvals, exceptions, findings**.
+- **Data domain ID**, dataset ID, name, and description.
+- Accountable **data owner**, backup owner, and role-based contact details.
+- **Data steward/custodian/system owner** and relevant technical teams.
+- **Source of truth** and originating data sources.
+- **Data classification** and personal/sensitive data categories, if any.
+- Approved **business purposes**; prohibited uses or uses requiring review.
+- **Systems/tenants/environments** storing or processing it; data lake, object storage, and backup locations.
+- **Data subjects** or affected parties where appropriate.
+- Key **data consumers, recipients, and vendors/subprocessors**.
+- **Retention, archival, deletion rules** and related obligations.
+- **Access policies**, control mappings, and key tests.
+- **Owner review dates, change triggers, approvals, exceptions, and findings**.
 
-Không nên đưa secret hoặc toàn bộ PII vào catalog chỉ để định nghĩa ownership. Catalog nên mô tả metadata và tham chiếu nguồn dưới quyền phù hợp.
+Do not place secrets or full PII into the catalog solely to define ownership. The catalog should describe metadata and source references under appropriate permissions.
 
-### 7.2. Những dataset mồ côi
+### 7.2. Orphaned Datasets
 
-Dataset mồ côi là tập dữ liệu không có owner chịu trách nhiệm rõ hoặc owner đã rời vai trò nhưng chưa có người thay. Có thể phát hiện từ catalog, storage inventory, data warehouse queries, ETL pipeline, repository và chi phí cloud.
+An orphaned dataset is a dataset lacking a clear accountable owner or whose owner left the role without a replacement. They can be uncovered via catalogs, storage inventories, data warehouse queries, ETL pipelines, repositories, and cloud billing.
 
-Khi phát hiện:
+Upon discovery:
 
-1. Xác định hệ thống nguồn, nội dung, tính nhạy cảm và đường truy cập.
-2. Chỉ định **interim custodian/quarantine owner** và giới hạn truy cập nếu cần.
-3. Tìm business domain và cấp quản lý có quyền chỉ định data owner.
-4. Ghi quyết định, phân loại, retention và quyền đang tồn tại.
-5. Rà soát các đối tượng đã dùng dữ liệu trong giai đoạn thiếu owner.
-6. Đưa dataset vào chương trình review hoặc ngừng/xóa theo quy trình nếu không còn mục đích hợp lệ.
+1. Identify the source system, contents, sensitivity, and access paths.
+2. Assign an **interim custodian/quarantine owner** and restrict access if needed.
+3. Locate the business domain and management level authorized to appoint a data owner.
+4. Record the decision, classification, retention, and existing permissions.
+5. Review actors who used the data while it lacked an owner.
+6. Enroll the dataset in a review program or decommission/delete it per process if no valid purpose remains.
 
-Không nên xóa dữ liệu không có owner ngay khi phát hiện mà chưa xem **tính toàn vẹn nghiệp vụ, nghĩa vụ lưu giữ, backup và điều tra**.
+Do not immediately delete ownerless data upon discovery without checking **business integrity, retention obligations, backups, and ongoing investigations**.
 
-### 7.3. Ai là owner của dữ liệu dẫn xuất?
+### 7.3. Who Owns Derived Data?
 
-Ví dụ Learning Analytics tạo **chỉ số nguy cơ bỏ học** từ lịch sử học và dữ liệu chấm điểm. Dữ liệu dẫn xuất có thể bộc lộ thông tin nhạy cảm mới. Có thể cần một data product owner cho kết quả phân tích, nhưng ownership của nguồn và trách nhiệm pháp lý liên quan **không biến mất** chỉ vì đã ETL sang bảng khác.
+For example, Learning Analytics produces a **dropout risk score** from learning history and grading data. Derived data may reveal new sensitive insights. A data product owner may be needed for the analytics output, yet source ownership and related legal responsibilities **do not vanish** simply because data was ETL'd into another table.
 
-Chính sách nên quy định cách kế thừa **classification, use restrictions, retention và approval**, đồng thời có review khi mục đích xử lý thay đổi.
+Policies should specify inheritance of **classification, use restrictions, retention, and approvals**, along with reviews when processing purposes change.
 
-## 8. Data flow, lineage và ranh giới tin cậy
+## 8. Data Flow, Lineage, and Trust Boundaries
 
-Không thể phê duyệt bảo vệ dataset nếu không biết nó đi đâu.
+Protection for a dataset cannot be approved without knowing where it goes.
 
-### 8.1. Data flow mẫu
+### 8.1. Sample Data Flow
 
 ~~~mermaid
 flowchart LR
-    L["Học viên/giảng viên"] --> API["Learning Java API"]
+    L["Learners / Instructors"] --> API["Learning Java API"]
     API --> DB[("Operational Database")]
     DB --> EVT["Event/ETL Pipeline"]
     EVT --> DW[("Analytics Warehouse")]
@@ -249,513 +249,513 @@ flowchart LR
     OBJ --> LOG
 ~~~
 
-Data owner cần nhận diện:
+The data owner must identify:
 
-- Những **điểm tạo/sửa** dữ liệu chính thức.
-- Nơi dữ liệu có thể **nhân bản, cache, xuất, sao lưu, tổng hợp hoặc biến đổi**.
-- Những **trust boundaries**: client–server, tenant, ứng dụng–worker, tổ chức–vendor.
-- Ai thực thi **object-level authorization**, ai quản lý key/storage, ai chịu trách nhiệm xóa.
-- Khi thay đổi mục đích dùng, **quy trình phê duyệt** nào bị kích hoạt.
-- Nếu dữ liệu nguồn bị sửa, các bản dẫn xuất có cập nhật đúng và truy vết được không.
+- Authoritative **creation/modification points** of data.
+- Where data can be **replicated, cached, exported, backed up, aggregated, or transformed**.
+- **Trust boundaries**: client-server, tenant, app-worker, organization-vendor.
+- Who enforces **object-level authorization**, who manages keys/storage, and who is responsible for deletion.
+- Which **approval workflow** is triggered when usage purposes change.
+- Whether derived copies update accurately and remain traceable if source data is corrected.
 
-Sơ đồ dòng dữ liệu hỗ trợ threat modeling; nó **không tự chứng minh** security controls đang chạy đúng. Phải đối chiếu với runtime configuration, pipeline inventory, quyền, test và log.
+Data flow diagrams aid threat modeling; they **do not prove on their own** that security controls operate properly. They must be reconciled with runtime configurations, pipeline inventories, permissions, tests, and logs.
 
-### 8.2. Lineage và trách nhiệm
+### 8.2. Lineage and Accountability
 
-**Data lineage** mô tả các quan hệ nguồn, biến đổi, vị trí và đích của dữ liệu. Nó giúp đánh giá tác động: “Nếu phát hiện một file điểm được truy cập trái quyền, những downstream dataset và nhà cung cấp nào cũng đã nhận bản sao?”
+**Data lineage** describes source relationships, transformations, locations, and destinations of data. It supports impact assessment: "If a grade file is found to have been accessed without authorization, which downstream datasets and vendors also received copies?"
 
-Chủ sở hữu dữ liệu thường cần trả lời **vì sao dùng, có được dùng không và tác động gì**, còn data steward/custodian/engineering cung cấp **bằng chứng đường đi thực tế và các biện pháp**.
+The data owner typically answers **why data is used, whether usage is permitted, and what the impact is**, while data stewards/custodians/engineering provide **evidence of actual paths and safeguards**.
 
-### 8.3. Snapshot không thay bằng chứng qua thời kỳ
+### 8.3. Point-in-Time Snapshots Do Not Replace Cross-Period Evidence
 
-Một sơ đồ kiến trúc được duyệt cách đây hai quý có thể không liệt kê vendor mới, pipeline batch cũ hoặc object storage được thêm gần đây. Cần quản lý **phiên bản data flow**, trigger review khi thay đổi và đối chiếu đường thực tế theo mức rủi ro.
+An architecture diagram approved two quarters ago may omit a new vendor, a legacy batch pipeline, or recently added object storage. Maintain **data flow versioning**, change review triggers, and verification against live paths proportional to risk.
 
-## 9. Quy trình giao và chuyển data ownership
+## 9. Assigning and Transitioning Data Ownership
 
-### 9.1. Giao theo data domain và thẩm quyền
+### 9.1. Assigning by Data Domain and Authority
 
-Một quy trình đề xuất:
+A recommended process:
 
-1. Nhận diện **data domain/dataset và mục đích sử dụng**.
-2. Xác định đơn vị nghiệp vụ có thẩm quyền đưa ra quyết định.
-3. Chỉ định **một accountable data owner** cho mỗi quyết định quan trọng, có người thay khi vắng mặt.
-4. Ghi ranh giới với system owner, data steward, IT custodian và Privacy/Security.
-5. Xác nhận classification, access policy, data quality, retention và cách xử lý risk.
-6. Gán nguồn evidence, lịch review và trigger thay đổi.
-7. Tạo data register, lưu phiên bản và thông báo các team thực thi.
-8. Khi ownership thay, bàn giao cả **open findings, exceptions, approvals, vendor data flows và pending decisions**.
+1. Identify the **data domain/dataset and intended purpose**.
+2. Determine the business unit authorized to make decisions.
+3. Appoint **one accountable data owner** for each critical decision, with a designated delegate for absences.
+4. Document boundaries with system owners, data stewards, IT custodians, and Privacy/Security.
+5. Confirm classification, access policy, data quality, retention, and risk treatment.
+6. Assign evidence sources, review schedules, and change triggers.
+7. Create the data register, maintain versions, and notify implementing teams.
+8. When ownership transfers, hand over **open findings, exceptions, approvals, vendor data flows, and pending decisions**.
 
-Một người có thể là owner của nhiều dataset; không cần tạo số lượng chức danh quá lớn. Điều quan trọng là **không để quyết định trọng yếu vô chủ**.
+One person may own multiple datasets; there is no need to create excessive job titles. What matters is **never leaving critical decisions unowned**.
 
-### 9.2. Trường hợp có hai đơn vị cùng sử dụng
+### 9.2. When Two Business Units Share Usage
 
-Bộ phận Đào tạo sở hữu quy tắc dùng điểm; bộ phận Chăm sóc học viên muốn xem một phần dữ liệu để hỗ trợ. Không nhất thiết cả hai trở thành đồng owner ngang nhau của dataset. Có thể xác định:
+Training Operations owns grading rules; Learner Support wants partial data access to assist learners. Both do not necessarily become co-equal owners of the dataset. You can define:
 
-- **Accountable data owner** của domain điểm.
-- **Consumer/business purpose owner** cho quy trình hỗ trợ.
-- **Custodian/Engineering** triển khai giới hạn trường và quyền.
-- **Privacy/Legal** xem mục đích, cơ sở xử lý và nghĩa vụ.
-- **Risk owner** quyết định ngoại lệ/residual risk theo ủy quyền.
+- **Accountable data owner** of the grading domain.
+- **Consumer/business purpose owner** for the support workflow.
+- **Custodian/Engineering** implementing field and permission limits.
+- **Privacy/Legal** reviewing purpose, processing basis, and obligations.
+- **Risk owner** deciding exceptions/residual risk per delegation.
 
-Nếu tổ chức lựa chọn đồng sở hữu ở cấp liên phòng ban, phải chỉ rõ **cơ chế giải quyết xung đột, người duyệt cuối và quyền escalation**; không chấp nhận “ai cũng có quyền duyệt” khiến không ai chịu trách nhiệm.
+If an organization chooses cross-departmental co-ownership, it must specify **conflict resolution mechanisms, final approver, and escalation rights**; "everyone can approve" is unacceptable because no one takes accountability.
 
-### 9.3. Ownership thay đổi theo sản phẩm
+### 9.3. Ownership Changes with Product Transitions
 
-Khi một nhóm sản phẩm giải thể hoặc tập dữ liệu chuyển sang một đơn vị, cần bàn giao **quyền quyết định và nghĩa vụ**, không chỉ đổi email của owner trong catalog. Kiểm tra các lịch review, SLO dữ liệu, retention, dữ liệu chia sẻ, các quyền phê duyệt trước đó và những finding chưa đóng.
+When a product team disbands or a dataset transfers to another unit, hand over **decision rights and obligations**, not just update the owner's email in a catalog. Review audit schedules, data SLOs, retention, shared data, prior approvals, and open findings.
 
-## 10. RACI cho vòng đời dữ liệu
+## 10. RACI for the Data Lifecycle
 
-R = thực hiện, A = accountable theo ủy quyền, C = tham vấn, I = được thông báo.
+R = Responsible, A = Accountable (per delegation), C = Consulted, I = Informed.
 
-| Hoạt động | Data owner | Data steward | Custodian/Engineering | Security/GRC | Privacy/Legal | Risk owner |
+| Activity | Data owner | Data steward | Custodian/Engineering | Security/GRC | Privacy/Legal | Risk owner |
 |---|---|---|---|---|---|---|
-| Mục đích và phạm vi sử dụng | A/R | C | C | C | C | I |
-| Phân loại dữ liệu theo policy | A | R hỗ trợ | C | C | C | I |
-| Thiết kế schema, lineage, metadata | C | A/R cho governance được giao | R kỹ thuật | C | C | I |
-| Đặt yêu cầu truy cập nghiệp vụ | A/R | C | C | C | C | I |
-| Triển khai authorization/IAM | C | C | A/R | C | I | I |
-| Review truy cập theo owner | A/R về nhu cầu nghiệp vụ | R điều phối | R cung cấp quyền thực tế | C | C | I |
-| Thiết kế/kiểm tra encryption, backup | C về mục tiêu | I | A/R | C | C | I |
-| Chia sẻ dữ liệu sang vendor | A về mục đích và phạm vi | R điều phối | R tích hợp | C | C về nghĩa vụ | I hoặc A khi cần risk decision |
-| Quyết định residual risk vượt baseline | C hoặc R đề xuất | C | C | C | C | A |
-| Khắc phục finding kỹ thuật | C về impact/priorities | R quản lý metadata | A/R với hệ thống liên quan | C/retest | C khi áp dụng | I |
-| Kết luận assurance độc lập | C | C | C | A/R hoặc assessor riêng | C | I |
-| Archive/delete theo nghĩa vụ | A về chính sách/mục đích | R theo dõi | R thực thi | C | C | I |
+| Usage purpose and scope | A/R | C | C | C | C | I |
+| Data classification per policy | A | R (supports) | C | C | C | I |
+| Schema, lineage, metadata design | C | A/R (assigned governance) | R (technical) | C | C | I |
+| Business access requirements | A/R | C | C | C | C | I |
+| Implement authorization/IAM | C | C | A/R | C | I | I |
+| Owner access review | A/R (business need) | R (coordinates) | R (provides effective access) | C | C | I |
+| Design/verify encryption, backup | C (objectives) | I | A/R | C | C | I |
+| Share data with vendor | A (purpose & scope) | R (coordinates) | R (integration) | C | C (obligations) | I or A (when risk decision needed) |
+| Decide residual risk above baseline | C or R (proposes) | C | C | C | C | A |
+| Remediate technical findings | C (impact/priority) | R (metadata mgmt) | A/R (relevant systems) | C/retest | C (if applicable) | I |
+| Independent assurance conclusion | C | C | C | A/R (or separate assessor) | C | I |
+| Archive/delete per obligations | A (policy/purpose) | R (tracks) | R (executes) | C | C | I |
 
-Bảng là **ví dụ**, không phải yêu cầu chung của một tiêu chuẩn. Tổ chức phải xác định một người hoặc cấp **A** rõ cho từng hoạt động thực tế. Khi security assurance được đánh giá độc lập, người lập control và người kết luận về control không nên bị coi mặc nhiên là cùng một vai trò.
+This table is an **example**, not a standard mandate. The organization must designate a clear **A** person or tier for each actual activity. When security assurance is independently evaluated, the party building a control and the party concluding on that control should not be treated by default as the same role.
 
-## 11. Quyền phê duyệt truy cập không đồng nghĩa quyền thực thi
+## 11. Approval Authority Does Not Equal Execution Authority
 
-### 11.1. Quyết định nghiệp vụ và security enforcement
+### 11.1. Business Decisions vs. Security Enforcement
 
-Một data owner có thể phê duyệt nhu cầu: “giảng viên của lớp 42 được xem bảng điểm lớp 42 để chấm và công bố”. Engineering phải chuyển nó thành **authorization rules** tại backend, worker và nơi tải file, còn IAM team có thể cấp những nhóm quyền liên quan.
+A data owner may approve a business need: "Instructors of class 42 may view class 42 gradebooks for grading and publication." Engineering must translate this into **authorization rules** in the backend, workers, and download endpoints, while the IAM team may provision relevant permission groups.
 
-**Data owner không nên tự cấp direct database admin access** cho người dùng cuối nếu không được ủy quyền và không đi qua policy. Một email “data owner đồng ý” chỉ là phần approval, không phải bằng chứng runtime access an toàn.
+**Data owners must not directly grant database admin access** to end users without proper authorization and policy flow. An email saying "data owner approves" is only the approval piece, not evidence of secure runtime access.
 
-### 11.2. Decision matrix
+### 11.2. Decision Matrix
 
-| Actor | Action | Data object | Điều kiện cho phép | Điều phải từ chối |
+| Actor | Action | Data Object | Allowed Conditions | Must Be Denied |
 |---|---|---|---|---|
-| Học viên A | Xem điểm | Điểm của A | Account hợp lệ, dữ liệu được công bố theo quy tắc | Điểm của học viên khác |
-| Giảng viên lớp 42 | Nhập điểm | Lớp 42 | Được phân công và còn trong thời gian được phép | Lớp 43 hoặc lớp đã khóa |
-| Nhân sự hỗ trợ | Xem contact | Hồ sơ liên hệ trong scope hỗ trợ | Có nhiệm vụ được phân công, trường dữ liệu được phép | Điểm/ghi chú hạn chế nếu không có quyền |
-| Report worker | Đọc dữ liệu | Dataset đã được duyệt trong export job | Job có scope xác minh và worker enforcement | Đọc lớp ngoài scope |
-| Data analyst | Dùng dữ liệu | Dataset tổng hợp được duyệt | Mục đích và thời hạn phù hợp, truy cập có kiểm soát | Truy xuất raw PII nếu không cần |
-| Vendor | Nhận sự kiện | Trường dữ liệu hợp đồng cho phép | API token giới hạn scope, điều khoản cần thiết | Dữ liệu khác hoặc xử lý mục đích mới |
-| Platform admin | Quản lý hạ tầng | Storage/DB | Theo nhiệm vụ và privileged process | Dùng dữ liệu cho mục đích cá nhân hoặc vượt nhiệm vụ |
+| Learner A | View grades | A's grades | Valid account, data published per rules | Another learner's grades |
+| Instructor of class 42 | Enter grades | Class 42 | Assigned and within allowed window | Class 43 or locked classes |
+| Support staff | View contact | Contact records in support scope | Assigned ticket/duty, permitted fields | Restricted grades/notes without permission |
+| Report worker | Read data | Approved dataset in export job | Job has verified scope and worker enforcement | Reading out-of-scope classes |
+| Data analyst | Use data | Approved aggregated dataset | Appropriate purpose and duration, controlled access | Accessing raw PII when unnecessary |
+| Vendor | Receive events | Contractually permitted fields | Scoped API token, required terms | Other data or processing for new purposes |
+| Platform admin | Manage infra | Storage/DB | Per job duty and privileged process | Using data personally or exceeding duties |
 
-Chính sách của data owner cung cấp **đầu vào** cho quy tắc quyền; application authorization phải thực thi từ **nguồn danh tính/quyền đáng tin**, không từ một tham số do client tự khai.
+Data owner policies provide **inputs** to permission rules; application authorization must enforce from **trusted identity/entitlement sources**, not from a client-declared parameter.
 
-### 11.3. Review quyền đang tồn tại
+### 11.3. Reviewing Existing Access
 
-Một approval khi cấp quyền **không có giá trị vô hạn**. Data owner hoặc người được giao phải xem quyền còn phù hợp mục đích, dữ liệu và thời gian không; custodian cung cấp **effective permissions**, access history và các grants từ group, local account, cloud role hoặc SaaS. Thời điểm review dựa trên phân loại và biến động quyền.
+An approval granted during provisioning **is not valid indefinitely**. The data owner or delegate must verify whether permissions still align with purpose, data, and time; custodians supply **effective permissions**, access histories, and grants from groups, local accounts, cloud roles, or SaaS. Review cadence depends on classification and permission churn.
 
-Nếu data owner xác nhận “không còn nhu cầu” nhưng IAM chưa thu hồi, control chưa đạt **implementation/operating requirement**. Cần target acknowledgment và phép kiểm tra không còn quyền.
+If a data owner confirms "no longer needed" yet IAM has not revoked access, the control has not met **implementation/operating requirements**. Target acknowledgment and verification of access removal are required.
 
-## 12. Data owner và yêu cầu bảo vệ tính bí mật
+## 12. Data Owners and Confidentiality Protection Requirements
 
-### 12.1. Những rủi ro cần nghĩ tới
+### 12.1. Risks to Consider
 
-- **Truy cập chéo đối tượng/tenant** qua API.
-- **Báo cáo quá rộng** xuất dữ liệu của nhiều lớp.
-- **Chia sẻ link file** ngoài phạm vi cho phép.
-- **Quyền người vận hành/vendor** vượt mục đích công việc.
-- **Đưa dữ liệu nhạy cảm vào log, cache hoặc hệ thống analytics**.
-- **Xuất dữ liệu sang môi trường thử nghiệm** không được bảo vệ tương ứng.
-- **Lộ bản sao backup hoặc dữ liệu giữ lâu**.
-- **Khả năng tái nhận dạng dữ liệu tổng hợp** nếu thiết kế ẩn danh không đủ.
+- **Cross-object/cross-tenant access** via APIs.
+- **Overly broad reports** exporting data across multiple classes.
+- **Sharing file links** beyond authorized boundaries.
+- **Operator/vendor privileges** exceeding business duties.
+- **Leaking sensitive data into logs, caches, or analytics systems**.
+- **Exporting data into test environments** lacking equivalent protection.
+- **Exposing backup copies or long-retained data**.
+- **Re-identification risks in aggregated data** if anonymization design is insufficient.
 
-### 12.2. Requirements có thể kiểm chứng
+### 12.2. Verifiable Requirements
 
-Một data owner có thể yêu cầu:
+A data owner may require:
 
-1. Chỉ role và quan hệ nghiệp vụ có thẩm quyền mới truy cập dữ liệu đã phân loại.
-2. Authorization phải kiểm tra **actor + action + object + tenant + trạng thái** tại server.
-3. Các bộ dữ liệu xuất phải chứa **trường tối thiểu** cho mục đích đã phê duyệt.
-4. File/bản sao trong storage không thể đọc qua đường ngoài quyền.
-5. Có logging/audit thích hợp cho hành vi nhạy cảm, không lưu secret hoặc PII quá mức.
-6. Quyền người dùng, vendor và service identities được review theo rủi ro.
-7. Token, secret, dữ liệu truyền/lưu được bảo vệ phù hợp với classification.
-8. Có khả năng thu hồi quyền hoặc ngắt luồng chia sẻ khi xảy ra sự cố.
+1. Only authorized roles and business relationships may access classified data.
+2. Authorization must check **actor + action + object + tenant + state** on the server.
+3. Exported datasets must contain the **minimum fields** for the approved purpose.
+4. Files/copies in storage cannot be read via unauthorized paths.
+5. Appropriate logging/auditing exists for sensitive actions without storing secrets or excessive PII.
+6. User, vendor, and service identity permissions are reviewed according to risk.
+7. Tokens, secrets, and data in transit/at rest are protected commensurate with classification.
+8. Capability exists to revoke permissions or cut off sharing flows during an incident.
 
-Mỗi yêu cầu cần **control owner, nơi thực thi, test, evidence và tiêu chí**. Một dòng “Dữ liệu Confidential phải được bảo vệ” chưa đủ nếu không biết cấu hình nào cần kiểm tra và bằng cách nào.
+Each requirement needs a **control owner, enforcement point, test, evidence, and criteria**. A line reading "Confidential data must be protected" is insufficient if no one knows which configurations to check or how.
 
-## 13. Data owner và yêu cầu tính toàn vẹn, độ tin cậy dữ liệu
+## 13. Data Owners and Integrity / Reliability Requirements
 
-Không phải mọi rủi ro dữ liệu đều là lộ thông tin. Thay đổi điểm sai có thể làm mất quyền lợi học viên ngay cả khi không ai truy cập trái phép.
+Not all data risks involve disclosure. Incorrect grade changes can harm learner rights even when no unauthorized party reads the data.
 
-### 13.1. Các câu hỏi bảo vệ integrity
+### 13.1. Integrity Protection Questions
 
-- Ai là nguồn **chính thức** cho một giá trị?
-- Quy tắc nghiệp vụ nào quyết định dữ liệu **hợp lệ**?
-- Người nào được **thay đổi** và lúc nào?
-- Có cần approval, chữ ký hoặc đối soát đối với thao tác trọng yếu?
-- Nếu nhiều service cùng ghi, xung đột và thứ tự được xử lý thế nào?
-- Có kiểm soát migration, batch processing, ETL và replay/duplicate?
-- Có log trước/sau, version và khả năng truy vết nguồn thay đổi?
-- Có cách phát hiện, sửa, thông báo hoặc rollback khi dữ liệu sai?
+- Who is the **authoritative** source for a value?
+- Which business rules determine **valid** data?
+- Who is allowed to **modify** it and when?
+- Are approvals, signatures, or reconciliations required for critical operations?
+- If multiple services write concurrently, how are conflicts and ordering handled?
+- Are migrations, batch processing, ETL, and replay/duplicates controlled?
+- Are before/after logs, versioning, and change-source traceability captured?
+- Is there a way to detect, correct, notify, or rollback corrupted data?
 
-### 13.2. Integrity controls không chỉ là validation
+### 13.2. Integrity Controls Go Beyond Input Validation
 
-Ví dụ kết quả học tập:
+Academic results example:
 
-| Risk | Control gợi ý | Verification |
+| Risk | Suggested Control | Verification |
 |---|---|---|
-| Sinh viên tự gửi request sửa điểm | Authorization và workflow checks | Negative tests và DB side effects |
-| Nhập điểm ngoài kỳ cho phép | State machine và policy thời điểm | Boundary tests, approval records |
-| ETL nhân đôi record điểm | Idempotency và khóa định danh thích hợp | Reconciliation, duplicate tests |
-| Có hai bản điểm mâu thuẫn | Source of truth và version/lineage | Before/after checks, comparison |
-| Migration làm mất một số học viên | Migration integrity checks | Row-level counts, sampling, checksum có scope |
-| Admin sửa điểm và xóa audit | Phân nhiệm vụ, audit protection | Privileged tests, log integrity check |
+| Student submits a request to alter grades | Authorization and workflow checks | Negative tests and DB side effects |
+| Entering grades outside allowed grading windows | State machine and time-window policy | Boundary tests, approval records |
+| ETL duplicates grade records | Idempotency and appropriate identifier keys | Reconciliation, duplicate tests |
+| Two conflicting grade versions exist | Source of truth and versioning/lineage | Before/after checks, comparison |
+| Migration drops several learners | Migration integrity checks | Row-level counts, sampling, scoped checksums |
+| Admin modifies grades and deletes audit logs | Separation of duties, audit protection | Privileged tests, log integrity checks |
 
-Một data owner có thể **đặt tiêu chí nghiệp vụ** (“không một điểm chính thức nào được đổi mà không có dấu vết và thẩm quyền”), nhưng code, database constraints và telemetry phải do nhóm kỹ thuật triển khai/đánh giá.
+A data owner can **set business criteria** ("no official grade may change without an audit trail and authority"), while code, database constraints, and telemetry must be implemented and assessed by engineering teams.
 
-## 14. Availability, backup và disaster recovery dưới góc data ownership
+## 14. Availability, Backup, and Disaster Recovery from a Data Ownership Perspective
 
-Data owner cần biết **tác động nếu dữ liệu không sẵn sàng** và mức khôi phục hợp lý. Sự thành công của backup job không tự chứng minh một tập dữ liệu quan trọng có thể phục hồi đầy đủ.
+A data owner must know the **impact of data unavailability** and appropriate recovery levels. Successful backup jobs alone do not prove a critical dataset can be fully restored.
 
-### 14.1. Những quyết định cần có
+### 14.1. Decisions Needed
 
-- Dữ liệu nào **critical**, phụ thuộc nghiệp vụ nào cần nó?
-- Mục tiêu **RPO** (độ mất dữ liệu có thể chấp nhận) và **RTO** (thời gian phục hồi mục tiêu) theo BIA/risk là gì?
-- Có yêu cầu khôi phục đúng phiên bản, bảo toàn quan hệ, toàn vẹn và audit trail không?
-- Các bản backup có đúng tập dữ liệu và key giải mã cần thiết không?
-- Có trường hợp phải phục hồi do ransomware, mất vùng cloud hoặc lỗi người vận hành không?
-- Ai phê duyệt việc khôi phục dữ liệu cũ nếu có nguy cơ ghi đè bản ghi mới?
-- Dữ liệu đã hết retention cần xử lý thế nào trong backup?
-- Những kịch bản nào đã được diễn tập và những gì chưa được chứng minh?
+- Which data is **critical**, and which business dependencies rely on it?
+- What are the **RPO** (acceptable data loss) and **RTO** (recovery time objective) per BIA/risk?
+- Are there requirements to restore the exact version, preserve relationships, integrity, and audit trails?
+- Do backups contain the right dataset scope and required decryption keys?
+- Could recovery be needed due to ransomware, cloud region outage, or operator error?
+- Who approves restoring older data when there is risk of overwriting newer records?
+- How should data past its retention period be handled inside backups?
+- Which scenarios have been rehearsed and what remains unproven?
 
-### 14.2. Bằng chứng cho claim
+### 14.2. Evidence for Claims
 
-**Claim:** “Các kết quả học tập chính thức trong scope có khả năng khôi phục trong ngưỡng đã phê duyệt”.
+**Claim:** "In-scope official academic results are recoverable within approved thresholds."
 
-**Evidence cần thiết:** danh mục dataset, RPO/RTO từ business owner, cấu hình backup, quyền và khóa, kết quả restore test, thời gian thực tế, đối chiếu tính đầy đủ/integrity của dữ liệu sau khôi phục, giới hạn điều kiện thử và finding.
+**Required evidence:** Dataset inventory, RPO/RTO from the business owner, backup configurations, permissions and keys, restore test results, actual recovery duration, post-restore completeness/integrity reconciliation, test condition limitations, and findings.
 
-Một snapshot backup thành công nhưng chưa có restore test chỉ hỗ trợ một phần của claim. Khi cần khôi phục thật, data owner làm rõ **điểm dữ liệu và mức độ mất mát chấp nhận được** trong thẩm quyền; Operations thực hiện theo runbook đã duyệt.
+A successful backup snapshot without a restore test only partially supports the claim. When an actual restore is needed, the data owner clarifies the **data point and acceptable loss level** within authority; Operations executes per the approved runbook.
 
-## 15. Mục đích sử dụng, retention và nghĩa vụ dữ liệu cá nhân
+## 15. Usage Purpose, Retention, and Personal Data Obligations
 
-### 15.1. Data owner không thể tự cho phép mọi cách sử dụng
+### 15.1. Data Owners Cannot Unilaterally Authorize Every Usage
 
-Với dữ liệu cá nhân, tổ chức có thể phải đáp ứng các điều kiện về tính hợp pháp, minh bạch, mục đích xử lý, giới hạn thu thập, bảo vệ, quyền của cá nhân và quản lý nhà cung cấp tùy **pháp luật, hợp đồng, loại dữ liệu và hoạt động xử lý**. Data owner là đầu mối nghiệp vụ, nhưng không thay vai trò pháp lý được xác định theo quy định áp dụng.
+For personal data, the organization may have to satisfy lawfulness, transparency, purpose limitation, collection limitation, protection, individual rights, and vendor management requirements depending on **laws, contracts, data types, and processing activities**. The data owner is the business point of contact, but does not replace legal roles defined by applicable regulations.
 
-Ví dụ: Learning Product muốn chuyển bài luận tự do của học viên sang một công cụ phân tích AI để “cải thiện trải nghiệm”. Data owner của kết quả học tập phải xem:
+Example: Learning Product wants to send learners' free-form essays to an AI analytics tool to "improve experience." The academic results data owner must check:
 
-1. Mục đích mới có nằm trong **mục đích được phê duyệt** hay không?
-2. Cần toàn bộ văn bản gốc hay chỉ các đặc trưng/tổng hợp không nhận dạng?
-3. Có dữ liệu cá nhân hoặc thông tin nhạy cảm chứa trong văn bản không?
-4. Cơ sở/điều kiện xử lý, thông báo, hợp đồng và những quyền của chủ thể dữ liệu nào áp dụng?
-5. Vendor lưu, sử dụng lại, huấn luyện, chia sẻ và xóa dữ liệu ra sao?
-6. Có khả năng hủy xử lý hoặc thu hồi quyền trong trường hợp được yêu cầu?
-7. Cần kiểm tra mô hình phái sinh, output và khả năng tái nhận dạng không?
-8. Ai có thẩm quyền đưa quyết định sau privacy/security assessment?
+1. Does the new purpose fall within **approved purposes**?
+2. Is full original text needed or only non-identifying features/aggregates?
+3. Do the texts contain personal data or sensitive information?
+4. What processing bases/conditions, notices, contracts, and data subject rights apply?
+5. How does the vendor store, reuse, train on, share, and delete data?
+6. Is there capability to halt processing or revoke permissions when required?
+7. Must derived models, outputs, and re-identification risks be checked?
+8. Who holds authority to make the decision after privacy/security assessment?
 
-Không nên gắn nhãn “analytics” rồi mặc định mọi dữ liệu có thể được dùng cho mọi mục tiêu. **Mỗi mục đích mới có thể làm thay đổi risk, legal requirements và control baseline.**
+Do not slap an "analytics" label on data and assume every dataset can be used for any objective. **Each new purpose can alter risk, legal requirements, and the control baseline.**
 
-### 15.2. Retention schedule có owner
+### 15.2. Owner-Backed Retention Schedules
 
-Thời hạn lưu giữ nên được xác định theo **mục đích, nghĩa vụ và nhu cầu nghiệp vụ thực**. Một record giữ vô hạn vì “có thể cần” làm tăng rủi ro trong môi trường production, data lake, log, backup và hệ thống vendor.
+Retention periods should reflect **purpose, obligations, and genuine business need**. Keeping records indefinitely "just in case" increases risk across production, data lakes, logs, backups, and vendor systems.
 
-| Loại dữ liệu minh họa | Câu hỏi về retention | Vai trò phối hợp |
+| Illustrative Data Type | Retention Questions | Coordinating Roles |
 |---|---|---|
-| Hồ sơ học viên đang theo học | Cần bao lâu để cung cấp dịch vụ? | Academic data owner, Privacy |
-| Kết quả tốt nghiệp/chứng chỉ | Có nghĩa vụ lưu theo hồ sơ học vụ? | Data owner, Legal/Records Management |
-| Log truy cập hồ sơ học viên | Cần cho điều tra/audit bao lâu, có quá nhiều PII không? | Security/SecOps, data owner, Privacy |
-| File export tạm | Khi nào file và link tải hết nhu cầu? | Business owner, Platform |
-| Bản backup | Chu kỳ lưu ảnh hưởng restore và khả năng xóa như thế nào? | Operations, Security, Privacy |
-| Dữ liệu thử nghiệm | Có cần bản sao dữ liệu thật không? Khi nào xóa? | Engineering, data owner, Privacy |
-| Dữ liệu ở vendor | Thời hạn, cơ chế xóa/hoàn trả và subprocessor? | Vendor owner, Legal/Privacy |
-| Dataset phái sinh | Mục đích, tính nhạy cảm và thời gian tồn tại mới? | Data product owner, data owner nguồn |
+| Active learner profiles | How long needed to deliver the service? | Academic data owner, Privacy |
+| Graduation/certificate records | Are there academic record retention obligations? | Data owner, Legal/Records Management |
+| Learner profile access logs | How long needed for investigation/audit, and is PII excessive? | Security/SecOps, data owner, Privacy |
+| Temporary export files | When do files and download links expire from need? | Business owner, Platform |
+| Backup copies | How do retention cycles affect restore and deletion capabilities? | Operations, Security, Privacy |
+| Test data | Are real data copies needed? When are they deleted? | Engineering, data owner, Privacy |
+| Data at vendors | Duration, deletion/return mechanisms, and subprocessors? | Vendor owner, Legal/Privacy |
+| Derived datasets | New purpose, sensitivity, and lifespan? | Data product owner, source data owner |
 
-Đây là nhóm **câu hỏi**, không phải bảng thời hạn bắt buộc. Tổ chức phải có quy tắc thực tế và **ghi phạm vi ngoại lệ** khi phải giữ bản sao do nghĩa vụ bắt buộc hoặc legal hold.
+This is a set of **questions**, not a mandatory retention table. The organization must establish practical rules and **document exception scopes** when copies must be retained due to mandatory obligations or legal holds.
 
-### 15.3. Retention khác deletion
+### 15.3. Retention Differs from Deletion
 
-Một bản ghi không còn được hiển thị trong ứng dụng chưa có nghĩa đã bị xóa ở warehouse, cache, vendor, log hoặc backup. Cần phân biệt:
+A record disappearing from the UI does not mean it has been deleted from warehouses, caches, vendors, logs, or backups. Distinguish:
 
-- **Hết mục đích:** dữ liệu không còn cần dùng cho hoạt động ban đầu.
-- **Archive:** chuyển sang phạm vi truy cập và mục đích khác có kiểm soát.
-- **Retention obligation:** phải giữ dữ liệu theo điều kiện áp dụng, với quyền hạn chế.
-- **Deletion/anonymization:** xóa hoặc chuyển đổi dữ liệu theo yêu cầu và phương pháp được phê duyệt.
-- **Legal hold:** tạm ngừng việc xóa đối với dữ liệu xác định theo quy trình hợp lệ.
+- **End of purpose:** Data is no longer needed for the original activity.
+- **Archive:** Moved to a controlled different access scope and purpose.
+- **Retention obligation:** Data must be retained under applicable conditions with restricted access.
+- **Deletion/anonymization:** Data removed or transformed per approved requirements and methods.
+- **Legal hold:** Deletion suspended for specified data under a valid process.
 
-Data owner cần quyết định hoặc cung cấp căn cứ nghiệp vụ và phối hợp với người quản lý nghĩa vụ; **custodian thực thi và xác nhận kết quả**, assessor kiểm tra bằng chứng. Không tuyên bố “đã xóa mọi bản sao” chỉ từ một lệnh xóa bản ghi trong database.
+The data owner provides or decides business justification and coordinates with obligation managers; **custodians execute and confirm results**, and assessors inspect evidence. Never declare "all copies deleted" based solely on one database row deletion command.
 
-## 16. Chia sẻ dữ liệu với đối tác và nhà cung cấp
+## 16. Sharing Data with Partners and Vendors
 
-### 16.1. Data sharing là một quyết định rủi ro có điều kiện
+### 16.1. Data Sharing Is a Conditional Risk Decision
 
-Một yêu cầu chia sẻ dữ liệu cần xem:
+A data sharing request must examine:
 
-- **Ai nhận?** Tổ chức, vendor, subprocessor, người dùng trong tenant khác.
-- **Vì sao cần?** Mục đích nghiệp vụ và giới hạn xử lý.
-- **Dữ liệu nào?** Dataset, trường, độ chi tiết, phạm vi thời gian.
-- **Bằng cách nào?** API, file transfer, stream, webhook, warehouse share.
-- **Ở đâu và bao lâu?** Vùng lưu trữ/xử lý, thời gian giữ, backup.
-- **Kiểm soát gì?** AuthN/AuthZ, encryption, minimization, logging, quota, incident contact.
-- **Khi chấm dứt?** Ngắt truyền, revoke token, hoàn trả/xóa dữ liệu theo nghĩa vụ.
-- **Ai quyết định?** Data owner, risk owner và Legal/Privacy theo phân quyền.
+- **Who receives it?** Organization, vendor, subprocessor, users in another tenant.
+- **Why is it needed?** Business purpose and processing limits.
+- **Which data?** Dataset, fields, granularity, time window.
+- **How?** API, file transfer, stream, webhook, warehouse share.
+- **Where and for how long?** Storage/processing region, retention period, backups.
+- **What controls?** AuthN/AuthZ, encryption, minimization, logging, quotas, incident contacts.
+- **Upon termination?** Sever transfer, revoke tokens, return/delete data per obligations.
+- **Who decides?** Data owner, risk owner, and Legal/Privacy per delegation.
 
-### 16.2. Data sharing agreement và hợp đồng
+### 16.2. Data Sharing Agreements and Contracts
 
-Bên nhận có thể cần những điều khoản như mục đích sử dụng, bảo mật, giới hạn quyền, nhà thầu phụ, thông báo sự cố, trợ giúp kiểm tra, thời hạn lưu, xóa và hỗ trợ chấm dứt. **Data owner nội bộ có thể xác nhận phạm vi được phép về nghiệp vụ**, nhưng không tự thay Procurement/Legal khi hợp đồng hoặc nghĩa vụ khác phải được đáp ứng.
+Recipients may require terms covering usage purpose, security, permission limits, subcontractors, incident notification, audit cooperation, retention period, deletion, and termination assistance. **Internal data owners can confirm business-permitted scope**, but do not replace Procurement/Legal when contractual or other obligations must be fulfilled.
 
-Một thỏa thuận được ký chỉ chứng minh **cam kết**. Để đánh giá hiệu quả cần kiểm tra **payload thực**, OAuth/API scopes, cấu hình tenant, log truyền dữ liệu và evidence vendor trong phạm vi.
+A signed agreement proves **commitment** only. To evaluate effectiveness, inspect **actual payloads**, OAuth/API scopes, tenant configurations, transfer logs, and in-scope vendor evidence.
 
-### 16.3. Ví dụ quyền OAuth quá rộng
+### 16.3. Example of Overly Broad OAuth Permissions
 
-Nhà cung cấp phân tích tiến độ học chỉ cần những trường đã tổng hợp, nhưng token được cấp quyền đọc toàn bộ hồ sơ học viên. Đây có thể là **control failure về least privilege** ngay cả khi vendor có báo cáo assurance tốt.
+A learning progress analytics vendor only needs aggregated fields, yet its token is granted permission to read all learner profiles. This can be a **least privilege control failure** even if the vendor holds strong assurance reports.
 
-Các hành động cần xem:
+Actions to consider:
 
-1. Thu hẹp mục đích và data contract theo data owner.
-2. Giới hạn API scope và tập dữ liệu ở source.
-3. Kiểm thử token không đọc được đối tượng/endpoint ngoài scope.
-4. Xem bản sao đã được truyền trước khi sửa quyền.
-5. Ghi finding, impact, thời gian xử lý và retest.
-6. Review quyền khi vendor có subprocessor/tính năng mới.
+1. Narrow purpose and data contract per the data owner.
+2. Restrict API scopes and dataset exposure at the source.
+3. Test that the token cannot read out-of-scope objects/endpoints.
+4. Review copies transmitted prior to permission tightening.
+5. Record finding, impact, remediation timeline, and retest.
+6. Review permissions when the vendor introduces new subprocessors or features.
 
-### 16.4. Chia sẻ dữ liệu không đồng nghĩa chuyển giao toàn bộ ownership
+### 16.4. Sharing Data Does Not Transfer Full Ownership
 
-Đội Consumer Analytics có thể sở hữu dashboard và SLA dữ liệu phái sinh, nhưng vẫn cần tôn trọng **phân loại và giới hạn mục đích của nguồn**. Contract, data lineage và cơ chế xử lý khi data owner nguồn thay đổi policy cần được thiết kế trước, tránh xung đột khi dữ liệu đã nhân bản tới nhiều nhóm.
+The Consumer Analytics team may own a dashboard and derived data SLAs, yet must still respect **source classification and purpose limitations**. Contracts, data lineage, and mechanisms for handling source policy changes must be designed upfront to prevent conflicts once data replicates across teams.
 
-## 17. Dữ liệu phái sinh, data product và mô hình AI
+## 17. Derived Data, Data Products, and AI Models
 
-### 17.1. Quyền quyết định ở mỗi tầng
+### 17.1. Decision Authority at Each Layer
 
-Một pipeline:
+A pipeline:
 
 ~~~mermaid
 flowchart LR
-    A[("Điểm và tiến độ gốc")] --> B["ETL và kiểm tra dữ liệu"]
-    B --> C[("Analytics dataset")]
-    C --> D["Feature preparation"]
-    D --> E["Mô hình dự đoán"]
-    E --> F[("Dự đoán cho tư vấn học tập")]
-    A -. "Data owner: học vụ" .-> O["Ownership và policy nguồn"]
-    C -. "Data product owner" .-> P["Quality/SLA/mục đích phái sinh"]
-    F -. "Business purpose owner" .-> Q["Quy tắc dùng kết quả"]
+    A[("Source Grades and Progress")] --> B["ETL and Data Checks"]
+    B --> C[("Analytics Dataset")]
+    C --> D["Feature Preparation"]
+    D --> E["Predictive Model"]
+    E --> F[("Predictions for Academic Advising")]
+    A -. "Data owner: Academic Affairs" .-> O["Source ownership and policy"]
+    C -. "Data product owner" .-> P["Derived quality/SLA/purpose"]
+    F -. "Business purpose owner" .-> Q["Rules for using predictions"]
 ~~~
 
-Sơ đồ chỉ minh họa cách chia trách nhiệm. **Không thể tự giả định** bản phái sinh ít nhạy cảm hơn nguồn; có trường hợp kết quả suy luận đưa ra thông tin nhạy cảm hoặc gây tác động lớn hơn.
+The diagram illustrates responsibility separation. **Never assume** derived data is less sensitive than the source; inferred outputs can sometimes expose sensitive insights or create greater impact.
 
-### 17.2. Quy tắc cần xác định
+### 17.2. Rules to Define
 
-- Data owner nguồn có quyền áp đặt **use restrictions** nào đối với bản phái sinh?
-- Ai xác nhận mục đích mới và tác động đối với người bị ảnh hưởng?
-- Dataset gốc thay hoặc phải xóa thì bản phái sinh và mô hình xử lý thế nào?
-- Có kiểm tra provenance, chất lượng input, bias hoặc lỗi dự đoán liên quan không?
-- Ai quyết định đưa kết quả dự đoán vào một hành động nghiệp vụ?
-- Có giới hạn quyền với dữ liệu dùng để đào tạo, inference logs và model artifacts không?
-- Khi dữ liệu tổng hợp bị tái nhận dạng hoặc trộn với nguồn khác, điều kiện bảo vệ nào được kích hoạt?
+- What **use restrictions** may the source data owner impose on derived outputs?
+- Who validates new purposes and impacts on affected individuals?
+- When the source dataset changes or must be deleted, how are derived data and models handled?
+- Are provenance, input quality, bias, or relevant prediction errors checked?
+- Who decides to feed predictions into a business action?
+- Are permissions restricted for training data, inference logs, and model artifacts?
+- When aggregated data is re-identified or combined with other sources, what protection triggers activate?
 
-### 17.3. Data ownership không thể chuyển bằng tên folder
+### 17.3. Data Ownership Does Not Transfer by Folder Name
 
-Nếu dataset được copy từ thư mục “academic” sang “analytics”, việc dữ liệu nằm trong storage do đội Analytics quản lý **không tự chuyển trách nhiệm nghiệp vụ/pháp lý**. Việc thay owner cần được ghi nhận theo policy, có chấp thuận và bàn giao các nghĩa vụ; lineage và metadata phải phản ánh nguồn và các thay đổi.
+If a dataset is copied from an "academic" folder to an "analytics" folder, residing in storage managed by Analytics **does not automatically transfer business/legal accountability**. Owner changes must be recorded per policy with approval and obligation handover; lineage and metadata must reflect the source and changes.
 
-## 18. Data ownership trong SDLC và thay đổi kiến trúc
+## 18. Data Ownership in SDLC and Architecture Changes
 
-### 18.1. Thay đổi ứng dụng có thể làm đổi data risk
+### 18.1. Application Changes Can Alter Data Risk
 
-Mỗi lần thêm API, bảng dữ liệu, sự kiện, tính năng AI, export, vendor hay backup, cần xem **data owners nào bị ảnh hưởng**.
+Whenever adding an API, table, event, AI feature, export, vendor, or backup, check **which data owners are affected**.
 
-| Hoạt động | Câu hỏi của data owner | Bằng chứng cần liên kết |
+| Activity | Data Owner Question | Evidence to Link |
 |---|---|---|
-| Thêm trường vào user profile | Trường mới có cần thiết và phù hợp mục đích không? | Data dictionary, privacy/security review |
-| Mở API báo cáo mới | Ai được xem từng lớp/tenant/trường? | Authorization requirements, negative tests |
-| Xây data lake | Dữ liệu nào được sao chép, ai quản lý lineage? | Data flow, data catalog, access design |
-| Bổ sung event hoặc webhook | Payload có lộ PII không cần thiết? | Event schema, payload test, vendor scope |
-| Migration dữ liệu | Có mất, trùng hoặc sai record không? | Mapping, counts, reconciliation, rollback |
-| Mở môi trường thử nghiệm | Có dùng dữ liệu thật không, ai được phép? | Test-data policy, anonymization assessment |
-| Sửa retention | Những bản sao/backup/vendor có áp dụng được không? | Retention schedule, deletion tests |
-| Thay schema đánh giá học tập | Chỉ số nào là nguồn chính thức, ai duyệt? | Versioned data contract, quality checks |
-| Thêm nhà cung cấp AI | Mục đích, dữ liệu, mô hình và nghĩa vụ mới? | Risk assessment, legal/privacy review, contractual requirements |
+| Add field to user profile | Is the new field necessary and aligned with purpose? | Data dictionary, privacy/security review |
+| Open new reporting API | Who may view each class/tenant/field? | Authorization requirements, negative tests |
+| Build data lake | Which data is copied, and who manages lineage? | Data flow, data catalog, access design |
+| Add event or webhook | Does the payload leak unnecessary PII? | Event schema, payload test, vendor scope |
+| Data migration | Are any records lost, duplicated, or corrupted? | Mapping, counts, reconciliation, rollback |
+| Spin up test environment | Is real data used, and who is permitted? | Test-data policy, anonymization assessment |
+| Modify retention | Can copies/backups/vendors enforce it? | Retention schedule, deletion tests |
+| Change assessment schema | Which metric is authoritative, and who approves? | Versioned data contract, quality checks |
+| Onboard AI vendor | New purpose, data, model, and obligations? | Risk assessment, legal/privacy review, contractual requirements |
 
-### 18.2. Data contract và control requirements
+### 18.2. Data Contracts and Control Requirements
 
-Một **data contract** có thể định nghĩa schema, owner, meaning, allowed consumers, classification, quality expectations, change compatibility và cách xử lý lỗi giữa producer và consumer. Data contract **không tự thay thế** contract pháp lý hoặc chính sách quyền truy cập; nó giúp kỹ thuật hóa những điều kiện mà data owner cần.
+A **data contract** can define schema, owner, semantics, allowed consumers, classification, quality expectations, change compatibility, and error handling between producer and consumer. A data contract **does not replace** legal contracts or access policies; it codifies the conditions the data owner requires technically.
 
-Ví dụ: thay đổi schema khiến dữ liệu “grade” từ trạng thái tạm thành chính thức mà không báo cho consumer có thể gây mất tính toàn vẹn nghiệp vụ. Cần approval/versioning và kiểm thử điều kiện downstream.
+For example, a schema change flipping "grade" status from provisional to official without notifying consumers can corrupt business integrity. Approval/versioning and downstream condition testing are required.
 
-### 18.3. Điều kiện release liên quan đến data owner
+### 18.3. Release Conditions Involving the Data Owner
 
-Một release xuất dữ liệu nhạy cảm ra bên ngoài có thể cần chứng minh:
+A release exporting sensitive data externally may need to demonstrate:
 
-1. Data flow và purpose đã được review.
-2. Phân loại được cập nhật khi có dữ liệu mới.
-3. Authorization và data minimization đáp ứng tiêu chí.
-4. Nghĩa vụ hợp đồng/privacy được xem xét khi áp dụng.
-5. Đã có test và evidence gắn build/artifact/deployment.
-6. Finding/risk còn lại được xử lý hoặc phê duyệt trong thẩm quyền.
-7. Có logging, incident response, khả năng ngắt luồng và offboarding.
+1. Data flow and purpose have been reviewed.
+2. Classification is updated for new data.
+3. Authorization and data minimization meet criteria.
+4. Contractual/privacy obligations are reviewed where applicable.
+5. Tests and evidence are tied to the build/artifact/deployment.
+6. Remaining findings/risks are remediated or approved within authority.
+7. Logging, incident response, flow kill-switches, and offboarding exist.
 
-Không nên biến mọi thay đổi nhỏ thành một vòng phê duyệt thủ công nặng. Có thể đặt **risk-based triggers**: thay đổi mục đích hoặc recipients luôn cần review sâu hơn thay đổi format nội bộ không ảnh hưởng ngữ nghĩa/quyền.
+Avoid turning every minor change into heavy manual approval. Establish **risk-based triggers**: changing purpose or recipients always demands deeper review than an internal formatting change that does not affect semantics or permissions.
 
-## 19. Incident response: vai trò data owner khi có sự cố dữ liệu
+## 19. Incident Response: Role of the Data Owner During a Data Incident
 
-### 19.1. Data owner đóng góp điều gì?
+### 19.1. What Does the Data Owner Contribute?
 
-Khi có cảnh báo dữ liệu học viên bị truy cập sai:
+Upon an alert of unauthorized access to learner data:
 
-- Xác định **tập dữ liệu và mức tác động nghiệp vụ**.
-- Giải thích dữ liệu thuộc ai, mục đích, nhạy cảm và phạm vi sử dụng hợp lệ.
-- Giúp xác định nhóm người và quy trình bị ảnh hưởng.
-- Xác nhận mức ưu tiên đối với containment/khôi phục tính toàn vẹn.
-- Phối hợp Privacy/Legal để hiểu nghĩa vụ áp dụng.
-- Phối hợp Engineering và Incident Response xem downstream và bên thứ ba.
-- Đề xuất các điều kiện khôi phục dịch vụ hoặc hạn chế export khi chưa đủ bằng chứng.
-- Cập nhật data policy/controls sau bài học sự cố.
+- Identify the **dataset and business impact level**.
+- Clarify who the data belongs to, its purpose, sensitivity, and valid usage scope.
+- Help identify affected user groups and business processes.
+- Confirm priorities for containment/integrity restoration.
+- Coordinate with Privacy/Legal to understand applicable obligations.
+- Coordinate with Engineering and Incident Response to check downstream systems and third parties.
+- Propose service recovery conditions or export restrictions while evidence is incomplete.
+- Update data policies/controls from post-incident lessons learned.
 
-**Data owner không tự kết luận một sự kiện là “data breach” theo pháp luật** hoặc quyết định thông báo ra ngoài nếu chưa có thẩm quyền/chuyên môn liên quan. CISO/IR, Legal/Privacy và lãnh đạo có trách nhiệm theo quy trình được phê duyệt.
+**The data owner does not independently declare an event a "data breach" under law** or decide external notifications without relevant authority/expertise. CISO/IR, Legal/Privacy, and leadership hold responsibility per the approved process.
 
-### 19.2. Sơ đồ phối hợp
+### 19.2. Coordination Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Cảnh báo truy cập/sai lệch dữ liệu"] --> B["Security/IR xác minh dấu hiệu"]
-    B --> C["Custodian/Engineering bảo vệ evidence, giới hạn tác động"]
-    B --> D["Data owner xác định scope và impact"]
-    D --> E["Privacy/Legal đánh giá nghĩa vụ khi áp dụng"]
-    C --> F["Điều tra nguồn, bản sao, downstream"]
-    E --> G["Quyết định thông báo/ứng phó theo thẩm quyền"]
-    F --> H["Fix + retest + kiểm tra dữ liệu"]
+    A["Data access / corruption alert"] --> B["Security/IR verifies indicators"]
+    B --> C["Custodian/Engineering preserves evidence, contains impact"]
+    B --> D["Data owner defines scope and impact"]
+    D --> E["Privacy/Legal assesses obligations if applicable"]
+    C --> F["Investigate source, copies, downstream"]
+    E --> G["Notification / response decisions per authority"]
+    F --> H["Fix + retest + data checks"]
     G --> H
-    H --> I["Reassessment, residual risk, cập nhật controls"]
+    H --> I["Reassessment, residual risk, update controls"]
 ~~~
 
-### 19.3. Tình huống không có log đầy đủ
+### 19.3. Scenarios Without Complete Logs
 
-Nếu một API export từng cho phép truy cập chéo lớp nhưng log lưu thiếu, không thể kết luận đã lộ dữ liệu hay chưa chỉ từ việc **không có record**. Cần:
+If an export API previously permitted cross-class access yet logs are incomplete, you cannot conclude whether data leaked solely from the **absence of records**. You must:
 
-- Xác minh phạm vi lỗ hổng và thời gian có thể xảy ra.
-- Đánh giá độ đầy đủ, integrity của log, khả năng đối chiếu các nguồn khác.
-- Kiểm tra file/job/response thực tế, bên nhận và downstream copies.
-- Phân biệt **đã chứng minh lộ dữ liệu**, **chưa biết**, **không ghi nhận bằng chứng**.
-- Dùng mức bất định làm đầu vào risk/incident decision.
+- Verify the vulnerability scope and potential exposure window.
+- Assess log completeness, integrity, and cross-referencing options from other sources.
+- Inspect actual files/jobs/responses, recipients, and downstream copies.
+- Distinguish **proven data exposure**, **unknown**, and **no evidence observed**.
+- Feed the uncertainty level into risk/incident decisions.
 
-Data owner hỗ trợ impact assessment; việc kết luận kỹ thuật và nghĩa vụ phải có các nhóm đúng thẩm quyền.
+The data owner supports impact assessment; technical and obligation conclusions require the appropriately authorized teams.
 
-## 20. Data ownership assurance: chứng minh vai trò đang có hiệu quả
+## 20. Data Ownership Assurance: Proving the Role Is Effective
 
-### 20.1. Từ tên owner đến assurance claim
+### 20.1. From Owner Name to Assurance Claim
 
-Một claim có thể là:
+A claim may read:
 
-> **Trong phạm vi data domains quan trọng thuộc nền tảng học và kỳ đánh giá xác định, mỗi domain có accountable owner được phê duyệt, đã xác định classification và các yêu cầu sử dụng/bảo vệ; các quyền và luồng chia sẻ quan trọng được kiểm tra theo các tiêu chí đã duyệt, các ngoại lệ và phát hiện chưa khắc phục được ghi rõ.**
+> **Within the scope of critical data domains on the learning platform and the specified assessment period, each domain has an approved accountable owner with defined classification and usage/protection requirements; key permissions and sharing flows are verified against approved criteria, and exceptions and unremediated findings are explicitly documented.**
 
-Không nên viết “mọi dữ liệu của tổ chức đều bảo mật hoàn toàn”. Claim tốt phải ghi **scope, thời kỳ, control và điểm chưa được bao phủ**.
+Avoid writing "all organizational data is completely secure." Good claims specify **scope, period, controls, and uncovered areas**.
 
-### 20.2. Claim–Argument–Evidence
+### 20.2. Claim-Argument-Evidence
 
-**Claim:** Data domain “kết quả học tập” được quản trị và bảo vệ theo yêu cầu đã phê duyệt trong phạm vi API, database, worker và export storage production.
+**Claim:** The "academic results" data domain is governed and protected per approved requirements across production API, database, worker, and export storage.
 
 **Argument:**
 
-1. Domain, tài sản, classification và mục đích được data owner xác định.
-2. Data flows và bản sao thuộc scope được inventory và liên kết owner.
-3. Yêu cầu truy cập/xuất/sửa/giữ dữ liệu có tiêu chí test cụ thể.
-4. Engineering/Platform thực thi authorization, storage protections, logging, backup và những controls đã chọn.
-5. Security/QA đánh giá hành vi và evidence theo design, implementation, operating effectiveness.
-6. Findings và residual risk được theo dõi/giải quyết theo thẩm quyền.
-7. Trigger thay đổi làm phát sinh reassessment khi mục đích, data flow hoặc quyền khác trước.
+1. The domain, assets, classification, and purpose are defined by the data owner.
+2. In-scope data flows and copies are inventoried and linked to owners.
+3. Data access/export/modification/retention requirements have specific test criteria.
+4. Engineering/Platform enforce authorization, storage protections, logging, backups, and selected controls.
+5. Security/QA evaluate behavior and evidence across design, implementation, and operating effectiveness.
+6. Findings and residual risks are tracked/resolved under authority.
+7. Change triggers prompt reassessment when purpose, data flows, or permissions shift.
 
 **Evidence:**
 
-- Data ownership register có phiên bản và phê duyệt.
-- Data classification và data dictionary, lineage/data flow.
-- Security requirements, threat model, use/abuse cases.
-- IAM/data access review, approval records và các quyền thực tế.
-- API negative tests, export job/file tests, runtime config.
-- ETL/data quality checks, restore tests khi liên quan.
-- Vendor data-sharing record, contract/retention controls.
+- Versioned and approved data ownership register.
+- Data classification and data dictionary, lineage/data flows.
+- Security requirements, threat models, use/abuse cases.
+- IAM/data access reviews, approval records, and effective permissions.
+- API negative tests, export job/file tests, runtime configs.
+- ETL/data quality checks, restore tests where relevant.
+- Vendor data-sharing records, contract/retention controls.
 - Audit log health, incident/finding/retest history.
-- Assessment report có scope, kỳ, giới hạn và người review.
+- Assessment report with scope, period, limitations, and reviewer.
 
-### 20.3. Ba lớp kiểm chứng
+### 20.3. Three Verification Layers
 
-| Lớp | Câu hỏi | Evidence ví dụ | Không thể suy ra |
+| Layer | Question | Example Evidence | Cannot Be Inferred |
 |---|---|---|---|
-| **Design effectiveness** | Data owner đã đặt mục tiêu, classification và control phù hợp risk chưa? | Risk assessment, policy, data flow, approval | Chưa chứng minh đã triển khai đúng |
-| **Implementation effectiveness** | Rules và controls có thật ở những đường trong scope? | IAM/config, code, schema, test trong môi trường xác định | Chưa chứng minh ổn định suốt kỳ |
-| **Operating effectiveness** | Ownership, approval, access review, retention và monitoring có hoạt động đúng trong kỳ? | Access review records, log, sampled changes, deletion/recovery tests | Không chứng minh phần ngoài scope hoặc log thiếu |
+| **Design effectiveness** | Has the data owner set objectives, classification, and controls aligned with risk? | Risk assessment, policy, data flow, approval | Does not prove proper implementation |
+| **Implementation effectiveness** | Do rules and controls actually exist along in-scope paths? | IAM/config, code, schema, tests in specified environment | Does not prove stability across the period |
+| **Operating effectiveness** | Did ownership, approvals, access reviews, retention, and monitoring work properly during the period? | Access review records, logs, sampled changes, deletion/recovery tests | Does not prove out-of-scope parts or missing-log paths |
 
-Một lần ký phê duyệt data policy thuộc evidence về quản trị/thiết kế; **không thay thế** kiểm tra dữ liệu production có được truy cập đúng hoặc đã được xóa đúng hạn hay không.
+Signing a data policy approval belongs to governance/design evidence; it **does not replace** verifying whether production data is properly accessed or deleted on schedule.
 
-### 20.4. Chuỗi truy vết
+### 20.4. Traceability Chain
 
 ~~~mermaid
 flowchart TD
     A["Data domain + accountable owner"] --> B["Purpose, classification, obligations"]
-    B --> C["Risk scenarios và data requirements"]
+    B --> C["Risk scenarios and data requirements"]
     C --> D["Controls + technical owners"]
     D --> E["Test/evidence: API, storage, access, retention"]
-    E --> F{"Đạt theo scope và kỳ?"}
-    F -->|"Có"| G["Assurance claim có giới hạn"]
-    F -->|"Không đạt"| H["Finding → remediation → retest"]
-    F -->|"Thiếu evidence"| I["Evidence request / scope gap"]
+    E --> F{"Passed within scope and period?"}
+    F -->|"Yes"| G["Scoped assurance claim"]
+    F -->|"Failed"| H["Finding -> remediation -> retest"]
+    F -->|"Missing evidence"| I["Evidence request / scope gap"]
     H --> D
     I --> E
-    G --> J["Residual risk / quyết định đúng thẩm quyền"]
+    G --> J["Residual risk / decision under proper authority"]
     J --> K["Monitoring + reassessment triggers"]
     K --> B
 ~~~
 
-## 21. Evidence standard và phép kiểm thử cho data owner controls
+## 21. Evidence Standards and Testing for Data Owner Controls
 
-### 21.1. Những thuộc tính evidence cần thiết
+### 21.1. Required Evidence Attributes
 
-| Tiêu chí | Câu hỏi | Ví dụ chưa đủ |
+| Criterion | Question | Insufficient Example |
 |---|---|---|
-| **Relevance** | Evidence chứng minh đúng policy và claim về dữ liệu? | Policy encryption để chứng minh authorization theo lớp |
-| **Completeness** | Đã bao phủ các dataset, bản sao, downstream, tenant? | Chỉ xem operational DB, bỏ data lake |
-| **Scope** | Dữ liệu, môi trường và actor nào được xét? | Test ở staging nhưng claim production |
-| **Freshness/period** | Dữ liệu và quyết định còn hiệu lực trong kỳ? | Classifications cũ trước khi thêm PII |
-| **Provenance** | Ai tạo, từ nguồn nào, tool và query nào? | File export không biết nguồn |
-| **Integrity** | Có thể kiểm tra thay đổi trái phép? | Bảng review bị sửa không có lịch sử |
-| **Reliability** | Nguồn và hệ thống thu thập có đáng tin? | Scanner bỏ sót bucket không được tag |
-| **Representativeness** | Sample hợp lệ cho kết luận? | Chỉ chọn vài request thành công |
-| **Repeatability** | Người khác có thể đối chiếu và chạy lại? | Nhân viên nói “đã xem rồi” |
-| **Confidentiality** | Evidence có làm lộ dữ liệu cần bảo vệ? | Đính kèm toàn bộ danh sách học viên vào ticket công khai |
+| **Relevance** | Does evidence prove the right policy and data claim? | Encryption policy used to prove class-level authorization |
+| **Completeness** | Are datasets, copies, downstream, and tenants covered? | Inspecting only the operational DB while ignoring the data lake |
+| **Scope** | Which data, environments, and actors are evaluated? | Testing in staging while claiming production |
+| **Freshness/period** | Are data and decisions still valid within the period? | Old classifications from before PII was added |
+| **Provenance** | Who generated it, from what source, tool, and query? | An export file with unknown origin |
+| **Integrity** | Can unauthorized alterations be checked? | A review spreadsheet edited without history |
+| **Reliability** | Are collection sources and systems trustworthy? | A scanner missing untagged buckets |
+| **Representativeness** | Is the sample valid for the conclusion? | Selecting only a few successful requests |
+| **Repeatability** | Can someone else cross-check and rerun it? | Staff saying "we already checked it" |
+| **Confidentiality** | Does the evidence leak the very data needing protection? | Attaching the full learner list to a public ticket |
 
-### 21.2. Test matrix minh họa
+### 21.2. Illustrative Test Matrix
 
-| Test ID | Data owner requirement | Phép kiểm tra | Expected result | Evidence |
+| Test ID | Data Owner Requirement | Check Performed | Expected Result | Evidence |
 |---|---|---|---|---|
-| DO-01 | Domain trọng yếu có owner | Đối chiếu catalog và danh sách domain thực | Không có domain trọng yếu vô chủ, ngoại lệ được giao xử lý | Catalog, approval, exception |
-| DO-02 | Classification phản ánh dữ liệu | Chọn dataset theo rủi ro, kiểm tra schema/payload | Classification đúng và control phù hợp | Dictionary, payload đã kiểm soát |
-| DO-03 | Người ngoài quyền không đọc điểm | Giảng viên lớp 42 yêu cầu dữ liệu lớp 43 | Deny, không side effect rò dữ liệu | API test, job/file trace |
-| DO-04 | Bulk export chỉ gồm trường được duyệt | So sánh export schema và data contract | Không xuất trường ngoài scope | Payload/schema diff |
-| DO-05 | Dữ liệu vendor trong scope hợp đồng | Review IAM/OAuth, kiểm thử API | Token không đọc data ngoài quyền | Token scope, negative test |
-| DO-06 | Tài khoản nghỉ việc bị thu hồi | Đối chiếu leaver event và quyền thực tế | Quyền hết theo policy và SLA | IAM export, access test |
-| DO-07 | Dữ liệu chính thức không bị sửa ngoài workflow | Thử cập nhật trái role/trạng thái | Deny và không sửa DB | Test, change/audit log |
-| DO-08 | Dataset có thể khôi phục | Restore test với kiểm tra integrity | Đạt RPO/RTO và completeness đã phê duyệt | Restore report, comparison |
-| DO-09 | Dữ liệu hết retention được xử lý | Chọn mẫu và kiểm tra xóa/giữ hợp lệ | Không còn dữ liệu trái chính sách; exception rõ | Deletion, backup/vendor evidence |
-| DO-10 | Data flow mới được review | Kiểm tra release có thêm webhook | Có approval và controls trước khi chuyển dữ liệu | PR, assessment, runtime test |
-| DO-11 | Data owner thay đổi được bàn giao | Kiểm tra chuyển ownership | Owner mới nhận các open findings/approvals | Change record, review |
-| DO-12 | Telemetry dữ liệu nhạy cảm còn hoạt động | Synthetic event không chứa PII thật | Log/alert đi đúng tuyến và owner | Event, SIEM rule/ticket |
-| DO-13 | Dữ liệu phái sinh giữ giới hạn mục đích | Review lineage/data product | Phần dẫn xuất có owner, scope và policy | Data contract, lineage |
-| DO-14 | Kết thúc vendor không còn luồng dữ liệu | Revoke token và dừng scheduled job | Không còn export mới, dữ liệu cũ theo thỏa thuận | Revoke test, job logs, vendor record |
+| DO-01 | Critical domains have owners | Reconcile catalog against actual domain list | No unowned critical domains; exceptions assigned | Catalog, approval, exception |
+| DO-02 | Classification reflects data | Sample datasets by risk, inspect schema/payload | Accurate classification and aligned controls | Dictionary, controlled payload |
+| DO-03 | Unauthorized parties cannot read grades | Instructor of class 42 requests class 43 data | Deny, no data-leak side effects | API test, job/file trace |
+| DO-04 | Bulk export includes only approved fields | Compare export schema and data contract | No out-of-scope fields exported | Payload/schema diff |
+| DO-05 | Vendor data within contractual scope | Review IAM/OAuth, test APIs | Token cannot read out-of-scope data | Token scope, negative test |
+| DO-06 | Departed accounts revoked | Reconcile leaver events against effective permissions | Access ends per policy and SLA | IAM export, access test |
+| DO-07 | Official data not altered outside workflow | Attempt update with invalid role/state | Deny and no DB modification | Test, change/audit log |
+| DO-08 | Dataset is recoverable | Restore test with integrity check | Meets approved RPO/RTO and completeness | Restore report, comparison |
+| DO-09 | Retention-expired data is handled | Sample and verify deletion/valid hold | No out-of-policy data; exceptions documented | Deletion, backup/vendor evidence |
+| DO-10 | New data flows are reviewed | Inspect releases adding webhooks | Approvals and controls exist before data transfer | PR, assessment, runtime test |
+| DO-11 | Data owner changes are handed over | Check ownership transitions | New owner receives open findings/approvals | Change record, review |
+| DO-12 | Sensitive data telemetry works | Synthetic event containing no real PII | Logs/alerts route to proper path and owner | Event, SIEM rule/ticket |
+| DO-13 | Derived data maintains purpose limits | Review lineage/data products | Derived outputs have owner, scope, and policy | Data contract, lineage |
+| DO-14 | Terminated vendor has no ongoing flows | Revoke tokens and stop scheduled jobs | No new exports; legacy data handled per agreement | Revoke test, job logs, vendor record |
 
-Không thể kết luận pass chỉ vì có test ID. Cần **bộ dữ liệu, thời điểm, kết quả thực, build/config, phạm vi, reviewer và limitations**.
+A pass cannot be concluded merely because a test ID exists. **Datasets, timestamps, actual results, build/config, scope, reviewer, and limitations** are required.
 
-### 21.3. Phân loại kết luận
+### 21.3. Conclusion Categories
 
-- **Pass / supported:** control đạt tiêu chí trong scope/kỳ và evidence đủ.
-- **Fail / unsupported:** có sai lệch được xác minh, phải ghi finding.
-- **Insufficient evidence:** thiếu nguồn, coverage, test hoặc dữ liệu không đáng tin; không được xem như pass.
-- **Not applicable:** requirement không liên quan tới scope có căn cứ và review trigger.
-- **Exception/accepted residual risk:** quyết định quản trị riêng, **không biến test fail thành pass**.
+- **Pass / supported:** Control meets criteria within scope/period and evidence is sufficient.
+- **Fail / unsupported:** Verified deviation exists; a finding must be recorded.
+- **Insufficient evidence:** Missing sources, coverage, tests, or unreliable data; must not be treated as pass.
+- **Not applicable:** Requirement does not apply to scope with justification and review triggers.
+- **Exception/accepted residual risk:** Separate governance decision; **never turns a failed test into a pass**.
 
-Khi framework audit cụ thể dùng các trạng thái khác, tổ chức phải tuân thủ quy tắc của chương trình đó, không áp một bảng từ vựng tùy ý.
+When a specific audit framework uses different statuses, the organization must follow that program's rules rather than applying an arbitrary vocabulary.
 
-## 22. Mẫu data ownership register có liên kết assurance
+## 22. Sample Data Ownership Register Linked to Assurance
 
-Dưới đây là **YAML minh họa** cho một domain, không phản ánh dữ liệu thật hay bằng chứng đã được kiểm chứng.
+Below is **illustrative YAML** for a domain; it does not reflect real data or verified evidence.
 
 ~~~yaml
 domain_id: DATA-ACADEMIC-RESULTS
-name: "Kết quả học tập"
-description: "Điểm, trạng thái bài nộp và kết quả học vụ"
+name: "Academic Results"
+description: "Grades, submission status, and academic outcomes"
 accountable_data_owner:
   role: "Academic Business Owner"
   approval_reference: "Internal governance decision - placeholder"
@@ -769,7 +769,7 @@ custodians:
 system_owners:
   - "Learning Platform Service Owner"
 classification:
-  level: "Confidential - scheme minh họa"
+  level: "Confidential - illustrative scheme"
   privacy_flags: ["Check applicable personal-data obligations"]
 scope:
   environments: ["production"]
@@ -826,386 +826,384 @@ review:
   next_review: "Schedule according to risk-based policy"
 ~~~
 
-**Lưu ý:** Không sử dụng các giá trị placeholder như một hồ sơ phê duyệt thật. Domain ownership phải liên kết các ID thực tế của hệ thống GRC, data catalog, control register và evidence repository. Nếu hệ thống lưu cả dữ liệu chưa inventoried, phải ghi **scope gap**, không tự loại trừ để có kết luận “đạt toàn bộ”.
+**Note:** Do not use placeholder values as real approval records. Domain ownership must link actual IDs across GRC systems, data catalogs, control registers, and evidence repositories. If the system also stores uninventoried data, record a **scope gap** rather than excluding it to claim "fully passing."
 
-## 23. Case study: chủ sở hữu dữ liệu học viên và đường export Java
+## 23. Case Study: Learner Data Owner and Java Export Path
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một nền tảng học trực tuyến có:
+An online learning platform has:
 
-- **Academic Data Owner**: chịu trách nhiệm kết quả học tập.
-- **Learning Backend Team**: vận hành Java API và authorization.
-- **Data/DB Team**: quản lý database, backup và tính toàn vẹn pipeline.
-- **Platform Team**: quản lý queue/worker, IAM và private object storage.
-- **Analytics Team**: dùng dataset tổng hợp được duyệt.
-- **Security Assurance/Privacy**: xác định kiểm tra và nghĩa vụ.
-- **Vendor SaaS**: nhận một tập chỉ số đã được chấp thuận.
+- **Academic Data Owner**: Accountable for academic results.
+- **Learning Backend Team**: Operates the Java API and authorization.
+- **Data/DB Team**: Manages databases, backups, and pipeline integrity.
+- **Platform Team**: Manages queues/workers, IAM, and private object storage.
+- **Analytics Team**: Uses approved aggregated datasets.
+- **Security Assurance/Privacy**: Defines checks and obligations.
+- **Vendor SaaS**: Receives an approved metric set.
 
-Data owner quy định:
+The data owner specifies:
 
-> Giảng viên chỉ xuất bảng điểm của lớp đang được phân công; file chỉ chứa những trường phục vụ giảng dạy; mọi hoạt động xuất nhạy cảm phải có dấu vết; dữ liệu chia sẻ cho Analytics/Vendor chỉ ở phạm vi được duyệt.
+> Instructors may only export gradebooks for classes currently assigned to them; files may only contain fields serving instruction; all sensitive exports must leave an audit trail; data shared with Analytics/Vendors must stay within approved scope.
 
-Đây là **quy tắc nghiệp vụ được phê duyệt**. Để biến thành control cần chủ thể, đối tượng, điểm thực thi và bằng chứng.
+This is an **approved business rule**. Turning it into a control requires subjects, objects, enforcement points, and evidence.
 
-### 23.2. Mô hình threat/risk
+### 23.2. Threat/Risk Model
 
-| Risk | Điều kiện và hậu quả | Control owner |
+| Risk | Condition and Consequence | Control Owner |
 |---|---|---|
-| R-DATA-01 | Giảng viên nhập classId của lớp khác, xuất trái phép dữ liệu | Backend/Authorization |
-| R-DATA-02 | Job payload có scope bị thay, worker đọc toàn DB | Backend + Worker |
-| R-DATA-03 | Signed URL có thể bị dùng lại ngoài quyền | Platform/Storage |
-| R-DATA-04 | Export chứa thêm email, ghi chú hoặc dữ liệu không cần thiết | Backend/Data |
-| R-DATA-05 | Vendor được cấp OAuth token quá rộng | IAM/Integration |
-| R-DATA-06 | Data quality/ETL sai làm báo cáo điểm không đúng | Data Engineering |
-| R-DATA-07 | Không có log để điều tra export bất thường | SecOps/Platform |
-| R-DATA-08 | Ownership không được cập nhật khi đổi Academic Head | Data Governance |
-| R-DATA-09 | File export và bản sao vendor giữ vượt thời hạn | Custodian/Vendor owner |
+| R-DATA-01 | Instructor enters another class's `classId`, exporting data without permission | Backend/Authorization |
+| R-DATA-02 | Job payload scope is tampered with; worker reads entire DB | Backend + Worker |
+| R-DATA-03 | Signed URL can be reused without authorization | Platform/Storage |
+| R-DATA-04 | Export includes emails, notes, or unnecessary data | Backend/Data |
+| R-DATA-05 | Vendor is issued an overly broad OAuth token | IAM/Integration |
+| R-DATA-06 | Data quality/ETL bugs distort grade reports | Data Engineering |
+| R-DATA-07 | Missing logs to investigate anomalous exports | SecOps/Platform |
+| R-DATA-08 | Ownership is not updated when the Academic Head changes | Data Governance |
+| R-DATA-09 | Export files and vendor copies are retained past expiry | Custodian/Vendor owner |
 
-Các risk scenarios là **giả thuyết phân tích**, không phải khẳng định hệ thống thật có lỗi.
+These risk scenarios are **analytical hypotheses**, not assertions that a real system has defects.
 
-### 23.3. Phác thảo policy authorization bằng Java
+### 23.3. Java Authorization Policy Sketch
 
-Đoạn mã sau minh họa cách **technical control thực thi chính sách do data owner đưa ra**, không phải hàm tạo file hoàn chỉnh:
+The following snippet illustrates how a **technical control enforces the data owner's policy**, not a complete file-generation function:
 
 ~~~java
 public ExportRequestId requestGradesExport(
         AuthenticatedPrincipal actor,
         long classId) {
 
-    // Quyền được quyết định từ danh tính đã xác thực
-    // và quan hệ lớp tại nguồn được tổ chức tin cậy.
+    // Permissions are determined from the verified identity
+    // and class relationship at an organization-trusted source.
     if (!gradeAccessPolicy.canExportGrades(actor.userId(), classId)) {
         throw new AccessDeniedException("Export not permitted");
     }
 
-    // Schema được xác định phía server theo data contract,
-    // không lấy danh sách cột tùy ý từ client.
+    // Schema is determined server-side per the data contract,
+    // never accepting an arbitrary column list from the client.
     var fields = approvedExportSchema.forClassGrades();
 
-    // Scope actor, class và fields phải được ràng buộc
-    // trong job; worker/download vẫn cần kiểm soát.
+    // Actor, class, and fields scope must be bound
+    // into the job; worker/download still require controls.
     return gradesExportService.scheduleAuthorizedExport(
             actor.userId(), classId, fields);
 }
 ~~~
 
-Mã minh họa mới kiểm tra quyết định tại **đường tạo request**. Nó **không chứng minh** worker bảo toàn scope, quyền tải file, trạng thái quyền bị thu hồi, data classification, tính an toàn của storage hoặc việc field list thật sự có đúng runtime schema. Cần kiểm tra các phần đó riêng.
+This illustrative code only checks the decision on the **request creation path**. It **does not prove** the worker preserves scope, download authorization, revoked-permission handling, data classification, storage safety, or that the actual field list matches the runtime schema. Those parts must be verified separately.
 
-### 23.4. Test e2e cần có
+### 23.4. Required E2E Tests
 
-1. Giảng viên A có quyền lớp 42 → export đúng tập dữ liệu lớp 42, schema chỉ có trường được duyệt.
-2. A yêu cầu lớp 43 không có quyền → bị từ chối; **không có job/file/DB side effect** ngoài quyền.
-3. A có quyền lớp 42 nhưng thử yêu cầu thêm trường hạn chế → backend bỏ hoặc từ chối theo data contract.
-4. Quyền của A bị thu hồi giữa lúc tạo job và lúc tải → hành vi theo **revocation policy đã công bố**, có test và giới hạn rõ.
-5. Một job payload sai scope → worker không xử lý dữ liệu ngoài phạm vi, có log và thông tin xử lý.
-6. Actor không có quyền với file → không tải được qua đường được bảo vệ, kiểm tra signed URL/ACL theo thiết kế.
-7. Token của Analytics/Vendor không thể đọc raw grades ngoài scope được duyệt.
-8. Log ghi đầy đủ actor, action, dataset, thời điểm, kết quả và correlation ID cần thiết mà không lưu toàn bộ dữ liệu điểm hoặc secret.
-9. Khi export bị lỗi giữa chừng, file tạm không công khai và được cleanup phù hợp.
-10. Khi có release mới, test evidence liên kết đúng **build/artifact/deploy**.
+1. Instructor A has access to class 42 -> exports exact class 42 dataset with only approved schema fields.
+2. A requests class 43 without permission -> denied; **no out-of-bounds job/file/DB side effects**.
+3. A has access to class 42 yet attempts to request restricted fields -> backend strips or rejects per data contract.
+4. A's permission is revoked between job creation and download -> behavior follows **published revocation policy**, tested with clear boundaries.
+5. A tampered-scope job payload -> worker refuses to process out-of-scope data, with logs and handling details.
+6. Actor unauthorized for the file -> cannot download via protected paths; verify signed URL/ACL per design.
+7. Analytics/Vendor tokens cannot read raw grades outside approved scope.
+8. Logs capture actor, action, dataset, timestamp, outcome, and necessary correlation IDs without storing full grade payloads or secrets.
+9. When export fails midway, temporary files are never public and are properly cleaned up.
+10. Upon new releases, test evidence links to the exact **build/artifact/deploy**.
 
-Data owner quyết định **đúng đối tượng/trường/mục đích**, không cần trực tiếp viết test Java. Backend/QA phát triển test; Security Assurance đánh giá evidence; risk owner xử lý residual risk vượt ngưỡng.
+The data owner decides the **right objects/fields/purposes** without needing to write Java tests directly. Backend/QA develop tests; Security Assurance evaluates evidence; the risk owner handles residual risk above thresholds.
 
-### 23.5. Kết luận không nên rộng hơn kiểm thử
+### 23.5. Conclusions Must Not Exceed Testing Scope
 
-Giả sử những test trên pass trong staging nhưng production có thêm một batch export legacy không nằm trong inventory. Báo cáo phù hợp:
+Suppose the tests above pass in staging, yet production has an additional legacy batch export missing from the inventory. Appropriate reporting:
 
-> Các đường export đã kiểm thử đáp ứng tiêu chí trong phiên bản và môi trường được ghi. **Chưa đủ bằng chứng** cho batch export legacy và phần cấu hình production chưa đối chiếu. Cần xác minh những đường này trước khi đưa ra claim cho toàn bộ production.
+> Tested export paths meet criteria for the documented release and environment. **Insufficient evidence** exists for the legacy batch export and unverified production configurations. Verify these paths before issuing a claim covering all of production.
 
-Không nên tuyên bố “data owner đã xác nhận nên mọi export an toàn”. **Owner approval và assurance conclusion là hai bước khác nhau**.
+Never declare "the data owner confirmed it, so all exports are safe." **Owner approval and assurance conclusions are two distinct steps.**
 
-## 24. Handling finding, exception và residual risk
+## 24. Handling Findings, Exceptions, and Residual Risk
 
-### 24.1. Phân biệt ba loại vấn đề
+### 24.1. Distinguishing Issue Types
 
-| Tình trạng | Ví dụ | Hành động |
+| Status | Example | Action |
 |---|---|---|
-| **Control failure** | API xuất dữ liệu lớp ngoài quyền | Containment, risk analysis, fix và retest |
-| **Evidence gap** | Không có log hoặc inventory của một bucket legacy | Tìm nguồn, giới hạn claim, bổ sung kiểm tra |
-| **Governance ownership gap** | Dataset critical không có data owner rõ | Chỉ định owner, kiểm tra access/purpose/retention |
-| **Policy exception** | Cần chia sẻ tạm dataset ngoài baseline đã duyệt | Review điều kiện/risks, phê duyệt đúng thẩm quyền, giới hạn |
-| **Accepted residual risk** | Control bù trừ vẫn để lại tác động được nhận diện | Record có scope, time limit, monitoring và risk owner |
+| **Control failure** | API exports unauthorized class data | Containment, risk analysis, fix, and retest |
+| **Evidence gap** | Missing logs or inventory for a legacy bucket | Locate source, narrow claim, add verification |
+| **Governance ownership gap** | Critical dataset lacks a clear data owner | Assign owner, review access/purpose/retention |
+| **Policy exception** | Temporary need to share dataset outside approved baseline | Review conditions/risks, approve under authority, time-bound |
+| **Accepted residual risk** | Compensating controls leave an identified impact | Record with scope, time limit, monitoring, and risk owner |
 
-Một data owner có thể là người phát hiện, đề xuất khắc phục hoặc phê duyệt **trong quyền được giao**. Không tự suy ra data owner được phép chấp nhận rủi ro vượt appetite hoặc miễn các yêu cầu bắt buộc.
+A data owner may discover issues, propose fixes, or approve **within delegated authority**. Never assume a data owner may accept risks above appetite or waive mandatory requirements.
 
-### 24.2. Ví dụ finding: export thiếu điều kiện tenant
+### 24.2. Finding Example: Export Missing Tenant Check
 
-**Quan sát:** test gửi một classId hợp lệ thuộc tenant B từ tài khoản giảng viên tenant A; endpoint trả dữ liệu học viên tenant B.
+**Observation:** A test sends a valid `classId` belonging to tenant B from an instructor account in tenant A; the endpoint returns tenant B learner data.
 
-**Bằng chứng:** test fixture, response được che dữ liệu nhạy cảm, access decision, DB query/worker trace, build/deployment, thời gian thực hiện.
+**Evidence:** Test fixture, redacted response, access decision, DB query/worker trace, build/deployment, execution timestamp.
 
-**Tác động:** lộ dữ liệu ngoài tenant. Cần điều tra việc dữ liệu thật có bị truy cập trước đó không, không tự khẳng định có hoặc không có breach.
+**Impact:** Cross-tenant data exposure. Investigate whether real data was accessed previously, without assuming a breach did or did not occur.
 
-**Khắc phục:** thêm tenant boundary check tại nguồn đáng tin, sửa query và worker/file paths, bổ sung regression test, review những tuyến tương tự và retest production theo quy trình.
+**Remediation:** Add tenant boundary checks from a trusted source, fix queries and worker/file paths, add regression tests, review similar routes, and retest production per process.
 
-**Data owner:** xác định dataset/tác động nghiệp vụ, ưu tiên, phạm vi thông tin bị ảnh hưởng và điều kiện tái mở chức năng, phối hợp với Security/Privacy/IR.
+**Data owner:** Determine affected dataset/business impact, priorities, impacted information scope, and conditions for reopening the feature in coordination with Security/Privacy/IR.
 
-**Assurance reviewer:** chỉ kết luận sau khi xem evidence, nêu scope và limitations. Pull request merged không tự chứng minh control production đã đạt.
+**Assurance reviewer:** Conclude only after inspecting evidence, stating scope and limitations. A merged pull request does not prove production controls pass.
 
-### 24.3. Ngoại lệ có thời hạn
+### 24.3. Time-Bound Exceptions
 
-Một dự án migration cần chia sẻ một dataset restricted sang môi trường tạm. Có thể xem xét ngoại lệ nội bộ nếu chính sách cho phép và nghĩa vụ không cấm, nhưng record phải có:
+A migration project needs to share a restricted dataset to a temporary environment. An internal exception may be considered if policy allows and obligations do not prohibit it, provided the record includes:
 
-- Dataset, mục đích, người nhận, môi trường và thời gian.
-- Rủi ro và lý do không dùng cách an toàn thông thường.
-- Đánh giá Privacy/Legal khi áp dụng.
-- Control bù trừ được **triển khai và kiểm chứng**.
-- Approval đúng thẩm quyền và owner theo dõi.
-- Ngày hết hiệu lực, trigger chấm dứt, kế hoạch xóa/thu hồi.
-- Test, log, bằng chứng xử lý và residual risk.
+- Dataset, purpose, recipients, environment, and duration.
+- Risks and rationale for not using standard secure methods.
+- Privacy/Legal review where applicable.
+- Compensating controls that are **implemented and verified**.
+- Approval under proper authority and tracking owner.
+- Expiry date, termination triggers, and deletion/revocation plan.
+- Tests, logs, handling evidence, and residual risk.
 
-**Không có ngoại lệ nào tự biến control fail thành Pass.** Một exception có thể cho phép tiếp tục công việc trong điều kiện xác định nhưng sai lệch vẫn phải được ghi trung thực.
+**No exception turns a control failure into a Pass.** An exception may allow work to proceed under defined conditions, yet the deviation must still be reported honestly.
 
-## 25. Continuous data ownership assurance
+## 25. Continuous Data Ownership Assurance
 
-### 25.1. Khi nào phải đánh giá lại?
+### 25.1. When Must Reassessment Occur?
 
-Những trigger quan trọng:
+Key triggers:
 
-- Thêm loại dữ liệu, trường nhạy cảm hoặc nhóm người dùng.
-- Đưa dữ liệu vào data lake, analytics, AI/ML hoặc vendor mới.
-- Thay classification hoặc mục đích xử lý.
-- Giao owner mới, đổi tổ chức hoặc phát hiện dataset mồ côi.
-- Mở API/bulk export, share link hoặc thay cơ chế authorization.
-- Đổi nơi lưu, region, backup, retention hoặc cách xóa.
-- Có incident, quyền vượt phạm vi, sai dữ liệu hoặc failed restore test.
-- Đổi điều khoản hợp đồng hoặc nghĩa vụ pháp lý áp dụng.
-- Có finding, ngoại lệ hết hạn hoặc một control không còn hoạt động.
+- Adding data types, sensitive fields, or user groups.
+- Feeding data into a new data lake, analytics system, AI/ML pipeline, or vendor.
+- Changing classification or processing purpose.
+- Assigning a new owner, organizational restructuring, or discovering an orphaned dataset.
+- Opening an API/bulk export, share link, or modifying authorization mechanisms.
+- Changing storage location, region, backup, retention, or deletion methods.
+- Incident occurrence, excessive permissions, data corruption, or failed restore test.
+- Changes in contractual terms or applicable legal obligations.
+- Open findings, expiring exceptions, or a control ceasing to operate.
 
-### 25.2. Giám sát theo vòng đời
+### 25.2. Lifecycle Monitoring
 
-| Giai đoạn | Trách nhiệm data owner | Evidence/đầu ra |
+| Phase | Data Owner Responsibility | Evidence/Output |
 |---|---|---|
-| Data discovery | Xác nhận domain, owner, source và use cases | Inventory, catalog, classification |
-| Design | Thống nhất mục đích, rủi ro và requirements | Data flow, risk treatment, data contract |
-| Development | Review thay đổi ảnh hưởng data use/protection | PR/change, schema review, security tests |
-| Release | Chấp thuận phạm vi yêu cầu mới theo risk | Decision record, deploy/test mapping |
-| Operations | Review access, quality, retention, data sharing | Access diff, quality dashboards, deletion evidence |
-| Incidents | Hỗ trợ scope/impact và biện pháp ưu tiên | Incident record, affected dataset map |
-| Audit/assurance | Xác nhận tiêu chí và giải thích evidence gaps | Evidence catalog, assessment |
-| Decommission | Xác nhận cần giữ/trả/xóa dữ liệu nào | Exit plan, revoke/deletion/retention records |
+| Data discovery | Confirm domain, owner, source, and use cases | Inventory, catalog, classification |
+| Design | Agree on purpose, risks, and requirements | Data flow, risk treatment, data contract |
+| Development | Review changes affecting data use/protection | PR/change, schema review, security tests |
+| Release | Accept new requested scope per risk | Decision record, deploy/test mapping |
+| Operations | Review access, quality, retention, data sharing | Access diffs, quality dashboards, deletion evidence |
+| Incidents | Support scope/impact and priority measures | Incident record, affected dataset map |
+| Audit/assurance | Confirm criteria and explain evidence gaps | Evidence catalog, assessment |
+| Decommission | Confirm which data to retain/return/delete | Exit plan, revoke/deletion/retention records |
 
-Data owner không phải thực hiện mọi thao tác. **Một chương trình hiệu quả phân biệt người accountable và người thực thi control**, rồi thiết lập nhịp review đủ bền vững với thay đổi.
+Data owners do not perform every operation themselves. **An effective program distinguishes the accountable party from control executors**, establishing a review cadence sustainable alongside change.
 
-### 25.3. Nguồn tín hiệu tự động
+### 25.3. Automated Signal Sources
 
-Một số nguồn có thể hỗ trợ:
+Supporting sources may include:
 
-- Data discovery/catalog scanner phát hiện dataset hoặc schema mới.
-- Cloud/IAM policy diff và access analytics.
-- DLP events hoặc cảnh báo data egress trong phạm vi được phê duyệt.
-- CI/CD schema/payload tests, contract tests và export authorization tests.
-- ETL lineage, data quality rule failures.
-- Retention/deletion job results và kho yêu cầu xóa.
+- Data discovery/catalog scanners detecting new datasets or schemas.
+- Cloud/IAM policy diffs and access analytics.
+- DLP events or data egress alerts within approved scope.
+- CI/CD schema/payload tests, contract tests, and export authorization tests.
+- ETL lineage and data quality rule failures.
+- Retention/deletion job results and deletion request queues.
 - Backup/restore test summaries.
-- Supplier change notifications và incident reports.
-- Data access review approvals và remediation tickets.
+- Supplier change notifications and incident reports.
+- Data access review approvals and remediation tickets.
 
-Automation không thay data owner quyết định **mục đích và mức impact nghiệp vụ**. Bản thân pipeline evidence cũng cần kiểm tra completeness, scope, provenance và tính hoạt động.
+Automation does not replace the data owner in deciding **business purpose and impact level**. The evidence pipeline itself also requires checks for completeness, scope, provenance, and operational health.
 
-## 26. Metrics cho data ownership và assurance
+## 26. Metrics for Data Ownership and Assurance
 
-| Metric | Mục đích | Giới hạn |
+| Metric | Purpose | Limitation |
 |---|---|---|
-| % critical data domains có accountable owner và người thay | Độ rõ accountability | Tên owner không chứng minh đang review |
-| % datasets có classification và source of truth | Độ phủ inventory | Scanner có thể bỏ shadow datasets |
-| % shared datasets có approved purpose/recipient | Kiểm soát chia sẻ | Có approval không chứng minh payload đúng |
-| % data controls critical có evidence hợp lệ | Mức bao phủ security assurance | Evidence cũ/sai kỳ có thể bị tính nhầm |
-| % access reviews hoàn thành và revoke được xác minh | Hiệu quả kiểm soát quyền | Tích chọn “review done” không chứng minh effective access đã đổi |
-| % retention/deletion jobs được kiểm tra chất lượng | Kiểm soát vòng đời | Job success không bao phủ backup/vendor |
-| Số orphan datasets phát hiện/giải quyết | Giảm khoảng trống ownership | Ít orphan có thể do discovery yếu |
-| Số finding data protection quá hạn theo mức risk | Rủi ro tồn đọng | Đóng ticket chưa retest làm lệch số |
-| Tỷ lệ data-sharing changes được review trước release | Giảm rủi ro mục đích mới | Change không qua workflow có thể bị bỏ sót |
-| Số vendor scopes vượt mục đích đã phê duyệt | Khả năng phát hiện chia sẻ quá rộng | Scope chỉ nói quyền tiềm năng, cần kiểm tra sử dụng |
-| Restore success theo dataset và mục tiêu RPO/RTO | Độ sẵn sàng dữ liệu | Diễn tập có thể chưa thử kịch bản nghiêm trọng |
-| % remediation có retest đúng môi trường | Chất lượng khắc phục | Test pass ở staging không tự bao phủ production |
-| % owner changes có bàn giao findings/permissions | Quản trị thay người | Có biên bản không chứng minh findings đã xử lý |
+| % critical data domains with accountable owner and backup | Clarity of accountability | An owner's name does not prove active reviews |
+| % datasets with classification and source of truth | Inventory coverage | Scanners may miss shadow datasets |
+| % shared datasets with approved purpose/recipient | Sharing control | Having approval does not prove payload accuracy |
+| % critical data controls with valid evidence | Security assurance coverage | Stale or wrong-period evidence may be miscounted |
+| % access reviews completed with verified revocation | Access control effectiveness | Checking "review done" does not prove effective access changed |
+| % retention/deletion jobs quality-checked | Lifecycle control | Job success does not cover backups/vendors |
+| Count of orphan datasets detected/resolved | Reduce ownership gaps | Few orphans may reflect weak discovery |
+| Count of overdue data protection findings by risk | Outstanding risk | Closing tickets without retesting skews numbers |
+| % data-sharing changes reviewed pre-release | Reduce new-purpose risk | Changes bypassing workflows may be missed |
+| Count of vendor scopes exceeding approved purpose | Detect overly broad sharing | Scopes indicate potential access; actual usage needs checking |
+| Restore success by dataset and RPO/RTO targets | Data availability | Drills may not test severe scenarios |
+| % remediations retested in target environment | Fix quality | Staging passes do not automatically cover production |
+| % owner changes with findings/permissions handover | Transition governance | Handover notes do not prove findings were fixed |
 
-### 26.1. Tránh chỉ số “100% compliant” không có căn cứ
+### 26.1. Avoiding Unfounded "100% Compliant" Metrics
 
-Nếu dashboard báo 100% datasets đã có owner, cần hỏi:
+If a dashboard reports 100% of datasets have an owner, ask:
 
-1. **Mẫu số** bao gồm những nơi lưu nào, data lake, backup, vendor và dataset dẫn xuất?
-2. Owner được chỉ định nhưng **còn tại nhiệm và có quyền quyết định không**?
-3. Classification, mục đích và retention đã được review chưa?
-4. Có những dataset ngoài inventory bị bỏ qua?
-5. Có phân biệt **coverage của catalog** và **effectiveness của controls**?
-6. Những finding/evidence gaps trọng yếu có được trình bày riêng?
-7. Kỳ đánh giá và thay đổi gần đây có được phản ánh?
+1. Which storage locations, data lakes, backups, vendors, and derived datasets are in the **denominator**?
+2. Is the assigned owner **still in role and holding decision authority**?
+3. Have classification, purpose, and retention actually been reviewed?
+4. Are there datasets outside the inventory being ignored?
+5. Does it distinguish **catalog coverage** from **control effectiveness**?
+6. Are critical findings/evidence gaps presented separately?
+7. Are the review period and recent changes reflected?
 
-Một tỷ lệ đẹp không thay thế báo cáo **rủi ro và bất định có ý nghĩa**.
+A polished percentage does not substitute for reporting **meaningful risks and uncertainties**.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-**“Ai quản trị database thì người đó sở hữu dữ liệu.”** Không nhất thiết. Data custodian vận hành kỹ thuật, còn mục đích và tác động nghiệp vụ thuộc trách nhiệm được giao cho data owner.
+**"Whoever administers the database owns the data."** Not necessarily. Data custodians handle technical operations, whereas business purpose and impact belong to the delegated responsibility of the data owner.
 
-**“Data owner được làm mọi thứ với dữ liệu.”** Sai. Quyết định nội bộ chịu giới hạn bởi pháp luật, hợp đồng, mục đích, chính sách và thẩm quyền.
+**"The data owner can do anything with the data."** False. Internal decisions are constrained by law, contracts, purpose, policies, and authority.
 
-**“Một dataset có hai owner thì cả hai tự phê duyệt được.”** Không nếu thiếu accountability cuối cùng và cơ chế xử lý xung đột.
+**"If a dataset has two owners, either can approve."** No, if final accountability and conflict resolution mechanisms are absent.
 
-**“Dữ liệu được ETL sang kho khác thì thuộc owner của hạ tầng mới.”** Không tự động. Lineage, mục đích, nghĩa vụ và quyết định bàn giao phải được ghi nhận.
+**"Data ETL'd to another warehouse belongs to the new infrastructure owner."** Not automatically. Lineage, purpose, obligations, and handover decisions must be documented.
 
-**“Đã điền tên owner vào catalog nghĩa là bảo mật đạt.”** Chưa đủ. Cần requirements, controls, tests, evidence và operating review.
+**"Filling in an owner name in the catalog means security passes."** Insufficient. Requirements, controls, tests, evidence, and operating reviews are required.
 
-**“Chính sách yêu cầu mã hóa nên chỉ cần thấy encryption enabled.”** Chưa chứng minh quản lý khóa, quyền giải mã, dữ liệu trong truyền hoặc log/bản sao đã được bảo vệ phù hợp.
+**"Policy requires encryption, so seeing encryption enabled is enough."** Does not prove key management, decryption permissions, data in transit, or logs/copies are properly protected.
 
-**“Vendor có chứng nhận nên có thể nhận dữ liệu ngoài mục đích.”** Không. Chứng nhận có phạm vi; bên sử dụng vẫn cần giới hạn dữ liệu và nghĩa vụ chia sẻ.
+**"Vendor has a certification, so they can receive data beyond purpose."** No. Certifications have scopes; data senders must still enforce data limits and sharing obligations.
 
-**“Dữ liệu hash ID đã là dữ liệu ẩn danh.”** Không mặc nhiên; có thể cần đánh giá khả năng liên kết/tái nhận dạng.
+**"Data with hashed IDs is anonymous data."** Not by default; linkability and re-identification risks may need assessment.
 
-**“Data owner phê duyệt truy cập đồng nghĩa server tự biết kiểm tra quyền.”** Approval phải được chuyển thành control ở đúng PEP; API, worker, file và tenant boundaries phải được test.
+**"Data owner approving access means the server automatically knows how to enforce permissions."** Approvals must translate into controls at the right PEPs; APIs, workers, files, and tenant boundaries must be tested.
 
-**“Có backup thành công là dữ liệu đã phục hồi được.”** Cần restore test, integrity và thời gian so với mục tiêu.
+**"Successful backups mean data is recoverable."** Restore tests, integrity verification, and timing against targets are required.
 
-**“Tài khoản đã xóa nghĩa mọi bản sao dữ liệu cũng đã xóa.”** Cần xem cache, warehouse, vendor, backup, log và retention exceptions.
+**"Deleting an account means all data copies are deleted."** Must check caches, warehouses, vendors, backups, logs, and retention exceptions.
 
-**“Không có incident là bằng chứng data protection đạt.”** Thiếu telemetry hoặc khả năng phát hiện có thể che sai lệch.
+**"No incidents prove data protection passes."** Lack of telemetry or detection capability can hide deviations.
 
-**“Không có evidence nghĩa là control chắc chắn fail.”** Thiếu bằng chứng là một trạng thái riêng nhưng cũng không thể báo Pass.
+**"No evidence means the control definitely fails."** Missing evidence is a distinct status, though it cannot be reported as Pass either.
 
-**“Risk owner đã ký chấp nhận thì khỏi ghi finding.”** Acceptance không sửa sự thật kỹ thuật hoặc xóa nghĩa vụ bắt buộc.
+**"Risk owner signed acceptance, so skip logging the finding."** Acceptance does not fix technical reality or erase mandatory obligations.
 
-**“Dữ liệu chỉ cần owner khi tạo mới.”** Owner, purposes, recipients và rủi ro thay đổi liên tục, cần review theo trigger.
+**"Data only needs an owner when newly created."** Owners, purposes, recipients, and risks evolve continuously; trigger-based reviews are necessary.
 
-## 28. Bài tập thực hành
+## 28. Practical Exercises
 
-### Bài tập A — Phân biệt owner và custodian
+### Exercise A — Distinguishing Owner and Custodian
 
-Một trường đại học dùng cloud database cho hồ sơ học viên. DBA giữ toàn bộ quyền truy cập, Product Manager muốn chia sẻ điểm cho đối tác tuyển dụng và phòng đào tạo muốn giữ toàn bộ dữ liệu không giới hạn.
+A university uses a cloud database for learner records. DBAs hold full access permissions, the Product Manager wants to share grades with recruiting partners, and the Academic Office wants to keep all data indefinitely.
 
-Hãy xác định:
+Identify:
 
-1. Data domain và owner nghiệp vụ hợp lý theo phân quyền tổ chức.
-2. Custodian, system owner, Privacy/Legal và risk owner.
-3. Ai được phê duyệt mục đích, ai thực thi database permissions?
-4. Những điều kiện nào phải được kiểm tra trước khi chia sẻ cho đối tác?
-5. Evidence nào chứng minh chỉ đúng dữ liệu được chia sẻ?
-6. Nếu có bất đồng về retention, ai xử lý và theo quy trình nào?
+1. Reasonable data domains and business owners per organizational delegation.
+2. Custodian, system owner, Privacy/Legal, and risk owner.
+3. Who approves purposes, and who implements database permissions?
+4. Which conditions must be checked before sharing with partners?
+5. What evidence proves only the approved data is shared?
+6. If disagreement arises over retention, who resolves it and via what process?
 
-**Gợi ý:** Người có quyền SQL không đương nhiên quyết định phạm vi công bố; tên data owner không thay căn cứ pháp lý hoặc thỏa thuận cần thiết.
+**Hint:** Holding SQL permissions does not confer authority over release scope; a data owner's name does not replace legal bases or required agreements.
 
-### Bài tập B — Xây data ownership catalog
+### Exercise B — Building a Data Ownership Catalog
 
-Nền tảng có các datasets: hồ sơ học viên, bài nộp, kết quả học tập, email notification logs, analytics event stream và dữ liệu báo cáo tổng hợp.
+A platform holds datasets: learner profiles, submissions, academic results, email notification logs, analytics event streams, and summary report data.
 
-Tạo một bảng cho mỗi dataset:
+Create a table for each dataset covering:
 
 - Domain ID/description, accountable owner, steward, custodian.
-- Classification và mục đích hợp lệ.
+- Classification and valid purposes.
 - Source of truth, consumers, downstream copies.
-- Access requirements, retention/archival rules và trigger review.
-- Risk scenario trọng yếu.
-- Kiểm thử và evidence dùng để kết luận control đạt.
+- Access requirements, retention/archival rules, and review triggers.
+- Key risk scenarios.
+- Tests and evidence used to conclude controls pass.
 
-**Gợi ý:** Email logs có thể chứa PII; báo cáo tổng hợp có thể vẫn tiết lộ nhóm nhỏ. Không mặc định mọi dữ liệu “analytics” là public.
+**Hint:** Email logs may contain PII; summary reports may still disclose small groups. Never assume all "analytics" data is public.
 
-### Bài tập C — Dữ liệu phái sinh và AI
+### Exercise C — Derived Data and AI
 
-Đội Analytics muốn dùng bài luận của học viên để tạo mô hình dự đoán nguy cơ bỏ học. Nhóm phát triển cho rằng “tài liệu đã được lưu trong cloud của công ty nên dùng được”.
+The Analytics team wants to use learner essays to build a dropout prediction model. The development team claims "the documents are already stored in company cloud storage, so we can use them."
 
-Hãy phân tích:
+Analyze:
 
-1. Mục đích mới khác mục đích thu thập ban đầu ở đâu?
-2. Dữ liệu gốc, đặc trưng, model artifacts và output cần owner nào?
-3. Quy tắc chia sẻ, giới hạn trường và retention nên xác định ra sao?
-4. Những nghĩa vụ privacy/pháp lý nào cần được đánh giá bởi chuyên trách?
-5. Data flow và các rủi ro tái nhận dạng, data leakage, integrity?
-6. Evidence nào chứng minh phương án dùng dữ liệu phù hợp với quyết định?
+1. How does the new purpose differ from the original collection purpose?
+2. Which owners are needed for source data, features, model artifacts, and outputs?
+3. How should sharing rules, field limits, and retention be defined?
+4. What privacy/legal obligations require assessment by specialists?
+5. What are the data flows and re-identification, data leakage, and integrity risks?
+6. What evidence demonstrates the data usage aligns with the decision?
 
-**Gợi ý:** Không phê duyệt chỉ vì dataset ở trong tài khoản cloud của tổ chức. Dữ liệu suy luận có thể nhạy cảm ngay cả khi bỏ tên người học.
+**Hint:** Never approve solely because a dataset sits inside an organizational cloud account. Inferred data can be sensitive even after stripping learner names.
 
-### Bài tập D — Authorization theo quyết định data owner
+### Exercise D — Authorization Aligned with Data Owner Decisions
 
-Data owner của kết quả học tập quy định mỗi giảng viên chỉ được xuất dữ liệu lớp đang phụ trách. Java API có role check TEACHER nhưng không kiểm tra classId; worker tạo file vào object storage.
+The academic results data owner specifies each instructor may only export data for classes they teach. The Java API checks the `TEACHER` role but does not verify `classId`; a worker creates files in object storage.
 
-Hãy thiết kế:
+Design:
 
-- Security invariant và ít nhất ba requirements có thể kiểm thử.
-- Positive test cho lớp được phân công.
-- Negative test cho lớp khác và tenant khác.
-- Side-effect tests cho queue/file/storage.
-- Evidence gắn build, deployment, IAM và policy version.
-- Điều kiện đóng finding sau sửa.
-- Báo cáo claim có scope/kỳ và limitations.
+- A security invariant and at least three testable requirements.
+- Positive test for an assigned class.
+- Negative tests for another class and another tenant.
+- Side-effect tests for queue/file/storage.
+- Evidence linked to build, deployment, IAM, and policy version.
+- Criteria to close the finding after remediation.
+- An assurance claim statement with scope/period and limitations.
 
-**Gợi ý:** Một HTTP 403 không đủ nếu worker vẫn xuất file; data owner cung cấp quyết định về quyền, engineering triển khai và assessor kiểm tra.
+**Hint:** An HTTP 403 is insufficient if the worker still exports the file; the data owner supplies the permission policy, engineering implements it, and assessors verify it.
 
-### Bài tập E — Retention và deletion
+### Exercise E — Retention and Deletion
 
-Một công cụ hỗ trợ học viên lưu email, ticket, ghi chú và bản sao danh sách học viên. Hợp đồng với vendor hết hạn; Product đã xóa dữ liệu tại ứng dụng chính nhưng sao lưu vẫn còn và scheduled export job vẫn chạy.
+A learner support tool stores emails, tickets, notes, and copies of learner rosters. The vendor contract expires; Product deletes data in the primary app, yet backups remain and scheduled export jobs keep running.
 
-Hãy lập quy trình:
+Establish a procedure to:
 
-1. Định nghĩa những datasets/bản sao thuộc scope.
-2. Phân biệt ngừng truy cập, ngừng truyền dữ liệu và xóa/giữ dữ liệu.
-3. Xác định Legal/Privacy và hợp đồng cần rà soát.
-4. Revoke credential và ngắt job trong các hệ thống liên quan.
-5. Thu thập evidence từ storage, backups và vendor.
-6. Ghi điều chưa thể xác minh thay vì tuyên bố đã xóa toàn bộ.
-7. Cập nhật catalog, risk register và review trigger.
+1. Define in-scope datasets/copies.
+2. Distinguish stopping access, halting data transfers, and deleting/retaining data.
+3. Identify Legal/Privacy and contracts needing review.
+4. Revoke credentials and disable jobs across relevant systems.
+5. Collect evidence from storage, backups, and the vendor.
+6. Document what cannot be verified instead of claiming full deletion.
+7. Update catalogs, risk registers, and review triggers.
 
-### Bài tập F — Assurance với evidence gap
+### Exercise F — Assurance with Evidence Gaps
 
-Một cuộc review có dữ liệu sau:
+A review yields the following data:
 
-- 20 critical datasets được ghi trong catalog; 18 có owner hiện hành.
-- 16 có classification được review trong kỳ; 4 chưa được cập nhật.
-- Tất cả có encryption-at-rest config trong một cloud account.
-- Chỉ 12 đã có negative access tests tương ứng.
-- Có 2 dataset ở vendor chưa có data-flow map.
-- Một file export được chứng minh tải được bởi actor ngoài quyền.
+- 20 critical datasets are listed in the catalog; 18 have active owners.
+- 16 had classifications reviewed during the period; 4 were not updated.
+- All have encryption-at-rest enabled in one cloud account.
+- Only 12 have corresponding negative access tests.
+- 2 datasets at a vendor lack data-flow maps.
+- One export file was proven downloadable by an unauthorized actor.
 
-Hãy lập báo cáo:
+Prepare a report addressing:
 
-1. Claim nào được hỗ trợ và claim nào chưa được chứng minh?
-2. Vấn đề nào là control failure, evidence gap và ownership gap?
-3. Những rủi ro nào cần xử lý trước, vì sao?
-4. Data owner, custodian, Security, Privacy và risk owner làm gì?
-5. Phép thử/retest và evidence bổ sung cần có?
-6. Có được viết “100% dữ liệu được bảo vệ” không?
+1. Which claims are supported and which remain unproven?
+2. Which issues are control failures, evidence gaps, and ownership gaps?
+3. Which risks must be addressed first and why?
+4. What should the data owner, custodian, Security, Privacy, and risk owner do?
+5. What tests/retests and additional evidence are needed?
+6. Can you report "100% of data is protected"?
 
-**Gợi ý:** Hai dataset vô chủ và các đường chưa test cần remediation/investigation. File tải ngoài quyền là **control failure được chứng minh**. Một cloud encryption screenshot không chứng minh mọi hệ thống, luồng và quyền truy cập.
+**Hint:** Two ownerless datasets and untested paths require remediation/investigation. The unauthorized downloadable file is a **proven control failure**. One cloud encryption screenshot does not prove every system, flow, and access permission.
 
-## 29. Checklist triển khai data ownership có bằng chứng
+## 29. Checklist for Evidence-Backed Data Ownership Implementation
 
-Dùng checklist để rà soát độ hoàn chỉnh; **đánh dấu đủ ô không phải chứng nhận rằng hệ thống đã an toàn**.
+Use this checklist to review completeness; **checking every box is not a certification that the system is secure**.
 
-- [ ] Có data domains/datasets quan trọng, mục đích và nguồn dữ liệu rõ.
-- [ ] Mỗi quyết định trọng yếu có một accountable owner và cơ chế thay thế/escalation.
-- [ ] Phân biệt data owner, steward, custodian, system owner, risk owner và vai trò pháp lý.
-- [ ] Có owner register/catalog, phiên bản và lịch cập nhật.
-- [ ] Có classification scheme phù hợp tác động và nghĩa vụ áp dụng.
-- [ ] Có data dictionary, source of truth và lineage cho luồng quan trọng.
-- [ ] Có review đối với bản phái sinh, analytics, AI/ML và dữ liệu tổng hợp.
-- [ ] Purpose, consumers và recipients được phê duyệt theo scope.
-- [ ] Chính sách quyền được chuyển thành control thực tế ở API/worker/storage.
-- [ ] Có kiểm tra object/tenant/field-level authorization, bulk export và side effects.
-- [ ] Data owner tham gia xác định integrity rules, quality expectations và impact.
-- [ ] Có mục tiêu availability, backup/restore phù hợp impact của dataset.
-- [ ] Retention, archival, deletion, backup và vendor copies có owner và trách nhiệm.
-- [ ] Data sharing/vendor agreements và shared responsibility đã được xem theo nghĩa vụ.
-- [ ] Có trigger review khi thay mục đích, schema, dữ liệu nhạy cảm, vendor, owner hoặc incident.
-- [ ] Có design, implementation và operating evidence theo risk.
-- [ ] Evidence có provenance, scope, period, integrity, completeness và limitations.
-- [ ] Có test matrix và build/deploy mapping cho control ứng dụng.
-- [ ] Ghi rõ Pass, Fail, Insufficient evidence, N/A và ngoại lệ có thẩm quyền.
-- [ ] Finding có impact, owner, containment, remediation và retest.
-- [ ] Risk acceptance không che đi control failure hoặc nghĩa vụ bắt buộc.
-- [ ] Có monitoring/detection và incident phối hợp đúng vai trò.
-- [ ] Có đo độ phủ owner, access review, data sharing, retention và evidence gaps.
-- [ ] Kết luận assurance nói rõ **điều gì được chứng minh** và **điều gì chưa được kiểm tra**.
+- [ ] Critical data domains/datasets, purposes, and data sources are clear.
+- [ ] Each critical decision has an accountable owner and backup/escalation mechanism.
+- [ ] Data owner, steward, custodian, system owner, risk owner, and legal roles are distinguished.
+- [ ] Owner register/catalog exists with versioning and update schedules.
+- [ ] Classification scheme aligns with impact and applicable obligations.
+- [ ] Data dictionary, source of truth, and lineage exist for critical flows.
+- [ ] Reviews exist for derived data, analytics, AI/ML, and aggregated datasets.
+- [ ] Purposes, consumers, and recipients are approved within scope.
+- [ ] Access policies translate into actual controls across APIs/workers/storage.
+- [ ] Object/tenant/field-level authorization, bulk exports, and side effects are tested.
+- [ ] Data owner participates in defining integrity rules, quality expectations, and impact.
+- [ ] Availability, backup/restore targets match dataset impact.
+- [ ] Retention, archival, deletion, backups, and vendor copies have clear owners and responsibilities.
+- [ ] Data sharing/vendor agreements and shared responsibilities are reviewed against obligations.
+- [ ] Review triggers exist for changes in purpose, schema, sensitive data, vendor, owner, or incidents.
+- [ ] Design, implementation, and operating evidence exist commensurate with risk.
+- [ ] Evidence has provenance, scope, period, integrity, completeness, and limitations.
+- [ ] Test matrix and build/deploy mappings exist for application controls.
+- [ ] Pass, Fail, Insufficient evidence, N/A, and authorized exceptions are clearly distinguished.
+- [ ] Findings capture impact, owner, containment, remediation, and retest.
+- [ ] Risk acceptance does not mask control failures or mandatory obligations.
+- [ ] Monitoring/detection and incident coordination align with roles.
+- [ ] Metrics track owner coverage, access reviews, data sharing, retention, and evidence gaps.
+- [ ] Assurance conclusions clearly state **what is proven** and **what remains untested**.
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-- **Chủ sở hữu dữ liệu là vai trò accountable đối với dữ liệu trong tổ chức**, không tự động là người có quyền sở hữu pháp lý tuyệt đối hoặc người quản trị database.
-- Data owner xác lập **mục đích, phạm vi, phân loại, yêu cầu bảo vệ, tiêu chí chia sẻ và vòng đời** trong thẩm quyền; steward và custodian hỗ trợ hoặc thực thi.
-- **Quyền phê duyệt nghiệp vụ không thay kiểm soát kỹ thuật**: authorization, least privilege, encryption, log, backup, retention và kiểm thử vẫn phải hoạt động ở các ranh giới thực.
-- **Data ownership phải theo dữ liệu và lineage**, kể cả bản sao, dữ liệu phái sinh, báo cáo, AI/ML, hệ thống vendor và backup; đổi storage không tự chuyển accountability.
-- **Dữ liệu cá nhân có nghĩa vụ riêng theo pháp luật áp dụng**; data owner nội bộ không đồng nhất với controller/processor hoặc DPO.
-- Assurance cần bằng chứng phù hợp về **design, implementation và operating effectiveness**, có nguồn, kỳ, phạm vi, độ phủ và giới hạn.
-- **Ownership gap, control failure và evidence gap khác nhau**; tất cả đều cần xử lý trung thực theo risk và không được tự báo Pass.
-- Data owner và risk owner có thể là một hoặc nhiều người, nhưng **quyết định residual risk phải đúng ủy quyền**, không xóa findings hoặc nghĩa vụ bắt buộc.
-- Chương trình trưởng thành duy trì vòng lặp **data domain + owner → risk → requirements → controls → test/evidence → assurance decision → remediation → monitoring/reassessment**.
-
-
+- **A data owner is an accountable governance role for data within the organization**, not automatically an absolute legal proprietor or database administrator.
+- Data owners establish **purpose, scope, classification, protection requirements, sharing criteria, and lifecycle** within authority; stewards and custodians support or execute.
+- **Business approval authority does not replace technical controls**: authorization, least privilege, encryption, logging, backups, retention, and testing must still operate at real boundaries.
+- **Data ownership must follow the data and its lineage**, including copies, derived data, reports, AI/ML, vendor systems, and backups; changing storage does not automatically shift accountability.
+- **Personal data carries distinct obligations under applicable laws**; internal data owners are not equivalent to controllers/processors or DPOs.
+- Assurance requires appropriate evidence of **design, implementation, and operating effectiveness**, with provenance, period, scope, coverage, and limitations.
+- **Ownership gaps, control failures, and evidence gaps are distinct**; all must be handled honestly per risk and must never be self-reported as Pass.
+- Data owner and risk owner may be one or multiple people, yet **residual risk decisions must follow delegation**, without erasing findings or mandatory obligations.
+- Mature programs sustain the loop: **data domain + owner -> risk -> requirements -> controls -> test/evidence -> assurance decision -> remediation -> monitoring/reassessment**.

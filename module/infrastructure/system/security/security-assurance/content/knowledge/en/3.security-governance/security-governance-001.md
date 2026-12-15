@@ -1,477 +1,477 @@
-# Security governance là gì?
+# What is Security Governance?
 
-## 1. Bảo mật cần được quản trị như một trách nhiệm của tổ chức
+## 1. Security must be governed as an organizational responsibility
 
-Một nền tảng học tập có thể dùng thư viện mã hóa tốt, bật xác thực đa yếu tố và chạy kiểm thử bảo mật trước mỗi lần phát hành. Tuy vậy, những biện pháp này vẫn có thể thất bại nếu không ai chịu trách nhiệm phê duyệt quyền truy cập dữ liệu, đội sản phẩm liên tục trì hoãn sửa lỗi nghiêm trọng, nhà cung cấp được kết nối mà không qua đánh giá, hoặc ban lãnh đạo không biết rủi ro nào đang được chấp nhận.
+A learning platform may use sound cryptography libraries, enable multi-factor authentication, and run security tests before every release. Yet these measures can still fail if no one is accountable for approving data access permissions, product teams repeatedly defer fixing critical defects, vendors are connected without assessment, or executive leadership is unaware of what risks are being accepted.
 
-Đó là vấn đề **security governance (quản trị bảo mật)**. Quản trị bảo mật thiết lập định hướng, nguyên tắc, quyền ra quyết định, trách nhiệm giải trình và cơ chế giám sát để bảo đảm an ninh thông tin được quản lý phù hợp với mục tiêu và mức chấp nhận rủi ro của tổ chức.
+That is the problem of **security governance**. Security governance establishes direction, principles, decision-making authority, accountability, and oversight mechanisms to ensure information security is managed in alignment with the organization's objectives and risk appetite.
 
-Security governance trả lời những câu hỏi ở cấp tổ chức:
+Security governance answers organization-level questions:
 
-- Tổ chức cần bảo vệ tài sản, dữ liệu và dịch vụ nào, và vì sao?
-- Mục tiêu bảo mật nào được ưu tiên, dựa trên chiến lược và nghĩa vụ nào?
-- Ai có quyền quyết định, ai chịu trách nhiệm triển khai, ai giám sát độc lập?
-- Rủi ro nào có thể chấp nhận, ai được phép chấp nhận và trong điều kiện nào?
-- Làm thế nào để biết chính sách và security controls thực sự có hiệu lực?
-- Khi có thay đổi, ngoại lệ hoặc sự cố, ai phải được thông báo và quyết định điều gì?
+- Which assets, data, and services must the organization protect, and why?
+- Which security objectives take priority, based on what strategy and obligations?
+- Who holds decision-making authority, who is responsible for implementation, and who provides independent oversight?
+- Which risks are acceptable, who is authorized to accept them, and under what conditions?
+- How do we know that policies and security controls are actually effective?
+- When changes, exceptions, or incidents occur, who must be notified and what must they decide?
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, quản trị bảo mật tạo ra khuôn khổ để chương trình security assurance hoạt động có mục tiêu và có người chịu trách nhiệm. Assurance cung cấp bằng chứng về hiệu lực kiểm soát; governance sử dụng thông tin đó để giám sát, phân bổ nguồn lực, xử lý vấn đề và đưa ra quyết định rủi ro.
+Within the **SECURITY_SECURITY_ASSURANCE** module, security governance creates the framework for the security assurance program to operate with clear purpose and accountable owners. Assurance provides evidence of control effectiveness; governance uses that information to oversee posture, allocate resources, address issues, and make risk decisions.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích security governance và phân biệt governance với security management.
-2. Mô tả các thành phần chính: định hướng, chính sách, trách nhiệm, quyền quyết định, quản lý rủi ro, giám sát và assurance.
-3. Nhận diện vai trò của lãnh đạo, CISO, risk owner, control owner, nhóm kỹ thuật và audit.
-4. Giải thích cách chính sách và ngưỡng rủi ro chuyển thành quyết định trong phát triển và vận hành.
-5. Đề xuất cơ chế theo dõi, báo cáo và cải tiến chương trình quản trị bảo mật.
+1. Explain security governance and distinguish governance from security management.
+2. Describe the core components: direction, policies, accountability, decision-making authority, risk management, oversight, and assurance.
+3. Identify the roles of executive leadership, the CISO, risk owners, control owners, engineering teams, and audit.
+4. Explain how policies and risk thresholds translate into development and operational decisions.
+5. Propose mechanisms for tracking, reporting, and improving a security governance program.
 
-## 2. Định nghĩa và bản chất của security governance
+## 2. Definition and nature of security governance
 
-**Security governance** là hệ thống các cơ chế mà tổ chức sử dụng để:
+**Security governance** is the system of mechanisms an organization uses to:
 
-- **Direct — định hướng:** xác định mục tiêu, nguyên tắc, ưu tiên và kết quả bảo mật cần đạt.
-- **Authorize — trao quyền:** phân định ai được quyết định, phê duyệt, chấp nhận rủi ro và phân bổ nguồn lực.
-- **Oversee — giám sát:** theo dõi kết quả, rủi ro, mức tuân thủ, hiệu lực controls và tiến độ khắc phục.
-- **Account — giải trình:** yêu cầu người có trách nhiệm giải thích quyết định và kết quả trong phạm vi quyền hạn.
+- **Direct:** define security objectives, principles, priorities, and target outcomes.
+- **Authorize:** delineate who may decide, approve, accept risk, and allocate resources.
+- **Oversee:** monitor outcomes, risks, compliance posture, control effectiveness, and remediation progress.
+- **Account:** require accountable parties to explain decisions and results within their scope of authority.
 
-Governance không phải là một chức danh, một ủy ban hoặc một bộ tài liệu chính sách riêng lẻ. Đó là cách tổ chức phân bổ quyền lực và trách nhiệm, thiết lập quy tắc ra quyết định và kiểm tra xem các quyết định có đem lại kết quả mong muốn hay không.
+Governance is not a single job title, committee, or standalone set of policy documents. It is how an organization distributes authority and accountability, sets decision-making rules, and verifies whether decisions produce the desired outcomes.
 
-Quản trị bảo mật thường nằm trong hệ thống quản trị doanh nghiệp và kết nối với quản trị rủi ro, quản trị công nghệ, quyền riêng tư, tuân thủ, liên tục kinh doanh và quản lý nhà cung cấp. Mô hình cụ thể phụ thuộc quy mô, ngành nghề, quy định, mức độ phụ thuộc công nghệ và cấu trúc tổ chức.
+Security governance usually sits within enterprise governance and connects with risk management, technology governance, privacy, compliance, business continuity, and vendor management. The specific model depends on size, industry, regulations, technology dependency, and organizational structure.
 
-### Governance khác gì management?
+### How does governance differ from management?
 
-Hai hoạt động gắn bó nhưng có trọng tâm khác nhau:
+The two activities are closely connected but have distinct focuses:
 
-| Khía cạnh | Security governance | Security management |
+| Aspect | Security governance | Security management |
 |---|---|---|
-| Trọng tâm | Định hướng, quyền quyết định, trách nhiệm và giám sát | Lập kế hoạch và tổ chức thực hiện công việc bảo mật |
-| Câu hỏi chính | Tổ chức cần đạt điều gì, ai quyết định và kiểm soát kết quả ra sao? | Thực hiện bằng cách nào, với nguồn lực và quy trình nào? |
-| Chủ thể thường gặp | Hội đồng quản trị/cấp lãnh đạo, ban điều hành, cơ chế giám sát | CISO, security team, IT, engineering, operations và các chủ control |
-| Hoạt động | Phê duyệt chiến lược, risk appetite, chính sách cấp cao, giám sát rủi ro | Vận hành IAM, vá lỗi, giám sát, ứng phó sự cố, kiểm thử và khắc phục |
-| Đầu ra | Mục tiêu, quyết định, thẩm quyền, mức chịu đựng rủi ro, báo cáo giám sát | Kế hoạch, quy trình, cấu hình, controls, hồ sơ kiểm thử và vận hành |
-| Tiêu chí đánh giá | Quyết định đúng thẩm quyền, rủi ro trong giới hạn, có giải trình và giám sát | Công việc được thực hiện hiệu quả, đúng yêu cầu và có bằng chứng |
+| Focus | Direction, decision-making authority, accountability, and oversight | Planning and organizing the execution of security work |
+| Core question | What must the organization achieve, who decides, and how are outcomes controlled? | How is it executed, with what resources and processes? |
+| Typical actors | Board/executive leadership, executive management, oversight bodies | CISO, security team, IT, engineering, operations, and control owners |
+| Activities | Approving strategy, risk appetite, high-level policies, risk oversight | Operating IAM, patching, monitoring, incident response, testing, and remediation |
+| Outputs | Objectives, decisions, authority, risk tolerance, oversight reports | Plans, procedures, configurations, controls, testing and operational records |
+| Evaluation criteria | Decisions made with proper authority, risks within limits, accountability and oversight | Work executed effectively, meeting requirements, with supporting evidence |
 
-Ví dụ: ban lãnh đạo phê duyệt nguyên tắc rằng dữ liệu cá nhân phải được bảo vệ theo mức phân loại và mọi rủi ro truy cập trái phép nghiêm trọng phải được báo cáo. Đó là định hướng governance. Nhóm bảo mật và kỹ thuật thiết kế RBAC, triển khai policy, chạy test và theo dõi log là công việc management.
+For example: executive leadership approves the principle that personal data must be protected according to classification level and all critical unauthorized-access risks must be reported. That is governance direction. Security and engineering teams designing RBAC, implementing policies, running tests, and monitoring logs is management work.
 
-Ranh giới không nhất thiết trùng với sơ đồ chức danh. Ở tổ chức nhỏ, một người có thể kiêm nhiều vai trò; điều cần giữ là quyền quyết định, trách nhiệm thực hiện và cơ chế kiểm tra phải rõ ràng, đặc biệt với rủi ro cao.
+The boundary does not necessarily mirror an org chart. In a small organization, one person may hold multiple roles; what must be preserved is clarity around decision authority, execution responsibility, and verification mechanisms, especially for high risks.
 
-## 3. Vì sao tổ chức cần security governance?
+## 3. Why does an organization need security governance?
 
-### 3.1. Gắn bảo mật với mục tiêu kinh doanh
+### 3.1. Align security with business objectives
 
-Bảo mật cần bảo vệ khả năng cung cấp dịch vụ, niềm tin của người dùng, dữ liệu và nghĩa vụ của tổ chức. Governance giúp tránh hai cực đoan: đầu tư dàn trải vào controls ít liên quan đến rủi ro, hoặc hy sinh các yêu cầu bảo mật trọng yếu để tối ưu tốc độ phát hành ngắn hạn.
+Security must protect service delivery capability, user trust, data, and organizational obligations. Governance helps avoid two extremes: spreading investment thinly across controls unrelated to risk, or sacrificing critical security requirements to optimize short-term release speed.
 
-Ví dụ, nền tảng học tập cần duy trì dịch vụ trong kỳ thi trực tuyến. Governance giúp lãnh đạo quyết định mức sẵn sàng cần thiết, thời gian khôi phục mục tiêu, nguồn lực dự phòng và rủi ro nào phải được xử lý trước mùa thi.
+For instance, a learning platform must keep services available during online exams. Governance helps leadership decide the required availability level, recovery time objectives, backup resources, and which risks must be resolved before exam season.
 
-### 3.2. Xác lập trách nhiệm và tránh khoảng trống
+### 3.2. Establish accountability and prevent gaps
 
-Khi trách nhiệm không rõ, một phát hiện có thể nằm giữa nhóm phát triển, vận hành và bảo mật mà không ai có quyền ưu tiên xử lý. Governance xác định người sở hữu rủi ro, chủ sở hữu control, người phê duyệt ngoại lệ và đường escalations khi thời hạn không được đáp ứng.
+When accountability is unclear, a finding can sit between development, operations, and security with no one authorized to prioritize remediation. Governance defines the risk owner, control owner, exception approver, and escalation paths when deadlines are missed.
 
-### 3.3. Đưa ra quyết định rủi ro nhất quán
+### 3.3. Make consistent risk decisions
 
-Một nhóm dự án có thể muốn chấp nhận lỗi để kịp phát hành, trong khi tác động của lỗi vượt quá mức nhóm đó được phép quyết định. Governance thiết lập risk appetite, tiêu chí phân cấp và thẩm quyền phê duyệt. Nhờ đó, quyết định phản ánh mức ảnh hưởng toàn tổ chức.
+A project team might want to accept a flaw to hit a release date, while the flaw's impact exceeds what that team is authorized to decide. Governance establishes risk appetite, tiering criteria, and approval authority. As a result, decisions reflect organization-wide impact.
 
-### 3.4. Tạo cơ sở giám sát và chứng minh
+### 3.4. Create a basis for oversight and proof
 
-Chính sách chỉ có ý nghĩa khi tổ chức kiểm tra việc thực hiện. Governance yêu cầu báo cáo đáng tin cậy về trạng thái controls, ngoại lệ, sự cố và finding. Security assurance cung cấp bằng chứng để lãnh đạo đánh giá liệu các yêu cầu đã được triển khai và vận hành hiệu quả hay chưa.
+Policies only matter when the organization verifies execution. Governance requires reliable reporting on control status, exceptions, incidents, and findings. Security assurance provides evidence so leadership can evaluate whether requirements have been implemented and are operating effectively.
 
-### 3.5. Duy trì khả năng thích ứng
+### 3.5. Maintain adaptability
 
-Ứng dụng, nhà cung cấp, mối đe dọa và nghĩa vụ pháp lý thay đổi. Governance thiết lập cơ chế rà soát chính sách, tái đánh giá rủi ro và điều chỉnh ưu tiên khi bối cảnh thay đổi, thay vì coi một lần phê duyệt là quyết định vĩnh viễn.
+Applications, vendors, threats, and legal obligations evolve. Governance establishes mechanisms to review policies, reassess risks, and adjust priorities as context shifts, rather than treating a one-time approval as a permanent decision.
 
-## 4. Các thành phần của một hệ thống security governance
+## 4. Components of a security governance system
 
-Một mô hình có thể tổ chức thành tám thành phần liên kết:
+A model can be organized into eight interconnected components:
 
-1. **Context and objectives:** hiểu bối cảnh, tài sản, bên liên quan, nghĩa vụ và mục tiêu.
-2. **Strategy and risk appetite:** xác định định hướng, mức chịu đựng rủi ro và ưu tiên đầu tư.
-3. **Authority and accountability:** phân quyền, chỉ định risk owner/control owner và quy định trách nhiệm giải trình.
-4. **Policies and standards:** thiết lập nguyên tắc bắt buộc, yêu cầu tối thiểu và ngoại lệ được kiểm soát.
-5. **Risk and control oversight:** giám sát rủi ro, trạng thái và hiệu lực security controls.
-6. **Assurance and independent review:** kiểm chứng, audit, theo dõi phát hiện và xác nhận khắc phục.
-7. **Reporting and escalation:** đưa thông tin phù hợp đến đúng cấp có quyền quyết định.
-8. **Culture and continual improvement:** phát triển hành vi an toàn, học từ sự cố và cập nhật hệ thống quản trị.
+1. **Context and objectives:** understand context, assets, stakeholders, obligations, and goals.
+2. **Strategy and risk appetite:** define direction, risk tolerance, and investment priorities.
+3. **Authority and accountability:** delegate authority, designate risk/control owners, and establish accountability.
+4. **Policies and standards:** set mandatory principles, minimum baselines, and controlled exceptions.
+5. **Risk and control oversight:** monitor risks, status, and effectiveness of security controls.
+6. **Assurance and independent review:** verify, audit, track findings, and confirm remediation.
+7. **Reporting and escalation:** deliver suitable information to the right decision-making level.
+8. **Culture and continual improvement:** foster secure behaviors, learn from incidents, and update the governance system.
 
 ```mermaid
 flowchart TD
-    A["Bối cảnh, nghĩa vụ và mục tiêu tổ chức"] --> B["Chiến lược bảo mật và risk appetite"]
-    B --> C["Thẩm quyền, vai trò và trách nhiệm"]
-    C --> D["Chính sách, tiêu chuẩn và quyết định"]
-    D --> E["Quản lý rủi ro và triển khai controls"]
-    E --> F["Assurance, audit và bằng chứng"]
-    F --> G["Báo cáo, giám sát và escalation"]
-    G --> H["Quyết định, cải tiến và phân bổ nguồn lực"]
+    A["Organizational context, obligations, and objectives"] --> B["Security strategy and risk appetite"]
+    B --> C["Authority, roles, and accountability"]
+    C --> D["Policies, standards, and decisions"]
+    D --> E["Risk management and control implementation"]
+    E --> F["Assurance, audit, and evidence"]
+    F --> G["Reporting, oversight, and escalation"]
+    G --> H["Decisions, improvement, and resource allocation"]
     H --> B
     H --> D
 ```
 
-Các thành phần này không phải những silo độc lập. Ví dụ, kết quả kiểm thử một control có thể làm thay đổi đánh giá rủi ro, kích hoạt escalation, dẫn đến điều chỉnh chính sách hoặc tăng ngân sách.
+These components are not isolated silos. For instance, test results for a control can alter a risk assessment, trigger an escalation, and lead to a policy adjustment or budget increase.
 
-## 5. Chiến lược bảo mật và risk appetite
+## 5. Security strategy and risk appetite
 
-### 5.1. Chuyển mục tiêu tổ chức thành mục tiêu bảo mật
+### 5.1. Translating organizational objectives into security objectives
 
-Chiến lược bảo mật cần phản ánh dịch vụ và tài sản trọng yếu. Một mục tiêu tốt chỉ ra kết quả cần đạt và có thể theo dõi.
+Security strategy must reflect critical services and assets. A sound objective specifies target outcomes that can be tracked.
 
-| Mục tiêu tổ chức | Mục tiêu bảo mật liên quan | Ví dụ kết quả cần theo dõi |
+| Organizational objective | Related security objective | Example outcomes to track |
 |---|---|---|
-| Bảo vệ niềm tin của người học và tổ chức | Bảo vệ bí mật, toàn vẹn dữ liệu cá nhân và kết quả học tập | Sự cố lộ dữ liệu, phạm vi ảnh hưởng, thời gian phát hiện |
-| Duy trì kỳ thi trực tuyến | Bảo đảm tính sẵn sàng và khả năng phục hồi | Mức sẵn sàng, RTO/RPO đạt được qua diễn tập |
-| Mở rộng tích hợp đối tác | Kiểm soát danh tính, quyền, luồng dữ liệu và rủi ro bên thứ ba | Tỷ lệ tích hợp được đánh giá trước khi kết nối |
-| Phát hành phần mềm thường xuyên | Đưa security requirements và kiểm chứng vào SDLC | Tỷ lệ thay đổi trọng yếu có review/test phù hợp |
+| Protect learner and institutional trust | Protect confidentiality and integrity of personal data and learning records | Data exposure incidents, impact scope, time to detect |
+| Sustain online examinations | Ensure availability and resilience | Availability rate, RTO/RPO achieved in drills |
+| Expand partner integrations | Control identity, permissions, data flows, and third-party risks | Percentage of integrations assessed before connection |
+| Release software frequently | Embed security requirements and verification into the SDLC | Percentage of significant changes with appropriate review/testing |
 
-Mục tiêu phải có chủ sở hữu, thời hạn hoặc chu kỳ đánh giá, nguồn dữ liệu và cách xác định khi nào đạt. Chỉ tiêu không có định nghĩa đo lường sẽ khó hỗ trợ quyết định.
+Objectives must have an owner, a deadline or review cycle, data sources, and criteria for determining when they are met. Metrics lacking measurement definitions provide poor decision support.
 
-### 5.2. Risk appetite và risk tolerance
+### 5.2. Risk appetite and risk tolerance
 
-**Risk appetite (khẩu vị rủi ro)** thể hiện loại và mức rủi ro tổng thể tổ chức sẵn sàng chấp nhận để theo đuổi mục tiêu. **Risk tolerance (ngưỡng chấp nhận/biên độ dung sai)** cụ thể hóa giới hạn cho một hoạt động, chỉ số hoặc loại rủi ro. Cách dùng thuật ngữ có thể khác giữa các khung quản trị; tổ chức cần định nghĩa nhất quán trong chính sách của mình.
+**Risk appetite** expresses the type and overall amount of risk an organization is willing to accept in pursuit of its objectives. **Risk tolerance** specifies acceptable limits for a specific activity, metric, or risk category. Terminology varies across governance frameworks; an organization must define terms consistently in its own policies.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-- Không chấp nhận việc cố ý truy cập dữ liệu người học ngoài thẩm quyền.
-- Mọi finding nghiêm trọng trên đường truy cập dữ liệu nhạy cảm phải được xử lý hoặc có quyết định ngoại lệ đúng thẩm quyền trước phát hành.
-- Có thể chấp nhận một khoảng gián đoạn ngắn trong bảo trì đã thông báo, miễn là không vượt mục tiêu dịch vụ đã duyệt.
+- Unacceptable to allow intentional unauthorized access to learner data.
+- Every critical finding along sensitive data access paths must be remediated or have an appropriately authorized exception decision prior to release.
+- Brief downtime during announced maintenance windows is acceptable, provided approved service targets are not exceeded.
 
-Không nên chỉ ghi “khẩu vị rủi ro thấp”. Cần chuyển thành tiêu chí hành động: loại rủi ro nào không được chấp nhận, mức nào phải escalation, ai có quyền phê duyệt, thời hạn ngoại lệ bao lâu và điều kiện nào khiến quyết định hết hiệu lực.
+Avoid stating merely "low risk appetite." Translate it into actionable criteria: which risk types are unacceptable, what levels require escalation, who holds approval authority, how long exceptions last, and what conditions invalidate a decision.
 
-### 5.3. Risk appetite không thay thế đánh giá từng rủi ro
+### 5.3. Risk appetite does not replace individual risk assessment
 
-Khẩu vị rủi ro là định hướng ở cấp tổ chức; một kịch bản cụ thể vẫn cần phân tích likelihood, impact, phạm vi, controls và độ bất định. Hai rủi ro có cùng điểm số có thể cần quyết định khác nhau nếu một rủi ro liên quan nghĩa vụ pháp lý, dữ liệu cá nhân hoặc an toàn người dùng.
+Risk appetite provides organization-level direction; a specific scenario still requires analyzing likelihood, impact, scope, controls, and uncertainty. Two risks with the same numerical score may require different decisions if one involves legal obligations, personal data, or user safety.
 
-Người chấp nhận rủi ro phải có thẩm quyền tương xứng và hiểu rõ điều gì đang được chấp nhận. Việc ký nhận không làm cho rủi ro biến mất, cũng không thay thế trách nhiệm khắc phục khi điều kiện chấp nhận đã thay đổi.
+The person accepting a risk must hold commensurate authority and clearly understand what is being accepted. Signing off does not make the risk disappear, nor does it waive remediation responsibility when acceptance conditions change.
 
-## 6. Vai trò, quyền quyết định và trách nhiệm giải trình
+## 6. Roles, decision authority, and accountability
 
-Governance hiệu quả cần phân biệt người **chịu trách nhiệm cuối cùng**, người **thực hiện**, người **được tham vấn** và người **cần được thông báo**. Các vai trò dưới đây là mẫu tham khảo; tổ chức có thể gộp hoặc phân tách tùy quy mô.
+Effective governance distinguishes who is **ultimately accountable**, who **executes**, who is **consulted**, and who is **informed**. The roles below are reference patterns; organizations may combine or split them depending on size.
 
-| Vai trò | Trách nhiệm governance điển hình | Ví dụ quyết định hoặc bằng chứng |
+| Role | Typical governance responsibility | Example decisions or evidence |
 |---|---|---|
-| Hội đồng quản trị/cấp quản trị cao nhất | Giám sát rủi ro trọng yếu, phê duyệt định hướng theo thẩm quyền, yêu cầu giải trình | Biên bản xem xét rủi ro doanh nghiệp và chương trình bảo mật |
-| Ban điều hành | Chuyển định hướng thành ưu tiên, ngân sách và trách nhiệm liên chức năng | Phê duyệt nguồn lực và kế hoạch xử lý rủi ro lớn |
-| CISO/security leader | Đề xuất chiến lược, chính sách, tiêu chuẩn; tư vấn và báo cáo trạng thái bảo mật | Risk dashboard, policy, báo cáo assurance và đề xuất remediation |
-| Risk owner | Chịu trách nhiệm về một kịch bản rủi ro và quyết định xử lý/chấp nhận trong phạm vi được giao | Risk register, treatment plan, risk acceptance |
-| Control owner | Thiết kế/vận hành control, theo dõi hiệu lực và cung cấp evidence | Cấu hình, log, test result, lịch review quyền |
-| Product/service owner | Đưa yêu cầu bảo mật vào sản phẩm, cân đối thay đổi và bảo đảm xử lý finding | Security acceptance criteria, release decision trong thẩm quyền |
-| Engineering/IT/Operations | Xây dựng, triển khai và duy trì controls trong hệ thống | Code review, pipeline, hardening, monitoring, incident record |
-| Legal/privacy/compliance | Tư vấn nghĩa vụ, hợp đồng, quyền riêng tư và yêu cầu báo cáo | Legal register, đánh giá tác động, điều khoản nhà cung cấp |
-| Internal audit/assurance độc lập | Đánh giá độc lập về thiết kế và vận hành của governance/controls | Audit plan, working papers, findings và follow-up |
+| Board / highest governing body | Oversee critical risks, approve direction per charter, demand accountability | Minutes of enterprise risk and security program reviews |
+| Executive leadership | Translate direction into priorities, budgets, and cross-functional accountability | Approval of resources and major risk treatment plans |
+| CISO / security leader | Propose strategy, policies, standards; advise and report security posture | Risk dashboard, policies, assurance reports, remediation proposals |
+| Risk owner | Accountable for a risk scenario and treatment/acceptance decisions within delegated scope | Risk register, treatment plan, risk acceptance |
+| Control owner | Design/operate control, monitor effectiveness, and supply evidence | Configurations, logs, test results, access review schedule |
+| Product / service owner | Embed security requirements into products, balance changes, ensure finding remediation | Security acceptance criteria, release decisions within authority |
+| Engineering / IT / Operations | Build, deploy, and maintain controls in systems | Code reviews, pipelines, hardening, monitoring, incident records |
+| Legal / privacy / compliance | Advise on obligations, contracts, privacy, and reporting requirements | Legal register, impact assessments, vendor clauses |
+| Internal audit / independent assurance | Independently evaluate design and operation of governance/controls | Audit plan, working papers, findings, and follow-up |
 
-### 6.1. Risk owner và control owner không giống nhau
+### 6.1. Risk owner and control owner are not the same
 
-**Risk owner** chịu trách nhiệm hiểu và xử lý kịch bản rủi ro. **Control owner** chịu trách nhiệm cho một biện pháp kiểm soát cụ thể. Một risk có thể cần nhiều controls và nhiều control owners; một control có thể giảm nhiều rủi ro.
+A **risk owner** is accountable for understanding and treating a risk scenario. A **control owner** is accountable for a specific safeguard. One risk may require multiple controls and multiple control owners; one control may mitigate multiple risks.
 
-Ví dụ, risk owner của rủi ro lộ dữ liệu xuyên tenant có thể là chủ sở hữu dịch vụ dữ liệu học tập. Control owners có thể là nhóm IAM, nhóm backend và nhóm platform. Risk owner cần phối hợp để đánh giá rủi ro tổng thể; từng control owner chứng minh control của mình được triển khai và vận hành.
+For example, the risk owner for cross-tenant data exposure may be the learning data service owner. Control owners may be the IAM team, backend team, and platform team. The risk owner must coordinate to evaluate overall risk; each control owner proves their control is implemented and operating.
 
-### 6.2. Phân định thực hiện và kiểm tra
+### 6.2. Separating execution from checking
 
-Một mô hình tham khảo thường gọi là **Three Lines Model**:
+A common reference model is the **Three Lines Model**:
 
-- **Tuyến 1:** các đơn vị sở hữu hoạt động và rủi ro; trực tiếp triển khai, vận hành controls.
-- **Tuyến 2:** các chức năng chuyên môn như risk, security, compliance; xây dựng hướng dẫn, giám sát và thách thức tuyến 1.
-- **Tuyến 3:** internal audit; cung cấp bảo đảm độc lập cho cơ quan quản trị về governance, risk management và controls.
+- **First line:** units owning operations and risks; directly implement and operate controls.
+- **Second line:** specialist functions such as risk, security, and compliance; establish guidance, monitor, and challenge the first line.
+- **Third line:** internal audit; provides independent assurance to the governing body on governance, risk management, and controls.
 
-Đây là mô hình tham khảo về vai trò, không phải yêu cầu rằng mọi tổ chức phải có đúng ba phòng ban. Các chức năng có thể phối hợp và quy mô khác nhau; điều quan trọng là tránh xung đột lợi ích và bảo đảm đánh giá độc lập phù hợp với mức rủi ro.
+This is a reference model of roles, not a mandate that every organization have exactly three departments. Functions can collaborate and scale differently; what matters is avoiding conflicts of interest and ensuring independent evaluation commensurate with risk.
 
-### 6.3. Ma trận RACI minh họa
+### 6.3. Illustrative RACI matrix
 
-RACI mô tả ai thực hiện (R — Responsible), ai chịu trách nhiệm cuối cùng (A — Accountable), ai được tham vấn (C — Consulted) và ai được thông báo (I — Informed). Mỗi hoạt động nên có một đầu mối A rõ ràng; ma trận cần được điều chỉnh theo cơ cấu thực tế.
+RACI describes who executes (R — Responsible), who holds ultimate accountability (A — Accountable), who is consulted (C — Consulted), and who is informed (I — Informed). Each activity should have one clear A focal point; the matrix must be adapted to actual organizational structure.
 
-| Hoạt động | Ban điều hành | CISO | Risk owner | Control owner/Engineering | Internal audit |
+| Activity | Executive leadership | CISO | Risk owner | Control owner / Engineering | Internal audit |
 |---|---|---|---|---|---|
-| Phê duyệt chiến lược và ưu tiên bảo mật | A | R | C | I | I |
-| Đề xuất chính sách bảo mật | A | R | C | C | I |
-| Đánh giá và cập nhật kịch bản rủi ro | I | C | A/R | C | I |
-| Triển khai và vận hành control | I | C | A | R | I |
-| Cung cấp evidence về control | I | C | A | R | I |
-| Chấp nhận residual risk theo thẩm quyền | A* | C | R* | C | I |
-| Đánh giá độc lập chương trình | I | C | C | C | A/R |
+| Approve security strategy and priorities | A | R | C | I | I |
+| Propose security policies | A | R | C | C | I |
+| Assess and update risk scenarios | I | C | A/R | C | I |
+| Implement and operate controls | I | C | A | R | I |
+| Supply control evidence | I | C | A | R | I |
+| Accept residual risk within authority | A* | C | R* | C | I |
+| Independently assess program | I | C | C | C | A/R |
 
-*Quyền A/R cho risk acceptance phải theo phân cấp được tổ chức phê duyệt; bảng chỉ minh họa nguyên tắc, không trao quyền mặc định cho ban điều hành hoặc risk owner trong mọi trường hợp.*
+*A/R authority for risk acceptance must follow the delegation hierarchy approved by the organization; the table illustrates principles only and does not grant default authority to executive leadership or risk owners in all cases.*
 
-## 7. Chính sách, tiêu chuẩn và quy trình bảo mật
+## 7. Security policies, standards, and procedures
 
-Chính sách là cách governance truyền đạt những nguyên tắc và yêu cầu bắt buộc. Một hệ thống tài liệu thường có nhiều cấp:
+Policies are how governance communicates mandatory principles and requirements. A documentation hierarchy typically has multiple tiers:
 
-| Cấp tài liệu | Vai trò | Ví dụ |
+| Document tier | Role | Examples |
 |---|---|---|
-| **Policy — chính sách** | Nêu nguyên tắc, phạm vi, trách nhiệm và yêu cầu bắt buộc cấp tổ chức | Information Security Policy, Access Control Policy |
-| **Standard — tiêu chuẩn nội bộ** | Quy định mức tối thiểu và tiêu chí cụ thể để thực hiện policy | MFA cho tài khoản quản trị, mã hóa dữ liệu lưu trữ theo phân loại |
-| **Procedure — quy trình** | Nêu trình tự, người thực hiện, điểm kiểm soát và đầu vào/đầu ra | Quy trình cấp, thay đổi và thu hồi quyền |
-| **Guideline — hướng dẫn** | Đề xuất cách thực hiện tốt trong bối cảnh cụ thể | Hướng dẫn thiết kế API an toàn |
-| **Record/Evidence — hồ sơ** | Chứng minh hoạt động đã diễn ra và kết quả | Approval, access review, test report, exception register |
+| **Policy** | States principles, scope, accountability, and organization-wide mandatory requirements | Information Security Policy, Access Control Policy |
+| **Standard** | Defines minimum baselines and concrete criteria to implement a policy | MFA for admin accounts, encryption at rest by data classification |
+| **Procedure** | Details sequences, actors, control checkpoints, and inputs/outputs | Procedure for provisioning, modifying, and revoking access |
+| **Guideline** | Recommends good practices in specific contexts | Secure API design guideline |
+| **Record / Evidence** | Proves an activity took place and documents outcomes | Approvals, access reviews, test reports, exception register |
 
-Tên gọi và thứ bậc có thể khác nhau giữa tổ chức. Điều cần bảo đảm là không có mâu thuẫn: procedure phải triển khai policy, tiêu chuẩn phải có tiêu chí kiểm chứng, và hồ sơ phải chứng minh hoạt động thực tế.
+Naming and hierarchy may vary across organizations. What must be ensured is zero contradiction: procedures must implement policies, standards must contain verifiable criteria, and records must prove actual execution.
 
-### 7.1. Vòng đời chính sách
+### 7.1. Policy lifecycle
 
-1. **Xác định nhu cầu:** dựa trên chiến lược, risk assessment, sự cố, thay đổi công nghệ hoặc nghĩa vụ.
-2. **Soạn thảo:** nêu mục đích, phạm vi, nguyên tắc, vai trò, yêu cầu và cách xử lý ngoại lệ.
-3. **Tham vấn:** lấy ý kiến security, engineering, vận hành, pháp lý, quyền riêng tư và đơn vị chịu tác động.
-4. **Phê duyệt:** đúng cấp có thẩm quyền; ghi phiên bản, ngày hiệu lực và chủ sở hữu.
-5. **Truyền thông và triển khai:** chuyển yêu cầu thành tiêu chuẩn, quy trình, cấu hình, đào tạo và controls.
-6. **Đánh giá hiệu lực:** kiểm tra mức nhận biết, mức tuân thủ, hiệu quả control và finding.
-7. **Rà soát/cập nhật:** theo chu kỳ và khi có thay đổi quan trọng; lưu lịch sử và thông báo phiên bản mới.
+1. **Identify need:** based on strategy, risk assessment, incidents, technology changes, or obligations.
+2. **Draft:** state purpose, scope, principles, roles, requirements, and exception handling.
+3. **Consult:** gather input from security, engineering, operations, legal, privacy, and impacted units.
+4. **Approve:** by the appropriate authority; record version, effective date, and owner.
+5. **Communicate and operationalize:** translate requirements into standards, procedures, configurations, training, and controls.
+6. **Evaluate effectiveness:** check awareness, compliance rate, control efficacy, and findings.
+7. **Review / update:** periodically and upon significant change; retain history and announce new versions.
 
-### 7.2. Ngoại lệ chính sách
+### 7.2. Policy exceptions
 
-Không phải lúc nào cũng có thể đáp ứng ngay mọi tiêu chuẩn. Một ngoại lệ hợp lệ cần có:
+Immediate compliance with every standard is not always possible. A valid exception requires:
 
-- Yêu cầu hoặc điều khoản được xin ngoại lệ, hệ thống và phạm vi chịu ảnh hưởng.
-- Lý do, thời hạn và phân tích rủi ro cụ thể.
-- Biện pháp bù đắp, điều kiện giám sát và tiêu chí chấm dứt ngoại lệ.
-- Người đề nghị, risk owner và người phê duyệt đúng thẩm quyền.
-- Ngày hết hạn, lịch rà soát và bằng chứng đóng ngoại lệ.
+- The specific requirement or clause exempted, affected systems, and scope.
+- Specific rationale, duration, and risk analysis.
+- Compensating controls, monitoring conditions, and termination criteria.
+- Requestor, risk owner, and authorized approver.
+- Expiration date, review schedule, and closure evidence.
 
-Ngoại lệ không được dùng để hợp thức hóa việc bỏ qua nghĩa vụ pháp lý hoặc yêu cầu không thể miễn trừ. Khi điều kiện rủi ro thay đổi hoặc biện pháp bù đắp mất hiệu lực, cần đánh giá và escalation lại.
+Exceptions must never be used to legitimize bypassing legal obligations or non-waivable requirements. When risk conditions change or compensating controls lose effectiveness, re-evaluate and re-escalate.
 
-## 8. Security governance trong chương trình security assurance
+## 8. Security governance in the security assurance program
 
-Governance xác định **điều gì cần được bảo đảm, ai chịu trách nhiệm và ai sử dụng kết quả**. Assurance xác định **claim nào được kiểm chứng, bằng phương pháp gì và evidence có đủ sức hỗ trợ kết luận hay không**.
+Governance defines **what must be assured, who is accountable, and who uses the results**. Assurance defines **which claims are verified, by what methods, and whether evidence suffices to support conclusions**.
 
-Mối liên hệ có thể mô tả:
+The relationship can be illustrated as:
 
 ```mermaid
 flowchart LR
-    A["Governance: mục tiêu, policy, risk appetite"] --> B["Yêu cầu và controls"]
+    A["Governance: objectives, policy, risk appetite"] --> B["Requirements and controls"]
     B --> C["Assurance: test, review, audit, evidence"]
-    C --> D["Kết luận về hiệu lực và khoảng trống"]
-    D --> E["Governance: quyết định, ưu tiên, nguồn lực"]
-    E --> F["Management: remediation và vận hành"]
+    C --> D["Conclusions on effectiveness and gaps"]
+    D --> E["Governance: decisions, priorities, resources"]
+    E --> F["Management: remediation and operations"]
     F --> C
 ```
 
-Ví dụ, policy yêu cầu quyền quản trị phải được rà soát định kỳ. Governance chỉ định owner, tần suất và cấp nhận báo cáo. Management thực hiện access review. Assurance lấy mẫu tài khoản, đối chiếu approval, kiểm tra tài khoản đã nghỉ việc và xác minh việc thu hồi. Kết quả cho thấy một tài khoản cũ vẫn có quyền cao; governance quyết định mức ưu tiên, yêu cầu remediation và giám sát đến khi có bằng chứng đóng finding.
+For example, policy requires administrative permissions to be reviewed periodically. Governance designates the owner, frequency, and reporting recipient. Management conducts the access review. Assurance samples accounts, reconciles approvals, checks terminated users, and verifies revocation. Results reveal an old account still holding elevated rights; governance sets priority, mandates remediation, and tracks until evidence confirms finding closure.
 
-### 8.1. Từ policy đến bằng chứng
+### 8.1. From policy to evidence
 
-| Cấp | Ví dụ yêu cầu quản trị quyền |
+| Tier | Example access governance requirement |
 |---|---|
-| Policy | Quyền truy cập phải theo nhu cầu công việc và được phê duyệt |
-| Standard | Tài khoản đặc quyền phải dùng MFA, có owner và được rà soát theo chu kỳ đã duyệt |
-| Procedure | Người quản lý yêu cầu quyền; owner phê duyệt; IAM cấp quyền; log ghi nhận |
-| Control | RBAC, MFA, privileged access management, access review và deprovisioning |
-| Assurance claim | Chỉ danh tính được phê duyệt mới có quyền phù hợp; quyền không còn cần thiết được thu hồi |
-| Evidence | Danh sách tài khoản, approval, cấu hình MFA, kết quả review, log cấp/thu hồi và mẫu kiểm tra |
-| Governance decision | Xử lý finding, chấp nhận ngoại lệ đúng thẩm quyền hoặc điều chỉnh policy/nguồn lực |
+| Policy | Access must follow business need and be formally approved |
+| Standard | Privileged accounts must use MFA, have an owner, and be reviewed on an approved cycle |
+| Procedure | Manager requests access; owner approves; IAM provisions access; logs record activity |
+| Control | RBAC, MFA, privileged access management, access review, and deprovisioning |
+| Assurance claim | Only approved identities hold appropriate permissions; unneeded rights are revoked |
+| Evidence | Account lists, approvals, MFA configuration, review results, provisioning/revocation logs, and verification samples |
+| Governance decision | Remediate finding, accept authorized exception, or adjust policy/resources |
 
-Nếu policy nói “rà soát thường xuyên” mà không quy định ai thực hiện, tần suất, phạm vi và bằng chứng cần lưu, tổ chức sẽ khó kiểm tra mức tuân thủ. Governance phải làm rõ yêu cầu đủ cụ thể để management triển khai và assurance kiểm chứng.
+If a policy says "review regularly" without specifying who executes, frequency, scope, and required evidence, the organization will struggle to check compliance. Governance must clarify requirements concretely enough for management to implement and assurance to verify.
 
-### 8.2. Theo dõi finding và hành động khắc phục
+### 8.2. Tracking findings and corrective actions
 
-Governance cần bảo đảm finding có mức độ nghiêm trọng, chủ sở hữu, hạn xử lý, biện pháp giảm thiểu, trạng thái và bằng chứng retest. Việc đóng finding cần dựa trên tiêu chí đã xác định: lỗi đã được sửa, test xác nhận, phạm vi ảnh hưởng đã được xem xét và rủi ro còn lại đã được đánh giá.
+Governance must ensure findings carry severity, owner, due date, mitigation measures, status, and re-test evidence. Closing a finding should rely on defined criteria: the defect is fixed, testing confirms it, impacted scope was reviewed, and residual risk was evaluated.
 
-Finding quá hạn hoặc lặp lại có thể chỉ ra vấn đề mang tính hệ thống: thiếu nguồn lực, quy trình không hiệu quả, phân quyền không rõ hoặc chính sách chưa phù hợp. Vì vậy, báo cáo governance nên phân tích xu hướng và nguyên nhân gốc, không chỉ đếm số ticket đã đóng.
+Overdue or recurring findings may signal systemic issues: insufficient resources, ineffective processes, unclear delegation, or ill-suited policies. Therefore, governance reporting should analyze trends and root causes, not merely count closed tickets.
 
-## 9. Cơ chế họp, báo cáo và escalation
+## 9. Meetings, reporting, and escalation mechanisms
 
-Tổ chức có thể thiết lập security steering committee hoặc tích hợp nội dung bảo mật vào hội đồng quản trị rủi ro/công nghệ hiện có. Tên gọi không quan trọng bằng việc cuộc họp có mandate, thành viên đúng thẩm quyền, đầu vào đáng tin cậy và quyết định được ghi lại.
+An organization may establish a security steering committee or integrate security topics into an existing risk/technology governance board. The label matters less than the forum having a mandate, appropriately authorized members, reliable inputs, and recorded decisions.
 
-### 9.1. Một nhịp governance tham khảo
+### 9.1. An illustrative governance cadence
 
-| Cấp/nhịp | Nội dung | Đầu ra |
+| Level / cadence | Content | Outputs |
 |---|---|---|
-| Nhóm sản phẩm/kỹ thuật, thường xuyên | Thay đổi, threat mới, test thất bại, finding và rủi ro của release | Quyết định kỹ thuật, remediation, escalation |
-| Security/risk working group, hàng tháng hoặc theo nhu cầu | Risk register, control health, ngoại lệ, sự cố và xu hướng | Ưu tiên xử lý, đề xuất nguồn lực, vấn đề cần cấp cao quyết định |
-| Ban điều hành/steering committee, theo quý hoặc theo mức rủi ro | Rủi ro trọng yếu, tiến độ chương trình, sự cố lớn, audit và tuân thủ | Phê duyệt/điều chỉnh kế hoạch, phân bổ nguồn lực, quyết định trong thẩm quyền |
-| Cấp quản trị cao nhất, theo chu kỳ quản trị | Mức rủi ro doanh nghiệp, xu hướng, khả năng chống chịu và hiệu quả giám sát | Định hướng, giám sát và yêu cầu giải trình |
+| Product / engineering teams, frequent | Changes, new threats, failed tests, findings, and release risks | Technical decisions, remediation, escalation |
+| Security / risk working group, monthly or as needed | Risk register, control health, exceptions, incidents, and trends | Remediation priorities, resource proposals, issues needing executive decisions |
+| Executive leadership / steering committee, quarterly or risk-driven | Critical risks, program progress, major incidents, audits, and compliance | Plan approvals/adjustments, resource allocation, decisions within authority |
+| Highest governing body, governance cycle | Enterprise risk posture, trends, resilience, and oversight effectiveness | Direction, oversight, and accountability demands |
 
-Đây là nhịp minh họa. Sự cố nghiêm trọng, rủi ro vượt ngưỡng hoặc finding có thời hạn khẩn cấp cần escalation ngay theo quy trình, không chờ đến cuộc họp định kỳ.
+This is an illustrative cadence. Critical incidents, threshold-breaching risks, or urgent findings require immediate escalation per procedure, rather than waiting for scheduled meetings.
 
-### 9.2. Báo cáo đúng người, đúng mức chi tiết
+### 9.2. Reporting to the right audience at the right detail level
 
-- Nhóm kỹ thuật cần chi tiết về endpoint, commit, cấu hình, test và cách tái hiện.
-- CISO và risk owner cần trạng thái risk, control, finding, xu hướng và hành động.
-- Ban điều hành cần tác động đến dịch vụ, người dùng, chi phí, nghĩa vụ và các quyết định đang chờ.
-- Cấp quản trị cao nhất cần bức tranh rủi ro trọng yếu, xu hướng, mức độ phù hợp với risk appetite và chất lượng giám sát.
+- Engineering teams need specifics on endpoints, commits, configurations, tests, and reproduction steps.
+- The CISO and risk owners need status of risks, controls, findings, trends, and actions.
+- Executive leadership needs impact on services, users, costs, obligations, and pending decisions.
+- The highest governing body needs the picture of critical risks, trends, alignment with risk appetite, and oversight quality.
 
-Một báo cáo tốt phân biệt **sự kiện đã xác nhận**, **ước lượng**, **giả định** và **điều chưa biết**. Không nên trình bày một điểm số rủi ro hoặc tỷ lệ tuân thủ mà không giải thích phạm vi, mẫu số, nguồn dữ liệu và thời điểm.
+A good report distinguishes **confirmed facts**, **estimates**, **assumptions**, and **unknowns**. Never present a risk score or compliance percentage without explaining scope, denominator, data sources, and timestamp.
 
-## 10. Đo lường hiệu quả security governance
+## 10. Measuring security governance effectiveness
 
-Không có một chỉ số đơn lẻ chứng minh governance hiệu quả. Nên kết hợp chỉ số về kết quả, mức phơi lộ, hiệu lực control, chất lượng assurance và tốc độ ra quyết định.
+No single metric proves governance effectiveness. Combine indicators of outcomes, exposure, control effectiveness, assurance quality, and decision velocity.
 
-| Nhóm đo lường | Ví dụ | Câu hỏi quản trị |
+| Measurement group | Examples | Governance question |
 |---|---|---|
-| Risk exposure | Số và mức độ risk vượt ngưỡng; thời gian tồn tại của risk cao | Rủi ro trọng yếu có giảm hoặc được xử lý đúng thẩm quyền? |
-| Control effectiveness | Tỷ lệ controls trọng yếu được test và đạt; số control thất bại lặp lại | Các biện pháp có hoạt động như thiết kế? |
-| Remediation | Finding nghiêm trọng quá hạn; thời gian trung vị đến khi retest đạt | Tổ chức có khắc phục đúng hạn và bền vững? |
-| Policy/exception | Ngoại lệ quá hạn; policy đến hạn rà soát; ngoại lệ lặp lại | Quy tắc có phù hợp và được thực hiện? |
-| Assurance coverage | Tỷ lệ hệ thống trọng yếu có claim/evidence mới theo kỳ | Phạm vi bảo đảm có bao phủ tài sản và rủi ro quan trọng? |
-| Incident and resilience | Sự cố theo tác động; thời gian phát hiện/khôi phục; kết quả diễn tập | Khả năng ứng phó và phục hồi có đạt mục tiêu? |
-| Decision quality | Thời gian escalation; quyết định thiếu owner; risk acceptance hết hạn | Thẩm quyền và trách nhiệm có vận hành hiệu quả? |
+| Risk exposure | Count and severity of risks above tolerance; duration of high risks | Are critical risks decreasing or handled with proper authority? |
+| Control effectiveness | Percentage of critical controls tested and passing; count of repeatedly failing controls | Are safeguards working as designed? |
+| Remediation | Overdue critical findings; median time to passing re-test | Does the organization remediate on time and sustainably? |
+| Policy / exception | Overdue exceptions; policies due for review; recurring exceptions | Are rules appropriate and followed? |
+| Assurance coverage | Percentage of critical systems with current claims/evidence per cycle | Does assurance cover critical assets and risks? |
+| Incident and resilience | Incidents by impact; time to detect/recover; drill results | Do response and recovery meet targets? |
+| Decision quality | Escalation time; decisions lacking owners; expired risk acceptances | Are authority and accountability functioning effectively? |
 
-### 10.1. KPI, KRI và KCI
+### 10.1. KPI, KRI, and KCI
 
-- **KPI (Key Performance Indicator):** chỉ số hiệu suất, theo dõi hoạt động có được thực hiện như dự kiến không. Ví dụ: tỷ lệ access review hoàn thành đúng hạn.
-- **KRI (Key Risk Indicator):** chỉ số cảnh báo mức phơi lộ hoặc xu hướng rủi ro. Ví dụ: số tài khoản đặc quyền không có owner hoặc số finding nghiêm trọng quá hạn.
-- **KCI (Key Control Indicator):** chỉ số về tình trạng/hiệu lực control. Ví dụ: tỷ lệ tài khoản đặc quyền có MFA đã được xác minh.
+- **KPI (Key Performance Indicator):** performance metric tracking whether activities execute as planned. Example: percentage of access reviews completed on time.
+- **KRI (Key Risk Indicator):** warning indicator of risk exposure or trends. Example: count of ownerless privileged accounts or overdue critical findings.
+- **KCI (Key Control Indicator):** indicator of control condition/effectiveness. Example: percentage of privileged accounts with verified MFA.
 
-Một chỉ số có thể mang nhiều vai trò tùy mục đích, nhưng định nghĩa phải rõ. Tỷ lệ hoàn thành review 100% không có nghĩa quyền đã được rà soát đúng; cần lấy mẫu chất lượng, kiểm tra quyết định và xác minh quyền thừa đã được thu hồi.
+One metric may play multiple roles depending on purpose, provided its definition is unambiguous. A 100% review completion rate does not mean permissions were properly reviewed; sample quality, inspect decisions, and verify excess permissions were revoked.
 
-### 10.2. Tránh chỉ số tạo động cơ sai
+### 10.2. Avoiding metrics that create perverse incentives
 
-- Đếm số lượng finding thấp có thể khuyến khích không ghi nhận hoặc phân loại nhẹ.
-- Đặt mục tiêu đóng ticket nhanh có thể khiến nhóm đóng finding trước khi retest.
-- Đếm số lần đào tạo không đo được khả năng áp dụng hành vi an toàn.
-- Báo cáo tỷ lệ tuân thủ chung có thể che khuất một vài control trọng yếu đang thất bại.
+- Targeting low finding counts can discourage logging issues or encourage downgrading severity.
+- Setting rapid ticket-closure targets can push teams to close findings before re-testing.
+- Counting training attendance fails to measure ability to apply secure behaviors.
+- Reporting an aggregate compliance percentage can mask a few failing critical controls.
 
-Hãy kết hợp số lượng với mức độ nghiêm trọng, chất lượng bằng chứng, xu hướng, mẫu kiểm tra và tác động thực tế. Chỉ số phải phục vụ quyết định và học hỏi, không chỉ phục vụ xếp hạng nhóm.
+Pair counts with severity, evidence quality, trends, inspection sampling, and real-world impact. Metrics must serve decision-making and learning, not merely team rankings.
 
-## 11. Ví dụ: thiết lập governance cho nền tảng học tập Java nhiều tenant
+## 11. Example: establishing governance for a multi-tenant Java learning platform
 
-Giả sử tổ chức vận hành nền tảng học tập dùng backend Java/Spring Boot, phục vụ nhiều trường hoặc doanh nghiệp. Hệ thống lưu hồ sơ người học, kết quả bài kiểm tra, dữ liệu giảng viên và thông tin thanh toán. Mỗi khách hàng là một tenant có ranh giới dữ liệu riêng.
+Suppose an organization operates a learning platform using a Java/Spring Boot backend serving multiple schools or enterprises. The system stores learner profiles, exam results, instructor data, and payment information. Each customer is a tenant with separate data boundaries.
 
-### 11.1. Định hướng và phạm vi
+### 11.1. Direction and scope
 
-Ban điều hành xác định ba mục tiêu bảo mật ưu tiên:
+Executive leadership defines three priority security objectives:
 
-1. Không để người dùng một tenant đọc hoặc sửa dữ liệu của tenant khác.
-2. Duy trì dịch vụ trong kỳ thi và có thể phục hồi theo mục tiêu đã phê duyệt.
-3. Mọi truy cập quản trị và thay đổi dữ liệu quan trọng phải có thể truy vết.
+1. Prevent users of one tenant from reading or modifying another tenant's data.
+2. Maintain service availability during exams and recover within approved targets.
+3. Ensure all administrative access and critical data changes are traceable.
 
-CISO phối hợp với chủ sở hữu dịch vụ, privacy/legal và engineering để xác định dữ liệu, luồng xử lý, nghĩa vụ, mối đe dọa và tiêu chí kiểm chứng. Risk owner được chỉ định cho các rủi ro trọng yếu.
+The CISO collaborates with the service owner, privacy/legal, and engineering to identify data, processing flows, obligations, threats, and verification criteria. Risk owners are designated for critical risks.
 
-### 11.2. Quyết định và trách nhiệm
+### 11.2. Decisions and accountability
 
-| Vấn đề | Quyết định governance | Người/nhóm chịu trách nhiệm |
+| Issue | Governance decision | Accountable person / group |
 |---|---|---|
-| Cô lập tenant | Chính sách yêu cầu kiểm tra quyền trên cả danh tính, tenant và đối tượng dữ liệu | Risk owner của dịch vụ; control owner backend/IAM |
-| Tài khoản quản trị | Tài khoản đặc quyền phải có MFA, owner và review | IAM/platform control owner |
-| Phát hành | Thay đổi ảnh hưởng phân quyền phải có review và negative integration tests | Product owner và engineering lead |
-| Rủi ro nghiêm trọng | Finding vượt ngưỡng phải escalation; chỉ người có thẩm quyền mới được chấp nhận residual risk | Risk owner và cấp phê duyệt theo ma trận |
-| Nhà cung cấp | Trước tích hợp phải đánh giá dữ liệu, quyền truy cập, logging, sự cố và điều khoản | Vendor owner, security, legal/privacy |
+| Tenant isolation | Policy requires authorization checks across identity, tenant, and data object | Service risk owner; backend/IAM control owners |
+| Admin accounts | Privileged accounts must have MFA, an owner, and periodic review | IAM/platform control owner |
+| Releases | Changes affecting authorization require review and negative integration tests | Product owner and engineering lead |
+| Critical risks | Threshold-exceeding findings must escalate; only authorized roles may accept residual risk | Risk owner and approval authority per matrix |
+| Vendors | Pre-integration assessments must cover data, access, logging, incidents, and contract clauses | Vendor owner, security, legal/privacy |
 
-### 11.3. Assurance và báo cáo
+### 11.3. Assurance and reporting
 
-Đối với claim “tenant A không thể truy cập dữ liệu tenant B”, assurance yêu cầu:
+For the claim "tenant A cannot access tenant B data," assurance requires:
 
-- Danh mục đầy đủ API, tác vụ batch, export và luồng dữ liệu.
-- Review policy tại service layer và điều kiện tenant trong truy vấn dữ liệu.
-- Negative integration tests với nhiều vai trò và ID thuộc tenant khác.
-- Kiểm tra cache, background job, báo cáo và các đường truy cập không đi qua API chính.
-- Bằng chứng cấu hình production và giám sát sự kiện truy cập bị từ chối.
+- A complete inventory of APIs, batch jobs, exports, and data flows.
+- Policy review at the service layer and tenant predicates in data queries.
+- Negative integration tests across multiple roles and cross-tenant IDs.
+- Checks on caches, background jobs, reports, and access paths bypassing the main API.
+- Production configuration evidence and monitoring of denied-access events.
 
-Nếu phát hiện endpoint export không áp dụng tenant filter, finding được liên kết với risk register và control liên quan. Nhóm kỹ thuật khắc phục, chạy lại test trên bản build mục tiêu và cung cấp evidence. Risk owner đánh giá residual risk; CISO báo cáo mức độ và đề xuất nguồn lực; người có thẩm quyền quyết định phát hành, hạn chế chức năng hoặc chấp nhận phần rủi ro còn lại theo policy.
+If an export endpoint is found missing the tenant filter, the finding is linked to the risk register and relevant control. Engineering fixes it, re-runs tests on the target build, and supplies evidence. The risk owner evaluates residual risk; the CISO reports severity and proposes resources; the authorized decision maker decides whether to release, restrict the feature, or accept remaining risk per policy.
 
-### 11.4. Tình huống cho thấy governance có tác dụng
+### 11.4. Scenario showing governance in action
 
-Giả sử nhóm sản phẩm muốn phát hành chức năng export ngay trong ngày, nhưng test phát hiện có thể xuất dữ liệu của tenant khác. Nếu không có governance, quyết định có thể chỉ dựa trên áp lực deadline. Với governance đã thiết lập:
+Suppose the product team wants to ship the export feature today, but tests reveal it can export another tenant's data. Without governance, the decision might rest solely on deadline pressure. With established governance:
 
-1. Tiêu chí phát hành và ngưỡng rủi ro đã được xác định trước.
-2. Finding được phân loại theo tác động và chuyển đến đúng risk owner.
-3. Nhóm kỹ thuật có trách nhiệm giảm thiểu; product owner không tự ý bỏ qua kiểm soát vượt thẩm quyền.
-4. Cấp phê duyệt nhận evidence, tác động kinh doanh và lựa chọn xử lý.
-5. Quyết định, điều kiện, thời hạn và người chịu trách nhiệm được lưu lại.
-6. Assurance xác minh việc khắc phục và theo dõi finding đến khi đủ điều kiện đóng.
+1. Release criteria and risk thresholds were defined beforehand.
+2. The finding is triaged by impact and routed to the right risk owner.
+3. Engineering is responsible for mitigation; the product owner cannot unilaterally override controls beyond authority.
+4. The approver receives evidence, business impact, and treatment options.
+5. The decision, conditions, expiration, and accountable owner are recorded.
+6. Assurance verifies remediation and tracks the finding until closure criteria are met.
 
-Governance không tự viết code sửa lỗi. Nó bảo đảm quyết định được đưa ra đúng cấp, có thông tin, có trách nhiệm và được theo dõi đến kết quả.
+Governance does not write the bug fix itself. It ensures decisions are made at the right level, informed by facts, backed by accountability, and tracked to outcomes.
 
-## 12. Governance cho nhà cung cấp và dịch vụ bên thứ ba
+## 12. Governance for vendors and third-party services
 
-Một hệ thống có thể phụ thuộc cloud provider, identity provider, cổng thanh toán, nền tảng gửi email hoặc dịch vụ phân tích. Rủi ro từ bên thứ ba vẫn ảnh hưởng đến tổ chức sử dụng dịch vụ; việc ký hợp đồng không chuyển giao toàn bộ trách nhiệm bảo vệ dữ liệu.
+A system may depend on a cloud provider, identity provider, payment gateway, email delivery platform, or analytics service. Third-party risks still affect the organization using the service; signing a contract does not transfer full data protection accountability.
 
-Governance cần quy định:
+Governance must specify:
 
-- Tiêu chí phân loại nhà cung cấp theo dữ liệu, quyền truy cập, mức độ trọng yếu và khả năng thay thế.
-- Đánh giá trước khi lựa chọn và trước khi cấp quyền/tích hợp.
-- Điều khoản về bảo mật, xử lý dữ liệu, vị trí lưu trữ, thông báo sự cố, audit/evidence và nhà thầu phụ.
-- Chủ sở hữu quan hệ nhà cung cấp và người theo dõi rủi ro.
-- Theo dõi thay đổi dịch vụ, chứng nhận/báo cáo kiểm soát và finding liên quan.
-- Kế hoạch chấm dứt, chuyển dữ liệu, thu hồi quyền và xử lý dữ liệu sau hợp đồng.
+- Vendor tiering criteria based on data, access rights, criticality, and replaceability.
+- Pre-selection and pre-integration/pre-access assessments.
+- Clauses covering security, data handling, storage location, incident notification, audit/evidence, and subcontractors.
+- Vendor relationship owner and risk tracker.
+- Monitoring of service changes, certifications/control reports, and related findings.
+- Exit plans, data migration, access revocation, and post-contract data disposal.
 
-Evidence từ nhà cung cấp như chứng nhận hoặc báo cáo kiểm toán cần được xem xét theo phạm vi, thời kỳ, dịch vụ, ngoại lệ và control phụ thuộc khách hàng. Một chứng nhận chung không tự chứng minh cấu hình tenant, IAM hoặc quy trình tích hợp của tổ chức đang sử dụng là an toàn.
+Vendor evidence such as certifications or audit reports must be examined for scope, period, covered services, exceptions, and complementary user entity controls. A general certification does not by itself prove the customer organization's tenant configuration, IAM, or integration workflows are secure.
 
-## 13. Framework và tiêu chuẩn tham khảo
+## 13. Reference frameworks and standards
 
-Framework hỗ trợ thiết kế governance, nhưng không thay thế việc hiểu bối cảnh và đưa ra quyết định của tổ chức.
+Frameworks assist in designing governance, but do not replace understanding organizational context and making decisions.
 
-| Framework/tiêu chuẩn | Nội dung liên quan | Cách sử dụng |
+| Framework / standard | Relevant content | How to use |
 |---|---|---|
-| **NIST Cybersecurity Framework (CSF) 2.0** | Function **Govern (GV)** tập trung vào bối cảnh tổ chức, chiến lược quản lý rủi ro, vai trò/trách nhiệm, chính sách, giám sát và rủi ro chuỗi cung ứng | Dùng để tổ chức kết quả governance và liên kết với Identify, Protect, Detect, Respond, Recover |
-| **ISO/IEC 27001:2022** | ISMS, bối cảnh, leadership, planning, support, operation, performance evaluation và improvement | Xây dựng hệ thống quản lý an toàn thông tin, xác định phạm vi, vai trò, đánh giá và cải tiến |
-| **ISO/IEC 27005** | Quản lý rủi ro an toàn thông tin | Hỗ trợ quy trình nhận diện, phân tích, xử lý và theo dõi risk |
-| **COBIT** | Governance và management objectives cho thông tin và công nghệ doanh nghiệp | Liên kết mục tiêu công nghệ, trách nhiệm và giám sát với governance doanh nghiệp |
-| **NIST SP 800-53** | Security and privacy controls | Chọn và đánh giá controls theo phạm vi và mức rủi ro |
+| **NIST Cybersecurity Framework (CSF) 2.0** | The **Govern (GV)** function focuses on organizational context, risk management strategy, roles/responsibilities, policy, oversight, and supply chain risk | Organize governance outcomes and connect with Identify, Protect, Detect, Respond, Recover |
+| **ISO/IEC 27001:2022** | ISMS, context, leadership, planning, support, operation, performance evaluation, and improvement | Build an information security management system, define scope, roles, evaluation, and improvement |
+| **ISO/IEC 27005** | Information security risk management | Support identifying, analyzing, treating, and monitoring risks |
+| **COBIT** | Governance and management objectives for enterprise information and technology | Align technology goals, accountability, and oversight with enterprise governance |
+| **NIST SP 800-53** | Security and privacy controls | Select and assess controls by scope and risk level |
 
-NIST CSF 2.0 làm rõ rằng Govern là một function riêng, bao gồm các nhóm kết quả về bối cảnh tổ chức, chiến lược quản lý rủi ro, vai trò/trách nhiệm, policy, oversight và cybersecurity supply chain risk management. Các nhóm này liên kết với những function còn lại của CSF.
+NIST CSF 2.0 clarifies that Govern is a dedicated function encompassing outcome categories for organizational context, risk management strategy, roles/responsibilities, policy, oversight, and cybersecurity supply chain risk management. These categories connect with the remaining CSF functions.
 
-ISO/IEC 27001 là tiêu chuẩn yêu cầu cho hệ thống quản lý an toàn thông tin (ISMS). Việc áp dụng cần xác định phạm vi, bối cảnh, trách nhiệm lãnh đạo, đánh giá rủi ro, vận hành, đánh giá hiệu suất và cải tiến theo yêu cầu tiêu chuẩn. Có chứng nhận trong một phạm vi xác định không đồng nghĩa mọi hệ thống hoặc mọi rủi ro của tổ chức đều được bảo đảm.
+ISO/IEC 27001 is a requirements standard for an information security management system (ISMS). Implementation requires defining scope, context, leadership commitment, risk assessment, operations, performance evaluation, and improvement per standard clauses. Holding certification within a defined scope does not mean every system or every risk in the organization is assured.
 
-Không nên triển khai framework bằng cách sao chép toàn bộ danh mục thành checklist. Hãy chọn kết quả phù hợp, xác định owner, bằng chứng, phạm vi và cơ chế quyết định; sau đó đánh giá xem governance thực sự cải thiện kết quả bảo mật như thế nào.
+Do not implement a framework by copying an entire catalog into a checklist. Select suitable outcomes, define owners, evidence, scope, and decision mechanisms; then evaluate how governance actually improves security outcomes.
 
-## 14. Lộ trình xây dựng security governance
+## 14. Roadmap for building security governance
 
-Một tổ chức chưa có mô hình rõ ràng có thể triển khai theo các bước:
+An organization lacking a clear model can roll it out in steps:
 
-1. **Khảo sát hiện trạng:** lập danh sách dịch vụ, tài sản, nghĩa vụ, rủi ro, chính sách và cơ chế ra quyết định đang tồn tại.
-2. **Xác định sponsor và mandate:** thống nhất cấp bảo trợ, phạm vi, mục tiêu và quyền hạn của chương trình.
-3. **Chỉ định vai trò:** xác định risk owner, control owner, policy owner, người phê duyệt ngoại lệ và đường escalation.
-4. **Thiết lập risk appetite:** mô tả rủi ro không thể chấp nhận, ngưỡng, phân cấp phê duyệt và thời hạn xem xét.
-5. **Ban hành bộ policy nền tảng:** ưu tiên IAM, data classification, secure development, incident response, supplier security và exception management theo bối cảnh.
-6. **Kết nối assurance:** xác định claim trọng yếu, tiêu chí, evidence, phương pháp test/review và lịch đánh giá.
-7. **Thiết lập báo cáo:** xây dựng risk register, control register, exception register, finding tracker và dashboard có định nghĩa dữ liệu.
-8. **Thử nghiệm trên một dịch vụ:** kiểm tra luồng quyết định từ risk đến remediation và báo cáo; thu nhận phản hồi.
-9. **Mở rộng và cải tiến:** ưu tiên theo rủi ro, rà soát định kỳ, diễn tập escalation và điều chỉnh khi tổ chức thay đổi.
+1. **Assess current state:** inventory existing services, assets, obligations, risks, policies, and decision mechanisms.
+2. **Define sponsor and mandate:** align on executive sponsorship, scope, objectives, and program authority.
+3. **Assign roles:** designate risk owners, control owners, policy owners, exception approvers, and escalation paths.
+4. **Establish risk appetite:** articulate unacceptable risks, thresholds, approval tiers, and review periods.
+5. **Issue foundational policies:** prioritize IAM, data classification, secure development, incident response, supplier security, and exception management tailored to context.
+6. **Connect assurance:** define critical claims, criteria, evidence, test/review methods, and assessment schedules.
+7. **Set up reporting:** build a risk register, control register, exception register, finding tracker, and dashboards with clear data definitions.
+8. **Pilot on one service:** test the decision flow from risk to remediation and reporting; gather feedback.
+9. **Scale and improve:** prioritize by risk, review periodically, rehearse escalations, and adapt as the organization changes.
 
-Không cần tạo một bộ máy cồng kềnh ngay từ đầu. Một tổ chức nhỏ có thể bắt đầu với một sponsor, một người điều phối security, các risk/control owner rõ ràng, quy trình ngoại lệ và lịch xem xét rủi ro. Khi độ phức tạp tăng, có thể bổ sung steering committee và chức năng assurance độc lập.
+There is no need to build a heavy bureaucracy from day one. A small organization can start with one sponsor, one security coordinator, clear risk/control owners, an exception process, and a risk review cadence. As complexity grows, add a steering committee and an independent assurance function.
 
-## 15. Dấu hiệu governance chưa hiệu quả
+## 15. Signs of ineffective governance
 
-| Dấu hiệu | Nguyên nhân có thể | Hành động cải thiện |
+| Symptom | Possible root cause | Improvement action |
 |---|---|---|
-| Policy tồn tại nhưng nhóm không biết hoặc không áp dụng | Thiếu truyền thông, tiêu chuẩn và owner triển khai | Gắn policy với quy trình, đào tạo, control và kiểm tra |
-| Finding nghiêm trọng kéo dài qua nhiều kỳ | Thiếu quyền ưu tiên, nguồn lực hoặc escalation | Xác định risk owner, hạn, cấp xử lý và biện pháp tạm thời |
-| Nhiều ngoại lệ không có ngày hết hạn | Quy trình exception yếu, không có review | Bắt buộc owner, thời hạn, risk analysis và tự động nhắc/escalate |
-| Báo cáo chỉ có tỷ lệ hoàn thành hoạt động | Đo output thay vì hiệu lực và kết quả | Bổ sung evidence sampling, control effectiveness và residual risk |
-| Nhóm bảo mật tự chịu mọi rủi ro | Trách nhiệm business và kỹ thuật chưa rõ | Giao risk ownership cho đơn vị sở hữu dịch vụ/tài sản |
-| Audit phát hiện lại cùng vấn đề | Khắc phục triệu chứng, không xử lý nguyên nhân gốc | Phân tích xu hướng, kiểm tra corrective action và trách nhiệm |
-| Quyết định phát hành thay đổi theo áp lực thời điểm | Tiêu chí và quyền quyết định chưa được thiết lập trước | Định nghĩa release criteria và risk acceptance authority |
+| Policies exist, yet teams are unaware or ignore them | Lack of communication, standards, and implementation owners | Tie policies to workflows, training, controls, and checks |
+| Critical findings persist across multiple cycles | Lack of prioritization authority, resources, or escalation | Assign risk owner, deadline, escalation level, and interim mitigations |
+| Many exceptions lack expiration dates | Weak exception workflow, no review cycle | Mandate owner, duration, risk analysis, and automated reminders/escalation |
+| Reports show only activity completion rates | Measuring outputs instead of effectiveness and outcomes | Add evidence sampling, control effectiveness, and residual risk |
+| Security team absorbs all risks | Business and technical accountability is unclear | Assign risk ownership to business/asset-owning units |
+| Audits repeatedly uncover the same issues | Treating symptoms without fixing root causes | Analyze trends, verify corrective actions, and enforce accountability |
+| Release decisions shift with deadline pressure | Criteria and decision authority were not pre-established | Define release criteria and risk acceptance authority |
 
-Một dấu hiệu đơn lẻ chưa đủ kết luận toàn bộ governance thất bại. Cần xem xét xu hướng, bối cảnh, mức ảnh hưởng và khả năng tổ chức phát hiện, giải quyết vấn đề.
+A single symptom does not prove total governance failure. Examine trends, context, impact, and the organization's capacity to detect and resolve issues.
 
-## 16. Checklist đánh giá governance cơ bản
+## 16. Basic governance assessment checklist
 
-- [ ] Có mục tiêu bảo mật liên kết với mục tiêu và tài sản trọng yếu của tổ chức?
-- [ ] Có sponsor, mandate, phạm vi và cơ chế giám sát được xác định?
-- [ ] Risk appetite và ngưỡng escalation được diễn đạt đủ cụ thể?
-- [ ] Risk owner, control owner và policy owner được chỉ định?
-- [ ] Quyền phê duyệt policy, ngoại lệ và risk acceptance rõ ràng?
-- [ ] Chính sách có tiêu chuẩn, quy trình, bằng chứng và chu kỳ rà soát?
-- [ ] Controls trọng yếu có claim, tiêu chí và evidence để đánh giá hiệu lực?
-- [ ] Finding có owner, severity, hạn xử lý, retest và escalation?
-- [ ] Báo cáo phân biệt rủi ro, hiệu lực control, ngoại lệ và điều chưa biết?
-- [ ] Rủi ro nhà cung cấp và thay đổi hệ thống được đưa vào cơ chế quản trị?
-- [ ] Có đánh giá độc lập phù hợp với mức độ trọng yếu?
-- [ ] Có cơ chế học từ sự cố và cải tiến chính sách/quy trình?
+- [ ] Are security objectives aligned with organizational goals and critical assets?
+- [ ] Are the sponsor, mandate, scope, and oversight mechanisms defined?
+- [ ] Are risk appetite and escalation thresholds expressed concretely enough?
+- [ ] Are risk owners, control owners, and policy owners designated?
+- [ ] Is approval authority for policies, exceptions, and risk acceptance clear?
+- [ ] Do policies have supporting standards, procedures, evidence, and review cycles?
+- [ ] Do critical controls have claims, criteria, and evidence to evaluate effectiveness?
+- [ ] Do findings have owners, severity, deadlines, re-tests, and escalation?
+- [ ] Does reporting distinguish risk, control effectiveness, exceptions, and unknowns?
+- [ ] Are vendor risks and system changes integrated into governance mechanisms?
+- [ ] Is independent assessment present commensurate with criticality?
+- [ ] Is there a mechanism to learn from incidents and improve policies/procedures?
 
-Checklist này giúp phát hiện khoảng trống ban đầu. Đánh giá đầy đủ cần xem tài liệu, phỏng vấn vai trò liên quan, lấy mẫu quyết định và kiểm tra bằng chứng vận hành.
+This checklist helps uncover initial gaps. A thorough assessment requires reviewing documentation, interviewing relevant roles, sampling decisions, and inspecting operational evidence.
 
-## 17. Câu hỏi tự ôn tập
+## 17. Self-review questions
 
-1. Security governance khác security management ở trọng tâm nào? Hãy lấy ví dụ từ một quyết định phát hành phần mềm.
-2. Vì sao risk owner và control owner cần được phân biệt?
-3. Nếu một policy yêu cầu rà soát quyền nhưng không quy định phạm vi, tần suất và bằng chứng, governance đang thiếu điều gì?
-4. Tại sao chứng nhận của nhà cung cấp không tự chứng minh cấu hình tích hợp của khách hàng an toàn?
-5. Khi một finding nghiêm trọng vượt hạn xử lý, những ai cần được thông báo và ai có quyền quyết định?
-6. Hãy đề xuất ba chỉ số kết hợp để theo dõi chất lượng chương trình governance, đồng thời nêu giới hạn của từng chỉ số.
+1. How does security governance differ in focus from security management? Give an example from a software release decision.
+2. Why must risk owner and control owner be distinguished?
+3. If a policy requires access reviews without specifying scope, frequency, and evidence, what is missing in governance?
+4. Why does a vendor's certification not automatically prove a customer's integration configuration is secure?
+5. When a critical finding exceeds its remediation deadline, who must be notified and who holds decision authority?
+6. Propose three combined metrics to track governance program quality, and state the limitations of each metric.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- **Security governance** thiết lập định hướng, quyền quyết định, trách nhiệm giải trình và giám sát đối với bảo mật.
-- **Security management** tổ chức thực hiện các hoạt động và controls theo định hướng, chính sách và thẩm quyền đã xác định.
-- Governance hiệu quả cần liên kết mục tiêu, risk appetite, vai trò, policy, controls, assurance, báo cáo và cải tiến.
-- Risk owner chịu trách nhiệm về rủi ro; control owner chịu trách nhiệm vận hành biện pháp kiểm soát. Hai vai trò cần phối hợp nhưng không thể mặc định thay thế nhau.
-- Security assurance cung cấp bằng chứng để governance đánh giá hiệu lực và đưa ra quyết định; một báo cáo hoặc chứng nhận riêng lẻ không chứng minh mọi rủi ro đã được kiểm soát.
-- Governance là hoạt động liên tục: thay đổi bối cảnh, sự cố, finding, nhà cung cấp và bằng chứng mới đều có thể yêu cầu xem xét lại quyết định.
+- **Security governance** establishes direction, decision-making authority, accountability, and oversight for security.
+- **Security management** organizes the execution of activities and controls according to defined direction, policies, and authority.
+- Effective governance connects objectives, risk appetite, roles, policies, controls, assurance, reporting, and improvement.
+- The risk owner is accountable for the risk; the control owner is accountable for operating the safeguard. The two roles must collaborate and cannot automatically substitute for one another.
+- Security assurance provides evidence for governance to assess effectiveness and make decisions; no standalone report or certification proves all risks are controlled.
+- Governance is continuous: changes in context, incidents, findings, vendors, and new evidence may all require revisiting prior decisions.
 
-### Tài liệu tham khảo định hướng
+### Reference guidance
 
-- **NIST Cybersecurity Framework 2.0:** khung kết quả an ninh mạng, đặc biệt Function Govern (GV).
-- **ISO/IEC 27001:2022 — Information security management systems — Requirements:** yêu cầu đối với hệ thống quản lý an toàn thông tin.
-- **ISO/IEC 27005 — Information security risk management:** hướng dẫn quản lý rủi ro an toàn thông tin.
-- **The IIA — The Three Lines Model:** tham chiếu về vai trò quản trị, quản lý rủi ro và bảo đảm độc lập.
-- **ISACA COBIT:** khung quản trị và quản lý thông tin, công nghệ trong doanh nghiệp.
+- **NIST Cybersecurity Framework 2.0:** cybersecurity outcomes framework, particularly the Govern (GV) function.
+- **ISO/IEC 27001:2022 — Information security management systems — Requirements:** requirements for an information security management system.
+- **ISO/IEC 27005 — Information security risk management:** guidance on information security risk management.
+- **The IIA — The Three Lines Model:** reference on governance, risk management, and independent assurance roles.
+- **ISACA COBIT:** framework for governance and management of enterprise information and technology.
 
-Các framework và tiêu chuẩn có phạm vi, cấu trúc và mục đích khác nhau. Khi áp dụng, cần tham chiếu phiên bản chính thức, xác định phạm vi tổ chức và điều chỉnh vai trò, chỉ số, ngưỡng rủi ro theo bối cảnh thực tế.
+Frameworks and standards differ in scope, structure, and purpose. When applying them, reference official editions, define organizational scope, and tailor roles, metrics, and risk thresholds to actual context.

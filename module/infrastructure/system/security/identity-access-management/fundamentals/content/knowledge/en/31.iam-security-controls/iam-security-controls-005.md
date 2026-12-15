@@ -1,214 +1,214 @@
 # Strong authentication
 
-## 1. Xác thực mạnh cần bảo vệ điều gì?
+## 1. What must strong authentication protect against?
 
-**Strong authentication**, hay xác thực mạnh, là việc sử dụng phương thức và quy trình xác thực có khả năng chống lại các nguy cơ phù hợp với tài khoản và tài nguyên cần bảo vệ. Mục tiêu là tăng độ chắc chắn rằng bên đang đăng nhập kiểm soát những yếu tố xác thực đã được liên kết hợp lệ với tài khoản.
+**Strong authentication** is the use of authentication methods and processes capable of resisting threats appropriate to the account and resources being protected. The goal is to increase assurance that the party signing in controls the authenticators legitimately bound to the account.
 
-Một mật khẩu dài có thể khó đoán nhưng vẫn bị nhập vào trang giả mạo. Một mã OTP có thể còn hiệu lực nhưng đang được kẻ tấn công chuyển tiếp ngay trong lúc nạn nhân đăng nhập. Một phương thức chống phishing tốt vẫn có thể bị vô hiệu hóa về mặt vận hành nếu quy trình khôi phục cho phép người khác đăng ký lại phương thức chỉ bằng một câu trả lời dễ đoán.
+A long password may be hard to guess yet still be typed into a phishing site. An OTP code may still be valid yet be relayed by an attacker in real time while the victim signs in. A strong phishing-resistant method can still be operationally undermined if the recovery process allows someone else to re-enroll a method using only an easily guessed answer.
 
-Vì vậy, đánh giá xác thực mạnh cần xem đồng thời:
+Therefore, evaluating strong authentication requires examining simultaneously:
 
-- Phương thức chứng minh quyền kiểm soát tài khoản.
-- Khả năng chống đoán, đánh cắp, phát lại và lừa đảo lấy thông tin xác thực.
-- Cách đăng ký, thay đổi, thu hồi và khôi phục phương thức.
-- Cách cấp và bảo vệ phiên sau khi xác thực thành công.
-- Mức kiểm soát phù hợp với tác vụ và phạm vi quyền.
+- The method proving control of the account.
+- Resistance to guessing, theft, replay, and credential phishing.
+- How methods are enrolled, changed, revoked, and recovered.
+- How sessions are issued and protected after successful authentication.
+- The level of control matched to the operation and permission scope.
 
-Xác thực trả lời câu hỏi về danh tính hoặc quyền kiểm soát yếu tố đã đăng ký. Nó không tự cấp quyền quản trị, không chứng minh mọi hành động nghiệp vụ là được phép và không thay thế quản lý vòng đời tài khoản.
+Authentication answers a question about identity or control of a registered factor. It does not by itself grant administrative permissions, prove that any business action is permitted, or replace account lifecycle management.
 
-## 2. Yếu tố xác thực và sự độc lập
+## 2. Authentication factors and independence
 
-Các nhóm yếu tố thường được mô tả như sau:
+Factor categories are commonly described as follows:
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Category | Meaning | Examples |
 | --- | --- | --- |
-| Điều người dùng biết | Một bí mật cần được nhớ hoặc cung cấp | Mật khẩu, PIN trong ngữ cảnh phù hợp |
-| Điều người dùng có | Quyền kiểm soát một thiết bị hoặc bộ xác thực | Khóa bảo mật, ứng dụng sinh OTP, khóa mật mã trên thiết bị |
-| Đặc điểm của người dùng | Một đặc điểm sinh trắc được kiểm tra | Vân tay, nhận diện khuôn mặt trong cơ chế hỗ trợ |
+| Something you know | A secret that must be remembered or provided | Password, PIN in an appropriate context |
+| Something you have | Control of a device or authenticator | Security key, OTP generator app, cryptographic key on a device |
+| Something you are | A verified biometric characteristic | Fingerprint, facial recognition in a supported mechanism |
 
-**MFA** kết hợp nhiều nhóm yếu tố, không chỉ nhiều bước trên giao diện. Nhập mật khẩu rồi trả lời câu hỏi bí mật vẫn chủ yếu dựa vào những điều người dùng biết. Nhập hai mật khẩu khác nhau cũng không tự tạo ra hai nhóm yếu tố độc lập.
+**MFA** combines multiple factor categories, not merely multiple steps on a UI. Entering a password and then answering a secret question still relies primarily on something the user knows. Entering two different passwords does not automatically create two independent factor categories either.
 
-Ngược lại, một thao tác xác thực có thể kết hợp nhiều yếu tố bên trong bộ xác thực. Ví dụ, một bộ xác thực dùng khóa mật mã và yêu cầu người dùng xác minh cục bộ bằng PIN hoặc sinh trắc có thể cung cấp bằng chứng phù hợp về quyền sở hữu cùng xác minh người dùng, nếu cơ chế và cấu hình thực sự hỗ trợ điều đó.
+Conversely, a single authentication operation can combine multiple factors inside an authenticator. For example, an authenticator using a cryptographic key and requiring local user verification via PIN or biometrics can provide appropriate evidence of possession together with user verification, if the mechanism and configuration genuinely support it.
 
-Không nên đếm số màn hình, số thiết bị hoặc số lần bấm để kết luận mức độ mạnh. Cần xem yếu tố nào được kiểm tra, bằng chứng nào được bên xác minh nhận và một sự cố đơn lẻ có thể làm mất những yếu tố nào.
+Do not count screens, devices, or clicks to judge strength. Examine which factors are verified, what evidence the verifier receives, and which factors could be lost in a single incident.
 
-Ví dụ, lưu mật khẩu và mã khôi phục tài khoản trong một nơi dễ bị truy cập có thể tạo rủi ro chung. Dù các phương thức được đặt tên khác nhau, khả năng bảo vệ thực tế phụ thuộc đường tấn công và cách triển khai.
+For example, storing passwords and account recovery codes in one easily accessible place can create a shared risk. Even when methods have different names, actual protection depends on attack paths and implementation details.
 
-## 3. Phân biệt những đặc tính thường bị đánh đồng
+## 3. Distinguishing properties that are often conflated
 
-| Đặc tính | Câu hỏi đánh giá | Ví dụ về giới hạn |
+| Property | Evaluation question | Example of limitation |
 | --- | --- | --- |
-| Khó đoán | Kẻ tấn công có thể đoán bí mật bằng cách thử không? | Mật khẩu khó đoán vẫn có thể bị phishing |
-| Chống phát lại | Bằng chứng đã dùng có thể được dùng lại không? | OTP dùng một lần vẫn có thể bị chuyển tiếp trước khi nạn nhân hoàn tất |
-| Nhiều yếu tố | Có kết hợp các nhóm yếu tố phù hợp không? | Không phải mọi MFA đều chống phishing như nhau |
-| Chống phishing | Bằng chứng có bị thu thập và sử dụng tại bên giả mạo hay chuyển tiếp dễ dàng không? | OTP nhập bằng tay có thể bị lấy qua trang giả |
-| Bảo vệ khóa | Khóa hoặc bí mật có thể bị xuất, sao chép hoặc lạm dụng không? | Hai phương thức cùng dùng mật mã có thể có mô hình lưu khóa khác nhau |
-| An toàn khôi phục | Người khác có thể chiếm tài khoản qua đường khôi phục không? | Helpdesk yếu có thể trở thành đường bỏ qua MFA |
-| An toàn phiên | Phiên sau đăng nhập có dễ bị chiếm hoặc sử dụng lại không? | Xác thực mạnh không tự ngăn mọi hình thức đánh cắp token |
+| Hard to guess | Can an attacker guess the secret by trying? | A hard-to-guess password can still be phished |
+| Replay resistance | Can previously used evidence be reused? | A single-use OTP can still be relayed before the victim finishes |
+| Multi-factor | Are appropriate factor categories combined? | Not all MFA resists phishing equally |
+| Phishing resistance | Can evidence be captured and used at an impostor party or easily relayed? | Manually entered OTPs can be captured via a fake site |
+| Key protection | Can the key or secret be exported, copied, or abused? | Two cryptographic methods may have different key-storage models |
+| Recovery security | Can someone else take over the account through recovery? | A weak helpdesk can become an MFA bypass path |
+| Session security | Is the post-login session easy to hijack or reuse? | Strong authentication does not automatically stop all token theft |
 
-Mỗi đặc tính giải quyết một phần của vấn đề. Không nên dùng một nhãn như “có MFA” để thay cho việc đánh giá toàn bộ các đặc tính cần thiết.
+Each property addresses part of the problem. Do not use a label like "has MFA" as a substitute for evaluating all necessary properties.
 
-## 4. So sánh các phương thức trong bối cảnh IAM
+## 4. Comparing methods in an IAM context
 
-### 4.1. Mật khẩu
+### 4.1. Passwords
 
-Mật khẩu là bí mật có thể bị đoán, tái sử dụng, đánh cắp hoặc nhập vào nơi giả mạo. Cần giảm những đường rủi ro này bằng chính sách mật khẩu phù hợp, chống thử đoán, bảo vệ kho xác thực và kết hợp phương thức bổ sung khi mức rủi ro yêu cầu.
+Passwords are secrets that can be guessed, reused, stolen, or typed into fake sites. These threat paths must be reduced through appropriate password policies, brute-force resistance, protection of authentication stores, and pairing with additional methods when risk requires it.
 
-Phía server cần lưu giá trị kiểm tra mật khẩu bằng cơ chế băm dành cho mật khẩu với salt và cấu hình chi phí phù hợp, thay vì lưu bản rõ hoặc coi mã hóa có thể giải ngược là cách lưu mặc định. Bảo vệ kênh truyền và cơ chế xác thực vẫn cần thiết dù cách lưu đã đúng.
+On the server side, password verification values must be stored using a password-specific hashing mechanism with a salt and appropriate cost parameters, rather than storing plaintext or treating reversible encryption as the default storage approach. Transport protection and verification controls remain necessary even when storage is done right.
 
-Không nhúng mật khẩu vào mã nguồn, log hoặc script dùng chung. Với danh tính workload, nên có cơ chế dành cho tự động hóa thay vì tái sử dụng mật khẩu tài khoản cá nhân.
+Do not embed passwords in source code, logs, or shared scripts. For workload identities, use automation-oriented mechanisms instead of reusing personal account passwords.
 
-### 4.2. OTP qua ứng dụng hoặc kênh liên lạc
+### 4.2. OTP via app or communication channel
 
-OTP giúp giảm giá trị của việc phát lại một mã cũ và có thể bổ sung một yếu tố ngoài mật khẩu. Tuy nhiên, mã được người dùng đọc rồi nhập vào một trang có thể bị lấy và chuyển tiếp trong thời gian còn hiệu lực.
+OTP reduces the value of replaying an old code and can add a factor beyond a password. However, a code read by the user and typed into a page can be captured and relayed while still valid.
 
-OTP qua tin nhắn còn phụ thuộc vào kiểm soát số điện thoại, nhà cung cấp dịch vụ và quy trình chuyển hoặc khôi phục số. Không nên coi số điện thoại là bằng chứng sở hữu bất biến suốt vòng đời tài khoản.
+SMS-based OTP also depends on phone number controls, telecom providers, and number-porting or recovery processes. Do not treat a phone number as an immutable proof of ownership throughout an account's lifecycle.
 
-OTP qua ứng dụng cũng cần bảo vệ khâu đăng ký và bí mật sinh mã. Với cơ chế sinh OTP dựa trên một bí mật dùng chung, server cần sử dụng lại bí mật đó để xác minh theo thuật toán; do đó không thể máy móc áp dụng cách chỉ lưu hash như đối với mật khẩu. Cần bảo vệ bí mật bằng cơ chế lưu trữ, mã hóa và phân quyền phù hợp.
+App-based OTP also requires protecting enrollment and the generation secret. With OTP generation based on a shared secret, the server needs to reuse that secret to verify per the algorithm; therefore, hash-only storage like that used for passwords cannot be mechanically applied. Secrets must be protected with appropriate storage, encryption, and access controls.
 
-Độ an toàn phụ thuộc cả việc giới hạn thử mã, kiểm soát hiệu lực, ngăn chấp nhận lại bằng chứng đã dùng theo cơ chế hỗ trợ và xử lý sai lệch thời gian phù hợp. Không chọn khoảng chấp nhận quá rộng chỉ để giảm lỗi đăng nhập.
+Security also depends on rate-limiting attempts, controlling validity windows, preventing reuse of already-consumed evidence where supported, and handling clock skew appropriately. Do not choose an overly wide acceptance window merely to reduce login failures.
 
-### 4.3. Xác nhận qua thông báo đẩy
+### 4.3. Push notification confirmation
 
-Một yêu cầu xác nhận trên thiết bị đã đăng ký có thể thuận tiện, nhưng người dùng có thể bấm đồng ý do nhầm lẫn hoặc bị làm phiền bởi nhiều yêu cầu liên tiếp.
+A confirmation prompt on a registered device can be convenient, but users may tap approve by mistake or be fatigued by repeated consecutive prompts.
 
-Hiển thị ngữ cảnh, yêu cầu đối chiếu số hoặc giới hạn yêu cầu giúp giảm một số dạng lạm dụng. Những biện pháp này không tự biến mọi cơ chế push thành phương thức chống phishing bằng mật mã.
+Displaying context, requiring number matching, or rate-limiting prompts helps reduce certain forms of abuse. These measures do not automatically turn every push mechanism into a cryptographically phishing-resistant method.
 
-Người dùng cần biết một yêu cầu họ không chủ động tạo ra phải được từ chối và báo cáo. Hệ thống cần kiểm soát nguồn phát yêu cầu, tần suất, thời hạn và phản ứng với dấu hiệu bất thường.
+Users must know that an uninitiated prompt should be denied and reported. The system must control prompt origin, frequency, expiration, and responses to anomalous signals.
 
-### 4.4. Khóa bảo mật và passkey
+### 4.4. Security keys and passkeys
 
-Các cơ chế xác thực khóa công khai gắn với bên cung cấp dịch vụ có thể giúp chống phishing bằng cách liên kết bằng chứng với đúng dịch vụ theo thiết kế giao thức. Bên xác minh sử dụng khóa công khai; người dùng không nhập một bí mật dùng chung có thể tái sử dụng ở mọi trang.
+Public-key authentication mechanisms bound to a relying party can provide phishing resistance by tying evidence to the exact service per protocol design. The verifier uses a public key; the user does not enter a shared secret reusable across sites.
 
-Trong những cơ chế phổ biến này, PIN hoặc sinh trắc có thể dùng để xác minh người dùng cục bộ và cho phép bộ xác thực sử dụng khóa. Ứng dụng cần kiểm tra đúng các bằng chứng và thuộc tính mà cơ chế cung cấp, thay vì tự suy rằng mọi lần chạm thiết bị đều đã xác minh người dùng ở mức yêu cầu.
+In these common mechanisms, a PIN or biometric can verify the user locally and authorize the authenticator to use the key. The application must properly check the evidence and flags provided by the mechanism, rather than assuming every device touch performed user verification at the required level.
 
-Passkey có thể có mô hình đồng bộ hoặc gắn với một thiết bị, với những khác biệt về lưu khóa, sao lưu và khôi phục. Không mặc định mọi passkey đều là khóa phần cứng không thể xuất, cũng không mặc định mọi cách triển khai đều phù hợp cùng một yêu cầu bảo vệ.
+Passkeys may have synced or device-bound models, with differences in key storage, backup, and recovery. Do not assume every passkey is a non-exportable hardware key, nor assume every implementation fits the same protection requirement.
 
-Việc lựa chọn cần xét quyền của tài khoản, yêu cầu quản lý thiết bị, khả năng phục hồi khi mất thiết bị và các đường khôi phục đi kèm. Không chỉ nhìn tên phương thức trên màn hình đăng nhập.
+Selection must consider account privileges, device management requirements, recovery when a device is lost, and accompanying recovery paths. Do not look only at the method name on the sign-in screen.
 
-## 5. Chọn chính sách theo tài khoản và hành động
+## 5. Choosing policies by account and action
 
-Xác thực mạnh cần được thiết kế theo phạm vi rủi ro, không phải bằng cách thêm cùng một bước cho mọi luồng.
+Strong authentication must be designed by risk scope, not by adding the exact same step to every flow.
 
-| Ngữ cảnh | Điều cần chú ý |
+| Context | What to pay attention to |
 | --- | --- |
-| Người dùng thông thường | Phương thức dễ sử dụng đúng, bảo vệ đăng nhập và khôi phục |
-| Quản trị viên IAM | Khả năng chống phishing, môi trường quản trị, xác thực đủ mới và quyền có phạm vi |
-| Đối tác hoặc khách mời | Nguồn danh tính, bằng chứng từ bên liên kết, vòng đời quan hệ truy cập |
-| Thay đổi phương thức xác thực | Ngăn phiên bị chiếm dùng để gắn phương thức của kẻ tấn công |
-| Hành động nghiệp vụ nhạy cảm | Kiểm tra mức và độ mới của xác thực cùng quyền nghiệp vụ |
-| Workload | Chứng minh danh tính máy, bảo vệ khóa, phạm vi và vòng đời thông tin xác thực |
+| Regular users | Usable methods applied properly, protecting sign-in and recovery |
+| IAM administrators | Phishing resistance, administrative environment, sufficiently fresh authentication, and scoped permissions |
+| Partners or guests | Identity source, evidence from federated party, access relationship lifecycle |
+| Changing authentication methods | Prevent a hijacked session from attaching an attacker's method |
+| Sensitive business actions | Verify authentication level and freshness alongside business permissions |
+| Workloads | Machine identity proof, key protection, scope, and credential lifecycle |
 
-Một phiên đủ dùng để đọc tài liệu có thể chưa đủ để thay phương thức khôi phục hoặc quản trị quyền. Hệ thống có thể yêu cầu **step-up authentication** hoặc xác thực lại trước hành động nhạy cảm.
+A session sufficient to read documents may not suffice to change recovery methods or administer permissions. The system may require **step-up authentication** or re-authentication before sensitive actions.
 
-Khi đó cần xác định điều kiện thực tế: phương thức được chấp nhận, độ mới của xác thực, bằng chứng mà ứng dụng kiểm tra và cách liên kết kết quả với đúng phiên, chủ thể, yêu cầu.
+When doing so, define the actual conditions: accepted methods, authentication freshness, evidence the application verifies, and how the result is bound to the exact session, subject, and request.
 
-Step-up không được dùng để cấp quyền còn thiếu. Người không có quyền sửa chính sách vẫn bị từ chối sau khi xác thực lại thành công.
+Step-up must not be used to grant missing permissions. Someone lacking permission to edit policies must still be denied after successfully re-authenticating.
 
-## 6. Đăng ký phương thức là một thao tác bảo mật quan trọng
+## 6. Method enrollment is a critical security operation
 
-Nếu kẻ tấn công có thể đăng ký bộ xác thực của mình vào tài khoản nạn nhân, phương thức mạnh sẽ chứng minh quyền kiểm soát của chính kẻ tấn công ở lần đăng nhập sau.
+If an attacker can enroll their own authenticator on a victim's account, the strong method will prove the attacker's own control on subsequent logins.
 
-Một luồng đăng ký cần giải quyết:
+An enrollment flow must address:
 
-1. Chủ thể đang đăng ký là ai và bằng chứng khởi tạo tài khoản có đủ tin cậy không.
-2. Phương thức mới có được liên kết với đúng tài khoản và đúng phạm vi không.
-3. Bộ xác thực mới có hoàn tất bước chứng minh hoặc xác nhận mà cơ chế yêu cầu không.
-4. Phiên hiện tại có đủ mức và độ mới để thay đổi phương thức không.
-5. Sự kiện đăng ký có được ghi nhận và thông báo qua kênh phù hợp không.
+1. Who is the subject enrolling, and is account bootstrapping evidence trustworthy enough.
+2. Is the new method bound to the right account and right scope.
+3. Did the new authenticator complete the proof or confirmation step required by the mechanism.
+4. Does the current session have sufficient level and freshness to change methods.
+5. Is the enrollment event recorded and notified through an appropriate channel.
 
-Đặc biệt cần bảo vệ giai đoạn đăng ký lần đầu. Không chỉ bật yêu cầu MFA sau khi cho bất kỳ người có một mật khẩu bị lộ nào tự đăng ký yếu tố thứ hai mà không có kiểm soát phù hợp.
+Initial enrollment requires particular protection. Do not simply enable an MFA requirement by letting anyone possessing a leaked password self-enroll a second factor without appropriate controls.
 
-Với đổi hoặc thêm phương thức, cần tránh việc một phiên cũ hoặc một đường khôi phục yếu trở thành cách né chính sách. Thông báo sau thay đổi hữu ích cho phát hiện nhưng không thay thế kiểm tra trước khi thay đổi.
+When changing or adding methods, prevent an old session or a weak recovery path from becoming a way around policy. Post-change notifications help detection but do not replace pre-change checks.
 
-Nếu người dùng có nhiều phương thức dự phòng, phải biết phương thức nào đáp ứng điều kiện của tác vụ. Một tài khoản đăng ký khóa bảo mật nhưng luôn được phép chuyển sang phương thức yếu hơn vẫn có thể bị tấn công qua đường thay thế đó.
+If a user has multiple backup methods, it must be clear which methods satisfy an operation's conditions. An account enrolled with a security key that is always permitted to switch to a weaker method can still be attacked via that fallback path.
 
-## 7. Khôi phục và thu hồi phải giữ được mức bảo vệ
+## 7. Recovery and revocation must preserve protection levels
 
-Khôi phục tài khoản là quá trình cấp lại khả năng truy cập khi người dùng mất phương thức hiện tại. Đây là một đường nhạy cảm vì nó có thể thay đổi người kiểm soát tài khoản.
+Account recovery is the process of restoring access when a user loses their current method. This is a sensitive path because it can change who controls the account.
 
-Không coi câu hỏi bí mật dễ đoán, tên người quản lý hoặc thông tin hồ sơ công khai là bằng chứng đủ mạnh chỉ vì người gọi biết chúng. Helpdesk cần một quy trình xác minh được thiết kế cho mức rủi ro của tài khoản, có trách nhiệm và bằng chứng phù hợp.
+Do not treat easily guessed secret questions, a manager's name, or public profile information as sufficient proof merely because the caller knows them. The helpdesk needs a verification workflow designed for the account's risk level, with proper accountability and evidence.
 
-Mã khôi phục nên có độ ngẫu nhiên phù hợp, được bảo vệ khi phát hành và chỉ sử dụng theo chính sách đã định nghĩa. Với mã dùng một lần, server có thể lưu giá trị kiểm tra dạng hash thích hợp và phải tiêu thụ mã theo cách tránh chấp nhận đồng thời nhiều lần. Không để mã xuất hiện trong log hoặc nơi người khác dễ đọc.
+Recovery codes should have appropriate randomness, be protected at issuance, and be usable only per defined policy. For single-use codes, the server can store an appropriately hashed verification value and must consume codes in a way that prevents concurrent multiple acceptances. Do not let codes appear in logs or readable places.
 
-Khi bộ xác thực bị mất, nghi bị lộ hoặc không còn thuộc người dùng, cần thu hồi phương thức tương ứng. Đổi mật khẩu không tự bảo đảm đã thu hồi mọi khóa, ứng dụng OTP, mã dự phòng hoặc phiên đang hoạt động.
+When an authenticator is lost, suspected compromised, or no longer belongs to the user, the corresponding method must be revoked. Changing a password does not automatically guarantee revocation of all keys, OTP apps, backup codes, or active sessions.
 
-Sau khôi phục, cần xem xét những gì còn có thể bị lạm dụng: phương thức cũ, phương thức mới được gắn trong thời gian nghi ngờ, phiên hiện có, token và thay đổi quyền. Cách xử lý phụ thuộc sự kiện, nhưng phải có phạm vi rõ thay vì chỉ tuyên bố tài khoản đã an toàn khi đăng nhập lại được.
+After recovery, inspect what else might still be abused: old methods, new methods attached during the suspected window, existing sessions, tokens, and permission changes. Handling depends on the event, but must have a clear scope rather than merely declaring the account safe once login works again.
 
-## 8. Luồng đăng nhập cần bảo vệ từ đầu đến phiên
+## 8. Login flow must be protected end-to-end through session issuance
 
-Một mô hình tổng quát:
+A general model:
 
 ```text
-Yêu cầu truy cập
+Access request
       |
       v
-Xác định tài khoản, chính sách và giao dịch xác thực
+Identify account, policy, and authentication transaction
       |
       v
-Kiểm tra các yếu tố và bằng chứng bắt buộc
+Verify required factors and evidence
       |
       v
-Đánh giá kết quả cùng điều kiện hiện tại
+Evaluate result alongside current conditions
       |
       v
-Cấp phiên hoặc token có phạm vi và vòng đời phù hợp
+Issue session or token with appropriate scope and lifecycle
       |
       v
-Ứng dụng tiếp tục kiểm tra quyền và quản lý phiên
+Application continues checking permissions and managing session
 ```
 
-Các kiểm soát cần đi cùng luồng này gồm bảo vệ kênh truyền, ràng buộc giao dịch, giới hạn thử đoán, xử lý bằng chứng hết hạn và chống phát lại theo cơ chế đang dùng.
+Controls accompanying this flow include channel protection, transaction binding, brute-force rate limiting, handling expired evidence, and replay protection per the active mechanism.
 
-Không ghép tùy ý kết quả từ hai giao dịch xác thực khác nhau. Ví dụ, việc đã kiểm tra mật khẩu ở một giao dịch không cho phép ứng dụng chấp nhận một kết quả OTP không được liên kết đúng với tài khoản và giao dịch đó.
+Do not arbitrarily combine results from two different authentication transactions. For example, verifying a password in one transaction must not allow an application to accept an OTP result not properly bound to that account and transaction.
 
-Các lỗi đăng nhập cũng cần tránh tiết lộ thông tin tài khoản không cần thiết. Đồng thời, cơ chế chống thử đoán không nên dễ bị lợi dụng để khóa hàng loạt người dùng hợp lệ; cần kết hợp giới hạn phù hợp, phát hiện và khả năng phục hồi.
+Login errors must also avoid unnecessarily disclosing account details. At the same time, brute-force protections should not be easily abused to lock out legitimate users en masse; combine appropriate limits, detection, and recoverability.
 
-Sau thành công, phiên và token trở thành tài sản nhạy cảm. Cần quản lý thời hạn, lưu trữ, thu hồi và đánh giá lại. Một kẻ tấn công đã lấy được bearer token có thể không cần thực hiện lại các yếu tố của người dùng để thử sử dụng token đó, nên bảo vệ phiên là phần không thể bỏ qua.
+After success, sessions and tokens become sensitive assets. Manage expiration, storage, revocation, and re-evaluation. An attacker who steals a bearer token may not need to redo the user's factors to try using that token, so session protection is indispensable.
 
-## 9. Strong authentication trong SSO và liên kết danh tính
+## 9. Strong authentication in SSO and identity federation
 
-Trong SSO, ứng dụng có thể dựa vào kết quả xác thực từ nhà cung cấp danh tính được tin cậy. Điều này không có nghĩa ứng dụng có thể bỏ mọi kiểm tra vì người dùng “đã đăng nhập ở đâu đó”.
+In SSO, an application can rely on authentication results from a trusted identity provider. This does not mean the application can skip all checks because the user "signed in somewhere".
 
-Ứng dụng cần kiểm tra bằng chứng theo giao thức và cấu hình tin cậy, bao gồm những điều kiện liên quan như bên phát hành, bên nhận dự kiến, thời hạn và ràng buộc giao dịch. Các yêu cầu cụ thể phụ thuộc loại giao thức và token đang sử dụng.
+The application must validate evidence per protocol and trust configuration, including relevant conditions such as issuer, intended audience, validity period, and transaction binding. Specific requirements depend on the protocol and token type in use.
 
-Nếu một tác vụ yêu cầu mức xác thực nhất định, ứng dụng phải hiểu cách nhà cung cấp biểu diễn và bảo đảm mức đó. Không suy mức mạnh từ một chuỗi thuộc tính tùy ý hoặc từ việc tài khoản có đăng ký MFA nhưng lần đăng nhập hiện tại chưa thực hiện yêu cầu tương ứng.
+If an operation requires a specific authentication level, the application must understand how the provider represents and assures that level. Do not infer strong authentication from an arbitrary attribute string or from the account having MFA enrolled while the current login did not satisfy the corresponding requirement.
 
-Một thuộc tính về phương thức hoặc ngữ cảnh xác thực chỉ có ý nghĩa khi các bên có quy ước đáng tin cậy về cách phát hành và diễn giải nó. Không mặc định một nhãn của bên liên kết có cùng ý nghĩa ở mọi tổ chức.
+An attribute describing authentication method or context is only meaningful when parties share a reliable convention on how it is issued and interpreted. Do not assume a federated party's label carries the same meaning across every organization.
 
-Ngoài ra, phiên SSO, phiên cục bộ và access token có thể có vòng đời khác nhau. Cần biết yêu cầu xác thực lại tác động đến đâu, kết quả mới được ứng dụng nhận thế nào và các phiên cũ được xử lý ra sao.
+In addition, SSO sessions, local sessions, and access tokens can have different lifecycles. Understand how far a re-authentication request reaches, how the application receives the new result, and how old sessions are handled.
 
-## 10. Danh tính workload không dùng MFA tương tác như con người
+## 10. Workload identities do not use interactive human MFA
 
-Ứng dụng, service và pipeline cũng cần xác thực mạnh theo mô hình phù hợp. Một tác vụ tự động không nên phụ thuộc việc một nhân viên bấm xác nhận điện thoại mỗi lần chạy, hoặc giữ mật khẩu và mã OTP của tài khoản cá nhân trong script.
+Applications, services, and pipelines also need strong authentication using an appropriate model. An automated task should not depend on an employee tapping phone approval on every run, or keep a personal account's password and OTP codes in a script.
 
-Các cơ chế có thể gồm chứng minh quyền sở hữu khóa, chứng thư, liên kết danh tính workload hoặc thông tin xác thực ngắn hạn do hạ tầng tin cậy cấp. Việc chọn cơ chế cần gắn với cách workload được nhận diện và ranh giới tin cậy của môi trường triển khai.
+Mechanisms may include proof of key possession, certificates, workload identity federation, or short-lived credentials issued by trusted infrastructure. Selection must tie to how the workload is identified and the trust boundaries of the deployment environment.
 
-Những câu hỏi quan trọng gồm:
+Key questions include:
 
-- Khóa hoặc bằng chứng được cấp cho workload nào và dựa trên điều kiện gì?
-- Workload khác có thể đọc hoặc sử dụng thông tin xác thực đó không?
-- Bằng chứng dành cho service hoặc tài nguyên nào?
-- Khi workload bị xóa hoặc bị xâm nhập, có thể thu hồi hoặc hạn chế truy cập ra sao?
-- Quyền được cấp có đúng chức năng và phạm vi cần thiết không?
+- Which workload is the key or evidence issued to, and under what conditions?
+- Can another workload read or use that credential?
+- Which service or resource is the evidence intended for?
+- When a workload is deleted or compromised, how can access be revoked or restricted?
+- Do granted permissions match only the required function and scope?
 
-Chứng minh danh tính máy bằng mật mã không tự cấp quyền gọi mọi API. Service đích vẫn cần phân quyền cho hành động và tài nguyên cụ thể, kể cả khi hai workload nằm trong cùng mạng.
+Proving machine identity cryptographically does not automatically grant permission to call every API. Target services still must authorize specific actions and resources, even when two workloads sit on the same network.
 
-## 11. Sai lầm thường gặp và cách kiểm chứng
+## 11. Common mistakes and verification
 
-| Sai lầm | Hệ quả | Điều cần kiểm chứng |
+| Mistake | Consequence | What to verify |
 | --- | --- | --- |
-| Xem mật khẩu dài là đủ cho mọi tài khoản | Vẫn bị lừa lấy mật khẩu hoặc đánh cắp bằng đường khác | Phương thức đáp ứng đúng nguy cơ của tài khoản |
-| Gọi hai bước nhập bí mật là MFA | Không có sự kết hợp yếu tố như mong đợi | Yếu tố nào thực sự được kiểm tra và bằng chứng nào được nhận |
-| Coi mọi MFA đều chống phishing | Có thể chấp nhận mã bị chuyển tiếp | Đặc tính chống phishing của phương thức và luồng thực tế |
-| Đăng ký khóa mạnh nhưng cho fallback yếu không kiểm soát | Kẻ tấn công đi qua đường thay thế | Mọi đường đăng nhập và khôi phục đều đáp ứng chính sách |
-| Cho phiên bất kỳ thêm yếu tố mới | Phiên bị chiếm có thể gắn bộ xác thực của kẻ tấn công | Điều kiện và độ mới của xác thực khi đổi phương thức |
-| Chỉ thu hồi mật khẩu khi thiết bị bị mất | Các phương thức hoặc phiên khác vẫn hoạt động | Phạm vi thu hồi đầy đủ theo sự kiện |
-| Tin kết quả MFA do client tự khai báo | Có thể giả trạng thái xác thực | Kết quả đến từ thành phần được xác minh và đúng giao dịch |
-| Cho rằng xác thực mạnh đồng nghĩa đủ quyền | Vượt ranh giới tài nguyên hoặc tác vụ | Phân quyền độc lập sau xác thực |
+| Treating a long password as sufficient for all accounts | Still phished or stolen via other paths | Method addresses the account's actual threats |
+| Calling two secret-entry steps MFA | Does not achieve expected factor combination | Which factors are actually verified and what evidence is received |
+| Treating all MFA as phishing-resistant | May accept relayed codes | Phishing-resistance properties of the method and actual flow |
+| Enrolling strong keys while allowing uncontrolled weak fallback | Attackers go through the alternative path | Every login and recovery path meets policy |
+| Allowing any session to add a new factor | Hijacked sessions can attach attacker authenticators | Authentication level and freshness when changing methods |
+| Revoking only the password when a device is lost | Other methods or sessions keep working | Full revocation scope matched to the event |
+| Trusting client-asserted MFA results | Authentication state can be forged | Results come from a verified component and the right transaction |
+| Assuming strong authentication equals sufficient authorization | Crosses resource or task boundaries | Independent authorization after authentication |
 
-Các tình huống kiểm chứng nên bao gồm đăng nhập hợp lệ, bằng chứng sai hoặc hết hạn, dùng lại bằng chứng đã tiêu thụ, đổi tài khoản giữa giao dịch, đăng ký thêm phương thức từ phiên không đủ điều kiện, mất thiết bị và khôi phục tài khoản.
+Verification scenarios should cover valid login, invalid or expired evidence, reusing consumed evidence, switching accounts mid-transaction, enrolling additional methods from an ineligible session, device loss, and account recovery.
 
-Cũng cần kiểm tra đường sau đăng nhập: phiên bị thu hồi, token còn hạn khi tài khoản bị khóa, hành động nhạy cảm yêu cầu xác thực lại và người dùng đủ mức xác thực nhưng thiếu quyền nghiệp vụ.
+Post-login paths must also be tested: revoked sessions, still-valid tokens when an account is locked, sensitive actions requiring re-authentication, and users with sufficient authentication level who lack business permissions.
 
-Một thiết kế xác thực mạnh đạt giá trị khi toàn bộ vòng đời duy trì được mức bảo vệ cần thiết: đăng ký đúng người, xác minh đúng bằng chứng, khôi phục có kiểm soát, thu hồi đúng phạm vi và bảo vệ quyền truy cập sau khi đăng nhập thành công.
+A strong authentication design delivers value when the entire lifecycle maintains the required protection: enrolling the right person, verifying the right evidence, controlled recovery, properly scoped revocation, and protecting access rights after successful sign-in.

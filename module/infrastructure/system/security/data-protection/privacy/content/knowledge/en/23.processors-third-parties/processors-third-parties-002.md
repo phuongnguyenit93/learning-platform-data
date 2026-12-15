@@ -1,182 +1,182 @@
-# Đánh giá privacy trước khi tích hợp
+# Pre-Integration Privacy Assessment
 
-Nền tảng học tập muốn bổ sung một dịch vụ AI để gợi ý khóa học và tóm tắt bài làm. Nhóm sản phẩm nhận được bản demo hấp dẫn; nhà cung cấp khẳng định “dữ liệu được mã hóa và tuân thủ các tiêu chuẩn bảo mật”. Kỹ sư chỉ cần thêm API key và gọi endpoint. Sau thử nghiệm, họ mới nhận ra request gửi cả tên, email, lịch sử học, nội dung bài tập có thông tin của người thứ ba và một số mã thiết bị; phía nhà cung cấp có thể lưu prompt để chẩn đoán lỗi, sử dụng bên xử lý phụ và vận hành ở nhiều khu vực.
+A learning platform wants to add an AI service to recommend courses and summarize learner submissions. The product team receives an impressive demo; the vendor asserts that “data are encrypted and comply with security standards.” Engineers only need to add an API key and call the endpoint. After testing, they discover the request transmits names, emails, learning history, assignment text containing third-party information, and several device identifiers; the provider may retain prompts for error diagnostics, rely on subprocessors, and operate across multiple regions.
 
-Tích hợp có thể hoạt động đúng chức năng nhưng **chưa chắc phù hợp về quyền riêng tư**. Nếu dữ liệu đã ra khỏi hệ thống, việc sửa giao diện hoặc ký thêm tài liệu sau đó không tự thu hồi mọi bản sao đã hình thành.
+An integration may work functionally yet **fail privacy expectations**. Once data leave the system, tweaking the UI or signing extra documents afterward will not automatically recall copies already created.
 
-**Đánh giá privacy trước khi tích hợp** (*privacy due diligence / pre-integration privacy review*) là quy trình xác định một nhà cung cấp, SDK, API hoặc dịch vụ bên ngoài sẽ **tiếp cận dữ liệu gì, cho mục đích nào, theo vai trò và điều kiện nào, ở đâu, trong bao lâu, với những bên nhận tiếp theo nào**, rồi quyết định có triển khai, thu hẹp, thiết kế lại, trì hoãn hoặc từ chối hay không.
+**Pre-integration privacy assessment** (*privacy due diligence / pre-integration privacy review*) is the process of determining what data an external vendor, SDK, API, or service will **access, for what purpose, under what role and conditions, where, for how long, and with which onward recipients**, and then deciding whether to deploy, narrow, redesign, delay, or reject it.
 
-Bài thuộc chương **Bên xử lý và bên thứ ba** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Nội dung đặt hoạt động tích hợp trong toàn bộ vòng đời bảo vệ dữ liệu cá nhân: **xác định mục đích, giảm thu thập, thông báo minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư**.
+This lesson belongs to the **Processors and Third Parties** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. It situates integration across the entire personal data protection lifecycle: **purpose specification, collection minimization, transparent notice, data subject rights, Privacy by Design, sharing governance, retention, deletion, and privacy impact assessment**.
 
-> **Giới hạn pháp lý:** Tên gọi *controller*, *processor*, *joint controller*, *subprocessor*, “bên thứ ba”, điều kiện chuyển dữ liệu quốc tế, nghĩa vụ hợp đồng, thời hạn thông báo và ngưỡng đánh giá tác động **không giống nhau ở mọi quốc gia**. Mọi ví dụ trong bài là phương pháp quản trị và thiết kế hệ thống; phải xác định **luật, hợp đồng, hoạt động và vai trò thực tế** trước khi kết luận một tích hợp được phép. Báo cáo bảo mật, chứng chỉ, DPA hoặc ô đồng ý **không tự thay thế căn cứ xử lý và các điều kiện riêng tư**.
+> **Legal Boundary:** Terms such as *controller*, *processor*, *joint controller*, *subprocessor*, “third party,” international transfer conditions, contractual obligations, notification deadlines, and impact assessment thresholds **differ across jurisdictions**. All examples in this lesson are governance and system-design practices; **applicable law, contracts, activities, and actual roles** must be verified before concluding an integration is permitted. Security reports, certifications, DPAs, or consent checkboxes **do not by themselves replace legal bases or privacy conditions**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định những tình huống phải xem xét privacy **trước khi thêm vendor, SDK, API, cloud, công cụ AI hoặc kết nối nội bộ–bên ngoài**.
-2. Phân biệt bên quyết định mục đích, bên xử lý theo chỉ dẫn, bên nhận độc lập, bên cùng quyết định và bên xử lý phụ theo **thực tế hoạt động và luật áp dụng**.
-3. Lập bản đồ dữ liệu từ lúc thu, gửi, truy vấn, log, lưu, tạo dẫn xuất đến xóa hoặc trả dữ liệu.
-4. Đặt câu hỏi về mục đích, căn cứ, thông báo, sự đồng ý khi áp dụng, quyền, dữ liệu trẻ em, nhân viên và người thứ ba.
-5. Đánh giá tính cần thiết và xây phương án **không gửi dữ liệu**, dùng dữ liệu giả, giảm trường, che hoặc tổng hợp dữ liệu.
-6. Kiểm tra thỏa thuận, subprocessor, nơi xử lý, chuyển dữ liệu, thời hạn, hỗ trợ quyền và xử lý sự cố phù hợp với bối cảnh.
-7. Thiết kế vòng đánh giá theo rủi ro, điều kiện kích hoạt PIA/DPIA khi cần và một **release gate** không tự cho phép khi thiếu thông tin.
-8. Kiểm chứng SDK, network request, log, token, quyền truy cập, đường egress và dữ liệu thực gửi trước khi phát hành.
-9. Tổ chức phê duyệt, vận hành, thay đổi, kiểm toán và **offboarding** nhà cung cấp có bằng chứng.
-10. Phân tích tình huống tích hợp AI với nền tảng học tập đa tenant và đề xuất một phương án ít rủi ro hơn.
+1. Identify situations requiring privacy review **before adding a vendor, SDK, API, cloud service, AI tool, or internal–external connection**.
+2. Distinguish the party determining purposes, the party processing on instructions, independent recipients, joint decision-makers, and subprocessors based on **actual operations and applicable law**.
+3. Map data from collection, transmission, querying, logging, storage, and derivation through to deletion or return.
+4. Ask the right questions regarding purposes, legal bases, notices, consent where applicable, rights, children's data, employees, and third parties.
+5. Evaluate necessity and design options to **avoid sending data**, use synthetic data, drop fields, redact, or aggregate.
+6. Verify agreements, subprocessors, processing locations, transfers, retention limits, rights assistance, and incident handling appropriate to the context.
+7. Design a risk-based review cycle, PIA/DPIA triggers where needed, and a **release gate** that does not auto-approve when information is missing.
+8. Verify SDKs, network requests, logs, tokens, access permissions, egress paths, and actual transmitted data prior to release.
+9. Organize approvals, operations, change reviews, audits, and evidenced vendor **offboarding**.
+10. Analyze an AI integration scenario for a multi-tenant learning platform and propose a lower-risk alternative.
 
-## 2. “Tích hợp” là một hoạt động dữ liệu, không chỉ một dependency
+## 2. An “Integration” Is a Data Activity, Not Just a Dependency
 
-### 2.1. Những hình thức tích hợp thường gặp
+### 2.1. Common Integration Forms
 
-Một nhà cung cấp có thể tiếp cận dữ liệu bằng nhiều cách:
+A vendor can access data in many ways:
 
-- **SDK web/mobile:** chạy trong ứng dụng, đọc sự kiện, định danh thiết bị, trạng thái form hoặc metadata.
-- **API server-to-server:** hệ thống gửi payload đến endpoint của đối tác.
-- **Webhook/event bus:** mỗi sự kiện kích hoạt một lần chuyển dữ liệu, kể cả khi người dùng không ở trên màn hình.
-- **Plugin/extension:** chạy bên trong phần mềm, trình duyệt hoặc hệ thống quản trị.
-- **Cloud hosting/storage/CDN:** lưu, truyền, cache hoặc xử lý dữ liệu khi phục vụ chức năng.
-- **Email/SMS/push provider:** nhận địa chỉ liên hệ, nội dung thông báo và metadata.
-- **AI/search/translation:** nhận prompt, tài liệu, context hoặc tạo embedding và kết quả suy luận.
-- **Analytics/advertising/fraud detection:** thu sự kiện, định danh, IP, fingerprint hoặc kết quả đánh giá.
-- **Support/remote maintenance:** có quyền xem log, màn hình, database hoặc tải tệp debug.
-- **Data warehouse/BI:** đồng bộ hoặc cấp quyền truy vấn dữ liệu để báo cáo.
+- **Web/mobile SDK:** runs inside the app, reading events, device identifiers, form states, or metadata.
+- **Server-to-server API:** the system sends payloads to a partner endpoint.
+- **Webhook/event bus:** each event triggers a data transfer, even when the user is off-screen.
+- **Plugin/extension:** runs inside software, browsers, or admin consoles.
+- **Cloud hosting/storage/CDN:** stores, transmits, caches, or processes data while serving features.
+- **Email/SMS/push provider:** receives contact addresses, notification content, and metadata.
+- **AI/search/translation:** receives prompts, documents, context, or generates embeddings and inference outputs.
+- **Analytics/advertising/fraud detection:** collects events, identifiers, IPs, fingerprints, or risk scores.
+- **Support/remote maintenance:** gains access to view logs, screens, databases, or download debug files.
+- **Data warehouse/BI:** syncs or grants query permissions for reporting.
 
-**Không có một câu “chúng tôi chỉ gọi API” nào đủ mô tả toàn bộ hoạt động.** SDK có thể tự gửi network request, proxy ghi lại payload, nhà cung cấp có log và backup, hoặc mô hình AI tạo dữ liệu dẫn xuất.
+**No statement like “we only call an API” fully describes the activity.** An SDK may fire its own network requests, proxies may log payloads, providers keep logs and backups, or AI models generate derived data.
 
-### 2.2. Điểm tích hợp có thể là một lần hoặc liên tục
+### 2.2. Integration Points Can Be One-Off or Continuous
 
-- **Một lần:** chuyển một bản ghi hoặc tệp đã xác định.
-- **Theo lịch:** gửi batch dữ liệu hằng ngày/tháng.
-- **Theo sự kiện:** webhook gửi khi có tiến độ, thanh toán hoặc lỗi.
-- **Luồng liên tục:** SDK analytics, streaming, API pull hoặc replication.
-- **Quyền truy cập duy trì:** nhà cung cấp có tài khoản support, VPN hoặc dashboard.
+- **One-off:** transferring a defined record or file.
+- **Scheduled:** daily/monthly batch exports.
+- **Event-driven:** webhooks triggered by progress, payments, or errors.
+- **Continuous streams:** analytics SDKs, streaming, API polling, or replication.
+- **Persistent access:** vendor support accounts, VPNs, or dashboards.
 
-Ngay cả một lần gửi cũng có thể dẫn tới lưu giữ lâu dài. Với luồng liên tục, **mục đích, quyền, bên nhận và trạng thái hợp đồng có thể thay đổi giữa các lần xử lý**.
+Even a single transmission can result in long-term retention. With continuous streams, **purposes, rights, recipients, and contract states can shift between processing cycles**.
 
-### 2.3. Đánh giá trước khi mua và trước khi bật dữ liệu thật
+### 2.3. Review Before Purchasing and Before Enabling Real Data
 
-Có thể thực hiện đánh giá **nhiều mức**:
+Reviews can be staged in **multiple tiers**:
 
-1. **Discovery:** xác định ứng viên và nhu cầu, chưa cấp quyền dữ liệu thật.
-2. **Design review:** mô tả luồng, vai trò, rủi ro, điều kiện.
-3. **Contract/technical validation:** xem thỏa thuận, kiến trúc, kiểm thử.
-4. **Controlled pilot:** thử bằng dữ liệu giả hoặc dữ liệu được phép theo phạm vi.
-5. **Production gate:** chỉ kích hoạt khi những điều kiện liên quan đã được chứng minh.
-6. **Monitoring/change review:** tiếp tục quản lý trong suốt thời gian tích hợp.
+1. **Discovery:** identify candidates and needs; grant no real data access yet.
+2. **Design review:** document flows, roles, risks, and conditions.
+3. **Contract/technical validation:** inspect agreements, architecture, and tests.
+4. **Controlled pilot:** test with synthetic data or explicitly scoped permitted data.
+5. **Production gate:** activate only once relevant conditions are proven.
+6. **Monitoring/change review:** maintain governance throughout the integration's life.
 
-Không bắt mọi PoC phải hoàn tất quy trình hợp đồng lớn như production, **nhưng PoC có dữ liệu thật vẫn là hoạt động xử lý cần được đánh giá phù hợp trước khi thực hiện**.
+Not every PoC requires the full heavy procurement contract process of production, **but any PoC using real data is still a processing activity requiring appropriate pre-execution review**.
 
-## 3. Vì sao phải đánh giá privacy riêng với security?
+## 3. Why Review Privacy Separately from Security?
 
-**Security** tập trung bảo vệ tính bí mật, toàn vẹn, sẵn sàng và chống truy cập trái phép. **Privacy** còn hỏi dữ liệu có nên được thu/chuyển, cho mục đích nào, ai được quyết định và quyền của người có dữ liệu được thực hiện ra sao.
+**Security** focuses on confidentiality, integrity, availability, and preventing unauthorized access. **Privacy** also asks whether data should be collected/transferred at all, for what purpose, who decides, and how data subjects exercise their rights.
 
-| Tình huống | Security có thể tốt | Vấn đề privacy còn lại |
+| Scenario | Security May Be Good | Remaining Privacy Issues |
 | --- | --- | --- |
-| API dùng TLS, token và mã hóa lưu trữ. | Giảm nguy cơ bị nghe lén/trộm dữ liệu. | Payload có thể chứa dữ liệu không cần hoặc mục đích mới chưa được đánh giá. |
-| Vendor có báo cáo kiểm toán bảo mật. | Cho thấy một số biện pháp được đánh giá trong phạm vi báo cáo. | Không tự chứng minh căn cứ xử lý, thông báo, quyền, subprocessor hoặc hạn lưu phù hợp. |
-| Dashboard chỉ cho admin doanh nghiệp đăng nhập. | Có xác thực và phân quyền. | Admin có thể xem dữ liệu của người lao động ngoài nhiệm vụ hoặc quá chi tiết. |
-| AI provider cam kết mã hóa prompt. | Bảo vệ nội dung khi truyền/lưu. | Prompt vẫn có thể được lưu, dùng để cải tiến model hoặc gửi bên xử lý phụ theo điều kiện. |
-| Kho dữ liệu đặt trong vùng được chọn. | Có thể đáp ứng yêu cầu kỹ thuật/vị trí cụ thể. | Log, support, CDN, backup hoặc truy cập từ vùng khác vẫn cần xem xét. |
+| API uses TLS, tokens, and encrypted storage. | Reduces interception/theft risk. | Payloads may hold unnecessary fields or an unassessed new purpose. |
+| Vendor holds a security audit report. | Shows certain controls were evaluated within report scope. | Does not prove legal basis, transparency, rights, subprocessors, or proper retention. |
+| Dashboard restricted to enterprise admins. | Has authentication and authorization. | Admins might view employee data beyond their duties or in excessive detail. |
+| AI provider pledges prompt encryption. | Protects content in transit and at rest. | Prompts may still be stored, used for model improvement, or sent to subprocessors. |
+| Data store placed in a selected region. | May satisfy technical/location requirements. | Logs, support, CDNs, backups, or cross-region access still need inspection. |
 
-**Một tích hợp có thể được bảo mật nhưng vẫn không phù hợp về giới hạn mục đích hoặc tính cần thiết.**
+**An integration can be secure yet inappropriate in purpose limitation or necessity.**
 
-## 4. Bước đầu tiên: xác định nhu cầu và phương án ít dữ liệu hơn
+## 4. First Step: Define the Need and Lower-Data Options
 
-### 4.1. Mô tả vấn đề nghiệp vụ
+### 4.1. Describe the Business Problem
 
-Trước khi đánh giá nhà cung cấp, hỏi:
+Before evaluating vendors, ask:
 
-1. Chức năng cần giải quyết vấn đề gì?
-2. Kết quả mong muốn có cần **dữ liệu cá nhân thật** không?
-3. Có giải pháp nội bộ hoặc dùng dữ liệu tổng hợp được không?
-4. Có thể xử lý trên thiết bị hoặc trong môi trường do tổ chức kiểm soát không?
-5. Nếu cần vendor, cần dữ liệu, action và thời gian truy cập nào?
-6. Nếu không tích hợp, hậu quả nghiệp vụ là gì và có cách thay thế không?
+1. What problem does the feature need to solve?
+2. Does the desired outcome require **real personal data**?
+3. Can an internal solution or aggregated data work?
+4. Can processing happen on-device or in an organization-controlled environment?
+5. If a vendor is needed, exactly which data, actions, and access duration are required?
+6. If not integrated, what is the business impact and what alternatives exist?
 
-Một bản đề nghị “tích hợp AI để tăng hiệu quả” chưa đủ. Cần chỉ rõ **AI làm gì, trên dữ liệu nào và kết quả sẽ được dùng vào quyết định nào**.
+A proposal saying “integrate AI to boost efficiency” is not enough. Specify **what the AI does, on which data, and which decisions its outputs inform**.
 
-### 4.2. “Đang có dữ liệu” không chứng minh cần chia sẻ
+### 4.2. “Already Having the Data” Does Not Justify Sharing
 
-Nền tảng có email và lịch sử học để cấp tài khoản/ghi tiến độ. Điều đó **không tự cho phép** gửi toàn bộ lịch sử cho công cụ gợi ý hoặc bên marketing.
+The platform holds emails and learning history to provide accounts and record progress. That **does not automatically allow** sending full history to a recommender engine or marketing partner.
 
-### 4.3. So sánh phương án
+### 4.3. Comparing Options
 
-| Phương án | Dữ liệu rời hệ thống? | Lợi ích có thể có | Hạn chế/rủi ro cần xem |
+| Option | Data Leave System? | Potential Benefits | Limits/Risks to Examine |
 | --- | --- | --- | --- |
-| Không tích hợp | Không phát sinh đường mới. | Giữ kiểm soát nguồn. | Có thể thiếu tính năng. |
-| Dữ liệu giả để đánh giá API | Không cần dữ liệu người dùng thật. | Kiểm thử chất lượng, latency, hợp đồng API. | Không mô phỏng mọi trường hợp. |
-| Gửi một mô tả ngắn do người học chọn | Ít dữ liệu hơn lịch sử đầy đủ. | Có thể đủ để gợi ý khóa. | Vẫn cần căn cứ/điều kiện và giới hạn bên nhận. |
-| Gửi dữ liệu tổng hợp có đánh giá | Có thể giảm liên kết cá nhân. | Hữu ích với phân tích nhóm. | Nhóm nhỏ có thể tái nhận diện. |
-| Gửi tập trường tối thiểu theo nhiệm vụ | Có dữ liệu thật nhưng scope hẹp. | Có thể đáp ứng chức năng nâng cao. | Cần kiểm soát vai trò, quyền, log, retention. |
-| Gửi toàn bộ hồ sơ và bài làm | Lượng dữ liệu lớn. | Tiện cho developer. | Dễ vượt nhu cầu, tạo bản sao, rủi ro khó đảo ngược. |
+| No integration | No new paths created. | Preserves source control. | May lack advanced feature. |
+| Synthetic data for API evaluation | No real user data needed. | Tests quality, latency, API contract. | Does not simulate all edge cases. |
+| Send short user-selected topics | Far less data than full history. | May suffice for course recommendations. | Still needs legal basis/conditions and recipient limits. |
+| Send evaluated aggregated data | May reduce individual linkability. | Useful for cohort analysis. | Small groups risk re-identification. |
+| Send minimal task-scoped field set | Real data but narrow scope. | Supports richer features. | Requires role, rights, log, and retention controls. |
+| Send full profile and submissions | Large data volume. | Convenient for developers. | Easily exceeds need, creates copies, hard-to-reverse risk. |
 
-**Tối thiểu hóa là quyết định thiết kế upstream**, không chỉ bước xóa trường khỏi log sau khi đã gửi.
+**Minimization is an upstream design decision**, not merely stripping fields from logs after sending.
 
-## 5. Xác định vai trò thực tế giữa tổ chức và nhà cung cấp
+## 5. Determine Actual Roles Between Organization and Vendor
 
-### 5.1. Không dựa vào nhãn thương mại
+### 5.1. Do Not Rely on Commercial Labels
 
-Một nhà cung cấp có thể gọi mình là “processor” trong tài liệu bán hàng, nhưng muốn dùng mọi prompt khách hàng để phát triển sản phẩm của họ. Việc **tự quyết định mục đích và phương tiện thiết yếu** có thể ảnh hưởng phân loại vai trò theo luật áp dụng.
+A vendor may call itself a “processor” in sales collateral while intending to use all customer prompts to build its own products. **Independently determining purposes and essential means** can affect legal role classification under applicable law.
 
-### 5.2. Những quan hệ cần phân tích
+### 5.2. Relationships to Analyze
 
-| Dạng quan hệ có thể có | Dấu hiệu minh họa | Câu hỏi cần quyết định |
+| Possible Relationship | Illustrative Indicator | Decisions Required |
 | --- | --- | --- |
-| Bên quyết định mục đích | Quyết định dữ liệu dùng để làm gì, đối tượng nào và điều kiện chủ yếu. | Pháp nhân nào chịu trách nhiệm gì theo luật? |
-| Bên xử lý theo chỉ dẫn | Chỉ xử lý trong phạm vi dịch vụ/điều kiện chỉ dẫn được phép. | Có ràng buộc dùng tiếp và hỗ trợ quyền không? |
-| Bên nhận độc lập | Nhận dữ liệu rồi thực hiện mục đích của chính mình. | Căn cứ/điều kiện cho từng phía và chia sẻ là gì? |
-| Các bên cùng quyết định | Cùng xác định một số mục đích/phương tiện thiết yếu. | Phân chia nghĩa vụ và thông tin tới cá nhân thế nào? |
-| Bên xử lý phụ | Được bên xử lý chính dùng cho một phần dịch vụ. | Cơ chế thông báo/phê duyệt và nghĩa vụ tương ứng? |
+| Party determining purposes | Decides why data are used, who is covered, and core conditions. | Which legal entity bears which statutory duties? |
+| Instructed processor | Processes only within service scope and valid instructions. | Are onward-use bans and rights assistance bound? |
+| Independent recipient | Receives data and pursues its own purposes. | What are the legal bases/conditions for each side and for sharing? |
+| Joint decision-makers | Jointly determine certain essential purposes/means. | How are obligations and notices to individuals allocated? |
+| Subprocessor | Used by the primary processor for part of the service. | What notice/approval mechanisms and flow-down duties apply? |
 
-Đây là **khung tư duy**, không phải định nghĩa pháp lý áp dụng nguyên vẹn trong mọi chế độ. Một vendor cũng có thể thực hiện nhiều hoạt động với **vai trò khác nhau theo từng mục đích**.
+This is a **conceptual framework**, not a verbatim legal definition for every regime. One vendor can also conduct multiple activities under **different roles per purpose**.
 
-### 5.3. Câu hỏi để nhận diện hoạt động dùng riêng
+### 5.3. Questions to Spot Proprietary Uses
 
-- Vendor có quyền dùng dữ liệu để **đào tạo mô hình hoặc xây sản phẩm mới** không?
-- Có được kết hợp dữ liệu từ khách hàng khác không?
-- Có quyền quảng cáo, phân tích thị trường hoặc bán/chia sẻ tiếp không?
-- Ai quyết định thời hạn giữ prompt, log hoặc bản xuất?
-- Có thể yêu cầu dừng xử lý/xóa và được thực hiện theo cơ chế nào?
-- Vendor có xử lý yêu cầu quyền trực tiếp hay chỉ theo chỉ dẫn?
-- Nếu khách hàng ngừng dịch vụ, vendor còn mục đích riêng nào phải giải thích không?
+- Does the vendor claim rights to **train models or build new products**?
+- May it combine data with other customers' datasets?
+- Does it claim rights for advertising, market research, or selling/onward sharing?
+- Who decides retention periods for prompts, logs, or exports?
+- Can you demand halting processing/deletion, and via what mechanism?
+- Does the vendor handle rights requests directly or solely on instructions?
+- If the customer terminates, does the vendor claim any independent purpose requiring explanation?
 
-**Không có câu trả lời rõ** là lý do để tiếp tục đánh giá, không phải mặc định mọi việc được phép.
+**Lack of clear answers** is a reason to investigate further, not a default assumption that everything is permitted.
 
-## 6. Lập bản đồ dữ liệu trước tích hợp
+## 6. Map Data Before Integrating
 
-### 6.1. Dữ liệu “gửi đi” có nhiều nguồn
+### 6.1. “Outbound Data” Come from Many Sources
 
-Một request API có thể chứa:
+An API request may contain:
 
-- Các trường mà người dùng nhập.
-- Thông tin hồ sơ đã lưu.
-- Dữ liệu context lấy từ hệ thống khác.
-- Metadata mặc định từ SDK, URL, header hoặc cookie.
-- Event lỗi hoặc thông tin thiết bị.
-- Nội dung file người dùng tải lên.
-- Dữ liệu suy luận từ sản phẩm.
-- Secret/token trong cấu hình hoặc log nếu có lỗi thiết kế.
+- Fields entered by the user.
+- Saved profile information.
+- Context pulled from another system.
+- Default metadata from SDKs, URLs, headers, or cookies.
+- Error events or device info.
+- Contents of user-uploaded files.
+- Inferred product data.
+- Config secrets/tokens or accidentally logged credentials.
 
-### 6.2. Không dừng ở request body
+### 6.2. Do Not Stop at the Request Body
 
-Cần xem **response, retry, log, queue, cache, dữ liệu tạm, backup và hệ thống hỗ trợ**. Một vendor có thể không giữ payload trong database chính nhưng vẫn lưu vào trace, ticket hỗ trợ hoặc hệ thống phòng chống lạm dụng.
+Examine **responses, retries, logs, queues, caches, temporary files, backups, and support systems**. A vendor may skip storing payloads in its primary database yet persist them in traces, support tickets, or anti-abuse pipelines.
 
-### 6.3. Sơ đồ data flow minh họa
+### 6.3. Illustrative Data Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    U["Người học: hồ sơ, bài tập, lựa chọn"] --> F["Web/Mobile + SDK"]
-    F --> API["API nền tảng học tập"]
-    API --> DB["Nguồn hồ sơ và tiến độ"]
+    U["Learner: profile, assignments, choices"] --> F["Web/Mobile + SDK"]
+    F --> API["Learning platform API"]
+    API --> DB["Profile and progress store"]
     API --> MAP["Data mapping + purpose/rights gate"]
     DB --> MAP
-    MAP --> MIN["Giảm dữ liệu và lọc trường"]
+    MAP --> MIN["Data minimization and field filter"]
     MIN --> OUT["Egress proxy / API adapter"]
-    OUT --> V["Vendor chính"]
-    V --> LOG["Log, cache, backup theo điều kiện"]
-    V --> SUB["Subprocessor hoặc dịch vụ hỗ trợ"]
-    V --> RESULT["Kết quả/gợi ý/dữ liệu suy luận"]
+    OUT --> V["Primary vendor"]
+    V --> LOG["Logs, caches, backups per conditions"]
+    V --> SUB["Subprocessor or support service"]
+    V --> RESULT["Results/recommendations/inferred data"]
     RESULT --> API
     A["Policy + contract + review + retention"] -.-> MAP
     A -.-> OUT
@@ -184,344 +184,344 @@ flowchart TD
     A -.-> SUB
 ~~~
 
-Mọi mũi tên là **khả năng cần xác minh**, không phải khẳng định hệ thống nào cũng có luồng đó. Đánh giá phải xác định **nơi xử lý thật và ai được truy cập**, kể cả công cụ quản trị nội bộ của vendor.
+Every arrow is a **possibility to verify**, not a claim that every system contains that flow. The review must identify **actual processing locations and who has access**, including vendor internal admin tools.
 
-### 6.4. Ma trận field-to-recipient
+### 6.4. Field-to-Recipient Matrix
 
-| Trường/nguồn | Mục đích ứng viên | Có thật cần gửi? | Điểm cần kiểm tra |
+| Field/Source | Candidate Purpose | Truly Needed? | Verification Points |
 | --- | --- | --- | --- |
-| Tên người học | Giao diện cá nhân hóa | Thường cần xem lại trước khi gửi. | Có thể dùng mã tạm hoặc không gửi? |
-| Email | Đăng nhập/liên lạc | Không mặc định cần cho AI gợi ý. | Có bị vendor lưu hoặc dùng tiếp không? |
-| Chủ đề người học chọn | Gợi ý bài học | Có thể cần ở mức tối thiểu. | Có nội dung nhạy cảm được nhập tự do không? |
-| Lịch sử học chi tiết | Gợi ý dựa trên hành vi | Cần thẩm định riêng. | Có thể thay bằng các chủ đề tổng hợp? |
-| Nội dung bài làm | Phản hồi/chấm bài | Tác động cao hơn. | Có người thứ ba, file nhạy cảm, dữ liệu trẻ? |
-| Mã tenant | Phân cách nguồn | Có thể cần dạng mã scoped. | Tránh dùng mã định danh toàn hệ thống. |
-| IP/thiết bị | An ninh hoặc telemetry | Không tự cần cho chức năng AI. | SDK/vendor có tự thu metadata không? |
-| Embedding và điểm suy luận | Kết quả của vendor | Dữ liệu mới cần quản lý. | Liên kết cá nhân, thời hạn, quyền, độ chính xác. |
+| Learner name | Personalized UI | Usually review before sending. | Can a temporary code be used or omitted? |
+| Email | Login/contact | Not needed by default for AI recommendations. | Does the vendor store or reuse it? |
+| Learner-selected topics | Lesson recommendations | May be needed minimally. | Can sensitive free text be entered? |
+| Detailed learning history | Behavioral recommendations | Requires separate review. | Can aggregated topics replace it? |
+| Submission contents | Feedback/grading | Higher impact. | Third parties, sensitive files, children's data? |
+| Tenant ID | Source isolation | May need scoped identifier. | Avoid system-wide identifiers. |
+| IP/device | Security or telemetry | Not inherently needed for AI features. | Does SDK/vendor auto-collect metadata? |
+| Embeddings and inference scores | Vendor output | New data to govern. | Linkability, retention, rights, accuracy. |
 
-**Bỏ tên chưa chắc đã ẩn danh hóa** khi dữ liệu còn các mã nối, thuộc tính hiếm hoặc nguồn kết hợp.
+**Removing names does not guarantee anonymization** when linking IDs, rare attributes, or combinable sources remain.
 
-## 7. Mục đích và căn cứ xử lý phải được xác định riêng
+## 7. Purposes and Processing Bases Must Be Determined Separately
 
-### 7.1. “Tính năng mới” có thể là mục đích mới
+### 7.1. A “New Feature” Can Be a New Purpose
 
-Nếu dữ liệu tiến độ vốn được dùng để giúp học viên tiếp tục bài, gửi dữ liệu sang AI để phân loại “nguy cơ không hoàn thành” là hoạt động khác, có thể có tác động đáng kể. Cần xác định **mục đích, điều kiện hợp pháp, thông báo, quyền và rủi ro**, không chỉ xem schema tương tự.
+If progress data were collected to help learners resume lessons, sending those data to AI to classify “dropout risk” is a different activity with potentially significant impact. Determine **purpose, lawful conditions, transparency, rights, and risks**—do not look only at schema similarity.
 
-### 7.2. Không gộp marketing vào dịch vụ chính
+### 7.2. Do Not Bundle Marketing into the Core Service
 
-Một SDK analytics cung cấp thống kê lỗi đồng thời có tính năng advertising attribution. Hai chức năng có thể thu trường và dùng dữ liệu khác nhau. **Không dựa vào nhu cầu đo lỗi để tự bật quảng cáo/retargeting** nếu điều kiện áp dụng không được đáp ứng.
+An analytics SDK providing error statistics may also include advertising attribution. The two functions may collect different fields and use data differently. **Do not rely on error measurement needs to auto-enable advertising/retargeting** if applicable conditions are unmet.
 
-### 7.3. Đồng ý không tự giải quyết mọi vấn đề
+### 7.3. Consent Does Not Automatically Solve Everything
 
-Khi hoạt động thực sự dựa vào sự đồng ý theo luật:
+When an activity genuinely relies on statutory consent:
 
-- Cần xem điều kiện của việc lựa chọn, nội dung được thông tin và tính hợp lệ theo bối cảnh.
-- Phạm vi phải rõ mục đích, dữ liệu và bên nhận khi cần.
-- Cần cơ chế thay đổi/rút lại theo quy định áp dụng.
-- Backend và vendor phải thực thi, không chỉ đổi một checkbox giao diện.
+- Check conditions of choice, informed content, and contextual validity.
+- Scope must clearly specify purposes, data, and recipients where needed.
+- Mechanisms to modify/withdraw must meet applicable rules.
+- Backend and vendor must enforce it, not merely toggle a UI checkbox.
 
-Nhưng **không phải mọi xử lý đều cần consent**, và ô “Tôi đồng ý với chính sách” không tự hợp thức hóa mọi mục đích.
+However, **not every processing activity requires consent**, and an “I agree to the policy” box does not legitimize all purposes.
 
-### 7.4. Quyền của cá nhân ảnh hưởng luồng vendor
+### 7.4. Individual Rights Affect Vendor Flows
 
-Khi một hoạt động phải bị dừng/hạn chế theo quyết định quyền hợp lệ, cần biết **job, queue, API, log và vendor** nào đang xử lý cho mục đích liên quan. Không được để service account tiếp tục gọi vendor chỉ vì token kỹ thuật còn hiệu lực.
+When an activity must stop or be restricted under a valid rights decision, know which **jobs, queues, APIs, logs, and vendors** process for that purpose. Do not let a service account keep calling a vendor merely because its technical token remains valid.
 
-## 8. Minh bạch: người dùng cần biết gì về tích hợp?
+## 8. Transparency: What Must Users Know About Integrations?
 
-### 8.1. Thông báo phải khớp luồng thực tế
+### 8.1. Notices Must Match Actual Flows
 
-Một câu “dữ liệu được dùng để cải thiện trải nghiệm” không giải thích rõ việc **nội dung bài làm được gửi tới dịch vụ AI bên ngoài để tạo phản hồi tự động** nếu đây là cách dùng quan trọng.
+Saying “data are used to improve experience” does not clearly explain that **submission text is sent to an external AI service to generate automated feedback** if that is a key use.
 
-Tùy luật và bối cảnh, thông báo có thể cần phản ánh:
+Depending on law and context, notices may need to reflect:
 
-- Bên chịu trách nhiệm và các loại bên nhận.
-- Loại dữ liệu và mục đích cụ thể.
-- Căn cứ và điều kiện liên quan.
-- Việc dùng AI, suy luận hoặc quyết định tự động khi quan trọng.
-- Thời hạn hoặc tiêu chí lưu.
-- Chuyển dữ liệu hoặc những yếu tố khác bắt buộc theo luật.
-- Quyền và cách liên hệ/thay đổi lựa chọn khi áp dụng.
+- Responsible party and recipient categories.
+- Data categories and specific purposes.
+- Relevant legal bases and conditions.
+- Use of AI, inference, or automated decision-making when material.
+- Retention periods or criteria.
+- Data transfers or other legally mandated disclosures.
+- Rights and how to contact or change choices where applicable.
 
-### 8.2. Thông báo theo ngữ cảnh
+### 8.2. Just-in-Time Contextual Notice
 
-Ví dụ cạnh nút **Nhận gợi ý từ AI**:
+Example next to a **Get AI Recommendations** button:
 
-> “Nếu bật tính năng, các chủ đề bạn chọn cùng [những dữ liệu học tập được xác định] sẽ được xử lý để tạo gợi ý. [Xem bên xử lý, cách dùng dữ liệu, thời hạn và quyền liên quan].”
+> “If enabled, your selected topics along with [specified learning data] will be processed to generate recommendations. [View processor, data usage, retention, and relevant rights].”
 
-Đây là **mẫu cần điền theo thực tế**. Không được viết “AI chỉ xem chủ đề” nếu hệ thống cũng gửi lịch sử học, email hoặc đoạn nội dung tài liệu.
+This is a **template to populate with reality**. Never write “AI only sees topics” if the system also sends learning history, emails, or document excerpts.
 
-### 8.3. Với SDK chạy trước khi người dùng thao tác
+### 8.3. SDKs Running Before User Action
 
-Nếu SDK bắt đầu gửi định danh thiết bị ngay lúc mở ứng dụng, thông báo chỉ xuất hiện ở bước sau có thể **không đúng thời điểm** cho hoạt động đó. Cần đánh giá lại thứ tự khởi tạo SDK, cấu hình thu và điều kiện cho từng loại dữ liệu.
+If an SDK begins sending device identifiers as soon as the app opens, a notice appearing on a later screen may be **untimely** for that activity. Re-evaluate SDK initialization order, collection config, and conditions per data type.
 
-## 9. Phân loại rủi ro tích hợp
+## 9. Classifying Integration Risk
 
-Không có điểm số duy nhất áp dụng cho mọi tổ chức. Có thể xem nhiều chiều và dùng **mức rủi ro để điều phối độ sâu đánh giá**, không dùng để miễn nghĩa vụ bắt buộc.
+No single score fits every organization. Consider multiple dimensions and use **risk tiers to calibrate review depth**, never to waive mandatory obligations.
 
-| Chiều đánh giá | Tín hiệu cần xem |
+| Dimension | Signals to Check |
 | --- | --- |
-| Dữ liệu | Định danh trực tiếp, hành vi chi tiết, dữ liệu nhạy cảm, dữ liệu trẻ em/người thứ ba. |
-| Quy mô | Số người, số trường, tần suất, thời hạn xử lý, số bên nhận. |
-| Mục đích | Hỗ trợ chức năng, phân tích, quảng cáo, chấm điểm, dự đoán, ra quyết định. |
-| Bên nhận | Vai trò, số subprocessor, quyền dùng riêng, khả năng xóa/giám sát. |
-| Chuyển dữ liệu | Vị trí lưu, truy cập từ xa, luồng quốc tế và điều kiện pháp lý. |
-| Khả năng đảo ngược | Một lần gửi, dữ liệu công khai, mô hình đã học, backup khó xóa. |
-| Tác động cá nhân | Tiết lộ, theo dõi, phân biệt đối xử, sai kết quả, mất quyền kiểm soát. |
-| Kiến trúc | SDK chạy nền, wildcard egress, credential rộng, log full payload. |
-| Quyền và lưu/xóa | Có thể đáp ứng DSAR, dừng, sửa, xóa hoặc hạn chế theo yêu cầu không? |
-| Chất lượng quản trị | Hồ sơ thiếu, hợp đồng không rõ, vendor thay đổi không thông báo. |
+| Data | Direct identifiers, granular behavior, sensitive data, children's/third-party data. |
+| Scale | User count, field count, frequency, duration, recipient count. |
+| Purpose | Feature support, analytics, ads, scoring, prediction, decision-making. |
+| Recipients | Roles, subprocessor count, independent use rights, deletion/audit capability. |
+| Transfers | Storage locations, remote access, international flows, and legal conditions. |
+| Reversibility | One-way broadcast, public data, trained models, hard-to-purge backups. |
+| Individual impact | Exposure, tracking, discrimination, erroneous outcomes, loss of control. |
+| Architecture | Background SDKs, wildcard egress, broad credentials, full-payload logs. |
+| Rights & lifecycle | Ability to satisfy DSARs, halt, rectify, erase, or restrict on request. |
+| Governance quality | Missing records, vague contracts, unannounced vendor changes. |
 
-### 9.1. Ví dụ về nhóm tình huống
+### 9.1. Example Scenario Tiers
 
-- **Tác động có thể thấp hơn:** dịch vụ kiểm tra uptime chỉ nhận status kỹ thuật không chứa dữ liệu cá nhân theo thiết kế đã xác minh.
-- **Cần xem kỹ:** dịch vụ email nhận địa chỉ liên hệ và nội dung thông báo của người học.
-- **Cần đánh giá sâu hơn:** AI nhận bài làm tự do, hồ sơ học và tạo nhãn suy luận liên kết với người học.
-- **Cần kiểm soát đặc biệt:** nhà cung cấp truy cập dữ liệu trẻ em, dữ liệu tác động cao hoặc được kết nối liên tục qua quyền quản trị rộng.
+- **Potentially lower impact:** an uptime checker receiving only technical status verified to contain no personal data by design.
+- **Requires careful review:** an email service receiving learner contact addresses and notification content.
+- **Requires deeper assessment:** an AI receiving free-form assignments and learning profiles to generate learner-linked inferred labels.
+- **Requires special controls:** a vendor accessing children's data, high-impact data, or maintaining continuous connections via broad admin permissions.
 
-Tên nhóm chỉ để **phân luồng nội bộ**. Không xác định tính hợp pháp hay ngưỡng đánh giá bắt buộc.
+Tier names are solely for **internal triage**. They do not determine lawfulness or mandatory assessment thresholds.
 
-## 10. PIA/DPIA và đánh giá tác động
+## 10. PIA/DPIA and Impact Assessments
 
-### 10.1. Đánh giá vendor khác với đánh giá tác động xử lý
+### 10.1. Vendor Assessment Differs from Processing Impact Assessment
 
-**Vendor due diligence** xem năng lực, hợp đồng, bên nhận và rủi ro đối tác. **PIA/DPIA hoặc quy trình tương ứng** tập trung vào hoạt động xử lý, mục đích, tính cần thiết, tác động tới cá nhân và biện pháp giảm rủi ro.
+**Vendor due diligence** evaluates partner capability, contracts, recipients, and counterparty risks. A **PIA/DPIA or equivalent process** focuses on the processing activity, purpose, necessity, impact on individuals, and risk mitigation measures.
 
-Một vendor an toàn vẫn có thể được dùng cho **mục đích không phù hợp**, nên không thay thế đánh giá tác động khi cần.
+A secure vendor can still be used for an **inappropriate purpose**, so vendor reviews do not replace impact assessments when required.
 
-### 10.2. Khi nào cân nhắc đánh giá sâu?
+### 10.2. When to Consider Deep Assessment
 
-Các tín hiệu có thể gồm:
+Signals may include:
 
-- Dữ liệu trẻ em hoặc thông tin có độ nhạy cảm cao theo luật áp dụng.
-- Theo dõi thường xuyên hoặc kết hợp nhiều nguồn cá nhân.
-- Tạo hồ sơ suy luận, điểm rủi ro hoặc quyết định ảnh hưởng đáng kể.
-- Chia sẻ rộng với nhiều bên, khó quản lý chuyển tiếp.
-- Chuyển dữ liệu tới bối cảnh pháp lý/địa điểm mới.
-- Xử lý với số lượng lớn hoặc thời gian kéo dài.
-- Không dễ thực hiện quyền, sửa sai hoặc xóa dữ liệu.
-- Bản sao hoặc model có khả năng ghi nhớ thông tin khó thu hồi.
+- Children's data or highly sensitive categories under applicable law.
+- Systematic monitoring or combining multiple personal sources.
+- Generating inferred profiles, risk scores, or decisions with significant impact.
+- Broad sharing across multiple parties where onward transfers are hard to govern.
+- Transferring data into new legal or geographic contexts.
+- Large-scale or prolonged processing.
+- Difficulty exercising rights, correcting errors, or deleting data.
+- Copies or models capable of memorizing information hard to retract.
 
-**Tín hiệu không tự đồng nghĩa luật nào cũng bắt DPIA**, nhưng cần xác định ngưỡng thực tế và người có thẩm quyền trước triển khai.
+**Signals do not automatically mean every law mandates a DPIA**, but practical thresholds and accountable decision-makers must be identified before deployment.
 
-### 10.3. Những câu hỏi của đánh giá tác động
+### 10.3. Impact Assessment Questions
 
-1. Lợi ích và mục đích cụ thể đối với người dùng là gì?
-2. Có thể đạt bằng dữ liệu ít hơn hoặc công nghệ khác không?
-3. Cá nhân kỳ vọng dữ liệu sẽ được dùng thế nào?
-4. Dữ liệu nhạy cảm hoặc nhóm dễ bị tổn thương chịu tác động gì?
-5. Nếu vendor lỗi, lộ, dùng sai hoặc suy luận sai, ai bị ảnh hưởng?
-6. Những rủi ro nào không thể khắc phục chỉ bằng mã hóa?
-7. Cơ chế quyền, thông báo, sửa/xóa và giám sát có vận hành được không?
-8. Có cần từ chối hoặc thay cấu trúc tích hợp thay vì chấp thuận có điều kiện?
+1. What are the concrete benefits and purposes for users?
+2. Can the goal be achieved with less data or different technology?
+3. How do individuals reasonably expect their data to be used?
+4. How are sensitive data or vulnerable groups impacted?
+5. If the vendor fails, leaks, misuses, or misinfers, who is harmed?
+6. Which risks cannot be solved by encryption alone?
+7. Are rights, notice, correction/deletion, and monitoring mechanisms operational?
+8. Should the integration be rejected or restructured rather than conditionally approved?
 
-## 11. Thẩm định kỹ thuật và bảo mật nhà cung cấp
+## 11. Vendor Technical and Security Due Diligence
 
-Security review là **một phần**, không phải toàn bộ privacy review.
+Security review is **part of**, not the entirety of, a privacy review.
 
-### 11.1. Kiểm soát cần xem
+### 11.1. Controls to Check
 
-| Lĩnh vực | Câu hỏi |
+| Domain | Questions |
 | --- | --- |
-| Danh tính và quyền | Có MFA, nguyên tắc quyền tối thiểu, tài khoản support riêng và hạn truy cập không? |
-| Mã hóa | Dữ liệu được bảo vệ khi truyền và lưu như thế nào? Khóa do ai quản lý? |
-| Phân cách khách hàng | Có cô lập tenant/workspace, test truy cập chéo hoặc lẫn log không? |
-| Logging | Log có chứa prompt, header, token hoặc dữ liệu cá nhân gốc không? |
-| Retention | Các loại dữ liệu, log, file, backup được giữ và dọn thế nào? |
-| Incident | Phát hiện, điều phối, xác nhận scope và hỗ trợ nghĩa vụ ra sao? |
-| Bên phụ | Subprocessor nào nhận dữ liệu và quy trình thay đổi thế nào? |
-| Môi trường | Production, support, dev, test có dùng dữ liệu khách hàng thật không? |
-| Offboarding | Có thể hủy quyền, xóa/trả dữ liệu và nhận bằng chứng phù hợp không? |
-| Independent assurance | Báo cáo kiểm toán/chứng nhận nói về **phạm vi cụ thể nào**, thời kỳ nào và ngoại lệ gì? |
+| Identity & access | Are MFA, least privilege, separate support accounts, and access expiry enforced? |
+| Encryption | How are data protected in transit and at rest? Who manages keys? |
+| Tenant isolation | Are tenants/workspaces isolated, with cross-tenant access and log mixing tested? |
+| Logging | Do logs contain prompts, headers, tokens, or raw personal data? |
+| Retention | How are data, logs, files, and backups retained and purged? |
+| Incidents | How are detection, coordination, scoping, and statutory assistance handled? |
+| Subprocessors | Which subprocessors receive data and what is the change process? |
+| Environments | Do production, support, dev, or test environments use real customer data? |
+| Offboarding | Can access be revoked, data deleted/returned, and proper evidence obtained? |
+| Independent assurance | Which **specific scope**, period, and exceptions do audit reports/certifications cover? |
 
-### 11.2. Đọc đúng phạm vi báo cáo
+### 11.2. Read Report Scope Accurately
 
-Một báo cáo nói về **hệ thống A** không tự bao phủ **dịch vụ AI B**, module mới, subprocessor khác hoặc giai đoạn phát triển. Cần xem phiên bản, thời kỳ, hệ thống, các ngoại lệ và biện pháp xử lý.
+A report covering **System A** does not automatically cover **AI Service B**, new modules, other subprocessors, or development phases. Check versions, periods, systems, exceptions, and compensating controls.
 
-### 11.3. Không yêu cầu chứng chỉ như lối tắt
+### 11.3. Do Not Treat Certifications as Shortcuts
 
-Chứng chỉ và báo cáo độc lập có thể hữu ích để ưu tiên đánh giá, nhưng không nên coi **thiếu một logo là bằng chứng chắc chắn không an toàn** hoặc **có logo là bằng chứng tuân thủ mọi yêu cầu privacy**.
+Certifications and independent reports help prioritize reviews, but neither **the absence of a badge proves insecurity** nor **the presence of a badge proves compliance with all privacy requirements**.
 
-## 12. Hợp đồng, DPA và giới hạn sử dụng dữ liệu
+## 12. Contracts, DPAs, and Data Usage Limits
 
-### 12.1. Những điều khoản nên được xem xét
+### 12.1. Clauses to Examine
 
-Tùy luật và quan hệ, hồ sơ hợp đồng có thể cần xác định:
+Depending on law and relationship, contract records may need to define:
 
-- Bên ký, vai trò và mục đích/phạm vi dịch vụ.
-- Danh mục dữ liệu và nhóm người có dữ liệu.
-- Chỉ dẫn được phép và cách dùng **bị cấm**.
-- Điều kiện về bảo mật, quyền truy cập và nhân sự.
-- Subprocessor, thông báo/thẩm quyền phê duyệt thay đổi.
-- Chuyển dữ liệu, địa điểm xử lý và các điều kiện bổ sung.
-- Hỗ trợ yêu cầu quyền của chủ thể và yêu cầu của cơ quan có thẩm quyền.
-- Thông báo sự cố, hợp tác điều tra và khắc phục.
-- Retention, backup, xóa/trả khi kết thúc.
-- Kiểm toán, bằng chứng, change management.
-- Quyền dùng dữ liệu để cải tiến, phân tích, AI training hoặc mục đích riêng.
-- Trách nhiệm, cơ chế chấm dứt và xử lý sự kiện không phù hợp.
+- Contracting parties, roles, and service purposes/scope.
+- Data categories and data subject groups.
+- Permitted instructions and **prohibited** uses.
+- Security, access control, and personnel confidentiality conditions.
+- Subprocessors, change notifications/approval authorities.
+- Data transfers, processing locations, and supplementary conditions.
+- Assistance with data subject rights and competent authority requests.
+- Incident notification, investigation cooperation, and remediation.
+- Retention, backups, and deletion/return upon termination.
+- Audits, evidence, and change management.
+- Rights to use data for service improvement, analytics, AI training, or proprietary purposes.
+- Liability, termination triggers, and handling non-conforming events.
 
-### 12.2. DPA không tự tạo quyền chia sẻ
+### 12.2. A DPA Does Not Grant Sharing Rights
 
-Một **data processing agreement** có thể quy định trách nhiệm hai bên theo một quan hệ nhất định, nhưng **không biến dữ liệu thu cho mục đích A thành dữ liệu được phép chuyển cho mục đích B**.
+A **data processing agreement** defines bilateral duties for a given relationship, but **does not turn data collected for purpose A into data permitted to be transferred for purpose B**.
 
-### 12.3. Xem thực tế trái với hợp đồng
+### 12.3. Watch for Practice Contradicting Contracts
 
-Nếu hợp đồng ghi “không lưu prompt”, nhưng network trace, log, tài liệu kỹ thuật hoặc điều kiện dịch vụ cho thấy prompt có thể được giữ cho support, cần **làm rõ và giải quyết mâu thuẫn trước khi gửi dữ liệu thật**.
+If the contract states “prompts are not stored,” yet network traces, logs, technical docs, or service terms show prompts may be kept for support, **clarify and resolve the conflict before sending real data**.
 
-### 12.4. Thẩm quyền và điều kiện thay đổi
+### 12.4. Authority and Change Conditions
 
-Vendor có thể sửa terms hoặc cấu hình trong thời gian hợp đồng. Cần xác định ai chịu trách nhiệm phát hiện và khi nào phải **dừng/chặn luồng** đến khi điều kiện mới được đánh giá.
+Vendors may alter terms or configurations mid-contract. Define who is accountable for detecting changes and when **flows must be halted/blocked** until new conditions are assessed.
 
-## 13. Subprocessor và chuỗi bên nhận
+## 13. Subprocessors and Recipient Chains
 
-### 13.1. Nhà cung cấp chính chưa phải điểm cuối
+### 13.1. The Primary Vendor Is Rarely the Endpoint
 
-Một nhà cung cấp AI có thể dùng:
+An AI provider may rely on:
 
 - Cloud hosting.
-- Dịch vụ logging/observability.
-- Hệ thống chống lạm dụng.
-- Nhà cung cấp hỗ trợ kỹ thuật.
-- Nhà cung cấp mô hình nền.
-- Công cụ phân tích hiệu năng.
-- Bên lưu trữ backup hoặc xử lý dữ liệu ở khu vực khác.
+- Logging/observability services.
+- Anti-abuse systems.
+- Technical support vendors.
+- Foundation model providers.
+- Performance analytics tools.
+- Backup storage or cross-region processors.
 
-**Mục tiêu không phải chỉ đếm số nhà cung cấp**, mà là biết ai **thực sự nhận hoặc truy cập loại dữ liệu nào cho mục đích gì**.
+**The goal is not merely counting vendors**, but knowing **who actually receives or accesses which data for what purpose**.
 
-### 13.2. Các câu hỏi tối thiểu
+### 13.2. Minimum Questions
 
-1. Danh sách và vai trò subprocessor hiện tại là gì?
-2. Họ nhận nội dung gốc, metadata hay chỉ dịch vụ hạ tầng?
-3. Có quyền dùng riêng hoặc chuyển tiếp không?
-4. Được thông báo/tham vấn/phê duyệt thay đổi theo cơ chế nào?
-5. Điều kiện bảo mật, quyền, lưu và xóa có đi theo chuỗi không?
-6. Có thể truy vết và phối hợp khi xảy ra sự cố không?
-7. Khi chấm dứt, dữ liệu của bên phụ được xử lý thế nào?
+1. What is the current list and role of subprocessors?
+2. Do they receive raw content, metadata, or only infrastructure services?
+3. Do they have proprietary use or onward sharing rights?
+4. How are changes notified, consulted, or approved?
+5. Do security, rights, retention, and deletion obligations flow down the chain?
+6. Can incidents be traced and coordinated across them?
+7. Upon termination, how is subprocessor data handled?
 
-### 13.3. Thay đổi bên xử lý phụ là trigger review
+### 13.3. Subprocessor Changes Trigger Review
 
-Nếu vendor thêm dịch vụ phân tích sự kiện mới, không chỉ hỏi “dịch vụ có uy tín không?”. Cần xem **loại dữ liệu mới, mục đích, nơi xử lý, thời hạn và thỏa thuận phù hợp**. Trong một số trường hợp, cần yêu cầu thay đổi cấu hình hoặc không tiếp tục gửi dữ liệu.
+If a vendor adds a new event analytics service, do not just ask “is the service reputable?” Check **new data types, purposes, processing locations, retention, and appropriate agreements**. Sometimes configuration changes or halting transmission are required.
 
-## 14. Chuyển dữ liệu qua khu vực pháp lý
+## 14. Cross-Jurisdictional Data Transfers
 
-### 14.1. Nơi đặt server chỉ là một phần của câu chuyện
+### 14.1. Server Location Is Only Part of the Story
 
-Dữ liệu có thể được lưu ở khu vực A, nhưng support từ khu vực B truy cập, log được gom ở khu vực C hoặc backup ở nơi khác. Cần mô tả **đường đi thực và quyền tiếp cận**, không chỉ chọn một region trên dashboard.
+Data may be stored in region A while support from region B accesses them, logs aggregate in region C, or backups live elsewhere. Document **actual paths and access rights**, not just a region dropdown in a dashboard.
 
-### 14.2. Thông tin phải thu thập
+### 14.2. Information to Collect
 
-- Nơi lưu dữ liệu chính và bản sao.
-- Nơi xử lý request, inference, log hoặc support.
-- Quyền truy cập từ xa xuyên khu vực.
-- Bên phụ và điều kiện chuyển tiếp.
-- Căn cứ/cơ chế chuyển dữ liệu theo luật áp dụng nếu cần.
-- Khả năng hạn chế region hoặc xử lý nội bộ.
-- Nghĩa vụ về thông báo, hợp đồng hoặc đánh giá bổ sung.
+- Primary storage and replica locations.
+- Locations processing requests, inference, logs, or support.
+- Cross-region remote access permissions.
+- Subprocessors and onward transfer conditions.
+- Transfer bases/mechanisms under applicable law where needed.
+- Feasibility of regional pinning or internal processing.
+- Notice, contract, or supplementary assessment duties.
 
-### 14.3. Không kết luận pháp lý từ tên quốc gia
+### 14.3. Do Not Infer Lawfulness from Country Names
 
-Một địa điểm hay vendor không tự luôn “được phép” hoặc “bị cấm” cho mọi loại dữ liệu. Cần **đúng chế độ pháp lý, loại chuyển giao, vai trò, mục đích và điều kiện thực tế**.
+A location or vendor is never universally “permitted” or “prohibited” for all data types. Apply **actual legal regimes, transfer types, roles, purposes, and operational facts**.
 
-## 15. Dữ liệu trẻ em, người lao động và người thứ ba
+## 15. Children's, Employee, and Third-Party Data
 
-### 15.1. Trẻ em và người đại diện
+### 15.1. Children and Representatives
 
-Nếu dịch vụ học có trẻ em, cần xác định điều kiện theo luật áp dụng đối với **thông báo, lựa chọn, đại diện, giới hạn dữ liệu và mục đích**. Không tự suy rằng một checkbox của tài khoản người lớn đủ cho mọi nội dung trẻ em xuất hiện trong file.
+If the learning service involves children, establish applicable statutory conditions for **notices, choices, representation, data limits, and purposes**. Do not assume an adult account checkbox covers all children's content appearing in uploaded files.
 
-### 15.2. Người lao động
+### 15.2. Employees
 
-Dữ liệu học tập của nhân viên có thể được dùng để **báo cáo đào tạo** hoặc bị mở rộng sang **giám sát năng suất**. Bối cảnh quan hệ lao động và chênh lệch quyền lực khiến việc giả định mọi lựa chọn đều tự do cần được xem xét theo luật/căn cứ thực tế.
+Employee learning data may be used for **training records** or expand into **productivity surveillance**. Employment dynamics and power imbalances require evaluating whether choices are truly free against actual law and legal bases.
 
-### 15.3. Dữ liệu người thứ ba trong file
+### 15.3. Third-Party Data in Files
 
-Một ảnh chụp bài làm có thể chứa tên, câu chuyện hoặc email của người khác. Người tải tệp có thể không có quyền quyết định việc gửi toàn bộ dữ liệu đó cho vendor AI.
+An assignment photo may include another person's name, story, or email. The uploader may lack authority to send all of those data to an AI vendor.
 
-Nên:
+Recommended actions:
 
-- Hướng dẫn che nội dung không cần trước upload.
-- Hạn chế file loại/size và dữ liệu nhạy cảm khi phù hợp.
-- Có bước giảm hoặc biên tập nội dung ở nơi đủ kiểm soát.
-- Đánh giá nguồn, mục đích, bên nhận và nghĩa vụ về thu gián tiếp.
-- Không đưa mọi tệp vào AI chỉ vì có nút “Tóm tắt”.
+- Guide users to redact unnecessary details before uploading.
+- Restrict file types/sizes and sensitive data where appropriate.
+- Apply minimization or redaction steps where sufficient control exists.
+- Assess source, purpose, recipients, and indirect-collection duties.
+- Do not feed every file to AI merely because a “Summarize” button exists.
 
-### 15.4. Dữ liệu suy luận cũng có thể là dữ liệu cá nhân
+### 15.4. Inferred Data Can Still Be Personal Data
 
-Một nhãn “nguy cơ bỏ học” gắn với người học có thể ảnh hưởng quyết định và quyền. Không gọi dữ liệu đó “phi cá nhân” chỉ vì do thuật toán tạo ra.
+A “dropout risk” label attached to a learner can affect decisions and rights. Never call such data “non-personal” simply because an algorithm generated it.
 
-## 16. Đánh giá các loại tích hợp phổ biến
+## 16. Assessing Common Integration Types
 
-### 16.1. SDK analytics và quảng cáo
+### 16.1. Analytics and Advertising SDKs
 
-Rủi ro: khởi tạo trước thông báo/lựa chọn khi điều kiện áp dụng, định danh thiết bị, theo dõi giữa nhiều màn hình, gửi URL chứa ID, sự kiện nhập form hoặc phân tích hành vi.
+Risks: initializing before required notice/choice, device identifiers, cross-screen tracking, URLs containing IDs, form input events, and behavioral profiling.
 
-Kiểm tra:
+Checks:
 
-- SDK khởi tạo khi nào?
-- Có thu mặc định kể cả chưa bật tính năng không?
-- Payload gồm trường nào trên từng nền tảng?
-- Có quảng cáo, fingerprint hoặc mục đích riêng không?
-- Có thể tắt tính năng, giới hạn trường và kiểm chứng network không?
-- Có quản lý retention và quyền ở bên nhận không?
+- When does the SDK initialize?
+- Does it collect by default even when features are off?
+- Which fields are in payloads across each platform?
+- Are advertising, fingerprinting, or proprietary purposes present?
+- Can features be disabled, fields restricted, and network verified?
+- Are retention and rights managed at the recipient?
 
-### 16.2. Email/SMS/push provider
+### 16.2. Email/SMS/Push Providers
 
-Rủi ro: nội dung thông báo tiết lộ khóa học nhạy cảm, metadata liên lạc, gửi nhầm, nhiều danh sách marketing và bảo lưu dữ liệu sau khi kết thúc.
+Risks: notification text revealing sensitive courses, contact metadata, misdelivery, multiple marketing lists, and post-termination retention.
 
-Kiểm tra **phân biệt thông báo thiết yếu và quảng bá**, dữ liệu tối thiểu, quyền lựa chọn khi áp dụng, template không chứa quá nhiều thông tin, danh sách nhận đúng và chặn gửi sau khi điều kiện mục đích kết thúc.
+Check **separation of essential vs. promotional messages**, minimal data, choice rights where applicable, non-oversharing templates, accurate recipient lists, and halting dispatch once purpose conditions end.
 
-### 16.3. Cloud hosting/storage/CDN
+### 16.3. Cloud Hosting/Storage/CDN
 
-Rủi ro: bucket công khai, log access chứa ID, backup ở vùng khác, quyền support quá rộng hoặc dùng dữ liệu thật trong staging.
+Risks: public buckets, access logs with IDs, cross-region backups, overly broad support access, or real data in staging.
 
-Kiểm tra location, quyền, khóa, log, backup, lifecycle, dữ liệu thử và đường offboarding; không chỉ xem endpoint chính.
+Check locations, permissions, keys, logs, backups, lifecycles, test data, and offboarding paths—not just the main endpoint.
 
-### 16.4. AI/LLM và công cụ dịch/tóm tắt
+### 16.4. AI/LLM and Translation/Summarization Tools
 
-Rủi ro: prompt, context, file, embedding, log, output sai hoặc tiết lộ dữ liệu, training, subprocessor, cache và công cụ retrieval ngoài scope.
+Risks: prompts, context, files, embeddings, logs, inaccurate or leaking outputs, training, subprocessors, caches, and out-of-scope retrieval tools.
 
-Kiểm tra mục đích, input tối thiểu, điều kiện không dùng dữ liệu cho mục đích riêng khi cần, quyền đối với dữ liệu dẫn xuất, khả năng dừng/xóa, kiểm thử prompt leakage và **quyền truy xuất tài liệu theo tenant/purpose**.
+Check purposes, minimal inputs, non-reuse terms where needed, rights over derived data, stop/delete capability, prompt-leakage testing, and **tenant/purpose-scoped document retrieval**.
 
-### 16.5. Fraud detection và fingerprinting
+### 16.5. Fraud Detection and Fingerprinting
 
-Rủi ro: thu thuộc tính thiết bị, hành vi, vị trí hoặc tín hiệu có thể liên kết nhiều nguồn; phân loại sai có thể gây cản trở tiếp cận dịch vụ.
+Risks: collecting device attributes, behavior, location, or cross-source linkable signals; misclassification blocking service access.
 
-Đánh giá cần thiết, tương xứng, minh bạch, căn cứ, tính chính xác, quyền, tác động và lựa chọn công nghệ ít dữ liệu hơn. Không kết luận “an ninh” tự cho phép mọi dạng theo dõi.
+Evaluate necessity, proportionality, transparency, legal basis, accuracy, rights, impacts, and lower-data alternatives. Never assume “security” automatically permits every form of tracking.
 
-### 16.6. Nhà cung cấp hỗ trợ/remote access
+### 16.6. Support / Remote Access Vendors
 
-Rủi ro: chia sẻ màn hình chứa dữ liệu người học, tải log production, dùng tài khoản chung, session recording và bản sao trong ticket.
+Risks: screen-sharing learner data, downloading production logs, shared accounts, session recordings, and copies inside tickets.
 
-Thiết kế **truy cập tạm thời, least privilege, kênh hỗ trợ kiểm soát, che trường, log phù hợp, thu hồi và xử lý bản xuất**; không để một yêu cầu support mở quyền admin vĩnh viễn.
+Design **temporary access, least privilege, controlled support channels, field masking, appropriate logs, revocation, and export cleanup**; never let one support ticket open permanent admin rights.
 
-## 17. Kiểm soát dữ liệu đầu vào, output và telemetry
+## 17. Controlling Inputs, Outputs, and Telemetry
 
-### 17.1. Không để serializer xuất mọi trường
+### 17.1. Never Let Serializers Dump All Fields
 
-Một mẫu `JSON.stringify(user)` có thể vô tình gửi email, số điện thoại hoặc cờ nhạy cảm do model mở rộng. Ưu tiên **allowlist được kiểm chứng bằng contract test**.
+A pattern like `JSON.stringify(user)` can accidentally send emails, phone numbers, or sensitive flags as models evolve. Prefer **allowlists verified by contract tests**.
 
-### 17.2. Đầu vào người dùng tự do
+### 17.2. Free-Form User Inputs
 
-Prompt hoặc file bài tập có thể chứa dữ liệu ngoài dự kiến. Với input tự do, chỉ lọc vài trường metadata **chưa đủ**. Cần đánh giá rủi ro nội dung, hướng dẫn người dùng, giới hạn mục đích, biện pháp giảm thông tin và xử lý phát hiện ngoài phạm vi.
+Prompts or assignment files may contain unexpected data. For free-form inputs, filtering a few metadata fields **is not enough**. Assess content risk, guide users, restrict purposes, apply minimization controls, and handle out-of-scope discoveries.
 
-### 17.3. Output của vendor
+### 17.3. Vendor Outputs
 
-Kiểm tra:
+Checks:
 
-- Vendor có trả lại dữ liệu cá nhân mới hoặc thông tin của người khác không?
-- Kết quả có được gắn vào hồ sơ cá nhân không?
-- Ai được xem và dùng kết quả?
-- Có khả năng suy luận thiếu chính xác hoặc tác động cao không?
-- Kết quả được lưu, xuất, đưa vào analytics hoặc model tiếp theo như thế nào?
+- Does the vendor return new personal data or another person's information?
+- Are results attached to individual profiles?
+- Who views and uses the results?
+- Is there risk of inaccurate inference or high impact?
+- How are results stored, exported, fed into analytics, or passed to downstream models?
 
-**Privacy review không dừng ở request gửi đi.**
+**Privacy review does not stop at outbound requests.**
 
-### 17.4. Dữ liệu gỡ lỗi
+### 17.4. Debugging Data
 
-Đừng chỉ chặn email trong request body nhưng để reverse proxy ghi nguyên URL, header, prompt hoặc file vào APM. Cần kiểm thử **mọi nơi có thể quan sát**.
+Do not block emails in the request body only to have a reverse proxy log full URLs, headers, prompts, or files into APM. Test **every observable surface**.
 
-## 18. Mẫu hồ sơ đánh giá trước tích hợp
+## 18. Pre-Integration Assessment Record Template
 
-Hồ sơ mẫu dưới đây cố ý có trạng thái **chưa duyệt**, để nhóm học xác định bằng chứng thực trước khi kích hoạt.
+The sample record below is intentionally **unapproved**, illustrating how a team defines real evidence prior to activation.
 
 ~~~yaml
 integration_id: PRIV-VENDOR-DEMO-002
@@ -579,133 +579,133 @@ release_gate: blocked_until_review_complete
 example_only: true
 ~~~
 
-### 18.1. Từng tham chiếu phải có ý nghĩa
+### 18.1. Every Reference Must Carry Meaning
 
-`pending` không phải checkbox để người dùng đổi thành `approved` cho đẹp. Bằng chứng cần trả lời **dữ liệu thật, vai trò, quyền, điều kiện, tác động và kiểm soát**; có owner và phiên bản khi thay đổi.
+`pending` is not a checkbox for someone to flip to `approved` cosmetically. Evidence must answer **actual data, roles, rights, conditions, impacts, and controls**, with owners and versioning on change.
 
-### 18.2. Không nhúng dữ liệu thật vào hồ sơ
+### 18.2. Do Not Embed Real Data in Assessment Records
 
-Hồ sơ privacy có thể cần payload ví dụ, nhưng không nên sao chép bài làm, email, giấy tờ, token và prompt thật vào ticket rộng. Hãy dùng **dữ liệu giả, schema và tham chiếu an toàn**.
+Privacy records may need sample payloads, but never copy real assignments, emails, ID documents, tokens, and prompts into broad tickets. Use **synthetic data, schemas, and safe references**.
 
-### 18.3. Phân biệt tình trạng hoàn tất giấy tờ và hiệu lực kỹ thuật
+### 18.3. Distinguish Paper Completion from Technical Effectiveness
 
-Có đủ tài liệu không chứng minh SDK đã cấu hình đúng, network không gửi trường thừa hoặc vendor đã tắt việc dùng dữ liệu cho mục đích riêng. Cần **release gate có bằng chứng thực thi**.
+Having complete paperwork does not prove the SDK is configured right, the network omits excess fields, or the vendor disabled proprietary reuse. Require an **execution-evidenced release gate**.
 
-## 19. Quy trình từ yêu cầu đến quyết định
+## 19. Workflow from Request to Decision
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất vendor/SDK/API/AI"] --> B["Nêu mục đích và so sánh phương án ít dữ liệu"]
-    B --> C["Data map: nguồn, field, người, nơi nhận, lưu/xóa"]
-    C --> D["Đánh giá vai trò, luật, hợp đồng, minh bạch, quyền"]
-    D --> E["Sàng lọc rủi ro và PIA/DPIA khi cần"]
+    A["Vendor/SDK/API/AI proposal"] --> B["State purpose and compare lower-data options"]
+    B --> C["Data map: source, fields, subjects, recipients, storage/deletion"]
+    C --> D["Assess roles, law, contracts, transparency, rights"]
+    D --> E["Risk screening and PIA/DPIA where needed"]
     E --> F["Security + subprocessor + location + technical review"]
-    F --> G{"Đủ điều kiện để thử nghiệm?"}
-    G -- "Chưa" --> H["Bổ sung/giảm scope/từ chối"]
+    F --> G{"Eligible to test?"}
+    G -- "Not yet" --> H["Supplement / narrow scope / reject"]
     H --> B
-    G -- "Có" --> I["Pilot kiểm soát, ưu tiên dữ liệu giả"]
-    I --> J["Kiểm thử network, SDK, logs, quyền và output"]
-    J --> K{"Luồng thực tế khớp hồ sơ?"}
-    K -- "Không" --> L["Sửa code, config hoặc hợp đồng; test lại"]
+    G -- "Yes" --> I["Controlled pilot, prefer synthetic data"]
+    I --> J["Test network, SDK, logs, rights, and outputs"]
+    J --> K{"Actual flow matches record?"}
+    K -- "No" --> L["Fix code, config, or contract; retest"]
     L --> J
-    K -- "Có" --> M["Người có thẩm quyền quyết định release"]
-    M --> N{"Được phê duyệt trong scope?"}
-    N -- "Không" --> O["Không bật production"]
-    N -- "Có" --> P["Bật theo scope, giám sát và review thay đổi"]
-    P --> Q["Ngừng, thu hồi, xử lý bản sao khi kết thúc"]
+    K -- "Yes" --> M["Authorized approver decides release"]
+    M --> N{"Approved within scope?"}
+    N -- "No" --> O["Do not enable production"]
+    N -- "Yes" --> P["Enable in scope, monitor, and review changes"]
+    P --> Q["Halt, revoke, and handle copies on termination"]
 ~~~
 
-**Review phải hoàn thành trước khi dữ liệu thật đi ra theo hoạt động dự kiến**, không chỉ trước khi tích hợp được công bố rộng. Một PoC xử lý dữ liệu thật vẫn cần đánh giá phù hợp.
+**The review must complete before real data leave under the proposed activity**, not merely before broad launch. A PoC processing real data still requires appropriate assessment.
 
-## 20. Rà soát trước khi bật SDK hoặc gửi request thật
+## 20. Checks Before Enabling an SDK or Sending Real Requests
 
-### 20.1. Chuẩn bị môi trường thử
+### 20.1. Preparing the Test Environment
 
-- Dùng **dữ liệu giả** thể hiện cấu trúc nhưng không phải hồ sơ người dùng.
-- Chỉ cung cấp API key dành cho môi trường test và phạm vi cần thiết.
-- Chặn egress ngoài endpoint được đánh giá nếu kiến trúc cho phép.
-- Tắt các plugin/feature không cần.
-- Đặt log tối thiểu, không ghi full body/secret.
-- Xác định cách hủy file test, kết quả và credential sau thử.
-- Kiểm tra vendor có xử lý dữ liệu test cho mục đích riêng theo điều kiện nào.
+- Use **synthetic data** representing structure without real user profiles.
+- Provision test-environment API keys with only needed scope.
+- Block egress outside the evaluated endpoint where architecture allows.
+- Disable unnecessary plugins/features.
+- Set minimal logging; avoid full bodies or secrets.
+- Define cleanup for test files, results, and credentials afterward.
+- Check whether the vendor processes test data for its own purposes under its terms.
 
-### 20.2. Quan sát network chứ không chỉ UI
+### 20.2. Inspect Network Traffic, Not Just the UI
 
-Một checkbox “Không dùng cho analytics” có thể không ảnh hưởng payload SDK vì cấu hình sai. Kiểm tra:
+A “Do not use for analytics” checkbox may not affect the SDK payload if misconfigured. Check:
 
-1. Khi app khởi động, có request nào đi ra?
-2. Trước khi người dùng tương tác/đưa ra lựa chọn khi cần, SDK có gửi dữ liệu không?
-3. Headers/query string có chứa ID hoặc token ngoài dự kiến?
-4. Khi người dùng tắt tính năng, request có dừng thực tế không?
-5. Khi gửi file, metadata hoặc content nào được upload?
-6. Khi lỗi, có gửi thêm stack trace chứa thông tin người dùng không?
-7. Khi gọi AI, có context retrieval ngoài tenant hoặc bài học không?
-8. Vendor trả những trường gì, có lộ thông tin bất ngờ không?
+1. On app startup, do any requests leave?
+2. Before user interaction or required choices, does the SDK send data?
+3. Do headers/query strings carry unexpected IDs or tokens?
+4. When the user disables the feature, do requests actually stop?
+5. When uploading files, which metadata or contents are sent?
+6. On errors, are stack traces containing user info transmitted?
+7. On AI calls, is retrieval context leaking outside the tenant or lesson?
+8. What fields does the vendor return, and does any unexpected info leak?
 
-### 20.3. Kiểm thử trạng thái đặc biệt
+### 20.3. Test Edge and Exception States
 
-Đừng chỉ test luồng thành công:
+Do not test only the happy path:
 
-- Không có quyền hoặc thiếu điều kiện xử lý.
-- Người dùng không chọn tính năng tùy chọn khi áp dụng.
-- Người học chuyển tenant hoặc đóng tài khoản.
-- Dữ liệu có người thứ ba trong file.
-- Request timeout, retry hoặc queue backlog.
-- Vendor đổi endpoint hoặc cấu hình subprocessor.
-- Token bị thu hồi, hợp đồng kết thúc.
-- Một quyền bị thay đổi giữa lúc enqueue và lúc chạy.
+- Missing permissions or unmet processing conditions.
+- User declines optional features where applicable.
+- Learner switches tenants or closes their account.
+- File contains third-party data.
+- Request timeout, retry, or queue backlog.
+- Vendor changes endpoint or subprocessor configuration.
+- Revoked token or terminated contract.
+- A permission changes between enqueue and execution.
 
-## 21. Data contract và trường tối thiểu
+## 21. Data Contracts and Minimal Fields
 
-### 21.1. Định nghĩa trước khi code
+### 21.1. Define Before Coding
 
-Một data contract có thể xác định:
+A data contract may define:
 
-| Nhóm | Quy tắc |
+| Category | Rule |
 | --- | --- |
-| Purpose | Chỉ gợi ý khóa theo chủ đề học do người dùng chọn. |
-| Input | `topic_ids` và định danh phiên được giới hạn, nếu cần. |
-| Không gửi | Email, số điện thoại, bài làm, nội dung người thứ ba, thuộc tính HR. |
-| Đối tượng | Chỉ phiên có điều kiện đủ, tenant đúng. |
-| Recipient | Endpoint và vai trò vendor đã đánh giá. |
-| Output | Danh sách khóa gợi ý, không tạo điểm năng suất. |
-| Logging | Metadata tối thiểu, không lưu prompt đầy đủ nếu không cần. |
-| Retention | Quy tắc cụ thể cho input/output/log/cache theo thỏa thuận và luật. |
-| Quyền | Cách dừng, điều chỉnh, truy xuất hoặc xử lý dữ liệu khi áp dụng. |
-| Change trigger | Thêm trường, mục đích mới, AI training, vendor hoặc nơi xử lý đổi. |
+| Purpose | Recommend courses solely from user-selected learning topics. |
+| Input | `topic_ids` and scoped session identifier, if needed. |
+| Do not send | Email, phone, submissions, third-party content, HR attributes. |
+| Subjects | Only eligible sessions in the correct tenant. |
+| Recipient | Assessed vendor endpoint and role. |
+| Output | List of recommended courses; no productivity scores. |
+| Logging | Minimal metadata; do not store full prompts unless needed. |
+| Retention | Explicit rules for inputs/outputs/logs/caches per agreement and law. |
+| Rights | How to stop, adjust, access, or handle data where applicable. |
+| Change triggers | Adding fields, new purposes, AI training, vendor or location changes. |
 
-### 21.2. Giảm nhận diện không mặc định là ẩn danh
+### 21.2. Reducing Identifiability Is Not Anonymization by Default
 
-Một ID tạm có thể vẫn liên kết với người học khi hệ thống nắm bảng ánh xạ, hoặc vendor có metadata đối chiếu. Cần xem **khả năng nhận diện trong bối cảnh**, không chỉ sự vắng mặt của tên.
+A temporary ID can still link back to a learner if the system holds a mapping table or the vendor holds correlating metadata. Assess **contextual identifiability**, not just the absence of names.
 
-### 21.3. Không dùng “không lưu” làm lời hứa tuyệt đối
+### 21.3. Never Use “Zero Storage” as an Absolute Promise
 
-Nếu vendor có cache, audit hoặc backup, cần mô tả đúng **loại dữ liệu, mục đích, tiêu chí lưu và khả năng xóa**, không hứa “mọi byte biến mất ngay” khi chưa kiểm chứng.
+If the vendor uses caches, audit logs, or backups, accurately describe **data types, purposes, retention criteria, and deletion capability** rather than promising “every byte disappears instantly” without verification.
 
-## 22. Kiến trúc điểm chặn trước vendor
+## 22. Pre-Vendor Gate Architecture
 
-### 22.1. Tách business logic khỏi vendor adapter
+### 22.1. Separate Business Logic from Vendor Adapters
 
-Thay vì nhiều service gọi trực tiếp bằng API key rộng, có thể dùng một **adapter hoặc egress gateway** để:
+Instead of multiple services calling out directly with broad API keys, use an **adapter or egress gateway** to:
 
-- Giới hạn endpoint/bên nhận được phép.
-- Áp dụng data contract.
-- Tách purpose và tenant.
-- Kiểm tra trạng thái quyền/lựa chọn liên quan.
-- Loại trường không cần.
-- Quản lý token và rate limit.
-- Ghi audit metadata.
-- Dừng hoặc chuyển sang phương án an toàn khi review chưa hoàn tất.
+- Restrict permitted endpoints/recipients.
+- Enforce data contracts.
+- Isolate purposes and tenants.
+- Check relevant rights/choice states.
+- Strip unnecessary fields.
+- Manage tokens and rate limits.
+- Log audit metadata.
+- Halt or fail safe when reviews are incomplete.
 
-### 22.2. Gateway không thay hoàn toàn legal review
+### 22.2. Gateways Do Not Fully Replace Legal Review
 
-Một gateway có thể chặn field ngoài allowlist, nhưng không tự biết một mục đích đã đủ căn cứ hoặc thông báo theo luật. Cần **kết nối quy tắc kỹ thuật với quyết định chuyên môn** có version/owner.
+A gateway can block out-of-allowlist fields, yet cannot determine on its own whether a purpose has an adequate legal basis or statutory notice. Connect **technical rules with versioned, owned specialist decisions**.
 
-### 22.3. Không cho caller tự khai mọi điều kiện
+### 22.3. Never Let Callers Self-Assert Every Condition
 
-Không tin request từ client như `privacyApproved=true` hoặc `consent=true` làm căn cứ. Những thông tin cần được lấy từ **nguồn quyền/mục đích đáng tin cậy và được kiểm tra theo phạm vi**.
+Do not trust client flags like `privacyApproved=true` or `consent=true` as authoritative. Pull those states from **trusted, scope-checked rights and purpose sources**.
 
-## 23. Pseudocode gate cho tích hợp
+## 23. Integration Gate Pseudocode
 
 ~~~typescript
 type IntegrationDecision =
@@ -737,8 +737,8 @@ function evaluateVendorDelivery(input: {
   applicableSubjectRestrictionsApplied: boolean;
   vendorConditionsStillValid: boolean;
 }): IntegrationDecision {
-  // Mẫu kiểm soát kỹ thuật, KHÔNG phải bộ máy suy luận căn cứ pháp lý.
-  // Toàn bộ trạng thái phải do backend/nguồn tin cậy xác minh.
+  // Technical control example, NOT a legal basis inference engine.
+  // All states must be verified by the backend / trusted sources.
   const p = input.policy;
   if (p === null || p.status !== "approved") {
     return { effect: "deny", reason: "integration_not_approved" };
@@ -769,19 +769,19 @@ function evaluateVendorDelivery(input: {
 }
 ~~~
 
-**Hàm chỉ trả ranh giới được phép**, chưa lọc dữ liệu thực tế. PEP phải xây payload theo allowlist, kiểm tra resource/tenant/bản ghi, bảo vệ kênh, xử lý race condition và từ chối field ngoài scope **trước khi gửi dữ liệu**.
+**This function returns only the permitted boundary**—it does not filter actual payloads yet. The PEP must construct payloads strictly via the allowlist, check resources/tenants/records, secure channels, handle race conditions, and reject out-of-scope fields **before transmitting data**.
 
-### 23.1. Đừng đánh đồng “allow” với hợp pháp
+### 23.1. Do Not Equate “Allow” with Lawful
 
-`effect: "allow"` chỉ có ý nghĩa trong phạm vi **chính sách đã được xây và kiểm chứng đúng**. Nếu hồ sơ pháp lý thiếu, tính cần thiết sai hoặc bên nhận dùng dữ liệu trái thỏa thuận, kết quả kỹ thuật có thể không đủ.
+`effect: "allow"` is only meaningful within a **properly constructed and verified policy**. If legal documentation is missing, necessity fails, or the recipient breaches usage terms, technical enforcement alone is insufficient.
 
-### 23.2. Quyền có thể đổi trong queue
+### 23.2. Permissions Can Change Inside Queues
 
-Một job được enqueue khi tính năng còn được phép nhưng chạy sau khi người học thay lựa chọn hoặc vendor bị đình chỉ. Với hoạt động phù hợp, cần **kiểm tra trạng thái hiện hành tại thời điểm thực thi**, không chỉ lúc enqueue.
+A job may be enqueued while a feature is permitted yet execute after the learner withdraws consent or the vendor is suspended. Where appropriate, **re-verify current state at execution time**, not only at enqueue time.
 
-## 24. Bản ghi kiểm thử và bằng chứng trước phát hành
+## 24. Pre-Release Test Records and Evidence
 
-### 24.1. Mẫu manifest kiểm tra
+### 24.1. Sample Test Manifest
 
 ~~~json
 {
@@ -803,539 +803,539 @@ Một job được enqueue khi tính năng còn được phép nhưng chạy sau
 }
 ~~~
 
-### 24.2. Bằng chứng nào đáng tin?
+### 24.2. What Evidence Is Credible?
 
-| Điều được khẳng định | Bằng chứng nên xem |
+| Claim | Evidence to Inspect |
 | --- | --- |
-| “Không gửi email.” | Test request thật trên các nhánh và kiểm tra SDK, headers, logs. |
-| “Chỉ một endpoint nhận dữ liệu.” | Network egress, cấu hình vendor và bên phụ theo phạm vi. |
-| “Chỉ xử lý khi người dùng bật tính năng.” | Test trạng thái on/off và thời điểm trước khi xuất request. |
-| “Dữ liệu không được dùng training.” | Điều kiện dịch vụ/hợp đồng và cấu hình thực tế khi có, phạm vi bằng chứng. |
-| “Không có dữ liệu trẻ em.” | Phân tích nhóm đối tượng/nguồn và dữ liệu tự do; không chỉ UI label. |
-| “Có thể xóa.” | API/quy trình xóa và kết quả xác minh cho từng loại bản sao. |
-| “Đã thu hồi truy cập.” | Token, key, job, endpoint và kết quả thử truy cập sau thu hồi. |
-| “Đã giới hạn vùng xử lý.” | Dataflow, điều kiện vendor, support/log/backup và test khi phù hợp. |
+| “Does not send emails.” | Live test requests across branches plus SDK, header, and log checks. |
+| “Only one endpoint receives data.” | Network egress, vendor config, and scoped subprocessors. |
+| “Processes only when user enables feature.” | On/off state tests and pre-request timing checks. |
+| “Data not used for training.” | Service terms/contracts, actual settings where available, evidence scope. |
+| “No children's data.” | Audience/source analysis and free-text controls, not just UI labels. |
+| “Deletable.” | Deletion API/workflow and verification results per copy type. |
+| “Access revoked.” | Tokens, keys, jobs, endpoints, and post-revocation access test results. |
+| “Processing region restricted.” | Dataflow, vendor terms, support/log/backup paths, and tests where applicable. |
 
-**Ảnh chụp trang cấu hình không đủ nếu SDK/network thực tế vẫn gửi dữ liệu ngoài scope.**
+**Configuration screenshots are insufficient if live SDKs or network calls transmit out-of-scope data.**
 
-## 25. Quy trình phê duyệt và trách nhiệm
+## 25. Approval Workflow and Accountability
 
-### 25.1. RACI tham khảo
+### 25.1. Reference RACI
 
-RACI phân biệt **R** – người thực hiện, **A** – người chịu trách nhiệm quyết định trong phân cấp, **C** – người tham vấn, **I** – người được thông tin. Bảng sau không tự phân chia trách nhiệm pháp lý giữa các bên.
+RACI distinguishes **R** – Responsible (executes), **A** – Accountable (decision owner in hierarchy), **C** – Consulted, **I** – Informed. This table does not allocate statutory liability between legal entities.
 
-| Công việc | Product/Business | Data/Engineering | Privacy/Legal | Security/Vendor | Compliance/QA |
+| Task | Product/Business | Data/Engineering | Privacy/Legal | Security/Vendor | Compliance/QA |
 | --- | --- | --- | --- | --- | --- |
-| Nêu mục đích/nhu cầu và phương án thay thế | **A/R** | C | C | I | I |
-| Lập data map/schema, tối thiểu hóa | C | **A/R** | C | C | C |
-| Phân tích vai trò và căn cứ/điều kiện | C | C | **A/R** chuyên môn | C | I |
-| Kiểm tra vendor/subprocessor/hợp đồng | C | C | C | **A/R** trong phạm vi | C |
-| Đánh giá privacy impact khi cần | R cung cấp bối cảnh | R cung cấp luồng | **A** điều phối chuyên môn theo mô hình | C | C |
-| Triển khai adapter/SDK, quyền, log | C | **A/R** | C | C | C |
-| Kiểm thử network/dataflow/quyền | I | **R** | C | R kỹ thuật | **A** điều phối kiểm thử |
-| Quyết định phát hành đúng scope | **A** hoặc người được phân cấp | C | C | C | R ghi hồ sơ |
-| Theo dõi thay đổi vendor/điều kiện | C | R giám sát kỹ thuật | C | **A/R** quản lý vendor | R theo dõi |
-| Xử lý sự cố và quyền chủ thể liên quan | A phối hợp nghiệp vụ | R kỹ thuật | R nghĩa vụ chuyên môn | R phối hợp vendor | R bằng chứng |
-| Chấm dứt/xóa/thu hồi | **A** chủ chương trình | R thực thi | C | R phối hợp vendor | R xác minh |
+| State purpose/need and alternatives | **A/R** | C | C | I | I |
+| Data map/schema, minimization | C | **A/R** | C | C | C |
+| Role and basis/conditions analysis | C | C | **A/R** specialist | C | I |
+| Vendor/subprocessor/contract review | C | C | C | **A/R** in scope | C |
+| Privacy impact assessment when needed | R provides context | R provides flows | **A** specialist coordination per model | C | C |
+| Implement adapter/SDK, rights, logs | C | **A/R** | C | C | C |
+| Test network/dataflow/rights | I | **R** | C | R technical | **A** test coordination |
+| Scoped release decision | **A** or delegated owner | C | C | C | R record-keeping |
+| Monitor vendor/condition changes | C | R technical monitoring | C | **A/R** vendor mgmt | R tracking |
+| Handle related incidents and rights | A business coordination | R technical | R specialist duties | R vendor coordination | R evidence |
+| Termination/deletion/revocation | **A** program owner | R execution | C | R vendor coordination | R verification |
 
-Tổ chức có thể có DPO hoặc chức năng chuyên trách với nhiệm vụ độc lập theo luật áp dụng; **không biến chữ ký của DPO thành việc chuyển hết trách nhiệm quyết định xử lý**.
+An organization may have a DPO or dedicated function with independent statutory duties under applicable law; **never use a DPO's signature to offload core processing decision accountability**.
 
-### 25.2. Người bán hàng không phải người duyệt privacy
+### 25.2. Sales Representatives Are Not Privacy Approvers
 
-Sự đồng ý của nhà cung cấp trong email hoặc lời “khách hàng khác đang dùng” **không đủ**. Quyết định nên dựa vào phạm vi thực tế, chuyên môn và thẩm quyền tổ chức.
+A vendor salesperson's email confirmation or “other customers use it this way” **is not enough**. Decisions must rest on actual scope, specialist expertise, and organizational authority.
 
-### 25.3. Phê duyệt có điều kiện
+### 25.3. Conditional Approval
 
-Một đề xuất có thể được duyệt **về nguyên tắc** với điều kiện: bỏ email khỏi payload, chặn dùng prompt cho training, hoàn thành hợp đồng và test xóa. Chừng nào điều kiện chưa được kiểm chứng, trạng thái phải là **chưa kích hoạt dữ liệu thật**.
+A proposal may be approved **in principle** contingent on removing email from payloads, disabling prompt training, finalizing the contract, and testing deletion. Until conditions are verified, the status must remain **real data not yet enabled**.
 
-## 26. Trạng thái vòng đời đánh giá
+## 26. Assessment Lifecycle States
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `intake` | Đề xuất mới, đang mô tả nhu cầu. |
-| `data_mapping` | Đang xác định dữ liệu, mục đích, luồng, bên nhận. |
-| `privacy_review` | Đang đánh giá luật, minh bạch, quyền và tác động. |
-| `vendor_due_diligence` | Đang thẩm định hợp đồng, subprocessor, vùng và kiểm soát. |
-| `technical_validation` | Đang kiểm thử payload, SDK, API, quyền và retention. |
-| `approved_conditional` | Có quyết định với điều kiện chưa hoàn thành; không mặc định bật. |
-| `active_limited` | Chỉ thử trong phạm vi đã phê duyệt. |
-| `production_approved` | Được phép vận hành đúng scope/phiên bản khi điều kiện đủ. |
-| `suspended` | Dừng do thay đổi hoặc rủi ro. |
-| `revoked` | Phê duyệt bị thu hồi. |
-| `offboarding` | Đang ngắt kết nối và xử lý dữ liệu. |
-| `closed` | Đã kiểm chứng kết thúc và ghi phần còn tồn. |
-| `rejected` | Không đủ điều kiện hoặc không phù hợp nhu cầu. |
+| `intake` | New proposal; business need being described. |
+| `data_mapping` | Identifying data, purposes, flows, recipients. |
+| `privacy_review` | Assessing law, transparency, rights, and impact. |
+| `vendor_due_diligence` | Vetting contracts, subprocessors, regions, and controls. |
+| `technical_validation` | Testing payloads, SDKs, APIs, rights, and retention. |
+| `approved_conditional` | Decision reached with unmet conditions; not enabled by default. |
+| `active_limited` | Piloted strictly within approved scope. |
+| `production_approved` | Permitted to operate in exact scope/version while conditions hold. |
+| `suspended` | Halted due to change or risk. |
+| `revoked` | Approval withdrawn. |
+| `offboarding` | Disconnecting and handling residual data. |
+| `closed` | Verified complete with any residual items documented. |
+| `rejected` | Ineligible or unsuitable for the need. |
 
-**Trạng thái hồ sơ phải khớp cấu hình thật.** Một ticket `closed` nhưng API key vẫn hoạt động không chứng minh tích hợp đã ngừng.
+**Record status must match live configuration.** A `closed` ticket with an active API key does not prove the integration stopped.
 
-## 27. Release gate: điều kiện trước khi bật production
+## 27. Release Gate: Pre-Production Conditions
 
-Một checklist phát hành tốt phải đánh giá **từng điều kiện có ý nghĩa** thay vì chỉ đếm số tài liệu đã tải lên.
+A strong release checklist evaluates **each meaningful condition** rather than counting uploaded files.
 
-### 27.1. Những điều kiện cần có theo phạm vi
+### 27.1. Scoped Conditions Required
 
-1. Mục đích, nhu cầu và phương án ít dữ liệu hơn đã được đánh giá.
-2. Data map mô tả input/output/log, nguồn và bên nhận.
-3. Căn cứ, thông báo, quyền và điều kiện theo luật áp dụng đã được xác định.
-4. Vai trò các bên, hợp đồng, subprocessor và chuyển dữ liệu khi liên quan đã được xem.
-5. Rủi ro và PIA/DPIA nếu cần đã có kết luận/biện pháp.
-6. Schema allowlist, kiểm soát quyền/tenant và giới hạn mục đích đã được triển khai.
-7. SDK/network test xác nhận không có dữ liệu ngoài phạm vi.
-8. Hạn lưu, xóa, backup, dữ liệu dẫn xuất và hỗ trợ quyền đã được thiết kế.
-9. Có kill switch, cơ chế phát hiện sai lệch và đầu mối sự cố.
-10. Có người phê duyệt trong thẩm quyền, phiên bản scope và bằng chứng.
+1. Purpose, necessity, and lower-data options evaluated.
+2. Data map covers inputs/outputs/logs, sources, and recipients.
+3. Legal bases, notices, rights, and statutory conditions determined.
+4. Party roles, contracts, subprocessors, and transfers reviewed where relevant.
+5. Risks and PIA/DPIA (if needed) concluded with mitigations.
+6. Schema allowlist, tenant/permission controls, and purpose gates implemented.
+7. SDK/network tests confirm no out-of-scope data.
+8. Retention, deletion, backups, derived data, and rights support designed.
+9. Kill switch, drift detection, and incident contacts established.
+10. Authorized approver sign-off with versioned scope and evidence.
 
-### 27.2. Từ chối cũng là một kết quả đúng
+### 27.2. Rejection Is Also a Valid Outcome
 
-Nếu không thể xác định vendor dùng dữ liệu thế nào, không đủ điều kiện pháp lý hoặc dữ liệu không cần thiết cho tính năng, kết quả hợp lệ có thể là **từ chối, đổi nhà cung cấp, thu hẹp dữ liệu hoặc không triển khai tính năng**.
+If vendor data usage cannot be clarified, legal conditions fail, or data are unnecessary for the feature, valid outcomes include **rejecting, switching vendors, narrowing data, or not building the feature**.
 
-### 27.3. Không áp dụng một ngưỡng điểm rủi ro thay luật
+### 27.3. Never Substitute Risk Scores for Legal Rules
 
-Không dùng quy tắc “score dưới 10 thì tự động được xử lý dữ liệu trẻ em hoặc chuyển quốc tế”. Điểm số phục vụ **ưu tiên và phân cấp**, không thay nghĩa vụ.
+Do not use rules like “score under 10 automatically permits children's data or cross-border transfers.” Scores support **prioritization and tiering**, not waiving obligations.
 
-## 28. Giám sát sau khi phát hành
+## 28. Post-Release Monitoring
 
-### 28.1. Tích hợp là một quan hệ đang thay đổi
+### 28.1. Integrations Are Evolving Relationships
 
-Dù ban đầu đúng, những thay đổi sau có thể tạo rủi ro:
+Even if initially compliant, these changes create risk:
 
-- Thêm trường mới vào object người học.
-- Thay model/AI provider hoặc cấu hình “data retention”.
-- SDK cập nhật để thu thêm event/identifier.
-- Vendor thêm subprocessor, region, logging.
-- Tích hợp mở sang nhóm người học mới hoặc trẻ em.
-- Product chuyển mục đích từ gợi ý sang chấm điểm.
-- Marketing/analytics được bật trong cùng SDK.
-- Đổi điều khoản, hợp đồng, bên nhận hoặc giá trị mặc định.
-- Quyền/lựa chọn hoặc điều kiện pháp lý thay đổi.
-- Tăng thời hạn lưu hoặc thêm dữ liệu dẫn xuất.
+- Adding fields to learner domain objects.
+- Switching AI models/providers or “data retention” settings.
+- SDK updates collecting extra events/identifiers.
+- Vendors adding subprocessors, regions, or logging.
+- Expanding integrations to new learner groups or children.
+- Product shifting purpose from recommendations to scoring.
+- Enabling marketing/analytics inside the same SDK.
+- Altering terms, contracts, recipients, or defaults.
+- Changes in rights/choices or legal requirements.
+- Extending retention or adding derived data.
 
-### 28.2. Trigger review
+### 28.2. Review Triggers
 
-Một thay đổi **data category, purpose, recipient, subprocessor, storage location, retention, AI feature, rights handling hoặc quy mô/rủi ro** nên kích hoạt rà soát theo quy trình tương xứng **trước khi luồng mới chạy**.
+Changes in **data category, purpose, recipient, subprocessor, storage location, retention, AI feature, rights handling, or scale/risk** should trigger proportionate review **before the new flow runs**.
 
-### 28.3. Quan sát thực tế theo rủi ro
+### 28.3. Risk-Based Runtime Observation
 
-Có thể theo dõi:
+Monitor for:
 
-- Egress destination mới.
-- Payload field drift, size tăng bất thường.
-- Tần suất request khác dự kiến.
-- Dữ liệu được gửi trước lựa chọn/điều kiện khi áp dụng.
-- Lỗi 4xx/5xx kèm retry có log nhạy cảm.
-- Đường gửi không có purpose/tenant.
-- Vendor config khác bản đã duyệt.
-- Tài khoản support và credential vẫn còn sau thời hạn.
-- Quyền hoặc job không dừng sau thay đổi trạng thái.
+- New egress destinations.
+- Payload field drift and unexpected size spikes.
+- Unexpected request frequencies.
+- Data sent prior to applicable choices/conditions.
+- 4xx/5xx retries logging sensitive payloads.
+- Outbound paths lacking purpose/tenant context.
+- Vendor settings diverging from approved versions.
+- Support accounts or credentials remaining active past expiration.
+- Rights or jobs failing to stop after status changes.
 
-Không cần ghi **toàn bộ nội dung cá nhân** vào hệ thống giám sát để theo dõi drift; ưu tiên schema, metadata, mã sự kiện và bằng chứng ít dữ liệu.
+You do not need to log **full personal contents** in monitoring tools to catch drift; prefer schemas, metadata, event IDs, and data-minimized evidence.
 
-## 29. Xử lý sự cố liên quan bên thứ ba
+## 29. Handling Third-Party Incidents
 
-### 29.1. Khi có dữ liệu bị gửi sai
+### 29.1. When Incorrect Data Are Sent
 
-Ví dụ: một bản build mới vô tình gửi email và câu trả lời bài kiểm tra đến vendor AI thay vì chỉ chủ đề học.
+Example: a new build accidentally transmits emails and quiz answers to an AI vendor instead of only learning topics.
 
-Cần xác định:
+Determine:
 
-1. Luồng có đang tiếp tục không; cần dừng ở đâu?
-2. Dữ liệu nào, số người, loại chủ thể, thời điểm và bên nhận?
-3. Có bản sao trong queue, log, retry, support hoặc subprocessor không?
-4. Vendor đã sử dụng, lưu hoặc chuyển tiếp thế nào?
-5. Nghĩa vụ về sự cố, thông báo, quyền theo luật/hợp đồng có phát sinh không?
-6. Biện pháp giới hạn tác động, xóa/hạn chế và xác minh nào khả thi?
-7. Cần cập nhật test, policy, code và quy trình đổi phiên bản ra sao?
+1. Is the flow still running; where must it stop?
+2. Which data, how many individuals, what subject categories, timeframe, and recipients?
+3. Are copies sitting in queues, logs, retries, support systems, or subprocessors?
+4. How has the vendor used, stored, or forwarded them?
+5. Are statutory/contractual incident, notification, or rights duties triggered?
+6. What impact-limiting, deletion/restriction, and verification measures are feasible?
+7. How must tests, policies, code, and release processes be updated?
 
-**Không tạo “phê duyệt hồi tố” để coi lần gửi sai là hợp lệ.** Sự cố đã xảy ra cần ghi lại và xử lý theo quy trình phù hợp.
+**Never create “retroactive approval” to treat an erroneous transmission as authorized.** Incidents that occurred must be logged and handled under proper procedures.
 
-### 29.2. Thông báo sự cố không chỉ là lời hứa “sẽ báo ngay”
+### 29.2. Incident Notification Is Not Just “Will Notify Promptly”
 
-Thỏa thuận cần có đầu mối, kênh, loại thông tin, khả năng hợp tác điều tra và yêu cầu theo luật. Thời điểm và nội dung thông báo thực tế phải được xác định theo **nghĩa vụ áp dụng**, không áp một con số chung cho mọi bên.
+Agreements need contacts, channels, required details, investigation cooperation, and statutory alignments. Actual notification timing and contents must follow **applicable obligations**, not a single arbitrary number across all parties.
 
-### 29.3. Kiểm tra vendor có thể hỗ trợ điều tra không
+### 29.3. Verify Vendor Investigation Capability
 
-Nếu không có cách biết log nào chứa payload, subprocessor nào nhận, thời điểm giữ và trạng thái xóa, việc khắc phục sẽ rất khó. Đây là điểm cần đánh giá **trước tích hợp**, không đợi đến khi xảy ra sự cố.
+If there is no way to determine which logs hold payloads, which subprocessors received them, retention windows, and deletion status, remediation will be severely hampered. Evaluate this **before integration**, not during an incident.
 
-## 30. Vòng đời lưu giữ, xóa và offboarding
+## 30. Retention, Deletion, and Offboarding Lifecycle
 
-### 30.1. Dữ liệu có thể ở nhiều tầng
+### 30.1. Data May Span Multiple Layers
 
-| Nơi | Những điều cần quản trị |
+| Location | Governance Focus |
 | --- | --- |
-| Nguồn ở nền tảng | Mục đích, thời hạn, quyền và việc chuyển tiếp. |
-| Request/queue tạm | TTL, retry, dead-letter, bản sao lỗi. |
-| Vendor primary storage | Mục đích, truy cập, hạn lưu và xóa. |
-| Vendor logs/traces | Metadata hoặc prompt, thời hạn, quyền support. |
-| Backup/snapshot | Lịch giữ và điều kiện khôi phục. |
-| Subprocessor | Nghĩa vụ chuyển tiếp, bản sao và xác minh. |
-| Output/embedding | Dữ liệu dẫn xuất, khả năng liên kết và quyền. |
-| Audit/hợp đồng | Bằng chứng tối thiểu, quyền xem và thời hạn riêng. |
+| Platform source | Purpose, retention, rights, and onward sync. |
+| Temporary requests/queues | TTL, retries, dead-letter queues, error copies. |
+| Vendor primary storage | Purpose, access, retention, and deletion. |
+| Vendor logs/traces | Metadata or prompts, TTL, support access. |
+| Backups/snapshots | Retention cycle and restore conditions. |
+| Subprocessors | Flow-down duties, copies, and verification. |
+| Outputs/embeddings | Derived data, linkability, and rights. |
+| Audit/contracts | Minimal evidence, viewer permissions, separate retention. |
 
-### 30.2. Offboarding không chỉ là xóa API key
+### 30.2. Offboarding Is More Than Deleting an API Key
 
-Khi tích hợp kết thúc:
+When ending an integration:
 
-1. Dừng request mới, scheduler, webhook và job đang chờ.
-2. Thu hồi key, token, tài khoản support, quyền dashboard.
-3. Xác định dữ liệu đã gửi, nơi vendor lưu và dữ liệu dẫn xuất.
-4. Thực hiện quy trình trả/xóa/hạn chế theo vai trò, hợp đồng và luật.
-5. Yêu cầu bằng chứng phù hợp, kiểm tra phần chưa xử lý.
-6. Xem backup, logs, subprocessor và điều kiện restore.
-7. Kiểm tra response khi gọi endpoint cũ để bảo đảm không còn quyền.
-8. Đóng hồ sơ với owner các phần còn tồn và hạn xử lý.
+1. Halt new requests, schedulers, webhooks, and pending jobs.
+2. Revoke keys, tokens, support accounts, and dashboard access.
+3. Inventory sent data, vendor storage locations, and derived data.
+4. Execute return/deletion/restriction workflows per role, contract, and law.
+5. Request appropriate evidence and inspect unaddressed items.
+6. Check backups, logs, subprocessors, and restore conditions.
+7. Test calls to old endpoints to confirm access is gone.
+8. Close records with owners and deadlines for any residual items.
 
-**Một email “đã xóa dữ liệu” cần được hiểu theo phạm vi cụ thể**, không tự chứng minh mọi cache, backup hoặc model đã quên toàn bộ nội dung.
+**An email stating “data deleted” must be interpreted within its specific scope**—it does not prove caches, backups, or models have forgotten everything.
 
-### 30.3. Không xóa nhầm chứng cứ giữ hợp lệ
+### 30.3. Do Not Accidentally Purge Valid Retention Evidence
 
-Có thể phải lưu một số bằng chứng xử lý, thanh toán hoặc sự cố theo điều kiện áp dụng. Cần phân biệt **bản gốc không còn mục đích**, **bản chứng cứ giữ hạn chế** và **dữ liệu dẫn xuất**.
+Certain processing, billing, or incident records may need to be retained under applicable conditions. Distinguish **source copies whose purpose ended**, **scoped retention evidence**, and **derived data**.
 
-## 31. Tình huống xuyên suốt: tích hợp AI gợi ý học tập
+## 31. End-to-End Scenario: Integrating AI Learning Recommendations
 
-### 31.1. Đề xuất ban đầu
+### 31.1. Initial Proposal
 
-Nền tảng phục vụ nhiều doanh nghiệp và một số chương trình cho người học nhỏ tuổi. Nhóm sản phẩm muốn dùng AI ngoài để:
+A platform serves multiple enterprises alongside some programs for younger learners. The product team wants external AI to:
 
-- Gợi ý khóa học cá nhân hóa.
-- Tóm tắt bài tập đã nộp.
-- Gắn nhãn người học có “khả năng bỏ học”.
-- Gửi báo cáo mức gắn kết cho quản lý doanh nghiệp.
+- Recommend personalized courses.
+- Summarize submitted assignments.
+- Flag learners “at risk of dropping out.”
+- Send engagement reports to enterprise managers.
 
-Nhóm backend đề xuất gửi một object `learner_profile` nguyên vẹn, gồm tên, email, tuổi, đơn vị, tiến độ từng video, điểm, nội dung bài làm và file đính kèm. Vendor cho biết prompt có thể được lưu để giám sát lạm dụng và có nhiều subprocessor. Nhóm dự định chỉ đặt một checkbox “Tôi đồng ý AI”.
+Backend engineers propose sending an entire `learner_profile` object containing name, email, age, department, per-video progress, grades, assignment text, and attachments. The vendor notes prompts may be retained for abuse monitoring and involves multiple subprocessors. The team plans a single “I agree to AI” checkbox.
 
-### 31.2. Những điểm cần tách thành hoạt động riêng
+### 31.2. Splitting into Separate Activities
 
-| Hoạt động | Mục đích và tác động | Hướng đánh giá |
+| Activity | Purpose and Impact | Assessment Direction |
 | --- | --- | --- |
-| Gợi ý từ chủ đề do người dùng chọn | Có thể đạt kết quả với ít dữ liệu. | Ưu tiên chủ đề tối thiểu; đánh giá điều kiện và vendor. |
-| Tóm tắt bài làm | Nội dung tự do có thể chứa dữ liệu nhạy cảm/người thứ ba. | Cần scope riêng, minimization và kiểm soát nội dung. |
-| Dự đoán nguy cơ bỏ học | Tạo dữ liệu suy luận liên kết cá nhân. | Đánh giá chất lượng, quyền và tác động, PIA/DPIA khi phù hợp. |
-| Báo cáo cho quản lý doanh nghiệp | Có bên nhận và mục đích khác với hỗ trợ học. | Xem cơ sở, mức tổng hợp, quyền và nguy cơ giám sát lao động. |
+| Topic-based recommendations | Achievable with minimal data. | Prefer minimal topics; assess conditions and vendor. |
+| Assignment summarization | Free text may contain sensitive/third-party data. | Separate scope, minimization, and content controls. |
+| Dropout risk prediction | Creates individual-linked inferred data. | Assess quality, rights, and impact; PIA/DPIA where appropriate. |
+| Enterprise manager reporting | Distinct recipient and purpose from learning support. | Check basis, aggregation level, rights, and workplace surveillance risk. |
 
-Không gộp bốn hoạt động thành một mục đích “cải thiện trải nghiệm”, một checkbox hoặc một data contract.
+Do not merge four activities into one “improve experience” purpose, one checkbox, or one data contract.
 
-### 31.3. Các câu hỏi phải trả lời
+### 31.3. Questions That Must Be Answered
 
-1. Người học nào thực sự được dùng tính năng? Có trẻ em hoặc nhân viên?
-2. Các vai trò tổ chức–vendor–khách hàng doanh nghiệp là gì theo từng mục đích?
-3. Có cách gợi ý không cần tên, email, bài làm hoặc tuổi không?
-4. Vendor có giữ, dùng để huấn luyện, cho nhân viên xem hoặc chia sẻ tiếp không?
-5. Bên phụ và vùng xử lý nào nhận dữ liệu?
-6. Dữ liệu suy luận có được gắn vào hồ sơ và gửi cho HR không?
-7. Thông báo, căn cứ và lựa chọn/quyền của người học áp dụng thế nào?
-8. Khi người dùng thay đổi lựa chọn, đã enqueue job thì xử lý ra sao?
-9. Có thể xóa prompt, output, log và embedding khi điều kiện yêu cầu không?
-10. Nếu vendor trả thông tin sai hoặc làm lộ nội dung tenant khác, ai xử lý?
-11. Dữ liệu thử có thể giả lập để đánh giá chất lượng trước production không?
-12. Điều kiện gì khiến tích hợp phải dừng hoặc không được phát hành?
+1. Which learners will actually use the feature? Are children or employees involved?
+2. What are the organization–vendor–enterprise customer roles for each purpose?
+3. Can recommendations work without names, emails, assignments, or age?
+4. Does the vendor retain data, train on them, allow staff viewing, or share onward?
+5. Which subprocessors and processing regions receive data?
+6. Are inferred data attached to profiles and sent to HR?
+7. How do notices, legal bases, and learner choices/rights apply?
+8. When a user changes preferences, how are already-queued jobs handled?
+9. Can prompts, outputs, logs, and embeddings be deleted when conditions require?
+10. If the vendor returns bad outputs or leaks another tenant's data, who handles it?
+11. Can synthetic data evaluate quality before production?
+12. What conditions require halting or blocking release of the integration?
 
-### 31.4. Phương án A — Pilot không cần dữ liệu cá nhân thật
+### 31.4. Option A — Pilot Without Real Personal Data
 
-- Sinh danh sách chủ đề học giả và tài khoản test.
-- Kiểm thử chất lượng gợi ý, độ trễ, cấu trúc output.
-- Chặn gửi email, file, lịch sử bài học và định danh người thật.
-- Kiểm tra SDK/network/egress và thử lỗi.
-- Thẩm định vendor, điều khoản dùng tiếp, subprocessor, retention.
-- Chưa bật chức năng dự đoán nguy cơ hoặc báo cáo HR.
+- Generate synthetic learning topic lists and test accounts.
+- Evaluate recommendation quality, latency, and output structure.
+- Block sending real emails, files, lesson histories, and identifiers.
+- Test SDK/network/egress and error branches.
+- Vet the vendor, reuse terms, subprocessors, and retention.
+- Keep risk prediction and HR reporting disabled.
 
-Phương án này giúp nhóm hiểu sản phẩm **trước khi quyết định có cần xử lý dữ liệu thật không**.
+This helps the team understand the product **before deciding whether real data processing is even needed**.
 
-### 31.5. Phương án B — Tích hợp có phạm vi hẹp, khi đủ điều kiện
+### 31.5. Option B — Narrow-Scoped Integration, When Conditions Are Met
 
-Giả định sau đánh giá có thể triển khai gợi ý từ **chủ đề do người dùng chủ động chọn** với các điều kiện phù hợp:
+Assuming assessment supports proceeding with recommendations from **actively user-selected topics** under proper conditions:
 
-- Mã purpose riêng cho gợi ý khóa học.
-- Input chỉ gồm chủ đề và metadata kỹ thuật tối thiểu khi cần.
-- Không gửi email, tên, nội dung bài làm hoặc danh sách nhân viên.
-- Chặn truy vấn chéo tenant và gửi file ngoài scope.
-- Có data contract, source policy và adapter kiểm soát.
-- Thỏa thuận về mục đích sử dụng của vendor, log và bên phụ theo điều kiện.
-- Thông báo/lựa chọn và quyền được thiết kế theo luật áp dụng.
-- Có kiểm thử thực tế, kill switch, retention và offboarding.
-- Định kỳ xem lại khi thêm model, subprocessor hoặc loại dữ liệu mới.
+- Dedicated purpose ID for course recommendations.
+- Inputs limited to topics and minimal technical metadata when needed.
+- Never send emails, names, assignment contents, or employee rosters.
+- Block cross-tenant queries and out-of-scope file transmission.
+- Enforce data contracts, source policies, and adapter controls.
+- Establish contractual terms on vendor usage, logs, and subprocessors.
+- Design notices/choices and rights per applicable law.
+- Maintain live tests, kill switches, retention, and offboarding.
+- Periodically re-review on new models, subprocessors, or data types.
 
-**Ít dữ liệu hơn không tự làm hoạt động hợp pháp**, nhưng giúp giảm nhu cầu và rủi ro nếu đã có điều kiện phù hợp.
+**Less data does not make an activity lawful by itself**, but reduces exposure and risk once valid conditions exist.
 
-### 31.6. Phương án C — Tạm dừng hoặc từ chối
+### 31.6. Option C — Hold or Reject
 
-Nếu vendor không làm rõ việc dùng prompt cho mục đích riêng, không thể giới hạn bên nhận hoặc hệ thống không có cách đáp ứng quyền/giữ dữ liệu tương xứng, **không đưa dữ liệu người dùng thật vào tích hợp**. Có thể tìm nhà cung cấp khác, thay cách tính toán, thu hẹp phạm vi hoặc bỏ tính năng.
+If the vendor fails to clarify proprietary prompt reuse, cannot constrain recipients, or the system cannot proportionately fulfill rights and retention duties, **do not feed real user data into the integration**. Seek another vendor, change computation approaches, narrow scope, or drop the feature.
 
-### 31.7. Một tháng sau: SDK thay đổi
+### 31.7. One Month Later: SDK Update
 
-Bản SDK mới bắt đầu gửi `device_id` và event page-view ngay khi app mở. Dù nhóm không sửa microcopy, **data flow đã thay đổi**.
+A new SDK version begins sending `device_id` and page-view events on app startup. Even though the team did not edit microcopy, **the data flow has changed**.
 
-Cần dừng/chặn luồng ngoài scope, kiểm tra lại SDK, mục đích, điều kiện, thông báo, bên nhận và release gate; không nói “đã review vendor tháng trước là đủ”.
+Halt/block out-of-scope flows and re-check the SDK, purposes, conditions, notices, recipients, and release gate—never say “last month's vendor review still covers it.”
 
-### 31.8. Khi người dùng muốn xóa dữ liệu
+### 31.8. When a User Requests Deletion
 
-Cần phân biệt dữ liệu ở nền tảng, request đã gửi, prompt/log, embedding/output, dữ liệu vendor/subprocessor và bản sao ở tenant khách hàng. Quyết định xử lý theo **quyền, căn cứ và ngoại lệ áp dụng**, không tuyên bố “đã xóa” khi mới xóa một bảng local.
+Distinguish data at the platform, transmitted requests, prompts/logs, embeddings/outputs, vendor/subprocessor data, and copies at customer tenants. Handle per **applicable rights, legal bases, and exceptions**—never announce “deleted” after clearing only one local table.
 
-## 32. Những kịch bản bổ sung cần suy nghĩ
+## 32. Additional Scenarios to Consider
 
-### 32.1. Dịch vụ video học và CDN
+### 32.1. Learning Video Services and CDNs
 
-Vendor video có thể nhìn IP, thời điểm xem, định danh tài khoản hoặc lịch sử stream. Đánh giá loại dữ liệu cần cho phát video, log, CDN nodes, analytics bổ sung và khả năng dùng tiếp cho quảng cáo.
+Video vendors may observe IPs, watch times, account IDs, or streaming histories. Assess data needed for playback, logs, CDN nodes, auxiliary analytics, and potential advertising reuse.
 
-### 32.2. Tích hợp SSO doanh nghiệp
+### 32.2. Enterprise SSO Integrations
 
-Đăng nhập liên kết có thể gửi/nhận email, tên, mã nhân viên, group và thông tin tổ chức. Không mặc định mọi claim của IdP cần lưu lâu dài; kiểm tra **allowlist, đồng bộ thay đổi, xóa tài khoản, quyền người dùng và phân cách tenant**.
+Federated login may send/receive emails, names, employee IDs, groups, and org details. Do not store every IdP claim long-term by default; check **allowlists, change synchronization, account deletion, user rights, and tenant isolation**.
 
-### 32.3. Dịch vụ xác minh chứng nhận
+### 32.3. Credential Verification Services
 
-Có thể cần xác minh “chứng nhận hợp lệ” thay vì chia sẻ **toàn bộ lịch sử học**. Xem cách ký/xác minh kết quả tối thiểu, thời hạn và quyền tiếp cận.
+You may only need to verify “valid certificate” instead of sharing the **entire learning history**. Check signed/minimal verification outputs, retention, and access permissions.
 
-### 32.4. Chấm bài tự động
+### 32.4. Automated Essay Grading
 
-Đề xuất gửi toàn bộ bài viết tự do tới vendor để chấm điểm. Cần xem độ chính xác, khả năng giải thích, tác động tới học viên, dữ liệu người thứ ba, quyền, mục đích dùng tiếp và đánh giá chuyên sâu khi cần.
+Proposed transmission of full free-form essays to a vendor for grading. Check accuracy, explainability, learner impact, third-party data, rights, reuse purposes, and deep impact assessment where needed.
 
-### 32.5. Công cụ APM ghi lỗi ứng dụng
+### 32.5. APM Tools Logging Application Errors
 
-Nếu APM được thêm chỉ để đo thời gian phản hồi nhưng agent ghi **request body chứa hồ sơ người học**, đây là dữ liệu ngoài nhu cầu. Cần thử payload thực, mask field và giới hạn log.
+If APM is added solely to measure response latency yet the agent logs **request bodies containing learner profiles**, that exceeds need. Test live payloads, mask fields, and restrict logging.
 
-### 32.6. Nhân viên tự dùng tài khoản AI cá nhân
+### 32.6. Staff Using Personal AI Accounts
 
-Một nhân viên paste log thật vào AI chưa được đánh giá có thể đã tạo **luồng dữ liệu mới ngoài quản trị**. Cần ngăn tiếp diễn, xác định dữ liệu/bên nhận, đánh giá sự cố và cung cấp công cụ an toàn hơn; không sửa hồ sơ hậu kiểm thành “đã được duyệt trước”.
+An employee pasting real logs into an unassessed AI tool may have created an **ungoverned data flow**. Stop ongoing use, identify affected data/recipients, assess as an incident, and provide safer tools—never backfill a record as “pre-approved.”
 
-### 32.7. Nền tảng có nhiều pháp nhân/đối tác
+### 32.7. Multi-Entity / Partner Platforms
 
-Chia sẻ giữa công ty con, đối tác học vụ và khách hàng có thể có vai trò khác nhau. **Nội bộ tập đoàn không tự miễn đánh giá dữ liệu** khi người quyết định mục đích hoặc bên nhận pháp lý thay đổi.
+Sharing across subsidiaries, academic partners, and customers can involve differing roles. **Being intra-group does not exempt data assessments** when the purpose decision-maker or legal recipient changes.
 
-### 32.8. Vendor cần hỗ trợ khẩn cấp
+### 32.8. Vendor Emergency Support
 
-Có thể cấp quyền JIT/break-glass theo điều kiện đã thiết kế, nhưng **không biến quyền khẩn thành quyền đọc mọi hồ sơ**. Cần thời hạn, scope, định danh, giám sát và thu hồi, đồng thời xem nghĩa vụ privacy vẫn áp dụng.
+JIT/break-glass access may be granted under designed conditions, yet **emergency access must never become blanket profile reading**. Enforce expiry, scope, identity, monitoring, and revocation while observing privacy duties.
 
-## 33. Chỉ số chất lượng quản trị tích hợp
+## 33. Integration Governance Quality Metrics
 
-| Chỉ số | Điều giúp phát hiện | Giới hạn |
+| Metric | What It Detects | Limitation |
 | --- | --- | --- |
-| Số vendor/SDK đang nhận dữ liệu cá nhân không có owner. | Shadow integration. | Registry đầy đủ chưa chứng minh dataflow thực đúng. |
-| Tỷ lệ tích hợp có purpose và data map được kiểm chứng. | Tình trạng đánh giá trước release. | Văn bản có thể đã cũ sau SDK update. |
-| Số endpoint/recipient ngoài allowlist. | Luồng dữ liệu ngoài phạm vi. | Cần phân biệt domain hạ tầng hợp lệ và bên nhận mới. |
-| Số schema drift hoặc field mới. | Nguy cơ gửi dữ liệu thừa. | Mọi thay đổi cần đánh giá nội dung, không chỉ số lượng. |
-| Số vendor dùng prompt cho mục đích riêng chưa rõ. | Thiếu điều kiện/độ minh bạch. | Không kết luận chỉ từ marketing copy. |
-| Số tích hợp thiếu kế hoạch DSAR/xóa. | Rủi ro bản sao không quản lý. | Cần test khả năng thực thi. |
-| Số subprocessor thay đổi chưa review. | Data flow hoặc nghĩa vụ thay đổi. | Tùy vai trò/điều kiện pháp lý và hợp đồng. |
-| Số bản build gửi dữ liệu trước điều kiện cần thiết. | Lỗi thời điểm xử lý. | Đánh giá theo luật và loại dữ liệu thực tế. |
-| Số offboarding còn token/job hoặc dữ liệu chưa xử lý. | Nguy cơ quyền tồn dư. | Không chỉ dựa trạng thái ticket. |
-| Thời gian xử lý sự cố với vendor. | Hiệu quả phối hợp. | Không tối ưu tốc độ bằng cách bỏ qua phân tích. |
-| Số lần vendor review được cập nhật khi đổi mục đích. | Khả năng quản lý thay đổi. | Review phải thực chất, không chỉ thay ngày. |
+| Unowned vendors/SDKs receiving personal data. | Shadow integrations. | A complete registry alone does not prove runtime flows match. |
+| % integrations with verified purpose and data map. | Pre-release review health. | Docs may go stale after SDK updates. |
+| Out-of-allowlist endpoints/recipients. | Out-of-scope data flows. | Distinguish valid infra domains from new recipients. |
+| Schema drift or newly added fields. | Excess data transmission risk. | Every change needs content review, not just counts. |
+| Vendors with unclear proprietary prompt reuse. | Missing conditions/transparency. | Never judge solely from marketing copy. |
+| Integrations lacking DSAR/deletion plans. | Unmanaged copy risk. | Execution capability must be tested. |
+| Unreviewed subprocessor changes. | Changed data flows or obligations. | Varies by legal/contractual conditions and roles. |
+| Builds sending data prior to required conditions. | Processing timing defects. | Assess per applicable law and actual data types. |
+| Offboardings with lingering tokens/jobs/data. | Residual access risk. | Do not rely solely on ticket status. |
+| Vendor incident handling time. | Coordination effectiveness. | Do not optimize speed by skipping analysis. |
+| Vendor reviews updated on purpose changes. | Change management health. | Reviews must be substantive, not date bumps. |
 
-**Đừng tối ưu chỉ số “100% vendor được duyệt nhanh”** bằng cách mặc định chấp thuận khi thiếu hồ sơ. Hiệu quả là quyết định đúng, phạm vi rõ và kiểm soát hoạt động.
+**Do not optimize for “100% fast vendor approvals”** by auto-approving incomplete files. Effectiveness means sound decisions, clear boundaries, and working controls.
 
-## 34. Bộ kiểm thử trước tích hợp và sau thay đổi
+## 34. Pre-Integration and Post-Change Test Suite
 
-| Test | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| SDK được cài nhưng tính năng chưa bật. | Không gửi dữ liệu ngoài điều kiện được xác định. |
-| Người dùng không chọn tính năng tùy chọn khi áp dụng. | Luồng phụ thuộc lựa chọn không chạy. |
-| API payload có thêm `email` do schema mới. | Allowlist chặn, phát hiện drift. |
-| Request từ tenant A chứa resource tenant B. | Bị từ chối trước gửi. |
-| File bài tập có nội dung người thứ ba. | Có giảm dữ liệu và scope xử lý phù hợp. |
-| AI retrieval trả tài liệu từ lớp khác. | Không đưa vào prompt/output cho người gọi. |
-| Client tự gửi `approved=true`. | Backend không tin. |
-| Vendor endpoint đổi URL. | Không gửi sang đích chưa được đánh giá. |
-| Vendor trả output chứa ID nhạy cảm không mong đợi. | Chặn/quarantine hoặc chuyển đánh giá. |
-| Log SDK/proxy chứa token, prompt hoặc email. | Phát hiện và sửa; không phát hành theo scope chưa đạt. |
-| Dùng test fixture giả. | Không cần dữ liệu thật để kiểm thử ban đầu. |
-| Dùng dữ liệu thật cho pilot có điều kiện. | Chỉ khi đủ thẩm quyền, điều kiện và scope đã xác minh. |
-| Vendor báo thêm subprocessor. | Trigger review theo thỏa thuận/luật áp dụng. |
-| Contract hết hạn nhưng API key còn dùng được. | Kill switch/authorization chặn. |
-| Job đã enqueue trước khi người dùng đổi lựa chọn. | Kiểm tra trạng thái hiện hành khi xử lý khi cần. |
-| Vendor gặp timeout và request retry. | Không ghi lộ payload; retry phù hợp thời hạn/scope. |
-| Xóa tài khoản người học. | Workflow xem nguồn, vendor, log, output và ngoại lệ hợp lệ. |
-| Offboarding xong nhưng token còn truy cập. | Không đóng hồ sơ thành công; thu hồi và test. |
-| Backup restore cấu hình cũ. | Chính sách/revocation hiện hành được tái áp dụng. |
-| Báo cáo tác động chỉ được tick “N/A”. | Có giải thích theo phạm vi và bằng chứng, không tự bỏ qua. |
-| SDK cập nhật tự thêm ad attribution. | Trigger đánh giá mục đích và dữ liệu mới. |
-| Giao nhầm dữ liệu sang vendor ngoài scope. | Chặn tiếp, điều tra, xử lý sự cố và quyền liên quan. |
+| SDK installed but feature disabled. | No data transmitted outside defined conditions. |
+| User does not opt into optional feature where applicable. | Choice-dependent flows do not execute. |
+| API payload adds `email` due to schema update. | Allowlist blocks it; drift detected. |
+| Request from tenant A references tenant B resource. | Rejected before transmission. |
+| Assignment file contains third-party content. | Minimization and appropriate processing scope applied. |
+| AI retrieval returns docs from another class. | Excluded from prompt/output for caller. |
+| Client self-sends `approved=true`. | Backend ignores/distrusts it. |
+| Vendor endpoint URL changes. | Blocked from transmitting to unassessed destination. |
+| Vendor output contains unexpected sensitive IDs. | Blocked/quarantined or routed for review. |
+| SDK/proxy logs contain tokens, prompts, or emails. | Detected and fixed; failing scope not released. |
+| Synthetic test fixtures used. | No real data needed for initial testing. |
+| Real data used for conditional pilot. | Only with authority, met conditions, and verified scope. |
+| Vendor announces new subprocessor. | Triggers review per applicable agreement/law. |
+| Contract expires while API key still works. | Kill switch/authorization blocks calls. |
+| Job enqueued before user changed preference. | Current state rechecked at execution where needed. |
+| Vendor times out and requests retry. | No payload leakage; retries respect TTL/scope. |
+| Learner account deletion. | Workflow covers source, vendor, logs, outputs, and valid exceptions. |
+| Offboarding complete yet token still authenticates. | Do not mark closed; revoke and retest. |
+| Backup restore reverts old config. | Current policies/revocations re-applied. |
+| Impact report ticked “N/A” only. | Scoped justification and evidence required; never auto-skipped. |
+| SDK update adds ad attribution. | Triggers new purpose and data assessment. |
+| Wrong data transmitted to out-of-scope vendor. | Halt further sends; investigate and handle incident/rights. |
 
-### 34.1. Test phải nhìn toàn tuyến
+### 34.1. Tests Must Cover the Full Pipeline
 
-Một HTTP 200 hoặc một giao diện chạy đẹp **không chứng minh** dữ liệu được xử lý đúng mục đích. Cần kết hợp review hợp đồng, dataflow, network, SDK, backend, quyền, log, retention và khả năng dừng/xóa.
+An HTTP 200 or polished UI **does not prove** compliant purpose handling. Combine contract, dataflow, network, SDK, backend, rights, log, retention, and halt/deletion checks.
 
-### 34.2. Không test bằng dữ liệu cá nhân thật khi không cần
+### 34.2. Avoid Real Personal Data in Tests When Unnecessary
 
-Ưu tiên test fixture giả. Nếu phải dùng dữ liệu cá nhân cho một kiểm thử đặc biệt, cần đánh giá căn cứ, tính cần thiết, scope, môi trường và điều kiện áp dụng; không tự mở quyền production chỉ vì “QA cần ví dụ thực tế”.
+Prefer synthetic test fixtures. If a special test requires personal data, assess basis, necessity, scope, environment, and applicable conditions—never open production access just because “QA wants real examples.”
 
-## 35. Các sai lầm và ngộ nhận phổ biến
+## 35. Common Mistakes and Misconceptions
 
-| Ngộ nhận | Tại sao không đủ? | Hướng xử lý |
+| Misconception | Why It Falls Short | Remediation |
 | --- | --- | --- |
-| “Vendor nổi tiếng nên privacy đã ổn.” | Uy tín không xác định mục đích, role, dataflow của tích hợp này. | Đánh giá đúng dịch vụ và phạm vi. |
-| “Có ISO/SOC report là xong.” | Báo cáo có phạm vi và thiên về kiểm soát cụ thể. | Đọc phạm vi, bổ sung privacy/technical review. |
-| “Chỉ gọi API, không lưu dữ liệu.” | Vendor có thể giữ log, cache, backup hoặc output. | Map toàn bộ vòng đời và bên phụ. |
-| “TLS giúp chia sẻ hợp pháp.” | Bảo mật không thay căn cứ/mục đích. | Đánh giá pháp lý và minimization riêng. |
-| “DPA cho phép mọi payload.” | Hợp đồng không thay giới hạn mục đích hoặc schema. | Gắn hợp đồng với purpose và data contract. |
-| “PoC không cần review.” | PoC có dữ liệu thật vẫn là xử lý. | Dùng dữ liệu giả hoặc đánh giá phù hợp trước. |
-| “Bỏ tên là đã ẩn danh.” | ID, thuộc tính hiếm hoặc nguồn nối còn liên kết. | Kiểm tra tái nhận diện thực tế. |
-| “Checkbox AI giải quyết mọi mục đích.” | Gợi ý, chấm bài, HR và marketing khác nhau. | Tách mục đích, căn cứ và quyền. |
-| “SDK không thu khi người dùng chưa nhấn Submit.” | Có thể tự chạy khi mở màn hình. | Network test và kiểm soát thời điểm. |
-| “Nhà cung cấp nói EU region nên không cần xem nơi khác.” | Support/log/backup/bên phụ có thể ở nơi khác. | Dataflow và nghĩa vụ chuyển theo bối cảnh. |
-| “Vendor là processor vì tự khai như vậy.” | Vai trò phụ thuộc hoạt động thực tế và luật. | Phân tích mỗi mục đích. |
-| “AI output không còn là dữ liệu cá nhân.” | Nhãn/embedding liên kết với cá nhân có thể vẫn là dữ liệu cá nhân. | Quản trị output và quyền. |
-| “Lưu prompt 30 ngày là ít nên luôn được phép.” | Thời hạn cần mục đích/căn cứ và loại dữ liệu cụ thể. | Xem cần thiết, hợp đồng, quyền và luật. |
-| “Đã duyệt vendor nên mọi SDK version đều ổn.” | Phiên bản có thể đổi field, endpoint, subprocessor. | Change trigger và retest. |
-| “Đã tắt tích hợp là dữ liệu vendor đã xóa.” | Dừng gửi không xử lý các bản sao cũ. | Offboarding và evidence. |
-| “Không có người thứ ba trong form.” | File tự do có thể chứa người khác. | Giới hạn, hướng dẫn và kiểm tra nội dung. |
-| “Legal đã review hợp đồng nên code đúng.” | API/SDK có thể gửi ngoài thỏa thuận. | Test payload, egress và output. |
-| “Không biết vendor lưu gì thì cứ bật trước.” | Không quản trị được vòng đời, quyền và sự cố. | Dừng, làm rõ, đổi vendor/thiết kế nếu cần. |
+| “Reputable vendor means privacy is handled.” | Reputation does not define this integration's purpose, roles, or dataflow. | Assess exact service and scope. |
+| “An ISO/SOC report finishes the review.” | Reports are scoped and security-focused. | Read scope; add privacy/technical review. |
+| “Just an API call, no storage.” | Vendors may retain logs, caches, backups, or outputs. | Map the entire lifecycle and subprocessors. |
+| “TLS makes sharing lawful.” | Security does not replace legal basis/purpose. | Assess legal conditions and minimization separately. |
+| “A DPA allows any payload.” | Contracts do not replace purpose limits or schemas. | Bind contracts to purposes and data contracts. |
+| “PoCs skip review.” | PoCs with real data still process personal data. | Use synthetic data or review beforehand. |
+| “Dropping names equals anonymization.” | IDs, rare attributes, and joinable sources re-identify. | Assess actual re-identification risk. |
+| “One AI checkbox covers every purpose.” | Recommendations, grading, HR, and marketing differ. | Separate purposes, bases, and rights. |
+| “SDK collects nothing until Submit is clicked.” | May auto-run on screen open. | Run network tests and control initialization timing. |
+| “Vendor claims EU region, so no other checks needed.” | Support/logs/backups/subprocessors may be elsewhere. | Map dataflows and contextual transfer duties. |
+| “Vendor is a processor because it says so.” | Roles depend on actual activities and law. | Analyze each purpose. |
+| “AI outputs aren't personal data.” | Individual-linked labels/embeddings can be personal data. | Govern outputs and rights. |
+| “30-day prompt retention is short, so always allowed.” | Retention needs specific purpose/basis and data assessment. | Check necessity, contracts, rights, and law. |
+| “Vendor approved means all SDK versions are fine.” | Versions can alter fields, endpoints, subprocessors. | Set change triggers and retest. |
+| “Disabling the integration deletes vendor data.” | Stopping sends does not purge old copies. | Execute offboarding and gather evidence. |
+| “Forms never contain third parties.” | Free-form files can include others' data. | Restrict, guide, and inspect content. |
+| “Legal reviewed the contract so code matches.” | APIs/SDKs can send beyond the agreement. | Test payloads, egress, and outputs. |
+| “Unsure what vendor keeps, let's enable first.” | Leaves lifecycle, rights, and incidents ungoverned. | Pause, clarify, switch vendors or redesign. |
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-**Câu 1.** Vì sao privacy review cần bắt đầu trước khi SDK/API nhận dữ liệu người dùng thật?
+**Question 1.** Why must privacy review start before an SDK or API receives real user data?
 
-**Gợi ý:** Khi dữ liệu đã gửi có thể tạo log, bản sao và dùng tiếp khó thu hồi; phải xác định mục đích, điều kiện và kiểm soát trước.
+**Hint:** Once sent, data can generate hard-to-retract logs, copies, and downstream uses; purposes, conditions, and controls must be set upfront.
 
-**Câu 2.** Một vendor có báo cáo kiểm toán bảo mật, có thể bỏ phân tích căn cứ xử lý không?
+**Question 2.** If a vendor holds a security audit report, can we skip analyzing processing legal bases?
 
-**Gợi ý:** Không. Security và privacy có trọng tâm khác nhau; chứng chỉ không tự tạo mục đích/căn cứ.
+**Hint:** No. Security and privacy have different focuses; certifications do not establish purposes or legal bases.
 
-**Câu 3.** Dùng dữ liệu giả trong PoC mang lại lợi ích gì?
+**Question 3.** What benefit does using synthetic data in a PoC provide?
 
-**Gợi ý:** Kiểm chứng API, chất lượng chức năng và kiến trúc mà chưa cần chia sẻ hồ sơ người dùng thật.
+**Hint:** Validates APIs, feature quality, and architecture without sharing real user profiles.
 
-**Câu 4.** Nhà cung cấp tuyên bố là processor nhưng được dùng prompt để huấn luyện sản phẩm riêng. Cần xem gì?
+**Question 4.** A vendor claims to be a processor yet may use prompts to train its own product. What must be examined?
 
-**Gợi ý:** Vai trò và mục đích thực tế, điều kiện dùng tiếp, bên nhận, hợp đồng và nghĩa vụ áp dụng.
+**Hint:** Actual roles and purposes, reuse conditions, recipients, contracts, and applicable duties.
 
-**Câu 5.** Vì sao bỏ email khỏi prompt không tự làm dữ liệu ẩn danh?
+**Question 5.** Why does omitting emails from prompts not make the data anonymous?
 
-**Gợi ý:** Metadata, ID, chủ đề hiếm và các nguồn khác có thể cho phép liên kết lại với cá nhân.
+**Hint:** Metadata, IDs, rare topics, and other sources can allow linking back to the individual.
 
-**Câu 6.** Một SDK gửi định danh thiết bị ngay khi mở ứng dụng. Đặt notice ở cuối form có thể gặp vấn đề gì?
+**Question 6.** An SDK sends device IDs on app open. What problem arises if the notice sits at the bottom of a form?
 
-**Gợi ý:** Thu đã xảy ra trước thời điểm đó; cần xem điều kiện, thời gian và cấu hình khởi tạo.
+**Hint:** Collection already occurred beforehand; inspect conditions, timing, and initialization config.
 
-**Câu 7.** Một người học tải file có thông tin bạn cùng lớp; checkbox của người gửi có tự giải quyết quyền của mọi người không?
+**Question 7.** A learner uploads a file containing classmates' details; does the uploader's checkbox cover everyone's rights?
 
-**Gợi ý:** Không. Người gửi không tự có thẩm quyền thay mọi chủ thể; cần xem nguồn, giảm dữ liệu và nghĩa vụ.
+**Hint:** No. The uploader lacks automatic authority for every individual; assess source, minimization, and duties.
 
-**Câu 8.** Vì sao cần hỏi về subprocessor khi vendor chính đã được duyệt?
+**Question 8.** Why ask about subprocessors once the primary vendor is approved?
 
-**Gợi ý:** Bên phụ có thể nhận hoặc truy cập dữ liệu, thay nơi xử lý và điều kiện vòng đời.
+**Hint:** Subprocessors may receive or access data, altering processing locations and lifecycle terms.
 
-**Câu 9.** Một region được chọn trong cấu hình có chứng minh mọi dữ liệu chỉ xử lý tại đó không?
+**Question 9.** Does selecting a region in config prove all data are processed solely there?
 
-**Gợi ý:** Không. Cần xem log, support, backup, nhà cung cấp phụ và quyền truy cập từ xa.
+**Hint:** No. Check logs, support, backups, subprocessors, and remote access permissions.
 
-**Câu 10.** Có thể dùng một checkbox “AI” cho cả gợi ý khóa, chấm bài, dự đoán và báo cáo HR không?
+**Question 10.** Can one “AI” checkbox cover course recommendations, grading, dropout prediction, and HR reporting?
 
-**Gợi ý:** Phải tách mục đích, dữ liệu, tác động, quyền và căn cứ; một lựa chọn chung có thể không phù hợp.
+**Hint:** Purposes, data, impacts, rights, and bases must be separated; one blanket option may be invalid.
 
-**Câu 11.** Nếu PEP trả allow nhưng serializer gửi toàn bộ user object, vấn đề nằm ở đâu?
+**Question 11.** If the PEP returns allow but the serializer sends the entire user object, where is the defect?
 
-**Gợi ý:** Không áp data contract và minimization tại đường gửi, thiếu kiểm chứng payload.
+**Hint:** Failure to enforce data contracts and minimization at egress, plus missing payload validation.
 
-**Câu 12.** Tại sao `consent=true` từ client không đủ làm quyết định gửi vendor?
+**Question 12.** Why is `consent=true` from a client insufficient to authorize sending to a vendor?
 
-**Gợi ý:** Cần nguồn tin cậy, phạm vi mục đích, người có thẩm quyền, tình trạng hiện hành và điều kiện thực tế.
+**Hint:** Requires a trusted source, purpose scope, authorized actor, current status, and real conditions.
 
-**Câu 13.** Trước khi release, có cần biết vendor giữ prompt bao lâu và xóa thế nào không?
+**Question 13.** Prior to release, must we know how long the vendor keeps prompts and how deletion works?
 
-**Gợi ý:** Có nếu liên quan; vòng đời, quyền và hợp đồng phải rõ. Không hứa xóa toàn bộ khi chưa kiểm chứng.
+**Hint:** Yes, where relevant; lifecycle, rights, and contracts must be clear. Never promise total erasure unverified.
 
-**Câu 14.** Trong tình huống nào nên dừng thay vì cố hoàn tất checklist?
+**Question 14.** When should a team stop rather than force-completing a checklist?
 
-**Gợi ý:** Thiếu mục đích/căn cứ phù hợp, không biết dữ liệu đi đâu, vendor dùng ngoài scope hoặc không kiểm soát tác động.
+**Hint:** Missing valid purpose/basis, unknown data destinations, out-of-scope vendor reuse, or uncontrollable impact.
 
-**Câu 15.** Vendor cập nhật SDK thêm advertising attribution. Có cần đánh giá lại không?
+**Question 15.** The vendor updates the SDK to add advertising attribution. Is re-assessment needed?
 
-**Gợi ý:** Có thể làm phát sinh mục đích, loại dữ liệu hoặc bên nhận mới; kiểm tra điều kiện và luồng trước khi bật.
+**Hint:** It may introduce new purposes, data types, or recipients; verify conditions and flows before enabling.
 
-**Câu 16.** Một tài khoản vendor hết hợp đồng nhưng token vẫn chạy. Offboarding đã hoàn tất chưa?
+**Question 16.** A vendor contract ended, yet its token still works. Is offboarding complete?
 
-**Gợi ý:** Chưa; cần thu hồi quyền thật, job và bản sao, rồi kiểm chứng.
+**Hint:** No; revoke real permissions, jobs, and copies, then verify.
 
-**Câu 17.** Vì sao kết quả AI gắn nhãn cá nhân cần nằm trong privacy review?
+**Question 17.** Why do AI results labeling individuals belong in a privacy review?
 
-**Gợi ý:** Dữ liệu suy luận có thể liên kết, tác động tới người học, có sai số và quyền/retention riêng.
+**Hint:** Inferred data can be linkable, impact learners, contain errors, and carry separate rights/retention.
 
-**Câu 18.** Một job enqueue khi người dùng còn bật tính năng, chạy sau khi thay đổi lựa chọn. Nên làm gì?
+**Question 18.** A job enqueued while a feature was enabled executes after the user changes preferences. What should happen?
 
-**Gợi ý:** Kiểm tra trạng thái hiện hành khi thực thi trong phạm vi yêu cầu; không chỉ dựa quyết định cũ.
+**Hint:** Recheck current state at execution within required scope rather than relying on stale decisions.
 
-**Câu 19.** Vì sao privacy review phải xét cả log, backup và ticket support?
+**Question 19.** Why must privacy reviews inspect logs, backups, and support tickets?
 
-**Gợi ý:** Chúng có thể chứa bản sao dữ liệu thật với người nhận, quyền và thời hạn mới.
+**Hint:** They can retain real data copies with different recipients, permissions, and retention limits.
 
-**Câu 20.** Làm sao chứng minh một tích hợp không gửi email?
+**Question 20.** How do you verify an integration does not transmit emails?
 
-**Gợi ý:** Dùng test payload, quan sát network/SDK/proxy/log trên các nhánh và kiểm soát allowlist.
+**Hint:** Run test payloads, inspect network/SDK/proxy/logs across branches, and enforce allowlists.
 
-## 37. Checklist đánh giá privacy trước khi tích hợp
+## 37. Pre-Integration Privacy Assessment Checklist
 
-### A. Nhu cầu và phạm vi
+### A. Need and Scope
 
-- [ ] Đã xác định tính năng, mục đích và lợi ích thực, không chỉ “tiện dùng dịch vụ”.
-- [ ] Đã xem phương án không tích hợp, xử lý nội bộ hoặc dùng dữ liệu giả/tổng hợp/ít trường.
-- [ ] Đã xác định loại tích hợp: SDK, API, webhook, AI, hosting, support hoặc BI.
-- [ ] Đã xác định bên gửi, vendor, pháp nhân, người phụ trách và các bên nhận tiếp theo.
-- [ ] Đã mô tả loại dữ liệu, nguồn, nhóm chủ thể, độ nhạy cảm và người thứ ba.
-- [ ] Đã xem liệu đầu vào tự do có chứa thông tin ngoài schema hay không.
-- [ ] Đã xác định output, embedding, nhãn suy luận và mục đích dùng tiếp.
-- [ ] Có owner nghiệp vụ, kỹ thuật, privacy và quản lý vendor.
+- [ ] Feature, purpose, and real benefit defined—not just “convenient service.”
+- [ ] Alternatives evaluated: no integration, internal processing, or synthetic/aggregated/minimal-field data.
+- [ ] Integration type identified: SDK, API, webhook, AI, hosting, support, or BI.
+- [ ] Sender, vendor, legal entity, accountable owners, and onward recipients identified.
+- [ ] Data types, sources, subject groups, sensitivity, and third-party presence described.
+- [ ] Checked whether free-form inputs may contain out-of-schema information.
+- [ ] Outputs, embeddings, inferred labels, and onward uses identified.
+- [ ] Business, technical, privacy, and vendor management owners assigned.
 
-### B. Nghĩa vụ, quyền và tác động
+### B. Obligations, Rights, and Impact
 
-- [ ] Có phân tích vai trò các bên theo hoạt động và luật áp dụng.
-- [ ] Mục đích, căn cứ/điều kiện xử lý được xác định cho luồng dự kiến.
-- [ ] Notice và lựa chọn/quyền theo mục đích được thiết kế đúng thời điểm và phạm vi.
-- [ ] Không coi consent/Terms/DPA là giấy phép xử lý mọi dữ liệu.
-- [ ] Có xem dữ liệu trẻ em, người lao động, người thứ ba và dữ liệu nhạy cảm.
-- [ ] Có đánh giá PIA/DPIA hoặc tương đương khi luật/rủi ro yêu cầu.
-- [ ] Đã xem quyền truy cập/sửa/xóa/hạn chế/phản đối/rút lại khi phù hợp.
-- [ ] Có kênh phối hợp quyền và sự cố với vendor.
-- [ ] Không dùng dữ liệu đã thu cho mục đích mới chỉ vì sẵn có.
-- [ ] Còn điểm pháp lý quan trọng chưa rõ thì chưa bật luồng dữ liệu thật ngoài scope.
+- [ ] Role analysis performed per activity under applicable law.
+- [ ] Purpose and legal basis/conditions established for the proposed flow.
+- [ ] Purpose-scoped notices and choices/rights designed for proper timing and scope.
+- [ ] Consent/Terms/DPA not treated as blanket permission for any data processing.
+- [ ] Children's, employee, third-party, and sensitive data considered.
+- [ ] PIA/DPIA or equivalent assessed when law or risk requires.
+- [ ] Access/rectification/erasure/restriction/objection/withdrawal rights evaluated as appropriate.
+- [ ] Rights and incident coordination channels with vendor established.
+- [ ] Existing data not reused for new purposes merely because available.
+- [ ] If major legal points remain unclear, real out-of-scope data flows kept off.
 
-### C. Vendor, hợp đồng và nơi xử lý
+### C. Vendor, Contracts, and Locations
 
-- [ ] Đã xác định hợp đồng/thỏa thuận phù hợp, giới hạn mục đích và dùng tiếp.
-- [ ] Đã xác định subprocessor, bên nhận phụ và cơ chế thay đổi.
-- [ ] Có xem nơi lưu, nơi xử lý, backup, support và quyền truy cập từ xa.
-- [ ] Điều kiện chuyển dữ liệu giữa khu vực pháp lý được đánh giá khi liên quan.
-- [ ] Báo cáo security được đọc đúng phạm vi, không dùng logo như bằng chứng duy nhất.
-- [ ] Có điều kiện về retention/xóa/trả và kết thúc dịch vụ.
-- [ ] Có quy trình vendor notify, incident cooperation và đầu mối xử lý.
-- [ ] Có cơ chế đánh giá lại khi vendor đổi điều khoản, nơi xử lý hoặc subprocessor.
+- [ ] Appropriate contracts/agreements, purpose limits, and onward-use restrictions reviewed.
+- [ ] Subprocessors, onward recipients, and change mechanisms identified.
+- [ ] Storage, processing, backup, support, and remote access locations examined.
+- [ ] Cross-jurisdictional data transfer conditions evaluated where relevant.
+- [ ] Security reports read within exact scope; logos not treated as sole proof.
+- [ ] Retention/deletion/return and termination terms established.
+- [ ] Vendor notification, incident cooperation, and handling contacts defined.
+- [ ] Re-assessment triggers set for vendor terms, location, or subprocessor changes.
 
-### D. Kỹ thuật và kiểm thử
+### D. Technical and Testing
 
-- [ ] Dataflow có request, response, SDK, log, cache, queue, backup, output và vendor.
-- [ ] Payload có field allowlist và tenant/purpose gate.
-- [ ] Không gửi credential, email, bài làm hoặc thông tin ngoài scope.
-- [ ] Có kiểm soát egress và quyền/API key tối thiểu khi phù hợp.
-- [ ] Test dữ liệu giả được thực hiện trước pilot có dữ liệu thật.
-- [ ] Đã test SDK khởi tạo, network, header/query/body và luồng lỗi.
-- [ ] Đã test hành vi khi người dùng không bật tính năng hoặc thay đổi lựa chọn khi áp dụng.
-- [ ] Đã test retry, queue, stale permission và khi vendor timeout.
-- [ ] Đã kiểm tra log/proxy/APM/support không chứa bản sao dữ liệu thừa.
-- [ ] Đã test AI retrieval theo tenant và kiểm soát output khi có.
-- [ ] Có kill switch, phát hiện drift và chặn khi thiếu điều kiện.
-- [ ] Quyết định kỹ thuật không tin cờ `approved` do client tự gửi.
-- [ ] Có quyết định phát hành đúng scope, version và bằng chứng điều kiện đã đạt.
+- [ ] Dataflow covers requests, responses, SDKs, logs, caches, queues, backups, outputs, and vendor.
+- [ ] Payloads enforce field allowlists and tenant/purpose gates.
+- [ ] Credentials, emails, submissions, or out-of-scope info never transmitted.
+- [ ] Minimal egress controls and API key/permission scoping applied where suitable.
+- [ ] Synthetic data tests executed prior to any real-data pilot.
+- [ ] SDK initialization, network, headers/queries/bodies, and error paths tested.
+- [ ] Behavior tested when users leave features off or change choices where applicable.
+- [ ] Retries, queues, stale permissions, and vendor timeouts tested.
+- [ ] Logs/proxies/APM/support checked to avoid redundant data copies.
+- [ ] Per-tenant AI retrieval and output controls tested where applicable.
+- [ ] Kill switch, drift detection, and unmet-condition blocks implemented.
+- [ ] Technical decisions never trust client-asserted `approved` flags.
+- [ ] Release decision issued with exact scope, version, and verified evidence.
 
-### E. Vận hành và kết thúc
+### E. Operations and Offboarding
 
-- [ ] Có trigger review khi đổi dữ liệu, purpose, model, SDK, vendor hoặc region.
-- [ ] Có giám sát schema/payload/recipient drift mà không ghi thừa nội dung cá nhân.
-- [ ] Có rà soát định kỳ tương xứng với rủi ro và điều kiện thực tế.
-- [ ] Có phương án ứng phó khi gửi dữ liệu sai hoặc vendor xảy ra sự cố.
-- [ ] Có thể dừng request, webhook, scheduler và job đang chờ.
-- [ ] Có thể thu hồi token, service account, quyền support và endpoint.
-- [ ] Có inventory dữ liệu đã gửi, output, log, cache, backup, subprocessor.
-- [ ] Có phương án xử lý bản sao/xóa/trả, bằng chứng và phần còn tồn.
-- [ ] Không tự kết luận xóa hoàn toàn chỉ từ một thông báo của vendor.
-- [ ] Hồ sơ đánh giá và bằng chứng được bảo vệ, có thời hạn lưu riêng phù hợp.
-- [ ] Mọi sai lệch đã xảy ra được xử lý trung thực, không hợp thức hóa hồi tố.
-- [ ] Những lần triển khai mới không tự tái sử dụng approval cũ khi scope thay đổi.
+- [ ] Review triggers set for data, purpose, model, SDK, vendor, or region changes.
+- [ ] Schema/payload/recipient drift monitored without over-logging personal contents.
+- [ ] Periodic reviews scheduled proportionate to risk and reality.
+- [ ] Response plan ready for misdirected data or vendor incidents.
+- [ ] Capability to halt requests, webhooks, schedulers, and pending jobs.
+- [ ] Capability to revoke tokens, service accounts, support access, and endpoints.
+- [ ] Inventory maintained of sent data, outputs, logs, caches, backups, subprocessors.
+- [ ] Copy handling/deletion/return, evidence, and residual tracking planned.
+- [ ] Total deletion never claimed solely from a generic vendor statement.
+- [ ] Assessment records and evidence secured with dedicated retention limits.
+- [ ] Any past deviations handled transparently, never retroactively approved.
+- [ ] New deployments do not reuse old approvals when scope shifts.
 
-Checklist giúp quản trị quá trình lựa chọn và tích hợp bên thứ ba, **không tự chứng minh mọi nghĩa vụ pháp lý đã được đáp ứng hoặc không còn rủi ro quyền riêng tư**.
+This checklist helps govern third-party selection and integration, **yet does not by itself prove all legal duties are satisfied or zero privacy risk remains**.
 
-## 38. Kết luận
+## 38. Conclusion
 
-**Đánh giá privacy trước khi tích hợp** là cách đưa câu hỏi “dữ liệu có nên đi đến bên này không?” vào **thời điểm thiết kế**, thay vì chỉ hỏi “API đã hoạt động chưa?” sau khi dữ liệu thật được gửi đi. Một tích hợp tốt có **mục đích cụ thể, dữ liệu tối thiểu, vai trò các bên rõ, điều kiện xử lý được đánh giá, hợp đồng và bên nhận được kiểm soát, khả năng thực hiện quyền, lưu/xóa và bằng chứng kỹ thuật trên luồng thật**.
+**Pre-integration privacy assessment** brings the question “should data go to this party?” to **design time**, rather than asking “does the API work yet?” after real data have already left. A sound integration has a **specific purpose, minimal data, clear party roles, assessed processing conditions, controlled contracts and recipients, operational rights support, defined retention/deletion, and technical verification on live flows**.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, đánh giá vendor không tách khỏi Privacy by Design, giới hạn mục đích, thông báo minh bạch, quyền của chủ thể, kiểm soát chia sẻ và đánh giá tác động. **Phê duyệt cũng không phải đích cuối**: SDK, model, subprocessor, hợp đồng và luồng dữ liệu có thể đổi; tổ chức phải tiếp tục kiểm tra, dừng khi điều kiện mất hiệu lực và kết thúc có bằng chứng.
+Within the **SECURITY_DATA_PROTECTION_PRIVACY** module, vendor evaluation cannot be separated from Privacy by Design, purpose limitation, collection minimization, transparent notice, subject rights, sharing controls, and impact assessments. **Approval is not the finish line**: SDKs, models, subprocessors, contracts, and data flows change; organizations must keep monitoring, halt when conditions lapse, and offboard with evidence.
 
-**Trước khi thêm một SDK, gửi request đầu tiên hay cấp quyền cho nhà cung cấp, hãy hỏi: “Bên này thật sự cần dữ liệu nào, để làm gì, ai còn nhận hoặc dùng tiếp, những quyền và nghĩa vụ nào áp dụng, và chúng ta sẽ chứng minh thế nào rằng dữ liệu đi đúng phạm vi rồi được dừng hoặc xử lý khi cần?”**
+**Before adding an SDK, sending the first request, or granting vendor access, ask: “What data does this party truly need, for what purpose, who else receives or reuses them, which rights and obligations apply, and how will we prove data stayed within scope and were halted or handled when required?”**

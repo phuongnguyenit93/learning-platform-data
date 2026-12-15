@@ -1,287 +1,287 @@
-# Identity reactivation — Kích hoạt lại danh tính
+# Identity reactivation
 
-## 1. Kích hoạt lại danh tính là gì?
+## 1. What is identity reactivation?
 
-An từng có tài khoản nhân viên trong một tổ chức. Khi An tạm nghỉ, tổ chức vô hiệu hóa khả năng truy cập. Một thời gian sau, An quay lại làm việc và quản lý yêu cầu mở lại tài khoản.
+An previously held an employee account in an organization. When An went on leave, the organization disabled access. Some time later, An returns to work and a manager requests reopening the account.
 
-Thao tác đổi `enabled=false` thành `enabled=true` có thể làm tài khoản đăng nhập được, nhưng chưa trả lời những câu hỏi quan trọng:
+Changing `enabled=false` to `enabled=true` may allow the account to log in, yet leaves crucial questions unanswered:
 
-- Quan hệ làm việc của An có đang hợp lệ không?
-- Tài khoản bị vô hiệu hóa chỉ vì tạm nghỉ hay còn một lý do an ninh chưa được giải quyết?
-- Các phương thức xác thực cũ có còn được tin cậy không?
-- Những quyền nào vẫn cần thiết cho công việc hiện tại?
-- Các ứng dụng đích có còn giữ nhóm, vai trò hoặc liên kết cũ không?
+- Is An's work relationship currently valid?
+- Was the account disabled solely for leave, or is an unresolved security reason still present?
+- Are old authentication methods still trustworthy?
+- Which permissions remain necessary for current duties?
+- Do target applications still hold old groups, roles, or bindings?
 
-**Identity reactivation là quá trình đánh giá và khôi phục khả năng hoạt động của một danh tính hoặc các tài khoản liên quan sau thời gian không hoạt động hay bị vô hiệu hóa, theo điều kiện và chính sách hiện hành.** Trong IAM, đây là một chuyển trạng thái có kiểm soát của vòng đời danh tính, bao gồm điều kiện đủ tư cách, xác thực, phân quyền và trạng thái ở các hệ thống liên quan.
+**Identity reactivation is the process of evaluating and restoring the operational capability of an identity or related accounts after a period of inactivity or disablement, according to current conditions and policies.** In IAM, this is a controlled lifecycle state transition encompassing eligibility, authentication, authorization, and state across connected systems.
 
-Mục tiêu là đưa đúng chủ thể trở lại khả năng truy cập cần thiết cho hiện tại. Lịch sử tài khoản giúp điều tra và đối soát, nhưng không phải bản sao cấu hình để tự động khôi phục mọi quyền cũ.
+The goal is to return the right subject to the access needed for the present. Account history aids investigation and reconciliation, but is not a configuration template to automatically restore all old permissions.
 
-## 2. Phân biệt với các thao tác gần nhau
+## 2. Distinguish from closely related operations
 
-| Hoạt động | Vấn đề chính | Quan hệ với reactivation |
+| Activity | Primary focus | Relationship to reactivation |
 | --- | --- | --- |
-| Mở khóa đăng nhập | Một cơ chế xác thực đang chặn thử đăng nhập, chẳng hạn do nhiều lần thất bại | Có thể chỉ xử lý khóa kỹ thuật; không tự thay đổi tư cách hoạt động của danh tính |
-| Khôi phục tài khoản | Người dùng mất khả năng sử dụng phương thức xác thực hoặc cần lấy lại quyền kiểm soát | Có thể cần trong reactivation, nhưng không tự xác nhận người dùng còn đủ điều kiện truy cập |
-| Đặt lại mật khẩu | Thay một bí mật xác thực | Không tự xóa lý do vô hiệu hóa hoặc khôi phục quyền |
-| Reactivation | Chủ thể hoặc tài khoản cần trở lại hoạt động sau thời gian bị giới hạn | Cần đánh giá điều kiện hiện tại và phối hợp nhiều thành phần IAM |
-| Cấp lại quyền | Một quyền cụ thể được phê duyệt và cấp mới hoặc cấp lại | Có thể đi sau reactivation; cần xét riêng theo công việc |
-| Tuyển lại hoặc tiếp nhận lại | Tổ chức thiết lập một quan hệ mới với người từng làm việc | Có thể dùng lại liên kết danh tính khi được kiểm chứng, nhưng quyền phải xét theo quan hệ mới |
-| Khôi phục dữ liệu | Lấy lại hồ sơ, tài liệu hoặc dữ liệu từ kho lưu | Không đồng nghĩa cho người cũ quyền truy cập dữ liệu đó |
+| Login unlock | An authentication mechanism is blocking login attempts, e.g., due to repeated failures | May resolve only a technical lockout; does not alter identity standing |
+| Account recovery | User lost an authentication method or needs to regain control | May be needed during reactivation, yet does not confirm the user remains eligible for access |
+| Password reset | Replace an authentication secret | Does not clear disablement reasons or restore permissions |
+| Reactivation | Subject or account needs to return to active operation after restriction | Requires evaluating current conditions and coordinating multiple IAM components |
+| Re-granting permissions | A specific permission is approved and newly granted or re-granted | May follow reactivation; must be evaluated per current role |
+| Rehire or re-onboarding | Organization establishes a new relationship with a former worker | May reuse verified identity link, while permissions must reflect the new relationship |
+| Data recovery | Restore profiles, documents, or data from storage | Does not mean giving the former holder access to that data |
 
-Một tài khoản có thể đang hoạt động về mặt vòng đời nhưng bị khóa đăng nhập tạm thời. Ngược lại, mật khẩu có thể đúng và MFA có thể thành công, trong khi tài khoản vẫn không được phép sử dụng vì quan hệ tổ chức đã chấm dứt.
+An account may be active from a lifecycle perspective yet temporarily locked out of login. Conversely, a password may be right and MFA may succeed while the account remains disallowed because the organizational relationship ended.
 
-Đối với tài khoản đã xóa, không mặc nhiên coi việc phục hồi bản ghi từ bản sao lưu là reactivation hợp lệ. Tổ chức cần xác định có được khôi phục hay phải tạo tài khoản mới, cách giữ định danh và cách bảo vệ liên kết với chủ thể. Không tái sử dụng định danh của người cũ cho một người khác chỉ vì tên đăng nhập đã trống.
+For deleted accounts, do not assume restoring a record from backup is a valid reactivation. The organization must decide whether restoration is allowed or a new account is required, how identifiers are preserved, and how subject binding is protected. Never reuse a former person's identifier for someone else merely because a username became free.
 
-## 3. Trước hết phải hiểu lý do vô hiệu hóa
+## 3. First understand the reason for disablement
 
-Lý do vô hiệu hóa quyết định điều kiện mở lại. Một quy trình duy nhất chỉ yêu cầu “quản lý đồng ý” sẽ bỏ sót các tình huống có bản chất khác nhau.
+The disablement reason determines reopening conditions. A single workflow requiring only "manager approval" misses scenarios of fundamentally different natures.
 
-| Nguyên nhân | Điều cần xác nhận trước khi mở lại | Điểm cần tránh |
+| Cause | What to confirm before reopening | What to avoid |
 | --- | --- | --- |
-| Tạm nghỉ và nay trở lại | Quan hệ hiện tại, ngày có hiệu lực và công việc được phân công | Giữ nguyên mọi quyền của vị trí trước khi nghỉ |
-| Không sử dụng trong thời gian dài | Chủ thể còn đủ điều kiện, nhu cầu sử dụng và độ tin cậy của phương thức xác thực | Cho rằng chưa có sự cố nghĩa là mọi dữ liệu cũ vẫn phù hợp |
-| Nghi tài khoản bị chiếm | Kết luận xử lý sự cố, điều kiện gỡ chặn và các phương thức phải thay thế | Mở lại chỉ vì người dùng đặt được mật khẩu mới |
-| Chấm dứt quan hệ rồi quay lại | Quan hệ mới có hiệu lực, cách liên kết đúng người và chính sách tiếp nhận lại | Khôi phục vai trò và dữ liệu truy cập của quan hệ đã kết thúc |
-| Vô hiệu hóa nhầm hoặc lỗi đồng bộ | Nguồn đúng, nguyên nhân và phiên bản trạng thái hiện tại | Dùng một sự kiện cũ để ghi đè lần vô hiệu hóa mới hơn |
-| Bị chặn bởi nhiều chính sách | Mỗi điều kiện chặn đã được xử lý bởi bên có trách nhiệm | Gỡ một điều kiện rồi bỏ qua các điều kiện chặn còn lại |
+| Leave and now returning | Current relationship, effective date, and assigned duties | Keeping all permissions from the pre-leave position |
+| Long-term inactivity | Subject remains eligible, usage need exists, and authentication method reliability | Assuming no incident means all old data remains appropriate |
+| Suspected account compromise | Incident resolution conclusion, lift conditions, and factors requiring replacement | Reopening merely because the user set a new password |
+| Relationship ended and returning | New effective relationship, proper person linking, and re-onboarding policy | Restoring roles and data access from the terminated relationship |
+| Accidental disablement or sync error | Correct source, root cause, and current state version | Letting a stale event overwrite a newer disablement |
+| Blocked by multiple policies | Every blocking condition addressed by its accountable party | Clearing one condition and ignoring remaining holds |
 
-Một tài khoản có thể có nhiều lý do chặn đồng thời. Ví dụ, nguồn nhân sự cho biết An đã quay lại, nhưng bộ phận an ninh vẫn giữ điều kiện chặn liên quan đến sự cố. Hai thông tin không phủ định lẫn nhau: An có thể đủ tư cách nhân viên nhưng tài khoản chưa đủ điều kiện hoạt động.
+An account may carry multiple simultaneous blocking reasons. For example, HR indicates An returned, while security retains a block tied to an incident. The two facts do not contradict each other: An may hold employee eligibility while the account is not yet eligible to operate.
 
-Cần mô hình hóa từng điều kiện thay vì lưu một trường văn bản “disabled” rồi để người cuối cùng cập nhật quyết định tất cả. Bên xác nhận quan hệ tổ chức không mặc nhiên có thẩm quyền kết thúc một biện pháp chặn an ninh.
+Model each condition individually instead of storing one `"disabled"` text field where the last writer decides everything. An organization confirming relationship standing does not implicitly hold authority to close a security block.
 
-## 4. Những lớp trạng thái phải xem xét riêng
+## 4. State layers that must be evaluated separately
 
-Một danh tính thường liên quan đến nhiều lớp dữ liệu và quyền kiểm soát:
+An identity typically spans multiple layers of data and controls:
 
-1. **Chủ thể:** tài khoản này đang đại diện cho ai?
-2. **Quan hệ với tổ chức:** người đó là nhân viên, đối tác hay thành viên nào, trong giai đoạn nào?
-3. **Tài khoản và điều kiện chặn:** tài khoản được phép hoạt động hay đang bị giới hạn vì lý do cụ thể?
-4. **Phương thức xác thực và khôi phục:** mật khẩu, passkey, khóa bảo mật hoặc kênh khôi phục nào còn được chấp nhận?
-5. **Quyền được cấp:** nhóm, vai trò, quyền trực tiếp, quyền có thời hạn và quyền quản trị nào đang tồn tại?
-6. **Phiên và token:** các khả năng truy cập đã phát hành trước đó được xử lý ra sao?
-7. **Hệ thống đích:** mỗi ứng dụng, thư mục hoặc môi trường hạ tầng đã áp dụng thay đổi nào?
+1. **Subject:** whom does this account represent?
+2. **Organizational relationship:** in what capacity is the person participating (employee, partner, member), and for what period?
+3. **Account and blocking conditions:** is the account allowed to operate or restricted for a specific reason?
+4. **Authentication and recovery methods:** which passwords, passkeys, security keys, or recovery channels remain accepted?
+5. **Granted permissions:** which groups, roles, direct grants, time-bound rights, and administrative rights exist?
+6. **Sessions and tokens:** how are previously issued access capabilities handled?
+7. **Target systems:** what changes has each application, directory, or infrastructure environment applied?
 
-Các lớp này không luôn chuyển trạng thái cùng lúc. Tài khoản ở IAM có thể đã sẵn sàng, trong khi ứng dụng đích vẫn đang bị chặn chờ đối soát quyền. Cũng có thể tài khoản trung tâm đã bị tắt nhưng một tài khoản cục bộ hoặc token cũ ở nơi khác vẫn còn được chấp nhận.
+These layers do not always transition simultaneously. An IAM account may be ready while a target app remains blocked pending permission reconciliation. Or the central account may be off while a local account or old token elsewhere is still accepted.
 
-Thiết kế cần xác định trạng thái và trách nhiệm cho từng lớp, đồng thời thể hiện rõ phạm vi nào đã hoàn tất. Một thông báo “đã kích hoạt lại” phải đi kèm khả năng biết nó áp dụng cho tài khoản trung tâm hay cả các hệ thống đích bắt buộc.
+Designs must define states and accountability per layer while clearly representing which scope is complete. A "reactivated" notice must indicate whether it applies to the central account or all mandatory target systems.
 
-## 5. Các điều kiện để đủ tư cách kích hoạt lại
+## 5. Conditions for reactivation eligibility
 
-### 5.1. Nguồn có thẩm quyền phải xác nhận quan hệ hiện tại
+### 5.1. Authoritative source must confirm current relationship
 
-Nguồn nhân sự có thể quản lý quan hệ lao động; hệ thống quản lý đối tác có thể quản lý hợp đồng hoặc người bảo trợ của khách. Nguồn cần phù hợp với loại chủ thể và quan hệ đang xét.
+HR may manage employment relationships; partner management systems may manage contractor agreements or sponsors. The source must fit the subject type and relationship under evaluation.
 
-Không dùng một email “tôi đã quay lại” làm bằng chứng duy nhất rằng quan hệ tổ chức đã có hiệu lực. Yêu cầu của quản lý có thể là một đầu vào cho quy trình, nhưng cần biết quản lý được phê duyệt điều gì và dữ liệu nguồn nào phải được đối chiếu.
+Do not use a freeform "I am back" email as sole proof that an organizational relationship is effective. A manager's request can be an input to the workflow, yet it must be clear what the manager can approve and which source data must be reconciled.
 
-Nếu nguồn không truy cập được hoặc dữ liệu mâu thuẫn, hệ thống chưa có đủ cơ sở kết luận. Không tự chuyển “không biết” thành “đang hoạt động”.
+If the source is unreachable or data conflicts, the system lacks sufficient basis to conclude. Never automatically convert "unknown" into "active."
 
-### 5.2. Phải gỡ đúng những điều kiện chặn cần thiết
+### 5.2. Clear the exact required blocking conditions
 
-Mỗi điều kiện chặn nên có loại, chủ thể chịu trách nhiệm, thời điểm và trạng thái xử lý. Việc xóa một cờ trong IAM không nên thay thế quyết định của bên có thẩm quyền đối với lý do chặn đó.
+Each blocking condition should have a type, accountable owner, timestamp, and resolution state. Clearing a flag in IAM must not substitute for an authorized decision regarding that block reason.
 
-Ví dụ:
+Example:
 
 ```text
-Quan hệ nhân viên hiện tại:          hợp lệ
-Điều kiện chặn do tạm nghỉ:          đã được gỡ
-Điều kiện chặn do sự cố an ninh:      chưa được gỡ
-Kết luận cho yêu cầu mở lại:         chưa đủ điều kiện
+Current employee relationship:        valid
+Leave-of-absence hold:                released
+Security incident hold:               not released
+Reopen request conclusion:            ineligible
 ```
 
-Nếu có quy trình truy cập khẩn cấp, đó phải là một cơ chế được quy định riêng về người phê duyệt, phạm vi, thời hạn và kiểm toán. Không dùng reactivation như một cách ngầm bỏ qua điều kiện chặn còn hiệu lực.
+If an emergency access workflow exists, it must be a separately defined mechanism regarding approvers, scope, duration, and audit. Do not use reactivation as an implicit bypass around active blocking conditions.
 
-### 5.3. Liên kết với đúng chủ thể
+### 5.3. Bind to the right subject
 
-Tìm được một hồ sơ cũ trùng tên chưa đủ để kết luận người đang yêu cầu là chủ thể của hồ sơ đó. Dùng định danh ổn định và liên kết được kiểm soát; trường hợp chưa rõ cần kiểm chứng bổ sung.
+Finding an old profile with a matching name is insufficient to conclude the requester is that profile's subject. Use stable identifiers and controlled bindings; ambiguous cases require additional verification.
 
-Với người quay lại sau khi chấm dứt quan hệ, tổ chức có thể giữ cùng một định danh chủ thể nếu chính sách cho phép và việc đối chiếu đủ tin cậy. Quan hệ làm việc mới vẫn cần được phân biệt với quan hệ cũ. Một số hệ thống có thể cần tài khoản mới; lựa chọn đó không được dẫn tới tự động kế thừa quyền chỉ vì là cùng một người.
+For someone returning after termination, the organization may retain the same subject identifier if policy permits and reconciliation is trustworthy. The new work relationship must still be distinguished from the old one. Some systems may require a new account; that choice must never cause automatic permission inheritance simply because it is the same person.
 
-### 5.4. Kiểm tra thời điểm có hiệu lực
+### 5.4. Check effective timing
 
-Phê duyệt trước ngày trở lại không đồng nghĩa tài khoản được mở ngay. Cần xác định thời điểm cho phép áp dụng và kiểm tra lại điều kiện khi thực sự chuyển trạng thái.
+Approval ahead of a return date does not mean opening the account immediately. Define when application is permitted and re-check conditions when actually transitioning state.
 
-Trong khoảng từ lúc phê duyệt tới lúc thực thi, nguồn có thể thay đổi, người dùng có thể rời tổ chức hoặc xuất hiện điều kiện chặn mới. Một yêu cầu được chấp thuận hôm qua không nên là mệnh lệnh vô điều kiện cho mọi thời điểm sau đó.
+Between approval and execution, the source could change, the user could leave the organization, or a new hold could appear. A request approved yesterday should not be an unconditional command for every subsequent moment.
 
-## 6. Kiểm tra lại xác thực, MFA và khả năng khôi phục
+## 6. Re-verify authentication, MFA, and recovery capability
 
-### 6.1. Chọn biện pháp theo lý do và rủi ro
+### 6.1. Choose measures based on reason and risk
 
-Không phải mọi reactivation đều cần thu lại toàn bộ bằng chứng danh tính hoặc thay tất cả phương thức xác thực. Cần đánh giá độ tin cậy hiện tại và nguyên nhân vô hiệu hóa.
+Not every reactivation requires re-collecting all identity documents or replacing every authentication method. Evaluate current trustworthiness and the cause of disablement.
 
-- Nếu tài khoản tạm nghỉ có kiểm soát, phương thức xác thực vẫn còn được chấp nhận và không có dấu hiệu mất kiểm soát, chính sách có thể cho tiếp tục dùng sau bước xác nhận phù hợp.
-- Nếu tài khoản bị nghi chiếm quyền, cần xử lý những phương thức, bí mật và khả năng khôi phục có thể bị ảnh hưởng theo kết luận sự cố.
-- Nếu người dùng không còn phương thức đáng tin cậy, phải đi qua quy trình khôi phục hoặc đăng ký lại phù hợp, giữ liên kết với đúng chủ thể.
+- If the account was paused in a controlled leave, authentication methods remain acceptable, and there are no signs of lost control, policy may allow continued use after an appropriate confirmation step.
+- If account compromise is suspected, handle potentially affected methods, secrets, and recovery capabilities per incident conclusion.
+- If the user no longer holds a trusted method, route through an appropriate recovery or re-registration workflow, preserving binding to the right subject.
 
-Một phương thức đã bị thu hồi không được tự động chuyển trở lại tin cậy chỉ vì tài khoản được mở. Với thông tin có khả năng đã lộ, việc dùng lại có thể khôi phục chính khả năng truy cập của kẻ tấn công.
+A revoked method must not automatically revert to trusted merely because the account opened. For potentially exposed credentials, reusing them can restore the attacker's exact access.
 
-### 6.2. Đăng ký lại không được trở thành đường bỏ qua
+### 6.2. Re-registration must not become a bypass
 
-Người đang đề nghị mở tài khoản không thể tự xác nhận mình bằng cách khai một email mới rồi dùng email đó để đăng ký MFA, nếu các bước ấy chưa đáp ứng yêu cầu chứng minh chủ thể.
+A requester seeking to reopen an account cannot self-verify by entering a new email and using it to register MFA if those steps fail to prove the subject.
 
-Máy chủ cần bảo vệ liên kết giữa yêu cầu reactivation, kết quả kiểm chứng hoặc khôi phục và phương thức xác thực mới. Nếu cho thêm khóa bảo mật, passkey hay phương thức khác, kết quả phải thuộc đúng tài khoản và ngữ cảnh đã được cho phép.
+The server must protect the binding between the reactivation request, proofing or recovery results, and the new authentication method. If adding a security key, passkey, or other method, results must belong to the authorized account and context.
 
-Thông báo về thay đổi có thể giúp chủ thể phát hiện bất thường, nhưng việc gửi thông báo không tự thay thế kiểm chứng hay phê duyệt.
+Change notifications help the subject detect anomalies, yet sending a notification does not replace proofing or approval.
 
-### 6.3. Không khôi phục phiên hoặc token đã bị thu hồi
+### 6.3. Do not restore revoked sessions or tokens
 
-Kích hoạt lại tài khoản không nên làm sống lại các phiên đã kết thúc, mã khôi phục đã dùng hoặc token đã bị thu hồi. Người dùng cần thiết lập khả năng truy cập mới theo điều kiện hiện tại.
+Reactivating an account should not revive ended sessions, used recovery codes, or revoked tokens. The user must establish fresh access under current conditions.
 
-Hệ thống cũng phải biết khả năng thu hồi thực tế của từng thành phần. Tắt hoặc bật tài khoản tại nhà cung cấp danh tính không có nghĩa mọi ứng dụng lập tức kiểm tra lại tất cả token đã phát hành. Tùy kiến trúc, cần kiểm tra trạng thái tại tài nguyên, cơ chế thu hồi, giới hạn thời gian chấp nhận hoặc chính sách phiên phù hợp.
+The system must also understand the actual revocation capabilities of each component. Disabling or enabling an account at the identity provider does not mean every application immediately re-checks all issued tokens. Depending on architecture, state checks at resources, revocation mechanisms, acceptance time limits, or appropriate session policies are needed.
 
-Nếu một ứng dụng còn chấp nhận thông tin cũ, đây là khoảng trễ cần được quản lý, không phải bằng chứng việc thu hồi hay reactivation đã hoàn tất trên toàn hệ thống.
+If an application still accepts stale credentials, that is a lag window to manage, not evidence that revocation or reactivation completed system-wide.
 
-## 7. Tính lại quyền theo hiện tại
+## 7. Recompute permissions for the present
 
-### 7.1. Lịch sử quyền chỉ là dữ liệu tham khảo
+### 7.1. Permission history is only reference data
 
-Trước khi nghỉ, An từng là quản trị viên dự án Phoenix. Khi quay lại, An làm việc ở dự án Atlas với nhiệm vụ đọc tài liệu. Sao chép lại nhóm và vai trò cũ sẽ cấp quyền không cần thiết.
+Before going on leave, An was an administrator for project Phoenix. Upon returning, An works on project Atlas with document read duties. Copying old groups and roles grants unneeded permissions.
 
-Một kế hoạch quyền hiện tại có thể gồm:
+A current permission plan may include:
 
-| Hạng mục | Lịch sử | Quyết định cho lần trở lại |
+| Item | History | Decision for return |
 | --- | --- | --- |
-| Quyền cơ bản của nhân viên | Đã từng có | Tính từ quan hệ hiện tại và chính sách đang áp dụng |
-| Thành viên Phoenix | Đã kết thúc | Không tự khôi phục |
-| Quyền đọc Atlas | Chưa từng có | Cấp sau khi có quan hệ hoặc phê duyệt phù hợp |
-| Quản trị sản xuất | Đã từng được cấp | Yêu cầu phê duyệt và điều kiện đặc quyền hiện tại |
-| Ngoại lệ có thời hạn | Đã hết hiệu lực | Không mở lại chỉ vì tài khoản hoạt động trở lại |
+| Baseline employee permissions | Previously held | Compute from current relationship and applicable policy |
+| Phoenix membership | Ended | Do not auto-restore |
+| Atlas read permission | Never held | Grant after matching relationship or approval |
+| Production administration | Previously granted | Require current privileged approval and conditions |
+| Time-bound exceptions | Expired | Do not reopen merely because account became active |
 
-Nếu cần cấp lại một quyền đã kết thúc, nên ghi nhận đó là một quyết định hiện tại với phạm vi và thời hạn mới. Không xóa dấu vết kết thúc trong lịch sử để làm như quyền chưa bao giờ bị thu hồi.
+If an ended permission must be granted again, record it as a current decision with a new scope and duration. Do not erase termination trails from history to make it appear as though the permission was never revoked.
 
-### 7.2. RBAC và ABAC đều cần dữ liệu mới
+### 7.2. Both RBAC and ABAC need fresh data
 
-Với RBAC, hệ thống tính vai trò từ nhiệm vụ, đơn vị, quan hệ và các phê duyệt hiện tại. Việc gán lại mọi vai trò cũ làm suy yếu nguyên tắc ít quyền nhất và có thể tạo xung đột nhiệm vụ.
+With RBAC, the system computes roles from current duties, unit, relationship, and approvals. Re-assigning all old roles weakens least privilege and can create separation-of-duties conflicts.
 
-Với ABAC, các thuộc tính như trạng thái nhân viên, tổ chức, tư cách dự án và trạng thái thiết bị cần có nguồn và độ mới phù hợp. Một tài khoản vừa bật lại vẫn có thể bị đánh giá sai nếu bộ máy chính sách nhận thuộc tính cũ trong cache hoặc token.
+With ABAC, attributes such as employment status, organization, project standing, and device state require authoritative sources and freshness. A newly re-enabled account can still be mis-evaluated if the policy engine receives stale attributes from caches or tokens.
 
-Quyền quản trị và quyền được cấp đúng lúc cần luồng riêng phù hợp với rủi ro. Reactivation của tài khoản thông thường không đồng nghĩa mở lại phiên quản trị hoặc đặc quyền trước đây.
+Administrative permissions and just-in-time grants require separate flows aligned with risk. Reactivating a regular account does not mean reopening prior administrative sessions or privileges.
 
-### 7.3. Dữ liệu cũ và quyền sở hữu tài nguyên
+### 7.3. Legacy data and resource ownership
 
-Một hộp thư, kho mã hoặc thư mục cũ có thể chứa thông tin từ vai trò trước. Quyết định cho phép truy cập chúng phải dựa trên nhu cầu và chính sách hiện tại, không chỉ dựa vào việc đó từng là tài khoản của An.
+An old mailbox, code repository, or directory may contain information from a prior role. Permitting access to them must rely on current need and policy, not solely on the fact that it used to be An's account.
 
-Nếu tài nguyên đã chuyển người quản lý, đã lưu trữ hoặc đã được phân loại khác, cần xử lý theo trạng thái đó. Khôi phục khả năng đăng nhập, khôi phục dữ liệu và trao quyền sở hữu là các quyết định cần phân biệt.
+If resources were reassigned, archived, or reclassified, handle them according to that state. Restoring login capability, recovering data, and transferring ownership are decisions that must be distinguished.
 
-## 8. Quy trình reactivation từ yêu cầu tới đối soát
+## 8. Reactivation workflow from request to reconciliation
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu có định danh giao dịch] --> B[Xác định đúng chủ thể, tài khoản và quan hệ]
-    B --> C[Đọc lý do vô hiệu hóa và các điều kiện chặn]
-    C --> D[Đối chiếu nguồn và thời điểm có hiệu lực]
-    D --> E{Đủ tư cách mở lại?}
-    E -->|Chưa đủ| F[Giữ chặn, bổ sung hoặc từ chối có lý do]
-    E -->|Đủ| G[Kiểm chứng chủ thể và phương thức xác thực phù hợp]
-    G --> H[Tính kế hoạch quyền hiện tại và phê duyệt]
-    H --> I[Kiểm tra lại điều kiện trước khi áp dụng]
-    I --> J[Cập nhật trạng thái có kiểm soát]
-    J --> K[Đối soát và áp dụng tại từng hệ thống đích]
-    K --> L{Các hạng mục bắt buộc đã đạt?}
-    L -->|Chưa| M[Giữ giới hạn theo phạm vi và xử lý lỗi]
+    A[Receive request with transaction ID] --> B[Identify right subject, account, and relationship]
+    B --> C[Read disablement reasons and blocking holds]
+    C --> D[Reconcile source and effective time]
+    D --> E{Eligible to reopen?}
+    E -->|Insufficient| F[Keep blocked, supplement, or reject with reason]
+    E -->|Eligible| G[Verify subject and appropriate auth methods]
+    G --> H[Compute current permission plan and approvals]
+    H --> I[Re-check conditions before applying]
+    I --> J[Update state under concurrency control]
+    J --> K[Reconcile and apply at each target system]
+    K --> L{Mandatory items satisfied?}
+    L -->|No| M[Maintain scoped restrictions and handle errors]
     M --> K
-    L -->|Rồi| N[Ghi nhận hoàn tất trong phạm vi xác định]
-    N --> O[Theo dõi truy cập và thay đổi tiếp theo]
+    L -->|Yes| N[Record completion within defined scope]
+    N --> O[Monitor subsequent access and changes]
 ```
 
-### 8.1. Tiếp nhận và ghi nhận quyết định
+### 8.1. Intake and decision recording
 
-Yêu cầu cần nêu chủ thể, tài khoản, tổ chức, lý do, thời điểm mong muốn và bên đề nghị. Quyền tạo yêu cầu không đồng nghĩa quyền phê duyệt hoặc tự thực thi.
+Requests must specify subject, account, organization, reason, desired timing, and requester. Authority to create a request does not equal authority to approve or self-execute.
 
-Quyết định nên gắn với một phạm vi và chính sách cụ thể. Nếu cần phân tách nhiệm vụ, người có lợi từ quyền được mở không tự phê duyệt cho mình. Những thay đổi nhạy cảm cần có trách nhiệm rõ ràng thay vì một thao tác quản trị không ghi nhận lý do.
+Decisions should bind to a specific scope and policy. Where separation of duties is required, the beneficiary of the opened permissions does not self-approve. Sensitive changes require clear accountability rather than unlogged administrative edits.
 
-### 8.2. Tính kế hoạch trước khi bật hệ thống đích
+### 8.2. Compute plan before enabling target systems
 
-Với mỗi hệ thống đích, cần biết trạng thái mong muốn: tài khoản có cần hoạt động không, thuộc nhóm nào, có quyền trực tiếp nào phải xóa và những thông tin xác thực cũ nào phải được xử lý.
+For each target system, determine desired state: should the account be active, which groups apply, which direct grants must be removed, and which old credentials must be handled.
 
-Nếu bật tài khoản đích trước khi loại bỏ quyền cũ, có thể xuất hiện một khoảng thời gian người dùng được truy cập bằng các quyền không còn phù hợp. Khi hệ thống hỗ trợ, hãy chuẩn bị hoặc điều chỉnh quyền trong trạng thái bị chặn, xác nhận kết quả rồi mới mở khả năng sử dụng theo chính sách.
+Enabling the target account before removing old permissions can create a window where the user accesses resources with obsolete rights. When supported by the system, prepare or adjust permissions while blocked, confirm results, and only then permit use per policy.
 
-Nếu một đích không hỗ trợ thứ tự an toàn đó, cần một thiết kế kiểm soát khác phù hợp với khả năng của nó. Không báo thành công chỉ vì API bật tài khoản trả về kết quả thuận lợi.
+If a target does not support that safe ordering, design compensating controls suited to its capabilities. Never report success merely because an enable-account API call returned okay.
 
-### 8.3. Kiểm tra lại ngay trước khi chuyển trạng thái
+### 8.3. Re-check immediately before transitioning state
 
-Tại thời điểm áp dụng, cần xác nhận điều kiện nguồn và phê duyệt vẫn phù hợp, không có điều kiện chặn mới, kế hoạch quyền chưa bị thay thế và yêu cầu chưa bị hủy hoặc hết hạn.
+At application time, confirm source conditions and approvals remain valid, no new holds appeared, the permission plan has not been superseded, and the request is not cancelled or expired.
 
-Kiểm tra và cập nhật cục bộ nên được bảo vệ bằng cơ chế chuyển trạng thái có điều kiện thích hợp. Ghi nhận phiên bản đã đánh giá giúp phát hiện trường hợp một thay đổi mới xuất hiện trong lúc yêu cầu đang xử lý.
+Local checks and updates should be guarded by appropriate conditional state transitions. Recording the evaluated version helps detect whether a new change occurred while the request was processing.
 
-Một giao dịch cơ sở dữ liệu cục bộ không thể bảo đảm mọi nguồn bên ngoài giữ nguyên trạng thái. Vì vậy, ngoài điều kiện chuyển trạng thái, hệ thống còn cần xử lý sự kiện mới, đối soát và thực thi chính sách truy cập hiện tại.
+A local database transaction cannot guarantee external sources stay unchanged. Thus, alongside transition guards, the system needs new event handling, reconciliation, and current access policy enforcement.
 
-### 8.4. Theo dõi trạng thái theo từng đích
+### 8.4. Track status per target
 
-Có thể quản lý trạng thái yêu cầu như sau:
+Request status can be managed as follows:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `requested` | Yêu cầu đã được tiếp nhận |
-| `pending_checks` | Đang kiểm tra nguồn, điều kiện chặn hoặc phương thức xác thực |
-| `pending_approval` | Cần quyết định từ bên có thẩm quyền |
-| `scheduled` | Đủ điều kiện lập lịch nhưng chưa tới thời điểm áp dụng |
-| `applying` | Đang thực hiện kế hoạch và cập nhật các đích |
-| `partially_applied` | Một số đích đã đạt, một số còn chờ hoặc lỗi |
-| `completed` | Các điều kiện và đích bắt buộc trong phạm vi yêu cầu đã được xác nhận |
-| `rejected` | Không đủ điều kiện và đã kết thúc yêu cầu |
-| `cancelled` | Yêu cầu đã hủy, không được tiếp tục áp dụng |
+| `requested` | Request received |
+| `pending_checks` | Checking source, blocking holds, or authentication methods |
+| `pending_approval` | Awaiting decision from authorized party |
+| `scheduled` | Eligible and scheduled, effective time not yet reached |
+| `applying` | Executing plan and updating targets |
+| `partially_applied` | Some targets achieved, others pending or failed |
+| `completed` | Mandatory conditions and targets in request scope confirmed |
+| `rejected` | Ineligible and request closed |
+| `cancelled` | Request cancelled, must not continue applying |
 
-Đây là mô hình minh họa, không phải danh sách trạng thái bắt buộc. Trạng thái yêu cầu phải tách khỏi trạng thái tài khoản và trạng thái từng hệ thống đích. Việc hoàn tất ở một phạm vi không được làm ứng dụng khác tự mở quyền chưa được kiểm tra.
+This is an illustrative model, not a mandatory status list. Request state must be separated from account state and individual target system states. Completing one scope must not cause another application to open unverified permissions.
 
-## 9. Sự kiện cũ, xử lý lặp và thay đổi đồng thời
+## 9. Stale events, idempotency, and concurrent changes
 
-### 9.1. Sự kiện đến muộn không được làm sống lại tài khoản
+### 9.1. Late events must not revive accounts
 
-Giả sử nguồn nhân sự phát sự kiện cho An trở lại làm việc, sau đó phát một thay đổi mới chấm dứt quan hệ. Nếu sự kiện trở lại đến IAM muộn hơn, hệ thống không nên áp dụng nó chỉ vì vừa nhận được.
+Suppose HR emits a return-to-work event for An, then emits a newer termination change. If the return event arrives at IAM later, the system must not apply it merely because it was received last.
 
-Cần phân biệt thời điểm sự kiện đến với thứ tự hoặc phiên bản thay đổi tại nguồn. Có thể dùng phiên bản theo hồ sơ nguồn, kiểm tra trạng thái hiện tại hoặc cơ chế tương đương mà nguồn hỗ trợ. Không so sánh một cách tùy ý các số phiên bản từ những nguồn khác nhau như thể chúng cùng một dãy.
+Distinguish event arrival time from source change order or version. Use source record versions, current source state queries, or equivalent mechanisms supported by the source. Never arbitrarily compare version numbers across different sources as if they shared one sequence.
 
-Thông tin về thời điểm có hiệu lực cũng cần được hiểu đúng. Một bản tin mới hơn về mặt tiếp nhận có thể chứa thay đổi cũ hoặc một điều kiện chỉ có hiệu lực trong tương lai.
+Effective timestamp metadata must also be interpreted accurately. A message received more recently may carry an old change or a condition effective only in the future.
 
-### 9.2. Thử lại an toàn không có nghĩa thực hiện lại mọi lần
+### 9.2. Safe retry does not mean re-executing every time
 
-Một yêu cầu có thể được gửi lại vì lỗi mạng. Các bước cập nhật cần nhận diện giao dịch và có cách áp dụng lặp an toàn, tránh cấp lại nhiều lần hoặc tạo tài khoản trùng.
+A request may be resent due to network failures. Update steps need transaction identification and idempotent application to avoid repeated grants or duplicate accounts.
 
-Nếu yêu cầu reactivation đã hoàn tất rồi tài khoản bị vô hiệu hóa bởi một sự kiện mới, gửi lại yêu cầu cũ chỉ nên trả hoặc ghi nhận kết quả cũ theo quyền được phép xem. Nó không được kích hoạt tài khoản lần nữa. Lần mở lại tiếp theo cần một quyết định mới trên trạng thái hiện tại.
+If a reactivation request completed and the account was later disabled by a newer event, resending the old request should only return or note the prior result as permitted by access rules. It must never activate the account again. A subsequent reopening requires a new decision on current state.
 
-### 9.3. Khi kế hoạch chỉ áp dụng được một phần
+### 9.3. When a plan applies only partially
 
-Giả sử cổng tài liệu đã sẵn sàng, nhưng hệ thống quản lý dự án chưa xóa được một nhóm cũ. Không nên mở tài khoản tại đích đó trước khi giải quyết sai lệch. Trạng thái một phần cần nêu rõ hạng mục nào còn bị chặn và ai xử lý.
+Suppose the document portal is ready, yet the project management system failed to remove an old group. Do not open the account at that target before resolving the discrepancy. Partial state must indicate which item remains blocked and who handles it.
 
-Việc khắc phục thất bại không có nghĩa sao chép lại toàn bộ cấu hình cũ. Nếu bước cấp quyền mới lỗi, giữ trạng thái bảo vệ phù hợp và đối soát lại kế hoạch. Nếu có thay đổi an ninh mới, phải dừng hoặc điều chỉnh các bước còn lại theo chính sách.
+Recovering from failure does not mean copying the whole old configuration back. If a new permission grant step fails, maintain appropriate protective state and reconcile the plan. If a new security change occurs, stop or adjust remaining steps per policy.
 
-Không giả định hệ thống IAM và tất cả ứng dụng đích hỗ trợ một giao dịch nguyên tử chung. Cần quản lý việc gửi lại, kết quả từng bước và kiểm tra trạng thái thực tế ở đích.
+Never assume IAM and all target applications share a single atomic transaction. Manage retries, per-step results, and actual state checks at targets.
 
-## 10. Ví dụ xuyên suốt: An quay lại với nhiệm vụ mới
+## 10. End-to-end example: An returns with new duties
 
-### 10.1. Trạng thái trước khi quay lại
+### 10.1. Pre-return state
 
-An từng là quản trị viên Phoenix. Trong thời gian tạm nghỉ, tài khoản IAM bị vô hiệu hóa, các phiên bị xử lý theo chính sách và tư cách dự án đã kết thúc. Một ứng dụng cũ vẫn còn lưu tên nhóm quản trị nhưng tài khoản tại đó đang bị chặn.
+An was previously a Phoenix administrator. During leave, the IAM account was disabled, sessions were handled per policy, and project membership ended. A legacy application still retains the admin group name while the account there is blocked.
 
-Khi trở lại, An được phân công đọc tài liệu Atlas. Không có yêu cầu khôi phục quyền quản trị Phoenix.
+Upon return, An is assigned to read Atlas documents. There is no request to restore Phoenix admin permissions.
 
-### 10.2. Kiểm tra tư cách và độ tin cậy
+### 10.2. Eligibility and trustworthiness checks
 
-Nguồn nhân sự xác nhận quan hệ hiện tại và ngày trở lại. Hệ thống kiểm tra không còn điều kiện chặn khác. Quy trình cũng xác nhận người nhận lại tài khoản là đúng An và đánh giá phương thức xác thực hiện có theo chính sách.
+HR confirms current relationship and return date. The system checks that no other blocking holds exist. The workflow also verifies the person reclaiming the account is genuinely An and evaluates existing authentication methods against policy.
 
-Nếu có lý do nghi ngờ phương thức cũ, An thực hiện quy trình thay thế phù hợp. Các phiên đã thu hồi không được khôi phục; lần sử dụng mới cần xác thực theo điều kiện hiện tại.
+If there is reason to doubt an old method, An follows an appropriate replacement workflow. Revoked sessions are not restored; new usage requires authenticating under current conditions.
 
-### 10.3. Lập và áp dụng kế hoạch quyền
+### 10.3. Build and apply the permission plan
 
-Kế hoạch gồm quyền cơ bản của nhân viên và quyền đọc Atlas đã được phê duyệt. Quyền quản trị Phoenix không được đưa vào kế hoạch.
+The plan includes baseline employee permissions and approved Atlas read access. Phoenix admin permissions are omitted from the plan.
 
-Ở ứng dụng cũ, hệ thống phải loại bỏ nhóm quản trị còn lưu và xác nhận trạng thái phù hợp trước khi cho An sử dụng tài khoản tại đó. Nếu thao tác xóa nhóm thất bại, đích này vẫn bị chặn; các phần khác chỉ được mở trong phạm vi chính sách cho phép.
+In the legacy application, the system must strip the retained admin group and confirm appropriate state before letting An use the account there. If removing the group fails, that target remains blocked; other parts open only within policy-permitted scope.
 
-### 10.4. Một điều kiện mới xuất hiện
+### 10.4. A new condition appears
 
-Trong lúc chờ đích cuối cùng, bộ phận an ninh thêm một điều kiện chặn mới. Hệ thống phải tiếp nhận thay đổi đó, dừng các bước chưa áp dụng và xử lý những khả năng truy cập đã mở theo chính sách tương ứng.
+While waiting on the final target, security adds a new blocking hold. The system must ingest that change, halt unapplied steps, and handle already-opened access capabilities per corresponding policy.
 
-Phê duyệt trước đó không được dùng để bỏ qua điều kiện mới. Sau khi điều kiện chặn được giải quyết, hệ thống đánh giá lại trên dữ liệu hiện tại thay vì tiếp tục vô điều kiện từ điểm đã dừng.
+Prior approvals must not be used to bypass the new hold. Once the blocking hold is resolved, the system re-evaluates on current data rather than resuming unconditionally from where it stopped.
 
-### 10.5. Hoàn tất có bằng chứng
+### 10.5. Completion with evidence
 
-Yêu cầu chỉ hoàn tất khi các điều kiện và đích bắt buộc trong phạm vi đã đạt. Kiểm toán ghi nhận tài khoản được mở theo quan hệ nào, kế hoạch quyền nào, ai phê duyệt và kết quả áp dụng ở đâu.
+The request completes only when mandatory conditions and targets in scope are met. Audits record under which relationship the account opened, which permission plan applied, who approved, and where results were applied.
 
-Khi nhiệm vụ của An thay đổi lần nữa, quyền tiếp tục được quản lý theo vòng đời. Reactivation không biến kế hoạch quyền hiện tại thành một cấu hình cố định cho tương lai.
+When An's duties change again, permissions continue to be managed across the lifecycle. Reactivation does not turn the current permission plan into a permanent future configuration.
 
-## 11. Dữ liệu cần lưu và trách nhiệm quyết định
+## 11. Data to retain and decision accountability
 
-Một bản ghi quy trình có thể giữ các thông tin tối thiểu để điều phối và đối soát. Ví dụ sau chỉ minh họa mô hình nội bộ:
+A workflow record can hold minimal details for orchestration and reconciliation. The following example illustrates an internal model only:
 
 ```json
 {
@@ -300,88 +300,88 @@ Một bản ghi quy trình có thể giữ các thông tin tối thiểu để �
 }
 ```
 
-Trong ví dụ, `pending_checks` cho biết các bước chưa hoàn tất; một kế hoạch quyền đã có tham chiếu không đồng nghĩa đã được phê duyệt hoặc áp dụng. Thời điểm `effectiveNotBefore` chỉ là giới hạn không áp dụng sớm hơn, không phải lệnh tự động bỏ qua các kiểm tra khi tới giờ.
+In the example, `pending_checks` indicates incomplete steps; an entitlement plan reference does not mean it has been approved or applied. `effectiveNotBefore` is merely a constraint against applying earlier, not an instruction to auto-skip checks when the hour arrives.
 
-Những dữ liệu cần đối chiếu như phiên bản quan hệ, điều kiện chặn, kết quả kiểm tra phương thức xác thực và phiên bản kế hoạch có thể được lưu trực tiếp hoặc tham chiếu trong hệ thống điều phối. Cần phân biệt bằng chứng lịch sử với dữ liệu hiện tại được dùng để thực thi.
+Data needed for reconciliation—such as relationship version, blocking holds, authentication method check outcomes, and plan version—can be stored directly or referenced in the orchestrator. Distinguish historical evidence from current operational state used for enforcement.
 
-Phân công trách nhiệm thường gồm:
+Accountability assignment typically includes:
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibility |
 | --- | --- |
-| Nguồn quản lý quan hệ | Xác nhận quan hệ tổ chức và thời điểm có hiệu lực |
-| Bên quản lý điều kiện chặn | Xác định khi nào lý do chặn thuộc phạm vi của mình đã được xử lý |
-| Quản lý công việc hoặc chủ tài nguyên | Xác nhận nhu cầu và phạm vi quyền hiện tại |
-| Hệ thống IAM | Điều phối chính sách, liên kết chủ thể, trạng thái tài khoản và yêu cầu cấp phát |
-| Chủ ứng dụng đích | Bảo đảm thay đổi được áp dụng và có thể đối soát tại đích |
-| Chủ thể được mở lại | Hoàn thành bước xác nhận hoặc đăng ký phương thức theo yêu cầu |
+| Relationship source | Confirm organizational relationship and effective time |
+| Hold owner | Determine when a blocking reason within their scope is resolved |
+| Work manager or resource owner | Confirm current need and permission scope |
+| IAM system | Orchestrate policies, subject binding, account state, and provisioning requests |
+| Target application owner | Ensure changes are applied and reconcilable at target |
+| Subject being reopened | Complete confirmation or method registration steps as required |
 
-Phạm vi thực tế phụ thuộc tổ chức, nhưng cần rõ ai có thẩm quyền cho quyết định nào. Một tài khoản quản trị có khả năng kỹ thuật sửa trạng thái không có nghĩa người dùng tài khoản đó được tự phê duyệt mọi trường hợp.
+Actual scope depends on the organization, yet it must be clear who holds authority for which decision. An admin account having technical ability to edit status does not mean that account's user can self-approve every case.
 
-## 12. SSO, liên kết danh tính và workload
+## 12. SSO, identity linking, and workloads
 
-### 12.1. Mở tài khoản ở nhà cung cấp danh tính chưa đủ
+### 12.1. Opening the account at the identity provider is insufficient
 
-Trong kiến trúc SSO, cần kiểm tra cả trạng thái ở nhà cung cấp danh tính và tài khoản cục bộ của ứng dụng. Một ứng dụng có đăng nhập cục bộ, khóa API hoặc phiên riêng có thể có đường truy cập khác với SSO.
+In SSO architectures, check both state at the identity provider and local application accounts. An application with local logins, API keys, or separate sessions may have access paths distinct from SSO.
 
-Ngược lại, ứng dụng có thể tự tạo tài khoản khi đăng nhập lần đầu hoặc khi thấy tài khoản chưa tồn tại. Luồng đó không nên vô tình tạo lại quyền cho người đang bị chặn hoặc bỏ qua quy trình reactivation. Điều kiện tiếp nhận và ánh xạ chủ thể phải nhất quán với trạng thái vòng đời hiện tại.
+Conversely, an application might auto-create accounts on first login or when no account exists. That flow must not accidentally recreate permissions for a blocked user or bypass reactivation workflows. Intake conditions and subject mapping must remain consistent with current lifecycle state.
 
-Với OAuth/OIDC hoặc liên kết danh tính, phản hồi đăng nhập hợp lệ không tự mang ý nghĩa “được phép khôi phục mọi quyền cũ”. Cần hiểu định danh trong phạm vi bên phát hành, ngữ nghĩa các thuộc tính và cách thay đổi trạng thái được truyền sang bên nhận.
+With OAuth/OIDC or federated identities, a valid login response does not mean "allowed to restore all old permissions." Understand issuer-scoped identifiers, attribute semantics, and how state changes propagate to relying parties.
 
-### 12.2. Workload có điều kiện trở lại hoạt động riêng
+### 12.2. Workloads have their own return-to-service conditions
 
-Với dịch vụ nền, container hoặc tác vụ tự động, không dùng hồ sơ nhân sự làm cơ sở duy nhất cho việc kích hoạt lại danh tính của phần mềm. Cần xác nhận workload còn được triển khai, có chủ sở hữu chịu trách nhiệm, có mục đích hoạt động và đáp ứng các điều kiện của môi trường.
+For background services, containers, or automated jobs, do not use HR records as the sole basis for reactivating software identities. Confirm the workload remains deployed, has an accountable owner, an active purpose, and satisfies environment conditions.
 
-Nếu thông tin xác thực của workload đã bị thu hồi hoặc có khả năng lộ, không khôi phục lại chỉ để dịch vụ chạy được. Cần cấp khả năng xác thực mới theo cơ chế phù hợp và tính lại phạm vi quyền cần thiết. Quyền của workload cũng không tự đi theo quyền cá nhân trước đây của người vận hành.
+If workload credentials were revoked or potentially exposed, do not restore them just so the service runs. Issue fresh authentication capabilities via an appropriate mechanism and recompute required permission scope. Workload permissions also do not automatically follow an operator's prior personal permissions.
 
-## 13. Kiểm toán, bảo vệ dữ liệu và theo dõi vận hành
+## 13. Auditing, data protection, and operational monitoring
 
-### 13.1. Kiểm toán phải cho biết vì sao tài khoản được mở lại
+### 13.1. Audits must explain why an account reopened
 
-Dấu vết cần hỗ trợ trả lời:
+Audit trails should help answer:
 
-- Tài khoản bị vô hiệu hóa vì những lý do nào?
-- Điều kiện nào đã được gỡ, ai chịu trách nhiệm và bằng quyết định nào?
-- Quan hệ tổ chức và danh tính chủ thể được xác nhận ra sao?
-- Chính sách, dữ liệu và kế hoạch quyền nào được dùng khi áp dụng?
-- Phương thức xác thực nào được giữ, thay thế hoặc tiếp tục bị thu hồi?
-- Hệ thống đích nào đã đạt, thất bại hoặc vẫn bị chặn?
-- Có sự kiện mới nào làm thay đổi quyết định trong lúc xử lý không?
+- For which reasons was the account disabled?
+- Which conditions were lifted, who was accountable, and by what decision?
+- How were the organizational relationship and subject identity confirmed?
+- Which policy, data, and permission plan applied at execution?
+- Which authentication methods were kept, replaced, or remained revoked?
+- Which target systems succeeded, failed, or stayed blocked?
+- Did any new event alter the decision during processing?
 
-Không ghi mật khẩu, mã OTP, mã khôi phục hay token truy cập vào log. Thông tin sự cố và bằng chứng danh tính có thể nhạy cảm; cần phân quyền đọc theo nhiệm vụ và chỉ giữ dữ liệu cần thiết cho mục đích đã xác định.
+Do not log passwords, OTPs, recovery codes, or access tokens. Incident details and identity evidence can be sensitive; enforce role-based read access and keep only data needed for defined purposes.
 
-### 13.2. Các chỉ báo hữu ích
+### 13.2. Useful indicators
 
-Theo dõi thời gian từ khi đủ điều kiện có hiệu lực tới khi khả năng truy cập cần thiết được khôi phục, số yêu cầu chờ theo từng nguyên nhân, tỷ lệ lỗi ở các đích và độ trễ đối soát.
+Track time from effective eligibility to required access restoration, pending requests by reason, target failure rates, and reconciliation lag.
 
-Cũng cần theo dõi quyền cũ bị phát hiện còn tồn tại, yêu cầu bị chặn vì sự kiện mới, các lần xử lý ngoại lệ và trường hợp mở nhầm được xác nhận. Tỷ lệ mở lại thành công cao không tự chứng minh quy trình đúng nếu hệ thống bỏ qua kiểm tra hoặc không biết trạng thái thực tế tại đích.
+Also monitor stale permissions discovered still active, requests blocked by newer events, exception handlings, and confirmed erroneous reopenings. A high reactivation success rate does not prove a sound workflow if the system skips checks or lacks visibility into true target state.
 
-Đánh giá vận hành nên bao gồm cả khả năng phục hồi công việc cho người hợp lệ và khả năng ngăn người chưa đủ điều kiện quay lại truy cập.
+Operational evaluations should encompass both restoring work for eligible people and preventing ineligible people from regaining access.
 
-## 14. Những ngộ nhận và câu hỏi kiểm tra
+## 14. Misconceptions and verification questions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Reactivation chỉ là bật lại một cờ | Cần xem xét quan hệ, điều kiện chặn, xác thực, quyền và các đích liên quan |
-| Nhân sự báo active thì có thể bỏ mọi chặn | Nguồn nhân sự xác nhận quan hệ; điều kiện chặn khác vẫn cần xử lý đúng thẩm quyền |
-| Đã là cùng người thì dùng lại toàn bộ quyền cũ | Quyền phụ thuộc công việc và chính sách hiện tại |
-| Đặt lại mật khẩu là đủ sau mọi sự cố | Còn phải xem các phương thức, phiên, token, quyền và điều kiện xử lý sự cố liên quan |
-| Phê duyệt một lần thì không cần kiểm tra lại lúc áp dụng | Dữ liệu và điều kiện chặn có thể thay đổi trong thời gian chờ |
-| Yêu cầu cũ gửi lại phải tiếp tục bật tài khoản | Yêu cầu cũ không được ghi đè một lần vô hiệu hóa mới |
-| IAM báo thành công nghĩa là mọi ứng dụng đã sẵn sàng | Cần xác nhận theo từng đích và phạm vi hoàn tất |
+| Reactivation is just flipping a flag back on | Must review relationships, blocking holds, authentication, permissions, and related targets |
+| HR reporting active clears all blocks | HR confirms relationship; other holds still require handling by proper authority |
+| Same person means reusing all old permissions | Permissions depend on current duties and policy |
+| Password reset suffices after any incident | Must also review related methods, sessions, tokens, permissions, and incident remediation |
+| Once approved, no re-check is needed at application | Data and blocking holds can change while waiting |
+| Resending an old request should keep enabling the account | Stale requests must not overwrite newer disablements |
+| IAM reporting success means all apps are ready | Must confirm per target and completion scope |
 
-Để tự kiểm tra một thiết kế, hãy trả lời:
+To self-test a design, answer:
 
-1. Nếu nguồn nhân sự báo hợp lệ nhưng có điều kiện chặn an ninh, hệ thống quyết định theo nguyên tắc nào?
-2. Nếu tài khoản từng là quản trị viên nhưng công việc mới chỉ cần đọc tài liệu, quyền nào được cấp lại và ai phê duyệt?
-3. Nếu sự kiện kích hoạt lại cũ đến sau sự kiện vô hiệu hóa mới, hệ thống nhận biết bằng cách nào?
-4. Nếu một đích chưa xóa được nhóm cũ, tài khoản tại đích đó được giữ ở trạng thái nào?
-5. Nếu người dùng mất phương thức xác thực, quy trình nào chứng minh người nhận phương thức mới là đúng chủ thể?
-6. Nếu yêu cầu đã hoàn tất nhưng sau đó bị chặn lại, gửi lại yêu cầu cũ có thể làm mở tài khoản không?
+1. If HR reports valid status yet a security hold exists, by what rule does the system decide?
+2. If an account used to be admin yet the new job only needs reading documents, which permissions are re-granted and who approves?
+3. If an old reactivation event arrives after a new disablement event, how does the system recognize it?
+4. If one target fails to remove an old group, in what state is the account held at that target?
+5. If a user lost their authentication method, which workflow proves the recipient of a new method is the right subject?
+6. If a request completed and was later blocked again, can resending the old request reopen the account?
 
-Những câu hỏi này giúp kiểm tra tính liên tục của quyết định qua nhiều lớp IAM, thay vì chỉ kiểm tra một API cập nhật trạng thái.
+These questions test decision continuity across IAM layers rather than testing only a single status-update API.
 
-## 15. Điểm cần ghi nhớ
+## 15. Key takeaways
 
-Identity reactivation là quyết định khôi phục khả năng hoạt động dựa trên điều kiện hiện tại. Quy trình cần hiểu lý do vô hiệu hóa, xác nhận quan hệ và chủ thể, xử lý các điều kiện chặn, kiểm tra phương thức xác thực và tính lại quyền theo nguyên tắc ít quyền nhất.
+Identity reactivation is a decision to restore operational capability based on current conditions. Workflows must understand the disablement reason, verify the relationship and subject, resolve blocking holds, validate authentication methods, and recompute permissions following least privilege.
 
-Kết quả chỉ có ý nghĩa khi trạng thái tại các hệ thống liên quan được áp dụng và đối soát rõ ràng. Quyền, phiên hoặc thông tin xác thực đã thu hồi không tự sống lại; yêu cầu và sự kiện cũ không được ghi đè quyết định mới. Sau khi mở lại, danh tính vẫn tiếp tục được quản lý qua xác thực, phân quyền, giám sát và thu hồi trong suốt vòng đời.
+Outcomes are meaningful only when states across connected systems are applied and clearly reconciled. Revoked permissions, sessions, or credentials must not automatically revive; old requests and events must not overwrite newer decisions. Once reopened, the identity continues to be managed through authentication, authorization, monitoring, and revocation throughout its lifecycle.

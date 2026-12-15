@@ -1,55 +1,55 @@
-# Kiểm tra amr, acr, tính mới và mức bảo đảm khi xác thực qua SSO
+# Testing amr, acr, Freshness, and Assurance Levels in SSO Authentication
 
-## 1. Vấn đề: “đã SSO” không đồng nghĩa “đã đạt MFA”
+## 1. The Problem: "Signed In via SSO" Does Not Mean "MFA Satisfied"
 
-Ứng dụng tích hợp SSO thường nhận token hoặc assertion từ Identity Provider (IdP) và tin rằng người dùng đã xác thực. Nhưng SSO có thể tái sử dụng một phiên cũ chỉ bằng mật khẩu, hoặc token không chứa bằng chứng phương thức đủ mạnh cho tác vụ hiện tại. Một ứng dụng đòi phishing-resistant MFA không thể suy từ sự tồn tại của ID token rằng yêu cầu đã được đáp ứng.
+Applications integrated with SSO typically receive a token or assertion from an Identity Provider (IdP) and assume the user is authenticated. However, SSO may reuse an older password-only session, or the token may lack evidence of a method strong enough for the current action. An application requiring phishing-resistant MFA cannot infer from the mere presence of an ID token that the requirement was met.
 
-Bài này thiết kế kiểm thử các claim xác thực như **amr** (Authentication Methods References), **acr** (Authentication Context Class Reference) và **auth_time** trong OpenID Connect; ngữ cảnh xác thực tương ứng trong SAML; cùng chính sách freshness, step-up, token lifecycle và trust giữa IdP và ứng dụng.
+This lesson designs tests for authentication claims such as **amr** (Authentication Methods References), **acr** (Authentication Context Class Reference), and **auth_time** in OpenID Connect; corresponding authentication contexts in SAML; along with freshness, step-up, token lifecycle, and trust policies between IdP and application.
 
-## 2. Ý nghĩa và giới hạn các claim
+## 2. Meaning and Limitations of Claims
 
-- **amr** thường liệt kê phương thức đã tham gia xác thực (ví dụ password, otp hoặc phương thức khóa), nhưng từ vựng và cách kết hợp có thể phụ thuộc IdP. Không mặc định mọi giá trị hoặc tổ hợp đều là hai yếu tố độc lập. Claim có thể vắng mặt.
-- **acr** thể hiện ngữ cảnh/lớp bảo đảm xác thực theo quy ước giữa bên cấp và bên nhận. Các giá trị thường do nhà cung cấp hoặc hệ thống định nghĩa; không tự coi chuỗi AAL2, loa2 hay mfa là bằng chứng tiêu chuẩn nếu chưa có mapping và cam kết triển khai rõ.
-- **auth_time** là thời điểm phiên chủ thể được xác thực theo ý nghĩa của IdP, không nhất thiết là thời điểm vừa hoàn tất step-up ở ứng dụng hiện tại. Phải hiểu cách IdP cập nhật khi có MFA và khả năng prompt tương tác.
-- **max_age**, **acr_values**, **prompt** và các tham số request có thể đề nghị yêu cầu xác thực mới hoặc ngữ cảnh cao hơn; việc gửi tham số không tự chứng minh IdP đã đáp ứng. Phải kiểm tra response thực tế.
-- Với SAML, kiểm tra AuthnContextClassRef, thời điểm AuthnInstant, điều kiện assertion và chính sách xác thực của liên kết federation.
+- **amr** typically lists methods involved in authentication (e.g., password, otp, or key-based methods), though vocabularies and combinations can vary by IdP. Do not assume every value or combination represents two independent factors. The claim may also be absent.
+- **acr** expresses the authentication context/assurance class by agreement between issuer and relying party. Values are typically vendor- or system-defined; do not treat strings like `AAL2`, `loa2`, or `mfa` as standard proof without an explicit mapping and implementation commitment.
+- **auth_time** is when the subject's session was authenticated according to the IdP's semantics, not necessarily when step-up was just completed in the current application. Understand how the IdP updates it upon MFA and interactive prompts.
+- **max_age**, **acr_values**, **prompt**, and request parameters can request fresh authentication or a higher context; sending parameters does not prove the IdP fulfilled them. Inspect the actual response.
+- For SAML, verify `AuthnContextClassRef`, `AuthnInstant`, assertion conditions, and federation authentication policies.
 
-Các claim đều chỉ có giá trị khi token/assertion đã được xác minh cryptographically và context của issuer/audience/subject/tenant đúng. Không chấp nhận claim do browser gửi trực tiếp.
+Claims are valid only after the token/assertion has been cryptographically verified and issuer/audience/subject/tenant contexts match. Never accept claims sent directly by the browser.
 
-## 3. Ranh giới tin cậy trong một luồng OIDC
+## 3. Trust Boundaries in an OIDC Flow
 
-Ví dụ: ứng dụng A yêu cầu tài nguyên thường, ứng dụng B cùng SSO yêu cầu thao tác quản trị. IdP có thể trả login “êm” cho A từ phiên cũ; B cần step-up đủ mạnh và mới. B phải đánh giá kết quả xác thực từ IdP theo chính sách của riêng B chứ không chỉ sử dụng cookie ứng dụng A.
+Example: application A requires standard resources, while application B sharing the same SSO requires administrative operations. The IdP might return a "silent" login to A from an existing session; B requires strong, fresh step-up. B must evaluate the authentication result from the IdP against B's own policy rather than relying on application A's cookie.
 
-Kiểm thử theo thứ tự:
-1. Bắt đầu authorization request gắn state/nonce/PKCE (theo flow phù hợp).
-2. Nhận authorization response, bảo vệ chống CSRF/mix-up và kiểm tra code đúng client/redirect.
-3. Backend xác minh ID token hoặc dữ liệu tương đương: chữ ký, issuer, audience, expiry, nonce, subject và các yêu cầu giao thức khác.
-4. Diễn giải amr/acr/auth_time bằng mapping **được quản trị và version hóa**.
-5. So sánh với policy của tài nguyên: required assurance, phương thức, thời hạn freshness và nhu cầu transaction binding.
-6. Nếu chưa đạt, từ chối quyền nhạy cảm và yêu cầu step-up, rồi kiểm tra lại response mới.
+Test in order:
+1. Initiate authorization request bound with `state`/`nonce`/PKCE (per applicable flow).
+2. Receive authorization response, enforce CSRF/mix-up defenses, and verify the code matches client/redirect.
+3. Backend verifies ID token or equivalent: signature, issuer, audience, expiry, nonce, subject, and other protocol checks.
+4. Interpret `amr`/`acr`/`auth_time` through a **governed and versioned mapping**.
+5. Compare against the resource policy: required assurance, method, freshness window, and transaction binding requirements.
+6. If unmet, deny sensitive access, trigger step-up, and re-verify the fresh response.
 
-Token hợp lệ về chữ ký nhưng assurance không đạt phải được xử lý là **authenticated-but-insufficient**, không phải cứ xác thực thành công là được cấp quyền.
+A token with a valid signature yet insufficient assurance must be treated as **authenticated-but-insufficient**, never granting access merely because authentication succeeded.
 
-## 4. Ma trận kiểm thử claim và thời gian
+## 4. Claim and Freshness Test Matrix
 
-| ID | Đầu vào trong lab | Kết quả cần kiểm |
+| ID | Lab input | Check required |
 | --- | --- | --- |
-| S01 | amr chỉ phản ánh password; policy cần MFA | Không cấp quyền nhạy cảm |
-| S02 | amr có otp; policy cần phishing-resistant | Không nâng lên assurance không chứng minh được |
-| S03 | acr thiếu hoặc không biết mapping | Fail closed hoặc policy xử lý rõ; không tự giả định mạnh |
-| S04 | acr giá trị mạnh nhưng token issuer khác trust config | Từ chối do trust |
-| S05 | auth_time quá cũ so với freshness requirement | Yêu cầu xác thực mới/step-up |
-| S06 | auth_time còn mới, nhưng phương thức không đạt | Vẫn từ chối tài nguyên cần phương thức mạnh |
-| S07 | max_age=0 được yêu cầu nhưng IdP trả phiên cũ | Detect không đạt chính sách |
-| S08 | prompt=none với SSO session chưa đủ | Trả tương tác cần thiết hoặc deny, không cho qua |
-| S09 | Token dành cho client A dùng ở client B | Từ chối sai audience |
-| S10 | ID token hợp lệ nhưng session app đã revoke | Không hồi sinh session bị thu hồi |
-| S11 | IdP thay mapping acr/amr | Bắt mismatch, không âm thầm nới policy |
-| S12 | Refresh token tạo token mới sau policy tăng | Không dùng claims cũ để vượt step-up |
+| S01 | `amr` reflects password only; policy requires MFA | Do not grant sensitive access |
+| S02 | `amr` contains otp; policy requires phishing-resistant | Do not elevate to unproven assurance |
+| S03 | `acr` missing or unmapped | Fail closed or handle explicitly by policy; never assume strong |
+| S04 | `acr` has strong value, but token issuer mismatches trust config | Reject on trust failure |
+| S05 | `auth_time` too old for freshness requirement | Demand fresh authentication/step-up |
+| S06 | `auth_time` is fresh, yet method falls short | Still deny resources needing strong methods |
+| S07 | `max_age=0` requested, yet IdP returns old session | Detect policy non-compliance |
+| S08 | `prompt=none` with insufficient SSO session | Trigger required interaction or deny, never pass through |
+| S09 | Token issued for client A used at client B | Reject on audience mismatch |
+| S10 | Valid ID token, yet app session revoked | Do not resurrect revoked session |
+| S11 | IdP alters `acr`/`amr` mapping | Catch mismatch; do not silently relax policy |
+| S12 | Refresh token mints new token after policy tightened | Do not use stale claims to skip step-up |
 
-Thêm kiểm thử cho người dùng đổi tài khoản giữa các tab, link federation mới, logout toàn cục và trình duyệt có nhiều session. Chỉ quan sát UI có trang đăng nhập lại là không đủ bằng chứng về assurance.
+Add tests for users switching accounts across tabs, newly linked federations, global logout, and browsers holding multiple sessions. Seeing a re-login page in the UI is insufficient evidence of assurance.
 
-## 5. Ví dụ cấu hình policy kiểm thử
+## 5. Example Policy Test Configuration
 
 ~~~yaml
 resource_policies:
@@ -71,36 +71,36 @@ identity_provider_mapping:
     urn:example:strong: phishing_resistant_verified
 ~~~
 
-Đây là fixture mẫu, các URI/TTL/chính sách chỉ để thử nghiệm. Mapping "strong" phải được kiểm chứng bằng cấu hình IdP và thực tế factor đã dùng; một chuỗi acr do IdP khai không đủ nếu chính IdP không bảo đảm ý nghĩa đó.
+This is a sample fixture; URIs/TTLs/policies are for testing only. The "strong" mapping must be backed by IdP configuration and actual factors used; an `acr` string asserted by an IdP is insufficient if the IdP itself does not uphold that meaning.
 
-## 6. Kiểm thử tính mới và step-up
+## 6. Testing Freshness and Step-Up
 
-Đặt thời điểm cố định trong môi trường thử. Xác thực người dùng tại T0, mở ứng dụng A ở T0+2 phút, rồi truy cập thao tác B tại T0+20 phút khi policy B cần độ mới dưới năm phút. Gửi yêu cầu step-up, xác minh B không được cấp quyền trước response mới và so sánh auth_time/method/assurance mới.
+Pin fixed timestamps in the test environment. Authenticate the user at T0, open app A at T0+2 minutes, then access operation B at T0+20 minutes when B's policy requires freshness under five minutes. Send a step-up request, verify B denies access prior to the fresh response, and compare the new `auth_time`/method/assurance.
 
-Lặp với các sai lệch: IdP trả token mới nhưng giữ auth_time cũ, token từ ứng dụng A được replay sang B, người dùng hủy step-up, token refresh mà không tương tác, policy thay đổi ngay giữa flow và session SSO bị hủy từ IdP. Chốt kết quả theo trạng thái server ở ứng dụng B.
+Repeat with anomalies: IdP returns a new token while keeping the old `auth_time`, token from app A replayed to B, user cancels step-up, token refreshed without interaction, policy updated mid-flow, and SSO session terminated at the IdP. Judge results by server-side state in application B.
 
-Nếu auth_time là thời điểm đăng nhập mật khẩu ban đầu trong khi MFA xảy ra sau đó, phải có hợp đồng claim/đối chiếu thời điểm của phương thức mạnh. Không tự đoán rằng token vừa ký đồng nghĩa factor vừa được sử dụng.
+If `auth_time` tracks initial password login while MFA occurred later, establish a claim contract or timestamp check for the strong factor itself. Never assume a newly signed token means a factor was just exercised.
 
-## 7. SAML và federation đa nhà cung cấp
+## 7. SAML and Multi-IdP Federation
 
-Với SAML, cần xác minh chữ ký, Issuer, AudienceRestriction, Recipient, InResponseTo, Conditions/NotBefore/NotOnOrAfter và SubjectConfirmation, rồi mới diễn giải AuthnStatement/AuthnContext. Không dùng giá trị context từ assertion chưa verify hoặc từ nguồn chưa được tin cậy.
+For SAML, verify signature, `Issuer`, `AudienceRestriction`, `Recipient`, `InResponseTo`, `Conditions`/`NotBefore`/`NotOnOrAfter`, and `SubjectConfirmation` before interpreting `AuthnStatement`/`AuthnContext`. Never consume context values from an unverified assertion or untrusted source.
 
-Trong liên kết qua nhiều IdP, hai nhà cung cấp có thể dùng cùng nhãn nhưng ý nghĩa chính sách khác nhau. Tạo test cùng user với IdP X và IdP Y; policy ứng dụng phải dựa trên mapping theo **issuer**, không mapping toàn cục theo chuỗi acr. Kiểm thử account linking và claim subject khi email đổi để tránh gán sai assurance cho tài khoản khác.
+In multi-IdP federations, two providers might use identical labels with different policy meanings. Create tests with the same user across IdP X and IdP Y; application policies must map by **issuer**, never globally by `acr` string alone. Test account linking and subject claims when emails change to avoid misattributing assurance to another account.
 
-## 8. Test tự động, giám sát và fail closed
+## 8. Automated Testing, Monitoring, and Fail-Closed Behavior
 
-Test harness nên có IdP giả hoặc test tenant có khả năng phát ID token/assertion với trường hợp hợp lệ và cố ý sai. Không dùng private key sản xuất để ký test tokens. Với mọi case cần kiểm tra quyết định authorize ở API, số token/session được cấp, phiên bản policy, audit event, thời điểm auth_time và correlation ID; không chỉ kiểm tra mã HTTP.
+The test harness should include a mock IdP or test tenant capable of minting ID tokens/assertions for both valid and intentionally malformed cases. Never use production private keys to sign test tokens. For every case, assert the API authorization decision, issued token/session count, policy version, audit event, `auth_time`, and correlation ID—not merely the HTTP status code.
 
-Khi IdP không cung cấp claim cần thiết, ứng dụng cần lựa chọn rõ: yêu cầu tương tác mới, dùng cơ chế đáng tin khác theo chính sách, hoặc từ chối quyền nhạy cảm. Không tự fallback sang “authenticated=true”. Cache assurance phải có scope session/client/audience, TTL và invalidation khi revoke hay policy tăng.
+When an IdP omits required claims, the application needs an explicit rule: request fresh interaction, apply another trusted policy mechanism, or deny sensitive access. Never default to `authenticated=true`. Assurance caches must be scoped by session/client/audience with TTLs and invalidation on revocation or policy tightening.
 
-Quan sát tỷ lệ step-up thất bại, phương thức không đáp ứng, claim vắng mặt, IdP lỗi và phiên bị từ chối. Không log raw token hoặc dữ liệu nhạy cảm; việc gỡ lỗi có thể lưu token hash/correlation ID trong môi trường bảo vệ.
+Monitor step-up failure rates, insufficient method rejections, missing claims, IdP errors, and denied sessions. Never log raw tokens or sensitive data; debugging can store token hashes/correlation IDs in a protected environment.
 
-## 9. Bài tập và gate PASS
+## 9. Exercises and PASS Gate
 
-1. Cho ba ID token giả: một password-only mới, một TOTP cũ, một passkey mới. Xác định policy baseline và admin_action chấp nhận loại nào, giải thích cả phương thức lẫn freshness.
-2. Thiết kế test token hợp lệ chữ ký nhưng sai audience, issuer hoặc nonce; chứng minh app từ chối trước khi xét acr.
-3. Mô phỏng khi IdP trả acr “strong” nhưng auth_time cũ; xác định cách fail closed.
-4. Viết test cho refresh token và silent SSO sau khi chính sách được nâng cấp; không sử dụng lại assurance đã cũ.
-5. So sánh kiểm thử tương đương qua OIDC và SAML và nêu trường nào có ý nghĩa gần nhau nhưng không hoàn toàn giống.
+1. Given three mock ID tokens—a fresh password-only token, an old TOTP token, and a fresh passkey token—determine which are accepted by `baseline` vs. `admin_action` policies, explaining both method and freshness.
+2. Design tests for a token with a valid signature but wrong audience, issuer, or nonce; prove the app rejects before evaluating `acr`.
+3. Simulate an IdP returning a "strong" `acr` with a stale `auth_time`; specify fail-closed handling.
+4. Write tests for refresh tokens and silent SSO after policy upgrades; ensure old assurance is not reused.
+5. Compare equivalent checks across OIDC and SAML, noting fields that are conceptually close yet not identical.
 
-**Gate PASS:** mọi quyền nhạy cảm được quyết định từ response xác thực đã verify, mapping theo issuer được quản trị, assurance đúng phương thức, freshness được đo từ mốc có ý nghĩa, step-up thực sự được thực hiện và không có đường vòng qua cache/token refresh/SSO.
+**PASS gate:** every sensitive permission derives from verified authentication responses, issuer-scoped mappings are governed, assurance matches the actual method, freshness is measured from a meaningful timestamp, step-up genuinely executes, and no bypass exists via cache/token refresh/SSO.

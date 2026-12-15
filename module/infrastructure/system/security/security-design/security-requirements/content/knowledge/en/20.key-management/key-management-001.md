@@ -1,364 +1,364 @@
 # Cryptographic key lifecycle
 
-## 1. Quản lý khóa là quản lý cả vòng đời
+## 1. Key management is managing the entire lifecycle
 
-Một thuật toán mật mã đúng chỉ phát huy tác dụng khi khóa được tạo, cấp quyền, sử dụng, thay thế và hủy đúng cách.
+A sound cryptographic algorithm only delivers its protection when keys are generated, authorized, used, replaced, and destroyed properly.
 
-Một hệ thống có thể mã hóa dữ liệu bằng thuật toán phù hợp nhưng vẫn mất an toàn nếu:
+A system may encrypt data with an appropriate algorithm yet still be insecure if:
 
-- Khóa nằm trong source code hoặc log.
-- Mọi workload đều có quyền giải mã mọi tenant.
-- Khóa cũ vẫn tiếp tục tạo dữ liệu mới sau thời hạn.
-- Backup không có khóa cần thiết để phục hồi.
-- Rotation chỉ đổi tên tham chiếu mà không đổi key material.
-- Khóa bị xóa khi dữ liệu hoặc bản sao lưu vẫn còn phụ thuộc.
-- Khóa đã nghi bị lộ được tiếp tục dùng như một khóa bình thường.
+- Keys reside in source code or logs.
+- Every workload has permission to decrypt every tenant.
+- Old keys continue generating new data past their expiration.
+- Backups lack the keys required for recovery.
+- Rotation only changes a reference name without changing key material.
+- Keys are deleted while data or backups still depend on them.
+- A suspected compromised key continues to be used like a normal key.
 
-Cryptographic key lifecycle là tập trạng thái, thao tác và kiểm soát áp dụng từ khi khóa được hoạch định cho tới khi key material không còn được sử dụng hoặc có thể khôi phục theo phạm vi đã xác định.
+The cryptographic key lifecycle is the set of states, operations, and controls applied from the time a key is planned until the key material can no longer be used or recovered within a defined scope.
 
-[NIST SP 800-57 Part 1 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf) cung cấp khung hướng dẫn về trạng thái, chức năng và bảo vệ keying material xuyên vòng đời.
+[NIST SP 800-57 Part 1 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf) provides a framework of guidance on states, functions, and protection of keying material across the lifecycle.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu là trả lời:
+In security requirements design, the goal is to answer:
 
-> Khóa nào được phép thực hiện thao tác nào, cho ai, trong khoảng thời gian nào, và bằng chứng nào cho thấy chuyển trạng thái đã có hiệu lực?
+> Which key is permitted to perform which operations, for whom, during what time window, and what evidence demonstrates that state transitions have taken effect?
 
-### 1.1. Ba mục tiêu cần cân bằng
+### 1.1. Three goals to balance
 
-| Mục tiêu | Câu hỏi |
+| Goal | Question |
 |---|---|
-| Bí mật và toàn vẹn khóa | Ai có thể đọc, thay hoặc dùng key material? |
-| Sử dụng đúng mục đích | Khóa có bị dùng sai thuật toán, tenant hoặc hành động không? |
-| Khả năng phục hồi dữ liệu | Khi sự cố hoặc rotation xảy ra, dữ liệu cần giữ có còn dùng được không? |
+| Key confidentiality and integrity | Who can read, replace, or use the key material? |
+| Proper intended use | Can the key be misused for the wrong algorithm, tenant, or action? |
+| Data recoverability | When an incident or rotation occurs, is the data that must be retained still usable? |
 
-Bảo vệ khóa không chỉ là ngăn lộ. Xóa một khóa quá sớm có thể làm dữ liệu hợp lệ không thể phục hồi. Giữ khóa không cần thiết quá lâu lại làm tăng phạm vi tác động khi bị lộ.
+Key protection is not only about preventing exposure. Deleting a key too early can render valid data unrecoverable. Keeping an unnecessary key for too long increases the impact scope if compromised.
 
-### 1.2. Không có một vòng đời giống nhau cho mọi loại khóa
+### 1.2. There is no single lifecycle for all key types
 
-Khóa mã hóa dữ liệu lâu dài, khóa ký, khóa HMAC và khóa phiên có nhu cầu khác nhau.
+Long-lived data encryption keys, signing keys, HMAC keys, and session keys have different needs.
 
-Ví dụ:
+For example:
 
-- Khóa mã hóa có thể ngừng encrypt mới nhưng còn cần decrypt dữ liệu cũ.
-- Private signing key có thể ngừng ký, trong khi public key và bằng chứng xác minh cũ vẫn cần được giữ.
-- HMAC verify thông thường vẫn cần secret hoặc quyền gọi dịch vụ verify phù hợp.
-- Khóa phiên ngắn hạn thường không có cùng nhu cầu lưu trữ dài hạn như khóa dữ liệu.
+- An encryption key may stop new encryption while still being needed to decrypt old data.
+- A private signing key may stop signing, while the public key and old verification evidence still need to be retained.
+- Normal HMAC verification still requires the secret or permission to call the appropriate verification service.
+- Short-lived session keys typically do not have the same long-term storage needs as data keys.
 
-Không sao chép một lịch rotate/delete chung cho mọi key chỉ vì chúng đều được gọi là secret.
+Do not copy a single generic rotate/delete schedule across every key merely because they are all called secrets.
 
-## 2. Những khái niệm phải phân biệt
+## 2. Concepts that must be distinguished
 
-### 2.1. Logical key, version và key material
+### 2.1. Logical key, version, and key material
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Logical key | Đối tượng quản lý đại diện cho một mục đích hoặc nhóm khóa |
-| Key version | Một phiên bản có danh tính, metadata và vòng đời cụ thể |
-| Key material | Những giá trị mật mã thực tế dùng trong thuật toán |
-| Alias hoặc primary pointer | Tham chiếu có thể trỏ sang version khác |
-| Key handle/reference | Cách yêu cầu thao tác mà không nhất thiết lấy raw key |
+| Logical key | A managed object representing a key purpose or group |
+| Key version | A specific version with an identity, metadata, and lifecycle |
+| Key material | The actual cryptographic values used in the algorithm |
+| Alias or primary pointer | A reference that can point to a different version |
+| Key handle/reference | A way to request operations without necessarily retrieving the raw key |
 
-Tên và mức tách biệt phụ thuộc nền tảng. Ví dụ, [Cloud KMS mô tả trạng thái ở mức key version](https://docs.cloud.google.com/kms/docs/key-states), trong khi những dịch vụ khác có mô hình logical resource và material khác.
+Naming and level of separation depend on the platform. For instance, [Cloud KMS describes states at the key version level](https://docs.cloud.google.com/kms/docs/key-states), whereas other services have different models of logical resources and material.
 
-Điều cần đặc tả là hệ thống thực sự theo dõi trạng thái ở mức nào.
+What must be specified is the exact level at which the system tracks state.
 
-### 2.2. Đổi alias không đồng nghĩa đổi khóa
+### 2.2. Changing an alias is not the same as changing a key
 
-Nếu alias document-key chuyển tên nhưng vẫn tham chiếu cùng material, các bảo đảm gắn với tuổi, lượng sử dụng hoặc miền nonce của khóa không tự được làm mới.
+If the alias `document-key` is renamed while still referencing the same material, guarantees tied to key age, usage volume, or nonce domain are not automatically refreshed.
 
-Ngược lại, một logical key giữ nguyên ID có thể được nền tảng thay material bên dưới theo cơ chế rotation của nó.
+Conversely, a logical key keeping the same ID may have its underlying material replaced by the platform according to its rotation mechanism.
 
-Vì vậy, audit cần phân biệt thay tên, thay pointer, tạo version và thay material. Không kết luận rotation thành công chỉ từ việc một chuỗi cấu hình thay đổi.
+Therefore, audits must distinguish between renaming, changing pointers, creating versions, and replacing material. Do not conclude rotation succeeded solely because a configuration string changed.
 
-### 2.3. Public key không phải bí mật nhưng vẫn cần được bảo vệ
+### 2.3. Public keys are not secret, yet still require protection
 
-Nếu public key dùng để xác minh bị thay bởi key của bên khác, hệ thống có thể chấp nhận bằng chứng giả theo quan hệ tin cậy sai.
+If a public key used for verification is replaced by another party's key, the system may accept forged evidence under a wrong trust relationship.
 
-Các yêu cầu cho public key tập trung vào nguồn, tính toàn vẹn, liên kết danh tính và policy xác minh. Không bỏ quản lý vòng đời chỉ vì key không cần giữ bí mật.
+Requirements for public keys focus on provenance, integrity, identity binding, and verification policy. Do not omit lifecycle management simply because the key does not need to be kept confidential.
 
-### 2.4. Key metadata cũng quan trọng
+### 2.4. Key metadata also matters
 
-Metadata có thể gồm:
+Metadata may include:
 
-- Loại khóa và profile mật mã.
-- Mục đích sử dụng.
-- Owner và workload được cấp quyền.
-- Tenant hoặc miền dữ liệu.
-- State và thời điểm hiệu lực.
-- Nguồn tạo hoặc import.
-- Key version và quan hệ wrapping.
-- Ngân sách sử dụng.
-- Chính sách backup, archive và hủy.
+- Key type and cryptographic profile.
+- Intended purpose.
+- Owner and authorized workloads.
+- Tenant or data domain.
+- State and effective timestamps.
+- Generation or import source.
+- Key version and wrapping relationships.
+- Usage budget.
+- Backup, archive, and destruction policies.
 
-Không cần đặt key material vào inventory. Inventory quản lý tham chiếu và thuộc tính cần thiết, không trở thành một kho raw key thứ hai.
+Key material does not need to be placed in the inventory. The inventory manages necessary references and attributes without becoming a second store of raw keys.
 
-## 3. Bắt đầu từ tài sản, mục đích và dependency
+## 3. Start from assets, purpose, and dependencies
 
-### 3.1. Một khóa cần có lý do tồn tại
+### 3.1. A key needs a reason to exist
 
-Trước khi tạo khóa, cần xác định:
+Before generating a key, define:
 
 ```text
-Tài sản: nội dung tài liệu nội bộ
-Mục đích: encryption ở lớp ứng dụng
-Chủ sở hữu: nhóm phụ trách tài liệu
+Asset: internal document content
+Purpose: application-layer encryption
+Owner: document engineering team
 Workload: document-service
-Phạm vi: môi trường production và miền dữ liệu đã chỉ định
-Thao tác: encrypt mới, decrypt dữ liệu được phép
-Phụ thuộc: ciphertext, wrapped DEK, backup và cấu hình version
+Scope: production environment and designated data domain
+Operations: new encryption, authorized decryption
+Dependencies: ciphertext, wrapped DEK, backups, and version configuration
 ```
 
-Nếu không xác định được tài sản hoặc owner, việc rotate, thu hồi và hủy về sau sẽ dựa trên phỏng đoán.
+Without identifying the asset or owner, later rotation, revocation, and destruction will rely on guesswork.
 
-### 3.2. Dependency có thể nhiều tầng
+### 3.2. Dependencies can span multiple layers
 
-Trong envelope encryption:
+In envelope encryption:
 
 ```text
-KEK bảo vệ DEK
-DEK bảo vệ dữ liệu
-Metadata liên kết ciphertext với đúng khóa và profile
+KEK protects DEK
+DEK protects data
+Metadata binds ciphertext to the right key and profile
 ```
 
-Một KEK có thể bảo vệ nhiều DEK; một DEK có thể bảo vệ dữ liệu theo profile đã định nghĩa. Hủy KEK có thể ảnh hưởng nhiều hơn một bản ghi.
+One KEK may protect many DEKs; one DEK may protect data according to a defined profile. Destroying a KEK can affect far more than a single record.
 
-Inventory cần ghi nhận đủ quan hệ để trả lời:
+The inventory needs to record enough relationships to answer:
 
-- Dữ liệu nào còn phụ thuộc version này?
-- Wrapped key nào cần được rewrap?
-- Backup nào vẫn cần key cũ?
-- Có bản export hoặc replica nào dùng material tương ứng không?
-- Những workload nào còn gọi version đó?
+- Which data still depends on this version?
+- Which wrapped keys need to be rewrapped?
+- Which backups still require the old key?
+- Are there any exports or replicas using the corresponding material?
+- Which workloads still call that version?
 
-Không phải KMS luôn tự biết toàn bộ ciphertext trong ứng dụng. Ứng dụng phải có cách quản lý dependency ở mức cần thiết.
+A KMS does not automatically know about every ciphertext inside an application. The application must manage dependencies at the necessary level.
 
-### 3.3. Tách môi trường và mục đích
+### 3.3. Separate environments and purposes
 
-Production, thử nghiệm và phát triển không nên dùng chung key material theo mặc định.
+Production, staging/testing, and development should not share key material by default.
 
-Tương tự, một khóa ký không tự được phép dùng cho encryption; một khóa của tenant A không tự mở quyền dữ liệu tenant B.
+Similarly, a signing key is not automatically permitted for encryption; a key for tenant A does not automatically grant access to tenant B's data.
 
-Cần thể hiện việc tách qua cấu trúc khóa, policy quyền và kiểm tra context, thay vì chỉ bằng tên đặt theo quy ước.
+Separation must be enforced through key structure, permission policies, and context checks, rather than merely through naming conventions.
 
-## 4. Mô hình trạng thái có thể kiểm chứng
+## 4. Verifiable state model
 
-Bảng dưới là mô hình chính sách ứng dụng minh họa. Nó không phải bản sao tên trạng thái hoặc API của mọi KMS.
+The table below is an illustrative application policy model. It is not a literal copy of the state names or APIs of every KMS.
 
-| Trạng thái | Ý nghĩa trong mô hình ví dụ | Sử dụng bình thường |
+| State | Meaning in the example model | Normal usage |
 |---|---|---|
-| PREPARED | Đã tạo nhưng chưa được kích hoạt cho nghiệp vụ | Không tạo bảo vệ dữ liệu thật |
-| ACTIVE | Được phép theo mục đích, quyền và hạn sử dụng | Thao tác trong policy |
-| RETIRED | Ngừng tạo dữ liệu bảo vệ mới | Chỉ xử lý dữ liệu cũ theo phạm vi |
-| DISABLED | Tạm dừng các thao tác do hệ thống quản lý | Từ chối theo policy |
-| COMPROMISED | Đã lộ hoặc nghi bị lộ | Không dùng như key tin cậy bình thường |
-| DESTROY_PENDING | Đang chờ hoàn tất điều kiện hủy | Không hoạt động như key ACTIVE |
-| DESTROYED | Material đã bị loại theo phạm vi và cơ chế hủy | Không sử dụng material đã hủy |
+| PREPARED | Created but not yet activated for business operations | Does not create real data protection |
+| ACTIVE | Permitted according to purpose, permissions, and validity period | Operations within policy |
+| RETIRED | Stopped from creating new protected data | Only processes old data within scope |
+| DISABLED | Operations temporarily suspended by the management system | Rejected per policy |
+| COMPROMISED | Exposed or suspected of exposure | Not used as a normally trusted key |
+| DESTROY_PENDING | Waiting for destruction conditions to complete | Does not operate as an ACTIVE key |
+| DESTROYED | Material removed according to scope and destruction mechanism | Destroyed material cannot be used |
 
-### 4.1. State không phải điều kiện duy nhất
+### 4.1. State is not the sole condition
 
-Một key ở ACTIVE vẫn phải chịu:
+An ACTIVE key is still subject to:
 
-- Quyền của workload.
-- Mục đích và thuật toán được phép.
-- Phạm vi tenant hoặc dữ liệu.
-- Thời hạn hiệu lực.
-- Giới hạn số lần dùng hoặc lượng dữ liệu.
-- Ngữ cảnh encryption/decryption cần thiết.
-- Quyết định về sự cố và các ràng buộc hạ tầng.
+- Workload permissions.
+- Permitted purpose and algorithm.
+- Tenant or data scope.
+- Validity period.
+- Usage count or data volume limits.
+- Required encryption/decryption context.
+- Incident decisions and infrastructure constraints.
 
-Không để một boolean enabled thay cho toàn bộ chính sách.
+Do not let a single boolean `enabled` substitute for the entire policy.
 
-### 4.2. Chuyển trạng thái cần có điều kiện
+### 4.2. State transitions require conditions
 
-Ví dụ:
+For example:
 
 ```text
 PREPARED → ACTIVE:
-    material sẵn sàng
-    profile đúng
-    quyền đã được kiểm tra
-    workload và metadata tương thích
-    owner đã phê duyệt theo quy trình
+    material ready
+    correct profile
+    permissions verified
+    compatible workload and metadata
+    owner approved per process
 
 ACTIVE → RETIRED:
-    version mới sẵn sàng cho việc tạo mới
-    không tiếp tục phát hành dữ liệu mới bằng version cũ
-    quyền xử lý dữ liệu cũ được giới hạn
+    new version ready for new creation
+    stop issuing new data with old version
+    permissions for processing old data restricted
 
 RETIRED → DESTROY_PENDING:
-    đã kiểm kê dependency
-    dữ liệu và backup đã được xử lý theo retention
-    có phê duyệt và phương án kiểm chứng
+    dependencies inventoried
+    data and backups handled per retention
+    approval and verification plan in place
 
 DESTROY_PENDING → DESTROYED:
-    cơ chế hủy hoàn tất
-    có readback hoặc bằng chứng tương ứng
-    các bản sao trong phạm vi được xử lý
+    destruction mechanism complete
+    corresponding readback or evidence exists
+    in-scope copies handled
 ```
 
-Không chuyển trực tiếp từ “đang dùng” sang “đã hủy” chỉ vì một tác vụ housekeeping thấy khóa lâu không có log.
+Do not transition directly from "in use" to "destroyed" just because a housekeeping job notices the key has no recent logs.
 
-### 4.3. Disabled không đồng nghĩa destroyed
+### 4.3. Disabled does not mean destroyed
 
-Một key bị disable thường còn material và có thể có khả năng bật lại theo nền tảng. Hủy là một thao tác khác, có hệ quả phục hồi khác.
+A disabled key usually still retains its material and may be re-enabled depending on the platform. Destruction is a different operation with different recovery consequences.
 
-Tài liệu [trạng thái key version của Cloud KMS](https://docs.cloud.google.com/kms/docs/key-states) minh họa sự phân biệt enabled, disabled, chờ hủy và destroyed. Khi triển khai, cần ánh xạ mô hình policy của ứng dụng sang trạng thái thực của dịch vụ đã chọn, kể cả những giới hạn và cơ chế khôi phục của nó.
+The [Cloud KMS key version states documentation](https://docs.cloud.google.com/kms/docs/key-states) illustrates the distinction among enabled, disabled, scheduled for destruction, and destroyed. During implementation, map the application policy model to the actual states of the chosen service, including its limits and recovery mechanisms.
 
-### 4.4. Compromised không phải một lần hết hạn thông thường
+### 4.4. Compromised is not a routine expiration
 
-Một key hết hạn tạo mới có thể còn phù hợp để xử lý dữ liệu cũ theo policy.
+A key whose period for creating new protection has expired may still be appropriate for processing old data under policy.
 
-Một key bị lộ đặt ra câu hỏi khác: bên không được phép có thể đã đọc dữ liệu, tạo ciphertext, tag hoặc chữ ký hợp lệ trong khoảng ảnh hưởng.
+A compromised key raises a different question: an unauthorized party may have read data, or forged valid ciphertexts, tags, or signatures during the exposure window.
 
-Không chỉ rotate rồi khẳng định mọi dữ liệu cũ còn nguyên độ tin cậy. Cần quy trình đánh giá phạm vi, thời điểm và bằng chứng độc lập phù hợp.
+Do not merely rotate and assert all old data remains trustworthy. An appropriate process is needed to assess scope, timeline, and independent evidence.
 
-## 5. Hoạch định và tạo khóa
+## 5. Planning and key generation
 
-### 5.1. Profile phải có trước hoặc cùng thời điểm tạo
+### 5.1. The profile must exist before or at creation time
 
-Cần xác định:
+Define:
 
-- Thuật toán và key size theo baseline.
-- Mục đích sử dụng.
-- Nguồn entropy hoặc cơ chế generate được quản lý.
-- Material có được export hay không.
-- Module, provider hoặc dịch vụ thực hiện thao tác.
-- Các quyền quản trị và sử dụng.
-- Thời điểm kích hoạt và hạn dùng.
-- Yêu cầu về lưu trữ, backup và vùng triển khai.
+- Baseline-compliant algorithm and key size.
+- Intended purpose.
+- Managed entropy source or generation mechanism.
+- Whether the material is exportable.
+- Module, provider, or service performing the operation.
+- Administrative and usage permissions.
+- Activation time and expiration.
+- Storage, backup, and deployment region requirements.
 
-Không để người gọi tạo một key với thuật toán tùy ý rồi yêu cầu ứng dụng chấp nhận vì key đã tồn tại.
+Do not let callers create a key with an arbitrary algorithm and then require the application to accept it simply because the key already exists.
 
-### 5.2. Sinh khóa trong ranh giới phù hợp
+### 5.2. Generate keys within the appropriate boundary
 
-Có thể tạo khóa trong module mật mã hoặc dịch vụ quản lý khóa, hoặc bằng một cơ chế được thiết kế theo yêu cầu triển khai.
+Keys can be generated inside a cryptographic module or key management service, or via a mechanism designed according to deployment requirements.
 
-Điều cần đạt là:
+What must be achieved:
 
-- Key material được tạo đúng profile.
-- Không xuất hiện ở nơi không cần thiết.
-- Không được ghi vào log hoặc artifact build.
-- Việc cấp quyền gắn với workload thực tế.
-- Có thông tin nguồn và người/tác vụ tạo.
+- Key material is generated matching the profile.
+- It does not appear in unnecessary places.
+- It is not written into logs or build artifacts.
+- Authorization is bound to actual workloads.
+- Provenance and creator/task metadata exist.
 
-Chỉ dùng một hàm sinh số ngẫu nhiên không tự giải quyết phân phối, lưu trữ và quyền sử dụng khóa.
+Simply calling a random number generator function does not solve key distribution, storage, and usage authorization.
 
-### 5.3. Import là một luồng riêng cần kiểm soát
+### 5.3. Import is a separate flow requiring controls
 
-Khóa import có thể đã có những bản sao bên ngoài KMS. Những bản sao đó ảnh hưởng tới nhận định “đã hủy” hoặc “không export”.
+Imported keys may already have copies outside the KMS. Those copies affect claims of "destroyed" or "non-exportable."
 
-Yêu cầu import cần xác định:
+Import requirements must specify:
 
-- Nguồn và quyền sở hữu material.
-- Cách bảo vệ trong quá trình nhập.
-- Xác minh profile và metadata.
-- Bản sao gốc được giữ ở đâu hoặc bị hủy thế nào.
-- Ai có thể import lại.
-- Hành vi khi material import hết hạn hoặc không còn khả dụng.
+- Origin and ownership of the material.
+- Protection during transport/import.
+- Verification of profile and metadata.
+- Where the original copy is kept or how it is destroyed.
+- Who can re-import.
+- Behavior when imported material expires or becomes unavailable.
 
-Không coi việc đã nhập vào HSM là bằng chứng raw key chưa từng tồn tại ngoài HSM.
+Do not treat importing into an HSM as proof that the raw key never existed outside the HSM.
 
-## 6. Phân phối, lưu trữ và kích hoạt
+## 6. Distribution, storage, and activation
 
-### 6.1. Ưu tiên quyền gọi thay vì phát raw key rộng rãi
+### 6.1. Prefer invocation rights over broad raw key distribution
 
-Một workload có thể được cấp quyền encrypt/decrypt hoặc sign/verify thông qua handle hoặc API mà không được đọc raw key.
+A workload may be granted encrypt/decrypt or sign/verify permissions via a handle or API without being able to read the raw key.
 
-Điều này giảm số nơi giữ material, nhưng cần tiếp tục giới hạn:
+This reduces the number of places holding material, yet still requires limiting:
 
 - Workload identity.
 - Key reference.
 - Operation.
-- Context và miền dữ liệu.
-- Môi trường và đường truy cập.
-- Thời hạn quyền.
+- Context and data domain.
+- Environment and access path.
+- Permission duration.
 
-Có quyền gọi decrypt vẫn là quyền nhạy cảm dù không thể export key. API ứng dụng phải kiểm tra quyền dữ liệu, không chỉ dựa vào việc KMS cho phép workload sử dụng khóa.
+Having permission to call decrypt remains sensitive even when the key cannot be exported. Application APIs must enforce data authorization rather than relying solely on the KMS allowing the workload to use the key.
 
-### 6.2. Phân phối khóa có bảo vệ
+### 6.2. Protected key distribution
 
-Nếu kiến trúc bắt buộc chuyển material hoặc wrapped key, cần xác thực bên nhận và bảo vệ bí mật, toàn vẹn cùng metadata liên kết.
+If the architecture requires transferring material or wrapped keys, authenticate the recipient and protect confidentiality, integrity, and bound metadata.
 
-Không gửi raw key qua email, issue, clipboard dùng chung hoặc file tạm không có quản lý vòng đời.
+Do not send raw keys over email, issue trackers, shared clipboards, or unmanaged temporary files.
 
-Mỗi bản sao mới tạo thêm một nơi cần kiểm soát quyền, backup, log và hủy. Điều đó phải nằm trong inventory và threat model.
+Every new copy creates another location requiring access control, backup, logging, and destruction. That must be reflected in the inventory and threat model.
 
 ### 6.3. Bootstrap identity
 
-Ứng dụng cần có cách xác thực với hệ thống khóa. Nếu credential bootstrap được hardcode cùng source, rủi ro có thể chỉ bị chuyển từ key dữ liệu sang một secret khác.
+An application needs a way to authenticate to the key system. If bootstrap credentials are hardcoded alongside source code, the risk may simply shift from the data key to another secret.
 
-Yêu cầu nên chỉ rõ cơ chế identity của workload, phạm vi quyền và cách thay thế. Không tạo một vòng phụ thuộc không phục hồi được, trong đó mọi credential cần giải mã đều cần chính dịch vụ chưa thể truy cập.
+Requirements should specify the workload identity mechanism, permission scope, and replacement method. Avoid creating an unrecoverable circular dependency where every credential needed for decryption requires the very service that cannot yet be accessed.
 
-### 6.4. Kích hoạt phải nhất quán với envelope
+### 6.4. Activation must be consistent with the envelope
 
-Một request mã hóa cần dùng material và key reference tương ứng.
+An encryption request must use the matching key material and key reference.
 
-Không nên:
+Avoid:
 
 ```text
-Đọc alias đang trỏ version A
-    → mã hóa bằng A
-    → alias đổi sang B
-    → lưu envelope ghi version B
+Read alias pointing to version A
+    → encrypt with A
+    → alias switches to B
+    → save envelope recording version B
 ```
 
-Thiết kế phải snapshot hoặc nhận metadata có thẩm quyền cho đúng thao tác, để ciphertext và thông tin giải mã được lưu cùng nhau một cách nhất quán.
+The design must snapshot or receive authoritative metadata for the exact operation so that ciphertext and decryption information are stored together consistently.
 
-Trong một số dịch vụ, ciphertext đã mang đủ thông tin để nền tảng chọn material. Trong mô hình khác, ứng dụng phải lưu version reference. Hợp đồng phải theo cơ chế thật, không tự giả định mọi KMS giống nhau.
+In some services, the ciphertext already carries sufficient information for the platform to select the material. In other models, the application must store the version reference. The contract must follow the actual mechanism, without assuming all KMS offerings behave identically.
 
-## 7. Sử dụng khóa và cryptoperiod
+## 7. Key usage and cryptoperiod
 
-### 7.1. Tạo bảo vệ mới và xử lý dữ liệu cũ
+### 7.1. Creating new protection vs. processing old data
 
-Cần tách hai khoảng:
+Separate two periods:
 
-- Khoảng được dùng key để tạo dữ liệu bảo vệ mới.
-- Khoảng còn được xử lý dữ liệu đã bảo vệ trước đó.
+- The period during which the key may be used to create newly protected data.
+- The period during which previously protected data may still be processed.
 
-NIST SP 800-57 phân biệt những mục đích sử dụng theo phía tạo và phía xử lý, giúp giải thích vì sao ngừng tạo mới không nhất thiết đồng nghĩa hủy ngay material.
+NIST SP 800-57 distinguishes usage purposes by originator and recipient sides, explaining why stopping new creation does not necessarily imply immediate destruction of material.
 
-Trong thiết kế sản phẩm, nên diễn đạt bằng operation cụ thể: encrypt/decrypt, sign/verify hoặc wrap/unwrap. Không chỉ dùng một trường expiresAt cho mọi thao tác nếu chúng có thời hạn khác nhau.
+In product design, express this through specific operations: encrypt/decrypt, sign/verify, or wrap/unwrap. Do not use a single `expiresAt` field for all operations if they have different lifetimes.
 
-### 7.2. Chọn cryptoperiod theo rủi ro và sử dụng
+### 7.2. Choose cryptoperiod based on risk and usage
 
-Các yếu tố cần xem xét:
+Factors to consider:
 
-- Mức nhạy cảm và thời gian cần bảo vệ dữ liệu.
-- Thuật toán và profile.
-- Lượng dữ liệu hoặc số thao tác dưới một key.
-- Số bên có quyền sử dụng material.
-- Khả năng bảo vệ môi trường.
-- Giới hạn nonce, counter hoặc các tham số khác.
-- Chi phí thay key và migration.
-- Khả năng phát hiện, thu hồi và khôi phục.
+- Sensitivity and required protection duration of the data.
+- Algorithm and profile.
+- Data volume or operation count under one key.
+- Number of parties authorized to use the material.
+- Environmental protection strength.
+- Limits on nonces, counters, or other parameters.
+- Cost of key replacement and migration.
+- Detection, revocation, and recovery capabilities.
 
-Không có một con số số ngày duy nhất phù hợp mọi loại key. Một policy cần giá trị và căn cứ cụ thể cho từng nhóm, không chỉ câu “rotate định kỳ”.
+There is no single day count suitable for every key type. A policy needs specific values and rationale for each group, not just the phrase "rotate periodically."
 
-### 7.3. Thời hạn không thay thế ngân sách sử dụng
+### 7.3. Time limits do not replace usage budgets
 
-Một key còn trong thời hạn vẫn có thể đạt giới hạn theo số lần dùng hoặc lượng dữ liệu. Một key ít được dùng vẫn có thể cần thay vì một sự cố hoặc thay đổi baseline.
+A key still within its time window may hit limits on operation count or data volume. A lightly used key may still require replacement due to an incident or baseline change.
 
-Hệ thống nên có trigger theo thời gian, mức sử dụng và sự kiện, tùy profile.
+The system should support triggers based on time, usage volume, and events, depending on the profile.
 
-Đối với AEAD có yêu cầu nonce, trạng thái cấp nonce cũng thuộc miền vòng đời key. Restore hoặc đổi alias không được làm mất bảo đảm gắn với cùng material.
+For AEAD schemes with nonce requirements, nonce allocation state also belongs to the key lifecycle domain. Restoring or changing an alias must not break guarantees tied to the same material.
 
-### 7.4. Key cache và độ trễ thu hồi
+### 7.4. Key caching and revocation latency
 
-Nếu ứng dụng giữ material hoặc kết quả unwrap trong bộ nhớ, disable key ở KMS không nhất thiết làm mọi bản sao cache lập tức mất khả năng sử dụng.
+If an application retains key material or unwrapped results in memory, disabling a key in the KMS does not necessarily cause all cached copies to lose usability immediately.
 
-Yêu cầu phải xác định:
+Requirements must define:
 
-- Có cache gì và tại đâu.
-- TTL hoặc giới hạn sử dụng.
-- Cách truyền tín hiệu thu hồi.
-- Thời gian tối đa để quyền ngừng có hiệu lực.
-- Hành vi khi mất liên lạc với key service.
-- Cách hạn chế dump và quyền đọc bộ nhớ theo threat model.
+- What is cached and where.
+- TTL or usage limits.
+- How revocation signals are propagated.
+- Maximum time for permissions to stop taking effect.
+- Behavior when connectivity to the key service is lost.
+- How memory dumps and memory read permissions are restricted per the threat model.
 
-Không hứa “thu hồi ngay lập tức” nếu kiến trúc chưa có cách kiểm soát các bản sao đang hoạt động.
+Do not promise "immediate revocation" if the architecture lacks controls over active copies.
 
-## 8. Ví dụ Java: policy thời gian cho khóa mã hóa
+## 8. Java example: time policy for an encryption key
 
-Ví dụ Java 17 trở lên sau chỉ mô tả một phần policy cho khóa mã hóa đối xứng của ứng dụng giả định. Nó không ánh xạ nguyên vẹn mọi trạng thái của một nhà cung cấp KMS.
+The following Java 17+ example models only part of a policy for an illustrative application's symmetric encryption key. It does not map verbatim to all states of a KMS provider.
 
 ```java
 import java.time.Instant;
@@ -431,226 +431,226 @@ public final class EncryptionKeyLifecycle {
 }
 ```
 
-Các điểm của hợp đồng ví dụ:
+Key points of the example contract:
 
-- validFrom bao gồm thời điểm bắt đầu.
-- encryptUntil và decryptUntil là cận không bao gồm.
-- RETIRED không cho encrypt mới.
-- DISABLED, COMPROMISED và các state hủy không cho sử dụng bình thường.
-- Metadata và thời gian phải đến từ nguồn có thẩm quyền.
-- Không tìm thấy policy hoặc không đánh giá được không trở thành quyền cho phép.
+- `validFrom` is inclusive of the start time.
+- `encryptUntil` and `decryptUntil` are exclusive upper bounds.
+- `RETIRED` does not allow new encryption.
+- `DISABLED`, `COMPROMISED`, and destruction states do not allow normal usage.
+- Metadata and timestamps must come from an authoritative source.
+- Missing or unevaluated policy does not default to permission.
 
-### 8.1. Code chưa phải toàn bộ authorization
+### 8.1. Code is not the entirety of authorization
 
-Một kết quả mayDecrypt=true vẫn cần:
+A result of `mayDecrypt=true` still requires:
 
-- Workload có quyền gọi operation.
-- Tenant và object nằm trong phạm vi.
-- Key reference được resolver cho phép.
-- Provider thực tế còn cho phép dùng material.
-- Ngân sách sử dụng và profile còn hợp lệ.
-- Các ràng buộc dữ liệu được xác minh.
+- Workload permission to invoke the operation.
+- Tenant and object within scope.
+- Key reference permitted by the resolver.
+- Actual provider still allowing material usage.
+- Valid usage budget and profile.
+- Verified data constraints.
 
-Ứng dụng không được tự lấy Policy từ JSON của người dùng rồi xem đó là sự thật về trạng thái key.
+The application must not accept a `Policy` from user-supplied JSON and treat it as the source of truth for key state.
 
-### 8.2. Trạng thái phải đúng ở điểm sử dụng
+### 8.2. State must be accurate at the point of use
 
-Nếu policy được cache quá lâu, code có thể cho phép theo một snapshot đã lỗi thời.
+If policy is cached too long, code may grant access based on a stale snapshot.
 
-Thiết kế cần xác định hiệu lực của việc đổi state và cách phối hợp với thao tác đang chạy. Không giả định một hàm pure tự cung cấp tính nguyên tử giữa database policy, KMS và storage.
+The design must specify when state changes take effect and how they coordinate with in-flight operations. Do not assume a pure function provides atomicity across the policy database, KMS, and storage.
 
-Trong hệ thống thật, enforcement tại dịch vụ khóa và các giới hạn cache phải phối hợp với kiểm tra của ứng dụng.
+In real systems, enforcement at the key service and cache boundaries must coordinate with application checks.
 
-## 9. Rotation, rewrap và re-encryption
+## 9. Rotation, rewrap, and re-encryption
 
-### 9.1. Rotation có nhiều nghĩa
+### 9.1. Rotation has multiple meanings
 
-Cần phân biệt:
+Distinguish:
 
-| Thao tác | Điều thay đổi | Dữ liệu cũ có tự đổi không? |
+| Operation | What changes | Does old data change automatically? |
 |---|---|---|
-| Chuyển alias/primary | Điểm chọn khóa cho thao tác mới | Không mặc định |
-| Rotate material | Material dùng theo cơ chế nền tảng | Theo hợp đồng nền tảng |
-| Rewrap DEK | Lớp bảo vệ của key dữ liệu | Ciphertext dữ liệu có thể giữ nguyên |
-| Re-encrypt dữ liệu | Dữ liệu được mã hóa lại | Có theo quá trình migration |
-| Đổi profile | Thuật toán hoặc định dạng áp dụng | Cần thiết kế tương thích/migration |
+| Switch alias/primary | Key selection point for new operations | Not by default |
+| Rotate material | Material used according to platform mechanism | Per platform contract |
+| Rewrap DEK | Protection layer of the data key | Data ciphertext may remain unchanged |
+| Re-encrypt data | Data is encrypted anew | Yes, via migration process |
+| Change profile | Applied algorithm or format | Requires compatibility/migration design |
 
-Ví dụ, tài liệu [rotation của AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html) nêu việc rotate KMS material không tự rotate data key hay mã hóa lại dữ liệu đã được chúng bảo vệ.
+For example, [AWS KMS rotation documentation](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html) states that rotating KMS key material does not automatically rotate data keys or re-encrypt data protected by them.
 
-Đây là một ví dụ về lý do phải đọc đúng hợp đồng dịch vụ, không suy ra “bật auto-rotation” đồng nghĩa mọi dữ liệu đã chuyển sang key mới.
+This illustrates why the exact service contract must be read rather than inferring that "enabling auto-rotation" means all data has moved to the new key.
 
-### 9.2. Luồng rotation có kiểm soát
+### 9.2. Controlled rotation flow
 
-Một kế hoạch có thể gồm:
+A plan may include:
 
-1. Tạo hoặc chuẩn bị version mới.
-2. Kiểm tra profile, quyền và khả năng phục hồi cần thiết.
-3. Xác minh operation bằng dữ liệu tổng hợp phù hợp.
-4. Cho thao tác mới chọn version mới.
-5. Giữ đường xử lý dữ liệu cũ trong phạm vi.
-6. Rewrap hoặc re-encrypt khi mục tiêu yêu cầu.
-7. Kiểm kê dependency còn lại.
-8. Ngừng quyền cũ theo từng giai đoạn.
-9. Hủy chỉ khi đạt điều kiện riêng.
+1. Create or prepare the new version.
+2. Verify profile, permissions, and required recoverability.
+3. Verify the operation using appropriate synthetic data.
+4. Direct new operations to select the new version.
+5. Maintain old data processing paths within scope.
+6. Rewrap or re-encrypt when required by the goal.
+7. Inventory remaining dependencies.
+8. Phase out old permissions in stages.
+9. Destroy only when dedicated conditions are met.
 
-Danh sách này không đồng nghĩa mọi loại key đều phải đi qua cùng một migration. Điều cần có là mỗi bước liên quan được xác định hoặc giải thích không áp dụng.
+This list does not imply every key type must undergo the same migration. What is required is that each relevant step is defined or explicitly documented as non-applicable.
 
-### 9.3. Migration cần khả năng tiếp tục và đọc lại
+### 9.3. Migration requires resumability and readback verification
 
-Một tác vụ chuyển dữ liệu có thể bị dừng giữa chừng. Yêu cầu nên xác định:
+A data migration job may be interrupted midway. Requirements should specify:
 
-- Cách nhận biết bản ghi đã chuyển.
-- Cách tránh ghi metadata key mới với ciphertext cũ.
-- Tính idempotent.
-- Kiểm chứng dữ liệu sau khi ghi.
-- Cách xử lý lỗi một phần.
-- Cách quay lại hoặc tiếp tục mà không vi phạm nonce/profile.
-- Những bản sao nằm ngoài database chính.
+- How already-migrated records are identified.
+- How to avoid writing new key metadata alongside old ciphertext.
+- Idempotency.
+- Data verification after writing.
+- Partial failure handling.
+- Rollback or resumption without violating nonce/profile rules.
+- Copies residing outside the primary database.
 
-Không dùng số lượng record “đã quét” làm bằng chứng dữ liệu đã chuyển đúng.
+Do not use the count of "scanned" records as proof that data migrated accurately.
 
-### 9.4. Rotation khi compromised
+### 9.4. Rotation upon compromise
 
-Rotation theo lịch và ứng phó lộ key là hai tình huống khác nhau.
+Scheduled rotation and key compromise response are two different situations.
 
-Nếu key cũ bị lộ, chuyển dữ liệu hiện tại sang key mới không làm những bản ciphertext cũ mà bên khác đã lấy trở nên bí mật trở lại.
+If an old key is exposed, moving current data to a new key does not restore confidentiality to old ciphertexts already captured by another party.
 
-Nếu key dùng cho MAC hoặc chữ ký bị lộ, dữ liệu được chấp nhận trong khoảng ảnh hưởng cần đánh giá lại. Một tag hoặc chữ ký hợp lệ không tự giải quyết câu hỏi ai đã tạo nó khi key không còn đáng tin.
+If a key used for MAC or signatures is exposed, data accepted during the exposure window must be re-evaluated. A valid tag or signature no longer settles who created it once the key is untrusted.
 
-## 10. Backup, archive và phục hồi
+## 10. Backup, archive, and recovery
 
-### 10.1. Backup dữ liệu chưa đủ
+### 10.1. Data backups alone are insufficient
 
-Một bản sao lưu ciphertext cần đồng thời có khả năng phục hồi:
+A ciphertext backup must simultaneously be able to recover:
 
-- Material hoặc quyền truy cập key cần thiết.
-- Metadata version và profile.
-- Wrapped DEK và KEK tương ứng.
-- Context như AAD nếu nó cần cho giải mã.
-- Policy và identity cho workload phục hồi.
+- Necessary key material or key access permissions.
+- Version and profile metadata.
+- Corresponding wrapped DEKs and KEKs.
+- Context such as AAD if needed for decryption.
+- Policies and identities for the recovery workload.
 
-Không nên chỉ kiểm tra rằng file backup tồn tại hoặc checksum đúng.
+Do not check only that the backup file exists or passes a checksum.
 
-### 10.2. Không backup mọi loại key theo cùng một cách
+### 10.2. Do not back up every key type the same way
 
-Key encryption lâu dài có thể cần chiến lược phục hồi để không mất dữ liệu.
+Long-lived encryption keys may require a recovery strategy to prevent data loss.
 
-Đối với private signing key hoặc key ngắn hạn, quyết định giữ bản sao phải xét mục đích và nguy cơ tạo bằng chứng giả. Public verification material, certificate chain và dữ liệu hỗ trợ xác minh cũng có nhu cầu giữ riêng.
+For private signing keys or short-lived keys, deciding whether to retain copies must weigh the purpose against the risk of forging evidence. Public verification material, certificate chains, and verification-supporting data also have distinct retention needs.
 
-Một quy tắc “backup tất cả secret” có thể làm tăng phạm vi lộ hoặc trái mục tiêu của một số loại key.
+A rule to "back up all secrets" can expand exposure scope or contradict the goals of certain key types.
 
-### 10.3. Recovery có quyền riêng
+### 10.3. Recovery requires dedicated privileges
 
-Quyền khôi phục key có thể làm vô hiệu hóa những giới hạn đang áp dụng trong môi trường bình thường.
+Key recovery privileges can bypass restrictions active in normal environments.
 
-Cần xác định:
+Define:
 
-- Ai được khởi tạo recovery.
-- Điều kiện phê duyệt.
-- Nơi material được khôi phục.
-- Identity nào được phép sử dụng.
-- Có được export raw key không.
-- Thời hạn và cleanup sau recovery.
-- Audit và readback.
+- Who may initiate recovery.
+- Approval conditions.
+- Where material is restored.
+- Which identities are permitted to use it.
+- Whether raw key export is permitted.
+- Duration and post-recovery cleanup.
+- Audit and readback.
 
-Quy trình khôi phục không được trở thành một API lấy secret dễ hơn đường sử dụng thông thường.
+The recovery procedure must not become an API for retrieving secrets more easily than the normal usage path.
 
-### 10.4. Thử phục hồi có kiểm soát
+### 10.4. Controlled recovery drills
 
-Bằng chứng cần cho thấy dữ liệu tổng hợp được khôi phục trong thời gian và phạm vi đã cam kết, bằng chính cơ chế key/metadata dự kiến.
+Evidence must demonstrate that synthetic data is recovered within the committed timeframe and scope, using the intended key/metadata mechanisms.
 
-Không tạo một bản key plaintext để “chắc chắn có thể restore” rồi quên quản lý nó. Những bản sao thử cũng cần vòng đời và hủy theo policy.
+Do not create a plaintext key copy to "make sure we can restore" and forget to manage it. Test copies also require a lifecycle and destruction per policy.
 
-## 11. Thu hồi, ngừng sử dụng và hủy khóa
+## 11. Revocation, retirement, and key destruction
 
-### 11.1. Ba hành động khác nhau
+### 11.1. Three distinct actions
 
-- Ngừng tạo mới: chặn encrypt, sign hoặc generate-MAC mới theo mục đích.
-- Thu hồi hoặc disable: ngăn những quyền sử dụng đã xác định.
-- Hủy material: loại bỏ khả năng dùng hoặc khôi phục material theo phạm vi.
+- Stop new creation: block new encrypt, sign, or generate-MAC operations per purpose.
+- Revoke or disable: prevent defined usage permissions.
+- Destroy material: eliminate the ability to use or recover material within scope.
 
-Không dùng ba thuật ngữ thay thế nhau trong ticket vận hành.
+Do not use these three terms interchangeably in operational tickets.
 
-Đối với khóa công khai đã phân phối, việc disable một dịch vụ trung tâm không tự xóa bản sao public key ở client. Cần cơ chế cập nhật hoặc thu hồi quan hệ tin cậy phù hợp.
+For distributed public keys, disabling a central service does not automatically remove public key copies on clients. Appropriate trust update or revocation mechanisms are required.
 
-### 11.2. Điều kiện trước hủy
+### 11.2. Pre-destruction conditions
 
-Một gate hủy có thể yêu cầu:
+A destruction gate may require:
 
-- Không còn dữ liệu phải giữ phụ thuộc key.
-- Backup và replica đã được xem xét.
-- Không còn migration dở.
-- Public verification material cần giữ đã có phương án.
-- Bản export/import và cache được đánh giá.
-- Có owner và phê duyệt theo mức rủi ro.
-- Đã quan sát giai đoạn ngừng sử dụng theo policy.
-- Có thời điểm và cơ chế kiểm chứng hoàn tất.
+- No remaining data requiring retention depends on the key.
+- Backups and replicas reviewed.
+- No incomplete migrations.
+- Required public verification material addressed.
+- Export/import copies and caches evaluated.
+- Owner and risk-appropriate approval obtained.
+- Post-retirement observation period completed per policy.
+- Completion timeline and verification mechanism defined.
 
-Không có log sử dụng gần đây không chứng minh không có backup lạnh hoặc dữ liệu ít truy cập còn cần key.
+The absence of recent usage logs does not prove that cold backups or infrequently accessed data no longer need the key.
 
-### 11.3. Disable để thử tác động không thay mọi kiểm kê
+### 11.3. Disabling to test impact does not replace inventory
 
-Một giai đoạn disable có thể giúp phát hiện phụ thuộc đang hoạt động. Nhưng dữ liệu archive chỉ được đọc khi có sự cố có thể không tạo lỗi trong giai đoạn đó.
+A disable window can help detect active dependencies. However, archive data read only during incidents may not generate errors during that window.
 
-Vì vậy, quan sát là một nguồn bằng chứng, không thay thế inventory và kiểm tra phục hồi.
+Thus, observation is one source of evidence, not a replacement for inventory and recovery checks.
 
-Tài liệu [xóa key của AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html) nhấn mạnh hệ quả mất khả năng giải mã và việc dịch vụ không giữ inventory của mọi ciphertext ứng dụng. Chính ứng dụng phải hiểu phạm vi phụ thuộc trước hành động hủy.
+[AWS KMS key deletion documentation](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html) emphasizes the consequence of losing decryption capability and the fact that the service does not maintain an inventory of all application ciphertexts. The application itself must understand its dependency scope prior to destruction.
 
-### 11.4. Hủy và cryptographic erasure
+### 11.4. Destruction and cryptographic erasure
 
-Cryptographic erasure chỉ đạt mục tiêu theo threat model nếu những key cần để khôi phục dữ liệu thực sự không còn khả dụng qua các bản sao trong phạm vi.
+Cryptographic erasure only meets the threat model goal if the keys needed to recover the data are genuinely no longer usable across in-scope copies.
 
-Cần xem xét:
+Consider:
 
-- Material trong dịch vụ chính.
-- Replica và hệ thống dự phòng.
-- Bản import hoặc export bên ngoài.
-- Backup của module khóa.
-- Cache hoặc material đã unwrap.
-- Key wrapping cấp cao hơn và bản sao thay thế.
-- Metadata còn cho phép phục hồi qua một đường khác.
+- Material in the primary service.
+- Replicas and standby systems.
+- External imports or exports.
+- Key module backups.
+- Caches or unwrapped material.
+- Higher-level wrapping keys and alternative copies.
+- Metadata that still allows recovery through another path.
 
-Xóa một hàng keyId trong database không tự là hủy mật mã. Một trạng thái API hiển thị destroyed cũng cần được hiểu theo hợp đồng của nhà cung cấp về hệ thống đang hoạt động, backup và khả năng import lại.
+Deleting a `keyId` row in a database does not constitute cryptographic destruction. An API status displaying `destroyed` must also be understood against the provider's contract regarding active systems, backups, and re-import capability.
 
-Không đưa ra lời hứa tuyệt đối về mọi bản sao vật lý nếu cơ chế và bằng chứng thực tế không hỗ trợ kết luận đó.
+Do not make absolute promises about every physical copy if the actual mechanism and evidence do not support that conclusion.
 
-### 11.5. Metadata sau hủy
+### 11.5. Post-destruction metadata
 
-Có thể cần giữ bằng chứng không chứa material:
+Evidence without material may need to be retained:
 
-- Key reference hoặc định danh nội bộ.
-- Loại và mục đích.
+- Key reference or internal identifier.
+- Type and purpose.
 - Owner.
-- Lịch sử chuyển trạng thái.
-- Phê duyệt hủy.
-- Thời điểm và kết quả xác minh.
-- Dependency đã được xử lý.
+- State transition history.
+- Destruction approval.
+- Verification timestamp and outcome.
+- Handled dependencies.
 
-Việc giữ audit không có nghĩa giữ lại secret. Quyền đọc metadata cũng cần theo phân loại hệ thống.
+Retaining audit records does not mean retaining secrets. Read permissions for metadata must also follow system classification.
 
-## 12. Phân quyền, trách nhiệm và audit
+## 12. Authorization, responsibilities, and audit
 
-### 12.1. Tách quản trị key và sử dụng key
+### 12.1. Separate key administration from key usage
 
-Một vai trò có quyền tạo hoặc đổi policy không nhất thiết cần quyền decrypt dữ liệu. Một workload cần encrypt không nhất thiết cần quyền hủy key.
+A role with permission to create keys or change policies does not necessarily need permission to decrypt data. A workload needing to encrypt does not necessarily need permission to destroy keys.
 
-Có thể tách:
+Roles can be separated into:
 
-| Vai trò | Trách nhiệm minh họa |
+| Role | Illustrative responsibility |
 |---|---|
-| Data owner | Xác định tài sản, retention và nhu cầu truy cập |
-| Key owner | Sở hữu policy và vòng đời key |
-| Key administrator | Thực hiện quản trị theo quyền được cấp |
-| Workload | Gọi operation trong phạm vi |
-| Security/approver | Đánh giá ngoại lệ hoặc thao tác rủi ro cao |
-| Recovery operator | Khôi phục trong quy trình có kiểm soát |
-| Auditor | Đọc bằng chứng theo quyền riêng |
+| Data owner | Defines assets, retention, and access needs |
+| Key owner | Owns key policy and lifecycle |
+| Key administrator | Executes administration per granted permissions |
+| Workload | Invokes operations within scope |
+| Security/approver | Reviews exceptions or high-risk operations |
+| Recovery operator | Restores within a controlled procedure |
+| Auditor | Reads evidence under dedicated permissions |
 
-Mức tách phải phù hợp quy mô và rủi ro; không bắt buộc mọi tác vụ thường ngày đều cần nhiều người. Những thao tác có hậu quả lớn cần cơ chế phê duyệt hoặc kiểm soát phù hợp.
+Separation must match scale and risk; not every routine task requires multiple people. High-impact operations require appropriate approvals or controls.
 
-### 12.2. Audit cần mô tả quyết định và kết quả
+### 12.2. Audit must describe decisions and outcomes
 
-Một sự kiện có thể gồm:
+An event may include:
 
 ```text
 actor
@@ -667,206 +667,206 @@ request/correlation ID
 result
 ```
 
-Không ghi raw key, private key, plaintext dữ liệu hoặc credential gọi key service.
+Do not log raw keys, private keys, plaintext data, or key service invocation credentials.
 
-Key reference có thể là metadata nhạy cảm; log vẫn cần quyền truy cập và retention phù hợp.
+Key references can be sensitive metadata; logs still require appropriate access control and retention.
 
-### 12.3. API thành công chưa đủ cho mọi chuyển trạng thái
+### 12.3. API success is insufficient for all state transitions
 
-Cần readback state và kiểm chứng hiệu lực liên quan:
+State readback and relevant effectiveness checks are required:
 
-- Version mới có thật sự được dùng cho thao tác mới?
-- Key disabled còn bị cache dùng tiếp ngoài cửa sổ cho phép không?
-- Tác vụ hủy đã hoàn tất hay chỉ được lên lịch?
-- Những node khác đã nhận policy mới chưa?
+- Is the new version genuinely used for new operations?
+- Is a disabled key still being used by caches beyond the allowed window?
+- Has destruction completed or was it only scheduled?
+- Have other nodes received the new policy?
 
-Bằng chứng phải phân biệt “đã gửi lệnh”, “nền tảng báo state” và “hành vi hệ thống đạt yêu cầu”.
+Evidence must distinguish between "command sent," "platform reports state," and "system behavior meets requirements."
 
-## 13. Đặc tả yêu cầu có thể kiểm chứng
+## 13. Writing verifiable requirements
 
-### 13.1. Yêu cầu mơ hồ
+### 13.1. Vague requirement
 
-> Tất cả khóa phải được quản lý và rotate thường xuyên.
+> All keys must be managed and rotated regularly.
 
-Phát biểu này thiếu phạm vi, mục đích, thời hạn và điều kiện hoàn thành.
+This statement lacks scope, purpose, timeframes, and completion criteria.
 
-### 13.2. Yêu cầu về inventory
+### 13.2. Inventory requirement
 
-> Mọi version khóa dùng để bảo vệ dữ liệu production phải có owner, purpose, profile, nguồn material, operation được phép, thời điểm sử dụng và tham chiếu dependency cần phục hồi. Inventory không chứa raw material và được đối chiếu với những key thực tế đang sử dụng.
+> Every key version used to protect production data must have an owner, purpose, profile, material origin, permitted operations, usage timeframe, and dependency references needed for recovery. The inventory contains no raw material and is reconciled against keys actually in use.
 
-### 13.3. Yêu cầu về sử dụng
+### 13.3. Usage requirement
 
-> Chỉ workload đã xác minh được gọi operation trên key trong phạm vi đã cấp. State ACTIVE không tự cấp quyền. Ngừng tạo mới và tiếp tục xử lý dữ liệu cũ có policy riêng; cache không được vượt thời gian thu hồi đã công bố.
+> Only verified workloads may invoke operations on keys within their granted scope. The ACTIVE state alone does not grant permission. Stopping new creation and continuing to process old data have separate policies; caches must not exceed the published revocation window.
 
-### 13.4. Yêu cầu về rotation
+### 13.4. Rotation requirement
 
-> Rotation phải xác định rõ material hoặc version thay đổi, điểm chọn cho thao tác mới và cách giữ khả năng xử lý dữ liệu cũ. Nếu mục tiêu yêu cầu rewrap hoặc re-encrypt, có inventory, readback và xử lý lỗi một phần. Bật một cấu hình tự động không tự là bằng chứng dữ liệu đã migration.
+> Rotation must clearly specify the material or version being changed, the selection point for new operations, and how processing of old data is preserved. If the goal requires rewrap or re-encryption, inventory, readback, and partial failure handling must exist. Enabling an automated setting is not itself evidence that data has migrated.
 
-### 13.5. Yêu cầu về hủy
+### 13.5. Destruction requirement
 
-> Key chỉ được hủy sau khi dependency của dữ liệu, backup, replica và các bản sao material trong phạm vi được đánh giá theo policy. Thao tác có phê duyệt, thời hạn theo cơ chế nền tảng và bằng chứng hoàn tất. Không có raw material được giữ lại ngoài inventory để tránh mất khả năng khôi phục một cách không kiểm soát.
+> A key may only be destroyed after dependencies across data, backups, replicas, and in-scope material copies have been evaluated per policy. The operation requires approval, follows platform-defined waiting periods, and produces completion evidence. No raw material is retained outside the inventory to avoid unrecoverable loss in an uncontrolled manner.
 
-### 13.6. Yêu cầu về sự cố
+### 13.6. Incident requirement
 
-> Khi nghi key bị lộ, hệ thống có khả năng ngừng những thao tác liên quan trong thời gian đã xác định, chuyển sang key phù hợp và đánh giá dữ liệu trong phạm vi ảnh hưởng. Không khôi phục trạng thái tin cậy chỉ bằng việc đổi alias hoặc hết cảnh báo.
+> When key compromise is suspected, the system can halt relevant operations within a defined timeframe, transition to an appropriate key, and evaluate data within the impact scope. Trust is not restored merely by switching an alias or clearing alerts.
 
-### 13.7. Mẫu truy vết
+### 13.7. Traceability template
 
 ```text
 ID: KEY-LIFE-01
-Tài sản:
-    key material và dữ liệu phụ thuộc
-Phạm vi:
-    các version khóa production trong inventory
-Quy tắc:
-    owner + purpose + state + operation + thời hạn
-Điểm thực thi:
-    key service, policy workload và adapter ứng dụng
+Asset:
+    key material and dependent data
+Scope:
+    production key versions in inventory
+Rules:
+    owner + purpose + state + operation + timeframe
+Enforcement points:
+    key service, workload policy, and application adapter
 Rotation:
-    version mới cho thao tác mới, dữ liệu cũ có lộ trình
+    new version for new operations, planned path for old data
 Recovery:
-    backup kèm key/context cần thiết
+    backups paired with necessary keys/context
 Destruction:
-    gate dependency và phê duyệt
-Bằng chứng:
-    readback state, hành vi và phục hồi dữ liệu tổng hợp
+    dependency gate and approval
+Evidence:
+    state readback, behavior, and synthetic data recovery
 ```
 
-## 14. Ma trận bằng chứng và tình huống chấp nhận
+## 14. Evidence matrix and acceptance scenarios
 
-Những tình huống dưới đây là tiêu chí cho việc triển khai, không phải kết quả kiểm thử đã chạy cho một hệ thống cụ thể.
+The scenarios below are implementation criteria, not executed test results for a specific system.
 
-| Rủi ro | Kiểm soát | Bằng chứng chấp nhận |
+| Risk | Control | Acceptance evidence |
 |---|---|---|
-| Key không có chủ sở hữu | Inventory bắt buộc | Không có version production không xác định purpose/owner |
-| Material xuất hiện ngoài phạm vi | Giới hạn export và quản lý bản sao | Không có secret trong source, log hoặc artifact ngoài policy |
-| Workload dùng sai key | Scope theo operation và dữ liệu | Request ngoài phạm vi bị từ chối |
-| Key hết hạn vẫn tạo dữ liệu mới | Policy operation/time | Sau cận thời gian không có encryption mới bằng key cũ |
-| Rotation chỉ đổi tên | Theo dõi version/material | Bằng chứng thao tác mới dùng đúng material theo hợp đồng |
-| Mất dữ liệu cũ sau rotation | Giữ khả năng recipient use | Dữ liệu mẫu cũ còn xử lý được trong thời hạn |
-| Restore làm lặp nonce | Quản lý trạng thái và key recovery | Không tiếp tục cấp nonce trong miền đã sử dụng |
-| Disable không thu hồi cache | Giới hạn TTL và invalidation | Hiệu lực đạt trong thời hạn cam kết |
-| Hủy khi backup còn cần key | Gate dependency | Phục hồi hoặc retention được giải quyết trước hủy |
-| Key compromise bị xử lý như hết hạn | Runbook riêng | Thao tác bị chặn và dữ liệu ảnh hưởng được đánh giá |
+| Unowned key | Mandatory inventory | No production version lacks identified purpose/owner |
+| Material appears out of scope | Export restrictions and copy management | No secrets in source, logs, or artifacts outside policy |
+| Workload uses wrong key | Scope by operation and data | Out-of-scope requests rejected |
+| Expired key still creates new data | Operation/time policy | After cutoff, no new encryption uses the old key |
+| Rotation only changes name | Track version/material | Evidence that new operations use actual material per contract |
+| Loss of old data after rotation | Preserve recipient use capability | Sample old data remains processable within timeframe |
+| Restore causes nonce reuse | State and key recovery management | No nonce issuance continues within already-used domain |
+| Disable does not revoke cache | TTL limits and invalidation | Effect takes hold within committed timeframe |
+| Destroyed while backups still need key | Dependency gate | Recovery or retention resolved prior to destruction |
+| Key compromise handled as expiration | Dedicated runbook | Operations blocked and affected data assessed |
 
-### 14.1. Kiểm tra operation và thời gian
+### 14.1. Operation and time checks
 
-Bao phủ:
+Cover:
 
-- PREPARED không thực hiện nghiệp vụ thật.
-- ACTIVE chỉ cho operation được cấp.
-- RETIRED không encrypt mới nhưng xử lý dữ liệu cũ theo policy.
-- DISABLED bị từ chối trong cửa sổ hiệu lực đã cam kết.
-- Hành vi tại đúng thời điểm bắt đầu và kết thúc.
-- State không nhận diện được không rơi vào nhánh cho phép.
-- Metadata bị thiếu hoặc không tải được không tạo quyền mặc định.
+- `PREPARED` performs no real business operations.
+- `ACTIVE` allows only granted operations.
+- `RETIRED` disallows new encryption while processing old data per policy.
+- `DISABLED` is rejected within the committed effective window.
+- Behavior at exact start and end boundary timestamps.
+- Unrecognized states do not fall into an allow branch.
+- Missing or unloadable metadata does not grant default permission.
 
-Không chỉ kiểm tra state trên console. Cần dùng identity và đường gọi đại diện cho workload thật.
+Do not check state solely on a console. Use identities and call paths representative of real workloads.
 
-### 14.2. Kiểm tra rotation và concurrency
+### 14.2. Rotation and concurrency checks
 
-Cần quan sát:
+Observe:
 
-- Request đang chạy khi primary đổi.
-- Ciphertext và key reference luôn phù hợp.
-- Node còn cache cấu hình cũ.
-- Tác vụ migration chạy lại sau lỗi.
-- Version cũ không được chọn cho thao tác mới ngoài cửa sổ đã định nghĩa.
-- Không có fallback tự động sang material không đúng profile.
+- In-flight requests while primary switches.
+- Ciphertext and key reference always remain consistent.
+- Nodes holding stale configuration caches.
+- Migration jobs re-running after failure.
+- Old versions not selected for new operations outside the defined window.
+- No automatic fallback to material with an incompatible profile.
 
-Không được thử giải mã bằng mọi key để che lỗi envelope/version.
+Do not attempt decryption with every key to mask envelope/version errors.
 
-### 14.3. Kiểm tra recovery
+### 14.3. Recovery checks
 
-Dùng dữ liệu tổng hợp để xác nhận:
+Use synthetic data to confirm:
 
-- Backup dữ liệu cùng những dependency key cần thiết.
-- Identity phục hồi chỉ có quyền theo quy trình.
-- Key và context được khôi phục đúng.
-- Dữ liệu được đọc lại trong mục tiêu phục hồi đã công bố.
-- Bản sao tạm được quản lý sau khi thử.
-- Restore không quay lùi những trạng thái an toàn như allocator nonce.
+- Data backups together with required key dependencies.
+- Recovery identities possess only procedure-defined permissions.
+- Keys and context restored accurately.
+- Data read back within published recovery objectives.
+- Temporary copies managed after testing.
+- Restores do not roll back safety states such as a nonce allocator.
 
-Một thông báo “backup success” chưa đủ làm bằng chứng.
+A "backup success" message alone is insufficient evidence.
 
-### 14.4. Kiểm tra hủy trong môi trường phù hợp
+### 14.4. Destruction checks in an appropriate environment
 
-Tình huống hủy cần dùng tài nguyên thử đúng phạm vi, không tác động key đang bảo vệ dữ liệu thật.
+Destruction scenarios must use properly scoped test resources without impacting keys protecting real data.
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Lệnh được tiếp nhận.
-- Trạng thái chờ hủy.
-- Khả năng khôi phục trong giai đoạn cho phép, nếu có.
-- Trạng thái hoàn tất.
-- Operation không còn khả dụng theo cơ chế.
-- Metadata audit còn đủ nhưng không có material.
-- Những bản sao trong phạm vi được xử lý đúng.
+- Command accepted.
+- Destruction-pending state.
+- Recoverability during the allowed grace window, if applicable.
+- Completion state.
+- Operations no longer usable per mechanism.
+- Audit metadata preserved without key material.
+- In-scope copies properly handled.
 
-Không suy ra thời gian xóa backup hoặc mọi bản sao vật lý chỉ từ một trạng thái API nếu nhà cung cấp có hợp đồng khác.
+Do not infer deletion timing for backups or all physical copies solely from one API state if the provider contract states otherwise.
 
-### 14.5. Kiểm tra lỗi phụ thuộc
+### 14.5. Dependency failure checks
 
-Bao phủ mất key service, sai quyền, mất vùng, policy mới chưa đồng bộ và key không khả dụng.
+Cover key service unavailability, permission errors, region loss, unsynchronized new policy, and unavailable keys.
 
-Kết quả cần bảo đảm:
+Results must ensure:
 
-- Không ghi plaintext thay cho ciphertext để tiếp tục.
-- Không dùng key test hoặc key mặc định.
-- Không bỏ tag hoặc chữ ký verification.
-- Retry có giới hạn và không tạo tác dụng phụ ngoài ý muốn.
-- Lỗi đủ để vận hành chẩn đoán mà không lộ bí mật.
+- Never write plaintext instead of ciphertext to proceed.
+- Never use test keys or default keys.
+- Never skip tag or signature verification.
+- Bounded retries without unintended side effects.
+- Errors sufficient for operational diagnosis without exposing secrets.
 
-## 15. Vận hành và những sai lầm cần tránh
+## 15. Operations and pitfalls to avoid
 
-### 15.1. Những chỉ số hữu ích
+### 15.1. Useful metrics
 
-- Key/version không có owner hoặc purpose.
-- Version sắp hết thời hạn tạo mới.
-- Key gần đạt ngân sách sử dụng.
-- Khóa cũ còn nhận thao tác mới.
-- Dependency migration chưa hoàn tất.
-- Thời gian có hiệu lực của disable hoặc revoke.
-- Lỗi decrypt/verify theo version.
-- Backup/recovery chưa được kiểm chứng.
-- Hủy đang chờ hoặc quá thời hạn dự kiến.
-- Quyền quản trị hoặc sử dụng mở rộng bất thường.
+- Keys/versions without an owner or purpose.
+- Versions nearing the end of their creation window.
+- Keys approaching usage budgets.
+- Old keys still receiving new operations.
+- Incomplete dependency migrations.
+- Effective propagation time of disable or revoke.
+- Decrypt/verify errors by version.
+- Unverified backup/recovery paths.
+- Pending or overdue destructions.
+- Unusual expansion of administrative or usage permissions.
 
-Không biến dashboard thành một kho material. Các chỉ số nên dựa trên metadata được phân loại và tổng hợp phù hợp.
+Do not turn dashboards into a material store. Metrics should rely on appropriately classified and aggregated metadata.
 
-### 15.2. Những sai lầm phổ biến
+### 15.2. Common mistakes
 
-- Coi tên alias là key material.
-- Dùng một state enabled cho mọi operation và thời hạn.
-- Bật auto-rotation rồi cho rằng dữ liệu đã mã hóa lại.
-- Tách key theo tên nhưng dùng chung material.
-- Backup mọi key không xét mục đích.
-- Xóa key chỉ vì không có request gần đây.
-- Hứa thu hồi ngay dù cache vẫn dùng tiếp.
-- Chỉ bảo vệ raw key mà bỏ quyền gọi decrypt.
-- Restore dữ liệu mà quên key reference hoặc AAD.
-- Hủy key trong KMS nhưng bỏ các bản import/export.
-- Dùng key bị nghi lộ như key nghỉ bình thường.
-- Tạo một bản plaintext dự phòng không nằm trong quản lý.
+- Treating an alias name as key material.
+- Using one `enabled` state for all operations and timeframes.
+- Enabling auto-rotation and assuming data has been re-encrypted.
+- Separating keys by name while sharing material.
+- Backing up every key without considering purpose.
+- Deleting a key solely due to lack of recent requests.
+- Promising instant revocation while caches keep operating.
+- Protecting only raw keys while neglecting decrypt invocation permissions.
+- Restoring data while forgetting key references or AAD.
+- Destroying a key in KMS while overlooking imported/exported copies.
+- Treating a suspected compromised key like a routinely retired key.
+- Creating an unmanaged backup plaintext copy.
 
-### 15.3. Những thay đổi cần đánh giá lại
+### 15.3. Changes requiring re-evaluation
 
-- Thêm workload hoặc tenant mới.
-- Đổi provider hay module mật mã.
-- Cho phép export hoặc import.
-- Thêm vùng hoặc replica.
-- Thay cache key.
-- Đổi profile, key size hoặc nonce allocator.
-- Thay chính sách retention và backup.
-- Thay quyền recovery hoặc destruction.
-- Tích hợp một nguồn dữ liệu archive mới.
+- Adding a new workload or tenant.
+- Changing cryptographic providers or modules.
+- Enabling export or import.
+- Adding regions or replicas.
+- Changing key caching.
+- Changing profile, key size, or nonce allocator.
+- Changing retention and backup policies.
+- Changing recovery or destruction permissions.
+- Integrating a new archive data source.
 
-Vòng đời khóa phải đi cùng vòng đời dữ liệu và kiến trúc, không phải một tác vụ được làm một lần lúc tạo ứng dụng.
+The key lifecycle must evolve alongside the data lifecycle and architecture, rather than being a one-time task performed at application creation.
 
-## 16. Điểm cần ghi nhớ
+## 16. Key takeaways
 
-Cryptographic key lifecycle bao phủ nhiều hơn generate và rotate. Nó liên kết material, version, purpose, quyền sử dụng, thời gian, dữ liệu phụ thuộc và bằng chứng chuyển trạng thái.
+The cryptographic key lifecycle encompasses far more than generation and rotation. It binds together material, versions, purposes, usage permissions, time windows, dependent data, and state transition evidence.
 
-Thiết kế cần tách ngừng tạo mới khỏi xử lý dữ liệu cũ, phân biệt rotation với rewrap/re-encryption, đồng thời giữ khả năng phục hồi trong phạm vi cần thiết. Hủy khóa chỉ được xem là đạt khi điều kiện dữ liệu và bản sao đã được giải quyết theo policy.
+Designs must separate halting new creation from processing old data, distinguish rotation from rewrap/re-encryption, and maintain recoverability within necessary bounds. Key destruction is only considered complete when data and copy conditions have been resolved per policy.
 
-Yêu cầu có thể kiểm chứng phải nói rõ ai được làm gì, ở state nào, tới khi nào và bằng chứng nào được quan sát. Một key được lưu trong KMS vẫn cần những quyết định đó để trở thành một phần của hệ thống bảo mật đúng.
+Verifiable requirements must state who may do what, in which state, until when, and what evidence is observed. A key stored in a KMS still requires those decisions to become part of a sound security system.

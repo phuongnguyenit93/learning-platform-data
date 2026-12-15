@@ -1,88 +1,88 @@
-# SCIM Group: Đồng bộ nhóm và thành viên trong vòng đời danh tính IAM
+# SCIM Group: Synchronizing Groups and Memberships in the IAM Identity Lifecycle
 
-> **Chương: SCIM provisioning.** SCIM (**System for Cross-domain Identity Management**) là tập hợp các schema và giao thức HTTP để quản lý danh tính giữa các miền hệ thống. **SCIM Group** biểu diễn một nhóm và các thành viên thuộc nhóm đó, giúp bộ phận IAM đồng bộ đối tượng User và quan hệ nhóm từ nguồn quản trị sang ứng dụng đích. Trong mô hình **Joiner–Mover–Leaver**, đồng bộ Group rất quan trọng để cấp quyền nền, thay đổi nhóm khi chuyển vị trí và thu hồi quyền khi người dùng rời tổ chức. Tuy nhiên, **Group membership không tự đồng nghĩa với quyền hiệu lực**, và cập nhật SCIM thành công không bảo đảm phiên đăng nhập, token hoặc quyền cục bộ đã thay đổi ngay.
+> **Chapter: SCIM provisioning.** SCIM (**System for Cross-domain Identity Management**) is a set of schemas and an HTTP protocol for managing identities across system domains. **SCIM Group** represents a group and its members, helping IAM synchronize User objects and group relationships from governance sources to target applications. In the **Joiner–Mover–Leaver** model, Group synchronization is vital for granting baseline access, updating groups on role changes, and revoking permissions when users depart. However, **Group membership does not automatically equal effective permissions**, and a successful SCIM update does not guarantee login sessions, tokens, or local permissions have changed immediately.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **SCIM Group** là gì, phân biệt Group resource với IdP group, role nghiệp vụ, entitlement và policy RBAC/ABAC.
-2. Đọc cấu trúc **Core Group schema**, gồm id, externalId, displayName, members, $ref, type và meta; hiểu các khóa thuộc namespace khác nhau.
-3. Mô tả các thao tác **GET, POST, PUT, PATCH, DELETE** với Group và quan hệ thành viên; xử lý filter, phân trang, phiên bản tài nguyên và lỗi API.
-4. Thiết kế đồng bộ nhóm từ nguồn có thẩm quyền qua IdP/IGA/SCIM tới ứng dụng, tránh gán nhầm User hoặc nhóm.
-5. Áp dụng Group provisioning trong **Joiner–Mover–Leaver**, kiểm soát nhóm đặc quyền, quyền truy cập tồn dư, tài khoản dịch vụ và phê duyệt.
-6. Xây dựng quy trình đối soát, retry/idempotency, kiểm thử âm, nhật ký kiểm toán và các chỉ số vận hành.
+1. Explain what **SCIM Group** is and distinguish Group resources from IdP groups, business roles, entitlements, and RBAC/ABAC policies.
+2. Read the **Core Group schema** structure, including id, externalId, displayName, members, $ref, type, and meta; understand keys across different namespaces.
+3. Describe **GET, POST, PUT, PATCH, DELETE** operations for Groups and member relationships; handle filters, pagination, resource versions, and API errors.
+4. Design group synchronization from authoritative sources through IdP/IGA/SCIM to applications without mis-assigning Users or groups.
+5. Apply Group provisioning across **Joiner–Mover–Leaver**, governing privileged groups, residual access, service accounts, and approvals.
+6. Build reconciliation workflows, retry/idempotency handling, negative testing, audit logs, and operational metrics.
 
-## 1. SCIM Group là gì?
+## 1. What Is a SCIM Group?
 
-Trong một tổ chức, phòng ban hoặc vai trò có thể tương ứng với các nhóm: Finance-Readers, CRM-Support, Developers, OnCall-Operators. Nhóm giúp quản trị quan hệ thành viên một cách tập trung thay vì cấp từng quyền một cho từng tài khoản.
+In an organization, departments or roles may correspond to groups: Finance-Readers, CRM-Support, Developers, OnCall-Operators. Groups enable centralized membership governance instead of assigning individual permissions one by one to every account.
 
-**SCIM Group** là **một tài nguyên** được định nghĩa trong SCIM 2.0. Nó chứa thông tin nhận diện nhóm và danh sách thành viên, thường được truy cập qua endpoint **/Groups** của một SCIM Service Provider. SCIM Client có thể là một thành phần của IdP, IAM/IGA hoặc hệ thống provisioning khác được ủy quyền.
+A **SCIM Group** is **a resource** defined in SCIM 2.0. It holds group identifying information and a list of members, typically accessed via the **/Groups** endpoint of a SCIM Service Provider. The SCIM Client may be part of an IdP, IAM/IGA, or another authorized provisioning system.
 
-Ví dụ: khi nhân viên Lan vào đội Engineering, IAM xác định Lan cần nhóm Engineering-Reader. Bộ provisioning có thể tạo hoặc tìm Group tương ứng tại ứng dụng kho mã nguồn, rồi thêm **local SCIM User ID** của Lan vào Group. Khi Lan chuyển sang Finance, Group membership cũ cần được gỡ và membership mới được cấp theo chính sách.
+Example: when employee Lan joins the Engineering team, IAM determines Lan needs the Engineering-Reader group. The provisioning engine can create or locate the corresponding Group in the source-code repository app, then add Lan's **local SCIM User ID** to the Group. When Lan transfers to Finance, old Group memberships must be removed and new memberships granted per policy.
 
-### Group khác gì role và quyền?
+### How Do Groups Differ from Roles and Permissions?
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **SCIM Group resource** | Bản ghi nhóm tại ứng dụng, có ID và danh sách thành viên. | Group Engineering-Reader tại hệ thống Git. |
-| **IdP/directory group** | Nhóm quản trị tại IdP hoặc directory nguồn. | Đối tượng nhóm của nền tảng xác thực doanh nghiệp. |
-| **Business role** | Vai trò do nghiệp vụ định nghĩa, có thể ánh xạ sang nhiều nhóm/quyền. | Nhân viên kế toán được xem báo cáo thu chi. |
-| **Application role** | Vai trò do ứng dụng hiểu và thực thi. | CRM Viewer, Project Editor. |
-| **Entitlement** | Một quyền, membership, license, role hoặc đặc quyền được cấp. | Được đọc repository project-a. |
-| **RBAC** | Phân quyền theo vai trò. | SupportAgent có quyền xử lý ticket được phân công. |
-| **ABAC** | Phân quyền dựa trên thuộc tính và ngữ cảnh. | Chỉ xem dữ liệu trong đúng tenant, đơn vị và trạng thái làm việc. |
+| **SCIM Group resource** | Group record in an application, with an ID and member list. | Engineering-Reader Group in the Git system. |
+| **IdP/directory group** | Administrative group in the source IdP or directory. | Group object in the enterprise authentication platform. |
+| **Business role** | Role defined by the business, potentially mapping to multiple groups/permissions. | Accountant allowed to view income/expense reports. |
+| **Application role** | Role understood and enforced by the application. | CRM Viewer, Project Editor. |
+| **Entitlement** | A granted permission, membership, license, role, or privilege. | Allowed to read repository project-a. |
+| **RBAC** | Role-based access control. | SupportAgent permitted to handle assigned tickets. |
+| **ABAC** | Attribute- and context-based access control. | View data only within the matching tenant, unit, and active status. |
 
-**Group không phải một phép cấp quyền chuẩn hóa trên mọi ứng dụng.** Một SCIM Service Provider có thể dùng Group chỉ để tổ chức User, hoặc tự ánh xạ Group sang vai trò, license và quyền cục bộ theo cấu hình riêng. Cùng tên nhóm ở hai ứng dụng chưa chắc cho cùng một quyền.
+**A Group is not a standardized permission grant across all applications.** A SCIM Service Provider might use Groups solely to organize Users, or map Groups internally to roles, licenses, and local permissions via custom configuration. Sharing a group name across two apps does not guarantee identical permissions.
 
-### SCIM dùng để provisioning, không phải đăng nhập
+### SCIM Is for Provisioning, Not Signing In
 
-SCIM hỗ trợ đồng bộ User/Group; **OIDC/SAML/SSO** phục vụ xác thực liên thông. Việc một người được thêm vào SCIM Group không chứng minh họ đã được identity proofing, đã đăng nhập bằng MFA hoặc đã được Resource Server cho phép thực hiện thao tác.
+SCIM supports User/Group synchronization; **OIDC/SAML/SSO** handles federated authentication. Adding someone to a SCIM Group does not prove they underwent identity proofing, signed in with MFA, or were authorized by a Resource Server for an action.
 
-Ngược lại, User đăng nhập thành công qua SSO không chứng minh Group membership tại CRM hoặc Git đã đúng. Cần tách **authentication**, **account provisioning** và **authorization**.
+Conversely, a User succeeding at SSO login does not prove Group memberships in CRM or Git are accurate. Separate **authentication**, **account provisioning**, and **authorization**.
 
-## 2. Những thành phần trong mô hình SCIM Group
+## 2. Components in the SCIM Group Model
 
-SCIM 2.0 sử dụng các khái niệm **SCIM Client**, **Service Provider**, **User resource**, **Group resource** và các schema xác định kiểu dữ liệu.
+SCIM 2.0 uses **SCIM Client**, **Service Provider**, **User resource**, **Group resource**, and schemas defining data types.
 
 ~~~mermaid
 flowchart LR
-    HR["HR / nguồn hợp đồng<br/>Joiner–Mover–Leaver"] --> IAM["IAM / IGA<br/>identity + policy"]
+    HR["HR / contract source<br/>Joiner–Mover–Leaver"] --> IAM["IAM / IGA<br/>identity + policy"]
     IAM --> IDP["IdP / directory<br/>source groups"]
     IDP --> SCIM["SCIM Client / connector"]
     IAM --> SCIM
-    SCIM --> SP["SCIM Service Provider<br/>/Users và /Groups"]
-    SP --> APP["Ứng dụng đích<br/>app role / resource policy"]
-    APP --> API["Resource/API<br/>kiểm tra quyền hiệu lực"]
+    SCIM --> SP["SCIM Service Provider<br/>/Users and /Groups"]
+    SP --> APP["Target application<br/>app roles / resource policy"]
+    APP --> API["Resource/API<br/>enforce effective permissions"]
     SCIM --> AUD["Audit / reconciliation"]
     SP --> AUD
 ~~~
 
-**Nguồn quyết định ai thuộc nhóm** thường là policy IAM/IGA hoặc nhóm từ IdP đã được giao quyền quản trị. **SCIM Service Provider** lưu trạng thái account và group ở đích. Ứng dụng đích quyết định việc Group đó ảnh hưởng tới quyền nghiệp vụ thế nào.
+**The authority deciding who belongs to a group** is typically IAM/IGA policy or an authoritative IdP group. **The SCIM Service Provider** stores target account and group state. The target application determines how that Group affects business permissions.
 
-### Không mặc định tất cả nhà cung cấp đều hỗ trợ như nhau
+### Never Assume All Providers Offer Identical Support
 
-Trước khi thiết kế connector, cần kiểm tra:
+Before designing a connector, verify:
 
-- Ứng dụng có endpoint **/Groups** và ResourceType Group hay không.
-- Có hỗ trợ đọc, tạo, cập nhật, PATCH, xóa Group và thay đổi members không.
-- Có hỗ trợ **filter, pagination, ETag, concurrency control** và những thao tác PATCH cần thiết không.
-- Có hỗ trợ **Group lồng nhau** hoặc **membership của Group khác** hay chỉ hỗ trợ User.
-- Group membership có ánh xạ thành role/license/access tại ứng dụng không, hay chỉ là dữ liệu directory.
-- Ai là chủ sở hữu Group ở đích? Nếu ứng dụng cũng cho quản trị viên chỉnh tay, ai được quyền ghi đè?
-- Có giới hạn tenant, số member, tần suất API và độ trễ đồng bộ được công bố hay không.
+- Whether the app exposes a **/Groups** endpoint and Group ResourceType.
+- Whether it supports reading, creating, updating, PATCHing, deleting Groups, and modifying members.
+- Whether it supports **filters, pagination, ETag, concurrency control**, and required PATCH operations.
+- Whether it supports **nested Groups** or **Group-type members**, or only Users.
+- Whether Group membership maps to roles/licenses/access in the app, or is strictly directory data.
+- Who owns the Group at the target? If the app also allows manual admin edits, who has overwrite authority?
+- Any published tenant limits, member caps, API rate limits, and sync latencies.
 
-SCIM cung cấp khả năng chuẩn hóa API, **không buộc mọi sản phẩm phải thực hiện mọi kiểu quyền hoặc quan hệ nhóm theo cùng cách**.
+SCIM standardizes the API layer; **it does not compel every product to implement permission models or group relationships identically**.
 
-## 3. Core Group schema và các thuộc tính
+## 3. Core Group Schema and Attributes
 
-SCIM 2.0 định nghĩa Group resource với schema URN:
+SCIM 2.0 defines the Group resource with schema URN:
 
 ~~~text
 urn:ietf:params:scim:schemas:core:2.0:Group
 ~~~
 
-Một tài nguyên Group minh họa:
+An illustrative Group resource:
 
 ~~~json
 {
@@ -114,52 +114,52 @@ Một tài nguyên Group minh họa:
 }
 ~~~
 
-Đây là dữ liệu giả để minh họa schema; không phải Group ID hay endpoint thực. Giá trị meta.version và cơ chế ETag phụ thuộc phía nhà cung cấp.
+This uses synthetic data to illustrate the schema; these are not real Group IDs or endpoints. `meta.version` values and ETag mechanisms depend on the provider.
 
-### Ý nghĩa từng trường
+### Field Meanings
 
-| Thuộc tính | Ý nghĩa | Lưu ý quan trọng |
+| Attribute | Meaning | Key Notes |
 | --- | --- | --- |
-| **schemas** | Danh sách schema URN mô tả Group resource. | Core Group dùng URN riêng, khác Core User. |
-| **id** | Định danh tài nguyên do Service Provider cấp. | Chỉ có ý nghĩa trong phạm vi Service Provider/tenant; không tự bằng IdP group ID. |
-| **externalId** | Định danh do SCIM Client cấp để liên kết tài nguyên với nguồn. | Cần namespace và quản trị uniqueness; không mặc định mọi đích tự bảo đảm duy nhất. |
-| **displayName** | Tên hiển thị của Group. | Là thuộc tính chính của Group, nhưng không nên dùng làm khóa liên kết duy nhất. |
-| **members** | Tập các tham chiếu tới thành viên Group. | Phải so theo ID/tham chiếu, không so theo tên hiển thị. |
-| **members[].value** | ID của User hoặc Group resource là thành viên tại chính Service Provider. | Thường là **local SCIM resource ID**, không phải HR employeeId. |
-| **members[].$ref** | URI tham chiếu tới tài nguyên thành viên. | Phải phù hợp namespace và resource được chấp nhận; không tin URL tùy ý. |
-| **members[].type** | Kiểu tham chiếu, thường là User hoặc Group. | Group member dạng Group chỉ có ý nghĩa nếu đích hỗ trợ lồng nhóm. |
-| **members[].display** | Nhãn hỗ trợ hiển thị. | Không dùng làm căn cứ xác thực người hoặc liên kết tài khoản. |
-| **meta** | Metadata như resourceType, location, version. | Có thể dùng version/ETag hỗ trợ tránh ghi đè cập nhật đồng thời. |
+| **schemas** | List of schema URNs describing the Group resource. | Core Group uses its own URN, distinct from Core User. |
+| **id** | Resource identifier assigned by the Service Provider. | Meaningful only within the Service Provider/tenant; not equal to the IdP group ID. |
+| **externalId** | Identifier supplied by the SCIM Client to link to the source. | Needs namespacing and uniqueness governance; not guaranteed unique by all targets. |
+| **displayName** | Group display name. | Primary Group attribute, but should not be used as the sole correlation key. |
+| **members** | Set of references to Group members. | Must compare by ID/reference, not display name. |
+| **members[].value** | ID of member User or Group resource at the same Service Provider. | Usually the **local SCIM resource ID**, not HR employeeId. |
+| **members[].$ref** | URI referencing the member resource. | Must match accepted namespace and resource; never trust arbitrary URLs. |
+| **members[].type** | Reference type, typically User or Group. | Group-typed members only apply if the target supports nesting. |
+| **members[].display** | Human-readable display label. | Never use as proof of identity or account correlation. |
+| **meta** | Metadata such as resourceType, location, version. | Can use version/ETag to help prevent concurrent overwrites. |
 
-**Phân biệt ID:** HR có EMP-2041; IAM có identityId ID-2041; IdP có User ID idp-u-82; Git SCIM có User ID user-git-102. Khi thêm Lan vào Git Group, phải dùng **ID User mà Git SCIM Service Provider nhận biết**, không tùy ý lấy EMP-2041 hoặc idp-u-82 làm members.value.
+**Distinguish IDs:** HR has EMP-2041; IAM has identityId ID-2041; IdP has User ID idp-u-82; Git SCIM has User ID user-git-102. When adding Lan to a Git Group, use **the User ID recognized by the Git SCIM Service Provider**, never blindly pass EMP-2041 or idp-u-82 as members.value.
 
-### Group có thể chứa Group khác?
+### Can a Group Contain Another Group?
 
-SCIM Group members có thể tham chiếu tới User hoặc Group theo mô hình dữ liệu. Tuy nhiên, **không phải mọi Service Provider đều hỗ trợ nested groups**, và hành vi quyền của nhóm lồng nhau không được bảo đảm chỉ bởi việc có một reference kiểu Group.
+SCIM Group members can reference a User or a Group in the data model. However, **not every Service Provider supports nested groups**, and permission inheritance through nested groups is not guaranteed merely by having a Group-type reference.
 
-Nếu nền tảng đích hỗ trợ lồng nhóm, cần làm rõ:
+If the target platform supports nested groups, clarify:
 
-- Quyền có kế thừa theo quan hệ lồng nhóm hay chỉ hiển thị quan hệ?
-- Có ngăn nhóm tự tham chiếu hoặc chu kỳ A → B → A không?
-- Có giới hạn độ sâu và số member hay không?
-- Khi người dùng rời nhóm con, quyền do nhóm cha có biến mất theo thời hạn đúng không?
-- API trả thành viên trực tiếp hay đã gồm thành viên hiệu lực qua nhóm lồng?
+- Are permissions inherited through nesting, or is only the relationship displayed?
+- Are self-references or cycles A → B → A prevented?
+- Are there depth and member-count limits?
+- When a user leaves a child group, do parent-group permissions disappear within the required SLA?
+- Does the API return direct members or effective flattened members through nested groups?
 
-**Không giả định Group.members tự thể hiện đầy đủ effective entitlements** của một User.
+**Never assume Group.members automatically reflects a User's complete effective entitlements.**
 
-## 4. Ánh xạ nhóm qua HR, IAM, IdP và ứng dụng
+## 4. Mapping Groups Across HR, IAM, IdP, and Applications
 
-Một nhóm có thể tồn tại ở nhiều hệ thống dưới các ID và tên khác nhau:
+A group may exist across multiple systems under different IDs and names:
 
-| Lớp | Định danh ví dụ | Vai trò |
+| Layer | Example Identifier | Role |
 | --- | --- | --- |
-| Nguồn tổ chức/policy | BUSINESS_ROLE:ENGINEERING_READER | Quy tắc nghiệp vụ cấp quyền. |
-| IAM/IGA | IAM-GROUP-18 | Đối tượng nhóm/entitlement được quản trị. |
-| IdP/directory | idp-group-919 | Nhóm IdP cung cấp dữ liệu cho ứng dụng/connector. |
-| Git SCIM tenant A | group-git-301 | Group resource ID tại Git. |
-| CRM SCIM tenant B | crm-group-225 | Group resource ID tại CRM, có thể ánh xạ quyền khác. |
+| Org/policy source | BUSINESS_ROLE:ENGINEERING_READER | Business authorization rule. |
+| IAM/IGA | IAM-GROUP-18 | Governed group/entitlement object. |
+| IdP/directory | idp-group-919 | IdP group supplying data to apps/connectors. |
+| Git SCIM tenant A | group-git-301 | Group resource ID in Git. |
+| CRM SCIM tenant B | crm-group-225 | Group resource ID in CRM, possibly mapping different permissions. |
 
-Nên quản lý bảng mapping rõ ràng:
+Maintain an explicit mapping table:
 
 ~~~json
 {
@@ -173,28 +173,28 @@ Nên quản lý bảng mapping rõ ràng:
 }
 ~~~
 
-Đây là mô hình bảng mapping nội bộ, không phải schema SCIM. Khi Group đổi displayName, ID và quan hệ mapping vẫn phải truy vết được. Không tái tạo một Group mới chỉ vì displayName thay đổi.
+This is an internal mapping table model, not a SCIM schema. When a Group changes displayName, its ID and mapping relationship must remain traceable. Never recreate a new Group simply because displayName changed.
 
-### Chọn nguồn có thẩm quyền theo loại nhóm
+### Choosing the Authoritative Source by Group Type
 
-| Loại nhóm | Nguồn quản trị hợp lý | Kiểm soát cần có |
+| Group Type | Appropriate Governance Source | Required Controls |
 | --- | --- | --- |
-| **Birthright** | IAM policy dựa trên quan hệ công việc, bộ phận và loại nhân sự. | Tự động thêm/gỡ theo ngày hiệu lực và least privilege. |
-| **Role nghiệp vụ có phê duyệt** | IGA workflow và resource owner. | Phê duyệt, SoD, thời hạn và rà soát. |
-| **Nhóm dự án** | Project owner hoặc hệ thống quản trị dự án có ủy quyền. | Phạm vi project, ngày hết nhiệm vụ, thay đổi owner. |
-| **Nhóm đặc quyền** | PAM/IGA và chủ sở hữu an ninh. | MFA mạnh, JIT khi cần, phê duyệt độc lập, audit. |
-| **Nhóm ứng dụng sở hữu** | Ứng dụng đích. | Connector không tự ghi đè ngoài phạm vi được giao. |
-| **Nhóm workload** | Service registry/owner kỹ thuật. | Mục đích, môi trường, scope và thời hạn workload. |
+| **Birthright** | IAM policy based on employment relationship, department, and worker type. | Automatic add/remove per effective date and least privilege. |
+| **Approved business role** | IGA workflow and resource owner. | Approval, SoD, time bounds, and periodic review. |
+| **Project group** | Project owner or delegated project management system. | Project scope, end date, owner changes. |
+| **Privileged group** | PAM/IGA and security owner. | Strong MFA, JIT where needed, independent approval, audit. |
+| **Application-owned group** | Target application. | Connector must not overwrite outside delegated scope. |
+| **Workload group** | Service registry/technical owner. | Workload purpose, environment, scope, and expiration. |
 
-**Một Group có thể có các thuộc tính do nhiều bên quản lý**, nhưng cần xác định chính xác field ownership và membership ownership. Nếu IdP và ứng dụng cùng cập nhật member không theo quy tắc, hai bên có thể liên tục thêm rồi gỡ cùng một người.
+**A Group may have attributes managed by multiple parties**, but exact field ownership and membership ownership must be defined. If an IdP and an application both edit members without clear rules, they may continuously add and remove the same person.
 
-## 5. Tạo, truy vấn và liệt kê SCIM Group
+## 5. Creating, Querying, and Listing SCIM Groups
 
-Các ví dụ HTTP sau dùng endpoint giả, token đã che và chủ yếu mô tả hành vi SCIM 2.0. Cần dùng HTTPS/TLS, credential riêng của connector và quyền API tối thiểu trong môi trường thật.
+The HTTP examples below use hypothetical endpoints, redacted tokens, and primarily illustrate SCIM 2.0 behavior. Always use HTTPS/TLS, dedicated connector credentials, and least-privilege API permissions in real environments.
 
-### Khám phá khả năng Service Provider
+### Discovering Service Provider Capabilities
 
-Trước khi thao tác với Group, có thể kiểm tra thông tin phục vụ khám phá:
+Before manipulating Groups, inspect discovery metadata:
 
 ~~~http
 GET /scim/v2/ServiceProviderConfig HTTP/1.1
@@ -210,9 +210,9 @@ Accept: application/scim+json
 Authorization: Bearer [REDACTED]
 ~~~
 
-Nhà cung cấp cũng có thể hỗ trợ endpoint **/Schemas**. Cần kiểm tra Group có thực sự được khai báo, những thuộc tính nào được đọc/ghi và phương thức PATCH/filter có được hỗ trợ. Không tự suy diễn rằng ServiceProviderConfig cho phép PATCH nghĩa là mọi Group path hoặc kiểu lồng nhóm đều có cùng semantics.
+Providers may also expose **/Schemas**. Check whether Group is actually declared, which attributes are readable/writable, and whether PATCH/filters are supported. Never infer that ServiceProviderConfig allowing PATCH means every Group path or group nesting model shares identical semantics.
 
-### Tạo Group bằng POST
+### Creating a Group with POST
 
 ~~~http
 POST /scim/v2/Groups HTTP/1.1
@@ -231,11 +231,11 @@ Authorization: Bearer [REDACTED]
 }
 ~~~
 
-Phản hồi tạo thành công thường có mã **201 Created**, Group resource ID, location và metadata tùy khả năng. Connector phải **lưu local Group ID phía đích** để cập nhật sau đó.
+Successful creation typically returns **201 Created**, the Group resource ID, location, and metadata per capabilities. The connector must **persist the target local Group ID** for future updates.
 
-**Không tự coi POST là idempotent.** Nếu request bị timeout nhưng Service Provider đã tạo Group, gửi POST lần hai có thể tạo nhóm trùng hoặc nhận lỗi conflict. Cần tìm lại theo mapping/externalId và xác nhận đúng tài nguyên trước khi tạo lại.
+**Never treat POST as automatically idempotent.** If a request times out after the Service Provider created the Group, sending POST a second time may create a duplicate group or return a conflict error. Search by mapping/externalId and verify the exact resource before retrying creation.
 
-### Đọc Group theo ID
+### Reading a Group by ID
 
 ~~~http
 GET /scim/v2/Groups/group-git-301 HTTP/1.1
@@ -244,11 +244,11 @@ Accept: application/scim+json
 Authorization: Bearer [REDACTED]
 ~~~
 
-Đọc theo ID giúp kiểm tra displayName, members và phiên bản khi nhà cung cấp trả về đủ dữ liệu. Một Group ID không tồn tại có thể gây 404; nhưng nếu kết nối lỗi hoặc connector thiếu quyền đọc thì **không được suy ra Group đã bị xóa**.
+Reading by ID checks displayName, members, and version when the provider returns full data. A nonexistent Group ID may yield 404; however, if the connection failed or the connector lacks read permission, **never infer the Group was deleted**.
 
-### Tìm Group theo filter
+### Searching Groups by Filter
 
-SCIM có cơ chế filter; ví dụ truy vấn theo externalId:
+SCIM supports filtering; example querying by externalId:
 
 ~~~http
 GET /scim/v2/Groups?filter=externalId%20eq%20%22IAM%3AENGINEERING_READER%22 HTTP/1.1
@@ -257,7 +257,7 @@ Accept: application/scim+json
 Authorization: Bearer [REDACTED]
 ~~~
 
-Ví dụ response dạng ListResponse:
+Example ListResponse:
 
 ~~~json
 {
@@ -280,33 +280,33 @@ Ví dụ response dạng ListResponse:
 }
 ~~~
 
-Tùy filter và khả năng API, một đích có thể trả **0, 1 hoặc nhiều Group**. Nếu tìm thấy nhiều Group có cùng externalId, connector phải coi đó là **mâu thuẫn định danh nhóm**, không chọn phần tử đầu tiên để cập nhật ngẫu nhiên.
+Depending on the filter and API capabilities, a target may return **0, 1, or multiple Groups**. If multiple Groups share the same externalId, the connector must flag a **group identity conflict** instead of arbitrarily picking the first element to update.
 
-### Phân trang và dữ liệu không đầy đủ
+### Pagination and Incomplete Data
 
-Khi đọc danh mục /Groups, phải kiểm tra số lượng kết quả, **startIndex**, **count**, **totalResults**, **itemsPerPage** và giới hạn của nhà cung cấp. Không lấy riêng trang đầu rồi kết luận:
+When reading the /Groups inventory, check result counts, **startIndex**, **count**, **totalResults**, **itemsPerPage**, and provider limits. Never read only the first page and conclude:
 
-- “Không có nhóm mồ côi”.
-- “Tất cả User đã được gỡ khỏi Group”.
-- “Toàn bộ Group hiện có khớp với desired state”.
+- “No orphan groups exist.”
+- “All Users have been removed from the Group.”
+- “All existing Groups match the desired state.”
 
-Nếu API lỗi, thiếu trang, thiếu quyền hoặc filter không được hỗ trợ, trạng thái quan sát phải là **INCOMPLETE/UNKNOWN** thay vì tự gán tập Group rỗng.
+If the API errors out, misses pages, lacks permissions, or does not support filtering, mark observed state as **INCOMPLETE/UNKNOWN** instead of defaulting to an empty Group set.
 
-## 6. Thêm, xóa và sửa thành viên bằng SCIM PATCH
+## 6. Adding, Removing, and Modifying Members with SCIM PATCH
 
-**Group.members** là thuộc tính có nhiều giá trị. Để thay đổi một hoặc một vài thành viên, SCIM PATCH thường phù hợp hơn ghi đè toàn bộ Group vì giảm nguy cơ làm mất các membership khác do bản snapshot cũ.
+**Group.members** is a multi-valued attribute. To change one or a few members, SCIM PATCH is generally safer than overwriting the entire Group because it reduces the risk of dropping other memberships from a stale snapshot.
 
-SCIM PATCH dùng schema thông điệp:
+SCIM PATCH uses the message schema:
 
 ~~~text
 urn:ietf:params:scim:api:messages:2.0:PatchOp
 ~~~
 
-Các Operation thường có **op**, **path** (khi cần) và **value** (khi thao tác yêu cầu).
+Each Operation typically contains **op**, **path** (when needed), and **value** (when required by the operation).
 
-### Thêm một User đã tồn tại vào Group
+### Adding an Existing User to a Group
 
-Giả sử đã xác minh Lan là User **user-git-102** tại cùng SCIM Service Provider/tenant:
+Assuming Lan is already verified as User **user-git-102** in the same SCIM Service Provider/tenant:
 
 ~~~http
 PATCH /scim/v2/Groups/group-git-301 HTTP/1.1
@@ -334,11 +334,11 @@ Authorization: Bearer [REDACTED]
 }
 ~~~
 
-Trước thao tác này, phải xác nhận **local User ID** đúng người và đúng tenant. Không dùng email hoặc tên hiển thị làm căn cứ duy nhất. Với quyền nhạy cảm, phải kiểm tra role/approval/SoD trước khi thêm membership.
+Before this operation, verify the **local User ID** belongs to the right person and right tenant. Never rely solely on email or display name. For sensitive access, verify role/approval/SoD before adding membership.
 
-### Gỡ một User khỏi Group
+### Removing a User from a Group
 
-Thay vì xóa toàn bộ members, có thể chỉ định member theo bộ lọc valuePath khi đích hỗ trợ thao tác:
+Instead of clearing all members, target the specific member using a valuePath filter when supported by the target:
 
 ~~~http
 PATCH /scim/v2/Groups/group-git-301 HTTP/1.1
@@ -360,11 +360,11 @@ Authorization: Bearer [REDACTED]
 }
 ~~~
 
-Lệnh trên thể hiện cách chỉ gỡ một member được định danh chính xác. Cần kiểm tra SCIM implementation có hỗ trợ filter path và hành vi khi member đã không tồn tại hay không. Một trường hợp member đã bị gỡ trước đó có thể cần được coi là **desired state đã đạt**, nhưng connector phải xác nhận bằng readback thay vì liên tục retry mù.
+This command shows how to remove only an explicitly identified member. Check whether the SCIM implementation supports filter paths and how it behaves if the member is already absent. If a member was already removed, it may count as **desired state achieved**, but the connector must confirm via readback rather than retrying blindly.
 
-### Cập nhật thuộc tính Group
+### Updating Group Attributes
 
-Ví dụ đổi displayName mà không làm mất members:
+Example changing displayName without losing members:
 
 ~~~http
 PATCH /scim/v2/Groups/group-git-301 HTTP/1.1
@@ -386,55 +386,55 @@ Authorization: Bearer [REDACTED]
 }
 ~~~
 
-**Đổi tên Group không tự bảo đảm đổi role nghiệp vụ hoặc quyền của thành viên.** Nếu ứng dụng ánh xạ quyền theo tên Group, thay đổi này có thể ảnh hưởng authorization; phải kiểm tra thiết kế và kiểm thử trước khi thực hiện trên nhóm đang sử dụng.
+**Renaming a Group does not automatically update business roles or member permissions.** If the app maps permissions by Group name, renaming can break or alter authorization; review the design and test before changing active groups.
 
-### PUT thay thế toàn bộ Group
+### PUT Replacing the Entire Group
 
-SCIM còn hỗ trợ **PUT** cho thay thế tài nguyên theo ngữ nghĩa cập nhật của giao thức. Đối với Group có members, PUT từ một snapshot không đầy đủ có thể làm mất thành viên không nằm trong payload.
+SCIM also supports **PUT** to replace a resource under protocol update semantics. For a Group with members, PUTting from an incomplete snapshot can drop members omitted from the payload.
 
-Nên ưu tiên PATCH phạm vi hẹp khi chỉ cần thêm/gỡ một member; nếu bắt buộc dùng PUT, phải:
+Prefer narrow-scoped PATCH when simply adding/removing a member; if PUT is unavoidable:
 
-1. GET bản Group đầy đủ và phiên bản phù hợp.
-2. Tính desired state với **toàn bộ membership do connector thực sự sở hữu**.
-3. Kiểm tra sourceVersion, approval và Group ownership hiện hành.
-4. Dùng kiểm soát phiên bản như **If-Match/ETag** nếu đích hỗ trợ.
-5. PUT payload hợp lệ rồi readback; nếu conflict, đọc lại, tính lại và quyết định xử lý.
+1. GET the full Group and appropriate version.
+2. Compute desired state with **all memberships actually owned by the connector**.
+3. Verify current sourceVersion, approvals, and Group ownership.
+4. Use version control such as **If-Match/ETag** if supported by the target.
+5. PUT the valid payload, then perform readback; on conflict, re-read, recompute, and decide handling.
 
-### DELETE Group cần khác gỡ một thành viên
+### DELETE Group Differs from Removing One Member
 
-**DELETE /Groups/{id}** là hành động liên quan **cả Group resource**, không phải thao tác thu hồi quyền của một User duy nhất. Nó có thể làm mất quyền hàng loạt, thay đổi role mapping hoặc ảnh hưởng audit/license.
+**DELETE /Groups/{id}** acts on **the entire Group resource**, not on revoking a single User's permission. It can wipe out access broadly, alter role mappings, or affect audit/licensing.
 
-Khi một người Leaver, thông thường phải **gỡ người đó khỏi những nhóm phù hợp** và vô hiệu hóa tài khoản của họ, không xóa mọi Group mà họ từng tham gia. Chỉ xóa Group sau khi có quyết định ownership, kiểm tra phụ thuộc và chính sách lưu giữ.
+When a person is a Leaver, normally you **remove that person from relevant groups** and deactivate their account—do not delete every Group they belonged to. Only delete a Group after ownership decisions, dependency checks, and retention policy reviews.
 
-## 7. So sánh Group membership và quyền hiệu lực
+## 7. Comparing Group Membership vs. Effective Permissions
 
-Tập members đọc từ SCIM phản ánh **quan hệ thành viên mà Service Provider cung cấp qua API**. Nó chưa chắc là tập quyền thực sự người dùng có tại ứng dụng.
+The members set read from SCIM reflects **membership exposed by the Service Provider's API**. It is not necessarily the actual permission set the user holds in the application.
 
-Ví dụ:
+Example:
 
-| Đối tượng | Desired state | Observed state | Kết luận |
+| Subject | Desired State | Observed State | Conclusion |
 | --- | --- | --- | --- |
-| Lan trong Group Finance-Reader | Có | Có | Membership khớp; vẫn cần kiểm tra quyền nếu nhóm điều khiển access. |
-| Lan trong Group SupportAdmin sau Mover | Không | Có | Membership dư, có thể gây đặc quyền tồn dư. |
-| Minh trong Group Git-Reader sau Joiner | Có | Không | Membership thiếu, có thể làm onboarding chưa hoàn thành. |
-| Người Leaver trong Group CRM-User | Không | Có | Cần gỡ và kiểm tra phiên/account/token. |
-| Admin role được gán trực tiếp | Không | Có dù SCIM Group khớp | Entitlement drift ngoài SCIM; phải kiểm tra API quyền của app. |
-| Group có nhiều members nhưng API trả thiếu trang | Không đủ bằng chứng | UNKNOWN | Không được kết luận membership đã chính xác. |
+| Lan in Group Finance-Reader | Present | Present | Membership matches; still verify access if group controls permissions. |
+| Lan in Group SupportAdmin after Mover | Absent | Present | Excess membership, risking residual privilege. |
+| Minh in Group Git-Reader after Joiner | Present | Absent | Missing membership; onboarding may be incomplete. |
+| Leaver in Group CRM-User | Absent | Present | Must remove and inspect sessions/account/tokens. |
+| Admin role assigned directly | Absent | Present even if SCIM Group matches | Entitlement drift outside SCIM; must query app permission API. |
+| Large Group with API missing pages | Insufficient evidence | UNKNOWN | Cannot conclude membership is accurate. |
 
-### Desired và observed cần cùng một hệ quy chiếu
+### Desired and Observed Must Use the Same Frame of Reference
 
-Một thuật toán diff an toàn thường:
+A safe diff algorithm typically:
 
-1. Tải **desired membership** từ nguồn được ủy quyền và chính sách hiện hành.
-2. Resolve từng IAM identityId sang **SCIM User ID** hợp lệ ở tenant đích.
-3. Tìm chính xác **SCIM Group ID** cần đối soát.
-4. Thu thập **observed membership** đầy đủ, có timestamp, pagination và trạng thái API.
-5. Chuẩn hóa thành tập các local User ID; không so displayName hoặc thứ tự phần tử.
-6. Tính **missing members** và **unexpected members** trong phạm vi connector quản lý.
-7. Áp quyết định cấp/gỡ theo ownership, approval và mức rủi ro.
-8. Readback sau thao tác và đánh giá **effective permissions** ở nơi cần.
+1. Loads **desired membership** from authorized sources and active policy.
+2. Resolves each IAM identityId to a valid **SCIM User ID** in the target tenant.
+3. Locates the exact **SCIM Group ID** to reconcile.
+4. Collects complete **observed membership**, capturing timestamp, pagination, and API status.
+5. Normalizes into sets of local User IDs; never compare displayNames or list order.
+6. Computes **missing members** and **unexpected members** within connector-managed scope.
+7. Applies grant/revoke decisions per ownership, approvals, and risk level.
+8. Performs post-operation readback and evaluates **effective permissions** where required.
 
-Ví dụ thuật toán tập hợp:
+Set-operation example:
 
 ~~~text
 desiredMembers  = { user-git-102, user-git-245 }
@@ -447,89 +447,89 @@ toRemove = observedMembers - desiredMembers
          = { user-git-999 }
 ~~~
 
-**Cảnh báo:** Chỉ tự động gỡ toRemove nếu chính sách khẳng định connector **sở hữu toàn bộ membership** của Group đó. Nếu Group có thành viên được quản trị hợp lệ bởi ứng dụng hoặc một nguồn khác, không coi mọi observed member ngoài nguồn IAM là sai.
+**Warning:** Only auto-remove toRemove if policy confirms the connector **owns the entire membership** of that Group. If the Group legitimately holds members managed by the app or another source, never treat every observed member outside the IAM source as wrong.
 
-### Tránh nhầm tập rỗng và dữ liệu không biết
+### Avoid Confusing Empty Sets with Unknown Data
 
-Phải phân biệt:
+Distinguish:
 
-- **Desired empty:** chính sách quyết định Group không được có thành viên trong phạm vi đã xác định.
-- **Observed empty (verified):** API đọc đầy đủ và xác nhận Group không có members.
-- **Observed missing:** không trả trường members vì projection, quyền hoặc API không hỗ trợ.
-- **Observed unknown:** lỗi kết nối, thiếu trang, stale cache hoặc chưa resolve đúng Group.
+- **Desired empty:** policy states the Group must have zero members within the defined scope.
+- **Observed empty (verified):** API read completely and confirmed the Group has no members.
+- **Observed missing:** members field omitted due to projection, permissions, or lack of API support.
+- **Observed unknown:** connection error, missing pages, stale cache, or Group not uniquely resolved.
 
-Tự biến **unknown** thành **empty** có thể dẫn tới hành vi cấp lại/xóa hàng loạt không an toàn.
+Turning **unknown** into **empty** can trigger unsafe mass re-provisioning or mass deletion.
 
-## 8. Group provisioning trong Joiner–Mover–Leaver
+## 8. Group Provisioning in Joiner–Mover–Leaver
 
-Nguồn HR, hợp đồng và quy trình identity proofing thiết lập quan hệ công việc và độ tin cậy của identity. **SCIM Group** là một trong những phương tiện để thực thi tập quyền/quan hệ thành viên đã được tính từ chính sách.
+HR sources, contracts, and identity proofing establish employment relationships and identity assurance. **SCIM Group** is one mechanism to enforce memberships/permissions computed from policy.
 
-### Joiner: thêm đúng User vào nhóm nền
+### Joiner: Adding the Right User to Baseline Groups
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. HR phát Joiner với source personId và ngày hiệu lực.
-2. IAM kiểm tra identity đã xác minh, đối sánh chống trùng và tạo identityId bền vững.
-3. Chính sách tính nhóm nền theo role, department, location, tenant và thời hạn; phân biệt nhóm cần phê duyệt riêng.
-4. IdP/SCIM client tạo hoặc tìm User đích, lưu **local SCIM User ID**.
-5. Connector tìm chính xác Group đích, sử dụng mapping có namespace và Group ownership.
-6. Thêm User vào Group theo hiệu lực chính sách; nếu chuẩn bị trước thì không được mở quyền nghiệp vụ trước ngày kích hoạt.
-7. GET Group/ứng dụng sau cập nhật để xác minh membership và quyền bắt buộc.
+1. HR emits Joiner with source personId and effective date.
+2. IAM checks verified identity, performs deduplication, and creates a durable identityId.
+3. Policy computes baseline groups by role, department, location, tenant, and duration; separates groups requiring distinct approvals.
+4. IdP/SCIM client creates or locates target User, storing **local SCIM User ID**.
+5. Connector finds exact target Group using namespaced mapping and Group ownership.
+6. Adds User to Group per policy effective time; if pre-provisioned, business permissions must remain blocked before activation date.
+7. Runs GET on Group/application after update to verify membership and required permissions.
 
-**Pre-provisioning** giúp chuẩn bị trước, nhưng Group có thể thực sự cấp quyền ngay tại ứng dụng. Nếu nhóm được thêm trước ngày đi làm, cần có cơ chế chặn quyền đáng tin cậy hoặc hoãn membership có hiệu lực, thay vì chỉ gắn nhãn PENDING_ACTIVATION trong IAM.
+**Pre-provisioning** prepares accounts early, yet a Group may immediately grant real privileges inside the app. If a group is added before start date, enforce reliable access blocking or defer effective membership rather than merely labeling it PENDING_ACTIVATION in IAM.
 
-### Mover: gỡ nhóm cũ, cấp nhóm mới
+### Mover: Removing Old Groups, Granting New Groups
 
-Lan chuyển từ Support sang Finance. IAM không nên chỉ làm thao tác **thêm Finance-Reader**; phải tính lại **toàn bộ membership mong muốn** và phát hiện **SupportAdmin** đã trở thành quyền dư.
+Lan moves from Support to Finance. IAM must not merely **add Finance-Reader**; it must recompute the **entire desired membership** and detect that **SupportAdmin** has become excess access.
 
 ~~~mermaid
 flowchart LR
-    M["HR Mover<br/>Support → Finance"] --> P["Re-evaluate IAM policy<br/>role/attribute/approval"]
+    M["HR Mover<br/>Support → Finance"] --> P["Re-evaluate IAM policy<br/>roles/attributes/approvals"]
     P --> D["Desired groups<br/>Finance-Reader"]
     D --> C["SCIM Group reconciliation"]
-    C --> A["ADD Finance-Reader<br/>nếu được duyệt"]
-    C --> R["REMOVE SupportAdmin<br/>không còn hợp lệ"]
+    C --> A["ADD Finance-Reader<br/>if approved"]
+    C --> R["REMOVE SupportAdmin<br/>no longer valid"]
     A --> V["Readback membership"]
     R --> V
-    V --> E["Kiểm tra quyền hiệu lực<br/>app role / ABAC / session"]
+    V --> E["Check effective permissions<br/>app role / ABAC / session"]
 ~~~
 
-Nếu Group gắn đặc quyền cao, phải xét **Segregation of Duties (SoD)**, người phê duyệt và kiểm soát thay đổi vai trò. Việc cấp nhóm mới có thể được hoãn nếu approval chưa đủ, nhưng quyền cũ không còn hợp lệ vẫn cần thu hồi theo chính sách.
+If a Group carries high privilege, evaluate **Segregation of Duties (SoD)**, approvers, and role change controls. Adding a new group can wait if approvals are pending, yet invalid old permissions must still be revoked per policy.
 
-### Leaver: gỡ Group membership không thay thế khóa account
+### Leaver: Removing Group Membership Does Not Replace Locking the Account
 
-Khi một Leaver có hiệu lực, IAM cần:
+When a Leaver takes effect, IAM must:
 
-- Vô hiệu hóa tài khoản và chặn đăng nhập mới theo khả năng IdP/ứng dụng.
-- Gỡ membership của người đó khỏi các Group do IAM quản trị.
-- Thu hồi app role/quyền cục bộ, đặc quyền, PAT, API key và credential độc lập khi cần.
-- Xử lý session/token đã được cấp; việc gỡ Group không nhất thiết làm JWT hay cookie ứng dụng cũ hết hiệu lực.
-- Đối soát Group ở từng Service Provider và xác minh quyền hiệu lực.
-- Ngăn job Joiner/Mover cũ retry và **thêm lại User vào Group** sau Leaver.
+- Disable the account and block new logins per IdP/app capabilities.
+- Remove the individual's membership from IAM-governed Groups.
+- Revoke app roles/local permissions, privileges, PATs, API keys, and standalone credentials as needed.
+- Handle issued sessions/tokens; removing a Group does not necessarily invalidate existing JWTs or app cookies.
+- Reconcile Groups at every Service Provider and verify effective permissions.
+- Prevent old Joiner/Mover jobs from retrying and **re-adding the User to Groups** after Leaver.
 
-Nếu Group được dùng làm nguồn duy nhất của role ở app, việc gỡ member có thể thu hồi quyền nghiệp vụ; nhưng vẫn phải kiểm chứng **độ trễ, session/cache và các đường truy cập ngoài Group**.
+If Groups are the sole source of roles in an app, removing members may revoke business permissions; still verify **propagation lag, sessions/caches, and non-Group access paths**.
 
-### Rehire, nhà thầu và nhóm hết hạn
+### Rehires, Contractors, and Expiring Groups
 
-- **Rehire:** không tự khôi phục toàn bộ membership trước đây; phải xác minh đúng người và tính quyền theo công việc mới.
-- **Contractor:** mỗi Group/entitlement cần có owner, phạm vi hợp đồng và endAt hợp lệ; membership không được tiếp tục vô hạn chỉ vì connector không nhận được sự kiện Leaver.
-- **Temporary/JIT role:** Group đặc quyền hoặc dự án tạm phải có cơ chế hết hạn và đối soát sau thời hạn.
-- **Account mồ côi:** nếu SCIM Group chứa User không còn mapping IAM/owner, cần mở case điều tra hoặc thu hồi theo quy trình, không đoán chủ thể qua email.
+- **Rehire:** never auto-restore all prior memberships; verify the person and compute permissions for the new job.
+- **Contractor:** every Group/entitlement needs an owner, contract scope, and valid endAt; membership must not persist indefinitely simply because the connector missed a Leaver event.
+- **Temporary/JIT role:** privileged or temporary project Groups must have expiration mechanisms and post-expiration reconciliation.
+- **Orphan accounts:** if a SCIM Group contains a User with no IAM mapping/owner, open an investigation case or revoke per workflow—never guess the subject by email.
 
-## 9. SCIM Group, IdP SSO và RBAC/ABAC
+## 9. SCIM Groups, IdP SSO, and RBAC/ABAC
 
-Trong triển khai doanh nghiệp, ba lớp thường đi chung nhưng khác trách nhiệm:
+In enterprise deployments, three layers commonly operate together with distinct responsibilities:
 
-| Lớp | Vai trò | Điều không được suy ra |
+| Layer | Role | What Must Not Be Assumed |
 | --- | --- | --- |
-| **IdP / SSO (OIDC, SAML)** | Xác thực chủ thể và đưa kết quả xác thực tới ứng dụng. | User đã có đúng membership tại mọi SCIM Service Provider. |
-| **SCIM User/Group** | Tạo/cập nhật tài khoản và đồng bộ quan hệ nhóm. | Đã bảo đảm mọi quyền cục bộ, session hoặc token được thu hồi. |
-| **RBAC/ABAC/PAM** | Quyết định và thực thi quyền theo vai trò, thuộc tính, điều kiện và đặc quyền. | Một Group tồn tại là đủ để cho phép mọi hành động. |
+| **IdP / SSO (OIDC, SAML)** | Authenticates subject and delivers assertion to app. | That the User has accurate memberships in every SCIM Service Provider. |
+| **SCIM User/Group** | Creates/updates accounts and syncs group relationships. | That all local permissions, sessions, or tokens are revoked. |
+| **RBAC/ABAC/PAM** | Decides and enforces access by roles, attributes, conditions, and privilege. | That Group presence alone suffices to permit every action. |
 
-Ví dụ pseudo-policy:
+Example pseudo-policy:
 
 ~~~text
-ALLOW repository.read KHI
+ALLOW repository.read WHEN
     identity.lifecycleState = ACTIVE
     AND user belongs to effective role "EngineeringReader"
     AND identity.tenantId = repository.tenantId
@@ -538,65 +538,65 @@ ALLOW repository.read KHI
 ELSE DENY
 ~~~
 
-Ứng dụng có thể chuyển SCIM Group Engineering-Reader thành effective role EngineeringReader. Tuy nhiên, **mapping Group → role là một quy tắc của ứng dụng**, không phải thuộc tính bắt buộc trong Core Group schema. Quyền project, tenant và assurance vẫn phải được xét riêng.
+The application can translate the SCIM Group Engineering-Reader into effective role EngineeringReader. However, **Group → role mapping is an application rule**, not a mandatory attribute in the Core Group schema. Project scope, tenant, and assurance must still be evaluated separately.
 
-### Group trong token không tự cập nhật khi membership đổi
+### Groups Inside Tokens Do Not Auto-Update When Membership Changes
 
-Nếu IdP phát access token hoặc ID token có claim groups lúc 08:00, rồi IAM gỡ Group lúc 09:00, token/phiên đang tồn tại có thể vẫn mang danh sách nhóm cũ cho đến khi được làm mới hoặc bị chặn.
+If an IdP issues an access token or ID token with a `groups` claim at 08:00, and IAM removes the Group at 09:00, existing tokens/sessions may continue carrying the stale group list until refreshed or blocked.
 
-Vì vậy:
+Therefore:
 
-1. Xác định ứng dụng đọc quyền từ Group membership trực tiếp, token claim hay một policy service.
-2. Kiểm tra thời hạn token, cache group, session và cơ chế invalidation.
-3. Với Mover/Leaver, áp biện pháp phù hợp như cập nhật chính sách, rút phiên hoặc kiểm tra entitlement đủ mới tại Resource Server.
-4. Test quyền thực tế sau thay đổi, không chỉ GET /Groups.
+1. Determine whether the app reads permissions from direct Group membership, token claims, or a policy service.
+2. Check token lifetimes, group caches, sessions, and invalidation mechanisms.
+3. For Mover/Leaver, apply appropriate controls like policy updates, session revocation, or fresh entitlement checks at the Resource Server.
+4. Test actual permissions after changes, not only GET /Groups.
 
-**SCIM PATCH 200/204 không chứng minh các phiên ứng dụng đã mất quyền ngay.** Đây là điểm cần kiểm soát đặc biệt với nhóm quản trị và quyền xem dữ liệu nhạy cảm.
+**SCIM PATCH 200/204 does not prove application sessions lost access immediately.** This is especially critical for administrative groups and sensitive data access.
 
-## 10. Lỗi API, idempotency và concurrency
+## 10. API Errors, Idempotency, and Concurrency
 
-SCIM Group provisioning là hệ thống phân tán; connector, IdP, mạng và ứng dụng đích có thể gặp retry, timeout, rate limit hoặc cạnh tranh thay đổi.
+SCIM Group provisioning is a distributed system; connectors, IdPs, networks, and target apps can face retries, timeouts, rate limits, or concurrent edits.
 
-### Một số trạng thái HTTP cần xử lý
+### HTTP Statuses to Handle
 
-| Phản hồi | Ý nghĩa thường gặp | Cách xử lý phù hợp |
+| Response | Common Meaning | Appropriate Handling |
 | --- | --- | --- |
-| **200 OK / 201 Created** | Đọc/cập nhật thành công hoặc tạo mới theo operation. | Kiểm tra payload, local ID và readback khi cần. |
-| **204 No Content** | Thao tác thành công nhưng không có body. | GET lại Group để xác minh members/state. |
-| **400 Bad Request** | Payload/path/schema không hợp lệ. | Sửa mapping, không retry mù cùng request. |
-| **401 Unauthorized** | Credential của connector thiếu hoặc không hợp lệ. | Kiểm tra token/issuer và cơ chế xác thực connector. |
-| **403 Forbidden** | Connector không đủ quyền. | Kiểm tra phạm vi API, quyền tối thiểu và ownership. |
-| **404 Not Found** | Resource ID/path không tồn tại theo ngữ cảnh đích. | Kiểm tra mapping và tenant; không tự tạo Group nếu chưa xác minh. |
-| **409 Conflict** | Xung đột như uniqueness theo khả năng nhà cung cấp. | Tìm chính xác tài nguyên đã tồn tại rồi quyết định link/review. |
-| **412 Precondition Failed** | Điều kiện phiên bản/If-Match không còn khớp khi được hỗ trợ. | Readback, tính lại desired và tránh ghi đè thay đổi đồng thời. |
-| **429 Too Many Requests** | Chạm giới hạn API. | Backoff có giới hạn, tôn trọng hướng dẫn retry của nhà cung cấp. |
-| **5xx / timeout** | Đích lỗi hoặc chưa rõ request đã áp dụng hay chưa. | Không kết luận thất bại chắc chắn; đọc lại trước retry. |
+| **200 OK / 201 Created** | Read/update succeeded or resource created per operation. | Inspect payload, local ID, and readback as needed. |
+| **204 No Content** | Operation succeeded with no body. | GET Group again to verify members/state. |
+| **400 Bad Request** | Invalid payload/path/schema. | Fix mapping; do not blindly retry the same request. |
+| **401 Unauthorized** | Missing or invalid connector credential. | Check token/issuer and connector auth setup. |
+| **403 Forbidden** | Connector lacks permission. | Check API scopes, least privilege, and ownership. |
+| **404 Not Found** | Resource ID/path nonexistent in target context. | Check mapping and tenant; do not auto-create Group unverified. |
+| **409 Conflict** | Conflict such as uniqueness per provider rules. | Locate exact existing resource, then decide link/review. |
+| **412 Precondition Failed** | Version/If-Match condition no longer matches when supported. | Readback, recompute desired state, avoid overwriting concurrent edits. |
+| **429 Too Many Requests** | API rate limit hit. | Bounded backoff; honor provider retry guidance. |
+| **5xx / timeout** | Target error or unclear whether request was applied. | Do not assume definitive failure; read back before retrying. |
 
-Các mã/chi tiết lỗi thực tế tùy operation, tiêu chuẩn và implementation; cần phân tích error response thay vì ép tất cả lỗi vào một phương án duy nhất.
+Actual error codes/details vary by operation, standard, and implementation; analyze the error response rather than forcing all errors into one handler.
 
-### Race condition thường gặp
+### Common Race Condition
 
-**Tình huống:** hai worker cùng cập nhật Group:
+**Scenario:** two workers update a Group concurrently:
 
-1. Worker A đọc Group có Lan và Minh.
-2. Worker B thêm Chi và đã lưu.
-3. Worker A dùng PUT từ snapshot cũ sau khi gỡ Lan, vô tình làm mất Chi.
+1. Worker A reads the Group containing Lan and Minh.
+2. Worker B adds Chi and saves.
+3. Worker A sends PUT from its stale snapshot after removing Lan, accidentally dropping Chi.
 
-Giải pháp:
+Solutions:
 
-- Ưu tiên **PATCH thay đổi member cụ thể** khi hỗ trợ.
-- Sử dụng **If-Match/ETag** với operation ghi nếu Service Provider hỗ trợ, tránh ghi đè bản mới.
-- Đọc lại resource và **recompute desired state** khi gặp version conflict.
-- Có **per-group serialization/queue** hoặc cơ chế đồng bộ nhất quán nếu nhiều worker.
-- Không coi response thành công là bằng chứng membership cuối cùng vẫn đúng sau các cập nhật cạnh tranh.
+- Prefer **PATCH modifying specific members** when supported.
+- Use **If-Match/ETag** on write operations if supported by the Service Provider to avoid overwriting newer versions.
+- Re-read the resource and **recompute desired state** on version conflicts.
+- Use **per-group serialization/queues** or consistent synchronization when running multiple workers.
+- Never treat a success response as proof that final membership remains right after concurrent updates.
 
-### Idempotency và retry
+### Idempotency and Retries
 
-Với thao tác **thêm User vào Group**, connector nên kiểm tra member hiện tại, xác định có cần thêm không, gửi cập nhật và readback. Nếu timeout sau khi gửi, lần retry phải kiểm tra thực tế User đã thuộc nhóm chưa, không phát request lặp không giới hạn.
+When **adding a User to a Group**, the connector should inspect current members, check whether addition is needed, send the update, and read back. If a timeout occurs after sending, retries must check whether the User is already in the group rather than sending unlimited duplicate requests.
 
-Với **xóa member**, xác nhận member đã biến mất khỏi Group là trạng thái mong muốn; nếu member đã không tồn tại, có thể kết thúc an toàn tùy semantics của API. Tuy nhiên, không được xem một lỗi đọc Group là bằng chứng đã xóa thành công.
+When **removing a member**, confirming the member is absent from the Group is the desired state; if the member was already absent, it can conclude safely depending on API semantics. However, never treat a Group read failure as proof of successful removal.
 
-### Sự kiện JML đến sai thứ tự
+### Out-of-Order JML Events
 
 ~~~text
 sourceVersion=51: JOINER -> ADD Engineering-Reader
@@ -611,49 +611,49 @@ Required:
   v51 must NOT re-add membership after v53
 ~~~
 
-Mỗi tác vụ provisioning cần mang identityId, sourceVersion, effectiveAt và correlation ID. Trước mọi thao tác **cấp** quyền, phải kiểm tra lifecycle/policy hiện hành và có cơ chế ngăn job cũ ghi đè quyết định Leaver.
+Every provisioning task should carry identityId, sourceVersion, effectiveAt, and correlation ID. Before any **grant** operation, verify current lifecycle/policy state and prevent stale jobs from overriding Leaver decisions.
 
-## 11. Quy trình đối soát SCIM Group end-to-end
+## 11. End-to-End SCIM Group Reconciliation Workflow
 
 ~~~mermaid
 flowchart TD
-    E["Sự kiện JML / quét định kỳ"] --> A["Tính desired groups/members<br/>policy + approval + owner"]
-    A --> B["Resolve IAM identity ↔ SCIM User<br/>và IAM group ↔ SCIM Group"]
-    B --> C{"Mapping đáng tin?"}
-    C -->|Không| X["IDENTITY/GROUP_CONFLICT<br/>review thủ công"]
-    C -->|Có| D["GET /Groups, filter và pagination<br/>thu observed membership"]
-    D --> F{"Đủ dữ liệu?"}
-    F -->|Không| U["OBSERVATION_INCOMPLETE<br/>retry, cảnh báo"]
-    F -->|Có| G["Normalize và diff<br/>member IDs, scope, ownership"]
-    G --> H{"Có drift?"}
-    H -->|Không| V["VERIFIED<br/>lưu evidence"]
-    H -->|Có| J["Đánh giá cấp/gỡ<br/>rủi ro, SoD, approvals"]
-    J --> K{"Được phép tự sửa?"}
-    K -->|Không| M["MANUAL_REVIEW / EXCEPTION"]
-    K -->|Có| P["PATCH/PUT có kiểm soát<br/>idempotency + version guard"]
-    P --> R["Readback Group và quyền<br/>tại ứng dụng"]
-    R --> Q{"Khớp desired hiện hành?"}
-    Q -->|Có| V
-    Q -->|Không| Z["PARTIAL_FAILURE<br/>retry, owner, audit"]
+    E["JML event / periodic scan"] --> A["Compute desired groups/members<br/>policy + approval + owner"]
+    A --> B["Resolve IAM identity ↔ SCIM User<br/>and IAM group ↔ SCIM Group"]
+    B --> C{"Mapping reliable?"}
+    C -->|No| X["IDENTITY/GROUP_CONFLICT<br/>manual review"]
+    C -->|Yes| D["GET /Groups, filter & pagination<br/>collect observed membership"]
+    D --> F{"Data complete?"}
+    F -->|No| U["OBSERVATION_INCOMPLETE<br/>retry, alert"]
+    F -->|Yes| G["Normalize and diff<br/>member IDs, scope, ownership"]
+    G --> H{"Drift detected?"}
+    H -->|No| V["VERIFIED<br/>store evidence"]
+    H -->|Yes| J["Evaluate add/remove<br/>risk, SoD, approvals"]
+    J --> K{"Auto-remediation allowed?"}
+    K -->|No| M["MANUAL_REVIEW / EXCEPTION"]
+    K -->|Yes| P["Controlled PATCH/PUT<br/>idempotency + version guard"]
+    P --> R["Readback Group & permissions<br/>at application"]
+    R --> Q{"Matches current desired?"}
+    Q -->|Yes| V
+    Q -->|No| Z["PARTIAL_FAILURE<br/>retry, owner, audit"]
 ~~~
 
-### Các trạng thái vận hành hữu ích
+### Useful Operational States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **MAPPED** | Đã liên kết Group nguồn với Group đích có căn cứ. |
-| **PENDING_PROVISIONING** | Chưa tạo hoặc cập nhật thành công ở đích. |
-| **PENDING_VERIFICATION** | Lệnh đã gửi nhưng dữ liệu đích chưa xác minh. |
-| **MATCH/VERIFIED** | Membership thuộc phạm vi đã khớp với nguồn và được đọc lại. |
-| **DRIFT_DETECTED** | Có member thiếu hoặc dư so với desired. |
-| **MAPPING_CONFLICT** | Có mâu thuẫn định danh Group/User, chưa thể ghi an toàn. |
-| **OBSERVATION_INCOMPLETE** | API hoặc snapshot chưa đủ để kết luận. |
-| **PARTIAL_FAILURE** | Một hoặc nhiều thao tác/đích chưa đạt. |
-| **EXCEPTION_TRACKED** | Ngoại lệ được phê duyệt, có owner và thời hạn. |
+| **MAPPED** | Source Group reliably linked to target Group with evidence. |
+| **PENDING_PROVISIONING** | Not yet created or updated successfully at target. |
+| **PENDING_VERIFICATION** | Command sent, target data not yet verified. |
+| **MATCH/VERIFIED** | In-scope membership matches source and was read back. |
+| **DRIFT_DETECTED** | Missing or unexpected members compared to desired state. |
+| **MAPPING_CONFLICT** | Group/User identity conflict; cannot write safely. |
+| **OBSERVATION_INCOMPLETE** | API or snapshot insufficient to draw conclusions. |
+| **PARTIAL_FAILURE** | One or more operations/targets did not succeed. |
+| **EXCEPTION_TRACKED** | Approved exception with owner and expiration. |
 
-Tên trạng thái là thiết kế minh họa, không phải enum bắt buộc trong chuẩn SCIM.
+State names are illustrative design labels, not mandatory enums in the SCIM standard.
 
-### Pseudocode reconcile
+### Reconcile Pseudocode
 
 ~~~text
 reconcileGroup(sourceGroupKey, targetSystem, tenant):
@@ -699,103 +699,103 @@ reconcileGroup(sourceGroupKey, targetSystem, tenant):
     return PARTIAL_FAILURE
 ~~~
 
-**Lưu ý quan trọng:** ví dụ trên có bước **recordUnresolvedMember**; khi chưa resolve được toàn bộ User, không được tự gỡ hoặc ghi đè cả Group dựa trên tập desired bị thiếu. Hệ thống thật cần đánh dấu phạm vi chưa hoàn chỉnh và giới hạn remediation theo chính sách.
+**Important note:** the example above includes **recordUnresolvedMember**; when not all Users can be resolved, never auto-remove or overwrite the entire Group based on an incomplete desired set. Real systems should mark incomplete coverage and restrict remediation per policy.
 
-## 12. Bảo mật Group provisioning
+## 12. Securing Group Provisioning
 
-Group membership thường quyết định quyền truy cập. Một lỗi connector có thể cấp đặc quyền cho hàng trăm User, nên API SCIM phải được bảo vệ như bề mặt quản trị an ninh.
+Group membership frequently governs access. A single connector bug can grant privileges to hundreds of Users, so SCIM APIs must be protected as a security administration surface.
 
-### Nguyên tắc kiểm soát
+### Control Principles
 
-1. **TLS/HTTPS:** bảo vệ dữ liệu và credential khi truyền.
-2. **Connector authentication:** dùng credential/token riêng được quản lý trong secret store; rotate và thu hồi đúng vòng đời.
-3. **Least privilege cho API token:** cấp đúng phạm vi đọc/ghi User/Group ở tenant cần thiết, không dùng admin credential toàn hệ thống nếu có thể hạn chế.
-4. **Authorization cho Group mutation:** một nguồn đồng bộ hồ sơ không mặc nhiên có quyền sửa Group quản trị sản xuất.
-5. **SoD và phê duyệt:** membership vào nhóm nhạy cảm cần kiểm soát độc lập, thời hạn và khả năng audit.
-6. **Input validation:** xác minh local User ID, Group ID, namespace, tenant và schema; không lấy đường dẫn $ref chưa tin cậy làm đích gọi mạng tùy ý.
-7. **Tenant isolation:** không thể thêm User thuộc tenant A vào Group thuộc tenant B trừ khi mô hình và chính sách minh thị cho phép.
-8. **Concurrency và tamper detection:** áp phiên bản/ETag khi có, phát hiện sửa membership ngoài workflow.
-9. **Privacy:** giới hạn dữ liệu cá nhân trong Group display và log; không nhúng bằng chứng proofing hoặc credential vào members.
-10. **Audit và cảnh báo:** theo dõi thay đổi Group nhạy cảm, phát hiện cấp quyền lớn bất thường hoặc quyền bị tái cấp sau Leaver.
+1. **TLS/HTTPS:** protect data and credentials in transit.
+2. **Connector authentication:** use dedicated credentials/tokens stored in a secret store; rotate and revoke per lifecycle.
+3. **Least privilege for API tokens:** grant read/write scopes only for required Users/Groups in the right tenant, avoiding global system admin credentials where avoidable.
+4. **Authorization for Group mutations:** a profile-sync source does not automatically have rights to edit production admin Groups.
+5. **SoD and approvals:** sensitive group memberships require independent checks, time bounds, and auditability.
+6. **Input validation:** validate local User IDs, Group IDs, namespaces, tenants, and schemas; never follow untrusted `$ref` URLs for arbitrary network calls.
+7. **Tenant isolation:** a User from tenant A cannot be added to a Group in tenant B unless explicitly permitted by model and policy.
+8. **Concurrency and tamper detection:** enforce versions/ETags when available and detect out-of-band membership changes.
+9. **Privacy:** limit personal data in Group displays and logs; never embed proofing evidence or credentials inside members.
+10. **Auditing and alerting:** monitor sensitive Group changes and detect anomalous mass grants or post-Leaver re-provisioning.
 
-### Không nhầm Group.members với proofing
+### Do Not Confuse Group.members with Proofing
 
-Việc một User thuộc nhóm HR-Verified hoặc một group có tên Employee không tự chứng minh quy trình **identity proofing** đạt mức cần thiết. Nếu quyền yêu cầu bảo đảm danh tính cao, phải kiểm tra nguồn proofing và kết quả chính sách, không suy ra bằng cách nhìn tên nhóm.
+Belonging to an HR-Verified group or a group named Employee does not prove **identity proofing** reached the required assurance level. If access requires high identity assurance, verify the proofing source and policy result—never infer it from a group name.
 
-### Cẩn trọng với nhóm quản trị
+### Exercise Caution with Administrative Groups
 
-Ví dụ Group CloudAdmins được ánh xạ tới role đặc quyền. Nếu connector tự thêm User chỉ vì department=IT, đó là một lỗi thiết kế dù PATCH Group hoàn toàn hợp lệ về mặt kỹ thuật.
+Suppose Group CloudAdmins maps to a privileged role. If a connector automatically adds Users simply because department=IT, that is a design flaw even when the PATCH Group request is technically valid.
 
-Quy trình an toàn cần:
+Safe workflows require:
 
-- Quyết định cấp quyền đúng role và phạm vi.
-- Phê duyệt và đánh giá SoD khi bắt buộc.
-- MFA/step-up/PAM/JIT phù hợp ở thời điểm sử dụng.
-- Thời hạn membership, cảnh báo và rà soát định kỳ.
-- Bằng chứng gỡ quyền sau Mover/Leaver, kể cả session/token còn hiệu lực.
+- Granting decisions aligned with the exact role and scope.
+- Approvals and SoD evaluation where mandatory.
+- MFA/step-up/PAM/JIT at time of use.
+- Membership expiration, alerts, and periodic access reviews.
+- Evidence of removal after Mover/Leaver, including active sessions/tokens.
 
-**SCIM không thực thi tất cả chính sách an ninh này**; nó chỉ truyền và cập nhật đối tượng theo API. Kiểm soát cấp quyền phải đặt ở policy/workflow và ứng dụng thực thi.
+**SCIM does not enforce all these security policies**; it merely transports and updates objects via API. Authorization controls must sit in policy/workflows and the enforcing application.
 
-## 13. Xóa Group, đổi tên và quản trị vòng đời nhóm
+## 13. Group Deletion, Renaming, and Group Lifecycle Governance
 
-Vòng đời Group khác vòng đời một User. Một Group có thể còn được dùng bởi hệ thống ngay cả khi thành viên đầu tiên hoặc người quản trị của nó đã nghỉ việc.
+A Group's lifecycle differs from a User's lifecycle. A Group may remain in active system use even after its first member or original administrator leaves.
 
-| Sự kiện | Hành động | Lưu ý |
+| Event | Action | Notes |
 | --- | --- | --- |
-| Tạo vai trò/dự án mới | Tạo Group với mapping được duyệt. | Tránh trùng tên và externalId trong tenant. |
-| Đổi tên nhóm | PATCH displayName nếu do connector sở hữu. | Kiểm tra role mapping có phụ thuộc tên hay không. |
-| Đổi owner | Cập nhật metadata quản trị ngoài hoặc trong schema riêng theo thiết kế. | Owner phải là danh tính/người chịu trách nhiệm hợp lệ. |
-| Thêm/gỡ User | PATCH members trong đúng Group. | Thao tác theo entitlement và JML hiện hành. |
-| Không còn member | Có thể giữ Group rỗng nếu còn chính sách/dự án. | Group rỗng không bắt buộc phải xóa ngay. |
-| Dự án bị hủy | Đánh giá xóa Group và quyền phụ thuộc. | Kiểm tra owner, API, audit, retention, role mapping. |
-| Leaver của Group owner | Chuyển ownership, gỡ quyền của người rời đi. | Không mặc nhiên DELETE Group đang dùng. |
+| New role/project created | Create Group with approved mapping. | Avoid name and externalId collisions within tenant. |
+| Group renamed | PATCH displayName if owned by connector. | Check whether role mapping depends on name. |
+| Owner changed | Update external or custom-schema governance metadata per design. | Owner must be a valid accountable identity/person. |
+| User added/removed | PATCH members in exact Group. | Operate per current entitlements and JML state. |
+| Zero members left | May keep empty Group if policy/project remains active. | Empty Groups do not have to be deleted immediately. |
+| Project cancelled | Evaluate deleting Group and dependent permissions. | Check owner, APIs, audit, retention, role mappings. |
+| Group owner Leaver | Transfer ownership and remove departed person's access. | Do not blindly DELETE an active Group. |
 
-Nếu một Group được quản lý thủ công tại ứng dụng đích, không tự đưa nó vào danh sách Group do IAM được phép xóa. Cần có **ownership model** và công cụ phát hiện drift ngoài luồng.
+If a Group is manually managed inside the target application, do not automatically place it in the list of Groups IAM is allowed to delete. Maintain an **ownership model** and out-of-band drift detection.
 
-## 14. Tài khoản dịch vụ, nhóm workload và nhóm không có HR user
+## 14. Service Accounts, Workload Groups, and Non-HR Users
 
-Nhóm không chỉ dành cho nhân viên. Một tổ chức có thể dùng Group để tập hợp service principals, workloads hoặc tài khoản tích hợp, nhưng **khả năng SCIM Group tham chiếu những loại chủ thể này phụ thuộc schema và ứng dụng đích**.
+Groups are not only for human employees. An organization may use Groups to organize service principals, workloads, or integration accounts, though **whether SCIM Groups can reference these principals depends on the target schema and application**.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. Workload có được biểu diễn như SCIM User tại đích không, hay thuộc kiểu resource/API khác?
-2. Ai là service owner và nguồn có thẩm quyền về dịch vụ?
-3. Membership có tạo quyền production nào, ở tenant và môi trường nào?
-4. Khi owner nghỉ việc, cần **chuyển owner và xoay vòng credential** chứ không xóa nhầm dịch vụ có thật hay không?
-5. Khi workload decommission, Group membership, role, token, trust relationship và secret được thu hồi như thế nào?
+1. Is the workload represented as a SCIM User at the target, or via a different resource/API?
+2. Who is the service owner and authoritative source for the service?
+3. What production permissions does membership grant, in which tenant and environment?
+4. When the owner leaves, must we **transfer ownership and rotate credentials** rather than accidentally deleting a live service?
+5. When a workload is decommissioned, how are Group memberships, roles, tokens, trust relationships, and secrets revoked?
 
-Đối với danh tính máy, **không dùng máy móc HR manager** để quyết định membership; thay bằng service registry, workload policy, owner và thời hạn của dịch vụ. Tên Group “ServiceAccounts” không chứng minh các service account đang được quản trị an toàn.
+For machine identities, **never mechanically use an HR manager** to decide membership; rely instead on service registries, workload policies, owners, and service expiration. A Group named “ServiceAccounts” does not prove service accounts are securely governed.
 
-## 15. Kiểm thử SCIM Group provisioning
+## 15. Testing SCIM Group Provisioning
 
-Nên dùng Service Provider giả lập hoặc tenant thử nghiệm, User/Group tổng hợp và credential connector được giới hạn quyền. Kiểm thử cần kiểm tra **response và trạng thái thực tế sau readback**.
+Use a mock Service Provider or test tenant, synthetic Users/Groups, and least-privilege connector credentials. Tests must verify **both the API response and actual state after readback**.
 
-### Ma trận test
+### Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| GROUP-01 | POST Group với schema và displayName hợp lệ. | Tạo đúng một Group; lưu local Group ID. |
-| GROUP-02 | POST timeout sau khi server đã tạo Group. | Connector tìm lại, tránh tạo trùng. |
-| GROUP-03 | Filter theo externalId trả hai Group. | MAPPING_CONFLICT; không sửa Group tùy ý. |
-| GROUP-04 | Thêm User vào members bằng PATCH. | Chỉ đúng User/tenant được thêm; readback khớp. |
-| GROUP-05 | Thêm lại User đã có trong Group. | Connector đạt desired state mà không sinh membership trùng ngoài semantics. |
-| GROUP-06 | Remove một User theo valuePath. | User bị gỡ; thành viên khác còn nguyên. |
-| GROUP-07 | Remove User đã vắng mặt. | Xử lý theo API; readback xác minh desired state. |
-| GROUP-08 | PUT Group bằng snapshot cũ. | ETag/If-Match hoặc kiểm soát khác ngăn ghi đè mất thay đổi mới. |
-| GROUP-09 | GET Group bị thiếu members do projection. | OBSERVATION_INCOMPLETE, không coi Group rỗng. |
-| GROUP-10 | Quét nhiều Group có phân trang. | Lấy đủ tất cả trang trước kết luận drift. |
-| GROUP-11 | User của tenant A được yêu cầu vào Group tenant B. | Từ chối hoặc xử lý theo mô hình tenant được phê duyệt; không gán nhầm. |
-| GROUP-12 | Joiner được pre-provision trước ngày bắt đầu. | Không mở quyền nghiệp vụ sớm do Group membership. |
-| GROUP-13 | Mover từ Support sang Finance. | Gỡ Group cũ, cấp Group mới đúng approval, verify quyền. |
-| GROUP-14 | Leaver với User còn trong nhiều Group. | Gỡ các membership trong phạm vi, khóa account và kiểm tra phiên/token. |
-| GROUP-15 | Retry Joiner cũ sau Leaver. | Không thêm lại User vào Group đã thu hồi. |
-| GROUP-16 | Group nhạy cảm thiếu approval/SoD. | Không cấp membership tự động. |
-| GROUP-17 | Connector trả 429 hoặc timeout. | Backoff/retry có hạn và readback; không xóa/ghi đè mù. |
-| GROUP-18 | Đích không hỗ trợ nested Group. | Không gửi membership kiểu Group hoặc không giả định kế thừa. |
-| GROUP-19 | Nhóm được sửa thủ công ngoài luồng. | Phát hiện drift, xác định source of truth và owner trước khi sửa. |
-| GROUP-20 | SCIM update xong nhưng app session còn role cũ. | Phát hiện residual access; áp kiểm soát session/authorization phù hợp. |
+| GROUP-01 | POST Group with valid schema and displayName. | Creates exactly one Group; persists local Group ID. |
+| GROUP-02 | POST times out after server created Group. | Connector searches and avoids duplicate creation. |
+| GROUP-03 | Filter by externalId returns two Groups. | MAPPING_CONFLICT; does not arbitrarily edit a Group. |
+| GROUP-04 | Add User to members via PATCH. | Only exact User/tenant added; readback matches. |
+| GROUP-05 | Re-add User already in Group. | Connector reaches desired state without creating duplicates outside semantics. |
+| GROUP-06 | Remove one User via valuePath. | User removed; remaining members intact. |
+| GROUP-07 | Remove already-absent User. | Handled per API; readback verifies desired state. |
+| GROUP-08 | PUT Group with stale snapshot. | ETag/If-Match or other control prevents overwriting newer edits. |
+| GROUP-09 | GET Group omits members due to projection. | OBSERVATION_INCOMPLETE; do not treat Group as empty. |
+| GROUP-10 | Scan many Groups with pagination. | Fetches all pages before concluding drift. |
+| GROUP-11 | Tenant A User requested in Tenant B Group. | Rejected or handled per approved tenant model; no cross-tenant mis-assignment. |
+| GROUP-12 | Joiner pre-provisioned before start date. | Business permissions remain closed despite Group membership. |
+| GROUP-13 | Mover from Support to Finance. | Old Group removed, new Group granted per approval, permissions verified. |
+| GROUP-14 | Leaver with User in multiple Groups. | In-scope memberships removed, account locked, sessions/tokens checked. |
+| GROUP-15 | Stale Joiner retry after Leaver. | Does not re-add User to revoked Groups. |
+| GROUP-16 | Sensitive Group lacking approval/SoD. | Membership not auto-granted. |
+| GROUP-17 | Connector receives 429 or timeout. | Bounded backoff/retry and readback; no blind delete/overwrite. |
+| GROUP-18 | Target does not support nested Groups. | Does not send Group-typed members or assume inheritance. |
+| GROUP-19 | Group manually modified out-of-band. | Drift detected; source of truth and owner verified before modifying. |
+| GROUP-20 | SCIM updated yet app session still holds old role. | Residual access detected; appropriate session/authorization controls applied. |
 
-### Ví dụ Given–When–Then
+### Given–When–Then Examples
 
 ~~~gherkin
 Feature: SCIM Group membership follows IAM lifecycle
@@ -825,37 +825,37 @@ Feature: SCIM Group membership follows IAM lifecycle
     And the target account and membership are reconciled
 ~~~
 
-### Kiểm tra hành vi thay vì chỉ mã HTTP
+### Test Behavior Instead of HTTP Codes Alone
 
-Một test PATCH Group thành công cần xác minh:
+A passing Group PATCH test must verify:
 
-- Group ID và User ID là đúng **local SCIM IDs**.
-- Tenant và nguồn sở hữu dữ liệu không bị nhầm.
-- Không làm mất thành viên khác trong thao tác cập nhật.
-- Không cấp group/role có đặc quyền ngoài approval.
-- API báo thành công và sau đó đọc lại thực sự khớp desired.
-- Nếu ứng dụng có cache/session, quyền tại tài nguyên được kiểm tra sau hội tụ.
-- Lỗi timeout, network và event lặp không tạo account/group trùng.
+- Group ID and User ID are exact **local SCIM IDs**.
+- Tenant and data ownership were not confused.
+- Other members were not lost during the update operation.
+- Privileged groups/roles were not granted without approval.
+- API reported success and subsequent readback actually matches desired state.
+- If the app caches/stores sessions, resource-level access is tested after convergence.
+- Timeouts, network errors, and duplicate events do not produce duplicate accounts/groups.
 
-## 16. Kiểm toán và các chỉ số vận hành
+## 16. Auditing and Operational Metrics
 
-Một thay đổi membership có tác động tới quyền phải được truy vết xuyên **nguồn HR/IGA → connector → SCIM provider → ứng dụng**.
+Any membership change affecting permissions must be traceable across **HR/IGA source → connector → SCIM provider → application**.
 
-### Bằng chứng nên lưu
+### Evidence to Retain
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| identityId, source personId | Liên kết đúng chủ thể. |
-| sourceGroupKey, targetGroupId | Liên kết Group nguồn và Group đích. |
-| targetUserId, tenant | Xác định chính xác member bị thêm/gỡ. |
-| action (ADD/REMOVE/REPLACE) | Phân biệt thao tác thay đổi. |
-| JML event, effectiveAt, sourceVersion | Kiểm tra quyền có hiệu lực và không bị job cũ ghi đè. |
-| policy version, approval, owner | Chứng minh căn cứ cấp/gỡ quyền. |
-| HTTP operation/status, retry count | Điều tra lỗi connector và contention. |
-| observedAt, verifiedAt, result | Chứng minh đối soát và thời gian hội tụ. |
-| correlationId | Truy vết giữa IAM, IdP, SCIM và app. |
+| identityId, source personId | Links the right subject. |
+| sourceGroupKey, targetGroupId | Links source Group and target Group. |
+| targetUserId, tenant | Pinpoints exact member added/removed. |
+| action (ADD/REMOVE/REPLACE) | Distinguishes change operation. |
+| JML event, effectiveAt, sourceVersion | Verifies active permission and guards against stale job overwrites. |
+| policy version, approval, owner | Proves authorization basis for grant/removal. |
+| HTTP operation/status, retry count | Investigates connector errors and contention. |
+| observedAt, verifiedAt, result | Proves reconciliation and convergence latency. |
+| correlationId | Traces across IAM, IdP, SCIM, and app. |
 
-Ví dụ sự kiện nội bộ:
+Example internal event:
 
 ~~~json
 {
@@ -879,122 +879,122 @@ Ví dụ sự kiện nội bộ:
 }
 ~~~
 
-Đây là schema minh họa, **không phải SCIM event chuẩn**. Không lưu bearer token connector, mật khẩu, private key, session cookie hoặc dữ liệu cá nhân không cần thiết. Nhật ký phải có giới hạn truy cập, bảo vệ tính toàn vẹn và thời hạn lưu giữ.
+This is an illustrative schema, **not a standard SCIM event**. Never store connector bearer tokens, passwords, private keys, session cookies, or unnecessary PII. Logs must have restricted access, integrity protection, and defined retention periods.
 
-### Chỉ số cần theo dõi
+### Metrics to Monitor
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Provisioning latency** | Từ JML effectiveAt đến khi Group membership được xác minh. |
-| **Missing members** | Số User thiếu membership được cấp theo chính sách. |
-| **Unexpected members** | Số User còn trong Group dù không có quyền phù hợp. |
-| **Privileged group drift** | Sai lệch liên quan nhóm đặc quyền hoặc SoD. |
-| **Orphan groups / members** | Nhóm không owner, member không resolve được tới identity hợp lệ. |
-| **Duplicate group mappings** | Nhiều Group đích ứng với một Group nguồn ngoài ý muốn. |
-| **SCIM PATCH failure rate** | Lỗi schema, connector, quyền API hoặc rate limit. |
-| **Retry and version conflicts** | Xung đột concurrent update, sự kiện đến sai thứ tự. |
-| **Residual access after Leaver** | Membership/role/session/token còn hiệu lực sau offboarding. |
-| **Unverified changes** | Lệnh đã gửi nhưng chưa xác nhận Group và quyền thực tế. |
+| **Provisioning latency** | From JML effectiveAt until Group membership is verified. |
+| **Missing members** | Count of Users missing policy-required memberships. |
+| **Unexpected members** | Count of Users still in Groups without valid authorization. |
+| **Privileged group drift** | Discrepancies involving privileged groups or SoD. |
+| **Orphan groups / members** | Groups lacking owners; members unresolved to valid identities. |
+| **Duplicate group mappings** | Multiple target Groups unintentionally mapped to one source Group. |
+| **SCIM PATCH failure rate** | Schema, connector, API permission, or rate-limit errors. |
+| **Retry and version conflicts** | Concurrent update collisions, out-of-order events. |
+| **Residual access after Leaver** | Memberships/roles/sessions/tokens still active after offboarding. |
+| **Unverified changes** | Dispatched commands whose target Group and actual permissions remain unconfirmed. |
 
-Ngưỡng giám sát và chu kỳ full reconciliation cần dựa trên rủi ro của từng Group. Nhóm quản trị, truy cập dữ liệu tài chính và production thường cần xử lý drift nhanh hơn nhóm phục vụ hiển thị hoặc cộng tác thông thường.
+Monitoring thresholds and full reconciliation cadences should reflect each Group's risk level. Administrative groups, financial data access, and production groups typically need faster drift remediation than ordinary display or collaboration groups.
 
-## 17. Tình huống thực hành
+## 17. Practical Scenarios
 
-### Tình huống A — Đổi department nhưng chỉ thêm Group
+### Scenario A — Department Change Only Adds a Group
 
-**Bối cảnh:** HR chuyển Lan từ Support sang Finance. Connector thêm Lan vào Finance-Reader nhưng không gỡ SupportAdmin.
+**Context:** HR transfers Lan from Support to Finance. The connector adds Lan to Finance-Reader without removing SupportAdmin.
 
-**Câu hỏi:** Vì sao “provisioning thành công” vẫn có thể là lỗi bảo mật?
+**Question:** Why can “provisioning succeeded” still be a security bug?
 
-**Gợi ý:** Desired state phải phản ánh toàn bộ membership hợp lệ sau Mover. Thêm Group mới không tự gỡ Group cũ; cần diff và remove đúng User/Group, kiểm tra SoD và quyền tồn dư.
+**Hint:** Desired state must reflect complete valid membership after Mover. Adding a new Group does not auto-remove old Groups; diff and remove the exact User/Group, and check SoD and residual access.
 
-### Tình huống B — Trùng tên Group
+### Scenario B — Duplicate Group Names
 
-**Bối cảnh:** Hai Group trong cùng tenant có displayName là “Developers”. Một nhóm cho quyền đọc, nhóm còn lại cho quyền quản trị. Connector chỉ tìm bằng displayName.
+**Context:** Two Groups in the same tenant share displayName “Developers”. One grants read access; the other grants admin access. The connector searches solely by displayName.
 
-**Câu hỏi:** Rủi ro lớn nhất và cách phòng tránh?
+**Question:** What is the biggest risk and how do you prevent it?
 
-**Gợi ý:** Có thể cấp quyền nhầm nhóm. Cần mapping bằng local Group ID và externalId/source key được xác minh, kết hợp tenant và ownership; khi có mâu thuẫn, dừng sửa tự động để review.
+**Hint:** Permissions may be granted to the wrong group. Map using verified local Group IDs and externalId/source keys combined with tenant and ownership; on conflict, halt auto-edits for review.
 
-### Tình huống C — PUT làm mất member mới
+### Scenario C — PUT Drops a New Member
 
-**Bối cảnh:** Hai admin cùng cập nhật Group. Một người thêm Chi, connector sau đó PUT toàn bộ Group từ snapshot cũ nên Chi biến mất.
+**Context:** Two admins update a Group simultaneously. One adds Chi; the connector then PUTs the whole Group from an old snapshot, wiping Chi out.
 
-**Câu hỏi:** Cần sửa kiến trúc thế nào?
+**Question:** How should the architecture be fixed?
 
-**Gợi ý:** PATCH một member cụ thể, dùng If-Match/ETag khi hỗ trợ, xử lý 412 và đọc lại trước khi tính lại desired. Tránh ghi đè toàn bộ từ snapshot lỗi thời.
+**Hint:** PATCH the specific member, use If-Match/ETag when supported, handle 412, and re-read before recomputing desired state. Avoid full overwrites from stale snapshots.
 
-### Tình huống D — SCIM báo User đã gỡ nhưng CRM vẫn cho dùng role cũ
+### Scenario D — SCIM Reports User Removed, Yet CRM Retains Old Role
 
-**Bối cảnh:** Lan bị gỡ khỏi SupportAdmin tại SCIM nhưng session CRM còn quyền hỗ trợ và một local admin role vẫn tồn tại.
+**Context:** Lan is removed from SupportAdmin in SCIM, yet the CRM session still holds support permissions and a local admin role persists.
 
-**Câu hỏi:** Có thể đánh dấu Leaver/Mover hoàn tất chỉ từ Group membership không?
+**Question:** Can Leaver/Mover be marked complete from Group membership alone?
 
-**Gợi ý:** Không. SCIM Group không tự thu hồi app session, token hoặc local role. Cần kiểm tra quyền hiệu lực, cache, credential và cơ chế revoke của ứng dụng.
+**Hint:** No. SCIM Groups do not automatically revoke app sessions, tokens, or local roles. Verify effective permissions, caches, credentials, and app revocation mechanisms.
 
-### Tình huống E — Leaver rồi retry Joiner
+### Scenario E — Leaver Followed by Joiner Retry
 
-**Bối cảnh:** HR phát Leaver version 53, IAM đã gỡ User khỏi các Group. Một job Joiner version 51 được retry và thêm người đó vào CRM-Users.
+**Context:** HR emits Leaver version 53; IAM removes the User from Groups. A Joiner job version 51 retries and adds them back to CRM-Users.
 
-**Câu hỏi:** Kiểm soát nào cần có?
+**Question:** What control is needed?
 
-**Gợi ý:** Tại thời điểm cấp quyền, kiểm tra sourceVersion và lifecycle mới nhất; thao tác stale không được cấp lại membership. Reconciliation phát hiện và khắc phục nếu sai lệch đã xảy ra.
+**Hint:** At grant time, check the latest sourceVersion and lifecycle state; stale operations must never re-add memberships. Reconciliation detects and remediates drift if it already occurred.
 
-### Tình huống F — Group do ứng dụng tự quản lý
+### Scenario F — Application-Managed Group
 
-**Bối cảnh:** IAM muốn đồng bộ mọi thành viên Group Project-X, nhưng hai thành viên là tài khoản của nhà cung cấp được resource owner duyệt trực tiếp trong app.
+**Context:** IAM wants to sync all members of Group Project-X, yet two members are vendor accounts approved directly inside the app by the resource owner.
 
-**Câu hỏi:** Có nên tự động xóa hai người đó vì không nằm trong HR?
+**Question:** Should those two people be auto-deleted because they aren't in HR?
 
-**Gợi ý:** Chỉ thực hiện nếu IAM sở hữu toàn bộ Group và đã xác minh quyền/quan hệ của từng chủ thể. Cần xác định field/membership ownership, hợp đồng đối tác, sponsor, ngày hết hạn và quy trình approval. Không coi khác nguồn là sai mặc định.
+**Hint:** Only if IAM owns the entire Group and has verified each subject's permissions/relationships. Define field/membership ownership, vendor contracts, sponsors, expiration dates, and approval workflows. Never treat a different source as automatically wrong.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. SCIM Group ID có bắt buộc giống IdP group ID không?**
+**1. Must a SCIM Group ID match the IdP group ID?**
 
-Không. Mỗi SCIM Service Provider cấp id của resource trong namespace riêng; connector phải duy trì mapping có tenant và nguồn rõ ràng.
+No. Each SCIM Service Provider assigns resource ids within its own namespace; connectors must maintain clear tenant- and source-aware mappings.
 
-**2. Vì sao không nên thêm User vào Group chỉ bằng email?**
+**2. Why shouldn't Users be added to Groups solely by email?**
 
-Email có thể đổi, trùng hoặc tái sử dụng; cần resolve đúng local SCIM User ID và identity nguồn đáng tin.
+Emails can change, collide, or be recycled; resolve the exact local SCIM User ID and trusted source identity.
 
-**3. Group.members hiển thị đúng có chứng minh mọi role, ACL và session đã đúng không?**
+**3. Does accurate Group.members prove all roles, ACLs, and sessions are right?**
 
-Không. SCIM Group có thể chỉ là một phần dữ liệu quyền; application role trực tiếp, ABAC, token và session cần được xác minh riêng.
+No. SCIM Groups may only be part of authorization data; direct application roles, ABAC, tokens, and sessions must be verified separately.
 
-**4. Khi chỉ cần gỡ một member, vì sao PATCH thường an toàn hơn PUT toàn bộ?**
+**4. When only one member needs removal, why is PATCH usually safer than full PUT?**
 
-PATCH thay đổi phạm vi nhỏ và giảm nguy cơ ghi đè các thành viên khác do snapshot cũ. Vẫn cần kiểm soát concurrency và readback theo khả năng đích.
+PATCH scopes changes narrowly and reduces the risk of overwriting other members from stale snapshots. Concurrency checks and readback remain necessary per target capabilities.
 
-**5. Nếu API trả 204 No Content sau PATCH, đã đủ bằng chứng membership biến mất chưa?**
+**5. If the API returns 204 No Content after PATCH, is that enough proof membership is gone?**
 
-Chưa đủ trong quy trình cần xác minh. Nên GET/readback Group và kiểm tra quyền thực tế theo chính sách.
+Not in workflows requiring verification. Perform GET/readback on the Group and verify actual permissions per policy.
 
-**6. Group không có thành viên có bắt buộc phải DELETE không?**
+**6. Must a Group with zero members always be DELETED?**
 
-Không. Group có thể còn role mapping, cấu hình, owner hoặc kế hoạch sử dụng; quyết định xóa thuộc vòng đời Group riêng.
+No. The Group may still hold role mappings, settings, owners, or planned use; deletion belongs to a separate Group lifecycle decision.
 
-**7. Một Group gồm thành viên kiểu Group có được đảm bảo kế thừa quyền không?**
+**7. Is a Group containing Group-type members guaranteed to inherit permissions?**
 
-Không mặc định. Phải kiểm tra nhà cung cấp hỗ trợ nested groups và semantics của effective membership/authorization.
+Not by default. Check whether the provider supports nested groups and how effective membership/authorization semantics work.
 
-**8. Vì sao phải kiểm tra Leaver sourceVersion trước khi retry thêm member?**
+**8. Why check Leaver sourceVersion before retrying adding a member?**
 
-Để ngăn job Joiner/Mover cũ tái cấp quyền cho User đã nghỉ việc hoặc mất điều kiện truy cập.
+To prevent stale Joiner/Mover jobs from re-granting access to a departed or ineligible User.
 
-**9. Nếu GET /Groups trả thiếu trang, observed membership nên được hiểu thế nào?**
+**9. If GET /Groups returns incomplete pages, how should observed membership be interpreted?**
 
-Là dữ liệu chưa đầy đủ hoặc chưa xác minh; không được xem những Group/member không được liệt kê là không tồn tại.
+As incomplete or unverified data; never treat unlisted Groups/members as nonexistent.
 
-**10. Có nên cấp Group CloudAdmins tự động chỉ vì department=IT?**
+**10. Should Group CloudAdmins be auto-granted merely because department=IT?**
 
-Không nếu thiếu căn cứ quyền, phê duyệt, SoD, thời hạn và chính sách đặc quyền. SCIM chỉ thực thi thay đổi được phép, không quyết định thay policy.
+No, not without permission justification, approval, SoD, time bounds, and privileged-access policy. SCIM only executes authorized changes; it does not replace policy decisions.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **SCIM Group** là tài nguyên nhóm theo schema **urn:ietf:params:scim:schemas:core:2.0:Group**; dùng displayName, members và các ID để quản lý quan hệ thành viên tại Service Provider.
-- **id ở SCIM đích, externalId từ client và mã nhóm/nhân viên tại nguồn không thay thế cho nhau.** Luôn xác minh mapping User/Group, tenant và ownership trước khi ghi.
-- **POST/GET/PATCH/PUT/DELETE** thực hiện những thay đổi khác nhau. Với membership, ưu tiên thao tác nhỏ, kiểm tra version khi được hỗ trợ, retry idempotent và **readback**.
-- **Joiner** cần đúng User, đúng Group và đúng ngày hiệu lực; **Mover** phải gỡ Group cũ và cấp Group mới theo quyền; **Leaver** phải gỡ membership nhưng đồng thời xử lý account, session, token và credential.
-- **Group membership không tự chứng minh effective permissions.** IdP/SSO, SCIM provisioning, RBAC/ABAC và PAM có trách nhiệm khác nhau; quyền cục bộ và cache/token có thể tồn tại sau cập nhật.
-- **Nguồn có thẩm quyền, least privilege, SoD, phê duyệt, đối soát drift, chống sự kiện cũ và kiểm toán** giúp Group provisioning an toàn, có thể giải thích và giảm quyền truy cập tồn dư trong suốt vòng đời danh tính.
+- **SCIM Group** is a group resource under schema **urn:ietf:params:scim:schemas:core:2.0:Group**; it uses displayName, members, and IDs to manage member relationships at a Service Provider.
+- **Target SCIM id, client externalId, and source group/employee codes are not interchangeable.** Always verify User/Group mappings, tenant, and ownership before writing.
+- **POST/GET/PATCH/PUT/DELETE** perform distinct changes. For membership, prefer narrow updates, version checks when supported, idempotent retries, and **readback**.
+- **Joiner** needs the right User, right Group, and right effective date; **Mover** must remove old Groups and add new Groups per permissions; **Leaver** must remove memberships while also addressing accounts, sessions, tokens, and credentials.
+- **Group membership does not by itself prove effective permissions.** IdP/SSO, SCIM provisioning, RBAC/ABAC, and PAM hold separate responsibilities; local roles and caches/tokens can persist after updates.
+- **Authoritative sources, least privilege, SoD, approvals, drift reconciliation, stale-event protection, and auditing** keep Group provisioning secure, explainable, and effective at reducing residual access across the identity lifecycle.

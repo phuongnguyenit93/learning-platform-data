@@ -1,93 +1,93 @@
-# Thời hạn, gửi lại, số lần thử và giới hạn tần suất trên kênh ngoài băng
+# Expiration, Resends, Attempt Limits, and Rate Limiting on Out-of-Band Channels
 
-Khi đăng nhập, người dùng có thể được yêu cầu nhập mã gửi qua SMS, nhận cuộc gọi tự động hoặc xác nhận một yêu cầu trong ứng dụng trên thiết bị đã đăng ký. Các cách này thường được mô tả là **xác thực qua kênh ngoài băng (out-of-band, OOB)**: luồng yêu cầu ban đầu diễn ra ở một kênh, còn bằng chứng hoặc thao tác xác nhận được trao đổi qua một kênh khác.
+During sign-in, a user may be asked to enter a code sent via SMS, answer an automated call, or confirm a request in an app on a registered device. These approaches are commonly described as **out-of-band (OOB) authentication**: the initial request flow occurs on one channel, while proof or confirmation is exchanged over another channel.
 
-Một mã dùng một lần có thể được tạo đúng nhưng hệ thống vẫn không an toàn nếu mã tồn tại quá lâu, được gửi lại vô hạn, được phép đoán hàng nghìn lần hoặc tiếp tục hợp lệ sau khi đã sử dụng. Ngược lại, đặt thời hạn quá ngắn và khóa tài khoản sau một lần nhập sai khiến người dùng hợp lệ thường xuyên thất bại, tìm đến đường khôi phục yếu hơn.
+A one-time code may be generated properly yet the system remains insecure if the code lives too long, can be resent endlessly, allows thousands of guesses, or stays valid after use. Conversely, setting an overly short expiration and locking accounts after one wrong entry causes legitimate users to fail repeatedly and turn to weaker recovery paths.
 
-Bài học thuộc chương **Xác thực qua kênh liên lạc** trong học phần nền tảng xác thực đa yếu tố (MFA). Trọng tâm là **bốn quyết định chính sách liên quan trực tiếp với nhau: thời hạn, gửi lại, số lần thử và giới hạn tần suất**. Nội dung là kiến thức bảo mật tổng quát, không phụ thuộc ngôn ngữ lập trình hoặc nhà cung cấp.
+This lesson belongs to the **Communication Channel Authentication** chapter in the multi-factor authentication (MFA) foundations module. It focuses on **four directly interconnected policy decisions: expiration, resends, attempt limits, and rate limiting**. Content covers general security, independent of programming language or vendor.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt một **yêu cầu xác thực (challenge)**, một **mã/notification**, một **phiên** và một **yếu tố xác thực**.
-- Thiết kế hạn sử dụng được thực thi **phía dịch vụ**, chống mã hết hạn, phát lại và yêu cầu đồng thời.
-- Chọn chính sách **gửi lại cùng mã** hoặc **phát hành mã mới**, hiểu hệ quả khi tin nhắn tới chậm.
-- Giới hạn số lần **xác minh sai**, **gửi mã/thông báo** và **yêu cầu mới** theo nhiều chiều.
-- Phân tích rủi ro riêng của SMS/thoại, email và push notification, nhất là SIM swap và push fatigue.
-- Viết ma trận kiểm thử, tiêu chí vận hành và quy trình hỗ trợ người dùng mà không làm yếu đường xác thực.
+- Distinguish an **authentication request (challenge)**, a **code/notification**, a **session**, and an **authentication factor**.
+- Design **service-enforced** expiration protecting against expired codes, replay, and concurrent requests.
+- Choose between **resending the same code** and **issuing a new code**, understanding the impact when messages arrive late.
+- Limit **failed verifications**, **code/notification sends**, and **new requests** across multiple dimensions.
+- Analyze risks specific to SMS/voice, email, and push notifications, especially SIM swap and push fatigue.
+- Write a test matrix, operational metrics, and user-support workflows without weakening the authentication path.
 
-## 1. Xác thực ngoài băng là gì và không phải gì?
+## 1. What is and isn't out-of-band authentication?
 
-Hãy xét một phiên đăng nhập trên trình duyệt máy tính:
+Consider a desktop browser login session:
 
-1. Người dùng mở dịch vụ và nhập thông tin đăng nhập ban đầu.
-2. Dịch vụ tạo một **yêu cầu xác thực bổ sung** gắn với đúng tài khoản và phiên.
-3. Một phương tiện đã đăng ký nhận mã hoặc thông báo qua kênh khác.
-4. Người dùng nhập mã về phiên ban đầu, hoặc phê duyệt yêu cầu trên phương tiện thứ hai.
-5. Dịch vụ kiểm tra bằng chứng và quyết định có hoàn tất xác thực hay không.
+1. The user opens the service and enters initial credentials.
+2. The service creates an **additional authentication request** bound to the exact account and session.
+3. A registered authenticator receives a code or prompt over another channel.
+4. The user enters the code back into the original session, or approves the request on the second authenticator.
+5. The service checks the evidence and decides whether to complete authentication.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant P as Phiên đăng nhập chính
-    participant S as Dịch vụ xác minh
-    participant O as Phương tiện / kênh thứ hai
-    U->>P: Bắt đầu đăng nhập
-    P->>S: Yêu cầu xác thực
-    S->>S: Tạo challenge + hạn dùng + giới hạn
-    S-->>O: Gửi mã hoặc yêu cầu xác nhận
-    O-->>U: Hiển thị nội dung
-    alt Nhập mã
-        U->>P: Nhập mã từ kênh thứ hai
-        P->>S: Gửi mã và định danh challenge
-    else Push có kênh phản hồi được bảo vệ
-        U->>O: Xác nhận yêu cầu
-        O->>S: Trả kết quả được bảo vệ
+    participant U as User
+    participant P as Primary Login Session
+    participant S as Verification Service
+    participant O as Secondary Method / Channel
+    U->>P: Start login
+    P->>S: Request authentication
+    S->>S: Create challenge + expiry + limits
+    S-->>O: Send code or confirmation request
+    O-->>U: Display content
+    alt Code entry
+        U->>P: Enter code from secondary channel
+        P->>S: Submit code and challenge ID
+    else Push with protected response channel
+        U->>O: Confirm request
+        O->>S: Return protected result
     end
-    S->>S: Kiểm hạn, trạng thái, giới hạn và bằng chứng
-    S-->>P: Kết quả thành công hoặc thất bại
+    S->>S: Check expiry, state, limits, and proof
+    S-->>P: Success or failure result
 ```
 
-**“Kênh khác” không tự động có nghĩa “yếu tố độc lập”.** Một điện thoại có thể đồng thời mở trình duyệt đăng nhập và nhận SMS. Nếu điện thoại bị chiếm quyền, cả hai đường có thể bị ảnh hưởng. Việc gửi một mã qua email đang mở trong cùng phiên cũng không mặc nhiên đáp ứng yêu cầu về một *out-of-band authenticator* độc lập.
+**"Another channel" does not automatically mean "an independent factor."** A phone can open the login browser and receive SMS simultaneously. If the phone is compromised, both paths can be affected. Sending a code to an email open in the same session also does not automatically meet requirements for an independent *out-of-band authenticator*.
 
-Cần phân biệt hai cách dùng thuật ngữ:
+Distinguish two usages of the term:
 
-- Trong sản phẩm, “xác thực ngoài băng” đôi khi được dùng rộng để chỉ **mã hoặc liên kết chuyển qua email, SMS, cuộc gọi hoặc ứng dụng khác**.
-- Trong các chuẩn xác thực có yêu cầu nghiêm ngặt về **out-of-band authenticator**, kênh/phương tiện phải đáp ứng những tiêu chí cụ thể về kiểm soát thiết bị và giao thức. **Email không nên mặc định được coi là một authenticator ngoài băng đạt chuẩn** chỉ vì thư được gửi qua kênh khác.
+- In products, "out-of-band authentication" is sometimes used loosely for **codes or links sent via email, SMS, voice calls, or another app**.
+- In authentication standards with strict requirements on **out-of-band authenticators**, the channel/method must meet concrete criteria on device control and protocol. **Email should not be assumed to be a compliant out-of-band authenticator** simply because messages travel over another path.
 
-Vì vậy, khi đánh giá mức bảo đảm, phải nêu rõ **kênh, bằng chứng, thiết bị và chính sách thực tế**, thay vì chỉ gắn nhãn “OOB = MFA mạnh”.
+Therefore, when assessing assurance, state the **actual channel, proof, device, and policy**, rather than labeling "OOB = strong MFA."
 
-## 2. Bốn cơ chế liên kết với nhau như thế nào?
+## 2. How are the four mechanisms connected?
 
-| Cơ chế | Câu hỏi cần trả lời | Nếu thiết kế yếu |
-| --- | --- | --- |
-| **Thời hạn (expiry/TTL)** | Bằng chứng còn hợp lệ bao lâu? | Mã bị lộ có nhiều thời gian để bị dùng |
-| **Gửi lại (resend)** | Người dùng không nhận được thông báo thì làm gì? | Tạo nhiều mã hợp lệ, kéo dài TTL, nhầm mã cũ/mới |
-| **Số lần thử (attempt limit)** | Được nhập sai hoặc phê duyệt sai bao nhiêu lần? | Đối thủ dò mã có không gian nhỏ |
-| **Giới hạn tần suất (rate limiting)** | Bao nhiêu yêu cầu gửi/tạo/xác minh được phép trong mỗi khoảng thời gian? | Spam, chi phí SMS, quấy rối, push fatigue và đoán mã diện rộng |
+| Mechanism | Question to answer | If weakly designed |
+|---|---|---|
+| **Expiration (expiry/TTL)** | How long is the proof valid? | Exposed codes have longer windows to be abused |
+| **Resend** | What happens if the user didn't receive the prompt? | Spawns multiple valid codes, stretches TTL, confuses old/new codes |
+| **Attempt limit** | How many wrong entries or failed approvals are allowed? | Adversaries guess codes with small value spaces |
+| **Rate limiting** | How many send/create/verify requests are allowed per interval? | Spam, SMS costs, harassment, push fatigue, and broad code guessing |
 
-Bốn cơ chế **không thay thế được nhau**. Mã có thời hạn hai phút vẫn có thể bị thử hàng nghìn lần trong hai phút nếu không giới hạn tốc độ. Giới hạn năm lần nhập sai không ngăn kẻ tấn công tạo liên tục hàng trăm challenge mới nếu bộ đếm sai được đặt lại ở mỗi challenge.
+The four mechanisms **cannot substitute for one another**. A code with a two-minute expiration can still be guessed thousands of times in two minutes without rate limiting. A five-wrong-attempt limit does not stop an attacker from continuously creating hundreds of new challenges if the failure counter resets on every challenge.
 
-Một thiết kế tốt kết hợp **vòng đời challenge** với **ngân sách thử và gửi theo tài khoản, phiên, đích nhận và nguồn yêu cầu**.
+A sound design combines **challenge lifecycle** with **attempt and send budgets across account, session, destination, and request source**.
 
-## 3. Đơn vị cần quản lý: challenge, mã và phiên
+## 3. Units to manage: challenge, code, and session
 
-Trước khi chọn con số TTL, cần xác định chính xác **đối tượng nào đang hết hạn**.
+Before picking a TTL number, pinpoint **exactly which object is expiring**.
 
-| Đối tượng | Ví dụ | Trạng thái quan trọng |
-| --- | --- | --- |
-| **Challenge** | Yêu cầu xác thực của lần đăng nhập hiện tại | Mới tạo, đang chờ, hoàn tất, hết hạn, hủy, bị chặn |
-| **OTP/mã xác minh** | Chuỗi 6–8 chữ số ngẫu nhiên được gửi | Liên kết challenge, hạn dùng, đã sử dụng/chưa sử dụng |
-| **Yêu cầu gửi** | Một lần gọi SMS gateway hoặc dịch vụ push | Đã xếp hàng, đã gửi, thất bại, chậm |
-| **Phiên chính** | Lần đăng nhập hoặc thao tác nhạy cảm | Tài khoản, thiết bị, thời gian, mức xác thực, hành động |
-| **Phương tiện/kênh đăng ký** | Số điện thoại hoặc ứng dụng đã liên kết | Chủ tài khoản, tình trạng đăng ký/thu hồi |
-| **Bộ đếm chính sách** | Số lần nhập sai và số lần yêu cầu gửi | Phạm vi tài khoản/đích/nguồn, cửa sổ thời gian |
+| Object | Example | Key states |
+|---|---|---|
+| **Challenge** | Authentication request for the current login | Created, pending, completed, expired, canceled, blocked |
+| **OTP/verification code** | Random 6–8 digit string sent out | Linked challenge, expiration, used/unused |
+| **Send request** | One call to SMS gateway or push service | Queued, sent, failed, delayed |
+| **Primary session** | Login or sensitive operation | Account, device, timestamp, auth level, action |
+| **Registered method/channel** | Linked phone number or app | Account owner, enrolled/revoked status |
+| **Policy counters** | Failed entries and send request counts | Scope (account/destination/source), time window |
 
-Nếu dịch vụ chỉ kiểm tra rằng “mã đúng với tài khoản” mà không xác minh nó thuộc **challenge của phiên hiện tại**, đối thủ có thể tìm cách dùng mã từ một ngữ cảnh khác.
+If the service only checks "code matches account" without verifying it belongs to **the current session's challenge**, adversaries can try using codes from another context.
 
-Một bản ghi logic của challenge có thể chứa:
+A logical challenge record might contain:
 
 ```yaml
-# Ví dụ mô hình dữ liệu, không phải cấu hình chuẩn của sản phẩm.
+# Example data model, not a standard product config.
 challenge_ref: "ch-2048"
 account_ref: "acct-042"
 purpose: "login"
@@ -100,251 +100,251 @@ verify_failures: 0
 send_count: 1
 ```
 
-Đây là dữ liệu **minh họa**; thời điểm và mã tham chiếu không liên quan một hệ thống thật. Không lưu mã OTP hay bí mật phương tiện dạng rõ trong bản ghi audit hoặc ví dụ chia sẻ công khai.
+This data is **illustrative**; timestamps and references do not relate to a real system. Never store plaintext OTPs or authenticator secrets in audit records or publicly shared examples.
 
-### Challenge phải ràng buộc với mục đích
+### Challenges must bind to purpose
 
-Cùng một mã gửi đến người dùng không nên tự dùng được cho mọi thao tác. Các mục đích cần phân biệt gồm:
+The same code sent to a user must not automatically work for any operation. Purposes to separate include:
 
-- Đăng nhập.
-- Thay mật khẩu.
-- Thêm hoặc xóa phương tiện MFA.
-- Khôi phục tài khoản.
-- Thay email/số điện thoại.
-- Xác nhận giao dịch hoặc hành động nghiệp vụ nhạy cảm.
+- Sign-in.
+- Password change.
+- Adding or removing an MFA method.
+- Account recovery.
+- Changing email/phone number.
+- Confirming a transaction or sensitive business action.
 
-Đối với giao dịch, còn phải xét **số tiền, người nhận, đối tượng giao dịch và những trường quan trọng** khi thiết kế liên kết challenge. Một mã chỉ chứng minh quyền kiểm soát kênh mà không ràng buộc được nội dung giao dịch có thể bị lạm dụng trong các hình thức chuyển tiếp.
+For transactions, also include **amount, recipient, transaction target, and critical fields** when designing challenge linkage. A code proving only channel control without binding transaction contents can be abused in relay attacks.
 
-## 4. Thời hạn sử dụng: hết hạn phải được thực thi ở máy chủ
+## 4. Expiration: expiry must be enforced server-side
 
-**TTL (time to live)** là khoảng thời gian mà một bằng chứng hoặc challenge được phép dùng theo chính sách. Phía dịch vụ phải là nơi quyết định hợp lệ hay hết hạn.
+**TTL (time to live)** is how long proof or a challenge is allowed to be used per policy. The server side must decide validity or expiration.
 
-Một quy tắc logic:
+A logical rule:
 
 ```text
-challenge hợp lệ về thời gian khi:
-    thời điểm xác minh của dịch vụ < expires_at
-    VÀ trạng thái = PENDING
-    VÀ chưa bị tiêu thụ hoặc thu hồi
-    VÀ các điều kiện khác vẫn được đáp ứng
+challenge is valid in time when:
+    service verification time < expires_at
+    AND state = PENDING
+    AND not consumed or revoked
+    AND all other conditions still hold
 ```
 
-Nếu màn hình hiện đồng hồ đếm ngược tới 0 nhưng API vẫn chấp nhận mã thêm mười phút, **thời hạn chỉ là trang trí giao diện**. Ngược lại, nếu trình duyệt hiển thị “còn 30 giây” trong khi server đã hết hạn vì đồng hồ lệch, trải nghiệm sẽ gây khó hiểu.
+If the screen counts down to 0 yet the API still accepts the code for ten more minutes, **expiration is just UI decoration**. Conversely, if the browser shows "30 seconds left" while the server already expired it due to clock skew, the UX becomes confusing.
 
-### 4.1. Chọn TTL theo rủi ro và độ trễ
+### 4.1. Choosing TTL based on risk and latency
 
-TTL quá dài:
+TTL too long:
 
-- Kéo dài khoảng thời gian mã bị đọc trộm hoặc phishing có thể được sử dụng.
-- Tăng rủi ro người dùng nhập lại tin nhắn cũ và nhầm challenge.
-- Cho phép nhiều thời gian thử mã nếu giới hạn thử/tần suất yếu.
+- Widens the window during which shoulder-surfed or phished codes can be used.
+- Increases risk of users entering old messages and mixing up challenges.
+- Gives more time for guessing if attempt/rate limits are weak.
 
-TTL quá ngắn:
+TTL too short:
 
-- SMS hoặc cuộc gọi tới chậm có thể làm người dùng không kịp thao tác.
-- Người dùng cần thời gian hỗ trợ tiếp cận có thể thường xuyên hết hạn.
-- Tăng lượt “gửi lại”, chi phí vận hành và khả năng kẻ khác gây nhiễu.
+- Delayed SMS or voice calls leave users unable to respond in time.
+- Users needing accessibility time may expire repeatedly.
+- Increases "resend" clicks, operational costs, and disruption opportunities.
 
-Không có **một TTL cố định** phù hợp mọi phương thức và hệ thống. Ví dụ một dịch vụ có thể chọn **3 phút cho mã đăng nhập gửi qua SMS**, nhưng đó chỉ là **chính sách minh họa**, không phải giá trị bắt buộc cho mọi ứng dụng hay một yêu cầu pháp lý được khẳng định ở đây. Giao dịch nhạy cảm, push challenge và quy trình recovery cần phân tích riêng.
+There is no **single fixed TTL** fitting every method and system. For instance, a service might pick **3 minutes for an SMS login code**, yet that is solely an **illustrative policy**, not a mandatory number for all apps or a legal requirement claimed here. Sensitive transactions, push challenges, and recovery flows require separate analysis.
 
-### 4.2. Các thời điểm dễ bị nhầm
+### 4.2. Easily confused timestamps
 
-| Mốc | Ý nghĩa | Nguy cơ nếu hiểu sai |
-| --- | --- | --- |
-| `created_at` | Challenge được sinh | Dùng sai đồng hồ hoặc ghi trễ |
-| `queued_at` | Yêu cầu gửi được xếp hàng | Chưa chắc nhà cung cấp đã chuyển đi |
-| `sent_at` | Gateway báo đã nhận/gửi | Không chắc người dùng đã nhận |
-| `delivered_at` | Tín hiệu nhà cung cấp báo đã phát tới thiết bị | Có thể trễ hoặc không đáng tin ở mọi kênh |
-| `expires_at` | Hạn cuối dịch vụ chấp nhận bằng chứng | Không được tự kéo dài chỉ vì thông báo tới chậm |
-| `consumed_at` | Bằng chứng được xác minh và tiêu thụ | Mọi lần sử dụng lại phải bị từ chối |
+| Timestamp | Meaning | Risk if misunderstood |
+|---|---|---|
+| `created_at` | Challenge generated | Wrong clock or delayed write |
+| `queued_at` | Send request queued | Does not mean provider dispatched it |
+| `sent_at` | Gateway reports accepted/sent | Does not mean user received it |
+| `delivered_at` | Provider signal reporting delivery to device | May be delayed or unreliable across channels |
+| `expires_at` | Deadline for service to accept proof | Must not auto-extend just because alert arrived late |
+| `consumed_at` | Proof verified and consumed | Any reuse must be rejected |
 
-Một chính sách đơn giản là **tính hạn từ lúc tạo challenge**. Nếu hệ thống dùng mốc khác, phải định nghĩa rõ ràng và vẫn bảo đảm **không có cửa sổ không giới hạn vì bên vận chuyển tin nhắn chậm**.
+A simple policy is **computing expiration from challenge creation**. If a system uses another anchor, define it clearly and still ensure **no unbounded window occurs due to slow message transport**.
 
-### 4.3. TTL của mã không phải TTL của phiên
+### 4.3. Code TTL is not session TTL
 
-Mã hết hạn sau vài phút **không có nghĩa phiên đăng nhập cũng hết hạn sau vài phút**. Sau khi xác thực thành công, dịch vụ có thể thiết lập session/token với thời hạn và chính sách bảo vệ riêng.
+A code expiring in a few minutes **does not mean the login session also expires in a few minutes**. After successful authentication, the service can establish a session/token with its own lifetime and protection policy.
 
-Ngược lại, nếu **phiên gốc đã hủy hoặc hết hạn trước khi mã được nhập**, mã không nên tự tạo một phiên đăng nhập mới ngoài ngữ cảnh đã được kiểm chứng.
+Conversely, if **the original session was canceled or expired before the code was entered**, the code should not spin up a new login session outside verified context.
 
-## 5. Trạng thái challenge và quy tắc tiêu thụ một lần
+## 5. Challenge states and single-use consumption rules
 
-Một mô hình trạng thái hữu ích:
+A useful state model:
 
 ```mermaid
 flowchart TD
-    A["Tạo challenge"] --> B["PENDING: chờ bằng chứng"]
-    B --> C{"Nhận mã / phản hồi"}
-    C -- "Đúng + còn hạn + chính sách đạt" --> D["VERIFIED / CONSUMED"]
-    C -- "Sai còn ngân sách" --> B
-    C -- "Hết lượt thử" --> E["BLOCKED"]
-    B -- "Quá hạn" --> F["EXPIRED"]
-    B -- "Hủy / thay challenge" --> G["CANCELLED"]
-    D --> H["Không cho sử dụng lại"]
+    A["Create challenge"] --> B["PENDING: waiting for proof"]
+    B --> C{"Receive code / response"}
+    C -- "Valid + unexpired + policy met" --> D["VERIFIED / CONSUMED"]
+    C -- "Wrong with budget left" --> B
+    C -- "Attempts exhausted" --> E["BLOCKED"]
+    B -- "Expired" --> F["EXPIRED"]
+    B -- "Canceled / replaced" --> G["CANCELLED"]
+    D --> H["Disallow reuse"]
     E --> H
     F --> H
     G --> H
 ```
 
-Những trạng thái **kết thúc** như `CONSUMED`, `EXPIRED` và `CANCELLED` không được tự quay lại `PENDING` chỉ vì người dùng refresh trang, client gửi lại request hay queue chuyển một tin nhắn cũ đến muộn.
+**Terminal** states like `CONSUMED`, `EXPIRED`, and `CANCELLED` must never revert to `PENDING` simply because the user refreshes the page, the client retries a request, or a queue delivers an old message late.
 
-Khi một mã đúng được xác minh, thao tác **xác minh + đánh dấu đã dùng + gắn kết quả với phiên** phải được xử lý theo cơ chế nhất quán, chống hai yêu cầu song song cùng tiêu thụ mã.
+When a valid code is verified, **verifying + marking used + attaching result to session** must execute consistently, preventing two parallel requests from consuming the same code.
 
-### Vì sao “mã đúng” chưa đủ?
+### Why is "matching code" not enough?
 
-Giả sử mã `042915` đúng cho một challenge nhưng đã được dùng thành công. Một yêu cầu thứ hai đến gần như đồng thời với cùng mã vẫn phải bị từ chối nếu chính sách là dùng một lần.
+Suppose code `042915` matches a challenge yet was already used successfully. A second request arriving nearly simultaneously with the same code must still be rejected under single-use policy.
 
-Dịch vụ phải xét đồng thời:
+The service must check simultaneously:
 
-- Challenge có thuộc **đúng tài khoản và phiên** không?
-- Mã có hợp lệ và còn trong thời hạn không?
-- Challenge đã hoàn tất hoặc bị thay thế chưa?
-- Ngân sách thử và trạng thái kênh còn cho phép không?
-- Thao tác thay đổi trạng thái có chống **race condition** không?
+- Does the challenge belong to the **exact account and session**?
+- Is the code valid and within expiration?
+- Has the challenge already completed or been replaced?
+- Do attempt budgets and channel status still permit it?
+- Does the state update protect against **race conditions**?
 
-Không nên dựa vào một cờ `used=false` được đọc rồi ghi riêng rẽ mà không có cơ chế đồng bộ phù hợp.
+Do not rely on reading a `used=false` flag and writing later separately without proper synchronization.
 
-## 6. Gửi lại mã: có hai mô hình, phải chọn rõ
+## 6. Resending codes: two models, choose clearly
 
-Người dùng có thể không nhận được SMS vì mạng chập chờn, email bị trễ hoặc notification bị hệ điều hành hạn chế. Nút **“Gửi lại”** là cần thiết cho trải nghiệm, nhưng nếu không định nghĩa cụ thể, nó tạo ra lỗ hổng.
+Users may miss an SMS due to spotty signal, delayed email, or OS notification throttling. A **"Resend"** button is necessary for UX, yet without clear definition it opens vulnerabilities.
 
-### Phương án A — Gửi lại cùng mã còn hợp lệ
+### Option A — Resend the same still-valid code
 
-Dịch vụ gửi lại **cùng mã** của challenge đang chờ.
+The service resends **the same code** of the pending challenge.
 
-**Ưu điểm:** khi các tin nhắn tới không đúng thứ tự, cả hai đều chứa cùng một mã; người dùng ít nhầm hơn. Không sinh thêm một mã khác để lựa chọn.
+**Pros:** when messages arrive out of order, both contain the same code; users get confused less often. Does not spawn an extra code to pick from.
 
-**Rủi ro cần quản lý:** mã đã lộ vẫn là mã đang hợp lệ. Quan trọng nhất, **gửi lại không được âm thầm gia hạn TTL vô hạn**. Challenge vẫn hết hạn theo `expires_at` ban đầu.
+**Risks to manage:** an exposed code remains the active code. Most importantly, **resending must not silently extend TTL indefinitely**. The challenge still expires at the original `expires_at`.
 
-### Phương án B — Phát hành mã mới và vô hiệu hóa mã cũ
+### Option B — Issue a new code and invalidate the old one
 
-Dịch vụ thay mã cũ bằng mã mới, có thể tạo challenge mới hoặc đổi phiên bản mã trong cùng challenge.
+The service replaces the old code with a new one, either creating a new challenge or rotating the code version inside the same challenge.
 
-**Ưu điểm:** mã cũ không còn hợp lệ, giúp giảm tác động của mã bị lộ hoặc tin nhắn cũ.
+**Pros:** old codes stop working, limiting the impact of leaked codes or stale messages.
 
-**Rủi ro cần quản lý:** SMS/email tới lệch thứ tự có thể khiến người dùng nhập mã cũ mà tưởng là mới; cần thông báo rõ “chỉ mã mới nhất còn hiệu lực”. Phải vô hiệu hóa mã cũ **nguyên tử** và quản lý hạn dùng của mã/challenge một cách nhất quán.
+**Risks to manage:** out-of-order SMS/email can cause users to type the old code thinking it is new; clearly state "only the newest code is valid." Old codes must be invalidated **atomically**, and code/challenge lifetimes managed consistently.
 
-| Thuộc tính | Gửi lại cùng mã | Tạo mã mới |
-| --- | --- | --- |
-| Mã trong tin nhắn cũ | Vẫn đúng nếu challenge còn hạn | Bị vô hiệu hóa sau khi mã mới có hiệu lực |
-| Trải nghiệm khi tin tới chậm | Dễ hiểu hơn | Dễ nhầm mã cũ/mới |
-| Quản lý trạng thái | Một mã cho challenge | Cần phiên bản mã/challenge hoặc trạng thái thay thế |
-| Vấn đề an ninh chính | Không kéo dài hạn vô hạn | Không để hai mã cùng hợp lệ ngoài chủ đích |
-| Số lần thử sai | Vẫn phải được tính xuyên lượt gửi | **Không tự reset** ngân sách thử khi đổi mã |
-| Giới hạn gửi | Vẫn phải áp dụng | Vẫn phải áp dụng |
+| Property | Resend same code | Generate new code |
+|---|---|---|
+| Code in older message | Still valid if challenge unexpired | Invalidated once new code takes effect |
+| UX when delivery is slow | Easier to follow | Easy to confuse old/new codes |
+| State management | One code per challenge | Needs code/challenge versioning or replacement state |
+| Key security concern | Do not extend expiration endlessly | Do not allow two codes valid unintentionally |
+| Failed attempt counts | Must still count across sends | **Never auto-reset** attempt budget on code change |
+| Send rate limits | Must still apply | Must still apply |
 
-**Không có phương án đúng duy nhất cho mọi hệ thống.** Tổ chức chọn dựa trên rủi ro, phương thức gửi, khả năng hỗ trợ người dùng và yêu cầu về việc chỉ có một mã hợp lệ tại một thời điểm.
+**There is no single right choice for all systems.** Organizations decide based on risk, delivery method, support capability, and requirements for only one code being valid at a time.
 
-### 6.1. Trường hợp tin nhắn đến sai thứ tự
+### 6.1. When messages arrive out of order
 
-Người dùng bấm gửi lần 1, sau 20 giây bấm gửi lại; tin nhắn lần 2 đến trước lần 1.
+A user requests send #1, clicks resend 20 seconds later; message #2 arrives before message #1.
 
-Nếu áp dụng phương án B:
+If using Option B:
 
-1. Mã lần 2 có hiệu lực; mã lần 1 đã bị thu hồi.
-2. Tin lần 1 đến muộn và hiển thị phía trên danh sách SMS.
-3. Người dùng có thể nhập nhầm mã lần 1.
-4. Hệ thống từ chối mã cũ, nhưng hướng dẫn phải đủ rõ để người dùng không tiếp tục thử vô ích.
+1. Code #2 is active; code #1 has been revoked.
+2. Message #1 arrives late and appears at the top of the SMS list.
+3. The user may mistakenly enter code #1.
+4. The system rejects the old code, and guidance must be clear enough that the user does not keep retrying fruitlessly.
 
-Khi gửi thông điệp, có thể kèm thời điểm phát hành hoặc nội dung “chỉ sử dụng mã mới nhất”, nhưng **không đưa dữ liệu nhạy cảm hoặc đường dẫn lạ vào thông báo**. Không tiết lộ mã trong log và không yêu cầu người dùng gửi mã cho nhân viên hỗ trợ.
+Messages can include issuance timestamps or "use only the newest code," yet **never put sensitive data or unfamiliar links in the alert**. Do not reveal codes in logs and never ask users to send codes to support staff.
 
-### 6.2. Gửi lại không đồng nghĩa tạo mới toàn bộ quyền xác thực
+### 6.2. Resending does not mean resetting all authentication privileges
 
-Một nút gửi lại phải tôn trọng:
+A resend button must respect:
 
-- Tài khoản và mục đích của challenge ban đầu.
-- Phiên ban đầu vẫn đang hợp lệ.
-- Đích nhận đã đăng ký và được phép sử dụng.
-- Giới hạn số lượt gửi và tần suất.
-- Chính sách trạng thái mã cũ/mới.
-- Hạn sử dụng tối đa của luồng xác thực.
+- The original challenge's account and purpose.
+- The original session remaining valid.
+- The registered, authorized destination.
+- Send count and frequency limits.
+- Old/new code state policy.
+- Maximum lifetime of the authentication flow.
 
-Nếu mỗi lần bấm gửi lại lại khởi tạo một cửa sổ ba phút mới mà không có hạn tổng thể, đối thủ có thể **giữ một yêu cầu xác thực tồn tại liên tục** bằng cách gửi lại.
+If every resend click starts a fresh three-minute window with no overall cap, an adversary can **keep an authentication request alive indefinitely** via resends.
 
-## 7. Giới hạn số lần thử mã xác minh
+## 7. Limiting verification code attempts
 
-Mã OTP có không gian giá trị hữu hạn. Với mã 6 chữ số ngẫu nhiên, có khoảng **1.000.000** khả năng; một lần đoán ngẫu nhiên có xác suất xấp xỉ **1/1.000.000**, nếu chỉ một mã hợp lệ và phân bố gần đều.
+OTPs have a finite value space. With a random 6-digit code, there are **1,000,000** possibilities; a single random guess has probability roughly **1/1,000,000**, assuming one valid code and a nearly uniform distribution.
 
-Giả sử hệ thống cho **5 lần nhập sai** trong một challenge, khi chỉ một mã còn hiệu lực thì cơ hội đoán trúng bằng năm lần thử độc lập vào khoảng **5/1.000.000**. Đây là minh họa đơn giản, không tính tình huống nhiều challenge đồng thời, nhiều mã được chấp nhận, phân bố không đều hay kẻ tấn công có thông tin ngoài luồng.
+Suppose a system allows **5 wrong attempts** per challenge; with one valid code, the chance of guessing right across five independent tries is roughly **5/1,000,000**. This is a simplified illustration ignoring concurrent challenges, multiple accepted codes, skewed distributions, or attackers holding side-channel info.
 
-**Ngân sách thử không được được thiết kế chỉ theo một challenge**, vì một đối thủ có thể tạo challenge mới liên tục để có thêm lượt đoán. Cần có giới hạn cộng dồn theo tài khoản và nguồn yêu cầu.
+**Attempt budgets must not be scoped solely to a single challenge**, because an adversary can spawn new challenges endlessly to gain more guesses. Cumulative limits by account and request source are necessary.
 
-### 7.1. Đếm những lần thử nào?
+### 7.1. Which attempts count?
 
-Những yêu cầu sau cần được xét theo chính sách:
+Handle these requests per policy:
 
-- Nhập sai OTP.
-- Nhập OTP đúng định dạng nhưng thuộc challenge cũ.
-- Gửi bằng chứng đã dùng.
-- Gửi challenge ID hoặc phản hồi không hợp lệ nhiều lần.
-- Cố dùng mã cho mục đích khác (đăng nhập thay vì thay phương tiện).
+- Entering a wrong OTP.
+- Entering a well-formed OTP belonging to an old challenge.
+- Submitting already-used proof.
+- Submitting invalid challenge IDs or responses repeatedly.
+- Trying to use a code for a different purpose (login instead of changing methods).
 
-Không nhất thiết phải khóa tài khoản vĩnh viễn vì một lỗi định dạng vô tình; tuy nhiên cũng **không nên cho phép hàng triệu request sai định dạng mà không giới hạn tài nguyên**. Cần phân biệt xử lý trải nghiệm người dùng và giới hạn chống lạm dụng.
+You need not permanently lock accounts for an accidental typo; however, **never allow millions of malformed requests without resource limits**. Separate UX handling from anti-abuse limits.
 
-### 7.2. Không reset toàn bộ lượt sai khi bấm gửi lại
+### 7.2. Do not reset all failed counts on resend
 
-Giả sử người dùng có ba lần nhập sai. Nếu sau mỗi ba lần họ bấm **“Gửi lại”** để nhận năm lượt mới, một kẻ tấn công có thể lặp lại chu trình và tăng số lần đoán.
+Suppose a user makes three wrong attempts. If after every three attempts they click **"Resend"** to get five fresh tries, an attacker can repeat the cycle to multiply guesses.
 
-Thiết kế nên có các bộ đếm phù hợp:
+Designs should track appropriate counters:
 
-- **Số lần sai trong một challenge.**
-- **Số lần sai cộng dồn theo tài khoản/đích nhận** trong cửa sổ rủi ro.
-- **Số lần sai theo nguồn yêu cầu**, như phiên, thiết bị, địa chỉ mạng.
-- **Số lần tạo challenge mới** khi chưa hoàn tất xác thực.
+- **Failures within one challenge.**
+- **Cumulative failures per account/destination** within a risk window.
+- **Failures per request source**, such as session, device, network address.
+- **New challenges created** without completing authentication.
 
-Một challenge mới hợp lệ cho người dùng thật có thể có ngân sách riêng, nhưng không được bỏ qua **ngân sách chống lạm dụng tổng thể**.
+A legitimate new challenge for a real user can have its own budget, yet must never bypass the **overall anti-abuse budget**.
 
-### 7.3. Khóa tạm thời khác khóa tài khoản vô hạn
+### 7.3. Temporary lockouts differ from permanent account locks
 
-Khi vượt ngưỡng, dịch vụ có thể áp dụng tạm dừng xác minh, chờ một khoảng thời gian, yêu cầu xác thực an toàn khác hoặc chuyển sang hỗ trợ.
+When thresholds are exceeded, services can pause verification, enforce a wait period, require another secure authentication method, or route to support.
 
-Không nên biến cơ chế chống đoán mã thành công cụ **tấn công từ chối dịch vụ** chỉ bằng cách để bất kỳ ai biết username đều khóa tài khoản người khác trong thời gian dài. Cân nhắc độ tăng dần của trì hoãn, xác minh bổ sung, tín hiệu rủi ro và đường phục hồi có kiểm soát.
+Do not turn anti-guessing controls into a **denial-of-service tool** where anyone knowing a username can lock another person's account long-term. Consider escalating delays, extra checks, risk signals, and controlled recovery paths.
 
-## 8. Giới hạn tần suất gửi và tạo challenge
+## 8. Limiting send rates and challenge creation
 
-Giới hạn **thử mã** và giới hạn **gửi mã** là hai bài toán khác nhau.
+Limiting **code guessing** and limiting **code sending** are two distinct problems.
 
-Nếu không giới hạn gửi, một đối thủ có thể:
+Without send limits, an adversary can:
 
-- Gửi hàng trăm SMS hoặc cuộc gọi đến nạn nhân, gây quấy rối.
-- Tạo chi phí tin nhắn/thoại cho dịch vụ, kể cả mô hình **SMS pumping**.
-- Làm người dùng khó xác định mã nào còn hiệu lực.
-- Tạo hàng loạt push request khiến người dùng bấm chấp nhận nhầm.
-- Làm nghẽn gateway hoặc tài nguyên hệ thống.
-- Lợi dụng phản hồi “đã gửi thành công” để dò sự tồn tại của tài khoản.
+- Blast hundreds of SMS or calls to a victim, causing harassment.
+- Rack up messaging/voice costs for the service, including **SMS pumping**.
+- Make it hard for users to tell which code is valid.
+- Flood push requests to push users into accidental approval.
+- Saturate gateways or system resources.
+- Abuse "sent successfully" responses to enumerate existing accounts.
 
-### Phạm vi cần giới hạn
+### Scopes to limit
 
-| Phạm vi | Ví dụ mục tiêu | Vì sao không đủ nếu dùng đơn độc? |
-| --- | --- | --- |
-| **Challenge** | Giới hạn số lần gửi lại | Đối thủ tạo challenge mới |
-| **Tài khoản** | Giới hạn tổng lượt gửi/xác minh | Đối thủ phân tán qua nhiều tài khoản |
-| **Số điện thoại/email đích** | Hạn chế spam một người nhận | Một người có thể có nhiều tài khoản |
-| **Phiên hoặc thiết bị** | Ngăn client gửi dồn dập | Có thể tạo phiên/thiết bị mới |
-| **IP hoặc nhóm mạng** | Giảm lạm dụng một nguồn | NAT, VPN và mạng chia sẻ có thể gây ảnh hưởng người dùng thật |
-| **Nhà mạng/quốc gia/tiền tố số** | Kiểm soát lạm dụng và chi phí | Có thể gây sai lệch hoặc loại trừ vùng địa lý |
-| **Toàn hệ thống/nhà cung cấp** | Kiểm soát tải và chi phí tổng | Có thể ảnh hưởng rộng nếu chỉ có một ngưỡng toàn cục |
+| Scope | Example target | Why insufficient alone? |
+|---|---|---|
+| **Challenge** | Limit resend count | Adversary creates new challenges |
+| **Account** | Limit total sends/verifications | Adversary spreads across many accounts |
+| **Destination phone/email** | Curb spam to one recipient | One person may hold multiple accounts |
+| **Session or device** | Stop rapid client bursts | Can spin up new sessions/devices |
+| **IP or network block** | Curb abuse from one source | NAT, VPN, and shared networks risk impacting real users |
+| **Carrier/country/prefix** | Control abuse and toll costs | Can skew or exclude geographic regions |
+| **System-wide/provider** | Control total load and cost | Broad impact if only a global threshold exists |
 
-Giới hạn đa chiều giúp ngăn việc đổi một tham số để né bộ đếm. Nhưng cần đánh giá **người dùng chung IP**, số điện thoại tái cấp hoặc trường hợp người dùng đi công tác: một luật chặn quá mạnh có thể cản người hợp lệ.
+Multi-dimensional limits stop attackers from changing one parameter to dodge counters. Still consider **users sharing IPs**, recycled phone numbers, or business travelers: overly aggressive blocks can lock out legitimate users.
 
-### Giới hạn theo khoảng thời gian và tốc độ đột biến
+### Windowed and burst-rate limits
 
-Có thể kết hợp:
+Combine:
 
-- **Khoảng cách tối thiểu** giữa hai lượt gửi.
-- **Hạn mức trong cửa sổ ngắn**, ví dụ mỗi 10 phút.
-- **Hạn mức dài hơn**, ví dụ tổng lượt gửi trong ngày.
-- **Chống tạo nhiều challenge đang chờ** cho một mục đích.
-- **Hạn mức chi phí SMS/thoại** hoặc ngân sách nhà cung cấp.
-- **Phản ứng theo rủi ro** khi phát hiện đột biến.
+- **Minimum interval** between consecutive sends.
+- **Short-window quota**, e.g., per 10 minutes.
+- **Longer quota**, e.g., total sends per day.
+- **Preventing multiple concurrent pending challenges** for one purpose.
+- **SMS/voice cost caps** or provider budgets.
+- **Risk-based responses** when spikes are detected.
 
-Những con số phải được lựa chọn sau khi đo độ trễ kênh, nhu cầu thật và mức độ rủi ro. **Không sao chép ngưỡng của một sản phẩm vào mọi dịch vụ** rồi coi đó là chuẩn bắt buộc.
+Numbers must be chosen after measuring channel latency, real demand, and risk levels. **Never copy one product's thresholds into every service** as if they were mandatory standards.
 
-## 9. Ví dụ chính sách minh họa cho mã đăng nhập
+## 9. Illustrative policy example for login codes
 
-Để học cách kết hợp bốn cơ chế, xét một dịch vụ giả định dùng mã ngẫu nhiên 6 chữ số qua SMS cho người dùng đã đăng ký kênh hợp lệ.
+To study combining the four mechanisms, consider a hypothetical service using 6-digit random SMS codes for users with a valid registered channel.
 
 ```yaml
-# Chính sách minh họa; không phải schema triển khai chuẩn.
+# Illustrative policy; not a standard deployment schema.
 purpose: login
 code_digits: 6
 challenge_ttl_seconds: 180
@@ -366,280 +366,280 @@ security:
   no_secret_in_logs: true
 ```
 
-**Toàn bộ số liệu là giả định để thảo luận**, không phải khuyến nghị mặc định hay yêu cầu tuân thủ. Ở dịch vụ cụ thể, cần điều chỉnh theo mức rủi ro, lượng người dùng, độ trễ nhà mạng, yêu cầu tiếp cận và phương thức thay thế. SMS cũng có giới hạn bảo mật riêng, được phân tích ở mục 11.
+**All figures are hypothetical for discussion**, not default recommendations or compliance mandates. In a real service, adjust for risk, user volume, carrier delay, accessibility needs, and alternatives. SMS also has its own security limits, analyzed in section 11.
 
-Với chính sách này:
+With this policy:
 
-1. Dịch vụ tạo một challenge có hạn tổng thể ba phút.
-2. Người dùng được yêu cầu chờ ít nhất 30 giây giữa các lần gửi.
-3. Mỗi lượt gửi lại **thay mã cũ bằng mã mới**; mã cũ phải bị vô hiệu hóa.
-4. Số lần sai trong challenge bị giới hạn, đồng thời còn có hạn mức rộng hơn theo tài khoản.
-5. Tổng lượt gửi đến tài khoản hoặc số nhận được quản lý qua cửa sổ ngắn và dài.
-6. Mã đúng vẫn phải **được tiêu thụ một lần**, và trạng thái phải cập nhật nhất quán.
+1. The service creates a challenge with a three-minute total lifetime.
+2. Users wait at least 30 seconds between sends.
+3. Each resend **replaces the old code with a new code**; the old code must be invalidated.
+4. Failures per challenge are capped alongside broader per-account quotas.
+5. Total sends per account or destination are governed across short and long windows.
+6. Valid codes must still **be consumed once**, with consistent state updates.
 
-**Điểm cần thiết kế rõ khi triển khai:** nếu mã mới được sinh gần lúc challenge hết hạn, mã mới vẫn phải chịu **hạn tổng thể**; không mặc định có thêm ba phút. Dịch vụ có thể hướng dẫn tạo một luồng xác thực mới sau khi challenge hết hạn, nhưng luồng mới vẫn chịu giới hạn tổng thể chống lạm dụng.
+**Key implementation detail:** if a new code is issued close to challenge expiration, the new code remains subject to the **overall deadline**; it does not get another three minutes by default. Services can guide users to start a fresh auth flow after expiration, yet that new flow remains subject to overall anti-abuse limits.
 
-## 10. Luồng xác minh phía dịch vụ: đúng, còn hạn và không được tái sử dụng
+## 10. Server-side verification flow: accurate, unexpired, non-reusable
 
-Pseudocode khái niệm, không gắn với một ngôn ngữ:
+Conceptual pseudocode, language-agnostic:
 
 ```text
-KHI NHẬN yêu cầu xác minh(challenge_ref, submitted_code):
-    XÁC ĐỊNH phiên và tài khoản của yêu cầu
-    KIỂM TRA giới hạn tần suất của nguồn và tài khoản
+ON RECEIVE verify_request(challenge_ref, submitted_code):
+    IDENTIFY session and account for request
+    CHECK rate limits for source and account
 
-    TRONG MỘT GIAO DỊCH TRẠNG THÁI NHẤT QUÁN:
-        TẢI challenge thuộc đúng tài khoản, phiên và mục đích
-        NẾU state != PENDING:
-            TỪ CHỐI
-        NẾU server_now >= expires_at:
-            ĐÁNH DẤU EXPIRED
-            TỪ CHỐI
-        NẾU số lần sai hoặc giới hạn tổng thể đã vượt:
-            ĐÁNH DẤU BLOCKED khi phù hợp
-            TỪ CHỐI
+    IN A CONSISTENT STATE TRANSACTION:
+        LOAD challenge matching exact account, session, and purpose
+        IF state != PENDING:
+            REJECT
+        IF server_now >= expires_at:
+            MARK EXPIRED
+            REJECT
+        IF failure count or overall limit exceeded:
+            MARK BLOCKED if appropriate
+            REJECT
 
-        NẾU bằng chứng đúng với phiên bản mã đang hiệu lực:
-            ĐÁNH DẤU CONSUMED một lần duy nhất
-            GHI kết quả xác thực cho đúng phiên và mục đích
-            CHẤP NHẬN
-        NGƯỢC LẠI:
-            TĂNG bộ đếm sai đúng phạm vi
-            TỪ CHỐI và áp dụng phản ứng thích hợp
+        IF proof matches currently active code version:
+            MARK CONSUMED once only
+            RECORD auth result for exact session and purpose
+            ACCEPT
+        ELSE:
+            INCREMENT failure counter in proper scope
+            REJECT and apply appropriate response
 ```
 
-Điểm kiểm tra cần được thiết kế **tại dịch vụ xác minh**, không tin các cờ do trình duyệt tự gửi như `expired=false` hoặc `attempts_remaining=5`.
+Checks must live **at the verification service**, never trusting browser-sent flags like `expired=false` or `attempts_remaining=5`.
 
-### 10.1. Mã ngắn phải được lưu như dữ liệu nhạy cảm
+### 10.1. Short codes must be stored as sensitive data
 
-Không ghi mã OTP hiện hành, link reset hoặc secret push vào log hay hệ thống phân tích.
+Never write active OTPs, reset links, or push secrets into logs or analytics.
 
-Nếu dịch vụ lưu giá trị kiểm tra mã, **chỉ băm mã 6 chữ số bằng một hàm băm thông thường, kể cả thêm salt, có thể không đủ để chống dò toàn bộ không gian mã khi dữ liệu bị lộ**. Cần bảo vệ bản ghi và cân nhắc cơ chế xác minh dùng khóa bí mật phía dịch vụ, lưu trong thành phần được bảo vệ, theo mô hình đe dọa.
+If a service stores code verifiers, **merely hashing a 6-digit code with a plain hash function—even with salt—may not resist exhaustive guessing if data leaks**. Protect records and consider verification schemes using a server-side secret key stored in a protected component, per threat model.
 
-Không được gửi mã đến dịch vụ hỗ trợ để nhờ “kiểm tra hộ”. Một mã đăng nhập là **bằng chứng tạm thời có giá trị bảo mật**, không phải thông tin debug vô hại.
+Never send codes to support tools to "check for the user." A login code is **temporary security-sensitive proof**, not harmless debug info.
 
-### 10.2. Tính nhất quán khi chạy trên nhiều máy chủ
+### 10.2. Consistency across multiple servers
 
-Trong môi trường nhiều server hoặc vùng dữ liệu:
+In multi-server or multi-region environments:
 
-- Hai node không được cùng chấp nhận một mã đã dùng.
-- Thao tác resend và verify đồng thời phải xác định rõ **phiên bản mã nào còn hợp lệ**.
-- Bộ đếm lượt sai không được được đặt lại khi request chuyển giữa các node.
-- Thời hạn phải được xác định bằng nguồn thời gian dịch vụ đáng tin và trạng thái dùng chung có kiểm soát.
-- Khi mất kết nối kho trạng thái, không nên tự động **fail open** bằng cách chấp nhận mã mà không xác minh điều kiện còn hiệu lực.
+- Two nodes must never both accept an already-used code.
+- Concurrent resend and verify operations must cleanly determine **which code version remains valid**.
+- Failure counters must not reset when requests route between nodes.
+- Expiration must use a trustworthy server time source and controlled shared state.
+- When losing connection to the state store, never **fail open** by accepting codes without verifying validity.
 
-Các vấn đề này thuộc tính nhất quán của hệ thống xác thực, không thể chữa chỉ bằng thêm bộ đếm ở frontend.
+These belong to authentication system consistency and cannot be fixed by adding frontend counters.
 
-## 11. Mỗi kênh có mô hình rủi ro riêng
+## 11. Each channel has its own risk model
 
-| Kênh | Điểm mạnh về trải nghiệm | Rủi ro chính | Kiểm soát cần chú ý |
-| --- | --- | --- | --- |
-| **SMS OTP** | Phổ biến, không cần ứng dụng riêng | SIM swap, chuyển hướng số, phishing, tin chậm, chi phí gửi | Giới hạn gửi, bảo vệ đổi số, thử mã, lựa chọn thay thế |
-| **Cuộc gọi thoại** | Hỗ trợ người khó dùng SMS trong vài trường hợp | Chuyển cuộc gọi, voicemail, tấn công chi phí, giả mạo số gọi | Giới hạn gọi, quản lý đường dự phòng, xác minh điểm đến |
-| **Email code/link** | Người dùng quen thuộc, dễ sử dụng | Hộp thư bị chiếm, chuyển tiếp link, kênh không độc lập, phishing | Liên kết phiên/mục đích, hạn, chống dùng lại; không mặc nhiên tính là OOB authenticator đạt chuẩn |
-| **Push approval** | Không cần nhập mã, có thể hiện thông tin giao dịch | Push fatigue, blind approval, thiết bị bị chiếm, notification trễ | Ràng buộc challenge, number matching, thông tin ngữ cảnh, giới hạn push |
-| **Ứng dụng có phản hồi mật mã được bảo vệ** | Có thể xác minh thiết bị/credential rõ hơn | Đăng ký thiết bị, chiếm thiết bị, recovery, lỗi giao thức | Chống replay, liên kết tài khoản và giao dịch, yêu cầu xác minh người dùng |
+| Channel | UX strengths | Primary risks | Controls to watch |
+|---|---|---|---|
+| **SMS OTP** | Ubiquitous, no separate app needed | SIM swap, number porting, phishing, delayed texts, delivery cost | Send limits, protect number changes, attempt caps, alternatives |
+| **Voice call** | Helps users unable to use SMS in some cases | Call forwarding, voicemail, toll fraud, caller ID spoofing | Call limits, backup management, destination verification |
+| **Email code/link** | Familiar, easy to use | Compromised mailbox, link forwarding, non-independent channel, phishing | Session/purpose binding, expiry, anti-replay; do not assume compliant OOB authenticator |
+| **Push approval** | No code typing, can show transaction info | Push fatigue, blind approval, compromised device, delayed alerts | Challenge binding, number matching, context info, push limits |
+| **App with protected cryptographic response** | Can verify device/credential more clearly | Device enrollment, device compromise, recovery, protocol flaws | Anti-replay, account and transaction binding, user verification |
 
-Điều quan trọng là **kênh chuyển tải không tự chứng minh yếu tố xác thực**.
+Crucially, **the transport channel does not automatically prove an authentication factor**.
 
-Ví dụ: email có thể được dùng để **xác minh quyền nhận thư hoặc phục hồi** trong một số sản phẩm. Tuy nhiên, điều đó không có nghĩa một mã email có cùng tính chất bảo đảm với một khóa phần cứng hoặc với một authenticator ngoài băng đáp ứng các tiêu chí nghiêm ngặt trong tiêu chuẩn liên quan.
+For example, email can **verify mail receipt or aid recovery** in some products. Yet that does not mean an email code carries the same assurance as a hardware key or an out-of-band authenticator meeting strict criteria in relevant standards.
 
-### 11.1. SMS và số điện thoại là một ranh giới nhạy cảm
+### 11.1. SMS and phone numbers are a sensitive boundary
 
-Một mã SMS đến đúng số đã lưu chưa chứng minh người cầm điện thoại là chủ tài khoản gốc. Số có thể bị chuyển SIM trái phép, tái cấp hoặc gắn với hệ thống chuyển tiếp.
+An SMS reaching a stored number does not prove the person holding the phone is the original account owner. Numbers can be SIM-swapped unlawfully, recycled, or tied to forwarding systems.
 
-Vì vậy:
+Therefore:
 
-- Thay số điện thoại nhận mã phải được coi là **thay phương tiện/kênh khôi phục nhạy cảm** khi nó ảnh hưởng quyền đăng nhập.
-- Không dùng mã gửi tới **số mới do đối thủ tự khai** để tự cấp quyền thay số mà không có kiểm tra độc lập.
-- Không nghĩ rằng TTL ngắn và rate limiting có thể sửa hoàn toàn rủi ro SIM swap.
-- Với hoạt động rủi ro cao, cân nhắc phương thức xác thực chống phishing hoặc có bảo vệ thiết bị tốt hơn.
+- Changing an OTP phone number must be treated as **changing a sensitive auth/recovery channel** whenever it affects sign-in authority.
+- Never use a code sent to a **new number supplied by an unverified actor** to authorize changing the number without independent verification.
+- Do not assume short TTLs and rate limiting completely eliminate SIM swap risk.
+- For high-risk operations, consider phishing-resistant methods or stronger device protection.
 
-### 11.2. Push fatigue và giới hạn số lần yêu cầu
+### 11.2. Push fatigue and request limits
 
-Một đối thủ có thể tạo nhiều yêu cầu push để làm người dùng bực bội hoặc nhầm lẫn rồi bấm **“Chấp nhận”**. Giới hạn gửi push là biện pháp an ninh, không chỉ tối ưu tải.
+An adversary can trigger repeated push requests to frustrate or confuse users into tapping **"Approve."** Limiting push sends is a security control, not just load optimization.
 
-Nên cân nhắc:
+Consider:
 
-- Không hiện chuỗi yêu cầu phê duyệt dồn dập từ cùng phiên.
-- Hiển thị **tên dịch vụ, hành động, ngữ cảnh hợp lý** và cảnh báo không xác nhận yêu cầu lạ.
-- Dùng **number matching hoặc challenge matching** khi phù hợp, thay vì nút đồng ý không kèm ngữ cảnh.
-- Chặn phê duyệt sau khi challenge đã hủy, hết hạn hoặc bị thay.
-- Gắn phản hồi với **đúng credential đã đăng ký và yêu cầu hiện tại**; không tin một HTTP request `approved=true` đến từ client bất kỳ.
+- Avoiding floods of approval prompts from the same session.
+- Showing **service name, action, reasonable context**, and warnings not to confirm unfamiliar requests.
+- Using **number matching or challenge matching** where suitable, instead of context-free approve buttons.
+- Blocking approval once a challenge is canceled, expired, or replaced.
+- Binding responses to the **exact registered credential and current request**; never trust an arbitrary client `approved=true` HTTP request.
 
-**Number matching làm giảm một số hành vi phê duyệt mù quáng nhưng không loại bỏ phishing hay lừa đảo xã hội.** Với giao dịch, cần ràng buộc rõ những thuộc tính nghiệp vụ quan trọng, không chỉ kiểm tra hai số trùng nhau.
+**Number matching reduces some blind approvals yet does not eliminate phishing or social engineering.** For transactions, bind key business attributes rather than merely matching two numbers.
 
-## 12. Từ chối dịch vụ và quấy rối: giới hạn mà không tự khóa người thật
+## 12. Denial of service and harassment: limiting without locking out real users
 
-Các luật bảo vệ OTP có thể bị đối thủ dùng ngược để gây khó cho nạn nhân:
+OTP protection rules can be turned around by adversaries to harm victims:
 
-- Đối thủ nhập sai mã liên tục để khóa tài khoản.
-- Đối thủ bấm gửi nhiều lần làm người dùng nhận SMS/push dồn dập.
-- Đối thủ gửi mã tới số có cước cao gây chi phí cho dịch vụ.
-- Đối thủ tạo nhiều challenge rác làm gateway chậm cho người dùng thật.
-- Đối thủ lợi dụng lỗi “không tìm thấy tài khoản” để xác định ai đang dùng dịch vụ.
+- Adversary repeatedly enters wrong codes to lock the account.
+- Adversary triggers sends repeatedly to flood the user with SMS/pushes.
+- Adversary triggers codes to high-toll numbers to drain service budgets.
+- Adversary spawns junk challenges to slow gateways for legitimate users.
+- Adversary abuses "account not found" errors to enumerate users.
 
-Một chiến lược tốt kết hợp:
+A sound strategy combines:
 
-1. Giới hạn **chi phí và tần suất** theo nhiều nguồn, không chỉ theo tài khoản.
-2. Phản hồi lỗi không làm lộ thông tin tài khoản không cần thiết.
-3. Cơ chế tạm dừng hoặc thách thức bổ sung thay vì chỉ khóa vô thời hạn.
-4. Đường phục hồi/tiếp cận cho người dùng hợp lệ khi kênh gặp sự cố.
-5. Giám sát các đợt gửi bất thường nhưng không phân loại mọi người dùng chung IP là kẻ tấn công.
-6. Cơ chế chặn gửi ngoài ngân sách, cùng cảnh báo sớm khi chi phí vận chuyển tăng đột biến.
+1. **Cost and rate limits** across multiple sources, not just per account.
+2. Error responses that avoid leaking unnecessary account info.
+3. Temporary pauses or extra challenges instead of indefinite lockouts.
+4. Accessible/recovery paths for legitimate users when channels fail.
+5. Monitoring abnormal bursts without classifying every user behind a shared IP as an attacker.
+6. Out-of-budget send blocks with early alerts on sudden transport cost spikes.
 
-Chính sách chống lạm dụng phải được thử nghiệm cùng **khả năng tiếp cận (accessibility)**: một người cần thêm thời gian để đọc SMS hoặc dùng trình đọc màn hình không nên liên tục bị hết hạn vì TTL không tính đến nhu cầu thật.
+Anti-abuse policies must be tested alongside **accessibility**: someone needing extra time to read SMS or using a screen reader must not constantly time out because TTL ignores real needs.
 
-## 13. Ba tình huống minh họa để ra quyết định
+## 13. Three illustrative scenarios for decision-making
 
-### Tình huống A — Người dùng không nhận được SMS
+### Scenario A — User does not receive SMS
 
-**Bối cảnh:** mã có TTL ba phút, nhà mạng chậm 90 giây, người dùng bấm “Gửi lại” sau 30 giây.
+**Context:** code has a three-minute TTL, carrier lags 90 seconds, user clicks "Resend" after 30 seconds.
 
-Câu hỏi cần giải quyết:
+Questions to resolve:
 
-- Hệ thống đang gửi lại cùng mã hay tạo mã mới?
-- Tin nhắn nào có hiệu lực khi đến không theo thứ tự?
-- Có gia hạn TTL hay không?
-- Người dùng được phép gửi bao nhiêu lần trước khi phải chờ?
-- Nếu SMS liên tục thất bại, có đường xác thực dự phòng an toàn không?
+- Is the system resending the same code or generating a new code?
+- Which message is valid if they arrive out of order?
+- Is TTL extended or not?
+- How many times may the user resend before waiting?
+- If SMS keeps failing, is there a safe backup authentication path?
 
-Giải pháp phải được xác định rõ trong chính sách và giải thích dễ hiểu trên giao diện. Không nên cứ thêm một mã đang hợp lệ mới sau mỗi lần resend mà không quản lý số mã đồng thời.
+Solutions must be explicit in policy and clearly explained in the UI. Avoid spawning a new simultaneously valid code on every resend without managing concurrent code counts.
 
-### Tình huống B — Kẻ tấn công đoán mã từ nhiều challenge
+### Scenario B — Attacker guesses codes across multiple challenges
 
-**Bối cảnh:** mỗi challenge cho phép năm lượt sai, nhưng có thể tạo challenge mới ngay khi hết lượt.
-
-Nếu bộ đếm sai **chỉ nằm trong challenge**, đối thủ có thể mở nhiều challenge để cộng dồn hàng trăm lần đoán. TTL ngắn không giải quyết được nếu tất cả lần thử diễn ra nhanh.
+**Context:** each challenge permits five wrong tries, yet a new challenge can be created immediately once exhausted.
+
+If failure counters live **only per challenge**, an adversary can open multiple challenges to accumulate hundreds of guesses. Short TTLs cannot stop this if attempts happen rapidly.
 
-Thiết kế cần ngân sách cộng dồn theo tài khoản và nguồn, giới hạn tạo challenge mới, đồng thời nhận biết hoạt động trên nhiều tài khoản để giảm tấn công phân tán.
+Design needs cumulative budgets by account and source, caps on creating new challenges, and cross-account detection to mitigate distributed attacks.
 
-### Tình huống C — Người dùng nhận push không do mình tạo
+### Scenario C — User receives an uninitiated push
 
-**Bối cảnh:** điện thoại báo “Có yêu cầu đăng nhập”, trong khi người dùng không đăng nhập.
+**Context:** phone alerts "Sign-in request" while the user is not signing in.
 
-Hành vi an toàn là **từ chối hoặc không phê duyệt**, xem nguồn cảnh báo qua kênh chính thức và kiểm tra an ninh tài khoản nếu có dấu hiệu xâm phạm. Hệ thống nên giới hạn push lặp, ghi nhận sự kiện bất thường và không coi việc người dùng không phản hồi là chấp nhận.
+Safe behavior is **deny or do not approve**, inspect alert sources via official channels, and check account security for signs of compromise. Systems should rate-limit repeated pushes, log anomalous events, and never treat user non-response as approval.
 
-Đừng hướng dẫn người dùng bấm “Chấp nhận” chỉ để ngừng thông báo. Một yêu cầu không do người dùng khởi tạo là **tín hiệu điều tra**, không phải thao tác cần hoàn thành.
+Never instruct users to tap "Approve" just to silence notifications. An uninitiated request is an **investigation signal**, not an action to complete.
 
-## 14. Ma trận kiểm thử bắt buộc với TTL, resend, attempts và rate limit
+## 14. Mandatory test matrix for TTL, resends, attempts, and rate limits
 
-Chỉ thử nghiệm trên **môi trường và tài khoản được cho phép**, sử dụng mã giả lập hoặc kênh test; không spam SMS/thoại đến số người khác.
+Test only on **authorized environments and accounts**, using simulated codes or test channels; never spam SMS/calls to others' numbers.
 
-| Mã ca | Tình huống | Kết quả mong đợi |
-| --- | --- | --- |
-| T01 | Nhập mã đúng khi challenge `PENDING` và chưa hết hạn | Chấp nhận theo chính sách; đánh dấu đã dùng |
-| T02 | Nhập mã sau `expires_at` | Từ chối dù client vẫn hiển thị bộ đếm chưa hết |
-| T03 | Dùng lại mã đã chấp nhận | Từ chối, không tạo phiên/xác nhận mới |
-| T04 | Hai request đúng mã đến đồng thời | Chỉ một request được phép tiêu thụ cùng challenge |
-| T05 | Nhập mã đúng nhưng thuộc challenge/phiên khác | Từ chối |
-| T06 | Dùng mã đăng nhập cho hành động thay phương tiện | Từ chối sai mục đích |
-| T07 | Resend theo chính sách cùng mã | TTL gốc không âm thầm gia hạn |
-| T08 | Resend theo chính sách mã mới | Mã cũ bị thu hồi ngay, chỉ mã hợp lệ được chấp nhận |
-| T09 | Tin nhắn cũ tới sau tin mới | Người dùng có hướng dẫn rõ; mã cũ không được chấp nhận nếu đã thay |
-| T10 | Đã nhập sai nhiều lần rồi bấm resend | Ngân sách chống đoán mã tổng thể không tự reset |
-| T11 | Vượt số lần sai của challenge | Từ chối và áp dụng phản ứng có giới hạn |
-| T12 | Tạo nhiều challenge liên tục cho cùng tài khoản | Chính sách giới hạn cấp mới vẫn có tác dụng |
-| T13 | Vượt số lần gửi trong cửa sổ ngắn | Không gửi thêm; có phản hồi phù hợp |
-| T14 | Vượt hạn mức theo số nhận nhưng đổi tài khoản | Vẫn có cơ chế chống spam theo đích |
-| T15 | Đổi IP liên tục để vượt bộ đếm | Giới hạn theo tài khoản/đích và tổng thể vẫn áp dụng |
-| T16 | Đăng nhập từ mạng NAT đông người | Không khóa oan toàn bộ mạng mà thiếu đánh giá bổ sung |
-| T17 | Người dùng không dùng được SMS | Có đường phương tiện khác được đăng ký/khôi phục an toàn |
-| T18 | Push tới sau khi phiên bị hủy | Không được chấp nhận |
-| T19 | Nhiều push xuất hiện nhanh | Giới hạn fatigue và không chấp nhận blind approval |
-| T20 | Hai node xử lý xác minh và resend song song | Trạng thái nhất quán, không có hai mã cùng hợp lệ trái chính sách |
-| T21 | Nhà cung cấp SMS thất bại | Không ghi sai “người dùng đã nhận”; không vượt ngân sách retry |
-| T22 | Tài khoản không tồn tại | Không tiết lộ thông tin không cần thiết qua lỗi/gửi mã |
-| T23 | Đổi số điện thoại nhận mã | Yêu cầu xác minh thay đổi theo chính sách, không dùng số mới tự xác nhận quyền |
-| T24 | OTP có số `0` đầu | Xử lý như chuỗi đúng độ dài, không làm mất số `0` |
-
-Khi kiểm thử, cần nhìn cả **kết quả ở server, trạng thái challenge, bộ đếm và log sự kiện**, không chỉ thông báo trên giao diện. Kiểm thử thời gian nên sử dụng môi trường giả lập đồng hồ hoặc công cụ test có kiểm soát để tránh phụ thuộc độ trễ thật của SMS.
-
-## 15. Vận hành: đo gì để điều chỉnh chính sách?
-
-Một chính sách an toàn cần được theo dõi bằng dữ liệu **đã giảm thiểu và không chứa mã bí mật**.
-
-| Chỉ số | Ý nghĩa vận hành | Điều cần tránh khi diễn giải |
-| --- | --- | --- |
-| Tỷ lệ mã hết hạn trước khi được nhập | TTL/kênh có phù hợp không? | Không kết luận mọi lần hết hạn là tấn công |
-| Thời gian từ gửi tới xác minh | Độ trễ và trải nghiệm | Không nhầm thời gian gateway báo gửi với người dùng đã nhận |
-| Số lượt resend trên một challenge | Tình trạng giao mã và giao diện | Có thể do lỗi vận chuyển, không chỉ do người dùng |
-| Số lần nhập sai | Nguy cơ đoán mã hoặc nhầm mã | Không mặc định mọi sai mã là hành vi gian lận |
-| Số challenge bị chặn | Chính sách giới hạn có tác dụng | Quá nhiều chặn có thể là dấu hiệu khóa oan |
-| Số lần gửi theo tài khoản/đích | Phát hiện spam và chi phí | Tránh lưu số điện thoại rõ trong dashboard rộng quyền |
-| Số push bị từ chối/không phản hồi | Fatigue và yêu cầu trái phép | Không coi mọi trường hợp bỏ qua là sự cố |
-| Chi phí SMS/thoại | Phát hiện SMS pumping | Có thể biến động theo khu vực và provider |
-| Tỷ lệ dùng phương thức dự phòng | Khả năng tiếp cận và độ tin cậy kênh | Không coi mọi recovery là kẻ tấn công |
-
-Những sự kiện audit cần ghi có thể gồm `challenge_created`, `send_requested`, `delivery_failed`, `verification_failed`, `challenge_consumed`, `challenge_expired`, `resend_blocked` và `rate_limit_applied`, cùng mã tham chiếu phù hợp.
-
-**Không ghi mã OTP, link có token, mã recovery, khóa phương tiện hoặc nội dung SMS chứa secret** trong log phân tích, lỗi hay ticket hỗ trợ.
-
-## 16. Checklist triển khai theo bốn lớp
-
-- [ ] Challenge được gắn với **đúng tài khoản, phiên, mục đích và kênh/phương tiện đã đăng ký**.
-- [ ] TTL được kiểm tra **ở phía dịch vụ**, có mốc bắt đầu và thời điểm hết hạn nhất quán.
-- [ ] Challenge bị hủy/hết hạn/đã dùng không tự hợp lệ lại khi gửi trễ hoặc client retry.
-- [ ] Có chính sách resend được tài liệu hóa: **gửi cùng mã** hoặc **thay mã cũ bằng mã mới**.
-- [ ] Resend không tạo cửa sổ sống vô hạn; các mã cũ không cùng hợp lệ ngoài chủ đích.
-- [ ] Lượt nhập sai được đếm theo challenge và **cộng dồn** để chống tạo challenge mới nhằm né giới hạn.
-- [ ] Có giới hạn tần suất **gửi, tạo challenge và xác minh** theo nhiều chiều, không chỉ một IP.
-- [ ] Cơ chế giới hạn không dễ biến thành cách khóa tài khoản của người khác vô thời hạn.
-- [ ] Việc tiêu thụ mã và cập nhật phiên được xử lý **nguyên tử**, kể cả khi có nhiều máy chủ.
-- [ ] OTP được sinh bằng nguồn ngẫu nhiên mật mã phù hợp; số `0` đầu được bảo toàn.
-- [ ] Mã/secret không xuất hiện trong log, ticket, analytics hoặc phản hồi lỗi.
-- [ ] Đổi số/email nhận hoặc phương tiện push cần quy trình riêng, không tự tin vào kênh mới chưa được kiểm chứng.
-- [ ] Push có kiểm soát fatigue, hiển thị ngữ cảnh và liên kết kết quả với đúng challenge.
-- [ ] Có đường thay thế/khôi phục an toàn khi kênh nhận thất bại, không hạ thấp yêu cầu vì tiện lợi.
-- [ ] Test bao phủ hết hạn, resend lệch thứ tự, vượt lượt sai, spam, race condition và tài khoản bị thu hồi.
-- [ ] Có giám sát hiệu quả chính sách và xem xét điều chỉnh dựa trên rủi ro và khả năng tiếp cận.
-
-## 17. Bài tập thực hành và thảo luận
-
-**Bài 1 — Chọn TTL.** Một dịch vụ có độ trễ SMS thường thấp nhưng đôi lúc tới sau một phút. Hãy chọn phạm vi TTL thử nghiệm, mô tả cách đo dữ liệu thực, cách hiển thị đồng hồ và cơ chế xử lý nếu mã đến sau hạn. Giải thích vì sao **không chỉ tăng TTL vô hạn**.
-
-**Bài 2 — Hai cách resend.** Vẽ timeline ba sự kiện: gửi mã A, người dùng bấm gửi lại mã B, rồi tin A tới sau B. Với từng chiến lược ở mục 6, hãy đánh dấu mã nào được chấp nhận, TTL tính từ đâu và số lần sai có được reset hay không.
-
-**Bài 3 — Giới hạn đoán mã.** Một hệ thống cho năm lần sai/challenge nhưng cho tạo challenge mới không giới hạn. Chỉ ra đường né kiểm soát và đề xuất ba bộ đếm không cùng phạm vi để ngăn lạm dụng.
-
-**Bài 4 — Từ chối dịch vụ.** Một đối thủ biết username của nạn nhân và cố nhập mã sai nhiều lần. Hãy thiết kế phản ứng giúp bảo vệ tài khoản mà không làm nạn nhân bị khóa vĩnh viễn.
-
-**Bài 5 — Push fatigue.** Người dùng nhận 30 thông báo phê duyệt trong một phút mà không chủ động đăng nhập. Đề xuất cách giới hạn, cách hiển thị ngữ cảnh, cách báo cáo bất thường và lý do number matching chỉ là một biện pháp bổ trợ.
-
-**Bài 6 — Giao dịch nhạy cảm.** Một mã được tạo để xác nhận thêm người nhận chuyển tiền A, nhưng nội dung giao dịch đã đổi sang người nhận B. Thiết kế kiểm tra phía dịch vụ để mã không bị áp dụng sang hành động khác; phân biệt mã xác nhận với chữ ký giao dịch.
-
-**Bài 7 — Race condition.** Hai request mang cùng OTP đúng được xử lý trên hai server. Mô tả trạng thái cần khóa/đồng bộ và kết quả mong đợi với nguyên tắc dùng một lần.
-
-**Bài 8 — Kênh bị chiếm.** So sánh hậu quả của SIM swap và hộp thư email bị chiếm đối với đăng nhập, phục hồi và thay phương tiện. Giải thích tại sao TTL/giới hạn thử không đủ để giải quyết việc đối thủ **nhận được mã hợp lệ**.
-
-**Bài 9 — Ma trận kiểm thử.** Chọn ít nhất tám ca ở mục 14, chia đều giữa expiry/resend/attempts/rate limits. Mô tả dữ liệu thử, quyết định mong đợi và event audit được phép lưu.
-
-**Bài 10 — Chính sách tiếp cận.** Người dùng sử dụng công nghệ hỗ trợ cần nhiều thời gian đọc thông báo. Đề xuất cách cân bằng TTL, phương thức thay thế và an toàn mà không mặc định mọi người đều đọc được SMS trong vài giây.
-
-### Câu hỏi tự đánh giá
-
-1. Kênh ngoài băng khác gì với việc chứng minh sở hữu một authenticator độc lập?
-2. Vì sao một mã gửi qua email không mặc nhiên là một yếu tố OOB đạt chuẩn?
-3. TTL của OTP có đồng nghĩa TTL của phiên đăng nhập không?
-4. Điều gì xảy ra khi client hiển thị còn hạn nhưng server đã đánh dấu hết hạn?
-5. Gửi lại cùng mã và phát hành mã mới khác nhau ở điểm nào?
-6. Vì sao resend không nên gia hạn challenge vô hạn?
-7. Lý do nào khiến mã cũ đến sau mã mới dễ gây nhầm?
-8. Vì sao giới hạn năm lần nhập sai trên một challenge có thể bị né khi tạo challenge mới?
-9. Giới hạn lượt gửi giúp giảm những hình thức lạm dụng nào ngoài đoán mã?
-10. Vì sao IP không phải khóa duy nhất phù hợp cho rate limiting?
-11. Cần điều kiện gì để hai request đồng thời không cùng tiêu thụ một OTP?
-12. Vì sao SMS có TTL ngắn vẫn không chặn được người kiểm soát số qua SIM swap?
-13. Number matching giảm rủi ro gì và chưa giải quyết điều gì?
-14. Vì sao số `0` đầu trong mã cần được giữ nguyên?
-15. Khi nào phải áp dụng quy trình thay phương tiện/khôi phục thay vì chỉ gửi lại mã?
-
-## 18. Ghi nhớ
-
-- **Thời hạn, gửi lại, giới hạn thử và giới hạn tần suất là bốn cơ chế phải thiết kế cùng nhau.** Một cơ chế mạnh không tự bù cho ba cơ chế còn lại.
-- **TTL được thực thi ở server**, không phải chỉ bằng đồng hồ trên giao diện; mã hết hạn, đã dùng hoặc bị thay thế không được chấp nhận lại.
-- **Resend cần chính sách rõ ràng**: gửi cùng mã hoặc đổi mã mới; cả hai đều cần hạn tổng thể, giới hạn gửi và xử lý tin nhắn tới chậm.
-- **Ngân sách nhập sai phải chống được việc tạo challenge mới để né giới hạn**; giới hạn gửi cũng phải giảm spam, chi phí và push fatigue.
-- **Mỗi mã/challenge phải ràng buộc đúng tài khoản, phiên và mục đích**; tiêu thụ một lần phải được cập nhật nguyên tử trên mọi node.
-- **SMS, email, thoại và push có rủi ro riêng**; “kênh khác” không tự có nghĩa “yếu tố độc lập” hoặc chống phishing.
-- **Thiết kế tốt cần cả an toàn lẫn khả năng sử dụng**: có đường dự phòng hợp lý, log đã giảm dữ liệu và bộ kiểm thử về thời gian, resend, replay, concurrency và rate limiting.
+| Case ID | Scenario | Expected result |
+|---|---|---|
+| T01 | Enter valid code while challenge `PENDING` and unexpired | Accepted per policy; marked used |
+| T02 | Enter code after `expires_at` | Rejected even if client still shows timer remaining |
+| T03 | Reuse an already accepted code | Rejected; no new session/confirmation created |
+| T04 | Two concurrent requests with the same valid code | Only one request allowed to consume the challenge |
+| T05 | Enter valid code belonging to another challenge/session | Rejected |
+| T06 | Use login code for changing authentication method | Rejected for wrong purpose |
+| T07 | Resend under same-code policy | Original TTL not silently extended |
+| T08 | Resend under new-code policy | Old code immediately revoked; only valid code accepted |
+| T09 | Old message arrives after new message | User gets clear guidance; old code rejected if replaced |
+| T10 | Multiple wrong entries then click resend | Overall anti-guessing budget does not auto-reset |
+| T11 | Exceed failure count of challenge | Rejected and bounded response applied |
+| T12 | Rapidly create multiple challenges for same account | Issuance rate limits still apply |
+| T13 | Exceed send quota in short window | Stops sending; appropriate feedback returned |
+| T14 | Exceed quota per destination number across accounts | Destination anti-spam still enforces |
+| T15 | Rotate IPs continuously to dodge counters | Account/destination and global limits still enforce |
+| T16 | Login from crowded NAT network | Does not falsely lock entire network without extra evaluation |
+| T17 | User unable to use SMS | Registered alternative method / safe recovery available |
+| T18 | Push arrives after session canceled | Not accepted |
+| T19 | Many pushes appear rapidly | Fatigue limits engage and blind approval rejected |
+| T20 | Two nodes process verify and resend in parallel | Consistent state; never two codes valid against policy |
+| T21 | SMS provider fails | Does not falsely log "user received"; stays within retry budget |
+| T22 | Non-existent account | Does not leak unnecessary info via errors/code sends |
+| T23 | Change OTP phone number | Requires policy-compliant change verification; never auto-trusts new number |
+| T24 | OTP has leading `0` | Handled as fixed-length string without dropping leading `0` |
+
+When testing, inspect **server responses, challenge state, counters, and event logs**, not just UI messages. Time-based tests should use simulated clocks or controlled test tooling rather than depending on real SMS latency.
+
+## 15. Operations: what to measure to tune policy?
+
+A secure policy should be monitored using **minimized data containing no secret codes**.
+
+| Metric | Operational meaning | What to avoid when interpreting |
+|---|---|---|
+| Rate of codes expiring before entry | Are TTL/channels suitable? | Do not conclude every expiration is an attack |
+| Time from send to verification | Latency and UX | Do not confuse gateway send time with user receipt |
+| Resends per challenge | Delivery health and UI clarity | May stem from transport faults, not just user behavior |
+| Wrong-code attempts | Guessing risk or code confusion | Do not assume every typo is fraud |
+| Blocked challenges | Rate limits taking effect | Excessive blocks may signal false lockouts |
+| Sends per account/destination | Spam and cost detection | Avoid storing raw phone numbers in broad-access dashboards |
+| Denied/unanswered pushes | Fatigue and unauthorized requests | Do not treat every skipped case as an incident |
+| SMS/voice costs | Detecting SMS pumping | May fluctuate by region and provider |
+| Fallback method usage rate | Accessibility and channel reliability | Do not treat every recovery as an attacker |
+
+Audit events to record may include `challenge_created`, `send_requested`, `delivery_failed`, `verification_failed`, `challenge_consumed`, `challenge_expired`, `resend_blocked`, and `rate_limit_applied`, with appropriate reference IDs.
+
+**Never log OTP codes, token links, recovery codes, authenticator keys, or secret-bearing SMS content** in analytics logs, error logs, or support tickets.
+
+## 16. Four-layer implementation checklist
+
+- [ ] Challenges bind to the **exact account, session, purpose, and registered channel/method**.
+- [ ] TTL is enforced **server-side** with consistent start and expiration timestamps.
+- [ ] Canceled/expired/consumed challenges never re-validate on late delivery or client retry.
+- [ ] Resend policy is documented: **send same code** or **replace old code with new**.
+- [ ] Resends never create infinite lifetimes; old codes do not stay valid unintentionally.
+- [ ] Failed entries are counted per challenge and **cumulatively** to stop spawning new challenges to dodge limits.
+- [ ] Rate limits cover **sending, challenge creation, and verification** across multiple dimensions, not just one IP.
+- [ ] Rate-limiting mechanisms cannot easily lock out another person's account indefinitely.
+- [ ] Code consumption and session updates execute **atomically**, even across multiple servers.
+- [ ] OTPs come from an appropriate cryptographic random generator; leading `0`s are preserved.
+- [ ] Codes/secrets never appear in logs, tickets, analytics, or error responses.
+- [ ] Changing recipient numbers/emails or push devices requires a dedicated flow, never trusting an unverified new channel.
+- [ ] Push includes fatigue controls, context display, and exact challenge binding.
+- [ ] Safe fallback/recovery paths exist when delivery fails, without lowering requirements for convenience.
+- [ ] Tests cover expiration, out-of-order resends, exhausted attempts, spam, race conditions, and revoked accounts.
+- [ ] Policy effectiveness is monitored and tuned based on risk and accessibility.
+
+## 17. Practical exercises and discussion
+
+**Exercise 1 — Choosing TTL.** A service normally sees low SMS latency, though occasionally texts arrive after one minute. Pick a trial TTL range, describe how to measure real data, how to show the timer, and how to handle late arrivals. Explain why **not just extending TTL endlessly**.
+
+**Exercise 2 — Two resend modes.** Draw a timeline of three events: send code A, user clicks resend for code B, then message A arrives after B. For each strategy in section 6, mark which code is accepted, where TTL starts, and whether failure counts reset.
+
+**Exercise 3 — Limiting code guessing.** A system allows five failures per challenge yet allows unlimited new challenges. Identify the bypass path and propose three differently scoped counters to stop abuse.
+
+**Exercise 4 — Denial of service.** An adversary knows a victim's username and submits wrong codes repeatedly. Design a response protecting the account without permanently locking out the victim.
+
+**Exercise 5 — Push fatigue.** A user receives 30 approval alerts in one minute without initiating login. Propose rate limits, context display, anomaly reporting, and why number matching is only a supplemental control.
+
+**Exercise 6 — Sensitive transaction.** A code is created to confirm adding transfer recipient A, yet transaction details change to recipient B. Design server-side checks so the code cannot apply to another action; distinguish confirmation codes from transaction signatures.
+
+**Exercise 7 — Race condition.** Two requests carrying the same valid OTP hit two servers simultaneously. Describe which state must be locked/synchronized and the expected single-use outcome.
+
+**Exercise 8 — Compromised channel.** Compare consequences of SIM swap versus a compromised email mailbox for sign-in, recovery, and changing methods. Explain why TTL/attempt limits cannot stop an adversary who **receives the valid code**.
+
+**Exercise 9 — Test matrix.** Pick at least eight cases from section 14, split evenly across expiry/resend/attempts/rate limits. Describe test data, expected decision, and permitted audit events.
+
+**Exercise 10 — Accessibility policy.** A user relying on assistive technology needs more time to read alerts. Propose how to balance TTL, alternative methods, and security without assuming everyone reads SMS in a few seconds.
+
+### Self-assessment questions
+
+1. How does an out-of-band channel differ from proving possession of an independent authenticator?
+2. Why is a code sent via email not automatically a compliant OOB factor?
+3. Does OTP TTL equal login session TTL?
+4. What happens when the client shows time remaining while the server already marked expiration?
+5. How do resending the same code and issuing a new code differ?
+6. Why must resending not extend a challenge indefinitely?
+7. Why can an old code arriving after a new code easily cause confusion?
+8. Why can a five-failure limit on one challenge be bypassed by creating new challenges?
+9. What abuses beyond code guessing do send limits mitigate?
+10. Why is IP not a suitable sole key for rate limiting?
+11. What conditions prevent two concurrent requests from both consuming one OTP?
+12. Why does a short SMS TTL still fail to stop someone controlling the number via SIM swap?
+13. What risk does number matching reduce, and what does it leave unsolved?
+14. Why must leading `0`s in codes be preserved?
+15. When must method-change/recovery workflows apply instead of just resending codes?
+
+## 18. Takeaways
+
+- **Expiration, resends, attempt limits, and rate limiting are four mechanisms that must be designed together.** One strong control does not compensate for the other three.
+- **TTL is enforced server-side**, not just by a UI timer; expired, used, or replaced codes must never be re-accepted.
+- **Resends need a clear policy**: resend the same code or rotate to a new one; both require an overall deadline, send limits, and handling for delayed messages.
+- **Wrong-entry budgets must prevent spawning new challenges to dodge limits**; send limits also reduce spam, costs, and push fatigue.
+- **Every code/challenge must bind to the exact account, session, and purpose**; single-use consumption must update atomically across all nodes.
+- **SMS, email, voice, and push carry distinct risks**; "another channel" does not automatically mean "an independent factor" or phishing resistance.
+- **Good design needs both security and usability**: sensible fallbacks, minimized logs, and a test suite covering timing, resends, replay, concurrency, and rate limiting.

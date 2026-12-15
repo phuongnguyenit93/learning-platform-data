@@ -1,97 +1,97 @@
 # KDF
 
-**Key Derivation Function (KDF)** là hàm dẫn xuất khóa: nhận một đầu vào bí mật hoặc vật liệu khóa ban đầu, kết hợp với tham số như salt và thông tin ngữ cảnh, rồi tạo ra một hoặc nhiều khóa có độ dài xác định. KDF giúp chuyển bí mật đầu vào thành khóa phù hợp với một mục đích mật mã cụ thể, đồng thời tách các khóa dùng cho những chức năng khác nhau.
+A **Key Derivation Function (KDF)** is a function that derives keys: it takes an input secret or initial keying material, combines it with parameters such as a salt and contextual information, and produces one or more keys of specified length. A KDF converts an input secret into keys suitable for specific cryptographic purposes while separating keys used for different functions.
 
-Trong Java Cryptography Architecture (JCA), KDF kết nối nhiều thành phần: `SecureRandom` tạo salt, `SecretKeyFactory` hỗ trợ các cơ chế dẫn xuất dựa trên mật khẩu như PBKDF2, `KeyAgreement` tạo bí mật chung như ECDH, `Mac` cung cấp HMAC làm nền tảng cho HKDF, còn `Cipher` sử dụng khóa đã dẫn xuất để mã hóa hoặc giải mã. Chọn đúng KDF rất quan trọng trong quản lý khóa vì một KDF phù hợp có thể tăng chi phí đoán mật khẩu, tách khóa theo ngữ cảnh và đưa bí mật thô về dạng khóa có thể quản lý.
+In the Java Cryptography Architecture (JCA), KDFs connect multiple components: `SecureRandom` creates salts, `SecretKeyFactory` supports password-based derivation mechanisms such as PBKDF2, `KeyAgreement` produces shared secrets such as ECDH, `Mac` supplies HMAC as the foundation for HKDF, and `Cipher` uses derived keys for encryption or decryption. Choosing the right KDF is vital in key management because a suitable KDF increases password-guessing costs, isolates keys by context, and transforms raw secrets into manageable keys.
 
-## 1. KDF giải quyết vấn đề gì?
+## 1. What Problem Does a KDF Solve?
 
-Một bí mật đầu vào không phải lúc nào cũng là khóa thích hợp để đưa trực tiếp vào thuật toán mã hóa. Ví dụ:
+An input secret is not always a suitable key to feed directly into an encryption algorithm. For example:
 
-- Mật khẩu do con người chọn thường có entropy thấp và dễ bị đoán. Cần một password-based KDF để làm cho mỗi lần thử mật khẩu tốn tài nguyên đáng kể.
-- ECDH tạo ra bí mật chung giữa hai bên. Bí mật này cần được đưa qua KDF để tạo khóa phiên có độ dài, ngữ cảnh và mục đích rõ ràng.
-- Một khóa gốc có thể cần tạo ra các khóa con riêng cho mã hóa dữ liệu, xác thực hoặc từng tenant. KDF có thể tạo các đầu ra tách biệt từ cùng vật liệu đầu vào.
-- Một giao thức có thể cần nhiều khóa cho hai hướng truyền dữ liệu hoặc nhiều giai đoạn. Dẫn xuất theo nhãn và ngữ cảnh giúp tránh dùng lại cùng một khóa cho các mục đích khác nhau.
+- Human-chosen passwords typically have low entropy and are easy to guess. A password-based KDF is needed to make every password guess consume significant resources.
+- ECDH yields a shared secret between two parties. That secret must pass through a KDF to produce session keys with explicit length, context, and purpose.
+- A root key may need to produce separate subkeys for data encryption, authentication, or individual tenants. A KDF can produce distinct outputs from the same input material.
+- A protocol may need separate keys for two traffic directions or multiple phases. Deriving by label and context prevents reusing the same key across different purposes.
 
-KDF là phép biến đổi xác định: cùng đầu vào và cùng tham số sẽ tạo cùng đầu ra. KDF không tự tạo thêm entropy cho một bí mật yếu. Nó có thể làm chậm việc thử đoán mật khẩu hoặc định dạng lại vật liệu khóa có entropy cao, nhưng không thể biến một mật khẩu dễ đoán thành bí mật mạnh chỉ bằng cách tăng độ dài đầu ra.
+A KDF is a deterministic transformation: the same inputs and parameters always produce the same output. A KDF does not create additional entropy out of a weak secret. It can slow down password guessing or reshape high-entropy keying material, but it cannot turn a guessable password into a strong secret merely by increasing output length.
 
-## 2. Vị trí của KDF trong Java Cryptography Architecture
+## 2. Role of KDFs in the Java Cryptography Architecture
 
-JCA cung cấp các lớp API theo chức năng. KDF không đồng nghĩa với tạo khóa ngẫu nhiên hay thỏa thuận khóa.
+JCA organizes API classes by function. A KDF is distinct from random key generation or key agreement.
 
-| Thành phần JCA | Vai trò | Quan hệ với KDF |
+| JCA Component | Role | Relationship to KDF |
 |---|---|---|
-| `SecureRandom` | Sinh dữ liệu ngẫu nhiên mật mã | Tạo salt duy nhất; cũng có thể sinh khóa ngẫu nhiên độc lập |
-| `SecretKeyFactory` | Chuyển `KeySpec` thành `SecretKey` | Cung cấp các thuật toán dẫn xuất dựa trên mật khẩu, ví dụ PBKDF2 |
-| `KeyAgreement` | Tính bí mật chung giữa các bên, ví dụ ECDH | Đầu ra thường là vật liệu đầu vào cho KDF tiếp theo |
-| `Mac` | Tạo mã xác thực thông điệp, thường dùng HMAC | Là khối xây dựng để thực hiện HKDF khi provider hoặc API phù hợp không cung cấp trực tiếp |
-| `SecretKeySpec` | Đóng gói mảng byte thành một đối tượng khóa có tên thuật toán | Có thể dùng để chuyển byte đã dẫn xuất thành khóa AES hoặc HMAC phù hợp |
-| `Cipher` | Mã hóa và giải mã | Sử dụng khóa đầu ra của KDF |
-| `MessageDigest` | Tính hàm băm | Có thể được dùng trong các cấu trúc mật mã, nhưng gọi SHA-256 đơn lẻ không tự tạo thành KDF an toàn |
-| `KeyGenerator` | Sinh khóa ngẫu nhiên cho thuật toán | Dùng khi cần khóa mới ngẫu nhiên; không thay thế KDF khi cần dẫn xuất từ một bí mật đã có |
+| `SecureRandom` | Generates cryptographic random data | Generates unique salts; can also generate independent random keys |
+| `SecretKeyFactory` | Converts `KeySpec` to `SecretKey` | Provides password-based derivation algorithms such as PBKDF2 |
+| `KeyAgreement` | Computes shared secrets between parties, e.g., ECDH | Output is typically input keying material for a subsequent KDF |
+| `Mac` | Creates message authentication codes, typically HMAC | Building block to implement HKDF when a suitable provider or API does not expose it directly |
+| `SecretKeySpec` | Wraps a byte array into a key object with an algorithm name | Can convert derived bytes into an AES or HMAC key |
+| `Cipher` | Encryption and decryption | Consumes the output keys from a KDF |
+| `MessageDigest` | Computes hash functions | Can be used inside cryptographic constructions, but calling SHA-256 alone does not constitute a secure KDF |
+| `KeyGenerator` | Generates random keys for algorithms | Used when a fresh random key is needed; does not replace a KDF when deriving from an existing secret |
 
-Các lớp này lấy implementation từ provider. Khả năng hỗ trợ thuật toán, tên thuật toán và mức bảo đảm phụ thuộc JDK, provider và cấu hình triển khai. Vì vậy, cần kiểm tra môi trường thực tế thay vì giả định mọi máy Java đều có cùng danh sách thuật toán.
+These classes obtain implementations from providers. Algorithm support, algorithm names, and guarantees depend on the JDK, provider, and deployment configuration. Always check the actual environment rather than assuming every Java runtime provides the same algorithm list.
 
-## 3. Các thành phần thường gặp của một KDF
+## 3. Common Components of a KDF
 
-Một KDF có thể sử dụng các thành phần sau:
+A KDF may use the following components:
 
-- **Input Keying Material (IKM):** vật liệu đầu vào. Đây có thể là mật khẩu, bí mật chung ECDH hoặc một khóa gốc có entropy cao.
-- **Salt:** dữ liệu bổ sung thường không bí mật, được tạo ngẫu nhiên hoặc theo yêu cầu của thuật toán. Salt làm cho cùng một mật khẩu không tạo cùng kết quả ở các lần đăng ký khác nhau và chống việc dùng trước bảng kết quả tính sẵn.
-- **Iteration count hoặc cost parameter:** tham số điều chỉnh chi phí tính toán. Với password KDF, chi phí càng cao thì việc thử nhiều mật khẩu càng tốn tài nguyên, trong giới hạn vận hành cho phép.
-- **Memory cost và parallelism:** tham số quan trọng của các KDF kháng phần cứng chuyên dụng như Argon2id hoặc scrypt.
-- **Info hoặc context:** dữ liệu mô tả mục đích của khóa, chẳng hạn tên giao thức, phiên bản, vai trò, tenant hoặc hướng truyền dữ liệu. HKDF dùng trường `info` để tách đầu ra theo ngữ cảnh.
-- **Output length:** độ dài đầu ra. Phải chọn theo thuật toán sử dụng và không yêu cầu đầu ra dài hơn mức cần thiết.
+- **Input Keying Material (IKM):** the input secret. This can be a password, an ECDH shared secret, or a high-entropy root key.
+- **Salt:** additional data, typically non-secret, generated randomly or per algorithm requirements. A salt ensures identical passwords do not yield identical outputs across registrations and thwarts precomputed lookup tables.
+- **Iteration count or cost parameter:** parameters controlling computational cost. For password KDFs, higher cost makes testing many passwords more resource-intensive, within operational limits.
+- **Memory cost and parallelism:** critical parameters for hardware-resistant specialized KDFs such as Argon2id or scrypt.
+- **Info or context:** data describing the key's purpose, such as protocol name, version, role, tenant, or traffic direction. HKDF uses the `info` field to isolate outputs by context.
+- **Output length:** desired output length. Must match the target algorithm and should not request more output than necessary.
 
-Salt và info thường không cần giữ bí mật, nhưng phải được lưu hoặc tái tạo chính xác khi cần dẫn xuất lại khóa. Mật khẩu, IKM, khóa trung gian và đầu ra KDF có thể là dữ liệu nhạy cảm; không đưa chúng vào log hoặc telemetry.
+Salt and info usually do not need to be kept secret, but must be stored or reconstructed identically whenever re-deriving keys. Passwords, IKM, intermediate keys, and KDF outputs can be sensitive data; never write them to logs or telemetry.
 
-Salt không phải nonce. Salt là tham số của quá trình dẫn xuất khóa; nonce là đầu vào của một phép mã hóa cụ thể và thường phải đáp ứng quy tắc duy nhất theo khóa. Không dùng một giá trị thay thế cho cả hai chỉ vì cả hai đều có thể là dữ liệu công khai.
+A salt is not a nonce. A salt is a parameter to key derivation; a nonce is an input to a specific encryption operation and usually must satisfy per-key uniqueness rules. Never substitute one for the other merely because both can be public data.
 
-## 4. Hai nhóm KDF chính
+## 4. Two Primary Categories of KDFs
 
-### 4.1. Password-based KDF
+### 4.1. Password-Based KDFs
 
-Password-based KDF (PBKDF) được thiết kế cho đầu vào có entropy thấp như mật khẩu. Nó chủ động tiêu tốn thời gian, và với một số thuật toán còn tiêu tốn bộ nhớ, để làm tăng chi phí của mỗi lần đoán mật khẩu.
+Password-based KDFs (PBKDFs) are designed for low-entropy inputs such as passwords. They deliberately consume CPU time—and for some algorithms, significant memory—to raise the cost of each password guess.
 
-Các thuật toán thường gặp:
+Common algorithms:
 
-| Thuật toán | Đặc điểm | Trường hợp sử dụng và lưu ý |
+| Algorithm | Characteristics | Use Cases and Notes |
 |---|---|---|
-| PBKDF2 | Lặp hàm giả ngẫu nhiên, thường là HMAC, theo số vòng cấu hình | Được hỗ trợ rộng trong hệ sinh thái Java và nhiều chuẩn; cần chọn PRF mạnh, salt riêng và số vòng được hiệu chỉnh |
-| scrypt | Thiết kế memory-hard, yêu cầu bộ nhớ đáng kể | Giảm lợi thế của phần cứng chuyên dụng; cần cấu hình bộ nhớ, chi phí CPU và mức song song phù hợp |
-| Argon2id | KDF mật khẩu memory-hard, kết hợp đặc tính của Argon2i và Argon2d | Thường là lựa chọn ưu tiên cho hệ thống mới khi thư viện/provider đáng tin cậy hỗ trợ và chính sách cho phép |
-| bcrypt | Cơ chế băm mật khẩu có cost factor, được dùng rộng rãi trong hệ thống cũ | Phù hợp cho xác minh mật khẩu trong hệ sinh thái hỗ trợ; giới hạn đầu vào và cách xử lý mật khẩu phụ thuộc triển khai |
+| PBKDF2 | Iterates a pseudorandom function, typically HMAC, for a configurable count | Broadly supported across the Java ecosystem and standards; requires a strong PRF, unique salt, and calibrated iteration count |
+| scrypt | Memory-hard design requiring substantial memory | Reduces advantages of specialized hardware; requires calibrating memory, CPU cost, and parallelism |
+| Argon2id | Memory-hard password KDF combining properties of Argon2i and Argon2d | Often preferred for new systems when supported by trusted libraries/providers and allowed by policy |
+| bcrypt | Password hashing scheme with a cost factor, widely used in legacy systems | Suitable for password verification in supporting ecosystems; input length limits and password handling depend on implementation |
 
-PBKDF2 có ưu điểm về khả năng tương thích và thường có sẵn qua `SecretKeyFactory`. Argon2id hoặc scrypt có thể phù hợp hơn khi cần khả năng chống tấn công bằng phần cứng chuyên dụng, nhưng thường cần thư viện hoặc provider bổ sung. Không nên tự viết lại thuật toán memory-hard trong ứng dụng.
+PBKDF2 offers broad compatibility and is commonly available through `SecretKeyFactory`. Argon2id or scrypt may be preferable when resistance against specialized hardware attacks is needed, though they often require additional libraries or providers. Do not implement memory-hard algorithms manually in application code.
 
-### 4.2. KDF cho vật liệu khóa có entropy cao
+### 4.2. KDFs for High-Entropy Keying Material
 
-Nhóm này nhận đầu vào đã có entropy đủ cao, ví dụ bí mật chung từ ECDH hoặc khóa gốc ngẫu nhiên. KDF tạo khóa đầu ra có độ dài và mục đích cụ thể.
+This category takes inputs that already have high entropy, such as an ECDH shared secret or a random root key. The KDF produces output keys of specific lengths and purposes.
 
-**HKDF** là một ví dụ phổ biến, được định nghĩa theo RFC 5869 và xây dựng từ HMAC. HKDF có hai giai đoạn:
+**HKDF** is a common example, defined in RFC 5869 and built on HMAC. HKDF has two stages:
 
-1. **Extract:** kết hợp IKM với salt để tạo pseudorandom key (PRK).
-2. **Expand:** dùng PRK cùng `info` và bộ đếm khối để tạo đầu ra có độ dài cần thiết.
+1. **Extract:** combines IKM with a salt to produce a pseudorandom key (PRK).
+2. **Expand:** uses the PRK along with `info` and block counters to produce outputs of the required length.
 
-HKDF hữu ích sau ECDH hoặc khi cần dẫn xuất nhiều khóa con từ một bí mật gốc. Nó không được thiết kế để chống đoán mật khẩu. Nếu đầu vào là mật khẩu, hãy dùng password KDF trước; không dùng HKDF thay cho PBKDF2, scrypt hoặc Argon2id.
+HKDF is useful after ECDH or when deriving multiple subkeys from a root secret. It is not designed to resist password guessing. If the input is a password, apply a password KDF first; never use HKDF in place of PBKDF2, scrypt, or Argon2id.
 
-## 5. Chọn KDF theo nguồn đầu vào
+## 5. Choosing a KDF by Input Source
 
-Nguồn đầu vào quyết định cách chọn thuật toán:
+The input source determines algorithm selection:
 
-| Nguồn đầu vào | KDF phù hợp | Ghi chú |
+| Input Source | Appropriate KDF | Notes |
 |---|---|---|
-| Mật khẩu người dùng | Argon2id, scrypt hoặc PBKDF2 theo yêu cầu tương thích/chính sách | Dùng salt riêng, cấu hình cost phù hợp và lưu tham số để xác minh lại |
-| Bí mật chung ECDH | HKDF với HMAC phù hợp | Không dùng trực tiếp bí mật ECDH làm khóa AES; ràng buộc giao thức và vai trò trong info |
-| Khóa gốc ngẫu nhiên | HKDF hoặc KDF được chuẩn hóa cho hệ thống | Tách khóa con theo mục đích, phiên bản và tenant |
-| Khóa do KMS/HSM quản lý | KDF hoặc thao tác dẫn xuất được dịch vụ hỗ trợ | Ưu tiên giữ khóa gốc trong miền bảo vệ; kiểm tra API và chính sách export |
-| Dữ liệu có entropy thấp nhưng không phải mật khẩu | Đánh giá mô hình đe dọa và dùng cơ chế phù hợp | Không mặc định dùng HKDF nếu đầu vào dễ đoán |
+| User password | Argon2id, scrypt, or PBKDF2 per compatibility/policy requirements | Use a unique salt, tune cost appropriately, and store parameters for re-verification |
+| ECDH shared secret | HKDF with an appropriate HMAC | Do not use ECDH secrets directly as AES keys; bind protocol and roles in info |
+| Random root key | HKDF or system-standardized KDF | Isolate subkeys by purpose, version, and tenant |
+| Key managed by KMS/HSM | KDF or derivation operation supported by the service | Prefer keeping root keys inside the protection boundary; verify APIs and export policies |
+| Low-entropy data that is not a password | Assess threat model and apply an appropriate mechanism | Do not default to HKDF if input is guessable |
 
-Nếu cần nhiều khóa, nên dùng KDF có hỗ trợ dẫn xuất nhiều đầu ra hoặc dẫn xuất riêng theo nhãn. Không cắt một chuỗi byte tùy tiện rồi dùng các đoạn cho những giao thức khác nhau mà không có quy tắc phân tách được thiết kế rõ ràng.
+When multiple keys are needed, use a KDF that supports multiple outputs or derive separately by label. Never slice an arbitrary byte string and use fragments across different protocols without explicit separation rules.
 
-## 6. Dùng PBKDF2 trong Java với SecretKeyFactory
+## 6. Using PBKDF2 in Java with SecretKeyFactory
 
-`PBEKeySpec` mang mật khẩu và các tham số PBKDF2; `SecretKeyFactory` thực hiện dẫn xuất. Ví dụ sau minh họa cách tạo khóa AES 256-bit từ mật khẩu. Salt phải được sinh mới cho mỗi bí mật hoặc đối tượng dữ liệu và được lưu cùng metadata mã hóa để có thể dẫn xuất lại.
+`PBEKeySpec` carries the password and PBKDF2 parameters; `SecretKeyFactory` performs the derivation. The example below illustrates deriving a 256-bit AES key from a password. A fresh salt must be generated per secret or encrypted object and stored with encryption metadata so the key can be re-derived.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -136,13 +136,13 @@ public final class PasswordKdf {
 }
 ```
 
-Đoạn mã minh họa cách dùng API và dọn bản sao byte do phương thức tạo ra. Ứng dụng gọi phương thức vẫn phải xóa mảng `char[]` đầu vào khi không còn cần thiết. Đối tượng `SecretKeySpec` giữ bản sao khóa để sử dụng, nên cần giới hạn thời gian sống và quyền truy cập của đối tượng. Không chuyển mật khẩu thành `String`, vì chuỗi bất biến và không thể được ứng dụng chủ động ghi đè.
+The snippet illustrates API usage and clearing intermediate byte copies created by the method. The caller remains responsible for clearing the input `char[]` array once no longer needed. `SecretKeySpec` retains a copy of the key for usage, so limit its lifetime and access scope. Never convert passwords into `String`, because strings are immutable and cannot be actively overwritten by the application.
 
-Số vòng trong ví dụ được truyền từ cấu hình máy chủ có chủ đích. Hãy hiệu chỉnh cost trên phần cứng triển khai và theo tải đăng nhập thực tế; không sao chép một con số cũ cho mọi hệ thống. Chỉ chấp nhận các tham số nằm trong chính sách được máy chủ cho phép, không nhận số vòng tùy ý từ client vì giá trị quá lớn có thể gây cạn CPU. Khi xác minh mật khẩu, dùng đúng salt, thuật toán, PRF, số vòng và độ dài đã lưu cho bản ghi đó. So sánh kết quả bằng phương thức so sánh thời gian hằng như `MessageDigest.isEqual`, thay vì tự so sánh từng byte và dừng ở byte khác đầu tiên.
+The iteration count in the example is passed intentionally from server configuration. Calibrate cost on actual deployment hardware against real login traffic; never copy an outdated constant across systems. Accept only parameters within server-enforced policy—never accept arbitrary iteration counts from clients, as excessively large values can exhaust CPU. When verifying passwords, use the exact salt, algorithm, PRF, iteration count, and length stored for that record. Compare results using a constant-time comparison method such as `MessageDigest.isEqual` instead of looping byte by byte and stopping at the first mismatch.
 
-## 7. Sinh và lưu salt đúng cách
+## 7. Generating and Storing Salts Properly
 
-Salt nên được tạo từ `SecureRandom`, đủ dài theo yêu cầu thuật toán và duy nhất cho từng mật khẩu hoặc đối tượng dẫn xuất. Ví dụ:
+Salts should be generated with `SecureRandom`, long enough for algorithm requirements, and unique per password or derived object. Example:
 
 ```java
 import java.security.SecureRandom;
@@ -152,110 +152,110 @@ byte[] salt = new byte[16];
 random.nextBytes(salt);
 ```
 
-Salt không cần giữ bí mật. Khi lưu thông tin xác minh mật khẩu hoặc dữ liệu mã hóa, cần lưu đủ metadata để có thể tái tạo đầu ra:
+Salts do not need to be secret. When storing password verification data or encrypted data, store sufficient metadata to reproduce the output:
 
-- Tên thuật toán và phiên bản định dạng.
+- Algorithm name and format version.
 - Salt.
-- PRF hoặc hash được dùng, nếu thuật toán có lựa chọn này.
-- Số vòng hoặc các tham số cost/memory/parallelism.
-- Độ dài đầu ra.
-- Tham chiếu đến phiên bản chính sách nếu hệ thống quản lý tham số tập trung.
+- PRF or hash used, if selectable by the algorithm.
+- Iteration count or cost/memory/parallelism parameters.
+- Output length.
+- Reference to policy version if parameters are centrally managed.
 
-Không dùng một salt cố định cho toàn bộ người dùng. Không dùng salt làm secret và không dùng salt thay cho pepper. Pepper là bí mật bổ sung do hệ thống bảo vệ riêng; nếu dùng pepper, phải quản lý trong KMS/HSM hoặc kho bí mật phù hợp, có quy trình xoay vòng và khôi phục.
+Never reuse a single fixed salt across all users. Never treat a salt as a secret or substitute a salt for a pepper. A pepper is an additional secret protected separately by the system; if used, it must be managed inside a KMS/HSM or suitable secret store with rotation and recovery procedures.
 
-## 8. HKDF và bí mật chung từ ECDH
+## 8. HKDF and Shared Secrets from ECDH
 
-Trong một giao thức trao đổi khóa, hai bên có thể dùng ECDH để tạo bí mật chung. Kết quả ECDH là IKM cho HKDF. `info` nên ràng buộc đầu ra với phiên giao tiếp, danh tính hoặc vai trò hai bên, thuật toán, phiên bản giao thức và hướng truyền dữ liệu theo thiết kế giao thức.
+In a key exchange protocol, two parties can use ECDH to establish a shared secret. The ECDH result serves as IKM for HKDF. `info` should bind the output to the communication session, party identities or roles, algorithm, protocol version, and traffic direction per protocol design.
 
-Ví dụ về các nhãn dẫn xuất:
+Example derivation labels:
 
-| Nhãn ngữ cảnh | Mục đích |
+| Context Label | Purpose |
 |---|---|
-| `app-v1/client-to-server/aes-256-gcm` | Khóa mã hóa dữ liệu từ client đến server |
-| `app-v1/server-to-client/aes-256-gcm` | Khóa mã hóa dữ liệu từ server đến client |
-| `app-v1/exporter` | Vật liệu khóa dành riêng cho chức năng exporter của giao thức |
+| `app-v1/client-to-server/aes-256-gcm` | Encryption key for client-to-server traffic |
+| `app-v1/server-to-client/aes-256-gcm` | Encryption key for server-to-client traffic |
+| `app-v1/exporter` | Keying material dedicated to the protocol's exporter feature |
 
-Hai bên phải mã hóa các trường ngữ cảnh theo cùng một định dạng chuẩn hóa để tránh khác biệt do nối chuỗi mơ hồ. Không đưa thông tin có thể thay đổi hoặc do bên không tin cậy kiểm soát vào `info` mà không xác thực và ràng buộc nó với transcript giao thức.
+Both parties must encode context fields using the exact same canonical format to prevent discrepancies from ambiguous concatenation. Never place mutable or untrusted party-controlled inputs into `info` without authenticating and binding them to the protocol transcript.
 
-Trong JCA, `Mac.getInstance("HmacSHA256")` cung cấp HMAC làm nền tảng cho HKDF. Một số phiên bản JDK hoặc provider có API KDF chuyên biệt; khả năng và tên thuật toán phải được kiểm tra theo tài liệu của runtime. Nếu dùng thư viện ngoài để cung cấp HKDF, chọn thư viện được duy trì, có triển khai đã được kiểm thử với vector chuẩn và dùng đúng phiên bản được tổ chức phê duyệt. Tránh tự triển khai HKDF trong mã ứng dụng nếu không có nhu cầu và năng lực kiểm chứng mật mã.
+In JCA, `Mac.getInstance("HmacSHA256")` provides HMAC as the building block for HKDF. Some JDK versions or providers include dedicated KDF APIs; availability and algorithm names must be checked against runtime documentation. When using an external library for HKDF, choose a maintained library tested against standard test vectors and approved by the organization. Avoid writing custom HKDF implementations in application code unless justified and backed by cryptographic verification capability.
 
-## 9. Tách khóa theo mục đích và domain separation
+## 9. Purpose Separation and Domain Separation
 
-Một lỗi phổ biến là dùng cùng một khóa cho nhiều chức năng vì khóa đó “đã có sẵn”. Cách làm này có thể tạo liên hệ ngoài ý muốn giữa các giao thức hoặc làm tăng hậu quả khi một khóa bị lộ.
+A common mistake is reusing the same key across multiple functions simply because the key is "already available." Doing so can introduce unintended cross-protocol interactions or amplify the impact of a key compromise.
 
-Domain separation là nguyên tắc dùng nhãn và ngữ cảnh khác nhau để tạo các đầu ra độc lập về mặt mật mã cho các mục đích khác nhau. Ví dụ, từ một IKM có entropy cao, hệ thống có thể dẫn xuất khóa mã hóa, khóa xác thực và khóa cho hai hướng truyền dữ liệu với `info` riêng. Định dạng nhãn cần có namespace, phiên bản, vai trò và mục đích để tránh va chạm giữa các thành phần.
+Domain separation is the principle of using distinct labels and contexts to derive cryptographically independent outputs for different purposes. For example, from a high-entropy IKM, a system can derive an encryption key, an authentication key, and directional keys using distinct `info` strings. Label formats should include namespace, version, role, and purpose to avoid collisions across components.
 
-Không nên dùng cùng đầu ra KDF cho AES và HMAC. Nếu giao thức cần cả mã hóa và xác thực, ưu tiên một chế độ AEAD như AES-GCM hoặc ChaCha20-Poly1305 theo chính sách; nếu giao thức thực sự yêu cầu hai khóa độc lập, hãy dẫn xuất riêng từng khóa bằng nhãn khác nhau. Việc phân tách khóa không thay thế xác thực danh tính hoặc thiết kế giao thức an toàn.
+Do not use the same KDF output for both AES and HMAC. If a protocol needs both encryption and authentication, prefer an AEAD mode such as AES-GCM or ChaCha20-Poly1305 per policy; if the protocol genuinely requires two independent keys, derive each separately with distinct labels. Key separation does not replace identity authentication or sound protocol design.
 
-## 10. Dùng KDF để bảo vệ dữ liệu bằng mật khẩu
+## 10. Using a KDF to Protect Data with Passwords
 
-Khi người dùng cần mã hóa dữ liệu bằng mật khẩu, một thiết kế thường gặp là:
+When users need to encrypt data using a password, a common design is:
 
-1. Sinh một DEK ngẫu nhiên bằng `SecureRandom`.
-2. Dùng DEK để mã hóa dữ liệu bằng một chế độ AEAD.
-3. Dùng password KDF với mật khẩu và salt riêng để tạo KEK.
-4. Dùng KEK để bọc DEK; lưu ciphertext, nonce, salt, tham số KDF và wrapped DEK.
-5. Khi mở dữ liệu, dẫn xuất lại KEK từ mật khẩu và metadata, rồi dùng KEK mở DEK.
+1. Generate a random DEK using `SecureRandom`.
+2. Encrypt the data with the DEK using an AEAD mode.
+3. Run a password KDF with the password and a unique salt to derive a KEK.
+4. Wrap the DEK using the KEK; store ciphertext, nonce, salt, KDF parameters, and wrapped DEK.
+5. When opening data, re-derive the KEK from the password and metadata, then unwrap the DEK.
 
-Cách này tách khóa dữ liệu khỏi mật khẩu. Khi cần đổi mật khẩu, có thể bọc lại DEK bằng KEK mới mà không cần mã hóa lại toàn bộ dữ liệu. Thiết kế phải xác định rõ cách xác thực metadata và xử lý lỗi để tránh oracle hoặc rò rỉ thông tin.
+This decouples data encryption keys from passwords. When changing the password, the DEK can be rewrapped under the new KEK without re-encrypting the entire dataset. The design must explicitly specify how metadata is authenticated and how errors are handled to avoid oracles or information leakage.
 
 ```mermaid
 flowchart TD
-    P[Mật khẩu người dùng] --> K[Password KDF]
-    S[Salt và tham số cost] --> K
+    P[User password] --> K[Password KDF]
+    S[Salt and cost parameters] --> K
     K --> W[KEK]
-    R[SecureRandom] --> D[DEK ngẫu nhiên]
-    D --> E[Mã hóa dữ liệu bằng AEAD]
-    D --> B[Wrap DEK bằng KEK]
+    R[SecureRandom] --> D[Random DEK]
+    D --> E[Encrypt data with AEAD]
+    D --> B[Wrap DEK with KEK]
     W --> B
-    E --> C[Ciphertext và nonce]
+    E --> C[Ciphertext and nonce]
     B --> M[Wrapped DEK]
-    K --> N[Lưu metadata KDF]
+    K --> N[Store KDF metadata]
 ```
 
-Không dùng trực tiếp mật khẩu làm khóa AES. Cũng không nên dùng password KDF một lần rồi tái sử dụng cùng đầu ra cho mọi tệp mà không có thiết kế phân tách theo đối tượng. Có thể dùng một DEK ngẫu nhiên riêng cho từng đối tượng hoặc một cấu trúc khóa được quản lý rõ ràng.
+Do not use a password directly as an AES key. Nor should you run a password KDF once and reuse the exact same output across all files without per-object isolation. Use a dedicated random DEK per object or an explicitly managed key hierarchy.
 
-## 11. Quản lý tham số và nâng cấp KDF
+## 11. Parameter Management and KDF Upgrades
 
-Tham số KDF là một phần của định dạng dữ liệu và chính sách bảo mật. Khi thay đổi thuật toán hoặc cost, hệ thống phải biết cách đọc các bản ghi cũ và có kế hoạch nâng cấp.
+KDF parameters are part of both the data format and security policy. When changing algorithms or cost parameters, the system must know how to read legacy records and have an upgrade plan.
 
-- Chọn cost dựa trên phép đo trên phần cứng thật, đồng thời đặt giới hạn để tránh cạn tài nguyên khi có nhiều yêu cầu đăng nhập đồng thời.
-- Lưu thuật toán và tham số cùng bản ghi; không dựa vào giá trị mặc định có thể đổi sau khi nâng cấp thư viện.
-- Khi người dùng đăng nhập thành công, nếu tham số cũ yếu hơn chính sách hiện tại, có thể dẫn xuất lại và cập nhật bản ghi theo quy trình nâng cấp.
-- Hỗ trợ phiên bản định dạng để phân biệt PBKDF2 cũ với Argon2id hoặc cấu hình mới.
-- Có giới hạn đầu vào và giới hạn tài nguyên để ngăn người dùng gửi tham số cost quá lớn gây từ chối dịch vụ.
-- Theo dõi thời gian xử lý, lỗi provider và tỷ lệ nâng cấp để phát hiện cấu hình không phù hợp.
+- Choose cost based on benchmarks on real hardware while setting limits to prevent resource exhaustion under concurrent logins.
+- Store algorithm and parameters alongside each record; never rely on library defaults that might change after upgrades.
+- Upon successful login, if legacy parameters are weaker than current policy, re-derive and update the stored record through an upgrade workflow.
+- Support format versioning to distinguish legacy PBKDF2 from Argon2id or newer configurations.
+- Enforce input and resource limits to prevent attackers from sending excessive cost parameters causing denial of service.
+- Monitor processing latency, provider errors, and upgrade rates to catch misconfigurations.
 
-Không giảm tham số tùy tiện chỉ để tăng tốc. Nếu hiệu năng không đạt, xem xét tối ưu triển khai, giới hạn tốc độ, tăng năng lực hoặc điều chỉnh kiến trúc xác thực trước khi làm yếu KDF.
+Do not arbitrarily lower parameters just to speed things up. If performance falls short, evaluate implementation tuning, rate limiting, capacity scaling, or authentication architecture changes before weakening the KDF.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng SHA-256 đơn lẻ để lưu mật khẩu | Kẻ tấn công có thể thử mật khẩu rất nhanh | Dùng password KDF với salt và cost được hiệu chỉnh |
-| Dùng cùng salt cho mọi người dùng | Các mật khẩu giống nhau tạo đầu ra giống nhau và hỗ trợ tấn công tiền tính toán | Sinh salt ngẫu nhiên riêng cho từng bản ghi |
-| Dùng HKDF trực tiếp trên mật khẩu | Không làm chậm việc đoán mật khẩu | Dùng Argon2id, scrypt hoặc PBKDF2 trước khi có đầu ra phù hợp |
-| Dùng bí mật ECDH trực tiếp làm khóa mã hóa | Bỏ qua bước chuẩn hóa và ràng buộc ngữ cảnh | Dùng KDF như HKDF sau KeyAgreement |
-| Dùng một đầu ra cho nhiều mục đích | Tạo liên hệ giữa các chức năng và tăng tác động khi lộ khóa | Dùng domain separation hoặc đầu ra riêng |
-| Ghi mật khẩu, IKM hoặc khóa dẫn xuất vào log | Tạo thêm bản sao bí mật ngoài kiểm soát | Lọc dữ liệu nhạy cảm và chỉ log metadata cần thiết |
-| Chọn cost quá thấp | Tấn công đoán mật khẩu vẫn rẻ | Đo và cập nhật tham số theo chính sách |
-| Chọn cost quá cao không kiểm soát | Dễ gây cạn CPU/bộ nhớ khi tải tăng | Hiệu chỉnh, giới hạn tốc độ và giới hạn tham số đầu vào |
-| Không lưu metadata KDF | Không thể tái tạo khóa hoặc xác minh mật khẩu sau này | Lưu salt, thuật toán, tham số và phiên bản định dạng |
-| Tự triển khai thuật toán mật mã | Dễ mắc lỗi chi tiết hoặc không tương thích vector chuẩn | Dùng API/provider/thư viện đã được kiểm chứng |
+| Using standalone SHA-256 to store passwords | Attackers can test passwords very rapidly | Use a password KDF with salt and calibrated cost |
+| Using the same salt for all users | Identical passwords produce identical outputs, aiding precomputation attacks | Generate a unique random salt per record |
+| Using HKDF directly on passwords | Does not slow down password guessing | Apply Argon2id, scrypt, or PBKDF2 first |
+| Using an ECDH secret directly as an encryption key | Skips normalization and context binding | Apply a standard KDF such as HKDF after KeyAgreement |
+| Using one output for multiple purposes | Couples functions and expands compromise blast radius | Apply domain separation or derive separate outputs |
+| Logging passwords, IKM, or derived keys | Creates uncontrolled secret copies | Scrub sensitive data and log only necessary metadata |
+| Setting cost too low | Password guessing remains inexpensive | Measure and update parameters per policy |
+| Setting cost excessively high without bounds | Easily causes CPU/memory exhaustion under load | Calibrate, rate-limit, and bound input parameters |
+| Failing to store KDF metadata | Unable to re-derive keys or verify passwords later | Store salt, algorithm, parameters, and format version |
+| Implementing cryptographic algorithms manually | Prone to subtle bugs or test-vector incompatibility | Use verified APIs/providers/libraries |
 
-## 13. Checklist triển khai KDF trong Java
+## 13. KDF Implementation Checklist in Java
 
-Trước khi đưa KDF vào hệ thống, hãy kiểm tra:
+Before deploying a KDF in a system, verify:
 
-- [ ] Đã xác định đầu vào là mật khẩu, bí mật ECDH hay khóa gốc ngẫu nhiên.
-- [ ] Đã chọn đúng họ KDF cho mức entropy và mô hình đe dọa.
-- [ ] Salt được tạo bằng `SecureRandom`, đủ độ dài và riêng cho từng đối tượng.
-- [ ] Các tham số cost được hiệu chỉnh và lưu cùng metadata.
-- [ ] Đầu ra chỉ có độ dài cần thiết và được gắn với đúng thuật toán sử dụng.
-- [ ] Các khóa cho mục đích khác nhau được tách bằng domain separation.
-- [ ] Mật khẩu và bản sao vật liệu khóa được xử lý trong thời gian ngắn; không ghi bí mật vào log.
-- [ ] Provider và thuật toán được kiểm tra trên JDK triển khai thực tế.
-- [ ] Có kế hoạch xác minh bản ghi cũ và nâng cấp tham số KDF.
-- [ ] Có giới hạn tài nguyên và kiểm soát tải cho các thao tác dẫn xuất tốn CPU/bộ nhớ.
+- [ ] Input is identified as a password, ECDH secret, or random root key.
+- [ ] The right KDF family is selected for the entropy level and threat model.
+- [ ] Salts are generated with `SecureRandom`, sufficiently long, and unique per object.
+- [ ] Cost parameters are calibrated and stored with metadata.
+- [ ] Outputs have only the required length and are bound to the target algorithm.
+- [ ] Keys for different purposes are isolated via domain separation.
+- [ ] Passwords and intermediate key material copies have short lifetimes; secrets are never logged.
+- [ ] Providers and algorithms are verified on the actual deployment JDK.
+- [ ] A plan exists to verify legacy records and upgrade KDF parameters.
+- [ ] Resource limits and concurrency controls exist for CPU/memory-intensive derivations.
 
-KDF là cầu nối giữa bí mật đầu vào và khóa được sử dụng trong hệ thống. Khi chọn đúng thuật toán, tham số, salt và ngữ cảnh, ứng dụng Java có thể dẫn xuất khóa nhất quán, hạn chế tấn công đoán mật khẩu và tách biệt các mục đích mật mã. Hiệu quả cuối cùng vẫn phụ thuộc vào chất lượng đầu vào, cách bảo vệ khóa gốc, provider được triển khai và quy trình quản lý vòng đời khóa.
+A KDF is the bridge between input secrets and keys used across the system. When selecting the right algorithm, parameters, salt, and context, Java applications can derive keys consistently, hinder password guessing, and isolate cryptographic purposes. Ultimate effectiveness still depends on input quality, root key protection, deployed providers, and key lifecycle governance.

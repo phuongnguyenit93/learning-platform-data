@@ -1,107 +1,107 @@
-# Permission của key file: Bảo vệ khóa mật mã bằng quyền truy cập hệ điều hành
+# Key File Permissions: Protecting Cryptographic Keys with Operating System Access Controls
 
-> **Chương:** Key storage  
-> **Bài học:** Permission của key file  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — học vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy; kết nối mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key storage  
+> **Lesson:** Key file permissions  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — learning the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connecting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, and auditing to design secure key protection systems.
 
-## 1. Tình huống mở đầu: Private key đúng thuật toán vẫn có thể bị đọc trộm
+## 1. Opening Scenario: Even a Properly Chosen Private Key Can Be Stolen
 
-Một dịch vụ Java chạy trên Linux dùng private key Ed25519 để ký sự kiện và một file PKCS#12 để thiết lập mTLS:
+A Java service running on Linux uses an Ed25519 private key to sign events and a PKCS#12 file to establish mTLS:
 
 ```text
 /opt/billing/keys/signing-private.pem
 /opt/billing/keys/identity.p12
 ```
 
-Đội phát triển tạo hai file, sau đó chạy:
+The development team creates both files and runs:
 
 ```bash
 chmod 777 /opt/billing/keys/signing-private.pem
 chmod -R 777 /opt/billing/keys
 ```
 
-Họ làm vậy để giải quyết lỗi `Permission denied` khi service account không thể đọc file. Ứng dụng chạy được, nhưng **mọi tài khoản trên cùng host có thể đọc hoặc thay đổi private key**, tùy cơ chế hệ thống file và quyền thực tế. Nếu một workload ít đặc quyền bị chiếm quyền điều khiển, attacker có thể lấy khóa ký và giả mạo thông điệp.
+They did this to silence a `Permission denied` error when the service account could not read the files. The app now starts, yet **every user account on the host can read or overwrite the private keys**, subject to filesystem mechanics and effective rights. If any low-privilege workload is compromised, the attacker can steal the signing key and forge messages.
 
-Ngay cả khi file dùng RSA-3072 hoặc Ed25519, thuật toán đủ mạnh không bù đắp được việc **bí mật khóa bị lộ qua file permission**.
+Even with RSA-3072 or Ed25519, strong cryptography cannot compensate for **exposing key secrets through file permissions**.
 
-Một thay đổi tốt hơn không chỉ là:
+A proper fix is not merely:
 
 ```bash
 chmod 600 signing-private.pem
 ```
 
-mà cần trả lời:
+You must also answer:
 
-- File thuộc **UID/GID** nào? Tiến trình Java chạy dưới danh tính nào?
-- **Các thư mục cha** có cho phép tài khoản khác sửa, thay thế file hoặc đi qua đường dẫn không?
-- Có **ACL mở rộng** ngoài các bit `rwx` không?
-- Quyền trên **Linux, Windows, container, Kubernetes, NFS** có cùng nghĩa không?
-- Ai có thể đọc file qua **backup, image layer, CI artifact, snapshot, log hoặc quyền root/admin**?
-- Khi rotate key, file mới có được tạo **an toàn ngay từ đầu**, hay có thời điểm tạm mở quyền?
-- Khi key compromised, có thể **thu hồi quyền, thay khóa và xử lý phiên/dữ liệu phụ thuộc** thế nào?
+- Which **UID/GID** owns the file? Under which identity does the Java process run?
+- Do **parent directories** allow other accounts to rename, replace files, or traverse the path?
+- Are **extended ACLs** present beyond the `rwx` bits?
+- Do permissions on **Linux, Windows, containers, Kubernetes, and NFS** carry the same semantics?
+- Who can read the file through **backups, image layers, CI artifacts, snapshots, logs, or root/admin privileges**?
+- During key rotation, is the new file created **securely upfront**, or is there a window with open permissions?
+- When a key is compromised, how do you **revoke permissions, replace keys, and handle dependent sessions/data**?
 
-**Permission của key file** là các quyền và chính sách hệ điều hành/hệ thống lưu trữ xác định chủ thể nào được **đọc, thay đổi, truy cập đường dẫn hoặc quản lý file chứa vật liệu khóa**. Đây là một lớp thiết yếu của **key storage**, nhưng **không thay thế bảo vệ key material tại KMS/HSM, mã hóa khi lưu, IAM, bảo vệ runtime hay vận hành khóa đúng vòng đời**.
+**Key file permissions** are the OS and storage-system privileges governing which principals may **read, modify, traverse paths to, or manage files holding key material**. They are an essential layer of **key storage**, yet **never replace KMS/HSM custody, encryption at rest, IAM, runtime protection, or lifecycle governance**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu quyền POSIX `rwx`, UID/GID, `chmod`, `chown`, `umask`, ACL và sự khác biệt giữa quyền file với quyền thư mục.
-2. Giải thích khi nào dùng `0600`, `0400`, `0640`, `0700`, `0750` và vì sao không dùng `0777` cho key secrets.
-3. Phân biệt private key, public key, certificate, truststore, PKCS#12/JKS và secret được cấp qua file.
-4. Thiết kế quyền đọc file phù hợp cho **service account** nhưng không cấp quyền dư cho user/process khác.
-5. Hiểu giới hạn của NTFS ACL trên Windows, Kubernetes Secrets, Docker image và CI/CD.
-6. Đọc ví dụ **Java 17 NIO** tạo file demo với POSIX permissions an toàn ngay lúc tạo, kiểm tra quyền và fail closed.
-7. Phòng tránh symlink/path traversal, directory replacement, `umask` không phù hợp và race khi rotate file.
-8. Gắn quyền file với KMS/HSM, DEK/KEK, key inventory, kiểm toán, ứng cứu và hủy khóa.
-9. Viết checklist và kiểm thử để phát hiện file chứa khóa có quyền quá rộng.
+1. Understand POSIX `rwx` permissions, UID/GID, `chmod`, `chown`, `umask`, ACLs, and the difference between file and directory permissions.
+2. Explain when to use `0600`, `0400`, `0640`, `0700`, and `0750`, and why `0777` must never be used for key secrets.
+3. Distinguish private keys, public keys, certificates, truststores, PKCS#12/JKS stores, and file-delivered secrets.
+4. Design file read permissions scoped to a **service account** without over-granting rights to other users/processes.
+5. Understand limitations of Windows NTFS ACLs, Kubernetes Secrets, Docker images, and CI/CD.
+6. Read a **Java 17 NIO** example creating demo files with restrictive POSIX permissions atomically at creation, verifying permissions, and failing closed.
+7. Prevent symlinks/path traversal, directory replacement, unsafe `umask`, and file-rotation race conditions.
+8. Connect file permissions to KMS/HSM, DEK/KEK, key inventory, auditing, incident response, and key destruction.
+9. Write checklists and tests to detect overly permissive key files.
 
 ---
 
-## 2. Phân tích rủi ro: Ai đang cố đọc hoặc thay file khóa?
+## 2. Risk Analysis: Who Is Trying to Read or Alter Key Files?
 
-### 2.1. Các nhóm mối đe dọa
+### 2.1. Threat Categories
 
-| Đối tượng | Khả năng | Ý nghĩa của file permission |
+| Actor | Capability | Significance of File Permissions |
 |---|---|---|
-| **Tài khoản local khác** | Có thể thử mở file trên cùng host. | Quyền OS/ACL đúng có thể chặn đọc/ghi trái phép. |
-| **Ứng dụng khác cùng UID** | Chia cùng identity với tiến trình giữ khóa. | `0600` **không tách biệt** hai tiến trình cùng UID. |
-| **Process bị compromise** | Chạy code với quyền của service sở hữu file. | Nếu service cần đọc raw private key, attacker trong process có thể cũng đọc. |
-| **Root/administrator/host owner** | Có quyền nâng cao hoặc kiểm soát hệ thống. | `chmod 600` **không ngăn tuyệt đối** root/admin hoặc kỹ thuật thu thập memory/disk. |
-| **Attacker sửa được thư mục cha** | Có thể rename/thay thế entry, tạo symlink. | Quyền file tốt không đủ nếu đường dẫn không đáng tin. |
-| **Attacker có bản backup/image** | Có thể truy cập bản sao ở nơi khác. | Permission trên bản gốc không tự áp lên artifact/backup. |
-| **Attacker có quyền KMS/secret manager** | Lấy hoặc dùng khóa qua API được cấp. | Quyền file chỉ là một lớp; IAM và API policy vẫn bắt buộc. |
-| **Attacker đọc log/crash dump** | Thấy raw key từng được ghi/giữ trong bộ nhớ. | `0600` trên key file không sửa lỗi lộ key ở log/dump. |
+| **Other local accounts** | Can try opening files on the same host. | Proper OS permissions/ACLs can block unauthorized reads/writes. |
+| **Another app sharing the same UID** | Shares identity with the key-holding process. | `0600` **does not separate** two processes running under the same UID. |
+| **Compromised process** | Executes code with the key-owning service's rights. | If the service reads raw private keys, attackers inside it can too. |
+| **Root/administrator/host owner** | Elevated privileges or full host control. | `chmod 600` **cannot strictly stop** root/admins or memory/disk capture. |
+| **Attacker able to modify parent directory** | Can rename/replace entries or plant symlinks. | Good file permissions fail if the path hierarchy is untrusted. |
+| **Attacker holding backups/images** | Accesses copies stored elsewhere. | Original file permissions do not automatically follow artifacts/backups. |
+| **Attacker holding KMS/secret-manager grants** | Fetches or invokes keys via granted APIs. | File permissions are just one layer; IAM and API policies remain mandatory. |
+| **Attacker reading logs/crash dumps** | Sees raw keys logged or kept in memory. | `0600` on a key file cannot fix leaks in logs or dumps. |
 
-### 2.2. Phân biệt confidentiality, integrity và availability
+### 2.2. Distinguishing Confidentiality, Integrity, and Availability
 
-File permission không chỉ phục vụ **bí mật**:
+File permissions protect more than **confidentiality**:
 
-- **Confidentiality:** tài khoản không được phép không thể đọc private/secret key.
-- **Integrity:** tài khoản không được phép không thể sửa hoặc thay file, tránh cấp một khóa giả, thay trust anchor hoặc đổi nội dung keystore.
-- **Availability:** service được phép phải đọc được key, nhưng không để file bị xóa/rename trái phép hoặc permission drift gây downtime.
+- **Confidentiality:** unauthorized accounts cannot read private/secret keys.
+- **Integrity:** unauthorized accounts cannot alter or swap files to inject rogue keys, alter trust anchors, or corrupt keystores.
+- **Availability:** authorized services must read keys reliably without accidental deletion/renaming or permission drift causing outages.
 
-Ví dụ, attacker không cần lấy được private key nếu họ có thể **thay truststore** của một ứng dụng mTLS để thêm root CA không đáng tin. Vì vậy một số file chứa **public material** cũng cần bảo vệ **integrity**, dù không cần hạn chế đọc như private key.
+For example, an attacker need not steal a private key if they can **alter an mTLS app's truststore** to add an untrusted root CA. Therefore, files holding **public material** still require **integrity** protection even when read secrecy is unnecessary.
 
-### 2.3. File permission khác với cryptographic strength
+### 2.3. File Permissions Differ from Cryptographic Strength
 
 ```text
-AES-256 key trong file mode 0666:
-    Thuật toán có thể mạnh.
-    Confidentiality của vật liệu khóa có thể bị phá ở tầng OS.
+AES-256 key in file mode 0666:
+    Algorithm is strong.
+    Key-material confidentiality can be broken at the OS layer.
 
-Ed25519 private key trong file mode 0600:
-    OS giảm quyền đọc của user khác.
-    Nhưng user sở hữu file hoặc process có quyền vẫn có thể lạm dụng.
+Ed25519 private key in file mode 0600:
+    OS restricts reads by other users.
+    Yet the owning user or authorized process can still abuse it.
 ```
 
-**Đánh giá an toàn phải xem cả thuật toán, nguồn sinh, ranh giới lưu trữ, quyền file, IAM và vòng đời**, không chỉ một con số hoặc command `chmod`.
+**Security assessment must examine algorithm, generation source, storage boundary, file permissions, IAM, and lifecycle**—never one mode number or `chmod` command alone.
 
 ---
 
-## 3. Mô hình quyền POSIX: User, group và others
+## 3. POSIX Permission Model: User, Group, and Others
 
-Trên Linux/Unix, các file thường có bộ quyền:
+On Linux/Unix, files typically carry three permission scopes:
 
 ```text
 owner / group / others
@@ -110,121 +110,121 @@ owner / group / others
     x      execute
 ```
 
-Ví dụ:
+Example:
 
 ```text
 -rw-------  1 billing-svc billing-svc  1834 signing-private.pem
 drwx------  2 billing-svc billing-svc  4096 keys
 ```
 
-- `-` đầu chuỗi biểu thị file thường; `d` biểu thị thư mục.
-- `rw-` đầu là quyền của owner.
-- `---` tiếp theo là group.
-- `---` cuối cùng là others.
+- Leading `-` denotes a regular file; `d` denotes a directory.
+- First `rw-` sets owner permissions.
+- Next `---` sets group permissions.
+- Final `---` sets others' permissions.
 
-### 3.1. Hệ bát phân (`chmod`)
+### 3.1. Octal Notation (`chmod`)
 
-Mỗi quyền có trọng số:
+Each bit has a numeric weight:
 
-| Quyền | Giá trị bát phân |
+| Permission | Octal Value |
 |---|---:|
 | Read (`r`) | 4 |
 | Write (`w`) | 2 |
 | Execute (`x`) | 1 |
-| Không có quyền | 0 |
+| None | 0 |
 
-Cộng các bit trong từng nhóm:
+Sum bits within each group:
 
-| Mode | Dạng ký tự | Ngữ nghĩa với file thường |
+| Mode | Symbolic Form | Semantics for Regular Files |
 |---|---|---|
-| `0600` | `rw-------` | Owner đọc/ghi; group/others không đọc/ghi. |
-| `0400` | `r--------` | Owner chỉ đọc; group/others không đọc/ghi. |
-| `0640` | `rw-r-----` | Owner đọc/ghi; group đọc; others không có quyền. |
-| `0440` | `r--r-----` | Owner và group đọc; không ai trong ba nhóm có quyền ghi qua mode bits. |
-| `0644` | `rw-r--r--` | Mọi user có thể đọc; **không phù hợp với file chứa private key** trên host đa user. |
-| `0666` | `rw-rw-rw-` | Mọi user có thể đọc và ghi; rất nguy hiểm với secret. |
-| `0777` | `rwxrwxrwx` | Mọi user có quyền đọc/ghi/chạy; không dùng để “sửa lỗi Permission denied” cho key. |
+| `0600` | `rw-------` | Owner read/write; group/others have no access. |
+| `0400` | `r--------` | Owner read-only; group/others have no access. |
+| `0640` | `rw-r-----` | Owner read/write; group read; others have no access. |
+| `0440` | `r--r-----` | Owner and group read-only; nobody has write via mode bits. |
+| `0644` | `rw-r--r--` | All users can read; **unsuitable for private keys** on multi-user hosts. |
+| `0666` | `rw-rw-rw-` | All users can read/write; highly dangerous for secrets. |
+| `0777` | `rwxrwxrwx` | Everyone has read/write/execute; never use to "fix Permission denied" on keys. |
 
-Số `0600` thường viết có số `0` đầu để chỉ hệ bát phân trong ngữ cảnh code/Unix. Khi kiểm tra CLI, có thể hiển thị `600`.
+`0600` is commonly written with a leading `0` to denote octal in code/Unix contexts. CLI output may display `600`.
 
-### 3.2. File chứa private key nên để `0600` hay `0400`?
+### 3.2. Should Private Key Files Use `0600` or `0400`?
 
-**Mẫu mặc định phổ biến:**
+**Common default pattern:**
 
 ```bash
 chmod 600 /path/to/signing-private.pem
 ```
 
-Điều này phù hợp khi **một service account** cần đọc và có quy trình thay/ghi file theo chính account đó.
+Suitable when **one service account** reads the file and updates/writes occur under that same account.
 
-Nếu file chỉ cần đọc sau khi provision:
+If the file is strictly read-only after provisioning:
 
 ```bash
 chmod 400 /path/to/signing-private.pem
 ```
 
-`0400` làm giảm khả năng tiến trình owner vô ý sửa **nội dung file theo quyền file**. Nhưng:
+`0400` reduces accidental modification of **file bytes via file permissions** by the owner process. However:
 
-- Nếu owner có quyền ghi thư mục chứa file, họ có thể thay/rename directory entry.
-- Owner hoặc admin có thể đổi permission tùy OS/quyền.
-- Một số tool cần ghi tạm hoặc rotate file; nên dùng owner khác với reader hoặc workflow có quyền phù hợp.
-- **Read-only mode không phải WORM hay cơ chế chống sửa bởi root.**
+- If the owner holds write access on the parent directory, they can still replace/rename the directory entry.
+- Owners or admins can change permissions depending on OS/rights.
+- Some tools need temporary writes or rotation; prefer a separate owner from the reader, or workflow-scoped rights.
+- **Read-only mode is not WORM or immutable against root.**
 
-Vì thế chọn `0400` không đồng nghĩa file trở nên bất biến tuyệt đối.
+Thus `0400` never makes a file absolutely immutable.
 
-### 3.3. Public key và chứng thư có thể đọc công khai, nhưng không được sửa tùy ý
+### 3.3. Public Keys and Certificates Can Be Readable, Yet Never Arbitrarily Writable
 
-Một file public certificate:
+A public certificate file:
 
 ```bash
 chmod 644 /etc/myapp/certs/server.crt
 ```
 
-có thể phù hợp vì certificate không chứa secret. Tuy nhiên directory/file phải được quản trị để không ai thay certificate tùy ý.
+may be acceptable since certificates carry no secrets. Still, govern directories/files so nobody alters certificates without authorization.
 
-**Phân biệt:** public key được công bố ≠ public key đáng tin. Trust chain, fingerprint, PKI và kiểm soát nguồn vẫn cần thiết.
+**Distinction:** a published public key ≠ a trusted public key. Trust chains, fingerprints, PKI, and source governance remain required.
 
 ---
 
-## 4. Permission của thư mục khác permission của file
+## 4. Directory Permissions Differ from File Permissions
 
-### 4.1. `x` trên thư mục là quyền đi qua
+### 4.1. `x` on a Directory Means Traversal
 
-Đối với directory:
+For directories:
 
-- `r`: liệt kê tên entry trong thư mục (khi có quyền traversal phù hợp).
-- `w`: tạo, xóa hoặc rename directory entries (thường kết hợp `x`).
-- `x`: **traverse/search** qua thư mục để truy cập đường dẫn con.
+- `r`: list entry names inside the directory (with proper traversal rights).
+- `w`: create, delete, or rename directory entries (usually paired with `x`).
+- `x`: **traverse/search** through the directory to reach child paths.
 
-Vì thế:
+Therefore:
 
 ```text
 file = 0600
 directory = 0777
 ```
 
-không phải cấu hình lý tưởng. Một user khác có thể không đọc được nội dung file theo mode bits, nhưng nếu directory cho phép ghi, họ có thể **thay directory entry, rename hoặc phá luồng cấp phát** trong một số trường hợp. Quyền sửa directory khác quyền sửa bytes bên trong file.
+is unsafe. Another user cannot read file bytes via mode bits, yet a writable directory lets them **replace directory entries, rename files, or disrupt provisioning** in certain setups. Modifying a directory differs from modifying bytes inside a file.
 
-### 4.2. Mẫu thư mục riêng
+### 4.2. Dedicated Directory Pattern
 
 ```bash
 chmod 700 /opt/billing/private-keys
 chmod 600 /opt/billing/private-keys/signing-private.pem
 ```
 
-`0700` = `rwx------`, chỉ owner có quyền liệt kê, thay entries và traverse vào thư mục theo POSIX bits.
+`0700` = `rwx------`: only the owner lists, modifies entries, and traverses into the directory per POSIX bits.
 
-**Cần kiểm tra owner của cả thư mục và file.** Nếu service chạy bằng `billing-svc` nhưng file thuộc `root` với mode `0600`, service thường không đọc được. Không giải quyết bằng `chmod 777`; hãy điều chỉnh ownership, group/ACL hoặc provisioning theo thiết kế.
+**Verify ownership of both directory and file.** If the service runs as `billing-svc` while the file belongs to `root` with `0600`, the service fails to read. Never fix it with `chmod 777`; fix ownership, groups/ACLs, or provisioning properly.
 
-### 4.3. Quyền của các thư mục cha
+### 4.3. Parent Directory Permissions
 
-Đường dẫn:
+For path:
 
 ```text
 /opt/billing/private-keys/signing-private.pem
 ```
 
-cần kiểm tra cả:
+also check:
 
 ```text
 /opt
@@ -232,51 +232,51 @@ cần kiểm tra cả:
 /opt/billing/private-keys
 ```
 
-Các thư mục cha có thể cho user khác **đổi hoặc thay** tên thư mục đích nếu quyền ghi và cấu trúc cho phép. Một file mode `0600` không bảo vệ được khỏi **path substitution** nếu ứng dụng đi qua đường dẫn bị attacker kiểm soát.
+Parent directories can let other users **swap or replace** the target directory if writable and structured permissively. A `0600` file cannot defend against **path substitution** if the app traverses an attacker-controlled directory.
 
-Trên Linux có thể kiểm tra bằng lệnh `namei -l` (khi tool có sẵn) và công cụ đọc ACL. Không giả định công cụ này tồn tại trên mọi Unix.
+On Linux, inspect with `namei -l` (where installed) alongside ACL inspection tools. Never assume that command exists on every Unix.
 
-### 4.4. Mẫu cho service đọc nhưng không được tự thay key
+### 4.4. Pattern Allowing a Service to Read Without Modifying Keys
 
-Một thiết kế chặt hơn:
+A tighter design:
 
 ```text
 /opt/billing/keys/
-    owner: root hoặc key-provisioner
+    owner: root or key-provisioner
     group: billing-key-readers
     directory: 0750
 
 signing-private.pem:
-    owner: root hoặc key-provisioner
+    owner: root or key-provisioner
     group: billing-key-readers
-    file: 0440 hoặc 0640 theo workflow
+    file: 0440 or 0640 per workflow
 ```
 
-Dịch vụ chỉ thuộc group được phép đọc. Một `0440` với **directory không ghi được bởi group** có thể giúp giới hạn khả năng sửa của service.
+The service joins only the authorized reader group. `0440` inside a **non-group-writable directory** limits the service's ability to tamper with the key.
 
-Nhưng group membership cấp quyền cho **mọi process trong group**. Cần kiểm tra những tài khoản nào cùng GID, quyền supplementary groups và các ACL khác. Không tạo một nhóm `all-services` đọc mọi private key.
+Still, group membership grants access to **every process in that group**. Audit which accounts share that GID, supplementary groups, and ACLs. Never create an `all-services` group able to read every private key.
 
-### 4.5. Sticky bit không thay thế quyền thư mục an toàn
+### 4.5. The Sticky Bit Does Not Replace Safe Directory Permissions
 
-Thư mục như `/tmp` thường có sticky bit để hạn chế xóa/rename file người khác trong thư mục world-writable. Nhưng **đừng dùng `/tmp` làm nơi cất private key dài hạn** chỉ vì file có mode `0600` và `/tmp` có sticky bit.
+Directories like `/tmp` use the sticky bit to restrict deleting/renaming others' files inside world-writable directories. **Never store long-lived private keys in `/tmp`** merely because the file is `0600` and `/tmp` has a sticky bit.
 
-Có thêm rủi ro symlink, path prediction, quá trình dọn tự động, mount configuration và metadata exposure. Dùng thư mục do provisioner sở hữu với quyền chặt chẽ.
+Symlinks, predictable paths, automated cleanup jobs, mount options, and metadata leaks add risk. Use provisioner-owned directories with strict permissions.
 
 ---
 
-## 5. UID, GID và danh tính tiến trình quyết định quyền thực tế
+## 5. UID, GID, and Process Identity Determine Actual Access
 
-### 5.1. Quyền được xét theo credential của process
+### 5.1. Access Is Evaluated Against Process Credentials
 
-Một tiến trình Java không “là người sở hữu file” chỉ vì cấu hình có:
+A Java process does not "own a file" simply because config says:
 
 ```text
 service.name=billing
 ```
 
-Kernel kiểm soát quyền dựa trên **UID/GID, supplementary groups, ACL, capabilities và các lớp bảo mật khác**.
+The kernel checks **UID/GID, supplementary groups, ACLs, capabilities, and mandatory security layers**.
 
-Ví dụ:
+Example:
 
 ```text
 Java process UID: billing-svc
@@ -284,11 +284,11 @@ Key file owner:   root
 Key file mode:    0600
 ```
 
-Dịch vụ thường không có quyền đọc; với `0640`, nếu nhóm file là `billing-key-readers` và process thuộc group đó, nó có thể đọc theo group.
+The service cannot read it; with `0640` and group `billing-key-readers` matching the process's group membership, it reads via group access.
 
-### 5.2. Cách kiểm tra trên Linux
+### 5.2. Inspecting on Linux
 
-Các lệnh minh họa sau chỉ **đọc metadata**, không in raw key:
+These illustrative commands **read metadata only**, never raw keys:
 
 ```bash
 id billing-svc
@@ -297,116 +297,116 @@ ls -l /opt/billing/private-keys/signing-private.pem
 stat -c '%a %U %G %n' /opt/billing/private-keys/signing-private.pem
 ```
 
-Cú pháp `stat -c` là dạng phổ biến trên GNU/Linux, có thể khác trên macOS/BSD.
+`stat -c` syntax is common on GNU/Linux and differs on macOS/BSD.
 
-Để kiểm tra những người dùng khác có thể truy cập:
+To inspect extended permissions:
 
 ```bash
 getfacl /opt/billing/private-keys/signing-private.pem
 getfacl /opt/billing/private-keys
 ```
 
-`getfacl` không nhất thiết được cài mặc định. Khi đánh giá sản xuất, cần bổ sung kết quả **actual access test** dưới principal bị cấm và principal được phép.
+`getfacl` is not always pre-installed. Production validation should include **actual access tests** under both denied and authorized principals.
 
-### 5.3. Không giải quyết lỗi permission bằng chạy service dưới root
+### 5.3. Never Fix Permission Errors by Running Services as Root
 
-Chạy mọi ứng dụng bằng root để đọc key:
+Running apps as root just to read keys:
 
 ```text
 java service -> UID 0
 ```
 
-làm tăng blast radius khi process bị compromise. Với các key files cần quyền cao, nên dùng provisioning/secret delivery tạo ownership và ACL phù hợp, hoặc chuyển thao tác mật mã vào KMS/HSM.
+inflates blast radius if the process is compromised. Use provisioning/secret delivery creating proper ownership and ACLs, or move cryptographic operations into KMS/HSM.
 
-### 5.4. Một UID chung cho nhiều service là rủi ro
+### 5.4. Sharing One UID Across Services Is Risky
 
-Nếu `orders-service` và `payments-service` chạy cùng UID:
+If `orders-service` and `payments-service` share one UID:
 
 ```text
-UID=1000 cho cả hai process
+UID=1000 for both processes
 ```
 
-thì mode `0600` trên file do UID=1000 sở hữu **không ngăn tiến trình còn lại** đọc file đó, nếu đường dẫn và lớp bảo mật khác cho phép.
+then mode `0600` owned by UID=1000 **does not stop the other process** from reading that file when paths and other controls allow.
 
-**Tách service identities** là điều kiện quan trọng. Trên hệ multi-tenant, file permissions chỉ là một phần; có thể cần tách container, host, namespace, MAC policy hoặc HSM/KMS riêng.
+**Isolating service identities** is essential. In multi-tenant systems, file permissions are only one layer; separate containers, hosts, namespaces, MAC policies, or dedicated HSM/KMS boundaries may be required.
 
 ---
 
-## 6. `umask`: Ngăn file bị tạo quá rộng ngay từ đầu
+## 6. `umask`: Preventing Overly Broad Permissions at File Creation
 
-### 6.1. `chmod` sau khi tạo có thể quá muộn
+### 6.1. `chmod` After Creation Can Be Too Late
 
-Quy trình yếu:
+Weak workflow:
 
 ```bash
 write-private-key-to-file
 chmod 600 private.key
 ```
 
-Trong khoảng giữa hai bước, file có thể mang quyền mặc định rộng hơn cần thiết, tùy ứng dụng, `umask` và filesystem. Quy trình có thể bị ngắt trước `chmod`, để lại secret lộ.
+Between those two steps, the file may inherit broader default permissions depending on the app, `umask`, and filesystem. The workflow could also fail before `chmod`, leaving the secret exposed.
 
-**Ưu tiên tạo file với quyền mong muốn tại thời điểm tạo**.
+**Create files with restrictive permissions atomically at creation time.**
 
-### 6.2. Tính mode từ `umask`
+### 6.2. Computing Modes from `umask`
 
-Các mức khởi tạo thường dùng trong POSIX:
+Typical POSIX creation defaults:
 
 ```text
-File mới:      0666 & ~umask
-Directory mới: 0777 & ~umask
+New file:      0666 & ~umask
+New directory: 0777 & ~umask
 ```
 
-Với:
+With:
 
 ```bash
 umask 077
 ```
 
-kết quả thông thường:
+typical result:
 
 ```text
 regular file -> 0600
 directory    -> 0700
 ```
 
-Với `umask 027`:
+With `umask 027`:
 
 ```text
 regular file -> 0640
 directory    -> 0750
 ```
 
-Đây là mô hình POSIX cơ bản. ACL mặc định, filesystem và API tạo file có thể ảnh hưởng kết quả; **phải kiểm tra quyền thực tế sau provision**.
+This is the base POSIX model. Default ACLs, filesystems, and creation APIs can alter results; **verify actual permissions after provisioning**.
 
-### 6.3. `umask` có phạm vi process
+### 6.3. `umask` Is Process-Scoped
 
-Ví dụ cho shell provisioning:
+In a provisioning shell:
 
 ```bash
 umask 077
 ```
 
-Giá trị này áp dụng cho shell và các child process kế thừa theo môi trường OS, không tự thay đổi permission của các file đã tồn tại và không phải policy cho mọi service trên host.
+applies to the shell and inheriting child processes per OS semantics; it does not retroactively change existing files and is not a host-wide policy for other services.
 
-Trong systemd có thể có cấu hình `UMask=` ở unit tùy môi trường; nhưng cần kiểm tra kết quả thực tế, không giả định mọi tool đều tôn trọng như nhau.
+In systemd, `UMask=` may exist on unit files depending on the environment; verify actual outcomes rather than assuming all tools honor it identically.
 
-### 6.4. Sử dụng temp files an toàn
+### 6.4. Safe Temporary Files
 
-Nên tạo temp file trong **thư mục riêng đáng tin cậy** với quyền giới hạn khi tạo. Tránh chuỗi tên đoán được như:
+Create temporary files inside a **dedicated trusted directory** with restrictive permissions upfront. Avoid predictable paths like:
 
 ```text
 /tmp/private-key-123.pem
 ```
 
-và tránh việc ghi raw key vào stdout, command arguments hoặc log khi dựng file. Lưu ý một số công cụ tạo temp file an toàn có default permissions tốt hơn, nhưng vẫn phải kiểm chứng khi dùng trong workflow cấp secret.
+and avoid passing raw keys on stdout, command arguments, or logs when building files. Dedicated secure-temp utilities often set safer defaults, yet still require verification inside secret-provisioning workflows.
 
 ---
 
-## 7. POSIX ACL: Vì sao `ls -l` chưa đủ?
+## 7. POSIX ACLs: Why `ls -l` Is Not Enough
 
-### 7.1. ACL mở rộng có thể cấp quyền cho user hoặc group cụ thể
+### 7.1. Extended ACLs Can Grant Rights to Specific Users or Groups
 
-Ngoài owner/group/others, một filesystem có thể hỗ trợ ACL:
+Beyond owner/group/others, filesystems may support ACLs:
 
 ```text
 user::rw-
@@ -416,151 +416,151 @@ mask::r--
 other::---
 ```
 
-Đây là ví dụ ACL để minh họa. Các bit `rwx` trên output `ls -l` có thể không cho biết hết danh sách principal có quyền.
+Illustrative ACL output. Mode bits from `ls -l` alone may not disclose every principal holding access.
 
-Lệnh kiểm tra:
+Inspection command:
 
 ```bash
 getfacl /opt/billing/private-keys/signing-private.pem
 ```
 
-Không nên kết luận chỉ từ `chmod 600` nếu filesystem/ACL có quy tắc đặc biệt hoặc host policy khác cần xem.
+Never draw conclusions solely from `chmod 600` when filesystems/ACLs or host security policies apply.
 
-### 7.2. ACL và effective permissions
+### 7.2. ACLs and Effective Permissions
 
-POSIX ACL có **mask** giới hạn quyền hiệu lực đối với một số entry user/group được chỉ định. Vì vậy một ACL entry có `r--` chưa chắc thực sự đọc được nếu mask không cho phép.
+POSIX ACLs include a **mask** capping effective permissions for named user/group entries. Thus a `user:...:r--` entry may still be denied if the mask disallows reading.
 
-Khi đánh giá:
+When auditing:
 
-1. Đọc ACL đầy đủ.
-2. Kiểm tra owner/group thực tế.
-3. Hiểu default ACL trên thư mục tạo file.
-4. Test bằng tài khoản service được phép và tài khoản bị cấm.
-5. Xem mount/NFS policy/SELinux khi phù hợp.
+1. Read full ACLs.
+2. Verify actual owner/group.
+3. Check default ACLs on the containing directory.
+4. Test with both authorized and denied service accounts.
+5. Check mount options, NFS policies, and SELinux where applicable.
 
-### 7.3. Khi nào dùng ACL thay vì group?
+### 7.3. When to Use ACLs Instead of Groups?
 
-Nếu một service account được phép đọc riêng một key nhưng không muốn đưa nó vào group có nhiều key khác, ACL có thể giúp cấp quyền **theo đúng principal**. Tuy nhiên ACL làm tăng độ phức tạp của inventory, migration, backup và debugging.
+If one service account needs read access to a single key without joining a group holding many keys, an ACL can grant **principal-specific access**. However, ACLs complicate inventory, migration, backups, and debugging.
 
-Một lệnh Linux ví dụ khi người vận hành đã có approval:
+Illustrative Linux command once approved:
 
 ```bash
 setfacl -m u:billing-svc:r-- /opt/billing/private-keys/signing-private.pem
 ```
 
-**Không áp dụng máy móc**: cần kiểm tra mask, directory traversal và quyền thay file. Mọi ví dụ thay đổi ACL cần triển khai trong test/staging trước khi dùng production.
+**Never apply blindly**: verify masks, directory traversal, and modification rights. Test all ACL changes in staging before production.
 
-### 7.4. Default ACL kế thừa
+### 7.4. Inherited Default ACLs
 
-Một thư mục có default ACL có thể tạo ra file với các quyền khác so với kỳ vọng từ `umask`. Vì vậy không chỉ kiểm tra script đã gọi `umask 077`; **kiểm tra actual file permissions và ACL** sau key delivery/rotation.
+A directory carrying a default ACL can produce new files with permissions different from `umask` expectations. Never stop at confirming a script ran `umask 077`; **inspect actual file permissions and ACLs** after key delivery or rotation.
 
 ---
 
-## 8. Windows: NTFS ACL không phải `chmod 600`
+## 8. Windows: NTFS ACLs Are Not `chmod 600`
 
-### 8.1. Mô hình quyền Windows
+### 8.1. Windows Permission Model
 
-Trên Windows, NTFS sử dụng **Access Control Lists (ACL)** với các Access Control Entries (ACE) cho user, group, service identity và hệ thống.
+On Windows, NTFS uses **Access Control Lists (ACLs)** containing Access Control Entries (ACEs) for users, groups, service identities, and the system.
 
-Các khái niệm cần kiểm tra:
+Verify:
 
-- **Owner** của file.
-- **DACL**: principal nào được Allow/Deny Read/Write/Modify/Full Control.
-- **Inherited permissions** từ parent directory.
-- **Service identity** như domain service account hoặc service SID.
-- **Administrative/SYSTEM privileges** và khả năng nâng quyền.
-- **EFS/BitLocker/DPAPI** nếu thiết kế có thêm encryption.
+- File **Owner**.
+- **DACL**: which principals hold Allow/Deny Read/Write/Modify/Full Control.
+- **Inherited permissions** from parent directories.
+- **Service identities** such as domain service accounts or service SIDs.
+- **Administrative/`SYSTEM` privileges** and elevation paths.
+- **EFS/BitLocker/DPAPI** when encryption is layered on.
 
-Không áp dụng `chmod 600` làm control chính trên NTFS rồi giả định có hiệu quả giống POSIX.
+Never treat `chmod 600` as a primary control on NTFS or assume identical POSIX semantics.
 
-### 8.2. Nguyên tắc ACL cho private key file
+### 8.2. ACL Principles for Private Key Files
 
-Ví dụ directory:
+Example path:
 
 ```text
 C:\ProgramData\Billing\Keys\signing-private.p8
 ```
 
-Một chính sách có thể yêu cầu:
+A policy may require:
 
-- `BillingService` chỉ **Read** key cần dùng.
-- Key provisioner/administrator chuyên trách có quyền thay file theo workflow.
-- `SYSTEM` và nhóm quản trị được xử lý theo policy hệ thống.
-- Không để các nhóm rộng như `Everyone` hoặc `Users` có Read/Modify không cần thiết.
-- Không để parent directory có quyền ghi/đổi ACL rộng.
-- Có audit cho thay quyền hoặc thay nội dung key.
+- `BillingService` granted **Read** only on its designated key.
+- Dedicated key provisioner/administrator permitted to replace files per workflow.
+- `SYSTEM` and admin groups handled per system policy.
+- No overly broad groups like `Everyone` or `Users` holding unnecessary Read/Modify rights.
+- No broad write/ACL-change rights on parent directories.
+- Auditing enabled on permission edits and key modifications.
 
-**Cấu hình ACL cụ thể phụ thuộc dịch vụ, domain, backup/EDR và cấu trúc host.** Đừng tự xóa ACE của SYSTEM hoặc Administrators chỉ vì muốn “tăng bảo mật”; có thể làm hỏng recovery/maintenance.
+**Exact ACLs depend on services, domains, backup/EDR agents, and host design.** Never strip `SYSTEM` or `Administrators` blindly "for tighter security"—that can break recovery and maintenance.
 
-### 8.3. Kiểm tra thay vì đoán
+### 8.3. Inspect Instead of Guessing
 
-PowerShell có thể đọc ACL:
+PowerShell inspects ACLs:
 
 ```powershell
 Get-Acl 'C:\ProgramData\Billing\Keys\signing-private.p8' |
     Format-List
 ```
 
-Công cụ `icacls` cũng có thể hiển thị ACL:
+`icacls` also displays ACLs:
 
 ```powershell
 icacls 'C:\ProgramData\Billing\Keys\signing-private.p8'
 ```
 
-Đây chỉ là lệnh kiểm tra metadata. Khi thay ACL, nên dùng mẫu đã được review, triển khai với account phù hợp và **kiểm thử service vẫn đọc được key trong khi tài khoản không được phép bị chặn**.
+These inspect metadata only. When modifying ACLs, apply reviewed templates under proper accounts and **verify the service reads the key while unauthorized accounts are blocked**.
 
-### 8.4. EFS, DPAPI và BitLocker không thay ACL
+### 8.4. EFS, DPAPI, and BitLocker Do Not Replace ACLs
 
-- **BitLocker** giúp bảo vệ dữ liệu trên ổ đĩa khi ổ không được mở khóa theo mô hình cụ thể.
-- **EFS** có thể mã hóa file theo danh tính/chứng thư Windows.
-- **DPAPI** hỗ trợ bảo vệ secret bằng cơ chế của nền tảng.
-- **Windows Certificate Store/CNG KSP** có thể giữ private keys qua API/ACL của key container, thay vì một PEM file đơn giản.
+- **BitLocker** protects data on disks when locked per its threat model.
+- **EFS** encrypts files per Windows identity/certificate.
+- **DPAPI** protects secrets using platform mechanisms.
+- **Windows Certificate Store / CNG KSP** can protect private keys via key-container APIs/ACLs rather than bare PEM files.
 
-Các công nghệ này **không thay thế** authorization, credential lifecycle và protection khi ứng dụng đang chạy. Đối với private key quan trọng, một key container/TPM/HSM-backed provider có thể phù hợp hơn tự lưu raw PEM.
+These technologies **do not replace** authorization, credential lifecycles, or runtime protection. For critical private keys, a key container/TPM/HSM-backed provider often beats managing raw PEM files.
 
-### 8.5. macOS và BSD
+### 8.5. macOS and BSD
 
-Các hệ Unix khác có POSIX mode nhưng cú pháp `stat`, ACL, keychain và sandbox/mandatory controls có thể khác Linux. Trên macOS, **Keychain** hoặc cơ chế quản lý khóa nền tảng thường đáng cân nhắc hơn một private key file tự quản lý.
+Other Unix systems implement POSIX modes, yet `stat` flags, ACLs, keychains, and sandboxing/mandatory controls differ from Linux. On macOS, **Keychain** or platform key management is often preferable to self-managed private key files.
 
 ---
 
-## 9. Phân loại file: Không phải file nào có chữ “key” cũng là secret
+## 9. File Classification: Not Every File Named "Key" Is Secret
 
-| File/vật liệu | Có bí mật không? | Quyền đọc thường hướng tới | Cần bảo vệ integrity? |
+| File / Material | Secret? | Typical Target Read Access | Needs Integrity Protection? |
 |---|---|---|---|
-| Private key PEM/DER/PKCS#8 | **Có** | Service cần dùng và provisioner. | Có. |
-| Symmetric AES/HMAC key raw | **Có** | Tối thiểu; ưu tiên KMS/HSM/secret manager. | Có. |
-| PKCS#12 chứa private key | **Có** | Service/provisioner; thường kết hợp keystore password. | Có. |
-| Public certificate `.crt` | Thường không | Có thể đọc rộng. | **Có**, tránh thay trust. |
-| Public key `.pub` | Không chứa private secret | Có thể phân phối công khai. | Có, cần trust mapping. |
-| Java truststore | Thường chứa CA/public cert, có thể có metadata khác | Có thể đọc bởi ứng dụng, chỉnh sửa rất hạn chế. | **Rất quan trọng**. |
-| Java keystore | Tùy nội dung; có thể chứa private/secret key | Theo sensitive contents. | Có. |
-| KMS key ID/alias | Không phải raw key | Theo access policy metadata. | Có, tránh confused deputy/nhầm đích. |
-| Config chứa keystore password | **Có** | Chỉ process/provisioner cần. | Có. |
-| Wrapped DEK | Được mã hóa/bọc, không phải raw key | Tùy threat model; vẫn cần metadata/AAD integrity. | Có. |
-| SSH `authorized_keys` | Public keys được phép đăng nhập | Không nhất thiết bí mật, nhưng sửa file là rủi ro authentication. | **Có**. |
+| PEM/DER/PKCS#8 private key | **Yes** | Target service and provisioner only. | Yes. |
+| Raw symmetric AES/HMAC key | **Yes** | Minimal; prefer KMS/HSM/secret manager. | Yes. |
+| PKCS#12 with private key | **Yes** | Service/provisioner; pair with keystore password. | Yes. |
+| Public certificate `.crt` | Usually no | Broader read permissible. | **Yes**, prevent trust substitution. |
+| Public key `.pub` | Contains no private secret | Distributable publicly. | Yes; requires trust mapping. |
+| Java truststore | Usually CA/public certs, possible metadata | Readable by app; tightly restrict writes. | **Critical**. |
+| Java keystore | Depends on contents; may hold private/secret keys | Match sensitive contents. | Yes. |
+| KMS key ID/alias | Not raw key | Match metadata access policy. | Yes; prevent confused deputy/wrong target. |
+| Config holding keystore password | **Yes** | Process/provisioner only. | Yes. |
+| Wrapped DEK | Encrypted/wrapped, not raw key | Per threat model; still needs metadata/AAD integrity. | Yes. |
+| SSH `authorized_keys` | Authorized public login keys | Non-secret, yet tampering grants login access. | **Yes**. |
 
-**Sai lầm:** lưu private key dưới đuôi `.txt` rồi coi không cần bảo vệ, hoặc coi `.p12` luôn an toàn chỉ vì có password.
+**Mistake:** saving a private key as `.txt` and skipping protection, or assuming `.p12` is always safe simply because it has a password.
 
-### 9.1. Key file có thể chứa nhiều đối tượng
+### 9.1. Key Files Can Hold Multiple Objects
 
-Một PKCS#12 keystore có thể chứa private key, certificate chain và các entry khác. Không suy ra file chỉ chứa public cert từ tên `truststore.p12` nếu chưa kiểm tra nội dung/semantics bằng cách an toàn.
+A PKCS#12 keystore can bundle private keys, certificate chains, and other entries. Never assume a file holds only public certificates based on the filename `truststore.p12` without safely inspecting contents/semantics.
 
-### 9.2. Metadata cũng có thể nhạy cảm
+### 9.2. Metadata Can Also Be Sensitive
 
-Tên file như:
+A path like:
 
 ```text
 /keys/tenant-personal-email@example.com/payment-master.pem
 ```
 
-có thể tiết lộ PII và kiến trúc. Ưu tiên opaque IDs và registry metadata hạn chế quyền đọc. Không xem tên file hoặc key ID là một secret, nhưng vẫn quản lý privacy và tính toàn vẹn.
+leaks PII and architecture. Prefer opaque IDs and read-restricted registry metadata. Do not treat filenames or key IDs as secrets, yet protect privacy and integrity.
 
 ---
 
-## 10. SSH: Quyền file ảnh hưởng trực tiếp đến authentication
+## 10. SSH: File Permissions Directly Gate Authentication
 
-### 10.1. Mẫu quyền phổ biến cho private key
+### 10.1. Standard Permission Layout for Private Keys
 
 ```bash
 chmod 700 ~/.ssh
@@ -568,35 +568,35 @@ chmod 600 ~/.ssh/id_ed25519
 chmod 644 ~/.ssh/id_ed25519.pub
 ```
 
-Đây là những giá trị điển hình trên Unix cho một tài khoản cá nhân; OpenSSH còn có các yêu cầu kiểm tra quyền của các thư mục liên quan trong những cấu hình nhất định.
+These are typical Unix settings for personal accounts; OpenSSH also enforces strict permission checks on related directories in standard configurations.
 
-**Không dùng private SSH key trong repository, container image hoặc artifact công khai.** Nếu một SSH key đã bị commit rồi xóa khỏi Git working tree, bản sao trong history/artifact vẫn có thể tồn tại; cần revoke/rotate.
+**Never place private SSH keys in repositories, container images, or public artifacts.** If an SSH key is committed and removed later, history/artifact copies persist; revoke and rotate.
 
-### 10.2. `authorized_keys` và integrity
+### 10.2. `authorized_keys` and Integrity
 
-File `~/.ssh/authorized_keys` lưu **public keys được phép** đăng nhập, không chứa private key, nhưng nếu attacker có quyền ghi vào file này, họ có thể thêm public key của họ để được cấp quyền theo cấu hình SSH server.
+`~/.ssh/authorized_keys` holds **authorized public keys**, not private keys, yet an attacker able to write to it can add their own public key to gain login access per SSH server policy.
 
-Do đó protection đối với `authorized_keys` tập trung vào **integrity**, directory ownership và policy authentication. `chmod 600` là cấu hình thường dùng, không phải cơ chế duy nhất.
+Protection for `authorized_keys` centers on **integrity**, directory ownership, and auth policy. `chmod 600` is typical, not the sole safeguard.
 
-### 10.3. SSH agent giảm nhu cầu copy raw private key
+### 10.3. SSH Agents Reduce Raw Private Key Copying
 
-Một SSH agent có thể giữ private key/passphrase hoặc thao tác ký theo cấu trúc riêng, giúp ứng dụng không liên tục đọc một file raw key ở nhiều nơi. Tuy nhiên agent socket, forward agent và quyền sử dụng agent vẫn là bề mặt tấn công.
+An SSH agent can hold private keys/passphrases or perform signing in isolation, keeping apps from reading raw key files everywhere. Still, agent sockets, agent forwarding, and usage rights remain attack surfaces.
 
-Không coi việc có agent là bằng chứng HSM-backed. Một agent có thể dùng software private key hoặc hardware token tùy cấu hình.
+Never equate using an agent with HSM backing: agents can hold software private keys or hardware tokens depending on configuration.
 
-### 10.4. Host key và client identity khác nhau
+### 10.4. Host Keys Differ from Client Identities
 
-- **Server host key** chứng thực máy chủ SSH; lộ private host key ảnh hưởng tin cậy server.
-- **User/client private key** chứng thực một tài khoản/identity.
-- **Public host key/known_hosts** cần kiểm soát integrity để tránh tin sai server.
+- **Server host keys** authenticate SSH servers; leaking private host keys undermines server trust.
+- **User/client private keys** authenticate accounts/identities.
+- **Public host keys / `known_hosts`** require integrity protection to prevent trusting rogue servers.
 
-Naming, ownership và rotation phải phân biệt rõ mục đích từng khóa.
+Naming, ownership, and rotation must distinguish each key's purpose.
 
 ---
 
-## 11. Java TLS/mTLS: Keystore, truststore và file permission
+## 11. Java TLS/mTLS: Keystores, Truststores, and File Permissions
 
-### 11.1. Sơ đồ đọc keystore
+### 11.1. Keystore Loading Flow
 
 ```mermaid
 sequenceDiagram
@@ -609,82 +609,82 @@ sequenceDiagram
     Java->>KS: Load keystore + password/key provider
     KS-->>Java: Private key access / key managers
     Java->>Peer: TLS/mTLS handshake
-    Note over Java,KS: Key có thể tồn tại trong memory nếu file-based
+    Note over Java,KS: Key can reside in memory if file-based
 ```
 
-Một file permission đúng **không tự bảo đảm** TLS endpoint tin đúng CA hoặc client certificate hợp lệ. Cần cấu hình trust chain, hostname verification, protocol version, cipher suite và certificate renewal.
+Proper file permissions **do not guarantee** TLS endpoints trust the right CAs or client certificates. Configure trust chains, hostname verification, protocol versions, cipher suites, and certificate renewals.
 
-### 11.2. PKCS#12 và JKS
+### 11.2. PKCS#12 and JKS
 
-Java có thể dùng **PKCS#12** hoặc các keystore format/provider khác. Mật khẩu keystore có vai trò bảo vệ theo khả năng định dạng/provider, nhưng:
+Java supports **PKCS#12** and other keystore formats/providers. Keystore passwords offer protection per format/provider capabilities, yet:
 
-- Password yếu có thể bị brute-force nếu attacker có file.
-- Một số định dạng/entry có semantics riêng về integrity và confidentiality.
-- Mật khẩu bị log hoặc nằm trong config đọc công khai làm mất lớp bảo vệ.
-- Một process đã mở keystore có thể giữ private key trong memory.
-- File được bảo vệ bằng password không thay thế `0600`/ACL tối thiểu.
+- Weak passwords can be brute-forced offline if attackers grab the file.
+- Formats/entries vary in integrity and confidentiality semantics.
+- Logged or publicly readable config passwords defeat password protection.
+- Once opened, processes can hold private keys in memory.
+- Password encryption never replaces `0600`/least-privilege ACLs.
 
-**Tách nguồn lưu password khỏi file keystore** theo thiết kế, dùng secret manager/identity hoặc API OS phù hợp. Không ghi `-storepass MyPassword` vào shell command hay CI logs nếu có nguy cơ lộ qua history/process list.
+**Separate password storage from keystore files** using secret managers/identities or OS APIs. Never pass `-storepass MyPassword` in shell commands or CI logs where process lists or shell history record them.
 
-### 11.3. Đọc file chỉ bằng service account
+### 11.3. Read Access Strictly by Service Account
 
-Trong một service production:
+In production services:
 
 ```text
 Key file owner: provisioner/root
 Key file group: tls-client-readers
-Mode file: 0440 hoặc 0640 theo workflow
-Directory: 0750, không group-write
-Service UID: billing-svc (thành viên readers theo policy)
+File mode: 0440 or 0640 per workflow
+Directory: 0750, no group-write
+Service UID: billing-svc (member of readers per policy)
 ```
 
-Ưu điểm của mẫu này là service có thể đọc key để khởi tạo TLS nhưng không có quyền sửa file/directory trực tiếp. Người có quyền thay key phải thuộc provisioning workflow.
+This lets the service read keys for TLS initialization while barring direct modification of files/directories. Key replacement stays restricted to provisioning workflows.
 
-Nếu service chỉ có thể khởi chạy khi chạy root, cần xem lại UID/GID, container mount, thư mục cha, ACL hoặc key provider; **không nới sang `chmod 777`**.
+If a service starts only as root, fix UID/GID, container mounts, parent directories, ACLs, or key providers—**never relax to `chmod 777`**.
 
-### 11.4. Truststore bị thay cũng nguy hiểm
+### 11.4. Modifiable Truststores Are Just as Dangerous
 
-Nếu một process ít đặc quyền được phép ghi truststore, attacker có thể thêm CA giả. Khi đó **tính xác thực peer** bị phá dù private key của dịch vụ chưa lộ.
+If a low-privilege process can write to a truststore, an attacker can inject a rogue CA, breaking **peer authentication** even without stealing the service's private key.
 
-Vì vậy truststore có thể `0644` hoặc cấu hình phù hợp để đọc rộng, nhưng **quyền ghi phải hạn chế nghiêm ngặt** và file hash/config drift nên được kiểm tra.
+Truststores may be `0644` or suitably readable, yet **write permissions must be strictly restricted** and file hashes/config drift monitored.
 
-### 11.5. Ưu tiên key handle khi cần non-exportable
+### 11.5. Prefer Key Handles When Non-Exportability Is Required
 
-Nếu private signing/TLS key phải được bảo vệ non-exportable trong HSM, Java có thể dùng provider hoặc cơ chế tương thích để thực hiện tác vụ key mà không xuất plaintext private key thành file.
+When signing/TLS private keys must stay non-exportable inside an HSM, Java uses compatible providers or APIs to perform operations without exporting plaintext private keys to disk.
 
-Khi đó đối tượng kiểm soát chuyển từ:
+Control focus shifts from:
 
 ```text
-private-key.pem và chmod
+private-key.pem and chmod
 ```
 
-sang:
+to:
 
 ```text
-HSM key object + key usage attributes + IAM/token
-+ provider configuration + service account + audit
+HSM key object + key usage attributes + IAM/tokens
++ provider configuration + service account + auditing
 ```
 
-File permission vẫn áp dụng cho **provider config, token/credential, socket và certificate** nếu các thành phần này có trên disk.
+File permissions still govern **provider configs, tokens/credentials, sockets, and certificates** stored on disk.
 
 ---
 
-## 12. Java 17: Tạo file demo an toàn ngay lúc tạo
+## 12. Java 17: Creating a Demo File Securely at Creation Time
 
-Code dưới đây minh họa **quy trình tạo file** trên filesystem hỗ trợ POSIX attributes. Nó **không ghi private key thật**; nội dung là một chuỗi huấn luyện không phải bí mật.
+This code demonstrates **file creation** on a POSIX-supporting filesystem. It **writes no real private key**; contents are a non-secret training string.
 
-Thiết kế:
+Design:
 
-1. Chỉ nhận đường dẫn directory do **operator đáng tin cậy** cung cấp.
-2. Tạo thư mục mới mode `0700`, không dùng một thư mục sẵn có có thể bị attacker sửa.
-3. Tạo temp file với **POSIX attributes `0600` ngay tại lúc tạo**.
-4. Ghi nội dung demo.
-5. Chuyển temp file tới tên đích trong **cùng thư mục** bằng atomic move nếu filesystem hỗ trợ.
-6. Kiểm tra quyền file/directory và owner sau khi tạo.
-7. Không fallback âm thầm sang filesystem không hỗ trợ POSIX.
-8. Không in nội dung file.
+1. Accept only directory paths supplied by **trusted operators**.
+2. Create a fresh `0700` directory, rather than reusing a potentially attacker-writable directory.
+3. Create a temp file with **POSIX attributes `0600` atomically at creation**.
+4. Write demo contents.
+5. Move the temp file to its target name in the **same directory** via atomic move if supported.
+6. Verify file/directory permissions and ownership afterward.
+7. Never silently fall back on non-POSIX filesystems.
+8. Never print file contents.
 
-Đây là bài tập lập trình, **không phải một secret manager hoặc quy trình tạo private key production**.
+This is a programming exercise, **not a secret manager or production private-key provisioning tool**.
 
 ```java
 import java.io.IOException;
@@ -744,8 +744,8 @@ public final class SecureKeyFileDemo {
                     "POSIX file permissions are not supported");
         }
 
-        // Chỉ hoạt động trên đường dẫn mới. Không reuse dir
-        // và không để attacker ghi trong các parent directories.
+        // Works only on a fresh path. Never reuse dirs or let
+        // attackers write inside any parent directories.
         FileAttribute<Set<PosixFilePermission>> dirAttrs =
                 PosixFilePermissions.asFileAttribute(
                         DIR_PERMISSIONS);
@@ -764,7 +764,7 @@ public final class SecureKeyFileDemo {
         try {
             requireExactPermissions(temp, FILE_PERMISSIONS);
 
-            // Chỉ ghi dữ liệu huấn luyện; KHÔNG phải raw secret.
+            // Write training text only; NEVER a raw secret.
             Files.writeString(
                     temp,
                     "TRAINING DATA ONLY - NOT A CRYPTOGRAPHIC KEY\n",
@@ -781,7 +781,7 @@ public final class SecureKeyFileDemo {
                         temp, target,
                         StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException ex) {
-                // Không âm thầm chuyển sang copy rồi chmod.
+                // Never silently fall back to copy + chmod.
                 throw new IOException("Atomic move is required", ex);
             }
 
@@ -796,55 +796,55 @@ public final class SecureKeyFileDemo {
             System.out.println("Directory created with 0700");
 
         } finally {
-            // Nếu đã move, temp không còn; nếu lỗi, xóa file
-            // demo tạm. Không tuyên bố xóa an toàn bytes trên disk.
+            // If moved, temp is gone; on error, delete temporary demo
+            // file. Do not claim secure erasure of disk bytes.
             Files.deleteIfExists(temp);
         }
     }
 }
 ```
 
-### 12.1. Kết quả dự kiến
+### 12.1. Expected Output
 
-Nếu chạy trên filesystem POSIX có thư mục cha đáng tin và quyền cần thiết:
+When run on a POSIX filesystem with trusted parent directories and required privileges:
 
 ```text
 Demo file created with 0600
 Directory created with 0700
 ```
 
-Đây là **kết quả kỳ vọng**, không phải báo cáo chương trình đã được compile/test trên mọi provider, OS hoặc filesystem.
+This is **expected output**, not a claim the snippet was compiled/tested across all providers, OSs, and filesystems.
 
-### 12.2. Vì sao `Files.createTempFile(..., attrs)` tốt hơn `write` rồi `chmod`?
+### 12.2. Why Is `Files.createTempFile(..., attrs)` Better Than `write` Then `chmod`?
 
-Thuộc tính khởi tạo được yêu cầu **cùng thao tác tạo file**. Nó giúp giảm nguy cơ cửa sổ file tạm có quyền quá rộng. Java NIO API cho phép dùng `FileAttribute` để yêu cầu POSIX permissions ngay lúc tạo.
+Creation attributes are requested **atomically with file creation**, narrowing the window where a temporary file might carry overly permissive modes. Java NIO supports `FileAttribute` to pass POSIX permissions upfront.
 
-Tuy nhiên, **effective mode thực tế vẫn phải đọc lại** vì filesystem/provider/umask và cơ chế khác có thể ảnh hưởng. Đó là lý do demo kiểm tra sau khi tạo.
+Still, **effective modes must be re-checked** because filesystems, providers, `umask`, and default ACLs can alter outcomes—hence the post-creation validation.
 
-### 12.3. Vì sao code từ chối filesystem không hỗ trợ POSIX?
+### 12.3. Why Reject Non-POSIX Filesystems?
 
-Trên Windows/NTFS, quyền được quản lý qua ACL và không thể diễn đạt đầy đủ bằng `PosixFilePermissions`. Demo **fail closed** để không tạo file mang quyền rộng ngoài dự kiến.
+On Windows/NTFS, access uses ACLs inexpressible via `PosixFilePermissions`. The demo **fails closed** rather than creating files with unexpectedly broad permissions.
 
-Ứng dụng đa nền tảng thực tế cần **một nhánh Windows ACL được thiết kế/kiểm thử riêng**, hoặc dùng secret manager/key store của hệ điều hành.
+Cross-platform production apps require a **dedicated, tested Windows ACL branch** or OS-native secret managers/key stores.
 
-### 12.4. Những giới hạn rất quan trọng của demo
+### 12.4. Critical Limitations of This Demo
 
-- `dir` chỉ đáng tin khi **mọi thư mục cha và nguồn input đều nằm dưới quyền kiểm soát của provisioner**.
-- File có mode `0600` nhưng cùng UID với process đã bị compromise vẫn có thể bị đọc.
-- `Files.move` có thể có ngữ nghĩa đặc biệt khi đích tồn tại; demo dùng thư mục mới được tạo để tránh đụng độ, nhưng không phải solution chống mọi race trên cây thư mục không đáng tin.
-- `ATOMIC_MOVE` là atomic namespace operation trong phạm vi filesystem hỗ trợ; **không tự đảm bảo ghi bền vững sau mất điện hoặc dữ liệu đã được `fsync`**.
-- Code không chứng minh không có ACL phụ/default ACL, SELinux policy, network filesystem semantics hoặc Windows permissions.
-- Code không tạo key cryptographic, không rotate, không mã hóa payload và không ngăn memory exposure.
-- Nếu cần độ bền dữ liệu production, còn phải có cơ chế flush/sync, recovery và versioned publication theo thiết kế.
-- `deleteIfExists` không phải cryptographic erase; SSD, filesystem snapshots và backup có thể còn dữ liệu.
+- `dir` is trustworthy only when **all parent directories and inputs lie strictly under provisioner control**.
+- A `0600` file still leaks if the process sharing its UID is compromised.
+- `Files.move` semantics vary when targets exist; the demo creates a fresh directory to avoid collisions, yet is not a complete solution against races across untrusted directory trees.
+- `ATOMIC_MOVE` is atomic at the filesystem namespace level; **it does not guarantee power-loss durability or `fsync` persistence**.
+- Does not inspect extended/default ACLs, SELinux policies, network filesystem semantics, or Windows permissions.
+- Does not generate cryptographic keys, rotate, encrypt payloads, or prevent memory exposure.
+- Production durability requires flushing/`fsync`, crash recovery, and versioned publication.
+- `deleteIfExists` is not cryptographic erasure; SSDs, filesystem snapshots, and backups retain bytes.
 
-**Mục đích học tập:** hiểu ranh giới giữa **tạo file với quyền đúng** và **quản lý bí mật an toàn trong cả vòng đời**.
+**Educational purpose:** distinguish **creating files with proper permissions** from **managing secrets securely across their entire lifecycle**.
 
 ---
 
-## 13. Java 17: Kiểm tra file permission trước khi load key
+## 13. Java 17: Checking File Permissions Before Loading Keys
 
-Một dịch vụ có thể thực hiện kiểm tra trước khi đọc key file trên POSIX.
+A service can validate key-file permissions on POSIX before reading:
 
 ```java
 import java.io.IOException;
@@ -910,175 +910,175 @@ public final class KeyFilePermissionGuard {
 
         validatePrivateKeyFile(file);
 
-        // Chỉ sau validation mới bắt đầu load key theo
+        // Only after validation begin loading the key per
         // trusted provider / application policy.
-        // Không in raw key hay nội dung file.
+        // Never print raw keys or file contents.
         System.out.println("POSIX mode check passed");
     }
 }
 ```
 
-### 13.1. Kiểm tra trên khác với bảo đảm an toàn toàn diện
+### 13.1. Why This Check Is Not a Complete Security Guarantee
 
-Hàm trên chỉ kiểm tra:
+The method checks only that:
 
-- File là regular file (không qua symlink ở final path).
-- Mode bits không cấp quyền group/others.
-- Owner có quyền đọc.
+- The final path is a regular file (not a symlink).
+- Mode bits grant no group/others permissions.
+- The owner can read.
 
-Nó **không xác nhận**:
+It **does not verify**:
 
-- File owner là service account đúng.
-- Các thư mục cha không bị ghi/thay bởi attacker.
-- Không có TOCTOU giữa `validate` và thao tác `open`.
-- ACL/mount/mandatory access controls khác không mở rộng khả năng thực tế.
-- Key nội dung không bị thay.
-- File không phải bản copy key bị lộ trước đó.
+- That the file owner is the exact expected service account.
+- That parent directories are protected from attacker modification.
+- Absence of TOCTOU between `validate` and `open`.
+- That ACLs/mounts/mandatory access controls do not widen effective access.
+- That key contents weren't altered.
+- That the file isn't a previously exposed key copy.
 
-**Không được mô tả `validatePrivateKeyFile` là security boundary hoàn chỉnh.** Một implementation production cần secure file descriptor handling, trusted directory/file identity, owner/ACL check và kiểm thử hệ điều hành cụ thể; có thể cần thiết kế không dựa vào PEM file.
+**Never describe `validatePrivateKeyFile` as a complete security boundary.** Production needs safe file-descriptor handling, trusted directory/file identities, owner/ACL checks, and OS-specific tests—or architectures avoiding PEM files altogether.
 
-### 13.2. Symlink trên Kubernetes là ngoại lệ phải hiểu
+### 13.2. Kubernetes Symlinks Are a Crucial Exception
 
-Ví dụ guard **cố ý từ chối symlink**. Nhưng Kubernetes Secret projected volumes thường dùng symlink do hệ thống quản lý để chuyển phiên bản dữ liệu (atomic writer). Vì vậy gọi guard trên một Secret volume hợp lệ có thể fail.
+This guard **deliberately rejects symlinks**. Yet Kubernetes Secret projected volumes rely on platform-managed symlinks for atomic updates, so running this guard on a valid Secret volume will fail.
 
-Trong môi trường Kubernetes, cần thiết kế **trust model riêng cho projected volume**: kiểm tra mount source, UID/GID/mode **của file đích thực tế**, directory protections và quyền Pod; không đơn giản cấm mọi symlink mà không hiểu platform.
+In Kubernetes, design a **projected-volume trust model**: verify mount source, **target file's effective UID/GID/mode**, directory protections, and Pod privileges—never blindly ban all symlinks without understanding platform mechanics.
 
-### 13.3. Tránh race condition giữa kiểm tra và đọc
+### 13.3. Avoiding Race Conditions Between Check and Read
 
-Chuỗi:
+The sequence:
 
 ```text
 check permissions
-    -> attacker thay file/symlink
-        -> application open file khác
+    -> attacker swaps file/symlink
+        -> application opens different file
 ```
 
-là mô hình **time-of-check/time-of-use (TOCTOU)** nếu thư mục/đường dẫn có thể bị sửa.
+is a **time-of-check/time-of-use (TOCTOU)** race whenever directories/paths are attacker-writable.
 
-Tăng bảo vệ bằng:
+Strengthen defenses by:
 
-- Dùng thư mục không ghi được bởi attacker.
-- Chọn key path từ config đáng tin, không từ request.
-- Không follow symlink không đáng tin.
-- Dùng API xử lý file descriptor/handle an toàn theo nền tảng khi cần.
-- Kiểm tra chủ sở hữu/inode/file type/ACL và source phù hợp.
-- Ưu tiên secret mount hoặc KMS/HSM có boundary rõ thay vì tự viết filesystem security framework.
+- Using directories non-writable by attackers.
+- Resolving key paths from trusted config, never requests.
+- Refusing untrusted symlinks.
+- Using platform-safe file-descriptor/handle APIs where needed.
+- Checking ownership, inode, file type, ACLs, and source properly.
+- Preferring secret mounts or KMS/HSM boundaries over homegrown filesystem security frameworks.
 
 ---
 
-## 14. Symlink, hard link, path traversal và thay thế file
+## 14. Symlinks, Hard Links, Path Traversal, and File Replacement
 
-### 14.1. Vì sao symlink nguy hiểm?
+### 14.1. Why Symlinks Are Dangerous
 
-Nếu một tiến trình privileged ghi key file bằng đường dẫn do attacker kiểm soát:
+If a privileged process writes a key file to an attacker-controlled path:
 
 ```text
 /tmp/key-output.pem -> /home/victim/important-file
 ```
 
-một symlink có thể dẫn đến **ghi sai mục tiêu** hoặc đặt secret ở nơi khác nếu API mặc định follow symlink.
+a symlink can cause **arbitrary file overwrites** or place secrets in unintended spots if APIs follow symlinks by default.
 
-Tương tự, nếu app đọc `keys/current.pem` qua symlink attacker có thể sửa, nó có thể nạp **khóa không đúng danh tính** hoặc file bị thay thế.
+Conversely, reading `keys/current.pem` through an attacker-modifiable symlink can trick the app into loading **an attacker-chosen key or tampered file**.
 
-### 14.2. Hard link và ownership
+### 14.2. Hard Links and Ownership
 
-Hard link là nhiều directory entries trỏ cùng inode, không giống symlink. Khả năng tạo hard link được OS hạn chế theo quyền và sysctl tùy môi trường, nhưng không nên lấy đó làm lý do lưu key trong directory world-writable.
+Hard links create multiple directory entries pointing to one inode, unlike symlinks. Hard-link creation is restricted by OS permissions and sysctls on modern kernels, yet never rely on that to justify storing keys in world-writable directories.
 
-Một file key có mode đúng nhưng có link/hard copy hoặc backup ở nơi khác vẫn có thể tạo vùng lộ bí mật hoặc drift khi rotate.
+A key file with tight mode bits yet having extra hard links or copies elsewhere still creates exposure and drift during rotation.
 
-### 14.3. Path traversal từ cấu hình không đáng tin
+### 14.3. Path Traversal from Untrusted Configs
 
-Sai:
+Wrong:
 
 ```java
 Path keyPath = Path.of("/keys", request.getKeyName());
 ```
 
-nếu `keyName` đến trực tiếp từ client và không được kiểm soát. Input như `../...` có thể thoát khỏi thư mục dự kiến.
+when `keyName` comes directly from unchecked client input. Inputs like `../...` escape the intended directory.
 
-Thiết kế tốt hơn:
+Safer design:
 
-1. Xác thực principal.
-2. Xác định tenant/purpose được phép từ server.
-3. Resolve `logicalKeyName` trong registry đã tin cậy.
-4. Chỉ lấy **file descriptor/key handle** thuộc allowlist và root path đáng tin.
-5. Không cho caller tùy ý chỉ định path, KMS URI hay private key object.
+1. Authenticate principal.
+2. Determine authorized tenant/purpose server-side.
+3. Resolve `logicalKeyName` via a trusted registry.
+4. Obtain only **file descriptors/key handles** inside allowlisted trusted root paths.
+5. Never let callers specify arbitrary paths, KMS URIs, or private key objects.
 
-**Không dựa vào tên file để thay thế IAM hoặc tenant authorization.**
+**Never rely on filenames to replace IAM or tenant authorization.**
 
-### 14.4. Atomic replace và giới hạn
+### 14.4. Atomic Replacement and Its Limits
 
-Trong rotation, có thể tạo file mới và dùng atomic rename trong cùng filesystem để cập nhật pointer. Điều này giúp reader thấy **phiên bản cũ hoặc mới hoàn chỉnh**, thay vì một file đang ghi dở.
+During rotation, create the new file and use atomic rename on the same filesystem to flip pointers. Readers observe **either the complete old version or complete new version**, never partial writes.
 
-Nhưng cần:
+Requirements:
 
-- Tạo file mới với permission và owner đúng **trước cutover**.
-- Kiểm tra nội dung/certificate/key pairing theo policy.
-- Giữ reference/backup của version cũ khi còn cần.
-- Kiểm soát các thư mục và symlink do provisioning sở hữu.
-- Nếu app giữ open file descriptor, có thể vẫn đang dùng version cũ.
-- Đánh giá fsync/durability, rollback, cache và event signaling.
+- Create the new file with exact permissions and ownership **before cutover**.
+- Verify key contents, certificates, and key pairing per policy.
+- Retain references/backups to old versions while still needed.
+- Keep provisioning directories and symlinks strictly controlled.
+- Note that apps holding open file descriptors keep reading the old version.
+- Address `fsync`/durability, rollback, caching, and reload signaling.
 
-`chmod 600` **sau** khi atomic move có thể tạo cửa sổ file mới có quyền sai. Permission cần đúng ngay từ khâu tạo.
+Running `chmod 600` **after** an atomic move opens a window with wrong permissions. Permissions must be right at creation.
 
 ---
 
-## 15. Docker/container: Image layer không phải nơi cất private key
+## 15. Docker/Containers: Image Layers Are Not Private Key Vaults
 
-### 15.1. Lỗi build phổ biến
+### 15.1. Common Build Mistake
 
-Ví dụ không nên:
+Never do:
 
 ```dockerfile
 COPY private-key.pem /app/private-key.pem
 RUN chmod 600 /app/private-key.pem
 ```
 
-Dù file trong image có mode `0600`, raw secret đã được đóng gói vào image layer và có thể tiếp cận bởi người có quyền tải/đọc image, registry artifact, cache hoặc host.
+Even though the image file holds `0600`, the raw secret is baked into an image layer readable by anyone pulling/inspecting the image, registry artifacts, build caches, or hosts.
 
-Đặc biệt, quy trình:
+Similarly:
 
 ```dockerfile
 COPY private-key.pem /tmp/private-key.pem
 RUN rm /tmp/private-key.pem
 ```
 
-không bảo đảm xóa secret khỏi layer trước. **Xóa trong layer mới không xóa bytes khỏi history layer cũ.**
+does not erase the secret from earlier layers. **Deleting in a new layer never removes bytes from prior history layers.**
 
-### 15.2. Cách cấp key phù hợp hơn
+### 15.2. Better Key Provisioning Approaches
 
-- Dùng runtime secret mount từ orchestrator/secret manager.
-- Dùng KMS/HSM qua workload identity khi có thể, tránh private key file.
-- Với Docker build cần secret cho dependency fetch, dùng build secret mechanism được hỗ trợ (ví dụ BuildKit secrets), không đưa trực tiếp vào `ARG`/`ENV` hoặc image layers.
-- Không in raw secret trong build logs.
-- Tách service UID, container filesystem và least privilege.
-- Hạn chế quyền truy cập image registry, CI cache và artifact retention.
+- Use runtime secret mounts from orchestrators/secret managers.
+- Use KMS/HSM via workload identities wherever possible, eliminating private key files.
+- When Docker builds genuinely need secrets for dependency fetches, use supported build-secret mounts (e.g., BuildKit secrets)—never `ARG`/`ENV` or image layers.
+- Never print raw secrets in build logs.
+- Isolate service UIDs, container filesystems, and least privilege.
+- Restrict access to image registries, CI caches, and artifact retention.
 
-### 15.3. Root trong container không đồng nghĩa an toàn
+### 15.3. Root Inside a Container Does Not Imply Safety
 
-Container chạy root có thể đọc nhiều file mount trong chính container; mức quyền đối với host phụ thuộc namespace, capabilities, rootless/userns, mount và runtime policy.
+A root-running container reads mounted files inside itself; host impact depends on namespaces, capabilities, rootless/userns settings, mounts, and runtime policies.
 
-Không tự kết luận:
+Never assume:
 
 ```text
-File mode 0600 trong container -> hoàn toàn tránh được host compromise
+File mode 0600 inside container -> immune to host compromise
 ```
 
-Host admin, container runtime và workload có quyền cao có thể vẫn truy cập dữ liệu tùy kiến trúc. Cần đánh giá container escape, shared volumes và runtime secrets.
+Host admins, container runtimes, and privileged workloads can still read secrets depending on architecture. Evaluate container escapes, shared volumes, and runtime secrets.
 
-### 15.4. Read-only mount chỉ bảo vệ một chiều
+### 15.4. Read-Only Mounts Protect Only One Direction
 
-Một volume mount `readOnly: true` giúp giảm khả năng ứng dụng sửa trực tiếp file trong mount. Nhưng nó **không chặn process đọc secret được phép rồi log/gửi ra ngoài**.
+Mounting with `readOnly: true` stops the app from modifying mounted files. Yet it **does not stop an authorized process from reading secrets and logging or exfiltrating them**.
 
-Read-only mount + OS permissions + workload identity + app authorization là các lớp bổ sung nhau.
+Read-only mounts + OS permissions + workload identity + app authorization work together as layers.
 
 ---
 
-## 16. Kubernetes Secrets: `defaultMode`, `runAsUser`, `fsGroup` và symlink
+## 16. Kubernetes Secrets: `defaultMode`, `runAsUser`, `fsGroup`, and Symlinks
 
-### 16.1. Secret được mount thành file
+### 16.1. Mounting Secrets as Files
 
-Một cấu hình minh họa:
+Illustrative manifest:
 
 ```yaml
 apiVersion: v1
@@ -1103,27 +1103,27 @@ spec:
         defaultMode: 0400
 ```
 
-Đây là manifest **minh họa**. Nếu secret file thuộc UID `root` mà mode `0400`, tiến trình UID `10001` có thể **không đọc được**. Đừng dùng mẫu này rồi kết luận mọi cluster chạy được.
+**Illustrative manifest only.** If the secret file ends up owned by `root` with mode `0400`, UID `10001` may **fail to read it**. Never copy this snippet assuming it runs identically across all clusters.
 
-Phải thiết kế **UID/GID, volume type, kubelet behavior và admission/security policy** theo bản Kubernetes/provider thực tế.
+Design **UID/GID, volume type, kubelet behavior, and admission/security policies** for your actual Kubernetes distribution and provider.
 
-### 16.2. `defaultMode` là permission bit mask, không phải key length
+### 16.2. `defaultMode` Is a Permission Bitmask, Not Key Length
 
-Trong YAML Kubernetes, ví dụ `0400` thường biểu diễn bát phân mode chỉ owner đọc; trong JSON biểu diễn cùng giá trị bằng **số thập phân `256`**. Các tool YAML/JSON và version có khác biệt trong cách xử lý số.
+In Kubernetes YAML, `0400` specifies octal owner-read-only mode; in JSON, the same value appears as **decimal `256`**. YAML/JSON parsers and versions handle numeric formats differently.
 
-Vì vậy khi dùng GitOps/templating:
+Therefore, with GitOps/templating:
 
-1. Kiểm tra YAML parser.
-2. Kiểm tra manifest sau render.
-3. Kiểm tra mode **thực tế bên trong Pod**.
-4. Kiểm tra chủ sở hữu và group.
-5. Test access bằng UID của container.
+1. Check YAML parser behavior.
+2. Inspect rendered manifests.
+3. Verify **actual file modes inside the running Pod**.
+4. Verify owner and group.
+5. Test actual file reads as the container's UID.
 
-Đừng suy luận `0400` là 400 bit hoặc một số quyền bất biến trong mọi toolchain.
+Never mistake `0400` for 400 bits or assume identical behavior across all toolchains.
 
-### 16.3. `fsGroup` có tác động tùy loại volume
+### 16.3. `fsGroup` Behavior Varies by Volume Type
 
-Một Pod có thể dùng:
+A Pod may set:
 
 ```yaml
 securityContext:
@@ -1131,64 +1131,64 @@ securityContext:
   fsGroup: 20001
 ```
 
-Nhưng group ownership/permissions thực tế của volume có thể phụ thuộc volume plugin, CSI driver và các chính sách xử lý của Kubernetes. Không khẳng định `fsGroup` luôn sửa quyền tất cả Secret volumes theo cùng cách.
+Yet actual group ownership/permissions depend on volume plugins, CSI drivers, and Kubernetes policies. Never assume `fsGroup` alters permissions on all Secret volumes uniformly.
 
-Nếu mode file chỉ owner đọc, việc thêm group **không tự tạo group-read**. Cần chọn một mô hình cấp quyền phù hợp: sidecar/init container được phê duyệt, driver hỗ trợ owner/mode hoặc cơ chế external secret delivery, với staging directory bảo vệ đúng.
+If file mode permits only owner reads, adding a group **does not grant group read**. Choose an approved delivery model: vetted sidecar/init containers, drivers supporting owner/mode, or external secret delivery with protected staging directories.
 
-### 16.4. Kubernetes Secret projection và symlink
+### 16.4. Kubernetes Secret Projection and Symlinks
 
-Một volume Secret được projected có thể có cấu trúc tương tự:
+A projected Secret volume typically structures files as:
 
 ```text
 tls.key -> ..data/tls.key
 ..data -> ..2026_.../
 ```
 
-Cơ chế này hỗ trợ cập nhật dữ liệu tương đối nguyên tử. Vì thế:
+This supports relatively atomic updates. Therefore:
 
-- Lệnh `ls -l` trên link hiển thị **quyền của symlink**, không nhất thiết là effective mode của target.
-- Khi kiểm tra mode của file đích, cần theo dõi link đúng cách, ví dụ `stat -L` trên Linux khi phù hợp.
-- Không cho phép attacker kiểm soát mount path hoặc projected volume.
-- Không áp dụng rule “mọi symlink là tấn công” khi platform có symlink được quản lý hợp lệ.
-- Rotation có thể không được ứng dụng nhận ngay nếu app cache bytes hoặc mở file descriptor cũ.
+- `ls -l` on the link prints **symlink permissions**, not necessarily the target's effective mode.
+- Inspect the target file's mode properly (e.g., `stat -L` on Linux where suitable).
+- Prevent attackers from controlling mount paths or projected volumes.
+- Avoid rules rejecting "all symlinks as attacks" where platform-managed symlinks are standard.
+- Apps caching key bytes or holding open file descriptors will not pick up rotated secrets automatically.
 
-### 16.5. `subPath` và cập nhật Secret
+### 16.5. `subPath` and Secret Updates
 
-Trong Kubernetes, Secret mount qua `subPath` thường **không tự nhận các lần cập nhật Secret** như projected volume thông thường. Vì vậy một thiết kế dựa vào hot reload phải kiểm tra cơ chế mount thực tế.
+In Kubernetes, Secrets mounted with `subPath` generally **do not receive automatic Secret updates** like standard projected volumes. Designs relying on hot reloads must check actual mount mechanics.
 
-Nếu app đọc key khi startup và giữ private key trong memory, file mới trong volume **không đồng nghĩa ứng dụng đã rotate key đang dùng**. Cần reload/restart có kiểm soát, key version và test mTLS/signature compatibility.
+If apps read keys at startup into memory, volume updates **do not rotate active in-memory keys**. Use controlled reloads/restarts, key versioning, and mTLS/signature compatibility tests.
 
-### 16.6. Secret không được mã hóa chỉ nhờ Base64
+### 16.6. Secrets Are Not Encrypted Merely by Base64
 
-Kubernetes Secret resource có thể chứa `data` ở dạng Base64. **Base64 không phải mã hóa.** Phải đánh giá:
+Kubernetes `Secret` manifests encode `data` in Base64. **Base64 is not encryption.** Verify:
 
-- RBAC đối với Secret API.
-- Encryption at rest cho etcd theo cấu hình cluster.
-- Quyền trên node/kubelet/mounted volume.
-- Namespace và service account isolation.
-- Admission policy, audit và backup.
-- Quyền operator/cluster admin và khả năng truy cập pod.
+- RBAC restricting the Secret API.
+- Etcd encryption at rest per cluster setup.
+- Node/kubelet/mounted-volume privileges.
+- Namespace and service-account isolation.
+- Admission policies, audits, and backups.
+- Cluster-admin/operator privileges and pod exec access.
 
-Một Secret được mount với mode `0400` **không tự giải quyết** rủi ro API server hoặc cluster-admin compromise.
+Mounting a Secret at `0400` **does not solve** API-server or cluster-admin compromises.
 
 ---
 
-## 17. CI/CD và infrastructure-as-code: Đừng để key lọt vào artifact
+## 17. CI/CD and Infrastructure-as-Code: Keep Keys Out of Artifacts
 
-### 17.1. Những nơi dễ làm lộ private key
+### 17.1. Common Private-Key Leak Spots
 
-- Git repository, kể cả Git history sau khi đã xóa file.
-- CI workspace, cache và artifact uploads.
-- Docker image/build context và layer.
-- Logs có `set -x` hoặc debug in toàn bộ environment.
-- Shell arguments hoặc command history chứa keystore password/raw secret.
+- Git repositories, including history even after file deletion.
+- CI workspaces, caches, and artifact uploads.
+- Docker build contexts and image layers.
+- Logs running `set -x` or dumping full environments.
+- Shell arguments or command history holding keystore passwords or raw secrets.
 - Test reports, exception dumps, stack traces.
-- Terraform/state file hoặc template đã render chứa plaintext secret.
-- Package registry hoặc file đính kèm ticket.
+- Terraform state files or rendered templates holding plaintext secrets.
+- Package registries or support-ticket attachments.
 
-Chỉ `chmod 600` trên key file **trong runner** không thu hồi bản sao đã được upload.
+Running `chmod 600` on a key file **inside a CI runner** does not retract copies already uploaded elsewhere.
 
-### 17.2. Provisioning pipeline đúng hướng
+### 17.2. Sound Provisioning Pipeline
 
 ```mermaid
 flowchart TD
@@ -1196,35 +1196,35 @@ flowchart TD
     B --> C["Fetch key handle / short-lived secret"]
     C --> D["Trusted dedicated directory"]
     D --> E["Create file with restrictive owner/mode"]
-    E --> F["Verify permission + contents metadata"]
+    E --> F["Verify permissions + contents metadata"]
     F --> G["Start service as least-privilege UID"]
     G --> H["Audit use + cleanup/rotation"]
 ```
 
-Nếu có thể, không cần file raw private key: service gọi HSM/KMS qua identity riêng. Nếu buộc phải cấp file, runner phải hạn chế job isolation, retention, access và không lưu raw secret sau deployment.
+Whenever possible, eliminate raw private-key files: let services call HSM/KMS via dedicated identities. Where files are mandatory, strictly isolate runners, retention, and access, purging raw secrets after deployment.
 
-### 17.3. `umask 077` và secret masking
+### 17.3. `umask 077` and Secret Masking
 
-Một script provisioning có thể cấu hình:
+A provisioning script may set:
 
 ```bash
 umask 077
 ```
 
-**Nhưng secret masking của CI không phải biện pháp tuyệt đối.** Nó có thể không nhận ra secret được encode, cắt, biến đổi hoặc in theo format lạ. Do đó không xuất secret ra log ngay từ đầu.
+**Yet CI secret masking is never foolproof.** Transformed, encoded, split, or unusually formatted secrets evade masking. Keep secrets out of logs from the start.
 
-### 17.4. `.gitignore` không bảo đảm secret không bị commit
+### 17.4. `.gitignore` Does Not Guarantee Secrets Stay Uncommitted
 
-`.gitignore` giúp tránh add file theo pattern trong những trường hợp phù hợp, nhưng:
+`.gitignore` skips untracked files matching patterns, yet:
 
-- File đã tracked không tự bị loại.
-- Developer có thể force-add.
-- Secret có thể xuất trong command output, patch hoặc artifact.
-- Credential từng commit phải được **revoke/rotate** theo risk assessment, không chỉ delete commit hiện tại.
+- Already-tracked files stay tracked.
+- Developers can `git add -f`.
+- Secrets still surface in command output, patches, or artifacts.
+- Any committed credential must be **revoked/rotated** per risk assessment, not merely deleted from the latest commit.
 
-### 17.5. IaC không nên chứa raw keys
+### 17.5. IaC Must Not Embed Raw Keys
 
-Một định nghĩa phù hợp hơn:
+Prefer:
 
 ```yaml
 keyReference: kms://approved/key/immutable-id
@@ -1233,56 +1233,56 @@ serviceIdentity: billing-svc
 environment: prod
 ```
 
-Thay vì:
+Over:
 
 ```yaml
 privateKeyPem: "-----BEGIN PRIVATE KEY-----..."
 ```
 
-Cần xem security của state backend, plan output, secrets interpolation và access logs. Một key reference không phải raw secret, nhưng phải kiểm tra ownership/tenant và integrity.
+Inspect state-backend security, plan outputs, secret interpolation, and access logs. Key references are not raw secrets, yet still require ownership/tenant and integrity validation.
 
 ---
 
-## 18. File encryption at rest và permission là hai lớp riêng
+## 18. File Encryption at Rest and Permissions Are Separate Layers
 
-### 18.1. Quyền file bảo vệ ở mức OS identity
+### 18.1. File Permissions Protect at the OS-Identity Layer
 
-POSIX `0600` chặn các user khác theo mode bits; NTFS ACL xác định Access Control Entries. Nhưng khi kẻ tấn công có quyền root/admin hoặc quyền đọc raw disk/backup, lớp permission có thể bị vượt qua.
+POSIX `0600` blocks other users by mode bits; NTFS ACLs enforce Access Control Entries. Yet root/admin compromises or raw disk/backup reads can bypass OS permissions.
 
-### 18.2. Mã hóa file bằng passphrase
+### 18.2. Encrypting Files with Passphrases
 
-Một private key có thể ở dạng **encrypted PKCS#8** hoặc bên trong password-protected keystore. Điều này giảm rủi ro nếu attacker có file nhưng không có passphrase.
+Private keys can sit in **encrypted PKCS#8** or password-protected keystores, curbing risk if an attacker steals the file without the passphrase.
 
-Tuy nhiên:
+However:
 
-- Passphrase có thể yếu hoặc bị lưu ngay cạnh file.
-- App cần giải mã private key để sử dụng, có thể đưa material vào memory.
-- Encryption format và KDF phải phù hợp, không dùng thuật toán legacy lỗi thời.
-- Có nguy cơ mất khả năng khôi phục nếu mất passphrase.
-- Permission sai vẫn tăng exposure và cơ hội offline guessing.
+- Passphrases may be weak or stored right next to the file.
+- Apps must decrypt keys into memory to use them.
+- Formats and KDFs must be modern—avoid legacy outdated algorithms.
+- Losing the passphrase risks unrecoverable data loss.
+- Misconfigured permissions widen exposure and offline-guessing opportunities.
 
-**Không dùng password protection để thay thế quyền file tối thiểu.**
+**Never use password protection to excuse lax file permissions.**
 
-### 18.3. Full-disk encryption
+### 18.3. Full-Disk Encryption
 
-BitLocker, LUKS/FileVault hoặc cơ chế disk encryption tương đương giúp giảm rủi ro **mất thiết bị/disk** theo threat model. Nhưng nếu hệ thống đã unlock và process/user có quyền đọc file, disk encryption **không tự chặn**.
+BitLocker, LUKS/FileVault, and equivalent disk encryption protect against **lost/stolen hardware/disks** per threat model. Once unlocked and running, authorized users/processes read files freely—disk encryption **does not block them**.
 
-### 18.4. Secret manager và KMS/HSM
+### 18.4. Secret Managers and KMS/HSM
 
-Với private key dài hạn quan trọng, giảm việc giữ raw key trong file thường có giá trị hơn tối ưu `chmod`:
+For critical long-lived private keys, eliminating raw files matters far more than tuning `chmod`:
 
 ```text
 Service identity
    -> KMS/HSM API
-   -> Sign/Decrypt/Wrap trong boundary phù hợp
-   -> Trả ciphertext/signature hoặc secret theo API contract
+   -> Sign/Decrypt/Wrap inside approved boundary
+   -> Returns ciphertext/signature or secret per API contract
 ```
 
-Nếu API trả plaintext DEK cho ứng dụng, DEK vẫn xuất hiện trong memory; cần các control riêng. Nếu HSM Sign chỉ trả signature và giữ private key non-exportable, khả năng lộ raw private key qua file có thể được loại bỏ khỏi thiết kế.
+If APIs return plaintext DEKs to apps, DEKs enter memory requiring separate controls. If HSM `Sign` returns only signatures while keeping private keys non-exportable, raw-key-file leakage disappears from the design.
 
-### 18.5. Không có một lớp nào đủ
+### 18.5. No Single Layer Suffices
 
-Một mô hình lớp phòng vệ:
+Defense-in-depth stack:
 
 ```text
 Strong cryptography
@@ -1291,29 +1291,29 @@ Strong cryptography
 + Workload isolation and IAM
 + Encryption at rest or module-backed keys
 + Runtime memory/log hygiene
-+ Audit and incident response
++ Auditing and incident response
 + Lifecycle/rotation/backups
 ```
 
-Bỏ bất kỳ lớp quan trọng nào có thể tạo đường tấn công không phụ thuộc vào sức mạnh thuật toán.
+Omitting any critical layer opens attack vectors regardless of algorithm strength.
 
 ---
 
-## 19. Rotation key file: Thay đúng key, không chỉ thay bytes
+## 19. Rotating Key Files: Replace the Key Properly, Not Just Bytes
 
-### 19.1. Mục tiêu rotation
+### 19.1. Rotation Goals
 
-Khi thay private key hoặc PKCS#12:
+When replacing private keys or PKCS#12 files:
 
-- Key mới được tạo từ nguồn mật mã an toàn.
-- File mới có owner/group/mode đúng ngay lúc tạo.
-- Certificate/public key tương ứng được phát hành/đăng ký.
-- App chuyển sử dụng key version mới tại thời điểm có kiểm soát.
-- Hệ xác minh biết public key/certificate phù hợp.
-- Dữ liệu/chữ ký lịch sử còn được xử lý theo retention.
-- Key cũ bị hạn chế thao tác, revoke/destroy theo policy.
+- New keys come from secure cryptographic sources.
+- New files get exact owner/group/mode at creation time.
+- Matching certificates/public keys are issued/registered.
+- Apps switch to the new key version in a controlled rollout.
+- Verifiers receive the right public keys/certificates.
+- Historical data/signatures remain handled per retention.
+- Old keys face restricted operations, revocation, or destruction per policy.
 
-### 19.2. Mẫu cutover
+### 19.2. Cutover Pattern
 
 ```mermaid
 sequenceDiagram
@@ -1322,79 +1322,79 @@ sequenceDiagram
     participant A as Java service
     participant V as Verifier/Peer
     P->>FS: Create v2 with approved owner/mode
-    P->>FS: Validate key+cert, ACL and metadata
+    P->>FS: Validate key+cert, ACLs, and metadata
     P->>V: Publish trusted public key/certificate v2
-    P->>FS: Atomic/controlled cutover active reference
+    P->>FS: Atomic/controlled cutover of active reference
     P->>A: Reload/restart with v2
     A->>V: Sign or mTLS with v2
-    V-->>A: Verify by trusted key binding
+    V-->>A: Verify via trusted key binding
     P->>FS: Retire v1 after compatibility review
 ```
 
-Không phải mọi ứng dụng hỗ trợ hot reload. Một số cần rolling restart và thời gian overlap certificate/key acceptance.
+Not all apps support hot reload; many need rolling restarts and certificate/key acceptance overlap windows.
 
-### 19.3. Quyền trên file mới quan trọng như file cũ
+### 19.3. New File Permissions Matter Just as Much as Old Ones
 
-Một lỗi phổ biến:
+Common mistake:
 
 ```text
 Old file: 0600
 New file copied from CI workspace: 0644
-Alias/current symlink đổi sang new file
+Alias/current symlink switched to new file
 ```
 
-App vẫn hoạt động nhưng secret có thể bị đọc bởi user khác. **Kiểm tra file target mới trước cutover**, không chỉ kiểm tra tên alias.
+The app keeps running while secrets turn readable to other local users. **Verify target file permissions prior to cutover**, not just alias names.
 
-### 19.4. Không ghi đè trực tiếp file đang sử dụng
+### 19.4. Never Overwrite an Actively Used File in Place
 
-Ghi đè file private key đang được process đọc có thể tạo nội dung dở dang hoặc không khớp certificate. Nên tạo version mới, kiểm tra nhất quán rồi chuyển pointer.
+Overwriting a private key file while processes read it risks half-written reads or key/certificate mismatches. Write a new versioned file, validate consistency, and flip pointers cleanly.
 
-Nhưng alias/symlink/reload là phần của **state machine**, phải có:
+Treat alias/symlink/reload steps as a **state machine** with:
 
 - Version metadata.
-- Kiểm thử rollback phù hợp.
-- Quyền thư mục chặt.
-- Đồng bộ nhiều instance.
-- Audit và thông báo failure.
+- Tested rollback paths.
+- Tight directory permissions.
+- Multi-instance synchronization.
+- Auditing and failure alerting.
 
-### 19.5. Rewrap DEK không giống thay file chứa DEK
+### 19.5. Rewrapping DEKs Differs from Replacing DEK Files
 
-Nếu private key hoặc KEK được lưu dưới dạng file và bị lộ, thay file/đổi password chưa chắc đủ:
+If file-stored private keys or KEKs leak, swapping files or changing passwords alone rarely suffices:
 
-- Với **DEK bị lộ**: có thể phải generate DEK mới và re-encrypt data.
-- Với **KEK bị lộ**: cần đánh giá wrapped DEKs/ciphertext có thể attacker lấy được; có thể rewrap hoặc re-encrypt theo blast radius.
-- Với **signing key bị lộ**: cần revoke/replace key, cập nhật verifier và đánh giá chữ ký cũ.
-- Với **TLS private key bị lộ**: thay certificate/key và đánh giá phiên/khả năng tấn công theo cấu hình giao thức, forward secrecy và phạm vi lộ.
+- **Exposed DEK:** generate a fresh DEK and re-encrypt data.
+- **Exposed KEK:** scope wrapped DEKs/ciphertexts attackers could grab; rewrap or re-encrypt per blast radius.
+- **Exposed signing key:** revoke/replace keys, update verifiers, audit historical signatures.
+- **Exposed TLS private key:** replace cert/key and evaluate sessions/exposure per protocol config and forward secrecy.
 
-**Đổi chmod sau khi secret bị sao chép không làm bản sao đã mất quyền kiểm soát biến mất.**
+**Running `chmod` after a secret was copied never removes copies already outside control.**
 
 ---
 
-## 20. Backup, snapshot, log và file copies: Ranh giới ngoài file gốc
+## 20. Backups, Snapshots, Logs, and Copies: Boundaries Beyond the Original File
 
-### 20.1. Quyền file gốc không tự theo sang backup
+### 20.1. Original Permissions Do Not Travel with Backups
 
-Một file:
+A file:
 
 ```text
 /opt/billing/keys/signing-private.pem 0600
 ```
 
-có thể được backup vào object storage/bundle với access policy khác. Cần kiểm tra:
+may land in object-storage backups or bundles under entirely different access policies. Verify:
 
-- Encryption at rest của backup.
-- Quyền tải/giải mã backup.
-- Retention và lifecycle.
-- Vai trò người vận hành/DR.
-- Audit truy cập backup.
-- Khả năng xóa/hủy key copy theo chính sách.
-- Bản sao do CI, local developer hoặc debug tạo ra.
+- Backup encryption at rest.
+- Download/decryption permissions.
+- Retention and lifecycle.
+- Operator/DR roles.
+- Backup access audits.
+- Ability to purge/destroy key copies per policy.
+- Copies created by CI, local dev setups, or debugging.
 
-### 20.2. Snapshots có thể chứa bản cũ sau rotation
+### 20.2. Snapshots Can Retain Old Keys After Rotation
 
-Nếu file private key bị thay vào ngày T1 nhưng snapshot T0 vẫn có private key cũ, **key rotation chưa loại bỏ mọi bản sao**.
+If a private key rotates on day T1 while a T0 snapshot holds the old key, **key rotation failed to eliminate every copy**.
 
-Phải quản lý:
+Track:
 
 ```text
 active key version
@@ -1402,18 +1402,18 @@ retired key versions
 backup/snapshot copies
 data and certificate dependencies
 retention/legal holds
-deletion and incident policy
+deletion and incident policies
 ```
 
-Trong một số hệ thống có yêu cầu lưu chứng cứ, không thể xóa mọi key ngay; cần hạn chế mục đích verify/decrypt lịch sử theo policy.
+Where evidence retention applies, keys cannot always be wiped immediately; restrict historical operations to verify/decrypt only per policy.
 
-### 20.3. Hard delete không phải cryptographic erase
+### 20.3. Hard Deletes Are Not Cryptographic Erasure
 
-Xóa file hoặc overwrite trên filesystem/SSD có wear leveling, snapshots, copy-on-write và backup không bảo đảm vật liệu không còn. Cryptographic erase có thể phù hợp nếu dữ liệu được bảo vệ dưới key có thể hủy mà không còn bản sao, nhưng phải hiểu đúng key hierarchy và khả năng recovery.
+File deletion or overwriting on filesystems/SSDs with wear leveling, snapshots, copy-on-write, and backups never guarantees material vanished. Cryptographic erasure works when data is protected under destroyable keys with zero surviving copies, requiring accurate key hierarchy and recovery tracking.
 
-### 20.4. Log và crash dump
+### 20.4. Logs and Crash Dumps
 
-Một ứng dụng có thể vô tình log:
+Apps may inadvertently log:
 
 ```text
 privateKey.getEncoded()
@@ -1421,89 +1421,89 @@ AES key as Base64
 PKCS12 password
 ```
 
-Hoặc stack trace chứa secret input. Đó là **bề mặt lộ ngoài key file**. Dùng secure logging/redaction, hạn chế core dump và crash diagnostics theo hệ điều hành.
+or stack traces holding secret inputs—all **exposure surfaces outside the key file**. Enforce secure logging/redaction and OS restrictions on core dumps and crash diagnostics.
 
-File mode đúng **không giảm** khả năng attacker đọc raw DEK nếu ứng dụng đã in nó vào log có quyền rộng.
+Tight file modes **cannot prevent** attackers from reading raw DEKs printed into broadly readable logs.
 
-### 20.5. Tmpfs và bộ nhớ
+### 20.5. `tmpfs` and Memory
 
-Lưu key trong `tmpfs` có thể giảm persistence trên disk trong một số cấu hình, nhưng không tự đảm bảo:
+Placing keys in `tmpfs` avoids persistent disk writes in certain configurations, yet never guarantees:
 
-- Không có swap/crash dump.
-- Không có bản sao trong process heap.
-- Không bị admin/container escape đọc.
-- Không cần quyền file/ACL.
-- Không có backup hoặc snapshot của vùng dữ liệu liên quan.
+- Freedom from swap or crash dumps.
+- Absence of copies in process heaps.
+- Immunity from admin or container-escape reads.
+- Freedom from needing file permissions/ACLs.
+- Absence of backups or snapshots of related state.
 
-Chọn cơ chế này phải theo threat model, không gắn nhãn “100% không lưu trên đĩa” khi chưa kiểm chứng kernel/runtime.
+Adopt `tmpfs` per threat model, never claiming "100% never touches disk" without verifying kernel and runtime behavior.
 
 ---
 
-## 21. Kiểm soát quyền file theo vòng đời khóa
+## 21. Governing File Permissions Across the Key Lifecycle
 
-| Giai đoạn | Permission/control cần làm gì? | Failure mode |
+| Stage | What Permissions / Controls Must Do | Failure Mode |
 |---|---|---|
-| **Generate** | Sinh key bằng CSPRNG/KMS/HSM; nếu phải ghi file, tạo ngay với mode/ACL chặt. | Tạo file `0644` rồi mới `chmod`. |
-| **Distribute** | Chỉ gửi tới authorized service identity/host, audit delivery. | Chuyển qua email/chat hoặc lưu artifact công khai. |
-| **Store** | Owner/group/ACL/parent directory đúng; encryption at rest khi cần. | Key có `0600` nhưng cùng UID với nhiều service. |
-| **Use** | Process chỉ có quyền đọc key đúng purpose, tenant và operation. | Backend dùng arbitrary path/key ID do client nhập. |
-| **Rotate** | Tạo version mới, verify, controlled atomic publication, reload. | Key mới `0644` hoặc cert không khớp. |
-| **Revoke** | Chặn truy cập và key use, invalidate sessions/grants liên quan. | Chỉ `chmod 000`, nhưng bản copy/loaded key vẫn tồn tại. |
-| **Destroy** | Đánh giá backup, dependencies, retention; hủy theo cơ chế phù hợp. | Xóa key còn cần decrypt/verify dữ liệu lịch sử. |
-| **Audit** | Ghi who/what/when/where, permission changes và access anomalies. | Log raw key hoặc thiếu evidence thay quyền. |
+| **Generate** | Generate via CSPRNG/KMS/HSM; if writing files, create with tight mode/ACL upfront. | Creating `0644` file then running `chmod`. |
+| **Distribute** | Send strictly to authorized service identity/host; audit delivery. | Sending via email/chat or storing in public artifacts. |
+| **Store** | Exact owner/group/ACL/parent directories; encryption at rest as needed. | `0600` file owned by a UID shared across services. |
+| **Use** | Process reads keys strictly for intended purpose, tenant, and operation. | Accepting arbitrary client-supplied paths or key IDs. |
+| **Rotate** | Create versioned file, verify, atomically publish, reload. | New key lands at `0644` or mismatches certificate. |
+| **Revoke** | Block access and usage; invalidate related sessions/grants. | Running `chmod 000` while in-memory/loaded copies survive. |
+| **Destroy** | Check backups, dependencies, retention; destroy per vetted mechanism. | Deleting key still needed for historical decrypt/verify. |
+| **Audit** | Record who/what/when/where, permission changes, access anomalies. | Logging raw keys or missing permission-change evidence. |
 
-### 21.1. `chmod 000` không đồng nghĩa key revoked
+### 21.1. `chmod 000` Does Not Mean Key Revoked
 
-Nếu app đã load private key vào memory hoặc HSM vẫn chấp nhận `Sign`, việc đổi quyền file sau đó không tự làm các key copies/crypto handles mất hiệu lực.
+Once an app loads a private key into RAM or an HSM still accepts `Sign`, changing file permissions afterward leaves active key copies and crypto handles working.
 
-Revoke cần xử lý **runtime state, key usage permissions, certificate/issuer status, HSM grants, app sessions và trusted public keys** theo loại khóa.
+Revocation must address **runtime state, key usage permissions, certificate/issuer status, HSM grants, app sessions, and trusted public keys** according to key type.
 
-### 21.2. Deletion gate
+### 21.2. Deletion Gate
 
-Trước khi xóa file key hoặc disable KMS/HSM key:
+Before deleting a key file or disabling a KMS/HSM key:
 
 ```text
-Có dữ liệu/ciphertext nào còn phụ thuộc?
-Có wrapped DEK/backup nào cần mở?
-Có signature cần verify lịch sử?
-Có credential/certificate session nào còn tồn tại?
-Có bản sao nào cần thu hồi?
-Có legal hold và approval nào?
+Do any data/ciphertexts still depend on it?
+Do any wrapped DEKs/backups need opening?
+Do historical signatures require verification?
+Do any credential/certificate sessions remain active?
+Do copies require revocation?
+What legal holds and approvals apply?
 ```
 
-Một key file permission an toàn không có ý nghĩa nếu vận hành xóa key làm mất dữ liệu vĩnh viễn.
+Perfect file permissions mean little if operations delete keys prematurely and cause permanent data loss.
 
 ---
 
-## 22. Key inventory và policy-as-code cho file permission
+## 22. Key Inventory and Policy-as-Code for File Permissions
 
-### 22.1. Metadata cần theo dõi
+### 22.1. Metadata to Track
 
-Một bản ghi inventory có thể có:
+An inventory entry can hold:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| `keyId` | `billing-sign-v4` | Định danh logic/version thực tế. |
-| `keyPurpose` | `DIGITAL_SIGNATURE` | Không dùng nhầm với DEK/KEK. |
-| `storageType` | `FILE`, `KMS`, `HSM`, `OS_KEYSTORE` | Nơi khóa được giữ. |
-| `pathReference` | `/opt/billing/keys/...` | Tham chiếu có kiểm soát, không chứa raw key. |
-| `environment` | `prod` | Ranh giới dùng. |
-| `tenantScope` | `shared` | Cách phân tách tenant. |
-| `ownerPrincipal` | `billing-svc` | Principal sở hữu/đọc khóa. |
-| `groupPrincipal` | `billing-key-readers` | Nhóm được phép nếu có. |
-| `expectedFileMode` | `0600` | Quy tắc kỳ vọng đối với POSIX. |
-| `observedFileMode` | `0600` | Metadata đã đọc lại. |
-| `aclPolicyRef` | `acl-billing-v2` | Kiểm soát ACL cụ thể OS. |
-| `parentDirectoryPolicy` | `0700` / `0750` | Không chỉ kiểm file. |
-| `keyOrigin` | `HSM_GENERATED`, `IMPORTED`, `APP_GENERATED` | Nguồn vật liệu. |
-| `exportPolicy` | `NON_EXPORTABLE`, `APPLICATION_MEMORY` | Có raw key tại app không. |
-| `lastVerifiedAt` | UTC timestamp | Lần đối soát gần nhất. |
-| `rotationDueAt` | UTC timestamp | Thời hạn thay khóa. |
-| `policyVersion` | `key-storage-2026-v1` | Chuẩn được dùng đánh giá. |
+| `keyId` | `billing-sign-v4` | Logical/version identifier. |
+| `keyPurpose` | `DIGITAL_SIGNATURE` | Prevents mixing up with DEK/KEK. |
+| `storageType` | `FILE`, `KMS`, `HSM`, `OS_KEYSTORE` | Where key resides. |
+| `pathReference` | `/opt/billing/keys/...` | Governed reference, zero raw keys. |
+| `environment` | `prod` | Usage boundary. |
+| `tenantScope` | `shared` | Tenant separation model. |
+| `ownerPrincipal` | `billing-svc` | Principal owning/reading key. |
+| `groupPrincipal` | `billing-key-readers` | Permitted group if any. |
+| `expectedFileMode` | `0600` | Expected POSIX rule. |
+| `observedFileMode` | `0600` | Last verified metadata. |
+| `aclPolicyRef` | `acl-billing-v2` | OS-specific ACL rules. |
+| `parentDirectoryPolicy` | `0700` / `0750` | Inspects beyond the file itself. |
+| `keyOrigin` | `HSM_GENERATED`, `IMPORTED`, `APP_GENERATED` | Material provenance. |
+| `exportPolicy` | `NON_EXPORTABLE`, `APPLICATION_MEMORY` | Whether raw keys enter apps. |
+| `lastVerifiedAt` | UTC timestamp | Latest reconciliation. |
+| `rotationDueAt` | UTC timestamp | Scheduled replacement. |
+| `policyVersion` | `key-storage-2026-v1` | Baseline evaluated against. |
 
-**Lưu ý:** lưu file path/owner có thể tiết lộ chi tiết kiến trúc. Inventory cần IAM/retention đúng; không ghi raw private key hay password.
+**Note:** storing paths and owners reveals architectural details. Apply proper IAM/retention to inventory without storing raw private keys or passwords.
 
-### 22.2. Policy mẫu theo loại vật liệu
+### 22.2. Sample Policy by Material Type
 
 ```yaml
 policyId: key-file-storage-baseline
@@ -1533,64 +1533,64 @@ rules:
     restrictWriteTo: approved-provisioner
 ```
 
-Đây là **policy-as-code minh họa**, không phải cấu hình của một engine hay provider cụ thể. Trên container, Windows hoặc volume chia nhóm, cần profile khác đã được review thay vì áp máy móc `0600` cho mọi trường hợp.
+This is **illustrative policy-as-code**, not syntax for any specific engine or provider. Containers, Windows, and group-readable volumes require reviewed profiles instead of applying `0600` blindly everywhere.
 
-### 22.3. Kiểm tra không chỉ mode bits
+### 22.3. Inspect Beyond Mode Bits
 
-Một policy guard production nên kiểm:
+A production policy guard should verify:
 
 ```text
 file type / symlink policy
 file owner / group
-POSIX mode hoặc NTFS DACL/ACE
-directory traversal và write permissions
-effective access test
-container UID/GID và mount semantics
-SELinux/AppArmor/OS sandbox
-key content/provenance khi được phép
+POSIX mode or NTFS DACL/ACE
+directory traversal and write permissions
+effective access tests
+container UID/GID and mount semantics
+SELinux/AppArmor/OS sandboxes
+key content/provenance where permitted
 backup/image/CI copies
-rotation/key version
+rotation/key versions
 ```
 
-Không một `stat -c %a` nào đánh giá được toàn bộ.
+No single `stat -c %a` checks all of these.
 
-### 22.4. Kết quả compliance nên có UNKNOWN
+### 22.4. Compliance Results Must Support `UNKNOWN`
 
-Nếu hệ thống không thể truy vấn ACL của một file share:
+If an evaluator cannot query ACLs on a file share:
 
 ```text
 status = UNKNOWN
 reason = permission-metadata-unavailable
 ```
 
-Không tự báo `PASS` chỉ vì key ở path có tên `/secure/`. Cũng không nên khẳng định chắc chắn đã bị xâm nhập; cần kiểm tra và escalation theo risk tier.
+Never report `PASS` merely because a key sits under `/secure/`. Nor assume compromise blindly; investigate and escalate per risk tier.
 
 ---
 
-## 23. Monitoring và audit thay đổi quyền truy cập
+## 23. Monitoring and Auditing Access-Permission Changes
 
-### 23.1. Các sự kiện nên giám sát
+### 23.1. Events Worth Monitoring
 
-- File permission chuyển từ `0600` sang `0644`/`0666`.
-- ACL thêm user/group không thuộc allowlist.
-- Owner/group bị đổi.
-- Thư mục cha mở quyền ghi ngoài dự kiến.
-- Key được copy sang path mới không thuộc inventory.
-- Private key xuất hiện trong image/repository/log/CI artifact.
-- Symlink hoặc target file thay đổi ngoài rotation workflow.
-- Certificate/key pair mismatch sau deploy.
-- Service nhận lỗi đọc key sau khi UID/GID thay.
-- KMS/HSM grants thay, key alias cutover hoặc key bị disable.
+- File permissions widening from `0600` to `0644`/`0666`.
+- ACLs adding non-allowlisted users/groups.
+- Owner/group changes.
+- Unexpected write access appearing on parent directories.
+- Keys copied to un-inventoried paths.
+- Private keys surfacing in images, repositories, logs, or CI artifacts.
+- Symlinks or target files altered outside rotation windows.
+- Certificate/key-pair mismatches post-deploy.
+- Services failing key reads after UID/GID shifts.
+- KMS/HSM grant edits, key alias cutovers, or key disables.
 
-### 23.2. Logging không chứa secret
+### 23.2. Logging Without Secrets
 
-Một event tốt có:
+A well-formed event records:
 
 ```text
 timestamp
 host/pod/service
 principal/workload identity
-keyId/version hoặc hashed path reference
+keyId/version or hashed path reference
 eventType = PERMISSION_DRIFT / KEY_FILE_REPLACED
 previousMode / currentMode
 owner / group / policyVersion
@@ -1598,124 +1598,124 @@ actor / correlationId
 decision / remediationStatus
 ```
 
-Không ghi nội dung private key, keystore password, raw DEK/KEK hoặc file dump vào cảnh báo.
+Never place private key contents, keystore passwords, raw DEKs/KEKs, or file dumps inside alerts.
 
-### 23.3. Giám sát hiệu lực, không chỉ cấu hình
+### 23.3. Monitor Effectively, Not Just Configuration
 
-Một scanner chạy mỗi ngày có thể phát hiện `0644` sau nhiều giờ. Với file signing key production, yêu cầu thời gian phát hiện có thể nghiêm ngặt hơn.
+A daily scanner detects `0644` hours late. For production signing keys, detection SLAs may be much tighter.
 
-Cần kết hợp:
+Combine:
 
-- Admission/CI gate trước deploy.
-- Kiểm tra ngay sau mount/provision.
-- File integrity/permission monitoring phù hợp OS.
-- Event khi file owner/mode/ACL thay.
-- Lịch đối soát định kỳ.
-- Người trực và incident playbook.
+- Pre-deploy admission/CI gates.
+- Immediate post-mount/post-provision checks.
+- OS-appropriate file-integrity/permission monitoring.
+- Real-time events on owner/mode/ACL edits.
+- Scheduled reconciliations.
+- On-call owners and incident playbooks.
 
-**Có alert nhưng không có owner xử lý không phải control vận hành đầy đủ.**
+**Alerts without an assigned responder are not an operational control.**
 
 ---
 
-## 24. Incident response: Phát hiện private key bị world-readable
+## 24. Incident Response: Private Key Found World-Readable
 
-### 24.1. Tình huống
+### 24.1. Scenario
 
-Security scanner phát hiện:
+A security scanner detects:
 
 ```text
 /opt/payment/keys/signing.pem mode 0644
 ```
 
-Trong 12 giờ, file có thể đọc bởi các user khác trên cùng host. Không có bằng chứng ngay rằng key đã bị trích xuất, nhưng **confidentiality boundary bị vi phạm**.
+For 12 hours, other users on the host could read the file. There is no immediate proof of extraction, yet the **confidentiality boundary was breached**.
 
-### 24.2. Hành động theo thứ tự rủi ro
+### 24.2. Risk-Ordered Actions
 
-1. **Khoanh vùng:** host, filesystem, key ID/version, principal và thời gian file mở quyền.
-2. **Chặn exposure mới:** sửa quyền/ownership và directory ACL theo approved runbook; không làm service outage ngoài dự kiến.
-3. **Bảo toàn evidence:** permission history, EDR/audit, process list, access logs và file metadata; không sao chép raw key vào ticket.
-4. **Đánh giá khả năng truy cập:** user/process nào có thể đọc, snapshots/backups nào có bản copy, key có bị log/đưa vào image không?
-5. **Xử lý key compromise theo mức rủi ro:** với private signing key bị nghi lộ, ưu tiên tạo key mới, cập nhật public key/certificate/trust và revoke/disable old key phù hợp.
-6. **Kiểm tra hệ phụ thuộc:** JWT/JWS, TLS/mTLS, chữ ký lưu trữ, CA/trust registry, session đang hoạt động và retention.
-7. **Sửa nguyên nhân gốc:** umask, CI file copy, UID/GID, volume permissions, IaC, default ACL hoặc rotation script.
-8. **Kiểm thử lại:** negative access tests, audit, failover và rollback scenarios.
-9. **Cập nhật runbook/policy:** thêm guardrails ngăn `chmod 777` và secret artifact leakage.
+1. **Scope:** host, filesystem, key ID/version, principals, and window of open permissions.
+2. **Stop further exposure:** fix permissions/ownership and directory ACLs per approved runbook without causing unintended service outages.
+3. **Preserve evidence:** permission history, EDR/audits, process lists, access logs, file metadata; never copy raw keys into tickets.
+4. **Assess access likelihood:** which users/processes could read it, which snapshots/backups captured copies, did it enter logs or images?
+5. **Handle key compromise per risk:** for potentially exposed private signing keys, prioritize generating a new key, updating public keys/certificates/trust, and revoking/disabling the old key.
+6. **Check dependent systems:** JWT/JWS, TLS/mTLS, stored signatures, CA/trust registries, active sessions, and retention.
+7. **Fix root cause:** `umask`, CI file copy, UID/GID, volume permissions, IaC, default ACLs, or rotation scripts.
+8. **Re-test:** negative access tests, audits, failover, and rollback scenarios.
+9. **Update runbooks/policies:** add guardrails blocking `chmod 777` and secret artifact leaks.
 
-### 24.3. Chỉ `chmod 600` là chưa đủ
+### 24.3. `chmod 600` Alone Is Insufficient
 
-Nếu attacker đã lấy private key, chuyển mode về `0600` **không thu hồi key**. Tùy hệ thống:
+If an attacker already copied the private key, resetting `0600` **does not revoke the key**. By key type:
 
-- Private signing key: revoke/replace, review signature validity.
-- TLS key: thay certificate/key và đánh giá các phiên/kiểu tấn công có thể.
-- HMAC key: rotate key giữa các bên, điều chỉnh replay window và xác minh thông điệp.
-- AES DEK: re-encrypt dữ liệu khi key bị lộ.
-- KEK: đánh giá wrapped DEK và ciphertext copies; rewrap/re-encrypt theo phạm vi.
+- Private signing key: revoke/replace; review signature validity.
+- TLS key: replace cert/key; evaluate sessions and protocol exposure (e.g., forward secrecy).
+- HMAC key: rotate shared key across parties; tighten replay windows and verify messages.
+- AES DEK: re-encrypt data under new DEK.
+- KEK: assess wrapped DEKs and ciphertext copies; rewrap/re-encrypt per scope.
 
-### 24.4. Không tự kết luận truy cập đã xảy ra
+### 24.4. Do Not Assume Access Definitely Occurred
 
-`0644` chứng minh một nhóm principal **có thể** đọc theo mode bits nếu đường dẫn cho phép; không chứng minh ai **đã thực sự** đọc. Cần kết hợp audit, host forensics và impact analysis. Tuy vậy thiếu log không đồng nghĩa key chưa bị sao chép.
+`0644` proves other principals **could** read via mode bits if paths allowed; it does not prove someone **actually** read it. Pair audits, host forensics, and impact analysis—while recognizing absent logs never prove no copy was made.
 
 ---
 
-## 25. Case study: Bảo vệ signing key cho microservice Java trong Kubernetes
+## 25. Case Study: Protecting a Java Microservice's Signing Key in Kubernetes
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-Một nền tảng có:
+A platform runs:
 
-- `Payment Service` Java 17 ký webhook và xác thực mTLS.
-- Nhiều replicas trên Kubernetes, production và staging tách biệt.
-- Một private signing key, một certificate chain, một truststore.
-- KMS/HSM và secret manager đã được phê duyệt.
-- CI/CD triển khai versioned artifacts.
-- Key inventory, central audit và backup/DR.
+- `Payment Service` in Java 17 signing webhooks and authenticating via mTLS.
+- Multiple Kubernetes replicas, separating production and staging.
+- One private signing key, one certificate chain, and one truststore.
+- Approved KMS/HSM and secret manager.
+- CI/CD deploying versioned artifacts.
+- Key inventory, central auditing, and backup/DR.
 
-Yêu cầu:
+Requirements:
 
-1. Không ai ngoài workload được cấp quyền có thể đọc private key.
-2. Không đưa raw private key vào image/repository/CI artifact.
-3. Private key rotation không gây dùng nhầm key version giữa pods.
-4. Không mở quyền `0777` để vượt lỗi mounted Secret permissions.
-5. Có audit/cảnh báo khi ACL hoặc key version drift.
-6. Có kế hoạch nâng lên HSM non-exportable nếu threat model yêu cầu.
+1. No one outside authorized workloads can read the private key.
+2. Zero raw private keys in images, repositories, or CI artifacts.
+3. Private key rotation causes no key-version confusion across pods.
+4. Never open `0777` permissions to bypass mounted Secret errors.
+5. Audits/alerts fire on ACL or key-version drift.
+6. Support upgrading to non-exportable HSM keys if threat model requires.
 
-### 25.2. Thiết kế theo lớp
+### 25.2. Layered Design
 
-**Phương án ưu tiên khi cần non-exportable signing key:**
+**Preferred option when non-exportable signing keys are required:**
 
 ```text
 Workload identity -> authorized KMS/HSM Sign
                    -> signature
-Private key không có dạng PEM file trong Pod
+Private key never exists as a PEM file inside the Pod
 ```
 
-Cần kiểm tra KMS/HSM hỗ trợ thuật toán, latency, rate limits, authorization nghiệp vụ, audit và key availability. Không phải mọi provider hỗ trợ tất cả signing algorithms hoặc mode.
+Verify KMS/HSM algorithm support, latency, rate limits, business authorization, auditing, and key availability—not every provider supports all signing modes.
 
-**Phương án file-based khi được policy cho phép:**
+**File-based option when permitted by policy:**
 
 ```text
 Secret manager / Kubernetes Secret
-    -> mount vào Pod với UID/GID/mode được kiểm chứng
-    -> Java TLS/signing provider load file
-    -> key chỉ tồn tại trong Pod/process theo data flow
+    -> mount into Pod with verified UID/GID/mode
+    -> Java TLS/signing provider loads file
+    -> key exists only inside Pod/process per data flow
 ```
 
-Mỗi Pod chỉ nhận đúng key theo service/tenant scope; không share một volume chứa nhiều private keys không cần thiết.
+Each Pod mounts only its service/tenant-scoped key; never share one volume holding multiple unrelated private keys.
 
-### 25.3. Kiểm soát cấp container
+### 25.3. Container-Level Controls
 
-- `runAsNonRoot` và service UID tách biệt.
-- Root filesystem read-only khi phù hợp.
-- Secret volume read-only.
-- Không mount Docker socket/host filesystem tùy ý.
-- Không cấp privileged container hoặc Linux capabilities không cần.
-- Network policy và workload identity giới hạn đường truy cập.
-- Không sử dụng một UID/group chung cho mọi service nhạy cảm.
-- Quan sát quyền thực tế ở file target của projected Secret.
+- `runAsNonRoot` and distinct service UIDs.
+- Read-only root filesystem where feasible.
+- Read-only Secret volumes.
+- Never mount the Docker socket or arbitrary host paths.
+- No privileged containers or unnecessary Linux capabilities.
+- Network policies and workload identities constraining reachability.
+- Never share one UID/group across sensitive services.
+- Inspect effective permissions on the target file of projected Secrets.
 
-### 25.4. Kiểm tra sau deploy
+### 25.4. Post-Deploy Verification
 
-Một quy trình test an toàn có thể xác nhận:
+A safe test suite verifies:
 
 ```text
 Service account can read its own key: PASS
@@ -1727,9 +1727,9 @@ Secret value appears in logs/artifacts: NO
 mTLS/signature succeeds under expected key version: PASS
 ```
 
-Kết quả phải đến từ kiểm tra thực tế, không phải chỉ đọc manifest YAML.
+Evidence must come from live runtime checks, not merely reading YAML manifests.
 
-### 25.5. Mô hình rotation
+### 25.5. Rotation Model
 
 ```mermaid
 flowchart TB
@@ -1742,228 +1742,228 @@ flowchart TB
     Audit --> Retire["Retire old key after overlap"]
 ```
 
-Nếu ứng dụng không tự nạp lại projected Secret, cần rolling restart. Nếu dùng TLS key/cert cặp đôi, phải cập nhật nhất quán. Nếu ký JWT/JWS, verifier cần trust public keys theo issuer và `kid` đúng, không lấy key tùy ý do client khai.
+If apps do not hot-reload projected Secrets, perform rolling restarts. Update TLS key/cert pairs atomically. When signing JWT/JWS, verifiers must trust public keys by verified issuer and `kid`—never client-supplied keys.
 
-### 25.6. Sự cố thường gặp và cách xử lý
+### 25.6. Common Incidents and Handling
 
-| Sự cố | Nguyên nhân có thể | Không nên làm | Hướng xử lý |
+| Incident | Possible Cause | Never Do | Proper Remediation |
 |---|---|---|---|
-| Pod UID 10001 không đọc được key mode 0400 root-owned | Ownership/mode không khớp | `chmod 777` | Thiết kế delivery/UID/GID hoặc CSI/init workflow an toàn |
-| Một replica ký bằng key cũ | Secret cache/subPath/app chưa reload | Xóa old public key ngay | Theo dõi active version và rolling update |
-| Signing key lộ trong image layer | Build COPY key | Chỉ `RUN rm` | Revoke/rotate, làm sạch pipeline/image artifacts |
-| App đọc file khác sau rotation | Symlink/mapping drift | Bỏ qua key ID/version | Verify target, trusted path, controlled cutover |
-| Keystore password ở ConfigMap đọc rộng | Nhầm config với secret | Giữ nguyên vì PKCS12 có password | Secret delivery + IAM + rotation |
-| Key đúng mode nhưng process đọc được key tenant khác | Cùng UID/volume hoặc authz sai | Chỉ đổi tên file | Tenant isolation, identity/volume/key mapping |
+| Pod UID `10001` cannot read `0400` root-owned key | Ownership/mode mismatch | `chmod 777` | Fix delivery/UID/GID or CSI/init workflow safely |
+| One replica signs with old key | Secret cache/`subPath`/unreloaded app | Delete old public key immediately | Track active versions and run rolling updates |
+| Signing key leaked in image layer | Build `COPY`d key | Merely `RUN rm` | Revoke/rotate; purge pipeline/image artifacts |
+| App reads different file post-rotation | Symlink/mapping drift | Ignore key ID/version | Verify target, trusted path, controlled cutover |
+| Keystore password in broad ConfigMap | Confused config with secret | Leave as-is because PKCS12 has password | Secret delivery + IAM + rotation |
+| Right mode yet process reads other tenant's key | Shared UID/volume or bad authz | Merely rename files | Tenant isolation, identity/volume/key mapping |
 
-### 25.7. Bằng chứng cần lưu
+### 25.7. Evidence to Preserve
 
-- Manifest/IaC policy version, Secret reference và deployment revision.
-- UID/GID/mode/ACL effective (không lưu raw key).
-- Test principal được phép và không được phép.
-- Key version ID, certificate serial/fingerprint công khai phù hợp.
-- Sự kiện rotate, revoke, reload và audit.
-- Kết quả scan image/artifact và DR.
-- Exception nếu cần thay đổi quyền theo mô hình đặc thù.
+- Manifest/IaC policy versions, Secret references, deployment revisions.
+- Effective UID/GID/mode/ACLs (never raw keys).
+- Positive and negative principal test results.
+- Key version IDs, public certificate serials/fingerprints.
+- Rotation, revocation, reload, and audit events.
+- Image/artifact scan and DR test results.
+- Approved exceptions if specialized permissions were granted.
 
 ---
 
-## 26. Lỗi thường gặp và cách khắc phục
+## 26. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách khắc phục |
+| Mistake | Why Dangerous? | Fix |
 |---|---|---|
-| `chmod 777 private.key` | Đọc/sửa rộng, có thể giả mạo/lộ key. | Quyền tối thiểu theo owner/group/ACL. |
-| `chmod 600` nhưng service chạy root | Blast radius lớn, không giảm quyền process. | UID riêng, IAM, tách privilege. |
-| `chmod 600` nhưng key thuộc UID chung cho nhiều service | Mọi service cùng UID có thể đọc. | Tách identities, container/OS boundaries. |
-| File đúng mode nhưng thư mục parent world-writable | Có thể thay entry/symlink. | Kiểm tra/trói quyền toàn bộ path. |
-| Dùng `umask 022` rồi ghi secret trước `chmod` | File có thể tạo `0644`. | Tạo file với mode ngay lúc tạo, `umask 077`. |
-| Chỉ dùng `ls -l`, bỏ qua ACL | Không biết effective rights. | `getfacl`, NTFS ACL và access tests. |
-| Group `shared-services` được đọc mọi private keys | Blast radius rộng. | Group/ACL riêng theo service/purpose. |
-| Chạy service bằng root để đọc secret | Privileged app compromise. | Provision owner/group phù hợp. |
-| Lưu private key trong Docker image | Secret tồn tại trong image layers/cache. | Runtime secret delivery/KMS/HSM. |
-| Xóa key ở Docker layer sau COPY | Layer cũ vẫn có bytes. | Không đưa key vào build context/layers. |
-| Kubernetes `defaultMode: 0400` với nonroot UID khác owner | Pod không đọc được. | Kiểm tra owner/mode/fsGroup/driver. |
-| Tưởng symlink Kubernetes luôn là tấn công | Projected Secret thường dùng symlink. | Trust platform, kiểm target effective và mount source. |
-| Dùng Secret `subPath` và đợi tự cập nhật | Key version có thể stale. | Controlled reload/rollout, kiểm app behavior. |
-| Base64 Kubernetes Secret được coi là encryption | Base64 chỉ encoding. | RBAC, etcd encryption at rest và node controls. |
-| PKCS12 password lưu ngay cạnh file đọc công khai | Mất lớp bảo vệ. | Secret manager và access controls riêng. |
-| Truststore cho phép mọi user ghi | Có thể thêm CA giả. | Bảo vệ integrity và audit. |
-| `getPosixFilePermissions` được dùng làm xác minh Windows | NTFS ACL có model khác. | Windows-specific ACL validation. |
-| Chỉ đổi `chmod` sau khi key bị lộ | Không thu hồi copies. | Revoke/rotate và xử lý dependencies. |
-| Rename file khi rotation nhưng quên quyền | New key có mode sai. | Secure create + verify trước cutover. |
-| Không kiểm tra active process key version | App giữ key cũ trong memory. | Reload/restart, version tracking. |
-| Lưu raw key vào CI logs/trace | Tạo bản sao ngoài filesystem policy. | Không log bí mật, kiểm scan, rotate khi lộ. |
-| Xóa file và nghĩ key đã bị hủy hoàn toàn | Backup/snapshot/SSD vẫn có copies. | Key lifecycle/cryptographic erase theo policy. |
-| Một KMS key ID trong config bị client tự chọn | Confused deputy/tenant bypass. | Server-side registry và authorization. |
-| File `0400` được coi là immutable tuyệt đối | Owner có thể thay directory entry, root có quyền. | Folder integrity, separated provisioner, OS controls. |
-| Không có DR test | Key mất khiến ciphertext không đọc được. | Versioned inventory và restore drill. |
+| `chmod 777 private.key` | Broad read/write access; key theft/forgery. | Least-privilege owner/group/ACLs. |
+| `chmod 600` while service runs as root | Huge blast radius; no process isolation. | Dedicated UIDs, IAM, privilege separation. |
+| `chmod 600` under UID shared by multiple services | All services sharing UID can read it. | Separate identities, container/OS boundaries. |
+| Tight file mode inside world-writable parent dir | Allows entry/symlink replacement. | Lock down permissions along entire path. |
+| `umask 022` writing secret before `chmod` | File briefly created as `0644`. | Set mode atomically at creation; `umask 077`. |
+| Checking `ls -l` while ignoring ACLs | Misses effective access grants. | `getfacl`, NTFS ACLs, access tests. |
+| `shared-services` group reads all private keys | Excessive blast radius. | Per-service/purpose groups/ACLs. |
+| Running app as root just to read secrets | Privileged app compromise. | Provision proper owner/group. |
+| Packing private keys into Docker images | Secrets survive in image layers/caches. | Runtime secret delivery / KMS / HSM. |
+| Removing key in Dockerfile layer after `COPY` | Earlier layer retains key bytes. | Keep keys out of build context/layers. |
+| Kubernetes `defaultMode: 0400` with non-matching nonroot UID | Pod cannot read file. | Align owner/mode/`fsGroup`/driver. |
+| Treating all Kubernetes symlinks as attacks | Projected Secrets rely on symlinks. | Trust platform mount source; verify target effectively. |
+| Using Secret `subPath` expecting live updates | Key versions go stale. | Controlled reloads/rollouts; check app behavior. |
+| Treating Base64 Kubernetes Secrets as encrypted | Base64 is encoding only. | RBAC, etcd encryption at rest, node controls. |
+| Saving PKCS12 password beside broadly readable files | Negates password layer. | Separate secret manager and access controls. |
+| Letting any user write truststores | Enables injecting rogue CAs. | Protect integrity and auditing. |
+| Running `getPosixFilePermissions` to validate Windows | NTFS ACLs use a different model. | Dedicated Windows ACL validation. |
+| Only running `chmod` after key exposure | Fails to revoke stolen copies. | Revoke/rotate and handle dependencies. |
+| Renaming files on rotation while forgetting modes | New key ends up broadly readable. | Create securely + verify before cutover. |
+| Ignoring active in-memory process key versions | App keeps using stale key in RAM. | Reload/restart and version tracking. |
+| Logging raw keys in CI logs/traces | Creates copies outside filesystem policy. | Never log secrets; scan and rotate if leaked. |
+| Deleting file thinking key is destroyed | Backups/snapshots/SSDs retain copies. | Key lifecycle/cryptographic erasure per policy. |
+| Letting clients supply KMS key IDs from config | Confused deputy / tenant bypass. | Server-side registry and authorization. |
+| Treating `0400` files as absolutely immutable | Owners can alter directory entries; root overrides. | Directory integrity, separate provisioner, OS controls. |
+| Skipping DR tests | Key loss renders ciphertexts unreadable. | Versioned inventory and restore drills. |
 
 ---
 
-## 27. Checklist production cho Permission của key file
+## 27. Production Checklist for Key File Permissions
 
-### OS/filesystem
+### OS / Filesystem
 
-- [ ] Xác định file có chứa **private/secret key** hay chỉ public certificate/trust material.
-- [ ] Private key file trên POSIX được tạo với mode chặt ngay từ đầu (`0600`/`0400` hoặc profile khác đã duyệt).
-- [ ] Directory chứa key và các parent paths có quyền owner/group/ACL phù hợp.
-- [ ] Không có write permission trái phép trên parent directory.
-- [ ] Service UID/GID được kiểm tra, không dùng root vô cớ.
-- [ ] Các service khác không dùng chung UID/group có quyền đọc cùng secret không cần thiết.
-- [ ] `umask`, default ACL và effective permissions được kiểm tra sau provisioning.
-- [ ] Windows dùng NTFS ACL riêng; không áp giả định POSIX mode.
-- [ ] Có chính sách xử lý symlink/path traversal và atomic replace.
-- [ ] Có negative access test dưới principal không được phép.
+- [ ] Distinguished **private/secret key files** from public certificates/trust material.
+- [ ] Private key files on POSIX created upfront with tight modes (`0600`/`0400` or approved profile).
+- [ ] Key directories and all parent paths enforce tight owner/group/ACLs.
+- [ ] No unauthorized write permissions on parent directories.
+- [ ] Service UID/GID verified; root avoided unless strictly justified.
+- [ ] Unrelated services do not share UIDs/groups granting unnecessary secret reads.
+- [ ] `umask`, default ACLs, and effective permissions verified post-provisioning.
+- [ ] Windows uses dedicated NTFS ACLs; no POSIX assumptions applied.
+- [ ] Policies enforce symlink/path-traversal checks and atomic replacement.
+- [ ] Negative access tests run under unauthorized principals.
 
-### Secret storage và Java
+### Secret Storage and Java
 
-- [ ] Không lưu raw key trong image, Git, CI artifacts, logs, config đọc rộng.
-- [ ] Java keystore/PKCS12 có password bảo vệ phù hợp, nhưng **vẫn** có OS access restrictions.
-- [ ] Password/secret của keystore được cấp qua nguồn bảo vệ phù hợp.
-- [ ] Public cert/truststore được bảo vệ **integrity** ngay cả khi không cần giấu.
-- [ ] Với private key non-exportable, ưu tiên HSM/KMS/OS key store khi phù hợp.
-- [ ] Key ID/alias và tenant được resolve từ nguồn tin cậy, không từ request tùy ý.
-- [ ] Không dùng `getEncoded()` để log hoặc kiểm kê raw key.
-- [ ] Có chính sách hạn chế memory/core dump khi app buộc load secret.
+- [ ] Zero raw keys in images, Git, CI artifacts, logs, or broadly readable configs.
+- [ ] Java/PKCS12 keystores combine password protection with OS access restrictions.
+- [ ] Keystore passwords/secrets supplied via protected channels.
+- [ ] Public certs/truststores protect **integrity** even when read secrecy is unnecessary.
+- [ ] Non-exportable private keys prefer HSM/KMS/OS key stores where appropriate.
+- [ ] Key IDs/aliases and tenants resolve from trusted sources, never arbitrary requests.
+- [ ] Never call `getEncoded()` to log or inventory raw keys.
+- [ ] Policies restrict memory/core dumps where apps must load secrets.
 
-### Containers/Kubernetes
+### Containers / Kubernetes
 
-- [ ] Secret volume là read-only khi có thể.
-- [ ] Kiểm chứng `defaultMode`, UID/GID, `runAsUser`, `fsGroup` và driver behavior **trên Pod thật**.
-- [ ] Hiểu project Secret symlinks, `subPath` và cơ chế cập nhật.
-- [ ] Không có secret trong image layer hoặc build cache.
-- [ ] Kubernetes Secret API RBAC và etcd encryption được cấu hình đúng risk policy.
-- [ ] Không cấp privileged pod/host mount không cần thiết.
-- [ ] Có cơ chế reload/restart và kiểm active key version sau rotation.
+- [ ] Secret volumes mounted read-only wherever possible.
+- [ ] Verified `defaultMode`, UID/GID, `runAsUser`, `fsGroup`, and driver behavior **on live Pods**.
+- [ ] Accounted for projected Secret symlinks, `subPath`, and update propagation.
+- [ ] Zero secrets in image layers or build caches.
+- [ ] Kubernetes Secret RBAC and etcd encryption configured per risk policy.
+- [ ] No unnecessary privileged pods or host mounts.
+- [ ] Reload/restart mechanisms verify active key versions post-rotation.
 
-### Lifecycle/audit
+### Lifecycle / Auditing
 
-- [ ] Key inventory lưu owner, storage type, file path reference, version, policy và evidence.
-- [ ] Rotation tạo file mới an toàn, kiểm key/cert pairing và cutover.
-- [ ] File permission/ACL drift được phát hiện và có người xử lý.
-- [ ] Audit không chứa raw private key, DEK, password hoặc HMAC secret.
-- [ ] Có runbook khi key file bị world-readable hoặc bản sao xuất hiện ở CI/Git.
-- [ ] Backup/snapshot được bảo vệ và có retention, access audit rõ ràng.
-- [ ] Trước khi xóa/revoke, kiểm tra ciphertext và chữ ký lịch sử còn phụ thuộc.
-- [ ] Có DR drill và kiểm thử decrypt/verify dữ liệu lịch sử.
-- [ ] Không coi `chmod 000`, xóa file hay đổi tên là key revocation hoàn chỉnh.
-
----
-
-## 28. Câu hỏi tự kiểm tra
-
-**Câu 1.** Vì sao `chmod 600 private.key` thường tốt hơn `chmod 644` trên host đa user?
-
-**Gợi ý:** `0600` không cấp read cho group/others theo POSIX mode; `0644` cho phép others đọc.
-
-**Câu 2.** Một private key file có mode `0600` nhưng nằm trong thư mục group-writable. Có còn rủi ro không?
-
-**Gợi ý:** có. Directory write cho phép thay/rename entry trong điều kiện nhất định; cần kiểm soát toàn bộ đường dẫn.
-
-**Câu 3.** `chmod 400` có khiến key trở nên immutable đối với owner/root không?
-
-**Gợi ý:** không. Permission trên directory và quyền admin có thể cho sửa/thay entry hoặc mode.
-
-**Câu 4.** `umask 077` có làm các key file cũ tự chuyển thành `0600` không?
-
-**Gợi ý:** không. Nó ảnh hưởng mode tạo mới của process và còn phụ thuộc API/ACL.
-
-**Câu 5.** Vì sao hai service cùng UID vẫn có thể đọc chung file `0600`?
-
-**Gợi ý:** kernel xét UID, không dựa vào tên ứng dụng. Cần phân tách service identities.
-
-**Câu 6.** Vì sao chỉ đọc `ls -l` có thể không đủ khi filesystem hỗ trợ ACL?
-
-**Gợi ý:** named users/groups, ACL mask và default ACL có thể ảnh hưởng effective access.
-
-**Câu 7.** Trên Windows, dùng `chmod 600` có đủ thay NTFS ACL không?
-
-**Gợi ý:** không. Cần kiểm tra DACL, ACE, inherited permissions và service identity.
-
-**Câu 8.** Truststore chỉ chứa certificate công khai. Có cần bảo vệ không?
-
-**Gợi ý:** có, cần bảo vệ integrity; attacker có quyền ghi có thể thêm CA giả.
-
-**Câu 9.** Đã có password trên PKCS#12 thì có thể để file `0644` không?
-
-**Gợi ý:** không nên mặc định. Password có thể yếu/lộ và attacker có thể offline guess; dùng least privilege.
-
-**Câu 10.** Vì sao xóa private key bằng `RUN rm` trong Dockerfile chưa chắc loại bỏ nó?
-
-**Gợi ý:** image layer trước vẫn có thể chứa dữ liệu.
-
-**Câu 11.** Tại sao Kubernetes Secret mount `0400` đôi khi khiến Pod `runAsUser: 10001` không đọc được?
-
-**Gợi ý:** owner có thể là root; group/read policy cần phù hợp effective UID/GID.
-
-**Câu 12.** Một Secret projected volume dùng symlink. Có nên luôn từ chối toàn bộ symlink không?
-
-**Gợi ý:** không; phải hiểu symlink do platform quản lý, trust mount source và kiểm target/file identity.
-
-**Câu 13.** Kubernetes Secret lưu Base64 đã được mã hóa chưa?
-
-**Gợi ý:** chưa. Base64 chỉ encoding; xem RBAC, etcd encryption và node permissions.
-
-**Câu 14.** Vì sao file mode đúng nhưng raw key vẫn có thể lộ trong CI?
-
-**Gợi ý:** vì build logs, artifact, image layers, cache và command history là những bản sao độc lập.
-
-**Câu 15.** Việc đổi permission sau khi key bị world-readable có đủ xử lý sự cố không?
-
-**Gợi ý:** không. Key có thể đã bị sao chép; cần đánh giá compromise, rotate/revoke và xử lý dữ liệu phụ thuộc.
-
-**Câu 16.** Đổi KEK hay rewrap DEK có làm một DEK đã bị lộ trở nên bí mật lại không?
-
-**Gợi ý:** không. Nếu raw DEK lộ cần thay DEK và re-encrypt dữ liệu theo phạm vi.
-
-**Câu 17.** Vì sao việc kiểm permission trước khi open file có thể có TOCTOU?
-
-**Gợi ý:** attacker có thể thay đường dẫn giữa kiểm tra và sử dụng nếu parent directory không đáng tin.
-
-**Câu 18.** HSM non-exportable private key còn cần file permission không?
-
-**Gợi ý:** không có raw private key file để chmod, nhưng config/provider token/socket và credentials vẫn cần bảo vệ OS/IAM.
-
-**Câu 19.** Nếu service cần đọc nhưng không cần thay private key, thiết kế owner/group nào có ích?
-
-**Gợi ý:** file do provisioner sở hữu, group reader hạn chế, service chỉ có group-read; directory không group-write, kiểm ACL.
-
-**Câu 20.** Tại sao phải lưu key ID/version trong inventory dù key chỉ ở file?
-
-**Gợi ý:** để truy vết rotation, certificate/signature/ciphertext dependencies, backup, audit và incident response.
+- [ ] Key inventory records owner, storage type, path reference, version, policy, and evidence.
+- [ ] Rotation creates new files safely, checking key/cert pairing and cutover.
+- [ ] File permission/ACL drift triggers alerts with assigned responders.
+- [ ] Audits exclude raw private keys, DEKs, passwords, and HMAC secrets.
+- [ ] Runbooks exist for world-readable key files or CI/Git copies.
+- [ ] Backups/snapshots protected with clear retention and access audits.
+- [ ] Dependent ciphertexts and historical signatures checked prior to deletion/revocation.
+- [ ] DR drills verify decrypting/verifying historical data.
+- [ ] Never treat `chmod 000`, file deletion, or renaming as complete key revocation.
 
 ---
 
-## 29. Tổng kết: `chmod` là điểm bắt đầu, không phải toàn bộ key storage
+## 28. Self-Check Questions
 
-**Permission của key file** giúp giới hạn ai được đọc, ghi và truy cập đường dẫn chứa private/secret keys. Trên POSIX, file secret thường phù hợp với `0600` hoặc `0400` cùng thư mục `0700` trong những mô hình đơn service account; một số hệ cần owner/group/ACL đọc riêng, ví dụ `0440` với thư mục `0750` và quyền ghi bị hạn chế. Trên Windows, dùng **NTFS ACL** và cơ chế bảo vệ khóa theo nền tảng.
+**Question 1.** Why is `chmod 600 private.key` usually better than `chmod 644` on multi-user hosts?
 
-Những điểm cần ghi nhớ:
+**Hint:** `0600` grants no read rights to group/others via POSIX bits; `0644` lets others read.
 
-1. **Bảo vệ file lẫn thư mục cha:** permission của directory quyết định khả năng traverse, rename và thay entry.
-2. **Tạo file an toàn từ đầu:** `umask`, `FileAttribute` và secure provisioning giảm cửa sổ lộ secret.
-3. **Kiểm tra effective access:** UID/GID, ACL, owner, mount, container identity và OS policy.
-4. **Không dùng `chmod 777` để giải lỗi đọc key:** phải tìm đúng quyền của service account.
-5. **Không đưa raw key vào Git/image/CI/log/backup thiếu kiểm soát:** các bản sao này không được bảo vệ chỉ bằng permission file gốc.
-6. **Phân biệt private key với public certificate và truststore:** confidentiality và integrity có yêu cầu khác nhau.
-7. **Kubernetes/Windows cần mô hình riêng:** không áp POSIX `0600` máy móc cho mọi volume/provider.
-8. **Rotation phải đảm bảo mode, owner, key version và reload đúng:** đổi tên file không tự đổi khóa đang dùng trong process.
-9. **KMS/HSM làm giảm nhu cầu raw key file:** nhưng IAM, key usage, audit và memory exposure vẫn quan trọng.
-10. **Quyền file không sửa được key đã lộ:** phải ứng cứu, thu hồi/rotate/re-encrypt và kiểm tra lịch sử.
+**Question 2.** A private key file has mode `0600` inside a group-writable directory. Is risk eliminated?
 
-Trong **quản lý vòng đời khóa mật mã**, file permission là một **preventive control ở tầng hệ điều hành**, cần được liên kết với **key generation, secure storage, key inventory, access policy, audit, rotation, revoke và disaster recovery**. Không chỉ cần một file không đọc được bởi người lạ; cần một hệ thống biết **ai được dùng đúng khóa vào đúng mục đích, bằng chứng nào chứng minh điều đó và phải làm gì khi một lớp bảo vệ thất bại**.
+**Hint:** No. Directory write lets users replace/rename entries under certain conditions; secure the entire path.
 
-### Tài liệu nền
+**Question 3.** Does `chmod 400` make a key immutable to its owner or root?
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key protection, cryptoperiod, lifecycle và quyền sử dụng.
-- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — yêu cầu thiết kế hệ quản lý khóa và storage controls.
-- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — bảo vệ key material trong cryptographic boundary.
-- **POSIX / IEEE Std 1003.1**, *File Permissions and Access Control* — semantics `rwx`, owner/group, directories, `umask`.
-- **Linux manual pages**, *chmod(1), umask(2), open(2), stat(2), acl(5)* — quyền, ACL, file operations và những giới hạn.
-- **Java SE 17 API**, `java.nio.file.Files`, `PosixFilePermissions`, `PosixFileAttributeView`, `AclFileAttributeView` — hỗ trợ kiểm soát filesystem.
-- **OpenSSH documentation**, *SSH Key Authentication / ssh_config / sshd_config* — key files, identities và quyền filesystem.
-- **Microsoft Windows documentation**, *Access Control Lists, NTFS File Security, DPAPI/CNG* — file permissions và bảo vệ khóa theo nền tảng.
-- **Kubernetes documentation**, *Secrets, Pod Security Context, Volumes* — secret mount, `defaultMode`, UID/GID, projected volumes và rotation.
-- **Docker documentation**, *Build Secrets / Security* — tránh lưu raw secrets trong image build layers.
-- **OWASP Key Management Cheat Sheet** — thực hành quản lý và bảo vệ key material.
-- **OWASP Secrets Management Cheat Sheet** — quản lý bí mật, quyền, logging và vòng đời.
-- **OWASP Cryptographic Storage Cheat Sheet** — DEK/KEK, envelope encryption và secure storage.
+**Hint:** No. Directory permissions and admin rights still allow replacing entries or changing modes.
+
+**Question 4.** Does `umask 077` automatically convert existing key files to `0600`?
+
+**Hint:** No. It affects newly created files in that process and remains subject to APIs/ACLs.
+
+**Question 5.** Why can two services running as the same UID still read each other's `0600` file?
+
+**Hint:** The kernel checks UIDs, not application names. Separate service identities.
+
+**Question 6.** Why can `ls -l` be insufficient when a filesystem supports ACLs?
+
+**Hint:** Named user/group entries, ACL masks, and default ACLs alter effective access.
+
+**Question 7.** On Windows, is running `chmod 600` enough to replace NTFS ACLs?
+
+**Hint:** No. Verify DACLs, ACEs, inherited permissions, and service identities.
+
+**Question 8.** A truststore holds only public certificates. Does it need protection?
+
+**Hint:** Yes, integrity protection—attackers with write access can add rogue CAs.
+
+**Question 9.** Once a PKCS#12 file has a password, can the file be left at `0644`?
+
+**Hint:** Not by default. Passwords can be weak/exposed and offline-guessed; enforce least privilege.
+
+**Question 10.** Why does `RUN rm` in a Dockerfile after `COPY` fail to eliminate a private key?
+
+**Hint:** Prior image layers retain the bytes.
+
+**Question 11.** Why does mounting a Kubernetes Secret at `0400` sometimes break reads for `runAsUser: 10001`?
+
+**Hint:** Ownership may be root; group/read policies must match the container's effective UID/GID.
+
+**Question 12.** A projected Secret volume uses symlinks. Should all symlinks always be rejected?
+
+**Hint:** No; understand platform-managed symlinks, trust mount sources, and check target file identities.
+
+**Question 13.** Is a Base64-encoded Kubernetes Secret already encrypted?
+
+**Hint:** No. Base64 is encoding; inspect RBAC, etcd encryption, and node permissions.
+
+**Question 14.** Why can a raw key with strict OS file modes still leak during CI?
+
+**Hint:** Build logs, artifacts, image layers, caches, and command history create independent copies.
+
+**Question 15.** Is fixing file permissions after a key was world-readable enough to close the incident?
+
+**Hint:** No. The key may have been copied; evaluate compromise, rotate/revoke, and address dependent data.
+
+**Question 16.** Does rotating a KEK or rewrapping a DEK make an exposed DEK secret again?
+
+**Hint:** No. If the raw DEK leaked, replace the DEK and re-encrypt data within scope.
+
+**Question 17.** Why can checking permissions before opening a file suffer from TOCTOU?
+
+**Hint:** Attackers can swap paths between check and open if parent directories are untrusted.
+
+**Question 18.** Does a non-exportable HSM private key still involve file permissions?
+
+**Hint:** There is no raw private-key file to `chmod`, yet configs, provider tokens, sockets, and credentials still need OS/IAM protection.
+
+**Question 19.** If a service only needs to read—never replace—a private key, what owner/group layout helps?
+
+**Hint:** File owned by provisioner, narrow reader group, group-read only for service; directory non-group-writable, ACLs verified.
+
+**Question 20.** Why track key IDs/versions in inventory even for file-stored keys?
+
+**Hint:** To trace rotations, certificate/signature/ciphertext dependencies, backups, audits, and incident responses.
+
+---
+
+## 29. Summary: `chmod` Is the Starting Point, Not All of Key Storage
+
+**Key file permissions** restrict who can read, write, and traverse paths holding private/secret keys. On POSIX, secret files typically use `0600` or `0400` inside `0700` directories for single-service-account setups, or `0440` inside non-group-writable `0750` directories for separate reader groups. On Windows, use **NTFS ACLs** and platform-native key protections.
+
+Key points to remember:
+
+1. **Protect both files and parent directories:** directory permissions govern traversal, renaming, and entry replacement.
+2. **Create files securely from the start:** `umask`, `FileAttribute`, and safe provisioning eliminate exposed creation windows.
+3. **Verify effective access:** inspect UID/GID, ACLs, owners, mounts, container identities, and OS policies.
+4. **Never use `chmod 777` to fix key-read errors:** resolve the service account's exact permissions instead.
+5. **Keep raw keys out of Git, images, CI, logs, and unprotected backups:** original file permissions never guard external copies.
+6. **Distinguish private keys from public certificates and truststores:** confidentiality and integrity carry distinct requirements.
+7. **Kubernetes and Windows need dedicated models:** never apply POSIX `0600` blindly across every volume or provider.
+8. **Rotation must verify modes, owners, key versions, and reloads:** renaming files does not rotate keys held in process memory.
+9. **KMS/HSM reduces reliance on raw key files:** yet IAM, key usage, auditing, and memory exposure remain vital.
+10. **File permissions cannot undo key exposure:** execute incident response, revocation/rotation/re-encryption, and historical audits.
+
+Within **cryptographic key lifecycle management**, file permissions are an **OS-layer preventive control** linked to **key generation, secure storage, key inventory, access policies, auditing, rotation, revocation, and disaster recovery**. You need more than an unreadable file; you need a system that knows **who may use which key for which purpose, what evidence proves it, and how to respond when one defense layer fails**.
+
+### Background References
+
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key protection, cryptoperiods, lifecycles, and usage permissions.
+- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — key management system design and storage controls.
+- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — protecting key material inside cryptographic boundaries.
+- **POSIX / IEEE Std 1003.1**, *File Permissions and Access Control* — `rwx` semantics, owners/groups, directories, `umask`.
+- **Linux manual pages**, *chmod(1), umask(2), open(2), stat(2), acl(5)* — permissions, ACLs, file operations, and limits.
+- **Java SE 17 API**, `java.nio.file.Files`, `PosixFilePermissions`, `PosixFileAttributeView`, `AclFileAttributeView` — filesystem access controls.
+- **OpenSSH documentation**, *SSH Key Authentication / ssh_config / sshd_config* — key files, identities, and filesystem permissions.
+- **Microsoft Windows documentation**, *Access Control Lists, NTFS File Security, DPAPI/CNG* — file permissions and platform key protection.
+- **Kubernetes documentation**, *Secrets, Pod Security Context, Volumes* — secret mounts, `defaultMode`, UID/GID, projected volumes, and rotation.
+- **Docker documentation**, *Build Secrets / Security* — keeping raw secrets out of image build layers.
+- **OWASP Key Management Cheat Sheet** — managing and protecting key material.
+- **OWASP Secrets Management Cheat Sheet** — managing secrets, permissions, logging, and lifecycles.
+- **OWASP Cryptographic Storage Cheat Sheet** — DEK/KEK, envelope encryption, and secure storage.

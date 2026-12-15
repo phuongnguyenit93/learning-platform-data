@@ -1,172 +1,172 @@
 # Zeroization
 
-**Zeroization** là quá trình đưa vật liệu khóa mật mã về trạng thái không còn có thể sử dụng hoặc khôi phục được trong phạm vi mô hình đe dọa và yêu cầu bảo đảm đã xác định. Với khóa đối xứng, khóa riêng, khóa dẫn xuất và các bí mật trung gian, mục tiêu là loại bỏ mọi bản sao có thể tiếp tục hỗ trợ giải mã, ký, xác thực hoặc thực hiện thao tác mật mã trái phép.
+**Zeroization** is the process of bringing cryptographic key material to a state where it can no longer be used or recovered within the defined threat model and assurance requirements. For symmetric keys, private keys, derived keys, and intermediate secrets, the goal is to eliminate all copies that could continue to support decryption, signing, authentication, or unauthorized cryptographic operations.
 
-Zeroization là một phần của giai đoạn kết thúc vòng đời khóa. Một khóa hết hạn, bị thay thế, bị lộ hoặc không còn cần thiết phải được xử lý theo chính sách đã phê duyệt. Chỉ xóa tên khóa khỏi ứng dụng hoặc xóa bản ghi trong cơ sở dữ liệu chưa chứng minh rằng vật liệu khóa đã biến mất.
+Zeroization is part of the end-of-life phase of the key lifecycle. An expired, replaced, exposed, or no longer needed key must be handled according to an approved policy. Simply removing a key name from an application or deleting a record in a database does not prove the key material has disappeared.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Vật liệu cần zeroize không chỉ là một tệp chứa khóa. Nó có thể tồn tại trong bộ nhớ của tiến trình, vùng đệm của thư viện mật mã, bộ nhớ của thiết bị HSM, bản sao được xuất ra, khóa dẫn xuất, bản sao lưu hoặc bản chụp máy ảo. Một thao tác xóa chỉ tác động lên một vị trí sẽ không xử lý được những bản sao còn lại.
+The material that needs zeroization is not just a key file. It may reside in process memory, cryptographic library buffers, HSM device memory, exported copies, derived keys, backups, or virtual machine snapshots. A deletion operation affecting only one location will not address remaining copies.
 
-Zeroization thường nhằm đạt các mục tiêu sau:
+Zeroization typically aims to achieve the following goals:
 
-- Ngăn khóa đã hết hạn hoặc bị thu hồi tiếp tục được dùng để mã hóa, giải mã, ký hoặc xác thực.
-- Giảm khả năng khôi phục khóa từ RAM, thiết bị lưu trữ, bản sao tạm và dữ liệu chẩn đoán.
-- Loại bỏ khóa cũ sau khi dữ liệu đã được chuyển sang khóa mới, hoặc làm cho dữ liệu không thể giải mã khi tổ chức chủ động hủy dữ liệu.
-- Giới hạn tác động của sự cố bằng cách xóa khóa phiên, khóa dẫn xuất và bí mật tạm ngay sau khi hoàn thành công việc.
-- Tạo bằng chứng kiểm toán cho thấy việc hủy khóa đã được thực hiện đúng đối tượng, đúng thẩm quyền và đúng quy trình.
+- Prevent expired or revoked keys from continuing to be used for encryption, decryption, signing, or authentication.
+- Reduce the likelihood of recovering keys from RAM, storage devices, temporary copies, and diagnostic data.
+- Eliminate old keys after data has been migrated to a new key, or render data undecryptable when the organization intentionally destroys data.
+- Limit incident impact by clearing session keys, derived keys, and temporary secrets immediately after work completes.
+- Produce audit evidence showing key destruction was performed on the right target, with proper authority, and following the right procedure.
 
-Phạm vi phải được xác định theo từng loại khóa. Khóa mã hóa dữ liệu (DEK), khóa mã hóa khóa (KEK), khóa riêng dùng ký số, khóa phiên và khóa xác thực có thời gian lưu giữ, mức độ quan trọng và hậu quả khi hủy khác nhau. Hủy nhầm một KEK có thể làm mất khả năng truy cập vào nhiều DEK; hủy nhầm một khóa ký có thể ảnh hưởng đến khả năng xác minh hoặc duy trì chuỗi tin cậy.
+Scope must be defined by key type. Data encryption keys (DEKs), key encryption keys (KEKs), private signing keys, session keys, and authentication keys have different retention periods, criticality levels, and consequences upon destruction. Accidentally destroying a KEK can cause loss of access to many DEKs; accidentally destroying a signing key can affect verification capabilities or trust chain continuity.
 
-## 2. Phân biệt zeroization với các thao tác xóa khác
+## 2. Distinguishing Zeroization from Other Deletion Operations
 
-Các thuật ngữ dưới đây có liên quan nhưng không thể thay thế cho nhau. Cách triển khai cụ thể còn phụ thuộc loại thiết bị, hệ điều hành, thư viện mật mã và tiêu chuẩn mà tổ chức áp dụng.
+The terms below are related but not interchangeable. Specific implementation depends on the device type, operating system, cryptographic library, and standards adopted by the organization.
 
-| Thao tác | Điều thực sự xảy ra | Giới hạn cần hiểu |
+| Operation | What actually happens | Limitations to understand |
 |---|---|---|
-| Xóa logic | Xóa tham chiếu, tên, bản ghi hoặc mục lục của khóa | Dữ liệu khóa có thể vẫn còn trong bộ nhớ, vùng lưu trữ, bản sao hoặc bản sao lưu |
-| Ghi đè | Ghi dữ liệu khác lên vùng lưu trữ cũ | Có thể không chạm tới các khối dự phòng, vùng remap, snapshot hoặc bản sao do thiết bị quản lý |
-| Zeroization | Xóa vật liệu khóa khỏi vùng nhớ hoặc kho khóa theo cơ chế được thiết kế cho mục đích đó | Phải xác định mọi bản sao và xác minh cơ chế có tác dụng trên đúng loại bộ nhớ |
-| Crypto-erasure | Hủy khóa cần thiết để giải mã vật liệu đã được mã hóa, khiến các bản sao ciphertext còn lại không thể sử dụng | Chỉ hiệu quả nếu không còn bản sao khóa giải mã, khóa bọc hoặc đường khôi phục tương đương |
-| Phá hủy vật lý | Làm hỏng phương tiện hoặc linh kiện lưu khóa bằng quy trình phù hợp | Thường là biện pháp cuối cùng; phải bảo đảm đúng phương tiện và có hồ sơ xác nhận |
+| Logical deletion | Removes the key's reference, name, record, or index entry | Key data may still remain in memory, storage areas, copies, or backups |
+| Overwrite | Writes other data over the old storage area | May not reach spare blocks, remapped areas, snapshots, or device-managed copies |
+| Zeroization | Removes key material from memory regions or key stores using a mechanism designed for that purpose | Must identify all copies and verify the mechanism works on the exact memory type |
+| Crypto-erasure | Destroys the key required to decrypt encrypted material, rendering remaining ciphertext copies unusable | Effective only if no copy of the decryption key, wrapping key, or equivalent recovery path remains |
+| Physical destruction | Damages the storage medium or component storing the key using an appropriate procedure | Usually a last resort; must verify the right medium and maintain a confirmation record |
 
-Ví dụ, xóa một hàng trong bảng `keys` có thể chỉ xóa metadata. Nếu giá trị khóa vẫn nằm trong bản sao lưu hoặc trong bộ nhớ của tiến trình đang chạy, khóa vẫn có thể được sử dụng. Tương tự, đánh dấu khóa trong KMS là `DISABLED` thường chỉ ngăn thao tác mới; trạng thái này không tự chứng minh rằng vật liệu khóa đã bị hủy.
+For example, deleting a row in a `keys` table may only delete metadata. If the key value still resides in a backup or in the memory of a running process, the key can still be used. Similarly, marking a key as `DISABLED` in a KMS typically only blocks new operations; that state alone does not prove the key material has been destroyed.
 
-## 3. Những nơi vật liệu khóa có thể còn tồn tại
+## 3. Where Key Material Can Persist
 
-Trước khi xóa, cần lập bản đồ các vị trí mà khóa đã đi qua. Các vị trí thường bị bỏ sót gồm:
+Before deletion, map the locations through which the key has passed. Commonly overlooked locations include:
 
-| Khu vực | Ví dụ về bản sao hoặc dấu vết |
+| Area | Examples of copies or traces |
 |---|---|
-| Bộ nhớ tiến trình | Heap, stack, thanh ghi CPU, vùng đệm của thư viện, cache và bộ nhớ dùng chung |
-| Bộ nhớ hệ điều hành | Swap/pagefile, hibernation image, core dump, crash dump và dữ liệu chẩn đoán |
-| Ứng dụng | Đối tượng khóa, bản sao mảng byte, biến tạm, cache khóa, hàng đợi và dữ liệu debug |
-| Nền tảng ảo hóa | Snapshot máy ảo, memory snapshot, image và bản sao môi trường kiểm thử |
-| Lưu trữ | Tệp cấu hình, cơ sở dữ liệu, volume, thiết bị flash, vùng dự phòng và bản sao lưu |
-| Hạ tầng phân tán | Replica, node dự phòng, vùng địa lý khác, cache của dịch vụ và bản sao tại hệ thống DR |
-| Hệ thống mật mã | Khóa dẫn xuất, khóa được bọc, bản xuất từ HSM/KMS và bản sao trong thiết bị dự phòng |
+| Process memory | Heap, stack, CPU registers, library buffers, caches, and shared memory |
+| Operating system memory | Swap/pagefile, hibernation images, core dumps, crash dumps, and diagnostic data |
+| Application | Key objects, byte array copies, temporary variables, key caches, queues, and debug data |
+| Virtualization platform | VM snapshots, memory snapshots, images, and test environment clones |
+| Storage | Configuration files, databases, volumes, flash devices, spare regions, and backups |
+| Distributed infrastructure | Replicas, standby nodes, other geographic regions, service caches, and DR copies |
+| Cryptographic systems | Derived keys, wrapped keys, HSM/KMS exports, and copies on standby devices |
 
-Không phải mọi vị trí đều chứa khóa ở dạng rõ. Một DEK có thể chỉ xuất hiện dưới dạng đã được bọc bằng KEK. Tuy vậy, bản sao đã bọc vẫn có thể khôi phục được nếu KEK hoặc một bản sao tương đương còn tồn tại. Vì vậy, việc kiểm kê phải xét cả quan hệ giữa khóa gốc, khóa dẫn xuất và khóa bảo vệ khóa.
+Not every location holds the key in plaintext. A DEK may only appear wrapped by a KEK. Even so, a wrapped copy remains recoverable if the KEK or an equivalent copy still exists. Therefore, the inventory must consider relationships among root keys, derived keys, and key-protecting keys.
 
-## 4. Các cách thực hiện zeroization
+## 4. How to Perform Zeroization
 
-### 4.1. Xóa vật liệu khóa trong bộ nhớ
+### 4.1. Clearing Key Material in Memory
 
-Ứng dụng nên giữ khóa trong bộ nhớ trong khoảng thời gian ngắn nhất có thể, giới hạn số bản sao và xóa vùng đệm ngay sau khi thao tác mật mã kết thúc. Nên dùng API xóa an toàn do nền tảng hoặc thư viện mật mã cung cấp. Một lệnh ghi số 0 thông thường có thể bị trình biên dịch hoặc runtime tối ưu bỏ nếu vùng nhớ được xem là không còn được sử dụng; do đó cần chọn primitive được thiết kế để không bị loại bỏ và kiểm tra bảo đảm của nền tảng.
+Applications should keep keys in memory for as short a time as possible, limit the number of copies, and clear buffers immediately after the cryptographic operation finishes. Use secure erasure APIs provided by the platform or cryptographic library. A standard write of zeros may be optimized away by the compiler or runtime if the memory region is deemed no longer used; therefore, choose a primitive designed not to be eliminated and check the platform's guarantees.
 
-Các nguyên tắc triển khai quan trọng:
+Key implementation principles:
 
-- Tránh chuyển khóa thành chuỗi văn bản hoặc đưa khóa vào log, exception, tracing, telemetry hay thông báo lỗi.
-- Không sao chép khóa nếu không cần thiết; nếu phải sao chép, ghi nhận nơi tạo bản sao và thời điểm xóa.
-- Xóa cả dữ liệu khóa và khóa dẫn xuất hoặc bí mật tạm khi chúng không còn cần thiết.
-- Hạn chế quyền đọc bộ nhớ tiến trình; kiểm soát quyền tạo heap dump, core dump và snapshot.
-- Cân nhắc cơ chế khóa trang bộ nhớ hoặc cấu hình chống swap khi nền tảng hỗ trợ và yêu cầu bảo mật đòi hỏi. Các cơ chế này chỉ giảm một số đường rò rỉ, không thay thế zeroization.
+- Avoid converting keys to text strings or including keys in logs, exceptions, tracing, telemetry, or error messages.
+- Do not copy keys unnecessarily; if copying is unavoidable, track where copies are created and when they are cleared.
+- Clear both key data and derived keys or temporary secrets when they are no longer needed.
+- Restrict process memory read permissions; control permissions to generate heap dumps, core dumps, and snapshots.
+- Consider memory page locking or anti-swap configurations when supported by the platform and required by security policy. These mechanisms only reduce certain leakage paths and do not replace zeroization.
 
-**Lưu ý với Java:** Java quản lý bộ nhớ bằng garbage collector, nên ứng dụng không kiểm soát chính xác thời điểm một đối tượng bị thu hồi. Với mảng byte do ứng dụng quản lý, có thể xóa vùng đệm trong `finally` để giảm thời gian tồn tại của bản sao đó:
+**Note on Java:** Java manages memory using a garbage collector, so applications do not control the exact moment an object is reclaimed. For application-managed byte arrays, you can clear the buffer in a `finally` block to reduce the lifetime of that copy:
 
 ```java
 import java.util.Arrays;
 
 byte[] encodedKey = keyProvider.loadKeyMaterial();
 try {
-    // Chỉ sử dụng encodedKey trong phạm vi cần thiết.
+    // Use encodedKey only within the necessary scope.
     performCryptographicOperation(encodedKey);
 } finally {
     Arrays.fill(encodedKey, (byte) 0);
 }
 ```
 
-Đoạn mã chỉ xóa mảng `encodedKey` mà ứng dụng đang giữ. Nó không chứng minh rằng provider, thư viện, JVM hoặc hệ điều hành không tạo bản sao khác. Một số lớp khóa có thể sao chép dữ liệu đầu vào; `getEncoded()` cũng có thể trả về một bản sao mới. Không nên lưu khóa trong `String` vì chuỗi là bất biến và ứng dụng không thể chủ động ghi đè nội dung của nó. Khi dùng `Destroyable`, chỉ dựa vào thao tác `destroy()` nếu implementation thực tế hỗ trợ và tài liệu provider xác nhận hành vi; cần xử lý trường hợp hủy không thành công. Với khóa quan trọng, ưu tiên thao tác qua handle của KMS/HSM để ứng dụng không phải xuất vật liệu khóa ra heap.
+This snippet only clears the `encodedKey` array held by the application. It does not prove that the provider, library, JVM, or OS did not create other copies. Some key classes may copy input data; `getEncoded()` may also return a new copy. Do not store keys in a `String` because strings are immutable and the application cannot actively overwrite their contents. When using `Destroyable`, rely on `destroy()` only if the actual implementation supports it and provider documentation confirms its behavior; handle cases where destruction fails. For critical keys, prefer operating via KMS/HSM handles so the application never has to export key material onto the heap.
 
-### 4.2. Zeroization trong KMS và HSM
+### 4.2. Zeroization in KMS and HSM
 
-KMS thường quản lý trạng thái, quyền sử dụng và quan hệ giữa các phiên bản khóa. HSM có thể giữ vật liệu khóa trong vùng bảo vệ phần cứng và cung cấp lệnh xóa khóa hoặc zeroize thiết bị. Cần đọc rõ ngữ nghĩa của từng thao tác:
+A KMS typically manages state, usage permissions, and relationships between key versions. An HSM can hold key material inside hardware protection boundaries and provide commands to delete keys or zeroize the device. Read the semantics of each operation carefully:
 
-- `Disable` hoặc `Deactivate` có thể chỉ ngăn sử dụng khóa, trong khi vật liệu vẫn được giữ lại.
-- `Schedule deletion` có thể đặt thời gian chờ hoặc giai đoạn khôi phục trước khi hủy thực sự.
-- `Destroy` hoặc `Zeroize` có thể hủy một đối tượng khóa, một miền bảo mật hoặc toàn bộ vật liệu khóa trên thiết bị; phạm vi phụ thuộc sản phẩm.
+- `Disable` or `Deactivate` may only prevent key usage while the material is still retained.
+- `Schedule deletion` may start a waiting period or recovery window before actual destruction.
+- `Destroy` or `Zeroize` may destroy a single key object, a security domain, or all key material on the device; scope depends on the product.
 
-Trước khi thực hiện, phải xác định chính xác đối tượng và phạm vi ảnh hưởng, kiểm tra bản sao dự phòng, yêu cầu phê duyệt và cơ chế khôi phục. Lệnh zeroize toàn thiết bị có thể xóa nhiều khóa không liên quan, vì vậy chỉ người có thẩm quyền và theo quy trình kiểm soát kép mới được thực hiện. Sau thao tác, cần kiểm tra trạng thái thiết bị, kết quả lệnh và nhật ký kiểm toán theo tài liệu của nhà cung cấp.
+Before executing, accurately identify the target object and impact scope, check backup copies, approval requirements, and recovery mechanisms. A device-wide zeroize command can erase many unrelated keys, so only authorized personnel following dual-control procedures may execute it. After the operation, check device status, command output, and audit logs according to vendor documentation.
 
-### 4.3. Xử lý khóa đã lưu trên thiết bị và bản sao lưu
+### 4.3. Handling Keys Stored on Devices and Backups
 
-Ghi đè tệp khóa có thể phù hợp với một số phương tiện, nhưng không nên mặc định rằng ghi đè một lần sẽ xóa mọi bản sao trên SSD hoặc thiết bị flash. Wear leveling, over-provisioning, remapping, snapshot, replication và backup có thể giữ dữ liệu ngoài vùng mà hệ điều hành nhìn thấy.
+Overwriting a key file may be suitable for some media, but you should not assume a single overwrite removes all copies on SSDs or flash devices. Wear leveling, over-provisioning, remapping, snapshots, replication, and backups can retain data outside what the OS sees.
 
-Với dữ liệu đã được mã hóa từ đầu, crypto-erasure có thể là phương án phù hợp: hủy khóa giải mã hoặc khóa bọc cần thiết để khiến ciphertext còn lại không thể giải mã. Phương án này chỉ đáng tin cậy khi tổ chức đã kiểm kê và xử lý tất cả bản sao của khóa liên quan, gồm bản sao xuất ra, backup, replica, khóa dự phòng và bản sao trong môi trường DR. Nếu không đáp ứng được điều kiện đó, cần dùng quy trình sanitization hoặc phá hủy phương tiện phù hợp với loại thiết bị và chính sách áp dụng.
+For data encrypted from the start, crypto-erasure may be appropriate: destroy the decryption key or wrapping key needed to render remaining ciphertext undecryptable. This approach is reliable only when the organization has inventoried and handled all copies of the relevant key, including exports, backups, replicas, standby keys, and copies in DR environments. If that condition cannot be met, use media sanitization or destruction procedures appropriate to the device type and applicable policy.
 
-## 5. Quy trình zeroization có kiểm soát
+## 5. Controlled Zeroization Workflow
 
-Một quy trình vận hành tốt cần kết hợp quyết định nghiệp vụ, xử lý kỹ thuật và bằng chứng kiểm toán.
+A sound operational workflow combines business decisions, technical execution, and audit evidence.
 
-1. **Xác định đối tượng:** tra cứu định danh khóa, phiên bản, loại khóa, chủ sở hữu, mục đích sử dụng, vị trí lưu và các khóa hoặc dữ liệu phụ thuộc. Không đưa giá trị khóa thô vào phiếu yêu cầu hay nhật ký.
-2. **Đánh giá tác động:** xác định hệ thống nào còn cần khóa để giải mã dữ liệu cũ, xác minh chữ ký, khôi phục backup hoặc xử lý giao dịch. Kiểm tra yêu cầu lưu giữ, legal hold và thời hạn khôi phục.
-3. **Ngừng cấp quyền sử dụng mới:** chặn workload tạo thêm bản sao hoặc gọi khóa. Nếu khóa bị lộ, thực hiện quy trình ứng phó sự cố và thu hồi khẩn cấp tương ứng.
-4. **Chuyển đổi khi cần:** tạo hoặc chọn khóa thay thế, mã hóa lại dữ liệu hoặc bọc lại DEK theo thiết kế. Xác minh dữ liệu mới có thể được đọc và các hệ thống phụ thuộc đã chuyển đổi trước khi hủy khóa cũ.
-5. **Thực hiện zeroization:** xóa vật liệu trong KMS/HSM, bộ nhớ ứng dụng, vùng đệm và các bản sao đã xác định. Xử lý backup, replica, snapshot và phương tiện lưu trữ theo chính sách.
-6. **Xác minh:** kiểm tra kết quả của từng hệ thống, trạng thái khóa, phạm vi bản sao và khả năng sử dụng lại khóa. Ghi nhận ngoại lệ hoặc bản sao chưa thể xử lý cùng thời hạn và người chịu trách nhiệm.
-7. **Đóng hồ sơ:** cập nhật kiểm kê khóa, trạng thái vòng đời, lý do hủy, người phê duyệt, người thực hiện, thời điểm, kết quả và tham chiếu bằng chứng.
+1. **Identify the target:** look up key identifier, version, key type, owner, intended use, storage locations, and dependent keys or data. Do not include raw key values in request tickets or logs.
+2. **Assess impact:** determine which systems still need the key to decrypt historical data, verify signatures, restore backups, or process transactions. Check retention requirements, legal holds, and recovery timeframes.
+3. **Revoke new usage permissions:** block workloads from creating additional copies or invoking the key. If the key is exposed, execute the corresponding incident response and emergency revocation procedure.
+4. **Migrate when needed:** generate or select a replacement key, re-encrypt data, or rewrap DEKs per design. Verify new data can be read and dependent systems have migrated before destroying the old key.
+5. **Execute zeroization:** erase material in KMS/HSM, application memory, buffers, and identified copies. Handle backups, replicas, snapshots, and storage media per policy.
+6. **Verify:** check results from each system, key state, copy scope, and key reusability. Record exceptions or unprocessed copies along with deadlines and responsible owners.
+7. **Close the record:** update the key inventory, lifecycle state, destruction reason, approver, executor, timestamp, results, and evidence references.
 
 ```mermaid
 flowchart TD
-    A[Đề nghị hủy khóa] --> B[Kiểm kê khóa và mọi bản sao]
-    B --> C[Đánh giá phụ thuộc và yêu cầu lưu giữ]
-    C --> D{Còn cần khóa để truy cập dữ liệu?}
-    D -- Có --> E[Chuyển đổi hoặc mã hóa lại dữ liệu]
-    E --> F[Xác minh hệ thống đã chuyển đổi]
-    D -- Không --> G[Phê duyệt zeroization]
+    A[Propose key destruction] --> B[Inventory key and all copies]
+    B --> C[Assess dependencies and retention requirements]
+    C --> D{Key still needed to access data?}
+    D -- Yes --> E[Migrate or re-encrypt data]
+    E --> F[Verify systems have migrated]
+    D -- No --> G[Approve zeroization]
     F --> G
-    G --> H[Xóa vật liệu khóa và bản sao]
-    H --> I[Kiểm tra kết quả và ghi bằng chứng]
-    I --> J[Cập nhật kiểm kê và đóng hồ sơ]
+    G --> H[Erase key material and copies]
+    H --> I[Verify results and record evidence]
+    I --> J[Update inventory and close record]
 ```
 
-Không được bỏ qua bước đánh giá tác động. Nếu hủy khóa duy nhất có thể giải mã dữ liệu đang được lưu giữ, dữ liệu có thể mất vĩnh viễn. Đây có thể là mục tiêu khi xử lý dữ liệu cần hủy, nhưng phải là quyết định có chủ đích và được phê duyệt.
+Do not skip the impact assessment step. If you destroy the only key capable of decrypting retained data, the data may be permanently lost. That may be the goal when disposing of data that must be destroyed, but it must be an intentional, approved decision.
 
-## 6. Zeroization trong envelope encryption
+## 6. Zeroization in Envelope Encryption
 
-Trong envelope encryption, dữ liệu được mã hóa bằng DEK; DEK được bảo vệ bằng KEK do KMS/HSM quản lý. Mô hình này cho phép thay KEK hoặc bọc lại DEK mà không cần giải mã và mã hóa lại toàn bộ dữ liệu.
+In envelope encryption, data is encrypted with a DEK; the DEK is protected by a KEK managed by KMS/HSM. This model allows replacing the KEK or rewrapping DEKs without decrypting and re-encrypting all data.
 
-Giả sử một hệ thống cần thay KEK cũ nhưng vẫn phải giữ dữ liệu:
+Suppose a system needs to replace an old KEK while retaining the data:
 
-1. Tạo hoặc chọn KEK mới trong KMS.
-2. Dùng quy trình được kiểm soát để bọc lại từng DEK bằng KEK mới.
-3. Kiểm tra mọi bản ghi, replica và backup cần thiết đều có thể khôi phục DEK bằng KEK mới.
-4. Chuyển workload sang phiên bản bọc mới và xóa cache hoặc bản sao tạm liên quan.
-5. Chỉ sau khi xác minh đầy đủ mới zeroize KEK cũ và các bản sao của nó theo chính sách.
+1. Generate or select a new KEK in KMS.
+2. Use a controlled workflow to rewrap each DEK with the new KEK.
+3. Verify all required records, replicas, and backups can recover the DEK using the new KEK.
+4. Switch workloads to the new wrapped version and clear related caches or temporary copies.
+5. Only after full verification, zeroize the old KEK and its copies per policy.
 
-Nếu mục tiêu là làm cho dữ liệu không thể giải mã, tổ chức có thể hủy DEK hoặc KEK tương ứng. Tuy nhiên, hủy KEK chỉ tạo ra crypto-erasure nếu không còn bản sao KEK, bản xuất, bản backup hoặc một khóa khác có thể mở DEK đã bọc. Nếu DEK từng được lưu ở dạng rõ hoặc được bọc bằng KEK khác, ciphertext vẫn có thể giải mã. Vì vậy, phải xét toàn bộ cây khóa và đường khôi phục trước khi kết luận dữ liệu đã bị xóa an toàn.
+If the goal is to render data undecryptable, the organization can destroy the corresponding DEK or KEK. However, destroying the KEK creates crypto-erasure only if no copy of the KEK, export, backup, or another key can unwrap the wrapped DEK. If the DEK was ever stored in plaintext or wrapped with another KEK, the ciphertext can still be decrypted. Therefore, examine the entire key tree and recovery paths before concluding data has been securely erased.
 
-## 7. Xác minh và bằng chứng kiểm toán
+## 7. Verification and Audit Evidence
 
-Không có một phép kiểm tra đơn lẻ nào chứng minh tuyệt đối rằng không thể khôi phục khóa trong mọi điều kiện. Mức bảo đảm phải gắn với loại thiết bị, cơ chế xóa, tiêu chuẩn áp dụng và mô hình đe dọa. Tổ chức cần thu thập bằng chứng đủ để một người kiểm toán độc lập có thể xác định thao tác đã tác động lên đúng đối tượng.
+No single test proves with absolute certainty that a key cannot be recovered under all conditions. The level of assurance must tie to the device type, erasure mechanism, applicable standards, and threat model. Organizations must collect sufficient evidence for an independent auditor to confirm the operation acted on the right target.
 
-Hồ sơ nên có tối thiểu:
+Records should contain at a minimum:
 
-- Định danh khóa và phiên bản; không ghi giá trị khóa thô hoặc bí mật có thể dùng để khôi phục khóa.
-- Lý do hủy, chủ sở hữu, người yêu cầu, người phê duyệt và người thực hiện.
-- Thời điểm, hệ thống hoặc thiết bị thực hiện, phạm vi đối tượng bị xóa và kết quả trả về.
-- Trạng thái backup, replica, snapshot, bản xuất và các bản sao liên quan.
-- Kết quả kiểm tra sau thao tác, ngoại lệ còn tồn tại và hành động khắc phục.
-- Nhật ký KMS/HSM, mã giao dịch, chứng nhận sanitization hoặc hồ sơ phá hủy vật lý nếu có.
+- Key identifier and version; do not record raw key values or secrets usable to recover the key.
+- Destruction reason, owner, requester, approver, and executor.
+- Timestamp, executing system or device, scope of erased objects, and returned results.
+- Status of backups, replicas, snapshots, exports, and related copies.
+- Post-operation check results, remaining exceptions, and remediation actions.
+- KMS/HSM logs, transaction IDs, sanitization certificates, or physical destruction records if applicable.
 
-Kiểm tra thực tế có thể bao gồm xác nhận khóa không còn xuất hiện trong danh mục đang hoạt động, thao tác mật mã bằng định danh khóa cũ bị từ chối, thiết bị báo trạng thái zeroized theo tài liệu, và các bản sao dự phòng đã được xử lý. Một trạng thái `DISABLED`, một phản hồi API thành công hoặc việc không tìm thấy tên khóa trong giao diện quản trị riêng lẻ chưa đủ để kết luận zeroization hoàn tất.
+Practical checks may include confirming the key no longer appears in active catalogs, cryptographic operations using the old key identifier are rejected, the device reports a zeroized state per documentation, and standby copies have been handled. A `DISABLED` state, a successful API response, or failing to find a key name in an admin UI alone is not sufficient to conclude zeroization is complete.
 
-## 8. Lỗi thường gặp
+## 8. Common Mistakes
 
-| Lỗi | Hậu quả | Cách kiểm soát |
+| Mistake | Consequence | Control |
 |---|---|---|
-| Chỉ xóa metadata hoặc alias | Vật liệu khóa vẫn còn và có thể được truy cập qua bản sao khác | Xác minh trạng thái hủy vật liệu và các bản sao |
-| Chỉ xóa một mảng byte trong ứng dụng | Bản sao trong provider, heap dump, cache hoặc tiến trình khác vẫn tồn tại | Giảm sao chép, dùng handle KMS/HSM và kiểm soát vùng dump |
-| Coi `DISABLED` là đã hủy | Khóa có thể vẫn được kích hoạt lại hoặc dùng bởi đường quản trị khác | Phân biệt rõ disable, revoke và destroy trong quy trình |
-| Bỏ quên backup và DR | Khóa có thể được phục hồi cùng bản sao dữ liệu | Theo dõi vòng đời backup, replica và khóa bảo vệ backup |
-| Hủy KEK trước khi chuyển đổi dữ liệu | Dữ liệu cần lưu giữ trở nên không thể giải mã | Rewrap hoặc mã hóa lại, sau đó xác minh trước khi hủy |
-| Không xác minh kết quả thiết bị | Lệnh có thể thất bại, chỉ xóa một phần hoặc có phạm vi khác dự kiến | Kiểm tra phản hồi, trạng thái, log và bằng chứng độc lập |
-| Ghi khóa vào log hoặc chuỗi bất biến | Bí mật có thể tồn tại lâu và lan sang hệ thống log | Không log bí mật; lọc dữ liệu nhạy cảm và giới hạn quyền truy cập |
+| Deleting only metadata or aliases | Key material still remains and can be accessed via other copies | Verify material destruction status and copies |
+| Clearing only one byte array in the application | Copies in the provider, heap dump, cache, or other processes still exist | Minimize copying, use KMS/HSM handles, and control dump regions |
+| Treating `DISABLED` as destroyed | Key can still be re-enabled or used through another administrative path | Clearly distinguish disable, revoke, and destroy in procedures |
+| Forgetting backups and DR | Key can be recovered alongside data copies | Track the lifecycle of backups, replicas, and backup-protecting keys |
+| Destroying KEK before migrating data | Data under retention becomes undecryptable | Rewrap or re-encrypt, then verify before destruction |
+| Not verifying device output | Command may fail, partially delete, or have a different scope than expected | Check responses, states, logs, and independent evidence |
+| Writing keys into logs or immutable strings | Secrets can persist long-term and spread into logging systems | Never log secrets; filter sensitive data and restrict access |
 
-## 9. Nguyên tắc vận hành
+## 9. Operational Principles
 
-Zeroization cần được thiết kế từ đầu trong quy trình quản lý khóa. Mỗi loại khóa nên có chủ sở hữu, mục đích, thời hạn sử dụng, nơi lưu, quy tắc sao lưu, điều kiện hủy và người có quyền phê duyệt. Hệ thống cần ghi nhận việc tạo bản sao và phụ thuộc giữa các khóa để khi đến thời điểm hủy có thể tìm được toàn bộ phạm vi liên quan.
+Zeroization must be designed into key management workflows from the start. Each key type should have an owner, purpose, lifetime, storage locations, backup rules, destruction conditions, and authorized approvers. Systems must track copy creation and key dependencies so the full relevant scope can be located when destruction time arrives.
 
-Với khóa phiên và khóa dẫn xuất ngắn hạn, hãy xóa ngay sau khi hoàn tất công việc và giới hạn việc ghi chúng ra đĩa. Với khóa dài hạn trong KMS/HSM, hãy dùng quy trình hủy có phê duyệt, thời gian chờ nếu chính sách yêu cầu và kiểm soát kép cho thao tác có ảnh hưởng lớn. Với khóa bảo vệ dữ liệu lưu trữ hoặc backup, hãy đánh giá khả năng khôi phục trước khi hủy và lưu bằng chứng theo chính sách kiểm toán.
+For short-lived session and derived keys, clear them immediately after completing work and limit writing them to disk. For long-lived keys in KMS/HSM, use a destruction workflow with approvals, a waiting period if required by policy, and dual control for high-impact operations. For keys protecting archival data or backups, assess recoverability before destruction and retain evidence per audit policy.
 
-Một quy trình zeroization đáng tin cậy trả lời được bốn câu hỏi: **đã hủy khóa nào, ở những nơi nào, bằng cơ chế nào và dựa trên bằng chứng gì để xác nhận**. Nếu chưa trả lời được một trong các câu hỏi này, hồ sơ hủy khóa chưa đủ cơ sở để đóng.
+A reliable zeroization workflow answers four questions: **which key was destroyed, in which locations, by what mechanism, and based on what evidence for confirmation**. If any of these questions cannot be answered, the key destruction record does not have sufficient basis to close.

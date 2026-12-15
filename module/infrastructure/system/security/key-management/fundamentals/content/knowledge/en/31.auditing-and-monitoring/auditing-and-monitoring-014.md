@@ -1,153 +1,153 @@
-# Liên kết audit với incident
+# Linking audits to incidents
 
-Audit log ghi lại những gì đã xảy ra; incident record mô tả sự kiện bảo mật nào cần điều tra, tác động ra sao và tổ chức đã phản ứng thế nào. Liên kết hai nguồn này giúp đội bảo mật đi từ một dấu hiệu bất thường tới bằng chứng có thể kiểm chứng: ai đã gọi key operation, key và dữ liệu nào bị ảnh hưởng, quyền nào đã thay đổi, sự kiện nào xảy ra trước hoặc sau, và biện pháp ứng phó có thực sự chặn được rủi ro hay không.
+Audit logs record what happened; incident records describe which security event requires investigation, what impact occurred, and how the organization responded. Linking these two sources lets security teams move from an anomalous indicator to verifiable evidence: who invoked the key operation, which keys and data were affected, which permissions changed, which events preceded or followed, and whether response actions actually blocked the risk.
 
-Trong quản lý khóa mật mã, một incident có thể bắt đầu từ một lần decrypt bất thường, thao tác export key, thay đổi key policy, quyền destroy được cấp trái phép, secret xuất hiện trong CI log hoặc HSM báo hiệu can thiệp vật lý. Nếu audit event không có định danh nhất quán, timestamp đáng tin cậy và thông tin resource đủ chi tiết, việc ghép các sự kiện thành timeline sẽ chậm và dễ sai. Nếu log chứa key material, password hoặc plaintext, chính hệ thống điều tra lại trở thành nơi rò rỉ bí mật.
+In cryptographic key management, an incident may start from an anomalous decryption, a key export operation, a key policy change, an unauthorized destroy grant, a secret appearing in CI logs, or an HSM reporting physical tampering. If audit events lack consistent identifiers, trustworthy timestamps, and granular resource details, assembling events into a timeline becomes slow and error-prone. If logs contain key material, passwords, or plaintext, the investigative system itself becomes a source of secret leakage.
 
-Bài học trình bày cách liên kết audit event với incident lifecycle trong hệ thống key management: chuẩn hóa sự kiện, correlation identifier, timeline, evidence integrity, chain of custody, SIEM/SOAR, phân tích phạm vi key compromise, playbook ứng phó, bảo vệ dữ liệu nhạy cảm và kiểm thử end-to-end.
+This lesson explains how to link audit events to the incident lifecycle in key management systems: event normalization, correlation identifiers, timelines, evidence integrity, chain of custody, SIEM/SOAR, key compromise scoping, response playbooks, protecting sensitive data, and end-to-end testing.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, người đọc cần có khả năng:
+After this lesson, readers should be able to:
 
-- Phân biệt audit event, security alert, incident và evidence record.
-- Xác định các nguồn audit quan trọng trong KMS/HSM, IAM, secret manager, PKI, ứng dụng và hạ tầng.
-- Thiết kế schema sự kiện có actor, action, resource, outcome, timestamp, request ID và correlation ID.
-- Liên kết event từ nhiều hệ thống mà vẫn giữ nguyên nguồn gốc và nội dung gốc.
-- Tạo incident timeline với event time, ingest time, clock skew và thứ tự nhân quả.
-- Phân tích key lifecycle event, key usage anomaly, policy change và privileged action.
-- Xác định key, key version, tenant, ciphertext, DEK, KEK và workload bị ảnh hưởng.
-- Bảo toàn audit evidence, integrity, provenance và chain of custody.
-- Kết nối SIEM/SOAR với incident management mà không tự động thực hiện destructive action thiếu kiểm soát.
-- Thiết kế playbook cho key compromise, unauthorized decrypt, key export, policy tampering và secret leak.
-- Bảo vệ log khỏi chứa secret, key material, password, token hoặc plaintext.
-- Kiểm thử khả năng phát hiện, correlation, escalation, containment và hậu kiểm.
+- Distinguish audit events, security alerts, incidents, and evidence records.
+- Identify key audit sources across KMS/HSM, IAM, secret managers, PKI, applications, and infrastructure.
+- Design an event schema with actor, action, resource, outcome, timestamps, request ID, and correlation ID.
+- Link events across multiple systems while preserving original source provenance and contents.
+- Build an incident timeline accounting for event time, ingest time, clock skew, and causal ordering.
+- Analyze key lifecycle events, key usage anomalies, policy changes, and privileged actions.
+- Identify affected keys, key versions, tenants, ciphertexts, DEKs, KEKs, and workloads.
+- Preserve audit evidence, integrity, provenance, and chain of custody.
+- Connect SIEM/SOAR with incident management without executing uncontrolled destructive actions.
+- Design playbooks for key compromise, unauthorized decryption, key export, policy tampering, and secret leaks.
+- Protect logs from containing secrets, key material, passwords, tokens, or plaintext.
+- Test detection, correlation, escalation, containment, and post-incident review.
 
-Phạm vi tập trung vào audit và incident liên quan tới vòng đời, truy cập và sử dụng key. Cách tích hợp cụ thể phụ thuộc KMS/HSM, cloud provider, SIEM, log pipeline và hệ thống quản lý incident đang triển khai.
+Scope centers on auditing and incidents tied to the key lifecycle, access, and usage. Specific integration mechanics depend on your deployed KMS/HSM, cloud provider, SIEM, log pipeline, and incident management platform.
 
-## 2. Audit event, alert, incident và evidence khác nhau thế nào?
+## 2. How audit events, alerts, incidents, and evidence differ
 
-Các khái niệm có liên quan nhưng có vai trò riêng:
+These concepts are related yet serve distinct roles:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Audit event | Bản ghi một hành động hoặc thay đổi đã xảy ra | Principal gọi Decrypt trên key version 7 |
-| Security signal | Dấu hiệu có thể liên quan tới rủi ro | Một workload decrypt tăng đột biến |
-| Alert | Thông báo được tạo khi signal vượt điều kiện phát hiện | 500 lần decrypt trong 2 phút |
-| Incident | Vụ việc bảo mật được quản lý theo quy trình ứng phó | Credential của service thanh toán bị lộ |
-| Evidence | Dữ liệu được bảo toàn để hỗ trợ điều tra và kết luận | Log gốc có chữ ký, snapshot IAM policy |
-| Case/ticket | Hồ sơ theo dõi công việc và quyết định | SEC-INC-2026-042 |
+| Audit event | Record of an action or change that occurred | Principal invoked Decrypt on key version 7 |
+| Security signal | Indicator potentially tied to risk | Sudden spike in decryption by a workload |
+| Alert | Notification generated when signals meet detection criteria | 500 decryptions in 2 minutes |
+| Incident | Security event managed under response procedures | Payment service credentials compromised |
+| Evidence | Preserved data supporting investigation and conclusions | Signed original logs, IAM policy snapshot |
+| Case/ticket | Record tracking work items and decisions | SEC-INC-2026-042 |
 
-Một audit event không tự động là incident. Một alert cũng chưa chứng minh compromise. Incident được mở khi tín hiệu đạt tiêu chí phân loại hoặc cần điều phối phản ứng. Evidence cần giữ được nguồn gốc và integrity; ticket chỉ là nơi quản lý công việc, không tự động thay thế kho evidence.
+An audit event is not automatically an incident. An alert likewise does not prove compromise. An incident is opened when signals meet triage criteria or require coordinated response. Evidence must preserve provenance and integrity; a ticket tracks tasks and does not automatically replace an evidence vault.
 
-### Ví dụ
+### Example
 
-Một KMS ghi nhận principal service-A gọi Decrypt 20 lần trong một phút. Đây là audit event. SIEM phát hiện số lần tăng vượt baseline và tạo alert. Analyst kiểm tra deployment, source IP, tenant và key usage; nếu phát hiện credential bị đánh cắp, đội ứng phó mở incident. Audit log gốc, identity logs, deployment record và network telemetry được bảo toàn thành evidence.
+A KMS records principal `service-A` calling `Decrypt` 20 times in one minute. That is an audit event. The SIEM detects the rate exceeds baseline and fires an alert. An analyst checks deployments, source IP, tenant, and key usage; upon discovering stolen credentials, responders open an incident. Raw audit logs, identity logs, deployment records, and network telemetry are preserved as evidence.
 
-## 3. Vì sao phải liên kết audit với incident?
+## 3. Why link audits to incidents?
 
-Nếu mỗi hệ thống ghi log riêng và không có correlation, điều tra phải ghép dữ liệu thủ công. Điều này làm tăng thời gian xác định phạm vi và nguy cơ bỏ sót hành động liên quan.
+If each system logs separately without correlation, investigators must stitch data manually. That slows down scoping and raises the chance of missing related activity.
 
-Liên kết audit với incident giúp:
+Linking audits to incidents enables:
 
-- Xác định chuỗi sự kiện trước, trong và sau dấu hiệu đầu tiên.
-- Tìm principal, session, workload và source đã thực hiện operation.
-- Xác định key ID/version, purpose và tenant bị tác động.
-- Tìm những lần encrypt/decrypt/sign/unwrap khác dùng cùng credential hoặc key.
-- Xác định policy/IAM change nào đã mở đường cho hành động.
-- Đánh giá dữ liệu nào có thể đã bị đọc, sửa hoặc ký giả mạo.
-- Xác minh containment đã chặn được operation hay chưa.
-- Theo dõi rotation, revoke, rekey, rewrap và recovery trong cùng incident.
-- Chứng minh quyết định, approval và thời điểm thực hiện.
-- Rút kinh nghiệm và cập nhật detection rule.
+- Reconstructing the sequence of events before, during, and after the first indicator.
+- Identifying the principal, session, workload, and origin that ran the operation.
+- Identifying affected key IDs/versions, purposes, and tenants.
+- Finding other encrypt/decrypt/sign/unwrap calls using the same credential or key.
+- Identifying which policy/IAM change enabled the action.
+- Assessing which data may have been read, altered, or forged with a signature.
+- Verifying whether containment actually halted operations.
+- Tracking rotation, revocation, rekeying, rewrapping, and recovery within the same incident.
+- Proving decisions, approvals, and execution timestamps.
+- Extracting lessons learned and updating detection rules.
 
-Trong key management, một sự kiện đơn lẻ thường chưa đủ để đánh giá. Một lần Decrypt có thể hợp lệ; nhưng nếu cùng principal vừa được cấp quyền mới, đăng nhập từ vùng bất thường, rồi decrypt nhiều tenant trong thời gian ngắn, chuỗi event đó có ý nghĩa khác.
+In key management, a single event rarely suffices for assessment. One `Decrypt` call may be valid; yet if the same principal just received new permissions, logged in from an unusual region, and then decrypted across multiple tenants within a short span, that event sequence tells a different story.
 
-## 4. Nguồn audit trong hệ thống quản lý khóa
+## 4. Audit sources in key management systems
 
-Một incident liên quan tới key có thể trải qua nhiều control plane và data plane. Cần inventory nguồn log thay vì chỉ thu thập KMS audit.
+A key-related incident can span multiple control planes and data planes. Inventory log sources rather than collecting KMS audits alone.
 
-| Nguồn | Sự kiện cần thu thập |
+| Source | Events to collect |
 |---|---|
 | KMS | Create, import, encrypt, decrypt, wrap, unwrap, sign, verify, disable, schedule deletion, destroy |
-| HSM | Login, role change, partition access, key generation, key usage, tamper alarm, backup/restore, operator ceremony |
-| IAM/Identity provider | Authentication, MFA, role assignment, policy change, token issuance, session revoke |
-| Secret manager | Secret read, version create, rotate, access denied, lease issue/renew/revoke |
-| PKI/CA | Certificate issue, renew, revoke, CRL/OCSP status, CA policy change |
-| Application | Business request, authorization decision, key reference, operation result |
-| Database/object store | Access tới ciphertext, metadata, export, object version và restore |
-| CI/CD | Build identity, secret injection, deployment, artifact provenance, pipeline permission change |
-| Network/host | Source IP, workload identity, process, container, endpoint và egress |
-| Incident platform | Alert, case creation, assignment, severity, decision, containment và closure |
+| HSM | Login, role changes, partition access, key generation, key usage, tamper alarms, backup/restore, operator ceremonies |
+| IAM/Identity provider | Authentication, MFA, role assignments, policy changes, token issuance, session revocations |
+| Secret manager | Secret reads, version creation, rotation, access denials, lease issue/renew/revoke |
+| PKI/CA | Certificate issuance, renewal, revocation, CRL/OCSP status, CA policy changes |
+| Application | Business requests, authorization decisions, key references, operation outcomes |
+| Database/object store | Access to ciphertexts, metadata, exports, object versions, and restores |
+| CI/CD | Build identities, secret injection, deployments, artifact provenance, pipeline permission changes |
+| Network/host | Source IP, workload identity, processes, containers, endpoints, and egress |
+| Incident platform | Alerts, case creation, assignments, severity, decisions, containment, and closure |
 
-Không phải mọi nguồn đều có cùng độ tin cậy. Audit từ KMS có thể xác nhận provider nhận một operation; application log có thể mô tả business purpose; IAM log có thể cho biết principal được cấp quyền khi nào. Phải giữ source identity và phân biệt dữ liệu quan sát trực tiếp với dữ liệu do ứng dụng tự khai báo.
+Not all sources carry equal trustworthiness. KMS audits can confirm the provider received an operation; application logs can describe business purpose; IAM logs can show when a principal received permissions. Preserve source identity and distinguish directly observed evidence from application self-assertions.
 
-## 5. Event taxonomy cho key management
+## 5. Event taxonomy for key management
 
-Một taxonomy ổn định giúp detection rule và dashboard không phụ thuộc vào cách đặt tên riêng của từng provider.
+A stable taxonomy keeps detection rules and dashboards independent of vendor-specific naming conventions.
 
-Các nhóm event gợi ý:
+Suggested event groups:
 
-| Nhóm | Event điển hình |
+| Group | Representative events |
 |---|---|
-| Key lifecycle | key.created, key.imported, key.enabled, key.disabled, key.rotated, key.destroy.scheduled, key.destroyed |
-| Key usage | key.encrypt, key.decrypt, key.wrap, key.unwrap, key.sign, key.verify |
-| Access control | key.policy.changed, key.grant.created, key.grant.revoked, role.assigned |
-| Authentication | principal.authenticated, mfa.failed, session.created, session.revoked |
-| Secret lifecycle | secret.read, secret.version.created, secret.rotated, secret.revoked |
-| Certificate/PKI | certificate.issued, certificate.renewed, certificate.revoked |
-| HSM operations | hsm.login, hsm.partition.changed, hsm.tamper.detected |
-| Recovery | key.backup.created, key.restore.started, key.restore.completed |
-| Incident response | incident.opened, incident.severity.changed, containment.applied, incident.closed |
+| Key lifecycle | `key.created`, `key.imported`, `key.enabled`, `key.disabled`, `key.rotated`, `key.destroy.scheduled`, `key.destroyed` |
+| Key usage | `key.encrypt`, `key.decrypt`, `key.wrap`, `key.unwrap`, `key.sign`, `key.verify` |
+| Access control | `key.policy.changed`, `key.grant.created`, `key.grant.revoked`, `role.assigned` |
+| Authentication | `principal.authenticated`, `mfa.failed`, `session.created`, `session.revoked` |
+| Secret lifecycle | `secret.read`, `secret.version.created`, `secret.rotated`, `secret.revoked` |
+| Certificate/PKI | `certificate.issued`, `certificate.renewed`, `certificate.revoked` |
+| HSM operations | `hsm.login`, `hsm.partition.changed`, `hsm.tamper.detected` |
+| Recovery | `key.backup.created`, `key.restore.started`, `key.restore.completed` |
+| Incident response | `incident.opened`, `incident.severity.changed`, `containment.applied`, `incident.closed` |
 
-Tên event chuẩn hóa không thay thế provider event name. Lưu cả event type chuẩn hóa và original event name để có thể truy ngược parser, provider semantics và dữ liệu nguồn.
+Normalized event names do not replace vendor event names. Keep both normalized event type and original event name so you can trace back to parsers, vendor semantics, and source records.
 
-### Event category và outcome
+### Event categories and outcomes
 
-Ngoài event type, nên có category và outcome:
+Alongside event type, include category and outcome:
 
-- Category: identity, access, key_lifecycle, key_usage, policy, secret, certificate, hsm, recovery.
-- Outcome: success, denied, failure, partial, unknown.
-- Reason: policy_denied, invalid_state, provider_error, timeout, approval_missing.
-- Severity: informational, low, medium, high, critical.
+- Category: `identity`, `access`, `key_lifecycle`, `key_usage`, `policy`, `secret`, `certificate`, `hsm`, `recovery`.
+- Outcome: `success`, `denied`, `failure`, `partial`, `unknown`.
+- Reason: `policy_denied`, `invalid_state`, `provider_error`, `timeout`, `approval_missing`.
+- Severity: `informational`, `low`, `medium`, `high`, `critical`.
 
-Không gán severity cao chỉ vì event name có chữ destroy. Severity phải phụ thuộc key type, environment, actor, context và kết quả thực tế.
+Do not assign high severity simply because an event name contains `destroy`. Severity must depend on key type, environment, actor, context, and actual outcome.
 
-## 6. Schema audit event chuẩn hóa
+## 6. Normalized audit event schema
 
-Một event hữu ích cho incident response cần trả lời ai, làm gì, với resource nào, khi nào, ở đâu, theo request nào và kết quả ra sao.
+An event useful for incident response must answer who, what, on which resource, when, where, under which request, and with what outcome.
 
-Các trường cốt lõi:
+Core fields:
 
-| Field | Mô tả |
+| Field | Description |
 |---|---|
-| event_id | ID duy nhất của event nguồn hoặc event chuẩn hóa |
-| event_type | Tên event chuẩn hóa |
-| event_time | Thời điểm hành động xảy ra theo nguồn |
-| observed_time | Thời điểm collector quan sát event |
-| ingested_time | Thời điểm event được lưu vào pipeline |
-| source_system | KMS, HSM, IAM, application, SIEM... |
-| source_event_id | ID gốc của provider |
-| actor_id | Principal/workload đã xác thực |
-| actor_type | human, service, workload, automation |
-| action | Operation thực hiện |
-| resource_id | Immutable key ID/secret ID/certificate ID |
-| resource_version | Key/secret/certificate version |
-| tenant_id | Tenant hoặc namespace |
-| environment | dev, staging, production |
-| request_id | ID của request trong service |
-| trace_id | Trace context nếu có |
-| correlation_id | ID nối các event cùng workflow |
-| outcome | success, denied, failure, unknown |
-| reason_code | Mã lý do |
-| source_ip | Nguồn mạng nếu phù hợp |
-| workload_id | Service, pod, job hoặc device |
-| policy_version | Phiên bản policy tại thời điểm quyết định |
-| integrity_metadata | Chữ ký, hash, collector sequence hoặc provenance |
+| `event_id` | Unique ID of the source or normalized event |
+| `event_type` | Normalized event name |
+| `event_time` | Timestamp action occurred per source |
+| `observed_time` | Timestamp collector observed event |
+| `ingested_time` | Timestamp event was stored in pipeline |
+| `source_system` | KMS, HSM, IAM, application, SIEM... |
+| `source_event_id` | Vendor's original ID |
+| `actor_id` | Authenticated principal/workload |
+| `actor_type` | `human`, `service`, `workload`, `automation` |
+| `action` | Executed operation |
+| `resource_id` | Immutable key ID / secret ID / certificate ID |
+| `resource_version` | Key/secret/certificate version |
+| `tenant_id` | Tenant or namespace |
+| `environment` | `dev`, `staging`, `production` |
+| `request_id` | Service request ID |
+| `trace_id` | Trace context if available |
+| `correlation_id` | ID linking events of the same workflow |
+| `outcome` | `success`, `denied`, `failure`, `unknown` |
+| `reason_code` | Reason code |
+| `source_ip` | Network origin if appropriate |
+| `workload_id` | Service, pod, job, or device |
+| `policy_version` | Policy version at decision time |
+| `integrity_metadata` | Signature, hash, collector sequence, or provenance |
 
-Không phải nguồn nào cũng cung cấp mọi field. Không tự bịa giá trị còn thiếu. Dùng null/unknown và giữ nguyên source payload để parser có thể được cải tiến sau.
+Not every source furnishes every field. Never fabricate missing values. Use `null`/`unknown` and retain raw source payloads so parsers can be improved later.
 
-### Event mẫu
+### Sample event
 
 ~~~~json
 {
@@ -176,169 +176,169 @@ Không phải nguồn nào cũng cung cấp mọi field. Không tự bịa giá 
 }
 ~~~~
 
-Event mẫu chỉ chứa metadata. Không thêm plaintext, key bytes, wrapped key blob, password, access token hoặc toàn bộ Authorization header.
+The sample event contains metadata only. Never add plaintext, key bytes, wrapped key blobs, passwords, access tokens, or full `Authorization` headers.
 
-## 7. Correlation ID, request ID, trace ID và incident ID
+## 7. Correlation ID, request ID, trace ID, and incident ID
 
-Các ID này giải quyết những bài toán khác nhau:
+These IDs solve different problems:
 
-| ID | Mục đích | Phạm vi |
+| ID | Purpose | Scope |
 |---|---|---|
-| event_id | Định danh một event | Một bản ghi |
-| source_event_id | Định danh event tại hệ thống nguồn | Một provider/source |
-| request_id | Theo dõi một request hoặc command | Một request boundary |
-| trace_id | Theo dõi luồng xử lý phân tán | Một distributed trace |
-| correlation_id | Nối các event cùng business workflow hoặc operation | Một workflow |
-| incident_id | Nối evidence, alert, task và quyết định ứng phó | Một incident |
+| `event_id` | Identify one event | One record |
+| `source_event_id` | Identify event at source system | One provider/source |
+| `request_id` | Track one request or command | One request boundary |
+| `trace_id` | Track distributed execution flow | One distributed trace |
+| `correlation_id` | Link events of the same business workflow or operation | One workflow |
+| `incident_id` | Link evidence, alerts, tasks, and response decisions | One incident |
 
-Không dùng incident ID làm correlation ID cho mọi event. Một incident có thể chứa hàng nghìn workflow; một workflow có thể xảy ra trước khi incident được mở. Khi incident được tạo, hệ thống incident management có thể liên kết các event/correlation đã phát hiện với incident ID.
+Never use an incident ID as the correlation ID for every event. One incident can span thousands of workflows; workflows may occur before an incident is ever opened. Once an incident is created, the incident management platform can link discovered events/correlations to the `incident_id`.
 
 ### Correlation strategy
 
-- Propagate request ID qua service boundary khi request còn cùng ngữ nghĩa.
-- Propagate trace context qua distributed tracing theo chuẩn đang dùng.
-- Tạo correlation ID riêng cho workflow dài như key rotation hoặc destruction ceremony.
-- Giữ source event ID để deduplicate và truy ngược.
-- Khi mở incident, lưu danh sách event ID, trace ID, correlation ID và time range liên quan.
-- Không cho caller tự gắn incident ID tùy ý vào event nếu không có quyền hoặc workflow hợp lệ.
-- Giữ quan hệ nhiều-nhiều: một event có thể liên quan nhiều incident và một incident chứa nhiều event.
+- Propagate `request_id` across service boundaries while semantics remain consistent.
+- Propagate trace context via distributed tracing under your chosen standard.
+- Generate dedicated `correlation_id` values for long-running workflows such as key rotation or destruction ceremonies.
+- Preserve `source_event_id` for deduplication and traceability.
+- When opening an incident, store the list of related event IDs, trace IDs, correlation IDs, and time ranges.
+- Never allow callers to arbitrarily inject an `incident_id` into events without proper authority or workflow.
+- Support many-to-many relationships: one event can relate to multiple incidents and one incident contains many events.
 
-Correlation ID không phải bằng chứng rằng các event có quan hệ nhân quả. Phải kiểm tra actor, resource, request context và thời gian.
+A correlation ID does not prove causal relationships among events. Still verify actor, resource, request context, and timing.
 
-## 8. Timeline và xử lý thời gian
+## 8. Timelines and time handling
 
-Incident timeline thường kết hợp event từ nhiều hệ thống có clock khác nhau. Một event có event time 10:00:05 nhưng collector nhận lúc 10:00:12; hệ thống khác có thể lệch đồng hồ 4 giây.
+Incident timelines typically combine events across systems with differing clocks. An event may have an `eventTime` of 10:00:05 while the collector receives it at 10:00:12; another system's clock may skew by 4 seconds.
 
-Cần phân biệt:
+Distinguish:
 
-- Event time: thời điểm source nói hành động xảy ra.
-- Observed time: thời điểm collector nhận/quan sát.
-- Ingest time: thời điểm pipeline ghi event vào storage.
-- Processed time: thời điểm detection engine xử lý event.
-- Decision time: thời điểm analyst hoặc automation đưa ra quyết định.
+- Event time: when the source states the action happened.
+- Observed time: when the collector received/observed it.
+- Ingest time: when the pipeline stored the event.
+- Processed time: when the detection engine evaluated the event.
+- Decision time: when an analyst or automation took a decision.
 
-Nguyên tắc:
+Principles:
 
-- Chuẩn hóa thời gian về UTC khi lưu trữ.
-- Giữ timestamp gốc và timezone/source metadata.
-- Đồng bộ clock bằng NTP hoặc cơ chế đáng tin cậy.
-- Đo và cảnh báo clock skew.
-- Không sắp xếp chỉ theo ingest time.
-- Khi cần, dùng sequence number hoặc provider operation ID.
-- Đánh dấu timeline entry có timestamp không đáng tin cậy.
-- Không suy diễn thứ tự nhân quả chỉ từ timestamp gần nhau.
+- Normalize timestamps to UTC for storage.
+- Preserve original timestamps and timezone/source metadata.
+- Synchronize clocks via NTP or trusted mechanisms.
+- Measure and alert on clock skew.
+- Never sort solely by ingest time.
+- Use sequence numbers or provider operation IDs when needed.
+- Flag timeline entries with untrustworthy timestamps.
+- Never infer causality solely from adjacent timestamps.
 
-Một incident report nên thể hiện cả event time và ingest time khi độ trễ có ý nghĩa. Ví dụ, log HSM được đẩy ra sau khi thiết bị reconnect có thể tạo khoảng trống quan sát trong thời gian outage.
+An incident report should display both event time and ingest time when latency matters. For instance, HSM logs flushed after a device reconnects can reveal an observability gap during an outage.
 
-## 9. Liên kết audit event với incident record
+## 9. Linking audit events to incident records
 
-Incident record cần tham chiếu tới event/evidence gốc, không sao chép tùy tiện payload rồi bỏ mất provenance.
+Incident records should reference original events/evidence rather than arbitrarily copying payloads and losing provenance.
 
-Một incident có thể lưu:
+An incident may store:
 
-- Incident ID, title, severity, status và owner.
-- Detection rule hoặc nguồn phát hiện.
-- First seen, last seen và time range.
-- Actor/principal và workload bị nghi ngờ.
-- Key/secret/certificate IDs liên quan.
-- Tenant, environment và business service.
-- Event IDs và source event IDs.
+- Incident ID, title, severity, status, and owner.
+- Detection rule or discovery source.
+- First seen, last seen, and time range.
+- Suspected actor/principal and workload.
+- Related key/secret/certificate IDs.
+- Tenant, environment, and business service.
+- Event IDs and source event IDs.
 - Trace/request/correlation IDs.
-- Evidence object references và integrity hashes.
-- Hypothesis, findings và confidence.
+- Evidence object references and integrity hashes.
+- Hypotheses, findings, and confidence.
 - Containment/eradication/recovery actions.
-- Approval và change/incident decision.
-- Kết quả xác minh và lessons learned.
+- Approvals and change/incident decisions.
+- Verification results and lessons learned.
 
-Incident platform nên lưu reference tới evidence store có access control riêng. Không biến ticket thành nơi chứa secret, raw key material, memory dump hoặc plaintext.
+The incident platform should store references into a separately access-controlled evidence store. Never turn tickets into dumping grounds for secrets, raw key material, memory dumps, or plaintext.
 
-### Quan hệ nhiều-nhiều
+### Many-to-many relationships
 
-Một event policy change có thể liên quan incident compromise và incident change-control. Một incident compromise có thể liên quan nhiều key version và nhiều service. Dùng bảng liên kết event-to-incident thay vì nhét một incident ID duy nhất vào event bất biến sau khi phát sinh.
+A policy change event may pertain to both a compromise incident and a change-control incident. A compromise incident may involve multiple key versions and multiple services. Use an event-to-incident association table instead of mutating an immutable event after creation to stamp a single incident ID on it.
 
-## 10. Quy trình incident lifecycle
+## 10. Incident lifecycle workflow
 
 ~~~~mermaid
 flowchart TD
-    A[Audit events từ các nguồn]
-    B[Normalize và validate]
-    C[Correlate và detect]
+    A[Audit events from sources]
+    B[Normalize and validate]
+    C[Correlate and detect]
     D[Alert]
-    E[Triage và mở incident]
+    E[Triage and open incident]
     F[Preserve evidence]
     G[Containment]
-    H[Eradication và recovery]
-    I[Validate và close]
+    H[Eradication and recovery]
+    I[Validate and close]
     J[Lessons learned]
     A --> B --> C --> D --> E --> F --> G --> H --> I --> J
 ~~~~
 
-Các giai đoạn:
+Stages:
 
-1. **Prepare:** xác định nguồn log, owner, quyền truy cập, retention và playbook.
-2. **Detect:** rule, anomaly hoặc report tạo signal.
-3. **Triage:** kiểm tra context, false positive, severity và phạm vi.
-4. **Preserve:** bảo toàn log gốc, snapshot policy và evidence liên quan.
-5. **Contain:** chặn credential, session, key operation hoặc workload bị ảnh hưởng.
-6. **Eradicate:** loại bỏ persistence, credential bị lộ và policy độc hại.
-7. **Recover:** phát hành key/secret mới, khôi phục workload và kiểm tra dữ liệu.
-8. **Validate:** xác nhận detection, access control và key state đã ổn định.
-9. **Close:** ghi kết luận, impact, evidence và action còn lại.
-10. **Improve:** cập nhật policy, detection rule, inventory và training.
+1. **Prepare:** identify log sources, owners, access permissions, retention, and playbooks.
+2. **Detect:** rules, anomalies, or reports produce signals.
+3. **Triage:** verify context, false positives, severity, and scope.
+4. **Preserve:** preserve raw logs, policy snapshots, and related evidence.
+5. **Contain:** block affected credentials, sessions, key operations, or workloads.
+6. **Eradicate:** remove persistence, compromised credentials, and malicious policies.
+7. **Recover:** issue new keys/secrets, restore workloads, and verify data.
+8. **Validate:** confirm detections, access controls, and key states have stabilized.
+9. **Close:** document conclusions, impact, evidence, and remaining actions.
+10. **Improve:** update policies, detection rules, inventory, and training.
 
-Thứ tự preserve và containment có thể diễn ra song song. Khi có nguy cơ exfiltration đang tiếp diễn, containment có thể phải thực hiện ngay trong khi collector tiếp tục giữ evidence. Không trì hoãn biện pháp ngăn chặn cấp thiết chỉ để hoàn thành một bản export log thủ công.
+Preservation and containment may proceed in parallel. When active exfiltration risk exists, containment may have to run immediately while collectors continue retaining evidence. Never delay urgent containment solely to finish a manual log export.
 
-## 11. Phát hiện bất thường trong key usage
+## 11. Detecting anomalies in key usage
 
-Một event chỉ trở thành signal đáng chú ý khi được đặt trong baseline và context.
+An event becomes a meaningful signal only within baseline and context.
 
-Các pattern cần phát hiện:
+Patterns to detect:
 
-- Decrypt volume tăng đột ngột.
-- Một principal truy cập nhiều key/tenant ngoài phạm vi thường lệ.
-- Decrypt từ region, IP hoặc workload mới.
-- Encrypt/decrypt ngoài thời gian hoạt động dự kiến.
-- Một key được dùng bởi principal chưa từng thấy.
-- Nhiều access denied liên tiếp trước một lần thành công.
-- Operation export/import hoặc unwrap bất thường.
-- Key usage tăng sau khi cấp role hoặc thay policy.
-- Key version cũ được dùng sau khi đã retire.
-- HSM login hoặc operator action ngoài ceremony.
-- Một secret được đọc bởi nhiều workload mới.
-- Certificate hoặc signing key được dùng ngoài service owner.
+- Sudden surge in decryption volume.
+- Principal accessing multiple keys/tenants outside normal scope.
+- Decryptions from new regions, IPs, or workloads.
+- Encryption/decryption outside expected operating hours.
+- Key used by a never-before-seen principal.
+- Multiple consecutive access denials preceding a success.
+- Unusual export/import or unwrap operations.
+- Key usage rising after role grants or policy edits.
+- Old key versions used after retirement.
+- HSM logins or operator actions outside ceremonies.
+- Secret read by multiple new workloads.
+- Certificates or signing keys used outside owning service.
 
-Baseline cần xét deployment, batch schedule, seasonality và business event. Không cảnh báo chỉ theo ngưỡng tuyệt đối nếu workload có traffic biến động tự nhiên.
+Baselines must account for deployments, batch schedules, seasonality, and business events. Never alert solely on absolute thresholds when workloads naturally have fluctuating traffic.
 
-## 12. Phát hiện thay đổi policy và quyền đặc quyền
+## 12. Detecting policy and privileged permission changes
 
-Policy tampering có thể xảy ra trước khi attacker dùng key. Vì vậy, audit của IAM, KMS key policy, grant và organization guardrail phải được liên kết với key usage.
+Policy tampering can precede key usage by an attacker. Therefore, audits from IAM, KMS key policies, grants, and organizational guardrails must be correlated with key usage.
 
-Các chuỗi cần correlation:
+Sequences to correlate:
 
-- Role assignment → key policy change → decrypt spike.
-- Grant creation → principal mới → key export attempt.
-- MFA failure → privileged session → schedule deletion.
-- CI/CD permission change → secret read → production deployment.
-- HSM operator login → partition policy change → key operation.
-- Break-glass activation → destroy schedule → cancel deletion.
+- Role assignment -> key policy change -> decrypt spike.
+- Grant creation -> new principal -> key export attempt.
+- MFA failure -> privileged session -> schedule deletion.
+- CI/CD permission change -> secret read -> production deployment.
+- HSM operator login -> partition policy change -> key operation.
+- Break-glass activation -> destroy schedule -> cancel deletion.
 
-Một policy change hợp lệ cũng cần audit actor, approval, change ticket, before/after diff và rollout result. Không chỉ ghi rằng “policy updated”; phải có reference tới policy version hoặc canonical diff có integrity.
+Even legitimate policy changes require auditing actor, approval, change ticket, before/after diff, and rollout result. Never log only "policy updated"; retain a reference to the policy version or an integrity-protected canonical diff.
 
-## 13. Phân tích incident key compromise
+## 13. Analyzing key compromise incidents
 
-Khi nghi ngờ key compromise, incident team phải xác định key nào bị lộ, khả năng attacker sử dụng key và dữ liệu phụ thuộc.
+When key compromise is suspected, the incident team must determine which keys were exposed, whether attackers could use them, and which data depends on them.
 
-Phân loại:
+Classification:
 
-| Loại compromise | Điều tra chính |
+| Compromise type | Primary investigation |
 |---|---|
-| API/KMS credential bị lộ | Principal, session, permissions, KMS calls và token lifetime |
-| DEK bị lộ | Ciphertext, object, tenant, backup và plaintext exposure |
-| KEK bị lộ | Wrapped DEK inventory, unwrap operations, dependent DEK và rewrap |
-| Signing private key bị lộ | Signature, certificate, token/JWT, artifact và trust propagation |
-| HMAC key bị lộ | Message authenticity, webhook, replay và shared consumers |
-| HSM/KMS control plane bị chiếm | Key policy, grants, admin actions, audit integrity và key state |
-| Recovery/escrow material bị lộ | Backup, recovery package, trustee access và restore activity |
+| API/KMS credential exposed | Principal, sessions, permissions, KMS calls, and token lifetimes |
+| DEK exposed | Ciphertexts, objects, tenants, backups, and plaintext exposure |
+| KEK exposed | Wrapped DEK inventory, unwrap operations, dependent DEKs, and rewrapping |
+| Signing private key exposed | Signatures, certificates, tokens/JWTs, artifacts, and trust propagation |
+| HMAC key exposed | Message authenticity, webhooks, replays, and shared consumers |
+| HSM/KMS control plane compromised | Key policies, grants, admin actions, audit integrity, and key states |
+| Recovery/escrow material exposed | Backups, recovery packages, trustee access, and restore activity |
 
 ### Dependency graph
 
@@ -358,76 +358,76 @@ flowchart TD
     S --> T
 ~~~~
 
-Một KMS credential bị lộ không tự động có nghĩa raw KEK đã bị export. Cần xem credential có quyền gọi operation nào, policy có cho export không, provider có non-exportable guarantee và audit có ghi nhận hành vi bất thường không. Phân biệt khả năng truy cập operation với việc key material đã bị lấy.
+A compromised KMS credential does not automatically mean the raw KEK was exported. Check which operations the credential could call, whether policy allows export, whether the provider enforces non-exportability guarantees, and whether audits show unusual behavior. Distinguish ability to invoke operations from extraction of key material.
 
-## 14. Evidence integrity và chain of custody
+## 14. Evidence integrity and chain of custody
 
-Evidence chỉ có giá trị điều tra khi có thể giải thích nó đến từ đâu, ai thu thập, lúc nào, có bị thay đổi không và ai đã truy cập.
+Evidence has investigative value only when you can explain where it came from, who collected it, when, whether it was altered, and who accessed it.
 
-Các kiểm soát:
+Controls:
 
-- Giữ bản ghi gốc bất biến hoặc append-only.
-- Tạo hash khi ingest và xác minh khi truy xuất.
-- Ký manifest hoặc batch metadata bằng signing key được bảo vệ độc lập.
-- Lưu source system, source event ID, collector identity và ingest timestamp.
-- Ghi mọi lần export, read, copy và transfer evidence.
-- Hạn chế quyền xóa/sửa evidence.
-- Tách quyền vận hành SIEM khỏi quyền quản trị evidence archive.
-- Dùng WORM/immutable storage khi phù hợp với retention.
-- Bảo vệ signing key của evidence khỏi cùng blast radius với hệ thống đang điều tra.
-- Ghi rõ mọi khoảng trống log hoặc collector outage.
+- Keep original records immutable or append-only.
+- Compute hashes at ingestion and verify at retrieval.
+- Sign manifests or batch metadata with an independently protected signing key.
+- Store source system, source event ID, collector identity, and ingest timestamp.
+- Audit every export, read, copy, and transfer of evidence.
+- Restrict delete/edit permissions on evidence.
+- Separate SIEM operational permissions from evidence archive administration.
+- Use WORM/immutable storage where aligned with retention.
+- Protect evidence signing keys outside the blast radius of the investigated system.
+- Document all log gaps or collector outages explicitly.
 
-Hash chứng minh dữ liệu không đổi so với digest đã ghi; nó không chứng minh nguồn tạo log là đáng tin cậy. Chữ ký cũng chỉ chứng minh dữ liệu được ký bởi key tương ứng, không tự chứng minh event là đúng. Cần xác thực source, collector, key custody và ingestion path.
+A hash proves data has not changed relative to the recorded digest; it does not prove the log-producing source is trustworthy. A signature likewise only proves data was signed by the corresponding key, not that the event itself is truthful. Authenticate sources, collectors, key custody, and ingestion paths.
 
 ### Chain of custody
 
-Một evidence transfer record nên ghi:
+An evidence transfer record should record:
 
-- Evidence ID và incident ID.
-- Source, source event range và collection method.
+- Evidence ID and incident ID.
+- Source, source event range, and collection method.
 - Collector/analyst identity.
-- Timestamp bắt đầu/kết thúc thu thập.
-- Hash algorithm và digest.
+- Collection start/end timestamps.
+- Hash algorithm and digest.
 - Storage location/reference.
-- Người bàn giao, người nhận và thời điểm.
-- Integrity verification result.
-- Mục đích truy cập và authorization.
+- Handover party, recipient, and timestamp.
+- Integrity verification outcome.
+- Access purpose and authorization.
 
-Không dùng một file CSV gửi qua email làm evidence archive duy nhất cho incident nghiêm trọng.
+Never treat a CSV file sent over email as the sole evidence archive for a serious incident.
 
-## 15. Bảo vệ log khỏi lộ secret
+## 15. Protecting logs from leaking secrets
 
-Audit phải ghi đủ thông tin điều tra nhưng không chứa bí mật có thể tái sử dụng.
+Audits must record enough detail for investigation without storing reusable secrets.
 
-Không ghi:
+Never log:
 
-- Raw DEK, KEK, private key hoặc HSM PIN.
-- Password, API key, client secret và bearer token.
-- Plaintext trước/sau decrypt.
-- Full Authorization header.
-- Secret manager response body.
-- Wrapped key blob nếu không cần thiết và chưa đánh giá sensitivity.
-- Recovery share hoặc escrow package.
-- Nội dung nhạy cảm không cần thiết của request.
+- Raw DEKs, KEKs, private keys, or HSM PINs.
+- Passwords, API keys, client secrets, and bearer tokens.
+- Plaintext before/after decryption.
+- Full `Authorization` headers.
+- Secret manager response bodies.
+- Wrapped key blobs if unnecessary and unassessed for sensitivity.
+- Recovery shares or escrow packages.
+- Unnecessary sensitive request contents.
 
-Có thể ghi:
+May log:
 
 - Immutable key ID/version.
-- Secret ID/version nhưng không ghi value.
-- Operation name và outcome.
+- Secret ID/version without logging values.
+- Operation name and outcome.
 - Principal/workload ID.
-- Tenant/resource ID theo access policy.
+- Tenant/resource ID per access policy.
 - Provider operation ID.
-- Policy version và reason code.
-- Hash hoặc fingerprint đã được thiết kế để không tiết lộ material và được phê duyệt.
+- Policy version and reason code.
+- Hashes or fingerprints specifically designed not to leak material and approved by policy.
 
-Redaction phải diễn ra trước khi event vào log sink. Không dựa vào dashboard masking nếu raw payload đã được lưu ở nơi khác.
+Redaction must happen before events enter the log sink. Do not rely on dashboard masking if raw payloads were already stored elsewhere.
 
-## 16. Detection rule và correlation logic
+## 16. Detection rules and correlation logic
 
-Detection rule nên kết hợp nhiều nguồn, không chỉ một event đơn lẻ.
+Detection rules should combine multiple sources rather than examining a single isolated event.
 
-### Ví dụ: decrypt bất thường sau khi cấp quyền
+### Example: unusual decryption after privilege grant
 
 ~~~~text
 WHEN
@@ -446,7 +446,7 @@ THEN
   include key IDs, principal ID, tenant IDs and source context
 ~~~~
 
-### Ví dụ: destroy workflow bị bypass
+### Example: destroy workflow bypassed
 
 ~~~~text
 WHEN
@@ -461,7 +461,7 @@ THEN
   notify key custodian and incident response
 ~~~~
 
-### Ví dụ: key export attempt
+### Example: key export attempt
 
 ~~~~text
 WHEN
@@ -474,13 +474,13 @@ THEN
   preserve denied and successful attempts
 ~~~~
 
-Các tên event là dạng chuẩn hóa minh họa. Rule production phải dùng event semantics thực tế, xử lý duplicate, late arrival và false positive. Với operation bị deny, vẫn phải ghi nhận vì chuỗi denied-then-success có thể quan trọng.
+Event names are illustrative normalized labels. Production rules must match real event semantics and handle duplicates, late arrivals, and false positives. Denied operations must still be recorded because denied-then-success sequences can be highly significant.
 
-## 17. SIEM và SOAR integration
+## 17. SIEM and SOAR integration
 
-SIEM tập trung thu thập, chuẩn hóa, truy vấn, correlation và phát hiện. SOAR điều phối playbook và hành động phản ứng qua connector.
+SIEM centralizes collection, normalization, querying, correlation, and detection. SOAR orchestrates playbooks and response actions via connectors.
 
-Một luồng tích hợp:
+An integration flow:
 
 ~~~~mermaid
 flowchart LR
@@ -499,179 +499,179 @@ flowchart LR
     C --> N --> D --> I --> O --> A
 ~~~~
 
-SIEM/SOAR có thể:
+SIEM/SOAR can:
 
-- Tạo incident khi detection rule đạt điều kiện.
-- Enrich principal với owner, workload và environment.
-- Enrich key ID với purpose, tenant, key version và dependency.
-- Tạo timeline và danh sách event liên quan.
-- Mở task cho key owner hoặc security approver.
-- Gọi action containment đã được phê duyệt.
-- Theo dõi kết quả provider và xác minh sau action.
+- Open incidents when detection rules trigger.
+- Enrich principals with owner, workload, and environment.
+- Enrich key IDs with purpose, tenant, key version, and dependencies.
+- Build timelines and lists of related events.
+- Open tasks for key owners or security approvers.
+- Invoke approved containment actions.
+- Track provider responses and verify post-action state.
 
-Không để alert tự động destroy key hoặc xóa evidence. Các hành động như disable, revoke, rotate hoặc destroy có thể làm gián đoạn dịch vụ hoặc mất dữ liệu; cần playbook, scope, approval và rollback policy tương ứng. Có thể tự động hóa bước read-only enrichment và preserve evidence trước.
+Never let alerts autonomously destroy keys or delete evidence. Actions like disabling, revoking, rotating, or destroying can disrupt services or cause data loss; they require playbooks, scoping, approvals, and rollback policies. Read-only enrichment and evidence preservation can be automated first.
 
 ## 18. Playbook: unauthorized decrypt
 
-Khi phát hiện decrypt trái phép hoặc nghi ngờ:
+When unauthorized or suspicious decryption is detected:
 
-1. Mở incident và gắn KMS event IDs, principal, key ID/version, tenant và request context.
-2. Kiểm tra actor là user, service account hay workload; xác minh identity và session.
-3. Correlate IAM role/grant/policy change trước event.
-4. Tìm decrypt operations khác của cùng principal, key và source.
-5. Kiểm tra object/ciphertext được truy cập và business authorization.
-6. Xác định plaintext có thể đã rời khỏi trust boundary qua application/network log.
-7. Preserve KMS, IAM, application, database và network evidence.
-8. Contain bằng revoke session/credential hoặc giảm quyền operation theo incident decision.
-9. Nếu key material hoặc credential compromise, tạo key/credential mới và xử lý dữ liệu phụ thuộc.
-10. Verify old principal/credential bị từ chối và không còn session hoạt động.
-11. Ghi phạm vi, confidence, impact và quyết định recovery.
+1. Open incident and attach KMS event IDs, principal, key ID/version, tenant, and request context.
+2. Check whether actor is a user, service account, or workload; verify identity and session.
+3. Correlate preceding IAM role/grant/policy changes.
+4. Search for other decrypt operations by the same principal, key, and origin.
+5. Inspect accessed objects/ciphertexts and business authorization.
+6. Check whether plaintext could have left the trust boundary via application/network logs.
+7. Preserve KMS, IAM, application, database, and network evidence.
+8. Contain by revoking sessions/credentials or tightening operation permissions per incident decision.
+9. If key material or credentials were compromised, create replacement keys/credentials and handle dependent data.
+10. Verify the old principal/credential is denied and no active sessions remain.
+11. Document scope, confidence, impact, and recovery decisions.
 
-Không kết luận plaintext đã bị exfiltrate chỉ từ một lần Decrypt thành công. Cần correlation với ứng dụng, network egress, object access và telemetry phù hợp.
+Do not conclude plaintext was exfiltrated from a single successful `Decrypt` call alone. Correlate with application, network egress, object access, and relevant telemetry.
 
-## 19. Playbook: key policy hoặc IAM tampering
+## 19. Playbook: key policy or IAM tampering
 
-Khi có policy change bất thường:
+When anomalous policy changes occur:
 
-- Thu thập before/after policy, actor, session và approval reference.
-- Kiểm tra change ticket và deployment pipeline.
-- Xác định action/resource scope mới được cấp.
-- Tìm operation sử dụng quyền vừa cấp.
-- So sánh policy version với baseline đã phê duyệt.
-- Kiểm tra grant, role inheritance và organization guardrail.
-- Preserve audit từ control plane và identity provider.
-- Revert policy bằng change được phê duyệt nếu policy độc hại.
-- Revoke session hoặc credential có khả năng bị chiếm.
-- Chạy access test để xác nhận quyền trái phép đã bị loại bỏ.
-- Theo dõi việc policy không bị attacker khôi phục.
+- Collect before/after policies, actor, session, and approval reference.
+- Check change tickets and deployment pipelines.
+- Identify newly granted action/resource scopes.
+- Search for operations exercising the newly granted permissions.
+- Compare policy version against approved baselines.
+- Inspect grants, role inheritance, and organization guardrails.
+- Preserve control-plane and identity-provider audits.
+- Revert malicious policies through an approved change.
+- Revoke potentially compromised sessions or credentials.
+- Run access tests confirming unauthorized permissions are gone.
+- Monitor to ensure attackers do not reinstate the policy.
 
-Không chỉ so sánh text policy. Cần đánh giá semantics của wildcard, condition, inherited role, grant và deny precedence.
+Do not compare policy text superficially. Evaluate semantics of wildcards, conditions, inherited roles, grants, and explicit-deny precedence.
 
-## 20. Playbook: secret leak trong CI/CD
+## 20. Playbook: secret leak in CI/CD
 
-Secret có thể bị lộ qua pipeline output, build artifact, environment dump hoặc dependency compromise.
+Secrets can leak via pipeline outputs, build artifacts, environment dumps, or compromised dependencies.
 
-Điều tra:
+Investigate:
 
-1. Xác định pipeline run, commit, actor và runner.
-2. Tìm secret ID/version được inject, không truy xuất value vào ticket.
-3. Kiểm tra log masking và artifact retention.
-4. Xác định secret có thể đã bị tải xuống hoặc copy sang nơi khác.
-5. Kiểm tra downstream API usage sau thời điểm leak.
-6. Revoke secret tại issuer theo incident policy.
-7. Phát hành version mới và cập nhật workload.
-8. Kiểm tra token/session đã cấp bằng secret cũ.
-9. Loại bỏ artifact/cache/log bản sao theo retention và forensic policy.
-10. Sửa pipeline để dùng workload identity hoặc short-lived credential.
+1. Identify pipeline run, commit, actor, and runner.
+2. Identify injected secret ID/version without copying secret values into tickets.
+3. Check log masking and artifact retention.
+4. Determine whether the secret could have been downloaded or copied elsewhere.
+5. Inspect downstream API usage after leak time.
+6. Revoke the secret at its issuer per incident policy.
+7. Issue a new version and update workloads.
+8. Inspect tokens/sessions issued under the old secret.
+9. Purge duplicate artifacts/caches/logs per retention and forensic policies.
+10. Fix the pipeline to use workload identity or short-lived credentials.
 
-Xóa dòng log chứa secret không thay thế việc revoke. Giả định secret đã bị sao chép nếu đã xuất hiện trong output mà người không được phép có thể đọc.
+Deleting a log line containing a secret does not replace revoking it. Assume a secret was copied if it appeared in output readable by unauthorized parties.
 
-## 21. Containment, recovery và key lifecycle
+## 21. Containment, recovery, and the key lifecycle
 
-Incident response có thể cần nhiều thao tác key lifecycle. Phải chọn action theo loại compromise và impact.
+Incident response may require multiple key lifecycle actions. Select actions based on compromise type and impact.
 
-| Hành động | Mục đích | Điều cần kiểm tra |
+| Action | Purpose | What to verify |
 |---|---|---|
-| Revoke credential | Chặn principal tiếp tục xác thực | Session, token và consumer |
-| Disable key | Ngăn operation dùng key | Tác động decrypt/unwrap và cache |
-| Rotate secret | Thay API/database/client secret | Issuer và consumer rollout |
-| Rekey | Tạo key material mới | Certificate, key registry và consumer |
-| Rewrap | Bọc lại DEK bằng KEK mới | Tất cả wrapped DEK và backup |
-| Re-encrypt | Mã hóa lại dữ liệu bằng key/algorithm mới | Plaintext handling, integrity và migration |
-| Re-sign | Ký lại dữ liệu/artifact đáng tin cậy | Nguồn gốc nội dung và timestamp |
-| Destroy | Hủy key material | Dependency, retention, approval và recovery |
+| Revoke credential | Stop principal from authenticating further | Sessions, tokens, and consumers |
+| Disable key | Prevent operations using the key | Impact on decrypt/unwrap and caches |
+| Rotate secret | Replace API/database/client secret | Issuer and consumer rollout |
+| Rekey | Generate new key material | Certificates, key registry, and consumers |
+| Rewrap | Rewrap DEKs with a new KEK | All wrapped DEKs and backups |
+| Re-encrypt | Re-encrypt data with new key/algorithm | Plaintext handling, integrity, and migration |
+| Re-sign | Re-sign trusted data/artifacts | Content provenance and timestamps |
+| Destroy | Destroy key material | Dependencies, retention, approval, and recovery |
 
-Không chọn destroy chỉ vì tên incident là “key compromise”. Có trường hợp cần disable/revoke trước để containment, sau đó preserve evidence và đánh giá dependency. Nếu raw DEK bị lộ, rewrap DEK không đủ; cần DEK mới và re-encrypt dữ liệu. Nếu KEK bị lộ, cần đánh giá wrapped DEK và quyền unwrap. Nếu signing key bị lộ, cần revoke certificate/token trust và xác minh signature trong khoảng thời gian bị ảnh hưởng.
+Do not choose `destroy` merely because an incident is labeled "key compromise". Often you must disable/revoke first for containment, then preserve evidence and assess dependencies. If a raw DEK leaked, rewrapping the DEK is insufficient; generate a new DEK and re-encrypt data. If a KEK leaked, evaluate wrapped DEKs and unwrap permissions. If a signing key leaked, revoke certificate/token trust and inspect signatures created in the affected window.
 
-## 22. Incident timeline và impact assessment
+## 22. Incident timeline and impact assessment
 
-Timeline nên phân biệt sự kiện đã xác minh, giả thuyết và khoảng trống quan sát.
+Timelines should distinguish verified events, hypotheses, and observability gaps.
 
-Ví dụ:
+Example:
 
-| Thời điểm UTC | Event | Nguồn | Diễn giải |
+| UTC time | Event | Source | Interpretation |
 |---|---|---|---|
-| 03:10:02 | Role được thêm quyền Decrypt | IAM | Quyền mới xuất hiện |
-| 03:12:18 | Workload login từ IP mới | Identity | Có thể là session bất thường |
-| 03:15:22 | Decrypt thành công trên key v7 | KMS | Operation cần điều tra |
-| 03:15:24 | Object được đọc | Storage | Có thể liên quan payload |
-| 03:16:01 | Egress tăng | Network | Cần xác minh exfiltration |
-| 03:18:30 | Incident mở | Incident platform | Analyst bắt đầu điều tra |
-| 03:20:10 | Session bị revoke | Identity | Containment |
-| 03:22:45 | Decrypt bị từ chối | KMS | Bằng chứng containment có hiệu lực |
+| 03:10:02 | Role granted Decrypt permission | IAM | New permission appeared |
+| 03:12:18 | Workload logged in from new IP | Identity | Potentially anomalous session |
+| 03:15:22 | Decrypt succeeded on key v7 | KMS | Operation requiring investigation |
+| 03:15:24 | Object read | Storage | Potentially related payload |
+| 03:16:01 | Egress increased | Network | Verify for exfiltration |
+| 03:18:30 | Incident opened | Incident platform | Analyst began investigation |
+| 03:20:10 | Session revoked | Identity | Containment |
+| 03:22:45 | Decrypt denied | KMS | Evidence containment took effect |
 
-Impact assessment cần trả lời:
+Impact assessments must answer:
 
-- Key nào và version nào bị tác động?
-- Operation nào đã thành công, operation nào bị từ chối?
-- Có bao nhiêu tenant/object/ciphertext phụ thuộc?
-- Dữ liệu có thể đã bị đọc hoặc sửa không?
-- Key có thể bị export hay chỉ dùng qua provider API?
-- Backup, archive, replica và DR có bị ảnh hưởng?
-- Certificate, token, signature hoặc MAC nào cần đánh giá?
-- Credential nào có thể cùng bị lộ?
-- Khoảng thời gian nào log đầy đủ, khoảng nào thiếu?
+- Which keys and versions were impacted?
+- Which operations succeeded and which were denied?
+- How many tenants/objects/ciphertexts depend on them?
+- Could data have been read or altered?
+- Could keys have been exported or only invoked through provider APIs?
+- Were backups, archives, replicas, and DR affected?
+- Which certificates, tokens, signatures, or MACs require review?
+- Which other credentials may have been compromised concurrently?
+- Which time intervals have complete logs and which have gaps?
 
-Phải ghi rõ mức confidence và giới hạn của telemetry. “Không thấy event” không đồng nghĩa “không xảy ra” nếu nguồn log bị gián đoạn.
+Clearly state confidence levels and telemetry limits. "No event seen" does not mean "did not happen" if log sources were interrupted.
 
-## 23. Audit pipeline: reliability và failure handling
+## 23. Audit pipeline: reliability and failure handling
 
-Audit pipeline có thể gặp mất log, duplicate, late event, out-of-order, schema drift hoặc collector compromise.
+Audit pipelines can face log loss, duplicates, late events, out-of-order arrivals, schema drift, or collector compromise.
 
-Thiết kế nên có:
+Design should incorporate:
 
-- Durable buffering ở collector.
-- At-least-once delivery và deduplication theo source event ID.
-- Sequence number hoặc checkpoint để phát hiện gap.
-- Retry có backoff và dead-letter queue.
-- Schema version và compatibility validation.
-- Monitoring cho collector lag và ingestion gap.
-- Integrity check theo batch.
-- Backpressure và capacity planning.
-- Quarantine event không parse được nhưng vẫn giữ raw payload.
-- Reconciliation giữa provider event count và SIEM ingest count khi có API hỗ trợ.
+- Durable buffering at collectors.
+- At-least-once delivery and deduplication by source event ID.
+- Sequence numbers or checkpoints to detect gaps.
+- Backoff retries and dead-letter queues.
+- Schema versioning and compatibility validation.
+- Monitoring collector lag and ingestion gaps.
+- Batch integrity verification.
+- Backpressure and capacity planning.
+- Quarantining unparseable events while preserving raw payloads.
+- Reconciling provider event counts against SIEM ingest counts where APIs permit.
 
-Exactly-once end-to-end thường khó đảm bảo. Thiết kế thực tế nên xử lý at-least-once an toàn: event có thể đến nhiều lần nhưng không tạo nhiều incident hoặc chạy lại destructive action.
+Exact-once end-to-end delivery is hard to guarantee. Practical designs handle at-least-once safely: duplicate arrivals neither open duplicate incidents nor re-run destructive actions.
 
-### Khi audit sink không hoạt động
+### When the audit sink is down
 
-Chính sách fail-open/fail-closed phụ thuộc operation:
+Fail-open/fail-closed policies depend on the operation:
 
-- Với thao tác destroy, policy change đặc quyền hoặc export key: thường cần chặn hoặc tạm dừng nếu audit bắt buộc không thể ghi.
-- Với decrypt traffic quan trọng: có thể cần durable local buffer và cảnh báo khẩn cấp thay vì dừng mọi request, tùy risk acceptance.
-- Với HSM ceremony: phải có cơ chế audit thay thế được phê duyệt và đối soát sau khi hệ thống phục hồi.
+- For destruction, privileged policy edits, or key exports: usually block or pause if mandatory auditing cannot record.
+- For critical decryption traffic: may require durable local buffering and urgent alerts rather than halting all requests, subject to risk acceptance.
+- For HSM ceremonies: must have an approved alternate audit mechanism reconciled once systems recover.
 
-Không dùng một quy tắc fail-closed duy nhất cho mọi operation mà không xét availability và threat model. Quyết định phải được policy owner phê duyệt.
+Do not enforce one rigid fail-closed rule across all operations without weighing availability and threat model. Policy owners must approve the decision.
 
-## 24. Enrichment và data minimization
+## 24. Enrichment and data minimization
 
-Enrichment giúp analyst hiểu event mà không cần truy cập thêm nhiều hệ thống.
+Enrichment helps analysts understand events without querying numerous extra systems manually.
 
-Enrichment có thể thêm:
+Enrichment can add:
 
-- Principal owner, team và workload identity.
-- Key owner, key purpose, algorithm và lifecycle state.
-- Tenant classification và environment.
-- Service criticality và dependency graph.
-- Change ticket, deployment version và maintenance window.
-- Baseline usage và expected region.
-- Provider account, region và resource tag đã xác thực.
+- Principal owner, team, and workload identity.
+- Key owner, key purpose, algorithm, and lifecycle state.
+- Tenant classification and environment.
+- Service criticality and dependency graph.
+- Change ticket, deployment version, and maintenance window.
+- Usage baseline and expected region.
+- Verified provider account, region, and resource tags.
 
-Chỉ enrich từ nguồn authoritative. Nếu tag hoặc owner metadata do caller tự gửi, phải đánh dấu là untrusted input.
+Enrich only from authoritative sources. If tags or owner metadata are caller-supplied, flag them as untrusted input.
 
 Data minimization:
 
-- Chỉ thu thập payload cần cho security monitoring.
-- Redact secret trước ingest.
-- Giới hạn PII và retention theo mục đích.
-- Phân quyền theo incident role.
-- Audit mọi lần truy cập evidence nhạy cảm.
-- Có quy trình legal hold và deletion.
-- Tách operational logs khỏi forensic evidence.
+- Collect only payloads required for security monitoring.
+- Redact secrets before ingestion.
+- Limit PII and retention to purpose.
+- Enforce role-based access per incident role.
+- Audit all accesses to sensitive evidence.
+- Maintain legal hold and deletion processes.
+- Separate operational logs from forensic evidence.
 
-## 25. Java 17: chuẩn hóa audit event
+## 25. Java 17: normalizing audit events
 
-Ví dụ sau mô hình hóa event metadata và validation cơ bản. Nó không ghi secret hoặc key material.
+The following example models event metadata and basic validation. It logs neither secrets nor key material.
 
 ~~~~java
 import java.time.Instant;
@@ -722,11 +722,11 @@ public record KeyAuditEvent(
 }
 ~~~~
 
-Ví dụ cho thấy các field định danh và timestamp. Production parser cần giữ raw event gốc, schema version, collector identity, source signature/hash và các field mở rộng. Timestamp không hợp lý không nên làm event biến mất; hãy giữ event và gắn quality flag để timeline không dùng nó như một mốc chắc chắn.
+This example shows identifier and timestamp fields. Production parsers must preserve raw original events, schema versions, collector identities, source signatures/hashes, and extension fields. Implausible timestamps should not drop the event; preserve the event with a quality flag so timelines do not treat it as an authoritative anchor.
 
-## 26. Java 17: liên kết event với incident
+## 26. Java 17: linking events to incidents
 
-Ví dụ sau tạo một link record giữa event và incident. Nó không tự kết luận event là bằng chứng compromise; quyết định liên kết phải đến từ analyst hoặc detection workflow được ủy quyền.
+The following example constructs a link record between an event and an incident. It does not conclude the event proves compromise; linking decisions must come from authorized analysts or detection workflows.
 
 ~~~~java
 import java.time.Instant;
@@ -758,228 +758,227 @@ public record IncidentEventLink(
 }
 ~~~~
 
-Một event có thể liên quan incident dưới nhiều quan hệ như trigger, context, containment, recovery hoặc evidence. Nên lưu rationale và actor tạo link để analyst sau này hiểu vì sao event được đưa vào case.
+An event may link to an incident under various relations such as `trigger`, `context`, `containment`, `recovery`, or `evidence`. Record the rationale and the actor creating the link so later analysts understand why the event was attached to the case.
 
-Không sửa event gốc để thêm incident ID. Link nên là record riêng, có audit và có thể được cập nhật khi điều tra tiến triển.
+Never mutate an original event to inject an incident ID. Links should be separate records, audited, and updatable as investigations progress.
 
-## 27. Detection test và incident exercise
+## 27. Detection testing and incident exercises
 
-Kiểm thử cần chứng minh pipeline giữ được event, tạo đúng correlation và hỗ trợ response.
+Testing must prove the pipeline preserves events, correlates accurately, and supports response.
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected result |
 |---|---|---|
-| Normal decrypt | Workload hợp lệ dùng key trong baseline | Không tạo incident giả |
-| Decrypt spike | Usage vượt baseline | Alert có event IDs và key context |
-| New role then decrypt | Role mới cấp trước operation bất thường | Correlation phát hiện chuỗi |
-| Unauthorized destroy | Destroy không có approval | Critical alert và evidence preservation |
-| Secret leak | Secret xuất hiện trong CI log | Alert, issuer revoke workflow và consumer inventory |
-| Duplicate event | Source event gửi lại | Deduplicate, không mở incident trùng |
-| Late event | Event đến trễ | Timeline cập nhật và giữ event time |
-| Clock skew | Source clock lệch | Flag timestamp quality |
-| Missing sequence | Collector bỏ sót batch | Ingestion gap alert |
-| Parser failure | Schema mới chưa hỗ trợ | Giữ raw event trong quarantine |
-| Evidence tampering | Digest không khớp | Integrity alert và bảo toàn bản gốc |
-| SIEM outage | Collector không gửi được | Buffer, lag alert và reconciliation |
-| Incident link | Analyst gắn event vào case | Link có actor, rationale và timestamp |
-| Revoke verification | Credential bị revoke | Operation cũ bị từ chối |
-| Key rewrap | KEK compromise response | Wrapped DEK inventory được đối soát |
-| False positive | Batch job hợp lệ tăng usage | Analyst có context để đóng alert |
-| Break-glass | Emergency action hợp lệ | Có approval, TTL và hậu kiểm |
-| Log redaction | Event chứa token test | Token bị loại trước khi lưu |
-| Restore exercise | Audit archive được phục hồi | Integrity và provenance vẫn xác minh được |
-| Incident closure | Evidence và action đầy đủ | Closure record có findings và residual risk |
+| Normal decrypt | Valid workload uses key within baseline | No false incident created |
+| Decrypt spike | Usage exceeds baseline | Alert includes event IDs and key context |
+| New role then decrypt | Role newly granted before unusual operation | Correlation catches sequence |
+| Unauthorized destroy | Unapproved destroy | Critical alert and evidence preservation |
+| Secret leak | Secret appears in CI logs | Alert, issuer revocation workflow, and consumer inventory |
+| Duplicate event | Source event resent | Deduplicated, no duplicate incident opened |
+| Late event | Event arrives late | Timeline updated while retaining event time |
+| Clock skew | Source clock drifted | Timestamp quality flag raised |
+| Missing sequence | Collector drops batch | Ingestion gap alert |
+| Parser failure | Unsupported new schema | Raw event held in quarantine |
+| Evidence tampering | Digest mismatch | Integrity alert and original preserved |
+| SIEM outage | Collector cannot deliver | Buffer, lag alert, and reconciliation |
+| Incident link | Analyst attaches event to case | Link includes actor, rationale, and timestamp |
+| Revoke verification | Credential revoked | Old operations denied |
+| Key rewrap | KEK compromise response | Wrapped DEK inventory reconciled |
+| False positive | Valid batch job raises usage | Analyst has context to close alert |
+| Break-glass | Valid emergency action | Approval, TTL, and post-review present |
+| Log redaction | Event contains test token | Token stripped before storage |
+| Restore exercise | Audit archive restored | Integrity and provenance remain verifiable |
+| Incident closure | Full evidence and actions | Closure record includes findings and residual risk |
 
-Thực hiện tabletop exercise với KMS/HSM, IAM, application, incident response và data owner. Đừng chỉ test rule trên sample JSON; cần test toàn đường từ provider log tới incident timeline và evidence archive.
+Conduct tabletop exercises involving KMS/HSM, IAM, application, incident response, and data owners. Do not test rules solely against sample JSON; test the entire path from provider logs to incident timelines and evidence archives.
 
-## 28. Metrics và operational dashboard
+## 28. Metrics and operational dashboards
 
-Các metric hữu ích:
+Useful metrics:
 
-- Audit event volume theo source và event type.
-- Ingestion lag và collector availability.
-- Số sequence gap hoặc event parse failure.
-- Tỷ lệ event duplicate và late arrival.
-- Số key operation theo principal, tenant và key version.
-- Số policy change và privileged action.
-- Số alert theo rule, severity và false positive rate.
+- Audit event volume by source and event type.
+- Ingestion lag and collector availability.
+- Count of sequence gaps or event parse failures.
+- Duplicate and late-arrival event rates.
+- Key operation counts by principal, tenant, and key version.
+- Count of policy changes and privileged actions.
+- Alert counts by rule, severity, and false-positive rate.
 - Mean time to detect (MTTD).
-- Mean time to acknowledge/respond (MTTA/MTTR theo định nghĩa tổ chức).
-- Thời gian từ alert tới incident creation.
-- Thời gian preserve evidence và containment.
-- Số incident liên quan key compromise.
-- Số credential/key chưa có owner.
-- Số key lifecycle operation thiếu correlation ID.
-- Số incident thiếu event reference hoặc evidence integrity check.
+- Mean time to acknowledge/respond (MTTA/MTTR per organizational definitions).
+- Time from alert to incident creation.
+- Time to preserve evidence and achieve containment.
+- Count of incidents involving key compromise.
+- Count of credentials/keys without assigned owners.
+- Count of key lifecycle operations lacking correlation IDs.
+- Count of incidents missing event references or evidence integrity checks.
 
-Dashboard cần cho phép drill-down từ incident tới event, source payload, actor, key version và timeline. Giới hạn quyền truy cập theo role; không hiển thị secret value chỉ để tiện điều tra.
+Dashboards should support drilling down from an incident to events, source payloads, actors, key versions, and timelines. Restrict access by role; never display secret values just for investigative convenience.
 
-## 29. Tình huống thực tế
+## 29. Real-world scenarios
 
-### Tình huống A: Decrypt bất thường trên nhiều tenant
+### Scenario A: Anomalous decryption across multiple tenants
 
-SIEM phát hiện một workload mới gọi Decrypt trên key của nhiều tenant trong khoảng thời gian ngắn. Audit KMS cho biết key ID/version và request ID; IAM log cho thấy role vừa được cấp; application log cho biết deployment không có change ticket.
+SIEM detects a new workload calling `Decrypt` on keys across multiple tenants in a short span. KMS audits provide key IDs/versions and request IDs; IAM logs show a role was just granted; application logs show an un-ticketed deployment.
 
-Đội ứng phó mở incident, liên kết các event bằng principal, time range và trace/request IDs. Họ preserve IAM policy snapshot, KMS source events, deployment record và network telemetry. Sau khi xác định credential của workload bị lộ, đội ứng phó revoke identity/session, giới hạn key access, đánh giá ciphertext và phát hành credential mới. Nếu DEK hoặc KEK bị lộ, kế hoạch re-encrypt/rewrap được lập riêng theo dependency.
+Responders open an incident and stitch events by principal, time range, and trace/request IDs. They preserve IAM policy snapshots, KMS source events, deployment records, and network telemetry. Upon confirming workload credentials were leaked, responders revoke the identity/session, restrict key access, assess ciphertexts, and issue new credentials. If DEKs or KEKs were exposed, separate re-encryption/rewrap plans are built per dependencies.
 
-### Tình huống B: Schedule deletion không có approval
+### Scenario B: Unapproved schedule deletion
 
-KMS ghi nhận schedule deletion cho KEK production. Detection rule không tìm thấy request ID trong destruction workflow. Incident platform mở critical incident và đính kèm KMS event, actor session, key policy snapshot và dependency graph.
+KMS logs `ScheduleDeletion` for a production KEK. Detection rules find no matching request ID in the destruction workflow. The incident platform opens a critical incident attaching the KMS event, actor session, key policy snapshot, and dependency graph.
 
-Executor bị chặn qua IAM guardrail; key custodian xác minh provider state và cancel deletion nếu provider còn cho phép. Điều tra cho thấy một role tạm thời đã được cấp ngoài change process. Đội bảo mật thu hồi role, kiểm tra các key khác bị tác động và rà soát mọi policy change cùng session.
+The executor is blocked via IAM guardrails; key custodians verify provider state and cancel deletion if the provider still permits it. Investigation reveals a temporary role was granted outside change processes. Security revokes the role, audits other potentially affected keys, and reviews all policy changes and sessions.
 
-### Tình huống C: Secret xuất hiện trong CI artifact
+### Scenario C: Secret appearing in a CI artifact
 
-Một pipeline upload artifact chứa environment dump. Secret scanner phát hiện pattern API token. Audit secret manager cho thấy secret version đã được đọc bởi build identity; provider log cho thấy token được dùng từ source IP ngoài runner range.
+A pipeline uploads an artifact containing an environment dump. A secret scanner spots an API token pattern. Secret manager audits show the secret version was read by a build identity; provider logs show the token used from a source IP outside runner ranges.
 
-Incident liên kết pipeline run, artifact digest, secret version, issuer API calls và identity events. Đội vận hành revoke token tại issuer, cập nhật secret manager, redeploy consumer và kiểm tra các request trong khoảng thời gian exposure. Artifact bị cô lập và xử lý theo evidence/retention policy.
+The incident links pipeline run, artifact digest, secret version, issuer API calls, and identity events. Operations revokes the token at the issuer, updates the secret manager, redeploys consumers, and audits requests within the exposure window. The artifact is quarantined and handled under evidence/retention policies.
 
-### Tình huống D: HSM tamper alarm
+### Scenario D: HSM tamper alarm
 
-HSM phát tamper alarm và chuyển trạng thái theo semantics của thiết bị. Audit event được liên kết với operator login, facility access và key usage gần thời điểm đó. Incident team bảo toàn device log, custody record và access control evidence, đồng thời áp dụng containment theo vendor runbook.
+An HSM emits a tamper alarm and changes state per device semantics. The audit event is correlated with operator logins, facility access, and nearby key usage. The incident team preserves device logs, custody records, and access control evidence while applying containment per vendor runbooks.
 
-Không tự khởi động lại hoặc tái enroll thiết bị trước khi xác định evidence cần giữ và ảnh hưởng tới key material. Recovery cần phối hợp HSM custodian, security, backup owner và business owner.
+Do not reboot or re-enroll the device before identifying evidence to preserve and assessing impact on key material. Recovery requires coordination across HSM custodians, security, backup owners, and business owners.
 
-## 30. Lỗi thường gặp
+## 30. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ thu thập application log | Thiếu bằng chứng provider/IAM | Thu thập nhiều control plane và data plane |
-| Dùng một ID cho mọi thứ | Correlation sai | Tách event, request, trace, workflow và incident ID |
-| Sắp timeline theo ingest time | Thứ tự sự kiện sai | Dùng event time, observed time và sequence |
-| Sửa event gốc khi mở incident | Mất provenance | Tạo incident-event link riêng |
-| Log raw secret | Tạo thêm điểm rò rỉ | Redact trước ingest |
-| Hash log nhưng không xác thực source | Không chứng minh nguồn gốc | Bảo vệ source, collector và signing key |
-| Alert tự destroy key | Mất dữ liệu hoặc gây outage | Approval và playbook có kiểm soát |
-| Không xử lý duplicate | Mở incident hoặc chạy action nhiều lần | Idempotency và deduplication |
-| Không phát hiện ingestion gap | Điều tra thiếu event | Sequence/checkpoint và gap alert |
-| Xem mọi decrypt là compromise | Nhiều false positive | Baseline và business context |
-| Không inventory key dependency | Response thiếu phạm vi | Key lineage và dependency graph |
-| Đóng incident khi chỉ revoke token | Bỏ sót persistence hoặc data exposure | Verify containment và impact assessment |
+| Collecting only application logs | Missing provider/IAM evidence | Collect across multiple control planes and data planes |
+| Using one ID for everything | Wrong correlation | Separate event, request, trace, workflow, and incident IDs |
+| Sorting timelines by ingest time | Wrong event ordering | Use event time, observed time, and sequences |
+| Mutating raw events upon opening incidents | Loss of provenance | Create separate incident-event links |
+| Logging raw secrets | Creates new leakage points | Redact prior to ingest |
+| Hashing logs without authenticating sources | Cannot prove origin | Protect sources, collectors, and signing keys |
+| Alerts auto-destroying keys | Data loss or outages | Require approvals and controlled playbooks |
+| Ignoring duplicates | Opens duplicate incidents or repeats actions | Idempotency and deduplication |
+| Not detecting ingestion gaps | Investigations miss events | Sequences/checkpoints and gap alerts |
+| Treating every decrypt as compromise | High false positives | Baselines and business context |
+| Lacking key dependency inventory | Incomplete response scoping | Key lineage and dependency graphs |
+| Closing incidents after merely revoking tokens | Misses persistence or data exposure | Verify containment and impact assessment |
 
-## 31. Checklist triển khai
+## 31. Implementation checklist
 
 ### Audit collection
 
-- [ ] KMS/HSM, IAM, secret manager, PKI và application có audit source rõ ràng.
-- [ ] Giữ source event ID và raw payload.
-- [ ] Có schema version và event taxonomy.
-- [ ] Có event time, observed time và ingest time.
-- [ ] Có principal, action, resource ID/version, tenant và outcome.
-- [ ] Có request/trace/correlation ID khi nguồn cung cấp.
-- [ ] Có monitoring collector lag, duplicate và sequence gap.
+- [ ] KMS/HSM, IAM, secret manager, PKI, and applications have explicit audit sources.
+- [ ] Source event IDs and raw payloads are preserved.
+- [ ] Schema versioning and event taxonomy exist.
+- [ ] Event time, observed time, and ingest time are recorded.
+- [ ] Principal, action, resource ID/version, tenant, and outcome are present.
+- [ ] Request/trace/correlation IDs present where provided by sources.
+- [ ] Monitoring tracks collector lag, duplicates, and sequence gaps.
 
-### Correlation và incident
+### Correlation and incidents
 
-- [ ] Correlation ID được propagate qua workflow.
-- [ ] Incident record tham chiếu event/evidence IDs.
-- [ ] Timeline phân biệt event time và ingest time.
-- [ ] Có enrichment từ owner, workload, key inventory và policy version.
-- [ ] Detection rule kiểm tra policy change và key usage cùng nhau.
-- [ ] Có playbook unauthorized decrypt, key compromise, secret leak và destroy bypass.
-- [ ] SIEM/SOAR không tự thực hiện destructive action ngoài policy.
+- [ ] Correlation IDs propagate across workflows.
+- [ ] Incident records reference event/evidence IDs.
+- [ ] Timelines distinguish event time and ingest time.
+- [ ] Enrichment draws from owners, workloads, key inventory, and policy versions.
+- [ ] Detection rules inspect policy changes and key usage together.
+- [ ] Playbooks exist for unauthorized decrypt, key compromise, secret leak, and destroy bypass.
+- [ ] SIEM/SOAR never autonomously run destructive actions outside policy.
 
-### Evidence và response
+### Evidence and response
 
-- [ ] Log không chứa key material, password, token hoặc plaintext.
-- [ ] Evidence có hash/signature/provenance phù hợp.
-- [ ] Chain of custody ghi actor, thời gian và transfer.
-- [ ] Evidence archive có access control và retention.
-- [ ] Containment được xác minh qua negative test.
-- [ ] Dependency graph được dùng để đánh giá key compromise.
-- [ ] Incident closure có findings, impact, confidence và residual risk.
-- [ ] Lessons learned cập nhật policy, inventory và detection.
+- [ ] Logs exclude key material, passwords, tokens, or plaintext.
+- [ ] Evidence has appropriate hashes/signatures/provenance.
+- [ ] Chain of custody records actors, timestamps, and transfers.
+- [ ] Evidence archive has access controls and retention.
+- [ ] Containment is verified via negative tests.
+- [ ] Dependency graphs guide key compromise scoping.
+- [ ] Incident closure documents findings, impact, confidence, and residual risk.
+- [ ] Lessons learned update policies, inventory, and detections.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-check questions
 
-**1. Audit event khác incident thế nào?**
+**1. How does an audit event differ from an incident?**
 
-Audit event ghi một hành động; incident là vụ việc được quản lý và điều tra theo quy trình ứng phó.
+An audit event records a single action; an incident is a security event managed and investigated under response procedures.
 
-**2. Alert có chứng minh compromise không?**
+**2. Does an alert prove a compromise?**
 
-Không. Alert là tín hiệu cần triage và xác minh bằng context/evidence.
+No. An alert is a signal requiring triage and verification with context/evidence.
 
-**3. Vì sao cần source event ID?**
+**3. Why is source event ID needed?**
 
-Để truy ngược event gốc và deduplicate khi pipeline gửi lại.
+To trace back to the original event and deduplicate when pipelines redeliver.
 
-**4. Request ID khác trace ID thế nào?**
+**4. How does request ID differ from trace ID?**
 
-Request ID định danh request boundary; trace ID theo dõi luồng phân tán qua nhiều service.
+A request ID identifies a request boundary; a trace ID tracks a distributed flow across multiple services.
 
-**5. Correlation ID có chứng minh quan hệ nhân quả không?**
+**5. Does a correlation ID prove causality?**
 
-Không. Nó giúp nhóm event theo workflow; analyst vẫn cần kiểm tra context và thứ tự.
+No. It groups events by workflow; analysts must still verify context and ordering.
 
-**6. Incident ID có nên thay correlation ID không?**
+**6. Should an incident ID replace correlation ID?**
 
-Không. Incident có thể chứa nhiều workflow; event có thể được liên kết với nhiều incident.
+No. An incident may contain many workflows; an event may link to multiple incidents.
 
-**7. Vì sao phải giữ event time và ingest time?**
+**7. Why keep both event time and ingest time?**
 
-Để xử lý clock skew, late arrival và xác định độ trễ pipeline.
+To handle clock skew, late arrivals, and measure pipeline latency.
 
-**8. Audit KMS nên ghi những gì?**
+**8. What should KMS audits record?**
 
-Principal, operation, key ID/version, tenant, outcome, request/provider event ID và thời điểm.
+Principal, operation, key ID/version, tenant, outcome, request/provider event ID, and timestamps.
 
-**9. Audit có nên ghi plaintext hoặc key bytes để tiện điều tra không?**
+**9. Should audits log plaintext or key bytes to ease investigation?**
 
-Không. Chỉ ghi metadata cần thiết và giữ secret ngoài log.
+No. Log only essential metadata and keep secrets out of logs.
 
-**10. Hash log có chứng minh nguồn gốc event không?**
+**10. Does hashing logs prove the event's origin?**
 
-Không. Hash chứng minh nội dung khớp digest; cần xác thực source, collector và provenance.
+No. Hashing proves content matches a digest; you must authenticate sources, collectors, and provenance.
 
-**11. Chain of custody ghi gì?**
+**11. What does chain of custody record?**
 
-Ai thu thập, phương pháp, thời gian, hash, vị trí lưu trữ và các lần bàn giao/truy cập.
+Who collected it, method, timestamps, hashes, storage location, and all handovers/accesses.
 
-**12. Vì sao cần audit IAM policy change cùng KMS usage?**
+**12. Why audit IAM policy changes alongside KMS usage?**
 
-Policy change có thể mở quyền trước khi principal sử dụng key; correlation giúp nhận ra chuỗi hành động.
+Policy changes can grant access before a principal uses a key; correlation exposes the chain of actions.
 
-**13. Decrypt thành công có chứng minh dữ liệu đã bị exfiltrate không?**
+**13. Does a successful Decrypt prove data was exfiltrated?**
 
-Không. Cần thêm application, storage và network evidence.
+No. Additional application, storage, and network evidence is required.
 
-**14. Khi phát hiện key compromise, có nên destroy ngay không?**
+**14. When key compromise is detected, should you immediately destroy the key?**
 
-Không mặc định. Cần containment, preserve evidence, đánh giá dependency và chọn disable/revoke/rekey/rewrap/re-encrypt phù hợp.
+Not by default. Contain first, preserve evidence, assess dependencies, and choose appropriate disable/revoke/rekey/rewrap/re-encrypt actions.
 
-**15. Vì sao cần giữ raw event gốc?**
+**15. Why preserve original raw events?**
 
-Để kiểm tra parser, provenance và diễn giải khi schema chuẩn hóa thay đổi.
+To verify parsers, provenance, and reinterpretation if normalized schemas change.
 
-**16. At-least-once delivery có vấn đề gì?**
+**16. What issue does at-least-once delivery create?**
 
-Event có thể bị gửi trùng; cần deduplication và idempotent incident workflow.
+Events can arrive repeatedly; deduplication and idempotent incident workflows are required.
 
-**17. SIEM/SOAR có nên tự destroy key khi có alert không?**
+**17. Should SIEM/SOAR auto-destroy keys upon alerts?**
 
-Không nếu chưa có policy, scope và approval rõ ràng; ưu tiên enrichment và preserve evidence tự động.
+No, not without clear policies, scopes, and approvals; prioritize automated enrichment and evidence preservation.
 
-**18. Khi audit sink ngừng hoạt động, mọi key operation có phải dừng không?**
+**18. When the audit sink goes down, must all key operations halt?**
 
-Không có một câu trả lời chung. Phải xác định operation criticality, durable buffer, risk acceptance và fail-open/fail-closed policy.
+There is no single universal answer. Evaluate operation criticality, durable buffering, risk acceptance, and fail-open/fail-closed policies.
 
-**19. Incident closure cần có gì?**
+**19. What must incident closure contain?**
 
-Findings, timeline, impact, evidence references, containment/recovery verification, confidence và residual risk.
+Findings, timeline, impact, evidence references, containment/recovery verification, confidence, and residual risk.
 
-**20. Liên kết audit với incident được coi là hiệu quả khi nào?**
+**20. When is linking audits to incidents considered effective?**
 
-Khi analyst truy được event gốc, actor, resource, timeline, dependency và response action có bằng chứng integrity trong một quy trình có thể lặp lại.
+When analysts can trace original events, actors, resources, timelines, dependencies, and response actions with verified integrity inside a repeatable process.
 
-## 33. Tài liệu tham khảo
+## 33. References
 
 - NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management.
 - NIST SP 800-92 — Guide to Computer Security Log Management.
 - NIST SP 800-86 — Guide to Integrating Forensic Techniques into Incident Response.
-- NIST SP 800-53 Rev. 5 — Security and Privacy Controls, đặc biệt nhóm Audit and Accountability (AU) và Incident Response (IR).
+- NIST SP 800-53 Rev. 5 — Security and Privacy Controls, especially Audit and Accountability (AU) and Incident Response (IR).
 - NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management.
 - RFC 5424 — The Syslog Protocol.
-- W3C Trace Context — chuẩn truyền trace context trong distributed systems.
-- Tài liệu audit logging, key lifecycle, IAM và incident response của KMS/HSM/secret manager đang triển khai.
-- Chính sách nội bộ về evidence retention, privacy, legal hold, incident severity và chain of custody.
-
+- W3C Trace Context — standard for propagating trace context in distributed systems.
+- Audit logging, key lifecycle, IAM, and incident response documentation of your deployed KMS/HSM/secret manager.
+- Internal policies on evidence retention, privacy, legal hold, incident severity, and chain of custody.

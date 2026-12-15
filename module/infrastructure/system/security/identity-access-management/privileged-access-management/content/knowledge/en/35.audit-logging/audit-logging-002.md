@@ -1,93 +1,93 @@
-# Log cấp quyền
+# Privilege Grant Logs
 
-Trong quản lý truy cập đặc quyền (PAM), một bản ghi “đã cấp quyền thành công” chưa đủ để giải thích ai được phép làm gì, trên tài nguyên nào, trong bao lâu và dựa trên quyết định nào. Nó cũng chưa chứng minh quyền đã thực sự có hiệu lực trên hệ thống đích. Log cấp quyền phải nối được quyết định quản trị với thay đổi quyền thực tế và với thời điểm quyền hết hiệu lực.
+In privileged access management (PAM), a record stating “privilege granted successfully” is not enough to explain who was allowed to do what, on which resource, for how long, and based on which decision. Nor does it prove that the privilege actually took effect on the target system. Privilege grant logs must link the governance decision to the actual privilege change and to the time the privilege expires.
 
-Ví dụ: một kỹ sư được phê duyệt quyền quản trị máy chủ sản xuất trong 20 phút để xử lý sự cố. Hệ thống PAM ghi nhận phê duyệt, nhưng connector cấu hình sai nên thêm kỹ sư vào nhóm quản trị thường trực. Nếu chỉ giữ log phê duyệt, người kiểm tra sẽ thấy một yêu cầu JIT hợp lệ, trong khi quyền còn tồn tại sau khi cửa sổ xử lý sự cố kết thúc.
+For example, an engineer is approved for production server administrative access for 20 minutes to resolve an incident. The PAM system records the approval, but a misconfigured connector adds the engineer to a permanent admin group. If only approval logs are kept, auditors will see a valid JIT request while the privilege persists after the incident response window ends.
 
-Bài học này trình bày cách thiết kế và sử dụng log cấp quyền cho tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Mục tiêu là tạo bằng chứng có thể đối chiếu khi kiểm toán hoặc ứng phó sự cố, đồng thời hỗ trợ phát hiện quyền thừa và lỗi thu hồi.
+This lesson explains how to design and use privilege grant logs for administrative accounts, service accounts, and sensitive infrastructure. The goal is to produce evidence that can be reconciled during audits or incident response, while supporting the detection of excess privileges and revocation failures.
 
-## 1. Cần trả lời được những câu hỏi nào?
+## 1. What Questions Must Be Answered?
 
-Một chuỗi log cấp quyền có ích cần trả lời được ít nhất các câu hỏi sau:
+A useful privilege grant log chain must answer at least the following questions:
 
-- Ai khởi tạo yêu cầu? Đây là người dùng, tài khoản dịch vụ hay một tiến trình tự động?
-- Quyền được cấp cho chủ thể nào? Chủ thể đó có khác người yêu cầu không?
-- Quyền cụ thể là gì, trên tài nguyên nào, thuộc môi trường và miền quản trị nào?
-- Ai hoặc chính sách nào cho phép cấp quyền? Quyết định sử dụng phiên bản chính sách nào?
-- Thời điểm được phê duyệt, thời điểm hệ thống đích áp dụng và thời điểm xác minh có trùng nhau không?
-- Quyền dự kiến kết thúc khi nào? Hệ thống đã thu hồi và kiểm tra kết quả chưa?
-- Có đường cấp quyền trực tiếp ngoài PAM, lỗi đồng bộ hoặc dữ liệu audit bị thiếu không?
+- Who initiated the request? Was it a human user, a service account, or an automated process?
+- To which subject was the privilege granted? Does that subject differ from the requester?
+- What is the specific privilege, on which resource, and within which environment and administrative domain?
+- Who or which policy authorized the grant? Which policy version did the decision use?
+- Do the approval time, target application time, and verification time align?
+- When is the privilege scheduled to end? Has the system revoked it and verified the outcome?
+- Are there direct grant paths outside PAM, synchronization errors, or missing audit data?
 
-Log cấp quyền phục vụ hai lớp bằng chứng liên quan nhưng khác nhau:
+Privilege grant logs serve two related but distinct evidence layers:
 
-1. **Bằng chứng quyết định:** yêu cầu, phê duyệt, từ chối, ngoại lệ và điều kiện kèm theo.
-2. **Bằng chứng thực thi:** tác vụ thay đổi quyền, phản hồi của hệ thống đích và kết quả kiểm tra trạng thái quyền.
+1. **Decision evidence:** requests, approvals, denials, exceptions, and attached conditions.
+2. **Execution evidence:** privilege change operations, target system responses, and privilege state verification results.
 
-Khi điều tra một quyền quản trị xuất hiện bất thường, phải xem cả hai lớp. Một yêu cầu hợp lệ không bảo đảm việc thực thi đúng; một thay đổi quyền thực tế không chứng minh nó được phê duyệt.
+When investigating an unexpected administrative privilege, both layers must be examined. A valid request does not guarantee proper execution; an actual privilege change does not prove it was approved.
 
-## 2. Phân biệt cấp quyền với các sự kiện gần giống
+## 2. Distinguishing Privilege Granting from Similar Events
 
-Trong PAM, nhiều sự kiện có thể cùng xuất hiện nhưng không đồng nghĩa với nhau.
+In PAM, multiple events may appear together yet are not synonymous.
 
-| Sự kiện | Ý nghĩa | Điều không thể suy ra chỉ từ sự kiện đó |
+| Event | Meaning | What Cannot Be Inferred from This Event Alone |
 |---|---|---|
-| Đăng nhập thành công | Một danh tính đã xác thực với một hệ thống | Danh tính được cấp quyền quản trị hợp lệ |
-| Yêu cầu quyền | Chủ thể đề nghị một phạm vi truy cập | Yêu cầu đã được phê duyệt |
-| Phê duyệt | Người hoặc chính sách chấp thuận điều kiện truy cập | Hệ thống đích đã thay đổi quyền |
-| Thiết lập điều kiện được kích hoạt quyền | Chủ thể đủ điều kiện xin kích hoạt một vai trò | Vai trò đang có hiệu lực |
-| Áp dụng quyền | Connector hoặc hệ thống đích ghi nhận thay đổi | Mọi cơ chế ủy quyền đã cập nhật đồng bộ |
-| Xác minh quyền | Một phép kiểm tra quan sát trạng thái quyền tại thời điểm xác định | Mọi phiên, token hoặc đường truy cập khác đều bị ràng buộc giống nhau |
-| Mở phiên đặc quyền | Phiên truy cập được khởi tạo | Mọi thao tác trong phiên đều được phép |
-| Checkout credential | Một credential được giao hoặc cho phép sử dụng | Chủ thể đã thực hiện thao tác quản trị trên tài nguyên |
-| Thu hồi quyền | Hệ thống thực hiện yêu cầu loại bỏ quyền | Token hoặc phiên đã tồn tại chắc chắn mất hiệu lực ngay |
-| Hết hạn theo lịch | Cửa sổ quyền đã kết thúc theo kế hoạch | Hệ thống đích đã thực sự loại bỏ quyền |
+| Login succeeded | An identity authenticated to a system | The identity received valid administrative privileges |
+| Privilege requested | A subject proposed an access scope | The request has been approved |
+| Approval | A person or policy accepted access conditions | The target system has changed privileges |
+| Eligibility configured | A subject is eligible to request activation of a role | The role is currently active |
+| Privilege applied | A connector or target system recorded the change | All authorization mechanisms have synchronized updates |
+| Privilege verified | A check observed privilege state at a specific time | All other sessions, tokens, or access paths are identically constrained |
+| Privileged session opened | An access session was initiated | All actions inside the session are permitted |
+| Credential checkout | A credential was handed out or authorized for use | The subject performed administrative actions on the resource |
+| Privilege revoked | The system executed a request to remove the privilege | Existing tokens or sessions immediately lose effect |
+| Scheduled expiration | The privilege window ended according to plan | The target system actually removed the privilege |
 
-Trong JIT, cần log riêng việc kích hoạt một quyền theo thời gian với việc thiết lập quyền đủ điều kiện kích hoạt. Trong JEA, phạm vi cần thể hiện được các thao tác được phép hoặc một tham chiếu ổn định tới tập thao tác đó, thay vì chỉ ghi nhãn chung “admin”.
+In JIT, time-bound privilege activation must be logged separately from configuring eligibility to activate. In JEA, the scope must express permitted operations or a stable reference to that operation set, rather than merely recording a generic label like “admin.”
 
-Nếu một người dùng có sẵn quyền từ nhóm khác, thu hồi grant JIT không đồng nghĩa người đó mất toàn bộ quyền quản trị. Log phải mô tả grant nào bị thu hồi, còn việc đánh giá quyền hiệu lực phải xét các nguồn quyền còn lại.
+If a user already holds privileges from another group, revoking a JIT grant does not mean the user lost all administrative rights. Logs must describe which grant was revoked, while effective privilege evaluation must account for remaining privilege sources.
 
-## 3. Những đường cấp quyền phải quan sát
+## 3. Grant Paths That Must Be Observed
 
-Một mô hình audit chỉ theo dõi giao diện PAM sẽ bỏ sót những thay đổi xảy ra trực tiếp trên hệ thống đích.
+An audit model that monitors only the PAM interface will miss changes occurring directly on target systems.
 
-Các đường thường cần đưa vào phạm vi quan sát gồm:
+Paths that typically need to be brought into observability scope include:
 
-- Cấp quyền quản trị cho người dùng qua workflow PAM.
-- Gán vai trò cho tài khoản dịch vụ, workload hoặc tác vụ tự động.
-- Thêm thành viên vào nhóm quản trị, kể cả qua nhóm lồng nhau nếu môi trường sử dụng.
-- Sửa policy, role binding hoặc tập lệnh được phép thực thi.
-- Cấp quyền truy cập vault, quyền checkout hoặc quyền sử dụng một secret.
-- Kích hoạt quyền JIT, gia hạn cửa sổ truy cập và thay đổi điều kiện JEA.
-- Sử dụng quyền khẩn cấp theo cơ chế break-glass.
-- Cấp quyền trực tiếp bằng công cụ quản trị của hệ thống đích.
-- Thu hồi, hết hạn, rollback, thất bại và xác minh sau thay đổi.
+- Granting administrative privileges to users via PAM workflows.
+- Assigning roles to service accounts, workloads, or automated tasks.
+- Adding members to administrative groups, including via nested groups if used in the environment.
+- Modifying policies, role bindings, or permitted command sets.
+- Granting vault access, checkout rights, or permission to use a secret.
+- Activating JIT privileges, extending access windows, and modifying JEA conditions.
+- Using emergency privileges under break-glass mechanisms.
+- Granting privileges directly using target system administrative tools.
+- Revocation, expiration, rollback, failures, and post-change verification.
 
-Đây là một bài toán bao phủ, không chỉ là thêm trường vào JSON. Cần xác định mỗi loại thay đổi có nguồn log nào, chủ sở hữu nguồn đó là ai và cách phát hiện khi nguồn ngừng gửi dữ liệu.
+This is a coverage problem, not just adding fields to JSON. You must identify which log source covers each change type, who owns that source, and how to detect when the source stops sending data.
 
-Đối với đường cấp quyền ngoài PAM, log hệ thống đích có thể không chứa `request_id` của PAM. Không được tự tạo một liên kết giả để làm chuỗi sự kiện có vẻ đầy đủ. Hãy ghi nhận thay đổi là chưa tìm thấy yêu cầu tương ứng, rồi đối chiếu với các quy trình quản trị hợp lệ khác.
+For grant paths outside PAM, target system logs may not contain a PAM `request_id`. Do not fabricate a synthetic link to make the event chain look complete. Record the change as having no matching request found, then reconcile against other valid governance processes.
 
-## 4. Mô hình hóa vòng đời của một lần cấp quyền
+## 4. Modeling the Lifecycle of a Privilege Grant
 
-Có thể thiết kế một bộ tên sự kiện nội bộ như sau. Đây là quy ước minh họa, không phải tên trường hoặc sự kiện bắt buộc của một sản phẩm.
+An internal event naming set can be designed as follows. These are illustrative conventions, not mandatory field or event names for any specific product.
 
-| Sự kiện minh họa | Điều kiện ghi nhận | Thông tin quan trọng |
+| Illustrative Event | Recording Condition | Key Information |
 |---|---|---|
-| `privilege.requested` | Tiếp nhận yêu cầu | Người yêu cầu, chủ thể nhận quyền, phạm vi, lý do, thời lượng |
-| `privilege.approved` | Có quyết định chấp thuận | Người duyệt hoặc policy, điều kiện, thời lượng được duyệt |
-| `privilege.denied` | Có quyết định từ chối | Lý do đã chuẩn hóa, tham chiếu quyết định |
-| `privilege.apply_requested` | Giao tác vụ thực thi | Grant, connector, hệ thống đích, lần thử |
-| `privilege.grant_applied` | Có bằng chứng thay đổi đã được áp dụng | Định danh thay đổi trên đích, phạm vi thực tế |
-| `privilege.grant_verified` | Kiểm tra sau cấp quyền đạt yêu cầu | Phương pháp kiểm tra, thời điểm quan sát, kết quả |
-| `privilege.apply_failed` | Thực thi không thành công hoặc chưa xác định được kết quả | Loại lỗi, trạng thái đã biết, hướng đối soát |
-| `privilege.revoke_requested` | Yêu cầu thu hồi hoặc hết hạn kích hoạt thu hồi | Lý do, grant gốc, người hoặc scheduler khởi tạo |
-| `privilege.grant_revoked` | Có bằng chứng hệ thống đích loại bỏ grant | Tham chiếu thao tác thu hồi trên đích |
-| `privilege.revoke_verified` | Kiểm tra sau thu hồi đạt yêu cầu | Trạng thái quan sát, phạm vi kiểm tra, giới hạn |
-| `privilege.revoke_failed` | Thu hồi thất bại hoặc kết quả chưa xác định | Lỗi, tuổi của quyền quá hạn, đường xử lý |
-| `privilege.extended` | Thời hạn được thay đổi có kiểm soát | Hạn cũ, hạn mới, quyết định và phê duyệt mới |
+| `privilege.requested` | Request received | Requester, subject receiving privilege, scope, reason, duration |
+| `privilege.approved` | Approval decision made | Approver or policy, conditions, approved duration |
+| `privilege.denied` | Denial decision made | Normalized reason, decision reference |
+| `privilege.apply_requested` | Execution task dispatched | Grant, connector, target system, attempt |
+| `privilege.grant_applied` | Evidence change was applied | Target change identifier, actual scope |
+| `privilege.grant_verified` | Post-grant check passed | Verification method, observation time, result |
+| `privilege.apply_failed` | Execution failed or outcome unknown | Error type, known state, reconciliation path |
+| `privilege.revoke_requested` | Revocation requested or expiration triggered revocation | Reason, original grant, initiating user or scheduler |
+| `privilege.grant_revoked` | Evidence target system removed the grant | Reference to target revocation operation |
+| `privilege.revoke_verified` | Post-revocation check passed | Observed state, check scope, limitations |
+| `privilege.revoke_failed` | Revocation failed or outcome unknown | Error, age of overdue privilege, remediation path |
+| `privilege.extended` | Expiration modified in a controlled manner | Old expiry, new expiry, new decision and approval |
 
-Không phải workflow nào cũng phát ra mọi loại sự kiện. Chẳng hạn, một yêu cầu bị từ chối sẽ không có grant đã áp dụng. Tuy nhiên, các sự kiện phải có nghĩa rõ ràng, nhất quán với điều hệ thống thực sự biết.
+Not every workflow emits every event type. For example, a denied request will have no applied grant. However, events must have clear semantics consistent with what the system actually knows.
 
-Một đường thành công có thể là:
+A happy path might look like:
 
 ```text
 requested
@@ -100,96 +100,96 @@ requested
    -> revoke_verified
 ```
 
-Nếu connector gửi yêu cầu rồi timeout, không được lập tức kết luận quyền chưa tồn tại. Hệ thống đích có thể đã áp dụng thay đổi nhưng phản hồi bị mất. Trường hợp này cần thể hiện trạng thái kết quả chưa xác định và đối soát trước khi retry hoặc báo thành công.
+If a connector sends a request and times out, do not immediately conclude the privilege does not exist. The target system may have applied the change while the response was lost. This case must represent an unknown outcome state and reconcile before retrying or reporting success.
 
-Tương tự, `grant_verified` nên được hiểu là “phép kiểm tra được mô tả đã đạt tại thời điểm quan sát”, không phải lời khẳng định tuyệt đối về mọi đường truy cập.
+Similarly, `grant_verified` should be understood as “the described check passed at the time of observation,” not an absolute guarantee over every access path.
 
-## 5. Thiết kế các định danh để nối chuỗi bằng chứng
+## 5. Designing Identifiers to Link the Evidence Chain
 
-Một chuỗi log dễ điều tra cần nhiều định danh có vai trò khác nhau.
+An easily investigable log chain requires multiple identifiers with distinct roles.
 
-| Định danh | Vai trò | Lưu ý |
+| Identifier | Role | Notes |
 |---|---|---|
-| `event_id` | Nhận diện một sự kiện logic | Giữ nguyên khi phát lại chính sự kiện đó |
-| `request_id` | Nối các bước của một yêu cầu | Một yêu cầu có thể tạo nhiều grant |
-| `grant_id` | Nhận diện một lần cấp quyền cụ thể | Không tái sử dụng cho lần cấp quyền mới |
-| `decision_id` | Trỏ tới quyết định cho phép hoặc từ chối | Có thể kèm tham chiếu phê duyệt |
-| `operation_id` | Nhận diện tác vụ thực thi | Retry cùng tác vụ cần theo dõi được |
-| `attempt_id` | Phân biệt từng lần thử | Một operation có thể có nhiều attempt |
-| `target_change_id` | Đối chiếu với thay đổi trên hệ thống đích | Có thể không được nguồn đích cung cấp |
-| `session_id` | Nối với phiên sử dụng quyền | Không thay thế `grant_id` |
-| `trace_id` | Theo dõi xử lý qua các thành phần | Không dùng làm bằng chứng phê duyệt duy nhất |
+| `event_id` | Identify a logical event | Keep unchanged when replaying that same event |
+| `request_id` | Link steps of a request | One request may produce multiple grants |
+| `grant_id` | Identify a specific privilege grant | Never reuse for a new grant |
+| `decision_id` | Point to allow or deny decision | May include approval reference |
+| `operation_id` | Identify execution task | Retries of the same task must remain traceable |
+| `attempt_id` | Distinguish each attempt | One operation may have multiple attempts |
+| `target_change_id` | Reconcile with target system change | May not be provided by the target source |
+| `session_id` | Link to session using privilege | Does not replace `grant_id` |
+| `trace_id` | Trace processing across components | Do not use as sole approval evidence |
 
-Một request cấp quyền cho ba máy chủ nên có ba grant hoặc một cấu trúc phạm vi tương đương đủ rõ để xác minh từng đích. Không nên nén toàn bộ thành “cấp quyền hệ thống sản xuất thành công” khi thực tế một máy thành công, một máy thất bại và một máy chưa phản hồi.
+A request granting privilege across three servers should have three grants or an equivalent scope structure clear enough to verify each target individually. Do not compress everything into “production system privilege granted successfully” when in reality one host succeeded, one failed, and one has not responded.
 
-Cần phân biệt các vai trò danh tính:
+Identity roles must be distinguished:
 
-- `actor`: tác nhân gây ra sự kiện đang được ghi.
-- `requester`: danh tính gửi yêu cầu ban đầu.
-- `subject`: danh tính hoặc workload nhận quyền.
-- `approver`: người hoặc cơ chế phê duyệt.
-- `executor`: thành phần thực hiện thay đổi trên hệ thống đích.
+- `actor`: the agent causing the event being logged.
+- `requester`: the identity submitting the initial request.
+- `subject`: the identity or workload receiving the privilege.
+- `approver`: the person or mechanism approving.
+- `executor`: the component performing the change on the target system.
 
-Trong một sự kiện áp dụng quyền, actor có thể là connector, còn subject là người kỹ sư. Nếu chỉ lưu một trường `user`, quá trình điều tra rất dễ nhầm connector là người nhận quyền hoặc nhầm người yêu cầu là người duyệt.
+In a privilege application event, the actor may be the connector, while the subject is the engineer. If only a single `user` field is stored, investigators can easily mistake the connector for the recipient or mistake the requester for the approver.
 
-Dùng định danh nội bộ ổn định cùng miền danh tính, tenant hoặc nguồn phát hành phù hợp. Tên hiển thị và email có thể hỗ trợ đọc log nhưng không nên là khóa duy nhất, vì chúng có thể đổi hoặc bị tái sử dụng.
+Use stable internal identifiers alongside the appropriate identity domain, tenant, or issuer. Display names and emails can aid log readability but should not be the sole key, as they can change or be reused.
 
-## 6. Bộ dữ liệu tối thiểu cho log cấp quyền
+## 6. Minimum Data Set for Privilege Grant Logs
 
-Một schema tốt nên đủ rõ để truy vấn mà không buộc người điều tra phân tích chuỗi văn bản tự do.
+A good schema should be clear enough to query without forcing investigators to parse free-form text strings.
 
-### 6.1. Thông tin sự kiện và nguồn
+### 6.1. Event and Source Information
 
-- Phiên bản schema, loại sự kiện và định danh sự kiện.
-- Thời điểm xảy ra tại nguồn, thời điểm thu nhận tại hệ thống log.
-- Nguồn phát, instance, miền quản trị và môi trường.
-- Kết quả của hành động: thành công, thất bại hoặc chưa xác định.
-- Mã lý do có cấu trúc; thông báo mô tả chỉ giữ dữ liệu phù hợp.
-- Số thứ tự hoặc phiên bản trạng thái trong phạm vi grant, nếu nguồn hỗ trợ.
+- Schema version, event type, and event identifier.
+- Occurrence time at source, ingestion time at log system.
+- Source emitter, instance, administrative domain, and environment.
+- Action outcome: success, failure, or unknown.
+- Structured reason code; descriptive messages hold only appropriate data.
+- Sequence number or state version within grant scope, if supported by the source.
 
-Nên dùng thời gian có múi giờ rõ ràng, ví dụ UTC biểu diễn bằng hậu tố `Z`. Phân biệt thời gian phát sinh với thời gian thu nhận để nhận biết sự kiện đến muộn.
+Use timestamps with explicit timezones, e.g., UTC expressed with a `Z` suffix. Separate occurrence time from ingestion time to recognize late-arriving events.
 
-Không sắp xếp mọi sự kiện chỉ dựa vào đồng hồ của các máy khác nhau. Kết hợp thời gian với quan hệ nguyên nhân, ID tác vụ và phiên bản trạng thái. Khi có độ lệch đồng hồ, lưu hoặc theo dõi dấu hiệu đó để tránh kết luận sai thứ tự.
+Do not order all events solely based on clocks from different machines. Combine timestamps with causal relationships, operation IDs, and state versions. When clock skew exists, store or monitor indicators of it to avoid misordering conclusions.
 
-### 6.2. Phạm vi quyền
+### 6.2. Privilege Scope
 
-- Chủ thể nhận quyền và miền danh tính.
-- Tài nguyên đích cùng định danh ổn định.
-- Vai trò, nhóm, binding hoặc tập thao tác được cấp.
-- Điều kiện giới hạn: môi trường, nguồn truy cập, phiên hoặc phạm vi tài nguyên.
-- Thời điểm bắt đầu và kết thúc đã được duyệt.
-- Thời điểm áp dụng thực tế và thời điểm xác minh.
-- Trạng thái trước và sau hoặc tham chiếu tới snapshot có thể truy xuất.
+- Subject receiving privilege and identity domain.
+- Target resource with stable identifier.
+- Role, group, binding, or operation set granted.
+- Constraint conditions: environment, access source, session, or resource scope.
+- Approved start and end times.
+- Actual application time and verification time.
+- Before and after state, or reference to a retrievable snapshot.
 
-Nếu vai trò có thể thay đổi nội dung, chỉ ghi `role=operator` là chưa đủ. Cần lưu phiên bản vai trò hoặc tham chiếu tới bản định nghĩa bất biến để về sau biết “operator” tại thời điểm đó gồm những quyền nào.
+If a role's contents can change, recording `role=operator` alone is insufficient. Store the role version or a reference to an immutable definition so it is later known which permissions “operator” contained at that point in time.
 
-Với nhóm lồng nhau hoặc policy có điều kiện, bản ghi nên thể hiện nguồn gốc quyền đủ để phân biệt cấp trực tiếp với quyền kế thừa. Không gắn nhãn “least privilege đã bảo đảm” chỉ vì tên vai trò nghe có vẻ hạn chế.
+For nested groups or conditional policies, the record should indicate privilege provenance clearly enough to distinguish direct grants from inherited privileges. Do not label something “least privilege ensured” just because a role name sounds restrictive.
 
-### 6.3. Căn cứ và trách nhiệm
+### 6.3. Justification and Accountability
 
-- Lý do yêu cầu đã được kiểm soát dữ liệu nhạy cảm.
-- Tham chiếu ticket, sự cố hoặc yêu cầu thay đổi.
-- Policy và phiên bản policy được đánh giá.
-- Quyết định, người duyệt và thời điểm duyệt, nếu có.
-- Tham chiếu tới bằng chứng xác thực tăng cường khi workflow yêu cầu.
-- Dấu hiệu break-glass hoặc ngoại lệ, cùng hạn và người chịu trách nhiệm.
+- Request justification checked for sensitive data.
+- Reference to ticket, incident, or change request.
+- Policy and policy version evaluated.
+- Decision, approver, and approval timestamp, if applicable.
+- Reference to step-up authentication evidence when required by the workflow.
+- Break-glass or exception flag, along with expiration and accountable person.
 
-Tham chiếu tới bằng chứng xác thực không có nghĩa là ghi mật khẩu, OTP hoặc token vào log. Với phê duyệt tự động, cần nhận diện chính sách hoặc engine đã quyết định, thay vì điền một người duyệt giả.
+Referencing authentication evidence does not mean logging passwords, OTPs, or tokens. For automated approvals, identify the deciding policy or engine rather than filling in a fake approver.
 
-### 6.4. Bằng chứng thực thi và thu hồi
+### 6.4. Execution and Revocation Evidence
 
-- Connector, operation, attempt và định danh thay đổi trên đích.
-- Phạm vi thực tế đã áp dụng, kể cả kết quả từng tài nguyên.
-- Lỗi thực thi, timeout và trạng thái chưa xác định.
-- Phương pháp xác minh cùng thời điểm quan sát.
-- Thời hạn dự kiến, lý do thu hồi và kết quả thu hồi.
-- Tham chiếu tới xử lý phiên hoặc token nếu cần để quyền hết hiệu lực.
+- Connector, operation, attempt, and target change identifier.
+- Actual scope applied, including per-resource results.
+- Execution errors, timeouts, and unknown states.
+- Verification method and observation timestamp.
+- Expected expiration, revocation reason, and revocation outcome.
+- Reference to session or token handling if required for the privilege to lose effect.
 
-Thông tin “trước/sau” phải có nghĩa chính xác. Nếu connector chỉ biết nó đã thêm một thành viên nhóm, không nên ghi snapshot toàn bộ quyền hiệu lực như thể đã tính đủ mọi policy liên quan.
+“Before/after” information must have exact meaning. If the connector only knows it added a group member, it should not log a full effective-permissions snapshot as if all related policies were fully evaluated.
 
-## 7. Ví dụ một sự kiện áp dụng quyền
+## 7. Example of a Privilege Application Event
 
-Ví dụ sau dùng schema minh họa của một hệ thống nội bộ. Các giá trị đều giả lập và không chứa credential.
+The following example uses an illustrative schema from an internal system. All values are synthetic and contain no credentials.
 
 ```json
 {
@@ -255,250 +255,250 @@ Ví dụ sau dùng schema minh họa của một hệ thống nội bộ. Các g
 }
 ```
 
-Các điểm đáng chú ý:
+Notable points:
 
-- Actor là connector, subject là kỹ sư nhận quyền.
-- `approved_until` là giới hạn được duyệt, không phải bằng chứng quyền chắc chắn biến mất lúc đó.
-- Kết quả thành công thuộc hành động áp dụng binding; trường xác minh vẫn là `pending`.
-- Vai trò có phiên bản và tham chiếu định nghĩa để tránh diễn giải theo cấu hình hiện tại.
-- Ticket, approval và snapshot phải tồn tại trong kho bằng chứng được kiểm soát truy cập. Một ID trỏ tới tài liệu đã mất không tạo được khả năng giải trình.
+- The actor is the connector; the subject is the engineer receiving the privilege.
+- `approved_until` is the approved limit, not proof that the privilege definitely disappeared at that time.
+- The success outcome belongs to applying the binding; the verification field remains `pending`.
+- The role has a version and definition reference to avoid interpreting it against current configuration.
+- The ticket, approval, and snapshot must exist in an access-controlled evidence store. An ID pointing to a lost document fails to provide accountability.
 
-Sau sự kiện này, một sự kiện `privilege.grant_verified` cần mô tả phép kiểm tra sau áp dụng. Ví dụ, hệ thống đọc lại binding trên máy chủ và xác nhận đúng chủ thể, đúng vai trò, đúng hạn. Nếu phạm vi kiểm tra chỉ là binding, nội dung log phải nói rõ như vậy.
+Following this event, a `privilege.grant_verified` event must describe the post-application check. For example, the system reads back the binding on the server and confirms the right subject, right role, and right expiration. If the check scope covers only the binding, the log content must state so explicitly.
 
-Không sửa sự kiện cũ từ `verification_state=pending` thành `passed` rồi xóa dấu vết trước đó. Có thể cập nhật bảng trạng thái vận hành để phục vụ giao diện, nhưng chuỗi audit cần giữ sự kiện xác minh tiếp theo.
+Do not mutate the old event from `verification_state=pending` to `passed` and erase the prior trace. An operational state table may be updated for UI display, but the audit chain must retain the subsequent verification event.
 
-## 8. Ví dụ đối chiếu toàn bộ một lần cấp quyền
+## 8. End-to-End Reconciliation Example for a Grant
 
-Giả sử yêu cầu `req-184` được duyệt cho cửa sổ 09:00–09:20 UTC.
+Suppose request `req-184` is approved for the 09:00–09:20 UTC window.
 
-| Thời điểm UTC | Sự kiện | Nhận định có thể rút ra |
+| UTC Time | Event | Valid Conclusion |
 |---|---|---|
-| 08:58:30 | `privilege.requested` | Kỹ sư đề nghị một quyền có thời hạn |
-| 08:59:10 | `privilege.approved` | Yêu cầu được chấp thuận theo policy phiên bản 12 |
-| 09:00:02 | `privilege.apply_requested` | Connector bắt đầu thực thi |
-| 09:00:08 | `privilege.grant_applied` | Binding được ghi nhận đã thêm trên đích |
-| 09:00:11 | `privilege.grant_verified` | Phép kiểm tra binding đạt yêu cầu |
-| 09:20:00 | `privilege.revoke_requested` | Scheduler khởi tạo thu hồi khi hết hạn |
-| 09:20:03 | `privilege.grant_revoked` | Binding được ghi nhận đã xóa |
-| 09:20:06 | `privilege.revoke_verified` | Phép kiểm tra sau thu hồi đạt yêu cầu |
+| 08:58:30 | `privilege.requested` | Engineer proposed a time-bound privilege |
+| 08:59:10 | `privilege.approved` | Request approved under policy version 12 |
+| 09:00:02 | `privilege.apply_requested` | Connector began execution |
+| 09:00:08 | `privilege.grant_applied` | Binding recorded as added on target |
+| 09:00:11 | `privilege.grant_verified` | Binding check passed |
+| 09:20:00 | `privilege.revoke_requested` | Scheduler initiated revocation upon expiration |
+| 09:20:03 | `privilege.grant_revoked` | Binding recorded as removed |
+| 09:20:06 | `privilege.revoke_verified` | Post-revocation check passed |
 
-Chuỗi này vẫn cần được diễn giải theo cơ chế ủy quyền của hệ thống đích. Nếu một phiên hoặc token đã phát hành giữ quyền độc lập với binding, cần có bằng chứng xử lý hoặc giới hạn hiệu lực của phiên/token đó. Không nên coi thời điểm xóa binding là thời điểm mọi khả năng truy cập đã chấm dứt nếu kiến trúc không bảo đảm điều này.
+This chain still needs to be interpreted according to the target system's authorization mechanism. If an already-issued session or token retains privileges independently of the binding, evidence of handling or bounding the validity of that session/token is required. Do not treat the binding removal timestamp as the moment all access capability ended if the architecture does not guarantee it.
 
-Nếu sự kiện cuối không xuất hiện, kết luận phù hợp là “chưa có bằng chứng xác minh thu hồi trong dữ liệu đang có”. Điều đó khác với khẳng định “thu hồi chắc chắn thất bại”. Hệ thống có thể đã thu hồi nhưng log đến muộn, nguồn bị gián đoạn hoặc phép kiểm tra chưa chạy.
+If the final event does not appear, the appropriate conclusion is “no revocation verification evidence exists in current data.” That differs from asserting “revocation definitely failed.” The system may have revoked it while logs were delayed, the source was interrupted, or the check did not run.
 
-Một chương trình đối soát nên phân biệt rõ ba tình huống:
+A reconciliation program should clearly distinguish three situations:
 
-1. Đã xác nhận quyền còn tồn tại sau hạn.
-2. Đã xác nhận quyền không còn trong phạm vi kiểm tra.
-3. Chưa đủ bằng chứng để xác định.
+1. Confirmed that the privilege still exists past expiration.
+2. Confirmed that the privilege is no longer present within the check scope.
+3. Insufficient evidence to determine.
 
-Phân biệt như vậy giúp cảnh báo phản ánh đúng rủi ro và tránh đóng sự cố chỉ dựa trên một nhãn thành công ở control plane.
+Making this distinction helps alerts reflect true risk and avoids closing incidents based solely on a success label in the control plane.
 
-## 9. Ghi log tin cậy trong luồng cấp quyền
+## 9. Reliable Logging in the Granting Flow
 
-### 9.1. Đừng coi gửi log là thao tác phụ không cần kiểm tra
+### 9.1. Do Not Treat Log Emission as an Unchecked Side Effect
 
-Nếu hệ thống cấp quyền thành công rồi gọi hàm gửi log nhưng bỏ qua lỗi, quyền có thể tồn tại mà không có bằng chứng audit. Ngược lại, log “thành công” được ghi trước khi hệ thống đích xác nhận có thể tạo ra bằng chứng sai.
+If a system grants privilege successfully and calls a logging function while ignoring errors, the privilege may exist without audit evidence. Conversely, a “success” log written before target confirmation can fabricate false evidence.
 
-Một thiết kế thường dùng là lưu bền ý định thực thi và sự kiện audit liên quan trước khi giao tác vụ cho connector. Nếu trạng thái nghiệp vụ và hàng đợi sự kiện cùng nằm trong một cơ sở dữ liệu hỗ trợ transaction, có thể ghi cả hai trong một transaction theo mô hình outbox.
+A common design is to durably persist execution intent and the associated audit event before dispatching the task to the connector. If business state and the event queue reside in the same transaction-capable database, both can be written in one transaction using the outbox pattern.
 
 ```text
-Trong transaction nội bộ:
-    kiểm tra quyết định và điều kiện của grant
-    lưu tác vụ thực thi ở trạng thái chờ
-    lưu sự kiện apply_requested vào outbox
+Inside internal transaction:
+    validate decision and grant conditions
+    persist execution task in pending state
+    persist apply_requested event into outbox
 Commit
 
-Worker thực thi:
-    nhận tác vụ với operation_id ổn định
-    kiểm tra điều kiện và thời hạn còn hợp lệ
-    gọi hệ thống đích theo khả năng chống lặp được hỗ trợ
-    lưu bằng chứng kết quả hoặc trạng thái chưa xác định
-    phát sự kiện kết quả từ dữ liệu đã lưu bền
-    chạy hoặc lên lịch phép kiểm tra sau thay đổi
+Execution worker:
+    claim task with stable operation_id
+    check conditions and validity window still hold
+    call target system using supported anti-duplication capabilities
+    persist outcome evidence or unknown state
+    emit outcome event from durably stored data
+    run or schedule post-change verification check
 ```
 
-Transaction nội bộ không làm thay đổi trên một hệ thống đích độc lập trở thành nguyên tử với cơ sở dữ liệu PAM. Khoảng trống giữa thực thi trên đích và ghi nhận kết quả vẫn cần xử lý bằng idempotency khi có thể, đọc lại trạng thái và đối soát.
+An internal transaction does not make changes on an independent target system atomic with the PAM database. The gap between target execution and recording the outcome still must be handled via idempotency where possible, state read-back, and reconciliation.
 
-Nếu connector chết sau khi hệ thống đích đã áp dụng quyền, lần phục hồi phải nhận diện được tác vụ cũ. Gửi lại một yêu cầu cấp quyền mới mà không đối chiếu có thể tạo grant trùng hoặc làm mới thời hạn ngoài ý muốn.
+If the connector crashes after the target system applied the privilege, recovery must recognize the existing task. Sending a new privilege grant request without reconciliation can create duplicate grants or unintentionally refresh the expiration.
 
-### 9.2. Thiết kế cho sự kiện trùng và đến muộn
+### 9.2. Designing for Duplicates and Late-Arriving Events
 
-Cơ chế chuyển log có thể phát lại khi mất phản hồi. Hệ thống nhận nên hỗ trợ phát hiện trùng theo `event_id` trong phạm vi nguồn phù hợp, đồng thời giữ dấu vết cần thiết để điều tra lỗi truyền.
+Log transport mechanisms may replay when acknowledgments are lost. The receiving system should support duplicate detection by `event_id` within the appropriate source scope while preserving traces needed to investigate transport errors.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Phát lại cùng sự kiện:** giữ cùng `event_id`.
-- **Một lần thử thực thi mới:** có `attempt_id` mới và sự kiện tương ứng.
-- **Một grant mới:** có `grant_id` mới dù subject và tài nguyên giống lần trước.
+- **Replaying the same event:** keeps the same `event_id`.
+- **A new execution attempt:** has a new `attempt_id` and corresponding events.
+- **A new grant:** has a new `grant_id` even if subject and resource match the previous one.
 
-Không dùng tổ hợp “user + role + ngày” để gộp trùng. Hai lần cấp quyền hợp lệ trong cùng ngày có thể bị gộp thành một, làm sai thời lượng và chuỗi thu hồi.
+Do not use the tuple “user + role + day” for deduplication. Two valid grants on the same day could be collapsed into one, corrupting duration and the revocation chain.
 
-Khi sự kiện đến muộn, bảng trạng thái hiện tại không được lùi từ “đã thu hồi được xác minh” về “đã cấp quyền” chỉ vì log áp dụng quyền được ingest sau. Cần dựa vào trạng thái hợp lệ và quan hệ sự kiện, không chỉ thời điểm nhận.
+When events arrive late, the current-state table must not regress from “revocation verified” back to “granted” just because the grant application log was ingested later. State transitions must rely on valid state and event relationships, not ingestion time alone.
 
-### 9.3. Khi pipeline audit bị lỗi
+### 9.3. When the Audit Pipeline Fails
 
-Cần có quyết định vận hành rõ ràng cho từng loại hành động. Với quyền rủi ro cao, có thể yêu cầu bằng chứng được ghi bền trước khi thực thi cấp quyền. Nếu kho log tập trung không sẵn sàng nhưng nguồn vẫn có hàng đợi bền, phải theo dõi dung lượng, độ trễ và khả năng phát lại của hàng đợi.
+Clear operational decisions are needed for each action type. For high-risk privileges, durable evidence persistence may be required before executing the grant. If the central log store is unavailable while the source maintains a durable queue, monitor queue capacity, latency, and replay capability.
 
-Nếu không còn khả năng ghi bền bằng chứng, hệ thống phải thực hiện phương án đã được phê duyệt cho tình huống đó. Ngoại lệ khẩn cấp cần giới hạn quyền, giới hạn thời gian và cơ chế lưu bằng chứng thay thế cụ thể.
+If durable evidence persistence is no longer possible, the system must follow an approved fallback plan for that situation. Emergency exceptions require privilege bounds, time bounds, and specific alternative evidence storage mechanisms.
 
-Không áp dụng máy móc cùng một cách xử lý cho cấp quyền và thu hồi. Chặn một tác vụ thu hồi chỉ vì hệ thống log tập trung đang lỗi có thể kéo dài quyền nguy hiểm. Luồng thu hồi cần có thiết kế để thực hiện và lưu lại bằng chứng qua kênh bền phù hợp khi xảy ra sự cố.
+Do not mechanically apply the same handling to granting and revoking. Blocking a revocation task merely because the central log system is failing can prolong dangerous privileges. The revocation flow must be designed to execute and persist evidence via an appropriate durable channel during outages.
 
-## 10. Những dữ liệu không nên đưa vào log
+## 10. Data That Should Not Enter Logs
 
-Log cấp quyền cần mô tả việc cấp và sử dụng quyền, không trở thành một kho secret thứ hai.
+Privilege grant logs must describe the granting and use of privileges, not become a secondary secret store.
 
-Không ghi:
+Do not log:
 
-- Mật khẩu, private key, secret value, OTP hoặc recovery code.
-- Access token, refresh token, cookie phiên và header xác thực.
-- URL có credential hoặc query string chứa dữ liệu nhạy cảm.
-- Toàn bộ request/response của API vault mà chưa được lọc.
-- Nội dung command, biến môi trường hoặc ticket tự do có thể chứa secret mà không qua kiểm soát.
-- Dữ liệu cá nhân không cần cho mục tiêu truy vết đã xác định.
+- Passwords, private keys, secret values, OTPs, or recovery codes.
+- Access tokens, refresh tokens, session cookies, and authorization headers.
+- URLs containing credentials or query strings holding sensitive data.
+- Full unfiltered vault API requests/responses.
+- Command contents, environment variables, or free-text tickets that might contain secrets without sanitization.
+- Personal data unnecessary for the defined traceability goal.
 
-Thay vì ghi giá trị secret, lưu định danh secret, phiên bản, loại thao tác và subject được phép dùng. Không coi băm một mật khẩu hoặc token rồi ghi vào log là biện pháp mặc định an toàn: dữ liệu băm vẫn có thể tạo khả năng dò đoán hoặc liên kết không cần thiết.
+Instead of logging secret values, store secret identifier, version, operation type, and authorized subject. Do not treat hashing a password or token before logging as safe by default: hashed data can still enable guessing or unnecessary correlation.
 
-Một cách triển khai thực tế là dùng schema cho phép rõ từng trường, áp dụng kiểm soát kích thước và xử lý trường văn bản tự do. Khi cần liên kết tới tài liệu nhạy cảm, lưu tham chiếu và kiểm soát quyền đọc tài liệu riêng.
+A practical implementation uses an explicit field allowlist schema, enforces size limits, and sanitizes free-text fields. When linking to sensitive documents is needed, store a reference and control read access to the document separately.
 
-Với log dạng văn bản, dữ liệu do người dùng nhập có thể chứa ký tự xuống dòng hoặc chuỗi giả mạo cấu trúc. Ưu tiên log có cấu trúc với serializer phù hợp; không ghép trực tiếp lý do yêu cầu vào một dòng log theo cách làm sai ranh giới sự kiện.
+With text-based logs, user-entered data may contain newlines or strings spoofing log structure. Prefer structured logs with a proper serializer; do not concatenate request reasons directly into a log line in ways that break event boundaries.
 
-## 11. Bảo vệ bằng chứng khỏi sửa, xóa và lộ lọt
+## 11. Protecting Evidence from Modification, Deletion, and Exposure
 
-Người có khả năng cấp quyền đặc quyền không nên mặc nhiên có khả năng xóa dấu vết về chính hành động đó. Cần phân tách quyền quản trị PAM, quyền quản trị pipeline log và quyền truy cập kho bằng chứng theo rủi ro của môi trường.
+A person capable of granting privileged access should not implicitly be able to delete traces of that action. Separate PAM administration privileges, log pipeline administration privileges, and evidence store access based on environmental risk.
 
-Các biện pháp cần cân nhắc gồm:
+Measures to consider include:
 
-- Truyền log qua kênh có xác thực nguồn và bảo vệ nội dung.
-- Kho lưu trữ hạn chế sửa hoặc xóa, có cơ chế lưu giữ phù hợp.
-- Phân quyền đọc theo phạm vi điều tra; audit cả hành động truy cập và xuất bằng chứng.
-- Lưu phiên bản schema, định nghĩa vai trò và policy đủ lâu để diễn giải sự kiện lịch sử.
-- Theo dõi thao tác đổi cấu hình audit, tắt nguồn log, thay retention và xóa dữ liệu.
-- Kiểm tra khả năng tìm kiếm, truy xuất và phục hồi dữ liệu đã lưu.
+- Transporting logs over channels with source authentication and content protection.
+- Storage restricting modification or deletion, with appropriate retention mechanisms.
+- Scoping read access by investigative need; auditing access and export of evidence itself.
+- Retaining schema versions, role definitions, and policies long enough to interpret historical events.
+- Monitoring changes to audit configuration, disabling of log sources, retention changes, and data deletions.
+- Testing search, retrieval, and recovery of stored data.
 
-Nếu dùng chữ ký, manifest hoặc chuỗi băm để hỗ trợ phát hiện sửa đổi, cần quản lý khóa và điểm tin cậy riêng. Một trường hash được lưu cùng log, trong cùng nơi mà người tấn công có quyền sửa cả hai, không đủ để chứng minh log nguyên vẹn.
+If signatures, manifests, or hash chains are used to assist tamper detection, manage keys and trust anchors separately. A hash field stored alongside the log in the same place where an attacker has permission to alter both is insufficient to prove log integrity.
 
-Cơ chế phát hiện sửa đổi cũng không tự chứng minh tính đầy đủ. Kẻ tấn công có thể tìm cách ngăn sự kiện được tạo hoặc được gửi ngay từ đầu. Vì vậy, vẫn cần đối soát với trạng thái quyền thực tế và giám sát sức khỏe nguồn log.
+Tamper detection mechanisms also do not prove completeness by themselves. An attacker may try to prevent events from being created or sent in the first place. Therefore, continue reconciling against actual privilege state and monitoring log source health.
 
-Thời gian lưu giữ phải xuất phát từ nhu cầu điều tra, chính sách tổ chức và nghĩa vụ áp dụng trong bối cảnh cụ thể. Không có một số ngày duy nhất phù hợp với mọi hệ thống. Cũng cần bảo đảm các tài liệu được tham chiếu trong log còn truy xuất được trong khoảng thời gian cần dùng bằng chứng.
+Retention periods must stem from investigative needs, organizational policy, and obligations applicable in the specific context. No single day count suits all systems. Also ensure documents referenced in logs remain retrievable throughout the period the evidence is needed.
 
-## 12. Đối soát và cảnh báo dựa trên log cấp quyền
+## 12. Reconciliation and Alerting Based on Grant Logs
 
-### 12.1. Đối soát định kỳ
+### 12.1. Periodic Reconciliation
 
-Đối soát nên kết hợp ít nhất ba tập dữ liệu:
+Reconciliation should combine at least three data sets:
 
-1. Những grant mà PAM cho rằng đang hoặc đã có hiệu lực.
-2. Quyền quan sát trên hệ thống đích.
-3. Chuỗi sự kiện quyết định và thực thi liên quan.
+1. Grants that PAM believes are currently or were previously active.
+2. Privileges observed on target systems.
+3. Related decision and execution event chains.
 
-Các sai lệch đáng chú ý gồm:
+Notable discrepancies include:
 
-| Sai lệch | Khả năng cần kiểm tra | Hành động điều tra |
+| Discrepancy | Possibilities to Check | Investigative Action |
 |---|---|---|
-| Có quyền trên đích nhưng không tìm thấy grant | Cấp trực tiếp, dữ liệu thiếu hoặc đường quản trị khác | Xác định nguồn thay đổi và căn cứ cho phép |
-| Có phê duyệt nhưng không có kết quả thực thi | Tác vụ treo, lỗi connector hoặc log thất lạc | Kiểm tra operation và trạng thái trên đích |
-| Có log áp dụng nhưng sai vai trò hoặc tài nguyên | Mapping lỗi hoặc phạm vi bị mở rộng | So sánh quyết định với thay đổi thực tế |
-| Quyền còn sau thời hạn | Lỗi scheduler, thu hồi thất bại hoặc quyền từ nguồn khác | Kiểm tra nguồn gốc quyền và cơ chế hết hiệu lực |
-| Có log thu hồi nhưng quyền vẫn hiệu lực | Cache, phiên/token cũ hoặc grant khác | Kiểm tra đúng đường ủy quyền và phép xác minh |
-| Không nhận log từ một nguồn | Pipeline lỗi hoặc nguồn bị vô hiệu hóa | Kiểm tra heartbeat, hàng đợi và cấu hình nguồn |
+| Privilege exists on target with no grant found | Direct grant, missing data, or alternate admin path | Identify source of change and authorization basis |
+| Approval exists with no execution outcome | Hung task, connector error, or lost logs | Check operation and state on target |
+| Application log exists with wrong role or resource | Mapping error or scope expansion | Compare decision against actual change |
+| Privilege remains past expiration | Scheduler error, failed revocation, or privilege from another source | Check privilege provenance and expiration mechanism |
+| Revocation log exists yet privilege remains active | Cache, old session/token, or another grant | Check the exact authorization path and verification check |
+| No logs received from a source | Pipeline error or disabled source | Check heartbeat, queues, and source configuration |
 
-Với nguồn có độ trễ thông thường, cần dành một cửa sổ chờ hợp lý trước khi kết luận thiếu sự kiện. Tuy nhiên, cửa sổ đó không nên che khuất tình huống đã xác nhận quyền đặc quyền còn hiệu lực quá hạn.
+For sources with normal latency, allow a reasonable wait window before concluding an event is missing. However, that window should not obscure situations where a privileged grant is confirmed active past expiration.
 
-### 12.2. Quy tắc cảnh báo minh họa
+### 12.2. Illustrative Alert Rules
 
-Một số quy tắc hữu ích:
+Useful rules include:
 
-- Cấp quyền vào phạm vi nhạy cảm mà không có quyết định cho phép có thể xác minh.
-- Phạm vi áp dụng rộng hơn phạm vi được duyệt.
-- Gia hạn quyền mà không có căn cứ hoặc người chịu trách nhiệm theo workflow.
-- Quyền còn tồn tại sau thời điểm hết hạn và thời gian xử lý cho phép.
-- Thu hồi thất bại nhiều lần cho cùng grant.
-- Break-glass được sử dụng hoặc được gia hạn ngoài quy trình.
-- Cấu hình audit bị tắt gần thời điểm thay đổi quyền.
-- Tài khoản dịch vụ nhận quyền mạnh hơn hồ sơ được chấp thuận.
-- Một nguồn ngừng gửi log trong khi vẫn có hoạt động thay đổi quyền trên đích.
+- Granting privileges in a sensitive scope without a verifiable allow decision.
+- Applied scope broader than approved scope.
+- Extending privilege without justification or an accountable person per workflow.
+- Privilege persisting past expiration plus allowed processing time.
+- Repeated revocation failures for the same grant.
+- Break-glass used or extended outside procedure.
+- Audit configuration disabled near the time of a privilege change.
+- Service account receiving stronger privileges than its approved profile.
+- A source stopping log transmission while privilege change activity still occurs on the target.
 
-Không kết luận gian lận chỉ dựa vào việc requester và approver giống nhau. Đây là dấu hiệu cần kiểm tra theo chính sách phân tách trách nhiệm của tổ chức; một số loại yêu cầu tự động hoặc ngoại lệ có quy tắc riêng.
+Do not conclude fraud solely because requester and approver are identical. That is a signal to inspect under the organization's separation-of-duties policy; some automated request types or exceptions have specific rules.
 
-Ví dụ logic đối soát quá hạn có thể viết ở mức giả mã:
+An example of overdue reconciliation logic can be written in pseudocode:
 
 ```text
-Với mỗi grant đã từng được áp dụng:
-    nếu hiện tại chưa vượt hạn được duyệt:
-        chưa phân loại là quá hạn
-    nếu đã có quyết định gia hạn hợp lệ:
-        đánh giá theo hạn mới và lưu chuỗi thay đổi
-    nếu phép kiểm tra trên đích xác nhận quyền từ grant còn tồn tại:
-        cảnh báo quyền quá hạn đã xác nhận
-    nếu chưa có bằng chứng kiểm tra đủ mới:
-        tạo việc đối soát, phân loại chưa xác định
-    nếu quyền từ grant đã được xác nhận không còn:
-        kiểm tra yêu cầu xử lý phiên/token theo cơ chế đích
+For each grant that was ever applied:
+    if current time has not exceeded approved expiry:
+        do not classify as overdue
+    if a valid extension decision exists:
+        evaluate against new expiry and preserve change chain
+    if target check confirms privilege from grant still exists:
+        alert confirmed overdue privilege
+    if sufficiently fresh verification evidence is absent:
+        create reconciliation task, classify as unknown
+    if privilege from grant is confirmed absent:
+        check session/token handling requirements per target mechanism
 ```
 
-Phân loại như vậy tốt hơn một phép tìm kiếm đơn giản “không thấy log revoke”, vì vắng log chưa cho biết chắc trạng thái quyền.
+Classifying this way is better than simply searching “revocation log missing,” because absence of a log does not reliably tell you the state of the privilege.
 
-## 13. Cách dùng log khi điều tra một sự cố
+## 13. Using Logs During Incident Investigation
 
-Giả sử lúc 10:00 có thao tác quản trị trái phép trên `host-prod-17`. Một quy trình điều tra có thể đi theo chuỗi sau:
+Suppose at 10:00 an unauthorized administrative action occurred on `host-prod-17`. An investigative workflow can follow this sequence:
 
-1. Xác định danh tính thực thi thao tác và nguồn bằng chứng của thao tác đó.
-2. Tìm các grant, vai trò và nguồn quyền có thể áp dụng cho danh tính tại thời điểm 10:00.
-3. Với từng grant, truy ngược request, quyết định, phê duyệt, policy và phạm vi được duyệt.
-4. Đối chiếu với log hệ thống đích để xác định thay đổi quyền thực tế.
-5. Kiểm tra lịch sử gia hạn, thu hồi và bằng chứng xác minh.
-6. Đối chiếu phiên, token, credential hoặc đường truy cập đã được sử dụng.
-7. Ghi rõ đoạn chuỗi đã xác nhận, đoạn chưa đủ bằng chứng và độ lệch thời gian giữa các nguồn.
+1. Identify the identity executing the action and the evidence source for that action.
+2. Find grants, roles, and privilege sources applicable to that identity at 10:00.
+3. For each grant, trace back to the request, decision, approval, policy, and approved scope.
+4. Reconcile against target system logs to identify actual privilege changes.
+5. Inspect extension history, revocation, and verification evidence.
+6. Correlate the sessions, tokens, credentials, or access paths used.
+7. Document which segments of the chain are confirmed, which lack sufficient evidence, and clock skew across sources.
 
-Nếu grant JIT kết thúc lúc 09:20 nhưng tài khoản vẫn thao tác quản trị lúc 10:00, có nhiều giả thuyết: quyền chưa được thu hồi, phiên cũ vẫn giữ quyền, tài khoản có grant khác hoặc dữ liệu danh tính đã bị nối sai.
+If a JIT grant ended at 09:20 yet the account still performed administrative actions at 10:00, multiple hypotheses exist: the privilege was not revoked, an old session retained the privilege, the account held another grant, or identity data was miscorrelated.
 
-Không chọn ngay một giả thuyết chỉ vì nó phù hợp với nhãn trong PAM. Log cấp quyền cung cấp chuỗi căn cứ để kiểm tra giả thuyết, còn kết luận cần dựa trên nguồn bằng chứng đủ tin cậy về hành động và quyền thực tế.
+Do not immediately pick one hypothesis just because it fits a label in PAM. Privilege grant logs provide the baseline chain for testing hypotheses, while conclusions must rest on sufficiently trustworthy evidence of actual actions and privileges.
 
-## 14. Bài thực hành thiết kế log cấp quyền
+## 14. Practice Exercise: Designing Privilege Grant Logs
 
-### Tình huống
+### Scenario
 
-Một kỹ sư được yêu cầu sửa cấu hình dịch vụ trên một máy chủ sản xuất. Quyền chỉ cho phép tập thao tác bảo trì đã xác định trong 15 phút. Connector thực hiện cấp quyền; scheduler chịu trách nhiệm thu hồi. Tài khoản dịch vụ triển khai cũng sử dụng cùng nền tảng PAM nhưng nhận quyền theo danh tính workload.
+An engineer requests to modify service configuration on a production server. The privilege permits only a defined set of maintenance operations for 15 minutes. A connector performs privilege assignment; a scheduler handles revocation. A deployment service account also uses the same PAM platform but receives privileges based on workload identity.
 
-### Yêu cầu
+### Requirements
 
-Thiết kế bộ sự kiện cho hai loại subject mà không trộn người yêu cầu với chủ thể nhận quyền. Sau đó mô tả cách xử lý các trường hợp:
+Design an event set for both subject types without mixing requester and privilege-receiving subject. Then describe how to handle the following cases:
 
-1. Yêu cầu bị từ chối.
-2. Được phê duyệt nhưng connector không liên lạc được với đích.
-3. Đích đã thêm binding nhưng connector mất phản hồi.
-4. Retry nhận lại cùng một tác vụ.
-5. Thu hồi binding thành công nhưng vẫn có phiên đang tồn tại.
-6. Log từ hệ thống đích đến muộn.
-7. Hàng đợi audit đầy khi có yêu cầu cấp quyền mới.
-8. Một quản trị viên cấp cùng quyền trực tiếp trên đích.
+1. Request denied.
+2. Approved, but the connector cannot reach the target.
+3. Target added the binding, but the connector lost the response.
+4. Retry picks up the same task again.
+5. Binding revocation succeeded, yet an active session still exists.
+6. Logs from the target system arrive late.
+7. Audit queue is full when a new grant request arrives.
+8. An administrator grants the same privilege directly on the target.
 
-### Tiêu chí tự kiểm tra
+### Self-Check Criteria
 
-- Mỗi sự kiện có ý nghĩa rõ ràng và phản ánh đúng bằng chứng nguồn cung cấp.
-- Có thể nối request, quyết định, grant, operation, attempt và thay đổi trên đích.
-- Phạm vi quyền có định danh và phiên bản đủ để diễn giải về sau.
-- Kết quả chưa xác định được thể hiện riêng với thất bại và thành công.
-- Thời hạn được duyệt không bị nhầm với thời điểm quyền đã hết hiệu lực thực tế.
-- Phát lại sự kiện không làm mất lần cấp quyền hợp lệ khác.
-- Không có credential hoặc token trong payload.
-- Có cách phát hiện sự kiện thiếu và đối chiếu với hệ thống đích.
-- Có người hoặc cơ chế chịu trách nhiệm với quyền quá hạn và thu hồi thất bại.
+- Each event has clear meaning and accurately reflects the evidence provided by the source.
+- Request, decision, grant, operation, attempt, and target change can be linked.
+- Privilege scope has identifiers and versions sufficient for later interpretation.
+- Unknown outcomes are represented distinctly from failure and success.
+- Approved expiration is not confused with the time the privilege actually lost effect.
+- Replaying events does not drop another valid privilege grant.
+- No credentials or tokens appear in payloads.
+- There is a way to detect missing events and reconcile against the target system.
+- There is a clear owner or mechanism responsible for overdue privileges and failed revocations.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hậu quả | Hướng điều chỉnh |
+| Mistake | Consequence | Corrective Direction |
 |---|---|---|
-| Chỉ ghi “grant success” | Không xác định được phạm vi và căn cứ | Tách chủ thể, tài nguyên, quyền, quyết định và kết quả |
-| Dùng một trường `user` cho mọi vai trò | Nhầm người yêu cầu, người nhận và connector | Mô hình hóa từng vai trò danh tính |
-| Chỉ giữ policy hiện tại | Không tái dựng được quyết định lịch sử | Giữ phiên bản hoặc snapshot có kiểm soát |
-| Ghi thành công ngay sau phê duyệt | Che khuất lỗi áp dụng quyền | Tách quyết định với thực thi và xác minh |
-| Coi timeout là chưa thay đổi | Retry có thể cấp trùng hoặc gia hạn ngoài ý muốn | Dùng trạng thái chưa xác định và đối soát |
-| Coi hết hạn là thu hồi hoàn tất | Bỏ sót quyền còn tồn tại | Theo dõi thực thi thu hồi và kiểm tra sau thu hồi |
-| Chỉ xem log PAM | Bỏ sót thay đổi trực tiếp trên đích | Thu thập log đích và đối soát trạng thái |
-| Ghi toàn bộ API payload | Làm lộ secret hoặc dữ liệu không cần thiết | Dùng schema cho phép rõ trường và kiểm soát văn bản tự do |
-| Dùng hash thay cho mọi biện pháp bảo vệ | Không phát hiện được sự kiện bị bỏ từ nguồn | Kết hợp bảo vệ lưu trữ, nguồn, truyền và đối soát |
-| Chỉ đếm số bản ghi nhận được | Nguồn im lặng vẫn có thể trông bình thường | Giám sát heartbeat, độ trễ và khoảng trống chuỗi |
+| Logging only “grant success” | Unable to determine scope and justification | Separate subject, resource, privilege, decision, and outcome |
+| Using one `user` field for all roles | Confuses requester, recipient, and connector | Model each identity role explicitly |
+| Keeping only the current policy | Cannot reconstruct historical decisions | Retain versions or controlled snapshots |
+| Logging success right after approval | Masks privilege application errors | Separate decision from execution and verification |
+| Treating timeout as no change occurred | Retries may double-grant or unintentionally extend | Use unknown state and reconcile |
+| Treating expiration as complete revocation | Misses lingering privileges | Track revocation execution and post-revocation checks |
+| Watching only PAM logs | Misses direct changes on target | Collect target logs and reconcile state |
+| Logging entire API payloads | Leaks secrets or unnecessary data | Use explicit field allowlist schema and sanitize free text |
+| Using hashes instead of all other protections | Cannot detect events dropped at the source | Combine storage, source, transport protection, and reconciliation |
+| Counting only received record totals | Silent sources can still look normal | Monitor heartbeats, latency, and sequence gaps |
 
-Một thiết kế log cấp quyền đạt mục tiêu khi người vận hành có thể nối được căn cứ cho phép với thay đổi thực tế, biết bằng chứng đang thiếu ở đâu và theo dõi được quyền đến khi kết thúc hiệu lực trong phạm vi đã xác minh. Đó là nền tảng để kiểm chứng JIT, JEA và least privilege bằng dữ liệu vận hành thay vì chỉ bằng cấu hình dự kiến.
+A privilege grant log design meets its goal when operators can link authorization justification to actual changes, know where evidence is missing, and track privileges until they lose effect within the verified scope. That is the basis for validating JIT, JEA, and least privilege using operational data rather than intended configuration alone.

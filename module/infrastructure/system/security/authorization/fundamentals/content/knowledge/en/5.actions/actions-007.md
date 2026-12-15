@@ -1,49 +1,49 @@
-# Export action: phân quyền cho hành động xuất dữ liệu
+# Export action: authorizing data export operations
 
-Trong một ứng dụng quản lý tài liệu, một nhân viên có thể được phép **xem** từng tài liệu khi làm việc, nhưng chưa chắc được phép **xuất toàn bộ tài liệu ra CSV hoặc ZIP**. Một thao tác export có thể chuyển hàng nghìn bản ghi và các trường nhạy cảm ra khỏi phạm vi giao diện thường ngày, tạo file có thể tải lại hoặc chia sẻ tiếp. Vì vậy, export cần được mô hình hóa như một **action nghiệp vụ được phân quyền riêng**, có đối tượng, phạm vi dữ liệu và vòng đời thực thi rõ ràng.
+In a document management application, an employee may be permitted to **view** individual documents while working, yet not necessarily permitted to **export all documents to CSV or ZIP**. An export operation can move thousands of records and sensitive fields out of the ordinary UI scope, creating a file that can be re-downloaded or shared further. Therefore, export must be modeled as a **separately authorized business action**, with explicit objects, data scope, and execution lifecycle.
 
-Bài thuộc chương **Action (bổ sung 2)** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Chúng ta sử dụng mô hình **subject – action – resource – context** để thiết kế quyền export; phân biệt authentication với authorization; kết hợp RBAC, ABAC, quyền theo đối tượng và tenant; đồng thời thực thi chính sách, quản lý file kết quả, kiểm toán và kiểm thử tại server.
+This lesson belongs to the **Action (supplement 2)** chapter of module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. We use the **subject – action – resource – context** model to design export permissions; distinguish authentication from authorization; combine RBAC, ABAC, object-level, and tenant permissions; and enforce policies, manage output files, audit, and test on the server.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `document:export` khác `document:read`, `document:list` và `document:download`.
-- Xác định chủ thể, action, tập tài nguyên và ngữ cảnh khi một request yêu cầu export.
-- Kết hợp quyền gọi chức năng với **row-level, object-level và field-level authorization** để giới hạn kết quả.
-- Thiết kế API export đồng bộ hoặc bất đồng bộ, bảo vệ cả thao tác **tạo job**, **thực thi job**, **xem trạng thái** và **tải file**.
-- Ngăn truy cập chéo tenant, vượt phạm vi bộ lọc, IDOR/BOLA, quyền bị thu hồi, rò dữ liệu qua file tạm và những lỗ hổng định dạng xuất.
-- Xây dựng kiểm thử có thể chứng minh dữ liệu đã xuất chỉ nằm trong phạm vi mà chủ thể thực sự được phép nhận.
+- Explain why `document:export` differs from `document:read`, `document:list`, and `document:download`.
+- Identify the subject, action, resource set, and context when a request asks for an export.
+- Combine function-level permission with **row-level, object-level, and field-level authorization** to restrict results.
+- Design synchronous or asynchronous export APIs, protecting **job creation**, **job execution**, **status viewing**, and **file download**.
+- Prevent cross-tenant access, filter scope bypass, IDOR/BOLA, revoked-permission abuse, temporary file leakage, and export format vulnerabilities.
+- Build tests proving that exported data stays strictly within the scope the subject is genuinely allowed to receive.
 
-## 2. Export action là gì?
+## 2. What is an export action?
 
-**Export action** là hành động lấy một tập tài nguyên, chọn hoặc biến đổi dữ liệu rồi tạo đầu ra có thể chuyển ra ngoài hệ thống: CSV, JSON, XLSX, PDF, ZIP, báo cáo định kỳ hoặc file đưa sang dịch vụ tích hợp. Hành động này thường bao gồm ít nhất ba khả năng: **đọc dữ liệu nguồn**, **đóng gói dữ liệu theo định dạng**, và **phát hành kết quả** cho một chủ thể hoặc đích nhận cụ thể.
+**Export action** is the operation of fetching a collection of resources, selecting or transforming data, and producing output transferable outside the system: CSV, JSON, XLSX, PDF, ZIP, scheduled reports, or files sent to integration services. This action typically involves at least three capabilities: **reading source data**, **packaging data in a format**, and **releasing the result** to a specific subject or destination.
 
-| Action | Tác dụng | Câu hỏi phân quyền trọng tâm |
+| Action | Effect | Central authorization question |
 | --- | --- | --- |
-| `document:read` | Xem một tài liệu | Actor được xem **đối tượng này** không? |
-| `document:list` | Liệt kê các đối tượng | Tập kết quả nào được phép hiển thị? |
-| `document:download` | Tải nội dung một tài liệu | Actor được nhận **file gốc hoặc bản dựng** của tài liệu này không? |
-| `document:export` | Tổng hợp nhiều tài liệu hoặc trường dữ liệu thành file xuất | Actor được **xuất tập dữ liệu nào, cột nào, theo định dạng nào**? |
-| `export:download` | Lấy file export đã tạo | Actor có quyền nhận **đúng artifact/job** này tại thời điểm tải không? |
-| `export:share` | Chia sẻ kết quả cho người khác hoặc đích ngoài hệ thống | Actor được phép phát hành dữ liệu cho **đối tượng nhận** đó không? |
+| `document:read` | View one document | Is the actor allowed to view **this object**? |
+| `document:list` | List objects | Which result set is allowed to be displayed? |
+| `document:download` | Download content of one document | Is the actor allowed to receive the **original or rendered file** of this document? |
+| `document:export` | Aggregate multiple documents or fields into an export file | Which **dataset, columns, and format** is the actor allowed to export? |
+| `export:download` | Retrieve a generated export file | Is the actor permitted to receive **this exact artifact/job** at download time? |
+| `export:share` | Share output with others or external destinations | Is the actor allowed to release data to that **recipient**? |
 
-Đây là các tên quyền minh họa; ứng dụng có thể đặt tên khác nhưng nên thống nhất trong policy và mã. Không nên suy ra `document:export` chỉ từ HTTP method hoặc từ việc UI đang hiển thị nút **Export**.
+These are illustrative permission names; applications may choose different names but should stay consistent across policies and code. Never infer `document:export` merely from the HTTP method or from the UI showing an **Export** button.
 
-### Vì sao quyền đọc không tự động là quyền export?
+### Why read permission is not automatically export permission
 
-Export làm tăng quy mô và khả năng lưu chuyển dữ liệu. Có ít nhất bốn khác biệt:
+Export increases both data scale and portability. There are at least four differences:
 
-1. **Số lượng:** một request export có thể thu thập hàng nghìn đối tượng, trong khi màn hình xem chỉ tải từng trang.
-2. **Độ chi tiết:** file xuất có thể gồm trường ẩn trên UI, dữ liệu nhạy cảm hoặc cột phụ dùng cho phân tích.
-3. **Tính bền vững:** file vẫn có thể tồn tại sau khi user đóng phiên, thay đổi role hoặc tài liệu gốc bị thu hồi quyền.
-4. **Khả năng chuyển giao:** file có thể gửi đi, đính kèm, nhập vào bảng tính hoặc tải xuống nhiều lần.
+1. **Volume:** a single export request can gather thousands of objects, whereas a viewing screen loads one page at a time.
+2. **Granularity:** an export file may include fields hidden on the UI, sensitive data, or auxiliary analytical columns.
+3. **Persistence:** the file can continue existing after the user closes their session, changes roles, or has access to the original document revoked.
+4. **Transferability:** the file can be emailed, attached, imported into spreadsheets, or downloaded multiple times.
 
-Vì thế, chính sách tốt thường yêu cầu **cả quyền thực hiện action export lẫn quyền đọc từng tài nguyên/trường được đưa vào kết quả**. Quyền export không cấp phép vượt qua ranh giới object-level authorization.
+Therefore, a sound policy typically requires **both permission to perform the export action and permission to read each resource/field included in the result**. Export permission does not authorize bypassing object-level authorization boundaries.
 
-## 3. Subject – action – resource – context của một request export
+## 3. Subject – action – resource – context of an export request
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```http
 POST /api/tenants/tenant-A/exports
@@ -62,61 +62,61 @@ Content-Type: application/json
 }
 ```
 
-Các thành phần dùng để quyết định:
+Components used to decide:
 
-| Thành phần | Giá trị minh họa | Nguồn đáng tin cậy |
+| Component | Illustrative value | Trusted source |
 | --- | --- | --- |
-| **Subject** | `user-17`, tenant principal `tp-A-17`, role `analyst` | Session/token đã xác thực và membership được server kiểm chứng |
-| **Action** | `document:export` | Route và chức năng nghiệp vụ do server định nghĩa |
-| **Resource** | Tập tài liệu thuộc `project-7`, tenant A | Truy vấn và quan hệ project/document trong database |
-| **Context** | Tenant đích, loại dữ liệu, nhãn bảo mật, format, thời điểm, chính sách tổ chức | Request đã validate **kết hợp** thuộc tính từ nguồn tin cậy |
-| **Output artifact** | File CSV và export job | Server tạo; cũng là tài nguyên cần phân quyền riêng |
+| **Subject** | `user-17`, tenant principal `tp-A-17`, role `analyst` | Authenticated session/token and server-verified membership |
+| **Action** | `document:export` | Route and business operation defined by the server |
+| **Resource** | Set of documents in `project-7`, tenant A | Database queries and project/document relationships |
+| **Context** | Target tenant, data type, security labels, format, time, organization policy | Validated request **combined with** attributes from trusted sources |
+| **Output artifact** | CSV file and export job | Created by server; also a resource needing separate authorization |
 
-`tenant-A`, `project-7`, `columns` và `filters` trong request là **yêu cầu của client**, không phải bằng chứng rằng chủ thể được phép xuất tất cả dữ liệu tương ứng. Server phải dùng chúng như điều kiện **thu hẹp** phạm vi đã được cấp, không như giấy phép mở rộng.
+`tenant-A`, `project-7`, `columns`, and `filters` in the request are **client requests**, not proof that the subject is allowed to export all matching data. The server must treat them as conditions that **narrow** the granted scope, never as a license to expand it.
 
-Một mô hình quyết định:
+A decision model:
 
 ```text
-ALLOW export(request) chỉ khi:
-  actor đã xác thực;
-  actor có tenant principal active trong tenant đích;
-  role/grant cho phép action document:export;
-  project và các đối tượng liên quan thuộc đúng tenant;
-  dữ liệu thực tế thỏa policy read/export theo từng object;
-  từng cột dữ liệu được policy cho phép phát hành;
-  các giới hạn context (classification, mục đích, quota...) hợp lệ;
-  các obligation bắt buộc trước khi phát hành được hoàn tất.
-Nếu một điều kiện bắt buộc không thỏa: DENY hoặc thu hẹp kết quả
-theo hợp đồng export đã công bố.
+ALLOW export(request) only when:
+  actor is authenticated;
+  actor has an active tenant principal in the target tenant;
+  role/grant permits action document:export;
+  project and related objects belong to the right tenant;
+  actual data satisfies read/export policy per object;
+  each data column is permitted for release by policy;
+  context constraints (classification, purpose, quota...) are valid;
+  mandatory pre-release obligations are completed.
+If any mandatory condition fails: DENY or narrow results
+according to the published export contract.
 ```
 
-**Thiết kế rõ ngữ nghĩa “xuất một phần”:** một số sản phẩm xuất **chỉ các bản ghi mà user được phép xem**; sản phẩm khác từ chối nếu tập yêu cầu bao gồm bản ghi ngoài quyền. Cả hai cách đều có thể hợp lệ nếu policy và thông báo nhất quán. Không được âm thầm làm lộ các bản ghi bị cấm. Nếu filter chỉ đến một project mà actor không được phép biết tồn tại, nên từ chối/ẩn sự tồn tại thay vì trả chi tiết về project.
+**Design “partial export” semantics clearly:** some products export **only records the user is allowed to view**; others deny if the requested set includes unauthorized records. Both approaches can be valid if policies and messages are consistent. Never silently leak forbidden records. If a filter points to a project whose existence the actor is not permitted to know, deny or hide its existence rather than returning project details.
 
-## 4. Các lớp kiểm soát quyền cho export
+## 4. Authorization control layers for export
 
-| Lớp | Điều kiện minh họa | Lỗi nếu bỏ qua |
+| Layer | Illustrative condition | Bug if omitted |
 | --- | --- | --- |
-| **Authentication** | Token/session còn hợp lệ | Người chưa xác thực tạo job xuất dữ liệu |
-| **Function-level RBAC** | `analyst` có `document:export`, `viewer` không có | User gọi trực tiếp endpoint export dù UI đã ẩn nút |
-| **Tenant boundary** | User thuộc tenant A; query chỉ lấy tài liệu thuộc A | Export dữ liệu tenant khác bằng cách đổi `tenantId` |
-| **Object-/row-level** | Project được tham gia, tài liệu có owner/ACL cho phép | Xuất tài liệu private của đồng nghiệp |
-| **ABAC** | `classification != RESTRICTED`, `status=PUBLISHED` nếu policy quy định | Export dữ liệu mật hoặc bản nháp ngoài phạm vi |
-| **Field-level** | `analyst` chỉ được xuất các cột không nhạy cảm | File có `ownerEmail`, định danh cá nhân dù UI không hiển thị |
-| **Export limits** | Giới hạn số dòng, dung lượng, tần suất, định dạng | Trích xuất ồ ạt hoặc làm cạn tài nguyên xử lý |
-| **Artifact-level** | Chỉ người được cấp quyền xem job/file tương ứng | Đoán `exportId` để tải file của người khác |
+| **Authentication** | Token/session is valid | Unauthenticated party creates data export job |
+| **Function-level RBAC** | `analyst` has `document:export`, `viewer` does not | User calls export endpoint directly despite hidden UI button |
+| **Tenant boundary** | User belongs to tenant A; query fetches only A's documents | Exporting another tenant's data by changing `tenantId` |
+| **Object-/row-level** | Joined project, document has allowing owner/ACL | Exporting a colleague's private documents |
+| **ABAC** | `classification != RESTRICTED`, `status=PUBLISHED` if policy requires | Exporting restricted data or out-of-scope drafts |
+| **Field-level** | `analyst` may export only non-sensitive columns | File includes `ownerEmail`, personal identifiers hidden in UI |
+| **Export limits** | Limits on row count, size, frequency, format | Mass extraction or exhausting processing resources |
+| **Artifact-level** | Only authorized users view corresponding job/file | Guessing `exportId` to download someone else's file |
 
-**Defense in depth:** API có thể xác minh quyền tạo export; service áp dụng chính sách nghiệp vụ; repository/SQL lọc bản ghi; serializer chọn các cột được phép; object storage bảo vệ file phát hành. Kiểm tra ở gateway hoặc trên frontend không thay thế các lớp này.
+**Defense in depth:** the API can verify export creation rights; the service enforces business policy; the repository/SQL filters records; the serializer picks allowed columns; object storage protects the published file. Checks at the gateway or frontend do not replace these layers.
 
-### RBAC, ABAC và quyền theo đối tượng phối hợp
+### Combining RBAC, ABAC, and object-level permissions
 
-Ví dụ một policy:
+Example policy:
 
-- `analyst` trong tenant A được gọi `document:export` với định dạng CSV.
-- Chỉ tài liệu thuộc **project mà analyst đang có quyền đọc**, với `state=PUBLISHED` và `classification=INTERNAL`, mới được xuất.
-- `id`, `title`, `status` được phép xuất; `ownerEmail` và `personalPhone` cần một quyền khác hoặc phải được loại bỏ.
-- `admin` tenant A có thể có phạm vi rộng hơn theo chính sách, nhưng không tự động được truy cập tenant B.
+- `analyst` in tenant A may invoke `document:export` in CSV format.
+- Only documents in **projects the analyst has read access to**, with `state=PUBLISHED` and `classification=INTERNAL`, may be exported.
+- `id`, `title`, `status` are exportable; `ownerEmail` and `personalPhone` require a different permission or must be stripped.
+- `admin` of tenant A may have broader scope per policy, yet still cannot automatically access tenant B.
 
-Một file export hợp lệ là **giao** của các tập sau:
+A valid export file is the **intersection** of these sets:
 
 ```text
 ExportRows =
@@ -130,33 +130,33 @@ ExportColumns =
   ∩ FieldAuthorizedColumns
 ```
 
-Đồng thời, action `document:export` phải được cấp độc lập. Nếu người gọi yêu cầu một cột bị cấm, API có thể từ chối request với lỗi đã chuẩn hóa hoặc bỏ cột theo hợp đồng đã công bố; **không tự xuất toàn bộ entity rồi mong phía client loại bỏ**.
+At the same time, the `document:export` action must be granted independently. If the caller requests a forbidden column, the API may reject the request with a standardized error or drop the column per published contract; **never export the full entity expecting the client to strip fields**.
 
-## 5. Vòng đời export: từ request đến file tải xuống
+## 5. Export lifecycle: from request to downloaded file
 
-Export nhỏ có thể trả file ngay, nhưng export lớn thường chạy thành **job bất đồng bộ**. Khi đó, kết quả không còn gói trong một request HTTP: quyền phải được bảo vệ xuyên suốt vòng đời job và artifact.
+Small exports may return a file immediately, while large exports typically run as **asynchronous jobs**. In that case, the output is no longer confined to a single HTTP request: permissions must be protected across the entire job and artifact lifecycle.
 
 ```mermaid
 flowchart TD
-    A["Client yêu cầu export"] --> B["Authentication + resolve tenant principal"]
-    B --> C{"Có quyền document:export?"}
-    C -- "Không" --> X["Deny; audit phù hợp"]
-    C -- "Có" --> D["Validate format, filters, columns, quota"]
-    D --> E["Tạo job QUEUED trong đúng tenant"]
-    E --> F["Worker nhận job bằng service identity"]
-    F --> G{"Kiểm tra lại quyền và policy?"}
-    G -- "Không" --> Y["Cancel/deny; không phát dữ liệu"]
-    G -- "Có" --> H["Truy vấn theo tenant + object/ABAC scope"]
-    H --> I["Project đúng các field được phép; tạo file riêng tư"]
-    I --> J["Lưu artifact với expiry và audit"]
-    J --> K{"User yêu cầu download và còn quyền?"}
-    K -- "Không" --> Y
-    K -- "Có" --> L["Phát file qua endpoint bảo vệ hoặc URL ngắn hạn"]
+    A["Client requests export"] --> B["Authentication + resolve tenant principal"]
+    B --> C{"Has document:export permission?"}
+    C -- "No" --> X["Deny; audit appropriately"]
+    C -- "Yes" --> D["Validate format, filters, columns, quota"]
+    D --> E["Create QUEUED job in right tenant"]
+    E --> F["Worker picks up job with service identity"]
+    F --> G{"Re-verify permissions and policy?"}
+    G -- "No" --> Y["Cancel/deny; do not emit data"]
+    G -- "Yes" --> H["Query with tenant + object/ABAC scope"]
+    H --> I["Project only permitted fields; create private file"]
+    I --> J["Store artifact with expiry and audit"]
+    J --> K{"User requests download and still authorized?"}
+    K -- "No" --> Y
+    K -- "Yes" --> L["Deliver file via protected endpoint or short-lived URL"]
 ```
 
-### Bước 1 — Tạo yêu cầu
+### Step 1 — Create request
 
-API xác thực actor và resolve tenant principal đang hoạt động. Sau đó kiểm tra action export, quyền với phạm vi được chọn, schema đầu vào và quota. Một request có thể nhận:
+The API authenticates the actor and resolves the active tenant principal. Then it checks the export action, permissions on the selected scope, input schema, and quotas. A request may receive:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -168,36 +168,36 @@ Content-Type: application/json
 }
 ```
 
-`202 Accepted` cho biết job **đã được nhận**, chưa có nghĩa file được tạo thành công hoặc đã hoàn tất toàn bộ nghĩa vụ bảo mật. Endpoint nên trả ID khó đoán, nhưng **ID khó đoán không thay thế authorization**.
+`202 Accepted` indicates the job **has been accepted**, not that the file was generated successfully or that all security obligations are complete. The endpoint should return hard-to-guess IDs, though **unpredictable IDs do not replace authorization**.
 
-### Bước 2 — Worker xử lý
+### Step 2 — Worker processing
 
-Worker sử dụng một **service identity** có quyền tối thiểu để lấy job và tạo artifact. Nó phải được gắn tenant và subject đã yêu cầu, đọc chính sách còn hiệu lực và áp dụng kiểm tra đối tượng/field. Không mặc định rằng mọi công việc trong queue đều an toàn chỉ vì API đã kiểm tra lúc enqueue.
+The worker uses a **least-privilege service identity** to claim the job and build the artifact. It must remain bound to the requesting tenant and subject, read currently active policies, and enforce object/field checks. Never assume every task in the queue is safe merely because the API checked at enqueue time.
 
-### Bước 3 — Lưu file xuất
+### Step 3 — Store export file
 
-File cần lưu ở **private storage** với tenant/job binding, phân quyền truy cập, mã hóa phù hợp, TTL và chính sách xóa. Tránh ghi file vào thư mục web công khai hoặc đặt đường dẫn dự đoán được. Filename, metadata và object key không nên tiết lộ nội dung nhạy cảm.
+Files must be stored in **private storage** with tenant/job binding, access control, appropriate encryption, TTL, and deletion policies. Avoid writing files into public web directories or predictable paths. Filenames, metadata, and object keys must not leak sensitive content.
 
-### Bước 4 — Xem trạng thái và tải file
+### Step 4 — View status and download file
 
-`GET /api/tenants/:tenantId/exports/:exportId` và endpoint tải file là **hai bề mặt phân quyền riêng**. Server phải kiểm tra user thuộc tenant, có quyền xem job này (ví dụ là requester hoặc export admin) và còn được phép nhận nội dung artifact. Sau kiểm tra, có thể stream qua server hoặc phát URL ký với thời hạn ngắn. **URL ký còn hiệu lực có thể tiếp tục được sử dụng độc lập với session**, vì vậy phải lựa chọn TTL và cơ chế thu hồi phù hợp mức độ nhạy cảm; không giả định đóng session tự thu hồi mọi URL đã phát hành.
+`GET /api/tenants/:tenantId/exports/:exportId` and the file download endpoint are **two separate authorization surfaces**. The server must check that the user belongs to the tenant, is allowed to view this job (e.g., requester or export admin), and is still permitted to receive the artifact content. After checking, it may stream through the server or issue a short-lived signed URL. **A valid signed URL can continue to be used independently of the session**, so choose TTLs and revocation mechanisms matching sensitivity; never assume closing a session revokes all issued URLs.
 
-### Bước 5 — Hết hạn và dọn dẹp
+### Step 5 — Expiration and cleanup
 
-Job/artifact đi qua các trạng thái như `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`, `EXPIRED`. Các thay đổi cần idempotent, có audit và được xử lý khi retry. Khi artifact hết hạn, việc đã có quyền tạo job trước đó không làm file tồn tại vĩnh viễn.
+Jobs/artifacts move through statuses like `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`, `EXPIRED`. State transitions must be idempotent, audited, and safe on retry. Once an artifact expires, previously holding job creation permission does not make the file persist forever.
 
-## 6. Lọc ngay trong truy vấn dữ liệu
+## 6. Filtering directly inside data queries
 
-Một lỗi thường gặp: kiểm tra `document:export` đúng rồi chạy:
+A common bug: checking `document:export` properly and then running:
 
 ```sql
--- SAI: lấy toàn bộ dữ liệu thuộc tenant, bỏ qua quyền object/field.
+-- WRONG: fetches all tenant data, bypassing object/field permissions.
 SELECT *
 FROM documents
 WHERE tenant_id = :tenant_id;
 ```
 
-Nếu `analyst` chỉ được xuất tài liệu đã xuất bản trong các project mà họ tham gia, truy vấn phải giới hạn đúng điều kiện. Ví dụ giả định bảng `project_memberships` lưu quyền project đang hoạt động và tài liệu có `visibility=TENANT` hoặc do principal sở hữu:
+If an `analyst` may only export published documents in projects they belong to, the query must enforce those exact constraints. Example assuming a `project_memberships` table stores active project permissions and documents have `visibility=TENANT` or are owned by the principal:
 
 ```sql
 SELECT
@@ -229,23 +229,23 @@ WHERE d.tenant_id = :tenant_id
 ORDER BY d.id;
 ```
 
-Đây là truy vấn **minh họa một chính sách cụ thể**, không phải cách diễn đạt đủ mọi ACL hoặc ABAC. Trước khi chạy, server phải xác minh `principal_id` thuộc đúng tenant và có action `document:export`. Nếu hệ thống có nhóm, chia sẻ trực tiếp, rule theo nhãn dữ liệu hoặc quyền cấp hàng, chúng phải được áp dụng trong phạm vi dữ liệu xuất.
+This query **illustrates one specific policy**, not a complete representation of every ACL or ABAC model. Before running it, the server must verify `principal_id` belongs to the right tenant and has the `document:export` action. If the system supports groups, direct shares, data-label rules, or row-level grants, they must be incorporated into the export data scope.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **Gắn tenant vào mỗi quan hệ liên quan** khi truy vấn; không ghép project của A với document của B chỉ vì ID trùng.
-2. **Kết hợp filter của client bằng AND** với phạm vi được cấp, không dùng filter để vô tình nới điều kiện authorization bằng OR.
-3. **Chỉ chọn trường được phép**, tránh `SELECT *` rồi serialize toàn bộ bản ghi.
-4. **Stream/chunk dữ liệu theo điều kiện quyền** đối với tập lớn; không tải mọi dữ liệu vào bộ nhớ rồi mới lọc bằng frontend.
-5. **Bảo vệ cả metadata** như row count, tên file, tên project, nội dung error và tiến độ nếu chúng có thể làm lộ tài nguyên.
+1. **Bind tenant on every related relation** in queries; never join tenant A's project with tenant B's document merely because IDs match.
+2. **Combine client filters with AND** against the granted scope; never let filters accidentally widen authorization via OR.
+3. **Select only permitted columns**, avoiding `SELECT *` and serializing the full record.
+4. **Stream/chunk data under permission constraints** for large datasets; never load everything into memory and filter on the frontend.
+5. **Protect metadata too**, such as row counts, filenames, project names, error messages, and progress if they can reveal unauthorized resources.
 
-Với chính sách phức tạp, có thể dùng query builder được kiểm chứng, Row Level Security hoặc policy engine. Nhưng phải xác định rõ phần nào tạo **decision**, phần nào tạo **data-filter predicate**, và cách bảo đảm hai phần tương đương khi policy thay đổi. Không được chấp nhận một chuỗi `WHERE` tùy ý từ client.
+For complex policies, a verified query builder, Row Level Security, or policy engine can be used. Clearly define which part produces the **decision**, which part produces the **data-filter predicate**, and how to guarantee equivalence when policies evolve. Never accept an arbitrary `WHERE` string from the client.
 
-## 7. Thiết kế API và thực thi ở server
+## 7. API design and server-side enforcement
 
-Ví dụ dưới đây dùng TypeScript giả lập. Các interface `repository`, `queue`, `storage` và `policy` biểu diễn hợp đồng cần triển khai, không phải API mặc định của thư viện.
+The examples below use pseudocode TypeScript. Interfaces like `repository`, `queue`, `storage`, and `policy` represent contracts to implement, not default library APIs.
 
-### Tạo export job
+### Creating an export job
 
 ```ts
 type ExportFormat = "csv" | "json";
@@ -259,7 +259,7 @@ type ExportRequest = {
 };
 
 async function createDocumentExport(req: Request, res: Response) {
-  const actor = requireAuthenticatedActor(req); // 401 nếu cần
+  const actor = requireAuthenticatedActor(req); // 401 if needed
   const tenantId = parseTenantId(req.params.tenantId);
   const principal = await principals.findActiveInTenant({
     actorId: actor.id,
@@ -271,11 +271,11 @@ async function createDocumentExport(req: Request, res: Response) {
     throw new ForbiddenError();
   }
 
-  // Runtime schema validation: format, cột, bộ lọc, kích thước yêu cầu.
+  // Runtime schema validation: format, columns, filters, request size.
   const input: ExportRequest = validateExportRequest(req.body);
   if (input.projectId &&
       !await policy.canReadProject(principal, tenantId, input.projectId)) {
-    throw new NotFoundError(); // Nếu cần ẩn sự tồn tại project
+    throw new NotFoundError(); // If hiding project existence is needed
   }
 
   const allowedColumns = policy.allowedExportColumns(principal, tenantId);
@@ -301,9 +301,9 @@ async function createDocumentExport(req: Request, res: Response) {
 }
 ```
 
-**Lưu ý về tính nhất quán của enqueue:** nếu tạo job trong database rồi gửi message sang queue độc lập, phải xử lý trường hợp DB commit nhưng queue thất bại. Có thể lưu sự kiện vào **transactional outbox** trong cùng transaction tạo job, sau đó chuyển sang queue theo cơ chế retry. Trong ví dụ, `enqueueDurably` biểu diễn nhu cầu bảo đảm này; triển khai thực tế không được giả định hai hệ thống tự có transaction chung.
+**Note on enqueue consistency:** if creating a job in the database and then publishing a message to a separate queue, handle the case where the DB commits yet queue publishing fails. Events can be saved to a **transactional outbox** within the job-creation transaction and relayed to the queue with retries. In the example, `enqueueDurably` represents this guarantee; production code must not assume two separate systems share a transaction automatically.
 
-### Worker tạo artifact
+### Worker generating the artifact
 
 ```ts
 async function generateExport(exportJobId: string, tenantId: string) {
@@ -334,7 +334,7 @@ async function generateExport(exportJobId: string, tenantId: string) {
     return;
   }
 
-  // Truy vấn nguồn luôn gắn tenant, principal và bộ lọc do server xử lý.
+  // Source query always binds tenant, principal, and server-validated filters.
   const rows = repository.streamExportableDocuments({
     tenantId: job.tenantId,
     principalId: principal.id,
@@ -342,8 +342,8 @@ async function generateExport(exportJobId: string, tenantId: string) {
     filters: job.filters
   });
 
-  // Bộ dựng file chỉ cho phép các cột đã được xác nhận.
-  // Writer xử lý CSV injection/escaping, giới hạn byte và số dòng.
+  // File builder permits only confirmed columns.
+  // Writer handles CSV injection/escaping, byte limits, and row limits.
   const output = await exportWriter.renderPrivate(rows, {
     columns: job.columns,
     format: job.format,
@@ -351,8 +351,8 @@ async function generateExport(exportJobId: string, tenantId: string) {
     maxBytes: 50_000_000
   });
 
-  // Nếu chính sách yêu cầu quyền còn hiệu lực trước khi phát hành,
-  // kiểm tra lại và chỉ phát artifact khi đủ điều kiện.
+  // If policy requires permissions to remain valid before release,
+  // re-check and publish the artifact only when conditions are met.
   await releasePolicy.assertStillAuthorized(job);
   await artifactStore.putPrivate({
     tenantId: job.tenantId,
@@ -364,13 +364,13 @@ async function generateExport(exportJobId: string, tenantId: string) {
 }
 ```
 
-Mã mô tả ý tưởng, **chưa phải thuật toán transaction đầy đủ**. Cần giải quyết việc worker crash sau `putPrivate` nhưng trước `markCompleted`, việc quyền thay đổi giữa lần kiểm tra cuối và phát file, duplicate message và giới hạn tài nguyên trong quá trình stream. Trong hệ thống thực, thường dùng state machine job có fencing/lease, idempotency key, private temporary object, thao tác publish có điều kiện và job cleanup để tránh orphan artifact.
+This code illustrates the concept, **not a complete transaction algorithm**. You still need to handle worker crashes after `putPrivate` before `markCompleted`, permission changes between the final check and file release, duplicate messages, and resource limits while streaming. Production systems typically use a job state machine with fencing/leases, idempotency keys, private temporary objects, conditional publish operations, and cleanup jobs to prevent orphan artifacts.
 
-Quan trọng nhất, `streamExportableDocuments` phải thực thi **policy đọc theo từng hàng** bằng predicate đáng tin cậy hoặc bằng bộ lọc đã được kiểm thử. Nếu chỉ nhận một `principalId` nhưng repository không thực sự lọc ACL/tenant/ABAC, worker vẫn có thể xuất sai. Việc job đã được tạo bởi user có quyền export không thay thế quyết định trên từng tài nguyên.
+Most importantly, `streamExportableDocuments` must enforce the **row-level read policy** via a trusted predicate or thoroughly tested filter. Passing `principalId` to a repository that fails to actually filter ACL/tenant/ABAC still results in unauthorized exports. The fact that a job was created by a user with export permission does not replace per-resource decisions.
 
-### Xem trạng thái và tải xuống
+### Viewing status and downloading
 
-Một handler tải file cần bảo vệ **job như một resource**:
+A download handler must protect the **job as a resource**:
 
 ```ts
 async function downloadExport(req: Request, res: Response) {
@@ -391,7 +391,7 @@ async function downloadExport(req: Request, res: Response) {
   const isExportAdmin = policy.can(principal, "export:manage", job);
   if (!ownsJob && !isExportAdmin) throw new NotFoundError();
 
-  // Quyền nhận artifact được kiểm tra tại thời điểm download.
+  // Artifact receipt permission is checked at download time.
   if (!policy.can(principal, "export:download", job)) {
     throw new ForbiddenError();
   }
@@ -406,139 +406,139 @@ async function downloadExport(req: Request, res: Response) {
 }
 ```
 
-Các thao tác `recordExportDownload` và `streamAuthorizedArtifact` phải tuân thủ **obligation bắt buộc** và xử lý lỗi theo chính sách. Nếu cần audit bền vững **trước** khi phát hành, không được dùng fire-and-forget. Tương tự, khi dùng signed URL phải bảo vệ việc cấp URL, giới hạn TTL/phạm vi và hiểu rằng URL bị chia sẻ có thể được dùng trong thời gian hiệu lực.
+`recordExportDownload` and `streamAuthorizedArtifact` must satisfy **mandatory obligations** and handle errors per policy. If durable auditing is required **before** release, never use fire-and-forget. Similarly, when using signed URLs, protect URL issuance, restrict TTL/scope, and understand that a shared URL can be used while valid.
 
-## 8. Job được tạo khi có quyền, nhưng quyền thay đổi sau đó
+## 8. Job created when authorized, but permissions change later
 
-Đối với export bất đồng bộ, phải xác định rõ **thời điểm chính sách được kiểm tra**. Có ba mốc thường thấy:
+For asynchronous exports, clearly define **when policies are checked**. Three common checkpoints exist:
 
-| Thời điểm | Điều cần kiểm tra | Rủi ro nếu bỏ qua |
+| Checkpoint | What to check | Risk if skipped |
 | --- | --- | --- |
-| **Lúc tạo job** | Authentication, tenant, action, filters, columns, quota | Actor không đủ quyền vẫn tạo được job |
-| **Lúc worker đọc dữ liệu** | Membership/role hiện hành, phạm vi object/field, dữ liệu và policy tại thời điểm xử lý | Role đã bị thu hồi nhưng worker vẫn xuất |
-| **Lúc phát/tải artifact** | Quyền trên job, trạng thái và thời hạn artifact, chính sách cấp quyền download | File tạo trước đây tiếp tục bị tải sau khi thu hồi quyền |
+| **At job creation** | Authentication, tenant, action, filters, columns, quota | Unauthorized actor creates jobs |
+| **When worker reads data** | Current membership/role, object/field scope, data, and policy at processing time | Role was revoked yet worker still exports |
+| **At artifact release/download** | Permission on job, artifact status and expiration, download policy | Previously created file remains downloadable after revocation |
 
-Ví dụ: user yêu cầu xuất lúc 09:00, bị thu hồi `document:export` lúc 09:02, job bắt đầu lúc 09:05. Nếu hợp đồng bảo mật yêu cầu quyền phải còn hiệu lực khi xử lý, worker cần hủy job. Đối với artifact đã tạo lúc 09:01, endpoint download có thể phải chặn yêu cầu mới sau khi quyền bị thu hồi.
+Example: a user requests an export at 09:00, has `document:export` revoked at 09:02, and the job starts at 09:05. If the security contract requires permissions to remain valid during processing, the worker must cancel the job. For an artifact already created at 09:01, the download endpoint may have to block new requests after permission revocation.
 
-Có hai lựa chọn chính sách phổ biến:
+Two common policy choices exist:
 
-- **Kiểm tra quyền hiện hành khi sử dụng:** bảo vệ tốt hơn trước thu hồi quyền nhưng cần truy vấn lại và xử lý hủy/sửa job đang chạy.
-- **Snapshot quyền tại thời điểm được duyệt:** đôi khi phù hợp báo cáo có kiểm soát, nhưng phải có thời hạn, phạm vi rõ ràng và được chấp thuận theo yêu cầu nghiệp vụ; không nên dùng ngầm định để bỏ qua thu hồi quyền.
+- **Check current permissions at time of use:** protects better against revocation, though requires re-querying and handling cancellation/adjustment of running jobs.
+- **Permission snapshot at approval time:** sometimes suits controlled reporting, yet must have explicit time bounds, scope, and business sign-off; never use implicitly to bypass revocation.
 
-Dù chọn cách nào, **dữ liệu đã tải xuống không thể được thu hồi bằng việc hủy token hoặc xóa file trên server**. Do đó cần giới hạn phạm vi export, thời gian lưu artifact, số lượt tải, định dạng và kênh chia sẻ trước khi phát hành.
+Whichever is chosen, **already-downloaded data cannot be recalled by revoking tokens or deleting server files**. Therefore limit export scope, artifact retention, download count, formats, and sharing channels prior to release.
 
-## 9. Bảo vệ file xuất và các kênh phát hành
+## 9. Protecting export files and delivery channels
 
-File kết quả là **tài nguyên mới**, có thể chứa dữ liệu của nhiều tài nguyên gốc. Khi thiết kế:
+The output file is a **new resource** that can hold data from many source resources. In your design:
 
-1. **Private-by-default:** object storage/container không public; đường dẫn hoặc bucket/object key không tạo quyền xem.
-2. **Tenant-aware binding:** metadata/job và object key được ràng buộc tenant; kiểm tra cả tenant và export ID trước khi tải.
-3. **Người nhận cụ thể:** job có requester/owner hoặc ACL; không mặc định bất kỳ member nào của tenant cũng được tải mọi file export.
-4. **Hết hạn và dọn dẹp:** TTL file, chính sách retention và xử lý artifact bị orphan sau khi job lỗi/hủy.
-5. **Mã hóa và truyền an toàn:** dùng TLS, mã hóa lưu trữ và quản lý khóa phù hợp phân loại dữ liệu.
-6. **Giới hạn tác động:** rate limit, quota, giới hạn số bản ghi/dung lượng, timeout, kiểm soát truy cập hàng loạt.
-7. **Không tiết lộ dữ liệu qua metadata:** response, tên file, object key, nội dung lỗi, logs và metrics không vô tình chứa PII/secret.
+1. **Private-by-default:** object storage/containers must not be public; paths or bucket/object keys must not grant view access.
+2. **Tenant-aware binding:** job metadata and object keys are bound to the tenant; verify both tenant and export ID before download.
+3. **Specific recipients:** jobs have a requester/owner or ACL; never assume any member of the tenant can download every export file.
+4. **Expiration and cleanup:** file TTL, retention policies, and orphan artifact cleanup after job failure/cancellation.
+5. **Encryption and secure transport:** use TLS, encryption at rest, and key management appropriate to data classification.
+6. **Impact limits:** rate limits, quotas, row/byte caps, timeouts, and bulk access controls.
+7. **No data leakage via metadata:** responses, filenames, object keys, error details, logs, and metrics must not accidentally contain PII/secrets.
 
-Nếu export tới email, webhook, SFTP hoặc cloud storage ngoài hệ thống, **đích nhận cũng phải được phân quyền**. Đừng cho user tùy ý truyền URL và để service có quyền mạng rộng gửi dữ liệu đến đó. Hệ thống cần danh sách đích được chấp thuận, xác minh ownership/tenant, kiểm soát truyền tải và chống các rủi ro như SSRF nếu cho cấu hình endpoint mạng.
+If exporting to email, webhook, SFTP, or external cloud storage, **the destination must also be authorized**. Never let users pass arbitrary URLs and let a service with broad network access push data there. The system needs an approved destination list, ownership/tenant verification, transfer controls, and defenses against risks like SSRF when network endpoints are configurable.
 
-### CSV và spreadsheet formula injection
+### CSV and spreadsheet formula injection
 
-Export CSV thường có dữ liệu nhập từ người dùng như tên tài liệu, ghi chú hoặc mã tham chiếu. Nếu một giá trị bắt đầu bằng các ký tự như `=`, `+`, `-` hoặc `@`, một số phần mềm bảng tính có thể xử lý thành **công thức** khi mở file. Việc quote CSV đúng cú pháp chỉ giải quyết separator/dấu nháy; **không tự động vô hiệu hóa công thức**.
+CSV exports often contain user-supplied data such as document names, notes, or reference codes. If a value begins with characters like `=`, `+`, `-`, or `@`, some spreadsheet software may evaluate it as a **formula** when opening the file. Proper CSV quoting only handles delimiters/quotes; **it does not automatically neutralize formulas**.
 
-Biện pháp:
+Mitigations:
 
-- Dùng bộ xuất có xử lý **formula injection** theo định dạng và ứng dụng đích; đưa chuỗi không đáng tin cậy vào kiểu dữ liệu văn bản.
-- Với CSV, cần xử lý cả ký tự điều khiển/khoảng trắng đầu chuỗi, ký tự phân tách và cách phần mềm bảng tính diễn giải ô. Một phương pháp như thêm dấu nháy đơn trước chuỗi nghi ngờ chỉ phù hợp khi đã kiểm thử với ứng dụng đích; không có một mẹo đơn lẻ bảo đảm mọi chương trình đều xử lý giống nhau.
-- Escape đúng dấu nháy kép, dấu phẩy, xuống dòng và chuẩn mã hóa; kiểm thử bằng Excel/LibreOffice hoặc ứng dụng mà tổ chức sử dụng.
-- Nếu export ZIP chứa attachment, chuẩn hóa tên entry và chặn đường dẫn tuyệt đối, `..` hoặc nội dung được dùng làm file path không an toàn.
+- Use an exporter that handles **formula injection** for the target format and application; place untrusted strings into text data types.
+- For CSV, handle leading control characters/whitespace, delimiters, and how spreadsheet applications interpret cells. A technique like prepending a single quote to suspicious strings is only suitable when tested against target applications; no single trick guarantees identical behavior across all programs.
+- Properly escape double quotes, commas, newlines, and character encodings; test with Excel/LibreOffice or the applications your organization uses.
+- If a ZIP export contains attachments, normalize entry names and block absolute paths, `..`, or content usable as unsafe file paths.
 
-Đây là **kiểm soát an toàn định dạng** bổ sung cho authorization. File có nội dung không thực thi công thức vẫn có thể vi phạm phân quyền nếu chứa bản ghi của tenant khác.
+This is a **format-safety control** complementing authorization. A file that executes no formulas can still violate authorization if it contains another tenant's records.
 
-## 10. Audit và obligation của Export action
+## 10. Audits and obligations of the Export action
 
-Đối với dữ liệu quan trọng, policy có thể yêu cầu obligation như ghi audit bền vững, áp dụng redaction, watermark file PDF, gắn nhãn dữ liệu hoặc xác nhận mục đích export. PEP phải thực hiện những nghĩa vụ bắt buộc trước thời điểm phát hành theo hợp đồng; không thể coi `PERMIT` là hoàn thành nếu còn nghĩa vụ bảo vệ chưa được thực thi.
+For critical data, policy may require obligations such as durable auditing, redaction, PDF watermarking, data labeling, or export purpose confirmation. The PEP must fulfill mandatory obligations prior to release per contract; `PERMIT` cannot be considered satisfied if required protective obligations remain unexecuted.
 
-Những sự kiện audit hữu ích:
+Useful audit events:
 
-| Event | Dữ liệu nên ghi | Mục đích |
+| Event | Data to log | Purpose |
 | --- | --- | --- |
-| `export_requested` | actor, tenant principal, tenant, action, filter scope đã chuẩn hóa, policy version, decision | Biết ai yêu cầu tập dữ liệu nào |
-| `export_denied` | actor, tenant, reason code nội bộ, correlation ID | Điều tra và phát hiện hành vi dò quét |
-| `export_started` | job ID, worker identity, tenant, thời điểm | Theo dõi worker và job |
-| `export_completed` | job ID, số dòng, số byte, classification, expiry | Chứng minh phạm vi dữ liệu thực tế được phát hành |
-| `export_downloaded` | actor tải, job ID, tenant, thời điểm, kết quả | Truy vết ai nhận file |
-| `export_cancelled_or_expired` | job ID, nguyên nhân, trạng thái dọn dẹp | Bảo đảm vòng đời file được quản lý |
+| `export_requested` | actor, tenant principal, tenant, action, normalized filter scope, policy version, decision | Know who requested which dataset |
+| `export_denied` | actor, tenant, internal reason code, correlation ID | Investigate and detect probing behavior |
+| `export_started` | job ID, worker identity, tenant, timestamp | Track worker and job |
+| `export_completed` | job ID, row count, byte size, classification, expiry | Prove actual scope of released data |
+| `export_downloaded` | downloading actor, job ID, tenant, timestamp, result | Trace who received the file |
+| `export_cancelled_or_expired` | job ID, reason, cleanup status | Ensure file lifecycle is managed |
 
-Không ghi token, signed URL, nội dung toàn bộ tài liệu, dữ liệu riêng tư hoặc CSV thô vào log. Trường `filters` có thể chứa dữ liệu nhạy cảm; chỉ ghi bản đã chuẩn hóa/redacted theo chính sách. Một export hoàn thành phải có **liên kết kiểm toán giữa request → job → artifact → download**, và các hệ thống logging/observability cần phân quyền đọc tương ứng.
+Never log tokens, signed URLs, full document content, private data, or raw CSV. The `filters` field can contain sensitive data; log only normalized/redacted forms per policy. A completed export must maintain an **audit chain linking request → job → artifact → download**, and logging/observability systems need corresponding read permissions.
 
-## 11. Các lỗ hổng thường gặp
+## 11. Common vulnerabilities
 
-| Lỗ hổng | Kịch bản | Biện pháp chính |
+| Vulnerability | Scenario | Primary mitigation |
 | --- | --- | --- |
-| **BFLA: thiếu quyền chức năng** | `viewer` gọi `/exports` dù không có nút Export | Server kiểm tra action `document:export` |
-| **BOLA/IDOR trên dữ liệu nguồn** | Truyền `projectId`/`documentId` của người khác | Project/object authorization và filter theo tenant tại DB |
-| **BOLA/IDOR trên job** | Đoán `exportId` rồi tải file user khác | Phân quyền riêng trên export job/artifact |
-| **Vượt tenant** | Đổi tenant trong URL nhưng queue/storage dùng tenant của request một cách mù quáng | Tenant principal, binding nhất quán ở job/query/storage |
-| **Field overexposure** | File chứa email hoặc định danh không được phép | Field allowlist và serializer theo policy |
-| **Mass export ngoài dự kiến** | Export hàng triệu bản ghi không giới hạn | Quota, rate limit, giới hạn phạm vi/rows/bytes |
-| **Stale privileges** | Export job chạy sau khi quyền bị thu hồi | Kiểm tra lại ở worker và thời điểm phát hành |
-| **Public artifact / URL quá dài hạn** | Link file xuất bị chia sẻ hoặc index | Private storage, URL ngắn hạn, kiểm soát phát hành |
-| **Insecure CSV/ZIP** | Công thức trong CSV hoặc file path không an toàn trong ZIP | Writer an toàn, validate/escape, kiểm thử định dạng |
-| **Confused deputy** | Service có quyền rộng xuất dữ liệu thay user không được cấp phép | Phân biệt actor, service identity và delegated scope |
-| **Audit bị bỏ qua** | File được phát nhưng event bắt buộc không được lưu | Thực thi obligation, outbox/transaction theo hợp đồng |
-| **Rò qua metadata** | `rowCount`, tên job, lỗi cho biết tài liệu không được xem | Bảo vệ metadata giống tài nguyên nhạy cảm |
+| **BFLA: missing function-level authorization** | `viewer` calls `/exports` despite no Export button | Server checks `document:export` action |
+| **BOLA/IDOR on source data** | Passing another's `projectId`/`documentId` | Project/object authorization and tenant filtering in DB |
+| **BOLA/IDOR on job** | Guessing `exportId` and downloading another user's file | Separate authorization on export job/artifact |
+| **Tenant bypass** | Swapping tenant in URL while queue/storage blindly uses request tenant | Tenant principal, consistent binding across job/query/storage |
+| **Field overexposure** | File includes disallowed email or identifiers | Field allowlist and policy-enforced serializer |
+| **Unintended mass export** | Exporting millions of records unconstrained | Quotas, rate limits, row/byte/scope caps |
+| **Stale privileges** | Export job runs after permissions were revoked | Re-check in worker and at release time |
+| **Public artifact / overly long-lived URL** | Export file link gets shared or indexed | Private storage, short-lived URLs, release controls |
+| **Insecure CSV/ZIP** | Formulas in CSV or unsafe file paths in ZIP | Safe writers, validation/escaping, format testing |
+| **Confused deputy** | Broadly privileged service exports data for unauthorized user | Separate actor, service identity, and delegated scope |
+| **Skipped audit** | File released even though mandatory event failed to save | Enforce obligations, transactional outbox per contract |
+| **Metadata leakage** | `rowCount`, job name, errors reveal unreadable documents | Protect metadata like sensitive resources |
 
-## 12. Kiểm thử Export action
+## 12. Testing the Export action
 
-Thiết lập dữ liệu:
+Data setup:
 
-- Tenant A: Lan là `analyst` có `document:export` và quyền đọc `project-A1`; Minh là `viewer` không có quyền export; Hòa là `admin`.
-- Tenant B: có `project-B1` và tài liệu riêng. Lan không phải member của B.
-- Trong A1 có tài liệu `PUBLISHED/INTERNAL` được phép xuất, `DRAFT` không được xuất, một bản ghi `RESTRICTED` và một tài liệu private không thuộc quyền Lan.
-- Dữ liệu có cột `ownerEmail` bị cấm với Lan, cùng một tiêu đề bắt đầu bằng `=1+1` để kiểm thử công thức.
+- Tenant A: Lan is an `analyst` with `document:export` and read access to `project-A1`; Minh is a `viewer` with no export permission; Hoa is an `admin`.
+- Tenant B: has `project-B1` and its own documents. Lan is not a member of B.
+- A1 contains `PUBLISHED/INTERNAL` exportable documents, unexportable `DRAFT`s, a `RESTRICTED` record, and a private document outside Lan's access.
+- Data includes an `ownerEmail` column forbidden to Lan, plus a title starting with `=1+1` to test formula handling.
 
-| Ca kiểm thử | Request / tình huống | Kỳ vọng |
+| Test case | Request / scenario | Expected |
 | --- | --- | --- |
-| Chưa đăng nhập | POST export không có session/token | `401`; không tạo job |
-| Sai role | Minh gọi trực tiếp POST export | `403`; không tạo job |
-| Đúng quyền | Lan xuất tài liệu được phép của A1 | Job được nhận; file chỉ chứa row/field được phép |
-| Chéo tenant | Lan yêu cầu tenant B hoặc project B1 | Từ chối/ẩn sự tồn tại; không phát dữ liệu B |
-| Gắn filter độc hại | Client truyền `projectId` khác, trường không hỗ trợ hoặc filter trái schema | Validate và từ chối; không mở rộng data scope |
-| Cột bị cấm | Lan yêu cầu `ownerEmail` | Từ chối hoặc loại cột theo hợp đồng, tuyệt đối không đưa giá trị vào file |
-| Bản ghi private | Lan export toàn bộ A1 | Không chứa bản ghi private ngoài quyền |
-| Trạng thái/nhãn bị cấm | Có tài liệu `DRAFT` và `RESTRICTED` | Không xuất nếu policy loại trừ |
-| Đoán job ID | Minh GET job/file của Lan | Không xem được status nhạy cảm hoặc tải file |
-| Tenant trong job không khớp | Gọi `/tenants/B/exports/exp-A` | Không trả artifact A |
-| Quyền bị thu hồi trước khi worker chạy | Disable membership Lan sau khi enqueue | Job bị chặn/hủy theo policy |
-| Quyền bị thu hồi trước download | Lan mất `export:download` sau khi file tạo | Không phát link/file mới |
-| Job bị lỗi hoặc hết hạn | GET download khi `FAILED`/`EXPIRED` | Không trả dữ liệu; status phù hợp sau kiểm tra quyền |
-| Queue gửi message trùng | Worker nhận cùng event nhiều lần | Không tạo artifact/sự kiện ngoài phạm vi dự kiến |
-| Worker crash giữa các bước | Đã upload file tạm nhưng chưa mark completed | Không để file công khai; có retry/cleanup an toàn |
-| Quota | Yêu cầu vượt giới hạn rows/bytes/rate | Bị từ chối hoặc giới hạn trước khi gây tải lớn |
-| CSV injection | Title chứa `=1+1`, tab, xuống dòng, dấu phẩy | Được xuất an toàn dưới dạng dữ liệu, không chạy như công thức |
-| Audit bắt buộc lỗi | Kho audit/outbox không lưu được sự kiện | Không phát file trái obligation; lỗi được ghi nhận phù hợp |
-| Download lặp | Tải nhiều lần trong thời hạn | Mỗi lần đều đi qua kiểm tra quyền/audit theo policy |
+| Unauthenticated | POST export without session/token | `401`; no job created |
+| Wrong role | Minh calls POST export directly | `403`; no job created |
+| Proper permission | Lan exports allowed documents from A1 | Job accepted; file contains only permitted rows/fields |
+| Cross-tenant | Lan requests tenant B or project B1 | Denied/existence hidden; no B data released |
+| Malicious filter injection | Client passes another `projectId`, unsupported field, or schema-invalid filter | Validated and rejected; never widens data scope |
+| Forbidden column | Lan requests `ownerEmail` | Rejected or column stripped per contract, value never enters file |
+| Private records | Lan exports all of A1 | Excludes unauthorized private records |
+| Forbidden status/label | `DRAFT` and `RESTRICTED` documents exist | Excluded if policy forbids |
+| Guessing job ID | Minh GETs Lan's job/file | Cannot view sensitive status or download file |
+| Job tenant mismatch | Calling `/tenants/B/exports/exp-A` | Does not return A's artifact |
+| Permission revoked before worker runs | Disable Lan's membership after enqueue | Job blocked/cancelled per policy |
+| Permission revoked before download | Lan loses `export:download` after file is built | No new link/file issued |
+| Job failed or expired | GET download when `FAILED`/`EXPIRED` | No data returned; appropriate status after permission check |
+| Duplicate queue message | Worker receives same event multiple times | No unintended extra artifacts/events |
+| Worker crash mid-steps | Uploaded temp file but not yet marked completed | File stays private; safe retry/cleanup |
+| Quota | Request exceeds row/byte/rate limits | Rejected or capped before heavy load |
+| CSV injection | Title contains `=1+1`, tab, newline, comma | Exported safely as data, never executed as formula |
+| Mandatory audit failure | Audit/outbox store fails to persist event | File not released against obligation; error recorded properly |
+| Repeated download | Downloading multiple times within validity | Each attempt goes through permission/audit checks per policy |
 
-### Kiểm thử bản ghi thực tế thay vì chỉ mã HTTP
+### Testing actual records instead of only HTTP status codes
 
-Với mỗi ca `ALLOW`, hãy mở file đã xuất và so sánh **tập row ID và tập column** với một oracle có cùng chính sách; không chỉ kiểm tra `202` hoặc `COMPLETED`. Với ca `DENY`, xác minh không có artifact, dữ liệu trong storage hoặc thông báo chứa thông tin ngoài quyền. Kiểm tra list, search, export, count và download bằng **cùng cặp actor–tenant–resource** để bắt trường hợp chính sách không nhất quán.
+For every `ALLOW` case, open the exported file and compare the **set of row IDs and set of columns** against an oracle implementing the same policy; do not check only `202` or `COMPLETED`. For `DENY` cases, verify that no artifact, storage data, or error message contains unauthorized info. Test list, search, export, count, and download with the **same actor–tenant–resource pairs** to catch inconsistent policies.
 
-Một số kiểm thử đặc biệt quan trọng là **đổi quyền giữa lúc tạo và lúc chạy job**, **đổi quyền giữa lúc hoàn tất và tải file**, **truy vấn qua nhiều project**, và **retry sau crash**. Với chính sách có nhiều điều kiện, tạo cả ca được phép lẫn không được phép cho từng điều kiện RBAC, tenant, object, state, classification và field.
+Crucial tests include **permission changes between job creation and execution**, **permission changes between completion and download**, **multi-project queries**, and **post-crash retries**. For multi-condition policies, write both allow and deny cases for every RBAC, tenant, object, state, classification, and field condition.
 
-## 13. Checklist triển khai export an toàn
+## 13. Secure export implementation checklist
 
-- Đã định nghĩa action `resource:export` riêng với quyền `read`, `list` và `download` chưa?
-- Actor đã xác thực; tenant principal, role và grant được kiểm chứng từ nguồn tin cậy chưa?
-- `tenantId`, `projectId` và filter từ client có chỉ **thu hẹp** phạm vi dữ liệu được cấp không?
-- Có lọc quyền **theo từng object/row** và chọn **đúng các field** được phép trước khi serialize không?
-- Policy về số lượng, classification, định dạng, đích nhận, quota và rate limit có được thực thi ở server không?
-- Mọi endpoint **create job – status – worker – download – share** đã có kiểm tra quyền tương ứng chưa?
-- Khi quyền thay đổi, có chính sách rõ cho job đang chờ, job đang chạy và artifact đã tạo không?
-- File được lưu private, giới hạn TTL, có thể dọn dẹp và không rò qua URL/metadata không?
-- Bộ xuất đã kiểm thử CSV formula injection, escape dữ liệu và đường dẫn file ZIP chưa?
-- Obligation như audit/redaction/watermark đã được thực thi đúng thời điểm, có xử lý lỗi và bằng chứng hoàn tất chưa?
-- Kiểm thử đã so sánh **nội dung file thật** với policy row/field và thử cross-tenant, IDOR, retry, quyền bị thu hồi chưa?
+- Is `resource:export` defined separately from `read`, `list`, and `download` permissions?
+- Is the actor authenticated, and are tenant principal, role, and grants verified from trusted sources?
+- Do client-provided `tenantId`, `projectId`, and filters only **narrow** the granted data scope?
+- Are permissions filtered **per object/row** and only **permitted fields** selected before serialization?
+- Are policies for volume, classification, format, destination, quotas, and rate limits enforced on the server?
+- Do all **create job – status – worker – download – share** endpoints have corresponding permission checks?
+- When permissions change, is there an explicit policy for queued jobs, running jobs, and already-created artifacts?
+- Are files stored privately with bounded TTL, cleanup capability, and no leakage via URLs/metadata?
+- Has the exporter been tested against CSV formula injection, data escaping, and ZIP path traversal?
+- Are obligations such as audit/redaction/watermarking executed at the right time, with error handling and completion proof?
+- Do tests compare **actual file contents** against row/field policies and cover cross-tenant, IDOR, retries, and revoked permissions?
 
-## Tổng kết
+## Summary
 
-**Export action** phải được xem như một quyền nghiệp vụ riêng vì nó phát hành dữ liệu theo lô, tạo artifact tồn tại lâu hơn request và có thể đưa thông tin ra ngoài hệ thống. Một request hợp lệ cần vượt qua **authentication, quyền action, tenant scope, object/row-level, ABAC và field-level authorization**; kết quả xuất phải chỉ gồm dữ liệu được phép. Khi export chạy bất đồng bộ, bảo vệ tiếp **job, worker, artifact và download**, xử lý thu hồi quyền, giới hạn dung lượng, tránh lỗi định dạng, thực thi obligation và ghi kiểm toán. Khi các điều kiện đó được thực thi tại server và kiểm chứng bằng nội dung file thực tế, người học có thể xây dựng chức năng export đáp ứng nguyên tắc **least privilege**, **deny by default** và cô lập dữ liệu giữa các tenant.
+**Export action** must be treated as a distinct business permission because it releases data in bulk, creates artifacts that outlive the request, and can take information outside the system. A valid request must pass **authentication, action permission, tenant scope, object/row-level, ABAC, and field-level authorization**; exported output must include only permitted data. When exports run asynchronously, also protect **the job, worker, artifact, and download**, handle permission revocation, limit volume, prevent format bugs, fulfill obligations, and record audits. When these controls are enforced on the server and verified against actual file contents, learners can build export features meeting **least privilege**, **deny by default**, and tenant data isolation principles.

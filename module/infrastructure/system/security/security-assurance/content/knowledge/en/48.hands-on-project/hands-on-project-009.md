@@ -1,95 +1,95 @@
-# Dự án thực hành: Thiết lập Security Metrics có bằng chứng
+# Hands-on Project: Establishing Evidence-Based Security Metrics
 
-## 1. Mục tiêu của dự án
+## 1. Project Objective
 
-**Security metrics** là các phép đo được định nghĩa có phương pháp để hỗ trợ **hiểu trạng thái bảo mật, đánh giá hiệu lực kiểm soát, phát hiện khoảng trống bằng chứng và ra quyết định quản trị rủi ro**. Một dashboard có nhiều con số không tự trở thành một chương trình assurance đáng tin: phải biết **đang đo điều gì, trên tập đối tượng nào, từ nguồn nào, vào thời điểm nào, bằng quy tắc nào, và ai phải hành động khi kết quả không đạt**.
+**Security metrics** are methodically defined measurements designed to **understand security posture, evaluate control effectiveness, uncover evidence gaps, and inform risk-management decisions**. A dashboard packed with numbers does not automatically constitute a trustworthy assurance program: you must know **what is measured, over which target population, from which source, at what time, by which rule, and who must act when results fall short**.
 
-Trong chương **Dự án thực hành** của module **SECURITY_SECURITY_ASSURANCE**, dự án này hiện thực mục tiêu: **xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật**, từ risk analysis, requirements và security controls đến testing, audit, remediation và continuous assurance trong phát triển/vận hành.
+Within the **Hands-on Project** chapter of the **SECURITY_SECURITY_ASSURANCE** module, this project operationalizes the goal: **building an evidence-based way to assess whether a system meets security objectives**, from risk analysis, requirements, and security controls to testing, auditing, remediation, and continuous assurance in development/operations.
 
-Người học sẽ thiết kế một **security metrics mini-platform** chạy bằng dữ liệu giả lập, tính toán những chỉ số cần thiết, công bố các giới hạn, và chứng minh dashboard **không xanh giả** khi tài sản chưa được theo dõi hoặc phép kiểm bị lỗi.
+Learners will design a **security metrics mini-platform** running on simulated data, compute required metrics, state limitations, and prove the dashboard **never shows false green** when assets are untracked or checks fail.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you can:
 
-1. Xây **metrics catalog** nối business risk → security objective → claim → control → evidence → metric → decision.
-2. Tạo nguồn **authoritative asset–control population** và kiểm tra mẫu số của mỗi tỷ lệ.
-3. Tính **verified PASS coverage, FAIL/UNKNOWN/STALE, đánh giá đúng lịch, findings quá hạn, kiểm chứng remediation, exception validity và detection tests**.
-4. Phân biệt outcome metrics, leading indicators, operational reliability và risk indicators.
-5. Viết **SQL** và một chương trình **Python 3 dùng thư viện chuẩn** để tái tạo kết quả trên dữ liệu giả.
-6. Thiết kế dashboard, alert thresholds, evidence metadata và runbook phản ứng theo rủi ro.
-7. Thử các failure modes: asset mới, sensor mất nguồn, evidence quá hạn, control FAIL và exception hết hạn.
-8. Công bố một **báo cáo assurance có phạm vi, độ bất định, người chịu trách nhiệm và kế hoạch khắc phục**.
+1. Build a **metrics catalog** linking business risk → security objective → claim → control → evidence → metric → decision.
+2. Establish an **authoritative asset–control population** and verify the denominator of every ratio.
+3. Compute **verified PASS coverage, FAIL/UNKNOWN/STALE, timely assessments, overdue findings, verified remediation, exception validity, and detection tests**.
+4. Distinguish outcome metrics, leading indicators, operational reliability, and risk indicators.
+5. Write **SQL** and a **Python 3 standard-library** script to reproduce results on synthetic fixtures.
+6. Design dashboards, alert thresholds, evidence metadata, and risk-driven response runbooks.
+7. Test failure modes: new assets, lost sensor sources, expired evidence, control FAILs, and expired exceptions.
+8. Publish an **assurance report stating scope, uncertainty, accountable owners, and remediation plans**.
 
-### Phạm vi và điều kiện an toàn
+### Scope and Safety Conditions
 
-Bài này dùng **dữ liệu tổng hợp hoàn toàn giả định**, không truy vấn production, không dùng tài khoản thật, không chạy kiểm thử xâm nhập và không thu secrets/PII. Code của học viên được chạy **trên máy học tập**, không phải một script được phép tự đánh giá hệ thống thực mà không có quyền.
+This exercise uses **completely fictional synthetic data**—never querying production, using real accounts, running penetration tests, or collecting secrets/PII. Learner code runs **on a study machine**, not as a script authorized to evaluate real systems without permission.
 
-**Các số và ngưỡng trong dự án là giả định cho giảng dạy**; không phải SLA, chuẩn pháp lý, tần suất hay giới hạn rủi ro được NIST/ISO yêu cầu.
+**Numbers and thresholds in this project are teaching assumptions**; they are not SLAs, legal standards, frequencies, or risk limits mandated by NIST/ISO.
 
-## 2. Bối cảnh hệ thống giả định
+## 2. Fictional System Context
 
-Công ty giả định **AuroraPay** cung cấp một dịch vụ thanh toán SaaS có một API, một database, một CI runner, một log collector, một backup service và một cloud account mới. Đội Security Assurance muốn đánh giá **một snapshot tại thời điểm được cố định**, không chỉ đọc status đã lưu từ tuần trước.
+The fictional company **AuroraPay** operates a payment SaaS service comprising an API, a database, a CI runner, a log collector, a backup service, and a newly created cloud account. The Security Assurance team wants to assess **a snapshot at a fixed point in time**, rather than simply reading last week's stored status.
 
-**Dữ liệu trong bảng dưới là giả định phục vụ dự án.**
+**Data in the table below is fictional for project use.**
 
-| Asset ID | Vai trò | Criticality | Môi trường |
+| Asset ID | Role | Criticality | Environment |
 | --- | --- | --- | --- |
 | `api-01` | Payment API | Critical | Production |
 | `db-01` | Payment database | Critical | Production |
 | `ci-01` | Build/deployment runner | High | Production control plane |
 | `log-01` | Audit collection service | High | Production |
 | `bak-01` | Backup service | High | Production |
-| `acct-06` | Cloud account mới tạo | High | Production |
+| `acct-06` | Newly created cloud account | High | Production |
 
-Security objectives và tập controls để học:
+Security objectives and control set for study:
 
-- **IAM:** identities và quyền đặc quyền thuộc phạm vi được đánh giá so với baseline.
-- **LOG:** audit sources liên quan có bằng chứng và kiểm tra health.
-- **ENC:** cấu hình encryption/key protection được xác nhận.
-- **DET:** detection rule và source-to-alert hoạt động theo kịch bản chọn.
-- **BAK:** backup creation evidence tồn tại; **không tự chứng minh khôi phục được**.
+- **IAM:** in-scope identities and privileged access evaluated against the baseline.
+- **LOG:** relevant audit sources have evidence and health checks.
+- **ENC:** encryption/key protection configurations verified.
+- **DET:** detection rules and source-to-alert pipelines operate per selected scenarios.
+- **BAK:** backup creation evidence exists; **does not prove recoverability**.
 
-Đề bài cố ý cài **một số FAIL, UNKNOWN, evidence hết hạn và assets chưa được kiểm tra**. Một hệ thống tính đúng phải giữ nguyên những vấn đề này khi tổng hợp kết quả.
+The prompt intentionally plants **several FAILs, UNKNOWNs, expired evidence, and untested assets**. A properly built calculation engine must preserve all of these issues when aggregating results.
 
-## 3. Sản phẩm cần bàn giao của học viên
+## 3. Learner Deliverables
 
-Dự án hoàn tất khi có bộ hiện vật có thể review:
+The project is complete when a reviewable artifact set exists:
 
-| Hiện vật | Nội dung bắt buộc |
+| Artifact | Mandatory content |
 | --- | --- |
-| **Metrics contract** | Mục đích, công thức, mẫu số, nguồn, tần suất, owner, threshold, giới hạn |
-| **Data model** | Assets, required pairs, evidence, findings, exceptions và detection trials |
-| **Reproducible calculation** | Chạy lại được trên fixture, không tùy chỉnh điểm PASS thủ công |
-| **Metrics output** | Đếm chính xác PASS/FAIL/UNKNOWN/STALE/UNASSESSED và coverage |
-| **Dashboard sketch** | Tách trạng thái assurance, risk, reliability và remediation |
-| **Alerting & runbook** | Ai nhận khi metric vượt ngưỡng và hành động an toàn |
-| **Evidence index** | Claim/control/asset/time/source/test version và link nguyên bản |
-| **Test report** | Chứng minh phép đo phát hiện false-green và missing data |
-| **Decision memo** | Những điều đã được chứng minh, chưa đủ bằng chứng, findings và next actions |
+| **Metrics contract** | Purpose, formula, denominator, sources, frequency, owner, thresholds, limitations |
+| **Data model** | Assets, required pairs, evidence, findings, exceptions, and detection trials |
+| **Reproducible calculation** | Re-runnable on fixtures without manual PASS overrides |
+| **Metrics output** | Accurate counts of PASS/FAIL/UNKNOWN/STALE/UNASSESSED and coverage |
+| **Dashboard sketch** | Separates assurance, risk, reliability, and remediation states |
+| **Alerting & runbook** | Who receives threshold breaches and safe response actions |
+| **Evidence index** | Claim/control/asset/time/source/test version and original artifact links |
+| **Test report** | Proves calculations catch false-green and missing-data conditions |
+| **Decision memo** | What is proven, lacking evidence, findings, and next actions |
 
-Không yêu cầu người học dựng cloud thực hoặc cài một dịch vụ monitoring lớn. **Năng lực thiết kế phép đo đúng quan trọng hơn giao diện phức tạp**.
+Learners do not need to provision a real cloud or install a full monitoring stack. **Correct measurement design matters far more than a flashy UI.**
 
-## 4. Phân biệt KPI, KRI, KCI và assurance metric
+## 4. Distinguishing KPI, KRI, KCI, and Assurance Metrics
 
-Những thuật ngữ này có thể được tổ chức định nghĩa hơi khác nhau; cần **định nghĩa chính thức trong catalog** để mọi nhóm hiểu thống nhất.
+Organizations may define these terms slightly differently; define them **formally in the catalog** so all teams share one vocabulary.
 
-| Loại | Câu hỏi | Ví dụ | Cảnh báo |
+| Type | Question | Example | Warning |
 | --- | --- | --- | --- |
-| **KPI – Key Performance Indicator** | Quy trình bảo mật hoạt động tốt tới đâu? | Tỷ lệ kỳ kiểm tra thực hiện đúng hạn | Quá trình tốt không tự bảo đảm control đạt |
-| **KRI – Key Risk Indicator** | Rủi ro hoặc exposure đang tăng? | Số findings Critical quá hạn, time exposed | Không phải xác suất bị tấn công được đo chính xác |
-| **KCI – Key Control Indicator** | Control được triển khai/kiểm tra như thế nào? | Tỷ lệ asset–control pairs PASS bằng chứng hợp lệ | Có thể chỉ chứng minh một control subset |
-| **Assurance metric** | Bằng chứng đủ để tin claim trong phạm vi nào? | Verified PASS coverage trên population độc lập | Tỷ lệ không đại diện tất cả security objectives |
-| **Operational SLI** | Đường thu thập/đánh giá tin cậy tới đâu? | Collector completeness, latency, job errors | Collector UP không chứng minh parser semantics đúng |
-| **Leading indicator** | Có năng lực ngăn/phát hiện trước hậu quả? | Negative-test coverage, inventory reconciliation | Checklist đầy đủ không tự chứng minh hiệu quả |
-| **Lagging indicator** | Hệ quả và hiệu quả xử lý đã xảy ra? | Time to verified remediation, repeat findings | Chỉ số bị ảnh hưởng bởi khả năng phát hiện |
-| **Business outcome** | Điều gì ảnh hưởng khách hàng và dịch vụ? | Sự cố bảo mật có ảnh hưởng nghiệp vụ | Không dễ quy nguyên nhân trực tiếp cho một control |
+| **KPI – Key Performance Indicator** | How well is the security process executing? | Share of assessment cycles completed on time | Smooth execution does not guarantee controls pass |
+| **KRI – Key Risk Indicator** | Is risk or exposure rising? | Overdue Critical findings, time exposed | Not an exact measured attack probability |
+| **KCI – Key Control Indicator** | How are controls implemented/verified? | Share of asset–control pairs PASSING with valid evidence | May reflect only a subset of controls |
+| **Assurance metric** | How well does evidence support a claim within scope? | Verified PASS coverage over an independent population | Ratios do not represent all security objectives |
+| **Operational SLI** | How reliable is the collection/evaluation pipeline? | Collector completeness, latency, job errors | Collector UP does not prove parser semantics are right |
+| **Leading indicator** | Do we have preventive/detective readiness before harm? | Negative-test coverage, inventory reconciliation | Complete checklists do not prove effectiveness |
+| **Lagging indicator** | What outcomes and fix effectiveness occurred? | Time to verified remediation, repeat findings | Sensitive to detection capability |
+| **Business outcome** | What impacts customers and services? | Security incidents with business impact | Hard to attribute directly to a single control |
 
-### Một ví dụ quan trọng
+### An Important Example
 
-“99% scanner jobs thành công” là **metric độ ổn định của quá trình quét**. Nếu inventory cho thấy scanner chỉ quan sát 60/100 tài sản, con số ấy **không chứng minh 99% tài sản tuân thủ**. Chỉ số về scope và evidence phải đứng cạnh chỉ số hoạt động.
+"99% of scanner jobs succeeded" is a **scanning process reliability metric**. If inventory shows the scanner only saw 60/100 assets, that figure **does not prove 99% of assets are compliant**. Scope and evidence metrics must sit alongside operational metrics.
 
-## 5. Mô hình truy vết từ rủi ro tới metric
+## 5. Traceability Model from Risk to Metric
 
 ```mermaid
 flowchart LR
@@ -105,53 +105,53 @@ flowchart LR
     J --> F
 ```
 
-Nếu metric `verified_pass_coverage` tăng, reviewer cần truy ngược được **asset, control, evidence và rule version nào** làm tăng. Nếu metric giảm vì nhiều assets được phát hiện thêm, đó có thể là **cải tiến khả năng quan sát**, không nhất thiết là bảo mật thực tế xuống cấp.
+If `verified_pass_coverage` increases, a reviewer must be able to trace **which asset, control, evidence, and rule version** drove the increase. If the metric drops because newly discovered assets were added, that may represent **improved visibility**, not necessarily degraded actual security.
 
-### Mapping khởi tạo
+### Initial Mapping
 
-| Risk scenario | Security claim | Control | Metric nên đo | Decision |
+| Risk scenario | Security claim | Control | Metric to measure | Decision |
 | --- | --- | --- | --- | --- |
-| Privileged identity lạm quyền | Quyền thuộc scope đáp ứng baseline | IAM | PASS/FAIL/UNKNOWN theo expected principals | Thu hồi quyền hoặc risk review |
-| Không có dấu vết hoạt động | Required assets có audit pipeline | LOG | Verified logging coverage | Onboard source/contain |
-| Dữ liệu bị lộ | Database encryption và key controls đạt | ENC | FAIL exposure, configuration evidence | Khắc phục và retest |
-| Attacker thay đổi trust mà không bị phát hiện | Detection canary hoạt động | DET | Canary pass rate + missing-source | Fix parser/route và hunt lịch sử |
-| Recovery không thành công | Backup/restore theo BIA | BAK + DR claim | Backup job health **và** restore outcome | Không báo RTO PASS từ backup job |
+| Privileged identity abuse | In-scope rights meet baseline | IAM | PASS/FAIL/UNKNOWN across expected principals | Revoke access or risk review |
+| Missing activity trails | Required assets feed audit pipeline | LOG | Verified logging coverage | Onboard source / contain |
+| Data exposure | Database encryption and key controls pass | ENC | FAIL exposure, config evidence | Remediate and retest |
+| Attacker alters trust undetected | Detection canary operates | DET | Canary pass rate + missing sources | Fix parser/route and hunt history |
+| Recovery fails | Backup/restore meets BIA | BAK + DR claim | Backup job health **and** restore outcome | Never mark RTO PASS from backup jobs |
 
-## 6. Một metric phải có “hợp đồng định nghĩa”
+## 6. Every Metric Needs a "Definition Contract"
 
-Một **metric contract** tối thiểu cần:
+A **metric contract** requires at minimum:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `metric_id` và `version` | Định danh phép đo và thay đổi ngữ nghĩa |
-| `security_objective` / `claim_id` | Claim mà metric hỗ trợ |
-| `definition` | Câu hỏi chính xác được trả lời |
-| `numerator` / `denominator` | Điều kiện đưa vào tử và mẫu, tập bao phủ |
-| `unit` | %, số lượng, phút, giờ, ngày, tỷ lệ |
+| `metric_id` and `version` | Measurement identifier and semantic changes |
+| `security_objective` / `claim_id` | Claim supported by the metric |
+| `definition` | Exact question answered |
+| `numerator` / `denominator` | Inclusion criteria for numerator/denominator and covered set |
+| `unit` | %, count, minutes, hours, days, ratio |
 | `dimensions` | Service, environment, control, criticality, owner |
-| `authoritative_sources` | Nguồn mẫu số và chứng cứ có provenance |
+| `authoritative_sources` | Sources for denominator and evidence with provenance |
 | `time_basis` | Event time, observed time, evaluated time, as-of |
-| `freshness_rule` | TTL và invalidation events |
-| `unknown_policy` | Thiếu dữ liệu trả UNKNOWN, không coi bằng 0 |
-| `data_quality_checks` | Duplicates, completeness, clock, scope, expected schema |
-| `evaluation_method` | SQL/query/test nào và version |
-| `thresholds` / `alert_policy` | Ngưỡng theo rủi ro, owner/action |
-| `limitations` | Những kết luận **không được suy ra** từ số liệu |
-| `owner` / `reviewer` | Người cập nhật, đánh giá và chấp nhận giới hạn |
+| `freshness_rule` | TTL and invalidation events |
+| `unknown_policy` | Missing data yields UNKNOWN, never treated as 0 |
+| `data_quality_checks` | Duplicates, completeness, clocks, scope, expected schema |
+| `evaluation_method` | SQL/query/test used and version |
+| `thresholds` / `alert_policy` | Risk-based thresholds, owners/actions |
+| `limitations` | Conclusions that **must not be inferred** from the figure |
+| `owner` / `reviewer` | Maintainer, evaluator, and limitation acceptor |
 
-Ví dụ, không nên viết `metric_id = "compliance_pct"` khi ý nghĩa thật chỉ là **tỷ lệ control checks PASS có evidence hợp lệ trong production account inventory revision R42 tại thời điểm T**.
+For example, do not name a metric `metric_id = "compliance_pct"` when its true meaning is merely **the share of control checks PASSING with valid evidence within production account inventory revision R42 at time T**.
 
-## 7. Chọn mẫu số trước khi chọn công cụ
+## 7. Choose the Denominator Before Choosing the Tool
 
-Nếu tính trên **danh sách được công cụ quét thấy**, mọi tài sản bị bỏ sót sẽ **biến mất khỏi mẫu số**.
+If calculated over the **list seen by a scanning tool**, every missed asset **vanishes from the denominator**.
 
-Ba tập cần phân biệt:
+Distinguish three sets:
 
-1. **Expected population** \(P\): mọi **asset–control pair** bắt buộc theo baseline và inventory có thẩm quyền.
-2. **Observed/evaluated** \(O\): các pairs có ít nhất một evaluation/evidence được ghi.
-3. **Verified PASS** \(V\): các pairs trong \(P\) có evidence hợp lệ theo scope, time và rule, đủ chứng minh PASS.
+1. **Expected population** \(P\): every mandatory **asset–control pair** per the baseline and authoritative inventory.
+2. **Observed/evaluated** \(O\): pairs having at least one recorded evaluation/evidence item.
+3. **Verified PASS** \(V\): pairs in \(P\) with evidence valid by scope, time, and rules sufficient to prove PASS.
 
-Với \(V\subseteq O\subseteq P\) trong thiết kế lab:
+With \(V\subseteq O\subseteq P\) in the lab design:
 
 \[
 \text{Recorded coverage}=\frac{|O|}{|P|},
@@ -159,38 +159,38 @@ Với \(V\subseteq O\subseteq P\) trong thiết kế lab:
 \text{Verified PASS coverage}=\frac{|V|}{|P|}.
 \]
 
-**UNKNOWN, STALE, UNASSESSED** không được loại khỏi mẫu số \(P\). Khi có asset mới, \(P\) phải được cập nhật theo phiên bản inventory; đó là **thay đổi scope**, cần gắn với đánh giá lại.
+**UNKNOWN, STALE, UNASSESSED** must never be dropped from denominator \(P\). When a new asset appears, \(P\) updates per inventory version—that is a **scope change** requiring linked reassessment.
 
-### Kiểm tra “đủ phạm vi”
+### "Scope Completeness" Checks
 
-- Inventory cloud accounts từ organization API có khớp CMDB/CSPM/SIEM không?
-- Service identities có tính cả workloads/robots, không chỉ nhân viên?
-- Có môi trường production mới chưa đi qua CI/CD onboarding?
-- Có control chỉ áp một số loại asset? Quy tắc applicability đã có version chưa?
-- Có assets tạm tắt hoặc ephemeral nhưng vẫn xử lý dữ liệu nhạy cảm?
-- Có vendor/subprocessor mới hoặc các luồng dữ liệu ngoài ứng dụng chính?
+- Does cloud account inventory from the organization API match CMDB/CSPM/SIEM?
+- Do service identities include workloads/robots, not just employees?
+- Are there new production environments that skipped CI/CD onboarding?
+- Do some controls apply only to specific asset types? Are applicability rules versioned?
+- Are temporarily stopped or ephemeral assets still handling sensitive data?
+- Are there new vendors/subprocessors or data flows outside the main app?
 
-**Không nên coi mọi asset đều phải có mọi control**: expected pairs phải được sinh từ **applicability rules**, có lý do cho N/A. Trong lab, danh sách pairs được định nghĩa minh bạch.
+**Do not force every asset to carry every control**: expected pairs must derive from **applicability rules**, with justification for N/A. In this lab, the pair list is explicitly defined.
 
-## 8. Trạng thái control: tách control outcome và sức khỏe bằng chứng
+## 8. Control Statuses: Separating Control Outcome from Evidence Health
 
-Một evaluator thực tế cần phân biệt:
+A realistic evaluator must distinguish:
 
-| Trạng thái | Ý nghĩa | Có tính verified PASS? |
+| Status | Meaning | Counts toward verified PASS? |
 | --- | --- | --- |
-| **PASS** | Evidence đủ, đúng scope, còn hiệu lực và thỏa criteria | Có |
-| **FAIL** | Evidence hợp lệ chứng minh điều kiện bắt buộc không đạt | Không |
-| **UNKNOWN** | Có evaluation nhưng không thể đưa kết luận do thiếu nguồn/điều kiện | Không |
-| **STALE** | Lần đánh giá cũ hết validity hoặc bị invalidated bởi change | Không |
-| **UNASSESSED** | Pair bắt buộc không có evaluation | Không |
-| **NOT_APPLICABLE** | Baseline xác nhận control không áp dụng cho asset | Không đưa vào \(P\); phải có căn cứ |
-| **EXCEPTION_ACTIVE** | Risk deviation được phê duyệt đúng hạn/phạm vi | Không chuyển FAIL thành PASS |
+| **PASS** | Evidence is sufficient, scoped, valid, and meets criteria | Yes |
+| **FAIL** | Valid evidence proves mandatory condition is unmet | No |
+| **UNKNOWN** | Evaluation exists yet cannot conclude due to missing sources/conditions | No |
+| **STALE** | Prior evaluation expired or was invalidated by a change | No |
+| **UNASSESSED** | Mandatory pair lacks any evaluation | No |
+| **NOT_APPLICABLE** | Baseline confirms control does not apply to asset | Excluded from \(P\); requires rationale |
+| **EXCEPTION_ACTIVE** | Time-bound/scoped risk deviation properly approved | Never flips FAIL to PASS |
 
-**Lưu ý thực hành:** trong hệ thống trưởng thành, nên có **hai trục**: `control_verdict` (PASS/FAIL/UNKNOWN) và `evidence_health` (VALID/STALE/MISSING/INVALIDATED). Trong lab, để đơn giản, biểu diễn bằng một nhãn **effective_status** có quy tắc ưu tiên rõ.
+**Practice note:** mature systems maintain **two axes**: `control_verdict` (PASS/FAIL/UNKNOWN) and `evidence_health` (VALID/STALE/MISSING/INVALIDATED). For simplicity, this lab represents them via one **effective_status** label with clear precedence rules.
 
-## 9. Khung thời gian cố định để tái tạo kết quả
+## 9. Fixed Timeframe for Reproducibility
 
-Dự án dùng một **as-of time giả định** cố định:
+The project uses a fixed **fictional as-of time**:
 
 ```text
 AS_OF = 2026-11-28T04:00:00Z
@@ -199,24 +199,24 @@ INVENTORY_REVISION = R-LAB-1
 CONTROL_BASELINE_VERSION = SEC-LAB-1
 ```
 
-Cần dùng timestamp UTC có ký hiệu `Z` và định nghĩa khoảng hiệu lực nửa mở:
+Use UTC timestamps marked `Z` and define a half-open validity interval:
 
 \[
 \text{Evidence time-valid at }t
 \iff \text{observed\_at}\le t < \text{valid\_until}.
 \]
 
-Nếu một **invalidating event** xuất hiện trước `valid_until`, kết quả cũ có thể không còn hợp lệ sớm hơn; lab đầu tiên chưa mô phỏng đầy đủ event replay, phần nâng cao sẽ kiểm tra giới hạn này.
+If an **invalidating event** occurs before `valid_until`, old results expire early; this initial lab does not fully simulate event replay, and later sections address that limitation.
 
-### Vì sao cố định as-of?
+### Why Pin the As-Of Time?
 
-Nếu chạy cùng fixture vào ngày khác mà dùng `CURRENT_TIMESTAMP`, các evidence sẽ dần hết hạn và không còn cho cùng kết quả. **Reproducibility** cần gắn từng báo cáo với snapshot, as-of, baseline và rule version.
+If the same fixture runs on another day using `CURRENT_TIMESTAMP`, evidence gradually expires and results stop matching. **Reproducibility** requires binding each report to its snapshot, as-of time, baseline, and rule version.
 
-Trong production, as-of phải là thời điểm đánh giá thực, đủ chính xác với event-time/ingest-time và các clocks liên quan. Đừng backdate thời điểm quan sát để làm đẹp điểm.
+In production, `as_of` must be the true evaluation timestamp aligned accurately with event-time/ingest-time and relevant clocks. Never backdate observations to improve scores.
 
-## 10. Thiết kế dữ liệu đầu vào
+## 10. Input Data Design
 
-Dự án dùng sáu loại dữ liệu, với quan hệ:
+The project uses six data types with these relationships:
 
 ```mermaid
 flowchart TD
@@ -234,7 +234,7 @@ flowchart TD
     M --> B["Dashboard + decisions + evidence index"]
 ```
 
-### Lược đồ logic
+### Logical Schema
 
 - `assets`: `asset_id`, `service_id`, `criticality`, `environment`, `owner`, `inventory_revision`.
 - `expected_pairs`: `asset_id`, `control_id`, `baseline_version`, `applicable`.
@@ -243,15 +243,15 @@ flowchart TD
 - `exceptions`: `exception_id`, `control_id`, `approved_at`, `effective_at`, `expires_at`, `owner`, `status`, `compensating_control_ok`.
 - `detection_trials`: `trial_id`, `scenario_id`, `event_time`, `detected_at`, `acknowledged_at`, `result`.
 
-Để tránh làm phức tạp lab, script ở phần sau dùng các cấu trúc tối giản. **Không áp trực tiếp schema này lên hệ thống thật** khi chưa thiết kế tenant isolation, access controls, lifecycle retention, schema migration và audit trail.
+To keep the lab manageable, subsequent scripts use minimal structures. **Never apply this schema directly to real production systems** without designing tenant isolation, access controls, lifecycle retention, schema migrations, and audit trails.
 
-## 11. Luồng xử lý dữ liệu: từ nguồn tới quyết định
+## 11. Data Processing Flow: From Sources to Decisions
 
 ```mermaid
 flowchart LR
     A["Authoritative inventory"] --> B["Applicability / expected pairs"]
     C["Evidence collectors & tests"] --> D["Validation: source,time,version"]
-    B --> E["Join theo asset + control + baseline"]
+    B --> E["Join on asset + control + baseline"]
     D --> E
     E --> F["Rule engine: effective status"]
     F --> G["Metrics aggregation + risk cohorts"]
@@ -261,94 +261,94 @@ flowchart LR
     K["Change events"] --> F
 ```
 
-**Join logic** cần được kiểm tra bằng test fixture: asset có trong inventory nhưng không có evidence phải xuất hiện là UNASSESSED/UNKNOWN, không biến mất do `INNER JOIN` nhầm.
+**Join logic** must be tested via fixtures: an asset in inventory lacking evidence must appear as UNASSESSED/UNKNOWN rather than vanishing via an accidental `INNER JOIN`.
 
-## 12. Chuẩn bị môi trường thực hành
+## 12. Preparing the Practice Environment
 
-**Yêu cầu tối thiểu:** Python 3 có mô-đun thư viện chuẩn `sqlite3`, một text editor và terminal trong máy học tập. Không cần cloud account, API token, Docker hay Python packages bên ngoài.
+**Minimum requirements:** Python 3 with the standard-library `sqlite3` module, a text editor, and a local terminal. No cloud accounts, API tokens, Docker, or external Python packages required.
 
-Học viên:
+Learners:
 
-1. Tạo thư mục cục bộ, ví dụ `security-metrics-lab`, trên máy riêng.
-2. Tạo tệp `security_metrics_lab.py` và chép đầy đủ code ở mục 16–17.
-3. Chạy `python security_metrics_lab.py` hoặc `python3 security_metrics_lab.py` tùy môi trường.
-4. Ghi stdout và đối chiếu các expected outputs.
-5. Thực hiện test mutations được hướng dẫn và lưu report.
+1. Create a local directory, e.g., `security-metrics-lab`, on your own machine.
+2. Create `security_metrics_lab.py` and copy the full code from Sections 16–17.
+3. Run `python security_metrics_lab.py` or `python3 security_metrics_lab.py` per your environment.
+4. Capture stdout and compare against expected outputs.
+5. Perform the guided test mutations and save your report.
 
-**Lưu ý:** người thực hiện bài học **không** được dùng thông tin bí mật thật hoặc chạy scan trái phép trên production. Tất cả assets, credentials, findings và timestamps đều **hư cấu**.
+**Note:** learners must **never** use real secrets or run unauthorized production scans. All assets, credentials, findings, and timestamps are **fictional**.
 
-## 13. Dữ liệu fixture: 12 cặp asset–control bắt buộc
+## 13. Fixture Data: 12 Mandatory Asset–Control Pairs
 
-| Pair | Control | Evidence snapshot tại AS_OF | Effective status |
+| Pair | Control | Evidence snapshot at AS_OF | Effective status |
 | --- | --- | --- | --- |
-| `api-01 / IAM` | Quyền ứng dụng | PASS, còn hiệu lực | **PASS** |
-| `api-01 / LOG` | API audit | PASS, còn hiệu lực | **PASS** |
-| `db-01 / IAM` | DB privileges | PASS cũ, `valid_until` trước AS_OF | **STALE** |
-| `db-01 / ENC` | DB encryption | FAIL, còn hiệu lực | **FAIL** |
-| `ci-01 / IAM` | CI privilege policy | UNKNOWN do thiếu chứng cứ | **UNKNOWN** |
-| `ci-01 / LOG` | Build audit | PASS, còn hiệu lực | **PASS** |
-| `log-01 / LOG` | Log collector audit | PASS, còn hiệu lực | **PASS** |
-| `log-01 / DET` | Detection semantic canary | FAIL, còn hiệu lực | **FAIL** |
-| `bak-01 / BAK` | Backup job health | PASS, còn hiệu lực | **PASS** |
-| `bak-01 / LOG` | Backup activity audit | PASS, còn hiệu lực | **PASS** |
-| `acct-06 / IAM` | Cloud account IAM | Không có evidence | **UNASSESSED** |
-| `acct-06 / LOG` | Cloud account audit | Không có evidence | **UNASSESSED** |
+| `api-01 / IAM` | Application permissions | PASS, valid | **PASS** |
+| `api-01 / LOG` | API audit | PASS, valid | **PASS** |
+| `db-01 / IAM` | DB privileges | Old PASS, `valid_until` before AS_OF | **STALE** |
+| `db-01 / ENC` | DB encryption | FAIL, valid | **FAIL** |
+| `ci-01 / IAM` | CI privilege policy | UNKNOWN due to missing evidence | **UNKNOWN** |
+| `ci-01 / LOG` | Build audit | PASS, valid | **PASS** |
+| `log-01 / LOG` | Log collector audit | PASS, valid | **PASS** |
+| `log-01 / DET` | Detection semantic canary | FAIL, valid | **FAIL** |
+| `bak-01 / BAK` | Backup job health | PASS, valid | **PASS** |
+| `bak-01 / LOG` | Backup activity audit | PASS, valid | **PASS** |
+| `acct-06 / IAM` | Cloud account IAM | No evidence | **UNASSESSED** |
+| `acct-06 / LOG` | Cloud account audit | No evidence | **UNASSESSED** |
 
-Để không nhầm:
+To avoid confusion:
 
-- `db-01/IAM` được **ghi PASS trong lần đo trước** nhưng **STALE hiện tại**.
-- `ci-01/IAM` có một evaluation **UNKNOWN**, khác với hai pairs `acct-06` chưa được đánh giá lần nào.
-- `db-01/ENC` và `log-01/DET` có **FAIL theo test**, không bị làm thành PASS bằng cách gắn nhãn ngoại lệ.
-- `bak-01/BAK` chỉ mô tả backup job health; không chứng minh end-to-end recovery.
+- `db-01/IAM` was **recorded PASS previously** yet is **STALE currently**.
+- `ci-01/IAM` has an **UNKNOWN** evaluation, distinct from `acct-06`'s two never-evaluated pairs.
+- `db-01/ENC` and `log-01/DET` have **test-backed FAILs**, never flipped to PASS by labeling exceptions.
+- `bak-01/BAK` reflects backup job health only; it does not prove end-to-end recovery.
 
-## 14. Tính tay trước khi viết code
+## 14. Hand Calculation Before Writing Code
 
-Từ 12 pairs:
+From the 12 pairs:
 
-| Chỉ số | Kết quả | Ý nghĩa |
+| Metric | Result | Meaning |
 | --- | ---: | --- |
-| **Verified PASS coverage** | **6/12 = 50%** | Chỉ tính PASS còn hiệu lực |
-| **Recorded evaluation coverage** | **10/12 = 83,3%** | Gồm cả PASS, FAIL, UNKNOWN và evidence STALE |
+| **Verified PASS coverage** | **6/12 = 50%** | Counts valid PASS only |
+| **Recorded evaluation coverage** | **10/12 = 83.3%** | Includes PASS, FAIL, UNKNOWN, and STALE evidence |
 
-Tóm tắt số lượng:
+Count summary:
 
-| Trạng thái | Số pairs | Tỷ lệ trên 12 |
+| Status | Pairs | Share of 12 |
 | --- | ---: | ---: |
-| **PASS** | 6 | 50,0% |
-| **FAIL** | 2 | 16,7% |
-| **UNKNOWN** | 1 | 8,3% |
-| **STALE** | 1 | 8,3% |
-| **UNASSESSED** | 2 | 16,7% |
-| **Tổng** | **12** | **100%** |
+| **PASS** | 6 | 50.0% |
+| **FAIL** | 2 | 16.7% |
+| **UNKNOWN** | 1 | 8.3% |
+| **STALE** | 1 | 8.3% |
+| **UNASSESSED** | 2 | 16.7% |
+| **Total** | **12** | **100%** |
 
-**Unassured pairs** = FAIL + UNKNOWN + STALE + UNASSESSED = **6/12 = 50%**. Đây không phải kết luận “một nửa hệ thống đã bị xâm nhập”; nó có nghĩa **một nửa các cặp bắt buộc chưa đủ điều kiện PASS**.
+**Unassured pairs** = FAIL + UNKNOWN + STALE + UNASSESSED = **6/12 = 50%**. This does not mean "half the system is compromised"; it means **half of the mandatory pairs fail to meet PASS criteria**.
 
-Số **assets có ít nhất một evaluation** = 5/6, nhưng không nên gộp thành tỷ lệ “assets secure”: một asset có thể có IAM PASS và ENC FAIL cùng lúc.
+Number of **assets with at least one evaluation** = 5/6, yet never collapse that into "% of assets secure": one asset can have IAM PASS and ENC FAIL simultaneously.
 
-## 15. Metric catalog khởi tạo
+## 15. Initial Metric Catalog
 
-| Metric ID | Công thức và mẫu số | Chủ sở hữu | Mục đích quyết định |
+| Metric ID | Formula and denominator | Owner | Decision purpose |
 | --- | --- | --- | --- |
-| **M01 verified_pass_coverage** | PASS hợp lệ / expected pairs | Security Assurance | Đo phần được chứng minh đạt |
-| **M02 recorded_coverage** | Pairs có evaluation / expected pairs | Data/Assurance | Đo độ phủ đánh giá |
-| **M03 fail_share** | FAIL / expected pairs | Control owners | Ưu tiên rủi ro được chứng minh |
-| **M04 unknown_unassessed_share** | (UNKNOWN + UNASSESSED) / expected | Assurance Program | Phát hiện phần thiếu chứng cứ |
-| **M05 stale_share** | STALE / expected | Evidence owners | Theo dõi độ mới evidence |
-| **M06 critical_pass_coverage** | Critical pairs PASS / expected Critical pairs | Risk owner | Tránh trung bình che Critical gap |
-| **M07 overdue_open_findings** | Findings OPEN quá hạn tại AS_OF | Remediation Lead | Escalation và xử lý |
-| **M08 time_to_verified_fix** | Thời gian mở → verified closure | Engineering/Security | Đo sửa thật thay vì merge code |
-| **M09 active_exceptions** | Quyết định có approval/scope/time/conditions hợp lệ | Risk/GRC | Quản trị rủi ro tạm thời |
-| **M10 expired_exception_exposure** | Exceptions hết hạn còn finding/control lệch | Risk owner | Không âm thầm gia hạn |
-| **M11 canary_pass_share** | Canary PASS / **mọi scheduled canary trials** | Detection Engineering | Không bỏ mất các tests failed/missed |
-| **M12 detection_latency** | Event time → detected time trên detected trials | SOC | Độ trễ quan sát, kèm missed trial |
-| **M13 assurance_job_health** | Jobs đúng lịch, có evidence / jobs đến hạn | Platform | Nhận biết engine bị lỗi |
-| **M14 evidence_retrievability** | Evidence truy xuất hợp lệ / evidence sampled | Internal Audit | Tránh link audit chết |
+| **M01 verified_pass_coverage** | Valid PASS / expected pairs | Security Assurance | Measures what is proven compliant |
+| **M02 recorded_coverage** | Pairs with evaluations / expected pairs | Data/Assurance | Measures evaluation reach |
+| **M03 fail_share** | FAIL / expected pairs | Control owners | Prioritizes proven risks |
+| **M04 unknown_unassessed_share** | (UNKNOWN + UNASSESSED) / expected | Assurance Program | Exposes missing evidence |
+| **M05 stale_share** | STALE / expected | Evidence owners | Tracks evidence freshness |
+| **M06 critical_pass_coverage** | Critical PASS pairs / expected Critical pairs | Risk owner | Prevents averages from hiding Critical gaps |
+| **M07 overdue_open_findings** | OPEN findings overdue at AS_OF | Remediation Lead | Escalation and action |
+| **M08 time_to_verified_fix** | Time from open → verified closure | Engineering/Security | Measures real fixes vs code merges |
+| **M09 active_exceptions** | Decisions with valid approval/scope/time/conditions | Risk/GRC | Governs temporary risks |
+| **M10 expired_exception_exposure** | Expired exceptions with open finding/control gap | Risk owner | Prevents silent extensions |
+| **M11 canary_pass_share** | Canary PASS / **all scheduled canary trials** | Detection Engineering | Never drops failed/missed tests |
+| **M12 detection_latency** | Event time → detected time across detected trials | SOC | Observation lag alongside missed trials |
+| **M13 assurance_job_health** | On-time runs with evidence / due jobs | Platform | Spots broken engines |
+| **M14 evidence_retrievability** | Validly retrieved evidence / sampled evidence | Internal Audit | Prevents dead audit links |
 
-**Đầu ra lab bắt buộc:** M01–M06, ít nhất một chỉ số M07/M08 và M11/M12. M09/M10, M13/M14 là phần mở rộng có hướng dẫn, không nên tính chỉ để có nhiều ô dashboard.
+**Mandatory lab outputs:** M01–M06, at least one of M07/M08, and M11/M12. M09/M10 and M13/M14 are guided extensions—do not compute them just to fill dashboard tiles.
 
-## 16. Thực hành 1: dựng fixture và tính trạng thái control
+## 16. Practice 1: Build Fixtures and Compute Control Statuses
 
-Tạo tệp `security_metrics_lab.py` và **chép đoạn Python dưới đây**. Script sử dụng **Python 3 standard library**, lưu dữ liệu ở SQLite **in-memory**, không gọi mạng, không tạo tài nguyên cloud.
+Create `security_metrics_lab.py` and **copy the Python code below**. The script uses the **Python 3 standard library**, runs SQLite **in-memory**, makes no network calls, and creates no cloud resources.
 
 ```python
 from collections import Counter
@@ -442,7 +442,7 @@ for number, (asset, control, result, observed, valid) in enumerate(raw_evidence,
     ))
 db.executemany("INSERT INTO evidence VALUES (?,?,?,?,?,?,?,?,?)", fixture)
 
-# LEFT JOIN quan trọng: expected pairs thiếu evidence vẫn xuất hiện.
+# Important LEFT JOIN: expected pairs lacking evidence still appear.
 query = """
 SELECT p.asset_id, p.control_id, a.criticality,
        e.evidence_id, e.result, e.observed_at, e.valid_until
@@ -499,18 +499,18 @@ assert counts == Counter({
 assert recorded == 10 and critical_pass == 2 and len(critical) == 4
 ```
 
-### Các giả định kỹ thuật của script
+### Technical Assumptions of the Script
 
-- Mỗi asset–control–baseline pair chỉ có **một evidence row**. Hệ thống thực phải lưu **nhiều lần kiểm tra có lịch sử**, chọn latest theo observed/evaluated time và version, xử lý tie-break và contradictory results. Không tạo `INNER JOIN` làm mất pairs chưa test.
-- Coi các nguồn và `test_version` trong fixture là tin cậy **để minh họa phép tính**, không tuyên bố `evidence://` là hiện vật có thật.
-- Thử `valid_until` trước khi dùng `result`: một PASS cũ không thể làm PASS hiện tại.
-- `observed_at > AS_OF` trong lab được giữ UNKNOWN vì sự kiện “đến từ tương lai” không phải evidence hiện có tại snapshot. Production cần thêm kiểm tra clock/source integrity.
-- Nếu test runner thực sự `ERROR`, không gán control FAIL một cách tự động; phải phân loại evidence gap.
-- Tập expected pairs được khai báo bằng fixture; production phải **sinh từ authoritative inventory và applicability rules**, version hóa.
+- Each asset–control–baseline pair holds **one evidence row**. Real systems must store **historical check runs**, pick latest by observed/evaluated time and version, handle tie-breakers and contradictory results. Never write an `INNER JOIN` that drops untested pairs.
+- Sources and `test_version` in the fixture are assumed trustworthy **to demonstrate calculations**, without claiming `evidence://` references real artifacts.
+- Check `valid_until` before reading `result`: an expired PASS cannot yield a current PASS.
+- `observed_at > AS_OF` stays UNKNOWN in the lab because "future" events cannot be current evidence at snapshot time. Production also requires clock/source-integrity validation.
+- If a test runner genuinely returns `ERROR`, do not automatically mark the control FAIL; classify it as an evidence gap.
+- Expected pairs are declared in the fixture; production must **generate them from an authoritative inventory and versioned applicability rules**.
 
-## 17. Thực hành 2: đối chiếu stdout với kết quả mong đợi
+## 17. Practice 2: Compare Stdout with Expected Output
 
-Đầu ra sẽ có 12 dòng trạng thái; đoạn kết phải tương ứng:
+Output displays 12 status lines; the summary block must match:
 
 ```text
 STATUS_COUNTS: {'PASS': 6, 'FAIL': 2, 'UNKNOWN': 1, 'STALE': 1, 'UNASSESSED': 2}
@@ -520,22 +520,22 @@ VERIFIED_PASS_COVERAGE: 50.0%
 CRITICAL_PASS_COVERAGE: 50.0%
 ```
 
-**Nội dung là expected output của fixture, không phải một lần thực thi công cụ trong tác vụ viết bài.**
+**This represents expected fixture output, not a live tool execution performed while authoring the lesson.**
 
-### Những điều cần giải thích trong báo cáo
+### Items to Explain in Your Report
 
-1. Vì sao `db-01/IAM` không được tính PASS dù giá trị raw là `PASS`?
-2. Vì sao `acct-06` phải có hai pairs `UNASSESSED` trong tổng?
-3. Vì sao 83,3% recorded coverage **khác** 50% verified PASS coverage?
-4. Vì sao 50% critical PASS coverage cần được xem riêng, không chỉ nhìn tổng?
-5. Nếu `ci-01/IAM` là UNKNOWN, có thể suy ra nó FAIL hay PASS không?
-6. Nếu asset `acct-06` biến mất khỏi bảng `assets` nhưng thực tế còn hoạt động, liệu dashboard có xanh hơn một cách giả tạo không?
+1. Why isn't `db-01/IAM` counted PASS even though its raw value is `PASS`?
+2. Why must `acct-06` contribute two `UNASSESSED` pairs to the total?
+3. Why is 83.3% recorded coverage **different** from 50% verified PASS coverage?
+4. Why must 50% critical PASS coverage be inspected separately rather than looking only at totals?
+5. If `ci-01/IAM` is UNKNOWN, can you infer it is FAIL or PASS?
+6. If `acct-06` disappeared from `assets` while actually still running, would the dashboard turn artificially greener?
 
-Đáp án trọng tâm: **không được thay mẫu số độc lập bằng danh sách được công cụ quan sát**, và trạng thái UNKNOWN/STALE là thông tin cần hành động, không phải lỗi hiển thị.
+Core answer: **never substitute an independent denominator with the tool-observed list**, and UNKNOWN/STALE states are signals demanding action, not display bugs.
 
-## 18. Thực hành 3: đo remediation và verified closure
+## 18. Practice 3: Measuring Remediation and Verified Closure
 
-Mở rộng **cùng tệp Python**, chép đoạn sau **sau script ở mục 16**, rồi chạy lại. Tập findings là giả định; mục đích phân biệt backlog, overdue và hiệu quả verified remediation.
+Extend the **same Python file**, pasting the snippet below **after Section 16's script**, and re-run. The findings set is fictional, designed to separate backlog, overdue counts, and verified remediation effectiveness.
 
 ```python
 findings = [
@@ -591,22 +591,22 @@ assert len(open_items) == 3 and len(overdue) == 1
 assert verified_hours == [6.0]
 ```
 
-### Expected results
+### Expected Results
 
-| Metric | Kết quả | Giới hạn |
+| Metric | Result | Limitations |
 | --- | --- | --- |
-| **OPEN_FINDINGS** | **3** | Gồm một evidence gap High |
-| **OVERDUE_OPEN_FINDINGS** | **1** | Finding Critical `F-ENC-01` |
-| **VERIFIED_CLOSURES** | **1** | Có trạng thái CLOSED_VERIFIED và verification timestamp |
-| **MEAN_TIME_TO_VERIFIED_FIX_HOURS** | **6,0 giờ** | Chỉ một sample; không đại diện hiệu quả tổ chức |
+| **OPEN_FINDINGS** | **3** | Includes one High evidence gap |
+| **OVERDUE_OPEN_FINDINGS** | **1** | Critical finding `F-ENC-01` |
+| **VERIFIED_CLOSURES** | **1** | Holds CLOSED_VERIFIED status and verification timestamp |
+| **MEAN_TIME_TO_VERIFIED_FIX_HOURS** | **6.0 hours** | Single sample only; does not represent organizational efficiency |
 
-**Không đồng nhất “mean time to verified fix” với MTTR của incident response**; định nghĩa start/end khác nhau. Một finding được deploy fix nhưng chưa retest **không được đưa vào tập CLOSED_VERIFIED**.
+**Never equate "mean time to verified fix" with incident response MTTR**; start/end definitions differ. A finding with a deployed fix lacking retest **must not enter CLOSED_VERIFIED**.
 
-Để vận hành thật, phải bổ sung `verification_ref`, reviewer, remediation change ID, proof of runtime behavior, scope và possible reopens.
+In real operations, add `verification_ref`, reviewer, remediation change ID, proof of runtime behavior, scope, and possible reopens.
 
-## 19. Thực hành 4: đo exception validity, không làm giả control PASS
+## 19. Practice 4: Measuring Exception Validity Without Faking Control PASS
 
-Một security exception có thể chấp thuận **tạm thời một sai lệch rủi ro** nhưng không biến control FAIL thành PASS. Thêm fixture giả định:
+A security exception can **temporarily approve a risk deviation**, yet never turns a control FAIL into PASS. Add the fictional fixture:
 
 ```python
 exceptions = [
@@ -633,7 +633,7 @@ exceptions = [
     }
 ]
 def is_active_exception(ex):
-    # Giả định approval và scope đã được xác minh theo policy lab.
+    # Assumes approval and scope were verified per lab policy.
     return (
         ex["status"] == "APPROVED"
         and timestamp(ex["effective"]) <= as_of_dt
@@ -652,24 +652,24 @@ print("ACTIVE_EXCEPTIONS:", len(active))
 print("EXPIRED_APPROVALS:", len(expired))
 print("PENDING_RENEWALS:", len(pending))
 assert (len(active), len(expired), len(pending)) == (1, 1, 1)
-assert counts["FAIL"] == 2  # Exception không sửa verdict control.
+assert counts["FAIL"] == 2  # Exceptions do not alter control verdicts.
 ```
 
-**Lưu ý giới hạn:** đây chỉ là evaluator tối giản. Hệ thống thực còn cần authority, risk evaluation, scope match, legal eligibility, revocation time, condition triggers, renewal lineage, approvals lịch sử và bằng chứng compensating controls có hiệu lực. `EX-DET-OLD` hết hạn không được tự gia hạn; `EX-LOG-RENEW` đang chờ duyệt **không cấp quyền**.
+**Limitation note:** this is a minimal evaluator. Real systems also check authority, risk evaluations, scope alignment, legal eligibility, revocation timestamps, condition triggers, renewal lineage, approval history, and active compensating control evidence. Expired `EX-DET-OLD` must not auto-renew; pending `EX-LOG-RENEW` **grants no authorization**.
 
-### Report đúng
+### Proper Reporting
 
-| Đối tượng | Control verdict | Governance status | Hành động |
+| Target | Control verdict | Governance status | Action |
 | --- | --- | --- | --- |
-| `db-01/ENC` | **FAIL** | Exception giả định đang ACTIVE | Kiểm tra bù trừ/expiry, remediation và retest |
-| `log-01/DET` | **FAIL** | Approval cũ EXPIRED | Escalation, containment và risk decision |
-| `acct-06/LOG` | **UNASSESSED** | Renewal request PENDING | Không coi có approval; kiểm tra logging |
+| `db-01/ENC` | **FAIL** | Fictional exception ACTIVE | Verify compensating controls/expiry, remediate, and retest |
+| `log-01/DET` | **FAIL** | Old approval EXPIRED | Escalate, contain, and risk decision |
+| `acct-06/LOG` | **UNASSESSED** | Renewal request PENDING | Do not treat as approved; verify logging |
 
-## 20. Thực hành 5: detection canary và latency
+## 20. Practice 5: Detection Canaries and Latency
 
-Một **detection canary** là một tình huống kiểm thử có kiểm soát nhằm chứng minh một đường quan sát/phát hiện cụ thể hoạt động. Nó không phải một cuộc tấn công trái phép; phải dùng event/test an toàn.
+A **detection canary** is a controlled test scenario proving a specific observation/detection path works. It is not an unauthorized attack; it must use safe events/tests.
 
-Thêm dữ liệu synthetic:
+Add synthetic data:
 
 ```python
 detection_trials = [
@@ -702,46 +702,46 @@ assert latencies == [4.0, 7.0]
 assert len(detected) == 2
 ```
 
-### Expected result
+### Expected Result
 
-- Detected trials: **2/3 = 66,7%**.
-- Mean observed detection latency (chỉ hai trials được phát hiện): **5,5 phút**.
-- Missed trials: **1/3**, phải có finding/test investigation.
+- Detected trials: **2/3 = 66.7%**.
+- Mean observed detection latency (two detected trials only): **5.5 minutes**.
+- Missed trials: **1/3**, requiring finding/test investigation.
 
-**Không báo “MTTD của toàn hệ thống = 5,5 phút”** vì trial bị bỏ lỡ không có detection time và ba kịch bản không đại diện mọi threats. Cần công bố đồng thời **detection success coverage và latency conditional on detection**.
+**Never report "System-wide MTTD = 5.5 minutes"** because the missed trial has no detection time and three scenarios do not represent all threats. Publish **detection success coverage alongside latency conditional on detection**.
 
-Với hệ thống thực, đánh giá event source, delivery, parser, analytic, alert routing, acknowledgment, possible clock skew, event loss và safety. Canary PASS một lần không chứng minh mọi kỹ thuật tấn công đều được phát hiện.
+In real systems, verify event sources, delivery, parsers, analytics, alert routing, acknowledgments, clock skew, event loss, and safety. One passing canary does not prove every attack technique is detected.
 
-## 21. Cách mở rộng metric về jobs, retries và source health
+## 21. Extending Metrics to Jobs, Retries, and Source Health
 
-Để đánh giá **năng lực chạy phép kiểm**, tạo một bảng lịch sử jobs:
+To evaluate **check-execution reliability**, create a job history table:
 
-| Job | Scheduled | Execution status | Evidence status | Ý nghĩa |
+| Job | Scheduled | Execution status | Evidence status | Meaning |
 | --- | --- | --- | --- | --- |
-| J1 | 03:00 UTC | SUCCESS | PASS | Test được thực hiện và đạt |
-| J2 | 03:15 UTC | SUCCESS | FAIL | Chạy thành công nhưng control FAIL |
-| J3 | 03:30 UTC | ERROR | UNKNOWN | Source/API lỗi; không biết control |
-| J4 | 03:45 UTC | MISSED | STALE | Không chạy đúng hạn; evidence cũ |
-| J5 | 04:00 UTC | SKIPPED_AUTHORIZED | UNKNOWN | Bỏ có quyết định; chưa chứng minh PASS |
+| J1 | 03:00 UTC | SUCCESS | PASS | Test ran and passed |
+| J2 | 03:15 UTC | SUCCESS | FAIL | Run succeeded yet control FAILED |
+| J3 | 03:30 UTC | ERROR | UNKNOWN | Source/API error; control state unknown |
+| J4 | 03:45 UTC | MISSED | STALE | Did not run on time; stale evidence |
+| J5 | 04:00 UTC | SKIPPED_AUTHORIZED | UNKNOWN | Skipped by decision; PASS unproven |
 
-Nếu đếm **job success** theo J1 và J2 thì được **2/5 = 40%**, nhưng verified control PASS chỉ **1/5 = 20%** trên tập job mẫu. Không gộp success của job với PASS của control.
+Counting **job success** across J1 and J2 gives **2/5 = 40%**, whereas verified control PASS is **1/5 = 20%** on the sample jobs. Never conflate job success with control PASS.
 
-### Chỉ số nên bổ sung
+### Additional Metrics to Consider
 
-- On-time run rate = các kỳ chạy đúng hạn / các kỳ bắt buộc.
-- Valid-assessment rate = kết quả có evidence, đúng scope, policy version / các kỳ bắt buộc.
-- Error/MISSED rate = các kỳ bị source failure hoặc scheduler bỏ qua / các kỳ bắt buộc.
-- Evidence freshness = các pairs có evidence time-valid / expected pairs.
-- Missing-source coverage = expected telemetry sources thiếu / expected sources.
-- Event-to-evaluation lag, bao gồm time uncertainty.
-- Retry recovery rate, bảo đảm **job chạy bù không xóa lịch sử bị lỡ**.
+- On-time run rate = runs executed on time / mandatory scheduled runs.
+- Valid-assessment rate = results with evidence matching scope and policy version / mandatory runs.
+- Error/MISSED rate = runs broken by source failures or scheduler skips / mandatory runs.
+- Evidence freshness = pairs with time-valid evidence / expected pairs.
+- Missing-source coverage = missing expected telemetry sources / expected sources.
+- Event-to-evaluation lag, including time uncertainty.
+- Retry recovery rate, ensuring **catch-up jobs do not erase missed-run history**.
 
-## 22. SQL truy vấn độc lập: chống lỗi mất mẫu số
+## 22. Independent SQL Query: Preventing Lost-Denominator Bugs
 
-Đây là truy vấn tương đương cho data model ở mục 16. Nó dùng **LEFT JOIN từ expected pairs** để tài sản chưa được đánh giá không biến mất:
+Here is the equivalent query for Section 16's data model. It uses a **LEFT JOIN from expected pairs** so unassessed assets never vanish:
 
 ```sql
--- Minh họa cho SQLite; :as_of và :baseline là tham số.
+-- Illustrative for SQLite; :as_of and :baseline are parameters.
 SELECT
     p.asset_id,
     p.control_id,
@@ -763,72 +763,72 @@ WHERE p.baseline_version = :baseline
 ORDER BY p.asset_id, p.control_id;
 ```
 
-Timestamp trong lab đều dùng định dạng UTC cố định `YYYY-MM-DDTHH:MM:SSZ` nên so sánh chuỗi theo ISO hoạt động trong phạm vi fixture. **Không dùng so sánh chuỗi như thế với timestamps nhiều offset, DST hoặc độ chính xác không nhất quán trong production**; cần parse/normalize về thời gian tuyệt đối.
+Lab timestamps all use fixed UTC format `YYYY-MM-DDTHH:MM:SSZ`, so ISO string comparisons work within the fixture. **Never rely on string comparison for timestamps with varying offsets, DST, or inconsistent precision in production**; parse and normalize to absolute time.
 
-### Khi có nhiều evidence rows theo thời gian
+### When Multiple Evidence Rows Exist Over Time
 
-Trong hệ thống production, **không join trực tiếp toàn bộ evidence history** rồi `COUNT(*)` — sẽ đếm trùng một pair. Có thể dùng `ROW_NUMBER() OVER (PARTITION BY asset_id, control_id, baseline_version ORDER BY observed_at DESC, evidence_id DESC)` rồi lọc `rn = 1`, nhưng phải bổ sung **event time semantics, source reliability và tie-breakers**. Với evidence mâu thuẫn của nhiều nguồn, đôi khi cần **đánh giá điều kiện/assumption** thay vì chỉ lấy bản ghi mới nhất.
+In production, **never join the full evidence history directly** and `COUNT(*)`—that double-counts pairs. Use `ROW_NUMBER() OVER (PARTITION BY asset_id, control_id, baseline_version ORDER BY observed_at DESC, evidence_id DESC)` filtering `rn = 1`, while adding **event-time semantics, source reliability, and deterministic tie-breakers**. When multiple sources contradict each other, evaluate **conditions/assumptions** rather than blindly picking the newest timestamp.
 
-## 23. Tách ba lớp dashboard để không che rủi ro
+## 23. Separating Three Dashboard Layers to Avoid Hiding Risk
 
-Một dashboard security metrics có ý nghĩa nên thể hiện **ít nhất ba lớp độc lập**:
+A meaningful security metrics dashboard should display **at least three independent layers**:
 
-1. **Security assurance outcomes:** controls/claims được chứng minh PASS, FAIL, UNKNOWN; các rủi ro Critical và các giả định quan trọng.
+1. **Security assurance outcomes:** controls/claims proven PASS, FAIL, UNKNOWN; Critical risks and key assumptions.
 2. **Assurance program health:** coverage, evidence freshness, scheduled job reliability, source lag, quality, wrong-scope data.
-3. **Risk response and improvement:** findings, overdue, verified remediation, exceptions, recurrence, human decisions.
+3. **Risk response and improvement:** findings, overdue items, verified remediation, exceptions, recurrence, human decisions.
 
-Không ghép ba lớp thành một **“Security Score 97/100”** mà không giải thích công thức và giới hạn; điểm cao có thể che một control Critical FAIL.
+Never blend all three into a **"Security Score 97/100"** without explaining the formula and limits; a high score can hide a Critical control FAIL.
 
-### Dashboard mẫu theo ảnh chụp AS_OF
+### Sample Dashboard at Snapshot AS_OF
 
-| Nhóm | Metric | Giá trị fixture | Trạng thái ý nghĩa |
+| Group | Metric | Fixture value | Meaningful state |
 | --- | --- | --- | --- |
-| Assurance | Verified PASS coverage | **50,0%** | Chỉ 6/12 pairs đủ PASS |
-| Assurance | FAIL control pairs | **2** | Có bằng chứng vi phạm criteria |
-| Assurance | UNKNOWN + UNASSESSED | **3** | 1 chưa kết luận + 2 chưa đo |
-| Assurance | STALE evidence | **1** | PASS cũ không còn hợp lệ |
-| Assurance | Critical PASS coverage | **50,0%** | 2/4 Critical pairs PASS |
-| Program | Recorded evaluation coverage | **83,3%** | Có bản ghi cho 10/12 pairs |
-| Risk response | Open findings | **3** | Tồn tại backlog |
-| Risk response | Overdue open findings | **1** | Finding Critical quá hạn |
-| Risk response | Verified closures | **1** | Chỉ một sample; không đủ suy xu hướng |
-| Governance | Active exceptions | **1** | Được tính theo time/conditions giả định |
-| Governance | Expired approvals | **1** | Phải được escalation, không tự nối hạn |
-| Detection | Canary detected share | **66,7%** | 2/3 thử nghiệm phát hiện |
-| Detection | Observed latency | **5,5 phút** | Chỉ trên 2 trial detected |
-| Detection | Missed canary | **1** | Test issue cần điều tra |
+| Assurance | Verified PASS coverage | **50.0%** | Only 6/12 pairs qualify for PASS |
+| Assurance | FAIL control pairs | **2** | Evidence confirms criteria violations |
+| Assurance | UNKNOWN + UNASSESSED | **3** | 1 inconclusive + 2 never measured |
+| Assurance | STALE evidence | **1** | Prior PASS expired |
+| Assurance | Critical PASS coverage | **50.0%** | 2/4 Critical pairs PASS |
+| Program | Recorded evaluation coverage | **83.3%** | Records exist for 10/12 pairs |
+| Risk response | Open findings | **3** | Backlog persists |
+| Risk response | Overdue open findings | **1** | Critical finding overdue |
+| Risk response | Verified closures | **1** | Single sample; insufficient for trend |
+| Governance | Active exceptions | **1** | Evaluated under fictional time/conditions |
+| Governance | Expired approvals | **1** | Must escalate; never auto-extend |
+| Detection | Canary detected share | **66.7%** | 2/3 trials detected |
+| Detection | Observed latency | **5.5 minutes** | Across the 2 detected trials only |
+| Detection | Missed canary | **1** | Test failure requiring investigation |
 
-**Dữ liệu này là fixture của dự án**, không phải tình trạng bảo mật của một doanh nghiệp thực. Dashboard nên hiển thị `as_of`, `inventory_revision`, `baseline_version`, nguồn và link tới evidence/finding.
+**This data is the project fixture**, not a real enterprise's security posture. Dashboards should show `as_of`, `inventory_revision`, `baseline_version`, sources, and links to evidence/findings.
 
-### Điều gì cần nổi bật?
+### What Must Stand Out?
 
-Nếu có một finding Critical quá hạn hoặc phát hiện mất log nguồn bắt buộc, đó là một **risk signal cần attention** bất kể tỷ lệ PASS chung cao. Một số chương trình có thể đặt **hard gate** cho critical controls/claim, không cho tổng hợp “all assured” nếu mandatory evidence FAIL/UNKNOWN.
+An overdue Critical finding or lost mandatory log source is a **risk signal requiring attention** regardless of high overall PASS percentages. Some programs place **hard gates** on critical controls/claims, blocking "all assured" rollups if mandatory evidence is FAIL/UNKNOWN.
 
-## 24. Thiết kế ngưỡng cảnh báo: phân biệt ngưỡng ví dụ và nghĩa vụ
+## 24. Designing Alert Thresholds: Distinguishing Examples from Obligations
 
-**Threshold** phải gắn với **hành động cụ thể**, không chỉ màu sắc.
+**Thresholds** must bind to **concrete actions**, not just colors.
 
-| Metric/điều kiện | Trigger minh họa | Người nhận | Hành động |
+| Metric/condition | Illustrative trigger | Recipients | Action |
 | --- | --- | --- | --- |
-| Critical mandatory control FAIL | Bất kỳ FAIL được xác nhận trong scope | Control/Risk owner, SOC khi cần | Triage ngay theo policy, containment nếu phù hợp |
-| Critical evidence UNKNOWN/STALE | Không đủ điều kiện cho claim bắt buộc | Assurance + evidence source owner | Xác định ảnh hưởng, lấy evidence, hạn review |
-| New production asset UNASSESSED | Asset xuất hiện nhưng control applicability chưa có evidence | Platform + Control owner | Onboarding, kiểm tra và ngăn scope drift |
-| Missing audit source | Đối chiếu expected vs observed thiếu nguồn | Detection Engineering/SOC | Source-to-sink test, incident/risk assessment |
-| Detection canary FAIL | Synthetic test không tạo đúng alert | SOC/Detection Engineer | Kiểm tra collector/parser/routing, retest |
-| Overdue Critical finding | Qua due_at, chưa VERIFIED | Technical owner + Risk authority | Escalation/plan B theo policy |
-| Exception expired | `as_of >= expires_at`, chưa có approval mới | Risk/GRC + Operations | Thực hiện safe expiry runbook, không gia hạn ngầm |
-| Assurance job missed | Kỳ bắt buộc không có valid run | Pipeline/SRE owner | Điều tra scheduler, ghi blind window |
-| Evidence retrieval failure | Link raw evidence không truy xuất | Evidence owner/Internal Audit | Khôi phục retention/access và reassess claim |
+| Critical mandatory control FAIL | Any verified FAIL in scope | Control/Risk owners, SOC as needed | Immediate policy triage, containment if appropriate |
+| Critical evidence UNKNOWN/STALE | Mandatory claim unqualified | Assurance + evidence source owner | Assess impact, collect evidence, review deadline |
+| New production asset UNASSESSED | Asset appears without applicable control evidence | Platform + Control owner | Onboarding, checks, and prevent scope drift |
+| Missing audit source | Expected vs observed reveals missing source | Detection Engineering/SOC | Source-to-sink test, incident/risk assessment |
+| Detection canary FAIL | Synthetic test fails to emit expected alert | SOC/Detection Engineer | Check collector/parser/routing, retest |
+| Overdue Critical finding | Past due_at, not VERIFIED | Technical owner + Risk authority | Escalation / Plan B per policy |
+| Exception expired | `as_of >= expires_at`, no new approval | Risk/GRC + Operations | Execute safe expiry runbook, never silent extend |
+| Assurance job missed | Mandatory cycle lacks valid run | Pipeline/SRE owner | Investigate scheduler, record blind window |
+| Evidence retrieval failure | Raw evidence link inaccessible | Evidence owner/Internal Audit | Restore retention/access and reassess claim |
 
-**Các ngưỡng và tuyến escalations phải được tổ chức định nghĩa trước khi áp dụng**. Không nên copy một bảng “mọi Critical FAIL phải tắt ngay dịch vụ” vì một thao tác tự động có thể gây nguy hại, mất dữ liệu hoặc gián đoạn lớn. Kế hoạch **containment/rollback** phải được phê duyệt và thử an toàn.
+**Thresholds and escalation paths must be organizationally defined prior to deployment.** Never blindly copy a rule saying "every Critical FAIL immediately shuts down the service", because automated shutoffs can cause harm, data loss, or major outages. **Containment/rollback** plans must be approved and safely tested.
 
-### Cảnh báo có thể bị nhiễu khi dữ liệu yếu
+### Alerts Can Become Noisy When Data Sources Degrade
 
-Nếu inventory nguồn không còn truy cập, dashboard không nên phát 12 alerts riêng cho mọi asset rồi tự khẳng định 12 controls FAIL; có thể cần **program-health incident / UNKNOWN scope** với thông tin affected claims để giảm nhiễu. Chất lượng cảnh báo quan trọng hơn số lượng.
+If an inventory source becomes unreachable, dashboards should not fire 12 separate alerts claiming 12 controls FAILED; instead raise a **program-health incident / UNKNOWN scope** listing affected claims to reduce noise. Alert quality beats alert volume.
 
-## 25. YAML ví dụ: định nghĩa metrics catalog và policy
+## 25. Sample YAML: Defining a Metrics Catalog and Policy
 
-Sau đây là **cấu hình tham khảo để học viên tự thiết kế**, không phải định dạng chuẩn của Prometheus, OpenTelemetry, NIST hoặc một GRC vendor.
+The following is a **reference configuration for learners to design from**, not a standard schema for Prometheus, OpenTelemetry, NIST, or any GRC vendor.
 
 ```yaml
 securityMetricsCatalog:
@@ -899,9 +899,9 @@ securityMetricsCatalog:
       runbookApprovalRequired: true
 ```
 
-Khi xây thực tế, cần định nghĩa chính xác **“current valid evidence”**, trong đó có `observed_at`, `valid_until`, invalidating events, nguồn/collector version, control requirements và quyền xem evidence. Không thể chỉ lưu một boolean `evidence_valid=true` rồi coi là chân lý.
+In real builds, define **"current valid evidence"** rigorously—incorporating `observed_at`, `valid_until`, invalidating events, source/collector versions, control requirements, and evidence read permissions. Never rely on a single boolean `evidence_valid=true` as ground truth.
 
-## 26. JSON ví dụ: metrics report có khả năng kiểm toán
+## 26. Sample JSON: Auditable Metrics Report
 
 ```json
 {
@@ -958,313 +958,313 @@ Khi xây thực tế, cần định nghĩa chính xác **“current valid eviden
 }
 ```
 
-Đây là **bản report tham khảo**; mục `keyFindings` bao gồm một **việc cần mở mới** cho asset chưa có audit, không có nghĩa script đã tự tạo ticket thật. Cần lưu số chính xác trước khi làm tròn và giữ liên kết tới evidence/tests có nguồn thực khi triển khai.
+This is a **reference report**; `keyFindings` includes a **new onboarding action** for the unaudited asset rather than implying the script opened a real ticket. Preserve exact figures prior to rounding and link to real evidence/tests in actual deployments.
 
-## 27. Chất lượng dữ liệu: kiểm tra trước khi tính metric
+## 27. Data Quality: Pre-Calculation Validation
 
-Một con số đúng công thức vẫn có thể **sai thực tế** nếu nguồn đầu vào không đáng tin.
+A formulaically right number is still **factually wrong** if input sources are untrustworthy.
 
-### Kiểm tra bắt buộc
+### Mandatory Checks
 
-| Quality gate | Điều phải đúng | Nếu sai |
+| Quality gate | Condition to hold | If broken |
 | --- | --- | --- |
-| **Schema** | Required fields và kiểu dữ liệu hợp lệ | Reject/quarantine row, báo data quality |
-| **Unique key** | Một key pair và mỗi evidence ID duy nhất theo schema | Không nhân đôi count |
-| **Referential integrity** | Evidence asset/control tồn tại hoặc có reconciliation | Investigate orphan evidence |
-| **Population completeness** | Assets/control pairs khớp nguồn độc lập | UNKNOWN/coverage gap |
-| **Temporal integrity** | `observed_at <= as_of < valid_until` cho time-valid evidence | STALE/UNKNOWN tùy trường hợp |
-| **Source authority** | Collector/test được phép và version tương ứng | Không dùng evidence chưa xác thực |
-| **Environment/scope** | Production không dùng nhầm staging evidence | Không PASS sai phạm vi |
-| **Baseline version** | Control acceptance criteria đúng version | Reevaluate khi baseline đổi |
-| **False-positive/negative test** | Rule phát hiện fixture có kết quả biết trước | Mở finding cho evaluator |
-| **Lineage** | Có thể nối metric → rows → test → raw event | Không công bố claim rộng hơn evidence |
-| **Sensitive data minimization** | Không thu secrets/PII không cần thiết | Redact, restrict, audit access |
-| **Time synchronization** | Event/observed/evaluated time có căn cứ | Công bố độ bất định, không giả độ chính xác |
+| **Schema** | Required fields and data types valid | Reject/quarantine row, flag data quality |
+| **Unique key** | Pair keys and evidence IDs unique per schema | Prevent double-counting |
+| **Referential integrity** | Evidence asset/control exists or reconciles | Investigate orphan evidence |
+| **Population completeness** | Assets/control pairs match independent sources | UNKNOWN / coverage gap |
+| **Temporal integrity** | `observed_at <= as_of < valid_until` for time-valid evidence | STALE / UNKNOWN as appropriate |
+| **Source authority** | Collector/test authorized at matching version | Reject unauthenticated evidence |
+| **Environment/scope** | Production never accepts staging evidence | Block false cross-scope PASS |
+| **Baseline version** | Control acceptance criteria match version | Re-evaluate when baseline changes |
+| **False-positive/negative tests** | Rules detect fixtures with known answers | Open finding on evaluator |
+| **Lineage** | Can trace metric → rows → tests → raw events | Never claim beyond evidence |
+| **Sensitive data minimization** | Exclude unnecessary secrets/PII | Redact, restrict, audit access |
+| **Time synchronization** | Event/observed/evaluated times substantiated | State uncertainty rather than faking precision |
 
-### Một cạm bẫy về trường thời gian
+### A Timestamp Trap
 
-Đừng chỉ dựa vào `collected_at` để tính freshness. Bằng chứng có thể được collector ingest **hôm nay** nhưng phản ánh snapshot từ **tuần trước**. Cần lưu cả `observed_at` và `ingested_at`, biết có event mất/trễ hay không.
+Never calculate freshness from `collected_at` alone. Collectors can ingest evidence **today** from a snapshot captured **last week**. Store both `observed_at` and `ingested_at`, tracking dropped or delayed events.
 
-### Một cạm bẫy về bản mới nhất
+### A "Latest Record" Trap
 
-Evidence có timestamp mới nhất không chắc **đáng tin hơn** evidence từ nguồn độc lập. Nếu hai kết quả mâu thuẫn, cần phân tích test definitions, failure domains và scope; đừng tự lấy PASS mới hơn để ghi đè FAIL cũ mà không giải thích.
+The newest timestamp isn't always **more trustworthy** than an independent source. If two results conflict, inspect test definitions, failure domains, and scope; never let a newer PASS overwrite an older FAIL without explanation.
 
-## 28. Kiểm thử dữ liệu đầu vào bằng các mutation có chủ đích
+## 28. Testing Inputs with Intentional Mutations
 
-Thử thay fixture theo từng bài (sau mỗi lần, khôi phục lại bản gốc để giữ expected outputs):
+Test mutating the fixture one case at a time (restoring the original after each test to preserve expected baselines):
 
-| Mutation | Kỳ vọng evaluator | Vì sao quan trọng |
+| Mutation | Evaluator expectation | Why it matters |
 | --- | --- | --- |
-| Xóa evidence `api-01/IAM` | UNASSESSED, denominator vẫn 12 | Chống mất bản ghi biến thành PASS |
-| Đổi `api-01/IAM` `valid_until` về trước AS_OF | STALE, PASS giảm còn 5 | TTL đúng quy tắc |
-| Đổi `db-01/ENC` FAIL thành PASS với evidence phù hợp | FAIL giảm, PASS tăng | Kết quả chỉ thay khi evidence thay |
-| Thêm cặp `acct-06/DET` vào required | Expected tăng 13, UNASSESSED tăng | Phát hiện scope mới |
-| Tạo evidence từ staging cho production | Không chấp nhận PASS nếu scope mismatch | Tránh bằng chứng sai môi trường |
-| Làm source không truy cập được | UNKNOWN/data-health issue | Không coi lỗi collector là “an toàn” |
-| Xóa một canary trial thất bại khỏi dataset | Denominator phải lấy từ scheduled trials | Không làm đẹp detection success |
-| Cho exception `EX-ENC-01` hết hạn | Active exceptions giảm, ENC vẫn FAIL | Không gia hạn ngầm |
-| Đổi một finding OPEN thành CLOSED_VERIFIED nhưng chưa verification | Reject/flag data quality | Không đếm closure giả |
-| Thêm duplicate evidence cùng pair | Không tăng expected population | Chống nhân đôi mẫu số |
-| Đổi `observed_at` lớn hơn AS_OF | UNKNOWN/clock investigation | Không dùng evidence từ tương lai |
-| Đổi baseline version | Evidence cũ chưa chứng minh baseline mới | Re-evaluate requirement |
+| Delete `api-01/IAM` evidence | UNASSESSED, denominator stays 12 | Prevents missing records from becoming PASS |
+| Move `api-01/IAM` `valid_until` before AS_OF | STALE, PASS drops to 5 | Enforces TTL rules |
+| Flip `db-01/ENC` FAIL to PASS with valid evidence | FAIL drops, PASS rises | Outcomes change only with valid evidence |
+| Add `acct-06/DET` to required | Expected rises to 13, UNASSESSED rises | Detects expanded scope |
+| Supply staging evidence for production | Reject PASS due to scope mismatch | Prevents cross-environment false PASS |
+| Make a source unreachable | UNKNOWN / data-health issue | Never treats collector errors as "secure" |
+| Drop a failed canary trial from dataset | Denominator comes from scheduled trials | Prevents inflating detection success |
+| Expire exception `EX-ENC-01` | Active exceptions drop, ENC stays FAIL | Blocks silent extensions |
+| Flip an OPEN finding to CLOSED_VERIFIED lacking verification | Reject / flag data quality | Stops fake closure counts |
+| Add duplicate evidence on same pair | Expected population does not grow | Stops denominator inflation |
+| Set `observed_at` greater than AS_OF | UNKNOWN / clock investigation | Rejects future-dated evidence |
+| Change baseline version | Old evidence does not prove new baseline | Re-evaluates requirements |
 
-### Quy tắc nghiệm thu mutation
+### Mutation Acceptance Rule
 
-Một mutation **PASS** khi engine phát hiện đúng **bất thường và hướng xử lý**, không phải khi dashboard vẫn có tỷ lệ PASS đẹp. Đặc biệt, việc thêm tài sản không có evidence khiến coverage giảm là **hành vi đúng**.
+A mutation **PASSES** when the engine detects **anomalies and triggers proper actions**, not when the dashboard retains pretty PASS rates. In particular, adding an unassessed asset causing coverage to drop is **correct behavior**.
 
-## 29. Event-driven metrics: khi có thay đổi thì tính lại gì?
+## 29. Event-Driven Metrics: What Must Recompute on Change?
 
-Security assurance không nên chỉ sinh một báo cáo ngày cuối tháng; phải biết khi nào dữ liệu trước đó **không còn đại diện**.
+Security assurance should not wait for a month-end PDF; it must know immediately when prior data **stops being representative**.
 
 ```mermaid
 flowchart TD
     A["Current claim & metric snapshot"] --> B{"Change / event / evidence expiry?"}
-    B -->|Không| C["Scheduled checks continue"]
-    B -->|Có| D["Identify affected population & controls"]
+    B -->|No| C["Scheduled checks continue"]
+    B -->|Yes| D["Identify affected population & controls"]
     D --> E["Invalidate stale evidence or previous assumptions"]
     E --> F["Collect new evidence + execute safe tests"]
     F --> G{"Sufficient for verdict?"}
-    G -->|Không| H["UNKNOWN / REVIEW_REQUIRED + owner"]
-    G -->|Có| I["PASS or FAIL with new version"]
+    G -->|No| H["UNKNOWN / REVIEW_REQUIRED + owner"]
+    G -->|Yes| I["PASS or FAIL with new version"]
     H --> J["Finding / risk review / test fix"]
     I --> J
     J --> K["Update dashboard; preserve old snapshot"]
     K --> A
 ```
 
-### Ví dụ event triggers
+### Example Event Triggers
 
-- New cloud account: expected population tăng, onboard logging/IAM controls.
-- Privileged role grant: kiểm tra IAM claim, approval và audit source.
-- Parser/collector update: chạy semantic canary, kiểm tra source-to-alert.
-- KMS key policy change: reassess encryption và DR key access.
-- CI/CD pipeline change: kiểm tra artifact provenance và security gates.
-- Vendor new subprocessor: cập nhật data-flow/obligation và customer-side controls.
-- Exception expired: không tự coi risk acceptance còn hiệu lực.
-- Remediation rollback: reopen finding và thu evidence mới.
+- New cloud account: expected population grows, onboard logging/IAM controls.
+- Privileged role grant: check IAM claim, approvals, and audit sources.
+- Parser/collector update: run semantic canary, verify source-to-alert.
+- KMS key policy change: reassess encryption and DR key access.
+- CI/CD pipeline change: verify artifact provenance and security gates.
+- New vendor subprocessor: update data-flow/obligations and customer-side controls.
+- Exception expired: stop treating risk acceptance as active.
+- Remediation rollback: reopen finding and gather new evidence.
 
-Một **snapshot lịch sử đã đúng** có thể được giữ nguyên trong audit trail; khi scope thay đổi, phải tạo **phiên bản đánh giá mới** thay vì sửa lại báo cáo cũ như chưa từng có khoảng trống.
+An **accurate historical snapshot** stays intact in the audit trail; when scope shifts, publish a **new assessment version** rather than rewriting past reports as if gaps never existed.
 
-## 30. Từ số đo tới quyết định: thiết kế runbook theo trạng thái
+## 30. From Measurements to Decisions: Status-Driven Runbooks
 
-| Tình huống | Trạng thái assurance | Hành động an toàn | Bằng chứng hoàn tất |
+| Situation | Assurance status | Safe action | Completion evidence |
 | --- | --- | --- | --- |
-| Control mandatory FAIL | FAIL | Triage rủi ro, containment theo quyền, remediation | Runtime readback + retest |
-| Evidence source lỗi | UNKNOWN | Sửa collector, điều tra khoảng mù, yêu cầu evidence | Source-health và test result |
-| PASS evidence quá hạn | STALE | Trigger check mới, không tiếp tục công bố PASS hiện tại | Evidence mới đúng scope |
-| Pair chưa từng test | UNASSESSED | Onboard owner, control applicability và test | Kết quả evaluation lần đầu |
-| Detection canary missed | FAIL/UNKNOWN theo test coverage | Kiểm parser, suppression, route; look-back events | Canary source-to-alert PASS sau fix |
-| Finding Critical overdue | Risk escalation | Risk owner quyết định plan/containment theo policy | Decision log, verification |
-| Exception expired | Governance invalid | Safe expiry runbook hoặc quyết định mới hợp lệ | Approval timeline, enforcement evidence |
-| Backup job PASS nhưng restore UNKNOWN | Recovery claim UNKNOWN | DR exercise/restore test theo BIA | Data/security/business acceptance |
+| Mandatory control FAIL | FAIL | Risk triage, authorized containment, remediation | Runtime readback + retest |
+| Evidence source failed | UNKNOWN | Fix collector, investigate blind window, request evidence | Source health and test results |
+| PASS evidence expired | STALE | Trigger fresh check; stop claiming current PASS | Fresh properly scoped evidence |
+| Pair never tested | UNASSESSED | Assign owner, applicability, and tests | Initial evaluation results |
+| Detection canary missed | FAIL/UNKNOWN per test coverage | Inspect parser, suppressions, routes; look-back events | Post-fix canary source-to-alert PASS |
+| Critical finding overdue | Risk escalation | Risk owner decides plan/containment per policy | Decision log, verification |
+| Exception expired | Governance invalid | Safe expiry runbook or new valid decision | Approval timeline, enforcement evidence |
+| Backup job PASS, restore UNKNOWN | Recovery claim UNKNOWN | DR exercise/restore test per BIA | Data/security/business acceptance |
 
-### Đừng biến metric thành thao tác nguy hiểm
+### Never Turn Metrics into Hazardous Automation
 
-Không tự động vô hiệu hóa toàn bộ keys, xóa data, chặn tất cả traffic hay tắt một hệ thống safety-critical chỉ vì một threshold vượt mức, nếu chưa có **runbook được kiểm thử và phê duyệt**. Security metrics nên **kích hoạt quyết định đúng thẩm quyền**, không tự tạo incident mới.
+Never auto-disable all keys, wipe data, block all traffic, or shut down a safety-critical system merely because a metric crosses a threshold without a **tested, approved runbook**. Security metrics should **trigger authorized decisions**, not self-inflict incidents.
 
-## 31. RACI và nhịp review security metrics
+## 31. RACI and Review Cadence for Security Metrics
 
-| Vai trò | Trách nhiệm | Review evidence |
+| Role | Responsibility | Evidence reviewed |
 | --- | --- | --- |
-| **Business/Risk Owner** | Mức tác động, ưu tiên và chấp nhận residual risk | BIA, severity, decisions |
-| **Control Owner** | Control baseline, mandatory criteria, phạm vi | Control mapping và acceptance |
-| **Platform/Engineering** | Asset inventory, runtime state, remediation | Config readback, change IDs |
-| **Detection/SOC** | Canary và alert route, telemetry health | Test chain, response records |
-| **Data/Evidence Owner** | Collector, lineage, quality, access/retention | Source/version/health |
-| **Security Assurance** | Định nghĩa metric, kiểm tra mẫu số/verdict và giới hạn | Metrics contract + signed review |
-| **GRC/Compliance** | Ngoại lệ/risk register, obligation mapping | Approval, expiry, legal applicability |
+| **Business/Risk Owner** | Impact levels, priorities, and accepting residual risk | BIA, severities, decisions |
+| **Control Owner** | Control baselines, mandatory criteria, scope | Control mappings and acceptance |
+| **Platform/Engineering** | Asset inventory, runtime state, remediation | Config readbacks, change IDs |
+| **Detection/SOC** | Canaries, alert routing, telemetry health | Test chains, response records |
+| **Data/Evidence Owner** | Collectors, lineage, quality, access/retention | Sources/versions/health |
+| **Security Assurance** | Metric definitions, denominator/verdict QA, and limits | Metrics contracts + signed reviews |
+| **GRC/Compliance** | Exception/risk registers, obligation mappings | Approvals, expiry, legal applicability |
 | **SRE/BC/DR** | Availability, backup/restore, safe runbooks | Restore tests, operational metrics |
-| **Internal Audit/Independent Reviewer** | Sampling, tái dựng kết quả và challenge | Evidence retrieval và audit trail |
+| **Internal Audit/Independent Reviewer** | Sampling, result reproduction, and challenges | Evidence retrieval and audit trails |
 
-Một quy trình gợi ý:
+A suggested cadence:
 
-- **Khi có high-risk event:** invalidate claim và đánh giá lại sớm.
-- **Hằng ngày hoặc nhịp theo risk:** kiểm tra source health và asset–control coverage.
-- **Theo kỳ review chương trình:** xác nhận metric definitions, gaps, overdue/risk decisions.
-- **Sau incident/changelog lớn:** thay acceptance criteria/test nếu cần, có approval/version.
-- **Theo kỳ audit:** independent sample, tái dựng report, kiểm tra false-green fixtures.
+- **On high-risk events:** invalidate claims and reassess early.
+- **Daily or risk-paced:** verify source health and asset–control coverage.
+- **Program review cycles:** validate metric definitions, gaps, overdue/risk decisions.
+- **Post-incident/major changelog:** update acceptance criteria/tests if needed with approval/versioning.
+- **Audit cycles:** independent sampling, report reproduction, false-green fixture checks.
 
-Nhịp này chỉ **minh họa**, phải quyết định theo threat exposure, BIA, luật/hợp đồng và chi phí thực tế.
+These cadences are **illustrative only**; set actual schedules per threat exposure, BIA, laws/contracts, and operational cost.
 
-## 32. Metrics cho lãnh đạo và nhóm kỹ thuật: cùng dữ liệu, góc nhìn khác
+## 32. Metrics for Leadership vs Engineering: Same Data, Different Views
 
-### Báo cáo cho lãnh đạo
+### Leadership Reporting
 
-Nên hiển thị:
+Should display:
 
-- Top claims Critical FAIL/UNKNOWN và service/business impact.
-- Scope thay đổi, số assets chưa được quan sát.
-- Findings quá hạn, time-to-verified-fix và exception debt.
-- Recovery/detection khả năng được chứng minh tới đâu.
-- Những quyết định cần đầu tư hoặc phê duyệt rủi ro.
+- Top Critical FAIL/UNKNOWN claims and service/business impacts.
+- Scope changes and unobserved asset counts.
+- Overdue findings, time-to-verified-fix, and exception debt.
+- Extent to which recovery/detection capabilities are proven.
+- Decisions requiring investment or risk approval.
 
-### Báo cáo cho control owner
+### Control Owner Reporting
 
-Nên có:
+Should include:
 
-- Asset IDs, control tests, expected/observed, run/test version.
-- Evidence health, thiếu nguồn, stale results, collector latency.
-- Quyền IAM hiệu lực, config drift, detection canary failures.
-- Remediation milestones, retest và owner.
-- Những test bị bỏ qua và coverage gaps.
+- Asset IDs, control tests, expected/observed, run/test versions.
+- Evidence health, missing sources, stale results, collector lag.
+- Effective IAM rights, config drift, detection canary failures.
+- Remediation milestones, retests, and owners.
+- Skipped tests and coverage gaps.
 
-### Báo cáo cho auditor
+### Auditor Reporting
 
-Cần:
+Requires:
 
-- Snapshot `as_of`, baseline/inventory/metric definitions và phiên bản.
-- Query/test definitions, raw evidence refs và provenance.
-- Logic chọn sample/expected population, N/A và exception approvals.
-- Báo cáo kết quả có limit, reviewer, decision log.
-- Khả năng **replay** phép tính trên snapshot đã được version hóa.
+- `as_of` snapshots, baseline/inventory/metric definitions, and versions.
+- Query/test definitions, raw evidence refs, and provenance.
+- Sampling/expected-population logic, N/A, and exception approvals.
+- Results stating limits, reviewers, and decision logs.
+- Ability to **replay** calculations on versioned snapshots.
 
-Một báo cáo cho lãnh đạo ngắn có thể hoàn toàn đúng, nhưng nó phải **điều hướng được tới evidence và scope** để được kiểm toán.
+A brief executive report can be completely accurate, provided it **drills down to evidence and scope** for auditability.
 
-## 33. Case study A: Dashboard 100% nhưng tài sản ngoài danh mục
+## 33. Case Study A: 100% Dashboard Missing Off-Inventory Assets
 
-### Bối cảnh
+### Context
 
-Một công ty có 12 cloud accounts sản xuất. CSPM báo **100% compliant trên 9 accounts đang được scan**; ba account còn lại do đơn vị khác tạo và không nằm trong danh sách scanner.
+A company operates 12 production cloud accounts. CSPM reports **100% compliant across the 9 scanned accounts**; three accounts created by another division sit outside the scanner's target list.
 
-### Sai kết luận
+### Wrong Conclusion
 
-“100% tài khoản production đã đạt security baseline.” Nhận định này **không có bằng chứng cho ba accounts còn thiếu**.
+"100% of production accounts meet the security baseline." This claim **lacks evidence for the three missing accounts**.
 
-### Phân tích đúng
+### Proper Analysis
 
-| Phép đo | Tử số | Mẫu số | Kết quả |
+| Measurement | Numerator | Denominator | Result |
 | --- | ---: | ---: | ---: |
-| PASS trong observed accounts | 9 | 9 | 100%, chỉ trên observed |
+| PASS within observed accounts | 9 | 9 | 100%, observed slice only |
 | Observed coverage | 9 | 12 | 75% |
-| Verified PASS coverage toàn scope | 9 | 12 | 75% |
-| Chưa đánh giá | 3 | 12 | 25% |
+| Full-scope verified PASS coverage | 9 | 12 | 75% |
+| Unassessed | 3 | 12 | 25% |
 
-### Hành động
+### Actions
 
-1. Dùng organization API/billing/service inventory để xác nhận tập accounts độc lập.
-2. Kiểm tra ba accounts thiếu theo risk; nếu chưa có quyền truy vấn, ghi UNKNOWN.
-3. Tích hợp security onboarding vào quy trình tạo account mới.
-4. Đo completeness trên **mọi account**, không chỉ accounts đã registered trong scanner.
-5. Đưa **coverage trend** và các gaps Critical lên dashboard; lưu inventory revision.
+1. Use organization API/billing/service inventories to confirm the full account list independently.
+2. Check the three missing accounts by risk; if lacking read permissions, mark UNKNOWN.
+3. Embed security onboarding into account creation workflows.
+4. Measure completeness across **every account**, not just scanner-registered accounts.
+5. Surface **coverage trends** and Critical gaps on dashboards; version the inventory revision.
 
-**Bài học:** metric accuracy phụ thuộc trước tiên vào **độ đầy đủ của mẫu số**, không chỉ số lượng kiểm tra.
+**Lesson:** metric accuracy depends first on **denominator completeness**, not check volume.
 
-## 34. Case study B: Lỗi parser khiến detection metrics xanh giả
+## 34. Case Study B: Parser Bug Creates False-Green Detection Metrics
 
-### Bối cảnh
+### Context
 
-Một collector SIEM báo uptime cao, log volume không giảm. Sau khi đổi schema audit, trường `targetRole` của IAM trust update không còn được map. Detection analytics không tạo alert cho kịch bản quan trọng.
+A SIEM collector reports high uptime with steady log volume. After an audit schema change, the `targetRole` field in IAM trust updates stops mapping. Detection analytics cease firing alerts for that key scenario.
 
-### Sai metric
+### Wrong Metric
 
-“100% SIEM ingest OK, nên detection assurance 100%.”
+"100% SIEM ingest OK, therefore detection assurance is 100%."
 
-### Đánh giá lại
+### Reassessment
 
-- **Source status:** raw audit event vẫn tồn tại.
-- **Transport:** event đi đến sink.
-- **Parser:** field semantics bị mất (**FAIL**).
-- **Analytic:** không tạo alert (**FAIL**).
-- **Alert routing:** kịch bản này **UNKNOWN** nếu chưa từng tạo alert.
-- **Program health:** thiếu semantic canary; metric uptime quá hẹp.
+- **Source status:** raw audit events still exist.
+- **Transport:** events reach the sink.
+- **Parser:** field semantics dropped (**FAIL**).
+- **Analytic:** fails to alert (**FAIL**).
+- **Alert routing:** **UNKNOWN** for this scenario since no alert fired.
+- **Program health:** missing semantic canary; uptime metric was too narrow.
 
-### Metric cần thêm
+### Metrics to Add
 
-1. Required event type coverage trên các account expected.
-2. Parser contract success theo từng event type và schema version.
-3. Detection scenario pass rate trên **toàn bộ scheduled trials**.
-4. Missing-source/field health và event-to-alert latency.
-5. Historical blind window trước khi khắc phục; **không tự viết lại PASS quá khứ**.
+1. Required event-type coverage across expected accounts.
+2. Parser contract success per event type and schema version.
+3. Detection scenario pass rate over **all scheduled trials**.
+4. Missing-source/field health and event-to-alert latency.
+5. Historical blind window prior to fix; **never rewrite past PASS**.
 
-**Bài học:** thu được nhiều dữ liệu không bảo đảm **ý nghĩa và hiệu lực phát hiện**.
+**Lesson:** ingesting high volumes of data does not guarantee **semantic integrity or detection effectiveness**.
 
-## 35. Case study C: Finding đóng trên ticket nhưng chưa được chứng minh
+## 35. Case Study C: Finding Closed on Ticket Yet Unproven in Reality
 
-### Bối cảnh
+### Context
 
-Nhóm platform sửa lỗ hổng cấu hình bằng Terraform PR. Ticket được đóng vì pipeline áp dụng thành công; sau đó một manual cloud setting vẫn để public ingress.
+Platform fixes a config vulnerability via a Terraform PR. The ticket closes when the pipeline applies cleanly; meanwhile, a manual cloud console setting leaves public ingress open.
 
-### Chỉ số sai
+### Wrong Metric
 
-“Time to remediation 2 giờ, 100% findings resolved.”
+"Time to remediation 2 hours, 100% findings resolved."
 
-### Metric đúng
+### Right Metrics
 
-- **Time to implement:** từ finding đến lúc change áp dụng.
-- **Time to verify:** từ finding đến khi **runtime readback và negative test PASS**.
-- **Verified closure rate:** chỉ đếm finding có validation/evidence và approval theo policy.
-- **Reopen/recurrence:** lỗi quay lại khi config drift hoặc rollback.
-- **Look-across scope:** những assets khác dùng cùng Terraform module đã được kiểm tra chưa?
+- **Time to implement:** finding open to change applied.
+- **Time to verify:** finding open to **runtime readback and negative test PASS**.
+- **Verified closure rate:** counts only findings with policy-compliant validation/evidence and approval.
+- **Reopen/recurrence:** issues returning upon config drift or rollback.
+- **Look-across scope:** were other assets sharing the same Terraform module checked?
 
-Nếu test runtime còn FAIL, status phải **OPEN/PENDING_RETEST**, dù PR merge. Đặt validation owner độc lập phù hợp để ngăn tự chấm PASS.
+If runtime tests still FAIL, status stays **OPEN/PENDING_RETEST**, even after PR merge. Enforce appropriately independent validation owners to stop self-passed fixes.
 
-## 36. Case study D: Exception còn hạn nhưng không làm control đạt
+## 36. Case Study D: Active Exception Does Not Make a Control Pass
 
-### Bối cảnh
+### Context
 
-Do chưa thể nâng database legacy, risk owner phê duyệt ngoại lệ time-bound cho một thiết lập encryption, kèm controls bù trừ. Trên dashboard, đội dự án đổi control status từ FAIL thành PASS vì có approval.
+Unable to upgrade a legacy database immediately, the risk owner approves a time-bound exception for an encryption setting backed by compensating controls. On the dashboard, the project team switches the control status from FAIL to PASS because of the approval.
 
-### Lỗi logic
+### Logic Error
 
-Risk acceptance là **quyết định quản trị**, không phải một phép thử xác minh control. Khi ngoại lệ còn hạn, dashboard đúng có thể hiển thị:
+Risk acceptance is a **governance decision**, not a control verification test. While the exception is active, an accurate dashboard displays:
 
-- **Control result:** FAIL theo security baseline.
-- **Risk governance:** Exception ACTIVE, có scope và thời hạn.
-- **Compensation:** evidence PASS hoặc UNKNOWN/FAIL riêng.
-- **Remediation:** OPEN, có owner và due date.
-- **Expiry:** hành động theo runbook nếu không có quyết định mới.
+- **Control result:** FAIL against the security baseline.
+- **Risk governance:** Exception ACTIVE, with scope and expiry.
+- **Compensation:** separate PASS or UNKNOWN/FAIL evidence.
+- **Remediation:** OPEN, with owner and due date.
+- **Expiry:** runbook actions if no new decision arrives on time.
 
-Nếu ngoại lệ hết hạn hoặc bù trừ mất hiệu lực, **tăng mức rủi ro/escalation**; không tự gia hạn. Nếu nghĩa vụ pháp lý/hợp đồng không cho phép deviation, approval nội bộ cũng không làm ngoại lệ hợp lệ.
+If the exception expires or compensating controls fail, **escalate risk**; never auto-extend. Where legal/contractual mandates forbid deviations, internal approval never validates an exception.
 
-## 37. Kỹ thuật đo xu hướng mà không gây hiểu lầm
+## 37. Measuring Trends Without Misleading Readers
 
-Một con số tốt ở hai thời điểm không nhất thiết so sánh trực tiếp được.
+Good numbers at two points in time aren't automatically directly comparable.
 
-### Khi so theo thời gian phải có
+### Always Accompany Longitudinal Trends With
 
-- **Denominator và inventory revision** tại mỗi kỳ.
-- **Control baseline version**: yêu cầu mới có thể khiến PASS coverage giảm.
-- **Metric formula version**: cách tính thay đổi phải được công bố.
-- **Scope và risk tier**: số assets Critical tăng/giảm.
-- **Evidence freshness rules** và semantics đánh giá.
-- **Sampling method** và confidence nếu không đánh giá toàn bộ.
-- **Population additions/deletions** và nguyên nhân.
-- **Late arriving events/backfills**: phân biệt snapshot phát hành ban đầu và kết quả điều chỉnh được phê duyệt.
+- **Denominator and inventory revision** per period.
+- **Control baseline version**: new requirements can lower PASS coverage.
+- **Metric formula version**: calculation changes must be disclosed.
+- **Scope and risk tiers**: Critical asset counts rising/falling.
+- **Evidence freshness rules** and evaluation semantics.
+- **Sampling methods** and confidence when not full-population.
+- **Population additions/deletions** and reasons.
+- **Late-arriving events/backfills**: separate original snapshots from approved restatements.
 
-### Ví dụ
+### Example
 
-Ngày D1 có 100 expected pairs, 90 PASS ⇒ 90%. Ngày D2 tổ chức phát hiện thêm 20 pairs vốn thiếu inventory, trong đó vẫn 90 PASS ⇒ 75%. **Điểm giảm 15 điểm phần trăm** không chứng minh 15% controls đã hỏng trong một ngày; nó có thể cho thấy **phạm vi đo đúng hơn**.
+On D1, 100 expected pairs had 90 PASS ⇒ 90%. On D2, discovery uncovers 20 previously missing pairs while 90 still PASS ⇒ 75%. **A 15-percentage-point drop** does not mean 15% of controls broke overnight; it likely reflects **more accurate measurement scope**.
 
-Báo cáo nên tách:
+Reports should split:
 
-- **Like-for-like coverage** trên cohort cũ (với caveat).
-- **Current full-scope coverage** trên inventory mới.
-- **Unassessed newcomers** và kế hoạch onboarding.
+- **Like-for-like coverage** on the legacy cohort (with caveats).
+- **Current full-scope coverage** on the new inventory.
+- **Unassessed newcomers** and their onboarding plan.
 
-Một cải tiến ở **data quality và scope discovery** có thể tạm làm dashboard bớt xanh. Đó không phải lý do che tài sản.
+Better **data quality and scope discovery** may temporarily make a dashboard less green—never a reason to hide assets.
 
-## 38. Quản trị nguồn dữ liệu và bảo vệ metrics pipeline
+## 38. Governing Data Sources and Protecting the Metrics Pipeline
 
-Security metrics thu thập nhiều thông tin nhạy cảm về kiến trúc, tài sản, quyền và lỗ hổng. Chúng **cần được bảo vệ**.
+Security metrics aggregate sensitive facts about architecture, assets, permissions, and vulnerabilities. They **must be protected**.
 
-### Các biện pháp
+### Safeguards
 
-- **Least privilege:** collectors chỉ có quyền đọc phù hợp; tách tài khoản review và thao tác sửa.
-- **Secret management:** dùng secret store và rotation theo policy, không hardcode credentials trong script/dashboard.
-- **Data minimization:** giữ metadata/evidence references, hạn chế raw PII và secrets.
-- **RBAC và audit:** bảo vệ data sources, query definitions, metrics catalog, evidence store và decisions.
-- **Integrity/provenance:** version control, signed changes khi phù hợp, event/audit logs và test versions.
-- **Retention/legal hold:** chính sách lưu và hủy dữ liệu theo nghĩa vụ xác nhận; không giữ dữ liệu vô thời hạn.
-- **Availability:** backup/restore và alerting cho chính evidence/metrics system.
-- **Source health:** detect API permission loss, collector timeouts, parser drift và asset coverage drops.
-- **Separation of duties:** người sửa một control Critical không tự thay tiêu chí để biến FAIL thành PASS.
-- **Incident response:** khi evidence store bị sửa hoặc mất nguồn, đánh giá claims phụ thuộc là REVIEW_REQUIRED/UNKNOWN.
+- **Least privilege:** collectors hold read-only access strictly within scope; separate review accounts from mutating accounts.
+- **Secret management:** use secret stores and policy-driven rotation; never hardcode credentials in scripts/dashboards.
+- **Data minimization:** retain metadata/evidence references, minimizing raw PII and secrets.
+- **RBAC and auditing:** protect data sources, query definitions, metrics catalogs, evidence stores, and decisions.
+- **Integrity/provenance:** version control, signed changes where appropriate, event/audit logs, and test versions.
+- **Retention/legal hold:** retention and disposal per confirmed obligations; avoid indefinite hoarding.
+- **Availability:** backups/restores and alerting for the evidence/metrics system itself.
+- **Source health:** detect API permission loss, collector timeouts, parser drift, and asset coverage drops.
+- **Separation of duties:** the person fixing a Critical control cannot unilaterally relax criteria to flip FAIL to PASS.
+- **Incident response:** if the evidence store is tampered with or loses sources, mark dependent claims REVIEW_REQUIRED/UNKNOWN.
 
-Một hash của file báo cáo chỉ hỗ trợ integrity theo cách đã triển khai; nó **không chứng minh data source đã quan sát toàn bộ hệ thống**.
+A report file hash supports integrity as implemented; it **does not prove data sources observed the entire system**.
 
-## 39. Self-assurance: kiểm tra chính bộ tính metric
+## 39. Self-Assurance: Testing the Metrics Evaluator Itself
 
-Để tránh **false-green**, chương trình phải kiểm thử chính evaluator.
+To prevent **false-green** metrics, test the evaluator itself.
 
 ```mermaid
 flowchart TD
@@ -1274,197 +1274,197 @@ flowchart TD
     D["STALE / new-asset fixture"] --> E
     E --> F["Compare actual vs expected verdict"]
     F --> G{"All matching?"}
-    G -->|Có| H["Publish evaluator version + test evidence"]
-    G -->|Không| I["Program-health FAIL: block misleading claims"]
+    G -->|Yes| H["Publish evaluator version + test evidence"]
+    G -->|No| I["Program-health FAIL: block misleading claims"]
     I --> J["Fix rule + independent retest"]
     J --> E
 ```
 
-Các phép thử mẫu:
+Sample tests:
 
-1. Thêm một asset không có evidence: mẫu số phải tăng, PASS coverage giảm.
-2. Làm nguồn dữ liệu trống vì `permission denied`: không được trả “0 findings” như control PASS.
-3. Cố tình tạo evidence quá hạn: phải bị STALE.
-4. Đưa một FAIL vào fixture: evaluator phải phát hiện và thông báo đúng owner.
-5. Làm detection canary không sinh alert: missed trial phải nằm trong denominator.
-6. Cho một finding status CLOSED nhưng verification_ref thiếu: không tính verified closure.
-7. Cho exception hết hạn: control vẫn có verdict riêng và risk approval hết hiệu lực.
-8. Đổi `metricDefinitionVersion`: giữ history và yêu cầu review trước khi so xu hướng.
-9. Lặp event hoặc evidence: không nhân đôi count.
-10. Kiểm tra tính **tái lập** bằng chạy lại với cùng snapshot và as-of, đầu ra phải giống nhau.
+1. Add an asset lacking evidence: denominator must grow, PASS coverage must drop.
+2. Empty a source via `permission denied`: must not output "0 findings" as control PASS.
+3. Inject expired evidence: must turn STALE.
+4. Inject a FAIL into the fixture: evaluator must surface it and notify the right owner.
+5. Make a detection canary produce no alert: missed trial must remain in the denominator.
+6. Mark a finding CLOSED lacking `verification_ref`: must not count toward verified closures.
+7. Expire an exception: control retains its own verdict while risk approval expires.
+8. Bump `metricDefinitionVersion`: preserve history and require review before comparing trends.
+9. Duplicate events or evidence: must not double-count.
+10. Verify **reproducibility** by re-running with the same snapshot and as-of time; outputs must match deterministically.
 
-**Assurance pipeline hỏng là finding riêng**, không phải chỉ “dashboard chưa cập nhật”. Nếu pipeline không đo được, claim có thể phải ghi UNKNOWN dù control thật vẫn hoạt động.
+**A broken assurance pipeline is its own finding**, not merely an "outdated dashboard". If the pipeline cannot measure, dependent claims may turn UNKNOWN even while underlying controls still run.
 
-## 40. Bộ test nghiệm thu toàn bộ dự án
+## 40. Full Project Acceptance Test Suite
 
-| Test ID | Kịch bản | Kết quả chờ |
+| Test ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| **MET-T01** | Fixture gốc 12 pairs | 6 PASS, 2 FAIL, 1 UNKNOWN, 1 STALE, 2 UNASSESSED |
+| **MET-T01** | Original 12-pair fixture | 6 PASS, 2 FAIL, 1 UNKNOWN, 1 STALE, 2 UNASSESSED |
 | **MET-T02** | Critical subset | 2/4 = 50% PASS |
-| **MET-T03** | Asset chưa evidence trong LEFT JOIN | Vẫn xuất hiện ở expected denominator |
-| **MET-T04** | Raw PASS đã quá `valid_until` | Không được tính PASS hiện hành |
-| **MET-T05** | Evidence quan sát sau AS_OF | UNKNOWN/time-integrity warning |
-| **MET-T06** | Một control có evidence FAIL | Metric FAIL tăng, finding/risk workflow |
-| **MET-T07** | Test runner ERROR/no permission | UNKNOWN, không tự PASS/FAIL control |
-| **MET-T08** | New asset–control pair | Expected count tăng |
-| **MET-T09** | Evidence từ sai environment | Không được dùng để PASS production |
-| **MET-T10** | Duplicate evidence | Không nhân đôi expected population |
-| **MET-T11** | Baseline version đổi | Verdict cũ không tự hợp lệ cho baseline mới |
-| **MET-T12** | Finding OPEN quá hạn | Overdue count = 1 trong fixture |
-| **MET-T13** | Finding CLOSED thiếu verification | Không vào verified closures |
-| **MET-T14** | Fix deploy chưa retest | Finding vẫn OPEN/PENDING_VERIFICATION |
-| **MET-T15** | One verified closure | Verified time = 6 giờ trên sample |
-| **MET-T16** | Exception ACTIVE | Control FAIL vẫn hiển thị |
-| **MET-T17** | Exception hết hạn | Không tự gia hạn, trigger review |
-| **MET-T18** | Renewal PENDING | Không tính approval hợp lệ |
-| **MET-T19** | Detection canary missed | Pass share 2/3, missed=1 |
-| **MET-T20** | Mean latency trên detected subset | 5,5 phút, có disclaimer |
-| **MET-T21** | Scheduled job skipped | MISSED và evidence gap |
-| **MET-T22** | Late event đến sau snapshot | Versioned reassessment, giữ lịch sử |
-| **MET-T23** | SIEM source missing | Independent inventory phát hiện |
-| **MET-T24** | Parser báo UP nhưng semantic wrong | Canary FAIL |
-| **MET-T25** | Cloud account Critical chưa onboard | Critical alert không bị average che |
-| **MET-T26** | Đổi metric formula không version | Data quality/report governance FAIL |
-| **MET-T27** | Evidence link không truy xuất được | Retrieval gap và review |
-| **MET-T28** | Đưa raw token vào report | Privacy/security gate FAIL |
-| **MET-T29** | Dashboard 100% trên observed, thiếu assets | Phải hiện expected vs observed |
-| **MET-T30** | Chạy lại cùng AS_OF/fixture | Output deterministic |
+| **MET-T03** | Asset lacking evidence in LEFT JOIN | Remains in expected denominator |
+| **MET-T04** | Raw PASS past `valid_until` | Excluded from current PASS |
+| **MET-T05** | Evidence observed after AS_OF | UNKNOWN / time-integrity warning |
+| **MET-T06** | Control has FAIL evidence | FAIL metric rises, triggers finding/risk workflow |
+| **MET-T07** | Test runner ERROR / no permission | UNKNOWN, never auto-PASS/FAIL control |
+| **MET-T08** | New asset–control pair | Expected count increases |
+| **MET-T09** | Evidence from wrong environment | Rejected for production PASS |
+| **MET-T10** | Duplicate evidence | Never inflates expected population |
+| **MET-T11** | Baseline version changes | Old verdicts do not auto-qualify for new baseline |
+| **MET-T12** | Overdue OPEN finding | Overdue count = 1 in fixture |
+| **MET-T13** | CLOSED finding lacking verification | Excluded from verified closures |
+| **MET-T14** | Fix deployed without retest | Finding stays OPEN / PENDING_VERIFICATION |
+| **MET-T15** | One verified closure | Verified time = 6 hours on sample |
+| **MET-T16** | ACTIVE exception | Control FAIL remains visible |
+| **MET-T17** | Expired exception | Never auto-extends, triggers review |
+| **MET-T18** | PENDING renewal | Never counted as valid approval |
+| **MET-T19** | Missed detection canary | Pass share 2/3, missed = 1 |
+| **MET-T20** | Mean latency on detected subset | 5.5 minutes, with disclaimer |
+| **MET-T21** | Scheduled job skipped | MISSED and evidence gap |
+| **MET-T22** | Late event arrives post-snapshot | Versioned reassessment, history kept |
+| **MET-T23** | Missing SIEM source | Independent inventory detects it |
+| **MET-T24** | Parser reports UP yet semantics broken | Canary FAILS |
+| **MET-T25** | Critical cloud account un-onboarded | Critical alert not masked by averages |
+| **MET-T26** | Metric formula changed unversioned | Data quality/report governance FAILS |
+| **MET-T27** | Evidence link unretrievable | Retrieval gap and review |
+| **MET-T28** | Raw token put into report | Privacy/security gate FAILS |
+| **MET-T29** | Dashboard 100% on observed, missing assets | Must expose expected vs observed |
+| **MET-T30** | Rerun with identical AS_OF/fixture | Deterministic output |
 
-**Nghiệm thu tối thiểu:** MET-T01..MET-T05, MET-T12, MET-T16, MET-T19 và MET-T30 phải được chứng minh bằng output/logic kiểm tra. Các bài nâng cao có thể đưa thành test fixtures phụ với expected results độc lập.
+**Minimum acceptance:** MET-T01..MET-T05, MET-T12, MET-T16, MET-T19, and MET-T30 must be demonstrated via outputs/verification logic. Advanced extensions can add fixtures with independent expected results.
 
-## 41. Checklist bàn giao sản phẩm
+## 41. Deliverable Handoff Checklist
 
-- [ ] Có **security objectives** và tối thiểu 3 assurance claims rõ phạm vi.
-- [ ] Metrics catalog định nghĩa tử/mẫu, đơn vị, nguồn, time basis, owner, hạn chế.
-- [ ] Có authoritative inventory và **12 expected pairs** theo fixture gốc.
-- [ ] Script tính đúng các trạng thái PASS/FAIL/UNKNOWN/STALE/UNASSESSED.
-- [ ] Verified PASS coverage = **50,0%**, recorded coverage = **83,3%**.
-- [ ] Critical PASS coverage được báo riêng = **50,0%**.
-- [ ] Findings, verified closure và overdue không bị nhầm với ticket đã merge.
-- [ ] Exception ACTIVE/PENDING/EXPIRED **không làm đổi** control verdict.
-- [ ] Detection missed trial nằm trong mẫu số, observed latency có disclaimer.
-- [ ] Dashboard có scope, AS_OF, inventory/baseline/metric versions và owner.
-- [ ] Có alerts/runbook với hành động theo đúng thẩm quyền.
-- [ ] Có test khi nguồn mất, evidence cũ hoặc asset mới xuất hiện.
-- [ ] Có evidence index và hạn chế rõ; không chứa bí mật/dữ liệu thật.
-- [ ] Các số metric được giải thích để lãnh đạo không suy ra “50% hệ thống bị xâm nhập”.
-- [ ] Có danh sách remediation và tiêu chí **retest verified**, không dừng ở code merge.
+- [ ] Defined **security objectives** and at least 3 explicitly scoped assurance claims.
+- [ ] Metrics catalog specifies numerators/denominators, units, sources, time basis, owners, and limitations.
+- [ ] Authoritative inventory and **12 expected pairs** match the original fixture.
+- [ ] Script computes PASS/FAIL/UNKNOWN/STALE/UNASSESSED accurately.
+- [ ] Verified PASS coverage = **50.0%**, recorded coverage = **83.3%**.
+- [ ] Critical PASS coverage reported separately = **50.0%**.
+- [ ] Findings, verified closures, and overdue counts never conflate with merged PR tickets.
+- [ ] ACTIVE/PENDING/EXPIRED exceptions **never alter** control verdicts.
+- [ ] Missed detection trial remains in denominator; observed latency carries disclaimer.
+- [ ] Dashboard displays scope, AS_OF, inventory/baseline/metric versions, and owners.
+- [ ] Alerts/runbooks specify actions under proper authority.
+- [ ] Tests cover lost sources, stale evidence, and newly appearing assets.
+- [ ] Evidence index states clear limitations; zero real secrets or real data.
+- [ ] Metric figures explained so leadership never misreads "50% of the system is breached".
+- [ ] Remediation list defines **retest verified** criteria rather than stopping at code merges.
 
-### Tiêu chí đánh giá sản phẩm — rubric 100 điểm minh họa
+### Deliverable Evaluation Criteria — Illustrative 100-Point Rubric
 
-| Hạng mục | Điểm tối đa | Điều được đánh giá |
+| Category | Max points | Evaluated elements |
 | --- | ---: | --- |
-| Scope, authoritative population và control mapping | **20** | Expected pairs đúng, tránh mất mẫu số |
-| Metric definitions và time/evidence semantics | **20** | Tử/mẫu, freshness, version, uncertainty |
-| Calculation correctness và reproducibility | **20** | Fixture đúng kết quả, chạy lại ổn định |
-| Dashboard và actionability | **15** | Hiển thị FAIL/UNKNOWN/Critical và quyết định |
-| Data quality, provenance và bảo mật evidence | **10** | Tái dựng/giới hạn/không secrets |
-| Test cases và failure handling | **10** | Mất nguồn, asset mới, stale, exceptions |
-| Report rõ giới hạn và cải tiến | **5** | Không ngộ nhận metric = security proof toàn diện |
-| **Tổng** | **100** | — |
+| Scope, authoritative population, and control mapping | **20** | Accurate expected pairs, prevents dropped denominators |
+| Metric definitions and time/evidence semantics | **20** | Numerators/denominators, freshness, versions, uncertainty |
+| Calculation correctness and reproducibility | **20** | Matches fixture outputs, runs deterministically |
+| Dashboard and actionability | **15** | Surfaces FAIL/UNKNOWN/Critical items and decisions |
+| Data quality, provenance, and evidence security | **10** | Reproducibility/limitations/no secrets |
+| Test cases and failure handling | **10** | Source loss, new assets, stale evidence, exceptions |
+| Reporting limitations and improvements | **5** | Avoids mistaking metrics for comprehensive security proof |
+| **Total** | **100** | — |
 
-Đây là **rubric học tập**, không phải chuẩn cấp chứng nhận hay thang đánh giá compliance của tổ chức.
+This is a **learning rubric**, not a certification standard or enterprise compliance maturity scale.
 
-## 42. Bài tập mở rộng theo nhóm
+## 42. Team Extension Exercises
 
-### Nhóm A — Metric design và nguồn dữ liệu
+### Group A — Metric Design and Data Sources
 
-1. Viết metric contract đầy đủ cho `verified_pass_coverage`.
-2. Vì sao `observedAt` và `evaluatedAt` cần hai trường riêng?
-3. Nếu expected population có 12 pairs nhưng collector chỉ nhìn 10, vì sao `10/10=100%` là sai đối với whole-scope coverage?
-4. Thêm `acct-06/DET` và tính lại số expected/UNASSESSED/verified PASS.
-5. Thiết kế authoritative inventory reconciliation cho organization cloud, IdP và service catalog.
-6. Phân biệt evidence source “đang UP” với control “được chứng minh hiệu quả”.
-7. Tại sao một PASS evidence có hash đúng vẫn có thể sai về scope?
-8. Hãy tìm ba metric names có thể gây hiểu nhầm và viết lại rõ nghĩa.
-9. Thiết kế data validation khi timestamp có múi giờ khác nhau.
-10. Đề xuất cách lưu và kiểm tra metricDefinitionVersion.
+1. Write a complete metric contract for `verified_pass_coverage`.
+2. Why do `observedAt` and `evaluatedAt` need two distinct fields?
+3. If expected population has 12 pairs yet the collector sees 10, why is `10/10=100%` wrong for whole-scope coverage?
+4. Add `acct-06/DET` and recalculate expected/UNASSESSED/verified PASS.
+5. Design authoritative inventory reconciliation across cloud organization, IdP, and service catalog.
+6. Distinguish an evidence source being "UP" from a control being "proven effective".
+7. Why can a PASS evidence file with a valid hash still be wrong on scope?
+8. Find three potentially misleading metric names and rewrite them unambiguously.
+9. Design data validation when timestamps carry mixed timezones.
+10. Propose how to store and verify `metricDefinitionVersion`.
 
-### Nhóm B — Remediation và exceptions
+### Group B — Remediation and Exceptions
 
-11. Nêu vì sao `F-ENC-01` Critical đã overdue cần escalation dù một exception giả định đang ACTIVE.
-12. Viết điều kiện đóng `F-DET-01` có retest source-to-alert.
-13. Một finding có PR merge nhưng không có verification_ref: có được tính verified closure không?
-14. Tính mean verified time khi thêm một closure mất 10 giờ; so sánh với sample một finding ban đầu.
-15. Thay `EX-ENC-01` `expires` bằng 03:59 UTC ngày 28/11. Trạng thái exception tại AS_OF ra sao?
-16. Nếu `EX-LOG-RENEW` chuyển APPROVED nhưng thiếu scope/compensating controls, script demo có đủ cơ sở kết luận ACTIVE không?
-17. Thiết kế chỉ số `exception debt` theo cumulative exposure days và renewal count.
-18. Đề xuất biện pháp ngăn người dùng tự sửa control verdict khi có risk acceptance.
+11. Explain why overdue Critical `F-ENC-01` requires escalation even while a fictional exception is ACTIVE.
+12. Write closure criteria for `F-DET-01` including source-to-alert retesting.
+13. A finding has a merged PR without `verification_ref`: does it count as a verified closure?
+14. Compute mean verified time after adding one closure taking 10 hours; compare with the initial single-finding sample.
+15. Change `EX-ENC-01` `expires` to 03:59 UTC on November 28. What is the exception status at AS_OF?
+16. If `EX-LOG-RENEW` flips to APPROVED while lacking scope/compensating controls, does the demo script have enough basis to conclude ACTIVE?
+17. Design an `exception debt` metric tracking cumulative exposure days and renewal counts.
+18. Propose safeguards preventing users from altering control verdicts upon risk acceptance.
 
-### Nhóm C — Detection và reliability
+### Group C — Detection and Reliability
 
-19. Vì sao hai trials detected không đủ nói MTTD toàn hệ thống là 5,5 phút?
-20. Thêm một trial missed và tính canary pass share mới.
-21. Thiết kế source-to-sink canary cho management IAM event, từ event time đến on-call acknowledgment.
-22. Một collector có metrics `up=1` nhưng parser sai. Điều kiện nào cần khiến control FAIL?
-23. Nếu cron chạy thành công nhưng API trả dữ liệu rỗng do `permission denied`, status nào thích hợp?
-24. Thiết kế metric phân biệt event-to-ingest và ingest-to-alert latency.
-25. Đề xuất một test phát hiện missing source không phụ thuộc đúng SIEM source list.
-26. Thêm hai jobs ERROR vào hệ thống; phân biệt process success và control PASS.
-27. Thiết kế negative fixture khiến engine bắt buộc trả FAIL.
+19. Why are two detected trials insufficient to claim system-wide MTTD is 5.5 minutes?
+20. Add one more missed trial and compute the new canary pass share.
+21. Design a source-to-sink canary for a management IAM event, from event time to on-call acknowledgment.
+22. A collector exports `up=1` while its parser is broken. What condition should force the control to FAIL?
+23. If a cron job succeeds yet the API returns empty data due to `permission denied`, which status fits?
+24. Design metrics separating event-to-ingest latency from ingest-to-alert latency.
+25. Propose a test detecting missing sources without trusting the SIEM's own source list.
+26. Inject two ERROR jobs into the system; distinguish process success from control PASS.
+27. Design a negative fixture forcing the engine to return FAIL.
 
-### Nhóm D — Decision và dashboard
+### Group D — Decisions and Dashboards
 
-28. Tạo mock dashboard với hai panel: **assurance outcomes** và **program health**.
-29. Viết memo 200–300 từ giải thích tại sao verified PASS 50% không nghĩa 50% hệ thống bị xâm nhập.
-30. Một Critical control FAIL nhưng PASS coverage toàn tổ chức 99%. Lãnh đạo cần xem metric nào?
-31. Đề xuất alert routing cho Critical finding overdue nhưng tránh tự động gây outage.
-32. Khi inventory tăng và coverage giảm, báo cáo khác gì khi coverage giảm do control FAIL mới?
-33. Đề xuất cách thuyết trình unknown share với business owners.
-34. Một công ty muốn so dashboard hai quý có baseline khác nhau. Bạn cần giữ metadata nào?
-35. Thiết kế một test của chính program metrics để kiểm tra không có false-green.
-36. Hãy phân biệt “có evidence” và “evidence đủ để support claim”.
-37. Một backup job health PASS, DR restore outcome chưa thử. Trình bày các claim riêng.
-38. Đề xuất cách báo cáo vendor evidence UNKNOWN khi subprocessor mới xuất hiện.
-39. Thiết kế cải tiến hệ thống để phát hiện new cloud account và kiểm tra control applicability.
-40. Lập roadmap 30 ngày nâng cấp từ fixture offline sang **read-only evidence adapters** trong môi trường được phép.
+28. Build a mock dashboard with two panels: **assurance outcomes** and **program health**.
+29. Write a 200–300 word memo explaining why 50% verified PASS does not mean 50% of the system is breached.
+30. One Critical control FAILS while overall organizational PASS coverage is 99%. Which metrics must leadership see?
+31. Propose alert routing for overdue Critical findings that avoids triggering automated outages.
+32. When inventory grows causing coverage to drop, how should reporting differ from coverage dropping due to new control FAILs?
+33. Propose how to present unknown share to business owners.
+34. A company wants to compare two quarters' dashboards built on different baselines. Which metadata must be retained?
+35. Design a self-test of the program metrics themselves to catch false-green states.
+36. Distinguish "having evidence" from "evidence sufficient to support a claim".
+37. Backup job health PASSES while DR restore outcome is untested. Present the separate claims.
+38. Propose how to report vendor evidence UNKNOWN when a new subprocessor is added.
+39. Design a system improvement to detect new cloud accounts and check control applicability.
+40. Draft a 30-day roadmap upgrading from offline fixtures to **read-only evidence adapters** in an authorized environment.
 
-## 43. Mẫu báo cáo cuối dự án
+## 43. Final Project Report Template
 
-Học viên nên viết một tài liệu có cấu trúc ngắn, có thể được reviewer đối chiếu trực tiếp với evidence:
+Learners should write a concise, structured document that a reviewer can cross-check directly against evidence:
 
-### 43.1. Executive summary
+### 43.1. Executive Summary
 
-> Đánh giá giả định tại `2026-11-28T04:00:00Z` cho 6 assets và 12 required asset–control pairs theo `SEC-LAB-1`. Trong phạm vi fixture, có 6 pairs PASS hợp lệ (50%), 2 FAIL, 1 UNKNOWN, 1 STALE và 2 chưa đánh giá. Không đủ cơ sở kết luận tất cả mandatory controls đạt; cần ưu tiên tìm hiểu encryption ở `db-01`, detection ở `log-01`, độ mới IAM evidence và onboarding `acct-06`. Những tỷ lệ này là phép đo bằng chứng, không phải ước tính xác suất bị tấn công.
+> Fictional assessment as of `2026-11-28T04:00:00Z` covering 6 assets and 12 required asset–control pairs under `SEC-LAB-1`. Within the fixture scope, 6 pairs hold valid PASS (50%), 2 FAIL, 1 UNKNOWN, 1 STALE, and 2 remain unassessed. There is insufficient basis to conclude all mandatory controls pass; priorities are investigating encryption on `db-01`, detection on `log-01`, IAM evidence freshness, and onboarding `acct-06`. These percentages measure evidence state, not attack probability estimates.
 
-### 43.2. Bảng quyết định ngắn
+### 43.2. Short Decision Table
 
-| Vấn đề | Evidence hiện có | Quyết định/tác vụ | Reviewer/Owner |
+| Issue | Current evidence | Decision/task | Reviewer/Owner |
 | --- | --- | --- | --- |
-| `db-01/ENC` FAIL | `EV-04` và finding Critical | Risk review, remediation/retest; exception riêng | Database/Control/Risk owners |
-| `log-01/DET` FAIL | `EV-08` và missed canary | Debug parser/analytics, retest, look-back | Detection/SOC |
-| `db-01/IAM` STALE | `EV-03` đã hết validity | Thu effective IAM readback mới | IAM owner |
-| `ci-01/IAM` UNKNOWN | `EV-05` kết luận chưa đủ | Điều tra nguồn/tiêu chí, retest | Platform/Security |
-| `acct-06` UNASSESSED | Không có evidence | Reconcile inventory, onboarding | Cloud Platform |
-| `EX-DET-OLD` EXPIRED | Expiry trước AS_OF | Không tự gia hạn, escalation theo policy | Risk/GRC |
+| `db-01/ENC` FAIL | `EV-04` and Critical finding | Risk review, remediation/retest; separate exception | Database/Control/Risk owners |
+| `log-01/DET` FAIL | `EV-08` and missed canary | Debug parser/analytics, retest, look-back | Detection/SOC |
+| `db-01/IAM` STALE | `EV-03` expired | Collect fresh effective IAM readback | IAM owner |
+| `ci-01/IAM` UNKNOWN | `EV-05` inconclusive | Investigate source/criteria, retest | Platform/Security |
+| `acct-06` UNASSESSED | No evidence | Reconcile inventory, onboard | Cloud Platform |
+| `EX-DET-OLD` EXPIRED | Expiry before AS_OF | Never auto-extend, escalate per policy | Risk/GRC |
 
-### 43.3. Hạn chế của đánh giá
+### 43.3. Assessment Limitations
 
-- Dữ liệu là synthetic, không đo hệ thống thật.
-- BAK PASS chỉ là **backup job health**, chưa có DR end-to-end evidence.
-- Detection tests gồm ba kịch bản, không chứng minh mọi attack paths.
-- Script demo chỉ có một evidence row/pair và không thực hiện provenance validation độc lập.
-- Rủi ro pháp lý/hợp đồng chưa được đánh giá trong fixture; không tuyên bố compliance.
-- Các exceptions là ví dụ workflow, không thay thế phê duyệt thực tế.
-- Muốn đánh giá production phải bổ sung kiểm soát dữ liệu, thuật toán giải quyết mâu thuẫn, event-driven invalidation và independent review.
+- Data is synthetic; no real systems were measured.
+- BAK PASS reflects **backup job health** only, lacking end-to-end DR evidence.
+- Detection tests cover three scenarios and do not prove all attack paths.
+- Demo script stores one evidence row/pair without independent provenance validation.
+- Legal/contractual risks are unassessed in the fixture; no compliance claimed.
+- Exceptions illustrate workflow only and do not replace real approvals.
+- Production deployment requires data controls, conflict-resolution algorithms, event-driven invalidation, and independent reviews.
 
-### 43.4. Kế hoạch cải tiến
+### 43.4. Improvement Plan
 
-**Ưu tiên 1:** sửa hai controls FAIL và giải quyết gap Critical theo risk owner. **Ưu tiên 2:** kiểm tra lại evidence IAM stale/unknown, onboarding cloud account mới. **Ưu tiên 3:** xây detector health/canary và validation engine có data quality gates. **Ưu tiên 4:** mở rộng time series, verified remediation trend và auditor-ready evidence index. Mỗi việc cần **owner, deadline, acceptance criterion và retest**.
+**Priority 1:** fix both FAIL controls and address Critical gaps with risk owners. **Priority 2:** re-verify stale/unknown IAM evidence and onboard the new cloud account. **Priority 3:** build detector health/canaries and a validation engine with data-quality gates. **Priority 4:** expand time series, verified remediation trends, and an auditor-ready evidence index. Every task needs an **owner, deadline, acceptance criterion, and retest**.
 
-## 44. Tài liệu tham khảo và giới hạn áp dụng
+## 44. References and Applicability Limits
 
-- **NIST SP 800-55 — Performance Measurement Guide for Information Security:** tham khảo phương pháp xây security measures, mục tiêu quản lý, dữ liệu, phân tích và reporting; xác nhận phiên bản hiện hành khi áp dụng.
-- **NIST SP 800-137 — Information Security Continuous Monitoring:** cách liên hệ thu thập/đánh giá dữ liệu bảo mật với quyết định theo rủi ro.
-- **NIST SP 800-53 và NIST SP 800-53A:** security/privacy control catalog và phương pháp examine/interview/test dùng thiết kế kiểm tra, đánh giá và bằng chứng.
-- **NIST SP 800-37 — Risk Management Framework:** vòng đời assessment/authorization và continuous monitoring.
-- **NIST SP 800-30 — Risk Assessment:** cơ sở cân nhắc impact, likelihood, uncertainties, exposure/risk scenarios.
-- **NIST Cybersecurity Framework (CSF) 2.0:** security outcomes Govern/Identify/Protect/Detect/Respond/Recover, dùng tạo claims và metrics có căn cứ.
-- **ISO/IEC 27001, ISO/IEC 27002 và ISO/IEC 27004:** quản trị ISMS, kiểm soát và phương pháp monitoring/measurement/evaluation; không tự coi như luật bắt buộc.
-- **OWASP ASVS / SAMM:** tiêu chí application security và năng lực kiểm thử phần mềm khi metrics liên quan API/SDLC.
-- **CIS Controls/CIS Benchmarks:** nguồn tham khảo cho cấu hình và control applicability trong hệ thống cụ thể.
-- **SLSA / software supply chain guidance:** provenance và runtime artifact identity, tránh scanner pass cho image khác bản triển khai.
-- **CSA Cloud Controls Matrix và shared responsibility guidance:** mapping customer/provider controls đối với cloud và bên thứ ba.
-- **Tài liệu nội bộ của tổ chức khi triển khai thật:** BIA, risk appetite, asset inventory, control catalog, exception/remediation registers, evidence retention, SOC/DR runbooks, vendor contracts và legal obligation reviews.
+- **NIST SP 800-55 — Performance Measurement Guide for Information Security:** reference for building security measures, management goals, data, analysis, and reporting; confirm current versions when applying.
+- **NIST SP 800-137 — Information Security Continuous Monitoring:** linking security data collection/assessment to risk-based decisions.
+- **NIST SP 800-53 and NIST SP 800-53A:** security/privacy control catalog and examine/interview/test methods for designing checks, assessments, and evidence.
+- **NIST SP 800-37 — Risk Management Framework:** assessment/authorization and continuous monitoring lifecycle.
+- **NIST SP 800-30 — Risk Assessment:** grounding for impact, likelihood, uncertainties, and exposure/risk scenarios.
+- **NIST Cybersecurity Framework (CSF) 2.0:** Govern/Identify/Protect/Detect/Respond/Recover outcomes for grounding claims and metrics.
+- **ISO/IEC 27001, ISO/IEC 27002, and ISO/IEC 27004:** ISMS governance, controls, and monitoring/measurement/evaluation; not automatically statutory law.
+- **OWASP ASVS / SAMM:** application security criteria and software testing maturity when metrics cover APIs/SDLC.
+- **CIS Controls / CIS Benchmarks:** reference for configurations and control applicability in specific systems.
+- **SLSA / software supply chain guidance:** provenance and runtime artifact identity, avoiding scanner passes on images differing from deployments.
+- **CSA Cloud Controls Matrix and shared responsibility guidance:** mapping customer/provider controls across cloud and third parties.
+- **Internal organizational artifacts in real deployments:** BIA, risk appetite, asset inventories, control catalogs, exception/remediation registers, evidence retention, SOC/DR runbooks, vendor contracts, and legal obligation reviews.
 
-**Security metrics không phải một cuộc thi tỷ lệ PASS cao.** Một hệ đo có giá trị phải chứng minh được **mẫu số, nguồn dữ liệu, độ mới, chất lượng phép thử, phạm vi kết luận và hành động khi phát hiện sai lệch**. Nếu sáu cặp control chưa đủ điều kiện PASS, dashboard phải hiển thị chính xác điều đó; nếu có thêm tài sản chưa được kiểm tra, tỷ lệ đẹp phải giảm chứ không được che. Khi kết nối **risk → claim → evidence → metric → decision → remediation → retest**, security metrics mới trở thành một phần hữu dụng của chương trình security assurance liên tục.
+**Security metrics are not a contest for high PASS percentages.** A valuable measurement system must substantiate its **denominators, data sources, freshness, test quality, conclusion scope, and actions upon deviation**. If six control pairs fail to qualify for PASS, the dashboard must display that exact fact; if newly discovered unassessed assets lower pretty percentages, let them drop rather than hiding assets. Only when **risk → claim → evidence → metric → decision → remediation → retest** connect seamlessly do security metrics become a genuinely useful pillar of continuous security assurance.

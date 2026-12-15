@@ -1,53 +1,53 @@
-# Cluster security: Bảo vệ cụm hạ tầng và chứng minh các kiểm soát đang hiệu lực
+# Cluster Security: Protecting Infrastructure Clusters and Proving Controls Are Effective
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **cluster security** là gì; nhận diện tài sản, ranh giới tin cậy và các lớp bảo vệ của một cụm hạ tầng, đặc biệt là **Kubernetes cluster**.
-- Phân tích rủi ro ở **control plane**, **worker nodes**, **container/workload**, **network**, **identity**, **secrets** và **chuỗi cung ứng phần mềm**.
-- Thiết kế baseline có thể kiểm chứng cho authentication, authorization, RBAC, admission control, Pod hardening, network segmentation, encryption, logging và vận hành cluster.
-- Triển khai các ví dụ Kubernetes có kiểm soát, hiểu giới hạn của Pod Security Admission, NetworkPolicy và các cấu hình mặc định.
-- Phân biệt kết quả rà soát thiết kế, manifest/IaC, cấu hình API và **trạng thái hiệu lực lúc chạy** để hình thành kết luận **platform assurance** có bằng chứng.
-- Xây dựng quy trình đánh giá, phát hiện sai lệch, xử lý rủi ro, quản lý ngoại lệ và kiểm chứng sau khắc phục.
+- Explain what **cluster security** is; identify assets, trust boundaries, and defense layers of an infrastructure cluster, especially a **Kubernetes cluster**.
+- Analyze risks across the **control plane**, **worker nodes**, **containers/workloads**, **networking**, **identity**, **secrets**, and the **software supply chain**.
+- Design verifiable baselines for authentication, authorization, RBAC, admission control, Pod hardening, network segmentation, encryption, logging, and cluster operations.
+- Implement controlled Kubernetes examples, understanding the limits of Pod Security Admission, NetworkPolicy, and default settings.
+- Distinguish design reviews, manifests/IaC, API configurations, and **effective runtime state** to establish an evidence-based **platform assurance** conclusion.
+- Build workflows for assessment, drift detection, risk treatment, exception management, and post-remediation verification.
 
-Bài thuộc chương **Platform assurance** của dịch vụ `SECURITY_SECURITY_ASSURANCE`. Mục tiêu là đánh giá **có bằng chứng** rằng hệ thống đáp ứng yêu cầu bảo mật, từ phân tích rủi ro và security controls đến kiểm thử, audit và khắc phục phát hiện. Nội dung tập trung vào Kubernetes vì đây là ví dụ tiêu biểu của cụm điều phối workload; các nguyên tắc về tài sản, quyền, phân đoạn, kiểm soát thay đổi và bằng chứng còn áp dụng cho cụm máy chủ, hệ thống xử lý dữ liệu phân tán và nền tảng dịch vụ khác.
+This lesson belongs to the **Platform assurance** chapter of the `SECURITY_SECURITY_ASSURANCE` service. The goal is to evaluate **with evidence** that the system satisfies security requirements, from risk analysis and security controls through testing, auditing, and finding remediation. It focuses on Kubernetes as a representative workload orchestration cluster; the principles of assets, permissions, segmentation, change control, and evidence also apply to server clusters, distributed data processing systems, and other service platforms.
 
-## 2. Khái niệm cluster security và phạm vi trách nhiệm
+## 2. Cluster Security Concept and Scope of Responsibility
 
-**Cluster** là tập hợp các máy hoặc thành phần được quản lý như một hệ thống để cung cấp tài nguyên tính toán, lưu trữ, mạng hoặc dịch vụ. Trong Kubernetes, cluster thường gồm:
+A **cluster** is a group of machines or components managed as one system to provide compute, storage, network, or service capabilities. In Kubernetes, a cluster typically comprises:
 
-- **Control plane**: API server, cơ chế quản lý trạng thái mong muốn, scheduler và các controller; dữ liệu cấu hình quan trọng được lưu trong etcd hoặc hệ thống lưu trữ do nền tảng quản lý.
-- **Worker nodes**: các máy chạy kubelet, container runtime, thành phần mạng và workload.
-- **Workloads**: Pods, containers, Jobs, Deployments, StatefulSets và các đối tượng ứng dụng.
-- **Shared services**: DNS, ingress, CNI, CSI, registry, giám sát, logging, admission webhooks và các controller của bên thứ ba.
-- **External integrations**: IAM/IdP, KMS, secret manager, CI/CD, cloud APIs, mạng kết nối bên ngoài và kho backup.
+- **Control plane**: the API server, desired-state management mechanisms, scheduler, and controllers; critical configuration state is stored in `etcd` or platform-managed storage.
+- **Worker nodes**: machines running kubelet, the container runtime, networking components, and workloads.
+- **Workloads**: Pods, containers, Jobs, Deployments, StatefulSets, and application objects.
+- **Shared services**: DNS, ingress, CNI, CSI, registries, monitoring, logging, admission webhooks, and third-party controllers.
+- **External integrations**: IAM/IdP, KMS, secret managers, CI/CD, cloud APIs, external networks, and backup stores.
 
-Bảo mật cluster nhằm giảm khả năng một bên không được phép **điều khiển nền tảng**, **chiếm đặc quyền**, **đọc dữ liệu**, **di chuyển ngang** giữa workload hoặc **vô hiệu hóa các kiểm soát bảo mật**.
+Cluster security reduces the likelihood of an unauthorized party **controlling the platform**, **escalating privileges**, **reading data**, **moving laterally** between workloads, or **disabling security controls**.
 
-**Cluster assurance** đặt câu hỏi sâu hơn: *bằng chứng nào cho thấy các kiểm soát đang được áp dụng đúng trên toàn bộ cluster, vào thời điểm nào, cho đối tượng nào và còn lỗ hổng quan sát nào?*
+**Cluster assurance** asks a deeper question: *what evidence demonstrates that controls are properly applied across the entire cluster, at what time, to which targets, and what observation gaps remain?*
 
-Ví dụ, manifest của một Pod có `runAsNonRoot: true` chỉ chứng minh điều đã khai báo trong tài liệu. Để kết luận workload đang tuân thủ, cần xác minh Pod thực sự chạy, chính sách admission có hiệu lực, các container liên quan đều phù hợp và không còn Pod cũ hoặc workload ngoài phạm vi được quét.
+For instance, a Pod manifest specifying `runAsNonRoot: true` only proves what is declared in a file. Concluding that the workload complies requires verifying the Pod actually runs, admission policies are active, all related containers comply, and no legacy Pods or unscanned out-of-scope workloads remain.
 
-### 2.1. Cluster security khác với container security như thế nào?
+### 2.1. How Cluster Security Differs from Container Security
 
-| Phạm vi | Câu hỏi điển hình | Bằng chứng cần thu |
+| Scope | Typical Questions | Evidence to Collect |
 |---|---|---|
-| **Container image** | Image có nguồn đáng tin và không chứa thành phần nguy hiểm đã biết? | Digest, provenance/signature, kết quả quét |
-| **Workload runtime** | Tiến trình có quyền tối thiểu, không chạy privileged? | PodSpec hiệu lực, admission, runtime telemetry |
-| **Node** | Host được harden, vá lỗi, bảo vệ kubelet và container runtime? | Baseline node, phiên bản, agent/OS evidence |
-| **Control plane** | Ai có thể thay đổi cluster, đọc Secrets hay cấp quyền mới? | RBAC, IAM, audit log, API/admission config |
-| **Network** | Pod nào được kết nối với Pod hoặc dịch vụ nào? | NetworkPolicy, CNI, cloud firewall, phép kiểm luồng |
-| **Cluster assurance** | Bằng chứng có đầy đủ, mới, đúng đối tượng và có thể tái lập? | Control mapping, kết quả PASS/FAIL/UNKNOWN, finding và kiểm chứng khắc phục |
+| **Container image** | Does the image come from a trusted source without known dangerous components? | Digest, provenance/signature, scan results |
+| **Workload runtime** | Do processes hold least privilege and avoid privileged mode? | Effective PodSpec, admission, runtime telemetry |
+| **Node** | Is the host hardened, patched, with kubelet and container runtime protected? | Node baseline, versions, agent/OS evidence |
+| **Control plane** | Who can alter the cluster, read Secrets, or grant new permissions? | RBAC, IAM, audit logs, API/admission config |
+| **Network** | Which Pods can connect to which Pods or services? | NetworkPolicy, CNI, cloud firewalls, flow tests |
+| **Cluster assurance** | Is evidence complete, fresh, target-accurate, and reproducible? | Control mapping, PASS/FAIL/UNKNOWN outcomes, findings, and remediation verification |
 
-Một cụm có image sạch nhưng ServiceAccount quá quyền vẫn có thể bị chiếm quyền. Một cụm có RBAC tốt nhưng cho phép chạy container privileged trên node trọng yếu vẫn có rủi ro cao.
+A cluster with clean images yet an over-privileged ServiceAccount can still be taken over. A cluster with solid RBAC that permits privileged containers on critical nodes still carries high risk.
 
-## 3. Kiến trúc và ranh giới tin cậy
+## 3. Architecture and Trust Boundaries
 
 ```mermaid
 flowchart TB
-    Dev["Nhà phát triển / CI-CD"] --> Reg["Registry / Artifact"]
-    Admin["Quản trị viên / IdP"] --> API["Kubernetes API server"]
+    Dev["Developers / CI-CD"] --> Reg["Registry / Artifacts"]
+    Admin["Administrators / IdP"] --> API["Kubernetes API server"]
     Git["Baseline / GitOps / IaC"] --> API
     API --> State["etcd / Cluster state"]
     API --> Adm["Authentication / Authorization / Admission"]
@@ -67,104 +67,104 @@ flowchart TB
     Nodes --> Logs
 ```
 
-*Sơ đồ khái niệm*: các mũi tên cho biết quan hệ quản lý hoặc phụ thuộc; không hàm ý mọi kết nối đều đi trực tiếp qua API server hay toàn bộ thành phần được đặt trong một máy.
+*Conceptual diagram*: arrows indicate management or dependency relationships; they do not imply all connections pass directly through the API server or that all components reside on one machine.
 
-Các **trust boundaries** cần đánh giá gồm:
+Key **trust boundaries** to evaluate:
 
-1. **Người dùng và automation → API server:** ai được xác thực, quyền nào có hiệu lực, có kiểm soát phiên và audit?
-2. **Control plane → worker:** danh tính node/kubelet, chứng chỉ và đường điều khiển có được bảo vệ?
-3. **Container → node:** process isolation, Linux namespaces/cgroups, capabilities, volume/hostPath và quyền truy cập container runtime.
-4. **Pod → Pod / dịch vụ ngoài:** phân đoạn mạng, xác thực workload và luồng egress.
-5. **Workload → cloud APIs / secrets:** workload identity, quyền cloud IAM và khả năng truy cập token/metadata.
-6. **CI/CD và controller → cluster:** quyền triển khai, image được tin cậy, xác thực webhook và quản lý thay đổi.
-7. **Cluster → hệ thống quan sát:** audit/metrics/log có toàn vẹn, đủ phạm vi và được bảo vệ khỏi sự sửa/xóa của workload?
+1. **Users and automation → API server:** who authenticates, what effective permissions exist, and how are sessions and audits governed?
+2. **Control plane → workers:** are node/kubelet identities, certificates, and control channels protected?
+3. **Containers → nodes:** process isolation, Linux namespaces/cgroups, capabilities, volumes/`hostPath`, and container runtime access.
+4. **Pods → Pods / external services:** network segmentation, workload authentication, and egress flows.
+5. **Workloads → cloud APIs / secrets:** workload identity, cloud IAM permissions, and token/metadata accessibility.
+6. **CI/CD and controllers → cluster:** deployment permissions, trusted images, webhook authentication, and change management.
+7. **Cluster → observability systems:** are audits/metrics/logs complete, properly scoped, and protected against workload tampering/deletion?
 
-### 3.1. Shared responsibility với cluster tự vận hành và cluster được quản lý
+### 3.1. Shared Responsibility in Self-Managed vs. Managed Clusters
 
-| Lớp | Cluster tự vận hành | Managed Kubernetes |
+| Layer | Self-Managed Cluster | Managed Kubernetes |
 |---|---|---|
-| API server/etcd | Nhóm vận hành chịu trách nhiệm cấu hình, bảo vệ và cập nhật trực tiếp | Nhà cung cấp quản lý nhiều thành phần; khách hàng vẫn phải kiểm IAM, API access, audit và tùy chọn được cung cấp |
-| Node | Quản trị OS, runtime, kubelet, patches, network | Tùy loại node: managed node, self-managed node hoặc serverless có phạm vi trách nhiệm khác nhau |
-| Workload | Khách hàng xây image, cấu hình Pod, secrets, ServiceAccount và phân đoạn | Phần lớn vẫn thuộc trách nhiệm khách hàng |
-| IAM, RBAC và admission | Thiết lập và kiểm chứng bởi tổ chức | Khách hàng vẫn phải cấu hình quyền và chính sách phù hợp sản phẩm |
-| Evidence | Thu thập từ cả control plane, node, workload và log | Kết hợp dữ liệu khách hàng thu được với log, trạng thái và báo cáo provider cung cấp |
+| API server/`etcd` | Ops team directly configures, protects, and patches them | Provider manages many components; customer must still check IAM, API access, auditing, and exposed options |
+| Nodes | Manage OS, runtime, kubelet, patches, networking | Varies by node mode: managed nodes, self-managed nodes, or serverless carry different scopes |
+| Workloads | Customer builds images, configures Pods, secrets, ServiceAccounts, and segmentation | Mostly still the customer's responsibility |
+| IAM, RBAC, and admission | Configured and verified by the organization | Customer must still configure permissions and policies suited to the product |
+| Evidence | Collected across control plane, nodes, workloads, and logs | Combines customer-collected data with provider-supplied logs, states, and reports |
 
-Không nên giả định “managed cluster” đồng nghĩa “cluster mặc nhiên an toàn”. Đặc biệt, báo cáo bảo mật của nhà cung cấp không chứng minh rằng namespace, workload, IAM hoặc NetworkPolicy của tenant đang đúng.
+Never assume “managed cluster” means “secure by default.” Specifically, a provider's security report does not prove the tenant's namespaces, workloads, IAM, or NetworkPolicies are correct.
 
-## 4. Threat modeling cho cluster
+## 4. Threat Modeling for Clusters
 
-Đánh giá cluster cần xuất phát từ **tài sản**, **đường tấn công** và **mức tác động**. Tài sản trọng yếu có thể là API credentials, workload identity, dữ liệu cá nhân, Secrets, khóa mã hóa, log kiểm toán, khả năng triển khai ứng dụng và quyền quản trị control plane.
+Cluster assessment must start from **assets**, **attack paths**, and **impact**. Critical assets include API credentials, workload identities, personal data, Secrets, encryption keys, audit logs, application deployment rights, and control-plane admin privileges.
 
-| Kịch bản tấn công | Sai cấu hình/điểm yếu thường gặp | Tác động tiềm tàng | Kiểm soát cần xem |
+| Attack Scenario | Common Misconfiguration / Weakness | Potential Impact | Controls to Inspect |
 |---|---|---|---|
-| Tài khoản triển khai bị lộ | RoleBinding cấp `cluster-admin` quá rộng | Sửa workload, đọc Secret, cấp thêm quyền | IdP/IAM, RBAC, token lifetime, audit |
-| Workload bị RCE rồi leo quyền | Container privileged, hostPath nhạy cảm, capabilities rộng | Chiếm node, lạm dụng tài nguyên cluster | Pod Security, runtime isolation, admission |
-| Di chuyển ngang giữa namespace | Thiếu network segmentation và workload auth | Tiếp cận database/service khác | CNI, NetworkPolicy, mTLS, app authorization |
-| Đọc Secrets qua Kubernetes API | Quyền `list/get/watch secrets` cấp quá rộng | Lộ credential và dữ liệu | RBAC, Secret access, audit, encryption at rest |
-| Image độc hại được đưa vào cluster | Registry/image/tag không kiểm soát | Chạy mã trái phép, lấy dữ liệu | Supply chain, digest, provenance, admission |
-| Node cũ có lỗ hổng | OS/runtime/kubelet chưa được vá | Chiếm node và ảnh hưởng workload | Patch/upgrade, hardening, node inventory |
-| Audit bị tắt hoặc thiếu | Không bật/đẩy log, log retention không phù hợp | Không điều tra được thay đổi hoặc sự cố | Audit config, log pipeline, retention và quyền |
-| Controller bị cấp quyền lớn | Operator/webhook có ClusterRole rộng | Điều khiển nhiều namespace, thay policy | Inventory controller, RBAC, image, webhook security |
+| Compromised deploy account | Overly broad RoleBinding granting `cluster-admin` | Modify workloads, read Secrets, grant more permissions | IdP/IAM, RBAC, token lifetime, auditing |
+| Workload RCE then escalation | Privileged container, sensitive `hostPath`, broad capabilities | Node compromise, cluster resource abuse | Pod Security, runtime isolation, admission |
+| Cross-namespace lateral movement | Missing network segmentation and workload auth | Access to other databases/services | CNI, NetworkPolicy, mTLS, app authorization |
+| Reading Secrets via Kubernetes API | Broad `list/get/watch secrets` grants | Credential and data exposure | RBAC, Secret access, auditing, encryption at rest |
+| Malicious image introduced | Uncontrolled registry/image/tag | Unauthorized code execution, data theft | Supply chain, digests, provenance, admission |
+| Vulnerable outdated node | Unpatched OS/runtime/kubelet | Node compromise and workload impact | Patching/upgrades, hardening, node inventory |
+| Auditing disabled or incomplete | Logging off/unshipped, inadequate retention | Unable to investigate changes or incidents | Audit config, log pipeline, retention, permissions |
+| Over-privileged controller | Operator/webhook with broad ClusterRole | Multi-namespace control, policy tampering | Controller inventory, RBAC, images, webhook security |
 
-**Mức nghiêm trọng** phụ thuộc vào việc workload có xử lý dữ liệu nhạy cảm không, có lộ Internet không, có khả năng thay đổi control plane không và có kiểm soát bù trừ gì. Không thể chỉ lấy số lượng rule thất bại để xếp hạng rủi ro.
+**Severity** depends on whether workloads handle sensitive data, face the Internet, can alter the control plane, and have compensating controls. Risk cannot be ranked solely by counting failed rules.
 
-## 5. Bảo vệ control plane
+## 5. Protecting the Control Plane
 
-Control plane là nơi đưa ra quyết định quản lý cluster. Một principal có quyền tạo workload đặc quyền, sửa RBAC hoặc thay admission policy có thể tác động nhiều workload cùng lúc.
+The control plane makes cluster management decisions. A principal able to create privileged workloads, edit RBAC, or alter admission policies can impact many workloads simultaneously.
 
-### 5.1. Kubernetes API server
+### 5.1. Kubernetes API Server
 
-Các yêu cầu cần xem:
+Requirements to review:
 
-- **Giới hạn API exposure** theo kiến trúc: private endpoint, CIDR quản trị được duyệt, firewall và lớp truy cập có danh tính; nếu API endpoint phải public, áp dụng biện pháp hạn chế thích hợp.
-- **Xác thực danh tính** qua cơ chế được hỗ trợ như OIDC/enterprise IdP, short-lived credentials; hạn chế credential tĩnh và tránh chia sẻ kubeconfig.
-- **Authorization** dùng RBAC hoặc cơ chế phù hợp, từ chối quyền không cần thiết.
-- **TLS** và quản lý chứng chỉ đúng: xác thực certificate, rotation, kiểm thời hạn và giới hạn quyền đối với khóa.
-- **Audit logging** có chính sách phù hợp để theo dõi thay đổi RBAC, Secrets, admission, workload và hoạt động quản trị; giảm ghi dữ liệu nhạy cảm không cần thiết.
-- **Admission controls** để kiểm tra hoặc từ chối đối tượng có rủi ro trước khi lưu trong cluster.
-- **Control plane availability** và backup/recovery phù hợp, vì mất khả năng điều khiển làm giảm khả năng phòng vệ và khắc phục.
+- **Restrict API exposure** per architecture: private endpoints, approved admin CIDRs, firewalls, and identity-aware access layers; if public, apply appropriate protections.
+- **Identity authentication** via supported mechanisms such as OIDC/enterprise IdP and short-lived credentials; limit static credentials and avoid sharing kubeconfigs.
+- **Authorization** using RBAC or equivalent, denying unnecessary rights.
+- **TLS** and proper certificate lifecycle: certificate verification, rotation, expiration checks, and key access limits.
+- **Audit logging** with an appropriate policy tracking changes to RBAC, Secrets, admission, workloads, and admin actions; minimize recording sensitive data unnecessarily.
+- **Admission controls** to inspect or reject risky objects before persistence.
+- **Control-plane availability** and backup/recovery, since losing control impairs defense and remediation.
 
-Một endpoint API chỉ có HTTPS không đảm bảo bảo mật nếu người dùng có kubeconfig quyền quá rộng hoặc một access token có thể dùng lâu dài.
+HTTPS on an API endpoint alone does not secure the cluster if users hold over-privileged kubeconfigs or long-lived access tokens.
 
-### 5.2. Bảo vệ etcd và cluster state
+### 5.2. Protecting `etcd` and Cluster State
 
-Trong các kiến trúc tự quản, etcd chứa trạng thái quan trọng của cluster. Nguyên tắc chính:
+In self-managed architectures, `etcd` holds critical cluster state. Key principles:
 
-- Không mở endpoint quản trị/peer của etcd ngoài phạm vi cần thiết.
-- Xác thực và mã hóa kênh etcd tương ứng với kiến trúc.
-- Giới hạn danh tính có quyền đọc/ghi dữ liệu etcd và file backup.
-- Bảo vệ mã hóa dữ liệu nhạy cảm **ở trạng thái lưu trữ** theo cơ chế được Kubernetes/provider hỗ trợ; đối với Kubernetes Secrets, cần xem cấu hình encryption at rest thực tế thay vì giả định đã bật.
-- Quản lý khóa mã hóa, backup, restore test, retention và quyền xem snapshot.
+- Do not expose `etcd` admin/peer endpoints beyond necessary scope.
+- Authenticate and encrypt `etcd` channels appropriately for the architecture.
+- Restrict identities allowed to read/write `etcd` data and backup files.
+- Protect sensitive data **at rest** via mechanisms supported by Kubernetes/the provider; for Kubernetes Secrets, inspect actual encryption-at-rest configuration rather than assuming it is enabled.
+- Manage encryption keys, backups, restore testing, retention, and snapshot access.
 
-**Lưu ý:** Base64 trong manifest Secret chỉ là mã hóa biểu diễn, không phải encryption. KMS hoặc cơ chế encryption at rest không tự hạn chế principal có quyền đọc Secret qua API. Phải kết hợp **RBAC** và kiểm soát đường truy cập.
+**Note:** Base64 in a Secret manifest is representation encoding, not encryption. KMS or encryption at rest does not by itself restrict principals authorized to read Secrets via the API. Combine them with **RBAC** and access-path controls.
 
-### 5.3. Controllers và admission webhooks
+### 5.3. Controllers and Admission Webhooks
 
-Scheduler/controller, custom operator và admission webhook thường có khả năng sửa nhiều đối tượng. Cần:
+Schedulers/controllers, custom operators, and admission webhooks often can modify many objects. Actions needed:
 
-- Kiểm RBAC và danh tính của controller; đặc biệt với ClusterRole có tác dụng xuyên namespace.
-- Quản lý nguồn image, patch và dependency của operator/webhook.
-- Giám sát thay đổi `ValidatingWebhookConfiguration`, `MutatingWebhookConfiguration`, CRDs và admission policy.
-- Bảo vệ TLS/service endpoint của webhook và xác định hành vi khi webhook lỗi theo mục tiêu rủi ro, khả năng sẵn sàng.
-- Kiểm thử quy tắc admission trước khi triển khai diện rộng để tránh làm dừng workload hợp lệ.
+- Inspect controller RBAC and identities, especially ClusterRoles spanning namespaces.
+- Manage operator/webhook image sources, patches, and dependencies.
+- Monitor changes to `ValidatingWebhookConfiguration`, `MutatingWebhookConfiguration`, CRDs, and admission policies.
+- Protect webhook TLS/service endpoints and define failure behavior aligned with risk and availability goals.
+- Test admission rules before broad rollout to avoid breaking valid workloads.
 
-Đối với managed cluster, một số thiết lập control plane là do nhà cung cấp kiểm soát; bằng chứng phải chỉ rõ phần nào được API khách hàng quan sát và phần nào dựa trên cam kết provider.
+For managed clusters, certain control-plane settings are provider-controlled; evidence must distinguish what customer APIs observe from what rests on provider commitments.
 
-## 6. Identity, Authentication và RBAC
+## 6. Identity, Authentication, and RBAC
 
-### 6.1. Quy tắc quyền tối thiểu
+### 6.1. Least-Privilege Rules
 
-Trong Kubernetes, **Role** và **RoleBinding** thường giới hạn quyền trong namespace; **ClusterRole** có thể cung cấp quyền cluster-wide hoặc dùng làm nguồn quyền được gán trong namespace. **ClusterRoleBinding** gán quyền ở phạm vi toàn cluster.
+In Kubernetes, **Role** and **RoleBinding** typically scope permissions to a namespace; **ClusterRole** can grant cluster-wide permissions or serve as a template bound within a namespace. **ClusterRoleBinding** grants permissions across the entire cluster.
 
-Cần đặc biệt chú ý:
+Pay special attention to:
 
-- Quyền `create pods`, `patch deployments`, `create rolebindings`, `escalate`, `bind`, `impersonate` và `pods/exec` có thể mang tác động lớn tùy đối tượng và chính sách admission.
-- Quyền `get/list/watch secrets` trực tiếp làm tăng nguy cơ lộ credential.
-- Không chỉ xem tên Role; phải tính **effective permissions** từ toàn bộ binding và các quyền kế thừa.
-- Định kỳ xem lại tài khoản người dùng không còn cần quyền và ServiceAccount không còn được dùng.
-- Tách quyền đọc/kiểm toán với quyền sửa runtime hoặc cấp quyền cao hơn.
+- Permissions such as `create pods`, `patch deployments`, `create rolebindings`, `escalate`, `bind`, `impersonate`, and `pods/exec` can carry severe impact depending on targets and admission policies.
+- `get/list/watch secrets` directly raises credential-exposure risk.
+- Do not inspect Role names alone; compute **effective permissions** across all bindings and inherited grants.
+- Periodically review user accounts no longer needing access and unused ServiceAccounts.
+- Separate read/audit permissions from runtime-modification or privilege-granting permissions.
 
-### 6.2. Ví dụ Role chỉ đọc Pod của một namespace
+### 6.2. Example Read-Only Pod Role in One Namespace
 
 ```yaml
 apiVersion: v1
@@ -198,9 +198,9 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Ví dụ chỉ cấp quyền đọc Pod; không có quyền đọc Secrets, sửa workload hoặc quản trị cluster. Tuy nhiên, **được gán Role không có nghĩa mọi Pod đều cần token API**. Chỉ Pod thực sự gọi Kubernetes API mới cần cơ chế xác thực phù hợp; các workload khác nên tắt tự gắn ServiceAccount token.
+This example grants Pod read access only; it cannot read Secrets, modify workloads, or administer the cluster. However, **being assigned a Role does not mean every Pod needs an API token**. Only Pods that genuinely call the Kubernetes API need appropriate authentication; other workloads should disable automatic ServiceAccount token mounting.
 
-Có thể kiểm tra quyền theo một định danh khi người đánh giá **được phép impersonate**:
+Permissions for an identity can be queried if the assessor **holds impersonation rights**:
 
 ```bash
 kubectl auth can-i list pods \
@@ -212,60 +212,60 @@ kubectl auth can-i get secrets \
   --as system:serviceaccount:payments:pod-observer
 ```
 
-Kỳ vọng theo manifest minh họa, nếu không có quyền nào khác gán cho cùng principal: câu đầu là `yes`, câu sau là `no`. Quyền `--as` (impersonation) thường chỉ dành cho người được cấp phép; công cụ có thể báo lỗi `Forbidden` nếu tài khoản kiểm tra không đủ quyền. Một kết quả `no` cũng phải được diễn giải theo danh tính và phạm vi đang xét, không suy rộng ra toàn cluster.
+Expected output for the illustrative manifest, assuming no other grants apply to the same principal: `yes` for the first, `no` for the second. `--as` (impersonation) is typically restricted to authorized principals; the tool may return `Forbidden` if the assessor lacks permission. A `no` result must also be interpreted strictly for the tested identity and scope, not extrapolated cluster-wide.
 
-### 6.3. ServiceAccount token và workload identity
+### 6.3. ServiceAccount Tokens and Workload Identity
 
-- Tránh dùng ServiceAccount mặc định cho nhiều ứng dụng không liên quan.
-- Tắt `automountServiceAccountToken` khi ứng dụng không cần Kubernetes API.
-- Nếu cần gọi API, dùng danh tính riêng, token có thời hạn và audience/phạm vi phù hợp với môi trường.
-- Với cloud resources, ưu tiên cơ chế **workload identity** được nền tảng hỗ trợ thay cho access key dài hạn nhúng trong Pod.
-- Hạn chế quyền của danh tính cloud: quyền của Pod có thể bắt nguồn cả từ IAM bên ngoài Kubernetes; chỉ xem Kubernetes RBAC là chưa đủ.
+- Avoid sharing the `default` ServiceAccount across unrelated applications.
+- Set `automountServiceAccountToken: false` when the application does not need the Kubernetes API.
+- If API access is needed, use dedicated identities, time-bounded tokens, and environment-appropriate audiences/scopes.
+- For cloud resources, prefer platform-supported **workload identity** over long-lived access keys embedded in Pods.
+- Constrain cloud identity permissions: Pod permissions can also stem from IAM outside Kubernetes; checking Kubernetes RBAC alone is insufficient.
 
-Việc gắn tài khoản dịch vụ sai hoặc ánh xạ cloud IAM sai có thể khiến một Pod không có ClusterRole cao vẫn đọc được dữ liệu cloud nhạy cảm.
+Misbinding a ServiceAccount or cloud IAM mapping can let a Pod without any high ClusterRole read sensitive cloud data.
 
-## 7. Bảo vệ worker nodes và container runtime
+## 7. Protecting Worker Nodes and the Container Runtime
 
-Node là ranh giới quan trọng vì nhiều Pod có thể chia sẻ kernel và tài nguyên host. Nếu attacker chiếm node, họ có thể tác động các workload đặt trên đó.
+Nodes are a crucial boundary because multiple Pods may share a kernel and host resources. If an attacker compromises a node, they can affect workloads scheduled on it.
 
-### 7.1. Node hardening
+### 7.1. Node Hardening
 
-- Dùng image/OS được quản lý có baseline bảo mật; loại các dịch vụ và tài khoản không cần.
-- Vá OS, kernel, kubelet, container runtime và plugin theo phiên bản tương thích đã kiểm thử.
-- Hạn chế SSH/RDP, cổng quản trị, metadata service và truy cập từ mạng không tin cậy.
-- Bảo vệ container runtime socket, kubelet configuration/credentials và file cấu hình node.
-- Cấu hình logging, đồng bộ thời gian, giám sát node health và thay đổi ngoài quy trình.
-- Đặt cơ chế encryption của disk/volume khi phù hợp, bảo vệ backup và thông tin xác thực bootstrap.
-- Cách ly các workload có mức tin cậy rất khác nhau bằng node pool riêng hoặc ranh giới hạ tầng mạnh hơn nếu rủi ro yêu cầu.
+- Use managed OS images with security baselines; remove unneeded services and accounts.
+- Patch OS, kernel, kubelet, container runtime, and plugins using tested compatible versions.
+- Restrict SSH/RDP, admin ports, metadata services, and access from untrusted networks.
+- Protect the container runtime socket, kubelet configs/credentials, and node configuration files.
+- Configure logging, time synchronization, node health monitoring, and out-of-band change detection.
+- Enable disk/volume encryption where appropriate; protect backups and bootstrap credentials.
+- Isolate workloads of very different trust levels via dedicated node pools or stronger infrastructure boundaries if risk demands.
 
-### 7.2. Kubelet và runtime
+### 7.2. Kubelet and Runtime
 
-Kubelet nhận chỉ thị để quản lý Pod trên node. Cần kiểm chứng:
+Kubelet receives directives to manage Pods on a node. Verify:
 
-- Kubelet API không cho phép truy cập ẩn danh hoặc quyền quản trị quá rộng ngoài thiết kế.
-- AuthN/AuthZ và certificate rotation được cấu hình phù hợp phiên bản/nền tảng.
-- Bất kỳ endpoint đọc/ghi runtime hoặc node nào đều được giới hạn theo mạng và danh tính.
-- Runtime class, sandboxing, kernel hardening, seccomp và các cơ chế cô lập được áp dụng cho workload có mức tin cậy yêu cầu.
+- Kubelet API disallows anonymous access or overly broad admin permissions outside design.
+- AuthN/AuthZ and certificate rotation are configured properly for the version/platform.
+- Any runtime or node read/write endpoints are restricted by network and identity.
+- RuntimeClasses, sandboxing, kernel hardening, seccomp, and isolation mechanisms apply to workloads whose trust level requires them.
 
-Trên managed platform, có thể không truy cập trực tiếp cấu hình kubelet; lúc đó cần dùng cấu hình node pool, provider API, tài liệu trách nhiệm và kết quả kiểm thử có thể thu thập. Một lệnh kiểm không thực hiện được phải được báo **UNKNOWN/NOT_ASSESSED** cho phần chưa xác minh, không tự đánh dấu PASS.
+On managed platforms, direct access to kubelet config may be unavailable; use node pool configurations, provider APIs, responsibility documentation, and collectable test results. Any check that cannot be executed must be reported **UNKNOWN/NOT_ASSESSED** for the unverified portion, never marked PASS.
 
-## 8. Workload hardening và Pod Security
+## 8. Workload Hardening and Pod Security
 
-Một container bị khai thác có thể lợi dụng quyền kernel, quyền ghi file hoặc token được gắn để mở rộng phạm vi ảnh hưởng. Baseline workload nên mô tả yêu cầu có thể kiểm tra được.
+An exploited container can leverage kernel privileges, file write rights, or mounted tokens to expand its blast radius. Workload baselines should specify testable requirements.
 
-| Control | Giá trị thường mong đợi | Vì sao cần |
+| Control | Typically Expected Value | Why It Is Needed |
 |---|---|---|
-| Không chạy root | `runAsNonRoot: true` với UID phù hợp image | Giảm quyền của tiến trình |
-| Không tăng quyền | `allowPrivilegeEscalation: false` | Hạn chế một nhóm đường leo quyền |
-| Không chạy privileged | `privileged` không bật | Tránh quyền thiết bị/kernel rất rộng |
-| Linux capabilities | `drop: ["ALL"]`, chỉ thêm lại nếu thực sự cần | Giảm bề mặt đặc quyền |
-| Seccomp | `RuntimeDefault` hoặc profile được phê duyệt | Giới hạn một số system calls |
-| Filesystem | `readOnlyRootFilesystem: true` nếu ứng dụng tương thích | Hạn chế ghi thay đổi trong image filesystem |
-| Host access | Không dùng `hostNetwork`, `hostPID`, `hostIPC`, `hostPath` tùy tiện | Giảm tiếp xúc tới host |
-| Kubernetes API token | `automountServiceAccountToken: false` nếu không dùng API | Giảm nguy cơ lấy token |
-| Image | Image có nguồn đáng tin, digest cố định, scan/provenance | Giảm thay đổi artifact ngoài ý muốn |
+| Non-root | `runAsNonRoot: true` with image-compatible UID | Reduces process privilege |
+| No privilege escalation | `allowPrivilegeEscalation: false` | Limits a class of escalation paths |
+| Non-privileged | `privileged` disabled | Avoids very broad device/kernel rights |
+| Linux capabilities | `drop: ["ALL"]`, add back only if genuinely required | Shrinks privilege surface |
+| Seccomp | `RuntimeDefault` or approved profile | Restricts certain system calls |
+| Filesystem | `readOnlyRootFilesystem: true` if app compatible | Limits tampering inside image filesystem |
+| Host access | No arbitrary `hostNetwork`, `hostPID`, `hostIPC`, `hostPath` | Reduces host exposure |
+| Kubernetes API token | `automountServiceAccountToken: false` if API unused | Reduces token theft risk |
+| Image | Trusted source, pinned digest, scan/provenance | Reduces unintended artifact swaps |
 
-### 8.1. Ví dụ Deployment được harden
+### 8.1. Example Hardened Deployment
 
 ```yaml
 apiVersion: apps/v1
@@ -302,11 +302,11 @@ spec:
               drop: ["ALL"]
           resources:
             requests:
-              cpu: 100m
-              memory: 128Mi
+              cpu: "100m"
+              memory: "128Mi"
             limits:
-              cpu: 500m
-              memory: 512Mi
+              cpu: "500m"
+              memory: "512Mi"
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -316,15 +316,15 @@ spec:
             sizeLimit: 64Mi
 ```
 
-Đây là **mẫu học tập**, digest image là giá trị giả để minh họa cách pin digest; phải thay bằng artifact thực tế đã được build/kiểm tra. Image phải hỗ trợ chạy bằng UID 10001 và chỉ ghi vào vị trí được cấp quyền, ví dụ volume `/tmp`. Cần thêm security context hay volume phù hợp nếu ứng dụng có yêu cầu chính đáng khác, sau khi đánh giá rủi ro.
+This is a **learning template**; the image digest is a dummy value illustrating digest pinning and must be replaced with an actual built/verified artifact. The image must support running as UID 10001 and write only to permitted locations such as `/tmp`. Add appropriate security contexts or volumes if the application has other legitimate requirements after risk review.
 
-**Đừng kết luận “Pod đã an toàn” chỉ từ các field này.** Phải xem cả service identity, kết nối mạng, secrets, image provenance, admission policies và các Pod đang thực sự chạy.
+**Do not conclude “the Pod is secure” from these fields alone.** You must also inspect service identity, network connectivity, secrets, image provenance, admission policies, and actually running Pods.
 
-### 8.2. Admission guardrails
+### 8.2. Admission Guardrails
 
-Kubernetes cung cấp **Pod Security Admission (PSA)** để áp dụng các mức **privileged**, **baseline** và **restricted** thông qua nhãn namespace. Đây là cơ chế chính sách hiện đại thay cho PodSecurityPolicy đã bị loại khỏi Kubernetes từ phiên bản 1.25.
+Kubernetes provides **Pod Security Admission (PSA)** to apply the **privileged**, **baseline**, and **restricted** levels via namespace labels. This modern mechanism replaces PodSecurityPolicy, which was removed in Kubernetes 1.25.
 
-Ví dụ bắt đầu bằng **warn** và **audit** để thấy vi phạm trước khi chặn deploy:
+Example starting with **warn** and **audit** to surface violations before blocking deployments:
 
 ```yaml
 apiVersion: v1
@@ -336,28 +336,28 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
 ```
 
-Sau khi kiểm tra tương thích và xử lý Pod vi phạm, tổ chức có thể dùng `pod-security.kubernetes.io/enforce: restricted` trong namespace phù hợp. Các mode có ý nghĩa khác nhau:
+After testing compatibility and fixing violating Pods, an organization can set `pod-security.kubernetes.io/enforce: restricted` on appropriate namespaces. The modes have distinct meanings:
 
-- **warn:** trả cảnh báo cho người tạo/cập nhật đối tượng liên quan.
-- **audit:** thêm tín hiệu đánh giá vào audit log theo hành vi cấu hình.
-- **enforce:** từ chối các thao tác tạo/cập nhật Pod không đáp ứng chính sách áp dụng.
+- **warn:** returns user-facing warnings when creating/updating related objects.
+- **audit:** records evaluation annotations in the audit log as configured.
+- **enforce:** rejects Pod create/update operations that violate the applied policy.
 
-Phiên bản rule của PSA có thể được ghim qua nhãn tương ứng (`enforce-version`, `warn-version`, `audit-version`) nếu tổ chức cần tính ổn định khi upgrade. Không nên bật chế độ enforce ngay trên toàn cluster mà chưa kiểm thử DaemonSet, các workload hạ tầng và trường hợp ngoại lệ cần quyền đặc biệt.
+PSA rule versions can be pinned via corresponding labels (`enforce-version`, `warn-version`, `audit-version`) if stability during upgrades is needed. Do not turn on `enforce` cluster-wide before testing DaemonSets, infrastructure workloads, and exceptions requiring special rights.
 
-PSA không giải quyết mọi chính sách như pin image digest, vùng registry cho phép, quyền IAM cloud hoặc NetworkPolicy. Cần kết hợp cơ chế admission/policy-as-code khác khi các yêu cầu này thuộc baseline.
+PSA does not cover policies such as image digest pinning, allowed registries, cloud IAM permissions, or NetworkPolicy. Combine it with other admission/policy-as-code mechanisms when those requirements belong to the baseline.
 
-## 9. Cluster networking và cô lập giữa workload
+## 9. Cluster Networking and Inter-Workload Isolation
 
-### 9.1. North–south và east–west
+### 9.1. North–South and East–West
 
-- **North–south:** traffic từ bên ngoài vào cluster và từ cluster ra dịch vụ ngoài, thường qua load balancer, ingress/gateway, firewall và egress proxy.
-- **East–west:** kết nối giữa các Pod, namespace, node, service và các cụm khác nhau.
+- **North–south:** traffic entering the cluster from outside and leaving the cluster to external services, typically via load balancers, ingress/gateways, firewalls, and egress proxies.
+- **East–west:** connections among Pods, namespaces, nodes, services, and peer clusters.
 
-Với ứng dụng đa tenant hoặc dữ liệu nhạy cảm, cần giới hạn ingress/egress theo dependency map. Một Pod không nên tự do kết nối mọi Pod trong cluster chỉ vì ở cùng môi trường vận hành.
+For multi-tenant or sensitive-data applications, constrain ingress/egress per a dependency map. A Pod should not freely connect to every Pod in the cluster merely because they share an operating environment.
 
-### 9.2. NetworkPolicy mặc định từ chối
+### 9.2. Default-Deny NetworkPolicy
 
-Ví dụ sau chỉ chọn tất cả Pod ở namespace `payments` và đặt isolation cho cả ingress và egress:
+The example below selects all Pods in the `payments` namespace and enforces isolation for both ingress and egress:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -372,9 +372,9 @@ spec:
     - Egress
 ```
 
-Chính sách này có thể làm mất kết nối ứng dụng nếu chưa có allow rules phù hợp. Nên triển khai trong môi trường kiểm thử và thêm các luồng DNS, telemetry, app/database, health check và external dependency cần thiết trước khi áp dụng diện rộng.
+This policy can break application connectivity if matching allow rules are absent. Deploy in a test environment and add required DNS, telemetry, app/database, health check, and external dependency flows before broad rollout.
 
-Ví dụ chỉ cho phép Pod `payments-api` nhận TCP/8080 từ Pod gắn nhãn `app: gateway` **trong cùng namespace**:
+Example allowing `payments-api` Pods to receive TCP/8080 only from Pods labeled `app: gateway` **in the same namespace**:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -398,57 +398,57 @@ spec:
           port: 8080
 ```
 
-Khi có nhiều NetworkPolicy chọn cùng Pod, lưu lượng được phép là **hợp** của các rule cho phép, không phải giao của các giới hạn. Vì thế, phải đánh giá **toàn bộ policy hiệu lực** cho Pod và không kết luận chỉ từ một file.
+When multiple NetworkPolicies select the same Pod, permitted traffic is the **union** of allow rules, not the intersection of restrictions. Therefore, evaluate **all effective policies** on a Pod rather than judging from a single file.
 
-Cần đặc biệt chú ý:
+Pay special attention to:
 
-- NetworkPolicy chỉ có hiệu lực khi **CNI/network plugin** hỗ trợ thực thi.
-- Đường traffic liên quan `hostNetwork`, node, service mesh hay một số tính năng plugin có thể cần chính sách bổ sung.
-- NetworkPolicy tiêu chuẩn kiểm soát L3/L4, **không xác thực người dùng hoặc quyền nghiệp vụ**.
-- Rule DNS/egress phải được thiết kế theo DNS topology thực, ví dụ CoreDNS hoặc NodeLocal DNS; không sao chép selector một cách máy móc.
-- Một cluster multi-tenant có thể cần isolation ở mức network, node pool, RBAC, admission, quota, KMS và tài khoản cloud riêng; namespace **không phải ranh giới an ninh tuyệt đối**.
+- NetworkPolicy takes effect only when the **CNI/network plugin** supports enforcement.
+- Traffic involving `hostNetwork`, nodes, service meshes, or certain plugin features may require additional policies.
+- Standard NetworkPolicy controls L3/L4 and **does not authenticate users or business authorization**.
+- DNS/egress rules must match actual DNS topology (e.g., CoreDNS or NodeLocal DNS); do not copy selectors blindly.
+- Multi-tenant clusters may need isolation across networking, node pools, RBAC, admission, quotas, KMS, and separate cloud accounts; a namespace **is not an absolute security boundary**.
 
-### 9.3. Kiểm tra cả trường hợp bị chặn
+### 9.3. Testing Blocked Cases Too
 
-Khi kiểm thử, nên đo:
+When testing, measure:
 
-| Ca kiểm thử | Luồng | Kết quả kỳ vọng |
+| Test Case | Flow | Expected Outcome |
 |---|---|---|
-| NP-01 | Gateway được duyệt → API:8080 | Cho phép |
-| NP-02 | Pod chưa được duyệt → API:8080 | Từ chối |
-| NP-03 | API → database được phép | Cho phép khi đã có egress rule thích hợp |
-| NP-04 | API → đích outbound không được duyệt | Từ chối |
-| NP-05 | API → DNS resolver hợp lệ | Cho phép khi đã cấu hình DNS egress |
-| NP-06 | Workload vùng ít tin cậy → workload nhạy cảm | Từ chối |
+| NP-01 | Approved gateway → API:8080 | Allowed |
+| NP-02 | Unapproved Pod → API:8080 | Denied |
+| NP-03 | API → permitted database | Allowed when appropriate egress rule exists |
+| NP-04 | API → unapproved outbound destination | Denied |
+| NP-05 | API → valid DNS resolver | Allowed when DNS egress is configured |
+| NP-06 | Low-trust workload → sensitive workload | Denied |
 
-Kết quả test chỉ phản ánh **nguồn, đích, giao thức, thời điểm và trạng thái cluster khi đo**. Cần kết hợp với config snapshot, reachability analysis, flow log và kiểm tra quyền workload để có kết luận assurance đáng tin.
+Test results reflect only the **source, destination, protocol, timestamp, and cluster state at measurement time**. Combine with config snapshots, reachability analysis, flow logs, and workload privilege checks for a credible assurance conclusion.
 
-## 10. Secrets, lưu trữ và bảo vệ dữ liệu trong cluster
+## 10. Secrets, Storage, and Data Protection in the Cluster
 
-Kubernetes Secret có thể chứa thông tin xác thực nhạy cảm; storage của cluster có thể gồm PersistentVolumes, snapshots và backup. Security assurance cần đánh giá cả **chính sách quản lý dữ liệu** lẫn trạng thái hiện hành.
+Kubernetes Secrets may hold sensitive credentials; cluster storage may include PersistentVolumes, snapshots, and backups. Security assurance must evaluate both **data governance policies** and current state.
 
-### 10.1. Nguyên tắc xử lý Secrets
+### 10.1. Principles for Handling Secrets
 
-- Không commit giá trị bí mật vào Git, container image, ConfigMap không bảo vệ hoặc log.
-- Dùng secret manager/KMS phù hợp và cơ chế cấp phát có thể thu hồi; kiểm tra quyền đọc secret gắn với đúng danh tính workload.
-- Nếu dùng Kubernetes Secret, xác minh encryption at rest theo cấu hình nhà cung cấp/cluster và **RBAC thực tế**.
-- Cấu hình phạm vi đọc tối thiểu; tránh tự gắn token API cho Pod không cần.
-- Có cơ chế rotation, revocation và quy trình ứng phó khi nghi ngờ secret đã lộ.
-- Tránh thu thập nội dung secret trong bằng chứng quét. Chỉ dùng metadata, quyền, trạng thái mã hóa hoặc bằng chứng kiểm chứng cần thiết.
+- Never commit secret values to Git, container images, unprotected ConfigMaps, or logs.
+- Use an appropriate secret manager/KMS and revocable provisioning mechanisms; verify secret-read permissions bind to the exact workload identity.
+- When using Kubernetes Secrets, verify encryption at rest per provider/cluster settings and **effective RBAC**.
+- Configure minimal read scope; avoid auto-mounting API tokens into Pods that do not need them.
+- Establish rotation, revocation, and incident-response workflows for suspected secret exposure.
+- Avoid capturing secret contents in scan evidence. Use only metadata, permissions, encryption status, or minimal necessary verification evidence.
 
-### 10.2. Lưu trữ, volume và backup
+### 10.2. Storage, Volumes, and Backups
 
-- Kiểm soát namespace, StorageClass, mount permission, snapshot và quyền truy cập PVC.
-- Ngăn Pod gắn đường dẫn host nhạy cảm (`hostPath`) nếu không có lý do và biện pháp bù trừ được duyệt.
-- Xác minh mã hóa lưu trữ, backup, quyền restore và khả năng phục hồi với dữ liệu quan trọng.
-- Xem xét **data remanence**, cơ chế xóa, chính sách retention và quyền đối với snapshot/backup.
-- Lưu ý workload có thể đọc dữ liệu qua ứng dụng/DB dù volume đã mã hóa; encryption at rest không thay thế authorization.
+- Control namespaces, StorageClasses, mount permissions, snapshots, and PVC access rights.
+- Prevent Pods from mounting sensitive host paths (`hostPath`) unless justified with approved compensating controls.
+- Verify storage encryption, backups, restore permissions, and recoverability for critical data.
+- Address **data remanence**, deletion mechanisms, retention policies, and snapshot/backup permissions.
+- Remember workloads can read data through applications/DBs even when volumes are encrypted; encryption at rest does not replace authorization.
 
-## 11. Supply chain, lifecycle và khả năng phục hồi
+## 11. Supply Chain, Lifecycle, and Recoverability
 
-### 11.1. Từ source code đến Pod đang chạy
+### 11.1. From Source Code to Running Pod
 
-Một pipeline cần có các điểm kiểm:
+A pipeline needs checkpoints:
 
 ```mermaid
 flowchart LR
@@ -461,86 +461,86 @@ flowchart LR
     G --> H["Findings / remediation"]
 ```
 
-Các bằng chứng liên quan có thể gồm commit, build ID, SBOM khi phù hợp, digest, kết quả quét vulnerability, ký/provenance và image digest thực sự chạy. Quét image ở thời điểm build không chứng minh rằng runtime đã cập nhật hoặc không phát sinh lỗ hổng mới.
+Relevant evidence may include commit, build ID, SBOM where appropriate, digest, vulnerability scan results, signature/provenance, and actual running image digest. Scanning images at build time does not prove runtime has updated or that no new vulnerabilities emerged.
 
-### 11.2. Nâng cấp cluster và quản lý lỗ hổng
+### 11.2. Cluster Upgrades and Vulnerability Management
 
-Kiểm kê phiên bản control plane, node, CNI, CSI, ingress controller, operator và các add-on. Khi có bản vá:
+Inventory versions of the control plane, nodes, CNI, CSI, ingress controllers, operators, and add-ons. When patches arrive:
 
-1. Đánh giá CVE, mức lộ và ảnh hưởng của thành phần.
-2. Kiểm tra tương thích phiên bản và khả năng rollback.
-3. Nâng cấp theo thứ tự phù hợp nền tảng, hạn chế mất khả năng sẵn sàng.
-4. Kiểm chứng sau triển khai: node readiness, workload health, network policy, admission và audit.
-5. Cập nhật inventory, bằng chứng và findings còn tồn đọng.
+1. Assess CVEs, exposure, and component impact.
+2. Check version compatibility and rollback options.
+3. Upgrade in platform-appropriate sequence, minimizing availability loss.
+4. Verify post-deployment: node readiness, workload health, network policies, admission, and auditing.
+5. Update inventory, evidence, and remaining findings.
 
-Đối với control plane managed, nhiều thông tin được cung cấp qua API hoặc báo cáo của nhà cung cấp; phải chỉ rõ giới hạn khả năng quan sát.
+For managed control planes, much information comes via provider APIs or reports; state observability limitations explicitly.
 
-### 11.3. Backup và khôi phục
+### 11.3. Backup and Recovery
 
-Các bài kiểm tra phải bao gồm khôi phục trạng thái cluster theo phương pháp được hỗ trợ, workload secrets, cấu hình network, RBAC và policy. Bản backup tạo thành công không đồng nghĩa khôi phục thành công; cần **restore drill** trong môi trường được kiểm soát và ghi thời gian/độ toàn vẹn kết quả.
+Tests must cover restoring cluster state via supported methods, workload secrets, network configs, RBAC, and policies. A successful backup creation job does not equate to successful recovery; run **restore drills** in controlled environments and record recovery time and integrity results.
 
-## 12. Từ risk → security controls → bằng chứng assurance
+## 12. From Risk → Security Controls → Assurance Evidence
 
-Để tránh đánh giá theo checklist rời rạc, mỗi rule nên gắn với một **security objective**, lý do rủi ro, phạm vi áp dụng và phép kiểm.
+To avoid disjointed checklist audits, tie each rule to a **security objective**, risk rationale, applicability scope, and verification check.
 
-| Control ID | Mục tiêu | Baseline/tiêu chí | Bằng chứng dự kiến |
+| Control ID | Objective | Baseline / Criteria | Expected Evidence |
 |---|---|---|---|
-| CL-AUTH-01 | Hạn chế quyền thay đổi cluster | Không có principal ngoài danh sách duyệt có quyền `cluster-admin` | Effective RBAC/IAM, binding inventory, approval và audit |
-| CL-API-02 | Bảo vệ control plane endpoint | API truy cập theo chính sách network/identity | Endpoint settings, ingress control, test truy cập có phép |
-| CL-NODE-03 | Giảm rủi ro node | Node thuộc baseline OS/runtime và patch window | Node image/version, agent scan, hồ sơ nâng cấp |
-| CL-POD-04 | Giới hạn đặc quyền workload | Không privileged; không tăng quyền; seccomp theo chuẩn | PodSpec hiệu lực, admission result, runtime inventory |
-| CL-NET-05 | Ngăn lateral movement | Chỉ các luồng được duyệt qua CNI/policy | NetworkPolicy toàn cluster, plugin config, luồng test |
-| CL-DATA-06 | Bảo vệ Secrets | Quyền đọc tối thiểu, encryption at rest nếu yêu cầu | RBAC, provider config, key metadata, audit |
-| CL-LOG-07 | Theo dõi thay đổi nhạy cảm | Audit log có mặt và đến kho lưu trữ đúng hạn | Pipeline health, event test, retention config |
-| CL-SUP-08 | Chỉ chạy artifact được duyệt | Image theo digest/provenance policy | Registry metadata, admission log, runtime imageIDs |
+| CL-AUTH-01 | Restrict cluster-modification rights | No unapproved principal holds `cluster-admin` | Effective RBAC/IAM, binding inventory, approvals, and audit |
+| CL-API-02 | Protect control-plane endpoints | API accessed per network/identity policy | Endpoint settings, ingress controls, authorized access tests |
+| CL-NODE-03 | Reduce node risk | Nodes meet OS/runtime baseline and patch windows | Node images/versions, agent scans, upgrade records |
+| CL-POD-04 | Restrict workload privileges | No privileged mode; no escalation; seccomp per standard | Effective PodSpec, admission results, runtime inventory |
+| CL-NET-05 | Prevent lateral movement | Only approved flows pass via CNI/policies | Cluster-wide NetworkPolicies, plugin config, flow tests |
+| CL-DATA-06 | Protect Secrets | Minimal read rights, encryption at rest if required | RBAC, provider config, key metadata, audit |
+| CL-LOG-07 | Track sensitive changes | Audit logs present and delivered to storage on time | Pipeline health, event tests, retention config |
+| CL-SUP-08 | Run only approved artifacts | Images match digest/provenance policy | Registry metadata, admission logs, runtime `imageID`s |
 
-Mỗi rule cần có **owner**, **severity**, **cách xác định N/A**, **baseline version** và **frequency** theo rủi ro.
+Every rule needs an **owner**, **severity**, **N/A criteria**, **baseline version**, and risk-based **frequency**.
 
-### 12.1. Một bằng chứng chứng minh điều gì?
+### 12.1. What Does a Piece of Evidence Prove?
 
-Phân biệt bốn lớp:
+Distinguish four layers:
 
-1. **Design evidence**: baseline, threat model, quy tắc truy cập được duyệt.
-2. **Declared evidence**: Git/IaC, manifest, policy-as-code.
-3. **Deployed evidence**: cluster API cho biết các object và thành phần đã tồn tại.
-4. **Effective/runtime evidence**: Pod/node đang chạy, quyền có hiệu lực, network reachability và audit được quan sát.
+1. **Design evidence**: approved baselines, threat models, access rules.
+2. **Declared evidence**: Git/IaC, manifests, policy-as-code.
+3. **Deployed evidence**: cluster API showing objects and components exist.
+4. **Effective/runtime evidence**: running Pods/nodes, effective permissions, observed network reachability, and audits.
 
-Bằng chứng ở lớp trước là cần thiết nhưng không thay thế lớp sau. Ví dụ, quay lại đúng manifest Deployment chưa chứng minh những Pod cũ với quyền nguy hiểm đã bị thay thế.
+Evidence from earlier layers is necessary but never replaces later layers. For instance, reverting to a valid Deployment manifest does not prove legacy Pods with dangerous privileges have been replaced.
 
-### 12.2. Trạng thái kết luận
+### 12.2. Assessment Statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `PASS` | Control đạt trong phạm vi đã kiểm tra và tại thời điểm thu thập |
-| `FAIL` | Có bằng chứng vi phạm quy tắc đang áp dụng |
-| `UNKNOWN / NOT_ASSESSED` | Chưa đủ dữ liệu đáng tin hoặc nguồn kiểm tra không hoạt động |
-| `NOT_APPLICABLE` | Rule không áp dụng, có lý do và phạm vi rõ |
-| `EXCEPTION_APPROVED` | Có sai lệch nhưng rủi ro đã được phê duyệt có thời hạn |
-| `PENDING_ROLLOUT` | Chưa hết cửa sổ thay đổi đã duyệt; cần kiểm lại khi kết thúc |
+| `PASS` | Control satisfied within inspected scope at collection time |
+| `FAIL` | Evidence confirms violation of an applicable rule |
+| `UNKNOWN / NOT_ASSESSED` | Insufficient reliable data or inspection source inactive |
+| `NOT_APPLICABLE` | Rule does not apply, with clear rationale and scope |
+| `EXCEPTION_APPROVED` | Deviation exists under time-bounded risk approval |
+| `PENDING_ROLLOUT` | Within an approved change window; recheck upon completion |
 
-Một ngoại lệ có phê duyệt không được biến thành PASS. Một công cụ kiểm tra bị lỗi hoặc không đủ quyền đọc cũng không thể suy ra PASS.
+An approved exception must not be turned into PASS. A failing or under-privileged inspection tool must never be inferred as PASS.
 
-## 13. Quy trình đánh giá cluster security trong thực tế
+## 13. Practical Cluster Security Assessment Workflow
 
-### 13.1. Bước 1 — Inventory và phân loại
+### 13.1. Step 1 — Inventory and Classification
 
-Xác định cluster ID, environment, owner, provider/region, control plane version, node pools, namespaces, workloads, service accounts, network plugins, operators và các nguồn dữ liệu/Secrets quan trọng. Đối chiếu inventory với cloud APIs, cluster API và hệ thống triển khai để tìm tài sản ngoài quản lý.
+Identify cluster ID, environment, owner, provider/region, control-plane version, node pools, namespaces, workloads, service accounts, network plugins, operators, and critical data/Secrets sources. Reconcile inventory against cloud APIs, cluster APIs, and deployment systems to spot unmanaged assets.
 
-### 13.2. Bước 2 — Chọn baseline và điều kiện áp dụng
+### 13.2. Step 2 — Select Baseline and Applicability Criteria
 
-Kết hợp threat model, tiêu chuẩn cấu hình và chính sách tổ chức. Có thể tham khảo **CIS Kubernetes Benchmark** phù hợp phiên bản/nền tảng, hướng dẫn hardening Kubernetes, tài liệu nhà cung cấp và NIST SP 800-190 (*Application Container Security Guide*). Không áp dụng benchmark máy móc cho thành phần managed mà khách hàng không điều chỉnh được.
+Combine threat models, configuration standards, and organizational policies. Reference **CIS Kubernetes Benchmarks** matching version/platform, Kubernetes hardening guides, provider docs, and NIST SP 800-190 (*Application Container Security Guide*). Do not mechanically apply benchmarks to managed components customers cannot configure.
 
-### 13.3. Bước 3 — Kiểm tra trước triển khai
+### 13.3. Step 3 — Pre-Deployment Checks
 
-- Lint schema, kiểm manifest/IaC, policy-as-code và các hardening controls.
-- Quét secret lộ trong repository; kiểm image digest/provenance theo chính sách.
-- Kiểm RBAC mới, ClusterRoleBinding và controller có quyền sửa admission.
-- Thử policy bằng cả mẫu đạt và vi phạm; kiểm tương thích với ứng dụng.
-- Ghi commit, baseline version, rule version và kết quả CI.
+- Lint schemas, validate manifests/IaC, policy-as-code, and hardening controls.
+- Scan repositories for exposed secrets; verify image digests/provenance per policy.
+- Inspect new RBAC, ClusterRoleBindings, and controllers authorized to modify admission.
+- Test policies using both compliant and violating samples; verify application compatibility.
+- Record commit, baseline version, rule version, and CI results.
 
-### 13.4. Bước 4 — Thu trạng thái cluster
+### 13.4. Step 4 — Collect Cluster State
 
-Các lệnh đọc phù hợp cho người được cấp quyền, có thể dùng trong môi trường thực hành:
+Read-only commands for authorized personnel, suitable for lab environments:
 
 ```bash
 kubectl get nodes -o wide
@@ -552,60 +552,60 @@ kubectl get networkpolicies -A
 kubectl get pods -A -o wide
 ```
 
-Những lệnh này cho biết inventory và một phần cấu hình. Không thể chỉ dựa vào chúng để kết luận effective RBAC, seccomp đang thực thi hoặc policy mạng có thật sự chặn traffic.
+These commands show inventory and partial configuration. They alone cannot establish effective RBAC, enforced seccomp, or whether network policies genuinely block traffic.
 
-Để kiểm một Deployment cụ thể:
+To inspect a specific Deployment:
 
 ```bash
 kubectl -n payments get deployment payments-api -o yaml
 kubectl -n payments get pods -l app=payments-api -o json
 ```
 
-Cần xem cả Pod thực chạy, bao gồm Pod cũ trong quá trình rolling update và các container liên quan. Chỉ lưu trích xuất trường cần đánh giá; metadata hoặc environment có thể chứa thông tin nhạy cảm.
+Inspect actual running Pods, including legacy Pods during rolling updates and all related containers. Save only extracted fields needed for evaluation; metadata or environment variables may hold sensitive information.
 
-### 13.5. Bước 5 — Phân tích hiệu lực và kiểm thử có kiểm soát
+### 13.5. Step 5 — Analyze Effectiveness and Run Controlled Tests
 
-- **RBAC:** kiểm quyền theo user/ServiceAccount và phạm vi; tính cả binding, Role/ClusterRole, quyền cloud IAM.
-- **Pod security:** kiểm admission, PodSpec đang chạy và tín hiệu runtime.
-- **Network:** kiểm CNI hỗ trợ policy, toàn bộ NetworkPolicy cùng áp dụng, cloud firewall và các luồng cho phép/từ chối.
-- **Secrets:** kiểm quyền và cơ chế bảo vệ storage mà không trích xuất plaintext.
-- **Audit:** tạo một sự kiện thay đổi thử nghiệm an toàn trên đối tượng được cho phép rồi đối chiếu nó xuất hiện ở pipeline theo thiết kế.
-- **Node:** xác minh phiên bản/patch, kubelet và runtime theo phương thức nền tảng cho phép.
+- **RBAC:** verify permissions per user/ServiceAccount and scope; account for all bindings, Roles/ClusterRoles, and cloud IAM permissions.
+- **Pod security:** verify admission, running PodSpecs, and runtime signals.
+- **Networking:** verify CNI policy support, all overlapping NetworkPolicies, cloud firewalls, and allowed/denied flows.
+- **Secrets:** check permissions and storage protection without extracting plaintext.
+- **Auditing:** trigger a safe test change on an authorized object and trace its arrival in the pipeline as designed.
+- **Nodes:** verify versions/patches, kubelet, and runtime using platform-permitted methods.
 
-Phép thử cần phạm vi cho phép, không làm gián đoạn service và ghi rõ nguồn/đích/điều kiện. Tránh lệnh sửa cluster chỉ nhằm tạo “bằng chứng” khi đã có cách đọc hoặc môi trường test tương đương.
+Tests must stay within authorized scope, avoid service disruption, and document source/destination/conditions. Avoid commands that mutate the cluster solely to generate “evidence” when read-only inspection or equivalent test environments suffice.
 
-### 13.6. Bước 6 — Đối chiếu, phản ứng và theo dõi
+### 13.6. Step 6 — Reconcile, Respond, and Track
 
-Sau khi đánh giá, liên kết finding với owner, asset, rule, severity, thay đổi gần đây và thời hạn xử lý. Khi sửa, đối chiếu lại trạng thái runtime và ghi bằng chứng **sau khắc phục**. Nếu việc sửa có rủi ro gián đoạn, dùng quy trình change/exception được phê duyệt có thời hạn và biện pháp bù trừ.
+After assessment, link findings to owners, assets, rules, severities, recent changes, and remediation deadlines. After fixing, re-check runtime state and record **post-remediation** evidence. If a fix risks disruption, follow an approved change/exception process with time bounds and compensating controls.
 
-## 14. Phát hiện configuration drift và giám sát liên tục
+## 14. Configuration Drift Detection and Continuous Monitoring
 
-Cluster thay đổi liên tục: Deployment rollout, autoscaling, controllers cập nhật object, người vận hành sửa trực tiếp qua `kubectl` hoặc một automation khác cùng chỉnh tài nguyên. Drift detection so sánh **baseline được phê duyệt**, **desired state trong IaC/GitOps** và **observed/effective state**.
+Clusters change constantly: Deployment rollouts, autoscaling, controllers updating objects, operators running ad-hoc `kubectl` edits, or competing automation. Drift detection compares **approved baseline**, **desired state in IaC/GitOps**, and **observed/effective state**.
 
-Các điểm giám sát có ý nghĩa:
+Meaningful monitoring targets:
 
-- ClusterRoleBinding mới cấp quyền rộng.
-- Thay đổi namespace Pod Security labels, admission webhook hoặc rule.
-- Pod mới chạy privileged, host networking hoặc mount hostPath.
-- Tạo ServiceAccount hoặc workload cloud IAM có quyền cao.
-- NetworkPolicy bị xóa; egress bị mở rộng.
-- Node image/OS lệch baseline hoặc bản vá bị chậm.
-- API audit bị tắt, mất dòng log hoặc secret storage không còn trạng thái bảo vệ yêu cầu.
+- New ClusterRoleBindings granting broad privileges.
+- Changes to namespace Pod Security labels, admission webhooks, or rules.
+- New Pods running privileged, host networking, or `hostPath` mounts.
+- Creation of ServiceAccounts or workload cloud IAM with elevated privileges.
+- Deleted NetworkPolicies or widened egress.
+- Node images/OS drifting from baseline or lagging patches.
+- API auditing disabled, dropped log lines, or secret storage losing required protection.
 
-**Event-driven detection** giúp phản ứng sớm với API audit/CI-CD events; **periodic reconciliation** giúp phát hiện thay đổi bỏ lọt sự kiện và kiểm tra lại toàn bộ inventory. Một GitOps controller báo “in sync” vẫn cần đánh giá bản desired state có đáp ứng chính sách hay không, đồng thời phải kiểm tra tài sản ngoài phạm vi quản lý GitOps.
+**Event-driven detection** enables early reaction to API audit/CI-CD events; **periodic reconciliation** catches missed events and re-checks full inventory. Even when a GitOps controller reports “in sync,” evaluate whether desired state still meets policy and check assets managed outside GitOps.
 
-### 14.1. Tránh false positive
+### 14.1. Avoiding False Positives
 
-- IP Pod, Pod UID, resourceVersion, replica do autoscaler và các trường runtime được tự sinh có thể biến đổi hợp lệ.
-- Admission defaulting có thể bổ sung trường không xuất hiện trong YAML.
-- Trong rollout được duyệt, Pod cũ và mới có thể cùng tồn tại trong một khoảng thời gian giới hạn.
-- Không phải mọi namespace cùng cần baseline identical; workload hạ tầng có thể cần ngoại lệ được duyệt.
+- Pod IPs, Pod UIDs, `resourceVersion`, autoscaled replicas, and auto-generated runtime fields legitimately vary.
+- Admission defaulting may inject fields absent from source YAML.
+- During approved rollouts, old and new Pods coexist temporarily.
+- Not every namespace needs an identical baseline; infrastructure workloads may hold approved exceptions.
 
-Phép kiểm cần so **ngữ nghĩa bảo mật**, không chỉ diff văn bản. Mỗi ngoại lệ phải gắn với rule/asset, lý do, chủ rủi ro, ngày hết hạn và kế hoạch đóng.
+Checks must compare **security semantics**, not raw text diffs. Each exception must tie to a rule/asset, rationale, risk owner, expiration date, and closure plan.
 
-## 15. Mẫu bản ghi bằng chứng cluster assurance
+## 15. Sample Cluster Assurance Evidence Record
 
-Ví dụ bản ghi kết quả **minh họa**, chưa phải kiểm tra cluster thực:
+An **illustrative** result record, not a real cluster check:
 
 ```yaml
 assessment_id: CLUSTER-ASMT-2026-011
@@ -617,7 +617,7 @@ scope:
   container: api
 baseline_id: PLATFORM-CLUSTER-2026-01
 rule_id: CL-POD-04
-requirement: "Workload không được tăng quyền"
+requirement: "Workload must not allow privilege escalation"
 expected:
   allowPrivilegeEscalation: false
 observed:
@@ -629,127 +629,127 @@ evidence_ref: "evidence://cluster/CLUSTER-ASMT-2026-011"
 owner: platform-security
 ```
 
-Ở hệ thống thực, cần bổ sung cluster UID/định danh có thẩm quyền, Pod UID, phiên bản rule, cách thu thập, quyền collector, cách tính điều kiện áp dụng và liên kết change/ticket. Khi kết luận áp dụng cho nhiều replicas, phải kiểm **tất cả Pod thuộc phạm vi**, không suy rộng từ một Pod được chọn thuận tiện.
+In real systems, add authoritative cluster UID/identifiers, Pod UID, rule version, collection method, collector permissions, applicability logic, and change/ticket links. When a conclusion covers multiple replicas, verify **every in-scope Pod**, rather than extrapolating from a single convenient Pod.
 
-### 15.1. Tiêu chí chất lượng bằng chứng
+### 15.1. Evidence Quality Criteria
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to Answer |
 |---|---|
-| **Đúng danh tính** | Có cluster ID, namespace, workload và Pod/node ID cụ thể không? |
-| **Đủ bao phủ** | Có đối chiếu inventory, rollout cũ, Pod ngoài GitOps và node pool? |
-| **Đúng thời điểm** | Dữ liệu được thu khi nào, có độ trễ và còn phù hợp runtime không? |
-| **Đúng phương pháp** | Đã kiểm declared state, deployed state hay effective behavior? |
-| **Đúng rule** | Có baseline version, rule ID, điều kiện N/A và exception? |
-| **Tái lập được** | Có collector version, lệnh/truy vấn, chính sách, tham số và nguồn? |
-| **Đảm bảo toàn vẹn** | Có phân quyền sửa/xóa evidence, checksum/chữ ký khi cần và audit trail? |
-| **Đóng được finding** | Có owner, SLA, bằng chứng trước/sau và người xác minh độc lập phù hợp? |
+| **Accurate identity** | Are cluster ID, namespace, workload, and Pod/node IDs explicit? |
+| **Sufficient coverage** | Were inventory, old rollouts, non-GitOps Pods, and node pools reconciled? |
+| **Timeliness** | When was data collected, what is its lag, and is it still valid for runtime? |
+| **Sound method** | Did we verify declared state, deployed state, or effective behavior? |
+| **Correct rule** | Are baseline version, rule ID, N/A conditions, and exceptions recorded? |
+| **Reproducibility** | Are collector version, commands/queries, policies, parameters, and sources recorded? |
+| **Integrity** | Are edit/delete access controls, checksums/signatures if needed, and audit trails in place? |
+| **Actionable closure** | Are owner, SLA, before/after evidence, and appropriate independent verification recorded? |
 
-## 16. Các chỉ số theo dõi platform assurance
+## 16. Metrics for Tracking Platform Assurance
 
-| Chỉ số | Ý nghĩa | Nguy cơ hiểu sai |
+| Metric | Meaning | Misinterpretation Risk |
 |---|---|---|
-| Cluster inventory coverage | Cluster đã kiểm kê/có owner và baseline / tổng cluster thuộc phạm vi | Cluster ngoài quản lý bị bỏ khỏi mẫu số |
-| Workload assessment coverage | Workload cần kiểm đã được đánh giá thành công / tổng workload cần đánh giá | Đếm lỗi collector là PASS |
-| Privileged workload rate | Tỷ lệ workload có quyền đặc biệt, phân theo ngoại lệ/rủi ro | Không phân biệt workload hạ tầng đã được duyệt |
-| Excessive permission findings | Số danh tính có quyền vượt baseline | Chỉ nhìn một Role, bỏ quyền kế thừa và cloud IAM |
-| Network isolation coverage | Tỷ lệ workload/namespace có isolation đã kiểm hiệu lực | Đếm NetworkPolicy tồn tại là đủ |
-| Drift detection latency | Thời gian từ sai lệch có tác động đến khi phát hiện | Dùng thời gian tạo ticket thay cho thời gian drift |
-| Time to verified remediation | Từ phát hiện đến lúc sửa xong và recheck đạt | Đóng ticket trước khi workload thay đổi |
-| Evidence freshness | Thời gian từ lần đo mới nhất đến lúc báo cáo | Hiển thị số liệu cũ như trạng thái hiện tại |
-| Exception aging | Ngoại lệ mở/quá hạn, phân theo control và severity | Coi ngoại lệ phê duyệt là PASS |
+| Cluster inventory coverage | Inventoried clusters with owner and baseline / total in-scope clusters | Unmanaged clusters dropped from denominator |
+| Workload assessment coverage | Target workloads successfully assessed / total workloads needing assessment | Counting collector errors as PASS |
+| Privileged workload rate | Share of workloads with special privileges, broken down by exceptions/risk | Failing to distinguish approved infrastructure workloads |
+| Excessive permission findings | Identities holding privileges exceeding baseline | Inspecting a single Role while missing inherited grants and cloud IAM |
+| Network isolation coverage | Share of workloads/namespaces with verified effective isolation | Counting NetworkPolicy existence as sufficient |
+| Drift detection latency | Time from impactful drift to detection | Using ticket creation time instead of drift time |
+| Time to verified remediation | From detection to confirmed fix and passing recheck | Closing tickets before workloads roll over |
+| Evidence freshness | Time from latest measurement to reporting time | Presenting stale numbers as current state |
+| Exception aging | Open/overdue exceptions, by control and severity | Treating approved exceptions as PASS |
 
-Ví dụ, hệ thống có 120 workloads thuộc phạm vi kiểm tra, nhưng collector chỉ kiểm thành công 96 và phát hiện 9 workload FAIL. Báo cáo đúng: **80% assessment coverage** và **9/96 workload được kiểm có FAIL**, đồng thời nêu rõ 24 workload chưa đánh giá. Không kết luận “92,5% toàn cluster an toàn” khi vẫn có khoảng trống thu thập.
+For example, a system has 120 in-scope workloads, yet the collector succeeds on only 96 and finds 9 FAILs. Accurate reporting: **80% assessment coverage** and **9/96 assessed workloads FAIL**, while explicitly noting 24 unassessed workloads. Never claim “92.5% of the cluster is secure” while collection gaps remain.
 
-## 17. Case study: Quyền ServiceAccount dẫn đến mở rộng phạm vi tấn công
+## 17. Case Study: ServiceAccount Permissions Leading to Blast-Radius Expansion
 
-**Tình huống:** Một API trong namespace `payments` bị khai thác lỗ hổng ứng dụng. Pod của API có token Kubernetes API và ServiceAccount vô tình được gắn ClusterRoleBinding quyền quá rộng. NetworkPolicy giữa các namespace được cấu hình khá chặt, nhưng điều đó không ngăn ứng dụng sử dụng quyền Kubernetes API nếu API endpoint vẫn truy cập được từ Pod.
+**Scenario:** An API in the `payments` namespace is exploited via an application vulnerability. The API Pod holds a Kubernetes API token and its ServiceAccount was inadvertently bound via an overly broad ClusterRoleBinding. Inter-namespace NetworkPolicies are tight, yet that does not stop the application from exercising Kubernetes API permissions if the API endpoint remains reachable from the Pod.
 
-**Chuỗi rủi ro giả định:**
+**Hypothetical risk chain:**
 
 ```text
-Input không tin cậy đến ứng dụng
+Untrusted input reaches application
       ↓
-Lỗ hổng ứng dụng cho phép thực thi mã
+Application flaw enables code execution
       ↓
-Quyền truy cập token ServiceAccount trong Pod
+Access to ServiceAccount token inside Pod
       ↓
-Kubernetes API xác thực ServiceAccount
+Kubernetes API authenticates ServiceAccount
       ↓
-RBAC quá rộng cho phép sửa/đọc tài nguyên nhạy cảm
+Overly broad RBAC allows reading/modifying sensitive resources
       ↓
-Tăng tác động đến workload và dữ liệu ngoài phạm vi API ban đầu
+Impact expands to workloads and data outside the original API scope
 ```
 
-Đây là mô hình phân tích rủi ro, không phải hướng dẫn khai thác. Điểm cần kiểm:
+This is a risk-analysis model, not an exploitation guide. Points to check:
 
-1. Ứng dụng có thật sự cần gọi Kubernetes API không? Nếu không, vô hiệu tự mount token.
-2. Nếu cần, ServiceAccount có quyền tối thiểu và token phù hợp không?
-3. RoleBinding/ClusterRoleBinding nào đang cấp quyền, có quyền leo thang hoặc sửa workload không?
-4. NetworkPolicy và firewall có bảo vệ các kênh quản trị cần thiết không, nhưng vẫn cho phép luồng nghiệp vụ hợp lệ?
-5. API audit có ghi sự kiện dùng ServiceAccount và thay đổi RBAC/workload không?
-6. Có dấu vết thay đổi bất thường và khả năng xác định phạm vi ảnh hưởng không?
+1. Does the application genuinely need to call the Kubernetes API? If not, disable auto-mounting tokens.
+2. If needed, does the ServiceAccount hold least privilege and an appropriate token?
+3. Which RoleBindings/ClusterRoleBindings grant access, and do any permit privilege escalation or workload modification?
+4. Do NetworkPolicies and firewalls protect administrative channels while permitting legitimate business flows?
+5. Does API auditing capture ServiceAccount usage and RBAC/workload changes?
+6. Is there an audit trail of anomalous changes and ability to determine blast radius?
 
-### 17.1. Kế hoạch khắc phục và xác minh
+### 17.1. Remediation and Verification Plan
 
-- Thu hồi hoặc hạ quyền bất thường của ServiceAccount theo playbook được duyệt; khi nghi ngờ token lộ, áp dụng quy trình thu hồi/đổi credential phù hợp.
-- Vá lỗ hổng ứng dụng, cải thiện kiểm soát đầu vào và giám sát runtime.
-- Tách danh tính của ứng dụng khỏi danh tính dùng cho automation quản lý cluster.
-- Thêm policy/gate phát hiện ClusterRoleBinding rủi ro và workload không cần token.
-- Kiểm chứng từ runtime: Pod mới chạy đúng service account, token handling đúng nhu cầu, effective RBAC không còn quyền vượt baseline.
-- Giữ log và bằng chứng trước/sau; kiểm tra xem có thay đổi nào xảy ra qua API trong thời gian rủi ro tồn tại.
+- Revoke or narrow excessive ServiceAccount permissions per approved playbook; if token exposure is suspected, follow credential revocation/rotation workflows.
+- Patch the application vulnerability, strengthen input validation, and monitor runtime.
+- Separate application identities from cluster-management automation identities.
+- Add policy/gates detecting risky ClusterRoleBindings and workloads mounting unnecessary tokens.
+- Verify from runtime: new Pods run with the right ServiceAccount, proper token handling, and effective RBAC no longer exceeds baseline.
+- Retain before/after logs and evidence; check whether any unauthorized API changes occurred during the exposure window.
 
-Một network policy được sửa xong không có nghĩa rủi ro đã khép lại nếu quyền ServiceAccount vẫn rộng; tương tự, sửa RBAC chưa đủ nếu lỗ hổng application và credential đã lộ còn hiện hữu.
+Fixing a NetworkPolicy does not close the risk if ServiceAccount permissions remain broad; likewise, fixing RBAC is insufficient if the application vulnerability and exposed credentials persist.
 
-## 18. Bài tập vận dụng
+## 18. Applied Exercise
 
-Một doanh nghiệp có hai Kubernetes clusters: `prod-a` chạy ứng dụng chứa dữ liệu khách hàng, `dev-b` phục vụ thử nghiệm. Quá trình đánh giá phát hiện:
+An enterprise operates two Kubernetes clusters: `prod-a` running customer-data applications and `dev-b` for testing. An assessment finds:
 
-| Phát hiện | Quan sát |
+| Finding | Observation |
 |---|---|
-| A | Trong `prod-a` có ClusterRoleBinding cấp `cluster-admin` cho tài khoản CI/CD lâu không sử dụng |
-| B | Namespace xử lý thanh toán có Pod privileged với hostPath mount, nhưng không có ngoại lệ |
-| C | Namespace chỉ có một NetworkPolicy default-deny, nhưng một policy khác cho phép kết nối từ mọi Pod |
-| D | Cluster managed báo kubelet version compliant; không có thông tin agent trên node serverless |
-| E | Container image được pin digest trong Git nhưng một số Pod production còn chạy image cũ sau rollout |
-| F | Audit collector mất kết nối 36 giờ; dashboard vẫn hiển thị trạng thái cluster PASS |
+| A | In `prod-a`, a ClusterRoleBinding grants `cluster-admin` to a long-unused CI/CD account |
+| B | Payment-processing namespace has a privileged Pod with a `hostPath` mount and no exception |
+| C | Namespace has a `default-deny` NetworkPolicy, yet another policy allows connections from all Pods |
+| D | Managed cluster reports compliant kubelet version; no agent data on serverless nodes |
+| E | Container image is digest-pinned in Git, yet some production Pods still run an old image after rollout |
+| F | Audit collector lost connectivity for 36 hours; dashboard still shows cluster status PASS |
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Với A–F, xác định **control**, **mức rủi ro**, **nguồn dữ liệu cần kiểm** và **trạng thái đánh giá** (PASS/FAIL/UNKNOWN/ngoại lệ nếu phù hợp).
-2. Viết ba rule baseline có ID, phạm vi áp dụng, expected value, phương thức kiểm chứng và owner.
-3. Thiết kế ma trận test cho Pod Security, RBAC và network segmentation, gồm cả trường hợp **được phép** và **phải bị chặn**.
-4. Tạo mẫu bản ghi finding có asset ID, observed, expected, source, thời điểm, baseline version, hành động và bằng chứng khắc phục.
-5. Đề xuất cách giảm quyền CI/CD mà vẫn triển khai ứng dụng được; nêu rõ cách tách tài khoản deploy và tài khoản platform admin.
-6. Đề xuất chỉ số coverage để không che khuất các Pod không được quét và khoảng thời gian audit collector bị gián đoạn.
+1. For A–F, identify the **control**, **risk level**, **data sources to inspect**, and **assessment status** (`PASS`/`FAIL`/`UNKNOWN`/exception if appropriate).
+2. Write three baseline rules with IDs, applicability scope, expected values, verification methods, and owners.
+3. Design a test matrix for Pod Security, RBAC, and network segmentation covering both **allowed** and **must-be-blocked** cases.
+4. Create a sample finding record with asset ID, observed, expected, source, timestamp, baseline version, remediation action, and closure evidence.
+5. Propose how to reduce CI/CD privileges while keeping deployments working; specify how to separate deploy accounts from platform admin accounts.
+6. Propose coverage metrics that avoid masking unscanned Pods and audit-collector outage periods.
 
-**Gợi ý tự kiểm tra:**
+**Self-check hints:**
 
-- **A:** quyền quá rộng, cần xác minh effective RBAC và chủ tài khoản; nếu không dùng thì thu hồi phù hợp.
-- **B:** có thể là FAIL nghiêm trọng; kiểm Pod thực và khả năng leo quyền qua hostPath.
-- **C:** NetworkPolicy áp dụng theo phép hợp các luồng cho phép; phải xem cả tập policy trước khi kết luận có cô lập.
-- **D:** phạm vi provider chịu trách nhiệm và giới hạn quan sát phải được ghi rõ. Đừng tự kết luận node bảo mật chỉ vì thiếu quyền kiểm trực tiếp.
-- **E:** xác minh toàn bộ Pod đang chạy, rollout status, imageID/digest và cửa sổ triển khai. Có thể là PENDING_ROLLOUT hoặc FAIL tùy điều kiện đã duyệt.
-- **F:** đây là assessment gap; audit pipeline cần được phục hồi, phát hiện đã mất phải được đánh giá lại. Trạng thái phù hợp cho phần chưa quan sát là UNKNOWN.
+- **A:** overly broad privileges; verify effective RBAC and account owner; if unused, revoke appropriately.
+- **B:** potentially critical FAIL; inspect actual Pod and privilege escalation via `hostPath`.
+- **C:** NetworkPolicies apply via union of allowed flows; inspect the entire policy set before concluding isolation.
+- **D:** provider responsibility scope and observation limits must be documented. Do not assume nodes are secure solely due to lack of direct inspection rights.
+- **E:** verify all running Pods, rollout status, `imageID`/digest, and deployment window. May be `PENDING_ROLLOUT` or `FAIL` depending on approved conditions.
+- **F:** this is an assessment gap; restore the audit pipeline and re-evaluate missed events. Appropriate status for the unobserved interval is `UNKNOWN`.
 
-Bài tập hoàn thành khi người học trình bày được **chính sách**, **cách kiểm chứng tại runtime**, **bằng chứng**, **owner**, **thời hạn khắc phục** và **điều kiện đóng finding** cho mỗi rủi ro quan trọng.
+The exercise is complete when the learner articulates **policy**, **runtime verification method**, **evidence**, **owner**, **remediation deadline**, and **finding closure criteria** for each critical risk.
 
-## 19. Sai lầm thường gặp và cách tránh
+## 19. Common Mistakes and How to Avoid Them
 
-1. **Chỉ tin cấu hình trong Git:** Pod, ServiceAccount hoặc controller có thể bị thay đổi ngoài quy trình; kiểm runtime và audit.
-2. **Đồng nhất namespace với ranh giới cô lập mạnh:** phải xem network, IAM, node, storage và các plugin.
-3. **Chỉ đếm NetworkPolicy:** cần chứng minh plugin thực thi và các luồng hiệu lực đáp ứng baseline.
-4. **Chỉ cấm container privileged:** còn hostPath, hostNetwork, ServiceAccount token, capabilities, seccomp và image provenance.
-5. **Cho rằng managed cluster tự động PASS:** nhiều rủi ro thuộc tenant, và một số controls chỉ có bằng chứng provider.
-6. **Không kiểm quyền kế thừa:** Role trông tối thiểu nhưng bindings/ClusterRoles hoặc cloud IAM cấp quyền rộng.
-7. **Xem Secret base64 là đã mã hóa:** cần encryption at rest phù hợp, RBAC và kiểm soát truy cập bên ngoài.
-8. **Không giám sát audit pipeline:** không có log không đồng nghĩa không có sự kiện vi phạm.
-9. **Đóng finding ngay khi merge manifest:** phải recheck workload thực, node và luồng kết nối có liên quan.
-10. **Chặn mọi workload bằng policy mới mà không thử:** có thể gây outage, đặc biệt DNS, DaemonSets, controller và luồng health.
-11. **Đánh dấu PASS khi scanner bị lỗi:** mất quyền đọc, timeout hoặc thiếu inventory phải thành UNKNOWN.
-12. **Không đưa exception vào chu kỳ rà soát:** ngoại lệ hết hạn khiến rủi ro tồn tại lâu nhưng báo cáo không phản ánh.
+1. **Trusting only Git configurations:** Pods, ServiceAccounts, or controllers can be changed out of band; inspect runtime and audits.
+2. **Equating namespaces with strong isolation boundaries:** evaluate networking, IAM, nodes, storage, and plugins.
+3. **Counting NetworkPolicies alone:** prove plugin enforcement and that effective flows match the baseline.
+4. **Banning only `privileged` containers:** check `hostPath`, `hostNetwork`, ServiceAccount tokens, capabilities, seccomp, and image provenance.
+5. **Assuming managed clusters automatically PASS:** many risks belong to the tenant, and some controls rely on provider evidence.
+6. **Ignoring inherited permissions:** a Role looks minimal while bindings/ClusterRoles or cloud IAM grant broad rights.
+7. **Treating Base64 Secrets as encrypted:** enforce proper encryption at rest, RBAC, and external access controls.
+8. **Not monitoring the audit pipeline:** absence of logs does not mean absence of violations.
+9. **Closing findings on manifest merge:** recheck actual workloads, nodes, and relevant network paths.
+10. **Enforcing strict new policies across everything without testing:** can cause outages, especially for DNS, DaemonSets, controllers, and health probes.
+11. **Marking PASS on scanner errors:** read-permission loss, timeouts, or missing inventory must become UNKNOWN.
+12. **Leaving exceptions out of review cycles:** expired exceptions let risk linger unreported.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Cluster security** đòi hỏi các lớp bảo vệ liên kết từ identity/control plane, node, Pod và supply chain tới network, Secrets, logging và quy trình vận hành. Trong chương trình **Platform assurance**, nhiệm vụ không dừng ở việc cấu hình các lớp đó; phải **đánh giá có bằng chứng** rằng các security controls đáp ứng mục tiêu bảo mật đang áp dụng.
+**Cluster security** requires interconnected protection layers from identity/control plane, nodes, Pods, and supply chain through networking, Secrets, logging, and operational procedures. Within a **Platform assurance** program, the task does not end with configuring those layers; one must **evaluate with evidence** that security controls satisfy applicable security objectives.
 
-Một kết luận tin cậy luôn trả lời được: **cluster/workload nào**, **rủi ro và baseline nào**, **phép kiểm nào**, **dữ liệu thực tế thu khi nào**, **trạng thái và giới hạn của kết quả là gì**, cùng với **ai chịu trách nhiệm xử lý sai lệch**. Khi kết nối kiểm thử trước triển khai, quan sát runtime, audit và khắc phục có xác minh, tổ chức mới có thể duy trì security assurance liên tục trong phát triển và vận hành.
+A trustworthy conclusion always answers: **which cluster/workloads**, **which risks and baseline**, **which checks**, **when actual data was collected**, **what the result status and limitations are**, and **who owns treating deviations**. Only by connecting pre-deployment checks, runtime observation, auditing, and verified remediation can an organization sustain continuous security assurance in development and operations.

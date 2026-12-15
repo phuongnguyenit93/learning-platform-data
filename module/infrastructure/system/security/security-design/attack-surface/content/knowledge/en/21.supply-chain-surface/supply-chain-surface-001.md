@@ -1,41 +1,41 @@
-# Direct dependency: kiểm soát thư viện và gói phụ thuộc trực tiếp
+# Direct dependency: controlling direct libraries and dependent packages
 
-Direct dependency là thư viện, package, module, plugin hoặc thành phần phần mềm mà một dự án khai báo trực tiếp để sử dụng. Ví dụ, ứng dụng web khai báo framework, thư viện xác thực, SDK cloud hoặc client database trong manifest của dự án. Package manager giải quyết các khai báo này, tải package từ registry hoặc nguồn được cấu hình, rồi cài chúng vào môi trường build hoặc runtime.
+A direct dependency is a library, package, module, plugin, or software component that a project explicitly declares for use. For example, a web application declares its framework, authentication library, cloud SDK, or database client in the project's manifest. The package manager resolves these declarations, downloads the packages from a registry or configured source, and installs them into the build or runtime environment.
 
-Direct dependency là một điểm kiểm soát quan trọng của **supply chain attack surface**. Một package bị chiếm tài khoản maintainer, phát hành phiên bản độc hại, bị thay nội dung trên registry hoặc bị thay thế bằng package giả mạo có thể đưa mã tùy ý vào quá trình cài đặt, build hoặc chạy ứng dụng. Package trực tiếp còn kéo theo các dependency bắc cầu (transitive dependencies), vì vậy một khai báo nhỏ có thể mở ra cả cây phụ thuộc và nhiều nguồn rủi ro.
+A direct dependency is a critical control point of the **supply chain attack surface**. A package whose maintainer account is compromised, which releases a malicious version, has its contents altered on the registry, or is replaced by a counterfeit package can introduce arbitrary code into the installation, build, or application execution process. Direct packages also pull in transitive dependencies, so a small declaration can open up an entire dependency tree and multiple sources of risk.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, cần kiểm kê dependency trực tiếp theo mục đích, phiên bản, nguồn tải, owner, quyền thực thi, môi trường sử dụng và cây dependency liên quan. Mục tiêu là xác định dự án tin cậy package nào, package được phân giải từ đâu, nội dung có được khóa và xác minh không, thay đổi phiên bản được review ra sao, và cách phản ứng khi một package hoặc maintainer bị compromise.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, direct dependencies need to be inventoried by purpose, version, download source, owner, execution permissions, usage environment, and associated dependency tree. The goal is to determine which packages the project trusts, where packages are resolved from, whether contents are locked and verified, how version changes are reviewed, and how to respond when a package or maintainer is compromised.
 
-## 1. Direct dependency là gì?
+## 1. What is a direct dependency?
 
-Một dự án thường khai báo dependency trong manifest hoặc file cấu hình của package manager. Dependency trực tiếp là thành phần được dự án yêu cầu rõ ràng. Ví dụ:
+A project typically declares dependencies in a package manager's manifest or configuration file. A direct dependency is a component explicitly requested by the project. For example:
 
-- Ứng dụng Node.js khai báo thư viện trong package.json.
-- Dự án Python khai báo package trong pyproject.toml hoặc requirements.in/requirements.txt.
-- Dự án Go khai báo module trong go.mod.
-- Dự án Rust khai báo crate trong Cargo.toml.
-- Dự án Java khai báo thư viện trong pom.xml hoặc build.gradle.
-- Dự án .NET khai báo package trong project file hoặc Directory.Packages.props.
-- Dự án PHP khai báo package trong composer.json.
+- Node.js applications declare libraries in `package.json`.
+- Python projects declare packages in `pyproject.toml` or `requirements.in`/`requirements.txt`.
+- Go projects declare modules in `go.mod`.
+- Rust projects declare crates in `Cargo.toml`.
+- Java projects declare libraries in `pom.xml` or `build.gradle`.
+- .NET projects declare packages in a project file or `Directory.Packages.props`.
+- PHP projects declare packages in `composer.json`.
 
-Một dependency có thể phục vụ:
+A dependency can serve:
 
-- **Runtime:** thư viện được nạp khi ứng dụng chạy, ví dụ web framework hoặc database client.
-- **Development:** công cụ chỉ dùng trong quá trình phát triển, ví dụ formatter, linter hoặc test framework.
-- **Build:** compiler plugin, bundler, code generator hoặc công cụ đóng gói.
-- **Test:** test runner, mocking library hoặc integration test driver.
-- **Optional/feature-specific:** package chỉ được dùng khi bật một tính năng hoặc nền tảng nhất định.
-- **Platform/tooling:** plugin của CI, action, build extension hoặc toolchain được gọi trong pipeline.
+- **Runtime:** libraries loaded when the application runs, such as a web framework or database client.
+- **Development:** tools used only during development, such as a formatter, linter, or test framework.
+- **Build:** compiler plugins, bundlers, code generators, or packaging tools.
+- **Test:** test runners, mocking libraries, or integration test drivers.
+- **Optional/feature-specific:** packages used only when a specific feature or platform is enabled.
+- **Platform/tooling:** CI plugins, actions, build extensions, or toolchains invoked in the pipeline.
 
-Không nên đánh giá dependency chỉ theo tên package. Cần hiểu package được nạp ở giai đoạn nào, chạy dưới identity nào, có thể đọc secret hoặc truy cập mạng không, và có xuất hiện trong artifact production hay không.
+Do not evaluate a dependency solely by package name. It is necessary to understand at which stage the package is loaded, under which identity it runs, whether it can read secrets or access the network, and whether it appears in the production artifact.
 
-### 1.1. Direct và transitive dependency
+### 1.1. Direct and transitive dependencies
 
-Giả sử ứng dụng khai báo thư viện A và thư viện B. A lại phụ thuộc vào C và D; B phụ thuộc vào D và E. A và B là direct dependencies của ứng dụng, còn C, D và E là transitive dependencies.
+Suppose an application declares library A and library B. A in turn depends on C and D; B depends on D and E. A and B are direct dependencies of the application, while C, D, and E are transitive dependencies.
 
 ~~~mermaid
 flowchart TD
-    App["Ứng dụng"] --> A["Direct dependency A"]
+    App["Application"] --> A["Direct dependency A"]
     App --> B["Direct dependency B"]
     A --> C["Transitive dependency C"]
     A --> D["Transitive dependency D"]
@@ -43,25 +43,25 @@ flowchart TD
     B --> E["Transitive dependency E"]
 ~~~
 
-Direct dependency là điểm mà nhóm phát triển chủ động lựa chọn, cấu hình và review. Tuy nhiên, nó có thể kéo theo hàng chục hoặc hàng trăm package khác. Rủi ro của dependency tree không thể được đánh giá chỉ bằng số lượng package được khai báo trực tiếp.
+A direct dependency is the point that the development team actively selects, configures, and reviews. However, it can pull in dozens or hundreds of other packages. The risk of a dependency tree cannot be evaluated solely by the number of directly declared packages.
 
-Một package có thể vừa là direct dependency của một dự án, vừa là transitive dependency của dự án khác. Vai trò phụ thuộc vào từng ứng dụng và manifest của ứng dụng đó.
+A package can be both a direct dependency of one project and a transitive dependency of another. Its role depends on each application and that application's manifest.
 
-### 1.2. Manifest, lockfile và package artifact
+### 1.2. Manifest, lockfile, and package artifact
 
-Ba thành phần này có vai trò khác nhau:
+These three components have distinct roles:
 
-| Thành phần | Vai trò | Câu hỏi bảo mật |
+| Component | Role | Security question |
 |---|---|---|
-| Manifest | Khai báo package và constraint phiên bản mong muốn | Ai chọn package, mục đích là gì, constraint có quá rộng không? |
-| Lockfile | Ghi lại phiên bản và thông tin phân giải cụ thể | Build có cài đúng dependency đã review không? |
-| Package artifact | Nội dung thực tế được tải và cài | Artifact đến từ nguồn nào, có toàn vẹn và đúng danh tính không? |
+| Manifest | Declares desired packages and version constraints | Who chose the package, what is the purpose, and is the constraint too broad? |
+| Lockfile | Records specific resolved versions and resolution metadata | Does the build install the exact dependencies that were reviewed? |
+| Package artifact | Actual contents downloaded and installed | Where did the artifact come from, and are its integrity and identity valid? |
 
-Manifest có thể cho phép một khoảng phiên bản, trong khi lockfile ghi phiên bản cụ thể cùng checksum hoặc metadata của nguồn tải. Lockfile giúp build tái lập việc phân giải dependency, nhưng không chứng minh package an toàn hoặc maintainer đáng tin.
+A manifest can allow a version range, whereas a lockfile records a specific version along with a checksum or download source metadata. A lockfile helps a build reproduce dependency resolution, but it does not prove that a package is safe or that a maintainer is trustworthy.
 
-## 2. Dependency nằm ở đâu trong attack surface?
+## 2. Where do dependencies sit in the attack surface?
 
-Một luồng dependency thường bắt đầu từ thay đổi source code và kết thúc ở ứng dụng hoặc artifact được phát hành:
+A dependency flow typically starts from a source code change and ends at the released application or artifact:
 
 ~~~mermaid
 flowchart LR
@@ -78,678 +78,678 @@ flowchart LR
     Review --> Resolver
 ~~~
 
-Các trust boundary cần nhận diện:
+Trust boundaries to identify:
 
-- Developer và reviewer với manifest/lockfile.
-- Repository của ứng dụng với package registry.
-- Registry nội bộ với registry công khai.
-- Package maintainer với tài khoản publishing.
-- Package artifact với package manager/resolver.
-- Install script với runner/host đang cài package.
-- Build dependency với production runtime.
-- Dependency update bot với quyền tạo pull request hoặc merge.
-- Package mirror/cache với upstream source.
-- Dependency tree với secret, network và identity của build job.
+- Developer and reviewer with the manifest/lockfile.
+- Application repository with the package registry.
+- Internal registry with the public registry.
+- Package maintainer with the publishing account.
+- Package artifact with the package manager/resolver.
+- Install script with the runner/host installing the package.
+- Build dependency with the production runtime.
+- Dependency update bot with permission to create pull requests or merge.
+- Package mirror/cache with the upstream source.
+- Dependency tree with secrets, network, and identity of the build job.
 
-Dependency có thể chạy code trong lúc cài, build, test hoặc runtime. Một package không cần được import trực tiếp trong mã ứng dụng vẫn có thể thực thi install script, build plugin hoặc code generator. Do đó, cần đánh giá cả đường thực thi và quyền của tiến trình cài đặt.
+Dependencies can execute code during installation, build, testing, or runtime. A package does not need to be directly imported in application code to execute an install script, build plugin, or code generator. Therefore, both the execution path and the permissions of the installation process must be evaluated.
 
-## 3. Inventory cho direct dependency
+## 3. Inventory for direct dependencies
 
-Inventory cần liên kết package với dự án, mục đích, nguồn, phiên bản và owner.
+The inventory needs to link a package to its project, purpose, source, version, and owner.
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Project/repository | Dự án và repository sử dụng dependency |
-| Package name | Tên package theo namespace của ecosystem |
-| Package ecosystem | npm, PyPI, Maven, NuGet, Go, Cargo, RubyGems, Composer hoặc nguồn khác |
-| Direct declaration | File manifest và vị trí khai báo |
-| Purpose | Runtime, build, test, development, optional hoặc plugin |
-| Owner | Team chịu trách nhiệm về lựa chọn và cập nhật package |
-| Current version | Phiên bản thực tế được lock |
-| Version constraint | Constraint được khai báo trong manifest |
-| Registry/source | Registry, repository URL hoặc source control reference |
-| Integrity | Checksum, lockfile integrity, signature hoặc attestation nếu có |
-| Dependency tree | Transitive dependencies và phiên bản phân giải |
-| Execution | Install scripts, build hooks, plugins, native code hoặc runtime loading |
-| Permissions | Secret, filesystem, network và identity có thể tiếp cận trong build/runtime |
-| Reachability | Module, feature hoặc code path sử dụng package |
-| Exposure | Production, build-only, test-only hoặc môi trường hạn chế |
-| Health | Maintainer, release cadence, support status và security advisory |
-| Update policy | Review, pinning, automated update và exception |
-| Evidence | Lockfile, registry metadata, scan result, provenance và ngày xác minh |
+| Project/repository | Project and repository using the dependency |
+| Package name | Package name according to the ecosystem namespace |
+| Package ecosystem | npm, PyPI, Maven, NuGet, Go, Cargo, RubyGems, Composer, or other source |
+| Direct declaration | Manifest file and declaration location |
+| Purpose | Runtime, build, test, development, optional, or plugin |
+| Owner | Team responsible for selecting and updating the package |
+| Current version | Actual locked version |
+| Version constraint | Constraint declared in the manifest |
+| Registry/source | Registry, repository URL, or source control reference |
+| Integrity | Checksum, lockfile integrity, signature, or attestation if available |
+| Dependency tree | Transitive dependencies and resolved versions |
+| Execution | Install scripts, build hooks, plugins, native code, or runtime loading |
+| Permissions | Secrets, filesystem, network, and identity accessible in build/runtime |
+| Reachability | Modules, features, or code paths using the package |
+| Exposure | Production, build-only, test-only, or restricted environment |
+| Health | Maintainers, release cadence, support status, and security advisories |
+| Update policy | Review, pinning, automated updates, and exceptions |
+| Evidence | Lockfile, registry metadata, scan results, provenance, and verification date |
 
-Không cần đưa toàn bộ package metadata vào một bảng thủ công nếu tổ chức đã có SBOM hoặc dependency inventory tự động. Tuy nhiên, mỗi dependency trực tiếp cần có owner và mục đích để việc review, nâng cấp hoặc loại bỏ có người chịu trách nhiệm.
+There is no need to put all package metadata into a manual table if the organization already has an automated SBOM or dependency inventory. However, each direct dependency needs an owner and purpose so that someone is accountable for reviews, upgrades, or removals.
 
-### 3.1. Nguồn phát hiện
+### 3.1. Discovery sources
 
-- Manifest của package manager.
-- Lockfile được commit cùng source.
-- Build file, plugin configuration và toolchain definition.
-- CI workflow, reusable workflow, action và build container.
-- SBOM từ artifact hoặc source scan.
-- Dependency graph của source control platform.
-- Package registry, proxy và mirror configuration.
-- SCA/advisory database và malware alert.
-- Pull request cập nhật dependency.
-- Runtime inventory hoặc application composition data nếu có.
+- Package manager manifests.
+- Lockfiles committed alongside source code.
+- Build files, plugin configurations, and toolchain definitions.
+- CI workflows, reusable workflows, actions, and build containers.
+- SBOMs from artifacts or source scans.
+- Dependency graphs from the source control platform.
+- Package registry, proxy, and mirror configurations.
+- SCA/advisory databases and malware alerts.
+- Dependency update pull requests.
+- Runtime inventory or application composition data if available.
 
-Chỉ quét manifest là chưa đủ. Có thể còn dependency được tải bằng URL, Git reference, script bootstrap, binary download, submodule hoặc plugin nằm trong pipeline. Cần đối chiếu khai báo với dependency thực tế được cài và artifact được tạo.
+Scanning only the manifest is insufficient. There may be dependencies downloaded via URLs, Git references, bootstrap scripts, binary downloads, submodules, or plugins located in the pipeline. Declarations must be cross-checked against actually installed dependencies and generated artifacts.
 
-## 4. Vì sao direct dependency có thể trở thành đường tấn công?
+## 4. Why can a direct dependency become an attack path?
 
-Một dependency trực tiếp có thể được tin cậy quá mức vì được khai báo rõ ràng trong dự án. Tuy nhiên, package được phát triển và phát hành bên ngoài ranh giới kiểm soát của ứng dụng.
+A direct dependency may be overly trusted because it is explicitly declared in the project. However, the package is developed and released outside the application's control boundary.
 
-### 4.1. Maintainer hoặc publishing account bị chiếm
+### 4.1. Compromised maintainer or publishing account
 
-Attacker có thể chiếm tài khoản maintainer, token publish, email recovery hoặc máy phát hành package. Sau đó họ phát hành phiên bản mới có mã độc, thay đổi dependency hoặc thêm install script. Nếu dự án tự động nhận phiên bản mới trong constraint rộng, phiên bản độc hại có thể được cài mà không có review đầy đủ.
+An attacker can compromise a maintainer account, publishing token, recovery email, or package release machine. They then publish a new version containing malicious code, alter dependencies, or add an install script. If a project automatically accepts new versions within a wide constraint, the malicious version can be installed without thorough review.
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Package có release mới ngoài lịch sử bình thường.
-- Maintainer hoặc owner thay đổi đột ngột.
-- Publishing token hoặc workflow release thay đổi.
-- Package thêm install script, binary hoặc dependency mới.
-- Repository, domain hoặc release artifact thay đổi bất thường.
-- Phiên bản mới có quyền hoặc hành vi network khác trước.
+- A package has a new release outside its normal history.
+- Maintainer or owner changes abruptly.
+- Publishing token or release workflow changes.
+- A package adds new install scripts, binaries, or dependencies.
+- Repository, domain, or release artifacts change unusually.
+- The new version has different permissions or network behavior than before.
 
-Không phải release bất thường nào cũng độc hại. Cần so sánh source, metadata, provenance, changelog và hành vi package trước khi kết luận.
+Not every unusual release is malicious. Source code, metadata, provenance, changelogs, and package behavior should be compared before drawing a conclusion.
 
-### 4.2. Typosquatting và package giả mạo
+### 4.2. Typosquatting and counterfeit packages
 
-Typosquatting lợi dụng lỗi gõ tên package hoặc tên gần giống package phổ biến. Attacker có thể đăng ký một tên package tương tự, đặt mô tả giống package thật hoặc quảng bá package giả qua hướng dẫn và issue.
+Typosquatting exploits typos in package names or names similar to popular packages. An attacker can register a similar package name, set a description resembling the real package, or promote the fake package through guides and issues.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Package dự định | Tên giả mạo có thể gặp |
+| Intended package | Potential counterfeit name |
 |---|---|
 | request-client | requset-client |
-| image-tools | image-tool hoặc image-tools-plus |
-| company-auth | company-auth-helper trên namespace không thuộc công ty |
+| image-tools | image-tool or image-tools-plus |
+| company-auth | company-auth-helper on a namespace not belonging to the company |
 
-Các tên trên chỉ là ví dụ minh họa, không phải khuyến nghị cài package. Cần xác minh tên chính xác, namespace, owner, repository và registry trước khi thêm dependency.
+The names above are illustrative examples only, not recommendations to install packages. Verify the exact name, namespace, owner, repository, and registry before adding a dependency.
 
 ### 4.3. Dependency confusion
 
-Dependency confusion xảy ra khi package manager hoặc cấu hình registry phân giải một tên package nội bộ sang package cùng tên ở registry công khai hoặc nguồn không được dự kiến. Attacker có thể đăng ký tên package nội bộ chưa được bảo vệ trên public registry, sau đó phát hành phiên bản có version cao hơn hoặc lợi dụng quy tắc ưu tiên nguồn.
+Dependency confusion occurs when a package manager or registry configuration resolves an internal package name to a package with the same name in a public registry or an unintended source. An attacker can register an unprotected internal package name on a public registry, then publish a higher version or exploit source priority rules.
 
-Biện pháp:
+Mitigations:
 
-- Dùng namespace/scope riêng cho package nội bộ.
-- Cấu hình registry theo scope thay vì để mọi package dùng cùng một nguồn mơ hồ.
-- Không để package nội bộ có tên dễ bị chiếm trên public registry nếu có thể bảo vệ namespace.
-- Ưu tiên registry nội bộ/proxy có quy tắc nguồn rõ ràng.
-- Kiểm tra resolver source trong lockfile và log.
-- Không dựa vào version number cao hơn như bằng chứng package đáng tin.
-- Kiểm soát quyền publish namespace nội bộ.
+- Use a dedicated namespace/scope for internal packages.
+- Configure registries per scope instead of letting all packages use the same ambiguous source.
+- Do not leave internal packages with easily claimed names on public registries if the namespace can be protected.
+- Prioritize internal registries/proxies with clear source rules.
+- Check the resolver source in lockfiles and logs.
+- Do not rely on a higher version number as evidence of a trustworthy package.
+- Control publishing permissions for internal namespaces.
 
-Registry priority và namespace behavior khác nhau giữa package manager. Cần xác minh cấu hình thực tế của npm, pip, Maven, NuGet, Cargo hoặc hệ thống proxy đang dùng.
+Registry priority and namespace behavior vary across package managers. Verify the actual configuration of npm, pip, Maven, NuGet, Cargo, or the proxy system in use.
 
-### 4.4. Malicious install/build script
+### 4.4. Malicious install/build scripts
 
-Package có thể khai báo script chạy khi cài hoặc build. Script có thể thực thi lệnh hệ thống, tải binary, đọc environment, truy cập filesystem hoặc gửi dữ liệu qua network. Điều này đặc biệt nguy hiểm nếu package được cài trên runner có production secret hoặc quyền cloud.
+A package can declare scripts that run during installation or build. Scripts can execute system commands, download binaries, read the environment, access the filesystem, or send data over the network. This is particularly dangerous if the package is installed on a runner that holds production secrets or cloud permissions.
 
-Rà soát:
+Review:
 
-- Lifecycle/install hooks như preinstall, install, postinstall hoặc build script.
-- Build plugin và compiler extension.
-- Native module và binary tải theo platform.
-- Script tải thêm file hoặc chạy shell command.
-- Code tạo process, đọc environment hoặc mở kết nối mạng.
+- Lifecycle/install hooks such as `preinstall`, `install`, `postinstall`, or build scripts.
+- Build plugins and compiler extensions.
+- Native modules and platform-specific downloaded binaries.
+- Scripts that download additional files or run shell commands.
+- Code that spawns processes, reads environment variables, or opens network connections.
 
-Không phải mọi install script đều độc hại; một số package cần compile native binding hoặc tải toolchain. Tuy nhiên, script cần có mục đích rõ ràng và chạy trong môi trường với quyền tối thiểu.
+Not every install script is malicious; some packages need to compile native bindings or download a toolchain. However, scripts must have a clear purpose and run in an environment with least privilege.
 
-### 4.5. Package bị bỏ rơi hoặc chuyển quyền sở hữu
+### 4.5. Abandoned packages or ownership transfers
 
-Một package ít được duy trì có thể chứa vulnerability chưa được sửa, phụ thuộc vào maintainer đơn lẻ hoặc bị chuyển quyền sở hữu. Domain, repository hoặc publishing token bị bỏ quên cũng có thể trở thành điểm takeover.
+A poorly maintained package may contain unpatched vulnerabilities, rely on a single maintainer, or undergo an ownership transfer. Abandoned domains, repositories, or publishing tokens can also become takeover targets.
 
-Đánh giá:
+Evaluate:
 
-- Có owner/maintainer đang hoạt động không?
-- Có quy trình phát hành và review source không?
-- Repository có archived hoặc không còn hỗ trợ không?
-- Có thay đổi maintainer, ownership hoặc domain không?
-- Package có thay thế được bằng thư viện được hỗ trợ không?
-- Có thể pin và kiểm soát fork nội bộ trong thời gian chuyển đổi không?
+- Are there active owners/maintainers?
+- Is there a release process and source review?
+- Is the repository archived or no longer supported?
+- Have there been changes in maintainers, ownership, or domains?
+- Can the package be replaced with a supported library?
+- Can it be pinned and maintained in a controlled internal fork during transition?
 
-Số lượt tải hoặc số sao không chứng minh package an toàn. Một package phổ biến vẫn có thể bị compromise.
+Download counts or stars do not prove a package is safe. A popular package can still be compromised.
 
-## 5. Phiên bản, version range và lockfile
+## 5. Versions, version ranges, and lockfiles
 
-Version constraint xác định package manager được phép chọn phiên bản nào. Constraint quá rộng có thể khiến build nhận phiên bản mới ngoài thời điểm review.
+Version constraints determine which versions a package manager is allowed to select. Constraints that are too broad can cause builds to pull in new versions outside the time of review.
 
-### 5.1. Pin phiên bản
+### 5.1. Version pinning
 
-Các cách khai báo thường gặp:
+Common declaration methods:
 
-- Exact version: chỉ định một phiên bản cụ thể.
-- Range: cho phép một khoảng phiên bản theo quy tắc ecosystem.
-- Floating/latest: lấy phiên bản mới nhất hoặc nhánh thay đổi theo thời gian.
-- Git branch/tag: lấy source từ repository thay vì registry.
-- URL/archive: tải trực tiếp từ endpoint.
+- Exact version: specifies one exact version.
+- Range: allows a range of versions according to ecosystem rules.
+- Floating/latest: pulls the latest version or a branch that changes over time.
+- Git branch/tag: pulls source from a repository instead of a registry.
+- URL/archive: downloads directly from an endpoint.
 
-Pin exact version giúp giảm thay đổi bất ngờ, nhưng không đủ để bảo đảm tính toàn vẹn. Cùng một version có thể bị registry/source thay đổi nếu hệ thống không đảm bảo immutable publication; package đã pin vẫn có thể chứa vulnerability hoặc mã độc.
+Pinning an exact version helps reduce unexpected changes, but it is not sufficient to guarantee integrity. The same version can be altered by a registry/source if the system does not enforce immutable publication; a pinned package can still contain vulnerabilities or malicious code.
 
-### 5.2. Lockfile
+### 5.2. Lockfiles
 
-Lockfile ghi kết quả phân giải cụ thể và thường chứa checksum/integrity metadata, source URL hoặc dependency graph. Commit lockfile giúp developer, CI và release pipeline cài cùng một cây dependency.
+A lockfile records the concrete resolution result and usually contains checksum/integrity metadata, source URLs, or the dependency graph. Committing the lockfile ensures developers, CI, and release pipelines install the same dependency tree.
 
-Nguyên tắc:
+Principles:
 
-- Commit lockfile của ứng dụng nếu ecosystem và workflow hỗ trợ.
-- Dùng lệnh cài đặt tái lập theo lockfile trong CI.
-- Không tự động regenerate lockfile ngoài thay đổi dependency có review.
-- Review diff lockfile để nhận diện package mới, version đổi, registry đổi và transitive dependency.
-- Xác minh checksum/integrity nếu package manager hỗ trợ.
-- Bảo vệ lockfile khỏi thay đổi không được review.
-- Đồng bộ manifest và lockfile; build nên thất bại khi hai file không nhất quán theo quy tắc tool.
+- Commit the application's lockfile if supported by the ecosystem and workflow.
+- Use reproducible installation commands based on the lockfile in CI.
+- Do not automatically regenerate the lockfile outside reviewed dependency changes.
+- Review lockfile diffs to identify new packages, version changes, registry changes, and transitive dependencies.
+- Verify checksums/integrity if supported by the package manager.
+- Protect the lockfile from unreviewed modifications.
+- Keep manifest and lockfile synchronized; builds should fail when the two files are inconsistent according to tool rules.
 
-Lockfile ghi lại kết quả phân giải, không phải chứng nhận an toàn. Nó cũng có thể chứa package độc hại nếu thay đổi được đưa vào và review không phát hiện.
+A lockfile records resolution results, not a safety certification. It can also contain malicious packages if a change is introduced and missed during review.
 
-### 5.3. Reproducible install
+### 5.3. Reproducible installs
 
-CI nên dùng chế độ cài đặt theo lockfile thay vì tự chọn phiên bản mới. Ví dụ:
+CI should use lockfile-based installation modes rather than picking new versions dynamically. For example:
 
 ~~~bash
-# Node.js: cài đúng cây dependency đã khóa trong package-lock.json
+# Node.js: install the exact dependency tree locked in package-lock.json
 npm ci
 
-# Python: dùng file requirements đã pin phiên bản và hash
+# Python: use a requirements file with pinned versions and hashes
 python -m pip install --require-hashes -r requirements.txt
 
-# Go: xác minh module checksum theo cơ chế của Go toolchain
+# Go: verify module checksums via the Go toolchain mechanism
 go mod verify
 ~~~
 
-Các lệnh trên là ví dụ theo ecosystem. Cần xác minh phiên bản package manager, lockfile và cấu hình registry. Với pip ở chế độ require-hashes, mọi dependency cần được pin và cung cấp hash phù hợp, bao gồm dependency bắc cầu. Với Go, go.sum và checksum database hỗ trợ xác minh nội dung module theo cơ chế của Go; không thay thế việc kiểm tra nguồn và trust policy.
+The commands above are ecosystem examples. Verify the package manager version, lockfile, and registry configuration. With pip in `require-hashes` mode, every dependency must be pinned and supplied with a matching hash, including transitive dependencies. With Go, `go.sum` and the checksum database help verify module contents via Go's mechanism; they do not replace source checks and trust policies.
 
-### 5.4. Hash và checksum
+### 5.4. Hashes and checksums
 
-Checksum giúp phát hiện package artifact khác với nội dung đã ghi nhận. Cần hiểu hash được lấy từ đâu và ai kiểm soát nguồn tham chiếu. Nếu attacker có thể thay cả package lẫn checksum trong cùng một kênh không được bảo vệ, kiểm tra hash không giúp xác định package có đáng tin hay không.
+Checksums help detect when a package artifact differs from recorded contents. It is important to understand where the hash is obtained from and who controls the reference source. If an attacker can alter both the package and the checksum over the same unprotected channel, hash verification does not help establish whether the package is trustworthy.
 
-Kết hợp:
+Combine:
 
-- Lockfile integrity/checksum.
-- Registry TLS và xác thực nguồn.
-- Signature hoặc provenance khi ecosystem hỗ trợ.
-- Registry immutability và audit.
-- Review thay đổi manifest/lockfile.
-- Reproducible build hoặc independent verification khi phù hợp.
+- Lockfile integrity/checksums.
+- Registry TLS and source authentication.
+- Signatures or provenance where supported by the ecosystem.
+- Registry immutability and auditing.
+- Review of manifest/lockfile changes.
+- Reproducible builds or independent verification where appropriate.
 
-## 6. Registry, namespace và nguồn tải
+## 6. Registries, namespaces, and download sources
 
-Package manager có thể truy cập public registry, private registry, proxy/mirror, Git repository, local path hoặc archive URL. Mỗi nguồn tạo ra một trust boundary.
+Package managers can access public registries, private registries, proxies/mirrors, Git repositories, local paths, or archive URLs. Each source creates a trust boundary.
 
-### 6.1. Public và private registry
+### 6.1. Public and private registries
 
-Public registry thuận tiện và có hệ sinh thái lớn, nhưng package được phát hành bởi nhiều maintainer độc lập. Private registry cho phép tổ chức kiểm soát namespace, access và retention, nhưng vẫn cần bảo vệ publishing credential, proxy cache và quy trình đồng bộ upstream.
+Public registries are convenient and have large ecosystems, but packages are published by many independent maintainers. Private registries allow an organization to control namespaces, access, and retention, yet still require protecting publishing credentials, proxy caches, and upstream synchronization processes.
 
-Biện pháp:
+Controls:
 
-- Cấu hình registry được phép theo ecosystem và project.
-- Dùng namespace riêng cho package nội bộ.
-- Bảo vệ quyền publish và delete package.
-- Bật MFA/strong authentication cho maintainer nếu nền tảng hỗ trợ.
-- Tách quyền read, publish, admin và owner.
-- Bật audit log cho package creation, release và ownership change.
-- Dùng proxy/mirror có cache integrity và upstream policy rõ ràng.
-- Không lưu registry token trong repository hoặc log.
-- Kiểm soát ai có thể thay đổi registry URL trong project/runner.
+- Configure allowed registries per ecosystem and project.
+- Use dedicated namespaces for internal packages.
+- Protect package publish and delete permissions.
+- Enable MFA/strong authentication for maintainers where supported by the platform.
+- Separate read, publish, admin, and owner permissions.
+- Enable audit logs for package creation, releases, and ownership changes.
+- Use proxies/mirrors with cache integrity and clear upstream policies.
+- Do not store registry tokens in repositories or logs.
+- Control who can modify registry URLs in projects/runners.
 
-### 6.2. Git và URL dependency
+### 6.2. Git and URL dependencies
 
-Dependency khai báo bằng Git URL, branch, tag hoặc archive URL có thể thay đổi theo thời gian hoặc bị thay thế nếu source bị chiếm quyền.
+Dependencies declared via Git URLs, branches, tags, or archive URLs can change over time or be replaced if the source is hijacked.
 
-Ưu tiên:
+Prioritize:
 
-- Pin commit SHA đầy đủ thay vì branch mutable.
-- Xác minh repository owner và source URL.
-- Review tag/release và commit history.
-- Lưu checksum của archive khi phù hợp.
-- Không tải script từ URL rồi thực thi trực tiếp trong pipeline.
-- Kiểm soát redirect và TLS.
-- Ghi source reference vào inventory/SBOM.
+- Pinning the full commit SHA instead of mutable branches.
+- Verifying repository owner and source URL.
+- Reviewing tags/releases and commit history.
+- Storing archive checksums where appropriate.
+- Never downloading scripts from URLs and executing them directly in the pipeline.
+- Controlling redirects and TLS.
+- Recording source references in the inventory/SBOM.
 
-Tag Git có thể bị di chuyển nếu repository policy cho phép. Pin commit SHA giúp cố định source revision, nhưng vẫn cần xác minh commit đến từ repository/maintainer được tin cậy.
+Git tags can be moved if repository policy permits. Pinning a commit SHA fixes the source revision, but it is still necessary to verify that the commit comes from a trusted repository/maintainer.
 
-### 6.3. Package mirror và proxy
+### 6.3. Package mirrors and proxies
 
-Mirror/proxy có thể cải thiện availability, cache và kiểm soát nguồn. Nhưng nếu mirror bị xâm phạm, cache sai hoặc cấu hình fallback không rõ, package manager có thể tải nội dung không được dự kiến.
+Mirrors/proxies can improve availability, caching, and source control. However, if a mirror is compromised, mis-cached, or configured with unclear fallbacks, the package manager may download unintended content.
 
-Kiểm tra:
+Check:
 
-- Upstream source và registry allowlist.
-- Cache key, immutability và retention.
-- Quyền publish/overwrite/delete cache.
-- TLS và authentication giữa client, proxy và upstream.
-- Cách xử lý khi package không có trong mirror.
-- Audit package fetch và cache mutation.
-- Có fallback sang public registry ngoài policy không?
+- Upstream sources and registry allowlists.
+- Cache keys, immutability, and retention.
+- Permissions to publish/overwrite/delete cache entries.
+- TLS and authentication between clients, proxies, and upstreams.
+- Handling when a package is missing from the mirror.
+- Auditing of package fetches and cache mutations.
+- Whether there is an out-of-policy fallback to a public registry.
 
-## 7. Quyền của package trong build và runtime
+## 7. Package permissions in build and runtime
 
-Package code thường chạy với quyền của tiến trình cài đặt, build hoặc ứng dụng. Cần đánh giá quyền theo giai đoạn:
+Package code typically runs with the privileges of the installation, build, or application process. Permissions must be evaluated per stage:
 
-| Giai đoạn | Ví dụ quyền có thể tiếp cận | Rủi ro |
+| Stage | Examples of accessible permissions | Risk |
 |---|---|---|
-| Install | Filesystem, environment, network, package token | Exfiltrate secret, tải payload, thay file |
-| Build | Source, build artifact, signing context, cloud token | Chèn mã vào artifact hoặc lấy credential |
-| Test | Test database, mock credential, service endpoint | Truy cập dữ liệu test hoặc network ngoài dự kiến |
-| Runtime | Process memory, application identity, dữ liệu người dùng | Đọc dữ liệu, gọi API, thực thi hành vi độc hại |
-| Release/signing | Signing key, registry publish token | Phát hành package/image bị sửa hoặc ký artifact giả |
+| Install | Filesystem, environment, network, package tokens | Secret exfiltration, payload download, file modification |
+| Build | Source, build artifacts, signing context, cloud tokens | Injecting code into artifacts or stealing credentials |
+| Test | Test databases, mock credentials, service endpoints | Accessing test data or unexpected network destinations |
+| Runtime | Process memory, application identity, user data | Reading data, calling APIs, executing malicious behavior |
+| Release/signing | Signing keys, registry publish tokens | Publishing modified packages/images or signing fake artifacts |
 
-Không nên chạy dependency installation trên runner có quyền production nếu không cần. Tách build/test khỏi deploy/signing, dùng token ngắn hạn và chỉ cấp quyền sau khi source/artifact đạt policy.
+Do not run dependency installation on runners with production privileges unless necessary. Separate build/test from deploy/signing, use short-lived tokens, and grant privileges only after source/artifacts pass policy.
 
-### 7.1. Giảm quyền cài đặt
+### 7.1. Reducing installation privileges
 
-- Dùng runner ephemeral hoặc môi trường build cô lập.
-- Không cấp secret production cho install/test job.
-- Hạn chế network egress đến registry và endpoint cần thiết.
-- Chạy package script với user không đặc quyền.
-- Không mount Docker socket hoặc host credential không cần thiết.
-- Giới hạn filesystem và tài nguyên.
-- Cân nhắc tắt lifecycle script trong giai đoạn fetch/install nếu package manager hỗ trợ và ứng dụng có thể hoạt động đúng.
-- Review các script cần chạy riêng và chỉ thực thi trong sandbox phù hợp.
+- Use ephemeral runners or isolated build environments.
+- Do not provide production secrets to install/test jobs.
+- Restrict network egress to necessary registries and endpoints.
+- Run package scripts as an unprivileged user.
+- Do not mount the Docker socket or unnecessary host credentials.
+- Limit filesystem and resource usage.
+- Consider disabling lifecycle scripts during the fetch/install phase if supported by the package manager and the application can still function properly.
+- Review scripts that must run separately and execute them only in an appropriate sandbox.
 
-Tắt toàn bộ install script có thể làm hỏng package cần native build hoặc setup hợp lệ. Nếu dùng chế độ bỏ script, cần xác định package nào cần hook, kiểm tra source và chạy phần cần thiết trong môi trường hạn chế.
+Disabling all install scripts can break packages that require native builds or legitimate setup. If using a script-skipping mode, identify which packages need hooks, inspect their source, and run the required parts in a restricted environment.
 
-### 7.2. Runtime dependency
+### 7.2. Runtime dependencies
 
-Runtime dependency có thể truy cập dữ liệu và quyền của ứng dụng. Cần:
+Runtime dependencies can access application data and privileges. Ensure:
 
-- Chỉ giữ package thực sự cần trong production artifact.
-- Loại bỏ dev/test dependency khỏi production image nếu build system hỗ trợ.
-- Cập nhật package có vulnerability theo mức độ ảnh hưởng và reachability.
-- Dùng application identity với quyền tối thiểu.
-- Giới hạn network egress của workload.
-- Theo dõi thay đổi package và hành vi runtime.
-- Có khả năng rollback hoặc rebuild artifact từ dependency tree đã xác minh.
+- Only genuinely needed packages are kept in production artifacts.
+- Dev/test dependencies are excluded from production images if supported by the build system.
+- Packages with vulnerabilities are updated according to impact and reachability.
+- Application identity uses least privilege.
+- Workload network egress is restricted.
+- Package changes and runtime behavior are monitored.
+- Capability exists to roll back or rebuild artifacts from a verified dependency tree.
 
-Một package chỉ được dùng trong test vẫn có thể gây rủi ro nếu test runner có secret hoặc quyền nội bộ. Mức độ phơi nhiễm phụ thuộc môi trường thực thi, không chỉ nhãn devDependency.
+A package used only in testing can still pose a risk if the test runner holds secrets or internal access. Exposure depends on the execution environment, not just the `devDependency` label.
 
-## 8. Đánh giá package trước khi thêm
+## 8. Evaluating a package before adding it
 
-Trước khi thêm direct dependency mới, cần xác định package có giải quyết nhu cầu thực sự và có thể được vận hành an toàn không.
+Before adding a new direct dependency, determine whether the package solves a real need and can be operated safely.
 
-### 8.1. Danh tính và nguồn gốc
+### 8.1. Identity and origin
 
-- Tên và namespace có đúng không?
-- Package được phát hành từ registry nào?
-- Repository chính thức có được liên kết và kiểm soát không?
-- Maintainer/owner có lịch sử rõ ràng không?
-- Có package trùng tên hoặc namespace tương tự không?
-- Version đang chọn có được publish từ nguồn dự kiến không?
-- Có signature/provenance/attestation để xác minh không?
+- Are the name and namespace accurate?
+- From which registry is the package published?
+- Is the official repository linked and controlled?
+- Do maintainers/owners have a clear history?
+- Are there identically named packages or similar namespaces?
+- Was the selected version published from the expected source?
+- Are there signatures/provenance/attestations to verify?
 
-### 8.2. Hoạt động và sức khỏe dự án
+### 8.2. Activity and project health
 
-- Release cadence và lịch sử thay đổi.
-- Số maintainer thực sự hoạt động và quy trình review.
-- Issue/security advisory và thời gian xử lý.
-- Trạng thái support, archived hoặc end-of-life.
-- Quyền sử dụng/license và điều khoản phân phối.
-- Thay đổi owner, repository URL, domain hoặc publishing workflow.
-- Có maintainer bus factor quá thấp không?
+- Release cadence and change history.
+- Number of genuinely active maintainers and review process.
+- Issues/security advisories and response times.
+- Support status, archived status, or end-of-life.
+- Usage rights/license and distribution terms.
+- Changes to owners, repository URLs, domains, or publishing workflows.
+- Whether the maintainer bus factor is too low.
 
-Các chỉ số như download count, stars và popularity chỉ là tín hiệu tham khảo. Chúng có thể bị thao túng và không thay thế review source, release và quyền.
+Metrics such as download counts, stars, and popularity are only reference signals. They can be manipulated and do not replace source, release, and permission reviews.
 
-### 8.3. Code và hành vi
+### 8.3. Code and behavior
 
-- Package có install/postinstall/build script không?
-- Có tải binary hoặc code từ endpoint khác không?
-- Có native extension, executable hoặc dynamic loader không?
-- Có đọc environment, filesystem, SSH/config hoặc credential path không?
-- Có network call không cần cho chức năng?
-- Có obfuscation, payload mã hóa hoặc code bất thường không?
-- Có thay đổi đáng kể so với version trước không?
+- Does the package have install/postinstall/build scripts?
+- Does it download binaries or code from other endpoints?
+- Does it have native extensions, executables, or dynamic loaders?
+- Does it read environment variables, the filesystem, SSH/configs, or credential paths?
+- Are there network calls unnecessary for its functionality?
+- Is there obfuscation, encrypted payloads, or unusual code?
+- Are there significant changes compared to the previous version?
 
-Không phải lúc nào cũng cần audit toàn bộ source của dependency lớn. Ưu tiên package mới, package có quyền cao, package chạy lúc install/build, package xử lý dữ liệu nhạy cảm và package có dấu hiệu bất thường.
+It is not always necessary to audit the entire source of a large dependency. Prioritize new packages, high-privilege packages, packages executing during install/build, packages handling sensitive data, and packages showing anomalous signs.
 
-### 8.4. Khả năng thay thế
+### 8.4. Replaceability
 
-- Có thư viện chuẩn hoặc package đã được tổ chức phê duyệt đáp ứng nhu cầu không?
-- Có thể giảm tính năng hoặc tự triển khai phần nhỏ an toàn hơn không?
-- Package có kéo theo nhiều dependency không cần thiết không?
-- Có thể cô lập chức năng vào service riêng với quyền hẹp không?
-- Chi phí nâng cấp và duy trì trong tương lai là bao nhiêu?
+- Is there a standard library or an organization-approved package that meets the need?
+- Can features be reduced or a small portion implemented safely in-house?
+- Does the package pull in many unnecessary dependencies?
+- Can the functionality be isolated into a separate service with narrow permissions?
+- What is the future upgrade and maintenance cost?
 
-Thêm dependency là thêm một quan hệ tin cậy cần duy trì. Quyết định nên cân nhắc lợi ích chức năng, độ phức tạp, rủi ro và khả năng thay thế.
+Adding a dependency adds a trust relationship that must be maintained. The decision should weigh functional benefit, complexity, risk, and replaceability.
 
-## 9. Vulnerability, exploitability và reachability
+## 9. Vulnerabilities, exploitability, and reachability
 
-Một package có CVE không tự động có nghĩa ứng dụng đang bị khai thác. Cần xác định phiên bản bị ảnh hưởng, điều kiện khai thác, code path sử dụng và khả năng truy cập từ attacker.
+A package having a CVE does not automatically mean the application is exploitable. It is necessary to determine the affected versions, exploitation conditions, used code paths, and accessibility by an attacker.
 
-Đánh giá:
+Evaluate:
 
-1. Package và version có nằm trong advisory range không?
-2. Dependency có thực sự được cài vào artifact/runtime không?
-3. Module hoặc function dễ tổn thương có được gọi không?
-4. Attacker có thể kiểm soát input đi đến code đó không?
-5. Có điều kiện cấu hình hoặc feature flag cần thiết không?
-6. Có mitigation hoặc bản vá từ maintainer không?
-7. Package có được dùng trong môi trường có quyền/dữ liệu nhạy cảm không?
+1. Are the package and version within the advisory range?
+2. Is the dependency actually installed into the artifact/runtime?
+3. Is the vulnerable module or function called?
+4. Can an attacker control inputs reaching that code?
+5. Are specific configuration conditions or feature flags required?
+6. Is there a mitigation or patch from the maintainer?
+7. Is the package used in an environment with sensitive permissions or data?
 
-### 9.1. Direct dependency và reachability
+### 9.1. Direct dependencies and reachability
 
-Vì direct dependency thường được nhóm phát triển chủ động dùng, việc xác định caller và tính năng phụ thuộc có thể dễ hơn transitive dependency. Tuy nhiên, package có thể được load tự động bởi framework, plugin hoặc reflection nên tìm kiếm tên function trong source không phải lúc nào cũng đủ.
+Because direct dependencies are typically actively used by the development team, identifying callers and dependent features can be easier than for transitive dependencies. However, a package can be loaded automatically by a framework, plugin, or reflection, so searching for function names in source code is not always sufficient.
 
-### 9.2. Ưu tiên remediation
+### 9.2. Prioritizing remediation
 
-Có thể ưu tiên theo:
+Prioritize based on:
 
-- Mức độ nghiêm trọng của vulnerability và exploit đã biết.
-- Package có bị expose tới input không tin cậy không?
-- Package chạy lúc install/build với quyền gì?
-- Package có quyền đọc secret hoặc ký/publish artifact không?
-- Có exploit công khai hoặc dấu hiệu compromise release không?
-- Có bản vá ổn định và tương thích không?
-- Có workaround tạm thời giảm exposure không?
+- Vulnerability severity and known exploits.
+- Whether the package is exposed to untrusted input.
+- What privileges the package runs with during install/build.
+- Whether the package can read secrets or sign/publish artifacts.
+- Whether there is a public exploit or sign of a compromised release.
+- Whether a stable and compatible patch is available.
+- Whether a temporary workaround exists to reduce exposure.
 
-Không chỉ dựa vào CVSS hoặc số lượng advisory. Một vulnerability có điểm thấp hơn nhưng nằm trong package xử lý dữ liệu public hoặc có thể đọc secret trên runner có thể cần xử lý sớm hơn.
+Do not rely solely on CVSS or advisory counts. A lower-scoring vulnerability in a package processing public data or capable of reading secrets on a runner may require earlier remediation.
 
-## 10. Dependency update và change review
+## 10. Dependency updates and change review
 
-Dependency cần được cập nhật để nhận security fix và tương thích với nền tảng. Nhưng update cũng là thay đổi nguồn code được tin cậy, vì vậy cần quy trình review.
+Dependencies need to be updated to receive security fixes and maintain platform compatibility. However, updates are also changes to trusted code, so a review process is required.
 
-### 10.1. Pull request cập nhật
+### 10.1. Update pull requests
 
-Một dependency update PR nên cho reviewer thấy:
+A dependency update PR should show reviewers:
 
-- Package và version cũ/mới.
-- Manifest và lockfile diff.
-- Direct/transitive dependency thay đổi.
-- Changelog/release note và breaking change.
-- Security advisory được xử lý.
-- Source/registry và provenance.
-- Install/build script thay đổi.
-- Test, scan và compatibility result.
+- Package and old/new versions.
+- Manifest and lockfile diffs.
+- Direct/transitive dependency changes.
+- Changelog/release notes and breaking changes.
+- Addressed security advisories.
+- Source/registry and provenance.
+- Install/build script changes.
+- Test, scan, and compatibility results.
 
-Không auto-merge mọi update chỉ vì bot tạo PR hoặc test pass. Với package có quyền cao, install script mới, major version hoặc thay registry/source, cần review kỹ hơn.
+Do not auto-merge every update just because a bot created the PR or tests pass. For packages with high privileges, new install scripts, major versions, or registry/source changes, deeper review is required.
 
-### 10.2. Chính sách update
+### 10.2. Update policy
 
-- Security patch: ưu tiên xử lý theo SLA dựa trên exposure.
-- Minor/patch update: tự động tạo PR và chạy test/scan.
-- Major update: yêu cầu review compatibility và migration.
-- Package mới: yêu cầu owner, purpose, source và approval phù hợp.
-- Package bị compromise: ngừng update/fetch, quarantine version và chuyển sang incident response.
-- Package end-of-life: lập kế hoạch thay thế hoặc fork có owner.
+- Security patches: prioritize according to SLA based on exposure.
+- Minor/patch updates: automatically generate PRs and run tests/scans.
+- Major updates: require compatibility and migration review.
+- New packages: require owner, purpose, source, and appropriate approval.
+- Compromised packages: halt updates/fetches, quarantine versions, and transition to incident response.
+- End-of-life packages: plan replacement or an owned fork.
 
 ### 10.3. Rollback
 
-Rollback cần quay về artifact/version đã xác minh, không chỉ hạ version trong manifest. Package cũ có thể chứa vulnerability hoặc credential compromise đã biết. Trước khi rollback:
+Rollback must revert to a verified artifact/version, not merely downgrade the version in the manifest. Older packages may contain known vulnerabilities or credential compromises. Before rolling back:
 
-- Xác định nguyên nhân release mới lỗi.
-- Xác minh package version cũ chưa bị thu hồi/compromise.
-- Kiểm tra lockfile và registry source.
-- Rebuild từ source/lockfile đã review.
-- Theo dõi advisory và incident notice.
-- Có thời hạn để quay lại phiên bản đã vá.
+- Identify the root cause of the faulty new release.
+- Verify the older package version has not been revoked/compromised.
+- Check the lockfile and registry source.
+- Rebuild from reviewed source/lockfile.
+- Monitor advisories and incident notices.
+- Set a deadline to return to a patched version.
 
-## 11. Package signature, provenance và attestations
+## 11. Package signatures, provenance, and attestations
 
-Signature và provenance giúp xác minh nguồn gốc, builder hoặc quá trình phát hành package. Chúng bổ sung cho checksum và lockfile.
+Signatures and provenance help verify the origin, builder, or release process of a package. They complement checksums and lockfiles.
 
-- **Checksum/integrity:** kiểm tra nội dung artifact có khớp digest đã ghi nhận không.
-- **Package signature:** xác minh artifact được ký bởi key/identity cụ thể.
-- **Provenance:** mô tả source, builder, workflow và quá trình tạo artifact.
-- **Attestation:** bằng chứng có cấu trúc gắn với subject như package digest, SBOM hoặc build result.
+- **Checksum/integrity:** verifies whether artifact contents match a recorded digest.
+- **Package signature:** verifies the artifact was signed by a specific key/identity.
+- **Provenance:** describes the source, builder, workflow, and process that produced the artifact.
+- **Attestation:** structured evidence bound to a subject such as a package digest, SBOM, or build result.
 
-Khi kiểm tra:
+When verifying:
 
-- Xác minh signer/identity thuộc maintainer hoặc publisher được tin cậy.
-- Kiểm tra source repository, commit và build workflow.
-- Kiểm tra builder identity và environment.
-- Đối chiếu package digest với subject của attestation.
-- Kiểm tra thời điểm, transparency log hoặc certificate chain nếu cơ chế sử dụng.
-- Từ chối artifact không đạt policy hoặc không có bằng chứng bắt buộc.
+- Verify the signer/identity belongs to a trusted maintainer or publisher.
+- Check the source repository, commit, and build workflow.
+- Check the builder identity and environment.
+- Match the package digest against the attestation's subject.
+- Check timestamps, transparency logs, or certificate chains if used by the mechanism.
+- Reject artifacts that fail policy or lack required evidence.
 
-Signature hợp lệ không chứng minh code vô hại. Nếu tài khoản maintainer hoặc signing key bị compromise, attacker có thể ký package độc hại. Provenance cũng cần được đánh giá theo trust policy: builder nào được phép, source nào được phép và workflow nào được tin.
+A valid signature does not prove code is benign. If a maintainer account or signing key is compromised, an attacker can sign a malicious package. Provenance must also be evaluated against a trust policy: which builders are allowed, which sources are allowed, and which workflows are trusted.
 
-## 12. SBOM và dependency graph
+## 12. SBOM and dependency graphs
 
-Software Bill of Materials (SBOM) liệt kê các thành phần phần mềm trong một artifact hoặc sản phẩm, có thể gồm tên package, version, supplier, checksum, license và quan hệ dependency. SBOM giúp nối package với sản phẩm và hỗ trợ incident response khi có advisory hoặc package compromise.
+A Software Bill of Materials (SBOM) lists software components in an artifact or product, potentially including package name, version, supplier, checksum, license, and dependency relationships. An SBOM links packages to products and supports incident response during advisories or package compromises.
 
-SBOM có thể được tạo từ source, build hoặc artifact. Mỗi cách có độ bao phủ khác nhau:
+An SBOM can be generated from source, build, or artifact. Each approach has different coverage:
 
-- Source-based SBOM có thể ghi dependency khai báo nhưng bỏ sót package được tải thủ công hoặc build plugin.
-- Build-based SBOM phản ánh dependency được phân giải trong build environment.
-- Artifact-based SBOM mô tả thành phần có trong package/container được phát hành, nhưng có thể không thấy dependency runtime được tải động.
+- Source-based SBOMs record declared dependencies but may miss manually downloaded packages or build plugins.
+- Build-based SBOMs reflect dependencies resolved in the build environment.
+- Artifact-based SBOMs describe components present in the released package/container, though they may miss dynamically loaded runtime dependencies.
 
-Kiểm soát:
+Controls:
 
-- Tạo SBOM cho release artifact quan trọng.
-- Gắn SBOM với immutable artifact digest.
-- Dùng định dạng tiêu chuẩn như SPDX hoặc CycloneDX khi phù hợp.
-- Ghi direct/transitive relationship nếu công cụ hỗ trợ.
-- Lưu SBOM cùng provenance và scan result.
-- Cập nhật SBOM khi artifact thay đổi.
-- Dùng inventory để truy vấn sản phẩm bị ảnh hưởng bởi package advisory.
+- Generate SBOMs for critical release artifacts.
+- Bind SBOMs to immutable artifact digests.
+- Use standard formats like SPDX or CycloneDX where appropriate.
+- Record direct/transitive relationships if supported by tools.
+- Store SBOMs alongside provenance and scan results.
+- Update SBOMs when artifacts change.
+- Use the inventory to query products affected by package advisories.
 
-SBOM không chứng minh package an toàn hoặc đầy đủ tuyệt đối. Cần ghi nguồn tạo, tool version, thời điểm và phạm vi scan.
+An SBOM does not prove packages are safe or guarantee absolute completeness. Record the generation source, tool version, timestamp, and scan scope.
 
-## 13. Package policy và registry governance
+## 13. Package policy and registry governance
 
-Tổ chức có thể định nghĩa policy để giảm package rủi ro trước khi dependency được đưa vào dự án.
+Organizations can define policies to reduce risky packages before dependencies are introduced into projects.
 
-Các policy thường gồm:
+Policies typically include:
 
-- Chỉ dùng registry được phê duyệt.
-- Chặn package hoặc version đã xác định có mã độc.
-- Yêu cầu lockfile và integrity metadata.
-- Yêu cầu owner cho direct dependency.
-- Cấm package end-of-life hoặc license không phù hợp.
-- Yêu cầu signature/provenance với artifact quan trọng.
-- Giới hạn package có install script hoặc native binary.
-- Yêu cầu review với Git/URL dependency.
-- Đặt allowlist/denylist theo namespace và ecosystem.
-- Yêu cầu scan và SBOM trước release.
+- Allowing only approved registries.
+- Blocking packages or versions identified as malicious.
+- Requiring lockfiles and integrity metadata.
+- Requiring owners for direct dependencies.
+- Prohibiting end-of-life packages or incompatible licenses.
+- Requiring signatures/provenance for critical artifacts.
+- Restricting packages with install scripts or native binaries.
+- Requiring review for Git/URL dependencies.
+- Setting allowlists/denylists by namespace and ecosystem.
+- Requiring scans and SBOMs prior to release.
 
-Policy cần có quy trình exception. Một package có thể cần ngoại lệ tạm thời vì tương thích hoặc migration; exception phải có owner, lý do, phạm vi, thời hạn và biện pháp bù trừ.
+Policies need an exception process. A package may require a temporary exception for compatibility or migration; exceptions must have an owner, justification, scope, expiration, and compensating controls.
 
-Không nên dùng denylist tĩnh như cơ chế duy nhất vì package mới và tên biến thể có thể xuất hiện liên tục. Kết hợp registry control, provenance, review, scanning và telemetry.
+Do not rely on static denylists as the sole mechanism because new packages and name variants appear continuously. Combine registry controls, provenance, review, scanning, and telemetry.
 
-## 14. Các hệ sinh thái package phổ biến
+## 14. Common package ecosystems
 
-Mỗi ecosystem có cách khai báo, khóa và xác minh dependency khác nhau. Cần dùng đúng cơ chế thay vì áp dụng một quy tắc duy nhất cho tất cả.
+Each ecosystem declares, locks, and verifies dependencies differently. Use the appropriate mechanism rather than applying a single rule across all of them.
 
-| Ecosystem | Manifest/lockfile thường gặp | Điểm cần kiểm tra |
+| Ecosystem | Common manifest/lockfile | Points to check |
 |---|---|---|
-| JavaScript/Node.js | package.json, package-lock.json, yarn.lock, pnpm-lock.yaml | Registry scope, semver, lifecycle scripts, integrity và npm token |
-| Python | pyproject.toml, requirements.txt, poetry.lock, uv.lock, Pipfile.lock | Index URL, version/hash pinning, build backend, wheel/sdist và setup/build code |
-| Go | go.mod, go.sum | Module path, proxy, checksum database, replace directive và private module settings |
-| Rust | Cargo.toml, Cargo.lock | Crate source, registry configuration, build.rs, features và checksum |
-| Java | pom.xml, build.gradle, Gradle lockfile/verification metadata | Repository order, plugin, transitive resolution, checksum/signature verification |
-| .NET | .csproj, Directory.Packages.props, packages.lock.json | NuGet source mapping, package source, lock mode và package signature policy |
-| PHP | composer.json, composer.lock | Packagist/private repository, plugin, script event và dist/source reference |
-| Ruby | Gemfile, Gemfile.lock | Source, gem version, native extension, gemspec và install/build behavior |
+| JavaScript/Node.js | package.json, package-lock.json, yarn.lock, pnpm-lock.yaml | Registry scope, semver, lifecycle scripts, integrity, and npm tokens |
+| Python | pyproject.toml, requirements.txt, poetry.lock, uv.lock, Pipfile.lock | Index URL, version/hash pinning, build backend, wheel/sdist, and setup/build code |
+| Go | go.mod, go.sum | Module path, proxy, checksum database, replace directives, and private module settings |
+| Rust | Cargo.toml, Cargo.lock | Crate source, registry configuration, build.rs, features, and checksums |
+| Java | pom.xml, build.gradle, Gradle lockfile/verification metadata | Repository order, plugins, transitive resolution, checksum/signature verification |
+| .NET | .csproj, Directory.Packages.props, packages.lock.json | NuGet source mapping, package source, lock mode, and package signature policy |
+| PHP | composer.json, composer.lock | Packagist/private repositories, plugins, script events, and dist/source references |
+| Ruby | Gemfile, Gemfile.lock | Source, gem version, native extensions, gemspec, and install/build behavior |
 
-Tên file và tính năng phụ thuộc version/tooling. Một dự án có thể dùng nhiều package manager hoặc nhiều lockfile. Cần kiểm tra tất cả manifest trong repository, workspace/monorepo và các package con.
+Filenames and features depend on tool versions. A project may use multiple package managers or lockfiles. Check all manifests in the repository, workspace/monorepo, and sub-packages.
 
-### 14.1. Một số cấu hình đáng chú ý
+### 14.1. Notable configurations
 
-- npm có thể dùng package-lock và lệnh npm ci để cài theo lockfile; lifecycle script vẫn cần được đánh giá.
-- Python có thể dùng hash-checking mode với requirements file để kiểm tra artifact; cần pin và hash mọi dependency được giải quyết.
-- Go ghi module checksum trong go.sum và có cơ chế checksum database; cần kiểm tra private module và replace directive.
-- Gradle có dependency locking và dependency verification metadata; cần cấu hình để thực sự enforce.
-- NuGet hỗ trợ package source mapping và package signature verification; cần kiểm tra nguồn package được chọn.
-- Cargo có lockfile cho application/binary và có thể thực thi build script của crate.
+- npm can use `package-lock` and `npm ci` to install from the lockfile; lifecycle scripts still need evaluation.
+- Python can use hash-checking mode with requirements files to verify artifacts; every resolved dependency must be pinned and hashed.
+- Go records module checksums in `go.sum` and has a checksum database mechanism; private modules and `replace` directives must be checked.
+- Gradle has dependency locking and dependency verification metadata; they must be configured to actually enforce.
+- NuGet supports package source mapping and package signature verification; verify which package sources are selected.
+- Cargo has lockfiles for applications/binaries and can execute crate build scripts.
 
-Không nên giả định lockfile hoặc signature verification đã bật chỉ vì file tương ứng tồn tại. Kiểm tra lệnh CI, package manager configuration và kết quả build thực tế.
+Do not assume lockfile or signature verification is enabled simply because the corresponding file exists. Verify CI commands, package manager configurations, and actual build results.
 
-## 15. Direct dependency trong monorepo và nhiều môi trường
+## 15. Direct dependencies in monorepos and multi-environment setups
 
-Monorepo có thể chứa nhiều application, library, service và package nội bộ. Một dependency được khai báo ở workspace root có thể được nhiều package sử dụng; một package khác có thể khai báo version riêng.
+A monorepo may contain multiple applications, libraries, services, and internal packages. A dependency declared at the workspace root may be used by multiple packages; another package may declare its own version.
 
-Kiểm soát:
+Controls:
 
-- Inventory theo từng application/package, không chỉ theo repository root.
-- Xác định workspace/shared dependency và owner.
-- Kiểm tra lockfile theo từng package manager/workspace.
-- Không để package test hoặc tool nội bộ tự động đi vào production artifact.
-- Tách registry/namespace nội bộ.
-- Review thay đổi dependency ảnh hưởng nhiều service.
-- Theo dõi version divergence và duplicate package.
-- Gắn SBOM với từng artifact/service được phát hành.
+- Inventory per application/package, not only at the repository root.
+- Identify workspace/shared dependencies and owners.
+- Check lockfiles per package manager/workspace.
+- Prevent test packages or internal tools from automatically entering production artifacts.
+- Separate internal registries/namespaces.
+- Review dependency changes affecting multiple services.
+- Monitor version divergence and duplicate packages.
+- Attach SBOMs to each released artifact/service.
 
-Một package có thể chỉ được dùng trong staging nhưng pipeline vẫn cài nó trên runner có quyền production. Phân loại theo môi trường thực thi và credential, không chỉ theo môi trường đích.
+A package might only be used in staging, yet the pipeline might still install it on a runner with production privileges. Classify by execution environment and credentials, not solely by target environment.
 
-## 16. Phát hiện và phản ứng khi dependency bị compromise
+## 16. Detecting and responding to a compromised dependency
 
-Khi có thông báo package độc hại, maintainer bị chiếm hoặc release bị thu hồi, cần xác định package đã xuất hiện ở đâu và có thể đã chạy với quyền nào.
+When notified of a malicious package, compromised maintainer, or revoked release, determine where the package appeared and what permissions it may have run with.
 
-Quy trình:
+Process:
 
-1. Xác định package name, ecosystem, version, registry/source và khoảng thời gian bị ảnh hưởng.
-2. Tìm trong manifest, lockfile, SBOM, build log, artifact và registry.
-3. Xác định job/runner đã cài hoặc thực thi package.
-4. Kiểm tra secret, token, filesystem và network mà job có thể truy cập.
-5. Cô lập runner hoặc pipeline có dấu hiệu compromise.
-6. Thu hồi/rotate credential mà package có thể đọc.
-7. Quarantine package version và ngăn resolver tiếp tục tải.
-8. Xác minh artifact được build trong thời gian ảnh hưởng; rebuild từ dependency tree sạch.
-9. Kiểm tra runtime/production nếu package đã được phát hành hoặc triển khai.
-10. Cập nhật lockfile, registry policy, SBOM và advisory tracking.
-11. Ghi nhận incident, evidence, owner và quyết định khôi phục.
+1. Identify package name, ecosystem, version, registry/source, and affected timeframe.
+2. Search manifests, lockfiles, SBOMs, build logs, artifacts, and registries.
+3. Identify jobs/runners that installed or executed the package.
+4. Check secrets, tokens, filesystems, and networks accessible to those jobs.
+5. Isolate runners or pipelines showing signs of compromise.
+6. Revoke/rotate credentials that the package could have read.
+7. Quarantine the package version and prevent the resolver from continuing to download it.
+8. Verify artifacts built during the affected timeframe; rebuild from a clean dependency tree.
+9. Check runtime/production if the package has been released or deployed.
+10. Update lockfiles, registry policies, SBOMs, and advisory tracking.
+11. Document the incident, evidence, owner, and recovery decisions.
 
-Chỉ gỡ package khỏi manifest không đủ nếu package đã chạy và có thể đã exfiltrate credential. Cần điều tra quyền của runner/workload và thu hồi credential có khả năng bị lộ.
+Simply removing the package from the manifest is insufficient if the package already ran and may have exfiltrated credentials. Investigate runner/workload privileges and revoke potentially exposed credentials.
 
-### 16.1. Tìm kiếm phạm vi ảnh hưởng
+### 16.1. Searching for impact scope
 
-Tìm theo:
+Search by:
 
-- Package name, namespace và ecosystem.
-- Version bị ảnh hưởng hoặc version range.
-- Registry URL và package digest.
-- Manifest/lockfile trong repository.
-- SBOM của artifact đã phát hành.
-- CI job run, runner ID và build timestamp.
-- Package cache, proxy/mirror và artifact store.
-- Runtime image, container layer và deployment release.
+- Package name, namespace, and ecosystem.
+- Affected version or version range.
+- Registry URL and package digest.
+- Manifests/lockfiles across repositories.
+- SBOMs of released artifacts.
+- CI job runs, runner IDs, and build timestamps.
+- Package caches, proxies/mirrors, and artifact stores.
+- Runtime images, container layers, and deployment releases.
 
-Lockfile và SBOM giúp tìm nhanh, nhưng có thể thiếu package được tải động hoặc cài thủ công. Kết hợp build telemetry và runtime inventory khi điều tra.
+Lockfiles and SBOMs speed up discovery, but may miss dynamically downloaded or manually installed packages. Combine build telemetry and runtime inventory during investigations.
 
-## 17. Ví dụ: thêm direct dependency vào ứng dụng
+## 17. Example: adding a direct dependency to an application
 
-Một ứng dụng cần xử lý ảnh và nhóm phát triển muốn thêm package image-helper từ public registry. Package có tên gần giống một thư viện phổ biến, có nhiều lượt tải và hướng dẫn cài đặt yêu cầu chạy script sau khi cài. Pull request chỉ thay đổi manifest, không có owner, không giải thích nguồn hoặc lý do chọn package.
+An application needs image processing, and the development team wants to add the `image-helper` package from a public registry. The package has a name similar to a popular library, high download counts, and installation instructions requiring a post-install script. The pull request only changes the manifest, lacks an owner, and does not explain the source or rationale for choosing the package.
 
-Review phát hiện:
+Review discovers:
 
-- Namespace và repository không khớp với dự án mà nhóm dự định sử dụng.
-- Package vừa được chuyển maintainer và có release mới ngoài lịch sử.
-- Install script tải thêm binary từ một domain chưa được phê duyệt.
-- Constraint cho phép tự động nhận version mới.
-- CI runner cài package có quyền đọc một số secret không cần cho test.
+- Namespace and repository do not match the project the team intended to use.
+- The package recently transferred maintainers and had a new release outside its historical pattern.
+- The install script downloads an additional binary from an unapproved domain.
+- The constraint allows automatically accepting new versions.
+- The CI runner installing the package has read access to some secrets unnecessary for testing.
 
-Quy trình xử lý:
+Handling process:
 
-1. Tạm dừng merge và xác minh tên package, namespace, registry và maintainer.
-2. So sánh package với thư viện chính thức hoặc lựa chọn đã được phê duyệt.
-3. Xác định có thực sự cần dependency mới hay có thể dùng thư viện hiện có.
-4. Nếu tiếp tục, pin phiên bản phù hợp và cập nhật lockfile.
-5. Review install/build script, binary source và provenance.
-6. Chạy cài đặt trong runner cô lập, không có production secret và giới hạn egress.
-7. Chạy test, SCA, malware scan và tạo SBOM cho artifact.
-8. Ghi owner, purpose, source và update policy vào inventory.
-9. Chỉ đưa package vào release sau khi policy và review đạt yêu cầu.
+1. Halt the merge and verify package name, namespace, registry, and maintainer.
+2. Compare the package with the official library or approved alternatives.
+3. Determine if a new dependency is truly needed or if an existing library suffices.
+4. If proceeding, pin an appropriate version and update the lockfile.
+5. Review install/build scripts, binary sources, and provenance.
+6. Run installation in an isolated runner without production secrets and with egress restrictions.
+7. Run tests, SCA, malware scans, and generate an SBOM for the artifact.
+8. Record owner, purpose, source, and update policy in the inventory.
+9. Include the package in a release only after policy and review pass.
 
-Ví dụ này cho thấy package popularity không đủ để quyết định tin cậy. Một direct dependency mới cần được xem như một thay đổi trong chuỗi cung ứng: nó thêm source, code thực thi, dependency tree và trách nhiệm vận hành.
+This example shows that package popularity is insufficient to determine trust. A new direct dependency must be treated as a supply chain change: it adds source code, executable code, a dependency tree, and operational responsibility.
 
-## 18. Baseline bảo mật cho direct dependency
+## 18. Security baseline for direct dependencies
 
-| Miền | Baseline khuyến nghị |
+| Domain | Recommended baseline |
 |---|---|
-| Ownership | Mỗi direct dependency có owner và business/technical purpose |
-| Source | Registry/namespace rõ ràng; nguồn Git/URL được pin và review |
-| Version | Constraint có chủ đích; tránh floating/latest cho build production |
-| Lockfile | Commit, review diff và cài đặt tái lập trong CI |
-| Integrity | Kiểm tra checksum; xác minh signature/provenance khi policy yêu cầu |
-| Install scripts | Inventory lifecycle/build hooks và chạy với quyền tối thiểu |
-| Identity | Không cấp production secret cho dependency install/test job |
-| Registry | Allowlist, namespace control, publish permission và audit |
-| Update | PR có changelog, diff, advisory, source và test evidence |
-| Vulnerability | Đánh giá version, reachability, exposure và exploitability |
-| SBOM | Gắn dependency inventory với artifact digest và release |
-| Runtime | Chỉ đưa dependency cần thiết vào production; giới hạn application identity |
-| Incident | Có khả năng quarantine version, tìm ảnh hưởng và rotate credential |
-| Lifecycle | Thay thế package end-of-life và gỡ dependency không còn dùng |
+| Ownership | Every direct dependency has an owner and business/technical purpose |
+| Source | Clear registry/namespace; Git/URL sources are pinned and reviewed |
+| Version | Intentional constraints; avoid floating/latest for production builds |
+| Lockfile | Commit, review diffs, and run reproducible installs in CI |
+| Integrity | Verify checksums; verify signatures/provenance when required by policy |
+| Install scripts | Inventory lifecycle/build hooks and execute with least privilege |
+| Identity | Do not grant production secrets to dependency install/test jobs |
+| Registry | Allowlists, namespace control, publish permissions, and auditing |
+| Update | PRs include changelogs, diffs, advisories, sources, and test evidence |
+| Vulnerability | Evaluate version, reachability, exposure, and exploitability |
+| SBOM | Bind dependency inventory to artifact digests and releases |
+| Runtime | Include only required dependencies in production; restrict application identity |
+| Incident | Capability to quarantine versions, scope impact, and rotate credentials |
+| Lifecycle | Replace end-of-life packages and remove unused dependencies |
 
-Ngoại lệ cần owner, lý do, phạm vi, thời hạn và biện pháp bù trừ. Không để dependency mới được thêm mà không xác định ai chịu trách nhiệm cập nhật và xử lý advisory.
+Exceptions require an owner, justification, scope, expiration, and compensating controls. Do not allow new dependencies to be added without identifying who is accountable for updates and handling advisories.
 
-## 19. Quy trình review direct dependency có kiểm soát
+## 19. Controlled direct dependency review process
 
-Một review thực tế có thể thực hiện theo thứ tự:
+A practical review can follow this sequence:
 
-1. **Chốt phạm vi:** repository, application/package, environment, package manager và registry được phép.
-2. **Lập inventory:** direct dependency, version constraint, lockfile version, owner và purpose.
-3. **Xác minh danh tính:** package name, namespace, maintainer, repository, registry và source URL.
-4. **Kiểm tra nguồn:** public/private registry, mirror, Git/URL dependency, redirect và fallback.
-5. **Kiểm tra version/integrity:** lockfile, checksum, immutable version, signature và provenance.
-6. **Kiểm tra execution:** install script, build plugin, native binary, network và filesystem access.
-7. **Kiểm tra dependency tree:** transitive packages, duplicate version, package bị bỏ rơi và advisory.
-8. **Đánh giá exposure:** runtime/build/test, secret, identity, network và dữ liệu có thể truy cập.
-9. **Review update:** manifest/lockfile diff, changelog, maintainer change, test và scan.
-10. **Kiểm tra artifact:** SBOM, digest, provenance, signature và dependency thực tế trong release.
-11. **Mô hình hóa attack path:** manifest → resolver → registry → package → install/build → artifact/runtime.
-12. **Khắc phục và xác minh:** pin nguồn/version, thu hẹp quyền, thay package hoặc cập nhật policy.
+1. **Confirm scope:** repository, application/package, environment, package manager, and allowed registries.
+2. **Build inventory:** direct dependencies, version constraints, lockfile versions, owners, and purposes.
+3. **Verify identity:** package name, namespace, maintainer, repository, registry, and source URL.
+4. **Check source:** public/private registries, mirrors, Git/URL dependencies, redirects, and fallbacks.
+5. **Check version/integrity:** lockfile, checksums, immutable versions, signatures, and provenance.
+6. **Check execution:** install scripts, build plugins, native binaries, network, and filesystem access.
+7. **Check dependency tree:** transitive packages, duplicate versions, abandoned packages, and advisories.
+8. **Assess exposure:** runtime/build/test, secrets, identity, network, and accessible data.
+9. **Review updates:** manifest/lockfile diffs, changelogs, maintainer changes, tests, and scans.
+10. **Check artifacts:** SBOMs, digests, provenance, signatures, and actual dependencies in the release.
+11. **Model attack paths:** manifest → resolver → registry → package → install/build → artifact/runtime.
+12. **Remediate and verify:** pin sources/versions, narrow permissions, replace packages, or update policies.
 
-Chỉ cài và thử package trong môi trường được phép, cô lập và không chứa credential production. Không chạy install script đáng ngờ trên máy developer hoặc runner dùng chung để kiểm tra xem nó có độc hại không.
+Install and test packages only in approved, isolated environments containing no production credentials. Do not run suspicious install scripts on developer machines or shared runners to test whether they are malicious.
 
-## 20. Checklist kiểm thử
+## 20. Testing checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 |---|---|
-| Direct dependency không có owner/purpose | PR yêu cầu bổ sung thông tin |
-| Package name gần giống package phổ biến | Xác minh namespace và source trước khi chấp nhận |
-| Package nội bộ bị resolve từ public registry | Registry policy chặn hoặc phát hiện |
-| Manifest cho phép version thay đổi không kiểm soát | Review thu hẹp constraint và dùng lockfile |
-| Lockfile bị sửa ngoài PR dependency | CI phát hiện diff không được review |
-| Package artifact không khớp integrity metadata | Install/build thất bại |
-| Package có install script mới | Review source và quyền thực thi |
-| Package tải binary từ domain ngoài allowlist | Egress policy chặn hoặc yêu cầu exception |
-| Untrusted PR cài dependency | Runner không có production secret |
-| Package có advisory | Có owner, đánh giá reachability và remediation |
-| Maintainer/ownership thay đổi | Có alert và review lại trust |
-| Package version bị quarantine | CI không tiếp tục tải từ cache/mirror ngoài policy |
-| Dependency update PR | Có manifest/lockfile diff, changelog và test evidence |
-| Artifact được phát hành | SBOM/digest/provenance gắn với đúng release |
-| Package end-of-life | Có kế hoạch thay thế hoặc exception có thời hạn |
-| Dependency bị compromise | Xác định runner/artifact bị ảnh hưởng và rotate credential liên quan |
-| Package không còn được sử dụng | Được loại bỏ khỏi manifest và dependency tree |
+| Direct dependency lacks owner/purpose | PR requires adding the missing information |
+| Package name closely resembles a popular package | Verify namespace and source before acceptance |
+| Internal package resolved from public registry | Registry policy blocks or detects it |
+| Manifest allows uncontrolled version changes | Review narrows constraint and uses lockfile |
+| Lockfile modified outside a dependency PR | CI detects unreviewed diff |
+| Package artifact does not match integrity metadata | Install/build fails |
+| Package introduces a new install script | Review source and execution privileges |
+| Package downloads binary from domain outside allowlist | Egress policy blocks or requires an exception |
+| Untrusted PR installs dependencies | Runner holds no production secrets |
+| Package has an advisory | Owner exists, reachability and remediation assessed |
+| Maintainer/ownership changes | Alert triggered and trust re-reviewed |
+| Package version is quarantined | CI does not continue fetching from out-of-policy cache/mirror |
+| Dependency update PR | Includes manifest/lockfile diff, changelog, and test evidence |
+| Artifact released | SBOM/digest/provenance bound to the exact release |
+| End-of-life package | Replacement plan or time-bound exception exists |
+| Compromised dependency | Affected runners/artifacts identified and related credentials rotated |
+| Unused package | Removed from manifest and dependency tree |
 
-Lưu repository, package name, ecosystem, version, registry, lockfile diff, test identity, artifact digest và thời điểm. Không lưu token registry, credential hoặc nội dung secret vào bằng chứng.
+Record the repository, package name, ecosystem, version, registry, lockfile diff, test identity, artifact digest, and timestamp. Do not store registry tokens, credentials, or secret contents in evidence.
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-- **Chỉ review manifest:** bỏ sót lockfile, transitive dependency và package thực tế trong artifact.
-- **Coi direct dependency là an toàn hơn transitive dependency:** package trực tiếp vẫn có thể bị compromise và kéo theo cả cây phụ thuộc.
-- **Dùng version range quá rộng:** build có thể nhận release chưa được review.
-- **Coi lockfile là chứng nhận an toàn:** lockfile chỉ ghi kết quả phân giải và integrity metadata.
-- **Chỉ dựa vào download count/stars:** popularity không chứng minh danh tính, source hoặc code an toàn.
-- **Không kiểm tra namespace/registry:** có thể cài package giả hoặc gặp dependency confusion.
-- **Bỏ qua install script:** code có thể chạy trước khi ứng dụng được build.
-- **Cài dependency trên runner có production secret:** package độc hại có thể lấy credential trong quá trình cài.
-- **Dùng Git branch mutable:** nội dung dependency có thể thay đổi giữa các lần build.
-- **Tin checksum từ cùng nguồn không được bảo vệ:** attacker có thể thay cả artifact và checksum.
-- **Auto-merge mọi dependency update:** bỏ qua maintainer change, script mới và thay đổi nguồn.
-- **Không tạo SBOM:** khó tìm artifact bị ảnh hưởng khi package có advisory.
-- **Chỉ scan CVE:** bỏ sót package malware, source takeover và malicious release chưa có CVE.
-- **Không phân biệt build-only với runtime:** đánh giá exposure và remediation thiếu chính xác.
-- **Chỉ gỡ package khi có incident:** quên rotate credential và kiểm tra artifact đã phát hành.
-- **Không có owner cho dependency:** package lỗi thời hoặc advisory không được xử lý.
+- **Reviewing only the manifest:** missing lockfiles, transitive dependencies, and actual packages in artifacts.
+- **Assuming direct dependencies are safer than transitive ones:** direct packages can still be compromised and pull in an entire tree.
+- **Using overly broad version ranges:** builds can pull in unreviewed releases.
+- **Treating the lockfile as a safety certification:** a lockfile only records resolution results and integrity metadata.
+- **Relying solely on download counts/stars:** popularity does not prove identity, source, or safe code.
+- **Failing to check namespaces/registries:** risks installing counterfeit packages or encountering dependency confusion.
+- **Ignoring install scripts:** code can execute before the application is even built.
+- **Installing dependencies on runners with production secrets:** malicious packages can steal credentials during installation.
+- **Using mutable Git branches:** dependency contents can change between builds.
+- **Trusting checksums from the same unprotected source:** an attacker can alter both the artifact and the checksum.
+- **Auto-merging all dependency updates:** missing maintainer changes, new scripts, and source changes.
+- **Not generating SBOMs:** makes finding affected artifacts difficult when a package receives an advisory.
+- **Scanning only for CVEs:** missing malware packages, source takeovers, and malicious releases without CVEs yet.
+- **Failing to distinguish build-only from runtime:** leads to inaccurate exposure and remediation assessments.
+- **Only removing the package during an incident:** forgetting to rotate credentials and inspect released artifacts.
+- **Having no owner for dependencies:** outdated packages or advisories go unhandled.
 
-## 22. Tự kiểm tra
+## 22. Self-check
 
-1. Direct dependency khác transitive dependency ở điểm nào?
-2. Manifest, lockfile và package artifact có vai trò khác nhau ra sao?
-3. Vì sao package trực tiếp vẫn có thể mở rộng attack surface qua dependency tree?
-4. Typosquatting và dependency confusion khai thác những điểm yếu nào?
-5. Install script có thể tác động đến runner như thế nào?
-6. Pin version và lockfile giúp giảm rủi ro gì, và không giải quyết rủi ro nào?
-7. Checksum, signature và provenance chứng minh những điều gì?
-8. Vì sao package popularity không đủ để xác minh trust?
-9. Cần đánh giá reachability và exposure như thế nào khi package có CVE?
-10. Vì sao build/test runner không nên có production secret khi cài dependency?
-11. SBOM giúp tìm phạm vi ảnh hưởng của package compromise ra sao?
-12. Khi dependency bị compromise, vì sao phải kiểm tra runner, artifact và credential chứ không chỉ xóa package?
+1. How does a direct dependency differ from a transitive dependency?
+2. What distinct roles do a manifest, lockfile, and package artifact serve?
+3. Why can a direct package still expand the attack surface through the dependency tree?
+4. Which weaknesses do typosquatting and dependency confusion exploit?
+5. How can install scripts impact a runner?
+6. What risks do version pinning and lockfiles mitigate, and which risks do they not solve?
+7. What do checksums, signatures, and provenance prove?
+8. Why is package popularity insufficient to verify trust?
+9. How should reachability and exposure be evaluated when a package has a CVE?
+10. Why should build/test runners not hold production secrets during dependency installation?
+11. How do SBOMs help determine the impact scope of a package compromise?
+12. When a dependency is compromised, why must runners, artifacts, and credentials be checked rather than just deleting the package?
 
-Khi trả lời được các câu hỏi này, bạn có thể kiểm kê direct dependency, xác minh package identity và nguồn tải, khóa quá trình phân giải, đánh giá install/build behavior và quản lý update theo rủi ro. Direct dependency là lựa chọn tin cậy có chủ đích của dự án; cần được review, theo dõi và loại bỏ khi không còn đáp ứng yêu cầu bảo mật hoặc vận hành.
+Once you can answer these questions, you can inventory direct dependencies, verify package identities and download sources, lock resolution, evaluate install/build behavior, and manage updates by risk. A direct dependency is an intentional trust choice by the project; it must be reviewed, monitored, and removed when it no longer meets security or operational requirements.

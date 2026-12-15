@@ -1,56 +1,56 @@
-# Role hierarchy: kế thừa vai trò trong RBAC
+# Role Hierarchy: Role Inheritance in RBAC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **Role-Based Access Control (RBAC)**, người dùng được gán vào các **role** (vai trò), còn role được gán các **permission** (quyền thực hiện hành động). Khi số lượng vai trò tăng lên, nhiều role có một phần trách nhiệm giống nhau: người biên tập cần quyền đọc, người xuất bản cũng cần quyền đọc, còn người quản lý nội dung có thể cần các quyền của cả hai.
+In **Role-Based Access Control (RBAC)**, users are assigned to **roles**, and roles are assigned **permissions** (authority to perform actions). As the number of roles grows, many roles share overlapping responsibilities: editors need read permissions, publishers also need read permissions, and content managers may need permissions from both.
 
-**Role hierarchy** (phân cấp/kế thừa vai trò) giúp biểu diễn quan hệ đó mà không cần sao chép toàn bộ permission vào từng role. Tuy nhiên, thiết kế kế thừa sai có thể khiến role vô tình nhận quyền quản trị, vượt tenant hoặc vi phạm phân tách trách nhiệm.
+A **role hierarchy** expresses that relationship without copying every permission into every role. However, poorly designed inheritance can cause a role to accidentally gain administrative permissions, cross tenant boundaries, or violate separation of duties.
 
-Bài học này thuộc chương **RBAC nền tảng** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta sẽ nối role hierarchy với mô hình **subject–action–resource–context**, phân biệt authentication với quyết định cấp quyền, kết hợp ABAC/quyền theo đối tượng và tenant, thực thi tại server, quản trị chính sách, kiểm toán và kiểm thử.
+This lesson belongs to the **RBAC Fundamentals** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. We connect role hierarchies to the **subject–action–resource–context** model, distinguish authentication from authorization decisions, combine ABAC/object-level and tenant permissions, and cover server-side enforcement, policy governance, auditing, and testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **role senior/junior**, quyền trực tiếp, quyền kế thừa và **effective permissions**.
-2. Đọc, thiết kế và kiểm tra một đồ thị kế thừa vai trò, kể cả trường hợp nhiều nhánh, đa kế thừa và vòng lặp.
-3. Phân biệt **role hierarchy**, **role assignment**, **role activation**, phạm vi tenant và các ràng buộc ABAC.
-4. Giới hạn quan hệ kế thừa theo **least privilege**, ngăn leo thang quyền và lỗi xung đột nhiệm vụ.
-5. Xây dựng ví dụ PDP/PEP thực thi quyền hiệu lực ở server và kiểm thử các thay đổi role/policy.
+1. Explain **senior/junior roles**, direct permissions, inherited permissions, and **effective permissions**.
+2. Read, design, and validate a role inheritance graph, including multi-branch graphs, multiple inheritance, and cycles.
+3. Distinguish **role hierarchy**, **role assignment**, **role activation**, tenant scope, and ABAC constraints.
+4. Constrain inheritance according to **least privilege**, preventing privilege escalation and separation-of-duty violations.
+5. Build a PDP/PEP example enforcing effective permissions on the server and testing role/policy changes.
 
-## 1. Nhắc lại RBAC: user, role và permission
+## 1. RBAC Recap: Users, Roles, and Permissions
 
-RBAC cơ bản tạo hai ánh xạ chính:
+Basic RBAC creates two primary mappings:
 
-- **User Assignment (UA):** người dùng được gán những role nào.
-- **Permission Assignment (PA):** mỗi role được gán những permission nào.
+- **User Assignment (UA):** which roles are assigned to a user.
+- **Permission Assignment (PA):** which permissions are assigned to each role.
 
-Một permission cần gắn với hành động và tài nguyên được bảo vệ. Trong ví dụ đơn giản, permission có thể là tên action như `course:read` hoặc `course:publish`; trong hệ thống thực tế, nó thường còn chịu giới hạn resource, tenant và điều kiện.
+A permission must bind to an action and protected resource. In a simple example, a permission may be an action name like `course:read` or `course:publish`; in real systems, it is usually also constrained by resource, tenant, and conditions.
 
 ```text
 User An ──[UA]──> Role course_editor ──[PA]──> course:update_content
 User Bình ─[UA]──> Role course_viewer ──[PA]──> course:read
 ```
 
-Nếu An vừa cần đọc khóa học vừa cần chỉnh sửa nội dung, cách thủ công là gán cả `course:read` và `course:update_content` cho `course_editor`. Việc này vẫn đúng, nhưng khi hàng chục role đều cần `course:read`, danh sách permission trùng lặp rất dễ bị bỏ sót khi cập nhật.
+If An needs both to read courses and to edit content, the manual approach is assigning both `course:read` and `course:update_content` to `course_editor`. That works, but when dozens of roles all need `course:read`, duplicated permission lists easily fall out of sync during updates.
 
-**Role hierarchy** cho phép định nghĩa rằng `course_editor` **kế thừa** `course_viewer`. Khi ấy, role editor tự có quyền đọc mà không cần lặp lại permission ở cấu hình của editor.
+**Role hierarchy** allows defining that `course_editor` **inherits** `course_viewer`. The editor role automatically gains read permission without repeating that permission in editor's configuration.
 
-### Ba khái niệm quan trọng
+### Three Key Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Direct permissions** | Quyền được gán trực tiếp cho role | `course_editor → course:update_content` |
-| **Inherited permissions** | Quyền nhận được nhờ role kế thừa những role khác | `course_editor` nhận `course:read` từ `course_viewer` |
-| **Effective permissions** | Tổng quyền trực tiếp và quyền kế thừa có hiệu lực | Editor có `course:read` và `course:update_content` |
+| **Direct permissions** | Permissions assigned directly to the role | `course_editor → course:update_content` |
+| **Inherited permissions** | Permissions received because the role inherits other roles | `course_editor` receives `course:read` from `course_viewer` |
+| **Effective permissions** | Total active direct and inherited permissions | Editor has `course:read` and `course:update_content` |
 
-Quyền hiệu lực qua role hierarchy mới là **khả năng ở cấp role**. Người dùng vẫn cần được phân quyền trên **đúng đối tượng, tenant và context** trước khi thực hiện hành động cụ thể. Có `course:update_content` trong effective permissions chưa chắc cho phép sửa mọi course.
+Effective permissions through a role hierarchy represent **role-level capabilities**. Users must still be authorized on the **right object, tenant, and context** before performing a specific action. Having `course:update_content` in effective permissions does not guarantee permission to edit every course.
 
-## 2. Senior role và junior role: hướng kế thừa
+## 2. Senior Roles and Junior Roles: Inheritance Direction
 
-Một quy ước phổ biến của hierarchical RBAC là:
+A common convention in hierarchical RBAC is:
 
-> **Senior role** kế thừa permission của **junior role**.
+> A **senior role** inherits the permissions of a **junior role**.
 
-Ví dụ:
+Example:
 
 ```text
 course_editor (senior)
@@ -62,15 +62,15 @@ course_viewer (junior)
 course:read
 ```
 
-Nếu `course_editor` kế thừa `course_viewer`:
+If `course_editor` inherits `course_viewer`:
 
-- Editor được hưởng permission đọc của viewer.
-- Viewer **không** được hưởng permission chỉnh sửa riêng của editor.
-- Khi thêm permission mới vào viewer, editor có thể tự động thừa hưởng permission đó.
+- Editor gains viewer's read permission.
+- Viewer does **not** gain editor's dedicated edit permission.
+- When a new permission is added to viewer, editor may automatically inherit that permission.
 
-Có thể ký hiệu `editor ≥ viewer`, hiểu là editor có quyền của viewer theo quan hệ phân cấp. **Chiều kế thừa phải được khai báo nhất quán**, vì một số thư viện dùng tên trường `parents`, `children` hoặc mũi tên biểu đồ khác nhau. Trong bài này, mũi tên `senior → junior` nghĩa là **senior inherits junior**.
+This can be denoted `editor ≥ viewer`, meaning editor has viewer's permissions under the hierarchical relation. **Inheritance direction must be declared consistently**, because libraries vary in using `parents`, `children`, or diagram arrows. In this lesson, `senior → junior` means **senior inherits junior**.
 
-### Ví dụ nhiều nhánh và đa kế thừa
+### Multi-Branch and Multiple Inheritance Example
 
 ```mermaid
 flowchart TD
@@ -82,19 +82,19 @@ flowchart TD
     classDef separate fill:#f5f5f5,stroke:#888,color:#222
 ```
 
-Các role và quyền trực tiếp:
+Roles and direct permissions:
 
-| Role | Permission được gán trực tiếp | Role junior mà nó kế thừa |
+| Role | Directly Assigned Permissions | Junior Roles It Inherits |
 | --- | --- | --- |
-| `course_viewer` | `course:read` | Không có |
+| `course_viewer` | `course:read` | None |
 | `course_editor` | `course:update_content` | `course_viewer` |
 | `course_publisher` | `course:publish` | `course_viewer` |
 | `course_manager` | `course:archive` | `course_editor`, `course_publisher` |
-| `tenant_admin` | `membership:invite`, `membership:assign_limited_role` | Không có trong ví dụ |
+| `tenant_admin` | `membership:invite`, `membership:assign_limited_role` | None in this example |
 
-Kết quả effective permissions:
+Resulting effective permissions:
 
-| Role | Effective permissions |
+| Role | Effective Permissions |
 | --- | --- |
 | `course_viewer` | `course:read` |
 | `course_editor` | `course:read`, `course:update_content` |
@@ -102,29 +102,29 @@ Kết quả effective permissions:
 | `course_manager` | `course:read`, `course:update_content`, `course:publish`, `course:archive` |
 | `tenant_admin` | `membership:invite`, `membership:assign_limited_role` |
 
-Một khóa học có thể có nhiều người với vai trò khác nhau; permission trong bảng chỉ mô tả **loại action có thể được xét**. Các action như `course:publish` vẫn phải kiểm tra course đã được duyệt và nằm trong phạm vi mà người dùng được phân công.
+A course may involve multiple people with different roles; permissions in the table only describe **candidate action types**. Actions like `course:publish` must still check that the course is approved and within the scope assigned to the user.
 
-### Điểm dễ nhầm
+### Common Misconception
 
-**Role “admin” không bắt buộc đứng trên tất cả role.** Trong ví dụ, `tenant_admin` chuyên quản lý membership. Nó không tự kế thừa `course_manager`, vì quản lý thành viên không đòi quyền sửa, xuất bản hoặc lưu trữ nội dung khóa học.
+**An "admin" role does not have to sit above every other role.** In the example, `tenant_admin` specializes in membership management. It does not automatically inherit `course_manager`, because managing members does not require editing, publishing, or archiving course content.
 
-Tương tự, `course_editor` và `course_publisher` không nhất thiết hơn/kém nhau: một role sửa nội dung, role kia kiểm soát việc công bố. Chúng có thể là **hai nhánh không so sánh được** trong một partial order.
+Similarly, `course_editor` and `course_publisher` are not necessarily superior or inferior to each other: one edits content while the other controls publication. They can be **two incomparable branches** in a partial order.
 
-## 3. Role hierarchy là một quan hệ thứ tự bộ phận
+## 3. A Role Hierarchy Is a Partial Order
 
-Không phải mọi role đều nằm trên một thang tuyến tính như `level 1 < level 2 < level 3`. Trong hierarchical RBAC, cấu trúc phổ biến là **quan hệ thứ tự bộ phận (partial order)**: có role kế thừa nhau và có role độc lập.
+Not all roles sit on a single linear ladder like `level 1 < level 2 < level 3`. In hierarchical RBAC, the common structure is a **partial order**: some roles inherit one another while others remain independent.
 
-Về mặt khái niệm, nếu ký hiệu `r₁ ≥ r₂` nghĩa là `r₁` kế thừa permission của `r₂`, ta mong muốn:
+Conceptually, if `r₁ ≥ r₂` means `r₁` inherits permissions from `r₂`, we expect:
 
-1. **Phản xạ:** một role có permission của chính nó.
-2. **Bắc cầu:** nếu A kế thừa B và B kế thừa C thì A kế thừa C.
-3. **Phản đối xứng:** nếu A ≥ B và B ≥ A thì đó không phải hai role phân cấp độc lập hợp lệ; cấu hình cần được chuẩn hóa hoặc từ chối.
+1. **Reflexivity:** a role has its own permissions.
+2. **Transitivity:** if A inherits B and B inherits C, then A inherits C.
+3. **Antisymmetry:** if A ≥ B and B ≥ A, they are not two valid distinct hierarchical roles; configuration must normalize or reject this.
 
-Khi lưu quan hệ chỉ bằng **cạnh kế thừa trực tiếp**, cấu trúc nên là **đồ thị có hướng không chu trình (DAG)**. Không cần lưu cạnh A → C nếu đã có A → B → C, vì quan hệ bắc cầu cho phép suy ra. Tuy nhiên, nhiều hệ thống có thể lưu cạnh dư nếu quy trình cấu hình cho phép; điều quan trọng là ngữ nghĩa và tính toàn vẹn của graph.
+When storing only **direct inheritance edges**, the structure should be a **directed acyclic graph (DAG)**. You do not need an edge A → C if A → B → C already exists, because transitivity derives it. Still, some systems allow redundant edges if configuration workflows permit them; what matters is graph semantics and integrity.
 
-### Công thức tính effective permissions
+### Formula for Effective Permissions
 
-Gọi `DirectPerm(r)` là tập permission gán trực tiếp cho role `r`; `Juniors(r)` là tập role junior mà `r` kế thừa trực tiếp.
+Let `DirectPerm(r)` be the set of permissions directly assigned to role `r`, and `Juniors(r)` be the set of junior roles directly inherited by `r`.
 
 ```text
 EffectivePerm(r)
@@ -133,7 +133,7 @@ EffectivePerm(r)
     ∪ EffectivePerm(junior_2)
     ∪ ...
 
-Ví dụ:
+Example:
   DirectPerm(course_manager) = {course:archive}
   Juniors(course_manager)    = {course_editor, course_publisher}
 
@@ -142,57 +142,57 @@ Ví dụ:
        course:publish, course:read}
 ```
 
-Dấu hợp `∪` cho biết quyền trùng nhau chỉ được tính một lần. Do cả editor và publisher đều kế thừa viewer, `course:read` vẫn chỉ xuất hiện một lần trong effective set.
+The union `∪` indicates duplicate permissions are counted once. Since both editor and publisher inherit viewer, `course:read` still appears once in the effective set.
 
-**Các quyền có điều kiện** như “chỉ sửa bản nháp thuộc tenant mình” không thể được giải thích chỉ bằng phép hợp các chuỗi action. Hierarchy quyết định **role có quyền ứng viên nào**, còn PDP/ABAC phải kiểm tra điều kiện trên tài nguyên và ngữ cảnh thật.
+**Conditional permissions** such as "edit only drafts in one's own tenant" cannot be explained solely by unioning action strings. The hierarchy determines **which candidate permissions a role holds**, while the PDP/ABAC must still evaluate conditions on the real resource and context.
 
-## 4. Role inheritance khác với role assignment và activation
+## 4. Role Inheritance Differs from Role Assignment and Activation
 
-Ba thao tác khác nhau cần được phân biệt rõ.
+Three distinct operations must be clearly separated.
 
-### 4.1. Role assignment: gán role cho subject
+### 4.1. Role Assignment: Assigning a Role to a Subject
 
-Ví dụ:
+Example:
 
 ```text
-user-17 là course_manager của tenant A
-user-17 là course_viewer của tenant B
+user-17 is course_manager of tenant A
+user-17 is course_viewer of tenant B
 ```
 
-Đây là **assignment theo tenant**. User không tự trở thành `course_manager` ở B chỉ vì có role đó ở A.
+This is a **tenant-scoped assignment**. The user does not automatically become `course_manager` in B just by holding that role in A.
 
-### 4.2. Role inheritance: role nhận permission từ role junior
+### 4.2. Role Inheritance: A Role Receives Permissions from Junior Roles
 
-Vì `course_manager` kế thừa `course_editor` và `course_publisher`, assignment `course_manager@tenant-A` có thể đem lại **effective actions** của cả hai nhánh trong tenant A (vẫn chịu policy điều kiện).
+Because `course_manager` inherits `course_editor` and `course_publisher`, the assignment `course_manager@tenant-A` can yield **effective actions** from both branches inside tenant A (still subject to conditional policy).
 
-Role inheritance không tự tạo thêm một bản ghi assignment mới cho user, trừ khi thiết kế IAM chọn materialize các quan hệ kế thừa. Cần phân biệt **role được gán trực tiếp** và **role được suy ra khi tính quyền**.
+Role inheritance does not automatically create a new assignment record for the user unless an IAM design chooses to materialize inherited relations. Distinguish **directly assigned roles** from **roles inferred during permission resolution**.
 
-### 4.3. Role activation: role nào đang hoạt động trong session?
+### 4.3. Role Activation: Which Roles Are Active in a Session?
 
-Một số triển khai RBAC cho phép user có nhiều role nhưng chỉ **kích hoạt một tập role** trong một phiên hoặc tác vụ. Ví dụ user vừa là `course_editor` vừa là `course_publisher`, nhưng quy trình phê duyệt yêu cầu tách vai trò.
+Some RBAC implementations allow a user to hold multiple roles but **activate only a subset** in a session or operation. For instance, a user holds both `course_editor` and `course_publisher`, yet the approval workflow requires separating the roles.
 
-Cần phân biệt:
+Distinguish:
 
-- **Assigned roles:** role mà hệ thống quản trị đã gán.
-- **Available/inherited permissions:** quyền có thể nhận qua các role/graph theo policy.
-- **Active roles:** vai trò được phép sử dụng trong session/operation nếu hệ thống có cơ chế kích hoạt.
-- **Authorized action:** quyết định cuối cùng trên subject–action–resource–context cụ thể.
+- **Assigned roles:** roles granted by administration.
+- **Available/inherited permissions:** permissions reachable via roles/graph per policy.
+- **Active roles:** roles permitted for use in the session/operation if activation is enforced.
+- **Authorized action:** final decision on a specific subject–action–resource–context.
 
-Ngữ nghĩa active role và kế thừa role có thể khác nhau giữa framework, vì vậy phải kiểm tra chính xác engine đang dùng. Không giả định rằng người dùng luôn được kích hoạt mọi role đã gán hoặc rằng tắt một nút UI đã vô hiệu hóa role.
+Active role and inheritance semantics can vary across frameworks, so verify the exact engine in use. Do not assume users always activate every assigned role or that disabling a UI button deactivates a role.
 
-## 5. Role hierarchy nên giúp least privilege, không phá nó
+## 5. Role Hierarchy Should Support Least Privilege, Not Break It
 
-Một role senior thường có nhiều quyền hơn junior. Đó là đặc tính hữu ích nhưng cũng là **đường khuếch đại đặc quyền** nếu quy tắc kế thừa được thiết kế quá rộng.
+A senior role typically holds more permissions than a junior role. That is useful, yet it is also a **privilege amplification path** if inheritance rules are too broad.
 
-### Thiết kế tốt
+### Good Design
 
-Role `course_editor` kế thừa `course_viewer`: người sửa nội dung thông thường cần đọc nội dung mình sửa.
+Role `course_editor` inherits `course_viewer`: someone editing content normally needs to read what they edit.
 
-Role `course_publisher` kế thừa `course_viewer`: người phê duyệt/xuất bản cần xem nội dung trước khi công bố.
+Role `course_publisher` inherits `course_viewer`: someone approving/publishing needs to view content before publishing.
 
-Role `course_manager` kế thừa hai role trên: **chỉ nếu** nhiệm vụ người quản lý thật sự gồm cả biên tập và xuất bản, và quy trình nghiệp vụ cho phép kết hợp các trách nhiệm đó.
+Role `course_manager` inherits both above roles: **only if** a manager's duties genuinely span both editing and publishing, and business processes permit combining those responsibilities.
 
-### Thiết kế dễ gây rủi ro
+### Risk-Prone Design
 
 ```text
 platform_admin
@@ -202,86 +202,86 @@ platform_admin
                └── course_publisher
 ```
 
-Nếu tạo chuỗi kế thừa này một cách máy móc, có thể vô tình cho người quản trị tenant quyền đọc/sửa mọi nội dung, hoặc cho người quản trị toàn hệ thống khả năng truy cập dữ liệu cá nhân của mọi tenant.
+Mechanically building this chain can accidentally give tenant administrators read/edit access to all content, or give platform-wide operators access to personal data across every tenant.
 
-**“Cấp quản lý cao” không đồng nghĩa “cần mọi permission nghiệp vụ”.** Quản trị hạ tầng, quản lý thành viên, bảo mật policy, duyệt nội dung và khai thác dữ liệu nên được phân quyền theo trách nhiệm thực tế.
+**"Higher management rank" does not mean "needs every business permission."** Infrastructure administration, membership management, security policy, content approval, and data access should be authorized by actual responsibility.
 
-### Hạn chế wildcard và role tổng quát
+### Limiting Wildcards and Catch-All Roles
 
-Một role có permission `course:*` có thể tự nhận cả action mới như `course:delete_all` khi phần mềm được nâng cấp. Nếu role senior kế thừa role chứa wildcard, phạm vi tác động càng rộng. Nên ưu tiên danh mục action được review rõ ràng, tự động kiểm thử các action mới và đặt mặc định từ chối khi chưa có policy cho phép.
+A role with `course:*` can automatically pick up new actions such as `course:delete_all` when software is upgraded. If senior roles inherit a wildcard role, the blast radius widens further. Prefer an explicitly reviewed action catalog, automated tests for new actions, and default deny when no policy permits an action.
 
-## 6. Phân biệt hierarchy với ràng buộc tách nhiệm vụ (SoD)
+## 6. Distinguishing Hierarchy from Separation of Duties (SoD)
 
-**Separation of Duties (SoD)** ngăn một người tích lũy hoặc sử dụng những quyền xung đột trong một quy trình nhạy cảm.
+**Separation of Duties (SoD)** prevents one person from accumulating or exercising conflicting permissions within a sensitive workflow.
 
-Ví dụ:
+Example:
 
-- Người **đề xuất** chính sách có quyền `policy:propose`.
-- Người **phê duyệt** có quyền `policy:approve`.
-- Nghiệp vụ yêu cầu người đề xuất không được tự phê duyệt đề xuất của chính mình.
+- A **proposer** has `policy:propose`.
+- An **approver** has `policy:approve`.
+- Business rules require that a proposer cannot self-approve their own proposal.
 
-Nếu tạo role `policy_manager` kế thừa cả `policy_proposer` và `policy_approver`, người giữ role manager sẽ có cả hai action. **Hierarchy đơn thuần không áp ràng buộc SoD**.
+If a `policy_manager` role inherits both `policy_proposer` and `policy_approver`, holders of manager gain both actions. **Hierarchy alone does not enforce SoD constraints.**
 
-Có hai nhóm ràng buộc phổ biến:
+There are two common constraint types:
 
-| Kiểu | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 | --- | --- | --- |
-| **Static Separation of Duties (SSD)** | Không cho một subject được gán những tổ hợp role xung đột | Không gán đồng thời `policy_proposer` và `policy_approver` cho cùng người |
-| **Dynamic Separation of Duties (DSD)** | Có thể được gán nhiều role nhưng không được kích hoạt/sử dụng tổ hợp xung đột trong cùng ngữ cảnh | User không được kích hoạt cả role đề xuất và duyệt trong cùng session/tác vụ |
+| **Static Separation of Duties (SSD)** | Prevents a subject from being assigned conflicting role combinations | Do not assign both `policy_proposer` and `policy_approver` to the same person |
+| **Dynamic Separation of Duties (DSD)** | Multiple roles may be assigned, but conflicting combinations cannot be activated/used in the same context | User cannot activate both proposer and approver roles in the same session/task |
 
-Ngoài SSD/DSD, nhiều nghiệp vụ vẫn cần **ràng buộc quan hệ theo từng tài nguyên**: người duyệt không được duyệt **đề xuất do chính mình tạo**, dù có role `policy_approver`. Đây là điều kiện ABAC cần kiểm tra khi thực hiện action.
+Beyond SSD/DSD, many workflows still need **per-resource relationship constraints**: an approver must not approve **a proposal they created themselves**, even with `policy_approver`. This is an ABAC condition evaluated at action time.
 
-### Ràng buộc phải xét quyền kế thừa
+### Constraints Must Account for Inherited Permissions
 
-Nếu role A kế thừa cả hai role bị coi là xung đột, việc chỉ kiểm tra *role được gán trực tiếp* sẽ bỏ sót vi phạm. Công cụ quản lý policy nên đánh giá **closure của role hierarchy** khi xét SSD/DSD, cấp role senior mới và thay đổi cạnh kế thừa.
+If role A inherits two conflicting roles, checking only *directly assigned roles* misses the violation. Policy management tools should evaluate the **closure of the role hierarchy** when checking SSD/DSD, assigning new senior roles, and modifying inheritance edges.
 
-Không nên sử dụng hierarchy để lách cơ chế người duyệt độc lập. Nếu công việc khẩn cấp cần ngoại lệ, hãy thiết kế quy trình phê duyệt đặc biệt, phạm vi, thời hạn và audit thay vì mở kế thừa vô điều kiện.
+Never use hierarchy to bypass independent approval controls. If an emergency requires an exception, design a dedicated approval workflow with scope, expiration, and auditing rather than opening unconditional inheritance.
 
-## 7. Kế thừa role không có nghĩa kế thừa quyền trên mọi đối tượng
+## 7. Inheriting a Role Does Not Mean Inheriting Access to Every Object
 
-Xét user An có role `course_editor` của tenant A và được phân công `course-42`. Role editor kế thừa viewer nên An có thể có action `course:read` và `course:update_content`. Tuy nhiên, điều đó **không** cho phép An sửa bất kỳ khóa học nào trong A, càng không được sửa khóa học tenant B.
+Consider user An holding `course_editor` in tenant A and assigned to `course-42`. Because editor inherits viewer, An may hold `course:read` and `course:update_content`. However, that **does not** allow An to edit any course in A, let alone courses in tenant B.
 
-Một quyết định vẫn cần đầy đủ:
+A decision still requires the full context:
 
 ```text
-subject  = An, role course_editor tại tenant A
+subject  = An, role course_editor in tenant A
 action   = course:update_content
 resource = course-42 (tenant=A, owner=An, status=draft)
-context  = tenant đã xác minh, thời điểm, phạm vi phân công
+context  = verified tenant, timestamp, assignment scope
 ```
 
-Policy ví dụ:
+Example policy:
 
 ```text
-Permit course:update_content khi:
-  actor đã xác thực
-  AND actor có effective permission course:update_content
-      từ role của tenant đang xét
+Permit course:update_content when:
+  actor is authenticated
+  AND actor has effective permission course:update_content
+      from a role in the target tenant
   AND actor.tenantId == course.tenantId
   AND course.status == draft
   AND (course.ownerId == actor.id
-       OR actor được phân công biên tập course)
-Ngược lại: Deny
+       OR actor is assigned to edit the course)
+Otherwise: Deny
 ```
 
-Cùng role editor nhưng resource khác owner/chưa được phân công sẽ bị `Deny`. Đây là phần **ABAC/quan hệ đối tượng** bổ sung cho RBAC.
+With the same editor role, a resource with another owner or without assignment yields `Deny`. This is the **ABAC/object-relationship** layer complementing RBAC.
 
-### RBAC và ABAC phối hợp thế nào?
+### How Do RBAC and ABAC Work Together?
 
-| Câu hỏi | Thành phần trả lời |
+| Question | Answering Component |
 | --- | --- |
-| Vai trò nào có quyền ứng viên `course:update_content`? | Role–permission assignments và hierarchy |
-| User có role ấy trong **tenant của course** không? | Membership/assignment theo tenant |
-| Course có phải bản nháp không? | Resource attribute từ backend |
-| User là owner hoặc được giao phụ trách không? | Quan hệ ở cấp đối tượng |
-| MFA hoặc điều kiện đặc biệt có đủ không? | Context/ABAC nếu policy yêu cầu |
-| Thao tác có thật sự bị chặn nếu không hợp lệ? | PEP ở server/điểm ghi |
+| Which roles carry candidate permission `course:update_content`? | Role–permission assignments and hierarchy |
+| Does the user hold that role in **the course's tenant**? | Tenant-scoped membership/assignment |
+| Is the course a draft? | Backend resource attribute |
+| Is the user the owner or assigned editor? | Object-level relationship |
+| Are MFA or special conditions satisfied? | Context/ABAC if policy requires |
+| Is the operation actually blocked when invalid? | Server-side PEP / write point |
 
-**RBAC hierarchy không thay thế kiểm tra object-level authorization.** Nếu API chỉ hỏi `isEditor = true` rồi cho sửa `/courses/{id}` tùy ý, đó là nguy cơ **Broken Object Level Authorization (BOLA/IDOR)**.
+**RBAC hierarchy does not replace object-level authorization checks.** If an API only asks `isEditor = true` and allows editing arbitrary `/courses/{id}`, that creates a **Broken Object Level Authorization (BOLA/IDOR)** risk.
 
-## 8. Multi-tenant: ngăn kế thừa quyền xuyên phạm vi
+## 8. Multi-Tenancy: Preventing Cross-Scope Permission Inheritance
 
-Trong ứng dụng nhiều tổ chức, role thường có **scope**. Một người có thể giữ các role khác nhau ở mỗi tenant:
+In multi-organization apps, roles typically have a **scope**. A person may hold different roles in each tenant:
 
 ```text
 user-17:
@@ -290,13 +290,13 @@ user-17:
   tenant-C -> {}
 ```
 
-Khi truy cập course trong tenant B, hệ thống **chỉ sử dụng role được gán trong tenant B**. Không hợp lệ nếu cộng tất cả role ở mọi tenant rồi dùng tập quyền lớn nhất cho mọi resource.
+When accessing a course in tenant B, the system **uses only roles assigned in tenant B**. Summing roles across all tenants and applying the largest permission set to every resource is invalid.
 
-### Hai cách cấu hình hierarchy
+### Two Ways to Configure a Hierarchy
 
-**Cách 1: Role definitions chung, assignment theo tenant**
+**Approach 1: Shared role definitions, tenant-scoped assignments**
 
-Role `course_editor` có cùng ý nghĩa trong tất cả tenant, nhưng người dùng được gán theo từng tenant:
+The `course_editor` role has the same meaning across all tenants, while users are assigned per tenant:
 
 ```text
 hierarchy template (global definition):
@@ -308,48 +308,48 @@ assignment:
   u-17@tenant-B -> course_viewer
 ```
 
-Đây là cách tiện cho sản phẩm có chính sách role giống nhau trong mỗi tổ chức. Dù graph chung, **quyền thực thi vẫn được scope vào tenant của assignment**.
+This is convenient for products whose role policies match across organizations. Even with a shared graph, **execution permissions remain scoped to the assignment's tenant**.
 
-**Cách 2: Role definitions/hierarchy riêng theo tenant**
+**Approach 2: Per-tenant role definitions/hierarchies**
 
-Tenant A có custom role và quy tắc kế thừa của riêng mình, tenant B có graph khác. Khi đó role key cần bao gồm tenant hoặc namespace rõ ràng để tránh trùng tên:
+Tenant A has custom roles and its own inheritance rules; tenant B has a different graph. Role keys must include an explicit tenant or namespace to avoid name collisions:
 
 ```text
 tenant-A:content_lead -> tenant-A:course_editor
 tenant-B:content_lead -> tenant-B:course_viewer
 ```
 
-Cần xác minh graph và permission cùng thuộc namespace tương thích. Không cho tenant admin A chỉnh graph của tenant B.
+Verify that graphs and permissions belong to compatible namespaces. Never let tenant A's admin edit tenant B's graph.
 
-### Global role nên được tách riêng
+### Global Roles Should Be Kept Separate
 
-Một `platform_security_admin` có trách nhiệm vận hành đa tenant không nhất thiết được tự động đọc toàn bộ dữ liệu học viên trong mọi tenant. Quyền global là **phạm vi cấp quyền riêng** cần kiểm soát chặt, không nên suy ra từ role senior trong tenant.
+A `platform_security_admin` with multi-tenant operational duties should not automatically read every student's data in every tenant. Global access is a **separate authorization scope** requiring strict controls, not something inferred from senior tenant roles.
 
-Nếu có cơ chế impersonation hoặc hỗ trợ vận hành xuyên tenant, nên yêu cầu action tường minh, lý do, thời hạn, audit và nguyên tắc không mở quyền vượt nhiệm vụ.
+If impersonation or cross-tenant support mechanisms exist, require explicit actions, justification, expiration, audit trails, and least-privilege constraints.
 
-## 9. Quản lý graph: tính đúng đắn, vòng lặp và thay đổi
+## 9. Graph Governance: Correctness, Cycles, and Changes
 
-### 9.1. Chu trình kế thừa là cấu hình không mong muốn
+### 9.1. Inheritance Cycles Are Misconfigurations
 
-Ví dụ sai:
+Bad example:
 
 ```text
 course_editor -> course_viewer
 course_viewer -> course_editor
 ```
 
-Đây là **chu trình**. Một thuật toán duyệt đệ quy không có bảo vệ có thể lặp vô hạn. Quan trọng hơn, hai role vô tình trao đổi mọi permission cho nhau, khiến viewer nhận quyền editor.
+This is a **cycle**. An unguarded recursive traversal can loop infinitely. More importantly, the two roles inadvertently exchange all permissions, giving viewers editor access.
 
-Nên validate graph khi tạo/sửa hierarchy:
+Validate the graph whenever creating or modifying a hierarchy:
 
-- Không được có role kế thừa chính nó bằng một cạnh trực tiếp.
-- Không được có chu trình bắc cầu.
-- Mỗi role tham chiếu phải tồn tại trong namespace chính xác.
-- Không cho cạnh xuyên tenant hoặc từ tenant role tới global role nếu policy không cho.
-- Cạnh mới không được tạo xung đột SoD hoặc làm phát sinh tập quyền vượt thẩm quyền người thay đổi.
-- Chỉ policy editor có quyền phù hợp mới sửa được hierarchy.
+- A role must not inherit itself via a direct edge.
+- There must be no transitive cycles.
+- Every referenced role must exist in the right namespace.
+- Prohibit cross-tenant edges or edges from tenant roles to global roles unless policy permits.
+- New edges must not create SoD conflicts or grant capabilities exceeding the editor's authority.
+- Only authorized policy editors may modify the hierarchy.
 
-### 9.2. Diamond inheritance không phải lỗi
+### 9.2. Diamond Inheritance Is Not an Error
 
 ```text
          course_manager
@@ -359,64 +359,64 @@ Nên validate graph khi tạo/sửa hierarchy:
            course_viewer
 ```
 
-Đây là dạng **diamond** hợp lệ: manager nhận `course:read` qua hai đường nhưng tập permission hợp nhất không tạo hai quyền khác nhau. Khi tính closure cần tránh duyệt lặp không cần thiết.
+This is a valid **diamond** shape: manager receives `course:read` along two paths, yet the unioned permission set does not create two distinct permissions. Avoid redundant re-traversal when computing closure.
 
-### 9.3. Thay đổi ở junior ảnh hưởng tới mọi senior
+### 9.3. Changes to a Junior Role Affect All Senior Roles
 
-Nếu thêm `course:export_students` vào `course_viewer` thì **editor, publisher và manager** có thể đồng loạt có thêm permission export do kế thừa. Đây là thay đổi quyền rộng hơn việc sửa một role riêng lẻ.
+Adding `course:export_students` to `course_viewer` can simultaneously grant **editor, publisher, and manager** export permissions through inheritance. This is a broader permission change than editing one standalone role.
 
-Trước khi phát hành, nên kiểm tra **danh sách role senior và subject bị tác động**, mức nhạy cảm của permission và những tenant đang dùng role ấy. Với quyền nguy hiểm, nên cân nhắc gán vào role tách biệt thay vì role viewer chung.
+Before publishing, inspect **the list of impacted senior roles and subjects**, permission sensitivity, and affected tenants. For dangerous permissions, consider placing them on a separate role rather than a shared viewer role.
 
-### 9.4. Thêm cạnh kế thừa có thể là một thao tác cấp quyền lớn
+### 9.4. Adding an Inheritance Edge Can Be a Major Privilege Grant
 
-Thêm `tenant_admin -> course_manager` không phải một thay đổi “chỉ để sắp xếp sơ đồ”. Nó có thể cấp `course:publish`, `course:archive` và `course:update_content` cho mọi tenant admin.
+Adding `tenant_admin -> course_manager` is not a "mere diagram reorganization." It can grant `course:publish`, `course:archive`, and `course:update_content` to every tenant admin.
 
-Vì vậy, **sửa hierarchy là admin action** cần được cấp quyền, review, audit và kiểm thử, không chỉ kiểm tra rằng người dùng có thể sửa một bảng cấu hình.
+Therefore, **modifying a hierarchy is an admin action** requiring authorization, review, auditing, and testing—not merely checking whether the user can edit a configuration table.
 
-## 10. Mô hình dữ liệu và quản trị phiên bản
+## 10. Data Model and Version Governance
 
-Một cách lưu trữ tương đối đơn giản gồm bốn loại dữ liệu:
+A relatively simple storage layout uses four entities:
 
-| Bảng/khái niệm | Trường quan trọng | Vai trò |
+| Table/Concept | Key Fields | Purpose |
 | --- | --- | --- |
-| `roles` | `role_id`, `scope_kind`, `tenant_id` (nếu áp dụng) | Định nghĩa role theo namespace |
-| `role_permissions` | `role_id`, `action`, `resource_kind` | Permission trực tiếp |
-| `role_inheritance` | `senior_role_id`, `junior_role_id` | Cạnh kế thừa |
-| `user_role_assignments` | `user_id`, `tenant_id`, `role_id`, `valid_from`, `expires_at` | Gán role theo tenant và thời hạn |
+| `roles` | `role_id`, `scope_kind`, `tenant_id` (if applicable) | Define roles by namespace |
+| `role_permissions` | `role_id`, `action`, `resource_kind` | Direct permissions |
+| `role_inheritance` | `senior_role_id`, `junior_role_id` | Inheritance edges |
+| `user_role_assignments` | `user_id`, `tenant_id`, `role_id`, `valid_from`, `expires_at` | Assign roles by tenant and time window |
 
-Đây chỉ là sơ đồ khái niệm. Nhiều hệ thống còn có nhóm, phiên role active, ACL, policy conditions và metadata phiên bản.
+This is only a conceptual schema. Many systems also include groups, active role sessions, ACLs, policy conditions, and version metadata.
 
-Một phép tính hiệu lực ở mức khái niệm:
+A conceptual effective-permission calculation:
 
 ```text
-1. Xác minh user có membership trong tenant của resource.
-2. Lấy assigned roles còn hiệu lực trong tenant đó.
-3. Tính closure của mỗi assigned role qua cạnh senior -> junior.
-4. Hợp direct permissions của mọi role trong closure.
-5. So khớp action với permission.
-6. Đánh giá điều kiện resource/context của policy.
-7. PEP chỉ thực thi nếu kết quả cuối cùng Permit hợp lệ.
+1. Verify user membership in the resource's tenant.
+2. Fetch active assigned roles in that tenant.
+3. Compute closure of each assigned role via senior -> junior edges.
+4. Union direct permissions of all roles in the closure.
+5. Match action against permissions.
+6. Evaluate resource/context policy conditions.
+7. PEP executes only if the final result is a valid Permit.
 ```
 
-Với số lượng role lớn, closure có thể được tính/cached. Nhưng cache cần ràng buộc **tenant, graph version, role assignments và thời hạn hiệu lực**. Khi policy hoặc grant thay đổi, phải có cơ chế invalidation hoặc đánh giá lại trước hành động nhạy cảm.
+With large role sets, closures can be precomputed/cached. However, cache keys must bind **tenant, graph version, role assignments, and validity windows**. When policies or grants change, invalidate or re-evaluate before sensitive actions.
 
-### Version và rollback
+### Versioning and Rollback
 
-Một thay đổi cạnh hierarchy có thể ảnh hưởng hàng nghìn user. Nên quản lý:
+A single hierarchy edge change can affect thousands of users. Manage:
 
-- Bản policy/hierarchy đang hoạt động, bản nháp và trạng thái phê duyệt.
-- Diff của **effective permissions trước/sau** khi đổi graph.
-- Kiểm thử permission nhạy cảm và SoD trước khi publish.
-- Cơ chế phát tán tới PDP, cache và các instance.
-- Đường rollback về phiên bản đã được xác minh, tránh tái mở quyền đã thu hồi vì sự cố bảo mật.
+- Active policy/hierarchy version, draft version, and approval state.
+- Diff of **before/after effective permissions** when changing the graph.
+- Tests for sensitive permissions and SoD before publishing.
+- Distribution mechanisms to PDPs, caches, and instances.
+- A rollback path to a verified version, avoiding re-opening privileges revoked due to a security incident.
 
-Không nên coi “đã lưu cạnh hierarchy” là hoàn tất: phải xác minh mọi điểm thực thi đã nhận và sử dụng đúng graph theo cam kết hiệu lực.
+Never treat "saved the hierarchy edge" as done: verify every enforcement point has received and uses the right graph within the SLA.
 
-## 11. TypeScript: tính quyền kế thừa an toàn
+## 11. TypeScript: Computing Inherited Permissions Safely
 
-Ví dụ sau dùng role graph chung cho một danh mục role. **Assignment vẫn được scope theo tenant ở backend**. Cấu trúc senior → junior được khai báo bằng `inherits`.
+The following example uses a shared role graph for a role catalog. **Assignments remain tenant-scoped on the backend**. The senior → junior structure is declared via `inherits`.
 
-### 11.1. Khai báo role và permission trực tiếp
+### 11.1. Declaring Roles and Direct Permissions
 
 ```ts
 type Role =
@@ -439,7 +439,7 @@ const inherits: Record<Role, readonly Role[]> = {
   course_editor: ["course_viewer"],
   course_publisher: ["course_viewer"],
   course_manager: ["course_editor", "course_publisher"],
-  // Admin quản lý membership không tự nhận quyền nghiệp vụ.
+  // Admin managing membership does not automatically inherit business permissions.
   tenant_admin: [],
 };
 
@@ -455,7 +455,7 @@ const directPermissions: Record<Role, readonly Action[]> = {
 };
 ```
 
-### 11.2. Mở rộng role closure và phát hiện chu trình
+### 11.2. Expanding Role Closure and Detecting Cycles
 
 ```ts
 function expandRoles(assignedRoles: readonly Role[]): Set<Role> {
@@ -463,7 +463,7 @@ function expandRoles(assignedRoles: readonly Role[]): Set<Role> {
   const visiting = new Set<Role>();
 
   function visit(role: Role): void {
-    // Phải kiểm tra chu trình trước khi bỏ qua role đã duyệt.
+    // Must check for cycles before skipping already-visited roles.
     if (visiting.has(role)) {
       throw new Error("ROLE_HIERARCHY_CYCLE");
     }
@@ -496,14 +496,14 @@ function effectiveActions(assignedRoles: readonly Role[]): Set<Action> {
 }
 ```
 
-Hàm `expandRoles` dùng tập `visiting` để phát hiện chu trình và `expanded` để tránh tính lại nhánh đã duyệt. Khi chạy production, **graph phải được validate lúc PAP thay đổi chính sách**, không chỉ đợi phát hiện tại request. Nếu phát hiện cấu hình không hợp lệ, hệ thống không nên âm thầm bỏ qua cạnh hoặc cho phép mặc định; cần từ chối an toàn và cảnh báo.
+`expandRoles` uses `visiting` to detect cycles and `expanded` to avoid recomputing visited branches. In production, **the graph must be validated when the PAP modifies policy**, not only discovered at request time. When an invalid configuration is detected, the system must not silently skip edges or default-allow; it must fail closed and alert.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```ts
 const managerActions = effectiveActions(["course_manager"]);
 console.log([...managerActions].sort());
-// Dự kiến:
+// Expected:
 // [
 //   "course:archive",
 //   "course:publish",
@@ -515,13 +515,13 @@ const adminActions = effectiveActions(["tenant_admin"]);
 console.log(adminActions.has("course:publish")); // false
 ```
 
-**Cẩn trọng:** `effectiveActions` nhận role **đã được kiểm chứng từ membership trong đúng tenant**. Nếu truyền role lấy trực tiếp từ `req.body.roles` hoặc JWT claim không còn hiệu lực, kết quả có thể bị lợi dụng.
+**Caution:** `effectiveActions` takes roles **verified from membership in the right tenant**. Passing roles directly from `req.body.roles` or stale JWT claims can be abused.
 
-## 12. Từ effective action đến quyết định trên resource thật
+## 12. From Effective Actions to Decisions on Real Resources
 
-Tính tập action chỉ là bước đầu. PDP cần xét resource, tenant, owner, trạng thái và quan hệ phân công.
+Computing the action set is only the first step. The PDP must evaluate resource, tenant, owner, state, and assignment relationships.
 
-Giả sử người học/giảng viên có những thông tin đã xác minh:
+Suppose the learner/instructor has verified attributes:
 
 ```ts
 type Principal = {
@@ -548,7 +548,7 @@ function decideCourseAction(
   action: Action,
   course: Course,
 ): Decision {
-  // Không dùng role của tenant khác.
+  // Never use roles from another tenant.
   if (principal.tenantId !== course.tenantId) {
     return { effect: "Deny" };
   }
@@ -590,38 +590,38 @@ function decideCourseAction(
             ? "Permit" : "Deny",
       };
 
-    // Các action membership cần policy trên membership/tenant,
-    // không đánh giá bằng resource Course.
+    // Membership actions require policies on membership/tenant,
+    // not evaluated against a Course resource.
     default:
       return { effect: "Deny" };
   }
 }
 ```
 
-Hàm này minh họa **RBAC hierarchy + ABAC + tenant/object scope**. Trong thực tế, `assignedCourseIds` nên lấy từ nguồn quan hệ được xác minh, không từ body. Policy đọc course chưa được phát hành hoặc quyền archive có thể khác theo sản phẩm; các điều kiện trong ví dụ là quy tắc minh họa chứ không phải quy chuẩn.
+This function demonstrates **RBAC hierarchy + ABAC + tenant/object scope**. In practice, `assignedCourseIds` should come from a verified relationship source, never from the body. Policies for reading unpublished courses or archiving may vary by product; the conditions in the example are illustrative rules, not universal standards.
 
-**Một role senior không bỏ qua điều kiện của action kế thừa.** Ví dụ `course_manager` kế thừa `course:publish` từ `course_publisher`, nhưng vẫn chỉ được publish course đã duyệt và nằm trong phạm vi phân công. Hierarchy tạo **permission ứng viên**, không miễn trừ resource checks.
+**A senior role does not bypass conditions on inherited actions.** For example, `course_manager` inherits `course:publish` from `course_publisher`, yet may still publish only approved courses within assigned scope. Inheritance supplies **candidate permissions**, not exemptions from resource checks.
 
-### Xử lý graph không hợp lệ
+### Handling an Invalid Graph
 
-Ví dụ `expandRoles` ném lỗi nếu graph có chu trình. PEP không được bắt lỗi rồi mặc định cho phép. Policy service không đánh giá được quyền thì nên **fail closed**; đối với API có thể trả lỗi dịch vụ và ghi audit, không thực thi hành động.
+For example, `expandRoles` throws if the graph contains a cycle. The PEP must never catch the error and default to allow. When the policy service cannot evaluate access, **fail closed**; for an API, return a service error and audit without executing the action.
 
-Các hệ thống hỗ trợ `Permit`, `Deny`, `NotApplicable` hoặc `Indeterminate` cần chính sách kết hợp rõ: **không có Permit hợp lệ** không được xem như được phép.
+Systems supporting `Permit`, `Deny`, `NotApplicable`, or `Indeterminate` need clear combining rules: **anything other than a valid Permit** must not be treated as allowed.
 
-## 13. PEP tại server và điểm ghi: không chỉ kiểm tra role một lần
+## 13. Server-Side PEP and Write-Point Guards: Don't Check Roles Only Once
 
-Giả sử An giữ `course_manager` ở tenant A và gọi API xuất bản `course-42`. Server phải thực hiện:
+Suppose An holds `course_manager` in tenant A and calls the API to publish `course-42`. The server must perform:
 
-1. Xác thực An và xác minh membership ở tenant A.
-2. Lấy assigned roles trong **tenant A**, không gộp role từ tenant B.
-3. Tính effective permissions qua graph đang có hiệu lực.
-4. Xác định action từ handler: `course:publish`.
-5. Tải course và các thuộc tính approval, status, tenant, assignment.
-6. PDP quyết định có `Permit` không; PEP chặn trước khi ghi nếu không có Permit.
-7. Tại thời điểm ghi, kiểm tra lại các bất biến quyền, trạng thái và version bằng transaction/guard.
-8. Chỉ phát event `CoursePublished` sau khi cập nhật hợp lệ; ghi audit quyết định và kết quả.
+1. Authenticate An and verify membership in tenant A.
+2. Fetch assigned roles in **tenant A**, without merging roles from tenant B.
+3. Compute effective permissions using the active graph.
+4. Determine the action from the handler: `course:publish`.
+5. Load the course and its approval, status, tenant, and assignment attributes.
+6. PDP decides whether `Permit` holds; PEP blocks before writing if not Permit.
+7. At write time, re-verify privilege, state, and version invariants using a transaction/guard.
+8. Emit `CoursePublished` only after a valid update; audit both decision and outcome.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```ts
 async function publishCourse(
@@ -644,7 +644,7 @@ async function publishCourse(
   try {
     decision = decideCourseAction(subject, "course:publish", course);
   } catch {
-    // Ví dụ graph hoặc PDP lỗi: không dùng fallback Allow.
+    // E.g. graph or PDP error: never fall back to Allow.
     await auditAuthorizationFailure(req, "ROLE_GRAPH_INVALID");
     return res.sendStatus(503);
   }
@@ -654,9 +654,9 @@ async function publishCourse(
     return res.sendStatus(403);
   }
 
-  // Repository PHẢI xác minh lại membership/role hierarchy,
-  // tenant, assignment, approval, status và version ngay tại
-  // transaction ghi (hoặc cơ chế nhất quán tương đương).
+  // Repository MUST re-verify membership/role hierarchy,
+  // tenant, assignment, approval, status, and version at the
+  // write transaction (or equivalent consistency mechanism).
   const result = await courseRepository.publishWithGuards({
     actorId: subject.userId,
     tenantId: subject.tenantId,
@@ -673,18 +673,18 @@ async function publishCourse(
 }
 ```
 
-Các interface/repository/audit chỉ minh họa, cần hiện thực thật. Một hàm có tên `publishWithGuards` **không an toàn chỉ vì tên gọi**: nó phải thực sự giữ điều kiện role hiện hành, graph version, tenant, assignment, approval và status khi commit. Nếu role được thu hồi hoặc approval bị hủy sau khi PDP cho phép, thao tác không được vượt quy tắc hiệu lực đã định.
+The interfaces, repositories, and audit helpers are illustrative and require real implementations. A function named `publishWithGuards` **is not safe merely by name**: it must actually enforce active roles, graph version, tenant, assignment, approval, and status at commit time. If a role is revoked or approval canceled after the PDP allows, the operation must not exceed defined freshness rules.
 
-### Phòng lỗi TOCTOU
+### Preventing TOCTOU Bugs
 
 ```text
-t0: An có role course_manager; course-42 approved.
-t1: PDP Permit cho action course:publish.
-t2: Admin thu hồi role hoặc hủy approval của course-42.
-t3: Request cũ cập nhật course-42 thành published.
+t0: An holds role course_manager; course-42 is approved.
+t1: PDP returns Permit for course:publish.
+t2: Admin revokes the role or cancels course-42 approval.
+t3: Stale request updates course-42 to published.
 ```
 
-Đây là lỗi **time-of-check/time-of-use** nếu cập nhật ở `t3` không kiểm tra lại. Một SQL guard đơn giản có thể giới hạn một phần:
+This is a **time-of-check/time-of-use** flaw if the update at `t3` does not re-check. A simple SQL guard partially constrains it:
 
 ```sql
 UPDATE courses
@@ -696,15 +696,15 @@ WHERE id = :course_id
   AND version = :expected_version;
 ```
 
-Câu SQL chưa kiểm tra role, approval hoặc assignment; các điều kiện còn lại phải được thực thi ở cùng cơ chế nhất quán. Kiểm tra số hàng cập nhật và không phát event thành công khi transaction không áp dụng.
+This SQL does not check role, approval, or assignment; the remaining invariants must be enforced within the same consistency mechanism. Check the affected row count and never emit success events if the transaction did not apply.
 
-### Không mở toàn bộ dữ liệu vì có effective permission `read`
+### Do Not Expose All Data Just Because Effective Permission Includes `read`
 
-Quyền `course:read` không đương nhiên cho phép xem dữ liệu của mọi tenant, nội dung riêng tư, email học viên hoặc điểm cá nhân. Với API list/search, PEP và tầng truy vấn phải áp ràng buộc hàng/cột, không chỉ kiểm tra role một lần rồi trả toàn bộ database.
+The `course:read` permission does not automatically allow viewing every tenant's data, private content, student emails, or personal grades. On list/search APIs, the PEP and query layer must apply row/column constraints rather than checking the role once and returning the entire database.
 
-## 14. Role hierarchy và những thao tác quản trị đặc quyền
+## 14. Role Hierarchy and Privileged Administrative Operations
 
-Việc tạo/sửa cạnh hierarchy cũng là **admin action**:
+Creating or editing hierarchy edges is also an **admin action**:
 
 ```text
 role_hierarchy:add_edge
@@ -715,32 +715,32 @@ role_assignment:grant
 role_assignment:revoke
 ```
 
-Một tenant admin có thể được phép gán role trong tenant mình nhưng không nhất thiết được phép sửa role hierarchy toàn hệ thống. Cần tách **quyền cấp role** khỏi **quyền thay đổi nội dung của role** và **quyền sửa quan hệ kế thừa**.
+A tenant admin may be permitted to assign roles in their tenant yet not permitted to modify the system-wide role hierarchy. Separate **role assignment authority** from **modifying role contents** and **editing inheritance edges**.
 
-Ví dụ rủi ro:
+Risk examples:
 
-- Người dùng có quyền gán `course_viewer`, nhưng được phép sửa cạnh để viewer kế thừa editor. Người này gián tiếp cấp quyền editor cho mọi viewer.
-- Người dùng có quyền chỉnh role trong tenant A nhưng tạo cạnh sang role quản trị toàn hệ thống.
-- Tenant admin được gán role senior có khả năng cấp chính role senior cho người khác, gây **tự nhân rộng đặc quyền**.
-- Một người sửa trực tiếp permission ở role junior để toàn bộ role senior thừa hưởng khả năng export dữ liệu nhạy cảm.
+- A user permitted to assign `course_viewer` can edit edges so viewer inherits editor. That user indirectly grants editor rights to every viewer.
+- A user permitted to edit roles in tenant A creates an edge to a platform-wide admin role.
+- A tenant admin is assigned a senior role able to grant that same senior role to others, causing **self-replicating privileges**.
+- Someone directly adds a permission to a junior role so every senior role inherits the ability to export sensitive data.
 
-### Quy tắc quản trị an toàn
+### Safe Governance Rules
 
-- Chỉ người có quyền PAP phù hợp mới thay graph/permission.
-- Kiểm tra **tác động quyền hiệu lực** sau khi thêm/xóa cạnh.
-- Tôn trọng namespace/tenant, tránh gắn role khác phạm vi.
-- Kiểm tra ràng buộc SoD và giới hạn ủy quyền (*delegation ceiling*).
-- Không cho người quản trị tự tạo ra đặc quyền vượt thẩm quyền được ủy nhiệm.
-- Yêu cầu phê duyệt độc lập/MFA cho thay đổi rủi ro cao khi chính sách yêu cầu.
-- Audit actor, cạnh/permission thay đổi, các role/user bị ảnh hưởng, policy version và kết quả.
+- Only users with appropriate PAP authority may modify the graph or permissions.
+- Check **effective permission impact** after adding or removing edges.
+- Respect namespaces/tenants, avoiding cross-scope role links.
+- Verify SoD constraints and *delegation ceilings*.
+- Prevent administrators from manufacturing privileges exceeding their delegated authority.
+- Require independent approval/MFA for high-risk changes when policy dictates.
+- Audit the actor, modified edges/permissions, affected roles/users, policy version, and outcome.
 
-Cấp role senior cho một user có thể đồng nghĩa cấp **nhiều action kế thừa**. Vì vậy API gán role phải xét role đích và tập effective permissions, không chỉ kiểm tra tên role có nằm trong danh sách ký tự được phép.
+Granting a senior role to a user can mean granting **many inherited actions**. Therefore, role-assignment APIs must inspect the target role and its effective permissions, not merely check whether the role name appears in an allowlist of strings.
 
-## 15. Audit, cache và thu hồi quyền trong hierarchy
+## 15. Auditing, Caching, and Revocation in Hierarchies
 
-### Audit effective role theo cách có thể giải thích
+### Auditing Effective Roles Explainably
 
-Một quyết định có thể được ghi nhận:
+A decision can be recorded as:
 
 ```json
 {
@@ -760,98 +760,98 @@ Một quyết định có thể được ghi nhận:
 }
 ```
 
-Đây là bản ghi minh họa. Với hệ thống nhạy cảm, cần giới hạn dữ liệu trong log, kiểm soát ai được đọc, bảo vệ tính toàn vẹn và không ghi token/secret. Trường `matchedRole` hữu ích để giải thích tại sao user có quyền, nhưng không thay thế điều kiện object/tenant và audit kết quả thực tế.
+This is an illustrative record. In sensitive systems, limit logged fields, control log read access, protect integrity, and avoid logging tokens/secrets. `matchedRole` helps explain why the user held the permission, yet does not replace object/tenant checks or actual outcome auditing.
 
-### Cache effective permissions
+### Caching Effective Permissions
 
-Tính closure mỗi request có thể gây chi phí khi graph lớn. Cache được, nhưng khóa và thời gian hiệu lực cần xét ít nhất:
+Computing closure on every request can be costly for large graphs. Caching is allowed, provided cache keys and freshness consider at least:
 
-- **Role assignments theo tenant** của subject.
-- **Phiên bản hierarchy graph** và permission mapping.
-- Thời hạn grant và event thu hồi role.
-- Nếu cache cả quyết định, thêm action, resource, context và các thuộc tính ảnh hưởng như owner/status.
+- Subject's **tenant-scoped role assignments**.
+- **Hierarchy graph version** and permission mappings.
+- Grant expiration and role revocation events.
+- If caching full decisions, also include action, resource, context, and affecting attributes such as owner/status.
 
-Khi graph đổi, mọi cached effective permissions liên quan có thể trở nên sai. Một policy mới thu hồi quyền nhưng một instance còn cache cũ có thể tiếp tục cho `Permit`. Cần thiết kế invalidation/versioning, TTL phù hợp và cam kết hiệu lực đặc quyền rõ ràng.
+When the graph changes, any related cached effective permissions may become stale. A new policy may revoke access while an instance with a stale cache continues returning `Permit`. Design versioning/invalidation, appropriate TTLs, and clear privilege freshness SLAs.
 
-### Thu hồi đúng nguồn
+### Revoking at the Right Source
 
-Nếu An được gán cả `course_manager` và `course_publisher`, gỡ role manager **không đồng nghĩa** An mất quyền publish, vì còn assignment publisher trực tiếp. Cần tính lại **tổng quyền hiệu lực** qua tất cả role còn hiệu lực.
+If An is assigned both `course_manager` and `course_publisher`, removing manager **does not mean** An loses publish rights, because the direct publisher assignment remains. Recompute **total effective permissions** across all remaining valid roles.
 
-Tương tự, nếu gỡ permission `course:publish` khỏi `course_manager` trong khi permission thực tế đến từ `course_publisher` được kế thừa, quyền vẫn còn. Phải sửa nguồn permission hoặc cạnh hierarchy phù hợp, có cân nhắc tới các user khác.
+Similarly, trying to remove `course:publish` from `course_manager` while the permission actually comes from inherited `course_publisher` leaves the permission intact. Edit the source permission or appropriate hierarchy edge, considering impacts on other users.
 
-**Quyền đã thu hồi trên PAP chưa chắc đã hết hiệu lực ở mọi API/job/token/cache**. Phải theo dõi và kiểm thử đường thực thi thực tế.
+**Permissions revoked in the PAP are not automatically inactive across every API, job, token, and cache.** Monitor and test actual execution paths.
 
-## 16. Lỗ hổng thường gặp khi sử dụng role hierarchy
+## 16. Common Vulnerabilities When Using Role Hierarchies
 
-### 16.1. Đảo chiều kế thừa
+### 16.1. Reversed Inheritance Direction
 
-Cấu hình cho `course_viewer` kế thừa `course_editor` thay vì editor kế thừa viewer. Viewer bất ngờ có quyền cập nhật. **Khắc phục:** chuẩn hóa ý nghĩa senior/junior, review graph bằng ma trận effective permissions.
+Configuring `course_viewer` to inherit `course_editor` instead of editor inheriting viewer. Viewers unexpectedly gain update rights. **Fix:** standardize senior/junior direction and review the graph via an effective-permissions matrix.
 
-### 16.2. Dùng role cao nhất như quyền toàn năng
+### 16.2. Treating the Top Role as Omnipotent
 
-Code kiểm tra `isAdmin` rồi cho mọi action, mọi tenant. Thực tế admin quản lý membership không mặc nhiên có quyền xem điểm hay tải toàn bộ tài liệu. **Khắc phục:** action cụ thể và scope tenant/object, không coi hierarchy là “superuser ladder”.
+Code checks `isAdmin` and allows every action across every tenant. In practice, a membership admin does not implicitly have permission to view grades or download all documents. **Fix:** check specific actions and tenant/object scopes rather than treating hierarchy as a "superuser ladder."
 
-### 16.3. Gộp role xuyên tenant
+### 16.3. Merging Roles Across Tenants
 
-An có manager ở A, viewer ở B; code cộng role thành một tập toàn tài khoản rồi cho An publish course B. **Khắc phục:** resolve membership và roles **trong tenant của resource**.
+An is manager in A and viewer in B; code merges roles into one account-wide set and lets An publish a course in B. **Fix:** resolve memberships and roles **within the resource's tenant**.
 
-### 16.4. Bỏ qua điều kiện ABAC
+### 16.4. Skipping ABAC Conditions
 
-Course manager thừa hưởng `course:publish`, handler cho publish mọi course dù chưa approved. **Khắc phục:** quyền kế thừa chỉ là điều kiện RBAC; PDP vẫn kiểm tra trạng thái/approval/assignment.
+Course manager inherits `course:publish`, and the handler lets them publish unapproved courses. **Fix:** inherited permissions satisfy only the RBAC check; the PDP must still check status/approval/assignment.
 
-### 16.5. Chu trình hoặc tham chiếu role không hợp lệ
+### 16.5. Cycles or Invalid Role References
 
-Graph editor → viewer → editor gây recursion hoặc quyền lan ngược. **Khắc phục:** validate DAG khi PAP lưu policy; fail closed khi không đánh giá được graph.
+Graph `editor → viewer → editor` causes recursion or reverse privilege leakage. **Fix:** validate DAG invariants when PAP saves policies; fail closed if the graph cannot be evaluated.
 
-### 16.6. Phá SoD bằng role senior
+### 16.6. Breaking SoD with a Senior Role
 
-Role manager kế thừa cả role proposer và approver; người giữ manager tự đề xuất rồi tự duyệt. **Khắc phục:** kiểm tra SoD trên effective roles, phân tách nhiệm vụ và ràng buộc người duyệt khác người đề xuất.
+Manager inherits both proposer and approver roles; a holder proposes and self-approves. **Fix:** evaluate SoD over effective roles, separate duties, and enforce `approver != proposer`.
 
-### 16.7. Thay junior role mà không đánh giá tác động
+### 16.7. Modifying a Junior Role Without Impact Analysis
 
-Thêm `report:export_all` vào viewer, làm editor/publisher/manager đều có quyền export qua kế thừa. **Khắc phục:** impact analysis, review permission diff và test hồi quy trước khi phát hành.
+Adding `report:export_all` to viewer gives editor/publisher/manager export access via inheritance. **Fix:** run impact analysis, review permission diffs, and run regression tests before release.
 
-### 16.8. Cache role closure quá lâu
+### 16.8. Caching Role Closure Too Long
 
-Đã gỡ cạnh kế thừa hoặc thu hồi role, nhưng PDP vẫn dùng closure cũ. **Khắc phục:** versioning, invalidation, kiểm tra hiệu lực hiện tại cho action nhạy cảm.
+An inheritance edge is removed or a role is revoked, yet the PDP keeps using a stale closure. **Fix:** versioning, invalidation, and live validity checks for sensitive actions.
 
-### 16.9. Chỉ bảo vệ UI
+### 16.9. UI-Only Protection
 
-Giao diện ẩn nút archive của viewer, nhưng API `POST /courses/42/archive` chỉ kiểm tra người dùng đã đăng nhập. **Khắc phục:** PEP ở server đánh giá action và resource thực tế.
+The UI hides the archive button from viewers, while `POST /courses/42/archive` checks only whether the user is logged in. **Fix:** server-side PEP evaluates the actual action and resource.
 
-### 16.10. Service account hoặc job dùng role quá rộng
+### 16.10. Overprivileged Service Accounts or Jobs
 
-Worker nhận một boolean `isAuthorized=true` từ queue và tự xuất bản dù quyền người gửi đã mất. **Khắc phục:** kiểm tra ủy nhiệm, action, tenant và chính sách ở điểm thực thi; không dùng service account như đường vòng.
+A worker receives an `isAuthorized=true` boolean from a queue and publishes even after the sender lost access. **Fix:** verify delegation, action, tenant, and policy at execution time; never use a service account as a bypass.
 
-## 17. Ma trận kiểm thử hierarchy và quyền hiệu lực
+## 17. Testing Matrix for Hierarchy and Effective Permissions
 
-Với graph ví dụ ở phần 2, trước hết kiểm tra **quyền ở cấp role**:
+For the graph in Section 2, first verify **role-level permissions**:
 
-| Role được gán | `course:read` | `course:update_content` | `course:publish` | `course:archive` | `membership:invite` |
+| Assigned Role | `course:read` | `course:update_content` | `course:publish` | `course:archive` | `membership:invite` |
 | --- | --- | --- | --- | --- | --- |
-| `course_viewer` | Có | Không | Không | Không | Không |
-| `course_editor` | Có | Có | Không | Không | Không |
-| `course_publisher` | Có | Không | Có | Không | Không |
-| `course_manager` | Có | Có | Có | Có | Không |
-| `tenant_admin` | Không | Không | Không | Không | Có |
+| `course_viewer` | Yes | No | No | No | No |
+| `course_editor` | Yes | Yes | No | No | No |
+| `course_publisher` | Yes | No | Yes | No | No |
+| `course_manager` | Yes | Yes | Yes | Yes | No |
+| `tenant_admin` | No | No | No | No | Yes |
 
-Sau đó kiểm tra **quyết định trên resource/context**:
+Next verify **decisions on resources/context**:
 
-| Subject | Action | Resource/context | Kỳ vọng |
+| Subject | Action | Resource/Context | Expected |
 | --- | --- | --- | --- |
-| Editor tenant A, owner | `course:update_content` | Course A, `draft` | `Permit` |
-| Editor tenant A, không owner/không assigned | `course:update_content` | Course A, `draft` | `Deny` |
-| Manager tenant A, assigned | `course:publish` | Course A, `approved` và approval hợp lệ | `Permit` |
-| Manager tenant A, assigned | `course:publish` | Course A, `draft` | `Deny` |
-| Manager tenant A | `course:publish` | Course tenant B | `Deny` |
-| Publisher tenant A | `course:update_content` | Course A, `draft` | `Deny` |
-| Tenant admin A | `course:publish` | Course A bất kỳ | `Deny` theo graph ví dụ |
-| Viewer tenant A | `course:archive` | Course A | `Deny` |
-| User vừa bị thu hồi manager | `course:archive` | Course A | Từ chối theo cam kết hiệu lực thu hồi |
+| Tenant A editor, owner | `course:update_content` | Course A, `draft` | `Permit` |
+| Tenant A editor, non-owner/unassigned | `course:update_content` | Course A, `draft` | `Deny` |
+| Tenant A manager, assigned | `course:publish` | Course A, `approved` and valid approval | `Permit` |
+| Tenant A manager, assigned | `course:publish` | Course A, `draft` | `Deny` |
+| Tenant A manager | `course:publish` | Tenant B course | `Deny` |
+| Tenant A publisher | `course:update_content` | Course A, `draft` | `Deny` |
+| Tenant A admin | `course:publish` | Any Course A | `Deny` per example graph |
+| Tenant A viewer | `course:archive` | Course A | `Deny` |
+| User recently revoked from manager | `course:archive` | Course A | Denied per revocation effectiveness SLA |
 
-### 17.1. Unit test cho closure
+### 17.1. Unit Tests for Closure
 
-Ví dụ bằng cú pháp gần TypeScript:
+Example using TypeScript-like syntax:
 
 ```ts
 const manager = effectiveActions(["course_manager"]);
@@ -869,74 +869,74 @@ expect(tenantAdmin.has("membership:invite")).toBe(true);
 expect(tenantAdmin.has("course:publish")).toBe(false);
 ```
 
-Với kiểm tra chu trình, có thể tạo **bản graph thử nghiệm riêng trong test** để xác minh việc thêm cạnh ngược bị từ chối ở PAP hoặc engine load. Không sửa graph production để thử lỗi.
+For cycle checks, construct an **isolated test graph** to verify that adding a reverse edge is rejected at PAP or engine load time. Never modify the production graph to test errors.
 
-### 17.2. Integration test cho PDP/PEP
+### 17.2. Integration Tests for PDP/PEP
 
-Test phải gửi request thật và kiểm tra **database, event, job, audit**, không chỉ HTTP status:
+Tests must send real requests and check **database, events, jobs, and audit logs**, not only HTTP status:
 
 ```text
-Given: An là course_manager tại tenant A, assigned course-42, approved
+Given: An is course_manager in tenant A, assigned to course-42, approved
 When:  An POST /courses/course-42/publish
-Then:  authorization thấy action kế thừa course:publish
-And:   course-42 được publish nếu mọi điều kiện còn hợp lệ
+Then:  authorization resolves inherited action course:publish
+And:   course-42 is published if all other conditions remain valid
 
-Given: An là course_manager tại tenant A, chỉ viewer tại tenant B
-When:  An POST /courses/course-99/publish (course-99 thuộc B)
-Then:  API từ chối hoặc che giấu resource
-And:   course-99 không bị thay đổi
+Given: An is course_manager in tenant A, only viewer in tenant B
+When:  An POST /courses/course-99/publish (course-99 belongs to B)
+Then:  API denies or hides the resource
+And:   course-99 remains unchanged
 
-Given: An là tenant_admin ở A, không có role nội dung
-When:  An thử publish course-42
-Then:  bị từ chối theo chính sách ví dụ
-And:   không phát event CoursePublished
+Given: An is tenant_admin in A, no content role
+When:  An attempts to publish course-42
+Then:  denied per example policy
+And:   no CoursePublished event emitted
 
-Given: một role junior được thêm action nhạy cảm
-When:  policy trước/sau thay đổi được kiểm thử
-Then:  liệt kê được toàn bộ role senior chịu tác động
-And:   thay đổi cần review và không tự cho action mới khi chưa phê duyệt
+Given: a sensitive action is added to a junior role
+When:  before/after policy is tested
+Then:  all impacted senior roles are enumerated
+And:   the change requires review and does not auto-grant unapproved actions
 
-Given: manager đã bị thu hồi và một cache PDP còn cũ
-When:  An gọi archive sau thời điểm thu hồi có hiệu lực
-Then:  PEP không dùng quyền đã hết hạn để cập nhật
-And:   course giữ nguyên trạng thái
+Given: manager was revoked while a PDP cache is stale
+When:  An calls archive after the revocation effective time
+Then:  PEP does not use expired privilege to update
+And:   course state remains unchanged
 ```
 
-### 17.3. Các ca nên có trong pipeline policy
+### 17.3. Cases to Include in the Policy Pipeline
 
-1. Không có chu trình, role tham chiếu hợp lệ, không có cạnh xuyên tenant trái quy tắc.
-2. Hiệu lực bắc cầu đúng và các nhánh không so sánh được vẫn độc lập.
-3. Diamond inheritance không nhân đôi permission hoặc lặp vô hạn.
-4. SSD/DSD không bị vượt bởi role senior hoặc tổ hợp nhiều assignment.
-5. Permission mới ở junior không vô tình cấp quyền nhạy cảm cho mọi senior.
-6. Assignment gỡ ở một tenant không làm sai quyền của tenant khác.
-7. Cache và policy rollout phản ánh thay đổi graph theo cam kết thời gian.
-8. Nếu PDP/graph không thể đánh giá, PEP fail closed thay vì fallback Allow.
-9. Khi role bị thu hồi giữa kiểm tra và ghi, transaction/guard không commit trái quyền.
-10. Có test BOLA/IDOR bằng cách thay resource ID thuộc owner/tenant khác.
+1. No cycles, valid role references, no unauthorized cross-tenant edges.
+2. Transitive inheritance is accurate and incomparable branches stay independent.
+3. Diamond inheritance neither duplicates permissions nor loops infinitely.
+4. SSD/DSD cannot be bypassed via a senior role or multiple assignments.
+5. New permissions on a junior role do not silently grant sensitive access to all seniors.
+6. Removing an assignment in one tenant does not corrupt privileges in another tenant.
+7. Caches and policy rollouts reflect graph changes within committed SLAs.
+8. When PDP/graph evaluation fails, PEP fails closed rather than falling back to Allow.
+9. When a role is revoked between check and write, transaction/guard does not commit unauthorized changes.
+10. BOLA/IDOR tests substitute resource IDs belonging to other owners/tenants.
 
-## 18. Bài tập thực hành
+## 18. Practical Exercise
 
-Một nền tảng đào tạo có những công việc:
+A training platform has these roles and jobs:
 
-- Người học xem khóa học công khai hoặc đã được cấp.
-- Biên tập viên sửa nội dung bản nháp của khóa học được giao.
-- Người xuất bản duyệt và công bố khóa học đã được phê duyệt.
-- Trưởng nhóm nội dung điều phối việc chỉnh sửa và xuất bản ở các khóa học mình phụ trách.
-- Quản trị viên tenant mời và gán role thấp trong tenant, không cần tự đọc hoặc sửa mọi nội dung khóa học.
+- Learners view public or granted courses.
+- Editors modify draft content of assigned courses.
+- Publishers review and publish approved courses.
+- Content managers coordinate editing and publishing on courses they oversee.
+- Tenant admins invite members and assign low-privilege roles in the tenant, without needing to read or edit all course content.
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Thiết kế role graph** gồm ít nhất `course_viewer`, `course_editor`, `course_publisher`, `course_manager` và `tenant_admin`. Đánh dấu hướng **senior → junior** và giải thích vì sao admin không nhất thiết kế thừa content manager.
-2. **Lập bảng direct permissions và effective permissions** cho từng role. Thử thêm một permission nhạy cảm vào viewer và chỉ ra mọi role senior bị ảnh hưởng.
-3. **Tạo chính sách theo subject–action–resource–context** cho cập nhật nội dung, xuất bản và mời thành viên, kèm tenant, owner/assignment, status, approval.
-4. **Thêm ràng buộc SoD:** người tạo đề xuất xuất bản không được tự duyệt đề xuất của chính mình. Kiểm tra role senior có thể kế thừa các role xung đột hay không.
-5. **Viết một hàm tính closure** phát hiện chu trình và một hàm quyết định dựa trên quyền hiệu lực + ABAC.
-6. **Thiết kế kiểm thử**: đúng tenant, khác tenant, owner khác, course chưa duyệt, role viewer đột ngột có quyền publish, thay graph tạo chu trình, thu hồi role khi request đang chờ.
-7. **Viết mẫu audit** thể hiện assigned role, nguồn permission kế thừa, resource, tenant, policy version, quyết định và kết quả thực thi.
+1. **Design a role graph** with at least `course_viewer`, `course_editor`, `course_publisher`, `course_manager`, and `tenant_admin`. Mark the **senior → junior** direction and explain why admin does not necessarily inherit content manager.
+2. **Create a table of direct and effective permissions** for each role. Try adding a sensitive permission to viewer and identify every impacted senior role.
+3. **Write subject–action–resource–context policies** for updating content, publishing, and inviting members, including tenant, owner/assignment, status, and approval.
+4. **Add an SoD constraint:** a user proposing publication cannot approve their own proposal. Check whether a senior role might inherit conflicting roles.
+5. **Write a closure function** that detects cycles and a decision function combining effective permissions + ABAC.
+6. **Design tests** covering: same tenant, different tenant, different owner, unapproved course, viewer suddenly gaining publish permission, cyclic graph edit, and role revocation during an in-flight request.
+7. **Write an audit sample** showing assigned roles, inherited permission source, resource, tenant, policy version, decision, and execution outcome.
 
-**Tự đánh giá:** An là `course_manager` ở tenant A và `course_viewer` ở tenant B. Vì manager kế thừa publisher, An có được xuất bản course tenant B không? **Không**: role manager chỉ có trong tenant A. Kế thừa permission không mở rộng phạm vi assignment sang tenant khác, và quyết định cuối cùng vẫn cần xét trạng thái course và điều kiện nghiệp vụ.
+**Self-check:** An is `course_manager` in tenant A and `course_viewer` in tenant B. Since manager inherits publisher, can An publish a course in tenant B? **No**: the manager role exists only in tenant A. Permission inheritance never extends assignment scope to another tenant, and the final decision still depends on course state and business conditions.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Role hierarchy cho phép role senior kế thừa permission của role junior**, qua quan hệ bắc cầu và có thể nhiều nhánh. Nó giảm lặp cấu hình RBAC nhưng **không tạo ra một “thang quyền admin toàn năng”**. Phải tách role quản trị với role nghiệp vụ khi nhiệm vụ khác nhau, validate đồ thị không có chu trình, đánh giá ảnh hưởng của quyền junior lên senior và bảo vệ ràng buộc SoD. Khi ra quyết định thật, hệ thống vẫn phải lấy **assignment ở đúng tenant**, tính effective permissions, kiểm tra ABAC/quyền cấp đối tượng theo **subject–action–resource–context** và thực thi bằng PEP tại server với guard, audit và kiểm thử.
+**Role hierarchy allows senior roles to inherit permissions from junior roles** transitively and potentially across multiple branches. It reduces RBAC configuration duplication, yet **does not create an "omnipotent admin ladder."** Separate administrative roles from business roles when duties differ, validate graphs for acyclicity, evaluate junior-to-senior impact, and protect SoD constraints. For real decisions, the system must still load **assignments in the right tenant**, compute effective permissions, evaluate ABAC/object-level rules across **subject–action–resource–context**, and enforce with a server-side PEP backed by write guards, auditing, and testing.

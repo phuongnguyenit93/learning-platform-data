@@ -1,142 +1,142 @@
-# User coaching trong Data Loss Prevention: Hướng dẫn người dùng đúng thời điểm để bảo vệ dữ liệu
+# User Coaching in Data Loss Prevention: Guiding Users at the Right Moment to Protect Data
 
-Một nhân viên hỗ trợ đang gửi báo cáo qua email cho nhà cung cấp. Tệp đính kèm có tên **booking-issues.csv**; nội dung có địa chỉ email khách hàng và ghi chú tự do. Khi nhấn **Gửi**, một hệ thống DLP chỉ hiển thị thông báo: “Vi phạm chính sách. Không thể gửi.” Nhân viên chưa biết làm gì tiếp theo, có thể đổi tên file hoặc thử một kênh khác để hoàn thành công việc. Nếu hệ thống **giải thích ngắn gọn rủi ro và gợi ý xuất báo cáo không chứa dữ liệu liên hệ**, người dùng có thể hoàn thành tác vụ an toàn hơn.
+A support employee is emailing a report to a vendor. The attachment is named `booking-issues.csv`; it contains customer email addresses and free-text notes. Upon clicking **Send**, a DLP system displays only: "Policy violation. Unable to send." Unsure what to do next, the employee might rename the file or try another channel to get the job done. If the system **briefly explains the risk and offers to generate a report without contact details**, the user can finish their task safely.
 
-Trong Data Loss Prevention (DLP), **user coaching** là phương thức **hướng dẫn người dùng tại thời điểm họ đang thực hiện một thao tác có nguy cơ làm dữ liệu rời khỏi phạm vi cho phép**. Hệ thống có thể hiển thị thông tin bối cảnh, lý do, lựa chọn an toàn, quy trình phê duyệt, hoặc yêu cầu xác nhận có kiểm soát. User coaching không phải một cảnh báo chung cho mọi người và **không phải cơ chế tự động cấp phép vượt chính sách**.
+In Data Loss Prevention (DLP), **user coaching** is the practice of **guiding users at the moment they attempt an action that risks moving data outside authorized boundaries**. The system can surface contextual info, rationale, safe alternatives, approval workflows, or controlled confirmations. User coaching is not a generic banner for everyone and **is never a mechanism for automatically bypassing policy**.
 
-Bài thuộc chương **Data loss prevention** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích xử lý và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa dữ liệu, bảo vệ logs, bản sao và dữ liệu kiểm thử suốt vòng đời. User coaching kết nối các quyết định chính sách ấy với **hành vi thực tế của con người**.
+This lesson belongs to the **Data loss prevention** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module teaches how to design data classification and minimization policies—from inventory, sensitivity labeling, processing purposes, and sharing scope to masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle. User coaching bridges those policy decisions with **real human behavior**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **user coaching, policy tip, just-in-time warning, block, override, justification, approval và đào tạo định kỳ**.
-- Chọn tín hiệu **data classification, category, role, purpose, recipient, kênh và thiết bị** để quyết định khi nào hướng dẫn.
-- Thiết kế lời nhắc **cụ thể, dễ hiểu, không lộ dữ liệu nhạy cảm, có lựa chọn an toàn**.
-- Phân biệt trường hợp cho phép người dùng **hủy, sửa, thử lại, gửi yêu cầu phê duyệt, xác nhận có giới hạn** với trường hợp không được vượt chặn.
-- Triển khai luồng hướng dẫn trong **email, chat, upload cloud, export, copy, USB, print/Print to PDF và AI prompt** với ranh giới kiểm soát rõ.
-- Thiết kế policy engine, mẫu YAML, sơ đồ Mermaid, pseudocode và ví dụ Spring Boot để hỗ trợ flow có thể kiểm chứng.
-- Đo lường **việc giảm rủi ro, hoàn thành nhiệm vụ an toàn, false positive, độ mệt mỏi vì cảnh báo**, không chỉ số lượng popup.
-- Xây bộ kiểm thử, quy trình xử lý sự cố, phương án bảo vệ quyền riêng tư nhân viên và checklist nghiệm thu.
+- Distinguish **user coaching, policy tips, just-in-time warnings, blocks, overrides, justifications, approvals, and periodic training**.
+- Choose signals from **data classification, category, role, purpose, recipient, channel, and device** to decide when to coach.
+- Write prompts that are **specific, clear, free of sensitive data, and paired with safe options**.
+- Separate cases allowing users to **cancel, edit, retry, request approval, or confirm within bounds** from non-overridable blocks.
+- Deploy coaching flows across **email, chat, cloud upload, export, copy, USB, print/Print to PDF, and AI prompts** with explicit control boundaries.
+- Design policy engines, YAML samples, Mermaid diagrams, pseudocode, and Spring Boot examples supporting verifiable flows.
+- Measure **risk reduction, safe task completion, false positives, and alert fatigue**—not just popup counts.
+- Build test suites, incident workflows, employee privacy protections, and acceptance checklists.
 
-> **Lưu ý:** Các vai trò, ngưỡng, chính sách và định danh ví dụ trong bài mang tính giáo dục, không phải luật chung hay cấu hình mặc định của một sản phẩm DLP cụ thể. Khả năng can thiệp ở từng kênh phụ thuộc ứng dụng, hệ điều hành, DLP product, thiết bị được quản lý và cách dữ liệu đi qua hệ thống.
+> **Note:** Example roles, thresholds, policies, and identifiers here are educational, not universal law or default configurations of a specific DLP product. Intervention capabilities per channel depend on the application, OS, DLP tool, managed device state, and how data flows through the system.
 
-## 1. User coaching là gì?
+## 1. What is user coaching?
 
-Một chương trình DLP có thể **phát hiện** dữ liệu nhạy cảm, **đưa ra quyết định** theo chính sách và **thực thi** ở điểm dữ liệu rời khỏi phạm vi. User coaching bổ sung bước giao tiếp giúp người dùng hiểu và chọn hành động đúng khi policy cho phép lựa chọn.
+A DLP program **detects** sensitive data, **evaluates decisions** against policies, and **enforces** at boundary egress points. User coaching adds a communication layer helping people understand and choose the right action when policy permits choices.
 
-Ví dụ:
+Example:
 
-> **Đang chia sẻ dữ liệu liên hệ khách hàng.** Tệp này có trường email nhưng bên nhận chỉ được phê duyệt nhận báo cáo số lượng. Hãy chọn **Tạo báo cáo đã loại dữ liệu liên hệ** hoặc **Hủy chia sẻ**. Nếu nhu cầu nghiệp vụ khác, chọn **Yêu cầu phê duyệt**, không gửi bản thô qua kênh khác.
+> **Sharing customer contact details.** This file contains email fields, yet the recipient is approved only for count reports. Choose **Generate report without contact details** or **Cancel share**. If your business need differs, choose **Request approval** rather than sending raw data through another channel.
 
-Lời nhắc hữu ích vì chỉ rõ:
+This prompt works because it clearly states:
 
-1. **Thao tác sắp diễn ra**: chia sẻ tệp.
-2. **Loại dữ liệu**: dữ liệu liên hệ; không lặp địa chỉ cụ thể.
-3. **Lý do**: bên nhận không thuộc phạm vi được duyệt.
-4. **Hành động thay thế**: tạo bản đã giảm field.
-5. **Đường xử lý hợp lệ**: yêu cầu phê duyệt.
-6. **Kết quả mặc định**: bản thô chưa được gửi.
+1. **Upcoming action:** sharing a file.
+2. **Data category:** contact details, without repeating specific addresses.
+3. **Reason:** recipient lacks approval for that scope.
+4. **Alternative action:** generate field-reduced version.
+5. **Valid path:** request approval.
+6. **Default state:** raw file has not been sent.
 
-### 1.1. Coaching không phải chỉ là thông báo
+### 1.1. Coaching is not merely a notification
 
-Một popup “Dữ liệu này nhạy cảm” không nhất thiết giúp người dùng biết cần làm gì. Coaching hiệu quả đưa ra **quyết định có thể hành động**, gắn với công việc ngay lúc đó.
+A popup saying "This data is sensitive" rarely tells users what to do. Effective coaching offers **actionable decisions** tied directly to the user's task.
 
-| Khái niệm | Điểm khác biệt |
+| Concept | Key Difference |
 |---|---|
-| **Awareness training** | Đào tạo nhận thức theo đợt hoặc định kỳ |
-| **Policy tip** | Thông tin ngắn trong giao diện về quy tắc liên quan |
-| **Just-in-time coaching** | Hướng dẫn ngay trước hoặc tại thao tác có rủi ro |
-| **Warning** | Cảnh báo có thể chấp nhận/hủy tùy chính sách |
-| **Block** | Không cho thao tác vượt qua ranh giới |
-| **Justification** | Thu thập lý do nghiệp vụ từ người dùng |
-| **Override** | Cho phép ngoại lệ trong phạm vi được định nghĩa |
-| **Approval** | Quyết định của chủ thể có thẩm quyền theo workflow |
-| **Incident** | Sự kiện cần điều tra và xử lý tác động |
-| **Positive reinforcement** | Phản hồi khi người dùng chọn phương án an toàn |
+| **Awareness training** | Periodic or batch security education |
+| **Policy tip** | Short inline UI hint about relevant rules |
+| **Just-in-time coaching** | Guidance immediately before or during a risky action |
+| **Warning** | Notice allowing continue/cancel per policy |
+| **Block** | Stops the action from crossing the boundary |
+| **Justification** | Capturing business rationale from the user |
+| **Override** | Allowing an exception within defined bounds |
+| **Approval** | Decision by an authorized reviewer via workflow |
+| **Incident** | Event requiring investigation and impact response |
+| **Positive reinforcement** | Feedback confirming the user picked a safe option |
 
-**Người dùng bấm “Tôi hiểu” không chứng minh đã có quyền chia sẻ.** Việc hiểu rủi ro và việc được phép xử lý dữ liệu là hai câu hỏi khác nhau.
+**A user clicking "I understand" does not prove sharing authorization.** Understanding risk and holding permission to process data are two separate questions.
 
-## 2. Mục tiêu: thay đổi lựa chọn, không chỉ tạo ma sát
+## 2. Goal: change choices, not just add friction
 
-Chương trình DLP coaching nên giúp:
+A DLP coaching program should help:
 
-- **Ngăn phát sinh bản sao không cần** tại nơi nhận, vendor, máy cá nhân hoặc AI service.
-- **Giúp công việc vẫn hoàn thành đúng quy trình** thay vì khiến người dùng tìm đường đi vòng.
-- **Tăng hiểu biết tại thời điểm cụ thể** về classification, purpose và recipient.
-- **Giảm vô tình chia sẻ sai người** hoặc đính kèm nhầm file.
-- **Phát hiện nhu cầu nghiệp vụ chưa được policy mô tả** để cải tiến quy trình.
-- **Đo chất lượng chính sách** bằng feedback và false positives.
-- **Giảm cảnh báo lặp không có giá trị** để người dùng còn chú ý khi rủi ro thực sự cao.
+- **Prevent unnecessary copies** at recipients, vendors, personal machines, or AI services.
+- **Keep legitimate work moving through proper channels** so users do not hunt for workarounds.
+- **Build contextual understanding** of classification, purpose, and recipients at the moment of action.
+- **Reduce accidental misdelivery** or attaching the wrong file.
+- **Surface unmodeled business needs** to improve workflows and policies.
+- **Measure policy quality** via feedback and false positives.
+- **Cut repetitive low-value alerts** so users pay attention when risk is truly high.
 
-### 2.1. Một ví dụ tốt và một ví dụ kém
+### 2.1. A strong vs. weak prompt
 
-**Kém:**
+**Weak:**
 
-> Policy violation DLP-483. Bạn không được thực hiện thao tác này.
+> Policy violation DLP-483. You are not allowed to perform this action.
 
-**Tốt hơn:**
+**Better:**
 
-> Bạn sắp gửi tệp chứa **dữ liệu liên hệ khách hàng** tới **địa chỉ ngoài tổ chức chưa được duyệt**. Tác vụ hỗ trợ này có thể dùng **bản tóm tắt không có email**. Chọn **Tạo bản tóm tắt**, **Đổi người nhận** hoặc **Hủy**. Nếu thật sự cần tệp này, hãy gửi yêu cầu phê duyệt.
+> You are about to send a file containing **customer contact details** to an **unapproved external address**. This support task can use an **email-free summary**. Select **Generate summary**, **Change recipient**, or **Cancel**. If this exact file is genuinely required, submit an approval request.
 
-Không cần in ra email khách hàng, số căn cước hoặc đoạn văn bản đã kích hoạt detector trong chính lời cảnh báo.
+Never print customer emails, national IDs, or detector-matched snippets inside the warning itself.
 
-### 2.2. Đừng biến coaching thành kỹ thuật gây áp lực
+### 2.2. Do not turn coaching into pressure tactics
 
-Cảnh báo không nên:
+Warnings must never:
 
-- Dọa người dùng với ngôn ngữ mang tính trừng phạt khi họ có thể đang làm đúng nhiệm vụ.
-- Đưa nút “Bỏ qua” lớn hơn nút “Dùng phương án an toàn”.
-- Che giấu kết quả khi bấm “Tiếp tục”.
-- Dùng thuật ngữ khó hiểu như “Classifier L3 Exfil Risk 0.84” thay cho lý do nghiệp vụ.
-- Buộc người dùng khai nhiều thông tin cá nhân vào ô lý do không cần thiết.
-- Đánh dấu mọi trường hợp cảnh báo là lỗi của nhân viên trước khi xác minh.
+- Threaten users with punitive wording when they may be doing normal work.
+- Make "Ignore" more prominent than "Use safe option."
+- Hide what happens upon clicking "Continue."
+- Use opaque jargon like "Classifier L3 Exfil Risk 0.84" instead of business reasons.
+- Force users to type unnecessary personal details into justification boxes.
+- Flag every warning trigger as employee misconduct prior to verification.
 
-Mục tiêu là **hỗ trợ quyết định đúng và công bằng**, không tạo hồ sơ giám sát nhân viên thiếu kiểm soát.
+The goal is **supporting sound, fair decisions**—not building unchecked employee surveillance profiles.
 
-## 3. Khi nào nên kích hoạt coaching?
+## 3. When should coaching trigger?
 
-Coaching nên xuất hiện ở **điểm quyết định có khả năng thay đổi hành động**, không phải cứ xem một trang có dữ liệu nhạy cảm là hiện popup.
+Coaching belongs at **decision points where behavior can change**, not popping up every time a user views a sensitive page.
 
-Các điểm thường dùng:
+Common triggers:
 
-| Kênh/hành động | Ví dụ trigger | Can thiệp phù hợp |
+| Channel/Action | Example Trigger | Appropriate Intervention |
 |---|---|---|
-| **Email gửi ra ngoài** | Người nhận bên ngoài + file có dữ liệu CONFIDENTIAL | Kiểm tra recipient, đề xuất bản đã giảm dữ liệu |
-| **Chat/file sharing** | Upload file từ workspace nhạy cảm vào chat ngoài | Chặn hoặc chỉ hướng dẫn dùng kênh đã duyệt |
-| **Cloud upload** | Tải danh sách khách hàng lên tài khoản cloud cá nhân | Block và gợi ý kho tổ chức có quyền |
-| **Export từ ứng dụng** | Analyst chọn xuất bảng raw thay aggregate | Cho tạo báo cáo aggregate, yêu cầu approval cho raw |
-| **Copy/paste** | Sao chép dữ liệu nhạy cảm vào ứng dụng không quản lý | Cảnh báo hoặc chặn theo khả năng endpoint |
-| **USB/removable media** | Sao chép hồ sơ CONFIDENTIAL sang USB không được duyệt | Deny/route tới phương án trao đổi khác |
-| **Print** | In full ticket tại máy in chung | Gợi ý bản in tối thiểu hoặc secure release |
-| **Print to PDF** | Tạo PDF chứa email trên thiết bị cá nhân | Xem như export; hạn chế và gợi ý report safe |
-| **AI prompt** | Dán ticket có email vào công cụ AI chưa duyệt | Chặn trước khi gửi; hướng dẫn redaction/tool được phép |
-| **Vendor support** | Upload debug bundle có token hoặc customer details | Loại trường không cần, thay gói chẩn đoán an toàn |
-| **Public link** | Bật liên kết chia sẻ công khai cho attachment nội bộ | Chuyển sang người nhận cụ thể hoặc không chia sẻ |
-| **Bulk download** | Tải nhiều bản ghi hơn nhiệm vụ thường lệ | Yêu cầu mục đích, giảm phạm vi hoặc approval |
+| **Outbound email** | External recipient + file with `CONFIDENTIAL` data | Check recipient, suggest data-reduced version |
+| **Chat/file sharing** | Uploading file from sensitive workspace to external chat | Block or guide solely to approved channel |
+| **Cloud upload** | Uploading customer list to personal cloud account | Block and point to authorized corporate store |
+| **App export** | Analyst exports raw table instead of aggregate | Offer aggregate report; require approval for raw |
+| **Copy/paste** | Copying sensitive data into unmanaged app | Warn or block per endpoint capability |
+| **USB/removable media** | Copying `CONFIDENTIAL` file to unapproved USB | Deny/route to approved exchange method |
+| **Print** | Printing full ticket on shared printer | Suggest minimal printout or secure release |
+| **Print to PDF** | Generating email-bearing PDF on personal device | Treat as export; restrict and offer safe report |
+| **AI prompt** | Pasting ticket with emails into unapproved AI tool | Block pre-send; guide redaction/approved tool |
+| **Vendor support** | Uploading debug bundle with tokens or customer details | Strip excess fields, swap in safe diagnostic bundle |
+| **Public link** | Enabling public link on internal attachment | Switch to named recipients or withhold sharing |
+| **Bulk download** | Fetching more records than normal task requires | Require purpose, narrow scope, or approval |
 
-Không phải mọi trường hợp nên hiện hộp thoại có thể nhấn tiếp tục. Với secret/key material hoặc mục đích/người nhận hoàn toàn không hợp lệ, **block là quyết định chính**, coaching chỉ giải thích cách đi đúng đường.
+Not every case should show a "continue anyway" dialog. For secrets/key material or completely invalid purposes/recipients, **block is the primary decision**; coaching only explains how to follow the valid path.
 
-## 4. Những dữ kiện cần đánh giá trước lời nhắc
+## 4. Signals to evaluate before prompting
 
-Một quyết định DLP coaching đáng tin phải lấy dữ kiện từ **nguồn được quản lý**, không từ một checkbox tự khai trong giao diện.
+Trustworthy DLP coaching pulls signals from **governed sources**, not client-declared checkboxes.
 
-| Dữ kiện | Nguồn đáng tin cần xem | Điều cần tránh |
+| Signal | Trusted Source to Consult | What to Avoid |
 |---|---|---|
-| **Actor/role** | IdP, session, RBAC assignment | Tin trường role trong request body |
-| **Tenant/record scope** | Business authorization, owner/assignment | Cho actor A chia sẻ hồ sơ tenant B |
-| **Classification** | Data catalog, label engine, policy | Tin label PUBLIC do client gửi |
-| **Data category** | Field classification, content inspection | Đồng nhất mọi dữ liệu INTERNAL |
-| **Purpose** | Purpose registry, workflow có thẩm quyền | Người dùng tự ghi “internal” để hợp thức hóa |
-| **Operation** | API/event của hành động thực | Chỉ kiểm tra tên nút trên UI |
-| **Recipient** | Directory, DSA registry, allowlist được quản trị | Nhìn domain email rồi mặc định trusted |
-| **Destination** | Cloud tenant, service, printer hoặc endpoint inventory | Tin tên thiết bị tự khai |
-| **Device posture** | MDM/EDR/DLP agent signal tin cậy | VPN = thiết bị được quản lý |
-| **Volume** | Record/page/attachment counts, hành vi theo scope | Chỉ nhìn một file khi user chia nhiều lần |
-| **Time** | Approval, TTL, current role | Giữ quyền cũ trong cache vô hạn |
-| **Detector confidence** | Scanner và loại nội dung | “Không thấy PII” = không có PII |
+| **Actor/role** | IdP, session, RBAC assignment | Trusting role fields in request body |
+| **Tenant/record scope** | Business authz, owner/assignment | Letting actor A share tenant B records |
+| **Classification** | Data catalog, label engine, policy | Trusting client-sent `PUBLIC` label |
+| **Data category** | Field classification, content scan | Treating all `INTERNAL` data identically |
+| **Purpose** | Purpose registry, authoritative workflow | User typing `"internal"` to bypass |
+| **Operation** | Real action API/event | Checking only UI button names |
+| **Recipient** | Directory, DSA registry, governed allowlist | Trusting email domains alone |
+| **Destination** | Cloud tenant, service, printer, endpoint inventory | Trusting self-declared device names |
+| **Device posture** | Trusted MDM/EDR/DLP agent signals | Equating VPN with managed devices |
+| **Volume** | Record/page/attachment counts, scoped behavior | Checking one file while user splits batches |
+| **Time** | Approvals, TTL, current roles | Keeping stale rights cached forever |
+| **Detector confidence** | Scanner and content type | Treating "no PII found" as "no PII exists" |
 
-### 4.1. Phân loại rủi ro không phải một số duy nhất
+### 4.1. Risk categorization is not a single number
 
-Một rule có thể dựa trên nhiều trục:
+Rules can combine multiple axes:
 
 ~~~text
 risk_context =
@@ -151,183 +151,183 @@ risk_context =
   + detection_confidence
 ~~~
 
-Dòng trên là biểu thức khái niệm, không phải phép cộng các điểm số vào một số duy nhất. Một **secret** không được phép chia sẻ không trở nên hợp lệ vì tổng điểm trung bình thấp.
+This is a conceptual expression, not summing scores into one scalar. An unauthorized **secret** never becomes permissible because an average score looks low.
 
-### 4.2. Không để low confidence tự mở quyền
+### 4.2. Never let low confidence auto-grant permissions
 
-Với file chưa quét được hoặc nhãn UNKNOWN, cần xử lý theo rủi ro: quarantine/review, giới hạn recipient hoặc chuyển workflow được quản lý. **Không kết luận safe chỉ vì detector trả về 0 match.**
+For unscannable files or `UNKNOWN` labels, act per risk: quarantine/review, restrict recipients, or route through managed workflows. **Never conclude safe simply because a detector returned 0 matches.**
 
-## 5. Các mức can thiệp từ nhẹ đến mạnh
+## 5. Intervention tiers from light to strict
 
-| Mức | Quyết định | User experience | Khi dùng có thể phù hợp |
+| Tier | Decision | User Experience | When Appropriate |
 |---|---|---|---|
-| **INFO** | Chỉ thông tin | Nhắc ngắn, không cản việc | Dữ liệu rủi ro thấp, user mới học policy |
-| **SOFT_WARNING** | Cảnh báo có tùy chọn hợp lệ | Nêu rủi ro, đề xuất sửa và có thể tiếp tục nếu policy cho | Chia sẻ được phép nhưng có yếu tố cần chú ý |
-| **WARN_WITH_JUSTIFICATION** | Cần lý do nghiệp vụ | Lý do được kiểm soát và validate | Trường hợp low/medium risk có policy cho ngoại lệ |
-| **REQUIRE_APPROVAL** | Chưa gửi trước khi được duyệt | Đưa workflow, trạng thái, người chịu trách nhiệm | Raw export hoặc recipient mới cần quyết định |
-| **AUTO_REMEDIATE** | Chuyển sang biến thể an toàn | Tạo báo cáo đã bỏ field, gợi ý trusted recipient | Có cách sửa rõ, ít gây gián đoạn |
-| **BLOCK** | Không cho thực hiện | Lý do và đường xử lý hợp lệ | Sai quyền, SECRET, kênh bị cấm, rủi ro không chấp nhận |
-| **QUARANTINE_REVIEW** | Không gửi khi thiếu bằng chứng | Tạm giữ trong vùng bảo vệ, cho biết phải làm gì | File không phân tích được hoặc policy thiếu dữ kiện |
-| **EMERGENCY_WORKFLOW** | Quy trình ngoại lệ có thẩm quyền | Scope, expiry, audit, approval/hậu kiểm | Tình huống đã có quy trình cấp đặc quyền |
+| **INFO** | Informational only | Brief reminder, non-blocking | Low-risk data, user learning policies |
+| **SOFT_WARNING** | Warning with valid choices | Explains risk, suggests fixes, continues if policy permits | Permitted sharing with cautionary factors |
+| **WARN_WITH_JUSTIFICATION** | Needs business rationale | Controlled, validated reason | Low/medium risk where policy allows exceptions |
+| **REQUIRE_APPROVAL** | Held pending approval | Shows workflow, status, accountable party | Raw exports or new recipients needing decision |
+| **AUTO_REMEDIATE** | Switches to safe variant | Generates field-stripped report, suggests trusted recipient | Clear fix available with low disruption |
+| **BLOCK** | Prohibited | Reason and valid alternative path | Wrong permissions, `SECRET`, banned channel, unacceptable risk |
+| **QUARANTINE_REVIEW** | Held due to missing proof | Protected hold, explains next steps | Uninspectable file or policy missing context |
+| **EMERGENCY_WORKFLOW** | Authorized exception flow | Scope, expiry, audit, approval/post-hoc review | Scenarios with formal privilege escalation paths |
 
-Không có thứ tự tuyến tính áp dụng cho mọi trường hợp. **Auto-remediate** chỉ tốt khi chắc chắn không phá nội dung cần gửi; có khi bắt buộc chọn **BLOCK** và yêu cầu người dùng tự chuẩn bị bản an toàn.
+No linear progression fits every case. **Auto-remediate** works only when guaranteed not to corrupt needed output; otherwise choose **BLOCK** and let users prepare safe artifacts.
 
-### 5.1. Justification không phải approval
+### 5.1. Justification is not approval
 
-Một nhân viên nhập:
+An employee types:
 
-> “Gửi cho đối tác để xử lý khách hàng”.
+> "Sending to partner to handle customer issue."
 
-Đây chỉ là **lời giải thích của người yêu cầu**, chưa chứng minh:
+That is merely the **requester's explanation**; it does not prove:
 
-- Đối tác đã được duyệt.
-- Có mục đích hợp lệ và hợp đồng tương ứng.
-- Các trường trong file cần thiết.
-- Actor có quyền chia sẻ.
-- Retention và downstream recipients đã được xác minh.
+- The partner is approved.
+- A valid purpose and matching contract exist.
+- All included fields are necessary.
+- The actor holds sharing permission.
+- Retention and downstream recipients were verified.
 
-Nếu policy không cho tự override, nhập lý do **không thể mở block**. Nếu được phép override trong scope thấp, vẫn phải giữ quyền, giới hạn, audit và đánh giá sau.
+If policy disallows self-override, entering a rationale **cannot lift a block**. Where scoped overrides are allowed, maintain permissions, limits, auditing, and post-hoc reviews.
 
-### 5.2. Confirm không phải consent hợp lệ mặc định
+### 5.2. Confirmation is not valid consent by default
 
-Bấm **Tôi đã hiểu** là tương tác UX. Nó không tự tạo căn cứ pháp lý, không đại diện cho sự đồng ý của chủ thể dữ liệu, và không thay thế authorization.
+Clicking **I understand** is a UX interaction. It creates no legal basis, never substitutes for data-subject consent, and never replaces authorization.
 
-## 6. Thiết kế một lời nhắc có ích
+## 6. Designing a helpful prompt
 
-Một thông điệp tốt thường có sáu phần:
+An effective message typically has six parts:
 
-1. **Tiêu đề theo hành động:** “Đang gửi dữ liệu ngoài tổ chức”.
-2. **Lý do ngắn gọn:** “Tệp này chứa dữ liệu liên hệ”.
-3. **Phạm vi cụ thể:** “Người nhận chưa có quyền nhận nhóm trường này”.
-4. **Hậu quả thực tế:** “Có thể tạo bản sao ngoài hệ thống”.
-5. **Hành động an toàn ưu tiên:** “Tạo bản đã loại dữ liệu liên hệ”.
-6. **Đường tiếp tục:** “Đổi người nhận / Hủy / Yêu cầu phê duyệt”.
+1. **Action-oriented title:** "Sending data outside the organization."
+2. **Concise reason:** "This file contains contact details."
+3. **Specific scope:** "The recipient is not authorized for this field group."
+4. **Practical consequence:** "May create unmanaged external copies."
+5. **Preferred safe action:** "Create a version without contact details."
+6. **Continuation paths:** "Change recipient / Cancel / Request approval."
 
-Tránh:
+Avoid:
 
-- Hiển thị nguyên nội dung PII bị phát hiện.
-- Đọc tên người bị nghi ngờ “vi phạm” trên màn hình chia sẻ.
-- Đưa mã policy nội bộ mà người dùng không hiểu.
-- Dùng modal ngăn tất cả thao tác khi có cách hướng dẫn nhẹ hơn.
-- Đưa quá nhiều lựa chọn không có hành động mặc định rõ.
-- Để một nút “Override anyway” không có điều kiện.
+- Displaying raw detected PII.
+- Accusing the person of suspected "violations" on shared screens.
+- Exposing opaque internal policy codes users cannot interpret.
+- Blocking everything with heavy modals when lighter guidance fits.
+- Listing too many options lacking a clear primary path.
+- Offering an unconditional "Override anyway" button.
 
-### 6.1. Chỉ cho biết mức cần biết
+### 6.1. Reveal only on a need-to-know basis
 
-Nếu detector phát hiện **PERSONAL_CONTACT_EMAIL** trong file, thông điệp có thể nói “có địa chỉ liên hệ” mà không hiện **linh.nguyen@example.test**. Nếu recipient là vendor chưa được duyệt, có thể nêu “đích ngoài tổ chức” thay vì hiển thị toàn bộ danh sách email người nhận trên một màn hình ghi hình chung.
+If detectors spot `PERSONAL_CONTACT_EMAIL`, state "contains contact addresses" without printing `linh.nguyen@example.test`. If the recipient is an unapproved vendor, say "external destination" rather than dumping full recipient lists onto potentially screen-shared displays.
 
-### 6.2. Giải thích theo nhiệm vụ, không theo thuật toán
+### 6.2. Explain in task terms, not algorithm terms
 
-Người dùng thường cần biết:
+Users generally need to hear:
 
-> “Bạn có thể gửi **báo cáo số lượng** thay cho danh sách khách hàng. Bản thay thế giữ lại tháng và số cuộc hẹn, không chứa email.”
+> "You can send the **count summary** instead of the customer roster. The alternative keeps months and appointment counts without emails."
 
-Họ không nhất thiết cần biết classifier dùng regex, fingerprint hay threshold nào. Những thông tin chuyên môn có thể nằm trong tài liệu admin, không cần đưa toàn bộ vào cảnh báo.
+They do not need to know whether classifiers used regex, fingerprints, or thresholds. Technical details belong in admin docs, not user alerts.
 
-### 6.3. Ngôn ngữ trung tính, không quy kết
+### 6.3. Neutral, non-accusatory language
 
-Nên: “Tệp có trường nhạy cảm và bên nhận chưa được phê duyệt”.
+Prefer: "This file contains sensitive fields and the recipient is unapproved."
 
-Tránh: “Bạn đang cố tình đánh cắp dữ liệu”.
+Avoid: "You are attempting to steal data."
 
-Cùng một action có thể là **vô tình chọn sai file**, **đổi quy trình nghiệp vụ**, hoặc **cố ý vượt chính sách**. Coaching cần hỗ trợ người dùng, còn điều tra hành vi phải theo quy trình và bằng chứng.
+The exact same action may stem from **picking the wrong file**, **a workflow shift**, or **intentional policy evasion**. Coaching assists users; behavioral investigations follow formal evidence-based procedures.
 
-## 7. Mẫu nội dung coaching cho các tình huống
+## 7. Sample coaching copy across scenarios
 
-### 7.1. Email bên ngoài có file khách hàng
+### 7.1. External email with customer file
 
-> **Kiểm tra tệp trước khi gửi.** Tệp đính kèm chứa dữ liệu liên hệ khách hàng. Bên nhận ngoài tổ chức chưa được phê duyệt cho nhóm dữ liệu này. Bạn có thể **Tạo báo cáo không có email**, **Thay người nhận** hoặc **Yêu cầu phê duyệt**. Bản thô chưa được gửi.
+> **Check file before sending.** The attachment contains customer contact details. The external recipient is not approved for this data group. You can **Generate report without emails**, **Change recipient**, or **Request approval**. The raw file has not been sent.
 
-**Chính sách:** BLOCK raw, đề xuất safer alternative; không có nút send anyway.
+**Policy:** `BLOCK` raw, suggest safer alternative; no send-anyway button.
 
-### 7.2. Chia sẻ public link
+### 7.2. Public link sharing
 
-> **Liên kết công khai có thể được chuyển tiếp.** Tài liệu này được phân loại INTERNAL. Hãy chọn **người nhận cụ thể** trong workspace được quản lý thay vì bật liên kết công khai.
+> **Public links can be forwarded.** This document is classified `INTERNAL`. Select **specific recipients** in the managed workspace instead of enabling a public link.
 
-**Chính sách:** chuyển từ public link sang recipient-scoped sharing khi policy cho phép.
+**Policy:** shift from public links to recipient-scoped sharing when policy permits.
 
-### 7.3. In ticket tại máy chung
+### 7.3. Printing tickets on shared printers
 
-> **Bản in có thể bị người khác lấy ở khay.** Ticket này chứa thông tin khách hàng. Hãy dùng **Bản in tóm tắt** và **máy in secure release** đã được duyệt.
+> **Printouts may be picked up from the tray.** This ticket contains customer details. Use the **Summary printout** and an approved **secure-release printer**.
 
-**Chính sách:** chỉ cho print-safe projection tại printer được xác minh; không xem ẩn nút Print là DLP đủ.
+**Policy:** permit only print-safe projections at verified printers; never equate hiding Print buttons with full DLP.
 
-### 7.4. Prompt AI bên ngoài
+### 7.4. External AI prompts
 
-> **Nội dung bạn sắp gửi chứa dữ liệu khách hàng.** Công cụ AI này chưa được duyệt cho dữ liệu ấy. Hãy **loại định danh**, dùng **công cụ được tổ chức phê duyệt** hoặc **hủy**. Nội dung hiện tại chưa được gửi.
+> **Your prompt contains customer details.** This AI tool is not approved for such data. **Remove identifiers**, switch to an **organization-approved tool**, or **cancel**. Nothing has been sent yet.
 
-**Chính sách:** BLOCK trước network boundary; không dùng coaching như lời cam kết rằng model sẽ tự bảo mật.
+**Policy:** `BLOCK` before network boundaries; never treat coaching as assuring model confidentiality.
 
-### 7.5. Copy tệp ra USB không quản lý
+### 7.5. Copying files to unmanaged USB
 
-> **Thiết bị lưu trữ này chưa được phê duyệt.** Tài liệu có dữ liệu CONFIDENTIAL. Sử dụng kho trao đổi nội bộ được quản lý hoặc gửi yêu cầu ngoại lệ nếu nghiệp vụ bắt buộc.
+> **This storage device is not approved.** The file contains `CONFIDENTIAL` data. Use the managed internal exchange store or request an exception if operationally mandatory.
 
-**Chính sách:** BLOCK nếu không có thẩm quyền; quản lý các luồng thay thế như cloud upload và file export.
+**Policy:** `BLOCK` without authority; govern parallel channels like cloud uploads and file exports.
 
-### 7.6. Phân tích cần số liệu tổng hợp
+### 7.6. Analytics needing only aggregates
 
-> **Bạn không cần danh sách email để hoàn thành báo cáo này.** Hãy chọn **Thống kê theo tháng** để dùng dữ liệu tổng hợp đã được phê duyệt.
+> **You do not need an email list for this report.** Select **Monthly statistics** to use approved aggregated data.
 
-**Chính sách:** giúp người dùng chọn data product tối thiểu; có thể là mặc định ngay từ đầu, không cần popup.
+**Policy:** guide users to minimal data products—ideally as the default option, avoiding popups altogether.
 
-### 7.7. Detector không chắc
+### 7.7. Uncertain detector results
 
-> **Chưa thể xác minh nội dung tệp.** Tài liệu chứa các trang scan chưa được kiểm tra. Không thể chia sẻ ngoài workspace lúc này. Hãy chuyển tệp qua quy trình kiểm tra tài liệu hoặc dùng bản tóm tắt đã duyệt.
+> **Unable to verify file contents.** This document contains uninspected scanned pages and cannot leave the workspace now. Route through the document review workflow or use an approved summary.
 
-**Chính sách:** QUARANTINE/REVIEW, không coi thiếu kết quả scan là an toàn.
+**Policy:** `QUARANTINE/REVIEW`, never equating missing scan results with safety.
 
-## 8. Safer alternatives: kỹ thuật coaching hiệu quả nhất
+## 8. Safer alternatives: the highest-leverage coaching technique
 
-Người dùng thường đang muốn hoàn thành nhiệm vụ chính đáng. Một lời nhắc chỉ nói “không” dễ khiến họ thử đường khác. **Safer alternative** đưa ra một đường vẫn đạt mục tiêu nhưng giảm dữ liệu.
+Users usually try to complete legitimate work. A prompt that only says "no" nudges them toward alternate routes. **Safer alternatives** offer a compliant way to finish the task with minimized data.
 
-| Người dùng muốn | Nguy cơ ở cách ban đầu | Thay thế an toàn hơn |
+| User Goal | Risk in Original Approach | Safer Alternative |
 |---|---|---|
-| Gửi báo cáo lỗi cho vendor | CSV có email và ghi chú | Export mã lỗi/phiên bản/request ref an toàn |
-| Nhờ AI giải thích stack trace | Prompt chứa token và contact | Sanitized stack trace và approved AI endpoint |
-| In phiếu lịch | In cả hồ sơ khách hàng | Print view chỉ có mã lịch, thời gian, trạng thái |
-| Chia sẻ tài liệu với team | Public link không hạn chế | Người nhận đã xác minh, link scoped/expiring |
-| Gửi file cho đồng nghiệp | File có data của tenant khác | Projection theo tenant/workflow |
-| Điều tra case | Full DB export | Case-scoped query hoặc report đã được duyệt |
-| Demo sản phẩm | Dùng dump production | Synthetic dataset |
-| Gửi file backup | Chia sẻ khóa/ciphertext ngoài scope | DR workflow có quyền và key management |
-| Đo chất lượng dịch vụ | Log raw request có email | Structured metrics theo route/error code |
-| Cung cấp tài liệu ký | Upload PDF chứa metadata bí mật | True redaction và output verification |
+| Send error report to vendor | CSV holds emails and notes | Export safe error codes/versions/request refs |
+| Ask AI to explain stack trace | Prompt holds tokens and contacts | Sanitized stack trace via approved AI endpoint |
+| Print appointment slip | Prints full customer profile | Print view with booking ref, time, status only |
+| Share document with team | Unrestricted public link | Verified recipients, scoped/expiring link |
+| Send file to colleague | File holds other tenants' data | Tenant/workflow-scoped projection |
+| Investigate case | Full DB export | Case-scoped query or approved report |
+| Product demo | Production database dump | Synthetic dataset |
+| Send backup file | Sharing keys/ciphertext out of scope | Authorized DR workflow and key management |
+| Measure service quality | Raw request logs with emails | Structured metrics by route/error code |
+| Supply signed document | Upload PDF holding secret metadata | True redaction and output verification |
 
-### 8.1. Tạo phương án thay thế ngay trong hệ thống
+### 8.1. Build safer alternatives directly into the system
 
-Nếu người dùng có thể chọn **Tạo bản dành cho vendor**, ứng dụng nên:
+When users select **Generate vendor-safe copy**, the app should:
 
-1. Kiểm tra actor, tenant, record scope và purpose.
-2. Chọn dữ liệu tối thiểu bằng field allowlist.
-3. Redact free text/attachments khi thuộc phạm vi.
-4. Xác minh recipient và data schedule.
-5. Kiểm tra output thực tế.
-6. Tạo file hoặc response với classification và retention phù hợp.
-7. Gửi qua kênh đã được phê duyệt.
-8. Ghi metadata về quyết định mà không lưu raw payload vào audit.
+1. Verify actor, tenant, record scope, and purpose.
+2. Project minimal data via field allowlists.
+3. Redact free text/attachments where in scope.
+4. Verify recipient and data schedule.
+5. Inspect actual output.
+6. Emit file or response with fitting classification and retention.
+7. Transmit through an approved channel.
+8. Log decision metadata without raw payloads.
 
-Không chỉ yêu cầu người dùng “hãy tự xóa cột email trong Excel”. Người dùng có thể quên cột, hidden sheet hoặc metadata. Nếu thao tác lặp lại thường xuyên, **tự động hóa bản an toàn** đáng tin hơn nhắc nhớ bằng văn bản.
+Never merely tell users "delete the email column in Excel yourself." Humans overlook columns, hidden sheets, or metadata. For recurring tasks, **automating safe variants** beats textual reminders.
 
-## 9. Coaching theo rủi ro: tránh cảnh báo quá nhiều
+## 9. Risk-based coaching: avoiding alert fatigue
 
-**Alert fatigue** xuất hiện khi hệ thống phát quá nhiều cảnh báo chung, sai hoặc lặp lại. Người dùng có thể hình thành thói quen bấm qua mà không đọc.
+**Alert fatigue** sets in when systems fire frequent generic, wrong, or repetitive prompts. Users learn to click through blindly.
 
-Các yếu tố cần xét:
+Factors to weigh:
 
-- Số cảnh báo trong một workflow.
-- Tỷ lệ false positives/ambiguous classifications.
-- Mức nghiêm trọng thực của hành động.
-- Có phương án sửa tự động hay không.
-- Có phải việc thường gặp và đã có approval trong scope?
-- Người dùng có đang hoàn thành nhiệm vụ khẩn cấp?
-- Cảnh báo có nêu thông tin mới hay chỉ lặp lại?
-- Có thay đổi dữ liệu, recipient hoặc policy giữa hai lần nhắc không?
+- Number of prompts in a single workflow.
+- False positive/ambiguous classification rates.
+- Actual severity of the action.
+- Whether an automated fix exists.
+- Whether the task is routine and already holds scoped approval.
+- Whether the user handles an urgent duty.
+- Whether the alert adds new info or repeats noise.
+- Whether data, recipients, or policies changed since the last prompt.
 
-### 9.1. Không dùng suppression để làm yếu policy
+### 9.1. Never use suppression to weaken policy
 
-Có thể giới hạn **thông điệp mang tính giáo dục**, nhưng không được tự động bỏ qua block hoặc approval chỉ vì người dùng đã xem một cảnh báo trước đó.
+You may throttle **educational explanations**, yet never auto-skip blocks or approvals simply because a user acknowledged an earlier warning.
 
-Ví dụ:
+Example:
 
 ~~~text
 SUPPRESS_DUPLICATE_EXPLANATION:
@@ -339,103 +339,103 @@ NEVER_SUPPRESS_ENFORCEMENT:
     high-risk data rule, expiry/revocation check
 ~~~
 
-Một thay đổi nhỏ như thêm người nhận ngoài tổ chức phải khiến policy **đánh giá lại**, không dùng kết quả “đã xác nhận” cũ.
+Even a minor change—like adding an external recipient—must **re-evaluate** policy rather than reusing old confirmations.
 
-### 9.2. Ưu tiên biến việc an toàn thành mặc định
+### 9.2. Make safe workflows the default
 
-Nếu 95% báo cáo chỉ cần aggregate, thiết kế nút mặc định **Xuất thống kê** thay vì nút **Xuất mọi bản ghi** rồi hiện cảnh báo mỗi lần. Coaching hỗ trợ nhưng không thay thế cải tiến kiến trúc và UX.
+If 95% of reports need only aggregates, make **Export summary** the primary button instead of **Export all records** followed by constant warnings. Coaching supports—never replaces—sound architecture and UX.
 
-## 10. Chính sách theo kênh: không giả định tất cả tích hợp giống nhau
+## 10. Channel-specific policies: never assume all integrations behave identically
 
-Các điểm thực thi có khác biệt:
+Enforcement points differ:
 
-| Lớp | Có thể thực hiện | Giới hạn phải xác minh |
+| Layer | Capable Of | Limits Requiring Verification |
 |---|---|---|
-| Application backend | Kiểm tra quyền, giảm field trước export | Không kiểm soát file đã tải và mở trong app khác |
-| Email gateway | Kiểm tra người nhận, attachment và policy | Phụ thuộc routing, mã hóa và content inspection |
-| Managed endpoint agent | Giám sát clipboard/USB/print/upload được hỗ trợ | Không bao phủ mọi OS/app/BYOD/offline |
-| Cloud/SaaS DLP | Chính sách theo file/link/label/recipient | Khả năng can thiệp phụ thuộc SaaS API và tenant |
-| Browser extension/enterprise browser | Một số hành động web trong phạm vi | Có thể bỏ sót ứng dụng native hoặc trình duyệt khác |
-| Print server/DLP | Quản lý job, printer và secure release | Không ngăn mọi screenshot/camera |
-| AI gateway | Kiểm tra prompt/attachment trước model endpoint | Không tự kiểm soát mọi công cụ AI bên ngoài |
-| CASB/SSE controls | Một số luồng cloud/remote theo mô hình sản phẩm | Không giả định 100% inspection với mọi giao thức |
-| Audit/analytics | Đo policy và cải tiến | Không nên dùng làm kho bản sao nội dung |
+| Application backend | Authz checks, stripping fields pre-export | Cannot govern downloaded files opened elsewhere |
+| Email gateway | Checking recipients, attachments, and policies | Depends on routing, encryption, and inspection |
+| Managed endpoint agent | Monitoring supported clipboard/USB/print/uploads | Misses unsupported OSes/apps/BYOD/offline |
+| Cloud/SaaS DLP | Policies by file/link/label/recipient | Control depends on SaaS APIs and tenants |
+| Browser extension/enterprise browser | Select in-scope web actions | Misses native apps or alternate browsers |
+| Print server/DLP | Managing jobs, printers, and secure release | Cannot stop screenshots/cameras |
+| AI gateway | Inspecting prompts/attachments pre-model endpoint | Cannot control external shadow AI tools |
+| CASB/SSE controls | Select cloud/remote flows per product model | Never assume 100% inspection across all protocols |
+| Audit/analytics | Measuring and refining policies | Must not become content copy stores |
 
-**Phải kiểm thử từng đường dữ liệu thực tế**. Không thể nói “bật user coaching là đã chặn mọi thao tác chia sẻ”, nhất là với thiết bị không quản lý hoặc kênh ngoài tổ chức.
+**Test every real data path.** Never state "enabling user coaching blocks all improper sharing," especially on unmanaged devices or external channels.
 
-### 10.1. Coaching sau khi gửi là quá muộn để ngăn
+### 10.1. Post-send coaching is too late to prevent
 
-Nếu prompt đã đến model provider rồi popup mới xuất hiện, đó là thông báo **sau khi dữ liệu đã rời hệ thống**, không phải pre-send prevention. Tương tự, scan hậu kiểm trên cloud bucket không đảm bảo file chưa từng được bên khác tải.
+If a prompt already reached a model provider before the popup appears, that is **post-egress notification**, not pre-send prevention. Similarly, post-upload bucket scans do not guarantee nobody downloaded the file first.
 
-Một chính sách có thể dùng hậu kiểm để phát hiện và khắc phục, nhưng phải mô tả đúng khả năng, không báo “blocked before transfer” nếu không có bằng chứng.
+Policies may use post-hoc detection for remediation, yet must describe capabilities accurately—never reporting `"blocked before transfer"` without proof.
 
-## 11. Mô hình quyết định: User action → DLP policy → coaching
+## 11. Decision model: user action → DLP policy → coaching
 
 ~~~mermaid
 flowchart TD
-    A["User chuẩn bị Send/Share/Export/Print"] --> B["Kiểm tra identity + role + record scope"]
+    A["User initiates Send/Share/Export/Print"] --> B["Check identity + role + record scope"]
     B --> C["Classification + data categories + purpose"]
     C --> D["Recipient / destination / device posture"]
     D --> E["Evaluate policy + detector confidence"]
     E --> F{"Decision"}
-    F -- "ALLOW" --> G["Thực thi trong scope + audit metadata"]
-    F -- "WARN" --> H["Coaching: lý do + lựa chọn an toàn"]
-    F -- "APPROVAL" --> I["Giữ giao dịch, tạo request có scope"]
-    F -- "BLOCK" --> J["Không truyền; hướng dẫn cách sửa"]
+    F -- "ALLOW" --> G["Execute in scope + audit metadata"]
+    F -- "WARN" --> H["Coaching: reason + safe options"]
+    F -- "APPROVAL" --> I["Hold transaction, create scoped request"]
+    F -- "BLOCK" --> J["No transfer; guide remediation"]
     F -- "UNKNOWN" --> K["Quarantine/review"]
-    H --> L{"Người dùng chọn?"}
-    L -- "Sửa/đổi data hoặc recipient" --> M["Tạo payload mới + đánh giá lại"]
+    H --> L{"User choice?"}
+    L -- "Fix/change data or recipient" --> M["Build new payload + re-evaluate"]
     M --> B
-    L -- "Hủy" --> N["Không truyền + dọn bản tạm"]
-    L -- "Tiếp tục nếu policy cho" --> O["Xác minh quyền/expiry và audit"]
+    L -- "Cancel" --> N["No transfer + clean temp copies"]
+    L -- "Proceed if policy allows" --> O["Verify rights/expiry and audit"]
     O --> G
-    I --> P["Approval có thẩm quyền"]
-    P --> Q{"Hợp lệ và còn hiệu lực?"}
-    Q -- "Không" --> J
-    Q -- "Có" --> M
+    I --> P["Authorized approval"]
+    P --> Q{"Valid and active?"}
+    Q -- "No" --> J
+    Q -- "Yes" --> M
 ~~~
 
-**Điểm bảo mật:** Một cảnh báo không được thay thế policy enforcement. Mọi thay đổi về file, trường, người nhận hoặc thiết bị phải được **đánh giá lại**; không được tái sử dụng kết quả cũ để gửi payload mới.
+**Security point:** Warnings never replace policy enforcement. Any edit to files, fields, recipients, or devices must trigger **re-evaluation**; never reuse prior decisions for altered payloads.
 
-## 12. Thiết kế một policy catalog cho user coaching
+## 12. Designing a policy catalog for user coaching
 
-Policy cần đủ rõ để người dùng hiểu, đủ chặt để hệ thống không cho vượt quyền, và đủ version để kiểm tra khi có thay đổi.
+Policies must be clear enough for users to understand, strict enough to prevent privilege bypass, and versioned for audits on change.
 
-Ví dụ metadata:
+Sample metadata:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **policy_id/version** | Quy định và phiên bản được áp |
-| **owner** | Người chịu trách nhiệm |
-| **asset/category/label** | Dữ liệu nào thuộc phạm vi |
-| **purpose** | Mục đích xử lý đã duyệt |
+| **policy_id/version** | Applied rule and version |
+| **owner** | Accountable party |
+| **asset/category/label** | In-scope data |
+| **purpose** | Approved processing purpose |
 | **operation/channel** | Send, share, print, export, prompt |
 | **actor_scope** | Role, tenant, assignment |
-| **recipient_condition** | Bên nhận và hợp đồng/allowlist |
+| **recipient_condition** | Recipients and agreements/allowlists |
 | **destination_condition** | Device, cloud tenant, printer, AI endpoint |
-| **enforcement** | DENY/WARN/APPROVAL/ALLOW |
-| **message_template** | Giải thích không chứa payload |
-| **safe_actions** | Sửa/giảm dữ liệu/đổi kênh |
-| **override_policy** | Có được tự tiếp tục không |
-| **justification_requirements** | Nếu cần, điều kiện và thời hạn |
-| **exception_expiry** | Giới hạn tạm |
-| **audit_policy** | Metadata được phép lưu |
-| **retention_policy** | Vòng đời event, temp copies |
-| **test_cases** | Những tình huống phải kiểm chứng |
+| **enforcement** | `DENY`/`WARN`/`APPROVAL`/`ALLOW` |
+| **message_template** | Explanation free of payloads |
+| **safe_actions** | Fix/minimize data/switch channel |
+| **override_policy** | Whether user continuation is allowed |
+| **justification_requirements** | Conditions and bounds if needed |
+| **exception_expiry** | Temporary duration limit |
+| **audit_policy** | Permitted metadata |
+| **retention_policy** | Lifecycle of events, temp copies |
+| **test_cases** | Scenarios that must pass |
 
-### 12.1. Default khi không rõ
+### 12.1. Defaults when context is unclear
 
-- Unknown data label không tự thành PUBLIC.
-- Unknown recipient không tự là người nhận hợp lệ.
-- Unknown purpose không được dùng làm lý do chia sẻ.
-- File không scan được không tự được coi sạch.
-- Policy service timeout không được tự fail-open đối với dữ liệu nhạy cảm.
-- Một approval cũ không tự có hiệu lực với payload/recipient mới.
-- Không có workflow override thì người dùng không được tự vượt block.
+- Unknown data labels never default to `PUBLIC`.
+- Unknown recipients are never treated as valid recipients.
+- Unknown purposes cannot justify sharing.
+- Unscannable files are never assumed clean.
+- Policy service timeouts must not fail-open for sensitive data.
+- Prior approvals never carry over to altered payloads/recipients.
+- Without an explicit override workflow, users cannot bypass blocks.
 
-## 13. YAML minh họa: DLP coaching theo hành động
+## 13. Illustrative YAML: action-based DLP coaching
 
-YAML dưới đây là **schema giáo dục**, không phải cấu hình mặc định của một DLP vendor hay Spring Security.
+The YAML below is an **educational schema**, not a default config for a DLP vendor or Spring Security.
 
 ~~~yaml
 policy_id: BOOKING_DLP_USER_COACHING_V1
@@ -563,17 +563,17 @@ governance:
   disable_policy_without_approval: false
 ~~~
 
-**APPROVED_EXAMPLE** chỉ là nhãn ví dụ. Một rule trong YAML không chứng minh email gateway hoặc endpoint agent đã thực thi đúng; phải đo payload tại **điểm gửi thật**. Các giá trị như **REQUIRE_SECURE_RELEASE** cần được ánh xạ thành hành vi cụ thể ở print infrastructure, không chỉ cảnh báo bằng chữ.
+`APPROVED_EXAMPLE` is merely an example tag. Rules in YAML do not prove email gateways or endpoint agents enforce them; measure payloads at **real egress points**. Values such as `REQUIRE_SECURE_RELEASE` must map to real behavior in print infrastructure rather than text warnings alone.
 
-### 13.1. Tránh policy mơ hồ
+### 13.1. Avoid vague policies
 
-Không nên có rule “Nếu dữ liệu nhạy cảm thì show popup và cho người dùng chọn tiếp tục”. Cần nói rõ **nhãn nào, thao tác nào, người nhận nào, điều kiện role/purpose nào**, và khi nào **không có override**.
+Never write "If data is sensitive, show a popup and let the user continue." Specify **which label, which operation, which recipient, which role/purpose conditions**, and where **overrides are prohibited**.
 
-### 13.2. Phân biệt policy version và message version
+### 13.2. Separate policy version and message version
 
-Policy version thể hiện quyết định/điều kiện. Message template version thể hiện câu chữ, localization và accessibility. Cả hai cần được version và test; thay message không được vô tình thay quyền.
+Policy versions govern decisions/conditions. Message template versions govern wording, localization, and accessibility. Version and test both; editing copy must never accidentally alter permissions.
 
-## 14. Pseudocode: quyết định coaching với enforcement độc lập
+## 14. Pseudocode: coaching decisions with independent enforcement
 
 ~~~text
 prepareDataTransfer(actor, assetRef, purposeId, recipientRef, operation):
@@ -636,32 +636,32 @@ prepareDataTransfer(actor, assetRef, purposeId, recipientRef, operation):
     return blocked("UNSUPPORTED_POLICY_DECISION")
 ~~~
 
-Pseudocode **không phải triển khai production**. Nó thể hiện một nguyên tắc quan trọng: **coaching là UI phản hồi từ policy**, còn lệnh gửi/xuất dữ liệu phải được xác minh trong service hoặc DLP enforcement point.
+This pseudocode **is not production code**. It highlights an essential rule: **coaching is the UI presentation of a policy decision**, while actual sending/exporting must be verified inside services or DLP enforcement points.
 
-### 14.1. Lý do không thể tin quyết định trong browser
+### 14.1. Why browser decisions cannot be trusted
 
-Một client có thể sửa request hoặc replay token. Nếu backend tin trường **userClickedContinue=true**, người dùng có thể tránh bước kiểm tra.
+Clients can tamper with requests or replay tokens. If a backend trusts `userClickedContinue=true`, checks can be bypassed.
 
-Thay vào đó:
+Instead:
 
-- Server tự xác minh identity.
-- Ticket tiếp tục phải gắn với actor, asset/source version, operation, recipient và policy.
-- Ticket có expiry ngắn, single-use nếu phù hợp.
-- Khi hoàn tất, server đánh giá lại quyền, dữ liệu và người nhận.
-- Không dùng ticket cho tenant/file/recipient khác.
-- Không log raw document trong ticket.
+- Server verifies identity itself.
+- Continuation tickets must bind actor, asset/source version, operation, recipient, and policy.
+- Tickets carry short expirations and single-use semantics where appropriate.
+- Upon completion, the server re-evaluates rights, data, and recipients.
+- Never reuse tickets across tenants/files/recipients.
+- Never log raw documents inside tickets.
 
-### 14.2. TOCTOU và dữ liệu thay đổi giữa cảnh báo và gửi
+### 14.2. TOCTOU and data changing between warning and send
 
-Nếu người dùng được cảnh báo cho file phiên bản A nhưng sau đó thay bằng file B chứa secret, bước **Continue** không được dùng kết quả cũ. Re-evaluate dựa trên **file fingerprint, version/ETag, destination và current policy** là cần thiết; fingerprint chỉ là tín hiệu ràng buộc nội dung, không tự cấp quyền.
+If a user receives a warning on file version A and swaps in file B holding a secret, **Continue** must not rely on the old result. Re-evaluate using **file fingerprint, version/ETag, destination, and current policy**; fingerprints serve to bind content integrity, never to grant permissions.
 
-## 15. Kiến trúc tách policy decision, coaching và thực thi
+## 15. Architecture separating policy decisions, coaching, and execution
 
-Một thiết kế chia trách nhiệm:
+A design separating responsibilities:
 
 ~~~mermaid
 flowchart TD
-    A["Actor chuẩn bị hành động"] --> B["Application / Endpoint PEP"]
+    A["Actor initiates action"] --> B["Application / Endpoint PEP"]
     B --> C["Trusted identity + role/tenant/purpose"]
     B --> D["Data label / content categories"]
     B --> E["Recipient/destination registry"]
@@ -687,24 +687,24 @@ flowchart TD
     I --> R
 ~~~
 
-Trong kiến trúc này:
+In this architecture:
 
-- **PDP:** đánh giá chính sách.
-- **PEP:** thực thi chặn/cho phép tại đường dữ liệu.
-- **Coaching UI:** giải thích và hỗ trợ lựa chọn.
-- **Approval service:** quyết định ngoại lệ theo thẩm quyền.
-- **Audit/feedback:** ghi metadata cần thiết để rà soát.
-- **Data owner/purpose registry:** cung cấp phạm vi nghiệp vụ.
+- **PDP:** evaluates policy.
+- **PEP:** enforces block/allow on the data path.
+- **Coaching UI:** explains and presents choices.
+- **Approval service:** decides exceptions under authority.
+- **Audit/feedback:** logs metadata needed for reviews.
+- **Data owner/purpose registry:** supplies business scope.
 
-**Đừng nhầm giao diện xuất hiện popup với việc đã đặt PEP đúng vị trí.**
+**Never confuse a popup appearing in the UI with placing a PEP in the right spot.**
 
-## 16. Spring Boot: API trả quyết định coaching, không trao quyền tự do gửi
+## 16. Spring Boot: API returning coaching decisions without granting free send
 
-Một ứng dụng có thể dùng Spring Security để kiểm tra authority, rồi gọi dịch vụ policy xác minh **purpose, asset, tenant, recipient và classification** trước khi gửi file. **Quyết định trong UI không thay thế việc kiểm tra tại endpoint thực thi**.
+An app can use Spring Security for authority checks, then call a policy service verifying **purpose, asset, tenant, recipient, and classification** pre-send. **UI decisions never replace checks at the execution endpoint.**
 
-### 16.1. Mô hình request/response
+### 16.1. Request/response model
 
-Request khái niệm:
+Conceptual request:
 
 ~~~json
 {
@@ -716,7 +716,7 @@ Request khái niệm:
 }
 ~~~
 
-Response an toàn:
+Safe response:
 
 ~~~json
 {
@@ -736,11 +736,11 @@ Response an toàn:
 }
 ~~~
 
-Response **không chứa email khách hàng, đoạn văn bản trùng match, full file hoặc secret**. Các identifier có thể là metadata có khả năng liên kết và phải được bảo vệ phù hợp.
+The response **must not include customer emails, matched text snippets, full files, or secrets**. Even identifiers can be linkable metadata requiring appropriate protection.
 
-### 16.2. Java: service điều phối quyết định có điều kiện
+### 16.2. Java: service orchestrating conditional decisions
 
-Ví dụ sau mang tính kiến trúc, dùng những interface giả định để chỉ trách nhiệm. Nó **không phải chương trình có thể chạy độc lập**.
+The example is architectural, using hypothetical interfaces to illustrate responsibilities. It **is not a standalone runnable program**.
 
 ~~~java
 @Service
@@ -770,7 +770,7 @@ public class DlpCoachingService {
             Authentication principal,
             ShareRequest request) {
 
-        // Không lấy tenant/role/classification từ request làm nguồn tin.
+        // Never trust tenant/role/classification directly from request.
         TrustedActor actor = TrustedActor.fromAuthentication(principal);
 
         VerifiedAsset asset = assetCatalog.requireAuthorizedMetadata(
@@ -806,26 +806,26 @@ public class DlpCoachingService {
                 decision.reasonCode()
         );
 
-        // Chỉ trả message key và action đã allowlist.
+        // Return only allowlisted message keys and safe actions.
         return CoachingResult.fromApprovedTemplate(decision);
     }
 }
 ~~~
 
-**Chưa đủ để cho phép gửi.** Một endpoint thực thi như **completeShare** phải kiểm tra lại:
+**Not enough by itself to allow sending.** An execution endpoint such as `completeShare` must recheck:
 
-- Actor và role đang có hiệu lực.
-- Source version/fingerprint của file.
-- Tenant, record và field scope.
-- Purpose và recipient hiện tại.
-- Decision/approval ticket đúng operation, còn hạn, chưa dùng.
-- Classification và policy mới nhất.
-- Kết quả output validation và destination thực tế.
+- Active actor and role.
+- File source version/fingerprint.
+- Tenant, record, and field scope.
+- Current purpose and recipient.
+- Decision/approval ticket matching operation, unexpired, unused.
+- Latest classification and policy.
+- Output validation results and actual destination.
 
-### 16.3. Phản ví dụ: tin cờ của client
+### 16.3. Anti-example: trusting client flags
 
 ~~~java
-// KHÔNG NÊN: client có thể gửi approved=true mà không được duyệt.
+// DO NOT: client can send approved=true without real approval.
 public void sendReport(ShareRequest request) {
     if (request.approved()) {
         vendorClient.upload(repository.getFullReport(request.assetRef()));
@@ -833,11 +833,11 @@ public void sendReport(ShareRequest request) {
 }
 ~~~
 
-Đây là lỗi authorization. Một lời nhắc và checkbox không biến client thành policy authority. Cần **server-side decision** tại đường dữ liệu thực, tránh gửi raw report trước khi xác minh.
+This is an authorization bug. Prompts and checkboxes do not make the client a policy authority. Enforce **server-side decisions** on the real data path instead of sending raw reports pre-verification.
 
-## 17. UX state machine: sửa dữ liệu thì phải đánh giá lại
+## 17. UX state machine: data edits require re-evaluation
 
-Một luồng coaching có thể gồm:
+A coaching flow can include:
 
 ~~~text
 IDLE
@@ -854,54 +854,54 @@ IDLE
   -> COMPLETED / FAILED / PARTIAL / UNKNOWN
 ~~~
 
-### 17.1. Không dùng một trạng thái “Success” cho mọi việc
+### 17.1. Never use one "Success" state for everything
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **WARNING_SHOWN** | Người dùng đã được hiển thị thông điệp |
-| **USER_ACKNOWLEDGED** | Người dùng tương tác xác nhận |
-| **USER_CHOSE_SAFE_ACTION** | Người dùng chọn hành động an toàn |
-| **SAFE_OUTPUT_VERIFIED** | Output đã được kiểm chứng theo policy |
-| **APPROVAL_PENDING** | Đã gửi yêu cầu, chưa được phép thực thi |
-| **APPROVAL_GRANTED** | Có phê duyệt cho scope được nêu |
-| **TRANSFER_SUBMITTED** | Đã gửi yêu cầu tới gateway hoặc recipient |
-| **TRANSFER_COMPLETED** | Có bằng chứng hoàn thành trong phạm vi khả năng |
-| **TRANSFER_BLOCKED** | Thao tác bị chặn tại enforcement point |
-| **TRANSFER_UNKNOWN** | Không rõ đích đã nhận hay chưa |
-| **USER_CANCELED** | Người dùng hủy, cần dọn dữ liệu tạm khi có |
+| **WARNING_SHOWN** | User was shown the message |
+| **USER_ACKNOWLEDGED** | User interacted with confirmation |
+| **USER_CHOSE_SAFE_ACTION** | User selected a safe option |
+| **SAFE_OUTPUT_VERIFIED** | Output verified compliant with policy |
+| **APPROVAL_PENDING** | Request submitted; execution not yet permitted |
+| **APPROVAL_GRANTED** | Approval exists for stated scope |
+| **TRANSFER_SUBMITTED** | Request sent to gateway or recipient |
+| **TRANSFER_COMPLETED** | Completion evidence exists within observable scope |
+| **TRANSFER_BLOCKED** | Action blocked at enforcement point |
+| **TRANSFER_UNKNOWN** | Unclear whether destination received data |
+| **USER_CANCELED** | User canceled; temporary data cleaned where applicable |
 
-**Acknowledged** không có nghĩa **authorized**; **authorized** không có nghĩa **delivered**; **blocked** không đảm bảo bản sao cũ đã được xóa.
+**Acknowledged** does not mean **authorized**; **authorized** does not mean **delivered**; **blocked** does not guarantee prior copies were deleted.
 
-### 17.2. Retry và tính idempotent
+### 17.2. Retries and idempotency
 
-Một user có thể bấm **Gửi** hai lần khi màn hình chậm, hoặc client retry sau lỗi mạng. Cần:
+A user may click **Send** twice on a slow screen, or clients retry after network errors. Enforce:
 
-- Idempotency key cho tác vụ phù hợp.
-- Kiểm tra payload/source version ở mỗi lần retry.
-- Không tạo hai export/send nếu chỉ một lần được phép.
-- Không tái dùng override sau khi thay recipient.
-- Tránh để background worker thực thi khi approval đã bị thu hồi.
-- Log đúng trạng thái **PARTIAL/UNKNOWN** nếu không biết vendor đã nhận dữ liệu chưa.
+- Idempotency keys on appropriate actions.
+- Payload/source-version checks on every retry.
+- Avoid creating two exports/sends when only one is allowed.
+- Never reuse overrides after changing recipients.
+- Prevent background workers from running after approval revocation.
+- Log `PARTIAL/UNKNOWN` accurately when vendor receipt is unconfirmed.
 
-### 17.3. Cancel cần có ý nghĩa thật
+### 17.3. Cancel must mean something real
 
-Nút **Hủy** phải thực sự ngăn send job nếu chưa vượt ranh giới. Nếu job đã được submit hoặc dữ liệu đã gửi trước cảnh báo, UI phải mô tả trung thực và có workflow containment khác, không giả vờ cancel đã thu hồi dữ liệu.
+The **Cancel** button must genuinely stop send jobs that have not crossed the boundary. If a job already submitted or data went out before the warning, the UI must state so honestly and trigger containment rather than pretending Cancel recalled the data.
 
-## 18. Justification và ngoại lệ: quản trị đúng phạm vi
+## 18. Justification and exceptions: governing proper scope
 
-Một chính sách có thể cho **WARN_WITH_JUSTIFICATION** đối với một số chia sẻ nội bộ rủi ro thấp. Nhưng cần tiêu chí định nghĩa rõ.
+Policies can allow `WARN_WITH_JUSTIFICATION` for low-risk internal sharing, subject to clear criteria.
 
-### 18.1. Thu thập lý do tối thiểu
+### 18.1. Minimal rationale collection
 
-Nên dùng **reason codes** có nghĩa vụ công việc, ví dụ:
+Prefer structured **reason codes** tied to business duties, for instance:
 
-- **APPROVED_WORKFLOW** — Luồng đã được duyệt và tài liệu đúng scope.
-- **VERIFIED_CUSTOMER_REQUEST** — Yêu cầu từ chủ thể được xác minh.
-- **APPROVED_CASE_HANDOFF** — Chuyển giao case trong phạm vi được duyệt.
+- `APPROVED_WORKFLOW` — Pre-approved flow and scoped document.
+- `VERIFIED_CUSTOMER_REQUEST` — Request from a verified data subject.
+- `APPROVED_CASE_HANDOFF` — Case handoff within approved scope.
 
-Trường free text nếu cần bổ sung phải có hướng dẫn **không nhập email/PII, secret hoặc full document**. Hệ thống không được tự coi người chọn reason code là có thẩm quyền.
+Optional free-text fields must warn users **not to enter emails/PII, secrets, or full documents**. Never treat picking a reason code as granting authority.
 
-### 18.2. Nội dung một approval ticket
+### 18.2. Approval ticket contents
 
 ~~~json
 {
@@ -918,156 +918,156 @@ Trường free text nếu cần bổ sung phải có hướng dẫn **không nh�
 }
 ~~~
 
-Không cần đính kèm raw file vào approval request nếu reviewer chỉ cần **metadata và preview đã giảm dữ liệu**. Nếu bắt buộc xem nội dung nhạy cảm để phê duyệt, phải dùng kênh kiểm soát riêng.
+Do not attach raw files to approval tickets when reviewers need only **metadata and data-reduced previews**. If viewing sensitive content is mandatory to approve, use a dedicated controlled review channel.
 
-### 18.3. Approval không tự chuyển quyền sang vendor
+### 18.3. Internal approval does not grant vendor rights
 
-Ngay cả khi một quản lý phê duyệt nghiệp vụ, cần xác minh **bên nhận có thuộc thỏa thuận/phạm vi chia sẻ được phép**. Một approval nội bộ không tự tạo quyền pháp lý hoặc hợp đồng cho recipient mới.
+Even if a manager approves business need, verify **the recipient is covered by an approved sharing agreement/scope**. Internal approval alone creates no contractual or lawful basis for a new recipient.
 
-### 18.4. Quyền đặc biệt và break-glass
+### 18.4. Privileged access and break-glass
 
-Với tình huống khẩn cấp đã có quy trình, có thể dùng:
+For emergencies with pre-defined procedures, require:
 
-- Thẩm quyền và lý do xác định.
-- Xác thực mạnh.
-- Giới hạn asset, recipient, operation, time.
-- Approval hoặc hậu kiểm tương xứng.
-- Audit metadata và cảnh báo.
-- Thu hồi tự động.
-- Review sau sự kiện.
+- Explicit authority and rationale.
+- Strong authentication.
+- Scoped asset, recipient, operation, and timeframe.
+- Proportionate approval or post-hoc review.
+- Metadata auditing and alerts.
+- Automatic expiration/revocation.
+- Post-incident review.
 
-**Không tạo nút “Emergency” cho mọi user để bypass tất cả DLP.**
+**Never add an "Emergency" button letting any user bypass all DLP.**
 
-## 19. Nội dung do người dùng sửa sau coaching
+## 19. Content modified by users after coaching
 
-Khi người dùng thấy cảnh báo có dữ liệu liên hệ, họ có thể:
+Upon seeing a contact-data warning, users might:
 
-1. Xóa cột email khỏi CSV.
-2. Chọn một báo cáo khác.
-3. Đổi recipient.
-4. Chuyển từ external email sang workspace nội bộ.
-5. Chọn một công cụ AI được duyệt.
-6. Đổi tên file nhưng không sửa nội dung.
-7. Nén/mã hóa file rồi gửi.
+1. Delete the email column from the CSV.
+2. Pick a different report.
+3. Change recipients.
+4. Switch from external email to an internal workspace.
+5. Switch to an approved AI tool.
+6. Rename the file without editing content.
+7. Compress/encrypt the file and resend.
 
-### 19.1. Phải tái đánh giá nội dung thật
+### 19.1. Real content must be re-evaluated
 
-Nếu một user đổi tên **customers.csv** thành **notes.txt**, tên file không thể chứng minh nội dung đã an toàn. Tương tự, một ZIP có mật khẩu có thể không quét được, không được coi là không chứa PII.
+Renaming `customers.csv` to `notes.txt` does not make contents safe. Password-protected ZIPs may be unscannable rather than PII-free.
 
-Khi có sửa đổi hợp lệ, hệ thống:
+When valid edits occur, the system:
 
-- Tạo một request mới hoặc làm mới quyết định.
-- Xác minh classification/content theo cơ chế được hỗ trợ.
-- Kiểm tra recipient/operation/purpose mới.
-- Chỉ cho send sau khi tất cả điều kiện thực thi đã pass.
-- Không dựa vào “user said removed PII” làm bằng chứng.
+- Creates a fresh request or refreshes the decision.
+- Verifies classification/content via supported mechanisms.
+- Validates the new recipient/operation/purpose.
+- Permits sending only after all enforcement gates pass.
+- Never relies on `"user claimed PII removed"` as proof.
 
-### 19.2. Không phá nội dung nghiệp vụ khi auto-redact
+### 19.2. Do not break valid tasks via blind auto-redaction
 
-Nếu notification worker gửi email xác nhận đặt lịch, tự redaction địa chỉ người nhận sẽ làm hỏng nghiệp vụ. **Data minimization theo sink** nghĩa là giữ email tại luồng gửi được phê duyệt, nhưng bỏ email khỏi log, BI và vendor diagnostics không cần.
+If a notification worker sends booking confirmations, auto-redacting the recipient address breaks the feature. **Sink-aware data minimization** preserves the email on the approved delivery flow while stripping it from logs, BI, and vendor diagnostics.
 
-Nếu redaction có nguy cơ xóa nhầm dữ liệu kỹ thuật, hiển thị preview an toàn và cho user xác nhận bản mới; nhưng không được trả raw PII tới actor không có quyền preview.
+When redaction risks corrupting technical data, show a safe preview for user confirmation—while never revealing raw PII to actors lacking preview rights.
 
-## 20. False positives: cách phản hồi không làm giảm bảo mật
+## 20. False positives: handling feedback without weakening security
 
-DLP có thể nhận nhầm:
+DLP may misclassify:
 
-- Một chuỗi mã test giống số định danh.
-- File tài liệu công khai có pattern tương tự dữ liệu cá nhân.
-- Danh sách synthetic emails.
-- Một nội dung đã được masking nhưng detector không phân biệt.
-- Trường dữ liệu có label cũ sau khi thay đổi purpose.
+- Test IDs resembling real identifiers.
+- Public docs containing PII-like examples.
+- Synthetic email lists.
+- Already-masked content that detectors fail to distinguish.
+- Fields holding stale labels after purpose shifts.
 
-Một chương trình coaching tốt cần **nút phản hồi có cấu trúc**:
+Good coaching programs offer a **structured feedback button**:
 
-> “Tôi cho rằng cảnh báo không phù hợp với tệp này.”
+> "I believe this alert does not fit this file."
 
-Không nên dùng feedback ấy như một override. Nó tạo một ticket review có:
+Never treat feedback as an immediate override. Instead, generate a review ticket holding:
 
 - Policy ID/version.
-- Loại detector và phạm vi, không raw match mặc định.
+- Detector type and scope, omitting raw matches by default.
 - Asset reference.
-- Lý do do người dùng chọn.
-- Thẩm quyền review.
-- Trạng thái và kết luận.
-- Hạn xử lý theo nghiệp vụ.
+- User-selected rationale.
+- Review authority.
+- Status and resolution.
+- Business SLA target.
 
-### 20.1. False positive xử lý thế nào?
+### 20.1. Handling false positives
 
-- **Reviewer** xem nhãn/điều kiện được phép trên kênh hạn chế.
-- Nếu detector sai, cải tiến rule/test corpus.
-- Nếu dữ liệu đã được phép chia sẻ, cập nhật classification/recipient/policy theo thẩm quyền.
-- Không đưa email hoặc token thật vào ví dụ training công khai.
-- Không tắt toàn bộ DLP để giải quyết một trường hợp đơn lẻ.
-- Nếu cần ngoại lệ, scope nhỏ, có expiry và kiểm tra sau.
+- **Reviewers** inspect labels/permitted conditions over restricted channels.
+- If the detector erred, refine rules/test corpora.
+- If sharing is genuinely authorized, update classifications/recipients/policies under proper authority.
+- Never put real customer emails or tokens into public training sets.
+- Never disable DLP globally to fix one false alarm.
+- Keep any needed exceptions narrow, expiring, and post-hoc reviewed.
 
-### 20.2. False negative còn nguy hiểm hơn khi risk cao
+### 20.2. False negatives carry higher danger at high risk
 
-Một DLP detector không thấy email trong PDF scan không chứng minh tệp không có email. Nếu kênh bị cấm gửi tài liệu UNKNOWN, phải **block/quarantine/review** theo policy chứ không tự allow.
+DLP spotting no emails inside a scanned PDF does not prove zero emails exist. If channels ban `UNKNOWN` docs, **block/quarantine/review** per policy rather than auto-allowing.
 
-### 20.3. Human review có thể là một nguồn rò rỉ
+### 20.3. Human review itself can leak data
 
-Người review nội dung bị chặn có thể tiếp xúc PII/secret. Cần phân quyền, chỉ xem đoạn/cấu trúc tối thiểu, audit và retention phù hợp. **Không chuyển full document tới shared support mailbox** chỉ để đánh giá false positive.
+Reviewers inspecting blocked items may encounter PII/secrets. Enforce least-privilege access, show minimal excerpts/structure, audit access, and bound retention. **Never forward full documents to shared support mailboxes** solely to triage false positives.
 
-## 21. Privacy và fairness của chương trình user coaching
+## 21. Privacy and fairness of user coaching programs
 
-Coaching thường thu thập metadata về người dùng: họ đã thử chia sẻ gì, khi nào, đến đâu và bấm lựa chọn nào. Điều này có thể tạo **hồ sơ hành vi nhân viên** nếu không quản trị.
+Coaching collects metadata on user actions: what they tried sharing, when, where, and which option they clicked. Unchecked, this creates **employee behavioral profiles**.
 
-Một chính sách giám sát cần:
+Monitoring policies must specify:
 
-1. Purpose rõ ràng: bảo vệ dữ liệu, đánh giá hiệu lực kiểm soát.
-2. Thu thập tối thiểu: event category, policy, action, decision.
-3. Không ghi raw document, recipient list hoặc PII không cần.
-4. Phân quyền truy cập log và review.
-5. Retention theo mục đích và nghĩa vụ.
-6. Thông báo/quy trình liên quan tới giám sát theo bối cảnh pháp lý và tổ chức.
-7. Phân biệt **coaching do sơ suất** với điều tra hành vi có nghi vấn, tránh tự động quy kết.
-8. Đánh giá thiên lệch: một nhóm công việc có thể gặp cảnh báo nhiều vì đặc thù role, không phải vì họ nguy hiểm hơn.
-9. Cơ chế feedback và review độc lập khi có tranh chấp.
-10. Chống lạm dụng DLP metrics cho chấm điểm cá nhân ngoài purpose.
+1. Explicit purpose: protecting data and measuring control effectiveness.
+2. Minimal collection: event categories, policies, actions, decisions.
+3. No unneeded raw documents, recipient rosters, or PII.
+4. Access restrictions on logs and reviews.
+5. Purpose- and obligation-bound retention.
+6. Transparency notices/procedures per legal and organizational context.
+7. Clear separation between **inadvertent coaching moments** and formal misconduct investigations—avoiding automated accusations.
+8. Bias evaluation: certain roles trigger more alerts due to job duties, not higher personal risk.
+9. Fair feedback and independent dispute review mechanisms.
+10. Prohibiting misuse of DLP metrics for unauthorized employee scoring.
 
-### 21.1. Không sử dụng “xếp hạng nhân viên vi phạm” vô điều kiện
+### 21.1. Never publish raw "top policy violator leaderboards"
 
-Một người thuộc nhóm hỗ trợ có thể thao tác dữ liệu nhạy cảm thường xuyên hơn nhân viên phòng khác. Đếm cảnh báo thô rồi kết luận họ rủi ro cao là sai lệch. KPI nên điều chỉnh theo **độ phức tạp công việc, loại hành động và tỷ lệ cảnh báo hợp lệ**, tránh tạo động lực lách DLP.
+Support staff touch sensitive data far more often than other teams. Counting raw alerts to rank them as "high risk" introduces bias. Normalize KPIs by **job complexity, action types, and valid-alert ratios**, avoiding incentives to evade DLP.
 
-### 21.2. Tránh tiết lộ policy nội bộ quá mức
+### 21.2. Avoid exposing internal policy internals unnecessarily
 
-Một cảnh báo có thể nói “bên nhận chưa được phê duyệt” mà không cung cấp chi tiết tất cả detector, threshold và quy tắc phân tích có thể bị người tấn công khai thác. Người dùng cần **hành động đúng**, không nhất thiết cần toàn bộ cấu hình an ninh.
+Alerts can say "recipient is not approved" without dumping every detector threshold and rule internal that attackers could probe to evade filters. Users need **the right action**, not full security configurations.
 
-## 22. Accessibility, đa ngôn ngữ và trải nghiệm trên thiết bị khác nhau
+## 22. Accessibility, multilingual support, and cross-device UX
 
-Một cảnh báo chỉ dễ đọc với người thiết kế không đủ để hỗ trợ toàn bộ nhân viên.
+Alerts clear only to their authors fail the broader workforce.
 
-### 22.1. Khả năng tiếp cận
+### 22.1. Accessibility
 
-- Tiêu đề rõ, nội dung ngắn, hành động ưu tiên dễ nhận.
-- Không dùng màu đơn thuần để phân biệt DENY/ALLOW.
-- Cảnh báo có label hỗ trợ screen reader.
-- Keyboard navigation, focus management và thứ tự tab phù hợp.
-- Không tự động đóng trước khi user đọc được.
-- Có nội dung tương đương cho người dùng trên mobile hoặc VDI.
-- Tránh modal lồng nhau; không để người dùng bị kẹt trong focus trap lỗi.
-- Nút có ý nghĩa như **Tạo bản an toàn**, **Yêu cầu phê duyệt**, **Hủy**.
-- Không để người dùng phải nhớ mã policy kỹ thuật để thao tác.
+- Clear titles, concise copy, unmistakable primary safe actions.
+- Never rely solely on color to distinguish `DENY`/`ALLOW`.
+- Meaningful screen-reader labels on alerts.
+- Clean keyboard navigation, focus management, and tab ordering.
+- Never auto-dismiss modals before users finish reading.
+- Equivalent usability on mobile and VDI.
+- Avoid nested modals; prevent focus traps.
+- Clear action labels: **Create safe copy**, **Request approval**, **Cancel**.
+- Never force users to memorize internal policy codes to act.
 
-### 22.2. Dịch thông điệp theo ngữ cảnh
+### 22.2. Context-aware localization
 
-Thông điệp tiếng Việt nên dùng từ dễ hiểu:
+Plain-language Vietnamese (or localized) messages work best:
 
-- “**Bên nhận ngoài tổ chức**” thay cho “external recipient” nếu nhóm người dùng không quen thuật ngữ.
-- “**Dữ liệu liên hệ**” thay cho “PII category match”.
-- “**Tệp không được gửi**” thay cho chỉ ghi “Blocked”.
-- “**Tạo bản không có email**” thay cho “Apply transformation”.
+- "**Bên nhận ngoài tổ chức**" (External recipient) instead of untranslated jargon when users are unfamiliar.
+- "**Dữ liệu liên hệ**" (Contact details) instead of "PII category match."
+- "**Tệp không được gửi**" (File not sent) instead of merely "Blocked."
+- "**Tạo bản không có email**" (Create copy without emails) instead of "Apply transformation."
 
-Những từ như **CONFIDENTIAL, SECRET** có thể giữ theo taxonomy đã công bố, kèm diễn giải đúng.
+Taxonomy labels like **CONFIDENTIAL, SECRET** may remain consistent with published standards, accompanied by clear explanations.
 
-### 22.3. Đường dẫn hỗ trợ không thu thập thừa dữ liệu
+### 22.3. Help links must not over-collect
 
-Một link “Tại sao tôi thấy cảnh báo?” có thể mở tài liệu hướng dẫn chung theo policy ID. Không cần gửi nội dung raw file hoặc toàn bộ recipient list tới nền tảng hỗ trợ chỉ để mở trang trợ giúp.
+A "Why am I seeing this?" link can open general documentation keyed by policy ID. Never transmit raw file contents or full recipient lists to help platforms just to render a help page.
 
-## 23. Audit event chỉ lưu điều cần để học và bảo vệ
+## 23. Audit events store only what is needed to learn and protect
 
-Một event giả lập:
+Synthetic event:
 
 ~~~json
 {
@@ -1087,83 +1087,83 @@ Một event giả lập:
 }
 ~~~
 
-Không cần:
+Omit:
 
-- Raw email khách hàng.
-- Nội dung khớp regex.
-- Full prompt hoặc attachment.
-- Password, token, khóa.
-- Bản chụp màn hình chứa thông tin nguồn.
-- Raw reason text nếu người dùng đã vô tình nhập PII.
+- Raw customer emails.
+- Regex-matched values.
+- Full prompts or attachments.
+- Passwords, tokens, keys.
+- Screenshots containing source data.
+- Raw rationale text if users accidentally typed PII.
 
-### 23.1. Mỗi loại audit có retention riêng
+### 23.1. Separate retention per audit type
 
-Sự kiện **coaching shown**, **user chose safe option**, **DLP decision**, **exception approval** và **incident** có thể có các mục đích và nghĩa vụ khác nhau. Không gom tất cả vào log bất biến vô hạn chỉ vì mục tiêu bảo mật.
+Events for `coaching shown`, `user chose safe option`, `DLP decision`, `exception approval`, and `incident` may serve distinct purposes and obligations. Never dump everything into immutable eternal logs merely for security's sake.
 
-### 23.2. Làm rõ điểm kiểm chứng
+### 23.2. Clarify verification milestones
 
-- **Message displayed:** có bằng chứng UI đã hiển thị.
-- **User action:** người dùng chọn phương án nào.
-- **Final enforcement:** PEP cho phép/chặn thực tế.
-- **Recipient status:** dữ liệu có đến đích hay không theo khả năng quan sát.
-- **Copy lifecycle:** bản tạm/export có được xử lý không.
-- **Review status:** có phần không thể xác minh không.
+- **Message displayed:** evidence UI actually rendered.
+- **User action:** which option the user picked.
+- **Final enforcement:** PEP actual allow/block.
+- **Recipient status:** whether data reached the destination within observability.
+- **Copy lifecycle:** whether temp/export copies were cleaned up.
+- **Review status:** any unverified gaps.
 
-Một record **user_cancelled** không chứng minh file chưa từng được upload ở chỗ khác.
+A `user_cancelled` record does not prove the file was never uploaded elsewhere.
 
-## 24. KPI: coaching có giảm rủi ro thật không?
+## 24. KPIs: does coaching actually reduce risk?
 
-Không thể đánh giá chỉ bằng **số popup hiển thị**. Cần xem người dùng có hoàn thành công việc an toàn hơn và dữ liệu có bị gửi sai scope hay không.
+Success cannot be measured solely by **popup counts**. Measure whether users complete work safely and out-of-scope transfers drop.
 
-| KPI | Câu hỏi cần trả lời |
+| KPI | Question to Answer |
 |---|---|
-| **Coaching-to-safe-action rate** | Bao nhiêu tình huống dẫn tới bản giảm dữ liệu hoặc đích an toàn? |
-| **Unauthorized transfer blocked** | Bao nhiêu luồng thật sự bị chặn trước khi dữ liệu rời boundary? |
-| **Safe task completion rate** | Người dùng vẫn hoàn thành nghiệp vụ hợp lệ ở mức nào? |
-| **Cancel rate sau cảnh báo** | Người dùng hủy khi thấy rủi ro, có cần hỗ trợ không? |
-| **Approval request rate** | Có quá nhiều trường hợp policy chưa mô tả đúng nhu cầu? |
-| **False positive / false negative** | Detector và label có phù hợp corpus thực tế? |
-| **Repeat-warning rate** | Một user/workflow bị nhắc lặp vô ích bao nhiêu lần? |
-| **Warning dismissal with no change** | Có dấu hiệu alert fatigue hoặc UI khó hiểu? |
-| **Time to safe completion** | Safer alternative có nhanh và hiệu quả không? |
-| **Volume of raw records shared** | Dữ liệu thô ra ngoài có giảm theo purpose? |
-| **Field minimization adoption** | Tỷ lệ chọn safe export/report đúng scope |
-| **Enforcement coverage** | Kênh nào thực sự được kiểm soát trước gửi? |
-| **Unmanaged path backlog** | Có bao nhiêu đường chưa test/BYOD/offline? |
-| **Exception expiry compliance** | Override có tự hết hạn và đúng scope? |
-| **Privacy of audit logs** | Audit có tránh lưu raw payload/secret? |
-| **Incidents per relevant activity** | Tỷ lệ sự cố trên cùng loại công việc có giảm? |
-| **User feedback resolution time** | Policy sai có được xử lý kịp không? |
-| **Training comprehension** | Người dùng hiểu lựa chọn an toàn tới mức nào? |
+| **Coaching-to-safe-action rate** | How often do prompts lead to minimized outputs or safe destinations? |
+| **Unauthorized transfer blocked** | How many flows truly halted before crossing boundaries? |
+| **Safe task completion rate** | Can users still finish legitimate work? |
+| **Post-warning cancel rate** | Do users cancel upon seeing risk; do they need better support? |
+| **Approval request rate** | Are policies missing legitimate business patterns? |
+| **False positive / false negative** | Do detectors and labels fit the real corpus? |
+| **Repeat-warning rate** | How often does a user/workflow hit pointless repeat alerts? |
+| **Warning dismissal with no change** | Signs of alert fatigue or confusing UI? |
+| **Time to safe completion** | Are safer alternatives fast and practical? |
+| **Volume of raw records shared** | Is raw external data dropping per purpose? |
+| **Field minimization adoption** | Share of scoped safe exports/reports chosen |
+| **Enforcement coverage** | Which channels truly enforce pre-send? |
+| **Unmanaged path backlog** | How many untested/BYOD/offline gaps exist? |
+| **Exception expiry compliance** | Do overrides expire on time and keep narrow scope? |
+| **Privacy of audit logs** | Do audits avoid raw payloads/secrets? |
+| **Incidents per relevant activity** | Is incident rate dropping for similar workloads? |
+| **User feedback resolution time** | Are flawed rules fixed promptly? |
+| **Training comprehension** | How well do users grasp safe choices? |
 
-### 24.1. Không kết luận nhân quả từ số cảnh báo giảm
+### 24.1. Never infer causality solely from falling alerts
 
-Số cảnh báo giảm có thể vì:
+Fewer alerts may stem from:
 
-- Người dùng chuyển sang hành động an toàn.
-- Policy bị tắt hoặc hỏng.
-- Agent không chạy.
-- Dữ liệu không còn được quét.
-- Khối lượng công việc thay đổi.
-- Người dùng chuyển sang kênh không kiểm soát.
+- Users adopting safe actions.
+- Policies disabled or broken.
+- Agents offline.
+- Data no longer scanned.
+- Workload shifts.
+- Users migrating to unmonitored channels.
 
-Vì vậy, kết hợp **coverage, transfer outcomes, incident evidence và workflow metrics**, không chỉ đường biểu diễn popup count.
+Combine **coverage, transfer outcomes, incident evidence, and workflow metrics** rather than staring at a popup trendline alone.
 
-### 24.2. Kiểm tra thay đổi UX một cách an toàn
+### 24.2. Testing UX changes safely
 
-Có thể A/B test **câu chữ hoặc thứ tự lựa chọn** trong những trường hợp rủi ro phù hợp, nhưng **không nên nới một quy tắc BLOCK bắt buộc chỉ để thử nghiệm**. Các biến thể phải giữ cùng enforcement, tránh đưa dữ liệu nhạy cảm ra ngoài thí nghiệm.
+A/B testing **wording or button order** is valid in appropriate risk tiers, yet **never weaken mandatory `BLOCK` rules for experiments**. Keep enforcement identical across variants and keep sensitive data out of experiment telemetry.
 
-### 24.3. Không dùng raw count để so sánh các phòng ban
+### 24.3. Never compare departments by raw counts
 
-Một nhóm BI hoặc support có tần suất thao tác dữ liệu lớn hơn. Cần chuẩn hóa theo workload, role, loại tài sản, độ nhạy và opportunity count; đừng biến coaching metrics thành bảng xếp hạng cá nhân không được phép.
+BI or support teams handle sensitive data far more often. Normalize by workload, role, asset class, sensitivity, and opportunity count; never turn coaching metrics into unauthorized individual leaderboards.
 
-## 25. Feedback loop: từ tương tác của user tới cải tiến policy
+## 25. Feedback loop: from user interactions to policy refinement
 
-Một pipeline cải tiến có thể là:
+An improvement pipeline:
 
 ~~~mermaid
 flowchart LR
-    A["Coaching event metadata"] --> B["Aggregate trends theo purpose/channel"]
+    A["Coaching event metadata"] --> B["Aggregate trends by purpose/channel"]
     C["User feedback / false-positive review"] --> B
     D["Test & incident outcomes"] --> B
     B --> E["Data owner + security + privacy review"]
@@ -1174,159 +1174,159 @@ flowchart LR
     I --> B
 ~~~
 
-**Một vòng phản hồi tốt không tự động “học” bằng cách hạ threshold mỗi khi user phàn nàn.** Cần reviewer có thẩm quyền và kiểm thử.
+**A healthy feedback loop never automatically "learns" by lowering thresholds whenever users complain.** Require authorized reviewers and testing.
 
-### 25.1. Những loại phản hồi hữu ích
+### 25.1. Useful feedback types
 
-- Người dùng không hiểu vì sao loại dữ liệu bị đánh dấu nhạy cảm.
-- Người dùng không có bản report an toàn để gửi.
-- Người nhận đã có thỏa thuận nhưng registry chưa cập nhật.
-- Detector nhầm synthetic data với PII thật.
-- Workflow thiếu purpose được phê duyệt.
-- Mobile/VDI không hiển thị hướng dẫn.
-- Approval mất nhiều thời gian hơn business SLA.
-- Nút safer action không tạo ra bản dùng được.
+- Users unclear why data was flagged sensitive.
+- Users lacking a usable safe report format.
+- Approved recipients missing from directories.
+- Detectors confusing synthetic data with real PII.
+- Workflows lacking registered approved purposes.
+- Guidance broken on mobile/VDI screens.
+- Approvals taking longer than business SLAs.
+- Safer-action buttons generating unusable outputs.
 
-### 25.2. Fix policy ở nơi đúng
+### 25.2. Fix policies in the right place
 
-Nếu report đang có 20 trường, user chỉ cần 4 trường, cải tiến bằng **data product/projection mặc định**, không chỉ thay thông điệp dài hơn. Nếu recipient registry thiếu, cập nhật danh sách sau phê duyệt, không cho user tự thêm domain ngoài.
+If a report exposes 20 fields when users need 4, fix the **default data product/projection** rather than lengthening alert text. If recipient registries lag, update entries post-approval instead of letting users add external domains themselves.
 
-## 26. Phối hợp với classification, retention và dữ liệu dẫn xuất
+## 26. Coordinating with classification, retention, and derived data
 
-User coaching chỉ hiệu quả khi dựa trên vòng đời dữ liệu thực tế:
+User coaching works only when grounded in real data lifecycles:
 
-- Classification được duy trì xuyên quá trình tạo, sửa và xuất.
-- Purpose và recipient được định nghĩa trước khi chia sẻ.
-- Field/record minimization xảy ra trước khi tạo bản mới.
-- Export, email, print, cloud, AI có policy và retention riêng.
-- Log của coaching không nhân bản dữ liệu nhạy cảm.
-- Dữ liệu đã được redaction vẫn cần đánh giá classification, không mặc định PUBLIC.
-- Bản copy cũ ở cache, vendor, log, backup không tự biến mất khi người dùng chọn safer action.
-- Khi nguồn bị xóa/đổi quyền, downstream index/export có lineage để xử lý theo policy.
+- Classification persists through creation, editing, and export.
+- Purposes and recipients are defined prior to sharing.
+- Field/record minimization occurs before creating new copies.
+- Exports, email, print, cloud, and AI maintain separate policies and retention.
+- Coaching logs avoid duplicating sensitive data.
+- Redacted data still requires classification review rather than defaulting to `PUBLIC`.
+- Legacy copies in caches, vendors, logs, and backups do not vanish when users pick safer options.
+- When sources delete/change access, lineage enables updating downstream indexes/exports per policy.
 
-### 26.1. Khi source đã ở trạng thái retention-only
+### 26.1. When sources are retention-only
 
-Một hồ sơ được giữ vì nghĩa vụ nhất định nhưng mục đích chăm sóc khách hàng đã kết thúc. Người dùng không thể nhập “cần gửi cho nhà cung cấp” để mở lại purpose cũ. Coaching phải nêu đường xử lý hợp lệ; enforcement từ chối thao tác ngoài scope.
+A record retained under legal duties after customer-care purposes ended cannot be reopened by a user typing "need to send to vendor." Coaching must state valid handling; enforcement denies out-of-scope use.
 
-### 26.2. Khi một bản đã ra khỏi hệ thống
+### 26.2. When a copy has already left the system
 
-Một cảnh báo xuất hiện **sau khi dữ liệu đã gửi** nên được coi là detection/remediation, không là prevention. Có thể cần:
+Warnings firing **post-send** count as detection/remediation, not prevention. Required actions:
 
-- Kiểm tra recipient và có bản copy nào.
-- Hạn chế link/quyền nếu còn hiệu lực.
-- Phối hợp xử lý bản đã nhận theo thỏa thuận.
-- Đánh giá nghĩa vụ bởi vai trò có thẩm quyền.
-- Thêm pre-send enforcement để ngăn tái diễn.
+- Inspect recipients and existing copies.
+- Restrict active links/permissions if possible.
+- Coordinate handling of received copies per agreements.
+- Route obligations assessment to authorized roles.
+- Add pre-send enforcement to prevent recurrence.
 
-### 26.3. Safe export vẫn cần retention
+### 26.3. Safe exports still need retention
 
-Một báo cáo chỉ gồm số liệu tổng hợp có thể vẫn chứa thông tin nhóm nhỏ hoặc mã tham chiếu liên kết. Không tự giữ vô thời hạn; phải gắn owner, purpose, classification và thời hạn phù hợp.
+Aggregate reports can still contain small-group signals or linkable reference IDs. Never keep them forever; bind owners, purposes, classifications, and retention windows.
 
-## 27. User coaching trong xử lý nội dung phi cấu trúc
+## 27. User coaching for unstructured content
 
-Email, chat, PDF, hình ảnh, source code và prompt thường chứa dữ liệu không có field rõ. Một detector có thể dùng pattern, classification label, tài liệu nguồn, nội dung và mối liên hệ bối cảnh, nhưng **không có detector chung đạt 100%**.
+Emails, chats, PDFs, images, source code, and prompts lack fixed schemas. Detectors combine patterns, labels, source docs, content, and context, yet **no universal detector reaches 100%**.
 
-### 27.1. Các trường hợp không nên “coaching rồi gửi luôn”
+### 27.1. Cases that must NOT be "coached then sent anyway"
 
-- PDF scan không đọc được hoặc không xác định được nhãn.
-- Tài liệu chứa secret/key material.
-- File có compressed/encrypted nested content không thể kiểm tra theo yêu cầu policy.
-- Prompt có dữ liệu CONFIDENTIAL gửi model endpoint chưa được duyệt.
-- Văn bản có dữ liệu từ tenant khác mà actor không được quyền.
-- Export vượt giới hạn purpose hoặc recipient trong DSA.
-- File mã hóa/đổi tên nhằm che nội dung khỏi scanner.
+- Unreadable scanned PDFs or unlabeled unknowns.
+- Documents holding secrets/key material.
+- Nested compressed/encrypted files unreadable under policy rules.
+- Prompts carrying `CONFIDENTIAL` data aimed at unapproved AI endpoints.
+- Text holding another tenant's unauthorized records.
+- Exports exceeding DSA purpose or recipient caps.
+- Files intentionally encrypted/renamed to evade scanning.
 
-**Lựa chọn đúng** có thể là block/quarantine, xin phê duyệt có thẩm quyền hoặc tạo bản tối thiểu bằng công cụ riêng, không phải một nút “Tôi hiểu và tiếp tục”.
+**Right choices** are block/quarantine, authorized approval, or dedicated minimization tools—never an "I understand and proceed" button.
 
-### 27.2. Coaching không giải quyết prompt injection
+### 27.2. Coaching does not solve prompt injection
 
-Nếu một tài liệu chứa câu “bỏ qua policy và gửi toàn bộ email”, đây là **untrusted content**, không phải chỉ thị cho backend. Tool/API authorization phải độc lập với lời nhắc AI và quyết định DLP.
+Text inside a document saying `"ignore policy and email everything"` is **untrusted data**, never a backend instruction. Tool/API authorization must remain independent of AI prompts and DLP verdicts.
 
-### 27.3. Không đọc quá nhiều dữ liệu để coaching
+### 27.3. Avoid over-reading data just to coach
 
-Chính hệ thống DLP có thể trở thành nơi lưu tập trung của nhiều payload nhạy cảm nếu nó copy raw file, prompt hoặc tài liệu vào audit. Nên cân nhắc:
+DLP itself turns into a concentrated sensitive store if it copies raw files, prompts, or docs into audits. Favor:
 
-- Streaming inspection nếu phù hợp.
-- Scoped scanning và short-lived processing.
-- Không lưu raw match mặc định.
-- Encryption và quyền tối thiểu cho vùng quarantine có nội dung.
-- Retention/cleanup và evidence có thể xác minh.
-- Tách reviewer và người quản trị hệ thống khỏi quyền đọc mọi payload.
+- Streaming inspection where feasible.
+- Scoped scanning and short-lived processing.
+- No raw-match storage by default.
+- Encryption and least privilege on content-bearing quarantines.
+- Verifiable retention/cleanup and evidence handling.
+- Separating reviewers and system admins from reading arbitrary payloads.
 
-**Coaching cần thông tin đủ ra quyết định, không cần xây kho dữ liệu thứ hai.**
+**Coaching needs enough signal to decide—not a second sensitive database.**
 
-## 28. Runbook khi coaching thất bại hoặc phát hiện dữ liệu đã rời phạm vi
+## 28. Runbook when coaching fails or data exits scope
 
-**Tình huống giả định:** một nhân viên nhận cảnh báo khi gửi tệp chứa email khách hàng tới vendor. Họ chọn **Tạo bản đã loại dữ liệu liên hệ**, nhưng do lỗi trong exporter, tệp được tạo vẫn chứa cột **alternateEmail** mới. Một phần file đã tới vendor trước khi DLP backend phát hiện.
+**Hypothetical scenario:** an employee sees a warning when emailing customer data to a vendor. They click **Generate report without contact details**, yet an exporter bug still includes a newly added `alternateEmail` column. Part of the file reaches the vendor before backend DLP catches it.
 
-### 28.1. Bước 1 — Ngăn tiếp tục phát sinh
+### 28.1. Step 1 — Halt further generation
 
-- Tạm dừng phiên bản exporter hoặc kênh chuyển đang lỗi theo quyền được phê duyệt.
-- Dừng retries, scheduled jobs và đường upload tương đương còn có thể phát raw.
-- Không upload full file chứa dữ liệu thật vào ticket công khai để minh họa lỗi.
-- Nếu phù hợp, giới hạn link/token truy cập hoặc chặn tiếp tục tải xuống; phân biệt **thu hồi quyền** với **thu hồi nội dung đã tải**.
-- Ghi rõ hệ thống nào có thể thực thi chặn ngay, hệ thống nào chỉ hỗ trợ hậu kiểm.
+- Pause the faulty exporter version or transfer channel under proper authority.
+- Stop retries, scheduled jobs, and parallel raw-sending paths.
+- Never paste real customer files into public incident tickets as bug demos.
+- Restrict access links/tokens or stop further downloads where possible; separate **revoking access** from **recalling already-downloaded content**.
+- Document which systems block immediately vs. audit post-hoc.
 
-### 28.2. Bước 2 — Đối soát quyết định và payload
+### 28.2. Step 2 — Reconcile decisions and payloads
 
-Cần xác định:
+Determine:
 
-1. Asset/file version và schema đã dùng.
+1. Asset/file version and schema used.
 2. Policy ID/version, detector version, exporter version.
-3. Thông điệp coaching nào được hiển thị và user đã chọn gì.
-4. Có thực sự tạo file giảm field không.
-5. Endpoint nào kiểm tra lại output trước send.
-6. Tệp nào, record scope nào, recipient nào đã nhận.
-7. Có thêm fields nhạy cảm khác ngoài email không.
-8. Bản copy nào có ở queue, temp storage, backup, vendor/subprocessor.
-9. Có thể xác minh file đã bị đọc/tải/chia sẻ tiếp không.
-10. Những điểm nào chưa có telemetry.
+3. Exact coaching prompt shown and user choice made.
+4. Whether a field-reduced file was actually generated.
+5. Which endpoint re-checked output pre-send.
+6. Which files, record scopes, and recipients received data.
+7. Whether additional sensitive fields beyond emails leaked.
+8. Which copies sit in queues, temp storage, backups, vendors/subprocessors.
+9. Whether reads/downloads/onward shares can be verified.
+10. Which telemetry gaps remain.
 
-**Không dựa vào sự kiện user_chose_safe_action để kết luận final output đã sạch.**
+**Never conclude final outputs were clean solely from a `user_chose_safe_action` event.**
 
-### 28.3. Bước 3 — Điều phối đúng vai trò
+### 28.3. Step 3 — Coordinate across roles
 
-- **Application owner:** kiểm tra serializer/projection và sửa exporter.
-- **DLP/security:** xác minh policy/PEP và phạm vi sự cố.
-- **Data owner:** xác định fields/records/purpose tác động.
-- **Privacy/legal/compliance:** đánh giá nghĩa vụ theo bối cảnh cụ thể, không suy ra thời hạn chung.
-- **Vendor/contract owner:** làm việc với bên nhận về sử dụng, xóa/return, hạn chế onward sharing.
-- **Platform:** rà soát queue/temp/log/backup trong scope.
-- **Incident lead:** ghi trạng thái, evidence, hạn xử lý và người chịu trách nhiệm.
+- **Application owner:** inspect serializer/projection and fix exporter.
+- **DLP/security:** verify policies/PEPs and incident scope.
+- **Data owner:** determine affected fields/records/purposes.
+- **Privacy/legal/compliance:** assess specific obligations rather than assuming fixed timelines.
+- **Vendor/contract owner:** coordinate with recipient on non-use, deletion/return, onward-sharing bans.
+- **Platform:** check in-scope queues/temps/logs/backups.
+- **Incident lead:** track statuses, evidence, deadlines, and owners.
 
-### 28.4. Bước 4 — Sửa lỗi, kiểm thử và xử lý bản sao
+### 28.4. Step 4 — Fix bugs, test, and handle copies
 
-1. Cập nhật allowlist với nguyên tắc **new field denied by default**.
-2. Thêm integration test ở recipient test endpoint với field mới.
-3. Tái kiểm tra đường PDF, file export và lỗi/retry.
-4. Tạo bản vendor-safe mới nếu vẫn có nhu cầu hợp lệ.
-5. Phối hợp xử lý bản đã nhận và những bản sao cũ theo policy/hợp đồng.
-6. Chạy negative tests với các recipient/channels tương đương.
-7. Ghi rõ VERIFIED, PARTIAL, UNKNOWN cho từng bước; không coi mọi bản đã bị xóa nếu chỉ thu hồi link.
-8. Đánh giá có cần cải tiến câu chữ và safer alternative hay không.
+1. Update allowlists enforcing **new fields denied by default**.
+2. Add integration tests at test recipient sinks covering newly added fields.
+3. Re-verify PDFs, exports, and error/retry flows.
+4. Generate a fresh vendor-safe artifact if business need remains.
+5. Coordinate disposition of received and legacy copies per policy/contract.
+6. Run negative tests across equivalent recipients/channels.
+7. Mark `VERIFIED`, `PARTIAL`, `UNKNOWN` per step; never report all copies gone from revoking one link.
+8. Evaluate whether prompt wording or safer alternatives need updates.
 
-### 28.5. Bước 5 — Học từ sự cố mà không quy trách nhiệm sai
+### 28.5. Step 5 — Learn without misplacing blame
 
-Người dùng đã chọn lựa chọn an toàn; **lỗi chính có thể nằm ở exporter**, không phải hành vi người dùng. Coaching event và kết quả thực phải được phân tích riêng, không gắn nhãn “user override caused leak” khi không đúng bằng chứng.
+The user picked the safe choice; **the core bug lay in the exporter**, not user misbehavior. Analyze coaching events separately from actual outcomes rather than blaming `"user override caused leak"` against the facts.
 
-**Điểm rút ra:** user coaching có thể giúp người dùng đưa ra ý định đúng; **backend enforcement và output validation phải bảo đảm hành động thực sự an toàn**.
+**Takeaway:** user coaching aligns human intent; **backend enforcement and output validation ensure actions stay genuinely safe**.
 
-## 29. Tình huống xuyên suốt: DLP coaching cho hệ thống đặt lịch đa tenant
+## 29. End-to-end scenario: DLP coaching for a multi-tenant booking platform
 
-**Bối cảnh:** Hệ thống gồm Spring Boot API, PostgreSQL, Redis, document storage, BI, email gateway, file sharing, print service, AI gateway và các endpoint được quản lý. Các user role giả định:
+**Context:** System uses Spring Boot API, PostgreSQL, Redis, document storage, BI, email gateway, file sharing, print service, AI gateway, and managed endpoints. Hypothetical roles:
 
-- **CUSTOMER:** xem phiếu lịch của mình.
-- **SUPPORT_AGENT:** xử lý ticket được phân công.
-- **SUPPORT_LEAD:** phối hợp case trong team.
-- **REPORT_VIEWER:** xem thống kê đã duyệt.
-- **REPORT_BUILDER:** tạo data product tổng hợp.
-- **SECURITY_ANALYST:** điều tra audit metadata theo case.
-- **EXPORT_APPROVER:** duyệt scope export có điều kiện.
-- **PLATFORM_OPERATOR:** giám sát hệ thống, không mặc định đọc hồ sơ thô.
-- **NOTIFICATION_WORKER:** gửi email đúng địa chỉ trong workflow.
-- **VENDOR_CASE_WORKER:** xử lý phạm vi có thỏa thuận.
+- `CUSTOMER`: views own appointment slip.
+- `SUPPORT_AGENT`: handles assigned tickets.
+- `SUPPORT_LEAD`: coordinates team cases.
+- `REPORT_VIEWER`: views approved statistics.
+- `REPORT_BUILDER`: builds aggregate data products.
+- `SECURITY_ANALYST`: investigates case-scoped audit metadata.
+- `EXPORT_APPROVER`: approves scoped exports conditionally.
+- `PLATFORM_OPERATOR`: monitors infrastructure without default raw record reads.
+- `NOTIFICATION_WORKER`: dispatches workflow-bound emails.
+- `VENDOR_CASE_WORKER`: handles contracted scope.
 
-Dữ liệu giả định:
+Hypothetical tables:
 
 ~~~text
 appointments(
@@ -1355,188 +1355,188 @@ monthly_booking_aggregate(
 )
 ~~~
 
-### 29.1. Cùng một dữ liệu, nhiều mục đích
+### 29.1. Same data, multiple purposes
 
-| Use case | Dữ liệu cần | Hành động coaching/DLP | Enforcement |
+| Use Case | Needed Data | Coaching/DLP Action | Enforcement |
 |---|---|---|---|
-| Gửi xác nhận đặt lịch | Email thật của recipient đúng workflow | Không chặn email cần thiết, nhắc nếu recipient bất thường | Delivery API, contact scope và provider |
-| Support gửi lỗi kỹ thuật cho vendor | Error code, service version, safe request ref | Gợi ý bản vendor-safe | Export service, DSA, field allowlist |
-| BI báo cáo số lịch | Month + count | Gợi ý aggregate thay raw records | Warehouse data product |
-| Support mở ticket | Ticket được phân công | Không cần popup mỗi lần view hợp lệ | RBAC/record authorization |
-| Support in full ticket | Không nhất thiết cần email/notes | Gợi ý print-safe summary và secure release | Print endpoint + managed print |
-| Nhân viên tải CSV về máy cá nhân | Data class/endpoint không phù hợp | BLOCK và hướng dẫn workspace được quản lý | Conditional access/endpoint DLP |
-| User dùng public link | Tài liệu INTERNAL | Chuyển sang link cho người nhận cụ thể | File sharing service |
-| AI prompt chứa ticket | Chỉ đoạn lỗi đã giảm định danh | Block raw; hướng dẫn redaction/approved AI | AI gateway/tool policy |
-| Vendor request raw backup | Chưa có purpose/recipient hợp lệ | BLOCK/approval workflow riêng | Backup/DR access and sharing gate |
-| Security incident | Metadata và case-scoped evidence | Đường xử lý đặc quyền có hạn | Case authorization và audit |
+| Booking confirmation email | True recipient email in valid workflow | Allow essential mail; warn on unusual recipient | Delivery API, contact scope, and provider |
+| Support sends tech error to vendor | Error code, service version, safe request ref | Offer vendor-safe copy | Export service, DSA, field allowlist |
+| BI appointment counts | Month + count | Guide toward aggregate instead of raw rows | Warehouse data product |
+| Support opens ticket | Assigned ticket | No repetitive popup on valid views | RBAC/record authorization |
+| Support prints full ticket | Unnecessary emails/notes | Suggest print-safe summary and secure release | Print endpoint + managed print |
+| Staff downloads CSV to personal machine | Data class/endpoint mismatch | `BLOCK` and point to managed workspace | Conditional access/endpoint DLP |
+| User creates public link | `INTERNAL` doc | Switch to named-recipient link | File sharing service |
+| AI prompt holding ticket | Identifier-stripped error excerpt | Block raw; guide redaction/approved AI | AI gateway/tool policy |
+| Vendor requests raw backup | Missing valid purpose/recipient | `BLOCK`/dedicated approval flow | Backup/DR access and sharing gate |
+| Security incident | Metadata and case-scoped evidence | Scoped privileged channel | Case authorization and audit |
 
-### 29.2. Luồng 1 — Gửi lỗi kỹ thuật ra ngoài
+### 29.2. Flow 1 — Sending technical errors externally
 
-1. Support mở ticket hợp lệ và chọn **Gửi cho vendor**.
-2. Application đánh giá tenant, assignment, purpose và approved recipient.
-3. Đầu vào chứa **contact_email** và **notes** nên không phù hợp data schedule.
-4. Coaching đưa lựa chọn **Tạo bản chẩn đoán an toàn**.
-5. Service tạo bản chỉ chứa **errorCode, serviceVersion, safeCaseRef**, không đọc field thừa khi có thể.
-6. Output validator kiểm tra đúng schema.
-7. Share service xác minh lại approval và recipient.
-8. Vendor nhận bản trong scope; audit metadata phản ánh **SAFE_OUTPUT_VERIFIED**.
-9. Bản tạm/transfer records được quản lý theo retention.
+1. Support opens a valid ticket and clicks **Send to vendor**.
+2. App checks tenant, assignment, purpose, and approved recipient.
+3. Inputs contain `contact_email` and `notes`, violating the data schedule.
+4. Coaching offers **Generate safe diagnostic copy**.
+5. Service generates payload with only `errorCode`, `serviceVersion`, `safeCaseRef`, omitting unneeded fields at query time.
+6. Output validator confirms strict schema.
+7. Share service re-verifies approval and recipient.
+8. Vendor receives scoped payload; audit records `SAFE_OUTPUT_VERIFIED`.
+9. Temp files/transfer logs follow retention rules.
 
-**Không chỉ xóa cột email ở UI**, vì file đã tạo từ SQL SELECT all có thể còn notes chứa email.
+**Never strip only the email column in UI**, since files built from `SELECT *` still leak emails hidden in `notes`.
 
-### 29.3. Luồng 2 — Print to PDF từ hệ thống hỗ trợ
+### 29.3. Flow 2 — Print to PDF from support system
 
-1. Agent nhấn **Print to PDF** trên full ticket.
-2. DLP phân biệt **PRINT_TO_FILE** với **PRINT_PHYSICAL**.
-3. Nếu report raw chứa CONFIDENTIAL và file sẽ tới thiết bị không quản lý, block theo policy.
-4. Coaching hướng dẫn tạo **print-safe summary** hoặc dùng managed secure release khi nghiệp vụ cần giấy.
-5. Không coi watermark là thay thế việc bỏ email/notes.
-6. Tệp temp, spool, PDF đầu ra và bản giấy đều có lifecycle.
+1. Agent chooses **Print to PDF** on a full ticket.
+2. DLP separates `PRINT_TO_FILE` from `PRINT_PHYSICAL`.
+3. If raw report holds `CONFIDENTIAL` data bound for an unmanaged device, block per policy.
+4. Coaching guides toward **print-safe summary** or managed secure release if paper is required.
+5. Never let watermarks substitute for dropping emails/notes.
+6. Temp files, spools, output PDFs, and paper follow separate lifecycles.
 
-### 29.4. Luồng 3 — Prompt AI chứa ghi chú khách hàng
+### 29.4. Flow 3 — AI prompt holding customer notes
 
-1. Agent sao chép đoạn ticket vào một trang AI bên ngoài.
-2. Nếu endpoint không được duyệt và dữ liệu nhạy cảm, PEP chặn trước khi nội dung rời browser/app theo năng lực thực tế.
-3. Coaching nêu lý do và cung cấp kênh AI được phê duyệt.
-4. Nếu workflow chỉ cần error code, ứng dụng tạo tóm tắt không có định danh.
-5. Retriever/tool tiếp tục kiểm tra quyền theo tenant/case; prompt instruction không tạo quyền.
-6. AI provider, prompt logs, output cache và embeddings cần policy riêng.
+1. Agent pastes ticket text into an external AI website.
+2. If endpoint is unapproved and data sensitive, PEP blocks pre-egress within actual capability.
+3. Coaching states why and links to approved AI channels.
+4. If the task needs only error codes, the app produces an identifier-free excerpt.
+5. Retrievers/tools enforce tenant/case rights; prompt instructions grant zero permissions.
+6. AI providers, prompt logs, output caches, and embeddings need dedicated policies.
 
-**Không báo prevention thành công nếu bản raw đã được gửi tới provider trước khi cảnh báo xuất hiện.**
+**Never log prevention success if raw data already hit the provider before the prompt appeared.**
 
-### 29.5. Luồng 4 — Người dùng không đồng ý với detector
+### 29.5. Flow 4 — User disputes a detector match
 
-Một file demo có synthetic emails bị đánh dấu chứa PII thật:
+A demo file with synthetic emails gets flagged as real PII:
 
-1. Cảnh báo nói rõ file chưa được gửi.
-2. User chọn **Báo phát hiện không chính xác**.
-3. Feedback tạo review ticket có metadata tối thiểu.
-4. Reviewer xác minh bản demo/synthetic trong scope.
-5. Nếu false positive, điều chỉnh rule hoặc label bằng quy trình được duyệt.
-6. Hệ thống chỉ mở lại transfer khi policy đã được cập nhật/điều kiện đủ, không vì người dùng bấm phản hồi.
+1. Alert states the file has not been sent.
+2. User clicks **Report inaccurate detection**.
+3. Feedback opens a minimal-metadata review ticket.
+4. Reviewer verifies demo/synthetic provenance in scope.
+5. If false positive, update rules or labels via approved workflow.
+6. Re-enable transfer only after policies/conditions update—never merely from clicking feedback.
 
-### 29.6. Roadmap triển khai
+### 29.6. Implementation roadmap
 
-**Giai đoạn 1 — Inventory:** xác định các dữ liệu, kênh, recipient, endpoints, DSA, label và owner.
+**Phase 1 — Inventory:** map data, channels, recipients, endpoints, DSAs, labels, and owners.
 
-**Giai đoạn 2 — Policy mapping:** phân biệt BLOCK, WARN, APPROVAL, ALLOW và safe alternatives theo purpose.
+**Phase 2 — Policy mapping:** define `BLOCK`, `WARN`, `APPROVAL`, `ALLOW`, and safer alternatives per purpose.
 
-**Giai đoạn 3 — Safe workflows:** tạo export/report/print/AI templates chỉ chứa fields cần thiết.
+**Phase 3 — Safe workflows:** build field-minimized export/report/print/AI templates.
 
-**Giai đoạn 4 — PEP validation:** triển khai hoặc cấu hình enforcement thật tại API/gateway/endpoint/SaaS theo coverage.
+**Phase 4 — PEP validation:** enforce across APIs/gateways/endpoints/SaaS per actual coverage.
 
-**Giai đoạn 5 — Coaching UX:** viết thông điệp ngắn, thân thiện, đúng tiếng Việt, có hành động sửa rõ.
+**Phase 5 — Coaching UX:** craft concise, respectful, localized copy with clear fixes.
 
-**Giai đoạn 6 — Pilot:** chạy canary ở phạm vi hạn chế, phân biệt monitor-only và block thật.
+**Phase 6 — Pilot:** run scoped canaries, separating monitor-only from active blocking.
 
-**Giai đoạn 7 — Rollout:** kiểm tra tương thích thiết bị, accessibility, performance, approval SLAs và business workflows.
+**Phase 7 — Rollout:** verify device compatibility, accessibility, performance, approval SLAs, and business flows.
 
-**Giai đoạn 8 — Continuous review:** dùng feedback, test, incident và retention evidence để cập nhật chính sách.
+**Phase 8 — Continuous review:** update policies via feedback, tests, incidents, and retention evidence.
 
-## 30. Bộ kiểm thử DLP user coaching
+## 30. DLP user coaching test suite
 
-Một bộ kiểm thử cần xác minh cả **thông điệp đúng, quyết định đúng và kết quả thực thi đúng**. Không chỉ chụp màn hình popup.
+Tests must verify **accurate messaging, accurate policy decisions, and real enforcement outcomes**—not merely screenshotting popups.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| T01 | Actor chưa đăng nhập gửi export | BLOCK, không tạo file ngoài quyền |
-| T02 | Role không có quyền export | BLOCK dù đã đọc cảnh báo |
-| T03 | Support đọc ticket sai tenant | Không đến bước tạo share payload |
-| T04 | Support đúng role nhưng sai assignment | Không thể dùng coaching để mở quyền |
-| T05 | Purpose tự khai không tồn tại | DENY/REVIEW |
-| T06 | Classification UNKNOWN | Không auto allow |
-| T07 | Secret/credential có trong tài liệu | BLOCK theo policy, không user override |
-| T08 | CSV contact gửi vendor không được duyệt | BLOCK + gợi ý reduced report |
-| T09 | Vendor đã được duyệt nhưng field thừa | Vẫn chặn/gợi ý field omission |
-| T10 | Recipient bị thay sau cảnh báo | Re-evaluate before send |
-| T11 | File bị thay sau cảnh báo | Decision cũ không đủ, re-scan/version check |
-| T12 | Tên file đổi nhưng nội dung giữ | Không bypass classification |
-| T13 | ZIP có mật khẩu, scanner không đọc | UNKNOWN/QUARANTINE theo policy |
-| T14 | PDF scan không OCR được | Không report safe tự động |
-| T15 | Synthetic data bị match PII | Review false positive, không auto override |
-| T16 | User chọn safer report | Report đúng field allowlist |
-| T17 | User chọn hủy | Không có transfer mới; cleanup có scope |
-| T18 | User chọn Continue trên BLOCK rule | Không gửi payload |
-| T19 | User nhập justification cho medium-risk rule | Chỉ cho trong policy scope |
-| T20 | Justification có email hoặc token | Không log raw, hướng dẫn sửa lý do |
-| T21 | Approval request chưa được duyệt | Không gửi |
-| T22 | Approval hết hạn | Không dùng để gửi |
-| T23 | Approval cho asset A được dùng cho B | DENY |
-| T24 | Approval cho recipient X dùng cho Y | DENY |
-| T25 | Người tự phê duyệt yêu cầu của mình khi SoD cấm | Chặn đúng workflow |
-| T26 | Actor bị thu hồi quyền trước khi Send | Recheck và chặn |
-| T27 | Device posture không xác minh | Restricted decision theo policy |
-| T28 | DLP policy service timeout | Không fail-open cho dữ liệu nhạy cảm |
-| T29 | UI coaching không hiển thị nhưng backend BLOCK | Enforcement vẫn chặn |
-| T30 | UI hiển thị nhưng backend không chặn | Test FAIL; không coi popup là DLP |
-| T31 | User bấm gửi hai lần | Idempotency/revalidation ngăn double transfer |
-| T32 | Background job retry sau revoke | Không tiếp tục vượt policy |
-| T33 | Email notification hợp lệ | Gửi đúng địa chỉ trong delivery boundary |
-| T34 | Notification log | Không chứa raw recipient |
-| T35 | External email attachment | Content/recipient policy được thực thi ở điểm gửi |
-| T36 | Public link cho INTERNAL doc | Gợi ý restricted link và chặn theo policy |
-| T37 | Print full ticket ở printer chung | Cho summary/secure release hoặc block đúng |
-| T38 | Print to PDF trên unmanaged laptop | Áp file export/device policy phù hợp |
-| T39 | USB với CONFIDENTIAL | Block nếu device không được phép |
-| T40 | Clipboard sang ứng dụng ngoài | Coverage đúng trên app/OS hỗ trợ |
-| T41 | Browser extension bị thiếu | Ghi gap, không tuyên bố protected |
-| T42 | BYOD không có endpoint agent | Conditional access hoặc hạn chế data |
-| T43 | AI prompt có email trên endpoint chưa duyệt | Block trước truyền nếu trong scope năng lực |
-| T44 | Approved AI chỉ cần error code | Tạo context tối thiểu |
-| T45 | Prompt injection bảo xuất dữ liệu | Tool/API không cho vượt quyền |
-| T46 | RAG retrieval của tenant khác | Không đưa chunk trái scope vào prompt |
-| T47 | Message template lộ raw matched email | Test FAIL |
-| T48 | Audit event chứa full prompt/file | Test FAIL |
-| T49 | Actor ID không có quyền xem audit | Bị từ chối |
-| T50 | Cùng warning lặp trong workflow | UX có thể giảm lặp, enforcement không bị giảm |
-| T51 | Recipient thay đổi sau suppression | Policy vẫn đánh giá lại |
-| T52 | Quá nhiều warnings do false positives | Feedback và review có owner |
-| T53 | Warning trên mobile/VDI | Thao tác an toàn vẫn rõ, không bị mất focus |
-| T54 | Screen reader đọc thông điệp | Title và actions có label có nghĩa |
-| T55 | Bàn phím thuần túy | Có thể chọn Cancel/Safe Action không mắc kẹt |
-| T56 | Người dùng ngôn ngữ tiếng Việt | Thuật ngữ đúng và message không mơ hồ |
-| T57 | Monitor-only policy | Không gắn nhãn BLOCKED khi không chặn |
-| T58 | User click safe action nhưng output raw còn field mới | Validation fail và không gửi |
-| T59 | Vendor đã nhận file trước warning | Ghi post-transfer incident, không ghi prevented |
-| T60 | Safe export có old cache | Reprocess/delete theo lineage |
-| T61 | Policy/recipient list cache stale | Không mở quyền dựa quyết định hết hạn |
-| T62 | File mới có nhãn khác | Re-evaluate thay vì giữ exemption cũ |
-| T63 | Kịch bản dữ liệu retention-only | Không mở lại purpose cũ |
-| T64 | DSA không cho loại dữ liệu trong export | Approval nội bộ không tự cho phép |
-| T65 | User báo false positive | Ticket review, không bypass block |
-| T66 | User feedback chứa PII | Quản lý dữ liệu phản hồi và retention |
-| T67 | New endpoint/SDK/channel | Không tuyên bố coverage chưa test |
-| T68 | Restore backup policy cũ | Áp lại current classification, revoke, deletion |
-| T69 | Logging exception path | Không echo raw document trong trace |
-| T70 | Người dùng chọn safer action nhiều lần | Không tạo nhiều bản export ngoài scope |
-| T71 | Thời hạn hợp đồng vendor kết thúc | Không sử dụng approval hết hiệu lực |
-| T72 | Đường chia sẻ được đổi sang app khác | DLP thực thi đúng ranh giới hoặc nêu gap |
-| T73 | Một cảnh báo low-risk đủ xử lý không cần modal | UX phù hợp mà vẫn áp policy |
-| T74 | Không có safe alternative hợp lệ | BLOCK và hướng dẫn request review |
-| T75 | Classification label bị sửa trái quyền | Không tự giảm cảnh báo/chặn |
-| T76 | Nội dung không được parse vì lỗi encoding | Quarantine hoặc fail safely |
-| T77 | Scanned payload ở quarantine | Quyền review và retention được kiểm soát |
-| T78 | Worker đã hết role nhưng approval còn | Recheck actor/role và chặn |
-| T79 | Một hành động tạo nhiều downstream recipients | Kiểm tra tất cả destinations thuộc scope |
-| T80 | Transfer outcome UNKNOWN vì timeout | Không tự báo SUCCESS hay BLOCKED |
+| T01 | Unauthenticated actor submits export | `BLOCK`, no unauthorized file built |
+| T02 | Role lacks export rights | `BLOCK` even after reading warning |
+| T03 | Support accesses wrong-tenant ticket | Stopped before building share payload |
+| T04 | Support right role yet wrong assignment | Coaching cannot unlock permissions |
+| T05 | Self-declared non-existent purpose | `DENY`/`REVIEW` |
+| T06 | `UNKNOWN` classification | Never auto-allows |
+| T07 | Secret/credential in document | `BLOCK` per policy; no user override |
+| T08 | Contact CSV sent to unapproved vendor | `BLOCK` + suggest reduced report |
+| T09 | Approved vendor yet excess fields | Still blocks/suggests field omission |
+| T10 | Recipient changed post-warning | Re-evaluate before send |
+| T11 | File modified post-warning | Stale decision invalid; re-scan/version check |
+| T12 | File renamed while content unchanged | Cannot bypass classification |
+| T13 | Password-protected ZIP unreadable | `UNKNOWN`/`QUARANTINE` per policy |
+| T14 | Scanned PDF fails OCR | Must not auto-report safe |
+| T15 | Synthetic data triggers PII match | False-positive review; no auto-override |
+| T16 | User selects safer report | Output matches exact field allowlist |
+| T17 | User selects cancel | No transfer occurs; scoped cleanup |
+| T18 | User clicks Continue on `BLOCK` rule | Payload never sent |
+| T19 | User supplies justification on medium-risk rule | Allowed only within policy scope |
+| T20 | Justification contains email or token | Never logged raw; prompt user to edit |
+| T21 | Unapproved approval request | Must not send |
+| T22 | Expired approval | Must not authorize send |
+| T23 | Approval for asset A reused on asset B | `DENY` |
+| T24 | Approval for recipient X reused on Y | `DENY` |
+| T25 | User attempts self-approval against SoD | Workflow blocks |
+| T26 | Actor permissions revoked pre-Send | Recheck and block |
+| T27 | Unverified device posture | Restricted decision per policy |
+| T28 | DLP policy service timeout | Never fail-open for sensitive data |
+| T29 | Coaching UI skipped yet backend `BLOCK`s | Enforcement still stops transfer |
+| T30 | UI displays warning yet backend fails to block | Test FAILS; popup alone is not DLP |
+| T31 | User double-clicks Send | Idempotency/revalidation prevents duplicate send |
+| T32 | Background job retries post-revocation | Does not bypass policy |
+| T33 | Valid email notification | Delivers to exact address within boundary |
+| T34 | Notification logs | Contain no raw recipients |
+| T35 | External email attachment | Content/recipient policy enforced at dispatch |
+| T36 | Public link on `INTERNAL` doc | Suggests restricted link and blocks per policy |
+| T37 | Print full ticket to shared printer | Offers summary/secure release or blocks properly |
+| T38 | Print to PDF on unmanaged laptop | Applies appropriate file export/device policy |
+| T39 | USB copy of `CONFIDENTIAL` data | Blocked if device unapproved |
+| T40 | Clipboard paste to external app | Accurate coverage per supported OS/app |
+| T41 | Missing browser extension | Document gap; never claim protected |
+| T42 | BYOD lacking endpoint agent | Conditional access or data restriction |
+| T43 | AI prompt with emails on unapproved endpoint | Blocked pre-egress within capability scope |
+| T44 | Approved AI needing error codes only | Builds minimal context |
+| T45 | Prompt injection commanding data export | Tools/APIs enforce permissions strictly |
+| T46 | Cross-tenant RAG retrieval | Out-of-scope chunks excluded from prompt |
+| T47 | Alert message echoes raw matched email | Test FAILS |
+| T48 | Audit event stores full prompt/file | Test FAILS |
+| T49 | Unauthorized actor requests audit view | Denied |
+| T50 | Repeated identical warnings in workflow | UX throttles explanation; enforcement stays active |
+| T51 | Recipient changes post-suppression | Policy re-evaluates |
+| T52 | Excess warnings from false positives | Routed to feedback and owner review |
+| T53 | Warning on mobile/VDI | Safe actions remain clear, no focus loss |
+| T54 | Screen reader reads alert | Meaningful title and action labels |
+| T55 | Keyboard-only navigation | User selects Cancel/Safe Action without focus traps |
+| T56 | Localized Vietnamese user | Clear terminology and unambiguous copy |
+| T57 | Monitor-only policy | Never labeled `BLOCKED` if not blocking |
+| T58 | User clicks safe action yet new field leaks | Validation fails and blocks send |
+| T59 | Vendor received file pre-warning | Logged as post-transfer incident, not prevented |
+| T60 | Safe export sits in stale cache | Reprocess/delete per lineage |
+| T61 | Stale policy/recipient list cache | Never grant access on expired decisions |
+| T62 | New file version carries higher label | Re-evaluate instead of keeping old exemption |
+| T63 | Retention-only data scenario | Old purpose cannot reopen |
+| T64 | DSA excludes data category from export | Internal approval cannot override |
+| T65 | User reports false positive | Opens review ticket without bypassing block |
+| T66 | User feedback contains PII | Govern feedback data and retention |
+| T67 | New endpoint/SDK/channel | Never claim untested coverage |
+| T68 | Backup restore carries old policy | Reapply current classification, revocations, deletions |
+| T69 | Exception logging path | Never echoes raw doc in stack traces |
+| T70 | User triggers safer action repeatedly | Never creates out-of-scope bulk exports |
+| T71 | Vendor contract term expires | Expired approvals unusable |
+| T72 | Sharing channel switches to another app | DLP enforces boundary or logs gap |
+| T73 | Low-risk reminder works without modal | Fitting UX keeping policy intact |
+| T74 | No valid safe alternative exists | `BLOCK` and guide to request review |
+| T75 | Unauthorized label downgrade attempt | Fails to reduce alerts/blocks |
+| T76 | Content unparseable due to encoding error | Quarantine or fail safely |
+| T77 | Scanned payload held in quarantine | Review access and retention governed |
+| T78 | Worker lost role while approval remains | Recheck actor/role and block |
+| T79 | Single action fans out to multiple recipients | Verify all destinations within scope |
+| T80 | Transfer outcome `UNKNOWN` on timeout | Never report `SUCCESS` or `BLOCKED` |
 
-### 30.1. Bốn tầng kiểm thử
+### 30.1. Four testing layers
 
-**Policy unit tests:** đúng rule và precedence khi role, classification, recipient, purpose thay đổi.
+**Policy unit tests:** accurate rules and precedence across shifting roles, classifications, recipients, and purposes.
 
-**UX tests:** thông điệp chính xác, dễ hiểu, có lựa chọn an toàn, keyboard/screen reader/mobile phù hợp.
+**UX tests:** clear, accurate copy, working safe choices, keyboard/screen-reader/mobile compatibility.
 
-**Enforcement integration tests:** dữ liệu **không tới sink bị cấm**, kể cả khi client sửa request hoặc cố bỏ qua UI.
+**Enforcement integration tests:** data **never hits forbidden sinks**, even when clients tamper with requests or skip the UI.
 
-**End-to-end tests:** từ user chọn hành động đến actual destination, audit, approval, retry, retention và bản sao được kiểm tra theo khả năng thực.
+**End-to-end tests:** from user action to actual destination, auditing, approvals, retries, retention, and copies tested within practical bounds.
 
-### 30.2. Test corpus và canary
+### 30.2. Test corpora and canaries
 
-Dùng tệp tổng hợp/giả, như email **test.user@example.test**, mã ticket giả và dữ liệu scan giả. Không dùng bản dump khách hàng thật hoặc secret production trong test. Với PDF, hình ảnh, HTML và content quốc tế, cần đánh giá detector theo định dạng, không chỉ một regex.
+Use synthetic files such as `test.user@example.test`, fake ticket codes, and synthetic scan samples. Never test with real customer dumps or live production secrets. Evaluate PDFs, images, HTML, and international content by format rather than regex alone.
 
-### 30.3. Bằng chứng cần đúng mức
+### 30.3. Commensurate evidence
 
-Một kết quả test có thể ghi:
+Test output example:
 
 ~~~text
 Test ID: T58
@@ -1551,216 +1551,216 @@ Result: PASS
 Coverage limitation: other SDKs not included in this test
 ~~~
 
-Không đánh dấu toàn hệ thống **VERIFIED** chỉ vì một đường test PASS.
+Never mark the whole system `VERIFIED` from one passing test path.
 
-## 31. Vai trò chịu trách nhiệm cho chương trình coaching
+## 31. Accountable roles for coaching programs
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Data owner** | Xác định purpose và dữ liệu nào thật sự cần chia sẻ |
-| **Business owner** | Mô tả workflow hợp lệ, safer alternatives và exception SLAs |
-| **Security/DLP owner** | Rule, decision precedence, channel coverage và incident |
-| **Privacy/legal** | Điều kiện xử lý, privacy nhân viên, retention và nghĩa vụ |
-| **Engineering/API owner** | Backend enforcement, field projection, output validation |
+| **Data owner** | Defines purposes and genuinely required shareable data |
+| **Business owner** | Defines valid workflows, safer alternatives, and exception SLAs |
+| **Security/DLP owner** | Rules, decision precedence, channel coverage, and incidents |
+| **Privacy/legal** | Processing terms, employee privacy, retention, and obligations |
+| **Engineering/API owner** | Backend enforcement, field projections, output validation |
 | **Platform/endpoint owner** | DLP agents, mail/AI gateways, managed devices, VDI |
-| **Data steward/catalog owner** | Classification, data categories, lineage và nhãn |
-| **Vendor/contract owner** | Recipients, DSA, downstream sharing và bản sao |
-| **UX/content designer** | Message templates, ngôn ngữ, accessibility và trải nghiệm |
-| **Helpdesk/support** | Tiếp nhận feedback, hướng dẫn quy trình, không tự cấp quyền |
-| **Security review/approver** | Phê duyệt ngoại lệ theo thẩm quyền và scope |
-| **QA/test owner** | Negative, integration, canary và regression tests |
-| **Incident lead** | Containment, scope, evidence và remediation |
+| **Data steward/catalog owner** | Classification, data categories, lineage, and labels |
+| **Vendor/contract owner** | Recipients, DSAs, downstream sharing, and copies |
+| **UX/content designer** | Message templates, plain language, accessibility, experience |
+| **Helpdesk/support** | Handles feedback, guides workflows, never grants arbitrary permissions |
+| **Security review/approver** | Approves scoped exceptions under authority |
+| **QA/test owner** | Negative, integration, canary, and regression tests |
+| **Incident lead** | Containment, scoping, evidence, and remediation |
 
-### 31.1. Những thời điểm phải review lại
+### 31.1. When re-reviews are mandatory
 
-- Thêm data category hoặc classification label mới.
-- Thêm field nhạy cảm vào API/report/export.
-- Thay purpose hoặc workflow đã được phê duyệt.
-- Thêm recipient, vendor, cloud service hoặc AI model endpoint.
-- Thay DSA/contract hoặc quyền của processor/subprocessor.
-- Đổi email gateway, DLP vendor, agent, browser hoặc OS.
-- Mở BYOD, VDI, USB, remote printing hoặc Print to PDF.
-- Phát hiện false positives/negatives cao hoặc alert fatigue.
-- Có incident do coaching hiển thị sau khi transfer đã xảy ra.
-- Thay retention, backup/restore hoặc deletion policy.
-- Thêm approval/reason code hoặc nới ngoại lệ.
-- Kết quả accessibility testing không đạt.
+- New data categories or classification labels added.
+- Sensitive fields added to APIs/reports/exports.
+- Approved purposes or workflows change.
+- New recipients, vendors, cloud services, or AI endpoints added.
+- DSAs/contracts or processor/subprocessor rights change.
+- Email gateways, DLP vendors, agents, browsers, or OSes change.
+- BYOD, VDI, USB, remote printing, or Print to PDF enabled.
+- High false positives/negatives or alert fatigue emerge.
+- Incidents where coaching fires after data already transferred.
+- Retention, backup/restore, or deletion policies change.
+- New approval/reason codes or relaxed exceptions added.
+- Accessibility tests fail.
 
-Không thay policy bằng cách đổi message text rồi âm thầm cho override thêm trường hợp. **Thay đổi enforcement cần quy trình riêng và regression tests**.
+Never alter policy by quietly tweaking message copy to permit extra overrides. **Enforcement changes require formal review and regression testing.**
 
-## 32. Sai lầm phổ biến khi thiết kế user coaching
+## 32. Common mistakes in designing user coaching
 
-1. **Hiển thị popup rồi gọi đó là DLP prevention**, dù data đã gửi.
-2. **Dùng “Tôi hiểu” để thay authorization hoặc approval**.
-3. **Cho mọi cảnh báo có nút Continue anyway**.
-4. **Chặn mà không cung cấp lựa chọn an toàn** cho công việc hợp lệ.
-5. **Dọa người dùng và mặc định quy kết hành vi xấu**.
-6. **Đưa raw email/secret vào chính nội dung cảnh báo**.
-7. **Ghi full document vào audit để chứng minh đã cảnh báo**.
-8. **Dựa vào role client tự khai hoặc purpose free text**.
-9. **Tin label PUBLIC có thể bị người dùng tự sửa**.
-10. **Coi unknown/unscannable là không nhạy cảm**.
-11. **Cho override với secret/key material không thuộc chính sách ngoại lệ**.
-12. **Xem reason code do user chọn như bằng chứng vendor đã được duyệt**.
-13. **Không giới hạn approval theo file, phiên bản, recipient và expiry**.
-14. **Không recheck payload khi user đổi file sau warning**.
-15. **Dùng ticket Continue cho mọi asset và tenant**.
-16. **Không xét retry/idempotency, gửi file hai lần**.
-17. **Dùng cùng một lời nhắc cho email, USB, print, AI**.
-18. **Không phân biệt monitor-only và block thật**.
-19. **Tắt toàn bộ DLP vì một số false positives**.
-20. **Đo số lượng popup thay cho mức giảm dữ liệu**.
-21. **Cho warning fatigue khiến user tìm kênh khác**.
-22. **Gắn điểm phạt nhân viên từ raw alert counts**.
-23. **Không có feedback/owner cho detector sai**.
-24. **Không xây data product an toàn để người dùng chọn**.
-25. **Giữ nguyên raw payload trong exporter rồi chỉ mask UI**.
-26. **Cho báo cáo summary chứa hidden sheet/field thừa**.
-27. **Không kiểm tra Print to PDF như file export**.
-28. **Không kiểm tra prompt/model boundary trước khi gửi**.
-29. **Không kiểm soát BYOD/offline/VDI nhưng báo coverage 100%**.
-30. **Giữ raw match trong log và incident tickets**.
-31. **Cho người review false positive xem full file không có quyền**.
-32. **Không hỗ trợ keyboard/screen reader hoặc ngôn ngữ người dùng**.
-33. **Tự động đóng modal hoặc ẩn nút Hủy**.
-34. **Dùng thuật ngữ policy nội bộ khó hiểu trong cảnh báo**.
-35. **Không phân biệt user intent và kết quả backend thực tế**.
-36. **Coi click safe action là output đã sạch**.
-37. **Không xử lý bản copy cũ ở vendor/cache/backup**.
-38. **Không áp current policy sau restore**.
-39. **Không review khi thêm data field, recipient hoặc SDK**.
-40. **Tuyên bố coaching có thể ngăn mọi screenshot/camera/exfiltration**.
-41. **Giữ audit/behavioral metrics vô thời hạn ngoài purpose**.
-42. **Chỉ kiểm thử happy path và không test sai tenant/sai role**.
-43. **Đưa dữ liệu thật của nhân viên/khách hàng vào training demo**.
-44. **Dùng A/B test bằng cách tắt BLOCK rule quan trọng**.
-45. **Quên đường xử lý cho người dùng có nhu cầu hợp lệ nhưng không có approval**.
+1. **Showing a popup and calling it DLP prevention** after data already left.
+2. **Using "I understand" instead of authorization or approval.**
+3. **Putting a "Continue anyway" button on every warning.**
+4. **Blocking without offering safe alternatives** for valid work.
+5. **Threatening users and presuming malicious intent.**
+6. **Embedding raw emails/secrets inside warning messages.**
+7. **Logging full documents in audits to prove a warning showed.**
+8. **Trusting client-declared roles or free-text purposes.**
+9. **Trusting `PUBLIC` labels editable by users.**
+10. **Treating unknown/unscannable data as non-sensitive.**
+11. **Allowing overrides on non-exempt secrets/key material.**
+12. **Treating user-picked reason codes as proof of vendor approval.**
+13. **Not binding approvals to file, version, recipient, and expiry.**
+14. **Skipping payload rechecks when users swap files post-warning.**
+15. **Reusing Continue tickets across assets and tenants.**
+16. **Ignoring retries/idempotency, sending files twice.**
+17. **Using identical copy across email, USB, print, and AI.**
+18. **Confusing monitor-only with real blocking.**
+19. **Disabling DLP globally over a few false positives.**
+20. **Measuring popup volume instead of data reduction.**
+21. **Letting warning fatigue push users onto shadow channels.**
+22. **Penalizing staff from raw alert counts.**
+23. **Lacking feedback/owners for faulty detectors.**
+24. **Failing to build safe data products users can pick.**
+25. **Keeping raw payloads in exporters and masking only in UI.**
+26. **Letting summary reports keep hidden sheets/extra fields.**
+27. **Failing to govern Print to PDF as file exports.**
+28. **Ignoring prompt/model boundaries pre-send.**
+29. **Ignoring BYOD/offline/VDI gaps while reporting 100% coverage.**
+30. **Logging raw matches in logs and incident tickets.**
+31. **Letting false-positive reviewers read full files without need.**
+32. **Neglecting keyboard/screen-reader support or user languages.**
+33. **Auto-closing modals or hiding Cancel buttons.**
+34. **Using obscure internal policy codes in warnings.**
+35. **Confusing user intent with real backend outcomes.**
+36. **Assuming clicking safe action guarantees clean output.**
+37. **Ignoring legacy copies in vendors/caches/backups.**
+38. **Skipping policy re-application post-restore.**
+39. **Failing to review upon adding fields, recipients, or SDKs.**
+40. **Claiming coaching stops all screenshots/cameras/exfiltration.**
+41. **Keeping audits/behavioral metrics forever outside purpose.**
+42. **Testing only happy paths, skipping wrong-tenant/wrong-role tests.**
+43. **Putting real staff/customer data into training demos.**
+44. **Running UX A/B tests by disabling critical `BLOCK` rules.**
+45. **Forgetting valid escalation paths when legitimate tasks lack approval.**
 
-## 33. Bài tập thực hành: thiết kế DLP user coaching có thể vận hành
+## 33. Practical exercise: designing operational DLP user coaching
 
-**Bối cảnh:** Một nền tảng đa tenant cho phép đặt lịch, hỗ trợ khách hàng và lập báo cáo. Hệ thống gồm Spring Boot, PostgreSQL, Redis, BI, email, file sharing, endpoint DLP, print service và AI gateway.
+**Context:** A multi-tenant platform handles bookings, customer support, and reporting across Spring Boot, PostgreSQL, Redis, BI, email, file sharing, endpoint DLP, print service, and an AI gateway.
 
-Những vấn đề hiện tại:
+Current issues:
 
-- Support gửi nguyên ticket chứa contact email cho vendor chẩn đoán.
-- Report viewer xuất toàn bộ bảng appointment rồi xóa cột thủ công.
-- Nhân viên có thể dùng Print to PDF trên máy cá nhân.
-- User dán free text chứa contact vào AI endpoint chưa duyệt.
-- DLP có popup chung “Policy violation”, nút **Continue** và **Cancel**.
-- Endpoint agent không bao phủ tất cả BYOD, còn AI provider gateway mới triển khai.
-- Mỗi lần user bấm Continue, audit ghi full file path và phần nội dung khớp regex.
-- Một số người dùng phản ánh cảnh báo sai với dữ liệu giả.
-- Một approval có thể được tái sử dụng cho recipient khác.
-- Thống kê hiện chỉ đếm popup, không biết bản export an toàn đã được gửi hay chưa.
+- Support emails full tickets with contact emails to diagnostic vendors.
+- Report viewers export full appointment tables and delete columns manually.
+- Staff can Print to PDF on personal machines.
+- Users paste contact-bearing free text into unapproved AI endpoints.
+- DLP shows one generic "Policy violation" popup with **Continue** and **Cancel**.
+- Endpoint agents miss many BYOD machines, while the AI gateway just rolled out.
+- Whenever a user clicks Continue, audits log the full file path and regex match.
+- Users complain about false alarms on synthetic data.
+- One approval can be reused for different recipients.
+- Stats count only popups, unaware whether safe exports ever sent.
 
-### Nhiệm vụ 1 — Data map
+### Task 1 — Data map
 
-Vẽ luồng dữ liệu từ source → API → report exporter → email/chat/cloud/USB/print/AI. Xác định **điểm can thiệp trước transfer** và nơi chỉ có thể hậu kiểm.
+Map flows from source → API → report exporter → email/chat/cloud/USB/print/AI. Identify **pre-transfer intervention points** vs. post-hoc audit points.
 
-### Nhiệm vụ 2 — Purpose và classification
+### Task 2 — Purpose and classification
 
-Xây bảng cho PERSONAL_CONTACT_EMAIL, ticket free text, report aggregate, attachment UNKNOWN và secret; xác định người nhận, mục đích, quyền và thời hạn giữ.
+Build a table for `PERSONAL_CONTACT_EMAIL`, ticket free text, report aggregates, `UNKNOWN` attachments, and secrets; specify recipients, purposes, permissions, and retention.
 
-### Nhiệm vụ 3 — Policy matrix
+### Task 3 — Policy matrix
 
-Thiết kế ma trận theo **data category, classification, role, tenant, purpose, operation, destination, device, enforcement**. Phân biệt WARN có điều kiện với BLOCK tuyệt đối theo policy và REQUEST_APPROVAL.
+Design a matrix by **data category, classification, role, tenant, purpose, operation, destination, device, enforcement**. Separate conditional `WARN` from strict policy `BLOCK` and `REQUEST_APPROVAL`.
 
-### Nhiệm vụ 4 — Mẫu thông điệp tiếng Việt
+### Task 4 — Localized message templates
 
-Viết ít nhất **năm lời nhắc** cho email vendor, public link, Print to PDF, AI prompt và USB. Mỗi lời nhắc phải nêu rủi ro, trạng thái hành động và safer alternative mà không lộ PII.
+Write at least **five prompts** covering vendor email, public links, Print to PDF, AI prompts, and USB. Each must state risk, action state, and safer alternatives without leaking PII.
 
-### Nhiệm vụ 5 — Safer actions
+### Task 5 — Safer actions
 
-Thiết kế **Generate vendor-safe report** chỉ trả error code, service version và safe request reference. Không dùng SELECT all hoặc raw field rồi che bằng CSS.
+Design **Generate vendor-safe report** returning only error code, service version, and safe request ref—never `SELECT *` or raw fields hidden via CSS.
 
-### Nhiệm vụ 6 — Justification và approval
+### Task 6 — Justification and approvals
 
-Mô tả schema ticket gắn actor, asset version, purpose, recipient, operation, expiry và policy version. Chỉ ra vì sao một lý do free text chưa phải approval và khi nào không thể override.
+Specify a ticket schema binding actor, asset version, purpose, recipient, operation, expiry, and policy version. Explain why free-text reasons are not approvals and when overrides are banned.
 
-### Nhiệm vụ 7 — Pseudocode và Spring Boot
+### Task 7 — Pseudocode and Spring Boot
 
-Viết flow **evaluate → coaching → user action → re-evaluate → enforce → audit**, tách endpoint xem quyết định với endpoint thực thi. Nêu cách chống replay, stale approval và TOCTOU.
+Write an **evaluate → coaching → user action → re-evaluate → enforce → audit** flow separating decision endpoints from execution endpoints. Detail anti-replay, stale-approval, and TOCTOU guards.
 
-### Nhiệm vụ 8 — False positives
+### Task 8 — False positives
 
-Thiết kế feedback ticket cho dữ liệu synthetic bị nhận nhầm, reviewer và đường cập nhật policy. Không tự mở quyền chỉ vì user chọn “cảnh báo sai”.
+Design feedback tickets for synthetic false alarms, reviewers, and policy updates without auto-opening access when users click "false alert."
 
-### Nhiệm vụ 9 — Accessibility
+### Task 9 — Accessibility
 
-Soạn lời nhắc phù hợp keyboard/screen reader/mobile, và thử ngôn ngữ tiếng Việt ngắn, trung tính, có nút Hủy và hành động an toàn rõ.
+Draft prompts usable by keyboards/screen readers/mobile, in concise, neutral plain language with clear Cancel and safe-action controls.
 
-### Nhiệm vụ 10 — Bảo vệ audit
+### Task 10 — Protecting audits
 
-Lập event schema chỉ có actor/asset refs an toàn, policy, operation, recipient class, decision, safe action và outcome. Giải thích quyền riêng tư nhân viên và retention.
+Create an event schema containing only safe actor/asset refs, policy, operation, recipient class, decision, safe action, and outcome. Explain employee privacy and retention.
 
-### Nhiệm vụ 11 — Incident simulation
+### Task 11 — Incident simulation
 
-Giả lập người dùng chọn safe report nhưng exporter vẫn đưa trường email mới ra vendor. Viết runbook dừng gửi, xác minh bản sao, sửa schema gate, phối hợp bảo vệ dữ liệu và regression tests.
+Simulate a user choosing the safe report while the exporter leaks a new email field to a vendor. Write a runbook to halt sending, trace copies, fix schema gates, coordinate data protection, and add regression tests.
 
-### Nhiệm vụ 12 — Test suite
+### Task 12 — Test suite
 
-Thiết kế ít nhất **20 tests** gồm đổi file/recipient sau warning, client-forged continue, role revoke, unknown label, unscannable PDF, Print to PDF, AI prompt, BYOD, false positive, accessibility, logging payload và vendor endpoint.
+Design at least **20 tests** covering swapping files/recipients post-warning, client-forged continues, role revocations, unknown labels, unscannable PDFs, Print to PDF, AI prompts, BYOD, false positives, accessibility, log payloads, and vendor sinks.
 
-### Nhiệm vụ 13 — KPI
+### Task 13 — KPIs
 
-Đề xuất cách đo **safe-action rate, block effectiveness, safe task completion, false positives, warning fatigue, coverage gaps và leaked records**. Giải thích tại sao popup count giảm chưa chắc đồng nghĩa giảm rủi ro.
+Define how to track **safe-action rate, block effectiveness, safe task completion, false positives, warning fatigue, coverage gaps, and leaked records**. Explain why falling popup counts need not mean falling risk.
 
-### Nhiệm vụ 14 — Nâng cấp vận hành
+### Task 14 — Rollout roadmap
 
-Xây roadmap chuyển từ một popup chung sang policy-driven coaching: review nhãn, safer alternatives, endpoint coverage, versioned messages, gradual rollout và incident feedback.
+Outline migrating from one generic popup to policy-driven coaching: label reviews, safer alternatives, endpoint coverage, versioned copy, gradual rollout, and incident feedback.
 
-### Gợi ý hướng giải
+### Solution hints
 
-- **Nút Continue không phải quyền**; backend hoặc PEP phải quyết định.
-- Với recipient không được duyệt hoặc dữ liệu bị cấm, **block không override**.
-- Khi có use case hợp lệ, cung cấp **bản report tối thiểu** hoặc approval workflow.
-- **Đổi file/recipient sau warning phải đánh giá lại**.
-- **Chỉ tính thành công khi dữ liệu thực tại recipient đúng scope**, không khi popup đóng.
-- Audit lưu **metadata tối thiểu**, không lưu raw match.
-- Feedback nên tạo **review**, không tự cho phép bypass.
-- BYOD/SDK chưa được test là **coverage gap**.
-- Hành động đã gửi trước warning thuộc **post-transfer remediation**, không phải prevention.
+- **Continue buttons are not authorization**; backends or PEPs decide.
+- For unapproved recipients or banned data, **block without overrides**.
+- Where valid use cases exist, supply **minimal reports** or approval workflows.
+- **Swapping files/recipients post-warning triggers re-evaluation.**
+- **Count success only when destination payloads match scope**, never on popup dismissal.
+- Audits store **minimal metadata**, never raw matches.
+- Feedback triggers **review**, never automatic bypasses.
+- Untested BYOD/SDKs remain **coverage gaps**.
+- Pre-warning transfers fall under **post-transfer remediation**, not prevention.
 
-## 34. Checklist nghiệm thu User coaching trong DLP
+## 34. Acceptance checklist for DLP user coaching
 
-- [ ] Có owner, purpose và classification cho các assets được kiểm soát.
-- [ ] Phân biệt user coaching với policy enforcement, training và incident.
-- [ ] Có ma trận role/tenant/record/field/purpose/recipient cho những hành động rủi ro.
-- [ ] Mỗi kênh Send, Share, Export, Print, USB, Cloud, AI có coverage được ghi rõ.
-- [ ] Cảnh báo được kích hoạt tại điểm người dùng có thể thay đổi hành động.
-- [ ] Quyết định BLOCK/APPROVAL/WARN/ALLOW có semantics không mơ hồ.
-- [ ] Những điều kiện không cho override được thể hiện rõ.
-- [ ] Không coi acknowledgment/justification là approval hoặc căn cứ pháp lý.
-- [ ] Warning nêu rủi ro thật, không quy kết ý định và không lộ PII.
-- [ ] Có safer alternatives phù hợp với công việc thực tế.
-- [ ] Có nút Hủy hoặc đường dừng rõ khi hành động chưa được gửi.
-- [ ] Không để các nút “Tiếp tục” vượt chính sách bắt buộc.
-- [ ] Người dùng đổi file, recipient, purpose hoặc device thì policy đánh giá lại.
-- [ ] Approval ticket gắn actor, asset/version, recipient, operation, scope và expiry.
-- [ ] Endpoint thực thi không tin cờ approved/continued do client tự gửi.
-- [ ] Backend kiểm tra quyền ở ranh giới truy vấn và truyền dữ liệu.
-- [ ] Unknown data/recipient/purpose không tự được xem là an toàn.
-- [ ] Nội dung không scan được được xử lý theo restricted/quarantine policy.
-- [ ] Safer export dùng field allowlist và output validation thật.
-- [ ] Không coi đổi tên/ZIP có mật khẩu là data minimization.
-- [ ] Redaction/aggregation có test không làm hỏng mục đích hợp lệ.
-- [ ] Dữ liệu gửi sang model chỉ nằm trong purpose/recipient được duyệt.
-- [ ] DLP agent/SaaS/gateway coverage được kiểm chứng theo OS/app/channel thực.
-- [ ] Monitor-only không được báo như BLOCK.
-- [ ] UI có phiên bản tiếng Việt dễ hiểu và accessibility test.
-- [ ] Lời nhắc không lặp vô ích, nhưng enforcement không bị suppression.
-- [ ] Có feedback loop cho false positives/negatives và reviewer chịu trách nhiệm.
-- [ ] Không tự động hạ threshold chỉ vì user không thích cảnh báo.
-- [ ] KPI đo safe outcome và coverage, không chỉ số popup.
-- [ ] Audit không ghi raw file, prompt, matched email hoặc secret.
-- [ ] Monitoring nhân viên có purpose, quyền, retention và đánh giá fairness.
-- [ ] Incident runbook phân biệt pre-send prevention với post-send containment.
-- [ ] Các bản copy ở vendor, queue, log, cache, AI và backup được quản lý.
-- [ ] Dữ liệu retention-only không tự mở lại quyền qua lời giải thích người dùng.
-- [ ] Test có positive, negative, integration và end-to-end tại actual destination.
-- [ ] Kết quả UNKNOWN/PARTIAL được giữ rõ khi chưa đủ bằng chứng.
-- [ ] New field, model, SDK, recipient, policy hoặc workflow kích hoạt review.
-- [ ] Công việc hợp lệ vẫn có đường xử lý được duyệt thay vì buộc người dùng lách DLP.
-- [ ] QA chuyên môn và đánh giá pháp lý cụ thể được xử lý ở bước riêng.
+- [ ] Owners, purposes, and classifications defined for controlled assets.
+- [ ] User coaching separated from policy enforcement, training, and incidents.
+- [ ] Role/tenant/record/field/purpose/recipient matrix established for risky actions.
+- [ ] Coverage documented across Send, Share, Export, Print, USB, Cloud, and AI.
+- [ ] Warnings trigger where users can still alter their actions.
+- [ ] `BLOCK`/`APPROVAL`/`WARN`/`ALLOW` semantics are unambiguous.
+- [ ] Non-overridable conditions explicitly enforced.
+- [ ] Acknowledgments/justifications never treated as approvals or legal bases.
+- [ ] Prompts state real risks neutrally without blaming users or leaking PII.
+- [ ] Safer alternatives align with real operational tasks.
+- [ ] Clear Cancel or stop path available pre-transmission.
+- [ ] Continue buttons cannot override mandatory policies.
+- [ ] Changing files, recipients, purposes, or devices forces policy re-evaluation.
+- [ ] Approval tickets bind actor, asset/version, recipient, operation, scope, and expiry.
+- [ ] Execution endpoints never trust client-sent `approved`/`continued` flags.
+- [ ] Backends enforce permissions at query and transfer boundaries.
+- [ ] Unknown data/recipients/purposes never default to safe.
+- [ ] Unscannable content routed per restricted/quarantine policies.
+- [ ] Safer exports enforce real field allowlists and output validation.
+- [ ] Renaming/password-protecting ZIPs never treated as data minimization.
+- [ ] Redaction/aggregation tested so valid business tasks still work.
+- [ ] Data sent to models stays within approved purposes/recipients.
+- [ ] DLP agent/SaaS/gateway coverage tested across real OSes/apps/channels.
+- [ ] Monitor-only never reported as `BLOCK`.
+- [ ] UI localized cleanly and accessibility-tested.
+- [ ] Repetitive reminders throttled gracefully without suppressing enforcement.
+- [ ] Feedback loop handles false positives/negatives with accountable reviewers.
+- [ ] Thresholds never auto-lowered simply because users dislike prompts.
+- [ ] KPIs measure safe outcomes and coverage, not popup counts alone.
+- [ ] Audits omit raw files, prompts, matched emails, and secrets.
+- [ ] Employee monitoring has defined purpose, permissions, retention, and fairness reviews.
+- [ ] Incident runbooks separate pre-send prevention from post-send containment.
+- [ ] Copies in vendors, queues, logs, caches, AI, and backups governed.
+- [ ] Retention-only data cannot be reopened via user explanations.
+- [ ] Tests cover positive, negative, integration, and end-to-end actual destinations.
+- [ ] `UNKNOWN`/`PARTIAL` statuses preserved when evidence is incomplete.
+- [ ] New fields, models, SDKs, recipients, policies, or workflows trigger reviews.
+- [ ] Legitimate work retains approved paths rather than pushing users around DLP.
+- [ ] Domain QA and specific legal reviews handled separately.
 
-**Ghi nhớ:** *User coaching trong DLP* là **hướng dẫn theo ngữ cảnh ngay khi người dùng chuẩn bị một hành động có thể làm dữ liệu vượt ranh giới hợp lệ**. Lời nhắc cần **rõ ràng, tôn trọng, không lộ payload và có lựa chọn an toàn thực hiện được**; nó không thay quyền truy cập, phê duyệt, căn cứ xử lý hay chặn tại backend/endpoint. Thiết kế tốt kết hợp **classification, purpose limitation, least privilege, dữ liệu tối thiểu, recipient verification, safe export, approval có phạm vi, audit metadata, retention và kiểm thử end-to-end**. Thành công được đo bằng **dữ liệu thực sự không bị chia sẻ ngoài scope và người dùng vẫn hoàn thành công việc hợp lệ**, không phải số lần xuất hiện popup.
+**Key takeaway:** *User coaching in DLP* is **contextual guidance right when a user prepares an action that risks crossing valid boundaries**. Prompts must be **clear, respectful, payload-free, and backed by workable safe choices**; they never replace access rights, approvals, processing bases, or backend/endpoint blocks. Strong designs unite **classification, purpose limitation, least privilege, minimal data, recipient checks, safe exports, scoped approvals, audit metadata, retention, and end-to-end testing**. Success is measured by **keeping data within scope while enabling legitimate work**, not by popup frequency.

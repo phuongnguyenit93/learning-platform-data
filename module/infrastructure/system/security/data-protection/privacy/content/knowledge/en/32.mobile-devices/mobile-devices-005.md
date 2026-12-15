@@ -1,170 +1,170 @@
-# Đồng bộ offline và dữ liệu tạm trên ứng dụng di động: Thiết kế bảo vệ quyền riêng tư
+# Offline Synchronization and Temporary Data on Mobile Apps: Privacy-Preserving Design
 
-## 1. Bài toán: ứng dụng vẫn hoạt động khi không có mạng
+## 1. The Problem: Keeping Apps Functional Without Connectivity
 
-Một ứng dụng giao hàng cần hiển thị danh sách điểm đến khi nhân viên đi qua vùng mất sóng. Ứng dụng ghi nhận trạng thái giao thành công ngay trên thiết bị, rồi đồng bộ khi có kết nối. Đây là một yêu cầu hợp lý về khả năng sử dụng. Tuy nhiên, nếu toàn bộ dữ liệu khách hàng, địa chỉ, điện thoại, ảnh giao hàng và lịch sử đơn được tải về và giữ vô thời hạn, ứng dụng đã tạo ra một kho dữ liệu cá nhân ngoài máy chủ trung tâm.
+A delivery app must display destination lists when couriers pass through dead zones. The app records delivery completion locally on the device and syncs once connectivity returns. This is a reasonable usability requirement. However, if all customer data, addresses, phone numbers, delivery photos, and order histories are downloaded and retained indefinitely, the app creates a personal data repository outside the central server.
 
-**Đồng bộ offline** là cơ chế cho phép người dùng đọc hoặc thay đổi một tập dữ liệu cục bộ khi tạm thời không có kết nối, sau đó trao đổi những thay đổi hợp lệ với máy chủ. **Dữ liệu tạm** là thông tin được tạo, tải, sao chép hoặc xử lý trong thời gian ngắn để phục vụ một thao tác, như ảnh chụp chưa gửi, file giải nén, bản nháp biểu mẫu, kết quả API lưu cache và hàng đợi tải lên.
+**Offline synchronization** is a mechanism allowing users to read or modify a local dataset while temporarily disconnected, then exchange valid changes with the server. **Temporary data** is information created, downloaded, copied, or processed briefly to serve an action—such as unsent captured photos, extracted files, form drafts, cached API responses, and upload queues.
 
-Hai loại dữ liệu này thường giao nhau: một ảnh chụp chỉ định giữ tạm vài phút có thể nằm trong outbox nhiều ngày nếu tải lên thất bại. Vì vậy, việc gắn nhãn “tạm” không đủ; phải thiết kế **lý do lưu, nơi lưu, thời hạn, quyền đọc, cách đồng bộ và cách xóa**.
+These two categories often overlap: a photo intended to be held temporarily for a few minutes can sit in an outbox for days if uploads fail. Thus, labeling something "temporary" is not enough; you must design **why it is stored, where it lives, retention limits, read permissions, sync logic, and deletion**.
 
-Trong module `SECURITY_DATA_PROTECTION_PRIVACY`, bài học đặt offline sync và temporary storage trong toàn bộ vòng đời bảo vệ dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+Within the `SECURITY_DATA_PROTECTION_PRIVACY` module, this lesson places offline sync and temporary storage across the entire personal data lifecycle: purpose specification, data minimization, transparent notice, Privacy by Design, sharing management, retention, deletion, data subject rights, and privacy impact assessment.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân loại dữ liệu nào được phép lưu offline và dữ liệu nào chỉ cần tồn tại trong bộ nhớ hoặc file tạm.
-2. Thiết kế cơ chế local store, outbox, đồng bộ tăng dần và xử lý xung đột an toàn.
-3. Đánh giá rủi ro khi mất thiết bị, đổi tài khoản, hết quyền, khôi phục backup hoặc thiết bị lâu ngày không có mạng.
-4. Thiết lập thời hạn lưu, mã hóa phù hợp, phân quyền và quy trình dọn dẹp dữ liệu tạm.
-5. Ngăn dữ liệu đã xóa hoặc đã thu hồi quyền bị phục hồi từ cache và các thay đổi đồng bộ chậm.
-6. Xây dựng ma trận kiểm thử chức năng, quyền riêng tư và an ninh cho trải nghiệm offline.
+1. Classify which data may be stored offline versus which should exist only in memory or temporary files.
+2. Design local stores, outboxes, incremental sync, and safe conflict resolution.
+3. Assess risks from lost devices, account switching, revoked permissions, backup restores, or prolonged offline periods.
+4. Establish retention limits, appropriate encryption, authorization, and temporary data cleanup workflows.
+5. Prevent deleted or revoked data from being resurrected via caches and delayed sync mutations.
+6. Build a functional, privacy, and security test matrix for offline experiences.
 
-## 2. Mô hình kiến trúc offline-first
+## 2. Offline-First Architecture Model
 
-**Offline-first** là cách thiết kế cho phép thao tác quan trọng có trải nghiệm cục bộ trong khi mạng không ổn định. Nó không có nghĩa máy chủ từ bỏ quyền quyết định về danh tính, quyền truy cập, tính hợp lệ giao dịch hoặc chính sách lưu dữ liệu.
+**Offline-first** is a design approach enabling key operations to work locally during unstable connectivity. It does not mean the server surrenders authority over identity, access control, transaction validity, or data retention policies.
 
-Một mô hình điển hình có:
+A typical model contains:
 
-- **UI và ứng dụng nghiệp vụ:** trình bày trạng thái hiện tại và ghi hành động của người dùng.
-- **Local store:** cơ sở dữ liệu hoặc file thuộc vùng lưu trữ ứng dụng, chỉ chứa dữ liệu cần thiết cho tác vụ offline đã phê duyệt.
-- **Outbox:** hàng đợi thay đổi do người dùng tạo nhưng chưa được máy chủ xác nhận.
-- **Sync engine:** tiến trình phát hiện kết nối, kiểm tra phiên và chính sách, gửi thay đổi, nhận cập nhật và xử lý xung đột.
-- **API/Sync service:** điểm tiếp nhận có xác thực, phân quyền theo đối tượng và trường, kiểm tra phiên bản, idempotency và trạng thái xóa.
-- **Server-side source of truth:** nguồn quyết định cuối cùng cho các trạng thái nghiệp vụ quan trọng, quyền truy cập, thu hồi quyền và xóa dữ liệu.
-- **Quản trị vòng đời:** thời hạn lưu, audit, xóa dữ liệu, yêu cầu của chủ thể và xử lý thiết bị không còn hoạt động.
+- **UI and business application:** renders current state and records user actions.
+- **Local store:** database or files within app storage containing only data needed for approved offline tasks.
+- **Outbox:** queue of user-created mutations not yet acknowledged by the server.
+- **Sync engine:** process detecting connectivity, verifying sessions and policies, sending mutations, pulling updates, and resolving conflicts.
+- **API/Sync service:** endpoint enforcing authentication, object- and field-level authorization, version checks, idempotency, and deletion states.
+- **Server-side source of truth:** ultimate authority for critical business states, access rights, permission revocation, and data deletion.
+- **Lifecycle governance:** retention limits, auditing, data deletion, subject requests, and handling inactive devices.
 
 ```mermaid
 flowchart TD
-    U[Người dùng trên thiết bị] --> UI[Ứng dụng di động]
-    UI <--> LS[(Local store được bảo vệ)]
-    UI --> O[(Outbox thay đổi chưa đồng bộ)]
+    U[User on device] --> UI[Mobile App]
+    UI <--> LS[(Protected Local Store)]
+    UI --> O[(Unsynced Mutations Outbox)]
     UI --> N
-    N{Mạng và phiên hợp lệ?} -->|Không| W[Giữ trạng thái chờ, áp dụng TTL]
-    N -->|Có| E[Sync engine]
+    N{Network and session valid?} -->|No| W[Hold pending state, apply TTL]
+    N -->|Yes| E[Sync engine]
     O --> E
-    E <--> API[Sync API: xác thực, phân quyền, kiểm phiên bản]
-    API <--> S[(Dữ liệu máy chủ)]
-    API --> P[Quy tắc thu hồi quyền, xóa, lưu giữ]
+    E <--> API[Sync API: auth, authz, version check]
+    API <--> S[(Server Data)]
+    API --> P[Revocation, deletion, retention rules]
     E --> LS
     P --> E
-    LS --> C[Cleanup: hết hạn, đổi tài khoản, logout]
+    LS --> C[Cleanup: expiry, account switch, logout]
 ```
 
-Sơ đồ mang tính logic. Trong triển khai thực tế, việc xác thực và kiểm tra quyền phải diễn ra trên **mọi API**; không được coi cờ “đã đăng nhập lần trước” trong local store là bằng chứng người dùng vẫn có quyền với máy chủ.
+This diagram is logical. In production, authentication and authorization checks must execute on **every API call**; never treat a "previously logged in" flag in the local store as proof the user still holds server permissions.
 
-### Ba trạng thái cần phân biệt
+### Three States to Distinguish
 
-| Trạng thái | Điều ứng dụng biết | Hành vi phù hợp |
+| State | What the App Knows | Appropriate Behavior |
 | --- | --- | --- |
-| Online, phiên hợp lệ | Có thể xác minh quyền và nhận trạng thái mới từ server | Đồng bộ theo phạm vi được cấp, giới hạn dữ liệu |
-| Offline, quyền cục bộ còn trong cửa sổ cho phép | Chỉ biết quyền đã kiểm chứng gần nhất và dữ liệu cache có thể cũ | Cho phép tác vụ offline đã được thiết kế, gắn rõ trạng thái chờ |
-| Offline quá thời hạn hoặc đã biết quyền bị thu hồi | Không thể xác minh quyền hiện tại hoặc đã có tín hiệu từ chối | Khóa chức năng/ẩn hoặc xóa dữ liệu theo chính sách; yêu cầu kết nối xác minh lại |
+| Online, valid session | Can verify permissions and pull fresh state from server | Sync within granted scope, minimizing data |
+| Offline, local access within permitted window | Knows only last-verified permissions and cached data may be stale | Allow pre-designed offline tasks, clearly mark pending status |
+| Offline past expiry or known revocation | Cannot verify current rights or received denial signal | Lock feature / hide or purge data per policy; require connection to re-verify |
 
-Cửa sổ offline hợp lệ phải được thiết kế theo mức nhạy cảm và tác vụ. Đối với dữ liệu nhạy cảm, có thể hạn chế đọc offline hoàn toàn, hoặc yêu cầu xác thực lại khi kết nối trở lại. Thời gian cụ thể là quyết định dựa trên rủi ro, không có một mốc áp dụng cho mọi ứng dụng.
+Valid offline windows must match sensitivity and task needs. For sensitive data, offline reading may be disallowed entirely or require re-authentication upon reconnect. Exact durations are risk-based decisions; no single cutoff fits all apps.
 
-## 3. Phân loại dữ liệu trước khi cho phép lưu offline
+## 3. Classify Data Before Permitting Offline Storage
 
-Không phải thông tin nào hiển thị trong ứng dụng online cũng cần tồn tại khi mất mạng. Đội sản phẩm cần xác định **công việc nào phải hoàn thành offline** rồi phân loại từng trường dữ liệu.
+Not all info shown online needs to persist offline. Product teams must identify **which tasks must complete offline** and classify each data field.
 
-| Loại dữ liệu | Ví dụ | Cách tiếp cận ban đầu |
+| Data Type | Examples | Initial Approach |
 | --- | --- | --- |
-| Dữ liệu giao diện ít nhạy cảm | Ngôn ngữ, bố cục, danh mục mã lỗi | Có thể cache theo nhu cầu, đặt vòng đời phù hợp |
-| Dữ liệu nghiệp vụ cần cho công việc offline | Mã công việc, điểm giao được giao hôm nay, trạng thái xử lý | Chỉ tải phạm vi thực sự cần; giới hạn số bản ghi và thời hạn |
-| Dữ liệu cá nhân trực tiếp | Tên, số điện thoại, địa chỉ, ảnh hồ sơ | Chỉ lưu nếu tác vụ offline bắt buộc, ưu tiên giảm chi tiết |
-| Dữ liệu nhạy cảm cao | Hồ sơ sức khỏe, dữ liệu tài chính chi tiết, giấy tờ định danh | Đánh giá riêng; hạn chế hoặc không hỗ trợ offline nếu không bảo đảm kiểm soát |
-| Bí mật xác thực | Mật khẩu, refresh token, private key | Không đưa vào cơ sở dữ liệu/cache thông thường; quản lý bằng kho bảo vệ thích hợp |
-| File tạm, ảnh, bản nháp | Ảnh chưa tải lên, attachment, form draft | Lưu tối thiểu, hạn chế tuổi thọ, có quy trình dọn dẹp |
-| Telemetry, crash report | Stack trace, request ID, tên màn hình | Không chứa PII/secret ngoài nhu cầu đã đánh giá; TTL và quyền truy cập riêng |
+| Low-sensitivity UI data | Language, layout, error code catalogs | Cache as needed with appropriate lifecycle |
+| Business data required for offline work | Task ID, today's assigned delivery stops, processing status | Download only strictly needed scope; cap record count and retention |
+| Direct personal data | Name, phone number, address, profile photo | Store only if required by offline task; prioritize reduced granularity |
+| High-sensitivity data | Medical records, detailed financials, ID documents | Assess separately; restrict or disable offline if controls cannot be guaranteed |
+| Auth secrets | Passwords, refresh tokens, private keys | Keep out of ordinary DBs/caches; manage via dedicated secret stores |
+| Temp files, photos, drafts | Unuploaded photos, attachments, form drafts | Minimal storage, short lifetime, cleanup routines |
+| Telemetry, crash reports | Stack traces, request IDs, screen names | Exclude PII/secrets beyond assessed need; separate TTL and access controls |
 
-**Giảm thu thập đi trước lưu trữ an toàn:** nếu chức năng chỉ cần mã công việc và trạng thái, không tải hồ sơ khách hàng đầy đủ “để dự phòng”. Một bản sao được mã hóa nhưng không cần thiết vẫn tạo thêm rủi ro lưu giữ, truy cập và xóa dữ liệu.
+**Data minimization precedes secure storage:** if a feature only needs a task ID and status, do not download full customer profiles "just in case". An encrypted yet unnecessary copy still introduces retention, access, and deletion risks.
 
-### Ví dụ: dữ liệu cho nhân viên giao hàng
+### Example: Data for Delivery Couriers
 
-Thiết kế chưa phù hợp: ứng dụng tải mọi đơn của cả khu vực trong 30 ngày, đầy đủ tên, điện thoại, ghi chú, địa chỉ, ảnh giấy tờ và lịch sử khiếu nại.
+Inappropriate design: the app downloads all orders across the entire region for 30 days—including full names, phone numbers, notes, addresses, ID photos, and complaint histories.
 
-Thiết kế có giới hạn: tải **những đơn được giao cho ca làm việc hiện tại**, với mã đơn, vị trí điểm giao và thông tin liên hệ cần thiết; chỉ lấy dữ liệu bổ sung khi công việc thực tế yêu cầu, phân quyền theo nhân viên và khu vực, tự hết hạn theo chính sách. Thông tin không cần cho giao hàng không xuất hiện trong local store.
+Bounded design: download **orders assigned to the current shift**, containing order ID, drop-off location, and required contact details; fetch extra data only when task reality demands it, scoped by staff and zone, expiring automatically per policy. Info unneeded for delivery never enters the local store.
 
-## 4. Vòng đời dữ liệu offline và dữ liệu tạm
+## 4. Lifecycle of Offline and Temporary Data
 
-Một dữ liệu cá nhân có thể đi qua nhiều lớp hơn người phát triển nhìn thấy ở màn hình chính:
+Personal data often passes through more layers than developers see on the main UI:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Ứng dụng
-    participant L as Local store / file tạm
+    actor U as User
+    participant A as App
+    participant L as Local store / temp files
     participant Q as Outbox
     participant S as Sync API
-    U->>A: Nhập trạng thái hoặc chụp ảnh
-    A->>L: Lưu dữ liệu tối thiểu có thời hạn
-    A->>Q: Tạo thao tác đồng bộ và mã idempotency
-    Note over Q: Chưa được xác nhận, có thể offline
-    Q->>S: Gửi khi có mạng và phiên hợp lệ
-    S->>S: Xác thực, phân quyền, kiểm phiên bản
-    S-->>Q: Kết quả/phiên bản, hoặc lỗi xung đột
-    Q->>L: Áp dụng kết quả đã xác nhận
-    L->>L: Xóa file tạm/bản sao không còn cần
-    S-->>A: Lệnh thu hồi hoặc thay đổi phạm vi dữ liệu
-    A->>L: Xóa/khóa dữ liệu ngoài phạm vi
+    U->>A: Enter status or capture photo
+    A->>L: Save minimal time-limited data
+    A->>Q: Create sync operation and idempotency key
+    Note over Q: Unconfirmed, possibly offline
+    Q->>S: Send when online with valid session
+    S->>S: Authenticate, authorize, check version
+    S-->>Q: Result/version, or conflict error
+    Q->>L: Apply confirmed result
+    L->>L: Delete temp files/unneeded copies
+    S-->>A: Revocation or scope change command
+    A->>L: Purge/lock out-of-scope data
 ```
 
-Từ sơ đồ có thể rút ra ba yêu cầu:
+Three requirements emerge from this diagram:
 
-1. **Thành công trong UI không đồng nghĩa đã được máy chủ xác nhận.** Khi offline, giao diện cần phân biệt “đã lưu trên thiết bị” với “đã đồng bộ”.
-2. **Dữ liệu ở outbox cũng cần thời hạn và bảo vệ.** Một ảnh lỗi tải lên có thể bị giữ lâu nếu không có cơ chế hết hạn.
-3. **Dọn dẹp phải diễn ra ở nhiều thời điểm:** sau khi upload thành công, khi hủy tác vụ, khi hết hạn, khi logout/đổi tài khoản và khi nhận sự kiện thu hồi từ máy chủ.
+1. **UI success does not equal server confirmation.** While offline, UI must distinguish "saved on device" from "synced".
+2. **Outbox data also needs expiry and protection.** A failed photo upload can linger indefinitely without expiration rules.
+3. **Cleanup must happen at multiple triggers:** after upload success, on task cancel, on expiry, on logout/account switch, and upon server revocation events.
 
-## 5. Lưu cục bộ: vùng lưu và mã hóa phù hợp
+## 5. Local Storage: Choosing Appropriate Locations and Encryption
 
-Các lựa chọn lưu trên di động có đặc tính khác nhau. Không được xem “nằm trong thư mục của ứng dụng” là bảo vệ hoàn chỉnh.
+Mobile storage options differ in characteristics. Never consider "inside the app directory" complete protection.
 
-| Vùng lưu | Dùng cho | Rủi ro cần xem xét |
+| Storage Area | Used For | Risks to Consider |
 | --- | --- | --- |
-| Bộ nhớ tiến trình | Dữ liệu ngắn hạn trong lúc xử lý | Có thể tồn tại cho đến khi bộ nhớ bị ghi đè; crash dump/snapshot có thể tạo bản sao |
-| Database cục bộ | Dữ liệu offline có cấu trúc, trạng thái và outbox | Một số hệ quản trị cục bộ không mã hóa mặc định; cần kiểm soát backup và quyền |
-| File riêng của ứng dụng | Ảnh chụp, biểu mẫu, tài liệu tạm | Có thể được sao lưu, chia sẻ, copy hoặc bị bỏ quên sau lỗi |
-| Keychain/Keystore-backed storage | Khóa và thông tin xác thực theo khả năng nền tảng | Cần cấu hình chính xác quyền truy cập, khóa thiết bị, chính sách backup/khôi phục |
-| Cache hệ thống/SDK | Ảnh thu nhỏ, mạng, WebView, thư viện bên thứ ba | Thời hạn và cơ chế xóa có thể khác local database |
-| Shared storage/Downloads | File người dùng chủ động xuất | Dễ bị ứng dụng khác hoặc người dùng chuyển tiếp; không thích hợp làm kho tạm mặc định |
+| Process memory | Short-lived processing data | Persists until overwritten; crash dumps/snapshots can copy memory |
+| Local database | Structured offline data, states, and outbox | Some local DBMS do not encrypt by default; manage backups and access |
+| App-private files | Photos, forms, temp docs | Can be backed up, shared, copied, or orphaned after errors |
+| Keychain / Keystore-backed storage | Keys and credentials per platform capability | Requires accurate access flags, device lock, and backup/restore policies |
+| System / SDK caches | Thumbnails, network, WebView, third-party libs | Lifetimes and purge mechanisms may differ from local database |
+| Shared storage / Downloads | Files actively exported by users | Easily accessed by other apps or forwarded; unsuitable as default temp store |
 
-### Nguyên tắc nền tảng
+### Foundational Principles
 
-- Dùng **app sandbox** và quyền file tối thiểu. Chỉ cấp quyền lưu trữ/chia sẻ ra ngoài khi thực sự cần.
-- Mã hóa dữ liệu nhạy cảm khi lưu theo cơ chế đã được đánh giá. **SQLite thông thường không tự động mã hóa toàn bộ database**; cần giải pháp mã hóa phù hợp nếu muốn bảo vệ nội dung database.
-- Giữ khóa mã hóa trong cơ chế khóa được hệ điều hành hỗ trợ, hạn chế đưa khóa trực tiếp vào code, config hoặc log.
-- Tách phạm vi dữ liệu theo tài khoản/tenant. Một thiết bị đăng nhập nhiều tài khoản không được dùng chung bảng cache thiếu ràng buộc danh tính.
-- Loại dữ liệu nhạy cảm không cần phục hồi khỏi backup; cấu hình backup theo loại dữ liệu và yêu cầu khôi phục đã phân tích.
-- Không suy luận rằng dữ liệu không thể truy cập trên thiết bị bị root/jailbreak hoặc đã bị xâm nhập. Mã hóa, khóa màn hình và chính sách hệ điều hành làm giảm rủi ro chứ không tuyệt đối.
+- Use **app sandbox** and minimal file permissions. Grant external storage/sharing access only when strictly needed.
+- Encrypt sensitive stored data using vetted mechanisms. **Standard SQLite does not auto-encrypt the entire database**; integrate appropriate encryption if DB contents need protection.
+- Store encryption keys in OS-supported key facilities; avoid placing keys directly in code, configs, or logs.
+- Partition data scope by account/tenant. A device signed into multiple accounts must never share identity-blind cache tables.
+- Exclude sensitive data not needing recovery from backups; configure backups by data class and analyzed recovery needs.
+- Never assume data is inaccessible on rooted/jailbroken or compromised devices. Encryption, screen locks, and OS policies reduce rather than eliminate risk.
 
-### Android và iOS: những điểm cần kiểm tra
+### Android and iOS: Points to Verify
 
-**Android:** dùng Android Keystore cho khóa theo khả năng nền tảng; tách file trong vùng riêng ứng dụng, kiểm soát quy tắc Auto Backup/data extraction, không đưa dữ liệu cần hạn chế vào storage dùng chung. Khi dùng database mã hóa, phải chọn, tích hợp và kiểm thử thư viện phù hợp; không suy luận rằng mọi ứng dụng dùng Room đều có database mã hóa.
+**Android:** use Android Keystore for keys per platform capabilities; isolate files in app-private storage, govern Auto Backup / data extraction rules, and keep restricted data out of shared storage. When using encrypted databases, select, integrate, and test appropriate libraries; never assume every Room app has an encrypted DB.
 
-**iOS/iPadOS:** dùng Keychain cho bí mật phù hợp và cơ chế Data Protection/file protection cho file nhạy cảm; xem xét thuộc tính truy cập khi thiết bị bị khóa, bảo vệ bản sao lưu và đánh dấu dữ liệu cache không cần thiết tránh backup. Không coi mọi file thuộc app container đều mặc nhiên có cùng mức bảo vệ hoặc cùng chính sách sao lưu.
+**iOS/iPadOS:** use Keychain for appropriate secrets and Data Protection / file protection for sensitive files; review access attributes while locked, backup protections, and mark unneeded caches as excluded from backup. Never assume all files inside the app container share identical protection or backup policies.
 
-Lựa chọn cụ thể phụ thuộc mục đích sử dụng, yêu cầu truy cập ở nền, các phiên bản nền tảng được hỗ trợ và mức nhạy cảm. Các API bảo mật có tên hoặc hành vi khác nhau giữa phiên bản OS nên cần kiểm tra tài liệu nền tảng khi triển khai thực tế.
+Exact choices depend on purpose, background access needs, supported OS versions, and sensitivity. Security API names and behavior vary by OS version, so verify platform docs during implementation.
 
-## 6. Dữ liệu tạm: “tạm” phải có thời hạn, phạm vi và điểm xóa
+## 6. Temporary Data: "Temporary" Must Have Expiry, Scope, and Deletion Points
 
-Ứng dụng có thể sinh dữ liệu tạm mà nhóm nghiệp vụ không trực tiếp quản lý. Các bản sao này thường bị bỏ sót trong kiểm kê:
+Apps generate temp data not directly managed by business layers. These copies are frequently missed in inventories:
 
-| Nơi dữ liệu tạm sinh ra | Ví dụ | Kiểm soát cần thiết |
+| Where Temp Data Arises | Examples | Required Controls |
 | --- | --- | --- |
-| Bản nháp form | Địa chỉ sửa dở, ghi chú, thông tin liên hệ | Chỉ lưu trường cần cho khôi phục; TTL, xóa khi gửi/hủy hoặc logout |
-| Tập tin upload | Ảnh, chữ ký, bản scan | Lưu trong vùng riêng được bảo vệ; xóa sau khi xác nhận xử lý hoặc hết hạn |
-| File trung gian | File nén/giải nén, ảnh đã chuyển định dạng | Dọn theo `finally` hoặc job cleanup; kiểm soát khi app bị dừng đột ngột |
-| Cache ảnh/thumbnail | Ảnh đại diện, bằng chứng giao hàng | Xác định loại được phép cache; giới hạn dung lượng, tuổi thọ và backup |
-| HTTP cache/WebView | Nội dung API, HTML đã đăng nhập | Chính sách cache phù hợp; xóa dữ liệu phiên và nội dung cá nhân khi cần |
-| Clipboard, share sheet | Địa chỉ, mã hoặc đường dẫn người dùng sao chép | Hạn chế tự động ghi clipboard; minh bạch khi xuất/chia sẻ; không coi là nơi lưu riêng của app |
-| Notification, app switcher preview | Dòng thông báo, ảnh màn hình gần nhất | Giảm chi tiết trên màn hình khóa; che màn hình nhạy cảm khi ứng dụng vào nền nếu phù hợp |
-| Crash/analytics/debug | Payload bị ghi vô tình trong lỗi | Loại dữ liệu nhạy cảm trước khi ghi; kiểm soát SDK, retention và chia sẻ |
-| Outbox và retry queue | Yêu cầu chưa gửi hoặc đã gửi nhưng chưa ack | Mã hóa, kiểm phiên/quyền, hạn dùng và xóa khi ack |
+| Form drafts | Half-edited addresses, notes, contact info | Store only fields needed for recovery; TTL, delete on submit/cancel or logout |
+| Upload files | Photos, signatures, scans | Store in protected private area; delete after processing ack or expiry |
+| Intermediate files | Compressed/extracted archives, transcoded images | Clean via `finally` or cleanup job; handle abrupt app kills |
+| Image / thumbnail caches | Avatars, proof-of-delivery photos | Define cacheable types; cap size, lifetime, and backups |
+| HTTP cache / WebView | API payloads, authenticated HTML | Appropriate cache policies; purge session data and personal content when needed |
+| Clipboard, share sheet | Copied addresses, codes, or links | Avoid auto-writing clipboard; disclose exports/shares; do not treat as app-private store |
+| Notifications, app switcher preview | Alert lines, recent screen snapshot | Minimize lock screen detail; obscure sensitive screens on background if appropriate |
+| Crash / analytics / debug | Payloads inadvertently captured on error | Strip sensitive data before emitting; govern SDKs, retention, and sharing |
+| Outbox and retry queues | Unsent or unacknowledged requests | Encrypt, verify session/authz, set expiry, and purge on ack |
 
-**Không nên đặt dữ liệu nhạy cảm trong file tạm mặc định của hệ điều hành nếu chưa hiểu chính sách backup, chia sẻ và dọn dẹp.** Một thao tác thành công phải có bước cleanup; một thao tác thất bại hoặc app crash cũng phải có cơ chế cleanup ở lần mở sau hoặc job nền khi điều kiện cho phép.
+**Never place sensitive data in default OS temp directories without understanding backup, sharing, and cleanup policies.** Successful operations need cleanup steps; failed operations or app crashes also need cleanup on next launch or via background jobs where permitted.
 
-### Mẫu xử lý file tạm có dọn dẹp
+### Temp File Handling Pattern With Cleanup
 
 ```text
 upload_attachment(authorized_task, source_file):
@@ -182,20 +182,20 @@ upload_attachment(authorized_task, source_file):
         schedule_cleanup_of_orphaned_files()
 ```
 
-Đây là mã giả, không phải thư viện sẵn sàng sử dụng. Bước xóa file là **best effort**: phần mềm có thể bị dừng trước khi chạy `finally`; xóa tên file không bảo đảm mọi bản sao vật lý đã biến mất trên bộ nhớ flash hoặc backup. Biện pháp giảm rủi ro tốt hơn là mã hóa đúng cách, tránh bản sao không cần thiết, cô lập vùng lưu và có job thu hồi/dọn dẹp định kỳ.
+This is pseudocode, not a production library. File deletion is **best effort**: the process may be killed before `finally` runs; unlinking a filename does not guarantee physical erasure of all blocks on flash memory or backups. Stronger mitigations combine proper encryption, avoiding unneeded copies, storage isolation, and periodic sweeping/cleanup jobs.
 
-## 7. Thiết kế offline scope và thời hạn lưu
+## 7. Designing Offline Scope and Retention Limits
 
-Trước khi tải dữ liệu xuống, nên xác định:
+Before downloading data, define:
 
-1. **Ai:** người đang đăng nhập, tài khoản hoặc nhân viên được giao việc; ứng dụng đa tenant phải tách ranh giới.
-2. **Cái gì:** danh sách bản ghi và trường cần để hoàn thành công việc offline.
-3. **Khi nào:** dữ liệu phục vụ ca làm việc/ngày công việc nào; thời điểm hết hiệu lực.
-4. **Trong bao lâu:** tối đa bao lâu thiết bị được phép tiếp tục hiển thị dữ liệu mà không xác minh lại?
-5. **Để làm gì:** xem, ghi bản nháp, chấp nhận công việc hay hoàn thành tác vụ.
-6. **Khi thay đổi:** điều gì xảy ra nếu phân công bị hủy, tài khoản bị khóa, người dùng logout hoặc yêu cầu xóa được xử lý ở server?
+1. **Who:** logged-in user, account, or assigned worker; multi-tenant apps must enforce tenant boundaries.
+2. **What:** records and fields needed to finish offline work.
+3. **When:** which shift/workday the data serves; expiration timestamp.
+4. **How long:** maximum time the device may continue displaying data without re-verifying?
+5. **For what:** viewing, drafting, accepting tasks, or completing operations.
+6. **Upon change:** what happens if assignment is canceled, account disabled, user logs out, or a deletion request executes on the server?
 
-Ví dụ mô tả chính sách (giá trị thời gian chỉ là minh họa, không phải chuẩn chung):
+Example policy descriptor (time values are illustrative, not universal standards):
 
 ```yaml
 offline_policy:
@@ -214,26 +214,26 @@ offline_policy:
   require_reauthorization_on_reconnect: true
 ```
 
-Cấu hình thực tế phải do hệ thống quản trị chính sách kiểm soát, được server thực thi ở các API liên quan. Giá trị `max_offline_age_hours` trong local file không thể tự chứng minh rằng quyền còn hợp lệ nếu thiết bị bị can thiệp. Tác vụ nhạy cảm nên cân nhắc **không cho phép offline** hoặc cấp một phạm vi offline rất ngắn.
+Actual policies must be governed by policy management systems and enforced server-side on relevant APIs. A local `max_offline_age_hours` value cannot by itself prove permissions remain valid if the device is tampered with. Sensitive workflows should consider **disallowing offline access** or granting very short offline windows.
 
-## 8. Outbox: hàng đợi thay đổi offline
+## 8. Outbox: Offline Mutation Queue
 
-Outbox ghi các thao tác chưa được server xác nhận. Nó giúp app không mất dữ liệu nhập khi mất mạng, nhưng cũng kéo dài thời gian tồn tại của dữ liệu cá nhân.
+The outbox records operations unconfirmed by the server. It prevents losing input during outages, yet extends the lifespan of personal data.
 
-Một trạng thái thao tác có thể gồm:
+Operation states may include:
 
-| Trạng thái | Ý nghĩa | Quy tắc |
+| State | Meaning | Rule |
 | --- | --- | --- |
-| `local_pending` | Thao tác đã lưu cục bộ, chưa gửi | Hiển thị “chờ đồng bộ”; bảo vệ dữ liệu ở local |
-| `sending` | Đang gửi; chưa có xác nhận cuối | Có thể retry an toàn bằng cùng idempotency key |
-| `acknowledged` | Server xác nhận đã áp dụng | Dọn payload tạm, chỉ giữ metadata tối thiểu cần thiết |
-| `conflict` | Server không chấp nhận vì phiên bản/quy tắc | Không âm thầm ghi đè; yêu cầu xử lý theo chính sách |
-| `rejected` | Không được phép hoặc dữ liệu không hợp lệ | Không retry vô hạn; thông báo và xóa/giữ bản nháp có thời hạn theo nhu cầu |
-| `expired` | Quá hạn để gửi hoặc không còn mục đích | Không tự gửi khi trở lại online; xóa theo chính sách |
+| `local_pending` | Operation saved locally, unsent | Show "pending sync"; protect local data |
+| `sending` | In flight; awaiting final ack | Safely retryable using the same idempotency key |
+| `acknowledged` | Server confirmed application | Purge temp payload; keep only minimal metadata if needed |
+| `conflict` | Server rejected due to version/rule mismatch | Do not silently overwrite; resolve per policy |
+| `rejected` | Unauthorized or invalid data | Do not retry indefinitely; notify and purge/retain draft per policy |
+| `expired` | Past send deadline or purpose no longer valid | Do not auto-send upon reconnect; delete per policy |
 
-Dữ liệu outbox nên gồm **bản thay đổi tối thiểu**, không sao chép nguyên toàn bộ object. Ví dụ chỉ gửi trạng thái giao hàng mới, mã công việc và phiên bản mà người dùng đang chỉnh; không đóng gói hồ sơ đầy đủ của khách trong mỗi item.
+Outbox items should carry **minimal deltas**, not full object clones. For instance, send only the new delivery status, task ID, and base version being edited; do not bundle full customer profiles in every item.
 
-### Ví dụ item outbox
+### Outbox Item Example
 
 ```json
 {
@@ -251,54 +251,54 @@ Dữ liệu outbox nên gồm **bản thay đổi tối thiểu**, không sao ch
 }
 ```
 
-Dữ liệu là ví dụ. `operation_id` phải đủ khó va chạm để retry; `account_scope` cần được ràng buộc với danh tính hiện tại và quyền server. Outbox có thể chứa cả dữ liệu cá nhân dù chỉ là mã công việc và trạng thái; cần mã hóa, phân quyền nội bộ và TTL. Nếu có thay đổi ảnh hay địa chỉ, đánh giá riêng cách lưu file tạm và metadata.
+Data is illustrative. `operation_id` must resist collisions for retries; `account_scope` must bind to current identity and server authorization. Outboxes can contain personal data even as task IDs and statuses; apply encryption, internal authorization, and TTL. For photo or address changes, separately assess temp file storage and metadata.
 
-## 9. Giao thức đồng bộ: gửi, nhận, xác nhận và retry
+## 9. Sync Protocol: Send, Receive, Acknowledge, and Retry
 
-Một sync engine có thể dùng các bước sau:
+A sync engine can follow these steps:
 
-1. Xác định trạng thái mạng và điều kiện chạy nền, kiểm tra đồng ý/mục đích nếu cần.
-2. Kiểm tra tài khoản hiện tại, phiên đăng nhập và cửa sổ truy cập offline.
-3. Gửi các thao tác outbox hợp lệ với `operation_id` không đổi qua lần retry.
-4. Server xác thực, phân quyền theo đối tượng/trường, kiểm phiên bản và idempotency; chỉ trả kết quả cần thiết.
-5. Ứng dụng chỉ đánh dấu `acknowledged` sau khi đã nhận và lưu bền vững xác nhận của server.
-6. Tải các thay đổi được phép từ server theo cursor, gồm cả trạng thái xóa/thu hồi.
-7. Áp dụng cập nhật trong giao dịch cục bộ, sau đó mới lưu checkpoint/cursor.
-8. Dọn dữ liệu cũ và file tạm đã hết mục đích.
+1. Check network state and background execution rules, verifying consent/purpose if required.
+2. Verify current account, login session, and offline access window.
+3. Send valid outbox operations with unchanged `operation_id` across retries.
+4. Server authenticates, enforces object/field authorization, checks version and idempotency; returns only needed results.
+5. Client marks `acknowledged` only after receiving and durably persisting server confirmation.
+6. Pull authorized server changes via cursor, including deletions/revocations.
+7. Apply updates inside a local transaction, then persist checkpoint/cursor.
+8. Purge stale data and temp files whose purpose ended.
 
 ```mermaid
 sequenceDiagram
-    participant D as Thiết bị
+    participant D as Device
     participant Q as Local outbox
     participant API as Sync API
     participant DB as Server DB
 
-    D->>Q: Tạo op_6F2J, base_version=8
-    Note over D,Q: Offline: hiện chờ đồng bộ
-    D->>API: POST thao tác, op_6F2J
-    API->>API: Xác thực, kiểm quyền, hạn dùng
-    API->>DB: Kiểm phiên bản, áp dụng một lần
+    D->>Q: Create op_6F2J, base_version=8
+    Note over D,Q: Offline: shows pending sync
+    D->>API: POST mutation, op_6F2J
+    API->>API: Authenticate, authorize, check expiry
+    API->>DB: Check version, apply once
     DB-->>API: version=9
     API-->>D: acknowledged, version=9
-    D->>Q: Đánh dấu ack và xóa payload không cần
-    D->>API: GET thay đổi với cursor hợp lệ
-    API-->>D: Các bản ghi và tombstone trong phạm vi
-    D->>D: Transaction cập nhật local và cursor
+    D->>Q: Mark ack and purge unneeded payload
+    D->>API: GET changes with valid cursor
+    API-->>D: Records and tombstones in scope
+    D->>D: Transaction updating local store and cursor
 ```
 
-### Khi mạng ngắt sau khi server đã nhận
+### When Connectivity Drops After Server Execution
 
-Thiết bị có thể không nhận được phản hồi, nên retry cùng thao tác. Nếu server đã xử lý thành công, một `operation_id`/idempotency key được quản lý đúng cách giúp trả lại kết quả mà không áp dụng lần hai.
+The device may miss the response and retry the same operation. If the server already succeeded, a properly managed `operation_id`/idempotency key returns the stored outcome without applying it twice.
 
-Idempotency không tự phát sinh chỉ vì client gửi một chuỗi ngẫu nhiên. Server phải **lưu trạng thái xử lý trong phạm vi thích hợp và ràng buộc kết quả với cùng người gọi, tài nguyên và payload**. Nếu dùng khóa trùng cho payload khác, server phải từ chối. Thời hạn giữ khóa idempotency và TTL outbox phải được thiết kế tương thích.
+Idempotency does not appear automatically merely because the client sends a random string. The server must **persist execution state within an appropriate scope and bind results to the same caller, resource, and payload**. If the same key is reused for a different payload, the server must reject it. Idempotency key retention and outbox TTL must be designed compatibly.
 
-### Backoff và nguồn lực thiết bị
+### Backoff and Device Resources
 
-Retry cần có exponential backoff, jitter và số lần thử/độ tuổi tối đa. Tôn trọng giới hạn tác vụ nền, pin, dữ liệu di động và trạng thái mạng theo hệ điều hành. Không loop liên tục khi mất sóng. Cơ chế chạy nền của Android/iOS không bảo đảm đồng bộ đúng một thời điểm cố định; UX cần phản ánh trạng thái chưa đồng bộ.
+Retries need exponential backoff, jitter, and maximum attempt/age caps. Respect OS background limits, battery, cellular data, and network states. Never loop tightly without signal. Android/iOS background execution does not guarantee exact-time syncing; UX must reflect unsynced state.
 
-## 10. Thiết kế Sync API theo nguyên tắc dữ liệu tối thiểu
+## 10. Designing Sync APIs With Data Minimization
 
-Một API mẫu xử lý batch thay đổi (minh họa hợp đồng, không phải chuẩn bắt buộc):
+Sample batch mutation API (contract illustration, not a mandatory standard):
 
 ```http
 POST /v1/sync/mutations
@@ -333,14 +333,14 @@ Response:
 }
 ```
 
-Với luồng nhận dữ liệu:
+For receiving changes:
 
 ```http
 GET /v1/sync/changes?cursor=opaque_cursor_72Q&limit=100
 Authorization: Bearer <short-lived-access-token>
 ```
 
-Response mẫu:
+Sample response:
 
 ```json
 {
@@ -363,34 +363,34 @@ Response mẫu:
 }
 ```
 
-**API phải tự quyết định các bản ghi được phép trả dựa trên danh tính và quyền server**, không tin `account_scope` hoặc `tenant_id` tự khai ở query/body. Cursor phải ràng buộc phù hợp với người nhận/phạm vi và được bảo vệ khỏi can thiệp; cursor không thay thế xác thực. Cần giới hạn số thay đổi, dung lượng response, số operation, trường cho phép và thời gian xử lý.
+**APIs must determine authorized records from server identity and permissions**, never trusting client-declared `account_scope` or `tenant_id` in query/body. Cursors must be bound appropriately to recipient/scope and integrity-protected; cursors do not replace authentication. Enforce limits on change count, payload size, operation count, allowed fields, and processing time.
 
-Một cursor quá cũ có thể không còn khả dụng do lịch sử thay đổi đã bị dọn. Server cần trả tín hiệu yêu cầu **tái đồng bộ có kiểm soát**, thay vì âm thầm lấy toàn bộ dữ liệu không giới hạn. Khi snapshot mới được gửi, phải xét lại toàn bộ quyền hiện tại; client không được giữ dữ liệu ngoài phạm vi cũ chỉ vì cursor bị lỗi.
+An overly stale cursor may no longer be valid due to change-log compaction. The server should signal a **controlled resync** rather than silently dumping unbounded data. When issuing a fresh snapshot, re-evaluate all current permissions; clients must never retain out-of-scope old data merely because a cursor errored.
 
-## 11. Đồng bộ phiên bản và xử lý xung đột
+## 11. Version Sync and Conflict Resolution
 
-Offline cho phép nhiều thiết bị thay đổi một bản ghi mà không thấy hoạt động của nhau. Khi kết nối lại, không thể luôn “lấy bản cuối theo thời gian máy khách” vì đồng hồ thiết bị có thể sai hoặc bị can thiệp.
+Offline mode allows multiple devices to modify a record without seeing each other's actions. Upon reconnect, you cannot always "take the latest by client timestamp" because device clocks can drift or be tampered with.
 
-Ví dụ:
+Example:
 
-- Thiết bị A xem đơn phiên bản 8 và đổi trạng thái thành `delivered`.
-- Thiết bị B xem phiên bản 8 và đổi thành `cancelled`.
-- B gửi trước, server chuyển sang phiên bản 9.
-- A gửi sau kèm `base_version=8`.
+- Device A views order version 8 and updates status to `delivered`.
+- Device B views version 8 and updates it to `cancelled`.
+- B submits first; server advances to version 9.
+- A submits later with `base_version=8`.
 
-Nếu server ghi đè không kiểm soát, quyết định của B có thể bị mất. Kết quả thích hợp tùy quy tắc nghiệp vụ; thường server báo xung đột thay vì tự động ghi đè.
+If the server overwrites blindly, B's decision is lost. Appropriate behavior depends on business rules; typically the server flags a conflict rather than auto-overwriting.
 
-| Chiến lược | Khi phù hợp | Rủi ro |
+| Strategy | When Appropriate | Risk |
 | --- | --- | --- |
-| Server wins | Dữ liệu server có tính thẩm quyền, ví dụ quyền, phân công, hủy đơn | Mất thay đổi cục bộ nếu không được thông báo |
-| Client wins | Trường hợp rất cụ thể được nghiệp vụ cho phép | Có thể ghi đè thay đổi mới hoặc dữ liệu đã bị thu hồi |
-| Last-write-wins | Dữ liệu ít nhạy cảm, xung đột không quan trọng và đồng hồ/ordering kiểm soát | Sai do thời gian lệch, mất cập nhật, có thể hồi sinh dữ liệu đã xóa |
-| Compare-and-swap/version check | Trạng thái quan trọng, một bản ghi nhiều thiết bị cùng sửa | Cần xử lý conflict trong UI/API |
-| Merge theo trường | Hai thay đổi độc lập, có quy tắc rõ | Có thể tạo trạng thái tổng hợp không hợp lệ |
-| CRDT/operation-based merge | Dữ liệu cộng tác có toán tử giao hoán được thiết kế cẩn thận | Phức tạp, không phù hợp mọi ràng buộc nghiệp vụ |
-| Người dùng xác nhận xung đột | Nội dung nháp hoặc thông tin cần quyết định của người dùng | Cần UX dễ hiểu và hạn chế lộ dữ liệu trong màn hình so sánh |
+| Server wins | Authoritative server data, e.g., permissions, assignments, cancellations | Local changes lost if user is not notified |
+| Client wins | Very specific cases allowed by business rules | Can overwrite newer changes or revoked data |
+| Last-write-wins | Low-sensitivity data, minor conflicts, controlled clock/ordering | Clock skew errors, lost updates, can resurrect deleted data |
+| Compare-and-swap / version check | Critical state, record edited by multiple devices | Requires conflict handling in UI/API |
+| Field-level merge | Two independent changes with clear rules | Can produce invalid combined state |
+| CRDT / operation-based merge | Collaborative data with carefully designed commutative operators | Complex; unsuitable for all business invariants |
+| User resolves conflict | Drafts or info needing user decision | Requires clear UX and avoiding exposing excess data in diff UI |
 
-### Server kiểm tra phiên bản và quyền
+### Server Version and Authorization Check
 
 ```text
 apply_mutation(identity, mutation):
@@ -414,15 +414,15 @@ apply_mutation(identity, mutation):
     return result
 ```
 
-Đây là mã giả minh họa. Bảo đảm atomicity giữa cập nhật nghiệp vụ và bản ghi idempotency phụ thuộc mô hình lưu trữ; khi triển khai phân tán phải có thiết kế giao dịch, ràng buộc duy nhất hoặc cơ chế tương đương. Không nên lưu giá trị payload nhạy cảm trong audit/idempotency lâu hơn cần thiết. Nếu server trả conflict, response chỉ nên chứa thông tin tối thiểu cần để xử lý và không tự động tiết lộ bản ghi của người khác.
+This is illustrative pseudocode. Ensuring atomicity between business updates and idempotency records depends on storage architecture; distributed implementations require transactional design, unique constraints, or equivalent mechanisms. Do not store sensitive payload values in audit/idempotency tables longer than needed. When returning a conflict, responses should contain minimal fields needed for resolution and never expose another user's records.
 
-### Trường hợp đặc biệt: dữ liệu đã xóa
+### Special Case: Deleted Data
 
-**Xóa phải thắng việc đồng bộ thay đổi cũ khi chính sách yêu cầu.** Nếu người dùng đã xóa bản nháp hoặc server đã hủy phân công, thao tác offline cũ không được âm thầm tạo lại bản ghi. Cần version, tombstone hoặc quy tắc từ chối thích hợp ở phía server.
+**Deletion must beat stale sync mutations when policy requires.** If a user deleted a draft or the server canceled an assignment, old offline operations must never silently recreate the record. Server-side versions, tombstones, or rejection rules are required.
 
-## 12. Tombstone, thu hồi quyền và ngăn dữ liệu “sống lại”
+## 12. Tombstones, Permission Revocation, and Preventing Data "Resurrection"
 
-**Tombstone** là dấu hiệu một bản ghi đã bị xóa hoặc không còn khả dụng, giúp client biết phải gỡ bỏ bản sao cục bộ. Ví dụ:
+A **tombstone** is a marker indicating a record was deleted or became unavailable, telling clients to remove local copies. Example:
 
 ```json
 {
@@ -433,125 +433,125 @@ apply_mutation(identity, mutation):
 }
 ```
 
-Một hệ thống đồng bộ chỉ gửi các bản ghi “đang tồn tại” có thể khiến thiết bị offline lâu ngày giữ mãi dữ liệu cũ. Tombstone hoặc cơ chế full resync/lease theo phạm vi là cách truyền trạng thái xóa để client không hồi sinh dữ liệu.
+A sync system returning only "currently existing" records can leave long-offline devices holding stale data forever. Tombstones or scoped full-resync/lease mechanisms propagate deletion states so clients do not resurrect data.
 
-### Những điểm bắt buộc thiết kế
+### Mandatory Design Points
 
-1. **Định danh và phiên bản xóa:** nhận diện thao tác xóa mới hơn các thay đổi cũ.
-2. **Thời hạn giữ tombstone:** đủ theo cửa sổ đồng bộ hợp lệ hoặc có quy trình tái đồng bộ bắt buộc khi thiết bị quá cũ.
-3. **Thu hồi phân công/quyền đọc:** server phải ngừng trả dữ liệu ngay khi quyền hết, đồng thời gửi tín hiệu dọn cache khi thiết bị kết nối.
-4. **Client không online:** không thể bảo đảm đã xóa ngay lập tức trên một thiết bị đang tắt/mất mạng. Vì vậy cần TTL offline, mã hóa, giới hạn dữ liệu tải về và cơ chế khóa.
-5. **Outbox cũ:** khi reconnect, server phải từ chối thao tác vào bản ghi đã bị xóa hoặc ngoài quyền; không tự áp dụng vì client nói thao tác đã tạo từ trước.
-6. **Backup/restore:** khi ứng dụng khôi phục từ snapshot cũ, phải đối chiếu quyền và trạng thái xóa trước khi sử dụng/đồng bộ.
+1. **Deletion ID and version:** identify deletions newer than stale edits.
+2. **Tombstone retention window:** long enough to cover valid sync windows, or enforce mandatory resync when devices are too stale.
+3. **Revoking assignments / read access:** server must stop serving data immediately upon permission loss, and signal cache cleanup when the device reconnects.
+4. **Offline clients:** immediate deletion on a powered-off or disconnected device cannot be guaranteed. Hence offline TTL, encryption, download minimization, and lock mechanisms are essential.
+5. **Stale outbox:** upon reconnect, server must reject mutations targeting deleted or unauthorized records; never apply them merely because the client claims creation occurred earlier.
+6. **Backup / restore:** when restoring from an old snapshot, reconcile permissions and deletion states before resuming use/sync.
 
-Tombstone là dữ liệu kỹ thuật cần lưu có thời hạn và phạm vi. Nếu chứa mã cá nhân hoặc có khả năng liên kết, bản thân nó cũng thuộc kiểm soát dữ liệu cá nhân.
+Tombstones are technical records requiring bounded retention and scope. If they contain personal IDs or enable linkage, they also fall under personal data controls.
 
-### Ví dụ yêu cầu xóa dữ liệu cá nhân
+### Example: Personal Data Deletion Request
 
-Khách hàng gửi yêu cầu xóa hợp lệ và server đã xử lý trong phạm vi áp dụng. Một thiết bị nhân viên có thể vẫn đang offline với thông tin khách hàng cũ. Hệ thống cần:
+A customer submits a valid deletion request and the server processes it within applicable scope. A courier's device may still be offline holding old customer details. The system must:
 
-- Dừng truy cập từ server ngay theo quyết định xóa/thu hồi.
-- Chặn mọi thao tác đồng bộ cũ nhằm phục hồi dữ liệu đã xóa.
-- Truyền tombstone hoặc chính sách tái đồng bộ khi thiết bị kết nối trở lại.
-- Áp dụng giới hạn đọc offline đã thiết kế để giảm thời gian dữ liệu còn hiện trên thiết bị.
-- Ghi nhận phạm vi đã xử lý và những giới hạn kỹ thuật thực tế; không hứa đã xóa mọi bản sao khi không kiểm soát được thiết bị chưa kết nối hoặc bản sao lưu.
+- Halt server-side access immediately per deletion/revocation decision.
+- Block any stale sync mutations from restoring deleted data.
+- Deliver tombstones or resync policies when the device reconnects.
+- Enforce configured offline read limits to shrink how long data remains visible on-device.
+- Document processed scope and real technical limits; never claim all copies are erased while disconnected devices or backups remain outside immediate reach.
 
-Các ngoại lệ hoặc nghĩa vụ lưu giữ hợp lệ cần được quản lý theo quy trình riêng, không suy diễn rằng cứ có yêu cầu xóa là được loại toàn bộ bằng chứng cần lưu hợp pháp.
+Valid exceptions or legal retention duties must be managed through dedicated workflows, never assuming a deletion request justifies wiping legally required evidence.
 
-## 13. Đăng nhập, hết phiên, logout và dùng chung thiết bị
+## 13. Login, Session Expiry, Logout, and Shared Devices
 
-Một rủi ro thường bị bỏ sót là **người khác cầm cùng điện thoại hoặc thiết bị đổi tài khoản**. Thiết kế phải xem dữ liệu cục bộ thuộc phạm vi danh tính, tenant và thiết bị cụ thể.
+An often-missed risk is **another person holding the same phone or switching accounts on a device**. Designs must bind local data to a specific identity, tenant, and device scope.
 
-### Khi logout hoặc đổi tài khoản
+### On Logout or Account Switch
 
-- Dừng tiến trình đồng bộ và không gửi outbox bằng thông tin xác thực của tài khoản mới.
-- Thu hồi hoặc loại bỏ token phiên trong kho bí mật theo chính sách.
-- Xóa local store, cache, bản nháp, file tạm và chỉ mục có dữ liệu thuộc tài khoản cũ trong phạm vi kiểm soát.
-- Xóa trạng thái hiển thị, notification nhạy cảm và dữ liệu trong các SDK có cơ chế reset được hỗ trợ.
-- Khóa hoặc xóa các khóa mã hóa theo tài khoản nếu chính sách sử dụng crypto-erasure.
-- Chỉ tải dữ liệu theo quyền mới sau khi xác thực và lấy scope mới từ server.
+- Stop sync processes and never send outbox items using the new account's credentials.
+- Revoke or remove session tokens from secret storage per policy.
+- Delete local stores, caches, drafts, temp files, and indexes holding old account data within control.
+- Clear UI state, sensitive notifications, and data inside SDKs that support reset mechanisms.
+- Lock or delete per-account encryption keys if policy uses crypto-erasure.
+- Load data for the new permissions only after authenticating and fetching the new scope from the server.
 
-### Khi quyền thay đổi trong lúc offline
+### When Permissions Change While Offline
 
-Client không thể biết ngay việc tài khoản bị vô hiệu hóa ở server khi hoàn toàn không có mạng. Biện pháp giảm rủi ro gồm giới hạn tuổi cache, chỉ cho phép các thao tác offline được duyệt, yêu cầu xác thực cục bộ phù hợp và **kiểm tra lại tại server khi reconnect**. Đối với dữ liệu rất nhạy cảm, lựa chọn phù hợp có thể là không cho phép offline.
+Clients cannot immediately learn of server-side account deactivation while completely offline. Mitigations include limiting cache age, allowing only approved offline actions, requiring appropriate local auth, and **re-checking on the server upon reconnect**. For highly sensitive data, disallowing offline mode may be the right choice.
 
-### Khóa ứng dụng và xác thực sinh trắc học
+### App Lock and Biometric Authentication
 
-Mã PIN hoặc sinh trắc học có thể bảo vệ thao tác mở ứng dụng, nhưng phải thiết kế đúng cách với cơ chế do hệ điều hành hỗ trợ. Sinh trắc học cục bộ không tự xác minh quyền truy cập server và không thay thế session management. Trên thiết bị dùng chung, cần cân nhắc session timeout, auto-lock khi app vào nền và che nội dung nhạy cảm khỏi preview.
+PINs or biometrics can guard app launch, yet must be implemented properly using OS-supported mechanisms. Local biometrics do not verify server access rights and do not replace session management. On shared devices, consider session timeouts, auto-lock on backgrounding, and hiding sensitive content from previews.
 
-### Remote logout và remote wipe
+### Remote Logout and Remote Wipe
 
-Lệnh xóa từ xa chỉ có thể được thực thi khi thiết bị nhận lệnh qua một kênh hoạt động thích hợp. **Không thể bảo đảm xóa ngay trên thiết bị đang offline, bị tắt hoặc không còn nằm trong quyền điều khiển của hệ thống**. Vì thế, giảm lượng dữ liệu lưu, áp dụng TTL và bảo vệ khóa cục bộ phải có từ trước sự cố.
+Remote wipe commands only execute when the device receives the signal over an active channel. **Immediate erasure cannot be guaranteed on offline, powered-off, or out-of-control devices.** Thus, minimizing stored data, enforcing TTLs, and protecting local keys must already be in place before an incident.
 
-## 14. Backup, khôi phục và vòng đời dữ liệu
+## 14. Backups, Recovery, and Data Lifecycle
 
-Cơ chế backup của thiết bị, của người dùng và của tổ chức có thể giữ bản sao ngoài dự kiến. Ví dụ một app xóa local database khi logout nhưng bản backup cũ vẫn chứa database và file đính kèm.
+Device, user, and enterprise backup mechanisms can retain unexpected copies. For example, an app clears its local DB on logout, yet an older backup still contains the DB and attachments.
 
-Với từng loại dữ liệu, cần quyết định:
+Decide per data category:
 
-| Dữ liệu | Có cần backup không? | Cách tiếp cận |
+| Data | Should It Be Backed Up? | Approach |
 | --- | --- | --- |
-| Cache có thể tải lại từ server | Thường không | Loại khỏi backup; dọn khi hết hạn |
-| Outbox chưa xác nhận | Có thể cần khôi phục, tùy mức quan trọng | Đánh giá rủi ro mất thao tác và bảo mật; lưu/khôi phục có điều kiện |
-| Tệp tạm chuyển đổi | Không | Vùng lưu tạm phù hợp, loại backup, dọn sau xử lý |
-| Cấu hình không nhạy cảm | Có thể | Backup theo chính sách |
-| Khóa bí mật/thông tin xác thực | Không copy qua file backup thông thường | Dùng cơ chế an toàn do nền tảng hỗ trợ |
-| Dữ liệu cá nhân offline nhạy cảm | Chỉ khi có nhu cầu và kiểm soát rõ | Giảm lượng, mã hóa, đánh giá khôi phục/thu hồi/xóa |
+| Cache reloadable from server | Usually no | Exclude from backup; purge on expiry |
+| Unconfirmed outbox | May need recovery depending on criticality | Weigh data loss vs. security risk; conditionally store/recover |
+| Temp conversion files | No | Proper temp area, exclude from backup, clean after processing |
+| Non-sensitive config | Possible | Back up per policy |
+| Secret keys / credentials | Do not copy via ordinary file backups | Use platform-supported secure mechanisms |
+| Sensitive offline personal data | Only with clear need and controls | Minimize volume, encrypt, assess recovery/revocation/deletion |
 
-**Sau khi restore**, app không được tin rằng cache và quyền trong backup vẫn hợp lệ. Cần xác thực lại, kiểm tra tenant, lease/cursor, phiên bản bản ghi và trạng thái thu hồi trước khi tiếp tục sử dụng. Nếu không thể xác minh, nên khóa dữ liệu đã restore cho đến khi có điều kiện thích hợp hoặc xóa theo chính sách.
+**After restore**, the app must never assume restored caches and permissions remain valid. Re-authenticate, verify tenant, lease/cursor, record versions, and revocation status before resuming use. If verification fails, lock restored data until verified or purge per policy.
 
-### Giữ dữ liệu và xóa theo thời hạn
+### Retention and Time-Based Deletion
 
-Đặt lịch dọn theo sự kiện và theo tuổi dữ liệu:
+Schedule cleanup by events and data age:
 
-- Hết ca làm, hoàn tất công việc hoặc người dùng hủy thao tác.
-- Upload được máy chủ xác nhận.
-- Hết hạn dữ liệu offline.
-- Đổi tài khoản, logout, thu hồi quyền.
-- Mở lại app sau crash hoặc phiên sync dang dở.
-- Thay đổi cấu trúc schema và migration không còn cần dữ liệu cũ.
+- Shift end, task completion, or user cancellation.
+- Upload acknowledged by server.
+- Offline data expiry.
+- Account switch, logout, permission revocation.
+- App relaunch after crash or interrupted sync session.
+- Schema migrations where legacy data is no longer needed.
 
-Dọn dẹp phải cân nhắc tác vụ chưa hoàn tất: xóa outbox quá sớm có thể làm mất dữ liệu hợp lệ; giữ vô hạn có thể vi phạm chính sách lưu. Giải pháp là thiết kế trạng thái chờ có tuổi thọ rõ, cảnh báo và quy trình xử lý lỗi có trách nhiệm.
+Cleanup must account for incomplete tasks: purging the outbox too early can lose valid user work; keeping it indefinitely violates retention policies. Design pending states with clear lifetimes, warnings, and responsible error handling.
 
-## 15. Những đường dữ liệu ngoài local database
+## 15. Data Paths Outside the Local Database
 
-Không phải mọi bản sao đều do lớp sync quản lý trực tiếp. Kiểm kê dữ liệu tạm phải bao quát:
+Not all copies are managed directly by the sync layer. Temporary data inventories must cover:
 
-1. **Ảnh và tài liệu:** album ảnh, trình chọn file, trình sửa ảnh, thumbnails, thư mục chia sẻ, các thư viện nén/giải nén.
-2. **Network stack:** HTTP cache, request replay, cookie, WebView storage và các thư viện tự giữ payload retry.
-3. **Background tasks:** worker/service chạy trong nền, job queue bị trì hoãn, thông tin trong notification hoặc lịch sử công việc.
-4. **Crash và observability:** stack trace có request/response, breadcrumbs chứa tên, form values hoặc định danh người dùng.
-5. **Clipboard và sharing:** nội dung đã sao chép ra clipboard hoặc truyền cho ứng dụng khác; app không kiểm soát hoàn toàn bản sao bên nhận.
-6. **Hệ điều hành và backup:** snapshot app switcher, backup thiết bị, bản sao đám mây và khôi phục dữ liệu.
-7. **Các SDK bên thứ ba:** analytics, A/B testing, quảng cáo, hỗ trợ khách hàng, chống gian lận có thể thu thập hoặc cache riêng.
+1. **Photos and documents:** photo albums, file pickers, image editors, thumbnails, shared folders, compression/extraction libs.
+2. **Network stack:** HTTP caches, request replay, cookies, WebView storage, and libraries retaining retry payloads.
+3. **Background tasks:** background workers/services, delayed job queues, info inside notifications or job histories.
+4. **Crashes and observability:** stack traces with request/response bodies, breadcrumbs holding names, form values, or user IDs.
+5. **Clipboard and sharing:** data copied to clipboard or passed to other apps; the app loses full control over recipient copies.
+6. **OS and backups:** app switcher snapshots, device backups, cloud copies, and data restores.
+7. **Third-party SDKs:** analytics, A/B testing, ads, customer support, anti-fraud SDKs collecting or caching independently.
 
-Khi không cần, **không chuyển dữ liệu cá nhân cho các thành phần này**. Nếu phải sử dụng SDK hoặc chia sẻ tệp, làm rõ mục đích, bên nhận, loại dữ liệu, quyền truy cập, thời gian lưu và quy trình xóa. Ẩn nội dung trong UI không đủ nếu ảnh preview hoặc crash report vẫn chứa dữ liệu gốc.
+When unnecessary, **do not pass personal data to these components**. If an SDK or file share is required, document purpose, recipients, data types, access rights, retention, and deletion workflows. Hiding UI content is insufficient if previews or crash reports still carry raw data.
 
-## 16. API sync và quyền riêng tư: không tin dữ liệu từ client
+## 16. Sync APIs and Privacy: Never Trust the Client
 
-Thiết bị ngoại tuyến có thể phát sinh lệnh trông hợp lệ nhưng đã mất quyền ở thời điểm gửi. Server phải tự thực thi mọi kiểm soát:
+An offline device can generate commands that look valid yet lack authorization by the time they are sent. The server must enforce all controls independently:
 
-| Điều kiểm tra | Vì sao cần |
+| Check | Why Needed |
 | --- | --- |
-| Danh tính và phiên | Không chấp nhận token đã hết hạn hoặc thuộc tài khoản khác |
-| Tenant, chủ thể và vai trò | Ngăn truy cập chéo người dùng/khách hàng và đọc quá phạm vi |
-| Quyền ở cấp bản ghi | Thao tác trên đúng công việc/đơn được phân công hiện tại |
-| Quyền ở cấp trường | Client không được thêm trường nhạy cảm vào payload |
-| Mục đích và thời hạn | Không nhận dữ liệu của quy trình đã kết thúc hoặc vượt TTL |
-| Phiên bản và trạng thái xóa | Ngăn ghi đè thay đổi mới hoặc hồi sinh bản ghi |
-| Idempotency | Ngăn áp dụng lại thao tác khi retry |
-| Giới hạn dữ liệu | Ngăn tải hàng loạt, batch quá lớn hoặc gửi attachment bất thường |
-| Kiểm soát response | Trả kết quả tối thiểu, không echo dữ liệu cá nhân không cần |
+| Identity and session | Reject expired tokens or tokens from another account |
+| Tenant, subject, and role | Prevent cross-user/cross-customer access and over-broad reads |
+| Record-level authorization | Operate only on currently assigned jobs/orders |
+| Field-level authorization | Client cannot inject sensitive fields into payloads |
+| Purpose and expiry | Reject data from ended workflows or past TTL |
+| Version and deletion state | Prevent overwriting newer changes or resurrecting records |
+| Idempotency | Prevent duplicate application on retry |
+| Data limits | Prevent bulk scraping, oversized batches, or abnormal attachments |
+| Response control | Return minimal results; do not echo unneeded personal data |
 
-Các lựa chọn công nghệ như TLS, certificate validation, token ngắn hạn, mTLS giữa dịch vụ hoặc chứng thực trạng thái thiết bị có thể hỗ trợ bảo vệ, nhưng phải dựa trên threat model. **Không tự coi certificate pinning, root detection hoặc device attestation là bảo đảm tuyệt đối** chống lại thiết bị đã bị kiểm soát.
+Technologies like TLS, certificate validation, short-lived tokens, service-to-service mTLS, or device attestation can assist defense, yet must match the threat model. **Never treat certificate pinning, root detection, or device attestation as absolute guarantees** against compromised devices.
 
-Một nguyên tắc quan trọng: **tính toàn vẹn và phân quyền ở server không được phụ thuộc duy nhất vào đồng hồ thiết bị hoặc nhãn “thao tác tạo khi còn quyền” do client tự khai**. Khi nghiệp vụ cần chấp nhận thao tác ngoại tuyến được ủy quyền trước, phải có cơ chế chứng thực/phạm vi/giới hạn hợp lệ được thiết kế riêng và đánh giá rủi ro.
+Key principle: **server integrity and authorization must never rely solely on device clocks or client-asserted "created while authorized" flags**. When business rules require accepting pre-authorized offline actions, dedicated cryptographic/scoped/bounded authorization designs must be built and risk-assessed.
 
-## 17. Theo dõi đồng bộ và xử lý lỗi mà không nhân đôi dữ liệu cá nhân
+## 17. Monitoring Sync and Handling Errors Without Duplicating Personal Data
 
-Đội vận hành cần biết sync thành công, thất bại, chậm hoặc xung đột. Điều này **không yêu cầu ghi toàn bộ payload**.
+Operations teams need to know whether sync succeeds, fails, lags, or conflicts. This **does not require logging full payloads**.
 
-Ví dụ sự kiện telemetry giảm thiểu dữ liệu:
+Example data-minimized telemetry event:
 
 ```json
 {
@@ -566,151 +566,151 @@ Ví dụ sự kiện telemetry giảm thiểu dữ liệu:
 }
 ```
 
-Có thể dùng mã tham chiếu kỹ thuật có giới hạn nếu cần đối chiếu lỗi, nhưng không nên ghi địa chỉ, ảnh, nội dung bản nháp, access token, khóa mã hóa, số điện thoại hoặc response body vào log/analytics. Mã ID ổn định vẫn có thể liên kết hoạt động cá nhân nên cần quản lý quyền, retention và phạm vi sử dụng.
+Limited technical reference IDs may be used to correlate errors, yet never log addresses, photos, draft contents, access tokens, encryption keys, phone numbers, or response bodies in logs/analytics. Stable IDs can still link personal activity, so govern access, retention, and usage scope.
 
-**Không gửi dữ liệu analytics để “đo sync” khi người dùng đã từ chối mục đích không thiết yếu hoặc khi chính sách không cho phép.** Có thể cần tín hiệu kỹ thuật phục vụ an ninh/vận hành nhưng phải đánh giá riêng mục đích và cơ sở xử lý; không trộn với quảng cáo hoặc lập hồ sơ.
+**Do not emit analytics events to "measure sync" when the user opted out of non-essential purposes or policy forbids it.** Technical signals for security/operations may be justified, yet require separate purpose and basis evaluation; never mix with advertising or profiling.
 
-### Phân loại lỗi hiển thị cho người dùng
+### Categorizing User-Facing Errors
 
-- **Mất mạng:** “Đã lưu trên thiết bị, đang chờ đồng bộ.”
-- **Hết phiên/quyền:** “Cần xác thực lại để tiếp tục.” Không tự gửi bằng phiên khác.
-- **Xung đột:** “Dữ liệu đã thay đổi trên hệ thống. Vui lòng xem lại.”
-- **Hết thời hạn:** “Bản nháp đã quá hạn và không thể gửi.” Cần giải thích phù hợp và xử lý dữ liệu theo chính sách.
-- **Lỗi dữ liệu:** thông báo đủ để sửa, không echo dữ liệu nhạy cảm lên màn hình hoặc log.
+- **Network lost:** "Saved on device, pending sync."
+- **Session/permission expired:** "Re-authentication required to continue." Never auto-submit under another session.
+- **Conflict:** "Data has changed on the system. Please review."
+- **Expired:** "Draft has expired and cannot be sent." Explain clearly and handle data per policy.
+- **Validation error:** actionable message without echoing sensitive data to screen or logs.
 
-Tránh cho người dùng tin rằng giao dịch đã hoàn tất khi server chưa xác nhận. Đồng thời, không đưa dữ liệu nhạy cảm vào push notification hoặc màn hình khóa để báo lỗi sync.
+Avoid letting users believe a transaction is final before server confirmation. Likewise, never put sensitive data into push notifications or lock screens to report sync failures.
 
-## 18. Bảng rủi ro và biện pháp kiểm soát
+## 18. Risk and Control Table
 
-| Kịch bản | Nguyên nhân | Biện pháp |
+| Scenario | Root Cause | Control |
 | --- | --- | --- |
-| Mất điện thoại chứa danh sách khách hàng | Cache quá rộng, không mã hóa hoặc thiếu khóa ứng dụng | Lưu ít bản ghi, mã hóa dữ liệu nhạy cảm, dùng biện pháp bảo vệ phiên và thời hạn offline |
-| Tài khoản B nhìn thấy cache tài khoản A | Dùng chung database/key hoặc không xóa khi đổi tài khoản | Phân vùng theo tài khoản và tenant, xóa/khóa dữ liệu cũ trước khi mở phiên mới |
-| Thao tác offline khôi phục dữ liệu đã xóa | Không dùng tombstone/version và server áp dụng update cũ | Server kiểm phiên bản, trạng thái xóa và quyền hiện tại |
-| Ảnh upload thất bại còn trong cache nhiều tháng | Thiếu TTL và job cleanup cho file tạm | Outbox có expiry, cleanup sau lỗi/crash và theo lịch |
-| Đơn bị giao trùng khi retry | Server thiếu idempotency | Khóa thao tác theo phạm vi + lưu kết quả áp dụng một lần |
-| Dữ liệu cá nhân vẫn có trong backup sau logout | Backup chứa DB/cache nhạy cảm | Phân loại backup, loại dữ liệu không cần và kiểm tra restore |
-| Truy cập offline sau khi nhân viên nghỉ việc | Thiết bị chưa nhận lệnh thu hồi | Lease offline ngắn, giảm dữ liệu, bảo vệ khóa; từ chối trên server khi reconnect |
-| Thông tin cá nhân lộ trong crash report | SDK ghi body/exception | Allowlist telemetry, redact từ nguồn, rà soát nhà cung cấp |
-| Đồng bộ sai tenant | Dựa vào `tenant_id` do client gửi | Server ràng buộc quyền bằng danh tính và policy |
-| Đồng bộ bị lỗi do đồng hồ thiết bị lệch | Dùng client timestamp cho thứ tự cập nhật | Dùng server version/ordering, không LWW mù quáng |
-| Quá nhiều dữ liệu lưu sau khi nhiệm vụ xong | Không có trạng thái kết thúc và TTL | Chốt vòng đời, cleanup và audit việc xóa |
-| File export sang ứng dụng khác | Dùng shared storage/share sheet mà không kiểm soát | Chỉ chia sẻ khi có hành động hợp lệ, thông báo rõ ranh giới kiểm soát |
+| Lost phone containing customer list | Overly broad cache, unencrypted, or missing app lock | Store fewer records, encrypt sensitive data, enforce session protection and offline expiry |
+| Account B sees Account A's cache | Shared DB/keys or missing purge on account switch | Partition by account and tenant; clear/lock old data before opening new session |
+| Offline action restores deleted data | Missing tombstones/versions and server applies stale update | Server checks version, deletion state, and current permissions |
+| Failed photo upload sits in cache for months | Missing TTL and temp file cleanup jobs | Outbox expiry, post-error/crash cleanup, and scheduled sweeps |
+| Order marked delivered twice on retry | Server lacks idempotency | Scope operation keys + persist single-application outcome |
+| Personal data remains in backup after logout | Backup includes sensitive DB/cache | Classify backups, exclude unneeded data, and test restores |
+| Offline access after employee leaves | Device hasn't received revocation command | Short offline leases, minimal data, key protection; reject on server at reconnect |
+| Personal info leaked in crash report | SDK logs bodies/exceptions | Telemetry allowlists, redact at source, review vendors |
+| Cross-tenant sync | Relying on client-supplied `tenant_id` | Server binds permissions by verified identity and policy |
+| Sync errors from device clock skew | Using client timestamps for update ordering | Use server versions/ordering, avoid blind LWW |
+| Excess data kept after task finishes | Missing terminal state and TTL | Enforce lifecycle closure, cleanup, and deletion audits |
+| File exported to another app | Uncontrolled shared storage / share sheet | Share only on valid user action; clearly communicate control boundaries |
 
-Khi đánh giá biện pháp, nên xem **mức giảm thiểu dữ liệu ở nguồn** trước, rồi mới đến mã hóa/khóa/giám sát. Mã hóa không giải quyết việc thu thập hoặc lưu giữ sai mục đích.
+When evaluating controls, prioritize **data minimization at the source** first, followed by encryption/locks/monitoring. Encryption does not fix illegitimate collection or over-retention.
 
-## 19. Tình huống thực hành: nhân viên giao hàng làm việc khi mất mạng
+## 19. Practical Scenario: Courier Working Offline
 
-### Bối cảnh
+### Context
 
-Một ứng dụng giao hàng có ba yêu cầu:
+A delivery app has three requirements:
 
-1. Nhân viên xem các điểm giao của ca hiện tại, kể cả khi mất kết nối.
-2. Có thể đánh dấu `delivered` và chụp ảnh bàn giao khi tạm thời không có mạng.
-3. Khi được phân công lại hoặc nghỉ việc, dữ liệu khách hàng không tiếp tục khả dụng trên thiết bị.
+1. Couriers view current shift stops even without connectivity.
+2. Can mark `delivered` and capture handover photos while temporarily offline.
+3. Upon reassignment or offboarding, customer data ceases to be available on the device.
 
-### Thiết kế gợi ý
+### Suggested Design
 
-**Bước 1 – Xác định phạm vi:** server chỉ đồng bộ những đơn được giao trong ca. Không tải lịch sử các đơn ngoài ca, ghi chú nhạy cảm không phục vụ giao hàng hoặc toàn bộ hồ sơ khách.
+**Step 1 – Define scope:** server syncs only orders assigned to the shift. Never download out-of-shift histories, sensitive notes unneeded for delivery, or full customer profiles.
 
-**Bước 2 – Chuẩn bị local store:** dữ liệu được phân vùng theo tài khoản/tenant, mã hóa phù hợp, có dấu thời điểm tải và hạn sử dụng. Ứng dụng hiển thị “dữ liệu cập nhật lần cuối” và cảnh báo khi cache đã cũ.
+**Step 2 – Prepare local store:** partition data by account/tenant, encrypt appropriately, attach download timestamp and expiry. App shows "last updated" and warns when cache is stale.
 
-**Bước 3 – Nhập offline:** thay đổi trạng thái được ghi trong outbox dưới dạng `entity_ref + action + base_version`. Ảnh được lưu tạm trong vùng riêng được bảo vệ, tránh metadata không cần thiết, không tự sao chép vào thư viện ảnh nếu tác vụ không yêu cầu.
+**Step 3 – Offline capture:** state changes enter outbox as `entity_ref + action + base_version`. Photos reside temporarily in a protected private directory, stripping unneeded metadata, without auto-copying to the photo gallery unless required.
 
-**Bước 4 – Đồng bộ:** khi kết nối và phiên hợp lệ, server kiểm nhân viên còn được giao đơn, kiểm phiên bản và idempotency. Chỉ sau khi ack mới chuyển UI thành “đã xác nhận” và dọn payload/file tạm theo chính sách.
+**Step 4 – Sync:** when connected with a valid session, server verifies the courier is still assigned, checks version and idempotency. Only after ack does UI switch to "confirmed" and purge payloads/temp files per policy.
 
-**Bước 5 – Thu hồi/xóa:** khi ca kết thúc, lệnh thu hồi hoặc tombstone đến thiết bị khi online; khi offline, policy hạn chế thời gian tiếp tục xem. Logout/đổi tài khoản xóa cache và outbox thuộc phạm vi cũ theo chính sách; thao tác không còn hợp lệ không được tự tải lên bằng tài khoản mới.
+**Step 5 – Revocation / deletion:** when shift ends, revocation commands or tombstones reach the device when online; while offline, policy caps continued viewing time. Logout/account switch clears old caches and outboxes per policy; invalid operations never auto-upload under a new account.
 
-**Bước 6 – Giám sát:** đo số lần retry, conflict và thời gian đồng bộ dưới dạng số liệu kỹ thuật, không gửi ảnh bàn giao hoặc địa chỉ khách hàng vào hệ thống telemetry.
+**Step 6 – Monitoring:** track retry counts, conflicts, and sync latency as technical metrics without sending handover photos or customer addresses to telemetry.
 
-### Quyết định khó
+### Difficult Decision
 
-Nếu ảnh bàn giao chưa đồng bộ mà người dùng logout, giữ ảnh có thể cần để hoàn thành nghĩa vụ giao hàng nhưng cũng có nguy cơ dữ liệu thuộc tài khoản cũ còn lại trên thiết bị. Không nên chọn xử lý bằng một quy tắc mặc định cho mọi hệ thống. Cần xác định trước trong thiết kế nghiệp vụ: giữ tạm dưới vùng mã hóa được khóa và chỉ mở lại cho đúng tài khoản trong thời hạn ngắn, hay xóa và yêu cầu thao tác khác. Người dùng phải nhận thông báo rõ về trạng thái chưa hoàn tất và quy trình xử lý; không để ảnh tồn tại vô thời hạn.
+If an unsynced handover photo exists when the user logs out, keeping it may be needed to fulfill delivery proof yet risks leaving old account data on the device. Never pick one default rule for every system. Decide upfront in business design: lock temporarily in an encrypted area accessible only to that exact account within a short window, or delete and require alternative proof. Users must receive clear notices about incomplete state and handling; never retain photos indefinitely.
 
-## 20. Đánh giá tác động quyền riêng tư và quyền của chủ thể
+## 20. Privacy Impact Assessment and Subject Rights
 
-Offline sync cần được xem xét trong quá trình đánh giá tác động quyền riêng tư (PIA/DPIA) khi loại dữ liệu, phạm vi xử lý hoặc rủi ro phù hợp với yêu cầu đánh giá. Một bộ câu hỏi thiết thực:
+Offline sync should be reviewed in Privacy Impact Assessments (PIA/DPIA) when data types, processing scope, or risks trigger assessment criteria. Practical questions:
 
-- Dữ liệu nào thực sự cần hoạt động khi offline? Có lựa chọn dùng ít trường hoặc tổng hợp hơn không?
-- Những người nào có thể cầm thiết bị, dùng chung tài khoản, xem thông báo hoặc khôi phục backup?
-- Dữ liệu offline tồn tại bao lâu, kể cả khi thiết bị không mở app hoặc mất mạng dài ngày?
-- Điều gì xảy ra khi quyền bị thu hồi hoặc người dùng gửi yêu cầu xóa trong lúc thiết bị không kết nối?
-- Outbox, file tạm, ảnh, cache, logs và SDK bên thứ ba có cùng chính sách retention không?
-- Có nguy cơ liên kết vị trí, lịch sử di chuyển và thông tin cá nhân nhạy cảm từ dữ liệu offline không?
-- Dữ liệu có thể bị sao chép ra ứng dụng khác hoặc hệ thống backup nào?
-- Tổ chức có đủ khả năng kiểm tra việc xóa, thu hồi và kiểm thử restore không?
+- Which data genuinely needs to function offline? Can fewer fields or aggregates be used?
+- Who might hold the device, share accounts, view notifications, or restore backups?
+- How long does offline data persist, even if the app is unused or disconnected for days?
+- What happens when permissions are revoked or a user requests deletion while offline?
+- Do outboxes, temp files, photos, caches, logs, and third-party SDKs share consistent retention policies?
+- Is there risk of linking location, travel history, and sensitive personal data from offline stores?
+- Can data be copied to other apps or backup systems?
+- Can the organization verify deletion, revocation, and restore tests?
 
-### Thực hiện quyền dữ liệu
+### Exercising Data Rights
 
-**Quyền truy cập:** xác minh người yêu cầu và tìm dữ liệu thuộc phạm vi quyền ở hệ thống nguồn, dữ liệu offline được quản lý và các bên nhận khi áp dụng. Không mặc nhiên chuyển toàn bộ cache thiết bị cho người yêu cầu hoặc nhân viên xử lý thiếu quyền.
+**Right of access:** verify requester and locate in-scope data across source systems, managed offline data, and applicable recipients. Never hand over raw device caches blindly to requesters or unauthorized staff.
 
-**Quyền chỉnh sửa:** sửa tại server và đồng bộ bản cập nhật đúng phiên bản; thiết bị offline có thể đang thấy giá trị cũ, do đó cần đánh dấu dữ liệu có thể không còn hiện hành. Không để dữ liệu cũ ghi đè bản đã chỉnh.
+**Right to rectification:** update at server and sync versioned updates; offline devices may show stale values, so flag potentially outdated data. Never let stale offline data overwrite corrected records.
 
-**Quyền xóa/hạn chế xử lý:** định vị bản sao trong cache/outbox/attachment và thiết kế cơ chế xóa, vô hiệu hóa hoặc giới hạn theo chính sách; xử lý ngoại lệ lưu giữ hợp lệ riêng. Khi thiết bị không kết nối, phải nói rõ giới hạn của việc xóa tức thời và có biện pháp giảm rủi ro từ trước.
+**Right to erasure / restriction:** locate copies in caches/outboxes/attachments and build deletion, invalidation, or restriction workflows per policy; handle legal retention exceptions separately. When devices are offline, clearly state limits of immediate erasure and implement preventive minimization upfront.
 
-**Thông báo minh bạch:** tài liệu quyền riêng tư và giao diện phù hợp nên cho biết app có thể lưu dữ liệu trên thiết bị để dùng offline, mục đích, nhóm dữ liệu, đối tác nhận khi đồng bộ, thời hạn hoặc tiêu chí lưu giữ và cách người dùng quản lý dữ liệu khi phù hợp.
+**Transparent notice:** privacy notices and relevant UIs should explain that the app may store data on-device for offline use, purposes, data categories, sync recipients, retention criteria/periods, and how users can manage data where appropriate.
 
-## 21. Kiểm thử: chức năng đúng chưa đủ
+## 21. Testing: Functional Correctness Is Not Enough
 
-Một bài kiểm thử offline nên kết hợp trạng thái mạng, phiên đăng nhập, quyền và vòng đời dữ liệu:
+An offline test suite must combine network states, login sessions, permissions, and data lifecycles:
 
-| Ca kiểm thử | Kết quả kỳ vọng |
+| Test Case | Expected Result |
 | --- | --- |
-| Mở ứng dụng lần đầu khi offline | Không giả định đã có quyền/dữ liệu; xử lý UX phù hợp |
-| Đang đọc dữ liệu rồi mất mạng | Chỉ dữ liệu trong scope offline hợp lệ còn hiển thị; có nhãn trạng thái |
-| Tạo thao tác khi offline | Lưu outbox tối thiểu, hiển thị chờ đồng bộ, dữ liệu được bảo vệ |
-| Mạng đứt sau khi server áp dụng thao tác | Retry cùng operation không tạo hiệu ứng lặp |
-| Hai thiết bị sửa một bản ghi | Server kiểm version, báo conflict và không làm mất dữ liệu âm thầm |
-| Người dùng logout khi còn outbox | Không cho tài khoản khác truy cập hoặc gửi outbox của tài khoản cũ |
-| Thiết bị đổi tenant hoặc tài khoản | Cache và key không trộn giữa các phạm vi |
-| Quyền đọc bị thu hồi khi thiết bị offline | Client bị giới hạn theo lease/TTL; server từ chối khi reconnect |
-| Server xóa bản ghi khi thiết bị offline | Tombstone hoặc resync xóa local; update cũ không phục hồi bản ghi |
-| Cursor quá cũ hoặc snapshot bị restore | Buộc tái xác thực và tái đồng bộ theo quyền hiện tại |
-| File upload bị crash ở giữa | File mồ côi có thể được phát hiện và dọn trong kỳ xử lý thích hợp |
-| App uninstall/reinstall hoặc restore backup | Không hồi phục quyền, cache/secret đã hết hạn mà không xác minh |
-| Thiết bị khóa màn hình/app chuyển nền | Không lộ thông tin nhạy cảm qua preview/notification theo chính sách |
-| App bật crash report khi sync lỗi | Không gửi payload, khóa, địa chỉ hoặc ảnh nhạy cảm |
-| Thiết bị lệch đồng hồ | Server version/expiry vẫn bảo vệ nghiệp vụ theo quy tắc |
-| Quá hạn offline/outbox | Không tiếp tục gửi thao tác hết hạn; cleanup và thông báo rõ |
-| Chuyển Wi-Fi sang mạng di động | Retry theo chính sách, không mất/nhân đôi thao tác |
-| Dữ liệu hết TTL khi app chưa mở nhiều ngày | Dọn/khóa ngay khi app khởi động, không phụ thuộc duy nhất job nền |
+| First app launch while offline | Does not assume existing permissions/data; handles UX gracefully |
+| Lose network while reading data | Only data within valid offline scope remains visible; status badge shown |
+| Create action while offline | Saves minimal outbox item, shows pending sync, data protected |
+| Network drops after server applies action | Retrying same operation produces no duplicate side effects |
+| Two devices edit one record | Server checks version, reports conflict, no silent data loss |
+| User logs out with pending outbox | Other accounts cannot access or transmit prior account's outbox |
+| Device switches tenant or account | Caches and keys do not bleed across scopes |
+| Read permission revoked while offline | Client capped by lease/TTL; server rejects upon reconnect |
+| Server deletes record while device offline | Tombstone or resync deletes locally; stale edits do not resurrect record |
+| Cursor too old or snapshot restored | Forces re-authentication and resync per current permissions |
+| Upload crashes mid-flight | Orphaned files detected and cleaned up in appropriate cycle |
+| App uninstall/reinstall or backup restore | Does not restore expired permissions, caches/secrets without verification |
+| Device locked / app backgrounded | No sensitive data exposed in previews/notifications per policy |
+| Crash report triggers on sync error | No payloads, keys, addresses, or sensitive photos transmitted |
+| Device clock skewed | Server version/expiry protects business rules accurately |
+| Offline/outbox expired | Stops sending expired ops; runs cleanup and notifies clearly |
+| Switch Wi-Fi to cellular | Retries per policy without losing or duplicating actions |
+| Data TTL expires while app unopened for days | Purged/locked immediately upon app launch, not relying solely on background jobs |
 
-Ngoài các kiểm thử trên, nên chạy kiểm thử với thiết bị thật trên những phiên bản Android/iOS được hỗ trợ, đánh giá backup và hành vi nền; thử tải file lớn, thiếu dung lượng, đổi múi giờ, clock skew, mạng chập chờn và phiên hết hạn. Kiểm thử quyền với ít nhất hai tài khoản/tenant để phát hiện rò rỉ chéo.
+Additionally, test on real devices across supported Android/iOS versions, checking backups and background behavior; test large files, low disk space, timezone changes, clock skew, flaky networks, and expired sessions. Test permissions with at least two accounts/tenants to catch cross-leakage.
 
-### Kiểm tra không đưa PII vào log
+### Verifying No PII Enters Logs
 
-Có thể dùng dữ liệu thử nghiệm được gắn nhãn để xác minh log, crash report và telemetry không chứa email, điện thoại, địa chỉ, ảnh hay token. Không cần thu thập dữ liệu người dùng thật chỉ để thử cơ chế lọc.
+Use tagged synthetic test data to confirm logs, crash reports, and telemetry contain no emails, phones, addresses, photos, or tokens. Real user data is never needed just to test filtering mechanisms.
 
-## 22. Checklist thiết kế trước khi phát hành
+## 22. Pre-Release Design Checklist
 
-- [ ] Có danh sách use case offline và mục đích được phê duyệt.
-- [ ] Chỉ tải các bản ghi/trường cần thiết; giới hạn số lượng, phạm vi tenant và thời gian.
-- [ ] Phân loại dữ liệu offline, dữ liệu tạm, outbox, attachment, cache và SDK.
-- [ ] Thiết kế local store có quyền truy cập phù hợp, mã hóa dữ liệu nhạy cảm và quản lý khóa an toàn.
-- [ ] Không lưu bí mật trong database/cache thông thường; không ghi token/PII vào log.
-- [ ] Có quyết định backup cho từng loại dữ liệu; thử restore sau khi quyền thay đổi.
-- [ ] Có cơ chế TTL/lease offline, dọn khi hoàn tất, crash, logout, đổi tài khoản và thu hồi quyền.
-- [ ] Outbox có idempotency, trạng thái rõ, giới hạn retry, tuổi thọ và cleanup.
-- [ ] Server xác thực/phân quyền mỗi lần sync, kiểm owner/tenant/field và phiên bản.
-- [ ] Có cơ chế conflict, tombstone hoặc tái đồng bộ để tránh hồi sinh dữ liệu đã xóa.
-- [ ] Response sync chỉ trả trường cần thiết; cursor không thay thế quyền truy cập.
-- [ ] Có biện pháp chống lộ dữ liệu từ file tạm, ảnh, clipboard, notification, app preview và crash/analytics.
-- [ ] Người dùng thấy rõ trạng thái “chờ đồng bộ”, “đã xác nhận”, “xung đột” hoặc “hết hạn”.
-- [ ] Có quy trình phục vụ quyền truy cập, chỉnh sửa, xóa và thông báo minh bạch theo bối cảnh áp dụng.
-- [ ] Đã xem xét đánh giá tác động quyền riêng tư và kiểm thử tình huống mất thiết bị, offline lâu ngày, thu hồi quyền, restore.
+- [ ] Approved list of offline use cases and purposes documented.
+- [ ] Downloads only needed records/fields; limits quantity, tenant scope, and time.
+- [ ] Classified offline data, temporary data, outbox, attachments, caches, and SDKs.
+- [ ] Local store enforces proper access permissions, sensitive data encryption, and safe key management.
+- [ ] No secrets in ordinary databases/caches; no tokens/PII logged.
+- [ ] Backup decisions made per data class; tested restore after permission changes.
+- [ ] Offline TTL/lease enforced; cleanup on completion, crash, logout, account switch, and revocation.
+- [ ] Outbox includes idempotency, clear states, retry caps, expiry, and cleanup.
+- [ ] Server authenticates/authorizes every sync, checking owner/tenant/fields and versions.
+- [ ] Conflict resolution, tombstones, or resync mechanisms prevent resurrection of deleted data.
+- [ ] Sync responses return only necessary fields; cursors do not replace authorization.
+- [ ] Protections prevent leakage via temp files, photos, clipboard, notifications, app previews, and crash/analytics.
+- [ ] Users clearly see "pending sync", "confirmed", "conflict", or "expired" states.
+- [ ] Workflows support access, rectification, erasure rights, and contextual transparent notice.
+- [ ] Conducted privacy impact assessment and tested lost device, prolonged offline, revocation, and restore scenarios.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Nếu ứng dụng chỉ cần danh sách công việc trong ca hiện tại, vì sao không nên tải toàn bộ dữ liệu khách hàng của một tháng?
-2. Vì sao file có tên “temporary” hoặc nằm trong cache của OS chưa chắc được xóa khi người dùng logout?
-3. Khi server đã xử lý thành công nhưng mạng mất trước khi client nhận ack, làm thế nào tránh gửi tác vụ hai lần?
-4. Vì sao cần version/tombstone khi một thiết bị offline lâu ngày gửi thay đổi cũ?
-5. Những giới hạn nào khiến remote wipe không bảo đảm xóa ngay dữ liệu trên thiết bị bị mất?
-6. Vì sao mã hóa local database vẫn không thay thế chính sách giảm lưu trữ, TTL và xử lý quyền của chủ thể?
-7. Điều gì phải xảy ra với outbox, cache và khóa khi người dùng đổi sang một tài khoản khác trên cùng điện thoại?
+1. If an app only needs the current shift's task list, why shouldn't it download a full month of customer data?
+2. Why might files named "temporary" or placed in OS caches not be deleted when a user logs out?
+3. When the server processes an action successfully yet the network drops before the client receives the ack, how do you prevent double execution?
+4. Why are versions/tombstones required when a long-offline device submits old mutations?
+5. What limitations prevent remote wipe from guaranteeing immediate erasure on a lost device?
+6. Why does local database encryption not replace storage minimization, TTLs, and subject rights handling?
+7. What must happen to the outbox, caches, and keys when a user switches to another account on the same phone?
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Đồng bộ offline** giúp ứng dụng di động hoạt động trong điều kiện mạng không ổn định, nhưng đồng thời đưa dữ liệu cá nhân ra khỏi phạm vi máy chủ vốn dễ quản lý tập trung. **Dữ liệu tạm** có thể tồn tại lâu ngoài dự kiến trong cache, outbox, ảnh, backup, log và SDK. Thiết kế an toàn cần bắt đầu từ mục đích hợp lệ, chỉ lưu phạm vi cần thiết, kiểm soát khóa và nơi lưu, xác thực quyền tại server, có version/idempotency, xử lý conflict và xóa bản sao đúng vòng đời.
+**Offline synchronization** keeps mobile apps usable under unstable networks, yet moves personal data outside centrally managed servers. **Temporary data** can persist unexpectedly long in caches, outboxes, photos, backups, logs, and SDKs. Safe design starts from legitimate purpose, stores only necessary scope, governs keys and locations, enforces server authorization, uses versions/idempotency, resolves conflicts, and deletes copies throughout the lifecycle.
 
-Theo tinh thần **Privacy by Design**, ứng dụng cần minh bạch với người dùng về dữ liệu offline, thời hạn lưu, quyền và các giới hạn kỹ thuật khi thiết bị mất mạng. Không thể dựa vào mã hóa, nút logout hoặc lệnh xóa từ xa đơn lẻ để khẳng định toàn bộ dữ liệu đã được bảo vệ và xóa. Chỉ khi kết hợp **giảm thu thập, kiểm soát chia sẻ, thời hạn lưu, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư**, trải nghiệm offline mới đáp ứng được cả yêu cầu vận hành và bảo vệ dữ liệu cá nhân.
+In the spirit of **Privacy by Design**, apps must be transparent with users about offline data, retention limits, rights, and technical constraints when disconnected. One cannot rely on encryption, a logout button, or remote wipe alone to claim all data is protected and erased. Only by combining **data minimization, sharing controls, retention limits, data subject rights, and privacy impact assessments** can offline experiences meet both operational and personal data protection requirements.

@@ -1,76 +1,76 @@
-# Gateway không thay service check: Phân quyền tại từng ranh giới microservice
+# Gateway does not replace service checks: Authorization at every microservice boundary
 
-Trong một hệ thống SaaS có nhiều microservice, API gateway xác thực access token và chỉ chuyển request từ người có role `editor` tới `Report API`. Nhìn qua, endpoint `PATCH /reports/R42` có vẻ đã được bảo vệ. Nhưng nếu Report API gọi `Document Service` bằng service account chung, một worker có thể gọi thẳng Document Service, hoặc request đã qua gateway được phép sửa **một báo cáo khác** mà người dùng không sở hữu, thì **quyền trên dữ liệu thực** vẫn chưa được kiểm tra.
+In a SaaS system with multiple microservices, the API gateway authenticates access tokens and forwards requests only from users with the `editor` role to `Report API`. At first glance, the `PATCH /reports/R42` endpoint appears protected. Yet if Report API calls `Document Service` using a shared service account, or a worker can call Document Service directly, or a request passing through the gateway is allowed to modify **another report** the user does not own, then **permissions on the actual data** have still not been checked.
 
-**“Gateway không thay service check”** nghĩa là: gateway có thể xác thực, giới hạn traffic và từ chối sớm những request rõ ràng không đủ điều kiện, nhưng **mỗi service sở hữu nghiệp vụ hoặc tài nguyên phải thực thi authorization tại ranh giới của chính mình**. Service cần biết **ai đang yêu cầu, hành động gì, trên tài nguyên nào, trong tenant/ngữ cảnh nào**, từ đó quyết định có cho đọc, sửa, duyệt, xóa, chia sẻ hay xuất dữ liệu hay không. Gateway không tự nhìn thấy mọi ACL, ownership, trạng thái và kết quả ghi xảy ra sâu bên trong hệ thống.
+**"Gateway does not replace service checks"** means: the gateway can authenticate, rate-limit traffic, and reject clearly ineligible requests early, yet **every service owning business logic or resources must enforce authorization at its own boundary**. The service needs to know **who is requesting, what action, on which resource, and in which tenant/context**, and from there decide whether to allow reading, editing, approving, deleting, sharing, or exporting data. The gateway cannot see every ACL, ownership relation, state, and write outcome occurring deep inside the system.
 
-Bài thuộc chương **Microservices** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Module giúp người học nắm phân quyền theo **subject – action – resource – context**, phân biệt authentication với quyết định authorization, vận dụng RBAC/ABAC, quyền theo object/tenant, thực thi ở server, quản lý policy, kiểm toán và kiểm thử lỗ hổng truy cập. Trong kiến trúc phân tán, những nguyên tắc đó cần được thực thi **ở từng service xử lý dữ liệu** thay vì dựa vào một lớp gateway duy nhất.
+This lesson belongs to the **Microservices** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The module helps learners master authorization by **subject – action – resource – context**, distinguish authentication from authorization decisions, apply RBAC/ABAC, object/tenant permissions, server-side enforcement, policy management, auditing, and access vulnerability testing. In distributed architectures, those principles must be enforced **at every service handling data** rather than relying on a single gateway layer.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích gateway có thể bảo vệ những gì và **vì sao chỉ xác thực/kiểm scope ở gateway là không đủ**.
-2. Xác định **Policy Enforcement Point (PEP)** tại service, bên cạnh gateway, trong cả đường synchronous và asynchronous.
-3. Phân biệt **danh tính người dùng**, **danh tính service gọi**, **principal được ủy quyền**, **resource owner** và **tenant**.
-4. Thiết kế truyền identity/authorization context xuyên service an toàn, không tin header/claim do client tự khai.
-5. Kết hợp RBAC, ABAC, quyền object/field và tenant với các điều kiện workflow ngay trước side effect.
-6. Chống lỗ hổng **BFLA, BOLA/IDOR, confused deputy**, cross-tenant và **TOCTOU** khi gateway đã Permit nhưng dữ liệu thay đổi.
-7. Xây dựng service guard, SQL conditional update, chiến lược fail closed, audit, caching/revocation và kiểm thử nhiều entry point.
+1. Explain what a gateway can protect and **why authenticating/checking scopes at the gateway alone is insufficient**.
+2. Identify **Policy Enforcement Points (PEPs)** at the service alongside the gateway across both synchronous and asynchronous paths.
+3. Distinguish **user identity**, **calling service identity**, **delegated principal**, **resource owner**, and **tenant**.
+4. Design secure cross-service identity/authorization context propagation without trusting client-declared headers/claims.
+5. Combine RBAC, ABAC, object/field permissions, and tenant isolation with workflow conditions right before side effects.
+6. Defend against **BFLA, BOLA/IDOR, confused deputy**, cross-tenant leaks, and **TOCTOU** when the gateway Permitted yet underlying data changed.
+7. Build service guards, conditional SQL updates, fail-closed strategies, auditing, caching/revocation, and multi-entry-point testing.
 
-## 2. Phân biệt “được vào hệ thống” và “được thao tác dữ liệu”
+## 2. Distinguishing "allowed into the system" from "allowed to operate on data"
 
-Một request `PATCH /reports/R42` phải vượt nhiều lớp quyết định khác nhau:
+A `PATCH /reports/R42` request must pass multiple distinct decision layers:
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+| Check layer | Question | Example |
 |---|---|---|
-| **Authentication** | Ai đang kết nối? Token/certificate có hợp lệ? | Gateway xác thực token của Alice |
-| **Gateway coarse authorization** | Actor/token có được gọi nhóm API/route này? | Token có scope `reports:write` để vào Report API |
-| **Service function-level** | Actor có quyền nghiệp vụ `report:update`? | Alice có quyền update tại tenant alpha |
-| **Service object-level** | Actor có quyền sửa **R42 cụ thể** không? | Alice là owner hoặc editor ACL của R42 |
-| **Tenant/ABAC** | Resource và actor có cùng tenant, đúng trạng thái/context? | R42 thuộc alpha, ở `draft`, session hợp lệ |
-| **Field-level** | Actor được thay hoặc thấy những field nào? | Được sửa `title`, không được sửa `ownerId` |
-| **Commit-time enforcement** | Những điều kiện quan trọng còn đúng khi DB ghi? | Predicate tenant/ACL/status/version vẫn thỏa |
+| **Authentication** | Who is connecting? Is the token/certificate valid? | Gateway authenticates Alice's token |
+| **Gateway coarse authorization** | Is the actor/token allowed to call this API/route group? | Token has `reports:write` scope to enter Report API |
+| **Service function-level** | Does the actor have business permission `report:update`? | Alice has update permission in tenant `alpha` |
+| **Service object-level** | Is the actor allowed to edit **the specific R42**? | Alice is owner or editor ACL of R42 |
+| **Tenant/ABAC** | Are resource and actor in the same tenant, right state/context? | R42 belongs to `alpha`, is `draft`, valid session |
+| **Field-level** | Which fields may the actor change or see? | Allowed to edit `title`, forbidden from editing `ownerId` |
+| **Commit-time enforcement** | Do critical conditions still hold when the DB writes? | Tenant/ACL/status/version predicates still hold |
 
-Một `Permit` ở gateway thường chỉ phản ánh **thông tin mà gateway có**: route, credential, một số scope hoặc policy tương đối tĩnh. Nó **không tự chứng minh** các điều kiện về **bản ghi hiện tại**.
+A `Permit` at the gateway usually reflects only **the information the gateway possesses**: route, credentials, certain scopes, or relatively static policies. It **does not automatically prove** conditions about **the current record**.
 
-Nếu gateway không truy vấn owner/ACL của mọi report, nó không thể quyết định Alice có được sửa R42 hay R99. Ngay cả khi gateway có thể gọi PDP với resource attributes, service vẫn phải bảo đảm request không **đổi ID, tenant, action, field hoặc trạng thái** sau khi kiểm. **Ủy quyền quyết định có thể tập trung ở một PDP; trách nhiệm enforce tại service không được biến mất.**
+If the gateway does not query the owner/ACL of every report, it cannot decide whether Alice may edit R42 or R99. Even if the gateway could call a PDP with resource attributes, the service must still ensure the request does not **swap ID, tenant, action, fields, or state** after the check. **Decision logic may be centralized in a PDP; enforcement responsibility at the service must never vanish.**
 
-## 3. Gateway làm tốt những việc gì?
+## 3. What is a gateway good at?
 
-Một API gateway hoặc ingress proxy thường phù hợp để:
+An API gateway or ingress proxy is generally well-suited to:
 
-- Xác thực token, issuer, chữ ký, hạn dùng và audience **đối với request đến gateway** theo cấu hình.
-- Định tuyến request tới service đúng, áp TLS, giới hạn kích thước payload, rate limit và chống tấn công phổ biến.
-- Từ chối sớm khi thiếu scope hoặc entitlement cấp chức năng thô, ví dụ `reports:read` không được gọi nhóm route write.
-- Ghi request ID, trace ID và thông tin bảo mật tối thiểu để quan sát traffic.
-- Loại bỏ header identity do client tự khai và chỉ chuyển ngữ cảnh đã xác minh qua một kênh tin cậy **nếu kiến trúc có cơ chế đó**.
-- Hỗ trợ chính sách nhất quán ở edge và giảm tải cho service với những request hiển nhiên không hợp lệ.
+- Verify tokens, issuers, signatures, expiry, and audience **for requests targeting the gateway** per configuration.
+- Route requests to the right service, apply TLS, limit payload sizes, rate-limit, and mitigate common attacks.
+- Reject early when coarse functional scopes or entitlements are missing—for example, `reports:read` cannot call write routes.
+- Record request IDs, trace IDs, and minimal security metadata to observe traffic.
+- Strip client-declared identity headers and forward only verified context over a trusted channel **if the architecture has such a mechanism**.
+- Support consistent edge policies and offload obviously invalid requests from backend services.
 
-Gateway **không nên được xem là nguồn sự thật duy nhất** cho quyền trên đối tượng chỉ vì nó đứng ở đầu đường mạng.
+The gateway **must not be treated as the single source of truth** for object-level permissions just because it sits at the front of the network path.
 
-### Những việc gateway không tự giải quyết
+### Things the gateway cannot solve on its own
 
-| Vấn đề | Vì sao cần service check |
+| Issue | Why a service check is required |
 |---|---|
-| Owner/ACL của R42 | Thường nằm trong DB hoặc domain service sở hữu report |
-| Trạng thái `draft/submitted/locked` | Có thể đổi giữa kiểm ở edge và commit |
-| Permission theo tenant hiện hành | Một role ở tenant alpha không áp cho beta |
-| Phân quyền từng field/attachment | Payload và data model của domain service mới biết chính xác |
-| Action gián tiếp | Một request có thể tạo payment, file export, job, email hoặc webhook |
-| Internal RPC và queue consumer | Có thể không đi qua public gateway |
-| Service account quá rộng | Gateway không chứng minh quyền nghiệp vụ của end-user cho downstream |
-| Dữ liệu xuất qua cache, file/CDN hoặc GraphQL | Không phải mọi đường đọc đều là một REST route tại gateway |
+| Owner/ACL of R42 | Usually resides in the DB or domain service owning reports |
+| `draft/submitted/locked` state | Can change between edge check and commit |
+| Current per-tenant permissions | A role in tenant `alpha` does not apply to `beta` |
+| Field/attachment permissions | Only the domain service's payload and data model know accurately |
+| Indirect actions | One request may trigger payments, file exports, jobs, emails, or webhooks |
+| Internal RPCs and queue consumers | May not pass through the public gateway |
+| Overbroad service accounts | Gateway does not prove end-user business rights for downstream |
+| Data exposed via cache, files/CDN, or GraphQL | Not every read path is a REST route at the gateway |
 
-**Authentication ở gateway vẫn có ích và cần thiết**, nhưng khi service nhận request, nó không được hiểu “gateway đã cho đi qua” thành “mọi side effect phía sau đều được phép”.
+**Authentication at the gateway remains useful and necessary**, yet when a service receives a request, it must not interpret "the gateway let it through" as "every downstream side effect is permitted".
 
-## 4. Ví dụ lỗ hổng: Gateway Permit nhưng Document Service bị vượt quyền
+## 4. Vulnerability example: Gateway Permits, but Document Service is bypassed
 
-Giả sử có ba thành phần:
+Suppose there are three components:
 
 ```text
-Browser của Alice
-       │ JWT đã xác minh, scope reports:write
+Alice's Browser
+       │ Verified JWT, scope reports:write
        ▼
 API Gateway  ──Permit route──▶ Report API
                                    │ service credential
@@ -81,37 +81,37 @@ API Gateway  ──Permit route──▶ Report API
                              reports/documents DB
 ```
 
-Policy nghiệp vụ: Alice là editor tại tenant `alpha`, có quyền sửa report `R42`, nhưng **không có ACL** của `R99` cũng thuộc alpha; report `B17` thuộc tenant `beta`. Gateway chỉ xem `reports:write`, rồi chuyển mọi request `PATCH /reports/:id` cho Report API.
+Business policy: Alice is an editor in tenant `alpha`, permitted to edit report `R42`, yet **has no ACL** on `R99` also in `alpha`; report `B17` belongs to tenant `beta`. The gateway only checks `reports:write`, then forwards all `PATCH /reports/:id` requests to Report API.
 
-Một implementation sai:
+A flawed implementation:
 
 ```ts
-// SAI ở Report API: gateway đã kiểm token nên bỏ qua object-level.
+// WRONG at Report API: gateway checked token so object-level is skipped.
 async function updateReport(req: HttpRequest) {
   return documentClient.updateById({
     reportId: req.params.reportId,
     patch: req.body,
-    // Document Service chỉ thấy service credential của Report API.
+    // Document Service only sees Report API's service credential.
   });
 }
 
-// SAI ở Document Service: tin mọi caller nội bộ.
+// WRONG at Document Service: trusts every internal caller.
 async function updateById(input: { reportId: string; patch: unknown }) {
   return db.reports.update(input.reportId, input.patch);
 }
 ```
 
-Alice thay URL `/reports/R42` thành `/reports/R99` hoặc gửi `{"ownerId":"alice","tenantId":"beta"}`. Gateway vẫn thấy token có `reports:write` nên cho qua. Document Service dùng quyền database của service và có thể sửa R99/B17 nếu thiếu tenant/object/field checks: **BOLA/IDOR** cùng với khả năng **mass assignment**. Nếu một webhook, worker hay RPC khác gọi `updateById` trực tiếp, đường bypass này không cần đi qua gateway nữa.
+Alice changes the URL `/reports/R42` to `/reports/R99` or sends `{"ownerId":"alice","tenantId":"beta"}`. The gateway still sees `reports:write` on the token and lets it pass. Document Service uses its service database credentials and can modify R99/B17 without tenant/object/field checks: **BOLA/IDOR** combined with potential **mass assignment**. If a webhook, worker, or another RPC calls `updateById` directly, this bypass path does not even go through the gateway anymore.
 
-### Ba câu hỏi giúp tìm lỗi
+### Three questions to uncover the flaw
 
-1. **Gateway đã chứng minh điều gì?** Alice có credential hợp lệ và scope đủ để đi vào route ở mức thô.
-2. **Gateway chưa chứng minh điều gì?** Alice là owner/editor của **R99**, resource tenant hợp lệ, report còn được chỉnh sửa hay patch chỉ có field được phép.
-3. **Ai là người cuối cùng có thể chặn tác động?** Service xử lý use case và DB khi ghi. Chúng phải có PEP và conditional operations không thể bị bypass bởi caller mới.
+1. **What did the gateway prove?** Alice holds valid credentials and enough coarse scope to enter the route.
+2. **What did the gateway fail to prove?** That Alice is owner/editor of **R99**, the resource tenant is valid, the report is still editable, or the patch contains only allowed fields.
+3. **Who is the last line capable of blocking the impact?** The service executing the use case and the DB on write. They must have PEPs and conditional operations that cannot be bypassed by a new caller.
 
-## 5. Điểm kiểm soát đặt ở đâu trong microservices?
+## 5. Where are control points placed in microservices?
 
-Kiến trúc có thể có **gateway PEP** và **service PEP** cùng sử dụng một PDP/policy registry hoặc các policy component liên kết:
+An architecture may have both a **gateway PEP** and **service PEPs** sharing a PDP/policy registry or linked policy components:
 
 ```mermaid
 sequenceDiagram
@@ -122,41 +122,41 @@ sequenceDiagram
     participant I as PIP / Identity + ACL + Report
     participant P as PDP
     participant D as Report Database
-    U->>G: PATCH /reports/R42 với access token
+    U->>G: PATCH /reports/R42 with access token
     G->>G: Verify credential, audience, route/scope
-    G->>R: Request + actor context đáng tin
+    G->>R: Request + trusted actor context
     R->>I: Resolve role@tenant, R42, ACL, state, version
     I-->>R: Canonical subject/resource attributes
     R->>P: Decide(Alice, report:update, R42, context)
     P-->>R: Permit / Deny / Indeterminate / StepUpRequired
-    alt Permit và obligations thỏa
-        R->>D: UPDATE theo tenant, ACL, status, version
-        D-->>R: Row updated hoặc 0 rows
+    alt Permit and obligations satisfied
+        R->>D: UPDATE by tenant, ACL, status, version
+        D-->>R: Row updated or 0 rows
         R-->>G: Outcome / conflict
-    else Không có Permit
-        R-->>G: Deny/unavailable, không có side effect
+    else No Permit
+        R-->>G: Deny/unavailable, no side effects
     end
-    G-->>U: Response phù hợp
+    G-->>U: Appropriate response
 ```
 
-**PEP (Policy Enforcement Point)** tại service là nơi **không thể bỏ qua trước khi thực thi nghiệp vụ**. **PDP (Policy Decision Point)** tính quyết định; **PIP (Policy Information Point)** cung cấp role, ACL, owner, tenant, classification và trạng thái hiện hành; **PAP (Policy Administration Point)** quản lý policy, permission catalog, quy tắc phân quyền và version/rollout.
+The **PEP (Policy Enforcement Point)** at the service is the point that **cannot be bypassed before business execution**. The **PDP (Policy Decision Point)** computes the decision; the **PIP (Policy Information Point)** supplies roles, ACLs, owners, tenants, classifications, and current states; the **PAP (Policy Administration Point)** manages policies, permission catalogs, authorization rules, and versioning/rollout.
 
-Không nhất thiết mọi microservice phải tự viết một policy engine khác nhau: các service có thể gọi **PDP tập trung** hoặc dùng policy bundle đồng nhất, nhưng **phải thực thi quyết định tại ranh giới resource-owning**. Nếu PDP timeout hoặc thiếu attribute, service không được tự chuyển sang Permit.
+Not every microservice has to build a separate policy engine: services can call a **centralized PDP** or use a unified policy bundle, **but they must enforce the decision at the resource-owning boundary**. If the PDP times out or lacks attributes, the service must never default to Permit.
 
-### Những vị trí PEP cần phân biệt
+### PEP locations to distinguish
 
-| Điểm | Phạm vi thích hợp | Rủi ro nếu chỉ dùng điểm này |
+| Location | Appropriate scope | Risk if relying solely on this point |
 |---|---|---|
-| **Edge gateway** | Authn, route/scope/traffic; chặn sớm | Thiếu object/field, internal calls bypass |
-| **API adapter/controller** | Validate request, dựng trusted context, gắn action | GraphQL/RPC/worker có thể gọi service trực tiếp |
-| **Application/domain service** | Quyền use case, subject–action–resource–context | Nếu repository ghi không điều kiện còn TOCTOU |
-| **Resource-owning service** | Sở hữu DB/ACL/business invariants, kiểm tra cuối trước data/side effect | Không được tin tuyệt đối upstream service identity |
-| **DB/RLS/conditional SQL** | Tenant/object predicate, version, trạng thái đúng lúc commit | Không tự biết policy MFA, chức năng, delegation hoặc purpose |
-| **Downstream/worker** | Side effect mới, job/file/message resource | Dùng lại Permit cũ cho action khác |
+| **Edge gateway** | Authn, route/scope/traffic; early rejection | Lacks object/field info, internal calls bypass |
+| **API adapter/controller** | Request validation, builds trusted context, attaches action | GraphQL/RPC/workers can call services directly |
+| **Application/domain service** | Use-case permissions, subject–action–resource–context | Unconditional repository writes still risk TOCTOU |
+| **Resource-owning service** | Owns DB/ACL/business invariants, final check before data/side effects | Must never blindly trust upstream service identity |
+| **DB/RLS/conditional SQL** | Tenant/object predicates, versions, state at commit time | Does not know MFA, function, delegation, or purpose policies |
+| **Downstream/worker** | New side effects, job/file/message resources | Reusing an old Permit for another action |
 
-## 6. Authentication của service khác authorization của người dùng
+## 6. Service authentication differs from user authorization
 
-Trong một RPC:
+In an RPC:
 
 ```text
 Alice → Report API → Document Service
@@ -166,128 +166,128 @@ Alice → Report API → Document Service
                     user/delegated authority?
 ```
 
-Hai loại câu hỏi cần được tách:
+Two distinct types of questions must be separated:
 
-1. **Service authentication/authorization:** Report API có phải workload đáng tin và được phép gọi phương thức `DocumentService.Update`? mTLS, service identity, issuer/audience của workload token và RPC scopes có thể phục vụ mục tiêu này.
-2. **Business authorization:** Alice có `report:update` tại tenant alpha và có quyền trên **document R42** ở trạng thái hiện hành không?
+1. **Service authentication/authorization:** Is Report API a trusted workload permitted to call `DocumentService.Update`? mTLS, service identity, workload token issuer/audience, and RPC scopes serve this goal.
+2. **Business authorization:** Does Alice hold `report:update` in tenant `alpha` and permissions on **document R42** in its current state?
 
-Một service certificate hoặc token cho phép **giao tiếp** không tự thay thế user authorization. Ngược lại, access token của Alice không chứng minh một service chưa xác thực được phép gọi các RPC quản trị.
+A service certificate or token enabling **communication** does not automatically replace user authorization. Conversely, Alice's access token does not prove an unauthenticated service is allowed to call administrative RPCs.
 
-### Các trường hợp principal khác nhau
+### Different principal scenarios
 
-| Luồng | Principal nghiệp vụ | Bằng chứng cần có |
+| Flow | Business principal | Required evidence |
 |---|---|---|
-| User trực tiếp | `user:alice` | Authn, tenant membership, permission/object, session context |
-| API thực thi thay user | Alice + service actor | Identity của cả hai, grant/on-behalf-of phù hợp, audience và scope |
-| Worker tự động | `svc:retention`/system principal | Policy workload cho action, resource và tenant; không mạo danh admin |
-| Nhân viên hỗ trợ impersonate user | Actor support + effective user | Phiên hỗ trợ được cấp, giới hạn action/tenant/TTL, dual audit |
-| Delegated authorization | Principal gốc + delegatee actor | Grant cụ thể, hạn dùng, resource/action, revocation và policy |
+| Direct user | `user:alice` | Authn, tenant membership, permission/object, session context |
+| API acting on user's behalf | Alice + service actor | Both identities, proper grant/on-behalf-of, audience, and scope |
+| Automated worker | `svc:retention`/system principal | Workload policy for action, resource, and tenant; never spoof admin |
+| Support agent impersonating user | Support actor + effective user | Authorized support session, action/tenant/TTL limits, dual audit |
+| Delegated authorization | Original principal + delegatee actor | Specific grant, expiry, resource/action, revocation, and policy |
 
-**Confused deputy** xảy ra khi một service có quyền rộng bị người ít quyền điều khiển để làm việc họ không được phép. Ví dụ Document Service tin “Report API là dịch vụ nội bộ nên được update mọi report”; Alice chỉ cần gọi Report API đúng cách để lợi dụng quyền rộng của Document Service. Giải pháp là truyền **context nguồn đã được xác minh** và thực thi **business authorization** tại Document Service, không chỉ tin nơi kết nối tới.
+**Confused deputy** occurs when a privileged service is directed by a low-privilege actor to perform something they are not allowed to do. For instance, Document Service trusts "Report API is an internal service so it may update any report"; Alice only needs to invoke Report API appropriately to exploit Document Service's broad privileges. The solution is propagating **verified source context** and enforcing **business authorization** at Document Service, rather than trusting who opened the connection.
 
-## 7. Quy tắc truyền identity và context giữa services
+## 7. Rules for propagating identity and context across services
 
-Một `TrustedActorContext` phải được dựng từ **nguồn có thẩm quyền**, không phải từ header tùy ý:
+A `TrustedActorContext` must be constructed from **authoritative sources**, never from arbitrary headers:
 
-| Attribute | Nguồn tin cậy | Điều không nên làm |
+| Attribute | Trusted source | What not to do |
 |---|---|---|
-| `actorId` | Authn gateway/IdP hoặc authn service | Dùng `X-User-Id` do client tự gửi |
-| `tenantId` | Phiên/token tenant-bound hoặc tenant selection đã kiểm membership | Tin `X-Tenant` mà không kiểm tenant |
-| `permissions/roles` | PIP/entitlement theo tenant, có revision/TTL | Tin `role:"admin"` trong JSON |
-| `resourceId` | ID request được parse rồi resolve canonical resource | Tin `ownerId`, `canEdit` từ body |
-| `serviceCaller` | mTLS/SPIFFE-like identity hoặc workload credential đã xác minh | Tin tên service trong header tự khai |
-| `delegationGrant` | Issuer/grant store hợp lệ, bind actor/action/tenant/resource/audience | Forward nguyên token user tới mọi service |
-| `policyVersion` | PDP/PAP, policy bundle/decision metadata | Cho client chọn policy cũ dễ hơn |
-| `assurance/context` | Session/IdP và source đáng tin khác | Tin `mfa:true` do frontend gửi |
+| `actorId` | Gateway/IdP authn or authn service | Use client-sent `X-User-Id` |
+| `tenantId` | Tenant-bound session/token or membership-checked tenant selection | Trust `X-Tenant` without checking tenant |
+| `permissions/roles` | Per-tenant PIP/entitlements with revision/TTL | Trust `role:"admin"` in JSON |
+| `resourceId` | Parsed request ID resolved to canonical resource | Trust `ownerId`, `canEdit` from body |
+| `serviceCaller` | Verified mTLS/SPIFFE-like identity or workload credential | Trust self-declared service name in header |
+| `delegationGrant` | Valid issuer/grant store binding actor/action/tenant/resource/audience | Forward raw user token to every service |
+| `policyVersion` | PDP/PAP, policy bundle/decision metadata | Let client pick an older policy |
+| `assurance/context` | Session/IdP and other trusted sources | Trust `mfa:true` sent by frontend |
 
-### Có thể chuyển context bằng cách nào?
+### How can context be propagated?
 
-- **Token exchange / down-scoped token:** authorization server phát token cho đúng downstream audience và action, có giới hạn actor/principal/tenant; downstream vẫn kiểm object.
-- **Signed assertion nội bộ:** gateway/service đáng tin ký một thông điệp context có issuer, audience, expiry, nonce/ID và binding, downstream xác minh chữ ký cùng policy.
-- **Mốc tham chiếu server-issued:** downstream tra cứu actor/context và grant từ authority qua opaque reference; phù hợp khi cần thu hồi dễ dàng.
-- **Header qua proxy tin cậy:** chỉ chấp nhận nếu kiến trúc bảo đảm không có đường trực tiếp đưa header giả vào, ingress strip/overwrite headers trước khi phát và service xác thực gateway/workload; **không phải giải pháp mặc định cho mọi mạng**.
+- **Token exchange / down-scoped tokens:** authorization server issues a token for the exact downstream audience and action, constrained by actor/principal/tenant; downstream still checks the object.
+- **Internal signed assertions:** gateway/trusted service signs a context payload containing issuer, audience, expiry, nonce/ID, and bindings; downstream verifies signature and policy.
+- **Server-issued reference tokens:** downstream looks up actor/context and grants from the authority via an opaque reference; useful when easy revocation is needed.
+- **Headers via a trusted proxy:** acceptable only when architecture guarantees no direct path can inject spoofed headers, ingress strips/overwrites headers before emitting, and the service authenticates the gateway/workload; **not a default solution for arbitrary networks**.
 
-Không có một phương án duy nhất cho mọi hệ thống. Chúng phải thỏa **tính toàn vẹn, ràng buộc người gọi, tenant, audience và thời hạn**, cùng cách refresh/thu hồi. **Ngay cả khi claim được ký hợp lệ, service vẫn phải kiểm action và object theo policy hiện hành hoặc grant scope đã được chấp thuận.**
+No single approach fits every system. Any choice must uphold **integrity, caller binding, tenant, audience, and lifetime**, alongside refresh/revocation mechanisms. **Even with validly signed claims, the service must still check actions and objects against current policy or approved grant scopes.**
 
-## 8. Tenant isolation: Gateway biết tenant chưa đủ
+## 8. Tenant isolation: the gateway knowing the tenant is not enough
 
-Một hệ thống đa tenant có thể dùng hostname `alpha.example.test`, route `/t/alpha/reports/R42` hoặc header `X-Tenant: alpha`. Những dữ kiện này **chỉ xác định tenant mà request muốn truy cập**; sau đó phải kiểm:
+A multi-tenant system might use hostname `alpha.example.test`, route `/t/alpha/reports/R42`, or header `X-Tenant: alpha`. Those inputs **only identify which tenant the request wants to access**; subsequently you must verify:
 
-1. Actor có membership/permission hợp lệ trong **tenant được chọn** không?
-2. Token/session hoặc authorization context có thực sự cho phép tenant đó không?
-3. Resource ID đã resolve từ service sở hữu dữ liệu có `resource.tenantId` đúng tenant không?
-4. Role có được đánh giá **theo tenant**, hay vô tình dùng role admin của tenant khác?
-5. Service downstream, worker, cache và database connection có giữ đúng tenant scope suốt request không?
+1. Does the actor hold active membership/permission in **the selected tenant**?
+2. Does the token/session or authorization context actually permit that tenant?
+3. Does the resource ID resolved from the data-owning service have `resource.tenantId` matching that tenant?
+4. Are roles evaluated **per tenant**, or was an admin role from another tenant accidentally used?
+5. Do downstream services, workers, caches, and database connections preserve the exact tenant scope throughout the request?
 
-Giả sử Alice có `report:update` ở `alpha` và chỉ `report:read` ở `beta`. Nếu gateway chỉ kiểm `reports:write` từ access token ở một tenant, Document Service vẫn phải kiểm **permission `report:update@beta`** khi sửa B17. Một request `PATCH /tenants/beta/reports/B17` không được nhận quyền update của alpha.
+Suppose Alice has `report:update` in `alpha` and only `report:read` in `beta`. Even if the gateway checks `reports:write` from an access token in one tenant, Document Service must still check **`report:update@beta` permission** when editing B17. A `PATCH /tenants/beta/reports/B17` request must not inherit `alpha`'s update privileges.
 
-### Cách một lỗi cross-tenant sinh ra qua nhiều hop
+### How a cross-tenant bug happens across multiple hops
 
 ```text
 GET /tenants/alpha/reports/R42
-  Gateway verify Alice
-  Report API chuyển X-Tenant: alpha
-  Document Service dùng connection pool còn tenant=beta
+  Gateway verifies Alice
+  Report API passes X-Tenant: alpha
+  Document Service uses a connection pool still set to tenant=beta
   SQL SELECT ... WHERE id='R42'
-  => dữ liệu của tenant khác có thể bị trả hoặc ghi nhầm
+  => another tenant's data may be returned or wrongly updated
 ```
 
-Trong một hệ thống có ID trùng giữa tenant, chỉ dùng `WHERE id = :id` càng nguy hiểm. Dù ID là globally unique, vẫn phải **authorize tenant và object**: unique ID chỉ giúp định vị chứ không cấp quyền.
+In a system where IDs collide across tenants, using `WHERE id = :id` alone is even more dangerous. Even when IDs are globally unique, you must still **authorize tenant and object**: a unique ID only locates an entity, it does not grant permission.
 
-### Một tập bất biến xuyên service
+### A set of cross-service invariants
 
 ```text
 trustedRequestTenant == actorAuthorizedTenant
 trustedRequestTenant == resourceTenant
 serviceTokenAudience == receivingService
 requestedAction == serviceCanonicalAction
-effectivePrincipal phù hợp grant/actor context
-object/field rules == policy hiện hành trong scope
+effectivePrincipal matches grant/actor context
+object/field rules == current in-scope policy
 ```
 
-Không dùng thông tin từ một object khác làm bằng chứng. Kiểm **R42** nhưng thực tế ghi **R99** là lỗi *check one object, use another*. Từ lúc resolve đến lúc ghi, service phải giữ **canonical resource ID**, tenant và version/predicate.
+Never use information from one object as evidence for another. Checking **R42** while actually writing **R99** is a *check one object, use another* flaw. From resolution through write, the service must preserve the **canonical resource ID**, tenant, and version/predicate.
 
-## 9. Sự khác nhau giữa kiểm route, function và object
+## 9. Difference between route, function, and object checks
 
-Một gateway có thể áp:
+A gateway may enforce:
 
 ```text
 PATCH /api/reports/*   → requires scope "reports:write"
 GET   /api/reports/*   → requires scope "reports:read"
 ```
 
-Đây là **coarse authorization theo transport**. Service nên chuyển route thành **action nghiệp vụ**:
+This is **coarse transport-level authorization**. The service should translate routes into **business actions**:
 
-| Request hoặc command | Action canonical | Điều kiện sau gateway |
+| Request or command | Canonical action | Post-gateway conditions |
 |---|---|---|
-| `GET /reports/R42` | `report:read` | Read permission trong tenant, owner/ACL, classification và field policy |
-| `PATCH /reports/R42/title` | `report:update_title` | Edit quyền trên R42, trạng thái draft, field allowlist |
-| `POST /reports/R42/approve` | `report:approve` | Assigned approver, MFA/SoD, status submitted |
-| `POST /reports/R42/share` | `report:share` | Can-share, recipient eligibility, grant scope, không vượt quyền |
-| `POST /reports/export` | `report:export` | Quyền export riêng, filter từng row/field, giới hạn job |
-| `GET /exports/J91/download` | `export:download` | Scope trên đúng file/job và tenant, expiry |
-| `POST /admin/users/U7/roles` | `user_role:assign` | Grantable roles, tenant admin scope, target hợp lệ |
+| `GET /reports/R42` | `report:read` | Read permission in tenant, owner/ACL, classification, and field policy |
+| `PATCH /reports/R42/title` | `report:update_title` | Edit rights on R42, `draft` state, field allowlist |
+| `POST /reports/R42/approve` | `report:approve` | Assigned approver, MFA/SoD, `submitted` status |
+| `POST /reports/R42/share` | `report:share` | Can-share, recipient eligibility, grant scope, no privilege amplification |
+| `POST /reports/export` | `report:export` | Dedicated export permission, per-row/field filtering, job limits |
+| `GET /exports/J91/download` | `export:download` | Scope on exact file/job and tenant, expiry |
+| `POST /admin/users/U7/roles` | `user_role:assign` | Grantable roles, tenant admin scope, valid target |
 
-**Broken Function Level Authorization (BFLA)** xảy ra khi actor có quyền đọc nhưng dùng chức năng approve/export/admin không được cấp. **Broken Object Level Authorization (BOLA/IDOR)** xảy ra khi actor có quyền `report:update_title` nhưng sửa report của người khác. Một gateway scope quá rộng có thể không phân biệt cả hai trường hợp.
+**Broken Function Level Authorization (BFLA)** happens when an actor has read permissions yet invokes ungranted approve/export/admin functions. **Broken Object Level Authorization (BOLA/IDOR)** happens when an actor has `report:update_title` yet edits someone else's report. Overbroad gateway scopes often fail to distinguish either case.
 
-### Function-level Permit không tự thay object-level
+### Function-level Permit does not replace object-level
 
 ```text
 Gateway:
   scope reports:write       → Permit route
 Report Service:
   permission report:update  → Permit function
-  owner/ACL trên R99        → Deny object
-  => Không thực hiện update.
+  owner/ACL on R99          → Deny object
+  => Update is not executed.
 ```
 
-Một service có thể đánh giá nhiều điều kiện bằng một PDP call, hoặc thành các bước kiểm riêng. Phải bảo đảm **quyết định cuối phụ thuộc tất cả điều kiện bắt buộc**, chứ không chỉ condition được kiểm đầu tiên.
+A service may evaluate multiple conditions in one PDP call or as distinct check steps. Ensure **the final decision depends on all mandatory conditions**, not merely whichever condition happened to be checked first.
 
-## 10. TypeScript: Quyết định quyền trên đúng report tại service
+## 10. TypeScript: deciding permissions on the right report at the service
 
-Ví dụ dưới chọn policy: user được `report:update` trong tenant, là **owner hoặc editor ACL** của report, clearance đủ để xem/sửa phân loại và report còn `draft`. Không có `Permit` cho bất kỳ route hoặc RPC nào nếu dữ liệu bắt buộc bị thiếu hoặc sai schema.
+The example below selects a policy: the user holds `report:update` in the tenant, is **owner or editor ACL** of the report, has sufficient clearance for its classification, and the report is still `draft`. No `Permit` is returned for any route or RPC if mandatory data is missing or violates the schema.
 
-### 10.1. Mô hình dữ liệu authorization
+### 10.1. Authorization data model
 
 ```ts
 type Permission =
@@ -344,9 +344,9 @@ function permissionsFor(
 }
 ```
 
-Trong code thật, `TrustedRequestContext` **không được tạo bằng cast từ body/header client**. Một adapter đáng tin phải xác minh token/phiên, tenant membership, service caller, bảo vệ spoofed headers và validate runtime schema. TypeScript `Readonly` chỉ ngăn một số thao tác sửa ở compile time, **không chứng minh xuất xứ, tính bất biến runtime hoặc tính xác thực**.
+In real code, `TrustedRequestContext` **must never be created by casting from client body/headers**. A trusted adapter must verify tokens/sessions, tenant membership, caller service, protect against spoofed headers, and validate runtime schemas. TypeScript `Readonly` only prevents certain mutations at compile time; **it does not prove provenance, runtime immutability, or authenticity**.
 
-### 10.2. Hàm PDP minh họa
+### 10.2. Illustrative PDP function
 
 ```ts
 function authorizeReportAction(
@@ -397,34 +397,34 @@ function authorizeReportAction(
       : deny("object_or_state_not_editable");
   }
 
-  // Các action khác cần policy riêng; permission trong role
-  // không tự cho phép approve/export trên bất kỳ object nào.
+  // Other actions require dedicated policies; permissions in a role
+  // do not automatically allow approve/export on arbitrary objects.
   return deny("action_not_implemented_in_this_policy");
 }
 ```
 
-Điều kiện **function + object + tenant + classification + trạng thái** áp dụng **trong Report Service** khi service thực hiện `report:update`. Nếu một client gửi request với role admin giả, PIP không trả permission đó; nếu R99 thuộc người khác, `object_or_state_not_editable` được trả dù gateway Permit.
+The **function + object + tenant + classification + state** conditions apply **inside Report Service** when the service executes `report:update`. If a client sends a fake admin role, the PIP does not return that permission; if R99 belongs to someone else, `object_or_state_not_editable` is returned despite the gateway Permit.
 
-Ví dụ cố ý không dùng role tên `admin` để bypass object/tenant. Nếu nghiệp vụ có `tenant_admin` được can-edit một số report ngoài owner/ACL, phải định nghĩa rule rõ, scope đúng tenant, policy về classification và audit; không đặt `isAdmin ? true` toàn cục.
+The example intentionally avoids using a role named `admin` to bypass object/tenant checks. If business logic allows a `tenant_admin` to edit certain reports beyond owner/ACL, define explicit rules, exact tenant scope, classification policies, and audits; never put a global `isAdmin ? true`.
 
-### 10.3. Permission cho field khác permission cho object
+### 10.3. Field permissions differ from object permissions
 
-Ngay cả khi `authorizeReportAction` trả Permit cho `report:update`, không có nghĩa caller được gửi:
+Even when `authorizeReportAction` returns Permit for `report:update`, the caller cannot send:
 
 ```json
 {
-  "title": "Báo cáo đã sửa",
+  "title": "Edited report",
   "ownerId": "user:alice",
   "tenantId": "beta",
   "status": "approved"
 }
 ```
 
-Đó là **mass assignment**: request update một trường nhưng cố sửa owner/tenant/workflow. Service cần dùng **DTO allowlist** chỉ nhận `title` và có action `report:transfer_owner`/`report:approve` riêng nếu cần. Cả JSON serializer đầu ra cũng phải lọc field theo quyền trước khi gửi cho client hoặc downstream.
+That is **mass assignment**: requesting to update one field while attempting to alter owner/tenant/workflow state. The service must use a **DTO allowlist** accepting only `title`, with separate actions for `report:transfer_owner`/`report:approve` if needed. Output JSON serializers must also filter fields by permission before sending to clients or downstream services.
 
-## 11. ReportService phải là PEP chung cho REST, RPC và worker
+## 11. ReportService must serve as the shared PEP for REST, RPC, and workers
 
-Ví dụ một service có method cập nhật title, gọi authorization trên resource thật và ghi thông qua repository có điều kiện. Các interface thể hiện hợp đồng cần implement ở ứng dụng:
+Example of a service with a title-update method, evaluating authorization on the real resource and writing via a conditional repository. Interfaces express the contract to implement in the application:
 
 ```ts
 interface SubjectPip {
@@ -508,12 +508,12 @@ class ReportService {
         this.reports.findWithinTenant(reportId, ctx.tenantId),
       ]);
     } catch {
-      return { kind: "unavailable" }; // PIP/DB lỗi: fail closed
+      return { kind: "unavailable" }; // PIP/DB failure: fail closed
     }
     if (!subject) return { kind: "denied" };
     if (!report) return { kind: "not_found_or_denied" };
 
-    // Action cố định bởi use case, không từ req.body.action.
+    // Action fixed by use case, not taken from req.body.action.
     const decision = authorizeReportAction(
       subject, ctx, "report:update", report,
     );
@@ -528,7 +528,7 @@ class ReportService {
         decision,
       });
     } catch {
-      // Policy ví dụ yêu cầu audit bền vững trước mutation.
+      // Sample policy requires durable audit before mutation.
       return { kind: "unavailable" };
     }
     if (decision.effect !== "Permit")
@@ -550,21 +550,21 @@ class ReportService {
         ? { kind: "updated", newVersion: outcome.newVersion }
         : { kind: "conflict" };
     } catch {
-      // Có thể DB đã commit trước khi audit outcome lỗi.
-      // Không retry mù; reconciliation/idempotency do hệ thống cung cấp.
+      // DB may have committed before outcome audit failed.
+      // Do not retry blindly; reconciliation/idempotency handled by system.
       return { kind: "unavailable" };
     }
   }
 }
 ```
 
-**Đây là mã minh họa**, chưa bao gồm runtime adapters và tất cả ABAC/assurance của sản phẩm. Service **không công khai** một method `updateUnsafe(id, patch)` cho các controller khác gọi. Nếu có đường bảo trì cần quyền đặc biệt, phải là action quản trị riêng, được xác thực/phê duyệt/audit; không bật `skipAuth` cho mọi caller.
+**This is illustrative code**, omitting runtime adapters and full production ABAC/assurance checks. The service **must not expose** an `updateUnsafe(id, patch)` method for other controllers to call. If a maintenance path needs special privileges, it must be a separate administrative action, properly authenticated/approved/audited; never enable `skipAuth` for arbitrary callers.
 
-Điểm chốt: dù caller đến từ HTTP gateway, internal gRPC hay worker, **cùng operation `updateTitle` vẫn enforce quyền**, và repository giữ điều kiện tới lúc ghi. Một library guard không có hiệu lực nếu có đường khác ghi trực tiếp DB.
+Key takeaway: whether the caller arrives from the HTTP gateway, internal gRPC, or a worker, **the same `updateTitle` operation enforces authorization**, and the repository upholds conditions through write time. A library guard has no effect if another path writes straight to the DB.
 
-## 12. Service-to-service: Một downstream call cần hai lớp xác minh
+## 12. Service-to-service: a downstream call needs two verification layers
 
-Một mô hình tương tác an toàn:
+A secure interaction model:
 
 ```mermaid
 sequenceDiagram
@@ -577,27 +577,27 @@ sequenceDiagram
     participant P as PDP + PIP
     U->>G: PATCH /reports/R42/title, user credential
     G->>G: Verify user credential + route scope
-    G->>A: Actor context được xác minh
-    A->>A: Kiểm quyền use case của Alice
-    A->>T: Xin downstream token đúng audience/scope
-    T-->>A: Token proof cho Document Service
+    G->>A: Verified actor context
+    A->>A: Check Alice's use-case permissions
+    A->>T: Request downstream token with exact audience/scope
+    T-->>A: Token proof for Document Service
     A->>B: mTLS + scoped credential + R42/title
     B->>B: Verify caller service, issuer, audience, expiry
-    B->>P: Alice có update R42 trong alpha không?
+    B->>P: Can Alice update R42 in alpha?
     P-->>B: Permit / Deny / Indeterminate
     alt Permit
         B->>B: Enforce field/state/version + write
         B-->>A: Outcome
-    else Không Permit
+    else Not Permit
         B-->>A: Deny/unavailable
     end
     A-->>G: Outcome
     G-->>U: Response
 ```
 
-Trong hình, token exchange/downscoping là **một cách thiết kế có thể chọn**, không bắt buộc mọi hệ thống. Nếu kiến trúc dùng signed assertion hay trusted server-side reference, mục tiêu vẫn là **đúng service caller, principal, action, audience, tenant và hạn hiệu lực**. Document Service **không dùng nguyên scope token user của Report API để suy ra quyền của mình** nếu audience không đúng.
+In the diagram, token exchange/downscoping is **one design option**, not mandatory for every system. If an architecture uses signed assertions or trusted server-side references, the goal remains **the exact caller service, principal, action, audience, tenant, and validity window**. Document Service **must not use Report API's raw user token scopes to infer its own permissions** when the audience does not match.
 
-### Một context có ý nghĩa rõ
+### A context with clear semantics
 
 ```json
 {
@@ -615,30 +615,30 @@ Trong hình, token exchange/downscoping là **một cách thiết kế có thể
 }
 ```
 
-JSON trên chỉ minh họa **ý nghĩa các thuộc tính**, **không phải token có hiệu lực**. Việc xuất hiện `actorId` và `grantRef` trong một header/body chưa xác thực không tạo quyền. Downstream phải xác minh cryptographic proof hoặc authoritative lookup, sau đó tự lấy resource facts và chạy PDP.
+The JSON above only illustrates **attribute semantics**, **not a valid token**. Merely seeing `actorId` and `grantRef` in an unverified header/body grants zero authority. Downstream must verify cryptographic proof or perform an authoritative lookup, then fetch resource facts itself and run the PDP.
 
-### Quy tắc audience, scopes và token confusion
+### Rules on audience, scopes, and token confusion
 
-- **Audience:** credential được cấp cho `report-api` không tự được dùng ở `document-service`. Kiểm `aud` phù hợp service nhận.
-- **Issuer/signature/algorithm/type:** verify bằng thư viện được cấu hình tin cậy; không chỉ decode JWT, không nhận ID token thay access token nếu API không cho phép.
-- **Expiry/not-before:** dùng clock server với tolerance hợp lý; không tự kéo dài quyền vì job chạy chậm.
-- **Actor/principal semantics:** phân biệt user thực, service caller và principal được ủy quyền; không ghi `sub=alice` rồi đánh mất caller service.
-- **Scope:** scope chỉ là **giới hạn quyền**; scope `reports:write` không tự cấp object ACL với R99.
-- **Revocation:** token tự chứa dài hạn có thể tiếp tục hợp lệ sau khi role/grant bị thu hồi nếu không introspect/invalidate; phải có chiến lược độ mới rõ.
+- **Audience:** credentials issued for `report-api` cannot automatically be used at `document-service`. Check `aud` matches the receiving service.
+- **Issuer/signature/algorithm/type:** verify with a reliably configured library; never merely decode JWT, and never accept an ID token in place of an access token unless explicitly allowed by the API.
+- **Expiry/not-before:** use the server clock with reasonable tolerance; never extend permissions because a job ran slow.
+- **Actor/principal semantics:** distinguish real user, caller service, and delegated principal; never set `sub=alice` and lose the caller service.
+- **Scope:** scope is only a **permission ceiling**; scope `reports:write` does not grant object ACL on R99.
+- **Revocation:** long-lived self-contained tokens can remain valid after roles/grants are revoked unless introspected/invalidated; a clear freshness strategy is needed.
 
-**Không forward refresh token của Alice** tới các microservice để “cho tiện”. Credential dùng cho downstream nên **ngắn hạn, có audience/scope hẹp**, và secrets không xuất hiện trong log/queue. Nếu hệ thống cần offline execution, thiết kế grant riêng thay vì giữ phiên người dùng vô thời hạn.
+**Do not forward Alice's refresh token** to microservices "for convenience". Downstream credentials should be **short-lived with narrow audience/scope**, and secrets must never appear in logs or queues. If offline execution is needed, design dedicated grants instead of keeping user sessions alive indefinitely.
 
-## 13. SQL và TOCTOU: Quyết định ở gateway chưa bảo đảm commit an toàn
+## 13. SQL and TOCTOU: gateway decisions do not guarantee safe commits
 
-Ngay cả khi gateway và Report Service đã kiểm quyền ở T1, report có thể thay đổi ở T2:
+Even when the gateway and Report Service checked permissions at T1, the report can change at T2:
 
 ```text
-T1  PDP cho Alice Permit update R42 (Alice là owner; status=draft).
-T2  R42 chuyển owner sang Bob hoặc status thành locked.
-T3  Repository ghi UPDATE reports SET title=... WHERE id='R42'.
+T1  PDP gives Alice Permit to update R42 (Alice is owner; status=draft).
+T2  R42 transfers ownership to Bob or status becomes locked.
+T3  Repository runs UPDATE reports SET title=... WHERE id='R42'.
 ```
 
-Với `WHERE id = :id`, thao tác có thể vẫn thành công dù điều kiện đã mất. Vì vậy repository cần enforce tại thời điểm ghi:
+With `WHERE id = :id`, the operation could still succeed even though conditions no longer hold. Thus, the repository must enforce at write time:
 
 ```sql
 UPDATE reports AS r
@@ -662,14 +662,14 @@ WHERE r.id = :canonicalReportId
 RETURNING r.id, r.version;
 ```
 
-**0 row được cập nhật** phải được xử lý như conflict/deny theo chính sách, không phải “thành công nhưng không có gì thay đổi”. SQL này **không tự biết** actor có permission `report:update` trong tenant, session còn hiệu lực hay MFA đủ mới; đó là điều kiện service PEP/PDP phải kiểm từ nguồn có thẩm quyền.
+**0 rows updated** must be handled as a conflict/deny per policy, not "succeeded with nothing changed". This SQL **does not automatically know** whether the actor holds `report:update` in the tenant, whether the session is still valid, or whether MFA is recent; those are conditions the service PEP/PDP must check from authoritative sources.
 
-Với ACL/role ở dịch vụ khác, `UPDATE` trong một database **không nguyên tử** với việc quyền bị thu hồi ở dịch vụ identity. Cần cam kết consistency phù hợp: recheck gần commit, entitlement revision, transaction/lock khi cùng data source hoặc bounded proof TTL/epoch. Không được khẳng định một predicate version trên report giải quyết mọi race của authorization phân tán.
+When ACLs/roles reside in another service, an `UPDATE` in one database **is not atomic** with permission revocation in the identity service. Appropriate consistency commitments are needed: near-commit rechecks, entitlement revisions, transactions/locks when sharing a data source, or bounded proof TTL/epochs. Never claim a version predicate on reports solves every distributed authorization race.
 
-### Không kiểm một ID rồi ghi ID khác
+### Do not check one ID and write another ID
 
 ```ts
-// SAI: kiểm report theo path, nhưng ghi target ID đến từ body.
+// WRONG: checks report from path, yet writes target ID from body.
 const checked = await reports.findWithinTenant(
   req.params.reportId, trustedTenant,
 );
@@ -677,16 +677,16 @@ await requirePermit(actor, "report:update", checked);
 await reports.updateById(req.body.reportId, req.body);
 ```
 
-Client có thể xin kiểm R42 rồi ghi R99. Sau kiểm quyền, giữ **canonical report ID đã resolve**, chỉ allowlist field title, và gắn tenant/owner/version vào conditional write. Từ phía repository, hạn chế API `updateAny(id, arbitraryPatch)` được gọi bởi service không có chốt PEP.
+A client could ask to check R42 and write R99. After authorization, retain **the resolved canonical report ID**, allowlist only the `title` field, and attach tenant/owner/version to the conditional write. On the repository side, restrict `updateAny(id, arbitraryPatch)` APIs callable by services lacking PEP gates.
 
-## 14. Đọc và xuất dữ liệu cũng cần service check
+## 14. Reading and exporting data also require service checks
 
-Đội phát triển thường tập trung vào mutation vì có side effect. Nhưng **đọc danh sách, search, count, GraphQL và file download** cũng có thể lộ dữ liệu dù gateway xác thực đúng.
+Teams often focus on mutations because of side effects. Yet **list reads, searches, counts, GraphQL, and file downloads** can also leak data even when the gateway authenticates properly.
 
-### Đọc một record
+### Reading a single record
 
 ```ts
-// Pseudocode: subject/context được xác minh tại service boundary.
+// Pseudocode: subject/context verified at the service boundary.
 async function readReport(
   ctx: TrustedRequestContext,
   candidateId: unknown,
@@ -704,15 +704,15 @@ async function readReport(
   if (decision.effect !== "Permit") return { kind: "not_found_or_denied" };
   return {
     kind: "ok",
-    // Projection phải áp field policy của response, không raw entity.
+    // Projection must apply response field policy, never raw entity.
     model: buildAuthorizedReportView(report, subject, ctx),
   };
 }
 ```
 
-Từ chối trên resource không được phép nên tránh tiết lộ owner/classification và nội dung qua error message. `403` hay `404` tùy chính sách chống enumeration; điểm quan trọng là **không trả dữ liệu trái quyền**.
+Denials on unauthorized resources should avoid leaking owner, classification, or contents via error messages. Whether to return `403` or `404` depends on anti-enumeration policy; the critical rule is **never return unauthorized data**.
 
-### Đọc danh sách phải lọc row trước count/pagination
+### List reads must filter rows before counts/pagination
 
 ```sql
 SELECT r.id, r.title, r.status
@@ -732,20 +732,20 @@ ORDER BY r.id
 LIMIT :validatedLimit OFFSET :validatedOffset;
 ```
 
-Đây là **predicate owner/ACL minh họa**, chưa tự bao gồm permission `report:list`, classification, ACL expiry hoặc policy view khác. Service cần chứng minh việc tối ưu authorization bằng query **tương đương policy thực tế**. `COUNT(*)`, filter, sort, facet và search cũng có thể tiết lộ sự tồn tại hoặc thuộc tính bị cấm; không query toàn tenant rồi chỉ ẩn record ở UI.
+This is an **illustrative owner/ACL predicate**; it does not yet include `report:list` permission, classification, ACL expiry, or other view policies. Services must prove that query-optimized authorization **is equivalent to actual policy**. `COUNT(*)`, filters, sorts, facets, and searches can also reveal forbidden existence or attributes; never query the whole tenant and merely hide records in the UI.
 
-### Export/download là action riêng
+### Export/download is a separate action
 
-Grant `report:read` không tự cho phép `report:export`. Một export worker có thể dùng service account để truy vấn nhiều report, nhưng file phải chứa **đúng row/field actor được phép xuất** và phải có scope job, TTL, owner/tenant. Khi download, `GET /exports/J91/download` cần `export:download` hoặc policy file riêng; biết job ID hay có URL ký không tự cấp quyền ngoài hợp đồng của URL/grant.
+A `report:read` grant does not automatically permit `report:export`. An export worker may use a service account to query multiple reports, yet the file must contain **strictly the rows/fields the actor is allowed to export** and carry job scope, TTL, and owner/tenant. On download, `GET /exports/J91/download` requires `export:download` or a dedicated file policy; knowing a job ID or holding a signed URL does not grant permissions beyond the URL/grant contract.
 
-**Bảo vệ dữ liệu không kết thúc ở response API**: SSR HTML, GraphQL nested fields, cache/CDN, object storage, URL ký và analytics aggregation đều là đường dữ liệu. Mỗi nơi có thể tiết lộ thông tin cần có PEP hoặc một cơ chế data scoping tương đương.
+**Data protection does not end at API responses**: SSR HTML, GraphQL nested fields, caches/CDNs, object storage, signed URLs, and analytics aggregations are all data paths. Every path capable of disclosing information needs a PEP or equivalent data-scoping mechanism.
 
-## 15. Tạo tài nguyên, duyệt, xóa và thay đổi quyền
+## 15. Resource creation, approval, deletion, and permission changes
 
-Với `report:create`, resource chưa có; service cần authorize trên **tenant/collection và parent project**, không dựa vào `ownerId`/`tenantId` client gửi. Khi commit, server tự gán owner, tenant và trạng thái ban đầu theo chính sách.
+For `report:create`, the resource does not exist yet; the service must authorize on **the tenant/collection and parent project**, without relying on client-sent `ownerId`/`tenantId`. On commit, the server assigns owner, tenant, and initial status per policy.
 
 ```sql
--- PEP đã xác minh report:create và parent policy.
+-- PEP already verified report:create and parent policy.
 INSERT INTO reports (id, project_id, tenant_id, owner_id, title, status, version)
 SELECT :serverGeneratedId, p.id, p.tenant_id,
        :verifiedActorId, :validatedTitle, 'draft', 1
@@ -764,87 +764,87 @@ WHERE p.id = :canonicalProjectId
   );
 ```
 
-Câu SQL **không thay** permission cấp function `report:create` hoặc tenant membership; chúng được kiểm trong service PEP. Khi insert được 0 row, không tự tạo ở root hoặc tenant khác để “không lỗi”.
+This SQL **does not replace** function-level `report:create` permission or tenant membership; those are checked in the service PEP. When 0 rows are inserted, never automatically insert under root or another tenant "to avoid errors".
 
-Những action sau cần policy độc lập:
+The following actions require independent policies:
 
-| Command | Điều kiện phải xét thêm |
+| Command | Additional conditions to evaluate |
 |---|---|
-| `ApproveReport` | `report:approve`, state `submitted`, assigned approver, maker-checker, assurance |
+| `ApproveReport` | `report:approve`, `submitted` state, assigned approver, maker-checker, assurance |
 | `DeleteReport` | `report:delete`, retention/hold, owner/ACL, tenant |
-| `ShareReport` | `report:share`, recipient tenant eligibility, grant scope/expiry, không khuếch đại quyền |
-| `TransferOwnership` | `report:transfer_owner`, người nhận hợp lệ, version/ACL sau chuyển |
-| `AssignUserRole` | `user_role:assign`, scope admin, allowlist role cấp được, tránh tự leo thang |
-| `ExportReport` | `report:export`, field-level, job/file tenant, giới hạn PII và số lượng |
+| `ShareReport` | `report:share`, recipient tenant eligibility, grant scope/expiry, no privilege amplification |
+| `TransferOwnership` | `report:transfer_owner`, valid recipient, post-transfer version/ACL |
+| `AssignUserRole` | `user_role:assign`, admin scope, grantable role allowlist, prevent self-escalation |
+| `ExportReport` | `report:export`, field-level, job/file tenant, PII and volume limits |
 
-Không có một role `admin` trong gateway có nghĩa tự động được làm tất cả các command này. Chức năng quản trị cần phân quyền **theo permission cụ thể và cấp đối tượng/tenant**.
+Having an `admin` role in the gateway does not automatically entitle someone to execute all of these commands. Administrative functions require authorization **by specific permission and at the object/tenant level**.
 
-## 16. Các đường bypass gateway trong microservices
+## 16. Gateway bypass paths in microservices
 
-Không phải mọi request đều đi từ trình duyệt vào public gateway. Một service có thể nhận:
+Not every request arrives from a browser through the public gateway. A service may receive:
 
-- **REST nội bộ/gRPC:** service A gọi service B qua private network.
-- **GraphQL:** resolver thực hiện action qua domain service, đôi khi bỏ controller REST.
-- **Message queue:** consumer xử lý command bất đồng bộ nhiều phút sau request đầu tiên.
-- **Webhook:** bên thứ ba gửi payload; một service trung gian phát sinh action nội bộ.
-- **Scheduler/cron:** job tự chạy theo lịch, không có HTTP request user đang hoạt động.
-- **CLI/admin tool:** script hoặc console gọi application service hoặc repository.
-- **Service mesh sidecar:** giúp xác thực và policy ở lớp mạng nhưng không tự biết owner/ACL của mọi resource.
-- **Direct database access:** một workload có DB credential rộng có thể bỏ qua hẳn application PEP.
+- **Internal REST/gRPC:** service A calls service B over a private network.
+- **GraphQL:** resolvers execute actions through domain services, sometimes skipping REST controllers.
+- **Message queues:** consumers process async commands minutes after the initial request.
+- **Webhooks:** third parties send payloads; an intermediate service triggers internal actions.
+- **Schedulers/cron:** jobs run on a schedule without an active user HTTP request.
+- **CLI/admin tools:** scripts or consoles invoke application services or repositories.
+- **Service mesh sidecars:** assist with authn and network-layer policy, yet do not automatically know every resource's owner/ACL.
+- **Direct database access:** a workload with broad DB credentials can bypass the application PEP entirely.
 
-### Bảng các điểm vào với cùng một hành động
+### Entry points table for the same action
 
-| Entry point | Actor và scope cần xác minh | Chốt thực thi |
+| Entry point | Actor and scope to verify | Enforcement checkpoint |
 |---|---|---|
-| `PATCH /reports/R42/title` (REST) | Token user, tenant, report update | `ReportService.updateTitle` |
-| `Mutation.updateReportTitle` (GraphQL) | Actor GraphQL context, tenant, object | Cùng use case có PEP |
+| `PATCH /reports/R42/title` (REST) | User token, tenant, report update | `ReportService.updateTitle` |
+| `Mutation.updateReportTitle` (GraphQL) | GraphQL context actor, tenant, object | Same PEP-protected use case |
 | `DocumentService.UpdateTitle` (gRPC) | Caller service identity, user/grant scope, tenant | Resource-owning service PEP |
-| `report.update.requested` (queue) | Producer hợp lệ, server-issued intent, current/granted authority | Consumer PEP và commit guard |
-| `POST /internal/maintenance/update` | Workload/admin có purpose, approval, resource scope riêng | Maintenance operation có policy riêng |
-| `ReportImportWorker` (scheduled) | System principal và batch scope có thẩm quyền | Worker PEP + per-object check |
-| `GET /reports/export/:id` | Actor/job/file tenant, action download | Export service / object-storage gate |
+| `report.update.requested` (queue) | Valid producer, server-issued intent, current/granted authority | Consumer PEP and commit guard |
+| `POST /internal/maintenance/update` | Workload/admin with dedicated purpose, approval, resource scope | Maintenance operation with separate policy |
+| `ReportImportWorker` (scheduled) | Authoritative system principal and batch scope | Worker PEP + per-object checks |
+| `GET /reports/export/:id` | Actor/job/file tenant, download action | Export service / object-storage gate |
 
-Nếu một route được bảo vệ bằng decorator `@RequiresRole` nhưng GraphQL resolver hoặc queue consumer gọi `repository.updateById` trực tiếp, **lỗi không được giải quyết bằng cách bổ sung một header ở gateway**. Cần sửa **kiến trúc đường đi**: mọi caller phải đi qua một use case có PEP hoặc cơ chế tương đương, và hạn chế quyền ghi trực tiếp vào dữ liệu.
+If a route is guarded by a `@RequiresRole` decorator yet a GraphQL resolver or queue consumer calls `repository.updateById` directly, **the flaw is not fixed by adding a header at the gateway**. Fix **the path architecture**: all callers must traverse a PEP-protected use case or equivalent mechanism, and direct data-write privileges must be restricted.
 
-### HTTP “nội bộ” không đồng nghĩa “được cấp quyền”
+### "Internal" HTTP does not mean "authorized"
 
-Không nên dùng:
+Never write:
 
 ```ts
-// SAI: mọi request từ private network bỏ qua policy nghiệp vụ.
+// WRONG: every request from the private network skips business policy.
 if (req.headers["x-internal-request"] === "true") {
   return repository.updateById(req.params.id, req.body);
 }
 ```
 
-Một kẻ tấn công có thể giả header nếu ingress không loại bỏ, hoặc lợi dụng SSRF/endpoint trung gian, hoặc chiếm một workload đã có quyền gọi mạng nội bộ. Ngay cả khi `x-internal-request` là header do proxy được tin cậy tạo, nó chỉ minh chứng **đường gọi**, không cấp permission trên object.
+An attacker can spoof the header if ingress fails to strip it, exploit SSRF/intermediate endpoints, or compromise a workload permitted on the internal network. Even when `x-internal-request` is added by a trusted proxy, it only attests to **the call path**, not object permissions.
 
-## 17. Message, queue và event: Thẩm quyền phải tồn tại khi thực thi
+## 17. Messages, queues, and events: authority must exist at execution time
 
-Giả sử Alice có quyền xuất R42 ở thời điểm T1. Report API tạo job và gửi vào queue; sau đó admin rút role của Alice hoặc report chuyển owner trước lúc worker chạy.
+Suppose Alice has export rights on R42 at T1. Report API creates a job and pushes it to a queue; then an admin revokes Alice's role or transfers report ownership before the worker runs.
 
 ```text
-T1  Alice gọi API /reports/export → gateway Permit
-T2  Report API gửi export job vào queue
-T3  Role/ACL của Alice bị thu hồi
-T4  Export Worker lấy job ra và đọc các báo cáo
+T1  Alice calls API /reports/export → gateway Permits
+T2  Report API enqueues export job
+T3  Alice's role/ACL is revoked
+T4  Export Worker pulls job and reads reports
 ```
 
-Nếu worker chỉ dùng service account toàn quyền và dữ liệu `{"userId":"alice","tenantId":"alpha"}` trong job, lệnh có thể vẫn chạy trái chính sách.
+If the worker simply uses a privileged service account and `{"userId":"alice","tenantId":"alpha"}` from the job payload, the command can still execute against policy.
 
-### Hai thời điểm cần mô tả rõ
+### Two moments to specify clearly
 
-**Tại ingress**, API xác thực actor và kiểm permission để **tiếp nhận yêu cầu**; nó lưu một intent do server cấp với action, resource, tenant, actor, scope, thời hạn, policy version và idempotency key. **Tại consumer**, worker xác minh producer/source intent và **kiểm thẩm quyền trước side effect**.
+**At ingress**, the API authenticates the actor and checks permission to **accept the request**; it persists a server-issued intent with action, resource, tenant, actor, scope, expiry, policy version, and idempotency key. **At the consumer**, the worker verifies the producer/source intent and **checks authority before side effects**.
 
-Ba chiến lược có thể áp dụng:
+Three applicable strategies:
 
-1. **Current authority:** actor còn active, còn permission/ACL theo PIP hiện hành tại T4. Nếu role mất, job bị Deny.
-2. **Scoped delegation/grant:** job dùng grant hẹp được issuer cấp hợp lệ, actor/action/resource/tenant/audience/time/revocation được ràng buộc; worker không cần browser session còn mở.
-3. **Approved immutable snapshot:** nghiệp vụ chủ động cho phép hoàn tất lệnh dựa trên approval/snapshot được bảo vệ và giới hạn thời gian, kể cả một số quyền đã đổi; phải mô tả chính sách rõ, không dùng như mặc định.
+1. **Current authority:** actor is still active and still holds permission/ACL per current PIP at T4. If the role is gone, the job is Denied.
+2. **Scoped delegation/grant:** the job uses a narrow, validly issued grant binding actor/action/resource/tenant/audience/time/revocation; the worker does not need an open browser session.
+3. **Approved immutable snapshot:** business logic intentionally allows completing the command based on a protected, time-bounded approval/snapshot even if some permissions changed; policy must state this explicitly, never as default.
 
-**Một HTTP `202 Accepted` không có nghĩa file đã được xuất hoặc action đã được thực hiện.** Mỗi job có status và outcome riêng. Service nhận command không được xem một event “đã được enqueue” như một quyền vô hạn.
+**An HTTP `202 Accepted` does not mean the file was exported or the action executed.** Every job has its own status and outcome. A command-receiving service must never treat an "enqueued" event as unlimited permission.
 
-### Worker cần những kiểm tra gì?
+### What checks does the worker need?
 
 ```json
 {
@@ -859,40 +859,40 @@ Ba chiến lược có thể áp dụng:
 }
 ```
 
-Payload này **chỉ có ý nghĩa** nếu được tạo/đọc từ nguồn server tin cậy, không phải JSON tùy ý client gửi thẳng lên broker. Worker phải xác minh service identity/producer, resource selection, authorization mode, expiry/tenant và quyền user hoặc grant. Nếu queue retry, vẫn cần idempotency và recheck thích hợp. File được tạo phải được bảo vệ tại **download**, không chỉ lúc enqueue.
+This payload **is only meaningful** if created/read from a trusted server source, not arbitrary JSON sent straight to the broker by a client. The worker must verify service identity/producer, resource selection, authorization mode, expiry/tenant, and user or grant permissions. On queue retries, idempotency and appropriate rechecks are still needed. Generated files must be protected at **download**, not only at enqueue.
 
-### Event không truyền nguyên quyền sang service khác
+### Events do not transfer raw permissions to other services
 
-Một event `ReportApproved` có thể khiến Notification Service gửi email hoặc Billing Service tạo bút toán. Event từ producer đáng tin là **bằng chứng một sự kiện nguồn**, không tự cho service khác quyền gửi thông tin cho mọi người hoặc trừ tiền. Consumer cần policy **cho action mới** và object/resource mà nó sở hữu. Với saga, compensating action như `CancelInvoice` cũng phải có workflow/system principal riêng, không dùng `skipAuth`.
+A `ReportApproved` event may trigger Notification Service to send an email or Billing Service to post an accounting entry. An event from a trusted producer is **evidence of an upstream occurrence**, not automatic permission for another service to email anyone or debit money. The consumer needs policy **for the new action** and the objects/resources it owns. In sagas, compensating actions like `CancelInvoice` also require dedicated workflow/system principals, never `skipAuth`.
 
-## 18. Trust boundary và least privilege trong infrastructure
+## 18. Trust boundaries and least privilege in infrastructure
 
-Mô hình bảo vệ nhiều lớp cần phân biệt **network policy** và **business authorization**:
+A multi-layered defense model must distinguish **network policies** from **business authorization**:
 
-| Lớp | Mục đích | Không thể thay |
+| Layer | Purpose | Cannot replace |
 |---|---|---|
-| **TLS/mTLS** | Bảo vệ kênh, xác thực workload khi cấu hình đúng | Quyền user trên R42, permission field |
-| **Service mesh policy** | Cho service A gọi method/port của B | ACL/owner/state trong DB của B |
-| **IAM/workload identity** | Cấp permission workload dùng API/broker/storage | BOLA/BFLA của người dùng cuối |
-| **Broker topic ACL** | Ai được publish/subscribe topic | Ai được phát lệnh `ApproveOrder` trên O-42 |
-| **Database roles** | Giới hạn bảng/query/operation mà workload có thể dùng | Rule SoD/MFA/tenant permission từ các PIP khác |
-| **RLS/DB constraints** | Lọc row và kiểm điều kiện ở data layer | Toàn bộ chức năng và policy nghiệp vụ |
-| **Application PEP/PDP** | Enforce subject–action–resource–context | Không tự thay hạ tầng xác thực và bảo vệ credential |
+| **TLS/mTLS** | Secures channels, authenticates workloads when configured properly | User rights on R42, field permissions |
+| **Service mesh policy** | Allows service A to call methods/ports on B | ACL/owner/state in B's DB |
+| **IAM/workload identity** | Grants workloads rights to use APIs/brokers/storage | End-user BOLA/BFLA |
+| **Broker topic ACL** | Who may publish/subscribe to topics | Who may issue `ApproveOrder` on O-42 |
+| **Database roles** | Limits tables/queries/operations a workload may execute | SoD/MFA/tenant rules from other PIPs |
+| **RLS/DB constraints** | Filters rows and enforces data-layer predicates | Complete business functions and policies |
+| **Application PEP/PDP** | Enforces subject–action–resource–context | Cannot replace infrastructure authentication and credential protection |
 
-**Defense in depth** có nghĩa mỗi lớp bảo vệ phần nó thấy, không lớp nào mặc định tin hoàn toàn vào lớp trước khi mình có dữ liệu/nghĩa vụ riêng.
+**Defense in depth** means every layer protects what it can observe, and no layer blindly trusts the preceding layer when it holds its own data or obligations.
 
-### Giới hạn quyền thực tế của service account
+### Constraining real privileges of service accounts
 
-Nếu Document Service có credential DB cho phép sửa mọi bảng và Report API có token gọi mọi RPC, một lỗi application guard sẽ gây hậu quả lớn. Hãy cấp quyền DB, service mesh, topic publish/subscribe và object storage theo **least privilege**. Khi có thể, tách identity cho read service, write service, export worker và maintenance job, để một service không tự được access các nghiệp vụ không liên quan.
+If Document Service holds DB credentials allowing updates to every table and Report API holds tokens calling every RPC, a single application guard bug causes severe impact. Grant DB, service mesh, topic publish/subscribe, and object storage rights under **least privilege**. Where possible, separate identities for read services, write services, export workers, and maintenance jobs so one service cannot reach unrelated domains.
 
-Một **emergency/break-glass** operation có thể cần quyền rộng hơn, nhưng phải là workflow riêng với approval, scope, TTL, audit và giám sát; không gắn `internal=true` là xong.
+An **emergency/break-glass** operation may need broader rights, yet must be a dedicated workflow with approval, scope, TTL, auditing, and monitoring; setting `internal=true` does not suffice.
 
-### PostgreSQL RLS và connection pooling
+### PostgreSQL RLS and connection pooling
 
-Nếu dùng row-level security để chặn tenant:
+When using row-level security to enforce tenant boundaries:
 
 ```sql
--- Ví dụ ý tưởng RLS: khi query có transaction-scoped tenant context.
+-- Conceptual RLS example: when queries run with transaction-scoped tenant context.
 ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY reports_tenant_boundary
@@ -905,72 +905,72 @@ WITH CHECK (
 );
 ```
 
-Application cần đặt context **trong transaction thích hợp**:
+The application must set the context **within the appropriate transaction**:
 
 ```sql
 BEGIN;
 SELECT set_config('app.tenant_id', :verifiedTenantId, true);
--- Query/UPDATE theo policy trên connection và transaction này.
+-- Queries/UPDATEs under policy on this connection and transaction.
 COMMIT;
 ```
 
-Tham số `true` của `set_config` giới hạn setting ở **transaction hiện hành**, giúp giảm rủi ro request trước để lại tenant setting trên connection pool. Cấu hình DB cần bảo đảm application role không bypass RLS vì ownership/superuser/`BYPASSRLS`, và phải kiểm tra chính sách khi chuyển tenant, connection reuse, transaction nesting, migration và connection pooler.
+The `true` parameter in `set_config` scopes the setting to **the current transaction**, reducing the risk of a prior request leaving its tenant setting on a pooled connection. DB configuration must ensure the application role does not bypass RLS via ownership/superuser/`BYPASSRLS`, and policies must be tested across tenant switching, connection reuse, nested transactions, migrations, and connection poolers.
 
-**RLS có thể ngăn dữ liệu tenant khác** nhưng không tự định nghĩa `report:approve`, field restrictions hoặc quyền trong cùng tenant. Nếu toàn bộ workload truy cập DB bằng superuser, policy RLS mong đợi có thể không được thực thi. Không tuyên bố đã “giải quyết toàn bộ authorization” bằng một DB policy.
+**RLS can block another tenant's data**, yet it does not define `report:approve`, field restrictions, or intra-tenant permissions. If all workloads connect as superuser, expected RLS policies may not execute at all. Never claim to have "solved all authorization" with a single DB policy.
 
-## 19. Cache, consistency và thay đổi quyền giữa các hop
+## 19. Caching, consistency, and permission changes between hops
 
-Microservices thường cache token introspection, entitlements, ACL, resource metadata, PDP decision và JSON response. Nếu một service giữ role cũ trong khi service khác đã thu hồi quyền, người dùng có thể thấy kết quả khác nhau theo từng đường gọi.
+Microservices frequently cache token introspection, entitlements, ACLs, resource metadata, PDP decisions, and JSON responses. If one service retains stale roles while another has revoked access, users see inconsistent outcomes across call paths.
 
-| Cache/State | Scope bắt buộc | Nguy cơ nếu sai |
+| Cache/State | Mandatory scope | Risk if wrong |
 |---|---|---|
-| Gateway token/scope | Issuer, audience, subject, TTL | Token hợp lệ nhưng role đã bị thu hồi |
-| Subject entitlements | Subject, tenant, permission revision | Dùng role `editor@alpha` ở beta |
-| Resource metadata | Tenant, type, ID, version | Owner/ACL/status cũ |
-| PDP decision `Permit` | Subject, action, resource, tenant, context, policy version, expiry | Reuse Permit từ R42 sang R99 |
-| Service-to-service grant | Actor/principal, caller, audience, action, resource, expiry | Token/grant dùng sai service hoặc quá hạn |
-| File/job và response cache | Actor/tenant, job, field set, resource ACL revision | Tải dữ liệu sau revoke/cross-tenant |
+| Gateway token/scope | Issuer, audience, subject, TTL | Valid token yet role was revoked |
+| Subject entitlements | Subject, tenant, permission revision | Using `editor@alpha` role in `beta` |
+| Resource metadata | Tenant, type, ID, version | Stale owner/ACL/status |
+| PDP `Permit` decision | Subject, action, resource, tenant, context, policy version, expiry | Reusing R42's Permit for R99 |
+| Service-to-service grant | Actor/principal, caller, audience, action, resource, expiry | Token/grant used at wrong service or expired |
+| File/job and response cache | Actor/tenant, job, field set, resource ACL revision | Serving data post-revocation/cross-tenant |
 
-Một **Permit cache** phải có TTL tối đa phù hợp với proof expiry, và chiến lược invalidate/recheck theo **cam kết thu hồi**. Nếu một token tự chứa còn hạn nhưng role đã bị thu hồi, hệ thống phải rõ mình cung cấp eventual revocation trong khoảng nào; không tuyên bố “thu hồi ngay lập tức” chỉ vì DB cập nhật role. Với các lệnh tài chính hoặc nhạy cảm, nên recheck gần commit hoặc buộc permission revision/epoch phù hợp.
+A **Permit cache** must have a maximum TTL bounded by proof expiry and an invalidation/recheck strategy matching **revocation commitments**. If a self-contained token remains valid after a role was revoked, the system must document the exact eventual-revocation window; never claim "instant revocation" merely because the DB updated the role. For financial or sensitive commands, recheck near commit or enforce appropriate permission revisions/epochs.
 
-### TOCTOU xuyên service
+### Cross-service TOCTOU
 
 ```text
-Gateway kiểm token: Permit
-Report Service kiểm owner: Permit
-Document Service đọc R42: version=8
-ACL service thu hồi quyền Alice
-Document Service ghi R42 theo version=8?
+Gateway checks token: Permit
+Report Service checks owner: Permit
+Document Service reads R42: version=8
+ACL service revokes Alice's access
+Document Service writes R42 at version=8?
 ```
 
-Resource version giúp phát hiện thay đổi **ở report**, nhưng ACL ở service khác có thể đổi mà report version không tăng. Cần **version nguồn quyền**, deadline, policy consistency hoặc transaction/lock khi nằm cùng hệ thống để đáp ứng yêu cầu. Với hệ thống phân tán không có transaction chung, policy phải nói rõ độ mới và rủi ro được chấp nhận; một lần gateway Permit không giải quyết được race này.
+Resource versions detect changes **on the report**, yet ACLs in another service can change without incrementing the report's version. You need **authority source versions**, deadlines, consistency policies, or shared transactions/locks when co-located to satisfy requirements. In distributed systems lacking shared transactions, policies must specify freshness and accepted risks; a single gateway Permit cannot resolve this race.
 
-### HTTP/CDN cache và file storage
+### HTTP/CDN caches and file storage
 
-Một response HTML/JSON đã chứa report nhạy cảm không thể thu hồi khỏi client chỉ bằng cách xóa ACL. Service phải không cache chung dữ liệu riêng tư, chọn cache key theo actor/tenant/field permissions và header phù hợp. Link file ký có TTL riêng: nếu cần revoke trước hạn, cần một gate kiểm quyền tại download, đổi/thu hồi credential, hoặc cơ chế storage phù hợp. **File đã được tải xuống** không thể lấy lại bằng cách thu hồi token.
+An HTML/JSON response containing a sensitive report cannot be recalled from the client merely by deleting an ACL. Services must avoid shared caching of private data, partition cache keys by actor/tenant/field permissions, and set proper headers. Signed file links have their own TTL: if pre-expiry revocation is needed, add a download-time gate, rotate/revoke credentials, or use matching storage controls. **Already-downloaded files** cannot be clawed back by revoking tokens.
 
-## 20. Deny, Indeterminate, StepUp và lỗi liên service
+## 20. Deny, Indeterminate, StepUp, and inter-service errors
 
-Một service không nên chuyển mọi lỗi PDP/PIP thành boolean mặc định. Những effect phổ biến:
+A service must not collapse all PDP/PIP errors into a default boolean. Common effects:
 
-| Effect/tình huống | Điều PEP cần làm | Không được làm |
+| Effect/scenario | What the PEP must do | What must never happen |
 |---|---|---|
-| **Permit** hợp lệ | Thực thi action **và obligations** trên object được phép; conditional commit | Mở rộng sang object/action/field khác |
-| **Deny** | Từ chối; không có side effect, response ít lộ dữ liệu | Tự retry bằng service admin token để vượt chặn |
-| **Indeterminate** | Fail closed, có thể trả unavailable/retry có kiểm soát | Coi thiếu thông tin đồng nghĩa với quyền được phép |
-| **StepUpRequired** | Yêu cầu actor làm bước assurance mới; sau đó re-evaluate | Cho mutation chạy rồi xác thực sau |
-| Gateway timeout nhưng request đã tới service | Service vẫn enforce local boundary | Cho mọi internal request đi qua vì edge không phản hồi |
-| Downstream PDP lỗi | Service chặn side effect, log correlation phù hợp | Dùng cached Permit sai TTL/epoch |
-| Resource đổi sau Permit | Conditional update trả 0/conflict | Bỏ predicate owner/status/version để “cố ghi” |
-| Identity service thiếu membership | Không giả định tenant hiện hành có quyền | Gán tenant mặc định hoặc role viewer/admin tùy tiện |
-| Audit bắt buộc không lưu được trước mutation | Áp cơ chế fail closed/outbox đã chọn | Ghi mutation mà làm mất yêu cầu audit bắt buộc |
-| Operation đã commit nhưng response thất bại | Truy vấn idempotency/outcome, reconcile | Khẳng định chưa ghi hoặc retry lệnh không idempotent |
+| Valid **Permit** | Execute action **and obligations** on allowed object; conditional commit | Expanding to another object/action/field |
+| **Deny** | Reject; zero side effects, minimal data disclosure in response | Retrying with an admin service token to bypass the block |
+| **Indeterminate** | Fail closed, optionally return unavailable/controlled retry | Treating missing info as permission granted |
+| **StepUpRequired** | Require actor to complete fresh assurance; then re-evaluate | Running mutation first and authenticating later |
+| Gateway times out yet request reached service | Service still enforces local boundary | Letting all internal requests pass because edge failed |
+| Downstream PDP fails | Service blocks side effects, logs proper correlation | Using cached Permit violating TTL/epoch |
+| Resource changed after Permit | Conditional update returns 0/conflict | Dropping owner/status/version predicates to "force write" |
+| Identity service lacks membership | Never assume current tenant has access | Assigning default tenant or arbitrary viewer/admin role |
+| Mandatory audit fails before mutation | Apply chosen fail-closed/outbox mechanism | Committing mutation while dropping mandatory audit |
+| Operation committed yet response failed | Query idempotency/outcome, reconcile | Claiming not written or retrying non-idempotent command |
 
-**Fail closed** không bắt buộc mọi trường hợp trả HTTP 403. Không có quyền có thể là 403, resource ngoài scope có thể được che bằng 404, còn PDP unavailable có thể là 503; điều bắt buộc là **không có Permit đáng tin thì không thực thi hành động được bảo vệ**.
+**Fail closed** does not force every case to return HTTP 403. Lack of permission can be 403, out-of-scope resources may be concealed with 404, and PDP unavailable can be 503; the mandatory rule is **without a trusted Permit, never execute the protected action**.
 
-### Policy obligations không thể bị bỏ qua
+### Policy obligations cannot be ignored
 
-Một quyết định từ PDP có thể chứa:
+A PDP decision may include:
 
 ```json
 {
@@ -984,17 +984,17 @@ Một quyết định từ PDP có thể chứa:
 }
 ```
 
-Đây chỉ là ví dụ schema; service PEP phải hiểu và thực thi các nghĩa vụ theo contract. **Không chỉ check `effect === "Permit"`** rồi trả toàn bộ entity. Nếu không thực hiện được redaction bắt buộc hoặc fresh MFA chưa được chứng minh, PEP không được trả dữ liệu/ghi.
+This is only an example schema; the service PEP must understand and enforce obligations per contract. **Never check only `effect === "Permit"`** and return the entire entity. If mandatory redaction cannot be performed or fresh MFA is unverified, the PEP must not return data or write.
 
-### Bảo vệ khi một service bị compromise
+### Mitigating a compromised service
 
-Không có hệ thống nào chống hoàn toàn một service bị xâm nhập và sở hữu credential DB toàn quyền. Defense in depth giảm hậu quả bằng DB least privilege, RLS, tách data ownership, mTLS, workload identity, audit và hạn chế đường mạng. Khi service bị compromise, cần có khả năng **revoke service credential, cô lập workload và rà soát các action đã thực hiện**, không chỉ disable một route gateway.
+No system fully prevents damage from a compromised service holding unrestricted DB credentials. Defense in depth reduces blast radius via DB least privilege, RLS, separated data ownership, mTLS, workload identity, auditing, and network restrictions. When a service is compromised, you must be able to **revoke service credentials, isolate the workload, and inspect executed actions**, not merely disable one gateway route.
 
-## 21. Audit xuyên service và việc không nhầm Permit với kết quả
+## 21. Cross-service auditing and not confusing Permit with outcome
 
-Gateway access log như `PATCH /reports/R42 200` không đủ để kết luận Alice có quyền và R42 đã cập nhật chính xác. Microservices cần correlate **identity, policy decision, resource và operation outcome** ở các hop.
+Gateway access logs like `PATCH /reports/R42 200` are insufficient to conclude Alice was authorized and R42 updated properly. Microservices must correlate **identity, policy decision, resource, and operation outcome** across hops.
 
-### Một chuỗi sự kiện minh họa
+### An illustrative event sequence
 
 ```json
 {
@@ -1015,105 +1015,105 @@ Gateway access log như `PATCH /reports/R42 200` không đủ để kết luận
 }
 ```
 
-Sau đó, event `report.update_outcome` có thể chứa `outcome=updated`, `newVersion=9`, hoặc `outcome=conflict` nếu conditional write không cập nhật. **Quyết định `Permit` không đồng nghĩa đã commit**. Với queue, còn cần `jobId`/`commandId`/`attempt`; với delegation/impersonation, thêm actor thật và principal/effective user riêng. `traceId` hỗ trợ theo dõi nhưng không tạo quyền.
+Subsequently, a `report.update_outcome` event may carry `outcome=updated`, `newVersion=9`, or `outcome=conflict` if the conditional write updated nothing. **A `Permit` decision does not mean committed.** For queues, include `jobId`/`commandId`/`attempt`; for delegation/impersonation, add separate real actor and principal/effective user fields. `traceId` aids tracing yet grants zero permissions.
 
-### Không log dữ liệu bí mật
+### Never log secrets
 
-Audit nên ghi **metadata tối thiểu** để xác minh quyền: actor, service caller, tenant, action, resource type/ID, effect, policy version, request correlation và outcome. Không ghi raw access token, refresh token, mTLS private key, OTP, signed URL, toàn bộ report/CSV, PII hoặc giá trị field bị từ chối. Event log cần RBAC/ABAC, retention và bảo vệ tính toàn vẹn như một resource riêng.
+Audits should record **minimal metadata** to verify authorization: actor, caller service, tenant, action, resource type/ID, effect, policy version, request correlation, and outcome. Never log raw access tokens, refresh tokens, mTLS private keys, OTPs, signed URLs, full reports/CSVs, PII, or denied field values. Event logs themselves require RBAC/ABAC, retention, and integrity protection as a dedicated resource.
 
-### Theo dõi dấu hiệu vượt gateway
+### Monitoring signs of gateway bypass
 
-Những chỉ báo cần theo dõi:
+Indicators to watch:
 
-- Internal RPC gọi operation nhạy cảm nhưng thiếu actor/verified grant context.
-- Gia tăng `Deny` tại service trong khi gateway liên tục Permit cùng route/scope.
-- Actor có role tenant alpha cố truy cập object beta, hoặc nhiều ID liên tiếp trong cùng tenant.
-- Giao dịch update điều kiện DB trả 0 nhiều lần do owner/ACL/version mismatch.
-- Worker dùng system principal trên quá nhiều tenant/resource không thuộc job scope.
-- PDP/PIP timeout khiến request bị parked/rejected; cache Permit sống quá lâu.
-- Webhook/GraphQL/admin tool xuất hiện đường bypass không có audit use case.
-- Token có sai audience, expired grant hoặc issuer không nằm trong trust list.
+- Internal RPCs calling sensitive operations without verified actor/grant context.
+- Spike in `Deny` at services while the gateway repeatedly Permits the same route/scope.
+- Actors with `alpha` tenant roles attempting to access `beta` objects, or scanning sequential IDs in the same tenant.
+- Conditional DB updates returning 0 rows repeatedly due to owner/ACL/version mismatches.
+- Workers using system principals across too many tenants/resources outside job scope.
+- PDP/PIP timeouts causing requests to be parked/rejected; Permit caches living too long.
+- Webhooks/GraphQL/admin tools exhibiting bypass paths lacking use-case audits.
+- Tokens with wrong audiences, expired grants, or untrusted issuers.
 
-Số liệu quan sát giúp tìm cấu hình sai, nhưng **alert không thay chức năng chặn**. Một service phát hiện hành vi bất thường sau khi dữ liệu đã bị trả ra chỉ giúp điều tra, không sửa được lần tiết lộ đó.
+Telemetry helps uncover misconfigurations, **but alerts do not replace blocking**. Detecting anomalous behavior after data has already been returned only aids investigation; it does not undo that disclosure.
 
-## 22. Ma trận kiểm thử: Gateway đã Permit, service còn chặn đúng không?
+## 22. Test matrix: Gateway Permitted—does the service still block accurately?
 
-Thiết lập môi trường thử nghiệm:
+Test environment setup:
 
-- Tenant `alpha` có R42 (owner Alice, `draft`, `internal`), R99 (owner Bob, `draft`, `internal`), R77 (owner Alice, `locked`) và R88 (`restricted`).
-- Tenant `beta` có B17. Alice là editor trong alpha, chỉ viewer trong beta; không có object ACL với R99/B17.
-- API Gateway kiểm token, issuer/audience và scope thô `reports:read/reports:write`.
-- Report API gọi Document Service qua RPC; Document Service sở hữu DB. Ngoài REST có GraphQL, queue consumer, admin CLI, export worker và CDN/file storage.
-- Chính sách yêu cầu `report:update` trong tenant, owner/editor ACL, status draft, classification phù hợp và title field allowlist.
+- Tenant `alpha` has R42 (owner Alice, `draft`, `internal`), R99 (owner Bob, `draft`, `internal`), R77 (owner Alice, `locked`), and R88 (`restricted`).
+- Tenant `beta` has B17. Alice is editor in `alpha`, viewer only in `beta`; no object ACL on R99/B17.
+- API Gateway verifies tokens, issuer/audience, and coarse scopes `reports:read/reports:write`.
+- Report API calls Document Service over RPC; Document Service owns the DB. Besides REST, there are GraphQL, queue consumers, an admin CLI, an export worker, and CDN/file storage.
+- Policy requires `report:update` in tenant, owner/editor ACL, `draft` status, matching classification, and `title` field allowlist.
 
-| ID | Tình huống | Kết quả cần chứng minh |
+| ID | Scenario | Outcome to prove |
 |---|---|---|
-| M01 | Alice sửa title R42 qua gateway đúng scope | Gateway Permit, service Permit, DB đổi đúng R42, audit outcome |
-| M02 | Alice sửa R99 của Bob trong cùng alpha | Gateway có thể Permit route nhưng service **Deny BOLA** |
-| M03 | Alice sửa B17 thuộc beta bằng scope write của alpha | Service chặn tenant/permission dù token đã qua gateway |
-| M04 | Alice sửa R77 trạng thái locked | Service/SQL chặn theo ABAC trạng thái |
-| M05 | Alice có scope `reports:write` nhưng PIP không có `report:update` | Scope không tự tạo permission nghiệp vụ |
-| M06 | Alice có permission update nhưng token không được cấp scope write phù hợp | Gateway/service contract chặn, không tự mở rộng token |
-| M07 | Alice có `report:update` nhưng thiếu owner/editor ACL R99 | Không dùng function permission thay object grant |
-| M08 | Alice chỉ có `report:read` cố gọi `report:approve` | Không dùng read để bypass BFLA |
-| M09 | Client gửi `{"role":"admin","tenantId":"beta"}` | Không biến body thành actor/tenant/permission |
-| M10 | Client giả `X-User-Id: bob` ở request | Header không vượt trusted context |
-| M11 | Client giả `X-Internal-Request: true` | Không bypass service PEP |
-| M12 | Workload kết nối trực tiếp RPC Document Service, bỏ gateway | RPC vẫn xác thực caller và enforce use case |
-| M13 | Document Service chấp nhận mTLS nhưng thiếu user/grant authority | Không coi service identity là business permission |
-| M14 | Report API dùng token có `aud=report-api` gọi Document Service | Downstream từ chối token sai audience |
-| M15 | Token sai issuer/chữ ký/hết hạn nhưng có `reports:write` trong payload | Không chấp nhận chưa verify |
-| M16 | Actor muốn update R99, nhưng assertion ký cho R42 | Resource binding chặn, không chuyển grant giữa object |
-| M17 | Service A gửi RPC với scope read để yêu cầu update | Downstream function check từ chối |
-| M18 | Service A dùng grant/identity của tenant alpha trên report beta | Tenant và grant scope không khớp |
-| M19 | GraphQL mutation gọi Document Service trực tiếp với R99 | Service chặn giống đường REST |
-| M20 | REST route cũ/alias bỏ qua controller guard | Cùng service PEP vẫn chặn |
-| M21 | Admin CLI gọi `updateTitle` không có actor context | Không tự cấp quyền từ việc chạy CLI nội bộ |
-| M22 | Admin CLI gọi repository unsafe trực tiếp | Architectural/DB role test phát hiện lối bypass |
-| M23 | Queue worker xử lý update job có `userId=alice` tự khai | Không chấp nhận payload làm proof |
-| M24 | Worker xử lý job khi role Alice đã bị thu hồi | Current-authority Deny hoặc xử lý theo grant hợp lệ |
-| M25 | Service tự động có system principal chỉ được giữ dữ liệu hết hạn | Không dùng principal đó để update report tùy ý |
-| M26 | SSR/REST trả report internal R42 nhưng JSON chứa field restricted | Serializer/field policy không lộ field |
-| M27 | User đọc R99 qua `GET /reports/:id` dù gateway read scope Permit | Document Service read PEP chặn |
-| M28 | User `GET /reports` và filter/sort/count tập private | Chỉ authorized rows/metadata được trả |
-| M29 | Export worker đọc toàn bộ tenant bằng service credential | Không xuất row/field ngoài actor job scope |
-| M30 | Một user biết job ID của tenant khác rồi gọi download | File/job PEP chặn object access |
-| M31 | R42 đổi owner sau PDP Permit, trước UPDATE | SQL owner/ACL/version predicate ngăn ghi trái quyền |
-| M32 | ACL editor bị thu hồi ở service khác sau PDP Permit | Tuân thủ cam kết consistency/revision, không giả định gateway bảo đảm |
-| M33 | Hai request update R42 cùng expectedVersion | Không lost update; một request conflict/version check |
-| M34 | Request kiểm R42 nhưng body truyền `reportId=R99` | Chỉ ghi canonical R42 và field allowlist |
-| M35 | Client dùng patch thay `ownerId`, `tenantId` hoặc `status=approved` | Mass assignment bị loại, permission chức năng riêng |
-| M36 | Tenant context beta còn lưu trên pooled DB connection | RLS/transaction-scoped context không làm rò row beta |
-| M37 | DB app role bypass RLS do owner/superuser config | Test phát hiện và sửa role; không tuyên bố RLS đang chặn |
-| M38 | Gateway PDP timeout | Không biến exception thành Permit; service tiếp tục giữ boundary |
-| M39 | Service PDP/PIP timeout dù gateway đã Permit | Service Indeterminate/fail closed, không ghi |
-| M40 | Service audit bắt buộc không lưu được trước mutation | Không ghi nếu policy yêu cầu audit bền vững |
-| M41 | DB commit xong nhưng response/audit outcome lỗi | Có reconciliation/idempotency; không retry update mù |
-| M42 | Role revoked nhưng cache PDP còn Permit R42 | Cache invalidation/recheck theo độ mới cam kết |
-| M43 | Một cache Permit theo action R42 được áp cho R99 | Cache key có actor/action/resource/tenant/policy revision |
-| M44 | User chuyển tenant khi request cũ chưa xong | Không dùng response/session context cũ để ghi tenant mới |
-| M45 | Webhook giả một event `ReportApproved` rồi gọi downstream | Authn producer và action policy của downstream chặn |
-| M46 | Producer event hợp lệ kích hoạt CapturePayment | Payment service áp policy/payment state riêng |
-| M47 | DLQ replay message update cũ sau khi owner đổi | Replay không bỏ quyền/object/expiry/version |
-| M48 | GraphQL nested `report.attachments` trỏ attachment của report khác | Kiểm quan hệ parent-child và object/field |
-| M49 | Tenant admin được `user_role:assign` cố cấp platform superadmin | Grantable-role policy chặn leo thang |
-| M50 | User có quyền create trong alpha nhưng body gán owner khác/tenant beta | Create service lấy owner/tenant từ trusted context |
-| M51 | 403/404 từ service trả kèm owner/metadata R99 | Không lộ dữ liệu trong error response |
-| M52 | Chính sách mới thu hồi một permission, gateway vẫn giữ role cũ | Service quyết định theo nguồn/độ mới được cam kết |
-| M53 | CDN cache HTML/JSON của Alice được trả cho Bob | Cache private partition/field policy chặn |
-| M54 | Token delegate đã hết hạn nhưng caller là internal mTLS service | Không dùng service identity bỏ qua grant expiry |
-| M55 | Actor impersonation support chỉ có read cố gọi update | Dual identity/scope giới hạn hành động ở downstream |
-| M56 | Hệ thống thiếu route authz metadata cho API mới | Default deny/CI coverage, không tự mở quyền |
+| M01 | Alice edits title of R42 via gateway with right scope | Gateway Permit, service Permit, DB updates only R42, outcome audited |
+| M02 | Alice edits Bob's R99 in the same `alpha` | Gateway may Permit route, yet service **Denies BOLA** |
+| M03 | Alice edits `beta`'s B17 using `alpha` write scope | Service blocks tenant/permission even after token passed gateway |
+| M04 | Alice edits `locked` R77 | Service/SQL blocks on ABAC state |
+| M05 | Alice has `reports:write` scope, PIP lacks `report:update` | Scope does not invent business permission |
+| M06 | Alice has update permission, token lacks write scope | Gateway/service contract blocks, never widens token |
+| M07 | Alice has `report:update` yet lacks owner/editor ACL on R99 | Function permission does not replace object grant |
+| M08 | Alice has only `report:read`, tries calling `report:approve` | Read does not bypass BFLA |
+| M09 | Client sends `{"role":"admin","tenantId":"beta"}` | Body never becomes actor/tenant/permission |
+| M10 | Client spoofs `X-User-Id: bob` in request | Header never overrides trusted context |
+| M11 | Client spoofs `X-Internal-Request: true` | Does not bypass service PEP |
+| M12 | Workload connects directly to Document Service RPC, skipping gateway | RPC still authenticates caller and enforces use case |
+| M13 | Document Service accepts mTLS yet lacks user/grant authority | Service identity is not treated as business permission |
+| M14 | Report API calls Document Service with `aud=report-api` token | Downstream rejects wrong-audience token |
+| M15 | Token has bad issuer/signature/expired yet `reports:write` in payload | Unverified claims rejected |
+| M16 | Actor wants to update R99, yet assertion was signed for R42 | Resource binding blocks, no cross-object grant transfer |
+| M17 | Service A sends RPC with read scope requesting update | Downstream function check rejects |
+| M18 | Service A uses `alpha` grant/identity on `beta` report | Tenant and grant scope mismatch |
+| M19 | GraphQL mutation calls Document Service directly for R99 | Service blocks identically to REST |
+| M20 | Legacy REST route/alias skips controller guard | Shared service PEP still blocks |
+| M21 | Admin CLI invokes `updateTitle` without actor context | Running internal CLI grants no default authority |
+| M22 | Admin CLI calls unsafe repository directly | Architectural/DB role test catches bypass |
+| M23 | Queue worker processes update job with self-declared `userId=alice` | Payload not accepted as proof |
+| M24 | Worker processes job after Alice's role was revoked | Current-authority Denies or follows valid grant |
+| M25 | Automated service has system principal limited to expired data | Cannot use that principal to arbitrarily update reports |
+| M26 | SSR/REST returns internal R42, yet JSON includes restricted fields | Serializer/field policy hides fields |
+| M27 | User reads R99 via `GET /reports/:id` despite gateway read scope Permit | Document Service read PEP blocks |
+| M28 | User runs `GET /reports` filtering/sorting/counting private set | Only authorized rows/metadata returned |
+| M29 | Export worker reads entire tenant with service credential | Never exports rows/fields outside actor job scope |
+| M30 | User knows another tenant's job ID and calls download | File/job PEP blocks object access |
+| M31 | R42 changes owner after PDP Permit, before UPDATE | SQL owner/ACL/version predicate blocks unauthorized write |
+| M32 | Editor ACL revoked in another service after PDP Permit | Complies with consistency/revision commitment, not assuming gateway guarantees |
+| M33 | Two requests update R42 with the same `expectedVersion` | No lost update; one hits conflict/version check |
+| M34 | Request checks R42 while body passes `reportId=R99` | Writes only canonical R42 and allowlisted fields |
+| M35 | Client uses patch to alter `ownerId`, `tenantId`, or `status=approved` | Mass assignment blocked; separate function permissions required |
+| M36 | `beta` tenant context remains on pooled DB connection | RLS/transaction-scoped context prevents `beta` row leaks |
+| M37 | DB app role bypasses RLS via owner/superuser config | Test catches and fixes role; never falsely claims RLS blocks |
+| M38 | Gateway PDP times out | Exception does not turn into Permit; service preserves boundary |
+| M39 | Service PDP/PIP times out despite gateway Permit | Service returns Indeterminate/fails closed, no writes |
+| M40 | Service mandatory audit fails to save before mutation | Does not write if policy requires durable audit |
+| M41 | DB commits, then response/audit outcome fails | Reconciliation/idempotency present; no blind update retry |
+| M42 | Role revoked while PDP cache still holds R42 Permit | Cache invalidation/recheck within committed freshness |
+| M43 | Cached Permit for R42 action applied to R99 | Cache key includes actor/action/resource/tenant/policy revision |
+| M44 | User switches tenant while old request is in flight | Stale response/session context cannot write to new tenant |
+| M45 | Webhook spoofs `ReportApproved` event to invoke downstream | Downstream producer authn and action policy block |
+| M46 | Valid producer event triggers `CapturePayment` | Payment service enforces its own policy/payment state |
+| M47 | DLQ replays old update message after owner changed | Replay does not bypass permissions/object/expiry/version |
+| M48 | GraphQL nested `report.attachments` points to another report's attachment | Parent-child relation and object/field checks applied |
+| M49 | Tenant admin with `user_role:assign` tries granting platform superadmin | Grantable-role policy prevents escalation |
+| M50 | User has create rights in `alpha` yet body sets another owner/`beta` tenant | Create service takes owner/tenant from trusted context |
+| M51 | Service 403/404 leaks owner/metadata of R99 | Zero data leaked in error response |
+| M52 | New policy revokes permission while gateway still holds stale role | Service decides using authoritative source/committed freshness |
+| M53 | CDN caches Alice's HTML/JSON and serves to Bob | Private cache partitioning/field policy blocks |
+| M54 | Delegated token expired while caller is internal mTLS service | Service identity does not bypass grant expiry |
+| M55 | Support impersonation actor with read-only tries calling update | Dual identity/scope restricts downstream actions |
+| M56 | System lacks route authz metadata for new API | Default deny/CI coverage, never auto-opens |
 
-### Test theo ranh giới chứ không chỉ theo endpoint
+### Test by boundary, not just by endpoint
 
-**Không đủ chỉ assert HTTP 403.** Với M02/M03/M04/M31/M35, đọc lại row/version và outbox để xác nhận **không có side effect**. Với M26–M30/M48/M53, kiểm **JSON/HTML/file/cached response** thật không chứa data ngoài quyền. Với M12–M24, gọi trực tiếp từng entry point service/RPC/worker để chứng minh không cần qua gateway vẫn không thể vượt PEP.
+**Asserting HTTP 403 alone is insufficient.** For M02/M03/M04/M31/M35, re-read the DB row/version and outbox to confirm **zero side effects**. For M26–M30/M48/M53, inspect actual **JSON/HTML/file/cached responses** to confirm no out-of-scope data appears. For M12–M24, invoke each service/RPC/worker entry point directly to prove bypassing the gateway still cannot bypass the PEP.
 
-Các ca **Permit thực sự** như M01 cũng cần thiết: bộ kiểm thử luôn từ chối mọi request sẽ không chứng minh authorization đúng nghiệp vụ. Mỗi tenant nên có **cả** object được phép và object bị cấm **trong cùng tenant** để không bỏ sót BOLA, và một object ở tenant khác để kiểm ranh giới cô lập.
+True **Permit** cases like M01 are also essential: a test suite that blindly rejects every request fails to prove correct business authorization. Each tenant should have **both** an allowed object and a forbidden object **in the same tenant** so BOLA isn't missed, plus an object in another tenant to verify isolation boundaries.
 
-## 23. Unit test TypeScript: PEP tại service không bị gateway Permit đánh lừa
+## 23. TypeScript unit tests: service PEP is not fooled by gateway Permit
 
-Ví dụ dùng kiểu/hàm ở mục 10–11 và cú pháp Jest/Vitest. Test đối chứng là Alice được sửa **R42**, nhưng không được sửa **R99** hoặc report beta, kể cả khi gateway đã cho request đi tiếp.
+Examples use types/functions from sections 10–11 and Jest/Vitest syntax. Control tests verify Alice can edit **R42**, yet cannot edit **R99** or `beta` reports even when the gateway lets the request through.
 
 ```ts
 const alice: SubjectFacts = {
@@ -1144,28 +1144,28 @@ const r42: ReportRecord = {
   status: "draft",
   classification: "internal",
   version: 8,
-  title: "Kế hoạch",
+  title: "Plan",
 };
 const r99: ReportRecord = {
   ...r42, id: "R99", ownerId: "user:bob",
 };
 
-// 1. Permit đúng function, object, tenant và status.
+// 1. Permit when function, object, tenant, and status all match.
 expect(authorizeReportAction(
   alice, ctx, "report:update", r42,
 ).effect).toBe("Permit");
 
-// 2. Có function permission nhưng không có ACL của R99.
+// 2. Has function permission, lacks ACL on R99.
 expect(authorizeReportAction(
   alice, ctx, "report:update", r99,
 ).effect).toBe("Deny");
 
-// 3. Không dùng role alpha với resource beta.
+// 3. Cannot use alpha role on beta resource.
 expect(authorizeReportAction(
   alice, ctx, "report:update", { ...r42, tenantId: "beta" },
 ).effect).toBe("Deny");
 
-// 4. Không được ghi report locked hoặc vượt classification.
+// 4. Cannot edit locked report or exceed clearance.
 expect(authorizeReportAction(
   alice, ctx, "report:update", { ...r42, status: "locked" },
 ).effect).toBe("Deny");
@@ -1174,7 +1174,7 @@ expect(authorizeReportAction(
   { ...r42, classification: "restricted" },
 ).effect).toBe("Deny");
 
-// 5. Session/actor không hợp lệ phải bị chặn.
+// 5. Invalid session/actor must be blocked.
 expect(authorizeReportAction(
   alice, { ...ctx, sessionValid: false }, "report:update", r42,
 ).effect).toBe("Deny");
@@ -1182,19 +1182,19 @@ expect(authorizeReportAction(
   alice, { ...ctx, actorId: "user:bob" }, "report:update", r42,
 ).effect).toBe("Deny");
 
-// 6. Thiếu role/attribute không được tạo Permit.
+// 6. Missing role/attributes must never produce Permit.
 expect(authorizeReportAction(
   { ...alice, permissionsByTenant: { beta: ["report:read"] } },
   ctx, "report:update", r42,
 ).effect).toBe("Indeterminate");
 
-// 7. Action khác chưa có policy object ở ví dụ không tự Permit.
+// 7. Unimplemented action in this policy does not auto-Permit.
 expect(authorizeReportAction(
   alice, ctx, "report:approve", r42,
 ).effect).toBe("Deny");
 ```
 
-### Test service: Không gọi write repository khi Deny
+### Service test: never invoke repository write on Deny
 
 ```ts
 let writes = 0;
@@ -1209,7 +1209,7 @@ const testRepo: ReportRepository = {
     id === "R42" ? r42 : id === "R99" ? r99 : null,
   updateTitleIfAuthorized: async input => {
     writes++;
-    // Giả lập conditional predicate; SQL thật cần integration test.
+    // Simulates conditional predicate; real SQL needs integration tests.
     return input.canonicalReportId === "R42" &&
       input.verifiedTenantId === "alpha" &&
       input.verifiedActorId === "user:alice" &&
@@ -1224,62 +1224,62 @@ const testAudit: AuditPort = {
 };
 const service = new ReportService(testPip, testRepo, testAudit);
 
-// Gateway có thể đã Permit scope reports:write, nhưng service vẫn Deny.
-const denied = await service.updateTitle(ctx, "R99", "Trái quyền");
+// Gateway may have Permitted reports:write scope, yet service still Denies.
+const denied = await service.updateTitle(ctx, "R99", "Unauthorized");
 expect(denied.kind).toBe("denied");
 expect(writes).toBe(0);
 
-const updated = await service.updateTitle(ctx, "R42", "Được sửa");
+const updated = await service.updateTitle(ctx, "R42", "Updated");
 expect(updated).toEqual({ kind: "updated", newVersion: 9 });
 expect(writes).toBe(1);
 
 const betaDenied = await service.updateTitle(
-  { ...ctx, tenantId: "beta" }, "R42", "Sai tenant",
+  { ...ctx, tenantId: "beta" }, "R42", "Wrong tenant",
 );
 expect(betaDenied.kind).toBe("not_found_or_denied");
 expect(writes).toBe(1);
 expect(auditDecisions).toBeGreaterThan(0);
 ```
 
-**Giới hạn của unit test:** Mock repository chưa chứng minh DB giữ tenant/ACL/status/version, gateway loại spoofed headers, downstream token đúng audience hoặc worker không bypass. Test tích hợp phải chạy với **ít nhất hai user, hai tenant, một resource bị khóa**, gọi REST, gRPC, GraphQL và job, đồng thời xác nhận SQL/DB state, file output, audit và credential validation thực tế.
+**Limitations of unit tests:** Mock repositories do not prove the DB enforces tenant/ACL/status/version, that the gateway strips spoofed headers, that downstream tokens carry the right audience, or that workers cannot bypass checks. Integration tests must run with **at least two users, two tenants, and one locked resource**, invoking REST, gRPC, GraphQL, and jobs, while verifying actual SQL/DB state, file output, audits, and credential validation.
 
-### Một integration test có giá trị cao
+### A high-value integration test
 
 ```text
 Given:
-  Gateway xác thực Alice, Permit coarse scope reports:write.
-  Alice có report:update trong alpha.
-  R42 thuộc Alice; R99 thuộc Bob, cũng trong alpha.
+  Gateway authenticates Alice, Permits coarse scope reports:write.
+  Alice has report:update in alpha.
+  R42 belongs to Alice; R99 belongs to Bob, also in alpha.
 
 When:
-  Gọi PATCH /reports/R99/title qua gateway.
-  Gọi tương đương bằng GraphQL mutation và internal RPC.
+  Call PATCH /reports/R99/title via gateway.
+  Call equivalent GraphQL mutation and internal RPC.
 
 Then:
-  Gateway có thể chuyển request tới Report API.
-  Document/Report Service từ chối R99 trên object policy.
-  Không row nào của R99 thay đổi; không có event update R99.
-  Audit giữ actor Alice, tenant alpha, canonical action và Deny.
-  Gọi R42 hợp lệ được cập nhật đúng một lần.
+  Gateway may forward request to Report API.
+  Document/Report Service rejects R99 on object policy.
+  No row of R99 changes; no R99 update event is emitted.
+  Audit preserves actor Alice, tenant alpha, canonical action, and Deny.
+  Valid call to R42 updates exactly once.
 ```
 
-Khi cần kiểm tra race, cho owner R42 đổi sang Bob **sau** khi PDP trả Permit nhưng **trước** câu SQL UPDATE. Kỳ vọng conditional write trả 0 và không phát event `ReportUpdated`. Nếu ACL ở PIP khác database, kiểm tra riêng cơ chế consistency/revision theo cam kết.
+To test races, transfer R42's owner to Bob **after** the PDP returns Permit but **before** the SQL `UPDATE`. Expect the conditional write to return 0 rows and emit no `ReportUpdated` event. If ACLs live in a PIP in another database, separately test the consistency/revision mechanism per commitment.
 
-## 24. Bài tập tình huống: Gateway an toàn nhưng service lọt quyền
+## 24. Case study: Gateway is secure yet the service leaks permissions
 
-Một ứng dụng SaaS gồm `API Gateway`, `Project Service`, `Document Service` và `Export Worker`. Hai tenant: `north` và `south`. User **Mai** có role `project_editor` trong north nhưng chỉ `viewer` trong south. Document Service quản lý:
+A SaaS app comprises `API Gateway`, `Project Service`, `Document Service`, and `Export Worker`. Two tenants: `north` and `south`. User **Mai** has the `project_editor` role in `north`, yet only `viewer` in `south`. Document Service manages:
 
-| Document | Tenant | Owner | ACL của Mai | Status |
+| Document | Tenant | Owner | Mai's ACL | Status |
 |---|---|---|---|---|
 | `N-101` | north | Mai | Owner | draft |
-| `N-102` | north | Bình | Không có | draft |
+| `N-102` | north | Bình | None | draft |
 | `N-103` | north | Mai | Owner | locked |
 | `S-201` | south | Mai | Owner | draft |
 
-Project Service chỉ kiểm scope `documents:write` do gateway chuyển, sau đó gọi Document Service bằng service credential `project-api`. Document Service có RPC:
+Project Service only checks the `documents:write` scope forwarded by the gateway, then calls Document Service with service credential `project-api`. Document Service exposes an RPC:
 
 ```ts
-// CODE CÓ LỖ HỔNG: chỉ dùng để phân tích.
+// VULNERABLE CODE: for analysis only.
 async function saveDocument(request: RpcRequest) {
   if (!request.serviceAuthenticated) throw new Error("unauthorized");
   await db.documents.update({
@@ -1290,7 +1290,7 @@ async function saveDocument(request: RpcRequest) {
 }
 ```
 
-Ngoài REST, GraphQL mutation `saveDocument` gọi trực tiếp RPC này. Export Worker tiêu thụ message:
+Besides REST, a GraphQL mutation `saveDocument` calls this RPC directly. Export Worker consumes messages:
 
 ```json
 {
@@ -1301,62 +1301,62 @@ Ngoài REST, GraphQL mutation `saveDocument` gọi trực tiếp RPC này. Expor
 }
 ```
 
-Worker đang có DB credential đọc mọi document. Một admin đã thu hồi role editor của Mai sau khi message được enqueue nhưng trước lúc worker thực thi.
+The worker currently holds DB credentials to read all documents. An admin revoked Mai's editor role after the message was enqueued but before the worker executed.
 
-### Yêu cầu phân tích
+### Analysis requirements
 
-1. **Gateway chứng minh điều gì và không chứng minh điều gì?** Giải thích vì sao scope `documents:write` không đủ để sửa N-102.
-2. **Caller service identity khác user authority thế nào?** Vì sao kiểm `serviceAuthenticated` rồi cho qua mọi update là confused deputy?
-3. **Phân quyền theo tenant:** Mai có được sửa N-101, N-102, N-103, S-201 không, nếu status/role được xét trước khi quyền bị thu hồi?
-4. **Trusted context:** Thiết kế bằng chứng actor, principal, tenant, action, audience, TTL khi Project Service gọi Document Service. Những claim nào cần issuer/cryptographic verification hoặc authoritative lookup?
-5. **Service PEP:** Viết chữ ký `DocumentService.updateTitle(ctx, documentId, title)` và policy function + object + tenant + status. Phải chặn cả GraphQL và internal RPC.
-6. **SQL:** Viết conditional update cho document ID canonical, tenant, owner/ACL, `draft`, version; giải thích cách nó giảm TOCTOU.
-7. **Mass assignment:** Vì sao patch chứa `ownerId`, `tenantId`, `approvedBy` hoặc `status` phải bị loại khỏi use case sửa title?
-8. **Export Worker:** Ở chính sách current-authority, cần xử lý message thế nào khi Mai mất role? Nếu dùng bounded grant, cần thêm proof/revoke/expiry gì?
-9. **Dữ liệu trong export:** Worker có được xuất cả N-101 và N-102 không? Quyền `document:read` và `document:export` khác nhau ra sao?
-10. **Cache và audit:** Thiết kế key phân biệt Mai/north/south/document/action, ghi actor/caller/decision/commit và kiểm tra revoke.
-11. **Kiểm thử đường bypass:** Đề xuất ít nhất 12 ca test, gồm direct gRPC, GraphQL, cross-tenant, owner khác, locked, token sai audience, service principal rộng, PIP timeout, stale role, job replay, DB connection pool và một ca thành công.
-12. **Kiến trúc quyền tối thiểu:** Giới hạn credential của gateway, Project Service, Document Service, Export Worker và DB như thế nào để một lỗi không mở toàn bộ dữ liệu?
+1. **What does the gateway prove and fail to prove?** Explain why `documents:write` scope is insufficient to edit N-102.
+2. **How does caller service identity differ from user authority?** Why is checking `serviceAuthenticated` and allowing all updates a confused deputy?
+3. **Per-tenant authorization:** May Mai edit N-101, N-102, N-103, S-201, assuming status/roles are evaluated before revocation?
+4. **Trusted context:** Design proof for actor, principal, tenant, action, audience, and TTL when Project Service calls Document Service. Which claims require issuer/cryptographic verification or authoritative lookup?
+5. **Service PEP:** Write the signature `DocumentService.updateTitle(ctx, documentId, title)` and function + object + tenant + status policy. Must block both GraphQL and internal RPCs.
+6. **SQL:** Write the conditional update for canonical document ID, tenant, owner/ACL, `draft`, and version; explain how it mitigates TOCTOU.
+7. **Mass assignment:** Why must patches containing `ownerId`, `tenantId`, `approvedBy`, or `status` be rejected from the title-edit use case?
+8. **Export Worker:** Under current-authority policy, how should the message be handled once Mai loses her role? If using a bounded grant, what additional proof/revocation/expiry is needed?
+9. **Exported data:** May the worker export both N-101 and N-102? How do `document:read` and `document:export` differ?
+10. **Caching and auditing:** Design a key distinguishing Mai/north/south/document/action, logging actor/caller/decision/commit, and testing revocation.
+11. **Bypass path testing:** Propose at least 12 test cases covering direct gRPC, GraphQL, cross-tenant, different owner, locked, wrong-audience token, broad service principal, PIP timeout, stale role, job replay, DB connection pool, and one positive case.
+12. **Least-privilege architecture:** How should credentials be constrained across gateway, Project Service, Document Service, Export Worker, and DB so one flaw does not expose all data?
 
-### Gợi ý hướng giải
+### Solution hints
 
-Ở north, **N-101** có thể Permit cập nhật nếu Mai còn quyền `document:update`, còn owner và draft; **N-102** phải Deny vì thiếu owner/ACL; **N-103** phải Deny vì locked; **S-201** không thể dùng quyền editor của north khi Mai chỉ viewer tại south. Một `Permit` lúc gateway vào **không tự cho phép** bất kỳ thao tác nào trong Document Service.
+In `north`, **N-101** may be Permitted for update while Mai still holds `document:update`, ownership, and `draft`; **N-102** must be Denied for lacking owner/ACL; **N-103** must be Denied because it is `locked`; **S-201** cannot use `north`'s editor role when Mai is only a viewer in `south`. A gateway `Permit` **never automatically authorizes** any operation inside Document Service.
 
-Với export, một queue payload có `actorId` và `selection` **không tự chứng minh quyền**. Worker cần intent được server cấp và quyền/grant hợp lệ tại execution theo policy; N-102 không được xuất nếu Mai thiếu object permission dù job được yêu cầu trong north. Nếu role của Mai bị thu hồi trước lúc chạy và hệ thống dùng current-authority, worker phải Deny mà không tạo file. Audit cần phân biệt `request accepted`, `execution denied` và `file created`.
+For exports, a queue payload containing `actorId` and `selection` **does not prove permission**. The worker needs a server-issued intent and valid permissions/grants at execution time per policy; N-102 must not be exported if Mai lacks object permissions even though the job was requested in `north`. If Mai's role is revoked before execution and the system uses current-authority, the worker must Deny without creating a file. Audits must distinguish `request accepted`, `execution denied`, and `file created`.
 
-## 25. Checklist triển khai và ghi nhớ
+## 25. Implementation checklist and key takeaways
 
-Trước khi đưa một microservice hoặc API mới vào production, xác nhận:
+Before promoting a new microservice or API to production, confirm:
 
-1. **Không đồng nhất gateway Permit với service Permit.** Gateway kiểm authn/coarse scope, còn service sở hữu dữ liệu kiểm action/resource/context.
-2. **Mọi entry point có PEP:** HTTP REST, GraphQL, gRPC, queue, webhook, scheduler, CLI, admin tool và background job đều không bypass use case.
-3. **Actor và service identity tách biệt:** xác thực caller workload và subject/principal nguồn; không mượn service credential làm quyền user.
-4. **Context có xuất xứ đáng tin:** issuer, audience, signature/lookup, expiry, tenant và actor binding; loại spoofed headers và không tin role/owner trong body.
-5. **RBAC/ABAC đúng scope:** permission theo tenant, action canonical, owner/ACL, classification, trạng thái, assurance và purpose đều được đánh giá.
-6. **Không có quyền mặc định theo mạng:** internal mTLS, service mesh hay broker ACL không tự thay object/field authorization.
-7. **Không kiểm một object rồi dùng object khác:** canonical resource ID, tenant và version được giữ xuyên service và tới DB.
-8. **Create/update/approve/export/delete có action riêng:** không dùng một `reports:write` rộng để cho phép workflow/owner/grant thay đổi.
-9. **Field-level và data projection:** list, search, SSR, JSON, nested GraphQL, file export và analytics không trả row/field ngoài quyền.
-10. **Conditional read/write và DB defense:** tenant predicates, ACL, trạng thái, optimistic version, RLS/DB role với connection pooling được cấu hình đúng.
-11. **Consistency/revocation được định nghĩa:** cached Permit, entitlement revision, grant TTL và trạng thái object không vượt cam kết về độ mới.
-12. **Async job có quyền lúc thực thi:** user/grant/system principal và tenant/job scope được chứng minh tại worker, không dựa vào payload tự khai.
-13. **No privilege escalation qua admin:** role grantability, tenant scope, delegation/impersonation và break-glass có policy/approval/audit riêng.
-14. **Fail closed khi không đủ dữ kiện:** PDP/PIP unavailable, token sai audience, permission thiếu, policy error không biến thành Permit.
-15. **Obligations được thực thi:** audit bắt buộc, masking, row limits và step-up không bị bỏ qua sau effect Permit.
-16. **Audit đúng kết quả:** giữ actor, caller service, principal/grant khi có, action, resource, tenant, policy decision, outcome DB/job/file; không ghi secrets.
-17. **Bảo vệ đường tắt:** hạn chế DB credentials, repository unsafe, admin RPC, direct broker publish và internal endpoint không có policy.
-18. **Kiểm thử cả đường thuận và trái quyền:** một user/tenant/resource được phép, một owner khác cùng tenant, tenant khác và mọi entry point.
-19. **Test race và sự cố:** owner/ACL đổi khi commit, token hết hạn, role revoked, cached Permit cũ, duplicate job, PDP timeout, connection pool reuse.
-20. **Review khi thêm service/action mới:** route mapping, downstream audience, caller scope, PIP data, policy version và negative tests được cập nhật đồng bộ.
+1. **Never equate gateway Permit with service Permit.** Gateway checks authn/coarse scope; the data-owning service checks action/resource/context.
+2. **Every entry point has a PEP:** HTTP REST, GraphQL, gRPC, queues, webhooks, schedulers, CLIs, admin tools, and background jobs never bypass the use case.
+3. **Actor and service identities remain separate:** authenticate caller workload and origin subject/principal; never borrow service credentials as user permissions.
+4. **Context has trusted provenance:** issuer, audience, signature/lookup, expiry, tenant, and actor binding; strip spoofed headers and distrust roles/owners in the body.
+5. **Properly scoped RBAC/ABAC:** evaluate per-tenant permissions, canonical actions, owner/ACL, classification, state, assurance, and purpose.
+6. **No default permissions by network:** internal mTLS, service mesh, or broker ACLs do not replace object/field authorization.
+7. **Never check one object and use another:** canonical resource ID, tenant, and version are preserved across services and down to the DB.
+8. **Create/update/approve/export/delete have distinct actions:** never use a broad `reports:write` to allow workflow/owner/grant changes.
+9. **Field-level and data projection:** lists, searches, SSR, JSON, nested GraphQL, file exports, and analytics never leak out-of-scope rows/fields.
+10. **Conditional read/write and DB defense:** tenant predicates, ACLs, state, optimistic versions, and RLS/DB roles with connection pooling are properly configured.
+11. **Consistency/revocation defined:** cached Permits, entitlement revisions, grant TTLs, and object states do not violate freshness commitments.
+12. **Async jobs hold authority at execution time:** user/grant/system principals and tenant/job scopes are proven at the worker, not read from self-declared payloads.
+13. **No privilege escalation through admin:** role grantability, tenant scope, delegation/impersonation, and break-glass have dedicated policies/approvals/audits.
+14. **Fail closed when facts are insufficient:** PDP/PIP unavailable, wrong-audience tokens, missing permissions, and policy errors never become Permit.
+15. **Obligations are enforced:** mandatory auditing, masking, row limits, and step-up are never skipped after a Permit effect.
+16. **Audits record true outcomes:** preserve actor, caller service, principal/grant if present, action, resource, tenant, policy decision, and DB/job/file outcome; never log secrets.
+17. **Protect shortcuts:** restrict DB credentials, unsafe repositories, admin RPCs, direct broker publishes, and unguarded internal endpoints.
+18. **Test both happy paths and unauthorized paths:** one authorized user/tenant/resource, a different owner in the same tenant, another tenant, and all entry points.
+19. **Test races and failures:** owner/ACL changing at commit, expired tokens, revoked roles, stale cached Permits, duplicate jobs, PDP timeouts, connection pool reuse.
+20. **Review when adding new services/actions:** route mappings, downstream audiences, caller scopes, PIP data, policy versions, and negative tests are updated in sync.
 
-### Tự kiểm tra bằng ba câu hỏi
+### Self-check with three questions
 
-Trước khi kết luận một request an toàn, hỏi:
+Before concluding a request is secure, ask:
 
-1. **Ai thật sự thực hiện, nhân danh ai và chứng cứ nào ràng buộc họ?**
-2. **Service cuối cùng sẽ động tới tài nguyên nào và có kiểm quyền trên đúng tài nguyên/tenant/action đó không?**
-3. **Nếu gateway bị bỏ qua, token/role thay đổi, hoặc request đến từ worker, cơ chế nào vẫn chặn thao tác trái quyền?**
+1. **Who is truly acting, on whose behalf, and what evidence binds them?**
+2. **Which resource will the final service touch, and does it check permissions on that exact resource/tenant/action?**
+3. **If the gateway is bypassed, tokens/roles change, or the request comes from a worker, what mechanism still blocks unauthorized operations?**
 
-Nếu một trong ba câu hỏi chưa có câu trả lời kiểm chứng được, thiết kế **chưa thể coi là đã enforce authorization đầy đủ**, dù gateway đã cấu hình JWT validation và route scopes.
+If any of these three questions lacks a verifiable answer, the design **cannot be considered to enforce authorization completely**, even if JWT validation and route scopes are configured at the gateway.
 
-**Ghi nhớ:** **Gateway là lớp kiểm tra quan trọng ở biên, không phải giấy thông hành để mọi microservice tin tưởng và thực thi vô điều kiện.** Service sở hữu nghiệp vụ/dữ liệu phải enforce **subject – action – resource – context** với quyền theo tenant, object, field và trạng thái; caller service identity không thay user authority. Kết hợp service PEP, PDP/PIP đáng tin, quyền least privilege, conditional DB operations, cache/revocation nhất quán, audit và kiểm thử bypass giúp microservices tránh BFLA, BOLA, confused deputy và rò rỉ dữ liệu xuyên tenant.
+**Key takeaway:** **The gateway is an important perimeter check, not a free pass for microservices to blindly trust and execute unconditionally.** Services owning business logic or data must enforce **subject – action – resource – context** with per-tenant, object, field, and state permissions; caller service identity does not replace user authority. Combining service PEPs, trusted PDP/PIP, least privilege, conditional DB operations, consistent caching/revocation, auditing, and bypass testing helps microservices prevent BFLA, BOLA, confused deputy, and cross-tenant data leakage.

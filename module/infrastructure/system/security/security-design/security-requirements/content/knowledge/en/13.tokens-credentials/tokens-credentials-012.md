@@ -1,158 +1,158 @@
-# Credential không nằm trong source code
+# Credentials must not be in source code
 
-## 1. Từ một nguyên tắc ngắn đến một yêu cầu có thể kiểm chứng
+## 1. From a short rule to a verifiable requirement
 
-“Không hardcode password” là một nguyên tắc đúng nhưng chưa đủ để đội phát triển, vận hành và kiểm thử thống nhất cách thực hiện. Password có thể đã được chuyển khỏi lớp Java nhưng vẫn nằm trong `application-prod.yml`, Docker image, một file `.env` được commit, báo cáo test hoặc lịch sử Git. Khi đó rủi ro vẫn còn nguyên.
+"Do not hardcode passwords" is a valid principle, yet insufficient for development, operations, and testing teams to align on implementation. A password might be moved out of a Java class and still sit in `application-prod.yml`, a Docker image, a committed `.env` file, a test report, or Git history. In that case, the risk remains intact.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu là tách **nội dung định nghĩa phần mềm** khỏi **vật liệu xác thực mà phần mềm sử dụng**. Source code mô tả cách lấy và dùng credential; giá trị credential được cấp qua một kênh được kiểm soát, theo danh tính và môi trường chạy.
+In security requirements design, the objective is to separate **software definition content** from **authentication material used by the software**. Source code describes how to fetch and use credentials; credential values are supplied via a controlled channel, scoped by runtime identity and environment.
 
-Một phát biểu đủ rõ có thể là:
+A sufficiently clear statement could be:
 
-> Mã nguồn và các thành phần phát hành của dịch vụ không được chứa giá trị secret có thể dùng để xác thực. Dịch vụ phải nhận secret tại thời điểm chạy từ nguồn được phê duyệt; quyền đọc secret gắn với danh tính của workload, môi trường và mục đích sử dụng. Nếu không nhận được credential bắt buộc, dịch vụ không được dùng credential mặc định hoặc bỏ qua xác thực.
+> Service source code and release artifacts must not contain secret values usable for authentication. The service must obtain secrets at runtime from an approved source; permission to read secrets binds to workload identity, environment, and intended purpose. If a mandatory credential cannot be retrieved, the service must not use a default credential or bypass authentication.
 
-Phát biểu này liên kết trực tiếp với các rủi ro cần giảm:
+This statement directly links to the risks to mitigate:
 
-- Người có quyền đọc repository lấy được credential sản xuất.
-- Một bản fork, gói source hoặc Docker image mang theo secret ra khỏi phạm vi kiểm soát.
-- Credential dùng chung bị lộ nhưng không thể thu hồi riêng cho một dịch vụ.
-- Một lần xoay vòng credential buộc phải sửa source, build lại và phát hành toàn bộ ứng dụng.
-- Log, pipeline hoặc công cụ hỗ trợ kỹ thuật vô tình tạo thêm bản sao credential.
+- Readers of the repository obtain production credentials.
+- A fork, source archive, or Docker image carries secrets outside control boundaries.
+- A shared credential leaks and cannot be revoked individually for one service.
+- Rotating a credential forces modifying source, rebuilding, and re-releasing the entire application.
+- Logs, pipelines, or technical support tools inadvertently create extra copies of credentials.
 
-Bài học tập trung vào cách đặc tả và chứng minh yêu cầu này trong vòng đời phát triển. Việc chọn sản phẩm quản lý secret cụ thể là quyết định kiến trúc tiếp theo, không thay thế cho yêu cầu bảo mật.
+This lesson focuses on specifying and proving this requirement across the development lifecycle. Selecting a specific secrets-management product is a subsequent architectural decision, not a substitute for the security requirement.
 
-## 2. Xác định đúng thứ cần bảo vệ
+## 2. Identifying exactly what needs protection
 
-### 2.1. Credential và secret có quan hệ nhưng không đồng nghĩa
+### 2.1. Credentials and secrets are related but not synonymous
 
-Credential là thông tin hoặc bằng chứng được dùng trong một cơ chế xác thực. Secret là dữ liệu cần giữ bí mật. Một credential có thể gồm cả phần công khai lẫn phần bí mật, chẳng hạn username và password, hoặc client ID và client secret.
+A credential is information or proof used in an authentication mechanism. A secret is data that must be kept confidential. A credential may comprise both public and secret parts—such as username and password, or client ID and client secret.
 
-| Dữ liệu | Có cần giữ bí mật không? | Cách thể hiện trong source |
+| Data | Must be kept secret? | How represented in source |
 |---|---|---|
-| Username của tài khoản dịch vụ | Tùy phân loại và bối cảnh | Có thể là cấu hình, nhưng vẫn cần tránh làm lộ thông tin nội bộ không cần thiết |
-| Password của tài khoản dịch vụ | Có | Chỉ chứa tên tham chiếu; không chứa giá trị |
-| API key có khả năng cấp quyền gọi dịch vụ | Có | Không commit giá trị thật |
-| Access token hoặc refresh token còn hiệu lực | Có | Không dùng làm fixture, ví dụ hoặc dữ liệu debug |
-| OAuth client ID của ứng dụng công khai | Thường không phải secret | Có thể xuất hiện nếu đúng thiết kế của cơ chế xác thực |
-| OAuth client secret | Có | Chỉ cấp cho thành phần có khả năng bảo vệ secret |
-| Public key hoặc chứng thư chỉ chứa public key | Không phải secret theo tính chất mật mã | Có thể được phân phối, nhưng tính toàn vẹn và tính xác thực vẫn phải được bảo vệ |
-| Private key, khóa ký hoặc mật khẩu mở kho khóa | Có | Không đặt trong source, kể cả dưới dạng mã hóa có thể giải mã bằng khóa đi kèm |
-| Tên hoặc đường dẫn logic của secret | Không phải giá trị secret | Có thể cấu hình nếu phù hợp với phân loại metadata |
+| Service account username | Depends on classification and context | May be configuration, yet avoid exposing unnecessary internal info |
+| Service account password | Yes | Only reference names; never values |
+| API key capable of granting service-call rights | Yes | Never commit real values |
+| Active access token or refresh token | Yes | Never use as fixtures, examples, or debug data |
+| OAuth client ID of a public application | Typically not a secret | May appear if matching the authentication mechanism's design |
+| OAuth client secret | Yes | Issued only to components capable of protecting secrets |
+| Public key or certificate containing only a public key | Not a secret cryptographically | May be distributed, yet integrity and authenticity still require protection |
+| Private key, signing key, or keystore unlock password | Yes | Never place in source, even encrypted with an accompanying key |
+| Logical name or path of a secret | Not a secret value | May be configured if matching metadata classification |
 
-Không nên cấm mọi chuỗi trông giống token mà không hiểu ý nghĩa; cũng không nên mặc định mọi tên gọi “key” đều công khai. Một key được nhúng trong ứng dụng trình duyệt có thể là mã định danh được thiết kế để công khai, hoặc có thể là một lỗi làm lộ quyền truy cập. Phân loại phải dựa trên khả năng cấp quyền và mô hình đe dọa.
+Do not ban every token-looking string without understanding its meaning; likewise, do not assume every label named "key" is public. A key embedded in a browser application might be an identifier designed to be public, or it might be a flaw exposing access rights. Classification must rely on privilege-granting capability and threat models.
 
-### 2.2. Phạm vi không dừng ở file `.java`
+### 2.2. Scope does not stop at `.java` files
 
-Yêu cầu cần bao phủ các nơi mà credential thường xuất hiện:
+Requirements must cover places where credentials commonly appear:
 
-- Source, resource, file cấu hình theo profile và các script chạy ứng dụng.
-- Test fixture, notebook, tài liệu hướng dẫn, ví dụ request và file collection của công cụ gọi API.
-- Git commit, tag, branch, lịch sử đã xóa khỏi nhánh hiện tại và các bản sao có thể truy cập.
-- Build script, file cấu hình pipeline và tham số được ghi vào báo cáo build.
-- File cấu hình triển khai, manifest, chart và các biến được ghi trực tiếp trong template.
-- JAR, WAR, gói source, container image, layer của image và cache build được phân phối.
+- Source, resources, profile-specific config files, and application startup scripts.
+- Test fixtures, notebooks, documentation guides, request examples, and API-client collection files.
+- Git commits, tags, branches, history deleted from the current branch, and accessible clones.
+- Build scripts, pipeline config files, and parameters logged to build reports.
+- Deployment config files, manifests, charts, and variables written directly in templates.
+- JARs, WARs, source bundles, container images, image layers, and distributed build caches.
 
-Các đầu ra như log, trace, báo cáo test, heap dump, crash dump và bản chụp hỗ trợ kỹ thuật cần có yêu cầu kiểm soát riêng trong cùng thiết kế, vì credential có thể đi từ runtime sang những nơi này dù source ban đầu sạch.
+Outputs such as logs, traces, test reports, heap dumps, crash dumps, and technical support snapshots require separate controls within the same design, because credentials can flow from runtime into these locations even when initial source is clean.
 
-Một file đã bị xóa ở commit mới vẫn có thể tồn tại trong lịch sử. Tương tự, xóa secret khỏi thư mục cuối cùng trong container không bảo đảm secret chưa từng được ghi vào layer trước đó. Kiểm soát phải bám theo đường đi của dữ liệu, không chỉ trạng thái hiển thị của thư mục hiện tại.
+A file deleted in a newer commit can still exist in history. Similarly, deleting a secret from the final directory inside a container does not guarantee it was never written to an earlier layer. Controls must follow the data path, not merely the visible state of the current directory.
 
-## 3. Những cách “đưa ra ngoài code” vẫn để lại cùng rủi ro
+## 3. Ways of "moving out of code" that keep the same risk
 
-### 3.1. Chuyển password từ Java sang file được commit
+### 3.1. Moving passwords from Java into committed files
 
-Ví dụ dưới đây vẫn vi phạm nếu giá trị thay cho placeholder là credential thật:
+The example below remains a violation if the value replacing the placeholder is a real credential:
 
 ```yaml
-# Ví dụ minh họa một cấu hình không được phép commit với giá trị thật.
+# Illustrative example of configuration disallowed from commit with real values.
 partner:
   username: service-account
   password: <REAL_PASSWORD_WOULD_BE_A_VIOLATION>
 ```
 
-File YAML vẫn thuộc source. Việc file đó chỉ dành cho môi trường test không tự làm nó an toàn: credential test có thể mở dữ liệu nhạy cảm, bị dùng lại ở môi trường khác hoặc giúp kẻ tấn công đi tiếp trong hạ tầng.
+The YAML file is still part of source. That the file is meant only for a test environment does not make it safe: test credentials can unlock sensitive data, be reused in another environment, or help an attacker pivot within infrastructure.
 
-### 3.2. Base64, chia nhỏ chuỗi hoặc giấu trong tên biến
+### 3.2. Base64, string splitting, or hiding in variable names
 
-Base64 là biểu diễn dữ liệu, không phải biện pháp giữ bí mật. Ghép các đoạn chuỗi, mã hóa URL hoặc đổi tên biến không tạo ra ranh giới truy cập. Người có source vẫn có thể khôi phục giá trị.
+Base64 is data representation, not secrecy. Concatenating string fragments, URL encoding, or renaming variables creates no access boundary. Anyone with source can recover the value.
 
-Mã hóa file secret chỉ có ý nghĩa khi khóa giải mã được bảo vệ độc lập. Nếu ciphertext và khóa giải mã hoặc cách lấy khóa không cần xác thực cùng nằm trong repository, người đọc repository vẫn có thể lấy secret.
+Encrypting a secret file is meaningful only when the decryption key is independently protected. If ciphertext and the decryption key—or an unauthenticated way to fetch the key—coexist in the repository, repository readers can still retrieve the secret.
 
-Một cơ chế secret mã hóa trong Git có thể được tổ chức phê duyệt, nhưng cần một hợp đồng riêng: quản lý khóa ngoài Git, phân quyền giải mã, bảo vệ nội dung sau giải mã, xoay vòng và theo dõi truy cập. Nó không phải ngoại lệ tự động chỉ vì file có đuôi `.enc`.
+An encrypted-secrets-in-Git mechanism may be approved by an organization, yet requires its own contract: key management outside Git, decryption authorization, post-decryption content protection, rotation, and access tracking. It is not an automatic exception merely because a file ends in `.enc`.
 
-### 3.3. Thêm `.gitignore` sau khi đã commit
+### 3.3. Adding `.gitignore` after already committing
 
-`.gitignore` hỗ trợ tránh thêm một số file chưa được theo dõi. Nó không làm Git ngừng theo dõi file đã được commit, không xóa lịch sử và không thu hồi credential đã lộ.
+`.gitignore` helps prevent adding certain untracked files. It does not make Git stop tracking already-committed files, does not erase history, and does not revoke exposed credentials.
 
-Do đó, `.env` có trong `.gitignore` là một biện pháp hỗ trợ cho môi trường local, không phải bằng chứng duy nhất rằng repository không chứa secret.
+Hence having `.env` in `.gitignore` is a local-environment helper, not standalone proof that a repository contains no secrets.
 
-### 3.4. Chuyển secret sang biến môi trường rồi coi như hoàn tất
+### 3.4. Moving secrets to environment variables and calling it done
 
-Biến môi trường có thể tách secret khỏi source, nhưng vẫn có thể lộ qua cấu hình deployment, công cụ quản trị tiến trình, thao tác debug hoặc mã in toàn bộ environment. Khả năng quan sát phụ thuộc hệ điều hành, runtime và quyền của người truy cập.
+Environment variables can separate secrets from source, yet can still leak through deployment configs, process-management tools, debugging actions, or code printing the entire environment. Visibility depends on OS, runtime, and accessor privileges.
 
-File secret được mount cũng cần quyền đọc, vị trí mount, vòng đời và kiểm soát backup. Một dịch vụ quản lý secret cũng cần chính sách truy cập đúng. **Kênh cấp secret và quyền truy cập kênh đó là một phần của yêu cầu**, không chỉ là chi tiết cài đặt.
+Mounted secret files also need read permissions, mount locations, lifecycles, and backup controls. A secrets-management service likewise needs proper access policies. **The secret-provisioning channel and access controls on that channel are part of the requirement**, not mere implementation details.
 
-## 4. Mô hình cấp credential ngoài source
+## 4. Model for provisioning credentials outside source
 
-Luồng mong muốn có thể mô tả như sau:
+The desired flow can be depicted as follows:
 
 ```mermaid
 flowchart LR
-    R[Repository: code và tên tham chiếu] --> B[Build không nhận secret runtime]
-    B --> A[Artifact không chứa credential]
-    A --> W[Workload được triển khai]
-    I[Danh tính workload] --> S[Nguồn secret được phê duyệt]
-    S -->|Cấp theo quyền và môi trường| W
-    W -->|Xác thực| D[Dịch vụ đích]
+    R[Repository: code and reference names] --> B[Build receives no runtime secrets]
+    B --> A[Artifact contains no credentials]
+    A --> W[Deployed workload]
+    I[Workload identity] --> S[Approved secret source]
+    S -->|Issued by privilege and environment| W
+    W -->|Authenticates| D[Target service]
 ```
 
-Sơ đồ phân biệt hai nhu cầu thường bị trộn lẫn:
+This diagram distinguishes two needs often conflated:
 
-1. **Credential của quá trình build:** ví dụ quyền đọc dependency riêng hoặc ký artifact. Chúng có vòng đời và quyền riêng; không được đóng gói vào đầu ra.
-2. **Credential của ứng dụng khi chạy:** ví dụ quyền truy cập database hoặc gọi API đối tác. Chúng không cần xuất hiện trong source hay trong quá trình build thông thường.
+1. **Build-process credentials:** such as permissions to read private dependencies or sign artifacts. They have their own lifecycle and privileges; they must never be packaged into outputs.
+2. **Application runtime credentials:** such as database access or calling partner APIs. They never need to appear in source or during routine builds.
 
-Việc pipeline có quyền triển khai không có nghĩa mọi bước test, mọi pull request hoặc mọi dependency build đều cần nhận credential sản xuất.
+A pipeline having deployment privileges does not mean every test step, pull request, or dependency build needs production credentials.
 
-### 4.1. Ưu tiên danh tính và credential có vòng đời ngắn khi phù hợp
+### 4.1. Prefer workload identities and short-lived credentials where suitable
 
-Nếu nền tảng cho phép workload xác thực bằng danh tính được cấp sẵn và nhận credential ngắn hạn, ứng dụng có thể giảm nhu cầu giữ một secret gốc dài hạn. Tuy nhiên, thiết kế vẫn phải nêu rõ:
+If the platform allows workloads to authenticate with an assigned identity and receive short-lived credentials, the application can reduce reliance on long-lived root secrets. Still, design must explicitly state:
 
-- Danh tính nào được cấp quyền; có tách giữa dịch vụ và môi trường không.
-- Quyền yêu cầu credential được giới hạn đến tài nguyên và thao tác nào.
-- Credential hết hạn khi nào và được gia hạn như thế nào.
-- Điều gì xảy ra khi nền tảng danh tính hoặc nguồn secret không sẵn sàng.
-- Có ghi nhận được việc cấp, đọc, thu hồi và thất bại truy cập hay không.
+- Which identities are granted access; whether services and environments are isolated.
+- Which resources and actions credential requests are restricted to.
+- When credentials expire and how they are renewed.
+- What happens when the identity platform or secret source is unavailable.
+- Whether issuance, reads, revocations, and access failures are logged.
 
-Không giải quyết bài toán khởi tạo bằng cách commit một “master token” để ứng dụng dùng token đó lấy mọi secret còn lại. Secret khởi tạo cũng phải có nguồn cấp và ranh giới bảo vệ được xác định.
+Do not solve bootstrapping by committing a "master token" so the application can use it to fetch all remaining secrets. Bootstrap secrets must also have defined provisioning sources and protection boundaries.
 
-### 4.2. Tách môi trường và thu hẹp ảnh hưởng
+### 4.2. Separate environments and narrow blast radius
 
-Ứng dụng local không được tự động nhận secret sản xuất. Một dịch vụ đọc dữ liệu không cần cùng credential với tiến trình migration có quyền sửa schema. Credential cho hai dịch vụ khác nhau nên có khả năng thu hồi riêng theo thiết kế truy cập của hệ thống đích.
+Local applications must never automatically receive production secrets. A data-reading service does not need the same credentials as a migration process authorized to alter schemas. Credentials for two distinct services should be revocable independently per the target system's access design.
 
-Phân tách này giúp trả lời câu hỏi kiểm chứng: nếu credential của dịch vụ A bị lộ, những tài nguyên nào vẫn nằm ngoài phạm vi mà credential đó có thể truy cập?
+This separation answers the verification question: if service A's credential leaks, which resources remain outside the reach of that credential?
 
-## 5. Viết yêu cầu bảo mật rõ phạm vi và cách nghiệm thu
+## 5. Writing security requirements with clear scope and acceptance
 
-Không phải hệ thống nào cũng cần cùng công nghệ, thời hạn xoay vòng hoặc mức sẵn sàng. Các con số dưới đây là **ví dụ quyết định của một hệ thống giả định**, không phải ngưỡng bắt buộc cho mọi sản phẩm.
+Not every system needs the same technology, rotation cadence, or availability tier. The figures below are **example decisions for a hypothetical system**, not mandatory thresholds for every product.
 
-| Mã | Yêu cầu minh họa | Bằng chứng nghiệm thu |
+| ID | Illustrative requirement | Acceptance evidence |
 |---|---|---|
-| CRED-SRC-01 | Repository và đầu ra phát hành không chứa giá trị credential thật, kể cả credential của môi trường phi sản xuất | Báo cáo kiểm tra phạm vi đã định nghĩa; rà soát cấu hình và kiểm tra artifact đại diện |
-| CRED-SRC-02 | Source chỉ giữ tên cấu hình hoặc tham chiếu secret; không có secret mặc định hay đường fallback chứa credential | Kiểm tra cấu hình và kiểm thử thiếu secret |
-| CRED-SRC-03 | Mỗi workload chỉ đọc các secret được cấp cho đúng dịch vụ, môi trường và mục đích | Chính sách quyền; thử đọc một secret ngoài phạm vi phải thất bại |
-| CRED-SRC-04 | Credential runtime được cấp qua nguồn đã phê duyệt và không được truyền qua tham số dòng lệnh trong triển khai chuẩn | Cấu hình triển khai; kiểm tra cách khởi chạy và nguồn cấp |
-| CRED-SRC-05 | Khi không có credential bắt buộc, ứng dụng không phục vụ nghiệp vụ cần credential đó và không bỏ qua xác thực | Kiểm thử khởi động hoặc readiness theo kiến trúc; kết quả từ chối rõ ràng |
-| CRED-SRC-06 | Pipeline chặn secret được phát hiện trong thay đổi mới; ngoại lệ phải có chủ sở hữu, lý do và thời hạn | Kiểm thử bằng mẫu sentinel vô hiệu; bằng chứng gate chặn merge hoặc phát hành |
-| CRED-SRC-07 | Log, trace, báo cáo lỗi và báo cáo test không chứa giá trị secret; bản dump có thể chứa secret phải được kiểm soát truy cập và lưu giữ | Kiểm tra đầu ra trong các nhánh thành công, thất bại và debug được hỗ trợ |
-| CRED-SRC-08 | Có thể thay credential runtime mà không sửa hoặc build lại source | Diễn tập thay secret; artifact và source giữ nguyên phiên bản |
-| CRED-SRC-09 | Hệ thống có quy trình thu hồi credential bị lộ và xác nhận credential cũ không còn được chấp nhận | Diễn tập thu hồi; kết quả xác thực bằng credential cũ thất bại |
-| CRED-SRC-10 | Có kiểm kê owner, môi trường, mục đích, tài nguyên đích và chính sách vòng đời cho từng loại credential | Danh mục metadata, không chứa giá trị secret |
+| CRED-SRC-01 | Repositories and release outputs contain no real credential values, including non-production environment credentials | Scan report across defined scope; config review and inspection of representative artifacts |
+| CRED-SRC-02 | Source holds only config names or secret references; no default secrets or credential-bearing fallback paths | Config inspection and missing-secret testing |
+| CRED-SRC-03 | Each workload reads only secrets provisioned for its exact service, environment, and purpose | Access policies; attempting to read an out-of-scope secret fails |
+| CRED-SRC-04 | Runtime credentials are provisioned via an approved source and never passed via CLI arguments in standard deployments | Deployment configs; inspection of launch commands and provisioning sources |
+| CRED-SRC-05 | When mandatory credentials are absent, the application does not serve business logic needing them and never skips auth | Startup or readiness tests per architecture; explicit denial results |
+| CRED-SRC-06 | Pipelines block secrets detected in new changes; exceptions require owner, justification, and expiration | Testing with disabled sentinel samples; evidence of gates blocking merge or release |
+| CRED-SRC-07 | Logs, traces, error reports, and test reports contain no secret values; dumps potentially containing secrets have access and retention controls | Inspect outputs across supported success, failure, and debug branches |
+| CRED-SRC-08 | Runtime credentials can be rotated without modifying or rebuilding source | Secret rotation drill; artifacts and source keep the same version |
+| CRED-SRC-09 | The system has a workflow to revoke leaked credentials and confirm old credentials are no longer accepted | Revocation drill; authentication attempts with old credentials fail |
+| CRED-SRC-10 | Inventory of owner, environment, purpose, target resource, and lifecycle policy exists for every credential type | Metadata catalog containing zero secret values |
 
-Yêu cầu CRED-SRC-01 không thể được chứng minh chỉ bằng một báo cáo scanner “không có phát hiện”. Scanner có giới hạn; cần ghi rõ nó đã kiểm tra gì, bằng quy tắc nào và phần nào cần kiểm soát bổ sung. Báo cáo không có phát hiện chỉ là một bằng chứng trong tập bằng chứng.
+CRED-SRC-01 cannot be proven solely by a "zero findings" scanner report. Scanners have limits; document what was scanned, with which rules, and what requires supplemental controls. A clean scan report is only one piece of evidence in the evidence set.
 
-Mỗi yêu cầu nên có chủ sở hữu triển khai và chủ sở hữu xác minh. Ví dụ, đội ứng dụng chịu trách nhiệm bỏ fallback trong Java; đội nền tảng chịu trách nhiệm cấp secret theo workload; đội kiểm thử xác minh hành vi khi thiếu credential và khi bị từ chối quyền.
+Each requirement should have an implementation owner and a verification owner. For instance, the app team owns removing fallbacks in Java; the platform team owns per-workload secret provisioning; QA verifies behavior on missing credentials and denied access.
 
-## 6. Ví dụ Java: lấy secret tại runtime và dừng khi thiếu
+## 6. Java example: fetching secrets at runtime and halting when missing
 
-Giả sử một dịch vụ thanh toán cần token để gọi đối tác. Source biết tên biến cấu hình `PAYMENTS_API_TOKEN`, nhưng không biết giá trị token.
+Suppose a payment service needs a token to call a partner. Source knows the config variable name `PAYMENTS_API_TOKEN`, yet not the token value.
 
 ```java
 public final class RequiredSecrets {
@@ -168,174 +168,174 @@ public final class RequiredSecrets {
         String value = System.getenv(variableName);
 
         if (value == null || value.isBlank()) {
-            // Chỉ nêu tên cấu hình, không đưa giá trị vào lỗi.
+            // Only mention the configuration name; never include values in errors.
             throw new IllegalStateException(
                 "Missing required runtime secret: " + variableName
             );
         }
 
-        // Không trim hoặc thay đổi nội dung credential.
+        // Do not trim or alter credential contents.
         return value;
     }
 }
 ```
 
-Đoạn mã minh họa sử dụng API của Java 11 trở lên. Nguồn secret trong ví dụ là biến môi trường; việc biến đó được cấp bằng cách nào thuộc cấu hình chạy ngoài source. Không đặt giá trị thật trong script khởi chạy đã commit để “đáp ứng” ví dụ này.
+The snippet uses Java 11+ APIs. The secret source in this example is an environment variable; how that variable is provisioned belongs to out-of-source runtime configuration. Never put real values in a committed launch script to "satisfy" this example.
 
-Khi tích hợp với thư viện gọi API, token được chuyển trực tiếp đến thành phần có trách nhiệm xác thực. Không in token để chứng minh đã tải thành công; không đưa token vào URL, message lỗi hoặc một đối tượng có `toString()` tự động liệt kê toàn bộ field.
+When integrating with an API client library, pass the token directly to the component responsible for authentication. Never print the token to prove it loaded; never put the token into URLs, error messages, or objects with a `toString()` that automatically dumps all fields.
 
-Các quyết định quan trọng trong ví dụ:
+Key decisions in the example:
 
-- Không có giá trị mặc định như `dev-token`, password local dùng chung hoặc token “tạm”.
-- Trường hợp thiếu và trường hợp rỗng đều được coi là cấu hình không hợp lệ theo hợp đồng của ứng dụng.
-- Giá trị không bị chuẩn hóa bằng `trim()`, vì đó có thể làm thay đổi credential mà bên cấp đã tạo.
-- Message lỗi cung cấp đủ tín hiệu vận hành mà không in giá trị secret.
+- No default values like `dev-token`, shared local passwords, or "temporary" tokens.
+- Both missing and blank cases are treated as invalid configuration per the application contract.
+- The value is not normalized with `trim()`, as that can alter a credential generated by the issuer.
+- Error messages supply sufficient operational signals without printing secret values.
 
-Ví dụ không tự giải quyết phân quyền của nguồn secret, thời gian lưu trong bộ nhớ hay xoay vòng động. Nếu thư viện chỉ nhận `String`, không nên tuyên bố có thể xóa chắc chắn secret khỏi heap Java: `String` là bất biến và có thể có bản sao ngoài tầm kiểm soát của mã ứng dụng. Giảm số nơi giữ tham chiếu, tránh sao chép không cần thiết và kiểm soát khả năng lấy dump là các yêu cầu bổ sung phù hợp.
+The example does not solve secret-source access control, memory residency duration, or dynamic rotation on its own. If a library accepts only `String`, do not claim secrets can be guaranteed wiped from the Java heap: `String` is immutable and copies may exist outside application code control. Minimizing where references are held, avoiding needless copies, and restricting dump access are suitable complementary requirements.
 
-### 6.1. Không để đường fallback phá vỡ yêu cầu
+### 6.1. Do not let fallback paths break the requirement
 
-Một cấu hình kiểu sau tạo ra rủi ro dù môi trường sản xuất bình thường đã cấp secret đúng:
+A configuration like the following creates risk even when normal production supplies the secret properly:
 
 ```text
 token = runtimeValue exists ? runtimeValue : sharedDevelopmentToken
 ```
 
-Khi deployment quên cấp biến, ứng dụng có thể chạy bằng credential dùng chung. Điều này vừa che lỗi cấu hình vừa làm hành vi xác thực khác với thiết kế.
+When deployment forgets to provide the variable, the app can silently run with a shared credential. This both hides misconfiguration and makes authentication behave differently from design.
 
-Nếu chế độ local cần một dịch vụ giả lập không yêu cầu credential, hãy đặc tả nó thành profile hoặc cấu hình rõ ràng, giới hạn môi trường và điểm đến. Không dùng credential thật làm cầu nối ngầm giữa local và production.
+If local mode needs a mock service requiring no credentials, specify it as an explicit profile or configuration bounded by environment and destination. Never use real credentials as a hidden bridge between local and production.
 
-### 6.2. Phân biệt yêu cầu fail closed và yêu cầu sẵn sàng
+### 6.2. Distinguish fail-closed requirements from availability requirements
 
-Fail closed ở đây nghĩa là không thực hiện thao tác cần xác thực bằng một quyền không hợp lệ hoặc bằng cách bỏ qua xác thực. Nó không bắt buộc mọi ứng dụng phải tắt toàn bộ tiến trình ngay khi nguồn secret tạm thời lỗi.
+Fail-closed here means never performing an authenticated operation with invalid authority or by skipping authentication. It does not force every application to shut down its entire process immediately when a secret source briefly errors.
 
-Ví dụ, hệ thống có thể cho phép dùng credential đã lấy trước đó nếu credential vẫn còn hiệu lực và chính sách cache cho phép. Thiết kế phải quy định giới hạn cache, thời hạn, cách xử lý thu hồi và những endpoint được phép phục vụ. Nếu chưa có credential hợp lệ từ đầu, không được coi “nguồn secret đang lỗi” là lý do để chuyển sang chế độ không xác thực.
+For example, a system might permit using a previously fetched credential if still valid and allowed by cache policy. Design must define cache limits, lifetimes, revocation handling, and eligible endpoints. If no valid credential existed initially, "secret source errored" must never justify switching to unauthenticated mode.
 
-Đối với workload được quản lý bằng readiness, có thể giữ tiến trình sống để chẩn đoán nhưng không đánh dấu sẵn sàng cho nghiệp vụ phụ thuộc credential. Các endpoint chẩn đoán cũng cần giới hạn thông tin và quyền truy cập.
+For readiness-managed workloads, the process may stay alive for diagnostics while not marking ready for credential-dependent business flows. Diagnostic endpoints also require information and access limits.
 
-## 7. Kiểm soát trên máy phát triển và pipeline
+## 7. Controls on developer machines and pipelines
 
-### 7.1. Môi trường phát triển
+### 7.1. Development environments
 
-Repository có thể chứa file mẫu như `.env.example` với tên biến và placeholder rõ ràng. File mẫu không được chứa một token đang hoạt động hoặc một password dùng chung mà ai cũng có thể dùng để vào môi trường thực.
+Repositories may include template files like `.env.example` with variable names and clear placeholders. Templates must never contain an active token or shared password anyone can use to enter a real environment.
 
-Mỗi lập trình viên nên nhận quyền theo danh tính của mình hoặc credential dành riêng cho môi trường phát triển. Nếu cần file local, phải quy định nơi lưu, quyền truy cập, cách tránh đồng bộ ngoài ý muốn và cách thu hồi khi máy bị mất.
+Each developer should receive access under their own identity or dedicated dev-environment credentials. If local files are needed, specify storage locations, permissions, preventing accidental syncs, and revocation when a machine is lost.
 
-Một giá trị giả phục vụ test phải thực sự không có khả năng cấp quyền. Không lấy token sản xuất rồi thay vài ký tự để làm ví dụ: cách đó có thể làm lộ cấu trúc hoặc một phần dữ liệu thật, đồng thời tạo thói quen sao chép secret vào fixture.
+Dummy test values must genuinely have zero authentication capability. Never take a production token and tweak a few characters for an example: that can leak structure or partial real data while encouraging copying secrets into fixtures.
 
-### 7.2. Trước commit và tại điểm kiểm soát tập trung
+### 7.2. Pre-commit and centralized checkpoints
 
-Hook trên máy phát triển giúp phản hồi sớm, nhưng có thể bị bỏ qua. Vì vậy, thiết kế nên có điểm kiểm soát tập trung ở nơi merge, tiếp nhận thay đổi hoặc phát hành, tùy quy trình của tổ chức.
+Hooks on developer workstations give early feedback yet can be bypassed. Hence designs should place centralized checkpoints at merge, change-intake, or release gates depending on organizational workflow.
 
-Phạm vi quét cần được ghi cụ thể, chẳng hạn:
+Scan scope should be specified concretely, such as:
 
-- Khi tiếp nhận repository: quét lịch sử có thể truy cập trong phạm vi đã thống nhất, không chỉ cây file mới nhất.
-- Với thay đổi mới: kiểm tra nội dung và các commit được đưa vào điểm tích hợp, tránh bỏ sót secret đã thêm rồi xóa trước commit cuối.
-- Khi phát hành: kiểm tra cấu hình đóng gói và các loại artifact có khả năng mang secret.
-- Sau thay đổi quy tắc hoặc sự cố: thực hiện lượt quét bổ sung theo phạm vi ảnh hưởng.
+- On repository onboarding: scan accessible history within agreed scope, not only the latest file tree.
+- On new changes: inspect content and commits entering integration branches, avoiding missing secrets added and deleted before the final commit.
+- On release: check packaging configs and artifact types capable of carrying secrets.
+- After rule changes or incidents: run supplemental scans across affected scope.
 
-Scanner có thể phát hiện mẫu nhận dạng của nhà cung cấp, tên trường nhạy cảm, private key hoặc chuỗi có đặc điểm đáng ngờ. Nó vẫn có thể bỏ sót credential tùy biến và báo nhầm dữ liệu vô hại. Quy trình xử lý phát hiện phải phân biệt “false positive đã chứng minh” với “credential thật nhưng đội phát triển muốn bỏ qua”.
+Scanners can detect vendor patterns, sensitive field names, private keys, or suspicious strings. They can still miss custom credentials and flag harmless data. Triage workflows must distinguish "proven false positive" from "real credential the dev team wants to ignore."
 
-Không đưa một credential thật vào danh sách bỏ qua chỉ để pipeline xanh. Một baseline cho phát hiện cũ cần có chủ sở hữu và kế hoạch xử lý; nó không biến credential còn hiệu lực thành dữ liệu được phép công khai.
+Never add a real credential to an allowlist merely to make a pipeline green. A baseline for legacy findings needs an owner and remediation plan; it does not turn valid credentials into approved public data.
 
-### 7.3. Credential của CI/CD
+### 7.3. CI/CD credentials
 
-Pipeline là một workload riêng. Quyền của nó phải được phân theo job, repository, môi trường và sự kiện kích hoạt. Một job chạy mã chưa tin cậy từ pull request không nên nhận secret phát hành chỉ vì nó nằm trong cùng hệ thống CI.
+Pipelines are a separate workload. Their permissions must be scoped by job, repository, environment, and triggering event. A job running untrusted pull-request code should never receive release secrets merely because it shares the same CI system.
 
-Các yêu cầu thường cần nêu:
+Requirements should typically state:
 
-- Job chỉ được nhận secret trong khoảng công việc thực sự cần nó.
-- Không truyền secret trong tham số dòng lệnh hoặc bật shell tracing cho lệnh chứa secret.
-- Không ghi secret vào file cấu hình sẽ được upload làm artifact hoặc cache.
-- Chức năng che log là lớp giảm rò rỉ, không phải bảo đảm mọi dạng mã hóa, chia chuỗi hoặc biến đổi đều được che.
-- Credential dùng cho build được cung cấp qua cơ chế phù hợp để không xuất hiện trong lịch sử image, layer hoặc đầu ra build.
+- Jobs receive secrets only during the exact step requiring them.
+- Never pass secrets in command-line arguments or enable shell tracing on commands handling secrets.
+- Never write secrets into config files uploaded as artifacts or caches.
+- Log-masking features are a leakage-reduction layer, not a guarantee every encoding, split string, or transformation is masked.
+- Build credentials are supplied through appropriate mechanisms so they never appear in image history, layers, or build output.
 
-Đừng chỉ kiểm tra rằng log đã hiện `***`. Cần xác minh dữ liệu chưa đi sang một đường khác như báo cáo test, request dump hoặc file cấu hình được đính kèm.
+Do not check only that logs show `***`. Verify data did not leak into another path like test reports, request dumps, or attached configuration files.
 
-## 8. Xoay vòng và xử lý khi credential đã lọt vào Git
+## 8. Rotation and handling secrets committed to Git
 
-### 8.1. Xoay vòng không phụ thuộc thay source
+### 8.1. Rotation independent of source changes
 
-Một tiêu chí thiết kế tốt là có thể thay credential bằng nguồn cấp runtime mà không đổi source hay build lại artifact. Điều đó không đồng nghĩa mọi ứng dụng phải cập nhật secret tức thời trong bộ nhớ.
+A good design criterion is being able to change credentials via the runtime source without editing source or rebuilding artifacts. That does not mean every application must hot-reload secrets in memory instantaneously.
 
-Hợp đồng vận hành cần chọn rõ một trong các cách phù hợp: nạp lại có kiểm soát, nhận credential mới khi kết nối lại hoặc khởi động lại workload theo quy trình triển khai. Phải tính đến connection pool và client đã khởi tạo bằng credential cũ.
+Operational contracts must explicitly pick an appropriate method: controlled reload, fetching new credentials upon reconnection, or restarting workloads per deployment workflow. Account for connection pools and clients already initialized with old credentials.
 
-Nếu hệ thống đích hỗ trợ khoảng chuyển tiếp hai credential, có thể cấp credential mới, chuyển ứng dụng, xác minh rồi thu hồi credential cũ. Nếu không hỗ trợ, cần phương án chuyển đổi và khả năng gián đoạn được chấp nhận. Không kéo dài vô hạn khoảng chuyển tiếp chỉ để tránh xử lý client chưa cập nhật.
+If the target system supports a dual-credential overlap window, you can issue the new credential, switch the app, verify, and revoke the old credential. If unsupported, define the cutover plan and acceptable disruption. Never extend overlap windows indefinitely just to avoid updating straggler clients.
 
-Các thời hạn như thời gian hoàn tất thay credential, độ trễ nhận thay đổi và thời gian thu hồi khi lộ phải được chọn theo rủi ro. Yêu cầu “xoay vòng định kỳ” mà không chỉ rõ owner, trigger và cách chứng minh sẽ rất khó nghiệm thu.
+Deadlines such as rotation completion time, change-pickup latency, and compromise revocation time must be chosen based on risk. A requirement for "periodic rotation" without owner, trigger, and proof method is very hard to accept.
 
-### 8.2. Khi phát hiện secret đã được commit
+### 8.2. When a secret is found committed
 
-Trình tự xử lý cần ưu tiên vô hiệu hóa khả năng sử dụng credential:
+Response sequencing must prioritize disabling credential usability:
 
-1. Ghi nhận sự cố và xác định loại credential, owner, môi trường, quyền và phạm vi có thể bị truy cập. Không sao chép giá trị secret vào ticket hoặc chat để làm bằng chứng.
-2. Thu hồi hoặc thay credential theo mức khẩn cấp của hệ thống; nếu cần chuyển đổi để bảo đảm dịch vụ, thực hiện với ranh giới thời gian và quyền rõ ràng.
-3. Xác minh credential cũ không còn được chấp nhận và kiểm tra dấu hiệu sử dụng bất thường trong khoảng có thể đã lộ.
-4. Loại giá trị khỏi source hiện tại, fixture, cấu hình, artifact và các vị trí phát tán đã xác định.
-5. Đánh giá việc làm sạch lịch sử và bản sao theo quy trình phối hợp của tổ chức, vì thao tác này có thể ảnh hưởng người dùng repository và các hệ thống phụ thuộc.
-6. Bổ sung kiểm soát cho nguyên nhân gốc và lưu bằng chứng đã xử lý bằng metadata an toàn.
+1. Log the incident and identify credential type, owner, environment, permissions, and potential exposure scope. Never paste the secret value into tickets or chat as evidence.
+2. Revoke or replace the credential per system urgency; if transition is needed to maintain service, enforce strict time and permission bounds.
+3. Verify the old credential is no longer accepted and check for anomalous usage during the exposure window.
+4. Remove the value from current source, fixtures, configs, artifacts, and identified propagation sites.
+5. Evaluate history and clone cleanup via coordinated organizational procedures, since rewriting history affects repository users and dependent systems.
+6. Add root-cause controls and retain closure evidence using safe metadata.
 
-Repository riêng tư không loại bỏ nhu cầu thu hồi: người dùng, integration, máy phát triển và bản backup vẫn có thể đã đọc secret. Xóa commit hoặc viết lại lịch sử không bảo đảm mọi bản clone đã mất dữ liệu, và không làm token bị lộ tự mất hiệu lực.
+Private repositories do not remove the need for revocation: users, integrations, developer machines, and backups may already have read the secret. Deleting a commit or rewriting history does not guarantee all clones lost the data, nor does it invalidate a leaked token.
 
-Một ticket phù hợp có thể lưu mã loại credential, owner, thời điểm thu hồi và kết quả kiểm chứng. Không nên lưu token, password, một phần token hoặc checksum của password vào báo cáo như một cách mặc định để nhận diện. Khi cần đối chiếu, dùng định danh quản lý do hệ thống cấp hoặc cơ chế tương quan đã được phê duyệt.
+An appropriate ticket may record credential type code, owner, revocation time, and verification results. Avoid storing tokens, passwords, partial tokens, or password checksums in reports as default identifiers. When correlation is needed, use system-issued management IDs or an approved correlation mechanism.
 
-## 9. Thiết kế kịch bản nghiệm thu có ý nghĩa
+## 9. Designing meaningful acceptance scenarios
 
-Các kịch bản sau minh họa cách biến yêu cầu thành quan sát cụ thể; chúng là hướng dẫn cho vòng xác minh của dự án, không phải tuyên bố rằng hệ thống đã được kiểm thử.
+The following scenarios illustrate turning requirements into concrete observations; they guide a project's verification cycle rather than claiming any system has already been tested.
 
-| Kịch bản | Thực hiện trong môi trường kiểm thử | Kết quả cần quan sát |
+| Scenario | Execution in test environment | Result to observe |
 |---|---|---|
-| Thiếu secret | Khởi chạy ứng dụng mà không cấp credential bắt buộc | Không dùng mặc định; nghiệp vụ phụ thuộc không sẵn sàng; lỗi không in secret |
-| Secret không hợp lệ | Cấp credential giả không có quyền | Thao tác bị từ chối; không thử credential hardcode khác; log không lộ giá trị |
-| Đọc ngoài phạm vi | Cho workload A yêu cầu secret của workload B | Bị nguồn secret từ chối; có sự kiện truy cập phù hợp |
-| Phát hiện ở điểm tích hợp | Thêm một mẫu sentinel vô hiệu được rule kiểm thử nhận diện | Gate chặn thay đổi; báo vị trí an toàn và hướng xử lý |
-| Credential xuất hiện rồi bị xóa trong nhánh | Tạo dữ liệu sentinel trong commit trung gian, sau đó xóa ở commit cuối | Cách quét được thiết kế phải phát hiện trong phạm vi commit tiếp nhận đã cam kết |
-| Kiểm tra đóng gói | Build bằng dữ liệu kiểm thử và kiểm tra các đầu ra trong phạm vi | Không có secret runtime trong package hoặc image; secret build không bị mang sang đầu ra |
-| Xoay vòng | Thay credential ở nguồn cấp và cập nhật workload theo thiết kế | Dịch vụ chuyển sang credential mới trong thời hạn đã định nghĩa; source và artifact không cần đổi |
-| Thu hồi | Vô hiệu hóa credential cũ rồi thử xác thực lại | Hệ thống đích từ chối credential cũ trong giới hạn đã cam kết |
-| Đầu ra chẩn đoán | Kích hoạt lỗi, timeout và chế độ log được phép bằng sentinel | Log, trace và báo cáo không chứa sentinel; đường lỗi vẫn đủ thông tin điều tra |
+| Missing secret | Start application without providing mandatory credential | No defaults used; dependent business capability not ready; errors print no secret |
+| Invalid secret | Supply fake unprivileged credential | Operation rejected; no fallback to other hardcoded credentials; logs expose no value |
+| Out-of-scope read | Have workload A request workload B's secret | Denied by secret source; corresponding access event emitted |
+| Detection at integration point | Add a harmless sentinel pattern recognized by test rule | Gate blocks change; reports safe location and remediation guidance |
+| Credential added then deleted in branch | Create sentinel data in an intermediate commit, then delete in final commit | Designed scanning catches it across committed intake scope |
+| Packaging check | Build using test data and inspect in-scope outputs | No runtime secrets in packages or images; build secrets do not leak into outputs |
+| Rotation | Change credential at source and update workload per design | Service transitions to new credential within defined deadline; source and artifacts unchanged |
+| Revocation | Invalidate old credential then attempt re-authentication | Target system rejects old credential within committed bounds |
+| Diagnostic outputs | Trigger errors, timeouts, and permitted log levels using sentinel | Logs, traces, and reports contain no sentinel; error paths still allow investigation |
 
-Sentinel phải là dữ liệu kiểm thử không có khả năng xác thực, được thiết kế phù hợp với rule cần kiểm tra. Việc một sentinel bị bắt không chứng minh scanner bắt được mọi secret; nó chứng minh một hành vi kiểm soát cụ thể hoạt động trên mẫu đó.
+Sentinels must be non-authenticating test data crafted for the rule being tested. Catching one sentinel does not prove a scanner catches all secrets; it proves one specific control works on that sample.
 
-Không dùng credential sản xuất để thử scanner hoặc cố tình phát tán vào log nhằm kiểm tra che dữ liệu. Bản thân thao tác nghiệm thu không được tạo một sự cố mới.
+Never use production credentials to test scanners or intentionally inject them into logs to verify masking. Acceptance testing itself must never create a new incident.
 
-## 10. Một ví dụ đặc tả hoàn chỉnh
+## 10. A complete specification example
 
-Giả sử dịch vụ đối soát đơn hàng cần đọc dữ liệu từ database và gọi một API thanh toán. Đội dự án có thể ghi yêu cầu như sau:
+Suppose an order-reconciliation service must read from a database and call a payment API. The project team could write requirements as follows:
 
 ```text
-Tài sản cần bảo vệ:
-  Credential đọc database đối soát và token gọi API thanh toán.
+Assets to protect:
+  Reconciliation database read credentials and payment API calling token.
 
-Rủi ro:
-  Người đọc source hoặc artifact lấy được quyền truy cập dữ liệu
-  và sử dụng API ngoài phạm vi công việc được cấp.
+Risk:
+  Source or artifact readers gain data access
+  and call the API beyond granted job scope.
 
-Yêu cầu:
-  1. Source, cấu hình được commit, fixture và artifact không chứa
-     giá trị credential thật.
-  2. Hai credential được cấp tại runtime từ nguồn đã phê duyệt,
-     bằng danh tính của dịch vụ trong đúng môi trường.
-  3. Quyền database giới hạn theo nghiệp vụ đọc dữ liệu đã xác định;
-     credential migration được quản lý riêng.
-  4. Thiếu credential bắt buộc thì dịch vụ không được đánh dấu
-     sẵn sàng cho nghiệp vụ đối soát và không dùng giá trị mặc định.
-  5. Việc thay credential không yêu cầu sửa source hoặc build lại.
-  6. Log và báo cáo không chứa giá trị credential trong cả đường lỗi.
-  7. Có owner và quy trình thu hồi, kiểm chứng credential cũ bị từ chối.
+Requirements:
+  1. Source, committed configs, fixtures, and artifacts contain
+     no real credential values.
+  2. Both credentials are provisioned at runtime from an approved source,
+     using the service's identity in the right environment.
+  3. Database privileges are restricted to defined read operations;
+     migration credentials are managed separately.
+  4. Missing mandatory credentials prevent marking the service
+     ready for reconciliation and never fall back to defaults.
+  5. Rotating credentials requires no source edits or rebuilds.
+  6. Logs and reports contain no credential values, including on error paths.
+  7. An owner and revocation procedure exist, verifying old credentials are rejected.
 
-Bằng chứng:
-  Cấu hình nguồn cấp và quyền, kết quả kiểm tra repository/artifact,
-  kết quả kịch bản thiếu secret, quyền ngoài phạm vi, xoay vòng,
-  thu hồi và kiểm tra đầu ra chẩn đoán.
+Evidence:
+  Provisioning-source and permission configs, repo/artifact scan results,
+  outcomes for missing-secret, out-of-scope read, rotation,
+  revocation, and diagnostic-output scenarios.
 ```
 
-Trong đặc tả thực tế, cần bổ sung các tham số theo rủi ro của dịch vụ: giới hạn thời gian chuyển đổi, hành vi khi nguồn secret lỗi, phạm vi quét, thời gian lưu audit và người xử lý phát hiện. Không để các tham số đó thành những giá trị ngầm mà mỗi đội tự hiểu khác nhau.
+In a real specification, add service-risk parameters: transition time limits, secret-source failure behavior, scan scope, audit retention, and finding triage owners. Do not leave those parameters as implicit assumptions interpreted differently by each team.
 
-## 11. Những điểm cần ghi nhớ
+## 11. Key takeaways
 
-Credential không nằm trong source code là yêu cầu về **ranh giới truy cập và vòng đời**, không chỉ về cú pháp khai báo biến. Đưa giá trị sang một file khác vẫn chưa đủ nếu file đó được commit hoặc đóng gói cùng ứng dụng.
+Keeping credentials out of source code is a requirement about **access boundaries and lifecycles**, not merely variable declaration syntax. Moving values into another file is insufficient if that file is committed or packaged with the application.
 
-Một thiết kế có thể kiểm chứng cần xác định được: dữ liệu nào là secret, nơi nào không được chứa secret, runtime lấy secret từ đâu, danh tính nào được đọc, hành vi khi thiếu hoặc bị thu hồi và bằng chứng nào chứng minh các điều kiện đó.
+A verifiable design must establish: which data are secrets, where secrets must never reside, where runtime fetches them, which identities may read them, behavior when missing or revoked, and what evidence proves those conditions.
 
-Kết quả mong muốn là source và artifact có thể được quản lý mà không phát tán quyền xác thực; credential có thể được cấp, giới hạn, thay thế và thu hồi theo vòng đời riêng của nó.
+The desired outcome is that source and artifacts can be managed without spreading authentication authority, while credentials are issued, bounded, rotated, and revoked along their own lifecycle.

@@ -1,140 +1,140 @@
-# Analytics purpose — Xác định và giới hạn mục đích sử dụng dữ liệu phân tích
+# Analytics purpose — Defining and limiting the purpose of analytics data use
 
-## 1. Analytics purpose là gì?
+## 1. What is an analytics purpose?
 
-**Analytics purpose** là **mục đích cụ thể, được xác định và quản trị** mà một tổ chức dùng dữ liệu để tạo thống kê, báo cáo, chỉ số, dự báo hoặc insight phục vụ một quyết định hay quy trình. Không nên hiểu mục đích phân tích chỉ là nhãn chung `analytics`: “đếm số đơn giao trễ để cải tiến vận hành” khác căn bản với “xây hồ sơ sở thích của từng người để nhắm quảng cáo”, dù cả hai cùng sử dụng dữ liệu đơn hàng.
+An **analytics purpose** is a **specific, defined, and governed purpose** for which an organization uses data to produce statistics, reports, metrics, forecasts, or insights to support a decision or process. An analytics purpose must not be understood merely as a generic label `analytics`: “counting late deliveries to improve operations” is fundamentally different from “building an individual preference profile for ad targeting,” even though both use order data.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, bài này gắn trực tiếp với kiến thức về **data inventory, classification, data labeling, purpose limitation, data minimization, masking, retention, deletion và bảo vệ bản sao**. Mục tiêu là tránh việc dữ liệu đã đi vào kho phân tích trở thành “dữ liệu dùng lại cho mọi việc” không có giới hạn.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this lesson connects directly to knowledge on **data inventory, classification, data labeling, purpose limitation, data minimization, masking, retention, deletion, and copy protection**. The goal is to prevent data that has entered an analytics repository from becoming “data reused for everything” without boundaries.
 
-Một analytics purpose tốt trả lời được:
+A good analytics purpose answers:
 
-1. **Câu hỏi nghiệp vụ là gì?** Ví dụ: “Tỷ lệ giao hàng đúng hẹn theo tuần là bao nhiêu?”
-2. **Ai chịu trách nhiệm và ai dùng kết quả?** Đội vận hành logistics và người được phép đọc dashboard.
-3. **Quyết định nào phụ thuộc kết quả?** Điều phối tài xế hoặc cải thiện SLA.
-4. **Dữ liệu tối thiểu cần thiết là gì?** Trạng thái giao hàng, mốc thời gian, loại dịch vụ, vùng rộng.
-5. **Độ chi tiết cần đến đâu?** Tổng hợp theo tuần/vùng, không cần hồ sơ cá nhân.
-6. **Phạm vi chủ thể, tenant, thời gian và vị trí lưu là gì?**
-7. **Cơ sở xử lý và điều kiện áp dụng là gì?** Phải được review theo bối cảnh pháp lý/chính sách thực tế, không tự suy chỉ từ nhãn “phân tích”.
-8. **Bên nhận có được phép nhận loại dữ liệu này không?** Internal BI hay nhà cung cấp bên ngoài.
-9. **Dữ liệu và output còn được giữ bao lâu?** Có cơ chế thu hồi/quyết định xóa không?
-10. **Thay đổi mục đích sẽ được duyệt và kiểm thử thế nào?**
+1. **What is the business question?** For example: “What is the weekly on-time delivery rate?”
+2. **Who is accountable and who uses the results?** The logistics operations team and authorized dashboard readers.
+3. **Which decision depends on the result?** Courier dispatch or SLA improvement.
+4. **What is the minimum data required?** Delivery status, timestamps, service type, coarse region.
+5. **To what granularity?** Aggregated by week/region; no individual profiles needed.
+6. **What are the subject, tenant, time, and storage-location scopes?**
+7. **What are the processing basis and applicable conditions?** Must be reviewed against the actual legal/policy context, not inferred merely from the “analytics” label.
+8. **Are the recipients permitted to receive this type of data?** Internal BI or an external vendor.
+9. **How long are the data and outputs retained?** Is there a revocation/deletion decision mechanism?
+10. **How will purpose changes be approved and tested?**
 
-### 1.1. Phân biệt câu hỏi phân tích và một mục đích đủ điều kiện
+### 1.1. Distinguishing an analytics question from a qualifying purpose
 
-Một yêu cầu “đưa tất cả customer events vào lake để sau này khai thác” chưa mô tả mục đích cụ thể. Nó không nói rõ insight cần tạo, fields, thời gian, người nhận hay retention. Tương tự, “tăng trưởng”, “AI” hoặc “data science” quá rộng để trở thành quyền truy cập mọi nguồn dữ liệu.
+A request to “put all customer events into the lake for future exploration” does not describe a specific purpose. It does not specify the insight to be generated, fields, time period, recipients, or retention. Similarly, “growth,” “AI,” or “data science” are too broad to serve as access rights to every data source.
 
-Ngược lại, `on_time_delivery_measurement` là một purpose code có thể được kiểm định: chỉ lấy các trường cần đo thời gian hứa giao và thời gian thực tế, dùng output tổng hợp, có owner và thời hạn.
+By contrast, `on_time_delivery_measurement` is a testable purpose code: it extracts only the fields needed to measure promised and actual delivery times, uses aggregated outputs, and has an owner and a time bound.
 
-### 1.2. Kết quả học tập
+### 1.2. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **purpose**, **cơ sở xử lý/authorization**, **kỹ thuật phân tích**, **data contract**, **metric** và **output recipient**.
-- Viết mục đích phân tích đo được, có scope và điều kiện thay đổi.
-- Tạo ma trận **purpose × dataset × field × grain × time × recipient × retention**.
-- Tìm **secondary use/purpose creep** khi data được chuyển vào warehouse, BI, SDK, AI hoặc model training.
-- Thiết kế khai báo mục đích trong data inventory, lineage, access policy và event contracts.
-- Chọn projection, aggregation, suppression, sampling hoặc pseudonymization đúng rủi ro.
-- Quản trị re-use dữ liệu, consent/preference khi áp dụng, thay đổi policy và downstream copies.
-- Thiết kế tests, audit và review cho purpose enforcement trong môi trường multi-tenant.
+- Distinguish **purpose**, **processing basis/authorization**, **analytics technique**, **data contract**, **metric**, and **output recipient**.
+- Write measurable analytics purposes with scope and change conditions.
+- Build a matrix of **purpose × dataset × field × grain × time × recipient × retention**.
+- Detect **secondary use/purpose creep** when data moves into a warehouse, BI, SDK, AI, or model training.
+- Design purpose declarations across data inventory, lineage, access policy, and event contracts.
+- Choose projection, aggregation, suppression, sampling, or pseudonymization appropriate to risk.
+- Govern data reuse, consent/preference where applicable, policy changes, and downstream copies.
+- Design tests, audits, and reviews for purpose enforcement in multi-tenant environments.
 
-## 2. Vì sao analytics cần một purpose riêng?
+## 2. Why does analytics need a dedicated purpose?
 
-Các hệ thống phân tích thường có xu hướng lưu và kết hợp dữ liệu từ nhiều nguồn. Việc lưu trữ tập trung làm nảy sinh ba rủi ro lớn:
+Analytics systems tend to retain and combine data from multiple sources. Centralized storage introduces three major risks:
 
-**Thứ nhất, dữ liệu bị mở rộng phạm vi sử dụng.** Địa chỉ giao hàng được thu thập để giao đơn không có nghĩa có thể dùng địa chỉ chi tiết để suy diễn thu nhập, hành vi hoặc gửi quảng cáo. Khi chuyển sang data lake, không được “reset” mục đích ban đầu.
+**First, data use scope expands.** A delivery address collected to fulfill an order does not mean detailed addresses can be used to infer income, behavior, or send advertisements. Moving data into a data lake does not “reset” the original purpose.
 
-**Thứ hai, độ chi tiết bị vượt nhu cầu.** Một dashboard có thể chỉ cần tổng số đơn theo tuần nhưng pipeline lại lưu email, tên, địa chỉ, nội dung ticket và payment reference ở raw fact table rồi cấp quyền rộng cho analyst.
+**Second, granularity exceeds need.** A dashboard may only need weekly order totals, yet the pipeline stores email, name, address, ticket contents, and payment reference in a raw fact table and grants broad access to analysts.
 
-**Thứ ba, dữ liệu được sao chép quá nhiều.** Sự kiện đi qua SDK, message queue, ETL staging, bronze/silver/gold layers, BI extracts, notebooks, AI feature stores và files export; mỗi bản sao có retention và recipient khác nhau.
+**Third, data is over-replicated.** Events pass through SDKs, message queues, ETL staging, bronze/silver/gold layers, BI extracts, notebooks, AI feature stores, and file exports; each copy has different retention and recipients.
 
-### 2.1. Ví dụ: ba yêu cầu cùng dùng dữ liệu đơn hàng
+### 2.1. Example: three requests using the same order data
 
-| Yêu cầu | Mục đích | Đơn vị phân tích tối thiểu | Dữ liệu không cần |
+| Request | Purpose | Minimum unit of analysis | Unneeded data |
 |---|---|---|---|
-| Theo dõi giao hàng đúng hạn | Vận hành dịch vụ | Vùng rộng × tuần × loại giao hàng | Email, số điện thoại, địa chỉ cụ thể |
-| Đối soát doanh số tháng | Báo cáo tài chính | Tháng × tiền tệ × trạng thái | Nội dung chat, lịch sử duyệt sản phẩm |
-| Phân tích sở thích từng cá nhân | Cá nhân hóa/marketing | Có thể cần dữ liệu cấp chủ thể | Không thể tự lấy quyền từ hai mục đích trên |
+| Track on-time deliveries | Service operations | Coarse region × week × delivery type | Email, phone number, exact street address |
+| Reconcile monthly revenue | Financial reporting | Month × currency × status | Chat contents, product browsing history |
+| Analyze individual preferences | Personalization/marketing | May require subject-level data | Cannot inherit authorization from the two purposes above |
 
-Cùng một nguồn dữ liệu không đồng nghĩa cùng một điều kiện sử dụng. Mục đích thứ ba có thể yêu cầu đánh giá bổ sung về tính cần thiết, cơ sở xử lý, minh bạch, quyền từ chối và tác động tới chủ thể. Bài học **không** giả định một căn cứ pháp lý hoặc cơ chế consent áp dụng chung cho mọi nơi.
+The same data source does not imply the same conditions of use. The third purpose may require additional assessment of necessity, processing basis, transparency, right to object, and impact on data subjects. This lesson does **not** assume a single legal basis or consent mechanism applies universally everywhere.
 
-### 2.2. Analytics output cũng có thể nhạy cảm
+### 2.2. Analytics outputs can also be sensitive
 
-Một biểu đồ tổng hợp có thể rò thông tin nếu nhóm rất nhỏ, ví dụ “chỉ một khách ở một mã bưu chính hiếm đã mua loại hàng đặc biệt”. Cần phân loại **cả output**, không chỉ nguồn. Việc bỏ tên không đủ nếu thông tin vẫn có thể liên kết hoặc suy ngược danh tính.
+An aggregated chart can still leak information if a group is very small, for example “only one customer in a rare postal code bought a special item.” **Outputs must also be classified**, not just sources. Removing names is insufficient if information can still be linked or re-identified.
 
-### 2.3. Tối ưu quyết định, không tối đa hóa dữ liệu
+### 2.3. Optimize decisions, do not maximize data
 
-Không đo chất lượng chương trình analytics bằng số terabytes đã thu thập. Một output với 12 dòng thống kê có thể giải quyết vấn đề vận hành tốt hơn một dump 2 triệu hồ sơ. Nên ưu tiên **câu hỏi cần trả lời, dữ liệu thật sự cần và tính đúng của chỉ số**.
+Do not measure the quality of an analytics program by the terabytes collected. An output with 12 summary rows can solve an operational problem better than a dump of 2 million profiles. Prioritize **the question to answer, the data truly needed, and metric correctness**.
 
-## 3. Purpose, lawful basis, consent và policy khác nhau ra sao?
+## 3. How do purpose, lawful basis, consent, and policy differ?
 
-Trong thiết kế hệ thống, những khái niệm này liên quan nhưng không thay thế nhau.
+In system design, these concepts are related but do not replace one another.
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question it answers | Example |
 |---|---|---|
-| **Purpose** | Dữ liệu được dùng để làm gì? | Đo SLA giao hàng |
-| **Basis/authorization** | Việc xử lý có điều kiện/căn cứ nào cho phép? | Quyết định qua legal/privacy review áp dụng |
-| **Collection notice/transparency** | Chủ thể được thông báo gì, ở thời điểm nào? | Thông báo mục đích đo dịch vụ |
-| **Consent/preference** | Có lựa chọn/chấp thuận nào cần tôn trọng trong trường hợp áp dụng? | `optional_analytics` disabled |
-| **Data contract** | Asset, fields, grain, output nào được chuyển? | `delivery_status`, `promised_at`, `delivered_at` |
-| **Access policy** | Ai được xử lý/tải output trong scope nào? | BI analyst theo tenant |
-| **Retention policy** | Khi nào raw/aggregate/feature sẽ hết hạn? | Reference tới policy registry |
-| **Data classification** | Dữ liệu cần mức bảo vệ nào? | Confidential/Restricted |
+| **Purpose** | What is the data used for? | Measuring delivery SLA |
+| **Basis/authorization** | What condition/basis permits the processing? | Determined via applicable legal/privacy review |
+| **Collection notice/transparency** | What is the subject informed of, and when? | Notice of service-measurement purpose |
+| **Consent/preference** | Is there a choice/consent to respect where applicable? | `optional_analytics` disabled |
+| **Data contract** | Which assets, fields, grain, and outputs are transferred? | `delivery_status`, `promised_at`, `delivered_at` |
+| **Access policy** | Who may process/download outputs within which scope? | BI analyst scoped to tenant |
+| **Retention policy** | When do raw/aggregate/feature assets expire? | Reference to policy registry |
+| **Data classification** | What level of protection does the data require? | Confidential/Restricted |
 
-### 3.1. Không dùng một nhãn “consented” thay mọi điều kiện
+### 3.1. Do not use a single “consented” flag in place of all conditions
 
-Một consent signal, nếu được sử dụng, chỉ có ý nghĩa trong **scope và mục đích** đã gắn với nó, ở thời điểm được thu thập và theo yêu cầu thực tế. Nó không tự cho quyền giữ mọi bản sao vô hạn, gửi dữ liệu sang vendor mới hoặc dùng raw data cho model training.
+A consent signal, if used, only has meaning within the **scope and purpose** attached to it, at the time of collection, and under actual requirements. It does not automatically grant permission to retain all copies indefinitely, send data to a new vendor, or use raw data for model training.
 
-Tương tự, không được nói “analytics luôn cần consent” hoặc “analytics nội bộ luôn không cần consent” như quy luật phổ quát. Phải đánh giá **pháp luật, chính sách, loại dữ liệu, sự kỳ vọng của chủ thể, transparency, quyền và rủi ro** theo bối cảnh.
+Similarly, one must not state as a universal rule that “analytics always requires consent” or “internal analytics never requires consent.” One must evaluate **law, policy, data type, subject expectations, transparency, rights, and risk** in context.
 
-### 3.2. Consent/preferences trong vận hành
+### 3.2. Consent/preferences in operations
 
-Nếu một use case phụ thuộc signal lựa chọn của người dùng, pipeline phải xác minh signal hiện hành và phạm vi áp dụng. Người dùng đổi preference có thể ảnh hưởng **tương lai**, dữ liệu đã thu và downstream uses theo quy tắc được phê duyệt; không mặc định mọi loại telemetry có cùng semantics.
+If a use case depends on user-choice signals, the pipeline must verify the current signal and applicable scope. A user changing preferences can affect **future** collection, already-collected data, and downstream uses according to approved rules; do not assume every type of telemetry shares the same semantics.
 
-### 3.3. Các mục đích tương thích hay mới hoàn toàn?
+### 3.3. Compatible purposes or wholly new ones?
 
-Một yêu cầu phân tích thứ cấp cần được xem xét theo tiêu chí/khung chính sách có thẩm quyền: mối quan hệ với mục đích ban đầu, kỳ vọng chủ thể, loại dữ liệu, hậu quả có thể xảy ra, safeguards và cơ sở xử lý. Không lấy **cùng team**, **cùng vendor** hoặc **đã có dữ liệu trong warehouse** làm bằng chứng tự động rằng mục đích mới được phép.
+A secondary analytics request must be evaluated against authoritative criteria/policy frameworks: relationship to the original purpose, subject expectations, data type, potential consequences, safeguards, and processing basis. Do not treat **same team**, **same vendor**, or **already in the warehouse** as automatic proof that a new purpose is permitted.
 
-## 4. Viết purpose statement rõ, kiểm tra được
+## 4. Writing a clear, testable purpose statement
 
-Một purpose statement nên cụ thể đến mức có thể dùng để chấp nhận hoặc từ chối một truy vấn và một việc chia sẻ dữ liệu.
+A purpose statement should be specific enough to be used to allow or deny a query and a data share.
 
-### 4.1. Mẫu câu
+### 4.1. Statement template
 
-> “Phân tích [chỉ số/quyết định] cho [quy trình/đơn vị] bằng [asset/category cần thiết] ở độ chi tiết [grain] trong khoảng [time scope], chỉ cung cấp [output/recipients], giữ [theo policy], loại trừ [những cách dùng khác].”
+> “Analyze [metric/decision] for [process/unit] using [necessary asset/category] at [grain] granularity over [time scope], delivering only [output/recipients], retained [per policy], excluding [other uses].”
 
-Ví dụ:
+Example:
 
-> “Đo tỷ lệ giao hàng đúng hạn theo tuần và vùng phục vụ để cải thiện phân bổ nguồn lực logistics; dùng timestamps và trạng thái giao hàng của các đơn trong tenant được duyệt; xuất tỷ lệ và số lượng nhóm tổng hợp cho đội vận hành; không sử dụng email, nội dung chat, payment reference hoặc quảng cáo cá nhân; thời hạn theo policy thống kê vận hành.”
+> “Measure weekly on-time delivery rate by service region to improve logistics resource allocation; use delivery timestamps and statuses for orders within authorized tenants; output aggregated rates and group counts to the operations team; do not use email, chat contents, payment references, or personalized advertising; retention per operational statistics policy.”
 
 ### 4.2. Purpose anti-patterns
 
-| Mục đích quá rộng | Tại sao chưa đạt | Cách làm rõ |
+| Overbroad purpose | Why it falls short | How to clarify |
 |---|---|---|
-| “Analytics” | Không có câu hỏi, field hoặc recipient | “Đo tỷ lệ hoàn tất checkout mỗi tuần” |
-| “AI improvement” | Không rõ training, inference hay evaluation | “Đánh giá độ chính xác bộ phân loại ticket bằng tập dữ liệu giả/được duyệt” |
-| “Product growth” | Không rõ tracking nào | “Đo tỷ lệ hoàn tất onboarding theo phiên đã được phép” |
-| “Customer intelligence” | Có nguy cơ profiling ngoài kỳ vọng | Xác định từng use case và legal/privacy review |
-| “Future research” | Không giới hạn thời gian/phạm vi | Xây request cụ thể khi xuất hiện nghiên cứu |
-| “Fraud/marketing/general” | Gộp mục đích có điều kiện khác nhau | Tách purpose IDs, contracts, decisions |
+| “Analytics” | No question, field, or recipient | “Measure weekly checkout completion rate” |
+| “AI improvement” | Unclear whether training, inference, or evaluation | “Evaluate ticket classifier accuracy using synthetic/approved dataset” |
+| “Product growth” | Unclear which tracking | “Measure onboarding completion rate across permitted sessions” |
+| “Customer intelligence” | Risk of profiling beyond expectations | Define each use case with legal/privacy review |
+| “Future research” | No time or scope bound | Create a specific request when research arises |
+| “Fraud/marketing/general” | Conflates purposes with different conditions | Separate purpose IDs, contracts, decisions |
 
-### 4.3. Purpose phải có owner
+### 4.3. A purpose must have an owner
 
-Data analyst hoặc nhóm sản phẩm có thể đề xuất mục đích; data owner chịu trách nhiệm về dữ liệu, privacy/legal/security review những điều kiện cần, platform owner enforce policy. Một ô văn bản tự khai từ user **không phải approval**.
+A data analyst or product team may propose a purpose; the data owner is accountable for the data, privacy/legal/security review the necessary conditions, and the platform owner enforces the policy. A user-entered free-text field **is not an approval**.
 
-## 5. Purpose registry — danh mục mục đích có vòng đời
+## 5. Purpose registry — a catalog of purposes with a lifecycle
 
-Một **purpose registry** là nguồn cấu trúc ghi chính xác những mục đích đang được phê duyệt, asset/fields cần thiết, recipients, expiry/review triggers và những điều cấm sử dụng lại.
+A **purpose registry** is a structured source recording the exact currently approved purposes, required assets/fields, recipients, expiry/review triggers, and prohibited reuses.
 
-### 5.1. YAML minh họa
+### 5.1. Illustrative YAML
 
 ~~~yaml
 analytics_purpose:
   purpose_id: delivery_sla_weekly
   version: 2
   status: approved
-  name: Do ty le giao hang dung han theo tuan
-  business_question: Ti le hoan tat dung han theo tuan va vung la bao nhieu?
+  name: Measure weekly on-time delivery rate
+  business_question: What is the weekly on-time completion rate by region?
   decision_supported: allocate_logistics_capacity
   purpose_owner: logistics-operations
   data_owner: commerce-data-governance
@@ -193,13 +193,13 @@ analytics_purpose:
     - retention_or_region_changed
 ~~~
 
-Đây là **DSL minh họa**, không phải cấu hình tự động có hiệu lực trong mọi hệ thống. `review_status: approved` phải được liên kết tới nguồn phê duyệt đáng tin; client hoặc notebook không được tự điền rồi có quyền đọc dữ liệu.
+This is an **illustrative DSL**, not a configuration that automatically takes effect in every system. `review_status: approved` must be linked to a trusted approval source; a client or notebook must not self-populate it and gain data read access.
 
-### 5.2. Versioning và thời điểm hiệu lực
+### 5.2. Versioning and effective time
 
-Một purpose đã được phê duyệt v1 không tự bao phủ fields/recipient mới ở v2. Query jobs, SDK events, data contracts và model pipelines phải biết `purpose_id` và version có hiệu lực tại thời điểm xử lý. Một job đang chạy theo v1 có thể cần re-evaluate nếu policy/retention/labels thay đổi.
+An approved v1 purpose does not automatically cover new fields or recipients in v2. Query jobs, SDK events, data contracts, and model pipelines must know the `purpose_id` and version in effect at processing time. A job running under v1 may need re-evaluation if policy/retention/labels change.
 
-### 5.3. Trạng thái mục đích
+### 5.3. Purpose lifecycle states
 
 ~~~text
 DRAFT
@@ -209,18 +209,18 @@ DRAFT
   -> SUSPENDED
   -> RETIRED
 
-Thay đổi:
+Changes:
   APPROVED v1 -> CHANGE_REVIEW -> APPROVED v2
-  hoặc REJECTED / REQUIRES_NEW_PURPOSE
+  or REJECTED / REQUIRES_NEW_PURPOSE
 ~~~
 
-`RETIRED` phải dẫn tới việc ngừng thu thập/tái xử lý theo mục đích đó, kiểm tra bản sao và disposition theo policy. Nó không tự có nghĩa đã xóa mọi raw/aggregate data.
+`RETIRED` must lead to stopping collection/reprocessing under that purpose, checking copies, and executing disposition per policy. It does not automatically mean all raw/aggregate data has been deleted.
 
-## 6. Data necessity matrix theo analytics purpose
+## 6. Data necessity matrix by analytics purpose
 
-Trước khi viết ETL, hãy chỉ ra **mỗi trường góp phần vào công thức chỉ số hoặc kiểm soát nào**. Một cột được phép đọc phục vụ nghiệp vụ gốc không mặc định cần cho analytics.
+Before writing ETL, specify **which metric formula or control each field contributes to**. A column permitted for operational reading is not by default needed for analytics.
 
-Giả sử một đơn hàng có:
+Suppose an order table has:
 
 ~~~text
 orders(
@@ -232,43 +232,43 @@ orders(
 )
 ~~~
 
-Purpose: `monthly_revenue_reconciliation`, tạo tổng doanh thu đơn hoàn tất theo tháng và currency.
+Purpose: `monthly_revenue_reconciliation`, producing total completed order revenue by month and currency.
 
-| Trường | Dùng cho purpose? | Cách xử lý |
+| Field | Used for purpose? | How handled |
 |---|---|---|
-| `tenant_id` | Có — giới hạn dữ liệu theo quyền | Dùng trong filter trusted |
-| `completed_at` | Có — tháng báo cáo | Chuyển thành month grain |
-| `order_total` | Có — tổng tiền | Aggregate |
-| `currency` | Có — loại tiền | Giữ trong output |
-| `status` | Có — lọc đơn hoàn tất | Filter |
-| `order_id` | Có thể cần — dedupe/count | Dùng có kiểm soát ở compute, không output raw |
-| `customer_id` | Không cho báo cáo này | Không chọn |
-| `customer_name`, `email`, `phone` | Không | Không chọn |
-| `delivery_address` | Không | Không chọn |
-| `payment_reference` | Không | Không chọn |
-| `negotiated_discount` | Không theo định nghĩa hiện tại | Review nếu metric change |
-| `support_note`, `raw_debug_payload` | Không | Không chọn |
+| `tenant_id` | Yes — scopes data per authorization | Used in trusted filter |
+| `completed_at` | Yes — reporting month | Converted to month grain |
+| `order_total` | Yes — total amount | Aggregated |
+| `currency` | Yes — currency type | Kept in output |
+| `status` | Yes — filters completed orders | Filtered |
+| `order_id` | Possibly needed — dedupe/count | Controlled use in compute, not output raw |
+| `customer_id` | No for this report | Not selected |
+| `customer_name`, `email`, `phone` | No | Not selected |
+| `delivery_address` | No | Not selected |
+| `payment_reference` | No | Not selected |
+| `negotiated_discount` | No under current definition | Review if metric changes |
+| `support_note`, `raw_debug_payload` | No | Not selected |
 
-### 6.1. Nguồn được quét khác dữ liệu được công bố
+### 6.1. Source rows scanned vs. data disclosed
 
-Một query có thể đọc nhiều rows để tính tổng; **source rows processed** không bằng **output rows** hay **số chủ thể bị disclosure**. Vẫn phải quản lý quyền xử lý nguồn và retention của intermediates.
+A query may read many rows to compute totals; **source rows processed** does not equal **output rows** or **number of subjects disclosed**. Source processing permissions and retention of intermediates must still be managed.
 
-### 6.2. Không dùng `SELECT *` để tiết kiệm thiết kế
+### 6.2. Do not use `SELECT *` to save design effort
 
-Một pipeline dùng wildcard có thể tự động thu thập cột mới `identity_document` khi schema nguồn thay đổi. Nên dùng projection tường minh và kiểm tra schema drift; unknown columns không được “mặc nhiên” đi vào bronze, warehouse, feature store hoặc BI.
+A pipeline using a wildcard can automatically ingest a newly added `identity_document` column when the source schema changes. Use explicit projections and schema drift checks; unknown columns must not enter bronze, warehouse, feature store, or BI “by default.”
 
-### 6.3. Sự cần thiết phải xét theo thời gian
+### 6.3. Necessity must consider time scope
 
-Một phân tích SLA tháng trước có thể không cần tất cả lịch sử từ ngày hệ thống ra đời. Thời gian thu thập/nhìn lại và retention của raw vs aggregate phải có lý do riêng. Không lưu raw dữ liệu 10 năm chỉ vì dashboard hiển thị 10 năm tổng hợp.
+A last-month SLA analysis may not need all history since system launch. Collection/lookback windows and retention of raw vs. aggregate data must each have their own justification. Do not retain 10 years of raw data merely because a dashboard displays 10 years of aggregates.
 
-## 7. Data-flow mapping: analytics tạo những bản sao nào?
+## 7. Data-flow mapping: what copies does analytics create?
 
 ~~~mermaid
 flowchart TD
-  A["Ứng dụng giao dịch<br/>đúng mục đích nguồn"] --> B["Event producer / ETL<br/>allowlist và purpose tag"]
-  B --> C{"Purpose và điều kiện<br/>hiện hành hợp lệ?"}
-  C -->|"Không"| X["Không chuyển dữ liệu<br/>audit metadata tối thiểu"]
-  C -->|"Có"| D["Restricted ingestion / staging<br/>TTL ngắn và access controls"]
+  A["Transactional application<br/>within source purpose"] --> B["Event producer / ETL<br/>allowlist and purpose tag"]
+  B --> C{"Current purpose and<br/>conditions valid?"}
+  C -->|"No"| X["Do not transfer data<br/>minimal audit metadata"]
+  C -->|"Yes"| D["Restricted ingestion / staging<br/>short TTL and access controls"]
   D --> E["Purpose-scoped transform<br/>filter, project, aggregate"]
   E --> F["Approved analytic dataset<br/>label, lineage, retention"]
   F --> G["BI / dashboard<br/>authorized viewers"]
@@ -282,50 +282,50 @@ flowchart TD
   J -.-> K
 ~~~
 
-### 7.1. Điểm đặt kiểm soát
+### 7.1. Control placement points
 
-- **Collection:** đừng phát events/fields không cần hoặc không được phép.
-- **Ingestion:** xác thực nguồn, purpose và contract; tránh “raw dump by default”.
-- **Transformation:** scope tenant/field/row và lọc đúng nghiệp vụ trước tạo bản sao lớn.
-- **Storage:** labels, keys, ACLs, TTL, retention và lineage cho raw/derived.
-- **Query:** người xem có purpose/asset/tenant/grain authorization.
-- **Export/recipient:** quyền tải và chia sẻ tách với quyền xem.
-- **AI reuse:** huấn luyện, embedding, profiling, inference cần đánh giá riêng.
-- **Deletion/restriction:** áp trên bản nguồn và bản sao có liên kết trong phạm vi trách nhiệm.
+- **Collection:** do not emit unneeded or unauthorized events/fields.
+- **Ingestion:** validate source, purpose, and contract; avoid “raw dump by default.”
+- **Transformation:** apply tenant/field/row scoping and business filters before creating large copies.
+- **Storage:** labels, keys, ACLs, TTL, retention, and lineage for raw/derived assets.
+- **Query:** viewers must have purpose/asset/tenant/grain authorization.
+- **Export/recipient:** download and sharing rights separated from view rights.
+- **AI reuse:** training, embedding, profiling, and inference require separate assessment.
+- **Deletion/restriction:** applied across source and linked copies within scope of responsibility.
 
-### 7.2. Bronze/silver/gold không phải ranh giới miễn trách nhiệm
+### 7.2. Bronze/silver/gold are not exemption boundaries
 
-Trong kiến trúc medallion, một bronze layer chứa nguyên events có thể nhạy cảm hơn gold aggregates. Chỉ vì “bronze là tạm” không có nghĩa không cần purpose, encryption, retention, deletion hoặc vendor access review. Silver/gold cũng không tự ẩn danh nếu chứa IDs liên kết.
+In a medallion architecture, a bronze layer holding raw events can be more sensitive than gold aggregates. Just because “bronze is temporary” does not mean it needs no purpose, encryption, retention, deletion, or vendor access review. Nor do silver/gold automatically become anonymous if they contain linkable IDs.
 
-### 7.3. Analytics event payload có thể là dữ liệu cá nhân
+### 7.3. Analytics event payloads can be personal data
 
-Một event `checkout_completed` có thể mang `session_id`, stable user ID, IP, device info, timestamp và basket details. Những trường này có thể liên kết cá nhân dù tên/email không xuất hiện. Thiết kế collection dựa trên **purpose** và data classification, không dựa vào quan niệm “telemetry thì không phải PII”.
+A `checkout_completed` event may carry `session_id`, a stable user ID, IP, device info, timestamp, and basket details. These fields can link to an individual even without name/email. Design collection based on **purpose** and data classification, not on the assumption that “telemetry is not PII.”
 
-## 8. Phân loại analytics purposes thành các use cases riêng
+## 8. Classifying analytics purposes into distinct use cases
 
-| Purpose ID minh họa | Đích nghiệp vụ | Dữ liệu tối thiểu | Điểm cần review |
+| Illustrative Purpose ID | Business goal | Minimum data | Review points |
 |---|---|---|---|
-| `delivery_sla_weekly` | Cải thiện giao vận | Delivery timestamps, trạng thái, vùng rộng | Small groups, vendor/tenant |
-| `checkout_funnel_aggregate` | Cải thiện trải nghiệm | Bước funnel, thống kê phiên/nhóm phù hợp | Session linkability và preference |
-| `capacity_forecasting` | Dự báo nhu cầu hạ tầng | Tổng load, traffic categories | IP/URL/token trong raw telemetry |
-| `billing_reconciliation` | Đối soát tài chính | Order refs và số tiền, sau đó aggregate | Business retention và access |
-| `fraud_pattern_review` | Phân tích rủi ro gian lận | Trường được phê duyệt cho phát hiện | False positives, sensitive profiling, review |
-| `customer_support_quality` | Chất lượng hỗ trợ | Nhãn nhóm vấn đề/tổng hợp | Raw chat có dữ liệu nhiều người |
-| `feature_adoption_metrics` | Đo sử dụng chức năng | Tần suất event tối thiểu | User-level tracking không cần |
-| `personalized_recommendations` | Gợi ý cá nhân | Features được phê duyệt theo subject | Profiling, choice/conditions |
-| `marketing_attribution` | Đo hiệu quả chiến dịch | Campaign events hợp lệ | Third-party SDK/cross-context |
-| `model_evaluation` | Đánh giá AI | Synthetic/de-identified/test data được duyệt | Label provenance, leakage và retention |
-| `model_training` | Huấn luyện/cập nhật AI | Tập data/feature đáp ứng điều kiện riêng | New purpose, provider, model artifacts |
+| `delivery_sla_weekly` | Improve delivery operations | Delivery timestamps, status, coarse region | Small groups, vendor/tenant |
+| `checkout_funnel_aggregate` | Improve user experience | Funnel step, appropriate session/group counts | Session linkability and preference |
+| `capacity_forecasting` | Forecast infrastructure demand | Total load, traffic categories | IP/URL/tokens in raw telemetry |
+| `billing_reconciliation` | Financial reconciliation | Order refs and amounts, then aggregated | Business retention and access |
+| `fraud_pattern_review` | Fraud risk analysis | Fields approved for detection | False positives, sensitive profiling, review |
+| `customer_support_quality` | Support quality | Issue group labels/aggregates | Raw chats containing multi-person data |
+| `feature_adoption_metrics` | Measure feature usage | Minimal event frequency | Unnecessary user-level tracking |
+| `personalized_recommendations` | Personalized suggestions | Subject-approved features | Profiling, choice/conditions |
+| `marketing_attribution` | Measure campaign effectiveness | Valid campaign events | Third-party SDK/cross-context |
+| `model_evaluation` | Evaluate AI | Approved synthetic/de-identified/test data | Label provenance, leakage, and retention |
+| `model_training` | Train/update AI | Data/feature sets meeting specific conditions | New purpose, provider, model artifacts |
 
-Tên purpose không thay thế review. Ví dụ `fraud_pattern_review` có thể chính đáng trong một workflow nhưng không cho phép dùng thông tin tài chính nhạy cảm để xếp hạng khách cho quảng cáo.
+A purpose name does not replace review. For example, `fraud_pattern_review` may be legitimate within one workflow, yet does not permit using sensitive financial details to rank customers for advertising.
 
-## 9. Purpose-aware collection: hạn chế ngay từ SDK và event producer
+## 9. Purpose-aware collection: restricting right at the SDK and event producer
 
-### 9.1. Không gửi “full context” theo mặc định
+### 9.1. Do not send “full context” by default
 
-Một analytics SDK có thể tự thu user ID, device ID, URL, query string, IP, screen name hoặc payload. Không nên giả định SDK chỉ gửi những fields lập trình viên nhìn thấy trong `track()`. Cần đánh giá **auto-collection**, cấu hình privacy, nơi dữ liệu được nhận, chế độ consent/preference và vendor processing.
+An analytics SDK may automatically capture user ID, device ID, URL, query string, IP, screen name, or payloads. Do not assume an SDK only sends the fields a developer sees in `track()`. Evaluate **auto-collection**, privacy configuration, ingestion destination, consent/preference mode, and vendor processing.
 
-### 9.2. Event contract minh họa
+### 9.2. Illustrative event contract
 
 ~~~yaml
 analytics_event_contract:
@@ -362,36 +362,36 @@ analytics_event_contract:
     approved_analytics_workspace_only: true
 ~~~
 
-### 9.3. Metadata và thời gian có thể tái nhận diện
+### 9.3. Metadata and timestamps can re-identify
 
-Một event không có user ID vẫn có thể liên kết qua precise timestamps, location, device fingerprint và chuỗi hành vi hiếm. Giảm độ phân giải và số chiều khi đủ cho metric; không tuyên bố “anonymous” chỉ vì bỏ email.
+An event without a user ID can still be linked via precise timestamps, location, device fingerprint, and rare behavioral sequences. Reduce resolution and dimensionality when sufficient for the metric; do not claim “anonymous” merely by omitting email.
 
-### 9.4. Không dùng preference signal do client tự gửi mà không kiểm tra
+### 9.4. Do not trust client-sent preference signals without verification
 
-Client có thể thông báo trạng thái lựa chọn theo quy trình phù hợp, nhưng server phải **diễn giải tín hiệu được xác minh theo policy**, scope và timing. Không đặt `purpose=fraud` hoặc `consent=true` do client khai làm chìa khóa mở quyền cho warehouse jobs.
+The client may report choice state through the appropriate flow, but the server must **interpret verified signals per policy**, scope, and timing. Do not treat client-declared `purpose=fraud` or `consent=true` as a key unlocking warehouse jobs.
 
-## 10. Purpose-aware access control: mục đích phải được thực thi, không chỉ khai báo
+## 10. Purpose-aware access control: purpose must be enforced, not just declared
 
-Một query có câu `WHERE purpose='approved'` không đủ nếu `purpose` là tham số do người gọi tự đặt. Hệ thống phải ràng buộc **actor/workload + action + data asset + tenant/row/field + purpose ID/version + recipient + retention** với một quyết định quyền lấy từ nguồn tin cậy.
+A query containing `WHERE purpose='approved'` is insufficient if `purpose` is a caller-supplied parameter. The system must bind **actor/workload + action + data asset + tenant/row/field + purpose ID/version + recipient + retention** to an authorization decision obtained from a trusted source.
 
-### 10.1. Ma trận điều kiện cho một analytics job
+### 10.1. Condition matrix for an analytics job
 
-| Chiều | Câu hỏi | Nguồn quyết định |
+| Dimension | Question | Decision source |
 |---|---|---|
-| Actor/workload | Job nào, ai chịu trách nhiệm? | Service identity, approved job owner |
-| Action | Read, transform, train, export hay share? | Action permission theo purpose |
-| Asset | Bảng, stream, feature hoặc file nào? | Data catalog và authorization |
-| Classification | Nhãn nguồn và output là gì? | Label registry + validation |
-| Row scope | Tenant/cohort/khoảng kỳ nào? | Trusted dataset policy |
-| Field scope | Những columns nào thật sự cần? | Versioned data contract |
-| Purpose | Mục đích đã được phê duyệt và còn hiệu lực? | Purpose registry + evidence |
-| Recipient | BI workspace/model/vendor nào? | Recipient approval |
-| Time scope | Query kỳ nào, retention còn đúng? | Approved window và policy |
-| Consent/preference | Điều kiện cần có còn hợp lệ nếu áp dụng? | Trusted signal service |
-| Volume/export | Có vượt budget hoặc thay đổi grain? | Cumulative quota/output policy |
-| Legal/hold | Có hạn chế hay ngoại lệ nào? | Current policy registry |
+| Actor/workload | Which job, and who is accountable? | Service identity, approved job owner |
+| Action | Read, transform, train, export, or share? | Action permission by purpose |
+| Asset | Which table, stream, feature, or file? | Data catalog and authorization |
+| Classification | What are the source and output labels? | Label registry + validation |
+| Row scope | Which tenant/cohort/period? | Trusted dataset policy |
+| Field scope | Which columns are truly needed? | Versioned data contract |
+| Purpose | Is the purpose approved and still active? | Purpose registry + evidence |
+| Recipient | Which BI workspace/model/vendor? | Recipient approval |
+| Time scope | Which period queried, and is retention valid? | Approved window and policy |
+| Consent/preference | Are required conditions still valid if applicable? | Trusted signal service |
+| Volume/export | Does it exceed budget or alter grain? | Cumulative quota/output policy |
+| Legal/hold | Are there restrictions or exceptions? | Current policy registry |
 
-### 10.2. Hợp đồng quyền là một ràng buộc có phiên bản
+### 10.2. Authorization contract is a versioned binding
 
 ~~~text
 allowed = authorize(
@@ -409,30 +409,30 @@ if not allowed:
     deny_before_query_and_record_minimal_security_event()
 ~~~
 
-Đây là giả mã. Không nên cho notebook tự gắn nhãn `approved_purpose` rồi chạy dưới một warehouse superuser. Khi mục đích bị suspended, role bị thu hồi hoặc contract thay đổi, các jobs định kỳ phải được re-evaluate.
+This is pseudocode. A notebook must not self-label `approved_purpose` and execute under a warehouse superuser. When a purpose is suspended, a role revoked, or a contract changed, scheduled jobs must be re-evaluated.
 
-### 10.3. RBAC, ABAC và purpose-based policies
+### 10.3. RBAC, ABAC, and purpose-based policies
 
-- **RBAC:** nhóm analyst hoặc service được quyền truy cập dataset/view nào.
-- **ABAC:** data classification, purpose, recipient, tenant, thời gian và môi trường.
-- **ReBAC/row relationships:** actor được xem các records thuộc đơn vị/assignment nào.
-- **Purpose-based controls:** một dataset có thể chỉ cho phép một nhóm xử lý nhất định, không cho raw export hoặc model training.
-- **Separation of duties:** người khai báo mục đích không tự phê duyệt mở data access ở use case nhạy cảm.
+- **RBAC:** which datasets/views an analyst group or service may access.
+- **ABAC:** data classification, purpose, recipient, tenant, time, and environment.
+- **ReBAC/row relationships:** which organizational units/assignments the actor may view records for.
+- **Purpose-based controls:** a dataset may allow only a specific processing group, prohibiting raw export or model training.
+- **Separation of duties:** the person declaring a purpose does not self-approve opening data access in sensitive use cases.
 
-Các lớp này bổ sung cho nhau. `FinanceAnalyst` không tự có quyền đọc mọi bảng chứa dữ liệu cá nhân của khách.
+These layers complement one another. `FinanceAnalyst` does not automatically have permission to read every table containing customer personal data.
 
-### 10.4. Purpose claims phải chống tự khai
+### 10.4. Purpose claims must resist self-assertion
 
-Token/claims nội bộ có thể mang purpose code hoặc approved case ref, nhưng issuer phải đáng tin, ký/xác thực và kiểm tra effective period/actor/asset. **Không tin request headers kiểu `X-Analytics-Purpose: anything`** do client hoặc script tự thêm để bỏ qua policy.
+Internal tokens/claims may carry a purpose code or approved case ref, but the issuer must be trusted, signed/verified, and checked for effective period/actor/asset. **Do not trust request headers such as `X-Analytics-Purpose: anything`** added by a client or script to bypass policy.
 
-## 11. SQL thực hành: aggregate tại nguồn thay vì đẩy raw data
+## 11. Practical SQL: aggregate at source instead of pushing raw data
 
-Một mục đích analytics có thể được triển khai dưới dạng **view/query có đúng grain và field set**, thay vì copy toàn bộ bảng sang lake rồi mới lọc.
+An analytics purpose can be implemented as a **view/query with the exact grain and field set**, instead of copying the entire table to a lake before filtering.
 
-### 11.1. Nguồn dữ liệu giả định
+### 11.1. Assumed data source
 
 ~~~sql
--- Schema minh họa, không phải migration chạy trực tiếp.
+-- Illustrative schema, not a directly runnable migration.
 CREATE TABLE shipments (
     shipment_id         BIGINT,
     tenant_id           BIGINT,
@@ -446,9 +446,9 @@ CREATE TABLE shipments (
 );
 ~~~
 
-Purpose `delivery_sla_weekly` chỉ cần đo giao đúng hạn theo tuần/vùng. Email và địa chỉ cụ thể không cần.
+Purpose `delivery_sla_weekly` only needs to measure on-time delivery by week/region. Email and exact address are not needed.
 
-### 11.2. SQL PostgreSQL minh họa
+### 11.2. Illustrative PostgreSQL SQL
 
 ~~~sql
 WITH eligible_shipments AS (
@@ -476,27 +476,27 @@ GROUP BY delivery_week, service_region_code
 ORDER BY delivery_week, service_region_code;
 ~~~
 
-Các điều kiện chỉ mang tính minh họa. Doanh nghiệp phải xác định cách đo SLA khi chuyển đổi timezone, phát lại giao hàng, hoàn đơn, partial delivery, múi giờ điểm đến, ngày hứa giao và trạng thái hoàn tất. Chỉ số sai nghiệp vụ vẫn có thể gây quyết định sai dù dữ liệu được giảm tối đa.
+These conditions are illustrative only. The business must define how SLA is measured across timezone conversions, redeliveries, returns, partial deliveries, destination timezones, promised dates, and completion states. Business-incorrect metrics can still drive bad decisions even when data is maximally minimized.
 
-### 11.3. Điều cần kiểm tra
+### 11.3. What to verify
 
-- `:trusted_tenant_id` lấy từ authorization, không phải input tùy ý.
-- Quyền nguồn có thể do view/RLS, scoped service identity hoặc policy engine thực thi.
-- `COUNT(DISTINCT shipment_id)` dựa trên grain đúng; không dùng `DISTINCT` mù quáng để chữa mọi lỗi JOIN.
-- Nếu output nhóm nhỏ có thể suy luận cá nhân, cần suppression/generalization/review.
-- Không có email/địa chỉ trong SELECT hoặc intermediate export.
-- Query chỉ dùng mốc thời gian cần thiết; không tạo raw dataset lịch sử vô hạn.
-- BI user không được có quyền đi vòng từ aggregate view sang base table.
+- `:trusted_tenant_id` comes from authorization, not arbitrary input.
+- Source permissions may be enforced by views/RLS, scoped service identity, or a policy engine.
+- `COUNT(DISTINCT shipment_id)` relies on the proper grain; do not use `DISTINCT` blindly to patch JOIN bugs.
+- If small-group outputs allow individual inference, suppression/generalization/review is required.
+- No email/address appears in SELECT or intermediate exports.
+- The query uses only the needed time window; do not create an unbounded raw historical dataset.
+- BI users must not have permissions to bypass the aggregate view to the base table.
 
-### 11.4. Tách compute metadata khỏi disclosure
+### 11.4. Separate compute metadata from disclosure
 
-Có thể log source rows scanned/bytes processed để kiểm soát chi phí mà không log raw rows. Output disclosure audit nên ghi **output schema, count, classification, recipient và mục đích**. Đừng suy “processed=2 triệu rows” là “đã xuất 2 triệu records”.
+Source rows scanned or bytes processed can be logged for cost control without logging raw rows. Output disclosure audits should record **output schema, count, classification, recipient, and purpose**. Do not equate “processed=2 million rows” with “2 million records exported.”
 
-## 12. Analytics warehouse, data marts và semantic layer
+## 12. Analytics warehouse, data marts, and semantic layer
 
-### 12.1. Dataset phục vụ một purpose cụ thể
+### 12.1. Datasets serving a specific purpose
 
-Thay vì một `all_customer_data` table cho mọi analyst, cân nhắc:
+Instead of a single `all_customer_data` table for all analysts, consider:
 
 ~~~text
 Operational sources
@@ -507,25 +507,25 @@ Operational sources
   -> approved BI semantic layer
 ~~~
 
-Mỗi data mart cần owner, labels, access, lineage, retention và output contract. Một warehouse có thể lưu raw source theo một use case cụ thể nhưng không được dùng đó làm quyền tự động cho mọi secondary use.
+Each data mart requires an owner, labels, access, lineage, retention, and an output contract. A warehouse may store raw sources for a specific use case, but that must not serve as automatic permission for every secondary use.
 
-### 12.2. Row-level, column-level và purpose scoping
+### 12.2. Row-level, column-level, and purpose scoping
 
-- Row-level security (RLS) hoặc những filters tin cậy giới hạn tenants/cohorts.
-- Column-level controls hoặc approved views giữ đúng fields theo purpose.
-- Định nghĩa metric/grain ở semantic layer giảm raw drill-through.
-- Separate permissions cho `view_aggregate`, `download_underlying_data`, `share_external` và `train_model`.
-- Query result cache, BI extract và scheduled report được đánh giá như những bản sao có thể liên kết.
+- Row-level security (RLS) or trusted filters restricting tenants/cohorts.
+- Column-level controls or approved views retaining only fields matching the purpose.
+- Metric/grain definitions in the semantic layer reducing raw drill-through.
+- Separate permissions for `view_aggregate`, `download_underlying_data`, `share_external`, and `train_model`.
+- Query result caches, BI extracts, and scheduled reports assessed as linkable copies.
 
-Không coi một filter UI là kiểm soát đủ nếu backend service role vẫn đọc full table và trả raw data ở endpoint khác.
+Do not treat a UI filter as sufficient control if a backend service role still reads the full table and returns raw data on another endpoint.
 
-### 12.3. Ngăn schema drift và permission drift
+### 12.3. Preventing schema drift and permission drift
 
-Khi upstream thêm `customer_income_band`, pipeline không được tự truyền field mới chỉ vì `SELECT *`. Khi team analyst được cấp thêm role, phải review những asset/outputs mới mà role đó có thể kết hợp, đặc biệt trong hệ đa tenant. **Purpose registry và contract version phải được dùng trong CI/CD và runtime, không chỉ làm tài liệu.**
+When upstream adds `customer_income_band`, pipelines must not silently propagate the new field merely due to `SELECT *`. When an analyst team is granted an additional role, review the new assets/outputs that role can combine, especially in multi-tenant systems. **Purpose registry and contract versions must be used in CI/CD and runtime, not merely as documentation.**
 
-### 12.4. Data lineage phải nêu mục đích xử lý
+### 12.4. Data lineage must state processing purpose
 
-Dòng lineage lý tưởng:
+Ideal lineage flow:
 
 ~~~text
 commerce.shipments.status
@@ -535,196 +535,196 @@ commerce.shipments.status
   -> logistics_approved_report
 ~~~
 
-Lineage cần đủ để biết field nào đi vào output nào và các downstream copies khi purpose retired hoặc có deletion request. Không buộc phải lưu nội dung cá nhân trong lineage, chỉ cần field/asset/opaque ref và policy metadata khi đủ.
+Lineage must be sufficient to trace which fields enter which outputs and downstream copies when a purpose is retired or a deletion request arrives. Personal contents need not be stored in lineage; field/asset/opaque refs and policy metadata are enough when sufficient.
 
-## 13. BI dashboard và quyền đối với dữ liệu dưới biểu đồ
+## 13. BI dashboards and permissions on data behind charts
 
-Một dashboard chỉ hiện tổng theo vùng có thể có nút **“Export underlying records”** trả cả rows gốc. Đây là thay đổi đáng kể về mức disclosure, không phải cùng một thao tác đọc báo cáo.
+A dashboard displaying only regional totals may still have an **“Export underlying records”** button returning full source rows. That is a significant change in disclosure level, not the same operation as reading a report.
 
-### 13.1. Các cấp độ truy cập
+### 13.1. Access levels
 
-| Cấp | Mục đích | Quyền và controls |
+| Level | Purpose | Permissions and controls |
 |---|---|---|
-| View aggregate | Nhìn KPI/metrics đã duyệt | View only, small-group review |
-| Drill by approved dimension | So sánh tuần/vùng/loại dịch vụ | Restrict dimensions, avoid re-identification |
-| View row-level details | Điều tra một cohort hợp lệ | Row/field scope, purpose/case |
-| Download underlying data | Tạo bản copy các records | Export permission, budget, recipient |
-| Share dashboard externally | Cho người nhận ngoài xem | Recipient/data contract review |
-| Export to CSV/XLSX | Tạo file dễ phân phối | Minimal fields, format scanning, retention |
-| Connect BI to external app | Đồng bộ ongoing data | Vendor contract, secondary use check |
+| View aggregate | View approved KPIs/metrics | View only, small-group review |
+| Drill by approved dimension | Compare week/region/service type | Restrict dimensions, avoid re-identification |
+| View row-level details | Investigate a valid cohort | Row/field scope, purpose/case |
+| Download underlying data | Create a copy of records | Export permission, budget, recipient |
+| Share dashboard externally | Allow external recipients to view | Recipient/data contract review |
+| Export to CSV/XLSX | Create easily distributed files | Minimal fields, format scanning, retention |
+| Connect BI to external app | Ongoing data synchronization | Vendor contract, secondary use check |
 
-### 13.2. Dashboard privacy không chỉ là ẩn cột
+### 13.2. Dashboard privacy is not just hiding columns
 
-Một analyst có thể phân nhóm theo nhiều chiều chi tiết và lọc tới một người ngay cả khi tên bị xóa. Cần review cardinality, differencing attacks ở mức thực tế, complementary suppression và nhóm nhỏ. Không tuyên bố một ngưỡng `COUNT >= 5` là bảo đảm ẩn danh phổ quát.
+An analyst can group by many detailed dimensions and filter down to a single individual even when names are removed. Review cardinality, practical differencing attacks, complementary suppression, and small groups. Do not declare a threshold like `COUNT >= 5` a universal anonymity guarantee.
 
-### 13.3. Saved extracts và scheduled reports
+### 13.3. Saved extracts and scheduled reports
 
-Một BI extract có thể tồn tại ngoài warehouse theo cache hoặc local download. Mục đích và retention phải đi theo **artifact và recipient**, không dừng ở SQL view. Scheduled reports cần review owner, audience, expiration, field changes và có cơ chế sunset khi mục đích kết thúc.
+A BI extract can persist outside the warehouse as a cache or local download. Purpose and retention must follow the **artifact and recipient**, not stop at the SQL view. Scheduled reports require review of owner, audience, expiration, and field changes, plus a sunset mechanism when the purpose ends.
 
-## 14. Khi nào dùng sampling, aggregation, pseudonymization và anonymization?
+## 14. When to use sampling, aggregation, pseudonymization, and anonymization?
 
-Các kỹ thuật này phục vụ mức giảm dữ liệu khác nhau. Chọn theo mục đích, rủi ro tái nhận diện và yêu cầu về độ chính xác thống kê.
+These techniques serve different levels of data reduction. Choose based on purpose, re-identification risk, and statistical accuracy requirements.
 
-| Kỹ thuật | Hữu ích khi | Giới hạn |
+| Technique | Useful when | Limitations |
 |---|---|---|
-| **Projection** | Chỉ vài cột cần | Vẫn có thể là dữ liệu cá nhân |
-| **Row filtering** | Chỉ kỳ/tenant/cohort cần | Cohort có thể là cá nhân |
-| **Aggregation** | Chỉ cần tổng/số lượng/tỷ lệ | Nhóm nhỏ và multiple queries có thể suy ngược |
-| **Bucketing/generalization** | Không cần vị trí/thời điểm chính xác | Có thể làm giảm độ chính xác |
-| **Sampling** | Ước lượng thống kê đủ tốt | Bias, rare groups, vẫn chứa dữ liệu cá nhân |
-| **Suppression** | Nhóm nhỏ/dễ nhận diện | Tính toán totals có thể suy ra giá trị bị ẩn |
-| **Pseudonymization** | Cần nối records tạm mà giảm định danh trực tiếp | Mapping/IDs bền vẫn là linkable |
-| **Tokenization** | Thay giá trị bằng token có quản trị | Token vault có quyền/retention |
-| **Differential privacy** | Thống kê cần kiểm soát rủi ro suy luận theo mô hình | Cần thiết kế privacy budget, utility, composition |
-| **Anonymization review** | Cần kết luận giảm khả năng nhận diện | Phụ thuộc attack model, dữ liệu phụ và bối cảnh |
+| **Projection** | Only a few columns are needed | Can still be personal data |
+| **Row filtering** | Only a period/tenant/cohort is needed | Cohort may be an individual |
+| **Aggregation** | Only sums/counts/rates are needed | Small groups and multiple queries can infer individuals |
+| **Bucketing/generalization** | Exact location/time is unnecessary | Can reduce precision |
+| **Sampling** | Statistical estimates suffice | Bias, rare groups, still contains personal data |
+| **Suppression** | Small/identifiable groups | Totals arithmetic can deduce hidden values |
+| **Pseudonymization** | Temporary record linkage needed while reducing direct identifiers | Mappings/persistent IDs remain linkable |
+| **Tokenization** | Replace values with governed tokens | Token vault has access/retention requirements |
+| **Differential privacy** | Statistics require model-based inference risk bounds | Requires privacy budget, utility, composition design |
+| **Anonymization review** | Need conclusion on reduced identifiability | Depends on attack model, auxiliary data, and context |
 
-### 14.1. Hash không tự biến PII thành anonymous
+### 14.1. Hashing does not automatically make PII anonymous
 
-Một email sau SHA-256 có thể bị dò qua từ điển giá trị phổ biến, và một stable hash vẫn liên kết các lần truy cập. HMAC với secret có thể giúp giảm khả năng đoán trực tiếp trong một số thiết kế, nhưng nếu key còn thì hệ thống vẫn có khả năng liên kết; việc dùng hash/HMAC phải có mục đích, key lifecycle, không tự tuyên bố ẩn danh hoàn toàn.
+An email after SHA-256 can be guessed via dictionaries of common values, and a stable hash still links sessions. HMAC with a secret can reduce direct guessing in some designs, but while the key exists the system retains linkability; using hash/HMAC requires purpose and key lifecycle management, never claiming full anonymity by itself.
 
-### 14.2. Differential privacy không phải chỉ thêm noise tùy ý
+### 14.2. Differential privacy is not arbitrary noise addition
 
-Một cơ chế DP cần định nghĩa adjacency, privacy loss parameters (ví dụ epsilon/delta tùy framework), composition qua nhiều truy vấn và kiểm tra utility; không thể thêm vài số ngẫu nhiên rồi tuyên bố privacy guarantee. Nếu tổ chức không có năng lực kiểm định phương pháp, dùng aggregate/generalization và review là lựa chọn cần được đánh giá theo use case.
+A DP mechanism requires defining adjacency, privacy loss parameters (e.g., epsilon/delta depending on framework), composition across queries, and utility validation; one cannot add a few random numbers and claim a privacy guarantee. If the organization lacks the capability to validate the method, aggregation/generalization and review are options to evaluate per use case.
 
-### 14.3. Accuracy và fairness vẫn quan trọng
+### 14.3. Accuracy and fairness remain important
 
-Minimization không có nghĩa làm sai chỉ số. Sampling thiếu nhóm thiểu số có thể tạo kết luận méo; suppression quá nhiều có thể mất khả năng đánh giá chất lượng dịch vụ. Cần cân bằng utility, thiên lệch và rủi ro, với quyết định được ghi nhận theo purpose.
+Minimization does not mean distorting metrics. Sampling that under-represents minority groups can skew conclusions; excessive suppression can eliminate the ability to evaluate service quality. Balance utility, bias, and risk, with decisions documented per purpose.
 
-## 15. Purpose creep: phát hiện và ngăn mục đích trôi dạt
+## 15. Purpose creep: detecting and preventing purpose drift
 
-**Purpose creep** xảy ra khi dữ liệu được dùng ngày càng rộng hơn mục đích đã xác định mà không có đánh giá/authorization thích hợp.
+**Purpose creep** occurs when data is used progressively more broadly than the defined purpose without proper review/authorization.
 
-### 15.1. Các dạng phổ biến
+### 15.1. Common forms
 
-1. **Field creep:** thêm địa chỉ/phone vào event chỉ vì SDK hỗ trợ.
-2. **Granularity creep:** từ KPI vùng/tuần sang hành vi từng người/phút.
-3. **Temporal creep:** từ dữ liệu 30 ngày sang toàn bộ lịch sử.
-4. **Recipient creep:** từ BI nội bộ sang vendor/ad network.
-5. **Feature creep:** dùng dữ liệu support để xây hồ sơ marketing.
-6. **Model creep:** analytics dataset được dùng làm tập training AI không có review.
-7. **Retention creep:** raw stage không xóa khi job xong.
-8. **Tenant creep:** dùng role rộng để phân tích data nhiều tenants.
-9. **Join creep:** kết hợp datasets làm tăng khả năng suy luận danh tính.
-10. **Decision creep:** báo cáo thống kê chuyển thành quyết định tự động tác động từng cá nhân.
+1. **Field creep:** adding address/phone to events just because the SDK supports it.
+2. **Granularity creep:** shifting from regional/weekly KPIs to per-person/per-minute behavior.
+3. **Temporal creep:** expanding from 30 days of data to full history.
+4. **Recipient creep:** moving from internal BI to an ad network/vendor.
+5. **Feature creep:** using support data to build marketing profiles.
+6. **Model creep:** an analytics dataset used as an AI training set without review.
+7. **Retention creep:** raw staging not deleted when the job completes.
+8. **Tenant creep:** using a broad role to analyze multi-tenant data.
+9. **Join creep:** combining datasets in ways that increase identity inference.
+10. **Decision creep:** statistical reports turning into automated decisions affecting individuals.
 
 ### 15.2. Change-impact checklist
 
-| Thay đổi | Câu hỏi phải hỏi lại |
+| Change | Questions to re-ask |
 |---|---|
-| Thêm field | Field có cần cho metric và đúng purpose? |
-| Đổi metric | Có thay cách dùng dữ liệu hoặc làm phát sinh profiling? |
-| Thêm recipient | Điều kiện chia sẻ, vendor, region, retention có còn hợp lệ? |
-| Dùng warehouse raw | Có entitlement riêng, fields/rows/grain đúng không? |
-| Tăng retention | Cơ sở giữ mới, risk và backup có phù hợp? |
-| Chuyển sang AI training | Đây có phải purpose mới; training copies/model artifacts quản trị ra sao? |
-| Thêm user-level dashboard | Có thay từ aggregate sang profiling? |
-| Đổi SDK | Auto collection, subprocessors, event destinations thay đổi? |
-| Liên kết datasets | Rủi ro identity linkage và group inference? |
-| Consent/preference change | Scope hoạt động hoặc các bản copy nào bị ảnh hưởng? |
+| Add field | Is the field necessary for the metric and within purpose? |
+| Change metric | Does it alter data usage or introduce profiling? |
+| Add recipient | Are sharing conditions, vendor, region, and retention still valid? |
+| Use raw warehouse | Is there separate entitlement and right fields/rows/grain? |
+| Increase retention | Do the new basis, risk, and backups remain appropriate? |
+| Shift to AI training | Is this a new purpose; how are training copies/model artifacts governed? |
+| Add user-level dashboard | Does this shift from aggregate to profiling? |
+| Change SDK | Did auto-collection, subprocessors, or event destinations change? |
+| Link datasets | What are the identity linkage and group inference risks? |
+| Consent/preference change | Which active scopes or copies are affected? |
 
-### 15.3. Không “hợp thức hóa” sau khi đã dùng sai
+### 15.3. Do not “retroactively legitimize” misuse
 
-Một query đã gửi dữ liệu tới bên nhận ngoài rồi mới xin approval không tương đương với kiểm tra trước khi chuyển. Cần đánh giá impact, containment, copy inventory, remediation và process fix; không đơn thuần sửa purpose registry để che lịch sử.
+A query that has already sent data to an external recipient before requesting approval is not equivalent to a pre-transfer check. Conduct impact assessment, containment, copy inventory, remediation, and process fixes; do not merely edit the purpose registry to cover history.
 
-## 16. AI là một mục đích khác với analytics mặc định
+## 16. AI is a distinct purpose from default analytics
 
-“Dùng cho AI” không phải quyền tổng quát để lấy tất cả dữ liệu. Cần phân biệt:
+“Use for AI” is not a blanket right to take all data. Distinguish:
 
-| Hoạt động AI | Dữ liệu có thể dùng | Vấn đề mục đích |
+| AI activity | Usable data | Purpose issues |
 |---|---|---|
-| Prompt inference | Context tối thiểu phục vụ request | Ai gọi, provider, retention, tool outputs |
-| RAG indexing | Documents/chunks phục vụ truy xuất | Nguồn tài liệu, permission, copies |
-| Embeddings | Text/features phái sinh có thể liên kết | Lineage, vector metadata, purpose |
-| Model evaluation | Labeled test examples, synthetic khi phù hợp | Data rights, annotation, evaluation outputs |
-| Model training/fine-tuning | Training examples | Purpose riêng, provenance, model lifecycle |
+| Prompt inference | Minimal context serving the request | Caller, provider, retention, tool outputs |
+| RAG indexing | Documents/chunks for retrieval | Document source, permissions, copies |
+| Embeddings | Linkable derived text/features | Lineage, vector metadata, purpose |
+| Model evaluation | Labeled test examples, synthetic where suitable | Data rights, annotation, evaluation outputs |
+| Model training/fine-tuning | Training examples | Dedicated purpose, provenance, model lifecycle |
 | Feature engineering | Per-user/tenant feature vectors | Profiling, inference, reuse |
-| Fraud prediction | Indicators theo use case đã duyệt | False positives, fairness, sensitive features |
-| Recommendation systems | Preferences/behavioral features được phép | Personalization scope, recipient, user choices |
+| Fraud prediction | Indicators for approved use case | False positives, fairness, sensitive features |
+| Recommendation systems | Permitted preferences/behavioral features | Personalization scope, recipient, user choices |
 | AI analytics summary | Aggregate reports | Prompt leakage, provider processing, citation/grounding |
 
-### 16.1. Input analytics không tự được phép làm training data
+### 16.1. Analytics inputs are not automatically permitted as training data
 
-Một warehouse chứa historical customer events để tính tỷ lệ checkout không tự cho phép copy events đó vào tập fine-tune. Training có thể tạo **bản sao mới có vòng đời khác**; mô hình có thể ghi nhớ hoặc tái hiện thông tin nhất định trong các trường hợp. Cần data provenance, purpose review, minimization, provider terms, retention, access và evaluation rủi ro cụ thể.
+A warehouse holding historical customer events to compute checkout rates does not automatically permit copying those events into a fine-tuning set. Training can create **new copies with different lifecycles**; models may memorize training content, and deleting source records does not automatically remove influence from model weights.
 
-### 16.2. Prompt và tool response vẫn là data transfers
+### 16.2. Prompts and tool responses are still data transfers
 
-Một công cụ AI được phép tóm tắt tỷ lệ hoàn thành đơn không cần nhận 20.000 hồ sơ liên hệ. Prefer aggregate/query kết quả đã scope, không chèn raw customer JSON vào context. Prompt body, provider logs, RAG cache, evaluations và traces cũng là recipients/copies cần quản trị.
+An AI tool authorized to summarize order completion rates does not need 20,000 contact profiles. Prefer scoped aggregates/query results rather than inserting raw customer JSON into context. Prompt bodies, provider logs, RAG caches, evaluations, and traces are also recipients/copies requiring governance.
 
-### 16.3. RAG không tự thực thi quyền nguồn
+### 16.3. RAG does not automatically enforce source permissions
 
-Document index hoặc vector store cần lưu/kiểm tra ACL, tenant/purpose tags và permission changes. Một user có quyền hỏi chatbot không được tự lấy tài liệu bên ngoài assignment. Nếu document bị xóa/hạn chế, raw chunks, embeddings, metadata, caches, exports và restore snapshots phải được đánh giá theo deletion policy, không chỉ xóa một vector record.
+A document index or vector store must store/check ACLs, tenant/purpose tags, and permission changes. A user authorized to query a chatbot must not automatically pull documents outside their assignment. If a document is deleted/restricted, raw chunks, embeddings, metadata, caches, exports, and restore snapshots must be assessed under deletion policy, not just deleting a single vector record.
 
-### 16.4. Tác động quyết định trên từng người
+### 16.4. Decision impact on individuals
 
-Một bảng aggregate phục vụ vận hành khác với mô hình phân loại hoặc xếp hạng từng khách. Khi output ảnh hưởng cá nhân, cần review phù hợp về rủi ro, độ chính xác, fairness, explanation/appeal nếu áp dụng và mục đích dùng output; không suy rằng có dataset analytics thì được dùng làm hệ thống quyết định tự động.
+An operational aggregate table differs from a model classifying or ranking individual customers. When outputs affect individuals, conduct appropriate review of risk, accuracy, fairness, explanation/appeal where applicable, and output purpose; do not infer that having an analytics dataset permits using it as an automated decision system.
 
-## 17. Third-party analytics, SDK và bên nhận dữ liệu
+## 17. Third-party analytics, SDKs, and data recipients
 
-### 17.1. Data recipient không chỉ là tên nhà cung cấp
+### 17.1. A data recipient is more than a vendor name
 
-Một vendor có thể có tài khoản enterprise và tài khoản cá nhân, nhiều regions, subprocessors, event pipelines và retention khác nhau. Cần ghi cụ thể:
+A vendor may have enterprise and personal accounts, multiple regions, subprocessors, event pipelines, and different retentions. Specify concretely:
 
-- Provider/service và tài khoản/tenant dự kiến.
-- Dữ liệu loại gì, field/schema nào, mục đích và processing roles.
-- Region/location/cross-border flow nếu liên quan.
-- Retention, deletion API, onward transfer và subprocessor controls.
-- Quyền vendor operator và truy cập support.
-- Có dùng dữ liệu cho training, product improvement hay quảng cáo của vendor không?
-- Có tùy chọn disable auto data collection hoặc model training khi cần?
-- Copy inventory/evidence khi dừng hợp đồng và đổi purpose.
+- Intended provider/service and account/tenant.
+- Data types, fields/schemas, purpose, and processing roles.
+- Region/location/cross-border flows where relevant.
+- Retention, deletion APIs, onward transfers, and subprocessor controls.
+- Vendor operator privileges and support access.
+- Whether data is used for vendor training, product improvement, or advertising.
+- Options to disable auto data collection or model training where needed.
+- Copy inventory/evidence upon contract termination and purpose change.
 
-### 17.2. Không mặc định “analytics là internal”
+### 17.2. Do not assume “analytics is internal”
 
-Một SDK được nhúng trong app có thể gửi dữ liệu ra môi trường do bên thứ ba quản lý. Dù dashboard do nhân viên nội bộ xem, dữ liệu vẫn có thể đã chuyển tới vendor. Đánh giá data flow từ client/network, không chỉ domain dashboard.
+An SDK embedded in an app can send data to a third-party-managed environment. Even if dashboards are viewed only by internal staff, data may already have transferred to a vendor. Evaluate data flow from the client/network, not only the dashboard domain.
 
-### 17.3. Đích được phê duyệt không cho phép mọi trường
+### 17.3. An approved destination does not authorize every field
 
-Một vendor được duyệt cho `checkout_funnel_aggregate` không mặc nhiên được nhận email và address của cùng người. Contract phải kiểm soát **field + subject/tenant scope + cadence + recipient + retention**, đồng thời monitoring schema drift.
+A vendor approved for `checkout_funnel_aggregate` is not automatically authorized to receive email and address for the same individuals. Contracts must control **field + subject/tenant scope + cadence + recipient + retention**, while monitoring schema drift.
 
-### 17.4. Có thể giảm dữ liệu trước khi chia sẻ
+### 17.4. Reduce data before sharing
 
-Nếu mục tiêu chỉ là đo xu hướng, cân nhắc tổng hợp tại nguồn rồi gửi bảng counts/tỷ lệ theo grain được duyệt. Không đưa toàn bộ events kèm stable user identifiers cho vendor chỉ vì API vendor hoạt động thuận tiện hơn.
+If the goal is merely measuring trends, consider aggregating at source and sending counts/rates at the approved grain. Do not send full events with stable user identifiers to a vendor merely because the vendor API is more convenient.
 
-## 18. Retention của raw analytics, aggregates và AI artifacts
+## 18. Retention of raw analytics, aggregates, and AI artifacts
 
-Retention nên được thiết kế **theo purpose và từng representation**, không cho toàn bộ data lake một TTL duy nhất.
+Retention should be designed **by purpose and by representation**, not by assigning a single TTL to the entire data lake.
 
-| Lớp dữ liệu | Ví dụ | Vấn đề retention |
+| Data layer | Example | Retention issues |
 |---|---|---|
-| Raw event stream | Checkout/user events | Chỉ cần cửa sổ replay/ingestion hợp lệ |
-| Bronze/ingestion | Landing files | Nguy cơ copy thô/PII |
-| Transformation intermediate | Join/dedup tables | Có thể không cần giữ sau job |
+| Raw event stream | Checkout/user events | Needs only valid replay/ingestion window |
+| Bronze/ingestion | Landing files | Risk of raw copies/PII |
+| Transformation intermediate | Join/dedup tables | May not need retention after job |
 | Approved analytic fact | Purpose-scoped fact table | Owner, access, metric windows |
-| Aggregate dashboard | Tuần/vùng/loại dịch vụ | Đánh giá small-group, retention riêng |
+| Aggregate dashboard | Week/region/service type | Small-group review, separate retention |
 | Notebook/checkpoint | Analyst CSV/dataframe snapshots | Shadow copies, local exports |
-| Feature store | User/tenant features | Profiling và deletion/refresh |
+| Feature store | User/tenant features | Profiling and deletion/refresh |
 | Model training set | Examples/labels | Purpose, provenance, rollback |
-| Trained model | Parameters/artifacts | Không thể suy ra xóa raw là model “quên” |
-| RAG index | Chunks/embeddings/metadata | ACL và deletion lineage |
-| Alert/audit logs | Policy decisions, data access | Security purpose riêng |
-| Warehouse/backup snapshots | Recovery copies | Restore gate và disposal |
+| Trained model | Parameters/artifacts | Cannot infer raw deletion “forgets” in model |
+| RAG index | Chunks/embeddings/metadata | ACL and deletion lineage |
+| Alert/audit logs | Policy decisions, data access | Separate security purpose |
+| Warehouse/backup snapshots | Recovery copies | Restore gate and disposal |
 
-### 18.1. Purpose kết thúc thì xử lý thế nào?
+### 18.1. What happens when a purpose ends?
 
-Một purpose retired nên dừng collection/jobs, thu hồi grants, rà scheduled reports, vendor pipelines, feature stores, notebook copies và exports; sau đó đánh giá disposition của từng representation theo retention/hold và căn cứ khác (nếu có). Không tự xóa data thuộc một mục đích độc lập hợp lệ khác, nhưng cũng không giữ nguyên full raw data “cho dự án tương lai”.
+A retired purpose should stop collection/jobs, revoke grants, review scheduled reports, vendor pipelines, feature stores, notebook copies, and exports; then assess disposition of each representation per retention/holds and other bases (if any). Do not automatically delete data belonging to another valid independent purpose, nor retain full raw data “for future projects.”
 
-### 18.2. Xóa dữ liệu chủ thể trong analytics
+### 18.2. Subject data deletion in analytics
 
-Khi có yêu cầu xóa/hạn chế hợp lệ, phải kiểm tra dữ liệu nào còn **liên kết với chủ thể**: row-level events, token mappings, cohorts, derived features, embeddings và reports. Một aggregate thật sự không còn liên kết có thể có xử lý khác tùy đánh giá, không phải mặc định xóa hoặc mặc định giữ.
+When a valid deletion/restriction request arrives, inspect which data remains **linked to the subject**: row-level events, token mappings, cohorts, derived features, embeddings, and reports. A genuinely non-linkable aggregate may be handled differently depending on assessment—neither automatically deleted nor automatically kept.
 
-### 18.3. Backup restore có thể hồi sinh dữ liệu cũ
+### 18.3. Backup restores can resurrect old data
 
-Một snapshot warehouse trước quyết định deletion có thể tái tạo rows, indexes hoặc features đã xóa. Recovery cần restore vào vùng hạn quyền, apply current deletion/restriction ledger, kiểm tra ACL/labels, rồi mới cho analytics jobs và người dùng query.
+A warehouse snapshot predating a deletion decision can recreate deleted rows, indexes, or features. Recovery must restore into a restricted zone, apply the current deletion/restriction ledger, verify ACLs/labels, and only then allow analytics jobs and user queries.
 
-### 18.4. Không hứa unlearning từ thao tác xóa một file
+### 18.4. Do not promise unlearning from deleting a single file
 
-Xóa một training CSV hoặc vector không tự chứng minh mô hình AI đã loại bỏ thông tin đó. Cần quy trình đánh giá model artifacts/training lineage, khả năng xử lý của provider, retraining/unlearning khi có cơ sở và thông báo hạn chế kỹ thuật trung thực.
+Deleting a training CSV or vector does not prove an AI model has removed that information. Require a process to evaluate model artifacts/training lineage, provider capabilities, retraining/unlearning when warranted, and honest communication of technical limitations.
 
-## 19. Mục đích phân tích và quyền riêng tư của log/telemetry
+## 19. Analytics purpose and log/telemetry privacy
 
-Đừng nhầm **security event logging** với **product analytics**. Một security log có thể cần cho điều tra các truy cập trái phép, còn product analytics có thể phục vụ tối ưu trải nghiệm. Mục đích xử lý khác nhau dẫn tới field access, retention, sampling và recipient khác nhau.
+Do not confuse **security event logging** with **product analytics**. A security log may be needed to investigate unauthorized access, whereas product analytics may serve experience optimization. Different processing purposes entail different field access, retention, sampling, and recipients.
 
-### 19.1. Ví dụ hai luồng events
+### 19.1. Example of two event streams
 
 ~~~text
 Security event:
@@ -738,58 +738,58 @@ Product analytics event:
   -> approved product metrics warehouse
 ~~~
 
-Không chuyển toàn bộ SIEM security logs sang marketing BI vì “có event đã phân tích được”; cũng không dùng product SDK logs như bằng chứng độ tin cậy cao cho một hành động admin nếu source identity chưa xác minh.
+Do not forward all SIEM security logs to marketing BI simply because “events are already analyzable”; nor use product SDK logs as high-assurance evidence of an admin action when source identity is unverified.
 
-### 19.2. Trace/log sampling khác audit
+### 19.2. Trace/log sampling differs from audit
 
-Sampling diagnostic spans có thể hợp lý vì chi phí; high-assurance audit events như cấp quyền, xóa dữ liệu và KMS grants có thể cần completeness. Cả hai vẫn phải tối thiểu hóa dữ liệu. `trace_id` hay stable device ID không tự anonymous nếu liên kết qua hệ thống khác.
+Sampling diagnostic spans may be reasonable for cost; high-assurance audit events such as permission grants, data deletion, and KMS grants may require completeness. Both must still minimize data. `trace_id` or a stable device ID is not automatically anonymous if linkable across systems.
 
-### 19.3. Log analytics cũng có bản sao
+### 19.3. Log analytics also creates copies
 
-Một analyst query SIEM xuất file CSV của user events có thể tạo dữ liệu nhạy cảm ngoài security purpose. Security dashboard visibility khác quyền export raw logs. Phải có recipient/volume/retention controls và audit trên chính hệ thống quan sát.
+An analyst querying a SIEM and exporting a CSV of user events can create sensitive data outside the security purpose. Security dashboard visibility differs from raw log export rights. Enforce recipient/volume/retention controls and audit on the observability system itself.
 
-## 20. Quy trình phê duyệt khi thay đổi analytics purpose
+## 20. Approval workflow when an analytics purpose changes
 
-Một use case đã vận hành ổn định có thể thay đổi theo thời gian: KPI mới, team mới, vendor mới, dữ liệu nhạy cảm mới hoặc chuyển sang AI. Không nên coi mỗi thay đổi là nhỏ chỉ vì không sửa bảng nguồn.
+An operational use case can evolve over time: new KPI, new team, new vendor, new sensitive data, or a shift to AI. Do not treat every change as minor merely because source tables are unchanged.
 
-### 20.1. Các bước review có căn cứ
+### 20.1. Justified review steps
 
-1. **Ghi rõ đề xuất thay đổi:** business question, mục đích mới/được mở rộng, người dùng quyết định.
-2. **So sánh với hợp đồng hiện tại:** trường, rows, grain, time, output, recipient, classification.
-3. **Tìm nguồn và provenance:** dữ liệu thu thập ban đầu với thông tin/điều kiện gì.
-4. **Đánh giá basis/notice/preference:** điều kiện nào phải cập nhật theo chính sách và pháp luật áp dụng.
-5. **Đánh giá rủi ro:** profiling, khả năng suy luận, discrimination, vendor, retention, cross-tenant.
-6. **Đề xuất minimization:** aggregate, generalize, allowlist, synthetic data, limited cohorts.
-7. **Duyệt purpose/version và owners:** thay vì để notebook self-approve.
-8. **Thay data contracts/policies:** schema, ACLs, pipeline gates, recipients, retention.
-9. **Kiểm thử trước khi rollout:** denied cases, schema drift, wrong tenant, deleted subjects, small groups.
-10. **Ghi event và review hậu kiểm:** quyết định, thời điểm hiệu lực, affected copies, rollback.
+1. **Document the proposed change:** business question, new/expanded purpose, decision consumers.
+2. **Compare with current contract:** fields, rows, grain, time, output, recipient, classification.
+3. **Trace source and provenance:** what notice/conditions governed initial collection.
+4. **Assess basis/notice/preference:** what conditions must be updated per policy and applicable law.
+5. **Assess risk:** profiling, inference capability, discrimination, vendor, retention, cross-tenant.
+6. **Propose minimization:** aggregation, generalization, allowlists, synthetic data, limited cohorts.
+7. **Approve purpose/version and owners:** rather than letting notebooks self-approve.
+8. **Update data contracts/policies:** schemas, ACLs, pipeline gates, recipients, retention.
+9. **Test before rollout:** denied cases, schema drift, wrong tenant, deleted subjects, small groups.
+10. **Record events and post-change review:** decision, effective time, affected copies, rollback.
 
-### 20.2. Phân biệt sửa metric và mục đích mới
+### 20.2. Distinguishing metric fixes from a new purpose
 
-| Thay đổi | Có thể là điều chỉnh trong purpose hiện tại? | Vì sao phải xem xét |
+| Change | Potentially an adjustment within current purpose? | Why review is needed |
 |---|---|---|
-| Sửa công thức tỷ lệ hoàn thành | Có thể, nếu vẫn cùng scope và recipients | Kiểm tra accuracy và source fields |
-| Đổi từ tuần sang ngày | Cần đánh giá grain/small group | Rủi ro suy luận tăng |
-| Thêm customer email | Có thể là mở rộng đáng kể | Field không cần cho aggregate |
-| Gửi báo cáo cho vendor | Recipient mới | Data transfer và contract |
-| Training recommendation model | Thường khác bản chất báo cáo aggregate | Training purpose/model artifact |
-| Thêm tenant ngoài quyền | Không được tự coi cùng purpose | Cross-tenant authorization |
-| Kéo retention lên nhiều năm | Review bắt buộc | Storage/copies/lifecycle |
-| Dùng BI extract để chạy quảng cáo | New purpose/use | Không kế thừa từ BI reporting |
-| Thay SDK có auto-capture | Review collection | Fields/vendor/region thay đổi |
+| Fix completion rate formula | Possibly, if same scope and recipients | Verify accuracy and source fields |
+| Change from weekly to daily | Needs grain/small-group assessment | Inference risk increases |
+| Add customer email | Likely significant expansion | Field not needed for aggregates |
+| Send report to vendor | New recipient | Data transfer and contract |
+| Train recommendation model | Typically differs in nature from aggregate reporting | Training purpose/model artifact |
+| Add unauthorized tenant | Cannot be treated as same purpose | Cross-tenant authorization |
+| Extend retention by years | Mandatory review | Storage/copies/lifecycle |
+| Use BI extract to run ads | New purpose/use | Not inherited from BI reporting |
+| Switch to SDK with auto-capture | Collection review | Fields/vendor/region changed |
 
-### 20.3. Đánh giá tương thích thay vì “đã ở trong data lake”
+### 20.3. Compatibility assessment instead of “already in the data lake”
 
-Nếu có một use case thứ cấp được đề xuất, đưa nó qua compatibility assessment theo khung được tổ chức phê duyệt. Không tự áp kết luận pháp lý chung. Kết quả có thể là **approved within existing purpose**, **new purpose review required**, **additional safeguards required**, **not allowed**, hoặc **insufficient information**.
+If a secondary use case is proposed, pass it through a compatibility assessment under an organization-approved framework. Do not apply a generic legal conclusion automatically. Outcomes may be **approved within existing purpose**, **new purpose review required**, **additional safeguards required**, **not allowed**, or **insufficient information**.
 
-### 20.4. Thời gian hiệu lực và dữ liệu lịch sử
+### 20.4. Effective time and historical data
 
-Một approval mới không mặc nhiên cho phép xử lý lại toàn bộ dữ liệu lịch sử. Cần quyết định **từ mốc nào** dữ liệu được dùng, có thể áp vào dữ liệu đã thu trước đó hay không, điều kiện lựa chọn của chủ thể và retention histories. Scheduled jobs chạy theo v1 cần được đánh giá khi v2 phát hành, tránh tự join với data mà policy mới không cho phép.
+A new approval does not automatically permit reprocessing all historical data. Decide **from what timestamp** data may be used, whether it applies to previously collected data, subject choice conditions, and retention histories. Scheduled jobs running under v1 must be evaluated when v2 is released, avoiding accidental joins with data disallowed by the new policy.
 
-## 21. Policy as code: enforcement analytics purpose
+## 21. Policy as code: enforcing analytics purpose
 
-Chính sách YAML dưới đây minh họa cấu trúc một **purpose-aware analytics gateway**. Đây là DSL cho thiết kế và kiểm thử, **không phải cú pháp được hỗ trợ trực tiếp bởi warehouse, Spark, dbt, Spring Boot hoặc một policy engine cụ thể**.
+The YAML policy below illustrates the structure of a **purpose-aware analytics gateway**. It is a DSL for design and testing, **not syntax directly supported by any specific warehouse, Spark, dbt, Spring Boot, or policy engine**.
 
 ~~~yaml
 analytics_purpose_policy_set:
@@ -899,19 +899,19 @@ analytics_purpose_policy_set:
     - new_data_copy_or_backup
 ~~~
 
-### 21.1. Precedence và quyết định quyền
+### 21.1. Precedence and authorization decisions
 
-Nếu một rule cho phép `delivery_sla_weekly` nhưng actor không có quyền tenant A, kết quả vẫn phải deny. Không để một tag `approved_purpose` ghi đè **hard deny** về tenant hoặc trường cấm. Các trường như `fields_allowlist` chỉ là khai báo; code/view/query compiler phải enforce thật.
+If a rule allows `delivery_sla_weekly` but the actor lacks permission for tenant A, the result must still be deny. Never let an `approved_purpose` tag override a **hard deny** on tenant or prohibited fields. Fields such as `fields_allowlist` are declarative only; code/views/query compilers must actually enforce them.
 
-### 21.2. Analytics policy có thể bị sai nếu tự kiểm tra
+### 21.2. Analytics policy fails if self-checked
 
-Một pipeline tự khai `policy_version=latest` hoặc `classification=public` không phải bằng chứng tuân thủ. Quyết định nên đến từ registry/engine đáng tin, có version, audit và tests. Những tasks không đủ context phải `REVIEW_REQUIRED` thay vì chạy với scope full data.
+A pipeline self-declaring `policy_version=latest` or `classification=public` is not compliance evidence. Decisions must come from a trusted registry/engine that is versioned, audited, and tested. Tasks lacking sufficient context must yield `REVIEW_REQUIRED` instead of running with full-data scope.
 
-### 21.3. Kiểm soát cả output
+### 21.3. Controlling outputs as well
 
-Một query đúng fields và rows có thể tạo output nhạy cảm mới: inferential score, small-group aggregate hoặc kết quả join liên kết định danh. Cần **output classification**, recipient gate và retention riêng, không chỉ kiểm tra input.
+A query with valid fields and rows can still generate a newly sensitive output: an inferential score, a small-group aggregate, or an identity-linking join result. Require **output classification**, recipient gates, and dedicated retention, not just input checks.
 
-## 22. Kiến trúc thực thi mục đích trong pipeline
+## 22. Architecture for purpose enforcement in pipelines
 
 ~~~mermaid
 flowchart TD
@@ -919,18 +919,18 @@ flowchart TD
   B --> C["Resolve active purpose version<br/>and approved recipient"]
   C --> D["Authorize asset, tenant,<br/>row/field/time scope"]
   D --> E{"All required conditions pass?"}
-  E -->|"Không"| X["Deny/review<br/>minimal security audit"]
-  E -->|"Có"| F["Compile query from<br/>approved data contract"]
+  E -->|"No"| X["Deny/review<br/>minimal security audit"]
+  E -->|"Yes"| F["Compile query from<br/>approved data contract"]
   F --> G["Compute in restricted environment<br/>minimize intermediate copies"]
   G --> H["Validate output schema,<br/>grain/classification/volume"]
   H --> I{"Result within approved purpose?"}
-  I -->|"Không"| Q["Quarantine/review/cleanup"]
-  I -->|"Có"| J["Publish to approved data mart<br/>or recipient"]
+  I -->|"No"| Q["Quarantine/review/cleanup"]
+  I -->|"Yes"| J["Publish to approved data mart<br/>or recipient"]
   J --> K["Track lineage, retention,<br/>deletion and copy register"]
   K --> L["Monitor drift and<br/>trigger purpose re-review"]
 ~~~
 
-### 22.1. Pseudocode gateway
+### 22.1. Gateway pseudocode
 
 ~~~text
 function executeAnalyticsJob(request, workloadIdentity):
@@ -994,21 +994,21 @@ function executeAnalyticsJob(request, workloadIdentity):
     return approvedResultReference()
 ~~~
 
-Đây là **giả mã**, không phải API thật. Một engine thực tế phải xử lý concurrency, retries, pending approvals, policy changes, large streaming results, cleanup và failover. Không chỉ dựa vào preflight estimate: nếu actual output có fields/rows ngoài scope hoặc bên nhận thay đổi, phải dừng release.
+This is **pseudocode**, not a real API. A real engine must handle concurrency, retries, pending approvals, policy changes, large streaming results, cleanup, and failover. Do not rely solely on preflight estimates: if actual output has out-of-scope fields/rows or the recipient changed, release must stop.
 
-### 22.2. Data contract thay vì tùy ý gửi query raw
+### 22.2. Data contracts instead of arbitrary raw queries
 
-Một job dạng `SELECT * FROM customers` nên bị từ chối nếu mục đích chỉ cho phép aggregate. Nếu tổ chức cần SQL tùy biến cho nghiên cứu có căn cứ, sử dụng **restricted workspace**, approved views, query review, output validation và recipient controls; không mở unrestricted SQL admin cho mọi analyst.
+A job like `SELECT * FROM customers` should be rejected if the purpose allows only aggregation. If the organization needs custom SQL for justified research, use a **restricted workspace**, approved views, query review, output validation, and recipient controls; do not grant unrestricted SQL admin to every analyst.
 
-### 22.3. Retention phải được đăng ký khi tạo bản copy
+### 22.3. Retention must be registered when creating copies
 
-Khi publish bảng phân tích hoặc model dataset, lưu purpose ID/version, owner, source lineage, dataset classification, creation time, retention policy, approved recipients và deletion mechanism. Không để đến cuối kỳ mới tìm những files đã export trong laptops, notebooks hoặc SaaS.
+When publishing an analytics table or model dataset, record purpose ID/version, owner, source lineage, dataset classification, creation time, retention policy, approved recipients, and deletion mechanism. Do not wait until end-of-life to hunt down exported files on laptops, notebooks, or SaaS tools.
 
-## 23. Audit sự tuân thủ mục đích mà không ghi thêm raw dữ liệu
+## 23. Auditing purpose compliance without logging more raw data
 
-Analytics policy decisions và data transfers nên được audit để phát hiện purpose creep, nhưng audit không phải bản export thứ hai của dataset.
+Analytics policy decisions and data transfers should be audited to detect purpose creep, but the audit trail must not become a second export of the dataset.
 
-### 23.1. Sự kiện minh họa
+### 23.1. Illustrative event
 
 ~~~yaml
 analytics_policy_event:
@@ -1048,51 +1048,51 @@ analytics_policy_event:
     secret_or_token_logged: false
 ~~~
 
-Các giá trị ví dụ không chứng minh input/output đạt ẩn danh. `internal_reviewed` chỉ là nhãn minh họa có được cấp sau đánh giá thực tế; không tự hạ nhãn của báo cáo vì nó có ít dòng.
+The example values do not prove input/output anonymity. `internal_reviewed` is merely an illustrative label assigned after actual review; do not automatically downgrade a report's label just because it has few rows.
 
-### 23.2. Sự kiện quan trọng cần phân biệt
+### 23.2. Key events to distinguish
 
-| Event | Khi phát sinh | Không được hiểu nhầm |
+| Event | When emitted | Must not be misread as |
 |---|---|---|
-| `analytics.purpose.requested` | Có đề xuất | Đã phê duyệt |
-| `analytics.purpose.approved` | Review có thẩm quyền chấp thuận scope | Mọi analyst được dùng |
-| `analytics.job.authorized` | Actor/action/asset/recipient hợp lệ lúc check | Output đã đúng |
-| `analytics.output.validated` | Kiểm tra schema/grain/output đạt | Recipient đã nhận |
-| `analytics.dataset.published` | Dataset tới đích được duyệt | Đã có ai tải |
-| `analytics.export.denied` | Chặn tại điểm kiểm soát | Các đường khác đã an toàn |
-| `analytics.purpose.retired` | Purpose không còn active | Đã xóa mọi bản copy |
-| `analytics.copy.disposition_verified` | Một target/copy đã kiểm tra | Vendor bên ngoài mọi nơi đã xóa |
+| `analytics.purpose.requested` | Proposal submitted | Already approved |
+| `analytics.purpose.approved` | Authoritative review approves scope | Every analyst may use |
+| `analytics.job.authorized` | Actor/action/asset/recipient valid at check time | Output already valid |
+| `analytics.output.validated` | Schema/grain/output checks pass | Recipient already received |
+| `analytics.dataset.published` | Dataset reaches approved destination | Already downloaded by someone |
+| `analytics.export.denied` | Blocked at control point | Other paths are safe |
+| `analytics.purpose.retired` | Purpose no longer active | All copies already deleted |
+| `analytics.copy.disposition_verified` | One target/copy verified | All external vendor copies deleted |
 
-### 23.3. Cần giữ cả attempted misuse
+### 23.3. Capture attempted misuse as well
 
-Một job yêu cầu dùng `delivery_sla_weekly` để xuất customer emails nhưng bị chặn là sự kiện bảo mật hữu ích. Tuy nhiên log nên chứa policy ID, asset/field code, actor ref và reason, **không chép danh sách email hoặc raw SQL literals** vào SIEM.
+A job attempting to use `delivery_sla_weekly` to export customer emails and getting blocked is a useful security event. However, the log should contain policy ID, asset/field code, actor ref, and reason—**never copy email lists or raw SQL literals** into the SIEM.
 
-### 23.4. Sự kiện cũng cần purpose và retention
+### 23.4. Events also require purpose and retention
 
-Audit log thuộc security purpose chứ không tự được phép chuyển sang marketing analytics. Nó có owner, classification, access restrictions, retention và legal hold riêng. Không dùng `debug=true` để ghi full input làm bằng chứng.
+Audit logs belong to a security purpose and must not automatically be routed to marketing analytics. They have their own owner, classification, access restrictions, retention, and legal hold. Do not use `debug=true` to log full inputs as evidence.
 
-## 24. Data quality, measurement validity và mục đích phân tích
+## 24. Data quality, measurement validity, and analytics purpose
 
-Một thiết kế bảo vệ dữ liệu nhưng tạo KPI sai vẫn không phục vụ mục đích. **Analytics purpose** phải mô tả metric chính xác để biết field nào thật sự cần và phải kiểm thử.
+A design that protects data yet yields wrong KPIs still fails its purpose. **Analytics purpose** must specify the metric accurately so one knows which fields are truly necessary and must be tested.
 
-### 24.1. Ví dụ sai lệch dữ liệu
+### 24.1. Examples of data distortion
 
-- **Join fan-out:** JOIN đơn với nhiều items làm tổng doanh thu bị nhân.
-- **Missing events:** SDK bị block/offline nhưng dashboard coi đó là người không hành động.
-- **Duplicate events:** Retry tạo `checkout_completed` nhiều lần.
-- **Delayed events:** Late arrivals khiến tỷ lệ tuần trước thay đổi.
-- **Timezone:** Mốc UTC vs địa phương làm đơn rơi khác tuần.
-- **Status semantics:** Partial delivery/return/refund được tính sai denominator.
-- **Sampling bias:** Events chỉ ghi ở một nhóm thiết bị/tenant.
-- **Small-group suppression:** Xóa nhóm nhỏ làm dashboard thiếu một phần, phải thể hiện cách tính totals.
-- **Identity churn:** `user_id` đổi khi reset account làm unique user count không đúng.
-- **Consent/preference filtering:** Tỷ lệ quan sát có thể không đại diện toàn bộ population.
+- **Join fan-out:** joining orders with multiple items multiplies total revenue.
+- **Missing events:** SDK blocked/offline, yet dashboard treats absence as user inaction.
+- **Duplicate events:** retries emit `checkout_completed` multiple times.
+- **Delayed events:** late arrivals alter last week's rate.
+- **Timezone:** UTC vs. local shifts orders into different weeks.
+- **Status semantics:** partial delivery/return/refund counted in the wrong denominator.
+- **Sampling bias:** events recorded only for a subset of devices/tenants.
+- **Small-group suppression:** omitting small groups leaves dashboards partial; totals calculation must be represented accurately.
+- **Identity churn:** `user_id` changing on account reset skews unique user counts.
+- **Consent/preference filtering:** observed rates may not represent the entire population.
 
-### 24.2. Chất lượng không yêu cầu giữ nhiều PII hơn
+### 24.2. Quality does not require retaining more PII
 
-Nếu cần dedupe `order_id`, có thể xử lý trong vùng hạn quyền rồi xuất aggregate; không cần giữ customer email trong output để chứng minh số lượng. Nếu tracking session không cần bền lâu, dùng reference có lifecycle phù hợp thay vì tài khoản định danh vĩnh viễn.
+If `order_id` deduplication is needed, perform it inside a restricted zone and output aggregates; there is no need to retain customer email in the output to prove counts. If session tracking does not need persistence, use a reference with an appropriate lifecycle instead of a permanent identifying account.
 
-### 24.3. Data contract có metric semantics
+### 24.3. Data contracts with metric semantics
 
 ~~~yaml
 metric_definition:
@@ -1112,55 +1112,55 @@ metric_definition:
   owner: logistics-analytics
 ~~~
 
-Mẫu minh họa này giúp reviewer biết `shipment_id` dùng để dedupe có thể cần trong compute, nhưng không cần trong BI export. Khi đổi metric, đánh giá lại **necessity matrix**, không chỉ sửa công thức SQL.
+This illustrative template lets reviewers see that `shipment_id` for dedupe may be needed during compute, yet not in the BI export. When changing a metric, re-evaluate the **necessity matrix**, not just the SQL formula.
 
-### 24.4. Fairness và đại diện nhóm
+### 24.4. Fairness and group representation
 
-Một mô hình phân tích không quan sát đủ dữ liệu của một nhóm có thể dẫn tới quyết định sai; giải pháp không phải tự thu thập thêm mọi thuộc tính nhạy cảm. Có thể cần đánh giá representativeness, synthetic cohorts, review riêng cho sensitive attributes hoặc phương pháp thống kê khác theo quyền và chính sách. **Mục đích và safeguards** vẫn phải quyết định phạm vi dữ liệu.
+An analytical model that observes insufficient data for a group can produce bad decisions; the solution is not automatically collecting every sensitive attribute. It may require evaluating representativeness, synthetic cohorts, separate review for sensitive attributes, or alternative statistical methods under proper permissions and policy. **Purpose and safeguards** must still bound data scope.
 
-## 25. Mô hình trách nhiệm và governance
+## 25. Accountability model and governance
 
-| Vai trò | Trách nhiệm | Không tự có quyền |
+| Role | Accountability | Must not self-grant |
 |---|---|---|
-| **Business purpose owner** | Xác định câu hỏi và quyết định cần hỗ trợ | Mở quyền data không review |
-| **Data owner** | Xác định nguồn, labels và phạm vi dùng | Cho mọi bên nhận nhận raw data |
-| **Privacy/legal reviewer** | Đánh giá điều kiện xử lý, transparency, quyền liên quan theo bối cảnh | Thay thế kiểm thử kỹ thuật |
-| **Security team** | Đánh giá access/recipient/egress và risk | Tự quyết metric nghiệp vụ |
-| **Data engineer** | Xây pipeline và contract enforcement | Thêm fields tùy ý |
-| **Data analyst** | Tạo insight trong scope | Đọc raw data ngoài purpose |
-| **BI administrator** | Quyền dashboard, extract, sharing | Cấp full warehouse access mặc định |
-| **ML engineer** | Feature/model workflow đã duyệt | Tái dùng mọi analytics data cho training |
-| **Vendor manager** | Review provider, recipient, retention | Coi vendor “approved” cho mọi category |
-| **Records/deletion owner** | Retention, deletion, hold và copy reconciliation | Xóa chứng cứ đang thuộc hold |
-| **Auditor/assurance** | Kiểm tra evidence, coverage | Đọc full PII không cần |
+| **Business purpose owner** | Defines question and decision to support | Unreviewed data access |
+| **Data owner** | Defines sources, labels, and usage scope | Raw data to all recipients |
+| **Privacy/legal reviewer** | Assesses processing conditions, transparency, related rights in context | Replacing technical testing |
+| **Security team** | Assesses access/recipient/egress and risk | Deciding business metrics alone |
+| **Data engineer** | Builds pipelines and contract enforcement | Adding arbitrary fields |
+| **Data analyst** | Produces insights within scope | Reading raw data outside purpose |
+| **BI administrator** | Dashboard permissions, extracts, sharing | Default full warehouse access |
+| **ML engineer** | Approved feature/model workflows | Reusing any analytics data for training |
+| **Vendor manager** | Reviews providers, recipients, retention | Treating vendor as “approved” for all categories |
+| **Records/deletion owner** | Retention, deletion, holds, copy reconciliation | Deleting evidence under hold |
+| **Auditor/assurance** | Verifies evidence and coverage | Reading unnecessary full PII |
 
-### 25.1. Định nghĩa ownership ở cả dataset và job
+### 25.1. Define ownership at both dataset and job levels
 
-Một asset `commerce.orders` có data owner, nhưng `weekly_delivery_report` cũng cần purpose owner chịu trách nhiệm về câu hỏi/metric, recipient, retention và business review. Khi job bị bỏ quên, một phần dữ liệu có thể tiếp tục được gửi định kỳ không còn purpose.
+Asset `commerce.orders` has a data owner, while `weekly_delivery_report` also needs a purpose owner accountable for the question/metric, recipients, retention, and business review. When a job is orphaned, part of the data may continue being sent periodically without a remaining purpose.
 
-### 25.2. Tách nhiệm vụ khi rủi ro cao
+### 25.2. Separation of duties for high risk
 
-Một data scientist xin đào tạo mô hình trên lịch sử hồ sơ nhạy cảm không nên tự approve basis, export, vendor share và retention. Có thể cần reviewer độc lập tùy classification/risk. Review nên đủ cụ thể để audit, không chỉ “Approved” không có scope.
+A data scientist requesting to train a model on sensitive profile history should not self-approve basis, export, vendor sharing, and retention. Independent reviewers may be required depending on classification/risk. Reviews should be specific enough to audit, not just an unscoped “Approved.”
 
-### 25.3. Governance không chỉ là quy trình giấy
+### 25.3. Governance is not just paperwork
 
-Purpose registry, IAM grants, data contracts, warehouse views, SDK settings, lineage, CI tests, alerts và deletion workflows phải **liên kết được bằng ID/version**. Nếu tài liệu nói “chỉ aggregate” nhưng SQL xuất raw rows thì implementation không đáp ứng policy.
+Purpose registry, IAM grants, data contracts, warehouse views, SDK settings, lineage, CI tests, alerts, and deletion workflows must **link by ID/version**. If documentation states “aggregate only” while SQL outputs raw rows, the implementation fails policy.
 
-## 26. Điều gì xảy ra khi purpose bị thu hồi hoặc thay đổi?
+## 26. What happens when a purpose is revoked or changed?
 
-### 26.1. Các tình huống trigger
+### 26.1. Trigger scenarios
 
-- User preference/consent thay đổi trong use case có áp dụng điều kiện đó.
-- Purpose đã hết thời gian hoặc business owner ngừng dự án.
-- Vendor contract chấm dứt hoặc recipient bị thu hồi.
-- Data label tăng từ Internal lên Restricted.
-- Một output bị phát hiện có khả năng nhận diện ngoài dự kiến.
-- Retention của raw data hết hạn.
-- Data subject có yêu cầu xóa/hạn chế hợp lệ.
-- Mục đích ban đầu bị xác định là không đủ cơ sở hoặc lệch công bố.
-- Pipeline bắt đầu tạo AI training sets không có review.
+- User preference/consent changes in a use case where that condition applies.
+- The purpose expires or the business owner discontinues the project.
+- A vendor contract terminates or a recipient is revoked.
+- A data label increases from Internal to Restricted.
+- An output is found to allow unexpected identification.
+- Raw data retention expires.
+- A data subject submits a valid deletion/restriction request.
+- The original purpose is determined to lack sufficient basis or diverge from notices.
+- A pipeline begins creating AI training sets without review.
 
-### 26.2. Workflow disposition
+### 26.2. Disposition workflow
 
 ~~~text
 purpose change / retire / restriction
@@ -1179,74 +1179,73 @@ purpose change / retire / restriction
   -> record pending/retained/verified distinctly
 ~~~
 
-### 26.3. Không tạo “deletion proof” bằng raw data
+### 26.3. Do not create “deletion proof” out of raw data
 
-Một audit record có thể giữ purpose ID, scope, asset refs, copy refs, action, outcome, evidence pointer và policy version; không cần lưu toàn bộ dataset bị xóa trong ticket. Nếu một legal hold hợp lệ yêu cầu giữ chứng cứ, áp đúng scope và kiểm soát riêng, không dùng nó làm lý do giữ mọi bản thô.
+An audit record can store purpose ID, scope, asset refs, copy refs, action, outcome, evidence pointer, and policy version; there is no need to store the entire deleted dataset inside a ticket. If a valid legal hold requires preserving evidence, apply the exact scope and separate controls rather than using it as an excuse to keep all raw copies.
 
-### 26.4. Kết quả phải được báo đúng phạm vi
+### 26.4. Outcomes must be reported with exact scope
 
-- `collection_stopped` không đồng nghĩa historical copies đã xóa.
-- `warehouse_raw_deleted` không đồng nghĩa BI extracts/vendor exports đã xóa.
-- `vector_deleted` không đồng nghĩa AI model đã unlearn.
-- `backup_link_expired` không đồng nghĩa snapshot/object version đã mất.
-- `vendor_request_sent` không đồng nghĩa vendor xác nhận thực thi.
+- `collection_stopped` does not mean historical copies are deleted.
+- `warehouse_raw_deleted` does not mean BI extracts/vendor exports are deleted.
+- `vector_deleted` does not mean the AI model has unlearned.
+- `backup_link_expired` does not mean snapshots/object versions are gone.
+- `vendor_request_sent` does not mean the vendor confirmed execution.
 
+## 27. Testing Analytics purpose: from collection to BI and AI
 
-## 27. Kiểm thử Analytics purpose: từ collection tới BI và AI
+Testing must prove data is not collected, processed, exported, or trained outside purpose scope. A query succeeding does not prove compliance. Both **positive tests** for valid use cases and **negative tests** for tenant, field, recipient, stale approval, profiling, and training are needed.
 
-Kiểm thử phải chứng minh dữ liệu không được thu thập, xử lý, xuất hoặc huấn luyện ngoài phạm vi purpose. Một query chạy thành công không chứng minh tuân thủ. Cần cả **positive tests** cho use case hợp lệ và **negative tests** cho tenant, field, recipient, stale approval, profiling và training.
+### 27.1. Test matrix
 
-### 27.1. Ma trận kiểm thử
-
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected |
 |---|---|---|
-| Approved purpose | Job `delivery_sla_weekly` dùng asset/grain đúng | Aggregate được cấp theo scope |
-| Unknown purpose | Script khai `purpose_id=all_analytics` | Deny/review trước source read |
-| Suspended purpose | Cron vẫn chạy sau purpose retired | Không xử lý thêm |
-| Version mismatch | Contract v1 nhưng job muốn field v2 | Revalidation/review |
-| Client self-claim | Client gửi `consent=true` | Không tự mở quyền |
-| Unauthorized actor | Analyst không có permission | Deny dù purpose có thật |
-| Workload scope drift | Service account dùng lại ở job khác | Không kế thừa ngoài scope |
-| Cross-tenant | Actor tenant A đọc tenant B | Deny |
-| Wrong cohort | Actor chỉ được nhóm X, query nhóm Y | Restrict/deny |
-| Wrong time window | KPI tháng nhưng muốn toàn lịch sử | Deny/limit |
-| Unknown source field | Upstream thêm `identity_document` | Field không tự vào warehouse |
-| Classification upgrade | Nguồn từ Internal thành Restricted | Re-evaluate policy |
-| Unneeded identifiers | Query lấy email để tính counts | Loại/reject field |
-| Unapproved join | Join support chat với orders | Review new contract/purpose |
-| Legitimate aggregation | Xử lý nhiều source rows, output nhỏ | Cho phép đúng purpose |
-| Detailed output | Aggregate đổi thành từng khách | Review/reject |
-| Small groups | Report lọc tới một người | Disclosure review |
-| Differencing | Nhiều queries lọc cận nhau | Inference-risk safeguards |
-| BI raw download | Viewer được xem KPI nhưng tải underlying | Deny riêng |
-| BI scheduled extract | Recipient đã rời team | Không phát hành |
-| External sharing | Dashboard gửi vendor mới | Review recipient |
-| SDK auto-capture | URL chứa token/email | Không thu raw query |
-| SDK schema drift | `user_properties` bất kỳ | Strict allowlist reject |
-| Stable identifier | Aggregate-only event có stable user ID | Minimization fail |
-| High-precision time | Vùng rất hẹp cùng timestamp | Review linkability |
-| Expired raw stage | Job kết thúc nhưng stage còn | Cleanup theo TTL |
-| Preference change | Purpose phụ thuộc verified signal | Enforce theo timing/scope |
-| Secondary advertising | Checkout metrics dùng ad targeting | Deny/new-purpose review |
-| AI model training | Warehouse analytics thành training set | Không tự cho phép |
-| AI inference vs training | Inference được duyệt | Không mặc định lưu examples để train |
-| RAG cross-tenant | Tool trả document tenant khác | Source ACL/purpose gate |
-| Provider logs | Prompt gửi raw contact | Recipient/purpose review |
-| Vendor changed | SDK có region/subprocessor mới | Review trước release |
-| Profiling | Aggregate dashboard đổi thành per-user scores | Reassess purpose/risk |
-| Subject deletion | Raw event và feature vẫn linkable | Target-level disposition |
-| Backup restore | Snapshot cũ phục hồi deleted records | Restore gate chặn |
-| Vendor copy pending | Bên nhận chưa xác nhận xóa | Không ghi fully disposed |
-| Notebook export | Analyst xuất full dataframe | Export permission/recipient check |
-| SIEM reuse | Authn logs được dùng marketing | Deny purpose khác |
-| Wrong metric grain | JOIN fan-out tăng denominator | Data quality test fail |
-| Late events | Dữ liệu đến sau kỳ báo cáo | Follow documented metric rules |
-| Event retries | Duplicate `checkout_completed` | Dedupe có căn cứ |
-| Sampling bias | Missing devices/regions | Báo uncertainty |
-| Policy unavailable | Không resolve được active version | Không fallback full data |
-| Output field change | V2 thêm raw customer column | Strict schema rejects |
-| Audit safety | Synthetic secret trong input | Log không có secret |
-| Review incomplete | Approval không có scope/recipient | Không grant |
+| Approved purpose | Job `delivery_sla_weekly` uses right asset/grain | Aggregate granted per scope |
+| Unknown purpose | Script declares `purpose_id=all_analytics` | Deny/review before source read |
+| Suspended purpose | Cron still runs after purpose retired | No further processing |
+| Version mismatch | Contract v1 but job requests v2 field | Revalidation/review |
+| Client self-claim | Client sends `consent=true` | Does not self-grant access |
+| Unauthorized actor | Analyst lacks permission | Deny even if purpose exists |
+| Workload scope drift | Service account reused by another job | Does not inherit outside scope |
+| Cross-tenant | Tenant A actor reads tenant B | Deny |
+| Wrong cohort | Actor allowed group X, queries group Y | Restrict/deny |
+| Wrong time window | Monthly KPI requests entire history | Deny/limit |
+| Unknown source field | Upstream adds `identity_document` | Field does not auto-enter warehouse |
+| Classification upgrade | Source shifts from Internal to Restricted | Re-evaluate policy |
+| Unneeded identifiers | Query fetches email to compute counts | Drop/reject field |
+| Unapproved join | Join support chat with orders | Review new contract/purpose |
+| Legitimate aggregation | Processes many source rows, small output | Allowed within purpose |
+| Detailed output | Aggregate switched to per-customer | Review/reject |
+| Small groups | Report filters down to one person | Disclosure review |
+| Differencing | Multiple closely overlapping filter queries | Inference-risk safeguards |
+| BI raw download | Viewer allowed KPI tries underlying download | Denied separately |
+| BI scheduled extract | Recipient has left the team | Do not distribute |
+| External sharing | Dashboard sent to new vendor | Review recipient |
+| SDK auto-capture | URL contains token/email | Do not capture raw query |
+| SDK schema drift | Arbitrary `user_properties` map | Strict allowlist rejects |
+| Stable identifier | Aggregate-only event carries stable user ID | Minimization fail |
+| High-precision time | Very narrow region with timestamp | Review linkability |
+| Expired raw stage | Job finished but stage remains | Cleanup per TTL |
+| Preference change | Purpose depends on verified signal | Enforce per timing/scope |
+| Secondary advertising | Checkout metrics used for ad targeting | Deny/new-purpose review |
+| AI model training | Warehouse analytics turned into training set | Not automatically permitted |
+| AI inference vs training | Inference approved | Do not default to saving examples for training |
+| RAG cross-tenant | Tool returns another tenant's document | Source ACL/purpose gate |
+| Provider logs | Prompt sends raw contact | Recipient/purpose review |
+| Vendor changed | SDK adds new region/subprocessor | Review before release |
+| Profiling | Aggregate dashboard switched to per-user scores | Reassess purpose/risk |
+| Subject deletion | Raw event and features remain linkable | Target-level disposition |
+| Backup restore | Old snapshot restores deleted records | Restore gate blocks |
+| Vendor copy pending | Recipient has not confirmed deletion | Do not mark fully disposed |
+| Notebook export | Analyst exports full dataframe | Export permission/recipient check |
+| SIEM reuse | Authn logs used for marketing | Deny cross-purpose use |
+| Wrong metric grain | JOIN fan-out inflates denominator | Data quality test fails |
+| Late events | Data arrives after reporting period | Follow documented metric rules |
+| Event retries | Duplicate `checkout_completed` | Justified deduplication |
+| Sampling bias | Missing devices/regions | Report uncertainty |
+| Policy unavailable | Cannot resolve active version | Do not fall back to full data |
+| Output field change | V2 adds raw customer column | Strict schema rejects |
+| Audit safety | Synthetic secret in input | Log contains no secret |
+| Review incomplete | Approval lacks scope/recipient | Do not grant |
 
 ### 27.2. Synthetic test fixture
 
@@ -1282,9 +1281,9 @@ analytics_purpose_fixture:
     audit_raw_payload_logged: false
 ~~~
 
-Chỉ sử dụng dữ liệu tổng hợp. Không copy production user data vào tests, CI, tickets hoặc ví dụ tài liệu để “kiểm chứng” detector. Nếu cần đánh giá trên dữ liệu thật, phải có purpose, quyền, retention và môi trường riêng.
+Use synthetic data only. Do not copy production user data into tests, CI, tickets, or documentation examples to “verify” detectors. If evaluation on real data is needed, it must have its own purpose, permissions, retention, and isolated environment.
 
-### 27.3. Invariants theo pipeline
+### 27.3. Pipeline invariants
 
 ~~~text
 for each analytics_job:
@@ -1310,13 +1309,13 @@ for each purpose_retirement_or_deletion:
     assert pending_is_not_reported_as_deleted()
 ~~~
 
-Đây là các bất biến thiết kế, không phải API có sẵn. Tests cần bao phủ producer, event broker, ingestion, warehouse, BI, notebook, vendor, AI và restore, không chỉ một API endpoint.
+These are design invariants, not prebuilt APIs. Tests must cover producer, event broker, ingestion, warehouse, BI, notebooks, vendors, AI, and restore, not just a single API endpoint.
 
-## 28. Case study: Analytics purpose trong thương mại đa tenant
+## 28. Case study: Analytics purpose in multi-tenant commerce
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Một nền tảng có nhiều cửa hàng, đơn hàng, giao vận, hỗ trợ khách và nhóm analytics/AI dùng chung infrastructure.
+A platform has multiple storefronts, orders, shipments, customer support, and analytics/AI teams sharing infrastructure.
 
 ~~~text
 Storefront / Mobile SDK
@@ -1327,7 +1326,7 @@ Storefront / Mobile SDK
    -> Export registry / archives / backups
 ~~~
 
-Schema giả định:
+Assumed schema:
 
 ~~~text
 customers(customer_id, tenant_id, name, email, phone, shipping_address)
@@ -1337,66 +1336,66 @@ support_tickets(ticket_id, tenant_id, customer_id, category, raw_chat, attachmen
 analytics_events(event_id, tenant_id, event_type, event_time, session_ref, properties)
 ~~~
 
-Contact, payment và free-text hỗ trợ có thể nhạy cảm; events và session refs vẫn có thể liên kết từng chủ thể. Dashboard đã bỏ tên không tự đồng nghĩa anonymous.
+Contact, payment, and support free text can be sensitive; events and session refs can still link to individual subjects. Removing names from a dashboard does not automatically make it anonymous.
 
-### 28.2. Tám tình huống
+### 28.2. Eight scenarios
 
-**A — KPI giao vận hợp lệ:** Logistics cần tỷ lệ giao đúng hạn theo tuần/vùng nhưng ETL chạy `SELECT *` và lưu full orders + customer contacts trong raw stage dài hạn.
+**A — Valid delivery KPI:** Logistics needs weekly/regional on-time delivery rate, yet ETL runs `SELECT *` and stores full orders + customer contacts in long-lived raw staging.
 
-**B — BI underlying records:** Dashboard chỉ hiện 20 dòng tổng hợp; viewer có quyền tải toàn bộ shipments, bao gồm địa chỉ cụ thể.
+**B — BI underlying records:** A dashboard shows only 20 summary rows; viewers have permission to download all shipments, including exact addresses.
 
-**C — Secondary marketing:** Product team tái dùng events thu cho `checkout_funnel_aggregate` để đẩy sang ad network mà chưa review purpose/recipient.
+**C — Secondary marketing:** The product team reuses events collected for `checkout_funnel_aggregate` to push to an ad network without purpose/recipient review.
 
-**D — SDK thu thừa:** Automatic page tracking gửi full URL query chứa token và email.
+**D — SDK over-collection:** Automatic page tracking sends full URL queries containing tokens and emails.
 
-**E — Training recommendation model:** ML engineer dùng orders, support chat và payment refs từ warehouse vì dữ liệu “đã được analytics dùng”.
+**E — Training a recommendation model:** An ML engineer uses orders, support chat, and payment refs from the warehouse because the data is “already used by analytics.”
 
-**F — Cross-tenant/small groups:** Analyst tenant A truy vấn tenant B; filter nhiều chiều cho ra nhóm một người.
+**F — Cross-tenant/small groups:** A tenant A analyst queries tenant B; multi-dimensional filters yield single-person groups.
 
-**G — Purpose retired:** Funnel project đã kết thúc, nhưng SDK, cron ETL, notebook exports, vendor và feature store vẫn giữ/thu data.
+**G — Retired purpose:** The funnel project ended, yet the SDK, cron ETL, notebook exports, vendor, and feature store continue storing/collecting data.
 
-**H — Deletion/restore:** Một khách đã được xử lý yêu cầu xóa hợp lệ nhưng raw warehouse, RAG vectors, old backup và vendor exports còn pending.
+**H — Deletion/restore:** A customer has completed a valid deletion request, yet raw warehouse, RAG vectors, old backups, and vendor exports remain pending.
 
-### 28.3. Nhiệm vụ người học
+### 28.3. Learner tasks
 
-1. Viết purpose statement của A với metric, business decision, owner, grain và recipients.
-2. Lập necessity matrix cho SLA, nêu trường nào cần tính, trường nào cấm xuất.
-3. Viết SQL aggregate theo tenant/tuần/vùng không chọn contacts.
-4. Với B, phân quyền tách `view_aggregate` và `export_underlying_rows`.
-5. Với C, giải thích tại sao phải new-purpose review, không chỉ đổi tên job.
-6. Với D, thiết kế event schema allowlist và kiểm tra SDK auto-capture.
-7. Với E, tách inference, training, features và model evaluation.
-8. Với F, kiểm tra tenant authorization, dimensions và small-group inference.
-9. Với G, thiết kế sunset workflow cho ingestion, jobs, BI, vendors và backups.
-10. Với H, thiết kế per-target deletion/restore gate và copy register.
-11. Viết policy YAML có purpose ID, approved fields, grain, recipient và review triggers.
-12. Tạo ma trận actor × purpose × dataset × action × recipient.
-13. Xây security audit event metadata-only cho unauthorized secondary use.
-14. Đề xuất ít nhất 12 negative tests về schema drift, wrong tenant, SDK token, AI reuse và archived jobs.
-15. Đặt metrics cho purpose compliance, stale jobs, vendor copies và data retention.
-16. Giải thích vì sao aggregate nhóm nhỏ có thể vẫn nhạy cảm.
+1. Write the purpose statement for A with metric, business decision, owner, grain, and recipients.
+2. Build the necessity matrix for SLA, stating which fields are needed for computation and which are prohibited from output.
+3. Write the aggregate SQL by tenant/week/region without selecting contacts.
+4. For B, separate permissions for `view_aggregate` and `export_underlying_rows`.
+5. For C, explain why a new-purpose review is required rather than just renaming the job.
+6. For D, design an event schema allowlist and inspect SDK auto-capture.
+7. For E, separate inference, training, features, and model evaluation.
+8. For F, check tenant authorization, dimensions, and small-group inference.
+9. For G, design a sunset workflow across ingestion, jobs, BI, vendors, and backups.
+10. For H, design per-target deletion/restore gates and a copy register.
+11. Write policy YAML with purpose ID, approved fields, grain, recipient, and review triggers.
+12. Create an actor × purpose × dataset × action × recipient matrix.
+13. Build a security audit event that logs no raw PII.
+14. Propose at least 12 negative tests covering schema drift, wrong tenant, SDK tokens, AI reuse, and archived jobs.
+15. Define metrics for purpose compliance, stale jobs, vendor copies, and data retention.
+16. Explain why small-group aggregates can still be sensitive.
 
-### 28.4. Hướng giải
+### 28.4. Solution Guide
 
-| Case | Rủi ro | Hướng xử lý |
+| Case | Risk | Remediation approach |
 |---|---|---|
-| A | Raw copy ngoài necessity | Projection/aggregate tại nguồn, staging TTL |
-| B | View bị nhầm quyền export | Entitlement riêng, reject raw output |
-| C | Purpose creep quảng cáo | Review mục đích mới, điều kiện xử lý, recipient |
-| D | Auto-collection PII/token | Disable/allowlist SDK fields, test |
-| E | Training kế thừa quyền analytics | Approved ML purpose, source provenance và minimization |
+| A | Raw copy outside necessity | Source-side projection/aggregation, staging TTL |
+| B | View confused with export privilege | Separate entitlement, reject raw output |
+| C | Advertising purpose creep | New-purpose review, processing conditions, recipient |
+| D | Auto-collection of PII/tokens | Disable/allowlist SDK fields, test |
+| E | Training inherits analytics rights | Approved ML purpose, source provenance, and minimization |
 | F | Cross-tenant + inference | Trusted row scope, group disclosure review |
-| G | Pipeline tiếp tục sau hết mục đích | Stop jobs, revoke grants, copy disposition |
-| H | Derived data và backup tồn tại | Lineage, deletion targets, restore gate |
+| G | Pipeline continues after purpose ends | Stop jobs, revoke grants, copy disposition |
+| H | Derived data and backups persist | Lineage, deletion targets, restore gate |
 
-### 28.5. Bài nộp contract mẫu
+### 28.5. Sample Contract Submission
 
 ~~~yaml
 purpose_id: delivery_sla_weekly
 version: 2
 owner: logistics-operations
 status: approved
-business_question: Do ty le giao hang dung han theo tuan va vung
+business_question: Measure weekly on-time delivery rate by region
 source:
   asset_ref: commerce.shipments
   approved_fields:
@@ -1435,96 +1434,88 @@ review_on:
   - purpose_retirement
 ~~~
 
-Kết quả đạt yêu cầu phải chứng minh purpose **được thực thi**, data giảm tại nguồn, BI/AI reuse được review, và bản sao có retention/deletion lineage; không được coi “đã có trong warehouse” là quyền dùng tự động.
+Satisfactory solutions must demonstrate that purpose **is enforced**, data is minimized at the source, BI/AI reuse is reviewed, and copies maintain retention/deletion lineage; “already in the warehouse” must never be treated as automatic permission to use.
 
-## 29. Những lỗi thường gặp
+## 29. Common analytics purpose mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| `analytics` là một purpose cho tất cả | Không kiểm soát secondary use | Purpose IDs cụ thể |
-| Purpose chỉ có trong tài liệu | Không enforce runtime | Registry/contract/policy engine |
-| Data đã thu nghĩa là dùng mọi việc | Purpose creep | Change review |
-| Nhầm purpose và lawful basis | Thiếu đánh giá | Tách hai chiều |
-| Mọi analytics luôn cần/không cần consent | Kết luận sai theo ngữ cảnh | Review điều kiện áp dụng |
-| Tin client khai `consent=true` | Bypass policy | Trusted signal |
-| `SELECT *` vào warehouse | Thu field không cần | Projection/strict schema |
-| Bronze “tạm” không cần retention | Raw PII tồn tại lâu | Staging TTL/access |
-| Hash email = anonymous | Liên kết/tấn công từ điển | Threat model, key controls |
-| Aggregate = anonymous | Nhóm nhỏ suy ngược | Disclosure review |
-| DP = thêm noise tùy ý | Không có guarantee đúng | Privacy budget/utility review |
-| Dashboard view = raw export | Tạo bản copy ngoài scope | Separate permissions |
-| Vendor approved = mọi fields | Share sai recipient/purpose | Recipient data contract |
-| SDK chỉ track fields truyền vào | Auto-collect URL/device | SDK inspection/tests |
-| “Future research” làm mục đích | Giữ data vô thời hạn | Use case cụ thể |
-| Marketing reuse = analytics | Secondary purpose không review | New-purpose assessment |
-| Inference permission = training | Model artifacts ngoài mục đích | Action-specific review |
-| Xóa vector = model unlearn | Tuyên bố thiếu căn cứ | Model provenance/lifecycle |
-| Source rows = disclosure rows | Sai risk/metrics | Phân biệt compute và output |
-| Không recheck purpose | Cron chạy quyền cũ | Reauthorization/retirement gate |
-| Không quản lý notebooks/extracts | Shadow copies | Copy registry/export controls |
-| Giữ raw data “dự phòng” | Retention quá mức | Purpose-linked retention |
-| Hold một record giữ cả lake | Quá phạm vi | Scoped legal hold |
-| SIEM logs dùng marketing | Mục đích an ninh bị chuyển sai | Purpose separation |
-| Xóa source là xóa toàn analytics | Features/backup/vendor còn | Lineage + verification |
-| Chỉ test HTTP 200 | Không test quyền/fields/grain | Negative tests |
-| Log full SQL/payload làm audit | Tạo kho PII mới | Minimal event schema |
+| Treating “analytics” as one purpose | Over-broad data reuse | Specific purpose IDs and contracts |
+| Purpose exists only in documentation | Not enforced at runtime | Registry/contract/policy engine |
+| Collected data means usable for anything | Purpose creep | Change review |
+| Confusing purpose with lawful basis | Missing assessment | Separate both dimensions |
+| Trusting client-claimed `consent=true` | Policy bypass | Trusted signal |
+| `SELECT *` into warehouse | Unneeded fields collected | Projection/strict schema |
+| “Temporary” bronze needs no retention | Raw PII persists long | Staging TTL/access |
+| Hashed email = anonymous | Linkage/dictionary attacks | Threat model, key controls |
+| Aggregate = anonymous | Small groups reverse-inferred | Disclosure review |
+| DP = adding arbitrary noise | No valid guarantee | Privacy budget/utility review |
+| Dashboard view = raw export | Out-of-scope copies created | Separate permissions |
+| Vendor approved = all fields | Wrong recipient/purpose sharing | Recipient data contract |
+| SDK tracks only passed fields | Auto-collects URL/device | SDK inspection/tests |
+| “Future research” as a purpose | Data kept indefinitely | Specific use cases |
+| Marketing reuse = analytics | Unreviewed secondary purpose | New-purpose assessment |
+| Inference permission = training | Out-of-purpose model artifacts | Action-specific review |
+| Deleting vectors = model unlearning | Unsubstantiated claim | Model provenance/lifecycle |
+| Source rows = disclosure rows | Wrong risk/metrics | Distinguish compute vs. output |
+| No purpose recheck | Cron runs on stale authority | Reauthorization/retirement gate |
+| Unmanaged notebooks/extracts | Shadow copies | Copy registry/export controls |
+| Retaining raw data “just in case” | Excessive retention | Purpose-linked retention |
+| Holding one record keeps whole lake | Over-broad scope | Scoped legal hold |
+| SIEM logs used for marketing | Security purpose diverted | Purpose separation |
+| Deleting source deletes all analytics | Features/backups/vendor remain | Lineage + verification |
+| Testing HTTP 200 only | Permissions/fields/grain untested | Negative tests |
+| Logging full SQL/payload for audit | Creates new PII store | Minimal event schema |
 
-## 30. Checklist triển khai Analytics purpose
+## 30. Analytics purpose implementation checklist
 
-- [ ] Có business question, output/metric và purpose owner cụ thể.
-- [ ] Purpose ID/version và trạng thái hiệu lực được quản trị.
-- [ ] Điều kiện xử lý/cơ sở được review đúng bối cảnh, không tự suy.
-- [ ] Transparency, consent/preference signal được xử lý khi áp dụng.
-- [ ] Có data inventory, classification, source provenance và labels.
-- [ ] Có necessity matrix theo field/row/grain/time/recipient.
-- [ ] Kiểm tra auto-collection của SDK và URL/query headers.
-- [ ] Event contracts có allowlist; unknown fields bị reject/review.
-- [ ] Workload identity, tenant/row scope lấy từ nguồn đáng tin.
-- [ ] RBAC/ABAC/data contracts enforce ở query/warehouse.
-- [ ] Projection/aggregation tại nguồn trước khi tạo raw copy khi phù hợp.
-- [ ] Có small-group/linkability review cho output.
-- [ ] Hash/pseudonymization không bị gọi nhầm anonymous.
-- [ ] Differential privacy nếu dùng có threat model/budget review.
-- [ ] BI dashboard quyền xem tách raw underlying export.
-- [ ] Recipient/vendor/subprocessor/region được quản trị theo purpose.
-- [ ] Notebook, scheduled extracts và exports có owner/lifecycle.
-- [ ] AI inference, RAG, features, evaluation, training được tách actions.
-- [ ] Training không kế thừa tự động quyền analytics reporting.
-- [ ] Model/training/embedding artifacts có provenance và retention riêng.
-- [ ] Metric grain, deduplication, late events, timezone được test.
-- [ ] Schema drift và permission drift có cảnh báo.
-- [ ] Có change-review cho new fields, metric, vendor, AI và retention.
-- [ ] Purpose retired ngừng producer/ETL/scheduled jobs khi cần.
-- [ ] Raw staging, aggregate, feature và report có TTL riêng.
-- [ ] Copy/lineage registry hỗ trợ deletion và restriction.
-- [ ] Backup restore gate áp current deletion/ACL/labels.
-- [ ] Vendor pending không bị ghi thành deleted everywhere.
-- [ ] Audit purpose/policy/outcome metadata-only, không raw PII.
-- [ ] Test wrong tenant, wrong purpose, field drift, wrong recipient.
-- [ ] Test consent/preference logic khi có phụ thuộc.
-- [ ] Test SDK tokens, BI raw download và AI training reuse.
-- [ ] Test stale approvals, retired cron và subject deletion.
-- [ ] Có owner định kỳ rà purpose creep và dataset/copy inventory.
+- [ ] Specific business question, output/metric, and purpose owner exist.
+- [ ] Purpose ID/version and active state are governed.
+- [ ] Processing conditions/basis are reviewed in context, not assumed.
+- [ ] Transparency and consent/preference signals are handled where applicable.
+- [ ] Data inventory, classification, source provenance, and labels exist.
+- [ ] Necessity matrix covers field/row/grain/time/recipient.
+- [ ] SDK auto-collection and URL/query headers are inspected.
+- [ ] Event contracts have allowlists; unknown fields are rejected/reviewed.
+- [ ] Workload identity and tenant/row scope come from trusted sources.
+- [ ] RBAC/ABAC/data contracts are enforced in queries/warehouse.
+- [ ] Source-side projection/aggregation is applied before raw copying where suitable.
+- [ ] Small-group/linkability review exists for outputs.
+- [ ] Hashing/pseudonymization is not mislabeled anonymous.
+- [ ] Differential privacy, if used, has threat model/budget review.
+- [ ] BI dashboard view permissions are separated from raw underlying exports.
+- [ ] Recipients/vendors/subprocessors/regions are governed per purpose.
+- [ ] Notebooks, scheduled extracts, and exports have owners/lifecycles.
+- [ ] AI inference, RAG, features, evaluation, and training actions are separated.
+- [ ] Training does not automatically inherit analytics reporting rights.
+- [ ] Model/training/embedding artifacts have distinct provenance and retention.
+- [ ] Metric grain, deduplication, late events, and timezones are tested.
+- [ ] Schema drift and permission drift trigger alerts.
+- [ ] Change review covers new fields, metrics, vendors, AI, and retention.
+- [ ] Retired purposes stop producers/ETL/scheduled jobs when required.
+- [ ] Raw staging, aggregates, features, and reports have distinct TTLs.
+- [ ] Copy/lineage registry supports deletion and restriction.
+- [ ] Backup restore gates enforce current deletions/ACLs/labels.
+- [ ] Vendor pending is not recorded as deleted everywhere.
+- [ ] Purpose/policy/outcome audits are metadata-only, without raw PII.
+- [ ] Tests cover wrong tenant, wrong purpose, field drift, wrong recipient.
+- [ ] Tests cover consent/preference logic where dependent.
+- [ ] Tests cover SDK tokens, BI raw downloads, and AI training reuse.
+- [ ] Tests cover stale approvals, retired crons, and subject deletion.
+- [ ] Owners periodically review purpose creep and dataset/copy inventories.
 
-## 31. Tổng kết: Analytics purpose là giới hạn kỹ thuật có thể kiểm chứng
+## 31. Summary: analytics purpose is a verifiable technical boundary
 
-Một purpose tốt không chỉ ghi “dùng dữ liệu để cải thiện sản phẩm”. Nó xác định **câu hỏi và quyết định nghiệp vụ, data owner, assets/fields cần thiết, độ chi tiết, thời hạn, actor, recipient và điều kiện xử lý**, kèm cơ chế review.
+A good purpose does not just say “use data to improve the product.” It specifies **the business question and decision, data owner, required assets/fields, granularity, time limit, actors, recipients, and processing conditions**, along with review mechanisms.
 
 ~~~text
-Câu hỏi nghiệp vụ
+Business question
   -> purpose ID / owner / approved conditions
-  -> necessity matrix và data contract
+  -> necessity matrix and data contract
   -> source minimization + authorized collection
-  -> purpose-aware warehouse, BI hoặc AI processing
-  -> output classification và recipient gates
-  -> audit, lineage, retention/deletion và review
+  -> purpose-aware warehouse, BI, or AI processing
+  -> output classification and recipient gates
+  -> audit, lineage, retention/deletion, and review
 ~~~
 
-**Điểm cần ghi nhớ:** *Analytics purpose* giới hạn **dữ liệu được dùng để làm gì, bởi ai, theo cách nào và trong bao lâu**. Một dataset dùng hợp lệ để vận hành không tự được tái sử dụng cho quảng cáo, profiling hoặc AI training. Để thực thi, cần kết hợp **purpose registry, row/field minimization, access controls, aggregate outputs, recipient governance, change review và quản trị bản sao**. Analytics chỉ có giá trị khi số liệu đúng nghiệp vụ và được tạo từ dữ liệu được phép xử lý, có bằng chứng đủ nhưng không phát sinh kho dữ liệu cá nhân không kiểm soát.
-
-
-
-
-
-
-
+**Key takeaway:** *Analytics purpose* limits **what data is used for, by whom, in what manner, and for how long**. A dataset legitimately used for operations is not automatically reusable for advertising, profiling, or AI training. Enforcement requires combining **a purpose registry, row/field minimization, access controls, aggregated outputs, recipient governance, change review, and copy management**. Analytics delivers value only when metrics are business-accurate and built from authorized data, with sufficient evidence and without creating an uncontrolled personal-data repository.

@@ -1,255 +1,255 @@
-# Workload decommissioning: thu hồi danh tính khi ngừng vận hành workload
+# Workload decommissioning: revoking identities when retiring workloads
 
-## 1. Ngừng chạy chưa có nghĩa là hết quyền truy cập
+## 1. Stopping execution does not mean ending access permissions
 
-Một dịch vụ Java được thay thế, một batch job kết thúc dự án hoặc một pipeline triển khai bị loại bỏ đều để lại nhiều thứ hơn tiến trình đang chạy. Service account, quyền trên cơ sở dữ liệu, khóa API, chứng thư, cấu hình liên kết danh tính và token đã cấp có thể tiếp tục tồn tại sau khi workload biến mất khỏi màn hình giám sát.
+A Java service being replaced, a batch job finishing its project, or a deployment pipeline being retired all leave behind more than a running process. Service accounts, database permissions, API keys, certificates, identity federation configurations, and issued tokens can continue existing after the workload disappears from monitoring dashboards.
 
-**Workload decommissioning** là quá trình kết thúc có kiểm soát vòng đời của một workload, bao gồm việc ngừng thực thi, chấm dứt khả năng nhận credential mới, loại bỏ quyền truy cập còn lại và lưu bằng chứng phục vụ kiểm toán. Trong IAM, mục tiêu không chỉ là “xóa tài khoản” mà là bảo đảm danh tính cũ không còn tạo ra truy cập ngoài ý muốn.
+**Workload decommissioning** is the controlled end-of-life process for a workload, including halting execution, terminating the ability to receive new credentials, removing residual access permissions, and retaining evidence for auditing. In IAM, the goal is not merely “deleting an account,” but ensuring the old identity can no longer generate unintended access.
 
-Workload ở đây có thể là dịch vụ backend, máy ảo, container, tác vụ định kỳ, hàm xử lý sự kiện, agent tự động hóa hoặc pipeline CI/CD. Đối tượng được thu hồi là **danh tính máy và quyền của nó**, không phải tài khoản của lập trình viên đã tạo workload.
+Workloads here can be backend services, virtual machines, containers, scheduled tasks, event-driven functions, automation agents, or CI/CD pipelines. What gets revoked is the **machine identity and its permissions**, not the personal account of the developer who created the workload.
 
-Ví dụ, `invoice-exporter` là batch job dùng một principal riêng để đọc hóa đơn và ghi báo cáo vào kho đối tượng. Khi chuyển sang hệ thống báo cáo mới, chỉ xóa lịch chạy chưa giải quyết được các vấn đề sau:
+For example, `invoice-exporter` is a batch job using a dedicated principal to read invoices and write reports to object storage. When migrating to a new reporting system, merely deleting the run schedule does not solve the following issues:
 
-- Một bản sao job vẫn đang chạy ở môi trường dự phòng.
-- Khóa truy cập đã được sao chép vào cấu hình cũ vẫn dùng được.
-- Token được cấp trước thời điểm ngừng vận hành vẫn còn hiệu lực.
-- Chính sách tin cậy cho phép một pipeline cũ tiếp tục đổi assertion lấy token mới.
-- Hệ thống quản lý cấu hình có thể tạo lại principal và quyền vào lần đồng bộ tiếp theo.
+- A copy of the job is still running in a standby environment.
+- Access keys copied into old configurations still work.
+- Tokens issued prior to retirement remain valid.
+- Trust policy still lets an old pipeline exchange assertions for new tokens.
+- Configuration management systems can recreate the principal and permissions on the next sync.
 
-Decommissioning hoàn chỉnh phải xử lý được từng đường truy cập đó.
+Complete decommissioning must address each of those access paths.
 
-## 2. Phân biệt kết thúc một instance với kết thúc một danh tính
+## 2. Distinguishing terminating an instance from terminating an identity
 
-Trong hệ thống tự động mở rộng, hàng trăm instance có thể dùng chung một danh tính logic. Kết thúc một container không đồng nghĩa nên xóa service account mà các replica khác còn sử dụng. Ngược lại, khi toàn bộ dịch vụ bị loại bỏ, dừng một instance không đủ để kết thúc danh tính logic.
+In autoscaling systems, hundreds of instances can share a single logical identity. Terminating one container does not mean deleting the service account still used by other replicas. Conversely, when an entire service is retired, stopping one instance is insufficient to terminate the logical identity.
 
-| Tình huống | Phạm vi kết thúc | Xử lý IAM cần chú ý |
+| Scenario | Termination scope | IAM considerations |
 |---|---|---|
-| Thay một replica lỗi | Một instance | Hủy credential hoặc phiên gắn riêng với instance nếu có; giữ danh tính chung cho các replica hợp lệ |
-| Kết thúc một lần chạy batch | Một execution | Hết hạn hoặc thu hồi credential của execution; lịch chạy và danh tính cho lần sau có thể vẫn cần |
-| Tạm dừng dịch vụ | Hoạt động vận hành | Giảm quyền hoặc khóa khả năng truy cập theo kế hoạch; giữ cấu hình cần thiết để khôi phục có kiểm soát |
-| Thay danh tính dùng chung bằng các danh tính riêng | Danh tính cũ sau khi chuyển đổi | Xác minh từng consumer đã chuyển xong rồi thu hồi danh tính dùng chung |
-| Loại bỏ vĩnh viễn một dịch vụ | Toàn bộ workload logic | Kết thúc các instance, nguồn cấp credential, quyền, trust và cấu hình có thể tái tạo workload |
+| Replacing a faulty replica | One instance | Cancel instance-specific credentials or sessions if any; keep shared identity for valid replicas |
+| Ending a single batch run | One execution | Expire or revoke execution credentials; schedule and identity for future runs may still be needed |
+| Pausing a service | Operational activity | Reduce permissions or lock access capability per plan; retain config needed for controlled recovery |
+| Replacing a shared identity with separate ones | Old identity after migration | Verify every consumer has migrated before revoking the shared identity |
+| Permanently retiring a service | Entire logical workload | Terminate instances, credential-issuance sources, permissions, trust, and configs that could recreate the workload |
 
-Trước khi thu hồi, phải trả lời rõ: **đang kết thúc một lần thực thi, một môi trường hay toàn bộ workload?** Câu trả lời xác định những principal và consumer nào nằm trong phạm vi.
+Before revoking, clearly answer: **are we ending a single execution, a single environment, or the entire workload?** The answer defines which principals and consumers are in scope.
 
-Nếu danh tính đang được dùng chung, không thể mặc định mọi truy cập mang danh tính đó đều đến từ workload cần loại bỏ. Cần kiểm kê và chuyển các consumer còn hợp lệ sang danh tính khác trước khi xóa hoặc vô hiệu hóa danh tính chung. Không nên gán lại nguyên danh tính cũ cho một ứng dụng mới chỉ để tránh cấu hình quyền.
+If an identity is shared, one cannot assume every access bearing that identity comes from the workload being retired. Inventory and migrate valid consumers to other identities before deleting or disabling the shared identity. Do not reassign the exact old identity to a new application merely to avoid configuring permissions.
 
-## 3. Kiểm kê tất cả đường tạo và sử dụng quyền
+## 3. Inventorying all paths that grant and use permissions
 
-Một bản kiểm kê hữu ích nối được ba câu hỏi: ai chứng minh workload là ai, ai cấp credential cho nó và hệ thống nào chấp nhận credential đó?
+A useful inventory connects three questions: who proves who the workload is, who issues credentials to it, and which systems accept those credentials?
 
-| Thành phần | Ví dụ | Câu hỏi phải giải quyết |
+| Component | Examples | Question to resolve |
 |---|---|---|
-| Định danh chuẩn | Principal ID, service account ID, workload subject | Danh tính nào thực sự bị kết thúc, ở môi trường nào? |
-| Nguồn thực thi | Deployment, scheduler, pipeline, trigger, hệ thống DR | Còn nơi nào có thể chạy hoặc khởi động lại workload? |
-| Cơ chế chứng thực ban đầu | Assertion liên kết, định danh máy, bootstrap credential | Workload còn có thể chứng minh danh tính với bên cấp token không? |
-| Credential đã cấp | Access token, refresh token, khóa API, chứng thư | Credential nào còn sống, tồn tại ở đâu và bị thu hồi thế nào? |
-| Quyền và quan hệ thành viên | Role binding, group, ACL, database grant | Quyền trực tiếp và quyền gián tiếp nào vẫn cấp truy cập? |
-| Chính sách tin cậy | Quy tắc đổi token, ánh xạ subject, trust giữa môi trường | Nguồn bên ngoài nào còn được phép đóng vai danh tính này? |
-| Truy cập trung gian | Phiên database, lease secret, phiên quản trị | Kênh đã mở có tiếp tục hoạt động sau khi bỏ quyền không? |
-| Nguồn cấu hình | IaC, GitOps, job template, bản sao cấu hình | Lần reconcile hoặc restore sau có tạo lại quyền cũ không? |
-| Bằng chứng | Audit log, quyết định phê duyệt, kết quả kiểm tra | Có giải thích được việc thu hồi đã diễn ra với đối tượng nào không? |
+| Canonical identifier | Principal ID, service account ID, workload subject | Which exact identity is being terminated, and in which environment? |
+| Execution sources | Deployment, scheduler, pipeline, trigger, DR system | Where else could the workload still run or restart? |
+| Initial attestation mechanism | Federated assertion, machine identity, bootstrap credential | Can the workload still prove identity to the token issuer? |
+| Issued credentials | Access tokens, refresh tokens, API keys, certificates | Which credentials remain live, where do they reside, and how are they revoked? |
+| Permissions and memberships | Role bindings, groups, ACLs, database grants | Which direct and indirect permissions still grant access? |
+| Trust policies | Token exchange rules, subject mappings, cross-environment trust | Which external sources are still allowed to act as this identity? |
+| Intermediate access | Database sessions, secret leases, admin sessions | Do open channels continue working after permissions are removed? |
+| Configuration sources | IaC, GitOps, job templates, config backups | Will the next reconcile or restore recreate the old permissions? |
+| Evidence | Audit logs, approval decisions, verification results | Can we demonstrate which object had revocation applied? |
 
-Không chỉ tìm tên hiển thị. Tên `invoice-exporter` có thể xuất hiện ở nhiều môi trường hoặc được tái sử dụng. Hồ sơ thu hồi nên ghi định danh bất biến của principal khi nền tảng cung cấp, môi trường, chủ sở hữu, tài nguyên đích và mã thay đổi liên quan.
+Do not search solely by display name. The name `invoice-exporter` may exist in multiple environments or be reused. Retirement records should log the platform-provided immutable principal ID, environment, owner, target resources, and associated change ID.
 
-“Không thấy log truy cập trong bảy ngày” chỉ là một tín hiệu. Job chạy cuối tháng hoặc hệ thống dự phòng có thể im lặng lâu hơn. Cần kết hợp log với cấu hình triển khai, lịch chạy, owner và danh sách dependency. Khoảng quan sát phải phù hợp chu kỳ hoạt động thực tế của workload.
+“No access logs seen in seven days” is only one signal. Month-end jobs or standby systems can stay silent longer. Combine logs with deployment configurations, run schedules, owners, and dependency lists. Observation windows must match the workload's actual operational cycle.
 
-## 4. Ba việc khác nhau: dừng cấp mới, chặn quyền và xử lý credential đã cấp
+## 4. Three different actions: stopping new issuance, blocking permissions, and handling issued credentials
 
-Một kế hoạch thường thất bại vì xem mọi thao tác thu hồi là tương đương. Thực tế có ba lớp cần giải quyết riêng.
+Plans often fail by treating all revocation actions as equivalent. In practice, three layers must be resolved separately.
 
-### 4.1. Chấm dứt khả năng nhận credential mới
+### 4.1. Terminating the ability to obtain new credentials
 
-Đây là việc ngăn workload tiếp tục lấy khóa, token, chứng thư hoặc lease mới. Biện pháp có thể là vô hiệu hóa principal, gỡ quyền đổi token, bỏ ánh xạ federation dành riêng cho workload hoặc thu hồi bootstrap credential.
+This stops the workload from continuing to acquire new keys, tokens, certificates, or leases. Measures can include disabling the principal, removing token-exchange permissions, removing workload-specific federation mappings, or revoking bootstrap credentials.
 
-Với workload federation, chỉ xóa một secret cục bộ có thể không có tác dụng: workload vẫn có thể lấy assertion mới từ nguồn được tin cậy rồi đổi lấy token đích. Phải xử lý đúng quy tắc trust hoặc quyền trao đổi token gắn với workload bị loại bỏ.
+With workload federation, deleting only a local secret may have no effect: the workload can still fetch fresh assertions from the trusted source and exchange them for target tokens. The trust rule or token-exchange permission bound to the retired workload must be addressed directly.
 
-Không gỡ cả identity provider dùng chung chỉ vì một workload ngừng hoạt động. Thu hồi cần chính xác đến subject, quan hệ tin cậy hoặc binding thuộc phạm vi; các consumer khác của nhà cung cấp đó có thể vẫn hợp lệ.
+Do not remove an entire shared identity provider simply because one workload retires. Revocation must target the exact subject, trust relationship, or binding in scope; other consumers of that provider may still be valid.
 
-### 4.2. Loại bỏ quyền truy cập tại nơi thực thi quyết định
+### 4.2. Removing access permissions at decision enforcement points
 
-Một token hợp lệ về mật mã không tự bảo đảm còn được phép đọc dữ liệu. Tài nguyên có thể kiểm tra quyền hiện hành, chính sách cục bộ hoặc dữ liệu quyền đã nhúng trong token, tùy kiến trúc.
+A cryptographically valid token does not guarantee data-read permission remains. Resources may check current permissions, local policies, or permissions embedded in the token, depending on architecture.
 
-Vì vậy, cần kiểm kê và gỡ quyền trên từng hệ thống đích: kho đối tượng, database, message broker, API nội bộ, kho secret và các dịch vụ quản lý. Bỏ một role ở hệ thống IAM trung tâm có thể chưa xóa database user hoặc ACL được tạo riêng trước đó.
+Therefore, inventory and remove permissions on every target system: object storage, databases, message brokers, internal APIs, secret stores, and managed services. Removing a role in central IAM may not delete a separately created database user or ACL.
 
-Quyền gián tiếp cũng quan trọng: principal có thể vẫn là thành viên của một group, có thể đóng vai role khác hoặc có thể gọi một dịch vụ trung gian thực hiện thao tác thay mình. Thu hồi một grant dễ nhìn thấy chưa chắc đã cắt hết đường truy cập.
+Indirect permissions also matter: the principal may still belong to a group, be able to assume another role, or be able to call an intermediary service that performs operations on its behalf. Revoking one visible grant may not sever all access paths.
 
-### 4.3. Xử lý credential và phiên đã tồn tại
+### 4.3. Handling already-issued credentials and existing sessions
 
-Credential đã cấp có vòng đời riêng. Một số hệ thống hỗ trợ thu hồi ngay; một số khác chỉ kiểm tra chữ ký và thời hạn, nên credential có thể tiếp tục được chấp nhận đến khi hết hạn nếu không có cơ chế chặn bổ sung.
+Issued credentials have their own lifecycles. Some systems support immediate revocation; others check only signature and expiration, allowing credentials to remain accepted until expiration unless an additional blocking mechanism exists.
 
-| Loại credential hoặc phiên | Điều cần xác minh khi decommission |
+| Credential or session type | What to verify when decommissioning |
 |---|---|
-| Khóa API hoặc secret tĩnh | Đã vô hiệu hóa hoặc xóa giá trị ở bên xác thực; xóa bản sao trong cấu hình không đủ để vô hiệu hóa bản đã lộ |
-| Refresh token | Đã thu hồi khả năng dùng nó để lấy access token mới; đồng thời xử lý access token đã được cấp |
-| Access token dạng tự chứa | Bên nhận có kiểm tra thu hồi hoặc quyền hiện hành không; nếu không, cần biện pháp chặn phù hợp hoặc chờ hết thời hạn thực tế |
-| Token được kiểm tra trực tuyến | Trạng thái không còn hoạt động đã được bên nhận áp dụng chưa, có cache làm chậm không? |
-| Chứng thư mTLS | Còn được chấp nhận ở đâu; cơ chế thu hồi, kiểm tra trạng thái hoặc danh sách danh tính được phép có được thực thi không? |
-| Credential động hoặc lease | Có thể thu hồi lease không; tài khoản hoặc phiên ở backend đã được xử lý chưa? |
-| Phiên database hoặc kết nối dài hạn | Bỏ quyền hoặc khóa tài khoản có chấm dứt phiên đang mở không, hay phải đóng phiên riêng? |
+| API key or static secret | Disabled or deleted at the verifier; deleting copies in config does not invalidate leaked copies |
+| Refresh token | Revoked ability to obtain new access tokens; also handle already-issued access tokens |
+| Self-contained access token | Whether receivers check revocation or current permissions; if not, apply suitable blocking or wait out real expiration |
+| Online-checked token | Whether inactive status is enforced by receivers, and whether caches delay it |
+| mTLS certificate | Where it is still accepted; whether revocation, status checks, or allowlists are enforced |
+| Dynamic credentials or leases | Whether leases can be revoked; whether backend accounts or sessions have been handled |
+| Database sessions or long-lived connections | Whether removing permissions or locking accounts terminates open sessions, or if sessions must be closed separately |
 
-Không xoay khóa ký dùng chung cho toàn tổ chức chỉ để kết thúc một workload nếu có cách thu hồi hẹp hơn. Thao tác đó có thể làm gián đoạn nhiều hệ thống không thuộc phạm vi. Tương tự, xóa trust anchor dùng chung để chặn một chứng thư là thay đổi rộng hơn việc thu hồi danh tính của một workload.
+Do not rotate an organization-wide signing key merely to retire one workload if narrower revocation exists. That action can disrupt many out-of-scope systems. Similarly, deleting a shared trust anchor to block one certificate is a far broader change than revoking one workload's identity.
 
-Nguyên tắc cần nhớ là: **dừng cấp mới không tự hủy credential cũ; xóa credential cục bộ không tự xóa quyền; xóa principal không bảo đảm mọi phiên đã mở lập tức kết thúc**.
+The rule to remember is: **stopping new issuance does not automatically cancel old credentials; deleting local credentials does not automatically remove permissions; deleting a principal does not guarantee all open sessions end immediately**.
 
-## 5. Quy trình decommission có kiểm soát
+## 5. Controlled decommissioning procedure
 
-Quy trình dưới đây dành cho trường hợp ngừng vận hành có kế hoạch. Nếu có dấu hiệu bị chiếm quyền, thứ tự ưu tiên phải thay đổi để chặn truy cập nguy hiểm ngay.
+The procedure below applies to planned retirement. If compromise is suspected, priorities must shift to block dangerous access immediately.
 
-### Bước 1: Xác nhận phạm vi, owner và điều kiện kết thúc
+### Step 1: Confirm scope, owner, and exit criteria
 
-Ghi lại workload nào sẽ ngừng, môi trường nào liên quan, danh tính nào thuộc phạm vi, thời điểm cắt chuyển và người chịu trách nhiệm. Xác định consumer dùng chung, lịch chạy thưa, hệ thống dự phòng và bên tiếp nhận dữ liệu hoặc công việc còn lại.
+Document which workload will stop, which environments are involved, which identities are in scope, cutover timing, and the accountable person. Identify shared consumers, infrequent schedules, standby systems, and parties taking over remaining data or work.
 
-Điều kiện kết thúc cần mô tả hành vi có thể kiểm chứng, chẳng hạn “principal cũ không thể lấy credential mới hoặc đọc kho hóa đơn”, thay vì chỉ “ticket xóa service account đã hoàn thành”.
+Exit criteria should describe verifiable behavior, such as “old principal cannot obtain new credentials or read the invoice store,” rather than merely “delete service account ticket completed.”
 
-### Bước 2: Chuyển dependency và làm cạn công việc
+### Step 2: Migrate dependencies and drain work
 
-Chuyển traffic, scheduler hoặc producer sang workload thay thế. Cho những tác vụ hợp lệ đang chạy hoàn tất hoặc hủy chúng theo kế hoạch. Với consumer hàng đợi, xác định rõ cách xử lý message đang giữ và retry để tránh mất hoặc xử lý trùng nghiệp vụ.
+Shift traffic, schedulers, or producers to the replacement workload. Let valid in-flight tasks complete or cancel them per plan. For queue consumers, clearly define how held messages and retries are handled to avoid business data loss or duplicate processing.
 
-Workload thay thế nên có danh tính và quyền riêng được kiểm tra trước cắt chuyển. Việc sao chép nguyên credential của workload cũ khiến quá trình thu hồi sau đó không còn tách biệt được hai hệ thống.
+The replacement workload should have its own verified identity and permissions before cutover. Copying the old workload's credentials verbatim prevents later revocation from cleanly separating the two systems.
 
-Không giữ quyền rộng vô thời hạn chỉ vì “có thể cần rollback”. Nếu cần cửa sổ khôi phục, phải xác định thời hạn, owner và quy trình cấp lại quyền tối thiểu.
+Do not leave broad permissions indefinitely just because “rollback might be needed.” If a recovery window is required, set an expiration, an owner, and a least-privilege re-grant procedure.
 
-### Bước 3: Dừng nguồn thực thi và nguồn tái tạo
+### Step 3: Stop execution sources and recreation sources
 
-Dừng deployment, lịch chạy, trigger và pipeline thuộc phạm vi. Kiểm tra cả autoscaling, cơ chế retry, lịch chạy ở môi trường DR và quy trình phục hồi từ bản sao lưu.
+Stop deployments, schedules, triggers, and pipelines in scope. Also check autoscaling, retry mechanisms, schedules in DR environments, and backup restoration workflows.
 
-Cập nhật nguồn cấu hình mà hệ thống tự động coi là trạng thái mong muốn. Nếu chỉ xóa tài nguyên trực tiếp trong khi IaC hoặc GitOps vẫn khai báo nó, tài nguyên và quyền có thể quay lại ở lần đồng bộ sau.
+Update configuration sources that automation treats as desired state. Deleting resources directly while IaC or GitOps still declares them causes resources and permissions to reappear on the next sync.
 
-Thứ tự giữa cập nhật nguồn cấu hình và thay đổi trực tiếp phải phù hợp với cơ chế triển khai. Mục tiêu là không có khoảng mà tự động hóa vô tình khôi phục trạng thái cũ trong khi đang thu hồi.
+Ordering between updating config sources and direct changes must fit the deployment mechanism. The goal is to leave no window where automation accidentally restores old state during revocation.
 
-### Bước 4: Chặn cấp credential mới và thu hồi quyền
+### Step 4: Block new credential issuance and revoke permissions
 
-Đóng các đường cấp mới đã kiểm kê: principal, federation binding, quyền impersonation, bootstrap credential hoặc quyền đọc secret. Sau đó xử lý các grant tại tài nguyên đích theo kế hoạch thu hồi.
+Close the inventoried new-issuance paths: principal, federation bindings, impersonation permissions, bootstrap credentials, or secret-read permissions. Then handle grants at target resources per the revocation plan.
 
-Trong cửa sổ chuyển đổi có kiểm soát, những bước này có thể cần phối hợp để công việc còn lại hoàn tất. Nhưng thời điểm “không cấp mới” phải rõ ràng; từ thời điểm đó không được gia hạn credential cho workload chỉ vì một tiến trình cũ vẫn thử gọi.
+During a controlled cutover window, these steps may need coordination so remaining work finishes. However, the “no new issuance” cutoff must be explicit; after that moment, do not renew credentials for the workload simply because an old process keeps retrying.
 
-Thu hồi quyền tại tài nguyên và chặn cấp mới là hai việc bổ sung nhau. Nếu hệ thống đích vẫn chấp nhận quyền nhúng trong credential cũ, cần thêm cách xử lý ở bước kế tiếp.
+Revoking permissions at resources and blocking new issuance complement each other. If target systems still accept permissions embedded in old credentials, add handling in the next step.
 
-### Bước 5: Thu hồi credential đã cấp và kết thúc phiên
+### Step 5: Revoke issued credentials and terminate sessions
 
-Vô hiệu hóa khóa tĩnh, thu hồi refresh token và lease, xử lý chứng thư và đóng các phiên cần chấm dứt. Với token không thể thu hồi riêng lẻ, đánh giá đường chặn tại bên nhận và thời điểm hết hiệu lực muộn nhất.
+Disable static keys, revoke refresh tokens and leases, handle certificates, and close sessions requiring termination. For tokens that cannot be revoked individually, evaluate receiver-side blocking paths and the latest possible expiration time.
 
-Không suy ra thời điểm an toàn chỉ từ TTL cấu hình hiện tại. Token đã cấp trước một lần thay đổi cấu hình có thể dùng thời hạn khác. Cần xét credential thực tế còn tồn tại, cache, thời gian lan truyền chính sách và sai lệch đồng hồ mà cơ chế xác thực cho phép.
+Do not infer the safe cutoff time solely from current TTL settings. Tokens issued prior to a configuration change may carry a different lifetime. Account for actual remaining credentials, caches, policy propagation latency, and clock skew allowed by authentication mechanisms.
 
-Nếu không biết chắc credential nào còn sống, không được ghi nhận rằng việc chặn đã tức thời có hiệu lực. Phải giữ ràng buộc tại hệ thống đích hoặc một biện pháp chặn phù hợp cho đến khi có bằng chứng đủ tin cậy.
+If you cannot be certain which credentials remain live, do not record that blocking took immediate effect. Maintain constraints at target systems or appropriate blocking measures until sufficiently reliable evidence exists.
 
-### Bước 6: Kiểm chứng trước khi xóa phần định danh còn lại
+### Step 6: Verify before deleting remaining identifiers
 
-Kiểm tra cả việc lấy credential mới và sử dụng credential đã cấp. Thử nghiệm âm tính phải được thực hiện trong phạm vi cho phép, ở tài nguyên kiểm thử hoặc theo cách không tạo tác động nghiệp vụ. Không đưa giá trị secret hoặc token thật vào ticket làm bằng chứng.
+Test both obtaining new credentials and using already-issued credentials. Negative tests must be performed within authorized scope, against test resources, or in ways causing no business side effects. Do not paste real secrets or tokens into tickets as evidence.
 
-Xác minh rằng workload thay thế và consumer hợp lệ vẫn hoạt động. Thu hồi đúng đối tượng là một phần của hoàn thành; gây lỗi cho danh tính dùng chung chưa được chuyển đổi là dấu hiệu phạm vi chưa được giải quyết.
+Verify that replacement workloads and valid consumers still operate. Revoking the right target is part of completion; breaking an unmigrated shared identity indicates scope was left unresolved.
 
-Chỉ sau khi đạt điều kiện đã đặt ra mới xóa principal, mapping hoặc tài nguyên IAM còn lại nếu nền tảng và chính sách lưu giữ cho phép. Một số hệ thống cần giữ principal ở trạng thái vô hiệu hóa một thời gian để bảo toàn liên kết log hoặc xử lý tham chiếu cũ. Đây phải là trạng thái có owner và hạn xử lý, không phải tài khoản bỏ quên.
+Only after meeting established criteria should remaining principals, mappings, or IAM resources be deleted if platform and retention policies permit. Some systems need to retain a principal in a disabled state temporarily to preserve log links or handle legacy references. That must be a state with an owner and a cleanup deadline, not a forgotten account.
 
-### Bước 7: Dọn bản sao credential và lưu bằng chứng
+### Step 7: Clean up credential copies and store evidence
 
-Xóa các bản sao credential thuộc phạm vi trong secret store, cấu hình triển khai, biến môi trường pipeline và nơi lưu trữ vận hành phù hợp. Việc này giảm nguy cơ tái sử dụng hoặc rò rỉ trong tương lai, nhưng chỉ thực hiện sau hoặc cùng với vô hiệu hóa ở bên cấp; không nhầm việc dọn bản sao với thu hồi credential.
+Delete in-scope credential copies in secret stores, deployment configs, pipeline environment variables, and appropriate operational stores. This reduces future reuse or leak risk, but must follow or coincide with disabling at the issuer; do not confuse cleaning up copies with revoking credentials.
 
-Lưu định danh principal, thời điểm chặn cấp mới, thời điểm bỏ quyền, kết quả kiểm chứng và tham chiếu audit log. Không cần giữ secret để chứng minh đã thu hồi secret. Bằng chứng có thể dùng mã credential, fingerprint chứng thư hoặc ID sự kiện thay cho giá trị bí mật.
+Record the principal identifier, time new issuance was blocked, time permissions were removed, verification results, and audit log references. Keeping secrets is not required to prove secrets were revoked. Evidence can use credential IDs, certificate fingerprints, or event IDs instead of secret values.
 
-## 6. Ví dụ: loại bỏ batch job xuất hóa đơn
+## 6. Example: retiring the invoice-export batch job
 
-Giả sử `invoice-exporter` chạy hằng đêm trong production. Nó đọc database hóa đơn, lấy credential động từ kho secret và ghi file vào một bucket báo cáo. Hệ thống mới `reporting-events` đã tiếp nhận chức năng này với danh tính riêng.
+Suppose `invoice-exporter` runs nightly in production. It reads the invoice database, retrieves dynamic credentials from a secret store, and writes files to a reporting bucket. A new system `reporting-events` has taken over this function with its own identity.
 
-Qua kiểm kê, nhóm vận hành phát hiện bốn đường truy cập của danh tính cũ:
+Through inventory, the operations team finds four access paths for the old identity:
 
-1. Một scheduler chính và một scheduler dự phòng có thể khởi động job.
-2. Một binding federation cho phép job đổi assertion thành token truy cập kho secret.
-3. Database có tài khoản động được cấp theo lease và vẫn còn phiên mở.
-4. Bucket có một grant cho principal cũ, cùng một khóa tĩnh nằm trong pipeline bảo trì đã lâu không chạy.
+1. A primary scheduler and a standby scheduler can start the job.
+2. A federation binding lets the job exchange assertions for a secret-store access token.
+3. The database has leased dynamic accounts and still holds open sessions.
+4. The bucket has a grant for the old principal, plus a static key sitting in a long-dormant maintenance pipeline.
 
-Nếu nhóm chỉ xóa service account ở hệ thống chạy job, khóa tĩnh hoặc phiên database có thể vẫn là đường truy cập độc lập. Quy trình xử lý cần bám vào từng đường đã tìm được.
+If the team deletes only the service account in the job-running platform, the static key or database sessions can remain independent access paths. Remediation must follow every discovered path.
 
-| Mốc | Thay đổi | Bằng chứng mong đợi |
+| Milestone | Change | Expected evidence |
 |---|---|---|
-| Trước cắt chuyển | Chuyển công việc sang `reporting-events`, kiểm tra dữ liệu đầu ra | Hệ thống mới xử lý đủ phạm vi; owner xác nhận job cũ không còn nhiệm vụ |
-| Dừng thực thi | Tắt cả hai scheduler, kết thúc execution và cập nhật cấu hình triển khai | Không còn execution cũ; reconcile không tạo lại lịch |
-| Chặn cấp mới | Bỏ binding riêng của job cũ và quyền lấy credential động | Yêu cầu lấy credential mới của danh tính cũ bị từ chối vì chính sách |
-| Thu hồi hiện hữu | Thu hồi lease, xử lý phiên database, vô hiệu hóa khóa tĩnh và bỏ grant bucket | Credential hoặc phiên cũ không còn tạo truy cập trái phép |
-| Quan sát và xác nhận | Theo dõi các lần thử lại, kiểm tra hệ thống thay thế | Không có truy cập thành công ngoài ý muốn; lỗi retry cũ được truy nguồn |
-| Kết thúc | Dọn cấu hình và principal theo chính sách lưu giữ | Không còn nguồn tái tạo; hồ sơ chứa đủ ID, thời điểm và kết quả |
+| Pre-cutover | Shift work to `reporting-events`, verify output data | New system covers full scope; owner confirms old job has no remaining duties |
+| Stop execution | Disable both schedulers, terminate runs, and update deployment configs | No old executions remain; reconcile does not recreate schedules |
+| Block new issuance | Remove old job's dedicated binding and dynamic-credential permissions | Requests by old identity for new credentials are denied by policy |
+| Revoke existing access | Revoke leases, handle database sessions, disable static key, and remove bucket grant | Old credentials or sessions no longer produce unauthorized access |
+| Observe and confirm | Monitor retries, verify replacement system | No unintended successful access; old retry errors traced to source |
+| Closeout | Clean up configs and principal per retention policy | No recreation sources remain; record has IDs, timestamps, and outcomes |
 
-Các tên và mốc trong ví dụ là mô hình minh họa. Không có một khoảng chờ cố định phù hợp cho mọi hệ thống: thời gian xác nhận phụ thuộc vòng đời credential, đặc điểm phiên, chu kỳ job và độ trễ của bằng chứng.
+The names and milestones in the example are an illustrative model. No single waiting interval fits every system: confirmation time depends on credential lifecycles, session traits, job cycles, and evidence latency.
 
-## 7. Kiểm chứng bằng kết quả quan sát được
+## 7. Verifying via observable results
 
-Một kiểm tra “kết nối thất bại” chưa đủ để chứng minh IAM đã thu hồi đúng. Lỗi có thể đến từ DNS, đường mạng hoặc một dịch vụ tạm ngừng. Khi kiểm chứng, cần phân biệt lỗi hạ tầng với quyết định từ chối xác thực hoặc phân quyền.
+A “connection failed” check does not prove IAM revoked properly. Failures can stem from DNS, network paths, or a temporarily down service. During verification, distinguish infrastructure errors from authentication or authorization denials.
 
-Một tập kiểm chứng thường gồm các nhóm sau:
+A verification suite typically covers these groups:
 
-- **Cấp mới:** principal cũ không thể lấy token, gia hạn credential hoặc đổi assertion theo đường từng được cho phép.
-- **Quyền tài nguyên:** các thao tác đại diện cho quyền cũ bị từ chối tại tài nguyên tương ứng; không chỉ thử đăng nhập vào hệ thống IAM.
-- **Credential và phiên cũ:** khóa đã cấp bị vô hiệu hóa; token, chứng thư, lease và kết nối dài hạn được xử lý theo cơ chế thực tế của từng hệ thống.
-- **Tái tạo:** scheduler, pipeline, restore hoặc reconcile thông thường không phục hồi workload cùng quyền cũ.
-- **Đối tượng còn hợp lệ:** workload thay thế và consumer ngoài phạm vi vẫn thực hiện được nghiệp vụ cần thiết.
-- **Audit:** các quyết định thu hồi và lần kiểm chứng có dấu thời gian, principal ID và kết quả có thể đối chiếu.
+- **New issuance:** the old principal cannot obtain tokens, renew credentials, or exchange assertions via previously allowed paths.
+- **Resource permissions:** operations representing old permissions are denied at corresponding resources; do not test only signing in to the IAM system.
+- **Old credentials and sessions:** issued keys are disabled; tokens, certificates, leases, and long-lived connections are handled per each system's actual mechanisms.
+- **Recreation:** schedulers, pipelines, restores, or routine reconciles do not restore the workload alongside old permissions.
+- **Still-valid subjects:** replacement workloads and out-of-scope consumers continue performing required business work.
+- **Audit:** revocation decisions and verification runs have timestamps, principal IDs, and reconcilable outcomes.
 
-Audit log cần được xem cùng độ trễ đưa log vào hệ thống và phạm vi tài nguyên đã bật ghi nhận. Không có log thành công chỉ có ý nghĩa khi biết nguồn log đủ bao phủ, thời gian quan sát phù hợp và các thử nghiệm thực sự đi qua đường truy cập cần kiểm tra.
+Audit logs must be viewed alongside log ingestion latency and resource logging coverage. Absence of successful access logs is meaningful only when you know log coverage is sufficient, observation time is appropriate, and tests actually traversed the access paths under inspection.
 
-Có thể biểu diễn điều kiện đóng việc bằng giả mã sau; đây không phải API của một nền tảng cụ thể:
+Closing conditions can be expressed with the following pseudocode; this is not a specific platform's API:
 
 ```text
-close_decommission_request khi:
-    không còn nguồn thực thi ngoài ý muốn trong phạm vi
-    VÀ không còn đường cấp credential mới cho workload cũ
-    VÀ quyền cũ đã được loại bỏ hoặc chặn tại hệ thống đích
-    VÀ credential/phiên đã cấp đã bị thu hồi hoặc hết hiệu lực có xác minh
-    VÀ tự động hóa không tái tạo danh tính và quyền đã loại bỏ
-    VÀ dependency hợp lệ đã được chuyển hoặc xác nhận không còn dùng
-    VÀ bằng chứng kiểm chứng đã được lưu
+close_decommission_request when:
+    no unintended execution sources remain in scope
+    AND no new credential-issuance paths remain for old workload
+    AND old permissions have been removed or blocked at target systems
+    AND issued credentials/sessions have been revoked or verified expired
+    AND automation does not recreate removed identities and permissions
+    AND valid dependencies have been migrated or confirmed unused
+    AND verification evidence has been stored
 ```
 
-Nếu một điều kiện chưa đạt, ghi rõ phần còn lại, biện pháp đang duy trì và người chịu trách nhiệm. Không đóng việc chỉ vì đối tượng đã biến mất khỏi một giao diện quản trị.
+If a condition is not yet met, document what remains, active mitigations, and the accountable person. Do not close the work simply because the object disappeared from one admin console.
 
-## 8. Trường hợp sự cố: chặn truy cập trước, hoàn tất thu hồi sau
+## 8. Incident case: block access first, finish cleanup after
 
-Khi nghi ngờ workload hoặc credential đã bị chiếm quyền, không chờ drain nghiệp vụ như một lần ngừng vận hành bình thường. Ưu tiên chặn truy cập, dừng cấp credential mới, vô hiệu hóa credential bị ảnh hưởng và xử lý phiên còn hoạt động theo phạm vi sự cố.
+When suspecting a workload or credential is compromised, do not wait to drain business traffic as in a normal retirement. Prioritize blocking access, halting new credential issuance, disabling affected credentials, and handling active sessions per incident scope.
 
-Việc thu thập bằng chứng và cô lập cần được phối hợp để không kéo dài truy cập nguy hiểm. Không xóa ngay mọi log hoặc dấu vết triển khai, vì chúng giúp xác định credential nào bị sử dụng, tài nguyên nào bị truy cập và đường nào cần thu hồi thêm.
+Evidence collection and isolation must be coordinated so dangerous access is not prolonged. Do not immediately wipe all logs or deployment trails, as they help determine which credentials were used, which resources were accessed, and what else needs revocation.
 
-Sau khi đã chặn, vẫn phải hoàn tất các phần thường bị bỏ sót: quyền gián tiếp, tài khoản ở hệ thống đích, nguồn tự động tái tạo và cấu hình dự phòng. Một khóa bị lộ đã vô hiệu hóa không bảo đảm kẻ tấn công chưa tạo credential hoặc quyền khác trước đó; điều tra sự cố quyết định phạm vi kiểm tra bổ sung.
+After blocking, still finish commonly missed items: indirect permissions, accounts on target systems, automated recreation sources, and standby configs. Disabling one leaked key does not guarantee the attacker did not create other credentials or permissions earlier; incident investigation determines additional check scope.
 
-Nếu cần khôi phục nghiệp vụ, nên dùng deployment và credential được xác minh sạch với quyền tối thiểu. Không khôi phục nguyên credential nghi bị lộ từ backup để làm hệ thống hoạt động trở lại.
+If business recovery is needed, use verified-clean deployments and credentials with least privilege. Do not restore the exact suspected-compromised credentials from backup to bring the system back online.
 
-## 9. Những sai lầm thường gặp
+## 9. Common mistakes
 
-### Xóa workload nhưng giữ principal “phòng khi cần”
+### Deleting the workload while keeping the principal “just in case”
 
-Principal bỏ quên tích lũy quyền và không có owner vận hành thực tế. Nếu cần thời gian chờ, chuyển sang trạng thái bị chặn với hạn xử lý rõ ràng. Ngoại lệ giữ quyền phải có lý do cụ thể và thời điểm kết thúc.
+Abandoned principals accumulate permissions and lack real operational ownership. If a waiting period is needed, move to a blocked state with a clear handling deadline. Exceptions retaining permissions require specific justification and an end date.
 
-### Chỉ xóa secret khỏi secret store
+### Deleting secrets only from the secret store
 
-Một bản sao của secret có thể còn trên máy chạy, trong pipeline hoặc đã nằm ngoài hệ thống. Bản sao chỉ hết khả năng truy cập khi bên xác thực không còn chấp nhận nó. Thu hồi ở bên xác thực và dọn bản sao là hai công việc khác nhau.
+A copy of the secret may still sit on runtime machines, in pipelines, or outside the system. Copies lose access capability only when the verifier stops accepting them. Revoking at the verifier and cleaning up copies are two separate tasks.
 
-### Tin rằng mọi access token đều bị hủy khi xóa tài khoản
+### Assuming all access tokens are canceled when deleting an account
 
-Điều này phụ thuộc cách tài nguyên xác minh token và chính sách. Với token được chấp nhận độc lập dựa trên chữ ký và thời hạn, phải xác minh cơ chế chặn hoặc chờ hết hiệu lực thay vì suy luận từ trạng thái tài khoản.
+This depends on how resources verify tokens and policy. For tokens accepted independently via signatures and expiration, verify blocking mechanisms or wait out expiration instead of inferring from account state.
 
-### Bỏ sót identity federation và quyền impersonation
+### Missing identity federation and impersonation rights
 
-Thu hồi credential hiện có nhưng giữ đường cấp mới cho phép workload quay lại với credential khác. Cần chặn cả trust, ánh xạ và quyền đóng vai thuộc phạm vi.
+Revoking existing credentials while leaving new-issuance paths open lets the workload return with different credentials. Block in-scope trust, mappings, and impersonation rights as well.
 
-### Xóa danh tính dùng chung trước khi tách consumer
+### Deleting a shared identity before separating consumers
 
-Hành động này gây gián đoạn cho workload khác và khiến nhóm vận hành phải khôi phục quyền vội vàng. Kiểm kê và chuyển consumer hợp lệ trước giúp thu hồi chính xác, đồng thời giảm lý do phải duy trì danh tính dùng chung.
+This breaks other workloads and forces operations to hastily restore permissions. Inventorying and migrating valid consumers beforehand enables accurate revocation while reducing reasons to keep shared identities.
 
-### Để tự động hóa khôi phục quyền cũ
+### Letting automation restore old permissions
 
-Thay đổi thủ công có thể bị IaC, GitOps hoặc một pipeline bảo trì ghi đè. Hoàn thành decommissioning bao gồm sửa trạng thái mong muốn và kiểm tra chu kỳ tự động hóa liên quan.
+Manual changes can be overwritten by IaC, GitOps, or a maintenance pipeline. Completing decommissioning includes fixing desired state and checking related automation cycles.
 
-### Tái sử dụng tên rồi cho rằng mọi quyền cũ đã mất
+### Reusing a name and assuming all old permissions are gone
 
-Cách nền tảng gắn quyền với ID hoặc tên khác nhau. Một binding tham chiếu tên hay subject có thể tiếp tục khớp đối tượng mới. Trước khi tái sử dụng tên, kiểm tra chính sách còn tham chiếu và tách rõ định danh lịch sử với định danh mới.
+Platforms bind permissions to IDs or names differently. A binding referencing a name or subject may continue matching a new object. Before reusing a name, check policies still referencing it and separate historical identifiers from new ones.
 
-### Xóa bằng chứng cùng với tài khoản
+### Deleting evidence along with the account
 
-Xóa principal không thay thế chính sách lưu giữ audit. Cần lưu đủ định danh và thời điểm để các log cũ vẫn giải thích được sau khi đối tượng không còn tồn tại.
+Deleting a principal does not replace audit retention policies. Retain enough identifiers and timestamps so old logs remain explainable after the object no longer exists.
 
-## 10. Đưa decommissioning thành phần cuối của vòng đời workload
+## 10. Making decommissioning the final part of the workload lifecycle
 
-Decommissioning dễ thực hiện hơn khi danh tính được thiết kế có owner, môi trường, mục đích và thời hạn ngay từ lúc cấp phát. Credential ngắn hạn, quyền ít nhất, danh tính tách theo workload và audit tập trung đều giảm số đường phải xử lý khi kết thúc.
+Decommissioning is easier when identities are designed with an owner, environment, purpose, and lifetime from initial issuance. Short-lived credentials, least privilege, per-workload identity separation, and centralized auditing all reduce the number of paths to handle at retirement.
 
-Tuy nhiên, credential ngắn hạn không loại bỏ nhu cầu thu hồi. Nếu nguồn cấp mới vẫn mở, workload có thể lấy credential mới liên tục. Nếu quyền nằm ở một hệ thống khác hoặc phiên đã mở sống lâu hơn token, vẫn cần xử lý ở nơi đó.
+However, short-lived credentials do not eliminate the need for revocation. If new-issuance sources stay open, the workload can obtain new credentials continuously. If permissions live in another system or open sessions outlive tokens, handling is still needed there.
 
-Một workload chỉ hoàn tất vòng đời IAM khi nó không còn thực thi ngoài ý muốn, không nhận được credential mới, không sử dụng được quyền cũ và không bị tự động tái tạo cùng quyền truy cập. Bằng chứng về các điều kiện đó là cơ sở để kết thúc công việc, thay cho việc chỉ xác nhận đã xóa một tài khoản.
+A workload completes its IAM lifecycle only when it no longer executes unintentionally, cannot receive new credentials, cannot use old permissions, and is not automatically recreated with access rights. Evidence of those conditions—rather than merely confirming an account deletion—is the basis for closing the task.

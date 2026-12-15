@@ -1,87 +1,87 @@
-# Token theft: đánh cắp token và cách giới hạn hậu quả
+# Token Theft: Stealing Tokens and Limiting the Impact
 
-## 1. Bối cảnh và mục tiêu bảo vệ
+## 1. Context and Protection Goals
 
-Trong mô hình **token security** của OAuth 2.0/OpenID Connect (OIDC), Authorization Server (AS) phát hành token, client giữ hoặc chuyển tiếp token, còn Resource Server (RS) kiểm tra token trước khi cho truy cập tài nguyên. Việc token được phát hành hợp lệ **không có nghĩa token luôn nằm trong tay đúng chủ thể**. Nếu kẻ tấn công lấy được một token có thể sử dụng, họ có thể mạo danh quyền hạn đã được cấp trong thời gian token còn hiệu lực.
+In the OAuth 2.0/OpenID Connect (OIDC) **token security** model, the Authorization Server (AS) issues tokens, the client holds or forwards tokens, and the Resource Server (RS) validates tokens before granting access to resources. A validly issued token **does not mean the token always stays in the hands of the rightful subject**. If an attacker obtains a usable token, they can impersonate the granted permissions for as long as the token remains valid.
 
-**Token theft** là việc một bên không được phép chiếm đoạt giá trị token hoặc dữ liệu đủ để sử dụng token. **Token replay** là việc sử dụng lại token/bằng chứng ở một yêu cầu khác; đánh cắp token là một con đường dẫn đến replay, nhưng không phải mọi replay đều bắt nguồn từ việc đánh cắp.
+**Token theft** is when an unauthorized party acquires a token value or sufficient data to use the token. **Token replay** is the reuse of a token or proof in another request; token theft is one path that leads to replay, though not all replay originates from theft.
 
-Ví dụ: ứng dụng quản trị cấp access token mang scope `orders:read`. Do cấu hình ghi log sai, header `Authorization` bị đưa vào hệ thống log tập trung. Một người có quyền đọc log nhưng không được quyền xem đơn hàng lấy chuỗi token rồi gọi API trước khi token hết hạn. Chữ ký JWT vẫn hợp lệ; vấn đề nằm ở **quyền kiểm soát bí mật đã bị mất**.
+For example, an administrative application issues an access token carrying the `orders:read` scope. Due to misconfigured logging, the `Authorization` header is written to a centralized logging system. Someone with permission to read logs—but without permission to view orders—extracts the token string and calls the API before the token expires. The JWT signature is still valid; the problem is that **control over the secret has been lost**.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Nhận diện tài sản cần bảo vệ: access token, refresh token, ID Token, authorization code, session cookie và khóa ràng buộc token.
-- Hiểu đường rò rỉ trong browser, ứng dụng mobile, backend, hạ tầng và OAuth/OIDC.
-- Phân biệt bảo vệ bí mật token với kiểm tra `iss`, `aud`, `exp`, `scope` và quyền ứng dụng.
-- Thiết kế kiểm soát nhiều lớp nhằm **giảm khả năng đánh cắp**, **giảm khả năng sử dụng lại** và **giảm thiệt hại sau sự cố**.
-- Biết cách phát hiện, thu hồi và xử lý token bị lộ mà không làm rò rỉ thêm dữ liệu qua hệ thống giám sát.
+- Identify the assets that need protection: access tokens, refresh tokens, ID Tokens, authorization codes, session cookies, and token-binding keys.
+- Understand leakage paths in browsers, mobile apps, backends, infrastructure, and OAuth/OIDC flows.
+- Distinguish protecting token confidentiality from validating `iss`, `aud`, `exp`, `scope`, and application permissions.
+- Design defense-in-depth controls to **reduce the likelihood of theft**, **reduce the ability to reuse tokens**, and **limit post-incident damage**.
+- Know how to detect, revoke, and handle exposed tokens without leaking additional data through monitoring systems.
 
-## 2. Token nào bị đánh cắp thì điều gì xảy ra?
+## 2. What Happens When Each Type of Token Is Stolen?
 
-| Tài sản | Vai trò | Hệ quả nếu lộ | Lưu ý |
+| Asset | Role | Impact if Exposed | Notes |
 | --- | --- | --- | --- |
-| **Access token bearer** (JWT hoặc opaque) | Gọi API theo audience và quyền được cấp | Kẻ có token có thể trình token tới RS phù hợp đến khi hết hạn/thu hồi | JWT không mặc nhiên an toàn hơn opaque trước theft; chữ ký không chứng minh danh tính người đang cầm token |
-| **Refresh token** | Xin access token mới từ AS | Có thể kéo dài truy cập vượt tuổi thọ của một access token | Cần rotation/reuse detection hoặc sender constraint phù hợp; tùy chính sách AS |
-| **ID Token** (OIDC) | Thông báo kết quả xác thực cho client/RP | Lộ dữ liệu định danh, có thể bị lạm dụng nếu hệ thống sai cách chấp nhận ID Token | **Không** dùng ID Token thay access token để gọi API; xác thực `iss`, `aud`, chữ ký, thời hạn và `nonce` khi áp dụng |
-| **Authorization code** | Đổi lấy token qua token endpoint | Có nguy cơ bị chặn rồi đổi token nếu client/AS triển khai yếu | Authorization Code Flow với **PKCE S256**, redirect URI chính xác, code ngắn hạn và dùng một lần |
-| **Session cookie** | Đại diện phiên đăng nhập ứng dụng | Có thể dẫn tới chiếm phiên dù access token được giữ ở backend | `HttpOnly`, `Secure`, `SameSite` và CSRF protection; cookie vẫn là tài sản nhạy cảm |
-| **DPoP/mTLS private key** | Chứng minh bên gửi có quyền dùng sender-constrained token | Nếu lộ **cùng** token, kẻ tấn công có thể vượt qua ràng buộc khóa | Quản trị khóa và môi trường ký là một phần của bảo vệ token |
+| **Bearer access token** (JWT or opaque) | Calls APIs according to the granted audience and permissions | Anyone holding the token can present it to a matching RS until expiry/revocation | JWT is not inherently safer than opaque against theft; a signature does not prove the identity of the current token holder |
+| **Refresh token** | Requests new access tokens from the AS | Can extend access beyond the lifetime of a single access token | Requires rotation/reuse detection or appropriate sender constraint, depending on AS policy |
+| **ID Token** (OIDC) | Reports authentication results to the client/RP | Exposes identity data; can be abused if a system mistakenly accepts an ID Token | Do **not** use an ID Token in place of an access token to call APIs; validate `iss`, `aud`, signature, expiry, and `nonce` when applicable |
+| **Authorization code** | Exchanged for tokens at the token endpoint | Risks interception and exchange if client/AS implementation is weak | Use Authorization Code Flow with **PKCE S256**, exact redirect URI matching, and short-lived, single-use codes |
+| **Session cookie** | Represents an application login session | Can lead to session hijacking even when access tokens are kept on the backend | Use `HttpOnly`, `Secure`, `SameSite`, and CSRF protection; cookies remain sensitive assets |
+| **DPoP/mTLS private key** | Proves the sender is authorized to use a sender-constrained token | If exposed **together with** the token, an attacker can bypass key binding | Key management and the signing environment are part of token protection |
 
-Có hai chiều cần đánh giá độc lập:
+There are two dimensions to evaluate independently:
 
-1. **Định dạng:** JWT chứa claims đã ký, còn opaque token là tham chiếu cần AS/RS giải quyết qua cơ chế phù hợp như introspection. Cả hai có thể là bearer.
-2. **Cách sử dụng:** bearer token dựa trên việc có token; sender-constrained token đòi hỏi thêm bằng chứng sở hữu khóa, chẳng hạn DPoP hoặc mTLS.
+1. **Format:** A JWT contains signed claims, whereas an opaque token is a reference that the AS/RS must resolve through an appropriate mechanism such as introspection. Both can be bearer tokens.
+2. **Usage model:** A bearer token relies solely on possession of the token; a sender-constrained token additionally requires proof of key possession, such as DPoP or mTLS.
 
-Với JWT, RS có thể xác thực cục bộ nên việc thu hồi tức thời cần thiết kế thêm như token lifetime ngắn, denylist hoặc kiểm tra trạng thái ở nơi thích hợp. Với opaque token, RS thường có cơ hội hỏi AS về trạng thái token, nhưng **cache introspection** có thể làm chậm hiệu lực thu hồi. Không nên mặc định một loại token luôn thu hồi ngay lập tức.
+With JWTs, an RS can validate tokens locally, so immediate revocation requires additional design such as short token lifetimes, denylists, or state checks where appropriate. With opaque tokens, an RS usually has the opportunity to query the AS for token status, though **introspection caching** can delay revocation effectiveness. You should never assume any token type is always revoked instantaneously.
 
-## 3. Mô hình đường đi của token theft
+## 3. Token Theft Path Model
 
 ```mermaid
 flowchart TD
-    A[Authorization Server phát hành token] --> B[Client nhận token]
-    B --> C[Lưu trữ hoặc xử lý token]
-    C --> D[Gửi token tới Resource Server]
-    B -. Rò rỉ qua callback hoặc URL .-> X[Kẻ tấn công có token]
-    C -. XSS, malware, log, bản sao lưu .-> X
-    D -. Proxy, telemetry, log, TLS cấu hình sai .-> X
-    X --> E{Token bearer hay PoP?}
-    E -->|Bearer còn hiệu lực| F[Thử gọi API hoặc đổi refresh token]
-    E -->|PoP| G[Phải có thêm khóa hoặc khả năng ký]
-    F --> H{RS và AS kiểm tra}
+    A[Authorization Server issues token] --> B[Client receives token]
+    B --> C[Store or process token]
+    C --> D[Send token to Resource Server]
+    B -. Leak via callback or URL .-> X[Attacker obtains token]
+    C -. XSS, malware, logs, backups .-> X
+    D -. Proxy, telemetry, logs, misconfigured TLS .-> X
+    X --> E{Bearer token or PoP?}
+    E -->|Valid Bearer| F[Attempt API call or refresh token exchange]
+    E -->|PoP| G[Must also possess key or signing capability]
+    F --> H{RS and AS validate}
     G --> H
-    H --> I[Cho phép hoặc từ chối theo các lớp bảo vệ]
+    H --> I[Allow or deny per defense layers]
 ```
 
-Một cuộc tấn công thành công thường cần ba điều kiện: **token bị lộ**, **token còn khả năng sử dụng** và **RS/AS chấp nhận yêu cầu từ bên gửi**. Vì vậy phòng thủ phải đặt ở nhiều bước chứ không chỉ tại nơi phát hành.
+A successful attack typically requires three conditions: **the token is exposed**, **the token is still usable**, and **the RS/AS accepts the request from the sender**. Therefore, defenses must be placed across multiple stages, not only at issuance.
 
-### 3.1. Nguồn rò rỉ thường gặp
+### 3.1. Common Leakage Sources
 
-| Bề mặt | Ví dụ rủi ro | Hướng phòng vệ |
+| Surface | Risk Examples | Defense Direction |
 | --- | --- | --- |
-| JavaScript phía browser | XSS, script bên thứ ba đọc `localStorage`/`sessionStorage` hoặc biến JavaScript | Chống XSS, giảm script bên thứ ba; cân nhắc BFF giữ token ở server |
-| Lưu trữ trên thiết bị | Bản sao lưu, ứng dụng độc hại, môi trường bị root/jailbreak, file cấu hình chứa token | Kho lưu trữ bí mật của hệ điều hành, giới hạn backup, chính sách thiết bị |
-| URL và chuyển hướng | Token đặt trong query string, history, log, analytics, header `Referer` | Không đưa token vào URL; dùng Authorization Code + PKCE và callback đã đăng ký chính xác |
-| Log/telemetry | Ghi `Authorization`, cookie, token response, stack trace hoặc request dump | Redact trước khi ghi; không gửi token tới APM/analytics |
-| Backend và hệ thống build | Secrets trong mã nguồn, biến môi trường bị in ra, artifact CI, core dump, file tạm | Secret manager, giới hạn quyền, secret scanning, tắt log nhạy cảm |
-| Mạng/gateway | TLS cấu hình sai, proxy chèn header, trace lưu token, đầu mối TLS termination thiếu kiểm soát | TLS đúng cấu hình, tin cậy gateway theo ranh giới rõ ràng, scrub headers |
-| OAuth/OIDC flow | Redirect URI quá rộng, open redirect, thiếu PKCE hoặc trộn phản hồi đăng nhập | Exact redirect URI matching, PKCE S256, `state`, OIDC `nonce` và issuer binding |
-| Phishing/social engineering | Trang giả yêu cầu người dùng gửi token, mã đăng nhập hoặc cấp quyền quá mức | Không hiển thị token cho người dùng cuối; quản lý consent và nhận diện ứng dụng |
+| Browser-side JavaScript | XSS, third-party scripts reading `localStorage`/`sessionStorage` or JS variables | Prevent XSS, minimize third-party scripts; consider a BFF keeping tokens server-side |
+| Device storage | Backups, malicious apps, rooted/jailbroken environments, config files containing tokens | OS secret storage, restrict backups, device policies |
+| URLs and redirects | Tokens in query strings, history, logs, analytics, `Referer` headers | Never put tokens in URLs; use Authorization Code + PKCE and exact registered callbacks |
+| Logs/telemetry | Logging `Authorization`, cookies, token responses, stack traces, or request dumps | Redact before logging; do not send tokens to APM/analytics |
+| Backend and build systems | Secrets in source code, printed env vars, CI artifacts, core dumps, temp files | Secret manager, least-privilege access, secret scanning, disable sensitive logging |
+| Network/gateway | Misconfigured TLS, proxies injecting headers, traces storing tokens, uncontrolled TLS termination points | Properly configured TLS, trust gateways along clear boundaries, scrub headers |
+| OAuth/OIDC flow | Overly broad redirect URIs, open redirects, missing PKCE, or login response mix-up | Exact redirect URI matching, PKCE S256, `state`, OIDC `nonce`, and issuer binding |
+| Phishing/social engineering | Fake pages asking users to submit tokens, login codes, or excessive consent | Never display tokens to end users; manage consent and application identity |
 
-Lưu ý: kẻ tấn công điều khiển máy hoặc tiến trình client có thể gọi API bằng chính phiên hợp lệ, ngay cả khi token không thể xuất khỏi kho bí mật. Vì vậy "không đọc được token" không đồng nghĩa "không thể lạm dụng quyền".
+Note: An attacker who controls the client machine or process can call APIs using the legitimate session itself, even if the token cannot be extracted from secret storage. Therefore, "cannot read the token" does not equal "cannot abuse the permissions."
 
-## 4. Token theft trong ứng dụng web
+## 4. Token Theft in Web Applications
 
-### 4.1. XSS và nơi lưu token
+### 4.1. XSS and Token Storage Locations
 
-Một Single-Page Application (SPA) có thể giữ token trong bộ nhớ, `localStorage` hoặc `sessionStorage`. Những vị trí này có đặc điểm khác nhau về vòng đời, nhưng JavaScript chạy cùng origin do XSS có thể truy cập nhiều loại dữ liệu hoặc trực tiếp thực hiện yêu cầu thay người dùng. Giữ token **chỉ trong memory** giúp giảm một số rủi ro lưu trữ kéo dài, nhưng **không tự chống XSS**.
+A Single-Page Application (SPA) can keep tokens in memory, `localStorage`, or `sessionStorage`. These locations have different lifecycle characteristics, but JavaScript running in the same origin via XSS can access many types of data or directly perform requests on the user's behalf. Keeping tokens **in memory only** reduces some persistent storage risks, but **does not by itself prevent XSS**.
 
-Không nên kết luận rằng:
+Do not conclude that:
 
-- "Đưa token vào `localStorage` là an toàn vì chỉ cùng origin mới truy cập được." XSS chạy cùng origin nên có thể đọc.
-- "Dùng `HttpOnly` cookie là xong mọi vấn đề." Cookie có thể được gửi tự động trong yêu cầu giả mạo nếu thiếu CSRF protection; script độc hại vẫn có thể yêu cầu ứng dụng thực hiện hành động trong phiên.
-- "Dùng DPoP trong browser thì XSS vô hại." XSS có thể điều khiển client sử dụng khóa ký hoặc thao tác API khi script đang hoạt động, dù private key được bảo vệ khỏi trích xuất.
+- "Putting tokens in `localStorage` is safe because only the same origin can access it." XSS runs in the same origin and can read it.
+- "Using an `HttpOnly` cookie solves everything." Cookies can be sent automatically in forged requests if CSRF protection is missing; malicious scripts can still make the application perform actions within the session.
+- "Using DPoP in the browser makes XSS harmless." XSS can instruct the client to use the signing key or invoke APIs while the script is active, even if the private key is non-extractable.
 
-**Ưu tiên thực hành** cho ứng dụng web có backend: cân nhắc mô hình **Backend For Frontend (BFF)**. Backend giữ OAuth access/refresh token trong kho phía server; browser chỉ nhận cookie phiên ứng dụng với thuộc tính bảo vệ phù hợp. BFF gọi RS thay browser theo phân quyền ứng dụng.
+**Recommended practice** for web applications with a backend: consider the **Backend For Frontend (BFF)** pattern. The backend keeps OAuth access/refresh tokens in server-side storage; the browser only receives an application session cookie with appropriate security attributes. The BFF calls the RS on the browser's behalf according to application authorization.
 
 ```mermaid
 sequenceDiagram
@@ -89,19 +89,19 @@ sequenceDiagram
     participant B as Backend For Frontend
     participant A as Authorization Server
     participant R as Resource Server
-    U->>B: Mở ứng dụng
+    U->>B: Open application
     B->>A: Authorization Code Flow + PKCE
-    A-->>B: Access token và refresh token
-    B->>B: Lưu token tại server, tạo session
-    B-->>U: Set-Cookie phiên HttpOnly; Secure; SameSite
-    U->>B: Yêu cầu ứng dụng kèm session cookie
-    B->>B: Xác thực phiên và CSRF, kiểm tra quyền
-    B->>R: Authorization header chứa access token
-    R-->>B: Kết quả theo aud/scope/quyền
-    B-->>U: Trả dữ liệu cần thiết
+    A-->>B: Access token and refresh token
+    B->>B: Store tokens on server, create session
+    B-->>U: Set-Cookie session HttpOnly; Secure; SameSite
+    U->>B: Application request with session cookie
+    B->>B: Validate session and CSRF, check permissions
+    B->>R: Authorization header with access token
+    R-->>B: Result per aud/scope/permissions
+    B-->>U: Return required data
 ```
 
-Ví dụ cấu hình **cookie phiên**, không phải đưa raw OAuth token vào cookie, trong Spring Web:
+Example **session cookie** configuration—not placing a raw OAuth token into a cookie—in Spring Web:
 
 ```java
 import java.time.Duration;
@@ -109,8 +109,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import jakarta.servlet.http.HttpServletResponse;
 
-// sessionId là định danh phiên ngẫu nhiên do server tạo,
-// đã gắn với bản ghi phiên phía server; không phải OAuth token.
+// sessionId is a server-generated random session identifier,
+// bound to a server-side session record; it is NOT an OAuth token.
 ResponseCookie sessionCookie = ResponseCookie.from("__Host-session", sessionId)
     .httpOnly(true)
     .secure(true)
@@ -122,88 +122,88 @@ ResponseCookie sessionCookie = ResponseCookie.from("__Host-session", sessionId)
 response.addHeader(HttpHeaders.SET_COOKIE, sessionCookie.toString());
 ```
 
-Tiền tố `__Host-` yêu cầu `Secure`, `Path=/` và **không có `Domain`**. `SameSite=Lax` có thể phù hợp với một số callback OIDC chuyển hướng GET; flow có callback cross-site POST hoặc kiến trúc domain khác có thể cần chính sách cookie khác. Phải phân tích luồng thực tế, tránh cấu hình `SameSite=None` tùy tiện, và luôn bổ sung CSRF token/kiểm tra Origin cho thao tác thay đổi dữ liệu khi phù hợp.
+The `__Host-` prefix requires `Secure`, `Path=/`, and **no `Domain`**. `SameSite=Lax` may suit some OIDC callbacks using GET redirects; flows with cross-site POST callbacks or different domain architectures may require different cookie policies. You must analyze the actual flow, avoid setting `SameSite=None` arbitrarily, and always add CSRF tokens/Origin checks for state-changing operations where appropriate.
 
-Cookie ID phải khó đoán, session phải được đổi ID sau khi đăng nhập/đổi mức quyền; backend cần có cơ chế hết hạn, xóa phiên và bảo vệ token ở server. `HttpOnly` chỉ ngăn JavaScript đọc trực tiếp cookie, không ngăn mọi hình thức chiếm phiên.
+The cookie ID must be unpredictable, the session ID must be rotated after login or privilege changes, and the backend must support expiration, session deletion, and server-side token protection. `HttpOnly` only prevents JavaScript from reading the cookie directly; it does not prevent all forms of session hijacking.
 
-### 4.2. XSS: kiểm soát gốc rễ
+### 4.2. XSS: Root-Cause Controls
 
-- Encode đầu ra theo ngữ cảnh HTML/attribute/URL/JavaScript; dùng template engine/framework có cơ chế escaping mặc định đúng chỗ.
-- Tránh DOM injection như đưa dữ liệu người dùng vào `innerHTML` không qua sanitization đáng tin cậy.
-- Thiết lập Content Security Policy (CSP) phù hợp, hạn chế inline script và nguồn script; CSP là lớp bổ sung, không thay thế kiểm tra input/output.
-- Quản lý dependency và script bên thứ ba; giới hạn bề mặt frontend chạm đến token.
-- Thực hiện phân quyền tại backend; UI ẩn nút không phải cơ chế kiểm soát truy cập.
+- Context-aware output encoding for HTML/attribute/URL/JavaScript; use template engines/frameworks with proper default escaping.
+- Avoid DOM injection such as passing user data into `innerHTML` without trusted sanitization.
+- Configure an appropriate Content Security Policy (CSP), restricting inline scripts and script sources; CSP is an additional layer, not a replacement for input/output validation.
+- Manage third-party dependencies and scripts; limit the frontend surface that touches tokens.
+- Enforce authorization on the backend; hiding a button in the UI is not an access control mechanism.
 
-## 5. Token theft trong mobile, desktop và backend
+## 5. Token Theft in Mobile, Desktop, and Backend Systems
 
-### 5.1. Mobile/native client
+### 5.1. Mobile/Native Clients
 
-Ứng dụng native nên dùng **Authorization Code Flow + PKCE**, trình duyệt hệ thống/cơ chế đăng nhập được khuyến nghị và kho bảo vệ bí mật như iOS Keychain hoặc Android Keystore (tùy thiết kế ứng dụng và API). Không nhúng client secret dùng chung vào ứng dụng phân phối công khai: dữ liệu đó có thể bị trích xuất. Tránh ghi token vào log, clipboard, screenshot debug và bản sao lưu không mã hóa.
+Native applications should use **Authorization Code Flow + PKCE**, the system browser or recommended login mechanism, and secure secret storage such as iOS Keychain or Android Keystore (depending on app and API design). Do not embed a shared client secret into publicly distributed applications: that data can be extracted. Avoid writing tokens to logs, the clipboard, debug screenshots, and unencrypted backups.
 
-PKCE giảm nguy cơ authorization code bị đánh cắp rồi đổi token ở một nơi khác; PKCE **không** tự bảo vệ access token sau khi client đã nhận.
+PKCE reduces the risk of an authorization code being stolen and exchanged elsewhere; PKCE does **not** protect the access token itself after the client has received it.
 
-### 5.2. Backend và dịch vụ nội bộ
+### 5.2. Backend and Internal Services
 
-Ở server, token có thể rò rỉ qua request/response logging, crash dump, cấu hình sai quyền, kho secret, CI/CD hoặc metadata endpoint bị khai thác gián tiếp. Những kiểm soát cần thiết gồm:
+On the server, tokens can leak through request/response logging, crash dumps, misconfigured permissions, secret stores, CI/CD, or indirectly exploited metadata endpoints. Essential controls include:
 
-1. Chỉ cấp token với `aud` phù hợp API đích, scope tối thiểu và thời hạn vừa đủ.
-2. Chỉ gửi token cho endpoint được cấu hình tin cậy; tránh forward nguyên header `Authorization` sang dịch vụ ngoài hoặc qua redirect không kiểm soát.
-3. Tách môi trường dev/staging/prod, tách tài khoản dịch vụ và khóa; bảo vệ secret bằng secret manager hoặc cơ chế quản lý khóa được phê duyệt.
-4. Loại bỏ header nhạy cảm, query chứa secret và token response khỏi log, trace, analytics và cảnh báo.
-5. Giới hạn quyền đọc log, artifact và dashboard; quản lý thời hạn lưu giữ.
-6. Với service-to-service, cân nhắc **mTLS-bound token** hoặc DPoP nếu AS, client và RS đều triển khai được kiểm tra sender constraint.
+1. Issue tokens only with an `aud` matching the target API, minimal scopes, and a sufficient—not excessive—lifetime.
+2. Send tokens only to trusted configured endpoints; avoid forwarding the raw `Authorization` header to external services or across uncontrolled redirects.
+3. Separate dev/staging/prod environments, service accounts, and keys; protect secrets using a secret manager or approved key management mechanism.
+4. Strip sensitive headers, secret-bearing query parameters, and token responses from logs, traces, analytics, and alerts.
+5. Restrict read permissions for logs, artifacts, and dashboards; manage retention periods.
+6. For service-to-service communication, consider **mTLS-bound tokens** or DPoP if the AS, client, and RS can all implement and enforce sender-constraint verification.
 
-### 5.3. HTTPS và ranh giới reverse proxy
+### 5.3. HTTPS and Reverse Proxy Boundaries
 
-TLS bảo vệ token khi truyền qua mạng, nhưng token có thể tiếp tục tồn tại ở nơi TLS termination như load balancer/API gateway. Cần xác định **ai được tin**, nơi log header, cách truyền thông tin danh tính tới backend và có cho phép client trực tiếp giả mạo header nội bộ hay không.
+TLS protects tokens in transit over the network, but tokens continue to exist at TLS termination points such as load balancers/API gateways. You must define **who is trusted**, where headers are logged, how identity information is passed to the backend, and whether clients can spoof internal headers directly.
 
-Không đặt token trong URL, kể cả khi dùng HTTPS: URL dễ được lưu vào history, log, analytics hoặc bị chia sẻ. Với URL fragment, trình duyệt thường không gửi fragment trong HTTP request, nhưng script phía trang vẫn có thể đọc được và fragment có thể xuất hiện trong các bề mặt phía client; do đó không xem fragment là kho chứa token an toàn. Với ứng dụng mới, tránh OAuth Implicit Flow khi Authorization Code + PKCE khả thi.
+Never put tokens in URLs, even when using HTTPS: URLs are easily stored in history, logs, analytics, or shared. For URL fragments, browsers typically do not send fragments in HTTP requests, but page-level scripts can still read them and fragments can appear in client-side surfaces; therefore, do not treat fragments as secure token storage. For new applications, avoid the OAuth Implicit Flow whenever Authorization Code + PKCE is feasible.
 
-## 6. Tại sao OAuth/OIDC cần các lớp phòng vệ riêng?
+## 6. Why Does OAuth/OIDC Need Multiple Distinct Defense Layers?
 
-| Cơ chế | Bảo vệ ở đâu? | Không giải quyết toàn bộ điều gì? |
+| Mechanism | What It Protects | What It Does Not Fully Solve |
 | --- | --- | --- |
-| **PKCE S256** | Gắn việc đổi authorization code với bên đã tạo code verifier | Không chống đánh cắp access token hoặc refresh token sau khi cấp |
-| **`state`** | Gắn authorization response với đúng giao dịch/phiên client; giảm login CSRF | Không chặn bearer access token bị sao chép |
-| **OIDC `nonce`** | Gắn ID Token với yêu cầu xác thực đã khởi tạo | Không phải cơ chế chống phát lại access token tại API |
-| **JWT signature/opaque introspection** | Xác thực tính hợp lệ và trạng thái token theo thiết kế | Không chứng minh người đang cầm bearer token là chủ thể được cấp |
-| **`aud` và `scope`** | Giới hạn API và quyền mà token có thể dùng | Không ngăn kẻ trộm dùng đúng API/quyền còn được phép |
-| **Access token ngắn hạn** | Thu hẹp thời gian kẻ tấn công có thể dùng token | Không ngăn lạm dụng trong khoảng thời gian đó |
-| **Refresh token rotation** | Phát hiện tái sử dụng refresh token đã thay thế và xử lý token family theo chính sách | Không ngăn tuyệt đối kẻ tấn công dùng token trước client hợp lệ |
-| **DPoP/mTLS sender constraint** | Đòi hỏi bằng chứng sở hữu khóa/chứng chỉ gắn với token | Không chống kẻ tấn công chiếm chính thiết bị hoặc lấy được cả khóa |
-| **Revocation/introspection/denylist** | Hỗ trợ vô hiệu hóa token/phiên khi sự cố được phát hiện | Phụ thuộc đường kiểm tra, thời hạn cache và chính sách RS |
+| **PKCE S256** | Binds authorization code exchange to the party that created the code verifier | Does not prevent access token or refresh token theft after issuance |
+| **`state`** | Binds the authorization response to the right client transaction/session; mitigates login CSRF | Does not stop a copied bearer access token from being used |
+| **OIDC `nonce`** | Binds the ID Token to the initiated authentication request | Not a replay-protection mechanism for access tokens at APIs |
+| **JWT signature / opaque introspection** | Verifies token validity and state as designed | Does not prove the holder of a bearer token is the subject it was issued to |
+| **`aud` and `scope`** | Restricts the APIs and permissions a token can be used for | Does not stop a thief from using the exact API/permissions still allowed |
+| **Short-lived access tokens** | Narrows the time window during which an attacker can use a token | Does not prevent abuse within that window |
+| **Refresh token rotation** | Detects reuse of a superseded refresh token and handles the token family per policy | Does not absolutely prevent an attacker from using the token before the legitimate client does |
+| **DPoP/mTLS sender constraint** | Requires proof of possession of the key/certificate bound to the token | Does not stop an attacker who compromises the device itself or steals the key as well |
+| **Revocation/introspection/denylist** | Supports invalidating tokens/sessions when an incident is detected | Depends on check paths, cache TTLs, and RS policies |
 
-Với mỗi luồng đăng nhập, RS và AS phải kiểm tra các thông tin cần thiết như:
+For each login or API flow, the RS and AS must validate required information such as:
 
-- **`iss`:** token đến từ issuer được tin cậy.
-- **`aud`:** token dành cho đúng API/client mà nó được dùng, theo loại token và profile giao thức.
-- **`exp`/`nbf`/`iat`:** thời gian hợp lệ theo quy tắc từng loại token.
-- **`scope`/permission và người dùng/ngữ cảnh:** chỉ thực hiện hành động được phép.
-- **Signature hoặc introspection:** token được bảo đảm bởi AS và còn hợp lệ theo phương án xác minh.
-- **PoP confirmation** (`cnf.jkt`, `cnf["x5t#S256"]`...) nếu token bị ràng buộc bên gửi.
+- **`iss`:** the token comes from a trusted issuer.
+- **`aud`:** the token is intended for the exact API/client using it, according to token type and protocol profile.
+- **`exp`/`nbf`/`iat`:** validity timestamps according to each token type's rules.
+- **`scope`/permissions and user/context:** only allow authorized actions.
+- **Signature or introspection:** the token is vouched for by the AS and still valid per the verification method.
+- **PoP confirmation** (`cnf.jkt`, `cnf["x5t#S256"]`, etc.) if the token is sender-constrained.
 
-Không sử dụng ID Token tại Resource Server như access token. Các claim trong ID Token phản ánh xác thực của user với client OIDC, không tự cấp quyền gọi API.
+Do not use an ID Token at a Resource Server as an access token. Claims in an ID Token represent user authentication to the OIDC client and do not grant API access permissions.
 
-## 7. Phát hiện token theft: quan sát gì và không ghi gì?
+## 7. Detecting Token Theft: What to Observe and What Not to Log
 
-Token theft không phải lúc nào cũng có dấu hiệu rõ ràng: một token bị sao chép và dùng từ cùng hạ tầng mạng có thể trông giống request bình thường. Hệ thống cần kết hợp nhiều tín hiệu:
+Token theft does not always produce obvious signs: a copied token used from the same network infrastructure can look like a normal request. Systems must combine multiple signals:
 
-- Refresh token đã rotate bị trình lại: **reuse detection** là dấu hiệu quan trọng, có thể yêu cầu thu hồi token family theo chính sách AS.
-- DPoP proof có `jti` được dùng lại trong cửa sổ cho phép, chứng minh proof bị replay hoặc client có lỗi.
-- Token xuất hiện từ vị trí, thiết bị, fingerprint hoặc mẫu lưu lượng bất thường; đánh giá theo rủi ro, tránh xem một yếu tố như IP là bằng chứng tuyệt đối.
-- Cùng token xuất hiện ở nhiều nơi/đối tượng không phù hợp với thiết kế; thất bại xác minh `aud`, PoP key mismatch, nhiều lần đổi token bất thường.
-- Cảnh báo từ log scanning, hệ thống DLP hoặc phát hiện secret được đưa vào mã nguồn/artifact.
+- Presentation of an already-rotated refresh token: **reuse detection** is a critical signal and may require revoking the token family per AS policy.
+- A DPoP proof whose `jti` is reused within the allowed window, proving proof replay or a buggy client.
+- A token appearing from an unusual location, device, fingerprint, or traffic pattern; evaluate on a risk basis and avoid treating a single factor like IP address as absolute proof.
+- The same token appearing in multiple places/contexts inconsistent with design; `aud` verification failures, PoP key mismatches, or unusual bursts of token exchanges.
+- Alerts from log scanning, DLP systems, or secret detection in source code/artifacts.
 
-**Không log token nguyên văn để phục vụ phát hiện.** Một record kiểm toán tối thiểu có thể chứa thời gian, correlation ID, issuer, client ID, nhóm quyền, API, loại lỗi, trạng thái xử lý và ID phiên/tài khoản đã được giảm thiểu lộ lọt. Khi bắt buộc tương quan token giữa sự kiện, cân nhắc **HMAC fingerprint có khóa bảo vệ riêng** hoặc định danh không nhạy cảm từ hệ thống phát hành; không ghi chuỗi token hay private key vào log.
+**Never log raw tokens for detection purposes.** A minimal audit record can include timestamp, correlation ID, issuer, client ID, permission group, API, error type, handling status, and minimized session/account IDs. When correlating a token across events is strictly required, consider an **HMAC fingerprint with a dedicated protected key** or a non-sensitive identifier from the issuing system; never write raw token strings or private keys to logs.
 
-Ví dụ log **không an toàn**:
+Example of **unsafe** logging:
 
 ```text
 WARN request denied authorization="Bearer eyJhbGciOi..." 
 ERROR token endpoint refresh_token="secret-refresh-value"
 ```
 
-Ví dụ log **tốt hơn**:
+Example of **better** logging:
 
 ```text
 WARN auth_failure request_id=ca52f actor=service-A
@@ -212,78 +212,78 @@ WARN suspected_token_reuse request_id=ca530 client_id=web-app
      action=refresh_family_revoked
 ```
 
-Ngay cả giá trị fingerprint, địa chỉ IP, user-agent và định danh người dùng cũng cần áp dụng chính sách quyền truy cập và thời hạn lưu giữ phù hợp.
+Even fingerprints, IP addresses, user-agents, and user identifiers require appropriate access controls and retention policies.
 
-## 8. Ứng phó sự cố khi nghi token đã bị lộ
+## 8. Incident Response When Token Exposure Is Suspected
 
 ```mermaid
 flowchart TD
-    A[Phát hiện nghi vấn lộ token] --> B[Phân loại token, client, issuer, phạm vi]
-    B --> C[Chặn nguồn lộ và bảo toàn chứng cứ an toàn]
-    C --> D{Có thể vô hiệu hóa ngay?}
-    D -->|Refresh token hoặc phiên| E[Thu hồi grant/phiên và yêu cầu xác thực lại]
-    D -->|Access token cần thu hồi| F[Revocation, introspection hoặc denylist nếu được hỗ trợ]
-    D -->|JWT chỉ xác minh offline| G[Giảm thời gian rủi ro qua exp và chính sách RS]
-    E --> H[Kiểm tra truy cập trái phép]
+    A[Suspected token exposure detected] --> B[Classify token, client, issuer, scope]
+    B --> C[Stop the leak source and preserve evidence safely]
+    C --> D{Can it be invalidated immediately?}
+    D -->|Refresh token or session| E[Revoke grant/session and require re-authentication]
+    D -->|Revocable access token| F[Revocation, introspection, or denylist if supported]
+    D -->|Offline-verified JWT only| G[Limit exposure window via exp and RS policy]
+    E --> H[Audit for unauthorized access]
     F --> H
     G --> H
-    H --> I[Sửa nguyên nhân, luân chuyển bí mật nếu lộ và giám sát]
+    H --> I[Fix root cause, rotate exposed secrets, and monitor]
 ```
 
-Trình tự xử lý tham khảo:
+Reference response sequence:
 
-1. **Xác định chính xác tài sản:** access token/refresh token/ID Token/session cookie/khóa riêng, issuer, client, audience, scopes, lúc phát hành và hạn dùng. Không dán giá trị token vào ticket/chat để phân tích.
-2. **Khoanh vùng rò rỉ:** log nào, proxy nào, repo nào, thiết bị nào, quyền ai có thể xem; bảo toàn bằng chứng nhưng giới hạn quyền truy cập và tránh tạo thêm bản sao bí mật.
-3. **Ngăn sử dụng tiếp:** vô hiệu hóa phiên và refresh token/grant liên quan; dùng cơ chế revocation của AS khi hỗ trợ; với access token, xác minh RS có check denylist/introspection hoặc phải đợi hết hạn. Việc gọi revocation thành công không bảo đảm JWT đang được RS xác minh offline sẽ bị từ chối ngay.
-4. **Nếu lộ private key/chứng chỉ dùng cho sender constraint:** luân chuyển khóa/chứng chỉ và cấp lại token ràng buộc. Đánh giá chứng chỉ/khóa cũ còn được chấp nhận ở đâu.
-5. **Điều tra phạm vi truy cập:** dựa trên audit events, API calls, quyền thật sự đã thực hiện và dữ liệu bị tác động; kiểm tra các hành động nghiệp vụ nhạy cảm.
-6. **Khắc phục nguyên nhân:** loại log thừa, vá XSS, thu hồi secret, sửa callback/redirect, khóa quyền đọc, cập nhật chính sách lưu trữ; rà soát token khác cùng điều kiện rò rỉ.
-7. **Khôi phục có kiểm soát:** yêu cầu xác thực lại khi phù hợp, thông báo theo chính sách bảo mật và pháp lý của tổ chức, theo dõi tín hiệu tái diễn.
+1. **Identify the exact asset:** access token/refresh token/ID Token/session cookie/private key, issuer, client, audience, scopes, issuance time, and expiration. Never paste raw token values into tickets or chats for analysis.
+2. **Contain the leak:** which log, proxy, repo, or device, and who has read access; preserve evidence while restricting access and avoiding creating extra copies of secrets.
+3. **Prevent further use:** invalidate related sessions and refresh tokens/grants; use AS revocation mechanisms when supported; for access tokens, verify whether the RS checks a denylist/introspection or must wait for expiry. A successful revocation call does not guarantee that JWTs verified offline by an RS will be rejected immediately.
+4. **If a sender-constraint private key/certificate is exposed:** rotate the key/certificate and reissue bound tokens. Assess where the old certificate/key is still accepted.
+5. **Investigate access scope:** based on audit events, API calls, actual permissions exercised, and affected data; review sensitive business actions.
+6. **Remediate the root cause:** remove excessive logging, patch XSS, revoke secrets, fix callbacks/redirects, lock down read permissions, update storage policies; audit other tokens exposed under the same conditions.
+7. **Controlled recovery:** require re-authentication where appropriate, notify per organizational security and legal policies, and monitor for recurrence signals.
 
-**Không mặc định xoay khóa ký JWT của AS là bước đầu tiên để thu hồi một access token đơn lẻ.** Đổi khóa ký có thể ảnh hưởng mọi token hợp lệ sử dụng khóa đó; lựa chọn phải dựa trên loại sự cố, khả năng từ chối token tại RS và kế hoạch luân chuyển khóa của hệ thống.
+**Do not default to rotating the AS JWT signing key as the first step to revoke a single exposed access token.** Changing the signing key can affect all valid tokens using that key; the choice must depend on the incident type, the RS's ability to reject tokens, and the system's key rotation plan.
 
-### 8.1. Phân tích ví dụ thực tế
+### 8.1. Practical Example Analysis
 
-Giả sử hệ thống có access token JWT thời hạn 10 phút và refresh token có rotation. Một access token bị ghi vào log trong 30 giây:
+Suppose a system uses 10-minute JWT access tokens and rotating refresh tokens. An access token is logged for 30 seconds:
 
-- Nếu đó là **bearer access token**, kẻ đọc log có thể gọi API cho đến khi token hết hạn, trừ khi RS có kiểm tra chặn bổ sung. Access token ngắn hạn giảm khoảng thời gian lạm dụng nhưng không loại bỏ rủi ro.
-- Nếu token được **DPoP-bound** và khóa riêng không lộ, chỉ sao chép JWT chưa đủ để gọi RS nếu RS kiểm tra PoP đúng chuẩn. Trường hợp endpoint bỏ qua PoP vẫn tạo lỗ hổng.
-- Nếu **refresh token cũng bị lộ**, ảnh hưởng có thể dài hơn. Refresh token rotation có thể phát hiện việc token cũ bị tái sử dụng, nhưng không đảm bảo ngăn mọi lần sử dụng trái phép trước khi phát hiện.
-- Nếu access token chỉ có `aud=orders-api` và `scope=orders:read`, kẻ tấn công vẫn có thể đọc dữ liệu trong phạm vi đó, nhưng không được tự động gọi `billing-api` hoặc xóa đơn hàng nếu RS kiểm tra audience và quyền đúng.
+- If it is a **bearer access token**, anyone reading the log can call the API until the token expires, unless the RS enforces an additional blocking check. A short-lived access token narrows the abuse window but does not eliminate the risk.
+- If the token is **DPoP-bound** and the private key is not exposed, merely copying the JWT is insufficient to call the RS if the RS validates PoP properly. Any endpoint that skips PoP checks still leaves a vulnerability.
+- If the **refresh token is also exposed**, the impact can last longer. Refresh token rotation can detect reuse of an old token, but cannot guarantee preventing all unauthorized uses before detection occurs.
+- If the access token only has `aud=orders-api` and `scope=orders:read`, the attacker can still read data within that scope, but cannot automatically call `billing-api` or delete orders if the RS validates audience and permissions properly.
 
-Bài học của ví dụ là cần đánh giá **xác suất lộ**, **khả năng replay** và **blast radius** đồng thời.
+The lesson from this example is that you must evaluate **exposure probability**, **replayability**, and **blast radius** simultaneously.
 
-## 9. Checklist thiết kế, vận hành và kiểm thử
+## 9. Design, Operations, and Testing Checklist
 
-| Lĩnh vực | Điều cần xác nhận | Kiểm thử tiêu biểu |
+| Area | What to Verify | Representative Test |
 | --- | --- | --- |
-| Phát hành | Dùng Authorization Code + PKCE; redirect URI chính xác; scopes/audience tối thiểu | Callback code bị chặn không thể đổi nếu không có verifier |
-| Browser | Token không xuất hiện trong URL, log, analytics; cân nhắc BFF và cookie phiên an toàn | Script không thể đọc `HttpOnly` cookie; CSRF request bị chặn |
-| Mobile | Token trong secure storage thích hợp; không có secret tĩnh chia sẻ trong binary | Debug/log/backup không vô tình chứa refresh token |
-| Backend | Token chỉ đi tới API đích; logs và traces loại bỏ header nhạy cảm | Log request/response không có `Authorization`/`Set-Cookie`/token response |
-| Resource Server | Kiểm tra chữ ký hoặc introspection, `iss`, `aud`, `exp` và quyền | Token đúng chữ ký nhưng sai audience/scope bị từ chối |
-| Replay protection | Bật DPoP/mTLS nếu yêu cầu và được hỗ trợ | Token copy sang khóa khác bị từ chối; DPoP proof replay bị chặn |
-| Refresh token | Rotation/reuse detection hoặc sender constraint phù hợp | Refresh token đã rotate bị dùng lại gây cảnh báo/phản ứng đúng chính sách |
-| Thu hồi | Có cơ chế chấm dứt session/grant, biết giới hạn với JWT offline | Token bị vô hiệu hóa bị RS từ chối đúng thời gian kỳ vọng |
-| Giám sát | Ghi tín hiệu đủ dùng mà không lưu bí mật | Tìm kiếm trong log không phát hiện access/refresh token nguyên văn |
-| Quy trình sự cố | Xác định owner, mức ảnh hưởng, phương án chặn và thời gian phản ứng | Diễn tập sự cố token xuất hiện trong hệ thống log |
+| Issuance | Use Authorization Code + PKCE; exact redirect URIs; minimal scopes/audience | Intercepted callback code cannot be exchanged without the verifier |
+| Browser | Tokens never appear in URLs, logs, or analytics; consider BFF and secure session cookies | Scripts cannot read `HttpOnly` cookies; CSRF requests are blocked |
+| Mobile | Tokens in appropriate secure storage; no static shared secret in binaries | Debug/logs/backups do not accidentally contain refresh tokens |
+| Backend | Tokens sent only to target APIs; logs and traces strip sensitive headers | Request/response logs contain no `Authorization`/`Set-Cookie`/token response |
+| Resource Server | Validates signature or introspection, `iss`, `aud`, `exp`, and permissions | Token with valid signature but wrong audience/scope is rejected |
+| Replay protection | Enable DPoP/mTLS where required and supported | Token copied to another key is rejected; DPoP proof replay is blocked |
+| Refresh token | Rotation/reuse detection or appropriate sender constraint | Reusing an already-rotated refresh token triggers alerts/response per policy |
+| Revocation | Mechanism to terminate sessions/grants; awareness of offline JWT limits | Invalidated token is rejected by RS within the expected timeframe |
+| Monitoring | Logs sufficient signals without storing secrets | Log searches find no raw access/refresh tokens |
+| Incident runbook | Defined owner, impact assessment, containment method, and response SLA | Tabletop/drill for a token appearing in the logging system |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một access token JWT có chữ ký hợp lệ vẫn có thể bị kẻ tấn công sử dụng?
-2. Vì sao bảo vệ access token chưa đủ nếu refresh token cũng bị lộ?
-3. Khác biệt giữa `HttpOnly` cookie và `localStorage` về khả năng đọc bởi JavaScript là gì? Vì sao cần kiểm soát CSRF khi dùng cookie?
-4. Khi RS dùng JWT offline, tại sao gửi lệnh thu hồi ở AS chưa chắc lập tức chặn mọi yêu cầu API?
-5. Sử dụng DPoP hoặc mTLS giúp ích gì nếu chỉ token bị sao chép? Ranh giới bảo vệ ở đâu khi cả private key cũng bị lộ?
-6. Những trường log nào cần loại bỏ để chính công cụ giám sát không trở thành điểm phát tán token?
+1. Why can a JWT access token with a valid signature still be used by an attacker?
+2. Why is protecting the access token insufficient if the refresh token is also exposed?
+3. What is the difference between an `HttpOnly` cookie and `localStorage` regarding JavaScript readability? Why are CSRF controls needed when using cookies?
+4. When an RS verifies JWTs offline, why might calling revocation at the AS not immediately block all API requests?
+5. How does DPoP or mTLS help if only the token is copied? Where is the security boundary when the private key is also stolen?
+6. Which log fields must be scrubbed so that monitoring tools do not become a token distribution channel?
 
-## 10. Tổng kết
+## 10. Summary
 
-- **Token theft** là mất quyền kiểm soát token/bí mật có thể sử dụng; **token replay** là hành vi sử dụng lại token hoặc bằng chứng trong yêu cầu khác.
-- JWT và opaque token đều có nguy cơ bị đánh cắp; giá trị **bearer** nào cũng phải được xem là bí mật.
-- **Access token** cần audience, scope và thời hạn phù hợp; **refresh token** cần lưu trữ an toàn, rotation/reuse detection hoặc sender constraint; **ID Token** không dùng để cấp quyền API.
-- Bảo vệ từ đầu nguồn: Authorization Code + PKCE, callback đúng, chống XSS, BFF khi phù hợp, quản lý khóa và bí mật, TLS, tránh token trong URL/log.
-- Bảo vệ sau khi lộ: kiểm tra token ở RS, sender constraint DPoP/mTLS, hạn dùng ngắn, phát hiện bất thường và khả năng thu hồi phù hợp kiến trúc.
-- Cơ chế ký JWT bảo vệ **tính toàn vẹn và tính xác thực nguồn phát hành**, còn bảo vệ token khỏi bị dùng trộm đòi hỏi thêm kiểm soát nơi lưu, nơi truyền, khóa PoP và vòng đời phiên.
+- **Token theft** is losing control over a usable token or secret; **token replay** is reusing a token or proof in another request.
+- Both JWTs and opaque tokens are vulnerable to theft; any **bearer** value must be treated as a secret.
+- **Access tokens** need appropriate audience, scope, and lifetime; **refresh tokens** need secure storage, rotation/reuse detection, or sender constraints; **ID Tokens** must not be used to authorize APIs.
+- Upstream protections: Authorization Code + PKCE, exact callbacks, XSS prevention, BFF where appropriate, key/secret management, TLS, and keeping tokens out of URLs/logs.
+- Post-exposure protections: RS token validation, DPoP/mTLS sender constraints, short lifetimes, anomaly detection, and architecture-appropriate revocation capabilities.
+- JWT signing protects **integrity and issuer authenticity**, while protecting tokens from stolen reuse additionally requires controls over storage, transport, PoP keys, and session lifecycle.
 
-**Tài liệu tiêu chuẩn để đối chiếu:** OAuth 2.0 (RFC 6749); OAuth 2.0 Security Best Current Practice (RFC 9700); PKCE (RFC 7636); OAuth 2.0 Token Revocation (RFC 7009); OAuth 2.0 Token Introspection (RFC 7662); JWT Profile for OAuth 2.0 Access Tokens (RFC 9068); DPoP (RFC 9449); OAuth 2.0 mTLS (RFC 8705); OpenID Connect Core 1.0.
+**Reference standards:** OAuth 2.0 (RFC 6749); OAuth 2.0 Security Best Current Practice (RFC 9700); PKCE (RFC 7636); OAuth 2.0 Token Revocation (RFC 7009); OAuth 2.0 Token Introspection (RFC 7662); JWT Profile for OAuth 2.0 Access Tokens (RFC 9068); DPoP (RFC 9449); OAuth 2.0 mTLS (RFC 8705); OpenID Connect Core 1.0.

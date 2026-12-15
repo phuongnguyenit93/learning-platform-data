@@ -1,170 +1,170 @@
-# Review non-human account: rà soát tài khoản phi con người theo vòng đời IAM
+# Reviewing Non-human Accounts: Reviewing Non-human Identities Across the IAM Lifecycle
 
-## 1. Review non-human account là gì?
+## 1. What Is Reviewing Non-human Accounts?
 
-Trong **Identity and Access Management (IAM)**, **non-human account** là tài khoản hoặc danh tính được sử dụng chủ yếu bởi **ứng dụng, dịch vụ, máy chủ, pipeline, automation, bot hoặc thiết bị**, thay vì một người đăng nhập tương tác để thực hiện công việc cá nhân. **Review non-human account** là hoạt động **kiểm tra và tái xác nhận** các danh tính, quyền, credential, mục đích sử dụng, người chịu trách nhiệm và trạng thái vòng đời của chúng.
+In **Identity and Access Management (IAM)**, a **non-human account** is an account or identity used primarily by **applications, services, servers, pipelines, automation, bots, or devices**, rather than a human logging in interactively to perform individual work. **Reviewing non-human accounts** is the activity of **inspecting and re-attesting** their identities, permissions, credentials, purposes of use, accountable owners, and lifecycle states.
 
-Ví dụ, tài khoản **svc-report-exporter** được cấp quyền đọc dữ liệu và xuất báo cáo từ hệ thống Finance. Một năm sau, nhóm phát triển đã thay pipeline cũ bằng dịch vụ khác nhưng credential và role của tài khoản cũ vẫn có hiệu lực. Một lần review đúng nghĩa phải trả lời: **dịch vụ này có còn chạy không, ai chịu trách nhiệm, quyền nào còn cần, khóa nào đang tồn tại, ứng dụng nào vẫn chấp nhận chúng và phải sửa hoặc thu hồi như thế nào?**
+For example, account **svc-report-exporter** was granted read and report-export access on the Finance system. A year later, engineering replaced the old pipeline with another service, yet the old account's credentials and roles remained valid. A real review must answer: **is this service still running, who is accountable, which permissions remain necessary, which keys exist, which applications still accept them, and how should they be updated or revoked?**
 
-Review không chỉ là xem danh sách account rồi đánh dấu **ACTIVE**. Nó phải nối được ba quyết định:
+Reviews are not just scanning an account list and clicking **ACTIVE**. They must connect three decisions:
 
-1. **Nghiệp vụ:** non-human identity còn phục vụ một nhiệm vụ hợp lệ không?
-2. **Bảo mật:** tập quyền, trust relationship, credential và môi trường có phù hợp nguyên tắc **least privilege** không?
-3. **Kỹ thuật:** những thay đổi được quyết định đã được thực thi tại **IdP, cloud IAM, vault, SaaS, API/resource server** và kiểm chứng đầy đủ chưa?
+1. **Business:** does the non-human identity still serve a legitimate task?
+2. **Security:** do its permission set, trust relationships, credentials, and environment follow **least privilege**?
+3. **Technical:** were the decided changes actually executed at **IdP, cloud IAM, vault, SaaS, APIs/resource servers** and verified completely?
 
-Trong module **Identity Lifecycle** theo **Joiner–Mover–Leaver (JML)**, owner là con người có thể gia nhập, đổi vị trí hoặc nghỉ việc; còn workload vẫn có thể tồn tại độc lập. Vì vậy, review cần phân biệt **vòng đời con người sở hữu** và **vòng đời tài khoản máy**, tránh cả hai sai lầm: giữ secret của người cũ vô thời hạn hoặc vô tình xóa account production đang phục vụ nhiệm vụ hợp lệ.
+Within the **Identity Lifecycle** module under **Joiner–Mover–Leaver (JML)**, human owners can join, change roles, or leave, while workloads can continue living independently. Therefore, reviews must separate the **owner's human lifecycle** from the **machine account's lifecycle**, avoiding both mistakes: retaining a departed person's secrets indefinitely, or accidentally deleting a production account serving a valid business function.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt non-human account, service principal, managed/workload identity, bot, credential và session.
-- Kiểm kê và liên kết account–workload–service owner–tenant–credential bằng định danh đáng tin.
-- Thiết kế campaign định kỳ hoặc theo sự kiện, ưu tiên theo mức rủi ro.
-- Phân tích **expected, assigned, effective và used access**, cùng độ tin cậy của telemetry.
-- Đánh giá quyền cloud, OAuth, RBAC/ABAC/PBAC, secret, trust, SoD và đường quản trị gián tiếp.
-- Đưa ra quyết định **KEEP, REDUCE, ROTATE, TRANSFER_OWNER, REPLACE, REVOKE hoặc EXCEPTION**.
-- Thực thi thay đổi có kế hoạch để giảm gián đoạn và xác minh quyền thực sự ở target.
-- Tạo audit, KPI, bài kiểm thử và quy trình xử lý account mồ côi hoặc bị xâm phạm.
+- Distinguish non-human accounts, service principals, managed/workload identities, bots, credentials, and sessions.
+- Inventory and correlate account–workload–service owner–tenant–credential using reliable identifiers.
+- Design periodic and event-driven campaigns prioritized by risk.
+- Analyze **expected, assigned, effective, and used access**, alongside telemetry reliability.
+- Evaluate cloud permissions, OAuth, RBAC/ABAC/PBAC, secrets, trusts, SoD, and indirect admin paths.
+- Make decisions: **KEEP, REDUCE, ROTATE, TRANSFER_OWNER, REPLACE, REVOKE, or EXCEPTION**.
+- Execute planned changes to minimize disruption and verify actual permissions at targets.
+- Establish audits, KPIs, tests, and workflows for orphaned or compromised accounts.
 
-## 2. Non-human account gồm những loại nào?
+## 2. What Types of Accounts Are Non-human Accounts?
 
-Không phải mọi non-human identity là một user account giống con người. Các loại phổ biến:
+Not every non-human identity looks like a human user account. Common types:
 
-| Loại | Ví dụ | Đặc điểm cần review |
+| Type | Example | Characteristics Needing Review |
 | --- | --- | --- |
-| **Service account** | svc-billing-sync trong hệ điều hành hoặc SaaS | Account có thể sở hữu password, SSH key, token hoặc permission |
-| **Service principal / application identity** | Ứng dụng gọi API tài chính | Client ID, credential/federation, application role và tenant |
-| **Managed identity** | Workload nhận token từ nền tảng cloud | Không nhất thiết có secret để đội vận hành tự giữ; vẫn có role và trust |
-| **Workload identity** | Kubernetes pod, VM, container, serverless job | Liên kết workload runtime với chính sách phát hành credential |
-| **CI/CD identity** | Pipeline deploy production | Trust repository, branch, environment, action scope |
-| **Automation/RPA bot** | Bot xử lý hóa đơn | Có thể dùng UI/API; đôi khi bị cấu hình như user con người |
-| **Integration account** | Connector ERP ↔ CRM | API scopes, refresh grants, vendor ownership và thời hạn |
-| **Device/machine account** | Thiết bị mạng, host, kiosk | Khóa/chứng chỉ, thiết bị vật lý, đăng ký và posture |
-| **Database technical account** | app_reader, backup_operator | Quyền trên schema, data export và rotation |
-| **Emergency non-human identity** | Recovery automation, break-glass service | Scope khẩn cấp, activation, audit và thời hạn riêng |
+| **Service account** | `svc-billing-sync` in an OS or SaaS | Account may hold passwords, SSH keys, tokens, or permissions |
+| **Service principal / application identity** | App calling finance APIs | Client ID, credentials/federation, app roles, and tenant |
+| **Managed identity** | Workload obtaining tokens from cloud platform | May have no operator-held secret; still holds roles and trusts |
+| **Workload identity** | Kubernetes pod, VM, container, serverless job | Links workload runtime to credential issuance policies |
+| **CI/CD identity** | Production deploy pipeline | Repository, branch, environment trust, action scope |
+| **Automation/RPA bot** | Invoice-processing bot | May use UI/API; sometimes configured like a human user |
+| **Integration account** | ERP ↔ CRM connector | API scopes, refresh grants, vendor ownership, and expiry |
+| **Device/machine account** | Network gear, hosts, kiosks | Keys/certificates, physical hardware, registration, and posture |
+| **Database technical account** | `app_reader`, `backup_operator` | Schema rights, data export, and rotation |
+| **Emergency non-human identity** | Recovery automation, break-glass service | Emergency scope, activation, audit, and separate duration |
 
-Một service account có thể là **User record trong một SaaS**, một **service principal trong directory**, hay một **machine credential tại cloud provider**. Do đó, “review non-human account” phải bắt đầu bằng **kiến trúc đích**, không áp một schema chung cho tất cả.
+A service account might be a **User record in a SaaS**, a **service principal in a directory**, or a **machine credential at a cloud provider**. Hence "reviewing non-human accounts" must start from the **target architecture**, rather than forcing one schema onto everything.
 
-## 3. Phân biệt identity, account, credential, workload và owner
+## 3. Distinguishing Identity, Account, Credential, Workload, and Owner
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Workload/service** | Ứng dụng hoặc tác vụ cần làm việc | billing-sync-job |
-| **Non-human identity (NHI)** | Định danh logic đại diện cho workload | workload:billing-sync:prod |
-| **Target account/principal** | Chủ thể được hệ thống đích nhận biết | saas-service-user-27 |
-| **Credential** | Bằng chứng để chứng thực account | Certificate, OAuth client secret, API key |
-| **Session/token** | Bằng chứng truy cập được cấp trong một thời gian | Access token cho billing API |
-| **Owner/team** | Đơn vị chịu trách nhiệm cho mục đích và rủi ro | team-finance-platform |
-| **Runtime** | Nơi workload chạy | Namespace production, VM, CI runner |
-| **Entitlement** | Quyền cụ thể tại tài nguyên | READ billing của org-a |
-| **Trust policy** | Ai được đóng vai principal hay nhận token | Repository và branch được phép assume role |
+| **Workload/service** | Application or task needing to run | `billing-sync-job` |
+| **Non-human identity (NHI)** | Logical identifier representing the workload | `workload:billing-sync:prod` |
+| **Target account/principal** | Subject recognized by a target system | `saas-service-user-27` |
+| **Credential** | Proof authenticating the account | Certificate, OAuth client secret, API key |
+| **Session/token** | Time-bounded access proof | Access token for billing API |
+| **Owner/team** | Unit accountable for purpose and risk | `team-finance-platform` |
+| **Runtime** | Where the workload runs | Production namespace, VM, CI runner |
+| **Entitlement** | Specific resource permission | READ billing for `org-a` |
+| **Trust policy** | Who can assume the principal or receive tokens | Repository and branch allowed to assume role |
 
-Quan hệ giữa chúng không nhất thiết là một-một. **Một workload có thể dùng nhiều principal**, một principal có thể có **nhiều credential**, còn một owner có thể chịu trách nhiệm cho hàng chục bot. Việc xóa một secret không tự xóa entitlement; đổi owner không tự rotate tất cả credential.
+Relationships are not necessarily one-to-one. **One workload can use multiple principals**, one principal can hold **multiple credentials**, and one owner can be accountable for dozens of bots. Deleting one secret does not delete entitlements; changing owners does not rotate every credential.
 
-**Owner không đồng nghĩa người trực tiếp đăng nhập**. Owner chịu trách nhiệm về mục đích, phê duyệt và xử lý sự cố, trong khi workload dùng machine identity để gọi API.
+**Owner does not mean direct interactive login user.** The owner is accountable for purpose, approvals, and incident handling, while the workload uses a machine identity to call APIs.
 
-## 4. Review non-human account khác review user thế nào?
+## 4. How Reviewing NHAs Differs from Reviewing Users
 
-| Tiêu chí | Human identity | Non-human identity |
+| Criterion | Human Identity | Non-human Identity |
 | --- | --- | --- |
-| Nguồn căn cứ chính | HRIS, employment/sponsor, job role | Service catalog, CMDB, workload registry, owner và deployment |
-| Người có thể giải thích nhu cầu | Manager hoặc resource owner | Service owner, platform/team owner và data owner |
-| Cách đăng nhập | Thường tương tác, MFA/SSO | Client credentials, certificate, managed identity, workload federation |
-| Tín hiệu hoạt động | User sessions, thao tác người dùng | Jobs, API calls, tokens, cron/batch, backend dependencies |
-| Khi owner nghỉ việc | Có thể khóa human access ngay | Chuyển ownership, xử lý secret, đánh giá service còn cần |
-| Nguy cơ đặc thù | Privilege accumulation, account takeover | Long-lived secret, orphaned principal, trust quá rộng, machine-to-machine lateral movement |
-| Xác minh thu hồi | IdP/SSO/session/ứng dụng | Principal/role/credential/token/trust/runtime/target API |
-| Hậu quả thu hồi sai | Người dùng không làm việc được | Dịch vụ production, tích hợp hoặc batch quan trọng ngừng chạy |
+| Primary basis | HRIS, employment/sponsor, job role | Service catalog, CMDB, workload registry, owner, and deployment |
+| Who can justify need | Manager or resource owner | Service owner, platform/team owner, and data owner |
+| How it signs in | Typically interactive, MFA/SSO | Client credentials, certificates, managed identity, workload federation |
+| Activity signals | User sessions, human operations | Jobs, API calls, tokens, crons/batches, backend dependencies |
+| When owner leaves | Can lock human access immediately | Transfer ownership, address secrets, check if service still needed |
+| Specific risks | Privilege accumulation, account takeover | Long-lived secrets, orphaned principals, overbroad trusts, M2M lateral movement |
+| Revocation verification | IdP/SSO/sessions/apps | Principal/roles/credentials/tokens/trusts/runtime/target APIs |
+| Impact of wrong revocation | User cannot work | Critical production services, integrations, or batches halt |
 
-**Không dùng quy trình “đổi mật khẩu sau 90 ngày” làm giải pháp duy nhất** cho danh tính máy. Một password được rotate nhưng pipeline vẫn giữ một PAT khác có quyền rộng thì rủi ro không được giải quyết.
+**Never treat "rotate password every 90 days" as the sole control** for machine identities. Rotating one password while a pipeline retains another broad PAT leaves the risk unresolved.
 
-Ngược lại, không miễn mọi kiểm soát vì account “không có người dùng”: vẫn cần owner có trách nhiệm, least privilege, secret lifecycle, review, audit và endpoint authorization.
+Conversely, never exempt controls because an account "has no human user": accountable owners, least privilege, secret lifecycles, reviews, audits, and endpoint authorization are all still required.
 
-## 5. Vì sao phải review?
+## 5. Why Must We Review?
 
-Những rủi ro thường tích lũy âm thầm:
+Risks accumulate silently:
 
-- **Orphaned account:** người tạo nghỉ hoặc đội sở hữu bị giải thể, không ai chịu trách nhiệm.
-- **Excessive privilege:** bot chỉ đọc số liệu nhưng có quyền quản trị toàn tenant.
-- **Long-lived static secrets:** mật khẩu/API key không hạn hoặc không được rotate.
-- **Credential sprawl:** cùng secret nằm trong file cấu hình, CI variables, máy developer, image container và vault.
-- **Privilege escalation:** service principal được phép tự cấp quyền hoặc thay chính sách IAM.
-- **Overbroad trust:** một identity có thể bị sử dụng bởi mọi repository/namespace hoặc tài khoản cloud.
-- **Unused but active:** integration cũ ngừng chạy, key và role vẫn còn.
-- **Multi-tenant confusion:** một principal có quyền trên tài nguyên org-b dù nhiệm vụ chỉ ở org-a.
-- **Weak attribution:** một account dùng chung cho nhiều ứng dụng khiến audit không xác định được workload cụ thể.
-- **Residual access:** principal disabled ở một nơi nhưng API key, cached token hoặc direct ACL vẫn được chấp nhận.
+- **Orphaned accounts:** creator left or owning team disbanded; no one is accountable.
+- **Excessive privilege:** a metrics/data-reading bot holds tenant-wide admin rights.
+- **Long-lived static secrets:** non-expiring or unrotated passwords/API keys.
+- **Credential sprawl:** identical secrets copied across config files, CI variables, dev laptops, container images, and vaults.
+- **Privilege escalation:** service principals allowed to self-grant rights or alter IAM policies.
+- **Overbroad trust:** one identity usable by any repository/namespace or cloud account.
+- **Unused but active:** old integrations stopped running while keys and roles remain.
+- **Multi-tenant confusion:** one principal holds rights in `org-b` when its task serves `org-a` only.
+- **Weak attribution:** one account shared across apps prevents audits from pinning down the acting workload.
+- **Residual access:** principal disabled in one place while API keys, cached tokens, or direct ACLs remain accepted.
 
-Mục tiêu review là **giảm rủi ro mà vẫn giữ tính liên tục dịch vụ hợp lệ**. Một account có rủi ro cao không phải luôn phải xóa ngay; cần biết đường phụ thuộc, quyền cần thiết và cách triển khai thay thế.
+The goal of reviewing is **reducing risk while preserving continuity of legitimate services**. A high-risk account does not always get deleted instantly; you need to map dependencies, required permissions, and replacement rollouts.
 
-## 6. Review, reconciliation và rotation khác nhau thế nào?
+## 6. How Review, Reconciliation, and Rotation Differ
 
-| Hoạt động | Câu hỏi | Kết quả |
+| Activity | Question | Output |
 | --- | --- | --- |
-| **Discovery/inventory** | Có những non-human identities và credentials nào? | Danh mục có nguồn và mức tin cậy |
-| **Recertification/review** | Identity, owner, quyền và phương thức xác thực còn hợp lệ không? | Quyết định KEEP/REDUCE/REVOKE... |
-| **Reconciliation** | Quyền/credential thực tế tại target có khớp expected không? | Sai lệch và bằng chứng readback |
-| **Secret rotation** | Credential cũ có được thay bằng credential mới đúng policy không? | Secret mới hoạt động, secret cũ vô hiệu |
-| **Deprovisioning** | Account, role, trust và credential nào phải chấm dứt? | Các thay đổi được thực thi |
-| **Effective-access verification** | Sau thay đổi, action nào thực sự ALLOW/DENY? | Bằng chứng authorization tại target |
-| **Incident response** | NHI bị nghi compromised thì cần chặn thế nào? | Containment, credential revoke, investigation |
+| **Discovery/inventory** | Which non-human identities and credentials exist? | Sourced inventory with confidence levels |
+| **Recertification/review** | Are identity, owner, permissions, and auth method still valid? | KEEP/REDUCE/REVOKE... decisions |
+| **Reconciliation** | Do actual target rights/credentials match expected state? | Discrepancies and readback evidence |
+| **Secret rotation** | Was the old credential replaced by a new policy-compliant one? | New secret works, old secret invalid |
+| **Deprovisioning** | Which accounts, roles, trusts, and credentials must end? | Executed changes |
+| **Effective-access verification** | Post-change, which actions actually ALLOW/DENY? | Authorization evidence at targets |
+| **Incident response** | How to contain a suspected compromised NHI? | Containment, credential revocation, investigation |
 
-**Review chọn “REVOKE” chưa đủ** nếu target vẫn chấp nhận API key. **Rotation “SUCCESS” chưa đủ** nếu secret cũ vẫn hoạt động song song không kiểm soát. **Reconciliation khớp dữ liệu IGA chưa đủ** nếu dữ liệu mong muốn được định nghĩa quá rộng.
+**Selecting "REVOKE" in a review is not enough** if targets still accept the API key. **Rotation "SUCCESS" is not enough** if the old secret keeps working indefinitely alongside it. **Reconciliation matching IGA data is not enough** if expected access itself was defined too broadly.
 
-## 7. Ai có thẩm quyền review?
+## 7. Who Has Authority to Review?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Business/service owner** | Chứng minh workload vẫn cần thiết và chức năng nghiệp vụ |
-| **Technical owner/SRE** | Xác nhận deployment, dependencies, credential và runbook |
-| **Resource/data owner** | Duyệt quyền truy cập dữ liệu và tài nguyên nhạy cảm |
-| **IAM/IGA governance** | Thiết kế policy, campaign, role mapping và audit |
-| **Cloud/platform owner** | Kiểm tra trust, cloud role và quyền của runtime |
-| **Security/risk owner** | Kiểm tra đặc quyền, SoD, ngoại lệ và residual risk |
-| **Credential/PKI/vault owner** | Quản lý issuance, rotation, revocation và bảo vệ secret |
-| **Provisioning automation/operator** | Thực thi grant/revoke được phê duyệt |
-| **Independent reviewer/auditor** | Kiểm tra bằng chứng và hậu kiểm, không mặc nhiên cấp quyền |
+| **Business/service owner** | Proves the workload remains needed and its business function |
+| **Technical owner/SRE** | Confirms deployments, dependencies, credentials, and runbooks |
+| **Resource/data owner** | Approves access to sensitive data and resources |
+| **IAM/IGA governance** | Designs policies, campaigns, role mappings, and audits |
+| **Cloud/platform owner** | Checks trusts, cloud roles, and runtime permissions |
+| **Security/risk owner** | Inspects privileges, SoD, exceptions, and residual risk |
+| **Credential/PKI/vault owner** | Manages issuance, rotation, revocation, and secret protection |
+| **Provisioning automation/operator** | Executes approved grants/revocations |
+| **Independent reviewer/auditor** | Verifies evidence and post-reviews; does not grant rights by default |
 
-Không giao tất cả item cho **người đã tạo account**: người này có thể đã chuyển việc hoặc chỉ có quyền kỹ thuật, không còn biết nhu cầu nghiệp vụ. Với quyền nhạy cảm, manager của team cũng chưa chắc được phép quyết định việc đọc dữ liệu của tenant khác.
+Never route every item to **whoever created the account**: they may have switched jobs or hold only technical permissions without knowing current business need. For sensitive access, even a team manager may lack authority to approve reading another tenant's data.
 
-**Một người có thể giữ nhiều vai trò**, nhưng SoD phải kiểm tra xem cùng identity có đang tự tạo, tự duyệt và tự cấp đặc quyền hay không. Reviewer của quyền admin nên độc lập theo chính sách.
+**One person may hold multiple roles**, yet SoD must check whether the same identity is self-creating, self-approving, and self-granting privileges. Admin-privilege reviewers should be independent per policy.
 
-## 8. Ownership phải có tính tiếp nối
+## 8. Ownership Must Have Continuity
 
-Mỗi NHI quan trọng nên có ít nhất:
+Every critical NHI should have at least:
 
-- **Owning service/team**, được quản lý trong service catalog hoặc nguồn có thẩm quyền.
-- **Accountable owner** hoặc nhóm chịu trách nhiệm quyết định nghiệp vụ.
-- **Technical operator**, có thể xử lý secret, deployment và sự cố.
-- **Resource/data owner** khi cần quyền truy cập hệ thống khác.
-- **Backup/escalation owner** khi owner chính vắng mặt.
-- **Lifecycle state** của workload và business application.
+- **Owning service/team**, managed in a service catalog or authoritative source.
+- **Accountable owner** or group responsible for business decisions.
+- **Technical operator**, able to manage secrets, deployments, and incidents.
+- **Resource/data owner** when access spans other systems.
+- **Backup/escalation owner** when the primary owner is unavailable.
+- **Lifecycle state** of the workload and business application.
 
-Nếu owner không còn ACTIVE hoặc nhóm đã giải thể, trạng thái là **OWNER_UNVERIFIED/TRANSFER_REQUIRED**, không tự ghi **KEEP**. Nhưng cũng không tự xóa account production khi chưa biết service dependency; có thể **giới hạn quyền mới, hạn chế thay đổi và kích hoạt ownership remediation** theo risk.
+If the owner is no longer ACTIVE or the team disbanded, status is **OWNER_UNVERIFIED/TRANSFER_REQUIRED**, never auto-marked **KEEP**. Yet do not delete production accounts blindly before mapping dependencies; you can **freeze new permissions, restrict edits, and trigger ownership remediation** per risk.
 
-Một email distribution list không đủ chứng minh responsibility nếu nhóm không có người nhận hoặc không ai có thẩm quyền. Nên đối chiếu team registry và người có quyền duyệt thực tế.
+An email distribution list alone does not prove accountability if nobody monitors it or holds authority. Cross-check team registries and actual authorized approvers.
 
-## 9. Những nguồn cần đối chiếu khi inventory
+## 9. Sources to Reconcile During Inventory
 
-| Nguồn | Có thể thấy gì? | Giới hạn |
+| Source | What It Shows | Limitations |
 | --- | --- | --- |
-| **IdP/directory** | Service principal, application registration, nhóm, owner | Không tự thấy mọi local API key ở SaaS |
-| **Cloud IAM** | Roles, policies, service accounts, trust/assume-role | Không tự phản ánh SaaS grants ngoài cloud |
-| **Vault/secret manager** | Secret/certificate metadata, owner, lease, rotation | Không chứng minh mọi bản sao secret đã mất |
-| **PKI/CA** | Certificate issuance, validity, revoke | Không chứng minh runtime còn hoạt động |
-| **Kubernetes/service mesh** | Service accounts, workload binding, identities, RBAC | Không tự cho biết business owner |
-| **CI/CD platform** | Pipeline tokens, deploy keys, runner identities | Thường có biến secret và quyền riêng |
-| **SaaS/API gateway** | Integration accounts, API tokens, scopes, logs | Có thể thiếu quyền đọc hoặc thông tin nguồn |
-| **Database/OS** | Technical users, grants, SSH keys, cron accounts | Không nằm trong SCIM hoặc IdP |
-| **CMDB/service catalog** | Service, deployment, owner, lifecycle status | Có thể cũ hoặc thiếu tài khoản ngoại lệ |
-| **Audit/SIEM/telemetry** | Token use, job execution, access decisions | Thiếu coverage không đồng nghĩa không sử dụng |
+| **IdP/directory** | Service principals, app registrations, groups, owners | Misses SaaS-local API keys |
+| **Cloud IAM** | Roles, policies, service accounts, trusts/assume-role | Does not reflect external SaaS grants |
+| **Vault/secret manager** | Secret/cert metadata, owners, leases, rotation | Does not prove all copies of secrets are gone |
+| **PKI/CA** | Certificate issuance, validity, revocations | Does not prove runtime is still active |
+| **Kubernetes/service mesh** | ServiceAccounts, workload bindings, identities, RBAC | Does not identify business owners |
+| **CI/CD platform** | Pipeline tokens, deploy keys, runner identities | Often holds separate secret variables and permissions |
+| **SaaS/API gateway** | Integration accounts, API tokens, scopes, logs | May lack read access or upstream context |
+| **Database/OS** | Technical users, grants, SSH keys, cron accounts | Outside SCIM or IdP |
+| **CMDB/service catalog** | Services, deployments, owners, lifecycle states | May be stale or miss exception accounts |
+| **Audit/SIEM/telemetry** | Token usage, job runs, access decisions | Coverage gaps do not equal non-usage |
 
-Nên đánh dấu **sourceSystem, extractedAt, sourceVersion, coverage và confidence** cho mỗi bản ghi. Không gộp hai principal chỉ vì cùng display name hoặc email.
+Tag each record with **`sourceSystem`, `extractedAt`, `sourceVersion`, `coverage`, and `confidence`**. Never merge two principals solely because they share a display name or email.
 
-## 10. Identity correlation: không nối sai account giữa các hệ thống
+## 10. Identity Correlation: Do Not Mislink Accounts Across Systems
 
-Một workload có thể xuất hiện dưới nhiều tên:
+One workload can appear under multiple identifiers:
 
 ~~~text
 Service catalog:   service=billing-sync, environment=prod
@@ -175,199 +175,199 @@ SaaS account:      integration-user-872
 Vault secret ref:  vault/finance/billing-sync/legacy-api-key
 ~~~
 
-Đây có thể là **một chuỗi tích hợp**, nhưng không được suy một-một nếu chưa có mapping chính thức. Nên lưu **principal type, issuer/namespace, tenant, targetAccountId, workloadId và deploymentRef**.
+This could be **one integration chain**, yet never assume a one-to-one link without authoritative mapping. Store **principal type, issuer/namespace, tenant, `targetAccountId`, `workloadId`, and `deploymentRef`**.
 
-**Client ID không phải secret** và có thể giống chuỗi tên ở nơi khác; khi correlation cần dùng **issuer/tenant + clientId** hoặc khóa phù hợp contract. Với OIDC, **issuer + subject** có ý nghĩa trong phạm vi nguồn đã xác minh. **Email, hostname hoặc service name** không đủ để gộp identity trong môi trường đa tenant.
+**Client ID is not a secret** and may collide as a string across systems; correlate using **`issuer/tenant + clientId`** or contract-appropriate keys. In OIDC, **`issuer + subject`** is meaningful within a verified source. **Email, hostname, or service name** is insufficient for merging identities in multi-tenant environments.
 
-Nếu account mapping mơ hồ, đưa vào **UNVERIFIED_IDENTITY_LINK** và điều tra. Đừng dùng một review decision trên principal A để xóa nhầm credential của principal B.
+If account mapping is ambiguous, classify as **`UNVERIFIED_IDENTITY_LINK`** and investigate. Never let a review decision on principal A mistakenly delete credentials of principal B.
 
-## 11. Chuẩn hóa dữ liệu review item
+## 11. Normalizing Review Item Data
 
-Một item cần đủ thông tin để reviewer hiểu tác động:
+An item needs sufficient context for reviewers to grasp impact:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| **identityId/principalId** | nhi-prod-billing-sync | Định danh nội bộ/target ổn định |
-| **principalType** | CLOUD_SERVICE_PRINCIPAL | Phân loại kỹ thuật |
-| **serviceId/workloadId** | billing-sync | Liên kết nhiệm vụ |
-| **ownerTeam/backupOwner** | finance-platform / sre | Trách nhiệm xử lý |
-| **environment** | production | Tác động vận hành |
-| **tenant/account/project** | org-a / cloud-prod | Phạm vi pháp nhân/hệ thống |
-| **resourceScope** | billing API + finance datastore | Tài nguyên thực tế |
-| **role/permissionPaths** | BillingReader via role binding | Đường cấp quyền |
-| **credentialRefs** | cert-12, vault-secret-22 | Kiểm tra vòng đời credential |
-| **trustBindings** | OIDC subject → cloud role | Ai có thể dùng identity |
-| **lastUsedAt/coverage** | Có log 30 ngày, coverage 80% | Tín hiệu, không phải kết luận |
-| **deploymentStatus** | ACTIVE | Căn cứ service catalog |
-| **riskTier** | HIGH | Định tuyến reviewer |
-| **reviewPolicy/version** | nhi-review-v4 | Cơ sở quyết định |
-| **decision/remediation** | REDUCE/PENDING | Theo dõi đến khi verified |
+| **identityId/principalId** | `nhi-prod-billing-sync` | Stable internal/target identifier |
+| **principalType** | `CLOUD_SERVICE_PRINCIPAL` | Technical classification |
+| **serviceId/workloadId** | `billing-sync` | Task linkage |
+| **ownerTeam/backupOwner** | `finance-platform` / `sre` | Remediation accountability |
+| **environment** | `production` | Operational impact |
+| **tenant/account/project** | `org-a` / `cloud-prod` | Entity/system scope |
+| **resourceScope** | `billing API` + `finance datastore` | Actual resources |
+| **role/permissionPaths** | `BillingReader` via role binding | How permissions are granted |
+| **credentialRefs** | `cert-12`, `vault-secret-22` | Credential lifecycle inspection |
+| **trustBindings** | OIDC subject → cloud role | Who may use the identity |
+| **lastUsedAt/coverage** | 30-day logs, 80% coverage | Signal, not conclusion |
+| **deploymentStatus** | `ACTIVE` | Service catalog basis |
+| **riskTier** | `HIGH` | Reviewer routing |
+| **reviewPolicy/version** | `nhi-review-v4` | Decision baseline |
+| **decision/remediation** | `REDUCE`/`PENDING` | Tracked until verified |
 
-Các trường chứa secret chỉ nên là **reference**, tuyệt đối không đưa password, private key, access/refresh token hoặc raw API key vào campaign.
+Credential fields must hold **references only**; never expose passwords, private keys, access/refresh tokens, or raw API keys in review campaigns.
 
-## 12. Phân loại rủi ro của non-human account
+## 12. Risk Classification of Non-human Accounts
 
-| Yếu tố | Thấp hơn | Cao hơn |
+| Factor | Lower Risk | Higher Risk |
 | --- | --- | --- |
-| **Permission** | Read một resource | IAM admin, delete, export, grant roles |
-| **Scope** | Một service/namespace | Toàn cloud account, organization, nhiều tenant |
-| **Credential** | Federated/short-lived, audience-bound | Static key dài hạn, lưu nhiều bản |
-| **Trust** | Một workload/branch được ràng buộc | Wildcard repository hoặc bất kỳ principal |
-| **Environment** | Test cô lập, dữ liệu giả | Production, tài chính, secret hoặc dữ liệu cá nhân |
-| **Owner** | Có team và backup hợp lệ | Owner nghỉ việc/không xác định |
-| **Usage telemetry** | Có audit và posture đủ | Không thể quan sát, log thiếu |
-| **Lifetime** | Hết hạn theo job | Standing privilege không thời hạn |
-| **Connectivity** | Đường xác thực bị giới hạn | API public, credential dễ tái sử dụng |
-| **Dependencies** | Dễ thay thế và thu hồi | Một identity dùng chung cho nhiều hệ thống trọng yếu |
+| **Permission** | Read on one resource | IAM admin, delete, export, grant roles |
+| **Scope** | Single service/namespace | Entire cloud account, organization, multi-tenant |
+| **Credential** | Federated/short-lived, audience-bound | Long-lived static key, copied broadly |
+| **Trust** | Bound to one workload/branch | Wildcard repository or any principal |
+| **Environment** | Isolated test, synthetic data | Production, financial, secrets, or personal data |
+| **Owner** | Valid team and backup | Departed/unknown owner |
+| **Usage telemetry** | Sufficient audits and posture | Unobservable, missing logs |
+| **Lifetime** | Expires with job | Indefinite standing privilege |
+| **Connectivity** | Restricted auth paths | Public API, easily reused credentials |
+| **Dependencies** | Easy to swap and revoke | Single identity shared across critical systems |
 
-Một account tên **read-only** vẫn có thể rủi ro cao nếu đọc được secret hoặc toàn bộ dữ liệu khách hàng. Ngược lại account production có chức năng restart hạn chế có thể cần **JIT/PAM** hơn là loại bỏ hoàn toàn.
+A **"read-only"** account can still be high risk if it reads secrets or all customer data. Conversely, a production account with bounded restart rights may require **JIT/PAM** rather than outright removal.
 
-**Risk score chỉ giúp ưu tiên**, không thay policy hard deny hoặc phê duyệt của owner có thẩm quyền.
+**Risk scores only help prioritize**; they never override hard-deny policies or authoritative owner approvals.
 
-## 13. Khi nào cần review?
+## 13. When Are Reviews Needed?
 
-**Periodic campaigns** có thể được lên lịch theo risk tier: ví dụ tổ chức có thể chọn review quyền admin hằng quý, các integration read-only có owner rõ mỗi nửa năm hoặc theo lịch phù hợp. Đây là **ví dụ nội bộ**, không phải một chu kỳ bắt buộc chung cho mọi nền tảng.
+**Periodic campaigns** can be scheduled by risk tier: e.g., quarterly for admin permissions, semi-annually for clearly owned read-only integrations, or on another suitable cadence. These are **internal examples**, not a mandatory universal schedule.
 
-**Event-driven triggers** quan trọng không kém:
+**Event-driven triggers** are equally important:
 
-- Người tạo/owner/chủ dự án **Mover hoặc Leaver**.
-- Workload bị decommission, chuyển environment hoặc đổi namespace/tenant.
-- Hết hợp đồng dịch vụ, vendor integration hoặc sponsor.
-- Secret/certificate gần hết hạn, bị lộ hoặc rotation thất bại.
-- Role/trust policy đổi quyền hoặc mở rộng subject được phép assume.
-- Xuất hiện tài khoản **không có owner, lâu không sử dụng, key duplicate**.
-- Phát hiện quyền wildcard hoặc SoD conflict.
-- Sự kiện security incident hoặc bất thường token.
-- Chuyển từ static secret sang workload federation.
-- Thay đổi classification của dữ liệu/resource.
+- Creator/owner/project lead **Mover or Leaver**.
+- Workload decommissioned, promoted across environments, or moved namespaces/tenants.
+- Service contract, vendor integration, or sponsor ended.
+- Secret/certificate nearing expiry, leaked, or failed rotation.
+- Role/trust policy changed permissions or expanded assumable subjects.
+- Account found **ownerless, long unused, or holding duplicate keys**.
+- Wildcard permissions or SoD conflicts detected.
+- Security incidents or token anomalies.
+- Migration from static secrets to workload federation.
+- Resource/data classification changes.
 
-**Incident response và Leaver critical revocation không được chờ campaign**. Review hỗ trợ tái xác nhận quyền còn tồn tại và làm rõ ownership; những quyền cần cắt khẩn phải có workflow riêng theo SLA.
+**Incident response and critical Leaver revocations must never wait for a campaign.** Reviews re-attest standing rights and clarify ownership; urgent revocations require dedicated workflows under SLA.
 
-## 14. Review đúng thời điểm: snapshot và freshness
+## 14. Point-in-Time Reviews: Snapshots and Freshness
 
-Khi bắt đầu campaign, IAM/IGA cần thu thập **snapshot** của account, role, credential, owner, service deployment, usage và trust relationship.
+When launching a campaign, IAM/IGA must collect a **snapshot** of accounts, roles, credentials, owners, service deployments, usage, and trust relationships.
 
-Một snapshot chỉ có ích khi nêu:
+A snapshot is useful only when it records:
 
-- **CollectedAt/extractedAt** cho từng target.
-- **Source authority/version** và phạm vi thu thập.
-- **Completeness/coverage** của entitlement và credential.
-- **Observed effective rights** nếu có thể kiểm tra.
-- **Current service/owner lifecycle** tại thời điểm đó.
-- **Policy version** dùng để chấm điểm hoặc xác định conflict.
+- **`CollectedAt`/`extractedAt`** per target.
+- **Source authority/version** and collection scope.
+- **Completeness/coverage** of entitlements and credentials.
+- **Observed effective rights** where checkable.
+- **Current service/owner lifecycle** at snapshot time.
+- **Policy version** used for scoring or conflict detection.
 - **Review deadline/overall deadline**.
 
-**Dữ liệu có thể đổi trong khi reviewer đang xử lý**. Role được mở rộng, service tạm dừng hoặc owner Leaver sau khi xuất snapshot. Trước remediation phải **revalidate** trạng thái hiện hành, không ghi đè thay đổi mới bằng quyết định cũ.
+**Data can change while reviewers work.** Roles expand, services pause, or owners become Leavers after snapshot export. Before remediation, **revalidate** current state rather than overwriting newer changes with stale decisions.
 
-## 15. Expected, assigned, effective và used access
+## 15. Expected, Assigned, Effective, and Used Access
 
-Phân biệt bốn lớp dữ liệu:
+Distinguish four data layers:
 
-| Lớp | Câu hỏi | Nguồn |
+| Layer | Question | Source |
 | --- | --- | --- |
-| **Expected access** | Workload nên có quyền gì theo nhiệm vụ và policy? | Service catalog, access approval, owner và IGA |
-| **Assigned access** | Những grant nào đã cấu hình tại target? | IAM roles, group, API account, database GRANT |
-| **Effective access** | Thực tế có thể làm gì theo trust, deny, scope, token và resource policy? | PDP/PEP, IAM policy evaluation, target API tests |
-| **Used access** | Quan sát thấy hoạt động nào trong cửa sổ log? | Cloud/SaaS/API/DB telemetry |
+| **Expected access** | What permissions should the workload hold per task and policy? | Service catalog, access approvals, owner, and IGA |
+| **Assigned access** | What grants are configured at the target? | IAM roles, groups, API accounts, database GRANTs |
+| **Effective access** | What can it actually do given trusts, denies, scopes, tokens, and resource policies? | PDP/PEP, IAM policy evaluation, target API tests |
+| **Used access** | What activity was observed in the log window? | Cloud/SaaS/API/DB telemetry |
 
-Ví dụ:
+Example:
 
 ~~~text
-Expected:    BillingReader trên org-a/billing-reports
+Expected:    BillingReader on org-a/billing-reports
 Assigned:    BillingReader + OrganizationAdministrator
-Effective:   READ billing + MANAGE_ACCESS toàn org-a
-Used:        READ billing mỗi ngày; không thấy MANAGE_ACCESS trong log 60 ngày
+Effective:   READ billing + MANAGE_ACCESS across org-a
+Used:        READ billing daily; no MANAGE_ACCESS seen in 60-day logs
 
-Finding:     quyền MANAGE_ACCESS vượt nhu cầu đã duyệt,
-             không phải chỉ vì 'unused'.
+Finding:     MANAGE_ACCESS exceeds approved need,
+             not merely because it was 'unused'.
 ~~~
 
-**Không thấy usage không có nghĩa quyền thừa đã được chứng minh**: backup chạy mỗi quý, DR job chỉ chạy khi sự cố hoặc log thiếu coverage. **Có usage cũng không chứng minh quyền hợp lệ** nếu hành động đó vượt nhiệm vụ hoặc do credential đã bị lạm dụng.
+**Zero observed usage does not prove an entitlement is unneeded**: quarterly backups, incident-only DR jobs, or missing log coverage can explain zero logs. **Observed usage also does not prove access is legitimate** if the action exceeded purpose or used a compromised credential.
 
-## 16. Review đường cấp quyền trực tiếp và gián tiếp
+## 16. Reviewing Direct and Indirect Grant Paths
 
-Một identity có thể sở hữu quyền qua:
+An identity can gain permissions through:
 
-- Role trực tiếp hoặc group membership.
-- Group lồng nhau và role hierarchy.
-- Cloud identity policy cùng resource policy.
+- Direct roles or group memberships.
+- Nested groups and role hierarchies.
+- Cloud identity policies combined with resource policies.
 - Assume-role/trust relationships.
-- Service-account token hoặc workload identity binding.
+- Service-account tokens or workload identity bindings.
 - Database role/schema grants.
-- Direct ACL/share ở SaaS.
-- Secret vault policy có thể đọc credential khác.
-- Khả năng **impersonate**, **create service-account token**, **attach role** hoặc sửa policy.
-- Quyền quản trị CI/CD có thể đổi workflow để tự nhận credential production.
+- SaaS direct ACLs/shares.
+- Secret vault policies able to read other credentials.
+- Capabilities to **impersonate**, **create service-account tokens**, **attach roles**, or modify policies.
+- CI/CD admin permissions able to alter workflows to grab production credentials.
 
-Ví dụ:
+Example:
 
 ~~~text
 Workload: service-report-worker
   -> Kubernetes service account
   -> trusted federation subject
   -> cloud role DataReader
-  -> resource policy cho READ bucket reports
+  -> resource policy for READ bucket reports
   -> secret manager permission: GET_SECRET for admin-key
   -> indirect ability: use admin-key outside DataReader boundary
 ~~~
 
-Role nhìn như **DataReader** nhưng quyền đọc admin secret tạo một đường đặc quyền gián tiếp. Review phải xem **những gì principal có thể đạt tới**, không chỉ role display name.
+The role looks like **DataReader**, yet reading the admin secret creates an indirect privilege path. Reviews must inspect **what the principal can reach**, not just role display names.
 
-Với các engine tính effective permissions, cần xét **explicit deny, condition, resource scope, session policy và trust**. Một role wildcard là tín hiệu rủi ro nhưng việc được ALLOW ở hành động cụ thể phụ thuộc nhiều lớp.
+When engines compute effective permissions, evaluate **explicit denies, conditions, resource scopes, session policies, and trusts**. Wildcard roles signal risk, though whether a specific action ALLOWs depends on multiple layers.
 
-## 17. Review secret, key, certificate và token
+## 17. Reviewing Secrets, Keys, Certificates, and Tokens
 
-| Credential | Trường nên đánh giá | Lưu ý |
+| Credential | Fields to Evaluate | Notes |
 | --- | --- | --- |
-| **Password** | Owner, vault, rotation, nơi sử dụng, shared exposure | Tránh dùng human account với password cố định cho bot |
-| **API key** | Target, scope, issuedAt/expiry, lastUsed, revocation | Không phải API nào cũng hỗ trợ expiry tự động |
-| **OAuth client secret** | Issuer, clientId, expiration, storage và permission | Không dùng clientId như secret |
-| **Private key/certificate** | Certificate profile, notAfter, CA trust, revoke và key protection | Certificate validity không tự chứng minh owner hiện hành |
-| **SSH deploy key** | Repository, read/write, host, rotation | Có thể bỏ sót ngoài IdP |
-| **Cloud access key** | Principal, permissions, last used, lifecycle | Khác managed identity/temporary credential |
-| **PAT** | Principal, owner, scopes, repo/resource | Có thể tồn tại sau khi nhóm IdP đổi |
-| **Federated workload token** | Issuer, audience, subject claim, TTL và trust config | Thường ngắn hạn nhưng trust vẫn có thể quá rộng |
-| **Kubernetes token** | Service account, pod binding, lifetime, projection | Không giả định mọi token đều short-lived |
+| **Password** | Owner, vault, rotation, usage locations, shared exposure | Avoid human accounts with fixed passwords for bots |
+| **API key** | Target, scope, `issuedAt`/expiry, `lastUsed`, revocation | Not all APIs support automatic expiration |
+| **OAuth client secret** | Issuer, `clientId`, expiration, storage, and permissions | Never treat `clientId` as a secret |
+| **Private key/certificate** | Certificate profile, `notAfter`, CA trust, revocation, key protection | Valid certificate does not prove current owner |
+| **SSH deploy key** | Repository, read/write, host, rotation | Easily overlooked outside the IdP |
+| **Cloud access key** | Principal, permissions, last used, lifecycle | Differs from managed identities/temporary credentials |
+| **PAT** | Principal, owner, scopes, repo/resource | Can survive after IdP group changes |
+| **Federated workload token** | Issuer, audience, subject claim, TTL, trust config | Typically short-lived yet trusts can still be overbroad |
+| **Kubernetes token** | Service account, pod binding, lifetime, projection | Never assume every token is short-lived |
 
-**Không thu thập raw credential để review.** Campaign chỉ cần metadata và tham chiếu đã được kiểm soát. Nếu chưa biết tất cả bản sao secret tồn tại ở đâu, ghi **UNKNOWN_COPY_COVERAGE**, không khẳng định “vault là nơi duy nhất” chỉ vì ứng dụng có vault integration.
+**Never collect raw credentials for reviews.** Campaigns need only metadata and controlled references. When unknown where all copies of a secret exist, mark **`UNKNOWN_COPY_COVERAGE`** rather than claiming "the vault is the sole copy" just because vault integration exists.
 
-## 18. Rotation: thay credential không đồng nghĩa thu hẹp quyền
+## 18. Rotation: Changing Credentials Does Not Narrow Permissions
 
-Một vòng rotation an toàn thường gồm:
+A safe rotation cycle typically follows:
 
-1. Xác nhận **identity và target** thuộc phạm vi nào.
-2. Tạo credential mới với **purpose/scope/TTL** đúng policy.
-3. Cập nhật **vault/secret reference** và deployment được phép.
-4. Xác minh workload dùng credential mới bằng health check hoặc test có kiểm soát.
-5. Vô hiệu credential cũ trong **overlap window được quản lý**.
-6. Kiểm tra session/token và đường truy cập cũ theo mức rủi ro.
-7. Cập nhật inventory và log, ghi credentialRefs mới/cũ.
+1. Confirm which **identity and target** are in scope.
+2. Create a new credential matching policy **purpose/scope/TTL**.
+3. Update **vault/secret references** and authorized deployments.
+4. Verify the workload uses the new credential via health checks or controlled tests.
+5. Invalidate the old credential within a **managed overlap window**.
+6. Inspect old sessions/tokens and access paths per risk.
+7. Update inventory and logs, recording new/old `credentialRefs`.
 
-**Một rotation hoàn tất về mặt triển khai có thể vẫn không làm quyền giảm** nếu account tiếp tục giữ OrganizationAdmin. Ngược lại, xóa key cũ khi chưa xác định phụ thuộc có thể làm đứt pipeline. Review nên tách **credential decision** và **entitlement decision**.
+**A deployment-complete rotation may still leave excess access** if the account keeps `OrganizationAdmin`. Conversely, deleting an old key before mapping dependencies breaks pipelines. Reviews should separate **credential decisions** from **entitlement decisions**.
 
-Trong tình huống compromise, không nên chờ hết overlap window thông thường; cần **incident containment** và kế hoạch khôi phục theo policy, hạn chế thời gian credential nghi lộ còn được chấp nhận.
+During compromises, never wait out routine overlap windows; execute **incident containment** and policy recovery to cut how long suspected credentials remain accepted.
 
-## 19. Chuyển từ static secret sang workload federation
+## 19. Migrating from Static Secrets to Workload Federation
 
-Khi có nền tảng phù hợp, **workload identity federation** hoặc **managed identity** giúp giảm việc lưu bí mật dài hạn. Thay vì đặt một client secret không hạn trong pipeline, workload có thể trình token/assertion ngắn hạn từ một issuer đã được tin cậy để nhận quyền có phạm vi.
+Where platforms support it, **workload identity federation** or **managed identity** reduces storing long-lived secrets. Instead of placing an eternal client secret in a pipeline, a workload presents a short-lived token/assertion from a trusted issuer to obtain scoped access.
 
-Nhưng chuyển sang federation **không xóa rủi ro trust policy**:
+Yet moving to federation **does not eliminate trust-policy risk**:
 
-- **Issuer** có đúng nguồn đáng tin, không bị cấu hình quá rộng?
-- **Audience** có đúng relying party/token exchange endpoint?
-- **Subject/claims** có ràng buộc repository, branch, environment hoặc service account cụ thể?
-- Có thể **tạo một workload giả** để có cùng claims không?
-- Ai được sửa pipeline và trust configuration?
-- Role/permission được nhận có vượt nhu cầu không?
-- Token có TTL, proof/binding và revocation strategy phù hợp không?
+- Is the **Issuer** strictly trusted and not overly broad?
+- Does **Audience** match the exact relying party/token exchange endpoint?
+- Do **Subject/claims** bind specific repositories, branches, environments, or service accounts?
+- Could someone **spin up a spoofed workload** carrying identical claims?
+- Who can edit pipeline definitions and trust configurations?
+- Do granted roles/permissions exceed need?
+- Are token TTLs, proof/bindings, and revocation strategies adequate?
 
-**OIDC có thể cung cấp signed identity assertion cho federation**, nhưng không phải cứ có OIDC token là một principal được phép truy cập mọi cloud resource. Relying party phải xác minh issuer, signature, audience, thời gian, subject và chính sách trust.
+**OIDC supplies signed identity assertions for federation**, yet holding an OIDC token does not entitle a principal to access every cloud resource. Relying parties must validate issuer, signature, audience, time, subject, and trust policies.
 
-Trong review, một trust policy **repo:any/branch:any → production-admin** có thể rủi ro hơn một static secret được giới hạn chặt, dù nó không lưu secret dài hạn. Cần đánh giá **đường kiểm soát thực tế**.
+During review, a trust policy like **`repo:any/branch:any → production-admin`** can be riskier than a tightly scoped static secret, despite having no long-lived secret. Assess the **actual control path**.
 
-## 20. OAuth 2.0 và client credentials cho non-human account
+## 20. OAuth 2.0 and Client Credentials for Non-human Accounts
 
-Với dịch vụ gọi API không có người dùng tương tác, **OAuth 2.0 client credentials grant** là một lựa chọn nếu authorization server và resource server hỗ trợ.
+For non-interactive API-calling services, **OAuth 2.0 client credentials grant** is an option when supported by the authorization server and resource server.
 
 ~~~text
 Workload -> Authorization Server:
@@ -385,44 +385,44 @@ Resource Server:
     validate token and check action/resource/tenant authorization
 ~~~
 
-Trong review cần xem **client registration, credential/federation, permitted scopes, target audience, application roles, owner và token lifetime**.
+Reviews must inspect **client registration, credentials/federation, permitted scopes, target audience, application roles, owner, and token lifetime**.
 
-**Client credentials không tự đại diện cho một người có employment**; nếu nghiệp vụ thật sự cần delegated access của con người, không dùng service principal toàn quyền để thay user consent mà bỏ qua authorization. **OAuth scope** là điều kiện token/API, không tự chứng minh quyền đọc mọi object hoặc tenant.
+**Client credentials do not automatically represent an employed human**; if the business flow truly requires user-delegated access, never replace user consent with an overprivileged service principal to skip authorization. **OAuth scopes** constrain token/API claims, not object- or tenant-level authorization on their own.
 
-Token thu hồi ở Authorization Server chưa chắc làm một **self-contained JWT access token** bị từ chối ngay tại mọi resource server nếu chỉ kiểm tra chữ ký và expiry. Cần xem introspection, denylist, policy freshness, TTL và chiến lược thu hồi của hệ thống cụ thể.
+Revoking a token at the Authorization Server may not immediately cause **self-contained JWT access tokens** to be rejected at every resource server if they check only signature and expiry. Evaluate introspection, denylists, policy freshness, TTLs, and system-specific revocation strategies.
 
-## 21. Cloud IAM role và trust relationship
+## 21. Cloud IAM Roles and Trust Relationships
 
-Trong cloud, service account hoặc service principal có thể **assume role** hoặc nhận quyền qua liên kết workload. Review phải trả lời đồng thời:
+In clouds, a service account or service principal can **assume roles** or receive access through workload bindings. Reviews must answer concurrently:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| **Principal identity** | Principal nào được định danh, thuộc account/project/tenant nào? |
-| **Trust policy** | Ai có thể sử dụng/assume/impersonate principal đó? |
-| **Permission policy** | Khi được xác thực thì principal làm được gì? |
-| **Resource policy** | Tài nguyên đích có điều kiện hoặc cấp quyền bổ sung không? |
-| **Session conditions** | TTL, audience, claim, source network hoặc context có áp đúng không? |
-| **Organization/tenant guardrails** | Có explicit deny hoặc giới hạn tổ chức không? |
-| **Credential evidence** | Token issuance/audit còn hợp lệ và đủ mới không? |
+| **Principal identity** | Which principal is identified, and in which account/project/tenant? |
+| **Trust policy** | Who can use/assume/impersonate that principal? |
+| **Permission policy** | Once authenticated, what can the principal do? |
+| **Resource policy** | Do target resources add conditions or extra grants? |
+| **Session conditions** | Are TTL, audience, claims, source network, or context enforced? |
+| **Organization/tenant guardrails** | Are explicit denies or org boundaries applied? |
+| **Credential evidence** | Are token issuance/audits valid and fresh? |
 
-Ví dụ, một service principal có role hẹp nhưng **mọi developer của organization đều có thể impersonate** nó thì phạm vi actor thực tế rộng hơn team sở hữu. Ngược lại role có permission READ ở cloud account A không tự cho phép cross-account access đến account B nếu trust/resource policy không cho.
+For example, a service principal with a narrow role that **any developer in the organization can impersonate** effectively exposes those rights beyond the owning team. Conversely, a READ permission in cloud account A does not grant cross-account access to account B unless trust/resource policies permit it.
 
-**Không chỉ review policy gắn trực tiếp**, mà phải xét trust subject, khả năng thay role, principal chaining và đường privilege escalation.
+**Do not review only directly attached policies**; evaluate trust subjects, role-modification rights, principal chaining, and privilege-escalation paths.
 
-## 22. Kubernetes: service account và workload identity
+## 22. Kubernetes: Service Accounts and Workload Identity
 
-Một workload chạy trên Kubernetes có thể dùng **ServiceAccount** để tương tác Kubernetes API hoặc nhận token dùng trong cơ chế federation. Review cần kiểm tra:
+A workload on Kubernetes may use a **ServiceAccount** to access the Kubernetes API or obtain tokens for federation. Reviews must check:
 
-- Namespace, ServiceAccount name, owner workload/deployment.
-- RoleBinding/ClusterRoleBinding và quyền Kubernetes API.
-- Token projection, audience, expiration và automount policy.
-- Những pod/deployment nào được cấu hình dùng ServiceAccount này.
-- Khả năng pod/SA có quyền đọc secret, tạo workload hoặc impersonate.
-- Ánh xạ OIDC/workload federation sang cloud role nếu có.
-- Admission/security context/network policy theo threat model.
-- Audit policy và đường kiểm chứng quyền thực tế.
+- Namespace, ServiceAccount name, owning workload/deployment.
+- RoleBindings/ClusterRoleBindings and Kubernetes API permissions.
+- Token projection, audience, expiration, and automount policy.
+- Which pods/deployments are configured to use this ServiceAccount.
+- Whether pods/SAs can read secrets, create workloads, or impersonate.
+- OIDC/workload federation mappings to cloud roles, if any.
+- Admission/security context/network policies per threat model.
+- Audit policies and paths to verify effective permissions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Namespace: finance-prod
@@ -433,67 +433,67 @@ Cloud role: billing-read-only
 Owner: finance-platform
 ~~~
 
-Nếu trust policy chấp nhận **mọi ServiceAccount trong mọi namespace**, một workload không liên quan có thể nhận cloud role không đúng. Nhưng **Kubernetes ServiceAccount được tạo không tự chứng minh pod nào đã dùng nó**; cần đối chiếu workload spec, runtime attestation/logs và token issuance theo khả năng quan sát.
+If the trust policy accepts **any ServiceAccount in any namespace**, an unrelated workload can claim the wrong cloud role. Moreover, **creating a Kubernetes ServiceAccount does not prove which pods actually used it**; cross-check workload specs, runtime attestation/logs, and token issuance per observability.
 
-## 23. CI/CD và non-human identities trong pipeline
+## 23. CI/CD and Non-human Identities in Pipelines
 
-CI/CD có thể thực hiện build, test, release, deploy và thay hạ tầng production. Các danh tính cần review gồm **runner, build bot, deploy key, artifact publisher, OIDC federation client và release automation**.
+CI/CD handles builds, tests, releases, deployments, and production infrastructure changes. Identities to review include **runners, build bots, deploy keys, artifact publishers, OIDC federation clients, and release automation**.
 
-| Vùng review | Câu hỏi |
+| Review Area | Question |
 | --- | --- |
-| **Repository trust** | Branch/tag/ref nào được phép nhận quyền production? |
-| **Workflow governance** | Ai được sửa pipeline YAML/scripts có thể lấy token? |
-| **Secret storage** | Có long-lived key trong variable hoặc image không? |
-| **Environment protection** | Production có yêu cầu approver độc lập không? |
-| **Artifact provenance** | Bản build nào đang được deploy và ai ký? |
-| **Runner isolation** | Runner chia sẻ có thể đọc secret của job khác không? |
-| **Cloud role** | Quyền chỉ deploy một service hay admin cả account? |
-| **Token handling** | TTL và audience có ngắn/hẹp theo nhu cầu không? |
+| **Repository trust** | Which branches/tags/refs may receive production access? |
+| **Workflow governance** | Who can edit pipeline YAML/scripts that fetch tokens? |
+| **Secret storage** | Are long-lived keys stored in variables or images? |
+| **Environment protection** | Does production require independent approvers? |
+| **Artifact provenance** | Which build is deploying and who signed it? |
+| **Runner isolation** | Can shared runners read another job's secrets? |
+| **Cloud roles** | Scoped to deploying one service or admin over the whole account? |
+| **Token handling** | Are TTLs and audiences as short/narrow as needed? |
 
-Tài khoản **deploy-bot** có thể không có login tương tác nhưng vẫn có quyền production nhạy cảm. Không coi “không ai đăng nhập vào bot” là bằng chứng ít rủi ro. Ngược lại, việc pipeline không chạy 45 ngày có thể do chu kỳ release, không đủ căn cứ xóa.
+A **`deploy-bot`** account with no interactive login can still hold sensitive production privileges. Never treat "nobody logs into the bot" as low risk. Conversely, a pipeline idle for 45 days may simply follow a release cadence, insufficient grounds to delete.
 
-**SoD** có thể yêu cầu người sửa code không được tự phê duyệt deployment production. Review phải xét cả **human control of CI/CD configuration** và **machine privileges**, không chỉ danh sách service principal.
+**SoD** may prohibit code authors from self-approving production deployments. Reviews must examine both **human control of CI/CD configuration** and **machine privileges**, not merely service principal lists.
 
-## 24. SaaS integration, RPA và legacy service account
+## 24. SaaS Integrations, RPA, and Legacy Service Accounts
 
-Một số SaaS chỉ hỗ trợ “integration user” có username/password hoặc API token tĩnh; RPA bot có thể đăng nhập UI giống con người. Đó là **hạn chế kỹ thuật**, không phải lý do miễn review.
+Some SaaS tools support only "integration users" with username/password or static API tokens; RPA bots may log into UIs like humans. Those are **technical constraints**, not exemptions from review.
 
-Kiểm tra:
+Check:
 
-1. Nền tảng có **service principal/API-only account** thay user tương tác không?
-2. API key có **scope, expiry, rotate, revoke** riêng không?
-3. User/bot account có bị cấp **super-admin** vì thiếu role hẹp?
-4. Credential có nằm trong **vault**, hay bị hardcode trong script/screenshot?
-5. Bot có dùng **MFA bypass** được phê duyệt, và đường bypass có được giám sát không?
-6. Có **owner, runbook, lịch job, tenant/resource** và hậu quả khi account disable không?
-7. SaaS có **local role, share/ACL** nằm ngoài IdP/SCIM không?
-8. Có kế hoạch **thay thế legacy integration** khi sản phẩm hỗ trợ giao thức an toàn hơn không?
+1. Does the platform offer **service principals/API-only accounts** instead of interactive users?
+2. Do API keys have individual **scopes, expiry, rotation, and revocation**?
+3. Was the user/bot granted **super-admin** for lack of granular roles?
+4. Are credentials in a **vault**, or hardcoded in scripts/screenshots?
+5. Does the bot use an approved **MFA bypass**, and is that bypass monitored?
+6. Are **owner, runbook, job schedule, tenant/resources**, and disable impact documented?
+7. Does the SaaS hold **local roles or shares/ACLs** outside IdP/SCIM?
+8. Is there a plan to **replace the legacy integration** once safer protocols are supported?
 
-**Không gán human account của nhân viên vào automation nếu không có căn cứ và không quản lý hậu quả khi nhân viên Leaver**. Với account legacy chưa thể thay, cần ngoại lệ có thời hạn, giảm quyền, kiểm soát credential và audit.
+**Never bind an employee's human account to automation without justification and Leaver-impact management.** For irreplaceable legacy accounts, require time-bound exceptions, narrowed permissions, credential controls, and audits.
 
-## 25. SCIM, IdP, SSO và giới hạn đối với non-human account
+## 25. SCIM, IdP, SSO, and Limits on Non-human Accounts
 
-| Cơ chế | Hỗ trợ gì? | Không nên hiểu sai |
+| Mechanism | What It Supports | What Not to Misunderstand |
 | --- | --- | --- |
-| **HRIS** | Nhận biết owner/worker còn làm việc | Không phải nguồn quyền của mọi workload |
-| **Service catalog/CMDB** | Owner, lifecycle, dependencies | Record ACTIVE có thể cũ hoặc thiếu NHI |
-| **IdP** | Directory principal, app registration, policies | Không tự quan sát mọi token/key trong SaaS |
-| **SSO/OIDC** | Xác thực user; có thể làm issuer cho federation | Không tự cấp quyền nghiệp vụ cho máy |
-| **OAuth 2.0** | Client authentication, access tokens và scopes | Scope không thay object authorization |
-| **SCIM 2.0** | Core User/Group provisioning ở Service Provider | Không chuẩn hóa đầy đủ mọi service principal/secret/cloud role |
-| **IGA** | Workflow owner, review, expected entitlements và audit | Review decision không có nghĩa target đã áp quyền |
-| **PAM/JIT** | Access đặc quyền có hạn, activation và session oversight | Không tự thay cloud/workload trust review |
-| **RBAC/ABAC/PBAC** | Role và điều kiện permission theo ngữ cảnh | PEP vẫn phải thực thi ở resource/action cụ thể |
+| **HRIS** | Identifies whether human owners/workers are employed | Not the permission source for workloads |
+| **Service catalog/CMDB** | Owners, lifecycles, dependencies | ACTIVE records may be stale or omit NHIs |
+| **IdP** | Directory principals, app registrations, policies | Does not automatically see all SaaS tokens/keys |
+| **SSO/OIDC** | User authentication; can serve as federation issuer | Does not grant business rights to machines |
+| **OAuth 2.0** | Client authentication, access tokens, and scopes | Scopes do not replace object authorization |
+| **SCIM 2.0** | Core User/Group provisioning at Service Providers | Does not standardize all service principals/secrets/cloud roles |
+| **IGA** | Owner workflows, reviews, expected entitlements, audits | Review decision does not prove target applied changes |
+| **PAM/JIT** | Time-bound privileged access, activation, session oversight | Does not replace cloud/workload trust reviews |
+| **RBAC/ABAC/PBAC** | Roles and context-aware permission rules | PEPs must still enforce per resource/action |
 
-Một service account có thể nằm trong **SCIM User** của SaaS, nhưng nhiều hệ thống có **API token, local bot hoặc service principal riêng** không nằm trong SCIM core. **SCIM User active=false không tự thu hồi mọi client credential, token hoặc secret**.
+A service account may appear as a **SCIM User** in a SaaS app, yet many systems keep **API tokens, local bots, or dedicated service principals** outside SCIM core. **SCIM User `active=false` does not automatically revoke all client credentials, tokens, or secrets.**
 
-**IdP user SSO logout không phải biện pháp revoke NHI đầy đủ**. Cần tìm đúng **principal, credential issuer, resource server và vault/PKI**.
+**IdP user SSO logout is not a complete NHI revocation mechanism.** Locate the exact **principals, credential issuers, resource servers, and vaults/PKI**.
 
-## 26. RBAC, ABAC và PBAC khi review NHI
+## 26. RBAC, ABAC, and PBAC When Reviewing NHIs
 
-**Role-Based Access Control (RBAC)** gán quyền qua role; **Attribute-Based Access Control (ABAC)** sử dụng các thuộc tính workload, tài nguyên và môi trường; **Policy-Based Access Control (PBAC)** tổ chức quy tắc quyết định theo chính sách. Một quyền được cấp trong catalog chưa chắc là quyền hiệu lực tại resource server.
+**Role-Based Access Control (RBAC)** assigns rights via roles; **Attribute-Based Access Control (ABAC)** uses workload, resource, and environment attributes; **Policy-Based Access Control (PBAC)** structures decision rules by policy. Catalog grants do not guarantee identical effective rights at resource servers.
 
-Một policy minh họa:
+Illustrative policy:
 
 ~~~text
 ALLOW READ_BILLING_REPORT(report) IF
@@ -510,105 +510,105 @@ ALLOW READ_BILLING_REPORT(report) IF
     AND noHigherPriorityDeny
 ~~~
 
-Đây là **mã giả**. Resource server cần kiểm tra **đúng object/action/tenant**, không chỉ tin client gửi header serviceId. **Một token được cấp scope billing:read không tự cấp quyền đọc mọi hóa đơn của mọi tenant**.
+This is **pseudocode**. Resource servers must check **exact object/action/tenant**, never trusting client-sent `serviceId` headers. **A token carrying scope `billing:read` does not grant access to read every invoice across all tenants.**
 
-Review phải thấy:
+Reviews must verify:
 
-- **Tập role được gán** và quyền phát sinh qua hierarchy/trust.
-- **Policy conditions** thực sự giới hạn môi trường, nguồn và tài nguyên.
-- **Explicit deny** và ngoại lệ theo tenant.
-- **Policy version/freshness** tại PDP/PEP.
-- **Những endpoint** không đi qua cơ chế authorization dự kiến.
+- **Assigned role sets** and permissions arising via hierarchies/trusts.
+- **Policy conditions** genuinely bounding environment, origin, and resources.
+- **Explicit denies** and tenant-specific exceptions.
+- **Policy version/freshness** at PDP/PEP.
+- **Endpoints** bypassing the expected authorization layer.
 
-**Quyết định KEEP role vẫn không miễn trừ ràng buộc ABAC/PBAC** sau khi service chuyển owner, đổi environment hoặc tài nguyên thay classification.
+**A KEEP decision on a role never waives ABAC/PBAC constraints** after a service changes owners, environments, or resource classifications.
 
-## 27. Separation of Duties và quyền điều khiển gián tiếp
+## 27. Separation of Duties and Indirect Control Rights
 
-**SoD (Segregation of Duties)** không chỉ áp dụng cho hai role của con người. Với NHI, phải xem **ai có thể điều khiển workload**, thay code, phát hành token, approve deployment và sửa audit.
+**SoD (Segregation of Duties)** applies beyond pairs of human roles. For NHIs, inspect **who controls the workload**, alters code, issues tokens, approves deployments, and edits audits.
 
-| Khả năng A | Khả năng B | Rủi ro |
+| Capability A | Capability B | Risk |
 | --- | --- | --- |
-| Pipeline tự build artifact | Pipeline tự approve và deploy production | Bỏ qua kiểm tra độc lập |
-| Bot tạo hóa đơn | Bot phê duyệt chính hóa đơn nó tạo | Tự hoàn tất giao dịch nhạy cảm |
-| Service principal cấp IAM role | Cùng principal thay audit/monitoring | Leo thang quyền và che dấu |
-| Developer sửa workload federation trust | Cùng người tự approve quyền production | Tự mở đường impersonation |
-| NHI đọc secret admin | NHI chạy lệnh thay tài nguyên | Vượt giới hạn role trực tiếp |
+| Pipeline builds artifacts | Pipeline self-approves and deploys to production | Bypasses independent review |
+| Bot creates invoices | Bot approves the exact invoices it created | Self-completes sensitive transactions |
+| Service principal grants IAM roles | Same principal edits audits/monitoring | Privilege escalation and cover-up |
+| Developer edits workload federation trust | Same person self-approves production rights | Opens self-impersonation path |
+| NHI reads admin secrets | NHI runs resource-modifying commands | Exceeds direct role limits |
 
-Một service account có thể cần hai khả năng vì lịch vận hành; nếu policy cho phép ngoại lệ, phải có **risk owner, approval độc lập, compensating controls, phạm vi, thời hạn và giám sát**. Không dùng nhãn “bot” để miễn SoD hoặc cho phép mọi action.
+A service account may need two capabilities for operational scheduling; if policy grants an exception, require **a risk owner, independent approval, compensating controls, scope, expiry, and monitoring**. Never use the "bot" label to waive SoD or permit everything.
 
-Với **dynamic SoD**, kiểm soát phải ở cấp giao dịch: ví dụ **creator identity không được approve cùng invoice**, không chỉ tách tên role trên portal.
+For **dynamic SoD**, enforce checks at transaction level: e.g., **creator identity cannot approve the same invoice**, not just separating role names in a portal.
 
-## 28. Quy trình review non-human account đầu cuối
+## 28. End-to-End Non-human Account Review Process
 
 ~~~mermaid
 flowchart TD
-    A["Xác định risk scope & campaign"] --> B["Inventory principal / credential / trust / owner"]
-    B --> C["Identity correlation, snapshot và coverage"]
-    C --> D["Tính expected, assigned, effective và used access"]
-    D --> E["Phân reviewer đủ thẩm quyền"]
-    E --> F{"Nhiệm vụ và quyền còn hợp lệ?"}
-    F -->|"Cần giữ"| G["KEEP có căn cứ / lịch review"]
-    F -->|"Thừa scope"| H["REDUCE / REPLACE / ROTATE"]
-    F -->|"Hết nhu cầu"| I["REVOKE / DECOMMISSION"]
-    F -->|"Thiếu owner"| J["TRANSFER_OWNER / điều tra"]
-    F -->|"Ngoại lệ"| K["RISK REVIEW / exception có hạn"]
-    F -->|"Không rõ"| L["NEEDS_EVIDENCE / không auto Keep"]
-    H --> M["Impact analysis và remediation plan"]
+    A["Define risk scope & campaign"] --> B["Inventory principals / credentials / trusts / owners"]
+    B --> C["Identity correlation, snapshot, and coverage"]
+    C --> D["Compute expected, assigned, effective, and used access"]
+    D --> E["Assign authorized reviewers"]
+    E --> F{"Task and permissions still valid?"}
+    F -->|"Keep"| G["KEEP with rationale / review schedule"]
+    F -->|"Excess scope"| H["REDUCE / REPLACE / ROTATE"]
+    F -->|"No longer needed"| I["REVOKE / DECOMMISSION"]
+    F -->|"Missing owner"| J["TRANSFER_OWNER / investigate"]
+    F -->|"Exception"| K["RISK REVIEW / time-bound exception"]
+    F -->|"Unclear"| L["NEEDS_EVIDENCE / never auto-Keep"]
+    H --> M["Impact analysis and remediation plan"]
     I --> M
     J --> M
-    K --> N["Duyệt kiểm soát bù, expiry và owner"]
-    G --> O["Audit quyết định"]
+    K --> N["Approve compensating controls, expiry, and owner"]
+    G --> O["Audit decision"]
     N --> O
-    M --> P["Thực thi qua target, vault, CI/CD, IAM"]
-    P --> Q["Readback và kiểm tra effective access"]
-    Q --> R{"Đạt expected state?"}
-    R -->|"Có"| O
-    R -->|"Không/UNKNOWN"| S["UNVERIFIED/BLOCKED, owner và deadline"]
+    M --> P["Execute via target, vault, CI/CD, IAM"]
+    P --> Q["Readback and effective-access testing"]
+    Q --> R{"Expected state reached?"}
+    R -->|"Yes"| O
+    R -->|"No/UNKNOWN"| S["UNVERIFIED/BLOCKED, owner and deadline"]
     S --> Q
     L --> E
-    O --> T["Campaign/KPI/recertification tiếp theo"]
+    O --> T["Next campaign/KPI/recertification"]
 ~~~
 
-**Một quyết định KEEP không nhất thiết đòi thay đổi kỹ thuật**, nhưng phải có owner, scope và bằng chứng đủ tin cậy. **Một quyết định REVOKE phải qua remediation/readback**, không được đóng chỉ vì reviewer nhấn nút thu hồi.
+**A KEEP decision does not necessarily require technical changes**, yet still requires an owner, scope, and credible evidence. **A REVOKE decision must pass through remediation/readback**, never closing just because a reviewer clicked revoke.
 
-## 29. Phân người review theo thẩm quyền, không theo convenience
+## 29. Assigning Reviewers by Authority, Not Convenience
 
-Một item có thể cần nhiều quyết định:
+One item may need multiple decisions:
 
-| Nội dung cần xác nhận | Reviewer phù hợp |
+| What Needs Confirmation | Appropriate Reviewer |
 | --- | --- |
-| Service còn chạy và có business justification | Service/business owner |
-| Credential đang được workload dùng thế nào | Technical owner, platform team |
-| NHI được đọc dữ liệu tài chính nào | Finance data owner |
-| Role cloud có thể cấp quyền/impersonate không | Cloud IAM/security owner |
-| Trust của CI/CD có cho deployment production không | Platform/Security và release governance |
-| Chấp nhận ngoại lệ static key, wildcard | Risk owner theo ngưỡng chính sách |
-| Xác minh hậu kiểm quyền đã bị thu hồi | IAM/target operator hoặc reviewer độc lập theo policy |
+| Service still runs and has business justification | Service/business owner |
+| How workloads consume credentials | Technical owner, platform team |
+| Which financial data the NHI may read | Finance data owner |
+| Whether cloud roles can grant rights/impersonate | Cloud IAM/security owner |
+| Whether CI/CD trust permits production deploys | Platform/Security and release governance |
+| Accepting static-key or wildcard exceptions | Risk owner per policy thresholds |
+| Post-check verifying access was removed | IAM/target operator or independent reviewer per policy |
 
-Reviewer **không nhất thiết phải là người tạo credential**; credential có thể đã được tạo nhiều năm trước. Người duyệt phải có authority đối với **role, tenant, resource classification và risk tier**.
+Reviewers **need not be whoever originally created the credential**; it may have been created years ago. Approvers must hold authority over the **role, tenant, resource classification, and risk tier**.
 
-Nếu một account được nhiều dịch vụ dùng chung, phải **xác minh từng dependency và owner**; việc một team chọn Revoke có thể làm ứng dụng khác ngừng chạy. Tình huống này là dấu hiệu cần **tách shared identity** thành principal riêng khi có thể.
+If multiple services share an account, **verify every dependency and owner**; one team clicking Revoke could break another app. This signals the need to **split the shared identity** into dedicated principals where feasible.
 
-## 30. Ma trận quyết định review
+## 30. Review Decision Matrix
 
-| Quyết định | Khi nào hợp lý? | Hành động và bằng chứng |
+| Decision | When Appropriate? | Actions and Evidence |
 | --- | --- | --- |
-| **KEEP/ATTEST** | Service còn cần, quyền/credential/trust phù hợp | Ghi owner, justification, expiry/review next |
-| **REDUCE** | Quyền hoặc trust scope rộng hơn nhiệm vụ | Thu hẹp role, API scope, resource/branch/tenant, kiểm thử |
-| **ROTATE** | Credential cũ/rủi ro hoặc đến lịch rotation | Cấp mới, verify use, vô hiệu cũ và readback |
-| **REPLACE/MIGRATE** | Static secret có thể đổi sang managed/federated identity | Migration kế hoạch, canary, đối soát và xóa đường cũ |
-| **TRANSFER_OWNER** | Owner đã Mover/Leaver nhưng service còn cần | Chủ mới chấp nhận trách nhiệm, rà soát mọi key/quyền |
-| **REVOKE/DECOMMISSION** | Service không còn nhiệm vụ, có đường thay thế | Phân tích dependency, revoke/trust/secret, xác minh Deny |
-| **TEMPORARY_EXCEPTION** | Có nhu cầu thật và chưa thể sửa kiến trúc | Risk approval độc lập, compensating controls, hạn và follow-up |
-| **NEEDS_EVIDENCE/BLOCKED** | Account mapping, owner hoặc target rights chưa chắc | Điều tra, không tự kết luận hợp lệ |
+| **KEEP/ATTEST** | Service needed; rights/credentials/trusts aligned | Record owner, justification, next expiry/review |
+| **REDUCE** | Permissions or trust scope exceed task | Narrow roles, API scopes, resources/branches/tenants; test |
+| **ROTATE** | Credential old/at-risk or due per schedule | Issue new, verify use, disable old, and read back |
+| **REPLACE/MIGRATE** | Static secret replaceable by managed/federated identity | Migration plan, canary, reconcile, delete old path |
+| **TRANSFER_OWNER** | Owner Mover/Leaver while service remains needed | New owner accepts accountability; review all keys/rights |
+| **REVOKE/DECOMMISSION** | Service no longer needed or replaced | Dependency analysis, revoke trusts/secrets, verify Deny |
+| **TEMPORARY_EXCEPTION** | Genuine need not yet architecturally fixable | Independent risk approval, compensating controls, expiry, follow-up |
+| **NEEDS_EVIDENCE/BLOCKED** | Account mapping, owner, or target rights uncertain | Investigate; never auto-conclude valid |
 
-**ROTATE và REDUCE là hai quyết định khác nhau**. Account vẫn có thể bị overprivileged sau rotation; role có thể đã được giảm nhưng static key vẫn bị rò rỉ.
+**ROTATE and REDUCE are distinct decisions.** An account remains overprivileged after rotation; conversely, roles may shrink while a static key remains leaked.
 
-**KEEP không đồng nghĩa gia hạn credential vô thời hạn**. Nếu certificate hoặc grant có thời hạn, muốn kéo dài phải đáp ứng policy cấp/renewal riêng.
+**KEEP does not extend expiring credentials indefinitely.** If a certificate or grant has an expiration date, extending it must meet separate issuance/renewal policies.
 
-## 31. Tính quyền và rủi ro cho reviewer bằng ngôn ngữ nghiệp vụ
+## 31. Presenting Permissions and Risks in Business Terms
 
-Người duyệt không nên chỉ thấy:
+Reviewers should not see only:
 
 ~~~text
 principalId: cloud-sa-09
@@ -616,30 +616,30 @@ roles: RoleA, RoleB, TokenPolicy3
 lastUsed: 2026-11-02
 ~~~
 
-Thay vào đó, hiển thị:
+Instead, display:
 
 ~~~text
 Service: Billing sync production
 Owner: Finance Platform
-Business purpose: Đồng bộ hóa đơn từ ERP sang hệ thống báo cáo
+Business purpose: Sync invoices from ERP to reporting system
 Environment/Tenant: production / org-a
 Observed actions: READ billing, WRITE processed-status
-Risk: Có khả năng MANAGE_ACCESS trên cả org-a
-Credential: Static key đã tồn tại lâu, vault managed, expiry không rõ
+Risk: Can MANAGE_ACCESS across all of org-a
+Credential: Long-lived static key, vault managed, unknown expiry
 Dependencies: ERP job 02:00, billing-api client, dashboard service
 Recommended actions:
-  1. Reduce cloud role: bỏ MANAGE_ACCESS
+  1. Reduce cloud role: remove MANAGE_ACCESS
   2. Migrate static key -> workload federation
   3. Validate production smoke tests
-Evidence coverage: Billing API audit 90 ngày, cloud control-plane audit đủ,
-                   khả năng sử dụng credential ở third-party UNKNOWN
+Evidence coverage: Billing API audit 90 days, cloud control-plane audit complete,
+                   third-party credential usage UNKNOWN
 ~~~
 
-**Rõ business purpose giúp tránh rubber-stamping**. Nhưng reviewer vẫn cần được xem những permission kỹ thuật có rủi ro: có thể đọc secret, sửa policy hoặc impersonate principal khác.
+**Clear business purpose prevents rubber-stamping.** Still show high-risk technical permissions: secret reads, policy edits, or impersonation rights.
 
-## 32. Ví dụ JSON của một review item
+## 32. Sample Review Item JSON
 
-Đây là **schema minh họa do tổ chức tự thiết kế**, không phải SCIM hoặc OIDC standard:
+This is an **organization-designed illustrative schema**, not a SCIM or OIDC standard:
 
 ~~~json
 {
@@ -693,145 +693,145 @@ Evidence coverage: Billing API audit 90 ngày, cloud control-plane audit đủ,
 }
 ~~~
 
-**Từ UNKNOWN phải được giữ đúng nghĩa**. Không có proof rằng key không còn dùng được thì không thể viết revoked=true hoặc verified=true chỉ vì owner đã tick checkbox.
+**Keep the meaning of `UNKNOWN` honest.** Without proof the key stops working, never set `revoked=true` or `verified=true` just because an owner ticked a checkbox.
 
-## 33. Reviewer timeout và account không có người chịu trách nhiệm
+## 33. Reviewer Timeouts and Unowned Accounts
 
-Khi một reviewer không phản hồi trước deadline, workflow có thể **nhắc việc, escalate, reassign** đến owner đã được ủy quyền hoặc xử lý theo terminal policy. Không mặc định:
+When a reviewer fails to respond by the deadline, workflows may **remind, escalate, reassign** to an authorized delegate, or follow terminal policy. Never default to:
 
-- **KEEP** tất cả tài khoản vì không ai phản đối.
-- **REVOKE** tất cả service production ngay lập tức mà không xem dependency.
-- **Auto-approve** quyền admin vì manager quá hạn.
+- **KEEP** all accounts because nobody objected.
+- **REVOKE** all production services immediately without checking dependencies.
+- **Auto-approve** admin rights because a manager missed the deadline.
 
-Với quyền đặc biệt nguy hiểm, một chính sách đã phê duyệt trước có thể yêu cầu **tạm đình chỉ grant hoặc credential**, kết hợp cơ chế vận hành dự phòng. Nếu không đủ bằng chứng, trạng thái đúng là **OVERDUE/NEEDS_OWNER/BLOCKED**, kèm owner/escalation và SLA.
+For exceptionally dangerous privileges, a pre-approved policy may require **temporarily suspending grants or credentials** alongside operational fallbacks. Without sufficient evidence, accurate states are **`OVERDUE`/`NEEDS_OWNER`/`BLOCKED`**, with owner/escalation and SLA.
 
-**Người duyệt cũ đã Leaver hoặc mất quyền approver không được dùng link email cũ để phê duyệt**. Cần kiểm tra authority tại thời điểm nhận decision, chống callback muộn và race condition.
+**Former approvers who became Leavers or lost authority must not approve via old email links.** Verify authority at decision-receipt time, blocking late callbacks and race conditions.
 
-## 34. Khi owner đổi vai trò hoặc nghỉ việc
+## 34. When Owners Change Roles or Leave
 
-Owner lifecycle là một **trigger review**, không đồng nghĩa NHI lifecycle kết thúc.
+Owner lifecycle is a **review trigger**, not the end of the NHI lifecycle.
 
-| Sự kiện của owner | Việc cần làm với NHI |
+| Owner Event | Action Needed for NHI |
 | --- | --- |
-| **Owner Joiner** | Xác minh họ được giao trách nhiệm, có training và phê duyệt đúng scope |
-| **Owner Mover** | Xác định NHI nào còn theo owner mới/team cũ, chuyển owner có kiểm soát |
-| **Owner Leaver** | Thu hồi quyền cá nhân, PAT, credential đã biết; tìm owner mới |
-| **Team giải thể** | Chuyển service/app owner hoặc decommission service có kế hoạch |
-| **Contractor sponsor hết hạn** | Xác minh integration còn căn cứ, sponsor mới nếu được phép |
-| **Resource owner đổi** | Reapprove entitlement dữ liệu nhạy cảm theo policy |
+| **Owner Joiner** | Verify assigned accountability, training, and scoped approvals |
+| **Owner Mover** | Identify NHAs staying vs. moving; transfer ownership under control |
+| **Owner Leaver** | Revoke personal rights, PATs, known credentials; find new owner |
+| **Team disbanded** | Transfer service/app owner or plan controlled decommissioning |
+| **Contractor sponsor expired** | Verify integration justification; assign new sponsor if permitted |
+| **Resource owner changed** | Re-approve sensitive data entitlements per policy |
 
-Chủ sở hữu mới không nên chỉ nhận một email “đã chuyển account”. Họ cần **chấp nhận business purpose, inventory credential, privileges, dependency, incident on-call, rotation responsibilities và lịch review tiếp theo**.
+New owners should not merely receive a "transferred account" email. They must **accept business purpose, credential inventory, privileges, dependencies, incident on-call, rotation duties, and upcoming review schedules**.
 
-Không để **những secret từng thuộc sở hữu người cũ** tiếp tục dùng mà chưa đánh giá khả năng người đó còn bản sao. Cần rotation/revocation theo risk, không chỉ đổi trường ownerTeam.
+Never leave **secrets previously owned by departed staff** in active use without assessing whether copies exist. Rotate/revoke per risk rather than merely changing `ownerTeam`.
 
-## 35. Joiner: tạo non-human account theo nhu cầu được xác minh
+## 35. Joiner: Creating Non-human Accounts from Verified Needs
 
-Non-human identity mới có thể được tạo khi một ứng dụng/service mới triển khai, do nhân viên Joiner nhận nhiệm vụ phát triển hoặc vận hành.
+New non-human identities are created when new apps/services deploy, often by Joiner engineers assigned build/ops tasks.
 
-1. **Đăng ký service/workload** với serviceId, mục đích và environment.
-2. Giao owner/team và người duyệt có thẩm quyền.
-3. Xác định **target system, tenant, resource, actions, TTL và trust policy**.
-4. Ưu tiên **managed/federated identity hoặc credential ngắn hạn** khi nền tảng hỗ trợ.
-5. Kiểm tra **least privilege, SoD, privilege escalation và cross-tenant scope**.
-6. Phê duyệt role/trust/credential theo risk tier; không để developer tự cấp OrgAdmin mặc định.
-7. Provision principal và credential bằng nguồn được kiểm soát.
-8. Readback quyền được gán và kiểm thử **ALLOW cho thao tác hợp lệ, DENY ngoài scope**.
-9. Thiết lập monitoring, owner backup, rotation và recertification cadence.
+1. **Register service/workload** with `serviceId`, purpose, and environment.
+2. Assign owner/team and authorized approvers.
+3. Define **target systems, tenants, resources, actions, TTLs, and trust policies**.
+4. Prefer **managed/federated identities or short-lived credentials** where supported.
+5. Check **least privilege, SoD, privilege escalation, and cross-tenant scope**.
+6. Approve roles/trusts/credentials by risk tier; never let developers self-grant OrgAdmin by default.
+7. Provision principals and credentials via controlled sources.
+8. Read back assigned permissions and test **ALLOW in scope, DENY out of scope**.
+9. Set up monitoring, backup owners, rotation, and recertification cadences.
 
-**Joiner con người không tự làm phát sinh NHI production admin**. Một developer mới chỉ được tạo pipeline identity sau khi service owner/cloud owner đã cấp quyền trong phạm vi trách nhiệm.
+**Human Joiners never automatically spawn production-admin NHIs.** A new developer may create a pipeline identity only after service/cloud owners grant scoped permissions within their duties.
 
-## 36. Mover: chuyển service, đội sở hữu hoặc môi trường
+## 36. Mover: Moving Services, Owning Teams, or Environments
 
-Sự kiện Mover của người owner hoặc của chính workload có thể làm thay đổi **expected access**.
+Owner Mover or workload Mover events alter **expected access**.
 
-Ví dụ integration chuyển từ **LegacyERP** sang **BillingAPI v2**:
+Example: integration migrates from **LegacyERP** to **BillingAPI v2**:
 
-| Quyền | Trước Mover | Sau Mover mong muốn |
+| Permission | Pre-Mover | Desired Post-Mover |
 | --- | --- | --- |
-| READ LegacyERP | Có | REVOKE sau cutover đã kiểm chứng |
-| WRITE LegacyERP status | Có | REVOKE |
-| READ BillingAPI v2 | Chưa có | ALLOW theo scope mới |
-| WRITE BillingAPI v2 | Không | Chỉ thêm nếu nghiệp vụ yêu cầu |
-| OrgIAMAdmin | Không cần | DENY |
+| READ LegacyERP | Yes | REVOKE after verified cutover |
+| WRITE LegacyERP status | Yes | REVOKE |
+| READ BillingAPI v2 | Not yet | ALLOW within new scope |
+| WRITE BillingAPI v2 | No | Add only if business logic requires |
+| OrgIAMAdmin | Unneeded | DENY |
 
-Một kế hoạch đúng phải:
+A proper plan must:
 
-- Ghi **cutover time/rollback window** và trạng thái phiên bản deployment.
-- Đối chiếu cả **role, credential, trust, token và direct ACL** ở dịch vụ cũ.
-- Thực hiện migration có thể rollback trước khi cắt quyền cũ nếu nghiệp vụ cho phép.
-- Không để “temporary dual access” tồn tại mãi sau cutover.
-- Đọc lại quyền tại hai hệ thống và kiểm thử negative cases.
+- Record **cutover time/rollback window** and deployment version state.
+- Reconcile **roles, credentials, trusts, tokens, and direct ACLs** on the old service.
+- Execute rollback-capable migrations before cutting old rights where business permits.
+- Never allow "temporary dual access" to live forever post-cutover.
+- Read back permissions on both systems and run negative tests.
 
-**Chuyển người owner** và **chuyển environment/tenant** là hai hoạt động khác nhau; một approval cho quyền ở dev không tự hợp lệ với production.
+**Changing owners** and **changing environments/tenants** are separate events; a dev approval never validates production access.
 
-## 37. Leaver: thu hồi quyền người, bảo vệ continuity của workload
+## 37. Leaver: Revoking Human Access, Protecting Workload Continuity
 
-**Leaver** của nhân viên tạo/owner NHI đòi hỏi hai luồng song song:
+**Leaver** of an NHI creator/owner requires two parallel tracks:
 
-### Thu hồi quyền cá nhân
+### Revoking Personal Access
 
-- Khóa/thu hồi **user session, IdP role, PAT, SSH key, API key cá nhân và local access** theo quan hệ đã hết.
-- Kiểm tra khả năng người cũ còn biết **shared secret** và rotate theo policy.
-- Loại người cũ khỏi **vault ACL, cloud IAM role, CI/CD deploy permissions và approver chain**.
-- Ngăn job cũ cấp lại quyền cá nhân từ event/approval trễ.
+- Lock/revoke **user sessions, IdP roles, PATs, SSH keys, personal API keys, and local access** for the ended relationship.
+- Check whether the person knew **shared secrets** and rotate per policy.
+- Remove them from **vault ACLs, cloud IAM roles, CI/CD deploy rights, and approver chains**.
+- Block stale jobs from re-granting human rights via late events/approvals.
 
-### Duy trì hoặc kết thúc NHI
+### Maintaining or Ending the NHI
 
-- Nếu workload vẫn cần, **chuyển owner sang người/nhóm hợp lệ**, rà soát credential/trust và không dùng quyền cá nhân của Leaver.
-- Nếu workload không còn nhiệm vụ, tạo **decommission plan**, xác định dependency và thu hồi principal/role/credential.
-- Đối soát target rights và trạng thái token.
+- If the workload remains needed, **transfer ownership to a valid person/team**, review credentials/trusts, and eliminate reliance on the Leaver's personal rights.
+- If the workload has no remaining task, create a **decommission plan**, map dependencies, and revoke principals/roles/credentials.
+- Reconcile target rights and token states.
 
-**Không tự xóa service account production chỉ vì người tạo đã nghỉ**, nhưng cũng **không được giữ credential do họ có thể truy cập vô thời hạn**. Review phải kết hợp continuity và risk containment.
+**Never blindly delete production service accounts just because the creator left**, yet **never leave credentials they could access unrotated indefinitely**. Reviews must pair continuity with risk containment.
 
-## 38. Offboarding non-human account: an toàn hơn một nút Delete
+## 38. Non-human Account Offboarding: Safer Than a Delete Button
 
-Một service account có thể được dùng bởi nhiều job nên cần **dependency-aware decommission**:
+A service account may serve multiple jobs, requiring **dependency-aware decommissioning**:
 
-1. Xác nhận **business owner** và quyết định ngừng service.
-2. Liệt kê **deployments, jobs, API consumers, queues, SaaS integrations và secret references**.
-3. Xác minh có account **thay thế** hoặc đường rollback đã phê duyệt.
-4. Chặn phát sinh **credential/grant mới** từ quy trình cũ.
-5. Thử **disable có kiểm soát** hoặc giới hạn scope theo policy.
-6. Theo dõi health/telemetry của dịch vụ phụ thuộc.
-7. Revoke **cloud roles, trust bindings, API tokens, PKI certificates, vault access và direct ACL**.
-8. Xử lý **running sessions, cached tokens, long-lived credentials** theo target.
-9. Đọc lại target và thử hành động ngoài quyền phải **DENY**.
-10. Lưu **audit, dữ liệu cần bảo toàn và trạng thái RETIRED**, thay vì xóa mọi dấu vết lịch sử.
+1. Confirm **business owner** and decision to retire the service.
+2. List **deployments, jobs, API consumers, queues, SaaS integrations, and secret references**.
+3. Verify a **replacement** account or approved rollback path exists.
+4. Block minting **new credentials/grants** from old workflows.
+5. Apply **controlled disablement** or scope narrowing per policy.
+6. Monitor health/telemetry of dependent services.
+7. Revoke **cloud roles, trust bindings, API tokens, PKI certificates, vault access, and direct ACLs**.
+8. Handle **running sessions, cached tokens, and long-lived credentials** per target.
+9. Read back targets and verify out-of-scope operations **DENY**.
+10. Retain **audits, preservable data, and `RETIRED` state**, rather than wiping all history.
 
-Nếu hệ thống không thể xác minh một đường quyền đã mất, giữ trạng thái **UNVERIFIED** và có owner. **Delete local user thành công không chứng minh remote SaaS token đã hết hiệu lực**.
+If a system cannot verify one path lost access, keep status **`UNVERIFIED`** with an owner. **Successful local user deletion does not prove remote SaaS tokens lost validity.**
 
-## 39. Xử lý tài khoản mồ côi và không rõ mục đích
+## 39. Handling Orphaned and Unknown-Purpose Accounts
 
-Một principal có thể:
+A principal might:
 
-- Không có owner trong service catalog.
-- Có owner cũ đã Leaver.
-- Không tìm thấy deployment hiện hoạt.
-- Có secret chưa biết nơi dùng.
-- Không có audit được thu thập.
-- Có quyền rất rộng hoặc truy cập production.
+- Lack an owner in the service catalog.
+- Point to a Leaver former owner.
+- Have no identifiable active deployment.
+- Hold a secret used in unknown locations.
+- Lack collected audits.
+- Hold broad privileges or production access.
 
-**Không nên giải quyết mọi item bằng KEEP vì sợ hệ thống lỗi**, cũng không nên tự xóa tất cả account lạ. Có thể dùng quy trình:
+**Do not mark every item KEEP out of outage fear**, nor blindly delete every unfamiliar account. Use this workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện NHI orphaned/unknown"] --> B["Xác minh identity, tenant, credential, role"]
-    B --> C["Tra cứu service catalog, deployment, logs, owner"]
-    C --> D{"Có owner và nhu cầu được xác minh?"}
-    D -->|"Có"| E["Reassign / review least privilege và secret"]
-    D -->|"Chưa"| F["Risk-based containment / hạn chế grant mới"]
-    F --> G["Tìm dependency, đặt deadline và escalation"]
-    G --> H{"Dependency hợp lệ?"}
-    H -->|"Có"| E
-    H -->|"Không"| I["Decommission plan / revoke có kiểm soát"]
-    H -->|"UNKNOWN"| J["BLOCKED với owner, không auto Keep"]
+    A["Detect orphaned/unknown NHI"] --> B["Verify identity, tenant, credentials, roles"]
+    B --> C["Search service catalog, deployments, logs, owners"]
+    C --> D{"Owner and valid need verified?"}
+    D -->|"Yes"| E["Reassign / review least privilege and secrets"]
+    D -->|"Not yet"| F["Risk-based containment / block new grants"]
+    F --> G["Find dependencies; set deadline and escalation"]
+    G --> H{"Valid dependency?"}
+    H -->|"Yes"| E
+    H -->|"No"| I["Decommission plan / controlled revocation"]
+    H -->|"UNKNOWN"| J["BLOCKED with owner; never auto-Keep"]
     E --> K["Readback + audit"]
     I --> K
 ~~~
 
-Với quyền nguy hiểm như **OrgIAMAdmin không có owner**, incident response có thể yêu cầu containment nhanh. Nhưng quyết định phải phù hợp risk và phương án khôi phục, không che giấu việc thiếu dữ liệu bằng nhãn “đã được review”.
+For dangerous rights like **unowned `OrgIAMAdmin`**, incident response may demand fast containment. Decisions must match risk and recovery options, never hiding missing data behind a "reviewed" label.
 
-## 40. Pseudocode: đánh giá điều kiện review
+## 40. Pseudocode: Evaluating Review Conditions
 
 ~~~text
 reviewNonHumanPrincipal(item, reviewer, requestedDecision):
@@ -888,9 +888,9 @@ reviewNonHumanPrincipal(item, reviewer, requestedDecision):
     return NEEDS_EVIDENCE
 ~~~
 
-**Đây là mã giả nghiệp vụ**, không phải SDK chạy trực tiếp. Hệ thống thực tế phải phân biệt điều kiện được phép auto-review theo policy với trường hợp cần human attestation, và xử lý thiếu target data bằng **UNKNOWN/INDETERMINATE**, không suy ra tài khoản an toàn.
+**This is business pseudocode**, not a runnable SDK. Production systems must distinguish policy-eligible auto-reviews from cases needing human attestation, and represent missing target data as **`UNKNOWN`/`INDETERMINATE`** rather than inferring safety.
 
-## 41. Pseudocode: remediation và readback chống cấp lại quyền cũ
+## 41. Pseudocode: Remediation and Readback Preventing Old-Privilege Regrants
 
 ~~~text
 executeNhiRemediation(remediationId):
@@ -928,24 +928,24 @@ executeNhiRemediation(remediationId):
     return VERIFIED_CLOSED
 ~~~
 
-**Hai hệ thống độc lập không tạo transaction nguyên tử chỉ vì cùng một workflow**. Cần idempotency, retry có kiểm soát, snapshot/version, state transition và reconciliation. Nếu connector timeout, **không retry tạo key hoặc cấp role mù quáng** trước khi đọc lại target.
+**Two independent systems do not form an atomic transaction merely by sharing one workflow.** Require idempotency, bounded retries, snapshots/versions, state transitions, and reconciliation. If a connector times out, **never blindly retry minting keys or granting roles** before reading back the target.
 
-Không coi **effective DENY tại một endpoint** là chứng minh mọi đường quyền đã bị vô hiệu; review cần ghi phạm vi các endpoint, session, token và tài nguyên đã kiểm tra.
+Do not treat **effective DENY at one endpoint** as proof every path is disabled; record the exact endpoints, sessions, tokens, and resources verified.
 
-## 42. Audit trail của một NHI review
+## 42. Audit Trail of an NHI Review
 
-Một bản ghi audit nên giải thích:
+An audit record should explain:
 
-- **Campaign, reviewItem và snapshot version** nào được dùng.
-- **Principal/workload/target/tenant** được liên kết ra sao.
-- **Service owner, reviewer và thẩm quyền phê duyệt** tại thời điểm quyết định.
-- **Nhiệm vụ, expected rights, quyền đang gán, permission expansion/trust**.
-- **Credential metadata** nào được review mà không lộ secret.
-- **Quyết định, lý do, exception, approval chain**.
-- **Remediation command, connector result, target readback và effective access test**.
-- **Các điểm thiếu bằng chứng, owner, deadline và incident references**.
+- Which **campaign, `reviewItem`, and snapshot version** were used.
+- How **principal/workload/target/tenant** were correlated.
+- **Service owner, reviewer, and approval authority** at decision time.
+- **Task, expected rights, assigned permissions, permission expansions/trusts**.
+- Which **credential metadata** was reviewed without leaking secrets.
+- **Decisions, rationales, exceptions, approval chains**.
+- **Remediation commands, connector outputs, target readbacks, and effective access tests**.
+- **Missing evidence gaps, owners, deadlines, and incident references**.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -969,243 +969,243 @@ Ví dụ:
 }
 ~~~
 
-**Audit dữ liệu nhạy cảm cần tối thiểu hóa và bảo vệ khỏi sửa/xóa trái phép**. Người có quyền quản trị chính NHI không nên đồng thời có quyền xóa toàn bộ log về các hoạt động của NHI nếu policy yêu cầu độc lập.
+**Sensitive audit data must be minimized and protected against unauthorized alteration/deletion.** Whoever administers an NHI should not also hold permission to delete all logs of that NHI's activity where policy requires independence.
 
-## 43. Monitoring và cảnh báo sau review
+## 43. Post-Review Monitoring and Alerting
 
-| Tín hiệu | Ý nghĩa | Hành động |
+| Signal | Meaning | Action |
 | --- | --- | --- |
-| NHI không có owner hoặc owner Leaver | Governance drift | Transfer owner, đánh giá secrets |
-| Credential đến hạn nhưng chưa rotate | Rủi ro outage/secret tồn dư | Plan renewal/rotation |
-| Static secret mới được tạo ở prod | Có thể bypass federation policy | Review approval và scope |
-| Role wildcard cấp thêm ngoài approved delta | Privilege creep | Reconcile role/trust |
-| Principal được impersonate bởi workload lạ | Trust mở rộng hoặc compromise | Điều tra issuer, subject, token |
-| Dùng key từ IP/vùng bất thường | Có thể lạm dụng | Correlate network/context, tránh kết luận chỉ từ IP |
-| NHI vẫn ALLOW sau revoke | Quyền tồn dư | Chặn và điều tra target/session |
-| Workload đã decommission nhưng principal ACTIVE | Account mồ côi | Revocation plan |
-| API client dùng scope ngoài nhiệm vụ | Overprivilege | Reduce scope, API authorization |
-| Review 100% KEEP trong vài giây | Rubber-stamping đáng nghi | Xem reviewer và chất lượng evidence |
-| CI/CD trust mở rộng sang mọi branch | Risk tăng mạnh | Giới hạn ref/environment |
-| Credential mới có owner không xác định | Secret inventory gap | Assign/validate owner, audit |
+| NHI lacks owner or owner is Leaver | Governance drift | Transfer owner, assess secrets |
+| Credential due yet unrotated | Outage/residual-secret risk | Plan renewal/rotation |
+| New static secret created in prod | Potential bypass of federation policy | Review approval and scope |
+| Wildcard role added outside approved delta | Privilege creep | Reconcile roles/trusts |
+| Principal impersonated by unfamiliar workload | Overbroad trust or compromise | Investigate issuer, subject, token |
+| Key used from unusual IP/region | Potential abuse | Correlate network/context; never conclude from IP alone |
+| NHI still ALLOWs post-revoke | Residual access | Block and inspect targets/sessions |
+| Workload decommissioned yet principal ACTIVE | Orphan account | Revocation plan |
+| API client uses out-of-task scopes | Overprivilege | Reduce scope, API authorization |
+| Review 100% KEEP in seconds | Suspicious rubber-stamping | Inspect reviewer and evidence quality |
+| CI/CD trust expanded to all branches | Risk spike | Constrain ref/environment |
+| New credential has unknown owner | Secret inventory gap | Assign/validate owner, audit |
 
-**Alert không có nghĩa finding đã được xác nhận**. Một workload DR có thể không sử dụng nhiều tháng nhưng vẫn cần tồn tại. Kết luận dựa trên **business purpose, trust, target effective rights, telemetry coverage và approval**.
+**An alert does not mean a finding is confirmed.** A DR workload may sit idle for months yet remain essential. Base conclusions on **business purpose, trusts, effective target rights, telemetry coverage, and approvals**.
 
-## 44. Những anti-pattern thường gặp
+## 44. Common Anti-Patterns
 
-| Sai lầm | Hệ quả | Cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ review human accounts | Bỏ sót bot, keys, service principals | NHI inventory đa nguồn |
-| Mọi NHI đều gán owner “IT Admin” | Không ai chịu trách nhiệm nghiệp vụ | Service owner cụ thể + backup |
-| Review chỉ hỏi account ACTIVE không | Không thấy privilege/trust/secret | Phân tích quyền, credential và dependencies |
-| Không thấy usage nên xóa ngay | Gián đoạn DR, batch hoặc integration chu kỳ | Kiểm tra coverage và kế hoạch cutover |
-| Không thấy usage nên giữ vì “chắc vẫn cần” | Tồn dư account vô hạn | Owner attestation và review deadline |
-| Giữ secret không hạn trong source code | Lộ credential và khó thu hồi | Vault/federation/short-lived |
-| Rotate key nhưng giữ role OrgAdmin | Overprivilege vẫn còn | Review quyền độc lập |
-| Federation có subject wildcard | Mọi workload có thể nhận role | Bound issuer/audience/subject |
-| Xóa role từ IdP rồi đóng request | Local ACL/API key vẫn hoạt động | Target readback và effective checks |
-| Service owner Leaver bị xóa service ngay | Production outage | Chuyển owner và xử lý secret |
-| Không bao giờ decommission vì sợ outage | Account/credential mồ côi tăng | Dependency-aware revoke |
-| Developer tự duyệt production admin | SoD conflict | Approval độc lập và PAM/JIT |
-| Chỉ dùng screenshot làm evidence | Không có trạng thái kỹ thuật đáng tin | Structured audit + source/version + readback |
-| Ghi API key vào log review | Tạo credential leakage | Metadata reference, redaction |
+| Reviewing only human accounts | Misses bots, keys, service principals | Multi-source NHI inventory |
+| Assigning "IT Admin" as owner for all NHIs | Nobody holds business accountability | Specific service owner + backup |
+| Review asks only if account is ACTIVE | Misses privilege/trust/secret risk | Analyze rights, credentials, and dependencies |
+| Deleting immediately on zero observed usage | Disrupts DR, batches, or cyclical integrations | Check coverage and cutover plans |
+| Keeping on zero usage because "probably needed" | Unbounded account accumulation | Owner attestation and review deadlines |
+| Keeping non-expiring secrets in source code | Credential leaks and hard revocation | Vault/federation/short-lived |
+| Rotating keys while keeping `OrgAdmin` | Overprivilege persists | Review permissions independently |
+| Federation with wildcard subject | Any workload can assume role | Bind issuer/audience/subject |
+| Removing IdP role and closing request | Local ACLs/API keys keep working | Target readback and effective checks |
+| Deleting service immediately on owner Leaver | Production outage | Transfer owner and address secrets |
+| Never decommissioning out of outage fear | Orphan accounts/credentials pile up | Dependency-aware revocation |
+| Developer self-approving production admin | SoD conflict | Independent approvals and PAM/JIT |
+| Using only screenshots as evidence | Untrustworthy technical state | Structured audits + source/version + readback |
+| Logging API keys in review logs | Creates credential leakage | Metadata references, redaction |
 
-**Chất lượng review không đo bằng số lượng checkbox**. Kết quả tốt là giảm quyền thừa, credential rủi ro và account mồ côi mà vẫn đáp ứng dịch vụ hợp lệ.
+**Review quality is not measured by checkbox counts.** Good outcomes cut excess permissions, risky credentials, and orphan accounts while keeping valid services running.
 
-## 45. KPI cho chương trình Review non-human account
+## 45. KPIs for a Non-human Account Review Program
 
-| KPI | Mục tiêu | Lưu ý diễn giải |
+| KPI | Goal | Interpretation Note |
 | --- | --- | --- |
-| **NHI inventory coverage** | Phần target/principal được phát hiện | Cần khai báo target chưa bao phủ |
-| **Owner-attested NHI ratio** | Có owner hiện hành đã xác nhận | Không chỉ có một email không người nhận |
-| **High-risk entitlement review completion** | Quyền nhạy cảm được review đúng hạn | Tách approved và remediation verified |
-| **Orphaned identity count** | Phát hiện/giảm account thiếu owner | Phân loại shared/legacy |
-| **Unbounded trust count** | Federation/assume role quá rộng | Đánh giá cả direct và indirect trust |
-| **Long-lived static credential ratio** | Hướng tới short-lived/federated | Không xóa ngay khi không có giải pháp |
-| **Credential rotation success** | Secret mới dùng được và secret cũ vô hiệu | Không đếm chỉ issuance |
-| **Overprivileged NHI ratio** | Quyền vượt expected | Phụ thuộc completeness của expected model |
-| **Time to verified revocation** | Độ trễ từ decision đến effective Deny | Có thể khác theo target/risk tier |
-| **Residual access after Leaver/retirement** | Quyền còn sau khi căn cứ mất hiệu lực | Ưu tiên theo severity |
-| **Review overdue rate** | Các item không có decision đúng hạn | Không tự coi timeout là Keep |
-| **Unverified-remediation ratio** | Phần target không có bằng chứng readback | UNKNOWN không được tính PASS |
-| **Regrant-after-revoke count** | Phát hiện event/worker cũ tái cấp quyền | Xem source version và idempotency |
+| **NHI inventory coverage** | Share of targets/principals discovered | Must declare uncovered targets |
+| **Owner-attested NHI ratio** | Share with current owner attestation | Not merely an unmonitored email alias |
+| **High-risk entitlement review completion** | Sensitive rights reviewed on time | Separate approved from remediation verified |
+| **Orphaned identity count** | Detect/reduce ownerless accounts | Categorize shared/legacy |
+| **Unbounded trust count** | Overbroad federation/assume-role rules | Evaluate both direct and indirect trusts |
+| **Long-lived static credential ratio** | Shift toward short-lived/federated | Never delete abruptly without alternatives |
+| **Credential rotation success** | New secret works and old secret invalidated | Do not count issuance alone |
+| **Overprivileged NHI ratio** | Rights exceeding expected access | Depends on expected-model completeness |
+| **Time to verified revocation** | Latency from decision to effective Deny | May vary by target/risk tier |
+| **Residual access after Leaver/retirement** | Rights remaining after justification ended | Prioritize by severity |
+| **Review overdue rate** | Items lacking timely decisions | Never treat timeout as Keep |
+| **Unverified-remediation ratio** | Targets lacking readback evidence | UNKNOWN never counts as PASS |
+| **Regrant-after-revoke count** | Stale events/workers re-granting access | Check source versions and idempotency |
 
-### Công thức minh họa
+### Illustrative Formulas
 
 ~~~text
 Verified remediation completion rate
-  = Số remediation có target readback + effective checks đạt yêu cầu
-    / Tổng remediation cần xác minh trong phạm vi đo
+  = Remediations passing target readback + effective checks
+    / Total remediations requiring verification in measurement scope
 
 Ownerless high-risk NHI ratio
-  = Số NHI HIGH/PRIVILEGED thiếu accountable owner hợp lệ
-    / Tổng NHI HIGH/PRIVILEGED đã kiểm kê có dữ liệu đủ để phân loại
+  = HIGH/PRIVILEGED NHIs lacking a valid accountable owner
+    / Total inventoried HIGH/PRIVILEGED NHIs with sufficient data to classify
 ~~~
 
-**Không đưa UNKNOWN vào nhóm an toàn** để làm đẹp tỷ lệ. Thời điểm snapshot, nguồn dữ liệu, cách tính “đủ để phân loại” và exclusion phải rõ ràng.
+**Never lump UNKNOWN into "safe"** to inflate metrics. Snapshot times, data sources, "sufficient to classify" criteria, and exclusions must be explicit.
 
-## 46. Bộ kiểm thử rà soát non-human account
+## 46. Non-human Account Review Test Suite
 
-| Test | Tình huống | Kết quả mong muốn |
+| Test | Scenario | Expected Outcome |
 | --- | --- | --- |
-| T01 | Principal có owner, mục đích và role phù hợp | KEEP được ghi với justification và review cadence |
-| T02 | Service account không có owner | NEEDS_OWNER/ESCALATE, không auto KEEP |
-| T03 | Owner đã Leaver nhưng service production vẫn chạy | Transfer owner + đánh giá credential, không auto xóa service |
-| T04 | Static key nằm ngoài vault | Finding credential sprawl/rotation |
-| T05 | Service ReadOnly có quyền đọc admin secret | Phát hiện privilege escalation gián tiếp |
-| T06 | Role cloud có wildcard ngoài scope | REDUCE/owner approval theo policy |
-| T07 | Role đã thu hẹp nhưng API key cũ vẫn admin | Không VERIFIED_CLOSED |
-| T08 | Credential rotate nhưng key cũ còn active | Không đánh rotation hoàn tất |
-| T09 | Credential gần expiry và workload DR chạy theo quý | Lập kế hoạch, không xóa chỉ vì 90 ngày không dùng |
-| T10 | OAuth client credentials có scope mọi tenant | Phát hiện cross-tenant overprivilege |
-| T11 | OIDC trust cho bất kỳ repository/branch | Phát hiện overbroad federation subject |
-| T12 | CI/CD role prod được sử dụng từ pipeline dev | Deny nếu sai trust/environment |
-| T13 | Kubernetes SA có cluster-admin không cần thiết | Flag risk, reduce theo nhiệm vụ |
-| T14 | API của SaaS chỉ cho thấy partial grants | UNKNOWN coverage, không khẳng định full review |
-| T15 | Một principal dùng chung bởi ba ứng dụng | Review từng dependency trước split/revoke |
-| T16 | Reviewer không có authority với target tenant | Reject decision |
-| T17 | Reviewer chính là actor bị cấm tự duyệt | SoD guard chặn |
-| T18 | Reviewer timeout | Reminder/escalation, không auto-approve |
-| T19 | Service decommission rồi event retry cấp lại key | Current-state guard ngăn regrant |
-| T20 | Target báo timeout khi revoke | Readback trước khi retry |
-| T21 | Principal đã retired nhưng session JWT còn ALLOW | Không close, xử lý token/session |
-| T22 | Person Leaver org-a nhưng còn employment org-b | Thu hồi đúng quan hệ và tenant |
-| T23 | Account có tên giống nhau ở hai SaaS | Không merge sai identity |
-| T24 | Mover đổi service owner nhưng chưa đổi vault ACL | Phát hiện quyền người cũ tồn dư |
-| T25 | Workload federation migration đã xong, static key vẫn dùng | Flag incomplete migration |
-| T26 | Log ghi không có lần dùng nhưng telemetry thiếu endpoint | UNKNOWN, không kết luận unused |
-| T27 | Emergency NHI có quyền admin thường trực ngoài hạn | Review/contain/revoke theo policy |
-| T28 | Revoke một shared principal làm job khác lỗi | Có dependency/cutover trước khi đóng |
-| T29 | Role catalog thay mapping quyền khi campaign chờ | Revalidate snapshot/approval |
-| T30 | Access readback không thể thực hiện | Mark UNVERIFIED và theo dõi owner/SLA |
+| T01 | Principal has valid owner, purpose, and scoped roles | KEEP recorded with rationale and review cadence |
+| T02 | Service account lacks an owner | NEEDS_OWNER/ESCALATE; never auto-KEEP |
+| T03 | Owner is Leaver while production service runs | Transfer owner + assess credentials; never auto-delete service |
+| T04 | Static key sits outside vault | Credential sprawl/rotation finding |
+| T05 | ReadOnly service can read admin secrets | Indirect privilege escalation detected |
+| T06 | Cloud role carries out-of-scope wildcards | REDUCE/owner approval per policy |
+| T07 | Role narrowed yet old API key remains admin | Not VERIFIED_CLOSED |
+| T08 | Credential rotated yet old key stays active | Rotation not marked complete |
+| T09 | Credential near expiry on quarterly DR workload | Plan renewal; do not delete for 90-day inactivity |
+| T10 | OAuth client credentials scoped to all tenants | Cross-tenant overprivilege detected |
+| T11 | OIDC trust permits any repository/branch | Overbroad federation subject detected |
+| T12 | Prod CI/CD role used from dev pipeline | Denied by trust/environment mismatch |
+| T13 | Kubernetes SA holds unnecessary `cluster-admin` | Flag risk; reduce to task |
+| T14 | SaaS API returns only partial grants | UNKNOWN coverage; never claim full review |
+| T15 | One principal shared by three apps | Review every dependency before split/revoke |
+| T16 | Reviewer lacks authority over target tenant | Decision rejected |
+| T17 | Reviewer is the actor barred from self-approval | SoD guard blocks |
+| T18 | Reviewer times out | Reminder/escalation; never auto-approve |
+| T19 | Service decommissioned, retry event re-issues key | Current-state guard prevents regrant |
+| T20 | Target times out during revocation | Read back before retrying |
+| T21 | Principal retired yet active JWT session ALLOWs | Do not close; address token/session |
+| T22 | Person Leaver in `org-a`, still employed in `org-b` | Revoke strictly `org-a` relationship and tenant |
+| T23 | Accounts share identical names in two SaaS apps | Do not mis-merge identities |
+| T24 | Mover changes service owner without updating vault ACL | Former owner's residual access detected |
+| T25 | Workload federation migrated, static key still used | Incomplete migration flagged |
+| T26 | Logs show zero uses while endpoint telemetry missing | UNKNOWN; do not conclude unused |
+| T27 | Emergency NHI holds standing admin past limit | Review/contain/revoke per policy |
+| T28 | Revoking shared principal breaks another job | Dependency/cutover check required before closure |
+| T29 | Role catalog changes permission mappings mid-campaign | Revalidate snapshot/approvals |
+| T30 | Access readback impossible | Mark UNVERIFIED and track owner/SLA |
 
-**Unit test policy cần đi cùng integration tests** tại IAM, vault, cloud, CI/CD, Kubernetes, SaaS và resource server. Các test gây revoke/rotate phải dùng tài nguyên thử được phép hoặc kế hoạch triển khai đã được phê duyệt, không vô tình làm gián đoạn production.
+**Policy unit tests must pair with integration tests** across IAM, vaults, clouds, CI/CD, Kubernetes, SaaS, and resource servers. Destructive revoke/rotate tests must target authorized test fixtures or follow approved rollout plans, never breaking production accidentally.
 
-## 47. Tình huống thực hành: review bot đồng bộ hóa đơn
+## 47. Practical Scenario: Reviewing an Invoice-Sync Bot
 
-**Bối cảnh:** Doanh nghiệp có service **billing-sync** chạy production mỗi đêm để đồng bộ hóa đơn từ ERP sang reporting API của **org-a**. Ba năm trước, đội dự án tạo một service principal và API key tĩnh. Owner ban đầu đã chuyển công tác; hệ thống vẫn chạy ổn định.
+**Context:** Enterprise service **`billing-sync`** runs nightly in production to sync invoices from ERP to the **`org-a`** reporting API. Three years ago, the project team created a service principal and a static API key. The original owner transferred away; the system keeps running smoothly.
 
-### 47.1. Inventory và phát hiện
+### 47.1. Inventory and Findings
 
-Chiến dịch review thu thập:
+The review campaign collects:
 
-| Thành phần | Trạng thái quan sát |
+| Component | Observed State |
 | --- | --- |
-| Service catalog | billing-sync ACTIVE, owner là team đã giải thể |
-| Deployment | Job chạy hàng đêm, có output thật |
-| Cloud role | BillingReader + OrgIAMAdmin |
-| SaaS API key | Static, không thấy expiresAt, nằm trong vault |
-| CI/CD pipeline | Có deployment role và trusted branch chưa giới hạn đủ |
-| API telemetry | READ billing hằng đêm; không ghi nhận quản trị IAM trong 90 ngày |
-| Resource owner | Finance Data Owner có thể xác nhận business purpose |
-| IdP | Người tạo service principal đã Mover/Leaver khỏi vai trò cũ |
+| Service catalog | `billing-sync` ACTIVE, owner lists a disbanded team |
+| Deployment | Nightly job runs with real output |
+| Cloud role | `BillingReader` + `OrgIAMAdmin` |
+| SaaS API key | Static, missing `expiresAt`, stored in vault |
+| CI/CD pipeline | Holds deploy role with insufficiently restricted trusted branches |
+| API telemetry | Nightly READ billing; zero IAM admin calls in 90 days |
+| Resource owner | Finance Data Owner can confirm business purpose |
+| IdP | Service principal creator underwent Mover/Leaver from old role |
 
-**Chưa thể kết luận service không còn cần**: telemetry cho thấy tác vụ vẫn chạy. Nhưng **OrgIAMAdmin, static key, branch trust rộng và owner thiếu hiệu lực** là các finding quan trọng.
+**You cannot conclude the service is unneeded**: telemetry proves active work. However, **`OrgIAMAdmin`, static key, broad branch trust, and invalid owner** are critical findings.
 
-### 47.2. Reviewer và quyết định
+### 47.2. Reviewers and Decisions
 
-Finance Data Owner xác nhận service cần **READ billing org-a** và ghi trạng thái xử lý đã được phê duyệt, không cần quản trị IAM. Platform owner xác nhận cách triển khai và các dependency. Security xác nhận kế hoạch:
+Finance Data Owner confirms the service needs **READ billing `org-a`** and writing approved processing status, not IAM administration. Platform owner confirms deployment and dependencies. Security approves the plan:
 
-1. **TRANSFER_OWNER** sang finance-platform, có backup owner SRE.
-2. **REDUCE** cloud role từ OrgIAMAdmin xuống phạm vi ứng dụng tối thiểu.
-3. **MIGRATE** static API key sang federation/credential ngắn hạn nếu target hỗ trợ; nếu không, lập kế hoạch rotation và ngoại lệ có hạn.
-4. **RESTRICT TRUST** theo repository/branch/environment của pipeline thực tế.
-5. **REVIEW vault ACL** và rút quyền nhân viên cũ.
-6. **TEST** job thật bằng phương án canary/cutover, ghi rollback plan.
+1. **TRANSFER_OWNER** to `finance-platform`, with SRE backup owner.
+2. **REDUCE** cloud role from `OrgIAMAdmin` to minimal app scope.
+3. **MIGRATE** static API key to federation/short-lived credentials if supported; otherwise plan rotation and a time-bound exception.
+4. **RESTRICT TRUST** to the pipeline's real repository/branch/environment.
+5. **REVIEW vault ACLs** and strip departed employees' access.
+6. **TEST** the real job via canary/cutover with a rollback plan.
 
-### 47.3. Thực thi có kiểm soát
+### 47.3. Controlled Execution
 
-Đội kỹ thuật bổ sung principal/credential thay thế, kiểm thử job trên dữ liệu được phép, cập nhật deployment, thu hẹp role và vô hiệu key cũ sau khi xác minh. Nếu có SLA cao, phải có **rollback window có hạn** và theo dõi log; không để hai principal đặc quyền tồn tại lâu dài.
+Engineering adds the replacement principal/credential, tests on authorized data, updates deployment, narrows roles, and disables the old key post-verification. For strict SLAs, use a **time-bounded rollback window** with log monitoring; never leave two privileged principals active long-term.
 
-### 47.4. Xác minh
+### 47.4. Verification
 
 ~~~text
 New workload READ billing org-a -> ALLOW
-New workload WRITE approved status -> ALLOW nếu nghiệp vụ cần
+New workload WRITE approved status -> ALLOW if business needs it
 New workload MANAGE_ACCESS org-a -> DENY
 New workload READ billing org-b -> DENY
-Old static API key call -> DENY sau cutover
+Old static API key call -> DENY after cutover
 Old owner IAM/vault permission -> DENY
 Unapproved CI/CD source assume prod role -> DENY
 ~~~
 
-Nếu key cũ **không thể xác minh trạng thái revoke** ở SaaS, item giữ **REMEDIATION_UNVERIFIED** với owner và deadline, không gắn VERIFIED_CLOSED chỉ vì pipeline mới hoạt động.
+If the old key's **revocation status cannot be verified** at the SaaS, keep the item **`REMEDIATION_UNVERIFIED`** with an owner and deadline—never mark `VERIFIED_CLOSED` just because the new pipeline works.
 
-### 47.5. Tình huống phát sinh
+### 47.5. Complication
 
-Giả sử job thất bại khi thu hẹp role vì ứng dụng cũ có thao tác **LIST_ALL_TENANTS** dù chỉ xử lý org-a. Không nên cấp lại OrgIAMAdmin mà không điều tra. Cần sửa ứng dụng/target policy hoặc thiết kế quyền hẹp tương đương có owner duyệt. Nếu phải giữ ngoại lệ tạm thời để duy trì dịch vụ, cần **risk owner, compensating controls và expiresAt**.
+Suppose the job fails after narrowing roles because the legacy app calls **`LIST_ALL_TENANTS`** even though it processes only `org-a`. Do not blindly restore `OrgIAMAdmin`. Fix the app/target policy or design an equivalent narrow permission approved by the owner. If a temporary exception is needed for continuity, require a **risk owner, compensating controls, and `expiresAt`**.
 
-## 48. Câu hỏi tự kiểm tra
+## 48. Self-Check Questions
 
-**Câu 1: Non-human account không có login tương tác thì có cần recertification không?**
+**Q1: If a non-human account has no interactive login, does it need recertification?**
 
-**Trả lời:** Có. Nó vẫn sở hữu quyền, credential, trust và khả năng truy cập dữ liệu; thậm chí có thể rủi ro cao vì chạy tự động và lâu dài.
+**Answer:** Yes. It still holds permissions, credentials, trusts, and data access; it can even be higher risk due to automated, long-lived execution.
 
-**Câu 2: Owner đã Leaver thì nên xóa service principal production ngay không?**
+**Q2: If the owner becomes a Leaver, should a production service principal be deleted immediately?**
 
-**Trả lời:** Không mặc định. Phải xử lý quyền cá nhân, chuyển owner, rà soát secret và nhu cầu thực sự; chỉ decommission nếu không còn căn cứ hoặc theo containment khi rủi ro đòi hỏi.
+**Answer:** Not by default. Handle human permissions, transfer ownership, review secrets, and check real need; decommission only if unjustified or when risk containment demands it.
 
-**Câu 3: Một API key đã rotate thì quyền OrgIAMAdmin có tự mất không?**
+**Q3: Once an API key rotates, does `OrgIAMAdmin` vanish automatically?**
 
-**Trả lời:** Không. Credential rotation và entitlement reduction là hai hoạt động khác nhau.
+**Answer:** No. Credential rotation and entitlement reduction are separate operations.
 
-**Câu 4: Không có log dùng account trong 90 ngày có đủ chứng minh account thừa?**
+**Q4: Zero account usage logs for 90 days—is that enough proof the account is excess?**
 
-**Trả lời:** Không. Phải xem log coverage, chu kỳ batch/DR, business purpose, owner và các dependencies.
+**Answer:** No. Inspect log coverage, batch/DR cycles, business purpose, owners, and dependencies.
 
-**Câu 5: Workload federation có nghĩa service không cần review secret/credential nữa?**
+**Q5: Does workload federation mean the service no longer needs credential/secret reviews?**
 
-**Trả lời:** Không. Phải review issuer, subject/audience trust, role, token TTL, quyền sửa pipeline và những key legacy còn tồn tại.
+**Answer:** No. Review issuer, subject/audience trusts, roles, token TTLs, pipeline edit rights, and lingering legacy keys.
 
-**Câu 6: SCIM User active=false có đủ vô hiệu mọi token của bot không?**
+**Q6: Does SCIM User `active=false` invalidate all bot tokens?**
 
-**Trả lời:** Không. Các SaaS/local API key, refresh grant, access token và cloud principal có cơ chế riêng, cần kiểm chứng ở target.
+**Answer:** No. SaaS/local API keys, refresh grants, access tokens, and cloud principals follow distinct mechanisms requiring target-side verification.
 
-**Câu 7: Vì sao phải kiểm tra chính resource server sau REVOKE?**
+**Q7: Why test the resource server itself after REVOKE?**
 
-**Trả lời:** Để xác định authorization thực sự Deny và không còn đường role, token, cache, direct ACL hoặc impersonation đang tiếp tục Allow.
+**Answer:** To confirm authorization truly denies and no role, token, cache, direct ACL, or impersonation path keeps allowing access.
 
-**Câu 8: Một service principal có role ReadOnly nhưng đọc được secret admin; có phù hợp least privilege không?**
+**Q8: A service principal holds ReadOnly yet can read admin secrets; does that follow least privilege?**
 
-**Trả lời:** Có khả năng không. Quyền đọc secret có thể tạo đường leo thang, cần đánh giá **effective capabilities** chứ không tin tên role.
+**Answer:** Likely not. Secret-read access can create an escalation path; evaluate **effective capabilities** rather than trusting role names.
 
-## 49. Checklist cho Review non-human account
+## 49. Non-human Account Review Checklist
 
-| Câu hỏi | Bằng chứng hoặc kiểm soát |
+| Question | Evidence or Control |
 | --- | --- |
-| Đã xác định đúng principal và issuer/tenant? | Stable ID, account type, namespace |
-| Có serviceId, business purpose và owner? | Service catalog, owner + backup |
-| Owner hiện còn thẩm quyền? | Team registry, HRIS/sponsor và authorization |
-| Có phân biệt account/credential/workload? | Principal–service–secret mapping rõ |
-| Đã kiểm kê đủ target? | Cloud, IdP, vault, PKI, SaaS, DB, CI/CD, Kubernetes |
-| Snapshot và coverage có timestamp? | Source version, extractedAt, confidence |
-| Có expected/assigned/effective/used rights? | Entitlement model, target readback, telemetry |
-| Có kiểm tra đường quyền gián tiếp? | Trust, role chaining, secret read, impersonation |
-| Role có theo least privilege? | Scope tenant/resource/action/environment |
-| Có hard deny hoặc SoD conflict? | Risk review, approver độc lập |
-| Credential có bảo vệ và hạn? | Vault, key/cert metadata, rotation, revocation |
-| Có secret copy ngoài vault? | Discovery và controlled investigation |
-| Có cân nhắc managed/federated identity? | Issuer/subject/audience binding và credential plan |
-| OAuth client scopes có đúng API? | Audience, scope, client policy, object authorization |
-| Workload trust có ràng buộc repo/namespace? | Federation/assume-role rules |
-| Có kiểm tra local ACL/API key ngoài IdP? | SaaS/target-specific readback |
-| Last used có coverage đủ? | Observation window, log source và UNKNOWN handling |
-| Có review định kỳ và theo sự kiện? | Risk cadence, owner Mover/Leaver, decommission |
-| Có phân biệt KEEP/REDUCE/ROTATE/REVOKE? | Decision và remediation semantics |
-| Có impact plan cho account quan trọng? | Dependencies, canary, rollback/cutover |
-| Có owner mới chấp nhận trách nhiệm? | Transfer acceptance, secret/vault access reviewed |
-| Có hạn cho ngoại lệ? | Risk owner, controls, expiresAt, follow-up |
-| Có quản lý reviewer timeout? | Reminder/escalation, không auto KEEP |
-| Có ngăn event cũ tái cấp quyền? | State/version, idempotency, lifecycle guard |
-| Có target readback và negative test? | Role/trust/credential revoked, API Deny |
-| Có kiểm tra token/session tồn dư? | Issuer/resource server strategy, TTL, revoke |
-| Có audit và phân quyền đọc log? | Correlation, owner, decision, verification evidence |
-| Có trạng thái UNKNOWN/UNVERIFIED? | Missing evidence không bị coi PASS |
-| Có KPI phản ánh giảm quyền thừa? | Overprivilege, orphaned, static keys, revoke latency |
+| Are principal and issuer/tenant accurately identified? | Stable ID, account type, namespace |
+| Are `serviceId`, business purpose, and owner recorded? | Service catalog, owner + backup |
+| Does the current owner still hold authority? | Team registry, HRIS/sponsor, and authorization |
+| Are account/credential/workload distinguished? | Clear principal–service–secret mapping |
+| Were all targets inventoried? | Cloud, IdP, vault, PKI, SaaS, DB, CI/CD, Kubernetes |
+| Do snapshots and coverage have timestamps? | Source version, `extractedAt`, confidence |
+| Are expected/assigned/effective/used rights captured? | Entitlement model, target readback, telemetry |
+| Were indirect grant paths checked? | Trusts, role chaining, secret reads, impersonation |
+| Do roles follow least privilege? | Tenant/resource/action/environment scope |
+| Are hard denies or SoD conflicts evaluated? | Risk review, independent approver |
+| Are credentials protected and bounded by expiry? | Vault, key/cert metadata, rotation, revocation |
+| Could copies of secrets exist outside the vault? | Discovery and controlled investigation |
+| Were managed/federated identities considered? | Issuer/subject/audience bindings and credential plans |
+| Do OAuth client scopes match the API? | Audience, scope, client policy, object authorization |
+| Do workload trusts bind repo/namespace? | Federation/assume-role rules |
+| Were local ACLs/API keys outside the IdP checked? | SaaS/target-specific readback |
+| Does `lastUsed` have sufficient coverage? | Observation window, log sources, UNKNOWN handling |
+| Are both periodic and event-driven reviews active? | Risk cadence, owner Mover/Leaver, decommission |
+| Are KEEP/REDUCE/ROTATE/REVOKE kept distinct? | Decision and remediation semantics |
+| Is there an impact plan for critical accounts? | Dependencies, canary, rollback/cutover |
+| Did a new owner formally accept responsibility? | Transfer acceptance, secret/vault access reviewed |
+| Do exceptions expire? | Risk owner, controls, `expiresAt`, follow-up |
+| Are reviewer timeouts governed? | Reminders/escalation; never auto-KEEP |
+| Are stale events blocked from re-granting rights? | State/version, idempotency, lifecycle guards |
+| Were target readbacks and negative tests run? | Roles/trusts/credentials revoked; API Denies |
+| Were residual tokens/sessions checked? | Issuer/resource-server strategy, TTL, revocation |
+| Are audits and log-read rights protected? | Correlation, owner, decision, verification evidence |
+| Are UNKNOWN/UNVERIFIED states preserved? | Missing evidence never counted as PASS |
+| Do KPIs reflect excess-privilege reduction? | Overprivilege, orphaned, static keys, revoke latency |
 
-## 50. Tổng kết
+## 50. Summary
 
-**Review non-human account** là quá trình tái xác nhận **mục đích, chủ sở hữu, quyền, trust relationship, credential và trạng thái vòng đời** của những tài khoản/danh tính được dùng bởi service, automation, bot, workload, CI/CD và tích hợp máy–máy. Khác với tài khoản con người, NHI có thể tiếp tục phục vụ nghiệp vụ sau khi người tạo hoặc owner cũ **Mover/Leaver**, nhưng mọi quyền và bí mật từng gắn với người đó vẫn phải được rà soát và xử lý.
+**Reviewing non-human accounts** is the process of re-attesting the **purpose, owner, permissions, trust relationships, credentials, and lifecycle state** of accounts/identities used by services, automation, bots, workloads, CI/CD, and machine-to-machine integrations. Unlike human accounts, NHIs may continue serving the business after their creator or former owner undergoes **Mover/Leaver**, yet every right and secret tied to that person must still be reviewed and remediated.
 
-Trong mô hình **Joiner–Mover–Leaver**, **HRIS/sponsor** xác minh con người và quan hệ làm việc của owner; **service catalog/CMDB** xác định workload và người chịu trách nhiệm; **IAM/IGA** quản lý approval, role, review và expected access; **IdP/SSO/OIDC/OAuth** hỗ trợ nhận diện, token và federation theo contract; **vault/PKI/cloud IAM** quản lý credential và trust; **SCIM** hỗ trợ User/Group nơi được triển khai; còn **RBAC/ABAC/PBAC và resource server/PEP** thực thi quyền ở tài nguyên thực.
+Under the **Joiner–Mover–Leaver** model, **HRIS/sponsors** verify owners and their work relationships; **service catalogs/CMDBs** identify workloads and accountable parties; **IAM/IGA** manages approvals, roles, reviews, and expected access; **IdP/SSO/OIDC/OAuth** handle identification, tokens, and federation per contract; **vaults/PKI/cloud IAM** manage credentials and trusts; **SCIM** supports Users/Groups where implemented; and **RBAC/ABAC/PBAC plus resource servers/PEPs** enforce permissions at actual resources.
 
-Một quy trình hiệu quả cần **inventory đa nguồn, owner có trách nhiệm, quyền và credential tối thiểu, review theo rủi ro, quan sát đủ nguồn, quyết định độc lập, giảm quyền/rotate/decommission có kiểm soát, và readback/negative tests để xác minh quyền thực sự bị chặn**. **Không kết thúc review tại checkbox Keep hoặc nút Revoke**, cũng không coi credential ngắn hạn hay federation là miễn kiểm soát. Mục tiêu cuối cùng là duy trì workload hợp lệ trong khi giảm **orphaned accounts, đặc quyền thừa, bí mật tồn dư và đường truy cập không còn căn cứ**.
+An effective program requires **multi-source inventories, accountable owners, least-privilege permissions and credentials, risk-based reviews, adequate multi-source observability, independent decisions, controlled privilege reduction/rotation/decommissioning, and readback/negative tests proving access is truly blocked**. **Never end a review at a Keep checkbox or Revoke button**, nor treat short-lived credentials or federation as exemptions from control. The ultimate goal is keeping legitimate workloads running while reducing **orphaned accounts, excess privileges, residual secrets, and unjustified access paths**.

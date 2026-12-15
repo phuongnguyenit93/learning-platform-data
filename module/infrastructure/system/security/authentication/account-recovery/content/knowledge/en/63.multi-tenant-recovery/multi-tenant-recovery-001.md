@@ -1,84 +1,84 @@
 # Tenant recovery policy
 
-## 1. Chính sách recovery theo tenant giải quyết điều gì?
+## 1. What does a tenant recovery policy solve?
 
-Một nền tảng nhiều tenant phục vụ nhiều tổ chức trên cùng hệ thống. Mỗi tổ chức có thể dùng cách đăng nhập, yêu cầu xác minh và mô hình hỗ trợ khác nhau. Khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, hệ thống phải áp dụng đúng quy trình của phạm vi liên quan mà vẫn giữ các ràng buộc bảo mật chung của nền tảng.
+A multi-tenant platform serves multiple organizations on the same system. Each organization may use different sign-in methods, verification requirements, and support models. When a user loses a password, MFA, passkey, or authentication device, the system must apply the appropriate workflow for the relevant scope while preserving the platform's common security constraints.
 
-**Tenant recovery policy** là tập quy tắc xác định ai được đề nghị khôi phục, bằng chứng nào được chấp nhận, tuyến xử lý nào được dùng, ai có thể phê duyệt và thay đổi nào được phép thực hiện trong phạm vi một tenant.
+A **tenant recovery policy** is the set of rules that determines who can request recovery, what evidence is accepted, which processing routes are used, who can approve, and which changes are permitted within a tenant's scope.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, chính sách này phải bảo đảm một yêu cầu được xử lý đúng tổ chức, đúng đối tượng và đúng thẩm quyền. Tenant không chỉ là nhãn để chọn giao diện: nó là một phần của ranh giới truy cập và quyết định recovery.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this policy must ensure a request is processed for the right organization, the right subject, and the right authority. A tenant is not merely a label for selecting a UI: it is part of the access boundary and recovery decision.
 
-Ví dụ: Công ty A yêu cầu người dùng quay lại qua nhà cung cấp danh tính doanh nghiệp. Công ty B cho phép khôi phục tài khoản cục bộ bằng mã dự phòng. Một người là thành viên cả hai công ty không được chọn tuyến của B để bỏ qua các điều kiện bảo vệ danh tính hoặc quyền truy cập của A.
+For example: Company A requires users to return via the enterprise identity provider. Company B allows local account recovery with backup codes. A user who is a member of both companies must not choose B's route to bypass A's identity protection or access conditions.
 
-## 2. Xác định đối tượng thực sự cần khôi phục
+## 2. Identifying the actual subject to recover
 
-Trước khi viết chính sách, cần xác định mô hình danh tính của sản phẩm.
+Before writing a policy, the product's identity model must be determined.
 
-| Mô hình | Đặc điểm | Phạm vi chính sách tenant |
+| Model | Characteristics | Tenant policy scope |
 |---|---|---|
-| Tài khoản riêng theo tenant | Mỗi tenant có tài khoản và yếu tố xác thực riêng | Có thể điều khiển recovery của tài khoản cục bộ trong giới hạn nền tảng |
-| Danh tính toàn cục, nhiều membership | Một principal dùng chung, tham gia nhiều tenant | Điều khiển quyền vào tenant; không mặc nhiên được reset danh tính toàn cục |
-| Danh tính liên kết qua IdP | Xác thực do nhà cung cấp danh tính quản lý | Định tuyến về nguồn có thẩm quyền và quản lý quyền trong ứng dụng |
-| Mô hình kết hợp | Có cả đăng nhập liên kết và một số tài khoản cục bộ | Cần phân loại từng trường hợp, không tự tạo tuyến dự phòng |
+| Tenant-specific account | Each tenant has its own accounts and authentication factors | Can control recovery of local accounts within platform limits |
+| Global identity, multiple memberships | A shared principal participating in multiple tenants | Controls entry to the tenant; does not implicitly allow resetting the global identity |
+| Federated identity via IdP | Authentication is managed by an identity provider | Routes back to the authoritative source and manages in-app permissions |
+| Hybrid model | Has both federated sign-in and some local accounts | Must classify each case individually, without automatically creating a fallback route |
 
-Ba đối tượng thường cần tách:
-
-```text
-Global principal: danh tính dùng chung của người dùng trên nền tảng.
-Tenant membership: quan hệ và quyền của principal trong một tổ chức.
-Tenant-local account: tài khoản xác thực thực sự thuộc namespace tenant.
-```
-
-Một quản trị viên tenant có thể có quyền đình chỉ hoặc phục hồi membership theo chính sách. Điều đó không đồng nghĩa họ được thay MFA toàn cục, đổi email đăng nhập chung hoặc đăng xuất người dùng khỏi mọi tổ chức khác.
-
-Nếu một thay đổi tác động tới principal toàn cục, phải dùng tuyến recovery có thẩm quyền toàn cục. Không dùng tenant “đang được chọn trên giao diện” làm cơ sở duy nhất để cấp quyền thay đổi đó.
-
-## 3. Ràng buộc nền tảng và tùy chỉnh của tenant
-
-Nền tảng cần một baseline không được tenant tùy ý hạ thấp. Ví dụ:
-
-- Chỉ xử lý đúng tenant và đối tượng đã được ràng buộc với case.
-- Không cấp quyền recovery chỉ dựa trên email, tên hiển thị hoặc thông tin công khai.
-- Token và grant có mục đích, phạm vi, thời hạn cùng cơ chế chống dùng lại.
-- Không cho người yêu cầu tự chọn người phê duyệt không có thẩm quyền.
-- Ghi nhận quyết định và thao tác bảo mật bằng audit phù hợp.
-- Không biến sự cố dịch vụ thành tuyến bỏ qua xác minh.
-- Không dùng tenant policy để thay đổi bí mật xác thực của phạm vi khác.
-
-Tenant có thể yêu cầu điều kiện chặt hơn hoặc tắt một số tuyến được nền tảng hỗ trợ. Tenant không được bật một tuyến mà nền tảng cấm cho loại tài khoản đó.
-
-Một cách biểu diễn tư duy:
+Three entities often need to be separated:
 
 ```text
-Tuyến được phép = giao của các tuyến được mọi lớp chính sách cho phép.
-Điều kiện bắt buộc = các điều kiện áp dụng từ mọi lớp chính sách liên quan.
-Giới hạn thời gian = giới hạn chặt nhất trong các giới hạn áp dụng.
+Global principal: the user's shared identity across the platform.
+Tenant membership: the principal's relationship and permissions within an organization.
+Tenant-local account: an authentication account that actually belongs to the tenant namespace.
 ```
 
-Đây không phải công thức đủ cho mọi chính sách. Hai phương thức xác minh có thể không tương đương; một tuyến chỉ khả thi khi có đủ điều kiện riêng. Nếu các lớp chính sách mâu thuẫn tới mức không còn tuyến hợp lệ, kết quả phải là không thể tiếp tục theo cấu hình hiện tại, thay vì tự chọn một tuyến yếu hơn.
+A tenant administrator may have the right to suspend or restore membership under policy. That does not mean they may change global MFA, change the shared login email, or sign the user out of all other organizations.
 
-## 4. Nội dung cần có trong một tenant recovery policy
+If a change affects the global principal, a recovery route with global authority must be used. Do not use the tenant "currently selected in the UI" as the sole basis for granting permission for that change.
 
-Một chính sách có thể gồm các nhóm sau:
+## 3. Platform constraints and tenant customization
 
-| Nhóm | Câu hỏi cần trả lời |
+The platform needs a baseline that tenants cannot arbitrarily weaken. For example:
+
+- Process only the exact tenant and subject bound to the case.
+- Do not grant recovery permission based solely on email, display name, or public information.
+- Tokens and grants have purpose, scope, expiration, and replay protection mechanisms.
+- Do not allow the requester to choose an unauthorized approver.
+- Record security decisions and operations with appropriate auditing.
+- Do not turn service outages into verification-bypass routes.
+- Do not use a tenant policy to change authentication secrets of another scope.
+
+A tenant may require stricter conditions or disable certain routes supported by the platform. A tenant must not enable a route that the platform prohibits for that account type.
+
+One mental model for representing this:
+
+```text
+Permitted routes = intersection of routes allowed by all policy layers.
+Required conditions = applicable conditions from all relevant policy layers.
+Time limit = the strictest limit among applicable limits.
+```
+
+This is not a sufficient formula for every policy. Two verification methods may not be equivalent; a route is only feasible when its specific conditions are met. If policy layers conflict to the point where no valid route remains, the result must be that it is impossible to proceed under the current configuration, rather than automatically choosing a weaker route.
+
+## 4. Required contents of a tenant recovery policy
+
+A policy may consist of the following groups:
+
+| Group | Questions to answer |
 |---|---|
-| Phạm vi danh tính | Chính sách bảo vệ tài khoản cục bộ, membership hay đối tượng nào? |
-| Điều kiện mở case | Ai được bắt đầu và trong ngữ cảnh nào? |
-| Tuyến recovery | Tự phục vụ, mã dự phòng, IdP, hỗ trợ hay xét duyệt chuyên trách? |
-| Bằng chứng | Điều kiện nào cần được xác lập, độ mới và nguồn nào được tin cậy? |
-| Rủi ro | Khi nào trì hoãn, chuyển tuyến hoặc không cho tiếp tục? |
-| Phê duyệt | Ai có quyền, có cần tách người đề nghị và người duyệt không? |
-| Quyền thực thi | Được reset yếu tố nào, không được thay đổi gì? |
-| Token và grant | Phạm vi, thời hạn, mục đích, ràng buộc với case và tenant |
-| Thông báo | Kênh tin cậy, nội dung được công bố và giới hạn gửi |
-| Hạn mức | Kiểm soát spam, thử sai và bão yêu cầu hỗ trợ |
-| Audit và dữ liệu | Sự kiện cần ghi, quyền đọc, tham chiếu bằng chứng và vòng đời |
-| Quản trị chính sách | Ai được thay đổi, khi nào có hiệu lực và xử lý case đang chạy ra sao? |
+| Identity scope | Does the policy protect local accounts, memberships, or which entity? |
+| Case initiation conditions | Who may initiate and in what context? |
+| Recovery routes | Self-service, backup code, IdP, support, or dedicated review? |
+| Evidence | Which conditions must be established, freshness, and which sources are trusted? |
+| Risk | When to delay, reroute, or disallow proceeding? |
+| Approval | Who has authority, and must submitter and reviewer be separated? |
+| Execution authority | Which factors may be reset, and what must not be changed? |
+| Tokens and grants | Scope, lifetime, purpose, binding to case and tenant |
+| Notifications | Trusted channels, disclosed content, and sending limits |
+| Quotas | Controlling spam, brute-force attempts, and support request storms |
+| Audit and data | Events to record, read permissions, evidence references, and lifecycle |
+| Policy governance | Who may change it, when it takes effect, and how in-flight cases are handled? |
 
-Không nên biến policy thành một tập cờ không có quan hệ, chẳng hạn bật hỗ trợ thủ công nhưng không có nhóm nào đủ quyền xét duyệt. Cấu hình phải được kiểm tra cả tính hợp lệ và tính khả thi.
+A policy should not be turned into an unrelated set of flags, such as enabling manual support without any group having review authority. Configuration must be checked for both validity and feasibility.
 
-Một cấu trúc minh họa cho tài khoản cục bộ:
+An illustrative structure for local accounts:
 
 ```yaml
 policyId: tenant-recovery-example
@@ -103,29 +103,29 @@ publicResponse:
   accountEnumerationProtection: true
 ```
 
-Đây là schema minh họa trong bài học, không phải cấu hình có thể áp dụng trực tiếp. Khoảng thời gian cũng chỉ minh họa; giá trị thực tế cần theo rủi ro và hợp đồng sản phẩm. Baseline nền tảng vẫn được áp dụng dù không xuất hiện trong đoạn cấu hình tenant.
+This is an illustrative schema in the lesson, not a directly applicable configuration. Durations are also illustrative; actual values depend on risk and product contracts. The platform baseline still applies even when it does not appear in the tenant configuration snippet.
 
-## 5. Xác định tenant từ ngữ cảnh đáng tin cậy
+## 5. Resolving the tenant from trusted context
 
-Ở giai đoạn recovery, người dùng có thể chưa đăng nhập đầy đủ. Hệ thống cần một cách định tuyến tenant nhưng không được coi dữ liệu định tuyến là bằng chứng thẩm quyền.
+At the recovery stage, the user may not be fully signed in. The system needs a way to route the tenant, but must not treat routing data as proof of authority.
 
-Các nguồn định tuyến có thể là hostname đã đăng ký, đường dẫn tổ chức, lời mời được kiểm chứng hoặc case đã tồn tại. Backend phải ánh xạ chúng qua registry do hệ thống quản lý.
+Routing sources may include a registered hostname, organization path, verified invitation, or an existing case. The backend must map them through a system-managed registry.
 
-Không tin trực tiếp một header `X-Tenant-Id` do client gửi. Nếu reverse proxy thêm header nội bộ, cần bảo đảm client không thể tự cung cấp hoặc ghi đè nó và chỉ nhận từ hạ tầng được tin cậy.
+Do not directly trust an `X-Tenant-Id` header sent by the client. If a reverse proxy adds an internal header, ensure the client cannot supply or overwrite it and only accept it from trusted infrastructure.
 
-Tương tự, không tạo URL recovery từ `Host` tùy ý trong request. Hostname và tên miền tùy chỉnh phải qua danh sách định tuyến được phép, tránh link gửi ra trỏ tới máy chủ do kẻ tấn công kiểm soát.
+Similarly, do not construct recovery URLs from an arbitrary `Host` in the request. Hostnames and custom domains must go through an allowlisted routing table to prevent outbound links from pointing to attacker-controlled servers.
 
-Email có đuôi giống tên miền công ty không tự chứng minh người đó thuộc tenant. Tên miền có thể chỉ là gợi ý định tuyến; membership và quyền vẫn phải được xác minh ở nguồn có thẩm quyền.
+An email whose suffix matches a company domain does not by itself prove the person belongs to the tenant. The domain may only be a routing hint; membership and permissions must still be verified at the authoritative source.
 
-Sau khi mở case, tenant cần được ràng buộc vào case. Không cho người dùng đổi tenant trong một bước sau rồi tiếp tục sử dụng assessment, quyết định hoặc token đã được tạo cho tenant trước.
+Once a case is opened, the tenant must be bound to the case. Do not allow the user to switch tenants in a later step and continue using an assessment, decision, or token created for the previous tenant.
 
-Nếu không xác định được tenant hoặc có nhiều kết quả khả dĩ, dùng luồng hướng dẫn phù hợp mà không tiết lộ danh sách tổ chức người dùng tham gia. Không tự chọn tenant có chính sách dễ nhất.
+If the tenant cannot be determined or multiple possible matches exist, use an appropriate guidance flow without disclosing the list of organizations the user belongs to. Do not automatically pick the tenant with the weakest policy.
 
-## 6. Quyền quản trị tenant không phải quyền recovery toàn cục
+## 6. Tenant administration permissions are not global recovery permissions
 
-Thẩm quyền nên mô tả theo thao tác và đối tượng, không chỉ một nhãn “admin”.
+Authority should be described by operation and target, not just an "admin" label.
 
-Ví dụ:
+For example:
 
 ```text
 manage_tenant_recovery_policy
@@ -135,17 +135,17 @@ view_tenant_recovery_audit
 execute_global_principal_recovery
 ```
 
-Quyền cuối có phạm vi khác với các quyền tenant phía trên. Không cho một phép kiểm tra như `isTenantAdmin()` tự mở mọi chức năng recovery.
+The last permission has a different scope from the tenant permissions above. Do not let a check such as `isTenantAdmin()` automatically unlock every recovery function.
 
-Tài khoản quản trị đang mất MFA cũng không nên tự hạ chính sách rồi dùng tuyến yếu hơn để khôi phục chính mình. Thay đổi policy là thao tác control plane có rủi ro, cần xác thực phù hợp, kiểm tra quyền hiện tại và các bước phê duyệt theo mô hình sản phẩm.
+An administrator account that has lost MFA must also not lower the policy itself and use a weaker route to recover itself. Modifying a policy is a high-risk control-plane operation requiring appropriate authentication, current permission checks, and approval steps according to the product model.
 
-Đối với tenant mất toàn bộ quản trị viên còn truy cập được, cần một tuyến bootstrap hoặc xét duyệt nền tảng đã được thiết kế trước. Không cho người đầu tiên chứng minh quyền kiểm soát một hộp thư mới trở thành quản trị viên thay thế.
+For a tenant that has lost all accessible administrators, a pre-designed bootstrap or platform review route is needed. Do not let the first person who proves control of a new mailbox become the replacement administrator.
 
-Quyền của người duyệt phải được kiểm tra lúc ra quyết định, không chỉ lúc gửi thông báo. Một nhân viên chuyển tenant hoặc bị thu hồi quyền không tiếp tục có quyền trên các request cũ chỉ vì link vẫn còn hiệu lực.
+A reviewer's permissions must be checked at decision time, not only when the notification is sent. An employee who switches tenants or has permissions revoked must not retain authority over old requests simply because a link is still valid.
 
-## 7. Kết hợp chính sách bằng Java: một mô hình thu gọn
+## 7. Combining policies in Java: a simplified model
 
-Đoạn mã sau minh họa ba phép kết hợp: giao các tuyến, hợp các điều kiện bắt buộc và lấy thời hạn ngắn hơn. Nó không triển khai toàn bộ ngữ nghĩa của xác minh hay phân quyền.
+The following code illustrates three combination operations: intersecting routes, taking the union of required controls, and taking the shorter lifetime. It does not implement the full semantics of verification or authorization.
 
 ```java
 import java.time.Duration;
@@ -203,17 +203,17 @@ public final class RecoveryPolicyCompiler {
 }
 ```
 
-Đầu vào phải đến từ cấu hình đã xác thực, đúng scope và đúng phiên bản, không phải policy object trong body của người gửi recovery.
+Inputs must come from authenticated configuration, with the right scope and version, not from a policy object in the recovery requester's body.
 
-Tập điều kiện trong ví dụ biểu diễn các yêu cầu bổ sung đồng thời, không biểu diễn phương án thay thế như “passkey hoặc một bộ bằng chứng tương đương”. Với điều kiện có nhánh, cần mô hình biểu thức rõ ràng và không được tùy tiện chuyển tất cả thành số lượng điểm.
+The set of controls in the example represents simultaneous additive requirements, not alternatives such as "passkey or an equivalent set of evidence." For branching conditions, an explicit expression model is needed, and everything must not be arbitrarily reduced to a point count.
 
-Có tuyến xuất hiện trong giao chưa có nghĩa tuyến đó khả thi. Chẳng hạn, tenant yêu cầu xét duyệt độc lập nhưng chỉ còn một người vừa đề nghị vừa duyệt. Bước kiểm tra tiếp theo phải xác định không thể hoàn thành tuyến đó, thay vì bỏ yêu cầu độc lập.
+A route appearing in the intersection does not mean that route is feasible. For example, a tenant requires independent review, yet only one person remains as both submitter and reviewer. The next validation step must determine that the route cannot be completed, rather than dropping the independence requirement.
 
-Compiler cũng cần một lớp kiểm tra identity scope trước khi kết hợp. Một policy cho `TENANT_LOCAL_ACCOUNT` không thể được áp thẳng vào thao tác reset MFA của principal toàn cục.
+The compiler also needs an identity scope validation layer before combining. A policy for `TENANT_LOCAL_ACCOUNT` cannot be applied directly to an MFA reset operation on a global principal.
 
-## 8. Phiên bản chính sách và case đang chạy
+## 8. Policy versions and in-flight cases
 
-Mỗi case và quyết định cần biết các phiên bản đã được áp dụng, chẳng hạn:
+Each case and decision needs to know the versions that were applied, for example:
 
 ```text
 platform_policy_version
@@ -224,27 +224,27 @@ identity_scope
 tenant_reference
 ```
 
-Không ghi duy nhất “dùng policy hiện tại”, vì policy hiện tại có thể khác khi điều tra sau này. Đồng thời, lưu snapshot cũ không có nghĩa mọi case được phép chạy mãi theo quy tắc cũ.
+Do not record only "current policy used," because the current policy may differ during a later investigation. At the same time, storing an old snapshot does not mean every case is allowed to run indefinitely under old rules.
 
-Khi chính sách thay đổi, cần quy định cách áp dụng cho các case đang mở:
+When a policy changes, rules must be defined for how it applies to open cases:
 
-| Thay đổi | Cách xử lý có thể cần |
+| Change | Handling that may be needed |
 |---|---|
-| Tắt một tuyến vì có rủi ro | Chặn tiếp tục tuyến, chuyển xét lại hoặc hủy quyền chưa dùng |
-| Thêm bằng chứng bắt buộc | Yêu cầu đánh giá lại trước quyết định hoặc thực thi |
-| Đổi nhóm người duyệt | Kiểm tra thẩm quyền hiện hành, định tuyến lại nếu cần |
-| Nới điều kiện theo cấu hình mới | Chỉ áp dụng qua quy tắc có thẩm quyền; không tự làm hợp lệ quyết định cũ |
-| Thay đổi cách diễn đạt giao diện | Có thể không ảnh hưởng kết luận bảo mật nếu ngữ nghĩa không đổi |
+| Disabling a route due to risk | Block continuation of the route, transfer to re-review, or revoke unused grants |
+| Adding required evidence | Require re-evaluation before decision or execution |
+| Changing the reviewer group | Check current authority, reroute if needed |
+| Relaxing conditions under a new configuration | Apply only through authoritative rules; do not automatically validate old decisions |
+| Changing UI wording | May not affect security conclusions if semantics are unchanged |
 
-Quy tắc chuyển tiếp cần do sản phẩm định nghĩa. Không chọn tùy tiện giữa “mọi thứ theo snapshot” và “mọi thứ tự động theo bản mới” ở các service khác nhau.
+Transition rules must be defined by the product. Do not choose arbitrarily between "everything follows the snapshot" and "everything automatically follows the new version" across different services.
 
-Trước khi cấp hoặc tiêu thụ grant, hệ thống cần kiểm tra hiệu lực của quyết định và các điều kiện hiện hành bắt buộc. Nếu policy version đã đổi theo cách làm mất hiệu lực quyền cũ, không chỉ kiểm tra chữ ký token rồi cho tiếp tục.
+Before issuing or consuming a grant, the system must verify the validity of the decision and currently required conditions. If the policy version changed in a way that invalidates old grants, do not merely check the token signature and let it proceed.
 
-## 9. Ràng buộc dữ liệu và token với tenant
+## 9. Binding data and tokens to the tenant
 
-Tenant context phải đi xuyên suốt case, assessment, request phê duyệt, grant, audit và công việc bất đồng bộ.
+Tenant context must flow throughout the case, assessment, approval request, grant, audit, and asynchronous jobs.
 
-Một grant recovery có thể cần các ràng buộc:
+A recovery grant may require the following bindings:
 
 ```text
 tenant_reference
@@ -258,11 +258,11 @@ issued_at / expires_at
 grant_reference / consumption_state
 ```
 
-Tùy thiết kế, dữ liệu được lưu phía server hoặc một phần trong token được bảo vệ. Dù cách nào, token hợp lệ về mật mã vẫn phải khớp tenant, đối tượng, mục đích, trạng thái case và thao tác đang thực hiện.
+Depending on the design, data is stored server-side or partially inside a protected token. Either way, a cryptographically valid token must still match the tenant, subject, purpose, case state, and action being performed.
 
-Không dùng token phát cho tenant B để truy cập endpoint tenant A bằng cách sửa URL hoặc header. Không cho token chỉ phục hồi membership được dùng để thay mật khẩu toàn cục.
+Do not use a token issued for tenant B to access a tenant A endpoint by modifying the URL or headers. Do not allow a token scoped only to membership recovery to be used to change a global password.
 
-Ở tầng dữ liệu, truy vấn nên nhận tenant context bắt buộc khi đối tượng thuộc tenant:
+At the data layer, queries should require tenant context when the entity belongs to a tenant:
 
 ```sql
 SELECT id, subject_id, identity_scope, state, policy_version
@@ -271,80 +271,80 @@ WHERE tenant_id = :tenant_id
   AND id = :case_id;
 ```
 
-Chỉ tra theo caseId rồi tin tenant trong body là cách dễ bỏ sót kiểm soát. Các liên kết giữa bảng cũng nên bảo đảm không tham chiếu chéo tenant ngoài mô hình được cho phép, ví dụ thông qua khóa và ràng buộc có tenant.
+Looking up solely by caseId and trusting the tenant in the body is an easy way to miss access controls. Relationships across tables should also ensure no cross-tenant references occur outside the permitted model, for example via tenant-scoped keys and constraints.
 
-Cache cần namespace theo phạm vi thích hợp, không chỉ theo email hoặc caseId cục bộ có thể trùng. Hạn mức, khóa idempotency và tham chiếu object storage cũng phải được thiết kế cùng ranh giới đó.
+Caches must be namespaced by the appropriate scope, not only by email or local caseId that may collide. Quotas, idempotency keys, and object storage references must also be designed with the same boundary.
 
-Không để một worker xử lý tenant trước rồi vô tình giữ tenant context trong thread cho job sau. Mỗi job cần ngữ cảnh được xác lập, kiểm tra và dọn theo vòng đời của nó.
+Do not let a worker process a previous tenant and accidentally retain the tenant context on the thread for a subsequent job. Each job must have its context established, verified, and cleared according to its lifecycle.
 
-## 10. Đăng nhập liên kết và tuyến khôi phục qua IdP
+## 10. Federated sign-in and recovery routes via IdP
 
-Nếu tenant dùng IdP doanh nghiệp, nền tảng cần biết phần xác thực nào do IdP làm chủ. Một thao tác “reset mật khẩu” trong ứng dụng có thể không có ý nghĩa nếu mật khẩu thực tế không nằm ở ứng dụng.
+If a tenant uses an enterprise IdP, the platform must know which parts of authentication are owned by the IdP. A "password reset" operation inside the application may be meaningless if the password does not actually reside in the application.
 
-Tuyến phù hợp có thể hướng người dùng tới quy trình recovery chính thức của IdP, sau đó kiểm tra lại liên kết và quyền membership khi người dùng quay lại. Không tự tạo tài khoản cục bộ cùng email để bỏ qua việc không truy cập được IdP.
+The appropriate route may direct the user to the IdP's official recovery workflow, then re-verify the link and membership permissions when the user returns. Do not automatically create a local account with the same email to bypass inability to access the IdP.
 
-Cũng không coi việc IdP xác thực một email là đủ để nối vào bất kỳ principal cũ nào có email tương tự. Liên kết cần dựa trên định danh và quy tắc federation của sản phẩm, gồm tenant, issuer và chủ thể liên quan.
+Likewise, do not treat the IdP authenticating an email as sufficient to link to any existing principal with a similar email. Linking must rely on identifiers and the product's federation rules, including the tenant, issuer, and relevant subject.
 
-Nếu IdP tạm lỗi, đó là vấn đề khả dụng, không phải bằng chứng cho phép hỗ trợ thủ công bỏ xác minh. Nếu sản phẩm có tài khoản khẩn cấp hoặc tuyến dự phòng, tuyến đó phải được thiết lập, kiểm soát và giám sát từ trước.
+If the IdP is temporarily down, that is an availability issue, not justification for manual support to skip verification. If the product has break-glass accounts or fallback routes, those routes must be established, controlled, and monitored in advance.
 
-Chính sách tenant nên thể hiện rõ cách xử lý người dùng local, người dùng federated và các trường hợp lai, thay vì để nhân viên tự đoán theo tên miền email.
+Tenant policy should explicitly specify how local users, federated users, and hybrid cases are handled, rather than leaving staff to guess based on email domains.
 
-## 11. Trình tự xử lý một yêu cầu
+## 11. Request processing sequence
 
-Một workflow khái quát:
+A high-level workflow:
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu recovery] --> B[Giải quyết tenant qua registry tin cậy]
-    B --> C[Xác định identity scope và case]
-    C --> D[Nạp baseline cùng policy tenant có phiên bản]
-    D --> E[Kiểm tra phạm vi và khả năng thực hiện tuyến]
-    E --> F{Có tuyến hợp lệ?}
-    F -->|Không| G[Giữ giới hạn quyền và hướng dẫn phù hợp]
-    F -->|Có| H[Thu thập bằng chứng và đánh giá rủi ro]
-    H --> I[Xét duyệt theo thẩm quyền]
-    I --> J{Được chấp thuận?}
-    J -->|Không| K[Kết thúc hoặc chuyển bước theo policy]
-    J -->|Có| L[Cấp grant giới hạn theo tenant và hành động]
-    L --> M[Kiểm tra lại điều kiện khi thực thi]
-    M --> N[Ghi audit và thông báo trong phạm vi]
+    A[Receive recovery request] --> B[Resolve tenant via trusted registry]
+    B --> C[Determine identity scope and case]
+    C --> D[Load baseline with versioned tenant policy]
+    D --> E[Check scope and route feasibility]
+    E --> F{Valid route exists?}
+    F -->|No| G[Maintain permission limits and provide appropriate guidance]
+    F -->|Yes| H[Collect evidence and assess risk]
+    H --> I[Review under authority]
+    I --> J{Approved?}
+    J -->|No| K[End or transition step per policy]
+    J -->|Yes| L[Issue grant scoped to tenant and action]
+    L --> M[Re-check conditions at execution]
+    M --> N[Record audit and notify within scope]
 ```
 
-Ở mỗi bước có thay đổi trạng thái, cần kiểm tra đồng thời và idempotency phù hợp. Một policy đúng về nội dung vẫn có thể bị phá vỡ nếu request từ chối và request cấp grant ghi đè trạng thái của nhau.
+At every state-changing step, appropriate concurrency and idempotency checks are needed. A policy with sound rules can still be broken if a denial request and a grant-issuance request overwrite each other's state.
 
-Sự kiện gửi thông báo nên được ghi bền vững cùng thay đổi nghiệp vụ có liên quan, rồi chuyển qua cơ chế outbox hoặc thiết kế tương đương. Gửi email thất bại không làm case đổi sang chính sách khác hoặc tự tạo grant mới.
+Notification events should be durably recorded alongside the relevant business state change, then dispatched via an outbox mechanism or equivalent design. Email delivery failure must not switch the case to a different policy or automatically generate a new grant.
 
-## 12. Thông báo và chống lộ membership
+## 12. Notifications and membership disclosure prevention
 
-Trước khi có đủ quyền, hệ thống không nên trả lời rằng một email thuộc tenant A nhưng không thuộc tenant B. Luồng recovery có thể trở thành công cụ dò danh sách nhân viên hoặc khách hàng.
+Before sufficient authorization exists, the system should not respond that an email belongs to tenant A but not to tenant B. The recovery flow can become a tool for enumerating employees or customers.
 
-Phản hồi công khai có thể dùng dạng:
+A public response can take a form such as:
 
-> Nếu yêu cầu phù hợp với thông tin và chính sách của tổ chức, hướng dẫn tiếp theo sẽ được cung cấp qua kênh được phép. Mã tham chiếu chỉ dùng để theo dõi yêu cầu.
+> If the request matches the organization's information and policy, further instructions will be provided through an authorized channel. The reference code is for tracking the request only.
 
-Nội dung cụ thể phụ thuộc thiết kế, nhưng cần nhất quán ở API, giao diện, kênh hỗ trợ và tra cứu trạng thái. Một câu thông báo khái quát không bù được endpoint khác đang trả danh sách tenant của người dùng.
+Exact wording depends on the design, but must be consistent across APIs, UI, support channels, and status lookups. A generic message cannot compensate for another endpoint returning the user's list of tenants.
 
-Thông báo nhạy cảm phải gửi qua kênh được hệ thống xác định theo policy. Không lấy email mới từ body làm người nhận toàn bộ thông tin case. Nếu người dùng cần thay kênh liên hệ, đó là bước có điều kiện riêng.
+Sensitive notifications must be sent via channels determined by the system under policy. Do not take a new email from the request body as the recipient for all case details. If the user needs to change their contact channel, that is a separate step with its own conditions.
 
-Mẫu email và URL phải đúng tenant, nhưng không để tenant tùy biến nội dung thành yêu cầu gửi mật khẩu, OTP hoặc recovery code cho nhân viên. Branding không được thay thế các ràng buộc an toàn của nền tảng.
+Email templates and URLs must match the tenant, but must not allow the tenant to customize content into requests asking users to send passwords, OTPs, or recovery codes to staff. Branding must not override platform safety constraints.
 
-## 13. Hạn mức, sự cố và khả năng vận hành
+## 13. Quotas, incidents, and operational resilience
 
-Multi-tenant recovery cần hạn mức ở nhiều cấp để một tenant hoặc một người tấn công không chiếm toàn bộ năng lực hỗ trợ và gửi thông báo.
+Multi-tenant recovery requires multi-level quotas so one tenant or attacker cannot exhaust all support capacity and notification throughput.
 
-Các chiều kiểm soát có thể gồm nguồn gọi, phiên recovery, case, tenant, kênh gửi và tín hiệu rủi ro. Với danh tính dùng chung, có thể cần thêm kiểm soát toàn cục, nhưng không để người ngoài tiêu hết hạn mức của nạn nhân chỉ bằng cách biết định danh.
+Control dimensions may include caller source, recovery session, case, tenant, delivery channel, and risk signals. For shared identities, additional global controls may be needed, without allowing outsiders to exhaust a victim's quota merely by knowing their identifier.
 
-Không chỉ giới hạn theo IP vì nhiều người dùng hợp lệ có thể chung mạng. Cũng không chỉ giới hạn theo accountId vì điều đó tạo cơ hội gây từ chối dịch vụ nhắm vào tài khoản.
+Do not rate-limit solely by IP because many legitimate users may share a network. Nor limit solely by accountId because that creates an opportunity for targeted account denial of service.
 
-Nếu không tải được policy, không mặc định dùng một cấu hình dễ nhất. Có thể tạm dừng thao tác nhạy cảm hoặc dùng snapshot đã được xác minh theo một chính sách cache có hiệu lực rõ ràng. Phải biết bản nào đang được dùng và khi nào nó không còn được phép sử dụng.
+If the policy cannot be loaded, do not default to the most permissive configuration. Sensitive operations can be paused, or a verified snapshot can be used under a cache policy with explicit validity. It must be clear which version is in use and when it is no longer permitted for use.
 
-Khi dịch vụ rủi ro, phê duyệt hoặc IdP lỗi, phản ứng vận hành cần giữ ranh giới quyền. Chuyển hỗ trợ không đồng nghĩa tự hạ yêu cầu chứng minh. Các tuyến sự cố phải được định nghĩa trước với phạm vi và thẩm quyền riêng.
+When risk, approval, or IdP services fail, operational response must preserve permission boundaries. Routing to support does not mean automatically lowering proof requirements. Incident routes must be predefined with their own scope and authority.
 
-## 14. Audit và dữ liệu của từng tenant
+## 14. Per-tenant auditing and data
 
-Audit recovery cần giữ tenant gốc cùng scope của thao tác, ngay cả khi tài khoản đổi tên, chuyển membership hoặc được hợp nhất theo tuyến hợp lệ.
+Recovery auditing must preserve the original tenant and operation scope, even if the account is renamed, membership changes, or accounts are merged via a valid route.
 
-Các tham chiếu thường hữu ích:
+Commonly useful references:
 
 ```text
 tenant_reference
@@ -357,38 +357,38 @@ action / outcome / controlled_reason_code
 occurred_at
 ```
 
-Không ghi token, mật khẩu, OTP hoặc bằng chứng gốc vào log để tiện phân biệt tenant. Các tham chiếu nội bộ và quyền đọc đúng phạm vi thường phù hợp hơn.
+Do not log tokens, passwords, OTPs, or raw evidence just to distinguish tenants. Internal references and properly scoped read permissions are usually more appropriate.
 
-Quản trị viên tenant chỉ được xem các dữ liệu recovery trong quyền được cấp. Đối với principal toàn cục, một sự kiện có thể liên quan tới bảo mật nền tảng nhưng không nên tiết lộ membership hoặc hoạt động ở các tenant khác.
+Tenant administrators may only view recovery data within their granted permissions. For a global principal, an event may relate to platform security, yet must not disclose memberships or activity in other tenants.
 
-Vòng đời bằng chứng và audit phải được cấu hình trong ranh giới chính sách nền tảng. Tenant không nên tự xóa mọi dấu vết quyết định có liên quan tới kiểm soát chung, cũng không nên tự yêu cầu lưu mọi dữ liệu nhạy cảm vô thời hạn. Sản phẩm cần định nghĩa rõ quyền quản lý dữ liệu và giới hạn cấu hình.
+Evidence and audit lifecycles must be configured within platform policy boundaries. A tenant should neither arbitrarily delete audit trails related to shared controls nor arbitrarily mandate retaining all sensitive data indefinitely. The product must clearly define data management authority and configuration limits.
 
-## 15. Tình huống xuyên suốt
+## 15. End-to-end scenario
 
-Minh có một principal toàn cục, là thành viên của tenant A và tenant B. A yêu cầu truy cập qua IdP doanh nghiệp; B có tuyến hỗ trợ phục hồi membership theo chính sách riêng.
+Minh has a global principal and is a member of tenant A and tenant B. A requires access via an enterprise IdP; B has a support route for restoring membership under its own policy.
 
-1. Minh mất thiết bị xác thực và chọn B trên giao diện recovery.
-2. Backend giải quyết tenant B qua registry, mở case với scope phục hồi membership của B.
-3. Nhóm hỗ trợ B xử lý bằng chứng và xét duyệt trong phạm vi được cấp.
-4. Grant, nếu được cấp, chỉ cho thao tác membership của B; không có quyền thay MFA hoặc mật khẩu của principal toàn cục.
-5. Minh không thể mang grant đó tới endpoint A hoặc endpoint đổi yếu tố xác thực toàn cục.
-6. Để khôi phục danh tính toàn cục, Minh phải dùng tuyến nền tảng có thẩm quyền; để trở lại A, các điều kiện của A và IdP vẫn phải được đáp ứng.
-7. Nếu policy B đổi trong lúc case đang chạy, hệ thống áp dụng quy tắc chuyển tiếp đã định, không âm thầm chọn phiên bản thuận lợi hơn.
-8. Audit của B chỉ hiển thị thông tin B được phép xem, không lộ dữ liệu nội bộ của A.
+1. Minh loses his authentication device and selects B on the recovery UI.
+2. The backend resolves tenant B via the registry and opens a case scoped to restoring B's membership.
+3. B's support team processes evidence and reviews within their granted scope.
+4. A grant, if issued, only permits operations on B's membership; it has no permission to change the MFA or password of the global principal.
+5. Minh cannot take that grant to A's endpoints or to the endpoint for changing global authentication factors.
+6. To recover his global identity, Minh must use an authoritative platform route; to return to A, A's and the IdP's conditions must still be satisfied.
+7. If B's policy changes while the case is in progress, the system applies the defined transition rules rather than silently picking the more favorable version.
+8. B's audit log shows only information B is permitted to view, without exposing A's internal data.
 
-Trong một sản phẩm khác dùng tài khoản hoàn toàn riêng theo tenant, B có thể cho phép thay MFA cục bộ của B. Nhưng grant vẫn phải ràng buộc với tài khoản cục bộ và không tác động tới tài khoản ở A dù chúng có cùng email.
+In a different product that uses completely tenant-isolated accounts, B might allow replacing B's local MFA. Even then, the grant must remain bound to the local account and must not affect the account in A, even if they share the same email.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-- **Chỉ dùng tenant để đổi giao diện:** các quyết định và token phía sau vẫn không có phạm vi tenant.
-- **Tin tenantId trong body hoặc header công khai:** người gọi tự chuyển sang phạm vi khác.
-- **Áp policy của tenant yếu nhất cho principal chung:** tạo đường vòng khôi phục toàn cục.
-- **Đồng nhất admin tenant với admin nền tảng:** trao quyền thay đổi danh tính ngoài thẩm quyền.
-- **Tự tạo tài khoản local khi IdP lỗi:** bỏ qua chính sách liên kết danh tính.
-- **Không lưu phiên bản policy:** không giải thích được quyết định và xử lý sai case đang chạy.
-- **Dùng token sai scope:** quyền membership bị sử dụng như quyền reset xác thực toàn cục.
-- **Cache hoặc job thiếu tenant context:** dữ liệu và quyết định của hai tenant bị trộn.
-- **Dùng lỗi hạ tầng làm lý do hạ chuẩn xác minh:** biến vấn đề khả dụng thành đường vượt kiểm soát.
-- **Trả danh sách membership trong recovery công khai:** làm lộ quan hệ tổ chức trước khi có quyền.
+- **Using tenant only to switch UI:** downstream decisions and tokens still lack tenant scope.
+- **Trusting tenantId in the request body or public headers:** callers arbitrarily switch into another scope.
+- **Applying the weakest tenant's policy to a shared principal:** creates a global recovery bypass.
+- **Equating tenant admin with platform admin:** grants identity-modification power beyond authority.
+- **Auto-creating a local account when the IdP fails:** bypasses identity federation policy.
+- **Not storing policy versions:** makes decisions unexplainable and mishandles in-flight cases.
+- **Using a token with the wrong scope:** membership authority is used as global authentication reset authority.
+- **Caches or jobs missing tenant context:** data and decisions of two tenants get mixed.
+- **Using infrastructure outages as justification to lower verification standards:** turns an availability issue into a control bypass.
+- **Returning membership lists in public recovery:** exposes organizational relationships before authorization.
 
-Tenant recovery policy hiệu quả bắt đầu từ mô hình danh tính và phạm vi hành động. Khi baseline, cấu hình tenant, phiên bản chính sách, quyền xét duyệt và grant cùng giữ một ranh giới nhất quán, hệ thống có thể hỗ trợ nhiều tổ chức mà không cho một tuyến recovery trở thành đường vượt kiểm soát của tổ chức khác hoặc của toàn nền tảng.
+An effective tenant recovery policy begins with the identity model and action scope. When the baseline, tenant configuration, policy versions, review authority, and grants maintain one consistent boundary, the system can support multiple organizations without letting one tenant's recovery route become a bypass for another organization or the entire platform.

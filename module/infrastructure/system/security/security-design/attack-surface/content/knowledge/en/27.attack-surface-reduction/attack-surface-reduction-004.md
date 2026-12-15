@@ -1,472 +1,472 @@
 # Disable debug interface
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể nhận diện các debug interface và diagnostic endpoint trong ứng dụng, framework, runtime, container và hạ tầng; đánh giá thông tin hoặc quyền mà chúng có thể để lộ; phân biệt chức năng quan sát vận hành cần thiết với giao diện debug có khả năng thay đổi trạng thái; thiết kế cấu hình production để tắt hoặc giới hạn các giao diện nguy hiểm; đồng thời kiểm tra network exposure, authentication, authorization, secret handling và drift sau deployment. Bạn cũng sẽ biết cách xử lý khi phát hiện debug interface bị public, bảo toàn evidence và xác minh rằng remediation đã đóng đúng entry point.
+After this lesson, you will be able to identify debug interfaces and diagnostic endpoints across applications, frameworks, runtimes, containers, and infrastructure; assess the information or privileges they can expose; distinguish necessary operational observability functions from state-altering debug interfaces; design production configurations to disable or restrict dangerous interfaces; and verify network exposure, authentication, authorization, secret handling, and post-deployment drift. You will also learn how to respond when an exposed debug interface is discovered, preserve evidence, and verify that remediation has closed the actual entry point.
 
-## 1. Debug interface là gì?
+## 1. What is a debug interface?
 
-**Debug interface** là endpoint, cổng mạng, console hoặc chức năng hỗ trợ phát triển và chẩn đoán nội bộ. Nó có thể cho phép xem trạng thái process, stack trace, biến môi trường, cấu hình, thread, heap, request, database connection, job queue hoặc thậm chí thực thi lệnh và thay đổi trạng thái ứng dụng.
+A **debug interface** is an endpoint, network port, console, or feature designed to assist development and internal diagnostics. It may allow inspecting process state, stack traces, environment variables, configurations, threads, heaps, requests, database connections, job queues, or even executing commands and modifying application state.
 
-Ví dụ:
+Examples:
 
-- Framework debug toolbar hoặc interactive debugger.
-- Remote debugger, REPL, shell hoặc console.
-- Profiler, heap dump, thread dump và runtime diagnostics.
-- Endpoint hiển thị environment/configuration hoặc PHP info.
-- Java management/JMX, application server console.
-- Go `pprof`, expvar hoặc profiling endpoint.
-- ASP.NET diagnostics, developer exception page hoặc development middleware.
-- Spring Boot Actuator hoặc endpoint quản trị tương tự.
-- Node.js inspector/debug port.
-- Kubernetes dashboard, admin console hoặc debug pod/service.
-- Web server status page, database admin UI hoặc cache console.
-- GraphQL playground, API explorer hoặc framework-generated debug route.
+- Framework debug toolbars or interactive debuggers.
+- Remote debuggers, REPLs, shells, or consoles.
+- Profilers, heap dumps, thread dumps, and runtime diagnostics.
+- Endpoints displaying environment/configuration or PHP info.
+- Java management/JMX, application server consoles.
+- Go `pprof`, expvar, or profiling endpoints.
+- ASP.NET diagnostics, developer exception pages, or development middleware.
+- Spring Boot Actuator or similar administrative endpoints.
+- Node.js inspector/debug ports.
+- Kubernetes dashboards, admin consoles, or debug pods/services.
+- Web server status pages, database admin UIs, or cache consoles.
+- GraphQL playgrounds, API explorers, or framework-generated debug routes.
 
-Không phải mọi endpoint có chữ `debug`, `health` hoặc `metrics` đều có cùng mức rủi ro. Một health endpoint tối giản chỉ trả trạng thái sẵn sàng khác với profiler có thể đọc heap hoặc console có thể thực thi lệnh. Cần đánh giá chức năng thực tế, dữ liệu trả về, quyền và exposure.
+Not every endpoint containing `debug`, `health`, or `metrics` carries the same risk. A minimal health endpoint returning only readiness status differs from a profiler capable of reading heap memory or a console capable of executing commands. Evaluate actual capabilities, returned data, privileges, and exposure.
 
-## 2. Vì sao debug interface làm tăng attack surface?
+## 2. Why do debug interfaces increase the attack surface?
 
-Giao diện debug thường được thiết kế để cung cấp nhiều thông tin và quyền hơn API nghiệp vụ thông thường. Nếu vô tình bật trong production hoặc mở ra ngoài phạm vi quản trị, nó có thể tạo một đường truy cập trực tiếp đến tài sản quan trọng.
+Debug interfaces are typically designed to provide far more information and privilege than standard business APIs. If accidentally enabled in production or exposed beyond administrative boundaries, they can create a direct path to critical assets.
 
-Rủi ro gồm:
+Risks include:
 
-- **Information disclosure:** stack trace, source path, package version, hostname, environment variable, internal URL, database name hoặc tenant metadata.
-- **Credential exposure:** API key, token, connection string, secret, certificate path hoặc configuration có thông tin xác thực.
-- **Remote execution:** REPL, shell, expression evaluator, script console hoặc debugger có thể thực thi code.
-- **Memory/data exposure:** heap dump, thread dump, request snapshot hoặc profiler có thể chứa PII, session token và dữ liệu khách hàng.
-- **State manipulation:** admin console có thể thay đổi feature flag, job, cache, session, user hoặc cấu hình runtime.
-- **Privilege escalation:** diagnostic interface chạy bằng process identity hoặc admin role có quyền rộng.
-- **Denial of service:** profiler, heap dump hoặc diagnostic operation có thể tiêu thụ CPU, memory và I/O.
-- **Lateral movement:** thông tin nội bộ hoặc credential lộ từ debug endpoint có thể giúp tiếp cận service, database hoặc cloud control plane.
+- **Information disclosure:** stack traces, source paths, package versions, hostnames, environment variables, internal URLs, database names, or tenant metadata.
+- **Credential exposure:** API keys, tokens, connection strings, secrets, certificate paths, or configurations containing credentials.
+- **Remote execution:** REPLs, shells, expression evaluators, script consoles, or debuggers capable of executing code.
+- **Memory/data exposure:** heap dumps, thread dumps, request snapshots, or profilers containing PII, session tokens, and customer data.
+- **State manipulation:** admin consoles able to alter feature flags, jobs, caches, sessions, users, or runtime configurations.
+- **Privilege escalation:** diagnostic interfaces running under the process identity or high-privilege admin roles.
+- **Denial of service:** profilers, heap dumps, or diagnostic operations consuming excessive CPU, memory, and I/O.
+- **Lateral movement:** internal details or credentials leaked from debug endpoints helping attackers reach services, databases, or cloud control planes.
 
-Một debug interface có thể không được liên kết trong UI nhưng vẫn reachable qua route, port hoặc management listener. Ẩn nút hoặc menu không đóng entry point ở server.
+A debug interface may have no links in the UI yet still be reachable via a route, port, or management listener. Hiding a button or menu does not close the server-side entry point.
 
-## 3. Debug interface và diagnostic interface
+## 3. Debug interfaces vs. diagnostic interfaces
 
-Mục tiêu là loại bỏ giao diện debug không cần trong production, đồng thời duy trì telemetry và health signal cần thiết cho vận hành.
+The goal is removing unnecessary debug interfaces in production while preserving telemetry and health signals needed for operations.
 
-| Loại | Ví dụ | Hướng xử lý điển hình |
+| Type | Examples | Typical handling |
 |---|---|---|
-| Interactive debug | REPL, remote debugger, shell console | Tắt trong production; chỉ mở trong lab có kiểm soát |
-| Runtime management | JMX, application admin console | Tắt hoặc cô lập management network, auth mạnh và quyền hẹp |
-| Profiler/diagnostics | pprof, heap dump, thread dump | Tắt public listener; truy cập tạm thời qua privileged workflow |
-| Developer UI | debug toolbar, playground, hot reload | Không build/enable trong production |
-| Error diagnostics | developer exception page, verbose stack trace | Trả lỗi an toàn cho client; chi tiết ở log nội bộ |
-| Health endpoint | liveness/readiness | Giữ thông tin tối thiểu, không tiết lộ dependency/secret |
-| Metrics endpoint | Prometheus metrics, expvar | Private scrape path, auth/network restriction và metric hygiene |
-| Admin interface | dashboard, config console | Tách control plane, MFA, least privilege và audit |
+| Interactive debug | REPL, remote debugger, shell console | Disable in production; enable only in controlled labs |
+| Runtime management | JMX, application admin console | Disable or isolate to management network with strong auth and narrow roles |
+| Profiler/diagnostics | pprof, heap dump, thread dump | Disable public listeners; temporary access via privileged workflow |
+| Developer UI | Debug toolbar, playground, hot reload | Do not build/enable in production |
+| Error diagnostics | Developer exception page, verbose stack trace | Return safe errors to clients; log details internally |
+| Health endpoint | Liveness/readiness | Keep output minimal; do not leak dependencies/secrets |
+| Metrics endpoint | Prometheus metrics, expvar | Private scrape path, auth/network restrictions, and metric hygiene |
+| Admin interface | Dashboard, config console | Separate control plane, MFA, least privilege, and auditing |
 
-Observability không đồng nghĩa debug. Metrics, logs và traces có thể được duy trì qua hệ thống chuyên dụng với quyền truy cập và dữ liệu được kiểm soát. Không tắt toàn bộ logging/monitoring chỉ để loại bỏ debug endpoint.
+Observability does not equal debugging. Metrics, logs, and traces can be maintained through dedicated systems with controlled access and data handling. Do not disable all logging/monitoring just to eliminate debug endpoints.
 
-## 4. Inventory debug interface
+## 4. Inventorying debug interfaces
 
-Lập inventory theo application, runtime, framework, container và infrastructure.
+Build an inventory across applications, runtimes, frameworks, containers, and infrastructure.
 
-| Nhóm | Ví dụ cần tìm | Thuộc tính cần ghi |
+| Category | Examples to locate | Attributes to record |
 |---|---|---|
-| Application route | `/debug`, `/admin/console`, playground | Method/path, auth, data/action, owner |
-| Runtime port | Inspector, JMX, debugger, profiling port | Bind address, port, source range, process |
+| Application routes | `/debug`, `/admin/console`, playground | Method/path, auth, data/action, owner |
+| Runtime ports | Inspector, JMX, debugger, profiling port | Bind address, port, source range, process |
 | Framework middleware | Debug toolbar, exception page, dev server | Build profile, environment flag, activation rule |
-| Diagnostics endpoint | Heap/thread dump, pprof, actuator | Read/write/execute capability, output sensitivity |
-| Infrastructure console | Kubernetes/cloud/database dashboard | Identity, role, network path, audit |
+| Diagnostics endpoints | Heap/thread dump, pprof, actuator | Read/write/execute capability, output sensitivity |
+| Infrastructure consoles | Kubernetes/cloud/database dashboards | Identity, role, network path, audit |
 | Container tooling | Shell, exec, debug sidecar, privileged pod | RBAC, namespace, image, host access |
-| Web server | Status page, server-info, directory listing | Listener, module, access policy |
-| Third-party agent | APM/profiler/remote support agent | Vendor endpoint, token, remote control capability |
+| Web servers | Status page, server-info, directory listing | Listener, module, access policy |
+| Third-party agents | APM/profiler/remote support agent | Vendor endpoint, token, remote control capability |
 
-Nguồn khám phá:
+Discovery sources:
 
-- Application route registry, source code và framework configuration.
-- Build profile, environment variable, feature flag và startup argument.
-- Container image, entrypoint, port mapping và deployment manifest.
-- Load balancer, ingress, service mesh, firewall và security group.
-- Kubernetes Service, Ingress, NetworkPolicy, RBAC và exec permission.
-- Cloud management console, bastion và remote access configuration.
-- Runtime listener/port inventory và approved configuration scan.
-- Access log, network flow log, APM agent và CMDB.
+- Application route registries, source code, and framework configurations.
+- Build profiles, environment variables, feature flags, and startup arguments.
+- Container images, entrypoints, port mappings, and deployment manifests.
+- Load balancers, ingresses, service meshes, firewalls, and security groups.
+- Kubernetes Services, Ingresses, NetworkPolicies, RBAC, and exec permissions.
+- Cloud management consoles, bastions, and remote access configurations.
+- Runtime listener/port inventories and approved configuration scans.
+- Access logs, network flow logs, APM agents, and CMDBs.
 
-Ghi cả interface chỉ bind localhost. Nó có thể trở nên reachable qua port forwarding, sidecar, reverse proxy, container port mapping hoặc compromised local workload.
+Include interfaces bound only to localhost. They can become reachable via port forwarding, sidecars, reverse proxies, container port mappings, or compromised local workloads.
 
-## 5. Đánh giá khả năng và mức độ nhạy cảm
+## 5. Assessing capability and sensitivity
 
-Không đánh giá chỉ theo tên endpoint. Xác định interface có thể làm gì.
+Do not evaluate solely by endpoint name. Determine what the interface can do.
 
-Các mức capability tham khảo:
+Reference capability levels:
 
-- **Read-only low sensitivity:** liveness status hoặc version đã được phê duyệt.
-- **Read sensitive state:** environment, config, heap, thread, request hoặc session metadata.
-- **Read secrets/data:** token, credential, PII, query result hoặc memory content.
-- **Modify state:** feature flag, config, cache, session, user, job hoặc database state.
-- **Execute:** shell, REPL, expression engine, debugger evaluation hoặc code injection capability.
-- **Control plane:** deploy, restart, scale, change IAM, manage cluster hoặc infrastructure.
+- **Read-only low sensitivity:** liveness status or approved version strings.
+- **Read sensitive state:** environment, config, heap, thread, request, or session metadata.
+- **Read secrets/data:** tokens, credentials, PII, query results, or memory contents.
+- **Modify state:** feature flags, configs, caches, sessions, users, jobs, or database state.
+- **Execute:** shell, REPL, expression engine, debugger evaluation, or code injection capability.
+- **Control plane:** deploy, restart, scale, modify IAM, manage clusters, or infrastructure.
 
-Với mỗi interface, ghi:
+For each interface, record:
 
-- Principal cần thiết và authentication method.
-- Authorization role/permission.
-- Process/service identity khi endpoint thực thi.
-- Data/classification có thể trả về.
-- Side effect có thể thực hiện.
-- Network exposure và trust boundary.
-- Có audit, approval, rate limit và expiry không?
-- Có thể bật/tắt runtime hoặc chỉ khi build không?
+- Required principal and authentication method.
+- Authorization roles/permissions.
+- Process/service identity under which the endpoint executes.
+- Data/classification that can be returned.
+- Side effects that can be performed.
+- Network exposure and trust boundaries.
+- Whether auditing, approval, rate limiting, and expiry exist.
+- Whether it can be toggled at runtime or only at build time.
 
-## 6. Exposure và đường truy cập
+## 6. Exposure and access paths
 
-Debug interface có thể được expose qua nhiều đường:
+Debug interfaces can be exposed through multiple paths:
 
-- Public IP/load balancer hoặc Internet-facing ingress.
-- Internal service/ClusterIP có thể được gọi từ workload khác.
-- VPN, bastion hoặc management network.
-- Port-forward, SSH tunnel hoặc remote support tool.
-- Reverse proxy route hoặc gateway path.
-- Container host port, node port hoặc sidecar.
-- Cloud management endpoint hoặc vendor agent.
+- Public IP/load balancer or Internet-facing ingress.
+- Internal service/ClusterIP callable from other workloads.
+- VPN, bastion, or management network.
+- Port-forwarding, SSH tunnels, or remote support tools.
+- Reverse proxy routes or gateway paths.
+- Container host ports, node ports, or sidecars.
+- Cloud management endpoints or vendor agents.
 
-Đánh giá:
+Assess:
 
-- Listener bind trên `0.0.0.0`, địa chỉ cụ thể hay loopback?
-- Port có được publish ra host/node/load balancer không?
-- Firewall/security group có giới hạn source không?
-- Ingress/gateway có route tới endpoint không?
-- Backend có thể được gọi trực tiếp để bypass gateway không?
-- Có authentication ở endpoint hay chỉ dựa vào network location?
-- Workload khác có thể truy cập do network policy quá rộng không?
-- VPN/management account có MFA và device posture không?
+- Does the listener bind on `0.0.0.0`, a specific address, or loopback?
+- Is the port published to the host/node/load balancer?
+- Do firewalls/security groups restrict sources?
+- Do ingresses/gateways route to the endpoint?
+- Can the backend be called directly to bypass the gateway?
+- Is authentication enforced at the endpoint or only implied by network location?
+- Can other workloads reach it due to overly broad network policies?
+- Do VPN/management accounts require MFA and device posture?
 
-Không xem “private subnet” là kiểm soát duy nhất. Workload nội bộ có thể bị compromise, VPN account có thể bị chiếm và misconfigured route có thể mở đường đến management listener.
+Do not treat a "private subnet" as the sole control. Internal workloads can be compromised, VPN accounts can be taken over, and misconfigured routes can open paths to management listeners.
 
-## 7. Tắt debug ở build và runtime
+## 7. Disabling debug at build and runtime
 
-Ưu tiên không đưa debug code/interface vào production artifact nếu không cần.
+Prefer excluding debug code/interfaces from production artifacts whenever unnecessary.
 
-Biện pháp:
+Measures:
 
-- Dùng production build profile và loại dev middleware/plugin.
-- Không bật debug mode hoặc developer exception page trong production.
-- Không build hot reload, source explorer hoặc interactive playground vào production image.
-- Không mở debugger/profiler port trong container hoặc host production.
-- Bỏ package/tooling chỉ cần cho phát triển khỏi runtime image.
-- Dùng startup validation để từ chối cấu hình debug không hợp lệ ở production.
-- Giới hạn environment variable/feature flag có thể bật debug.
-- Đảm bảo default production profile là debug disabled.
-- Kiểm tra Helm chart, Terraform, deployment template và overlay environment.
+- Use production build profiles and strip dev middleware/plugins.
+- Do not enable debug mode or developer exception pages in production.
+- Do not build hot reload, source explorers, or interactive playgrounds into production images.
+- Do not open debugger/profiler ports in production containers or hosts.
+- Exclude development-only packages/tooling from runtime images.
+- Use startup validation to reject invalid debug configurations in production.
+- Restrict environment variables/feature flags capable of enabling debug.
+- Ensure the default production profile keeps debugging disabled.
+- Inspect Helm charts, Terraform, deployment templates, and environment overlays.
 
-### 7.1. Environment flag và configuration drift
+### 7.1. Environment flags and configuration drift
 
-Một biến như `DEBUG=true`, `DEVELOPMENT_MODE=1` hoặc `ENABLE_CONSOLE=true` có thể bị bật nhầm do config copy từ staging. Cần có schema/validation cho environment-specific setting, policy gate và alert khi giá trị không phù hợp với production.
+A variable such as `DEBUG=true`, `DEVELOPMENT_MODE=1`, or `ENABLE_CONSOLE=true` can be enabled accidentally when copying configs from staging. Enforce schemas/validation for environment-specific settings, policy gates, and alerts when values are inappropriate for production.
 
-Không dựa vào một flag ở frontend. Server process và listener cần được cấu hình tắt hoặc không được tạo.
+Do not rely solely on a frontend flag. Server processes and listeners must be configured off or prevented from starting.
 
-### 7.2. Feature flag
+### 7.2. Feature flags
 
-Nếu debug capability phải tồn tại trong artifact, feature flag cần mặc định off, chỉ identity được phép mới có thể bật và mọi lần thay đổi phải audit. Với capability có thể thực thi code hoặc đọc secret, tắt ở build/runtime là lựa chọn an toàn hơn flag có thể bị thay đổi từ xa.
+If a debug capability must reside in the artifact, its feature flag must default to off, only authorized identities may toggle it, and every change must be audited. For capabilities that can execute code or read secrets, disabling at build/runtime is safer than a flag modifiable remotely.
 
-## 8. Network binding và segmentation
+## 8. Network binding and segmentation
 
-Nếu một diagnostic interface thực sự cần trong production, giới hạn đường truy cập ở network layer.
+If a diagnostic interface is genuinely needed in production, restrict access paths at the network layer.
 
-- Bind listener vào loopback hoặc management interface riêng khi phù hợp.
-- Không publish debug port qua public load balancer.
-- Dùng management subnet/bastion riêng.
-- Áp dụng firewall/security group allowlist cho source cụ thể.
-- Dùng Kubernetes NetworkPolicy hoặc service mesh authorization.
-- Chặn egress và lateral access không cần thiết từ debug host.
-- Tách debug endpoint khỏi public application listener.
-- Không để reverse proxy expose route chỉ vì upstream port nội bộ.
+- Bind listeners to loopback or a dedicated management interface where appropriate.
+- Never publish debug ports through public load balancers.
+- Use dedicated management subnets/bastions.
+- Apply firewall/security group allowlists for specific sources.
+- Use Kubernetes NetworkPolicies or service mesh authorization.
+- Block unnecessary egress and lateral access from debug hosts.
+- Separate debug endpoints from public application listeners.
+- Prevent reverse proxies from exposing routes merely because an internal upstream port exists.
 
-Network segmentation là lớp bổ sung. Endpoint vẫn cần authentication và authorization khi có dữ liệu hoặc thao tác nhạy cảm.
+Network segmentation is an additional layer. Endpoints still require authentication and authorization when sensitive data or actions are involved.
 
-## 9. Authentication và authorization
+## 9. Authentication and authorization
 
-Nếu diagnostic interface cần được truy cập, yêu cầu identity mạnh và quyền riêng.
+If a diagnostic interface must be accessible, require strong identity and separate permissions.
 
-Nguyên tắc:
+Principles:
 
-- SSO/MFA hoặc workload identity theo loại interface.
-- Không dùng default password, shared admin account hoặc anonymous access.
-- Role riêng cho view metrics, read diagnostics, dump memory và execute/debug.
-- Just-in-time access có ticket/reason, approver và expiry.
-- Giới hạn theo service, environment, host và tenant.
-- Re-authenticate/step-up trước thao tác có side effect hoặc truy cập secret.
-- Tách quyền support/operator khỏi application user role.
-- Revoke session/token khi hết thời hạn hoặc có incident.
+- SSO/MFA or workload identity tailored to the interface type.
+- Never use default passwords, shared admin accounts, or anonymous access.
+- Separate roles for viewing metrics, reading diagnostics, dumping memory, and executing/debugging.
+- Just-in-time access with ticket/reason, approver, and expiry.
+- Scope limits by service, environment, host, and tenant.
+- Re-authentication/step-up before actions with side effects or secret access.
+- Separate support/operator roles from application user roles.
+- Revoke sessions/tokens upon expiry or incident.
 
-Không dùng một role `admin` rộng cho mọi diagnostic task. Một operator chỉ cần xem health status không nên có quyền heap dump, shell hoặc thay đổi runtime config.
+Do not grant a broad `admin` role for every diagnostic task. An operator who only needs to view health status should not have permissions for heap dumps, shells, or runtime config changes.
 
-## 10. Debug output và thông tin nhạy cảm
+## 10. Debug output and sensitive information
 
-Debug output thường tiết lộ chi tiết không cần cho caller.
+Debug output frequently leaks details unnecessary for callers.
 
-Ví dụ:
+Examples:
 
-- Stack trace và source file path.
-- Framework/runtime version và package name.
-- SQL query, schema, database host và connection detail.
-- Environment variable, secret reference hoặc token.
-- Internal hostname, IP, service name và network topology.
-- User ID, tenant ID, session metadata và request header.
-- Heap/thread dump chứa object và dữ liệu nhạy cảm.
-- Config file, feature flag và deployment detail.
+- Stack traces and source file paths.
+- Framework/runtime versions and package names.
+- SQL queries, schemas, database hosts, and connection details.
+- Environment variables, secret references, or tokens.
+- Internal hostnames, IPs, service names, and network topology.
+- User IDs, tenant IDs, session metadata, and request headers.
+- Heap/thread dumps containing objects and sensitive data.
+- Config files, feature flags, and deployment details.
 
-Kiểm soát:
+Controls:
 
-- Client nhận error message chung và correlation ID.
-- Chi tiết kỹ thuật được ghi vào log nội bộ có access control.
-- Redact token, password, cookie, key và PII.
-- Không trả environment/config đầy đủ qua endpoint.
-- Heap/thread dump được coi là dữ liệu nhạy cảm, mã hóa và giới hạn retention.
-- Metrics label không chứa raw user ID, email, token hoặc tenant secret.
-- Không expose directory listing, source map hoặc source file ngoài ý muốn.
+- Return generic error messages and correlation IDs to clients.
+- Log technical details into access-controlled internal logs.
+- Redact tokens, passwords, cookies, keys, and PII.
+- Do not return full environments/configs over endpoints.
+- Treat heap/thread dumps as sensitive data: encrypt and limit retention.
+- Keep raw user IDs, emails, tokens, or tenant secrets out of metric labels.
+- Do not expose directory listings, source maps, or unintended source files.
 
-## 11. Các debug interface thường gặp
+## 11. Common debug interfaces
 
-### 11.1. Interactive debugger và REPL
+### 11.1. Interactive debuggers and REPLs
 
-Debugger/REPL có thể đánh giá expression, xem biến, gọi method hoặc điều khiển process. Nếu reachable từ attacker, impact có thể tương đương quyền thực thi trong process.
+Debuggers/REPLs can evaluate expressions, inspect variables, invoke methods, or control the process. If reachable by an attacker, impact can equate to arbitrary code execution within the process.
 
-Tắt trong production. Nếu cần remote debugging cho incident, dùng workflow tạm thời, approval, network isolation, MFA, session recording và tự động đóng sau thời hạn.
+Disable in production. If remote debugging is required for an incident, use a temporary workflow with approvals, network isolation, MFA, session recording, and automatic shutdown after expiration.
 
-### 11.2. Profiler và heap dump
+### 11.2. Profilers and heap dumps
 
-Profiler có thể làm lộ dữ liệu trong memory và gây tải đáng kể. Heap dump có thể chứa token, password, PII và request payload. Không expose endpoint dump public; giới hạn operator, storage location, encryption, retention và secure deletion.
+Profilers can expose in-memory data and impose significant load. Heap dumps can contain tokens, passwords, PII, and request payloads. Never expose dump endpoints publicly; restrict operators, storage locations, encryption, retention, and secure deletion.
 
-### 11.3. Runtime management như JMX
+### 11.3. Runtime management such as JMX
 
-Management interface có thể cung cấp thông tin thread, memory, class loading và có thể hỗ trợ thao tác quản trị tùy cấu hình. Không mở management port ra Internet; dùng auth, TLS, network isolation và role hẹp. Tắt remote management nếu không cần.
+Management interfaces can expose threads, memory, class loading, and administrative actions depending on configuration. Never open management ports to the Internet; apply auth, TLS, network isolation, and narrow roles. Disable remote management if unneeded.
 
-### 11.4. pprof và profiling endpoint
+### 11.4. `pprof` and profiling endpoints
 
-Endpoint profiling có thể tiết lộ function, path và runtime behavior; một số operation có thể tạo tải cao. Chỉ cho phép trên management path có kiểm soát, giới hạn method/operation và không dùng public listener.
+Profiling endpoints can disclose functions, paths, and runtime behavior; some operations create high load. Permit only on controlled management paths, restrict methods/operations, and never use public listeners.
 
 ### 11.5. Actuator/diagnostic endpoints
 
-Framework actuator có thể cung cấp health, metrics, env, config, mappings, heap dump, loggers hoặc shutdown tùy module/config. Chỉ expose endpoint thật sự cần, tách public health với management endpoint, áp dụng authentication/authorization và loại bỏ endpoint nhạy cảm.
+Framework actuators can expose health, metrics, env, config, mappings, heap dumps, loggers, or shutdown depending on modules/config. Expose only strictly needed endpoints, separate public health from management endpoints, apply authentication/authorization, and disable sensitive endpoints.
 
-### 11.6. Developer exception page và debug toolbar
+### 11.6. Developer exception pages and debug toolbars
 
-Developer exception page có thể hiển thị stack trace, request data, cookie hoặc source context. Tắt trong production và xác minh bằng test lỗi có kiểm soát. Debug toolbar không nên được mount vào production route.
+Developer exception pages can display stack traces, request data, cookies, or source context. Disable in production and verify using controlled error tests. Debug toolbars should never be mounted on production routes.
 
-### 11.7. API playground và introspection
+### 11.7. API playgrounds and introspection
 
-API explorer, GraphQL playground và schema introspection có thể tiết lộ API structure, mutation và object model. Chỉ bật trong môi trường cần thiết hoặc giới hạn cho developer/operator được xác thực. Introspection không nhất thiết phải tắt mọi nơi; đánh giá dữ liệu schema, exposure và authorization.
+API explorers, GraphQL playgrounds, and schema introspection can disclose API structures, mutations, and object models. Enable only in appropriate environments or restrict to authenticated developers/operators. Introspection does not necessarily have to be disabled everywhere; evaluate schema data, exposure, and authorization.
 
-### 11.8. Web server status và runtime info
+### 11.8. Web server status and runtime info
 
-Status/info page có thể lộ active request, backend, worker, version hoặc internal route. Giới hạn listener và output; không dùng endpoint status như public diagnostics nếu nó tiết lộ topology.
+Status/info pages can leak active requests, backends, workers, versions, or internal routes. Restrict listeners and output; do not use status endpoints as public diagnostics if they expose topology.
 
-## 12. Health và metrics an toàn
+## 12. Secure health and metrics
 
-Ứng dụng production vẫn cần health check và metrics để vận hành.
+Production applications still require health checks and metrics for operations.
 
-Health endpoint nên trả trạng thái tối thiểu như `healthy`, `ready` hoặc reason code không nhạy cảm. Không trả connection string, internal hostname, secret, full dependency topology hoặc database query detail.
+Health endpoints should return minimal statuses such as `healthy`, `ready`, or non-sensitive reason codes. Do not return connection strings, internal hostnames, secrets, full dependency topologies, or database query details.
 
-Metrics endpoint nên:
+Metrics endpoints should:
 
-- Chỉ accessible từ scraper/collector được xác thực hoặc network path được giới hạn.
-- Không chứa label cardinality cao hoặc dữ liệu cá nhân.
-- Không expose raw exception, query text hoặc secret.
-- Có rate limit/timeout phù hợp.
-- Tách metrics management khỏi public route.
-- Audit thay đổi cấu hình scrape/authorization khi cần.
+- Be accessible only from authenticated scrapers/collectors or restricted network paths.
+- Exclude high-cardinality labels or personal data.
+- Never expose raw exceptions, query text, or secrets.
+- Enforce appropriate rate limits/timeouts.
+- Separate management metrics from public routes.
+- Audit changes to scrape/authorization configurations as needed.
 
-Không tắt health/metrics chỉ vì chúng nằm cùng framework với actuator/debug. Chọn endpoint tối thiểu và bảo vệ riêng.
+Do not disable health/metrics merely because they share a framework with actuators/debugging. Select minimal endpoints and protect them individually.
 
-## 13. Debug interface trong container và Kubernetes
+## 13. Debug interfaces in containers and Kubernetes
 
-Container có thể vô tình expose debug port qua `EXPOSE`, port mapping, Service, Ingress hoặc hostNetwork. Kubernetes cũng có đường quản trị như `exec`, ephemeral container, dashboard và API server.
+Containers can accidentally expose debug ports via `EXPOSE`, port mappings, Services, Ingresses, or `hostNetwork`. Kubernetes also offers administrative paths such as `exec`, ephemeral containers, dashboards, and the API server.
 
-Kiểm tra:
+Check:
 
-- Image production có chứa shell, debugger, compiler hoặc dev server không?
-- Container command có bật debug mode hoặc inspector không?
-- Port mapping/Service/Ingress có expose debug listener không?
-- Pod có `hostNetwork`, privileged mode hoặc hostPath không cần thiết không?
-- Ai có quyền `pods/exec`, `pods/attach`, `pods/ephemeralcontainers` hoặc port-forward?
-- RBAC có giới hạn namespace và resource không?
-- Debug sidecar có quyền đọc volume/secret của application không?
-- NetworkPolicy có chặn truy cập từ workload khác không?
-- Audit log có ghi thao tác exec/port-forward không?
+- Do production images contain shells, debuggers, compilers, or dev servers?
+- Do container commands enable debug mode or inspectors?
+- Do port mappings/Services/Ingresses expose debug listeners?
+- Do Pods use unnecessary `hostNetwork`, privileged mode, or `hostPath`?
+- Who holds permissions for `pods/exec`, `pods/attach`, `pods/ephemeralcontainers`, or port-forwarding?
+- Does RBAC scope down to namespaces and resources?
+- Do debug sidecars have read access to application volumes/secrets?
+- Do NetworkPolicies block access from other workloads?
+- Do audit logs record exec/port-forward actions?
 
-Không coi việc debug port không có Ingress là đủ. Một user có quyền port-forward hoặc pod exec có thể tiếp cận interface trực tiếp.
+Do not assume a debug port without an Ingress is safe. Any user with port-forward or pod exec permissions can access the interface directly.
 
-## 14. Cloud và management plane
+## 14. Cloud and management plane
 
-Cloud console, serial console, instance connect, function debugger và remote support interface có thể cung cấp quyền cao.
+Cloud consoles, serial consoles, instance connect, function debuggers, and remote support interfaces can provide elevated privileges.
 
-Kiểm soát:
+Controls:
 
-- Tách management identity khỏi workload identity.
-- MFA và conditional access cho privileged operator.
-- JIT role và approval theo resource/account.
-- Giới hạn session duration và audit command/action.
-- Không dùng public debug endpoint để truy cập metadata/control plane.
-- Giới hạn cloud API permission của diagnostic agent.
-- Bảo vệ session recording, log và dump artifact.
-- Review cross-account trust và break-glass path.
+- Separate management identities from workload identities.
+- Enforce MFA and conditional access for privileged operators.
+- Use JIT roles and approvals per resource/account.
+- Limit session durations and audit commands/actions.
+- Never use public debug endpoints to access metadata/control planes.
+- Restrict cloud API permissions of diagnostic agents.
+- Protect session recordings, logs, and dump artifacts.
+- Review cross-account trusts and break-glass paths.
 
-## 15. Third-party APM, profiler và remote support
+## 15. Third-party APMs, profilers, and remote support
 
-Agent APM hoặc vendor support tool có thể mở outbound channel, nhận command hoặc thu thập telemetry. Cần hiểu agent có khả năng gì, dữ liệu gửi đi đâu và ai có quyền truy cập.
+APM agents or vendor support tools can open outbound channels, receive commands, or collect telemetry. Understand what the agent can do, where data is sent, and who has access.
 
 Review:
 
-- Vendor, owner nội bộ và contract/data processing terms.
-- Agent version, update source và signature.
-- Credential/token và scope.
-- Egress destination, TLS và proxy behavior.
-- Remote command/debug capability.
-- Data collection, masking và retention.
-- Support session approval, recording và expiry.
-- Quy trình disable/revoke khi incident.
+- Vendor, internal owner, and contract/data processing terms.
+- Agent version, update source, and signatures.
+- Credentials/tokens and scopes.
+- Egress destinations, TLS, and proxy behavior.
+- Remote command/debug capabilities.
+- Data collection, masking, and retention.
+- Support session approval, recording, and expiry.
+- Procedures to disable/revoke during incidents.
 
-Không cài remote support agent có quyền admin rộng theo mặc định. Cấp quyền tạm thời và giới hạn theo host/service cần hỗ trợ.
+Do not install remote support agents with broad admin privileges by default. Grant temporary privileges scoped to the specific host/service requiring support.
 
-## 16. Production configuration và policy gate
+## 16. Production configuration and policy gates
 
-Debug interface cần được kiểm soát trong build, deploy và runtime configuration.
+Debug interfaces must be controlled across build, deployment, and runtime configurations.
 
-Thiết kế:
+Design:
 
-- Production profile mặc định tắt debug mode.
-- CI kiểm tra không có dev dependency/middleware không được phép.
-- Image scan/config scan phát hiện debug port hoặc package nhạy cảm.
-- Deployment policy chặn debug listener public hoặc bind sai interface.
-- IaC policy kiểm tra firewall, ingress, security group và management network.
-- Startup validation từ chối `DEBUG=true` hoặc remote console trong production.
-- Feature flag nhạy cảm yêu cầu approval và expiry.
-- Drift detection cảnh báo khi config runtime khác baseline.
-- Exception có owner, lý do, scope và ngày kết thúc.
+- Production profiles disable debug mode by default.
+- CI verifies no unauthorized dev dependencies/middleware are present.
+- Image scans/config scans detect debug ports or sensitive packages.
+- Deployment policies block public debug listeners or improper interface bindings.
+- IaC policies inspect firewalls, ingresses, security groups, and management networks.
+- Startup validation rejects `DEBUG=true` or remote consoles in production.
+- Sensitive feature flags require approval and expiry.
+- Drift detection alerts when runtime configs deviate from baseline.
+- Exceptions include owner, reason, scope, and end date.
 
-Policy gate cần dựa trên môi trường và use case. Một port metrics nội bộ được phê duyệt không giống một remote debugger public. Duy trì allowlist cụ thể, tránh exception wildcard.
+Policy gates must account for environment and use case. An approved internal metrics port differs from a public remote debugger. Maintain specific allowlists and avoid wildcard exceptions.
 
-## 17. Logging và detection
+## 17. Logging and detection
 
-Theo dõi:
+Monitor for:
 
-- Debug route/port mới xuất hiện.
-- Listener bind vào public interface.
-- Debug flag được bật ở production.
-- Request đến profiler, REPL, actuator hoặc admin console.
-- Authentication failure hoặc truy cập từ source bất thường.
-- Heap dump, thread dump hoặc config export được tạo/tải xuống.
-- Kubernetes exec/port-forward/ephemeral container.
-- Cloud console/serial access hoặc remote support session.
-- Thay đổi firewall, ingress, RBAC hoặc feature flag.
-- Agent APM kết nối đến destination chưa được phê duyệt.
+- New debug routes/ports appearing.
+- Listeners binding to public interfaces.
+- Debug flags enabled in production.
+- Requests to profilers, REPLs, actuators, or admin consoles.
+- Authentication failures or access from anomalous sources.
+- Heap dumps, thread dumps, or config exports generated/downloaded.
+- Kubernetes exec/port-forward/ephemeral containers.
+- Cloud console/serial access or remote support sessions.
+- Changes to firewalls, ingresses, RBAC, or feature flags.
+- APM agents connecting to unapproved destinations.
 
-Audit nên ghi actor, target, interface, action, reason/ticket, approver, timestamp, source và kết quả. Không ghi payload nhạy cảm, token hoặc heap dump vào log thông thường.
+Audit logs should record actor, target, interface, action, reason/ticket, approver, timestamp, source, and outcome. Do not log sensitive payloads, tokens, or heap dumps into standard logs.
 
-## 18. Xử lý khi phát hiện debug interface bị expose
+## 18. Responding to an exposed debug interface
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Xác định interface, host/service, port/route, environment và thời gian exposure.
-2. Xác định capability: read, dump, modify, execute hoặc control plane.
-3. Kiểm tra public/internal reachability và authentication hiện tại.
-4. Tắt listener/route hoặc giới hạn network theo incident procedure.
-5. Revoke credential/session nếu có dấu hiệu lộ hoặc truy cập trái phép.
-6. Bảo toàn access log, audit, process/network evidence và dump metadata.
-7. Kiểm tra secret, PII, source path và topology có thể đã bị lộ.
-8. Kiểm tra process, file, deployment và cloud activity nếu interface hỗ trợ execution.
-9. Rotate key/secret và rebuild workload khi có evidence compromise.
-10. Deploy cấu hình production đã được kiểm tra.
-11. Retest public/internal route, port mapping và alternate access path.
-12. Cập nhật inventory, detection rule và policy gate.
+1. Identify the interface, host/service, port/route, environment, and exposure window.
+2. Determine capability: read, dump, modify, execute, or control plane.
+3. Check public/internal reachability and current authentication.
+4. Disable the listener/route or restrict network access per incident procedures.
+5. Revoke credentials/sessions if signs of exposure or unauthorized access exist.
+6. Preserve access logs, audit logs, process/network evidence, and dump metadata.
+7. Assess secrets, PII, source paths, and topology that may have leaked.
+8. Inspect processes, files, deployments, and cloud activity if the interface supports execution.
+9. Rotate keys/secrets and rebuild workloads when compromise evidence exists.
+10. Deploy validated production configuration.
+11. Retest public/internal routes, port mappings, and alternate access paths.
+12. Update inventory, detection rules, and policy gates.
 
-Không chỉ ẩn route ở frontend hoặc đổi port sang số khác. Xác minh listener đã đóng và không còn đường truy cập qua backend, port-forward, host network hoặc management channel ngoài dự kiến.
+Do not merely hide the route in the frontend or change the port number. Verify the listener is closed and no access paths remain via backends, port-forwarding, host networks, or unexpected management channels.
 
-## 19. Kiểm thử debug interface có kiểm soát
+## 19. Controlled testing of debug interfaces
 
-Kiểm thử cần xác định application, host/cluster, environment, interface và quyền được phép. Không thực thi lệnh tùy ý, tạo heap dump chứa dữ liệu thật hoặc thử bypass vào management plane production ngoài scope.
+Testing must specify the application, host/cluster, environment, interface, and permitted permissions. Do not execute arbitrary commands, generate heap dumps containing real data, or attempt to bypass into the production management plane outside scope.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. **Xác nhận scope:** liệt kê service, container, node, gateway, management network và owner.
-2. **Inventory:** đối chiếu source/config, runtime listener, port mapping và endpoint catalog.
-3. **Kiểm tra build:** xác minh production artifact không chứa debug middleware/tool không cần thiết.
-4. **Kiểm tra config:** xác minh debug flag, profile và feature flag ở production profile.
-5. **Kiểm tra network:** xác minh listener không public và chỉ source quản trị được phê duyệt mới reach được.
-6. **Kiểm tra authentication:** anonymous/identity không đủ quyền phải bị từ chối.
-7. **Kiểm tra authorization:** read-only operator không thể dump memory, execute hoặc thay đổi config.
-8. **Kiểm tra output:** health/metrics/error không lộ secret, PII, stack trace hoặc topology nhạy cảm.
-9. **Kiểm tra Kubernetes/cloud:** review exec, port-forward, console, RBAC, IAM và audit.
-10. **Kiểm tra vendor agent:** xác minh egress, scope, update và remote support approval.
-11. **Kiểm tra audit:** mọi truy cập privileged được ghi và có correlation/ticket.
-12. **Retest:** xác minh remediation và alternate path sau deploy.
+1. **Confirm scope:** list services, containers, nodes, gateways, management networks, and owners.
+2. **Inventory:** reconcile source/config, runtime listeners, port mappings, and endpoint catalogs.
+3. **Verify build:** confirm production artifacts exclude unnecessary debug middleware/tools.
+4. **Verify config:** check debug flags, profiles, and feature flags in production profiles.
+5. **Verify network:** confirm listeners are not public and only approved administrative sources can reach them.
+6. **Verify authentication:** anonymous or insufficiently privileged identities must be rejected.
+7. **Verify authorization:** read-only operators cannot dump memory, execute code, or alter config.
+8. **Verify output:** health/metrics/errors do not leak secrets, PII, stack traces, or sensitive topology.
+9. **Verify Kubernetes/cloud:** review exec, port-forwarding, consoles, RBAC, IAM, and audits.
+10. **Verify vendor agents:** check egress, scope, updates, and remote support approvals.
+11. **Verify audit:** every privileged access is logged and correlated to a ticket.
+12. **Retest:** verify remediation and alternate paths post-deploy.
 
-Ưu tiên staging, test identity và synthetic data. Với production, dùng config review và kiểm tra listener/read-only ở mức được phê duyệt; không gọi operation có thể thay đổi trạng thái hoặc thu thập dữ liệu nhạy cảm.
+Prefer staging, test identities, and synthetic data. In production, use config reviews and approved listener/read-only checks; do not invoke state-modifying operations or collect sensitive data.
 
-## 20. Ghi nhận finding và ưu tiên xử lý
+## 20. Recording findings and prioritizing remediation
 
-Một finding nên ghi interface, host/service, route/port, exposure, capability, identity, data/action, evidence, owner và remediation.
+A finding should record interface, host/service, route/port, exposure, capability, identity, data/action, evidence, owner, and remediation.
 
-| Phát hiện | Tác động có thể có | Hướng xử lý |
+| Finding | Potential impact | Remediation direction |
 |---|---|---|
-| Remote debugger public | Code execution hoặc process control | Tắt trong production, đóng port và kiểm tra access log |
-| Developer exception page bật | Lộ stack trace/config/path | Tắt dev error page, dùng error handler an toàn |
-| Heap dump endpoint không auth | Lộ token/PII trong memory | Tắt hoặc JIT access, mã hóa và giới hạn retention |
-| Actuator env/config public | Lộ secret và internal topology | Expose endpoint tối thiểu, auth và network restriction |
-| JMX không bảo vệ | Runtime management và data exposure | Tắt remote JMX hoặc auth/TLS/segmentation |
-| Kubernetes exec quá rộng | Pivot vào container và secret | RBAC least privilege, approval và audit |
-| Metrics chứa dữ liệu nhạy cảm | Lộ PII/token qua telemetry | Redact label và giới hạn scraper access |
-| Vendor agent có remote control rộng | Third-party pivot | Scope, approval, session recording và expiry |
-| Debug flag drift trong production | Mở lại interface ngoài ý muốn | Startup guard, policy gate và drift alert |
+| Public remote debugger | Code execution or process control | Disable in production, close port, and inspect access logs |
+| Developer exception page enabled | Leak stack traces/configs/paths | Disable dev error page; use safe error handler |
+| Unauthenticated heap dump endpoint | Leak tokens/PII in memory | Disable or use JIT access; encrypt and limit retention |
+| Public Actuator env/config | Leak secrets and internal topology | Expose minimal endpoints; apply auth and network restrictions |
+| Unprotected JMX | Runtime management and data exposure | Disable remote JMX or apply auth/TLS/segmentation |
+| Overly broad Kubernetes exec | Pivot into containers and secrets | RBAC least privilege, approval, and audit |
+| Metrics containing sensitive data | Leak PII/tokens via telemetry | Redact labels and restrict scraper access |
+| Vendor agent with broad remote control | Third-party pivot | Scope, approval, session recording, and expiry |
+| Debug flag drift in production | Unintended re-enablement of interface | Startup guard, policy gate, and drift alert |
 
-Ưu tiên theo exposure, capability, process privilege, dữ liệu trong memory, số workload và khả năng pivot. Remote execution public hoặc unauthenticated heap dump có thể có impact cao hơn một health endpoint tối giản chỉ trả trạng thái.
+Prioritize by exposure, capability, process privileges, in-memory data, workload count, and pivot potential. Public remote execution or unauthenticated heap dumps typically carry higher impact than a minimal health endpoint returning only status.
 
-## 21. Ví dụ: hardening một service web
+## 21. Example: hardening a web service
 
-Một service Java chạy trên Kubernetes có Actuator, JMX và remote debugger. Staging dùng các endpoint này để hỗ trợ đội phát triển. Một cấu hình chung được copy sang production, khiến management port được expose qua internal load balancer.
+A Java service running on Kubernetes includes Actuator, JMX, and a remote debugger. Staging uses these endpoints to support developers. A shared configuration was copied to production, exposing management ports via an internal load balancer.
 
-Nhóm xử lý:
+Remediation actions:
 
-- Tạo production profile tắt remote debugger và JMX listener.
-- Chỉ expose health/readiness tối thiểu qua application ingress.
-- Chuyển metrics sang management service private chỉ scraper được phép truy cập.
-- Tắt actuator endpoint env, heapdump, shutdown và config trong production.
-- Bảo vệ management endpoint còn cần bằng SSO/MFA, role riêng và network policy.
-- Giới hạn Kubernetes `pods/exec` và port-forward theo nhóm vận hành có approval.
-- Startup validation fail nếu debug profile hoặc remote listener được bật ở production.
-- CI/IaC policy kiểm tra port, profile và endpoint exposure.
-- Audit mọi diagnostic session và đặt thời hạn cho exception.
+- Create a production profile disabling the remote debugger and JMX listener.
+- Expose only minimal health/readiness endpoints through the application ingress.
+- Move metrics to a private management service accessible only to authorized scrapers.
+- Disable actuator `env`, `heapdump`, `shutdown`, and `config` endpoints in production.
+- Protect remaining required management endpoints with SSO/MFA, dedicated roles, and network policies.
+- Restrict Kubernetes `pods/exec` and port-forwarding to approved operations groups.
+- Fail startup validation if a debug profile or remote listener is enabled in production.
+- Enforce CI/IaC policies checking ports, profiles, and endpoint exposures.
+- Audit all diagnostic sessions and set expiries for exceptions.
 
-Trong retest, nhóm xác minh public route không expose management endpoint, workload không thể truy cập port debug từ namespace khác, user read-only chỉ xem health/metrics đã cho phép và mọi privileged access có audit. Nhóm cũng kiểm tra stack trace không xuất hiện trong response lỗi.
+During retesting, the team verified public routes do not expose management endpoints, workloads cannot reach debug ports from other namespaces, read-only users can only view approved health/metrics, and all privileged access is audited. They also verified stack traces do not appear in error responses.
 
-## 22. Những hiểu lầm thường gặp
+## 22. Common misconceptions
 
-- **“Debug interface không có link nên không ai tìm thấy.”** Route và port có thể được phát hiện qua scan/config/runtime inventory.
-- **“Chỉ staging mới cần tắt debug.”** Production thường có dữ liệu và identity có giá trị cao hơn.
-- **“Đổi port là đủ.”** Port mới vẫn có thể bị phát hiện và không thay thế auth/segmentation.
-- **“Internal-only nghĩa an toàn.”** Workload hoặc VPN account nội bộ có thể bị compromise.
-- **“Health và debug giống nhau.”** Health tối thiểu có thể cần cho vận hành; debug có thể đọc/ghi/execute.
-- **“Tắt mọi diagnostics là an toàn nhất.”** Thiếu monitoring có thể làm sự cố khó phát hiện; hãy giữ telemetry an toàn.
-- **“Authentication là đủ cho mọi operator.”** Cần authorization theo capability và resource.
-- **“Heap dump chỉ là file kỹ thuật.”** Nó có thể chứa token, PII và secret trong memory.
-- **“Frontend ẩn console là đã đóng.”** Server listener/route vẫn có thể truy cập trực tiếp.
-- **“Vendor agent chỉ gửi metrics.”** Một số agent có remote support hoặc command capability; phải xác minh.
-- **“Một lần kiểm tra là đủ.”** Config drift, deployment và feature flag có thể bật lại interface.
+- **"The debug interface isn't linked anywhere, so nobody will find it."** Routes and ports can be discovered via scans, configs, and runtime inventories.
+- **"Only staging needs debug turned off."** Production typically holds higher-value data and identities.
+- **"Changing the port is enough."** The new port can still be discovered and does not replace auth/segmentation.
+- **"Internal-only means safe."** Internal workloads or VPN accounts can be compromised.
+- **"Health and debug are the same."** Minimal health may be needed for operations; debug can read/write/execute.
+- **"Disabling all diagnostics is safest."** Lack of monitoring makes incidents hard to detect; maintain safe telemetry.
+- **"Authentication is enough for all operators."** Authorization by capability and resource is still required.
+- **"A heap dump is just a technical file."** It can contain tokens, PII, and secrets in memory.
+- **"Hiding the console in the frontend closes it."** Server listeners/routes can still be accessed directly.
+- **"Vendor agents only send metrics."** Some agents have remote support or command capabilities; verify them.
+- **"Checking once is enough."** Config drift, deployments, and feature flags can re-enable interfaces.
 
-## 23. Checklist disable debug interface review
+## 23. Checklist for reviewing disabled debug interfaces
 
-- [ ] Đã inventory route, port, console, profiler, debugger, actuator, status page và vendor agent chưa?
-- [ ] Đã phân loại capability read, dump, modify, execute và control plane chưa?
-- [ ] Production build có loại dev middleware, playground, hot reload và debugger không?
-- [ ] Debug flag/profile mặc định off và startup validation có chặn cấu hình sai không?
-- [ ] Listener chỉ bind interface cần thiết và không public qua load balancer/Ingress không?
-- [ ] Management network và application network được phân tách không?
-- [ ] Endpoint còn cần có authentication, MFA và authorization theo capability không?
-- [ ] Kubernetes exec/port-forward và cloud console có RBAC/IAM hẹp không?
-- [ ] Health/metrics chỉ trả thông tin tối thiểu và có access control không?
-- [ ] Stack trace, environment, token, PII và topology được redact khỏi response không?
-- [ ] Heap/thread dump được mã hóa, giới hạn truy cập và retention không?
-- [ ] Vendor APM/remote support có scope, egress, approval và expiry không?
-- [ ] Debug access và config change có audit đầy đủ không?
-- [ ] CI/IaC policy phát hiện port/profile/endpoint debug trong production không?
-- [ ] Drift detection cảnh báo khi interface được bật lại không?
-- [ ] Incident runbook có revoke, isolate, evidence preservation và retest không?
-- [ ] Test bao phủ public/internal access, role separation và alternate path không?
+- [ ] Inventoried routes, ports, consoles, profilers, debuggers, actuators, status pages, and vendor agents?
+- [ ] Classified capabilities into read, dump, modify, execute, and control plane?
+- [ ] Production builds strip dev middleware, playgrounds, hot reload, and debuggers?
+- [ ] Debug flags/profiles default to off and startup validation blocks misconfiguration?
+- [ ] Listeners bind only to needed interfaces and are not public via load balancers/Ingress?
+- [ ] Management network and application network are segmented?
+- [ ] Remaining required endpoints enforce authentication, MFA, and capability-based authorization?
+- [ ] Kubernetes exec/port-forward and cloud consoles have narrow RBAC/IAM?
+- [ ] Health/metrics return minimal data only and enforce access control?
+- [ ] Stack traces, environment data, tokens, PII, and topology are redacted from responses?
+- [ ] Heap/thread dumps are encrypted with restricted access and retention?
+- [ ] Vendor APMs/remote support have scope, egress controls, approvals, and expiries?
+- [ ] Debug access and config changes are fully audited?
+- [ ] CI/IaC policies detect debug ports/profiles/endpoints in production?
+- [ ] Drift detection alerts when interfaces are re-enabled?
+- [ ] Incident runbooks cover revocation, isolation, evidence preservation, and retesting?
+- [ ] Tests cover public/internal access, role separation, and alternate paths?
 
-## Kết luận
+## Conclusion
 
-Debug interface thường cung cấp khả năng quan sát và điều khiển sâu hơn endpoint nghiệp vụ, vì vậy có thể làm lộ secret, dữ liệu trong memory, topology hoặc mở đường thực thi và thay đổi trạng thái. Hãy inventory theo capability, tắt debug ở production build/runtime, giới hạn network và identity cho diagnostic interface thật sự cần, giữ health/metrics ở dạng tối thiểu, đồng thời kiểm soát Kubernetes/cloud/vendor management path. Startup guard, policy gate, audit và drift detection giúp ngăn debug interface bị bật lại và giữ bề mặt quản trị trong phạm vi được phê duyệt.
+Debug interfaces typically provide deeper visibility and control than business endpoints, meaning they can leak secrets, in-memory data, or topology, or open paths for code execution and state manipulation. Inventory by capability, disable debugging in production builds/runtimes, restrict networks and identities for genuinely required diagnostic interfaces, keep health/metrics minimal, and control Kubernetes/cloud/vendor management paths. Startup guards, policy gates, audits, and drift detection prevent debug interfaces from being re-enabled and keep the management surface within approved boundaries.

@@ -1,21 +1,21 @@
-# Registered, public và private claim
+# Registered, Public, and Private Claims
 
-Một JWT có thể chứa dữ liệu như `sub`, `exp`, `scope`, `tenant_id` hoặc `https://example.com/claims/department`. Nhìn qua, tất cả đều là các cặp khóa–giá trị JSON. Nhưng **nguồn định nghĩa tên, kiểu dữ liệu và ngữ nghĩa** của từng claim khác nhau; nếu một API hiểu sai chúng, hệ thống có thể xác thực nhầm danh tính, chấp nhận token dành cho ứng dụng khác hoặc cấp quyền quá mức.
+A JWT can contain data such as `sub`, `exp`, `scope`, `tenant_id`, or `https://example.com/claims/department`. At first glance, they are all JSON key–value pairs. However, **the source defining the name, data type, and semantics** of each claim differs; if an API misinterprets them, the system may authenticate the wrong identity, accept a token meant for another application, or grant excessive permissions.
 
-Trong chương **Claims** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài này giải thích ba nhóm tên claim theo RFC 7519: **registered**, **public** và **private**. Trọng tâm là cách chọn tên, đọc đúng hợp đồng, xác minh claims khi dùng JWT trong xác thực/phân quyền và OAuth 2.0/OpenID Connect (OIDC), đồng thời hạn chế lộ dữ liệu và rủi ro token bị đánh cắp hoặc phát lại.
+In the **Claims** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this lesson explains the three claim name categories defined in RFC 7519: **registered**, **public**, and **private**. The focus is on how to choose names, read contracts accurately, and validate claims when using JWTs in authentication/authorization and OAuth 2.0/OpenID Connect (OIDC), while minimizing data exposure and the risks of stolen or replayed tokens.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **JWT Claim Name**, giá trị claim, nhóm registered/public/private và quan hệ giữa chúng với registry IANA.
-- Giải thích đúng ngữ nghĩa của `iss`, `sub`, `aud`, `exp`, `nbf`, `iat` và `jti`.
-- Quyết định khi nào sử dụng tên claim chuẩn, tên public chống xung đột hoặc private claim theo hợp đồng riêng.
-- Tách claims định danh, claims của OAuth access token, claims OIDC ID token và claims phân quyền theo nghiệp vụ.
-- Viết logic kiểm tra schema, nguồn phát hành, audience, thời hạn và quyền; tránh nhầm JWT đã giải mã với JWT đã xác minh.
-- Nhận diện các lỗi thường gặp: đụng tên claim, dùng `role`/`tenant_id` không có hợp đồng, nhận ID token làm access token, tin claims do client tự gửi hoặc đưa dữ liệu nhạy cảm vào JWT.
+- Distinguish **JWT Claim Name**, claim value, registered/public/private categories, and their relationship with the IANA registry.
+- Accurately explain the semantics of `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, and `jti`.
+- Decide when to use standard claim names, collision-resistant public names, or private claims under an internal contract.
+- Separate identity claims, OAuth access token claims, OIDC ID token claims, and business authorization claims.
+- Write validation logic for schema, issuer, audience, expiration, and permissions; avoid confusing a decoded JWT with a verified JWT.
+- Identify common pitfalls: claim name collisions, using `role`/`tenant_id` without a contract, accepting an ID token as an access token, trusting client-submitted claims, or placing sensitive data inside a JWT.
 
-## 1. Claim là gì và được dùng ở đâu?
+## 1. What Is a Claim and Where Is It Used?
 
-Một **claim** là một phát biểu (statement) được biểu diễn dưới dạng cặp **tên–giá trị** trong **JWT Claims Set**, tức JSON object đóng vai trò payload của JWT. Ví dụ:
+A **claim** is a statement represented as a **name–value** pair inside the **JWT Claims Set**, i.e., the JSON object serving as the JWT payload. Example:
 
 ```json
 {
@@ -28,65 +28,65 @@ Một **claim** là một phát biểu (statement) được biểu diễn dướ
 }
 ```
 
-Từng claim mang một ý nghĩa khác nhau:
+Each claim carries a distinct meaning:
 
-- `iss` nói **ai là bên phát hành**; `aud` nói token **dành cho bên nhận nào**.
-- `sub` định danh **chủ thể** theo ngữ cảnh issuer; không nhất thiết là email hoặc user ID toàn cục.
-- `exp` quy định **thời điểm hết hạn**.
-- `scope` trong hợp đồng OAuth access token thường diễn tả **phạm vi quyền** mà token được cấp.
-- `tenant_id` có thể là thuộc tính riêng của hệ thống đa tenant; bản thân RFC 7519 không chuẩn hóa tên hay ý nghĩa của claim này.
+- `iss` states **who issued** the token; `aud` states **which recipient** the token is intended for.
+- `sub` identifies the **subject** in the issuer's context; it is not necessarily an email or globally unique user ID.
+- `exp` specifies the **expiration time**.
+- `scope` in an OAuth access token contract typically expresses the **permission scope** granted to the token.
+- `tenant_id` may be an attribute specific to a multi-tenant system; RFC 7519 itself does not standardize this claim's name or meaning.
 
-**Tên claim và giá trị claim là hai thứ khác nhau.** Việc đặt tên `roles` không tự biến giá trị thành quyền chuẩn, và việc một JSON object có trường `exp` không chứng minh nó đã được phát hành bởi issuer tin cậy. Ý nghĩa và tính đáng tin phụ thuộc vào **hợp đồng giữa issuer và bên tiêu thụ** cộng với xác minh token đúng cách.
+**Claim name and claim value are two separate things.** Naming a field `roles` does not automatically turn its value into standardized permissions, and a JSON object containing an `exp` field does not prove it was issued by a trusted issuer. Meaning and trustworthiness depend on **the contract between the issuer and the consumer** plus proper token verification.
 
-JWT có thể được ký (JWS) hoặc mã hóa (JWE); JWT ký compact thông dụng có ba phần phân tách bằng dấu chấm, còn JWT mã hóa compact có năm phần. Với JWS, payload được mã hóa Base64URL để biểu diễn, **không được bảo mật nội dung bằng mã hóa**. Bất kỳ ai giữ token ký thông thường đều có thể đọc payload, dù không sửa được mà vẫn giữ chữ ký hợp lệ.
+A JWT can be signed (JWS) or encrypted (JWE); a typical compact signed JWT has three dot-separated parts, whereas a compact encrypted JWT has five parts. With JWS, the payload is Base64URL-encoded for representation, **not protected in confidentiality by encryption**. Anyone holding a regular signed token can read its payload, even though they cannot modify it while keeping a valid signature.
 
-## 2. Ba nhóm tên claim trong RFC 7519
+## 2. The Three Claim Name Categories in RFC 7519
 
-RFC 7519 `4 chia **JWT Claim Names** thành ba nhóm. Nhóm này phân biệt **cách một tên được xác định và quản lý**, không xếp hạng độ tin cậy hay quyền của token.
+RFC 7519 Section 4 divides **JWT Claim Names** into three categories. These categories distinguish **how a name is defined and managed**, not a ranking of trustworthiness or token privilege.
 
-| Nhóm | Nguồn định nghĩa và phạm vi sử dụng | Ví dụ | Điều cần nhớ |
+| Category | Definition Source and Usage Scope | Examples | Key Takeaway |
 | --- | --- | --- | --- |
-| **Registered Claim Names** | Bảy tên được JWT định nghĩa trực tiếp trong RFC 7519 `4.1 | `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` | Ngữ nghĩa đã được chuẩn hóa; việc claim nào bắt buộc tùy profile/hợp đồng |
-| **Public Claim Names** | Tên do các bên định nghĩa công khai, nên **đăng ký trong IANA JWT Claims Registry** hoặc dùng tên chống xung đột (collision-resistant) | `https://example.com/claims/department`; tên được đặc tả/đăng ký bởi chuẩn mở rộng | Tránh đụng tên và mô tả rõ kiểu/ý nghĩa |
-| **Private Claim Names** | Tên riêng theo thỏa thuận giữa bên phát hành và bên tiêu thụ, không cần là một chuẩn dùng chung | `tenant_id`, `internal_roles`, `subscription_plan` nếu hệ thống tự quy ước | Có thể đụng tên; chỉ có ý nghĩa khi các bên cùng hiểu hợp đồng |
+| **Registered Claim Names** | Seven names defined directly by JWT in RFC 7519 Section 4.1 | `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` | Semantics are standardized; which claims are mandatory depends on the profile/contract |
+| **Public Claim Names** | Publicly defined names that should be **registered in the IANA JWT Claims Registry** or use a collision-resistant name | `https://example.com/claims/department`; names specified/registered by extension standards | Avoid name collisions and clearly document type/meaning |
+| **Private Claim Names** | Custom names agreed upon between issuer and consumer, not required to be a shared standard | `tenant_id`, `internal_roles`, `subscription_plan` if defined by the system | Can collide; only meaningful when parties share the same contract |
 
-**Phân biệt tinh tế:** RFC 7519 gọi bảy tên ở `4.1 là *Registered Claim Names*. Ngoài bảy tên ấy, **IANA JWT Claims Registry** còn có thể đăng ký các claim được định nghĩa bởi tiêu chuẩn khác (ví dụ claims dùng cho OAuth/OIDC). Vì vậy không nên hiểu “có trong IANA” đồng nghĩa “thuộc đúng bảy Registered Claim Names của `4.1”. Một tên được chuẩn hóa bên ngoài RFC 7519 có thể thuộc tập tên public theo cách phân loại bài học, dù được ghi trong registry IANA.
+**Subtle distinction:** RFC 7519 calls the seven names in Section 4.1 *Registered Claim Names*. Beyond those seven, the **IANA JWT Claims Registry** may also register claims defined by other standards (for example, claims used in OAuth/OIDC). Therefore, "present in IANA" should not be equated with "belonging to the exact seven Registered Claim Names of Section 4.1." A name standardized outside RFC 7519 may fall under the public name set under this lesson's taxonomy, even when recorded in the IANA registry.
 
-RFC 7519 không yêu cầu mọi JWT phải mang cả bảy registered claims. Tuy nhiên **profile sử dụng token cụ thể có thể đặt yêu cầu mạnh hơn**. Ví dụ một JWT access token theo profile RFC 9068 có các yêu cầu riêng mà một JWT dùng cho mục đích khác không nhất thiết có.
+RFC 7519 does not require every JWT to carry all seven registered claims. However, **a specific token usage profile may impose stricter requirements**. For example, a JWT access token following the RFC 9068 profile has specific requirements that a JWT used for another purpose does not necessarily share.
 
-### Nhóm claim có nói claim “an toàn” hơn không?
+### Does a Claim Category Mean a Claim Is "Safer"?
 
-Không. `exp` thuộc nhóm registered vẫn có thể bị giả mạo trong JWT không có chữ ký tin cậy. Một private claim `tenant_id` có thể rất quan trọng nếu API và authorization server có hợp đồng rõ ràng, nhưng cũng có thể bị diễn giải sai nếu API nhận claim từ issuer khác. **Độ tin cậy đến từ xác minh issuer/token và chính sách nghiệp vụ**, không phải nhãn registered, public hay private.
+No. `exp`, which belongs to the registered category, can still be forged in a JWT without a trusted signature. A private claim `tenant_id` can be critical if the API and authorization server share a clear contract, yet it can also be misinterpreted if the API accepts claims from a different issuer. **Trust comes from issuer/token verification and business policy**, not from the registered, public, or private label.
 
-## 3. Registered claims: bảy tên và ngữ nghĩa
+## 3. Registered Claims: Seven Names and Their Semantics
 
-| Claim | Tên đầy đủ | Ý nghĩa | Kiểu dữ liệu theo RFC 7519 | Ví dụ |
+| Claim | Full Name | Meaning | Data Type per RFC 7519 | Example |
 | --- | --- | --- | --- | --- |
-| `iss` | Issuer | Bên phát hành JWT | `StringOrURI` | `https://auth.example.com` |
-| `sub` | Subject | Chủ thể mà JWT nói đến | `StringOrURI` | `user-42` |
-| `aud` | Audience | Những bên nhận mà JWT hướng tới | Một string hoặc mảng string | `https://api.example.com/orders` |
-| `exp` | Expiration Time | Từ thời điểm này JWT không còn được chấp nhận | `NumericDate` | `1795000900` |
-| `nbf` | Not Before | Thời điểm sớm nhất token có thể được chấp nhận | `NumericDate` | `1795000000` |
-| `iat` | Issued At | Thời điểm JWT được phát hành | `NumericDate` | `1795000000` |
-| `jti` | JWT ID | Định danh duy nhất của JWT theo mục đích phát hành | String | `5f6b...` |
+| `iss` | Issuer | Principal that issued the JWT | `StringOrURI` | `https://auth.example.com` |
+| `sub` | Subject | Subject that the JWT refers to | `StringOrURI` | `user-42` |
+| `aud` | Audience | Recipients that the JWT is intended for | Single string or array of strings | `https://api.example.com/orders` |
+| `exp` | Expiration Time | Time on or after which the JWT must no longer be accepted | `NumericDate` | `1795000900` |
+| `nbf` | Not Before | Earliest time at which the token may be accepted | `NumericDate` | `1795000000` |
+| `iat` | Issued At | Time at which the JWT was issued | `NumericDate` | `1795000000` |
+| `jti` | JWT ID | Unique identifier for the JWT per issuance purpose | String | `5f6b...` |
 
-Trong RFC 7519, `StringOrURI` là JSON string; khi chứa dấu hai chấm (`:`), giá trị phải tuân theo cú pháp URI. **Không được tự ý chuẩn hóa, đổi chữ hoa/thường hoặc sửa URI khi so khớp issuer/audience** nếu hợp đồng định danh đòi chính xác. Các token thuộc issuer khác nhau có thể cùng `sub=user-42` nhưng nói về hai chủ thể khác nhau.
+In RFC 7519, `StringOrURI` is a JSON string; when it contains a colon (`:`), the value must conform to URI syntax. **Do not arbitrarily normalize, change casing, or alter URIs when matching issuer/audience** if the identity contract requires exact matching. Tokens from different issuers may share `sub=user-42` yet refer to two different subjects.
 
-### 3.1. `iss` — issuer
+### 3.1. `iss` — Issuer
 
-`iss` trả lời: **Ai khẳng định những claims này?** Resource server phải tin issuer theo cấu hình trước, xác minh chữ ký với khóa tin cậy gắn với issuer đó và so sánh `iss` theo hợp đồng. Không chỉ lấy `iss` từ token chưa xác minh rồi tự động tin mọi JWKS URL do token trỏ tới.
+`iss` answers: **Who is asserting these claims?** The resource server must trust the issuer via prior configuration, verify the signature with a trusted key bound to that issuer, and compare `iss` per the contract. Do not simply read `iss` from an unverified token and automatically trust any JWKS URL it points to.
 
-Ví dụ API chỉ tin `https://login.company.example`; token chứa `iss=https://random.example` phải bị từ chối dù chữ ký có hợp lệ với khóa do hệ thống lạ cung cấp.
+For example, if an API only trusts `https://login.company.example`, a token containing `iss=https://random.example` must be rejected even if its signature is valid under a key provided by the unknown system.
 
-### 3.2. `sub` — subject
+### 3.2. `sub` — Subject
 
-`sub` là **định danh chủ thể**, không mặc định là email, tên đăng nhập hoặc user ID dạng số. Trong token người dùng, `sub` có thể là ID ổn định của người dùng tại issuer. Với một số loại token S2S, `sub` có thể nói về client/workload theo token profile, không phải con người.
+`sub` is a **subject identifier**, not by default an email, username, or numeric user ID. In a user token, `sub` can be the user's stable ID at the issuer. In certain S2S tokens, `sub` may refer to a client/workload under the token profile rather than a human.
 
-Khi liên kết danh tính giữa nhiều issuer, cần đối chiếu cặp **(issuer, subject)** hoặc cơ chế định danh liên kết được tổ chức chấp thuận. Không nối dữ liệu hai người chỉ vì cả hai token có cùng `sub`. Nếu muốn hiển thị email, có thể dùng claim email riêng nhưng **email không thay thế định danh ổn định**, vì email có thể đổi hoặc tái sử dụng.
+When linking identities across multiple issuers, match the **(issuer, subject)** pair or an organization-approved federated identity mechanism. Never merge two people's data simply because both tokens have the same `sub`. If you want to display an email, use a separate email claim, as **email does not replace a stable identifier**—emails can change or be recycled.
 
-### 3.3. `aud` — audience
+### 3.3. `aud` — Audience
 
-`aud` xác định bên nhận được token hướng tới. Một API chỉ được chấp nhận token khi **chính API đó nằm trong audience hợp lệ** theo hợp đồng token. Theo RFC 7519, khi có nhiều audience, claim có thể là **mảng string**; với một audience duy nhất, JWT có thể dùng string.
+`aud` identifies the intended recipient of the token. An API must accept a token only when **the API itself is within the valid audience** under the token contract. Per RFC 7519, when there are multiple audiences, the claim may be an **array of strings**; for a single audience, the JWT may use a string.
 
 ```json
 {
@@ -94,19 +94,19 @@ Khi liên kết danh tính giữa nhiều issuer, cần đối chiếu cặp **(
 }
 ```
 
-Một verifier chỉ chấp nhận `aud` dạng string có thể từ chối token hợp lệ ở dạng mảng nếu profile cho phép. Ngược lại, parser lỏng lẻo nhận chuỗi `"orders invoices"` như danh sách audience mà không có đặc tả có thể mắc lỗi. Thiết kế an toàn nên **hỗ trợ đúng dạng được profile cho phép và so khớp exact identifiers**.
+A verifier that only accepts `aud` as a string may wrongly reject a valid array-form token if the profile allows arrays. Conversely, a loose parser that treats `"orders invoices"` as a list of audiences without a specification invites bugs. A safe design should **support the exact forms permitted by the profile and match exact identifiers**.
 
-Không nên phát token có audience rộng không cần thiết, vì nó mở rộng phạm vi bên có thể chấp nhận bản sao token. Với OAuth Resource Indicators (RFC 8707), client có thể yêu cầu tài nguyên đích; authorization server quyết định cách ánh xạ request thành audience của access token.
+Do not issue tokens with unnecessarily broad audiences, as that expands the set of parties that can accept a copied token. With OAuth Resource Indicators (RFC 8707), the client can request target resources; the authorization server decides how to map requests into the access token's audience.
 
-### 3.4. `exp`, `nbf`, `iat` — thời gian
+### 3.4. `exp`, `nbf`, `iat` — Timestamps
 
-Ba claims này dùng kiểu **NumericDate**: số biểu thị số giây kể từ epoch Unix 1970-01-01T00:00:00Z, theo định nghĩa RFC, không phải mili-giây JavaScript. Có thể là số không nguyên trong cú pháp NumericDate, dù nhiều hệ thống sử dụng giây nguyên.
+These three claims use the **`NumericDate`** type: a number representing seconds since the Unix epoch `1970-01-01T00:00:00Z` as defined by the RFC, not JavaScript milliseconds. Non-integer numbers are permitted in NumericDate syntax, though many systems use integer seconds.
 
-- `exp`: thời điểm hiện tại **phải trước** thời điểm hết hạn; tức token hết hiệu lực khi `now >= exp` (trừ biên lệch đồng hồ nhỏ được policy cho phép).
-- `nbf`: token **chưa được chấp nhận trước** thời điểm `nbf`; nghĩa là `now >= nbf`.
-- `iat`: thời điểm phát hành; hữu ích khi kiểm tra token được phát hành quá xa trong tương lai/quá cũ theo chính sách. **Không đồng nghĩa thời điểm người dùng vừa đăng nhập hoặc vừa hoàn thành MFA**.
+- `exp`: the current time **must be before** the expiration time; i.e., the token expires when `now >= exp` (minus a small policy-permitted clock skew margin).
+- `nbf`: the token **must not be accepted before** `nbf`; i.e., `now >= nbf`.
+- `iat`: issuance time; useful for checking whether a token was issued too far in the future or is too old per policy. **Not synonymous with when the user last logged in or completed MFA**.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -116,22 +116,22 @@ Ví dụ:
 }
 ```
 
-Nếu thời gian hiện tại lớn hơn hoặc bằng `1795000900`, token hết hiệu lực theo `exp`. Backend thường cấu hình **clock skew nhỏ và có giới hạn** để xử lý sai lệch đồng hồ, tránh cho phép token quá hạn lâu. Cũng phải giới hạn **tuổi thọ tối đa** nếu policy yêu cầu, vì một token có `exp` rất xa vẫn không phù hợp nguyên tắc đặc quyền tối thiểu.
+If the current time is greater than or equal to `1795000900`, the token is expired per `exp`. Backends typically configure a **small, bounded clock skew** to handle clock drift without letting expired tokens pass for long. You should also enforce a **maximum lifetime** if policy requires it, since a token with a very distant `exp` violates least-privilege principles.
 
-### 3.5. `jti` — định danh JWT
+### 3.5. `jti` — JWT Identifier
 
-`jti` là identifier dành cho JWT, thường giúp audit, phát hiện dùng lại trong những giao thức yêu cầu một lần, hoặc đối chiếu denylist. RFC yêu cầu cách sinh `jti` giảm xác suất trùng và tránh trùng giữa issuers nếu được sử dụng trong phạm vi nhiều issuer.
+`jti` is an identifier for the JWT, often aiding audits, reuse detection in one-time protocols, or denylist checks. The RFC requires generating `jti` in a way that minimizes collision probability and avoids collisions across issuers if used in a multi-issuer scope.
 
-Sự hiện diện của `jti` **không tự động chống replay**. Resource server phải có chính sách hoặc trạng thái để từ chối `jti` bị thu hồi/đã dùng, hoặc dùng cơ chế ràng buộc khóa như DPoP/mTLS theo trường hợp. Nhiều access token bearer hợp lệ được phép dùng lặp lại trong TTL; không thể cứ thấy cùng `jti` lần thứ hai là từ chối mọi request nếu giao thức không thiết kế như vậy.
+The presence of `jti` **does not automatically prevent replay**. The resource server must maintain policy or state to reject revoked/used `jti` values, or use key-binding mechanisms like DPoP/mTLS where appropriate. Many valid bearer access tokens are permitted to be reused within their TTL; you cannot simply reject every second request with the same `jti` unless the protocol is designed that way.
 
-## 4. Public claim: tên có thể chia sẻ mà không đụng nhau
+## 4. Public Claims: Shareable Names Without Collisions
 
-**Public Claim Names** hữu ích khi một claim được nhiều service, tổ chức hoặc nhà cung cấp cùng sử dụng. Theo RFC 7519 `4.2, người định nghĩa nên:
+**Public Claim Names** are useful when a claim is shared across multiple services, organizations, or providers. Per RFC 7519 Section 4.2, a definer should:
 
-1. **Đăng ký tên trong IANA JSON Web Token Claims Registry** theo quy trình phù hợp, hoặc
-2. Dùng **Collision-Resistant Name** – tên tạo bằng không gian tên có khả năng tránh xung đột, thường dựa trên URI/namespace mà bên định nghĩa kiểm soát.
+1. **Register the name in the IANA JSON Web Token Claims Registry** through the appropriate process, or
+2. Use a **Collision-Resistant Name** – a name created within a namespace designed to avoid collisions, usually based on a URI/namespace controlled by the definer.
 
-Ví dụ bên phát hành kiểm soát namespace `https://example.com/claims/`:
+For example, an issuer controlling the `https://example.com/claims/` namespace:
 
 ```json
 {
@@ -140,23 +140,23 @@ Ví dụ bên phát hành kiểm soát namespace `https://example.com/claims/`:
 }
 ```
 
-Tên claim là **một chuỗi JSON nguyên vẹn**. `https://example.com/claims/department` không có nghĩa resource server phải GET URL đó để đọc giá trị, cũng không phải URL API đích. URI trong tên là cách biểu diễn namespace, thường **không cần truy cập mạng**. Các bên cần thống nhất owner của namespace, tên chính xác, kiểu dữ liệu, ý nghĩa, phiên bản và chính sách bảo mật.
+The claim name is **a literal JSON string**. `https://example.com/claims/department` does not mean the resource server should GET that URL to read the value, nor is it a target API URL. The URI in the name is a way to express a namespace and usually **requires no network access**. Parties must agree on the namespace owner, exact name, data type, meaning, versioning, and security policy.
 
-Một số hệ thống chọn URI có cấu trúc như `urn:example:claims:department` hoặc dùng domain tổ chức kiểm soát. Cách đặt tên cụ thể phải tránh đụng với chuẩn và giữa các đội nhóm. Không dùng tên tùy ý trông giống domain của bên khác hoặc “chiếm” những prefix mà mình không quản lý.
+Some systems choose structured URIs such as `urn:example:claims:department` or use an organization-controlled domain. Specific naming must avoid colliding with standards and across teams. Never use arbitrary names resembling another party's domain or "squat" on prefixes you do not control.
 
-### Public có đồng nghĩa với “mọi người được xem” không?
+### Does "Public" Mean "Everyone Can See It"?
 
-**Không.** “Public” ở đây nói về **khả năng định nghĩa tên và tránh xung đột**, không phải phân loại bảo mật của **giá trị**. Một public claim có thể mang thông tin nhạy cảm, và không nên phát hành rộng chỉ vì tên của nó thuộc namespace công khai.
+**No.** "Public" here refers to **name definition visibility and collision avoidance**, not the security classification of the **value**. A public claim can carry sensitive data and should not be issued broadly simply because its name belongs to a public namespace.
 
-### Public claim có bắt buộc phải là URI?
+### Must a Public Claim Be a URI?
 
-Không tuyệt đối. RFC cho phép **đăng ký tên trong IANA registry** hoặc dùng tên collision-resistant. URI/URL namespace là một kỹ thuật phổ biến để đạt tính collision-resistant; tên đã đăng ký có thể là chuỗi ngắn theo đặc tả. Không tự biến mọi tên ngắn thành public claim chuẩn.
+Not strictly. The RFC allows **registering the name in the IANA registry** or using a collision-resistant name. A URI/URL namespace is a common technique to achieve collision resistance; registered names can be short strings per their specification. Do not treat every short name as a standard public claim.
 
-## 5. Private claim: thỏa thuận riêng giữa issuer và consumer
+## 5. Private Claims: Custom Agreements Between Issuer and Consumer
 
-**Private Claim Names** là các tên do bên phát hành và bên tiêu thụ đồng thuận dùng trong một hệ thống hoặc liên kết cụ thể. Chúng tiện lợi nhưng có nguy cơ **collision** khi trộn token từ các issuer, thư viện hoặc hệ thống khác nhau.
+**Private Claim Names** are names agreed upon between an issuer and a consumer within a specific system or federation. They are convenient, but carry the risk of **collision** when mixing tokens from different issuers, libraries, or systems.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -167,52 +167,52 @@ Ví dụ:
 }
 ```
 
-Nếu đây là claims do tổ chức tự đặt và chưa có đặc tả/namespace công khai áp dụng, có thể xem chúng là **private claims theo hợp đồng nội bộ**. Trong hệ thống khác, cùng tên `roles` có thể là string, mảng, hoặc các giá trị có ngữ nghĩa hoàn toàn khác.
+If these are organization-defined claims with no public specification/namespace applied, they can be treated as **private claims under an internal contract**. In another system, the same name `roles` might be a string, an array, or values with completely different semantics.
 
-Ví dụ xung đột:
+Collision example:
 
-| Issuer/hợp đồng | `roles` | Ý nghĩa |
+| Issuer/Contract | `roles` | Meaning |
 | --- | --- | --- |
-| Authorization server A | `["admin"]` | Quyền quản trị của chính hệ thống A |
-| Authorization server B | `["admin"]` | Người quản trị giao diện khách hàng của hệ thống B |
-| Client tự khai | `["admin"]` | Dữ liệu không đáng tin do client gửi |
+| Authorization server A | `["admin"]` | Administrative privileges of system A itself |
+| Authorization server B | `["admin"]` | Customer-portal administrator of system B |
+| Client self-declared | `["admin"]` | Untrusted data sent by the client |
 
-Nếu API trộn các claims mà không xác minh issuer, audience và semantics, một `admin` của hệ thống B có thể bị hiểu là quyền quản trị của hệ thống A. **Tên claim giống nhau không có nghĩa quyền giống nhau.**
+If an API mixes claims without validating issuer, audience, and semantics, an `admin` from system B could be interpreted as an administrator of system A. **Identical claim names do not mean identical permissions.**
 
-Khi private claim bắt đầu được chia sẻ cho nhiều đối tác hoặc nhiều product team, nên cân nhắc **đưa về namespace collision-resistant** hoặc chuẩn hóa hợp đồng rõ ràng để giảm rủi ro chuyển đổi.
+When a private claim begins to be shared across multiple partners or product teams, consider **migrating it to a collision-resistant namespace** or formalizing a clear contract to reduce translation risks.
 
-### Private claim có được dùng để phân quyền không?
+### Can Private Claims Be Used for Authorization?
 
-Có, **nếu** API chỉ tin claim từ issuer được ủy quyền phát hành và cả hai bên thống nhất schema, kiểu, ngữ nghĩa, trạng thái hiệu lực và cơ chế thay đổi. Tuy nhiên:
+Yes, **if** the API only trusts claims from an issuer authorized to issue them and both sides agree on schema, type, semantics, validity state, and change mechanisms. However:
 
-- `roles` hay `permissions` không tự thay thế kiểm tra quyền trên từng đối tượng (owner, tenant, dữ liệu hiện hành).
-- Role bị thu hồi có thể vẫn xuất hiện trong JWT chưa hết hạn; cần TTL/tra cứu policy/trạng thái phiên phù hợp.
-- Đặc quyền tối thiểu yêu cầu chỉ đưa quyền cần thiết vào token dành cho API đó.
-- Không cho client tự đưa `X-Role: admin` hoặc `tenant_id` rồi dùng như quyền hệ thống.
+- `roles` or `permissions` do not by themselves replace object-level permission checks (owner, tenant, current data).
+- A revoked role may still appear in an unexpired JWT; appropriate TTLs, policy lookups, or session state checks are needed.
+- Least privilege requires putting only the necessary permissions into a token meant for that API.
+- Never let a client submit `X-Role: admin` or `tenant_id` directly and treat it as system authority.
 
-## 6. Claim chuẩn từ OAuth/OIDC có thuộc bảy registered claims không?
+## 6. Do Standard Claims from OAuth/OIDC Belong to the Seven Registered Claims?
 
-Đây là nguồn nhầm lẫn phổ biến. Một JWT access token hoặc OIDC ID token thường có **nhiều hơn bảy claim chuẩn của RFC 7519**. Các claims mở rộng có thể được đặc tả trong RFC hoặc tài liệu OIDC và đăng ký trong IANA, nhưng **không vì thế trở thành một trong bảy claims `4.1 của RFC 7519**.
+This is a common source of confusion. A JWT access token or OIDC ID token often has **more than the seven standard claims of RFC 7519**. Extension claims may be specified in RFCs or OIDC documents and registered in IANA, yet **do not thereby become one of the seven claims of RFC 7519 Section 4.1**.
 
-| Claim | Ngữ cảnh thường gặp | Ai định nghĩa/ý nghĩa thực tế | Có thuộc bảy RFC 7519 `4.1 không? |
+| Claim | Common Context | Who Defines It / Practical Meaning | One of the Seven RFC 7519 §4.1 Claims? |
 | --- | --- | --- | --- |
-| `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` | JWT nói chung | RFC 7519 | **Có** |
-| `scope` | OAuth JWT access token | Profile/hợp đồng access token; thường là chuỗi scope cách nhau bằng dấu cách | Không |
-| `client_id` | OAuth access token | Định danh OAuth client theo profile token | Không |
-| `auth_time` | OIDC ID token | Thời điểm người dùng được xác thực | Không |
-| `amr` | OIDC ID token | Phương thức xác thực đã dùng, mảng reference values | Không |
-| `acr` | OIDC ID token | Ngữ cảnh/lớp đảm bảo xác thực theo hợp đồng | Không |
-| `nonce` | OIDC ID token | Liên kết authentication response với yêu cầu client theo quy tắc OIDC | Không |
-| `cnf` | Sender-constrained token | Thông tin khóa/chứng chỉ xác nhận bên gửi theo profile áp dụng | Không |
-| `roles`, `tenant_id` | Hệ thống nghiệp vụ tùy biến | Có thể là private hoặc namespace public tùy hợp đồng | Không, trừ khi có chuẩn riêng cho tên cụ thể |
+| `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` | General JWTs | RFC 7519 | **Yes** |
+| `scope` | OAuth JWT access tokens | Access token profile/contract; usually a space-delimited string of scopes | No |
+| `client_id` | OAuth access tokens | OAuth client identifier per token profile | No |
+| `auth_time` | OIDC ID tokens | Time when the user was authenticated | No |
+| `amr` | OIDC ID tokens | Authentication methods used, array of reference values | No |
+| `acr` | OIDC ID tokens | Authentication context/assurance class per contract | No |
+| `nonce` | OIDC ID tokens | Binds authentication response to client request per OIDC rules | No |
+| `cnf` | Sender-constrained tokens | Confirmation key/certificate info per applicable profile | No |
+| `roles`, `tenant_id` | Custom business systems | May be private or public namespace depending on contract | No, unless a separate standard exists for the specific name |
 
-Vì vậy, câu hỏi “`scope` là registered hay private?” cần **xác định đang nói về `4.1 của RFC 7519, registry IANA, hay hợp đồng token OAuth**. `scope` không thuộc bảy tên RFC `4.1, nhưng là claim có ngữ nghĩa được chuẩn hóa trong ngữ cảnh token profile liên quan; không nên coi nó như một trường private có thể tự định nghĩa lại tùy ý nếu hệ thống tuân theo profile đó.
+Thus, the question "Is `scope` registered or private?" requires **clarifying whether you mean RFC 7519 Section 4.1, the IANA registry, or an OAuth token contract**. `scope` is not one of the seven RFC §4.1 names, yet it is a claim with standardized semantics in the relevant token profile context; it should not be treated as a private field you can freely redefine if the system follows that profile.
 
-OIDC ID token thường dùng `aud` là **OIDC client ID**; OAuth access token dùng `aud` là **resource server/API**. Các claims giống tên nhưng **loại token và đối tượng nhận khác nhau**, nên API không được dùng ID token để thay access token.
+An OIDC ID token typically uses the **OIDC client ID** as `aud`; an OAuth access token uses the **resource server/API** as `aud`. The claims share a name, yet **token type and intended recipient differ**, so an API must never accept an ID token in place of an access token.
 
-## 7. Ví dụ JWT access token kết hợp nhiều nhóm claim
+## 7. Example of a JWT Access Token Combining Multiple Claim Categories
 
-Payload minh họa (giả định authorization server phát hành JWT access token theo hợp đồng cho Orders API):
+Illustrative payload (assuming the authorization server issues a JWT access token under a contract for the Orders API):
 
 ```json
 {
@@ -230,14 +230,14 @@ Payload minh họa (giả định authorization server phát hành JWT access to
 }
 ```
 
-Đọc theo nhóm:
+Reading by category:
 
-1. **Registered (`4.1):** `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`.
-2. **Chuẩn mở rộng/hợp đồng OAuth:** `client_id` và `scope` (không thuộc bảy tên `4.1).
-3. **Public dạng collision-resistant:** `https://example.com/claims/tenant`.
-4. **Private theo hợp đồng:** `internal_roles`.
+1. **Registered (Section 4.1):** `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`.
+2. **Standard extension / OAuth contract:** `client_id` and `scope` (not among the seven Section 4.1 names).
+3. **Collision-resistant public claim:** `https://example.com/claims/tenant`.
+4. **Private claim by contract:** `internal_roles`.
 
-Ví dụ header JWT access token ký JWS:
+Example JWS-signed JWT access token header:
 
 ```json
 {
@@ -247,13 +247,13 @@ Ví dụ header JWT access token ký JWS:
 }
 ```
 
-`typ` là **JOSE header parameter**, không phải claim trong payload. Giá trị `at+jwt` được profile JWT access token dùng để tách loại token; API vẫn phải xác minh **chữ ký, issuer, audience, thời hạn và policy**, không tin `typ` khi chưa xác minh toàn bộ token. `kid` giúp chọn khóa trong tập khóa đáng tin đã cấu hình, **không phải giấy phép tải khóa tùy ý** từ URL do token tự đề xuất.
+`typ` is a **JOSE header parameter**, not a claim in the payload. The value `at+jwt` is used by the JWT access token profile to separate token types; the API must still verify **signature, issuer, audience, expiration, and policy**, never trusting `typ` before verifying the entire token. `kid` helps select a key from the configured trusted key set, **not a license to fetch arbitrary keys** from a token-suggested URL.
 
-Ngay cả token có `scope=orders.update` và `internal_roles=["sales-agent"]`, API cũng phải kiểm tra đơn hàng thực tế có thuộc user/tenant hợp lệ và thao tác sửa trường có được phép không. Claims là **đầu vào cho quyết định phân quyền**, không tự thay thế policy nghiệp vụ.
+Even for a token with `scope=orders.update` and `internal_roles=["sales-agent"]`, the API must verify that the actual order belongs to a valid user/tenant and that updating the field is permitted. Claims are **inputs to an authorization decision**, not a substitute for business policy.
 
-## 8. Ví dụ ID token OIDC: cùng claims, mục đích khác
+## 8. Example OIDC ID Token: Same Claims, Different Purpose
 
-Payload ID token minh họa:
+Illustrative ID token payload:
 
 ```json
 {
@@ -269,62 +269,62 @@ Payload ID token minh họa:
 }
 ```
 
-OIDC client xác minh ID token theo hợp đồng OIDC và luồng được dùng, gồm chữ ký, `iss`, `aud`/client ID, `exp`, `iat`, `nonce` khi áp dụng và các yêu cầu profile khác. `auth_time` là thời điểm người dùng được xác thực, **không đồng nghĩa** `iat` là thời điểm ID token được phát hành. `amr` liệt kê phương thức xác thực theo định nghĩa tương ứng; `acr` chỉ có ý nghĩa assurance khi client và OP thống nhất quy ước.
+The OIDC client verifies the ID token according to the OIDC contract and flow used, including signature, `iss`, `aud`/client ID, `exp`, `iat`, `nonce` where applicable, and other profile requirements. `auth_time` is when the user was authenticated, **not synonymous** with `iat` (when the ID token was issued). `amr` lists authentication methods per their definitions; `acr` only carries assurance meaning when the client and OP agree on the convention.
 
-Đặc biệt, resource server `https://api.example.com/orders` **không phải audience** trong ví dụ ID token. Dù token có `sub` và `amr` đúng, API Orders không được nhận ID token làm bearer access token. Nếu API cần biết MFA đủ mới, hệ thống phải truyền ngữ cảnh từ thành phần đáng tin bằng access token claims theo hợp đồng, tra cứu phiên hoặc cơ chế phù hợp; không tin client tự gửi `{"mfa": true}`.
+Notably, the resource server `https://api.example.com/orders` is **not the audience** in this ID token example. Even if the token has valid `sub` and `amr`, the Orders API must not accept the ID token as a bearer access token. If the API needs to know whether MFA occurred recently enough, the system must pass that context from a trusted component via contracted access token claims, session lookups, or an appropriate mechanism—never trust a client sending `{"mfa": true}`.
 
-## 9. Cách đặt tên public/private claim để không gây hiểu nhầm
+## 9. How to Name Public/Private Claims Without Causing Confusion
 
-Thiết kế claim mới nên bắt đầu từ **câu hỏi nghiệp vụ và bên tiêu thụ**: API nào đọc, cần giá trị này để làm gì, ai có quyền phát hành, mức nhạy cảm và khả năng thay đổi.
+Designing a new claim should start with **business questions and consumers**: which API reads it, why it needs the value, who is authorized to issue it, sensitivity level, and mutability.
 
-Một hợp đồng claim tốt mô tả:
+A good claim contract documents:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 | --- | --- |
-| **Tên canonical** | `https://example.com/claims/tenant` |
-| **Chủ sở hữu định nghĩa** | Nhóm identity/platform quản lý namespace |
-| **Kiểu JSON** | String |
-| **Ý nghĩa** | Tenant mà token đại diện trong hợp đồng Orders API |
-| **Giá trị hợp lệ** | ID tenant ổn định theo chuẩn định danh nội bộ |
-| **Issuer được phép phát hành** | `https://auth.example.com` |
-| **Audience được phép sử dụng** | `https://api.example.com/orders` |
-| **Tính bắt buộc** | Bắt buộc cho endpoint tenant-specific, không nhất thiết cho mọi token |
-| **Quy tắc lỗi** | Thiếu/sai kiểu/sai tenant thì từ chối, không tự suy đoán |
-| **Bảo mật và phiên bản** | Không đặt dữ liệu nhạy cảm, quy tắc thay đổi schema đã thống nhất |
+| **Canonical name** | `https://example.com/claims/tenant` |
+| **Definition owner** | Identity/platform team managing the namespace |
+| **JSON type** | String |
+| **Meaning** | Tenant represented by the token under the Orders API contract |
+| **Valid values** | Stable tenant ID per internal identification standard |
+| **Authorized issuers** | `https://auth.example.com` |
+| **Authorized audiences** | `https://api.example.com/orders` |
+| **Requiredness** | Required for tenant-specific endpoints, not necessarily for every token |
+| **Error rules** | Reject if missing/wrong type/wrong tenant; never guess |
+| **Security and versioning** | Exclude sensitive data; agreed schema evolution rules |
 
-### Nên chọn tên nào?
+### Which Name Should You Choose?
 
-- Nếu một claim chuẩn trong **profile mà hệ thống tuân thủ** đã đáp ứng nhu cầu, dùng đúng tên và semantics chuẩn.
-- Nếu claim được chia sẻ giữa nhiều tổ chức/sản phẩm, cân nhắc đăng ký/khai thác namespace public chống collision.
-- Nếu chỉ dùng nội bộ giữa issuer và một vài service, private claim có thể đơn giản hơn, nhưng cần **contract** và kiểm tra chặt.
-- Đừng tự tái định nghĩa `sub` thành tenant ID, `aud` thành role, `exp` thành thời gian tính bằng mili-giây hay `scope` thành một object nếu profile yêu cầu chuỗi.
-- Tránh đưa phiên bản vào tên mỗi khi có thay đổi nhỏ nếu có cách duy trì tương thích; khi ngữ nghĩa thực sự đổi, phải quản lý migration giữa issuer và consumer.
+- If a standard claim in **a profile your system follows** already fits the need, use its exact standard name and semantics.
+- If the claim is shared across multiple organizations/products, consider IANA registration or a collision-resistant public namespace.
+- If used only internally between an issuer and a few services, a private claim may be simpler, provided there is a **contract** and strict validation.
+- Never redefine `sub` as a tenant ID, `aud` as a role, `exp` as milliseconds, or `scope` as an object if the profile requires a string.
+- Avoid baking versions into claim names for minor changes when compatibility can be maintained; when semantics genuinely change, manage migration between issuer and consumers.
 
-### Đụng tên claim trong hệ thống đa issuer
+### Claim Name Collisions in Multi-Issuer Systems
 
-Giả sử issuer A định nghĩa `department` là **mã phòng ban số**, issuer B định nghĩa `department` là **tên phòng ban string**. Gateway trộn claim vào cùng mô hình đối tượng rồi gọi API có thể đưa ra quyết định sai. Biện pháp:
+Suppose issuer A defines `department` as a **numeric department code**, while issuer B defines `department` as a **string department name**. A gateway merging claims into the same object model before calling an API can cause wrong decisions. Mitigations:
 
-1. Xác minh **issuer và token profile** trước khi ánh xạ claims.
-2. Tạo mapping theo từng issuer, chuyển sang **internal principal model** có schema rõ ràng.
-3. Chỉ cho phép trường hợp định nghĩa đã thống nhất; từ chối dữ liệu bất thường thay vì ép kiểu tùy tiện.
-4. Dùng namespace public khi cần chia sẻ hợp đồng trên nhiều hệ thống.
+1. Verify **issuer and token profile** before mapping claims.
+2. Create per-issuer mappings into an **internal principal model** with an explicit schema.
+3. Permit only agreed-upon definitions; reject anomalous data instead of performing arbitrary type coercion.
+4. Use a public namespace when sharing contracts across multiple systems.
 
-## 10. Xác minh claim: đọc JSON chỉ là bước đầu
+## 10. Claim Validation: Reading JSON Is Only Step One
 
-Một JWT được giải mã từ Base64URL **chưa đáng tin**. Client có thể tự tạo chuỗi ba phần, đặt `role=admin` và `exp` còn xa. API chỉ được dùng claims sau khi **kiểm tra token theo nguồn đáng tin và profile sử dụng**.
+A JWT decoded from Base64URL is **not yet trustworthy**. A client can fabricate a three-part string, set `role=admin`, and put `exp` far in the future. An API may only use claims after **verifying the token against a trusted source and usage profile**.
 
-Với JWT access token, quy trình kiểm tra điển hình:
+For a JWT access token, a typical validation pipeline:
 
-1. **Chọn hợp đồng:** API chỉ chấp nhận loại **access token** của các issuer đã cấu hình; không chấp nhận ID token hoặc refresh token.
-2. **Xác minh mật mã:** xác minh JWS signature bằng khóa hợp lệ của issuer, chọn thuật toán theo **allowlist** đã cấu hình; không chấp nhận `alg=none` hoặc khóa từ header tùy ý.
-3. **Xác minh nguồn:** so khớp `iss` chính xác với issuer tin cậy; chọn JWKS đã được cấu hình/liên kết an toàn.
-4. **Xác minh người nhận:** `aud` chứa định danh đúng của API, trong kiểu và hình dạng profile cho phép.
-5. **Xác minh thời gian:** `exp`, `nbf`, `iat` theo profile; xử lý clock skew nhỏ, TTL tối đa và thời điểm tương lai bất thường theo policy.
-6. **Xác minh schema:** kiểu dữ liệu, sự hiện diện các claim bắt buộc, độ dài/số phần tử, namespace, duplicate keys và phiên bản hợp đồng.
-7. **Xác minh quyền:** scope/role/custom claims theo hợp đồng issuer–API và **quyền trên object/tenant** dựa trên dữ liệu hiện hành.
-8. **Xác minh điều kiện bổ sung:** sender-constrained proof (DPoP/mTLS) nếu token bị ràng buộc, denylist/session state nếu cần thu hồi nhanh.
+1. **Select contract:** the API accepts only **access tokens** from configured issuers; reject ID tokens or refresh tokens.
+2. **Verify cryptography:** verify the JWS signature with a valid key of the issuer, choosing algorithms from a configured **allowlist**; reject `alg=none` or keys from arbitrary headers.
+3. **Verify source:** match `iss` strictly against trusted issuers; select preconfigured/securely linked JWKS.
+4. **Verify recipient:** `aud` contains the exact identifier of the API, in the type and shape allowed by the profile.
+5. **Verify time:** `exp`, `nbf`, `iat` per profile; handle small clock skew, maximum TTL, and anomalous future timestamps per policy.
+6. **Verify schema:** data types, presence of required claims, length/element counts, namespaces, duplicate keys, and contract version.
+7. **Verify permissions:** scope/role/custom claims per the issuer–API contract and **object/tenant permissions** based on current data.
+8. **Verify additional conditions:** sender-constrained proof (DPoP/mTLS) if bound, denylist/session state if rapid revocation is needed.
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
 function authorizeReadOrder(request, orderId):
@@ -361,146 +361,146 @@ function authorizeReadOrder(request, orderId):
         return 404 Not Found
 
     if !policy.canReadOrder(claims.sub, tenant, order):
-        return 403 Forbidden  # hoặc 404 để tránh lộ sự tồn tại
+        return 403 Forbidden  # or 404 to avoid existence disclosure
 
     return 200 OK with allowedFields(order)
 ```
 
-Đây là **pseudocode**: thư viện JWT thực tế phải bảo đảm giải mã JSON, kiểm tra chữ ký, cấu hình khóa và thực thi policy theo profile. Hãy **từ chối khi dữ liệu không đúng hợp đồng**; không tự biến `scope` object thành string hoặc chấp nhận `exp` dưới dạng thời gian mili-giây nếu profile quy định NumericDate.
+This is **pseudocode**: a real JWT library must ensure safe JSON decoding, signature checking, key configuration, and profile policy enforcement. **Reject when data violates the contract**; do not convert a `scope` object into a string or accept `exp` in milliseconds if the profile mandates NumericDate.
 
-### 10.1. Kiểu JSON và duplicate keys
+### 10.1. JSON Types and Duplicate Keys
 
-Những điều dễ bị bỏ qua:
+Commonly overlooked issues:
 
-| Sai dạng | Rủi ro |
+| Malformed Input | Risk |
 | --- | --- |
-| `"exp": "1795000900"` (string) | Parser không thống nhất; không đúng NumericDate |
-| `"aud": 123` | Sai kiểu, có thể bị ép thành string ngoài ý muốn |
-| `"scope": ["orders.read"]` khi hợp đồng yêu cầu string | Thư viện A chấp nhận, dịch vụ B từ chối hoặc hiểu khác |
-| `"roles": "admin"` khi API yêu cầu mảng | Kiểm tra phần tử sai, nhầm phân quyền |
-| Cùng key `"tenant_id"` xuất hiện hai lần trong JSON | Các parser có thể chọn giá trị đầu/cuối khác nhau |
-| Claim chứa mảng/JSON lồng nhau rất lớn | Gây tốn CPU/bộ nhớ hoặc quá tải log |
+| `"exp": "1795000900"` (string) | Inconsistent parsers; violates NumericDate |
+| `"aud": 123` | Wrong type; may be coerced into a string unexpectedly |
+| `"scope": ["orders.read"]` when contract requires string | Library A accepts it, service B rejects or misinterprets it |
+| `"roles": "admin"` when API expects an array | Wrong element checks, authorization bugs |
+| Same key `"tenant_id"` appears twice in JSON | Different parsers may pick the first or last value |
+| Claim contains a huge nested array/JSON | Exhausts CPU/memory or floods logs |
 
-RFC 7519 yêu cầu tên claim trong JWT Claims Set là **duy nhất**; parser phải từ chối duplicate claim names hoặc tuân theo hành vi nhận giá trị cuối như quy tắc xử lý JSON được RFC cho phép. Về thực hành bảo mật, hệ thống nên **từ chối payload có duplicate keys** nếu thư viện hỗ trợ, nhằm tránh các thành phần diễn giải khác nhau.
+RFC 7519 requires claim names within a JWT Claims Set to be **unique**; parsers must reject duplicate claim names or follow last-value-wins behavior as permitted by RFC JSON handling rules. As a security best practice, systems should **reject payloads with duplicate keys** if the library supports doing so, avoiding divergent interpretations across components.
 
-Không dùng dữ liệu từ token **chưa xác minh** làm thông tin để quyết định quyền, kể cả `kid`/`jku` trong header. Những trường này chỉ có thể được xử lý trong **giới hạn khóa, issuer và thuật toán đã cấu hình đáng tin**.
+Never use data from an **unverified** token to make security decisions, including `kid`/`jku` in the header. Those fields may only be processed within **configured trusted keys, issuers, and algorithms**.
 
-## 11. Claims và phân quyền: scope, role, tenant không tự động tương đương
+## 11. Claims and Authorization: Scope, Role, and Tenant Are Not Equivalent
 
-Một lỗi phổ biến là lấy mọi claim có vẻ nói về quyền rồi gộp thành quyết định “allow”. Thực tế chúng có chức năng khác nhau:
+A common mistake is grabbing every claim that looks permission-related and merging them into an "allow" decision. In reality, they serve different roles:
 
-| Nguồn thông tin | Nó nói điều gì? | Nó không nói điều gì? |
+| Information Source | What Does It Say? | What Does It Not Say? |
 | --- | --- | --- |
-| `scope=orders.read` | Access token có quyền yêu cầu đọc Orders API theo hợp đồng | Không cho phép xem đơn của mọi người |
-| `roles=["manager"]` | Issuer đã gán role theo semantics của hệ thống | Không bảo đảm role còn hiệu lực hoặc có quyền ở tenant khác |
-| `tenant_id=tenant-a` | Token được ràng buộc với tenant theo hợp đồng nội bộ | Không chứng minh user được truy cập mọi object trong tenant |
-| `sub=user-42` | Chủ thể của token | Không xác minh user đã hoàn thành MFA vừa mới đây |
-| `amr=["pwd","otp"]` | OP tuyên bố phương thức xác thực theo ngữ cảnh OIDC | Không tự cấp scope `payments.refund` |
+| `scope=orders.read` | Access token is authorized to request reading the Orders API per contract | Does not allow viewing everyone's orders |
+| `roles=["manager"]` | Issuer assigned the role per system semantics | Does not guarantee the role is still active or applies in another tenant |
+| `tenant_id=tenant-a` | Token is bound to a tenant under an internal contract | Does not prove the user can access every object in the tenant |
+| `sub=user-42` | Subject of the token | Does not verify the user recently completed MFA |
+| `amr=["pwd","otp"]` | OP declared authentication methods in OIDC context | Does not by itself grant the `payments.refund` scope |
 
-**Access token** mang quyền yêu cầu thao tác tại resource server; **ID token** truyền kết quả xác thực tới OIDC client; **refresh token** dùng tại authorization server để xin token mới. JWT/opaque là cách biểu diễn, không phải loại quyền. Nếu dùng opaque token, API có thể lấy các thuộc tính tương đương từ **introspection** đáng tin, rồi vẫn phải kiểm tra quyền đối tượng.
+**Access tokens** carry authorization to request operations at a resource server; **ID tokens** convey authentication results to an OIDC client; **refresh tokens** are used at the authorization server to request new tokens. JWT/opaque is a representation format, not a permission category. With opaque tokens, an API can obtain equivalent attributes from trusted **introspection**, and must still check object-level permissions.
 
-Với hệ thống đa tenant, API nên kiểm tra ba điều kiện: **token hợp lệ cho API**, **scope/permission cho hành động**, **quan hệ của chủ thể với object/tenant tại thời điểm yêu cầu**. Không bao giờ thay thế điều kiện thứ ba bằng claim `tenant_id` do client gửi tùy ý trong query/body/header.
+In multi-tenant systems, an API should enforce three conditions: **a valid token for the API**, **scope/permission for the action**, and **the subject's relationship to the object/tenant at request time**. Never replace the third condition with an arbitrary `tenant_id` sent by the client in a query, body, or header.
 
-## 12. Privacy, tối thiểu dữ liệu và vòng đời claim
+## 12. Privacy, Data Minimization, and Claim Lifecycle
 
-Vì JWT ký thường **đọc được**, nên đưa ít thông tin nhất cần thiết vào payload. Token có thể đi qua browser, mobile app, gateway, proxy, telemetry hoặc các service; càng nhiều người nhận được token thì càng nhiều nơi có thể nhìn thấy claims.
+Because signed JWTs are typically **readable**, put the minimum necessary information in the payload. Tokens can pass through browsers, mobile apps, gateways, proxies, telemetry, or downstream services; the more places a token travels, the more places can inspect its claims.
 
-**Không đưa** mật khẩu, OTP, refresh token, API key, số giấy tờ, thông tin thanh toán hoặc dữ liệu cá nhân nhạy cảm không cần thiết vào JWT chỉ vì có chữ ký. Với claim cần bảo mật nội dung, cân nhắc **JWE**, opaque token, hoặc tra cứu dữ liệu qua backend tin cậy theo nguyên tắc tối thiểu; JWE giúp giữ bí mật payload với bên không có khóa giải mã nhưng không tự quyết định quyền hay vòng đời.
+**Do not put** passwords, OTPs, refresh tokens, API keys, government ID numbers, payment details, or unnecessary sensitive personal data into a JWT simply because it is signed. For claims requiring content confidentiality, consider **JWE**, opaque tokens, or backend lookups from a trusted store under data-minimization principles; JWE keeps the payload confidential from parties without the decryption key, though it does not decide permissions or lifecycle by itself.
 
-Những thay đổi quan trọng trong vòng đời:
+Important lifecycle changes:
 
-- **User bị khóa hoặc xóa quyền:** `roles`/`permissions` trong JWT đã cấp có thể trở nên cũ. TTL ngắn, kiểm tra policy hiện hành, denylist hoặc introspection có thể được dùng theo yêu cầu thu hồi.
-- **Email đổi:** `email` trong token có thể không còn đúng. Không dùng email làm định danh duy nhất cho phân quyền.
-- **Tenant membership đổi:** `tenant_id` và role có thể không phản ánh quan hệ hiện tại. Với thao tác nhạy cảm, phải đối chiếu dữ liệu mới.
-- **Client đổi quyền OAuth:** scope đã cấp cho token cũ có thể còn hiệu lực đến hạn nếu không có cơ chế thu hồi.
-- **Logout hoặc reset mật khẩu:** thu hồi refresh token/phiên không tự động làm mọi JWT access token tự chứa hết hiệu lực ngay; API cần chiến lược trạng thái/TTL.
+- **User locked or permissions removed:** `roles`/`permissions` in an already-issued JWT can become stale. Short TTLs, current-policy checks, denylists, or introspection can be used per revocation requirements.
+- **Email changed:** `email` in the token may no longer be accurate. Never use email as the sole identifier for authorization.
+- **Tenant membership changed:** `tenant_id` and roles may no longer reflect current relationships. For sensitive actions, check fresh data.
+- **OAuth client permissions changed:** scopes granted to older tokens may remain valid until expiration without a revocation mechanism.
+- **Logout or password reset:** revoking a refresh token/session does not automatically invalidate all self-contained JWT access tokens immediately; APIs need a state/TTL strategy.
 
-Đừng ghi JWT nguyên dạng vào log hay URL/query string. Có thể log một identifier hoặc metadata tối thiểu đã đánh giá độ nhạy cảm (issuer, audience, sự kiện validate, kết quả policy, correlation ID) mà không lộ token hoặc thông tin cá nhân ngoài nhu cầu.
+Never log raw JWTs or place them in URLs/query strings. You can log a sanitized identifier or minimal metadata (issuer, audience, validation event, policy outcome, correlation ID) without exposing the token or unnecessary personal information.
 
-### Vì sao `jti` không thay thế tính duy nhất và kiểm soát replay?
+### Why `jti` Does Not Replace Uniqueness and Replay Controls
 
-Kẻ tấn công có bản sao access token bearer hợp lệ có thể sử dụng lại nó trong thời hạn token còn được API chấp nhận. `jti` cho phép hệ thống **nhận diện** token, nhưng để **chặn replay** phải có policy và trạng thái đối chiếu phù hợp, hoặc sender-constrained token (DPoP/mTLS) ràng buộc yêu cầu với khóa/chứng chỉ. Kể cả với DPoP, hệ thống còn phải kiểm tra proof và xử lý nonce/time/replay theo profile; không chỉ đọc `cnf` rồi cho phép.
+An attacker holding a copy of a valid bearer access token can reuse it as long as the API still accepts the token. `jti` allows the system to **identify** the token, whereas **blocking replay** requires appropriate policy and state tracking, or sender-constrained tokens (DPoP/mTLS) binding requests to a key/certificate. Even with DPoP, the system must verify the proof and handle nonce/time/replay per profile—never merely read `cnf` and allow access.
 
-## 13. Case study: xung đột claim trong hệ thống nhiều API
+## 13. Case Study: Claim Collisions in a Multi-API System
 
-Giả sử công ty triển khai các dịch vụ `orders-api`, `billing-api` và `hr-api`. Đội Identity phát hành access token với claims `iss`, `sub`, `aud`, `exp`, `scope` và một số trường tự định nghĩa.
+Suppose a company deploys `orders-api`, `billing-api`, and `hr-api`. The Identity team issues access tokens with `iss`, `sub`, `aud`, `exp`, `scope`, and several custom fields.
 
-### Tình huống A: nhận nhầm role từ issuer khác
+### Scenario A: Accepting a Role from Another Issuer by Mistake
 
-`hr-api` muốn chấp nhận role `admin` của hệ thống nhân sự, nhưng nhận JWT của một issuer bên thứ ba với `roles=["admin"]`. Nếu API chỉ đọc `roles` mà không so issuer/audience và không ánh xạ hợp đồng, người dùng có thể được quyền quản trị sai. **Sửa:** validate token và issuer, chỉ dùng role từ nguồn được ủy quyền; map role rõ ràng và áp dụng policy object-level.
+`hr-api` wants to accept the HR system's `admin` role, but receives a JWT from a third-party issuer with `roles=["admin"]`. If the API reads `roles` without matching issuer/audience and mapping contracts, a user could obtain erroneous admin privileges. **Fix:** validate token and issuer, accept roles only from authorized sources, map roles explicitly, and enforce object-level policy.
 
-### Tình huống B: sai kiểu audience
+### Scenario B: Audience Type Mismatch
 
-JWT có `aud=["orders-api","billing-api"]` theo profile cho phép. Một API so sánh `claims.aud == "orders-api"` có thể từ chối nhầm. Một API khác bỏ qua `aud` lại cho phép token dành cho `hr-api`. **Sửa:** dùng thư viện/profile kiểm tra audience có thể xử lý đúng string/array và chỉ chấp nhận định danh của API mục tiêu.
+A JWT has `aud=["orders-api","billing-api"]` as allowed by the profile. One API checking `claims.aud == "orders-api"` may wrongly reject it. Another API skipping `aud` checks may accept a token meant for `hr-api`. **Fix:** use a library/profile audience check that properly handles string/array forms and only accepts the target API's identifier.
 
-### Tình huống C: namespace private trùng nhau
+### Scenario C: Colliding Private Namespaces
 
-Issuer A dùng `department=42` với ý nghĩa “mã tổ chức”; issuer B dùng `department="marketing"`. Gateway chuyển claims sang cùng đối tượng rồi code downstream thực hiện so sánh quyền sai. **Sửa:** contract theo issuer, validate kiểu dữ liệu, dùng collision-resistant name cho claims dùng liên hệ nhiều bên.
+Issuer A uses `department=42` meaning "organization code"; issuer B uses `department="marketing"`. A gateway forwards claims into the same object and downstream code runs faulty permission comparisons. **Fix:** enforce per-issuer contracts, validate data types, and use collision-resistant names for cross-system claims.
 
-### Tình huống D: quyền đã thay đổi nhưng JWT vẫn còn hạn
+### Scenario D: Permissions Changed While JWT Remains Valid
 
-Một nhân viên bị chuyển khỏi `tenant-a`, nhưng access token tự chứa vẫn có `tenant_id=tenant-a`, `roles=["manager"]`. Nếu API chỉ tin token còn hạn mà không có cơ chế áp dụng thay đổi quyền, người đó có thể tiếp tục thao tác đến `exp`. **Sửa:** TTL hợp lý, kiểm tra membership/policy hiện hành hoặc cơ chế thu hồi nhanh cho tài nguyên nhạy cảm.
+An employee is transferred out of `tenant-a`, yet their self-contained access token still has `tenant_id=tenant-a`, `roles=["manager"]`. If the API trusts any unexpired token without applying permission changes, that person can continue operating until `exp`. **Fix:** use appropriate TTLs, check current membership/policy, or apply rapid revocation for sensitive resources.
 
-### Tình huống E: ID token bị chấp nhận bởi API
+### Scenario E: ID Token Accepted by an API
 
-Client có OIDC ID token với `aud=orders-web-client` và access token có `aud=orders-api`. API vô tình kiểm tra chữ ký ID token rồi đọc `sub` để cho phép đọc dữ liệu. **Sửa:** resource server yêu cầu access token đúng token profile/type và audience; không sử dụng ID token để gọi API.
+A client holds an OIDC ID token with `aud=orders-web-client` and an access token with `aud=orders-api`. The API accidentally verifies the ID token's signature and reads `sub` to allow reading data. **Fix:** resource servers must require access tokens of the exact token profile/type and audience; never use an ID token to call an API.
 
-## 14. Bảng quyết định khi thiết kế claim mới
+## 14. Decision Table When Designing a New Claim
 
-| Câu hỏi | Nếu “có” | Hành động nên làm |
+| Question | If "Yes" | Recommended Action |
 | --- | --- | --- |
-| Một chuẩn/profile đang sử dụng đã định nghĩa claim này? | Có | Dùng đúng tên, kiểu và semantics của chuẩn |
-| Claim chỉ phục vụ 1–2 service nội bộ có cùng hợp đồng? | Có | Private claim có thể phù hợp; ghi contract |
-| Claim cần chia sẻ qua nhiều đội, đối tác hoặc issuers? | Có | Xem xét IANA registration hoặc collision-resistant namespace |
-| Giá trị chứa thông tin cá nhân/nhạy cảm? | Có | Loại bỏ nếu không cần; cân nhắc opaque/JWE/backend lookup |
-| Claim sẽ dùng cho phân quyền? | Có | Xác định issuer tin cậy, audience, TTL và policy trên object |
-| Giá trị có thể thay đổi nhanh như role/membership? | Có | Tránh coi claim là trạng thái vĩnh viễn; thiết kế TTL/revocation/tra cứu |
-| Tên claim có thể bị hiểu khác ở hệ thống khác? | Có | Định danh namespace, schema, version và kiểm tra chặt |
+| Does an active standard/profile already define this claim? | Yes | Use the exact name, type, and semantics of the standard |
+| Does the claim only serve 1–2 internal services sharing a contract? | Yes | A private claim may be suitable; document the contract |
+| Must the claim be shared across teams, partners, or issuers? | Yes | Consider IANA registration or a collision-resistant namespace |
+| Does the value contain personal/sensitive information? | Yes | Omit if unnecessary; consider opaque/JWE/backend lookup |
+| Will the claim be used for authorization? | Yes | Define trusted issuer, audience, TTL, and object-level policy |
+| Can the value change rapidly like role/membership? | Yes | Avoid treating the claim as permanent state; design TTL/revocation/lookup |
+| Could the claim name be interpreted differently elsewhere? | Yes | Define namespace, schema, version, and strict validation |
 
-Trước khi xuất bản một hợp đồng claim, nên ghi lại **tên canonical, owner, kiểu JSON, ý nghĩa, giá trị hợp lệ, nguồn phát hành, audience, quy tắc bắt buộc/tùy chọn, thay đổi phiên bản, chính sách lỗi và bảo mật dữ liệu**. Đặt tên chuẩn là bước đầu; quản lý hợp đồng mới giúp các service không hiểu sai token.
+Before publishing a claim contract, document its **canonical name, owner, JSON type, meaning, valid values, authorized issuers, audiences, required/optional rules, versioning, error policy, and data security**. Standardizing the name is step one; managing the contract keeps services from misinterpreting tokens.
 
-## 15. Những hiểu nhầm cần loại bỏ
+## 15. Misconceptions to Eliminate
 
-| Hiểu nhầm | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “Registered claim là bắt buộc trong mọi JWT.” | RFC 7519 `4.1 định nghĩa bảy tên; profile ứng dụng quyết định claim nào bắt buộc. |
-| “Claim nào có trong IANA cũng thuộc bảy `4.1.” | IANA còn có claims từ các chuẩn mở rộng; phải phân biệt phạm vi. |
-| “Public claim nghĩa là giá trị không nhạy cảm.” | Public mô tả không gian tên, không đánh giá độ nhạy cảm của dữ liệu. |
-| “Private claim không dùng để phân quyền được.” | Có thể dùng theo hợp đồng đáng tin, nhưng phải validate và kiểm tra object policy. |
-| “`roles=["admin"]` là chuẩn chung giữa mọi nhà cung cấp.” | Ý nghĩa role phụ thuộc issuer và hợp đồng. |
-| “`sub` luôn là ID người dùng toàn cầu.” | Subject thường có phạm vi issuer; với S2S có thể không phải con người. |
-| “`iat` mới có nghĩa người dùng vừa MFA.” | `iat` là thời điểm token phát hành, khác `auth_time` OIDC. |
-| “JWT ký có payload bí mật.” | JWS không mã hóa payload; ai giữ token có thể đọc claims. |
-| “Có `jti` là token không bị phát lại.” | Cần policy/trạng thái hoặc bằng chứng ràng buộc người gửi. |
-| “Có scope đọc là được đọc mọi dữ liệu.” | API còn phải kiểm tra owner, tenant và policy tài nguyên. |
+| "Registered claims are mandatory in every JWT." | RFC 7519 Section 4.1 defines seven names; application profiles decide which claims are required. |
+| "Any claim in IANA belongs to the seven Section 4.1 claims." | IANA also lists claims from extension standards; distinguish the scopes. |
+| "Public claim means the value is non-sensitive." | Public describes the namespace, not the sensitivity of the data. |
+| "Private claims cannot be used for authorization." | They can be used under a trusted contract, but must be validated and paired with object policy. |
+| "`roles=["admin"]` is a universal standard across providers." | Role meaning depends on the issuer and contract. |
+| "`sub` is always a global user ID." | Subject is typically issuer-scoped; in S2S flows it may not be a human. |
+| "A fresh `iat` means the user just completed MFA." | `iat` is token issuance time, distinct from OIDC `auth_time`. |
+| "A signed JWT has a secret payload." | JWS does not encrypt the payload; anyone holding the token can read its claims. |
+| "Having `jti` prevents the token from being replayed." | Policy/state or sender-constrained proof is required. |
+| "Having a read scope grants access to read all data." | The API must still check owner, tenant, and resource policy. |
 
-## 16. Checklist review JWT claims
+## 16. JWT Claims Review Checklist
 
-Khi triển khai issuer, gateway hoặc resource server:
+When implementing an issuer, gateway, or resource server:
 
-1. **Token loại gì?** JWT access token, OIDC ID token hay một loại token nghiệp vụ khác? Audience và verifier có đúng không?
-2. **Nguồn định nghĩa claim nào?** Bảy registered RFC 7519, chuẩn mở rộng/IANA, public namespace hay private contract?
-3. **Kiểu và ngữ nghĩa có cố định không?** `aud` string/array, thời gian NumericDate, scope string, role kiểu đã thống nhất?
-4. **Issuer có đáng tin không?** Chữ ký, thuật toán allowlist, JWKS đã cấu hình, `iss` chính xác, chống token confusion?
-5. **Audience có chính xác không?** API chỉ nhận token dành cho nó, không dùng ID token để thay access token?
-6. **Thời hạn có hợp lý không?** `exp`, `nbf`, `iat`, TTL tối đa, clock skew và xử lý token hết hạn?
-7. **Custom claims có được kiểm soát không?** Namespace, owner, định dạng, giá trị, version và fallback khi thiếu?
-8. **Claims quyền có đủ điều kiện không?** Đã đối chiếu scope/role với object policy, tenant và dữ liệu hiện hành chưa?
-9. **Token có lộ dữ liệu không?** JWT ký có chứa secret, email/PII không cần thiết hay token được ghi log/URL?
-10. **Thu hồi và replay đã có chiến lược?** Logout, đổi role, mất token, `jti` và sender-constrained proof được xử lý theo chính sách?
-11. **Kiểm thử âm tính đã đủ chưa?** Sai issuer, sai audience, token type, duplicate keys, sai kiểu, hết hạn, custom claim lạ, thiếu quyền và sai tenant?
+1. **What token type is it?** JWT access token, OIDC ID token, or another business token type? Are audience and verifier correct?
+2. **What is the claim definition source?** Seven RFC 7519 registered claims, extension standard/IANA, public namespace, or private contract?
+3. **Are types and semantics fixed?** `aud` string/array, NumericDate timestamps, space-delimited scope string, agreed role types?
+4. **Is the issuer trusted?** Signature, algorithm allowlist, configured JWKS, exact `iss`, anti-token-confusion?
+5. **Is the audience exact?** Does the API only accept tokens intended for it, never treating an ID token as an access token?
+6. **Are lifetimes reasonable?** `exp`, `nbf`, `iat`, max TTL, clock skew, and expired-token handling?
+7. **Are custom claims controlled?** Namespace, owner, format, values, version, and missing-claim fallback?
+8. **Are authorization claims sufficiently constrained?** Are scope/roles cross-checked with object policy, tenant, and current data?
+9. **Does the token leak data?** Does a signed JWT contain secrets, unnecessary email/PII, or get logged in logs/URLs?
+10. **Is there a strategy for revocation and replay?** Logout, role changes, token loss, `jti`, and sender-constrained proof handled per policy?
+11. **Are negative tests thorough?** Wrong issuer, wrong audience, wrong token type, duplicate keys, wrong types, expired tokens, unknown custom claims, missing permissions, and wrong tenant?
 
-**Kết luận của bài:** registered, public và private là **cách phân loại tên claim**, không phải các mức đặc quyền. API phải hiểu đúng contract của từng tên, **xác minh JWT trước khi tin giá trị**, giới hạn audience/thời hạn/quyền và luôn kiểm tra chính sách với tài nguyên thực tế. Khi đó, claims mới hỗ trợ mô hình tin cậy của OAuth 2.0/OIDC thay vì trở thành nguồn nhầm lẫn và leo thang quyền.
+**Lesson conclusion:** registered, public, and private are **claim name categories**, not privilege levels. APIs must understand each name's contract, **verify the JWT before trusting values**, restrict audience/lifetime/permissions, and always enforce policy against actual resources. Only then do claims support the OAuth 2.0/OIDC trust model instead of becoming a source of confusion and privilege escalation.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `4.1 Registered Claim Names, `4.2 Public Claim Names, `4.3 Private Claim Names, NumericDate và validation.
-- [IANA — JSON Web Token Claims Registry](https://www.iana.org/assignments/jwt/jwt.xhtml): danh sách tên claim đã đăng ký và tham chiếu đặc tả.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm tra thuật toán, loại token, issuer/audience, cross-JWT confusion.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token và các claims liên quan OAuth.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): mô hình ủy quyền và scope.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): định danh tài nguyên đích.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): tra cứu metadata/trạng thái access token.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): liên kết token với khóa người gửi.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): thực hành bảo mật OAuth.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `auth_time`, `amr`, `acr`, `nonce` và quy tắc ID token.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Section 4.1 Registered Claim Names, Section 4.2 Public Claim Names, Section 4.3 Private Claim Names, NumericDate, and validation.
+- [IANA — JSON Web Token Claims Registry](https://www.iana.org/assignments/jwt/jwt.xhtml): list of registered claim names and specification references.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): checking algorithms, token types, issuer/audience, cross-JWT confusion.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and OAuth-related claims.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization model and scope.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): target resource identification.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): looking up access token metadata/state.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): binding tokens to sender keys.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth security practices.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `auth_time`, `amr`, `acr`, `nonce`, and ID token rules.

@@ -1,113 +1,113 @@
-# Sinh mã dự phòng cho khôi phục tài khoản
+# Backup code generation for account recovery
 
-Chủ đề **Backup code generation** thuộc chương **Backup Code Recovery**.
+The **Backup code generation** topic belongs to the **Backup Code Recovery** chapter.
 
-Mã dự phòng là bí mật được cấp trước để người dùng có thể thực hiện một bước xác thực hoặc khôi phục khi không còn dùng được phương tiện thông thường. Chúng có thể giúp xử lý việc mất ứng dụng MFA, passkey hoặc thiết bị xác thực, tùy chính sách của sản phẩm. Người giữ một mã hợp lệ có thể nhận được quyền nhạy cảm, nên việc sinh mã phải được xem là phát hành thông tin xác thực.
+Backup codes are pre-issued secrets that allow a user to complete an authentication or recovery step when their regular method is no longer usable. They can help handle the loss of an MFA app, passkey, or authentication device, depending on product policy. Because anyone holding a valid code may obtain sensitive privileges, code generation must be treated as credential issuance.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, sinh mã dự phòng cần kết hợp độ khó đoán, cấp quyền phát hành, lưu trữ an toàn, vòng đời dùng một lần và ràng buộc với luồng khôi phục. Một chuỗi trông ngẫu nhiên chưa đủ nếu ai có session cũ cũng được cấp bộ mã mới hoặc bộ cũ vẫn được chấp nhận sau khi đã thay thế.
+Within the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, backup code generation must combine unpredictability, issuance authorization, secure storage, a single-use lifecycle, and binding to the recovery flow. A random-looking string is insufficient if anyone with an old session can issue a new set or if the old set continues to be accepted after replacement.
 
-## 1. Xác định quyền mà mã dự phòng đại diện
+## 1. Define the privilege that a backup code represents
 
-Trước khi chọn độ dài hay cách định dạng, cần trả lời: mã dùng để làm gì?
+Before choosing a length or format, answer: what is the code used for?
 
-| Cách sử dụng | Ý nghĩa | Điều cần quy định |
+| Usage | Meaning | What must be specified |
 | --- | --- | --- |
-| Thay một bước MFA trong lần đăng nhập | Mã đóng vai trò bằng chứng dự phòng | Các điều kiện đăng nhập khác vẫn phải được kiểm tra theo chính sách |
-| Bắt đầu luồng thay yếu tố đã mất | Mã cho phép chuyển sang một tiến trình khôi phục | Cần giới hạn quyền, thời hạn luồng và hành động được phép |
-| Khôi phục tài khoản không dùng mật khẩu | Mã có thể là một bằng chứng quan trọng của quyền khôi phục | Không tự giả định còn một mật khẩu để làm lớp bảo vệ khác |
-| Phát hành lại bộ mã dự phòng | Đây là thao tác tạo thêm bí mật cho tương lai | Không mặc nhiên cho phép chỉ vì một mã cũ vừa được chấp nhận |
+| Replacing an MFA step during sign-in | The code acts as fallback proof | Other sign-in conditions must still be checked per policy |
+| Starting a lost-factor replacement flow | The code allows transitioning into a recovery process | Privileges, flow expiration, and allowed actions must be restricted |
+| Passwordless account recovery | The code can be an important piece of recovery proof | Do not implicitly assume a password still exists as another protection layer |
+| Reissuing a backup code set | This creates new secrets for future use | Do not automatically allow it just because one old code was recently accepted |
 
-Một mã dự phòng không tự đủ cho mọi hành động. Sản phẩm phải quy định rõ mã có thể thay yếu tố nào, có cần bằng chứng khác hay không và khi nào cần đánh giá rủi ro bổ sung.
+A single backup code is not inherently sufficient for every action. The product must explicitly specify which factors a code can replace, whether additional proof is needed, and when extra risk evaluation is required.
 
-Mã là bí mật mang quyền: người có mã có thể là chủ tài khoản, người được chủ tài khoản chia sẻ nhầm hoặc kẻ đã đánh cắp bản lưu. Mã đúng chứng minh bên yêu cầu biết bí mật đã được cấp, không tự chứng minh danh tính pháp lý. Mã cũng có thể bị lừa lấy theo thời gian thực, nên không được coi là cơ chế chống phishing chỉ vì nó chỉ dùng một lần.
+A code is a privilege-bearing secret: the holder may be the account owner, someone with whom the owner mistakenly shared it, or an attacker who stole the saved copy. A valid code proves the requester knows the issued secret; it does not by itself prove legal identity. Codes can also be phished in real time, so they must not be considered phishing-resistant merely because they are single-use.
 
-## 2. Đặc tính của một bộ mã được sinh đúng
+## 2. Properties of a properly generated code set
 
-Một thiết kế cần giữ được những thuộc tính sau:
+A design needs to preserve the following properties:
 
-1. Mỗi mã có đủ độ khó đoán cho mức quyền được cấp và tổng số lần thử có thể xảy ra.
-2. Mã được sinh bằng nguồn ngẫu nhiên phù hợp cho mật mã, không từ dữ liệu dễ đoán của tài khoản.
-3. Các mã trong một bộ không trùng nhau và không suy ra được từ mã khác đã biết.
-4. Mã được gắn với tài khoản, bộ phát hành và trạng thái phía máy chủ.
-5. Mỗi mã chỉ được tiêu thụ một lần theo cơ chế nguyên tử.
-6. Người dùng nhận mã qua một luồng được bảo vệ; log và hệ thống phân tích không nhận bản rõ.
-7. Phát hành thay thế làm rõ bộ nào đang hoạt động và bộ nào đã bị thu hồi.
+1. Each code has sufficient unpredictability for the privilege level granted and the maximum possible number of guesses.
+2. Codes are generated using a cryptographically suitable random source, not from predictable account data.
+3. Codes within a set are distinct and cannot be derived from other known codes.
+4. Codes are bound to the account, the issued batch, and server-side state.
+5. Each code is consumed only once via an atomic mechanism.
+6. The user receives the codes over a protected flow; logs and analytics systems never receive plaintext.
+7. Replacement issuance makes clear which batch is active and which batch has been revoked.
 
-Một mã dự phòng thường sống lâu hơn OTP gửi qua SMS hoặc email. Điều này giúp người dùng lưu để dùng khi cần, nhưng cũng khiến bản sao bị lộ có giá trị trong thời gian dài. Thời hạn hết hiệu lực và điều kiện thu hồi phải là quyết định rõ ràng của sản phẩm.
+Backup codes typically live longer than OTPs sent via SMS or email. This lets users store them until needed, but it also means a leaked copy remains valuable for a long time. Expiration periods and revocation conditions must be explicit product decisions.
 
-## 3. Chọn entropy, độ dài và số lượng mã
+## 3. Choosing entropy, length, and number of codes
 
-Nếu mỗi ký tự được chọn đều, độc lập theo giả định mật mã, từ một bảng có `A` ký tự và mã có `L` ký tự, số giá trị có thể có là:
+If each character is chosen uniformly and independently under cryptographic assumptions from an alphabet of `A` characters and the code has `L` characters, the number of possible values is:
 
 ```text
 N = A^L
 H = log2(N) = L * log2(A)
 ```
 
-`H` là số bit entropy của phần bí mật. Bảng minh họa:
+`H` is the number of bits of entropy in the secret portion. Illustrative table:
 
-| Dạng phần bí mật | Không gian giá trị | Entropy xấp xỉ |
+| Secret portion format | Value space | Approximate entropy |
 | --- | --- | --- |
-| 6 chữ số thập phân | 10^6 | 19,9 bit |
-| 8 chữ số thập phân | 10^8 | 26,6 bit |
-| 12 ký tự chọn đều từ 32 ký tự | 32^12 | 60 bit |
-| 20 ký tự chọn đều từ 32 ký tự | 32^20 | 100 bit |
-| 16 byte ngẫu nhiên đều | 2^128 | 128 bit |
+| 6 decimal digits | 10^6 | 19.9 bits |
+| 8 decimal digits | 10^8 | 26.6 bits |
+| 12 characters uniformly chosen from 32 characters | 32^12 | 60 bits |
+| 20 characters uniformly chosen from 32 characters | 32^20 | 100 bits |
+| 16 uniform random bytes | 2^128 | 128 bits |
 
-Đây là so sánh để thiết kế, không phải một mức tối thiểu chung cho mọi sản phẩm. Không thể chỉ đếm ký tự hiển thị: dấu gạch nối, tiền tố, số thứ tự và checksum không tạo thêm entropy bí mật nếu chúng được suy ra công khai.
+This is a comparison for design purposes, not a universal minimum for every product. You cannot simply count displayed characters: hyphens, prefixes, sequence numbers, and checksums add no secret entropy if they can be publicly inferred.
 
-### Có nhiều mã hợp lệ thì rủi ro thay đổi thế nào?
+### How does risk change when multiple valid codes exist?
 
-Giả sử một tài khoản còn `m` mã hợp lệ khác nhau, mỗi mã được chọn đều trong không gian `N`, và kẻ tấn công có tối đa `q` phép đoán. Một cận trên đơn giản là:
-
-```text
-P(đoán trúng ít nhất một mã) <= min(1, q * m / N)
-```
-
-Với thiết kế minh họa có 10 mã, mỗi mã 100 bit và một triệu phép đoán:
+Suppose an account has `m` distinct valid codes remaining, each chosen uniformly from a space of size `N`, and an attacker has at most `q` guesses. A simple upper bound is:
 
 ```text
-P <= 1.000.000 * 10 / 2^100
-  xấp xỉ 7,9 * 10^-24
+P(guessing at least one code) <= min(1, q * m / N)
 ```
 
-Công thức chỉ xét đoán mã dưới các giả định trên. Nó không bao phủ việc đánh cắp mã, lỗi cấp quyền, lộ trình duyệt hoặc bỏ qua kiểm tra trạng thái. Dịch vụ vẫn phải giới hạn thử để chống lạm dụng và bảo vệ tài nguyên.
+In an illustrative design with 10 codes of 100 bits each and one million guesses:
 
-Mười mã 100 bit không có nghĩa một lần khôi phục được bảo vệ bằng 1.000 bit: kẻ tấn công thường chỉ cần trúng một mã. Càng nhiều mã hoạt động, càng nhiều bí mật có thể bị lộ và càng nhiều giá trị được chấp nhận.
+```text
+P <= 1,000,000 * 10 / 2^100
+  approximately 7.9 * 10^-24
+```
 
-## 4. Định dạng dễ đọc mà giữ nguyên độ khó đoán
+This formula only considers guessing under the assumptions above. It does not cover code theft, authorization bugs, browser exposure, or bypassed state checks. The service must still enforce attempt limits to prevent abuse and protect resources.
 
-Một lựa chọn minh họa là bảng 32 ký tự:
+Ten 100-bit codes do not mean a recovery attempt is protected by 1,000 bits: an attacker usually only needs to hit one code. The more active codes exist, the more secrets can be leaked and the more values are accepted.
+
+## 4. Readable formatting while preserving unpredictability
+
+An illustrative choice is a 32-character alphabet:
 
 ```text
 0123456789ABCDEFGHJKMNPQRSTVWXYZ
 ```
 
-Bảng này bỏ một số chữ dễ gây nhầm khi đọc. Sinh 20 ký tự rồi chia thành năm nhóm bốn ký tự:
+This alphabet omits several letters easily confused when read. Generating 20 characters and splitting them into five groups of four yields:
 
 ```text
 9G2M-7Q4R-D6NX-3V8T-K5WP
 ```
 
-Chuỗi trên chỉ là ví dụ trong tài liệu, không được dùng làm mã thật. Sau khi bỏ dấu phân nhóm, phần bí mật có 20 ký tự, tương ứng 100 bit nếu được sinh đúng.
+The string above is only a documentation example, not a real code to be used. After removing group separators, the secret portion has 20 characters, corresponding to 100 bits if properly generated.
 
-Quy tắc chuẩn hóa cần được định nghĩa trước và áp dụng giống nhau khi sinh verifier và khi xác minh. Ví dụ:
+Normalization rules must be defined upfront and applied identically during verifier generation and verification. For example:
 
-- Chấp nhận chữ cái ASCII hoa hoặc thường và chuyển về dạng hoa theo quy tắc ổn định.
-- Bỏ dấu gạch nối ASCII và khoảng trắng ASCII nếu giao diện có chủ đích hỗ trợ.
-- Sau chuẩn hóa, yêu cầu đúng 20 ký tự thuộc bảng đã chọn.
-- Không tự thay mọi ký tự Unicode có hình dạng giống nhau thành một ký tự hợp lệ.
-- Không cắt bớt một chuỗi quá dài để làm nó khớp độ dài cần thiết.
+- Accept uppercase or lowercase ASCII letters and convert to uppercase using a stable rule.
+- Strip ASCII hyphens and ASCII spaces if the UI intentionally supports them.
+- After normalization, require exactly 20 characters belonging to the chosen alphabet.
+- Do not automatically map arbitrary visually similar Unicode characters to a valid character.
+- Do not truncate an overly long string to force it to match the required length.
 
-Có thể chọn ánh xạ các ký tự dễ nhầm nếu sản phẩm cần, nhưng phải thiết kế và kiểm thử quy tắc đó rõ ràng. Không âm thầm thêm nhiều cách diễn giải khác nhau ở các endpoint.
+You may choose to map visually confusable characters if the product requires it, but that rule must be explicitly designed and tested. Never silently add different interpretations across different endpoints.
 
-Nếu thêm checksum để phát hiện lỗi nhập, cần tách phần checksum khỏi phần bí mật trong phép tính entropy. Checksum giúp phát hiện sai sót; nó không chứng minh người nhập có quyền sở hữu tài khoản.
+If adding a checksum to detect typos, separate the checksum from the secret portion in entropy calculations. A checksum detects input mistakes; it does not prove the person entering it owns the account.
 
-## 5. Nguồn ngẫu nhiên và ví dụ Java
+## 5. Randomness source and Java example
 
-Không sinh mã bằng thời gian hiện tại, số điện thoại, ID tài khoản, bộ đếm hoặc hàm băm của các giá trị đó. Không dùng bộ sinh dành cho mô phỏng như `java.util.Random` hay `Math.random()` để phát hành bí mật khôi phục.
+Never generate codes from the current time, phone number, account ID, counter, or a hash of those values. Never use simulation-oriented generators like `java.util.Random` or `Math.random()` to issue recovery secrets.
 
-Ví dụ sau dùng `SecureRandom` để sinh từng ký tự đều trong bảng 32 ký tự. Nó chỉ minh họa phần sinh và định dạng trong bộ nhớ; chưa bao gồm cấp quyền, lưu trữ, kích hoạt hoặc xác minh mã.
+The following example uses `SecureRandom` to generate each character uniformly from the 32-character alphabet. It only illustrates in-memory generation and formatting; it does not include authorization, storage, activation, or code verification.
 
 ```java
 import java.security.SecureRandom;
@@ -154,19 +154,19 @@ public final class BackupCodeGenerator {
 }
 ```
 
-`nextInt(bound)` cung cấp cách chọn chỉ số phù hợp cho bảng ký tự. Với những cách tự ánh xạ số ngẫu nhiên sang bảng có kích thước khác, cần tránh modulo bias: một số ký tự có thể được chọn thường xuyên hơn nếu phép ánh xạ không đều.
+`nextInt(bound)` provides an appropriate way to select indices for the character alphabet. With custom approaches that map random numbers to a different-sized alphabet, avoid modulo bias: some characters may be chosen more frequently if the mapping is non-uniform.
 
-Không tự đặt seed của bộ sinh bằng một giá trị dễ đoán. Không dùng một seed cố định trong môi trường thật để tiện kiểm thử. Cũng không rút ngắn tùy ý UUID hoặc một chuỗi có cấu trúc rồi mặc định phần còn lại có đủ entropy.
+Do not manually seed the generator with a predictable value. Do not use a fixed seed in production for testing convenience. Also do not arbitrarily truncate a UUID or structured string and assume the remainder has enough entropy.
 
-`LinkedHashSet` loại mã trùng trong bộ đang sinh. Nếu trùng, vòng lặp sinh thêm một mã mới. Với 10 mã trong không gian `2^100`, xác suất trùng ngẫu nhiên đã rất nhỏ, nhưng việc giữ ràng buộc không trùng vẫn giúp mô hình dữ liệu rõ ràng.
+`LinkedHashSet` eliminates duplicate codes within the batch being generated. If a collision occurs, the loop generates another code. With 10 codes in a `2^100` space, random collision probability is already tiny, yet keeping the uniqueness constraint keeps the data model clean.
 
-Giới hạn 20 mã trong ví dụ chỉ là giới hạn của thành phần minh họa. Nó không thay thế giới hạn số bộ đang hoạt động hoặc tốc độ phát hành theo tài khoản. Các chuỗi Java được tạo ra cũng không có bảo đảm xóa sạch khỏi bộ nhớ chỉ bằng cách bỏ tham chiếu; cần giảm thời gian tồn tại và tránh sao chép chúng sang log hoặc công cụ chẩn đoán.
+The 20-code limit in the example is solely a limit of this illustrative component. It does not replace limits on the number of active batches or the issuance rate per account. Created Java strings also offer no guarantee of being wiped from memory merely by dropping references; minimize their lifetime and avoid copying them into logs or diagnostic tools.
 
-## 6. Lưu verifier thay cho bản rõ
+## 6. Storing verifiers instead of plaintext
 
-Sau khi chuyển mã cho người dùng, hệ thống thường chỉ cần kiểm tra mã được nhập có khớp một mã hợp lệ hay không. Không cần lưu bản rõ lâu dài để hiển thị lại.
+Once codes are delivered to the user, the system generally only needs to check whether a submitted code matches a valid code. There is no need to retain plaintext long-term for redisplay.
 
-Với mã được sinh ngẫu nhiên có entropy cao, một digest mật mã thích hợp có thể dùng làm verifier. Cần ràng buộc tài khoản và bộ mã để tránh dùng lẫn ngữ cảnh. Một lựa chọn có khóa là:
+For randomly generated codes with high entropy, an appropriate cryptographic digest can serve as a verifier. Bind the account and code batch to prevent cross-context reuse. One keyed option is:
 
 ```text
 verifier = HMAC(
@@ -175,17 +175,17 @@ verifier = HMAC(
 )
 ```
 
-`encode` phải không mơ hồ, chẳng hạn mã hóa có độ dài từng trường. Khóa HMAC cần được quản lý tách khỏi dữ liệu verifier, có phân quyền và định danh phiên bản. Nếu không dùng HMAC, cần chọn thiết kế digest phù hợp với entropy thực tế và mô hình đe dọa; một hash nhanh không biến mã ngắn, dễ đoán thành bí mật mạnh.
+`encode` must be unambiguous, such as length-prefixed encoding of each field. The HMAC key must be managed separately from verifier data, with access controls and version identifiers. If not using HMAC, choose a digest design suited to the actual entropy and threat model; a fast hash does not turn a short, guessable code into a strong secret.
 
-Khi dữ liệu chỉ có verifier, kẻ đọc cơ sở dữ liệu không nhận ngay danh sách mã rõ. Tuy vậy, vẫn phải bảo vệ cơ sở dữ liệu, trạng thái tiêu thụ và khóa của hệ thống. Kẻ có quyền sửa trạng thái hoặc bỏ qua xác minh có thể gây hậu quả mà việc băm mã không giải quyết được.
+When data contains only verifiers, someone reading the database does not immediately receive a plaintext code list. Still, the database, consumption state, and system keys must be protected. Someone with permission to alter state or bypass verification can cause damage that code hashing cannot prevent.
 
-Nếu dùng HMAC, việc luân chuyển khóa cần được lập kế hoạch. Không thể tính lại toàn bộ verifier dưới khóa mới chỉ từ verifier cũ khi không còn mã rõ. Có thể cần giữ khóa cũ cho những bộ còn hiệu lực trong thời gian được phép hoặc yêu cầu phát hành bộ thay thế theo quy trình. Không hạ toàn bộ bộ mã xuống trạng thái lỗi để rồi bỏ qua kiểm tra.
+If HMAC is used, key rotation must be planned. All verifiers cannot be recomputed under a new key from old verifiers alone once plaintext is gone. It may be necessary to retain old keys for still-valid batches during a permitted window or require issuing replacement batches through a controlled workflow. Never downgrade all code batches into an error state and bypass verification.
 
-Với bộ nhỏ, ứng dụng có thể kiểm tra các verifier trong phạm vi tài khoản bằng primitive so sánh phù hợp. Nếu dùng chỉ mục để tra cứu, vẫn cần kiểm soát phạm vi và phản hồi để tránh lộ thông tin không cần thiết. Không cung cấp API công khai cho biết một mã có thuộc tài khoản nào hay không.
+For small batches, the application can check verifiers within the account scope using an appropriate comparison primitive. If using an index for lookups, still control scope and responses to avoid leaking unnecessary information. Do not provide a public API indicating which account a code belongs to.
 
-## 7. Mô hình dữ liệu của bộ mã
+## 7. Data model for a code batch
 
-Một mô hình khái niệm có thể gồm:
+A conceptual model might include:
 
 ```text
 BackupCodeBatch
@@ -220,145 +220,145 @@ BackupCodeIssuance
   state
 ```
 
-Trạng thái bộ mã có thể là `PENDING`, `ACTIVE`, `REVOKED` hoặc `EXPIRED`. Trạng thái từng mã có thể là `UNUSED` hoặc `USED`; một mã chưa dùng trong bộ đã thu hồi vẫn không hợp lệ.
+Batch status can be `PENDING`, `ACTIVE`, `REVOKED`, or `EXPIRED`. Individual code status can be `UNUSED` or `USED`; an unused code inside a revoked batch is still invalid.
 
-Hệ thống phải kiểm tra đồng thời trạng thái bộ và trạng thái mã. Chỉ kiểm tra `usedAt` trống sẽ vô tình chấp nhận lại mã chưa dùng từ một bộ cũ.
+The system must check both batch status and code status simultaneously. Checking only that `usedAt` is null would inadvertently accept unused codes from an old batch.
 
-`codeId`, `batchId` hoặc số thứ tự của mã là định danh quản lý, không phải phần entropy bí mật nếu chúng công khai. Không dùng ID bản ghi làm chính mã dự phòng.
+`codeId`, `batchId`, or a code's sequence number are management identifiers, not secret entropy if they are exposed. Never use record IDs as the backup codes themselves.
 
-## 8. Cấp quyền phát hành mã
+## 8. Authorizing code issuance
 
-Endpoint sinh hoặc thay bộ mã là một endpoint nhạy cảm. Một session có thể đủ để đọc nội dung thông thường nhưng chưa chắc đủ để phát hành bí mật cho những lần khôi phục sau.
+The endpoint that generates or replaces a code batch is sensitive. A session sufficient for reading ordinary content is not necessarily sufficient for issuing secrets for future recoveries.
 
-Trước khi sinh, máy chủ cần kiểm tra quyền hiện tại, độ mới của lần xác thực, mức bảo đảm phù hợp, chống giả mạo request và tín hiệu rủi ro. Có thể yêu cầu xác thực lại bằng yếu tố còn hoạt động hoặc một quyền khôi phục được cấp rõ cho thao tác phát hành mã.
+Before generating, the server needs to verify current permissions, authentication recency, appropriate assurance level, request forgery protection, and risk signals. It may require re-authentication with an active factor or a recovery privilege explicitly granted for code issuance.
 
-Không để client tự chọn tài khoản đích hoặc khai rằng MFA đã hoàn tất. Máy chủ lấy tài khoản và thông tin xác thực từ ngữ cảnh đáng tin cậy. Không cho một token chỉ được đặt lại mật khẩu tự sinh bộ mã dự phòng nếu phạm vi đó chưa được phép.
+Do not let the client choose the target account or assert that MFA was completed. The server derives the account and authentication context from trusted state. Do not let a password-reset-only token generate a backup code set if that scope is not permitted.
 
-Đặc biệt, một mã dự phòng dùng để vượt qua một lần đăng nhập không nên mặc nhiên cho phép phát ngay vô hạn mã mới. Nếu sản phẩm cho phép phát lại sau khôi phục, cần quy định rõ điều kiện, bằng chứng còn lại và kiểm soát session cho nhánh đó.
+In particular, a backup code used to pass a single sign-in should not automatically permit generating unlimited new codes immediately. If the product allows reissuance after recovery, it must clearly define conditions, remaining proof, and session controls for that branch.
 
-Giới hạn phát hành theo tài khoản, luồng và nguồn yêu cầu giúp chống lạm dụng. Nhưng không được thu hồi bộ mã đang hoạt động chỉ vì có một yêu cầu phát hành chưa được cấp quyền; người lạ có thể lợi dụng điều đó để làm mất đường dự phòng của nạn nhân.
+Rate-limiting issuance by account, flow, and request source helps prevent abuse. However, never revoke an active code set merely because an unauthorized issuance request occurred; a stranger could exploit that to destroy the victim's fallback path.
 
-## 9. Phát hành, trình bày và kích hoạt nhất quán
+## 9. Consistent issuance, presentation, and activation
 
-Có hai cách phổ biến cần phân biệt:
+Two common approaches should be distinguished:
 
-| Cách phát hành | Thời điểm bộ mới có hiệu lực | Vấn đề cần xử lý |
+| Issuance approach | When the new batch becomes valid | Issue to handle |
 | --- | --- | --- |
-| Kích hoạt ngay khi tạo | Trong transaction phát hành | Nếu phản hồi bị mất, người dùng có thể không nhận được bộ vừa thay thế |
-| Tạo bộ chờ rồi xác nhận kích hoạt | Sau thao tác xác nhận có cấp quyền | Phải bảo vệ bộ chờ, thời hạn và thao tác chuyển đổi |
+| Activate immediately on creation | Within the issuance transaction | If the response is lost, the user may never receive the batch that just replaced the old one |
+| Create a pending batch then confirm activation | After an authorized confirmation action | Must protect the pending batch, its expiration, and the switchover operation |
 
-Thiết kế minh họa trong bài dùng cách thứ hai: tối đa một bộ `ACTIVE` và một bộ `PENDING` cho mỗi tài khoản, với quy tắc thay thế rõ ràng.
+The illustrative design in this lesson uses the second approach: at most one `ACTIVE` batch and one `PENDING` batch per account, with explicit replacement rules.
 
-### Giai đoạn tạo bộ chờ
+### Pending batch creation phase
 
-1. Xác minh quyền phát hành và tạo ngữ cảnh có thời hạn.
-2. Sinh các mã trong bộ nhớ, tạo verifier và lưu bộ `PENDING` cùng các bản ghi mã.
-3. Gắn bộ chờ với tài khoản, trình duyệt, quyền phát hành và phiên bản bộ đang hoạt động.
-4. Chỉ sau khi lưu thành công, trả mã rõ qua phản hồi được bảo vệ cho đúng ngữ cảnh.
-5. Không chấp nhận các mã trong bộ chờ ở endpoint khôi phục.
+1. Verify issuance authorization and create a time-bounded context.
+2. Generate codes in memory, compute verifiers, and persist the `PENDING` batch along with code records.
+3. Bind the pending batch to the account, browser, issuance authorization, and active batch version.
+4. Only after saving succeeds, return the plaintext codes in a protected response for the right context.
+5. Do not accept codes from a pending batch at recovery endpoints.
 
-Chỉ lưu verifier lâu dài. Nếu mô hình chỉ lưu verifier và phản hồi chứa mã bị mất, máy chủ không thể hiển thị lại chính bộ mã đó. Cần hướng dẫn tạo lại bộ chờ qua một thao tác còn được cấp quyền, rồi thu hồi bộ chờ cũ. Không sinh một bộ khác âm thầm dưới cùng một khóa idempotency và giả vờ đó là phản hồi cũ.
+Store only verifiers long-term. If the model stores only verifiers and the response containing codes is lost, the server cannot redisplay that same batch. Guide the user to create a new pending batch via an authorized action, then revoke the old pending batch. Do not silently generate a different batch under the same idempotency key and pretend it is the old response.
 
-Nếu sản phẩm cần gửi lại đúng nội dung trong một khoảng retry, phải thiết kế riêng việc lưu tạm bản rõ đã mã hóa, ràng buộc truy cập và xóa sau hạn ngắn. Khi đó không còn đúng nếu nói hệ thống tuyệt đối chỉ giữ verifier trong mọi thời điểm. Cần diễn đạt đúng mô hình đang dùng.
+If the product needs to resend the exact same content during a retry window, it must explicitly design temporary encrypted plaintext storage, access binding, and short-TTL deletion. In that case, it is no longer accurate to claim the system strictly retains only verifiers at all times. State the active model accurately.
 
-### Giai đoạn kích hoạt
+### Activation phase
 
-Sau khi người dùng chủ động xác nhận đã lưu bộ mã, máy chủ thực hiện một cập nhật nhất quán:
+Once the user explicitly confirms they saved the code batch, the server performs a consistent update:
 
 ```text
-Trong cùng ranh giới cập nhật của tài khoản:
-  kiểm tra lại quyền, thời hạn và ràng buộc
-  kiểm tra đúng bộ PENDING hiện hành
-  kiểm tra phiên bản bộ ACTIVE và trạng thái an ninh liên quan
-  thu hồi bộ ACTIVE cũ nếu có
-  chuyển bộ PENDING thành ACTIVE
-  tăng phiên bản quản lý bộ mã
-  kết thúc quyền phát hành theo chính sách
-  lưu sự kiện thông báo và kết quả idempotent
+Within the same account update boundary:
+  recheck authorization, expiration, and bindings
+  verify the exact current PENDING batch
+  verify the ACTIVE batch version and related security state
+  revoke the old ACTIVE batch if present
+  transition the PENDING batch to ACTIVE
+  increment the code batch management version
+  conclude issuance authorization per policy
+  persist notification event and idempotent outcome
   commit
 ```
 
-Nút “đã lưu” thể hiện ý định người dùng; nó không chứng minh chắc chắn họ đã lưu ở một nơi an toàn. Giao diện cần hướng dẫn rõ rằng bộ cũ sẽ hết hiệu lực sau khi kích hoạt bộ mới.
+A "saved" button expresses user intent; it does not prove for certain they saved the codes somewhere safe. The UI must clearly instruct that the old batch will become invalid once the new batch is activated.
 
-Nếu hai tab cùng thao tác, chỉ bộ chờ hiện hành và đúng phiên bản được kích hoạt. Nếu transaction thất bại, không để cả hai bộ cùng hoạt động ngoài chính sách hoặc khiến dữ liệu ở trạng thái nửa chuyển đổi.
+If two tabs act concurrently, only the current pending batch matching the expected version is activated. If the transaction fails, never leave both batches active outside policy or leave data in a half-transitioned state.
 
-Giữ bộ cũ trong thời gian chờ phù hợp với trường hợp thay thế thông thường. Nếu bộ cũ đã bị lộ, việc thu hồi có thể cần thực hiện sớm bằng một hành động đã được cấp quyền riêng; không mặc định kéo dài hiệu lực của bộ bị lộ đến lúc người dùng xác nhận bộ mới.
+Keeping the old batch active during the pending window fits routine replacement. If the old batch was compromised, early revocation may be needed via a separate authorized action; do not keep a compromised batch valid by default until the user confirms the new one.
 
-## 10. Hiển thị và lưu mã ở phía người dùng
+## 10. Displaying and storing codes on the user side
 
-Trang trình bày mã là nơi có toàn bộ bí mật của bộ phát hành. Cần bảo vệ đường truyền, hạn chế cache, tránh script hoặc công cụ theo dõi không cần thiết và không đưa mã vào URL, lịch sử truy cập hoặc sự kiện phân tích.
+The code presentation page holds every secret in the issued batch. Protect transport, restrict caching, avoid unnecessary scripts or trackers, and never put codes in URLs, browsing history, or analytics events.
 
-Có thể cho sao chép, in hoặc tải xuống trong ngữ cảnh được cấp quyền. Nội dung nên ghi tên dịch vụ, tài khoản ở mức phù hợp, ngày phát hành, nhãn bộ và hướng dẫn mỗi mã dùng một lần. Phần ghi chú không được tạo cảm giác mã là một mật khẩu dùng lại lâu dài.
+Copying, printing, or downloading may be offered within the authorized context. Content should note the service name, an appropriate level of account identification, issuance date, batch label, and instructions that each code is single-use. Notes must not give the impression that codes are long-lived reusable passwords.
 
-Hướng dẫn người dùng lưu ở nơi vẫn truy cập được khi phương tiện chính bị mất, ví dụ một bản in được cất an toàn hoặc kho bí mật có đường truy cập phù hợp. Không chỉ lưu trên chính điện thoại duy nhất mà mã đang dùng để dự phòng. Cũng cần xét nguy cơ chung nếu cùng một kho chứa mật khẩu, mã dự phòng và phương tiện để khôi phục kho đó.
+Instruct users to store codes somewhere accessible if their primary device is lost, such as a safely kept printout or a secret vault with an appropriate access path. Do not store them solely on the single phone that the codes are meant to back up. Also consider shared risk if the same vault holds the password, backup codes, and the means to recover that vault.
 
-Không yêu cầu gửi ảnh bộ mã cho hỗ trợ. Không tự động gửi toàn bộ mã qua email như một bước hoàn tất mặc định. Nếu cung cấp nút sao chép, nên làm rõ clipboard có thể bị ứng dụng hoặc thiết bị khác tiếp cận tùy môi trường.
+Do not ask users to send a photo of their code batch to support. Do not automatically email all codes as a default completion step. If a copy button is provided, clarify that the clipboard may be accessible to other apps or devices depending on the environment.
 
-Khi người dùng quay lại trang quản lý sau này, hiển thị số mã còn lại và tùy chọn phát lại theo quyền phù hợp thay vì danh sách mã cũ. Có thể hiển thị metadata không chứa bí mật; không cần tiết lộ một phần mã đủ gây rủi ro chỉ để người dùng nhận diện bộ.
+When users return to the management page later, show the remaining code count and an authorized reissuance option rather than the old code list. Non-secret metadata may be shown; there is no need to reveal enough partial code characters to introduce risk just for batch recognition.
 
-## 11. Dùng một lần là thuộc tính của máy chủ
+## 11. Single-use is a server-side property
 
-Bản thân chuỗi được sinh không tự biết rằng nó đã dùng. Thuộc tính dùng một lần phải được thực thi bằng trạng thái phía máy chủ.
+A generated string does not inherently know whether it has been used. Single-use enforcement must be maintained by server-side state.
 
-Một luồng tiêu thụ cần kiểm tra tài khoản, bộ mã đang hoạt động, thời hạn, trạng thái chưa dùng, ngân sách thử và mục đích được phép. Sau khi khớp, việc đánh dấu mã đã dùng và cấp kết quả có phạm vi phải được phối hợp nguyên tử.
+A consumption flow must check the account, active code batch, expiration, unused status, attempt budget, and permitted purpose. Upon a match, marking the code used and granting the scoped result must be coordinated atomically.
 
 ```text
-UNUSED trong bộ ACTIVE
-    -> xác minh thành công và tiêu thụ nguyên tử
-    -> USED, gắn với luồng đã nhận quyền
+UNUSED in ACTIVE batch
+    -> verified successfully and consumed atomically
+    -> USED, bound to the authorized flow
 ```
 
-Không làm theo mẫu “đọc thấy chưa dùng, cấp session, rồi cập nhật đã dùng” bằng các thao tác rời rạc. Hai request đồng thời có thể cùng vượt qua bước đọc.
+Do not follow the pattern "read unused, grant session, then update used" as separate operations. Two concurrent requests can both pass the read step.
 
-Retry của cùng một thao tác có thể trả lại kết quả ràng buộc với cùng luồng mà không tiêu thụ thêm mã. Cùng khóa idempotency nhưng thay nội dung phải bị từ chối. Một mã đã dùng không được phục hồi thành chưa dùng chỉ vì luồng sau đó bị gián đoạn; cần thiết kế khả năng tiếp tục luồng hoặc dùng phương án khác theo chính sách.
+Retries of the same operation can return the outcome bound to the same flow without consuming another code. Reusing the same idempotency key with altered payload must be rejected. A used code must not be restored to unused merely because a later step in the flow was interrupted; design flow resumption or alternative options per policy.
 
-Mã dự phòng nên dẫn tới mức quyền đã xác định ở đầu bài. Nếu chỉ cho phép đăng ký lại MFA, không tạo ngay session có đầy đủ quyền quản trị. Sau khi thực sự thay thông tin xác thực, áp dụng chính sách thu hồi session và các quyền khôi phục còn lại theo rủi ro.
+Backup codes should lead to the privilege level defined at the start of this lesson. If they only allow re-enrolling MFA, do not immediately create a session with full administrative privileges. Once credentials are actually replaced, apply session and remaining recovery privilege revocation policies according to risk.
 
-## 12. Thu hồi, hết hạn và quan sát vận hành
+## 12. Revocation, expiration, and operational observability
 
-Một bộ mã cần bị thu hồi khi được thay thế hoặc khi có quyết định bảo vệ do nghi lộ. Việc hết hạn có thể theo chính sách sản phẩm; phải cân bằng nguy cơ bí mật tồn tại lâu với khả năng người dùng cần mã vào lúc khẩn cấp.
+A batch must be revoked when replaced or when a protective decision is made due to suspected compromise. Expiration can follow product policy; balance the risk of long-lived secrets against the likelihood a user needs codes in an emergency.
 
-Khi người dùng báo mất bản lưu nhưng chưa chứng minh quyền, hệ thống không nên tự làm mọi mã vô hiệu. Khi báo cáo đã được xử lý bằng quyền phù hợp, cần hướng dẫn tạo bộ mới và kiểm tra những thông tin xác thực khác có thể cùng bị lộ.
+When a user reports losing their saved copy without proving authorization, the system should not automatically invalidate all codes. Once the report is handled with appropriate authorization, guide them to generate a new batch and check other credentials that might also be compromised.
 
-Các sự kiện hữu ích gồm bộ được tạo, bộ chờ bị hủy, bộ được kích hoạt, bộ cũ bị thu hồi, mã được tiêu thụ và yêu cầu bị từ chối. Không ghi nội dung mã, response chứa mã hoặc dữ liệu đủ dùng làm quyền khôi phục vào log.
+Useful events include batch created, pending batch cancelled, batch activated, old batch revoked, code consumed, and request rejected. Never write code contents, responses containing codes, or data sufficient for recovery privileges into logs.
 
-Metric tổng hợp có thể dùng nhãn hữu hạn như kết quả và loại thao tác. Không đặt mã, email hoặc ID tài khoản vào nhãn metric. Khi cần điều tra theo tài khoản, dùng sự kiện được phân quyền và thời hạn lưu giữ thích hợp.
+Aggregate metrics can use bounded labels such as outcome and operation type. Never place codes, emails, or account IDs into metric labels. When per-account investigation is needed, use access-controlled events with appropriate retention.
 
-Thông báo thay bộ mã qua kênh đã đăng ký giúp phát hiện phát hành trái phép. Thông báo cần mô tả hành động và thời điểm, không chứa chính bộ mã. Một yêu cầu nhập sai mã chưa được xác minh không nên tự làm mọi session của nạn nhân bị thu hồi.
+Notifications of batch replacement via a registered channel help detect unauthorized issuance. Notifications should describe the action and timestamp, without containing the code set itself. An unverified wrong-code submission should not automatically revoke all of the victim's sessions.
 
-## 13. Ví dụ xuyên suốt
+## 13. End-to-end walkthrough
 
-Hà có MFA đang hoạt động và muốn chuẩn bị đường dự phòng trước khi đổi điện thoại. Giả sử chính sách cho phép phát một bộ 10 mã, mỗi mã có 20 ký tự bí mật từ bảng 32 ký tự ở trên.
+Ha has active MFA and wants to prepare a fallback before changing phones. Suppose policy allows issuing a set of 10 codes, each with 20 secret characters from the 32-character alphabet above.
 
-1. Hà mở trang quản lý an ninh và thực hiện xác thực lại theo chính sách. Máy chủ cấp quyền chỉ cho phát hành bộ mã dự phòng.
-2. Thành phần sinh mã dùng `SecureRandom`, tạo 10 giá trị không trùng nhau và định dạng thành các nhóm dễ đọc.
-3. Máy chủ tạo bộ `B2` ở trạng thái `PENDING`, lưu verifier và ngữ cảnh phát hành. Bộ đang hoạt động `B1` vẫn giữ hiệu lực trong quá trình thay thế thông thường.
-4. Hà nhận mã qua trang được bảo vệ và lưu ngoài chiếc điện thoại sắp thay. Không có mã rõ trong log hoặc email thông báo.
-5. Hà xác nhận kích hoạt. Máy chủ kiểm tra quyền, bộ chờ và phiên bản, rồi chuyển `B2` thành `ACTIVE` đồng thời thu hồi `B1`.
-6. Vài tháng sau, Hà mất ứng dụng MFA. Một mã chưa dùng của `B2` được kiểm tra cùng những điều kiện khác của luồng và bị tiêu thụ một lần.
-7. Retry hợp lệ tiếp tục cùng kết quả khôi phục. Việc phát lại bộ mã sau đó vẫn phải qua quyền thích hợp, không tự được phép chỉ vì đã nhập một mã đúng.
+1. Ha opens the security management page and completes re-authentication per policy. The server grants permission scoped only to issuing a backup code set.
+2. The generator component uses `SecureRandom`, creates 10 distinct values, and formats them into readable groups.
+3. The server creates batch `B2` in `PENDING` state, storing verifiers and issuance context. The active batch `B1` remains valid during routine replacement.
+4. Ha receives the codes via a protected page and stores them outside the phone about to be replaced. No plaintext codes appear in logs or notification emails.
+5. Ha confirms activation. The server checks authorization, pending batch, and version, then transitions `B2` to `ACTIVE` while revoking `B1`.
+6. Months later, Ha loses her MFA app. An unused code from `B2` is verified alongside the flow's other requirements and consumed once.
+7. A valid retry resumes the same recovery result. Reissuing a new batch afterward still requires appropriate authorization, rather than being automatically granted just because a valid code was entered.
 
-Nếu Hà không nhận được phản hồi ở bước 4 trong thiết kế chỉ lưu verifier, hệ thống không thể đọc lại 10 mã của `B2`. Hà cần một thao tác được cấp quyền để tạo bộ chờ mới; `B1` chưa bị thu hồi chỉ vì phản hồi trình bày bộ chờ bị mất.
+If Ha fails to receive the response in step 4 under a verifier-only storage design, the system cannot read back the 10 codes of `B2`. Ha needs an authorized action to create a new pending batch; `B1` is not revoked simply because the response displaying the pending batch was lost.
 
-Nếu bộ `B1` đã bị nghi lộ, chính sách thu hồi khẩn cấp phải được xử lý rõ ràng bằng quyền phù hợp, thay vì mặc định giữ nó hoạt động theo quy trình thay thế thông thường.
+If `B1` was suspected compromised, an emergency revocation policy must be handled explicitly with appropriate authorization rather than keeping it active by default under routine replacement.
 
-## 14. Những tình huống cần kiểm chứng khi triển khai
+## 14. Verification scenarios for implementation
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected outcome |
 | --- | --- |
-| Thành phần sinh nhận số lượng ngoài giới hạn | Từ chối, không cấp bộ mã ngoài chính sách |
-| Hai giá trị ngẫu nhiên trùng trong cùng bộ | Sinh lại để bộ không có mã trùng |
-| Người dùng nhập chữ thường hoặc dấu phân nhóm được hỗ trợ | Chuẩn hóa nhất quán với lúc tạo verifier |
-| Chuỗi có ký tự không được phép hoặc quá dài | Từ chối, không cắt hoặc diễn giải tùy tiện |
-| Session không đáp ứng quyền phát hành | Không sinh hoặc hiển thị bí mật mới |
-| Response chứa bộ chờ bị mất | Có cách tạo lại có cấp quyền; không giả vờ đọc được mã từ verifier |
-| Bộ còn PENDING được dùng ở endpoint khôi phục | Không được chấp nhận |
-| Hai tab kích hoạt các bộ khác nhau | Chỉ chuyển đổi theo bộ hiện hành và đúng phiên bản |
-| Kích hoạt bộ mới thất bại giữa chừng | Không để các bộ ở trạng thái nửa chuyển đổi |
-| Mã chưa dùng thuộc bộ đã thu hồi | Không được chấp nhận |
-| Hai request cùng tiêu thụ một mã | Chỉ một kết quả tiêu thụ hợp lệ theo thiết kế |
-| Mã đúng được dùng cho hành động ngoài phạm vi | Không cấp quyền ngoài chính sách |
-| Luân chuyển khóa HMAC | Các bộ còn hiệu lực được xử lý theo kế hoạch, không bỏ qua xác minh |
-| Log, telemetry hoặc email nhận kết quả phát hành | Không chứa danh sách mã rõ |
+| Generator receives out-of-bounds count | Rejected; does not issue a batch outside policy |
+| Two random values collide in the same batch | Regenerated so the batch contains no duplicate codes |
+| User enters lowercase or supported group separators | Normalized consistently with verifier creation |
+| Input has disallowed characters or excessive length | Rejected; not arbitrarily truncated or interpreted |
+| Session lacks issuance authorization | Does not generate or display new secrets |
+| Response containing pending batch is lost | Authorized regeneration path exists; never pretends to recover codes from verifiers |
+| PENDING batch is submitted to recovery endpoint | Not accepted |
+| Two tabs activate different batches | Transitions only against the current batch and matching version |
+| Activation of new batch fails midway | Never leaves batches in a half-transitioned state |
+| Unused code from a revoked batch | Not accepted |
+| Two requests attempt to consume the same code | At most one valid consumption outcome per design |
+| Valid code used for an out-of-scope action | Does not grant privileges outside policy |
+| HMAC key rotation | Valid batches are handled per plan without bypassing verification |
+| Logs, telemetry, or issuance notification emails | Never contain the plaintext code list |
 
-Sinh mã dự phòng cần được nối với toàn bộ quá trình phát hành thông tin xác thực: nguồn ngẫu nhiên, định dạng, verifier, quyền tạo bộ, chuyển trạng thái và tiêu thụ dùng một lần. Các phần này cùng quyết định liệu bộ mã có giúp người dùng khôi phục tài khoản mà vẫn giới hạn được nguy cơ chiếm đoạt hay không.
+Backup code generation must connect to the entire credential issuance lifecycle: randomness source, formatting, verifiers, batch creation authorization, state transitions, and single-use consumption. Together, these parts determine whether a code set helps users recover accounts while still bounding takeover risk.

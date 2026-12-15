@@ -1,126 +1,126 @@
-# Recovery page script policy: Chính sách script cho trang khôi phục tài khoản
+# Recovery page script policy
 
-Trang khôi phục tài khoản là nơi người dùng có thể nhập mật khẩu mới, mã dự phòng hoặc bằng chứng để thay MFA và đăng ký lại passkey. JavaScript chạy trong trang có thể đọc nhiều dữ liệu mà giao diện đang xử lý. Vì vậy, quyết định cho một script xuất hiện trên trang này cũng là quyết định giao cho mã đó một phần quyền tiếp cận quá trình khôi phục.
+An account recovery page is where users can enter a new password, backup codes, or evidence to replace MFA and re-enroll passkeys. JavaScript running on the page can read much of the data the UI handles. Therefore, deciding to allow a script on this page is also deciding to grant that code partial access to the recovery process.
 
-Chính sách script cần trả lời ba câu hỏi: mã nào thật sự cần chạy, bằng cách nào trình duyệt nhận diện mã được phép, và ứng dụng vẫn phải bảo vệ điều gì khi mã đã được cho phép chạy. Content Security Policy (CSP) hỗ trợ câu hỏi thứ hai; một kiến trúc ít script giúp giải quyết câu hỏi thứ nhất.
+A script policy must answer three questions: which code actually needs to run, how the browser identifies authorized code, and what the application must still protect once code is authorized to run. Content Security Policy (CSP) assists with the second question; a low-script architecture addresses the first.
 
-## 1. Rủi ro đặc thù của trang khôi phục
+## 1. Specific risks of the recovery page
 
-Hãy xét một trang đặt lại mật khẩu đang tải bộ giao diện chung của website. Bộ giao diện này kéo theo tag manager, công cụ ghi lại phiên và widget hỗ trợ. Người dùng nhập mật khẩu mới vào form trước khi gửi.
+Consider a password reset page that loads the website's shared UI bundle. This bundle pulls in a tag manager, a session replay tool, and a support widget. The user types a new password into the form before submitting.
 
-Nếu một script bên thứ ba bị thay đổi ngoài ý muốn hoặc cấu hình thu thập dữ liệu quá rộng, mã đó có thể quan sát trường nhập. Dữ liệu chưa cần rời trình duyệt qua form chính thức vẫn có thể bị một script đọc.
+If a third-party script is unintentionally altered or has overly broad data-collection settings, that code can observe the input fields. Data does not even need to leave the browser through the official form before a script can read it.
 
-Các tài sản cần bảo vệ bao gồm:
+Assets to protect include:
 
-| Dữ liệu hoặc khả năng | Vì sao nhạy cảm |
+| Data or capability | Why it is sensitive |
 | --- | --- |
-| Token khôi phục đang được xử lý | Có thể cho phép tiếp tục một giao dịch khôi phục |
-| Mật khẩu mới và trường xác nhận | Là bí mật xác thực người dùng sắp sử dụng |
-| Mã dự phòng, mã xác minh | Có thể là bằng chứng dùng một lần để thay yếu tố xác thực |
-| Kết quả kiểm tra quyền khôi phục | Có thể tiết lộ trạng thái tài khoản hoặc quá trình xác minh |
-| Form và đích gửi dữ liệu | Script có thể sửa giao diện để hướng người dùng sang hành động khác |
-| Phiên khôi phục còn hiệu lực | Mã chạy trong trang có thể gửi yêu cầu sử dụng phiên trong phạm vi được phép |
+| Recovery token being processed | May allow continuing a recovery transaction |
+| New password and confirmation field | Authentication secret the user is about to use |
+| Backup codes, verification codes | May be one-time proof to replace an authentication factor |
+| Recovery eligibility check results | May disclose account status or verification progress |
+| Form and submission target | Scripts can modify the UI to redirect the user to another action |
+| Active recovery session | Code running in the page can send requests using the session within permitted scope |
 
-Cookie HttpOnly hạn chế việc JavaScript đọc trực tiếp giá trị cookie, nhưng không ngăn toàn bộ hành động của script độc hại. Mã chạy trong cùng trang vẫn có thể đọc trường nhập hoặc gửi yêu cầu mà trình duyệt đính kèm cookie.
+HttpOnly cookies restrict JavaScript from directly reading cookie values, but do not stop all actions of a malicious script. Code running in the same page can still read input fields or send requests to which the browser attaches cookies.
 
-Vì thế, không nên xem trang khôi phục là một trang nội dung thông thường chỉ cần thêm form. Nó cần một tập phụ thuộc và ranh giới tin cậy được lựa chọn riêng.
+Therefore, the recovery page should not be treated as a normal content page with a form added. It requires a dedicated set of dependencies and trust boundaries.
 
-## 2. Bắt đầu từ nhu cầu chức năng
+## 2. Start from functional requirements
 
-Trước khi viết CSP, xác định phần nào của hành trình thật sự cần JavaScript. Một form HTML gửi POST và được máy chủ xử lý có thể đáp ứng nhiều trường hợp đặt lại mật khẩu mà không cần chạy script.
+Before writing a CSP, identify which parts of the journey genuinely require JavaScript. A server-processed HTML form submitting via POST can handle many password reset cases without running scripts.
 
-Ngược lại, đăng ký passkey thường cần gọi API của trình duyệt, và một số giao diện cần hiển thị tiến độ hoặc trao đổi dữ liệu mà không tải lại trang. Khi đó, nên giới hạn script vào chức năng cụ thể.
+Conversely, passkey registration typically requires calling browser APIs, and some UIs need to show progress or exchange data without reloading the page. In those cases, restrict scripts to the specific functionality.
 
-Một lựa chọn kiến trúc cho trang khôi phục:
+An architectural choice for the recovery page:
 
-| Thành phần | Lựa chọn đề xuất | Lý do |
+| Component | Recommended choice | Reason |
 | --- | --- | --- |
-| Gửi form mật khẩu mới | Ưu tiên form HTML hoặc một đoạn mã nội bộ nhỏ | Giảm số thành phần tiếp xúc với mật khẩu |
-| Đăng ký passkey thay thế | Mã nội bộ gọi API cần thiết | Phải gắn với challenge và quyền do máy chủ xác nhận |
-| Analytics hành vi chi tiết | Loại khỏi trang chứa bí mật | Không cần thiết để thực hiện khôi phục |
-| Session replay | Loại khỏi hành trình nhạy cảm | Tránh phụ thuộc vào quy tắc che từng trường |
-| Tag manager dùng chung | Không đưa vào template khôi phục | Tránh tạo đường tải thêm mã ngoài danh sách đã chọn |
-| Widget hỗ trợ | Dẫn người dùng sang trang trợ giúp riêng khi phù hợp | Hạn chế mã ngoài tham gia vào form |
-| Thư viện giao diện | Chỉ giữ phần thật sự dùng | Giảm phụ thuộc và mã không cần thiết |
+| New password form submission | Prefer an HTML form or a small first-party script | Reduces the number of components exposed to the password |
+| Replacement passkey registration | First-party code calling required APIs | Must be tied to a server-verified challenge and authorization |
+| Detailed behavioral analytics | Exclude from pages containing secrets | Unnecessary for performing recovery |
+| Session replay | Exclude from sensitive journeys | Avoids relying on per-field masking rules |
+| Shared tag manager | Omit from recovery templates | Prevents an avenue for loading extra code outside the approved list |
+| Support widget | Link users to a separate help page when appropriate | Limits external code participation in the form |
+| UI libraries | Keep only what is actually used | Reduces dependencies and unnecessary code |
 
-Đây là các quyết định thiết kế cho tình huống trong bài học, không phải quy tắc rằng mọi giao diện phải có cùng cấu trúc. Nếu buộc dùng dịch vụ ngoài, cần xác định rõ dữ liệu nó được tiếp cận, người chịu trách nhiệm và phương án thay thế khi dịch vụ không hoạt động.
+These are design decisions for the lesson's scenario, not a rule that every UI must share the exact same structure. If external services must be used, explicitly define what data they access, who is accountable, and fallback behavior when the service is unavailable.
 
-Một file tải từ đường dẫn cùng origin cũng cần có nguồn gốc rõ ràng. Sao chép SDK bên thứ ba vào thư mục assets không tự làm mã đó đáng tin hơn.
+A file loaded from a same-origin path also needs clear provenance. Copying a third-party SDK into an assets folder does not automatically make that code more trustworthy.
 
-## 3. CSP là cổng cho phép thực thi mã
+## 3. CSP as the gate for code execution
 
-CSP được máy chủ gửi cho trình duyệt để giới hạn những hoạt động của tài liệu, trong đó có việc tải và chạy script. Nó là lớp bảo vệ bổ sung; vẫn phải xử lý đúng dữ liệu không tin cậy và ngăn chèn HTML hoặc JavaScript. Xem [OWASP: Content Security Policy](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html).
+CSP is sent by the server to the browser to restrict document capabilities, including loading and running scripts. It is a defense-in-depth layer; untrusted data must still be handled properly and HTML or JavaScript injection prevented. See [OWASP: Content Security Policy](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html).
 
-Chính sách nên được gửi bằng HTTP response header ngay khi phục vụ tài liệu khôi phục. Không đợi JavaScript khởi động rồi mới cố áp đặt chính sách cho chính trang đó.
+The policy should be sent via an HTTP response header immediately when serving the recovery document. Do not wait for JavaScript to boot and then attempt to enforce a policy on that same page.
 
-### Trang không cần JavaScript
+### Page that does not need JavaScript
 
-Nếu form do máy chủ kết xuất và không cần script:
+If the form is server-rendered and needs no scripts:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'
 ~~~
 
-Chính sách này là ví dụ cho một trang đơn giản, dùng stylesheet và ảnh nội bộ, gửi form về cùng origin. Nhu cầu tài nguyên khác phải được xác định cụ thể thay vì mở rộng toàn bộ policy.
+This policy is an example for a simple page using first-party stylesheets and images and submitting forms to the same origin. Other resource needs must be specified explicitly rather than relaxing the whole policy.
 
-### Trang cần một script nội bộ
+### Page needing a first-party script
 
-Với một bundle JavaScript thông thường, không tải thêm script động, có thể dùng nonce:
+With a standard JavaScript bundle that does not dynamically load additional scripts, a nonce can be used:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'nonce-{{NONCE}}'; script-src-attr 'none'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; worker-src 'none'
 ~~~
 
-`{{NONCE}}` là placeholder mà máy chủ phải thay bằng giá trị ngẫu nhiên mới cho mỗi phản hồi HTML. Không gửi nguyên placeholder này và không dùng một chuỗi cố định cho tất cả người dùng.
+`{{NONCE}}` is a placeholder the server must replace with a fresh random value for every HTML response. Do not send the literal placeholder and do not reuse a static string across all users.
 
-HTML tương ứng:
+Corresponding HTML:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Khôi phục tài khoản</title>
+  <title>Account recovery</title>
   <link rel="stylesheet" href="/assets/recovery-v1.css">
   <script nonce="{{NONCE}}" src="/assets/recovery-v1.js" defer></script>
 </head>
 <body>
   <main>
-    <h1>Tiếp tục khôi phục tài khoản</h1>
+    <h1>Continue account recovery</h1>
     <p id="recovery-message" role="status"></p>
-    <button id="show-help" type="button">Xem hướng dẫn</button>
+    <button id="show-help" type="button">View instructions</button>
   </main>
 </body>
 </html>
 ~~~
 
-Header và thuộc tính nonce phải dùng cùng giá trị của một phản hồi. Template chỉ thêm nonce vào thẻ script do ứng dụng chủ động tạo; không quét toàn bộ HTML rồi gắn nonce cho mọi thẻ script tìm thấy, vì mã bị chèn cũng có thể được cấp quyền.
+The header and nonce attribute must use the same value for a given response. Templates must only add the nonce to script tags intentionally emitted by the application; do not scan rendered HTML and attach the nonce to every script tag found, as injected code could also be authorized.
 
-Nonce là dấu hiệu cho phép thực thi trong tài liệu, không phải token xác minh người dùng, bí mật chống CSRF hay bằng chứng rằng nội dung file đã được kiểm tra toàn vẹn. Hướng dẫn triển khai CSP của MDN giải thích cách dùng nonce và hash để nhận diện script được phép. Xem [MDN: CSP implementation](https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/CSP).
+A nonce is an execution-authorization token within the document, not a user verification token, anti-CSRF secret, or proof that the file's contents passed integrity verification. MDN's CSP implementation guide explains how to use nonces and hashes to identify permitted scripts. See [MDN: CSP implementation](https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/CSP).
 
-### Vai trò của các chỉ thị trong ví dụ
+### Role of the directives in the example
 
-| Chỉ thị | Vai trò trong trang minh họa |
+| Directive | Role in the sample page |
 | --- | --- |
-| default-src 'none' | Từ chối mặc định đối với các loại tải tài nguyên sử dụng fallback này |
-| script-src 'nonce-...' | Cho phép script có nonce phù hợp |
-| script-src-attr 'none' | Chặn mã trong thuộc tính sự kiện như onclick |
-| connect-src 'self' | Giới hạn các kết nối do chỉ thị này quản lý về cùng origin |
-| form-action 'self' | Giới hạn đích gửi form |
-| base-uri 'none' | Chặn việc dùng phần tử base để thay cách phân giải URL tương đối |
-| object-src 'none' | Chặn nội dung kiểu object và embed |
-| frame-ancestors 'none' | Không cho tài liệu bị nhúng bởi trang cha |
-| worker-src 'none' | Chặn việc tạo worker mới qua các cơ chế thuộc phạm vi chỉ thị |
+| default-src 'none' | Default deny for resource fetch types using this fallback |
+| script-src 'nonce-...' | Allows scripts carrying a matching nonce |
+| script-src-attr 'none' | Blocks code in event attributes such as onclick |
+| connect-src 'self' | Restricts connections governed by this directive to the same origin |
+| form-action 'self' | Restricts form submission targets |
+| base-uri 'none' | Blocks using the base element to alter relative URL resolution |
+| object-src 'none' | Blocks object and embed style content |
+| frame-ancestors 'none' | Prevents the document from being embedded by a parent page |
+| worker-src 'none' | Blocks creating new workers via mechanisms within the directive's scope |
 
-Không phải mọi chỉ thị đều kế thừa từ default-src. Đặc biệt, cần khai báo rõ form-action và frame-ancestors khi muốn áp dụng các hạn chế đó. Tài liệu [MDN: Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy) mô tả các nhóm chỉ thị và fallback.
+Not every directive falls back to default-src. In particular, form-action and frame-ancestors must be declared explicitly when enforcing those restrictions. The [MDN: Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy) documentation describes directive groups and fallbacks.
 
-Các hạn chế tải tài nguyên không đồng nghĩa phân quyền nghiệp vụ. `connect-src 'self'` không phân biệt một endpoint khôi phục với một endpoint quản trị trên cùng origin; máy chủ vẫn phải kiểm tra quyền ở từng yêu cầu.
+Resource-loading restrictions do not equal business authorization. `connect-src 'self'` does not distinguish a recovery endpoint from an admin endpoint on the same origin; the server must still verify authorization on every request.
 
-## 4. Quản lý nonce và chuỗi tin cậy
+## 4. Managing nonces and the trust chain
 
-### Sinh nonce ở máy chủ
+### Generating nonces on the server
 
-Ví dụ Java tạo giá trị ngẫu nhiên 128 bit rồi biểu diễn bằng Base64:
+Java example generating a 128-bit random value encoded in Base64:
 
 ~~~java
 import java.security.SecureRandom;
@@ -140,33 +140,33 @@ public final class RecoveryNonce {
 }
 ~~~
 
-Ứng dụng gọi hàm một lần cho mỗi phản hồi HTML, giữ giá trị trong phạm vi phản hồi để đưa vào cả CSP và template. Không tạo hai nonce độc lập cho header và thẻ script.
+The application calls the method once per HTML response, keeping the value scoped to that response to populate both the CSP and template. Do not generate two independent nonces for the header and script tags.
 
-Không lấy nonce từ thời gian, ID tài khoản, tham số query hoặc giá trị do trình duyệt tự khai báo. Cũng không dùng nonce của CSP làm mã khôi phục.
+Do not derive nonces from timestamps, account IDs, query parameters, or browser-supplied values. Also do not use the CSP nonce as a recovery code.
 
-HTML chứa nonce cần được phục vụ sao cho lớp cache không phát lại cùng tài liệu có nonce cho nhiều phản hồi ngoài thiết kế. Trang khôi phục thường còn cần chính sách không lưu phản hồi nhạy cảm; cache của các file tĩnh có phiên bản là một quyết định riêng.
+HTML containing a nonce must be served so caching layers do not replay the same nonced document across multiple responses unintentionally. Recovery pages typically also need policies against caching sensitive responses; caching versioned static files is a separate decision.
 
-### Không bật strict-dynamic theo thói quen
+### Do not enable strict-dynamic by habit
 
-`'strict-dynamic'` cho phép sự tin cậy từ một script gốc có nonce hoặc hash truyền sang script mà nó tải theo cơ chế được CSP quy định. Trên trình duyệt hỗ trợ, các biểu thức nguồn như 'self' và host allowlist trong script-src bị bỏ qua khi áp dụng cơ chế này. Xem [MDN: script-src và strict-dynamic](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src#strict-dynamic).
+`'strict-dynamic'` allows trust from a root script carrying a nonce or hash to propagate to scripts it loads via CSP-defined mechanisms. On supporting browsers, source expressions like 'self' and host allowlists in script-src are ignored when this mechanism is active. See [MDN: script-src and strict-dynamic](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src#strict-dynamic).
 
-Điều này hữu ích với ứng dụng có bộ nạp mã được kiểm soát, nhưng làm việc chọn script gốc trở nên đặc biệt quan trọng. Cấp nonce cho tag manager rồi để nó tải tùy ý không đạt mục tiêu giới hạn mã của trang khôi phục.
+This is useful for applications with a controlled code loader, but makes selecting root scripts especially critical. Granting a nonce to a tag manager and letting it load arbitrary code defeats the goal of restricting recovery page code.
 
-Ví dụ trong bài chủ động dùng một bundle thông thường và không thêm strict-dynamic. Nếu kiến trúc cần dynamic loader, phải xác định cả nguồn URL mà loader sử dụng và những mã có thể được tải tiếp. Không cho tham số từ URL hoặc nội dung người dùng quyết định đường dẫn script.
+The example in this article intentionally uses a standard bundle and does not add strict-dynamic. If the architecture requires a dynamic loader, both the URL sources used by the loader and the code eligible to be loaded downstream must be determined. Never let URL parameters or user content dictate script paths.
 
-### Hash và SRI giải quyết phần nào?
+### What do hashes and SRI solve?
 
-Hash trong CSP là một cách khác để cho phép những đoạn script có nội dung khớp giá trị đã khai báo. Khi nội dung thay đổi, giá trị tương ứng cũng phải thay đổi. Cần chọn cơ chế phù hợp với cách sinh HTML và đóng gói mã, không tự thay nonce bằng một hash tượng trưng.
+Hashes in CSP are another way to allow script blocks or files whose contents match a declared digest. When contents change, the corresponding value must also change. Choose the mechanism suited to how HTML is generated and code is bundled; do not replace a nonce with a placeholder hash.
 
-Subresource Integrity (SRI) cho trình duyệt so sánh nội dung tài nguyên với giá trị integrity được chỉ định; tài nguyên từ origin khác còn cần đáp ứng điều kiện CORS liên quan. SRI không giới hạn quyền của mã sau khi nó được chấp nhận chạy. Xem [MDN: Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Subresource_Integrity).
+Subresource Integrity (SRI) lets the browser compare resource contents against a specified integrity value; cross-origin resources also need to satisfy relevant CORS conditions. SRI does not limit the privileges of code once it is accepted for execution. See [MDN: Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Subresource_Integrity).
 
-Một file độc hại nhưng có đúng hash được cấu hình vẫn là file được cho phép. Do đó, CSP và SRI không thay thế việc chọn phụ thuộc, quản lý phiên bản và bảo vệ quá trình phát hành.
+A malicious file that happens to match the configured hash is still an allowed file. Thus, CSP and SRI do not replace dependency selection, version management, and release pipeline protection.
 
-## 5. Viết JavaScript để dữ liệu không trở thành mã
+## 5. Writing JavaScript so data does not become code
 
-Trang có CSP vẫn cần tránh các điểm chuyển dữ liệu không tin cậy thành HTML hoặc JavaScript.
+Pages with CSP still need to avoid sinks that turn untrusted data into HTML or JavaScript.
 
-Ví dụ, ứng dụng muốn hiển thị hướng dẫn lấy từ cấu hình:
+For example, the application wants to display instructions taken from configuration:
 
 ~~~javascript
 (() => {
@@ -179,89 +179,88 @@ Ví dụ, ứng dụng muốn hiển thị hướng dẫn lấy từ cấu hình
 
   button.addEventListener("click", () => {
     message.textContent =
-      "Chỉ tiếp tục khi bạn là người yêu cầu khôi phục tài khoản.";
+      "Continue only if you requested to recover this account.";
   });
 })();
 ~~~
 
-Đoạn này dùng addEventListener thay cho thuộc tính onclick, và textContent thay cho việc ghép chuỗi vào innerHTML. Nó không cần bật unsafe-inline để hoạt động với policy đã minh họa.
+This snippet uses addEventListener instead of an onclick attribute, and textContent instead of string concatenation into innerHTML. It does not require enabling unsafe-inline to work with the illustrated policy.
 
-Các lựa chọn thực hành cho mã khôi phục:
+Practical choices for recovery code:
 
-- Xử lý trạng thái bằng cấu trúc dữ liệu và nhánh điều kiện rõ ràng; không dùng eval hoặc Function để diễn giải dữ liệu.
-- Không ghép token, tên tài khoản hoặc thông báo lỗi vào một đoạn JavaScript trong template.
-- Nếu cần dữ liệu JSON từ máy chủ, dùng cơ chế tuần tự hóa và nhúng an toàn theo đúng ngữ cảnh của framework.
-- Dùng thông báo giao diện đã xác định thay vì đưa nguyên HTML lỗi từ API vào DOM.
-- Không lấy URL tải script từ query, fragment hoặc giá trị do người dùng kiểm soát.
-- Không lưu token khôi phục vào biến toàn cục để nhiều SDK có thể dùng chung.
-- Không đưa mật khẩu, mã dự phòng hoặc token khôi phục vào sự kiện analytics và log phía client.
+- Handle state with explicit data structures and conditional branches; do not use eval or Function to interpret data.
+- Do not interpolate tokens, account names, or error messages into a JavaScript block inside a template.
+- If JSON data from the server is needed, use safe serialization and context-appropriate embedding provided by the framework.
+- Use predefined UI messages rather than inserting raw error HTML from APIs into the DOM.
+- Do not obtain script loading URLs from query strings, fragments, or user-controlled values.
+- Do not store recovery tokens in global variables shared across multiple SDKs.
+- Do not include passwords, backup codes, or recovery tokens in analytics events or client-side logs.
 
-Đưa token vào một closure giúp giảm việc vô tình truy cập qua biến toàn cục, nhưng không tạo một vùng cách ly trước script độc hại đã chạy trong cùng trang. Script đó vẫn có thể quan sát DOM hoặc tác động hành vi giao diện.
+Placing a token inside a closure reduces accidental access via global variables, but does not isolate it from malicious script already executing in the same page. That script can still observe the DOM or influence UI behavior.
 
-### Trusted Types là lớp bổ sung
+### Trusted Types as an additional layer
 
-Trên trình duyệt hỗ trợ, `require-trusted-types-for 'script'` yêu cầu một số điểm nhận dữ liệu nhạy cảm với chèn mã phải nhận đối tượng Trusted Types thay vì chuỗi thông thường. Chỉ thị `trusted-types` kiểm soát các tên policy được phép tạo. Xem [MDN: require-trusted-types-for](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/require-trusted-types-for) và [MDN: trusted-types](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/trusted-types).
+In supporting browsers, `require-trusted-types-for 'script'` requires certain injection-sensitive sinks to accept Trusted Types objects rather than plain strings. The `trusted-types` directive controls which policy names may be created. See [MDN: require-trusted-types-for](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/require-trusted-types-for) and [MDN: trusted-types](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/trusted-types).
 
-Không tạo một policy mặc định chỉ trả nguyên mọi chuỗi đầu vào để làm lỗi biến mất. Một policy như vậy có thể hợp thức hóa dữ liệu chưa được xử lý an toàn. Việc áp dụng còn cần phù hợp với thư viện và các trình duyệt mà sản phẩm hỗ trợ; CSP nền tảng và xử lý DOM an toàn vẫn cần thiết.
+Do not create a default policy that blindly returns every input string untouched just to silence errors. Such a policy can legitimize unsafely handled data. Adoption also needs to align with libraries and browsers the product supports; baseline CSP and safe DOM handling remain essential.
 
-## 6. Quan sát vi phạm mà không phát tán dữ liệu khôi phục
+## 6. Observing violations without leaking recovery data
 
-Có thể dùng Content-Security-Policy-Report-Only để quan sát một chính sách đề xuất trước khi thực thi. Header này không chặn vi phạm theo policy đang được quan sát. Nếu có đồng thời một CSP thực thi, CSP đó vẫn có tác dụng riêng. Xem [MDN: Content-Security-Policy-Report-Only](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy-Report-Only).
+Content-Security-Policy-Report-Only can be used to observe a proposed policy before enforcing it. This header does not block violations against the observed policy. If an enforced CSP is present concurrently, that policy still takes effect independently. See [MDN: Content-Security-Policy-Report-Only](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy-Report-Only).
 
-Ví dụ cấu hình kênh báo cáo cho policy quan sát:
+Example reporting channel configuration for an observed policy:
 
 ~~~http
 Reporting-Endpoints: recovery-csp="https://accounts.example.com/security/csp-report"
 Content-Security-Policy-Report-Only: default-src 'none'; script-src 'nonce-{{NONCE}}'; object-src 'none'; base-uri 'none'; report-to recovery-csp
 ~~~
 
-Đây chỉ là ví dụ policy quan sát rút gọn. Nó không thay thế toàn bộ policy thực thi ở phần trước, và việc nhận báo cáo phụ thuộc vào hỗ trợ của trình duyệt.
+This is only an abbreviated observation policy example. It does not replace the full enforced policy shown earlier, and report delivery depends on browser support.
 
-Báo cáo vi phạm cũng là dữ liệu cần kiểm soát. Nó có thể chứa URL của tài liệu, nguồn bị chặn hoặc thông tin khác có liên quan tới hành trình khôi phục. Khi URL còn mang token, chuyển nguyên báo cáo tới nhà cung cấp ngoài có thể tạo thêm một đường lộ dữ liệu.
+Violation reports are also data that must be controlled. They may contain the document URL, blocked source, or other information related to the recovery journey. When a URL still carries a token, forwarding raw reports to an external provider can create another data exposure path.
 
-Thiết kế tiếp nhận nên:
+The ingestion design should:
 
-1. Ưu tiên endpoint do hệ thống kiểm soát cho hành trình nhạy cảm.
-2. Loại bỏ bí mật khỏi URL và dữ liệu trước khi lưu hoặc chuyển tiếp.
-3. Không tự bật thu thập trích đoạn mã nếu có khả năng chứa dữ liệu nhạy cảm.
-4. Giới hạn dung lượng, tần suất, thời gian lưu và người được đọc.
-5. Xem báo cáo là dữ liệu không tin cậy, không phải lệnh để tự động sửa CSP.
+1. Prefer a system-controlled endpoint for sensitive journeys.
+2. Strip secrets from URLs and data before storing or forwarding.
+3. Do not enable script-sample collection automatically if it risks capturing sensitive data.
+4. Limit payload size, rate, retention period, and read access.
+5. Treat reports as untrusted data, not commands to automatically modify CSP.
 
-Nếu thấy báo cáo cho một miền lạ, trước hết cần hiểu vì sao có yêu cầu đó. Không tự thêm miền vào allowlist chỉ để làm bảng cảnh báo sạch hơn.
+If reports show an unfamiliar domain, first investigate why that request occurred. Do not blindly add domains to the allowlist just to make alert dashboards cleaner.
 
-## 7. Xử lý khi script bị chặn hoặc không tải được
+## 7. Handling blocked or failed script loads
 
-Trang khôi phục phải có hành vi rõ ràng khi JavaScript không chạy. Đây có thể là lỗi mạng, chặn tài nguyên bởi CSP hoặc không tương thích với môi trường người dùng.
+The recovery page must have clear behavior when JavaScript does not run. This can happen due to network errors, CSP resource blocking, or incompatibility with the user's environment.
 
-Đối với thao tác không bắt buộc JavaScript, có thể giữ một form do máy chủ xử lý. Đối với thao tác bắt buộc API trình duyệt, như đăng ký passkey, giao diện nên giải thích rằng chưa thể tiếp tục và chỉ dẫn sang phương án khôi phục đã được hệ thống cho phép.
+For operations not requiring JavaScript, a server-processed form can be retained. For operations requiring browser APIs, such as passkey registration, the UI should explain that it cannot proceed yet and guide the user toward other recovery methods offered by the system.
 
-Không xử lý sự cố bằng cách tự nới script-src thành '*' hoặc thêm unsafe-inline, unsafe-eval cho toàn bộ hành trình. Cũng không tự hạ yêu cầu xác minh MFA chỉ vì mã giao diện bị chặn.
+Do not handle incidents by widening script-src to '*' or adding unsafe-inline or unsafe-eval across the entire journey. Do not weaken MFA verification requirements just because UI scripts were blocked.
 
-Một thông báo phù hợp có thể là:
+An appropriate message might be:
 
-> Không thể tải thành phần cần thiết để tiếp tục. Bạn có thể thử lại hoặc chọn phương án khôi phục khác đang được cung cấp.
+> Unable to load a required component to continue. You can try again or choose another available recovery option.
 
-Thông báo không nên kèm token, URL đầy đủ, stack trace hoặc dữ liệu bí mật mà trình duyệt đang giữ.
+Messages should not include tokens, full URLs, stack traces, or secrets held by the browser.
 
-Nếu trang dùng nonce, lỗi phối hợp giữa header và HTML cần được xử lý ở máy chủ hoặc lớp phân phối. Người dùng không nên được hướng dẫn tắt cơ chế bảo vệ của trình duyệt để tiếp tục.
+If the page uses nonces, mismatches between the header and HTML must be fixed at the server or distribution layer. Users should never be instructed to disable browser protections to proceed.
 
-## 8. Những giới hạn phải giữ trong mô hình bảo vệ
+## 8. Limitations to keep in the security model
 
-CSP giảm khả năng mã không được cấp phép chạy, nhưng không chứng minh rằng mã được cấp phép là an toàn.
+CSP reduces the chance of unauthorized code running, but does not prove that authorized code is safe.
 
-| Giả định dễ mắc | Giới hạn thực tế |
+| Common assumption | Practical limitation |
 | --- | --- |
-| Chỉ tải script cùng origin là đủ | Một script cùng origin có thể có lỗi, bị thay thế hoặc chứa phụ thuộc không phù hợp |
-| Có nonce thì script chỉ được tải từ đường dẫn nội bộ | Nonce là cơ chế cấp quyền; template vẫn phải cố định src đúng thiết kế |
-| connect-src ngăn mọi cách đưa dữ liệu ra ngoài | Chỉ thị quản lý một nhóm kết nối, không phải mọi hành vi điều hướng hoặc mọi kênh rò rỉ |
-| Cookie HttpOnly làm script độc hại vô hại | Script vẫn có thể đọc trường nhập và gửi yêu cầu trong ngữ cảnh trang |
-| worker-src 'none' xóa mọi worker đã tồn tại | Nó không phải lệnh thu hồi một service worker đã kiểm soát trang |
-| Trình duyệt chấp nhận CSP thì API không cần phân quyền | Mọi thay đổi tài khoản vẫn phải được máy chủ kiểm tra độc lập |
-| Report-Only đã bảo vệ người dùng | Policy ở chế độ quan sát không thực thi việc chặn |
+| Loading only same-origin scripts is enough | A same-origin script can have bugs, be replaced, or pull in inappropriate dependencies |
+| Having a nonce means scripts load only from internal paths | A nonce is an authorization mechanism; templates must still fix src as designed |
+| connect-src blocks all data exfiltration | The directive governs a specific set of connections, not every navigation behavior or leak channel |
+| HttpOnly cookies make malicious scripts harmless | Scripts can still read input fields and send requests in the page context |
+| worker-src 'none' deletes all existing workers | It is not a command to revoke a service worker already controlling the page |
+| Browser enforcing CSP means APIs need no authorization | Every account change must still be verified independently by the server |
+| Report-Only already protects users | Policies in observation mode do not enforce blocking |
 
-Nếu ứng dụng chính có tập script lớn hoặc service worker có phạm vi rộng, một origin khôi phục chuyên biệt có thể giúp tách bề mặt tin cậy. Việc tách cần được thiết kế cùng cookie, CORS, CSRF và chuyển giao giao dịch; một subdomain mới tự nó không hoàn thành các yêu cầu đó.
+If the main application has a large script footprint or a broadly scoped service worker, a dedicated recovery origin can help separate the trust surface. That separation must be designed alongside cookies, CORS, CSRF, and transaction handoffs; a new subdomain alone does not fulfill those requirements.
 
-Ở phía máy chủ, vẫn phải kiểm tra token dùng một lần, thời hạn, đúng mục đích, đúng giao dịch và bằng chứng xác minh cần thiết. Không chấp nhận việc thay mật khẩu, xóa MFA hay thêm passkey chỉ vì client gửi trạng thái “đã xác minh”.
+On the server side, single-use tokens, expiration, exact purpose, exact transaction, and required verification evidence must still be checked. Do not accept password changes, MFA removal, or passkey addition merely because the client sent a "verified" status.
 
-Một chính sách script tốt cho trang khôi phục bắt đầu bằng việc giảm mã cần chạy, cấp quyền rõ cho phần còn lại và bảo đảm máy chủ không phụ thuộc vào sự trung thực của JavaScript để quyết định quyền tài khoản.
-
+A sound script policy for recovery pages starts by minimizing executable code, explicitly authorizing the remainder, and ensuring the server does not depend on JavaScript honesty to decide account privileges.

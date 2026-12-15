@@ -1,184 +1,184 @@
-# Quên mật khẩu và gửi liên kết đặt lại
+# Forgot Password and Sending Reset Links
 
-Quy trình quên mật khẩu cho phép người dùng đặt một mật khẩu mới khi không còn biết mật khẩu hiện tại. Với Keycloak, đường tự phục vụ thường bắt đầu từ liên kết **Forgot Password?**, gửi một email chứa quyền thực hiện hành động khôi phục và tiếp tục trong flow được cấu hình.
+The forgot-password workflow lets users set a new password when they no longer know their current password. With Keycloak, the self-service path typically starts from the **Forgot Password?** link, sends an email carrying authorization to perform the recovery action, and continues in the configured flow.
 
-Một hệ thống hỗ trợ cũng có thể yêu cầu Keycloak gửi email để user thực hiện **Update Password**. Hai đường có những điểm chọn flow, quyền gọi và thời hạn liên quan khác nhau. Cần phân biệt chúng để tránh gửi sai tài khoản, tạo redirect không mong muốn hoặc tưởng rằng email đã gửi đồng nghĩa mật khẩu đã đổi.
+A support system can also instruct Keycloak to send an email for the user to execute **Update Password**. The two paths differ in flow selection, calling permissions, and associated lifespans. Distinguishing them helps avoid sending to the wrong account, creating unwanted redirects, or assuming that sending an email means the password has already changed.
 
-Bài học tập trung vào quản trị và tích hợp HTTP chung, không phụ thuộc Java, Spring hoặc framework ứng dụng.
+This lesson focuses on administration and general HTTP integration, independent of Java, Spring, or application frameworks.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Bật và kiểm tra đường quên mật khẩu tự phục vụ của realm.
-- Chuẩn bị email, hostname công khai và Reset credentials flow.
-- Gửi email Update Password bằng Admin Console hoặc Admin REST API.
-- Thiết kế thời hạn, địa chỉ quay về và thông báo chống dò tài khoản.
-- Kiểm tra tác động lên MFA, phiên và user từ nguồn bên ngoài.
-- Kiểm thử liên kết hết hạn, sử dụng lại, gửi nhiều lần và lỗi chuyển phát.
+- Enable and verify the realm's self-service forgot-password path.
+- Prepare email delivery, public hostname, and the Reset credentials flow.
+- Send Update Password emails via the Admin Console or Admin REST API.
+- Design lifespans, return addresses, and anti-enumeration messaging.
+- Check impacts on MFA, sessions, and users from external sources.
+- Test expired links, link reuse, repeated sends, and delivery failures.
 
-## 2. Phân biệt các thao tác liên quan mật khẩu
+## 2. Distinguish password-related operations
 
-| Thao tác | Ai khởi động | Điều xảy ra |
+| Operation | Who initiates | What happens |
 | --- | --- | --- |
-| Forgot password | Người dùng chưa đăng nhập | Đi vào quy trình Reset credentials tự phục vụ |
-| Email chứa Update Password action | Quản trị viên hoặc backend có quyền | Gửi quyền thực hiện các action được chọn tới email của user |
-| Gán required action Update Password | Quản trị viên/chính sách | User phải thực hiện action trong một ngữ cảnh phù hợp; không đồng nghĩa email tự được gửi |
-| Đặt/reset mật khẩu trực tiếp | Tác nhân quản trị có quyền | Ghi mật khẩu mới theo API/giao diện tương ứng |
-| Đổi mật khẩu khi còn đăng nhập | Người dùng đang quản lý tài khoản | Cập nhật credential theo chính sách tái xác thực và quản lý tài khoản |
+| Forgot password | Unauthenticated user | Enters the self-service Reset credentials workflow |
+| Email with Update Password action | Authorized administrator or backend | Sends authorization to perform selected actions to the user's email |
+| Assign required action Update Password | Administrator/policy | User must complete the action in an appropriate context; does not automatically send email |
+| Direct password set/reset | Authorized administrative actor | Writes new password via corresponding API/UI |
+| Change password while logged in | User managing their account | Updates credential per re-authentication and account management policies |
 
-Trong phạm vi bài này, mục tiêu là **gửi liên kết để chính user đặt mật khẩu mới**. Không cần nhân viên hỗ trợ biết mật khẩu mới hoặc gửi một mật khẩu tạm qua chat chỉ để giải quyết trường hợp có thể dùng action email phù hợp.
+Within the scope of this lesson, the goal is **sending a link so the user themselves sets a new password**. Support staff do not need to know the new password or send a temporary password over chat when an appropriate action email can be used.
 
-Việc tắt Forgot password điều khiển đường tự phục vụ tương ứng. Nó không tự thay thế phân quyền cho mọi API quản trị có thể gửi action email hoặc sửa credential.
+Turning off Forgot password controls the corresponding self-service path. It does not replace authorization controls for every administrative API that can send action emails or modify credentials.
 
-## 3. Luồng quên mật khẩu tự phục vụ
+## 3. Self-service forgot-password flow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant KC as Keycloak
-    participant M as Hệ thống email
-    U->>B: Chọn Quên mật khẩu
-    B->>KC: Bắt đầu Reset credentials
-    U->>KC: Nhập username/email theo giao diện
-    KC->>KC: Xác định tài khoản và chính sách
-    KC->>M: Gửi email tới địa chỉ tài khoản nếu đủ điều kiện
-    KC-->>B: Thông báo phù hợp, không tiết lộ không cần thiết
-    M-->>U: Email chứa liên kết có thời hạn
-    U->>KC: Mở liên kết
-    KC->>KC: Kiểm tra quyền hành động và ngữ cảnh
-    KC-->>U: Yêu cầu mật khẩu mới và bước liên quan
-    U->>KC: Gửi mật khẩu mới
-    KC->>KC: Kiểm tra chính sách, cập nhật credential
-    KC-->>B: Kết quả và hành vi tiếp theo theo cấu hình
+    participant M as Email system
+    U->>B: Select Forgot Password
+    B->>KC: Start Reset credentials
+    U->>KC: Enter username/email per UI
+    KC->>KC: Identify account and evaluate policy
+    KC->>M: Send email to account address if eligible
+    KC-->>B: Appropriate notice without unnecessary disclosure
+    M-->>U: Email with time-limited link
+    U->>KC: Open link
+    KC->>KC: Validate action permission and context
+    KC-->>U: Prompt for new password and related steps
+    U->>KC: Submit new password
+    KC->>KC: Validate policy and update credential
+    KC-->>B: Outcome and next behavior per configuration
 ```
 
-Có nhiều mốc khác nhau:
+There are multiple distinct milestones:
 
 ```text
-Yêu cầu reset được tiếp nhận
-Email được hệ thống gửi chấp nhận
-Email tới hộp thư
-User mở liên kết
-Credential được cập nhật thành công
-User đăng nhập lại hoặc tiếp tục theo chính sách
+Reset request received
+Email accepted by outbound mail system
+Email reaches mailbox
+User opens link
+Credential successfully updated
+User logs in again or continues per policy
 ```
 
-Không gộp các mốc này thành một trạng thái “đã reset” ngay khi gửi email.
+Do not collapse these milestones into a single "reset completed" state as soon as the email is sent.
 
-## 4. Bật Forgot password và chuẩn bị realm
+## 4. Enable Forgot password and prepare the realm
 
-Trong Admin Console, đường cấu hình thường là:
+In the Admin Console, the typical configuration path is:
 
 ```text
 Realm settings → Login → Forgot password → On
 ```
 
-Sau đó liên kết quên mật khẩu xuất hiện trong giao diện đăng nhập hỗ trợ. Cần kiểm tra theme tùy chỉnh có hiển thị đúng chức năng.
+The forgot-password link then appears in supported login UIs. Check that any custom theme displays the capability properly.
 
-Tiếp tục xác nhận:
+Continue verifying:
 
-- Realm được chọn là realm thật sự phục vụ user/client mục tiêu.
-- Reset credentials binding trỏ tới flow đúng.
-- Required action Update Password đang được bật khi quy trình cần sử dụng.
-- Chính sách mật khẩu phù hợp và có thể đáp ứng.
-- User có email và loại nguồn user cho phép quy trình đã thiết kế.
-- Email của realm đã hoạt động.
+- The selected realm is the realm actually serving the target users/clients.
+- The Reset credentials binding points to the right flow.
+- The Update Password required action is enabled when the workflow needs it.
+- The password policy is appropriate and satisfiable.
+- The user has an email and a user source type permitted by the designed workflow.
+- The realm's email setup is working.
 
-Keycloak mô tả việc bật Forgot password, cấu hình email và sử dụng username/email để bắt đầu khôi phục. [Hướng dẫn Forgot password của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#enabling-forgot-password).
+Keycloak describes enabling Forgot password, configuring email, and using username/email to start recovery. [Keycloak Forgot password guide](https://www.keycloak.org/docs/latest/server_admin/index.html#enabling-forgot-password).
 
-### 4.1. Binding khác bật tính năng
+### 4.1. Binding differs from enabling the feature
 
-Tạo một flow `reset-credentials-training-v1` chưa làm nó được sử dụng. Cần gắn vào **Reset credentials flow** của realm theo cấu hình được hỗ trợ.
+Creating a flow like `reset-credentials-training-v1` does not put it into use. You must bind it to the realm's **Reset credentials flow** per supported configuration.
 
-Ngược lại, bật Forgot password chưa chứng minh flow tùy chỉnh đúng. Nếu flow bỏ bước chứng minh quyền kiểm soát tài khoản, một liên kết có thể dẫn tới quy trình yếu hơn mục tiêu bảo mật.
+Conversely, enabling Forgot password does not prove a custom flow is correct. If the flow omits steps proving control over the account, a link could lead to a process weaker than the security objective.
 
-### 4.2. Kiểm tra các loại tài khoản
+### 4.2. Check account types
 
-User nội bộ, user LDAP và user chỉ đăng nhập qua IdP có thể không có cùng khả năng cập nhật mật khẩu tại Keycloak.
+Local users, LDAP users, and IdP-only users may not share the same ability to update passwords in Keycloak.
 
-Không tạo một mật khẩu local ngoài chính sách chỉ để làm flow thành công cho user được quản lý hoàn toàn ở nguồn khác. Cần xác định credential thuộc hệ thống nào và nơi nào được phép thay đổi nó.
+Do not create an out-of-policy local password solely to make the flow succeed for a user managed entirely by another source. Determine which system owns the credential and where changes are permitted.
 
-## 5. Chuẩn bị chuyển phát email và địa chỉ công khai
+## 5. Prepare email delivery and public addresses
 
-### 5.1. Email của realm
+### 5.1. Realm email
 
-Trong khu vực Email của Realm settings, cấu hình các thông tin theo dịch vụ chuyển phát:
+In the Email section of Realm settings, configure settings according to the delivery service:
 
-| Nhóm | Nội dung cần kiểm tra |
+| Category | Items to verify |
 | --- | --- |
-| Địa chỉ gửi | From, tên hiển thị và các địa chỉ liên quan nếu sử dụng |
-| Máy chủ | Host, port và cơ chế bảo mật kết nối |
-| Xác thực | Tài khoản/credential gửi email được bảo vệ |
-| Kết nối | DNS, firewall và khả năng truy cập từ môi trường chạy Keycloak |
-| Nhận thư | Spam/quarantine, chính sách domain và địa chỉ người dùng |
+| Sender addresses | From, display name, and related addresses if used |
+| Mail server | Host, port, and connection security mechanism |
+| Authentication | Outbound email account/credentials protected |
+| Connectivity | DNS, firewall, and reachability from Keycloak's runtime environment |
+| Mail reception | Spam/quarantine, domain policies, and user addresses |
 
-Không đưa mật khẩu SMTP vào source control, ảnh chụp màn hình hoặc ví dụ tài liệu thật. Một email thử gửi được giúp xác nhận kết nối, nhưng vẫn cần thử email reset đầy đủ với user thử nghiệm.
+Do not include SMTP passwords in source control, screenshots, or real documentation examples. A successfully sent test email confirms connectivity, but you must still test the full reset email with a test user.
 
-### 5.2. Public hostname ảnh hưởng liên kết
+### 5.2. Public hostname affects links
 
-Email cần chứa địa chỉ Keycloak mà user truy cập được, với HTTPS và hostname đúng. Không để link trỏ tới hostname container, cổng nội bộ hoặc một host do request tùy ý đưa vào.
+Emails must contain the Keycloak address reachable by users, using HTTPS and the correct hostname. Do not let links point to a container hostname, internal port, or a host injected by an arbitrary request.
 
-Cấu hình hostname và proxy phải nhất quán để Keycloak tạo endpoint công khai phù hợp. Đây cũng là biện pháp quan trọng trước nguy cơ tạo liên kết khôi phục sai domain. [Tài liệu hostname của Keycloak](https://www.keycloak.org/server/hostname).
+Hostname and proxy settings must be consistent so Keycloak builds proper public endpoints. This is also an important safeguard against generating recovery links with the wrong domain. [Keycloak hostname documentation](https://www.keycloak.org/server/hostname).
 
-### 5.3. Email là một kênh khôi phục có giá trị bảo mật
+### 5.3. Email is a security-sensitive recovery channel
 
-Một liên kết reset có thể cho phép thay credential. Ai kiểm soát email hoặc bản sao liên kết có thể sử dụng quyền đó trong phạm vi token/flow cho phép.
+A reset link can authorize replacing credentials. Whoever controls the email or a copy of the link can exercise that authority within what the token/flow permits.
 
-Cần xem việc thay email, xác minh email và quyền truy cập mailbox là một phần của mô hình bảo vệ tài khoản. Không xem email reset như một thông báo vô hại có thể chuyển tiếp cho bất kỳ ai.
+Treat email changes, email verification, and mailbox access control as part of the account protection model. Do not treat a reset email like a harmless notification that can be forwarded to anyone.
 
-## 6. Trải nghiệm người dùng khi quên mật khẩu
+## 6. User experience during forgot password
 
-Một thông báo công khai phù hợp có thể là:
+An appropriate public notice could be:
 
 ```text
-Nếu thông tin khớp với tài khoản đủ điều kiện,
-chúng tôi sẽ gửi hướng dẫn khôi phục tới địa chỉ đã đăng ký.
+If the information matches an eligible account,
+we will send recovery instructions to the registered address.
 ```
 
-Thông báo không nên xác nhận trực tiếp một email tồn tại, tài khoản bị vô hiệu hóa hay user chỉ dùng một IdP cụ thể khi điều đó làm lộ thông tin không cần thiết.
+The message should not directly confirm whether an email exists, whether an account is disabled, or whether a user only uses a specific IdP when doing so exposes unnecessary details.
 
-Sau khi nhận email, user cần:
+After receiving the email, the user should:
 
-1. Kiểm tra domain gửi và địa chỉ liên kết phù hợp với hệ thống.
-2. Mở link trong thời hạn.
-3. Nhập mật khẩu mới trên trang Keycloak thật.
-4. Hoàn tất những bước khác mà flow thực sự yêu cầu.
-5. Đăng nhập lại hoặc tiếp tục theo hành vi được cấu hình.
+1. Verify the sending domain and link address match the system.
+2. Open the link within its validity period.
+3. Enter the new password on the genuine Keycloak page.
+4. Complete any additional steps the flow actually requires.
+5. Log in again or proceed according to configured behavior.
 
-Nhân viên hỗ trợ không cần yêu cầu user gửi mật khẩu mới hoặc chuyển tiếp nguyên liên kết reset để chứng minh đã nhận email.
+Support staff must never ask users to send their new password or forward the full reset link to prove they received the email.
 
-### 6.1. Mở trực tiếp từ ứng dụng
+### 6.1. Opening directly from an application
 
-Ngoài liên kết trên trang đăng nhập, Keycloak có đường bắt đầu Reset credentials được tài liệu hóa cho tích hợp OIDC, sử dụng phần cuối `forgot-credentials` thay cho `auth` trong ngữ cảnh yêu cầu phù hợp.
+In addition to the link on the login page, Keycloak documents a path to start Reset credentials for OIDC integrations, using `forgot-credentials` instead of `auth` in the appropriate request context.
 
-Ví dụ đường endpoint:
+Example endpoint path:
 
 ```text
 /realms/training/protocol/openid-connect/forgot-credentials
 ```
 
-Cần giữ các tham số và ràng buộc của request đăng nhập theo client/thư viện. Không chép một URL dưới `login-actions` từ email hoặc một phiên cũ làm endpoint cố định để ứng dụng gọi lại.
+Maintain the login request parameters and constraints expected by the client/library. Do not copy a URL under `login-actions` from an email or an old session as a hardcoded endpoint for the application to invoke.
 
-## 7. Quản trị viên gửi email yêu cầu đổi mật khẩu
+## 7. Administrators sending password-update emails
 
-### 7.1. Dùng Admin Console
+### 7.1. Using the Admin Console
 
-Quy trình thường gồm:
+The typical workflow includes:
 
-1. Chọn đúng realm.
-2. Tìm user và kiểm tra định danh tài khoản cùng địa chỉ email.
-3. Mở phần Credentials/Credential Reset theo phiên bản giao diện.
-4. Chọn **Update Password** trong danh sách action.
-5. Chọn thời hạn phù hợp nếu có tùy chọn.
-6. Gửi email và ghi nhận hành động hỗ trợ.
+1. Select the right realm.
+2. Locate the user and verify the account identifier along with the email address.
+3. Open the Credentials/Credential Reset section depending on UI version.
+4. Select **Update Password** in the action list.
+5. Choose an appropriate lifespan if available.
+6. Send the email and log the support action.
 
-Không dùng tên hiển thị làm căn cứ duy nhất khi có các user giống tên hoặc nhiều tenant.
+Do not rely solely on display name when multiple users share names or across multiple tenants.
 
-### 7.2. Dùng Admin REST API
+### 7.2. Using the Admin REST API
 
-Endpoint dùng để gửi action email:
+Endpoint used to send action emails:
 
 ```http
 PUT /admin/realms/training/users/USER_ID/execute-actions-email?lifespan=600 HTTP/1.1
@@ -189,15 +189,15 @@ Content-Type: application/json
 ["UPDATE_PASSWORD"]
 ```
 
-Trong ví dụ, `lifespan=600` là 600 giây cho token được cấp. Đây là số minh họa, không phải thời hạn phù hợp cho mọi hệ thống.
+In the example, `lifespan=600` is 600 seconds for the issued token. This is an illustrative value, not an appropriate lifespan for every system.
 
-`USER_ID` là ID nội bộ của user trong realm, không phải username/email. Body là mảng tên required action, không phải một đối tượng chứa mật khẩu mới.
+`USER_ID` is the internal ID of the user in the realm, not the username/email. The body is an array of required action names, not an object containing a new password.
 
-Tài liệu API mô tả endpoint execute-actions-email và các tham số `client_id`, `redirect_uri`, `lifespan`. Endpoint cũ `reset-password-email` đã được đánh dấu deprecated; thiết kế mới nên dùng execute-actions-email với Update Password. [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+The API documentation covers the `execute-actions-email` endpoint and the `client_id`, `redirect_uri`, and `lifespan` parameters. The older `reset-password-email` endpoint is marked deprecated; new designs should use `execute-actions-email` with Update Password. [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
 
-### 7.3. Thêm địa chỉ tiếp tục sau khi hoàn tất
+### 7.3. Adding a post-completion continuation address
 
-Ví dụ có client và địa chỉ quay về cố định đã đăng ký:
+Example with a client and a registered fixed return address:
 
 ```http
 PUT /admin/realms/training/users/USER_ID/execute-actions-email?lifespan=600&client_id=learning-web&redirect_uri=https%3A%2F%2Flearn.example.test%2Fauth%2Fpassword-updated HTTP/1.1
@@ -208,95 +208,95 @@ Content-Type: application/json
 ["UPDATE_PASSWORD"]
 ```
 
-Địa chỉ này phải hợp lệ cho client được chỉ định theo cấu hình redirect tương ứng. Không sửa **Valid Post Logout Redirect URIs** để chữa lỗi ở action email: đó là danh sách phục vụ mục đích khác.
+This address must be valid for the specified client under its redirect configuration. Do not edit **Valid Post Logout Redirect URIs** to fix an error on action emails: that list serves a different purpose.
 
-Nếu không cung cấp redirect, API tài liệu hóa việc không có đường quay về được chỉ định sau khi actions hoàn tất. Đừng coi việc không tự trở lại ứng dụng là mật khẩu chưa được đổi.
+If no redirect is provided, the API documents that there is no specified return path after actions complete. Do not interpret not automatically returning to the app as the password not having been changed.
 
-### 7.4. Quyền gọi phải ở backend/công cụ quản trị
+### 7.4. Calling permissions must reside in backend/admin tools
 
-Token quản trị không được nhúng trong frontend công khai. Backend có quyền gửi email cũng cần kiểm tra quyền nghiệp vụ của người yêu cầu, realm và user mục tiêu.
+Administrative tokens must not be embedded in public frontends. A backend authorized to send emails must also check the requester's business permissions, the realm, and the target user.
 
-Không cho client tùy ý đưa `realm`, `USER_ID`, danh sách actions, email đích hoặc redirect rồi backend thực hiện nguyên xi bằng quyền quản trị.
+Do not let clients arbitrarily supply `realm`, `USER_ID`, action lists, target email, or redirect and have the backend execute them verbatim with admin privileges.
 
-## 8. Thời hạn của liên kết và các loại timeout
+## 8. Link lifespans and timeout types
 
-| Loại | Ý nghĩa |
+| Type | Meaning |
 | --- | --- |
-| User-Initiated Action Lifespan | Giá trị liên quan hành động do user khởi động theo cấu hình realm |
-| Default Admin-Initiated Action Lifespan | Giá trị mặc định cho action được quản trị khởi động |
-| Timeout riêng theo action | Có thể có cấu hình cho Forgot password, Execute actions hoặc nhóm tương ứng theo phiên bản |
-| `lifespan` của execute-actions-email | Thời hạn rõ ràng khi cấp token qua yêu cầu quản trị này |
-| Login/authentication session timeout | Vòng đời trạng thái đang chạy của quy trình đăng nhập, không đồng nghĩa mọi email token có cùng hạn |
+| User-Initiated Action Lifespan | Baseline value for user-initiated actions per realm settings |
+| Default Admin-Initiated Action Lifespan | Default value for administrator-initiated actions |
+| Per-action overrides | May exist for Forgot password, Execute actions, or corresponding groups by version |
+| `lifespan` on execute-actions-email | Explicit lifespan when issuing a token via this admin request |
+| Login/authentication session timeout | Lifecycle of an active login workflow state; does not mean all email tokens share the same expiry |
 
-Cần đọc giá trị hiệu lực trong phiên bản triển khai. Đừng suy ra mọi liên kết reset có cùng thời hạn hoặc chỉ thay Access Token Lifespan để làm email sống lâu hơn.
+Read the effective values in the deployed version. Do not assume all reset links have the same expiration or increase Access Token Lifespan expecting emails to live longer.
 
-### 8.1. Cân bằng thời hạn và chuyển phát
+### 8.1. Balancing lifespan and delivery
 
-Thời hạn quá dài làm quyền trong link tồn tại lâu nếu email hoặc URL bị lộ. Thời hạn quá ngắn có thể khiến link hết hạn trước khi user nhận được hoặc thao tác xong.
+Too long a lifespan leaves the capability in the link active for a long time if the email or URL leaks. Too short a lifespan can cause links to expire before the user receives them or finishes the steps.
 
-Cần đo độ trễ chuyển phát và thời gian sử dụng thật, phân biệt reset tự phục vụ với email quản trị gửi cho user chưa online. Không dùng một thời hạn rất dài để che lỗi chuyển phát đang tồn tại.
+Measure delivery latency and real usage times, distinguishing self-service resets from admin-initiated emails sent to offline users. Do not use a very long lifespan to mask an ongoing delivery issue.
 
-### 8.2. Gửi lại không đồng nghĩa mọi link cũ tự mất hiệu lực
+### 8.2. Resending does not automatically invalidate all older links
 
-Không giả định “chỉ email mới nhất dùng được” nếu chưa kiểm thử cơ chế token và cấu hình tương ứng. Hai email được phát hành có thể có quyền và thời hạn riêng.
+Do not assume "only the newest email works" without testing the token mechanism and relevant configuration. Two issued emails may have independent capabilities and expirations.
 
-Cần kiểm tra việc dùng link cũ, link mới, link đã hoàn tất và tác động sau khi credential đã thay đổi. Nếu nghiệp vụ yêu cầu chỉ giữ một yêu cầu reset đang hoạt động, đó phải là thuộc tính được xác minh hoặc được triển khai bằng khả năng được hỗ trợ.
+Test using the old link, the new link, an already-completed link, and behavior after the credential has changed. If business policy requires keeping only one active reset request, that must be a verified property or implemented via a supported capability.
 
-### 8.3. Replay và link hết hạn
+### 8.3. Replay and expired links
 
-Kết quả reset đã hoàn tất không được cho phép dùng lại token ngoài semantics của action. Khi liên kết không hợp lệ/hết hạn, hướng người dùng bắt đầu lại theo đường được hỗ trợ, không bỏ kiểm tra để “tiếp tục giúp”.
+A completed reset must not allow token reuse beyond the action's semantics. When a link is invalid/expired, direct the user to restart via a supported path; do not skip checks to "help them continue."
 
-Không tự gia hạn bằng cách sửa timestamp trong URL hoặc tạo một liên kết nội bộ khác ở frontend.
+Do not attempt to extend expiration by modifying timestamps in the URL or creating another internal link on the frontend.
 
-## 9. Bảo vệ token và địa chỉ quay về
+## 9. Protecting tokens and return addresses
 
-### 9.1. Xem link như credential tạm thời
+### 9.1. Treat links like temporary credentials
 
-Liên kết có thể chứa action token hoặc dữ liệu cho phép tiếp tục quy trình nhạy cảm. Tránh để URL đầy đủ xuất hiện trong:
+Links may carry an action token or data authorizing continuation of a sensitive process. Avoid letting full URLs appear in:
 
-- Access log không được lọc.
-- Công cụ phân tích truy cập và ghi hình phiên.
-- Ticket hỗ trợ hoặc ảnh chụp.
-- Dịch vụ rút gọn/theo dõi link không được đánh giá.
-- Các trang ngoài được tải từ màn hình reset làm rò dữ liệu qua referrer theo hành vi triển khai.
+- Unfiltered access logs.
+- Analytics and session-recording tools.
+- Support tickets or screenshots.
+- Unvetted link shorteners/trackers.
+- External pages loaded from the reset screen that leak data via referrer per implementation behavior.
 
-Không coi việc token có chữ ký hoặc được mã hóa là lý do để công khai nó. Người giữ chuỗi hợp lệ vẫn có thể trình bày chuỗi đó trong phạm vi được cho phép.
+Do not treat the fact that a token is signed or encrypted as a reason to expose it. Anyone holding a valid string can still present it within permitted scope.
 
-### 9.2. Đích redirect cần cố định và hẹp
+### 9.2. Redirect targets must be fixed and narrow
 
-Cổng hỗ trợ nên chọn redirect từ cấu hình được quản lý. Không lấy nguyên `next=https://...` do người gửi request đưa vào rồi dùng làm đích action email.
+Support portals should pick redirects from managed configuration. Do not take a raw `next=https://...` supplied by the caller and use it as the action email target.
 
-Trang kết thúc của ứng dụng cũng không nên tiếp tục chuyển hướng tới một URL tùy ý. Một đích đã được allowlist nhưng có open redirect bên trong vẫn có thể gây vấn đề.
+The application's landing page should also not forward users to an arbitrary URL. An allowlisted destination that contains an open redirect inside can still cause issues.
 
-### 9.3. Nội dung email không cần chứa dữ liệu nhạy cảm dư thừa
+### 9.3. Email content should not include superfluous sensitive data
 
-Email cần giải thích mục đích, thời hạn và cách xử lý khi user không yêu cầu thay đổi. Không gửi mật khẩu mới, OTP secret hoặc bộ recovery codes kèm email reset.
+Emails should explain the purpose, expiration, and what to do if the user did not request the change. Do not send a new password, OTP secret, or recovery codes alongside a reset email.
 
-Template phải được kiểm tra trên HTML và dạng văn bản phù hợp, đặc biệt khi đổi theme hoặc localization. Một link bị cắt hoặc bị thay bằng domain sai là lỗi vận hành có thể làm quy trình không dùng được.
+Templates must be checked in both HTML and plain text formats, especially when changing themes or localizations. A truncated link or one using the wrong domain is an operational bug that can break the workflow.
 
-## 10. Chống dò tài khoản và lạm dụng gửi email
+## 10. Anti-enumeration and outbound email abuse prevention
 
-OWASP khuyến nghị thông báo nhất quán, hạn chế lạm dụng và bảo vệ token trong quy trình quên mật khẩu. Việc nhận yêu cầu không nên tự thay credential hoặc khóa tài khoản. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends consistent messaging, rate-limiting abuse, and token protection in forgot-password workflows. Receiving a request should not itself modify credentials or lock accounts. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-### 10.1. Không chỉ đồng nhất câu chữ
+### 10.1. Go beyond identical wording
 
-Nếu xây cổng quên mật khẩu riêng, cần xem status code, body, thời gian phản hồi và hành vi lỗi. Một message giống nhau nhưng response rất khác giữa user tồn tại/không tồn tại vẫn có thể lộ thông tin.
+If building a custom forgot-password portal, inspect status codes, bodies, response times, and error behavior. Identical text with drastically different responses between existing and non-existing accounts can still leak information.
 
-Không phơi trực tiếp kết quả tra cứu user hoặc lỗi Admin REST cho người chưa xác thực. Chi tiết cần cho vận hành có thể được ghi theo quyền phù hợp mà không chứa token hoặc mật khẩu.
+Do not directly expose user lookup results or Admin REST errors to unauthenticated callers. Details needed for operations can be logged with proper access controls, without tokens or passwords.
 
-### 10.2. Giới hạn theo nhiều chiều
+### 10.2. Multi-dimensional rate limiting
 
-Một nguồn có thể gửi yêu cầu cho nhiều user; nhiều nguồn cũng có thể nhắm một user để gây spam mailbox. Chính sách nên xét nguồn, user mục tiêu và tổng lưu lượng theo khả năng triển khai.
+One source can submit requests for many users; many sources can also target one user to spam their mailbox. Policies should consider source, target user, and overall volume according to implementation capabilities.
 
-Cần cân bằng cooldown để người dùng thật không bị tước quyền khôi phục chỉ vì người khác liên tục gửi yêu cầu cho họ. Không dùng khóa tài khoản vĩnh viễn làm phản ứng mặc định cho việc ai đó bấm Quên mật khẩu nhiều lần.
+Balance cooldowns so genuine users are not deprived of recovery solely because someone else repeatedly submits requests for them. Do not use permanent account lockouts as a default reaction to someone clicking Forgot Password multiple times.
 
-### 10.3. Chỉ gửi tới địa chỉ đã gắn với tài khoản
+### 10.3. Send only to the account's bound address
 
-Nếu backend nhận email nhập vào để tìm user, không dùng một trường email khác trong request làm địa chỉ nhận quyền reset của user đó.
+If the backend accepts an email input to look up a user, never use a different email field in the request as the recipient for that user's reset capability.
 
-Không tự hợp nhất hai tài khoản có email/tên gần giống hoặc suy ra realm từ dữ liệu không đáng tin mà không có quy tắc tenant rõ ràng.
+Do not auto-merge two accounts with similar emails/names or infer the realm from untrusted input without explicit tenant rules.
 
-### 10.4. Pseudocode cho cổng riêng
+### 10.4. Pseudocode for a custom portal
 
 ```text
 requestPasswordHelp(request):
@@ -315,80 +315,80 @@ requestPasswordHelp(request):
     return genericPublicAcknowledgement()
 ```
 
-Đây là mô hình thiết kế, không phải endpoint có sẵn của Keycloak. Hệ thống còn cần xử lý hàng đợi/lỗi và quan sát chuyển phát theo kiến trúc của mình. Nếu dùng trực tiếp giao diện Keycloak, không cần tạo thêm một API công khai chỉ để chuyển tiếp quyền quản trị.
+This is a design model, not a built-in Keycloak endpoint. The system also needs queueing/error handling and delivery observability suited to its architecture. If using Keycloak's UI directly, do not build an extra public API solely to forward administrative privileges.
 
-## 11. Mật khẩu mới, MFA và phiên sau reset
+## 11. New passwords, MFA, and sessions after reset
 
-### 11.1. Chính sách mật khẩu vẫn được kiểm tra
+### 11.1. Password policy is still enforced
 
-User phải chọn mật khẩu đáp ứng chính sách realm và khả năng của nguồn credential. Một email link hợp lệ không có nghĩa được bỏ giới hạn về mật khẩu mới.
+Users must choose a password that meets the realm policy and credential source capabilities. A valid email link does not waive constraints on the new password.
 
-Không cắt ngắn, chuẩn hóa hoặc biến đổi mật khẩu ở frontend theo một quy tắc không được hệ thống xác thực thỏa thuận. Dùng HTTPS và không ghi nội dung form vào log.
+Do not truncate, normalize, or transform passwords on the frontend using rules not agreed upon with the identity system. Use HTTPS and do not log form contents.
 
-### 11.2. Reset credentials flow có thể tác động MFA
+### 11.2. Reset credentials flow can affect MFA
 
-Trong các cấu hình mặc định được tài liệu hóa, reset credentials có thể bao gồm nhánh xử lý OTP. Nếu mục tiêu nghiệp vụ chỉ là đổi mật khẩu, cần xem chính xác các execution và requirement thay vì giả định OTP luôn giữ nguyên.
+In documented default configurations, reset credentials can include an OTP handling branch. If the business goal is solely changing a password, inspect the exact executions and requirements rather than assuming OTP always stays intact.
 
-Ngược lại, action email có body chỉ `UPDATE_PASSWORD` là yêu cầu thực hiện action đó, không tự đồng nghĩa đã chạy mọi nhánh của Reset credentials flow tự phục vụ.
+Conversely, an action email with body `["UPDATE_PASSWORD"]` requests performing that specific action; it does not mean every branch of the self-service Reset credentials flow ran.
 
-Đường khôi phục cần được đánh giá cùng MFA và recovery codes để tránh việc kiểm soát email đơn lẻ làm yếu một chính sách mà tổ chức kỳ vọng mạnh hơn.
+Recovery paths must be evaluated alongside MFA and recovery codes so that single-channel email control does not weaken a stronger policy the organization expects.
 
-### 11.3. Hành vi đăng nhập lại có cấu hình riêng
+### 11.3. Re-login behavior has dedicated configuration
 
-Keycloak có cấu hình **Force login after reset** trên Send Reset Email ở các phiên bản tương ứng. Các lựa chọn có thể phân biệt buộc đăng nhập lại, tiếp tục trong điều kiện cùng browser hoặc xử lý riêng user federated.
+Keycloak provides a **Force login after reset** configuration on Send Reset Email in applicable versions. Options can distinguish forcing a fresh login, continuing under same-browser conditions, or handling federated users separately.
 
-Không coi việc user còn ở trạng thái đăng nhập sau reset là lỗi nếu đó là cấu hình được chọn; cũng không coi nó là đúng cho mọi chính sách. Cần kiểm thử cả user local, federated và việc mở link cùng/khác browser. [Ghi chú Keycloak về Force login after reset](https://www.keycloak.org/docs/latest/release_notes/index.html).
+Do not treat the user remaining logged in after a reset as a bug if that is the chosen setting; nor assume it is right for every policy. Test local users, federated users, and opening links in the same versus different browsers. [Keycloak release notes on Force login after reset](https://www.keycloak.org/docs/latest/release_notes/index.html).
 
-### 11.4. Không đồng nhất đổi mật khẩu với thu hồi toàn bộ phiên
+### 11.4. Do not equate password change with full session revocation
 
-Phải xác định chính sách cho:
+Define policies for:
 
 ```text
-Phiên đang dùng để reset
-Các phiên khác của cùng user
-Refresh token và offline access
-Access token đã cấp cho API
-Phiên upstream nếu dùng IdP
+The session used for the reset
+Other sessions of the same user
+Refresh tokens and offline access
+Access tokens already issued to APIs
+Upstream sessions if using an IdP
 ```
 
-Một tùy chọn buộc login lại trong quy trình hiện tại không tự chứng minh mọi thiết bị khác đã bị đăng xuất. Nếu nghi mật khẩu bị lộ, cần phối hợp thu hồi phiên và xử lý credential theo phạm vi sự cố.
+An option forcing re-login in the current workflow does not prove all other devices have been logged out. If password compromise is suspected, coordinate session revocation and credential handling according to incident scope.
 
-## 12. Chẩn đoán email không tới hoặc link không dùng được
+## 12. Diagnosing missing emails or unusable links
 
-| Hiện tượng | Điều nên kiểm tra |
+| Symptom | What to inspect |
 | --- | --- |
-| Không có liên kết Quên mật khẩu | Realm Login setting, theme và realm thực tế |
-| Có form nhưng không nhận email | Tài khoản đủ điều kiện, email, SMTP, spam/quarantine và rate controls |
-| Admin API báo lỗi | Quyền, user ID, action được bật, lifespan và redirect/client |
-| API gửi thành công nhưng user chưa nhận | Chấp nhận gửi chưa đồng nghĩa đã tới mailbox; xem chuyển phát |
-| Link trỏ host nội bộ | Hostname công khai và proxy configuration |
-| Link hết hạn quá nhanh | Loại action, timeout riêng, lifespan và độ trễ email |
-| Đổi mật khẩu không thành công | Password policy hoặc nguồn user chỉ đọc/không hỗ trợ cập nhật |
-| Password đổi nhưng không về ứng dụng | Redirect không được gửi/chọn hoặc trang kết thúc cần tiếp tục thủ công |
-| OTP bị yêu cầu thiết lập lại | Reset credentials subflow và chính sách OTP |
-| Vẫn có truy cập trên thiết bị khác | Chính sách phiên/token chưa được xử lý theo mục tiêu |
+| No Forgot Password link | Realm Login setting, theme, and actual realm |
+| Form exists yet no email arrives | Account eligibility, email field, SMTP, spam/quarantine, and rate controls |
+| Admin API returns error | Permissions, user ID, action enabled, lifespan, and redirect/client |
+| API send succeeds yet user has not received it | Acceptance for sending does not equal mailbox delivery; inspect delivery |
+| Link points to internal host | Public hostname and proxy configuration |
+| Link expires too quickly | Action type, override timeouts, lifespan, and email latency |
+| Password update fails | Password policy or read-only/unsupported user source |
+| Password changes yet does not return to app | Redirect not supplied/selected or end page requires manual continuation |
+| OTP re-enrollment prompted | Reset credentials subflow and OTP policy |
+| Access still works on another device | Session/token policy not handled per objective |
 
-Dịch vụ kiểm tra link, email security gateway hoặc browser preview có thể truy cập liên kết trước user. Khi có vấn đề, kiểm tra các lần truy cập và hành vi token/flow; không suy ra chỉ từ một request GET rằng mật khẩu đã đổi hay token chắc chắn đã được tiêu thụ.
+Link scanners, email security gateways, or browser previews may fetch links before the user does. When troubleshooting, inspect access attempts and token/flow behavior; do not infer from a single GET request alone that the password changed or the token was definitely consumed.
 
-Nếu cần user gửi bằng chứng, dùng ảnh/thông tin đã che token và dữ liệu cá nhân. Không yêu cầu chuyển tiếp nguyên URL action vào một kênh nhiều người đọc.
+If asking users for evidence, use screenshots/info with tokens and personal data redacted. Do not ask them to forward the raw action URL into a channel visible to many people.
 
-## 13. Quan sát mà không thu thập bí mật
+## 13. Observability without collecting secrets
 
-Các mốc quan sát hữu ích:
+Useful milestones to observe:
 
 ```text
-Yêu cầu khôi phục được tiếp nhận
-Email action được yêu cầu gửi
-Kết quả chuyển phát nếu hạ tầng cung cấp
-Action được bắt đầu và hoàn tất
-Lỗi token hoặc chính sách
-Credential thay đổi
-Hành động hỗ trợ và thu hồi phiên liên quan
+Recovery request received
+Action email requested to send
+Delivery outcome if infrastructure provides it
+Action started and completed
+Token or policy failure
+Credential changed
+Support actions and related session revocations
 ```
 
-Danh sách trên là nhu cầu nghiệp vụ; cần đối chiếu event/log mà bản Keycloak và hạ tầng email thực sự cung cấp.
+This list reflects business needs; cross-check the actual events/logs emitted by your Keycloak version and mail infrastructure.
 
-Một bản ghi hỗ trợ có thể gồm:
+A support record could look like:
 
 ```json
 {
@@ -402,42 +402,42 @@ Một bản ghi hỗ trợ có thể gồm:
 }
 ```
 
-Không đặt trạng thái `PASSWORD_CHANGED` chỉ vì execute-actions-email trả thành công. Không ghi link, token hoặc mật khẩu mới trong log/audit.
+Do not record `PASSWORD_CHANGED` merely because `execute-actions-email` succeeded. Never record links, tokens, or new passwords in logs/audits.
 
-## 14. Ma trận kiểm thử
+## 14. Testing matrix
 
-| Ca | Điều cần kiểm chứng |
+| Case | What to verify |
 | --- | --- |
-| User nội bộ có email hợp lệ | Nhận link và cập nhật credential đúng |
-| Identifier không tồn tại | Public response không tiết lộ không cần thiết |
-| User thiếu email hoặc không đủ điều kiện | Không gửi quyền reset tới địa chỉ tùy ý |
-| User LDAP/IdP/nguồn chỉ đọc | Hành vi phù hợp nơi quản lý credential |
-| Gửi nhiều lần | Cooldown và hiệu lực các link được hiểu rõ |
-| Link hết hạn | Không thực hiện cập nhật, có đường bắt đầu lại phù hợp |
-| Link đã hoàn tất | Không replay ngoài semantics được cho phép |
-| Link bị sửa hoặc tới sai realm | Không đổi credential của tài khoản khác |
-| Redirect ngoài phạm vi | Bị từ chối thay vì chuyển tới domain tùy ý |
-| Mật khẩu mới không đạt policy | Không cập nhật và hiển thị hướng dẫn đúng |
-| User có OTP/passkey/recovery | Tác động lên từng credential khớp chính sách |
-| Mở cùng và khác browser | Hành vi force-login/session đúng cấu hình |
-| Có phiên trên thiết bị thứ hai | Kiểm tra riêng kết thúc phiên/token theo yêu cầu |
-| SMTP lỗi hoặc chuyển phát chậm | Phân biệt gửi lỗi, gửi được và user đã nhận |
-| Proxy/hostname thay đổi | Link HTTPS công khai vẫn đúng |
-| User đổi email trước khi dùng link | Không có cập nhật ngoài ngữ cảnh tài khoản được chấp nhận |
+| Local user with valid email | Receives link and updates credential properly |
+| Non-existent identifier | Public response makes no unnecessary disclosure |
+| User missing email or ineligible | Does not send reset capability to arbitrary addresses |
+| LDAP/IdP/read-only user | Behavior matches where credentials are managed |
+| Repeated sends | Cooldowns and link validity are clearly understood |
+| Expired link | Does not update, provides appropriate restart path |
+| Already-completed link | Cannot be replayed beyond permitted semantics |
+| Tampered link or wrong realm | Does not change another account's credential |
+| Out-of-scope redirect | Rejected instead of forwarding to arbitrary domains |
+| New password fails policy | Not updated and displays proper guidance |
+| User with OTP/passkey/recovery | Impact on each credential matches policy |
+| Open in same and different browser | Force-login/session behavior matches configuration |
+| Active session on second device | Separately verify session/token termination per requirement |
+| SMTP failure or slow delivery | Distinguishes send failure, send accepted, and user receipt |
+| Proxy/hostname changes | Public HTTPS links remain accurate |
+| User changes email before using link | No updates outside accepted account context |
 
-Khi kiểm thử, dùng realm và mailbox thử nghiệm. Các credential và liên kết thật không xuất hiện trong báo cáo.
+When testing, use test realms and test mailboxes. Real credentials and links must not appear in reports.
 
-## 15. Bài thực hành hoàn chỉnh
+## 15. Complete hands-on exercise
 
-1. Ghi phiên bản, public URL, realm và Reset credentials binding.
-2. Bật Forgot password và kiểm tra Update Password action.
-3. Cấu hình email, thử chuyển phát và kiểm tra hostname trong link.
-4. Thực hiện reset tự phục vụ cho user thử nghiệm.
-5. Kiểm tra mật khẩu cũ/mới và các yếu tố MFA liên quan.
-6. Gửi action email bằng Admin Console hoặc execute-actions-email với thời hạn rõ ràng.
-7. Thử redirect hợp lệ và redirect không được cho phép.
-8. Thử token hết hạn, gửi lại và sử dụng lại sau khi hoàn tất.
-9. Kiểm tra phiên thứ hai và user từ nguồn ngoài nếu thuộc phạm vi.
-10. Xác minh log phân biệt gửi email với đổi mật khẩu và không lưu bí mật.
+1. Record the version, public URL, realm, and Reset credentials binding.
+2. Enable Forgot password and inspect the Update Password action.
+3. Configure email, test delivery, and check the hostname in links.
+4. Perform a self-service reset for a test user.
+5. Verify old/new passwords and related MFA factors.
+6. Send an action email using the Admin Console or `execute-actions-email` with an explicit lifespan.
+7. Test valid and disallowed redirects.
+8. Test expired tokens, resending, and reuse after completion.
+9. Test a second session and external-source users if in scope.
+10. Verify logs distinguish sending an email from changing a password and store no secrets.
 
-Một quy trình quên mật khẩu hoàn chỉnh phải đưa đúng quyền hành động tới đúng người, trong thời gian và ngữ cảnh được kiểm soát. Kết quả cần được xác minh tới bước credential đã thay đổi và chính sách phiên/MFA đã được thực hiện, thay vì dừng ở thông báo email đã gửi.
+A complete forgot-password workflow must deliver the right action capability to the right person within a controlled timeframe and context. Outcomes must be verified through to the changed credential and enforced session/MFA policy, rather than stopping at an "email sent" message.

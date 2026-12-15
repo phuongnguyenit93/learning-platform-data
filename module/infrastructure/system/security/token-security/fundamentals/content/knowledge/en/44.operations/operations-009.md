@@ -1,36 +1,36 @@
-# Clock synchronization trong hệ thống bảo mật token
+# Clock Synchronization in Token Security Systems
 
-## 1. Vì sao đồng bộ thời gian quan trọng với token?
+## 1. Why Does Time Synchronization Matter for Tokens?
 
-Token có vòng đời được xác định bằng thời gian phát hành và thời điểm hiệu lực. Với JWT, các claim thời gian như `iat` (issued at), `nbf` (not before) và `exp` (expiration) được biểu diễn bằng NumericDate. Resource server so sánh các giá trị này với đồng hồ hệ thống để quyết định token đã có hiệu lực, còn hiệu lực hay đã hết hạn.
+Tokens have a lifecycle defined by issuance time and validity windows. In JWTs, time claims such as `iat` (issued at), `nbf` (not before), and `exp` (expiration) are represented as NumericDate values. Resource servers compare these values against the system clock to decide whether a token is already active, still valid, or expired.
 
-Nếu đồng hồ của Authorization Server (AS), Security Token Service (STS), resource server, máy chủ introspection và các node chạy cùng dịch vụ lệch nhau, một token hợp lệ có thể bị từ chối hoặc một token hết hạn có thể được chấp nhận lâu hơn dự kiến. Lỗi thời gian cũng ảnh hưởng tới refresh token, rotation, cache, audit log, incident investigation và tương quan sự kiện giữa nhiều dịch vụ.
+If clocks across the Authorization Server (AS), Security Token Service (STS), resource servers, introspection servers, and nodes running the same service drift apart, a valid token may be rejected or an expired token may continue to be accepted longer than intended. Time errors also affect refresh tokens, rotation, caches, audit logs, incident investigation, and cross-service event correlation.
 
-**Clock synchronization** là quá trình duy trì đồng hồ các máy trong giới hạn sai lệch được xác định so với nguồn thời gian tin cậy. Với bảo mật token, mục tiêu không chỉ là để log có timestamp gần nhau. Mục tiêu là để mọi thành phần đưa ra quyết định xác thực nhất quán, có giới hạn và có thể giám sát.
+**Clock synchronization** is the process of keeping machine clocks within a defined skew bound relative to a trusted time source. For token security, the goal is not just aligning log timestamps. The goal is ensuring every component makes consistent, bounded, and monitorable authentication decisions.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích tác động của clock skew tới `iat`, `nbf`, `exp` và vòng đời token.
-- Phân biệt wall clock, monotonic clock và thời gian UTC.
-- Thiết kế chính sách đồng bộ NTP/NTS cho AS, STS, resource server và hạ tầng.
-- Cấu hình và giám sát clock offset, drift, synchronization state và nguồn thời gian.
-- Thiết kế clock tolerance có giới hạn, không dùng clock skew để che lỗi đồng bộ.
-- Kiểm thử token tại ranh giới thời gian và xử lý khi đồng hồ bị lệch hoặc mất đồng bộ.
+- Explain how clock skew affects `iat`, `nbf`, `exp`, and the token lifecycle.
+- Distinguish wall clocks, monotonic clocks, and UTC time.
+- Design NTP/NTS synchronization policies for AS, STS, resource servers, and infrastructure.
+- Configure and monitor clock offset, drift, synchronization state, and time sources.
+- Design bounded clock tolerances without using clock skew to mask synchronization failures.
+- Test tokens at time boundaries and handle skewed or unsynchronized clocks.
 
-## 2. Cách thời gian được dùng trong JWT và OAuth
+## 2. How Time Is Used in JWT and OAuth
 
-### 2.1. Các claim thời gian của JWT
+### 2.1. JWT Time Claims
 
-| Claim | Ý nghĩa | Quyết định xác minh |
+| Claim | Meaning | Verification Decision |
 | --- | --- | --- |
-| `iat` | Thời điểm token được phát hành | Có thể dùng để kiểm tra token quá cũ hoặc phát hành trong tương lai theo policy |
-| `nbf` | Thời điểm trước đó token chưa được chấp nhận | Từ chối token nếu thời điểm hiện tại còn trước `nbf`, có xét tolerance được cấu hình |
-| `exp` | Thời điểm sau đó token không còn được chấp nhận | Từ chối token khi token đã hết hạn, có xét tolerance được cấu hình |
-| `auth_time` | Thời điểm người dùng được xác thực trong OIDC | Dùng cho yêu cầu xác thực mới, max age hoặc step-up authentication theo OIDC policy |
+| `iat` | Timestamp when token was issued | Can be used to reject overly old tokens or future-issued tokens per policy |
+| `nbf` | Timestamp before which token must not be accepted | Reject token if current time is before `nbf`, accounting for configured tolerance |
+| `exp` | Timestamp after which token is no longer accepted | Reject token once expired, accounting for configured tolerance |
+| `auth_time` | Timestamp when user was authenticated in OIDC | Used for fresh authentication requirements, `max_age`, or step-up authentication per OIDC policy |
 
-JWT NumericDate là số giây kể từ Unix epoch 1970-01-01T00:00:00Z theo quy ước của chuẩn; giá trị có thể là số nguyên hoặc số thực. Cần dùng thư viện chuẩn để parse và so sánh, không tự tách chuỗi thời gian hoặc giả định đơn vị là milliseconds.
+A JWT NumericDate is the number of seconds since the Unix epoch 1970-01-01T00:00:00Z by specification; values may be integers or floating-point numbers. Use standard libraries to parse and compare them rather than manually splitting time strings or assuming milliseconds.
 
-Ví dụ một token có:
+Example token claims:
 
 ```json
 {
@@ -44,26 +44,26 @@ Ví dụ một token có:
 }
 ```
 
-`iat`, `nbf` và `exp` ở đây là Unix time theo giây. Nếu ứng dụng chuyển đổi nhầm sang milliseconds, hoặc dùng local timezone để diễn giải NumericDate, thời gian token sẽ sai rất lớn.
+Here `iat`, `nbf`, and `exp` are Unix timestamps in seconds. Converting them mistakenly to milliseconds or interpreting NumericDate in a local timezone produces huge timing errors.
 
-### 2.2. Vì sao đồng hồ lệch làm sai quyết định
+### 2.2. Why Skewed Clocks Corrupt Decisions
 
-Giả sử AS và resource server có đồng hồ lệch nhau 90 giây:
+Suppose the AS and resource server clocks differ by 90 seconds:
 
-- AS phát token với `nbf` bằng thời gian AS hiện tại.
-- Resource server đang chạy chậm hơn AS 90 giây.
-- Khi token vừa được phát, resource server thấy thời gian hiện tại vẫn nhỏ hơn `nbf` và từ chối token.
-- Ở chiều ngược lại, token có thể bị coi là hết hạn sớm hoặc muộn hơn thực tế tùy chiều lệch của verifier.
+- The AS issues a token with `nbf` equal to current AS time.
+- The resource server clock lags 90 seconds behind the AS.
+- Immediately after issuance, the resource server sees its current time as still earlier than `nbf` and rejects the token.
+- Conversely, tokens may appear expired early or late depending on which direction the verifier's clock drifts.
 
-Một token hết hạn lúc 10:00 UTC có thể tiếp tục được chấp nhận nếu resource server chạy chậm và verifier cho phép tolerance quá rộng. Đây là rủi ro bảo mật vì thời gian sử dụng credential bị kéo dài ngoài dự kiến.
+A token expiring at 10:00 UTC can keep being accepted if the resource server lags behind and the verifier grants excessive tolerance. This is a security risk because credential usability is extended beyond policy.
 
-### 2.3. Mô hình các thành phần cần cùng thời gian
+### 2.3. Model of Components Needing Shared Time
 
-Các thành phần liên quan không chỉ là AS và API. Toàn bộ đường đi xác thực cần có thời gian nhất quán:
+Affected components extend beyond the AS and API. The entire authentication path requires consistent time:
 
 ```mermaid
 flowchart LR
-    NTP["Nguồn thời gian tin cậy<br/>NTP / NTS"] --> AS["Authorization Server"]
+    NTP["Trusted time source<br/>NTP / NTS"] --> AS["Authorization Server"]
     NTP --> STS["Token Service / STS"]
     NTP --> RS1["Resource Server A"]
     NTP --> RS2["Resource Server B"]
@@ -76,78 +76,78 @@ flowchart LR
     AS --> OBS
 ```
 
-Cần xem xét cả container, VM, node Kubernetes, database, cache, message broker và hệ thống quan sát. Container thường dùng clock của host kernel; cấu hình NTP thường thực hiện ở host hoặc nền tảng, không phải cài một NTP daemon độc lập trong từng container nếu kiến trúc không yêu cầu.
+Account for containers, VMs, Kubernetes nodes, databases, caches, message brokers, and observability systems. Containers typically share the host kernel clock; NTP is configured at the host or platform layer rather than running separate NTP daemons inside each container unless explicitly required.
 
-## 3. Phân biệt wall clock và monotonic clock
+## 3. Distinguishing Wall Clocks and Monotonic Clocks
 
-Không phải mọi phép đo thời gian đều nên dùng cùng một loại clock.
+Not every time measurement should use the same clock type.
 
-| Loại clock | Đặc điểm | Dùng cho |
+| Clock Type | Characteristics | Used For |
 | --- | --- | --- |
-| Wall clock / realtime clock | Biểu diễn ngày giờ lịch, thường được đồng bộ với UTC; có thể bị step hoặc slew | JWT NumericDate, audit timestamp, thời gian phát hành/hết hạn |
-| Monotonic clock | Chỉ tiến về phía trước trong một lần boot, không dùng để biểu diễn ngày giờ tuyệt đối | Đo duration, timeout, elapsed time, latency |
-| Process/runtime clock | API thời gian do runtime cung cấp; có thể dựa trên wall hoặc monotonic clock | Phải hiểu rõ semantics trước khi dùng cho bảo mật |
+| Wall clock / realtime clock | Represents calendar date/time, typically synced to UTC; may step or slew | JWT NumericDate, audit timestamps, issuance/expiration times |
+| Monotonic clock | Only advances forward within a single boot; not for absolute date/time | Measuring durations, timeouts, elapsed time, latency |
+| Process/runtime clock | Time API exposed by runtime; may back onto wall or monotonic clock | Understand semantics thoroughly before using in security logic |
 
-Khi kiểm tra `exp`, verifier phải so sánh với wall clock theo Unix time. Khi đo thời gian gọi introspection hoặc thời gian xử lý request, nên dùng monotonic clock để tránh việc NTP điều chỉnh đồng hồ làm duration âm hoặc tăng đột biến.
+When validating `exp`, verifiers must compare against wall clock Unix time. When measuring introspection latency or request processing duration, use a monotonic clock so NTP adjustments do not produce negative or spiked durations.
 
-Ví dụ Java:
+Java example:
 
 ```java
-// Wall clock: dùng khi so sánh với JWT NumericDate.
+// Wall clock: use when comparing against JWT NumericDate.
 Instant now = clock.instant();
 
-// Monotonic source: dùng để đo thời lượng xử lý.
+// Monotonic source: use for measuring processing duration.
 long started = System.nanoTime();
 callTokenIntrospection();
 long elapsedNanos = System.nanoTime() - started;
 ```
 
-Không dùng `System.nanoTime()` để so sánh trực tiếp với `exp` hoặc ghi thành timestamp UTC. Giá trị monotonic không có epoch chung và chỉ có ý nghĩa khi lấy hiệu giữa hai lần đọc trong cùng môi trường runtime.
+Never compare `System.nanoTime()` directly against `exp` or record it as a UTC timestamp. Monotonic values have no shared epoch and are meaningful only as differences between two readings within the same runtime instance.
 
-## 4. NTP, NTS và nguồn thời gian tin cậy
+## 4. NTP, NTS, and Trusted Time Sources
 
-### 4.1. NTP là gì?
+### 4.1. What Is NTP?
 
-Network Time Protocol (NTP) đồng bộ clock qua mạng bằng cách trao đổi timestamp giữa client và time server. NTP client ước lượng offset và delay, sau đó điều chỉnh clock để tiến gần nguồn thời gian tham chiếu.
+Network Time Protocol (NTP) synchronizes clocks over a network by exchanging timestamps between clients and time servers. The NTP client estimates offset and delay, then adjusts its clock toward the reference time source.
 
-Trong môi trường production, nên dùng nhiều nguồn thời gian được quản lý, có kiểm tra chất lượng và phân tầng hợp lý. Không để mỗi service tùy ý chọn một máy chủ Internet khác nhau. Hạ tầng nên có nguồn thời gian nội bộ hoặc dịch vụ thời gian của cloud/provider, có cấu hình dự phòng và giám sát trạng thái đồng bộ.
+In production environments, use multiple managed, quality-checked time sources with proper tiering. Never let individual services point arbitrarily at random public Internet servers. Infrastructure should provide internal time servers or cloud/provider time services with redundancy and synchronization monitoring.
 
-Các yếu tố cần quan tâm:
+Factors to track:
 
-- Offset: chênh lệch giữa clock của máy và nguồn tham chiếu.
-- Frequency drift: tốc độ đồng hồ phần cứng chạy nhanh/chậm so với chuẩn.
-- Jitter: biến thiên độ trễ và phép đo offset.
-- Stratum: khoảng cách logic tới nguồn tham chiếu trong kiến trúc NTP; stratum thấp hơn không tự động có nghĩa là nguồn tốt hơn trong mọi trường hợp.
-- Reachability: khả năng liên lạc với các peer.
-- Synchronization state: client có đang đồng bộ với nguồn được chọn không.
+- Offset: difference between the host clock and reference source.
+- Frequency drift: rate at which hardware clock runs fast/slow relative to standard time.
+- Jitter: variance in network delay and offset measurements.
+- Stratum: logical distance to the reference source in NTP hierarchy; lower stratum is not automatically better in every case.
+- Reachability: ability to communicate with configured peers.
+- Synchronization state: whether the client is actively synchronized to a selected source.
 
-### 4.2. NTS bảo vệ việc đồng bộ
+### 4.2. NTS Protects Synchronization
 
-NTP truyền thống không tự cung cấp cơ chế xác thực mạnh cho mọi cấu hình. Nếu kẻ tấn công có thể giả mạo hoặc thao túng nguồn thời gian, clock có thể bị dịch chuyển khiến token bị chấp nhận quá lâu hoặc bị từ chối hàng loạt.
+Traditional NTP lacks built-in strong authentication in many configurations. If an attacker can spoof or manipulate time sources, clocks can be shifted to keep tokens accepted too long or trigger mass rejections.
 
-Network Time Security (NTS), được mô tả trong RFC 8915, bổ sung cơ chế xác thực cho NTP client/server, sử dụng TLS trong NTS-KE để thiết lập khóa và xác thực phiên NTP. Khi nền tảng hỗ trợ, nên đánh giá NTS hoặc dịch vụ thời gian có cơ chế xác thực tương đương.
+Network Time Security (NTS), described in RFC 8915, adds authentication for NTP clients and servers, using TLS in NTS-KE to establish keys and authenticate NTP sessions. Evaluate NTS or an equivalent authenticated time service where the platform supports it.
 
-Không được xem NTS là thay thế toàn bộ bảo vệ mạng. Vẫn cần quản lý trust anchor, certificate validation, firewall, cấu hình peer, cập nhật phần mềm và giám sát thay đổi nguồn thời gian.
+Do not treat NTS as a substitute for overall network security. Trust anchors, certificate validation, firewalls, peer configurations, software patching, and time-source change monitoring remain necessary.
 
-### 4.3. Chọn nguồn thời gian
+### 4.3. Selecting Time Sources
 
-Một chính sách nguồn thời gian nên trả lời:
+A time-source policy should answer:
 
-- Nguồn nào được tổ chức hoặc cloud provider phê duyệt?
-- Có bao nhiêu nguồn độc lập để phát hiện một nguồn sai?
-- Nguồn dự phòng được chọn như thế nào khi peer chính mất kết nối?
-- NTS hoặc cơ chế xác thực nguồn có được hỗ trợ không?
-- Máy chủ có bị chặn truy cập NTP từ Internet tùy ý không?
-- Ai được phép thay đổi cấu hình time source?
-- Khi nguồn bị nghi ngờ compromise, quy trình chuyển nguồn và điều tra là gì?
+- Which sources are approved by the organization or cloud provider?
+- How many independent sources exist to detect a faulty source?
+- How are fallback sources selected if primary peers disconnect?
+- Is NTS or source authentication supported?
+- Are hosts blocked from arbitrary Internet NTP access?
+- Who is authorized to modify time source configuration?
+- If a source is suspected compromised, what is the failover and investigation procedure?
 
-Không chọn một nguồn duy nhất không có dự phòng cho toàn bộ hệ thống xác thực. Đồng thời, không thêm quá nhiều nguồn không rõ chất lượng; nguồn thời gian phải được quản lý như một dependency hạ tầng quan trọng.
+Never rely on a single unbacked source for the entire authentication infrastructure. At the same time, avoid adding numerous unvetted sources; manage time sources as critical infrastructure dependencies.
 
-## 5. Thiết kế chính sách clock tolerance cho JWT
+## 5. Designing Clock Tolerance Policies for JWTs
 
-Clock tolerance (còn gọi clock skew allowance hoặc leeway) là khoảng sai lệch verifier chấp nhận khi kiểm tra các claim thời gian. Một tolerance nhỏ có thể giúp hệ thống chịu được sai lệch vài giây giữa các node; tolerance quá lớn có thể kéo dài thời gian sử dụng token hoặc cho phép token có hiệu lực sớm hơn dự kiến.
+Clock tolerance (also called clock skew allowance or leeway) is the deviation a verifier tolerates when checking time claims. A small tolerance absorbs a few seconds of cross-node skew; excessive tolerance extends token validity or activates tokens early.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ```yaml
 token_validation:
@@ -159,35 +159,35 @@ token_validation:
   reject_future_iat_beyond_skew: true
 ```
 
-Giá trị 30 giây chỉ là ví dụ, không phải mặc định phù hợp cho mọi hệ thống. Cần chọn theo SLA đồng bộ thời gian, độ trễ mạng, môi trường triển khai, yêu cầu bảo mật và khả năng quan sát.
+30 seconds is merely an example, not a universal default. Select it based on time-sync SLAs, network latency, deployment topology, security requirements, and observability.
 
-### 5.1. Cách tolerance ảnh hưởng tới exp và nbf
+### 5.1. How Tolerance Affects `exp` and `nbf`
 
-Giả sử verifier dùng leeway `L`:
+Suppose a verifier applies leeway `L`:
 
-- Kiểm tra `exp` có thể chấp nhận token thêm tối đa `L` sau mốc hết hạn, tùy thư viện và profile.
-- Kiểm tra `nbf` có thể chấp nhận token sớm tối đa `L` trước thời điểm bắt đầu hiệu lực.
-- Kiểm tra `iat` trong tương lai có thể dùng cùng hoặc một chính sách riêng; không được giả định thư viện tự động kiểm tra `iat` nếu không cấu hình.
+- `exp` checks may accept tokens up to `L` past expiration, depending on library and profile.
+- `nbf` checks may accept tokens up to `L` before the start of validity.
+- Future `iat` checks may use the same or a separate policy; never assume a library validates `iat` automatically unless configured.
 
-Phải xác minh semantics thực tế của thư viện JWT. Một số thư viện áp dụng clock skew cho `exp` và `nbf` nhưng không tự giới hạn tuổi token dựa trên `iat`. Đừng dựa vào tên cấu hình chung mà không đọc hợp đồng của API.
+Verify your JWT library's exact semantics. Some libraries apply clock skew to `exp` and `nbf` without automatically bounding token age via `iat`. Never rely on generic config names without reading the API contract.
 
-### 5.2. Nguyên tắc đặt tolerance
+### 5.2. Principles for Setting Tolerance
 
-1. Đo offset thực tế trước khi đặt tolerance.
-2. Đặt tolerance nhỏ nhất đủ chịu được sai lệch bình thường.
-3. Có ngưỡng cảnh báo khi offset tiến gần tolerance.
-4. Từ chối hoặc cô lập node khi clock lệch vượt ngưỡng bảo mật.
-5. Không tăng tolerance toàn hệ thống để khắc phục một host bị lỗi.
-6. Không dùng tolerance để thay thế NTP/NTS hoặc sửa chữa hạ tầng.
-7. Ghi nhận policy version để có thể giải thích quyết định xác minh.
+1. Measure real offsets before choosing tolerance.
+2. Set the smallest tolerance sufficient for normal variance.
+3. Alert when offsets approach the tolerance threshold.
+4. Reject or quarantine nodes whose clocks drift past security limits.
+5. Never raise system-wide tolerance just to work around one misbehaving host.
+6. Never use tolerance as a substitute for NTP/NTS or infrastructure fixes.
+7. Record policy versions so validation decisions remain explainable.
 
-Nếu hệ thống cần tolerance lớn bất thường, cần xem lại time synchronization, network path, VM suspend/resume, host clock và cách ứng dụng chuyển đổi thời gian.
+If a system requires abnormally large tolerance, audit time synchronization, network paths, VM suspend/resume behavior, host clocks, and how the application parses timestamps.
 
-## 6. Vận hành đồng bộ thời gian trên Linux và hạ tầng
+## 6. Operating Time Synchronization on Linux and Infrastructure
 
-### 6.1. Linux với chrony
+### 6.1. Linux with `chrony`
 
-Chrony là một triển khai NTP phổ biến trên Linux, có thể kiểm tra nguồn đồng bộ và offset qua công cụ quản trị. Các lệnh sau là ví dụ kiểm tra trên máy được cấp quyền:
+Chrony is a widespread NTP implementation on Linux whose sync sources and offsets can be inspected via administrative tools. Example commands on authorized hosts:
 
 ```bash
 timedatectl status
@@ -196,29 +196,29 @@ chronyc sources -v
 chronyc sourcestats -v
 ```
 
-Ý nghĩa tổng quát:
+General meanings:
 
-- `timedatectl status` cho biết trạng thái đồng bộ thời gian của hệ thống và timezone.
-- `chronyc tracking` hiển thị nguồn tham chiếu, stratum, offset ước lượng và độ ổn định.
-- `chronyc sources -v` liệt kê các nguồn NTP, trạng thái chọn nguồn và reachability.
-- `chronyc sourcestats -v` cho biết thống kê đo lường và drift của nguồn.
+- `timedatectl status` reports system time synchronization state and timezone.
+- `chronyc tracking` shows reference source, stratum, estimated offset, and stability.
+- `chronyc sources -v` lists NTP sources, selection state, and reachability.
+- `chronyc sourcestats -v` displays measurement statistics and source drift.
 
-Cách cài đặt và cấu hình chrony tùy distro. File cấu hình thường có các khai báo server/pool, chính sách step/slew và giới hạn truy cập. Chỉ quản trị viên hạ tầng mới thay đổi cấu hình time source trên production; thay đổi phải được kiểm soát và readback.
+Installation and configuration vary by distribution. Configuration files typically specify server/pool directives, step/slew policies, and access controls. Only infrastructure administrators should modify production time-source configs; changes must be change-controlled and read back.
 
-### 6.2. systemd-timesyncd
+### 6.2. `systemd-timesyncd`
 
-Trên hệ thống dùng systemd-timesyncd, có thể kiểm tra:
+On systems using `systemd-timesyncd`, check:
 
 ```bash
 timedatectl timesync-status
 timedatectl show-timesync --all
 ```
 
-Nếu hệ thống dùng chrony hoặc NTP daemon khác, các lệnh timesyncd có thể không phản ánh trạng thái thực. Phải xác định dịch vụ time synchronization thực sự đang chạy trước khi kết luận.
+If the host runs `chrony` or another NTP daemon, `timesyncd` commands may not reflect active status. Confirm which time-synchronization service is actually running before drawing conclusions.
 
 ### 6.3. Windows Server
 
-Trên Windows Server, Windows Time Service (W32Time) chịu trách nhiệm đồng bộ thời gian trong nhiều môi trường domain. Các lệnh kiểm tra thường dùng:
+On Windows Server, the Windows Time Service (W32Time) handles synchronization across many domain environments. Common diagnostic commands:
 
 ```powershell
 w32tm /query /status
@@ -226,109 +226,109 @@ w32tm /query /source
 w32tm /query /configuration
 ```
 
-Trong Active Directory domain, topology đồng bộ thời gian có quan hệ với domain hierarchy và PDC Emulator. Không cấu hình mọi member server tùy tiện trỏ tới nhiều nguồn bên ngoài; cần theo thiết kế domain time service.
+In Active Directory domains, synchronization topology aligns with the domain hierarchy and PDC Emulator. Do not point member servers arbitrarily at external sources; follow domain time service architecture.
 
-### 6.4. VM, container và Kubernetes
+### 6.4. VMs, Containers, and Kubernetes
 
-- VM có thể bị suspend/resume, live migration hoặc host clock thay đổi; cần giám sát offset sau các sự kiện này.
-- Container thường chia sẻ kernel clock của host; sửa NTP trong container không thay thế đồng bộ host.
-- Kubernetes node cần đồng bộ trước khi workload chạy; Pod bị lệch thời gian thường phản ánh vấn đề node hoặc runtime.
-- Các service có thể chạy trên nhiều region; latency và time source khác nhau cần được tính vào SLA.
-- Database, cache và message broker cũng cần timestamp nhất quán để phục vụ expiry, TTL, session và audit.
+- VMs may experience suspend/resume, live migration, or host clock changes; monitor offsets after these events.
+- Containers generally share the host kernel clock; running NTP inside a container does not replace host synchronization.
+- Kubernetes nodes must be synchronized before running workloads; pod time skew usually indicates a node or runtime issue.
+- Multi-region services must factor regional latency and differing time sources into SLAs.
+- Databases, caches, and message brokers also require consistent timestamps for expiry, TTLs, sessions, and audits.
 
-## 7. Clock synchronization trong vòng đời token
+## 7. Clock Synchronization in the Token Lifecycle
 
-### 7.1. Phát hành token
+### 7.1. Token Issuance
 
-AS dùng clock của nó để tạo `iat` và `exp`. Nếu clock AS chạy nhanh, token có thể có `iat` trong tương lai theo góc nhìn resource server. Nếu clock AS chạy chậm, token có thể có thời hạn thực dài hơn hoặc ngắn hơn dự kiến.
+The AS uses its clock to populate `iat` and `exp`. If the AS clock runs fast, tokens may appear to have future `iat` values from a resource server's viewpoint. If the AS clock runs slow, effective token lifetimes may be longer or shorter than intended.
 
-Kiểm soát:
+Controls:
 
-- Đồng bộ clock AS và kiểm tra trạng thái trước khi phát hành token.
-- Dùng TTL được cấu hình tập trung và giới hạn tối đa.
-- Tránh mỗi node tự lấy timezone hoặc format ngày giờ để tính claim.
-- Ghi metric phát hành token và clock offset của node.
-- Nếu node không đồng bộ vượt ngưỡng, đưa node ra khỏi load balancer hoặc chặn phát hành theo policy.
+- Synchronize AS clocks and verify sync state before issuing tokens.
+- Use centrally configured TTLs and enforce maximum lifetime bounds.
+- Avoid per-node local timezones or date formatting when computing claims.
+- Record metrics for token issuance and per-node clock offset.
+- If a node drifts past threshold, pull it from load balancing or halt issuance per policy.
 
-### 7.2. Xác minh access token
+### 7.2. Access Token Verification
 
-Resource server so sánh thời gian hiện tại với `exp` và `nbf`. Các node cần dùng cùng policy tolerance và nguồn thời gian được quản lý. Nếu một node có clock lệch, cùng một JWT có thể thành công ở node A và thất bại ở node B.
+Resource servers compare current time against `exp` and `nbf`. Nodes must share the same tolerance policy and managed time sources. If one node drifts, the same JWT might succeed on node A and fail on node B.
 
-Do đó, integration test nên gửi cùng một token tới nhiều instance có clock fixture được kiểm soát, xác minh kết quả nhất quán trong ngưỡng cho phép.
+Integration tests should therefore send the same token across multiple instances with controlled clock fixtures to verify consistent outcomes within allowed bounds.
 
-### 7.3. Refresh token và rotation
+### 7.3. Refresh Tokens and Rotation
 
-Refresh token thường có vòng đời dài hơn access token và được kiểm tra tại AS. Clock sai có thể làm refresh token bị từ chối sớm, hoặc cho phép refresh sau thời hạn chính sách. Rotation và reuse detection cũng dựa vào timestamp hoặc thứ tự sự kiện trong một số triển khai.
+Refresh tokens typically outlive access tokens and are validated at the AS. Skewed clocks can cause premature rejection or permit refreshes past policy cutoffs. Some implementations also rely on timestamps or event ordering for rotation and reuse detection.
 
-Không dùng timestamp đơn lẻ để chứng minh thứ tự tuyệt đối giữa các node. Nếu rotation yêu cầu chống dùng lại, nên dựa vào trạng thái server-side, transaction hoặc version/token family state, không chỉ so sánh `iat` giữa hai request.
+Never rely on timestamps alone to establish absolute ordering across distributed nodes. If rotation requires replay protection, rely on server-side state, transactions, or version/token-family state rather than comparing `iat` across two requests.
 
-### 7.4. Token exchange và introspection
+### 7.4. Token Exchange and Introspection
 
-STS có thể xác minh subject token, actor token, trạng thái phiên và thời hạn trước khi cấp token mới. Introspection server trả trạng thái token cùng metadata. Nếu clock giữa AS, STS và resource server lệch:
+An STS validates subject tokens, actor tokens, session state, and expirations before issuing new tokens. Introspection servers return token state and metadata. If clocks between AS, STS, and resource servers diverge:
 
-- STS có thể cho rằng subject token còn hạn trong khi resource server đã từ chối.
-- Resource server có thể chấp nhận token mới lâu hơn AS dự kiến.
-- Cache introspection có thể giữ trạng thái active quá thời hạn nếu TTL được tính sai.
-- Audit timestamp giữa các hệ thống có thể gây nhầm lẫn khi điều tra.
+- The STS may consider a subject token valid while a resource server has already rejected it.
+- Resource servers may accept new tokens longer than the AS intended.
+- Introspection caches may retain active state past expiry if TTLs are miscomputed.
+- Audit timestamps across systems may confuse incident investigations.
 
-Cần thống nhất time source, tolerance, TTL và semantics expiry giữa các dịch vụ.
+Standardize time sources, tolerances, TTLs, and expiry semantics across services.
 
-## 8. Giám sát clock offset và phát hiện drift
+## 8. Monitoring Clock Offset and Detecting Drift
 
-Không chỉ kiểm tra đồng bộ lúc cài đặt. Clock có thể lệch do mất kết nối NTP, host overload, VM migration, cấu hình sai hoặc nguồn thời gian bị thao túng.
+Checking synchronization only at setup time is insufficient. Clocks can drift due to lost NTP connectivity, host overload, VM migration, misconfiguration, or time-source tampering.
 
-Các chỉ số nên theo dõi:
+Signals to monitor:
 
-| Metric/Signal | Ý nghĩa | Cảnh báo gợi ý |
+| Metric/Signal | Meaning | Suggested Alert |
 | --- | --- | --- |
-| Clock offset | Chênh lệch với nguồn tham chiếu | Warning khi vượt ngưỡng vận hành; critical khi tiến gần/vượt JWT tolerance |
-| Root dispersion / uncertainty | Mức bất định của thời gian tham chiếu | Cảnh báo nếu vượt budget được phê duyệt |
-| NTP peer reachability | Nguồn có thể liên lạc không | Cảnh báo khi mất peer hoặc không có nguồn đủ tin cậy |
-| Sync state | Đồng hồ có đang được đồng bộ không | Critical nếu node token service mất đồng bộ |
-| Frequency drift | Clock phần cứng chạy nhanh/chậm | Điều tra nếu tăng bất thường |
-| Token rejection by time | Tỷ lệ từ chối do expired/not-yet-valid | Cảnh báo tăng đột biến hoặc chênh giữa instance |
-| Cross-node validation mismatch | Cùng token có kết quả khác giữa các node | Cảnh báo ngay để kiểm tra clock/configuration |
+| Clock offset | Divergence from reference source | Warning above operational threshold; critical when approaching/exceeding JWT tolerance |
+| Root dispersion / uncertainty | Reference time uncertainty bound | Alert when exceeding approved budget |
+| NTP peer reachability | Whether sources are reachable | Alert when peers drop or trusted source count falls short |
+| Sync state | Whether clock is actively synced | Critical if a token-service node loses synchronization |
+| Frequency drift | Hardware clock running fast/slow | Investigate unusual jumps |
+| Token rejection by time | Rejection rate for expired/not-yet-valid | Alert on spikes or cross-instance variance |
+| Cross-node validation mismatch | Same token yields differing outcomes across nodes | Alert immediately to inspect clocks/configs |
 
-Ngưỡng phải được định nghĩa theo SLA thực tế. Ví dụ, nếu tolerance JWT là 30 giây thì cảnh báo ở mức offset 10 giây có thể cho thời gian xử lý trước khi node chạm ngưỡng. Đây chỉ là ví dụ về thiết kế cảnh báo; không dùng làm ngưỡng mặc định.
+Thresholds must reflect real SLAs. For example, with a 30-second JWT tolerance, warning at a 10-second offset gives operators room to act before hitting the boundary. This is only an alerting design example; do not treat it as a universal default.
 
-### 8.1. Dashboard vận hành
+### 8.1. Operational Dashboards
 
-Một dashboard hữu ích có thể có:
+A useful dashboard includes:
 
-- Clock offset theo host, node, region và service.
-- Sync state và nguồn NTP đang chọn.
-- Offset percentile/max thay vì chỉ average.
-- Số request bị từ chối do `expired` hoặc `not_yet_valid`.
-- JWKS/introspection latency cùng time error.
-- Sự kiện VM migration, node restart và mất peer.
-- So sánh kết quả validate cùng token fixture giữa các instance test.
+- Clock offset by host, node, region, and service.
+- Sync state and currently selected NTP source.
+- Offset percentiles/max rather than averages alone.
+- Request rejections tagged `expired` or `not_yet_valid`.
+- JWKS/introspection latency alongside time errors.
+- VM migration, node restart, and peer-loss events.
+- Cross-instance validation comparisons using synthetic token fixtures.
 
-Không gắn raw token, `jti`, subject hoặc email vào metric label. Dùng instance ID, service, region, reason code và issuer alias có tập giá trị hữu hạn.
+Never attach raw tokens, `jti`, subjects, or emails to metric labels. Use bounded instance IDs, services, regions, reason codes, and issuer aliases.
 
-## 9. Xử lý khi clock bị lệch hoặc mất đồng bộ
+## 9. Handling Skewed or Unsynchronized Clocks
 
-Khi phát hiện clock offset vượt ngưỡng, cần xử lý có kiểm soát để tránh vừa tạo lỗi xác thực vừa làm sai audit timeline.
+When clock offset breaches thresholds, respond systematically to fix authentication errors without corrupting audit timelines.
 
-Quy trình gợi ý:
+Suggested procedure:
 
-1. Xác định phạm vi: host, VM, Kubernetes node, region hay toàn bộ time service.
-2. Xác minh nguồn tham chiếu và sync state; so sánh nhiều nguồn được phê duyệt.
-3. Kiểm tra network, DNS, firewall, NTP daemon, certificate NTS và trạng thái host.
-4. Xác định node nào đang phát hành token hoặc xác minh token với thời gian sai.
-5. Nếu vượt ngưỡng bảo mật, loại node khỏi traffic hoặc ngăn phát hành token theo runbook.
-6. Khôi phục đồng bộ từ nguồn tin cậy và xác nhận offset/dispersion ổn định.
-7. Đánh giá token được phát hành trong khoảng thời gian lệch: TTL thực tế, `iat`, `nbf`, `exp`, refresh và session.
-8. Đối chiếu log bằng correlation ID và clock offset đã ghi nhận; không tự chỉnh timestamp lịch sử.
-9. Chỉ đưa node trở lại sau khi health check và kiểm thử token ranh giới thời gian đạt.
-10. Ghi incident/audit event, nguyên nhân gốc và biện pháp phòng ngừa.
+1. Scope the issue: single host, VM, Kubernetes node, region, or entire time service.
+2. Verify reference sources and sync state; cross-check multiple approved sources.
+3. Inspect networking, DNS, firewalls, NTP daemons, NTS certificates, and host health.
+4. Identify which nodes are issuing or verifying tokens with skewed time.
+5. If security thresholds are breached, drain the node from traffic or halt token issuance per runbook.
+6. Restore sync from trusted sources and confirm offset/dispersion stabilize.
+7. Assess tokens issued during the skew window: effective TTLs, `iat`, `nbf`, `exp`, refreshes, and sessions.
+8. Correlate logs using correlation IDs and recorded clock offsets; never rewrite historical timestamps.
+9. Return nodes to traffic only after health checks and time-boundary token tests pass.
+10. Record incident/audit events, root cause, and preventive controls.
 
-Không chỉnh đồng hồ production bằng thao tác step thủ công khi chưa đánh giá tác động. Việc nhảy thời gian có thể ảnh hưởng database, certificate validation, scheduler, distributed lock, cache TTL và audit. Hãy theo runbook của nền tảng, ưu tiên slew/điều chỉnh theo cơ chế đã được kiểm thử khi phù hợp.
+Never manually step production clocks without assessing impact. Time jumps affect databases, certificate validation, schedulers, distributed locks, cache TTLs, and audit trails. Follow platform runbooks and prefer tested slewing/gradual adjustment mechanisms where appropriate.
 
-## 10. Kiểm thử clock synchronization và token time claims
+## 10. Testing Clock Synchronization and Token Time Claims
 
-### 10.1. Unit test với Clock cố định
+### 10.1. Unit Testing with Fixed `Clock`
 
-Inject abstraction `java.time.Clock` vào thành phần phát hành và xác minh token để test không phụ thuộc thời gian thật:
+Inject `java.time.Clock` abstractions into token issuers and verifiers so tests do not depend on wall time:
 
 ```java
 class TokenTimeValidatorTest {
@@ -357,112 +357,111 @@ class TokenTimeValidatorTest {
 }
 ```
 
-Hàm `isValidAt` là pseudocode minh họa; cần dùng đúng semantics của JWT library trong ứng dụng. Unit test này kiểm tra policy ranh giới, còn integration test cần xác nhận decoder thật được cấu hình với clock/tolerance tương ứng.
+`isValidAt` is illustrative pseudocode; match the exact semantics of your application's JWT library. Unit tests validate boundary rules, while integration tests must confirm the real decoder is wired with the intended clock and tolerance.
 
-### 10.2. Test phát hành và xác minh giữa các clock
+### 10.2. Cross-Clock Issuance and Verification Tests
 
-Mô hình test có thể giả lập các clock:
+Test setups can simulate skewed clocks:
 
-| Thành phần | Clock fixture |
+| Component | Clock Fixture |
 | --- | --- |
-| AS | UTC chuẩn |
-| Resource server A | Lệch +5 giây |
-| Resource server B | Lệch -5 giây |
-| Resource server C | Lệch +45 giây |
-| Policy tolerance | 30 giây |
+| AS | Standard UTC |
+| Resource server A | +5 seconds skew |
+| Resource server B | -5 seconds skew |
+| Resource server C | +45 seconds skew |
+| Policy tolerance | 30 seconds |
 
-Với cùng một token:
+With the same token:
 
-- A và B phải đưa ra kết quả phù hợp policy trong tolerance.
-- C phải bị xem là node có clock bất thường hoặc token decision không đáng tin, tùy kiến trúc test.
-- Hệ thống phải phát cảnh báo offset trước khi C tiếp tục phục vụ request.
-- Không tăng tolerance lên 60 giây để làm cho C “xanh” nếu SLA hạ tầng là 30 giây.
+- A and B must produce consistent policy outcomes within tolerance.
+- C must be flagged as an anomalous-clock node or untrusted token decision, depending on test architecture.
+- Monitoring must emit an offset alert before C keeps serving traffic.
+- Never raise tolerance to 60 seconds just to make C pass if the infrastructure SLA is 30 seconds.
 
-Các con số trên chỉ minh họa. Test thực tế phải sử dụng clock abstraction của ứng dụng hoặc test container/VM được điều khiển, không chỉnh đồng hồ máy developer hay CI host dùng chung.
+These figures are illustrative. Real tests must use injected clock abstractions or isolated containers/VMs rather than altering developer workstation or shared CI host clocks.
 
-### 10.3. Test ranh giới claim
+### 10.3. Claim Boundary Test Matrix
 
-Bộ test tối thiểu:
+Minimum test suite:
 
-| Test case | `nbf` | `exp` | Kết quả cần xác minh |
+| Test Case | `nbf` | `exp` | Outcome to Verify |
 | --- | --- | --- | --- |
-| Token đang hiệu lực | Quá khứ | Tương lai | Chấp nhận nếu signature/issuer/audience/quyền đều đạt |
-| Token chưa hiệu lực | Tương lai vượt leeway | Tương lai | Từ chối |
-| Token vừa hết hạn | Quá khứ | Quá khứ ngoài leeway | Từ chối |
-| Token trong leeway | Quá khứ | Vừa quá hạn trong leeway | Kết quả đúng policy thư viện |
-| Token thiếu `exp` | Không liên quan | Không có | Từ chối nếu access token profile yêu cầu |
-| `iat` trong tương lai | Không liên quan | Tương lai | Từ chối nếu policy yêu cầu kiểm tra future `iat` |
-| TTL vượt giới hạn | Quá khứ | Quá xa | Từ chối nếu policy giới hạn max lifetime |
+| Active token | Past | Future | Accepted if signature/issuer/audience/permissions pass |
+| Not-yet-valid token | Future past leeway | Future | Rejected |
+| Newly expired token | Past | Past outside leeway | Rejected |
+| Token within leeway | Past | Slightly past within leeway | Outcome matches library policy |
+| Token missing `exp` | Irrelevant | Missing | Rejected if access token profile requires `exp` |
+| Future `iat` | Irrelevant | Future | Rejected if policy enforces future `iat` checks |
+| Excessive TTL | Past | Too far ahead | Rejected if policy caps maximum lifetime |
 
-Không test chỉ bằng cách thay clock thật của hệ điều hành. Clock hệ điều hành ảnh hưởng toàn bộ tiến trình, test runner, TLS, file timestamp và các dịch vụ khác; ưu tiên dependency injection hoặc môi trường cô lập.
+Never test solely by mutating the real OS clock. Changing the OS clock disrupts processes, test runners, TLS, file timestamps, and neighboring services; prefer dependency injection or isolated environments.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-**Dùng local timezone để tạo JWT NumericDate.** NumericDate dựa trên Unix epoch UTC, không phải chuỗi giờ địa phương. Dùng `Instant` hoặc API epoch chuẩn.
+**Using local timezone to construct JWT NumericDate.** NumericDate uses UTC Unix epoch seconds, not local datetime strings. Use `Instant` or standard epoch APIs.
 
-**Dùng wall clock để đo timeout.** NTP có thể điều chỉnh wall clock khiến duration sai. Dùng monotonic clock như `System.nanoTime()` cho elapsed time.
+**Using wall clocks to measure timeouts.** NTP adjustments can shift wall clocks and corrupt durations. Use monotonic clocks such as `System.nanoTime()` for elapsed time.
 
-**Đặt clock skew quá rộng.** Điều này kéo dài hiệu lực token hoặc cho phép token bắt đầu hiệu lực sớm. Đo offset và chọn tolerance nhỏ nhất đủ dùng.
+**Setting overly wide clock skew.** This extends token validity or activates tokens prematurely. Measure actual offsets and configure the smallest practical tolerance.
 
-**Chỉ đồng bộ AS mà quên resource server.** Mỗi node xác minh token bằng clock riêng. Đồng bộ và giám sát toàn bộ node, không chỉ issuer.
+**Syncing only the AS while forgetting resource servers.** Every verifying node uses its own clock. Synchronize and monitor all nodes, not just issuers.
 
-**Tăng tolerance khi gặp lỗi xác thực hàng loạt.** Trước tiên kiểm tra NTP, host clock và claim; không thay đổi policy toàn hệ thống để che một node lỗi.
+**Increasing tolerance during widespread auth errors.** Check NTP, host clocks, and claims first; never loosen global policy to mask a drifting node.
 
-**Không có monitoring cho trạng thái đồng bộ.** Clock có thể mất sync trong nhiều giờ mà không ai biết. Cần alert theo offset, dispersion, peer reachability và sync state.
+**Lacking sync-state monitoring.** Clocks can lose sync for hours unnoticed. Alert on offset, dispersion, peer reachability, and sync state.
 
-**Dùng timestamp để quyết định thứ tự tuyệt đối của sự kiện phân tán.** Clock khác nhau có thể làm hai event trông như đảo thứ tự. Dùng correlation ID, sequence/version hoặc transaction state cho thứ tự nghiệp vụ.
+**Using timestamps to establish absolute distributed event ordering.** Skewed clocks can invert apparent event order. Use correlation IDs, sequences/versions, or transaction states for business ordering.
 
-**Step clock đột ngột trên production.** Thay đổi lớn có thể ảnh hưởng token, TLS, scheduler, cache và database. Theo runbook và đánh giá blast radius trước khi điều chỉnh.
+**Stepping production clocks abruptly.** Sudden jumps disrupt tokens, TLS, schedulers, caches, and databases. Follow runbooks and assess blast radius before adjusting.
 
-## 12. Checklist vận hành clock cho token security
+## 12. Clock Operations Checklist for Token Security
 
-- [ ] AS, STS, introspection server, resource server và node hạ tầng dùng nguồn thời gian được phê duyệt.
-- [ ] Có nguồn dự phòng và giám sát reachability/sync state.
-- [ ] Đánh giá NTS hoặc cơ chế xác thực nguồn thời gian phù hợp.
-- [ ] JWT NumericDate được xử lý theo epoch UTC; không dùng local timezone.
-- [ ] `exp`, `nbf` và `iat` được kiểm tra theo policy rõ ràng.
-- [ ] Clock tolerance nhỏ, có cơ sở từ offset đo được và có cảnh báo.
-- [ ] Dùng wall clock cho timestamp và monotonic clock cho duration/timeout.
-- [ ] Container/VM/Kubernetes node được giám sát thông qua host/platform.
-- [ ] Có dashboard offset, dispersion, peer health và token time rejection.
-- [ ] Có runbook xử lý node lệch giờ và điều kiện đưa node trở lại traffic.
-- [ ] Có test clock cố định, ranh giới exp/nbf và nhiều instance có offset khác nhau.
-- [ ] Không dùng timestamp đơn lẻ làm bằng chứng thứ tự tuyệt đối trong hệ phân tán.
+- [ ] AS, STS, introspection servers, resource servers, and infrastructure nodes use approved time sources.
+- [ ] Redundant sources and reachability/sync-state monitoring are in place.
+- [ ] NTS or equivalent time-source authentication is evaluated.
+- [ ] JWT NumericDate values are handled in UTC epoch seconds; no local timezones.
+- [ ] `exp`, `nbf`, and `iat` are validated under explicit policies.
+- [ ] Clock tolerance is small, grounded in measured offsets, and alerted on.
+- [ ] Wall clocks are used for timestamps; monotonic clocks for durations/timeouts.
+- [ ] Containers/VMs/Kubernetes nodes are monitored via host/platform telemetry.
+- [ ] Dashboards track offset, dispersion, peer health, and time-based token rejections.
+- [ ] Runbooks define handling for skewed nodes and conditions to restore traffic.
+- [ ] Tests cover fixed clocks, `exp`/`nbf` boundaries, and multi-instance skew fixtures.
+- [ ] Timestamps alone are never used as proof of absolute ordering in distributed systems.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Vì sao resource server cần đồng bộ clock với authorization server?**
+**1. Why must resource servers synchronize clocks with the authorization server?**
 
-Vì resource server dùng thời gian của chính nó để kiểm tra `nbf` và `exp`. Nếu clock lệch, cùng một token có thể bị chấp nhận hoặc từ chối khác nhau giữa các node.
+Because resource servers use their own clocks to check `nbf` and `exp`. If clocks diverge, the same token may be accepted on one node and rejected on another.
 
-**2. `iat` có tự động làm token hết hạn không?**
+**2. Does `iat` automatically expire a token?**
 
-Không. `iat` ghi thời điểm phát hành. Việc giới hạn tuổi token hoặc từ chối `iat` trong tương lai cần policy/validator cụ thể; `exp` mới là claim chỉ thời điểm hết hạn.
+No. `iat` records issuance time. Capping token age or rejecting future `iat` values requires explicit policy/validators; `exp` is the claim defining expiration time.
 
-**3. Khi nào dùng wall clock và khi nào dùng monotonic clock?**
+**3. When should you use a wall clock versus a monotonic clock?**
 
-Wall clock dùng cho ngày giờ tuyệt đối và JWT NumericDate. Monotonic clock dùng đo duration, timeout và elapsed time vì không bị nhảy lùi/tiến theo điều chỉnh thời gian lịch.
+Use a wall clock for absolute calendar time and JWT NumericDate. Use a monotonic clock for durations, timeouts, and elapsed time because it does not jump forward or backward during calendar time adjustments.
 
-**4. Có nên tăng clock skew lên vài phút khi các API bắt đầu trả 401 không?**
+**4. Should clock skew be increased to several minutes when APIs begin returning 401?**
 
-Không nên làm ngay. Trước tiên kiểm tra offset, NTP source, drift, timezone, claim và cấu hình validator. Tolerance lớn có thể kéo dài thời gian sử dụng token ngoài dự kiến.
+Not immediately. First check offsets, NTP sources, drift, timezones, claims, and validator configuration. Large tolerances unintentionally extend token usability.
 
-**5. Vì sao NTS hữu ích?**
+**5. Why is NTS helpful?**
 
-NTS bổ sung xác thực và bảo vệ trao đổi NTP, giảm nguy cơ nguồn thời gian bị giả mạo hoặc thao túng. Nó cần được triển khai cùng quản lý certificate, trust và giám sát mạng.
+NTS adds authentication and protects NTP exchanges, reducing the risk of spoofed or tampered time sources. It should be deployed alongside certificate management, trust controls, and network monitoring.
 
-**6. Có thể dùng timestamp log để kết luận request A chắc chắn xảy ra trước request B ở hai region không?**
+**6. Can log timestamps prove request A occurred before request B across two regions?**
 
-Không nếu chưa tính tới clock offset và độ bất định. Dùng trace/correlation ID, sequence hoặc trạng thái transaction để xác định quan hệ nhân quả.
+Not without accounting for clock offset and uncertainty. Use trace/correlation IDs, sequence numbers, or transaction state to establish causality.
 
-## Tài liệu chuẩn tham khảo
+## Standard References
 
-- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa NumericDate và các claim `iat`, `nbf`, `exp`.
-- [RFC 8915 – Network Time Security for the Network Time Protocol](https://www.rfc-editor.org/rfc/rfc8915): bảo vệ NTP bằng NTS.
-- [RFC 5905 – Network Time Protocol Version 4](https://www.rfc-editor.org/rfc/rfc5905): kiến trúc và hoạt động NTPv4.
-- [RFC 3339 – Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): định dạng timestamp Internet.
-- [RFC 6749 – The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vòng đời access token và refresh token trong OAuth.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `auth_time`, yêu cầu xác thực và ngữ nghĩa ID token.
-- [Java Clock API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): abstraction clock có thể inject để kiểm thử.
-- [Java System.nanoTime API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): nguồn monotonic dùng đo thời lượng.
-
+- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): definition of NumericDate and `iat`, `nbf`, `exp` claims.
+- [RFC 8915 – Network Time Security for the Network Time Protocol](https://www.rfc-editor.org/rfc/rfc8915): securing NTP with NTS.
+- [RFC 5905 – Network Time Protocol Version 4](https://www.rfc-editor.org/rfc/rfc5905): NTPv4 architecture and operation.
+- [RFC 3339 – Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): Internet timestamp format.
+- [RFC 6749 – The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token and refresh token lifecycle in OAuth.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `auth_time`, authentication requirements, and ID token semantics.
+- [Java Clock API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): injectable clock abstraction for testing.
+- [Java System.nanoTime API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): monotonic source for measuring durations.

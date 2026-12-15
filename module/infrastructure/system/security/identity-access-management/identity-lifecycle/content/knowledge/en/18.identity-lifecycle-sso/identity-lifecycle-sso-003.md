@@ -1,181 +1,181 @@
-# SSO entry point: điểm bắt đầu đăng nhập một lần trong vòng đời danh tính IAM
+# SSO Entry Point: Where Single Sign-On Starts in the IAM Identity Lifecycle
 
-Trong **Single Sign-On (SSO)**, **entry point** là điểm người dùng hoặc ứng dụng **bắt đầu một luồng truy cập có sử dụng SSO**: chẳng hạn mở URL của ứng dụng, chọn một ô ứng dụng trên cổng Identity Provider (IdP), truy cập deep link tới tài nguyên hoặc dùng trang đăng nhập tập trung của doanh nghiệp. Entry point ảnh hưởng tới **cách tìm đúng IdP, cách khởi tạo yêu cầu xác thực, cách lưu trạng thái điều hướng và cách đưa người dùng trở lại tài nguyên được phép**.
+In **Single Sign-On (SSO)**, an **entry point** is the point where a user or application **initiates an access flow that uses SSO**: for example, opening an application's URL, selecting an application tile on the Identity Provider (IdP) portal, following a deep link to a resource, or using a corporate centralized login page. The entry point affects **how the right IdP is located, how the authentication request is initiated, how navigation state is preserved, and how the user is returned to the permitted resource**.
 
-Ví dụ, nhân viên mở `https://reports.example.invalid/` và được chuyển tới IdP để xác thực; người khác mở cổng nhân viên, chọn ô “Reports”, rồi vào cùng ứng dụng; một người nữa nhấn đường dẫn tới báo cáo được chia sẻ trong email. Ba hành trình có thể đưa tới **cùng cơ chế xác thực**, nhưng khác nhau ở **ai khởi phát luồng**, **trạng thái phiên**, **URL cần quay về** và **rủi ro phải kiểm soát**.
+For example, an employee opens `https://reports.example.invalid/` and is redirected to the IdP to authenticate; another opens the employee portal, selects the "Reports" tile, and enters the same application; yet another clicks a link to a report shared in an email. All three journeys may lead to the **same authentication mechanism**, yet differ in **who initiates the flow**, **session state**, **target return URL**, and **risks that must be controlled**.
 
-Bài thuộc chương **SSO** của module quản lý vòng đời danh tính **Identity and Access Management (IAM)** theo mô hình **Joiner–Mover–Leaver (JML)**. Nội dung làm rõ entry point trong kiến trúc **IdP, SAML/OIDC, SCIM, RBAC/ABAC**, cách kết nối account/entitlement ở ứng dụng, xử lý đăng nhập và phiên, cùng trách nhiệm kiểm toán để **không để quyền truy cập tồn dư** khi nhân viên thay đổi vai trò hoặc rời tổ chức.
+This lesson belongs to the **SSO** chapter of the **Identity and Access Management (IAM)** identity lifecycle module following the **Joiner–Mover–Leaver (JML)** model. Its content clarifies entry points in an **IdP, SAML/OIDC, SCIM, RBAC/ABAC** architecture, how application accounts/entitlements are connected, login and session handling, and auditing responsibilities so that **no residual access remains** when an employee changes roles or leaves the organization.
 
-> **Trọng tâm:** Entry point là **nơi bắt đầu hành trình đăng nhập**, không phải bằng chứng danh tính, không tự cấp quyền, cũng không bảo đảm ứng dụng đã được provision account. Hệ thống phải kiểm tra xác thực và phân quyền ở những lớp có thẩm quyền.
+> **Core point:** An entry point is **where the login journey begins**, not proof of identity, nor does it grant permissions or guarantee that the application has provisioned an account. The system must verify authentication and authorization at authoritative layers.
 
-## 1. SSO entry point là gì?
+## 1. What Is an SSO Entry Point?
 
-### 1.1. Phân biệt “điểm vào” với các endpoint giao thức
+### 1.1. Distinguishing the "entry point" from protocol endpoints
 
-Một hệ thống SSO có thể có nhiều URL phục vụ các mục đích khác nhau. Không nên gọi tất cả là “trang đăng nhập”:
+An SSO system may have multiple URLs serving different purposes. Not all of them should be called a "login page":
 
-| Thành phần | Vai trò | Ví dụ minh họa |
+| Component | Role | Illustrative example |
 | --- | --- | --- |
-| **Application entry point** | URL người dùng mở để vào ứng dụng; có thể khởi phát đăng nhập SSO khi chưa có session. | `https://reports.example.invalid/` |
-| **Deep-link entry point** | Đường dẫn tới tài nguyên cụ thể, đòi hỏi bảo toàn ý định truy cập qua luồng đăng nhập. | `https://reports.example.invalid/reports/quarterly` |
-| **IdP portal / app launcher** | Cổng hiển thị ứng dụng đã được cấu hình hoặc được người dùng phép truy cập. | Cổng ứng dụng nội bộ có ô “Reports”. |
-| **IdP SSO endpoint / OIDC authorization endpoint** | Endpoint giao thức nhận yêu cầu xác thực/ủy quyền từ ứng dụng hoặc bên khởi phát phù hợp. | `https://login.example.invalid/.../authorize` |
-| **SAML Assertion Consumer Service (ACS)** | Endpoint tại Service Provider (SP) nhận SAML response theo cấu hình. | `https://reports.example.invalid/saml/acs` |
-| **OIDC redirect URI/callback** | Endpoint tại Relying Party (RP) nhận authorization response trong luồng OIDC/OAuth. | `https://reports.example.invalid/oidc/callback` |
-| **Account activation/invitation link** | Đường dẫn hỗ trợ onboarding hoặc mời thiết lập account; có thể dẫn tiếp tới SSO. | `https://reports.example.invalid/activate` |
-| **Logout endpoint** | Điểm xử lý thoát phiên theo ứng dụng/IdP hoặc cơ chế federation. | `https://reports.example.invalid/logout` |
+| **Application entry point** | URL a user opens to enter the application; can initiate SSO login when no session exists. | `https://reports.example.invalid/` |
+| **Deep-link entry point** | Link to a specific resource, requiring preservation of access intent across the login flow. | `https://reports.example.invalid/reports/quarterly` |
+| **IdP portal / app launcher** | Portal displaying applications configured for or permitted to the user. | Internal application portal with a "Reports" tile. |
+| **IdP SSO endpoint / OIDC authorization endpoint** | Protocol endpoint receiving authentication/authorization requests from applications or appropriate initiators. | `https://login.example.invalid/.../authorize` |
+| **SAML Assertion Consumer Service (ACS)** | Endpoint at the Service Provider (SP) receiving SAML responses per configuration. | `https://reports.example.invalid/saml/acs` |
+| **OIDC redirect URI/callback** | Endpoint at the Relying Party (RP) receiving authorization responses in an OIDC/OAuth flow. | `https://reports.example.invalid/oidc/callback` |
+| **Account activation/invitation link** | Link supporting onboarding or inviting account setup; may lead into SSO. | `https://reports.example.invalid/activate` |
+| **Logout endpoint** | Point handling session termination per application/IdP or federation mechanism. | `https://reports.example.invalid/logout` |
 
-Tất cả URL trên **chỉ mang tính minh họa**, dùng miền `example.invalid`, không phải địa chỉ thật. Trong triển khai thực tế, phải kiểm tra **issuer, entity ID, client ID, redirect URI, ACS, tenant và cấu hình trust** của từng ứng dụng.
+All URLs above are **illustrative only**, using the `example.invalid` domain, and are not real addresses. In real deployments, **issuer, entity ID, client ID, redirect URI, ACS, tenant, and trust configuration** must be verified for each application.
 
-**Không nhầm:** OIDC **authorization endpoint** nằm ở Authorization Server/OpenID Provider, còn **redirect URI** là nơi client nhận response; với SAML, **SSO service endpoint** thường nằm ở IdP còn **ACS** nằm ở SP. Người dùng thông thường không cần tự điền URL của callback/ACS để bắt đầu đăng nhập.
+**Do not confuse:** The OIDC **authorization endpoint** resides at the Authorization Server/OpenID Provider, whereas the **redirect URI** is where the client receives the response; with SAML, the **SSO service endpoint** usually resides at the IdP whereas the **ACS** resides at the SP. Regular users do not need to manually enter callback/ACS URLs to start logging in.
 
-### 1.2. SSO entry point không phải “một địa chỉ cố định duy nhất”
+### 1.2. An SSO entry point is not "a single fixed address"
 
-Một tổ chức có thể hỗ trợ đồng thời:
+An organization may simultaneously support:
 
-- Người dùng mở **URL ứng dụng** trước và được chuyển tới IdP.
-- Người dùng mở **portal IdP**, chọn ứng dụng.
-- Người dùng mở **deep link**, được chuyển tới IdP rồi quay lại đúng tài nguyên sau khi được phép.
-- Người dùng được hướng dẫn vào **enterprise access portal** có khả năng chọn IdP/tenant thích hợp.
-- Ứng dụng mobile/desktop bắt đầu một luồng đăng nhập qua trình duyệt hệ thống theo cơ chế hỗ trợ.
-- Một số ứng dụng legacy chỉ hỗ trợ một loại entry point hoặc giao thức xác thực liên kết riêng.
+- Users opening the **application URL** first and getting redirected to the IdP.
+- Users opening the **IdP portal** and selecting an application.
+- Users opening a **deep link**, getting redirected to the IdP, and returning to the exact resource once permitted.
+- Users being directed to an **enterprise access portal** capable of selecting the appropriate IdP/tenant.
+- Mobile/desktop applications initiating a login flow via the system browser per supported mechanisms.
+- Some legacy applications only supporting one type of entry point or a dedicated federated authentication protocol.
 
-Vì vậy, khi hỏi “entry point của SSO là gì?”, cần xác định **ứng dụng nào**, **giao thức nào**, **ai khởi phát**, **từ thiết bị nào** và **lý do truy cập**. Một URL cổng IdP có thể là trải nghiệm người dùng chính nhưng không thay thế logic xử lý callback/token của ứng dụng.
+Therefore, when asking "what is the SSO entry point?", one must identify **which application**, **which protocol**, **who initiates**, **from which device**, and **for what access reason**. A portal IdP URL may serve as the primary user experience, but it does not replace the application's callback/token processing logic.
 
-## 2. Các kiểu bắt đầu SSO thường gặp
+## 2. Common Ways to Initiate SSO
 
-| Kiểu | Người khởi phát | Hành trình tổng quát | Khi nào phù hợp |
+| Pattern | Initiator | General journey | When appropriate |
 | --- | --- | --- | --- |
-| **SP-initiated SAML SSO** | Người dùng vào ứng dụng/SP trước. | SP tạo AuthnRequest → IdP xác thực → SP nhận/kiểm tra response. | Ứng dụng SAML có khả năng tạo yêu cầu theo phiên. |
-| **IdP-initiated SAML SSO** | Người dùng vào portal IdP rồi chọn ứng dụng. | IdP gửi SAML response tới ACS đã cấu hình; có thể không có AuthnRequest trước đó. | Hệ thống hỗ trợ kiểu khởi phát từ IdP, với kiểm soát bổ sung thích hợp. |
-| **RP-initiated OIDC login** | Ứng dụng/RP khởi tạo authorization request. | RP đưa browser tới authorization endpoint → IdP xác thực → redirect về RP → RP kiểm tra token. | Mô hình OIDC phổ biến cho web/app. |
-| **Portal-launched OIDC** | Người dùng chọn ô ứng dụng ở portal. | Portal điều hướng tới entry URL của RP → **RP khởi tạo luồng OIDC bình thường**. | Giữ trải nghiệm “bấm từ IdP” mà vẫn có state/nonce/PKCE do RP quản lý. |
-| **Deep link** | Một đường dẫn tới nội dung cụ thể. | Ứng dụng lưu trạng thái điều hướng → xác thực → kiểm tra quyền → mở tài nguyên. | Báo cáo, ticket, trang dự án có URL chia sẻ được. |
-| **Home realm discovery / IdP discovery** | Người dùng hoặc chính sách chọn miền danh tính. | Xác định tổ chức/tenant/IdP tin cậy → bắt đầu giao thức tương ứng. | Ứng dụng đa doanh nghiệp hoặc nhiều IdP. |
+| **SP-initiated SAML SSO** | User enters application/SP first. | SP creates AuthnRequest → IdP authenticates → SP receives/validates response. | SAML applications capable of creating per-session requests. |
+| **IdP-initiated SAML SSO** | User enters IdP portal and selects an application. | IdP sends SAML response to configured ACS; may lack a prior AuthnRequest. | Systems supporting IdP initiation, with appropriate supplemental controls. |
+| **RP-initiated OIDC login** | Application/RP initiates authorization request. | RP sends browser to authorization endpoint → IdP authenticates → redirects to RP → RP validates token. | Common OIDC model for web/apps. |
+| **Portal-launched OIDC** | User selects application tile in portal. | Portal navigates to RP's entry URL → **RP initiates normal OIDC flow**. | Preserves the "click from IdP" experience while keeping RP-managed state/nonce/PKCE. |
+| **Deep link** | A link to specific content. | Application saves navigation state → authenticates → checks permissions → opens resource. | Reports, tickets, project pages with shareable URLs. |
+| **Home realm discovery / IdP discovery** | User or policy selects identity realm. | Identifies trusted organization/tenant/IdP → initiates corresponding protocol. | Multi-enterprise applications or multiple IdPs. |
 
-**SAML IdP-initiated không giống “OIDC IdP gửi ID token bất ngờ tới ứng dụng”.** Với OIDC, mô hình thông thường đòi hỏi RP chủ động tạo yêu cầu, trạng thái chống CSRF và kiểm tra callback. Một portal có thể đóng vai trò **launcher**, nhưng không nên suy ra ứng dụng được phép chấp nhận một ID token không gắn với yêu cầu do mình tạo.
+**IdP-initiated SAML is not the same as "an OIDC IdP sending an unexpected ID token to an application".** With OIDC, the standard model requires the RP to actively create the request, anti-CSRF state, and validate the callback. A portal can act as a **launcher**, but one should not infer that an application is allowed to accept an ID token unattached to a request it created.
 
-## 3. SP-initiated SAML: vào ứng dụng trước
+## 3. SP-Initiated SAML: Entering the Application First
 
-Trong **Service Provider (SP)-initiated SAML SSO**, người dùng bắt đầu tại ứng dụng. Nếu chưa có session hợp lệ, SP tạo **AuthnRequest** và điều hướng browser tới SAML SSO endpoint của IdP. IdP thực hiện xác thực theo chính sách, sau đó trả một **SAML Response** tới ACS của SP.
+In **Service Provider (SP)-initiated SAML SSO**, the user starts at the application. Without a valid session, the SP creates an **AuthnRequest** and directs the browser to the IdP's SAML SSO endpoint. The IdP performs authentication per policy, then returns a **SAML Response** to the SP's ACS.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant SP as Ứng dụng / SP
+    actor U as User
+    participant B as Browser
+    participant SP as Application / SP
     participant IDP as IdP
-    U->>B: Mở URL ứng dụng hoặc deep link
-    B->>SP: GET tài nguyên
-    SP->>SP: Tạo yêu cầu SAML + lưu trạng thái
-    SP-->>B: Redirect tới IdP kèm AuthnRequest
-    B->>IDP: Gửi yêu cầu đăng nhập SAML
-    IDP->>IDP: Kiểm tra account, MFA, session, policy
-    IDP-->>B: SAML Response tới ACS
-    B->>SP: POST SAML Response tới ACS
-    SP->>SP: Kiểm tra chữ ký, issuer, audience, thời gian, InResponseTo khi có
-    SP->>SP: Ánh xạ subject với account và tạo session
-    SP-->>B: Mở tài nguyên theo quyền và return path hợp lệ
+    U->>B: Open application URL or deep link
+    B->>SP: GET resource
+    SP->>SP: Create SAML request + save state
+    SP-->>B: Redirect to IdP with AuthnRequest
+    B->>IDP: Send SAML login request
+    IDP->>IDP: Check account, MFA, session, policy
+    IDP-->>B: SAML Response to ACS
+    B->>SP: POST SAML Response to ACS
+    SP->>SP: Check signature, issuer, audience, time, InResponseTo when present
+    SP->>SP: Map subject to account and create session
+    SP-->>B: Open resource per permissions and valid return path
 ~~~
 
-### 3.1. Ý nghĩa của “SP khởi phát”
+### 3.1. Meaning of "SP-initiated"
 
-SP biết người dùng **đang muốn vào ứng dụng/tài nguyên nào**, có thể giữ **request ID**, cấu hình IdP được phép sử dụng và thông tin phiên. Khi IdP trả response, SP có căn cứ đối chiếu **InResponseTo** với yêu cầu trước đó nếu profile/triển khai áp dụng.
+The SP knows **which application/resource the user wants to enter**, and can hold the **request ID**, permitted IdP configuration, and session details. When the IdP returns a response, the SP has a basis to match **InResponseTo** against the prior request if applicable to the profile/implementation.
 
-Một luồng triển khai an toàn phải kiểm tra đúng các điều kiện SAML phù hợp: chữ ký theo cấu hình trust, issuer, audience, recipient/destination, thời gian hợp lệ, request correlation nếu có, subject và các kiểm soát chống replay cần thiết. Không suy ra chỉ vì browser đã qua IdP thì mọi assertion đều đáng tin.
+A secure implementation must properly verify applicable SAML conditions: signature per trust config, issuer, audience, recipient/destination, validity window, request correlation if present, subject, and necessary anti-replay controls. Do not infer that every assertion is trustworthy simply because the browser passed through the IdP.
 
-### 3.2. Deep link qua SAML và RelayState
+### 3.2. Deep linking via SAML and RelayState
 
-Khi một người muốn mở `/reports/quarterly`, ứng dụng có thể lưu đường dẫn cần quay về trong **state phía server** và dùng một giá trị `RelayState` phù hợp để liên kết luồng. Sau khi xác thực, SP khôi phục ý định điều hướng **nếu đường dẫn hợp lệ** và người dùng **có quyền** với báo cáo.
+When someone wants to open `/reports/quarterly`, the application can store the return path in **server-side state** and use a suitable `RelayState` value to correlate the flow. After authentication, the SP restores the navigation intent **if the path is valid** and the user **has permissions** for the report.
 
-**RelayState không phải một quyền truy cập** và không nên được tin như URL đích tự do. Nếu ứng dụng chuyển người dùng tới giá trị RelayState không kiểm tra, có thể phát sinh **open redirect**, đánh cắp luồng đăng nhập hoặc điều hướng người dùng đến trang giả.
+**RelayState is not an access permission** and should not be trusted as an arbitrary target URL. If an application redirects users to an unchecked `RelayState` value, **open redirect**, login flow hijacking, or redirection to phishing pages can occur.
 
-### 3.3. Những lỗi điển hình ở SP entry
+### 3.3. Typical failures at SP entry
 
-- URL ứng dụng không được khai báo cho đúng SAML connection/tenant.
-- SP tạo AuthnRequest sai issuer, ACS, NameID format hoặc binding so với cấu hình thực tế.
-- IdP đã thay đổi chứng chỉ ký nhưng SP chưa cập nhật trust.
-- SP không thể tìm account tương ứng với NameID/attribute đã xác minh.
-- Cookie phiên mất hoặc SameSite/cross-site flow không tương thích cấu hình.
-- Deep link không được bảo toàn, hoặc ứng dụng từ chối nó vì không đủ quyền.
+- Application URL is not declared for the right SAML connection/tenant.
+- SP creates an AuthnRequest with mismatched issuer, ACS, NameID format, or binding compared to actual config.
+- IdP rotated its signing certificate, but SP has not updated trust.
+- SP cannot locate an account matching the verified NameID/attribute.
+- Session cookie lost or SameSite/cross-site flow incompatible with config.
+- Deep link not preserved, or application denies it due to insufficient permissions.
 
-Các lỗi này có thể đều hiện thành “SSO failed”, nhưng cần phân biệt **protocol failure**, **account linking failure** và **authorization denial** trước khi thay đổi chính sách.
+All of these failures might surface as "SSO failed", yet **protocol failure**, **account linking failure**, and **authorization denial** must be distinguished before altering policy.
 
-## 4. IdP-initiated SAML: bắt đầu từ cổng ứng dụng
+## 4. IdP-Initiated SAML: Starting from the App Portal
 
-Với **IdP-initiated SAML**, người dùng truy cập portal IdP, xác thực nếu cần rồi bấm một ô ứng dụng. IdP tạo SAML response cho SP theo cấu hình, thường **không có AuthnRequest do SP tạo trước đó**.
+With **IdP-initiated SAML**, the user accesses the IdP portal, authenticates if needed, and clicks an application tile. The IdP creates a SAML response for the SP per config, typically **without a prior SP-generated AuthnRequest**.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant P as Portal / IdP
-    participant B as Trình duyệt
-    participant SP as Ứng dụng / SP
-    U->>P: Mở portal và xác thực
-    U->>P: Chọn ô ứng dụng
-    P->>P: Xác định SP, policy, assertion hợp lệ
-    P-->>B: Form/response tới ACS đã cấu hình
-    B->>SP: Gửi SAML Response
-    SP->>SP: Kiểm chứng issuer, chữ ký, audience, thời gian, recipient, replay
-    SP->>SP: Ánh xạ account và kiểm tra session/quyền
-    SP-->>B: Mở trang đích hợp lệ
+    participant B as Browser
+    participant SP as Application / SP
+    U->>P: Open portal and authenticate
+    U->>P: Select application tile
+    P->>P: Determine SP, policy, valid assertion
+    P-->>B: Form/response to configured ACS
+    B->>SP: Send SAML Response
+    SP->>SP: Verify issuer, signature, audience, time, recipient, replay
+    SP->>SP: Map account and check session/permissions
+    SP-->>B: Open valid target page
 ~~~
 
-### 4.1. Điểm khác biệt về correlation
+### 4.1. Difference in correlation
 
-Vì SP có thể không tạo AuthnRequest, nó có thể **không có request ID để đối chiếu InResponseTo**. Đây là một khác biệt an ninh quan trọng so với SP-initiated flow. Không được tắt toàn bộ kiểm tra SAML để hỗ trợ khởi phát từ IdP; cần quyết định rõ **có cho phép unsolicited response không**, chỉ nhận từ **IdP đã được đăng ký**, kiểm tra đầy đủ các điều kiện khác và thực hiện kiểm soát replay, session và điều hướng phù hợp.
+Because the SP might not have created an AuthnRequest, it may **lack a request ID to match `InResponseTo`**. This is a significant security difference compared to the SP-initiated flow. Do not disable all SAML checks to support IdP initiation; explicitly decide **whether unsolicited responses are permitted**, accept only from **registered IdPs**, check all other conditions thoroughly, and enforce appropriate replay, session, and navigation controls.
 
-Một số ứng dụng không hỗ trợ hoặc chủ trương **vô hiệu hóa IdP-initiated SAML** vì đặc điểm rủi ro/khả năng correlation. Tổ chức nên chọn kiểu khởi phát theo đánh giá bảo mật và tính tương thích, không coi việc có ô ứng dụng trên portal là lý do bắt buộc phải chấp nhận unsolicited SAML response.
+Some applications do not support or deliberately **disable IdP-initiated SAML** due to its risk/correlation profile. Organizations should select the initiation pattern based on security assessment and compatibility, rather than treating a portal tile's existence as reason to force acceptance of unsolicited SAML responses.
 
-### 4.2. Portal có hiển thị ứng dụng không đồng nghĩa người dùng được phép sử dụng
+### 4.2. Displaying an app in the portal does not mean the user is permitted to use it
 
-Portal có thể **ẩn hoặc hiện ô ứng dụng** dựa trên nhóm/thuộc tính. Tuy nhiên, đây chủ yếu là **điều khiển trải nghiệm hoặc chính sách cấp ứng dụng**; người dùng vẫn có thể truy cập URL trực tiếp. SP/ứng dụng phải **kiểm tra xác thực và quyền ở phía server**, không chỉ dựa vào việc ô ứng dụng có xuất hiện.
+A portal may **hide or show application tiles** based on groups/attributes. However, this is primarily a **UX or app-assignment policy control**; users can still access the URL directly. The SP/application must **enforce authentication and authorization server-side**, rather than relying solely on tile visibility.
 
-Nếu một nhân viên bị gỡ khỏi nhóm cấp ứng dụng, cần xác minh cả **app assignment**, **account/role ở SP** và **session/token đã tồn tại**. Xóa ô khỏi portal không đủ để chứng minh quyền đã bị thu hồi.
+If an employee is removed from an app-assignment group, verify **app assignment**, **account/role at the SP**, and **existing sessions/tokens**. Removing a tile from the portal is insufficient to prove access was revoked.
 
-## 5. OIDC: ứng dụng/RP khởi tạo phiên đăng nhập
+## 5. OIDC: Application/RP Initiates the Login Session
 
-**OpenID Connect (OIDC)** là lớp định danh xây dựng trên OAuth 2.0. Với một ứng dụng web thông dụng, **Relying Party (RP)** bắt đầu từ entry URL của mình và tạo yêu cầu tới authorization endpoint của **OpenID Provider (OP)/Authorization Server**. Trong luồng Authorization Code, OP trả về code tới **redirect URI đã đăng ký**; ứng dụng trao đổi code và kiểm tra kết quả trước khi tạo phiên.
+**OpenID Connect (OIDC)** is an identity layer built on OAuth 2.0. For a typical web application, the **Relying Party (RP)** starts from its entry URL and creates a request to the authorization endpoint of the **OpenID Provider (OP)/Authorization Server**. In the Authorization Code flow, the OP returns a code to the **registered redirect URI**; the application exchanges the code and validates the result before establishing a session.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant RP as Ứng dụng / RP
+    actor U as User
+    participant RP as Application / RP
     participant OP as IdP / OpenID Provider
-    U->>RP: Mở URL ứng dụng/deep link
-    RP->>RP: Tạo state, nonce khi dùng, PKCE và lưu return path an toàn
-    RP-->>U: Redirect tới authorization endpoint
-    U->>OP: Bắt đầu authorization request
-    OP->>OP: AuthN, MFA, conditional access theo chính sách
-    OP-->>U: Redirect tới redirect_uri với authorization code + state
-    U->>RP: Gửi callback
-    RP->>RP: Kiểm tra state, dùng code + PKCE để lấy tokens
-    RP->>RP: Kiểm tra ID token: issuer, audience, signature, thời hạn, nonce nếu áp dụng
-    RP->>RP: Ánh xạ subject, tạo session và kiểm tra quyền
-    RP-->>U: Mở đường dẫn hợp lệ
+    U->>RP: Open application URL/deep link
+    RP->>RP: Create state, nonce when used, PKCE, and store secure return path
+    RP-->>U: Redirect to authorization endpoint
+    U->>OP: Start authorization request
+    OP->>OP: AuthN, MFA, conditional access per policy
+    OP-->>U: Redirect to redirect_uri with authorization code + state
+    U->>RP: Send callback
+    RP->>RP: Verify state, use code + PKCE to fetch tokens
+    RP->>RP: Verify ID token: issuer, audience, signature, expiry, nonce if applicable
+    RP->>RP: Map subject, create session, and check permissions
+    RP-->>U: Open valid path
 ~~~
 
-### 5.1. Những giá trị không nên nhầm lẫn
+### 5.1. Values not to confuse
 
-| Thành phần | Công dụng | Lưu ý bảo mật |
+| Component | Purpose | Security notes |
 | --- | --- | --- |
-| **Client ID** | Xác định client/RP đã được đăng ký tại OP. | Không tự nó là một bí mật. |
-| **Redirect URI** | Nơi nhận authorization response. | Đăng ký và đối chiếu nghiêm ngặt theo chính sách/giao thức; tránh endpoint tùy ý. |
-| **state** | Liên kết callback với request/phiên ban đầu và hỗ trợ chống CSRF. | Giá trị khó đoán, ràng buộc phiên và được kiểm tra khi trở về. |
-| **nonce** | Liên kết ID token với yêu cầu, khi profile/flow dùng nonce. | Kiểm chứng trong ID token khi đã gửi nonce; không coi là thay thế state. |
-| **PKCE** | Ràng buộc authorization code với bên đã khởi tạo code challenge. | Dùng theo profile hiện đại phù hợp loại client; không được tắt chỉ để sửa callback. |
-| **ID token** | Chứa thông tin định danh/Authentication dành cho RP. | Kiểm chứng issuer, audience, chữ ký, thời gian và điều kiện liên quan. |
-| **Access token** | Cấp quyền truy cập tài nguyên/API theo scope và policy. | Không dùng ID token thay access token. |
-| **RP session cookie** | Duy trì phiên ứng dụng sau khi xác thực thành công. | Quản lý bảo vệ cookie, timeout, logout và chặn quyền khi cần. |
+| **Client ID** | Identifies the client/RP registered at the OP. | Not a secret by itself. |
+| **Redirect URI** | Destination receiving the authorization response. | Strictly register and match per policy/protocol; avoid arbitrary endpoints. |
+| **state** | Binds callback to initial request/session and helps prevent CSRF. | Unpredictable value, session-bound, and verified upon return. |
+| **nonce** | Binds ID token to the request when the profile/flow uses nonce. | Verify in ID token when nonce was sent; not a replacement for state. |
+| **PKCE** | Binds authorization code to the party that initiated the code challenge. | Use per modern profile suitable for client type; never disable just to fix a callback. |
+| **ID token** | Contains identity/Authentication info intended for the RP. | Verify issuer, audience, signature, timestamps, and related conditions. |
+| **Access token** | Grants resource/API access per scope and policy. | Do not use ID token instead of access token. |
+| **RP session cookie** | Maintains application session after successful authentication. | Manage cookie protection, timeout, logout, and block access when needed. |
 
-**Đặc biệt:** một ô ứng dụng trên portal IdP có thể dẫn tới **entry URL của RP**, để RP tự phát sinh yêu cầu OIDC và kiểm tra callback. Điều này khác việc OP tùy ý **đẩy ID token** tới RP khi RP chưa tạo luồng; không được tự thiết kế cơ chế đó như một phép thay thế cho login flow đã chuẩn hóa.
+**Especially:** an app tile on an IdP portal can point to the **RP's entry URL**, letting the RP generate its own OIDC request and verify the callback. This differs from the OP arbitrarily **pushing an ID token** to the RP before the RP created a flow; never design such a mechanism as a substitute for a standardized login flow.
 
-### 5.2. Ví dụ authorization request có chú thích
+### 5.2. Annotated authorization request example
 
-Đây là **minh họa các tham số logic**; giá trị được rút gọn để dễ đọc và không phải URL production có thể dùng nguyên trạng:
+This is an **illustration of logical parameters**; values are shortened for readability and do not form a production URL usable verbatim:
 
 ~~~text
 GET https://login.example.invalid/oauth2/authorize
@@ -189,359 +189,359 @@ GET https://login.example.invalid/oauth2/authorize
   &code_challenge_method=S256
 ~~~
 
-Ứng dụng phải quản lý **state, PKCE code verifier, nonce khi sử dụng** trong ngữ cảnh phù hợp, kiểm chứng callback trước khi trao đổi code và không log secret/token. Trong thực tế cần xử lý URL encoding, quản lý session, cookie và ràng buộc đúng issuer/client; ví dụ trên chỉ mô tả khái niệm.
+The application must manage **state, PKCE code verifier, and nonce when used** in the appropriate context, validate the callback before exchanging the code, and never log secrets/tokens. In practice, URL encoding, session/cookie management, and binding to the exact issuer/client must be handled; the example above only illustrates the concepts.
 
-## 6. Deep link: đi vào tài nguyên sau khi hoàn tất SSO
+## 6. Deep Link: Entering a Resource After Completing SSO
 
-Deep link làm SSO hữu ích hơn: người dùng nhấp một đường dẫn tới dashboard, ticket, báo cáo hoặc màn hình nghiệp vụ và sau khi đăng nhập được đưa về **đúng nơi họ định truy cập**. Tuy nhiên, tính thuận tiện không được thay thế AuthZ.
+Deep links make SSO more useful: a user clicks a link to a dashboard, ticket, report, or workflow screen and after logging in is brought to **the exact place they intended to access**. However, convenience must not replace AuthZ.
 
-### 6.1. Mẫu khôi phục return path an toàn
+### 6.1. Safe return path restoration pattern
 
-1. Ứng dụng nhận yêu cầu GET `/reports/quarterly`.
-2. Nếu chưa có session phù hợp, ứng dụng lưu **return path nội bộ** liên kết với một login transaction, thường ở server-side session hoặc cơ chế trạng thái đã bảo vệ.
-3. Ứng dụng bắt đầu SAML/OIDC với các tham số giao thức được tạo chính xác.
-4. Sau callback, ứng dụng kiểm chứng response, ánh xạ user, cập nhật phiên.
-5. Ứng dụng kiểm tra return path thuộc **danh sách đường dẫn/host được phép**, không phải URL ngoài do client tùy ý đưa vào.
-6. Ứng dụng kiểm tra **RBAC/ABAC ở chính tài nguyên đích**; nếu thiếu quyền, trả 403/Access denied phù hợp thay vì mở tài nguyên.
+1. The application receives a request `GET /reports/quarterly`.
+2. Without an eligible session, the application saves an **internal return path** bound to a login transaction, typically in a server-side session or protected state mechanism.
+3. The application starts SAML/OIDC with properly generated protocol parameters.
+4. After callback, the application validates the response, maps the user, and updates the session.
+5. The application verifies the return path belongs to an **allowed list of paths/hosts**, not an arbitrary external URL supplied by the client.
+6. The application checks **RBAC/ABAC on the target resource itself**; if permissions are lacking, return an appropriate `403`/Access Denied instead of opening the resource.
 
 ~~~text
-Người dùng: GET /reports/quarterly
-Ứng dụng: lưu returnPath=/reports/quarterly trong phiên đăng nhập
-SSO: xác thực thành công, callback hợp lệ
-Ứng dụng: kiểm chứng returnPath hợp lệ trong chính ứng dụng
-Authorization: user được phép xem report này?
-  Có     -> GET /reports/quarterly
-  Không  -> 403, không lộ nội dung báo cáo
+User: GET /reports/quarterly
+Application: stores returnPath=/reports/quarterly in login session
+SSO: authentication succeeded, callback valid
+Application: verifies returnPath is valid within this application
+Authorization: is user allowed to view this report?
+  Yes -> GET /reports/quarterly
+  No  -> 403, do not leak report content
 ~~~
 
-**Không dùng return URL để quyết định quyền.** Một đường dẫn có thể được chia sẻ hợp pháp giữa người có và không có quyền; IAM/ứng dụng vẫn phải áp dụng chính sách tại tài nguyên.
+**Do not use the return URL to make authorization decisions.** A link can be legitimately shared between someone with permissions and someone without; IAM/application must still enforce policy at the resource.
 
-### 6.2. Open redirect và callback injection
+### 6.2. Open redirect and callback injection
 
-Nếu app chấp nhận bất kỳ `returnUrl=https://...` từ client rồi redirect sau login, kẻ tấn công có thể tạo đường dẫn trông như thuộc website doanh nghiệp nhưng dẫn nạn nhân tới trang phishing hoặc nơi không mong muốn. Phòng tránh bằng cách:
+If an app accepts any `returnUrl=https://...` from the client and redirects after login, an attacker can craft a link appearing to belong to the corporate site that sends victims to a phishing page or unwanted destination. Prevent this by:
 
-- Ưu tiên **relative path** bên trong ứng dụng, chuẩn hóa và kiểm tra trước khi redirect.
-- Nếu cần liên miền, dùng **allowlist cụ thể** và không dựa trên so khớp chuỗi thiếu chặt chẽ.
-- Giữ return target trong **transaction state** được bảo vệ; không tin một tham số được chỉnh sửa tự do.
-- Không nhúng token, secret hoặc code vào return URL không thuộc redirect endpoint được đăng ký.
-- Áp dụng AuthZ sau đăng nhập; không cho deep link trở thành đường vòng bỏ kiểm soát.
+- Preferring **relative paths** within the application, canonicalized and checked before redirecting.
+- When cross-domain redirects are needed, using a **specific allowlist** rather than loose string matching.
+- Keeping the return target in protected **transaction state**; never trust a freely editable parameter.
+- Never embedding tokens, secrets, or codes into return URLs outside registered redirect endpoints.
+- Enforcing AuthZ post-login; never let deep links become a bypass around controls.
 
-### 6.3. Deep link vào ứng dụng mobile
+### 6.3. Deep links into mobile apps
 
-Ứng dụng native/mobile thường khởi tạo OIDC qua **trình duyệt hệ thống hoặc user-agent phù hợp**, thay vì tự nhúng form mật khẩu của IdP trong ứng dụng. Cơ chế quay về app có thể dùng app/universal link hoặc redirect URI được đăng ký theo loại ứng dụng. Cần kiểm tra **redirect handling, PKCE, app/link ownership** và không coi custom scheme trùng lặp là bằng chứng duy nhất về danh tính ứng dụng.
+Native/mobile applications typically initiate OIDC via the **system browser or an appropriate user-agent**, rather than embedding an IdP password form directly inside the app. Returning to the app can use app/universal links or a redirect URI registered per application type. Verify **redirect handling, PKCE, app/link ownership**, and do not treat colliding custom schemes as sole proof of application identity.
 
-Một universal link mở ứng dụng mobile cũng không tự bảo đảm user đã AuthN/AuthZ; app vẫn phải kiểm tra session và quyền đối với tài nguyên của deep link.
+A universal link opening a mobile app likewise does not guarantee the user is AuthN/AuthZ; the app must still check session and permissions for the deep link's resource.
 
-## 7. IdP discovery: chọn đúng miền danh tính
+## 7. IdP Discovery: Selecting the Right Identity Realm
 
-Trong tổ chức chỉ có một IdP, entry point có thể cố định. Nhưng với ứng dụng phục vụ nhiều công ty, nhiều tenant hoặc các nhóm nhân viên/đối tác khác nhau, cần cơ chế **Identity Provider discovery** hoặc **home realm discovery**.
+In an organization with only one IdP, the entry point can be fixed. However, for applications serving multiple companies, tenants, or distinct employee/partner groups, **Identity Provider discovery** or **home realm discovery** is needed.
 
-Ví dụ, người dùng vào `portal.example.invalid` và chọn miền công ty hoặc nhập thông tin định tuyến như domain email. Hệ thống cần ánh xạ về **IdP đã được đăng ký cho tenant tương ứng**, không được tin mọi issuer do người dùng tự cung cấp.
+For example, a user visits `portal.example.invalid` and selects a company realm or enters routing information such as an email domain. The system must map to the **IdP registered for the corresponding tenant**, and must never trust arbitrary issuers self-supplied by the user.
 
-### 7.1. Cách quyết định IdP cần dựa trên cấu hình có thẩm quyền
+### 7.1. How IdP selection must rely on authoritative configuration
 
-- **Tenant/organization ID:** tham chiếu tới cấu hình IdP tin cậy của đúng khách hàng/đơn vị.
-- **Verified domain mapping:** domain có thể gợi ý tenant, nhưng phải được tổ chức xác minh và quản lý vòng đời.
-- **Business relationship:** HRIS, contractor/sponsor hoặc dữ liệu doanh nghiệp có thể xác định nhóm người được phép dùng một IdP.
-- **Policy về federation:** xác định giao thức, issuer, khóa tin cậy, assurance, application mapping và giới hạn truy cập.
+- **Tenant/organization ID:** references the trusted IdP configuration of the specific customer/unit.
+- **Verified domain mapping:** a domain may hint at a tenant, but must be verified and lifecycle-managed by the organization.
+- **Business relationship:** HRIS, contractor/sponsor, or enterprise data can determine which group of people may use an IdP.
+- **Federation policy:** specifies protocol, issuer, trust keys, assurance, application mapping, and access limits.
 
-**Cảnh báo:** email nhập ở entry point chỉ là một gợi ý định tuyến, **không chứng minh người nhập sở hữu email**. Không để tham số `issuer` hoặc `idpUrl` tùy ý từ browser quyết định nơi ứng dụng gửi thông tin định danh hoặc chấp nhận token.
+**Warning:** an email entered at an entry point is only a routing hint; it **does not prove the enterer owns the email**. Never allow arbitrary `issuer` or `idpUrl` parameters from the browser to dictate where the application sends identity requests or which tokens it accepts.
 
-### 7.2. Rủi ro khi chọn sai IdP/tenant
+### 7.2. Risks of selecting the wrong IdP/tenant
 
-| Sai lệch | Hậu quả | Kiểm soát |
+| Misalignment | Consequence | Control |
 | --- | --- | --- |
-| Người dùng được chuyển tới IdP của tenant khác. | Thông tin cá nhân có thể bị lộ, AuthN thất bại hoặc account bị liên kết sai. | Tenant-to-IdP mapping được quản trị; issuer/tenant kiểm chứng nghiêm ngặt. |
-| RP chấp nhận token từ bất kỳ issuer. | Có nguy cơ nhầm token và trust boundary. | Allowlist issuer/cấu hình client, kiểm tra audience và khóa đúng issuer. |
-| Email domain được xem là bằng chứng thuộc công ty. | Người dùng tự nhận tổ chức chỉ bằng chuỗi email nhập vào. | Proofing và domain ownership verification ở nguồn có thẩm quyền. |
-| Discovery trả quá nhiều thông tin account. | Dễ dò người dùng hoặc tổ chức tồn tại. | Phản hồi trung tính, giới hạn lạm dụng và logging được bảo vệ. |
-| Người dùng đổi domain khi Mover. | Entry point đưa nhầm IdP hoặc tạo account trùng. | Identity/account binding ổn định, alias và quy tắc chuyển đổi đã phê duyệt. |
+| User sent to another tenant's IdP. | Personal data exposure, AuthN failure, or misbound accounts. | Governed tenant-to-IdP mapping; strict issuer/tenant verification. |
+| RP accepts tokens from any issuer. | Risk of token confusion and trust boundary breach. | Issuer allowlist/client configuration, audience checks, and issuer-specific keys. |
+| Email domain treated as proof of company membership. | User self-claims organization via entered email string. | Proofing and domain ownership verification at authoritative sources. |
+| Discovery leaks too much account info. | Enables user or organization enumeration. | Neutral responses, abuse throttling, and protected logging. |
+| User changes domain during Mover. | Entry point routes to wrong IdP or creates duplicate accounts. | Stable identity/account binding, aliases, and approved transition rules. |
 
-**IdP discovery không giống account provisioning.** Việc biết người dùng nên được chuyển tới IdP nào không có nghĩa account đã được tạo hoặc entitlement ở ứng dụng đã sẵn sàng.
+**IdP discovery is not account provisioning.** Knowing which IdP a user should be directed to does not mean their account has been created or application entitlements are ready.
 
-## 8. Entry point và chính sách xác thực của IdP
+## 8. Entry Points and IdP Authentication Policies
 
-Ngay cả khi người dùng đến từ cùng một entry URL, quyết định xác thực có thể khác nhau dựa trên **trạng thái phiên, loại ứng dụng, độ nhạy thao tác, thiết bị, rủi ro và chính sách IAM**.
+Even when users arrive from the same entry URL, authentication decisions can differ based on **session state, application type, operation sensitivity, device, risk, and IAM policy**.
 
-### 8.1. Có phiên IdP không đồng nghĩa được miễn mọi xác thực bổ sung
+### 8.1. Having an IdP session does not exempt all supplemental authentication
 
-IdP có thể phát hiện browser đã có session và thực hiện SSO mà không yêu cầu người dùng nhập lại mật khẩu. Tuy nhiên:
+The IdP may detect an existing browser session and perform SSO without prompting the user for a password again. However:
 
-- Ứng dụng nhạy cảm có thể yêu cầu **fresh authentication** hoặc **step-up MFA**.
-- Một số hành động quản trị cần phương thức **phishing-resistant MFA** hoặc user verification phù hợp.
-- Tổ chức có thể yêu cầu đánh giá rủi ro, thiết bị được quản lý, vị trí mạng hoặc assurance cụ thể.
-- Ứng dụng phải kiểm tra **authentication context** do IdP cung cấp và ngữ nghĩa được hai bên thống nhất, không tự coi mọi login success là cùng mức bảo đảm.
+- Sensitive applications may require **fresh authentication** or **step-up MFA**.
+- Certain administrative actions require **phishing-resistant MFA** or appropriate user verification.
+- The organization may require risk evaluation, managed devices, network location, or specific assurance.
+- The application must verify the **authentication context** provided by the IdP and the mutually agreed semantics, rather than treating every login success as the same assurance level.
 
-Với OIDC, yêu cầu như `max_age`, `prompt`, `acr_values` có ý nghĩa theo giao thức và khả năng hỗ trợ của IdP. Với SAML, các tùy chọn như `ForceAuthn` hoặc `RequestedAuthnContext` có thể được dùng theo profile/cấu hình. **Không tự chèn tham số lạ hoặc tin rằng một tham số client yêu cầu là bằng chứng IdP đã thực thi chính sách**; cần kiểm tra kết quả AuthN/claim/context thực tế.
+With OIDC, requests like `max_age`, `prompt`, `acr_values` carry meaning per protocol and IdP support. With SAML, options like `ForceAuthn` or `RequestedAuthnContext` can be used per profile/configuration. **Do not invent strange parameters or assume a client-requested parameter proves the IdP enforced policy**; verify the actual AuthN result/claims/context.
 
-### 8.2. Entry point không được làm suy yếu MFA
+### 8.2. Entry points must not weaken MFA
 
-Một ứng dụng có thể được mở từ URL trực tiếp, ô portal hoặc deep link, nhưng **chính sách bảo vệ tài nguyên cần nhất quán**. Nếu vào từ portal phải dùng MFA còn vào từ URL trực tiếp chỉ cần mật khẩu do cấu hình sai, người dùng hoặc kẻ tấn công có thể chọn đường yếu hơn.
+An application may be opened via direct URL, portal tile, or deep link, yet **resource protection policies must remain consistent**. If entering from the portal requires MFA while entering from a direct URL only requires a password due to misconfiguration, a user or attacker can choose the weaker path.
 
-Để giảm rủi ro, cần:
-1. Rà soát chính sách tại IdP/ứng dụng theo **client, tài nguyên, hành động và risk context**, không chỉ giao diện launch.
-2. Kiểm tra mọi entry point được hỗ trợ, kể cả direct URL và deep link.
-3. Không để bypass authentication khi IdP timeout.
-4. Có phương án break-glass riêng, giới hạn và kiểm toán cho trường hợp khẩn cấp, không dùng như lối vào mặc định.
+To reduce risk:
+1. Review policies at IdP/application by **client, resource, action, and risk context**, not just the launch interface.
+2. Test every supported entry point, including direct URLs and deep links.
+3. Do not allow authentication bypass on IdP timeout.
+4. Maintain separate, bounded, audited break-glass procedures for emergencies rather than using them as default entry paths.
 
-## 9. SSO entry point không thay thế account provisioning và quyền truy cập
+## 9. SSO Entry Points Do Not Replace Account Provisioning and Access Rights
 
-Một hệ thống IAM thường có **hai luồng liên quan nhưng độc lập**: **đường đăng nhập** và **đường cấp/quản lý account, entitlement**.
+An IAM system usually has **two related yet independent flows**: the **login path** and the **account/entitlement provisioning and management path**.
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS / nguồn nhân sự có thẩm quyền"] --> IAM["IAM/IGA: Joiner–Mover–Leaver, policy"]
+    HR["HRIS / authoritative workforce source"] --> IAM["IAM/IGA: Joiner–Mover–Leaver, policy"]
     IAM --> PROV["Provisioning: SCIM / API / manual"]
-    PROV --> APP["Ứng dụng: account + entitlement"]
-    IAM --> IDP["IdP: identity, account, policy, nhóm"]
+    PROV --> APP["Application: account + entitlement"]
+    IAM --> IDP["IdP: identity, account, policy, groups"]
     PORTAL["SSO entry point: app URL / portal / deep link"] --> IDP
     IDP --> AUTH["AuthN: MFA, SAML/OIDC"]
     AUTH --> APP
-    APP --> DEC["AuthZ: RBAC/ABAC theo tài nguyên"]
+    APP --> DEC["AuthZ: RBAC/ABAC per resource"]
     APP --> AUD["Readback/reconciliation + audit"]
     AUD --> IAM
 ~~~
 
-Sơ đồ chỉ mô tả quan hệ khái niệm; trong thực tế application URL có thể đi qua browser/SP/RP trước IdP và phần provisioning có thể cập nhật IdP hoặc target theo nhiều thứ tự. Các điểm cần nhớ:
+The diagram depicts conceptual relationships only; in practice an application URL may pass through browser/SP/RP before the IdP, and provisioning may update the IdP or targets in various orders. Key points to remember:
 
-- **SSO** trả lời cách người dùng được xác thực và đưa thông tin xác thực tới ứng dụng.
-- **SCIM/API/manual provisioning** quyết định account và nhóm/entitlement ở ứng dụng đích có được tạo/cập nhật đúng hay không, theo năng lực từng target.
-- **RBAC/ABAC** áp dụng policy quyền dựa vào role, thuộc tính subject/resource/action/context.
-- **IAM/IGA** gắn quyết định cấp/thu hồi quyền với nguồn nhân sự, approval, trạng thái vòng đời và kiểm toán.
-- **SSO login success** không tự chứng minh người dùng đã được cấp entitlement hợp lệ.
+- **SSO** addresses how users authenticate and deliver authentication info to applications.
+- **SCIM/API/manual provisioning** determines whether accounts and groups/entitlements in target applications are created/updated accurately, per each target's capabilities.
+- **RBAC/ABAC** applies permission policies based on roles and subject/resource/action/context attributes.
+- **IAM/IGA** ties grant/revocation decisions to HR sources, approvals, lifecycle state, and auditing.
+- **SSO login success** does not automatically prove the user holds valid entitlements.
 
-### 9.1. Trường hợp người dùng đăng nhập thành công nhưng ứng dụng báo “user not found”
+### 9.1. Case where login succeeds but the application reports "user not found"
 
-Một Joiner có thể đã có account IdP và MFA, trong khi **SCIM provisioning ở ứng dụng thất bại**. Người dùng vào đúng URL và AuthN thành công, nhưng ứng dụng không có target account tương ứng với subject/NameID.
+A Joiner may already have an IdP account and MFA, while **SCIM provisioning to the application failed**. The user enters the right URL and AuthN succeeds, but the application has no target account matching the subject/NameID.
 
-Cách xử lý là kiểm tra:
+The resolution is to inspect:
 1. IAM identity/account binding.
-2. Cấu hình subject/NameID hoặc OIDC `sub` so với khóa account tại ứng dụng.
-3. Trạng thái User provisioning từ SCIM/API/JIT user provisioning nếu được hỗ trợ.
-4. Target account ID thực tế và kết quả readback.
-5. Entitlement và role được duyệt sau khi account tồn tại.
+2. Subject/NameID or OIDC `sub` configuration against the application's account key.
+3. User provisioning status from SCIM/API/JIT user provisioning if supported.
+4. Actual target account ID and readback results.
+5. Approved entitlements and roles after the account exists.
 
-**Không reset mật khẩu hoặc hạ MFA** để “sửa” lỗi do target thiếu user. Nếu ứng dụng hỗ trợ **Just-in-Time (JIT) user provisioning**, cần có policy và kiểm soát việc tạo user tự động lúc login; JIT user provisioning không tự đồng nghĩa quyền nhạy cảm đã được phê duyệt.
+**Do not reset passwords or downgrade MFA** to "fix" an error caused by a missing target user. If the application supports **Just-in-Time (JIT) user provisioning**, policies and controls are needed for automatic user creation at login; JIT user provisioning does not automatically mean sensitive permissions were approved.
 
-### 9.2. App launcher assignment khác entitlement nghiệp vụ
+### 9.2. App launcher assignment differs from business entitlements
 
-IdP có thể gán ứng dụng cho nhóm `finance-users`, làm xuất hiện ô Finance Portal. Nhưng bên trong Finance Portal, người dùng có thể chỉ đọc báo cáo thuộc department được phép. Một ô portal là **cửa vào**, không phải **chứng chỉ cho phép xem mọi dữ liệu**.
+The IdP might assign an application to the `finance-users` group, making the Finance Portal tile appear. Inside the Finance Portal, however, the user might only be allowed to read reports for an approved department. A portal tile is a **doorway**, not a **certificate permitting viewing all data**.
 
-Khi Mover, một nhóm bị gỡ khiến ô ứng dụng biến mất, nhưng account local hoặc token cũ có thể vẫn tồn tại. IAM phải đối soát entitlement và các phiên liên quan, thay vì chỉ kiểm tra danh sách icon trên portal.
+On Mover, removing a group makes the application tile vanish, yet local accounts or old tokens may remain. IAM must reconcile entitlements and related sessions rather than checking only the portal icon list.
 
-## 10. SSO entry point trong Joiner–Mover–Leaver
+## 10. SSO Entry Points in Joiner–Mover–Leaver
 
-### 10.1. Joiner: quyền mở cổng và quyền dùng ứng dụng có thể đến ở các thời điểm khác nhau
+### 10.1. Joiner: portal access and app access may arrive at different times
 
-Ví dụ một nhân viên mới bắt đầu ngày 01/12:
+For example, a new employee starts on December 1:
 
-1. HRIS tạo bản ghi có nguồn, identity reference và ngày hiệu lực.
-2. IAM xác minh danh tính, chuẩn bị account IdP/ứng dụng theo policy.
-3. Người dùng được hướng dẫn đến **entry URL chính thức**, enroll MFA theo quy trình bảo đảm danh tính.
-4. IdP chỉ cho đăng nhập tại thời điểm/trạng thái được phép; app launcher assignment được cấp khi đủ điều kiện.
-5. SCIM/API/manual provisioning tạo hoặc liên kết account ở target với entitlement đúng role.
-6. Kiểm tra **đường login**, account ở ứng dụng, role và scope độc lập.
+1. HRIS creates a record with source, identity reference, and effective date.
+2. IAM verifies identity and prepares IdP/app accounts per policy.
+3. The user is directed to the **official entry URL** and enrolls MFA per the identity assurance workflow.
+4. IdP permits login only at the permitted time/state; app launcher assignments are granted when eligible.
+5. SCIM/API/manual provisioning creates or links the target account with role-appropriate entitlements.
+6. Verify **login path**, application account, roles, and scopes independently.
 
-Nếu nhân viên mở URL sớm và bị từ chối vì account chưa active, đó có thể là **hành vi đúng chính sách**, không phải “lỗi SSO” cần tắt kiểm soát. Nếu đã đến ngày bắt đầu nhưng app còn thiếu user, cần sửa provisioning/correlation.
+If an employee opens the URL early and is denied because the account is not yet active, that may be **policy-compliant behavior**, not an "SSO bug" requiring disabling controls. If the start date has arrived yet the app still lacks the user, fix provisioning/correlation.
 
-### 10.2. Mover: SSO vẫn hoạt động nhưng danh sách ứng dụng và quyền phải thay đổi
+### 10.2. Mover: SSO keeps working, but app lists and permissions must change
 
-Khi nhân viên chuyển từ Operations sang Finance:
-- **Identity/account IdP** có thể giữ nguyên.
-- Portal có thể thôi hiển thị ứng dụng vận hành và hiện ứng dụng tài chính.
-- Nhóm/role/entitlement vận hành phải được thu hồi theo effective time, kể cả direct grants ở ứng dụng nếu không còn căn cứ.
-- Quyền tài chính chỉ được cấp theo chính sách, phê duyệt và SoD.
-- SSO sessions, ID token hoặc access token đang tồn tại có thể cần đánh giá lại khi thay đổi quyền nhạy cảm.
+When an employee transfers from Operations to Finance:
+- **IdP identity/account** may stay the same.
+- Portal may stop showing operations apps and start showing finance apps.
+- Operations groups/roles/entitlements must be revoked per effective time, including direct grants in apps if no longer justified.
+- Finance permissions are granted only per policy, approvals, and SoD.
+- Existing SSO sessions, ID tokens, or access tokens may need re-evaluation upon sensitive permission changes.
 
-**Lỗi thường gặp:** chỉ ẩn ô ứng dụng vận hành khỏi portal. Khi người dùng giữ bookmark URL cũ, ứng dụng vẫn cho truy cập vì account/role local chưa được gỡ. Đây là **residual access**, không phải hành vi SSO hợp lệ chỉ vì cửa vào đã bị ẩn.
+**Common mistake:** merely hiding the operations app tile from the portal. When the user keeps an old bookmarked URL, the application still grants access because local accounts/roles were not removed. That is **residual access**, not valid SSO behavior merely because the doorway was hidden.
 
-### 10.3. Leaver: chặn đăng nhập mới và đóng những đường truy cập còn hiệu lực
+### 10.3. Leaver: blocking new logins and closing still-valid access paths
 
-Khi HRIS xác nhận kết thúc quan hệ lao động:
-- IdP account nên được disable/chặn đúng thời điểm theo policy.
-- App assignments/group memberships và target accounts/entitlements cần được deprovision.
-- Các local login, phiên ứng dụng, access/refresh token hoặc API key có thể còn hiệu lực độc lập và phải được đánh giá/thu hồi theo khả năng đích.
-- Kiểm chứng ở cả IdP và target; lưu status, timestamp, error owner.
-- Không coi việc xóa icon hoặc portal tile là hoàn tất offboarding.
+When HRIS confirms termination of employment:
+- IdP account should be disabled/blocked on time per policy.
+- App assignments/group memberships and target accounts/entitlements must be deprovisioned.
+- Local logins, app sessions, access/refresh tokens, or API keys may remain independently valid and must be evaluated/revoked per target capabilities.
+- Verify at both IdP and targets; record status, timestamp, and error owner.
+- Do not treat removing icons or portal tiles as completing offboarding.
 
-**Một IdP từ chối AuthN tại entry point là cần thiết nhưng chưa đủ để chứng minh mọi access path đã bị chặn.** Cần reconciliation với ứng dụng, đặc biệt nơi hỗ trợ đăng nhập local hoặc có phiên/credential độc lập.
+**An IdP denying AuthN at the entry point is necessary but insufficient to prove all access paths are blocked.** Reconciliation with applications is needed, especially where local logins or independent sessions/credentials exist.
 
-### 10.4. Rehire, nhà thầu và nhiều quan hệ cùng lúc
+### 10.4. Rehire, contractors, and multiple concurrent relationships
 
-Người được tái tuyển có thể có employee identifier mới/cũ theo HRIS. IAM phải xác minh person/account linking trước khi cấp lại SSO, tính entitlement mới theo vai trò hiện tại, không khôi phục quyền cũ tự động. Nhà thầu có sponsor và ngày hết hạn riêng; cổng đăng nhập có thể dẫn tới IdP khác nhưng vẫn cần policy về identity proofing, account expiry và access review.
+A rehired person may have a new or old employee identifier per HRIS. IAM must verify person/account linking before re-granting SSO, compute fresh entitlements for the current role, and not auto-restore old permissions. Contractors have sponsors and distinct expiration dates; a login portal may route to another IdP, yet still requires policies for identity proofing, account expiry, and access reviews.
 
-Một người giữ nhiều assignment hợp lệ không nên mất quyền chỉ vì **một** role bị thay đổi. Desired access cần xét tất cả quan hệ hiệu lực và ngoại lệ có owner/thời hạn; entry point chỉ phản ánh trải nghiệm truy cập sau khi policy được áp dụng.
+A person holding multiple valid assignments should not lose access simply because **one** role changed. Desired access must evaluate all active relationships and owner/time-bound exceptions; the entry point simply reflects the access experience after policy is applied.
 
-## 11. Phiên, đăng xuất và quyền còn tồn dư
+## 11. Sessions, Logout, and Residual Access
 
-SSO có thể khiến người dùng truy cập nhiều ứng dụng mà không nhập lại credential, nhưng **phiên tại IdP** và **phiên tại ứng dụng** là hai đối tượng khác nhau. Token OIDC/OAuth cũng có vòng đời riêng.
+SSO lets a user access multiple applications without re-entering credentials, yet **IdP sessions** and **application sessions** are two separate objects. OIDC/OAuth tokens also have their own lifecycles.
 
-| Đối tượng | Được quản lý ở đâu? | Điều thường bị hiểu sai |
+| Artifact | Where managed? | What is commonly misunderstood |
 | --- | --- | --- |
-| **IdP session** | IdP hoặc authentication service. | Logout khỏi một ứng dụng chưa chắc xóa toàn bộ session ở IdP. |
-| **RP/SP application session** | Ứng dụng. | Disable IdP không chắc tự kết thúc ngay session đã tạo tại ứng dụng. |
-| **OIDC ID token** | OP phát hành cho RP. | Không được dùng như access token cho API; có thể chứa thông tin tại lúc phát hành. |
-| **Access token** | Authorization server/API ecosystem. | Quyền có thể còn hiệu lực cho tới khi hết hạn/thu hồi tùy enforcement. |
-| **Refresh token** | Client/authorization server theo cơ chế đã chọn. | Có thể cho phép tạo access token mới nếu chưa bị thu hồi và policy cho phép. |
-| **Local credential/session** | Ứng dụng đích. | Có thể độc lập SSO, đặc biệt trong ứng dụng legacy. |
+| **IdP session** | IdP or authentication service. | Logging out of one application does not necessarily clear all sessions at the IdP. |
+| **RP/SP application session** | Application. | Disabling IdP does not necessarily immediately terminate sessions already created at the application. |
+| **OIDC ID token** | Issued by OP for RP. | Must not be used as an API access token; may reflect point-in-time info at issuance. |
+| **Access token** | Authorization server/API ecosystem. | Access may remain valid until expiry/revocation depending on enforcement. |
+| **Refresh token** | Client/authorization server per chosen mechanism. | Can permit minting new access tokens unless revoked and allowed by policy. |
+| **Local credential/session** | Target application. | Can operate independently of SSO, especially in legacy apps. |
 
-### 11.1. Logout không phải deprovisioning
+### 11.1. Logout is not deprovisioning
 
-**Logout** xử lý phiên theo cơ chế sản phẩm. **Deprovisioning** cập nhật account, role, group, credential và các đường truy cập theo quyết định JML. Với Leaver, chỉ cho người dùng “đăng xuất khỏi portal” không bảo đảm:
-- Account tại ứng dụng đã disable;
-- Group/role nhạy cảm đã bị thu hồi;
-- Refresh token, API key, personal access token đã vô hiệu hóa;
-- Người đó không thể dùng local login.
+**Logout** handles sessions per product mechanisms. **Deprovisioning** updates accounts, roles, groups, credentials, and access paths per JML decisions. For a Leaver, merely letting a user "log out of the portal" does not guarantee:
+- Application account is disabled;
+- Sensitive groups/roles are revoked;
+- Refresh tokens, API keys, and personal access tokens are invalidated;
+- The person cannot use local login.
 
-Tùy SAML/OIDC và sản phẩm, có thể có SAML Single Logout, OIDC Front-Channel/Back-Channel Logout hoặc cơ chế session management khác. Mỗi loại có **khả năng và giới hạn thực thi**; không nên khẳng định logout liên kết luôn thành công trên mọi ứng dụng. Với quyền nhạy cảm, cần kiểm chứng chính sách session/token và phối hợp deprovisioning tại target.
+Depending on SAML/OIDC and products, SAML Single Logout, OIDC Front-Channel/Back-Channel Logout, or other session management mechanisms may exist. Each has **enforcement capabilities and limitations**; never claim federated logout always succeeds across all applications. For sensitive access, verify session/token policies and coordinate deprovisioning at targets.
 
-### 11.2. Session fixation, replay và cookie
+### 11.2. Session fixation, replay, and cookies
 
-Một entry point an toàn không chỉ kiểm tra token, mà còn cần:
-- Bảo vệ cookie phiên (ví dụ `Secure`, `HttpOnly`, chính sách `SameSite` phù hợp với federation flow).
-- Làm mới hoặc ràng buộc phiên đúng khi Authentication thay đổi trạng thái.
-- Kiểm soát `state`, SAML request correlation và replay.
-- Hạn chế session lifetime theo rủi ro; tránh giữ phiên không giới hạn.
-- Không chấp nhận callback/token từ issuer/tenant sai.
-- Không cho phép open redirect hoặc chuyển token tới một host ngoài.
+A secure entry point does not just validate tokens; it also needs to:
+- Protect session cookies (e.g., `Secure`, `HttpOnly`, `SameSite` policy compatible with federation flows).
+- Refresh or bind sessions properly when Authentication state changes.
+- Control `state`, SAML request correlation, and replay.
+- Limit session lifetimes based on risk; avoid unbounded sessions.
+- Reject callbacks/tokens from wrong issuers/tenants.
+- Disallow open redirects or forwarding tokens to an external host.
 
-Những kiểm soát này phải được cấu hình phù hợp browser và giao thức đang dùng; thiết lập `SameSite` tùy tiện có thể phá vỡ SAML POST/SSO callback, nhưng không nên vì thế bỏ toàn bộ bảo vệ cookie hoặc CSRF.
+These controls must be configured compatibly with browsers and protocols in use; setting `SameSite` arbitrarily can break SAML POST/SSO callbacks, yet that is no reason to strip all cookie or CSRF protections.
 
-## 12. Entry point cho tài khoản dịch vụ và workload
+## 12. Entry Points for Service Accounts and Workloads
 
-**Service account** và **workload identity** thường không tương tác theo cách một người mở portal SSO và bấm ô ứng dụng. Job có thể dùng **client credentials, mTLS, certificate hoặc workload identity federation** để lấy token trong một luồng máy–máy phù hợp. Đây là **đường xác thực của workload**, không mặc định là một entry point SSO dành cho con người.
+**Service accounts** and **workload identities** usually do not interact the way a human opens an SSO portal and clicks an app tile. Jobs can use **client credentials, mTLS, certificates, or workload identity federation** to acquire tokens in an appropriate machine-to-machine flow. This is a **workload authentication path**, not inherently a human SSO entry point.
 
-Cần tách:
-- **Human IAM identity**: có HR lifecycle, account IdP, MFA, SSO portal và các quyền cá nhân.
-- **Workload identity**: có owner, mục đích, credential/trust binding, tài nguyên và quyền truy cập riêng.
-- **Ownership relation**: nhân viên hoặc nhóm chịu trách nhiệm cho workload; có thể thay đổi khi Mover/Leaver.
+Separate:
+- **Human IAM identity**: has HR lifecycle, IdP account, MFA, SSO portal, and personal permissions.
+- **Workload identity**: has owner, purpose, credential/trust binding, resources, and dedicated permissions.
+- **Ownership relation**: employee or group responsible for the workload; may change on Mover/Leaver.
 
-Nếu owner của một service account chuyển vai trò hoặc nghỉ việc, không nên “xóa ô ứng dụng trên portal” rồi coi service đã an toàn. Cần bàn giao owner, thu hồi khả năng quản trị của người cũ, xem secret/token/certificate và đánh giá quyền của workload theo chính sách. Không vô hiệu hóa account dịch vụ đang chạy chỉ vì một owner nhân sự đã rời tổ chức nếu quy trình chưa xác định đúng vòng đời dịch vụ.
+If a service account's owner changes roles or leaves, do not "remove the app tile on the portal" and assume the service is safe. Hand over ownership, revoke the former owner's administrative capability, inspect secrets/tokens/certificates, and evaluate workload permissions per policy. Do not disable a running service account solely because a human owner departed before workflows establish the service's actual lifecycle.
 
-## 13. Các nguy cơ bảo mật gắn với điểm bắt đầu SSO
+## 13. Security Risks Tied to SSO Starting Points
 
-| Nguy cơ | Entry point liên quan | Kiểm soát nên áp dụng |
+| Threat | Related entry point | Controls to apply |
 | --- | --- | --- |
-| **Trang portal/IdP giả mạo** | URL đăng nhập hoặc link trong email/chat. | Công bố URL chính thức, xác minh domain/TLS, bảo vệ người dùng bằng MFA chống phishing khi có thể. |
-| **Open redirect** | `returnUrl`, deep link, RelayState. | Kiểm tra return target, ràng buộc session, allowlist và không đặt token vào URL không tin cậy. |
-| **Login CSRF hoặc response injection** | OIDC callback; SAML unsolicited flow. | State/nonce/PKCE khi áp dụng, kiểm tra origin/trust, request correlation và replay policy. |
-| **Issuer/tenant mix-up** | IdP discovery hoặc multi-tenant entry. | Allowlist issuer, validate audience, client và tenant-to-IdP mapping. |
-| **Replay assertion/token** | SAML ACS, OIDC callback, token usage. | Thời gian hiệu lực, one-time usage, request correlation và các kiểm soát token phù hợp. |
-| **Sai account linking** | Portal launch, SSO subject/NameID mapping. | Dùng identifier có phạm vi rõ; không gán quyền chỉ vì tên/email giống nhau. |
-| **Bypass MFA theo một entry khác** | Direct app URL so với portal tile. | Chính sách AuthN theo ứng dụng/tài nguyên, kiểm thử mọi entry path. |
-| **Portal tile bị ẩn nhưng quyền còn** | Mover/Leaver. | Deprovision entitlement, đối soát account/role/session tại target. |
-| **Token/credential bị ghi log** | Authorization redirect, callback, debug. | Không log secret/token; bảo vệ correlation ID và dữ liệu cá nhân. |
-| **Metadata/certificate drift** | SAML federation, IdP rotation. | Owner, lịch cập nhật trust, giám sát và kiểm thử thay đổi theo quy trình. |
+| **Fake portal/IdP page** | Login URL or link in email/chat. | Publish official URLs, verify domain/TLS, protect users with phishing-resistant MFA when possible. |
+| **Open redirect** | `returnUrl`, deep link, RelayState. | Validate return target, bind to session, allowlist, and keep tokens out of untrusted URLs. |
+| **Login CSRF or response injection** | OIDC callback; SAML unsolicited flow. | State/nonce/PKCE when applicable, origin/trust checks, request correlation, and replay policy. |
+| **Issuer/tenant mix-up** | IdP discovery or multi-tenant entry. | Issuer allowlist, validate audience, client, and tenant-to-IdP mapping. |
+| **Replay assertion/token** | SAML ACS, OIDC callback, token usage. | Validity windows, one-time usage, request correlation, and appropriate token controls. |
+| **Wrong account linking** | Portal launch, SSO subject/NameID mapping. | Use clearly scoped identifiers; never grant access merely for matching names/emails. |
+| **MFA bypass via another entry** | Direct app URL vs. portal tile. | App/resource-based AuthN policy; test every entry path. |
+| **Portal tile hidden while permissions remain** | Mover/Leaver. | Deprovision entitlements, reconcile target accounts/roles/sessions. |
+| **Tokens/credentials logged** | Authorization redirect, callback, debug. | Never log secrets/tokens; protect correlation IDs and personal data. |
+| **Metadata/certificate drift** | SAML federation, IdP rotation. | Owner, trust update schedule, monitoring, and controlled change testing. |
 
-### 13.1. “Có đường dẫn chính thức” chưa đủ chống phishing
+### 13.1. "Having an official link" is not enough against phishing
 
-Một link hiển thị tên công ty trong phần văn bản có thể trỏ tới domain khác. Portal app tile cũng có thể được cấu hình sai. Tổ chức nên **quản trị danh mục application entry point**, xác nhận owner, domain, callback và tenant; thông báo người dùng cách tìm đường chính thức. Với truy cập nhạy cảm, ưu tiên cơ chế xác thực chống phishing phù hợp và bảo vệ session.
+A link displaying a company name in its text can point to another domain. A portal app tile can also be misconfigured. Organizations should **govern the catalog of application entry points**, confirm owners, domains, callbacks, and tenants, and educate users on finding official paths. For sensitive access, prefer phishing-resistant authentication mechanisms and session protections.
 
-### 13.2. Không “sửa lỗi đăng nhập” bằng cách bỏ kiểm chứng giao thức
+### 13.2. Do not "fix login errors" by disabling protocol verification
 
-Khi OIDC callback lỗi `state` hoặc SAML assertion sai audience/chữ ký, giải pháp không phải là tắt những kiểm tra đó. Cần xác định **root cause**: session/cookie, callback URI, issuer, metadata, certificate rotation, clock skew hoặc cấu hình ứng dụng. Một bản vá làm việc đăng nhập “thành công” bằng cách nhận token/assertion không hợp lệ có thể dẫn đến chiếm phiên hoặc nhầm danh tính.
+When an OIDC callback fails `state` or a SAML assertion fails audience/signature checks, the solution is not disabling those checks. Identify the **root cause**: session/cookie, callback URI, issuer, metadata, certificate rotation, clock skew, or app configuration. A patch making login "succeed" by accepting invalid tokens/assertions can lead to session hijacking or identity mix-up.
 
-## 14. Thiết kế và vận hành danh mục SSO entry point
+## 14. Designing and Operating an SSO Entry Point Catalog
 
-Trong doanh nghiệp nhiều ứng dụng, mỗi entry point nên có chủ sở hữu và thông tin cấu hình tối thiểu đủ để vận hành:
+In a multi-application enterprise, every entry point should have an owner and minimal configuration metadata sufficient for operations:
 
-| Thuộc tính danh mục | Ví dụ logic | Mục đích |
+| Catalog attribute | Logical example | Purpose |
 | --- | --- | --- |
-| **Application ID / owner** | `finance-reports` / `team-finance-platform` | Biết ai chịu trách nhiệm cho entry và callback. |
-| **Official entry URL** | `https://reports.example.invalid/` | Hướng người dùng tới đúng domain đã được quản trị. |
-| **Deep-link support** | `/reports/*` theo rule an toàn | Biết đường nào được phép bảo toàn sau SSO. |
-| **SSO protocol** | SAML SP-initiated; OIDC Authorization Code | Xác định cách khởi phát, trust và kiểm chứng. |
-| **IdP issuer / tenant** | Issuer đã được xác minh cho tổ chức | Tránh nhầm IdP hoặc tenant. |
-| **SAML ACS/entity ID** hoặc **OIDC redirect URI/client ID** | Giá trị đã đăng ký theo sản phẩm | Khớp federation configuration. |
-| **Allowed launch methods** | App URL, IdP portal, deep link | Không mở các luồng chưa được đánh giá. |
-| **Authentication policy** | MFA/step-up/assurance theo rủi ro | Đảm bảo entry không làm suy yếu bảo vệ. |
-| **Account provisioning** | SCIM, API, JIT hoặc manual | Biết account đích được tạo và cập nhật ra sao. |
-| **Authorization owner** | Business/data owner | Xác nhận role, group, ABAC và quyền. |
-| **Lifecycle hooks** | JML event, expiry, deprovision, review | Xử lý thay đổi hoặc kết thúc quyền đúng thời điểm. |
-| **Logging/correlation** | Request ID, auth event, target account ID | Điều tra lỗi và chứng minh trạng thái. |
+| **Application ID / owner** | `finance-reports` / `team-finance-platform` | Know who is accountable for entry and callback. |
+| **Official entry URL** | `https://reports.example.invalid/` | Direct users to the exact governed domain. |
+| **Deep-link support** | `/reports/*` per safe rules | Know which paths may be preserved across SSO. |
+| **SSO protocol** | SAML SP-initiated; OIDC Authorization Code | Define initiation method, trust, and verification. |
+| **IdP issuer / tenant** | Verified issuer for organization | Prevent IdP or tenant mix-ups. |
+| **SAML ACS/entity ID** or **OIDC redirect URI/client ID** | Product-registered values | Match federation configuration. |
+| **Allowed launch methods** | App URL, IdP portal, deep link | Avoid exposing unassessed flows. |
+| **Authentication policy** | Risk-based MFA/step-up/assurance | Ensure entry does not weaken protections. |
+| **Account provisioning** | SCIM, API, JIT, or manual | Know how target accounts are created and updated. |
+| **Authorization owner** | Business/data owner | Confirm roles, groups, ABAC, and permissions. |
+| **Lifecycle hooks** | JML event, expiry, deprovisioning, review | Handle changes or termination on time. |
+| **Logging/correlation** | Request ID, auth event, target account ID | Investigate errors and prove state. |
 
-### 14.1. Runbook khi tích hợp ứng dụng mới
+### 14.1. Runbook when onboarding a new application
 
-1. Xác định **application owner**, người phê duyệt quyền và nhóm vận hành.
-2. Kiểm tra hỗ trợ SAML/OIDC, kiểu launch và khả năng JIT/provisioning.
-3. Đăng ký issuer/tenant, client/entity ID, callback/ACS và cấu hình trust đúng phạm vi.
-4. Thiết kế **account linking** với IAM identity và application account ID; tránh phụ thuộc duy nhất vào display name.
-5. Thiết kế app assignment và entitlement theo **RBAC/ABAC**, đặt mốc JML và owner xử lý lỗi.
-6. Kiểm thử **SP/RP-initiated**, portal launch, deep link, URL đã hết quyền, sai tenant và callback không hợp lệ.
-7. Kiểm thử MFA/step-up, session expiration, logout và Leaver deprovisioning theo risk.
-8. Kiểm tra audit/correlation, retry khi provisioning lỗi và readback trạng thái tại target.
-9. Công bố URL chính thức, hướng dẫn hỗ trợ và đường báo cáo phishing.
-10. Theo dõi chứng chỉ/secret/trust metadata, lịch rotation và đánh giá access review định kỳ.
+1. Identify **application owner**, permission approvers, and operations team.
+2. Check SAML/OIDC support, launch types, and JIT/provisioning capabilities.
+3. Register issuer/tenant, client/entity ID, callback/ACS, and properly scoped trust configuration.
+4. Design **account linking** with IAM identity and application account ID; avoid relying solely on display name.
+5. Design app assignment and entitlements via **RBAC/ABAC**, setting JML milestones and error owners.
+6. Test **SP/RP-initiated**, portal launch, deep links, unauthorized URLs, wrong tenants, and invalid callbacks.
+7. Test MFA/step-up, session expiration, logout, and Leaver deprovisioning per risk.
+8. Verify audit/correlation, provisioning error retries, and target state readback.
+9. Publish official URL, support guidance, and phishing reporting channel.
+10. Track certificates/secrets/trust metadata, rotation schedules, and periodic access reviews.
 
-**Với SAML IdP-initiated**, kiểm tra xem SP có cho phép unsolicited response không; nếu có, đánh giá rủi ro và cơ chế chống replay/correlation khác phù hợp. **Với OIDC**, portal nên launch RP entry để RP tự tạo transaction và kiểm chứng callback.
+**For IdP-initiated SAML**, verify whether the SP permits unsolicited responses; if so, assess risk and appropriate anti-replay/correlation controls. **For OIDC**, the portal should launch the RP entry so the RP initiates transactions and verifies callbacks.
 
-## 15. Chẩn đoán lỗi theo điểm bắt đầu
+## 15. Troubleshooting Errors by Entry Point
 
-| Người dùng báo lỗi | Lớp cần kiểm tra đầu tiên | Không nên kết luận vội |
+| User-reported error | First layer to inspect | What not to jump to concluding |
 | --- | --- | --- |
-| Mở URL app nhưng không chuyển tới IdP. | App route/login handler, cấu hình client/SP và session. | Không chắc người dùng nhập sai mật khẩu. |
-| Bấm ô portal nhưng ứng dụng không mở. | App launcher target URL, tenant, SAML/OIDC launch method, browser flow. | Chưa chứng minh ứng dụng bị mất quyền. |
-| IdP xác thực xong ứng dụng báo lỗi callback. | OIDC state/nonce/PKCE/redirect URI hoặc SAML ACS/audience/issuer/signature. | Không bỏ validation để cho qua. |
-| Mở deep link xong bị đưa về trang chủ. | Return path/session transaction và cơ chế redirect. | Không tự cấp quyền để sửa điều hướng. |
-| App không tìm thấy user sau login. | Account mapping, SCIM/API/JIT provisioning, subject/NameID. | Không mặc định là AuthN failure. |
-| Vào app được nhưng nhận 403 ở báo cáo. | Entitlement và RBAC/ABAC tại tài nguyên. | Không reset password/MFA. |
-| Mover không thấy ô app cũ nhưng bookmark vẫn vào được. | Account local, role, group, session/token tại ứng dụng. | Không coi ẩn tile là đã deprovision. |
-| Leaver bị IdP từ chối nhưng API token còn gọi được. | Access paths ngoài IdP, token/local credential. | Không coi IdP deny là offboarding hoàn tất. |
-| Chỉ một tenant gặp lỗi. | IdP discovery, issuer/tenant mapping và client configuration. | Không thay đổi cấu hình cho tất cả tenant khi chưa xác định phạm vi. |
-| Sau rotation certificate, nhiều SP từ chối SAML. | Federation trust, metadata, signature verification và thời gian. | Không tắt kiểm tra chữ ký để xử lý gấp. |
+| Opens app URL but never redirects to IdP. | App route/login handler, client/SP config, and session. | Do not assume the user mistyped their password. |
+| Clicks portal tile but app does not open. | App launcher target URL, tenant, SAML/OIDC launch method, browser flow. | Not yet proof the user lost app permissions. |
+| IdP finishes auth, app reports callback error. | OIDC state/nonce/PKCE/redirect URI or SAML ACS/audience/issuer/signature. | Never skip validation to let it pass. |
+| Opens deep link then gets sent to homepage. | Return path/session transaction and redirect logic. | Do not grant permissions just to fix navigation. |
+| App cannot find user after login. | Account mapping, SCIM/API/JIT provisioning, subject/NameID. | Do not assume it is an AuthN failure. |
+| Enters app but receives 403 on report. | Entitlements and RBAC/ABAC at the resource. | Do not reset passwords/MFA. |
+| Mover no longer sees old app tile, yet bookmark still works. | Local account, roles, groups, sessions/tokens at the application. | Do not treat hiding a tile as deprovisioning. |
+| Leaver denied by IdP, yet API token still works. | Access paths outside IdP, tokens/local credentials. | Do not treat IdP denial as complete offboarding. |
+| Only one tenant encounters errors. | IdP discovery, issuer/tenant mapping, and client configuration. | Do not alter config for all tenants before scoping. |
+| After certificate rotation, many SPs reject SAML. | Federation trust, metadata, signature verification, and clocks. | Never disable signature checks in a rush fix. |
 
-### 15.1. Quy trình điều tra ngắn
+### 15.1. Short investigation workflow
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng mở SSO entry point"] --> B{"Ứng dụng có tạo/nhận luồng AuthN hợp lệ?"}
-    B -->|Không| C["Kiểm tra launch URL, SP/RP cấu hình, IdP discovery"]
-    B -->|Có| D{"IdP AuthN/MFA thành công?"}
-    D -->|Không| E["Kiểm tra account JML, credential, MFA, policy, availability"]
-    D -->|Có| F{"SP/RP nhận và xác minh response/token thành công?"}
-    F -->|Không| G["Kiểm tra issuer, audience, state, chữ ký, ACS/callback, clock"]
-    F -->|Có| H{"Application account được liên kết?"}
-    H -->|Không| I["Kiểm tra SCIM/API/JIT, subject mapping và target account ID"]
-    H -->|Có| J{"Tài nguyên có cho phép truy cập?"}
-    J -->|Không| K["Kiểm tra RBAC/ABAC, entitlement, direct grant, policy"]
-    J -->|Có| L["Kiểm tra return path an toàn, session và audit"]
+    A["User opens SSO entry point"] --> B{"Does app create/receive a valid AuthN flow?"}
+    B -->|No| C["Check launch URL, SP/RP config, IdP discovery"]
+    B -->|Yes| D{"Did IdP AuthN/MFA succeed?"}
+    D -->|No| E["Check JML account, credentials, MFA, policy, availability"]
+    D -->|Yes| F{"Did SP/RP receive and validate response/token?"}
+    F -->|No| G["Check issuer, audience, state, signature, ACS/callback, clock"]
+    F -->|Yes| H{"Is application account linked?"}
+    H -->|No| I["Check SCIM/API/JIT, subject mapping, and target account ID"]
+    H -->|Yes| J{"Does resource permit access?"}
+    J -->|No| K["Check RBAC/ABAC, entitlements, direct grants, policy"]
+    J -->|Yes| L["Check safe return path, session, and audit"]
 ~~~
 
-**Bằng chứng cần kết nối:** event HRIS/IGA, identity ID, IdP auth event, issuer/client/entity ID, SP/RP request ID, callback validation result, target account ID, role/permission decision và correlation ID. Không ghi password, mã OTP, full token hoặc private key vào ticket/log.
+**Evidence to correlate:** HRIS/IGA event, identity ID, IdP auth event, issuer/client/entity ID, SP/RP request ID, callback validation result, target account ID, role/permission decision, and correlation ID. Never write passwords, OTP codes, full tokens, or private keys into tickets/logs.
 
-## 16. Tình huống xuyên suốt: ứng dụng báo cáo doanh nghiệp
+## 16. End-to-End Scenario: Enterprise Reporting Application
 
-**Bối cảnh:** Công ty dùng cổng IdP, ứng dụng **Finance Reports** hỗ trợ OIDC, ứng dụng **Legacy ERP** hỗ trợ SAML, còn provisioning User/Group tại một số target thông qua SCIM. Nhân viên **An** có IAM identity `person-2048` và một account IdP đã liên kết.
+**Context:** A company uses an IdP portal, an **OIDC**-supporting **Finance Reports** app, a **SAML**-supporting **Legacy ERP** app, and User/Group provisioning at certain targets via SCIM. Employee **An** has IAM identity `person-2048` and a linked IdP account.
 
-### 16.1. Joiner: mở app từ portal
+### 16.1. Joiner: opening the app from the portal
 
-Ngày đầu tiên, An đăng nhập IdP bằng MFA và chọn ô **Finance Reports**. Portal điều hướng tới entry URL của ứng dụng; RP tạo OIDC authorization request, nhận callback, kiểm tra token và tìm application account.
+On day one, An logs in to the IdP with MFA and clicks the **Finance Reports** tile. The portal navigates to the app's entry URL; the RP creates an OIDC authorization request, receives the callback, validates the token, and looks up the application account.
 
-Nhưng ứng dụng trả **“user not provisioned”** vì SCIM tạo user bị lỗi. Lỗi này **không được giải quyết bằng cách tắt MFA hay thay redirect URI tùy tiện**. IAM kiểm tra SCIM job, sửa account mapping, tạo đúng user và quyền theo phê duyệt, rồi readback ứng dụng.
+However, the app returns **"user not provisioned"** because SCIM user creation failed. This error **must not be solved by turning off MFA or changing redirect URIs arbitrarily**. IAM checks the SCIM job, fixes account mapping, creates the right user and approved permissions, then reads back the application state.
 
-### 16.2. Mover: chuyển từ Finance sang Operations
+### 16.2. Mover: transferring from Finance to Operations
 
-Sau khi An chuyển vai trò:
-- Portal ẩn ô Finance Reports nếu chính sách assignment yêu cầu.
-- IAM phải **thu hồi entitlement tài chính** và cấp quyền vận hành được duyệt.
-- An vẫn có thể dùng URL bookmark cũ của Finance Reports. Nếu ứng dụng còn role tài chính hoặc session cũ, truy cập có thể vẫn xảy ra.
-- Reconciliation phải xác nhận **actual access** ở Finance Reports đã bị chặn đúng policy, không chỉ dựa vào portal.
+After An changes roles:
+- The portal hides the Finance Reports tile if assignment policy requires.
+- IAM must **revoke finance entitlements** and grant approved operations permissions.
+- An might still use an old bookmarked Finance Reports URL. If the app still holds a finance role or old session, access may still occur.
+- Reconciliation must confirm **actual access** at Finance Reports is blocked per policy, not merely rely on the portal.
 
-Đồng thời, nếu An được cấp vai trò quản trị production, IdP/ứng dụng có thể yêu cầu **step-up MFA mạnh hơn**, không được dựa duy nhất vào việc An đến từ cổng IdP.
+At the same time, if An is granted a production admin role, the IdP/application may require **stronger step-up MFA**, never relying solely on An arriving from the IdP portal.
 
-### 16.3. Leaver: SSO bị chặn nhưng session cũ tồn tại
+### 16.3. Leaver: SSO blocked while old session persists
 
-HRIS xác nhận An rời tổ chức. IAM disable account IdP theo mốc chính sách; An mở lại portal bị từ chối. Tuy nhiên, **Legacy ERP** vẫn có một session cũ hoặc local account. Hệ thống cần:
-1. Xác định các account/đường truy cập của An tại ERP.
-2. Disable/deprovision và xử lý phiên/token/credential liên quan theo khả năng.
-3. Xác minh trạng thái tại ứng dụng và lưu kết quả.
-4. Chỉ đóng workflow khi các access path bắt buộc đã bị chặn hoặc ngoại lệ được quản lý theo quy trình.
+HRIS confirms An leaves the organization. IAM disables the IdP account per policy milestone; An reopening the portal is denied. However, **Legacy ERP** still holds an old session or local account. The system must:
+1. Identify An's accounts/access paths at ERP.
+2. Disable/deprovision and handle related sessions/tokens/credentials per capability.
+3. Verify status at the application and record results.
+4. Close the workflow only when required access paths are blocked or exceptions are governed per process.
 
-**Kết luận tình huống:** việc vào bằng app URL, portal hay deep link là điểm bắt đầu luồng SSO; **quyền truy cập thực sự** phụ thuộc trạng thái danh tính, AuthN, account liên kết, entitlement và session tại đích.
+**Scenario conclusion:** entering via app URL, portal, or deep link is only the starting point of an SSO flow; **actual access rights** depend on identity state, AuthN, linked accounts, entitlements, and target sessions.
 
-### 16.4. Ví dụ sự kiện audit liên kết entry point và quyết định truy cập
+### 16.4. Example audit event linking entry point and access decision
 
-Dưới đây là một **schema JSON nội bộ minh họa**, không phải payload chuẩn OIDC, SAML hay SCIM:
+Below is an **illustrative internal JSON schema**, not a standard OIDC, SAML, or SCIM payload:
 
 ~~~json
 {
@@ -577,70 +577,69 @@ Dưới đây là một **schema JSON nội bộ minh họa**, không phải pay
 }
 ~~~
 
-Trong ví dụ, **AuthN thành công nhưng AuthZ từ chối**. Đây không phải dữ liệu “tự mâu thuẫn”: hệ thống nhận diện đúng An nhưng không cho mở báo cáo chưa được phép. Log cần bảo vệ định danh, không chứa token hoặc secret, và giữ lịch sử policy để phục vụ kiểm toán.
+In the example, **AuthN succeeded but AuthZ denied**. This is not "self-contradictory" data: the system accurately identified An while disallowing opening an unauthorized report. Logs must protect identifiers, exclude tokens or secrets, and preserve policy history for auditing.
 
-## 17. Chỉ số vận hành và sai lầm thường gặp
+## 17. Operational Metrics and Common Pitfalls
 
-### 17.1. Chỉ số tham khảo
+### 17.1. Reference metrics
 
-| Chỉ số | Gợi ý đo | Điều không nên suy ra |
+| Metric | Measurement suggestion | What must not be inferred |
 | --- | --- | --- |
-| **Entry-point login success rate** | Số luồng bắt đầu từ từng entry point có AuthN + callback hợp lệ ÷ tổng luồng tương ứng. | Không đồng nghĩa ứng dụng đã cấp quyền đúng. |
-| **Federation validation error rate** | Tỷ lệ callback/assertion bị từ chối vì trust/state/audience/config. | Không phải mọi lỗi đều do credential người dùng. |
-| **Deep-link return success** | Tỷ lệ phiên login hợp lệ quay về đúng internal path đã cho phép. | Không được bỏ qua AuthZ để tăng tỷ lệ. |
-| **Portal/app entitlement drift** | Trường hợp tile/assignment khác với account/entitlement thực tế ở target. | Ẩn tile không phải là deprovision. |
-| **JML access-block verification** | Sự kiện đến hạn được đối soát tất cả đường truy cập bắt buộc. | Chỉ nhìn IdP authentication denial chưa đủ. |
-| **IdP discovery routing accuracy** | Tỷ lệ luồng đi tới issuer/tenant tin cậy đúng cấu hình. | Email domain người dùng nhập không tự xác minh danh tính. |
-| **Session closure latency** | Thời gian từ mốc phải chặn đến lúc các session/đường truy cập yêu cầu đã bị vô hiệu hóa. | Đóng ticket không chứng minh session đã hết hiệu lực. |
-| **SSO support rework** | Số ticket chẩn đoán nhầm AuthN/SSO/SCIM/AuthZ và phải mở lại. | Không nên tối ưu số lượng bằng cách đóng ticket sớm. |
+| **Entry-point login success rate** | Flows starting from each entry point with valid AuthN + callback ÷ total corresponding flows. | Does not equate to the application granting the right permissions. |
+| **Federation validation error rate** | Percentage of callbacks/assertions rejected due to trust/state/audience/config. | Not every failure is caused by user credentials. |
+| **Deep-link return success** | Percentage of valid login sessions returning to the permitted internal path. | Never skip AuthZ to raise this rate. |
+| **Portal/app entitlement drift** | Cases where tiles/assignments differ from actual target accounts/entitlements. | Hiding a tile is not deprovisioning. |
+| **JML access-block verification** | Due events reconciled across all required access paths. | Seeing only IdP authentication denial is insufficient. |
+| **IdP discovery routing accuracy** | Percentage of flows routed to the properly configured trusted issuer/tenant. | User-entered email domain does not self-verify identity. |
+| **Session closure latency** | Time from block milestone until required sessions/access paths are invalidated. | Closing a ticket does not prove sessions expired. |
+| **SSO support rework** | Tickets misdiagnosed across AuthN/SSO/SCIM/AuthZ and reopened. | Do not optimize count by prematurely closing tickets. |
 
-### 17.2. Những lỗi thiết kế điển hình
+### 17.2. Typical design mistakes
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Chỉ công bố portal tile, không quản trị app URL và deep link. | Người dùng dùng bookmark cũ, bỏ qua kiểm soát giao diện hoặc đến nhầm domain. | Inventory entry point và kiểm tra quyền ở server. |
-| Coi OIDC có thể nhận ID token tùy ý từ portal mà không tạo transaction. | Thiếu state/nonce/request binding, tăng rủi ro nhầm phiên/CSRF. | Portal launch RP entry; RP khởi phát giao thức và kiểm chứng callback. |
-| Cho phép SAML unsolicited response mà không đánh giá rủi ro. | Giảm khả năng request correlation. | Chọn loại flow theo policy, kiểm tra trust/replay/session. |
-| Nhầm SAML ACS/OIDC callback với URL người dùng phải mở. | Người dùng gặp lỗi hoặc cấu hình sai. | Tách application entry URL và protocol response endpoint. |
-| Chuyển tiếp `returnUrl` tùy ý sau login. | Open redirect hoặc lộ thông tin nhạy cảm. | Relative path/allowlist và trạng thái phiên được bảo vệ. |
-| Chỉ ẩn ứng dụng trên IdP portal khi Mover/Leaver. | Entitlement, account hoặc session cũ vẫn dùng được. | Deprovision/reconcile tại target và kiểm tra token/session. |
-| Mọi entry đều chuyển tới bất kỳ IdP do người dùng nhập. | Issuer/tenant mix-up, trust sai. | Discovery dựa trên cấu hình được xác minh. |
-| Bỏ validation callback để “sửa lỗi SSO”. | Có thể chấp nhận assertion/token không hợp lệ. | Khắc phục metadata, issuer, signature, state và redirect config. |
-| Coi SSO AuthN success là business authorization. | Người dùng được xem dữ liệu ngoài phạm vi hoặc thiếu quyền không được xử lý. | App áp dụng RBAC/ABAC và entitlement tại tài nguyên. |
-| Dùng SSO entry point của người cho service account. | Workload dùng thông tin đăng nhập con người, khó quản lý secret. | Workload identity và luồng máy–máy phù hợp. |
+| Publishing only portal tiles without governing app URLs and deep links. | Users use old bookmarks, bypass UI controls, or land on wrong domains. | Inventory entry points and enforce permissions server-side. |
+| Assuming OIDC can accept arbitrary ID tokens from a portal without creating a transaction. | Lacks state/nonce/request binding; raises session confusion/CSRF risk. | Portal launches RP entry; RP initiates protocol and verifies callback. |
+| Permitting unsolicited SAML responses without risk assessment. | Reduces request correlation capability. | Choose flow type per policy; validate trust/replay/session. |
+| Confusing SAML ACS/OIDC callback with the URL users must open. | Users hit errors or misconfiguration occurs. | Separate application entry URLs from protocol response endpoints. |
+| Forwarding arbitrary `returnUrl` post-login. | Open redirect or sensitive info leakage. | Relative path/allowlist and protected session state. |
+| Only hiding apps on the IdP portal during Mover/Leaver. | Old entitlements, accounts, or sessions remain usable. | Deprovision/reconcile at target and check tokens/sessions. |
+| Routing any entry to whatever IdP the user enters. | Issuer/tenant mix-up, wrong trust. | Discovery grounded in verified configuration. |
+| Disabling callback validation to "fix SSO errors". | May accept invalid assertions/tokens. | Fix metadata, issuer, signature, state, and redirect config. |
+| Treating SSO AuthN success as business authorization. | Users view out-of-scope data or missing permissions go unhandled. | App enforces RBAC/ABAC and entitlements at resources. |
+| Using human SSO entry points for service accounts. | Workloads use human credentials; hard to manage secrets. | Workload identity and appropriate machine-to-machine flows. |
 
-## 18. Checklist triển khai và bài tập tự kiểm tra
+## 18. Implementation Checklist and Self-Check Exercises
 
-### 18.1. Checklist cho một SSO entry point
+### 18.1. Checklist for an SSO entry point
 
-- [ ] Xác định **application URL, portal launch URL, deep-link behavior và protocol callback** như các khái niệm khác nhau.
-- [ ] Có application owner, issuer/tenant mapping, SP/RP identifier và metadata/trust được quản trị.
-- [ ] Phân biệt SP-initiated SAML, IdP-initiated SAML và RP-initiated OIDC; chỉ bật các luồng được policy cho phép.
-- [ ] OIDC dùng state/PKCE/nonce khi thích hợp; callback kiểm tra issuer, audience, chữ ký, thời gian và ràng buộc phiên.
-- [ ] SAML response kiểm tra issuer, chữ ký, audience, recipient, thời gian, request correlation khi có và chống replay.
-- [ ] Deep link/RelayState/return path được bảo vệ, không mở redirect tùy ý hoặc bỏ kiểm tra AuthZ.
-- [ ] IdP discovery chỉ dùng issuer/tenant được đăng ký, không nhận tham số IdP từ client làm nguồn tin cậy.
-- [ ] Chính sách MFA/conditional access không suy yếu khi người dùng chọn một entry khác.
-- [ ] Account provisioning qua SCIM/API/JIT/manual được quản lý độc lập với SSO AuthN.
-- [ ] Application account mapping dựa trên identifier tin cậy; RBAC/ABAC kiểm tra quyền tại tài nguyên.
-- [ ] Joiner có account/MFA đúng thời điểm; Mover gỡ quyền cũ; Leaver chặn mọi đường truy cập bắt buộc.
-- [ ] Đã đánh giá IdP session, app session, local account, access/refresh token và logout/deprovisioning.
-- [ ] Có log correlation, actor/owner, policy/version và trạng thái readback/reconciliation phù hợp.
-- [ ] Có runbook xử lý lỗi federation, rotation certificate/secret và kiểm thử mỗi loại entry được hỗ trợ.
+- [ ] Define **application URL, portal launch URL, deep-link behavior, and protocol callback** as distinct concepts.
+- [ ] Maintain an application owner, issuer/tenant mapping, SP/RP identifier, and governed metadata/trust.
+- [ ] Distinguish SP-initiated SAML, IdP-initiated SAML, and RP-initiated OIDC; enable only policy-approved flows.
+- [ ] OIDC uses state/PKCE/nonce when appropriate; callback verifies issuer, audience, signature, time, and session binding.
+- [ ] SAML response verifies issuer, signature, audience, recipient, time, request correlation when present, and anti-replay.
+- [ ] Deep link/RelayState/return path is protected without allowing arbitrary redirects or skipping AuthZ checks.
+- [ ] IdP discovery uses only registered issuers/tenants, never trusting client-supplied IdP parameters.
+- [ ] MFA/conditional access policies do not weaken when users choose a different entry path.
+- [ ] Account provisioning via SCIM/API/JIT/manual is managed independently of SSO AuthN.
+- [ ] Application account mapping relies on trusted identifiers; RBAC/ABAC enforces permissions at resources.
+- [ ] Joiners receive accounts/MFA on time; Movers lose old permissions; Leavers have all required access paths blocked.
+- [ ] IdP sessions, app sessions, local accounts, access/refresh tokens, and logout/deprovisioning are evaluated.
+- [ ] Logging includes correlation, actor/owner, policy/version, and appropriate readback/reconciliation state.
+- [ ] Runbooks exist for federation errors, certificate/secret rotation, and testing each supported entry type.
 
-### 18.2. Bài tập tình huống
+### 18.2. Scenario exercises
 
-**Tình huống A — OIDC tile ở IdP:** Người dùng chọn “Reports” tại portal. Một thiết kế muốn IdP tự gửi ID token tới ứng dụng mà ứng dụng chưa tạo login transaction. Hãy giải thích vì sao nên dùng **portal launch vào RP entry** để RP tự khởi tạo Authorization Code, state và PKCE.
+**Scenario A — OIDC tile in IdP:** A user selects "Reports" in the portal. One design proposes having the IdP send an ID token to the app even before the app created a login transaction. Explain why **portal launch to the RP entry** should be used so the RP initiates Authorization Code, state, and PKCE.
 
-**Tình huống B — Deep link độc hại:** Một link đăng nhập chứa `returnUrl=https://external.example.invalid/`. Hãy xác định nguy cơ open redirect và cách dùng **relative return path hoặc allowlist có ràng buộc phiên** mà vẫn hỗ trợ link tới báo cáo nội bộ.
+**Scenario B — Malicious deep link:** A login link contains `returnUrl=https://external.example.invalid/`. Identify the open redirect risk and how to use a **session-bound relative return path or allowlist** while still supporting internal report links.
 
-**Tình huống C — SAML IdP-initiated:** SP nhận một SAML Response không có `InResponseTo`. Đây có luôn là lỗi không? Hãy giải thích khác biệt với SP-initiated và các kiểm tra issuer, audience, thời hạn, chữ ký, replay và policy cần xét trước khi chấp nhận.
+**Scenario C — IdP-initiated SAML:** An SP receives a SAML Response without `InResponseTo`. Is this always an error? Explain how it differs from SP-initiated and the issuer, audience, expiry, signature, replay, and policy checks to evaluate before accepting.
 
-**Tình huống D — Mover vẫn vào ứng dụng cũ:** Sau khi chuyển vai trò, ô ứng dụng đã biến mất khỏi portal nhưng bookmark cũ vẫn mở được. Hãy phân biệt **portal visibility**, **app assignment**, **local entitlement**, **session/token** và trình bày cách đối soát.
+**Scenario D — Mover still enters old app:** After a role transfer, the app tile disappeared from the portal, yet an old bookmark still opens it. Distinguish **portal visibility**, **app assignment**, **local entitlement**, and **session/token**, and describe how to reconcile.
 
-**Tình huống E — Leaver và phiên còn sống:** IdP từ chối mọi lần đăng nhập mới của nhân viên nghỉ việc, nhưng một session ERP đã có vẫn truy cập được. Hãy xác định lớp nào đã được chặn, lớp nào còn tồn dư và bằng chứng cần có trước khi hoàn tất deprovisioning.
+**Scenario E — Leaver with live session:** The IdP denies all new logins for a departing employee, yet an existing ERP session still accesses data. Identify which layer was blocked, which layers remain residual, and what evidence is needed before completing deprovisioning.
 
-**Tình huống F — Hai IdP:** Ứng dụng phục vụ nhân viên và đối tác. Một người nhập email thuộc domain chưa được xác minh để chuyển hướng tới một IdP tùy ý. Hãy giải thích vì sao **domain hint** không đủ làm trust decision, và mô tả tenant-to-IdP mapping an toàn.
+**Scenario F — Two IdPs:** An app serves employees and partners. Someone enters an email from an unverified domain to redirect to an arbitrary IdP. Explain why a **domain hint** is insufficient for a trust decision, and describe safe tenant-to-IdP mapping.
 
-**Điểm cần ghi nhớ:** **SSO entry point** xác định **hành trình bắt đầu đăng nhập**, không phải quyền truy cập. SP-initiated SAML, IdP-initiated SAML, RP-initiated OIDC, portal launch và deep link có các điều kiện giao thức và rủi ro khác nhau. Hãy bảo vệ **trust, callback, state, return path và session**; đồng thời tách biệt **xác thực tại IdP**, **tạo account qua SCIM/API**, **phân quyền RBAC/ABAC** và **thu hồi quyền theo Joiner–Mover–Leaver**. Chỉ khi có readback/reconciliation tại các ứng dụng đích mới có thể kết luận đường truy cập không còn căn cứ đã bị chặn.
-
+**Key takeaway:** An **SSO entry point** defines the **starting journey of login**, not access rights. SP-initiated SAML, IdP-initiated SAML, RP-initiated OIDC, portal launch, and deep links carry different protocol requirements and risks. Protect **trust, callbacks, state, return paths, and sessions** while separating **authentication at the IdP**, **account creation via SCIM/API**, **RBAC/ABAC authorization**, and **Joiner–Mover–Leaver revocation**. Only with readback/reconciliation at target applications can one conclude that unjustified access paths are closed.

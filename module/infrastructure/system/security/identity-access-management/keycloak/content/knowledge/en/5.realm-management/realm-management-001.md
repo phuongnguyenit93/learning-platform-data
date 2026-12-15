@@ -1,61 +1,61 @@
-# Vai trò master realm và realm dành cho ứng dụng
+# Role of the master Realm and Application Realms
 
-Keycloak dùng realm để tổ chức danh tính, client và chính sách xác thực. Trong mô hình này, `master` có vai trò đặc biệt đối với quản trị nền tảng, còn các realm do tổ chức tạo ra thường chứa danh tính và cấu hình của những ứng dụng nghiệp vụ. Phân biệt hai vai trò giúp giới hạn đặc quyền, chọn đúng issuer và xác định ai có thể thay đổi một chính sách đăng nhập.
+Keycloak uses realms to organize identities, clients, and authentication policies. In this model, `master` serves a special role for platform administration, while realms created by the organization typically contain the identities and configurations of business applications. Distinguishing these two roles helps limit privileges, select the right issuer, and determine who can modify a login policy.
 
-Một ứng dụng có thể đăng nhập thành công trong nhiều cấu hình khác nhau. Tuy nhiên, cách phân chia realm cần phản ánh phạm vi tin cậy và trách nhiệm vận hành, thay vì chỉ tận dụng realm đầu tiên nhìn thấy trong Admin Console.
+An application can authenticate successfully under many different configurations. However, how realms are partitioned should reflect trust boundaries and operational responsibilities, rather than simply reusing the first realm visible in the Admin Console.
 
-## 1. Realm quản lý những gì?
+## 1. What Does a Realm Manage?
 
-Một realm là không gian quản lý có các đối tượng và chính sách liên quan, bao gồm:
+A realm is a management space containing related objects and policies, including:
 
-- Người dùng, credential do Keycloak quản lý và các liên kết danh tính.
-- Client OIDC hoặc SAML.
-- Role, group và quan hệ gán quyền.
-- Luồng xác thực, MFA, required action và chính sách tài khoản.
-- Cấu hình phiên, token và các thành phần ký hoặc xác minh theo cấu hình.
-- Identity provider và nguồn người dùng liên kết.
+- Users, Keycloak-managed credentials, and identity links.
+- OIDC or SAML clients.
+- Roles, groups, and permission assignments.
+- Authentication flows, MFA, required actions, and account policies.
+- Session, token, and signing or verification component configurations as configured.
+- Identity providers and federated user sources.
 
-Các đối tượng tồn tại trong ngữ cảnh realm. Một client tên `employee-portal` ở realm `workforce` không tự trở thành cùng client có tên giống nó ở realm `customers`.
+Objects exist within the context of a realm. A client named `employee-portal` in the `workforce` realm does not automatically become the same client with an identical name in the `customers` realm.
 
-Tương tự, username là một thuộc tính trong không gian danh tính. Hai tài khoản có cùng username ở hai realm không tự dùng chung credential, quyền hoặc phiên. Nếu cần liên kết danh tính giữa các realm hoặc với nguồn bên ngoài, phải thiết kế cơ chế liên kết có chủ đích.
+Similarly, a username is an attribute within an identity namespace. Two accounts with the same username in two different realms do not automatically share credentials, permissions, or sessions. If identities need to be linked across realms or with external sources, an intentional linking mechanism must be designed.
 
-## 2. `master` là realm phục vụ quản trị nền tảng
+## 2. `master` Is the Realm for Platform Administration
 
-`master` được tạo để hỗ trợ quản trị Keycloak. Tài khoản có quyền phù hợp trong realm này có thể thực hiện các công việc ở phạm vi nền tảng, như tạo realm và quản lý những realm được cấp quyền.
+`master` is created to support Keycloak administration. Accounts with appropriate permissions in this realm can perform platform-scope tasks, such as creating realms and managing authorized realms.
 
-Không phải mọi người dùng tồn tại trong `master` đều tự có quyền quản trị toàn bộ hệ thống. Quyền thực tế còn phụ thuộc role và quyền quản trị được gán. Tuy vậy, đây là một không gian nhạy cảm vì nó liên quan trực tiếp đến cơ chế quản trị nhiều realm.
+Not every user existing in `master` automatically has system-wide administrative privileges. Effective permissions still depend on assigned roles and administrative permissions. Nevertheless, this is a sensitive space because it is directly tied to the mechanism for administering multiple realms.
 
-### 2.1. Những công việc thuộc phạm vi nền tảng
+### 2.1. Tasks Within the Platform Scope
 
-Ví dụ về trách nhiệm của nhóm quản trị nền tảng:
+Examples of platform administration team responsibilities:
 
-- Cấp phát realm cho các nhóm hoặc hệ thống.
-- Thiết lập và kiểm soát các danh tính quản trị phù hợp.
-- Quản lý quyền có ảnh hưởng đến nhiều realm.
-- Duy trì các quy tắc chung về triển khai, bảo vệ và vận hành.
-- Xử lý sự cố đòi hỏi quyền cao hơn phạm vi quản trị ứng dụng.
+- Provisioning realms for teams or systems.
+- Establishing and controlling appropriate administrative identities.
+- Managing permissions that affect multiple realms.
+- Maintaining common standards for deployment, protection, and operations.
+- Handling incidents that require higher privileges than application-level administration.
 
-Các thao tác hạ tầng như cấu hình database, proxy hoặc mở cổng mạng còn cần công cụ và quyền ngoài Keycloak. Có quyền quản trị Keycloak không đồng nghĩa có quyền quản trị máy chủ, và ngược lại.
+Infrastructure operations such as configuring the database, proxy, or opening network ports also require tools and permissions outside Keycloak. Having Keycloak administrative permissions does not mean having host server administrative permissions, and vice versa.
 
-### 2.2. Vì sao nên giữ `master` tập trung vào quản trị?
+### 2.2. Why Should `master` Stay Focused on Administration?
 
-Dùng `master` làm nơi chứa toàn bộ người dùng và client nghiệp vụ sẽ làm tăng sự pha trộn giữa hoạt động ứng dụng với chức năng quản trị. Việc thử flow, sửa role, bật đăng ký hoặc thay đổi chính sách tài khoản có thể diễn ra ngay trong vùng đang phục vụ danh tính quản trị nền tảng.
+Using `master` to hold all business users and clients increases mixing between application operations and administrative functions. Testing flows, modifying roles, enabling registration, or changing account policies would happen right in the space serving platform administrative identities.
 
-Tạo realm riêng cho ứng dụng giúp:
+Creating dedicated realms for applications helps:
 
-- Xác định rõ issuer mà ứng dụng nên tin.
-- Giới hạn nơi quản lý người dùng và chính sách nghiệp vụ.
-- Phân công trách nhiệm quản trị realm thuận tiện hơn.
-- Thử nghiệm hoặc thay đổi cấu hình trong một phạm vi có chủ đích.
-- Tránh cấp quyền nền tảng cho người dùng chỉ cần sử dụng ứng dụng.
+- Clearly define the issuer an application should trust.
+- Bound where users and business policies are managed.
+- Delegate realm administration responsibilities more cleanly.
+- Test or change configurations within an intentional scope.
+- Avoid granting platform privileges to users who only need to use an application.
 
-Đây là một quyết định thiết kế và quản trị. Không nên diễn đạt rằng Keycloak tuyệt đối không thể tạo client hoặc user trong `master`; vấn đề là mục đích sử dụng và hậu quả của việc trộn các phạm vi.
+This is a design and governance decision. It should not be framed as Keycloak being strictly incapable of creating clients or users in `master`; the issue is intended purpose and the consequences of mixing scopes.
 
-## 3. Realm ứng dụng là phạm vi danh tính và chính sách nghiệp vụ
+## 3. Application Realms as Identity and Business Policy Scopes
 
-Một realm ứng dụng có thể phục vụ một ứng dụng hoặc nhiều ứng dụng dùng chung cộng đồng người dùng và chính sách đăng nhập.
+An application realm can serve a single application or multiple applications sharing a user community and login policies.
 
-Ví dụ, realm `workforce` có các client:
+For example, the `workforce` realm has these clients:
 
 ```text
 employee-portal
@@ -64,114 +64,114 @@ reporting-web
 invoices-api
 ```
 
-Các ứng dụng cùng realm có thể tham gia SSO theo phiên và cấu hình tương ứng. Người dùng đã đăng nhập vào một ứng dụng có thể tiếp tục vào ứng dụng khác mà không phải nhập lại credential, nếu chính sách và ngữ cảnh cho phép.
+Applications in the same realm can participate in SSO according to their sessions and respective configurations. A user who has logged into one application can proceed to another without re-entering credentials, if policies and context allow.
 
-SSO không làm mọi client tự có quyền gọi mọi API. Mỗi API vẫn cần kiểm tra audience, quyền và phạm vi tài nguyên. Tên realm chung xác định một phần của ranh giới tin cậy, không thay thế hợp đồng truy cập giữa các ứng dụng.
+SSO does not automatically grant every client permission to call every API. Each API still needs to validate audience, permissions, and resource scopes. A shared realm name defines part of the trust boundary; it does not replace access contracts between applications.
 
-### 3.1. Không bắt buộc một realm cho mỗi ứng dụng
+### 3.1. One Realm per Application Is Not Mandatory
 
-Nếu ba ứng dụng dùng cùng người dùng và cùng chính sách xác thực, tách chúng thành ba realm có thể làm tăng công việc liên kết danh tính và đồng bộ vận hành.
+If three applications share the same users and authentication policies, splitting them into three realms can increase identity linking and operational synchronization overhead.
 
-Ngược lại, đưa mọi đối tượng vào một realm chỉ để có SSO có thể không phù hợp khi các cộng đồng người dùng, chính sách hoặc đơn vị quản trị cần tách biệt.
+Conversely, putting all objects into one realm solely for SSO may be inappropriate when user communities, policies, or administrative units need separation.
 
-Câu hỏi cần trả lời là: những ai cần dùng chung không gian danh tính và chính sách, và ai được phép quản trị không gian đó?
+The question to answer is: who needs to share an identity and policy space, and who is permitted to administer that space?
 
-## 4. Mô hình trách nhiệm giữa nền tảng và ứng dụng
+## 4. Responsibility Model Between Platform and Applications
 
 ```mermaid
 flowchart TB
-    Platform[Nhóm quản trị nền tảng]
-    Master[Realm master]
-    Workforce[Realm workforce]
-    Customers[Realm customers]
-    WAdmin[Quản trị viên được ủy quyền của workforce]
-    CAdmin[Quản trị viên được ủy quyền của customers]
-    WApps[Ứng dụng nội bộ và API]
-    CApps[Cổng khách hàng và API]
-    Platform -->|Xác thực và quyền quản trị phù hợp| Master
-    Master -->|Quản lý theo quyền được cấp| Workforce
-    Master -->|Quản lý theo quyền được cấp| Customers
-    WAdmin -->|Quản trị trong phạm vi được phép| Workforce
-    CAdmin -->|Quản trị trong phạm vi được phép| Customers
-    Workforce -->|Token / SSO theo cấu hình| WApps
-    Customers -->|Token / SSO theo cấu hình| CApps
+    Platform[Platform Administration Team]
+    Master[master Realm]
+    Workforce[workforce Realm]
+    Customers[customers Realm]
+    WAdmin[Delegated Administrators of workforce]
+    CAdmin[Delegated Administrators of customers]
+    WApps[Internal Applications and APIs]
+    CApps[Customer Portal and APIs]
+    Platform -->|Authentication and appropriate admin permissions| Master
+    Master -->|Manages per granted permissions| Workforce
+    Master -->|Manages per granted permissions| Customers
+    WAdmin -->|Administers within permitted scope| Workforce
+    CAdmin -->|Administers within permitted scope| Customers
+    Workforce -->|Tokens / SSO per configuration| WApps
+    Customers -->|Tokens / SSO per configuration| CApps
 ```
 
-Sơ đồ thể hiện hai loại đường đi: quản trị và sử dụng danh tính. Người dùng không cần đi qua `master` trong mỗi lần đăng nhập ứng dụng chỉ vì `master` tồn tại trên cùng máy chủ.
+The diagram shows two types of paths: administration and identity consumption. Users do not need to pass through `master` on every application login just because `master` exists on the same server.
 
-| Vai trò tổ chức | Trách nhiệm ví dụ | Phạm vi nên được cấp |
+| Organizational Role | Example Responsibilities | Scope That Should Be Granted |
 | --- | --- | --- |
-| Quản trị nền tảng | Tạo realm, kiểm soát quản trị nhiều realm | Chỉ những quyền nền tảng cần thiết |
-| Quản trị danh tính của đơn vị | Quản lý user hoặc group trong realm được giao | Quyền quản trị realm theo nhiệm vụ |
-| Nhóm phát triển ứng dụng | Cấu hình client của hệ thống được giao | Phạm vi cấu hình ứng dụng phù hợp |
-| Quản trị nghiệp vụ | Duyệt hồ sơ, quản lý nội dung hoặc đơn hàng | Quyền nghiệp vụ trong ứng dụng |
-| Người dùng thông thường | Sử dụng chức năng được cấp | Quyền truy cập tài nguyên nghiệp vụ |
-| Công cụ tự động | Thực hiện một tập thao tác lặp lại | Danh tính máy và quyền theo tác vụ |
+| Platform administration | Create realms, control multi-realm administration | Only necessary platform permissions |
+| Business unit identity administration | Manage users or groups in assigned realm | Task-scoped realm administration permissions |
+| Application development team | Configure clients for assigned system | Appropriate application configuration scope |
+| Business administration | Approve records, manage content or orders | Business permissions within the application |
+| Regular user | Use granted features | Access permissions to business resources |
+| Automation tool | Execute a set of repetitive operations | Machine identity and task-scoped permissions |
 
-Một người có thể đảm nhiệm nhiều vai trò tổ chức, nhưng các quyền vẫn cần được phân định. Việc dùng danh tính quản trị riêng có thể giúp giảm sự xuất hiện của đặc quyền trong hoạt động hằng ngày.
+One person may hold multiple organizational roles, but permissions still need to be separated. Using dedicated administrative identities can help reduce privilege exposure in day-to-day operations.
 
-## 5. Ba khái niệm dễ bị nhầm lẫn
+## 5. Three Commonly Confused Concepts
 
-### 5.1. Realm đang quản lý khác realm đã xác thực quản trị viên
+### 5.1. The Realm Being Administered Differs from the Realm That Authenticated the Administrator
 
-Trong Admin Console, quản trị viên có thể chuyển bộ chọn sang `workforce` sau khi xác thực qua `master`. Điều đó có nghĩa giao diện đang quản lý `workforce` theo quyền đã cấp, không nhất thiết đã đăng nhập lại bằng một user thuộc `workforce`.
+In the Admin Console, an administrator can switch the selector to `workforce` after authenticating via `master`. This means the UI is managing `workforce` under granted permissions, not necessarily that the admin re-authenticated as a user belonging to `workforce`.
 
-Ngược lại, có thể thiết kế quản trị viên cục bộ trong một realm với quyền quản trị realm phù hợp. Những tài khoản này không mặc nhiên được quản lý mọi realm khác.
+Conversely, local administrators can be designed within a realm with appropriate realm administration permissions. These accounts do not inherently gain access to administer every other realm.
 
-Khi điều tra một thao tác, cần xác định:
+When investigating an operation, determine:
 
 ```text
-Danh tính gọi là ai?
-Danh tính được xác thực bởi realm nào?
-Realm đích của thao tác là gì?
-Quyền nào cho phép thực hiện thao tác đó?
+Who is the calling identity?
+Which realm authenticated the identity?
+What is the target realm of the operation?
+Which permission authorizes that operation?
 ```
 
-### 5.2. Quyền quản trị ứng dụng khác quyền quản trị Keycloak
+### 5.2. Application Admin Permissions Differ from Keycloak Admin Permissions
 
-Ứng dụng có thể định nghĩa role `content-admin` hoặc `order-admin`. Những role này cho phép thực hiện nghiệp vụ trong ứng dụng theo chính sách của ứng dụng.
+An application may define roles like `content-admin` or `order-admin`. These roles allow performing business operations within the application according to the application's policies.
 
-Chúng không tự trở thành quyền tạo user, đổi authentication flow hay quản trị client trong Keycloak. Ngược lại, một tài khoản quản trị Keycloak có thể tác động tới hệ thống danh tính nhưng không nhất thiết đang được API nghiệp vụ coi là một quản trị viên nghiệp vụ.
+They do not automatically become permissions to create users, change authentication flows, or administer clients in Keycloak. Conversely, a Keycloak administrative account can affect the identity system without necessarily being recognized by a business API as a business administrator.
 
-Tránh đặt tên hoặc ánh xạ làm người vận hành hiểu nhầm một role chung tên `admin` có cùng ý nghĩa ở mọi hệ thống.
+Avoid naming or mapping schemes that mislead operators into thinking a generic role named `admin` carries the same meaning across every system.
 
-### 5.3. Client quản trị khác client nghiệp vụ
+### 5.3. Administrative Clients Differ from Business Clients
 
-Keycloak có các client và role tích hợp để phục vụ quản trị. Một client nghiệp vụ do nhóm tạo không nên vô tình được gán các quyền quản trị chỉ vì nó cần biết thông tin người dùng.
+Keycloak has built-in clients and roles for administration. A business client created by a team should not accidentally be granted administrative permissions just because it needs user information.
 
-Ví dụ, API hóa đơn cần xác minh token và đọc claim đã được phát hành. Nó không vì thế cần toàn quyền Admin REST API. Nếu một tác vụ thực sự cần tạo hoặc cập nhật user, hãy cấp quyền cho danh tính thực hiện tác vụ đó trong phạm vi rõ ràng.
+For example, an invoices API needs to verify tokens and read issued claims. It does not need full Admin REST API permissions for that. If a task genuinely needs to create or update users, grant permissions to the identity performing that task within a clearly defined scope.
 
-## 6. Quản trị realm bằng quyền được ủy quyền
+## 6. Realm Administration via Delegated Permissions
 
-Keycloak cung cấp các quyền quản trị theo realm; trong nhiều cấu hình, các client role dưới client quản trị như `realm-management` là một phần của mô hình này.
+Keycloak provides realm-scoped administrative permissions; in many configurations, client roles under an administrative client such as `realm-management` are part of this model.
 
-Những tên quen thuộc như `view-users`, `query-users`, `manage-users` hoặc `realm-admin` biểu thị các phạm vi khác nhau. Không được giả định `manage-users` là quyền rất hẹp chỉ cho một trường dữ liệu, hoặc `realm-admin` chỉ là quyền đăng nhập giao diện.
+Familiar names such as `view-users`, `query-users`, `manage-users`, or `realm-admin` denote different scopes. Never assume `manage-users` is a narrow permission for a single data field, or that `realm-admin` is merely a UI login permission.
 
-Trước khi cấp quyền:
+Before granting permissions:
 
-1. Liệt kê thao tác thực tế người vận hành cần làm.
-2. Xác định tài nguyên và realm được phép tác động.
-3. Kiểm tra quyền nào của phiên bản đang dùng bao phủ thao tác đó.
-4. Kiểm tra các quyền tổng hợp và quyền được kế thừa.
-5. Thử cả thao tác được phép và thao tác ngoài phạm vi.
+1. List the actual operations the operator needs to perform.
+2. Identify the resources and realms allowed to be affected.
+3. Check which permissions in the running version cover those operations.
+4. Check composite and inherited permissions.
+5. Test both permitted operations and out-of-scope operations.
 
-Một số mô hình cần cơ chế quản trị chi tiết hơn, phụ thuộc khả năng được hỗ trợ và cấu hình phiên bản. Không chỉ nhìn tên role rồi kết luận đã đạt giới hạn theo nhóm người dùng, theo client hoặc theo thuộc tính.
+Some models require more fine-grained administrative mechanisms, depending on supported capabilities and version configuration. Do not look solely at role names and conclude that restrictions by user group, client, or attribute have been achieved.
 
-### 6.1. Không biến role mặc định thành đường cấp đặc quyền
+### 6.1. Do Not Turn Default Roles into Privilege Escalation Paths
 
-Default role, composite role hoặc group có thể làm quyền lan đến nhiều người hơn dự định. Nếu một role mặc định chứa quyền quản trị, người dùng mới có thể nhận đặc quyền mà người tạo tài khoản không chủ động chọn.
+Default roles, composite roles, or groups can propagate permissions to more people than intended. If a default role contains administrative permissions, new users can receive privileges that the account creator did not intentionally choose.
 
-Do đó, khi rà soát quản trị realm, cần xem cả các đường gán gián tiếp. Không chỉ xem một trang role mapping trực tiếp của một tài khoản mẫu.
+Therefore, when auditing realm administration, inspect indirect assignment paths as well. Do not check only a single direct role-mapping page of one sample account.
 
-### 6.2. Tự động hóa cũng phải theo phạm vi
+### 6.2. Automation Must Also Be Scoped
 
-Một công cụ đồng bộ người dùng có thể dùng danh tính dịch vụ hoặc cơ chế quản trị được hỗ trợ. Nó nên có credential riêng và chỉ được làm những tác vụ cần thiết trong realm đích.
+A user synchronization tool can use a service identity or supported administrative mechanism. It should have its own credentials and only be permitted to perform necessary tasks in the target realm.
 
-Dùng chung tài khoản quản trị nền tảng cho mọi automation tạo ra một phạm vi tác động lớn khi credential bị lộ. Nó cũng làm khó việc xác định công cụ nào đã thực hiện thay đổi.
+Sharing a platform administrator account across all automation creates a large blast radius if credentials are compromised. It also makes it difficult to determine which tool performed a change.
 
-## 7. URL quản trị và issuer là hai chiều khác nhau
+## 7. Admin URLs and Issuers Are Two Different Dimensions
 
-Xét một request Admin REST API dạng:
+Consider an Admin REST API request like:
 
 ```http
 GET /admin/realms/workforce/users HTTP/1.1
@@ -179,137 +179,137 @@ Host: identity.example.com
 Authorization: Bearer <admin-access-token>
 ```
 
-Đường dẫn cho biết tài nguyên đích thuộc realm `workforce`. Nó không tự cho biết token của người gọi được phát hành từ realm nào.
+The path indicates that the target resource belongs to the `workforce` realm. It does not itself tell you which realm issued the caller's token.
 
-Một quản trị viên từ `master` có thể được phép quản lý realm đích theo mô hình quyền của Keycloak. Một quản trị viên cục bộ trong `workforce` cũng có thể có quyền phù hợp cho thao tác trong realm đó.
+An administrator from `master` may be permitted to manage the target realm under Keycloak's permission model. A local administrator in `workforce` may also have appropriate permissions for operations in that realm.
 
-Điều này không có nghĩa API nghiệp vụ phải chấp nhận token từ `master`. Admin REST API là giao diện quản trị với mô hình tin cậy và phân quyền của Keycloak. Resource server của ứng dụng phải có chính sách issuer, audience và quyền riêng.
+This does not mean business APIs should accept tokens from `master`. The Admin REST API is an administrative interface governed by Keycloak's trust and authorization model. An application's resource server must maintain its own issuer, audience, and permission policies.
 
-Ví dụ, API nhân viên được cấu hình tin:
+For example, an employee API is configured to trust:
 
 ```text
 https://identity.example.com/realms/workforce
 ```
 
-API không nên chấp nhận một token khác issuer chỉ vì token đó được cấp trên cùng máy chủ. Quyền quản trị nền tảng và quyền truy cập API nghiệp vụ phải được thiết kế rõ ràng, thay vì suy ra từ vị trí triển khai.
+The API should not accept a token from a different issuer simply because that token was issued on the same host. Platform administration permissions and business API access permissions must be explicitly designed rather than inferred from deployment co-location.
 
-## 8. Chọn số lượng realm theo phạm vi tin cậy
+## 8. Choosing the Number of Realms by Trust Scope
 
-Một số câu hỏi giúp quyết định nên dùng chung hay tách realm:
+Several questions help decide whether to share or separate realms:
 
-- Các ứng dụng có cùng tập người dùng không?
-- Có cần SSO giữa chúng không?
-- Chính sách MFA, khôi phục tài khoản và phiên có tương thích không?
-- Có đơn vị nào cần tự quản trị chính sách danh tính của mình không?
-- Có yêu cầu tách issuer, khóa, liên kết IdP hoặc cấu hình client không?
-- Đội vận hành có khả năng quản lý số lượng realm dự kiến không?
-- Sự phân tách cần ở mức logic hay còn cần cách ly hạ tầng?
+- Do the applications share the same set of users?
+- Is SSO required between them?
+- Are MFA, account recovery, and session policies compatible?
+- Does any unit need to independently administer its own identity policies?
+- Is there a requirement to separate issuers, keys, IdP links, or client configurations?
+- Can the operations team manage the projected number of realms?
+- Does separation need to be logical only, or is infrastructure isolation also required?
 
-| Mô hình | Khi có thể phù hợp | Chi phí cần xét |
+| Model | When It May Fit | Costs to Consider |
 | --- | --- | --- |
-| Một realm, nhiều client | Cộng đồng người dùng và chính sách chung, cần SSO | Quản lý quyền và phạm vi tenant trong cùng không gian |
-| Nhiều realm ứng dụng hoặc cộng đồng | Cần tách issuer, chính sách hoặc quản trị | Nhiều cấu hình, tích hợp và vòng đời realm hơn |
-| Một realm cho mỗi tenant | Tenant cần một số thuộc tính danh tính độc lập | Chi phí cấp phát, cập nhật và quan sát tăng theo số tenant |
-| Nhiều triển khai Keycloak | Cần cách ly hạ tầng hoặc vận hành mạnh hơn | Chi phí vận hành, dữ liệu và liên kết danh tính cao hơn |
+| One realm, multiple clients | Shared user community and policies, SSO needed | Managing permissions and tenant scopes within the same space |
+| Multiple application or community realms | Need to separate issuers, policies, or administration | More configurations, integrations, and realm lifecycles |
+| One realm per tenant | Tenants require some independent identity attributes | Provisioning, update, and observability costs scale with tenant count |
+| Multiple Keycloak deployments | Stronger infrastructure or operational isolation needed | Higher operational, data, and identity-linking costs |
 
-Bảng không đưa ra một lựa chọn duy nhất cho mọi hệ thống nhiều tenant. Một tổ chức có thể dùng kết hợp các mô hình, miễn các ranh giới và trách nhiệm được ghi nhận rõ.
+The table does not prescribe a single choice for all multi-tenant systems. An organization may combine models, provided boundaries and responsibilities are clearly documented.
 
-## 9. Tách realm không thay thế cách ly hạ tầng
+## 9. Separating Realms Does Not Replace Infrastructure Isolation
 
-Realm cung cấp ranh giới logic cho danh tính và chính sách, nhưng các realm trên cùng triển khai có thể chia sẻ:
+Realms provide logical boundaries for identities and policies, but realms on the same deployment may still share:
 
 ```text
-Tiến trình và tài nguyên tính toán
-Database hoặc tầng lưu trữ
-Cơ chế cache và mạng cụm
-Proxy và load balancer
-Quy trình sao lưu, nâng cấp và phục hồi
-Quyền của một số quản trị viên nền tảng
+Processes and compute resources
+Database or storage layer
+Caching mechanisms and cluster networking
+Proxies and load balancers
+Backup, upgrade, and recovery procedures
+Permissions of certain platform administrators
 ```
 
-Một realm có tải tăng đột biến có thể ảnh hưởng những realm khác nếu tài nguyên chung không đủ. Việc khôi phục database hoặc nâng cấp Keycloak cũng có thể liên quan nhiều realm.
+A traffic spike in one realm can impact other realms if shared resources are insufficient. Database restores or Keycloak upgrades can also affect multiple realms.
 
-Nếu yêu cầu nói rằng “quản trị viên của nền tảng A tuyệt đối không được tác động dữ liệu của nền tảng B”, cần đánh giá toàn bộ quyền hạ tầng và quản trị. Chỉ tạo hai realm trên cùng một triển khai có thể chưa đáp ứng yêu cầu đó.
+If a requirement states that "administrators of platform A must never be able to affect data of platform B", all infrastructure and administrative permissions must be evaluated. Simply creating two realms on the same deployment may not satisfy that requirement.
 
-Tương tự, không dùng tên realm khó đoán làm cơ chế bảo vệ. Các endpoint giao thức thường cần có thể tiếp cận và issuer được công bố cho client tin cậy.
+Similarly, do not use hard-to-guess realm names as a security control. Protocol endpoints generally need to be reachable and the issuer is published to trusting clients.
 
-## 10. Ví dụ phân chia cho một doanh nghiệp
+## 10. Partitioning Example for an Enterprise
 
-Một doanh nghiệp có ba nhóm nhu cầu:
+An enterprise has three groups of needs:
 
-1. Nhân viên dùng cổng nội bộ và các hệ thống nghiệp vụ.
-2. Khách hàng dùng cổng dịch vụ bên ngoài.
-3. Nhóm nền tảng vận hành Keycloak và cấp phát không gian danh tính.
+1. Employees use the internal portal and business systems.
+2. Customers use external service portals.
+3. The platform team operates Keycloak and provisions identity spaces.
 
-Một thiết kế có thể gồm:
+A possible design includes:
 
 ```text
 master
-    Danh tính và quyền phục vụ quản trị nền tảng
+    Identities and permissions for platform administration
 
 workforce
-    Người dùng nhân viên hoặc liên kết nguồn nhân viên
-    Client employee-portal, expense-mobile, invoices-api
-    Chính sách đăng nhập nội bộ và MFA tương ứng
+    Employee users or federated workforce sources
+    Clients employee-portal, expense-mobile, invoices-api
+    Internal login policies and corresponding MFA
 
 customers
-    Danh tính khách hàng hoặc liên kết IdP phù hợp
-    Client customer-web, customer-mobile, service-api
-    Chính sách đăng ký và khôi phục tài khoản dành cho khách hàng
+    Customer identities or appropriate IdP links
+    Clients customer-web, customer-mobile, service-api
+    Customer-facing registration and account recovery policies
 ```
 
-Các quyết định đi kèm:
+Accompanying decisions:
 
-- Quản trị viên khách hàng chỉ có quyền được giao trong `customers`.
-- Nhóm quản trị nhân viên không tự có quyền thay đổi chính sách khách hàng.
-- Nhóm nền tảng giữ quyền cấp phát và khôi phục cần thiết.
-- API nội bộ tin issuer `workforce`; API khách hàng tin issuer `customers` theo hợp đồng.
-- Một người có hai loại tài khoản được xử lý theo chính sách liên kết cụ thể, thay vì ghép tài khoản bằng email một cách tự động.
+- Customer administrators only have assigned permissions in `customers`.
+- The employee administration team does not automatically have permission to alter customer policies.
+- The platform team retains necessary provisioning and recovery permissions.
+- Internal APIs trust the `workforce` issuer; customer APIs trust the `customers` issuer per contract.
+- A person holding both account types is handled by an explicit linking policy, rather than automatically merging accounts by email.
 
-Nếu cần SSO hoặc liên kết giữa hai cộng đồng, đó là một phần thiết kế bổ sung. Không có SSO tự động chỉ vì các realm cùng được tạo bởi một `master`.
+If SSO or linking between the two communities is needed, that is an additional design element. There is no automatic SSO simply because realms were created by the same `master`.
 
-## 11. Quy trình quản trị realm có thể kiểm chứng
+## 11. Verifiable Realm Administration Procedure
 
-Khi cấp phát realm ứng dụng mới:
+When provisioning a new application realm:
 
-1. Xác định chủ sở hữu và mục đích của realm.
-2. Chọn tên ổn định vì tên ảnh hưởng URL và issuer.
-3. Tạo realm bằng tài khoản có quyền phù hợp.
-4. Kiểm tra discovery và địa chỉ công bố.
-5. Tạo danh tính, client và chính sách trong đúng realm.
-6. Cấp quyền quản trị theo trách nhiệm, kiểm tra cả quyền gián tiếp.
-7. Kiểm tra các thao tác vượt phạm vi bị từ chối.
-8. Ghi nhận quy trình thay đổi, sao lưu và ngừng sử dụng realm.
+1. Identify the owner and purpose of the realm.
+2. Choose a stable name because the name affects URLs and the issuer.
+3. Create the realm using an account with appropriate permissions.
+4. Verify discovery and published endpoints.
+5. Create identities, clients, and policies in the right realm.
+6. Grant administrative permissions according to responsibilities, checking indirect permissions as well.
+7. Verify that out-of-scope operations are denied.
+8. Document change, backup, and realm decommissioning procedures.
 
-Trước một thao tác nhạy cảm trong Admin Console, kiểm tra realm đang chọn. Khi gọi Admin REST API, kiểm tra realm trong đường dẫn và phạm vi quyền của credential đang dùng.
+Before performing a sensitive operation in the Admin Console, check the currently selected realm. When calling the Admin REST API, verify the realm in the path and the permission scope of the credentials being used.
 
-Đối với thay đổi có ảnh hưởng tới xác thực quản trị, cần có kế hoạch phục hồi đã được tổ chức cho phép. Một cấu hình flow sai có thể làm người quản trị không hoàn tất đăng nhập dù tiến trình Keycloak vẫn khỏe.
+For changes affecting administrative authentication, have an organization-approved recovery plan. A misconfigured flow can prevent administrators from completing login even while the Keycloak process remains healthy.
 
-## 12. Các ngộ nhận cần tránh
+## 12. Common Misconceptions to Avoid
 
-**“Mọi ứng dụng nên dùng `master` vì đó là realm mặc định.”** Realm được tạo trước không phải là sự lựa chọn mặc định cho danh tính nghiệp vụ.
+**"Every application should use `master` because it is the default realm."** The pre-created realm is not the default choice for business identities.
 
-**“Có user trong `master` là có toàn quyền.”** Quyền còn phụ thuộc phân quyền, nhưng danh tính và credential liên quan quản trị vẫn cần được bảo vệ theo phạm vi thực tế.
+**"Having a user in `master` means having full permissions."** Permissions still depend on authorization, though administration-related identities and credentials still need protection commensurate with their actual scope.
 
-**“Chọn realm khác trong giao diện là đổi sang một tài khoản khác.”** Bộ chọn xác định ngữ cảnh quản lý; danh tính quản trị đã xác thực có thể không thay đổi.
+**"Selecting another realm in the UI switches to another account."** The selector sets the management context; the authenticated administrative identity may remain unchanged.
 
-**“Một role tên `admin` có cùng ý nghĩa ở mọi nơi.”** Role ứng dụng và quyền quản trị Keycloak có mô hình thực thi riêng.
+**"A role named `admin` means the same thing everywhere."** Application roles and Keycloak administrative permissions have their own enforcement models.
 
-**“Realm riêng có database và năng lực xử lý riêng.”** Cách ly logic không tự cung cấp cách ly vật lý hoặc tài nguyên.
+**"Separate realms have separate databases and compute capacity."** Logical isolation does not automatically provide physical or resource isolation.
 
-**“Token từ bất kỳ realm nào trên cùng host đều đáng tin.”** Resource server phải kiểm tra đúng issuer và các ràng buộc của mình.
+**"Tokens from any realm on the same host are trustworthy."** Resource servers must validate the exact issuer and their own constraints.
 
-**“Mỗi ứng dụng bắt buộc có realm riêng.”** Cần chọn phạm vi theo danh tính, chính sách và trách nhiệm, đồng thời xét nhu cầu SSO.
+**"Every application must have its own realm."** Scope should be chosen based on identities, policies, and responsibilities, while considering SSO needs.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-- Ai có thể tạo realm và bằng quyền nào?
-- Nhóm nào quản trị danh tính trong từng realm ứng dụng?
-- Các tài khoản quản trị nền tảng có được dùng trong hoạt động ứng dụng thông thường không?
-- Client nào đang được cấp quyền quản trị và vì sao?
-- API nghiệp vụ đang tin issuer nào, có chấp nhận issuer ngoài kế hoạch không?
-- Quyền có thể được kế thừa qua composite role hoặc group nào?
-- Những realm nào cùng chia sẻ hạ tầng và cùng chịu tác động của một lần phục hồi?
-- Khi bỏ một ứng dụng, ai chịu trách nhiệm thu hồi client, credential và quyền liên quan?
+- Who can create realms and with what permissions?
+- Which team administers identities in each application realm?
+- Are platform administrative accounts used in regular application operations?
+- Which clients are granted administrative permissions and why?
+- Which issuer do business APIs trust, and could they accept unintended issuers?
+- Through which composite roles or groups could permissions be inherited?
+- Which realms share infrastructure and would be jointly impacted by a restore?
+- When retiring an application, who is responsible for revoking related clients, credentials, and permissions?
 
-Trả lời được các câu hỏi này giúp giữ `master` đúng vai trò quản trị nền tảng và các realm ứng dụng đúng vai trò cung cấp danh tính cho nghiệp vụ. Khi đó, việc cấp quyền, tích hợp SSO và vận hành nhiều realm có thể dựa trên một mô hình trách nhiệm rõ ràng thay vì những cấu hình được thêm dần mà không xác định phạm vi.
+Answering these questions helps keep `master` in its platform administration role and application realms in their role of providing business identities. Permission assignment, SSO integration, and multi-realm operations can then rely on a clear responsibility model instead of configurations accreted without defined scope.

@@ -1,68 +1,68 @@
-# Nhiều bên phát hành và ánh xạ cấu hình theo danh sách tin cậy
+# Multiple Issuers and Configuration Mapping via Trusted Lists
 
-Một API có thể nhận access token từ nhiều Identity Provider (IdP) hoặc Authorization Server, chẳng hạn hệ thống nhân sự nội bộ, nhà cung cấp danh tính doanh nghiệp và đối tác liên kết. Việc hỗ trợ nhiều issuer không có nghĩa là chấp nhận bất kỳ JWT nào có chữ ký hợp lệ. Mỗi issuer là một miền tin cậy riêng: hệ thống phải biết trước issuer nào được chấp nhận, khóa nào thuộc issuer đó, thuật toán nào được phép, token dành cho resource nào và claims của issuer được ánh xạ ra sao.
+An API can receive access tokens from multiple Identity Providers (IdPs) or Authorization Servers, such as an internal HR system, enterprise identity providers, and federated partners. Supporting multiple issuers does not mean accepting any JWT with a valid signature. Each issuer is a separate trust domain: the system must know in advance which issuers are accepted, which keys belong to each issuer, which algorithms are allowed, which resources the token is intended for, and how claims from each issuer are mapped.
 
-Bài học thuộc chương **Ranh giới dịch vụ** của module **Security – JSON Web Token (JWT)**. Nội dung tập trung vào thiết kế allowlist issuer, ánh xạ cấu hình tin cậy, lựa chọn JWKS an toàn, xác minh issuer/audience/token profile và chuẩn hóa claims từ nhiều nhà phát hành. Phạm vi áp dụng cho mọi nền tảng, ngôn ngữ và framework.
+This lesson belongs to the **Service Boundaries** chapter of the **Security – JSON Web Token (JWT)** module. Content focuses on designing issuer allowlists, mapping trust configurations, safely selecting JWKS, verifying issuer/audience/token profiles, and normalizing claims from multiple issuers. Scope applies to all platforms, languages, and frameworks.
 
-## 1. Vì sao một hệ thống cần hỗ trợ nhiều issuer?
+## 1. Why does a system need to support multiple issuers?
 
-Một tổ chức có thể dùng nhiều nguồn danh tính:
+An organization may use multiple identity sources:
 
-- IdP nội bộ cho nhân viên.
-- IdP của công ty mẹ cho SSO.
-- Nhà cung cấp danh tính của khách hàng doanh nghiệp.
-- Authorization Server riêng cho một sản phẩm hoặc miền nghiệp vụ.
-- Đối tác phát hành token cho một API tích hợp.
-- Nhiều môi trường hoặc vùng triển khai có issuer khác nhau.
+- An internal IdP for employees.
+- A parent company's IdP for SSO.
+- Enterprise customers' identity providers.
+- A dedicated Authorization Server for a specific product or business domain.
+- Partners issuing tokens for an integrated API.
+- Multiple environments or deployment regions with distinct issuers.
 
-Resource server có thể cần chấp nhận token từ nhiều nguồn, nhưng phải giữ được ranh giới giữa các nguồn đó. Hai token có cùng subject hoặc cùng kid không có nghĩa chúng cùng một danh tính hay cùng một khóa.
+A resource server may need to accept tokens from multiple sources while maintaining boundaries between them. Two tokens having the same `sub` or the same `kid` do not mean they share the same identity or the same key.
 
-Ví dụ, API nhận token từ hai issuer:
+For example, an API receives tokens from two issuers:
 
 ~~~text
 Issuer A: https://login.corp.example
 Issuer B: https://identity.partner.example
 ~~~
 
-Cả hai issuer đều có thể phát hành JWT với claim sub là user-42. Đây không mặc nhiên là cùng một người. Trong JWT, subject cần được hiểu trong ngữ cảnh issuer; định danh an toàn thường là cặp (iss, sub).
+Both issuers can issue JWTs with `sub` claim `user-42`. That is not inherently the same person. In JWTs, subject must be interpreted within the issuer context; a safe identifier is typically the `(iss, sub)` pair.
 
-### 1.1. Rủi ro khi chỉ kiểm tra chữ ký
+### 1.1. Risks when checking only the signature
 
-Một JWT có chữ ký hợp lệ vẫn có thể không phù hợp với API:
+A JWT with a valid signature can still be unsuitable for the API:
 
-- Được ký bởi issuer không nằm trong danh sách tin cậy.
-- Dành cho một audience khác.
-- Là ID Token nhưng bị sử dụng như access token.
-- Dùng thuật toán không được profile của issuer cho phép.
-- Có claims đúng cú pháp nhưng mang ý nghĩa khác với schema mà API mong đợi.
-- Có subject trùng chuỗi với người dùng khác từ một issuer khác.
+- Signed by an issuer not on the trusted list.
+- Intended for a different audience.
+- An ID Token used as an access token.
+- Using an algorithm disallowed by the issuer's profile.
+- Having syntactically valid claims that carry different semantics from the schema the API expects.
+- Having a subject string colliding with another user from a different issuer.
 
-Chữ ký chỉ chứng minh dữ liệu khớp với khóa xác minh tương ứng. Hệ thống vẫn phải xác định khóa đó thuộc issuer nào và issuer đó có được phép cấp token cho API hay không.
+A signature only proves the data matches the corresponding verification key. The system must still determine which issuer that key belongs to and whether that issuer is permitted to issue tokens for the API.
 
-## 2. Mỗi issuer là một miền cấu hình tin cậy riêng
+## 2. Each issuer is a separate trust configuration domain
 
-Không nên có một cấu hình chung kiểu “mọi token đều dùng cùng JWKS, cùng thuật toán và cùng mapping claims”. Thay vào đó, tạo một trust profile riêng cho từng issuer được phép.
+Avoid a generic configuration like "all tokens share the same JWKS, same algorithms, and same claim mappings." Instead, create a dedicated trust profile for each permitted issuer.
 
-Một trust profile thường cần các thông tin:
+A trust profile typically requires:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Issuer identifier | Định danh chính xác nguồn phát hành |
-| Discovery/JWKS configuration | Vị trí metadata và tập khóa được tin cậy |
-| Allowed algorithms | Danh sách thuật toán được phép cho issuer |
-| Audience/resource | API hoặc resource mà token được phép gọi |
-| Token profile/type | Phân biệt access token, ID token và loại token khác |
-| Required claims | Các claim bắt buộc và kiểu dữ liệu |
-| Claim mapping | Ánh xạ claim riêng của issuer sang mô hình nội bộ |
-| Subject namespace | Cách định danh subject không va chạm giữa issuer |
-| Tenant mapping | Cách xác định tenant và kiểm tra membership |
-| Client/workload policy | Client nào được phép phát hành hoặc sử dụng token |
-| Key rotation policy | Cache, refresh, rollover và xử lý khóa bị lộ |
-| Revocation policy | Introspection, denylist, session state hoặc TTL |
+| Issuer identifier | Exact identifier of the issuing authority |
+| Discovery/JWKS configuration | Location of metadata and trusted key set |
+| Allowed algorithms | List of algorithms permitted for the issuer |
+| Audience/resource | APIs or resources the token is permitted to call |
+| Token profile/type | Distinguish access tokens, ID tokens, and other token types |
+| Required claims | Mandatory claims and data types |
+| Claim mapping | Mapping issuer-specific claims to the internal model |
+| Subject namespace | Non-colliding subject identification across issuers |
+| Tenant mapping | How tenants are identified and memberships checked |
+| Client/workload policy | Which clients are allowed to issue or use tokens |
+| Key rotation policy | Caching, refresh, rollover, and handling compromised keys |
+| Revocation policy | Introspection, denylist, session state, or TTL |
 
-Trust profile phải đến từ cấu hình được quản trị bởi hệ thống, ví dụ cấu hình triển khai, registry nội bộ có kiểm soát hoặc kho cấu hình được ký/kiểm duyệt. Không để người gửi request tự tạo một issuer mới bằng cách đưa URL tùy ý vào token.
+Trust profiles must originate from system-governed configuration, such as deployment config, a controlled internal registry, or a signed/reviewed configuration store. Never let request senders invent a new issuer by putting an arbitrary URL inside a token.
 
-### 2.1. Ví dụ danh sách issuer được tin cậy
+### 2.1. Example list of trusted issuers
 
 ~~~yaml
 trusted_issuers:
@@ -98,198 +98,198 @@ trusted_issuers:
     claim_mapping: partner_v2
 ~~~
 
-Đây là cấu hình minh họa, không phải cú pháp bắt buộc của OIDC. Các giá trị issuer, discovery URL, audience, thuật toán và mapping phải được xác nhận với từng nhà phát hành và profile thực tế. Cấu hình phải được bảo vệ khỏi thay đổi trái phép và có audit.
+This is an illustrative configuration, not mandatory OIDC syntax. Actual issuer, discovery URL, audience, algorithm, and mapping values must be confirmed per issuer and profile. Configuration must be protected against unauthorized changes and audited.
 
-### 2.2. Không suy ra trust từ tên miền gần giống
+### 2.2. Do not infer trust from look-alike domain names
 
-Không dùng quy tắc lỏng như:
+Do not use loose rules such as:
 
-- Issuer bắt đầu bằng một chuỗi domain.
-- Hostname có chứa tên công ty.
-- Chỉ kiểm tra cùng registrable domain.
-- Chấp nhận mọi subdomain của một domain.
-- Bỏ dấu slash cuối hoặc tự chuẩn hóa URL rồi coi hai issuer là một.
+- Issuer starts with a domain string.
+- Hostname contains the company name.
+- Checking only the same registrable domain.
+- Accepting all subdomains of a domain.
+- Stripping trailing slashes or arbitrarily normalizing URLs to treat two issuers as one.
 
-Issuer identifier là định danh theo profile. Hãy so khớp đúng giá trị đã cấu hình theo quy tắc so sánh của giao thức; không tự biến các issuer khác nhau thành tương đương. Nếu tổ chức muốn thay đổi issuer URL, cần quy trình migration có chủ đích và cập nhật trust profile.
+An issuer identifier is a profile-defined identifier. Match against the exact configured value per protocol comparison rules; never turn distinct issuers into equivalents. If an organization wants to change an issuer URL, use a deliberate migration process and update trust profiles.
 
-## 3. Chọn issuer an toàn khi token chưa được xác minh
+## 3. Safely selecting an issuer before the token is verified
 
-Resource server thường cần chọn cấu hình và khóa trước khi xác minh chữ ký. Claim iss nằm trong payload JWT, nhưng payload chưa được xác minh ở thời điểm đọc ban đầu. Vì vậy, giá trị iss chỉ được dùng như **gợi ý tra cứu** tới một trust profile đã có sẵn.
+A resource server often needs to select configuration and keys before verifying the signature. The `iss` claim resides in the JWT payload, which is unverified when initially read. Therefore, the `iss` value may only be used as a **lookup hint** into a pre-existing trust profile.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Parse cấu trúc token bằng parser nghiêm ngặt và giới hạn kích thước đầu vào.
-2. Đọc giá trị iss chưa xác minh như dữ liệu không tin cậy.
-3. Tra cứu iss bằng phép so khớp chính xác trong allowlist issuer đã cấu hình.
-4. Nếu không có issuer phù hợp, từ chối token.
-5. Lấy thuật toán, JWKS/discovery và audience từ trust profile tương ứng.
-6. Chọn khóa trong tập khóa đã gắn với issuer đó.
-7. Xác minh chữ ký.
-8. Sau khi xác minh thành công, kiểm tra lại iss trong payload phải khớp chính xác issuer của trust profile.
-9. Kiểm tra audience, token type, thời hạn, claims và mapping theo profile đó.
+1. Parse the token structure using a strict parser with input size limits.
+2. Read the unverified `iss` value as untrusted data.
+3. Look up `iss` using exact matching in the configured issuer allowlist.
+4. If no matching issuer exists, reject the token.
+5. Retrieve algorithms, JWKS/discovery, and audiences from the corresponding trust profile.
+6. Select a key from the key set bound to that issuer.
+7. Verify the signature.
+8. After verification succeeds, re-verify that `iss` in the payload exactly matches the trust profile's issuer.
+9. Check audience, token type, expiration, claims, and mapping per that profile.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWT"] --> B["Parse cấu trúc với giới hạn đầu vào"]
-    B --> C["Đọc iss chưa xác minh"]
-    C --> D{"iss có trong trusted issuer registry?"}
-    D -- "Không" --> X["Từ chối"]
-    D -- "Có" --> E["Nạp trust profile của issuer"]
-    E --> F["Chọn key trong JWKS đã tin cậy của issuer"]
-    F --> G["Xác minh chữ ký với thuật toán allowlist"]
-    G --> H{"Chữ ký hợp lệ?"}
-    H -- "Không" --> X
-    H -- "Có" --> I{"iss đã xác minh khớp profile?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Kiểm tra aud, typ, thời gian và schema"]
-    J --> K["Ánh xạ claims theo profile issuer"]
-    K --> L["Tạo security context nội bộ"]
+    A["Receive JWT"] --> B["Parse structure within input limits"]
+    B --> C["Read unverified iss"]
+    C --> D{"iss in trusted issuer registry?"}
+    D -- "No" --> X["Reject"]
+    D -- "Yes" --> E["Load issuer trust profile"]
+    E --> F["Select key from issuer's trusted JWKS"]
+    F --> G["Verify signature with allowlisted algorithm"]
+    G --> H{"Signature valid?"}
+    H -- "No" --> X
+    H -- "Yes" --> I{"Verified iss matches profile?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Check aud, typ, time bounds, and schema"]
+    J --> K["Map claims per issuer profile"]
+    K --> L["Create internal security context"]
 ~~~
 
-### 3.1. Không dùng iss chưa xác minh để tải URL tùy ý
+### 3.1. Do not use unverified iss to fetch arbitrary URLs
 
-Một sai lầm nghiêm trọng là đọc iss, jku hoặc x5u từ token rồi gửi HTTP request tới URL đó để lấy khóa hoặc metadata. Kẻ tấn công có thể đưa URL trỏ tới:
+A critical mistake is reading `iss`, `jku`, or `x5u` from a token and making an HTTP request to that URL to fetch keys or metadata. An attacker can point the URL to:
 
-- Máy chủ do họ kiểm soát.
-- Địa chỉ nội bộ hoặc metadata service.
-- Endpoint localhost hoặc private network.
-- URL chuyển hướng sang một đích khác.
-- Dịch vụ chậm hoặc phản hồi dữ liệu quá lớn để gây cạn tài nguyên.
+- A server they control.
+- Internal addresses or metadata services.
+- Localhost or private network endpoints.
+- URLs redirecting to another destination.
+- Slow services or huge payloads causing resource exhaustion.
 
-Đây có thể trở thành Server-Side Request Forgery (SSRF), key substitution hoặc trust injection.
+This can become Server-Side Request Forgery (SSRF), key substitution, or trust injection.
 
-Không fetch discovery/JWKS từ URL tùy ý lấy trong token. URL phải đến từ trust profile đã được quản trị hoặc metadata discovery được xác minh theo issuer đã cấu hình. Nếu profile hỗ trợ tham số jku/x5u, chỉ chấp nhận theo một chính sách pinning/allowlist cụ thể; lựa chọn an toàn mặc định là không dùng chúng để thay nguồn khóa tin cậy.
+Never fetch discovery/JWKS from arbitrary URLs extracted from a token. URLs must come from governed trust profiles or discovery metadata verified against configured issuers. If a profile supports `jku`/`x5u` parameters, accept them only under an explicit pinning/allowlist policy; the safe default is never using them to replace trusted key sources.
 
-### 3.2. OIDC Discovery phải được ràng buộc với issuer đã cấu hình
+### 3.2. OIDC Discovery must be bound to configured issuers
 
-OpenID Connect Discovery có thể cung cấp metadata như issuer, authorization endpoint, token endpoint và jwks_uri. Khi dùng discovery:
+OpenID Connect Discovery can provide metadata such as `issuer`, `authorization_endpoint`, `token_endpoint`, and `jwks_uri`. When using discovery:
 
-- Bắt đầu từ issuer URL đã được quản trị và tin cậy.
-- Tải metadata qua HTTPS với xác minh chứng chỉ.
-- Xác nhận trường issuer trong metadata khớp chính xác issuer mong đợi.
-- Chỉ dùng jwks_uri được chấp nhận từ metadata đã xác minh.
-- Kiểm soát redirect, DNS/network egress, kích thước và timeout.
-- Cache metadata/JWKS theo chính sách và có quy trình refresh.
+- Start from a governed and trusted issuer URL.
+- Fetch metadata over HTTPS with certificate verification.
+- Confirm the `issuer` field in metadata exactly matches the expected issuer.
+- Use only the accepted `jwks_uri` from verified metadata.
+- Control redirects, DNS/network egress, size, and timeouts.
+- Cache metadata/JWKS per policy and maintain a refresh process.
 
-Không coi một document discovery hợp lệ về cú pháp là nguồn tin cậy nếu nó không được ràng buộc với issuer mà tổ chức đã phê duyệt.
+Never treat a syntactically valid discovery document as a source of trust if it is not bound to an issuer approved by the organization.
 
-## 4. Phân vùng JWKS và lựa chọn khóa
+## 4. Partitioning JWKS and key selection
 
-Mỗi issuer có thể công bố một JWKS riêng. Khi xác minh token từ nhiều issuer, khóa phải được phân vùng theo issuer, không chỉ theo kid.
+Each issuer can publish its own JWKS. When verifying tokens from multiple issuers, keys must be partitioned by issuer, not solely by `kid`.
 
-### 4.1. kid không phải định danh toàn cục
+### 4.1. kid is not a global identifier
 
-Header kid chỉ là key identifier trong ngữ cảnh nguồn khóa phù hợp. Hai issuer có thể cùng dùng kid là key-2026-01 nhưng public key hoàn toàn khác nhau.
+The `kid` header is merely a key identifier within the context of the corresponding key source. Two issuers can both use `kid` `key-2026-01` while having completely different public keys.
 
-Ví dụ:
+Example:
 
-| Issuer | kid | Khóa |
+| Issuer | kid | Key |
 | --- | --- | --- |
-| Corporate | key-2026-01 | Public key A |
-| Partner | key-2026-01 | Public key B |
+| Corporate | `key-2026-01` | Public key A |
+| Partner | `key-2026-01` | Public key B |
 
-Không được tìm khóa trong một JWKS tổng hợp không phân biệt issuer rồi chọn khóa đầu tiên có kid khớp. Cache key nên bao gồm ít nhất issuer và kid; việc chọn khóa phải giới hạn trong JWKS của trust profile đã chọn.
+Never look up keys in a pooled JWKS ignoring issuer and pick the first matching `kid`. Cache keys should include at least issuer and `kid`; key selection must be restricted to the JWKS of the selected trust profile.
 
-### 4.2. Kiểm tra thuộc tính JWK
+### 4.2. Checking JWK attributes
 
-Khi chọn JWK, cần kiểm tra các thuộc tính liên quan:
+When selecting a JWK, check relevant attributes:
 
-- kty: loại khóa phù hợp với thuật toán.
-- use: nếu có, phải phù hợp với mục đích ký/xác minh.
-- key_ops: nếu có, phải cho phép verify.
-- alg: nếu có, phải tương thích với thuật toán được profile cho phép.
-- kid: định danh khóa trong tập khóa của issuer.
-- Kích thước khóa và tham số: đáp ứng yêu cầu mật mã hiện hành.
+- `kty`: key type matches the algorithm.
+- `use`: if present, must suit signing/verification.
+- `key_ops`: if present, must permit `verify`.
+- `alg`: if present, must be compatible with the algorithm permitted by the profile.
+- `kid`: key identifier within the issuer's key set.
+- Key size and parameters: meet current cryptographic requirements.
 
-Không chỉ dựa vào kid. Không dùng khóa mã hóa để xác minh chữ ký hoặc ngược lại. Không chấp nhận khóa yếu, tham số sai hoặc JWK không phù hợp với thuật toán.
+Do not rely solely on `kid`. Never use an encryption key for signature verification or vice versa. Never accept weak keys, malformed parameters, or JWKs incompatible with the algorithm.
 
-### 4.3. Thuật toán phải được cấu hình ngoài token
+### 4.3. Algorithms must be configured outside the token
 
-Header alg do người gửi cung cấp và chưa đáng tin trước khi xác minh. Mỗi trust profile phải có allowlist thuật toán độc lập:
+The `alg` header is sender-supplied and untrusted prior to verification. Each trust profile must maintain an independent algorithm allowlist:
 
-| Trust profile | Allowed algorithms minh họa |
+| Trust profile | Illustrative allowed algorithms |
 | --- | --- |
-| Corporate | RS256 |
-| Partner | ES256 |
+| Corporate | `RS256` |
+| Partner | `ES256` |
 
-Không tự động chấp nhận mọi thuật toán mà thư viện hỗ trợ. Tránh thuật toán none, tránh nhầm lẫn giữa thuật toán MAC và chữ ký bất đối xứng, và không cho header token quyết định một thuật toán ngoài allowlist.
+Do not automatically accept every algorithm supported by a library. Avoid the `none` algorithm, avoid confusion between MAC algorithms and asymmetric signatures, and never let the token header select an algorithm outside the allowlist.
 
-Nếu dùng HMAC, mọi bên có secret xác minh cũng có khả năng tạo MAC hợp lệ. Trong hệ thống có nhiều resource server hoặc nhiều miền vận hành, chữ ký bất đối xứng thường giúp giới hạn quyền phát hành vào issuer giữ private key.
+If using HMAC, any party possessing the verification secret can also generate a valid MAC. In systems with multiple resource servers or operational domains, asymmetric signatures typically help restrict issuance authority to the issuer holding the private key.
 
-### 4.4. Không fallback sang khóa của issuer khác
+### 4.4. Do not fall back to another issuer's keys
 
-Nếu chữ ký không hợp lệ với JWKS của issuer được chọn, từ chối token. Không thử lần lượt khóa của tất cả issuer cho tới khi một khóa xác minh thành công.
+If the signature is invalid against the selected issuer's JWKS, reject the token. Never loop through keys of all issuers until one happens to verify successfully.
 
-Fallback như vậy làm mất ranh giới issuer: token có thể được xác minh bằng khóa của một issuer nhưng được diễn giải theo policy của issuer khác. Không thay đổi issuer profile chỉ vì một khóa khác tình cờ xác minh được chữ ký.
+Such fallback breaks issuer boundaries: a token could be verified with one issuer's key yet interpreted under another issuer's policy. Never change the issuer profile just because another key happened to verify the signature.
 
-## 5. Quản lý JWKS cache và key rotation cho nhiều issuer
+## 5. Managing JWKS caching and key rotation for multiple issuers
 
-Mỗi issuer có chu kỳ rotation, cache header và độ sẵn sàng khác nhau. Không dùng một cache không phân biệt issuer hoặc một TTL duy nhất nếu các nhà phát hành có chính sách khác nhau.
+Each issuer has different rotation cycles, cache headers, and availability characteristics. Never use an issuer-agnostic cache or a single TTL when issuers follow different policies.
 
-### 5.1. Cache theo issuer
+### 5.1. Caching per issuer
 
-Cache nên gắn với issuer/trust profile:
+Caches should be keyed by issuer/trust profile:
 
 ~~~text
 cache_key = (issuer_identifier, jwks_uri, key_id)
 ~~~
 
-Cache entry có thể lưu:
+A cache entry may store:
 
-- JWKS đã tải và thời điểm tải.
-- HTTP cache metadata theo chính sách.
-- Key fingerprint và thuộc tính JWK.
-- Trạng thái refresh đang diễn ra.
-- Lần refresh gần nhất và giới hạn tần suất.
+- Fetched JWKS and fetch timestamp.
+- HTTP cache metadata per policy.
+- Key fingerprints and JWK attributes.
+- In-flight refresh status.
+- Most recent refresh timestamp and rate-limit state.
 
-Không cache khóa chỉ theo kid vì kid có thể trùng giữa issuer.
+Never cache keys solely by `kid`, as `kid` can collide across issuers.
 
-### 5.2. Xử lý unknown kid
+### 5.2. Handling unknown kid
 
-Khi token có kid chưa thấy:
+When a token presents an unseen `kid`:
 
-1. Chỉ refresh JWKS của issuer đã chọn.
-2. Giới hạn số lần refresh để tránh attacker gửi nhiều kid ngẫu nhiên gây request storm.
-3. Đồng bộ refresh giữa các request để tránh nhiều lần tải cùng lúc.
-4. Nếu key vẫn không tồn tại sau refresh, từ chối token.
-5. Không thử JWKS URL hoặc issuer khác.
+1. Refresh JWKS only for the selected issuer.
+2. Rate-limit refreshes to prevent attackers from sending random `kid` values to cause a request storm.
+3. Coalesce concurrent refreshes across requests to avoid duplicate fetches.
+4. If the key still does not exist after refresh, reject the token.
+5. Never try other JWKS URLs or issuers.
 
-Không nên giữ khóa cũ vô thời hạn chỉ vì endpoint JWKS đang lỗi. Chính sách stale-key phải cân bằng availability và khả năng thu hồi khóa bị xâm phạm; với sự cố compromise, cần cơ chế khẩn cấp để ngừng tin khóa.
+Do not retain old keys indefinitely just because a JWKS endpoint is failing. Stale-key policies must balance availability against revoking compromised keys; for compromise incidents, an emergency mechanism to stop trusting a key is required.
 
-### 5.3. Rotation bình thường
+### 5.3. Normal rotation
 
-Một quy trình rollover phổ biến:
+A common rollover process:
 
-1. Issuer công bố public key mới trong JWKS.
-2. Resource server refresh JWKS và nhận biết key mới.
-3. Issuer bắt đầu ký token bằng private key mới.
-4. Issuer tiếp tục giữ public key cũ trong JWKS đủ lâu cho token đã phát hành và cache.
-5. Sau khi token cũ hết hiệu lực và thời gian chuyển tiếp kết thúc, issuer gỡ public key cũ.
+1. Issuer publishes the new public key in JWKS.
+2. Resource servers refresh JWKS and learn the new key.
+3. Issuer begins signing tokens with the new private key.
+4. Issuer keeps the old public key in JWKS long enough for already-issued tokens and caches.
+5. Once old tokens expire and the transition window ends, issuer removes the old public key.
 
-Thời gian giữ khóa cũ phải tính TTL access token, clock skew, cache JWKS và độ trễ triển khai. Các issuer có thể có lịch khác nhau.
+The retention window for old keys must account for access token TTL, clock skew, JWKS caching, and deployment delays. Different issuers may have different schedules.
 
-### 5.4. Khi khóa bị compromise
+### 5.4. When a key is compromised
 
-Rotation bình thường khác xử lý khẩn cấp:
+Normal rotation differs from emergency handling:
 
-- Đánh dấu khóa bị compromise và ngừng chấp nhận ngay theo incident policy.
-- Cập nhật trust profile/JWKS cache và phát tín hiệu refresh khẩn cấp.
-- Không tiếp tục stale-cache khóa bị nghi ngờ.
-- Đánh giá token được ký trong khoảng thời gian bị ảnh hưởng.
-- Thu hồi token/grant hoặc yêu cầu đăng nhập lại nếu cần.
-- Kiểm tra các resource server đã nhận cập nhật hay chưa.
+- Mark the compromised key and immediately stop accepting it per incident policy.
+- Update the trust profile/JWKS cache and emit an emergency refresh signal.
+- Do not continue stale-caching a suspected key.
+- Assess tokens signed during the affected window.
+- Revoke tokens/grants or require re-authentication when necessary.
+- Verify that all resource servers have received the update.
 
-Không chỉ chờ TTL cache hết nếu có bằng chứng khóa đã bị lộ.
+Do not simply wait for cache TTLs to expire when evidence shows a key was leaked.
 
-## 6. Audience, token type và profile phải gắn với từng issuer
+## 6. Audience, token type, and profile must be bound per issuer
 
-Issuer tin cậy không có nghĩa mọi token từ issuer đó đều dùng được cho mọi API.
+A trusted issuer does not mean every token from that issuer works for every API.
 
-### 6.1. Audience phải khớp resource server
+### 6.1. Audience must match the resource server
 
-Mỗi trust profile cần khai báo audience/resource mà API chấp nhận. Resource server kiểm tra aud sau khi chữ ký được xác minh.
+Each trust profile must declare the audiences/resources accepted by the API. The resource server checks `aud` after the signature is verified.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -301,43 +301,43 @@ Ví dụ:
 }
 ~~~
 
-Token được phát hành cho Billing API không nên được chấp nhận tại Payment API chỉ vì hai API cùng tin issuer.
+A token issued for the Billing API should not be accepted at the Payment API simply because both APIs trust the same issuer.
 
-Nếu một issuer phát hành token cho nhiều resource, hãy xác định audience allowlist theo từng service. Không dùng một audience wildcard rộng cho toàn bộ hệ thống nếu không có mô hình bảo vệ rõ ràng.
+If an issuer issues tokens for multiple resources, define an audience allowlist per service. Avoid a broad wildcard audience across the whole system without a clear protection model.
 
-### 6.2. Phân biệt access token và ID Token
+### 6.2. Distinguishing access tokens and ID Tokens
 
-OIDC ID Token được phát hành để client xác nhận kết quả đăng nhập và thông tin xác thực người dùng. Access token được phát hành để gọi resource server. Hai loại token có mục đích và quy tắc xác minh khác nhau.
+An OIDC ID Token is issued for a client to confirm login outcomes and user authentication details. An access token is issued to call resource servers. The two token types have different purposes and validation rules.
 
-Resource server không được chấp nhận ID Token chỉ vì:
+A resource server must not accept an ID Token simply because:
 
-- Token có chữ ký hợp lệ.
-- Issuer là IdP quen thuộc.
-- Token có claim sub và email.
-- Token chưa hết hạn.
+- The token has a valid signature.
+- The issuer is a recognized IdP.
+- The token contains `sub` and `email` claims.
+- The token has not expired.
 
-Hãy xác định token profile, audience và loại token. Với JWT access token theo RFC 9068, profile sử dụng typ là at+jwt trong JOSE header theo quy định của profile. Chỉ áp dụng profile này khi issuer và resource server đã thống nhất hỗ trợ.
+Specify the token profile, audience, and token type. For JWT access tokens per RFC 9068, the profile uses `typ` as `at+jwt` in the JOSE header as specified by the profile. Apply this profile only when both issuer and resource server have agreed to support it.
 
-Không dùng chung một validator dễ dãi cho ID Token, access token, logout token và token nội bộ.
+Do not share one permissive validator across ID Tokens, access tokens, logout tokens, and internal tokens.
 
-### 6.3. Client identity và user identity
+### 6.3. Client identity and user identity
 
-Các claim có thể biểu diễn các principal khác nhau:
+Claims can represent different principals:
 
-- sub: subject của token, có thể là người dùng hoặc workload tùy grant/profile.
-- client_id: ứng dụng/client mà token được cấp cho hoặc gắn với.
-- azp: authorized party trong một số ngữ cảnh OIDC.
-- actor/delegation claim: service thực hiện hành động thay mặt subject.
+- `sub`: subject of the token, which may be a user or workload depending on grant/profile.
+- `client_id`: application/client to which the token was issued or bound.
+- `azp`: authorized party in certain OIDC contexts.
+- actor/delegation claim: service performing an action on behalf of the subject.
 
-Không tự suy ra sub luôn là người dùng cuối. Mỗi issuer profile cần quy định token đại diện user, client hay workload và mapping tương ứng.
+Never assume `sub` is always an end user. Each issuer profile must specify whether tokens represent users, clients, or workloads, along with the corresponding mapping.
 
-## 7. Ánh xạ claims từ nhiều issuer về mô hình nội bộ
+## 7. Mapping claims from multiple issuers to an internal model
 
-Các issuer có thể dùng tên claim và ngữ nghĩa khác nhau. Một nguồn dùng groups, nguồn khác dùng roles, nguồn thứ ba dùng một URI claim. Resource service nên có một mô hình nội bộ thống nhất, nhưng mapping phải tường minh và theo từng issuer.
+Different issuers can use different claim names and semantics. One source uses `groups`, another uses `roles`, and a third uses a URI claim. A resource service should have a unified internal model, yet mappings must be explicit and per-issuer.
 
-### 7.1. Ví dụ hai issuer có schema khác nhau
+### 7.1. Example of two issuers with different schemas
 
-Issuer Corporate:
+Corporate Issuer:
 
 ~~~json
 {
@@ -348,7 +348,7 @@ Issuer Corporate:
 }
 ~~~
 
-Issuer Partner:
+Partner Issuer:
 
 ~~~json
 {
@@ -359,21 +359,21 @@ Issuer Partner:
 }
 ~~~
 
-Hai payload không thể được diễn giải bằng một mapping chung tùy tiện. Hệ thống cần quy định:
+The two payloads cannot be interpreted with an arbitrary shared mapping. The system needs to specify:
 
-| Khái niệm nội bộ | Corporate mapping | Partner mapping |
+| Internal concept | Corporate mapping | Partner mapping |
 | --- | --- | --- |
-| External subject | sub | sub |
-| Tenant source | tenant | org_id |
-| Group/role source | groups | roles |
-| Issuer namespace | corporate | partner |
-| Canonical permission | finance.invoice.read | billing.invoice.read |
+| External subject | `sub` | `sub` |
+| Tenant source | `tenant` | `org_id` |
+| Group/role source | `groups` | `roles` |
+| Issuer namespace | `corporate` | `partner` |
+| Canonical permission | `finance.invoice.read` | `billing.invoice.read` |
 
-Mapping cần chuyển đổi giá trị đã được xác minh, không tự nâng quyền chỉ vì tên group/role nghe có vẻ đặc quyền.
+Mappings must translate verified values, never granting elevated authority simply because a group/role name sounds privileged.
 
-### 7.2. Dùng canonical security context
+### 7.2. Using a canonical security context
 
-Sau khi xác minh token và áp dụng mapping của issuer, hệ thống có thể tạo một context nội bộ:
+After verifying the token and applying the issuer's mapping, the system can build an internal context:
 
 ~~~json
 {
@@ -397,49 +397,49 @@ Sau khi xác minh token và áp dụng mapping của issuer, hệ thống có th
 }
 ~~~
 
-Đây là cấu trúc nội bộ minh họa, không phải JWT chuẩn. Chỉ tạo context sau khi token đã được xác minh và schema/mapping hợp lệ. Không nhận context này trực tiếp từ client.
+This is an illustrative internal structure, not a standard JWT. Build the context only after the token has been verified and schema/mapping validation passes. Never accept this context directly from a client.
 
-### 7.3. Subject phải được namespace theo issuer
+### 7.3. Subject must be namespaced by issuer
 
-Không dùng sub đơn lẻ làm khóa tài khoản toàn cục khi có nhiều issuer.
+Never use bare `sub` as a global account key when multiple issuers exist.
 
-Ví dụ:
+Example:
 
 | Issuer | sub | External principal key |
 | --- | --- | --- |
-| Corporate | user-42 | (corporate, user-42) |
-| Partner | user-42 | (partner, user-42) |
+| Corporate | `user-42` | `(corporate, user-42)` |
+| Partner | `user-42` | `(partner, user-42)` |
 
-Hai principal trên là hai định danh riêng cho tới khi có quy trình liên kết tài khoản đã xác minh.
+The two principals above are two distinct identities until a verified account-linking workflow runs.
 
-Không tự động hợp nhất tài khoản chỉ vì:
+Do not automatically merge accounts simply because:
 
-- Email giống nhau.
-- Tên hiển thị giống nhau.
-- sub giống nhau.
-- Hai issuer cùng trả về một trường employee_id chưa được xác thực nguồn.
+- Emails match.
+- Display names match.
+- `sub` values match.
+- Both issuers return an unverified `employee_id` field.
 
-Account linking cần chứng minh quyền kiểm soát cả hai danh tính hoặc được quản trị viên phê duyệt theo quy trình tin cậy. Email chỉ nên dùng theo policy cụ thể; nếu dựa vào email, phải xét issuer, trạng thái verified và khả năng thay đổi/được tái sử dụng.
+Account linking requires proving control over both identities or administrator approval via a trusted workflow. Emails should only be used under an explicit policy; if relying on email, consider the issuer, verified status, and potential mutability/reuse.
 
-### 7.4. Tenant không đồng nghĩa với issuer
+### 7.4. Tenant is not synonymous with issuer
 
-Một issuer có thể phát hành token cho nhiều tenant; một tenant cũng có thể sử dụng nhiều issuer. Không suy ra tenant chỉ từ hostname issuer nếu mô hình thực tế không bảo đảm quan hệ một-một.
+One issuer can issue tokens for multiple tenants; conversely, one tenant can use multiple issuers. Do not infer the tenant solely from the issuer's hostname unless the actual model guarantees a one-to-one relationship.
 
-Tenant mapping cần:
+Tenant mapping requires:
 
-- Claim source được định nghĩa theo issuer profile.
-- Kiểm tra kiểu, miền giá trị và trạng thái tenant.
-- Kiểm tra subject/client có thuộc tenant đó không.
-- Không cho client tự override tenant bằng header hoặc request parameter.
-- Xác định hành vi khi token thiếu tenant hoặc có tenant không được ánh xạ.
+- Claim source defined per issuer profile.
+- Type, value domain, and tenant status checks.
+- Checking that the subject/client belongs to that tenant.
+- Never letting clients override tenant via headers or request parameters.
+- Defining behavior when a token lacks a tenant or carries an unmapped tenant.
 
-## 8. Ánh xạ role, group và scope mà không nâng quyền
+## 8. Mapping roles, groups, and scopes without privilege escalation
 
-Tên claim và giá trị claim từ nhiều IdP không có ngữ nghĩa đồng nhất. Ví dụ group admin ở một IdP có thể chỉ là nhóm quản trị danh bạ, không phải quyền quản trị Billing API.
+Claim names and claim values from multiple IdPs lack uniform semantics. For example, an `admin` group in one IdP might only mean directory administration, not administrative permissions in the Billing API.
 
-### 8.1. Mapping phải là allowlist
+### 8.1. Mappings must be allowlists
 
-Ví dụ:
+Example:
 
 ~~~yaml
 claim_mappings:
@@ -462,76 +462,76 @@ claim_mappings:
         - finance.invoice.update
 ~~~
 
-Mapping trên chỉ minh họa. Giá trị không có trong allowlist nên bị bỏ qua hoặc khiến token bị từ chối tùy policy; không tự chuyển mọi group lạ thành role cùng tên.
+The mapping above is illustrative only. Values not on the allowlist should be ignored or cause token rejection per policy; never automatically turn arbitrary unknown groups into roles of the same name.
 
-### 8.2. Không hợp nhất quyền theo kiểu permissive union
+### 8.2. Do not merge permissions via a permissive union
 
-Nếu token có nhiều claim như groups, roles, permissions và scope, không tự động cộng tất cả quyền từ mọi claim. Điều đó có thể làm quyền tăng ngoài dự kiến.
+If a token carries multiple claims such as `groups`, `roles`, `permissions`, and `scope`, do not automatically sum all permissions across every claim. That can unexpectedly escalate privileges.
 
-Hãy xác định:
+Determine:
 
-- Claim nào là nguồn quyền có thẩm quyền cho issuer đó.
-- Scope là quyền OAuth cấp cho client hay quyền nghiệp vụ của subject.
-- Group nào được ánh xạ sang canonical permission.
-- Quy tắc khi hai claim mâu thuẫn.
-- Quyền nào cần tra cứu lại từ policy engine hoặc dữ liệu nghiệp vụ.
+- Which claim is the authoritative permission source for that issuer.
+- Whether `scope` represents OAuth permissions granted to the client or business permissions of the subject.
+- Which groups map to canonical permissions.
+- Rules when two claims conflict.
+- Which permissions must be looked up from a policy engine or business data.
 
-Không dùng claim không được hiểu để cấp quyền. Unknown role/group không nên mặc định có quyền hoặc được ánh xạ sang role gần giống.
+Never use an uncomprehended claim to grant permissions. Unknown roles/groups should not receive default permissions or map to similar-sounding roles.
 
-### 8.3. Scope không thay thế kiểm tra tài nguyên
+### 8.3. Scope does not replace resource checks
 
-Ngay cả khi mapping tạo canonical permission invoice.read, resource service vẫn phải kiểm tra quyền trên từng invoice, tenant và trạng thái nghiệp vụ. Một permission cấp API không mặc nhiên cho phép đọc mọi bản ghi.
+Even when mapping produces the canonical permission `finance.invoice.read`, the resource service must still check permissions on each invoice, tenant, and business state. An API-level permission does not inherently permit reading every record.
 
-## 9. Cấu hình trust registry phải được bảo vệ
+## 9. Trust registry configuration must be protected
 
-Danh sách issuer tin cậy là một phần của security boundary. Nếu kẻ tấn công có thể thêm issuer hoặc thay JWKS URL, họ có thể khiến resource server tin token do họ phát hành.
+The list of trusted issuers is part of the security boundary. If an attacker can add an issuer or replace a JWKS URL, they can make the resource server trust tokens they issue.
 
-### 9.1. Kiểm soát thay đổi cấu hình
+### 9.1. Configuration change controls
 
-- Chỉ nhóm/role quản trị được phép thay đổi trust profile.
-- Dùng review/approval cho thay đổi issuer, discovery URL, JWKS URI, thuật toán và claim mapping.
-- Lưu lịch sử thay đổi và người thực hiện.
-- Phân biệt cấu hình production, staging và development.
-- Không cho cấu hình test issuer đi vào production.
-- Bảo vệ secret/credential dùng để gọi metadata endpoint nếu có.
-- Có khả năng rollback cấu hình tin cậy về phiên bản trước.
+- Only administrative groups/roles may modify trust profiles.
+- Require review/approval for changes to issuers, discovery URLs, JWKS URIs, algorithms, and claim mappings.
+- Log change history and who made each change.
+- Separate production, staging, and development configurations.
+- Never allow test issuer configs to reach production.
+- Protect any secrets/credentials used to call metadata endpoints.
+- Support rolling back trust configurations to previous versions.
 
-### 9.2. Discovery/JWKS endpoint và SSRF
+### 9.2. Discovery/JWKS endpoints and SSRF
 
-Khi tải metadata/JWKS:
+When fetching metadata/JWKS:
 
-- Chỉ dùng HTTPS và xác minh chứng chỉ.
-- Giới hạn hostname/endpoint theo trust profile.
-- Kiểm soát DNS resolution và network egress để tránh truy cập địa chỉ nội bộ không được phép.
-- Giới hạn redirect, timeout, response size và content type.
-- Không chấp nhận URL từ untrusted header hoặc claim.
-- Kiểm tra issuer trong metadata khớp issuer đã cấu hình.
-- Không cho JWKS document chứa key tùy ý thay đổi thuật toán được cho phép.
+- Use HTTPS only with certificate verification.
+- Restrict hostnames/endpoints per trust profile.
+- Control DNS resolution and network egress to prevent unauthorized internal address access.
+- Limit redirects, timeouts, response size, and content types.
+- Never accept URLs from untrusted headers or claims.
+- Verify `issuer` in metadata matches the configured issuer.
+- Never let arbitrary keys inside a JWKS document alter allowed algorithms.
 
-### 9.3. Không trộn môi trường
+### 9.3. Do not mix environments
 
-Issuer staging và production phải có trust profile, audience và khóa riêng. Token phát hành từ staging không được chấp nhận ở production chỉ vì cùng tên sub hoặc cùng thuật toán.
+Staging and production issuers must have separate trust profiles, audiences, and keys. Tokens issued from staging must never be accepted in production simply because `sub` or algorithm matches.
 
-Không dùng chung signing key giữa môi trường. Nếu một khóa staging bị lộ, blast radius không được lan sang production.
+Never share signing keys across environments. If a staging key is leaked, the blast radius must never reach production.
 
-## 10. Quy trình xác minh token nhiều issuer
+## 10. Multi-issuer token verification workflow
 
-Một validator nhiều issuer có thể được tổ chức theo các bước sau:
+A multi-issuer validator can be organized in the following steps:
 
-1. **Giới hạn đầu vào:** kiểm tra kích thước, số segment, encoding và giới hạn parser.
-2. **Parse untrusted envelope:** đọc header và payload cần thiết cho routing, nhưng chưa tin bất kỳ claim nào.
-3. **Resolve issuer:** tra iss bằng exact match trong trusted issuer registry.
-4. **Load issuer profile:** lấy algorithm allowlist, discovery/JWKS, audience, token type và schema.
-5. **Select key:** tìm kid trong JWKS thuộc đúng issuer; kiểm tra kty/use/key_ops/alg.
-6. **Verify signature:** xác minh bằng thuật toán đã cấu hình; không fallback issuer/key.
-7. **Confirm issuer:** so sánh iss đã xác minh với issuer của profile.
-8. **Validate token profile:** kiểm tra typ, access-token profile, aud, exp, nbf, iat và các claim bắt buộc.
-9. **Validate schema:** kiểm tra kiểu, duplicate names, miền giá trị và các claim quan hệ.
-10. **Map claims:** áp dụng mapping riêng của issuer; tạo canonical principal, tenant, actor và permission.
-11. **Authorize resource:** kiểm tra quyền trên operation, object và tenant.
-12. **Audit:** ghi issuer ID, subject namespace, client, audience, mapping version và kết quả; không ghi raw token.
+1. **Input limits:** check size, segment count, encoding, and parser bounds.
+2. **Parse untrusted envelope:** read header and payload needed for routing, without trusting any claims yet.
+3. **Resolve issuer:** look up `iss` via exact match in the trusted issuer registry.
+4. **Load issuer profile:** fetch algorithm allowlist, discovery/JWKS, audience, token type, and schema.
+5. **Select key:** locate `kid` in the issuer's JWKS; verify `kty`/`use`/`key_ops`/`alg`.
+6. **Verify signature:** verify using configured algorithms; never fall back across issuers/keys.
+7. **Confirm issuer:** compare verified `iss` against the profile's issuer.
+8. **Validate token profile:** check `typ`, access-token profile, `aud`, `exp`, `nbf`, `iat`, and required claims.
+9. **Validate schema:** check types, duplicate names, value domains, and claim relationships.
+10. **Map claims:** apply the issuer-specific mapping; construct canonical principal, tenant, actor, and permissions.
+11. **Authorize resource:** check permissions on operation, object, and tenant.
+12. **Audit:** log issuer ID, subject namespace, client, audience, mapping version, and outcome; never log raw tokens.
 
-### 10.1. Pseudocode trung lập ngôn ngữ
+### 10.1. Language-neutral pseudocode
 
 ~~~text
 function validate_multi_issuer_token(token):
@@ -571,209 +571,209 @@ function validate_multi_issuer_token(token):
     return authorize_resource(principal)
 ~~~
 
-Đây là pseudocode mô tả luồng, không phải triển khai thư viện hoàn chỉnh. Trong thực tế cần xử lý đúng từng token profile, JWS/JWE, parser JSON, cache và lỗi mạng. Giá trị iss chưa xác minh chỉ dùng để tìm profile đã có sẵn; nó không được dùng để tải URL tùy ý hoặc quyết định quyền.
+This pseudocode illustrates the flow, not a complete library implementation. Real implementations must properly handle each token profile, JWS/JWE, JSON parsers, caching, and network errors. The unverified `iss` value is used strictly to look up a pre-configured profile; it must never be used to fetch arbitrary URLs or grant permissions.
 
-## 11. Lỗi và hành vi fail-closed
+## 11. Errors and fail-closed behavior
 
-Trong xác minh nhiều issuer, một lỗi cấu hình hoặc lỗi mạng không nên khiến hệ thống tự chuyển sang một issuer khác hay nới lỏng kiểm tra.
+In multi-issuer verification, a configuration error or network failure should never cause the system to fall back to another issuer or relax checks.
 
-| Tình huống | Hành vi an toàn |
+| Situation | Safe behavior |
 | --- | --- |
-| Issuer không nằm trong registry | Từ chối |
-| Issuer chỉ khác chữ hoa/thường hoặc URL normalization | Từ chối nếu không khớp định danh theo profile |
-| Discovery metadata issuer không khớp | Từ chối profile/refresh |
-| JWKS URL ngoài allowlist | Không fetch |
-| kid không tồn tại sau refresh có giới hạn | Từ chối |
-| Chữ ký không hợp lệ | Từ chối; không thử key của issuer khác |
-| alg không nằm trong allowlist | Từ chối |
-| aud không phù hợp | Từ chối |
-| ID Token được gửi tới API access token | Từ chối |
-| Claim mapping không biết role/group | Không cấp quyền từ giá trị đó; từ chối nếu claim bắt buộc |
-| Claim tenant không ánh xạ được | Từ chối truy cập |
-| Discovery/JWKS timeout | Không tin key mới chưa xác minh; áp dụng stale-key policy đã định nghĩa |
-| Cấu hình issuer bị thay đổi bất thường | Dừng chấp nhận thay đổi, cảnh báo và rollback theo incident process |
+| Issuer not in registry | Reject |
+| Issuer differs only in case or URL normalization | Reject if it does not match the profile's identifier |
+| Discovery metadata issuer mismatch | Reject profile/refresh |
+| JWKS URL outside allowlist | Do not fetch |
+| `kid` still missing after rate-limited refresh | Reject |
+| Invalid signature | Reject; do not try other issuers' keys |
+| `alg` not on allowlist | Reject |
+| Mismatched `aud` | Reject |
+| ID Token sent to access-token API | Reject |
+| Claim mapping does not recognize role/group | Do not grant permission from that value; reject if claim is mandatory |
+| Tenant claim cannot be mapped | Reject access |
+| Discovery/JWKS timeout | Never trust unverified new keys; apply defined stale-key policy |
+| Anomalous issuer configuration change | Halt accepting changes, alert, and roll back per incident process |
 
-Fail-closed không nhất thiết có nghĩa toàn bộ hệ thống phải ngừng hoạt động khi một issuer không khả dụng. Hệ thống có thể tiếp tục xử lý token của issuer khác nếu trust profile của issuer đó còn hợp lệ. Không được dùng lỗi của issuer A làm lý do nới lỏng kiểm tra issuer B.
+Fail-closed does not necessarily mean the entire system must stop operating when one issuer is unavailable. The system can continue processing tokens from other issuers if their trust profiles remain valid. Never use an error with Issuer A as a reason to relax checks on Issuer B.
 
-## 12. Nhiều issuer và quản lý danh tính người dùng
+## 12. Multiple issuers and user identity management
 
-### 12.1. Định danh principal bằng issuer và subject
+### 12.1. Identify principals by issuer and subject
 
-Khóa định danh ngoài nên bao gồm issuer namespace:
+External identity keys should include the issuer namespace:
 
 ~~~text
 principal_key = (issuer_id, subject)
 ~~~
 
-Không dùng email hoặc sub đơn lẻ làm khóa toàn cục nếu nhiều issuer có thể phát hành các giá trị trùng.
+Never use bare email or bare `sub` as a global key when multiple issuers can issue colliding values.
 
-### 12.2. Account linking phải là hành động có xác minh
+### 12.2. Account linking must be a verified action
 
-Khi người dùng muốn liên kết tài khoản Corporate với Partner:
+When a user wants to link Corporate and Partner accounts:
 
-1. Người dùng đã xác thực với tài khoản hiện tại.
-2. Hệ thống yêu cầu xác thực riêng với issuer thứ hai.
-3. Xác minh cả hai danh tính theo trust profile tương ứng.
-4. Kiểm tra chính sách liên kết, tenant và quyền.
-5. Yêu cầu xác nhận rõ ràng hoặc phê duyệt quản trị khi cần.
-6. Lưu mapping giữa hai principal với audit trail.
-7. Có cơ chế hủy liên kết và xử lý khi một issuer bị thu hồi trust.
+1. The user is already authenticated to the current account.
+2. The system requires separate authentication with the second issuer.
+3. Verify both identities against their respective trust profiles.
+4. Check linking policies, tenants, and permissions.
+5. Require explicit confirmation or administrative approval when needed.
+6. Store the mapping between the two principals with an audit trail.
+7. Support unlinking and handling when trust in an issuer is revoked.
 
-Không tự động liên kết chỉ vì hai token có cùng email. Email có thể thay đổi, chưa verified, được tái sử dụng hoặc có quy tắc uniqueness khác nhau giữa nhà cung cấp.
+Do not automatically link accounts solely because two tokens share the same email. Emails can change, be unverified, be reused, or follow different uniqueness rules across providers.
 
-### 12.3. Issuer bị ngừng tin cậy
+### 12.3. When an issuer is no longer trusted
 
-Nếu tổ chức ngừng tin một issuer:
+If an organization stops trusting an issuer:
 
-- Vô hiệu hóa trust profile hoặc chuyển trạng thái sang disabled.
-- Ngừng chấp nhận token mới từ issuer đó.
-- Xử lý cache validator và JWKS để không tiếp tục xác minh token ngoài policy.
-- Thu hồi/đánh giá session, grant và token đã phát hành theo mức độ sự cố.
-- Xử lý account linking phụ thuộc issuer đó.
-- Kiểm tra audit để xác định principal hoặc tenant bị ảnh hưởng.
+- Disable the trust profile or transition its status to disabled.
+- Stop accepting new tokens from that issuer.
+- Update validator and JWKS caches so out-of-policy tokens are no longer verified.
+- Revoke/assess issued sessions, grants, and tokens based on incident severity.
+- Handle account links depending on that issuer.
+- Review audits to identify affected principals or tenants.
 
-Không xóa lịch sử issuer khỏi audit vì cần giữ khả năng điều tra các quyết định trước đó.
+Never delete the issuer's history from audits, as investigators need to trace prior decisions.
 
-## 13. Tình huống thực tế
+## 13. Real-world scenarios
 
-### Tình huống A — Hai issuer có cùng sub
+### Scenario A — Two issuers share the same sub
 
-Corporate và Partner đều phát hành sub=user-42. Ứng dụng dùng sub làm khóa tài khoản và vô tình gộp hai người dùng thành một.
+Corporate and Partner both issue `sub=user-42`. The application uses `sub` as the account key and accidentally merges two distinct users into one.
 
-**Bài học:** định danh principal bằng cặp issuer và subject; account linking cần quy trình xác minh riêng.
+**Lesson:** identify principals by the issuer and subject pair; account linking requires a dedicated verification workflow.
 
-### Tình huống B — kid trùng giữa hai JWKS
+### Scenario B — Duplicate kid across two JWKS
 
-Hai issuer cùng dùng kid=key-01. Validator tìm trong một cache toàn cục và lấy public key của issuer sai.
+Two issuers both use `kid=key-01`. The validator looks up keys in a global cache and retrieves the wrong issuer's public key.
 
-**Bài học:** phân vùng JWKS/cache theo issuer; không fallback sang key của issuer khác.
+**Lesson:** partition JWKS/caches by issuer; never fall back to another issuer's keys.
 
-### Tình huống C — Token tự chỉ định JWKS URL
+### Scenario C — Token specifies its own JWKS URL
 
-API đọc jku trong JOSE header rồi tải khóa từ URL do token cung cấp. Kẻ tấn công kiểm soát URL và phát hành token bằng khóa riêng của họ.
+The API reads `jku` from the JOSE header and fetches keys from the token-provided URL. An attacker controls that URL and issues tokens using their own private key.
 
-**Bài học:** JWKS/discovery phải được gắn với trust profile đã quản trị; không fetch URL tùy ý từ token.
+**Lesson:** JWKS/discovery must be bound to governed trust profiles; never fetch arbitrary URLs from tokens.
 
-### Tình huống D — Issuer hợp lệ nhưng audience sai
+### Scenario D — Valid issuer, wrong audience
 
-Billing API tin Corporate issuer. Một ID Token hoặc access token dành cho HR API được gửi tới Billing API và chữ ký hợp lệ.
+Billing API trusts the Corporate issuer. An ID Token or an access token intended for the HR API is sent to Billing API with a valid signature.
 
-**Bài học:** trust issuer không đồng nghĩa chấp nhận mọi token của issuer; phải kiểm tra audience và token profile.
+**Lesson:** trusting an issuer does not mean accepting all tokens from that issuer; verify audience and token profile.
 
-### Tình huống E — Group admin được ánh xạ thành quyền quản trị API
+### Scenario E — admin group mapped to API admin permissions
 
-Partner gửi roles=[admin]. Mapping chung tự động chuyển admin thành system.admin dù role đó chỉ có nghĩa quản trị danh bạ ở Partner.
+Partner sends `roles=[admin]`. A generic mapping automatically turns `admin` into `system.admin` even though that role only meant directory administration at Partner.
 
-**Bài học:** mapping role/group theo từng issuer và allowlist giá trị; không dùng tên role có vẻ giống nhau làm ngữ nghĩa tương đương.
+**Lesson:** map roles/groups per issuer using value allowlists; never treat look-alike role names as semantically equivalent.
 
-### Tình huống F — Issuer đổi JWKS URI
+### Scenario F — Issuer changes JWKS URI
 
-Một thay đổi discovery làm jwks_uri trỏ tới endpoint khác. Validator tự động chấp nhận mà không kiểm tra metadata/issuer và quy trình thay đổi.
+A discovery change points `jwks_uri` to a different endpoint. The validator automatically accepts it without checking metadata/issuer or change controls.
 
-**Bài học:** discovery phải gắn với issuer đã cấu hình; thay đổi endpoint khóa là thay đổi trust boundary cần kiểm soát và audit.
+**Lesson:** discovery must be bound to configured issuers; changing key endpoints is a trust boundary change requiring control and auditing.
 
-### Tình huống G — Issuer staging được thêm nhầm vào production
+### Scenario G — Staging issuer accidentally added to production
 
-Trust registry production chứa issuer staging. Token thử nghiệm được ký hợp lệ và gọi API production.
+The production trust registry contains a staging issuer. Test tokens are validly signed and used to call production APIs.
 
-**Bài học:** tách cấu hình, khóa, audience và registry giữa các môi trường; kiểm tra deployment policy.
+**Lesson:** separate configs, keys, audiences, and registries across environments; enforce deployment policy checks.
 
-## 14. Checklist cấu hình nhiều issuer
+## 14. Multi-issuer configuration checklist
 
 ### Trust registry
 
-- [ ] Mỗi issuer được đăng ký rõ ràng và có owner.
-- [ ] Issuer identifier được so khớp chính xác theo profile.
-- [ ] Không chấp nhận issuer tự khai báo ngoài allowlist.
-- [ ] Discovery URL/JWKS URI đến từ cấu hình được quản trị.
-- [ ] Discovery metadata issuer khớp issuer đã cấu hình.
-- [ ] Cấu hình production/staging/development được tách biệt.
-- [ ] Thay đổi trust profile có review, audit và rollback.
+- [ ] Every issuer is explicitly registered and has an owner.
+- [ ] Issuer identifiers are matched exactly per profile.
+- [ ] Never accept self-asserted issuers outside the allowlist.
+- [ ] Discovery URLs/JWKS URIs come from governed configuration.
+- [ ] Discovery metadata `issuer` matches the configured issuer.
+- [ ] Production/staging/development configurations are separated.
+- [ ] Trust profile changes undergo review, audit, and rollback capability.
 
-### Key và thuật toán
+### Keys and algorithms
 
-- [ ] JWKS và cache được phân vùng theo issuer.
-- [ ] kid chỉ được tìm trong JWKS của issuer đã chọn.
-- [ ] Kiểm tra kty, use, key_ops, alg và chất lượng khóa.
-- [ ] Algorithm allowlist được cấu hình riêng cho issuer.
-- [ ] Không chấp nhận none hoặc algorithm confusion.
-- [ ] Không fallback sang khóa của issuer khác.
-- [ ] Unknown kid refresh có rate limit và single-flight.
-- [ ] Có quy trình rotation bình thường và xử lý compromise khẩn cấp.
+- [ ] JWKS and caches are partitioned by issuer.
+- [ ] `kid` is searched only within the selected issuer's JWKS.
+- [ ] Verify `kty`, `use`, `key_ops`, `alg`, and key strength.
+- [ ] Algorithm allowlists are configured per issuer.
+- [ ] Reject `none` and prevent algorithm confusion.
+- [ ] Never fall back to keys of another issuer.
+- [ ] Unknown `kid` refreshes are rate-limited and single-flight.
+- [ ] Maintain procedures for normal rotation and emergency compromise handling.
 
-### Token profile và claims
+### Token profile and claims
 
-- [ ] Kiểm tra issuer sau khi xác minh chữ ký.
-- [ ] Audience/resource khớp API đích.
-- [ ] Phân biệt access token, ID Token, logout token và token nội bộ.
-- [ ] Kiểm tra exp, nbf, iat và các claim bắt buộc.
-- [ ] Schema claims được định nghĩa theo từng issuer.
-- [ ] Subject được namespace theo issuer.
-- [ ] Tenant mapping được xác minh, không lấy tùy ý từ request.
-- [ ] Role/group/scope mapping dùng allowlist, không nâng quyền ngầm.
+- [ ] Verify issuer after signature verification.
+- [ ] Audience/resource matches the target API.
+- [ ] Distinguish access tokens, ID Tokens, logout tokens, and internal tokens.
+- [ ] Check `exp`, `nbf`, `iat`, and mandatory claims.
+- [ ] Claim schemas are defined per issuer.
+- [ ] Subjects are namespaced by issuer.
+- [ ] Tenant mapping is verified, not taken arbitrarily from requests.
+- [ ] Role/group/scope mappings use allowlists without implicit escalation.
 
-### Vận hành và kiểm thử
+### Operations and testing
 
-- [ ] Không fetch jku/x5u hoặc discovery URL tùy ý từ token.
-- [ ] Chống SSRF khi tải metadata/JWKS.
-- [ ] Có timeout, response-size limit và redirect policy.
-- [ ] Có metrics theo issuer mà không ghi raw token.
-- [ ] Có quy trình disable issuer và xử lý token/session liên quan.
-- [ ] Có test cross-issuer, same-sub, same-kid, wrong-audience và wrong-type.
-- [ ] Có test mapping claims, tenant isolation và account linking.
+- [ ] Never fetch `jku`/`x5u` or discovery URLs arbitrarily from tokens.
+- [ ] Prevent SSRF when fetching metadata/JWKS.
+- [ ] Enforce timeouts, response-size limits, and redirect policies.
+- [ ] Emit per-issuer metrics without logging raw tokens.
+- [ ] Maintain a procedure to disable an issuer and handle related tokens/sessions.
+- [ ] Include tests for cross-issuer, same-`sub`, same-`kid`, wrong-audience, and wrong-type scenarios.
+- [ ] Include tests for claim mapping, tenant isolation, and account linking.
 
-## 15. Kiểm thử bảo mật nhiều issuer
+## 15. Multi-issuer security testing
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Token từ issuer nằm trong allowlist, chữ ký và profile hợp lệ | Được tiếp tục kiểm tra quyền |
-| Token có issuer không được đăng ký | Từ chối |
-| Issuer chỉ khác chữ hoa/thường hoặc cách chuẩn hóa URL | Từ chối nếu không khớp issuer identifier đã cấu hình |
-| Hai issuer có cùng kid | Mỗi token chỉ tra khóa trong JWKS của issuer tương ứng |
-| Token issuer A ký bằng khóa issuer B | Từ chối; không fallback |
-| Token có jku trỏ tới host attacker | Không thực hiện fetch |
-| Discovery metadata trả issuer khác giá trị cấu hình | Từ chối metadata |
-| Unknown kid liên tục được gửi | Refresh bị rate limit; token không hợp lệ bị từ chối |
-| alg không nằm trong allowlist của issuer | Từ chối |
-| Token hợp lệ nhưng aud sai | Từ chối |
-| ID Token được dùng như access token | Từ chối |
-| Hai issuer phát hành cùng sub | Tạo hai principal riêng |
-| Claim group không nằm trong mapping allowlist | Không cấp permission |
-| Tenant claim không ánh xạ hoặc không thuộc subject | Từ chối |
-| Issuer bị disable | Token từ issuer đó bị từ chối theo policy |
-| JWKS rotation bình thường | Key mới được nhận; key cũ được giữ theo thời gian chuyển tiếp |
-| Key bị compromise | Khóa bị chặn theo incident policy, không tiếp tục stale-cache |
-| Cấu hình staging bị đưa vào production | Deployment/policy check phát hiện và từ chối |
+| Token from allowlisted issuer with valid signature and profile | Proceeds to permission checks |
+| Token with unregistered issuer | Reject |
+| Issuer differing only in case or URL normalization | Reject if it does not match configured issuer identifier |
+| Two issuers sharing the same `kid` | Each token resolves keys only within its corresponding issuer's JWKS |
+| Issuer A token signed with Issuer B's key | Reject; no fallback |
+| Token with `jku` pointing to attacker host | Fetch not executed |
+| Discovery metadata returns an issuer differing from config | Reject metadata |
+| Continuous requests with unknown `kid` | Refresh is rate-limited; invalid tokens rejected |
+| `alg` not on issuer's allowlist | Reject |
+| Valid token with wrong `aud` | Reject |
+| ID Token used as access token | Reject |
+| Two issuers issuing the same `sub` | Creates two distinct principals |
+| Group claim not in mapping allowlist | Permission not granted |
+| Tenant claim unmapped or not belonging to subject | Reject |
+| Issuer disabled | Tokens from that issuer rejected per policy |
+| Normal JWKS rotation | New key accepted; old key retained during transition window |
+| Compromised key | Key blocked per incident policy; no continued stale-caching |
+| Staging config pushed to production | Deployment/policy check detects and rejects |
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| Chữ ký hợp lệ có đủ để chấp nhận JWT từ một issuer bất kỳ không? | **Không.** Issuer phải nằm trong trust registry và token phải khớp profile của resource server. |
-| Có thể dùng iss chưa xác minh để chọn trust profile không? | **Có, nhưng chỉ làm lookup chính xác trong allowlist đã cấu hình.** Không dùng nó để fetch URL tùy ý hoặc cấp quyền. |
-| Hai issuer có thể cùng dùng kid không? | **Có.** kid chỉ có ý nghĩa trong JWKS/ngữ cảnh issuer tương ứng. |
-| Có nên thử khóa của tất cả issuer nếu chữ ký không hợp lệ? | **Không.** Không fallback sang miền khóa khác. |
-| Token có thể tự chỉ định jku để API tải public key không? | **Không theo mặc định an toàn.** Nguồn khóa phải được gắn với trust profile đã quản trị. |
-| Issuer nằm trong allowlist có nghĩa mọi token của issuer đều hợp lệ cho API? | **Không.** Cần kiểm tra audience, loại token, thời hạn, thuật toán và schema. |
-| ID Token có thể dùng thay access token để gọi API không? | **Không.** Hai loại token có mục đích và profile khác nhau. |
-| Có thể dùng sub đơn lẻ làm định danh toàn cục giữa nhiều issuer không? | **Không.** Dùng issuer namespace cùng subject. |
-| Có nên ánh xạ mọi group tên admin thành system.admin? | **Không.** Mapping phải tường minh theo issuer và allowlist giá trị. |
-| Tenant có luôn suy ra được từ issuer không? | **Không.** Một issuer có thể phục vụ nhiều tenant; cần claim/policy mapping rõ ràng. |
+| Is a valid signature sufficient to accept a JWT from any issuer? | **No.** The issuer must be in the trust registry and the token must match the resource server's profile. |
+| Can unverified `iss` be used to pick a trust profile? | **Yes, but strictly as an exact lookup into a configured allowlist.** Never use it to fetch arbitrary URLs or grant permissions. |
+| Can two issuers use the same `kid`? | **Yes.** `kid` only has meaning within the corresponding JWKS/issuer context. |
+| Should you try keys from all issuers if a signature fails? | **No.** Never fall back to another key domain. |
+| Can a token specify `jku` for the API to download its public key? | **No under secure defaults.** Key sources must be bound to governed trust profiles. |
+| Does an allowlisted issuer mean all of its tokens are valid for the API? | **No.** Audience, token type, expiration, algorithm, and schema must all be verified. |
+| Can an ID Token be used instead of an access token to call an API? | **No.** The two token types have different purposes and profiles. |
+| Can bare `sub` be used as a global identifier across multiple issuers? | **No.** Use the issuer namespace alongside the subject. |
+| Should every group named `admin` map to `system.admin`? | **No.** Mappings must be explicit per issuer using value allowlists. |
+| Can tenant always be inferred from the issuer? | **No.** One issuer can serve multiple tenants; explicit claim/policy mapping is required. |
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-- Mỗi issuer là một miền tin cậy riêng với trust profile, JWKS, thuật toán, audience, token profile và claim mapping riêng.
-- Giá trị iss chưa xác minh chỉ được dùng để tra cứu chính xác trong allowlist; sau khi xác minh chữ ký phải kiểm tra iss khớp profile.
-- Không fetch discovery/JWKS từ URL tùy ý trong token; kiểm soát SSRF và xác minh metadata issuer.
-- kid không phải định danh toàn cục; phân vùng khóa và cache theo issuer, không fallback sang khóa của issuer khác.
-- Thuật toán phải nằm trong allowlist cấu hình ngoài token; không để alg tự quyết định chính sách xác minh.
-- Trust issuer không đồng nghĩa chấp nhận mọi token: audience, token type, thời hạn và schema đều phải hợp lệ.
-- Định danh principal bằng issuer và subject; không tự gộp tài khoản theo sub hoặc email.
-- Ánh xạ group, role, scope và tenant theo từng issuer bằng allowlist; không nâng quyền ngầm.
-- Bảo vệ trust registry như một phần của security boundary; thay đổi issuer/JWKS/mapping phải có review, audit và rollback.
-- Kiểm thử cross-issuer, same-kid, same-sub, wrong-audience, key rotation, SSRF và claim mapping trước khi đưa vào production.
+- Each issuer is a separate trust domain with its own trust profile, JWKS, algorithms, audiences, token profiles, and claim mappings.
+- Unverified `iss` values may only be used for exact allowlist lookups; after signature verification, confirm `iss` matches the profile.
+- Never fetch discovery/JWKS from arbitrary URLs in tokens; prevent SSRF and verify metadata issuers.
+- `kid` is not a global identifier; partition keys and caches by issuer and never fall back to another issuer's keys.
+- Algorithms must be in an allowlist configured outside the token; never let `alg` dictate verification policy.
+- Trusting an issuer does not mean accepting every token: audience, token type, expiration, and schema must all be valid.
+- Identify principals by issuer and subject; never auto-merge accounts by `sub` or email.
+- Map groups, roles, scopes, and tenants per issuer using allowlists; never grant implicit privilege escalation.
+- Protect the trust registry as part of the security boundary; changes to issuers/JWKS/mappings must have review, audit, and rollback.
+- Test cross-issuer, same-`kid`, same-`sub`, wrong-audience, key rotation, SSRF, and claim mapping before going to production.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and references
 
 - [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)

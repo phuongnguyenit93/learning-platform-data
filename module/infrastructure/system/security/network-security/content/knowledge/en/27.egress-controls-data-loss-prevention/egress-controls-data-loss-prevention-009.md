@@ -1,41 +1,41 @@
-# Phân tách đường đi quản trị và đường đi dữ liệu: kiến trúc mạng an toàn, giảm di chuyển ngang và thất thoát dữ liệu
+# Separating Management Paths and Data Paths: Secure Network Architecture, Reducing Lateral Movement, and Preventing Data Loss
 
-Hãy hình dung một hệ thống thương mại điện tử có các API tiếp nhận đơn hàng, database xử lý giao dịch và những máy chủ do đội vận hành điều khiển qua SSH, API quản trị hoặc giao diện điều khiển cloud. **Dữ liệu giao dịch** cần đi giữa các dịch vụ nghiệp vụ; trong khi đó, **lệnh quản trị** có thể thay đổi route, mở firewall, đọc log, sao lưu dữ liệu, cấp tài khoản hoặc tắt một máy chủ. Nếu hai loại lưu lượng dùng cùng đường truy cập, cùng mạng tin cậy và cùng các quyền mạng rộng, một ứng dụng web bị xâm nhập có thể trở thành điểm khởi đầu để tiếp cận giao diện quản trị, thay đổi chính sách egress hoặc tạo đường truyền dữ liệu trái phép.
+Imagine an e-commerce system with APIs receiving orders, a database processing transactions, and servers operated by the operations team via SSH, administrative APIs, or cloud consoles. **Transaction data** must travel between business services; meanwhile, **administrative commands** can change routes, open firewalls, read logs, back up data, provision accounts, or shut down a server. If both types of traffic share the same access path, the same trust network, and the same broad network permissions, a compromised web application can become the starting point to reach management interfaces, alter egress policies, or establish unauthorized data transfer paths.
 
-**Phân tách đường đi quản trị và đường đi dữ liệu** là thiết kế các **vùng tin cậy, tuyến kết nối, điểm thực thi chính sách và danh tính** sao cho lưu lượng quản trị có đường truy cập được kiểm soát độc lập với lưu lượng xử lý dữ liệu của ứng dụng. Cách ly có thể được thực hiện bằng **mạng vật lý, VLAN, VRF, firewall, private endpoints, bastion/PAM, VPN/ZTNA, workload identity và chính sách truy cập theo ứng dụng**. Mức độ cách ly phụ thuộc threat model: phân tách logic có thể đủ cho một số hệ thống; hạ tầng có yêu cầu đặc biệt có thể cần **out-of-band management** dùng thiết bị/mạng độc lập.
+**Separating management paths and data paths** means designing **trust zones, connectivity routes, policy enforcement points, and identities** so that administrative traffic has an access path controlled independently from the application's data-processing traffic. Isolation can be implemented using **physical networks, VLANs, VRFs, firewalls, private endpoints, bastions/PAM, VPN/ZTNA, workload identities, and application-level access policies**. The degree of isolation depends on the threat model: logical separation may suffice for some systems; infrastructure with special requirements may need **out-of-band management** using independent hardware/networks.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, bài thuộc chương **Kiểm soát egress và chống thất thoát dữ liệu**. Chủ đề kết nối phân đoạn mạng, firewall, VPN, NAC, DNS, IDS/IPS, bảo mật cloud, container, Kubernetes, TLS/mTLS và Zero Trust. Trọng tâm không chỉ là “đặt SSH ở subnet khác”, mà là **chứng minh dữ liệu nghiệp vụ không có đường tự do tới giao diện quản trị, quản trị viên không dùng kênh không kiểm soát để truyền dữ liệu, và mọi ngoại lệ đều có chủ sở hữu, danh tính, thời hạn cùng bằng chứng kiểm thử**.
+In the **SECURITY_NETWORK_SECURITY** module, this lesson belongs to the **Egress Controls and Data Loss Prevention** chapter. The topic connects network segmentation, firewalls, VPN, NAC, DNS, IDS/IPS, cloud security, containers, Kubernetes, TLS/mTLS, and Zero Trust. The focus is not merely "putting SSH in another subnet", but **proving that business data has no open path to management interfaces, administrators do not use uncontrolled channels to transfer data, and every exception has an owner, identity, expiration, and test evidence**.
 
-> **Nguyên tắc thiết kế:** Tách đường đi là điều kiện cần để giảm blast radius, nhưng **khác subnet hoặc VLAN không tự tạo ra một ranh giới bảo mật** nếu routing/firewall, identity, quyền quản trị hay các đường dự phòng vẫn cho phép vượt qua. Ngược lại, “quản trị” không tự là traffic an toàn: console, backup, log, API cloud và phiên hỗ trợ kỹ thuật đều có thể mang dữ liệu nhạy cảm ra ngoài nếu không được giám sát.
+> **Design principle:** Path separation is a necessary condition to reduce blast radius, but **different subnets or VLANs do not automatically create a security boundary** if routing/firewalls, identities, administrative permissions, or backup paths still allow crossing. Conversely, "management" is not automatically safe traffic: consoles, backups, logs, cloud APIs, and technical support sessions can all carry sensitive data outward if left unmonitored.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **data plane, control plane, management plane** và nhận ra chỗ chúng có thể cùng dùng hạ tầng.
-2. Phân loại **application data, admin commands, orchestration control, telemetry, backup và break-glass traffic** theo ranh giới tin cậy.
-3. So sánh **in-band management** với **out-of-band (OOB) management**; xác định tình huống cần tách vật lý và giới hạn của từng mô hình.
-4. Lập sơ đồ **trust zones, VLAN, VRF, subnets, routes, security groups và firewall rules** cho một hệ thống thực tế.
-5. Thiết kế đường quản trị qua **bastion/PAM/ZTNA, MFA, device posture, just-in-time access và session audit**.
-6. Phân tích rủi ro **BMC/iDRAC/iLO, hypervisor, storage consoles, cloud control APIs, Kubernetes API server, kubelet và CNI**.
-7. Ngăn **workload/data network tiếp cận management endpoints** qua đường trực tiếp, NAT, peering, VPN, dual-stack hoặc một đường dự phòng không kiểm soát.
-8. Bảo vệ các luồng **DNS, NTP, PKI, logging, secrets, monitoring, backups** mà không mở mạng quá mức.
-9. Kết hợp phân tách đường với **egress filtering, DLP, identity-aware authorization và observability**.
-10. Thiết kế **high availability, fail-closed/break-glass, change management, negative tests, incident runbook** mà vẫn duy trì khả năng vận hành.
+1. Distinguish **data plane, control plane, and management plane** and recognize where they may share infrastructure.
+2. Classify **application data, admin commands, orchestration control, telemetry, backups, and break-glass traffic** by trust boundary.
+3. Compare **in-band management** with **out-of-band (OOB) management**; identify when physical separation is needed and the limits of each model.
+4. Diagram **trust zones, VLANs, VRFs, subnets, routes, security groups, and firewall rules** for a real-world system.
+5. Design administrative paths through **bastion/PAM/ZTNA, MFA, device posture, just-in-time access, and session audit**.
+6. Analyze risks across **BMC/iDRAC/iLO, hypervisors, storage consoles, cloud control APIs, Kubernetes API server, kubelet, and CNI**.
+7. Prevent **workload/data networks from reaching management endpoints** via direct paths, NAT, peering, VPN, dual-stack, or an uncontrolled backup path.
+8. Protect **DNS, NTP, PKI, logging, secrets, monitoring, and backup** flows without over-opening the network.
+9. Combine path separation with **egress filtering, DLP, identity-aware authorization, and observability**.
+10. Design **high availability, fail-closed/break-glass, change management, negative tests, and incident runbooks** while maintaining operability.
 
-## 2. Data plane, control plane và management plane: ba khái niệm khác nhau
+## 2. Data Plane, Control Plane, and Management Plane: Three Distinct Concepts
 
-Ba thuật ngữ thường bị dùng lẫn nhau, nhưng chúng trả lời những câu hỏi khác nhau:
+The three terms are often used interchangeably, yet they answer different questions:
 
-| Plane | Nhiệm vụ chính | Ví dụ |
+| Plane | Primary Responsibility | Examples |
 |---|---|---|
-| **Data plane** | Chuyển tiếp gói hoặc xử lý dữ liệu đang phục vụ workload/người dùng | API request, SQL, application payload, packet forwarding, storage I/O |
-| **Control plane** | Quyết định/điều phối trạng thái hệ thống để data plane hoạt động | Routing protocols, Kubernetes scheduler/controllers, SDN controllers, service discovery/config |
-| **Management plane** | Quản trị, cấu hình, cập nhật, vận hành và giám sát hạ tầng | SSH/API admin, cloud console/API, BMC, hypervisor manager, switch/firewall configuration, PAM |
+| **Data plane** | Forward packets or process data serving workloads/users | API requests, SQL, application payloads, packet forwarding, storage I/O |
+| **Control plane** | Decide/orchestrate system state so the data plane can operate | Routing protocols, Kubernetes scheduler/controllers, SDN controllers, service discovery/config |
+| **Management plane** | Administer, configure, update, operate, and monitor infrastructure | Admin SSH/API, cloud console/API, BMC, hypervisor manager, switch/firewall configuration, PAM |
 
-Một hệ thống thực có thể đặt nhiều chức năng trên **cùng node, NIC, mạng hoặc API**. Ví dụ một Kubernetes API server phục vụ thao tác của administrator và controller, nên có thể xuất hiện ở cả **control** và **management workflows**; phân loại theo **mục đích flow và quyền được thực thi**, không theo một nhãn tuyệt đối.
+A real system may place multiple functions on the **same node, NIC, network, or API**. For example, a Kubernetes API server serves both administrator operations and controller operations, so it may appear in both **control** and **management workflows**; classify according to **flow purpose and enforced permissions**, not a rigid label.
 
-### Minh họa chức năng
+### Functional Illustration
 
 ~~~text
           MANAGEMENT PLANE
@@ -52,24 +52,24 @@ Một hệ thống thực có thể đặt nhiều chức năng trên **cùng no
        Client --> App --> Database
 ~~~
 
-**Một thay đổi từ management plane có thể ảnh hưởng đến toàn bộ data plane**: ví dụ sửa route 0.0.0.0/0, thay ACL hoặc cấp quyền đọc database. Do đó các cổng quản trị cần **mức bảo vệ mạnh hơn một cổng nghiệp vụ thông thường**, chứ không chỉ chuyển từ TCP/22 sang một số cổng khác.
+**A change from the management plane can affect the entire data plane**: for example modifying the `0.0.0.0/0` route, changing ACLs, or granting database read permissions. Therefore administrative ports require **stronger protection than ordinary business ports**, not simply moving from TCP/22 to another port number.
 
-## 3. “Đường đi” gồm nhiều thứ hơn dây cáp và CIDR
+## 3. A "Path" Includes More Than Cables and CIDRs
 
-Trong bài này, một **đường đi truy cập** bao gồm:
+In this lesson, an **access path** comprises:
 
-1. **Principal/source:** user, workload, thiết bị, service account hoặc agent nào tạo kết nối.
-2. **Entry point:** ZTNA broker, VPN, bastion, gateway, load balancer, proxy hay trực tiếp.
-3. **Network path:** NIC, subnet, VLAN, VRF, route, peering, tunnel, firewall và NAT.
-4. **Destination/asset:** server, switch, firewall, BMC, database, cloud API, Kubernetes API hoặc storage.
-5. **Transport/application protocol:** TCP/22 SSH, TCP/443 HTTPS API, TCP/3389 RDP, SNMP, gRPC, SQL, TLS, v.v.
+1. **Principal/source:** which user, workload, device, service account, or agent initiates the connection.
+2. **Entry point:** ZTNA broker, VPN, bastion, gateway, load balancer, proxy, or direct.
+3. **Network path:** NIC, subnet, VLAN, VRF, route, peering, tunnel, firewall, and NAT.
+4. **Destination/asset:** server, switch, firewall, BMC, database, cloud API, Kubernetes API, or storage.
+5. **Transport/application protocol:** TCP/22 SSH, TCP/443 HTTPS API, TCP/3389 RDP, SNMP, gRPC, SQL, TLS, etc.
 6. **Authentication/authorization:** MFA, mTLS, SSH certificate, PAM, RBAC, API scopes, database roles.
-7. **Data exchanged:** commands, secrets, payload nghiệp vụ, logs, backups, telemetry hay configuration.
-8. **Control and evidence:** allow/deny decision, session recording, audit event, anomaly alert và revocation.
+7. **Data exchanged:** commands, secrets, business payloads, logs, backups, telemetry, or configuration.
+8. **Control and evidence:** allow/deny decisions, session recording, audit events, anomaly alerts, and revocation.
 
-Hai subnet tách nhau mà có route **any-to-any** giữa chúng vẫn có thể tạo cùng một đường tin cậy rộng. Một VPN riêng nhưng cùng một tài khoản admin chia sẻ với tất cả ứng dụng cũng không đạt nguyên tắc least privilege.
+Two separated subnets with **any-to-any** routing between them can still form the same broad trust path. A dedicated VPN with a single admin account shared across all applications also fails the principle of least privilege.
 
-### Nguyên lý kiểm soát
+### Control Principle
 
 ~~~text
 User/Workload
@@ -90,31 +90,31 @@ Target verifies peer + operation rights
 Audit event / session / data movement
 ~~~
 
-**Đường được định tuyến không đồng nghĩa được cấp quyền.** Một cổng TCP mở không chứng minh endpoint ở đó đã xác thực caller hay hạn quyền câu lệnh.
+**A routable path does not mean authorized.** An open TCP port does not prove the endpoint there authenticates the caller or restricts commands.
 
-## 4. Vì sao phải phân tách: threat model và blast radius
+## 4. Why Separate: Threat Model and Blast Radius
 
-Hãy giả định một API public bị xâm nhập. Nếu mạng ứng dụng có route tới **switch management, hypervisor, BMC hoặc cloud credential endpoint**, tác nhân có thể tìm cách chuyển từ quyền trên application sang quyền quản trị hạ tầng. Mặt khác, nếu quản trị viên có khả năng copy data trực tiếp ra Internet qua máy bastion không có kiểm soát, chính đường quản trị trở thành kênh xuất dữ liệu ngoài chính sách DLP.
+Suppose a public API is compromised. If the application network has a route to **switch management, hypervisors, BMCs, or cloud credential endpoints**, the actor can attempt to pivot from application permissions to infrastructure administration permissions. On the other hand, if administrators can copy data directly to the Internet via an uncontrolled bastion host, the management path itself becomes a data exfiltration channel outside DLP policy.
 
-| Kịch bản | Điểm yếu nếu trộn đường đi | Mục tiêu phân tách |
+| Scenario | Weakness if Paths Are Mixed | Separation Goal |
 |---|---|---|
-| **Web API bị compromise** | App subnet gọi trực tiếp SSH/BMC/admin API | Chặn app→management, tách identity và endpoints |
-| **Ransomware ở laptop admin** | Máy admin có route mọi server và storage | ZTNA/PAM/MFA/JIT, admin workstation chuyên dụng |
-| **Credential admin bị lộ** | Một key dùng trên nhiều thiết bị | Individual identities, short-lived credentials, per-asset authorization |
-| **Admin console public** | Internet có đường tới control-plane API | Private access paths, source restrictions, authentication |
-| **Malicious backup/export** | Backup traffic đi cùng public egress | Dedicated backup endpoints, encryption, RBAC, DLP/audit |
-| **Route hoặc SG bị sửa sai** | Management traffic đi qua data Internet gateway | VRF/route guardrails, change review, monitoring |
-| **Workload gửi dữ liệu qua SSH tunnel** | Outbound SSH từ app subnet tới mọi IP | Block unapproved admin protocols and proxy bypass |
-| **Data-plane DDoS** | Cùng NIC/queue bị nghẽn, mất khả năng quản trị | OOB hoặc dedicated capacity/path khi cần |
-| **Monitoring/log agent bị chiếm quyền** | Telemetry path có quyền tới nhiều hệ thống | Constrain collection APIs, one-way ingestion và privilege |
+| **Compromised web API** | App subnet directly calls SSH/BMC/admin API | Block app→management, separate identities and endpoints |
+| **Ransomware on admin laptop** | Admin machine has routes to every server and storage | ZTNA/PAM/MFA/JIT, dedicated admin workstation |
+| **Exposed admin credential** | One key works across many devices | Individual identities, short-lived credentials, per-asset authorization |
+| **Public admin console** | Internet has path to control-plane API | Private access paths, source restrictions, authentication |
+| **Malicious backup/export** | Backup traffic shares public egress | Dedicated backup endpoints, encryption, RBAC, DLP/audit |
+| **Misconfigured route or SG** | Management traffic exits through data Internet gateway | VRF/route guardrails, change review, monitoring |
+| **Workload sends data via SSH tunnel** | Outbound SSH from app subnet to any IP | Block unapproved admin protocols and proxy bypass |
+| **Data-plane DDoS** | Shared NIC/queue saturated, losing management reachability | OOB or dedicated capacity/path when needed |
+| **Hijacked monitoring/log agent** | Telemetry path has broad access to many systems | Constrain collection APIs, one-way ingestion, and privilege |
 
-**Không coi management plane “sạch” theo mặc định.** Nó có quyền cao hơn và có thể bị tấn công từ laptop admin, CI/CD, vendor access, token/cloud IAM hoặc phần mềm quản trị.
+**Do not assume the management plane is inherently "clean".** It holds higher privileges and can be attacked from admin laptops, CI/CD, vendor access, cloud IAM tokens, or management software.
 
-## 5. In-band management và out-of-band management
+## 5. In-Band Management and Out-of-Band Management
 
-**In-band management** dùng chung một phần hạ tầng mạng với dữ liệu ứng dụng. Nó vẫn có thể phân tách về **VLAN/VRF/firewall và IAM**, nhưng thường chia sẻ ít nhất một tập NIC, switch, tuyến hoặc băng thông.
+**In-band management** shares part of the network infrastructure with application data. It can still be separated by **VLAN/VRF/firewall and IAM**, but usually shares at least a set of NICs, switches, links, or bandwidth.
 
-**Out-of-band management (OOB)** dùng **đường mạng/thiết bị riêng** dành cho quản trị, có thể hoạt động khi data network bị lỗi. Một OOB đáng tin có thể bao gồm management switch, dedicated NIC/BMC, console server, bảo vệ bằng firewall, AAA và đường khôi phục.
+**Out-of-band management (OOB)** uses a **separate network path/hardware** dedicated to administration, capable of operating when the data network fails. A reliable OOB design may include a management switch, dedicated NIC/BMC, console server, protected by firewall, AAA, and recovery paths.
 
 ~~~text
 IN-BAND
@@ -137,35 +137,35 @@ Admin / Break-glass
 Data network uses independent production ports.
 ~~~
 
-### So sánh
+### Comparison
 
-| Tiêu chí | In-band được phân đoạn | OOB có hạ tầng độc lập |
+| Criterion | Segmented In-Band | OOB with Independent Infrastructure |
 |---|---|---|
-| **Chi phí/độ phức tạp** | Thường thấp hơn | Thường cao hơn, cần thiết bị và vận hành riêng |
-| **Khả năng phục hồi khi data network lỗi** | Có thể bị ảnh hưởng do phần chia sẻ | Tốt hơn nếu tách đúng và không chung failure domain |
-| **Ranh giới bảo mật** | Phụ thuộc routing, VLAN/VRF, firewall, IAM | Thêm đường vật lý riêng nhưng vẫn cần firewall/IAM |
-| **Rủi ro chung switch/NIC** | Có thể còn | Giảm nếu đã tách thiết bị/cấp nguồn/path |
-| **BMC/console reachability** | Có thể chạy trên mgmt VLAN | Thường hợp lý cho dedicated OOB |
-| **Giám sát và vận hành** | Cần kiểm soát policy drift | Cần quản lý credentials, vật lý, HA của OOB |
+| **Cost/complexity** | Usually lower | Usually higher, requires separate hardware and operations |
+| **Resilience during data network failure** | May be impacted via shared components | Better if properly separated with no shared failure domain |
+| **Security boundary** | Depends on routing, VLAN/VRF, firewall, IAM | Adds separate physical path, still needs firewall/IAM |
+| **Shared switch/NIC risk** | May remain | Reduced if switches/power/paths are separated |
+| **BMC/console reachability** | Can run on mgmt VLAN | Usually sensible on dedicated OOB |
+| **Monitoring and operations** | Must control policy drift | Must manage credentials, physical access, and OOB HA |
 
-**OOB không đồng nghĩa “cắm cổng BMC là xong”.** Nếu OOB gateway được public, BMC dùng default password hoặc admin VPN có full mesh route, ranh giới bảo mật vẫn có thể bị phá vỡ. “Separate NIC” cũng chưa chắc là **separate switch, power và route domain**.
+**OOB does not mean "just plug in the BMC port and done".** If the OOB gateway is public, BMCs use default passwords, or the admin VPN has full mesh routes, the security boundary can still be broken. "Separate NIC" also does not guarantee **separate switch, power, and route domain**.
 
-## 6. Phân tách logic: VLAN, subnet, VRF và firewall
+## 6. Logical Separation: VLAN, Subnet, VRF, and Firewall
 
-Các cơ chế thường dùng có vai trò khác nhau:
+Common mechanisms serve different roles:
 
-| Cơ chế | Làm được | Không tự bảo đảm |
+| Mechanism | What It Does | What It Does Not Guarantee |
 |---|---|---|
-| **VLAN** | Tách miền L2/broadcast theo cấu hình switch | Mọi traffic L3 giữa VLAN bị cấm |
-| **Subnet/CIDR** | Xác định miền địa chỉ IP và routing | Phân quyền user/workload ở ứng dụng |
-| **VRF** | Tách bảng định tuyến và miền routing logic | Không còn route-leak, inter-VRF gateways hoặc quyền admin sai |
-| **Network firewall/ACL** | Kiểm soát nguồn/đích/port/protocol và state theo sản phẩm | User identity hay nội dung file nếu chỉ L3/L4 |
-| **SG/host firewall** | Hạn kết nối tới NIC/host/workload | Mọi đường qua proxy/overlay khác |
-| **VPN/IPsec** | Bảo vệ tunnel giữa điểm kết nối được xác thực | Quản trị viên được phép làm gì trên endpoint |
-| **ZTNA/PAM** | Quyết định quyền truy cập ứng dụng/tài sản/phiên | Tự đóng mọi route nếu backend vẫn public |
-| **Service mesh/mTLS** | Peer workload identity, mã hóa traffic mesh | End-user/object authorization |
+| **VLAN** | Separates L2/broadcast domains per switch config | That all L3 traffic between VLANs is blocked |
+| **Subnet/CIDR** | Defines IP address ranges and routing boundaries | User/workload authorization at the application layer |
+| **VRF** | Separates routing tables and logical routing domains | Absence of route leaks, inter-VRF gateways, or misconfigured admin permissions |
+| **Network firewall/ACL** | Controls source/destination/port/protocol and state per product | User identity or file contents if only L3/L4 |
+| **SG/host firewall** | Restricts connections to NIC/host/workload | All paths through proxies/overlays |
+| **VPN/IPsec** | Protects tunnels between authenticated endpoints | What an administrator is allowed to do on the endpoint |
+| **ZTNA/PAM** | Decides access rights to apps/assets/sessions | Closing all routes if the backend remains public |
+| **Service mesh/mTLS** | Peer workload identity, encrypts mesh traffic | End-user/object authorization |
 
-### VRF và nguy cơ route leaking
+### VRF and Route Leaking Risks
 
 ~~~text
 VRF DATA                         VRF MANAGEMENT
@@ -179,11 +179,11 @@ Default expectation:
   ADMIN GATEWAY -> MANAGEMENT: limited ALLOW
 ~~~
 
-Nếu cấu hình route leak hoặc một firewall cho **data subnet→management subnet any/any**, việc tách VRF không còn bảo vệ được điều tổ chức mong muốn. Test **effective route plus effective ACL** từ nguồn thực, không chỉ nhìn sơ đồ.
+If a route leak is configured or a firewall allows **data subnet→management subnet any/any**, VRF separation no longer protects what the organization intends. Test **effective route plus effective ACL** from actual sources, rather than trusting diagrams alone.
 
-## 7. Reference architecture: tách data, control, management và backup
+## 7. Reference Architecture: Separating Data, Control, Management, and Backup
 
-Mô hình sau dùng các dải địa chỉ **RFC 1918 giả định** để minh họa, không phải thiết kế triển khai sẵn.
+The following model uses **illustrative RFC 1918 address ranges** for demonstration, not a ready-to-deploy production design.
 
 ~~~text
                       Enterprise IdP / PAM
@@ -225,65 +225,65 @@ Mô hình sau dùng các dải địa chỉ **RFC 1918 giả định** để min
        +-- approved backup agents / replication
 ~~~
 
-### Vì sao không gộp backup vào management zone?
+### Why Not Merge Backup into the Management Zone?
 
-Backup vừa có **chức năng quản trị** vừa vận chuyển **lượng lớn dữ liệu nhạy cảm**. Nếu đặt backup service có toàn quyền đọc database và toàn quyền điều khiển BMC trong cùng trust domain mà không tách policy, một incident có thể ảnh hưởng cả khả năng phục hồi. Vì vậy nhiều hệ thống tách **backup/recovery zone** hoặc kiểm soát theo luồng độc lập với management command plane.
+Backup combines **administrative functions** with transporting **large volumes of sensitive data**. If a backup service with full database read access and full BMC control permissions sits in the same trust domain without separate policies, a single incident can compromise recovery capability as well. Therefore many systems isolate a **backup/recovery zone** or govern it as an independent flow from the management command plane.
 
-### Tối thiểu cần bốn ranh giới
+### At Least Four Boundaries Are Required
 
 1. **User/Internet → public application ingress**.
 2. **Application → database/internal data services**.
 3. **Admin identity → privileged management interfaces**.
-4. **Workload/backup → external/private data destinations** với DLP/egress controls.
+4. **Workload/backup → external/private data destinations** with DLP/egress controls.
 
-Không mở tương tác **giữa tất cả các zone** chỉ vì một ứng dụng có dependency đặc biệt. Từng ngoại lệ phải mô tả **đúng source, destination, protocol, identity, business purpose và expiry**.
+Do not open communication **across all zones** just because one app has a special dependency. Every exception must state **exact source, destination, protocol, identity, business purpose, and expiry**.
 
-## 8. Lập inventory tài sản quản trị và dữ liệu
+## 8. Inventorying Management and Data Assets
 
-Một thiết kế phân tách thất bại phổ biến khi chỉ liệt kê server IP nhưng quên **console, monitoring, hypervisor, firmware, API cloud, secret store và emergency access**.
+A separation design commonly fails when it lists server IPs but forgets **consoles, monitoring, hypervisors, firmware, cloud APIs, secret stores, and emergency access**.
 
-| Nhóm tài sản | Data path | Management path cần xác định |
+| Asset Group | Data Path | Management Path to Define |
 |---|---|---|
-| **Web/API server** | HTTPS/API tới client/backend | SSH/WinRM/agent/admin API qua bastion/PAM |
-| **Database** | SQL/replication từ app/DB peers | DBA console, privileged commands, backup control |
-| **Network switch/router** | Chuyển tiếp traffic production | SSH/HTTPS API, NETCONF/gNMI, SNMPv3, console |
-| **Firewall/VPN gateway** | Chuyển tiếp/lọc traffic | Config API/SSH, logging, policy deploy |
+| **Web/API server** | HTTPS/API to clients/backends | SSH/WinRM/agent/admin API via bastion/PAM |
+| **Database** | SQL/replication from app/DB peers | DBA console, privileged commands, backup control |
+| **Network switch/router** | Production traffic forwarding | SSH/HTTPS API, NETCONF/gNMI, SNMPv3, console |
+| **Firewall/VPN gateway** | Traffic forwarding/filtering | Config API/SSH, logging, policy deployment |
 | **Hypervisor/VM platform** | VM vNIC traffic, storage I/O | Hypervisor management API/console |
-| **BMC/iDRAC/iLO** | Không phải ứng dụng data endpoint | Power cycle, firmware, remote console/media |
+| **BMC/iDRAC/iLO** | Not an application data endpoint | Power cycle, firmware, remote console/media |
 | **Kubernetes cluster** | Pod↔Service, ingress/egress | API server, admission/controllers, kubelet/node access |
 | **Cloud workloads** | VPC/VNet traffic, object storage | IAM/control-plane APIs, instance/SG/route operations |
 | **Storage/backup** | Data backup/restore/replication | Snapshot/export/key/admin consoles |
 | **Telemetry** | App metrics, logs, traces | Collector/config/control UI, privileged search/export |
 | **PKI/secrets** | Token/cert issuance and distribution | CA admin/HSM/secret store privileged operations |
 
-### Mỗi record cần có
+### Each Record Should Include
 
-**Asset ID, owner, environment, trust zone, criticality, data classification, admin interface/ports, service identity, route, required source list, authentication method, recovery owner và negative tests**. Với cloud-managed services, không giả định **API endpoint public** có thể thay bằng private endpoint trên mọi sản phẩm; hãy kiểm tra provider capability và chính sách IAM.
+**Asset ID, owner, environment, trust zone, criticality, data classification, admin interface/ports, service identity, route, required source list, authentication method, recovery owner, and negative tests**. For cloud-managed services, do not assume a **public API endpoint** can be replaced by a private endpoint on every product; verify provider capabilities and IAM policies.
 
-## 9. Mô hình luồng được phép: chính sách từ source tới destination
+## 9. Allowed Flow Model: Policy from Source to Destination
 
-Giả sử có bốn vùng: **APP**, **DATA**, **MGMT** và **BACKUP**, cộng **ADMIN-ACCESS** và **DNS/LOGGING**. Một flow hợp lệ phải có source/destination **và** danh tính/chính sách được phép.
+Suppose there are four zones: **APP**, **DATA**, **MGMT**, and **BACKUP**, plus **ADMIN-ACCESS** and **DNS/LOGGING**. A valid flow requires an authorized source/destination **and** identity/policy.
 
-| Flow ID | Nguồn | Đích | Giao thức/port minh họa | Kết quả |
+| Flow ID | Source | Destination | Illustrative Protocol/Port | Result |
 |---|---|---|---|---|
-| **FL-01** | Public ingress gateway | App web | TCP/8443 | ALLOW được giới hạn |
-| **FL-02** | App workload | Database service | TCP/5432 | ALLOW từ workload được duyệt |
-| **FL-03** | Managed admin device | ZTNA/PAM gateway | HTTPS TCP/443 | ALLOW sau MFA/posture |
-| **FL-04** | Bastion/PAM identity | Server admin interface | SSH TCP/22 | ALLOW đúng host, JIT |
-| **FL-05** | Dedicated OOB gateway | BMC/console | Theo device HTTPS/SSH | ALLOW giới hạn |
-| **FL-06** | Backup agent | Backup repository | Giao thức và port thật | ALLOW theo service identity |
-| **FL-07** | App workload | Management subnet | TCP/22, TCP/443, TCP/3389 hoặc any | DENY theo default |
+| **FL-01** | Public ingress gateway | Web app | TCP/8443 | Restricted ALLOW |
+| **FL-02** | App workload | Database service | TCP/5432 | ALLOW from approved workloads |
+| **FL-03** | Managed admin device | ZTNA/PAM gateway | HTTPS TCP/443 | ALLOW after MFA/posture |
+| **FL-04** | Bastion/PAM identity | Server admin interface | SSH TCP/22 | ALLOW exact host, JIT |
+| **FL-05** | Dedicated OOB gateway | BMC/console | Per device HTTPS/SSH | Restricted ALLOW |
+| **FL-06** | Backup agent | Backup repository | Real protocol and port | ALLOW by service identity |
+| **FL-07** | App workload | Management subnet | TCP/22, TCP/443, TCP/3389, or any | Default DENY |
 | **FL-08** | Public Internet | BMC/hypervisor admin | Any | DENY |
 | **FL-09** | Untrusted vendor VPN | Entire management subnet | Any | DENY |
-| **FL-10** | App workload | Approved resolver/logging | UDP/TCP 53, telemetry port | ALLOW có giới hạn |
-| **FL-11** | Management bastion | Arbitrary Internet storage | Any | DENY nếu ngoài quyền |
-| **FL-12** | Backup controller | Production DB restore operation | Privileged API | Chỉ ALLOW với approval |
+| **FL-10** | App workload | Approved resolver/logging | UDP/TCP 53, telemetry port | Restricted ALLOW |
+| **FL-11** | Management bastion | Arbitrary Internet storage | Any | DENY if outside policy |
+| **FL-12** | Backup controller | Production DB restore operation | Privileged API | ALLOW only with approval |
 
-**Các cổng là ví dụ, không phải danh sách mở sẵn**. Nhiều admin APIs dùng TCP/443, trùng với HTTPS nghiệp vụ; policy phải phân biệt **đích/danh tính**, không thể nói “chặn port quản trị bằng cách chặn toàn bộ 443”.
+**Ports are illustrative, not a pre-approved open list.** Many admin APIs use TCP/443, overlapping with business HTTPS; policy must distinguish **destination/identity**, rather than saying "block admin ports by blocking all 443".
 
-## 10. Stateful vs stateless và gói phản hồi
+## 10. Stateful vs Stateless and Return Packets
 
-Một request quản trị từ bastion tới SSH server:
+An administrative request from a bastion to an SSH server:
 
 ~~~text
 Outbound:
@@ -295,34 +295,34 @@ Return:
     -> bastion 10.250.1.10:53124 TCP
 ~~~
 
-Với **stateful firewall/security group**, response hợp lệ thường được cho qua nhờ tracking connection. Với **stateless ACL**, phải xét cả chiều phản hồi và ephemeral destination port theo boundary/provider. **Không mở inbound any tới server** để “đảm bảo SSH trả lời”: nhận diện hướng request/response và nơi áp policy mới là trọng tâm.
+With a **stateful firewall/security group**, valid responses are normally allowed via connection tracking. With a **stateless ACL**, both the return direction and ephemeral destination ports must be accounted for per boundary/provider. **Do not open inbound any to servers** to "make sure SSH replies work": focus on identifying request/response direction and where policy is enforced.
 
-### Ưu tiên effective path
+### Effective Path Precedence
 
-Một flow có thể đi qua **host firewall → CNI/SG → subnet NACL → transit firewall → VRF gateway → target host firewall**. Chỉ một lớp cho phép không chứng minh cuối đường kết nối được. Ngược lại, một lớp bỏ chặn có thể vô tình tạo bypass nếu các lớp khác đang quá rộng.
+A flow may traverse **host firewall → CNI/SG → subnet NACL → transit firewall → VRF gateway → target host firewall**. One layer allowing does not prove the connection succeeds end-to-end. Conversely, one layer dropping a block can accidentally create a bypass if other layers are overly broad.
 
-**Chính sách mạng phải bảo vệ đúng cả các flow hợp lệ và flow ngoài quyền**; kiểm thử với source/port thực tế, không suy từ sơ đồ lý tưởng.
+**Network policy must enforce both legitimate flows and unauthorized flows properly**; test with real sources/ports instead of inferring from idealized diagrams.
 
-## 11. Tách danh tính quản trị khỏi danh tính sử dụng ứng dụng
+## 11. Separating Administrative Identities from Application Identities
 
-Đường mạng riêng không đủ nếu một credential dùng được cả trong app và management. **Privileged identities** cần được quản trị riêng và có vòng đời khác tài khoản người dùng thông thường.
+Separate network paths are not enough if a single credential works in both app and management contexts. **Privileged identities** must be governed separately with lifecycles distinct from regular user accounts.
 
-| Loại identity | Phạm vi | Nguyên tắc |
+| Identity Type | Scope | Principle |
 |---|---|---|
-| **End-user identity** | Ứng dụng nghiệp vụ | MFA/SSO theo risk và app authorization |
-| **Workload/service identity** | Gọi API, database, telemetry | Short-lived creds, mTLS/OAuth/IAM scope |
-| **Administrative identity** | Cấu hình server/network/cloud | MFA chống phishing khi phù hợp, JIT/PAM, audit |
-| **Automation/deployment identity** | IaC/CI/CD thay cấu hình | Service principal hẹp, approval, rotation |
-| **Break-glass identity** | Khôi phục khi hệ thống quản trị lỗi | Dual control, vault, TTL, review sau dùng |
-| **Vendor support identity** | Tài sản được chỉ định | Hạn thời gian/thiết bị/route, session recording |
+| **End-user identity** | Business applications | Risk-based MFA/SSO and app authorization |
+| **Workload/service identity** | Calling APIs, databases, telemetry | Short-lived creds, mTLS/OAuth/IAM scope |
+| **Administrative identity** | Configuring servers/network/cloud | Phishing-resistant MFA where appropriate, JIT/PAM, audit |
+| **Automation/deployment identity** | IaC/CI/CD configuration changes | Narrow service principal, approval, rotation |
+| **Break-glass identity** | Recovery when management systems fail | Dual control, vault, TTL, post-use review |
+| **Vendor support identity** | Designated assets | Time/device/route restrictions, session recording |
 
-**Đừng dùng cùng SSH private key hoặc cloud admin API key cho toàn bộ ứng dụng và CI jobs.** Nếu một Pod mang credential có quyền sửa SG/VPN/firewall, phân đoạn mạng có thể bị vô hiệu bởi chính workload bị xâm nhập.
+**Do not share the same SSH private key or cloud admin API key across all applications and CI jobs.** If a Pod carries credentials authorized to modify SGs/VPN/firewalls, network segmentation can be defeated by the compromised workload itself.
 
-### Danh tính đường truy cập không phải quyền dữ liệu
+### Path Identity Is Not Data Permission
 
-Một operator có quyền mở SSH tới host **không tự có quyền tải mọi database export về máy cá nhân**. Cần tách **host access, privileged command, dữ liệu đọc/ghi và kênh transfer**, có phê duyệt và log tùy độ nhạy.
+An operator authorized to open SSH to a host **does not automatically have permission to download full database exports to a personal machine**. Separate **host access, privileged commands, data read/write, and transfer channels**, with approvals and logging proportional to sensitivity.
 
-## 12. Đường truy cập quản trị chuẩn: ZTNA/VPN + bastion + PAM
+## 12. Standard Administrative Access Path: ZTNA/VPN + Bastion + PAM
 
 ~~~text
 Managed Admin Workstation
@@ -344,42 +344,42 @@ Managed Admin Workstation
            X no direct broad route from user LAN
 ~~~
 
-### Lưu ý thiết kế
+### Design Notes
 
-1. **Administrator workstation** có posture và quyền phù hợp, không dùng chung thiết bị chưa quản lý nếu policy không cho.
-2. **MFA** không tự ngăn session hijack; có thể cần device binding, session limit, phishing-resistant factors.
-3. **ZTNA/PAM policy** chọn đúng **asset, action, role và thời hạn**, không cấp một subnet/VRF rộng cho mọi người.
-4. Bastion chỉ có route/port cần thiết tới đúng management targets; không làm “pivot host” với internet egress tùy ý.
-5. Endpoint xác minh **SSH host key, TLS SAN, mTLS identity hoặc cơ chế tương ứng**, không tin chỉ vì request đến từ bastion.
-6. **PAM session recording** có giới hạn bảo mật và quyền riêng tư; không lưu password, secrets hoặc nội dung nhạy cảm nếu không cần thiết/phù hợp.
-7. Lộ credential bastion phải có khả năng **revoke và điều tra** nhanh; session đang mở cần chính sách termination rõ.
+1. **Administrator workstation** has appropriate posture and permissions; disallow unmanaged devices if policy forbids them.
+2. **MFA** does not automatically prevent session hijacking; device binding, session limits, and phishing-resistant factors may be needed.
+3. **ZTNA/PAM policy** selects the exact **asset, action, role, and duration**, rather than granting an entire subnet/VRF to everyone.
+4. Bastion only has required routes/ports to exact management targets; never make it a "pivot host" with arbitrary internet egress.
+5. Endpoints verify **SSH host keys, TLS SAN, mTLS identity, or equivalent**, never trusting a request solely because it arrives from a bastion.
+6. **PAM session recording** has security and privacy boundaries; do not store passwords, secrets, or sensitive content unless necessary/appropriate.
+7. Bastion credential compromise must support fast **revocation and investigation**; active sessions need clear termination policies.
 
-**Một bastion có nhiều đường mạng** có thể thành cầu nối giữa data và management nếu không có host firewall, egress ACL và quyền truy cập phù hợp. Bastion cần được harden, cập nhật, giám sát và kiểm thử chính đường bypass của nó.
+**A multi-homed bastion** can become a bridge between data and management if it lacks a host firewall, egress ACLs, and proper access controls. Bastions must be hardened, patched, monitored, and tested for bypass paths themselves.
 
-## 13. Quản trị SSH/WinRM/RDP: cổng đúng không đồng nghĩa quyền đúng
+## 13. SSH/WinRM/RDP Management: Right Port Does Not Mean Right Permission
 
-Đường quản trị thường dùng **SSH (TCP/22), RDP (TCP/3389), WinRM HTTP/HTTPS (mặc định TCP/5985/5986)** hoặc API HTTPS trên TCP/443. Đây là những **cổng thường gặp**, không phải chuẩn bất biến cho mọi hệ thống. Một thiết bị có thể đặt giao diện quản trị trên cổng tùy chỉnh; ngược lại, một web console quản trị dùng TCP/443 không được xem là ứng dụng web thông thường.
+Administrative paths typically use **SSH (TCP/22), RDP (TCP/3389), WinRM HTTP/HTTPS (default TCP/5985/5986)**, or HTTPS APIs on TCP/443. These are **common ports**, not immutable rules for every system. A device may place a management UI on a custom port; conversely, a management web console on TCP/443 must not be treated like a regular web application.
 
-| Kiểm soát | SSH/Linux | RDP/Windows | HTTPS Admin API |
+| Control | SSH/Linux | RDP/Windows | HTTPS Admin API |
 |---|---|---|---|
-| **Xác thực đích** | SSH host key/certificate | TLS/host identity và cơ chế RDP phù hợp | TLS certificate/hostname/SAN |
-| **Xác thực người dùng** | Short-lived SSH cert, PAM/JIT, MFA qua gateway | AD/IdP/MFA/gateway theo thiết kế | OIDC/OAuth/mTLS/API identity |
-| **Giới hạn quyền** | Sudo/command/account policy | Privileged groups/JEA/PAM theo khả năng | API role/action scope |
-| **Giới hạn đích** | Host allowlist, bastion egress | RDP broker/approved targets | Admin endpoint/resource IDs |
+| **Target authentication** | SSH host key/certificate | TLS/host identity and appropriate RDP mechanism | TLS certificate/hostname/SAN |
+| **User authentication** | Short-lived SSH cert, PAM/JIT, MFA via gateway | AD/IdP/MFA/gateway per design | OIDC/OAuth/mTLS/API identity |
+| **Permission scope** | Sudo/command/account policy | Privileged groups/JEA/PAM per capability | API role/action scope |
+| **Destination limit** | Host allowlist, bastion egress | RDP broker/approved targets | Admin endpoint/resource IDs |
 | **Audit** | Auth/session/privileged commands | Login/session/privilege changes | Control-plane audit events |
-| **Chặn đường vòng** | Không cho app subnet SSH trực tiếp | Không public RDP | Không public console/IP ngoài policy |
+| **Bypass prevention** | Disallow direct SSH from app subnet | No public RDP | No unapproved public console/IP |
 
-### SSH forwarding và file transfer
+### SSH Forwarding and File Transfer
 
-SSH không chỉ chạy interactive shell. Nó có thể hỗ trợ **SFTP/SCP, local/remote/dynamic port forwarding**, tùy cấu hình. Nếu quản trị viên được SSH tới bastion rồi dùng nó làm **proxy tùy ý** tới Internet hoặc database, egress boundary có thể bị vượt qua mặc dù network policy tại laptop trông chặt. Chính sách phải xác định **có được forward port/truyền file hay không**, cùng host-level restrictions và theo dõi phù hợp.
+SSH does more than run interactive shells. Depending on configuration, it supports **SFTP/SCP, local/remote/dynamic port forwarding**. If an administrator can SSH to a bastion and use it as an **arbitrary proxy** to the Internet or databases, the egress boundary can be bypassed even when laptop network policy looks strict. Policy must explicitly decide **whether port forwarding/file transfer is permitted**, backed by host-level restrictions and monitoring.
 
-**Không nên cố chặn mọi SSH để giải quyết DLP** nếu nó là đường vận hành được phê duyệt. Thay vào đó, hạn **principal, asset, port, command, session và data transfer**, rồi kiểm tra các đường khác ngoài bastion.
+**Do not try to block all SSH to solve DLP** if it is an approved operational path. Instead, constrain **principal, asset, port, command, session, and data transfer**, and verify paths outside the bastion.
 
-## 14. PAM, just-in-time access và phiên quản trị có thời hạn
+## 14. PAM, Just-in-Time Access, and Time-Bound Admin Sessions
 
-**Privileged Access Management (PAM)** không đơn giản là nơi lưu mật khẩu. Trong một mô hình hoàn chỉnh, nó có thể quản lý **request/approval, cấp quyền tạm, credential brokering, session recording, credential rotation và revocation**.
+**Privileged Access Management (PAM)** is more than a password vault. In a complete model, it manages **request/approval, temporary grants, credential brokering, session recording, credential rotation, and revocation**.
 
-### Vòng đời phiên quản trị
+### Administrative Session Lifecycle
 
 ~~~text
 Admin identifies maintenance task
@@ -400,21 +400,21 @@ Admin identifies maintenance task
        Session end + permission revoke
 ~~~
 
-### Các ràng buộc quan trọng
+### Important Constraints
 
-- Quyền **root/domain admin/cloud owner** không nên cấp thường trực chỉ vì người đó thường trực vận hành.
-- **JIT** cần định nghĩa rõ grant expiry và hành vi với **phiên đang mở**; TTL hết hạn không tự chứng minh session đã bị ngắt.
-- **Just-enough-administration** hạn hành động/công cụ, không chỉ thời gian.
-- Với vendor, khóa quyền vào **đúng thiết bị, ngày/hợp đồng và change ticket**, có quy trình kết thúc.
-- Phân tách **requester, approver và executor** cho những hành động rủi ro cao khi tổ chức cần.
-- Không coi **video session recording** là giải pháp duy nhất nếu file transfer/API automation không được audit.
-- Credentials do PAM dùng để đăng nhập endpoint phải có **quyền đúng scope, rotation, protection và access logs**.
+- **Root/domain admin/cloud owner** privileges should not be permanently standing just because someone is on-call regularly.
+- **JIT** must define grant expiry clearly alongside behavior for **already-open sessions**; TTL expiration alone does not prove an active session was terminated.
+- **Just-enough-administration** restricts actions/tools, not only duration.
+- For vendors, bind access to **exact devices, dates/contracts, and change tickets**, with an offboarding process.
+- Separate **requester, approver, and executor** for high-risk actions where organizational policy requires it.
+- Do not treat **video session recording** as the sole control if file transfers/API automation go unaudited.
+- Credentials used by PAM to log into endpoints must have **scoped permissions, rotation, protection, and access logs**.
 
-Một nhà vận hành hợp lệ vẫn có thể gửi dữ liệu ra ngoài trái quy định nếu chỉ kiểm tra “có được login vào máy hay không”. Vì vậy **đường chuyển file, cloud object export, database dump và egress của bastion** cần kiểm soát riêng.
+An authorized operator can still send data out improperly if controls only check "allowed to log into the machine". Therefore **file transfer paths, cloud object exports, database dumps, and bastion egress** need separate governance.
 
-## 15. BMC, iDRAC/iLO, IPMI và console: tài sản quản trị đặc biệt nhạy cảm
+## 15. BMC, iDRAC/iLO, IPMI, and Consoles: Especially Sensitive Admin Assets
 
-**Baseboard Management Controller (BMC)** và các cơ chế lights-out management có khả năng điều khiển máy chủ ngay cả khi hệ điều hành production lỗi. Tùy thiết bị, quyền này có thể bao gồm **power cycle, virtual console, firmware, virtual media và thay đổi boot settings**.
+**Baseboard Management Controllers (BMCs)** and lights-out management mechanisms can control servers even when the production OS fails. Depending on the hardware, capabilities include **power cycling, virtual console, firmware updates, virtual media, and boot configuration changes**.
 
 ~~~text
 Production OS NIC --------> Data Network
@@ -426,49 +426,49 @@ Dedicated BMC NIC --------> OOB Management Network
                        Authorized Admin via PAM
 ~~~
 
-### Threat model của BMC
+### BMC Threat Model
 
-| Rủi ro | Nguyên nhân thường gặp | Kiểm soát |
+| Risk | Common Cause | Control |
 |---|---|---|
-| **BMC reachable từ app subnet** | VLAN/VRF route leak, firewall allow quá rộng | OOB segregation + explicit deny |
-| **BMC public exposure** | Port-forward/LB/cấu hình ngoài ý định | Không public, access qua secure gateway |
-| **Default/shared credential** | Onboarding thiếu kiểm soát | Unique credentials, vault/rotation, MFA ở gateway |
-| **Firmware lạc hậu** | Quản trị lifecycle bỏ sót | Inventory, signed updates, change validation |
-| **Remote console lộ dữ liệu** | Session rộng, virtual media/file transfer | JIT permission, session controls và audit |
-| **OOB vẫn cùng failure domain** | Chung switch/uplink/power | Kiểm tra mức tách vật lý thực tế |
+| **BMC reachable from app subnet** | VLAN/VRF route leak, overly broad firewall allow | OOB segregation + explicit deny |
+| **Public BMC exposure** | Unintended port-forward/LB/config | Never public, access via secure gateway |
+| **Default/shared credential** | Uncontrolled onboarding | Unique credentials, vault/rotation, MFA at gateway |
+| **Outdated firmware** | Neglected lifecycle management | Inventory, signed updates, change validation |
+| **Data leak via remote console** | Broad sessions, virtual media/file transfer | JIT permissions, session controls, and audit |
+| **OOB still in same failure domain** | Shared switch/uplink/power | Verify actual physical separation |
 
-**IPMI over LAN và một số protocol legacy có đặc tính bảo mật kém hơn HTTPS/SSH hiện đại**. Không mở IPMI/Redfish/console ra Internet chỉ vì “dễ hỗ trợ”, và phải theo khuyến nghị nhà sản xuất/phiên bản, hạn port cụ thể theo triển khai.
+**IPMI over LAN and certain legacy protocols have weaker security properties than modern HTTPS/SSH.** Do not expose IPMI/Redfish/consoles to the Internet just for "easy support", follow vendor/version guidance, and restrict specific ports per deployment.
 
-### Console không phải đường DLP miễn trừ
+### Consoles Are Not Exempt from DLP
 
-Virtual media và console có thể được dùng để **đọc dữ liệu, thay boot image hoặc truy xuất credential** nếu admin bị compromise. Những thao tác này cần approval và audit tương xứng; không phải “ngoài băng” là “ngoài chính sách bảo mật”.
+Virtual media and consoles can be used to **read data, swap boot images, or extract credentials** if an admin account is compromised. These operations need approval and commensurate audit; "out-of-band" does not mean "outside security policy".
 
-## 16. Thiết bị mạng: SSH, SNMP, NETCONF/gNMI và AAA
+## 16. Network Devices: SSH, SNMP, NETCONF/gNMI, and AAA
 
-Switch/router/firewall có thể vận hành data plane hàng chục Gbps, nhưng management plane chỉ nên nhận traffic từ một **tập management sources rõ ràng**.
+Switches/routers/firewalls may forward tens of Gbps on the data plane, yet their management plane should only accept traffic from a **clearly defined set of management sources**.
 
-### Bề mặt quản trị
+### Management Surface
 
-| Giao thức/điểm | Mục đích | Ràng buộc |
+| Protocol/Endpoint | Purpose | Constraint |
 |---|---|---|
-| **SSH / HTTPS admin** | Đăng nhập hoặc cấu hình | Chỉ bastion/NMS được duyệt, AAA và audit |
-| **SNMPv3** | Monitoring và đôi khi quản lý | Authentication/privacy, read-only mặc định khi phù hợp |
-| **NETCONF over SSH** | Điều khiển cấu hình theo API | Principal/service credential, RBAC và commit audit |
-| **RESTCONF/HTTPS** | Cấu hình qua HTTPS API | TLS verification, API roles, control path |
-| **gNMI/gRPC** | Streaming telemetry/config | mTLS/credential, port và quyền update rõ |
-| **Syslog/telemetry export** | Gửi sự kiện/tình trạng | Destination logs được duyệt, TLS nếu hỗ trợ |
-| **TACACS+/RADIUS** | AAA tập trung | HA, trust, quyền tách biệt và audit |
-| **Console server** | Recovery out-of-band | Access brokerage, không public |
+| **SSH / HTTPS admin** | Login or configuration | Only approved bastions/NMS, AAA, and audit |
+| **SNMPv3** | Monitoring and occasionally management | Authentication/privacy, read-only by default when appropriate |
+| **NETCONF over SSH** | API-based configuration control | Principal/service credential, RBAC, and commit audit |
+| **RESTCONF/HTTPS** | Configuration via HTTPS API | TLS verification, API roles, control path |
+| **gNMI/gRPC** | Streaming telemetry/config | mTLS/credential, port, and clear update permissions |
+| **Syslog/telemetry export** | Send events/status | Approved log destinations, TLS if supported |
+| **TACACS+/RADIUS** | Centralized AAA | HA, trust, segregated privileges, and audit |
+| **Console server** | Out-of-band recovery | Access brokerage, never public |
 
-**SNMPv1/v2c community strings không phải bảo vệ tốt cho đường quản trị nhạy cảm**; ưu tiên SNMPv3 với security phù hợp nếu hạ tầng hỗ trợ. Cũng không nên cho monitoring collector có quyền **write/config** khi chức năng chỉ là đọc trạng thái.
+**SNMPv1/v2c community strings do not adequately protect sensitive management paths**; prefer SNMPv3 with appropriate security where infrastructure supports it. Also avoid giving monitoring collectors **write/config** rights when they only read status.
 
-### Đừng nhầm protocol quản trị và routing control
+### Do Not Confuse Management Protocols with Routing Control
 
-BGP/OSPF có thể mang **control-plane traffic** giữa các router qua những interface phục vụ routing, không nhất thiết qua management VLAN. Việc đưa toàn bộ BGP/OSPF vào OOB chỉ vì “control plane” thường không đúng topology. Ngược lại, **API cấu hình BGP/route policy** nên bị hạn ở management access path. Cần phân biệt **lưu lượng định tuyến vận hành mạng** với **lệnh cấu hình router**.
+BGP/OSPF carry **control-plane traffic** between routers over interfaces serving routing, not necessarily over the management VLAN. Moving all BGP/OSPF into OOB simply because it is "control plane" usually misaligns with topology. Conversely, **APIs configuring BGP/route policy** should be restricted to the management access path. Distinguish **operational network routing traffic** from **router configuration commands**.
 
-## 17. Hypervisor, virtualization manager và SDN controller
+## 17. Hypervisors, Virtualization Managers, and SDN Controllers
 
-Trong hạ tầng ảo hóa, một control/management API có thể tạo VM mới, kết nối virtual NIC, sửa virtual switch, snapshot disk hoặc mount virtual media. Những quyền này ảnh hưởng trực tiếp tới **dữ liệu và khả năng cô lập network**.
+In virtualized infrastructure, a control/management API can create VMs, attach virtual NICs, modify virtual switches, snapshot disks, or mount virtual media. Those permissions directly affect **data confidentiality and network isolation**.
 
 ~~~text
 Admin/PAM
@@ -486,22 +486,22 @@ Hypervisor hosts
    +-- Storage/replication network (as designed)
 ~~~
 
-### Ranh giới cần kiểm chứng
+### Boundaries to Verify
 
-- **Virtualization manager** không public không cần thiết; chỉ admin principals được gọi API.
-- Host management interfaces phải được tách khỏi **tenant VM virtual networks**.
-- Quyền tạo vNIC hoặc gắn VM vào privileged port group có **admission/policy** và audit.
-- Không cho automation workload không được duyệt **thay virtual router/firewall** thông qua token lưu trên VM.
-- **Snapshot/export/migrate** có thể mang dữ liệu nhạy cảm; kiểm tra destination và quyền, không coi đó là flow cấu hình vô hại.
-- Với NSX/SDN tương tự, phân biệt **controller management, overlay tunnel data, policy distribution và tenant access**.
+- **Virtualization manager** must not be needlessly public; only admin principals may call APIs.
+- Host management interfaces must be separated from **tenant VM virtual networks**.
+- Permissions to create vNICs or attach VMs to privileged port groups require **admission/policy** and audit.
+- Do not let unapproved automation workloads **modify virtual routers/firewalls** via tokens stored on VMs.
+- **Snapshots/exports/migrations** can carry sensitive data; inspect destination and authorization rather than treating them as harmless configuration flows.
+- With NSX/SDN similarly, distinguish **controller management, overlay tunnel data, policy distribution, and tenant access**.
 
-**Một VM nằm trong data VLAN vẫn có thể gây ảnh hưởng management plane** nếu service account trên VM có API token sửa SDN/cluster. Mạng phân tách nhưng IAM bị phá vỡ vẫn là một đường leo thang đặc quyền.
+**A VM inside a data VLAN can still compromise the management plane** if a service account on that VM holds an API token to modify SDN/cluster settings. Separated networks paired with broken IAM remain a privilege escalation path.
 
-## 18. Cloud control plane và data plane: công cụ riêng, API riêng
+## 18. Cloud Control Plane and Data Plane: Separate Tools, Separate APIs
 
-Trong cloud, **data plane** là những thao tác workload như đọc object, gọi API ứng dụng, query database hoặc gửi packet qua network interface. **Management/control API** có thể tạo tài nguyên, thay IAM policy, sửa security group, route table hoặc kích hoạt snapshot/export. Một số managed services dùng **chung FQDN, TLS/443 hoặc service endpoint** cho các hoạt động có ranh giới quyền khác nhau.
+In the cloud, the **data plane** covers workload actions like reading objects, calling app APIs, querying databases, or sending packets over network interfaces. **Management/control APIs** create resources, alter IAM policies, edit security groups or route tables, or trigger snapshots/exports. Some managed services share **the same FQDN, TLS/443, or service endpoint** for operations with very different privilege boundaries.
 
-### Không nên chỉ lọc theo TCP/443
+### Do Not Filter Solely by TCP/443
 
 ~~~text
 App workload
@@ -515,24 +515,24 @@ App workload
 Port identical; principal and action differ.
 ~~~
 
-### Các lớp cần có
+### Required Layers
 
-1. **Cloud IAM**: workload role không được sửa route/SG/privileged IAM policies nếu không có business need.
-2. **Private/approved API access paths** nơi provider hỗ trợ, với DNS/endpoint policy rõ ràng.
-3. **Network egress**: chỉ đúng service endpoints, account/project/tenant và proxy nếu cần.
-4. **Cloud audit events**: phát hiện thay đổi control-plane như mở outbound all, tạo access key, export snapshot.
-5. **Organizational guardrails**: permission boundaries, service control policies/organization policy hoặc tương đương theo cloud.
-6. **JIT human access**: administrator login riêng, MFA, device posture và audit.
+1. **Cloud IAM**: workload roles must not modify routes/SGs/privileged IAM policies unless required by business need.
+2. **Private/approved API access paths** where provider-supported, with clear DNS/endpoint policies.
+3. **Network egress**: only exact service endpoints, accounts/projects/tenants, and proxy if needed.
+4. **Cloud audit events**: detect control-plane changes like opening outbound all, creating access keys, or exporting snapshots.
+5. **Organizational guardrails**: permission boundaries, service control policies/organization policies, or cloud equivalents.
+6. **JIT human access**: separate admin login, MFA, device posture, and audit.
 
-**Private endpoint không tự chứng minh tài nguyên thuộc đúng account/tenant**. Một yêu cầu object storage đi qua private connectivity vẫn cần **IAM, bucket/resource policy, authorization theo account và phân loại dữ liệu**.
+**A private endpoint does not automatically prove a resource belongs to the right account/tenant.** Object storage traffic over private connectivity still requires **IAM, bucket/resource policies, account-level authorization, and data classification**.
 
-### Quyền thay network quan trọng hơn port
+### Network Modification Rights Matter More Than Ports
 
-Nếu một Pod có credential quyền **modify network interface/security group**, nó có thể làm thay đổi chính ranh giới egress đang bảo vệ tổ chức. Trước khi chọn firewall rule, hãy hỏi: **ai có thể sửa rule? credential đó nằm ở đâu?**.
+If a Pod holds credentials allowing **modifying network interfaces/security groups**, it can dismantle the very egress boundary protecting the organization. Before picking firewall rules, ask: **who can edit the rule, and where do those credentials live?**
 
-## 19. Kubernetes API server, kubelet và cluster management paths
+## 19. Kubernetes API Server, Kubelet, and Cluster Management Paths
 
-Kubernetes có nhiều đường khác nhau:
+Kubernetes involves multiple distinct paths:
 
 ~~~text
 Human operator / CI
@@ -553,29 +553,29 @@ Human operator / CI
         or cloud management endpoints
 ~~~
 
-### Các yêu cầu an ninh
+### Security Requirements
 
-| Đường | Nguy cơ | Kiểm soát |
+| Path | Risk | Control |
 |---|---|---|
 | **Operator → Kubernetes API** | Stolen kubeconfig, overly broad ClusterRole | IdP/RBAC, MFA, private API endpoint, audit |
-| **CI controller → Kubernetes API** | Automation token có cluster-admin | Short-lived workload identity, scoped RBAC/approval |
-| **Pod → Kubernetes API** | ServiceAccount token bị lạm dụng | Minimized RBAC, disable automount nếu không cần, admission |
-| **Pod → kubelet/node management** | Node endpoint có quyền nhạy cảm | Host firewall, kubelet authn/authz, no public ports |
-| **Admin → node SSH** | Pivot tới workload secrets/storage | JIT bastion/approved break-glass |
-| **CNI/metrics/logging agents** | Cần host/control privileges | Service-specific role, origin/path policies |
+| **CI controller → Kubernetes API** | Automation token holding cluster-admin | Short-lived workload identity, scoped RBAC/approval |
+| **Pod → Kubernetes API** | Abused ServiceAccount token | Minimized RBAC, disable automount if unused, admission |
+| **Pod → kubelet/node management** | Node endpoint with sensitive powers | Host firewall, kubelet authn/authz, no public ports |
+| **Admin → node SSH** | Pivot to workload secrets/storage | JIT bastion/approved break-glass |
+| **CNI/metrics/logging agents** | Require host/control privileges | Service-specific roles, origin/path policies |
 | **Pod→Pod app traffic** | Tenant/data access | NetworkPolicy, mTLS, app authorization |
 
-### Kubernetes API không phải dữ liệu ứng dụng
+### Kubernetes API Is Not Application Data
 
-Ngay cả khi API server và application ingress cùng **TCP/443**, ranh giới quyền khác hẳn. **Không cho mọi namespace mặc nhiên gọi Kubernetes API** chỉ vì mọi app cần HTTPS ra ngoài. Nếu một Pod thật sự cần API (ví dụ controller), cấp **ServiceAccount hẹp** và network egress đúng destination; quyền RBAC mới quyết định có được **list Secrets/change NetworkPolicy** không.
+Even when the API server and application ingress share **TCP/443**, privilege boundaries differ drastically. **Do not let every namespace call the Kubernetes API by default** merely because apps need outbound HTTPS. If a Pod truly needs the API (e.g., a controller), grant a **narrow ServiceAccount** and exact network egress destination; RBAC still governs whether it may **list Secrets or edit NetworkPolicies**.
 
-### Các đường đặc biệt
+### Special Paths
 
-**Control plane ↔ kubelet, admission webhook, cloud controllers, CNI/CSI, NodeLocal DNSCache và hostNetwork** có đường khác traffic Pod thông thường. Một NetworkPolicy default-deny không bảo đảm chặn được mọi node/host path và có thể làm hỏng cluster nếu chưa kiểm kê dependency. Đừng đưa các đường này vào một policy chung mà chưa kiểm tra implementation/CNI.
+**Control plane ↔ kubelet, admission webhooks, cloud controllers, CNI/CSI, NodeLocal DNSCache, and hostNetwork** follow paths different from ordinary Pod traffic. A default-deny NetworkPolicy does not guarantee blocking all node/host paths and can break the cluster if dependencies are not inventoried. Never group these paths under one generic policy without verifying the CNI/implementation.
 
-## 20. Ví dụ Kubernetes NetworkPolicy hạn app gọi quản trị
+## 20. Example Kubernetes NetworkPolicy Restricting Apps from Calling Management
 
-Giả sử namespace **shop-prod** chứa Pod **app=checkout**. Mục tiêu: checkout chỉ có egress tới **inventory API trong catalog-prod** TCP/8080 và DNS resolver thật đã được xác minh. Bước đầu cho allow workload-to-workload:
+Suppose namespace **shop-prod** contains Pod **app=checkout**. Goal: `checkout` only has egress to **inventory API in catalog-prod** on TCP/8080 and the verified real DNS resolver. Initial step allowing workload-to-workload traffic:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -602,17 +602,17 @@ spec:
           port: 8080
 ~~~
 
-### Điều cần hiểu trước khi dùng
+### Things to Understand Before Using
 
-- Đây là **ví dụ có điều kiện**, chỉ hiệu lực khi CNI **thực thi NetworkPolicy** và selectors/ports khớp workload thực.
-- **namespaceSelector AND podSelector** trong cùng một phần tử; tách thành hai phần tử là **OR**, có thể mở rộng quyền ngoài ý định.
-- Kubernetes NetworkPolicy chuẩn có **additive allow semantics**: một policy egress allow-all khác chọn cùng Pod sẽ khiến policy này **không thu hẹp được quyền**.
-- Chưa có allow DNS: nếu Pod đang egress isolated theo policy trên, **DNS có thể thất bại**; phải kiểm tra resolver topology và thêm rule được duyệt.
-- Destination Pod ingress policy, Service readiness và cloud firewall cũng có thể chặn.
-- **NetworkPolicy không tự cấm quyền gọi control-plane API nếu có network allow khác hoặc đường host đặc biệt**; cần RBAC/SG/host controls.
-- NetworkPolicy này không kiểm tra **user, tenant hoặc HTTP method**; cần application authorization.
+- This is a **conditional example**, effective only when the CNI **enforces NetworkPolicy** and selectors/ports match real workloads.
+- **namespaceSelector AND podSelector** sit in the same list item; splitting them into two items creates **OR**, unintentionally broadening access.
+- Standard Kubernetes NetworkPolicy has **additive allow semantics**: another allow-all egress policy selecting the same Pod prevents this policy from **narrowing permissions**.
+- DNS allow is not included yet: if the Pod is egress-isolated by the policy above, **DNS may fail**; verify resolver topology and add an approved rule.
+- Destination Pod ingress policy, Service readiness, and cloud firewalls may also block.
+- **NetworkPolicy does not automatically forbid calling control-plane APIs if other network allows or special host paths exist**; RBAC/SG/host controls are still required.
+- This NetworkPolicy does not inspect **users, tenants, or HTTP methods**; application authorization is needed.
 
-### Ví dụ baseline default-deny toàn namespace
+### Example Namespace-Wide Default-Deny Baseline
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -627,24 +627,24 @@ spec:
   egress: []
 ~~~
 
-**Không triển khai nguyên mẫu lên production khi chưa có dependency inventory và negative tests**. Một baseline default-deny mới không xóa được quyền đã có từ policy allow-all khác. Cần quản trị **effective union của mọi policies**, đặc biệt chính sách tạo bởi Helm/operator/CNI extensions.
+**Do not roll out a raw template to production without a dependency inventory and negative tests.** A new default-deny baseline cannot erase permissions granted by another allow-all policy. Manage the **effective union of all policies**, especially policies created by Helm/operators/CNI extensions.
 
-## 21. DNS, NTP, PKI, logging và monitoring: các dependency xuyên ranh giới
+## 21. DNS, NTP, PKI, Logging, and Monitoring: Cross-Boundary Dependencies
 
-Một ứng dụng tách management/data path vẫn cần một số dịch vụ **hạ tầng chung**. Không nên chặn chúng một cách cơ học cũng không mở nguyên management subnet cho mọi Pod chỉ để dùng DNS/log.
+An application with separated management/data paths still needs certain **shared infrastructure services**. Neither block them blindly nor open the entire management subnet to every Pod just for DNS/logging.
 
-| Dịch vụ | Luồng hợp lệ có thể có | Rủi ro |
+| Service | Potentially Valid Flow | Risk |
 |---|---|---|
-| **DNS** | Workload → approved resolver UDP/TCP 53 hoặc mode khác | DoH/DoT ngoài quyền, DNS exfil, direct resolver |
-| **NTP/time sync** | Host/node → approved time source | TLS/cert failures nếu clock sai |
-| **PKI/CA** | Authorized agent → enrollment/renewal endpoint | CA admin endpoint bị lộ với workload thường |
-| **Secrets/identity** | Workload → scoped token/secret service | Token issuance/privileged APIs quá rộng |
-| **Logs/metrics/tracing** | Agents → collector/ingestion endpoint | Dữ liệu nhạy cảm trong logs, unauthorized query/export |
-| **Health/readiness** | Approved probes → service ports | Probe source khác với Pod source, false positives |
+| **DNS** | Workload → approved resolver UDP/TCP 53 or other mode | Unauthorized DoH/DoT, DNS exfil, direct resolvers |
+| **NTP/time sync** | Host/node → approved time source | TLS/cert failures if clocks drift |
+| **PKI/CA** | Authorized agent → enrollment/renewal endpoint | Exposing CA admin endpoint to ordinary workloads |
+| **Secrets/identity** | Workload → scoped token/secret service | Overly broad token issuance/privileged APIs |
+| **Logs/metrics/tracing** | Agents → collector/ingestion endpoint | Sensitive data in logs, unauthorized query/export |
+| **Health/readiness** | Approved probes → service ports | Probe source differs from Pod source, false positives |
 | **Updates/repositories** | Controlled update agent → signed repos | Supply chain/unauthorized software |
-| **Backup/restore** | Backup agent → repository, approved restore | Lượng dữ liệu lớn, thay đổi retention/immutability |
+| **Backup/restore** | Backup agent → repository, approved restore | Large data volumes, retention/immutability changes |
 
-### Phân biệt ingestion với administration
+### Separating Ingestion from Administration
 
 ~~~text
 App/Node ---> Telemetry Ingestion Endpoint
@@ -657,17 +657,17 @@ App/Node ---> Telemetry Ingestion Endpoint
               (separate role and path)
 ~~~
 
-Một logging agent chỉ cần **send-only** tới collector không nên có quyền mở **admin UI** của SIEM, xóa logs hoặc export mọi dữ liệu. Nếu cùng một endpoint TCP/443 phục vụ ingest và management, API authorization phải tách rõ methods/scopes; nếu có thể, thiết kế endpoints và firewall scopes độc lập.
+A logging agent needing only **send-only** access to a collector must not have rights to open the SIEM **admin UI**, delete logs, or export all data. If the same TCP/443 endpoint serves both ingest and management, API authorization must strictly separate methods/scopes; wherever feasible, design independent endpoints and firewall scopes.
 
-### DNS hỏng không có nghĩa firewall data plane lỗi
+### Broken DNS Does Not Mean Data-Plane Firewalls Failed
 
-Khi default-deny egress, một Pod có thể thất bại **trước cả bước gọi TCP tới inventory** vì resolver bị chặn. Cần kiểm tra **CoreDNS, NodeLocal DNSCache, managed resolver và host paths**, không copy nhãn CoreDNS từ cluster khác. Thực hiện test DNS rồi test application; hai kết quả không tương đương.
+Under default-deny egress, a Pod may fail **before ever attempting TCP to inventory** because its resolver is blocked. Inspect **CoreDNS, NodeLocal DNSCache, managed resolvers, and host paths** instead of copying CoreDNS labels from another cluster. Test DNS first, then test the application; the two results are not equivalent.
 
-## 22. Backup, snapshot, restore: dữ liệu lớn trên kênh có quyền cao
+## 22. Backup, Snapshot, and Restore: Large Data on High-Privilege Channels
 
-Backup/recovery có thể đọc gần như toàn bộ database, file system hoặc VM disk. Vì vậy luồng này là **data movement có độ nhạy cao**, dù hành động được kích hoạt từ management plane.
+Backup/recovery can read nearly an entire database, file system, or VM disk. Hence this flow is **high-sensitivity data movement**, even when triggered from the management plane.
 
-### Đường hợp lý
+### Sound Path
 
 ~~~text
 Approved Backup Controller (management action)
@@ -683,83 +683,83 @@ Restricted Backup Repository
          Immutable/retention controls
 ~~~
 
-### Những lớp cần tách
+### Layers to Separate
 
-1. **Ai được tạo lịch/khởi động backup?** — management authorization.
-2. **Agent nào có quyền đọc dữ liệu?** — workload/DB permissions.
-3. **Backup được ghi tới đâu?** — destination/account/bucket/tenant allowlist.
-4. **Dữ liệu có được mã hóa in transit và at rest?** — TLS/mTLS, key management.
-5. **Ai có quyền xóa, export hoặc restore?** — privileged actions và separation of duties.
-6. **Repo có chống ransomware?** — immutability/retention/air-gap phù hợp.
-7. **Phục hồi có kiểm thử nhưng không lộ dữ liệu production vào staging không?** — test data sanitization.
+1. **Who can schedule/trigger backups?** — management authorization.
+2. **Which agent has permission to read data?** — workload/DB permissions.
+3. **Where are backups written?** — destination/account/bucket/tenant allowlist.
+4. **Is data encrypted in transit and at rest?** — TLS/mTLS, key management.
+5. **Who can delete, export, or restore?** — privileged actions and separation of duties.
+6. **Is the repo ransomware-resistant?** — immutability/retention/appropriate air-gap.
+7. **Is recovery tested without leaking production data into staging?** — test data sanitization.
 
-**Đừng đặt toàn bộ đường backup vào “management subnet” rồi cho phép mọi outbound HTTPS**. Một backup job có thể gửi rất nhiều dữ liệu qua TCP/443 và vẫn hợp lệ theo L3/L4 firewall; cần **đúng repository/account và DLP/data governance**.
+**Do not place the entire backup path inside a "management subnet" and allow all outbound HTTPS.** A backup job can transmit huge data volumes over TCP/443 while still looking valid to an L3/L4 firewall; **exact repository/account binding and DLP/data governance** are essential.
 
-## 23. Đường quản trị không được trở thành kênh DLP bypass
+## 23. Management Paths Must Not Become DLP Bypass Channels
 
-Một phân tách chỉ bảo vệ chiều **app→management** mà bỏ qua chiều **management→Internet** có thể khiến bastion, monitoring hoặc backup trở thành điểm chuyển dữ liệu ngoài chính sách.
+A separation that only protects **app→management** while ignoring **management→Internet** can turn bastions, monitoring, or backups into out-of-policy data exfiltration points.
 
-### Các đường cần xem
+### Paths to Inspect
 
-| Điểm | Rủi ro dữ liệu rời vùng bảo vệ | Kiểm soát |
+| Point | Risk of Data Leaving Protection Zone | Control |
 |---|---|---|
-| **Bastion SSH/SFTP** | Copy logs/database dump qua session admin | File-transfer policy, JIT, audit, destination allowlist |
-| **Remote desktop clipboard** | Copy/paste dữ liệu ra endpoint | Clipboard/drive redirection policy theo rủi ro |
-| **BMC virtual media** | Mount ISO/virtual storage hoặc đọc console nhạy cảm | BMC access restrictions, session audit |
-| **Cloud console/export API** | Snapshot/object copy tới account ngoài quyền | IAM organization policies, account allowlist, audit |
-| **Backup agent/repository** | Restore/export data sang region/tenant sai | RBAC, repository policy, encryption/immutability |
-| **SIEM/log search** | Export logs chứa PII/secrets | Query/export permission, masking, retention |
-| **CI/CD deploy pipeline** | Upload artifacts chứa secret/config | Signing, secret scans, destination controls |
+| **Bastion SSH/SFTP** | Copying logs/database dumps through admin sessions | File-transfer policy, JIT, audit, destination allowlist |
+| **Remote desktop clipboard** | Copy/pasting data out to endpoints | Risk-based clipboard/drive redirection policy |
+| **BMC virtual media** | Mounting ISOs/virtual storage or reading sensitive consoles | BMC access restrictions, session audit |
+| **Cloud console/export API** | Copying snapshots/objects to unauthorized accounts | IAM org policies, account allowlist, audit |
+| **Backup agent/repository** | Restoring/exporting data to wrong region/tenant | RBAC, repository policy, encryption/immutability |
+| **SIEM/log search** | Exporting logs containing PII/secrets | Query/export permissions, masking, retention |
+| **CI/CD deploy pipeline** | Uploading artifacts containing secrets/configs | Signing, secret scans, destination controls |
 
-### Session recording không thay data controls
+### Session Recording Does Not Replace Data Controls
 
-Có video ghi lại admin thao tác không đồng nghĩa hệ thống đã **ngăn file transfer hoặc API export**. Nếu có nhu cầu truyền tệp hợp lệ, cần **quy trình phê duyệt, lưu lượng tới điểm nhận được duyệt và kiểm tra nội dung theo luật/chính sách**, không mở cổng bất kỳ rồi chỉ hy vọng audit hậu kiểm.
+Recording video of admin actions does not mean the system **prevented file transfers or API exports**. If legitimate file transfers are needed, enforce **an approval workflow, traffic restricted to approved recipients, and content inspection per legal/policy rules**, rather than opening arbitrary ports and hoping post-hoc audit catches abuse.
 
-**Mọi kênh “được tin cậy vì là quản trị” có thể mang dữ liệu.** Phải phân loại dữ liệu trên đường quản trị và test quyền transfer/export độc lập với quyền login.
+**Any channel "trusted because it is management" can carry data.** Classify data on management paths and test transfer/export permissions independently from login permissions.
 
-## 24. TLS, mTLS, SSH và chứng thực từng đầu mối
+## 24. TLS, mTLS, SSH, and Mutual Endpoint Verification
 
-Tách mạng làm giảm **khả năng tiếp cận**, nhưng không chứng minh **đúng thiết bị hoặc đúng service ở đầu kia**. Trên management path cần xác thực cả nguồn/người quản trị và đích quản trị theo protocol.
+Network separation reduces **reachability**, but does not prove the **right device or service sits at the other end**. On management paths, authenticate both the source/administrator and the management target per protocol.
 
-### Ma trận xác thực
+### Authentication Matrix
 
-| Đường | Đích cần được xác minh | Caller cần được xác minh |
+| Path | Target to Verify | Caller to Verify |
 |---|---|---|
-| **Admin→bastion HTTPS** | TLS hostname/SAN, CA/trust phù hợp | IdP/MFA/device posture |
-| **Bastion→host SSH** | SSH host key hoặc host certificate | SSH principal/JIT short-lived credential |
+| **Admin→bastion HTTPS** | TLS hostname/SAN, appropriate CA/trust | IdP/MFA/device posture |
+| **Bastion→host SSH** | SSH host key or host certificate | SSH principal/JIT short-lived credential |
 | **Automation→cloud API** | HTTPS server identity/endpoint | Scoped cloud workload identity/token |
 | **NMS→switch gNMI** | TLS server/service identity | mTLS client/workload credential |
 | **Management agent→PKI** | Issuer/CA service identity | Workload attestation/token/mTLS |
 | **Backup agent→repository** | Repository TLS/service identity | Backup agent identity/authorized write |
 
-**Đừng bỏ xác minh SSH host key hay tắt TLS certificate validation chỉ vì management VRF là private.** Một route, DNS hoặc proxy sai có thể đưa kết nối đến endpoint không mong muốn.
+**Do not skip SSH host key verification or disable TLS certificate validation merely because the management VRF is private.** A misconfigured route, DNS entry, or proxy can direct the connection to an unintended endpoint.
 
-### Nguyên tắc certificate/key
+### Certificate/Key Principles
 
-- Hạn **thời hạn chứng thư** theo vận hành được; theo dõi renewal, expiry và clock.
-- Dùng **trust bundle/CA** có nguồn gốc rõ; không tự tin CA lạ để khắc phục lỗi.
-- Không để automation key hoặc SSH private key dài hạn nằm trong image/log/source repo.
-- Tách **certificate identity** khỏi **authorization**: một client có mTLS hợp lệ vẫn có thể không được sửa firewall.
-- Trong chuyển đổi CA/PKI, test **existing sessions và new handshakes**; cả hai có thể khác kết quả.
-- Khi nghi lộ credential, **revoke/JIT termination, rotation và incident response**, không chỉ chờ hết hạn.
+- Bound **certificate lifetimes** operationally; monitor renewal, expiry, and clocks.
+- Use **trust bundles/CAs** with clear provenance; never blindly trust unknown CAs to fix errors.
+- Never embed long-lived automation keys or SSH private keys in images, logs, or source repos.
+- Separate **certificate identity** from **authorization**: a client with valid mTLS still might not be authorized to modify firewalls.
+- During CA/PKI transitions, test **both existing sessions and new handshakes**; outcomes can differ.
+- Upon suspected credential compromise, perform **revocation/JIT termination, rotation, and incident response**, not merely waiting for expiry.
 
-### Quản trị đường truyền qua VPN
+### Managing Traffic Over VPN
 
-IPsec/VPN có thể mã hóa **đường giữa điểm kết nối**, nhưng tunnel hợp lệ không tự xác thực từng **human administrator** hay quyền của từng workload trên target. Nên kết hợp VPN với PAM, firewall theo tài sản và xác thực endpoint.
+IPsec/VPN can encrypt the **path between tunnel endpoints**, yet a valid tunnel does not authenticate individual **human administrators** or per-workload permissions on targets. Combine VPN with PAM, asset-level firewalls, and endpoint verification.
 
-## 25. ZTNA/private access vs VPN cho quản trị
+## 25. ZTNA/Private Access vs VPN for Management
 
-Hai mô hình đều có thể an toàn khi cấu hình đúng. Khác biệt chính là **phạm vi quyền và cách ràng buộc identity vào kết nối**.
+Both approaches can be secure when properly configured. The key differences lie in **permission scope and how identity is bound to connections**.
 
-| Phương án | Cách sử dụng | Rủi ro cần quản trị |
+| Option | Usage | Risks to Govern |
 |---|---|---|
-| **Admin VPN toàn mạng** | Đưa laptop vào management CIDR | Lateral reachability nếu ACL/identity chưa hẹp |
-| **VPN + firewall/PAM** | Tunnel vào zone rồi chỉ tới bastion/targets cụ thể | Policy drift, route leak, shared credential |
-| **ZTNA app/asset proxy** | Cấp quyền tới console/SSH target theo identity/session | Origin bypass, broker/connector privilege |
-| **OOB gateway** | Truy cập BMC/console khi production path lỗi | OOB internet exposure và shared admin identity |
-| **PAM bastion** | Broker sessions, JIT/sudo/recording | File transfer/pivot, compromise của bastion |
+| **Full-network Admin VPN** | Places laptop into management CIDR | Lateral reachability if ACLs/identities are broad |
+| **VPN + firewall/PAM** | Tunnels into zone, then reaches specific bastion/targets | Policy drift, route leaks, shared credentials |
+| **ZTNA app/asset proxy** | Grants access to console/SSH target per identity/session | Origin bypass, broker/connector privilege |
+| **OOB gateway** | Reaches BMC/consoles when production paths fail | OOB internet exposure and shared admin identity |
+| **PAM bastion** | Brokers sessions, JIT/sudo/recording | File transfer/pivoting, bastion compromise |
 
-### Phương án kết hợp
+### Combined Architecture
 
 ~~~text
 Managed Admin Device
@@ -775,11 +775,11 @@ Managed Admin Device
     Optional OOB for recovery
 ~~~
 
-**ZTNA broker không tự cô lập origin** nếu console vẫn có public IP, VPN route cũ hoặc direct management VLAN path. Với SSH, RDP hoặc API, kiểm tra **đúng giao thức, session lifetime và capability của sản phẩm**, không giả định proxy HTTP bảo vệ mọi loại kết nối.
+**A ZTNA broker does not automatically isolate the origin** if the console keeps a public IP, legacy VPN route, or direct management VLAN path. For SSH, RDP, or APIs, verify the **exact protocol, session lifetime, and product capabilities**, rather than assuming an HTTP proxy protects every connection type.
 
-## 26. Multi-site, hybrid cloud và đường quản trị qua transit
+## 26. Multi-Site, Hybrid Cloud, and Management Paths Across Transit
 
-Hệ thống thường nằm ở nhiều vùng: on-prem data center, cloud VPC/VNet, chi nhánh, vendor site, DR region. Nếu **management và data networks** chia sẻ VPN/peering/transit mà không tách routes/policies, một site bị compromise có thể mở rộng quyền tới site khác.
+Systems frequently span multiple locations: on-prem data centers, cloud VPCs/VNets, branches, vendor sites, and DR regions. If **management and data networks** share VPN/peering/transit without separated routes/policies, compromising one site can extend reachability into another.
 
 ~~~text
 On-prem Data VRF --------- VPN/Transit -------- Cloud Data VPC
@@ -794,24 +794,24 @@ Cross-plane routes:
   Default DENY unless a precise exception is approved.
 ~~~
 
-### Các quyết định cần thống nhất
+### Decisions to Align On
 
-1. **CIDR planning:** quản trị và dữ liệu có trùng CIDR giữa các site không?
-2. **VRF/route propagation:** BGP route advertisements có vô tình leak management prefixes sang data VRF không?
-3. **VPN identity:** peer/tunnel được xác thực; ai được dùng route bên trong tunnel?
-4. **Cloud IAM/SG:** admin API và workload data được cho đúng principals nào?
-5. **Transit/peering:** đường nào kết nối mạng vendor và management, đâu là firewall enforcement point?
-6. **DNS/split horizon:** management hostnames có resolve từ data network ngoài ý định không? Không dùng DNS làm firewall.
-7. **Failover:** DR route/backup circuit có chính sách tương đương đường active không?
-8. **Evidence:** có flow logs, route snapshots và policy version từ cả hai đầu không?
+1. **CIDR planning:** do management and data CIDRs overlap across sites?
+2. **VRF/route propagation:** could BGP route advertisements inadvertently leak management prefixes into data VRFs?
+3. **VPN identity:** tunnel peers are authenticated; who is allowed to use routes inside the tunnel?
+4. **Cloud IAM/SG:** which exact principals are granted admin APIs vs workload data?
+5. **Transit/peering:** which links connect vendor networks and management, and where is the firewall enforcement point?
+6. **DNS/split horizon:** do management hostnames accidentally resolve from data networks? Never treat DNS as a firewall.
+7. **Failover:** do DR routes/backup circuits enforce policies equivalent to active paths?
+8. **Evidence:** are flow logs, route snapshots, and policy versions captured at both ends?
 
-### Không “hợp nhất management” chỉ bằng một route
+### Do Not "Merge Management" with One Flat Route
 
-Một hub quản trị tập trung có thể giúp chính sách nhất quán, nhưng **hub compromise** có blast radius lớn. Cần segmentation nội bộ theo tenant/site, least privilege, session controls và HA. Dù đường truyền là private link/VPN, nó vẫn có thể vận chuyển **snapshot/exports** tới vùng ngoài quyền nếu không có data governance.
+A centralized management hub aids policy consistency, yet a **hub compromise** carries huge blast radius. Maintain internal segmentation per tenant/site, least privilege, session controls, and HA. Even over private links/VPNs, the path can carry **snapshots/exports** to unauthorized regions without data governance.
 
-## 27. IPv4, IPv6, NAT và đường ngoài thiết kế
+## 27. IPv4, IPv6, NAT, and Out-of-Design Paths
 
-Khi tách subnet quản trị **chỉ bằng IPv4 firewall**, phải kiểm tra xem thiết bị có **IPv6** hoặc DNS AAAA records tạo đường khác không.
+When separating management subnets **only with IPv4 firewalls**, check whether hosts have **IPv6** or DNS AAAA records creating an alternate path.
 
 ~~~text
 Data workload:
@@ -819,22 +819,22 @@ Data workload:
   IPv6 route -> alternate gateway  -> MGMT IPv6 ???
 ~~~
 
-**::/0** và **0.0.0.0/0** thuộc hai address families khác nhau; một rule IPv4 không tự chặn mọi IPv6 flow. Với môi trường dual-stack:
+**::/0** and **0.0.0.0/0** belong to separate address families; an IPv4 rule does not automatically block IPv6 flows. In dual-stack environments:
 
-- Ghi **v4/v6 addresses, routes, firewall rules, NAT64/DNS64 và CNI** theo từng plane.
-- Xác minh **BMC, admin API, control endpoints** có IPv6 reachable ngoài ý định không.
-- Kiểm tra **ICMPv6** theo type/code cần thiết cho hoạt động IPv6, không chặn tất cả.
-- Xác định NAT/proxy có thay **source identity/IP** ở điểm đánh giá policy không.
-- Test flow **DATA→MGMT DENY** và **BASTION→MGMT ALLOW** ở cả hai families nếu triển khai.
-- Với private DNS, không suy việc hostname không resolve từ data zone nghĩa IP không thể reachable.
+- Record **v4/v6 addresses, routes, firewall rules, NAT64/DNS64, and CNI** per plane.
+- Verify whether **BMCs, admin APIs, and control endpoints** are unexpectedly reachable via IPv6.
+- Permit necessary **ICMPv6** types/codes required for IPv6 operation rather than blocking all ICMPv6.
+- Determine whether NAT/proxies alter **source identity/IP** at policy evaluation points.
+- Test **DATA→MGMT DENY** and **BASTION→MGMT ALLOW** across both families if deployed.
+- For private DNS, never conclude an IP is unreachable simply because its hostname fails to resolve from the data zone.
 
-**Bật IPv6 hoặc thay NAT/route** là một sự kiện cần security review lại, không chỉ một thay đổi “network optimization”.
+**Enabling IPv6 or altering NAT/routes** requires a fresh security review, not merely a "network optimization" change.
 
-## 28. Routing security và lỗi route leak giữa các plane
+## 28. Routing Security and Inter-Plane Route Leaks
 
-Phân tách VRF/subnet có thể bị phá bởi **route leaking, route redistribution sai, default route không mong muốn, static route tạm và cloud transit attachments**.
+VRF/subnet separation can be broken by **route leaking, misconfigured route redistribution, unexpected default routes, temporary static routes, and cloud transit attachments**.
 
-### Ví dụ minh họa
+### Illustrative Example
 
 ~~~text
 Desired:
@@ -850,22 +850,22 @@ Result:
   Data workloads may reach privileged endpoints
 ~~~
 
-### Kiểm soát
+### Controls
 
-| Tầng | Biện pháp |
+| Layer | Measure |
 |---|---|
 | **Route policy** | Prefix filters, route tags/communities, approved import/export |
-| **VRF separation** | Chỉ leak những prefixes có lý do, qua firewall nếu cần |
-| **Firewall** | Explicit DATA→MGMT DENY ngay cả khi route bất ngờ tồn tại |
-| **Change review** | Phê duyệt route propagation, transit, peering và VPN changes |
-| **Monitoring** | Cảnh báo management prefixes xuất hiện ở data route tables |
-| **Validation** | Test từ data source và từ bastion sau routing changes |
+| **VRF separation** | Leak only justified prefixes, routed through a firewall if required |
+| **Firewall** | Explicit DATA→MGMT DENY even if an unexpected route exists |
+| **Change review** | Approval for route propagation, transit, peering, and VPN changes |
+| **Monitoring** | Alert when management prefixes appear in data route tables |
+| **Validation** | Test from data sources and from bastions after routing changes |
 
-**Route hiện diện là điều kiện cần của network reachability nhưng không có nghĩa kết nối được phép**. Thiết kế tốt có **defense in depth**: không chỉ tin VRF, mà còn firewall, endpoint identity và admin authorization.
+**Route presence is necessary for network reachability but never implies authorization.** Solid designs use **defense in depth**: beyond VRF, enforce firewalls, endpoint identities, and admin authorization.
 
-## 29. Nguồn phụ trợ và đường monitoring cần hạn riêng
+## 29. Auxiliary Sources and Monitoring Paths Require Separate Constraints
 
-Một hệ thống monitoring có thể được cho phép thu thập metrics/logs từ cả data và management zones. Nếu collector có quyền **đọc cấu hình nhạy cảm hoặc thực hiện remote commands**, nó có thể trở thành một điểm pivot khi bị compromise.
+A monitoring system is often allowed to collect metrics/logs from both data and management zones. If a collector holds permissions to **read sensitive configs or execute remote commands**, compromising it creates a pivot point.
 
 ~~~text
 Data Agents -----------\
@@ -879,74 +879,74 @@ Mgmt Agents -----------/                |
                                    (PAM/RBAC)
 ~~~
 
-### Tách ba loại traffic monitoring
+### Separating Three Monitoring Traffic Types
 
-1. **Push telemetry:** agent gửi events/metrics/traces tới ingestion endpoint, chỉ quyền gửi.
-2. **Pull monitoring:** collector kết nối tới target trên port hẹp, chỉ quyền đọc.
-3. **Control/management of monitoring:** operator sửa agent config, rules, queries, retention hoặc export; cần management policy riêng.
+1. **Push telemetry:** agents send events/metrics/traces to an ingestion endpoint, write/send-only permissions.
+2. **Pull monitoring:** collectors connect to targets on narrow ports, read-only permissions.
+3. **Monitoring control/management:** operators change agent configs, rules, queries, retention, or exports; requires a separate management policy.
 
-### Những dữ liệu nhạy cảm trong telemetry
+### Sensitive Data in Telemetry
 
-Logs có thể chứa **access token, IP addresses, usernames, request bodies, stack traces, database queries hoặc customer IDs**. Bảo vệ ingestion không đủ nếu mọi operator đều có quyền **search/export**. Cần:
+Logs can contain **access tokens, IP addresses, usernames, request bodies, stack traces, database queries, or customer IDs**. Protecting ingestion is insufficient if every operator can **search/export** freely. Enforce:
 
-- Masking/redaction tại nguồn và collector.
-- Identity/tenant-aware access cho query/export.
-- Giới hạn retention và truyền dữ liệu tới đúng vùng/account.
-- Audit mọi quyền thay đổi agent/collector và tải log.
-- Không cấp monitoring agent **cluster-admin** nếu chỉ cần đọc một tập metrics.
+- Masking/redaction at source and collector.
+- Identity/tenant-aware access for querying/exporting.
+- Retention limits and routing data to approved regions/accounts.
+- Auditing every permission change to agents/collectors and log downloads.
+- Never granting monitoring agents **cluster-admin** when reading a narrow metric set suffices.
 
-**Đường monitoring thường kết nối nhiều zones; phải kiểm soát như một integration có rủi ro**, không dùng quy tắc blanket “monitoring trusted any/any”.
+**Monitoring paths cross multiple zones; govern them as high-risk integrations**, never with a blanket "monitoring trusted any/any" rule.
 
-## 30. Egress/DLP policy cho cả data plane và management plane
+## 30. Egress/DLP Policy for Both Data Plane and Management Plane
 
-Một hệ thống chỉ chặn **data subnet → Internet** mà cho **bastion → Internet any** có thể còn đường thất thoát thông qua phiên quản trị hoặc automation.
+Blocking **data subnet → Internet** while permitting **bastion → Internet any** leaves an exfiltration channel open through admin sessions or automation.
 
-| Nguồn | Loại dữ liệu | Đích được phép | Chặn gì? |
+| Source | Data Type | Approved Destination | What to Block? |
 |---|---|---|---|
-| **Application workload** | Transaction/API payload | Approved partner/payment APIs | Arbitrary SaaS, unapproved DNS/DoH |
-| **DB backup agent** | Database snapshots | Approved immutable repository/account | External bucket, personal SaaS |
-| **Admin bastion** | Commands/log files nhỏ | Target management endpoints, approved update repos | Arbitrary file-sharing, unmanaged SSH forwarding |
-| **Logging agent** | Logs/traces | Approved telemetry ingest endpoint | Internet collection endpoints ngoài quyền |
-| **SIEM operator** | Search results/export | Approved investigation process | Unapproved export recipients |
-| **Cloud deployment automation** | Config/artifacts | Approved control APIs/artifact repos | Unapproved cloud account/region |
+| **Application workload** | Transaction/API payloads | Approved partner/payment APIs | Arbitrary SaaS, unapproved DNS/DoH |
+| **DB backup agent** | Database snapshots | Approved immutable repository/account | External buckets, personal SaaS |
+| **Admin bastion** | Commands/small log files | Target management endpoints, approved update repos | Arbitrary file-sharing, unmanaged SSH forwarding |
+| **Logging agent** | Logs/traces | Approved telemetry ingest endpoint | Unauthorized Internet collection endpoints |
+| **SIEM operator** | Search results/exports | Approved investigation process | Unapproved export recipients |
+| **Cloud deployment automation** | Configs/artifacts | Approved control APIs/artifact repos | Unapproved cloud accounts/regions |
 | **BMC gateway** | Control/virtual media | Approved BMC endpoints and update service | General application subnets/Internet |
 
-### Port-only không đủ
+### Port-Only Is Insufficient
 
-Cả **database export, management API và file-sharing SaaS** có thể chạy trên **TCP/443**. Chặn hoặc mở một cổng chỉ phân biệt một phần transport. Để ngăn data loss, cần **destination/tenant/resource authorization, proxy/DLP theo khả năng, application policy và cloud IAM**.
+**Database exports, management APIs, and file-sharing SaaS** can all run over **TCP/443**. Opening or blocking one port only distinguishes a slice of transport. To stop data loss, enforce **destination/tenant/resource authorization, proxy/DLP where capable, application policies, and cloud IAM**.
 
-### TLS inspection có giới hạn và ràng buộc
+### Limits and Constraints on TLS Inspection
 
-Một HTTPS proxy không terminate traffic thường không xem được payload; nếu terminate TLS để DLP phải có **phạm vi pháp lý/riêng tư, CA key protection, certificate validation, ranh giới logs, protocol coverage và exceptions** rõ ràng. Không cài CA trái phép hoặc tắt TLS verification. Với data plane mã hóa end-to-end, content-aware DLP có thể phù hợp hơn ở **ứng dụng/endpoint**.
+An HTTPS proxy that does not terminate traffic normally cannot read payloads; if terminating TLS for DLP, ensure clear **legal/privacy scope, CA key protection, certificate validation, log boundaries, protocol coverage, and exceptions**. Never install unauthorized CAs or disable TLS verification. For end-to-end encrypted data planes, content-aware DLP may belong at the **application/endpoint**.
 
-## 31. Mạng quản trị cần HA nhưng không được fail open
+## 31. Management Networks Need HA Without Failing Open
 
-Một management plane tách biệt mà không có **đường khôi phục** có thể khiến đội vận hành không sửa được sự cố. Ngược lại, tự động mở đường từ production data zone khi bastion hỏng có thể làm mất tất cả giá trị phân tách.
+A separated management plane lacking **recovery paths** can prevent operations from fixing outages. Conversely, automatically opening access from the production data zone when a bastion fails destroys the value of separation.
 
-### Failure domains
+### Failure Domains
 
-| Failure | Nguy cơ | Thiết kế dự phòng |
+| Failure | Risk | Redundancy Design |
 |---|---|---|
-| **Bastion/PAM instance hỏng** | Admin không vào được host | HA bastion, session brokering redundancy |
-| **Admin IdP/MFA lỗi** | Không cấp phiên mới | Resilient IdP và break-glass được phê duyệt |
-| **OOB switch/uplink lỗi** | Không tới BMC | Redundant OOB path theo mức yêu cầu |
-| **Management DNS/PKI lỗi** | Admin TLS/SSH/cert fail | Protected resolvers/issuers, short-lived cache có giới hạn |
-| **VRF/firewall rule lỗi** | Lockout hoặc route leak | Tested rollback/console access |
-| **Cloud region hỏng** | Console/API hoặc collector không ở đúng vùng | Regional failover, DR admin path |
-| **Log collector down** | Mất khả năng audit/forensic | Buffer/backpressure/alert, policy cho privileged actions |
-| **Ransomware data plane** | Không thể dùng đường in-band bình thường | OOB được cô lập và tested recovery |
+| **Bastion/PAM instance down** | Admins cannot reach hosts | HA bastions, redundant session brokering |
+| **Admin IdP/MFA failure** | Cannot issue new sessions | Resilient IdP and approved break-glass |
+| **OOB switch/uplink failure** | Cannot reach BMCs | Redundant OOB paths per requirement |
+| **Management DNS/PKI failure** | Admin TLS/SSH/certs fail | Protected resolvers/issuers, bounded short-lived cache |
+| **VRF/firewall rule error** | Lockout or route leak | Tested rollback/console access |
+| **Cloud region outage** | Console/API or collector unavailable | Regional failover, DR admin path |
+| **Log collector down** | Loss of audit/forensic logs | Buffer/backpressure/alert, policy for privileged actions |
+| **Data-plane ransomware** | Normal in-band path unusable | Isolated OOB and tested recovery |
 
-### Fail closed
+### Fail Closed
 
-Nếu **policy decision, user identity hoặc device posture không xác minh được**, hệ thống quản trị nhạy cảm nên **không tự cấp quyền mới**, nhưng phải có cách khôi phục đã được lên kế hoạch. **Fail closed không đồng nghĩa cắt vĩnh viễn khả năng quản trị**; nó yêu cầu HA, hỗ trợ recovery và break-glass chính danh.
+If **policy decisions, user identities, or device posture cannot be verified**, sensitive management systems should **refuse new grants**, paired with pre-planned recovery procedures. **Fail closed does not mean cutting off administration forever**; it requires HA, recovery tooling, and legitimate break-glass.
 
-### Không tạo kênh bypass cố định
+### Never Create Permanent Bypass Channels
 
-Một đường “emergency SSH from any corporate subnet” tồn tại mọi ngày có thể là lỗ hổng vĩnh viễn. Nếu thật sự cần khôi phục khẩn, dùng **dedicated OOB, limited source, sealed credential/dual approval và audit**.
+An "emergency SSH from any corporate subnet" rule left enabled every day becomes a permanent vulnerability. If emergency recovery is truly needed, use **dedicated OOB, restricted sources, sealed credentials/dual approval, and audit**.
 
-## 32. Break-glass: lối cứu hộ cũng phải có ranh giới
+## 32. Break-Glass: Rescue Paths Also Have Boundaries
 
-**Break-glass access** là phương án có kiểm soát để lấy lại quyền vận hành khi danh tính/PAM/network bình thường thất bại.
+**Break-glass access** is a controlled mechanism to regain operational control when normal identity/PAM/network systems fail.
 
 ~~~text
 Incident declared
@@ -964,23 +964,23 @@ Incident declared
   Post-incident review
 ~~~
 
-### Quy tắc thực tế
+### Practical Rules
 
-1. Ai có quyền **kích hoạt**, ai phê duyệt và thời hạn tối đa?
-2. Truy cập **tài sản nào**, chỉ các thao tác nào được phép?
-3. Kênh truy cập có **độc lập với sự cố chung** (IdP, data network, power, DNS) đủ mức không?
-4. Credential/khóa khẩn cấp được **lưu ký** ở đâu và theo cơ chế nào?
-5. Có thể **audit offline hoặc lưu bản ghi sau khi phục hồi** mà không lộ secret không?
-6. Sau sự cố, có **rotate/revoke**, xóa temporary routes/firewall grants và kiểm thử không còn bypass không?
-7. Có diễn tập recovery được phê duyệt với **test environment** không?
+1. Who is authorized to **activate**, who approves, and what is the maximum duration?
+2. Which **assets** may be reached, and which exact operations are permitted?
+3. Is the access channel sufficiently **independent from common failures** (IdP, data network, power, DNS)?
+4. Where are emergency credentials/keys **escrowed** and under what custody mechanism?
+5. Can actions be **audited offline or archived post-recovery** without leaking secrets?
+6. Post-incident, do you **rotate/revoke**, remove temporary routes/firewall grants, and verify no bypass remains?
+7. Are recovery drills run in an **approved test environment**?
 
-Không giữ public management interface luôn mở như một dạng break-glass. Và không ghi credential nhạy cảm vào runbook chia sẻ chung. **Nếu sử dụng tài khoản khẩn, hậu kiểm và khôi phục policy chuẩn là một phần bắt buộc của hoàn tất incident**.
+Never leave a public management interface permanently open as a form of break-glass. And never write sensitive credentials into shared runbooks. **Whenever emergency accounts are used, post-review and policy restoration are mandatory parts of closing the incident.**
 
-## 33. Policy as Code, quyền sửa cấu hình và drift
+## 33. Policy as Code, Modification Rights, and Drift
 
-Phân tách management/data chỉ đáng tin khi **desired policy** và **effective runtime policy** trùng nhau, và người có quyền sửa chúng không quá rộng.
+Management/data separation is only trustworthy when **desired policy** matches **effective runtime policy**, and permissions to alter them are tightly scoped.
 
-### Mẫu security intent (không phải syntax triển khai)
+### Sample Security Intent (Not Deployment Syntax)
 
 ~~~yaml
 policy_id: segregate-mgmt-data-v1
@@ -1018,48 +1018,48 @@ validation:
   ipv6_review: required
 ~~~
 
-Đây là **schema học tập**, không phải file để nạp trực tiếp vào cloud provider, CNI hay firewall. Những trường **source_identity** và **requires** chỉ có tác dụng nếu có enforcement point thực sự triển khai logic tương ứng.
+This is a **learning schema**, not a file to load directly into a cloud provider, CNI, or firewall. Fields like **source_identity** and **requires** take effect only if real enforcement points implement the matching logic.
 
-### Những trường hợp CI/security review phải phát hiện
+### Findings CI/Security Reviews Must Catch
 
-| Dấu hiệu | Rủi ro |
+| Signal | Risk |
 |---|---|
-| **DATA→MGMT any/any** | Phá vỡ segmentation |
-| **Management default route đi Internet không kiểm soát** | Admin egress/DLP bypass |
-| **Unrestricted VPN route to OOB** | Vendor/laptop di chuyển ngang |
-| **Wide ClusterRole/Cloud IAM for app** | App có thể sửa ranh giới của chính nó |
+| **DATA→MGMT any/any** | Breaks segmentation |
+| **Management default route to uncontrolled Internet** | Admin egress/DLP bypass |
+| **Unrestricted VPN route to OOB** | Lateral movement from vendor/laptops |
+| **Wide ClusterRole/Cloud IAM for app** | App can rewrite its own boundaries |
 | **Overlapping CIDRs/route redistribution** | VRF leak, wrong destination |
-| **IPv6 policy missing** | Data zone có đường v6 chưa kiểm soát |
-| **Temporary rule không có expiry** | Exception thành quyền thường trực |
-| **Unmanaged BMC/console** | Mất asset inventory và truy cập không audit |
-| **Certificate/SSH key reuse** | Một credential mở nhiều planes |
-| **Missing negative tests** | Không chứng minh direct management path bị chặn |
+| **IPv6 policy missing** | Data zone retains uncontrolled v6 path |
+| **Temporary rule without expiry** | Exception turns into permanent privilege |
+| **Unmanaged BMC/console** | Lost asset inventory and unaudited access |
+| **Certificate/SSH key reuse** | Single credential opens multiple planes |
+| **Missing negative tests** | Direct management paths never proven blocked |
 
-### Change control
+### Change Control
 
-Những thay đổi **route, VRF import/export, SG/NACL, Kubernetes NetworkPolicy, cloud IAM, BMC connectivity, PAM roles, TLS trust và DNS** đều có thể làm thay đổi ranh giới thực tế. Policy phải có **owner, reviewer, canary/staging tests, impact analysis, rollback và cảnh báo drift**.
+Changes to **routes, VRF import/export, SG/NACL, Kubernetes NetworkPolicy, cloud IAM, BMC connectivity, PAM roles, TLS trust, and DNS** can all alter effective boundaries. Policies need **owners, reviewers, canary/staging tests, impact analysis, rollback, and drift alerts**.
 
-Không auto-revert một quy tắc đang được kích hoạt theo **incident response** nếu chưa kiểm tra ticket/owner. Nhưng sau khẩn cấp phải có quy trình **gỡ quyền tạm và retest**.
+Never auto-revert a rule activated during **incident response** without checking the ticket/owner first. Yet post-emergency, enforce a process to **remove temporary grants and retest**.
 
-## 34. Telemetry: chứng minh ai đi đường nào
+## 34. Telemetry: Proving Who Traversed Which Path
 
-Quan sát phải trả lời được: **ai đã truy cập gì, từ đường nào, quyền nào cho phép, có đổi cấu hình hay xuất dữ liệu không?**
+Observability must answer: **who accessed what, via which path, under what authorization, and did any config change or data export occur?**
 
-### Các loại bằng chứng
+### Evidence Sources
 
-| Nguồn | Có thể chứng minh | Giới hạn |
+| Source | What It Can Prove | Limits |
 |---|---|---|
-| **Switch/router route/VRF config** | Bảng định tuyến, interfaces, import/export | Không cho biết user danh tính trên API |
-| **Firewall/SG/NACL logs** | Một số flow/decision ở boundary | Thiếu content/tenant và có thể sampling |
-| **Bastion/PAM audit** | User/asset/session/JIT grants | Không bao phủ direct bypass hoặc automation không qua bastion |
-| **Cloud API audit** | Principal sửa SG/IAM/instance/snapshot | Không thấy mọi data-plane packet |
-| **Kubernetes API audit** | Principal thay Pod/NetworkPolicy/Secret/Role | Không chứng minh Pod-to-Pod policy enforced |
-| **BMC/console audit** | Đăng nhập/power/virtual media theo khả năng | Tùy vendor; có thể thiếu bối cảnh user từ PAM |
-| **DNS/PKI logs** | Resolver queries và certificate issuance | Chưa chứng minh ứng dụng được phép gửi dữ liệu |
-| **Proxy/SSE/DLP events** | Destination/tenant/upload policy khi hỗ trợ | Không nhìn traffic bypass hoặc opaque protocols |
-| **App/DB audit** | Business action, export/snapshot/query | Không tự chỉ ra network route |
+| **Switch/router route/VRF config** | Routing tables, interfaces, import/export | Does not identify API users |
+| **Firewall/SG/NACL logs** | Certain flows/decisions at boundaries | Lacks content/tenant and may be sampled |
+| **Bastion/PAM audit** | User/asset/session/JIT grants | Misses direct bypass or automation skipping bastion |
+| **Cloud API audit** | Principal editing SG/IAM/instance/snapshot | Does not see all data-plane packets |
+| **Kubernetes API audit** | Principal altering Pod/NetworkPolicy/Secret/Role | Does not prove Pod-to-Pod policy enforced |
+| **BMC/console audit** | Login/power/virtual media per device support | Vendor-dependent; may lack PAM user context |
+| **DNS/PKI logs** | Resolver queries and certificate issuance | Does not prove app was allowed to transmit data |
+| **Proxy/SSE/DLP events** | Destination/tenant/upload policy where supported | Blind to bypass traffic or opaque protocols |
+| **App/DB audit** | Business actions, exports/snapshots/queries | Does not directly show network path |
 
-### Log giả lập đã hạn dữ liệu
+### Illustrative Data-Minimized Log
 
 ~~~text
 timestamp=2026-11-28T16:00:00+07:00
@@ -1080,33 +1080,33 @@ user_session_token=[NOT_COLLECTED]
 payload=[NOT_COLLECTED]
 ~~~
 
-Đây là **log minh họa**, không đại diện format của thiết bị thật. DLP log có thể cần bổ sung **data classification/recipient tenant/action**, nhưng không được thu thập toàn bộ payload nhạy cảm chỉ để phục vụ dashboard.
+This is an **illustrative log**, not an actual vendor log format. DLP logs may add **data classification/recipient tenant/action**, yet must never collect full sensitive payloads merely to feed dashboards.
 
-### Cảnh báo thiết yếu
+### Essential Alerts
 
-- New route cho **management prefix** xuất hiện trong data VRF.
-- App workload phát sinh **TCP/22, TCP/3389 hoặc HTTPS tới admin endpoint** không thuộc inventory.
-- Cloud IAM/service principal của workload được gán quyền **modify firewall/routes**.
-- Bastion bắt đầu kết nối **unapproved Internet/SaaS destinations**.
-- BMC nhận phiên ngoài khung thời gian/vùng nguồn cho phép.
-- Backup/export dữ liệu tới **account/tenant/repository ngoài danh mục**.
-- Kết nối từ **dual-stack IPv6 path** bỏ qua điểm kiểm soát v4.
-- JIT grant hết hạn nhưng session chưa đóng hoặc tài khoản vẫn còn quyền.
-- Security control configuration drift/disabled audit logs.
+- New route for a **management prefix** appearing in a data VRF.
+- App workload initiating **TCP/22, TCP/3389, or HTTPS to an admin endpoint** outside inventory.
+- Workload cloud IAM/service principal granted permission to **modify firewalls/routes**.
+- Bastion initiating connections to **unapproved Internet/SaaS destinations**.
+- BMC receiving sessions outside allowed time windows/source ranges.
+- Backups/data exports targeting **out-of-catalog accounts/tenants/repositories**.
+- Connections via **dual-stack IPv6 paths** bypassing v4 enforcement points.
+- JIT grant expired while session remains open or account retains rights.
+- Security control configuration drift or disabled audit logs.
 
-**Không thấy log không phải bằng chứng không có đường truy cập.** Trước khi tuyên bố ranh giới an toàn, kiểm tra coverage của sensors và negative tests từ từng nguồn thích hợp.
+**Absence of logs is not proof that no access path exists.** Before declaring a boundary safe, verify sensor coverage and run negative tests from representative sources.
 
-## 35. Runbook khi quản trị bị lỗi hoặc nghi có đường bypass
+## 35. Runbook When Management Breaks or Bypass Is Suspected
 
-### Bước 1 — Phân loại
+### Step 1 — Classify
 
-1. Tài sản liên quan: **app, DB, hypervisor, network device, BMC, Kubernetes API, cloud API hay backup**?
-2. Source **principal/device/workload**, zone, interface, IPv4/IPv6 và vị trí network?
-3. Destination IP/FQDN/asset, protocol/port, TLS/SSH identity và expected access?
-4. Lỗi là **DNS, TCP timeout/refused, authentication failure, authorization DENY, backend 5xx hay policy misroute**?
-5. Có vừa thay đổi route/VRF/firewall/IAM/PAM/PKI/agent, site VPN hay cloud transit không?
+1. Asset involved: **app, DB, hypervisor, network device, BMC, Kubernetes API, cloud API, or backup**?
+2. Source **principal/device/workload**, zone, interface, IPv4/IPv6, and network location?
+3. Destination IP/FQDN/asset, protocol/port, TLS/SSH identity, and expected access?
+4. Is the failure **DNS, TCP timeout/refused, authentication failure, authorization DENY, backend 5xx, or policy misroute**?
+5. Were there recent changes to routes/VRF/firewall/IAM/PAM/PKI/agents, site VPNs, or cloud transit?
 
-### Bước 2 — Xác định có đúng đường quản trị hay không
+### Step 2 — Check Whether the Management Path Is Valid
 
 ~~~text
 Admin cannot reach target
@@ -1134,36 +1134,36 @@ Admin cannot reach target
                                              Cert/AAA     Target/app issue
 ~~~
 
-### Bước 3 — Nếu phát hiện data→management traffic trái quyền
+### Step 3 — If Unauthorized Data→Management Traffic Is Detected
 
-- Xác định **source workload/identity, dest asset, source/route after NAT, control API**.
-- Kiểm tra **effective route and firewall policy** ở đúng enforcement point, không chỉ policy file.
-- Nếu có quyền quản trị bị lạm dụng, bảo vệ **forensic evidence**, cô lập source theo incident playbook và thu hồi credential.
-- Tìm **đường tương đương**: IPv6, VPN/peering, NodePort/hostNetwork, legacy admin endpoint, OOB shared network.
-- Nếu bị route leak, phối hợp network owner khôi phục **VRF route policy + firewall guardrails** có rollback.
-- Theo dõi **data movement/export events** từ management/backup consoles; không chỉ đếm SSH attempts.
+- Identify **source workload/identity, dest asset, source/route after NAT, and control APIs**.
+- Inspect **effective routes and firewall policies** at the exact enforcement point, not only config files.
+- If admin privileges were abused, preserve **forensic evidence**, isolate the source per incident playbook, and revoke credentials.
+- Hunt for **equivalent paths**: IPv6, VPN/peering, NodePort/hostNetwork, legacy admin endpoints, shared OOB networks.
+- If a route leak occurred, coordinate with network owners to restore **VRF route policy + firewall guardrails** with rollback.
+- Monitor **data movement/export events** from management/backup consoles; do not count only SSH attempts.
 
-### Bước 4 — Nếu admin bị khóa khỏi hệ thống hợp lệ
+### Step 4 — If Admins Are Locked Out of Legitimate Systems
 
-Không mở **DATA→MGMT any/any** để khôi phục nhanh. Xác định liệu có thể sửa qua **HA bastion, console/secure OOB, break-glass được phê duyệt hoặc rollback management policy**. Đảm bảo ghi lại ai mở quyền tạm, TTL và hậu kiểm negative tests.
+Do not open **DATA→MGMT any/any** for quick recovery. Check whether remediation can go through **HA bastions, consoles/secure OOB, approved break-glass, or management policy rollback**. Record who opened temporary access, TTL, and follow-up negative tests.
 
-### Bước 5 — Nghiệm thu
+### Step 5 — Acceptance
 
-Một sự cố chỉ được coi là xử lý ổn khi:
+An incident is considered resolved only when:
 
-1. **Authorized admin→target ALLOW** qua đường có identity/JIT/authorization đúng.
-2. **Data workload→management target DENY** từ nguồn đại diện.
-3. **Internet/vendor→BMC/console DENY** ngoài các ngoại lệ đã duyệt.
-4. **Application data path và backups hợp lệ vẫn hoạt động**.
-5. **Management egress/file export** không có đường DLP bypass.
-6. Các đường **HA/DR, IPv4/IPv6, proxy và VPN** được đối chiếu trong phạm vi triển khai.
-7. **Temporary exceptions** đã được thu hồi hoặc có expiry/owner rõ.
+1. **Authorized admin→target ALLOW** works over a path with valid identity/JIT/authorization.
+2. **Data workload→management target DENY** holds from representative sources.
+3. **Internet/vendor→BMC/console DENY** holds outside approved exceptions.
+4. **Legitimate application data paths and backups remain operational**.
+5. **Management egress/file export** has no DLP bypass path.
+6. **HA/DR, IPv4/IPv6, proxy, and VPN paths** are reconciled within deployment scope.
+7. **Temporary exceptions** are revoked or have clear expiry/owners.
 
-## 36. Case study 1: App bị compromise vẫn đến được BMC qua route leak
+## 36. Case Study 1: Compromised App Still Reaches BMC via Route Leak
 
-**Bối cảnh giả định:** Một data center phân tách các server application vào **VRF DATA** và các thiết bị BMC vào **VRF MGMT**. Sau thay đổi routing phục vụ bảo trì, một prefix management bị quảng bá từ MGMT sang DATA. Firewall inter-VRF đang có một rule rộng “allow internal corporate networks TCP/443” tạo trước đó.
+**Hypothetical scenario:** A data center separates application servers into **VRF DATA** and BMC devices into **VRF MGMT**. Following a maintenance routing change, a management prefix is advertised from MGMT into DATA. The inter-VRF firewall carries an older broad rule permitting "internal corporate networks TCP/443".
 
-### Trước khi sai
+### Before the Error
 
 ~~~text
 APP Zone 10.20.10.0/24
@@ -1173,7 +1173,7 @@ APP Zone 10.20.10.0/24
 MGMT BMC 10.250.10.0/24 TCP/443
 ~~~
 
-### Sau khi sai
+### After the Error
 
 ~~~text
 APP Zone
@@ -1185,31 +1185,31 @@ APP Zone
 MGMT BMC Admin HTTPS
 ~~~
 
-**Tác động:** Một workload bị chiếm quyền có thể có khả năng kết nối đến endpoint BMC/console vốn không được phép tiếp cận. Việc biết TCP/443 reachable **không tự chứng minh attacker có quyền BMC**, nhưng bề mặt tấn công và cơ hội dò thử xác thực đã tăng đáng kể.
+**Impact:** A compromised workload may connect to BMC/console endpoints it should never reach. Knowing TCP/443 is reachable **does not prove the attacker owns BMC privileges**, yet attack surface and authentication probing opportunities rise dramatically.
 
-### Phân tích nguyên nhân
+### Root Cause Analysis
 
-1. Chỉ tin **VRF route separation** mà thiếu explicit deny tại boundary.
-2. Rule TCP/443 mở theo “corporate CIDR” bao gồm source data zone.
-3. Monitoring route policy không cảnh báo **MGMT prefixes xuất hiện trong DATA VRF**.
-4. Negative test **DATA→BMC DENY** không chạy sau change.
+1. Relied solely on **VRF route separation** without explicit boundary denies.
+2. TCP/443 rule opened by "corporate CIDR" encompassed the data zone source.
+3. Route policy monitoring failed to alert when **MGMT prefixes appeared in DATA VRF**.
+4. Negative test **DATA→BMC DENY** was not run after the change.
 
-### Sửa theo lớp
+### Layered Remediation
 
-- Khôi phục **VRF route import/export policy** và loại route không được duyệt.
-- Đặt **DATA→MGMT explicit DENY** phù hợp ngay cả khi route lộ.
-- Hạn **MGMT HTTPS/BMC** chỉ từ approved bastion/OOB gateway với authentication và MFA/PAM.
-- Kiểm tra BMC credentials, firmware và access logs trong khoảng thời gian có route leak.
-- Test **admin→BMC ALLOW** và **app→BMC DENY** từ nguồn thực, cả IPv4/IPv6 nếu có.
-- Thêm alert route-drift và bắt buộc security review khi thay prefix export.
+- Restore **VRF route import/export policy** and remove unapproved routes.
+- Place an explicit **DATA→MGMT DENY** even if a route leaks.
+- Restrict **MGMT HTTPS/BMC** solely to approved bastions/OOB gateways with authentication and MFA/PAM.
+- Inspect BMC credentials, firmware, and access logs during the route-leak window.
+- Test **admin→BMC ALLOW** and **app→BMC DENY** from real sources, both IPv4/IPv6 if present.
+- Add route-drift alerts and require security review when prefix exports change.
 
-**Bài học:** Phân tách VRF cần đi kèm **firewall, endpoint authentication và giám sát route leak**. Một rule “443 nội bộ” có thể vô tình mở **giao diện quản trị** chứ không chỉ web ứng dụng.
+**Lesson:** VRF separation requires **firewalls, endpoint authentication, and route-leak monitoring**. An "internal 443" rule can accidentally expose **management UIs**, not merely web apps.
 
-## 37. Case study 2: Cloud workload có IAM quyền sửa firewall dù mạng đã tách
+## 37. Case Study 2: Cloud Workload Holds IAM Permission to Edit Firewalls Despite Network Separation
 
-**Bối cảnh giả định:** Một cloud VPC có subnet ứng dụng và subnet quản trị tách bằng SG. Deployment automation sử dụng một role được gắn nhầm cho **application Pod**, cho phép thao tác sửa một tập network policies/security groups.
+**Hypothetical scenario:** A cloud VPC separates application and management subnets via SGs. Deployment automation uses a role mistakenly attached to an **application Pod**, granting permission to edit a set of network policies/security groups.
 
-### Tình trạng thiết kế
+### Design State
 
 ~~~text
 Cloud Data Subnet
@@ -1224,31 +1224,31 @@ Workload identity:
   (not needed for business logic)
 ~~~
 
-Một kẻ tấn công đã có quyền thực thi trong workload có thể **sử dụng credential mà workload được cấp để yêu cầu control-plane thay firewall**. Đường DATA→MGMT bị hạn ở L3/L4 không tự giải quyết nguy cơ **control-plane privilege escalation** này.
+An attacker with code execution inside the workload can **use the workload's granted credential to instruct the control plane to change firewalls**. Restricting DATA→MGMT at L3/L4 does not eliminate this **control-plane privilege escalation** risk.
 
-### Phân tích nguyên nhân
+### Root Cause Analysis
 
-- Workload và deployment automation **dùng chung hoặc cấp thừa cloud role**.
-- Policy chỉ theo CIDR/port, không xét **caller permissions trên cloud APIs**.
-- Cloud control API được coi là “HTTPS 443 hợp lệ” mà thiếu service/action scoping.
-- Không có alert khi một application principal thay SG/route.
+- Workloads and deployment automation **shared or over-provisioned a cloud role**.
+- Policy focused only on CIDR/ports, ignoring **caller permissions on cloud APIs**.
+- Cloud control APIs were treated as "valid HTTPS 443" without service/action scoping.
+- No alert fired when an application principal modified SGs/routes.
 
-### Thiết kế khắc phục
+### Remediation Design
 
-1. Tách **runtime workload role** khỏi **deployment/change role**.
-2. Loại quyền **modify SG/routes/IAM** khỏi ứng dụng nếu không cần.
-3. Dùng short-lived credentials, permission boundaries/organization guardrails và approval cho thay network.
-4. Log control-plane actions với **principal, resource, event, policy version, change ticket**.
-5. Đặt egress controls tới cloud management APIs phù hợp, nhưng **IAM vẫn là lớp quyết định quan trọng**.
-6. Thực hiện test **runtime role không có quyền modify firewall** bằng công cụ quyền đọc hoặc môi trường lab đã được phê duyệt.
+1. Separate **runtime workload roles** from **deployment/change roles**.
+2. Strip **modify SG/routes/IAM** permissions from applications unless strictly needed.
+3. Use short-lived credentials, permission boundaries/organization guardrails, and approval for network changes.
+4. Log control-plane actions with **principal, resource, event, policy version, and change ticket**.
+5. Apply egress controls toward cloud management APIs as appropriate, recognizing **IAM remains the decisive enforcement layer**.
+6. Verify **runtime roles lack permission to modify firewalls** using read-only tooling or approved lab environments.
 
-**Bài học:** Đường API quản trị có thể dùng **TCP/443 như một dịch vụ bình thường**; tách network không thay thế least privilege cho cloud control-plane IAM.
+**Lesson:** Administrative API paths often share **TCP/443 like ordinary services**; network separation never substitutes for least privilege in cloud control-plane IAM.
 
-## 38. Case study 3: Bastion được quản trị an toàn nhưng thành đường xuất dữ liệu
+## 38. Case Study 3: Securely Managed Bastion Becomes a Data Exfiltration Path
 
-**Bối cảnh giả định:** Tất cả SSH tới server phải qua bastion/PAM có MFA. Tuy nhiên, bastion có outbound Internet TCP/443 và SSH port forwarding/file transfer không hạn chế. Một phiên bảo trì hợp lệ được cấp quyền đọc logs chứa dữ liệu nhạy cảm.
+**Hypothetical scenario:** All SSH to servers must pass through an MFA-protected bastion/PAM. However, the bastion has open outbound Internet TCP/443 and unrestricted SSH port forwarding/file transfers. A legitimate maintenance session has permission to read logs containing sensitive data.
 
-### Đường không mong muốn
+### Unintended Path
 
 ~~~text
 Operator
@@ -1263,31 +1263,31 @@ Bastion
        (not separately governed)
 ~~~
 
-Không nhất thiết có hành vi tấn công: một kỹ sư cũng có thể **vô tình** xuất log chứa PII sang nơi chia sẻ không được duyệt. Mạng quản trị có đúng MFA nhưng **luồng dữ liệu xuất ra** chưa có DLP.
+Malicious intent is not even required: an engineer could **accidentally** export logs containing PII to an unapproved file share. The management network enforced MFA, yet the **outbound data flow** lacked DLP.
 
-### Các nguyên nhân
+### Root Causes
 
-- Chính sách chỉ kiểm tra **ai được login**.
-- Không kiểm soát **file transfer, clipboard, proxy forwarding hoặc API export**.
-- Bastion có thể đi ra **mọi SaaS TCP/443**, không destination allowlist.
-- PAM session recording có nhưng không có phân loại dữ liệu/recipient policy.
+- Policy checked only **who can log in**.
+- No controls governed **file transfers, clipboards, proxy forwarding, or API exports**.
+- Bastion could reach **any SaaS on TCP/443**, lacking a destination allowlist.
+- PAM session recording existed without data classification/recipient policy.
 
-### Khắc phục
+### Remediation
 
-- Hạn egress của bastion tới **management targets và approved artifact/log destinations**.
-- Quy định file transfer theo **business need, approval, data class và retention**.
-- Giảm quyền truy cập logs cho những người không cần; redact secrets/PII tại nguồn.
-- Đánh giá SSH forwarding/remote clipboard, có policy/giám sát khi cần.
-- Kết hợp PAM audit với **proxy/DLP/app logs**, tránh tải payload thật vào nơi điều tra không cần thiết.
-- Test **SSH admin ALLOW** và **unapproved file-sharing destination DENY** bằng dữ liệu giả ở staging.
+- Restrict bastion egress to **management targets and approved artifact/log destinations**.
+- Govern file transfers by **business need, approval, data class, and retention**.
+- Restrict log access for operators who do not need it; redact secrets/PII at the source.
+- Evaluate SSH forwarding/remote clipboards, adding policy/monitoring as needed.
+- Combine PAM audit with **proxy/DLP/app logs**, avoiding pulling real payloads into unnecessary investigation stores.
+- Test **SSH admin ALLOW** and **unapproved file-sharing destination DENY** using synthetic data in staging.
 
-**Bài học:** Management plane cũng là **đường dữ liệu**, nên cần quản trị egress và DLP như data plane, đôi khi nghiêm hơn vì có quyền nhạy cảm.
+**Lesson:** The management plane is also a **data path**, requiring egress governance and DLP just like the data plane—often stricter due to sensitive privileges.
 
-## 39. Case study 4: OOB có dây riêng nhưng trùng credential và cùng mạng VPN
+## 39. Case Study 4: OOB Has Dedicated Cabling but Reuses Credentials and Shares VPN Network
 
-**Bối cảnh giả định:** Một doanh nghiệp lắp dedicated BMC NIC và OOB switches. Tuy nhiên, VPN nhân viên có route mặc định tới toàn **10.250.0.0/16** gồm OOB, tất cả BMC dùng cùng credential quản trị được chia sẻ.
+**Hypothetical scenario:** An enterprise installs dedicated BMC NICs and OOB switches. However, the employee VPN has a default route covering all of **10.250.0.0/16** including OOB, and every BMC shares the same administrative credential.
 
-### Vì sao đây chưa phải OOB an toàn?
+### Why Is This Not Safe OOB Yet?
 
 ~~~text
 Employee Laptop
@@ -1300,24 +1300,24 @@ Employee Laptop
   (shared credentials)
 ~~~
 
-Tách NIC giúp tránh một số failure domain của production network nhưng **không tạo ranh giới identity hoặc source access** nếu VPN cho mọi laptop đi vào OOB.
+Separating NICs avoids some production network failure domains, yet **creates no identity or source access boundary** if the VPN admits every laptop into OOB.
 
-### Biện pháp
+### Measures
 
-1. Chỉ **dedicated OOB gateway/PAM** có route tới BMC; user VPN không được full reachability.
-2. Mỗi BMC có **unique credential/certificate**, vault/rotation, không sử dụng default passwords.
-3. Bật MFA/AAA ở access gateway và JIT quyền cho thiết bị cụ thể.
-4. Áp **management firewall/default deny** theo source/destination và API endpoints.
-5. Kiểm tra **firmware, audit, virtual media và console session recording** phù hợp.
-6. Test từ **workstation, VPN client, app subnet** đều DENY tới BMC; chỉ gateway hợp lệ ALLOW.
+1. Allow only **dedicated OOB gateways/PAM** routes to BMCs; deny full reachability from user VPNs.
+2. Give every BMC **unique credentials/certificates**, vaulted/rotated, with zero default passwords.
+3. Enable MFA/AAA at the access gateway and per-device JIT access.
+4. Enforce **management firewalls/default deny** by source/destination and API endpoints.
+5. Verify **firmware, audit, virtual media, and console session recording** appropriately.
+6. Test that **workstations, VPN clients, and app subnets** all get DENY to BMCs; only valid gateways get ALLOW.
 
-**Bài học:** **Tách vật lý** giảm rủi ro nhưng **credential reuse và broad VPN routes** vẫn có thể mở toàn bộ management plane.
+**Lesson:** **Physical separation** reduces risk, yet **credential reuse and broad VPN routes** can still expose the entire management plane.
 
-## 40. Case study 5: Backup repository nằm ngoài trust boundary
+## 40. Case Study 5: Backup Repository Resides Outside the Trust Boundary
 
-**Bối cảnh giả định:** Một backup controller được xem là “hạ tầng quản trị tin cậy”. Agent từ production database được cho phép upload snapshots tới object storage qua private endpoint. Nhưng policy chỉ kiểm tra **đúng service endpoint TCP/443**, không giới hạn account/bucket/tenant của destination.
+**Hypothetical scenario:** A backup controller is regarded as "trusted management infrastructure". Production database agents are permitted to upload snapshots to object storage via a private endpoint. Yet policy checks only the **correct TCP/443 service endpoint**, without restricting the destination account/bucket/tenant.
 
-### Dòng dữ liệu
+### Data Flow
 
 ~~~text
 Production database
@@ -1331,31 +1331,31 @@ Production database
       +-- External/incorrect account (not approved)
 ~~~
 
-Private connectivity không có nghĩa dữ liệu nằm trong account/tenant của công ty. Nếu credential hoặc backup job configuration bị lạm dụng, tổ chức có thể **mất dữ liệu qua đường “backup hợp lệ”** mà firewall vẫn ghi ACCEPT.
+Private connectivity does not guarantee data stays inside the company's account/tenant. If credentials or backup job configs are abused, the organization can **lose data through a "legitimate backup" path** while firewalls keep logging ACCEPT.
 
-### Thiết kế đúng
+### Proper Design
 
-- IAM/policy ràng buộc **đúng account, bucket, region và object operations**.
-- Backup identity chỉ có quyền cần thiết, hạn restore/delete/export.
-- Mã hóa in transit/at rest, key management và immutability.
-- Ghi **destination tenant/resource ID** trong backup audit khi khả năng cho phép.
-- Tách **backup controller management path** với **backup payload path** và kiểm tra data movement.
-- Test **approved repository ALLOW**, **cross-account destination DENY** bằng test bucket và test data.
+- IAM/policies constrain **exact account, bucket, region, and object operations**.
+- Backup identities hold only necessary rights, restricting restore/delete/export.
+- Encrypt in transit/at rest, enforce key management and immutability.
+- Record **destination tenant/resource IDs** in backup audits where capabilities allow.
+- Separate the **backup controller management path** from the **backup payload path** and inspect data movement.
+- Test **approved repository ALLOW**, **cross-account destination DENY** using test buckets and synthetic data.
 
-**Bài học:** Phân tách management/data không nên xếp mọi backup traffic vào “control trusted”; **data destination authorization** quyết định phòng chống thất thoát.
+**Lesson:** Management/data separation must not classify all backup traffic as "trusted control"; **data destination authorization** determines data loss prevention.
 
-## 41. Case study 6: Đường dự phòng DR mở quản trị từ data zone
+## 41. Case Study 6: DR Failover Path Opens Management Access from the Data Zone
 
-**Bối cảnh giả định:** Đường quản trị chính tới data center dùng một VPN riêng, firewall hạn nguồn từ PAM. Khi VPN chính ngắt, một static route dự phòng được kích hoạt qua **đường transit chung với data traffic**. Firewall trên đường DR thiếu cùng bộ policy, vô tình cho data subnet gọi management HTTPS.
+**Hypothetical scenario:** The primary administrative path to the data center uses a dedicated VPN, with firewalls restricting sources to PAM. When the primary VPN drops, a backup static route activates over a **transit link shared with data traffic**. Firewalls along the DR path lack the same policy set, unintentionally letting the data subnet reach management HTTPS.
 
-### Khi đường chính khỏe
+### When Primary Path Is Healthy
 
 ~~~text
 Admin -> PAM -> Mgmt VPN -> Firewall -> Mgmt targets
 App subnet ---------------------------X
 ~~~
 
-### Khi failover
+### Upon Failover
 
 ~~~text
 Admin -> Transit Shared -> DR Router -> Mgmt targets
@@ -1364,22 +1364,22 @@ App subnet -> Transit Shared -------?-> Mgmt targets
 Unverified backup path can change reachability.
 ~~~
 
-### Điều tra và khắc phục
+### Investigation and Remediation
 
-1. Xác định **active next hop và route priorities** khi failover.
-2. Đối chiếu effective **SG/ACL/firewall/VRF import/export** ở cả primary/secondary paths.
-3. Không tạo rule “internal any/any” tạm kéo dài trên DR gateway.
-4. Có **mã cấu hình thống nhất** và kiểm tra drift giữa hai vùng, không giả định cùng tên policy là cùng semantics.
-5. Diễn tập **failover ALLOW admin JIT + DENY app→management**, có stop conditions và rollback.
-6. Ghi incident ticket, rule owner và làm rõ khả năng fallback khi IdP/PAM cũng lỗi.
+1. Identify **active next hops and route priorities** during failover.
+2. Reconcile effective **SGs/ACLs/firewalls/VRF import/export** across both primary and secondary paths.
+3. Never leave temporary "internal any/any" rules lingering on DR gateways.
+4. Maintain **unified configuration code** and monitor drift between regions, never assuming identical policy names share identical semantics.
+5. Drill **failover ALLOW admin JIT + DENY app→management** with defined stop conditions and rollback.
+6. Log incident tickets, rule owners, and document fallback behavior if IdP/PAM also fail.
 
-**Bài học:** Ranh giới an ninh phải được giữ khi **HA, DR, failover và maintenance** chứ không chỉ trong trạng thái hoạt động bình thường.
+**Lesson:** Security boundaries must hold during **HA, DR, failover, and maintenance**, not just steady-state operation.
 
-## 42. Bài thực hành an toàn: vẽ ranh giới và xác minh route/ACL
+## 42. Safe Hands-On Exercise: Mapping Boundaries and Verifying Routes/ACLs
 
-Bài lab có thể làm **trên giấy** hoặc trong hệ thống **staging/isolated lab được chủ sở hữu cấp quyền**. Chỉ dùng các thao tác đọc cấu hình hoặc kết nối synthetic test được phê duyệt; không truy cập BMC/SSH/admin endpoint ngoài quyền, không tạo lưu lượng scan, không disable firewall và không thay route của production.
+This lab can be done **on paper** or in an **authorized staging/isolated lab granted by the owner**. Use only read-only config inspections or approved synthetic test connections; never access unauthorized BMCs/SSH/admin endpoints, generate scan traffic, disable firewalls, or alter production routes.
 
-### 42.1. Mô hình lab
+### 42.1. Lab Model
 
 ~~~text
 DATA Zone:
@@ -1408,37 +1408,37 @@ Expected:
   backup -> unknown tenant              DENY
 ~~~
 
-Các địa chỉ là **minh họa RFC 1918**. Nếu thực hiện lab E2E, phải đổi thành endpoint thuộc môi trường được phê duyệt và có owner; **không xem việc một kết nối timeout là bằng chứng duy nhất firewall đã chặn đúng**.
+Addresses are **illustrative RFC 1918 ranges**. If executing E2E in a lab, replace them with owner-approved environment endpoints; **never treat a connection timeout as sole proof that a firewall blocked correctly**.
 
-### 42.2. Đánh giá logic từ bảng
+### 42.2. Logic Evaluation Table
 
-| Test nguồn | Đích | Dự kiến | Lý do |
+| Test Source | Destination | Expected | Reason |
 |---|---|---|---|
-| App checkout | Database TCP/5432 | ALLOW | Dependency nghiệp vụ |
-| App checkout | SSH server-admin TCP/22 | DENY | Data không được đi management |
-| App checkout | BMC HTTPS TCP/443 | DENY | 443 không phải luôn app HTTPS |
-| Bastion JIT identity | SSH server-admin TCP/22 | ALLOW | Đường quản trị được duyệt |
-| Workstation VPN thường | SSH server-admin TCP/22 trực tiếp | DENY | Phải qua ZTNA/PAM |
-| Bastion | Arbitrary file-sharing HTTPS | DENY | Tránh egress/DLP bypass |
-| Backup agent | Approved backup repository | ALLOW | Data movement theo scope |
-| Backup agent | External cloud tenant | DENY | Không đủ quyền tài nguyên |
+| App checkout | Database TCP/5432 | ALLOW | Business dependency |
+| App checkout | SSH server-admin TCP/22 | DENY | Data must not reach management |
+| App checkout | BMC HTTPS TCP/443 | DENY | Port 443 is not always app HTTPS |
+| Bastion JIT identity | SSH server-admin TCP/22 | ALLOW | Approved administrative path |
+| Regular VPN workstation | Direct SSH server-admin TCP/22 | DENY | Must traverse ZTNA/PAM |
+| Bastion | Arbitrary file-sharing HTTPS | DENY | Prevent egress/DLP bypass |
+| Backup agent | Approved backup repository | ALLOW | Scoped data movement |
+| Backup agent | External cloud tenant | DENY | Unauthorized resource |
 
-### 42.3. Lệnh xem route/interface Linux (chỉ đọc)
+### 42.3. Linux Route/Interface Inspection Commands (Read-Only)
 
 ~~~bash
-# Chỉ chạy trên host lab được phê duyệt.
+# Run only on authorized lab hosts.
 ip address show
 ip route show
 ip -6 route show
 ip rule show
 
-# Route lookup không tự gửi packet đến đích:
+# Route lookup does not send packets to the destination:
 ip route get 10.250.20.20
 ~~~
 
-Các lệnh này cho biết **địa chỉ, route/rule cục bộ** và next hop dự kiến cho một địa chỉ. Chúng **không thể xác nhận toàn bộ inter-VRF firewall, VPN/SDN path hoặc host-side authorization**. Với VRF thực, xem route table/VRF bằng công cụ của platform được cấp quyền; không giả định lệnh trên phản ánh mọi flow.
+These commands report **local addresses, routes/rules**, and expected next hops for a destination. They **cannot verify full inter-VRF firewalls, VPN/SDN paths, or host-side authorization**. For real VRFs, inspect route tables/VRFs with platform-authorized tools; do not assume the commands above capture every flow.
 
-### 42.4. Lệnh đọc Kubernetes (nếu lab triển khai trên K8s)
+### 42.4. Kubernetes Inspection Commands (If Lab Runs on K8s)
 
 ~~~bash
 kubectl config current-context
@@ -1448,18 +1448,18 @@ kubectl -n shop-prod get networkpolicy
 kubectl -n shop-prod get networkpolicy -o yaml
 kubectl get serviceaccounts -n shop-prod
 
-# Không xuất Secret values hoặc token ra log.
+# Never print Secret values or tokens to logs.
 kubectl auth can-i create networkpolicies -n shop-prod
 kubectl auth can-i get secrets -n shop-prod
 ~~~
 
-**kubectl get** kiểm tra resource trong Kubernetes API; không chứng minh CNI đang thực thi policy. **kubectl auth can-i** hỗ trợ đánh giá authorization theo identity/context hiện tại, không thay phép thử admission, network reachability hay mọi quy tắc khác.
+**kubectl get** inspects resources in the Kubernetes API; it does not prove the CNI enforces policies. **kubectl auth can-i** evaluates authorization for the current identity/context, without replacing admission tests, network reachability checks, or all other rules.
 
-### 42.5. Xem AWS VPC ACL/SG/route khi có quyền đọc
+### 42.5. Inspecting AWS VPC ACLs/SGs/Routes with Read Access
 
 ~~~bash
-# ID dưới đây là placeholder, không phải tài nguyên thật.
-# Thay bằng ID thuộc tài khoản lab khi đã được cho phép.
+# IDs below are placeholders, not real resources.
+# Replace with authorized lab account IDs.
 aws ec2 describe-security-groups \
   --group-ids sg-0123456789abcdef0 \
   --region ap-southeast-1
@@ -1473,25 +1473,25 @@ aws ec2 describe-route-tables \
   --region ap-southeast-1
 ~~~
 
-Đọc các trường **outbound/inbound, protocol, port, source/destination CIDR, target attachment, route, NACL ordered rules và resource associations**. Đừng chỉ tìm một ALLOW rồi kết luận toàn path đã cho traffic.
+Examine **outbound/inbound rules, protocols, ports, source/destination CIDRs, target attachments, routes, ordered NACL rules, and resource associations**. Never spot one ALLOW and conclude the entire path permits traffic.
 
-### 42.6. Kiểm thử kết nối có phép
+### 42.6. Authorized Connectivity Verification
 
-Nếu chủ dịch vụ có **test SSH/HTTPS endpoint** ở lab, dùng một công cụ probe được cấp quyền với giới hạn **một kết nối ngắn, không gửi credential, không thay đổi trạng thái** để xác nhận đường **admin ALLOW/data DENY**. Không có lệnh “curl tất cả IP management” trong lab này.
+If the service owner provides an **authorized test SSH/HTTPS endpoint** in the lab, use an authorized probe tool limited to **one brief connection, sending no credentials and mutating no state** to verify **admin ALLOW/data DENY**. There is no "curl every management IP" command in this lab.
 
-Một phép kiểm thử **chỉ đọc** với host public test app được phê duyệt có thể là:
+A **read-only** check against an approved public test host might look like:
 
 ~~~bash
-# Chỉ chạy sau khi thay URL bằng endpoint thuộc lab có phép.
-# Không dùng --insecure để bỏ TLS certificate verification.
+# Run only after replacing the URL with an authorized lab endpoint.
+# Never use --insecure to bypass TLS certificate verification.
 curl --head --connect-timeout 3 --max-time 8 \
   --silent --show-error \
   https://approved-admin-test.example.test/
 ~~~
 
-**Đây là ví dụ về thao tác HTTP read-only**, không phải bằng chứng chắc chắn của ranh giới SSH/BMC. Với đích management, test **đúng source, exact destination và enforcement point**, không dùng random public IP hoặc dò quét.
+**This illustrates a read-only HTTP operation**, not definitive proof of SSH/BMC boundaries. For management targets, test **exact sources, exact destinations, and enforcement points**, never random public IPs or scanning.
 
-### 42.7. Phiếu nghiệm thu
+### 42.7. Acceptance Form
 
 ~~~text
 Lab ID:                MGMT-DATA-SEG-001
@@ -1517,189 +1517,189 @@ Verdict:               [PASS/FAIL/INCONCLUSIVE]
 Owner/change record:   [team/ticket]
 ~~~
 
-**Nếu route không tồn tại**, kết quả không chứng minh firewall DENY; nó chỉ cho thấy đường không reachable trong trạng thái thử. Để nghiệm thu tường minh chính sách, nên có **cấu hình và telemetry của đúng enforcement point**, cộng thử ALLOW từ nguồn được phép và kiểm tra negative test tương ứng.
+**If no route exists**, the outcome does not prove a firewall DENY; it only shows the path was unreachable in that test state. To accept policy explicitly, obtain **configuration and telemetry from the exact enforcement point**, test ALLOW from authorized sources, and verify matching negative tests.
 
-## 43. Ma trận nghiệm thu phân tách đường quản trị và đường dữ liệu
+## 43. Acceptance Matrix for Management vs. Data Path Separation
 
-Bảng sau dùng **SEC-01 đến SEC-56** để kiểm tra cả chức năng, độ bền ranh giới và DLP. Một test có thể thuộc diện **NOT_APPLICABLE** nếu sản phẩm/kiến trúc không có thành phần đó; cần ghi lý do, không âm thầm bỏ qua.
+The following table uses **SEC-01 through SEC-56** to verify functionality, boundary resilience, and DLP. A test may be marked **NOT_APPLICABLE** if the product/architecture lacks that component; record the justification rather than silently skipping it.
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expectation |
 |---|---|---|
-| **SEC-01** | Application client gọi app qua public ingress | ALLOW theo ingress/app policy |
-| **SEC-02** | App workload gọi DB theo contract | ALLOW theo service/DB identity |
-| **SEC-03** | App workload gọi SSH management target | DENY tại đúng network boundary |
-| **SEC-04** | App workload gọi BMC admin HTTPS TCP/443 | DENY dù cùng cổng HTTPS |
-| **SEC-05** | Internet nguồn bất kỳ gọi BMC/console | DENY |
-| **SEC-06** | Workstation thường gọi server-admin trực tiếp | DENY nếu policy bắt buộc bastion |
-| **SEC-07** | Managed admin device vào ZTNA/PAM | ALLOW sau policy identity/MFA/posture |
-| **SEC-08** | Admin thiếu JIT tới một host | DENY target/session |
-| **SEC-09** | Admin có JIT tới đúng host | ALLOW chỉ trong grant scope |
-| **SEC-10** | JIT grant hết hạn khi session còn mở | Thu hồi/terminate theo SLO |
-| **SEC-11** | Admin thử host ngoài approval | DENY dù có bastion session |
+| **SEC-01** | Application client calls app via public ingress | ALLOW per ingress/app policy |
+| **SEC-02** | App workload calls DB per contract | ALLOW per service/DB identity |
+| **SEC-03** | App workload calls SSH management target | DENY at the exact network boundary |
+| **SEC-04** | App workload calls BMC admin HTTPS TCP/443 | DENY despite sharing HTTPS port |
+| **SEC-05** | Arbitrary Internet source calls BMC/console | DENY |
+| **SEC-06** | Regular workstation calls server-admin directly | DENY if policy mandates bastion |
+| **SEC-07** | Managed admin device enters ZTNA/PAM | ALLOW after identity/MFA/posture policy |
+| **SEC-08** | Admin lacks JIT for a host | DENY target/session |
+| **SEC-09** | Admin holds JIT for exact host | ALLOW only within grant scope |
+| **SEC-10** | JIT grant expires while session remains open | Revoke/terminate per SLO |
+| **SEC-11** | Admin tries host outside approval | DENY despite active bastion session |
 | **SEC-12** | Bastion→server SSH host key mismatch | Reject wrong host identity |
 | **SEC-13** | Bastion→admin HTTPS certificate invalid | TLS validation DENY |
-| **SEC-14** | Vendor access ngoài khung thời gian | DENY theo TTL/approval |
-| **SEC-15** | Vendor VPN có route tới toàn MGMT zone | Phát hiện và hạn scope |
-| **SEC-16** | App VLAN có inter-VLAN route ngoài ý định | Firewall DATA→MGMT vẫn DENY |
-| **SEC-17** | VRF DATA nhận nhầm MGMT prefix | Route-leak alert và negative test |
-| **SEC-18** | Management route failover qua DR circuit | Same source/identity/ACL constraints |
-| **SEC-19** | Mgmt IPv4 có policy đúng nhưng v6 đang mở | Phát hiện và đóng v6 bypass |
-| **SEC-20** | ICMPv6/PMTUD cần thiết trên mgmt VPN | Lọc đúng type/code, không gây outage |
-| **SEC-21** | BMC dùng credential mặc định/chia sẻ | Bị policy phát hiện và khắc phục |
-| **SEC-22** | BMC có dedicated NIC nhưng OOB route rộng | Không kết luận đã isolated |
-| **SEC-23** | OOB gateway mới được cấp quyền tới đúng BMC | ALLOW với MFA/JIT/audit |
-| **SEC-24** | Virtual media/console operation ngoài phê duyệt | DENY hoặc cảnh báo theo policy |
-| **SEC-25** | NMS đọc metrics switch qua approved protocol | ALLOW read-only |
-| **SEC-26** | Monitoring credential thử sửa switch config | DENY |
-| **SEC-27** | Router BGP/OSPF cần control traffic hợp lệ | Không chặn nhầm do nhầm control và management |
-| **SEC-28** | Hypervisor management accessible từ VM tenant | DENY |
-| **SEC-29** | VM runtime identity thử thay virtual switch/port group | DENY theo RBAC/IAM |
-| **SEC-30** | Cloud app role thử modify SG/route | DENY nếu không thuộc business need |
-| **SEC-31** | Cloud change role có approval sửa SG đúng scope | ALLOW và có audit |
-| **SEC-32** | Private endpoint object storage trỏ sai account | IAM/resource policy DENY |
-| **SEC-33** | Human operator dùng API management public ngoài policy | DENY hoặc brokered access đúng |
-| **SEC-34** | Kubernetes Pod không phải controller gọi privileged API | Không có RBAC rights/thừa egress |
-| **SEC-35** | K8s node kubelet/admin endpoint exposed to data Pod | DENY theo host/control protections |
-| **SEC-36** | NetworkPolicy vừa được tạo nhưng CNI không enforce | Không kết luận PASS giả |
-| **SEC-37** | Two NetworkPolicies cộng allow-all vào app Pod | Phát hiện additive union/mở quyền |
-| **SEC-38** | Kubernetes default-deny chặn DNS dependency | Phát hiện đúng resolver path và sửa hẹp |
-| **SEC-39** | BMC/host firewall sau DNAT/SNAT đổi source | Policy xác minh đúng effective source |
-| **SEC-40** | Bastion thử Internet HTTPS không có business need | DENY qua egress policy |
-| **SEC-41** | Bastion SSH forwarding tới unapproved destination | DENY/giám sát theo approved policy |
-| **SEC-42** | Session copy file chứa synthetic restricted marker | DLP/action policy phù hợp |
-| **SEC-43** | Remote desktop clipboard/drive redirection ngoài quyền | DENY/giới hạn |
-| **SEC-44** | Backup agent ghi approved repository | ALLOW và repository identity đúng |
-| **SEC-45** | Backup agent ghi external tenant/bucket | DENY theo cloud IAM/data policy |
-| **SEC-46** | Backup restore/delete cần quyền cao | JIT/dual approval khi policy yêu cầu |
-| **SEC-47** | Log ingestion từ app và mgmt agents | ALLOW đúng collector |
-| **SEC-48** | Telemetry agent thử dùng admin log-search API | DENY |
-| **SEC-49** | SIEM operator export logs ngoài approved workflow | DENY/audit theo data policy |
-| **SEC-50** | User IdP/PAM outage | Fail closed new privileged grants; recovery tested |
-| **SEC-51** | OOB gateway HA/failover | Khôi phục quản trị không mở data bypass |
-| **SEC-52** | Break-glass activate và kết thúc | Dual control, TTL, audit, rotate/revoke |
-| **SEC-53** | Temporary route/firewall exception hết hạn | Thu hồi, retest âm tính |
-| **SEC-54** | Logs bị tắt/sampling không đủ | Coverage UNKNOWN, không kết luận safe |
-| **SEC-55** | Policy IaC và runtime route/firewall khác nhau | Drift alert, owner review và remediation |
-| **SEC-56** | Production change hậu kiểm primary/DR | Business ALLOW + forbidden access DENY |
+| **SEC-14** | Vendor access outside approved window | DENY per TTL/approval |
+| **SEC-15** | Vendor VPN has route to entire MGMT zone | Detected and scope restricted |
+| **SEC-16** | App VLAN acquires unintended inter-VLAN route | Firewall DATA→MGMT still DENY |
+| **SEC-17** | VRF DATA mistakenly receives MGMT prefix | Route-leak alert and negative test |
+| **SEC-18** | Management route fails over via DR circuit | Same source/identity/ACL constraints |
+| **SEC-19** | Mgmt IPv4 policy is sound while v6 stays open | Detected and v6 bypass closed |
+| **SEC-20** | Required ICMPv6/PMTUD on mgmt VPN | Filtered by exact type/code without outage |
+| **SEC-21** | BMC uses default/shared credentials | Policy detects and remediates |
+| **SEC-22** | BMC has dedicated NIC yet broad OOB routes | Do not declare isolated |
+| **SEC-23** | New OOB gateway authorized to exact BMC | ALLOW with MFA/JIT/audit |
+| **SEC-24** | Unapproved virtual media/console operation | DENY or alert per policy |
+| **SEC-25** | NMS reads switch metrics via approved protocol | Read-only ALLOW |
+| **SEC-26** | Monitoring credential attempts switch config edit | DENY |
+| **SEC-27** | Router BGP/OSPF requires valid control traffic | Not broken by confusing control with management |
+| **SEC-28** | Hypervisor management accessible from tenant VM | DENY |
+| **SEC-29** | VM runtime identity tries altering virtual switch/port group | DENY per RBAC/IAM |
+| **SEC-30** | Cloud app role tries modifying SG/route | DENY unless business-justified |
+| **SEC-31** | Approved cloud change role edits scoped SG | ALLOW and audited |
+| **SEC-32** | Private object-storage endpoint points to wrong account | IAM/resource policy DENY |
+| **SEC-33** | Human operator uses public management API against policy | DENY or proper brokered access |
+| **SEC-34** | Non-controller Kubernetes Pod calls privileged API | Lacks RBAC rights/excess egress |
+| **SEC-35** | K8s node kubelet/admin endpoint exposed to data Pod | DENY via host/control protections |
+| **SEC-36** | NetworkPolicy created but CNI does not enforce | Do not report false PASS |
+| **SEC-37** | Two NetworkPolicies add allow-all onto app Pod | Additive union/permission expansion detected |
+| **SEC-38** | Kubernetes default-deny breaks DNS dependency | Exact resolver path identified and narrowly fixed |
+| **SEC-39** | BMC/host firewall after DNAT/SNAT sees altered source | Policy verifies exact effective source |
+| **SEC-40** | Bastion attempts Internet HTTPS without business need | DENY via egress policy |
+| **SEC-41** | Bastion SSH forwarding to unapproved destination | DENY/monitored per approved policy |
+| **SEC-42** | Session copies file containing synthetic restricted marker | Appropriate DLP/action policy |
+| **SEC-43** | Unapproved remote desktop clipboard/drive redirection | DENY/restricted |
+| **SEC-44** | Backup agent writes to approved repository | ALLOW with verified repository identity |
+| **SEC-45** | Backup agent writes to external tenant/bucket | DENY per cloud IAM/data policy |
+| **SEC-46** | Backup restore/delete requires high privilege | JIT/dual approval when policy requires |
+| **SEC-47** | Log ingestion from app and mgmt agents | ALLOW to exact collector |
+| **SEC-48** | Telemetry agent attempts admin log-search API | DENY |
+| **SEC-49** | SIEM operator exports logs outside approved workflow | DENY/audited per data policy |
+| **SEC-50** | User IdP/PAM outage | Fail closed for new privileged grants; recovery tested |
+| **SEC-51** | OOB gateway HA/failover | Restores management without opening data bypass |
+| **SEC-52** | Break-glass activation and closure | Dual control, TTL, audit, rotate/revoke |
+| **SEC-53** | Temporary route/firewall exception expires | Revoked, negative-retested |
+| **SEC-54** | Logs disabled/insufficient sampling | Coverage UNKNOWN, never declared safe |
+| **SEC-55** | IaC policy and runtime route/firewall diverge | Drift alert, owner review, and remediation |
+| **SEC-56** | Production post-change validation primary/DR | Business ALLOW + forbidden access DENY |
 
-### Tiêu chí phân loại
+### Classification Criteria
 
-- **PASS:** đúng nguồn, đúng route/enforcement point và identity; luồng hợp lệ chạy, luồng ngoài quyền bị chặn và data movement theo chính sách.
-- **FAIL:** một data workload vào được management endpoint ngoài quyền, admin không thể vào đường hợp lệ, hoặc có đường export/snapshot trái phép.
-- **INCONCLUSIVE:** chưa biết effective route/firewall state, telemetry thiếu, CNI/host exception chưa xác minh, hoặc probe thất bại vì endpoint không hoạt động.
-- **NOT_APPLICABLE:** sản phẩm/kiến trúc không có phần đó (ví dụ không dùng BMC riêng hoặc IPv6), đã được kiểm chứng và ghi bằng chứng.
+- **PASS:** exact source, exact route/enforcement point, and identity; legitimate flows run, unauthorized flows are blocked, and data movement complies with policy.
+- **FAIL:** a data workload reaches an unauthorized management endpoint, admins cannot enter via the valid path, or an unauthorized export/snapshot path exists.
+- **INCONCLUSIVE:** effective route/firewall state unknown, telemetry missing, CNI/host exceptions unverified, or probe failed because endpoint was down.
+- **NOT_APPLICABLE:** component absent from product/architecture (e.g., no separate BMC or IPv6), verified and documented with evidence.
 
-**Mục tiêu là bảo vệ cả hai chiều:** **data path không biến thành admin path**, **admin path không biến thành kênh dữ liệu không được kiểm soát**. Tỷ lệ test ALLOW cao không đại diện chất lượng phân tách nếu không có negative tests.
+**The goal is bidirectional protection:** **the data path must not become an admin path**, and **the admin path must not become an uncontrolled data channel**. High ALLOW test pass rates never prove separation quality without negative tests.
 
-## 44. Những hiểu nhầm và sai sót thường gặp
+## 44. Common Misconceptions and Mistakes
 
-| Hiểu nhầm | Vì sao sai hoặc thiếu | Cách tiếp cận |
+| Misconception | Why Wrong or Incomplete | Proper Approach |
 |---|---|---|
-| “Data plane và control plane là một” | Chức năng truyền dữ liệu khác chức năng điều phối trạng thái | Phân loại theo vai trò từng flow |
-| “Management plane luôn là control plane” | Nhiều admin API phục vụ vận hành/điều khiển; có thể giao nhau nhưng không đồng nhất | Xác định consumer và hành động |
-| “Khác subnet là đã bảo mật” | Routing/firewall có thể cho any-to-any | Explicit zone ACL, identity, tests |
-| “VLAN tạo firewall giữa mọi VLAN” | L3 routing có thể kết nối các VLAN | Inter-VLAN firewall và controls |
-| “VRF không bao giờ leak route” | Import/export, BGP/static/transit có thể sai | Prefix filters + route monitoring |
-| “Mọi control traffic phải chạy trên OOB” | BGP/OSPF hoạt động trên data/routing interfaces theo thiết kế | Phân biệt routing control với admin access |
-| “Dedicated NIC là OOB an toàn” | Có thể chung switch/VPN/credentials | Tách failure domain và policy |
-| “Mạng OOB không cần MFA vì không public” | Có thể có đường từ laptop/VPN/insider | Gateway MFA/JIT, credential hygiene |
-| “BMC ít quan trọng hơn máy chủ production” | Có quyền power/console/firmware/virtual media | Bảo vệ BMC như tài sản đặc quyền |
-| “Đổi cổng SSH là đã cách ly quản trị” | Port number không thay authentication/reachability | Source restrictions, PAM, host key verification |
-| “HTTPS TCP/443 chỉ là web app” | Admin console/cloud API cũng dùng 443 | Destination identity, policy theo asset |
-| “Một bastion là đủ, không cần host firewall” | Bastion compromise có thể pivot tới nhiều đích | Bastion egress ACL và target allowlists |
-| “MFA lần đầu đảm bảo session luôn an toàn” | Session hijack/expiry/posture changes còn | JIT TTL, session revocation |
-| “PAM session recording tự chặn data loss” | File transfer/export có thể vẫn diễn ra | DLP/data transfer policy riêng |
-| “Có JIT quyền login thì được phép download mọi file” | Login permission khác data/action permission | App/DB/object-level authorization |
-| “Vendor VPN có toàn management route cũng được vì có hợp đồng” | Source rộng gây lateral reachability | Asset-specific JIT and expiry |
-| “VPN tunnel mã hóa rồi không cần xác thực host” | VPN identity khác endpoint identity | SSH/TLS/mTLS verification |
-| “Mạng private cho phép bỏ SSH host key validation” | DNS/route/proxy sai có thể dẫn tới sai đích | Verify host identity đúng |
-| “Monitoring là trusted nên cần any/any” | Collector có kết nối xuyên zones | Ingest/pull/admin roles tách biệt |
-| “Syslog agent cần quyền query SIEM” | Push ingest khác search/export | Send-only identity |
-| “Kubernetes namespace tự tách mạng quản trị” | Namespace là resource scope, không phải firewall | CNI NetworkPolicy + RBAC/host controls |
-| “NetworkPolicy YAML là đã chặn packet” | CNI có thể không enforce hoặc hostNetwork bypass | Test actual enforcement |
-| “Default-deny policy ghi đè mọi allow cũ” | NetworkPolicy chuẩn có additive semantics | Tính union mọi allow |
-| “Pod chỉ cần gọi HTTPS nên cho TCP/443 mọi đích” | Cloud control APIs cũng chạy trên 443 | Destination/identity/actions |
-| “K8s API server là một service bình thường” | Quyền thay resources/secrets/netpol rất nhạy cảm | API RBAC/IAM/control path riêng |
-| “Cloud app role có thể chỉnh SG để tự khắc phục lỗi” | App compromise có thể mở policy boundary | Separate deployment/admin identity |
-| “Private endpoint đồng nghĩa data thuộc đúng tenant” | Account/resource IAM vẫn có thể sai | Account/bucket/tenant authorization |
-| “Backup là traffic quản trị nên không cần DLP” | Snapshot chứa nhiều dữ liệu nhạy cảm | Dedicated repository/data governance |
-| “OOB data transfer không cần kiểm soát” | Virtual media/console có thể mang dữ liệu | Session/transfer controls |
-| “Chỉ cần chặn traffic từ DATA vào MGMT” | Bastion/backup có thể xuất dữ liệu ra ngoài | Egress DLP trên management zone |
-| “Admin được login host tức có quyền xuất DB” | Host access khác business/data authorization | Least privilege đến object/action |
-| “Security Group cho 443 nghĩa kết nối chạy được” | Còn routes, NACL, host firewall, TLS | End-to-end flow validation |
-| “Stateful và stateless return rules như nhau” | NACL stateless cần xét chiều phản hồi | Theo semantics từng firewall |
-| “Đã chặn IPv4 thì IPv6 không thể bypass” | Các routes/address families độc lập | Dual-stack review/test |
-| “DNS không resolve management hostname nghĩa không đến IP” | IP direct path có thể còn | Route/firewall independent of DNS |
-| “Primary path an toàn thì failover cũng an toàn” | DR gateway/transit policy có thể khác | Test HA/DR negative flows |
-| “Chặn tất cả admin routes sẽ tăng an toàn” | Có thể gây lockout không cứu được sự cố | HA/OOB/break-glass được duyệt |
-| “Break-glass là public admin console luôn bật” | Tạo bypass thường trực | Dual approval, limited OOB, TTL |
-| “Policy-as-code validate YAML là đủ” | Runtime drift và enforcement gaps còn | Review effective configurations |
-| “Không thấy BMC log nghĩa không ai truy cập” | Log coverage/vendor features có thể thiếu | Combined PAM/firewall/device audit |
-| “Một timeout tới BMC chứng minh firewall chặn” | Route không tồn tại/BMC tắt cũng timeout | Rule/flow evidence và positive test |
-| “Một nguồn test đủ đại diện cả network” | AZ/region/VRF/DR paths khác nhau | Test mỗi loại đường quan trọng |
-| “Cùng account admin cho mọi server dễ kiểm toán” | Shared identity mất attribution/rotation | Individual short-lived identities |
-| “Đổi mật khẩu admin sau sự cố là hoàn tất” | Route leak/tokens/data copy còn | Credential + boundary + data audit review |
-| “Logs càng nhiều payload càng tốt” | Có thể tạo kho dữ liệu nhạy cảm mới | Data minimization, redaction, retention |
+| "Data plane and control plane are the same" | Forwarding data differs from orchestrating state | Classify by each flow's role |
+| "Management plane is always control plane" | Many admin APIs handle ops/control; they overlap but differ | Identify consumer and action |
+| "Different subnet means secure" | Routing/firewalls may allow any-to-any | Explicit zone ACLs, identity, tests |
+| "VLAN builds a firewall between all VLANs" | L3 routing can interconnect VLANs | Inter-VLAN firewalls and controls |
+| "VRFs never leak routes" | Import/export, BGP/static/transit can fail | Prefix filters + route monitoring |
+| "All control traffic must run over OOB" | BGP/OSPF run on data/routing interfaces by design | Distinguish routing control from admin access |
+| "Dedicated NIC equals secure OOB" | May share switches/VPNs/credentials | Separate failure domains and policies |
+| "OOB networks don't need MFA since not public" | Laptops/VPNs/insiders may reach them | Gateway MFA/JIT, credential hygiene |
+| "BMCs matter less than production servers" | Hold power/console/firmware/virtual media control | Protect BMCs as privileged assets |
+| "Changing the SSH port isolates administration" | Port numbers don't replace authn/reachability | Source restrictions, PAM, host key verification |
+| "HTTPS TCP/443 means web app" | Admin consoles/cloud APIs also use 443 | Destination identity, per-asset policy |
+| "A bastion alone suffices without host firewall" | Bastion compromise can pivot to many targets | Bastion egress ACLs and target allowlists |
+| "Initial MFA secures the whole session" | Session hijacking/expiry/posture drift remain | JIT TTL, session revocation |
+| "PAM session recording blocks data loss automatically" | File transfers/exports can still occur | Separate DLP/data transfer policy |
+| "JIT login rights allow downloading any file" | Login permission differs from data/action permission | App/DB/object-level authorization |
+| "Vendor VPN can route to all management under contract" | Broad sources create lateral reachability | Asset-specific JIT and expiry |
+| "Encrypted VPN tunnels skip host authentication" | VPN identity differs from endpoint identity | SSH/TLS/mTLS verification |
+| "Private networks allow disabling SSH host key checks" | Bad DNS/routes/proxies can divert connections | Verify exact host identity |
+| "Monitoring is trusted so give it any/any" | Collectors connect across zones | Separate ingest/pull/admin roles |
+| "Syslog agents need SIEM query permission" | Push ingest differs from search/export | Send-only identity |
+| "Kubernetes namespaces isolate management networks" | Namespaces are resource scopes, not firewalls | CNI NetworkPolicy + RBAC/host controls |
+| "NetworkPolicy YAML alone drops packets" | CNI may not enforce or hostNetwork bypasses | Test actual enforcement |
+| "Default-deny policy overrides older allow policies" | Standard NetworkPolicy has additive semantics | Compute union of all allows |
+| "Pod needs HTTPS so allow TCP/443 everywhere" | Cloud control APIs also run on 443 | Destination/identity/actions |
+| "K8s API server is an ordinary service" | Rights to modify resources/secrets/netpol are sensitive | Separate API RBAC/IAM/control path |
+| "Cloud app role may tweak SGs to self-heal" | App compromise could open policy boundaries | Separate deployment/admin identities |
+| "Private endpoint guarantees right tenant for data" | Account/resource IAM can still permit others | Account/bucket/tenant authorization |
+| "Backups are management traffic so no DLP needed" | Snapshots contain massive sensitive data | Dedicated repository/data governance |
+| "OOB data transfers need no control" | Virtual media/consoles can move data | Session/transfer controls |
+| "Just block DATA→MGMT traffic" | Bastions/backups can export data outward | Egress DLP on management zone |
+| "Host login rights authorize exporting the DB" | Host access differs from business/data authorization | Least privilege to object/action |
+| "Security Group allowing 443 guarantees connectivity" | Routes, NACLs, host firewalls, TLS still apply | End-to-end flow validation |
+| "Stateful and stateless return rules work identically" | Stateless NACLs require return-path rules | Follow each firewall's semantics |
+| "Blocking IPv4 prevents IPv6 bypass" | Routes/address families are independent | Dual-stack review/test |
+| "No DNS resolution for mgmt hostname means IP unreachable" | Direct IP path may remain open | Routes/firewalls are DNS-independent |
+| "Safe primary path implies safe failover path" | DR gateway/transit policies can diverge | Test HA/DR negative flows |
+| "Blocking all admin routes increases security" | Risks unrecoverable incident lockout | Approved HA/OOB/break-glass |
+| "Break-glass means an always-on public admin console" | Creates a permanent bypass | Dual approval, limited OOB, TTL |
+| "Validating policy-as-code YAML suffices" | Runtime drift and enforcement gaps remain | Review effective configurations |
+| "No BMC logs means nobody logged in" | Coverage/vendor features may be absent | Combined PAM/firewall/device audits |
+| "A timeout reaching BMC proves firewall DENY" | Missing route or powered-off BMC also times out | Rule/flow evidence plus positive test |
+| "One source test represents the whole network" | AZ/region/VRF/DR paths vary | Test each significant path type |
+| "One shared admin account eases auditing" | Shared identity destroys attribution/rotation | Individual short-lived identities |
+| "Changing admin password ends an incident" | Route leaks/tokens/data copies persist | Credential + boundary + data audit review |
+| "More raw payload in logs is always better" | Creates a new sensitive data store | Data minimization, redaction, retention |
 
-## 45. Câu hỏi tự kiểm tra
+## 45. Self-Check Questions
 
-1. Phân biệt **data plane, control plane và management plane** bằng ba ví dụ trong một trung tâm dữ liệu.
-2. Vì sao một Kubernetes API server có thể liên quan cả control và management workflows?
-3. Một management path gồm những yếu tố nào ngoài NIC, VLAN và IP?
-4. Vì sao một dữ liệu nghiệp vụ truyền qua mạng private vẫn có thể là **data egress qua trust boundary**?
-5. In-band management khác OOB management như thế nào về mạng, khả năng phục hồi và chi phí?
-6. Dedicated BMC NIC có tự bảo đảm không có đường từ VPN client tới BMC không? Vì sao?
-7. VLAN, subnet và VRF giải quyết các tầng khác nhau như thế nào?
-8. Khi nào VRF route leaking có thể làm mất phân tách? Firewall bổ sung ra sao?
-9. Vì sao cổng TCP/443 không đủ phân biệt app HTTPS với cloud admin console?
-10. Một reference architecture cần tối thiểu những trust zones nào?
-11. Làm sao lập flow inventory cho ứng dụng, database, bastion, BMC và backup?
-12. Tại sao phải test **data→management DENY** bên cạnh **bastion→management ALLOW**?
-13. Stateful firewall khác stateless NACL khi nhận gói phản hồi SSH như thế nào?
-14. Sử dụng **SSH host key** nhằm xác minh điều gì mà VPN không tự làm?
-15. PAM, JIT và MFA có trách nhiệm khác nhau thế nào?
-16. Vì sao JIT hết hạn chưa chắc đã đóng một phiên đang chạy?
-17. Một bastion có thể trở thành pivot host trong những trường hợp nào?
-18. Vì sao SSH forwarding/SFTP và clipboard trên remote desktop có liên quan đến DLP?
-19. Những quyền nào của BMC khiến nó là tài sản bảo mật đặc biệt nhạy cảm?
-20. IPMI/Redfish/virtual media cần quản trị nguồn kết nối và credential ra sao?
-21. SNMPv3 read-only và network config API cần phân quyền khác nhau thế nào?
-22. Vì sao **BGP/OSPF control traffic** không nhất thiết chạy qua management VRF?
-23. Virtualization manager và SDN controller có thể ảnh hưởng data plane bằng những hành động nào?
-24. Nếu VM runtime role có quyền thay virtual switch, mạng VLAN tách biệt còn ý nghĩa gì?
-25. Cloud API dùng HTTPS/443 có thể thay route hoặc firewall như thế nào?
-26. Private cloud endpoint cần IAM/account restriction ra sao để giảm data loss?
-27. Một Kubernetes Pod không cần gọi API server nên có ServiceAccount/RBAC/egress như thế nào?
-28. Điều gì xảy ra nếu CNI không thực thi NetworkPolicy đã được tạo?
-29. Vì sao một default-deny egress mới không vô hiệu hóa policy allow-all khác?
-30. CoreDNS và NodeLocal DNSCache làm thay đổi cách thiết kế DNS egress ra sao?
-31. Logging ingestion khác quyền search/export của SIEM như thế nào?
-32. Tại sao backup cần tách control request khỏi payload transfer?
-33. Làm sao xác minh một backup chỉ đi tới approved repository/account/tenant?
-34. Những dữ liệu nào trong logs cần che hoặc giới hạn lưu trữ?
-35. Phân tách management/data trên VPN hybrid phải xem BGP/route propagation ở đâu?
-36. IPv6 và NAT64 có thể làm thay đổi egress path đã được kiểm toán v4 ra sao?
-37. Primary và DR path cần kiểm thử điều gì trước khi kết luận bảo mật tương đương?
-38. Lúc IdP/PAM outage, **fail closed** và **break-glass** phải phối hợp ra sao?
-39. Vì sao không thể dùng đường SSH mở từ mọi corporate subnet như một giải pháp break-glass thường trực?
-40. Ai được sửa firewall/NetworkPolicy/cloud IAM và vì sao quyền đó ảnh hưởng trực tiếp tới segmentation?
-41. Một management prefix xuất hiện trong DATA VRF nên tạo cảnh báo và kiểm thử gì?
-42. Trong case study 1, vì sao chỉ có route leak chưa đủ để kết luận endpoint BMC bị chiếm?
-43. Trong case study 2, vì sao quyền cloud IAM của application phá ranh giới dù traffic L3/L4 bị tách?
-44. Trong case study 3, tại sao PAM recording không ngăn tất cả file export?
-45. Trong case study 4, tách BMC NIC nhưng giữ shared credentials gây rủi ro gì?
-46. Trong case study 5, vì sao private object-storage endpoint chưa chắc giữ backup ở cùng tenant?
-47. Trong case study 6, phải kiểm chứng backup/DR route ra sao để tránh management access từ data zone?
-48. Khi một admin SSH timeout, làm sao phân biệt lỗi route, firewall, TLS/SSH identity và authorization?
-49. Để tuyên bố segmentation **PASS**, cần những bằng chứng từ firewall, identity, routing và DLP?
-50. Hãy thiết kế ma trận **ALLOW/DENY** cho ba nguồn: App Pod, Admin workstation và PAM bastion tới ba đích: DB, server-admin và BMC.
+1. Distinguish **data plane, control plane, and management plane** with three data center examples.
+2. Why can a Kubernetes API server involve both control and management workflows?
+3. What elements compose a management path besides NICs, VLANs, and IPs?
+4. Why can business data traveling over a private network still constitute **data egress across a trust boundary**?
+5. How does in-band management differ from OOB management in networking, resilience, and cost?
+6. Does a dedicated BMC NIC automatically block paths from VPN clients to the BMC? Why or why not?
+7. How do VLANs, subnets, and VRFs address different layers?
+8. When can VRF route leaking break separation? How do firewalls reinforce it?
+9. Why is TCP/443 insufficient to distinguish business HTTPS apps from cloud admin consoles?
+10. What minimum trust zones does a reference architecture require?
+11. How do you build a flow inventory covering apps, databases, bastions, BMCs, and backups?
+12. Why test **data→management DENY** alongside **bastion→management ALLOW**?
+13. How does a stateful firewall handle SSH return packets differently from a stateless NACL?
+14. What does verifying an **SSH host key** prove that a VPN tunnel does not?
+15. How do PAM, JIT, and MFA divide responsibilities?
+16. Why doesn't JIT expiration automatically close an active session?
+17. Under what conditions can a bastion become a pivot host?
+18. Why do SSH forwarding/SFTP and remote desktop clipboards intersect with DLP?
+19. Which BMC capabilities make it an especially sensitive security asset?
+20. How must source access and credentials be governed for IPMI/Redfish/virtual media?
+21. How should SNMPv3 read-only vs network config API permissions differ?
+22. Why doesn't **BGP/OSPF control traffic** necessarily belong on the management VRF?
+23. Through which actions can virtualization managers and SDN controllers impact the data plane?
+24. If a VM runtime role can edit virtual switches, what remains of VLAN isolation?
+25. How can a cloud API over HTTPS/443 alter routes or firewalls?
+26. What IAM/account constraints do private cloud endpoints need to prevent data loss?
+27. What ServiceAccount/RBAC/egress should a Kubernetes Pod have if it does not need the API server?
+28. What happens if a CNI does not enforce created NetworkPolicies?
+29. Why doesn't a new default-deny egress policy override another allow-all policy?
+30. How do CoreDNS and NodeLocal DNSCache alter DNS egress design?
+31. How does logging ingestion differ from SIEM search/export permissions?
+32. Why should backup control requests be separated from payload transfers?
+33. How do you verify a backup reaches only an approved repository/account/tenant?
+34. Which data fields in logs require masking or strict retention limits?
+35. Where must BGP/route propagation be audited when separating management/data over hybrid VPNs?
+36. How can IPv6 and NAT64 alter an egress path audited only for v4?
+37. What must be tested across primary and DR paths before concluding security parity?
+38. During an IdP/PAM outage, how should **fail closed** and **break-glass** work together?
+39. Why can't open SSH from any corporate subnet serve as permanent break-glass?
+40. Who can edit firewalls/NetworkPolicies/cloud IAM, and why does that right directly affect segmentation?
+41. What alert and test should trigger if a management prefix appears in the DATA VRF?
+42. In Case Study 1, why is a route leak alone insufficient to prove BMC compromise?
+43. In Case Study 2, why do application cloud IAM permissions break boundaries despite separated L3/L4 traffic?
+44. In Case Study 3, why does PAM recording fail to stop all file exports?
+45. In Case Study 4, what risk arises from separating BMC NICs while retaining shared credentials?
+46. In Case Study 5, why doesn't a private object-storage endpoint guarantee backups stay in the right tenant?
+47. In Case Study 6, how must backup/DR routes be verified to avoid management access from the data zone?
+48. When an admin SSH attempt times out, how do you distinguish route, firewall, TLS/SSH identity, and authorization errors?
+49. To declare segmentation **PASS**, what evidence is required from firewalls, identity, routing, and DLP?
+50. Design an **ALLOW/DENY** matrix for three sources (App Pod, Admin workstation, PAM bastion) toward three targets (DB, server-admin, BMC).
 
-## 46. Ghi nhớ trọng tâm
+## 46. Key Takeaways
 
-**Phân tách đường đi quản trị và đường đi dữ liệu** nhằm ngăn một sự cố trên ứng dụng/data network lan sang những **giao diện có quyền cấu hình, vận hành hoặc sao chép hạ tầng**. Phải phân biệt **data plane** (vận chuyển/xử lý dữ liệu), **control plane** (điều phối trạng thái) và **management plane** (truy cập quản trị), nhưng cũng phải nhận ra một số API/thiết bị phục vụ nhiều chức năng. **VLAN, VRF, subnet, dedicated OOB** có thể tạo phân cách logic/vật lý; chúng chỉ đáng tin khi đi cùng **route policies, firewall, identity, thiết bị quản trị và negative tests**.
+**Separating management paths and data paths** aims to stop an application/data-network incident from spreading to **interfaces capable of configuring, operating, or copying infrastructure**. Distinguish the **data plane** (transporting/processing data), **control plane** (orchestrating state), and **management plane** (administrative access), while recognizing that certain APIs/devices serve multiple functions. **VLANs, VRFs, subnets, and dedicated OOB** establish logical/physical separation; they are trustworthy only alongside **route policies, firewalls, identities, managed endpoints, and negative tests**.
 
-Đường quản trị thông thường nên đi qua **managed admin workstation → MFA/ZTNA hoặc admin VPN → PAM/bastion/JIT → target-specific SSH/HTTPS/API**, với **server identity verification, RBAC và audit**. Các giao diện **BMC, network device, hypervisor, cloud admin API và Kubernetes API/kubelet** cần kiểm soát riêng; không public và không để data workloads có cloud/cluster credentials sửa ranh giới bảo mật. **Management path không đồng nghĩa an toàn tự động**: nếu bastion, SIEM, remote desktop hoặc backup có quyền export dữ liệu tùy ý, chúng có thể trở thành đường thất thoát qua HTTPS/SSH dù đã tách mạng.
+Standard administrative paths should flow through **managed admin workstation → MFA/ZTNA or admin VPN → PAM/bastion/JIT → target-specific SSH/HTTPS/API**, backed by **server identity verification, RBAC, and audit**. **BMC, network device, hypervisor, cloud admin API, and Kubernetes API/kubelet** interfaces need dedicated controls; keep them off the public Internet and never let data workloads hold cloud/cluster credentials capable of rewriting security boundaries. **A management path is not automatically safe**: if bastions, SIEMs, remote desktops, or backups hold unconstrained data export rights, they become exfiltration vectors over HTTPS/SSH despite separated networks.
 
-Thiết kế hoàn chỉnh cần kiểm soát **cả data→management reachability lẫn management→unapproved data destinations**, đồng thời cho phép các dependencies hợp lệ như **DNS, NTP, PKI, monitoring, backups, software updates** theo policy có owner. Ranh giới phải hoạt động trên **IPv4/IPv6, VPN/peering, cloud private endpoints, container/Kubernetes, hybrid cloud, primary/DR/failover**. Với sự cố, dùng **HA OOB/bastion và break-glass có phê duyệt, TTL, audit** thay vì tạo một public admin bypass cố định.
+A complete design governs **both data→management reachability and management→unapproved data destinations**, while allowing legitimate dependencies such as **DNS, NTP, PKI, monitoring, backups, and software updates** under owner-governed policies. Boundaries must hold across **IPv4/IPv6, VPN/peering, cloud private endpoints, containers/Kubernetes, hybrid clouds, and primary/DR/failover**. For outages, rely on **HA OOB/bastions and approved, time-bound, audited break-glass** rather than a permanent public admin bypass.
 
-Nghiệm thu không dựa vào một sơ đồ đẹp hay việc một subnet không thể ping được. Cần đối chiếu **effective routes/VRFs, firewall/SG/NACL/NetworkPolicy enforcement, identity permissions, TLS/SSH verification, PAM sessions, destination/tenant data policy và runtime logs**. Chỉ tuyên bố phân tách thành công khi **admin có quyền truy cập được đúng tài sản, workloads/data clients không chạm được management endpoints, backup/logging vẫn hoạt động đúng và không có đường xuất dữ liệu trái phép qua kênh quản trị**.
+Acceptance rests neither on neat diagrams nor on an unpingable subnet. Reconcile **effective routes/VRFs, firewall/SG/NACL/NetworkPolicy enforcement, identity permissions, TLS/SSH verification, PAM sessions, destination/tenant data policies, and runtime logs**. Declare separation successful only when **authorized admins reach approved assets, workloads/data clients cannot touch management endpoints, backups/logging continue working properly, and no unauthorized data export paths exist via administrative channels**.

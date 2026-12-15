@@ -1,593 +1,593 @@
-# Out-of-scope và rủi ro còn lại
+# Out-of-Scope and Residual Risk
 
-## 1. Loại khỏi phạm vi không làm mất rủi ro
+## 1. Excluding from Scope Does Not Eliminate Risk
 
-Một nhóm triển khai chức năng xuất hóa đơn ghi: “Nhà cung cấp danh tính, kho lưu trữ và hệ thống cũ nằm ngoài phạm vi”. Câu này chưa cho biết nhóm đang loại trừ điều gì:
+A team implementing an invoice export feature writes: “The identity provider, storage repository, and legacy system are out of scope.” This sentence does not tell you what the team is excluding:
 
-- Không thay đổi mã nguồn của các thành phần đó?
-- Không kiểm thử trực tiếp hệ thống của bên cung cấp?
-- Không đánh giá các điểm tích hợp?
-- Không chịu trách nhiệm theo dõi rủi ro liên quan?
+- Not modifying source code of those components?
+- Not directly testing vendor systems?
+- Not evaluating integration points?
+- Not holding responsibility for monitoring related risks?
 
-Các cách hiểu dẫn tới nghĩa vụ rất khác nhau. Nhóm có thể không quản lý mã nguồn nhà cung cấp danh tính, nhưng vẫn phải xác định điều kiện chấp nhận danh tính tại API của mình. Nhóm có thể không thay đổi kho lưu trữ, nhưng vẫn phải bảo đảm tệp hóa đơn không được tải bởi người không có quyền.
+Different interpretations lead to very different obligations. The team might not manage identity provider source code, yet must still define identity acceptance conditions at its API. The team might not alter the storage repository, yet must still ensure invoice files cannot be downloaded by unauthorized users.
 
-Trong chương **Bối cảnh và phạm vi**, xác định out-of-scope giúp giới hạn công việc một cách minh bạch. Quản lý rủi ro còn lại giúp giải thích điều gì vẫn có thể xảy ra sau các biện pháp bảo vệ, ai quyết định và khi nào phải xem xét lại.
+In the **Context and Scope** chapter, defining out-of-scope transparently bounds work. Managing residual risk explains what can still happen after protective measures, who decides, and when re-evaluation is required.
 
-> **Out-of-scope** mô tả giới hạn của một hoạt động hoặc đối tượng phân tích đã xác định.
+> **Out-of-scope** describes the boundaries of a defined activity or subject of analysis.
 >
-> **Rủi ro còn lại** mô tả rủi ro vẫn tồn tại sau khi xét các biện pháp xử lý và kiểm soát trong bối cảnh tương ứng.
+> **Residual risk** describes the risk that still remains after accounting for treatments and controls in the corresponding context.
 
-Hai khái niệm liên quan nhưng không đồng nghĩa. Một hạng mục ngoài phạm vi có thể có rủi ro chưa được đánh giá. Một hạng mục trong phạm vi vẫn có thể còn rủi ro sau khi hoàn tất yêu cầu bảo mật.
+The two concepts are related yet not synonymous. An out-of-scope item may harbor unassessed risks. An in-scope item may still carry risk after completing security requirements.
 
-Bài học sử dụng ví dụ giả định về dịch vụ hóa đơn nhiều tenant. Các mã, thời hạn và số đo minh họa không phải chính sách mặc định cho mọi dự án.
+The lesson uses a hypothetical multi-tenant invoice service example. Illustrative IDs, durations, and measurements are not default policies for every project.
 
-## 2. Trước hết phải nói rõ phạm vi của việc gì
+## 2. First State the Scope of What
 
-“Không thuộc phạm vi” chỉ có ý nghĩa khi đi cùng một phạm vi gốc.
+“Out of scope” is meaningful only alongside a baseline scope.
 
-| Loại phạm vi | Câu hỏi cần trả lời | Ví dụ phần loại trừ |
+| Scope Type | Question to Answer | Example Exclusion |
 | --- | --- | --- |
-| Phạm vi hệ thống | Đối tượng phân tích gồm thành phần và luồng nào? | Không phân tích nội bộ hệ thống thanh toán của bên cung cấp |
-| Phạm vi thay đổi | Bản phát hành này sửa gì? | Không thay đổi quy trình khôi phục tài khoản hiện hữu |
-| Phạm vi đánh giá bảo mật | Đợt đánh giá xem xét tài sản và mối đe dọa nào? | Chưa đánh giá tấn công vật lý tại nơi đặt thiết bị |
-| Phạm vi kiểm thử | Phép thử bao phủ môi trường, giao diện và kịch bản nào? | Không thử tải hệ thống của nhà cung cấp trong đợt kiểm thử này |
-| Phạm vi trách nhiệm | Bên nào thực hiện và chứng minh nghĩa vụ nào? | Nhóm nền tảng quản lý bản vá hạ tầng; nhóm ứng dụng quản lý chính sách quyền |
-| Phạm vi thời gian | Kết luận áp dụng cho phiên bản hoặc giai đoạn nào? | Chức năng ứng dụng di động chưa nằm trong bản phát hành hiện tại |
+| System scope | Which components and flows comprise the subject of analysis? | Not analyzing internals of the vendor's payment system |
+| Change scope | What does this release modify? | Not modifying the existing account recovery procedure |
+| Security assessment scope | Which assets and threats does the review examine? | Not yet assessing physical attacks at device locations |
+| Testing scope | Which environments, interfaces, and scenarios do tests cover? | Not load-testing vendor systems in this test cycle |
+| Responsibility scope | Which party implements and proves which obligation? | Platform team manages infra patching; app team manages permission policies |
+| Time scope | Which version or phase do conclusions apply to? | Mobile app features are not in the current release |
 
-Một thành phần có thể ngoài phạm vi sửa mã nhưng nằm trong phạm vi đánh giá tác động. Một hệ thống có thể ngoài phạm vi kiểm thử trực tiếp nhưng các yêu cầu đầu vào/đầu ra với nó vẫn nằm trong phạm vi kiểm thử ứng dụng.
+A component can be outside code-modification scope yet inside impact-assessment scope. A system can be outside direct testing scope while its inbound/outbound requirements remain inside application testing scope.
 
-### 2.1. Ranh giới quản lý khác ranh giới ảnh hưởng
+### 2.1. Control Boundary Differs from Impact Boundary
 
-Ví dụ, nhóm ứng dụng không thể sửa cơ chế phát hành token của nhà cung cấp danh tính. Tuy nhiên, nhóm có thể và cần kiểm soát:
+For example, the application team cannot modify the identity provider's token issuance internals. However, the team can and must control:
 
-- Nguồn phát hành và đích sử dụng được chấp nhận.
-- Cách kiểm tra hiệu lực của thông tin xác thực.
-- Cách ánh xạ danh tính sang tenant và quyền nghiệp vụ.
-- Hành vi khi thông tin không xác minh được.
-- Điều kiện dùng dữ liệu hoặc khóa đã lưu khi phụ thuộc gián đoạn.
+- Accepted issuers and intended audiences.
+- How credential validity is checked.
+- How identities map to tenants and business permissions.
+- Behavior when credentials fail verification.
+- Conditions for using cached data or keys when the dependency is disrupted.
 
-Không thể sửa một thành phần không đồng nghĩa không thể giảm tác động từ nó. Cũng không đồng nghĩa nhóm được tự nhận đã kiểm chứng phần bên trong của thành phần đó.
+Not being able to alter a component does not mean being unable to mitigate its impact. Nor does it permit the team to claim they verified the internals of that component.
 
-### 2.2. Một phạm vi nên đủ rõ để người khác diễn giải giống nhau
+### 2.2. A Scope Should Be Clear Enough for Consistent Interpretation
 
-Một mô tả hữu ích cần nêu:
+A useful description should state:
 
-- Mục tiêu của hoạt động.
-- Chức năng, tài sản, luồng dữ liệu và môi trường được xét.
-- Phiên bản hoặc thời điểm áp dụng.
-- Chủ thể và loại đe dọa được xét.
-- Phụ thuộc và giả định có ảnh hưởng.
-- Phần bị loại trừ cùng lý do.
-- Những nghĩa vụ tại ranh giới vẫn phải thực hiện.
+- Objective of the activity.
+- Functions, assets, data flows, and environments examined.
+- Applicable version or timeframe.
+- Principals and threat categories considered.
+- Dependencies and assumptions having impact.
+- Excluded items along with rationale.
+- Boundary obligations that must still be fulfilled.
 
-“Không làm bảo mật cho bên thứ ba” không đáp ứng các thông tin đó. “Không kiểm tra mã nội bộ của nhà cung cấp lưu trữ; vẫn kiểm tra danh tính máy, quyền truy cập tệp và điều kiện tải tại ứng dụng” cụ thể hơn nhiều.
+“No security for third parties” fails to provide those details. “Not inspecting internal code of the storage provider; still testing machine identities, file access permissions, and application download conditions” is far more concrete.
 
-## 3. Các khái niệm dễ bị gộp nhầm
+## 3. Concepts Easily Conflated
 
-| Khái niệm | Ý nghĩa | Không nên suy ra |
+| Concept | Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| Out-of-scope | Một phần công việc hoặc đối tượng được loại khỏi phạm vi đã nêu | Không có rủi ro hoặc không cần theo dõi ảnh hưởng |
-| Giả định | Điều đang được coi là đúng để lập luận hoặc thiết kế | Đã có bằng chứng xác nhận |
-| Hạn chế đánh giá | Giới hạn của dữ liệu, thời gian, quyền truy cập hoặc phương pháp | Phần chưa xem xét chắc chắn đạt yêu cầu |
-| Yêu cầu chưa đáp ứng | Nghĩa vụ đã đặt ra nhưng hệ thống chưa đáp ứng hoặc chưa đủ bằng chứng | Tự trở thành ngoài phạm vi |
-| Hoãn xử lý | Quyết định chưa thực hiện công việc trong giai đoạn hiện tại | Rủi ro đã được chấp nhận đúng thẩm quyền |
-| Rủi ro còn lại | Rủi ro tồn tại sau khi xét các biện pháp kiểm soát và xử lý | Tự động là rủi ro được chấp nhận |
-| Chấp nhận rủi ro | Quyết định có thẩm quyền duy trì rủi ro trong điều kiện đã nêu | Hệ thống đã đáp ứng yêu cầu ban đầu |
-| Ngoại lệ | Sự lệch khỏi một nghĩa vụ hoặc chính sách được quản lý riêng | Miễn trừ vô thời hạn cho mọi trường hợp |
+| Out-of-scope | A piece of work or subject excluded from a stated scope | Zero risk or no need to track impact |
+| Assumption | Something treated as true for reasoning or design | Confirmation evidence already exists |
+| Assessment limitation | Constraints of data, time, access, or methodology | Unexamined parts surely meet requirements |
+| Unmet requirement | An established obligation the system does not yet satisfy or lacks evidence for | Automatically becomes out-of-scope |
+| Deferred | A decision not to perform work in the current phase | Risk has been properly accepted by authority |
+| Residual risk | Risk remaining after considering controls and treatments | Automatically an accepted risk |
+| Risk acceptance | An authorized decision to retain risk under stated conditions | The system met the original requirement |
+| Exception | A separately managed deviation from an obligation or policy | Indefinite blanket exemption for all cases |
 
-### 3.1. Rủi ro còn lại khác rủi ro chưa biết rõ
+### 3.1. Residual Risk Differs from Unknown Risk
 
-Giả sử tệp xuất đã được mã hóa và kiểm tra quyền tải, nhưng người dùng hợp lệ vẫn có thể chụp màn hình hoặc chia sẻ dữ liệu sau khi tải. Đó có thể là một phần rủi ro còn lại cần mô tả theo mô hình đe dọa.
+Suppose exports are encrypted and download permissions are checked, yet authorized users can still take screenshots or share data after downloading. That may be a piece of residual risk needing description under the threat model.
 
-Ngược lại, nếu chưa biết bản sao lưu có mã hóa hay không, không nên ghi “rủi ro còn lại thấp”. Trước hết cần ghi nhận thông tin thiếu, giả định và tác động nếu giả định sai.
+Conversely, if it is unknown whether backups are encrypted, one should not write “residual risk is low.” First record missing information, assumptions, and impact if assumptions prove false.
 
-Có thể đánh giá:
+One can evaluate:
 
-- **Rủi ro trước xử lý:** bối cảnh trước các biện pháp được xét.
-- **Rủi ro hiện tại:** bối cảnh với các biện pháp thực sự đang có.
-- **Rủi ro dự kiến sau xử lý:** bối cảnh giả định các biện pháp dự kiến đã được thực hiện và hoạt động.
+- **Inherent (pre-treatment) risk:** context prior to considered measures.
+- **Current risk:** context with measures actually in place today.
+- **Projected post-treatment risk:** context assuming planned measures are implemented and operating.
 
-Rủi ro dự kiến chưa phải bằng chứng rằng mức rủi ro thực tế đã giảm. Một hạng mục ghi “sẽ thêm kiểm tra quyền” không cho phép báo rằng lỗi truy cập sai quyền đã được khắc phục.
+Projected risk is not evidence that actual risk has dropped. An item stating “will add permission checks” does not permit reporting that an unauthorized-access defect is resolved.
 
-### 3.2. Chấp nhận rủi ro không làm thay đổi sự thật kỹ thuật
+### 3.2. Risk Acceptance Does Not Alter Technical Reality
 
-Nếu một yêu cầu quy định quyền bị thu hồi hết hiệu lực trong tối đa 60 giây, nhưng thiết kế thực tế có thể chấp nhận quyền cũ trong 5 phút, yêu cầu vẫn chưa được đáp ứng.
+If a requirement specifies revoked permissions expire within at most 60 seconds, yet the actual design can accept old permissions for 5 minutes, the requirement remains unmet.
 
-Người có thẩm quyền có thể quyết định một ngoại lệ tạm thời trong phạm vi cho phép. Báo cáo cần giữ cả hai thông tin:
+An authorized decision-maker may approve a temporary exception within permitted authority. Reports must retain both facts:
 
-1. Nghĩa vụ kỹ thuật nào chưa đạt.
-2. Quyết định quản lý nào cho phép tiếp tục trong điều kiện nào.
+1. Which technical obligation is not met.
+2. Which governance decision permits proceeding under which conditions.
 
-Không sửa kết quả kiểm thử thành đạt chỉ vì đã có quyết định chấp nhận rủi ro.
+Do not flip test results to passed solely because a risk-acceptance decision exists.
 
-## 4. Bối cảnh xuyên suốt: xuất hóa đơn nhiều tenant
+## 4. Running Context: Multi-Tenant Invoice Export
 
-Mỗi tenant là một tổ chức khách hàng có dữ liệu và quyền riêng. Một bản phát hành thêm chức năng:
+Each tenant is a customer organization with separate data and permissions. A release adds functionality:
 
-1. Người dùng yêu cầu xuất hóa đơn.
-2. Máy chủ kiểm tra quyền và tạo công việc xuất.
-3. Worker đọc dữ liệu để sinh tệp.
-4. Tệp được lưu trong kho đối tượng.
-5. Người dùng tải tệp qua một đường truy cập được kiểm soát.
-6. Sự kiện yêu cầu, tạo và tải tệp được ghi nhận theo chính sách kiểm toán.
+1. User requests an invoice export.
+2. Server checks permissions and creates an export job.
+3. Worker reads data to generate the file.
+4. File is stored in an object store.
+5. User downloads the file via a controlled access path.
+6. Request, generation, and download events are recorded per audit policy.
 
-Tài sản cần bảo vệ gồm dữ liệu hóa đơn, thông tin cá nhân trên hóa đơn, quyền truy cập tenant, tệp xuất, thông tin xác thực và dấu vết kiểm toán.
+Assets needing protection include invoice data, personal data on invoices, tenant access permissions, export files, credentials, and audit trails.
 
-Những tình huống đe dọa liên quan:
+Relevant threat scenarios:
 
-| Mã | Tình huống | Hậu quả |
+| ID | Scenario | Consequence |
 | --- | --- | --- |
-| R-EXP-01 | Người dùng tenant A yêu cầu hoặc tải tệp của tenant B | Rò rỉ dữ liệu liên tổ chức |
-| R-EXP-02 | Liên kết tải bị chia sẻ hoặc xuất hiện trong log | Người khác có thể lấy được dữ liệu tùy cơ chế tải |
-| R-EXP-03 | Quyền bị thu hồi sau khi tạo công việc nhưng trước khi tải | Chủ thể tiếp tục truy cập bằng trạng thái quyền cũ |
-| R-EXP-04 | Tệp hoặc bản sao không được xóa theo chính sách | Dữ liệu tồn tại quá thời gian cần thiết |
-| R-EXP-05 | Dịch vụ danh tính hoặc kho đối tượng gián đoạn | Không thể phục vụ hoặc xử lý lỗi làm yếu kiểm soát |
-| R-EXP-06 | Phục hồi từ dữ liệu cũ làm sống lại tệp hay quyền truy cập | Mở lại truy cập không còn hợp lệ |
+| R-EXP-01 | Tenant A user requests or downloads Tenant B's file | Cross-organization data leakage |
+| R-EXP-02 | Download link shared or appears in logs | Others may obtain data depending on download mechanism |
+| R-EXP-03 | Permission revoked after job creation yet before download | Principal continues accessing using stale permission state |
+| R-EXP-04 | Files or copies not deleted per policy | Data persists beyond necessary duration |
+| R-EXP-05 | Identity service or object store outage | Unable to serve or error handling weakens controls |
+| R-EXP-06 | Restoring from old data revives files or access permissions | Reopens invalid access |
 
-Không phải mọi biện pháp cho các tình huống trên đều nằm trong một bản phát hành. Tuy nhiên, nhóm cần mô tả rõ phần nào được xử lý, phần nào đã có kiểm soát, phần nào còn thiếu và ai quyết định.
+Not every measure for these scenarios fits into a single release. However, the team must clearly describe what is addressed, what controls already exist, what remains missing, and who decides.
 
-## 5. Ghi một hạng mục out-of-scope như thế nào?
+## 5. How to Document an Out-of-Scope Item
 
-Một dòng “không xử lý hệ thống cũ” quá rộng. Nên ghi thành một quyết định có cấu trúc.
+A single line “not handling legacy system” is too broad. Record it as a structured decision.
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Mã hạng mục | Định danh dùng để liên kết |
-| Phạm vi gốc | Bản phát hành, đợt đánh giá hay phép kiểm thử nào |
-| Phần loại trừ | Thành phần, luồng, chức năng hoặc loại hoạt động cụ thể |
-| Lý do | Giới hạn trách nhiệm, mục tiêu giai đoạn, điều kiện tiếp cận hoặc quyết định nghiệp vụ |
-| Phần vẫn nằm trong phạm vi | Tích hợp, dữ liệu, quyền và hành vi lỗi cần kiểm soát |
-| Phụ thuộc và giả định | Điều gì phải đúng để việc loại trừ không làm sai lập luận |
-| Rủi ro liên quan | Tình huống đe dọa và tác động cần theo dõi |
-| Chủ sở hữu | Người quản lý hạng mục và người xử lý phần liên quan |
-| Bằng chứng | Căn cứ xác định kiểm soát hiện hữu hoặc phần đã được đánh giá |
-| Điều kiện xem xét lại | Thay đổi, sự cố, thời hạn hoặc phát hiện làm quyết định không còn phù hợp |
+| Item ID | Identifier used for linking |
+| Baseline scope | Which release, review cycle, or test suite |
+| Excluded portion | Specific component, flow, feature, or activity type |
+| Rationale | Responsibility bounds, phase goals, access constraints, or business decision |
+| Portion still in scope | Integrations, data, permissions, and failure behaviors needing control |
+| Dependencies and assumptions | What must hold true so exclusion does not invalidate reasoning |
+| Related risks | Threat scenarios and impacts needing monitoring |
+| Owner | Item manager and owner of related portions |
+| Evidence | Basis establishing existing controls or portions already evaluated |
+| Re-evaluation conditions | Changes, incidents, deadlines, or findings invalidating the decision |
 
-### Ví dụ OOS-01: không đánh giá nội bộ nhà cung cấp lưu trữ
+### Example OOS-01: Not Evaluating Storage Provider Internals
 
 ```text
-Mã: OOS-01
-Phạm vi gốc: Đánh giá chức năng xuất hóa đơn của bản phát hành E1
+ID: OOS-01
+Baseline scope: Assessment of invoice export feature for release E1
 
-Loại trừ:
-  Không kiểm tra mã nguồn và hạ tầng nội bộ do nhà cung cấp
-  kho đối tượng vận hành.
+Exclusion:
+  Not testing source code and internal infrastructure operated by the
+  object storage provider.
 
-Lý do:
-  Không thuộc quyền kiểm soát và quyền kiểm thử của nhóm ứng dụng.
+Rationale:
+  Outside the application team's control and testing authorization.
 
-Vẫn trong phạm vi:
-  - Quyền của danh tính máy dùng để đọc/ghi tệp.
-  - Cách ly đường dẫn và đối tượng giữa các tenant.
-  - Điều kiện ứng dụng cho phép tải tệp.
-  - Dữ liệu gửi tới kho và chính sách vòng đời tệp.
-  - Hành vi khi lưu, đọc hoặc xóa thất bại.
-  - Phụ thuộc của việc phục hồi vào kho và khóa mã hóa.
+Still in scope:
+  - Permissions of machine identities used to read/write files.
+  - Isolation of paths and objects across tenants.
+  - Application conditions allowing file downloads.
+  - Data sent to the store and file lifecycle policies.
+  - Behavior when saving, reading, or deleting fails.
+  - Recovery dependency on the store and encryption keys.
 
-Giả định:
-  Năng lực bảo vệ và nghĩa vụ dữ liệu của dịch vụ phù hợp
-  với phạm vi sử dụng đã được chấp thuận.
+Assumption:
+  The service's protection capabilities and data obligations align
+  with the approved usage scope.
 
-Cần xác minh:
-  Bằng chứng và cam kết liên quan tới phần nhà cung cấp chịu trách nhiệm.
+Needs verification:
+  Evidence and commitments covering portions under provider responsibility.
 
-Xem xét lại khi:
-  Đổi nhà cung cấp, thay quyền truy cập, thay loại dữ liệu
-  hoặc có sự cố ảnh hưởng tới giả định.
+Re-evaluate when:
+  Changing providers, altering access permissions, changing data types,
+  or experiencing incidents affecting assumptions.
 ```
 
-Đây là giới hạn hoạt động đánh giá trực tiếp, không phải tuyên bố rằng nhà cung cấp không có rủi ro hoặc ứng dụng không chịu trách nhiệm với cấu hình tích hợp.
+This bounds direct assessment activities; it is not a claim that the provider has zero risk or that the application bears no responsibility for integration configurations.
 
-### Ví dụ OOS-02: không sửa quy trình khôi phục tài khoản
+### Example OOS-02: Not Modifying the Account Recovery Procedure
 
-Quy trình khôi phục tài khoản có thể ngoài phạm vi thay đổi của E1. Tuy nhiên, chức năng xuất hóa đơn vẫn dựa vào danh tính được cấp sau quy trình đó.
+Account recovery may lie outside release E1's change scope. However, invoice export still relies on identities issued after that procedure.
 
-Cần ghi rủi ro chiếm tài khoản có thể dẫn tới tải dữ liệu. Nếu đã biết một điểm yếu nghiêm trọng ở quy trình khôi phục, không thể chỉ xếp nó vào ngoài phạm vi rồi bỏ khỏi đánh giá phát hành. Cần người có trách nhiệm xác định tác động, xử lý hoặc quyết định rủi ro theo thẩm quyền.
+Record the risk that account takeover could lead to data downloads. If a severe weakness is already known in the recovery procedure, one cannot simply mark it out-of-scope and drop it from release review. An accountable party must assess impact, remediate, or decide risk under proper authority.
 
-“Không sửa trong E1” và “không xem xét tác động tới E1” là hai quyết định khác nhau.
+“Not fixing in E1” and “not assessing impact on E1” are two different decisions.
 
-## 6. Khi nào việc loại trừ có căn cứ?
+## 6. When Is an Exclusion Justified?
 
-Một hạng mục có thể được loại khỏi một hoạt động khi ranh giới rõ, lý do phù hợp và phần ảnh hưởng được quản lý. Ví dụ:
+An item may be excluded from an activity when the boundary is clear, rationale is sound, and affected parts are managed. For example:
 
-- Ứng dụng di động chưa được phát hành, trong khi đợt đánh giá hiện tại dành cho API và giao diện web đang triển khai.
-- Nội bộ nhà cung cấp không được kiểm thử trực tiếp, nhưng có nghĩa vụ tại giao diện và phương án đánh giá phần cung cấp.
-- Một chức năng không thay đổi trong bản phát hành, nhưng vẫn được xem xét nếu thay đổi mới tác động tới quyền hoặc dữ liệu của nó.
-- Một loại tấn công thuộc phạm vi đánh giá khác với người chịu trách nhiệm đã được xác định.
+- A mobile app is not yet released, while the current review covers the deployed API and web UI.
+- Vendor internals are not directly tested, yet interface obligations and assurance methods for the vendor portion exist.
+- A feature unchanged in this release is still reviewed if new changes affect its permissions or data.
+- An attack class belongs to a separate review scope with an identified owner.
 
-Ngược lại, các lý do sau chưa đủ để bỏ nghĩa vụ:
+Conversely, these reasons are insufficient to drop an obligation:
 
-- “Chưa có thời gian.”
-- “Thành phần này đã tồn tại lâu.”
-- “Chưa từng có sự cố.”
-- “Nhà cung cấp lớn nên chắc an toàn.”
-- “Kiểm thử khó nên không tính.”
-- “Đội khác quản lý nên không cần đầu mối.”
+- “Didn't have time.”
+- “This component has existed a long time.”
+- “No incident has ever happened.”
+- “Big vendor so probably secure.”
+- “Hard to test so skipped.”
+- “Another team manages it so no focal point needed.”
 
-Thiếu thời gian hoặc khó kiểm thử có thể là một hạn chế thực tế. Khi đó cần ghi hạn chế, mức thiếu bằng chứng và tác động, thay vì đổi tên thành không có rủi ro.
+Lack of time or testing difficulty can be a real constraint. Record the limitation, missing evidence, and impact rather than renaming it zero risk.
 
-### Câu hỏi trước khi chốt loại trừ
+### Questions Before Finalizing an Exclusion
 
-1. Loại khỏi hoạt động nào?
-2. Có luồng dữ liệu, quyền hoặc phụ thuộc nào nối phần đó với phạm vi đang làm không?
-3. Kết luận bảo mật hiện tại có dựa vào giả định về phần đó không?
-4. Ai quản lý nghĩa vụ nằm bên kia ranh giới?
-5. Rủi ro đã biết có được ghi nhận và quyết định riêng chưa?
-6. Khi giả định sai hoặc bối cảnh thay đổi, điều gì kích hoạt xem xét lại?
+1. Excluded from which activity?
+2. Do any data flows, permissions, or dependencies connect that part to current work?
+3. Do current security conclusions rely on assumptions about that part?
+4. Who manages obligations on the other side of the boundary?
+5. Are known risks documented and decided separately?
+6. When assumptions fail or context shifts, what triggers re-evaluation?
 
-Một yêu cầu áp dụng từ nguồn nghĩa vụ có thẩm quyền không thể bị một nhóm tự xóa bằng nhãn out-of-scope. Cần xác định đúng cơ quan hoặc vai trò có quyền thay đổi nghĩa vụ đó.
+An obligation arising from an authoritative obligation source cannot be erased by a team applying an out-of-scope label. Identify the proper body or role authorized to modify that obligation.
 
-## 7. Nhận diện rủi ro còn lại sau xử lý
+## 7. Identifying Residual Risk After Treatment
 
-Một cách mô tả rủi ro:
+One way to describe risk:
 
-> Trong **bối cảnh**, **tác nhân hoặc sự kiện** có thể khai thác **điểm yếu hay điều kiện**, gây **tác động lên tài sản**. Các kiểm soát hiện hữu giảm phần nào của rủi ro, và phần nào vẫn còn?
+> Within **context**, **actor or event** can exploit **weakness or condition**, causing **impact on asset**. Which portion of risk do existing controls reduce, and which portion still remains?
 
-Ví dụ:
+For example:
 
-> Sau khi hệ thống kiểm tra quyền tại lúc tải và không ghi liên kết tải vào log, người dùng được cấp quyền vẫn có thể lưu bản sao tệp trên thiết bị và chia sẻ ra ngoài. Hệ thống giảm truy cập không được cấp quyền tại máy chủ, nhưng chưa kiểm soát hoàn toàn việc sử dụng bản sao sau khi đã tải hợp lệ.
+> After the system checks permissions at download time and excludes download links from logs, authorized users can still save local copies of files on devices and share them externally. The system reduces unauthorized server-side access, yet does not fully control copy usage after legitimate download.
 
-Điều này không có nghĩa phải giải quyết toàn bộ bằng một công nghệ duy nhất. Nó làm rõ giới hạn của biện pháp và hỗ trợ quyết định về loại dữ liệu, quyền xuất, trách nhiệm người dùng hoặc điều kiện sử dụng.
+This does not mean solving everything with a single technology. It clarifies control limits and informs decisions on data types, export permissions, user obligations, or usage conditions.
 
-### 7.1. Tách các loại rủi ro và khoảng trống
+### 7.1. Separating Types of Risks and Gaps
 
-| Tình huống | Cách ghi nhận phù hợp |
+| Situation | Appropriate Recording |
 | --- | --- |
-| Control đã triển khai và kiểm chứng nhưng vẫn còn một đường gây tổn thất | Rủi ro còn lại với căn cứ và giới hạn bằng chứng |
-| Control mới có trong kế hoạch | Rủi ro hiện tại và mức dự kiến sau xử lý phải ghi riêng |
-| Chưa xác định control có hoạt động không | Khoảng chưa biết hoặc thiếu bằng chứng; cần đánh giá |
-| Yêu cầu bắt buộc chưa thực hiện | Khoảng không đáp ứng, liên kết tới rủi ro và quyết định xử lý |
-| Phần chưa thuộc đợt đánh giá | Hạn chế hoặc loại trừ; không tự gán mức rủi ro thấp |
-| Rủi ro được người có thẩm quyền chấp nhận | Rủi ro có quyết định chấp nhận trong điều kiện xác định |
+| Control implemented and verified yet a loss path still remains | Residual risk with rationale and evidence limits |
+| Control exists only in plans | Current risk and projected post-treatment level recorded separately |
+| Unknown whether control works | Unknown gap or missing evidence; requires evaluation |
+| Mandatory requirement unimplemented | Non-compliance gap linked to risk and treatment decision |
+| Portion outside review cycle | Limitation or exclusion; do not auto-assign low risk |
+| Risk accepted by authorized party | Risk with acceptance decision under defined conditions |
 
-Không cần buộc mọi trường hợp vào cùng một nhãn “residual risk”. Cần giữ trạng thái đủ rõ để người quyết định hiểu mức độ đã biết.
+Do not force every case into the same “residual risk” label. Keep statuses clear enough for decision-makers to understand known levels.
 
-### 7.2. Đánh giá khả năng và tác động theo bối cảnh
+### 7.2. Assessing Likelihood and Impact in Context
 
-Cần cân nhắc:
+Weigh:
 
-- Mức nhạy cảm và quy mô dữ liệu.
-- Chủ thể nào có thể gây ra tình huống.
-- Điều kiện tiên quyết và đường tấn công.
-- Phạm vi tenant hoặc chức năng bị ảnh hưởng.
-- Khả năng phát hiện, giới hạn tác động và phục hồi.
-- Hiệu quả kiểm soát cùng bằng chứng hiện có.
-- Độ không chắc chắn và các giả định chưa xác minh.
+- Data sensitivity and volume.
+- Which principals can trigger the scenario.
+- Prerequisites and attack paths.
+- Scope of affected tenants or features.
+- Detection, blast-radius containment, and recovery capabilities.
+- Control effectiveness alongside existing evidence.
+- Uncertainty and unverified assumptions.
 
-Nếu tổ chức dùng thang mức hoặc mô hình chấm điểm, phải dùng định nghĩa thống nhất. Không nhân các nhãn mức tùy ý rồi coi kết quả là một ước lượng chính xác.
+If the organization uses rating scales or scoring models, apply consistent definitions. Do not multiply arbitrary tier labels and treat the product as a precise estimate.
 
-Một mức “thấp” cần có lý do. Độ không chắc chắn lớn cũng cần được đưa tới người quyết định, không giấu trong một con số duy nhất.
+A “low” rating requires justification. High uncertainty must also reach decision-makers rather than being hidden inside a single number.
 
-### 7.3. Không suy ra rủi ro bằng không từ kiểm thử đạt
+### 7.3. Do Not Infer Zero Risk from Passing Tests
 
-Một bộ kiểm thử chứng minh các tình huống đã thử đáp ứng tiêu chí trong điều kiện đã nêu. Nó không chứng minh không thể tồn tại tình huống ngoài tập thử, lỗi trong phụ thuộc hoặc thay đổi cấu hình sau đó.
+A test suite proves tested scenarios met criteria under stated conditions. It does not prove no scenarios outside the test set, dependency bugs, or subsequent config changes can exist.
 
-Rủi ro còn lại cần được giải thích bằng mô hình, kiểm soát và giới hạn bằng chứng. Không chỉ ghi “test pass nên không còn rủi ro”.
+Residual risk must be explained using the model, controls, and evidence limits. Do not merely write “tests pass so no risk remains.”
 
-## 8. Chọn cách xử lý và quyết định phần còn lại
+## 8. Choosing Treatments and Deciding What Remains
 
-Sau khi hiểu rủi ro, có thể lựa chọn một hoặc kết hợp nhiều hướng:
+After understanding risk, select one or a combination of options:
 
-| Hướng xử lý | Ý nghĩa | Ví dụ trong chức năng xuất hóa đơn |
+| Treatment | Meaning | Example in Invoice Export Feature |
 | --- | --- | --- |
-| Tránh | Bỏ hoặc thay đổi hoạt động tạo ra rủi ro | Không cung cấp loại xuất chứa dữ liệu chưa được phép đưa ra ngoài |
-| Giảm | Giảm khả năng xảy ra hoặc tác động | Giới hạn trường xuất, kiểm tra quyền tại lúc tải, bảo vệ tệp và log |
-| Chia sẻ hoặc chuyển giao một phần | Phân bổ một phần xử lý hay tổn thất qua thỏa thuận phù hợp | Dùng dịch vụ chuyên trách với trách nhiệm dữ liệu và hỗ trợ được xác nhận |
-| Chấp nhận | Duy trì rủi ro trong phạm vi và điều kiện được quyết định | Chấp nhận giới hạn kiểm soát bản sao sau khi người dùng hợp lệ tải, kèm điều kiện cụ thể |
+| Avoid | Remove or alter the activity creating the risk | Do not offer export types containing data unapproved for external release |
+| Reduce (Mitigate) | Lower likelihood or impact | Restrict exported fields, check permissions at download, protect files and logs |
+| Share or partially transfer | Allocate portion of handling or loss via appropriate agreements | Use specialized service with confirmed data and support responsibilities |
+| Accept | Retain risk within decided scope and conditions | Accept limits on controlling copies after legitimate user download, with specific conditions |
 
-Chuyển một hoạt động cho nhà cung cấp không chuyển hết trách nhiệm và không làm mọi tác động biến mất. Tổ chức vẫn cần quản lý cách sử dụng dịch vụ, dữ liệu gửi đi và phần rủi ro mình giữ lại.
+Outsourcing an activity to a vendor does not transfer all accountability and does not make all impacts vanish. The organization must still govern service usage, outbound data, and the risk portion it retains.
 
-### 8.1. Ai có thể chấp nhận rủi ro?
+### 8.1. Who Can Accept Risk?
 
-Vai trò có thẩm quyền tùy quy định của tổ chức, mức rủi ro và loại tài sản. Có thể cần chủ sở hữu nghiệp vụ, chủ sở hữu dữ liệu, bộ phận an toàn thông tin hoặc cấp quản lý phù hợp.
+Authorized roles depend on organizational rules, risk level, and asset types. This may require business owners, data owners, information security, or appropriate management levels.
 
-Nhà phát triển có thể phân tích, đề xuất và cung cấp bằng chứng. Việc tự đánh dấu “accepted” trong một công việc không tự tạo thành quyết định hợp lệ.
+Developers can analyze, propose, and supply evidence. Self-marking “accepted” on a task does not create a valid decision.
 
-Người quyết định cần được cung cấp:
+Decision-makers must be provided:
 
-- Tình huống và tác động có thể xảy ra.
-- Phạm vi dữ liệu, chức năng, tenant và thời gian.
-- Kiểm soát hiện hữu và bằng chứng.
-- Khoảng chưa biết.
-- Các phương án khác cùng chi phí và giới hạn.
-- Yêu cầu hoặc chính sách nào chưa được đáp ứng, nếu có.
-- Điều kiện duy trì và tác nhân kích hoạt xem xét lại.
+- Scenario and potential impacts.
+- Scope of data, features, tenants, and timeframe.
+- Existing controls and evidence.
+- Unknown gaps.
+- Alternative options with costs and limitations.
+- Which requirements or policies are unmet, if any.
+- Maintenance conditions and re-evaluation triggers.
 
-Quyền chấp nhận rủi ro cũng có giới hạn. Một vai trò không được tự miễn nghĩa vụ ngoài thẩm quyền của mình. Các nguồn nghĩa vụ áp dụng phải được xác định trước khi kết luận có thể cấp ngoại lệ.
+Risk acceptance authority also has limits. One role cannot exempt obligations outside its authority. Applicable obligation sources must be identified before concluding an exception can be granted.
 
-### 8.2. Quyết định cần có phạm vi và thời hạn
+### 8.2. Decisions Need Scope and Expiration
 
-Một quyết định tốt cần nêu:
+A sound decision should state:
 
 ```text
-Chấp nhận rủi ro nào?
-Áp dụng cho phiên bản, dữ liệu và nhóm sử dụng nào?
-Trong thời gian nào?
-Dựa vào bằng chứng và giả định nào?
-Kiểm soát nào bắt buộc tiếp tục hoạt động?
-Ai theo dõi và ai có quyền quyết định?
-Điều gì khiến quyết định phải được xem xét lại sớm?
-Khi hết hạn, phải sửa, đánh giá lại hay dừng phạm vi nào?
+Which risk is accepted?
+Which versions, data, and user groups does it apply to?
+For how long?
+Based on which evidence and assumptions?
+Which controls must remain operational?
+Who monitors and who holds decision authority?
+What triggers early re-evaluation?
+Upon expiration, what must be fixed, re-assessed, or halted?
 ```
 
-Không nên dùng “chấp nhận cho đến khi có thời gian xử lý” làm một thời hạn có ý nghĩa. Một quyết định hết hạn không tự gia hạn vì công việc khắc phục chưa hoàn tất.
+Do not use “accepted until there is time to fix” as a meaningful duration. An expired decision does not auto-renew merely because remediation work is unfinished.
 
-### 8.3. Chấp nhận rủi ro khác nghiệm thu requirement
+### 8.3. Risk Acceptance Differs from Requirement Sign-Off
 
-Một yêu cầu có thể đạt nhưng vẫn còn rủi ro trong mô hình đe dọa rộng hơn. Ngược lại, có thể có quyết định ngoại lệ cho một yêu cầu chưa đạt.
+A requirement can pass while risk remains in a broader threat model. Conversely, an exception decision can exist for an unmet requirement.
 
-Vì vậy, cần theo dõi riêng:
+Therefore, track separately:
 
-- Trạng thái đáp ứng yêu cầu.
-- Mức rủi ro hiện tại.
-- Trạng thái xử lý rủi ro.
-- Trạng thái và thời hạn quyết định chấp nhận hoặc ngoại lệ.
+- Requirement compliance status.
+- Current risk level.
+- Risk treatment status.
+- Acceptance or exception decision status and expiration.
 
-Gộp chúng thành một ô “xong” sẽ làm mất thông tin quan trọng cho người vận hành và người phê duyệt phát hành.
+Collapsing them into one “done” cell loses vital information for operators and release approvers.
 
-## 9. Hồ sơ rủi ro còn lại cần ghi gì?
+## 9. What Should a Residual Risk Record Contain?
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Mã rủi ro | Liên kết nhất quán với yêu cầu và quyết định |
-| Mô tả tình huống | Nêu chủ thể/sự kiện, điều kiện, tài sản và tác động |
-| Phạm vi áp dụng | Phiên bản, chức năng, dữ liệu, tenant hoặc môi trường |
-| Liên kết loại trừ | Chỉ ra hạng mục out-of-scope liên quan, nếu có |
-| Kiểm soát hiện hữu | Mô tả biện pháp đã thực hiện, không lẫn với kế hoạch |
-| Bằng chứng | Kết quả kiểm thử, rà soát hoặc diễn tập có phạm vi rõ |
-| Phần rủi ro còn lại | Giới hạn mà kiểm soát hiện hữu chưa loại bỏ |
-| Đánh giá và độ chắc chắn | Lý do về khả năng, tác động và thông tin thiếu |
-| Yêu cầu liên quan | Nghĩa vụ đạt, chưa đạt hoặc chưa đủ bằng chứng |
-| Phương án xử lý | Giảm, tránh, chia sẻ hoặc đề xuất chấp nhận |
-| Chủ sở hữu rủi ro | Người theo dõi và điều phối xử lý |
-| Người quyết định | Vai trò có thẩm quyền cùng tham chiếu quyết định |
-| Điều kiện và thời hạn | Các ràng buộc phải duy trì và mốc xem xét |
-| Tác nhân thay đổi | Sự cố hoặc thay đổi khiến đánh giá phải mở lại |
+| Risk ID | Consistent link to requirements and decisions |
+| Scenario description | State principal/event, conditions, assets, and impact |
+| Applicable scope | Version, feature, data, tenant, or environment |
+| Exclusion link | Point to related out-of-scope item, if any |
+| Existing controls | Describe implemented measures without mixing with plans |
+| Evidence | Scoped test, review, or drill results |
+| Remaining risk portion | Limitations not eliminated by existing controls |
+| Assessment and certainty | Rationale for likelihood, impact, and missing information |
+| Linked requirements | Obligations met, unmet, or lacking sufficient evidence |
+| Treatment plan | Reduce, avoid, share, or propose acceptance |
+| Risk owner | Person tracking and coordinating treatment |
+| Decision-maker | Authorized role along with decision reference |
+| Conditions and duration | Constraints to maintain and review milestones |
+| Change triggers | Incidents or changes forcing re-opening of assessment |
 
-Hồ sơ rủi ro và danh sách out-of-scope nên liên kết được nhưng không cần trộn thành một bảng duy nhất. Một loại trừ có thể liên quan nhiều rủi ro; một rủi ro có thể đi qua nhiều thành phần cả trong và ngoài phạm vi.
+Risk records and out-of-scope lists should link together without needing to merge into one single table. One exclusion can relate to multiple risks; one risk can cross multiple components both inside and outside scope.
 
-### Ví dụ RR-EXP-01: dữ liệu đã được tải hợp lệ bị chia sẻ tiếp
+### Example RR-EXP-01: Legitimately Downloaded Data Shared Further
 
 ```text
-Mã: RR-EXP-01
+ID: RR-EXP-01
 
-Tình huống:
-  Người dùng có quyền xuất tải tệp hợp lệ, sau đó chia sẻ bản sao
-  cho người không được phép nhận.
+Scenario:
+  User with export permission legitimately downloads a file, then shares copies
+  with unauthorized recipients.
 
-Phạm vi:
-  Chức năng xuất của E1 và tập trường dữ liệu đã được phê duyệt.
-  Không áp dụng cho loại dữ liệu chưa được phép xuất.
+Scope:
+  E1 export feature and approved data field set.
+  Does not apply to data types unapproved for export.
 
-Kiểm soát hiện hữu:
-  - Quyền xuất và quyền tải theo tenant, hành động và đối tượng.
-  - Giới hạn trường dữ liệu.
-  - Sự kiện kiểm toán yêu cầu/tải theo chính sách.
-  - Vòng đời tệp phía máy chủ được quản lý.
+Existing controls:
+  - Export and download permissions by tenant, action, and object.
+  - Field-set restrictions.
+  - Request/download audit events per policy.
+  - Server-side file lifecycle management.
 
-Bằng chứng cần có:
-  Kiểm thử quyền, trường xuất, sự kiện và vòng đời tệp
-  đối với phiên bản E1.
+Required evidence:
+  Tests of permissions, exported fields, events, and file lifecycle
+  for version E1.
 
-Phần còn lại:
-  Xóa tệp ở máy chủ không thu hồi được mọi bản sao đã tải.
-  Kiểm toán không tự ngăn được chia sẻ sau khi tải hợp lệ.
+Remaining portion:
+  Deleting server-side files does not claw back already downloaded copies.
+  Auditing does not by itself prevent sharing after legitimate download.
 
-Trạng thái:
-  Đề xuất đánh giá và quyết định; chưa tự coi là đã chấp nhận.
+Status:
+  Proposed for review and decision; not automatically treated as accepted.
 
-Điều kiện cần xem xét:
-  Loại dữ liệu, nhóm người dùng, quy định sử dụng,
-  cơ chế phát hiện và xử lý vi phạm phù hợp bối cảnh.
+Factors to consider:
+  Data types, user groups, usage rules,
+  detection and violation-handling mechanisms fitting context.
 
-Xem xét lại:
-  Khi thêm trường nhạy cảm, mở quyền xuất cho nhóm mới
-  hoặc xuất hiện bằng chứng lạm dụng.
+Re-evaluate:
+  When adding sensitive fields, opening export permissions to new groups,
+  or observing evidence of abuse.
 ```
 
-Ví dụ không mặc định gán mức thấp hoặc chấp nhận. Mức rủi ro phụ thuộc loại dữ liệu và hậu quả thực tế.
+The example does not assign low or accepted by default. Risk level depends on actual data types and real consequences.
 
-## 10. Ví dụ phân biệt ba tình huống dễ nhầm
+## 10. Examples Distinguishing Three Commonly Confused Situations
 
-### 10.1. Không đánh giá nội bộ nhà cung cấp
+### 10.1. Not Evaluating Vendor Internals
 
-Nhóm không kiểm tra mã bên trong kho đối tượng. Đây là một phần ngoài phạm vi của hoạt động đánh giá trực tiếp.
+The team does not inspect code inside the object store. This is an out-of-scope item for direct review activities.
 
-Nhóm vẫn phải xem xét quyền máy, chính sách tải và dữ liệu lưu. Nếu chưa có thông tin cần thiết về phần cung cấp, ghi nhận hạn chế và giả định cần xác minh. Không thể kết luận “rủi ro còn lại thấp” chỉ từ việc đã đặt phần đó ngoài phạm vi.
+The team must still inspect machine permissions, download policies, and stored data. If necessary info about the vendor portion is missing, record the limitation and assumption needing verification. One cannot conclude “residual risk is low” merely from placing that portion out of scope.
 
-**Kết luận:** một giới hạn đánh giá kèm trách nhiệm tại ranh giới; mức rủi ro còn phải có căn cứ.
+**Conclusion:** an assessment limitation accompanied by boundary responsibilities; risk level still requires justification.
 
-### 10.2. Liên kết tải còn dùng được sau khi thu hồi quyền
+### 10.2. Download Links Remaining Usable After Permission Revocation
 
-Giả sử yêu cầu đặt ra:
+Suppose the requirement states:
 
-> Sau tối đa 60 giây kể từ khi thu hồi quyền được ghi nhận thành công, chủ thể không được tải tệp dựa trên quyền đã bị thu hồi.
+> After at most 60 seconds from when permission revocation is recorded successful, the principal shall not download files based on the revoked permission.
 
-Thiết kế hiện tại lại phát hành liên kết trực tiếp có hiệu lực 10 phút và không kiểm tra lại quyền lúc tải. Nếu liên kết hoạt động như một thông tin mang quyền truy cập, người giữ liên kết có thể tiếp tục tải trong thời hạn đó.
+Yet the current design issues direct links valid for 10 minutes without re-checking permissions at download time. If the link acts as a bearer credential, anyone holding the link can keep downloading throughout that window.
 
-Cần xác minh cơ chế thực tế, nhưng nếu hành vi này xảy ra thì yêu cầu 60 giây chưa được đáp ứng.
+The actual mechanism must be verified, yet if this behavior occurs, the 60-second requirement is not met.
 
-Nhóm có thể cân nhắc kiểm tra quyền tại điểm tải, cơ chế thu hồi phù hợp hoặc thiết kế khác. Chỉ đổi thời hạn liên kết thành 60 giây cũng chưa tự chứng minh toàn bộ nghĩa vụ đã đạt nếu công việc cũ vẫn có thể tạo liên kết mới bằng quyền cũ.
+The team may consider checking permissions at the download point, an appropriate revocation mechanism, or an alternate design. Simply changing link lifetime to 60 seconds also fails to satisfy the full obligation if an old job can still mint new links using stale permissions.
 
-Nếu đề xuất tạm thời tiếp tục sử dụng thiết kế, cần hồ sơ không đáp ứng, đánh giá rủi ro và quyết định ngoại lệ đúng thẩm quyền. Không chỉ đổi nhãn thành “ngoài phạm vi E1”.
+If proposing temporary continued use of the design, create a non-compliance record, risk assessment, and properly authorized exception decision. Do not simply relabel it “outside E1 scope.”
 
-**Kết luận:** khoảng không đáp ứng cụ thể; trạng thái yêu cầu và quyết định rủi ro phải tách riêng.
+**Conclusion:** a concrete non-compliance gap; requirement status and risk decision must stay separate.
 
-### 10.3. Người được cấp quyền sao chép dữ liệu đã tải
+### 10.3. Authorized User Copying Downloaded Data
 
-Giả sử yêu cầu trong phạm vi là kiểm soát truy cập máy chủ, trường xuất và vòng đời tệp phía máy chủ. Các yêu cầu đó đã có bằng chứng đáp ứng trong điều kiện đã định.
+Suppose in-scope requirements cover server access control, exported fields, and server-side file lifecycle. Those requirements have evidence of being met under defined conditions.
 
-Người hợp lệ vẫn có thể lưu và chia sẻ dữ liệu sau khi tải. Đây là một rủi ro cần đánh giá theo giới hạn biện pháp hiện hữu. Nếu tổ chức quyết định chấp nhận trong một phạm vi xác định, cần lưu quyết định và điều kiện duy trì.
+Legitimate users can still save and share data after download. This is a risk needing evaluation against existing control limits. If the organization decides to accept within a defined scope, store the decision and maintenance conditions.
 
-Nếu có thêm nghĩa vụ áp dụng về kiểm soát sử dụng sau tải, phải đưa nghĩa vụ đó vào đánh giá. Không được dùng ví dụ này để mặc định mọi hệ thống đều được phép bỏ qua.
+If additional obligations apply regarding post-download usage controls, bring those obligations into assessment. Never use this example to assume every system is allowed to skip them.
 
-**Kết luận:** có thể là rủi ro còn lại dù yêu cầu trong phạm vi đã đạt; việc chấp nhận vẫn cần quyết định riêng.
+**Conclusion:** can be residual risk even when in-scope requirements pass; acceptance still requires a separate decision.
 
-## 11. Chuyển phần ảnh hưởng thành yêu cầu và bằng chứng
+## 11. Turning Affected Portions into Requirements and Evidence
 
-Nhãn out-of-scope cần đi cùng nghĩa vụ tại ranh giới. Bảng dưới minh họa cách nối bối cảnh với đặc tả.
+Out-of-scope labels must pair with boundary obligations. The table below illustrates linking context to specification.
 
-| Phần không trực tiếp kiểm soát hoặc thay đổi | Yêu cầu ở phần hệ thống chịu trách nhiệm | Bằng chứng phù hợp |
+| Portion Not Directly Controlled or Modified | Requirement on System Under Responsibility | Suitable Evidence |
 | --- | --- | --- |
-| Nhà cung cấp danh tính | Chỉ chấp nhận danh tính đúng nguồn, đúng đích và còn hiệu lực theo giao thức đã chọn | Thử đúng/sai nguồn, sai đích, hết hạn và điều kiện lỗi |
-| Kho lưu trữ do nhóm khác vận hành | Không cho tải tệp khi chủ thể không có quyền với tenant và đối tượng | Kiểm thử đúng quyền, sai tenant, sai tệp và đường tải trực tiếp liên quan |
-| Thư viện thu thập lỗi | Không gửi mật khẩu, token và dữ liệu bị cấm tới nơi nhận lỗi | Kích hoạt lỗi bằng dữ liệu thử chứa bí mật rồi kiểm tra đầu ra thực tế |
-| Quy trình phục hồi do nhóm nền tảng thực hiện | Chỉ mở lại chức năng nhạy cảm khi dữ liệu và trạng thái quyền đáp ứng điều kiện phục hồi | Diễn tập với khóa, danh tính và quyền thực tế trong phạm vi đã định |
-| Cơ chế gửi thông báo bên ngoài | Chỉ gửi trường và người nhận được phép; hành vi lỗi không làm lộ dữ liệu | Thử sai người nhận, lỗi gửi, gửi lại và quan sát dữ liệu lưu trong hàng đợi/log |
+| Identity provider | Accept only identities matching issuer, audience, and validity per chosen protocol | Test right/wrong issuer, wrong audience, expired, and error conditions |
+| Storage repository operated by another team | Deny file downloads when principal lacks tenant and object permissions | Test rightful permissions, wrong tenant, wrong file, and relevant direct download paths |
+| Error-capture library | Do not send passwords, tokens, and prohibited data to error destinations | Trigger errors using test data containing secrets and inspect actual output |
+| Recovery procedure run by platform team | Reopen sensitive functions only when data and permission states meet recovery conditions | Drill with real keys, identities, and permissions within defined scope |
+| External notification mechanism | Send only permitted fields and recipients; error behavior does not leak data | Test wrong recipients, send failures, retries, and inspect queue/log data |
 
-### 11.1. Viết rõ kết quả quan sát được
+### 11.1. Write Observable Outcomes Clearly
 
-“Tin cậy hệ thống danh tính” là một giả định quá rộng. “Từ chối token sai đích sử dụng và không tạo phiên ứng dụng” là nghĩa vụ cụ thể hơn.
+“Trust the identity system” is too broad an assumption. “Reject wrong-audience tokens and create no application session” is a concrete obligation.
 
-“Kho lưu trữ bảo mật” cũng chưa đủ. Cần biết ai được đọc tệp, bằng đường nào, trong thời hạn nào và kết quả khi quyền không hợp lệ.
+“Secure storage repository” is also insufficient. Know who may read files, via which paths, for how long, and the outcome when permissions are invalid.
 
-Yêu cầu có thể cần định lượng nếu mức rủi ro phụ thuộc vào thời gian hoặc lượng dữ liệu, chẳng hạn thời hạn thu hồi, độ trễ sự kiện kiểm toán hoặc mục tiêu phục hồi. Không tự đặt số chỉ để làm tài liệu có vẻ chính xác.
+Requirements may need quantification if risk depends on time or data volume, such as revocation bounds, audit event latency, or recovery targets. Do not invent numbers solely to make documents look precise.
 
-### 11.2. Chọn bằng chứng đúng loại
+### 11.2. Choose the Right Type of Evidence
 
-- Kiểm thử quyền cần quan sát cả phản hồi và tác động dữ liệu.
-- Kiểm tra dữ liệu log cần xem các đầu ra thực tế trong phạm vi, gồm lỗi và thuộc tính tự động.
-- Yêu cầu về độ trễ cần mốc đo, tải, nguồn thời gian và cách xử lý mẫu lỗi.
-- Yêu cầu phục hồi cần dữ liệu khôi phục được và điều kiện mở lại nghiệp vụ.
-- Phần không thể kiểm thử trực tiếp cần ghi bằng chứng thay thế cùng giới hạn của nó.
+- Permission tests must observe both responses and data effects.
+- Log data checks must inspect actual outputs in scope, including errors and auto-collected attributes.
+- Latency requirements need measurement points, load, time sources, and handling of failed samples.
+- Recovery requirements need recoverable data and business-reopening conditions.
+- Portions untestable directly must record substitute evidence alongside its limitations.
 
-Tài liệu nhà cung cấp có thể hỗ trợ một lập luận, nhưng không thay thế kiểm thử cấu hình tích hợp của ứng dụng. Không có quyền đánh giá nội bộ bên cung cấp cũng không cho phép báo đã kiểm thử phần đó.
+Vendor documentation can support an argument, yet does not replace testing the application's integration configuration. Lacking authority to review vendor internals also does not allow reporting that part was tested.
 
-## 12. Báo cáo phạm vi và rủi ro trước phát hành
+## 12. Pre-Release Scope and Risk Reporting
 
-Một báo cáo có ích cần giúp người nhận phân biệt điều đã làm, điều chưa biết và điều đã được quyết định.
+A useful report helps recipients separate what was done, what is unknown, and what has been decided.
 
-Có thể tổ chức thành các nhóm thông tin song song:
+It can be structured into parallel information blocks:
 
-| Nội dung | Cần thể hiện |
+| Content | What to Show |
 | --- | --- |
-| Phạm vi | Phiên bản, chức năng, môi trường, tài sản và luồng được xét |
-| Loại trừ | Phần không làm, lý do và nghĩa vụ còn giữ tại ranh giới |
-| Yêu cầu | Đạt, không đạt, chưa đủ bằng chứng hoặc không áp dụng có căn cứ |
-| Hạn chế đánh giá | Phép thử chưa thực hiện, dữ liệu thiếu, giả định chưa xác minh |
-| Rủi ro | Mức hiện tại, lý do, phần còn lại và chủ sở hữu |
-| Quyết định | Xử lý, chấp nhận, ngoại lệ, điều kiện và thời hạn |
-| Việc tiếp theo | Hạng mục khắc phục, người chịu trách nhiệm và tác nhân xem xét lại |
+| Scope | Version, features, environments, assets, and flows examined |
+| Exclusions | What was omitted, rationale, and obligations retained at boundaries |
+| Requirements | Met, unmet, insufficient evidence, or justified not-applicable |
+| Assessment limitations | Unrun tests, missing data, unverified assumptions |
+| Risks | Current level, rationale, remaining portion, and owner |
+| Decisions | Treatment, acceptance, exceptions, conditions, and duration |
+| Next steps | Remediation items, owners, and re-evaluation triggers |
 
-### 12.1. Diễn đạt kết luận trong đúng phạm vi
+### 12.1. Expressing Conclusions Within Accurate Scope
 
-Một kết luận phù hợp có thể là:
+An appropriate conclusion might be:
 
-> Đã kiểm chứng các tiêu chí phân quyền của luồng tạo và tải tệp đối với phiên bản E1 trong môi trường thử được mô tả. Không đánh giá mã nội bộ của nhà cung cấp kho đối tượng. Phần tích hợp và cấu hình truy cập thuộc phạm vi đã được kiểm tra. Rủi ro sử dụng dữ liệu sau khi tải hợp lệ đang chờ quyết định riêng.
+> Verified authorization criteria of the file generation and download flow for version E1 in the described test environment. Did not assess internal code of the object storage provider. In-scope integration and access configurations were tested. Post-legitimate-download data usage risk awaits a separate decision.
 
-Không nên thay toàn bộ nội dung này bằng “hệ thống an toàn” hoặc “đạt mọi yêu cầu” nếu còn khoảng trống.
+Avoid replacing all of this with “system is secure” or “meets all requirements” when gaps remain.
 
-### 12.2. “Không áp dụng” cũng phải có lý do
+### 12.2. “Not Applicable” Also Requires Justification
 
-Một yêu cầu có thể không áp dụng nếu tiền đề của nó thực sự không tồn tại trong phạm vi. Ví dụ, yêu cầu dành riêng cho chức năng thanh toán không áp dụng cho một hệ thống không có luồng hoặc phụ thuộc thanh toán.
+A requirement may be not applicable if its premise genuinely does not exist in scope. For example, a requirement dedicated to payment features does not apply to a system lacking payment flows or dependencies.
 
-Tuy nhiên, không được đánh dấu không áp dụng chỉ vì chưa triển khai control. Nếu hệ thống có tệp chứa dữ liệu nhạy cảm thì yêu cầu bảo vệ tệp không biến mất khi nhóm chưa kịp thêm phân quyền.
+However, never mark not applicable merely because a control has not been implemented yet. If the system holds files with sensitive data, file-protection requirements do not vanish just because the team has not added authorization yet.
 
-Cần giữ căn cứ để người khác kiểm tra lại khi chức năng thay đổi.
+Retain rationale so others can re-verify when features change.
 
-### 12.3. Phát hành có điều kiện cần điều kiện quan sát được
+### 12.3. Conditional Release Needs Observable Conditions
 
-Nếu một quyết định cho phép phát hành trong phạm vi giới hạn, điều kiện phải có thể thực hiện và theo dõi, chẳng hạn:
+If a decision permits release within a limited scope, conditions must be actionable and monitorable, such as:
 
-- Chỉ áp dụng cho tập trường dữ liệu đã được phê duyệt.
-- Chỉ bật cho nhóm người dùng có quyền đã được xác định.
-- Có cơ chế tắt chức năng và trách nhiệm xử lý sự kiện.
-- Có thời hạn đánh giá lại và hạng mục xử lý rõ.
-- Các kiểm soát được dùng làm căn cứ quyết định tiếp tục hoạt động.
+- Enabled only for the approved set of data fields.
+- Enabled only for user groups with defined permissions.
+- Feature kill-switch and incident-response ownership exist.
+- Clear re-evaluation deadline and remediation items exist.
+- Controls serving as the decision basis remain operational.
 
-Đây là ví dụ về cấu trúc điều kiện, không tự chứng minh một phương án phát hành là chấp nhận được. Tính phù hợp phải được quyết định theo rủi ro và thẩm quyền thực tế.
+This illustrates condition structure, not proof that any release option is acceptable. Suitability must be decided based on actual risk and authority.
 
-## 13. Khi nào phải mở lại đánh giá?
+## 13. When Must Assessment Be Re-opened?
 
-Phạm vi và rủi ro không cố định theo thời gian. Cần xem xét lại khi:
+Scope and risk are not fixed over time. Re-evaluate when:
 
-- Thêm dữ liệu nhạy cảm hoặc tăng quy mô dữ liệu xuất.
-- Mở chức năng cho tenant, vai trò hoặc kênh truy cập mới.
-- Thay đổi nhà cung cấp, quyền máy, cơ chế xác thực hoặc lưu trữ.
-- Thay đổi thời hạn tệp, phiên, liên kết hoặc cache quyền.
-- Có sự cố, phát hiện mới hoặc bằng chứng control không hoạt động.
-- Khôi phục từ bản sao lưu làm thay đổi trạng thái quyền hay dữ liệu.
-- Hết hạn quyết định chấp nhận hoặc ngoại lệ.
-- Giả định nền không còn đúng hoặc chưa thể xác minh như kế hoạch.
+- Adding sensitive data or increasing export data volume.
+- Opening features to new tenants, roles, or access channels.
+- Changing providers, machine permissions, authentication mechanisms, or storage.
+- Changing lifetimes of files, sessions, links, or permission caches.
+- Incidents, new findings, or evidence that controls are not operating occur.
+- Restoring from backups alters permission states or data.
+- Acceptance or exception decisions expire.
+- Underlying assumptions no longer hold or cannot be verified as planned.
 
-### Ví dụ: thay đổi loại dữ liệu
+### Example: Changing Data Types
 
-Ban đầu tệp chỉ chứa mã và tổng tiền hóa đơn. Sau đó nhóm thêm thông tin tài khoản thanh toán.
+Initially files contained only invoice IDs and totals. Later the team added payment account details.
 
-Quyết định chấp nhận rủi ro cho tập trường cũ không tự áp dụng cho tập mới. Tác động khi chia sẻ, yêu cầu dữ liệu, logging và quyền xuất có thể thay đổi. Cần cập nhật phạm vi, mô hình đe dọa, yêu cầu và quyết định liên quan.
+Risk acceptance decisions for the old field set do not carry over automatically to the new set. Sharing impact, data requirements, logging, and export permissions may change. Update scope, threat model, requirements, and related decisions.
 
-### Ví dụ: control làm căn cứ quyết định bị tắt
+### Example: A Control Supporting the Decision Is Disabled
 
-Nếu rủi ro được chấp nhận với điều kiện sự kiện tải được ghi và đối soát, việc tắt logging hoặc mất đối soát làm điều kiện không còn được duy trì.
+If risk was accepted on condition that download events are logged and reconciled, disabling logging or losing reconciliation means the condition is no longer maintained.
 
-Không đợi đến kỳ rà soát mới ghi nhận. Cần xử lý theo cơ chế giám sát và quyết định đã xác định, bao gồm xem xét giới hạn hoặc dừng phần chức năng liên quan khi thích hợp.
+Do not wait for a scheduled review cycle to record it. Handle per defined monitoring and decision mechanisms, including considering restricting or halting related features where appropriate.
 
-## 14. Những lỗi thường gặp
+## 14. Common Errors
 
-| Cách làm | Vấn đề | Cách sửa |
+| Practice | Issue | Fix |
 | --- | --- | --- |
-| “Bên thứ ba ngoài phạm vi” | Không rõ hoạt động nào bị loại, nghĩa vụ tích hợp bị bỏ trống | Ghi phần loại trừ và phần vẫn phải kiểm soát |
-| “Không thay mã nên không cần đánh giá” | Thay đổi mới có thể ảnh hưởng tới dữ liệu và quyền cũ | Đánh giá tác động theo luồng và phụ thuộc |
-| “Chưa test nên coi là không áp dụng” | Biến thiếu bằng chứng thành loại trừ không có căn cứ | Ghi hạn chế và yêu cầu chưa được chứng minh |
-| “Sẽ thêm control nên rủi ro đã giảm” | Gộp mức dự kiến với mức hiện tại | Tách kế hoạch, triển khai và bằng chứng |
-| “Risk accepted nên requirement pass” | Trộn quyết định quản trị với kết quả kỹ thuật | Giữ hai trạng thái độc lập và liên kết |
-| “Dùng dịch vụ thuê ngoài là chuyển hết rủi ro” | Bỏ phần cấu hình, dữ liệu và tổn thất còn giữ lại | Phân bổ trách nhiệm theo từng nghĩa vụ |
-| “Ngoại lệ đến khi sửa xong” | Không có mốc đánh giá lại có thể quản lý | Đặt thời hạn và hành động khi hết hạn |
-| “Test pass nên không còn rủi ro” | Kết luận vượt quá phạm vi bằng chứng | Nêu giới hạn và rủi ro còn lại |
-| “Chưa xảy ra sự cố nên mức thấp” | Thiếu bằng chứng về khả năng và tác động | Đánh giá theo bối cảnh, kiểm soát và mức không chắc chắn |
+| “Third parties are out of scope” | Unclear which activities are excluded; integration obligations left blank | Record excluded portion and portion still needing control |
+| “No code change so no review needed” | New changes may affect old data and permissions | Assess impact along flows and dependencies |
+| “Untested so mark not applicable” | Turns missing evidence into groundless exclusion | Record limitation and unverified requirement |
+| “Will add control so risk is already lowered” | Mixes projected level with current level | Separate plans, implementation, and evidence |
+| “Risk accepted so requirement passes” | Blends governance decision with technical result | Keep two independent statuses and link them |
+| “Using outsourced service transfers all risk” | Drops configuration, data, and retained losses | Allocate responsibilities obligation by obligation |
+| “Exception until fixed” | No manageable re-evaluation milestone | Set deadline and action upon expiration |
+| “Tests pass so zero risk remains” | Concludes beyond evidence scope | State limits and residual risk |
+| “No incident yet so level is low” | Lacks evidence of likelihood and impact | Assess by context, controls, and uncertainty |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1: Phân biệt loại trừ và khoảng không đáp ứng
+### Exercise 1: Distinguishing Exclusion from Non-Compliance Gap
 
-Một bản phát hành không thay đổi quy trình khôi phục tài khoản. Nhóm phát hiện quy trình này có thể cho phép chiếm tài khoản đang có quyền xuất dữ liệu.
+A release does not modify the account recovery procedure. The team discovers this procedure could allow taking over an account with data export permissions.
 
-Có thể chỉ ghi “ngoài phạm vi” rồi kết thúc không?
+Can they simply write “out of scope” and stop?
 
-**Gợi ý:** cần phân biệt phạm vi thay đổi với tác động bảo mật. Có thể không sửa quy trình trong bản phát hành hiện tại, nhưng rủi ro đối với chức năng xuất vẫn cần được ghi nhận, giao chủ sở hữu và xử lý hoặc quyết định đúng thẩm quyền.
+**Hint:** Distinguish change scope from security impact. They might not fix the procedure in the current release, yet risk to the export feature must still be recorded, assigned an owner, and treated or decided under proper authority.
 
-### Bài 2: Đọc đúng quyết định ngoại lệ
+### Exercise 2: Reading an Exception Decision Properly
 
-Yêu cầu thu hồi quyền trong 60 giây chưa đạt. Một quyết định tạm thời cho phép dùng thiết kế hiện tại trong 14 ngày, với phạm vi sử dụng và kiểm soát bổ sung đã xác định.
+The 60-second permission revocation requirement is unmet. A temporary decision permits using the current design for 14 days, with defined usage scope and compensating controls.
 
-Trạng thái yêu cầu có thành đạt không?
+Does the requirement status become met?
 
-**Gợi ý:** không. Cần ghi yêu cầu chưa đạt, liên kết ngoại lệ, điều kiện, người quyết định và ngày hết hạn. Đến hạn phải có hành động; không tự gia hạn.
+**Hint:** No. Record the requirement as unmet, link the exception, conditions, decision-maker, and expiration date. Action is required at expiration; no auto-renewal.
 
-### Bài 3: Viết lại một loại trừ mơ hồ
+### Exercise 3: Rewriting a Vague Exclusion
 
-Câu ban đầu:
+Original sentence:
 
-> “Không chịu trách nhiệm bảo mật kho lưu trữ.”
+> “Not responsible for storage repository security.”
 
-Hãy viết lại theo các trường: phạm vi gốc, phần không kiểm tra, lý do, phần tích hợp vẫn kiểm tra, giả định, chủ sở hữu và điều kiện xem xét lại.
+Rewrite with fields: baseline scope, unreviewed portion, rationale, integration portion still reviewed, assumptions, owner, and re-evaluation conditions.
 
-**Gợi ý:** không kiểm tra nội bộ hạ tầng do nhà cung cấp vận hành; vẫn kiểm tra quyền tài khoản máy, điều kiện tải, cách ly tenant, dữ liệu gửi và hành vi lỗi trong phạm vi ứng dụng.
+**Hint:** Not reviewing provider-operated infrastructure internals; still reviewing machine account permissions, download conditions, tenant isolation, outbound data, and failure behavior within application scope.
 
-### Bài 4: Nhận diện rủi ro còn lại
+### Exercise 4: Identifying Residual Risk
 
-Người dùng hợp lệ tải một tệp đã được kiểm tra quyền rồi chia sẻ bản sao ra ngoài. Nhóm đã đáp ứng các yêu cầu kiểm soát máy chủ theo phạm vi đã đặt.
+An authorized user downloads an authorization-checked file and shares copies externally. The team satisfied server control requirements within set scope.
 
-Có thể vẫn còn rủi ro không?
+Can risk still remain?
 
-**Gợi ý:** có. Cần đánh giá rủi ro sử dụng dữ liệu sau tải theo tài sản và nghĩa vụ áp dụng. Việc yêu cầu trong phạm vi đã đạt không tự chứng minh mọi đường gây tổn thất đã được loại bỏ.
+**Hint:** Yes. Post-download data usage risk must be assessed per assets and applicable obligations. Passing in-scope requirements does not prove every loss path has been eliminated.
 
-### Bài 5: Phân biệt chưa biết và thấp
+### Exercise 5: Distinguishing Unknown from Low
 
-Bản sao lưu do nhóm khác quản lý. Nhóm ứng dụng chưa biết ai có quyền giải mã nhưng ghi “rủi ro thấp vì ngoài phạm vi”.
+Backups are managed by another team. The app team does not know who holds decryption permissions yet writes “low risk because out of scope.”
 
-**Gợi ý:** đây là thông tin thiếu cần xác minh. Cần xác định trách nhiệm, quyền dùng khóa, phạm vi dữ liệu và khả năng phục hồi; không suy ra mức thấp từ việc không đánh giá.
+**Hint:** This is missing info needing verification. Determine responsibilities, key usage permissions, data scope, and recoverability; do not infer low from non-assessment.
 
-## 16. Các câu hỏi để chốt phạm vi và bàn giao
+## 16. Questions to Finalize Scope and Handover
 
-1. Mỗi phát biểu out-of-scope đã nêu rõ loại phạm vi chưa?
-2. Phần loại trừ có đang che một nghĩa vụ áp dụng hoặc một lỗi đã biết không?
-3. Các ranh giới dữ liệu, danh tính, phân quyền, logging và phục hồi còn giữ nghĩa vụ nào?
-4. Giả định nào đã có bằng chứng, giả định nào còn thiếu?
-5. Rủi ro hiện tại đã được tách khỏi mức dự kiến sau xử lý chưa?
-6. Yêu cầu chưa đạt có được báo cáo đúng trạng thái không?
-7. Ai sở hữu rủi ro, ai có quyền quyết định và quyết định còn hiệu lực đến khi nào?
-8. Điều kiện nào phải duy trì và thay đổi nào buộc đánh giá lại?
-9. Báo cáo có giới hạn kết luận theo phiên bản, môi trường và bằng chứng thực tế không?
+1. Does every out-of-scope statement clearly state the scope type?
+2. Is any exclusion hiding an applicable obligation or a known defect?
+3. Which obligations remain at boundaries for data, identity, authorization, logging, and recovery?
+4. Which assumptions have evidence and which are missing?
+5. Is current risk separated from projected post-treatment level?
+6. Are unmet requirements reported accurately?
+7. Who owns the risk, who holds decision authority, and until when is the decision valid?
+8. Which conditions must be maintained and which changes force re-evaluation?
+9. Does the report bound conclusions by version, environment, and actual evidence?
 
-Một phạm vi rõ giúp công việc có thể thực hiện và nghiệm thu. Một hồ sơ rủi ro rõ giúp người có trách nhiệm hiểu phần bảo vệ đã đạt, phần chưa biết và phần còn phải quyết định. Khi hai phần được liên kết với yêu cầu và bằng chứng, việc loại trừ trở thành một quyết định minh bạch thay vì một khoảng trống trong thiết kế bảo mật.
+A clear scope makes work executable and acceptable. A clear risk record helps accountable parties understand achieved protection, unknowns, and remaining decisions. When the two link to requirements and evidence, exclusions become transparent decisions rather than gaps in security design.

@@ -1,82 +1,82 @@
-# Test hash khác nhau: kiểm thử salt và password hashing đúng cách
+# Testing Distinct Hashes: Properly Testing Salt and Password Hashing
 
-## 1. Vì sao cùng một password lại phải tạo ra các hash khác nhau?
+## 1. Why Must the Same Password Produce Different Hashes?
 
-Trong chương **Kiểm thử chức năng**, bài **“Test hash khác nhau”** tập trung vào một thuộc tính quan trọng của password hashing: **cùng một password được hash nhiều lần phải tạo ra các encoded hash khác nhau khi mỗi lần sử dụng salt ngẫu nhiên riêng**.
+In the **Functional Testing** chapter, the **"Testing Distinct Hashes"** lesson focuses on an important property of password hashing: **hashing the same password multiple times must produce different encoded hashes when a distinct random salt is used each time**.
 
-Giả sử một người dùng đăng ký với password correct-horse-example. Nếu hệ thống luôn tạo cùng một hash cho cùng một password, hai tài khoản dùng chung password sẽ có cùng verifier. Người có database dump có thể nhận ra những tài khoản dùng cùng password, đồng thời có thể tận dụng một lần đoán để kiểm tra nhiều record.
+Suppose a user registers with the password `correct-horse-example`. If the system always generates the same hash for the same password, two accounts sharing a password will have identical verifiers. Anyone with a database dump can identify accounts that share the same password, and can also leverage a single guess to check multiple records.
 
-Password KDF giải quyết vấn đề này bằng **salt riêng cho mỗi credential**. Salt được tạo ngẫu nhiên, lưu cùng encoded hash và đưa vào phép dẫn xuất. Vì salt khác nhau, kết quả hash khác nhau ngay cả khi password, thuật toán và work factor giống nhau.
+A password KDF solves this problem using a **unique salt per credential**. The salt is randomly generated, stored alongside the encoded hash, and fed into the derivation function. Because the salt differs, the resulting hash differs even when the password, algorithm, and work factor are identical.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Password:       correct-horse-example
 Algorithm:      Argon2id
 Profile:        argon2id-v3
 
-Lần tạo hash A:
-  salt_A:       16 bytes ngẫu nhiên
+Hash generation attempt A:
+  salt_A:       16 random bytes
   encoded_A:    $argon2id$...salt_A...digest_A
 
-Lần tạo hash B:
-  salt_B:       16 bytes ngẫu nhiên khác
+Hash generation attempt B:
+  salt_B:       16 different random bytes
   encoded_B:    $argon2id$...salt_B...digest_B
 
-Kỳ vọng:
+Expected:
   salt_A != salt_B
   encoded_A != encoded_B
   verify(encoded_A, password) == true
   verify(encoded_B, password) == true
 ~~~
 
-**Không được kiểm thử bằng cách yêu cầu hai hash giống nhau để chứng minh password đúng.** Với API password hashing an toàn, phép tạo hash thường sinh salt mới mỗi lần. Khi xác minh, hãy dùng API verify(encoded_hash, candidate_password) để thư viện đọc salt và tham số từ record đã lưu.
+**Do not test by requiring two hashes to be equal to prove the password is correct.** With a secure password hashing API, hash generation typically creates a new salt on every call. During verification, use the `verify(encoded_hash, candidate_password)` API so the library reads the salt and parameters from the stored record.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao cùng password có thể tạo ra nhiều encoded hash khác nhau.
-2. Phân biệt password, salt, digest, encoded hash, thuật toán và work factor.
-3. Viết kiểm thử chứng minh hai lần hash dùng salt khác nhau cho ra kết quả khác nhau.
-4. Xác minh mỗi hash vẫn chấp nhận đúng password và từ chối password sai.
-5. Phân biệt test xác định (deterministic unit test) và test dùng CSPRNG trong integration test.
-6. Kiểm tra salt được lưu và đọc lại đúng, không tạo salt từ username/email.
-7. Kiểm thử các thư viện Argon2id, bcrypt, scrypt và PBKDF2 qua API đúng.
-8. Tránh test flaky do so sánh output của các lần hash ngẫu nhiên.
-9. Kiểm tra malformed hash, tampering, cost/profile và lỗi tương thích.
-10. Không log password, salt/digest hoặc full encoded hash trong test/CI.
+1. Explain why the same password can produce multiple different encoded hashes.
+2. Distinguish between password, salt, digest, encoded hash, algorithm, and work factor.
+3. Write tests proving that hashing twice with different salts yields different results.
+4. Verify that each hash still accepts the correct password and rejects incorrect passwords.
+5. Distinguish deterministic unit tests from CSPRNG-backed integration tests.
+6. Verify that salts are stored and read back accurately, and are not derived from username/email.
+7. Test Argon2id, bcrypt, scrypt, and PBKDF2 libraries via the proper APIs.
+8. Avoid flaky tests caused by comparing outputs across randomized hash calls.
+9. Test malformed hashes, tampering, cost/profile bounds, and compatibility errors.
+10. Keep passwords, salts/digests, and full encoded hashes out of test/CI logs.
 
-**Phạm vi:** bài này kiểm thử hành vi của salt và encoded hash. Nó không thay thế đánh giá thuật toán, benchmark work factor, kiểm thử luồng login toàn hệ thống hoặc security review.
+**Scope:** This lesson tests salt and encoded hash behavior. It does not replace algorithm evaluation, work-factor benchmarking, end-to-end login flow testing, or a security review.
 
-## 2. Những khái niệm cần phân biệt trước khi viết test
+## 2. Concepts to Distinguish Before Writing Tests
 
-| Thành phần | Ý nghĩa | Có cần bí mật? |
+| Component | Meaning | Must It Be Secret? |
 |---|---|---|
-| **Password** | Bí mật người dùng nhập | Có |
-| **Salt** | Giá trị ngẫu nhiên riêng cho một lần tạo verifier | Không |
-| **KDF/Password hashing algorithm** | Argon2id, bcrypt, scrypt, PBKDF2 | Không |
-| **Work factor/parameters** | Memory, time, iterations, cost, parallelism... | Không, nhưng phải được kiểm soát |
-| **Digest** | Kết quả dẫn xuất từ password, salt và parameters | Nhạy cảm; không nên công khai |
-| **Encoded hash/record** | Chuỗi hoặc cấu trúc lưu thuật toán, parameters, salt và digest | Nhạy cảm; cần bảo vệ như verifier |
-| **Pepper** | Secret phía server nếu thiết kế sử dụng | Có |
-| **Verify API** | Kiểm tra password ứng viên với record đã lưu | Không trả password gốc |
+| **Password** | User-entered secret | Yes |
+| **Salt** | Unique random value for a single verifier generation | No |
+| **KDF/Password hashing algorithm** | Argon2id, bcrypt, scrypt, PBKDF2 | No |
+| **Work factor/parameters** | Memory, time, iterations, cost, parallelism... | No, but must be controlled |
+| **Digest** | Derived output from password, salt, and parameters | Sensitive; should not be public |
+| **Encoded hash/record** | String or structure storing algorithm, parameters, salt, and digest | Sensitive; protect like a verifier |
+| **Pepper** | Server-side secret if used by the design | Yes |
+| **Verify API** | Checks a candidate password against a stored record | Does not return the original password |
 
-### 2.1. Salt không phải password và không phải pepper
+### 2.1. Salt Is Neither a Password Nor a Pepper
 
-Salt được lưu cùng encoded hash để thư viện có thể xác minh. Salt không cần giấu trong KMS và không cần giải mã. Mỗi credential phải có salt riêng, được tạo từ nguồn ngẫu nhiên mật mã (CSPRNG).
+The salt is stored alongside the encoded hash so the library can perform verification. The salt does not need to be hidden in a KMS or decrypted. Each credential must have its own salt generated from a cryptographic random source (CSPRNG).
 
-Pepper là secret tùy chọn phía server. Nó có cách quản lý và threat model khác salt. **Không thay salt bằng pepper dùng chung**; cũng không log pepper hoặc đưa pepper vào test fixture thật.
+A pepper is an optional server-side secret. It has a different management model and threat model from a salt. **Do not replace per-credential salts with a shared pepper**; also do not log the pepper or put real peppers into test fixtures.
 
-### 2.2. Digest khác encoded hash
+### 2.2. Digest Differs from Encoded Hash
 
-Với một số API, kết quả trả về là chuỗi tự mô tả gồm algorithm, version, parameters, salt và digest. Ví dụ PHC string của Argon2 có các trường được phân tách bằng dấu dollar. bcrypt có định dạng encoded riêng chứa variant/cost/salt/hash.
+With some APIs, the returned output is a self-describing string containing the algorithm, version, parameters, salt, and digest. For example, an Argon2 PHC string has fields separated by dollar signs. bcrypt has its own encoded format containing variant/cost/salt/hash.
 
-Không được giả định mọi thuật toán có cùng format hoặc cắt chuỗi theo một offset cố định. Test nên dùng parser/API chính thức hoặc wrapper của ứng dụng.
+Do not assume every algorithm shares the same format or slice strings at fixed offsets. Tests should use an official parser/API or the application's wrapper.
 
-### 2.3. Cùng password, salt khác nhau
+### 2.3. Same Password, Different Salts
 
-Mô hình khái niệm:
+Conceptual model:
 
 \[
 H_1 = KDF(P, S_1, C)
@@ -86,64 +86,64 @@ H_1 = KDF(P, S_1, C)
 H_2 = KDF(P, S_2, C)
 \]
 
-Với cùng password \(P\), cùng profile \(C\), nhưng salt \(S_1 \ne S_2\), kết quả dẫn xuất sẽ khác nhau với xác suất áp đảo trong điều kiện triển khai chuẩn.
+With the same password \(P\) and the same profile \(C\), but different salts \(S_1 \ne S_2\), the derived outputs will differ with overwhelming probability under standard deployment conditions.
 
-Không cần salt bí mật. Điều quan trọng là salt phải **độc lập, ngẫu nhiên và không bị tái sử dụng sai cách**.
+The salt does not need to be secret. What matters is that the salt is **independent, random, and not misused through reuse**.
 
-### 2.4. Cùng salt, cùng password và cùng parameters
+### 2.4. Same Salt, Same Password, and Same Parameters
 
-Các KDF password thông dụng là hàm xác định khi đầu vào và parameters giống nhau. Vì vậy, với cùng password, cùng salt, cùng thuật toán/version và cùng parameters, kết quả dẫn xuất thường giống nhau.
+Common password KDFs are deterministic functions when given identical inputs and parameters. Therefore, with the same password, same salt, same algorithm/version, and same parameters, the derived output is typically identical.
 
-Tính chất này hữu ích để kiểm thử một số vector xác định. Tuy nhiên, **production không nên cố định salt** để đạt kết quả giống nhau giữa các lần hash.
+This property is useful for testing deterministic test vectors. However, **production must never fix the salt** to achieve identical outputs across hash generations.
 
-## 3. Hành vi cần kiểm thử
+## 3. Behaviors That Need Testing
 
-Một bài test tốt không chỉ assert rằng hai chuỗi hash khác nhau. Cần kiểm tra toàn bộ các thuộc tính liên quan:
+A good test does more than assert that two hash strings differ. It must verify all related properties:
 
-| Thuộc tính | Hành vi mong đợi |
+| Property | Expected Behavior |
 |---|---|
-| Salt generation | Mỗi lần tạo credential mới sinh salt ngẫu nhiên |
-| Salt uniqueness | Hai lần tạo dùng salt khác nhau trong test với salt cố định khác nhau hoặc CSPRNG integration |
-| Encoded hash difference | Cùng password/profile, salt khác → encoded record khác |
-| Positive verification | Mỗi record xác minh thành công với đúng password |
-| Negative verification | Password khác bị từ chối |
-| Persistence | Lưu và đọc lại record không làm thay đổi format |
-| Parameters | Algorithm/version/cost được đọc đúng từ record |
-| Upgrade | Record cũ vẫn verify; rehash dùng salt mới và profile mới |
-| Tampering | Record hỏng hoặc bị sửa không được chấp nhận |
-| Error handling | Malformed record không làm ứng dụng fail-open |
-| Logging | Password, hash và secret không xuất hiện trong log/test report |
+| Salt generation | Each new credential creation generates a random salt |
+| Salt uniqueness | Two generations use different salts in fixed-salt tests or CSPRNG integration tests |
+| Encoded hash difference | Same password/profile, different salt → different encoded record |
+| Positive verification | Each record verifies successfully with the correct password |
+| Negative verification | Different passwords are rejected |
+| Persistence | Saving and reading back the record does not alter its format |
+| Parameters | Algorithm/version/cost are read accurately from the record |
+| Upgrade | Old records still verify; rehash uses a fresh salt and the new profile |
+| Tampering | Corrupted or modified records are not accepted |
+| Error handling | Malformed records do not cause the application to fail open |
+| Logging | Passwords, hashes, and secrets do not appear in logs/test reports |
 
-### 3.1. Test hai hash khác nhau chưa đủ
+### 3.1. Testing Only That Two Hashes Differ Is Not Enough
 
-Một test sau đây là thiếu:
+The following test is insufficient:
 
 ~~~python
 assert hash_password(password) != hash_password(password)
 ~~~
 
-Nó có thể bắt được một implementation luôn trả cùng một string, nhưng không chứng minh:
+It can catch an implementation that always returns the same string, but it does not prove:
 
-- Salt thực sự khác nhau.
-- Cả hai record đều verify được.
-- Record lưu database vẫn đọc lại được.
-- Password sai bị từ chối.
-- Work factor được giữ nguyên.
-- Không có lỗi ngẫu nhiên hoặc race condition.
+- That the salts are actually different.
+- That both records verify.
+- That the database-stored record can still be read back.
+- That wrong passwords are rejected.
+- That the work factor is preserved.
+- That there are no intermittent errors or race conditions.
 
-Một test đúng hơn kiểm tra **salt khác, encoded hash khác và verify đúng cho từng record**.
+A proper test verifies **distinct salts, distinct encoded hashes, and correct verification for each record**.
 
-### 3.2. Không so sánh output giữa các thuật toán
+### 3.2. Do Not Compare Outputs Across Algorithms
 
-Không có yêu cầu rằng Argon2id hash phải “lớn hơn”, “khác một tỷ lệ nhất định” hoặc có prefix giống bcrypt. Mỗi thư viện có format riêng.
+There is no requirement that an Argon2id hash be "longer", "differ by a certain percentage", or share a prefix with bcrypt. Each library has its own format.
 
-Không dùng một digest của SHA-256 để so trực tiếp với encoded Argon2id rồi kết luận thuật toán nào đúng. Hãy kiểm thử qua contract của từng implementation.
+Do not take a SHA-256 digest and compare it directly against an encoded Argon2id string to decide which algorithm is right. Test each implementation through its own contract.
 
-## 4. Kiểm thử xác định bằng hai salt khác nhau
+## 4. Deterministic Testing with Two Different Salts
 
-Một unit test deterministic có thể inject hai salt **khác nhau, được cố định trong test** vào hàm KDF thấp tầng. Mục tiêu là chứng minh quan hệ giữa salt và kết quả mà không phụ thuộc CSPRNG.
+A deterministic unit test can inject two **distinct, test-fixed salts** into a low-level KDF function. The goal is to prove the relationship between salt and output without depending on a CSPRNG.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~python
 def test_same_password_different_salts_produce_different_hashes():
@@ -159,44 +159,44 @@ def test_same_password_different_salts_produce_different_hashes():
     assert hash_a != hash_b
 ~~~
 
-Hàm derive_for_test và TEST_PROFILE ở đây là tên minh họa. Trong code thật, dùng API thư viện phù hợp hoặc một abstraction được ứng dụng kiểm soát.
+Here `derive_for_test` and `TEST_PROFILE` are illustrative names. In real code, use the appropriate library API or an application-controlled abstraction.
 
-### 4.1. Vì sao deterministic test hữu ích?
+### 4.1. Why Are Deterministic Tests Useful?
 
-- Kết quả có thể lặp lại trong mọi lần chạy CI.
-- Không phụ thuộc xác suất va chạm salt.
-- Giúp phát hiện implementation vô tình bỏ qua salt.
-- Có thể kiểm tra serialization/parser với input cố định.
-- Không cần dùng credential hoặc salt production.
+- Results are reproducible on every CI run.
+- Independent of salt collision probability.
+- Helps detect implementations that accidentally ignore the salt.
+- Enables testing serialization/parsers with fixed inputs.
+- Avoids needing production credentials or salts.
 
-### 4.2. Không cố định salt trong production
+### 4.2. Never Fix Salts in Production
 
-Một số hệ thống thêm tham số salt vào API để test. Cần tránh việc test seam trở thành đường gọi production:
+Some systems add a salt parameter to an API for testing. Prevent the test seam from becoming a production call path:
 
-- Không cho client gửi salt.
-- Không cho cấu hình production đặt salt cố định.
-- Không dùng salt mặc định nếu caller quên truyền.
-- Không chia sẻ một salt giữa mọi account.
-- Không tái sử dụng salt chỉ vì cùng một user đổi password.
-- Không lấy salt từ username, email, timestamp hoặc ID.
+- Do not allow clients to supply salts.
+- Do not allow production configuration to set a fixed salt.
+- Do not use a default salt if the caller omits it.
+- Do not share a single salt across all accounts.
+- Do not reuse a salt simply because the same user changes their password.
+- Do not derive a salt from username, email, timestamp, or ID.
 
-Nếu abstraction cho phép inject salt generator, chỉ expose seam đó ở test scope hoặc bảo vệ bằng cấu hình/constructor rõ ràng.
+If an abstraction allows injecting a salt generator, expose that seam only in test scope or guard it behind explicit configuration/constructors.
 
-## 5. Kiểm thử production path dùng CSPRNG
+## 5. Testing the Production Path Using CSPRNG
 
-Unit test với salt cố định chứng minh hàm KDF sử dụng salt. Nhưng cần thêm integration test gọi **đúng API mà signup/password change thực tế sử dụng**, để xác minh đường production tự tạo salt mới.
+Unit tests with fixed salts prove the KDF function uses the salt. However, you also need integration tests calling **the exact API used by actual signup/password change**, to verify the production path generates fresh salts automatically.
 
-Quy trình test:
+Test procedure:
 
-1. Tạo credential A bằng password giả.
-2. Tạo credential B bằng chính password giả qua cùng production service.
-3. Parse record bằng parser/library chính thức.
-4. Kiểm tra salt A khác salt B.
-5. Kiểm tra encoded hash A khác encoded hash B.
-6. Verify A với password giả phải thành công.
-7. Verify B với password giả phải thành công.
-8. Verify cả hai với password khác phải thất bại.
-9. Lưu/đọc lại qua repository test và lặp lại bước verify.
+1. Create credential A using a synthetic password.
+2. Create credential B using the same synthetic password via the same production service.
+3. Parse the records using the official parser/library.
+4. Assert salt A differs from salt B.
+5. Assert encoded hash A differs from encoded hash B.
+6. Verifying A with the synthetic password must succeed.
+7. Verifying B with the synthetic password must succeed.
+8. Verifying both with a different password must fail.
+9. Save/read back via the test repository and repeat verification.
 
 ~~~mermaid
 sequenceDiagram
@@ -205,15 +205,15 @@ sequenceDiagram
     participant R as Random salt source
     participant K as Password KDF
     participant DB as Test repository
-    T->>S: create(password giả)
+    T->>S: create(synthetic password)
     S->>R: generate salt A
     R-->>S: salt A
     S->>K: hash(password, salt A, profile)
     K-->>S: encoded hash A
     S-->>T: record A
-    T->>S: create(cùng password giả)
+    T->>S: create(same synthetic password)
     S->>R: generate salt B
-    R-->>S: salt B khác A
+    R-->>S: salt B different from A
     S->>K: hash(password, salt B, profile)
     K-->>S: encoded hash B
     S-->>T: record B
@@ -223,34 +223,34 @@ sequenceDiagram
     S-->>T: true
     T->>S: verify(record B, password)
     S-->>T: true
-    T->>DB: save/read record A và B
-    DB-->>T: records giữ nguyên
+    T->>DB: save/read record A and B
+    DB-->>T: records preserved
 ~~~
 
-### 5.1. Không dùng thời gian chạy để kết luận salt ngẫu nhiên
+### 5.1. Do Not Use Execution Time to Conclude a Salt Is Random
 
-Test không nên chỉ kiểm tra hash được tạo trong hai millisecond khác nhau hoặc hai request cách nhau một giây. Salt phải được lấy từ CSPRNG; timestamp không phải salt an toàn.
+Tests should not merely check hashes generated in two different milliseconds or two requests one second apart. Salts must come from a CSPRNG; timestamps are not secure salts.
 
-### 5.2. Collision vẫn là khái niệm xác suất
+### 5.2. Collision Remains Probabilistic
 
-Với salt đủ dài và CSPRNG đúng, xác suất trùng ngẫu nhiên là rất nhỏ nhưng không phải toán học bằng 0. Test production-path thường có thể assert hai salt khác nhau cho một số lượng nhỏ lần tạo, vì collision trong test nhỏ là cực kỳ không mong đợi. Không dùng một test nhỏ để tuyên bố đã chứng minh uniqueness tuyệt đối cho toàn bộ hệ thống.
+With sufficiently long salts and a proper CSPRNG, the probability of accidental collision is minuscule, though not mathematically zero. Production-path tests can typically assert that two salts differ across a small number of generations, since a collision in a small test is exceedingly unexpected. Do not use a small test to claim absolute uniqueness across the entire system.
 
-Với quy mô rất lớn, có thể theo dõi thiết kế salt length, entropy và nguồn CSPRNG; không cần tạo một unique index trên salt nếu schema/thuật toán không yêu cầu và collision risk đã được xử lý đúng theo thiết kế.
+At very large scale, track salt length design, entropy, and CSPRNG source; there is no need for a unique index on the salt column if the schema/algorithm does not require it and collision risk is properly handled by design.
 
-## 6. Test contract cho Argon2id, bcrypt, scrypt và PBKDF2
+## 6. Contract Testing for Argon2id, bcrypt, scrypt, and PBKDF2
 
-Các thuật toán có API và encoded format khác nhau. Hãy tạo một abstraction chung ở cấp ứng dụng, nhưng để mỗi adapter gọi **API verify/hash chuẩn của thư viện**.
+Algorithms have different APIs and encoded formats. Create a common application-level abstraction, while letting each adapter call **the library's standard hash/verify API**.
 
-| KDF | Test hash mới | Test verify | Lưu ý |
+| KDF | New Hash Test | Verify Test | Notes |
 |---|---|---|---|
-| Argon2id | API hash tự sinh salt hoặc nhận salt test | API verify nhận encoded hash | PHC string chứa version, parameters, salt, digest |
-| bcrypt | hashpw(password, gensalt(cost)) | checkpw(password, encoded) | Encoded string chứa salt/cost; giới hạn input theo byte |
-| scrypt | Sinh salt và gọi API derive | Tính lại với salt/parameters đã lưu, so sánh an toàn | App cần lưu parameters/format rõ |
-| PBKDF2-HMAC | Sinh salt, gọi PBKDF2 với PRF/iterations | Derive lại và constant-time compare | Phải lưu PRF, iterations, salt, output length |
+| Argon2id | Hash API auto-generates salt or accepts test salt | Verify API accepts encoded hash | PHC string contains version, parameters, salt, digest |
+| bcrypt | `hashpw(password, gensalt(cost))` | `checkpw(password, encoded)` | Encoded string contains salt/cost; byte-based input limit |
+| scrypt | Generate salt and call derive API | Re-derive with stored salt/parameters, compare safely | App must store parameters/format explicitly |
+| PBKDF2-HMAC | Generate salt, call PBKDF2 with PRF/iterations | Re-derive and constant-time compare | Must store PRF, iterations, salt, output length |
 
 ### 6.1. Argon2id
 
-Một thư viện Argon2 có thể cung cấp API cấp cao tự tạo salt và trả PHC encoded string. Test nên gọi API đó hai lần, sau đó dùng verify API:
+An Argon2 library may provide a high-level API that generates salts automatically and returns a PHC encoded string. Tests should call that API twice, then use the verify API:
 
 ~~~python
 def test_argon2_same_password_gets_distinct_encoded_hashes():
@@ -274,7 +274,7 @@ def test_argon2_same_password_gets_distinct_encoded_hashes():
     assert not ph.verify(encoded_b, "wrong-password")
 ~~~
 
-Các hằng TEST_... phải là profile test được chọn để test nhanh và ổn định; **không lấy test cost thay profile production**. Với thư viện cụ thể, password sai có thể được biểu diễn bằng exception chuyên biệt; test cần xử lý đúng contract, không mặc định mọi thư viện trả boolean.
+The `TEST_...` constants must be a test profile chosen for fast and stable tests; **do not use test costs as the production profile**. Depending on the library, wrong passwords may raise a dedicated exception; tests must match the actual contract rather than assuming every library returns a boolean.
 
 ### 6.2. bcrypt
 
@@ -292,13 +292,13 @@ def test_bcrypt_same_password_uses_fresh_salt():
     assert not bcrypt.checkpw(b"wrong-password", encoded_a)
 ~~~
 
-bcrypt encoded string có cả salt và cost. Không cần tự tách digest để so sánh. Dùng checkpw để xác minh.
+A bcrypt encoded string includes both salt and cost. Do not extract the digest manually for comparison. Use `checkpw` to verify.
 
-**Giới hạn input:** nhiều implementation bcrypt xử lý tối đa 72 byte. Byte length khác character count; một chuỗi Unicode có thể vượt giới hạn dù số ký tự không lớn. Test boundary theo tài liệu phiên bản thư viện đang dùng; không tự cắt password âm thầm. Một số phiên bản mới có thể từ chối input quá dài thay vì truncate, nên test cần phản ánh runtime thực.
+**Input limit:** Many bcrypt implementations process at most 72 bytes. Byte length differs from character count; a Unicode string can exceed the limit even with a modest character count. Test boundaries according to the documentation of the library version in use; do not silently truncate passwords. Some newer versions may reject overly long inputs instead of truncating, so tests must reflect the actual runtime.
 
 ### 6.3. scrypt
 
-scrypt API cấp thấp thường yêu cầu ứng dụng cung cấp salt và parameters. Test có thể tạo hai salt test khác nhau:
+Low-level scrypt APIs typically require the application to supply the salt and parameters. Tests can create two distinct test salts:
 
 ~~~python
 def test_scrypt_same_password_different_salts():
@@ -321,11 +321,11 @@ def test_scrypt_same_password_different_salts():
     assert digest_a != digest_b
 ~~~
 
-Đây là test primitive. Integration test phải xác minh wrapper của ứng dụng **tạo salt bằng CSPRNG, lưu N/r/p/dklen và verify record sau khi đọc DB**. Giới hạn maxmem và concurrency cũng cần được kiểm tra trong test vận hành.
+This is a primitive test. Integration tests must verify that the application wrapper **generates salts via CSPRNG, stores N/r/p/dklen, and verifies records after reading from the DB**. `maxmem` limits and concurrency must also be verified in operational tests.
 
 ### 6.4. PBKDF2-HMAC
 
-PBKDF2 thường cần lưu rõ salt, PRF, iteration count, output length và version/format. Ví dụ test deterministic:
+PBKDF2 typically requires explicitly storing the salt, PRF, iteration count, output length, and version/format. Deterministic test example:
 
 ~~~python
 import hashlib
@@ -346,11 +346,11 @@ def test_pbkdf2_same_password_different_salts():
     assert not hmac.compare_digest(digest_a, digest_b)
 ~~~
 
-Test production-path cần gọi wrapper để tạo salt ngẫu nhiên và serialize toàn bộ metadata. Khi verify, dùng hmac.compare_digest cho digest nếu wrapper tự quản lý so sánh; tốt hơn là dùng thư viện password-hashing đã được đánh giá nếu có API verify đầy đủ.
+Production-path tests should call the wrapper to generate a random salt and serialize all metadata. During verification, use `hmac.compare_digest` for digests if the wrapper manages comparison itself; it is preferable to use an evaluated password-hashing library if a full verify API is available.
 
-### 6.5. Không cố tạo abstraction giả định tất cả KDF giống nhau
+### 6.5. Do Not Force an Abstraction That Assumes All KDFs Are Identical
 
-Một interface ứng dụng có thể là:
+An application interface might look like:
 
 ~~~text
 create(password) -> encoded_record
@@ -359,92 +359,92 @@ needs_rehash(encoded_record) -> boolean
 rehash(password, encoded_record) -> new_encoded_record
 ~~~
 
-Nhưng mỗi adapter cần kiểm tra format, parameters, byte encoding, salt và lỗi theo thư viện. Không biến mọi thuật toán thành hash(password, salt, cost) với cùng quy tắc khi bcrypt, Argon2id và các API khác có khác biệt.
+However, each adapter must enforce format, parameters, byte encoding, salt, and error handling specific to its library. Do not collapse all algorithms into `hash(password, salt, cost)` with identical rules when bcrypt, Argon2id, and other APIs differ.
 
-## 7. Test positive và negative verification
+## 7. Positive and Negative Verification Testing
 
-### 7.1. Positive test
+### 7.1. Positive Tests
 
-Với mỗi record vừa tạo:
+For each newly created record:
 
-- Password chính xác phải verify thành công.
-- Verify sau khi serialize/deserialize phải thành công.
-- Verify sau khi ghi/đọc repository test phải thành công.
-- Record A và B đều phải verify với cùng password nếu cả hai được tạo từ cùng password.
-- Verify phải dùng parameters/salt đã lưu.
+- The exact password must verify successfully.
+- Verification after serialize/deserialize must succeed.
+- Verification after test repository write/read must succeed.
+- Both records A and B must verify with the same password if both were created from that password.
+- Verification must use the stored parameters/salt.
 
-### 7.2. Negative test
+### 7.2. Negative Tests
 
-Cần xác minh:
+Verify that:
 
-- Password khác không verify.
-- Password rỗng hoặc null bị xử lý theo policy, không gây panic hoặc fail-open.
-- Encoding khác nhau không bị âm thầm chuẩn hóa ngoài contract.
-- Hash record bị cắt cụt/malformed bị từ chối an toàn.
-- Salt/digest/parameter field bị thiếu không được tự điền default yếu.
-- Cost ngoài whitelist không được chạy KDF với tài nguyên vô hạn.
-- Hash thuộc scheme không còn được phép không được bypass policy.
-- Exception nội bộ không biến thành true.
+- Different passwords do not verify.
+- Empty or null passwords are handled according to policy without panicking or failing open.
+- Different encodings are not silently normalized outside the contract.
+- Truncated/malformed hash records are rejected safely.
+- Missing salt/digest/parameter fields are not filled with weak defaults.
+- Out-of-whitelist costs do not execute the KDF with unbounded resources.
+- Hashes from disallowed schemes do not bypass policy.
+- Internal exceptions never turn into `true`.
 
-### 7.3. Đừng assert sai kiểu đối với exception
+### 7.3. Do Not Assert Wrong Exception Types
 
-Một số verify API trả False; một số ném VerifyMismatchError hoặc exception tương đương. Test phải viết adapter thống nhất outcome ở cấp ứng dụng, nhưng vẫn phân biệt mismatch bình thường với malformed record, resource exhaustion và lỗi thư viện.
+Some verify APIs return `False`; others raise `VerifyMismatchError` or an equivalent exception. Tests should use an adapter that normalizes outcomes at the application level while still distinguishing normal mismatches from malformed records, resource exhaustion, and library errors.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 result = password_service.verify(record, candidate)
 
-assert result == MATCH       # password đúng
-assert result == MISMATCH    # password sai
+assert result == MATCH       # correct password
+assert result == MISMATCH    # wrong password
 
 assert malformed_record -> INVALID_RECORD
 assert KDF resource error   -> TEMPORARY_FAILURE
 assert unexpected exception -> INTERNAL_ERROR
 
-# Không trường hợp lỗi nào được quy đổi thành MATCH.
+# No error case may ever be mapped to MATCH.
 ~~~
 
-## 8. Test salt persistence và database round trip
+## 8. Testing Salt Persistence and Database Round Trips
 
-Salt chỉ hữu ích nếu ứng dụng lưu đúng record và đọc lại chính xác. Test cần bao phủ repository/serialization:
+A salt is only useful if the application stores and reads back the record accurately. Tests must cover repository/serialization:
 
-1. Tạo encoded hash từ password giả.
-2. Ghi record vào test database.
-3. Đọc record ở một connection/session mới.
-4. Verify password giả với record đọc lại.
-5. Kiểm tra scheme/profile/version không bị thay đổi.
-6. Kiểm tra salt/digest bytes không bị trim, case-fold, normalize hoặc cắt cụt.
-7. Kiểm tra schema column đủ độ dài cho format hiện tại và phiên bản tương lai theo policy.
-8. Kiểm tra backup/restore hoặc serialization nếu thuộc scope integration.
+1. Create an encoded hash from a synthetic password.
+2. Write the record to the test database.
+3. Read the record in a fresh connection/session.
+4. Verify the synthetic password against the retrieved record.
+5. Check that scheme/profile/version did not change.
+6. Check that salt/digest bytes were not trimmed, case-folded, normalized, or truncated.
+7. Check that the schema column has sufficient length for current and policy-defined future formats.
+8. Check backup/restore or serialization if within integration scope.
 
-### 8.1. Những lỗi persistence thường gặp
+### 8.1. Common Persistence Bugs
 
-- Column quá ngắn làm encoded hash bị truncate.
-- ORM trim whitespace hoặc thay encoding.
-- Binary salt bị chuyển thành text không canonical.
-- Base64/hex decode thiếu padding hoặc sai case.
-- Migration schema bỏ cột cost/version.
-- Serializer chỉ lưu digest nhưng bỏ salt.
-- API đổi format nhưng parser cũ không đọc được.
-- Cột hash bị log trong ORM debug.
+- Column too short, truncating the encoded hash.
+- ORM trimming whitespace or changing encoding.
+- Binary salt converted to non-canonical text.
+- Base64/hex decoding missing padding or wrong case.
+- Schema migration dropping cost/version columns.
+- Serializer storing only the digest while dropping the salt.
+- API changing format so older parsers cannot read it.
+- Hash column logged by ORM debug logging.
 
-Không test bằng cách chỉ so sánh database_value == original_hash; hãy **verify password sau khi đọc lại**. So sánh byte-for-byte có thể là một kiểm tra bổ sung cho storage fidelity, nhưng verify mới chứng minh contract xác thực vẫn hoạt động.
+Do not test solely by asserting `database_value == original_hash`; **verify the password after reading it back**. Byte-for-byte comparison can serve as a supplemental storage-fidelity check, but verification proves the authentication contract still works.
 
-## 9. Test rehash và nâng cấp profile
+## 9. Testing Rehash and Profile Upgrades
 
-Salt khác nhau cũng xuất hiện khi rehash cùng password theo profile mới. Khi nâng cost hoặc thuật toán:
+Different salts also appear when rehashing the same password under a new profile. When upgrading cost or algorithm:
 
-- Hash cũ phải verify được trước khi nâng.
-- needs_rehash phải nhận diện profile/cost cũ.
-- Rehash tạo encoded hash mới với salt mới.
-- Password đúng verify được với hash mới.
-- Password sai vẫn bị từ chối.
-- Metadata profile mới được lưu đúng.
-- CAS/version ngăn rehash ghi đè password change đồng thời.
-- Không ghi raw password hoặc encoded hash vào telemetry.
+- The old hash must verify before upgrading.
+- `needs_rehash` must detect the old profile/cost.
+- Rehash generates a new encoded hash with a fresh salt.
+- The correct password verifies against the new hash.
+- Wrong passwords remain rejected.
+- New profile metadata is stored properly.
+- CAS/versioning prevents rehash from overwriting concurrent password changes.
+- Raw passwords or encoded hashes are not written to telemetry.
 
-Test có thể xác minh:
+Tests can verify:
 
 ~~~text
 old_record = create_with_profile(password, OLD_PROFILE)
@@ -461,166 +461,166 @@ assert verify(new_record, wrong_password) == MISMATCH
 assert needs_rehash(new_record) == false
 ~~~
 
-### 9.1. Không so sánh encoded string để biết password đã đổi
+### 9.1. Do Not Compare Encoded Strings to Detect Password Changes
 
-Một password change và một rehash đều có thể tạo encoded hash khác nhau. Muốn biết password có thay đổi hay không, cần kiểm tra business event/credential version và flow được xác thực; không suy luận từ old_hash != new_hash.
+Both a password change and a rehash can produce a different encoded hash. To know whether the password changed, check the business event/credential version and authenticated flow; do not infer it from `old_hash != new_hash`.
 
-### 9.2. Concurrency test
+### 9.2. Concurrency Test
 
-Giả lập hai request:
+Simulate two requests:
 
-- Request A verify password cũ và bắt đầu rehash.
-- Request B đổi password, tạo hash mới và commit.
-- Request A hoàn tất sau.
+- Request A verifies the old password and starts a rehash.
+- Request B changes the password, creates a new hash, and commits.
+- Request A finishes afterward.
 
-Kỳ vọng: compare-and-swap của A không ghi đè record mới của B. Sau đó password cũ phải không còn verify nếu password change đã commit; password mới verify thành công.
+Expected: A's compare-and-swap must not overwrite B's new record. Afterward, the old password must no longer verify once the password change has committed; the new password must verify successfully.
 
-## 10. Test malformed hash, tampering và parser limits
+## 10. Testing Malformed Hashes, Tampering, and Parser Limits
 
-Không tin encoded record chỉ vì nó nằm trong database. DB có thể bị sửa, dữ liệu cũ có format khác, migration bị lỗi hoặc record bị truncate.
+Do not trust an encoded record just because it came from the database. DB records can be altered, legacy data may differ in format, migrations can fail, or records can be truncated.
 
-Test các trường hợp:
+Test cases:
 
-- Prefix/scheme không được hỗ trợ.
-- Version thiếu hoặc không hợp lệ.
-- Cost quá thấp/ngoài policy hoặc quá cao gây resource exhaustion.
-- Salt sai length hoặc encoding.
-- Digest thiếu/truncated.
-- Base64/PHC delimiter malformed.
-- Record chứa ký tự control/Unicode không hợp lệ theo format.
-- Record có field lặp hoặc field dư bất thường.
-- bcrypt prefix/variant không được runtime hỗ trợ.
-- scrypt N/r/p không hợp lệ hoặc vượt maxmem.
-- PBKDF2 iterations/PRF/output length không hợp lệ.
+- Unsupported prefix/scheme.
+- Missing or invalid version.
+- Cost too low/outside policy or too high causing resource exhaustion.
+- Wrong salt length or encoding.
+- Missing/truncated digest.
+- Malformed Base64/PHC delimiters.
+- Record containing control/Unicode characters invalid for the format.
+- Record with duplicate or unexpected extra fields.
+- bcrypt prefix/variant unsupported by runtime.
+- Invalid scrypt N/r/p or exceeding `maxmem`.
+- Invalid PBKDF2 iterations/PRF/output length.
 
-Kết quả phải là lỗi record có phân loại; không thử nhiều parser yếu theo kiểu fallback cho tới khi có parser chấp nhận. Không tự sửa cost/parameters trong encoded record để “cho verify chạy được”.
+The outcome must be a classified record error; do not fall back across multiple weak parsers until one accepts it. Do not silently patch cost/parameters inside an encoded record "to make verify run".
 
-### 10.1. Tamper test
+### 10.1. Tamper Testing
 
-Nếu sửa một ký tự trong encoded hash, verify thường phải thất bại hoặc parser phải từ chối. Không assert mọi thay đổi một ký tự luôn tạo mismatch theo một kiểu exception duy nhất; tùy vị trí, format có thể malformed trước khi chạy KDF.
+Modifying a single character in an encoded hash should cause verification to fail or the parser to reject it. Do not assert that every single-character edit always raises one specific mismatch exception; depending on position, the format may become malformed before the KDF runs.
 
-Mục tiêu là **không bao giờ trả MATCH cho record không hợp lệ** và không lộ nội dung nhạy cảm qua error output.
+The goal is **never returning MATCH for an invalid record** and never leaking sensitive content via error outputs.
 
-## 11. Test encoding, Unicode và giới hạn input
+## 11. Testing Encoding, Unicode, and Input Limits
 
-Password là chuỗi do người dùng chọn nhưng KDF API thường nhận bytes hoặc string theo encoding của thư viện. Phải có contract nhất quán.
+Passwords are user-chosen strings, whereas KDF APIs typically accept bytes or strings using library encoding rules. There must be a consistent contract.
 
-Các test nên bao gồm:
+Tests should cover:
 
-- ASCII password.
-- Unicode có dấu tiếng Việt.
-- Ký tự ngoài BMP/emoji.
-- Unicode dạng composed và decomposed.
-- Khoảng trắng ở đầu/cuối nếu policy cho phép.
-- Password dài và biên input của thuật toán.
-- Chuỗi chứa null byte nếu API hỗ trợ hoặc phải từ chối.
-- Byte length khác character length.
+- ASCII passwords.
+- Unicode passwords with Vietnamese diacritics.
+- Non-BMP characters/emoji.
+- Composed and decomposed Unicode forms.
+- Leading/trailing whitespace if allowed by policy.
+- Long passwords and algorithm input boundaries.
+- Strings containing null bytes if supported or required to be rejected.
+- Byte length differing from character length.
 
-**Không tự normalize Unicode trong một version mới** nếu hệ thống cũ không làm vậy; thay đổi normalization có thể khiến password hiện có không verify được. Nếu policy định nghĩa normalization, phải áp dụng nhất quán cho create và verify, version hóa hành vi khi cần và kiểm thử tương thích.
+**Do not introduce Unicode normalization in a new version** if the legacy system did not do so; changing normalization can prevent existing passwords from verifying. If policy defines normalization, apply it consistently across create and verify, version the behavior as needed, and test compatibility.
 
-### 11.1. bcrypt và giới hạn 72 byte
+### 11.1. bcrypt and the 72-Byte Limit
 
-Một số implementation bcrypt chỉ dùng tối đa 72 byte đầu vào; cách xử lý input dài khác nhau theo phiên bản. Test cần:
+Some bcrypt implementations only use up to the first 72 input bytes; handling of longer inputs varies by version. Tests must:
 
-- Kiểm tra password có byte length đúng 72.
-- Kiểm tra password vượt 72 byte.
-- Kiểm tra Unicode có thể vượt giới hạn byte dù ít ký tự.
-- Xác nhận runtime hiện tại từ chối hay có behavior legacy đã được định nghĩa.
-- Không cắt ngầm rồi coi hai password khác nhau là cùng credential.
-- Khi migrate thư viện, test lại semantics của record cũ.
+- Check a password with an exact byte length of 72.
+- Check a password exceeding 72 bytes.
+- Check Unicode strings that exceed the byte limit despite having few characters.
+- Confirm whether the current runtime rejects or has defined legacy behavior.
+- Never silently truncate so that two distinct passwords are treated as the same credential.
+- Re-test semantics of legacy records when migrating libraries.
 
-Không tự thêm pre-hash vào bcrypt mà không có thiết kế đã được review; điều đó thay đổi scheme và format.
+Do not add pre-hashing to bcrypt without a reviewed design; doing so changes the scheme and format.
 
-## 12. Test salt generator và random source
+## 12. Testing Salt Generators and Random Sources
 
-### 12.1. Kiểm thử abstraction của CSPRNG
+### 12.1. Testing the CSPRNG Abstraction
 
-Nếu ứng dụng tự tạo salt trước khi gọi KDF, có thể mock salt source ở unit test để kiểm tra:
+If the application generates salts before calling the KDF, unit tests can mock the salt source to verify:
 
-- Salt có đúng độ dài theo policy.
-- Generator được gọi mỗi lần tạo credential mới.
-- Kết quả được truyền vào KDF.
-- Không lấy salt từ clock, username hoặc random generator không mật mã.
-- Khi CSPRNG thất bại, tạo credential thất bại an toàn, không dùng salt mặc định.
+- The salt has the exact length required by policy.
+- The generator is invoked on every new credential creation.
+- The generated output is passed into the KDF.
+- Salts are not derived from clock, username, or non-cryptographic RNGs.
+- When the CSPRNG fails, credential creation fails safely rather than using a default salt.
 
-Tuy nhiên, **nếu thư viện tự sinh salt** thì không cần viết generator riêng. Ưu tiên để thư viện tự xử lý salt theo API được khuyến nghị.
+However, **if the library generates salts itself**, do not write a custom generator. Prefer letting the library handle salt generation via its recommended API.
 
-### 12.2. Không dùng PRNG thông thường
+### 12.2. Do Not Use Ordinary PRNGs
 
-Không dùng random.random(), timestamp, counter hoặc UUID được dùng sai mục đích để thay CSPRNG. Trong Python, secrets hoặc os.urandom có thể cung cấp randomness mật mã; trong Node.js dùng crypto.randomBytes; trong Java dùng SecureRandom.
+Do not use `random.random()`, timestamps, counters, or misused UUIDs instead of a CSPRNG. In Python, `secrets` or `os.urandom` can provide cryptographic randomness; in Node.js use `crypto.randomBytes`; in Java use `SecureRandom`.
 
-Không viết test thống kê nhỏ rồi kết luận CSPRNG an toàn. Test đơn vị kiểm tra contract/đường gọi; đánh giá nguồn entropy và thư viện thuộc security review.
+Do not write tiny statistical tests and declare the CSPRNG secure. Unit tests verify the contract/call path; evaluating entropy sources and libraries belongs to a security review.
 
-### 12.3. Không assert “salt không bao giờ trùng” bằng số lượng nhỏ như bằng chứng tuyệt đối
+### 12.3. Do Not Assert "Salts Never Collide" on Small Samples as Absolute Proof
 
-Test có thể tạo hai record và assert salt khác nhau để bắt lỗi dùng salt cố định. Nhưng đó không chứng minh generator không bao giờ va chạm trong mọi lần chạy. Đảm bảo đến từ CSPRNG phù hợp, salt đủ dài và cách dùng đúng.
+Tests may generate two records and assert distinct salts to catch fixed-salt bugs. However, that does not prove the generator can never collide across all runs. Assurance comes from an appropriate CSPRNG, sufficient salt length, and proper usage.
 
-## 13. Property-based test và test matrix
+## 13. Property-Based Testing and Test Matrix
 
-Property-based testing giúp thử nhiều password/salt/record hơn một số ví dụ thủ công. Nhưng vẫn cần giới hạn profile để test không quá chậm hoặc gây quá tải CI.
+Property-based testing helps exercise more passwords/salts/records than a few manual examples. Still, constrain profiles so tests do not become too slow or overload CI.
 
-Các property hữu ích:
+Useful properties:
 
-1. Với password bất kỳ trong miền test, record tạo thành công phải verify password đó.
-2. Password khác được chọn phải không verify, trừ trường hợp test cố tình chọn cùng bytes.
-3. Hai salt khác nhau dưới cùng profile phải tạo digest khác nhau với test vector đã chọn.
-4. Serialize rồi parse record phải giữ nguyên metadata và verify behavior.
-5. Malformed record luôn fail closed.
-6. Profile hiện hành được dùng cho credential mới.
-7. Rehash nâng profile nhưng giữ khả năng verify password đã xác thực.
-8. Không có event telemetry chứa canary secret.
+1. For any password in the test domain, a successfully created record must verify that password.
+2. Any chosen different password must not verify, unless the test intentionally selects identical bytes.
+3. Two different salts under the same profile must produce different digests for selected test vectors.
+4. Serializing then parsing a record must preserve metadata and verification behavior.
+5. Malformed records always fail closed.
+6. The active profile is used for new credentials.
+7. Rehash upgrades the profile while preserving verification of the authenticated password.
+8. No telemetry event contains a canary secret.
 
-### 13.1. Bảng test matrix
+### 13.1. Test Matrix
 
-| Test case | Input/thiết lập | Kỳ vọng |
+| Test Case | Input/Setup | Expected |
 |---|---|---|
-| Same password, salt A/B | Cùng password/profile, hai salt khác | Hash khác nhau |
-| Same record, correct password | Một encoded hash hợp lệ | MATCH |
-| Same record, wrong password | Password khác | MISMATCH |
-| New credential twice | Production create path | Salt và encoded hash khác |
-| Same salt/profile vector | Test-only fixed inputs | Output xác định theo KDF |
-| Storage round trip | Write/read encoded record | Verify vẫn MATCH |
+| Same password, salt A/B | Same password/profile, two distinct salts | Different hashes |
+| Same record, correct password | One valid encoded hash | MATCH |
+| Same record, wrong password | Different password | MISMATCH |
+| New credential twice | Production create path | Distinct salts and encoded hashes |
+| Same salt/profile vector | Test-only fixed inputs | Deterministic output per KDF |
+| Storage round trip | Write/read encoded record | Verify remains MATCH |
 | Salt missing | Malformed record | INVALID_RECORD |
-| Cost out of bounds | Metadata bất thường | Reject trước KDF |
-| Tampered encoded hash | Sửa format/digest | Reject/MISMATCH, không MATCH |
-| Rehash legacy | Profile cũ, password đúng | New profile, fresh salt |
-| Concurrent password change | Race giữa rehash và change | CAS không ghi đè |
-| Unicode password | UTF-8/contract test | Create/verify nhất quán |
-| bcrypt >72 bytes | Boundary input | Behavior theo library/policy rõ |
-| CSPRNG failure | Random source giả lập lỗi | Không fallback salt cố định |
-| Telemetry canary | Synthetic secret | Không xuất hiện trong logs/traces |
+| Cost out of bounds | Abnormal metadata | Reject before KDF |
+| Tampered encoded hash | Altered format/digest | Reject/MISMATCH, never MATCH |
+| Rehash legacy | Old profile, correct password | New profile, fresh salt |
+| Concurrent password change | Race between rehash and change | CAS does not overwrite |
+| Unicode password | UTF-8/contract test | Consistent create/verify |
+| bcrypt >72 bytes | Boundary input | Behavior per library/policy |
+| CSPRNG failure | Simulated random source failure | No fallback to fixed salt |
+| Telemetry canary | Synthetic secret | Absent from logs/traces |
 
-## 14. Tránh flaky test và false confidence
+## 14. Avoiding Flaky Tests and False Confidence
 
-### 14.1. Không so sánh hai hash tạo ra trong hai test process khác nhau bằng fixture cố định
+### 14.1. Do Not Compare Hashes Across Test Runs Against Fixed Fixtures
 
-Nếu API dùng random salt, output phải thay đổi giữa lần chạy. Đừng lưu một encoded hash kỳ vọng rồi assert hash(password) == expected_string khi hàm tạo hash sinh salt mới. Thay vào đó:
+If the API uses random salts, the output must change across runs. Do not save an expected encoded hash and assert `hash(password) == expected_string` when the hash function generates a fresh salt. Instead:
 
-- Test output format bằng parser/regex/schema phù hợp.
-- Test verify bằng API chính thức.
-- Test deterministic vector ở tầng thấp với salt/parameters cố định.
-- Test production path với hai lần tạo và xác minh cả hai.
+- Test output format with an appropriate parser/regex/schema.
+- Test verification using the official API.
+- Test deterministic vectors at a low level with fixed salts/parameters.
+- Test the production path with two generations and verify both.
 
-### 14.2. Không dùng sleep để “chờ random”
+### 14.2. Do Not Use Sleep to "Wait for Randomness"
 
-CSPRNG không cần delay. Nếu test cần chờ background storage hoặc event, hãy chờ điều kiện/transaction hoàn tất theo cơ chế test framework, không sleep tùy tiện rồi hy vọng salt khác.
+A CSPRNG does not need delays. If a test must wait for background storage or events, wait on the completion condition/transaction via test framework primitives rather than sleeping arbitrarily and hoping salts differ.
 
-### 14.3. Không dùng test cost production quá cao trong mọi unit test
+### 14.3. Do Not Use Heavy Production Costs in Every Unit Test
 
-Argon2id/scrypt/PBKDF2 được thiết kế tiêu tốn tài nguyên. Unit test có thể dùng profile test thấp **chỉ trong môi trường test** để nhanh, trong khi integration/performance test riêng kiểm tra profile production. Phải có test bảo đảm production configuration được chọn đúng; không để test profile thấp lọt vào production.
+Argon2id/scrypt/PBKDF2 are designed to consume resources. Unit tests can use a lower test profile **only in the test environment** for speed, while separate integration/performance tests validate the production profile. There must be tests ensuring the production configuration is selected properly; never let a low test profile leak into production.
 
-### 14.4. Không mock verify trong test tích hợp
+### 14.4. Do Not Mock Verification in Integration Tests
 
-Unit test có thể mock dependency để kiểm tra orchestration. Nhưng integration test cần gọi thư viện KDF thực để phát hiện lỗi format, encoding, parameters và persistence. Không dùng mock verify trả True rồi tuyên bố password hashing hoạt động.
+Unit tests may mock dependencies to check orchestration. Integration tests, however, must call the real KDF library to catch format, encoding, parameter, and persistence bugs. Do not mock `verify` to return `True` and claim password hashing works.
 
-## 15. CI/CD: đưa kiểm thử hash vào pipeline
+## 15. CI/CD: Integrating Hash Testing into the Pipeline
 
-Một pipeline phù hợp có thể gồm:
+A well-structured pipeline may include:
 
 ~~~mermaid
 flowchart TD
     A["Commit / pull request"]
-    B["Static checks và dependency review"]
+    B["Static checks and dependency review"]
     C["Unit: fixed salt / deterministic vectors"]
     D["Unit: same password, distinct salts"]
     E["Integration: production hash/verify API"]
@@ -633,112 +633,112 @@ flowchart TD
     A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K
 ~~~
 
-### 15.1. Chia test theo chi phí
+### 15.1. Splitting Tests by Cost
 
 - **Fast unit tests:** deterministic salt, format parser, adapter contract, wrong-password.
-- **Integration tests:** thư viện thật, repository/database test, serialization.
+- **Integration tests:** real library, test repository/database, serialization.
 - **Security regression tests:** malformed hash, cost bounds, encoding, no secret in telemetry.
 - **Concurrency tests:** rehash/password change CAS, worker limits.
-- **Performance tests:** production profile, KDF latency, memory/concurrency trên hạ tầng phù hợp.
+- **Performance tests:** production profile, KDF latency, memory/concurrency on appropriate infrastructure.
 
-Không chạy hàng nghìn phép Argon2id memory-hard song song trên shared CI runner chỉ để “test nhiều hơn”. Điều đó có thể gây OOM hoặc làm các job khác thất bại.
+Do not run thousands of memory-hard Argon2id operations in parallel on a shared CI runner just to "test more". That can trigger OOM kills or break other jobs.
 
-### 15.2. Bảo vệ test report
+### 15.2. Protecting Test Reports
 
-Không in password, encoded hash, salt hoặc digest vào assertion failure. Thay vì:
+Do not print passwords, encoded hashes, salts, or digests in assertion failures. Instead of:
 
 ~~~python
 assert verify(encoded, password), f"Failed for {password=} {encoded=}"
 ~~~
 
-hãy dùng message không chứa giá trị:
+use a message without sensitive values:
 
 ~~~python
 assert verify(encoded, password), "Stored test credential did not verify"
 ~~~
 
-Không lưu test artifacts chứa raw secrets trong CI logs, screenshots, trace attachments hoặc cache lâu dài. Dùng synthetic password không được dùng ở bất kỳ môi trường thật nào.
+Do not store test artifacts containing raw secrets in CI logs, screenshots, trace attachments, or long-lived caches. Use synthetic passwords never used in any real environment.
 
-## 16. Những lỗi thực tế mà test “hash khác nhau” giúp phát hiện
+## 16. Real-World Bugs Caught by "Distinct Hash" Tests
 
-| Lỗi implementation | Biểu hiện | Test bắt được |
+| Implementation Bug | Symptom | Catching Test |
 |---|---|---|
-| Salt cố định trong config | Cùng password/profile cho encoded hash giống nhau | Distinct salt integration test |
-| Không truyền salt vào KDF | Digest không đổi theo salt | Deterministic distinct-salt test |
-| Salt lấy từ username | Hai account dùng chung username/normalization có cùng salt | Salt source/independence test |
-| Ghi đè salt bằng default | Nhiều record cùng salt | Persistence/profile tests |
-| Lưu digest nhưng bỏ salt | Verify sau DB round-trip thất bại | Repository round-trip |
-| Column truncate | Parser/verify lỗi với record dài | Schema boundary test |
-| Verify bằng salt mới | Password đúng luôn mismatch | Correct-password test |
-| So sánh hash string khi login | Password đúng bị từ chối vì salt khác | Authentication contract test |
-| Không đọc cost từ record | Legacy credential không verify | Backward compatibility test |
-| Client điều khiển cost | Có thể chọn cost yếu hoặc cực lớn | Input validation/parser limits |
-| Rehash ghi đè password mới | Password cũ có thể quay lại | CAS concurrency test |
-| Cắt password bcrypt âm thầm | Hai password dài khác nhau có thể cùng được chấp nhận | Byte boundary test |
-| CSPRNG lỗi nhưng fallback hằng số | Salt lặp giữa credential | CSPRNG failure test |
-| Log encoded hash | CI/log sink trở thành kho verifier | Telemetry canary/secret scan |
+| Fixed salt in config | Same password/profile yields identical encoded hash | Distinct salt integration test |
+| Salt not passed into KDF | Digest does not vary with salt | Deterministic distinct-salt test |
+| Salt derived from username | Two accounts sharing username/normalization share salt | Salt source/independence test |
+| Salt overwritten with default | Multiple records share the same salt | Persistence/profile tests |
+| Digest stored without salt | Verify fails after DB round-trip | Repository round-trip |
+| Column truncation | Parser/verify fails on long records | Schema boundary test |
+| Verify generates a new salt | Correct password always mismatches | Correct-password test |
+| String comparison of hashes on login | Correct password rejected due to different salt | Authentication contract test |
+| Cost not read from record | Legacy credentials fail to verify | Backward compatibility test |
+| Client-controlled cost | Attacker can select weak or huge cost | Input validation/parser limits |
+| Rehash overwrites new password | Old password can return | CAS concurrency test |
+| Silent bcrypt password truncation | Two different long passwords both accepted | Byte boundary test |
+| CSPRNG failure falls back to constant | Salt repeats across credentials | CSPRNG failure test |
+| Encoded hash logged | CI/log sink becomes a verifier store | Telemetry canary/secret scan |
 
-## 17. Checklist review trước khi merge
+## 17. Pre-Merge Review Checklist
 
-### 17.1. Salt và KDF
+### 17.1. Salt and KDF
 
-- [ ] Mỗi credential mới được tạo với salt riêng, sinh bằng CSPRNG hoặc API thư viện tự sinh salt.
-- [ ] Salt không lấy từ username, email, timestamp, counter hoặc chuỗi hằng.
-- [ ] Salt được lưu trong encoded record hoặc metadata cần thiết để verify.
-- [ ] Cùng password/profile với salt khác cho ra encoded hash khác.
-- [ ] Mỗi encoded hash xác minh được với đúng password gốc.
-- [ ] Password sai bị từ chối.
-- [ ] Verify sử dụng API của thư viện và parameters đã lưu.
-- [ ] Test profile không bị dùng làm profile production.
-- [ ] Cost/scheme được whitelist và kiểm tra trước khi chạy KDF.
-- [ ] bcrypt input boundary được test theo byte và runtime thực.
+- [ ] Every new credential is created with its own salt, generated via CSPRNG or library auto-salt API.
+- [ ] Salt is not derived from username, email, timestamp, counter, or constant string.
+- [ ] Salt is stored in the encoded record or metadata required for verification.
+- [ ] Same password/profile with different salts yields different encoded hashes.
+- [ ] Each encoded hash verifies with the original password.
+- [ ] Incorrect passwords are rejected.
+- [ ] Verification uses the library API and stored parameters.
+- [ ] Test profiles are never used as production profiles.
+- [ ] Cost/scheme are allowlisted and validated before running the KDF.
+- [ ] bcrypt input boundaries are tested by byte length and actual runtime.
 
-### 17.2. Persistence và migration
+### 17.2. Persistence and Migration
 
-- [ ] Write/read database giữ nguyên encoded record.
-- [ ] Schema không truncate hash hoặc bỏ metadata.
-- [ ] Legacy format có test tương thích.
-- [ ] Rehash tạo salt mới và profile hiện hành.
-- [ ] CAS/version chống ghi đè password change.
-- [ ] Malformed record fail closed.
-- [ ] Không tự fallback sang thuật toán yếu.
+- [ ] Database write/read preserves the encoded record intact.
+- [ ] Schema does not truncate hashes or drop metadata.
+- [ ] Legacy formats have compatibility tests.
+- [ ] Rehash generates a fresh salt and uses the current profile.
+- [ ] CAS/versioning prevents overwriting password changes.
+- [ ] Malformed records fail closed.
+- [ ] No automatic fallback to weak algorithms.
 
-### 17.3. Telemetry và CI
+### 17.3. Telemetry and CI
 
-- [ ] Không log password, full encoded hash, salt/digest, pepper hoặc token.
-- [ ] Assertion/error message không chứa input nhạy cảm.
-- [ ] CI artifacts không lưu credential thật.
-- [ ] Secret canary không xuất hiện trong logs/traces/test reports.
-- [ ] Integration test dùng thư viện thật; unit test mock đúng phạm vi.
-- [ ] KDF concurrency được giới hạn trong test/performance environment.
-- [ ] Test chạy ổn định, không dựa vào sleep hoặc giả định output random cố định.
+- [ ] Passwords, full encoded hashes, salts/digests, peppers, and tokens are never logged.
+- [ ] Assertion/error messages contain no sensitive inputs.
+- [ ] CI artifacts store no real credentials.
+- [ ] Canary secrets do not appear in logs/traces/test reports.
+- [ ] Integration tests use real libraries; unit tests mock only within scope.
+- [ ] KDF concurrency is bounded in test/performance environments.
+- [ ] Tests run deterministically without relying on `sleep` or assuming fixed random outputs.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao cùng một password phải tạo ra encoded hash khác nhau khi dùng salt ngẫu nhiên riêng?
-2. Salt có cần bí mật không? Vì sao vẫn cần lưu nó?
-3. Salt khác pepper ở mục đích và cách quản lý thế nào?
-4. Digest khác encoded hash ra sao?
-5. Tại sao không nên so sánh encoded hash để xác minh password?
-6. Với cùng password, salt và parameters, tính xác định của KDF có ý nghĩa gì?
-7. Unit test cố định hai salt khác nhau chứng minh thuộc tính nào?
-8. Vì sao vẫn cần integration test gọi production hash API?
-9. Test hai hash khác nhau mà không verify cả hai có thể bỏ sót lỗi gì?
-10. Vì sao không nên lấy timestamp hoặc username làm salt?
-11. API Argon2id/bcrypt có thể tự sinh salt như thế nào?
-12. scrypt và PBKDF2 cần lưu những parameters nào để verify lại?
-13. Tại sao output của các thuật toán không nên so sánh trực tiếp?
-14. Password sai có thể được biểu diễn bằng boolean hay exception tùy thư viện ra sao?
-15. Malformed hash khác password mismatch như thế nào?
-16. Tại sao cost ngoài giới hạn phải bị reject trước khi gọi KDF?
-17. Bcrypt giới hạn 72 byte có thể ảnh hưởng password Unicode thế nào?
-18. Vì sao không tự normalize Unicode khi nâng phiên bản mà không kiểm thử tương thích?
-19. Repository round-trip test chứng minh điều gì mà unit test không chứng minh?
-20. Vì sao rehash cũng phải tạo salt mới?
-21. CAS bảo vệ password change khỏi rehash race như thế nào?
-22. Tại sao test cost thấp không được dùng làm bằng chứng production profile đúng?
-23. Vì sao sleep không phải cách kiểm thử random salt?
-24. Những secret nào không được đưa vào assertion message và CI artifact?
-25. Một test “hash khác nhau” có chứng minh CSPRNG an toàn tuyệt đối không?
+1. Why must the same password produce different encoded hashes when using distinct random salts?
+2. Does a salt need to be secret? Why must it still be stored?
+3. How does a salt differ from a pepper in purpose and management?
+4. How does a digest differ from an encoded hash?
+5. Why shouldn't you compare encoded hashes directly to verify a password?
+6. For the same password, salt, and parameters, what does KDF determinism mean?
+7. What property does a unit test with two fixed distinct salts prove?
+8. Why is an integration test calling the production hash API still necessary?
+9. What bugs can a test checking two different hashes without verifying both miss?
+10. Why shouldn't timestamps or usernames be used as salts?
+11. How do Argon2id/bcrypt APIs auto-generate salts?
+12. Which parameters must scrypt and PBKDF2 store to allow re-verification?
+13. Why shouldn't outputs across different algorithms be compared directly?
+14. How can wrong passwords be represented via booleans or exceptions depending on the library?
+15. How does a malformed hash differ from a password mismatch?
+16. Why must out-of-bounds costs be rejected before invoking the KDF?
+17. How can bcrypt's 72-byte limit affect Unicode passwords?
+18. Why shouldn't Unicode normalization be added on a version upgrade without compatibility testing?
+19. What does a repository round-trip test prove that a unit test does not?
+20. Why must rehashing also generate a fresh salt?
+21. How does CAS protect a password change from a rehash race?
+22. Why must low test costs never be used as proof that the production profile is right?
+23. Why is `sleep` not a valid way to test random salts?
+24. Which secrets must never be placed in assertion messages or CI artifacts?
+25. Does a "distinct hashes" test prove the CSPRNG is absolutely secure?
 
-**Ghi nhớ:** **Hai encoded hash khác nhau cho cùng một password là hành vi mong đợi khi mỗi lần tạo credential sử dụng salt ngẫu nhiên riêng.** Kiểm thử đúng phải xác nhận salt khác, encoded hash khác, cả hai record đều verify với password đúng và đều từ chối password sai. Hãy kết hợp deterministic unit test với salt cố định khác nhau, integration test qua CSPRNG và API thật, repository round-trip, malformed/Unicode/bcrypt boundary, rehash và concurrency tests. Không cố định salt trong production, không so sánh hash string để login và không đưa password/hash vào log hoặc CI report.
+**Key takeaway:** **Two different encoded hashes for the same password is the expected behavior when each credential creation uses its own random salt.** Proper testing must confirm distinct salts, distinct encoded hashes, that both records verify with the right password, and that both reject wrong passwords. Combine deterministic unit tests using distinct fixed salts, integration tests through CSPRNG and real APIs, repository round trips, malformed/Unicode/bcrypt boundary tests, and rehash and concurrency tests. Do not fix salts in production, do not compare hash strings for login, and do not put passwords/hashes into logs or CI reports.

@@ -1,70 +1,70 @@
-# Thay đổi manager trong Mover lifecycle: cập nhật tuyến quản lý và kiểm soát truy cập IAM
+# Manager Change in the Mover Lifecycle: Updating Reporting Lines and IAM Access Control
 
-Trong **Identity and Access Management (IAM)**, nhân viên có thể chuyển sang báo cáo cho một người quản lý khác mà vẫn giữ nguyên hợp đồng lao động, tài khoản đăng nhập và thậm chí chức danh. Dù vậy, trường **manager** (người quản lý trực tiếp) thường ảnh hưởng tới tuyến phê duyệt yêu cầu truy cập, trách nhiệm rà soát quyền, phạm vi dữ liệu nhân viên mà người quản lý được xem và các quy trình ủy quyền. Nếu IAM chỉ đổi tên manager trong hồ sơ mà không kiểm tra các tác động liên quan, người quản lý cũ có thể tiếp tục phê duyệt hoặc xem dữ liệu không còn thuộc trách nhiệm của họ.
+In **Identity and Access Management (IAM)**, an employee may switch to reporting to a different manager while retaining the same employment contract, login account, and even job title. Nevertheless, the **manager** (direct supervisor) field frequently influences access request approval routing, access review accountability, employee data scopes a manager may view, and delegation workflows. If IAM merely changes the manager's name in a profile without inspecting related impacts, the previous manager may continue approving requests or viewing data no longer under their responsibility.
 
-Bài này thuộc chương **Mover lifecycle** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, học về vòng đời danh tính **Joiner–Mover–Leaver (JML)**: xác minh người dùng, tạo tài khoản, cấp quyền, cập nhật khi thay đổi vai trò và thu hồi truy cập. Chủ đề trực tiếp là **thay đổi manager** trong giai đoạn *Mover*; các thành phần liên quan gồm nguồn dữ liệu nhân sự (**HRIS**), **IdP**, **SSO**, **SCIM**, chính sách **RBAC/ABAC**, tài khoản dịch vụ, truy vết kiểm toán và kiểm soát quyền truy cập tồn dư.
+This lesson belongs to the **Mover lifecycle** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, covering the **Joiner–Mover–Leaver (JML)** identity lifecycle: verifying users, creating accounts, granting access, updating on role changes, and revoking access. The direct topic is **manager change** during the *Mover* stage; related components include HR data sources (**HRIS**), **IdP**, **SSO**, **SCIM**, **RBAC/ABAC** policies, service accounts, audit trails, and residual access controls.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích thay đổi manager có ý nghĩa gì và phân biệt nó với chuyển phòng ban, đổi chức danh hay thay đổi vai trò cấp quyền.
-- Mô hình hóa quan hệ **nhân viên → manager** bằng định danh ổn định, nguồn có thẩm quyền và thời điểm hiệu lực.
-- Thiết kế luồng xử lý một sự kiện thay đổi manager từ HRIS qua IAM/IGA, IdP và các ứng dụng SCIM.
-- Đánh giá tác động đến **phê duyệt**, **quyền xem dữ liệu cấp dưới**, **rà soát truy cập** và các ủy quyền tồn tại từ trước.
-- Xử lý ngoại lệ như manager chưa có tài khoản, tạm quyền, nghỉ việc, thay đổi tương lai, dữ liệu đến sai thứ tự hoặc chu trình quản lý sai.
-- Đặt các bước xác minh kết quả, kiểm toán và chỉ số để tránh quyền cũ còn hiệu lực ngoài ý muốn.
+- Explain what a manager change signifies and distinguish it from department transfers, title changes, or permission-granting role changes.
+- Model the **employee → manager** relationship using stable identifiers, authoritative sources, and effective timestamps.
+- Design the processing flow for a manager change event from HRIS through IAM/IGA, IdP, and SCIM applications.
+- Assess impacts on **approvals**, **direct-report data viewing**, **access reviews**, and pre-existing delegations.
+- Handle exceptions such as a manager lacking an account, acting managers, terminations, future-dated changes, out-of-order data, or invalid management cycles.
+- Establish result verification steps, auditing, and metrics to prevent unintended persistence of old permissions.
 
-## 1. Thay đổi manager trong IAM là gì?
+## 1. What Is a Manager Change in IAM?
 
-**Manager change** là sự kiện nguồn có thẩm quyền xác nhận một chủ thể (thường là Employee hoặc Contractor) bắt đầu được quản lý bởi một người hoặc vị trí quản lý khác theo thời điểm quy định. Ví dụ, nhân viên An trước đây báo cáo cho chị Mai, từ ngày 01/12 chuyển sang báo cáo cho anh Bình.
+**Manager change** is an event where an authoritative source confirms that a subject (typically an Employee or Contractor) begins reporting to a different person or management position at a specified time. For example, employee An previously reported to Mai, and effective 01/12 switches to reporting to Binh.
 
-Đây là một dạng **Mover** vì quan hệ và thuộc tính của danh tính đang thay đổi. Tuy nhiên, thay manager **không mặc nhiên đồng nghĩa**:
+This is a form of **Mover** because the identity's relationships and attributes are changing. However, changing managers **does not automatically imply**:
 
-- Nhân viên được chuyển phòng ban hoặc thay đổi chức danh.
-- Nhân viên phải có tài khoản IdP mới.
-- Người quản lý mới được tự động cấp mọi quyền đối với tài khoản và dữ liệu của cấp dưới.
-- Các phê duyệt cũ phải được hủy hoặc chấp thuận lại trong mọi trường hợp.
-- Người quản lý cũ bị thu hồi tất cả quyền của họ; thông thường chỉ cần thu hồi những quyền phát sinh từ **quan hệ quản lý đã kết thúc**, theo chính sách.
+- The employee transferred departments or changed job titles.
+- The employee must receive a new IdP account.
+- The new manager is automatically granted all permissions over their subordinate's accounts and data.
+- Past approvals must be canceled or re-approved in every case.
+- The previous manager has all of their permissions revoked; normally only permissions arising from the **ended management relationship** need revocation, per policy.
 
-Một hệ thống IAM tốt phải phân biệt **thông tin nhân sự** với **quyết định truy cập**: giá trị \`managerSubjectId\` chỉ thể hiện liên kết được xác minh; quyền và trách nhiệm được tính riêng từ chính sách đang có hiệu lực.
+A well-designed IAM system must separate **HR personnel info** from **access decisions**: `managerSubjectId` only expresses a verified link; permissions and responsibilities are computed separately from active policies.
 
-### Phân biệt những khái niệm gần nhau
+### Distinguishing Related Concepts
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Direct manager / line manager** | Ai chịu trách nhiệm quản lý trực tiếp nhân viên theo nguồn nhân sự? | An → Bình. |
-| **Functional/project manager** | Ai quản lý chuyên môn hoặc dự án cụ thể? | An vẫn làm dự án do Mai phụ trách. |
-| **Approver** | Ai có thẩm quyền phê duyệt một loại yêu cầu cụ thể? | Người quản lý trực tiếp duyệt quyền cơ bản; chủ dữ liệu duyệt quyền nhạy cảm. |
-| **Role owner / application owner** | Ai quản trị hoặc chịu trách nhiệm một role/ứng dụng? | Owner của ứng dụng kế toán. |
-| **IAM role** | Tập quyền người dùng được cấp theo mô hình RBAC. | \`finance-reader\`. |
-| **Access reviewer** | Ai có trách nhiệm xác nhận quyền còn cần thiết? | Bình rà soát quyền của An trong kỳ mới. |
-| **Delegate** | Ai được ủy quyền hành động thay một người trong phạm vi và thời hạn xác định? | Một trưởng nhóm được Bình ủy quyền duyệt lúc Bình nghỉ phép. |
+| **Direct manager / line manager** | Who is directly responsible for managing the employee per HR source? | An → Binh. |
+| **Functional/project manager** | Who manages domain expertise or a specific project? | An still works on a project led by Mai. |
+| **Approver** | Who has authority to approve a specific type of request? | Direct manager approves baseline access; data owner approves sensitive access. |
+| **Role owner / application owner** | Who administers or owns a role/application? | Owner of the accounting app. |
+| **IAM role** | Permission set granted to a user under RBAC. | `finance-reader`. |
+| **Access reviewer** | Who is accountable for certifying whether access remains necessary? | Binh reviews An's access in the new cycle. |
+| **Delegate** | Who is delegated to act on someone's behalf within a defined scope and duration? | A team lead delegated by Binh to approve while Binh is on leave. |
 
-Các vai trò trên có thể do cùng một người đảm nhiệm nhưng **không được tự động coi là đồng nhất**. Chẳng hạn, HRIS đổi direct manager của An từ Mai sang Bình chưa chắc làm Bình trở thành owner của mọi hệ thống mà An sử dụng.
+These roles may be held by the same individual, yet **must not automatically be treated as identical**. For instance, HRIS changing An's direct manager from Mai to Binh does not necessarily make Binh the owner of every system An uses.
 
-## 2. Tại sao một thay đổi manager phải được IAM xử lý?
+## 2. Why Must IAM Process a Manager Change?
 
-Quan hệ manager thường tham gia nhiều quy trình:
+The manager relationship commonly participates in multiple workflows:
 
-| Hệ thống/nghiệp vụ | Tác động có thể có | Điểm kiểm soát |
+| System / Business Process | Potential Impact | Control Point |
 | --- | --- | --- |
-| **HRIS / sơ đồ tổ chức** | Cập nhật tuyến báo cáo và người chịu trách nhiệm. | Nguồn dữ liệu đúng, không có manager tự quản lý chính mình. |
-| **IGA / yêu cầu truy cập** | Định tuyến phê duyệt yêu cầu mới hoặc chuyển giao các yêu cầu đang chờ. | Quy tắc ai được duyệt, thay đổi có hiệu lực lúc nào. |
-| **Access recertification** | Người rà soát quyền của nhân viên được thay đổi. | Chuyển ownership đợt rà soát đúng quy trình, giữ lịch sử. |
-| **IdP / Directory** | Cập nhật thuộc tính manager, tổ chức hoặc nhóm động có liên quan. | Không biến thuộc tính mới thành quyền quá mức. |
-| **Ứng dụng SaaS qua SCIM** | Đồng bộ quan hệ manager cho ứng dụng hỗ trợ. | Ánh xạ đúng ID người quản lý tại đích; theo dõi lỗi và đọc lại. |
-| **SSO / OIDC / SAML** | Ứng dụng có thể sử dụng claim manager hoặc dữ liệu tổ chức. | Chú ý token và phiên chứa giá trị cũ. |
-| **RBAC / ABAC** | Quyền dựa trên cấp dưới, phạm vi phòng ban hoặc cấp quản lý có thể đổi. | Tính hiệu lực mới, loại bỏ quyền được suy ra từ quan hệ cũ. |
-| **Tài khoản dịch vụ / owner** | Manager có thể tham gia tuyến phê duyệt thay owner hoặc xác nhận trách nhiệm. | Ownership dịch vụ là quan hệ riêng, cần quy tắc chuyển giao rõ ràng. |
+| **HRIS / org chart** | Updates reporting lines and accountable persons. | Accurate source data; no self-managing managers. |
+| **IGA / access requests** | Routes approvals for new requests or reassigns pending requests. | Rules on who may approve and when changes take effect. |
+| **Access recertification** | Changes the reviewer of employee permissions. | Transfers review ownership properly while preserving history. |
+| **IdP / Directory** | Updates manager, org attributes, or relevant dynamic groups. | Do not turn new attributes into excessive privileges. |
+| **SaaS apps via SCIM** | Syncs manager relationship for supported applications. | Map the manager's ID at the target accurately; track errors and read back. |
+| **SSO / OIDC / SAML** | Apps may consume manager claims or organizational data. | Watch for tokens and sessions holding stale values. |
+| **RBAC / ABAC** | Permissions tied to direct reports, department scope, or management level may change. | Recompute effective access; remove rights derived from the old relationship. |
+| **Service accounts / owners** | Managers may join approval paths for owners or confirm accountability. | Service ownership is a separate relationship needing clear transfer rules. |
 
-**Ví dụ rủi ro:** một ứng dụng nhân sự cho phép manager xem hồ sơ của các direct report. Sau khi An chuyển sang Bình, ứng dụng vẫn giữ quan hệ cũ và Mai tiếp tục xem hồ sơ An. IdP có thể đã cập nhật manager đúng, nhưng **quyền tại ứng dụng đích chưa được điều chỉnh**; đây là quyền truy cập tồn dư cần phát hiện bằng đối soát.
+**Risk example:** an HR app lets managers view profiles of direct reports. After An moves to Binh, the app retains the old relationship and Mai keeps viewing An's profile. The IdP might have updated the manager correctly, yet **permissions in the target app were not adjusted**; this is residual access that reconciliation must detect.
 
-## 3. Mô hình dữ liệu cho quan hệ manager
+## 3. Data Model for the Manager Relationship
 
-### 3.1. Định danh đúng người quản lý
+### 3.1. Identifying the Manager Correctly
 
-Không nên lưu quan hệ manager bằng **họ tên**, **email** hoặc **tên đăng nhập** làm khóa chính, vì chúng có thể trùng, đổi tên hoặc được tái sử dụng. Thay vào đó, lưu tham chiếu ổn định tới danh tính manager, kết hợp ID nguồn đủ để kiểm chứng.
+Do not store manager relationships using **full name**, **email**, or **username** as the primary key, because they can collide, change, or be recycled. Instead, store a stable reference to the manager's identity, combined with a source ID sufficient for verification.
 
-Một hồ sơ nội bộ minh họa:
+An illustrative internal record:
 
 ~~~json
 {
@@ -81,121 +81,121 @@ Một hồ sơ nội bộ minh họa:
 }
 ~~~
 
-Trong mô hình này, \`subjectId\` chỉ danh tính An, \`managerSubjectId\` chỉ danh tính Bình, còn \`managerSourceRecordId\` giúp truy ngược quan hệ/ID manager do HRIS cung cấp. Các trường là **mô hình ví dụ**, không phải tên trường bắt buộc trong một chuẩn IAM.
+In this model, `subjectId` denotes An's identity, `managerSubjectId` denotes Binh's identity, and `managerSourceRecordId` traces back to the manager relationship/ID provided by HRIS. Field names are an **example model**, not mandatory field names in any IAM standard.
 
-**Một người có thể có nhiều quan hệ công việc** (Employee, Contractor, vị trí kiêm nhiệm). Cần xác định trường manager áp dụng cho **person** hay **engagement** nào; khi hai quan hệ đồng thời có manager khác nhau, mô hình một trường \`managerSubjectId\` duy nhất cho toàn bộ person có thể không đủ.
+**One person can have multiple work engagements** (Employee, Contractor, concurrent positions). Clarify whether the manager field applies to the **person** or which **engagement**; when two concurrent engagements have different managers, a model with a single `managerSubjectId` for the entire person may be insufficient.
 
-### 3.2. Những thành phần của quan hệ cần ghi nhận
+### 3.2. Relationship Components to Record
 
-| Thành phần | Tác dụng |
+| Component | Purpose |
 | --- | --- |
-| **Subject ID** | Ai được đổi tuyến quản lý. |
-| **Engagement / position ID** | Quan hệ lao động hoặc vị trí nào bị ảnh hưởng. |
-| **Previous manager ID** | Căn cứ kiểm tra chuyển giao và thu hồi quyền cũ. |
-| **New manager ID** | Người quản lý mới đã được xác minh. |
-| **Effective at / effective date** | Thời điểm quan hệ mới có hiệu lực theo quy tắc nghiệp vụ. |
-| **Source system, event ID, record version** | Kiểm soát sự kiện tin cậy, lặp hoặc đến sai thứ tự. |
-| **Relationship type** | Phân biệt direct manager, project manager, temporary approver. |
-| **Approval/exception reference** | Theo dõi trường hợp thay đổi nhạy cảm hoặc ngoài quy trình thông thường. |
+| **Subject ID** | Whose reporting line is changing. |
+| **Engagement / position ID** | Which employment relationship or position is affected. |
+| **Previous manager ID** | Basis for checking handover and revoking old permissions. |
+| **New manager ID** | Verified new manager. |
+| **Effective at / effective date** | When the new relationship takes effect under business rules. |
+| **Source system, event ID, record version** | Controls trusted, duplicate, or out-of-order events. |
+| **Relationship type** | Distinguishes direct manager, project manager, temporary approver. |
+| **Approval/exception reference** | Tracks sensitive or out-of-band changes. |
 
-Trong các hệ thống khác nhau, “manager” có thể biểu diễn **người** hoặc **vị trí quản lý**. Nếu HRIS quản lý theo position ID, IAM phải giải quyết vị trí đó tới đúng người đang đảm nhiệm tại thời điểm hiệu lực; không giả định vị trí luôn có một nhân sự cố định.
+Across different systems, "manager" may represent a **person** or a **management position**. If HRIS manages by position ID, IAM must resolve that position to the person currently occupying it at the effective time; never assume a position always maps to a fixed individual.
 
-### 3.3. Ràng buộc dữ liệu và đồ thị tổ chức
+### 3.3. Data Constraints and Organizational Graph
 
-Quan hệ quản lý có thể được mô hình hóa thành đồ thị có hướng:
+Management relationships can be modeled as a directed graph:
 
 ~~~mermaid
 flowchart TD
-    CEO["Giám đốc: Lan"] --> M1["Manager: Mai"]
-    CEO --> M2["Manager: Bình"]
-    M1 -. "Trước 01/12" .-> E["Employee: An"]
-    M2 == "Từ 01/12" ==> E
+    CEO["Director: Lan"] --> M1["Manager: Mai"]
+    CEO --> M2["Manager: Binh"]
+    M1 -. "Before 01/12" .-> E["Employee: An"]
+    M2 == "From 01/12" ==> E
 ~~~
 
-Nên kiểm tra tối thiểu:
+Perform at minimum these checks:
 
-1. **Manager tồn tại và được xác minh:** ID manager giải quyết được tới đúng chủ thể hoặc vị trí hợp lệ.
-2. **Không tự quản lý:** \`subjectId != managerSubjectId\` trừ khi schema dành riêng cho tình huống khác có quy định rõ.
-3. **Không tạo chu trình trái chính sách:** An → Bình → An là một chu trình quản lý trực tiếp không hợp lệ trong cấu trúc cấp bậc thông thường.
-4. **Trạng thái quản lý phù hợp:** manager không phải người đã nghỉ hoặc mất thẩm quyền, trừ quan hệ tạm thời được chính sách cho phép.
-5. **Phạm vi tổ chức hợp lệ:** nếu chính sách hạn chế quản lý chéo pháp nhân/đơn vị, phải có phê duyệt hoặc ngoại lệ.
-6. **Đúng thời điểm:** dùng quan hệ có hiệu lực tại thời điểm ra quyết định, không luôn lấy phiên bản “mới nhất đã gửi”.
+1. **Manager exists and is verified:** manager ID resolves to a valid subject or position.
+2. **No self-management:** `subjectId != managerSubjectId` unless a schema specifically dedicated to edge cases explicitly specifies otherwise.
+3. **No policy-violating cycles:** An → Binh → An is an invalid direct reporting cycle in standard hierarchical structures.
+4. **Appropriate manager status:** the manager is not terminated or lacking authority, except temporary relationships permitted by policy.
+5. **Valid organizational scope:** if policy restricts cross-entity/cross-unit management, require approval or an exception.
+6. **Accurate timing:** use the relationship effective at the decision time, rather than blindly picking the "latest submitted" version.
 
-Với **quản lý ma trận** hoặc **đa tuyến**, phải có nhiều loại quan hệ rõ ràng, mỗi loại gắn với quy tắc phê duyệt/quyền riêng. Không ép một project manager thành direct manager chỉ vì ứng dụng đích chỉ hỗ trợ một trường \`manager\`.
+For **matrix** or **multi-line management**, maintain distinct relationship types, each bound to its own approval/access rules. Never force a project manager into the direct manager slot just because a target app only supports a single `manager` field.
 
-## 4. Nguồn có thẩm quyền và chuỗi xử lý Mover
+## 4. Authoritative Sources and Mover Processing Chain
 
-Đối với nhân viên, **HRIS thường là nguồn có thẩm quyền** cho direct manager. Đối với nhà thầu, nguồn có thể là hệ thống quản lý hợp đồng hoặc sponsor. Đối với ủy quyền phê duyệt, nguồn có thể là hệ thống workflow do bộ phận quản trị danh tính sở hữu. **Không đồng nhất quyền cập nhật tất cả loại quan hệ**.
+For employees, **HRIS is typically the authoritative source** for direct managers. For contractors, the source may be a contract management system or sponsor. For approval delegations, the source may be a workflow system owned by identity governance. **Do not conflate update authority across all relationship types.**
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS<br/>Thay đổi manager + hiệu lực"] -->|"Sự kiện có phiên bản"| IGA["IGA / Lifecycle workflow"]
-    IGA -->|"Kiểm tra identity, quan hệ,<br/>policy và lịch hiệu lực"| DEC["Đánh giá tác động"]
+    HR["HRIS<br/>Manager change + effective time"] -->|"Versioned event"| IGA["IGA / Lifecycle workflow"]
+    IGA -->|"Verify identity, relationship,<br/>policy, and effective schedule"| DEC["Impact assessment"]
     DEC -->|"Manager attribute"| IDP["IdP / Directory"]
-    DEC -->|"SCIM / API"| APPS["Ứng dụng đích"]
-    DEC -->|"Đổi tuyến phê duyệt"| FLOW["Workflow + recertification"]
-    DEC -->|"Tính lại quyền"| PAM["RBAC / ABAC / PAM"]
+    DEC -->|"SCIM / API"| APPS["Target apps"]
+    DEC -->|"Update approval routing"| FLOW["Workflow + recertification"]
+    DEC -->|"Recalculate permissions"| PAM["RBAC / ABAC / PAM"]
     IDP --> AUD["Audit + reconciliation"]
     APPS --> AUD
     FLOW --> AUD
     PAM --> AUD
-    AUD -->|"Lỗi/chênh lệch"| IGA
+    AUD -->|"Errors/drift"| IGA
 ~~~
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. **Tiếp nhận:** xác thực nguồn sự kiện, mã hồ sơ, loại quan hệ, manager cũ/mới, ngày hiệu lực và phiên bản bản ghi.
-2. **Giải quyết danh tính:** ánh xạ ID nhân viên và manager nguồn tới danh tính chuẩn; kiểm tra manager tồn tại, đúng người, hợp lệ theo thời điểm.
-3. **Kiểm tra ràng buộc:** xác định có chu trình, tự quản lý, trùng liên kết, xung đột quan hệ hoặc thiếu dữ liệu không.
-4. **Lên lịch hiệu lực:** nếu thay đổi có hiệu lực trong tương lai, ghi trạng thái chờ, chuẩn bị tác vụ nhưng chưa áp dụng quyền sớm.
-5. **Đánh giá tác động:** xác định các workflow phê duyệt, quyền manager, scope dữ liệu, rà soát truy cập và nhóm/quyền liên quan.
-6. **Áp dụng thay đổi có kiểm soát:** cập nhật IdP/directory, đồng bộ ứng dụng, chuyển các trách nhiệm cần thiết, cấp/thu hồi quyền theo chính sách.
-7. **Xác minh:** đọc lại manager và entitlement tại hệ thống đích, rà soát yêu cầu phê duyệt đang chờ và quyền cũ có còn hiệu lực không.
-8. **Lưu bằng chứng:** liên kết HRIS event → quyết định → lệnh → kết quả từng hệ thống; mở ngoại lệ có owner khi chưa hoàn tất.
+1. **Intake:** authenticate event source, record ID, relationship type, old/new manager, effective date, and record version.
+2. **Resolve identities:** map employee and source manager IDs to canonical identities; verify manager exists, is the right person, and is eligible at the effective time.
+3. **Check constraints:** detect cycles, self-management, duplicate links, relationship conflicts, or missing data.
+4. **Schedule effective time:** if future-dated, store pending state and stage tasks without applying permissions prematurely.
+5. **Assess impact:** identify affected approval workflows, manager permissions, data scopes, access reviews, and related groups/rights.
+6. **Apply changes under control:** update IdP/directory, sync applications, transfer required responsibilities, grant/revoke permissions per policy.
+7. **Verify:** read back manager and entitlements at target systems; review pending approval requests and check whether old permissions remain active.
+8. **Store evidence:** link HRIS event → decision → command → per-system result; open owned exceptions where incomplete.
 
-**Đích đến của quy trình không chỉ là “trường manager đã đổi” mà là “mọi quyền và trách nhiệm phụ thuộc manager được xử lý nhất quán”.**
+**The goal of the process is not just "the manager field changed" but "all manager-dependent permissions and responsibilities are handled consistently."**
 
-## 5. Quy tắc hiệu lực và cập nhật đúng thời điểm
+## 5. Effective Rules and Timely Updates
 
-### 5.1. Ngày nghiệp vụ khác timestamp kỹ thuật
+### 5.1. Business Dates Differ from Technical Timestamps
 
-HRIS có thể gửi \`effectiveDate=2026-12-01\`. Đây là một **ngày lịch**, cần quy tắc để xác định thời điểm áp dụng tại môi trường nhiều múi giờ. Ví dụ, nếu chính sách quy định áp dụng lúc **08:00 ngày 01/12 theo Asia/Ho_Chi_Minh**, thời điểm tương ứng là **2026-12-01T01:00:00Z**. Không được mặc định mọi ngày nghiệp vụ tương ứng 00:00 UTC.
+HRIS may send `effectiveDate=2026-12-01`. This is a **calendar date**, requiring rules to determine the execution instant in multi-timezone environments. For example, if policy mandates applying at **08:00 on 01/12 Asia/Ho_Chi_Minh**, the corresponding instant is **2026-12-01T01:00:00Z**. Never assume every business date equals 00:00 UTC.
 
-Nên ghi nhận:
+Record:
 
-- Ngày quan hệ có hiệu lực do HRIS xác nhận.
-- Múi giờ hoặc chính sách quy đổi ngày thành instant.
-- Thời điểm nguồn phát sự kiện, IAM nhận sự kiện và bắt đầu xử lý.
-- Thời điểm các hệ thống đích thực sự xác nhận cập nhật.
+- Relationship effective date confirmed by HRIS.
+- Timezone or rule converting the date to an instant.
+- Timestamps when source emitted, IAM received, and processing began.
+- Timestamps when target systems actually confirmed updates.
 
-Với ứng dụng ra quyết định quyền theo dữ liệu tổ chức, phải xác định **cách xử lý giai đoạn chuyển tiếp** để tránh cấp quyền mới trước hạn và bỏ sót thu hồi quyền cũ.
+For applications making access decisions based on organizational data, define **how the transition period is handled** to prevent early grants and missed revocations.
 
-### 5.2. Sự kiện đến sớm, muộn, trùng hoặc bị sửa
+### 5.2. Early, Late, Duplicate, or Amended Events
 
-| Trường hợp | Hậu quả nếu xử lý đơn giản | Kiểm soát |
+| Case | Consequence of Naive Handling | Control |
 | --- | --- | --- |
-| Manager đổi có hiệu lực tuần sau. | Người quản lý mới xem dữ liệu trước ngày được giao. | Lưu phiên bản chờ, áp dụng quyền theo thời điểm hiệu lực. |
-| Ngày hiệu lực bị hoãn. | Lịch cũ cập nhật manager và quyền quá sớm. | Hủy/vô hiệu lịch cũ, kiểm tra lại phiên bản lúc chạy. |
-| Sự kiện mới đến trước sự kiện cũ. | Bản ghi cũ ghi đè manager mới. | Dùng phiên bản/chuỗi hiệu lực, chống sự kiện stale. |
-| Cùng sự kiện được gửi lặp. | Tạo tác vụ/phê duyệt trùng, cấp quyền nhiều lần. | Xử lý idempotent theo event ID và business key. |
-| HRIS sửa thông tin quá khứ. | Truy vết phê duyệt trong khoảng cũ trở nên khó hiểu. | Giữ lịch sử trước/sau và đánh giá tác động ở hiện tại. |
-| Thay đổi manager bị hủy sau khi áp dụng. | Quyền cũ/mới không còn nhất quán. | Tính lại từ nguồn có thẩm quyền; thu hồi các quyền phát sinh trái chính sách. |
+| Manager change effective next week. | New manager views data before handover date. | Store pending version; apply access at effective time. |
+| Effective date postponed. | Old schedule updates manager and permissions too early. | Cancel/invalidate old schedule; re-check version at execution time. |
+| Newer event arrives before older event. | Stale record overwrites new manager. | Use version/effective sequence; guard against stale events. |
+| Same event sent repeatedly. | Duplicate tasks/approvals, multiple grants. | Idempotent processing by event ID and business key. |
+| HRIS amends historical info. | Audit of past approvals becomes confusing. | Retain before/after history and evaluate current-time impact. |
+| Manager change canceled after execution. | Old/new permissions become inconsistent. | Recalculate from authoritative source; revoke out-of-policy permissions. |
 
-Đối với **sự kiện quá khứ** đến muộn, ngoài việc cập nhật trạng thái hiện tại, có thể cần kiểm tra ai đã phê duyệt hoặc truy cập dữ liệu trong khoảng thời gian quan hệ mới lẽ ra đã có hiệu lực.
+For **late historical events**, beyond updating current state, it may be necessary to check who approved requests or accessed data during the period when the new relationship should already have been active.
 
-## 6. Đồng bộ thuộc tính manager qua IdP và SCIM
+## 6. Syncing the Manager Attribute via IdP and SCIM
 
 ### 6.1. IdP / Directory
 
-IdP có thể lưu \`managerId\`, người quản lý trong directory hoặc một thuộc tính tùy chỉnh. Khi thay đổi, cần cập nhật bằng **định danh ổn định**, phù hợp schema và quyền chỉnh sửa của hệ thống. Nếu nhóm hoặc quyền được tính động dựa trên manager, phải đánh giá lại chứ không chỉ thay chuỗi hiển thị.
+The IdP may store `managerId`, directory manager, or a custom attribute. On change, update using a **stable identifier**, respecting system schema and write permissions. If groups or rights are dynamically computed from manager, re-evaluate them rather than just changing a display string.
 
-Ứng dụng dùng SSO (OIDC/SAML) có thể nhận quan hệ quản lý qua claim, nhưng claim đã phát hành trước đó có thể tồn tại trong **phiên hoặc token còn thời hạn**. Việc sửa thuộc tính trong IdP không tự xóa giá trị cũ khỏi token đã cấp. Với quyết định truy cập nhạy cảm, cần biện pháp kiểm tra trạng thái hiện tại, điều chỉnh thời hạn token, tái xác thực hoặc làm mất hiệu lực phiên khi hệ thống hỗ trợ.
+Applications using SSO (OIDC/SAML) may receive the management relationship via claims, yet previously issued claims can persist inside **unexpired sessions or tokens**. Editing an attribute in the IdP does not strip old values from already-issued tokens. For sensitive access decisions, use measures such as checking current state, tuning token lifetimes, re-authentication, or session invalidation where supported.
 
-### 6.2. SCIM Enterprise User extension
+### 6.2. SCIM Enterprise User Extension
 
-SCIM chuẩn hóa quản lý người dùng/nhóm giữa hệ thống cung cấp danh tính và ứng dụng. Trong **Enterprise User extension** của SCIM 2.0, thuộc tính \`manager\` có thể có \`value\`, \`$ref\` và \`displayName\`.
+SCIM standardizes user/group management between identity providers and applications. In SCIM 2.0's **Enterprise User extension**, the `manager` attribute may carry `value`, `$ref`, and `displayName`.
 
-Ví dụ **biểu diễn khái niệm** trong tài nguyên SCIM User:
+Example **conceptual representation** in a SCIM User resource:
 
 ~~~json
 {
@@ -209,77 +209,77 @@ Ví dụ **biểu diễn khái niệm** trong tài nguyên SCIM User:
     "department": "OPERATIONS",
     "manager": {
       "value": "scim-manager-id-2088",
-      "displayName": "Bình"
+      "displayName": "Binh"
     }
   }
 }
 ~~~
 
-Ở đây, \`manager.value\` biểu diễn **ID tài nguyên manager tại chính SCIM service provider đích**, không tự động là mã HRIS hay \`subjectId\` nội bộ. \`displayName\` chỉ để hiển thị và có thể thay đổi; không nên dùng làm khóa liên kết. Khi dùng \`$ref\`, phải cung cấp tham chiếu hợp lệ tới tài nguyên manager mà provider hỗ trợ.
+Here, `manager.value` represents the **manager's resource ID at the target SCIM service provider itself**, not automatically the HRIS code or internal `subjectId`. `displayName` is for display only and may change; never use it as a linking key. When using `$ref`, supply a valid reference to a manager resource supported by the provider.
 
-Tùy ứng dụng, trường manager có thể không được hỗ trợ, không có quyền ghi hoặc được quản lý theo cơ chế riêng. Cần kiểm tra schema/khả năng của provider và hợp đồng tích hợp; **SCIM không bảo đảm tất cả ứng dụng đều hỗ trợ mọi thuộc tính**.
+Depending on the application, the manager field may be unsupported, read-only, or governed separately. Inspect provider schema/capabilities and integration contracts; **SCIM does not guarantee all applications support every attribute**.
 
-### 6.3. Manager chưa có tài khoản tại ứng dụng đích
+### 6.3. Manager Lacks an Account in the Target Application
 
-Nếu An có tài khoản ở hệ thống ERP nhưng Bình chưa có, không thể tùy tiện ghi \`manager.value\` bằng ID nội bộ rồi coi là hợp lệ.
+If An has an account in the ERP system while Binh does not, you cannot arbitrarily write an internal ID into `manager.value` and treat it as valid.
 
-Quy trình phù hợp:
+Appropriate procedure:
 
-1. Kiểm tra ERP có yêu cầu manager là một SCIM User đã tồn tại không.
-2. Nếu có, đối chiếu hoặc cấp tài khoản manager theo chính sách quyền tối thiểu, tránh tạo tài khoản chỉ để nhận quyền không cần thiết.
-3. Nếu provider hỗ trợ trạng thái manager tạm trống, ghi nhận hàng đợi phụ thuộc và xử lý khi đã có liên kết hợp lệ.
-4. Nếu không thể hoàn thành, tạo ngoại lệ có người phụ trách; không gán manager sai hoặc im lặng bỏ qua.
-5. Đọc lại thuộc tính tại ứng dụng đích và đánh giá các luồng phê duyệt bị ảnh hưởng.
+1. Check if the ERP requires `manager` to be an existing SCIM User.
+2. If yes, correlate or provision the manager account under least privilege, avoiding creating accounts merely to receive unneeded permissions.
+3. If the provider supports temporarily blank manager state, place in a dependency queue and process once a valid link exists.
+4. If uncompletable, create an owned exception; never assign a wrong manager or silently ignore.
+5. Read back the attribute in the target app and evaluate affected approval flows.
 
-### 6.4. Phân biệt manager của HRIS với manager tài khoản
+### 6.4. Distinguishing HRIS Manager from Account Manager
 
-Một ứng dụng có thể coi trường manager chỉ là thông tin nhân sự hiển thị, trong khi một ứng dụng khác dùng nó để cho phép xem dữ liệu nhân viên. Cần quản lý bản đồ **thuộc tính → hành vi → quyền tại ứng dụng**. Cập nhật trường dữ liệu không chứng minh đã cấp/thu hồi đúng quyền, và phản hồi HTTP thành công không chứng minh token hoặc phiên cũ đã mất hiệu lực.
+One application may treat the manager field purely as displayed HR info, whereas another uses it to allow viewing employee data. Maintain an **attribute → behavior → in-app permission** map. Updating a data field does not prove rights were granted/revoked accurately, and an HTTP success response does not prove old tokens or sessions have been invalidated.
 
-## 7. Thay đổi tuyến phê duyệt và yêu cầu đang chờ
+## 7. Approval Routing Changes and Pending Requests
 
-Đây thường là tác động khó nhất vì thay manager xảy ra trong khi các workflow đã bắt đầu.
+This is often the hardest impact because manager changes occur while workflows are already in flight.
 
-### 7.1. Yêu cầu mới
+### 7.1. New Requests
 
-Với những yêu cầu truy cập phát sinh **sau thời điểm hiệu lực**, workflow nên xác định approver theo quan hệ manager mới nhất **có hiệu lực** cùng chính sách phê duyệt. Nếu quyền nhạy cảm yêu cầu owner ứng dụng, an ninh hoặc phê duyệt hai cấp thì thay manager không được bỏ qua các bước đó.
+For access requests initiated **after the effective time**, the workflow should resolve the approver from the latest **active** manager relationship alongside approval policy. If sensitive access requires application owner, security, or two-tier approval, changing managers must not bypass those steps.
 
-### 7.2. Yêu cầu đang chờ
+### 7.2. Pending Requests
 
-Giả sử An gửi yêu cầu vào ngày 28/11 để truy cập báo cáo nhạy cảm; yêu cầu đang chờ Mai phê duyệt. Ngày 01/12, An chuyển sang báo cáo cho Bình. Có một số chính sách hợp lý:
+Suppose An submits a request on 28/11 to access a sensitive report; it awaits Mai's approval. On 01/12, An switches to reporting to Binh. Several valid policies exist:
 
-| Chiến lược | Áp dụng khi | Rủi ro và kiểm soát |
+| Strategy | When to Apply | Risks and Controls |
 | --- | --- | --- |
-| **Chuyển sang manager mới** | Chính sách yêu cầu approver hiện tại tại thời điểm quyết định. | Cập nhật người nhận, thông báo rõ và ngăn Mai duyệt sau khi mất thẩm quyền. |
-| **Giữ manager đã được chỉ định** | Quy trình được thiết kế giữ người chịu trách nhiệm lúc phát sinh, có căn cứ quản trị rõ ràng. | Đảm bảo người cũ vẫn được phép duyệt loại yêu cầu này và có thời hạn hợp lệ. |
-| **Hủy và yêu cầu gửi lại** | Bối cảnh vai trò, mức rủi ro hoặc đơn vị đã thay đổi đáng kể. | Giải thích nguyên nhân, bảo lưu lịch sử, tránh làm mất tính liên tục không cần thiết. |
-| **Đưa về nhóm giải quyết ngoại lệ** | Quan hệ mâu thuẫn, manager mới không đủ điều kiện hoặc thiếu dữ liệu. | Có người chịu trách nhiệm và hạn xử lý, không tự duyệt. |
+| **Transfer to new manager** | Policy requires current approver at decision time. | Update recipient, notify clearly, and block Mai from approving after losing authority. |
+| **Keep designated manager** | Process is designed to keep the accountable person from initiation, with clear governance basis. | Ensure the old manager is still allowed to approve this request type and has a valid deadline. |
+| **Cancel and require resubmission** | Role context, risk level, or unit changed substantially. | Explain reason, retain history, avoid unnecessary disruption. |
+| **Route to exception queue** | Conflicting relationships, new manager ineligible, or missing data. | Assign owner and SLA; do not auto-approve. |
 
-Không có một chiến lược chung cho mọi workflow. Điều quan trọng là **chính sách được xác định trước**, lưu lịch sử phân công/phê duyệt và xử lý nhất quán với mức rủi ro.
+There is no single universal strategy for every workflow. What matters is **pre-defined policy**, storing assignment/approval history, and handling consistently with risk level.
 
-### 7.3. Chống phê duyệt bằng thông tin đã cũ
+### 7.3. Preventing Approvals Using Stale Data
 
-Một yêu cầu có thể đang mở trong giao diện của Mai trước khi manager đổi. Nếu Mai nhấn “Approve” sau khi đã mất thẩm quyền, hệ thống phải **kiểm tra lại quyền phê duyệt tại thời điểm thực thi**, không chỉ tin vào tên approver đã hiển thị trước đó. Dùng version của workflow, trạng thái yêu cầu và cơ chế cập nhật nguyên tử để tránh một yêu cầu được hai người duyệt đồng thời hoặc bị áp dụng hai lần.
+A request might sit open in Mai's UI before the manager changes. If Mai clicks "Approve" after losing authority, the system must **re-verify approval authority at execution time**, not merely trust the previously rendered approver name. Use workflow versioning, request state, and atomic updates so one request cannot be approved by two people concurrently or applied twice.
 
-Phê duyệt **đã hoàn tất hợp lệ trước thời điểm đổi manager** không tự trở thành vô hiệu. Tuy vậy, quyền được cấp từ phê duyệt đó vẫn phải được rà soát nếu công việc hoặc phạm vi trách nhiệm của An thay đổi.
+Approvals **validly completed before the manager change effective time** do not automatically become void. Even so, permissions granted from that approval must still be reviewed if An's duties or scope change.
 
-### 7.4. Rà soát quyền định kỳ
+### 7.4. Periodic Access Reviews
 
-Trong kỳ **access recertification**, người quản lý có thể được giao xác nhận quyền cấp dưới còn cần hay không. Khi manager thay đổi:
+During **access recertification**, managers may be tasked with confirming whether subordinates' permissions remain needed. When managers change:
 
-- Các đợt rà soát mới phải chọn người chịu trách nhiệm theo quan hệ có hiệu lực.
-- Các mục đang chờ cần áp dụng quy tắc chuyển giao hoặc giữ nguyên được phê duyệt.
-- Quyết định trước đó cần giữ lại người thực hiện, thời gian và trạng thái phê duyệt.
-- Nếu có người thay thế hoặc ủy quyền, phải có hạn, phạm vi và bằng chứng tương ứng.
+- New review campaigns must pick accountable reviewers per active relationships.
+- Pending items must follow approved transfer or retention rules.
+- Prior decisions must retain actor, timestamp, and approval status.
+- If a substitute or delegate exists, enforce deadlines, scope, and corresponding evidence.
 
-Không nên bỏ qua các mục rà soát đang chờ chỉ vì danh sách cấp dưới của người quản lý đã thay đổi.
+Do not skip pending review items just because a manager's direct-report list changed.
 
-## 8. Tác động đến quyền truy cập: RBAC, ABAC và phạm vi cấp dưới
+## 8. Access Impact: RBAC, ABAC, and Direct-Report Scope
 
-### 8.1. Không cấp quyền chỉ vì thuộc tính manager đổi
+### 8.1. Do Not Grant Permissions Simply Because the Manager Attribute Changed
 
-Theo **RBAC**, quyền thường gắn với vai trò IAM. Việc An đổi manager nhưng giữ nguyên công việc có thể không thay đổi nhóm quyền của An. Tuy nhiên, một số ứng dụng trao cho manager vai trò **people-manager**, quyền xem báo cáo trực tiếp hoặc phê duyệt nội dung; khi đó quyền của **Mai và Bình** có thể cần thay đổi.
+Under **RBAC**, permissions are typically bound to IAM roles. An changing managers while keeping the same job may not alter An's permission groups. However, some applications give managers a **people-manager** role, direct-report viewing rights, or content approval rights; in that case, **Mai's and Binh's** permissions may need to change.
 
-Theo **ABAC**, một quyết định có thể xét quan hệ giữa người yêu cầu và chủ dữ liệu:
+Under **ABAC**, a decision may evaluate the relationship between requester and data subject:
 
 ~~~text
 ALLOW view_direct_report_profile if
@@ -289,62 +289,62 @@ ALLOW view_direct_report_profile if
     AND resource.classification <= subject.approvedScope
 ~~~
 
-Đây là **giả mã chính sách minh họa**. Không phải tất cả manager đều có quyền xem toàn bộ hồ sơ cấp dưới; quyền phụ thuộc phân loại dữ liệu, pháp luật, vai trò, mục đích và phê duyệt.
+This is **illustrative policy pseudocode**. Not every manager can view all subordinate records; access depends on data classification, legal rules, roles, purpose, and approvals.
 
-### 8.2. Tính chênh lệch quyền trước/sau
+### 8.2. Computing Before/After Permission Deltas
 
-Khi An chuyển từ Mai sang Bình:
+When An moves from Mai to Binh:
 
-| Đối tượng | Có thể thay đổi | Kiểm tra sau cập nhật |
+| Subject | What May Change | Post-Update Check |
 | --- | --- | --- |
-| **An** | Người duyệt quyền, tuyến thông báo hoặc chính sách phụ thuộc manager; quyền công việc có thể giữ nguyên. | Không bị cấp quyền thừa do hiểu sai sự kiện. |
-| **Mai** | Mất phạm vi quản lý An, quyền xem dữ liệu An nếu quyền chỉ phát sinh từ quan hệ đó. | Không còn xem được tài nguyên chỉ dành cho manager hiện tại của An. |
-| **Bình** | Nhận trách nhiệm/khả năng xem dữ liệu An theo chính sách, nhận phê duyệt mới. | Chỉ có quyền nằm trong phạm vi được duyệt, không tự nhận quyền admin của An. |
-| **Người ủy quyền/approver thay thế** | Các delegation liên quan có thể cần sửa/hủy/giữ theo quy tắc. | Không còn ủy quyền tồn dư không hợp lệ. |
+| **An** | Access approver, notification path, or manager-dependent policies; job permissions may stay unchanged. | Not over-provisioned due to misinterpreting the event. |
+| **Mai** | Loses management scope over An and viewing rights to An's data if derived solely from that relationship. | Can no longer view resources reserved for An's current manager. |
+| **Binh** | Receives responsibility/ability to view An's data per policy and receives new approvals. | Holds only approved-scope rights; does not inherit An's admin rights. |
+| **Delegates / backup approvers** | Related delegations may need amendment/cancellation/retention per rules. | No invalid residual delegations remain. |
 
-Nếu quyền được cấp thông qua **nhóm tĩnh** (ví dụ nhóm \`direct-reports-of-Mai\`), phải cập nhật membership. Nếu quyền được quyết định **động** từ quan hệ manager trong policy engine, phải đảm bảo thuộc tính được cập nhật và cache/token không giữ quan hệ cũ quá thời hạn cho phép.
+If permissions are granted via **static groups** (e.g., `direct-reports-of-Mai`), update membership. If permissions are computed **dynamically** from manager relationships in a policy engine, ensure attributes are updated and caches/tokens do not retain stale relationships beyond allowed thresholds.
 
-### 8.3. Phân tách nhiệm vụ và đặc quyền
+### 8.3. Separation of Duties and Privileges
 
-Không nên cho manager tự phê duyệt quyền quản trị của chính mình hoặc các quyền có xung đột nhiệm vụ nếu chính sách SoD cấm. Nếu Bình mới trở thành approver cho An nhưng Bình đồng thời là người yêu cầu hoặc người hưởng lợi từ thay đổi, cần tuyến phê duyệt thay thế.
+Do not allow a manager to self-approve their own administrative privileges or conflicting rights if SoD policy forbids it. If Binh becomes An's approver while Binh is also the requester or beneficiary of the change, an alternate approval path is required.
 
-Với quyền **PAM**, tài khoản quản trị và đặc quyền tạm thời phải theo cơ chế được thiết kế riêng. Quan hệ direct manager không tự động cho phép mượn tài khoản đặc quyền của cấp dưới, xem bí mật hoặc vô hiệu hóa MFA của người khác.
+For **PAM** permissions, administrative accounts and temporary privileges must follow dedicated mechanisms. A direct manager relationship does not automatically permit borrowing a subordinate's privileged account, viewing secrets, or disabling someone else's MFA.
 
-## 9. Các ngoại lệ quan trọng
+## 9. Important Exceptions
 
-### 9.1. Manager nghỉ việc hoặc mất hiệu lực cùng ngày
+### 9.1. Manager Resigns or Loses Validity on the Same Day
 
-Nếu manager mới sắp nghỉ việc hoặc đã bị khóa, IAM phải kiểm tra **trạng thái có hiệu lực tại thời điểm chuyển**. Có thể cần người quản lý tạm thời theo HRIS hoặc tuyến approver dự phòng có phê duyệt. Không dùng một manager đã terminated để tự động phê duyệt các quyền mới.
+If the new manager is about to leave or is already locked, IAM must check **effective status at the transition time**. An acting manager per HRIS or an approved backup approver path may be needed. Never use a terminated manager to automatically approve new permissions.
 
-### 9.2. Manager tạm thời và quyền ủy quyền
+### 9.2. Acting Managers and Delegation Rights
 
-Một trưởng nhóm được giao quản lý thay trong hai tuần có thể chỉ cần quyền phê duyệt theo phạm vi/thời gian, không nhất thiết phải ghi đè direct manager chính thức trong HRIS. Nên mô hình hóa riêng:
+A team lead assigned to cover for two weeks may only need scoped/time-bound approval rights without overwriting the official direct manager in HRIS. Model separately:
 
-- **Direct manager:** quan hệ lâu dài hoặc chính thức do HRIS xác nhận.
-- **Acting manager:** nhiệm vụ quản lý tạm thời với ngày bắt đầu/kết thúc.
-- **Delegated approver:** quyền phê duyệt một số loại yêu cầu theo ủy quyền có hiệu lực.
+- **Direct manager:** long-term or official relationship confirmed by HRIS.
+- **Acting manager:** temporary management duty with start/end dates.
+- **Delegated approver:** permission to approve certain request types under an active delegation.
 
-Khi hết hạn, tự thu hồi delegation và xác minh quyền cũ đã ngừng; giữ lịch sử để giải trình những quyết định được thực hiện hợp lệ trong thời gian ủy quyền.
+Upon expiration, auto-revoke delegation and verify old permissions ceased; retain history to account for valid decisions made during the delegation period.
 
-### 9.3. Manager chưa xác định hoặc dữ liệu bị lỗi
+### 9.3. Unassigned Manager or Corrupt Data
 
-\`managerId=null\` có thể nghĩa là đang khuyết manager, quan hệ đã được xóa hoặc dữ liệu chưa có, tùy hợp đồng dữ liệu. Phải phân biệt **trường vắng mặt trong PATCH**, **giá trị null rõ ràng** và **giá trị mã không tồn tại**. Với quan hệ thiết yếu để xác định approver, nên đưa yêu cầu vào hàng đợi có người chịu trách nhiệm theo chính sách thay vì tự gán manager cũ hoặc phê duyệt tự động.
+`managerId=null` can mean a vacant manager slot, a deleted relationship, or unavailable data, depending on the data contract. Distinguish **field absent in PATCH**, **explicit null value**, and **non-existent ID**. For relationships critical to resolving approvers, route requests to an owned queue per policy instead of falling back to the old manager or auto-approving.
 
-### 9.4. Chuyển pháp nhân hoặc quản lý chéo đơn vị
+### 9.4. Legal Entity Transfer or Cross-Unit Management
 
-Khi nhân viên đổi manager sang người thuộc pháp nhân hoặc phòng ban khác, một số dữ liệu có thể bị giới hạn theo ranh giới pháp lý hoặc hợp đồng. Kiểm tra chính sách về phạm vi truy cập và thẩm quyền phê duyệt; không suy rằng manager mới đương nhiên có quyền xem toàn bộ dữ liệu nhân sự của đơn vị cũ.
+When an employee switches to a manager in a different legal entity or department, certain data may be restricted by legal or contractual boundaries. Check policies on access scope and approval authority; do not assume a new manager automatically has rights to view all HR data from the previous unit.
 
-### 9.5. Một người có nhiều manager
+### 9.5. One Person with Multiple Managers
 
-Ma trận quản lý có thể gồm direct manager, project manager, dotted-line manager. Tùy ứng dụng, chỉ một quan hệ có thể được đồng bộ qua trường SCIM manager; các quan hệ khác cần schema hoặc dịch vụ chuyên biệt. Cần quyết định **loại quan hệ nào dùng cho loại phê duyệt nào**, tránh nhân bản cùng một thuộc tính cho mọi mục đích.
+Matrix management may involve a direct manager, project manager, and dotted-line manager. Depending on the app, only one relationship may sync via the SCIM manager field; others need specialized schemas or services. Decide **which relationship governs which approval type**, avoiding overloading a single attribute for every purpose.
 
-### 9.6. Tài khoản dịch vụ có owner liên quan manager
+### 9.6. Service Accounts Whose Owners Relate to a Manager
 
-Một Employee thay manager không tự động làm owner của các tài khoản dịch vụ thay đổi. Nếu quy trình vận hành yêu cầu manager phê duyệt quyền cho service account do Employee chịu trách nhiệm, cần cập nhật tuyến phê duyệt và rà soát quyền theo chính sách. Danh tính **workload** phải có owner ứng dụng/nhóm rõ ràng; không nhầm manager của người sở hữu với chủ thể kỹ thuật đã truy cập.
+An Employee changing managers does not automatically change service account ownership. If operational workflows require a manager to approve access for a service account owned by the Employee, update the approval path and review permissions per policy. **Workload** identities must have clear application/team owners; do not confuse the owner's manager with the technical subject accessing systems.
 
-## 10. Ví dụ xử lý sự kiện manager change
+## 10. Example Manager Change Event Processing
 
-Một thông điệp minh họa từ HRIS:
+An illustrative message from HRIS:
 
 ~~~json
 {
@@ -361,7 +361,7 @@ Một thông điệp minh họa từ HRIS:
 }
 ~~~
 
-Một luồng xử lý khái niệm:
+A conceptual processing flow:
 
 ~~~text
 onTrustedManagerChange(event):
@@ -402,86 +402,86 @@ onManagerChangeDue(subjectId, scheduledVersion):
     recordPerTargetOutcomesAndOpenFailures(relation)
 ~~~
 
-Đây là giả mã để giải thích luồng, không phải mã hoàn chỉnh. Khi triển khai thực tế cần cơ chế chống xử lý lặp ở mỗi ứng dụng, quy tắc thứ tự sự kiện, xử lý lỗi từng phần, chính sách quyền và chuyển giao workflow, retry an toàn và kiểm soát tác vụ chậm. **Một bước cập nhật thành công không chứng minh tất cả bước phụ thuộc đã hoàn tất**.
+This is pseudocode to explain the flow, not complete code. Production implementations require per-app deduplication, event ordering rules, partial failure handling, access and workflow handover policies, safe retries, and slow-task controls. **One successful update step does not prove all dependent steps finished.**
 
-### 10.1. Tính an toàn khi cập nhật nhiều hệ thống
+### 10.1. Safety When Updating Multiple Systems
 
-HRIS, IGA, IdP và SaaS thường **không cùng một giao dịch nguyên tử**. Vì vậy, có thể xảy ra:
+HRIS, IGA, IdP, and SaaS typically **do not share a single atomic transaction**. Thus, it is possible that:
 
-- IdP đã ghi manager mới nhưng SaaS chưa nhận được bản cập nhật SCIM.
-- SaaS đã gắn Bình làm manager, nhưng mục phê duyệt đang chờ vẫn nằm ở Mai.
-- Workflow đổi approver nhưng quyền xem dữ liệu của Mai còn hiệu lực.
-- IAM đã gửi lệnh thu hồi, song token/phiên ứng dụng vẫn cho phép truy cập.
+- The IdP recorded the new manager, yet SaaS has not received the SCIM update.
+- SaaS attached Binh as manager, yet pending approval items still sit with Mai.
+- The workflow switched approvers, yet Mai's data viewing permissions remain active.
+- IAM dispatched revocation commands, yet app tokens/sessions still permit access.
 
-Cần theo dõi **trạng thái từng mục tiêu**, retry đúng nghĩa, kiểm tra kết quả thực tế và tạo ngoại lệ có owner/hạn xử lý. Với hệ thống nhạy cảm, khi xuất hiện trạng thái không nhất quán cần có chính sách hạn chế truy cập tạm thời hoặc đường xử lý thủ công an toàn.
+Track **per-target state**, retry meaningfully, verify actual outcomes, and create exceptions with owners/SLAs. For sensitive systems, when inconsistent states arise, apply temporary access restriction policies or safe manual handling paths.
 
-## 11. Truy vết và kiểm toán thay đổi manager
+## 11. Traceability and Auditing of Manager Changes
 
-Một hồ sơ kiểm toán phải trả lời được: **Ai quản lý An ở một thời điểm cụ thể? Ai có quyền duyệt yêu cầu của An? Vì sao Mai còn hoặc không còn xem được dữ liệu An? Những hệ thống nào đã xác minh chuyển sang Bình?**
+An audit record must answer: **Who managed An at a given time? Who had authority to approve An's requests? Why could or couldn't Mai still view An's data? Which systems verified the switch to Binh?**
 
-### Những bằng chứng cần có
+### Required Evidence
 
-| Bằng chứng | Nội dung | Mục đích |
+| Evidence | Content | Purpose |
 | --- | --- | --- |
-| **Sự kiện nguồn** | ID sự kiện HRIS, subject/engagement, manager cũ/mới, ngày hiệu lực, record version. | Xác nhận căn cứ có thẩm quyền. |
-| **Xác minh danh tính** | Ánh xạ ID nguồn sang subjectId của employee và manager; kết quả kiểm tra chu trình. | Tránh liên kết nhầm người. |
-| **Quyết định chính sách** | Policy ID, version, quyền và workflow bị ảnh hưởng, ngoại lệ/phê duyệt. | Giải thích nguyên nhân thay đổi quyền/trách nhiệm. |
-| **Thực thi** | Tài khoản đích, request ID, lệnh SCIM/API, nhóm/role, người/tiến trình thực hiện. | Xác định hệ thống đã nhận lệnh gì. |
-| **Kết quả xác minh** | Manager đọc lại tại đích, quyền trước/sau, tuyến phê duyệt đang hoạt động. | Chứng minh các thay đổi có hiệu lực. |
-| **Xử lý lỗi và ngoại lệ** | Lỗi, người chịu trách nhiệm, số lần thử lại, hạn xử lý và trạng thái cuối. | Phát hiện và khép kín truy cập tồn dư. |
+| **Source event** | HRIS event ID, subject/engagement, old/new manager, effective date, record version. | Confirms authoritative basis. |
+| **Identity verification** | Source ID mapping to employee and manager `subjectId`; cycle check result. | Prevents misattributing people. |
+| **Policy decision** | Policy ID, version, affected permissions and workflows, exceptions/approvals. | Explains why permissions/responsibilities changed. |
+| **Execution** | Target account, request ID, SCIM/API commands, groups/roles, actor/process. | Identifies what commands systems received. |
+| **Verification result** | Readback manager at target, before/after permissions, active approval routing. | Proves changes took effect. |
+| **Error and exception handling** | Errors, accountable owner, retry count, deadline, final status. | Detects and closes residual access. |
 
-Nên liên kết các bước bằng \`traceId\` hoặc ID tương quan; nếu một ứng dụng không hỗ trợ ID xuyên hệ thống, lưu bảng đối chiếu giữa ID yêu cầu, tài khoản đích, thời điểm và phản hồi. Ghi **thời điểm xảy ra, thời điểm có hiệu lực và thời điểm xác minh** riêng biệt để dựng lại lịch sử.
+Link steps via `traceId` or correlation ID; if an app lacks cross-system IDs, store a cross-reference table of request ID, target account, timestamp, and response. Record **occurrence time, effective time, and verification time** separately to reconstruct history.
 
-Không lưu mật khẩu, mã MFA, access token, refresh token hay giấy tờ nhân sự vào log vận hành. Nhật ký phải có kiểm soát truy cập, khả năng chống sửa/xóa trái phép và thời hạn lưu theo chính sách bảo vệ dữ liệu. Đặc biệt, việc ghi “đã cập nhật manager” trong IdP **không đủ** để khẳng định quyền của manager cũ đã bị thu hồi ở mọi ứng dụng.
+Do not log passwords, MFA codes, access tokens, refresh tokens, or HR documents in operational logs. Logs must have access controls, tamper resistance against unauthorized modification/deletion, and retention periods aligned with data protection policies. In particular, logging "updated manager" in the IdP **does not suffice** to claim the previous manager's permissions were revoked across all apps.
 
-## 12. Tình huống tổng hợp: đổi manager giữa kỳ phê duyệt
+## 12. Comprehensive Scenario: Manager Change Mid-Approval Cycle
 
-**Bối cảnh:** An là nhân viên phòng Vận hành, trước ngày 01/12 báo cáo cho Mai. Theo HRIS, từ **08:00 ngày 01/12** An báo cáo cho Bình. Ứng dụng quản lý nhân sự cho phép manager xem một phần dữ liệu direct report; công cụ IGA dùng manager để định tuyến phê duyệt.
+**Context:** An works in Operations, reporting to Mai before 01/12. Per HRIS, starting **08:00 on 01/12** An reports to Binh. The HR management app allows managers to view a subset of direct-report data; the IGA tool uses manager for approval routing.
 
-| Thời điểm (giả định, giờ Việt Nam) | Sự kiện | Điều cần kiểm soát |
+| Time (hypothetical, Vietnam time) | Event | What Must Be Controlled |
 | --- | --- | --- |
-| **28/11 10:00** | An gửi yêu cầu truy cập báo cáo, đang chờ Mai duyệt. | Ghi người được chỉ định và phiên bản workflow. |
-| **30/11 16:00** | HRIS phát sự kiện manager mới là Bình, hiệu lực 01/12 08:00. | Lưu phiên bản chờ, chưa tự cấp quyền xem dữ liệu An cho Bình. |
-| **01/12 08:00** | IAM kích hoạt quan hệ mới. | Đổi tuyến yêu cầu mới, xử lý yêu cầu đang chờ theo chính sách. |
-| **01/12 08:02** | IdP cập nhật manager của An. | Chưa kết luận ứng dụng SaaS đã đồng bộ. |
-| **01/12 08:04** | SCIM tới ứng dụng HR trả lỗi tạm thời. | Mở trạng thái chưa xác nhận, retry và theo dõi quyền Mai còn có. |
-| **01/12 08:15** | Lần retry thành công; đối soát xác nhận Bình là manager và quyền dựa vào quan hệ cũ đã bị bỏ. | Đóng tác vụ sau khi kiểm tra trạng thái thực tế. |
+| **28/11 10:00** | An submits a report access request, awaiting Mai's approval. | Record designated approver and workflow version. |
+| **30/11 16:00** | HRIS emits event with new manager Binh, effective 01/12 08:00. | Store pending version; do not automatically grant Binh view rights to An's data yet. |
+| **01/12 08:00** | IAM activates the new relationship. | Re-route new requests; handle pending requests per policy. |
+| **01/12 08:02** | IdP updates An's manager. | Do not yet conclude SaaS apps are synced. |
+| **01/12 08:04** | SCIM call to HR app returns transient error. | Open unverified state, retry, and monitor permissions Mai still holds. |
+| **01/12 08:15** | Retry succeeds; reconciliation confirms Binh is manager and rights tied to the old relationship are gone. | Close task after checking actual state. |
 
-**Phân tích:**
+**Analysis:**
 
-1. **Yêu cầu ngày 28/11:** có thể chuyển sang Bình, giữ Mai hoặc gửi duyệt lại tùy chính sách. Nếu chính sách yêu cầu manager hiện tại, phải kiểm tra lại thẩm quyền lúc nhấn Approve, ngay cả khi giao diện cũ vẫn hiển thị Mai.
-2. **Quyền xem dữ liệu An:** nếu phát sinh hoàn toàn từ quan hệ direct report, sau chuyển đổi Mai không nên còn quyền đó; Bình chỉ được xem các trường được chính sách cho phép.
-3. **Độ trễ SCIM:** trong khoảng 08:04–08:15, không được coi sự kiện đã hoàn tất trên mọi đích. Có thể cần giảm quyền tạm thời theo rủi ro.
-4. **Kiểm toán:** phải có hồ sơ HRIS, thời điểm hiệu lực, trạng thái lệnh, kết quả đọc lại ở SaaS và quyết định xử lý yêu cầu đang chờ.
+1. **28/11 request:** may be transferred to Binh, kept with Mai, or sent for re-approval depending on policy. If policy mandates current manager, re-verify authority when Approve is clicked, even if the old UI still displays Mai.
+2. **Viewing An's data:** if derived entirely from direct-report status, post-transfer Mai should lose that right; Binh may view only policy-permitted fields.
+3. **SCIM delay:** between 08:04–08:15, do not treat the event as complete across all targets. Temporary risk-based access reduction may be needed.
+4. **Audit:** must include the HRIS record, effective time, command status, SaaS readback outcome, and disposition of pending requests.
 
-Nếu Mai vẫn xem được tài liệu của An vào ngày hôm sau, cần điều tra quyền cấp trực tiếp, nhóm cũ, ứng dụng cục bộ, ủy quyền chưa hết hạn hoặc phiên/token còn hiệu lực, không chỉ kiểm tra \`managerSubjectId\` trong IdP.
+If Mai can still view An's documents the next day, investigate direct grants, old groups, local apps, unexpired delegations, or active sessions/tokens, rather than checking only `managerSubjectId` in the IdP.
 
-## 13. Chỉ số đánh giá quy trình thay đổi manager
+## 13. Metrics for Evaluating Manager Change Processes
 
-| Chỉ số | Cách đo gợi ý | Ý nghĩa |
+| Metric | Suggested Measurement | Meaning |
 | --- | --- | --- |
-| **Tỷ lệ thay đổi manager xử lý đầy đủ** | Số sự kiện có quan hệ, tuyến phê duyệt và quyền liên quan được xác minh ở các hệ thống thuộc phạm vi ÷ tổng sự kiện. | Độ bao phủ của luồng Mover. |
-| **Độ trễ cập nhật manager** | Khoảng từ thời điểm có hiệu lực tại nguồn đến lúc xác minh giá trị tại từng đích; có thể theo P95/P99. | Nhận diện ứng dụng cập nhật chậm. |
-| **Số quyền còn tồn dư của manager cũ** | Quyền dựa vào quan hệ đã hết hiệu lực mà vẫn được xác nhận hoạt động. | Kiểm soát rủi ro xem dữ liệu trái phạm vi. |
-| **Tỷ lệ yêu cầu đang chờ được xử lý đúng chính sách** | Workflow có tuyến approver đúng, lưu dấu chuyển giao hoặc ngoại lệ ÷ tổng workflow bị ảnh hưởng. | Tránh phê duyệt bởi người đã mất thẩm quyền. |
-| **Tỷ lệ lỗi/ngoại lệ đồng bộ manager** | Tác vụ SCIM/API/workflow quá hạn hoặc chưa xác nhận ÷ tổng tác vụ cần xử lý. | Phát hiện lỗi tích hợp. |
-| **Số quan hệ không hợp lệ** | Manager không tồn tại, tự quản lý, chu trình hoặc manager đã hết hiệu lực. | Theo dõi chất lượng HRIS và mapping danh tính. |
-| **Tỷ lệ sự kiện có đủ audit trail** | Sự kiện có nguồn → kiểm tra → quyết định → thực thi → xác minh ÷ tổng sự kiện cần kiểm toán. | Bảo đảm khả năng giải trình. |
+| **Fully processed manager change rate** | Events where relationship, approval route, and related rights are verified in in-scope systems ÷ total events. | Coverage of the Mover flow. |
+| **Manager update latency** | Duration from source effective time to verified value at each target; e.g., P95/P99. | Identifies slow-syncing apps. |
+| **Old manager residual permission count** | Permissions based on expired relationships confirmed still active. | Controls out-of-scope data viewing risk. |
+| **Policy-compliant pending request rate** | Workflows with accurate approver routes, recorded transfers, or exceptions ÷ total affected workflows. | Prevents approvals by someone who lost authority. |
+| **Manager sync error/exception rate** | Overdue or unverified SCIM/API/workflow tasks ÷ total tasks requiring processing. | Surfaces integration defects. |
+| **Invalid relationship count** | Non-existent managers, self-management, cycles, or expired managers. | Monitors HRIS and identity mapping quality. |
+| **Events with complete audit trail rate** | Events having source → check → decision → execution → verification ÷ total auditable events. | Ensures accountability. |
 
-Ngưỡng đánh giá cần được thiết lập theo mức nhạy cảm của ứng dụng, tốc độ thay đổi tổ chức và chính sách doanh nghiệp. Chỉ số “API thành công” không thể thay thế chỉ số **quyền thực tế và workflow đã đúng**.
+Evaluation thresholds must align with application sensitivity, organizational change velocity, and enterprise policies. An "API success" metric cannot substitute for **verified actual permissions and workflows**.
 
-## 14. Checklist thiết kế xử lý manager change
+## 14. Manager Change Design Checklist
 
-1. Đã xác định **loại manager** nào được HRIS quản lý và loại nào thuộc dự án/ủy quyền chưa?
-2. Quan hệ manager có dùng **định danh ổn định**, gắn đúng Employee/engagement và lưu ngày hiệu lực không?
-3. Có kiểm tra manager tồn tại, trạng thái hợp lệ, tự quản lý, chu trình và ranh giới pháp nhân không?
-4. Sự kiện đến sớm/muộn/lặp hoặc đổi lại ngày hiệu lực có được xử lý bằng version và lịch kiểm tra lại không?
-5. Có xác định rõ quyền, dữ liệu cấp dưới, nhóm động, delegation và workflow phê duyệt nào **phụ thuộc quan hệ manager** không?
-6. Các yêu cầu phê duyệt/recertification đang chờ có quy tắc chuyển giao và kiểm tra lại thẩm quyền khi bấm Approve không?
-7. Thuộc tính manager ở IdP và SCIM có được ánh xạ đúng ID **manager tại hệ thống đích**, không dựa vào email hoặc tên hiển thị không?
-8. Có kiểm tra nhóm/quyền của manager cũ được thu hồi đúng phạm vi và manager mới không nhận quyền quá mức không?
-9. Có xử lý ứng dụng không hỗ trợ SCIM, token/phiên cũ, tài khoản cục bộ và lỗi đồng bộ từng phần không?
-10. Có phân biệt manager trực tiếp với owner của ứng dụng/tài khoản dịch vụ và người phê duyệt đặc quyền không?
-11. Có truy vết đầy đủ từ sự kiện HRIS đến quyết định, từng lệnh, quyền/workflow sau thay đổi và ngoại lệ chưa xử lý không?
+1. Have you defined which **manager types** are governed by HRIS and which belong to projects/delegations?
+2. Does the manager relationship use **stable identifiers**, bind to the right Employee/engagement, and store effective dates?
+3. Do you check manager existence, valid status, self-management, cycles, and legal entity boundaries?
+4. Are early/late/duplicate events or rescheduled effective dates handled via versioning and re-verification schedules?
+5. Have you clearly identified which permissions, direct-report data, dynamic groups, delegations, and approval workflows **depend on the manager relationship**?
+6. Do pending approval/recertification items have transfer rules and authority re-checks when Approve is clicked?
+7. Are manager attributes in the IdP and SCIM mapped to the **manager's ID at the target system**, rather than email or display name?
+8. Do you verify that the old manager's groups/permissions are scoped-revoked and the new manager does not receive excessive privileges?
+9. Do you handle apps lacking SCIM, stale tokens/sessions, local accounts, and partial sync failures?
+10. Do you distinguish direct managers from application/service account owners and privileged approvers?
+11. Is there full traceability from HRIS event to decision, every command, post-change permissions/workflows, and unresolved exceptions?
 
-**Ghi nhớ:** Thay đổi manager trong **Mover lifecycle** là cập nhật một **quan hệ có hiệu lực theo thời gian** giữa danh tính nhân viên và người quản lý, từ đó có thể phát sinh thay đổi về tuyến phê duyệt, phạm vi dữ liệu và quyền. IAM phải xác minh đúng chủ thể, đồng bộ IdP/ứng dụng, kiểm tra RBAC/ABAC và workflow, rồi **đối soát quyền thực tế** để tránh manager cũ giữ truy cập tồn dư. Mọi thay đổi cần có nguồn gốc, thời điểm và bằng chứng kiểm toán rõ ràng.
+**Key takeaway:** Manager change in the **Mover lifecycle** updates a **time-effective relationship** between an employee identity and a manager, which can trigger changes in approval routing, data scopes, and permissions. IAM must verify the exact subject, synchronize the IdP/applications, inspect RBAC/ABAC and workflows, and **reconcile actual permissions** to prevent the old manager from retaining residual access. Every change requires clear origin, timing, and audit evidence.

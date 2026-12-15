@@ -1,25 +1,25 @@
-# Parameterized XPath: truyền giá trị qua biến thay vì ghép cú pháp truy vấn
+# Parameterized XPath: Passing Values via Variables Instead of Concatenating Query Syntax
 
-> **Chương:** XPath và XQuery  
+> **Chapter:** XPath and XQuery  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Trọng tâm:** Viết biểu thức XPath cố định, bind dữ liệu không tin cậy vào biến/tham số bằng API của XPath engine; bảo vệ thêm parser XML, quyền truy cập, namespace và những điểm dùng dữ liệu phía sau.
+> **Focus:** Write fixed XPath expressions and bind untrusted data to variables/parameters using the XPath engine's API; additionally protect the XML parser, access permissions, namespaces, and downstream data consumers.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Mô tả XPath injection xảy ra khi **giá trị không tin cậy bị nối thành nguồn XPath**, và cách nó khác với XML External Entity (XXE).
-2. Giải thích vì sao **variable binding/parameterized XPath** giữ nguyên cấu trúc truy vấn, kể cả giá trị chứa dấu nháy, toán tử hoặc dấu ngoặc.
-3. Viết truy vấn an toàn bằng **Python lxml với XPath variables** và **Java JAXP với `XPathVariableResolver`**.
-4. Biết xử lý trường hợp engine không hỗ trợ biến, trường hợp cần tên phần tử/thuộc tính động, và phân biệt **XPath 1.0** với **XPath 2.0/3.x, XQuery**.
-5. Kiểm tra quyền, namespace, kiểu dữ liệu, XML parser, tài nguyên ngoài và số lượng node trước khi sử dụng kết quả.
-6. Thiết kế kiểm thử về injection, truy vấn sai kiểu, phạm vi tenant, đầu vào Unicode và các bước xử lý XML kế tiếp.
+1. Describe how XPath injection occurs when **untrusted values are concatenated into XPath source**, and how it differs from XML External Entity (XXE).
+2. Explain why **variable binding / parameterized XPath** preserves query structure, even when values contain quotes, operators, or brackets.
+3. Write safe queries using **Python lxml with XPath variables** and **Java JAXP with `XPathVariableResolver`**.
+4. Handle cases where the engine lacks variable support or requires dynamic element/attribute names, and distinguish **XPath 1.0** from **XPath 2.0/3.x and XQuery**.
+5. Verify permissions, namespaces, data types, the XML parser, external resources, and node counts before using results.
+6. Design tests for injection, mistyped inputs, tenant scope, Unicode inputs, and subsequent XML processing steps.
 
-## 1. XPath là gì và giá trị nào thường động?
+## 1. What is XPath and which values are typically dynamic?
 
-**XPath (XML Path Language)** là ngôn ngữ chọn node hoặc tính biểu thức trên một tài liệu XML. XPath được sử dụng với XML trong DOM, cấu hình, SOAP, XML database, xử lý tài liệu và nhiều ứng dụng tích hợp.
+**XPath (XML Path Language)** is a language for selecting nodes or evaluating expressions over an XML document. XPath is used with XML in DOM trees, configuration files, SOAP, XML databases, document processing, and many integration applications.
 
-Ví dụ tài liệu:
+Example document:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -33,111 +33,111 @@ Ví dụ tài liệu:
 </directory>
 ```
 
-Nếu cần lấy người dùng có `uid` bằng `mai`, ứng dụng có thể dùng một biểu thức XPath:
+To retrieve the user whose `uid` equals `mai`, an application might use an XPath expression:
 
 ```xpath
 /directory/user[@uid='mai']
 ```
 
-Các thành phần khác nhau về vai trò:
+Its parts have distinct roles:
 
-- `/directory/user` là **đường dẫn/cấu trúc** mà ứng dụng chọn.
-- `@uid` là tên thuộc tính cố định.
-- `=` và dấu ngoặc `[ ... ]` là cú pháp điều kiện XPath.
-- `'mai'` là **literal value** trong biểu thức.
+- `/directory/user` is the **path/structure** chosen by the application.
+- `@uid` is a fixed attribute name.
+- `=` and the brackets `[ ... ]` are XPath condition syntax.
+- `'mai'` is a **literal value** inside the expression.
 
-Với ứng dụng thực, người dùng có thể nhập một `uid` khác. Nhu cầu chính đáng là **thay giá trị so sánh**, không phải cho phép họ đổi phần đường dẫn, predicate hoặc operator.
+In a real application, users may supply a different `uid`. The legitimate requirement is **changing the comparison value**, not letting callers alter the path, predicate, or operators.
 
-**Parameterized XPath** giải quyết đúng ranh giới đó: biểu thức chứa **biến XPath** và giá trị được cung cấp riêng qua API, ví dụ:
+**Parameterized XPath** enforces that exact boundary: the expression contains an **XPath variable** whose value is supplied separately via an API, for example:
 
 ```xpath
 /directory/user[@uid = $wantedUid]
 ```
 
-`$wantedUid` là một **variable reference trong ngôn ngữ XPath**, không phải chuỗi được thay thủ công bằng phép nối. Khi engine hỗ trợ bind biến, input được chuyển thành một **giá trị được định kiểu** cho biểu thức đã biên dịch.
+`$wantedUid` is a **variable reference in the XPath language**, not a string manually substituted via concatenation. When the engine supports variable binding, the input is passed as a **typed value** to the compiled expression.
 
-## 2. XPath injection xảy ra ở đâu?
+## 2. Where does XPath injection occur?
 
-### 2.1. Mẫu nối chuỗi nguy hiểm
+### 2.1. Dangerous string concatenation pattern
 
 ```python
-# KHÔNG AN TOÀN: raw_uid đến từ request hoặc nguồn bên ngoài.
+# UNSAFE: raw_uid comes from a request or external source.
 expression = "/directory/user[@uid='" + raw_uid + "']"
 matches = root.xpath(expression)
 ```
 
-Nếu `raw_uid` chứa ký tự có ý nghĩa với XPath, nó có thể phá ranh giới của string literal ban đầu.
+If `raw_uid` contains characters meaningful to XPath, it can break out of the original string literal boundary.
 
-Một ví dụ ngắn trong tài liệu kiểm thử được phép:
+A short example in an authorized test environment:
 
 ```text
-raw_uid:        ' or '1'='1
-XPath tạo ra:   /directory/user[@uid='' or '1'='1']
+raw_uid:           ' or '1'='1
+Generated XPath:   /directory/user[@uid='' or '1'='1']
 ```
 
-Biểu thức mới chứa điều kiện OR luôn đúng trong XPath 1.0, vì phép so sánh hai string literal `'1'='1'` là true. Khi áp dụng lên tài liệu mẫu, nó có thể chọn nhiều `user` thay vì chỉ một UID cụ thể.
+The new expression contains an OR condition that is always true in XPath 1.0, because comparing two identical string literals `'1'='1'` evaluates to true. Applied to the sample document, it can select multiple `user` nodes rather than one specific UID.
 
-**Lưu ý:** khả năng bị khai thác thực tế còn phụ thuộc cú pháp nối quanh input, engine XPath, dữ liệu, quyền và cách ứng dụng dùng node trả về. Đây là ví dụ giải thích nguyên nhân, không phải chứng minh rằng một payload duy nhất hoạt động ở mọi ứng dụng.
+**Note:** Real-world exploitability also depends on the surrounding concatenation syntax, XPath engine, data, permissions, and how the application uses returned nodes. This example explains the root cause; it does not prove that a single payload works across all applications.
 
-### 2.2. Tại sao lỗi có thể nghiêm trọng?
+### 2.2. Why can the flaw be severe?
 
-Nếu kết quả XPath được dùng để:
+If XPath results are used to:
 
-- Quyết định người dùng nào được đăng nhập.
-- Chọn bản ghi XML đại diện cho đơn hàng, tài khoản hoặc chứng từ.
-- Trích xuất field để ghi lại vào hệ thống khác.
-- Kiểm tra một điều kiện phân quyền.
-- Tính tổng số node/giá trị trong tài liệu nhạy cảm.
+- Decide which user is logged in.
+- Select an XML record representing an order, account, or document.
+- Extract fields to write into another system.
+- Evaluate an authorization check.
+- Count nodes or compute values in a sensitive document.
 
-…thì một biểu thức bị sửa có thể dẫn đến **đọc sai node, bỏ qua điều kiện dự kiến, lộ dữ liệu hoặc xử lý sai quyền**.
+...then a modified expression can lead to **reading the wrong node, bypassing intended conditions, exposing data, or mishandling permissions**.
 
-Một ứng dụng đặc biệt nguy hiểm nếu làm như sau: “Nếu XPath tìm thấy ít nhất một node thì coi người gửi đã được xác thực”. Tìm thấy một entry XML không tương đương xác minh danh tính, mật khẩu, chứng thư hay token của người gọi.
+An application is especially dangerous if it acts on: "If XPath finds at least one node, treat the sender as authenticated." Finding an XML entry is not equivalent to verifying the caller's identity, password, certificate, or token.
 
-### 2.3. XPath injection khác XXE
+### 2.3. XPath injection differs from XXE
 
-| Chủ đề | Điểm bị ảnh hưởng | Phòng vệ chính |
+| Topic | Affected Point | Primary Defense |
 |---|---|---|
-| **XPath injection** | Biểu thức truy vấn được dựng từ input | Bind biến XPath, biểu thức cố định, allowlist cấu trúc. |
-| **XXE/entity expansion** | XML parser khi đọc tài liệu và giải quyết DTD/entity | Khóa DTD, external entity, tải tài nguyên ngoài, đặt giới hạn. |
-| **XQuery injection** | Nguồn XQuery hoặc biểu thức XQuery động | Bind external variable; không ghép source XQuery. |
-| **XSLT injection/unsafe transform** | Stylesheet/source hoặc extension/tài nguyên ngoài | Không tin stylesheet bên ngoài, hạn chế extension và quyền. |
-| **Authorization** | Quyết định ai được dùng hoặc sửa node nào | Xác thực chủ thể và kiểm tra quyền theo tài nguyên. |
+| **XPath injection** | Query expression built from input | XPath variable binding, fixed expressions, structural allowlists. |
+| **XXE / entity expansion** | XML parser reading a document and resolving DTDs/entities | Disable DTDs, external entities, external resource loading; enforce limits. |
+| **XQuery injection** | XQuery source or dynamic XQuery expressions | Bind external variables; never concatenate XQuery source. |
+| **XSLT injection / unsafe transform** | Stylesheet/source or extensions/external resources | Do not trust external stylesheets; restrict extensions and privileges. |
+| **Authorization** | Deciding who may access or modify which node | Authenticate principal and enforce resource-level permissions. |
 
-Một truy vấn XPath đã bind giá trị **không tự làm an toàn file XML được parse**, và một XML parser đã khóa XXE **không tự làm an toàn phép nối chuỗi XPath**. Cần xử lý cả hai ranh giới.
+An XPath query with bound variables **does not make the parsed XML file safe**, and an XXE-hardened XML parser **does not make XPath string concatenation safe**. Both boundaries must be addressed.
 
-## 3. Nguyên tắc cốt lõi của parameterized XPath
+## 3. Core principle of parameterized XPath
 
-Hãy so sánh hai luồng:
+Compare the two flows:
 
 ```mermaid
 flowchart TD
-  U["uid từ request"] --> V["Parse + validate theo hợp đồng"]
-  V --> Q{"Xây XPath bằng cách nào?"}
-  Q -->|Nối chuỗi uid| T["uid trở thành text trong nguồn XPath"]
-  T --> I["Nguy cơ XPath injection"]
-  Q -->|Bind biến| F["Nguồn XPath do ứng dụng định nghĩa"]
-  V --> P["Giá trị bind có kiểu"]
+  U["uid from request"] --> V["Parse + validate against contract"]
+  V --> Q{"How is XPath constructed?"}
+  Q -->|Concatenate uid| T["uid becomes text inside XPath source"]
+  T --> I["Risk of XPath injection"]
+  Q -->|Bind variable| F["Application-defined XPath source"]
+  V --> P["Typed bound value"]
   F --> E["XPath evaluator"]
   P --> E
-  E --> R["Node/result theo expression cố định"]
-  R --> A["Kiểm tra quyền và sử dụng an toàn"]
+  E --> R["Nodes/result from fixed expression"]
+  R --> A["Check permissions and use safely"]
 ```
 
-**Bất biến cần có:** thay `uid` từ `mai` sang `O'Neil`, `"team (blue)"` hoặc một chuỗi giống cú pháp XPath **không làm thay đổi parse tree của biểu thức**. Chỉ giá trị mà biểu thức so sánh thay đổi.
+**Required invariant:** Changing `uid` from `mai` to `O'Neil`, `"team (blue)"`, or a string resembling XPath syntax **does not change the expression's parse tree**. Only the value compared by the expression changes.
 
-Tương tự prepared statements ở SQL:
+Similar to prepared statements in SQL:
 
-- Phần **cú pháp/đường dẫn/predicate** do application định nghĩa.
-- Phần **giá trị bên ngoài** được bind qua API có hợp đồng rõ.
-- Tên thuộc tính, namespace, axis, tên hàm hoặc cả một biểu thức không được xem là giá trị scalar có thể thay thế bằng bind parameter.
+- The **syntax/path/predicate** is defined by the application.
+- **External values** are bound via an API with a clear contract.
+- Attribute names, namespaces, axes, function names, or entire expressions cannot be treated as scalar values and substituted via bind parameters.
 
-Một số engine cung cấp API bind biến trực tiếp, số khác chỉ hỗ trợ subset XPath hoặc hàm evaluate nhận nguyên biểu thức. **Không nên giả định mọi thư viện gọi là XPath đều có parameter binding.**
+Some engines provide direct variable-binding APIs, while others only support an XPath subset or an evaluate function accepting raw expressions. **Do not assume every library labeled XPath supports parameter binding.**
 
-## 4. Python lxml: XPath variables trong biểu thức cố định
+## 4. Python lxml: XPath variables in fixed expressions
 
-Thư viện `lxml.etree` hỗ trợ compiled XPath và truyền các biến bằng keyword arguments lúc đánh giá biểu thức.
+The `lxml.etree` library supports compiled XPath expressions and passing variables as keyword arguments during evaluation.
 
-Giả sử tài liệu XML **đã được parse an toàn** và ứng dụng cần tìm một entry có UID bằng giá trị request, thuộc tenant mà người gọi có quyền.
+Assume the XML document **has already been safely parsed** and the application needs to locate an entry whose UID matches the request value within the caller's authorized tenant.
 
 ```python
 from lxml import etree
@@ -163,24 +163,24 @@ def select_user(root, raw_uid: object, verified_tenant: str):
         tenant=verified_tenant,
     )
 
-    # Không tùy ý lấy node đầu nếu hợp đồng yêu cầu duy nhất một UID.
+    # Do not arbitrarily pick the first node if the contract expects a unique UID.
     if len(matches) != 1:
         return None
 
     return matches[0]
 ```
 
-### Tại sao an toàn hơn nối chuỗi?
+### Why is this safer than concatenation?
 
-1. `FIND_USER` là **biểu thức cố định** được ứng dụng biên dịch. Input không đi vào source của biểu thức.
-2. `wanted_uid=raw_uid` truyền một giá trị biến XPath; dấu nháy hoặc các ký tự khác trong UID không đóng/mở literal của biểu thức.
-3. `tenant` cũng là biến, nhưng giá trị phải đến từ **ngữ cảnh đã được xác minh**, không tự lấy từ request body của người dùng.
-4. `@active = 'true'` là quy tắc do server chọn, không phải một lựa chọn tùy ý của client.
-5. Trường hợp kết quả không có node hoặc nhiều node được xử lý rõ; không mặc định “có một kết quả bất kỳ là đúng danh tính”.
+1. `FIND_USER` is a **fixed expression** compiled by the application. Input never enters the expression source.
+2. `wanted_uid=raw_uid` passes an XPath variable value; quotes or other characters in the UID cannot open or close expression literals.
+3. `tenant` is also a variable, but its value must originate from a **verified context**, not blindly from the user's request body.
+4. `@active = 'true'` is a server-chosen rule, not an arbitrary client option.
+5. Zero or multiple matching nodes are handled explicitly; it never assumes "any match proves identity."
 
-**Giới hạn:** điều kiện tenant trong một XML document chỉ có giá trị bảo vệ nếu thuộc tính tenant của XML là dữ liệu đáng tin trong mô hình hệ thống. Nếu client được tự tạo file XML và gắn `tenant="t-a"`, điều kiện XPath đó không thay server-side authorization trên đối tượng thật.
+**Limitation:** A tenant check inside an XML document is only protective if the XML `tenant` attribute is trusted data in the system model. If a client can author the XML file itself and set `tenant="t-a"`, that XPath condition does not replace server-side authorization on real objects.
 
-### 4.1. Kiểm thử với dữ liệu có dấu nháy
+### 4.1. Testing with quoted data
 
 ```python
 xml = b"""
@@ -190,16 +190,16 @@ xml = b"""
 </directory>
 """
 
-# Mã minh họa cục bộ; với XML không tin cậy dùng parser bảo vệ ở mục 8.
+# Local illustration; for untrusted XML use the hardened parser in Section 8.
 root = etree.fromstring(xml)
 
 assert len(FIND_USER(root, wanted_uid="O'Neil", tenant="t-a")) == 1
 assert len(FIND_USER(root, wanted_uid="' or '1'='1", tenant="t-a")) == 0
 ```
 
-Cùng một XPath source được dùng cho cả hai giá trị. Chuỗi trông giống mảnh biểu thức trong tham số thứ hai chỉ được so sánh như **string**, không thay phép so sánh thành OR.
+The exact same XPath source is used for both values. The expression-like string in the second test is compared strictly as a **string**, without changing the comparison into an OR condition.
 
-### 4.2. Dùng root.xpath với biến
+### 4.2. Using `root.xpath` with variables
 
 ```python
 matches = root.xpath(
@@ -208,15 +208,15 @@ matches = root.xpath(
 )
 ```
 
-Đây cũng là cách dùng biến hợp lệ trong `lxml`. Với biểu thức được sử dụng lặp lại, compiled `etree.XPath` có thể giúp code rõ ràng, giảm nguy cơ mỗi nhánh tự xây chuỗi query theo cách khác nhau.
+This is also valid variable usage in `lxml`. For repeatedly executed expressions, precompiled `etree.XPath` objects improve clarity and reduce the chance of different branches building query strings inconsistently.
 
-**Không áp dụng nguyên văn tham số keyword cho thư viện khác**: `xml.etree.ElementTree` chuẩn của Python chỉ hỗ trợ một tập con XPath và không cung cấp cùng API biến như lxml. Nếu chọn engine khác, cần xác nhận khả năng bind biến theo tài liệu chính thức của engine đó.
+**Do not carry these keyword arguments over verbatim to other libraries**: Python's standard `xml.etree.ElementTree` supports only an XPath subset and does not offer the same variable API as `lxml`. When choosing another engine, verify its variable-binding capabilities in its official documentation.
 
 ## 5. Java JAXP: `XPathVariableResolver`
 
-Trong Java, API `javax.xml.xpath` hỗ trợ **`XPathVariableResolver`**. Thay vì đưa raw input vào nguồn expression, ứng dụng khai báo biến trong XPath rồi định nghĩa cách resolve biến khi đánh giá.
+In Java, the `javax.xml.xpath` API supports **`XPathVariableResolver`**. Rather than placing raw input into expression source, the application declares variables in the XPath expression and defines how to resolve them at evaluation time.
 
-### 5.1. Mã Java minh họa đầy đủ
+### 5.1. Complete Java illustrative code
 
 ```java
 import java.util.Map;
@@ -251,7 +251,7 @@ public final class SafeXPathSearch {
 
         XPath xpath = XPathFactory.newInstance().newXPath();
 
-        // Biến chỉ lấy từ map do code định nghĩa.
+        // Variables are fetched solely from the code-defined map.
         xpath.setXPathVariableResolver(name -> {
             Object value = values.get(name);
             if (value == null) {
@@ -276,79 +276,79 @@ public final class SafeXPathSearch {
 }
 ```
 
-Ở đây, `new QName("wantedUid")` là tên biến XPath không có namespace. Với biểu thức sử dụng prefix/namespaced variables, tên biến và namespace resolver phải được định nghĩa tương ứng. `uid` được trả về dưới dạng Java `String` để XPath engine sử dụng như **giá trị string**.
+Here, `new QName("wantedUid")` denotes an unnamespaced XPath variable name. For expressions using prefixed/namespaced variables, variable names and namespace resolvers must be configured accordingly. `uid` is returned as a Java `String` so the XPath engine treats it as a **string value**.
 
-**Lưu ý về vòng đời:** `XPath`, variable resolver, compiled expression và DOM có thể có trạng thái hoặc điều kiện thread safety phụ thuộc implementation. Không dùng chung một instance có resolver thay đổi qua nhiều request/thread nếu không có bảo đảm thread-safe rõ ràng; mẫu trên tạo phạm vi riêng cho mỗi lượt gọi.
+**Lifecycle note:** `XPath`, variable resolvers, compiled expressions, and DOM objects may hold state or have implementation-dependent thread-safety constraints. Do not share an instance with a mutable resolver across requests/threads without explicit thread-safety guarantees; the pattern above scopes them per invocation.
 
-### 5.2. Vì sao không tự thay `$wantedUid` trong string?
+### 5.2. Why not manually replace `$wantedUid` in a string?
 
-Sai lầm phổ biến:
+Common mistakes:
 
 ```java
-// KHÔNG AN TOÀN: đây là thay text thủ công, không phải bind.
+// UNSAFE: manual text substitution, not binding.
 String expression =
     "/directory/user[@uid='" + requestUid + "']";
 ```
 
-Hoặc:
+Or:
 
 ```java
-// Sai ý tưởng: dùng String.replace rồi gọi compile.
+// Wrong approach: calling String.replace before compile.
 String expression = TEMPLATE.replace(
     "$wantedUid", requestUid
 );
 ```
 
-Trong hai trường hợp, `requestUid` trở thành **nguồn biểu thức XPath** trước khi engine parse. API parameterization yêu cầu có **variable reference vẫn hiện diện trong expression** và resolver cung cấp giá trị ở bước evaluation.
+In both cases, `requestUid` becomes **part of the XPath expression source** before the engine parses it. API parameterization requires the **variable reference to remain in the expression** while the resolver supplies its value during evaluation.
 
-### 5.3. Kết quả nhiều node, kiểu dữ liệu và quyền
+### 5.3. Multi-node results, data types, and permissions
 
-JAXP `XPathConstants.NODESET` trả tập node, còn `XPathConstants.STRING`, `NUMBER`, `BOOLEAN` cho những kiểu kết quả khác. Chọn kiểu trả về phù hợp thay vì ép string tùy tiện.
+JAXP `XPathConstants.NODESET` returns a set of nodes, whereas `XPathConstants.STRING`, `NUMBER`, and `BOOLEAN` produce other result types. Choose the appropriate return type instead of coercing arbitrarily to string.
 
-Nếu nghiệp vụ mong đúng một user, hãy kiểm tra `NodeList.getLength() == 1`. XPath chọn node chỉ xác định **node nào khớp biểu thức**, không chứng minh người gọi có quyền đăng nhập, xem thuộc tính nhạy cảm hay cập nhật entity tương ứng.
+If business logic expects exactly one user, check `NodeList.getLength() == 1`. Node selection in XPath only determines **which nodes match the expression**; it does not prove the caller is authorized to log in, read sensitive attributes, or update the corresponding entity.
 
-## 6. XPath 1.0: biến không chỉ dùng cho chuỗi
+## 6. XPath 1.0: variables are not just for strings
 
-XPath 1.0 có các kiểu dữ liệu cốt lõi: **node-set, boolean, number và string**. Khi engine hỗ trợ bind biến, giá trị biến được dùng theo quy tắc chuyển kiểu của ngôn ngữ.
+XPath 1.0 has four core data types: **node-set, boolean, number, and string**. When an engine supports variable binding, variable values are used according to the language's type conversion rules.
 
-Ví dụ:
+Example:
 
 ```xpath
 /directory/user[@age >= $minimumAge]
 ```
 
-Biến `$minimumAge` cần được kiểm tra là số phù hợp trước khi bind. Nếu frontend gửi `"18"` là string nhưng backend mong number, cần parse/chuyển đổi rõ ràng tại boundary, tránh ngộ nhận rằng mọi engine chuyển kiểu giống hệt nhau.
+`$minimumAge` must be validated as an appropriate number before binding. If the frontend sends `"18"` as a string while the backend expects a number, parse and convert explicitly at the boundary rather than assuming all engines perform identical implicit conversions.
 
-Một số điều cần chú ý:
+Key points to watch:
 
-- XPath 1.0 dùng số kiểu double; các bài toán ID lớn hoặc tiền tệ có thể gặp vấn đề độ chính xác nếu xử lý như số floating point.
-- So sánh node-set với scalar có ngữ nghĩa khác so sánh hai scalar; cần hiểu biểu thức thực sự làm gì, không chỉ quan sát vài kết quả test.
-- Dấu `=` trong XPath 1.0 có ngữ nghĩa so sánh theo loại giá trị; không tự suy ra đây là phép so sánh chuỗi case-insensitive.
-- Giới hạn số node, độ sâu, thời gian và dữ liệu được phép đọc vẫn quan trọng dù không có injection.
+- XPath 1.0 represents numbers as IEEE double-precision floats; large IDs or currency values can suffer precision loss if handled as floating-point numbers.
+- Comparing a node-set with a scalar has different semantics from comparing two scalars; understand what the expression actually evaluates rather than relying on a few test outputs.
+- The `=` operator in XPath 1.0 compares according to operand types; do not assume it performs case-insensitive string comparison.
+- Limits on node count, depth, time, and readable data remain important even without injection.
 
-### Ví dụ Boolean filter cố định
+### Fixed Boolean filter example
 
 ```xpath
 count(/directory/user[@active = 'true' and @tenant = $tenant]) > 0
 ```
 
-Ứng dụng có thể bind `$tenant` làm string, nhưng kết quả `true` chỉ thể hiện có node phù hợp **trong tài liệu đó**. Nó không thay việc xác thực người dùng; nếu XML là file do bên ngoài gửi, đối phương có thể tự tạo dữ liệu khiến count dương.
+The application can bind `$tenant` as a string, yet a `true` result only indicates that a matching node exists **in that document**. It does not replace user authentication; if the XML is externally supplied, an adversary could craft data making the count positive.
 
-## 7. Tên phần tử, thuộc tính và cấu trúc XPath động
+## 7. Element names, attributes, and dynamic XPath structure
 
-**Variable binding chủ yếu bảo vệ các vị trí giá trị**, không cho phép biến tự động thay tên node, axis, predicate hoặc operator trong nguồn XPath.
+**Variable binding primarily protects value positions**; variables cannot automatically substitute node names, axes, predicates, or operators in XPath source.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```python
-# KHÔNG AN TOÀN: field/path do client điều khiển trở thành XPath.
+# UNSAFE: client-controlled field/path becomes XPath syntax.
 expression = "/directory/user[@" + requested_field + "=$value]"
 matches = root.xpath(expression, value=raw_value)
 ```
 
-Dù `raw_value` đã được bind, `requested_field` vẫn trực tiếp ảnh hưởng cấu trúc XPath. Tùy tên field và cách ghép, đây có thể là injection hoặc ít nhất là quyền truy vấn field không được phép.
+Even though `raw_value` is bound, `requested_field` directly influences the XPath structure. Depending on the field name and concatenation context, this enables injection or at least unauthorized field querying.
 
-### Giải pháp: chọn giữa các biểu thức cố định
+### Solution: select among fixed expressions
 
 ```python
 from lxml import etree
@@ -367,13 +367,13 @@ def search(root, raw_field: object, raw_value: object):
     return LOOKUP[raw_field](root, needle=raw_value)
 ```
 
-`raw_field` chỉ chọn một key trong allowlist. Cả hai XPath expression được định nghĩa sẵn. Cách này đặc biệt phù hợp nếu số loại tra cứu ít và cấu trúc dữ liệu cố định.
+`raw_field` only selects a key from an allowlist. Both XPath expressions are predefined. This approach fits especially well when lookup types are few and the data structure is fixed.
 
-Một lựa chọn khác là API duyệt XML/DOM hoặc builder tạo expression từ **các node cấu trúc đã kiểm tra**, nhưng phải chứng minh builder xử lý tên/namespace và dữ liệu đúng ngữ cảnh. Không tự ghép một expression phức tạp từ các mảnh tùy ý của client.
+Another option is traversing the XML/DOM via APIs or using a builder that constructs expressions from **validated structural nodes**, provided the builder handles names/namespaces and data safely in context. Never assemble complex expressions from arbitrary client fragments.
 
-### 7.1. Chú ý namespace
+### 7.1. Watch out for namespaces
 
-Trong XML, namespace URI mới là phần quan trọng của tên phần tử, không phải prefix xuất hiện trong tài liệu. Ví dụ:
+In XML, the namespace URI—not the prefix appearing in the document—identifies an element's namespace. Example:
 
 ```xml
 <d:directory xmlns:d="urn:example:directory">
@@ -381,7 +381,7 @@ Trong XML, namespace URI mới là phần quan trọng của tên phần tử, k
 </d:directory>
 ```
 
-Dùng lxml với namespace mapping do ứng dụng quyết định:
+Using `lxml` with an application-controlled namespace mapping:
 
 ```python
 from lxml import etree
@@ -395,15 +395,15 @@ lookup = etree.XPath(
 matches = lookup(root, wanted_uid="mai")
 ```
 
-`uid` trong ví dụ là **attribute không có namespace**. Với XML default namespace, namespace mặc định áp dụng cho **tên phần tử**, không tự áp dụng cho attribute không có prefix. Kiểm tra chính xác schema và namespace URI của tài liệu.
+In this example, `uid` is an **unnamespaced attribute**. With an XML default namespace, the default namespace applies to **element names**, not automatically to unprefixed attributes. Verify the exact schema and namespace URIs of the document.
 
-Nếu client tự chọn prefix, namespace URI hoặc sử dụng `local-name()` để bỏ qua namespace một cách tùy tiện, ứng dụng có thể match sai phần tử trong những tài liệu có nhiều namespace. Namespace mapping trong biểu thức phải do code/schema đáng tin cậy xác định.
+If a client can pick arbitrary prefixes or namespace URIs, or if code uses `local-name()` indiscriminately to bypass namespaces, the application may match unintended elements in multi-namespace documents. Namespace mappings in expressions must come from trusted code/schemas.
 
-## 8. XML parser phải an toàn trước khi XPath được đánh giá
+## 8. The XML parser must be safe before XPath evaluation
 
-Parameterized XPath xử lý **biểu thức truy vấn**. Nếu tài liệu XML đến từ nguồn không tin cậy, parser lại là một ranh giới độc lập với nguy cơ **XXE, DTD, entity expansion, XInclude và DoS**.
+Parameterized XPath secures **the query expression**. If the XML document comes from an untrusted source, the parser itself is a separate boundary facing **XXE, DTD, entity expansion, XInclude, and DoS** risks.
 
-### 8.1. Python lxml: parser hạn chế tính năng
+### 8.1. Python lxml: restricting parser features
 
 ```python
 from lxml import etree
@@ -425,25 +425,25 @@ def parse_untrusted_directory(raw_xml: bytes):
 
     root = etree.fromstring(raw_xml, parser=parser)
 
-    # Chính sách ứng dụng: hoàn toàn không nhận DOCTYPE.
+    # Application policy: completely reject DOCTYPE.
     if root.getroottree().docinfo.doctype:
         raise ValueError("DOCTYPE is not allowed")
 
     return root
 ```
 
-**Phạm vi bảo vệ cần hiểu đúng:**
+**Scope of protection to understand accurately:**
 
-- `resolve_entities=False` tránh parser tự thay entity reference thành nội dung đã mở rộng theo cách gây nguy hiểm.
-- `load_dtd=False` không chủ động tải DTD; `no_network=True` hạn chế truy cập mạng từ parser.
-- **Chỉ `no_network=True` không phải cơ chế ngăn mọi truy cập file cục bộ.** Các cài đặt phải được dùng cùng nhau và kiểm thử trên phiên bản thư viện thực tế.
-- `huge_tree=False` tránh bật chế độ nới lỏng một số giới hạn bảo vệ parser.
-- Đoạn code từ chối DOCTYPE sau khi parse bằng parser đã cấu hình hạn chế; nếu cần một chính sách bắt buộc từ chối trước parse với nhiều định dạng, cần thiết kế cơ chế kiểm tra chắc chắn của thư viện hoặc một parser/API có chế độ chặn DTD ngay tại thời điểm parse.
-- Giới hạn byte trước `fromstring` chỉ có ý nghĩa khi tầng nhận request cũng giới hạn **trong lúc đọc**, không nạp file rất lớn vào RAM rồi mới kiểm tra.
+- `resolve_entities=False` prevents the parser from automatically substituting entity references with expanded content in dangerous ways.
+- `load_dtd=False` avoids proactively loading DTDs; `no_network=True` restricts network access from the parser.
+- **`no_network=True` alone does not block all local file access.** Settings must be combined and tested on the actual library version in use.
+- `huge_tree=False` avoids relaxing built-in parser safety limits.
+- The code above rejects `DOCTYPE` after parsing with a restricted parser; if policy requires rejecting DTDs prior to parsing across formats, use a verified library check or a parser/API that blocks DTDs at parse time.
+- A byte limit before `fromstring` is meaningful only when the request layer also enforces limits **while reading**, rather than loading huge files into RAM first.
 
-XML đã parse vẫn phải được validate cấu trúc, kiểu dữ liệu, namespace, số node/độ sâu và quyền của nội dung trước khi dùng trong nghiệp vụ.
+Parsed XML must still undergo structural, type, namespace, node-count/depth, and authorization validation before business use.
 
-### 8.2. Java DOM: cấu hình trước XPath
+### 8.2. Java DOM: configure before XPath
 
 ```java
 import javax.xml.XMLConstants;
@@ -474,19 +474,19 @@ factory.setExpandEntityReferences(false);
 factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
-// Tạo builder rồi parse input có giới hạn kích thước.
-// Không bỏ qua lỗi nếu tính năng bảo mật bắt buộc không được hỗ trợ.
+// Create the builder and parse size-bounded input.
+// Never ignore errors if a required security feature is unsupported.
 ```
 
-Đoạn mã là phần cấu hình minh họa của `DocumentBuilderFactory`; provider khác có thể không hỗ trợ mọi feature URI. **Fail closed** khi không thiết lập được bảo vệ bắt buộc. Sau đó mới thực hiện XPath với variable resolver trên DOM đã được tạo an toàn.
+This snippet illustrates `DocumentBuilderFactory` configuration; other providers might not support every feature URI. **Fail closed** if required protections cannot be enabled. Only then evaluate XPath with a variable resolver over the safely constructed DOM.
 
-Nếu quy trình còn dùng XSD, XSLT hoặc tài nguyên ngoài, những thành phần đó phải có chính sách truy cập riêng. Tắt XXE ở một parser **không tự khóa** URI resolver hoặc hàm mở tài liệu trong một engine khác.
+If the workflow also involves XSD, XSLT, or external resources, those components require their own access policies. Disabling XXE in one parser **does not automatically lock down** URI resolvers or document-opening functions in another engine.
 
-## 9. XPath và XQuery: cùng nguyên tắc biến, ngôn ngữ khác nhau
+## 9. XPath and XQuery: same variable principle, different languages
 
-**XPath** được dùng để chọn node và tính toán biểu thức; **XQuery** là ngôn ngữ truy vấn XML phong phú hơn, có các biểu thức xây dựng kết quả và `FLWOR` (`for`, `let`, `where`, `order by`, `return`). Nhiều XQuery engine hỗ trợ bind **external variable**.
+**XPath** selects nodes and evaluates expressions; **XQuery** is a richer XML query language supporting result constructors and `FLWOR` (`for`, `let`, `where`, `order by`, `return`). Many XQuery engines support binding **external variables**.
 
-Ví dụ XQuery:
+XQuery example:
 
 ```xquery
 declare variable $wantedUid as xs:string external;
@@ -498,34 +498,34 @@ where $u/@uid = $wantedUid
 return $u
 ```
 
-Nguồn XQuery này phải là **cấu trúc tĩnh do ứng dụng kiểm soát**. Engine (ví dụ một engine XQuery có API external-variable binding) nhận `$wantedUid` và `$tenant` như giá trị được bind. Không tạo source XQuery bằng cách chèn raw UID, raw tenant hay mảnh `where` từ request.
+This XQuery source must be a **static, application-controlled structure**. The engine (e.g., an XQuery engine offering an external-variable binding API) receives `$wantedUid` and `$tenant` as bound values. Never construct XQuery source by inserting raw UIDs, raw tenants, or `where` fragments from a request.
 
-### 9.1. Không nhầm external variable với external resource
+### 9.1. Do not confuse external variables with external resources
 
-Một số engine XPath/XQuery có chức năng như `doc()`, `collection()` hoặc extension function; trong XSLT có `document()` và cơ chế include/import. Những tính năng này **có thể truy cập tài nguyên** tùy runtime/configuration.
+Some XPath/XQuery engines provide functions like `doc()`, `collection()`, or extension functions; XSLT provides `document()` and include/import mechanisms. These features **can access external resources** depending on runtime/configuration.
 
-Vì vậy:
+Therefore:
 
-- Kiểm soát **URI resolver**, tập nguồn tài liệu được phép, quyền truy cập file/mạng và những extension có thể gọi.
-- Không cho user quyết định đường dẫn/URI tùy ý chỉ vì chúng được truyền qua **biến**. Variable binding ngăn query injection, nhưng **không tự ngăn SSRF hoặc đọc file** nếu câu XQuery cố định chủ động gọi `doc($userUri)`.
-- Áp dụng quota, timeout, độ sâu/traversal và giới hạn kết quả.
-- Phân quyền trên document/collection được chọn, không chỉ xác nhận URI có cú pháp hợp lệ.
+- Control **URI resolvers**, allowed document sources, file/network privileges, and callable extensions.
+- Never allow users to choose arbitrary paths/URIs simply because they are passed via **variables**. Variable binding prevents query injection, **not SSRF or local file reads** if a fixed XQuery intentionally calls `doc($userUri)`.
+- Apply quotas, timeouts, traversal/depth bounds, and result limits.
+- Enforce authorization on selected documents/collections rather than merely checking URI syntax.
 
-**Điểm then chốt:** một giá trị có thể được bind đúng mà vẫn bị ứng dụng sử dụng cho một thao tác nguy hiểm khác. Phòng chống injection và kiểm soát quyền/tài nguyên là những lớp bổ sung.
+**Key takeaway:** A value can be properly bound and still misused by the application in another dangerous operation. Injection prevention and resource/permission controls are complementary layers.
 
-### 9.2. XPath 1.0, XPath 2.0/3.1 không hoàn toàn giống nhau
+### 9.2. XPath 1.0 and XPath 2.0/3.1 are not identical
 
-- XPath 1.0 có tập kiểu đơn giản; XPath 2.0/3.1 dùng mô hình dữ liệu và hệ kiểu phong phú hơn.
-- Hỗ trợ external variable, function, namespace và cách so sánh/sequence tùy engine.
-- JAXP `javax.xml.xpath` chủ yếu biểu diễn mô hình XPath 1.0. Không dùng một ví dụ XPath 3.x rồi giả định chạy nguyên dạng trên JAXP mặc định.
-- Trên engine XQuery/XPath phiên bản mới, cần bind giá trị với đúng kiểu (ví dụ `xs:string`, `xs:integer`, ngày giờ), không biến kiểu phức tạp thành chuỗi expression.
-- Các extension function đôi khi cho phép thực thi code hoặc đọc tài nguyên; chỉ bật những tính năng có nhu cầu rõ ràng và quyền phù hợp.
+- XPath 1.0 has a simple type system; XPath 2.0/3.1 use a richer data model and type system.
+- Support for external variables, functions, namespaces, and sequence comparisons varies by engine.
+- JAXP `javax.xml.xpath` primarily models XPath 1.0. Do not take an XPath 3.x example and assume it runs unchanged on default JAXP.
+- On newer XQuery/XPath engines, bind values with matching types (e.g., `xs:string`, `xs:integer`, date/time) instead of turning complex types into expression strings.
+- Extension functions can sometimes execute code or read resources; enable only features with explicit business need and appropriate privileges.
 
-## 10. Khi engine không hỗ trợ bind biến thì làm gì?
+## 10. What if the engine does not support variable binding?
 
-**Ưu tiên:** chuyển sang API hoặc engine có variable binding, hoặc duyệt cây DOM bằng API cấu trúc và so sánh giá trị bằng ngôn ngữ lập trình.
+**First choice:** Switch to an API or engine that supports variable binding, or traverse the DOM with structural APIs and compare values in the host programming language.
 
-Ví dụ Python không cần XPath động:
+Python example without dynamic XPath:
 
 ```python
 def find_uid_without_dynamic_xpath(root, wanted_uid: str):
@@ -539,17 +539,17 @@ def find_uid_without_dynamic_xpath(root, wanted_uid: str):
     ]
 ```
 
-`"./user"` là đường dẫn cố định. `wanted_uid` chỉ được so sánh như string trong Python. Với tài liệu lớn, cần lựa chọn streaming/index hoặc query phù hợp thay vì tải và duyệt toàn bộ mà không giới hạn.
+`"./user"` is a fixed path. `wanted_uid` is compared purely as a string in Python. For large documents, use streaming/indexing or an appropriate query engine instead of loading and scanning everything unboundedly.
 
-### 10.1. Vì sao XPath không có một phép escape backslash chung?
+### 10.1. Why doesn't XPath have generic backslash escaping?
 
-Trong XPath 1.0, string literal có thể được bao bởi **dấu nháy đơn** hoặc **dấu nháy kép**. Dấu backslash không phải ký tự escape chuẩn như trong JavaScript hoặc nhiều ngữ cảnh lập trình khác.
+In XPath 1.0, string literals may be enclosed in **single quotes** or **double quotes**. The backslash is not a standard escape character as in JavaScript or many other programming languages.
 
-Nếu giá trị chứa cả `'` lẫn `"`, bạn không thể bảo vệ nó đơn giản bằng cách thêm backslash trước dấu nháy như một bộ lọc chung. XPath 1.0 có thể dựng string literal tương đương bằng `concat()`, nhưng đây là phương án **fallback** khi engine không hỗ trợ bind biến và vẫn cần đánh giá bằng XPath.
+If a value contains both `'` and `"`, you cannot protect it simply by prepending backslashes before quotes as a generic filter. XPath 1.0 can build an equivalent string literal via `concat()`, but that is a **fallback** when the engine lacks variable binding and XPath evaluation is unavoidable.
 
-### 10.2. Hàm tạo literal an toàn cho XPath 1.0 (fallback)
+### 10.2. Safe literal builder for XPath 1.0 (fallback)
 
-Đoạn TypeScript sau chỉ tạo **một biểu thức string literal** từ giá trị đã validate; nó không tự kiểm soát các phần khác của XPath.
+The following TypeScript snippet builds only **one string literal expression** from a validated value; it does not control any other part of the XPath query.
 
 ```ts
 function xpathStringLiteral(value: string): string {
@@ -565,8 +565,8 @@ function xpathStringLiteral(value: string): string {
     return '"' + value + '"';
   }
 
-  // Với cả hai dấu nháy: chia theo apostrophe, nối lại
-  // bằng string literal dùng double quotes cho dấu '.
+  // With both quotes: split on apostrophe and rejoin
+  // using double-quoted literals for the single quotes.
   return "concat('" + value.split("'").join("', \"'\", '") + "')";
 }
 
@@ -577,11 +577,11 @@ const expression =
   "/directory/user[@uid = " + literal + "]";
 ```
 
-**Phải phân biệt:** đây là **cách tạo literal XPath 1.0 trong một bối cảnh hẹp**, không tương đương ưu tiên variable binding. Đoạn `expression` chỉ an toàn nếu **toàn bộ phần còn lại** của câu XPath là cú pháp cố định của server; các tên thuộc tính, path hay operator động vẫn là rủi ro.
+**Important distinction:** This is **an XPath 1.0 literal builder for a narrow context**, not equivalent to preferred variable binding. The resulting `expression` is safe only if **every other part** of the XPath query is fixed server syntax; dynamic attribute names, paths, or operators remain dangerous.
 
-Không dùng hàm này cho SQL, LDAP filter, XPath 2+ với yêu cầu khác, shell, HTML hoặc tên element. Ngoài ra, các trường hợp Unicode bất thường, null byte, độ dài lớn, kiểu dữ liệu sai vẫn cần validation và test theo engine thực tế.
+Do not use this function for SQL, LDAP filters, XPath 2+ with differing rules, shells, HTML, or element names. Unusual Unicode, null bytes, large lengths, and mistyped inputs still require validation and testing against the actual engine.
 
-### 10.3. Unit test cho hàm fallback
+### 10.3. Unit tests for the fallback function
 
 ```ts
 import { strict as assert } from "node:assert";
@@ -595,132 +595,132 @@ assert.equal(
 );
 ```
 
-Các test kiểm tra output đúng cú pháp ở mức string. Để khẳng định an toàn, cần thực thi biểu thức với các trường hợp có dấu nháy trên engine XPath thật và kiểm tra **node được chọn**, không chỉ so sánh chuỗi tạo ra.
+These tests verify string-level syntactic output. To confirm safety, execute the expressions with quoted inputs on a real XPath engine and verify the **selected nodes**, not merely the generated string.
 
-## 11. Authorization: XPath chọn node không tự cấp quyền
+## 11. Authorization: selecting an XPath node does not grant permission
 
-Ví dụ code đã bind biến:
+Consider code with bound variables:
 
 ```xpath
 /directory/user[@uid=$wantedUid]
 ```
 
-Nhưng nếu ứng dụng đưa XML của toàn công ty vào một document rồi cho mọi người dùng tìm theo mọi UID, tính đúng đắn của parameter binding **không giới hạn người được phép xem**.
+If an application puts the entire company's directory into one XML document and lets any user search any UID, correct parameter binding **does not restrict who is allowed to view what**.
 
-Các quyền phải rõ:
+Permissions must be explicit:
 
-- **Identity:** ai đang gửi request? Có được xác thực thật không?
-- **Scope:** được xem những phòng ban, tenant, hồ sơ, tài liệu nào?
-- **Action:** chỉ đọc, hay được sửa/xóa/xuất dữ liệu?
-- **Fields:** có được xem email cá nhân, vai trò, số điện thoại, thông tin tài chính không?
-- **Source trust:** XML đang truy vấn được server quản lý hay do client tự cung cấp? Nếu do client gửi, các trường owner/tenant có thể bị tự khai giả.
+- **Identity:** Who is sending the request? Are they genuinely authenticated?
+- **Scope:** Which departments, tenants, profiles, or documents may they view?
+- **Action:** Read-only, or also edit/delete/export?
+- **Fields:** May they see personal email, role, phone number, or financial details?
+- **Source trust:** Is the queried XML server-managed or client-supplied? If client-supplied, owner/tenant fields can be forged.
 
-Nếu lọc scope bằng XPath, input của tenant/owner phải đến từ ngữ cảnh quyền đã xác minh. Đối với quyền quan trọng, nên **lọc từ nguồn dữ liệu có quyền bảo đảm**, không xem một node XML do client gửi là bằng chứng.
+When filtering scope via XPath, tenant/owner inputs must come from a verified permission context. For sensitive authorization decisions, **filter against an authoritative permission source**, rather than treating a client-supplied XML node as proof.
 
-Cũng cần tránh trường hợp API lấy `matches[0]` hoặc `NodeList.item(0)` và coi nó là “người dùng hiện tại” khi có nhiều node khớp. Phải định nghĩa số lượng kết quả mong đợi và hành vi với trùng định danh.
+Also avoid APIs taking `matches[0]` or `NodeList.item(0)` and treating it as "the current user" when multiple nodes match. Define the expected result cardinality and duplicate-identity behavior.
 
-## 12. Dữ liệu được lưu trước đó vẫn cần bind khi sử dụng lại
+## 12. Previously stored data still needs binding when reused
 
-Một ứng dụng có thể lưu bộ lọc dưới dạng JSON trong database:
+An application might save filters as JSON in a database:
 
 ```json
 {
-  "name": "Tra cứu mã người dùng",
+  "name": "Lookup user ID",
   "field": "uid",
   "value": "O'Neil",
   "scope": "active"
 }
 ```
 
-Nếu sau này backend lấy `savedSearch.value` rồi nối vào XPath, nó vẫn là **dữ liệu có nguồn gốc bên ngoài**. Đây là một tình huống **second-order XPath injection**: payload được đưa vào từ một phiên làm việc trước và chỉ trở thành cú pháp truy vấn khi được tái sử dụng.
+If the backend later reads `savedSearch.value` and concatenates it into XPath, it is still **externally sourced data**. This is a **second-order XPath injection** scenario: the payload enters during an earlier session and becomes query syntax only when reused.
 
-Không lưu nguyên nguồn XPath hoặc XQuery từ client để chạy tùy ý, trừ khi sản phẩm thực sự được thiết kế như **một query workbench có cơ chế phân quyền/sandbox riêng**. Với tính năng lọc nghiệp vụ:
+Do not store raw XPath or XQuery source from clients for arbitrary execution unless the product is explicitly designed as **a query workbench with dedicated authorization and sandboxing**. For business filtering features:
 
-1. Lưu **field enum**, **giá trị scalar** và lựa chọn scope được phép.
-2. Validate lại saved configuration tại thời điểm chạy theo schema hiện hành.
-3. Kiểm tra quyền sở hữu saved filter và quyền đọc tài liệu nguồn **hiện tại**.
-4. Chọn một XPath expression cố định từ allowlist.
-5. Bind giá trị bằng engine và giới hạn số node kết quả.
+1. Store a **field enum**, **scalar value**, and permitted scope choice.
+2. Re-validate the saved configuration at runtime against the current schema.
+3. Verify ownership of the saved filter and **current** read permission on the target document.
+4. Select a fixed XPath expression from an allowlist.
+5. Bind values through the engine and cap returned node counts.
 
-Dữ liệu “đã nằm trong database” không biến thành chỉ thị đáng tin. Nguyên tắc này cũng áp dụng cho SQL, HQL, NoSQL, LDAP và template.
+Data "already sitting in the database" does not turn into trusted instructions. The same principle applies to SQL, HQL, NoSQL, LDAP, and templates.
 
-## 13. Những lỗi phổ biến trong Parameterized XPath
+## 13. Common mistakes with Parameterized XPath
 
-### 13.1. “Đã kiểm tra dấu nháy thì an toàn”
+### 13.1. "We checked for quotes, so it's safe"
 
-Chặn `'` và `"` có thể loại bỏ những tên hợp lệ như `O'Neil`; đồng thời không chứng minh phần path, operator và kiểu dữ liệu khác được kiểm soát. Dùng binding thay vì blacklist ký tự.
+Blocking `'` and `"` breaks legitimate names like `O'Neil` and fails to prove that paths, operators, and other data types are controlled. Use binding instead of character blocklists.
 
-### 13.2. “Dùng XML parser an toàn là chống được XPath injection”
+### 13.2. "Using a safe XML parser prevents XPath injection"
 
-Cấu hình parser xử lý XXE/DTD. Nếu backend vẫn nối input vào XPath expression thì truy vấn vẫn có nguy cơ injection.
+Parser settings address XXE/DTDs. If the backend still concatenates input into an XPath expression, the query remains injectable.
 
-### 13.3. “Có dấu `$` trong string là parameterization”
+### 13.3. "Having a `$` sign in the string means it's parameterized"
 
-Viết `"$wantedUid"` trong source rồi `replace` bằng input trước khi evaluate chỉ là **thay văn bản**, không phải bind biến. Phải dùng API variable resolver/external variable.
+Writing `"$wantedUid"` in source and calling `replace` with input before evaluation is **text substitution**, not variable binding. You must use a variable resolver / external-variable API.
 
-### 13.4. “Đã bind value thì cứ cho client chọn XPath path”
+### 13.4. "Values are bound, so clients can pick the XPath path"
 
-Tên node, attribute, namespace, axis và predicate là **cấu trúc truy vấn**. Chỉ những lựa chọn nằm trong allowlist hoặc DSL được kiểm soát mới được phép quyết định chúng.
+Node names, attributes, namespaces, axes, and predicates are **query structure**. Only choices in an allowlist or controlled DSL may determine them.
 
-### 13.5. “Escape dấu nháy bằng backslash như JavaScript”
+### 13.5. "Escape quotes with a backslash like in JavaScript"
 
-XPath 1.0 không dùng quy tắc escape backslash cho string literal như JavaScript. Nếu phải tạo literal, dùng cách quote/`concat()` được kiểm chứng; tốt nhất là bind biến.
+XPath 1.0 does not use backslash escaping in string literals like JavaScript. If building a literal is unavoidable, use verified quoting/`concat()`; better yet, bind variables.
 
-### 13.6. “Tìm được node là xác thực thành công”
+### 13.6. "Finding a node means authentication succeeded"
 
-Một node tồn tại trong XML không chứng minh người gọi có credential hợp lệ hay quyền. Cần hệ thống xác thực/authorization độc lập.
+A node existing in XML does not prove the caller holds valid credentials or permissions. An independent authentication/authorization layer is required.
 
-### 13.7. “Dùng local-name() thì khỏi lo namespace”
+### 13.7. "Using `local-name()` lets us ignore namespaces"
 
-Bỏ qua namespace tùy tiện có thể khiến ứng dụng match node thuộc URI khác mong đợi. Namespace phải được so khớp theo hợp đồng dữ liệu.
+Ignoring namespaces indiscriminately can match nodes belonging to an unintended URI. Namespaces must match the data contract.
 
-### 13.8. “Engine sẽ luôn giữ thread safety”
+### 13.8. "The engine will always preserve thread safety"
 
-Nếu `XPathVariableResolver` đọc trạng thái request trong một object được dùng chung, hai request có thể ảnh hưởng nhau hoặc rò ngữ cảnh. Đảm bảo phạm vi resolver và XPath instance phù hợp với concurrency của implementation.
+If an `XPathVariableResolver` reads request state inside a shared object, concurrent requests can interfere or leak context. Ensure resolver and `XPath` instance scopes match the implementation's concurrency guarantees.
 
-### 13.9. “Dùng variable cho URI nên không thể có SSRF”
+### 13.9. "We used a variable for the URI, so SSRF is impossible"
 
-Nếu một XQuery expression **cố định** gọi `doc($uri)`, biến URI được bind vẫn có thể yêu cầu mở tài nguyên ngoài. Injection đã được ngăn nhưng **quyền truy cập URI và network/file** còn phải bị kiểm soát riêng.
+If a **fixed** XQuery expression calls `doc($uri)`, a bound URI variable can still request external resources. Injection is prevented, but **URI access and network/file permissions** must still be enforced separately.
 
-### 13.10. “XQuery, XSLT và XPath dùng chung một API”
+### 13.10. "XQuery, XSLT, and XPath share the same API"
 
-Các engine và phiên bản có sự khác biệt về kiểu dữ liệu, extension functions, URI resolver và variable binding. Xác minh API cụ thể và test trên môi trường triển khai.
+Engines and versions differ in data types, extension functions, URI resolvers, and variable binding. Verify the exact API and test in the target deployment environment.
 
-## 14. Ma trận kiểm thử Parameterized XPath
+## 14. Parameterized XPath testing matrix
 
-| Nhóm | Dữ liệu/điều kiện thử | Kỳ vọng |
+| Category | Test Data / Condition | Expectation |
 |---|---|---|
-| Giá trị bình thường | `uid="mai"` | Chọn đúng một node được phép. |
-| Dấu nháy đơn | `uid="O'Neil"` | Vẫn là string được bind, không lỗi cú pháp. |
-| Dấu nháy kép | `uid='A"B'` | Không làm thay expression. |
-| Cả hai dấu nháy | Chuỗi chứa `'` và `"` | Giá trị được so sánh nguyên vẹn. |
-| Chuỗi giống XPath | `' or '1'='1` | Không thay cấu trúc predicate, chỉ so sánh như dữ liệu. |
-| Dấu ngoặc, slash, pipe | `(`, `)`, `/`, `|` | Không trở thành operator/axis. |
-| Dấu sao và ký tự đặc biệt | `*`, `@`, `[`, `]` | Không thay path/predicate khi bind. |
-| Unicode tiếng Việt | `Đặng`, `Hòa` | Xử lý đúng UTF-8/Unicode theo engine. |
-| Empty/null/object | `""`, `null`, array/object | Validator áp dụng chính sách rõ, không tự chuyển kiểu sai. |
-| UID quá dài | Vượt ngưỡng | Từ chối trước khi evaluate. |
-| Nhiều node cùng UID | Tài liệu có duplicate | Không chọn tùy tiện node đầu nếu hợp đồng yêu cầu unique. |
-| Namespace khác | Prefix khác, URI đúng hoặc URI lạ | Chọn theo URI đã định nghĩa, không match nhầm namespace. |
-| Field động | Tên field/path ngoài allowlist | Bị từ chối, không tạo XPath tùy ý. |
-| Cross-tenant | UID tồn tại ở tenant khác | Không trả dữ liệu ngoài scope thực sự được cấp. |
-| XML có DTD/XXE | DOCTYPE, external entity test | Parser từ chối/không truy cập tài nguyên ngoài. |
-| XQuery doc URI | URI ngoài danh sách cho phép | Engine/policy không mở URL/file trái quyền. |
-| Saved search cũ | Value chứa cú pháp XPath | Validate lại, chỉ bind vào expression được chọn. |
-| Kết quả lớn | Tài liệu nhiều node, truy vấn rộng | Có giới hạn độ sâu, kích thước, timeout và kết quả. |
-| Output downstream | Text node đưa ra HTML/SQL | Áp dụng encoding/bind ở sink mới. |
+| Normal value | `uid="mai"` | Selects the single authorized node. |
+| Single quote | `uid="O'Neil"` | Remains a bound string, no syntax error. |
+| Double quote | `uid='A"B'` | Does not alter expression. |
+| Both quotes | String with both `'` and `"` | Value compared intact. |
+| XPath-like string | `' or '1'='1` | Does not alter predicate structure, compared strictly as data. |
+| Parens, slash, pipe | `(`, `)`, `/`, `|` | Do not become operators/axes. |
+| Wildcard and special chars | `*`, `@`, `[`, `]` | Do not alter path/predicate when bound. |
+| Vietnamese Unicode | `Đặng`, `Hòa` | Handled properly in UTF-8/Unicode per engine. |
+| Empty/null/object | `""`, `null`, array/object | Validator applies explicit policy without erroneous type coercion. |
+| Oversized UID | Exceeds threshold | Rejected before evaluation. |
+| Multiple nodes with same UID | Document has duplicates | Does not arbitrarily pick the first node if uniqueness is required. |
+| Different namespace | Different prefix with valid URI, or alien URI | Selects by defined URI, never mismatches namespace. |
+| Dynamic field | Field/path outside allowlist | Rejected, never constructs arbitrary XPath. |
+| Cross-tenant | UID exists in another tenant | Never returns data outside granted scope. |
+| XML with DTD/XXE | DOCTYPE, external entity test | Parser rejects or blocks external resource access. |
+| XQuery doc URI | URI outside allowed list | Engine/policy blocks unauthorized URL/file access. |
+| Saved legacy search | Value containing XPath syntax | Re-validated, bound only into selected expression. |
+| Large result | Document with many nodes, broad query | Depth, size, timeout, and result limits enforced. |
+| Downstream output | Node text sent to HTML/SQL | Apply encoding/binding at the new sink. |
 
-### Quan sát gì trong integration test?
+### What to observe in integration tests
 
-1. Gửi request qua **HTTP parser thực tế**, kiểm tra kiểu sau parse và các key lặp.
-2. Quan sát biểu thức XPath source: với cùng use case, nó **không chứa giá trị raw từ client** và không thay đổi ngoài những lựa chọn allowlist.
-3. Kiểm tra node được trả và **quyền trên dữ liệu**; một HTTP 200 hoặc 400 không đủ chứng minh không có rò dữ liệu.
-4. Kiểm tra file/URL **không bị mở ngoài chính sách** khi parse XML và khi evaluate XQuery/XSLT có external-resource function.
-5. Với Java, test chính `XPathFactory` provider được deploy; với Python, test phiên bản `lxml/libxml2` cụ thể.
-6. Theo dõi CPU/RAM/thời gian khi XML lớn, XPath có phạm vi rộng hoặc nhiều phép toán.
-7. Không ghi XML nhạy cảm, credentials hoặc toàn bộ node dữ liệu vào production log chỉ để debug.
+1. Send requests through the **real HTTP parser**, checking post-parse types and duplicate keys.
+2. Observe the XPath expression source: for the same use case, it **never contains raw client values** and varies only among allowlisted choices.
+3. Inspect returned nodes and **data permissions**; an HTTP 200 or 400 alone does not prove absence of data leakage.
+4. Confirm files/URLs **are not opened outside policy** during XML parsing and when evaluating XQuery/XSLT with external-resource functions.
+5. In Java, test the actual deployed `XPathFactory` provider; in Python, test the specific `lxml/libxml2` version.
+6. Monitor CPU/RAM/latency for large XMLs, broad XPaths, or expensive operations.
+7. Never write sensitive XML, credentials, or full data nodes to production logs merely for debugging.
 
-### Unit test ý nghĩa của binding
+### Unit test proving binding semantics
 
 ```python
 from lxml import etree
@@ -739,11 +739,11 @@ assert len(query(root, uid="O'Neil")) == 1
 assert len(query(root, uid="' or '1'='1")) == 0
 ```
 
-Unit test giúp khẳng định dữ liệu không thay source biểu thức. Nó **không thay** kiểm thử parser, namespace, quyền, hiệu năng và các code path dùng XPath khác.
+Unit tests help confirm that data does not alter expression source. They **do not replace** testing of the parser, namespaces, permissions, performance, or other XPath code paths.
 
-## 15. Bài thực hành: tra cứu người dùng từ XML
+## 15. Hands-on exercise: looking up a user from XML
 
-Một ứng dụng nhận UID qua API và dùng XML để tìm tài khoản:
+An application receives a UID via an API and searches an XML document for the account:
 
 ```xml
 <directory>
@@ -752,7 +752,7 @@ Một ứng dụng nhận UID qua API và dùng XML để tìm tài khoản:
 </directory>
 ```
 
-Code hiện tại:
+Current code:
 
 ```python
 uid = request.json["uid"]
@@ -769,45 +769,45 @@ if matches:
     return {"user": matches[0].get("uid")}
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Hai trường nào là giá trị không tin cậy bị nối vào XPath?
-2. Có thể dùng biến như thế nào để giữ expression cố định?
-3. Vì sao bind `tenant` từ body có thể **vẫn không đủ** để bảo vệ quyền?
-4. Nếu file XML cũng do client gửi, thuộc tính `tenant` trong XML có phải bằng chứng quyền không?
-5. Nếu có hai node cùng UID, việc lấy `matches[0]` có vấn đề gì?
-6. Nếu XML có DOCTYPE/external entity, cần lớp bảo vệ nào trước khi evaluate XPath?
-7. Nếu frontend cho phép chọn field `uid`/`email`, nên thiết kế lựa chọn đó ra sao?
-8. Nếu thông tin tên người dùng được đưa lên HTML page, cơ chế chống XSS nào còn cần thiết?
+1. Which two fields are untrusted values concatenated into XPath?
+2. How can variables be used to keep the expression fixed?
+3. Why might binding `tenant` from the body **still be insufficient** for authorization?
+4. If the XML file is also client-submitted, is the `tenant` attribute in the XML proof of permission?
+5. If two nodes share the same UID, what is wrong with taking `matches[0]`?
+6. If the XML contains a DOCTYPE/external entity, what protection layer is needed before evaluating XPath?
+7. If the frontend allows selecting the `uid`/`email` field, how should that selection be designed?
+8. If the user's name is rendered onto an HTML page, what XSS defense is still required?
 
-**Gợi ý giải:**
+**Solution hints:**
 
-- Thay câu query bằng `"/directory/user[@uid=$uid and @tenant=$tenant and @status='active']"`; bind UID và tenant qua API XPath variables.
-- `tenant` phải đến từ session/token hoặc quyết định đã được backend xác minh; dữ liệu client tự khai không cấp quyền.
-- XML nguồn ngoài không thể tự chứng minh owner/tenant; cần đối chiếu với hệ thống authoritative.
-- Kiểm tra kết quả duy nhất khi nghiệp vụ yêu cầu; không chọn node đầu tùy ý.
-- Parse XML với DTD/external entity bị vô hiệu hóa, giới hạn byte/nodes, validate schema.
-- Field tìm kiếm là enum ánh xạ đến expression cố định; output vào HTML phải được render như text hoặc encode đúng context.
+- Replace the query with `"/directory/user[@uid=$uid and @tenant=$tenant and @status='active']"`; bind UID and tenant through the XPath variables API.
+- `tenant` must come from a session/token or backend-verified decision; self-declared client data does not grant authority.
+- Externally sourced XML cannot self-certify owner/tenant; cross-check against an authoritative system.
+- Require a unique match when business logic demands it; do not arbitrarily select the first node.
+- Parse XML with DTDs/external entities disabled, enforce byte/node limits, and validate against a schema.
+- Search fields must be enums mapped to fixed expressions; HTML output must be rendered as text or context-encoded.
 
-## 16. Checklist code review
+## 16. Code review checklist
 
-- [ ] Không nối dữ liệu request, file, queue, kết quả dịch vụ hoặc saved search thành XPath/XQuery source.
-- [ ] Với XPath engine hỗ trợ, dùng **variable binding/parameterization** thực sự (ví dụ lxml keyword variables, Java `XPathVariableResolver`).
-- [ ] Tất cả expression, function, axis, tên node, attribute và toán tử do server chọn hoặc đi qua allowlist/DSL giới hạn.
-- [ ] Tên namespace và URI mapping đúng schema; không bỏ qua namespace vì tiện.
-- [ ] Giá trị được kiểm tra kiểu, độ dài, Unicode/format và miền giá trị trước khi bind.
-- [ ] Không “escape dấu nháy bằng backslash” theo cú pháp của JavaScript rồi coi là XPath an toàn.
-- [ ] Khi không thể bind, ưu tiên duyệt DOM bằng API cố định; chỉ dùng XPath literal builder đã được kiểm chứng trong phạm vi hẹp.
-- [ ] Không chuyển giá trị thành source expression bằng `replace` sau khi đã định nghĩa variable reference.
-- [ ] XML parser được cấu hình chống DTD/XXE/entity expansion; input bị giới hạn tài nguyên và schema.
-- [ ] XQuery/XSLT extension functions, `doc()`, `collection()`, URI resolver và truy cập file/mạng bị kiểm soát riêng.
-- [ ] Session/tenant/user identity và quyền đối tượng được xác minh độc lập; XPath không thay authorization.
-- [ ] Khi mong duy nhất một node, kiểm tra số lượng kết quả và xử lý duplicate rõ ràng.
-- [ ] Không chia sẻ mutable variable resolver sai cách giữa các request/thread.
-- [ ] Saved filter được validate lại và chỉ cung cấp giá trị, không điều khiển source XPath tùy ý.
-- [ ] Có test dấu nháy, payload giống XPath, namespace, kiểu sai, large XML, XXE, cross-tenant và nguồn URI ngoài.
-- [ ] Kết quả chuyển sang SQL/NoSQL, LDAP, shell, template, HTML hoặc AI vẫn dùng phòng vệ **đúng ngữ cảnh của sink mới**.
+- [ ] Request, file, queue, service-response, or saved-search data is never concatenated into XPath/XQuery source.
+- [ ] On supporting XPath engines, genuine **variable binding / parameterization** is used (e.g., lxml keyword variables, Java `XPathVariableResolver`).
+- [ ] All expressions, functions, axes, node names, attributes, and operators are server-selected or routed through an allowlist/bounded DSL.
+- [ ] Namespace names and URI mappings match the schema; namespaces are not skipped for convenience.
+- [ ] Values are validated for type, length, Unicode/format, and domain before binding.
+- [ ] Quotes are not "backslash-escaped" using JavaScript syntax and assumed safe for XPath.
+- [ ] When binding is unavailable, prefer DOM traversal with fixed APIs; use a verified XPath literal builder only in narrow scopes.
+- [ ] Values are never substituted into expression source via `replace` after defining a variable reference.
+- [ ] XML parsers are configured against DTD/XXE/entity expansion; inputs are bounded by resource limits and schemas.
+- [ ] XQuery/XSLT extension functions, `doc()`, `collection()`, URI resolvers, and file/network access are independently controlled.
+- [ ] Session/tenant/user identity and object permissions are verified independently; XPath does not replace authorization.
+- [ ] When a single node is expected, result count is checked and duplicates are handled explicitly.
+- [ ] Mutable variable resolvers are not improperly shared across requests/threads.
+- [ ] Saved filters are re-validated and supply values only, never controlling arbitrary XPath source.
+- [ ] Tests cover quotes, XPath-like payloads, namespaces, invalid types, large XML, XXE, cross-tenant access, and external URI sources.
+- [ ] Results passed to SQL/NoSQL, LDAP, shell, templates, HTML, or AI still use defenses **tailored to each new sink**.
 
-## Ghi nhớ
+## Key takeaways
 
-**Parameterized XPath là cách tách cấu trúc biểu thức XPath khỏi giá trị không tin cậy bằng variable binding.** Biến như `$wantedUid` phải được truyền qua API evaluator, **không phải thay text thủ công** trước khi compile. Với phần cấu trúc XPath động như field, namespace, operator hay path, hãy chọn trong allowlist những expression do ứng dụng định nghĩa. Đồng thời parse XML an toàn, khóa tài nguyên ngoài khi cần, xác minh tenant/owner/quyền và kiểm thử trên chính engine được triển khai. Một giá trị được bind đúng vẫn là dữ liệu chưa tin cậy ở các điểm sử dụng khác: hãy áp dụng output encoding, parameterization và kiểm soát quyền phù hợp với từng ngữ cảnh.
+**Parameterized XPath separates the XPath expression's structure from untrusted values using variable binding.** Variables such as `$wantedUid` must be passed via the evaluator API, **never manually text-substituted** prior to compilation. For dynamic structural parts like fields, namespaces, operators, or paths, choose from an allowlist of application-defined expressions. Simultaneously, parse XML safely, lock down external resources as needed, verify tenant/owner/permissions, and test against the actual deployed engine. A properly bound value remains untrusted data at subsequent consumers: apply output encoding, parameterization, and access controls suited to each context.

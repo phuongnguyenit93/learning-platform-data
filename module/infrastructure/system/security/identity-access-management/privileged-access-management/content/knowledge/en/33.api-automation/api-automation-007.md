@@ -1,269 +1,269 @@
 # Rate limit PAM API
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong hệ thống Privileged Access Management (PAM), API thường phục vụ những thao tác có tác động lớn: tạo yêu cầu nâng quyền, phê duyệt truy cập, lấy credential từ vault, tạo phiên quản trị, luân chuyển mật khẩu và thu hồi quyền. Một automation gọi quá nhanh có thể làm chậm toàn bộ chuỗi kiểm soát đặc quyền, kể cả khi mọi request đều có token hợp lệ.
+In a Privileged Access Management (PAM) system, APIs typically serve high-impact operations: creating privilege elevation requests, approving access, retrieving credentials from a vault, opening administrative sessions, rotating passwords, and revoking privileges. Automation calling too rapidly can slow down the entire privileged control chain, even when every request carries a valid token.
 
-**Rate limit PAM API** là việc giới hạn tốc độ hoặc số lượng request được tiếp nhận trong một phạm vi xác định. Mục tiêu là giữ hệ thống ổn định, phân phối công bằng tài nguyên, giảm khả năng lạm dụng và bảo vệ những thao tác cần ưu tiên như thu hồi quyền. Đây là một lớp kiểm soát bổ sung cho xác thực, phân quyền, least privilege và kiểm toán; hạn mức còn dư không có nghĩa là caller được phép thực hiện thao tác.
+**PAM API rate limiting** is restricting the rate or volume of requests admitted within a defined scope. The goals are keeping the system stable, fairly distributing capacity, reducing abuse potential, and protecting priority operations such as privilege revocation. This is a supplementary control alongside authentication, authorization, least privilege, and auditing; remaining rate budget does not mean the caller is authorized to execute the operation.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt rate limit, quota, concurrency limit và timeout.
-- Xác định caller, tài nguyên và loại thao tác cần áp dụng hạn mức.
-- Chọn cơ chế giới hạn phù hợp với burst và tải liên tục.
-- Thiết kế automation phản ứng đúng với HTTP 429 và tín hiệu chờ.
-- Tránh cấp quyền hoặc luân chuyển credential hai lần do retry thiếu kiểm soát.
-- Thiết lập quan sát, kiểm thử và quy trình điều chỉnh hạn mức dựa trên bằng chứng.
+- Distinguish rate limit, quota, concurrency limit, and timeout.
+- Identify callers, resources, and operation classes requiring limits.
+- Choose limiting mechanisms suited for bursts and sustained load.
+- Design automation that responds properly to HTTP 429 and wait signals.
+- Avoid issuing privileges or rotating credentials twice due to uncontrolled retries.
+- Establish observability, testing, and evidence-based limit tuning procedures.
 
-Các endpoint, tên header riêng, cấu hình và số liệu trong bài là ví dụ minh họa, không mô tả hợp đồng của một sản phẩm PAM cụ thể. Khi tích hợp một sản phẩm, cần dùng hợp đồng API và chính sách hạn mức của hệ thống đó.
+Endpoints, custom header names, configurations, and figures in this lesson are illustrative examples, not the contract of a specific PAM product. When integrating a product, use that system's API contract and rate limit policy.
 
-## 2. Vì sao PAM cần giới hạn tốc độ riêng?
+## 2. Why does PAM need dedicated rate limiting?
 
-### 2.1. Một request có thể kích hoạt nhiều hệ thống
+### 2.1. One request can trigger multiple systems
 
-Một lệnh tạo phiên quản trị không chỉ là một lần ghi cơ sở dữ liệu. Nó có thể kéo theo kiểm tra MFA, kiểm tra policy, đánh giá approval, truy xuất secret, khởi tạo proxy, mở kết nối tới máy đích và bắt đầu ghi hình phiên. Một lệnh rotate có thể phải cập nhật credential ở máy đích, kiểm tra đăng nhập và lưu phiên bản mới vào vault.
+A command to create an administrative session is not just a database write. It may involve MFA checks, policy checks, approval evaluation, secret retrieval, proxy initialization, opening a connection to the target host, and starting session recording. A rotate command may need to update credentials on the target host, verify login, and save a new version in the vault.
 
-Vì vậy, tải tính theo request/giây chưa phản ánh đầy đủ chi phí. Mười request đọc metadata có thể nhẹ hơn một request rotate tài khoản được nhiều ứng dụng sử dụng.
+Therefore, load measured in requests/second does not fully reflect cost. Ten metadata read requests can be lighter than one rotate request for an account used by many applications.
 
-### 2.2. Automation hợp lệ vẫn có thể gây sự cố
+### 2.2. Legitimate automation can still cause incidents
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Một pipeline bị lặp, liên tục tạo yêu cầu truy cập cho cùng một deployment.
-- Nhiều replica đồng loạt gọi vault khi khởi động lại.
-- Một job kiểm kê polling trạng thái từng tài khoản thay vì lấy theo trang hoặc dùng sự kiện.
-- Sau khi PAM phục hồi, hàng nghìn client cùng retry ngay lập tức.
-- Credential của automation bị lộ; kẻ tấn công dùng token hợp lệ để tăng tốc lấy secret hoặc tạo phiên.
+- A looping pipeline continuously creating access requests for the same deployment.
+- Multiple replicas calling the vault simultaneously upon restart.
+- An inventory job polling status account-by-account instead of paginating or using events.
+- After PAM recovers, thousands of clients retrying immediately in unison.
+- Automation credentials compromised; an attacker uses a valid token to accelerate secret retrieval or session creation.
 
-Rate limit có thể giảm tốc độ và tác động của các tình huống này, nhưng không thay thế phát hiện xâm nhập. Một token bị lạm dụng chậm vẫn nguy hiểm. Cần kết hợp phân quyền hẹp, thời hạn credential phù hợp, kiểm tra hành vi và khả năng thu hồi.
+Rate limits reduce the speed and impact of these situations, but do not replace intrusion detection. A token abused slowly remains dangerous. Combine narrow permissions, appropriate credential lifetimes, behavioral monitoring, and revocation capability.
 
-### 2.3. Bảo vệ luồng kết thúc quyền
+### 2.3. Protecting privilege-termination flows
 
-Nếu job đọc inventory dùng hết tài nguyên của PAM, người vận hành có thể không thu hồi được phiên đáng ngờ đúng lúc. Thiết kế tốt cần tách hoặc dành tài nguyên cho các luồng như:
+If an inventory-reading job exhausts PAM capacity, operators may fail to revoke suspicious sessions in time. Good design separates or reserves capacity for flows such as:
 
-- Thu hồi quyền JIT và hủy yêu cầu chưa thực hiện.
-- Kết thúc phiên đặc quyền.
-- Vô hiệu hóa credential hoặc token bị nghi lộ.
-- Ghi nhận sự kiện kiểm toán và chuyển bằng chứng tới nơi lưu trữ.
+- Revoking JIT privileges and cancelling pending requests.
+- Terminating privileged sessions.
+- Disabling credentials or tokens suspected of exposure.
+- Recording audit events and shipping evidence to storage.
 
-Các luồng này vẫn phải được xác thực và phân quyền. Ưu tiên xử lý không đồng nghĩa với endpoint công khai không giới hạn.
+These flows must still be authenticated and authorized. Processing priority does not mean unlimited public endpoints.
 
-## 3. Phân biệt các cơ chế kiểm soát tải
+## 3. Distinguishing load control mechanisms
 
-| Cơ chế | Câu hỏi được giải quyết | Ví dụ trong PAM |
+| Mechanism | Question addressed | Example in PAM |
 |---|---|---|
-| Rate limit | Trong một khoảng thời gian, cho phép tiếp nhận nhanh đến mức nào? | Automation được tạo tối đa một số yêu cầu truy cập mỗi giây. |
-| Quota | Tổng ngân sách sử dụng trong một kỳ là bao nhiêu? | Giới hạn tổng số tác vụ kiểm kê theo ngày cho một tenant. |
-| Concurrency limit | Có bao nhiêu thao tác đang chạy đồng thời? | Chỉ cho một số tác vụ rotate hoạt động cùng lúc trên một connector. |
-| Timeout | Một lần gọi hoặc tác vụ được chờ trong bao lâu? | Dừng chờ phản hồi sau deadline đã đặt. |
-| Queue limit | Có bao nhiêu công việc được xếp hàng? | Từ chối enqueue khi hàng đợi rotation đã đầy. |
+| Rate limit | Within a time interval, how fast are requests admitted? | Automation may create at most a set number of access requests per second. |
+| Quota | What is the total usage budget over a period? | Limit total daily inventory tasks for a tenant. |
+| Concurrency limit | How many operations may run simultaneously? | Allow only a set number of rotate tasks active at once on a connector. |
+| Timeout | How long may one call or task wait? | Stop waiting for a response after a set deadline. |
+| Queue limit | How many jobs may be queued? | Reject enqueuing when the rotation queue is full. |
 
-Những cơ chế này bổ sung cho nhau. Nếu PAM nhận hai tác vụ rotate mỗi giây và mỗi tác vụ kéo dài 30 giây, số tác vụ đồng thời có thể tiến gần 60 trong trạng thái ổn định. Hạn mức hai request/giây không tự bảo đảm connector chịu được 60 tác vụ đang chạy.
+These mechanisms complement one another. If PAM admits two rotate tasks per second and each task takes 30 seconds, concurrent tasks can approach 60 in steady state. A two requests/second limit does not guarantee a connector can handle 60 running tasks.
 
-Một quan hệ ước lượng hữu ích khi hệ thống ở trạng thái ổn định là:
-
-```text
-số tác vụ đồng thời trung bình ≈ tốc độ tác vụ × thời gian xử lý trung bình
-```
-
-Quan hệ này dùng để lập kế hoạch ban đầu, không phải bảo đảm cho đỉnh tải hoặc thời gian xử lý bất thường. Với tác vụ bất đồng bộ, cần tính cả tác vụ còn chạy sau khi HTTP request tạo job đã kết thúc.
-
-Timeout của client cũng không chứng minh server đã hủy thao tác. Client hết thời gian chờ có thể xảy ra sau khi server đã tạo phiên hoặc đã bắt đầu rotate.
-
-## 4. Xác định đúng phạm vi hạn mức
-
-### 4.1. Không chỉ giới hạn theo địa chỉ IP
-
-IP có ích ở biên hệ thống để giảm lưu lượng chưa xác thực, nhưng không đủ làm danh tính nghiệp vụ:
-
-- Nhiều automation có thể đi qua cùng một NAT.
-- Một caller có thể đi qua nhiều egress IP.
-- IP không cho biết tenant, service principal hoặc loại quyền đã được cấp.
-- Hạn mức chỉ theo IP có thể làm một nhóm công việc ảnh hưởng nhóm khác không liên quan.
-
-Sau xác thực, khóa hạn mức nên được suy ra từ ngữ cảnh đã được server xác minh, chẳng hạn tenant ID, service principal ID và nhóm thao tác. Không tin trực tiếp `X-Tenant`, `X-User` hoặc header tự khai báo từ bên ngoài. Nếu gateway chuyển danh tính xuống dịch vụ, kênh và header đó phải được bảo vệ khỏi giả mạo.
-
-### 4.2. Áp dụng nhiều lớp hạn mức
-
-Một request có thể cần đi qua các lớp sau:
+A helpful estimation relationship in steady state is:
 
 ```text
-giới hạn lưu lượng ở biên
-    → xác thực và xác định tenant/caller
-    → kiểm tra quyền
-    → hạn mức tenant và service principal
-    → hạn mức nhóm thao tác hoặc tài nguyên
-    → giới hạn tác vụ đồng thời và sức khỏe dependency
-    → thực hiện thao tác, lưu kết quả và bằng chứng
+average concurrent tasks ≈ task arrival rate × average processing time
 ```
 
-Đây là thứ tự logic minh họa. Hệ thống thực có thể áp dụng thêm hạn mức trước phân quyền để bảo vệ dịch vụ policy, hoặc gộp một số bước. Các request không được phép không được phép vượt qua kiểm tra quyền chỉ vì đã qua limiter.
+This relationship is for initial capacity planning, not a guarantee during traffic spikes or abnormal processing times. For asynchronous tasks, account for tasks still running after the HTTP request creating the job has finished.
 
-Những lớp hữu ích trong PAM gồm:
+A client timeout also does not prove the server cancelled the operation. A client timeout can occur after the server already created a session or started rotation.
 
-- **Toàn hệ thống hoặc cụm:** bảo vệ năng lực tổng thể.
-- **Tenant:** tránh một tenant chiếm tài nguyên của tenant khác.
-- **Service principal:** phân phối ngân sách giữa các automation trong tenant.
-- **Nhóm thao tác:** tách đọc inventory, lấy secret, tạo phiên và rotate.
-- **Tài nguyên đích:** tránh nhiều rotation hoặc thao tác xung đột trên cùng tài khoản.
-- **Connector hoặc vùng:** bảo vệ thành phần có năng lực thấp hơn API frontend.
+## 4. Identifying the right limit scope
 
-Một request có thể bị từ chối khi một trong các lớp hết ngân sách. Chính sách phản hồi cần giúp caller biết cách chờ mà không tiết lộ thông tin nhạy cảm về tenant khác.
+### 4.1. Do not limit solely by IP address
 
-### 4.3. Không dùng token làm khóa duy nhất
+IP addresses are useful at the system edge to shed unauthenticated traffic, but insufficient as a business identity:
 
-Nếu mỗi access token mới nhận một ngân sách mới, caller có thể tăng lưu lượng bằng cách liên tục đổi token. Khóa chính thường nên gắn với danh tính ổn định của workload và tenant. Token ID có thể là một chiều bổ sung để phát hiện hoặc khoanh vùng lạm dụng.
+- Multiple automations may share one NAT.
+- One caller may egress through multiple IPs.
+- IPs do not reveal tenant, service principal, or granted privilege type.
+- IP-only limits can let one team's workload impact unrelated teams.
 
-Tương tự, nếu chỉ áp dụng hạn mức theo client ID nhưng cho phép một nhóm tạo client ID không kiểm soát, ngân sách tổng của nhóm vẫn có thể bị nhân lên. Cần hạn mức ở cấp cha và quản trị vòng đời danh tính automation.
+After authentication, limit keys should derive from server-verified context, such as tenant ID, service principal ID, and operation group. Never directly trust external self-asserted `X-Tenant` or `X-User` headers. If a gateway forwards identity downstream, that channel and header must be protected against spoofing.
 
-## 5. Các thuật toán thường dùng
+### 4.2. Applying multi-layered limits
+
+A request may traverse the following layers:
+
+```text
+edge traffic rate limiting
+    → authentication and tenant/caller identification
+    → authorization check
+    → tenant and service principal limits
+    → operation group or resource limits
+    → concurrency limits and dependency health checks
+    → execute operation, store outcome and evidence
+```
+
+This is an illustrative logical order. Real systems may add limits before authorization to protect the policy service, or merge some steps. Unauthorized requests must never bypass authorization merely because they passed a limiter.
+
+Useful layers in PAM include:
+
+- **System-wide or cluster:** protects overall capacity.
+- **Tenant:** prevents one tenant from starving others.
+- **Service principal:** distributes budget across automations within a tenant.
+- **Operation group:** separates inventory reads, secret retrieval, session creation, and rotation.
+- **Target resource:** avoids conflicting rotations or operations on the same account.
+- **Connector or zone:** protects components with lower capacity than the API frontend.
+
+A request can be denied when any layer runs out of budget. Response policies should help callers know how to wait without leaking sensitive details about other tenants.
+
+### 4.3. Do not use tokens as the sole key
+
+If each new access token receives a fresh budget, callers can increase throughput simply by repeatedly refreshing tokens. Primary keys should typically bind to stable workload identity and tenant. Token ID can be a secondary dimension to detect or isolate abuse.
+
+Similarly, applying limits only per client ID while letting a team spawn unlimited client IDs lets the team's aggregate budget multiply unchecked. Enforce parent-level limits and govern automation identity lifecycles.
+
+## 5. Common algorithms
 
 ### 5.1. Fixed window
 
-Fixed window đếm request trong một cửa sổ cố định, ví dụ một phút lịch. Cách này dễ hiểu và lưu ít trạng thái.
+Fixed window counts requests within a fixed interval, such as a calendar minute. It is easy to understand and stores little state.
 
-Nhược điểm là hiệu ứng ranh giới: caller có thể gửi gần hết ngân sách vào cuối một cửa sổ và tiếp tục gửi gần hết ngân sách ở đầu cửa sổ tiếp theo. Hệ thống nhận một burst lớn dù từng cửa sổ riêng vẫn đúng hạn mức.
+Its drawback is the boundary effect: a caller can send nearly an entire budget at the end of one window and immediately send another full budget at the start of the next window. The system receives a large burst even though each window individually stayed within limits.
 
-Fixed window phù hợp với một số ngân sách thô, nhưng không nên mặc định coi nó là cơ chế làm phẳng tải tức thời.
+Fixed windows suit coarse budgets, but should not be assumed to smooth instantaneous load.
 
 ### 5.2. Sliding window
 
-Sliding window đánh giá lưu lượng trong khoảng thời gian trượt so với hiện tại. Có thể lưu từng timestamp để đếm chính xác hoặc dùng các bộ đếm con để xấp xỉ.
+Sliding window evaluates traffic over a rolling interval relative to the present. It can store individual timestamps for exact counts or use sub-counters for approximation.
 
-Đổi lại việc giảm hiệu ứng ranh giới là chi phí lưu trữ, tính toán và đồng bộ. Khi dùng xấp xỉ, cần công bố sai số hoặc phần vượt có thể chấp nhận, nhất là với thao tác nhạy cảm.
+In exchange for reducing boundary effects come storage, compute, and synchronization costs. When using approximations, publish acceptable error margins or overage tolerance, especially for sensitive operations.
 
 ### 5.3. Token bucket
 
-Token bucket có dung lượng tối đa `B`, tốc độ nạp `r` và số token hiện tại `T`. Mỗi request tiêu thụ một lượng token theo chính sách. Khi bucket đầy, thời gian không sử dụng tiếp theo không làm token vượt `B`.
+A token bucket has maximum capacity `B`, refill rate `r`, and current tokens `T`. Each request consumes a policy-defined number of tokens. When the bucket is full, idle time does not push tokens past `B`.
 
 ```text
-T_mới = min(B, T_cũ + r × thời_gian_đã_trôi)
+T_new = min(B, T_old + r × elapsed_time)
 
-nếu T_mới ≥ chi_phí_request:
-    trừ token và cho phép
-ngược lại:
-    từ chối hoặc yêu cầu chờ
+if T_new >= request_cost:
+    deduct tokens and admit
+else:
+    reject or require wait
 ```
 
-Ví dụ `B = 20`, `r = 5 token/giây`, mỗi request tốn một token. Caller có thể gửi một burst tối đa 20 request khi bucket đầy, sau đó duy trì khoảng 5 request/giây nếu không có giới hạn khác. Đây không phải cam kết rằng mọi cửa sổ một giây đều chỉ có năm request.
+For example, `B = 20`, `r = 5 tokens/second`, each request costs one token. A caller can send a burst of up to 20 requests when full, then sustain roughly 5 requests/second absent other limits. This is not a promise that every one-second window sees at most five requests.
 
-Nếu còn hai token, request cần năm token và tốc độ nạp là năm token/giây, thời gian chờ lý thuyết ít nhất là:
+If two tokens remain, a request needs five tokens, and the refill rate is five tokens/second, the minimum theoretical wait time is:
 
 ```text
-(5 − 2) / 5 = 0,6 giây
+(5 − 2) / 5 = 0.6 seconds
 ```
 
-Trong thực tế, các request khác có thể tiêu thụ token trong khi caller chờ. Vì vậy thời gian chờ không bảo đảm lần gọi tiếp theo chắc chắn thành công.
+In practice, other requests may consume tokens while the caller waits. Thus a calculated wait time does not guarantee the next attempt will succeed.
 
-### 5.4. Leaky bucket và hàng đợi
+### 5.4. Leaky bucket and queues
 
-Leaky bucket thường được dùng để điều tiết đầu ra theo nhịp tương đối đều. Nếu triển khai bằng hàng đợi, phải giới hạn cả số phần tử lẫn thời gian chờ.
+Leaky bucket is often used to smooth output at a relatively steady pace. When implemented with a queue, bound both queue length and wait time.
 
-Với PAM, một yêu cầu cấp quyền nằm trong hàng đợi quá lâu có thể không còn hợp lệ: ticket đã đóng, approval hết hiệu lực, ca trực đã kết thúc hoặc deadline JIT đã qua. Trước khi thực thi, server phải kiểm tra lại những điều kiện có thể thay đổi. Không coi việc đã enqueue là phê duyệt vĩnh viễn.
+In PAM, an access request sitting in a queue too long may become invalid: ticket closed, approval expired, shift ended, or JIT deadline passed. Before executing, the server must re-check changeable conditions. Never treat enqueuing as permanent approval.
 
-Tên thuật toán chưa đủ để hiểu hành vi. Cần xác nhận cụ thể hệ thống sẽ từ chối ngay, trì hoãn, xếp hàng hay phân phối theo thứ tự ưu tiên.
+Algorithm names alone do not specify behavior. Confirm explicitly whether the system rejects immediately, delays, queues, or dispatches by priority.
 
-## 6. Thiết kế ngân sách theo mức độ tác động
+## 6. Designing budgets by impact level
 
-### 6.1. Tách nhóm thao tác
+### 6.1. Separating operation groups
 
-Bảng dưới đây là cấu hình giả định để thảo luận thiết kế, không phải mức khuyến nghị dùng trực tiếp:
+The table below shows hypothetical configurations for design discussion, not recommended direct settings:
 
-| Nhóm thao tác | Hạn mức tốc độ minh họa | Kiểm soát bổ sung |
+| Operation group | Illustrative rate limit | Supplementary controls |
 |---|---|---|
-| Đọc metadata inventory | 5 request/giây/caller, burst 20 | Phân trang có giới hạn, kiểm soát truy vấn đắt. |
-| Tạo access request | 1 request/giây/caller, burst 3 | Idempotency, giới hạn yêu cầu đang chờ. |
-| Lấy secret | Ngân sách riêng theo workload và policy | Quyền theo secret, audit, kiểm soát bất thường. |
-| Tạo phiên quản trị | Ngân sách riêng theo tenant | Giới hạn phiên đồng thời và năng lực proxy. |
-| Rotate credential | Giới hạn enqueue và số job đang chạy | Khóa hoặc cơ chế tuần tự hóa theo tài khoản đích. |
-| Thu hồi quyền, kết thúc phiên | Tài nguyên dự phòng được kiểm soát | Phân quyền chặt, chống lặp, audit và cảnh báo. |
+| Read inventory metadata | 5 req/sec/caller, burst 20 | Bounded pagination, expensive query controls. |
+| Create access request | 1 req/sec/caller, burst 3 | Idempotency, pending request cap. |
+| Retrieve secret | Dedicated budget per workload and policy | Per-secret permissions, audit, anomaly detection. |
+| Create admin session | Dedicated budget per tenant | Concurrent session limits and proxy capacity. |
+| Rotate credential | Enqueue limit and running job cap | Locking or serialization per target account. |
+| Revoke privilege, terminate session | Controlled reserved capacity | Strict authorization, anti-duplication, audit, and alerting. |
 
-Không gộp lấy secret với đọc metadata chỉ vì cả hai có thể dùng phương thức GET. GET vẫn có thể trả về dữ liệu rất nhạy cảm và có chi phí lớn.
+Do not lump secret retrieval with metadata reads merely because both use `GET`. `GET` can still return highly sensitive data and carry heavy backend cost.
 
-### 6.2. Tính chi phí có trọng số
+### 6.2. Weighted cost calculation
 
-Trong một số thiết kế, mỗi request tiêu thụ số token khác nhau:
-
-```text
-đọc một trang inventory nhỏ:     1 đơn vị
-tạo access request:             3 đơn vị
-khởi tạo phiên đặc quyền:       5 đơn vị
-enqueue một rotation:           8 đơn vị
-```
-
-Các trọng số phải được hiệu chỉnh bằng dữ liệu vận hành và có lý do rõ ràng. Một bucket có trọng số không thay thế giới hạn độc lập của nhóm quan trọng. Nếu inventory và revoke cùng chia một bucket, inventory vẫn có thể làm revoke bị đói tài nguyên.
-
-Nếu chi phí lớn hơn dung lượng bucket, request sẽ không bao giờ được chấp nhận. Đây là lỗi cấu hình cần phát hiện trước khi triển khai.
-
-### 6.3. Cân bằng công bằng và năng lực sử dụng
-
-Ngân sách theo tenant ngăn một tenant dùng hết cụm, nhưng chưa bảo đảm các ứng dụng trong tenant được phục vụ công bằng. Cần cân nhắc thêm ngân sách theo caller, ưu tiên theo loại tác vụ và giới hạn hàng đợi.
-
-Một số môi trường cho phép mượn phần năng lực đang rảnh; một số môi trường yêu cầu cách ly cứng. Lựa chọn phụ thuộc khả năng chịu tải, cam kết dịch vụ và rủi ro của từng nhóm thao tác. Mọi cơ chế mượn ngân sách phải giữ giới hạn tổng, có thể quan sát và có thể thu hồi.
-
-## 7. Thực thi hạn mức trong hệ thống phân tán
-
-### 7.1. Bộ đếm cục bộ có thể làm nhân hạn mức
-
-Giả sử mỗi API instance cho một caller 100 request/phút. Nếu có bốn instance và không chia sẻ trạng thái, caller phân tán lưu lượng có thể được tiếp nhận gần 400 request/phút. Việc cấu hình cùng một con số trên mọi instance không tạo ra một hạn mức toàn cụm.
-
-Các lựa chọn thường gặp:
-
-- Dùng kho trạng thái chung với thao tác kiểm tra và trừ ngân sách nguyên tử.
-- Cấp phát trước một phần ngân sách toàn cục cho từng instance.
-- Dùng limiter cục bộ để bảo vệ nhanh, kết hợp limiter tổng ở cấp cao hơn.
-- Phân chia quyền xử lý theo khóa để một khóa có nơi quản lý nhất quán.
-
-Mỗi lựa chọn có đánh đổi về độ trễ, tính sẵn sàng, chi phí đồng bộ và mức vượt giới hạn có thể xảy ra.
-
-### 7.2. Kiểm tra và trừ ngân sách phải nhất quán
-
-Mẫu thao tác sau không an toàn khi nhiều request chạy đồng thời:
+In some designs, each request consumes different numbers of tokens:
 
 ```text
-đọc bộ đếm
-nếu bộ đếm chưa hết:
-    cho phép request
-    ghi bộ đếm mới
+read one small inventory page:  1 unit
+create access request:          3 units
+initialize privileged session:  5 units
+enqueue a rotation:             8 units
 ```
 
-Hai request có thể cùng thấy một ngân sách còn lại và cùng được chấp nhận. Cần thao tác nguyên tử, transaction hoặc cơ chế tương đương phù hợp với kho trạng thái.
+Weights must be calibrated from operational data with clear rationale. A weighted bucket does not replace independent limits for critical groups. If inventory and revoke share one bucket, inventory can still starve revoke.
 
-Khi có nhiều bucket, phải định nghĩa rõ cách tiêu thụ ngân sách: tiêu thụ tất cả khi tiếp nhận hay một số bộ đếm vẫn tính cả request bị từ chối. Chính sách tính request bị từ chối có thể hữu ích để chống lạm dụng, nhưng không nên xuất hiện ngẫu nhiên do cập nhật nhiều khóa dở dang.
+If a request's cost exceeds bucket capacity, the request can never be admitted. Catch such configuration errors before deployment.
 
-### 7.3. Đồng hồ, TTL và nhiều vùng
+### 6.3. Balancing fairness and utilization
 
-Đối với limiter cục bộ, đồng hồ đơn điệu giúp đo khoảng thời gian mà không bị ảnh hưởng bởi việc chỉnh giờ hệ thống. Với trạng thái chia sẻ, cần nguồn thời gian và cách tính thống nhất tại nơi thực thi.
+Tenant budgets stop one tenant from exhausting the cluster, but do not ensure fair service across applications within a tenant. Consider adding per-caller budgets, task-type priorities, and queue limits.
 
-TTL giúp dọn những khóa không còn hoạt động, nhưng không được đặt quá ngắn khiến bucket bị reset liên tục. Đồng thời phải giới hạn số lượng khóa để caller không tạo ra lượng lớn trạng thái bằng danh tính hoặc tài nguyên đầu vào tùy ý.
+Some environments permit borrowing idle capacity; others require hard isolation. Choices depend on load tolerance, SLAs, and risk per operation group. Any capacity borrowing must preserve global limits, remain observable, and be revocable.
 
-Trong mô hình nhiều vùng, đồng bộ trễ có thể làm tổng lượng request được chấp nhận vượt giới hạn mong muốn. Cần xác định rõ hạn mức là theo vùng hay toàn cục, mức vượt cho phép và cách xử lý khi chia cắt mạng. Không quảng bá một giới hạn toàn cục cứng nếu cách triển khai chỉ bảo đảm giới hạn gần đúng.
+## 7. Enforcing limits in distributed systems
 
-### 7.4. Khi dịch vụ limiter gặp lỗi
+### 7.1. Local counters can multiply limits
 
-Phải quyết định hành vi theo nhóm thao tác:
+Suppose each API instance gives a caller 100 requests/minute. With four instances sharing no state, a caller spreading traffic can get nearly 400 requests/minute admitted. Configuring the same number on every instance does not create a cluster-wide limit.
 
-- Cấp quyền mới hoặc lấy secret có thể cần từ chối có kiểm soát khi không xác định được ngân sách, tùy mô hình rủi ro.
-- Một số thao tác đọc ít nhạy cảm có thể dùng ngân sách cục bộ dự phòng đã được giới hạn.
-- Thu hồi quyền cần đường xử lý đã được thiết kế trước, có tài nguyên dự phòng và các kiểm soát quyền tương ứng.
+Common options:
 
-Không biến lỗi limiter thành cơ chế bỏ qua xác thực, approval hay audit. Nếu hạ tầng hạn mức không hoạt động, phản hồi nên thể hiện lỗi dịch vụ phù hợp; không nhất thiết dùng 429 vì caller có thể chưa hề vượt hạn mức.
+- Shared state store with atomic check-and-deduct operations.
+- Pre-allocating portions of a global budget to each instance.
+- Local limiters for fast protection combined with higher-level aggregate limiters.
+- Key-based partitioning so each key has a consistent managing node.
 
-## 8. Hợp đồng phản hồi khi bị giới hạn
+Each option trades off latency, availability, synchronization cost, and potential overshoot.
 
-### 8.1. HTTP 429 nói lên điều gì?
+### 7.2. Check and deduct must be consistent
 
-HTTP 429 thường được dùng khi server từ chối request vì caller hoặc phạm vi liên quan đã vượt chính sách giới hạn. Nó khác với:
+The following pattern is unsafe under concurrent requests:
 
-- `401`: caller chưa cung cấp thông tin xác thực hợp lệ theo hợp đồng API.
-- `403`: caller không được phép thực hiện thao tác.
-- `503`: dịch vụ tạm thời không thể phục vụ, ví dụ quá tải chung hoặc dependency lỗi.
+```text
+read counter
+if counter has remaining budget:
+    admit request
+    write new counter
+```
 
-Không thay mọi lỗi thành 429. Client cần phân biệt chờ ngân sách với sửa credential, xin quyền hoặc xử lý sự cố dịch vụ.
+Two requests can both observe remaining budget and both be admitted. Use atomic operations, transactions, or equivalents suited to the state store.
 
-### 8.2. Trả tín hiệu có thể dùng để chờ
+With multiple buckets, define consumption order clearly: deduct all on admission or let certain counters also count rejected requests. Counting rejected requests can deter abuse, but must not arise accidentally from partial multi-key updates.
 
-Ví dụ phản hồi minh họa:
+### 7.3. Clocks, TTLs, and multi-region
+
+For local limiters, monotonic clocks measure intervals without disruption from wall-clock adjustments. For shared state, use consistent time sources and calculation at enforcement points.
+
+TTLs clean up inactive keys, but must not be set so short that buckets reset prematurely. Also bound total keys so callers cannot create unbounded state via arbitrary identity or resource inputs.
+
+In multi-region deployments, replication lag can push admitted traffic past intended limits. Specify clearly whether limits are regional or global, allowed overshoot, and network-partition behavior. Never advertise a hard global limit if the implementation guarantees only an approximate bound.
+
+### 7.4. When the limiter service fails
+
+Decide behavior per operation group:
+
+- New privilege issuance or secret retrieval may need controlled denial when budgets cannot be verified, depending on risk model.
+- Less sensitive reads might use bounded local fallback budgets.
+- Privilege revocation needs pre-designed paths with reserved capacity and matching authorization controls.
+
+Never let limiter failures bypass authentication, approvals, or auditing. When rate-limit infrastructure is down, responses should reflect an appropriate service error; 429 is not necessarily right since the caller may not have exceeded any limit.
+
+## 8. Response contract when limited
+
+### 8.1. What does HTTP 429 say?
+
+HTTP 429 typically indicates the server rejected the request because the caller or scope exceeded rate policies. It differs from:
+
+- `401`: caller did not supply valid authentication per API contract.
+- `403`: caller is not authorized to perform the operation.
+- `503`: service temporarily unable to serve, such as general overload or dependency failure.
+
+Do not turn every error into 429. Clients must distinguish waiting for budget from fixing credentials, requesting permissions, or handling service outages.
+
+### 8.2. Returning actionable wait signals
+
+Illustrative response:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -280,314 +280,314 @@ X-Request-ID: req-example-714
 }
 ```
 
-Trong hợp đồng ví dụ này, server xác nhận request chưa được tiếp nhận để thực thi. Hệ thống thật phải định nghĩa rõ điều đó; chỉ nhìn mã trạng thái không đủ để suy ra mọi chi tiết xử lý nội bộ.
+In this example contract, the server confirms the request was not admitted for execution. Real systems must specify this explicitly; status code alone does not reveal all internal processing details.
 
-`Retry-After` có thể biểu diễn số giây chờ hoặc một thời điểm dạng HTTP-date. Client cần hiểu các dạng được API hỗ trợ. Khi header có giá trị hợp lệ, không retry sớm hơn mốc chờ; có thể thêm jitter để nhiều caller không thức dậy cùng lúc. Với dạng thời điểm tuyệt đối, sai lệch đồng hồ có thể ảnh hưởng kết quả tính toán.
+`Retry-After` may express delay seconds or an HTTP-date timestamp. Clients should support formats documented by the API. When a valid value is present, never retry before the indicated wait; add jitter so multiple callers do not wake simultaneously. With absolute timestamps, clock skew can affect calculation.
 
-Header báo ngân sách còn lại hoặc thời điểm reset, nếu có, là tín hiệu quan sát theo hợp đồng cụ thể. Không xem ngân sách vừa đọc như chỗ đã được giữ cho request sau, vì caller khác có thể sử dụng nó ngay lập tức.
+Headers reporting remaining budget or reset time, if present, are observability hints per specific contract. Never treat a recently read remaining budget as reserved for your next call, since other callers can consume it immediately.
 
-Nếu ngân sách chỉ phục hồi vào kỳ sau hoặc cần thay đổi hợp đồng sử dụng, client không nên retry liên tục. API cần phân biệt tình huống này bằng tài liệu và mã lỗi có nghĩa rõ ràng.
+If budgets only replenish next period or usage contracts must change, clients should not keep retrying continuously. APIs should distinguish such cases via documentation and clear error codes.
 
-### 8.3. Không tiết lộ dữ liệu nhạy cảm trong lỗi
+### 8.3. Do not disclose sensitive data in errors
 
-Phản hồi nên có mã lỗi ổn định và correlation ID, nhưng tránh chứa token, secret, tên tài khoản đặc quyền không cần thiết hoặc chi tiết sử dụng của tenant khác. Với API trả secret, cả lỗi và thành công cần chính sách lưu đệm phù hợp với dữ liệu nhạy cảm.
+Responses should carry stable error codes and correlation IDs, avoiding tokens, secrets, unnecessary privileged account names, or other tenants' usage details. For secret-returning APIs, both errors and successes need caching policies suitable for sensitive data.
 
-## 9. Xây dựng client automation biết tự điều tiết
+## 9. Building self-throttling automation clients
 
-### 9.1. Giới hạn trước khi gửi
+### 9.1. Limit before sending
 
-Một client tốt nên có:
+A well-behaved client should have:
 
-1. Ngân sách tốc độ cục bộ để hạn chế request ngay tại nguồn.
-2. Giới hạn số request hoặc job đang chạy đồng thời.
-3. Hàng đợi có kích thước và deadline rõ ràng.
-4. Backoff và jitter khi bị từ chối tạm thời.
-5. Số lần thử tối đa và tổng thời gian chờ tối đa.
-6. Cơ chế báo lỗi hoặc chuyển xử lý khi đã hết ngân sách retry.
+1. Local rate budgets to throttle requests at the source.
+2. Limits on concurrent in-flight requests or jobs.
+3. Bounded queues with explicit deadlines.
+4. Backoff and jitter on transient rejections.
+5. Maximum retry attempts and total wait budget.
+6. Error reporting or escalation paths once retry budgets expire.
 
-Hạn mức server là lớp bảo vệ cuối cùng, không nên là cách duy nhất để client khám phá tốc độ phù hợp bằng cách gửi thật nhiều rồi nhận 429.
+Server limits are the last line of defense, not the sole mechanism for clients to discover capacity by blasting requests until receiving 429.
 
-Nếu một automation có nhiều replica, mỗi replica giữ nguyên cùng một ngân sách cục bộ có thể làm tổng tốc độ tăng theo số replica. Cần bộ điều phối chung, chia ngân sách hoặc cách phân vùng công việc được xác định rõ.
+If an automation scales to multiple replicas, giving every replica the same local budget multiplies aggregate rate by replica count. Use shared coordinators, budget splitting, or well-defined work partitioning.
 
-### 9.2. Exponential backoff và jitter
+### 9.2. Exponential backoff and jitter
 
-Một công thức backoff đơn giản cho lần chờ thứ `k`, bắt đầu từ `k = 0`, là:
+A simple backoff formula for wait attempt `k`, starting at `k = 0`, is:
 
 ```text
-trần_backoff(k) = min(trần_tối_đa, độ_trễ_gốc × 2^k)
-jitter_ngẫu_nhiên = random(0, trần_backoff(k))
+backoff_cap(k) = min(max_cap, base_delay × 2^k)
+random_jitter = random(0, backoff_cap(k))
 ```
 
-Nếu có `Retry-After` hợp lệ, có thể chọn:
+When a valid `Retry-After` is present, one option is:
 
 ```text
-thời_gian_chờ = Retry-After + jitter_ngẫu_nhiên
+wait_time = Retry-After + random_jitter
 ```
 
-Đây là một chính sách minh họa: caller chờ ít nhất thời gian server yêu cầu rồi thêm độ lệch để tránh đồng bộ. Khi không có tín hiệu chờ, dùng backoff theo chính sách đã đặt. Không coi header bị thiếu hoặc hỏng là lý do retry ngay lập tức.
+This is an illustrative policy: the caller waits at least as long as the server asked, plus jitter to avoid synchronization. Without a wait signal, use configured backoff. Never treat missing or malformed headers as permission to retry immediately.
 
-Phải giới hạn cả số lần thử lẫn tổng deadline. Nếu server yêu cầu chờ lâu hơn thời gian còn lại, dừng hoặc đưa công việc về scheduler; không cắt thời gian chờ xuống thấp hơn yêu cầu rồi tiếp tục gọi.
+Bound both attempt counts and overall deadline. If the server asks to wait longer than remaining time, stop or hand the task back to a scheduler; never shorten wait times below server guidance just to keep calling.
 
-### 9.3. Mã giả cho một logical operation
+### 9.3. Pseudocode for one logical operation
 
-Đoạn dưới là mã giả về điều khiển luồng, không phải SDK của nhà cung cấp. Nó giả định API có hợp đồng idempotency phù hợp và phản hồi 429 xác nhận thao tác chưa được tiếp nhận:
+The snippet below is flow-control pseudocode, not a vendor SDK. It assumes an API with a proper idempotency contract and that 429 confirms the operation was not admitted:
 
 ```text
-thực_hiện_thao_tác(operation, deadline):
-    key = operation.idempotency_key_đã_lưu
-    payload = operation.payload_cố_định
+execute_operation(operation, deadline):
+    key = operation.persisted_idempotency_key
+    payload = operation.fixed_payload
 
-    cho attempt từ 1 đến MAX_ATTEMPTS:
-        nếu thời_gian_hiện_tại >= deadline:
-            trả DEADLINE_EXCEEDED
+    for attempt from 1 to MAX_ATTEMPTS:
+        if current_time >= deadline:
+            return DEADLINE_EXCEEDED
 
-        chờ bộ_giới_hạn_cục_bộ, nhưng không vượt deadline
-        lấy slot đồng_thời, nhưng không vượt deadline
+        wait_for_local_limiter(until = deadline)
+        acquire_concurrency_slot(until = deadline)
 
-        thử:
-            response = gửi_request(
+        try:
+            response = send_request(
                 payload = payload,
                 idempotency_key = key,
-                timeout = min(TIMEOUT_MỖI_LẦN, deadline_còn_lại)
+                timeout = min(PER_ATTEMPT_TIMEOUT, remaining_deadline)
             )
-        cuối_cùng:
-            trả slot đồng_thời
+        finally:
+            release_concurrency_slot()
 
-        nếu nhận được response thành_công:
-            lưu operation_id hoặc kết_quả
-            trả SUCCESS
+        if response is success:
+            save_operation_id_or_result(response)
+            return SUCCESS
 
-        nếu timeout hoặc mất_kết_nối hoặc lỗi có_kết_quả_không_rõ:
-            lưu trạng_thái UNKNOWN
-            đối_soát theo key hoặc operation_id bằng API được hỗ trợ
-            trả kết_quả_đối_soát hoặc NEEDS_RECONCILIATION
+        if timeout or connection_lost or uncertain_outcome_error:
+            save_status(UNKNOWN)
+            reconcile_by_key_or_operation_id()
+            return reconciliation_result_or(NEEDS_RECONCILIATION)
 
-        nếu response không phải 429:
-            trả lỗi cho nhánh xử_lý tương_ứng
+        if response is not 429:
+            return handle_non_rate_limit_error(response)
 
-        nếu attempt == MAX_ATTEMPTS:
-            trả RETRY_BUDGET_EXHAUSTED
+        if attempt == MAX_ATTEMPTS:
+            return RETRY_BUDGET_EXHAUSTED
 
-        delay = phân_tích_Retry_After(response)
-        nếu delay thiếu hoặc không_hợp_lệ:
-            delay = backoff_có_jitter(attempt)
-        ngược_lại:
-            delay = delay + jitter_bổ_sung(attempt)
+        delay = parse_retry_after(response)
+        if delay is missing or invalid:
+            delay = backoff_with_jitter(attempt)
+        else:
+            delay = delay + extra_jitter(attempt)
 
-        nếu delay >= deadline_còn_lại:
-            trả DEFER_UNTIL_LATER
+        if delay >= remaining_deadline:
+            return DEFER_UNTIL_LATER
 
-        chờ delay mà không giữ slot đồng_thời
+        sleep_without_holding_concurrency_slot(delay)
 
-    trả RETRY_BUDGET_EXHAUSTED
+    return RETRY_BUDGET_EXHAUSTED
 ```
 
-Các điểm cần giữ khi triển khai:
+Key points to preserve in implementation:
 
-- Idempotency key thuộc về một logical operation, không tạo key mới cho mỗi retry.
-- Payload được giữ ổn định theo hợp đồng idempotency; thay đổi yêu cầu cần operation mới.
-- Không giữ slot đồng thời trong thời gian backoff nếu slot đó chỉ dùng để đo request đang bay.
-- Deadline cần được kiểm tra lại sau mọi lần chờ và trước khi gửi.
-- Không tự retry vô hạn 401 hoặc 403. Việc làm mới token, nếu được hỗ trợ, cũng phải có giới hạn.
-- Lỗi 5xx hoặc timeout của thao tác thay đổi trạng thái cần nhánh đối soát; ví dụ trên không coi chúng mặc nhiên an toàn để gửi lại.
-- Tác vụ polling phục vụ đối soát cũng phải có hạn mức và backoff riêng.
+- The idempotency key belongs to one logical operation; never generate a new key per retry.
+- Payload stays constant per idempotency contract; changing requirements needs a new operation.
+- Do not hold concurrency slots during backoff sleep if slots measure in-flight requests.
+- Re-check deadlines after every wait and before sending.
+- Do not infinitely retry 401 or 403. Token refresh, if supported, must also be bounded.
+- 5xx or timeouts on state-changing operations require a reconciliation branch; the example above does not assume they are safe to blindly resend.
+- Reconciliation polling tasks also need their own rate limits and backoff.
 
-Trong triển khai thực, cần giải phóng response body và kết nối theo thư viện HTTP, xử lý hủy công việc, kiểm tra TLS và tránh chuyển thông tin xác thực qua redirect không được tin cậy. Không ghi access token, secret hoặc payload nhạy cảm vào log khi debug retry.
+In real implementations, properly release response bodies and connections per HTTP library, handle job cancellation, validate TLS, and avoid forwarding credentials across untrusted redirects. Never log access tokens, secrets, or sensitive payloads while debugging retries.
 
-## 10. Rate limit không thay thế idempotency
+## 10. Rate limits do not replace idempotency
 
-### 10.1. Cấp quyền hai lần do timeout
+### 10.1. Double privilege issuance on timeout
 
-Xét chuỗi sự kiện:
+Consider this sequence:
 
 ```text
-client gửi yêu cầu cấp quyền
-    → server tạo access request thành công
-    → phản hồi bị mất trên mạng
-    → client timeout
-    → client gửi lại với key mới
-    → server có thể tạo thêm một access request
+client sends privilege request
+    → server creates access request successfully
+    → response lost on network
+    → client times out
+    → client retries with a new key
+    → server may create an additional access request
 ```
 
-Rate limit chỉ giảm tần suất xảy ra, không làm thao tác tự trở nên idempotent. Thiết kế cần một định danh logical operation được lưu bền ở client và cơ chế deduplication theo hợp đồng server.
+Rate limiting only lowers occurrence frequency; it does not make operations idempotent. Designs require a persistently stored logical operation ID on the client and server-side deduplication per API contract.
 
-Server cần xác định phạm vi key, thời gian lưu kết quả, cách xử lý cùng key nhưng khác payload và cách phản hồi khi operation vẫn đang chạy. Key phải được ràng buộc với tenant và caller phù hợp để tránh truy cập kết quả của bên khác.
+Servers must specify key scope, result retention duration, handling of same key with altered payload, and responses while an operation is still running. Keys must bind to tenant and caller properly to prevent cross-caller result access.
 
-Không gắn nhãn “exactly once” chỉ vì có một header idempotency. Cần kiểm tra hành vi khi tiến trình chết giữa lúc thực hiện tác động ở hệ thống đích và lúc lưu kết quả.
+Do not label anything "exactly once" solely because an idempotency header exists. Verify behavior when processes crash between applying target effects and persisting outcomes.
 
-### 10.2. Rotation có tác động bên ngoài PAM
+### 10.2. Rotations with side effects outside PAM
 
-Nếu mật khẩu đã đổi trên máy đích nhưng phản hồi về PAM bị mất, gửi lại một lệnh rotate mới có thể gây lệch trạng thái hoặc gián đoạn ứng dụng. Khi kết quả không rõ:
+If a password changed on the target host but the response back to PAM was lost, resending a new rotate command can desynchronize state or disrupt applications. When outcomes are unknown:
 
-1. Dùng operation ID hoặc key đã lưu để truy vấn trạng thái theo API hỗ trợ.
-2. Nếu chưa xác định được, đưa vào luồng reconciliation đã được phê duyệt.
-3. Giữ bằng chứng liên quan tới tài khoản, connector và lần thực hiện.
-4. Chỉ tạo thao tác mới khi đã biết cách xử lý trạng thái trước đó.
+1. Use the saved operation ID or key to query status per supported API.
+2. If still undetermined, route to an approved reconciliation flow.
+3. Preserve evidence regarding account, connector, and attempt.
+4. Create a new operation only once prior state handling is resolved.
 
-Khóa theo tài khoản giúp tránh rotation đồng thời, nhưng không tự khôi phục trạng thái khi hệ thống đích đã thay đổi một phần. Cần quy trình phục hồi riêng.
+Per-account locking avoids concurrent rotations, but does not automatically recover partially applied target states. Dedicated recovery procedures are needed.
 
-## 11. Tổ chức automation để giảm số lần gọi PAM
+## 11. Structuring automation to reduce PAM calls
 
-### 11.1. Kiểm kê và polling
+### 11.1. Inventory and polling
 
-- Dùng phân trang với kích thước hợp lý, thay vì yêu cầu tải toàn bộ inventory trong một lần.
-- Dùng cơ chế lấy thay đổi theo mốc, webhook hoặc sự kiện nếu API hỗ trợ.
-- Tăng khoảng polling khi trạng thái chưa thay đổi và có deadline tổng.
-- Tránh nhiều worker cùng polling một operation; dùng một bộ theo dõi rồi phân phối kết quả nội bộ.
-- Dàn lịch các job định kỳ để không đồng loạt khởi chạy đầu giờ.
+- Use reasonable pagination sizes instead of requesting the entire inventory at once.
+- Use delta/watermark endpoints, webhooks, or event feeds when supported by the API.
+- Increase polling intervals when state is unchanged and enforce overall deadlines.
+- Avoid multiple workers polling the same operation; use one tracker and distribute results internally.
+- Stagger periodic jobs so they do not all fire simultaneously at the top of the hour.
 
-Batch endpoint cũng phải giới hạn số phần tử và chi phí mỗi batch. Không để một request chứa hàng chục nghìn thao tác trở thành cách vượt hạn mức request.
+Batch endpoints must also cap item counts and per-batch cost. Never let one request bundling tens of thousands of operations bypass request limits.
 
-### 11.2. Lấy secret và cache
+### 11.2. Secret retrieval and caching
 
-Không thêm cache secret chỉ để tránh 429 mà bỏ qua policy. Cache có thể kéo dài thời gian credential còn tồn tại ngoài vault và làm chậm hiệu lực thu hồi.
+Never add secret caching solely to avoid 429s while ignoring policy. Caches extend how long credentials exist outside vaults and delay revocation enforcement.
 
-Nếu cơ chế lease, TTL hoặc cache được cho phép, cần xác định rõ thời hạn, lưu trữ được bảo vệ, khả năng vô hiệu hóa và hành vi khi lease hết hạn. Không gia hạn TTL cục bộ vượt policy khi PAM bị giới hạn hoặc mất kết nối.
+If leases, TTLs, or caches are permitted, explicitly define lifetimes, protected storage, invalidation capability, and lease-expiration handling. Never extend local TTLs beyond policy when PAM is rate-limited or unreachable.
 
-Ưu tiên credential ngắn hạn hoặc tích hợp danh tính workload khi kiến trúc hỗ trợ và phù hợp yêu cầu. Dù dùng cơ chế nào, khả năng làm mới và thu hồi vẫn cần được tính trong kế hoạch tải.
+Prefer short-lived credentials or workload identity federation when architecture supports it and requirements allow. Whichever mechanism is used, renewal and revocation traffic must still be factored into capacity plans.
 
-### 11.3. Thu hồi và break-glass
+### 11.3. Revocation and break-glass
 
-Không tạo bypass limiter bằng một header như `X-Emergency: true` mà caller tùy ý đặt. Luồng khẩn cấp cần danh tính, quyền, điều kiện kích hoạt và bằng chứng riêng đã được thiết kế trước.
+Never create a limiter bypass via an arbitrary client header like `X-Emergency: true`. Emergency flows require pre-designed identity, permissions, trigger conditions, and dedicated evidence.
 
-Ngân sách dự phòng cho revoke hoặc break-glass phải có giới hạn và khả năng quan sát. Nếu mọi caller đều có thể chọn độ ưu tiên cao, cơ chế ưu tiên sẽ mất ý nghĩa. Sau sự kiện khẩn cấp, phải rà soát truy cập, kết thúc phiên và rotate credential khi policy yêu cầu.
+Reserved budgets for revoke or break-glass must remain bounded and observable. If any caller can claim high priority, prioritization loses meaning. After an emergency event, review access, close sessions, and rotate credentials when policy requires.
 
-## 12. Quan sát và bằng chứng kiểm toán
+## 12. Observability and audit evidence
 
-### 12.1. Metric nên thu thập
+### 12.1. Metrics to collect
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| Request được tiếp nhận và bị giới hạn theo nhóm thao tác | Hạn mức đang tác động tới luồng nào? |
-| Tỷ lệ 429 và khoảng thời gian kéo dài | Đây là burst ngắn hay client đang liên tục vượt ngân sách? |
-| Thời gian chờ ở client và hàng đợi server | Độ trễ đến từ xử lý hay chờ ngân sách? |
-| Số tác vụ đang chạy theo connector | Hạn mức request có thực sự bảo vệ downstream? |
-| Lỗi, độ trễ và chế độ dự phòng của limiter | Quyết định hạn mức có còn đáng tin cậy? |
-| Retry amplification | Một logical operation tạo ra bao nhiêu lần gọi HTTP? |
-| Thời gian thu hồi quyền và tỷ lệ thành công | Luồng bảo vệ có đáp ứng khi hệ thống bận? |
+| Admitted vs. rate-limited requests by operation group | Which flows are limits affecting? |
+| 429 rate and duration | Short burst or client continuously exceeding budget? |
+| Client wait time and server queue wait | Is latency from processing or waiting for budget? |
+| Active tasks per connector | Do request limits actually protect downstream systems? |
+| Limiter errors, latency, and fallback activations | Are limit decisions still reliable? |
+| Retry amplification | How many HTTP calls does one logical operation generate? |
+| Privilege revocation latency and success rate | Do protective flows meet targets under load? |
 
-Không gắn token, secret hay mọi resource ID tùy ý làm nhãn metric. Điều đó vừa có thể làm lộ dữ liệu vừa tạo lượng time series quá lớn. Dùng nhãn có tập giá trị được kiểm soát; chi tiết phục vụ điều tra có thể đặt trong log bảo vệ phù hợp.
+Do not attach tokens, secrets, or arbitrary resource IDs as metric labels. That both leaks data and explodes time-series cardinality. Use controlled label sets; investigative details belong in properly protected logs.
 
-### 12.2. Phân biệt request log và audit của thao tác
+### 12.2. Distinguishing request logs from operation audits
 
-Request bị chặn trước admission chưa chắc tạo ra một thao tác PAM. Log kỹ thuật nên ghi được quyết định limiter và correlation ID; audit nghiệp vụ ghi sự kiện tạo quyền, mở phiên, rotate hoặc revoke thực sự diễn ra.
+A request blocked before admission may never create a PAM operation. Technical logs should capture limiter decisions and correlation IDs; business audits capture grant creation, session opening, rotation, or revocation that actually occurred.
 
-Các trường hữu ích có thể gồm:
+Useful fields can include:
 
-- Thời điểm, request ID, operation ID nếu có.
-- Tenant và caller đã được xác thực theo quy tắc bảo vệ dữ liệu.
-- Nhóm thao tác, policy limiter và phiên bản cấu hình.
-- Quyết định cho phép hoặc từ chối; phạm vi ngân sách gây giới hạn.
-- Số lần retry và trạng thái kết thúc của logical operation.
+- Timestamp, request ID, operation ID if applicable.
+- Verified tenant and caller per data-protection rules.
+- Operation group, limiter policy, and configuration version.
+- Allow or deny decision; which budget scope triggered the limit.
+- Retry count and terminal status of the logical operation.
 
-Idempotency key có thể cần được che hoặc băm theo policy; không mặc định đưa nguyên giá trị vào mọi log. Với lưu lượng lạm dụng lớn, phải bảo vệ năng lực ghi log, có bộ đếm và cảnh báo tương ứng. Không âm thầm loại bỏ các bằng chứng nghiệp vụ bắt buộc để giảm tải.
+Idempotency keys may require masking or hashing per policy; never dump raw keys into every log by default. Under heavy abusive traffic, protect log ingestion capacity with appropriate counters and alerts. Never silently drop mandatory business evidence just to shed load.
 
-## 13. Chọn và điều chỉnh hạn mức
+## 13. Selecting and tuning limits
 
-Không có một con số request/giây phù hợp cho mọi PAM. Có thể xây dựng chính sách theo quy trình sau:
+No single requests/second figure fits every PAM system. Build policies through the following process:
 
-1. **Liệt kê luồng nghiệp vụ:** kiểm kê, tạo yêu cầu, approval, lấy credential, tạo phiên, rotate và thu hồi.
-2. **Đo chi phí thực:** độ trễ, CPU, truy vấn, tải connector, số phiên và dung lượng audit.
-3. **Xác định đỉnh hợp lệ:** deployment đồng loạt, thay ca, rotation định kỳ, phục hồi sau gián đoạn.
-4. **Giữ dự phòng:** dành năng lực cho biến động và các luồng bảo vệ đã xác định.
-5. **Đặt nhiều giới hạn:** tốc độ, burst, số việc đồng thời, số việc chờ và deadline.
-6. **Kiểm thử với phân bố tải thực tế:** nhiều tenant, nhiều replica, chênh lệch thời gian xử lý.
-7. **Triển khai dần:** quan sát tác động, điều chỉnh có ghi nhận và có phương án quay lại.
+1. **List business flows:** inventory, request creation, approval, credential retrieval, session creation, rotation, and revocation.
+2. **Measure real costs:** latency, CPU, queries, connector load, session count, and audit volume.
+3. **Identify legitimate peaks:** concurrent deployments, shift changes, scheduled rotations, post-outage recovery.
+4. **Reserve headroom:** keep capacity for variance and defined protective flows.
+5. **Layer multiple limits:** rate, burst, concurrency, queue depth, and deadlines.
+6. **Test with realistic distributions:** multi-tenant, multi-replica, varying processing durations.
+7. **Roll out gradually:** observe impact, adjust with records, and keep rollback plans.
 
-Chế độ chỉ quan sát giúp ước lượng số request có thể bị từ chối, nhưng bản thân nó không bảo vệ được hệ thống. Cần giữ lớp kiểm soát tải hiện hữu trong giai đoạn đánh giá.
+Observe-only mode helps estimate denials, but provides no protection itself. Retain existing load controls during evaluation.
 
-Nếu một nhóm liên tục chạm hạn mức, trước hết phân biệt nhu cầu hợp lệ với lỗi vòng lặp, polling dư thừa hoặc credential bị lạm dụng. Tăng hạn mức chỉ hợp lý khi năng lực downstream và mô hình quyền vẫn đáp ứng.
+If a group repeatedly hits limits, first separate legitimate demand from retry loops, excessive polling, or credential abuse. Raising limits is justified only when downstream capacity and permission models remain sound.
 
-## 14. Kịch bản thực hành trong môi trường thử nghiệm
+## 14. Practical scenario in a test environment
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một nền tảng nội bộ có ba automation:
+An internal platform runs three automations:
 
-- `inventory-bot`: đọc danh sách tài khoản đặc quyền.
-- `deployment-bot`: tạo access request JIT cho pipeline.
-- `incident-bot`: kết thúc phiên và thu hồi quyền trong sự cố.
+- `inventory-bot`: reads privileged account lists.
+- `deployment-bot`: creates JIT access requests for pipelines.
+- `incident-bot`: terminates sessions and revokes privileges during incidents.
 
-Ba bot dùng danh tính riêng, quyền riêng và chạy trên cùng hạ tầng egress. Mục tiêu là kiểm tra inventory không làm nghẽn cấp quyền và revoke, đồng thời retry của deployment không tạo yêu cầu trùng.
+All three bots have separate identities, separate permissions, and share the same egress infrastructure. The goal is verifying inventory does not starve grant issuance or revocation, and deployment retries do not create duplicate requests.
 
-Chỉ thực hành trên môi trường được giao quyền với dữ liệu và tài khoản thử. Không kiểm thử tải bằng tài khoản quản trị hoặc secret production.
+Practice only in authorized environments with test data and accounts. Never load-test using production admin accounts or secrets.
 
-### 14.2. Chuẩn bị
+### 14.2. Preparation
 
-- Đặt cấu hình minh họa cho inventory: token bucket `B = 20`, `r = 5/giây` theo caller và tenant.
-- Đặt giới hạn nhỏ cho số access request đang chờ và số request đồng thời.
-- Tạo đường xử lý revoke có tài nguyên dự phòng, vẫn kiểm tra quyền của `incident-bot`.
-- Bật metric, request ID và audit ở mức cần thiết.
-- Chuẩn bị operation ID, ticket giả lập và idempotency key cho từng logical operation.
+- Set illustrative inventory config: token bucket `B = 20`, `r = 5/sec` per caller and tenant.
+- Set small limits for pending access requests and concurrent requests.
+- Provision a revocation path with reserved capacity, still checking `incident-bot` authorization.
+- Enable metrics, request IDs, and audits as needed.
+- Prepare operation IDs, mock tickets, and idempotency keys per logical operation.
 
-### 14.3. Các phép thử và kết quả cần quan sát
+### 14.3. Tests and observations required
 
-| Phép thử | Kết quả cần kiểm tra |
+| Test | Results to verify |
 |---|---|
-| Gửi một burst vượt dung lượng bucket | Request dư bị giới hạn theo chính sách; không làm tràn hàng đợi. |
-| Duy trì tải cao sau burst | Tốc độ được tiếp nhận tiến về ngân sách nạp; client giảm tốc. |
-| Hai caller sau cùng NAT | Có thể phân biệt ngân sách caller; lớp biên vẫn hoạt động theo thiết kế. |
-| Một caller đổi access token | Ngân sách danh tính ổn định không bị reset ngoài ý muốn. |
-| Scale từ một lên nhiều API instance | Hạn mức tổng giữ đúng cam kết hoặc đúng sai số đã công bố. |
-| Nhiều replica retry sau 429 | Không hình thành làn sóng retry đồng bộ; mọi replica tuân thủ deadline. |
-| Timeout sau khi server tạo access request | Đối soát được yêu cầu cũ; không tự tạo thêm yêu cầu bằng key mới. |
-| Inventory liên tục chạm hạn mức | Revoke vẫn được phục vụ trong mục tiêu đã đặt. |
-| Limiter hoặc connector lỗi | Hành vi dự phòng đúng policy; không bỏ qua kiểm tra quyền. |
-| Một batch rất lớn | Bị chặn bởi giới hạn kích thước hoặc chi phí, không vượt qua bằng một request. |
+| Send a burst exceeding bucket capacity | Excess requests limited per policy; queue does not overflow. |
+| Sustain high load after burst | Admission rate converges toward refill budget; client slows down. |
+| Two callers behind same NAT | Caller budgets distinguished; edge layer works per design. |
+| One caller swaps access token | Stable identity budget is not unintentionally reset. |
+| Scale from one to multiple API instances | Aggregate limit holds within commitment or published error margin. |
+| Multiple replicas retry after 429 | No synchronized retry wave forms; all replicas honor deadlines. |
+| Timeout after server creates access request | Reconciles prior request; does not create another request with a new key. |
+| Inventory continuously hits limits | Revocations still served within defined target. |
+| Limiter or connector fails | Fallback behavior matches policy; authorization checks never skipped. |
+| One massive batch | Blocked by size or cost limits, cannot bypass via single request. |
 
-Để kiểm thử thời gian, cần chấp nhận biên đo và sai số của cơ chế đã chọn. Không khẳng định thất bại chỉ vì một cửa sổ một giây có hơn năm request khi đang dùng token bucket cho phép burst.
+For timing tests, accept measurement tolerances of the chosen mechanism. Do not declare failure merely because one one-second window admitted more than five requests when using a burst-capable token bucket.
 
-### 14.4. Bằng chứng cần lưu
+### 14.4. Evidence to retain
 
-Lưu cấu hình limiter và phiên bản, mô tả tải thử, thời điểm bắt đầu/kết thúc, số logical operation, số HTTP attempt, tỷ lệ 429, độ trễ, số tác vụ đồng thời và kết quả revoke. Liên kết các lần thử của cùng operation bằng ID phù hợp, không đưa token hoặc secret vào báo cáo.
+Save limiter configuration and version, test load description, start/end times, logical operation count, HTTP attempt count, 429 ratio, latency, concurrent task count, and revocation results. Link attempts of the same operation with appropriate IDs without putting tokens or secrets into reports.
 
-Kết thúc thử nghiệm bằng việc thu hồi quyền thử, kết thúc phiên còn mở và dọn credential theo policy của môi trường.
+Conclude testing by revoking test privileges, closing open sessions, and cleaning up credentials per environment policy.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Chỉ giới hạn theo IP | Caller sau NAT ảnh hưởng nhau, danh tính phân tán dễ vượt hạn mức. | Kết hợp lớp biên với tenant/caller đã xác minh. |
-| Cùng hạn mức trên mỗi instance nhưng gọi là toàn cục | Scale-out làm tăng lượng request được phép. | Dùng ngân sách chia sẻ hoặc cơ chế phân bổ có giới hạn tổng. |
-| Retry ngay khi nhận 429 | Tăng tải, kéo dài thời gian bị giới hạn. | Tôn trọng tín hiệu chờ, thêm jitter và giới hạn tổng retry. |
-| Giữ slot trong lúc backoff | Hàng đợi client bị chiếm bởi công việc đang ngủ. | Trả slot request sau mỗi lần gọi, điều phối lại khi thử tiếp. |
-| Tạo idempotency key mới mỗi lần thử | Một logical operation có thể tạo nhiều tác động. | Lưu và tái sử dụng key theo hợp đồng API. |
-| Chỉ giới hạn HTTP request tạo job | Tác vụ dài làm quá tải connector. | Giới hạn cả job đang chạy và hàng đợi. |
-| Chia chung ngân sách inventory và revoke | Tải đọc làm chậm ứng phó sự cố. | Tách nhóm và dành tài nguyên bảo vệ đã kiểm thử. |
-| Tăng TTL cache secret khi bị giới hạn | Credential tồn tại ngoài policy và chậm thu hồi. | Tuân thủ lease/TTL và xử lý hết hạn rõ ràng. |
-| Tin header tenant hoặc emergency từ client | Caller tự đổi khóa hạn mức hoặc ưu tiên. | Suy danh tính và quyền từ ngữ cảnh được xác minh. |
-| Limiter lỗi thì cho qua mọi thứ | Mất kiểm soát đúng lúc hệ thống suy giảm. | Định nghĩa chế độ lỗi cho từng nhóm thao tác. |
+| Limiting only by IP | Callers behind NAT affect each other; distributed identities bypass limits. | Combine edge limits with verified tenant/caller. |
+| Same per-instance limit called global | Scale-out multiplies allowed request volume. | Use shared budgets or allocation with aggregate caps. |
+| Retrying immediately on 429 | Amplifies load, prolongs throttling. | Respect wait signals, add jitter, and cap total retries. |
+| Holding slots during backoff | Client queues fill with sleeping work. | Release request slots after each call, re-acquire on next try. |
+| Generating new idempotency key per attempt | One logical operation causes multiple effects. | Persist and reuse keys per API contract. |
+| Limiting only job-creation HTTP requests | Long tasks overload connectors. | Limit both running jobs and queue depth. |
+| Sharing budget between inventory and revoke | Read load slows incident response. | Separate groups and reserve tested protective capacity. |
+| Extending secret cache TTL when limited | Credentials persist beyond policy and delay revocation. | Obey leases/TTLs and handle expiration explicitly. |
+| Trusting client tenant or emergency headers | Callers swap limit keys or priority. | Derive identity and permissions from verified context. |
+| Letting limiter errors allow everything | Lose control exactly when system degrades. | Define failure modes per operation group. |
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge self-check
 
-**Câu 1. Vì sao hạn mức 10 request/giây chưa bảo vệ được hệ thống rotation?**
+**Q1. Why doesn't a 10 requests/second limit protect a rotation system?**
 
-Vì một request có thể tạo job chạy lâu. Cần kiểm soát số job đang chạy, hàng đợi, tài nguyên đích và năng lực connector, ngoài tốc độ tiếp nhận.
+Because one request can spawn a long-running job. Running jobs, queues, target resources, and connector capacity must also be controlled alongside admission rate.
 
-**Câu 2. Token bucket có tốc độ nạp 5 token/giây và dung lượng 20 có cho phép 20 request gần như cùng lúc không?**
+**Q2. Can a token bucket with refill rate 5 tokens/sec and capacity 20 admit 20 requests nearly simultaneously?**
 
-Có thể, khi bucket đầy và mỗi request tốn một token, nếu không có giới hạn khác. Tốc độ nạp mô tả năng lực duy trì; dung lượng bucket mô tả burst được tích lũy.
+Yes, when the bucket is full and each request costs one token, absent other limits. Refill rate describes sustained capacity; bucket capacity describes accumulated burst.
 
-**Câu 3. Client còn deadline hai giây nhưng server yêu cầu chờ năm giây. Có nên chờ hai giây rồi retry không?**
+**Q3. A client has two seconds left before its deadline, but the server asks to wait five seconds. Should it wait two seconds and retry?**
 
-Không. Client nên kết thúc lần thực hiện hoặc chuyển công việc về scheduler theo policy. Deadline ngắn không cho phép retry sớm hơn tín hiệu chờ hợp lệ của server.
+No. The client should terminate the attempt or return work to a scheduler per policy. A short deadline does not justify retrying earlier than valid server wait guidance.
 
-**Câu 4. Tại sao timeout của POST tạo phiên cần đối soát?**
+**Q4. Why does a timeout on a session-creating POST require reconciliation?**
 
-Vì phiên có thể đã được tạo dù client không nhận phản hồi. Cần operation ID, idempotency key hoặc cơ chế tra cứu được API hỗ trợ để xác định kết quả, tránh tạo phiên trùng.
+Because the session may have been created even though the client missed the response. Use operation IDs, idempotency keys, or API-supported lookup mechanisms to verify outcomes and avoid duplicate sessions.
 
-**Câu 5. Vì sao phải kiểm thử revoke khi inventory đang bị giới hạn?**
+**Q5. Why test revoke while inventory is being rate-limited?**
 
-Để xác minh luồng ứng phó sự cố có tài nguyên và đường xử lý đáp ứng mục tiêu trong điều kiện tải cao, thay vì chỉ hoạt động khi hệ thống rảnh.
+To verify incident response flows have the capacity and execution path to meet targets under heavy load, rather than working only when the system is idle.
 
-**Câu 6. Một request được limiter chấp nhận có đủ điều kiện lấy secret không?**
+**Q6. Is a request admitted by the limiter qualified to retrieve secrets?**
 
-Không. Request vẫn phải đáp ứng xác thực, phân quyền, điều kiện policy và các yêu cầu audit tương ứng.
+No. The request must still pass authentication, authorization, policy conditions, and corresponding audit requirements.
 
-## 17. Điểm cần ghi nhớ
+## 17. Key takeaways
 
-Rate limit PAM API cần gắn với danh tính đã xác minh, loại thao tác và năng lực của cả chuỗi xử lý. Kết hợp tốc độ, burst, concurrency, hàng đợi và deadline giúp kiểm soát tải thực tế hơn một con số request/giây duy nhất.
+PAM API rate limiting must bind to verified identities, operation types, and capacity across the entire processing chain. Combining rate, burst, concurrency, queues, and deadlines controls real load better than a single requests/second figure.
 
-Automation phải tự điều tiết, hiểu 429, chờ theo hợp đồng API và giữ ngân sách retry hữu hạn. Với thao tác cấp quyền, tạo phiên hoặc rotate, idempotency và đối soát kết quả là điều kiện để retry không tạo thêm rủi ro.
+Automation must self-throttle, understand 429, wait per API contract, and maintain finite retry budgets. For privilege issuance, session creation, or rotation, idempotency and outcome reconciliation are essential so retries do not create additional risk.
 
-Chất lượng của chính sách được chứng minh bằng khả năng hoạt động dưới tải: các tenant được phục vụ theo cam kết, connector không bị quá tải, quyền có thể thu hồi đúng lúc và bằng chứng kiểm toán vẫn được bảo vệ.
+Policy quality is proven under load: tenants are served per commitment, connectors are not overloaded, privileges can be revoked on time, and audit evidence remains protected.

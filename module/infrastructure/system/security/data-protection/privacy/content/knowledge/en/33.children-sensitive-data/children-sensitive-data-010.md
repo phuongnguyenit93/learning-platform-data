@@ -1,213 +1,213 @@
-# Xử lý sự cố liên quan dữ liệu nhạy cảm
+# Incident Response Involving Sensitive Data
 
-> **Chương:** Trẻ em và dữ liệu nhạy cảm  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích và giảm thu thập đến thông báo minh bạch, thực hiện quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Children and Sensitive Data  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification and collection reduction to transparent notice, exercising data subject rights, Privacy by Design, sharing controls, retention, deletion, and privacy impact assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện sự cố quyền riêng tư có liên quan đến **dữ liệu nhạy cảm hoặc dữ liệu của trẻ em**, kể cả khi chưa xác nhận có kẻ tấn công.
-2. Phân loại mức độ ảnh hưởng theo loại dữ liệu, đối tượng bị ảnh hưởng, khả năng truy cập, nguy cơ tổn hại và khả năng hạn chế hậu quả.
-3. Thực hiện quy trình **phát hiện → xác minh → cô lập → bảo toàn bằng chứng → đánh giá → thông báo theo nghĩa vụ → khắc phục → cải tiến** mà không làm phát tán thêm thông tin.
-4. Xử lý phù hợp việc liên hệ với trẻ em, cha mẹ/người giám hộ, đối tác và cơ quan có thẩm quyền theo bối cảnh và quy định áp dụng.
-5. Đưa yêu cầu ứng phó sự cố vào thiết kế hệ thống, quản lý chia sẻ, kiểm soát thời hạn lưu và thực hiện quyền của chủ thể dữ liệu.
+1. Identify privacy incidents involving **sensitive data or children's data**, even before an attacker is confirmed.
+2. Classify impact severity by data type, affected subjects, accessibility, risk of harm, and ability to limit consequences.
+3. Execute the workflow **detect → verify → contain → preserve evidence → assess → notify per obligations → remediate → improve** without spreading information further.
+4. Handle communications appropriately with children, parents/guardians, partners, and competent authorities per context and applicable rules.
+5. Embed incident-response requirements into system design, sharing management, retention controls, and data subject rights execution.
 
-## 1. Vì sao sự cố dữ liệu nhạy cảm cần cách xử lý đặc biệt?
+## 1. Why Do Sensitive Data Incidents Require Special Handling?
 
-Sự cố dữ liệu cá nhân có thể là việc dữ liệu **bị truy cập, tiết lộ, thay đổi, mất, phá hủy hoặc sử dụng ngoài mục đích được phép**. Sự cố không nhất thiết bắt đầu bằng một cuộc tấn công mạng. Gửi nhầm email, cấu hình kho lưu trữ công khai, ghi thông tin sức khỏe vào log, giữ dữ liệu quá hạn hoặc để công cụ analytics thu dữ liệu trẻ em ngoài mục đích đều có thể tạo ra sự cố quyền riêng tư.
+A personal data incident can involve data being **accessed, disclosed, altered, lost, destroyed, or used outside authorized purposes**. Incidents do not necessarily begin with a cyberattack. Misaddressed emails, misconfigured public storage buckets, writing health info into logs, retaining data past deadlines, or letting analytics tools capture children's data off-purpose can all create privacy incidents.
 
-Trong chương **Trẻ em và dữ liệu nhạy cảm**, hai đặc điểm cần chú ý:
+In the **Children and Sensitive Data** chapter, two characteristics stand out:
 
-- **Dữ liệu nhạy cảm** có thể gây hậu quả nghiêm trọng khi bị lộ hoặc bị sử dụng sai: thông tin sức khỏe, sinh trắc học, tài chính, vị trí chính xác, hồ sơ học tập và các loại dữ liệu khác tùy định nghĩa pháp luật áp dụng.
-- **Dữ liệu của trẻ em** cần xem xét thêm khả năng tự bảo vệ, sự phụ thuộc vào người lớn, nguy cơ theo dõi, kỳ thị, bắt nạt, lừa đảo và những hệ quả kéo dài khi thông tin tiếp tục tồn tại trên mạng.
+- **Sensitive data** can cause severe consequences when exposed or misused: health info, biometrics, financial data, precise location, academic records, and other categories depending on applicable statutory definitions.
+- **Children's data** additionally demands considering self-protection capacity, dependence on adults, risks of stalking, stigma, bullying, fraud, and prolonged impacts as information persists online.
 
-Việc một loại dữ liệu có được phân loại là “dữ liệu cá nhân nhạy cảm” theo luật cụ thể hay không **phụ thuộc quốc gia, thời điểm và ngữ cảnh**. Không nên dùng một danh sách cố định để bỏ qua những dữ liệu có khả năng gây hại cao. Ví dụ, tên trường, thời gian và mã lớp học khi kết hợp có thể tiết lộ danh tính, lịch trình hoặc tình trạng riêng tư của một học sinh.
+Whether a data category is classified as "sensitive personal data" under a specific law **depends on country, timing, and context**. Do not rely on a static list to ignore data capable of causing major harm. For example, combining school name, timestamp, and class code can expose a student's identity, schedule, or private status.
 
-**Nguyên tắc điều hành:** ưu tiên an toàn và giảm tổn hại cho người bị ảnh hưởng, nhưng vẫn giữ đủ bằng chứng để điều tra và đáp ứng nghĩa vụ. Đội ứng phó phải tránh biến việc xác minh sự cố thành một nguồn thu thập và chia sẻ dữ liệu nhạy cảm mới.
+**Operational principle:** prioritize safety and harm reduction for affected individuals, while preserving sufficient evidence to investigate and meet obligations. Response teams must avoid turning incident verification into a new source of sensitive data collection and sharing.
 
-### 1.1. Phân biệt sự kiện bảo mật và sự cố quyền riêng tư
+### 1.1. Distinguishing Security Events from Privacy Incidents
 
-| Tình huống | Vấn đề chính | Hướng xử lý |
+| Situation | Primary Issue | Handling Direction |
 | --- | --- | --- |
-| Tài khoản bị thử đăng nhập nhiều lần nhưng chưa ghi nhận truy cập trái phép | Tín hiệu an ninh cần điều tra | Kiểm tra đăng nhập, cảnh báo, khóa/rate limit và dấu hiệu liên quan dữ liệu cá nhân |
-| Tài khoản hỗ trợ xem hồ sơ y tế ngoài phạm vi công việc | Truy cập không đúng mục đích hoặc quyền | Cô lập quyền, xác định hồ sơ bị xem, đánh giá hậu quả và nghĩa vụ |
-| Bảng thông tin học sinh bị để công khai trong object storage | Nguy cơ tiết lộ dữ liệu dù chưa thấy lượt tải | Đóng truy cập công khai, giữ log chứng cứ, xác định cửa sổ phơi lộ và đánh giá |
-| SDK analytics nhận mã học sinh kèm tình trạng sức khỏe | Chia sẻ/thu thập dữ liệu có thể vượt mục đích | Dừng trường/luồng gửi, phối hợp bên nhận, đánh giá dữ liệu đã truyền |
-| Hệ thống xóa nhầm dữ liệu phục vụ chăm sóc trẻ em | Mất tính sẵn có/toàn vẹn có thể gây hại | Khôi phục an toàn, xác minh ảnh hưởng, giữ chứng cứ và rà soát nghĩa vụ |
-| Tin đồn về dữ liệu bị lộ nhưng chưa có bằng chứng | Báo cáo chưa được xác thực | Tiếp nhận, bảo vệ nguồn báo cáo, điều tra có giới hạn, không kết luận sớm |
+| Multiple failed login attempts with no unauthorized access recorded | Security signal needing investigation | Check logins, alerts, lockouts/rate limits, and signs involving personal data |
+| Support account views medical records outside job scope | Out-of-purpose or unauthorized access | Isolate permissions, identify viewed records, assess impact and obligations |
+| Student info table left public in object storage | Exposure risk even without observed downloads | Close public access, retain log evidence, establish exposure window, and assess |
+| Analytics SDK receives student IDs paired with health status | Sharing/collection potentially exceeding purpose | Halt fields/stream, coordinate with recipient, assess transmitted data |
+| System accidentally deletes child-care data | Loss of availability/integrity causing harm | Restore safely, verify impact, preserve evidence, review obligations |
+| Rumor of exposed data lacking evidence yet | Unverified report | Intake confidentially, protect reporter, conduct bounded check, avoid premature conclusions |
 
-Một sự kiện có thể vừa là sự cố an ninh, vừa là sự cố quyền riêng tư. **Không đợi có chứng cứ exfiltration mới bắt đầu đánh giá**: chỉ riêng khả năng dữ liệu đã được truy cập công khai có thể đòi hỏi hành động khẩn cấp.
+A single event can be both a security incident and a privacy incident. **Do not wait for proof of exfiltration before assessing**: the mere possibility that data was publicly accessible may demand urgent action.
 
-## 2. Xác định dữ liệu, chủ thể và đường lan truyền
+## 2. Identifying Data, Subjects, and Propagation Paths
 
-Để quyết định mức độ nghiêm trọng, trước tiên cần xác định dữ liệu nào thực sự bị tác động và dữ liệu đó nằm ở đâu. Không sao chép toàn bộ hồ sơ người dùng về máy điều tra nếu chỉ cần metadata và danh sách bản ghi bị ảnh hưởng.
+To decide severity, first determine which data was actually affected and where it resides. Do not copy full user profiles onto investigator laptops when only metadata and affected-record lists are needed.
 
-| Nhóm dữ liệu | Ví dụ giả định | Nguy cơ khi xảy ra sự cố | Điều tra tối thiểu |
+| Data Group | Hypothetical Examples | Risks During an Incident | Minimum Investigation |
 | --- | --- | --- | --- |
-| Định danh trực tiếp | Họ tên, địa chỉ nhà, điện thoại cha mẹ, số giấy tờ | Lừa đảo, quấy rối, nhận diện và liên hệ không mong muốn | Xác định trường nào bị xem/xuất, có kết hợp với dữ liệu khác không |
-| Dữ liệu trẻ em | Mã học sinh, lớp, ảnh, lịch học, địa điểm đón | Theo dõi, bắt nạt, nguy cơ an toàn thể chất | Xác định độ tuổi/nhóm liên quan, phạm vi thời gian và khả năng người lạ tiếp cận |
-| Sức khỏe và hỗ trợ đặc biệt | Chẩn đoán, dị ứng, đơn thuốc, hồ sơ hỗ trợ | Kỳ thị, tổn hại tâm lý, ảnh hưởng chăm sóc | Có ảnh hưởng quyết định chăm sóc hay chỉ lộ bản sao? |
-| Sinh trắc học | Mẫu/khuôn mặt, template nhận diện | Khó thay đổi khi bị lộ, nguy cơ sử dụng lại sai mục đích | Dữ liệu gốc hay template, khả năng dùng lại, phạm vi người nhận |
-| Vị trí và lịch sử di chuyển | GPS chính xác, địa điểm trường/lớp, hành trình | Suy ra nơi ở, thói quen và người đi cùng | Vị trí thời gian thực hay lịch sử, độ chính xác, thời lượng |
-| Tài chính, giao dịch | Tài khoản, thông tin thanh toán, trợ cấp | Gian lận, thiệt hại vật chất, suy ra hoàn cảnh gia đình | Số trường bị lộ, cơ chế sử dụng, khả năng lạm dụng |
-| Định danh giả/pseudonym | UUID, cookie ID, mã hồ sơ đã hash | Ghép với bảng ánh xạ hoặc dữ liệu khác để nhận diện | Bên nhận có cách liên kết ngược không, trong bao lâu? |
+| Direct identifiers | Full name, home address, parent phone, ID numbers | Fraud, harassment, unwanted identification and contact | Identify which fields were viewed/exported and whether joined with other data |
+| Children's data | Student ID, grade, photos, class schedule, pickup spot | Stalking, bullying, physical safety risks | Identify age/cohort involved, timeframe, and stranger accessibility |
+| Health and special support | Diagnoses, allergies, prescriptions, support plans | Stigma, psychological harm, impact on care | Were care decisions affected or only copies exposed? |
+| Biometrics | Face samples/templates, recognition vectors | Hard to change once exposed; off-purpose reuse risk | Raw data vs. template, reuse potential, recipient scope |
+| Location and travel history | Precise GPS, school/class locations, routes | Infers home, habits, and companions | Real-time vs. historical, precision, duration |
+| Financial, transactions | Accounts, payment info, subsidies | Fraud, material loss, inferring family circumstances | Number of fields exposed, usage mechanism, abuse potential |
+| Pseudonymous identifiers | UUID, cookie ID, hashed record ID | Joined with mapping tables or other data to identify | Can recipients reverse-link it, and within what timeframe? |
 
-**Không mặc định rằng dữ liệu đã hash, được che một phần hoặc mã hóa là vô danh.** Cần xác định có khóa giải mã, bảng ánh xạ, dữ liệu kết hợp hoặc identifier ổn định cho phép liên kết với người thật hay không.
+**Never assume hashed, partially masked, or encrypted data is anonymous.** Determine whether decryption keys, mapping tables, joinable data, or stable identifiers allow linking back to real people.
 
-### 2.1. Bản đồ nơi dữ liệu có thể lan tới
+### 2.1. Map of Where Data Can Spread
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng / API"] --> DB[("Cơ sở dữ liệu")]
-    APP --> LOG["Log / APM / trace"]
+    APP["App / API"] --> DB[("Database")]
+    APP --> LOG["Logs / APM / traces"]
     APP --> SDK["SDK / analytics"]
-    DB --> BAK[("Snapshot / backup")]
-    DB --> EXP["Báo cáo / tệp xuất"]
-    APP --> PARTNER["Đối tác / webhook"]
-    LOG --> ALERT["Cảnh báo / chat / email"]
-    EXP --> SHARE["Link chia sẻ / người nhận"]
-    SDK --> VENDOR["Lưu trữ / bên phụ"]
+    DB --> BAK[("Snapshots / backups")]
+    DB --> EXP["Reports / export files"]
+    APP --> PARTNER["Partners / webhooks"]
+    LOG --> ALERT["Alerts / chat / email"]
+    EXP --> SHARE["Share links / recipients"]
+    SDK --> VENDOR["Storage / subprocessors"]
 ~~~
 
-Một sự cố có thể bắt đầu tại một trường trong API nhưng lan sang log, cache, index tìm kiếm, bộ lưu trữ đối tác và bản sao lưu. Đóng một endpoint **chưa đủ** nếu dữ liệu đã được xuất hoặc bên thứ ba vẫn tiếp tục nhận.
+An incident can start at one API field yet propagate into logs, caches, search indexes, partner storage, and backups. Shutting down one endpoint **is insufficient** if data was already exported or third parties continue receiving it.
 
-## 3. Tiếp nhận cảnh báo và phân loại ban đầu
+## 3. Alert Intake and Initial Triage
 
-Nguồn phát hiện có thể đến từ giám sát kỹ thuật (phân quyền, truy vấn diện rộng, DLP, public storage scanner), báo cáo nhân viên, phụ huynh, người dùng, đối tác hoặc nhà nghiên cứu bảo mật. Mọi kênh báo cáo nên có cách tiếp nhận riêng tư và chuyển nhanh tới đầu mối phụ trách.
+Detection sources can include technical monitoring (authorization, broad queries, DLP, public storage scanners), employee reports, parents, users, partners, or security researchers. Every reporting channel needs private intake and rapid routing to accountable owners.
 
-### 3.1. Bảy thông tin cần thu ngay
+### 3.1. Seven Details to Gather Immediately
 
-1. **Sự kiện gì?** Truy cập ngoài quyền, gửi nhầm, chia sẻ quá mức, mất dữ liệu, vi phạm mục đích hoặc nghi bị tấn công?
-2. **Dữ liệu gì?** Loại trường và độ nhạy; ban đầu không cần tải mẫu bản rõ nếu chưa cần thiết.
-3. **Ai có thể bị ảnh hưởng?** Người lớn, trẻ em, nhóm dễ tổn thương; ước lượng số lượng và khu vực nếu biết.
-4. **Điểm phát sinh ở đâu?** Endpoint, bucket, bảng, SDK, email, báo cáo, thiết bị hoặc tài khoản nào?
-5. **Khi nào?** Thời điểm phát hiện, thời điểm bắt đầu/kết thúc phơi lộ ước tính và độ tin cậy của mốc thời gian.
-6. **Đã làm gì để hạn chế?** Thu hồi link, chặn export, dừng job, khóa quyền, cô lập credential hay nhờ bên nhận xử lý?
-7. **Nguồn và mức xác thực?** Log, sự kiện audit, ảnh chụp cấu hình đã che dữ liệu, báo cáo trực tiếp hay suy đoán?
+1. **What happened?** Unauthorized access, misdirected delivery, oversharing, data loss, purpose violation, or suspected attack?
+2. **What data?** Field types and sensitivity; initially avoid downloading plaintext samples unless necessary.
+3. **Who may be affected?** Adults, children, vulnerable groups; estimated count and geography if known.
+4. **Where did it originate?** Which endpoint, bucket, table, SDK, email, report, device, or account?
+5. **When?** Detection time, estimated exposure start/end times, and timeline confidence.
+6. **What containment is already done?** Revoked links, blocked exports, stopped jobs, locked permissions, isolated credentials, or contacted recipients?
+7. **Source and verification level?** Logs, audit events, redacted config screenshots, direct observation, or speculation?
 
-Không ép người báo cáo gửi ảnh chụp màn hình có thông tin nhạy cảm qua kênh chat công khai. Cung cấp kênh bảo mật để nộp bằng chứng tối thiểu, ghi mã sự cố và giới hạn quyền truy cập.
+Never pressure reporters into sending screenshots containing sensitive data over public chat channels. Provide a secure channel for minimal evidence, assign an incident ID, and restrict access.
 
-### 3.2. Ưu tiên ứng phó theo nguy cơ gây hại
+### 3.2. Prioritizing Response by Risk of Harm
 
-Một ma trận nội bộ có thể dùng các mức sau để **phân luồng vận hành**; đây không phải ngưỡng pháp lý cố định:
+An internal matrix can use these tiers for **operational triage**; these are not fixed statutory thresholds:
 
-| Mức ưu tiên ví dụ | Dấu hiệu điển hình | Phản ứng |
+| Example Priority | Typical Indicators | Response |
 | --- | --- | --- |
-| **Khẩn cấp** | Dữ liệu nhận diện trẻ em kèm vị trí hiện tại bị công khai; nguy cơ an toàn tức thời; lộ hồ sơ sức khỏe lớn có người đã truy cập; tài khoản đặc quyền đang xuất dữ liệu | Kích hoạt nhóm ứng phó ngay, chặn rò rỉ, bảo vệ người có nguy cơ, liên hệ người có thẩm quyền trong tổ chức |
-| **Cao** | Truy cập sai quyền vào hồ sơ nhạy cảm; gửi dữ liệu sức khỏe sang vendor không được phép; lộ dữ liệu người nhỏ tuổi ở phạm vi chưa xác định | Cô lập luồng, xác định phạm vi, chuẩn bị đánh giá thông báo và hỗ trợ người bị ảnh hưởng |
-| **Trung bình** | Gửi nhầm dữ liệu có khả năng nhận diện cho một bên xác định; có thể thu hồi nhưng chưa xác minh xóa; sai cấu hình retention | Ngăn gửi tiếp, liên hệ bên nhận qua kênh bảo mật, xác minh bản sao và đánh giá |
-| **Thấp/chưa xác nhận** | Dấu hiệu đáng ngờ chưa đủ bằng chứng dữ liệu cá nhân bị ảnh hưởng | Điều tra giới hạn, nâng mức ngay nếu xuất hiện thông tin mới |
+| **Urgent** | Identifying child data plus current location made public; imminent safety risk; large health record leak actively accessed; privileged account exporting data | Mobilize response team immediately, halt leak, protect at-risk individuals, engage organizational authorities |
+| **High** | Unauthorized access to sensitive records; health data sent to unapproved vendor; minor users' data exposed with unknown scope | Isolate flow, determine scope, prepare notification assessment and support for affected individuals |
+| **Medium** | Identifiable data mis-sent to an identified party; recallable but deletion unverified; retention misconfiguration | Stop further sends, contact recipient via secure channel, verify copies, and assess |
+| **Low / unconfirmed** | Suspicious signal lacking evidence that personal data was affected | Bounded investigation; escalate immediately if new details emerge |
 
-Phân loại dựa trên nhiều yếu tố: **độ nhạy, số người, độ tuổi/hoàn cảnh, mức chi tiết, khả năng nhận diện, người có quyền xem, thời gian phơi lộ, mức dễ khai thác, hậu quả vật chất/tinh thần, dữ liệu đã bị tải/chia sẻ hay chưa và khả năng cô lập**. Một hồ sơ đơn lẻ có vị trí chính xác và thông tin đón trẻ có thể cần xử lý khẩn cấp hơn hàng nghìn bản ghi thống kê không còn khả năng nhận diện.
+Triage weighs multiple factors: **sensitivity, headcount, age/circumstances, granularity, identifiability, authorized viewers, exposure window, exploitability, physical/psychological impact, whether downloaded/shared, and containability**. A single record with precise location and child-pickup times may demand more urgent response than thousands of unidentifiable statistical records.
 
-### 3.3. Khi nào cần ưu tiên an toàn của trẻ?
+### 3.3. When Must Child Safety Take Precedence?
 
-Nếu có cơ sở hợp lý cho rằng việc lộ dữ liệu có thể dẫn đến **nguy cơ an toàn thực tế và gần**, chẳng hạn lộ địa điểm hiện tại hoặc kế hoạch đón trẻ cho người không có quyền, hãy áp dụng quy trình bảo vệ trẻ em của tổ chức và phối hợp nhanh với đầu mối có thẩm quyền. Không gửi thêm thông tin định vị hoặc chi tiết gia đình cho những người chưa xác minh. Đồng thời tiếp tục đánh giá sự cố công nghệ và nghĩa vụ thông báo.
+If reasonable grounds suggest the exposure could create **real and imminent safety risks**—such as leaking current whereabouts or pickup plans to unauthorized parties—activate the organization's child-safeguarding workflow and coordinate rapidly with competent leads. Never transmit further location or family details to unverified parties. Continue assessing technical aspects and notification obligations in parallel.
 
-## 4. Vai trò trong nhóm ứng phó
+## 4. Roles on the Response Team
 
-Với sự cố dữ liệu nhạy cảm, kỹ thuật chỉ là một phần. Cần có đầu mối điều phối để không xảy ra tình trạng mỗi đội tự xuất dữ liệu, liên hệ đối tác hoặc phát thông báo khác nhau.
+In sensitive-data incidents, engineering is only one piece. Clear coordination prevents teams from independently exporting data, emailing partners, or issuing conflicting notices.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Core Responsibilities |
 | --- | --- |
-| **Incident Commander/đầu mối ứng phó** | Điều phối, phân công, thiết lập mức ưu tiên, ghi quyết định và điểm kiểm tra tiếp theo |
-| **Security/Incident Response** | Xác minh truy cập, cô lập credential, phân tích log, giữ bằng chứng, ngăn tiếp diễn |
-| **Engineering/SRE** | Chặn endpoint/job/SDK, sửa phân quyền/schema, triển khai rollback/hotfix, kiểm tra dữ liệu tồn |
-| **Privacy/DPO hoặc người phụ trách dữ liệu** | Phân tích mục đích, nhóm dữ liệu/chủ thể, rủi ro với quyền riêng tư và yêu cầu quyền dữ liệu |
-| **Legal/Compliance** | Xác định nghĩa vụ, thời hạn và đối tượng thông báo theo pháp luật, hợp đồng, lĩnh vực, khu vực áp dụng |
-| **Bảo vệ trẻ em/đội chuyên môn có liên quan** | Đánh giá nguy cơ gây hại cho trẻ, lựa chọn kênh liên hệ an toàn và biện pháp hỗ trợ phù hợp |
-| **Chăm sóc khách hàng/Truyền thông** | Chuẩn bị câu trả lời thống nhất, tránh tiết lộ danh tính hoặc trạng thái nhạy cảm |
-| **Vendor/Partner owner** | Liên hệ bên nhận, hạn chế dữ liệu đã chia sẻ, xác minh hợp đồng, phối hợp khắc phục và xóa |
+| **Incident Commander / response lead** | Coordinate, assign work, set priority, log decisions and next checkpoints |
+| **Security / Incident Response** | Verify access, isolate credentials, analyze logs, preserve evidence, stop ongoing activity |
+| **Engineering / SRE** | Block endpoints/jobs/SDKs, fix permissions/schemas, deploy rollbacks/hotfixes, check residual data |
+| **Privacy / DPO or data protection lead** | Analyze purposes, data/subject categories, privacy risks, and data-rights requests |
+| **Legal / Compliance** | Determine obligations, deadlines, and notification recipients under applicable laws, contracts, sectors, and jurisdictions |
+| **Child protection / relevant specialist team** | Assess harm risk to children, pick safe contact channels and suitable support measures |
+| **Customer support / Communications** | Prepare consistent messaging, avoiding exposing identities or sensitive statuses |
+| **Vendor / Partner owner** | Contact recipients, restrict shared data, verify contracts, coordinate remediation and deletion |
 
-Một cá nhân có thể kiêm nhiều vai trò ở tổ chức nhỏ, nhưng các quyết định liên quan **thông báo pháp lý, trẻ em và dữ liệu nhạy cảm** cần có người chịu trách nhiệm rõ ràng. Chỉ cấp cho thành viên nhóm điều tra đúng dữ liệu và quyền cần thiết để làm việc.
+One person may wear multiple hats in smaller organizations, yet decisions involving **legal notifications, children, and sensitive data** require explicit accountable owners. Grant investigators strictly the data and permissions needed for their tasks.
 
-## 5. Quy trình xử lý sự cố từ đầu đến cuối
+## 5. End-to-End Incident Handling Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Tiếp nhận tín hiệu"] --> B["Xác minh và phân loại<br/>dữ liệu, chủ thể, phạm vi"]
-    B --> C["Giảm thiểu ngay<br/>ngăn rò rỉ tiếp diễn"]
-    C --> D["Giữ bằng chứng tối thiểu<br/>và điều tra nguồn gốc"]
-    D --> E["Đánh giá tác động<br/>nghĩa vụ và người cần hỗ trợ"]
-    E --> F["Thông báo/phối hợp<br/>theo quyết định có thẩm quyền"]
-    F --> G["Khắc phục, khôi phục<br/>và xác minh xóa bản sao"]
-    G --> H["Hậu kiểm, cải tiến<br/>và theo dõi rủi ro còn lại"]
-    D --> I{"Phát hiện rò rỉ<br/>vẫn đang tiếp diễn?"}
-    I -->|"Có"| C
-    I -->|"Không"| E
+    A["Receive signal"] --> B["Verify and triage<br/>data, subjects, scope"]
+    B --> C["Immediate mitigation<br/>stop ongoing leakage"]
+    C --> D["Preserve minimal evidence<br/>and investigate root cause"]
+    D --> E["Assess impact<br/>obligations and needed support"]
+    E --> F["Notify / coordinate<br/>per authorized decisions"]
+    F --> G["Remediate, recover<br/>and verify copy deletion"]
+    G --> H["Post-mortem, improvements<br/>and monitor residual risk"]
+    D --> I{"Ongoing leak<br/>still detected?"}
+    I -->|"Yes"| C
+    I -->|"No"| E
 ~~~
 
-**Các giai đoạn có thể thực hiện song song.** Không chờ điều tra hoàn tất mới khóa quyền truy cập công khai hoặc dừng SDK đang tiếp tục gửi thông tin; cũng không nên trì hoãn việc đánh giá nghĩa vụ thông báo cho đến khi xác minh từng bản ghi. Quyết định cần ghi lại mức độ chắc chắn của dữ liệu và cập nhật khi có bằng chứng mới.
+**Phases can run in parallel.** Do not wait for investigation completion to lock public access or stop an SDK still leaking data; nor delay evaluating notification obligations until every single record is verified. Document data confidence levels and update decisions as new evidence arrives.
 
-### Giai đoạn A — Xác minh mà không làm lộ thêm
+### Phase A — Verify Without Exposing Further
 
-Xác nhận nguồn tín hiệu và xác định loại dữ liệu liên quan. Dùng metadata, số bản ghi, log audit và tài khoản thử nghiệm khi có thể. Nếu phải xem mẫu dữ liệu thật, giới hạn theo vai trò và số lượng, sử dụng môi trường lưu chứng cứ bảo mật; không gửi qua các kênh chat, ticket hay file chia sẻ rộng quyền.
+Confirm the signal source and identify data types involved. Use metadata, record counts, audit logs, and test accounts whenever possible. If viewing real sample records is unavoidable, restrict by role and count within a secure evidence environment; never send via general chat, tickets, or broad file shares.
 
-Với dấu hiệu truy cập trái phép, phân biệt **khả năng truy cập** với **bằng chứng đã tải hoặc sử dụng**. Sự thiếu vắng log không chứng minh không có truy cập, đặc biệt nếu chính logging đang lỗi hoặc không ghi sự kiện tương ứng.
+For suspected unauthorized access, distinguish **possibility of access** from **evidence of download or use**. Absence of logs does not prove absence of access, especially if logging itself failed or lacked coverage.
 
-### Giai đoạn B — Cô lập và giảm thiểu
+### Phase B — Contain and Mitigate
 
-Ưu tiên chặn nguyên nhân tiếp diễn: thu hồi URL public, siết ACL, tạm dừng job/SDK/export, vô hiệu hóa token, giới hạn tài khoản bị nghi chiếm quyền, sửa route sai tenant. Lưu nhanh cấu hình, sự kiện audit và mốc thời gian cần thiết trước khi thay đổi nếu việc này không làm chậm kiểm soát nguy cơ cấp bách.
+Prioritize stopping ongoing causes: revoke public URLs, tighten ACLs, pause jobs/SDKs/exports, invalidate tokens, restrict suspected compromised accounts, fix cross-tenant routes. Capture essential configs, audit events, and timestamps quickly before changes if doing so does not delay urgent risk containment.
 
-Không xóa toàn bộ log, bucket hoặc thiết bị theo phản xạ. Xóa vội có thể làm mất chứng cứ cần thiết hoặc phá hủy dữ liệu vẫn cần cho nghiệp vụ/an toàn. Nếu việc cô lập phải ảnh hưởng dịch vụ thiết yếu, đưa đội nghiệp vụ liên quan vào quyết định giảm thiểu tác động.
+Never reflexively wipe all logs, buckets, or devices. Hasty deletion can destroy needed evidence or vital operational/safety data. If containment impacts essential services, involve business teams in minimizing disruption.
 
-### Giai đoạn C — Điều tra và xác định phạm vi
+### Phase C — Investigate and Scope
 
-Lập danh sách nguồn dữ liệu, trường bị ảnh hưởng, người có thể bị tác động, thời gian phơi lộ, tài khoản truy cập, hệ thống và bên thứ ba đã nhận. Kiểm tra cache, log, outbox, hàng đợi, export, bản sao lưu, đối tác phụ và nguồn có khả năng tự động lưu lại dữ liệu.
+Inventory data sources, affected fields, potentially impacted people, exposure timeframe, accessing accounts, downstream systems, and third-party recipients. Check caches, logs, outboxes, queues, exports, backups, subprocessors, and sources that might auto-archive data.
 
-Nếu dữ liệu liên quan trẻ em, ưu tiên kiểm tra việc thông tin có thể suy ra **địa chỉ nhà, trường, lớp, lịch học, vị trí hoặc người chăm sóc**. Xem xét khả năng kết hợp nhiều trường tưởng như không nhạy cảm để nhận diện.
+If children's data is involved, prioritize checking whether exposed info can infer **home address, school, grade, schedule, location, or caregivers**. Check whether joining seemingly non-sensitive fields enables identification.
 
-### Giai đoạn D — Đánh giá hậu quả và nghĩa vụ
+### Phase D — Assess Consequences and Obligations
 
-Đánh giá rủi ro vật chất, tài chính, kỳ thị, tổn hại tâm lý, an toàn thể chất, ảnh hưởng học tập/chăm sóc và các hậu quả dài hạn. Rà soát vai trò các bên, luật và hợp đồng áp dụng, yêu cầu báo cáo và thông báo. Ghi cả dữ kiện đã xác nhận và điểm chưa chắc chắn; không giảm mức chỉ vì bản mã hoặc ID bút danh “trông khó đọc”.
+Evaluate material, financial, stigma, psychological, physical safety, educational/care impacts, and long-term harms. Review party roles, applicable laws and contracts, reporting and notification rules. Record confirmed facts alongside uncertainties; never downgrade severity simply because codes or pseudonymous IDs "look unreadable."
 
-### Giai đoạn E — Phối hợp thông báo
+### Phase E — Coordinate Notifications
 
-Khi có nghĩa vụ hoặc quyết định cần thiết để giảm hại, thông báo qua kênh chính thức với phạm vi người nhận được kiểm chứng. Nội dung phải hữu ích, rõ ràng, không tiết lộ thêm dữ liệu của người khác, và hướng dẫn hành động thiết thực. Vấn đề liên quan trẻ em phải cân nhắc kỹ người được liên hệ và an toàn của trẻ.
+When required by obligation or needed to reduce harm, notify via official channels to verified recipients. Messaging must be helpful, clear, avoid leaking others' data, and give actionable guidance. Matters involving children must carefully weigh whom to contact and child safety.
 
-### Giai đoạn F — Khắc phục và phục hồi
+### Phase F — Remediate and Recover
 
-Sửa nguyên nhân gốc, kiểm tra regression, phục hồi tính toàn vẹn/sẵn có nếu bị ảnh hưởng, xác nhận dữ liệu không còn bị chia sẻ sai và phối hợp bên nhận xử lý bản sao. Tiếp tục theo dõi sau khi khôi phục vì có thể còn link, token hoặc queue cũ hoạt động.
+Fix root causes, run regression tests, restore integrity/availability if affected, confirm data is no longer misshared, and coordinate with recipients on copies. Continue monitoring post-recovery since old links, tokens, or queued jobs may remain active.
 
-### Giai đoạn G — Hậu kiểm
+### Phase G — Post-Mortem
 
-Ghi bài học, cập nhật threat model, đánh giá tác động quyền riêng tư, retention, quy trình chia sẻ, cảnh báo và diễn tập. Xác định người chịu trách nhiệm, hạn hoàn thành và bằng chứng kiểm chứng thay vì chỉ đóng ticket sau khi hotfix.
+Document lessons learned; update threat models, privacy impact assessments, retention, sharing processes, alerts, and drills. Assign owners, due dates, and verification evidence rather than merely closing tickets after a hotfix.
 
-## 6. Cách cô lập theo từng loại sự cố
+## 6. Containment by Incident Surface
 
-| Bề mặt xảy ra sự cố | Hành động giảm thiểu | Điều cần tránh |
+| Incident Surface | Mitigation Action | What to Avoid |
 | --- | --- | --- |
-| **Bucket, tệp, báo cáo có link công khai** | Tắt công khai/chia sẻ, thu hồi signed URL, rà CDN/cache, kiểm tra access log | Chỉ xóa URL trong email nhưng để object/CDN vẫn truy cập được |
-| **API trả hồ sơ sai người/tenant** | Chặn route, kiểm tra quyền ở cấp bản ghi, vô hiệu hóa token nếu cần; thử với tài khoản đa tenant | Chỉ sửa UI mà không sửa authorization của API |
-| **Log, APM, analytics nhận dữ liệu nhạy cảm** | Dừng phát sinh trường, tắt auto collection, chặn collector/export, quản trị dữ liệu lịch sử | Chỉ thêm masking ở dashboard khi bản rõ đã được lưu tại backend |
-| **Email/chat gửi nhầm** | Yêu cầu người nhận không tiếp tục chia sẻ, xóa theo kênh xác thực, thu hồi link có thể thu hồi, ghi bằng chứng | Tin rằng tính năng “unsend” chắc chắn xóa bản sao đã tải |
-| **Tài khoản nội bộ/đối tác bị lạm dụng** | Cô lập quyền, thu hồi phiên/khóa, kiểm tra hành vi truy cập và phạm vi export | Kết luận chỉ có một người bị ảnh hưởng khi chưa xem log |
-| **Thiết bị bị mất** | Thu hồi session, quản lý khóa và truy cập, đánh giá mã hóa thiết bị và dữ liệu local | Cho rằng có mật khẩu màn hình thì mọi bản sao đều an toàn |
-| **Bên thứ ba nhận dữ liệu sai** | Dừng webhook/batch/SDK, thông báo đầu mối hợp đồng, yêu cầu hạn chế dùng/chia sẻ tiếp và xác nhận xử lý | Chỉ tắt API phía mình mà bỏ qua dữ liệu đã được bên nhận lưu |
-| **Xóa nhầm/sửa sai dữ liệu chăm sóc** | Dừng thao tác gây lỗi, bảo vệ bản sao an toàn, kiểm tra integrity, khôi phục theo quyền và dấu vết | Phục hồi backup toàn bộ làm “sống lại” dữ liệu đã xóa hợp lệ |
+| **Bucket, file, report with public link** | Disable public access/sharing, revoke signed URLs, purge CDN/cache, check access logs | Deleting URL from email while object/CDN remains reachable |
+| **API returning wrong user/tenant record** | Block route, enforce record-level authorization, revoke tokens if needed; test multi-tenant accounts | Fixing UI only without fixing API authorization |
+| **Logs, APM, analytics receiving sensitive data** | Stop emitting fields, disable auto-collection, block collector/export, govern historical data | Masking dashboard display while plaintext stays stored at backend |
+| **Misdirected email / chat** | Ask recipient not to onward-share, request verified deletion, revoke revocable links, record proof | Believing "unsend" deletes already downloaded copies |
+| **Abused internal / partner account** | Isolate permissions, revoke sessions/keys, inspect access behavior and export scope | Assuming only one person was affected before reading logs |
+| **Lost device** | Revoke sessions, manage keys and access, evaluate device encryption and local data | Assuming a screen passcode protects every local copy |
+| **Third party received wrong data** | Stop webhook/batch/SDK, notify contractual lead, demand restricted use/sharing and handling confirmation | Turning off own API while ignoring data already stored by recipient |
+| **Accidental deletion / corruption of care data** | Halt faulty job, protect safe copies, check integrity, restore by permission and audit trail | Full backup restore that "resurrects" validly deleted records |
 
-**Hạn chế tác động không đồng nghĩa đã xóa hết dữ liệu bị lộ.** Chứng minh dữ liệu đã ngừng bị gửi và chứng minh mọi bản sao đã được xử lý là hai việc khác nhau.
+**Containing impact does not equal deleting all exposed data.** Proving data stopped transmitting and proving all copies were handled are two separate tasks.
 
-## 7. Bảo toàn chứng cứ nhưng vẫn tôn trọng quyền riêng tư
+## 7. Preserving Evidence While Respecting Privacy
 
-Điều tra thường cần truy vấn log, phiên truy cập, snapshot cấu hình và lịch sử xuất dữ liệu. Vì chính chứng cứ có thể chứa hồ sơ trẻ em và dữ liệu nhạy cảm, cần coi **kho chứng cứ sự cố** là một vùng xử lý dữ liệu cá nhân có kiểm soát riêng.
+Investigations often require querying logs, access sessions, config snapshots, and export histories. Because evidence itself may contain child records and sensitive data, treat the **incident evidence store** as a separately controlled personal-data zone.
 
-### 7.1. Nguyên tắc thu thập và quản lý
+### 7.1. Collection and Governance Principles
 
-1. **Đủ nhưng không quá mức:** ưu tiên metadata, ảnh chụp cấu hình đã che thông tin và tập định danh bút danh; chỉ lấy bản rõ khi có nhu cầu điều tra rõ ràng.
-2. **Giới hạn quyền:** chỉ nhóm điều tra và người có thẩm quyền xem; tách quyền tải/xuất khỏi quyền xem kết luận.
-3. **Bảo vệ khi truyền và lưu:** mã hóa, xác thực, lưu ở kho hạn chế, không dùng máy cá nhân hoặc công cụ chia sẻ đại trà.
-4. **Tính toàn vẹn:** ghi nguồn, thời gian, người thu thập, công cụ/phương thức và giá trị kiểm tra toàn vẹn (hash) của bản sao khi phù hợp; bảo toàn bản gốc an toàn.
-5. **Dấu vết sử dụng:** lưu ai đã xem, sao chép, chuyển giao hoặc xử lý chứng cứ; giới hạn xuất dữ liệu.
-6. **Thời hạn và legal hold:** xác định chính sách lưu chứng cứ, yêu cầu bảo toàn phục vụ điều tra/tranh chấp và thời điểm được phép xóa. Không đặt retention vô thời hạn chỉ vì “có thể hữu ích”.
-7. **Ngăn khuếch tán:** ticket và chat vận hành chỉ ghi mã sự cố, mô tả đã rút gọn và liên kết tới kho chứng cứ có phân quyền.
+1. **Sufficient, not excessive:** favor metadata, redacted config snapshots, and pseudonymous identifier sets; pull plaintext only with clear investigative need.
+2. **Restrict permissions:** allow only investigation team and authorized leads; separate download/export rights from viewing conclusions.
+3. **Protect in transit and at rest:** encrypt, authenticate, use restricted repositories—never personal laptops or general sharing tools.
+4. **Integrity:** record source, timestamp, collector, tool/method, and integrity checksums (hashes) of copies when appropriate; safeguard originals securely.
+5. **Chain of custody:** log who viewed, copied, transferred, or processed evidence; restrict exports.
+6. **Retention and legal hold:** define evidence retention policies, preservation needs for investigation/disputes, and when deletion is permitted. Never set indefinite retention "just in case."
+7. **Prevent sprawl:** operational tickets and chats should reference only incident ID, trimmed summary, and links to access-controlled evidence stores.
 
-**Hash tệp chứng cứ phục vụ kiểm tra tính toàn vẹn không làm nội dung tệp trở nên vô danh.** Khi cần cung cấp chứng cứ cho đối tác hoặc cơ quan có thẩm quyền, thực hiện qua quy trình đã phê duyệt với trường dữ liệu tối thiểu.
+**Hashing evidence files for integrity verification does not anonymize their contents.** When furnishing evidence to partners or authorities, follow approved workflows with minimal data fields.
 
-### 7.2. Mẫu bản ghi sự cố có cấu trúc
+### 7.2. Structured Incident Record Sample
 
-Ví dụ JSON dùng **dữ liệu giả**, chỉ chứa thông tin phục vụ điều phối:
+JSON example using **synthetic data**, carrying only coordination details:
 
 ~~~json
 {
@@ -229,88 +229,88 @@ Ví dụ JSON dùng **dữ liệu giả**, chỉ chứa thông tin phục vụ �
 }
 ~~~
 
-Đường dẫn chứng cứ ở đây là mô tả minh họa, **không phải địa chỉ hệ thống thật**. Không gắn vào trường `actions` tên trẻ, vị trí, chẩn đoán, số giấy tờ hoặc nội dung hồ sơ; những dữ liệu đó chỉ được lưu trong vùng chứng cứ khi có lý do cần thiết.
+The evidence reference here is illustrative, **not a real system address**. Never insert child names, locations, diagnoses, ID numbers, or record contents into the `actions` field; store such details strictly inside the evidence zone when genuinely needed.
 
-### 7.3. Vì sao “chụp toàn bộ DB để chắc chắn” là phương án kém?
+### 7.3. Why "Dump the Whole DB Just to Be Safe" Is a Poor Approach
 
-Sao chép toàn bộ cơ sở dữ liệu sang máy điều tra có thể tạo thêm một kho dữ liệu nhạy cảm ngoài quản trị, tăng số người xem và gây khó khăn cho việc xóa theo thời hạn. Ưu tiên điều tra theo **mốc thời gian, đối tượng, phân quyền và bản ghi liên quan**; chỉ mở rộng phạm vi khi có bằng chứng đòi hỏi. Việc thu thêm phải được ghi nhận mục đích và cách bảo vệ tương ứng.
+Copying an entire database onto an investigator's machine creates an unmanaged sensitive data store, expands viewers, and complicates scheduled deletion. Investigate by **timeframes, subjects, permissions, and relevant records**; expand scope only when evidence demands it. Additional pulls must document purpose and corresponding safeguards.
 
-## 8. Đánh giá rủi ro và quyết định thông báo
+## 8. Risk Assessment and Notification Decisions
 
-**Không có một mốc thông báo hoặc một mẫu thông báo hợp lệ cho mọi quốc gia và mọi loại sự cố.** Nghĩa vụ có thể thay đổi theo nơi có chủ thể dữ liệu, nơi xử lý, loại thông tin, vai trò của tổ chức, lĩnh vực và hợp đồng. Nhóm Legal/Privacy cần xác định quy định **đang có hiệu lực** và thời hạn cụ thể của từng bên khi sự cố xảy ra.
+**There is no single notification deadline or template valid across all countries and incident types.** Obligations vary by where subjects reside, where processing occurs, data categories, organizational role, sector, and contracts. Legal/Privacy teams must determine **currently governing** regulations and exact deadlines per party when an incident strikes.
 
-### 8.1. Câu hỏi bắt buộc trước quyết định
+### 8.1. Mandatory Questions Before Deciding
 
-| Câu hỏi | Ví dụ dữ liệu cần xác minh |
+| Question | Example Evidence to Verify |
 | --- | --- |
-| Có xảy ra vi phạm bảo mật hoặc xử lý trái phép không? | Cấu hình, log truy cập, schema gửi, người nhận và mục đích thực tế |
-| Dữ liệu thuộc loại nào? | Hồ sơ trẻ, thông tin sức khỏe, vị trí, mã định danh, dữ liệu đã mã hóa/bút danh |
-| Có thể gây hậu quả gì? | An toàn thể chất, bắt nạt, kỳ thị, gian lận, tổn hại tinh thần và dài hạn |
-| Có bao nhiêu chủ thể, ở đâu? | Số lượng ước tính và mức chắc chắn, phạm vi địa lý, trẻ em/nhóm đặc biệt |
-| Dữ liệu đã được truy cập/sử dụng ngoài ý muốn chưa? | Log tải, lời xác nhận bên nhận, cảnh báo bất thường, mức độ bất định |
-| Đã giảm hại được mức nào? | Tắt link, thu hồi token, kiểm chứng bên nhận xóa, dữ liệu còn công khai không |
-| Ai chịu nghĩa vụ? | Tổ chức kiểm soát dữ liệu, đơn vị xử lý, bên đồng kiểm soát hoặc bên nhận theo từng luồng |
-| Cần thông báo cho ai và lúc nào? | Cơ quan có thẩm quyền, cá nhân, người đại diện hợp lệ, đối tác, người giám sát nội bộ |
+| Did a security breach or unauthorized processing occur? | Configurations, access logs, outbound schemas, recipients, and actual purposes |
+| What types of data? | Child profiles, health info, location, IDs, encrypted/pseudonymous data |
+| What harms could arise? | Physical safety, bullying, stigma, fraud, psychological and long-term harm |
+| How many subjects, and where? | Estimated count and confidence, geographic scope, children/special groups |
+| Was data accessed/used unintentionally? | Download logs, recipient confirmations, anomaly alerts, uncertainty level |
+| How much harm was mitigated? | Disabled links, revoked tokens, verified recipient deletion, whether still public |
+| Who bears obligations? | Data controller, processor, joint controller, or recipient per flow |
+| Who must be notified and when? | Competent authorities, individuals, valid representatives, partners, internal oversight |
 
-Ghi nhận **thời điểm phát hiện, các mốc kiểm tra, quyết định, lý do và người phê duyệt** ngay từ đầu để tránh bỏ lỡ hạn bắt buộc. Nếu chưa xác định đầy đủ phạm vi, cần cân nhắc quy trình báo cáo sơ bộ/bổ sung theo yêu cầu áp dụng thay vì trì hoãn không có căn cứ.
+Record **detection time, check milestones, decisions, rationale, and approvers** from the start to avoid missing mandatory deadlines. Where full scope remains unclear, consider phased preliminary/follow-up reporting under applicable rules instead of groundless delay.
 
-### 8.2. Thông báo phải giúp giảm tác động
+### 8.2. Notifications Must Help Reduce Impact
 
-Một thông báo thích hợp thường nên trả lời:
+An appropriate notice should typically address:
 
-- Điều gì đã xảy ra, khoảng thời gian nào và điều gì **đã xác nhận**?
-- Những nhóm thông tin nào có thể bị ảnh hưởng, trình bày vừa đủ để người nhận hiểu mà không tiết lộ thêm dữ liệu nhạy cảm?
-- Tổ chức đã làm gì để chặn sự cố và bảo vệ dữ liệu còn lại?
-- Người nhận nên làm gì tiếp theo để tự bảo vệ, ví dụ đổi mật khẩu nếu credential liên quan, cảnh giác liên hệ giả mạo hoặc liên hệ đầu mối hỗ trợ an toàn?
-- Cần liên hệ kênh chính thức nào để hỏi, yêu cầu thực hiện quyền hoặc nhận hỗ trợ?
+- What happened, over what timeframe, and what is **confirmed**?
+- Which info categories may be affected, stated clearly enough for recipients to understand without leaking more sensitive data?
+- What the organization did to halt the incident and protect remaining data?
+- What recipients should do next to protect themselves, e.g., change passwords if credentials were involved, watch for phishing, or reach safe support contacts?
+- Which official channel to contact for questions, rights requests, or assistance?
 
-Không đính kèm danh sách người bị ảnh hưởng vào email nhóm. Không gửi link công khai chứa hồ sơ, không đưa token reset vào thông báo dễ bị chuyển tiếp. Tránh khẳng định “không có rủi ro” nếu chưa có bằng chứng; phân biệt rõ dữ kiện chắc chắn với phần đang điều tra.
+Never attach affected-user lists to group emails. Never include public links to records or reset tokens in easily forwardable messages. Avoid claiming "no risk" without evidence; separate confirmed facts from ongoing investigation.
 
-### 8.3. Thông báo liên quan trẻ em và người giám hộ
+### 8.3. Notifications Involving Children and Guardians
 
-Việc liên hệ cần tôn trọng quy định về độ tuổi, năng lực thực hiện quyền, thẩm quyền của cha mẹ/người giám hộ và quyền riêng tư của trẻ. **Không mặc định người tự nhận là phụ huynh có quyền xem mọi hồ sơ**, hoặc mọi thông tin nhạy cảm của trẻ đều an toàn khi tiết lộ cho bất kỳ người lớn có liên hệ.
+Communications must respect rules on age, rights-exercising capacity, parental/guardian authority, and child privacy. **Never assume anyone claiming to be a parent is entitled to see every record**, or that all sensitive child details are safe to share with any adult contact.
 
-Trong hoàn cảnh có nguy cơ bạo lực, lạm dụng, tranh chấp quyền chăm sóc hoặc dữ liệu sức khỏe được bảo mật riêng, việc chia sẻ sai người có thể làm tăng nguy cơ cho trẻ. Cần xác minh quyền đại diện theo quy trình, tham vấn đầu mối bảo vệ trẻ em khi phù hợp và chọn kênh/ngôn ngữ thông báo phù hợp độ tuổi. Không khai thác câu chuyện nhạy cảm của trẻ chỉ để làm rõ sự cố; hạn chế phỏng vấn lặp đi lặp lại không cần thiết.
+In contexts involving violence, abuse, custody disputes, or confidential health info, sharing with the wrong party can heighten danger to the child. Verify representative authority per procedures, consult child-safeguarding leads where appropriate, and pick age-appropriate channels and wording. Never probe a child's sensitive life story merely to clarify an incident; avoid repetitive, unnecessary interviews.
 
-Đồng thời, không nên loại trẻ khỏi mọi quyết định liên quan đến dữ liệu của mình: cách giải thích và hỗ trợ cần phù hợp mức trưởng thành, quyền và quy định áp dụng, đặt an toàn và lợi ích của trẻ làm trọng tâm.
+At the same time, do not exclude children from all decisions about their data: explanations and support must fit maturity, rights, and applicable rules, keeping the child's safety and best interests central.
 
-### 8.4. Phối hợp với nhà cung cấp, đối tác và bên phụ
+### 8.4. Coordinating with Vendors, Partners, and Subprocessors
 
-Khi dữ liệu được truyền qua SDK analytics, webhook, kho đám mây hoặc nhà cung cấp hỗ trợ, cần xác định **ai đã nhận, ai có thể tiếp tục chia sẻ và cơ chế xóa/hạn chế xử lý**. Thực hiện yêu cầu dừng luồng, bảo quản chứng cứ, xác nhận phạm vi dữ liệu đã nhận, yêu cầu không dùng sai mục đích và xử lý dữ liệu đã lưu theo hợp đồng, vai trò và luật áp dụng.
+When data flowed through analytics SDKs, webhooks, cloud stores, or support vendors, identify **who received it, who could onward-share it, and mechanisms to delete/restrict processing**. Request stopping flows, preserving evidence, confirming received data scope, prohibiting misuse, and handling stored data per contracts, roles, and applicable laws.
 
-Việc bên nhận xác nhận “đã xóa” là một thông tin điều tra cần kiểm chứng phù hợp. Không tự suy luận rằng bản sao trong cache, export, backup, email chuyển tiếp hoặc đối tác phụ cũng đã được xử lý xong.
+A recipient stating "deleted" is an investigative claim needing suitable verification. Never assume copies in caches, exports, backups, forwarded emails, or subprocessors are automatically resolved.
 
-## 9. Khắc phục nguyên nhân gốc và xử lý dữ liệu tồn đọng
+## 9. Root-Cause Remediation and Handling Residual Data
 
-Sự cố không kết thúc khi hệ thống đã trở lại trạng thái hoạt động. Cần xử lý **nguyên nhân gốc**, **bản sao dữ liệu** và **nguy cơ phát sinh lại**.
+An incident does not end once systems return online. Remediate **root causes**, **data copies**, and **recurrence risks**.
 
-### 9.1. Khắc phục kỹ thuật theo cơ chế gây ra sự cố
+### 9.1. Technical Remediation by Incident Mechanism
 
-| Nguyên nhân | Giải pháp nền tảng | Kiểm chứng |
+| Root Cause | Foundational Fix | Verification |
 | --- | --- | --- |
-| API thiếu kiểm tra quyền cấp bản ghi (IDOR/BOLA) | Kiểm tra quyền server-side theo user/tenant/resource; hạn chế trường trả về | Test tài khoản và tenant chéo, cả API phụ và cache |
-| Log hoặc analytics tự ghi payload nhạy cảm | Allowlist theo schema, loại dữ liệu tại nguồn, tắt auto-collection không cần | Canary test qua logger, collector, dashboard, SDK và export |
-| Public storage hoặc chia sẻ link sai | Chặn public theo chính sách, kiểm soát ACL, review IAM và signed URL | Quét cấu hình, truy cập bằng tài khoản không có quyền, kiểm tra CDN |
-| Email/file xuất nhầm | Giới hạn danh sách người nhận, xác nhận trước gửi, tệp được phân quyền và có hạn | Test quy trình xuất/chia sẻ, kiểm tra vai trò và nhật ký truy cập |
-| Bên nhận quá rộng hoặc thiếu hợp đồng | Giới hạn event/field, quyền chia sẻ và mục đích; kiểm soát bên phụ | So request thực tế với danh mục dữ liệu được phê duyệt |
-| Retention hoặc backup sai | TTL, xóa theo đối tượng khi áp dụng, chính sách backup và quy trình restore | Test hết hạn, xóa và không khôi phục dữ liệu cũ trái mục đích |
-| Thu hồi quyền không dừng dữ liệu tồn trong queue | Kiểm tra lại quyền tại thời điểm gửi, dừng và xử lý event tồn | Test offline/online, retry, rút quyền, chuyển tài khoản |
+| API missing record-level authorization (IDOR/BOLA) | Server-side checks by user/tenant/resource; restrict returned fields | Cross-account and cross-tenant tests, including secondary APIs and caches |
+| Logs or analytics auto-capturing sensitive payloads | Schema allowlists, scrub at source, disable unneeded auto-collection | Canary testing across loggers, collectors, dashboards, SDKs, and exports |
+| Public storage or misconfigured link sharing | Policy-block public access, tighten ACLs, review IAM and signed URLs | Config scans, unauthorized account probes, CDN checks |
+| Misdirected email / export files | Restrict recipient lists, pre-send confirmation, permissioned expiring files | Test export/share flows, check roles and access logs |
+| Overbroad recipient or missing contract | Limit events/fields, sharing rights, and purposes; govern subprocessors | Compare live requests against approved data inventory |
+| Faulty retention or backups | TTLs, object-level deletion where applicable, backup and restore policies | Test expiration, deletion, and preventing off-purpose resurrection |
+| Revoking permissions fails to stop queued data | Re-check permissions at dispatch time; halt and purge stale queued events | Test offline/online, retries, revocation, account switches |
 
-### 9.2. Xóa dữ liệu bị lộ có thể xung đột với bảo toàn chứng cứ
+### 9.2. Deleting Exposed Data Can Conflict with Evidence Preservation
 
-Khi cần xóa bản sao để giảm hại, nhóm xử lý phải xem có yêu cầu lưu chứng cứ, điều tra hoặc nghĩa vụ giữ dữ liệu hợp lệ hay không. **Không giữ toàn bộ bản rõ vô thời hạn**, nhưng cũng không xóa không thể đảo ngược dữ liệu cần bảo toàn khi chưa qua quyết định có thẩm quyền. Có thể cô lập một tập chứng cứ tối thiểu có kiểm soát riêng, trong khi xóa/giảm phạm vi các bản sao vận hành không còn cần thiết.
+When deleting copies to reduce harm, responders must check for evidence retention, investigative, or valid legal hold duties. **Never keep all plaintext indefinitely**, yet never irreversibly destroy data needing preservation without an authorized decision. Isolate a separately controlled minimal evidence set while deleting/narrowing unnecessary operational copies.
 
-Đối với backup, cần có cách tránh “hồi sinh” dữ liệu đã được xóa hợp lệ sau khôi phục. Mã hóa bằng khóa hoặc hủy khóa chỉ hữu ích trong điều kiện phù hợp phạm vi khóa và bản sao; không giả định hủy một khóa dùng chung có thể xóa riêng dữ liệu của một người.
+For backups, ensure mechanisms prevent "resurrecting" validly deleted data upon restoration. Key-based encryption or key destruction helps only within matching key and copy scopes; never assume destroying a shared key deletes a single individual's data cleanly.
 
-### 9.3. Quyền của chủ thể dữ liệu sau sự cố
+### 9.3. Post-Incident Data Subject Rights
 
-Người bị ảnh hưởng có thể yêu cầu truy cập, sửa, xóa, hạn chế hoặc thực hiện các quyền khác theo luật áp dụng. Tổ chức cần có kênh tiếp nhận riêng tư, xác minh danh tính/đại diện **không thu thêm dữ liệu quá mức**, xác định dữ liệu trên thiết bị, server, log và bên thứ ba, rồi thực hiện hoặc giải thích giới hạn hợp lệ.
+Affected individuals may request access, correction, deletion, restriction, or other rights under applicable law. Organizations need private intake channels, identity/representative verification **without over-collecting extra data**, discovery across devices, servers, logs, and third parties, followed by execution or explaining valid limits.
 
-Với dữ liệu trẻ em, tránh tự động chuyển hồ sơ nhạy cảm qua email phổ thông hoặc cổng phụ huynh chưa xác minh. Quy trình thực hiện quyền cần thống nhất với chính sách an toàn trẻ em và quy định về đại diện hợp pháp.
+For children's data, avoid automatically emailing sensitive records via plain email or unverified parent portals. Rights-execution workflows must align with child-safety policies and legal-representation rules.
 
-## 10. Tình huống thực hành: dữ liệu học sinh bị đưa vào analytics
+## 10. Practical Scenario: Student Data Sent to Analytics
 
-Một nền tảng học tập có chức năng hỗ trợ học sinh cần theo dõi tiến độ để cung cấp trợ giúp phù hợp. Khi nhóm phát triển bật SDK analytics, ứng dụng gửi sự kiện:
+A learning platform with student-support features needs to track progress to deliver suitable assistance. When developers enable an analytics SDK, the app emits:
 
 ~~~json
 {
@@ -323,120 +323,120 @@ Một nền tảng học tập có chức năng hỗ trợ học sinh cần theo
 }
 ~~~
 
-Đây là dữ liệu giả. Dù không có tên đầy đủ, tổ hợp `student_id`, lớp, loại hỗ trợ và trường học có thể tiết lộ tình trạng nhạy cảm khi được đối chiếu với nguồn khác. Một nhà cung cấp analytics bên ngoài nhận event, lưu trong dashboard và có chính sách xuất dữ liệu cho các nhân sự của dự án.
+This is synthetic data. Even without full names, combining `student_id`, class, support type, and school can reveal sensitive conditions when matched against other sources. An external analytics vendor receives the event, stores it in dashboards, and allows project staff to export it.
 
-### 10.1. Hành động ngay sau khi phát hiện
+### 10.1. Immediate Actions Upon Detection
 
-1. **Kích hoạt nhóm ứng phó:** Security, Engineering, Privacy/Legal, chủ sở hữu SDK và đầu mối chuyên trách bảo vệ trẻ em. Ghi mốc thời gian nhận báo cáo và đánh giá ưu tiên cao do liên quan thông tin học sinh nhạy cảm.
-2. **Ngăn gửi tiếp:** tắt event/thuộc tính không được phép ở nguồn, cấu hình ngừng thu trong SDK và mọi luồng server-side. Không chỉ ẩn trường trong dashboard.
-3. **Giữ chứng cứ tối thiểu:** cấu hình SDK, danh sách schema, mốc triển khai, log giao nhận, số sự kiện và nhóm người đã có quyền xem. Không xuất toàn bộ hồ sơ học sinh vào ticket.
-4. **Xác định phạm vi:** ai bị ảnh hưởng, từ lúc nào, các thuộc tính nào đã gửi, bên nhận/bên phụ nào lưu, có lượt truy cập hoặc export ngoài dự kiến hay không.
-5. **Phối hợp nhà cung cấp:** yêu cầu ngừng xử lý/chia sẻ mục đích không phù hợp, hạn chế quyền dashboard, xử lý event/bản sao đã lưu theo hợp đồng và quy định; yêu cầu xác nhận có căn cứ.
-6. **Đánh giá hậu quả và thông báo:** xem xét nguy cơ kỳ thị, bắt nạt hoặc tiết lộ tình trạng sức khỏe; xác định nghĩa vụ thông báo theo luật áp dụng và kênh an toàn để liên hệ với người đại diện hợp lệ/chủ thể.
-7. **Sửa tận gốc:** thay event bằng mã thống kê không nhận diện nếu phép đo chỉ cần tổng số lượt mở tính năng; đưa schema allowlist, test canary và kiểm tra thay đổi SDK vào quy trình phát hành.
+1. **Mobilize response team:** Security, Engineering, Privacy/Legal, SDK owner, and child-protection lead. Record intake timestamp and assign high priority due to sensitive student information.
+2. **Stop further transmissions:** disable unapproved events/attributes at source, stop capture in SDKs and all server-side streams. Never just hide the field in dashboards.
+3. **Preserve minimal evidence:** SDK configs, schema lists, deployment timestamps, delivery logs, event counts, and who held view permissions. Never copy entire student profiles into tickets.
+4. **Determine scope:** who was affected, since when, which attributes were sent, which recipients/subprocessors stored them, and whether unexpected views or exports occurred.
+5. **Coordinate with vendor:** instruct halting off-purpose processing/sharing, restrict dashboard access, handle stored events/copies per contracts and rules; obtain substantiated confirmation.
+6. **Assess impact and notify:** evaluate stigma, bullying, or health-exposure risks; determine notification obligations under applicable law and safe channels to contact valid representatives/subjects.
+7. **Fix root cause:** replace events with non-identifying statistical counters if only total feature opens are needed; add schema allowlists, canary tests, and SDK-change reviews to release pipelines.
 
-### 10.2. Điều gì không nên làm?
+### 10.2. What Not to Do
 
-- Không công bố tên học sinh “để mọi người biết ai bị ảnh hưởng”.
-- Không gửi nguyên event cho nhóm phát triển trên chat phổ thông hoặc spreadsheet chia sẻ rộng.
-- Không tuyên bố “không có dữ liệu cá nhân vì chỉ gửi mã học sinh”.
-- Không bỏ qua bên nhận và bản export đã phát sinh.
-- Không tự động thông báo qua phụ huynh bất kỳ khi quyền đại diện hoặc sự an toàn của trẻ chưa được xác minh.
+- Do not publicly post student names "so everyone knows who was affected."
+- Do not paste raw events into general developer chats or broadly shared spreadsheets.
+- Do not claim "no personal data was involved because only student IDs were sent."
+- Do not ignore external recipients and generated exports.
+- Do not automatically notify any parent before verifying representative authority and child safety.
 
-### 10.3. Tiêu chí kết thúc sự cố
+### 10.3. Incident Closure Criteria
 
-Luồng sai đã dừng và được kiểm thử; phạm vi và rủi ro được đánh giá với dữ kiện/mức bất định đã ghi; các quyết định thông báo có người chịu trách nhiệm; bên nhận đã thực hiện biện pháp được yêu cầu và có bằng chứng phù hợp; dữ liệu tồn trong queue/log/backup được xử lý theo chính sách; nguyên nhân gốc đã được sửa và có người theo dõi rủi ro còn lại.
+The faulty flow is stopped and verified; scope and risk are assessed with documented facts and uncertainties; notification decisions have accountable owners; recipients completed requested actions with suitable proof; residual data in queues/logs/backups is handled per policy; root cause is fixed with ongoing residual-risk monitoring.
 
-## 11. Tình huống thứ hai: lộ địa điểm đón trẻ theo thời gian thực
+## 11. Second Scenario: Live Child Pickup Location Exposure
 
-Ứng dụng quản lý đưa đón hiển thị danh sách trẻ và thời gian đón tại một URL chứa mã chuyến xe dễ đoán. Người chưa đăng nhập có thể truy cập URL và xem tên, ảnh và vị trí điểm đón.
+A shuttle management app displays a list of children and pickup times at a URL containing a guessable trip ID. Unauthenticated visitors can open the URL and see names, photos, and pickup stop locations.
 
-**Ưu tiên:** đây có thể là vấn đề an toàn thể chất, dù chỉ ảnh hưởng ít người. Cần vô hiệu hóa truy cập công khai ngay, kiểm tra những URL khác và danh sách chuyến còn lộ, xem có tải dữ liệu ngoài ý muốn, đồng thời kích hoạt quy trình bảo vệ trẻ em của tổ chức để giảm nguy cơ thực tế.
+**Priority:** this can be a physical safety issue, even if few people are affected. Immediately disable public access, inspect other URLs and exposed trip lists, check for unintended downloads, and activate organizational child-safeguarding workflows to mitigate real-world risk.
 
-**Khắc phục:** kiểm tra quyền theo tài khoản, vai trò giám hộ và chuyến xe cụ thể ở backend; không dựa vào URL khó đoán. Giảm dữ liệu hiển thị theo nhu cầu, không đưa lịch trình chi tiết vào analytics/log; hết thời gian đón thì xử lý thời hạn lưu. Thử cả trường hợp giám hộ của trẻ A cố truy cập lịch trình trẻ B và người đã mất quyền giám hộ vẫn sử dụng session cũ.
+**Remediation:** enforce backend authorization by account, guardian role, and specific trip; never rely on unguessable URLs. Minimize displayed fields to need, keep detailed schedules out of analytics/logs, and enforce retention once pickup windows end. Test both Child A's guardian trying to access Child B's schedule and revoked guardians using stale sessions.
 
-Nếu cần gửi cảnh báo cho gia đình hoặc nhân sự phụ trách, xác minh danh tính và kênh liên hệ trước; nội dung cảnh báo nên cung cấp hành động bảo vệ thực tế mà không làm lan truyền công khai thông tin về vị trí trẻ.
+If alerting families or staff, verify identities and contact channels first; alerts should offer practical protective steps without publicly spreading child location info.
 
-## 12. Giám sát và diễn tập trước khi có sự cố
+## 12. Monitoring and Drills Before an Incident Occurs
 
-Một tổ chức phản ứng tốt khi đã có **dữ liệu kiểm kê, hợp đồng chia sẻ, người chịu trách nhiệm và playbook** trước ngày xảy ra sự cố. Những bài kiểm tra cần bao phủ cả kỹ thuật lẫn quyền riêng tư.
+An organization responds well when **data inventories, sharing contracts, accountable owners, and playbooks** exist before incident day. Tests must cover both security and privacy.
 
-### 12.1. Tín hiệu nên giám sát
+### 12.1. Signals to Monitor
 
-- Quyền public bucket, link chia sẻ, cấu hình IAM và thay đổi policy bất thường.
-- Truy vấn/xuất số lượng lớn hồ sơ nhạy cảm; truy cập hồ sơ trẻ em từ vai trò hoặc thời điểm bất thường.
-- Trường PII xuất hiện trong log, APM, URL, SDK event, webhook và báo cáo nhờ canary/DLP.
-- Sự kiện hoặc schema mới gửi dữ liệu tới nhà cung cấp ngoài allowlist.
-- Token hoặc quyền giám hộ đã thu hồi vẫn được dùng; định danh trẻ xuất hiện sai tenant.
-- Queue/dead-letter giữ dữ liệu lâu hơn chính sách, backup/restore tạo lại bản đã xóa.
-- Chứng cứ điều tra, dashboard và tài liệu ứng phó bị truy cập hoặc xuất ngoài quyền.
+- Public bucket permissions, share links, IAM configs, and anomalous policy changes.
+- Bulk queries/exports of sensitive records; access to child records from unusual roles or hours.
+- PII appearing in logs, APM, URLs, SDK events, webhooks, and reports via canaries/DLP.
+- New events or schemas sending data to vendors outside allowlists.
+- Revoked tokens or guardianship permissions still in use; child identifiers appearing across tenants.
+- Queues/dead-letter queues holding data past policy limits; backup/restores resurrecting deleted records.
+- Investigation evidence, dashboards, and incident docs accessed or exported outside authorization.
 
-Tín hiệu cảnh báo cũng cần **tối thiểu hóa dữ liệu**. Alert có thể chứa mã sự cố và loại vi phạm, còn bản ghi chi tiết phải được xem tại kho được phân quyền.
+Alert signals also require **data minimization**. Alerts can carry incident IDs and violation types, while detailed records stay inside access-controlled stores.
 
-### 12.2. Diễn tập tabletop
+### 12.2. Tabletop Drills
 
-Tổ chức có thể diễn tập tình huống: “Một đối tác báo họ nhận email nhầm chứa danh sách học sinh có nhu cầu hỗ trợ sức khỏe; file đã được tải và chuyển tiếp trong nội bộ đối tác”.
+Organizations can drill a scenario: "A partner reports mistakenly receiving an email listing students with health accommodation needs; the file was downloaded and forwarded internally at the partner."
 
-Nhóm diễn tập cần trả lời: ai tiếp nhận và gọi đội ứng phó; làm gì để ngừng chia sẻ; bảo quản bản gốc ra sao; xác định người nhận và bản sao nào; xử lý liên hệ với cha mẹ/người giám hộ thế nào; đánh giá nghĩa vụ báo cáo; ai phê duyệt thông báo; cách xác nhận đối tác xử lý dữ liệu tồn; và khi nào đóng sự cố.
+Drill participants must answer: who receives and convenes the response team; how to halt sharing; how to preserve originals; which recipients and copies to trace; how to handle parent/guardian contact; evaluating reporting obligations; who approves notices; verifying partner cleanup of residual data; and closure criteria.
 
-Sau diễn tập, cập nhật đầu mối liên hệ, mẫu phân loại, kịch bản test quyền, quy trình phối hợp đối tác và thời hạn xử lý theo quy định áp dụng. Đặc biệt thử tình huống **sự cố xảy ra ngoài giờ** và **chưa xác định được số người bị ảnh hưởng**.
+After drills, update contact rosters, triage templates, authorization test cases, partner coordination workflows, and response timelines under applicable rules. Specifically rehearse **after-hours incidents** and **unknown affected headcounts**.
 
-### 12.3. Chỉ số giúp cải tiến
+### 12.3. Metrics Driving Improvement
 
-| Chỉ số | Ý nghĩa | Cách dùng thận trọng |
+| Metric | Meaning | Careful Usage |
 | --- | --- | --- |
-| Thời gian từ phát hiện đến cô lập | Đánh giá năng lực ngăn rò rỉ tiếp diễn | Không khuyến khích bỏ qua bảo toàn chứng cứ hay nhu cầu bảo vệ dịch vụ thiết yếu |
-| Tỷ lệ sự cố có phân loại dữ liệu/chủ thể đầy đủ | Khả năng đánh giá đúng ảnh hưởng | Đo chất lượng phân loại, không chỉ điền đủ ô |
-| Tỷ lệ bản sao/bên nhận được xác minh xử lý | Năng lực kiểm soát hậu quả chia sẻ | Lưu bằng chứng và ngoại lệ, không chỉ email “đã xóa” |
-| Tỷ lệ test canary và privacy regression đạt | Phát hiện dữ liệu nhạy cảm rò rỉ ở tầng mới | Kiểm tra cả thực tế network/vendor, không chỉ unit test |
-| Thời gian hoàn tất hành động sau hậu kiểm | Mức độ xử lý nguyên nhân gốc | Ưu tiên theo rủi ro và kiểm chứng kỹ thuật |
+| Time from detection to containment | Measures ability to halt ongoing leaks | Do not encourage skipping evidence preservation or protecting essential services |
+| Share of incidents with complete data/subject classification | Ability to accurately assess impact | Measure classification quality, not just box-ticking |
+| Share of copies/recipients with verified handling | Control over downstream sharing effects | Retain evidence and exceptions, not just an email saying "deleted" |
+| Canary and privacy regression test pass rate | Catches sensitive leakage in new layers | Check live network/vendor traffic, not just unit tests |
+| Post-mortem action completion time | Thoroughness of root-cause remediation | Prioritize by risk and technical verification |
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Nhận định hoặc hành động sai | Tại sao nguy hiểm | Cách phù hợp |
+| Flawed Claim or Action | Why Dangerous | Proper Approach |
 | --- | --- | --- |
-| “Không thấy bị tải thì không có sự cố” | Log thiếu không chứng minh không có truy cập; public exposure vẫn gây rủi ro | Đánh giá khả năng truy cập, thời gian phơi lộ và mức bất định |
-| “Chỉ một hồ sơ trẻ nên mức độ thấp” | Một hồ sơ có vị trí hoặc tình trạng sức khỏe có thể gây hậu quả lớn | Đánh giá mức độ hại, không chỉ số bản ghi |
-| “Đã hash ID nên dữ liệu vô danh” | Có thể ghép ngược qua bảng ánh xạ, sự kiện hoặc bên nhận | Xem khả năng liên kết, khóa và dữ liệu bổ sung |
-| “Chặn endpoint là xử lý xong” | Dữ liệu có thể nằm ở log, queue, export, backup và bên thứ ba | Kiểm kê và xử lý toàn bộ bản sao liên quan |
-| “Cứ chụp toàn bộ DB gửi cho nhóm xử lý” | Làm tăng số bản sao và người xem dữ liệu nhạy cảm | Thu chứng cứ tối thiểu, kho bảo vệ, quyền và thời hạn riêng |
-| “Xóa log ngay để bảo vệ riêng tư” | Có thể làm mất chứng cứ cần thiết và vi phạm nghĩa vụ bảo toàn | Cô lập quyền, giữ chứng cứ tối thiểu có căn cứ, xóa theo quy trình |
-| “Luôn thông báo mọi phụ huynh bằng danh sách chung” | Làm lộ danh tính, tình trạng nhạy cảm; có thể liên hệ sai người | Xác minh người nhận, lựa chọn kênh an toàn và nội dung tối thiểu |
-| “Đợi biết chính xác mọi bản ghi rồi mới xét thông báo” | Có thể bỏ lỡ nghĩa vụ hoặc tăng thời gian gây hại | Đánh giá sớm cùng Legal/Privacy, cập nhật quyết định theo dữ kiện mới |
-| “Vendor nói đã xóa thì không cần kiểm tra nữa” | Có thể còn export, cache hoặc đối tác phụ | Xác nhận phạm vi, bằng chứng và ngoại lệ hợp lệ |
-| “Sửa code là đủ cho dữ liệu lịch sử” | Bản sao cũ vẫn có thể tồn tại hoặc được phục hồi | Xử lý retention, archive, backup, quyền truy cập và các bên nhận |
+| "No downloads observed, so no incident" | Missing logs do not prove zero access; public exposure still creates risk | Assess accessibility, exposure window, and uncertainty |
+| "Only one child record, so low severity" | One record with location or health status can cause severe harm | Assess harm potential, not just record count |
+| "IDs were hashed so data is anonymous" | Can reverse-join via mapping tables, events, or recipients | Check linkability, keys, and auxiliary data |
+| "Blocking the endpoint finishes handling" | Data may persist in logs, queues, exports, backups, and third parties | Inventory and handle all relevant copies |
+| "Dump the whole DB to the response team" | Multiplies copies and viewers of sensitive data | Collect minimal evidence in protected stores with separate access and retention |
+| "Delete logs immediately to protect privacy" | Destroys essential evidence and violates preservation duties | Isolate permissions, retain minimal grounded evidence, delete on schedule |
+| "Always notify all parents via a shared mailing list" | Exposes identities, sensitive statuses; may contact wrong people | Verify recipients, pick secure channels, and minimize notice content |
+| "Wait until every record is confirmed before considering notification" | Risks missing deadlines or prolonging harm | Assess early with Legal/Privacy; update decisions as facts arrive |
+| "Vendor says deleted so no further checks needed" | Exports, caches, or subprocessors may remain | Confirm scope, evidence, and valid exceptions |
+| "Fixing code resolves historical data" | Stale copies may persist or get restored | Address retention, archives, backups, access controls, and recipients |
 
-## 14. Checklist thực hành cho người trực sự cố
+## 14. Practical Checklist for Incident Responders
 
-### Khi mới phát hiện
+### Upon Initial Detection
 
-- [ ] Tạo mã sự cố, ghi thời điểm phát hiện, nguồn báo cáo và đầu mối chịu trách nhiệm.
-- [ ] Phân loại có dữ liệu cá nhân, dữ liệu nhạy cảm hoặc dữ liệu của trẻ em hay không; ghi mức chắc chắn.
-- [ ] Ước lượng phạm vi, khả năng nhận diện, nguy cơ an toàn/thể chất và mức ưu tiên.
-- [ ] Kích hoạt Security, Engineering, Privacy/Legal và đầu mối chuyên môn bảo vệ trẻ em khi phù hợp.
-- [ ] Dừng tiếp diễn bằng cách hạn chế quyền, luồng gửi, SDK, export hoặc endpoint liên quan.
-- [ ] Chọn nơi giữ chứng cứ riêng tư, giới hạn quyền và tránh đính kèm bản rõ vào ticket/chat.
+- [ ] Create incident ID; record detection time, report source, and accountable lead.
+- [ ] Classify whether personal, sensitive, or children's data is involved; document confidence level.
+- [ ] Estimate scope, identifiability, safety/physical risks, and priority tier.
+- [ ] Engage Security, Engineering, Privacy/Legal, and child-protection specialist leads when appropriate.
+- [ ] Halt ongoing activity by restricting permissions, streams, SDKs, exports, or affected endpoints.
+- [ ] Select a private evidence repository, limit permissions, and avoid attaching plaintext to tickets/chats.
 
-### Trong điều tra và phối hợp
+### During Investigation and Coordination
 
-- [ ] Kiểm tra log truy cập, mốc thời gian, các đường lan sang cache, queue, dashboard, bên thứ ba và backup.
-- [ ] Tách dữ kiện đã xác minh khỏi giả định; cập nhật mức độ ưu tiên khi có thông tin mới.
-- [ ] Đánh giá nguy cơ riêng đối với trẻ em, dữ liệu sức khỏe/vị trí và nhóm dễ tổn thương.
-- [ ] Ghi vai trò các bên, căn cứ xử lý/chia sẻ, nghĩa vụ và thời hạn thông báo áp dụng; người phê duyệt rõ ràng.
-- [ ] Nếu liên hệ chủ thể/người giám hộ, xác minh thẩm quyền và kênh an toàn; nội dung tránh tiết lộ thêm dữ liệu.
-- [ ] Liên hệ nhà cung cấp/đối tác theo kênh bảo mật để hạn chế xử lý và xác minh bản sao liên quan.
-- [ ] Bảo đảm các yêu cầu truy cập, sửa, xóa hoặc hạn chế xử lý được tiếp nhận đúng quy trình.
+- [ ] Inspect access logs, timelines, and propagation paths to caches, queues, dashboards, third parties, and backups.
+- [ ] Separate confirmed facts from assumptions; update priority as new info arrives.
+- [ ] Assess distinct risks for children, health/location data, and vulnerable groups.
+- [ ] Document party roles, processing/sharing bases, applicable notification obligations and deadlines, with clear approvers.
+- [ ] If contacting subjects/guardians, verify authority and secure channels; avoid exposing extra data in notices.
+- [ ] Contact vendors/partners via secure channels to restrict processing and verify affected copies.
+- [ ] Ensure access, correction, deletion, or restriction requests enter proper handling workflows.
 
-### Trước khi kết thúc
+### Before Closing
 
-- [ ] Nguyên nhân gốc được sửa; kiểm thử quyền truy cập, schema, cấu hình và luồng dữ liệu thật.
-- [ ] Dữ liệu ở log, export, queue, cache, archive, backup và bên nhận được xử lý theo chính sách và nghĩa vụ.
-- [ ] Dữ liệu chứng cứ được bảo vệ, có thời hạn và chỉ lưu phần cần thiết.
-- [ ] Biện pháp bảo vệ, thông báo và hỗ trợ người bị ảnh hưởng được ghi nhận cùng quyết định có thẩm quyền.
-- [ ] Có hậu kiểm, chủ sở hữu hành động, bằng chứng xác minh và kế hoạch giám sát tái diễn.
+- [ ] Root cause fixed; live access controls, schemas, configs, and data flows tested.
+- [ ] Residual data in logs, exports, queues, caches, archives, backups, and recipients handled per policies and obligations.
+- [ ] Evidence secured, time-bounded, and limited strictly to necessary portions.
+- [ ] Safeguards, notices, and support for affected individuals recorded alongside authorized decisions.
+- [ ] Post-mortem completed with action owners, verification evidence, and recurrence monitoring plan.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Sự cố liên quan dữ liệu nhạy cảm và trẻ em phải được xử lý như một nguy cơ đối với con người, không chỉ là lỗi hệ thống.** Giá trị của thông tin, khả năng nhận diện và nguy cơ gây hại có thể quan trọng hơn số lượng bản ghi bị lộ.
+**Incidents involving sensitive data and children must be treated as risks to people, not merely system bugs.** Information sensitivity, identifiability, and potential harm can outweigh raw record counts.
 
-Hãy **giảm thiểu ngay, điều tra tối thiểu nhưng đủ bằng chứng, đánh giá nghĩa vụ sớm, liên hệ an toàn, xử lý bản sao và sửa tận gốc nguyên nhân**. Cách tiếp cận này kết nối quy trình ứng phó với toàn bộ mục tiêu của học phần SECURITY_DATA_PROTECTION_PRIVACY: Privacy by Design, giảm thu thập, minh bạch, kiểm soát chia sẻ, lưu giữ/xóa đúng mục đích, thực hiện quyền chủ thể và đánh giá tác động quyền riêng tư.
+**Contain immediately, investigate minimally yet with sufficient evidence, assess obligations early, communicate safely, handle copies, and fix root causes thoroughly.** This approach connects incident response to every goal of the SECURITY_DATA_PROTECTION_PRIVACY module: Privacy by Design, collection minimization, transparency, sharing controls, purpose-aligned retention/deletion, subject rights fulfillment, and privacy impact assessments.

@@ -1,219 +1,219 @@
-# Kết nối, pool, timeout và giới hạn tài nguyên
+# Connections, Pools, Timeouts, and Resource Limits
 
-Một request đăng nhập hoặc cấp token có thể sử dụng nhiều nguồn lực: khả năng xử lý HTTP, kết nối database, CPU để kiểm tra credential, bộ nhớ phiên/cache và kết nối đến LDAP hoặc identity provider. Khi một nguồn lực bị giữ quá lâu, request mới phải chờ; khi hàng đợi tăng không giới hạn, một phụ thuộc chậm có thể làm cả hệ thống danh tính mất khả năng phục vụ.
+A login or token issuance request can consume multiple resources: HTTP processing capacity, database connections, CPU for credential verification, session/cache memory, and connections to LDAP or external identity providers. When a resource is held too long, new requests must wait; when queues grow unboundedly, one slow dependency can render the entire identity system unavailable.
 
-Trong chương **Dữ liệu và cấu hình**, bài này trình bày cách thiết kế kết nối, pool, timeout và giới hạn tài nguyên cho Keycloak. Trọng tâm là liên hệ giữa cấu hình từng instance với ngân sách toàn cụm và khả năng chịu tải của hạ tầng. Nội dung áp dụng cho nền tảng quản lý danh tính tập trung nói chung, không đi vào lập trình Java hay Spring.
+In the **Data and Configuration** chapter, this lesson covers designing connections, pools, timeouts, and resource limits for Keycloak. The focus is the relationship between per-instance configuration, cluster-wide budgets, and infrastructure load capacity. The content applies to centralized identity management platforms in general, without delving into Java or Spring programming.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt kết nối đang mở, kết nối đang được sử dụng và request đang chờ pool.
-- Tính ngân sách database connection khi scale, rollout hoặc chạy tác vụ phụ.
-- Phân biệt connect timeout, pool wait, socket/read timeout và thời hạn toàn thao tác.
-- Cấu hình pool và hàng đợi theo khả năng xử lý thực tế.
-- Đọc các tín hiệu nghẽn để chọn đúng thay đổi.
-- Kiểm thử tải, failover và phục hồi mà không chỉ đo một luồng đăng nhập.
+- Distinguish open connections, active/in-use connections, and requests waiting on a pool.
+- Calculate database connection budgets during scaling, rollouts, or auxiliary tasks.
+- Distinguish connect timeout, pool wait, socket/read timeout, and overall operation deadlines.
+- Configure pools and queues according to actual processing capacity.
+- Read bottleneck signals to choose the right adjustment.
+- Test load, failover, and recovery without measuring only a single login flow.
 
-Tên tùy chọn, giá trị mặc định và hành vi phụ thuộc phiên bản Keycloak, database và HTTP client đang dùng. Các con số trong ví dụ là dữ liệu minh họa để lập luận, không phải cấu hình tối ưu mặc định cho mọi hệ thống.
+Option names, default values, and behavior depend on the Keycloak version, database, and HTTP client in use. Numbers in examples are illustrative data for reasoning, not default optimal configurations for every system.
 
-## 2. Bản đồ tài nguyên của một request
+## 2. Resource Map of a Request
 
 ```text
-Request đến proxy
-    → hàng đợi / xử lý HTTP tại Keycloak
-        ├─ CPU và bộ nhớ
+Request arrives at proxy
+    → HTTP queue / processing at Keycloak
+        ├─ CPU and memory
         ├─ database connection pool → database
-        ├─ cache / giao tiếp cluster
-        ├─ HTTP client pool → IdP / JWKS / endpoint bên ngoài
-        └─ kết nối LDAP, SMTP hoặc tích hợp khác khi luồng cần
+        ├─ cache / cluster communication
+        ├─ HTTP client pool → IdP / JWKS / external endpoints
+        └─ LDAP, SMTP, or other integration connections when needed by the flow
 ```
 
-Không phải request nào đi qua tất cả các nhánh. Một API tự xác minh access token cục bộ không nhất thiết gọi Keycloak ở mỗi request; một hệ thống dùng introspection thường xuyên lại tạo tải trực tiếp khác. Kiểu sử dụng quyết định nhu cầu nguồn lực.
+Not every request traverses every branch. An API that verifies access tokens locally does not necessarily call Keycloak on every request; a system using frequent introspection creates a different direct load. Usage patterns dictate resource demand.
 
-| Luồng | Nguồn lực cần quan sát kỹ |
+| Flow | Resources Requiring Close Observation |
 |---|---|
-| Đăng nhập bằng mật khẩu | CPU kiểm tra credential, database, khả năng xử lý luồng |
-| Refresh token | Đọc/ghi trạng thái phiên, database/cache theo kiến trúc |
-| Đăng nhập qua IdP ngoài | HTTP pool, DNS, TLS và độ trễ IdP |
-| LDAP federation | Kết nối LDAP, truy vấn, timeout và đồng bộ |
-| Quản trị hàng loạt/import/sync | Database, transaction, CPU và cạnh tranh với lưu lượng người dùng |
-| Tải JWKS hoặc backchannel | HTTP pool, cache khóa và giới hạn tải lại |
+| Password login | CPU for credential verification, database, thread processing capacity |
+| Token refresh | Session state read/write, database/cache depending on architecture |
+| External IdP login | HTTP pool, DNS, TLS, and IdP latency |
+| LDAP federation | LDAP connections, queries, timeouts, and synchronization |
+| Bulk admin / import / sync | Database, transactions, CPU, and contention with user traffic |
+| JWKS fetch or backchannel | HTTP pool, key caching, and reload limits |
 
-Vì vậy “mỗi giây bao nhiêu request” chưa đủ để chọn pool. Cần biết tỷ lệ từng luồng, thời gian giữ tài nguyên và các đợt tải đồng thời.
+Therefore, "requests per second" alone is insufficient for sizing pools. You must know the mix of flows, resource hold times, and concurrent load bursts.
 
-## 3. Database connection pool hoạt động thế nào?
+## 3. How Does a Database Connection Pool Work?
 
-Pool giữ một tập kết nối để tái sử dụng, giúp tránh tạo kết nối và xác thực lại ở mỗi thao tác. Khi cần làm việc với database, một thao tác lấy connection từ pool; khi hoàn tất phần sử dụng, connection được trả lại để thao tác khác dùng.
+A pool retains a set of connections for reuse, avoiding establishing a connection and re-authenticating on every operation. When database work is needed, an operation borrows a connection from the pool; when that work finishes, the connection is returned for another operation to use.
 
-Các trạng thái cần phân biệt:
+States to distinguish:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Open/total | Tổng kết nối mà pool đang giữ |
-| Active/in use | Kết nối đang được thao tác mượn sử dụng |
-| Idle/available | Kết nối mở nhưng sẵn sàng để mượn |
-| Pending/waiting | Thao tác đang chờ lấy connection |
-| Creation/validation/removal | Hoạt động mở, kiểm tra hoặc thay kết nối |
+| Open/total | Total connections currently held by the pool |
+| Active/in use | Connections currently borrowed by operations |
+| Idle/available | Open connections ready to be borrowed |
+| Pending/waiting | Operations waiting to acquire a connection |
+| Creation/validation/removal | Activities opening, checking, or replacing connections |
 
-Tổng connection cao chưa chứng minh database đang bận. Ngược lại, pool chỉ có ít connection nhưng tất cả đều bị giữ lâu có thể tạo hàng đợi lớn.
+High total connections alone does not prove the database is busy. Conversely, a small pool where all connections are held for a long time can create a large queue.
 
-Keycloak cung cấp các tùy chọn `db-pool-initial-size`, `db-pool-min-size` và `db-pool-max-size`. Chúng lần lượt mô tả kích thước ban đầu, mức tối thiểu và trần của pool. [Keycloak — Database configuration options](https://www.keycloak.org/server/all-config#category-database).
+Keycloak provides the options `db-pool-initial-size`, `db-pool-min-size`, and `db-pool-max-size`. They describe the initial size, minimum level, and ceiling of the pool, respectively. [Keycloak — Database configuration options](https://www.keycloak.org/server/all-config#category-database).
 
-### Pool không làm database mạnh hơn
+### A Pool Does Not Make the Database Stronger
 
-Tăng pool cho phép nhiều thao tác đồng thời hơn, nhưng database vẫn có giới hạn CPU, I/O, bộ nhớ, lock và khả năng xử lý transaction. Vượt điểm phù hợp có thể làm truy vấn chậm hơn, giữ connection lâu hơn và tăng số request chờ.
+Increasing a pool allows more concurrent operations, but the database still has limits on CPU, I/O, memory, locks, and transaction throughput. Exceeding the sweet spot can make queries slower, hold connections longer, and increase queued requests.
 
-Một pool bị dùng hết có thể do pool quá nhỏ, nhưng cũng có thể do truy vấn chậm, transaction dài, lock contention, mạng lỗi hoặc database quá tải. Cần xác định nguyên nhân trước khi tăng trần.
+Pool exhaustion may result from too small a pool, but can also stem from slow queries, long transactions, lock contention, network errors, or an overloaded database. Identify the root cause before raising the ceiling.
 
-## 4. Tính ngân sách kết nối trên toàn cụm
+## 4. Calculating Cluster-Wide Connection Budgets
 
-Pool thường được cấu hình theo instance. Database phải chịu tổng của mọi instance cùng những ứng dụng và tác vụ khác.
+Pools are typically configured per instance. The database must sustain the sum across all instances plus other applications and tasks.
 
-Một bất đẳng thức lập kế hoạch là:
+A planning inequality:
 
 ```text
 N_peak × P_max + C_jobs + C_other + C_reserved ≤ C_database_limit
 ```
 
-Trong đó:
+Where:
 
-- `N_peak`: số instance Keycloak tối đa có thể đồng thời kết nối.
-- `P_max`: trần pool của mỗi instance khi các instance dùng cùng cấu hình.
-- `C_jobs`: ngân sách cho tác vụ như import, migration hoặc công cụ dùng kết nối riêng.
-- `C_other`: kết nối của ứng dụng hoặc dịch vụ khác trên cùng database server.
-- `C_reserved`: dự phòng cho vận hành, khôi phục và dao động.
-- `C_database_limit`: giới hạn kết nối thực tế theo server, tài khoản, dịch vụ quản lý hoặc tầng proxy database.
+- `N_peak`: maximum number of Keycloak instances that can connect simultaneously.
+- `P_max`: max pool per instance when instances share the same configuration.
+- `C_jobs`: budget for tasks such as imports, migrations, or tools using separate connections.
+- `C_other`: connections from other applications or services on the same database server.
+- `C_reserved`: reserve for operations, recovery, and fluctuations.
+- `C_database_limit`: actual connection limit enforced by the server, account, managed service, or database proxy layer.
 
-Nếu có nhiều pool/datasource hoặc các instance không đồng nhất, dùng tổng từng pool thay cho phép nhân đơn giản.
+If there are multiple pools/datasources or heterogeneous instances, sum each pool individually rather than using simple multiplication.
 
-### Ví dụ tính cho rollout
+### Rollout Calculation Example
 
-Giả sử database cho phép 300 kết nối và ngân sách như sau:
+Suppose the database permits 300 connections with the following budget:
 
-| Nhóm | Kết nối dự kiến |
+| Group | Planned Connections |
 |---|---:|
-| Dự phòng vận hành | 30 |
-| Ứng dụng khác | 50 |
-| Tác vụ phụ | 20 |
-| Còn lại cho các instance Keycloak | 200 |
+| Operational reserve | 30 |
+| Other applications | 50 |
+| Auxiliary tasks | 20 |
+| Remaining for Keycloak instances | 200 |
 
-Bình thường có 4 instance, nhưng khi rollout có thể tồn tại 6 instance cùng lúc. Nếu mỗi pool tối đa 30:
+Normally there are 4 instances, but during a rollout 6 instances may coexist simultaneously. If each pool max is 30:
 
 ```text
 6 × 30 + 20 + 50 + 30 = 280 ≤ 300
 ```
 
-Còn 20 kết nối ngoài phần dự phòng đã tính. Đây chỉ là kiểm tra giới hạn connection, chưa chứng minh database xử lý tốt 180 thao tác đồng thời.
+20 connections remain beyond the accounted reserve. This is only a connection-limit check; it does not prove the database handles 180 concurrent operations well.
 
-Nếu chỉ tính 4 instance rồi đặt mỗi pool 50, trạng thái bình thường có thể vừa đủ ngân sách, nhưng rollout hoặc autoscaling sẽ vượt giới hạn. Giới hạn replica tối đa cần được gắn với ngân sách database, không đặt độc lập.
+If sized only for 4 instances with a pool of 50 each, steady state may fit the budget, yet rollouts or autoscaling will exceed the limit. Maximum replica limits must be tied to the database budget rather than set independently.
 
-### Đừng bỏ quên các thời điểm đặc biệt
+### Do Not Overlook Special Events
 
-Kiểm kê cả surge khi rolling, canary được hỗ trợ, node chưa đóng connection, tác vụ bảo trì và các tiến trình quản trị tạm. Trong failover database, khả năng kết nối của máy chủ mới cũng phải phù hợp; không chỉ tính trên primary bình thường.
+Account for rolling surges, supported canaries, nodes not yet closing connections, maintenance tasks, and temporary administrative processes. During database failover, the new server's connection capacity must also be suitable; do not calculate solely on the normal primary.
 
-## 5. Pool cố định, pool co giãn và thời gian giữ connection
+## 5. Fixed Pools, Elastic Pools, and Connection Hold Time
 
-Keycloak khuyến nghị trong hướng dẫn HA rằng initial, minimum và maximum pool size bằng nhau có thể tránh chi phí tạo connection đúng lúc request đến, đồng thời giảm đợt mở kết nối dồn dập. Điều này cần nằm trong ngân sách tổng đã được tính. [Keycloak — Concepts for database connection pools](https://www.keycloak.org/high-availability/concepts-database-connections).
+Keycloak's HA guide notes that setting initial, minimum, and maximum pool sizes equal can avoid the overhead of creating connections right when requests arrive, while reducing connection-creation bursts. This must fit within the calculated total budget. [Keycloak — Concepts for database connection pools](https://www.keycloak.org/high-availability/concepts-database-connections).
 
-Pool cố định có ưu điểm về độ ổn định nhưng giữ kết nối ngay cả lúc tải thấp. Với nhiều deployment hoặc tenant ít dùng, cần đánh giá chi phí đó thay vì nhân một pool lớn cho mọi nơi.
+Fixed pools offer stability advantages but hold connections even during low load. With many deployments or low-usage tenants, evaluate that cost rather than multiplying a large pool everywhere.
 
-Pool co giãn có thể giảm kết nối nhàn rỗi, nhưng đợt tăng tải và khởi động đồng loạt có thể tạo nhiều kết nối mới cùng lúc. Nếu chọn cách này, kiểm thử tốc độ mở kết nối, thời gian warm-up và giới hạn database.
+Elastic pools can reduce idle connections, though traffic spikes and simultaneous startups can open many new connections at once. If choosing this approach, test connection establishment rates, warm-up time, and database limits.
 
-### Ước lượng số connection bận trung bình
+### Estimating Average Busy Connections
 
-Một ước lượng đơn giản ở trạng thái ổn định:
-
-```text
-Connection bận trung bình
-    ≈ số lần mượn connection mỗi giây × thời gian giữ trung bình
-```
-
-Ví dụ một instance có 400 lần sử dụng connection mỗi giây, thời gian giữ trung bình 25 ms:
+A simple steady-state estimate:
 
 ```text
-400 × 0,025 = 10 connection bận trung bình
+Average busy connections
+    ≈ connection borrows per second × average hold time
 ```
 
-Không lấy 10 làm ngay kích thước pool. Đây là trung bình, chưa tính burst, phân phối độ trễ, thao tác giữ lâu và mức đồng thời an toàn của database. Một request cũng có thể mượn connection nhiều lần; cần đo đúng đơn vị thay vì coi mọi request bằng một transaction.
+For example, an instance with 400 connection uses per second and an average hold time of 25 ms:
 
-Giảm thời gian giữ connection thường có hiệu quả lớn. Nếu thời gian giữ tăng từ 25 ms lên 100 ms với cùng tốc độ, nhu cầu trung bình trong ví dụ tăng gấp bốn mà lưu lượng không đổi.
+```text
+400 × 0.025 = 10 average busy connections
+```
 
-## 6. Phân biệt các loại timeout
+Do not immediately use 10 as the pool size. This is an average, excluding bursts, latency distributions, long-held operations, and safe database concurrency limits. One request may also borrow a connection multiple times; measure the true unit rather than assuming every request equals one transaction.
 
-| Timeout hoặc giới hạn thời gian | Giai đoạn được giới hạn | Không nên nhầm với |
+Reducing connection hold time often has a major effect. If hold time rises from 25 ms to 100 ms at the same rate, average demand in the example quadruples with unchanged traffic.
+
+## 6. Distinguishing Timeout Types
+
+| Timeout or Time Limit | Phase Being Bounded | Should Not Be Confused With |
 |---|---|---|
-| Chờ lấy connection từ pool | Pool chưa có connection rảnh | Thời gian mở kết nối mạng mới |
-| Connect/login timeout database | Thiết lập và xác thực kết nối theo driver | Thời gian chạy toàn bộ truy vấn |
-| Statement/query timeout | Một truy vấn theo cơ chế database/driver hỗ trợ | Thời hạn toàn request đăng nhập |
-| Transaction timeout | Thời gian transaction theo cơ chế tương ứng | Tuổi thọ connection |
-| HTTP pool wait | Chờ slot/kết nối cho HTTP request đi ra | Connect timeout tới IdP |
-| HTTP connect timeout | Thiết lập kết nối ra ngoài | Thời gian đọc toàn bộ response |
-| Socket/read inactivity timeout | Khoảng chờ dữ liệu theo ngữ nghĩa HTTP client | Thời hạn tổng nếu bên kia liên tục gửi dữ liệu nhỏ |
-| Deadline của thao tác | Tổng ngân sách cho luồng được định nghĩa | Mỗi timeout riêng lẻ |
-| Timeout proxy/client | Thời gian bên gọi còn chờ | Bằng chứng phía server đã dừng xử lý |
+| Pool acquisition wait | Pool has no free connection | Time to open a new network connection |
+| Database connect/login timeout | Establishing and authenticating connection per driver | Full query execution duration |
+| Statement/query timeout | A query per database/driver-supported mechanism | Total login request deadline |
+| Transaction timeout | Transaction duration per corresponding mechanism | Connection lifetime |
+| HTTP pool wait | Waiting for a slot/connection for an outgoing HTTP request | Connect timeout to IdP |
+| HTTP connect timeout | Establishing an outbound connection | Time to read the full response |
+| Socket/read inactivity timeout | Data wait interval per HTTP client semantics | Overall deadline if peer keeps sending small chunks |
+| Operation deadline | Total budget for a defined flow | Each individual timeout |
+| Proxy/client timeout | How long the caller is still waiting | Proof that the server has stopped processing |
 
-Không phải mọi dòng trong bảng đều có một tùy chọn Keycloak cùng tên. Cần xác định lớp thực thi và tùy chọn được hỗ trợ trên phiên bản hiện tại; không tự đặt một biến cấu hình chỉ vì tên nghe hợp lý.
+Not every row in the table has a identically named Keycloak option. Identify the enforcement layer and options supported on the current version; do not invent a configuration variable just because the name sounds plausible.
 
-Keycloak có `db-connect-timeout` để cấu hình connect/login timeout của driver database theo phạm vi được tài liệu hóa. Nó không phải tham số giới hạn tất cả truy vấn hay thời gian chờ pool. [Keycloak — Database connection and login timeout](https://www.keycloak.org/server/db).
+Keycloak provides `db-connect-timeout` to configure the database driver's connect/login timeout within documented scope. It is not a parameter limiting all queries or pool wait time. [Keycloak — Database connection and login timeout](https://www.keycloak.org/server/db).
 
-### Timeout bên gọi không bảo đảm công việc bên trong đã dừng
+### Caller Timeout Does Not Guarantee Internal Work Has Stopped
 
-Proxy có thể trả timeout trong khi Keycloak hoặc database vẫn xử lý. Nếu client thử lại ngay, hai thao tác có thể cùng tồn tại. Với code đổi một lần, refresh token hoặc thao tác ghi, kết quả retry còn phụ thuộc ngữ nghĩa giao thức và trạng thái đã được commit.
+A proxy can return a timeout while Keycloak or the database is still processing. If the client retries immediately, two operations may coexist. For one-time code exchanges, refresh tokens, or write operations, retry outcomes also depend on protocol semantics and committed state.
 
-Vì vậy cần biết request có thể bị hủy ở lớp nào, transaction được rollback ra sao và lỗi nào được phép retry. Không dùng retry vô hạn để che một ngân sách thời gian không nhất quán.
+Therefore, know at which layer requests can be canceled, how transactions roll back, and which errors may be retried. Do not use infinite retries to mask an inconsistent time budget.
 
-## 7. Lập ngân sách thời gian theo một luồng cụ thể
+## 7. Time Budgeting for a Specific Flow
 
-Xét một luồng có các bước tuần tự cần thiết. Một bản thiết kế có thể ghi:
+Consider a flow with required sequential steps. A design document might write:
 
 ```text
-Thời hạn bên gọi
-    > ngân sách tại proxy
-        > ngân sách xử lý phía dịch vụ
-            gồm chờ + kết nối + xử lý + phản hồi + dự phòng
+Caller deadline
+    > proxy budget
+        > service processing budget
+            comprising wait + connect + processing + response + reserve
 ```
 
-Đây là nguyên tắc phối hợp, không phải công thức thay thế mọi loại timeout. Một số proxy dùng inactivity timeout; một số bước chạy song song; thao tác người dùng qua trình duyệt gồm nhiều request khác nhau. Cần mô hình hóa đúng đoạn đang giới hạn.
+This is a coordination principle, not a formula replacing every timeout type. Some proxies use inactivity timeouts; some steps run in parallel; browser-based user actions comprise multiple distinct requests. Model the exact segment being bounded.
 
-Ví dụ **ngân sách thiết kế** cho một request tự động có thời hạn 10 giây:
+Example **design budget** for an automated request with a 10-second deadline:
 
-| Khoản | Ngân sách minh họa |
+| Item | Illustrative Budget |
 |---|---:|
-| Chờ xử lý và lấy tài nguyên | 0,5 giây |
-| Xử lý database dự kiến | 1,0 giây |
-| Một cuộc gọi IdP nếu luồng cần | 2,0 giây |
-| Xử lý còn lại và truyền response | 1,0 giây |
-| Dự phòng cho dao động và điều phối | Phần thời gian còn lại trong giới hạn đã thống nhất |
+| Processing wait and resource acquisition | 0.5 seconds |
+| Expected database processing | 1.0 second |
+| One IdP call if flow requires | 2.0 seconds |
+| Remaining processing and response transmission | 1.0 second |
+| Reserve for jitter and coordination | Remaining time within agreed limit |
 
-Các số này chưa phải giá trị để chép vào mọi flag. Connect timeout chỉ được dùng khi phải mở kết nối mới; pool đã có connection có hành vi khác. Nếu cho retry, ngân sách phải bao gồm toàn bộ số lần thử và khoảng backoff, không chỉ một lần gọi.
+These numbers are not ready to copy into every flag. Connect timeout only applies when opening a new connection; an already-pooled connection behaves differently. If retries are allowed, the budget must cover all attempts and backoff intervals, not just a single call.
 
-Không cộng các percentile từ nhiều metric rồi coi kết quả là percentile end-to-end chính xác. Dùng tracing hoặc phép đo toàn luồng để xác nhận tổng độ trễ thực tế.
+Do not sum percentiles across multiple metrics and treat the result as an accurate end-to-end percentile. Use tracing or end-to-end measurements to confirm actual total latency.
 
-## 8. Tuổi thọ connection và thiết bị trung gian
+## 8. Connection Lifetime and Intermediate Devices
 
-Database, firewall, NAT hoặc proxy database có thể đóng connection theo giới hạn idle hoặc giới hạn tuổi tuyệt đối. Nếu pool vẫn giữ một connection đã bị phía khác đóng, lần sử dụng sau có thể gặp lỗi và cần tạo lại.
+Databases, firewalls, NATs, or database proxies may close connections based on idle limits or absolute age limits. If the pool retains a connection closed by the other side, subsequent use may fail and require recreation.
 
-Keycloak có `db-pool-max-lifetime`: giới hạn tuổi connection trong pool; khi đến hạn, connection được đóng khi trả lại và thay thế theo nhu cầu. Nó không có nghĩa truy vấn đang chạy bị cắt đúng thời điểm tuổi connection đạt giới hạn. [Keycloak — Pool lifetime option](https://www.keycloak.org/server/all-config#category-database).
+Keycloak provides `db-pool-max-lifetime`: the maximum age limit of a connection in the pool; upon expiration, the connection is closed upon return and replaced as needed. It does not mean an in-flight query is cut off the exact moment the connection age reaches the limit. [Keycloak — Pool lifetime option](https://www.keycloak.org/server/all-config#category-database).
 
-Cần đối chiếu:
+Cross-check:
 
-- Giới hạn tuổi/idle của database server.
-- Giới hạn của proxy database hoặc dịch vụ database quản lý.
-- Hành vi NAT/firewall trên đường truyền.
-- Validation, thay connection và khả năng phục hồi của pool.
-- Cách DNS/failover được nhận biết khi tạo connection mới.
+- Database server age/idle limits.
+- Limits of database proxies or managed database services.
+- NAT/firewall behavior along the network path.
+- Pool validation, connection replacement, and recovery capabilities.
+- How DNS/failover is detected when creating new connections.
 
-Không đặt lifetime quá ngắn chỉ để tránh lỗi stale connection. Mở lại liên tục tạo chi phí TLS/xác thực và có thể làm giảm hiệu quả tái sử dụng. Cũng không giữ vô hạn khi thiết bị trung gian có giới hạn không tương thích.
+Do not set lifetime overly short just to avoid stale connection errors. Constant reopening incurs TLS/authentication overhead and reduces reuse effectiveness. Conversely, do not keep connections indefinitely when intermediate devices enforce incompatible limits.
 
-Một giới hạn tuổi tuyệt đối và một idle timeout là hai điều kiện khác nhau. Chọn lifetime theo tài liệu của database và hạ tầng, rồi kiểm thử cả kết nối bận lẫn kết nối nhàn rỗi đủ lâu.
+An absolute age limit and an idle timeout are two distinct conditions. Choose lifetime per database and infrastructure documentation, then test both busy connections and sufficiently long-idle connections.
 
-## 9. Ví dụ cấu hình database pool có ngân sách
+## 9. Example Budgeted Database Pool Configuration
 
-Giả sử ngân sách ví dụ đã cho phép pool tối đa 30 trên mỗi instance và nhóm chọn pool cố định:
+Suppose the example budget allows a maximum pool of 30 per instance and the team selects a fixed pool:
 
 ```properties
-# Mảnh keycloak.conf minh họa
+# Illustrative keycloak.conf snippet
 db=postgres
 db-url-host=database.internal.example.net
 db-url-port=5432
@@ -227,19 +227,19 @@ db-pool-max-size=30
 db-connect-timeout=5s
 ```
 
-Mật khẩu phải được cấp từ nguồn được quản trị. TLS database, CA và cấu hình failover cần được thiết lập riêng theo engine và phiên bản; mảnh cấu hình này không mô tả đầy đủ những yêu cầu đó.
+The password must be supplied from a managed source. Database TLS, CAs, and failover configuration must be set separately per engine and version; this snippet does not fully specify those requirements.
 
-Giá trị connect timeout 5 giây là minh họa cho thời gian mở kết nối, không phải cam kết request hoàn tất trong 5 giây. Initial/min/max bằng 30 cũng không có nghĩa database sẽ luôn xử lý đồng thời 30 truy vấn ở hiệu suất tốt.
+The 5-second connect timeout illustrates connection-opening time, not a promise that requests finish within 5 seconds. Initial/min/max equal to 30 also does not mean the database will always handle 30 concurrent queries at good performance.
 
-Không thêm một giá trị `db-pool-max-lifetime` chung vào ví dụ vì cần biết giới hạn của database và thiết bị trung gian trước. Tương tự, thời gian chờ acquisition hoặc query cần được cấu hình ở lớp và cơ chế được hỗ trợ thực tế, sau khi xác định hành vi mong muốn.
+A generic `db-pool-max-lifetime` value is omitted from the example because database and intermediate device limits must be known first. Similarly, acquisition wait or query timeouts must be configured at the actually supported layer and mechanism after defining desired behavior.
 
-## 10. HTTP pool đi ra cần ngân sách riêng
+## 10. Outbound HTTP Pools Need a Separate Budget
 
-Keycloak gọi IdP, JWKS, backchannel logout và các dịch vụ khác bằng HTTP client theo chức năng. Pool HTTP này không phải pool database.
+Keycloak calls IdPs, JWKS, backchannel logout, and other services using functional HTTP clients. This HTTP pool is not the database pool.
 
-Các tùy chọn được tài liệu hóa gồm tổng pool, giới hạn theo route, thời gian chờ lấy connection, connect timeout và socket timeout. [Keycloak — Outgoing HTTP requests](https://www.keycloak.org/server/outgoinghttp).
+Documented options include total pool size, per-route limit, connection request wait timeout, connect timeout, and socket timeout. [Keycloak — Outgoing HTTP requests](https://www.keycloak.org/server/outgoinghttp).
 
-Ví dụ:
+Example:
 
 ```bash
 bin/kc.sh start \
@@ -250,114 +250,114 @@ bin/kc.sh start \
   --spi-connections-http-client--default--socket-timeout-millis=5000
 ```
 
-Đây là các giá trị minh họa, không phải cấu hình phù hợp mặc định. Cần tính số instance vì một giới hạn 16 connection tới một route trên mỗi instance có thể tạo nhiều kết nối tổng đến cùng IdP.
+These are illustrative values, not a default suitable configuration. Account for instance counts because a limit of 16 connections per route per instance can generate many total connections to the same IdP.
 
-### Tránh một phụ thuộc chậm chiếm hết tài nguyên
+### Prevent One Slow Dependency from Exhausting Resources
 
-Giới hạn theo route có thể giúp kiểm soát mức đồng thời đến một đích, nhưng không tự tạo sự cách ly hoàn toàn giữa mọi tenant hoặc luồng. Nếu nhiều tính năng dùng chung pool, một nhóm đích chậm vẫn có thể làm tăng cạnh tranh tài nguyên chung.
+Per-route limits help control concurrency toward a destination, though they do not automatically isolate every tenant or flow. If multiple features share a pool, a slow destination group can still increase contention for shared resources.
 
-Tăng tổng pool không thay được rate limit của nhà cung cấp, băng thông hay khả năng xử lý của IdP. Cần theo dõi pool wait, thời gian kết nối và lỗi theo đích đã chuẩn hóa, đồng thời giữ chính sách URL/egress và xác minh TLS.
+Increasing total pool size cannot substitute for a vendor's rate limit, bandwidth, or IdP capacity. Monitor pool wait, connection times, and errors by normalized destination, while maintaining URL/egress policies and TLS verification.
 
-Nếu cấu hình retry, tổng thời gian thử lại phải nằm trong thời gian bên gọi còn chờ và phù hợp với method/ngữ nghĩa nghiệp vụ. Retry đồng loạt khi IdP phục hồi có thể tạo một đợt tải mới; cần số lần thử hữu hạn, backoff và jitter theo khả năng được hỗ trợ.
+If retries are configured, total retry time must remain within the caller's wait window and fit method/business semantics. Simultaneous retries when an IdP recovers can trigger a new load wave; use finite attempt counts, backoff, and jitter as supported.
 
-## 11. HTTP workers và hàng đợi phải phù hợp với pool
+## 11. HTTP Workers and Queues Must Match the Pool
 
-Có thể có nhiều request được xử lý đồng thời hơn số connection database, vì không phải request nào cũng dùng database trong toàn bộ thời gian. Tuy nhiên, tăng số worker quá mức có thể chỉ tạo thêm request chờ pool, dùng thêm bộ nhớ và kéo dài độ trễ.
+More requests can be processed concurrently than the number of database connections, since not every request uses the database for its entire duration. However, increasing worker counts excessively may simply create more requests waiting on the pool, consume more memory, and lengthen latency.
 
-Keycloak cung cấp `http-pool-max-threads` để giới hạn thread pool xử lý theo mô hình của máy chủ. Việc điều chỉnh cần đi cùng CPU và những tài nguyên phụ thuộc, không sao chép một giá trị thread lớn từ hệ thống khác. [Keycloak — Thread pool concepts](https://www.keycloak.org/high-availability/single-cluster/concepts-threads).
+Keycloak provides `http-pool-max-threads` to bound the processing thread pool according to the server's model. Tuning must align with CPU and dependent resources rather than copying a large thread count from another system. [Keycloak — Thread pool concepts](https://www.keycloak.org/high-availability/single-cluster/concepts-threads).
 
-### Giới hạn hàng đợi và load shedding
+### Queue Limits and Load Shedding
 
-Hàng đợi giúp hấp thụ một burst ngắn, nhưng không làm tăng năng lực xử lý ổn định. Nếu lưu lượng đến lớn hơn năng lực hoàn tất trong thời gian dài, hàng đợi sẽ tiếp tục tăng nếu không có giới hạn.
+Queues help absorb short bursts, but do not increase steady-state throughput capacity. If incoming traffic exceeds completion capacity for an extended period, an unbounded queue will keep growing.
 
-Keycloak có `http-max-queued-requests`; request vượt giới hạn được từ chối bằng `503` theo cơ chế load shedding. Kiểm soát quá tải cũng cần có tại proxy/load balancer. [Keycloak — Limit queued requests](https://www.keycloak.org/server/configuration-production#_limit_the_number_of_queued_requests).
+Keycloak has `http-max-queued-requests`; requests exceeding the limit are rejected with `503` via load shedding. Overload controls are also needed at proxies/load balancers. [Keycloak — Limit queued requests](https://www.keycloak.org/server/configuration-production#_limit_the_number_of_queued_requests).
 
-Ví dụ mảnh cấu hình cần được kiểm thử:
+Example configuration snippet to test:
 
 ```properties
 http-pool-max-threads=60
 http-max-queued-requests=200
 ```
 
-Hai giá trị không được suy ra tự động từ pool database 30 ở trên. Chúng phải dựa vào mix request, CPU, thời gian chờ và dung lượng thực tế.
+These two values are not automatically derived from the database pool of 30 above. They must be based on request mix, CPU, wait times, and actual capacity.
 
-Một ước lượng trực quan: nếu hệ thống thực sự hoàn tất khoảng 400 request/giây ở đoạn đang xét, 200 request chờ tương đương khoảng 0,5 giây khối lượng công việc ở tốc độ đó. Đây không phải giới hạn chờ chắc chắn; khi database chậm, tốc độ hoàn tất giảm và cùng một queue có thể mất lâu hơn nhiều để thoát.
+An intuitive estimate: if the system genuinely completes around 400 requests/second in the segment under consideration, 200 queued requests represent roughly 0.5 seconds of work at that rate. This is not a guaranteed wait cap; when the database slows down, completion rate drops and the same queue can take much longer to drain.
 
-Lỗi hạ tầng hoặc quá tải không nên được diễn giải thành người dùng nhập sai mật khẩu. Phân biệt `503`, lỗi phụ thuộc và lỗi credential trong quan sát và xử lý client.
+Infrastructure or overload errors should not be interpreted as users entering wrong passwords. Distinguish `503`, dependency errors, and credential errors in observability and client handling.
 
-## 12. Giới hạn CPU, bộ nhớ và tài nguyên hệ điều hành
+## 12. CPU, Memory, and Operating System Resource Limits
 
-| Nguồn lực | Hệ quả khi thiếu | Điều cần đo |
+| Resource | Consequence When Exhausted | What to Measure |
 |---|---|---|
-| CPU | Tăng thời gian xác thực/xử lý, timeout và queue | Mức sử dụng, throttling, độ trễ theo luồng |
-| Bộ nhớ toàn tiến trình | Áp lực bộ nhớ, kill hoặc restart | Working set, peak, dung lượng cache và queue |
-| File descriptor/socket | Lỗi mở kết nối hoặc tài nguyên mạng | Số đang dùng, trần và tốc độ thay đổi |
-| Băng thông/TLS | Thời gian truyền và kết nối tăng | Throughput, lỗi handshake, kích thước request/response |
-| Disk/log | Ghi log hoặc tác vụ cục bộ bị chậm | Dung lượng, I/O và tốc độ tăng |
-| Database CPU/I/O/locks | Connection bị giữ lâu, pool đầy | Độ trễ truy vấn, lock wait, transaction dài |
+| CPU | Increased auth/processing time, timeouts, and queuing | Utilization, throttling, per-flow latency |
+| Process-wide memory | Memory pressure, OOM kill, or restarts | Working set, peak, cache and queue sizes |
+| File descriptors/sockets | Failures opening connections or network resources | Open count, ceiling, and churn rate |
+| Bandwidth/TLS | Increased transfer and connection times | Throughput, handshake errors, request/response sizes |
+| Disk/logs | Logging or local tasks slow down | Capacity, I/O, and growth rate |
+| Database CPU/I/O/locks | Connections held long, pool full | Query latency, lock waits, long transactions |
 
-Không cấp toàn bộ giới hạn RAM cho một vùng dữ liệu duy nhất. Tiến trình còn cần bộ nhớ cho các vùng xử lý khác, kết nối, buffer, cache và công việc đang chờ. Tăng queue hoặc số worker cũng tiêu thụ thêm bộ nhớ.
+Do not allocate the entire RAM limit to a single data region. The process also needs memory for other processing areas, connections, buffers, caches, and queued work. Increasing queues or worker counts also consumes additional memory.
 
-Trong Kubernetes, `requests` ảnh hưởng việc lên lịch, còn `limits` giới hạn sử dụng theo cơ chế tài nguyên tương ứng. CPU bị giới hạn chặt có thể làm request chậm dù node tổng thể vẫn còn CPU. Khi tăng replica, cũng phải bảo đảm node, database và hệ thống liên kết còn dung lượng.
+In Kubernetes, `requests` affect scheduling, while `limits` bound usage via the corresponding resource mechanisms. Tightly capped CPU can slow requests even when the host node overall has spare CPU. When increasing replicas, also ensure nodes, the database, and integrated systems have remaining capacity.
 
-Không giảm độ mạnh của password hashing hoặc bỏ kiểm tra bảo mật chỉ để đạt số throughput đẹp. Nếu luồng xác thực có chi phí CPU đáng kể, tính đúng nhu cầu và cấp tài nguyên hoặc điều phối tải phù hợp.
+Do not weaken password hashing strength or skip security checks just to achieve attractive throughput numbers. If an authentication flow carries significant CPU cost, size demand accurately and allocate appropriate resources or load coordination.
 
-### Autoscaling cần có giới hạn phụ thuộc
+### Autoscaling Needs Dependency Bounds
 
-Scale từ 4 lên 12 Pod không tự làm database mạnh gấp ba. Nó tăng số pool, kết nối cluster và tải đồng thời đến IdP. `maxReplicas` phải nằm trong ngân sách tổng và kịch bản failover/rollout.
+Scaling from 4 to 12 Pods does not triple database capacity. It multiplies pools, cluster connections, and concurrent load on IdPs. `maxReplicas` must fit within the overall budget and failover/rollout scenarios.
 
-Nếu pool cố định được làm nóng lúc startup, nhiều Pod khởi động cùng lúc tạo một đợt kết nối. Kiểm thử trường hợp scale và phục hồi cả cụm, không chỉ thêm một Pod khi database đang nhàn.
+If fixed pools warm up at startup, many Pods starting simultaneously create a connection storm. Test scaling and cluster-wide recovery, not just adding one Pod while the database is idle.
 
-## 13. Quan sát để biết nghẽn ở đâu
+## 13. Observing Where Bottlenecks Occur
 
-Nên liên kết các tín hiệu theo instance, loại luồng và phụ thuộc, tránh gắn label với username, token hoặc URL tùy ý có cardinality cao.
+Correlate signals by instance, flow type, and dependency, avoiding high-cardinality labels like usernames, tokens, or arbitrary URLs.
 
-| Tín hiệu kết hợp | Giả thuyết cần kiểm tra |
+| Combined Signals | Hypothesis to Test |
 |---|---|
-| Pool active chạm max, pending tăng, database còn dư | Pool có thể nhỏ hoặc connection bị giữ không phù hợp |
-| Pool đầy, query latency/lock wait tăng, database bận | Database hoặc transaction là nút thắt; tăng pool có thể làm nặng hơn |
-| CPU throttling cao, DB active chưa cao | Khả năng xử lý của instance hoặc giới hạn CPU |
-| HTTP pool wait tăng chỉ khi broker login | IdP hoặc HTTP route/pool có thể chậm |
-| Tổng connection tăng mạnh khi rollout | Ngân sách chưa tính số instance đồng thời hoặc startup mở dồn |
-| Lỗi sau thời gian idle dài | Connection bị đóng bởi database/network nhưng chưa được thay hợp lý |
-| Proxy timeout nhưng server vẫn xử lý lâu | Ngân sách thời gian và cơ chế hủy chưa thống nhất |
-| Memory tăng cùng queue, throughput không tăng | Đang giữ công việc chờ thay vì xử lý được nhiều hơn |
+| Active pool hits max, pending rises, database still has headroom | Pool may be too small or connections are held improperly |
+| Pool full, query latency/lock wait rises, database busy | Database or transactions are the bottleneck; increasing pool may worsen it |
+| High CPU throttling, DB active not high | Instance processing capacity or CPU limits |
+| HTTP pool wait rises only during brokered login | IdP or HTTP route/pool may be slow |
+| Total connections spike during rollout | Budget omitted concurrent instances or startup opens in bursts |
+| Errors after long idle periods | Connections closed by database/network without proper replacement |
+| Proxy times out while server still processes long | Time budgets and cancellation mechanisms are misaligned |
+| Memory rises with queue, throughput flat | Holding queued work rather than processing more |
 
-Các metric cần có gồm số connection active/idle/pending, acquisition wait, thời gian giữ, timeout, tạo/đóng connection, độ trễ database và HTTP, queue, CPU và bộ nhớ. Tên metric cụ thể cần đối chiếu phiên bản và những check đã bật.
+Essential metrics include active/idle/pending connections, acquisition wait, hold duration, timeouts, connection creation/closure, database and HTTP latency, queues, CPU, and memory. Exact metric names must match the version and enabled checks.
 
-Health readiness có thể phản ánh vấn đề database, nhưng không thay các metric chẩn đoán. Liveness cũng không nên được đổi thành kiểm tra tổng hợp mọi phụ thuộc để restart tiến trình khi database chậm.
+Readiness health probes can reflect database issues, but do not replace diagnostic metrics. Liveness should also not be turned into an aggregate check of all dependencies that restarts the process whenever the database slows down.
 
-Slow query log và tracing có thể hữu ích, nhưng cần kiểm soát overhead và dữ liệu nhạy cảm. Không đưa password, token hoặc nội dung cá nhân vào log chỉ để điều tra độ trễ.
+Slow query logs and tracing can be useful, but require controlling overhead and sensitive data. Never put passwords, tokens, or personal data into logs just to investigate latency.
 
-## 14. Thử nghiệm theo tải và trạng thái lỗi
+## 14. Load and Failure-State Testing
 
-Một kế hoạch kiểm chứng trong môi trường đại diện nên có:
+A verification plan in a representative environment should include:
 
-1. **Baseline:** đo luồng hợp lệ với mix request gần thực tế, cả cache nóng và giai đoạn đầu.
-2. **Ramp:** tăng tải dần để xác định điểm bắt đầu queue, pool wait và độ trễ tăng nhanh.
-3. **Burst:** gửi đợt tải ngắn, quan sát giới hạn queue và khả năng trở về bình thường.
-4. **Tải dài:** kiểm tra memory, connection churn, transaction dài và lỗi xuất hiện theo thời gian.
-5. **Phụ thuộc chậm:** làm chậm database hoặc IdP trong lab; xác nhận timeout hữu hạn và tài nguyên được trả lại.
-6. **Failover:** đổi primary hoặc gián đoạn mạng có kiểm soát; đo thời gian bỏ kết nối lỗi và kết nối lại.
-7. **Scale/rollout:** xác nhận tổng connection vẫn trong ngân sách khi nhiều instance cùng tồn tại.
-8. **Khôi phục:** sau khi giảm tải hoặc phụ thuộc phục hồi, hệ thống phải thoát queue mà không cần restart toàn cụm ngoài dự kiến.
+1. **Baseline:** measure valid flows with a realistic request mix, both warm-cache and initial stages.
+2. **Ramp:** gradually increase load to pinpoint where queues, pool waits, and latency begin rising sharply.
+3. **Burst:** send short load spikes, observe queue limits and return to normal.
+4. **Soak/long load:** check memory, connection churn, long transactions, and errors emerging over time.
+5. **Slow dependency:** slow down the database or IdP in the lab; confirm finite timeouts and resource release.
+6. **Failover:** switch primary or inject controlled network disruption; measure time to drop bad connections and reconnect.
+7. **Scale/rollout:** confirm total connections remain within budget when multiple instances coexist.
+8. **Recovery:** after load drops or dependencies recover, the system must drain queues without unscheduled cluster-wide restarts.
 
-Kiểm tra cả kết quả đúng của giao thức, không chỉ throughput. Một token endpoint trả lỗi nhanh cho phần lớn request không được xem là cải thiện hiệu năng nếu luồng hợp lệ trước đó hoạt động.
+Verify protocol correctness as well, not just throughput. A token endpoint returning errors quickly for most requests is not a performance improvement if previously valid flows break.
 
-Mỗi lần chỉ thay một nhóm tham số có quan hệ rõ, ghi giả thuyết, kết quả và điều kiện hoàn tác. Khi đổi đồng thời pool, CPU, timeout và query behavior, rất khó biết thay đổi nào giúp hoặc gây lỗi.
+Change only one clearly related parameter group at a time, recording hypothesis, outcome, and rollback conditions. When changing pools, CPU, timeouts, and query behavior together, it is hard to tell which change helped or caused failures.
 
-## 15. Hồ sơ cấu hình cần lưu cùng deployment
+## 15. Configuration Record to Store with the Deployment
 
-Để cấu hình có thể vận hành và nâng cấp, ghi lại:
+To keep the configuration operable and upgradeable, document:
 
-- Phiên bản Keycloak, database và thành phần trung gian liên quan.
-- Số instance tối đa đồng thời, bao gồm rollout và failover.
-- Ngân sách connection toàn cụm, phần dự phòng và chủ sở hữu database.
-- Initial/min/max pool cùng lý do chọn.
-- Các timeout, đơn vị, lớp thực thi và ngữ nghĩa thực tế.
-- Lifetime/idle policy và giới hạn từ database/network.
-- Giới hạn HTTP pool, worker, queue và tài nguyên tiến trình.
-- Mix tải, baseline, kết quả thử lỗi và ngưỡng cảnh báo.
-- Điều kiện phải tính lại: thêm tenant, đổi IdP, đổi database, tăng replica hoặc nâng phiên bản.
+- Keycloak version, database, and relevant intermediate components.
+- Maximum concurrent instances, including rollouts and failover.
+- Cluster-wide connection budget, reserve margin, and database owner.
+- Initial/min/max pool sizes and rationale.
+- Timeouts, units, enforcement layers, and actual semantics.
+- Lifetime/idle policies and database/network limits.
+- HTTP pool, worker, queue, and process resource limits.
+- Load mix, baseline, failure test results, and alert thresholds.
+- Conditions requiring recalculation: adding tenants, changing IdPs, changing databases, increasing replicas, or upgrading versions.
 
-Thiết kế kết nối và tài nguyên tốt giữ mức đồng thời trong khả năng của cả chuỗi phụ thuộc, giới hạn thời gian chờ và từ chối tải vượt khả năng một cách quan sát được. Khi pool, timeout và giới hạn tài nguyên được điều chỉnh như một hệ thống, Keycloak có thể phục vụ ổn định và phục hồi rõ ràng hơn khi database hoặc nhà cung cấp bên ngoài gặp sự cố.
+Good connection and resource design keeps concurrency within the capacity of the entire dependency chain, bounds wait times, and sheds excess load observably. When pools, timeouts, and resource limits are tuned as a system, Keycloak can serve reliably and recover cleanly when databases or external providers experience issues.

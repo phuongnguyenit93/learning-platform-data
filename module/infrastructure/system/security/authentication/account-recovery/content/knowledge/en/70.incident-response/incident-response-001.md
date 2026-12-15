@@ -1,130 +1,130 @@
-# Recovery compromise detection — Phát hiện việc chiếm dụng luồng khôi phục tài khoản
+# Recovery compromise detection — Detecting misuse of the account recovery flow
 
-## 1. Phát hiện điều gì, trước khi quyết định xử lý thế nào?
+## 1. What to detect before deciding how to respond?
 
-Luồng khôi phục tài khoản tạo ra một con đường thay thế để người dùng lấy lại quyền truy cập khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Chính con đường đó cũng có thể bị lợi dụng để thay credential, thêm factor của người khác hoặc giữ quyền truy cập sau khi chủ tài khoản tưởng đã an toàn.
+The account recovery flow creates an alternative path for users to regain access when they lose a password, MFA, passkey, or authentication device. That same path can also be abused to replace credentials, add someone else's factor, or retain access after the account owner believes they are safe.
 
-Recovery compromise detection là khả năng nhận biết bằng chứng cho thấy quy trình, bằng chứng khôi phục hoặc quyền được cấp qua recovery có thể đã bị chiếm dụng. Trong module SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, phát hiện cần theo dõi từ lúc khởi tạo yêu cầu đến khi thay credential và sử dụng session sau recovery.
+Recovery compromise detection is the capability to recognize evidence indicating that the recovery process, recovery evidence, or privileges granted through recovery may have been compromised. In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, detection must monitor from request initiation through credential change and post-recovery session usage.
 
-Cần phân biệt ba tình huống:
+Three situations must be distinguished:
 
-| Tình huống | Ví dụ | Kết luận ban đầu phù hợp |
+| Situation | Example | Appropriate initial conclusion |
 |---|---|---|
-| Lạm dụng endpoint nhưng chưa chiếm được tài khoản | Gửi nhiều yêu cầu reset cho một email | Có abuse; chưa có bằng chứng recovery đã thành công |
-| Nghi ngờ chiếm dụng một tài khoản | Recovery thành công, thay factor, rồi thực hiện tác vụ nhạy cảm từ ngữ cảnh lạ | Cần điều tra chuỗi sự kiện và bằng chứng xác minh |
-| Vi phạm kiểm soát của cơ chế recovery | Grant đã hủy vẫn tạo credential mới theo thứ tự commit đã xác nhận | Có bằng chứng vi phạm bất biến; cần xác định phạm vi ảnh hưởng |
+| Endpoint abuse without account takeover | Sending many reset requests for one email | Abuse present; no evidence that recovery succeeded |
+| Suspected compromise of an account | Recovery succeeded, factor replaced, then sensitive actions performed from an unfamiliar context | Event chain and verification evidence must be investigated |
+| Control violation in the recovery mechanism | A cancelled grant still created a new credential according to confirmed commit order | Invariant violation evidenced; impact scope must be determined |
 
-Một IP mới hoặc một lần quên mật khẩu không đủ để kết luận chủ tài khoản bị tấn công. Ngược lại, lưu lượng thấp không chứng minh recovery an toàn: một người có quyền truy cập email bị chiếm có thể hoàn tất chỉ một giao dịch.
+A new IP or a single forgotten password is not enough to conclude that the account owner is under attack. Conversely, low traffic does not prove recovery is safe: someone with access to a compromised email can complete just a single transaction.
 
-Bài học tập trung vào thiết kế dữ liệu phát hiện, luật tương quan, đánh giá độ tin cậy và bàn giao bằng chứng cho xử lý sự cố. Các tên event, cửa sổ thời gian và ví dụ code là thiết kế minh họa; không phải cấu hình triển khai hoặc ngưỡng chuẩn cho mọi hệ thống.
+This lesson focuses on detection data design, correlation rules, confidence assessment, and handing off evidence for incident response. Event names, time windows, and code examples are illustrative designs, not deployment configurations or standard thresholds for every system.
 
-Sau bài học, người học cần làm được:
+After this lesson, learners should be able to:
 
-- Xác định những điểm cần quan sát trong vòng đời recovery.
-- Phân biệt dấu hiệu bất thường, vi phạm bất biến và sự cố đã được xác minh.
-- Liên kết đúng account, tenant, transaction, grant, factor và session.
-- Viết luật có thể giải thích được, kể cả khi dữ liệu thiếu hoặc đến muộn.
-- Kiểm tra chất lượng phát hiện bằng dữ liệu giả lập và đối chứng hợp lệ.
-- Tạo hồ sơ cảnh báo giúp người xử lý hiểu điều gì đã xảy ra và điều gì chưa biết.
+- Identify observation points across the recovery lifecycle.
+- Distinguish anomalous signals, invariant violations, and verified incidents.
+- Correctly correlate account, tenant, transaction, grant, factor, and session.
+- Write explainable rules, even when data is missing or arrives late.
+- Verify detection quality using synthetic data and legitimate control baselines.
+- Produce alert dossiers that help responders understand what happened and what remains unknown.
 
-## 2. Mô hình đe dọa của recovery compromise
+## 2. Threat model of recovery compromise
 
-### 2.1. Những tài sản cần được bảo vệ
+### 2.1. Assets that must be protected
 
-Tài sản quan trọng không chỉ là mật khẩu. Đường kiểm soát tài khoản có thể nằm ở:
+Critical assets are not just passwords. Account control paths may reside in:
 
-- Địa chỉ email hoặc số điện thoại dùng cho recovery.
-- Recovery code và các bằng chứng đã được cấp trước.
-- Grant dùng một lần cho thao tác thay credential.
-- Quyền đăng ký passkey hoặc factor thay thế.
-- Quyền phê duyệt của nhân viên hỗ trợ.
-- Session, refresh token và các quyền tồn tại sau recovery.
+- Email addresses or phone numbers used for recovery.
+- Recovery codes and previously issued evidence.
+- Single-use grants for credential change operations.
+- Permission to enroll a passkey or alternative factor.
+- Support staff approval permissions.
+- Sessions, refresh tokens, and privileges persisting after recovery.
 
-Ví dụ, người chiếm email có thể đặt lại password rồi đăng ký factor của họ. Nếu hệ thống chỉ phát hiện password reset nhưng không theo dõi factor và session, nhóm vận hành có thể bỏ sót cách duy trì quyền truy cập.
+For example, someone who compromises an email can reset the password and then enroll their own factor. If the system only detects password resets without tracking factors and sessions, operations teams may miss how access persistence is maintained.
 
-[OWASP Forgot Password Cheat Sheet — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise) lưu ý rằng đặt lại password đơn thuần có thể chưa lấy lại toàn bộ quyền kiểm soát khi session, thông tin recovery hoặc MFA đã bị thay đổi. Vì vậy, mô hình phát hiện phải bao quát các thay đổi đó, thay vì coi password reset thành công là điểm kết thúc quan sát.
+[OWASP Forgot Password Cheat Sheet — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise) notes that simply resetting a password may not restore full control when sessions, recovery information, or MFA have been modified. Therefore, the detection model must cover those changes rather than treating a successful password reset as the end of observation.
 
-### 2.2. Các đường chiếm dụng cần nhận diện
+### 2.2. Compromise paths to recognize
 
-| Đường đe dọa | Dữ kiện có thể quan sát | Giới hạn của dữ kiện |
+| Threat path | Observable facts | Limitations of the facts |
 |---|---|---|
-| Đoán hoặc thử bằng chứng recovery | Nhiều lần xác minh thất bại, nhiều nguồn hoặc nhiều account bị nhắm | Có thể lẫn với lỗi nhập, app lỗi hoặc automation hợp lệ |
-| Sử dụng bằng chứng đã bị lộ | Recovery thành công trong ngữ cảnh khác với lúc khởi tạo | Không chứng minh bằng chứng bị lộ nếu người dùng đổi thiết bị |
-| Chiếm kênh recovery | Đổi địa chỉ recovery rồi dùng địa chỉ đó để lấy lại tài khoản | Có thể là người dùng đổi email hợp lệ |
-| Vượt quy trình hỗ trợ | Phê duyệt ngoài quyền, ngoài tenant hoặc thiếu bước bắt buộc | Phải đối chiếu policy và trạng thái thật |
-| Replay hoặc race | Một quyền dùng một lần tạo nhiều thay đổi credential | Cần phân biệt hai tác động với hai bản sao cùng event |
-| Duy trì quyền sau recovery | Refresh hoặc session cũ vẫn truy cập ngoài thời hạn thu hồi | Phải biết hợp đồng revocation và điểm thực thi |
-| Lỗi hệ thống hoặc cấu hình | Nhiều account vi phạm cùng bất biến sau một lần triển khai | Không tự quy mọi bất thường cho một actor độc hại |
+| Guessing or brute-forcing recovery evidence | Multiple failed verifications, multiple sources, or multiple targeted accounts | May mix with user typos, buggy apps, or legitimate automation |
+| Using exposed evidence | Recovery succeeds in a context different from initiation | Does not prove evidence was exposed if the user changed devices |
+| Compromising the recovery channel | Changing recovery address and then using that address to take over the account | Could be a user legitimately changing email |
+| Bypassing support procedures | Approval outside permissions, across tenants, or missing mandatory steps | Must cross-check against policy and actual state |
+| Replay or race | One single-use privilege creates multiple credential changes | Must distinguish two impacts from two copies of the same event |
+| Retaining privileges after recovery | Old refresh or session still accesses beyond revocation deadline | Must know revocation contract and enforcement points |
+| System or configuration bug | Multiple accounts violate the same invariant after a deployment | Do not automatically attribute every anomaly to a malicious actor |
 
-Một sự cố recovery có thể bắt nguồn từ lỗi code, cấu hình, provider hoặc thao tác hỗ trợ; không nhất thiết có người tấn công. Detector nên ghi nhận điều kiện vi phạm trước khi gán nguyên nhân.
+A recovery incident may originate from a code bug, configuration error, provider issue, or support action; an attacker is not necessarily involved. A detector should record the violation condition before assigning a cause.
 
-## 3. Đặt detector vào vòng đời recovery
+## 3. Placing the detector in the recovery lifecycle
 
 ~~~mermaid
 flowchart LR
-    A[Khoi tao recovery] --> B[Cap bang chung hoac challenge]
-    B --> C[Xac minh va danh gia chinh sach]
-    C --> D[Cap quyen thay credential]
-    D --> E[Commit thay doi]
-    E --> F[Dang nhap va su dung session]
-    A --> G[Su kien da xac minh nguon]
+    A[Initiate recovery] --> B[Issue evidence or challenge]
+    B --> C[Verify and evaluate policy]
+    C --> D[Issue credential change privilege]
+    D --> E[Commit change]
+    E --> F[Sign in and use session]
+    A --> G[Source-verified events]
     B --> G
     C --> G
     D --> G
     E --> G
     F --> G
-    G --> H[Tuong quan va doi chieu trang thai]
-    H --> I[Canh bao co bang chung]
+    G --> H[Correlate and reconcile state]
+    H --> I[Evidence-backed alert]
 ~~~
 
-Ở mỗi giai đoạn, câu hỏi phát hiện khác nhau:
+At each stage, the detection questions differ:
 
-1. Khi khởi tạo: có một account bị quấy rối hay nhiều account bị thăm dò?
-2. Khi xác minh: số lần sai, mục đích và scope có phù hợp?
-3. Khi cấp grant: bằng chứng nào và phiên bản policy nào đã cho phép?
-4. Khi commit: thay đổi thực tế có đúng grant, account và trạng thái được phép?
-5. Sau recovery: credential hoặc session mới có được sử dụng theo cách đáng ngờ?
-6. Sau thu hồi: quyền cũ còn thực hiện được thao tác mà policy yêu cầu chặn hay không?
+1. At initiation: is one account being harassed or are multiple accounts being probed?
+2. At verification: are attempt counts, purpose, and scope appropriate?
+3. At grant issuance: which evidence and which policy version authorized it?
+4. At commit: does the actual change match the grant, account, and permitted state?
+5. Post-recovery: is the new credential or session being used suspiciously?
+6. Post-revocation: can old privileges still perform operations that policy requires blocking?
 
-Không phải mọi quyết định đều chờ hệ thống giám sát. Các kiểm tra bắt buộc như token đúng purpose, còn hạn và chưa dùng phải được thực thi trong đường cấp quyền. Detector là lớp quan sát bổ sung để nhận ra hành vi, vi phạm và phạm vi ảnh hưởng; nó không thay thế authorization hoặc phép tiêu thụ grant nguyên tử.
+Not every decision waits for the monitoring system. Mandatory checks such as verifying token purpose, expiration, and unused state must be enforced on the authorization path. The detector is an auxiliary observation layer to recognize behaviors, violations, and impact scope; it does not replace authorization or atomic grant consumption.
 
-### 3.1. Tách ba đầu ra
+### 3.1. Separating three outputs
 
-Một kiến trúc dễ vận hành tách:
+An operationally manageable architecture separates:
 
-- Event: dữ kiện đã xảy ra, như credential mutation đã commit.
-- Finding: nhận định của một luật, kèm bằng chứng và mức tin cậy.
-- Action: quyết định xử lý, như yêu cầu xác minh thêm hoặc thu hồi quyền.
+- Event: a fact that occurred, such as a committed credential mutation.
+- Finding: a rule's assessment, accompanied by evidence and confidence level.
+- Action: a response decision, such as requiring additional verification or revoking privileges.
 
-Nếu chỉ lưu một log “suspicious=true”, người điều tra khó biết nhận định dựa trên dữ kiện nào. Nếu detector tự thay credential ngay khi có một IP lạ, người khác có thể biến detector thành công cụ gây mất quyền truy cập cho chủ tài khoản.
+If only a `suspicious=true` log is stored, investigators struggle to know what facts the assessment was based on. If a detector automatically changes credentials whenever an unfamiliar IP appears, others can turn the detector into a tool for locking out legitimate account owners.
 
-Việc chọn hành động thuộc chính sách phản ứng của hệ thống. Bài học chỉ mô tả những thông tin detector cần cung cấp để quyết định đó có căn cứ.
+Choosing actions belongs to the system's response policy. This lesson only describes the information a detector must provide so that decisions have an evidentiary basis.
 
-## 4. Thiết kế event đủ để tái dựng diễn biến
+## 4. Designing events sufficient to reconstruct the sequence
 
-### 4.1. Phân biệt request, quyết định và tác động đã commit
+### 4.1. Distinguishing requests, decisions, and committed effects
 
-Một dòng HTTP 200 không chứng minh password đã đổi. Nó có thể là phản hồi chung của API khởi tạo, kết quả idempotency được phát lại hoặc thông báo nhận yêu cầu.
+An HTTP 200 line does not prove a password changed. It could be a generic response from an initiation API, a replayed idempotency result, or an acknowledgment of request receipt.
 
-Những event có ý nghĩa khác nhau cần có tên và outcome rõ ràng:
+Events with different meanings need clear names and outcomes:
 
-| Event minh họa | Ý nghĩa |
+| Illustrative event | Meaning |
 |---|---|
-| RECOVERY_REQUEST_ACCEPTED | API đã tiếp nhận yêu cầu công khai |
-| RECOVERY_EVIDENCE_REJECTED | Kiểm tra bằng chứng bị từ chối |
-| RECOVERY_EVIDENCE_ACCEPTED | Bằng chứng đạt điều kiện đã xác định |
-| RECOVERY_GRANT_ISSUED | Đã cấp quyền giới hạn theo scope |
-| RECOVERY_CANCELLED_COMMITTED | Quyết định hủy đã có hiệu lực tại ranh giới được định nghĩa |
-| CREDENTIAL_MUTATION_COMMITTED | Thay đổi credential đã được lưu bền vững |
-| FACTOR_REPLACEMENT_COMMITTED | Thay đổi factor đã được lưu bền vững |
-| SESSION_REVOCATION_REQUESTED | Đã yêu cầu thu hồi session |
-| SESSION_REVOCATION_EFFECTIVE | Cơ chế thu hồi xác nhận mốc hiệu lực theo hợp đồng |
-| PROTECTED_ACTION_AUTHORIZED | Một resource đã cho phép tác vụ được bảo vệ |
-| RECOVERY_DISPUTED | Có người báo giao dịch không phải do họ thực hiện |
+| RECOVERY_REQUEST_ACCEPTED | Public API accepted the request |
+| RECOVERY_EVIDENCE_REJECTED | Evidence check was rejected |
+| RECOVERY_EVIDENCE_ACCEPTED | Evidence met defined conditions |
+| RECOVERY_GRANT_ISSUED | Scope-limited privilege was issued |
+| RECOVERY_CANCELLED_COMMITTED | Cancellation decision took effect at a defined boundary |
+| CREDENTIAL_MUTATION_COMMITTED | Credential change was durably persisted |
+| FACTOR_REPLACEMENT_COMMITTED | Factor change was durably persisted |
+| SESSION_REVOCATION_REQUESTED | Session revocation was requested |
+| SESSION_REVOCATION_EFFECTIVE | Revocation mechanism confirmed the effective point per contract |
+| PROTECTED_ACTION_AUTHORIZED | A resource authorized a protected operation |
+| RECOVERY_DISPUTED | Someone reported they did not perform the transaction |
 
-Không dùng event “yêu cầu thu hồi” làm bằng chứng mọi resource đã chặn session. Không dùng “provider đã nhận yêu cầu gửi mail” làm bằng chứng người dùng đã đọc mail.
+Do not use a "revocation requested" event as proof that all resources have blocked the session. Do not use "provider accepted email send request" as proof that the user read the email.
 
-### 4.2. Schema minh họa
+### 4.2. Illustrative schema
 
 ~~~json
 {
@@ -148,179 +148,179 @@ Không dùng event “yêu cầu thu hồi” làm bằng chứng mọi resource
 }
 ~~~
 
-Đây là schema ví dụ cho dữ liệu sự kiện, không phải trường cần bổ sung vào YAML metadata của bài học.
+This is an example schema for event data, not fields to be added to the lesson's YAML metadata.
 
-Các reference phải được quản lý theo yêu cầu truy cập và lưu trữ dữ liệu của tổ chức. Một ID nội bộ vẫn có thể liên kết tới cá nhân; không mặc định dữ liệu đó đã ẩn danh.
+References must be managed according to the organization's data access and retention requirements. An internal ID can still be linkable to an individual; do not assume such data is already anonymized.
 
-Một số ngữ cảnh có ích như loại factor trước/sau, mức xác thực được xác minh hoặc nhóm rủi ro mạng có thể nằm ở bảng enrichment riêng. Không cần sao chép tất cả thông tin người dùng vào mọi event.
+Useful context such as before/after factor types, verified authentication level, or network risk category can live in a separate enrichment table. There is no need to duplicate all user details into every event.
 
-### 4.3. Những trường dễ bị hiểu sai
+### 4.3. Fields easily misunderstood
 
-- subjectAccountRef là account bị tác động; actorRef là người hoặc dịch vụ thực hiện. Hai trường có thể khác nhau trong luồng hỗ trợ.
-- eventId định danh bản ghi sự kiện; businessMutationRef định danh thay đổi nghiệp vụ. Một mutation có thể sinh nhiều event hoặc được gửi lại.
-- occurredAt là thời điểm sự kiện theo nguồn; ingestedAt là lúc collector nhận. Không dùng hai trường này thay nhau một cách tùy tiện.
-- requestCorrelationRef nối các bước của một request; recoveryTransactionRef nối nhiều request thuộc cùng hồ sơ.
-- purpose và policyVersion phải phản ánh quyết định server, không lấy nguyên từ body client rồi coi là sự thật.
+- `subjectAccountRef` is the affected account; `actorRef` is the person or service performing the action. These two fields can differ in support flows.
+- `eventId` identifies the event record; `businessMutationRef` identifies the business state change. One mutation may emit multiple events or be redelivered.
+- `occurredAt` is the event timestamp according to the source; `ingestedAt` is when the collector received it. Do not use these two fields interchangeably.
+- `requestCorrelationRef` links steps of a single request; `recoveryTransactionRef` links multiple requests belonging to the same case.
+- `purpose` and `policyVersion` must reflect the server's decision, not be copied verbatim from the client body and treated as truth.
 
-Ở bước trước xác thực, có thể chỉ biết target claim mà chưa có subject đã xác minh. Cần biểu diễn điều đó trong schema. Không gán một accountRef đã xác thực cho mọi email người gọi nhập.
+At pre-authentication steps, only a target claim may be known without a verified subject. This must be represented in the schema. Do not assign a verified `accountRef` to every email entered by a caller.
 
-### 4.4. Nguồn phát và tính nhất quán
+### 4.4. Emission source and consistency
 
-Event về thay credential nên gắn với ranh giới commit hoặc cơ chế phát sự kiện nhất quán với commit, chẳng hạn một outbox trong cùng transaction nếu kiến trúc phù hợp.
+Credential change events should be tied to the commit boundary or an emission mechanism consistent with commit, such as an outbox within the same transaction if architecturally appropriate.
 
-Nếu event được ghi trước commit rồi transaction rollback, detector có thể báo một thay đổi chưa từng có. Nếu commit xong nhưng tiến trình chết trước khi phát event mà không có cơ chế phục hồi, detector có thể bỏ sót thay đổi.
+If an event is written before commit and the transaction rolls back, the detector may report a change that never occurred. If commit succeeds but the process dies before emitting the event without a recovery mechanism, the detector may miss the change.
 
-Outbox giúp giữ quan hệ giữa dữ liệu và event, nhưng không tự loại bỏ redelivery. Detector vẫn phải biết định danh event và định danh tác động nghiệp vụ để xử lý trùng đúng mức.
+An outbox helps preserve the relationship between data and events, but does not by itself eliminate redelivery. The detector must still understand event identifiers and business mutation identifiers to deduplicate properly.
 
-## 5. Dữ liệu phát hiện phải đáng tin mà không trở thành nơi lộ secret
+## 5. Detection data must be trustworthy without leaking secrets
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) nhấn mạnh giá trị của log ứng dụng, ngữ cảnh sự kiện và việc tránh ghi trực tiếp secret. Đối với recovery, chọn các reference và kết quả xác minh phục vụ tương quan thay vì lưu nguyên credential.
+[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) emphasizes the value of application logs, event context, and avoiding direct logging of secrets. For recovery, select references and verification outcomes needed for correlation instead of storing raw credentials.
 
-Không ghi vào log giám sát thông thường:
+Do not write to routine monitoring logs:
 
-- Password mới hoặc cũ.
-- Token recovery thô và toàn bộ URL chứa token.
-- Recovery code, seed TOTP hoặc private key.
-- Cookie hay access/refresh token có thể dùng trực tiếp.
-- Ảnh, giấy tờ và toàn bộ nội dung hồ sơ xác minh danh tính.
+- New or old passwords.
+- Raw recovery tokens and full URLs containing tokens.
+- Recovery codes, TOTP seeds, or private keys.
+- Cookies or directly usable access/refresh tokens.
+- Photos, identity documents, and full contents of identity verification dossiers.
 
-Để nhận biết cùng một grant, dùng grantRef do server cấp nếu có thể. Nếu cần một fingerprint, thiết kế cách tạo và phạm vi sử dụng theo mô hình dữ liệu; không tùy tiện hash email rồi coi là ẩn danh, vì không gian email có thể bị dò đoán.
+To identify the same grant, use a server-issued `grantRef` whenever possible. If a fingerprint is needed, design its generation and usage scope according to the data model; do not arbitrarily hash an email and consider it anonymous, since the email space can be guessed.
 
-### 5.1. Ngữ cảnh thiết bị và mạng là tín hiệu, không phải danh tính
+### 5.1. Device and network context are signals, not identity
 
-IP có thể thay đổi do mạng di động, VPN hoặc proxy. Nhiều người có thể dùng chung IP sau NAT. User-Agent và một số device ID có thể do client tự khai hoặc bị sao chép.
+IPs can change due to mobile networks, VPNs, or proxies. Many users can share an IP behind NAT. User-Agents and certain device IDs can be self-reported by clients or copied.
 
-Detector cần ghi được nguồn và độ tin cậy của dữ kiện, ví dụ “device continuity được xác nhận bằng credential đã đăng ký” khác với “cookie nhận diện trình duyệt không còn”.
+The detector should record the source and reliability of facts—for instance, "device continuity confirmed by an enrolled credential" differs from "browser recognition cookie is absent."
 
-Đừng nối hai account chỉ vì cùng IP rồi coi chúng thuộc một người. Có thể dùng IP làm một chiều tổng hợp chống abuse, nhưng kết luận chiếm dụng cần bằng chứng khác.
+Do not link two accounts merely because they share an IP and treat them as belonging to one person. IP can be used as an aggregation dimension against abuse, but concluding compromise requires other evidence.
 
-### 5.2. Bảo vệ pipeline
+### 5.2. Protecting the pipeline
 
-Giới hạn quyền ghi và đọc event, kiểm tra schema, xác thực nguồn gửi và xử lý dữ liệu không tin cậy trước khi hiển thị trong công cụ điều tra. Nội dung do người dùng nhập có thể chứa ký tự điều khiển hoặc chuỗi làm sai giao diện log.
+Restrict event write and read permissions, validate schemas, authenticate emission sources, and sanitize untrusted data before displaying it in investigation tools. User-supplied content can contain control characters or strings that distort log interfaces.
 
-Theo dõi cả việc dừng collector, schema bị từ chối và tăng độ trễ gửi event. Không có cảnh báo khi nguồn dữ liệu đã mất không phải là bằng chứng hệ thống an toàn.
+Also monitor collector stalls, schema rejections, and increasing event delivery latency. Having no alerts when the data source is down is not evidence that the system is safe.
 
-Nếu một sự cố có thể làm actor sửa được cả dữ liệu account và log ứng dụng, cần nguồn đối chiếu độc lập thích hợp như audit của tầng credential hoặc hạ tầng kiểm soát truy cập. Không coi cùng một chuỗi log do cùng thành phần phát là hai bằng chứng độc lập.
+If an incident could allow an actor to alter both account data and application logs, an appropriate independent reconciliation source is needed, such as credential-layer audit logs or access control infrastructure. Do not treat two log streams emitted by the same component as two independent pieces of evidence.
 
-## 6. Danh mục tín hiệu theo giai đoạn
+## 6. Signal catalog by stage
 
-| Tín hiệu | Điều đáng chú ý | Cần kiểm tra thêm |
+| Signal | What is notable | What needs further checking |
 |---|---|---|
-| Một nguồn khởi tạo cho nhiều account | Có thể là thăm dò hoặc recovery spraying | NAT, công cụ hỗ trợ, lưu lượng chiến dịch hợp lệ |
-| Một account nhận nhiều yêu cầu từ nhiều nguồn | Có thể bị quấy rối hoặc bị nhắm có chủ đích | Client retry, sự cố delivery, phản hồi chủ tài khoản |
-| Nhiều lần xác minh sai rồi một lần đúng | Có thể có dò đoán hoặc bằng chứng bị lộ | Định danh từng lần thử, cùng transaction hay khác hồ sơ |
-| Bằng chứng được dùng trong ngữ cảnh khác lúc cấp | Có thể chuyển giao token hoặc chiếm kênh | Người dùng đổi thiết bị, email scanner, nguồn context đáng tin |
-| Địa chỉ recovery mới được dùng ngay cho recovery | Có thể tự tạo đường chiếm quyền | Điều kiện xác minh trước đó và bằng chứng độc lập |
-| Thay factor rồi xóa factor cũ | Có thể là giữ quyền và loại chủ tài khoản | Quy trình thay thiết bị hợp lệ và loại factor bị xóa |
-| Recovery xong rồi tạo API key hoặc tác vụ nhạy cảm | Có thể sử dụng tài khoản vừa chiếm | Quyền ban đầu, xác thực bổ sung và ngữ cảnh nghiệp vụ |
-| Chủ tài khoản phản đối giao dịch | Có thể là recovery trái phép | Xác minh người phản đối qua một kênh còn đáng tin |
-| Grant sai purpose vẫn tạo credential | Có thể vi phạm authorization | Hợp đồng purpose và dữ liệu commit thật |
-| Grant đã kết thúc vẫn có tác động mới | Có thể replay, race hoặc kiểm tra state bị bỏ | Thứ tự commit, idempotency và clock |
-| Một nhân viên phê duyệt khác thường | Có thể lạm quyền hoặc session hỗ trợ bị chiếm | Quyền được cấp, ca trực, tenant, chiến dịch hỗ trợ |
-| Session bị thu hồi vẫn dùng được sau deadline | Có thể còn đường duy trì quyền | Cơ chế thực thi của resource và mốc hiệu lực revocation |
+| One source initiates for many accounts | Could be probing or recovery spraying | NAT, support tools, legitimate campaign traffic |
+| One account receives many requests from many sources | Could be harassment or targeted attack | Client retries, delivery failures, account owner feedback |
+| Many failed verifications then one success | Could be guessing or exposed evidence | Per-attempt identifiers, same transaction or different dossiers |
+| Evidence used in a context different from issuance | Could be token transfer or channel compromise | User changed devices, email scanner, trusted context source |
+| New recovery address used immediately for recovery | Could be self-created takeover path | Prior verification conditions and independent evidence |
+| Factor replaced then old factor deleted | Could be persistence and locking out the owner | Legitimate device replacement flow and deleted factor type |
+| Post-recovery creation of API key or sensitive action | Could be use of a newly taken-over account | Initial privileges, step-up authentication, and business context |
+| Account owner disputes the transaction | Could be unauthorized recovery | Verify the disputer through a still-trusted channel |
+| Grant with wrong purpose still creates credential | Potential authorization violation | Purpose contract and actual commit data |
+| Ended grant still produces new effects | Potential replay, race, or skipped state check | Commit order, idempotency, and clock |
+| Support staff approves anomalously | Potential privilege abuse or compromised support session | Granted permissions, shift schedule, tenant, support campaign |
+| Revoked session still usable after deadline | Potential remaining persistence path | Resource enforcement mechanism and revocation effective point |
 
-Tín hiệu có thể làm tăng ưu tiên điều tra mà chưa đủ để kết luận compromise. Ví dụ, thay factor và xóa factor cũ cũng là việc bình thường khi người dùng đổi điện thoại. Cần xét bằng chứng cho phép thay, actor, lịch sử liên quan và các tác vụ tiếp theo.
+A signal may raise investigation priority without being sufficient to conclude compromise. For example, replacing a factor and deleting the old one is also normal when a user switches phones. One must examine the evidence authorizing the change, the actor, related history, and subsequent actions.
 
-Không đặt ngưỡng chỉ từ trực giác như “ba lần sai là tấn công”. Chọn ngưỡng theo phân bố hoạt động, ngân sách thử của policy, chi phí bỏ sót và chi phí gây gián đoạn. Các lớp account hoặc tenant có thể cần cách hiệu chỉnh khác nhau.
+Do not set thresholds purely from intuition like "three failures is an attack." Choose thresholds based on activity distribution, policy attempt budgets, miss costs, and disruption costs. Different account tiers or tenants may need different calibration.
 
-## 7. Phân biệt luật bất biến và luật hành vi
+## 7. Distinguishing invariant rules from behavioral rules
 
-### 7.1. Luật bất biến
+### 7.1. Invariant rules
 
-Luật bất biến kiểm tra điều hệ thống không được phép làm theo hợp đồng cụ thể. Ví dụ:
+Invariant rules check what the system must never allow under a specific contract. For example:
 
-- Grant chỉ cấp một mutation nhưng tạo hai mutation độc lập.
-- Token thuộc tenant T1 thay credential ở tenant T2.
-- PASSWORD_RESET bị chấp nhận cho hành động chỉ được cấp bởi FACTOR_REBIND.
-- Một quyết định hủy có hiệu lực trước điểm commit nhưng tác động vẫn được chấp nhận sau đó.
-- Session tiếp tục truy cập tài nguyên ngoài deadline thu hồi đã cam kết.
+- A grant authorizing only one mutation creates two independent mutations.
+- A token belonging to tenant T1 modifies a credential in tenant T2.
+- `PASSWORD_RESET` is accepted for an action only granted by `FACTOR_REBIND`.
+- A cancellation decision took effect before the commit point, yet the effect was still accepted afterward.
+- A session continues accessing resources beyond the committed revocation deadline.
 
-Khi nguồn dữ liệu và hợp đồng đã được xác minh, đây là bằng chứng mạnh về lỗi kiểm soát. Tuy nhiên, vẫn cần phân biệt tác động do tấn công với lỗi triển khai hoặc dữ liệu giám sát sai.
+When the data source and contract are verified, this is strong evidence of a control failure. However, an impact caused by an attack must still be distinguished from an implementation bug or faulty monitoring data.
 
-Một event tự khai “purpose mismatch” từ client không phải bằng chứng như event từ thành phần authorization đã xác minh purpose và grant. Độ tin cậy của nguồn là một phần của điều kiện luật.
+A client-reported "purpose mismatch" event is not the same evidence as an event from the authorization component that verified the purpose and grant. Source trustworthiness is part of the rule condition.
 
-### 7.2. Luật hành vi
+### 7.2. Behavioral rules
 
-Luật hành vi tìm chuỗi có xác suất rủi ro cao hơn baseline, ví dụ:
+Behavioral rules look for sequences with higher risk probability than baseline, for example:
 
 ~~~text
-Thay địa chỉ recovery
-  -> Hoàn tất recovery sau đó không lâu
-  -> Đăng ký factor mới
-  -> Xóa factor trước đó
-  -> Thực hiện tác vụ nhạy cảm từ phiên liên quan
+Change recovery address
+  -> Complete recovery shortly after
+  -> Enroll new factor
+  -> Delete previous factor
+  -> Perform sensitive action from linked session
 ~~~
 
-Một người dùng có thể thực hiện chuỗi tương tự hợp lệ. Vì vậy, luật cần xuất ra bằng chứng, khoảng thời gian, điều kiện còn thiếu và lý do ưu tiên, thay vì gắn nhãn chắc chắn “attacker”.
+A legitimate user can perform a similar sequence. Therefore, the rule should output the evidence, time intervals, missing conditions, and reason for prioritization, rather than definitively labeling "attacker."
 
-Ngữ cảnh mạng, thiết bị hoặc hành vi nên bổ sung cho chuỗi nghiệp vụ. Nếu chỉ dựa vào IP, người dùng đổi mạng có thể bị cảnh báo còn người dùng session bị đánh cắp trên cùng proxy lại không bị phát hiện.
+Network, device, or behavioral context should supplement the business sequence. Relying solely on IP may alert on a user switching networks while missing someone using a stolen session over the same proxy.
 
-### 7.3. Không cộng điểm những tín hiệu phụ thuộc nhau như độc lập
+### 7.3. Do not sum dependent signals as if independent
 
-“IP mới”, “ASN mới” và “quốc gia mới” có thể đều bắt nguồn từ cùng một kết nối VPN. Cộng ba điểm cao độc lập có thể phóng đại độ tin cậy.
+"New IP," "new ASN," and "new country" may all originate from a single VPN connection. Adding three high independent scores can inflate confidence.
 
-Một thiết kế đơn giản có thể gom tín hiệu theo nhóm:
+A simple design can group signals by category:
 
-| Nhóm | Ví dụ | Vai trò |
+| Group | Example | Role |
 |---|---|---|
-| Tính đúng đắn của quyền | Sai scope, sai purpose, grant kết thúc | Đối chiếu bất biến |
-| Thay đổi quyền kiểm soát | Recovery address, factor, session | Xác định tác động |
-| Ngữ cảnh truy cập | Thiết bị, mạng, continuity | Bổ sung mức nghi ngờ |
-| Xác nhận độc lập | Phản đối đã xác minh, bằng chứng điều tra | Tăng hoặc giảm độ tin cậy |
-| Chất lượng dữ liệu | Nguồn thiếu, clock lệch, event đến muộn | Giới hạn kết luận |
+| Privilege correctness | Wrong scope, wrong purpose, ended grant | Invariant reconciliation |
+| Control changes | Recovery address, factor, session | Impact determination |
+| Access context | Device, network, continuity | Suspicion level supplement |
+| Independent corroboration | Verified dispute, investigative evidence | Increase or decrease confidence |
+| Data quality | Missing source, clock skew, late events | Constrain conclusions |
 
-Cách gom nhóm phải được giải thích và hiệu chỉnh bằng dữ liệu. Một risk score tự đặt không phải xác suất compromise và không nên được trình bày như “90% tài khoản đã bị chiếm” nếu chưa có hiệu chuẩn phù hợp.
+Grouping methods must be explainable and data-calibrated. An arbitrary risk score is not a compromise probability and should not be presented as "90% account compromised" without proper calibration.
 
-## 8. Tương quan đúng account, giao dịch và thời gian
+## 8. Correlating account, transaction, and time accurately
 
-### 8.1. Chọn khóa theo câu hỏi
+### 8.1. Choosing keys by question
 
-- Theo tenant + account để tìm diễn biến thay đổi quyền kiểm soát.
-- Theo recoveryTransactionRef để nối bằng chứng, grant và kết quả.
-- Theo grantRef để kiểm tra scope và số tác động được cấp.
-- Theo session reference để nối recovery với hành động sau đăng nhập.
-- Theo actor hỗ trợ để phát hiện hành vi phê duyệt khác thường.
-- Theo nguồn truy cập để phát hiện chiến dịch nhắm nhiều account.
+- By `tenant + account` to trace the timeline of control changes.
+- By `recoveryTransactionRef` to link evidence, grant, and outcome.
+- By `grantRef` to verify scope and permitted mutation count.
+- By session reference to link recovery with post-login actions.
+- By support actor to detect anomalous approval behavior.
+- By access source to detect campaigns targeting multiple accounts.
 
-Không dùng transactionRef làm khóa duy nhất nếu ID chỉ duy nhất trong tenant. Không nối mọi sự kiện của cùng IP thành một hồ sơ người dùng. Khi không có liên kết session đáng tin, phải ghi rõ hành động sau recovery chỉ liên quan theo account và thời gian, chưa chứng minh cùng actor.
+Do not use `transactionRef` as a sole key if IDs are only unique per tenant. Do not merge all events from the same IP into one user profile. When no reliable session link exists, explicitly state that post-recovery actions are only correlated by account and time, without proving the same actor.
 
-### 8.2. Event time và ingestion time
+### 8.2. Event time and ingestion time
 
-Một event commit lúc 10:03 có thể tới collector lúc 10:07, sau event đăng nhập lúc 10:05. Sắp xếp theo ingestedAt sẽ làm sai diễn biến nghiệp vụ.
+An event committed at 10:03 may reach the collector at 10:07, after a login event at 10:05. Sorting by `ingestedAt` will distort the business sequence.
 
-Đối với dữ liệu phân tán:
+For distributed data:
 
-- Dùng thời gian nguồn đã được kiểm soát để đặt cửa sổ sự kiện.
-- Giữ thời gian nhận để đo độ trễ và nhận biết dữ liệu muộn.
-- Dùng sequence hoặc version do authority phát hành khi cần xác định thứ tự commit.
-- Cho phép cập nhật một finding khi bằng chứng đến sau.
-- Ghi rõ khi clock không đủ tin cậy để kết luận thứ tự.
+- Use controlled source time to define event windows.
+- Retain ingestion time to measure latency and identify late data.
+- Use authority-issued sequences or versions when commit ordering must be determined.
+- Allow updating a finding when evidence arrives later.
+- State explicitly when clocks are not reliable enough to conclude ordering.
 
-Một cách phân tích hợp lệ là “có hai mutation dùng cùng grant” mà không cần biết mutation nào trước. Ngược lại, kết luận “commit sau khi hủy có hiệu lực” thường cần dữ liệu thứ tự mạnh hơn so với hai timestamp từ hai máy.
+A valid analysis is "two mutations used the same grant" without needing to know which mutation came first. Conversely, concluding "committed after cancellation took effect" usually requires stronger ordering data than two timestamps from two machines.
 
-### 8.3. Dữ liệu đến muộn không được xóa lịch sử nhận định
+### 8.3. Late data must not erase assessment history
 
-Giả sử luật ban đầu báo “không thấy phê duyệt trước khi thay factor”. Sau đó event phê duyệt đến muộn và authority xác nhận nó đã có hiệu lực trước thay đổi.
+Suppose a rule initially reports "no approval seen before factor change." Later, an approval event arrives late and the authority confirms it took effect before the change.
 
-Finding nên được bổ sung hoặc điều chỉnh trạng thái với lý do và bằng chứng mới. Không sửa âm thầm báo cáo cũ khiến người xử lý không biết điều gì thay đổi.
+The finding should be amended or have its status adjusted with the reason and new evidence. Do not silently overwrite old reports so responders cannot tell what changed.
 
-Một nhãn như DATA_INCOMPLETE có ích hơn “không có phê duyệt” khi collector đang chậm. Thiếu event trong một cửa sổ chưa đóng không đồng nghĩa bước đó chưa từng xảy ra.
+A label like `DATA_INCOMPLETE` is more useful than "no approval" when the collector is lagging. A missing event in an unclosed window does not mean that step never occurred.
 
-### 8.4. Chống đếm trùng ở đúng tầng
+### 8.4. Deduplicating at the right layer
 
-Có ba khái niệm khác nhau:
+There are three distinct concepts:
 
-1. Cùng eventId được giao lại: duplicate transport.
-2. Hai eventId khác nhau mô tả cùng businessMutationRef: duplicate representation hoặc nhiều nguồn cho cùng tác động.
-3. Hai businessMutationRef độc lập dùng cùng một grant chỉ được phép một lần: ứng viên vi phạm bất biến.
+1. Same `eventId` redelivered: transport duplicate.
+2. Two different `eventId` values describing the same `businessMutationRef`: duplicate representation or multiple sources for the same effect.
+3. Two independent `businessMutationRef` values using the same single-use grant: candidate invariant violation.
 
-Nếu chỉ COUNT(*) trên event stream, trường hợp 1 và 2 có thể tạo cảnh báo giả. Nếu chỉ deduplicate theo account và thời gian, trường hợp 3 có thể bị gộp mất.
+Simply running `COUNT(*)` on the event stream can cause false alerts in cases 1 and 2. Simply deduplicating by account and time can merge away case 3.
 
-## 9. Ví dụ luật phát hiện: một grant tạo nhiều mutation
+## 9. Example detection rule: one grant creates multiple mutations
 
-Giả sử policy quy định một grant cụ thể chỉ được tạo một credential mutation. Luật cần đếm tác động đã commit độc lập, không đếm response hoặc số lần broker gửi event.
+Suppose policy specifies that a particular grant may create only one credential mutation. The rule must count independent committed effects, not responses or the number of times a broker delivered an event.
 
-Một truy vấn minh họa trên view quan sát đã được chuẩn hóa:
+An illustrative query on a normalized observation view:
 
 ~~~sql
 SELECT
@@ -340,15 +340,15 @@ GROUP BY e.tenant_ref, e.grant_ref
 HAVING COUNT(DISTINCT e.business_mutation_ref) > 1;
 ~~~
 
-Tên view và bảng là giả định. grant_policy_snapshot cần duy nhất theo tenant + grant và phản ánh hợp đồng của grant, không lấy giá trị một lần từ suy đoán của detector.
+View and table names are hypothetical. `grant_policy_snapshot` must be unique per `tenant + grant` and reflect the grant's contract, rather than taking a hardcoded value from detector guesswork.
 
-Cửa sổ truy vấn phải bao phủ những mutation có thể thuộc cùng vòng đời grant, có xử lý dữ liệu muộn. Nếu chạy các cửa sổ rời nhau mà không giữ trạng thái, mutation đầu ở cuối cửa sổ trước và mutation thứ hai ở đầu cửa sổ sau có thể bị bỏ sót.
+The query window must cover mutations that could belong to the same grant lifecycle, accounting for late data. Running disjoint windows without retaining state can miss cases where the first mutation falls at the end of the prior window and the second at the start of the next window.
 
-Một kết quả cần được đối chiếu với authority của credential: hai businessMutationRef có thực sự là hai tác động hay chỉ là lỗi cấp ID khi phát lại event? Sau khi xác nhận, finding có thể chỉ ra chính xác grant, account bị tác động và hai mutation.
+A result must be reconciled with the credential authority: are the two `businessMutationRef` values truly two effects, or just an ID-generation bug during event replay? Once confirmed, the finding can pinpoint the exact grant, affected account, and two mutations.
 
-### 9.1. Ví dụ Java cho phần gom tác động độc lập
+### 9.1. Java example for aggregating independent effects
 
-Đoạn mã dùng Java 17 trở lên và thư viện chuẩn. Đầu vào là một tập hữu hạn các event đã được kiểm tra nguồn, xác nhận commit và làm giàu rằng grant chỉ cho phép một mutation. Đây là phần xử lý batch minh họa, không phải một stream processor hoàn chỉnh.
+The snippet uses Java 17 or higher and the standard library. The input is a finite set of events whose sources have been verified, commits confirmed, and enriched with the fact that the grant allows only one mutation. This is illustrative batch processing, not a complete stream processor.
 
 ~~~java
 import java.util.HashMap;
@@ -415,7 +415,7 @@ public final class DuplicateRecoveryMutationDetector {
 }
 ~~~
 
-Với dữ liệu:
+With data:
 
 ~~~text
 tenant-a, grant-a, mutation-1
@@ -424,15 +424,15 @@ tenant-a, grant-a, mutation-2
 tenant-b, grant-a, mutation-3
 ~~~
 
-Detector tạo một finding cho tenant-a/grant-a với mutation-1 và mutation-2. Bản sao mutation-1 không được tính thành tác động thứ hai; tenant-b/grant-a là một scope riêng trong mô hình ID này.
+The detector produces one finding for `tenant-a/grant-a` with `mutation-1` and `mutation-2`. The duplicate `mutation-1` is not counted as a second effect; `tenant-b/grant-a` is a separate scope in this ID model.
 
-Trong hệ thống thật, cần thêm điều kiện vòng đời, policy, account binding, quản lý trạng thái, dữ liệu muộn, hạn mức bộ nhớ và deduplication của finding. Nếu không biết cardinality của grant, không đưa event vào luật một lần rồi tự kết luận vi phạm.
+In a real system, lifecycle conditions, policy, account binding, state management, late data, memory bounds, and finding deduplication must be added. If grant cardinality is unknown, do not feed events into a single-use rule and automatically conclude a violation.
 
-Đoạn mã không kiểm tra token, không phát hiện mọi dạng chiếm tài khoản và không thực hiện containment. Nó chỉ minh họa một phép đếm có thể giải thích được.
+This snippet does not verify tokens, detect all forms of account takeover, or perform containment. It only illustrates an explainable counting operation.
 
-## 10. Ví dụ luật hành vi: thay đường recovery rồi đổi factor
+## 10. Example behavioral rule: changing recovery path then replacing factor
 
-Một luật hành vi có thể quan tâm chuỗi sau trên cùng tenant + account:
+A behavioral rule may watch for the following sequence on the same `tenant + account`:
 
 ~~~text
 A: RECOVERY_CHANNEL_CHANGED_COMMITTED
@@ -440,112 +440,112 @@ B: RECOVERY_COMPLETED_COMMITTED
 C: FACTOR_REPLACEMENT_COMMITTED
 D: SENSITIVE_ACTION_AUTHORIZED
 
-Điều kiện minh họa:
-  A xảy ra trước B trong một cửa sổ được policy cấu hình.
-  B liên quan đến địa chỉ hoặc bằng chứng vừa thay ở A.
-  C có liên kết giao dịch hoặc session đáng tin với B.
-  D có liên kết phiên với kết quả của B/C, nếu dữ liệu cho phép.
+Illustrative conditions:
+  A occurs before B within a policy-configured window.
+  B involves the address or evidence just changed in A.
+  C has a reliable transaction or session link to B.
+  D has a session link to the outcome of B/C, if data permits.
 ~~~
 
-Nếu sản phẩm chưa có RECOVERY_COMPLETED_COMMITTED, có thể suy kết quả từ các mutation và trạng thái authority, nhưng phải mô tả rõ cách suy. Không tạo event “đã hoàn tất” chỉ từ một HTTP status.
+If the product does not yet emit `RECOVERY_COMPLETED_COMMITTED`, the outcome can be inferred from mutations and authority state, but the inference method must be clearly documented. Do not fabricate a "completed" event solely from an HTTP status.
 
-Cần giữ cả trường hợp C xảy ra ở một giao dịch liên quan khác. Nếu ép mọi event có cùng transactionRef, detector có thể bỏ sót người thay email trong một request rồi mở recovery ở request khác.
+Cases where C occurs in another linked transaction must also be retained. Requiring all events to share the same `transactionRef` could cause the detector to miss someone changing an email in one request and opening recovery in another.
 
-### 10.1. Khi nào ưu tiên cao hơn?
+### 10.1. When is priority higher?
 
-Ưu tiên tăng nếu có thêm một hoặc nhiều dữ kiện độc lập:
+Priority increases if one or more independent facts are present:
 
-- Kênh mới được thay bằng một phiên đang bị nghi ngờ hoặc đã bị xác định bị chiếm.
-- Actor hỗ trợ không có quyền phù hợp nhưng đã tạo quyết định có hiệu lực.
-- Factor bị xóa là phương thức an toàn cuối cùng của chủ tài khoản theo dữ liệu đã xác minh.
-- Có phản đối từ chủ tài khoản được xác minh qua kênh độc lập còn tin cậy.
-- Sau recovery xuất hiện hành động nhạy cảm không phù hợp với quyền hoặc điều kiện step-up.
-- Một bất biến scope, purpose hoặc vòng đời bị vi phạm trong chính chuỗi đó.
+- The new channel was changed by a session that is suspected or confirmed compromised.
+- A support actor lacked appropriate permissions yet produced an effective decision.
+- The deleted factor was the account owner's last secure method according to verified data.
+- There is a dispute from the account owner verified via a still-trusted independent channel.
+- Post-recovery sensitive actions occur that are inconsistent with permissions or step-up conditions.
+- A scope, purpose, or lifecycle invariant was violated within that same sequence.
 
-Không khẳng định độc lập chỉ vì dữ liệu đến từ hai bảng. Hai bảng có thể được điền từ cùng một request client chưa xác minh.
+Do not claim independence merely because data comes from two tables. Two tables might be populated from the same unverified client request.
 
-### 10.2. Khi nào có giải thích hợp lệ?
+### 10.2. When is there a legitimate explanation?
 
-Người dùng đổi email sau khi đổi công ty, mất điện thoại, khôi phục rồi đăng ký thiết bị mới có thể tạo chuỗi tương tự. Nhân viên hỗ trợ cũng có thể đang thực hiện một chiến dịch chuyển đổi đã được phê duyệt.
+A user changing email after switching jobs, losing a phone, recovering, and enrolling a new device can produce a similar sequence. Support staff might also be executing an approved migration campaign.
 
-Các giải thích đó cần bằng chứng và phạm vi, không chỉ một allowlist vô thời hạn. Một chiến dịch hợp lệ có thể giúp điều chỉnh ưu tiên nhưng không được che một vi phạm rõ ràng như dùng sai tenant hoặc grant đã hủy vẫn có hiệu lực.
+Such explanations require evidence and scope, not just an indefinite allowlist. A legitimate campaign may help adjust priority, but must not mask a clear violation such as wrong-tenant usage or a cancelled grant still taking effect.
 
-### 10.3. Finding phải nói được giới hạn
+### 10.3. Findings must state their limitations
 
-Một mô tả phù hợp:
+An appropriate description:
 
 ~~~text
-Phát hiện:
-  Account A trong tenant T1 đã đổi kênh recovery,
-  hoàn tất recovery và thay factor trong cùng chuỗi quan sát.
+Detected:
+  Account A in tenant T1 changed recovery channel,
+  completed recovery, and replaced a factor within the same observed sequence.
 
-Bằng chứng:
-  Ba mutation đã commit, liên kết grant và transaction.
-  Phiên thực hiện sau recovery chưa có continuity đáng tin cậy.
+Evidence:
+  Three committed mutations, linked grant and transaction.
+  Post-recovery session lacks reliable continuity.
 
-Chưa biết:
-  Người thực hiện có phải chủ tài khoản hay không.
-  Kênh email cũ còn an toàn để liên hệ hay không.
+Unknown:
+  Whether the actor is the account owner.
+  Whether the old email channel remains safe to contact.
 
-Đề nghị triage:
-  Đối chiếu bằng chứng cho phép thay kênh và thay factor,
-  kiểm tra phiên liên quan và xác minh phản hồi của chủ tài khoản.
+Suggested triage:
+  Cross-check evidence authorizing channel change and factor replacement,
+  inspect linked sessions, and verify account owner feedback.
 ~~~
 
-Mô tả này hữu ích hơn một nhãn “high risk” không có điều kiện, vì người điều tra biết dữ kiện nào đã có và việc kiểm tra tiếp theo sẽ giải quyết điều gì.
+This description is more useful than an unqualified "high risk" label because responders know what facts are established and what the next check will resolve.
 
-## 11. Tình huống xuyên suốt: một chuỗi nghi ngờ chiếm quyền
+## 11. End-to-end scenario: a suspected takeover sequence
 
-Các mốc dưới đây là dữ liệu giả lập theo UTC, không phải sự cố thật:
+The timestamps below are synthetic data in UTC, not a real incident:
 
-| Thời điểm | Dữ kiện đã quan sát | Nhận định lúc đó |
+| Time | Observed facts | Assessment at that time |
 |---|---|---|
-| 10:00 | Địa chỉ recovery của A được thay bởi một session hiện có | Thay đổi quyền kiểm soát cần theo dõi |
-| 10:04 | Bằng chứng từ kênh vừa thêm được chấp nhận cho một hồ sơ mới | Cần kiểm tra kênh mới có được dùng cho nhánh này theo policy không |
-| 10:06 | Password mutation đã commit | Recovery có tác động thật, chưa biết actor có hợp lệ không |
-| 10:08 | Factor mới được đăng ký và một factor cũ bị xóa | Mức tác động tăng; có khả năng thay đường kiểm soát |
-| 10:09 | Phiên sau recovery tạo một API key | Cần xét quyền và liên kết phiên |
-| 10:12 | Có phản đối được xác minh bằng một credential độc lập còn đáng tin | Tăng độ tin cậy về recovery trái phép, mở điều tra theo policy |
+| 10:00 | Recovery address of A is changed by an existing session | Control change requiring monitoring |
+| 10:04 | Evidence from the newly added channel is accepted for a new case | Check whether policy permits the new channel for this branch |
+| 10:06 | Password mutation committed | Recovery had a real effect; actor legitimacy unknown |
+| 10:08 | New factor enrolled and an old factor deleted | Impact increases; potential control path replacement |
+| 10:09 | Post-recovery session creates an API key | Review permissions and session linkage |
+| 10:12 | Dispute verified using a still-trusted independent credential | Increases confidence of unauthorized recovery; open investigation per policy |
 
-Tại 10:09, detector có thể tạo một finding hành vi với mức ưu tiên phù hợp. Nó không cần chờ một chuỗi thất bại hay lưu lượng lớn mới phát hiện.
+At 10:09, the detector can emit a behavioral finding with appropriate priority. It does not need to wait for a series of failures or high traffic to detect this.
 
-Tại 10:12, phản đối đã được xác minh cung cấp bằng chứng mới. Nhóm điều tra vẫn cần xác định session nào đổi kênh, bằng chứng nào cho phép thay factor, API key có thuộc cùng actor và quyền nào còn tồn tại.
+At 10:12, the verified dispute provides new evidence. Investigators still need to determine which session changed the channel, which evidence authorized the factor replacement, whether the API key belongs to the same actor, and what privileges remain.
 
-Nếu event 10:00 đến collector lúc 10:11, finding có thể được bổ sung khi event đó tới. Hệ thống cần giữ sự khác biệt giữa “không thấy thay đổi kênh trước đó” và “đã xác minh không có thay đổi kênh”.
+If the 10:00 event reaches the collector at 10:11, the finding can be updated when that event arrives. The system must preserve the distinction between "no prior channel change observed" and "verified no channel change occurred."
 
-### 11.1. Điều gì không được suy ra?
+### 11.1. What must not be inferred?
 
-Không suy ra địa chỉ recovery cũ chắc chắn còn an toàn. Nó có thể đã bị thay vì bị chiếm hoặc mất quyền truy cập. Không suy ra mọi credential mới đều độc hại nếu chưa kiểm tra quá trình cấp quyền.
+Do not infer that the old recovery address is definitely still safe. It might have been changed because it was compromised or access was lost. Do not infer that every new credential is malicious without inspecting the authorization process.
 
-Không suy ra API key đã được sử dụng để lấy dữ liệu chỉ vì nó được tạo. Muốn đánh giá tác động đó, cần event sử dụng key và tài nguyên đã được truy cập.
+Do not infer that the API key was used to exfiltrate data merely because it was created. Assessing that impact requires key usage events and accessed resources.
 
-Không suy ra reset thêm một lần password là đủ loại bỏ quyền còn lại. Cần kiểm tra session, factor, recovery grant và các credential liên quan theo phạm vi điều tra.
+Do not infer that resetting the password once more suffices to eliminate remaining privileges. Sessions, factors, recovery grants, and related credentials must be inspected according to the investigation scope.
 
-## 12. Triage: từ finding tới giả thuyết có thể kiểm chứng
+## 12. Triage: from finding to testable hypotheses
 
-### 12.1. Năm câu hỏi đầu tiên
+### 12.1. The first five questions
 
-1. Có thay đổi nào thực sự đã commit, hay mới chỉ có request?
-2. Bằng chứng và policy nào đã cho phép thay đổi đó?
-3. Actor, account, tenant, transaction và grant có khớp không?
-4. Quyền mới đã được sử dụng ở đâu, và quyền cũ còn hoạt động không?
-5. Dữ liệu nào còn thiếu hoặc chưa đủ tin cậy để kết luận?
+1. Did any change actually commit, or were there only requests?
+2. Which evidence and policy authorized that change?
+3. Do actor, account, tenant, transaction, and grant match?
+4. Where were new privileges used, and do old privileges still work?
+5. Which data is missing or insufficiently reliable to conclude?
 
-Triage nên bắt đầu từ mutation hoặc quyết định cấp quyền đáng tin cậy, rồi lần ngược tới bằng chứng và lần xuôi tới session. Chỉ bắt đầu từ một IP có thể dẫn tới gộp nhầm nhiều người và bỏ sót chuỗi đổi nguồn.
+Triage should start from a trustworthy mutation or authorization decision, then trace backward to evidence and forward to sessions. Starting solely from an IP can lead to conflating multiple people and missing source-switching chains.
 
-### 12.2. Tách tác động, độ tin cậy và phạm vi
+### 12.2. Separating impact, confidence, and scope
 
-Ba chiều này không đồng nghĩa:
+These three dimensions are not synonymous:
 
-- Tác động: thay password, thay factor, tạo credential lâu dài hoặc sử dụng quyền nhạy cảm.
-- Độ tin cậy: nguồn dữ liệu, bất biến được xác nhận, bằng chứng độc lập, phản hồi đã được xác minh.
-- Phạm vi: một giao dịch, một account, một tenant hay nhiều account dùng chung thành phần lỗi.
+- Impact: password change, factor change, long-lived credential creation, or sensitive privilege usage.
+- Confidence: data source, confirmed invariants, independent evidence, verified feedback.
+- Scope: one transaction, one account, one tenant, or many accounts sharing a faulty component.
 
-Một sự kiện có thể tác động lớn nhưng độ tin cậy còn thấp. Một vi phạm bất biến được xác nhận có thể chưa thấy account nào bị sử dụng trái phép, nhưng vẫn cần ưu tiên vì nó chỉ ra đường kiểm soát bị phá.
+An event can have high impact yet low confidence. A confirmed invariant violation might not yet show any account being abused, but still needs priority because it indicates a broken control path.
 
-Nếu nhiều finding trỏ tới cùng phiên bản service, provider hoặc policy mới triển khai, hãy kiểm tra khả năng sự cố hệ thống thay vì tạo hàng nghìn hồ sơ riêng lẻ không liên kết. Giữ được cả tổng hợp theo sự cố và bằng chứng theo từng account.
+If many findings point to the same newly deployed service version, provider, or policy, check for a systemic incident rather than creating thousands of unlinked individual tickets. Preserve both incident-level aggregation and per-account evidence.
 
-### 12.3. Hồ sơ bàn giao tối thiểu
+### 12.3. Minimum handoff dossier
 
 ~~~yaml
 findingId: recovery-finding-example
@@ -576,206 +576,206 @@ nextChecks:
   - validate-user-dispute-through-independent-evidence
 ~~~
 
-Đây là mẫu hồ sơ phát hiện. Trong hệ thống thật, các giá trị classification nên thuộc taxonomy được nhóm vận hành thống nhất. Không dùng cùng một trường severity để vừa biểu diễn mức nguy hại vừa biểu diễn sự chắc chắn.
+This is a sample detection dossier. In a real system, classification values should belong to a taxonomy agreed upon by operations. Do not use the same `severity` field to represent both harm level and certainty.
 
-### 12.4. Bàn giao cho containment mà không làm mất bằng chứng
+### 12.4. Handing off for containment without losing evidence
 
-Detector nên chỉ ra các grant, credential và session có liên quan cùng độ tin cậy của từng liên kết. Chính sách phản ứng quyết định hành động nào được tự động hóa và hành động nào cần người xử lý.
+The detector should identify relevant grants, credentials, and sessions along with the confidence of each link. Response policy determines which actions are automated and which require human handling.
 
-Những hành động có thể được xem xét trong một playbook đã phê duyệt gồm hạn chế riêng giao dịch nghi ngờ, yêu cầu bằng chứng bổ sung, thu hồi quyền liên quan hoặc xác minh lại chủ tài khoản. Không khóa toàn bộ account chỉ vì người ngoài gửi nhiều request reset; chính tín hiệu dễ tạo đó có thể bị dùng để gây từ chối dịch vụ.
+Actions that may be considered in an approved playbook include restricting only the suspected transaction, requiring additional evidence, revoking relevant privileges, or re-verifying the account owner. Do not lock an entire account simply because an outsider sent many reset requests; that easily generated signal can be weaponized to cause denial of service.
 
-Trước và sau một hành động, giữ reference tới dữ liệu bền vững và kết quả thực thi phù hợp. Ví dụ, “đã yêu cầu revoke” khác với “resource đã chặn session liên quan”. Việc xử lý cũng nên tạo event để quá trình phát hiện có thể theo dõi hiệu quả và những quyền còn sót.
+Before and after an action, preserve references to durable data and appropriate execution outcomes. For example, "revoke requested" differs from "resource blocked the linked session." Response actions should also emit events so detection can track effectiveness and remaining privileges.
 
-[NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) đặt hoạt động ứng phó sự cố trong quản lý rủi ro an ninh mạng, với mục tiêu cải thiện phát hiện, phản ứng và phục hồi. Các mẫu finding và bước triage trong bài là đề xuất thiết kế cho recovery, không phải biểu mẫu bắt buộc của tài liệu NIST.
+[NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) situates incident response within cybersecurity risk management, aiming to improve detection, response, and recovery. The finding templates and triage steps in this lesson are design proposals for recovery, not mandatory forms from the NIST publication.
 
-## 13. Đo chất lượng phát hiện
+## 13. Measuring detection quality
 
-### 13.1. Đo thời gian ở đúng điểm
+### 13.1. Measuring time at the right points
 
-Có thể tách các khoảng thời gian:
+Intervals can be separated:
 
 ~~~text
-Độ trễ nguồn:
+Source latency:
   ingestedAt - occurredAt
 
-Độ trễ xử lý:
-  findingCreatedAt - thời điểm đã nhận đủ bằng chứng cần thiết
+Processing latency:
+  findingCreatedAt - time all required evidence was received
 
-Độ trễ phản hồi:
+Response latency:
   triageStartedAt - findingCreatedAt
 
-Độ trễ có hiệu lực:
+Time to take effect:
   containmentEffectiveAt - containmentRequestedAt
 ~~~
 
-Các phép trừ liên quan clock khác nguồn chỉ có ý nghĩa khi biết độ lệch và chất lượng đồng bộ. Nếu chưa biết thời điểm compromise thực sự bắt đầu, không đặt nhãn “thời gian phát hiện từ lúc bị chiếm” cho một con số chỉ đo từ event đầu tiên mà detector nhìn thấy.
+Subtractions involving clocks from different sources are only meaningful when clock skew and synchronization quality are known. If the actual start time of a compromise is unknown, do not label a figure measured merely from the first event seen by the detector as "time to detect from compromise."
 
-Dùng phân bố theo nhóm sự cố, không chỉ giá trị trung bình. Một số event đến rất muộn có thể là phần nguy hiểm nhất nhưng bị trung bình che khuất.
+Use distributions by incident group rather than averages alone. A few very late events may be the most dangerous part yet be hidden by an average.
 
-### 13.2. Precision và recall cần mẫu chuẩn phù hợp
+### 13.2. Precision and recall need appropriate ground truth
 
-Precision trên các finding đã phân loại có thể được mô tả:
+Precision on triaged findings can be described as:
 
 ~~~text
-Số finding được xác nhận đúng trong tập đã đánh giá
---------------------------------------------------
-Tổng số finding đã được đánh giá trong tập đó
+Number of findings confirmed true in the evaluated set
+------------------------------------------------------
+Total number of evaluated findings in that set
 ~~~
 
-Cần định nghĩa “đúng” là abuse, vi phạm bất biến hay compromise đã xác minh. Một finding đúng về vi phạm policy chưa chắc là một vụ chiếm tài khoản.
+"True" must be defined as abuse, invariant violation, or confirmed compromise. A true finding of a policy violation is not necessarily an account takeover.
 
-Mẫu chỉ gồm finding người điều tra chọn xem có thể bị thiên lệch. Các finding chưa có kết luận phải được báo riêng; không coi chúng là đúng hoặc sai chỉ để làm đẹp tỷ lệ.
+Samples consisting only of findings investigators chose to inspect can be biased. Inconclusive findings must be reported separately; do not treat them as true or false just to make ratios look better.
 
-Recall cần biết những tình huống đáng lẽ phải được phát hiện. Với hệ thống thật, nhiều sự cố có thể chưa được biết đến, nên recall toàn cục thường không đo được trực tiếp. Có thể đo trên tập scenario giả lập đã gắn nhãn và trên những sự cố đã xác nhận, đồng thời nêu rõ giới hạn của tập đó.
+Recall requires knowing which situations should have been detected. In real systems, many incidents may remain unknown, so global recall usually cannot be measured directly. It can be measured on labeled synthetic scenario sets and confirmed incidents, while stating the limitations of those sets.
 
-### 13.3. Coverage và chất lượng dữ liệu
+### 13.3. Coverage and data quality
 
-Các chỉ số hữu ích khác:
+Other useful metrics:
 
-| Chỉ số | Giúp trả lời |
+| Metric | Helps answer |
 |---|---|
-| Tỷ lệ mutation có event tương ứng theo nguồn authority | Có bỏ sót tác động đã commit không? |
-| Tỷ lệ event thiếu tenant/account/transaction cần thiết | Luật có tương quan được đúng scope không? |
-| Collector lag và số event bị từ chối schema | Có điểm mù hoặc thay đổi schema không? |
-| Số finding trùng trên cùng mutation hoặc sự cố | Người xử lý có bị ngập cảnh báo không? |
-| Tỷ lệ case có đủ bằng chứng để kết luận | Event có hữu ích cho điều tra không? |
-| Số phản ứng gây gián đoạn cho recovery hợp lệ | Cách dùng detector có gây mất quyền truy cập không? |
-| Tỷ lệ scenario đã gắn nhãn được phát hiện | Các đường đe dọa được mô hình hóa có coverage ra sao? |
+| Ratio of mutations with corresponding events per authority | Are committed effects being missed? |
+| Ratio of events missing required tenant/account/transaction | Can rules correlate to the right scope? |
+| Collector lag and schema-rejected event count | Are there blind spots or schema changes? |
+| Duplicate finding count on the same mutation or incident | Are responders being flooded with alerts? |
+| Ratio of cases with sufficient evidence to conclude | Are events useful for investigation? |
+| Number of responses disrupting legitimate recovery | Is detector usage causing loss of access? |
+| Ratio of labeled scenarios detected | What is the coverage of modeled threat paths? |
 
-Một lượng cảnh báo giảm mạnh có thể do luật tốt hơn, nhưng cũng có thể do nguồn event đã dừng. Luôn xem chỉ số phát hiện cùng chất lượng và độ bao phủ dữ liệu.
+A sharp drop in alert volume might reflect better rules, or it might mean the event source stopped. Always review detection metrics alongside data quality and coverage.
 
-## 14. Kiểm chứng detector bằng các kịch bản có đối chứng
+## 14. Verifying the detector with controlled scenarios
 
-### 14.1. Ma trận dữ liệu giả lập
+### 14.1. Synthetic data matrix
 
-| Scenario | Đầu vào quan trọng | Kết quả mong đợi |
+| Scenario | Key input | Expected outcome |
 |---|---|---|
-| Người dùng đổi điện thoại hợp lệ | Bằng chứng độc lập đạt policy, factor thay đúng scope | Không kết luận compromise; có thể vẫn có event và nhận định phù hợp |
-| Gửi nhiều request nhưng không có mutation | Request dày, bằng chứng không được chấp nhận | Phân loại abuse, không báo recovery đã thành công |
-| Broker giao cùng event nhiều lần | Cùng mutationRef | Không tăng số tác động độc lập |
-| Hai eventId khác nhau cho cùng mutation | Event hợp lệ cùng businessMutationRef | Không báo hai mutation |
-| Một grant một lần tạo hai mutation | Hai mutationRef độc lập đã commit | Finding vi phạm sau khi đối chiếu cardinality |
-| Mutation ở cuối và đầu hai cửa sổ liên tiếp | Cùng grant, dữ liệu sát ranh giới | Không bỏ sót vì chia cửa sổ |
-| Phê duyệt đến collector muộn | Thứ tự authority chứng minh phê duyệt hợp lệ trước commit | Không kết luận bỏ bước chỉ từ thứ tự nhận |
-| Grant sai tenant vẫn có mutation | Binding authority không khớp target | Finding scope mismatch với bằng chứng rõ |
-| Chuỗi thay kênh–recovery–factor | Các thay đổi liên kết, chưa có xác nhận chủ tài khoản | Finding nghi ngờ, không tự gắn nhãn đã xác minh |
-| Có phản đối được xác minh độc lập | Phản đối liên kết giao dịch đáng ngờ | Cập nhật mức tin cậy và hồ sơ triage |
-| Một nguồn event bị ngắt | Thiếu telemetry có bằng chứng từ monitor | Cảnh báo độ bao phủ; không báo “không có sự cố” |
-| Account cùng ID ở hai tenant | Event thuộc hai scope khác nhau | Không gộp thành một account hoặc grant |
+| User legitimately changes phone | Independent evidence meets policy, factor replaced in right scope | Do not conclude compromise; appropriate events and assessments may still exist |
+| Many requests sent without mutation | High request rate, evidence rejected | Classify as abuse; do not report recovery succeeded |
+| Broker delivers same event multiple times | Same `mutationRef` | Do not increase independent effect count |
+| Two different `eventId` values for same mutation | Valid events with same `businessMutationRef` | Do not report two mutations |
+| One single-use grant creates two mutations | Two independent committed `mutationRef` values | Violation finding after cardinality reconciliation |
+| Mutations at end and start of consecutive windows | Same grant, boundary-adjacent data | Not missed due to window splitting |
+| Approval arrives late at collector | Authority order proves valid approval before commit | Do not conclude skipped step purely from ingestion order |
+| Wrong-tenant grant still produces mutation | Authority binding mismatches target | Scope mismatch finding with clear evidence |
+| Channel-change–recovery–factor sequence | Linked changes, no owner confirmation yet | Suspicion finding; do not auto-label as verified |
+| Independently verified dispute | Dispute linked to suspicious transaction | Update confidence level and triage dossier |
+| One event source disconnected | Telemetry gap evidenced by monitor | Coverage alert; do not report "no incidents" |
+| Accounts with same ID in two tenants | Events belonging to two different scopes | Do not merge into one account or grant |
 
-Với luật có phản ứng tự động, cần test riêng quyết định policy và hiệu lực hành động. Detector tìm được finding không chứng minh session đã bị thu hồi hoặc credential nghi ngờ đã bị vô hiệu.
+For rules with automated responses, test policy decisions and action effectiveness separately. The detector producing a finding does not prove the session was revoked or the suspected credential was invalidated.
 
-### 14.2. Shadow mode và replay lịch sử
+### 14.2. Shadow mode and historical replay
 
-Trước khi dùng luật mới để kích hoạt phản ứng, có thể chạy ở chế độ chỉ tạo finding trên dữ liệu đã được phép sử dụng. So sánh với hồ sơ điều tra, scenario giả lập và hành vi recovery hợp lệ.
+Before using a new rule to trigger responses, it can be run in finding-only mode on authorized data. Compare against investigation records, synthetic scenarios, and legitimate recovery behavior.
 
-Replay dữ liệu lịch sử cần giữ thông tin policy có hiệu lực lúc đó. Nếu dùng policy hiện tại để phán xét mọi grant cũ, detector có thể tạo các vi phạm giả.
+Replaying historical data must preserve the policy information effective at that time. Judging all old grants using current policy can cause the detector to emit false violations.
 
-Cũng cần phân biệt event-time replay với việc nhận lại event cũ trong production. Một finding được tính lại không được vô tình kích hoạt lại hành động containment của một sự cố đã đóng.
+Also distinguish event-time replay from receiving old events again in production. A recomputed finding must not accidentally re-trigger containment actions for an already closed incident.
 
-### 14.3. Kiểm tra parser, deduplication và đường hiển thị
+### 14.3. Testing parsers, deduplication, and display paths
 
-Ngoài logic luật, tạo case cho:
+Beyond rule logic, create test cases for:
 
-- Event thiếu trường bắt buộc hoặc schema version chưa hỗ trợ.
-- Reference rỗng, tenant không hợp lệ và nguồn không được xác minh.
-- Event rất muộn, timestamp nằm ngoài phạm vi cho phép hoặc clock lệch.
-- Nội dung do client nhập có ký tự điều khiển.
-- Cùng finding được tính lại sau khi worker restart.
-- Actor hỗ trợ hoặc dịch vụ được xem là “tin cậy” nhưng tạo thao tác ngoài quyền.
+- Events missing required fields or with unsupported schema versions.
+- Null references, invalid tenants, and unverified sources.
+- Very late events, out-of-range timestamps, or skewed clocks.
+- Client-supplied content containing control characters.
+- Recomputing the same finding after a worker restart.
+- A support actor or "trusted" service performing out-of-authority operations.
 
-Dữ liệu lỗi cần có đường quarantine hoặc trạng thái chất lượng rõ ràng; không âm thầm bỏ qua rồi báo detector hoạt động đầy đủ. Cơ chế này cũng cần giới hạn tài nguyên để dữ liệu lỗi không làm tê liệt pipeline.
+Malformed data needs a clear quarantine path or quality status; do not silently drop it and report the detector as fully operational. This mechanism also needs resource limits so malformed data cannot paralyze the pipeline.
 
-### 14.4. Mutation kiểm thử cho luật
+### 14.4. Mutation testing for rules
 
-Một cách kiểm tra độ nhạy là sửa dữ liệu giả lập có chủ đích:
+One way to check sensitivity is to deliberately alter synthetic data:
 
-- Bỏ tenant khỏi khóa gom nhóm để xem test có bắt gộp nhầm không.
-- Đổi COUNT DISTINCT mutation thành COUNT event để xem duplicate có tạo cảnh báo giả không.
-- Bỏ policy cardinality để xem grant nhiều tác động hợp lệ bị báo sai không.
-- Chỉ nhìn cửa sổ hiện tại để xem case sát ranh giới có bị bỏ sót không.
-- Xóa nhãn dữ liệu thiếu để xem hệ thống có kết luận quá mức không.
+- Remove `tenant` from the grouping key to see if tests catch improper merging.
+- Change `COUNT DISTINCT` mutations to `COUNT` events to see if duplicates cause false alerts.
+- Remove policy cardinality to see if legitimate multi-effect grants are misreported.
+- Inspect only the current window to see if boundary cases are missed.
+- Remove missing-data labels to see if the system over-concludes.
 
-Những thay đổi này chỉ phục vụ kiểm thử trong môi trường kiểm soát. Chúng giúp chứng minh suite bảo vệ đúng những giả định quan trọng của detector.
+These modifications are strictly for testing in controlled environments. They help prove the suite protects the detector's key assumptions.
 
-## 15. Những lỗi thiết kế cần tránh
+## 15. Design mistakes to avoid
 
-### 15.1. Chỉ phát hiện thất bại
+### 15.1. Detecting only failures
 
-Người có bằng chứng bị lộ có thể thành công ngay lần đầu. Cần quan sát mutation, factor, kênh recovery và session sau thành công, thay vì chỉ đếm code sai.
+Someone holding exposed evidence can succeed on the first try. Monitor mutations, factors, recovery channels, and post-success sessions rather than counting only wrong codes.
 
-### 15.2. Đồng nhất HTTP success với nghiệp vụ success
+### 15.2. Equating HTTP success with business success
 
-API khởi tạo có thể trả phản hồi công khai giống nhau cho account có và không có. Chỉ event authority hoặc trạng thái bền vững mới cho biết có grant hoặc mutation thực sự.
+An initiation API may return the same public response whether an account exists or not. Only authority events or durable state reveal whether an actual grant or mutation occurred.
 
-### 15.3. Coi ngữ cảnh lạ là kết luận
+### 15.3. Treating unfamiliar context as conclusive
 
-Người mất thiết bị thường dùng thiết bị mới, mạng mới và có thể đang ở nơi khác. Đây chính là những người mà recovery cần phục vụ. Ngữ cảnh lạ chỉ là một phần của lập luận.
+Users who lost their device often use a new device, a new network, and may be in a different location. These are precisely the users recovery must serve. Unfamiliar context is only one part of the argument.
 
-### 15.4. Coi không có log là không có hành động
+### 15.4. Treating absent logs as absent actions
 
-Thiếu log có thể do pipeline, sampling, schema lỗi hoặc nguồn chưa instrument. Một kết luận về việc bước bắt buộc bị bỏ qua cần nguồn dữ liệu và điều kiện đầy đủ.
+Missing logs can result from pipeline issues, sampling, schema errors, or uninstrumented sources. Concluding that a mandatory step was skipped requires complete data sources and conditions.
 
-Đối với event bảo mật trọng yếu, chiến lược sampling phải phù hợp mục tiêu phát hiện. Nếu mutation chỉ được lấy mẫu một phần, không thể dùng số event nhận được làm tổng tác động chắc chắn.
+For critical security events, sampling strategies must match detection goals. If mutations are only partially sampled, received event counts cannot be used as a definitive total impact.
 
-### 15.5. Cho phép ngoại lệ che mọi vi phạm
+### 15.5. Letting exceptions mask every violation
 
-Một allowlist cho IP công ty hoặc tài khoản hỗ trợ không nên loại bỏ kiểm tra scope, purpose và cardinality. Session nội bộ cũng có thể bị chiếm hoặc bị dùng sai.
+An allowlist for corporate IPs or support accounts should not bypass scope, purpose, and cardinality checks. Internal sessions can also be compromised or misused.
 
-### 15.6. Dùng cảnh báo để tự động tạo thêm recovery
+### 15.6. Using alerts to automatically trigger more recoveries
 
-Không gửi hàng loạt liên kết reset mới chỉ vì có một tín hiệu dễ kích hoạt. Điều đó có thể làm người dùng bị quấy rối, tăng số quyền đang lưu hành hoặc làm khó điều tra. Phản ứng cần phù hợp chính sách và dựa trên bằng chứng đủ mạnh cho hành động đã chọn.
+Do not send bulk new reset links merely because an easily triggered signal fires. That can harass users, increase outstanding privileges, or complicate investigation. Responses must fit policy and rely on evidence strong enough for the chosen action.
 
-## 16. Bài tập vận dụng
+## 16. Practice exercises
 
-### Bài tập 1: Hai event hay hai thay đổi?
+### Exercise 1: Two events or two changes?
 
-Collector nhận ba eventId khác nhau với cùng tenant, grant và businessMutationRef. Luật hiện tại cảnh báo grant được dùng ba lần.
+The collector receives three different `eventId` values with the same tenant, grant, and `businessMutationRef`. The current rule alerts that the grant was used three times.
 
-Hãy xác định thông tin còn thiếu và sửa oracle.
+Identify the missing information and fix the oracle.
 
-Gợi ý đáp án: eventId khác nhau chưa chứng minh ba tác động. Cần đối chiếu businessMutationRef với authority, kiểm tra cardinality của grant và đếm mutation độc lập. Transport retry hoặc nhiều biểu diễn cùng một mutation không được tính thành lần tiêu thụ mới.
+Answer hint: different `eventId` values do not prove three effects. Cross-check `businessMutationRef` against the authority, verify the grant's cardinality, and count independent mutations. Transport retries or multiple representations of the same mutation must not be counted as new consumptions.
 
-### Bài tập 2: Phê duyệt đến muộn
+### Exercise 2: Late approval
 
-Event thay factor tới lúc 11:00, event phê duyệt tới lúc 11:03. Timestamp và version từ authority chứng minh phê duyệt có hiệu lực trước thay factor.
+A factor change event arrives at 11:00, and an approval event arrives at 11:03. Authority timestamps and versions prove the approval took effect before the factor change.
 
-Luật “không thấy phê duyệt khi nhận event thay factor” nên kết luận thế nào?
+What should the rule "no approval seen when factor change event received" conclude?
 
-Gợi ý đáp án: ở thời điểm dữ liệu thiếu, tạo nhận định có giới hạn hoặc chờ theo chính sách dữ liệu muộn; khi bằng chứng tới, cập nhật finding với lý do. Không dùng ingestion order để khẳng định đã bỏ bước phê duyệt.
+Answer hint: while data is missing, emit a qualified assessment or wait per late-data policy; when evidence arrives, update the finding with the reason. Do not use ingestion order to assert that the approval step was bypassed.
 
-### Bài tập 3: Mạng mới sau khi mất điện thoại
+### Exercise 3: New network after losing a phone
 
-Người dùng mất điện thoại, dùng laptop mới để khôi phục bằng bằng chứng độc lập đã cấp trước, rồi đăng ký factor mới. Không có bất biến bị phá.
+A user loses their phone, uses a new laptop to recover with previously issued independent evidence, and enrolls a new factor. No invariant is broken.
 
-Hãy giải thích vì sao rule “thiết bị mới + recovery = compromise” có chất lượng thấp.
+Explain why the rule "new device + recovery = compromise" is low quality.
 
-Gợi ý đáp án: ngữ cảnh mới phù hợp chính use case recovery. Cần xem điều kiện bằng chứng, liên kết giao dịch, tác động sau đó và dữ kiện độc lập. Rule chỉ từ ngữ cảnh có thể tạo gián đoạn cho người dùng hợp lệ mà vẫn bỏ lọt actor dùng session hoặc thiết bị quen thuộc.
+Answer hint: new context matches the exact recovery use case. One must examine evidence conditions, transaction links, subsequent effects, and independent facts. Context-only rules can disrupt legitimate users while still missing actors using a familiar session or device.
 
-### Bài tập 4: Không có cảnh báo trong một giờ
+### Exercise 4: No alerts for one hour
 
-Dashboard không có finding. Đồng thời, credential service báo có mutation nhưng collector không nhận event từ service đó.
+The dashboard shows zero findings. Meanwhile, the credential service reports mutations, but the collector is receiving no events from that service.
 
-Hãy mô tả kết luận phù hợp.
+Describe the appropriate conclusion.
 
-Gợi ý đáp án: có khoảng mù telemetry; không đủ dữ liệu kết luận không có recovery compromise. Cần xử lý chất lượng dữ liệu, đối chiếu nguồn authority và xem xét replay phần bị thiếu theo quy trình.
+Answer hint: there is a telemetry blind spot; insufficient data to conclude there is no recovery compromise. Address data quality, reconcile against the authority source, and consider replaying the missing segment per procedure.
 
-### Bài tập 5: Grant một lần, hai cửa sổ
+### Exercise 5: Single-use grant, two windows
 
-Mutation đầu nằm trước ranh giới cửa sổ một giây; mutation thứ hai nằm sau ranh giới một giây. Hai mutation dùng cùng grant một lần, nhưng hai truy vấn rời nhau đều chỉ thấy một mutation.
+The first mutation falls one second before a window boundary; the second mutation falls one second after the boundary. Both mutations use the same single-use grant, yet two disjoint queries each see only one mutation.
 
-Hãy đề xuất cách tránh bỏ sót.
+Propose how to avoid missing this.
 
-Gợi ý đáp án: giữ trạng thái theo grant đủ vòng đời và độ trễ cho phép, hoặc truy vấn chồng lấn có cơ chế deduplicate finding cùng đối chiếu dữ liệu authority. Không chỉ tăng ngẫu nhiên cửa sổ nếu vẫn giữ các đoạn hoàn toàn rời nhau.
+Answer hint: retain per-grant state for the full lifecycle and allowed latency, or use overlapping queries with finding deduplication and authority data reconciliation. Do not merely enlarge the window arbitrarily if segments remain completely disjoint.
 
-## 17. Điều kiện để một cảnh báo có giá trị điều tra
+## 17. Conditions for an alert to have investigative value
 
-Một finding tốt cho biết điều gì đã commit, bằng chứng nào liên quan, luật và policy nào được áp dụng, scope nào bị tác động và dữ liệu nào còn thiếu. Nó cho phép người xử lý kiểm chứng kết luận thay vì chỉ tin một điểm rủi ro.
+A good finding states what committed, which evidence is involved, which rule and policy applied, which scope was affected, and which data is missing. It lets responders verify the conclusion rather than just trusting a risk score.
 
-Khả năng phát hiện recovery compromise mạnh nhất khi hệ thống vừa bảo vệ được các bất biến trong đường cấp quyền, vừa quan sát được diễn biến trước và sau recovery. Những sai phạm chắc chắn cần được phân biệt với chuỗi đáng ngờ; cả hai đều cần dữ liệu đúng scope, xử lý trùng và thời gian đúng, cùng một đường triage không làm người dùng hợp lệ mất quyền truy cập ngoài dự kiến.
+Recovery compromise detection is strongest when the system both enforces invariants on the authorization path and observes sequences before and after recovery. Definite violations must be distinguished from suspicious sequences; both require properly scoped data, accurate deduplication and timing, and a triage path that does not unexpectedly lock out legitimate users.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): thiết kế log ứng dụng, ngữ cảnh sự kiện, dữ liệu cần tránh ghi và bảo vệ pipeline.
-- [OWASP Forgot Password Cheat Sheet — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise): xem xét session, factor và thông tin recovery khi nghi ngờ tài khoản bị chiếm.
-- [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final): bối cảnh quản lý rủi ro cho hoạt động phát hiện, phản ứng và phục hồi sự cố.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): application log design, event context, data to avoid logging, and pipeline protection.
+- [OWASP Forgot Password Cheat Sheet — Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise): reviewing sessions, factors, and recovery information when account compromise is suspected.
+- [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final): risk management context for incident detection, response, and recovery.

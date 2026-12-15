@@ -1,143 +1,143 @@
-# Điểm lưu trữ
+# Data Storage Locations
 
-## 1. Mục tiêu của bản đồ điểm lưu trữ
+## 1. Purpose of the Storage Location Map
 
-Một hệ thống có thể chỉ khai báo một cơ sở dữ liệu chính nhưng lại giữ cùng thông tin ở nhiều nơi: cache, file export, log ứng dụng, hàng đợi lỗi, kho phân tích, bản sao phục hồi và môi trường kiểm thử. Nếu chỉ bảo vệ cơ sở dữ liệu chính, dữ liệu nhạy cảm vẫn có thể bị lộ qua các bản sao hoặc điểm lưu không được kiểm kê.
+A system may declare only one primary database while keeping the same information in multiple places: caches, exported files, application logs, dead-letter queues, analytics warehouses, recovery copies, and test environments. If only the primary database is protected, sensitive data can still be exposed through uninventoried copies or storage points.
 
-**Điểm lưu trữ (storage location/storage point)** trong **data map** là một vị trí logic hoặc vật lý mà dữ liệu **được ghi và có thể còn tồn tại trong một khoảng thời gian**, kèm thông tin về hệ thống quản lý, quyền truy cập, bản sao, mục đích và quy tắc vòng đời. Một điểm có thể là bảng trong database, bucket object storage, topic có lưu message, chỉ mục tìm kiếm, thư mục tạm, log tập trung, thiết bị người dùng hay kho dữ liệu của đối tác.
+A **storage location (storage point)** in a **data map** is a logical or physical location where data **is written and may remain for a period of time**, accompanied by information about the managing system, access permissions, copies, purpose, and lifecycle rules. A location can be a database table, object storage bucket, topic retaining messages, search index, temporary directory, centralized log store, user device, or partner data store.
 
-Đây là bài **“Điểm lưu trữ”** thuộc chương **Data map** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mục tiêu của module là xây dựng chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ, đến masking, giới hạn thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. Bản đồ điểm lưu trữ là công cụ thực thi các quyết định đó trên các hệ thống thật.
+This is the **"Data Storage Locations"** lesson in the **Data map** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module's goal is to build data classification and minimization policies from inventorying, sensitivity labeling, and defining purposes and sharing scope, to masking, collection limits, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle. The storage location map is the tool for enforcing those decisions on real systems.
 
-Sau khi học, bạn có thể:
+After studying, you can:
 
-1. Phân biệt **tài sản dữ liệu**, **điểm lưu trữ**, **luồng truyền**, **bản sao** và **nguồn dữ liệu chuẩn (system of record)**.
-2. Nhận diện các điểm lưu ít được chú ý ngoài database, bao gồm log, queue, cache, backup, kho BI và thiết bị đầu cuối.
-3. Ghi metadata cần thiết để tìm nơi chứa một loại dữ liệu nhạy cảm, xác định người chịu trách nhiệm và kiểm tra mục đích sử dụng.
-4. Vẽ sơ đồ data map thể hiện nguồn, điểm nhận, bản sao và nhánh lưu trữ có thời hạn.
-5. Liên kết mỗi điểm với nhãn phân loại, quyền truy cập, phạm vi chia sẻ, retention và quy trình xóa hoặc khử nhận dạng.
-6. Đối chiếu bản đồ với cấu hình, tài nguyên và hoạt động thực tế để tìm **điểm lưu chưa được quản lý**.
+1. Distinguish **data asset**, **storage location**, **transmission flow**, **copy**, and **system of record**.
+2. Identify overlooked storage points beyond databases, including logs, queues, caches, backups, BI warehouses, and endpoints.
+3. Record metadata needed to locate where a sensitive data type resides, identify accountable parties, and verify usage purpose.
+4. Draw a data map diagram showing sources, receiving points, copies, and time-bounded storage branches.
+5. Link each point to classification labels, access permissions, sharing scope, retention, and deletion or de-identification processes.
+6. Reconcile the map against actual configurations, resources, and operations to find **unmanaged storage locations**.
 
-## 2. Xác định đúng đối tượng cần lập bản đồ
+## 2. Identifying the Right Objects to Map
 
-Các thuật ngữ có liên quan nhưng không đồng nghĩa:
+Related terms that are not synonymous:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Tài sản dữ liệu (data asset)** | Dữ liệu có giá trị/ngữ nghĩa nghiệp vụ nào? | Thông tin liên hệ người nhận, lịch sử đơn hàng |
-| **Nguồn dữ liệu chuẩn (system of record)** | Nơi nào được phép tạo và cập nhật giá trị có thẩm quyền? | Order Service quản lý địa chỉ giao của đơn |
-| **Điểm lưu trữ** | Dữ liệu thực sự còn nằm tại đâu? | Bảng orders, Redis cache, log store, object bucket |
-| **Luồng dữ liệu** | Dữ liệu di chuyển từ đâu đến đâu, vì mục đích gì? | API giao nhận gửi địa chỉ tới đối tác vận chuyển |
-| **Bản sao (replica/copy)** | Có phiên bản dữ liệu nào khác nguồn chuẩn? | Read replica, CDC sink, CSV, backup, staging snapshot |
-| **Bên nhận dữ liệu** | Ai hoặc hệ thống nào được tiếp cận dữ liệu? | Dịch vụ, nhóm nghiệp vụ, SaaS, nhà cung cấp |
+| **Data asset** | What data has business value/semantics? | Recipient contact details, order history |
+| **System of record** | Where is it authoritative to create and update values? | Order Service manages an order's shipping address |
+| **Storage location** | Where does data actually reside? | Orders table, Redis cache, log store, object bucket |
+| **Data flow** | Where does data move from and to, and for what purpose? | Delivery API sends address to shipping partner |
+| **Copy (replica/copy)** | Are there versions of data other than the authoritative source? | Read replica, CDC sink, CSV, backup, staging snapshot |
+| **Data recipient** | Who or which system can access the data? | Services, business teams, SaaS, vendors |
 
-**Điểm lưu trữ không nhất thiết là thiết bị đĩa vật lý.** Với cloud database, có thể bắt đầu bằng instance, schema hoặc bảng để mô tả nghĩa vụ quản lý; khi đánh giá rủi ro cần đi sâu hơn tới replica, snapshot, vùng địa lý hoặc tài nguyên có chính sách quyền riêng biệt. Chọn độ hạt theo câu hỏi cần trả lời, nhưng **mọi bản sao có chính sách truy cập, lưu giữ hoặc người quản lý khác nhau cần được nhận diện**.
+**A storage location does not have to be a physical disk device.** For cloud databases, you can start with an instance, schema, or table to describe governance obligations; during risk assessment, go deeper into replicas, snapshots, geographic regions, or resources with distinct permission policies. Choose granularity according to the questions to answer, yet **every copy with different access policies, retention, or custodians must be identified**.
 
-### 2.1. Điểm truyền qua có phải là điểm lưu không?
+### 2.1. Are Pass-Through Points Storage Locations?
 
-Một API gateway có thể chỉ chuyển tiếp request, nhưng cũng có thể ghi access log, cache response hoặc lưu bản ghi phục vụ xử lý lỗi. Vì vậy:
+An API gateway might only forward requests, yet it can also write access logs, cache responses, or store records for error handling. Therefore:
 
-- **Luồng truyền thuần túy** được biểu diễn bằng cạnh/mũi tên trong data map.
-- **Nơi lưu tạm trong bộ nhớ, queue, buffer, cache hoặc log** cần được ghi nhận khi dữ liệu có thể tồn tại đủ để ảnh hưởng bảo mật, quyền riêng tư hoặc việc xóa.
-- **Phần mềm quan sát, proxy và agent** là điểm cần kiểm tra xem có tạo lưu trữ hay không; không mặc nhiên coi chúng không giữ dữ liệu.
-- **Dữ liệu trên thiết bị người dùng** như browser storage, offline cache, file tải về và dữ liệu đồng bộ máy tính cần được đánh giá theo phạm vi ứng dụng và khả năng kiểm soát thực tế.
+- **Pure transmission flows** are represented by edges/arrows in the data map.
+- **Temporary storage in memory, queues, buffers, caches, or logs** must be recorded when data can persist long enough to affect security, privacy, or deletion.
+- **Observability software, proxies, and agents** are points to check for whether they create storage; do not assume they hold no data.
+- **Data on user devices** such as browser storage, offline caches, downloaded files, and desktop sync data must be assessed according to application scope and practical control capability.
 
-Không cần lập một mục inventory riêng cho từng byte trong RAM, nhưng phải nhận diện những **vùng lưu tạm hoặc bền vững có thể tạo phơi lộ hoặc giữ dữ liệu sau khi tác vụ kết thúc**.
+You do not need a separate inventory entry for every byte in RAM, but you must identify **temporary or persistent storage areas that can create exposure or retain data after a task ends**.
 
-## 3. Những nhóm điểm lưu trữ cần nhận diện
+## 3. Storage Location Categories to Identify
 
-| Nhóm | Những nơi thường gặp | Câu hỏi trọng tâm |
+| Category | Common Places | Core Questions |
 | --- | --- | --- |
-| **Database giao dịch** | Bảng, collection, materialized view, read replica | Trường nào nhạy cảm? Có replica hoặc lịch sử thay đổi không? |
-| **Kho đối tượng/tệp** | Object bucket, blob, NAS, file server | Ai có quyền tải? Có file CSV, ảnh, tài liệu, bản xuất không? |
-| **Cache** | Redis, cache của ứng dụng, CDN cache | Payload có dữ liệu cá nhân không? TTL và cơ chế vô hiệu hóa là gì? |
-| **Queue, stream và dead-letter** | Message broker, event stream, DLQ | Payload có trường nhạy cảm? Message lưu bao lâu? Có retry làm tăng bản sao? |
-| **Log, trace, monitoring** | Log ứng dụng, reverse proxy, APM, error tracking | Có ghi request/response, token, cookie, thông tin liên hệ hoặc stack trace chứa dữ liệu gốc không? |
-| **Tìm kiếm và chỉ mục** | Search index, full-text index, vector index | Có sao chép toàn văn tài liệu, metadata nhạy cảm hoặc embedding liên quan cá nhân không? |
-| **Kho phân tích/BI** | Data lake, warehouse, bảng ETL, extract dashboard | Có giữ bản ghi chi tiết không cần thiết? Có thể suy ra cá nhân từ dữ liệu tổng hợp không? |
-| **Backup và phục hồi** | Snapshot, full/differential backup, archive, DR replica | Có bao nhiêu bản, ở đâu, ai có quyền khôi phục và hết hạn khi nào? |
-| **Môi trường phát triển/test** | Staging DB, snapshot production, fixture, file kết quả test | Có dùng dữ liệu thật hoặc secret production không? |
-| **Điểm cuối người dùng** | Local file, browser storage, mobile offline DB, tải xuống CSV | Dữ liệu có lưu ngoài server? Ai quản lý thiết bị và khi nào được dọn? |
-| **Tích hợp và đối tác** | SaaS CRM, payment/shipping provider, SFTP đối tác | Bên nhận lưu trường nào, ở đâu, trong bao lâu và có quyền chia sẻ tiếp không? |
-| **Lưu trữ tạm** | Temporary directory, batch output, file upload chưa xử lý | Có lịch dọn khi thành công, lỗi, timeout hoặc hủy tác vụ? |
-| **Bí mật và cấu hình** | Secret manager, vault, cấu hình chứa khóa, CI artifact | Credential có bị sao chép vào config, log, artifact hoặc máy cá nhân không? |
+| **Transactional databases** | Tables, collections, materialized views, read replicas | Which fields are sensitive? Are there replicas or change history? |
+| **Object/file stores** | Object buckets, blobs, NAS, file servers | Who can download? Are there CSVs, images, documents, exports? |
+| **Caches** | Redis, application caches, CDN caches | Do payloads hold personal data? What are TTL and invalidation mechanisms? |
+| **Queues, streams, and dead-letter** | Message brokers, event streams, DLQs | Do payloads have sensitive fields? How long are messages retained? Do retries multiply copies? |
+| **Logs, traces, monitoring** | Application logs, reverse proxies, APM, error tracking | Are requests/responses, tokens, cookies, contact info, or stack traces with raw data logged? |
+| **Search and indices** | Search indices, full-text indices, vector indices | Are full document texts, sensitive metadata, or person-linked embeddings copied? |
+| **Analytics/BI warehouses** | Data lakes, warehouses, ETL tables, dashboard extracts | Are unnecessary detailed records retained? Can individuals be inferred from aggregated data? |
+| **Backups and recovery** | Snapshots, full/differential backups, archives, DR replicas | How many copies exist, where, who can restore, and when do they expire? |
+| **Dev/test environments** | Staging DBs, production snapshots, fixtures, test output files | Are real data or production secrets used? |
+| **User endpoints** | Local files, browser storage, mobile offline DBs, CSV downloads | Is data stored off-server? Who manages the device and when is it cleaned up? |
+| **Integrations and partners** | SaaS CRM, payment/shipping providers, partner SFTPs | Which fields does the recipient store, where, for how long, and can they share onward? |
+| **Temporary storage** | Temporary directories, batch outputs, unprocessed uploaded files | Is there a cleanup schedule on success, failure, timeout, or cancellation? |
+| **Secrets and configs** | Secret managers, vaults, configs holding keys, CI artifacts | Are credentials copied into configs, logs, artifacts, or personal machines? |
 
-Danh sách này là **phương pháp phát hiện**, không phải yêu cầu rằng mọi tổ chức đều dùng tất cả loại lưu trữ. Mục tiêu là xác định các điểm **thực sự tồn tại** trong hệ thống đang quản lý.
+This list is a **discovery method**, not a requirement that every organization uses every storage type. The goal is to identify points **that actually exist** in the managed system.
 
-### 3.1. Bản sao ẩn trong cùng một dịch vụ
+### 3.1. Hidden Copies Within the Same Service
 
-Một dịch vụ có thể sinh ra nhiều điểm lưu dù người thiết kế chỉ thấy một bảng:
+One service can spawn multiple storage locations even if a designer sees only one table:
 
-- Database có **write-ahead log, change data capture, read replica và snapshot**.
-- Công cụ BI có **extract cục bộ, lịch sử truy vấn, tập kết quả lưu và file tải xuống**.
-- Hàng đợi lỗi **dead-letter** có thể giữ payload lâu hơn hàng đợi chính.
-- Hệ thống log có **buffer, index, archive và hệ thống chuyển tiếp**.
-- Pipeline tạo **file trung gian**, partition mới, bảng staging và dữ liệu đã xử lý.
+- Databases have **write-ahead logs, change data capture, read replicas, and snapshots**.
+- BI tools have **local extracts, query history, saved result sets, and downloaded files**.
+- **Dead-letter queues** may retain payloads longer than the main queue.
+- Logging systems have **buffers, indices, archives, and forwarding systems**.
+- Pipelines create **intermediate files**, new partitions, staging tables, and processed data.
 
-Không phải mọi bản sao kỹ thuật đều cần một chủ sở hữu nghiệp vụ riêng; tuy nhiên phải thể hiện đủ để áp dụng quyền, chính sách giữ và quy trình xóa hoặc phục hồi. Không ghi cả cụm “đã mã hóa” để thay thế cho câu trả lời “dữ liệu đang tồn tại ở đâu?”.
+Not every technical copy needs a separate business owner; however, it must be represented well enough to enforce permissions, retention policies, and deletion or recovery procedures. Do not write the phrase "encrypted" as a substitute for answering "where does the data exist?".
 
-## 4. Vẽ data map lấy điểm lưu trữ làm trung tâm
+## 4. Drawing a Storage-Centric Data Map
 
-Hãy bắt đầu từ một tài sản dữ liệu **có nhãn nhạy cảm**, rồi lần theo nơi nó được ghi, đọc, gửi, sao chép, biến đổi và xóa.
+Start from a data asset **carrying a sensitive label**, then trace where it is written, read, sent, copied, transformed, and deleted.
 
 ~~~mermaid
 flowchart TD
-    A[Khách đặt hàng] -->|Thông tin giao nhận| API[Order API]
-    API --> DB[(Orders DB: bản gốc)]
+    A[Customer places order] -->|Delivery info| API[Order API]
+    API --> DB[(Orders DB: primary copy)]
     DB --> REP[(Read replica)]
-    DB --> BK[(Backup có lịch hết hạn)]
-    DB -->|Đơn được giao| SHIP[Delivery API]
-    SHIP --> PARTNER[(Đối tác giao hàng: bản nhận)]
-    DB -->|Tổng hợp có kiểm tra| DWH[(Kho BI)]
-    API --> LOG[(Log sự kiện đã lọc)]
-    DB --> CACHE[(Cache có TTL)]
-    TEST[(Dữ liệu giả lập)] --> STAGING[(Staging)]
-    DB -->|Hết mục đích và nghĩa vụ lưu giữ| ERASE[Xóa/khử nhận dạng]
+    DB --> BK[(Backup with expiration schedule)]
+    DB -->|Assigned order| SHIP[Delivery API]
+    SHIP --> PARTNER[(Shipping partner: received copy)]
+    DB -->|Controlled aggregation| DWH[(BI Warehouse)]
+    API --> LOG[(Filtered event log)]
+    DB --> CACHE[(Cache with TTL)]
+    TEST[(Synthetic data)] --> STAGING[(Staging)]
+    DB -->|Purpose and retention obligation ended| ERASE[Delete/de-identify]
 ~~~
 
-Trong sơ đồ, mũi tên biểu diễn quan hệ **phát sinh hoặc truyền dữ liệu**; nút hình trụ là các điểm lưu. Cạnh **Log sự kiện đã lọc** thể hiện điều kiện thiết kế: không có payload liên hệ thô chảy vào log. Việc kiểm thử phải xác minh điều kiện này thật sự được thực thi.
+In the diagram, arrows represent **data generation or transmission** relationships; cylindrical nodes are storage locations. The **Filtered event log** edge represents a design condition: no raw contact payloads flow into logs. Testing must verify this condition is actually enforced.
 
-Khi dựng bản đồ, phân biệt ít nhất ba lớp:
+When building the map, distinguish at least three layers:
 
-1. **Lớp nghiệp vụ:** tài sản dữ liệu là gì, mục đích nào cần nó, data owner và bên được nhận.
-2. **Lớp xử lý:** dịch vụ, API, batch, workflow, ETL và các mũi tên truyền dữ liệu.
-3. **Lớp lưu trữ:** nơi ghi thật, dữ liệu ở dạng nào, mức nhạy cảm, quyền, địa điểm lưu, bản sao, lịch giữ/xóa.
+1. **Business layer:** what the data asset is, which purpose needs it, data owner, and authorized recipients.
+2. **Processing layer:** services, APIs, batches, workflows, ETL, and data transfer arrows.
+3. **Storage layer:** where data is actually written, in what form, sensitivity level, permissions, storage location, copies, retention/deletion schedule.
 
-Không nhất thiết phải dùng một sơ đồ đồ sộ cho toàn hệ thống. Với hệ thống lớn, có thể tạo bản đồ theo **miền dữ liệu** rồi liên kết các điểm chia sẻ; mỗi điểm có một mã ổn định để truy vết sang data inventory.
+You do not need one massive diagram for the entire system. For large systems, create maps by **data domain** and link shared points; each point has a stable code to trace back to the data inventory.
 
-### 4.1. Độ hạt phù hợp
+### 4.1. Appropriate Granularity
 
-| Bài toán | Mức mô tả phù hợp | Vì sao |
+| Problem | Appropriate Level of Description | Why |
 | --- | --- | --- |
-| Rà soát sơ bộ toàn doanh nghiệp | Hệ thống, kho, nhà cung cấp, vùng lưu | Xác định mức bao phủ và trách nhiệm |
-| Kiểm tra dữ liệu cá nhân trong một ứng dụng | Bảng/collection, trường, API và bản sao | Biết trường nào đi tới đâu |
-| Khắc phục log lộ token | Dịch vụ, loại log, luồng thu thập, index và archive | Có thể loại bỏ/thu hồi token và xử lý bản ghi cũ |
-| Thực hiện yêu cầu xóa | Mã định danh, bảng, cache, chỉ mục, bản sao, bên nhận và lịch backup | Không bỏ sót nơi còn tồn tại dữ liệu |
-| Đánh giá lưu trữ tại nước ngoài | Region, tài nguyên, replica, SaaS và luồng quốc tế | Xác định vị trí xử lý thực tế để đánh giá nghĩa vụ áp dụng |
+| Enterprise-wide preliminary review | Systems, stores, vendors, storage regions | Determine coverage and accountability |
+| Auditing personal data in an app | Tables/collections, fields, APIs, and copies | Know which fields go where |
+| Remediating token exposure in logs | Services, log types, collection flows, indices, and archives | Can remove/revoke tokens and handle old records |
+| Executing deletion requests | Identifiers, tables, caches, indices, copies, recipients, and backup schedules | Avoid missing places where data persists |
+| Assessing offshore storage | Regions, resources, replicas, SaaS, and cross-border flows | Determine actual processing locations to assess applicable obligations |
 
-Không nên hạ thấp phạm vi rà soát bằng cách vẽ một node “Cloud” rồi coi đó là tất cả nơi lưu. Ngược lại, không cần liệt kê từng ổ đĩa vật lý của nhà cung cấp nếu chính sách tổ chức dựa vào tài nguyên được quản trị và vùng lưu.
+Do not lower review scope by drawing one "Cloud" node and treating it as all storage locations. Conversely, you do not need to list every physical drive of a provider if organizational policy relies on governed resources and storage regions.
 
-## 5. Metadata tối thiểu cho mỗi điểm
+## 5. Minimum Metadata for Each Point
 
-Bản ghi điểm lưu nên cho phép trả lời ngay: **ai chịu trách nhiệm, dữ liệu gì, vì sao nằm ở đó, ai đọc được và khi nào có thể xóa?**
+A storage point record should allow answering immediately: **who is accountable, what data, why is it there, who can read it, and when can it be deleted?**
 
-| Nhóm | Thuộc tính nên ghi | Ý nghĩa |
+| Group | Attributes to Record | Meaning |
 | --- | --- | --- |
-| **Định danh** | storage_id, loại điểm, tài sản dữ liệu liên quan | Liên kết điểm với tài sản và các bản sao |
-| **Hệ thống** | tên dịch vụ, môi trường, công nghệ, tài nguyên cụ thể | Tìm nơi thực thi thay đổi |
-| **Vị trí** | vùng triển khai, vị trí logic, nhà cung cấp, phạm vi pháp lý nếu cần | Xác định ranh giới hạ tầng và bên vận hành |
-| **Trách nhiệm** | data owner, data steward, technical owner/custodian | Biết ai phê duyệt và ai thực thi |
-| **Nội dung** | loại bản ghi, trường nhạy cảm, nguồn, cách biến đổi | Xác định dữ liệu gốc hay dữ liệu dẫn xuất |
-| **Phân loại** | nhãn, căn cứ, thời điểm rà soát | Ánh xạ sang yêu cầu bảo vệ tương ứng |
-| **Mục đích** | purpose, phạm vi xử lý, bên nhận | Kiểm tra dữ liệu có cần ở đây không |
-| **Quyền và bảo vệ** | vai trò, quyền export, masking, mã hóa, quản lý khóa, audit | Đánh giá đường tiếp cận và kiểm soát |
-| **Vòng đời** | retention, TTL, trigger xóa, phương thức xóa, trạng thái backup | Lập kế hoạch hết hạn cho từng bản sao |
-| **Đối chiếu** | nguồn bằng chứng, last_verified_at, vấn đề đang mở | Phân biệt bản đồ dự kiến với trạng thái thực |
+| **Identification** | storage_id, point type, related data assets | Links the point to assets and copies |
+| **System** | service name, environment, technology, specific resource | Locates where to implement changes |
+| **Location** | deployment region, logical location, provider, legal scope if needed | Identifies infrastructure boundaries and operator |
+| **Accountability** | data owner, data steward, technical owner/custodian | Knows who approves and who executes |
+| **Content** | record types, sensitive fields, source, transformations | Distinguishes original vs. derived data |
+| **Classification** | label, rationale, review timestamp | Maps to corresponding protection requirements |
+| **Purpose** | purpose, processing scope, recipients | Checks whether data belongs here |
+| **Permissions & protection** | roles, export rights, masking, encryption, key management, audit | Evaluates access paths and controls |
+| **Lifecycle** | retention, TTL, delete trigger, delete method, backup status | Plans expiration for each copy |
+| **Reconciliation** | evidence source, last_verified_at, open issues | Distinguishes intended map from actual state |
 
-Nếu một điểm lưu chứa nhiều lớp dữ liệu, nên ghi **nhiều data assets/trường** cùng nhãn tương ứng. Với dữ liệu trộn, áp dụng mức bảo vệ cao nhất cho toàn bộ bản sao nếu hệ thống chưa có khả năng cách ly theo trường hoặc đối tượng một cách đáng tin cậy.
+If a storage point contains multiple data tiers, record **multiple data assets/fields** with corresponding labels. For mixed data, apply the highest protection level to the entire copy if the system cannot reliably isolate by field or subject.
 
-### 5.1. Bản ghi ví dụ
+### 5.1. Example Record
 
-Đây là **YAML minh họa** cho một điểm lưu, không phải schema bắt buộc của bất kỳ phần mềm nào:
+This is **illustrative YAML** for a storage point, not a mandatory schema of any software:
 
 ~~~yaml
 storage_id: orders.delivery-cache
@@ -157,24 +157,24 @@ assets:
       - order_id
       - recipient_name
       - delivery_address
-purpose: "Tăng tốc xử lý giao nhận của đơn đang hoạt động"
+purpose: "Accelerate delivery processing of active orders"
 record_scope: "active_orders_only"
 access:
   readers:
     - order-service
   allow_bulk_export: false
-  audit_policy: "Truy cập quản trị được kiểm soát"
+  audit_policy: "Controlled administrative access"
 controls:
   encryption_in_transit: true
   encryption_at_rest: true
   masking_for_support_views: true
 retention:
-  cache_ttl: "Theo thời gian cần thiết cho nghiệp vụ"
+  cache_ttl: "Per business-needed duration"
   invalidate_on_order_deletion: true
   backup_policy_ref: "approved-cache-backup-policy"
 deletion:
   method: "Expire keys and invalidate affected records"
-  exception_process: "Theo chính sách xóa dữ liệu đã phê duyệt"
+  exception_process: "Per approved data deletion policy"
 review:
   last_verified_at: "2026-11-30"
   evidence:
@@ -183,166 +183,166 @@ review:
     - "ttl-configuration-review"
 ~~~
 
-Giá trị như **approved-region** hoặc **approved-cache-backup-policy** chỉ là chỗ thay bằng tham chiếu đã được xác nhận trong hệ thống thực. Dòng **encryption_at_rest: true** là một **yêu cầu minh họa**, chỉ được đánh dấu là đã triển khai sau khi đối chiếu cấu hình. Các giá trị mô tả metadata, không nên chứa dữ liệu cá nhân hoặc credential thật.
+Values like **approved-region** or **approved-cache-backup-policy** are placeholders replaced by confirmed references in the real system. The line **encryption_at_rest: true** is an **illustrative requirement**, only marked implemented after verifying configuration. Values describe metadata and should not contain real personal data or credentials.
 
-### 5.2. Tránh ghi thiếu nguồn và quan hệ nhân bản
+### 5.2. Avoid Omitting Sources and Replication Relationships
 
-Đặt hai trường riêng:
+Include two separate fields:
 
-- **source_storage_id:** điểm nguồn hoặc hệ thống cung cấp bản sao.
-- **downstream_storage_ids:** các điểm được tạo hoặc nhận dữ liệu từ điểm hiện tại.
+- **source_storage_id:** the source point or system supplying the copy.
+- **downstream_storage_ids:** points created from or receiving data from the current point.
 
-Những quan hệ này không nhất thiết tạo thành cây đơn giản: một điểm có thể nhận dữ liệu từ nhiều nguồn, một báo cáo có thể ghép thông tin từ CRM và đơn hàng, và dữ liệu có thể đi theo cả batch lẫn API. Khi có nhiều nguồn, dùng danh sách lineage có loại biến đổi hoặc liên kết riêng với từng luồng.
+These relationships do not necessarily form a simple tree: a point can receive data from multiple sources, a report can join info from CRM and orders, and data can travel via both batch and API. When there are multiple sources, use a lineage list with transformation types or separate links per flow.
 
-## 6. Ví dụ thực tế: một trường dữ liệu đi qua nhiều điểm
+## 6. Practical Example: One Field Passing Through Multiple Points
 
-Xét trường **địa chỉ giao hàng** trong hệ thống bán hàng. Mục đích ban đầu là xác định nơi nhận hàng, nhưng dữ liệu có thể xuất hiện ở nhiều nơi hơn dự kiến:
+Consider the **shipping address** field in a sales system. The initial purpose is identifying where to deliver goods, yet data can appear in more places than expected:
 
-| Điểm | Dữ liệu được phép giữ | Nguy cơ nếu thiết kế sai | Hướng xử lý |
+| Point | Data Permitted to Keep | Risk if Poorly Designed | Remediation Approach |
 | --- | --- | --- | --- |
-| **Bảng đơn hàng sản xuất** | Địa chỉ cần để giao và xử lý hậu mãi hợp lệ | Truy cập quá rộng, lưu vô hạn | Phân quyền, retention theo mục đích/nghĩa vụ, xóa hoặc khử nhận dạng khi phù hợp |
-| **Read replica** | Bản sao cần cho tải đọc | Replica bị bỏ quên sau khi đổi kiến trúc | Kế thừa nhãn, hạn chế quyền và ghi vào sơ đồ lưu trữ |
-| **Cache đơn đang xử lý** | Trường dùng trong tác vụ hiện tại | Cache giữ quá lâu hoặc được truy cập chung | TTL, giới hạn quyền, vô hiệu hóa theo thay đổi/xóa |
-| **Delivery API** | Đúng đơn được giao và trường người giao cần | API trả toàn bộ hồ sơ người mua | Projection field và record scope phía server |
-| **Kho BI** | Vùng/khu vực và tổng số đơn nếu đủ cho báo cáo | Sao chép địa chỉ chi tiết để thống kê | Tổng hợp tại nguồn, kiểm tra nhóm nhỏ và tái nhận dạng |
-| **Log lỗi** | Request ID, mã lỗi, loại thao tác cần chẩn đoán | Log nguyên payload địa chỉ | Chặn payload tại nguồn, lọc và kiểm thử |
-| **File CSV tải xuống** | Chỉ bản ghi phục vụ tác vụ có phê duyệt | Link chia sẻ kéo dài, lưu trên máy cá nhân | Giới hạn export, lịch hết hạn, truy vết nơi tải |
-| **Backup** | Bản cần khôi phục theo mục tiêu đã duyệt | Bản cũ tồn tại lâu hơn nguồn và dễ bị khai thác | Quyền khôi phục, bảo vệ tương đương và thời hạn hết hạn |
-| **Staging/test** | Dữ liệu giả lập kiểm thử giao nhận | Snapshot production lộ ở môi trường ít kiểm soát | Ưu tiên synthetic data, xác minh không có bản thật |
-| **Đối tác giao hàng** | Trường của đơn được giao trong phạm vi hợp đồng | Lưu, dùng lại hoặc chia sẻ tiếp ngoài mục đích | Quản lý người nhận, phạm vi, thời hạn và quy trình kết thúc chia sẻ |
+| **Production orders table** | Address needed for delivery and valid post-sale handling | Overly broad access, indefinite storage | Access control, purpose/obligation-based retention, delete or de-identify when appropriate |
+| **Read replica** | Copy needed for read load | Replica forgotten after architecture changes | Inherit labels, restrict permissions, and record in storage diagram |
+| **Active order cache** | Fields used in current task | Cache retained too long or broadly accessed | TTL, permission limits, invalidate on change/delete |
+| **Delivery API** | Exact assigned order and fields driver needs | API returns full buyer profile | Server-side field projection and record scoping |
+| **BI Warehouse** | Region/area and total orders if enough for reports | Copying detailed addresses for statistics | Aggregate at source, check small groups and re-identification |
+| **Error logs** | Request ID, error code, operation type needed for diagnostics | Logging raw address payload | Block payload at source, filter, and test |
+| **Downloaded CSV files** | Only records serving an approved task | Long-lived share links, stored on personal machines | Export limits, expiration schedule, trace downloads |
+| **Backup** | Copy needed for recovery per approved targets | Old copies outlive source and are easily exploited | Restore permissions, equivalent protection, and expiration period |
+| **Staging/test** | Synthetic data testing delivery | Production snapshot exposed in less-controlled environment | Prefer synthetic data, verify no real copies |
+| **Shipping partner** | Fields of assigned orders within contract scope | Storing, reusing, or onward sharing outside purpose | Manage recipients, scope, duration, and sharing termination process |
 
-Điểm đáng chú ý: cùng là **địa chỉ giao hàng**, nhưng thời hạn và nhu cầu lưu của cache, bảng giao dịch, đối tác và backup có thể khác nhau. Data map phải giúp xác định được từng quy tắc, không dùng một ô “retention = 1 năm” cho mọi bản sao một cách máy móc.
+Notable point: although all hold **shipping address**, retention periods and storage needs for cache, transactional table, partner, and backup can differ. The data map must help determine each rule rather than mechanically placing "retention = 1 year" on every copy.
 
-### 6.1. Phân loại phải theo dữ liệu đang chứa
+### 6.1. Classification Must Follow the Data Contained
 
-- Nếu một bảng có thông tin định danh cá nhân, việc đặt nó trong mạng nội bộ không tự biến nó thành dữ liệu công khai.
-- Nếu một log vô tình ghi **token còn hoạt động**, bản ghi đó phải được xử lý theo mức bảo vệ phù hợp với secret; cần ngừng ghi, đánh giá phạm vi lộ và thực hiện thu hồi/đổi khóa khi cần.
-- Nếu BI chỉ chứa thống kê tổng hợp, có thể đánh giá nhãn thấp hơn **sau khi chứng minh** khó suy ra cá nhân từ kết quả và dữ liệu kết hợp.
-- Nếu snapshot sao chép nguyên database, phải giả định nó giữ mức nhạy cảm tương đương nguồn, trừ khi có bằng chứng đã loại hoặc biến đổi trường nhạy cảm đáng tin cậy.
+- If a table holds personal identifiers, placing it on an internal network does not make it public data.
+- If a log accidentally records an **active token**, that log record must be handled under secret-appropriate protection; stop logging, assess exposure scope, and revoke/rotate keys when needed.
+- If BI contains only aggregated statistics, a lower label may be assessed **after proving** individuals cannot be inferred from results and combined data.
+- If a snapshot copies the entire database, assume it retains sensitivity equivalent to the source, unless there is evidence that sensitive fields were reliably removed or transformed.
 
-Mã hóa, masking giao diện và phân quyền có thể **giảm rủi ro xử lý** nhưng không thay thế việc xác định dữ liệu thật sự hiện diện ở đâu.
+Encryption, UI masking, and access control can **reduce processing risks** but do not replace knowing where data actually resides.
 
-## 7. Quy trình tìm điểm lưu thực tế
+## 7. Process to Find Real Storage Locations
 
-Một danh sách do từng nhóm tự điền có thể bỏ sót bản sao do hệ thống tự tạo. Vì vậy, cần kết hợp **khai báo nghiệp vụ, khám phá kỹ thuật và đối chiếu bằng chứng**.
+A self-reported list from each team can miss system-generated copies. Therefore, combine **business declarations, technical discovery, and evidence reconciliation**.
 
-### Bước 1 – Chọn tài sản hoặc luồng ưu tiên
+### Step 1 – Select Priority Assets or Flows
 
-Ưu tiên dữ liệu có hậu quả cao khi lộ: credential, dữ liệu nhận dạng cá nhân, dữ liệu tài chính, hồ sơ liên hệ, thông tin kinh doanh nhạy cảm hoặc tài sản có nghĩa vụ giữ/xóa đặc biệt. Ghi mã tài sản và chủ sở hữu trước khi tìm vị trí lưu.
+Prioritize data with high exposure consequences: credentials, personal identification data, financial data, contact records, sensitive business info, or assets with special retention/deletion obligations. Record asset IDs and owners before searching storage locations.
 
-### Bước 2 – Xác định hệ thống gốc và tất cả luồng đi ra
+### Step 2 – Identify Origin Systems and All Outbound Flows
 
-Phỏng vấn data owner và người triển khai để hiểu nơi tạo/cập nhật, API, sự kiện, batch, webhook, báo cáo và bản export. Từ từng điểm nhận, hỏi tiếp nó lưu trực tiếp, biến đổi, cache hay chuyển tiếp cho nơi khác.
+Interview data owners and implementers to understand where data is created/updated, APIs, events, batches, webhooks, reports, and exports. From each receiving point, keep asking whether it stores directly, transforms, caches, or forwards elsewhere.
 
-### Bước 3 – Đối chiếu với dấu vết kỹ thuật
+### Step 3 – Reconcile with Technical Traces
 
-Có thể xem **danh sách tài nguyên cloud, schema/catalog database, cấu hình triển khai, pipeline, message broker, storage policy, log routing, backup job và metadata bên nhận**. Kiểm tra cả các tài nguyên nằm ngoài pipeline chính thức như bucket thủ công hoặc export cá nhân được cho phép theo quy trình.
+Inspect **cloud resource lists, database schemas/catalogs, deployment configs, pipelines, message brokers, storage policies, log routing, backup jobs, and recipient metadata**. Check resources outside official pipelines too, such as manual buckets or approved individual exports.
 
-Không nên suy ra chắc chắn một trường được lưu chỉ vì service có quyền đọc: cần xác minh thiết kế hoặc quan sát phù hợp. Ngược lại, một luồng không ghi trong tài liệu nhưng có dấu vết copy file phải được điều tra và bổ sung.
+Do not assume a field is definitely stored just because a service has read permission: verify design or observe appropriately. Conversely, an undocumented flow showing file-copy traces must be investigated and added.
 
-### Bước 4 – Đánh giá từng điểm
+### Step 4 – Assess Each Point
 
-Với mỗi điểm, điền metadata ở mục 5; kiểm tra dữ liệu thực tế, quyền, mục đích và thời hạn. Một điểm lưu không có chủ hoặc không rõ mục đích là **vấn đề cần xử lý**, không được coi là đã đạt chỉ vì có tên trong catalog.
+For each point, fill metadata from Section 5; check actual data, permissions, purpose, and duration. An unowned storage point or one with unclear purpose is an **issue needing resolution**, not marked compliant merely because it has a name in the catalog.
 
-### Bước 5 – Đề xuất giảm bản sao
+### Step 5 – Propose Copy Reduction
 
-Tự hỏi:
+Ask yourself:
 
-1. Bản sao này có cần cho mục đích đã được phê duyệt không?
-2. Có thể chỉ giữ các trường thực sự cần, giảm số bản ghi hoặc độ chi tiết?
-3. Có thể tổng hợp tại nguồn thay vì xuất toàn bộ dữ liệu?
-4. Có thể chỉ lưu mã tham chiếu với truy xuất có kiểm soát thay cho nguyên payload?
-5. Có thể dùng dữ liệu giả lập trong staging, tránh sao chép production?
-6. Có thể đặt TTL hoặc lịch xóa sớm hơn nhưng vẫn đáp ứng nghĩa vụ giữ?
+1. Is this copy needed for an approved purpose?
+2. Can only actually needed fields, fewer records, or lower granularity be retained?
+3. Can aggregation happen at the source instead of exporting all data?
+4. Can only reference IDs with controlled retrieval be stored instead of raw payloads?
+5. Can synthetic data be used in staging, avoiding copying production?
+6. Can shorter TTLs or deletion schedules be set while still meeting retention obligations?
 
-Không có nghĩa mọi dữ liệu đều phải xóa ngay: bản sao phục hồi hoặc log an toàn có thể cần thiết. Điều quan trọng là **mỗi nơi giữ đều có mục đích, giới hạn và bằng chứng kiểm soát**.
+Not all data must be deleted immediately: recovery copies or safe logs may be necessary. What matters is that **every holding location has a purpose, limits, and control evidence**.
 
-### Bước 6 – Xác minh và duy trì theo thay đổi
+### Step 6 – Verify and Maintain Across Changes
 
-Data steward duy trì bản đồ và đối chiếu định kỳ; technical owner xác minh cấu hình và hoạt động; data owner phê duyệt mục đích, phân loại hoặc ngoại lệ theo thẩm quyền. Mỗi khi thêm trường, tích hợp, môi trường, kho dữ liệu, loại log hay thay đổi retention, phải cập nhật các node và cạnh liên quan.
+Data stewards maintain the map and reconcile periodically; technical owners verify configurations and operations; data owners approve purposes, classifications, or exceptions per authority. Whenever adding fields, integrations, environments, data stores, log types, or changing retention, update related nodes and edges.
 
-## 8. Liên kết điểm lưu với vòng đời và xóa dữ liệu
+## 8. Linking Storage Locations to Lifecycle and Data Deletion
 
-Muốn thực hiện xóa hoặc khử nhận dạng đúng phạm vi, trước tiên cần biết **dữ liệu tồn tại ở đâu**. Một lịch lưu giữ có thể được thiết kế theo tài sản, nhưng yêu cầu kỹ thuật phải được diễn giải cho từng điểm:
+To execute properly scoped deletion or de-identification, first know **where data exists**. A retention schedule can be designed per asset, but technical requirements must be translated for each point:
 
-| Giai đoạn/điểm | Thông tin cần có | Kiểm soát ví dụ |
+| Stage / Point | Needed Information | Example Controls |
 | --- | --- | --- |
-| **Nguồn chính** | Mục đích và nghĩa vụ giữ hồ sơ; điều kiện hết hạn | Quy tắc xóa hoặc khử nhận dạng bản ghi |
-| **Cache/index** | TTL, dependency và cách invalidation | Hủy cache/loại khỏi chỉ mục theo sự kiện xóa |
-| **Queue/DLQ** | Retention và xử lý bản ghi lỗi lâu ngày | Giới hạn thời gian message và quyền xem payload |
-| **Kho analytics** | Quan hệ lineage và cách xử lý bản gốc/đã tổng hợp | Propagate yêu cầu xóa nếu còn dữ liệu cá nhân |
-| **File tạm/export** | Người tạo, quyền tải, thời điểm hết hạn | Dọn file, vô hiệu hóa link và kiểm soát bản tải xuống |
-| **Log** | Những trường ghi được phép, lịch lưu và giới hạn truy cập | Không ghi secret, giảm payload, xóa theo lịch log |
-| **Backup/DR** | Thời hạn giữ và khả năng xóa chọn lọc | Hết hạn bản sao, hạn chế phục hồi và quy trình reapply deletion sau restore |
-| **Đối tác** | Quy định về thời hạn và cơ chế yêu cầu xóa | Yêu cầu xử lý theo thỏa thuận, ghi bằng chứng khi phù hợp |
+| **Primary source** | Record retention purpose and obligations; expiration condition | Record deletion or de-identification rules |
+| **Cache/index** | TTL, dependencies, and invalidation method | Invalidate cache / remove from index on delete event |
+| **Queue/DLQ** | Retention and handling of aged failed records | Message lifetime limits and payload view permissions |
+| **Analytics warehouse** | Lineage relationships and handling of raw/aggregated data | Propagate delete requests if personal data remains |
+| **Temp files/exports** | Creator, download permissions, expiration time | Clean files, revoke links, and control downloads |
+| **Logs** | Permitted logged fields, retention schedule, access limits | Do not log secrets, minimize payloads, delete per log schedule |
+| **Backup/DR** | Retention period and selective deletion capability | Expire copies, restrict restores, and process to reapply deletions post-restore |
+| **Partners** | Duration rules and deletion request mechanisms | Request handling per agreement, record evidence when appropriate |
 
-### 8.1. Một yêu cầu xóa cần đi qua đâu?
+### 8.1. Where Must a Deletion Request Travel?
 
 ~~~mermaid
 flowchart TD
-    REQ[Yêu cầu xóa hợp lệ / hết thời hạn] --> CHECK[Kiểm tra căn cứ và ngoại lệ lưu giữ]
-    CHECK --> LOC[Tra cứu data map theo tài sản và định danh]
-    LOC --> MAIN[Xử lý nguồn chính]
-    LOC --> CACHE[Xử lý cache và search index]
-    LOC --> DERIVED[Xử lý dữ liệu dẫn xuất còn nhận dạng]
-    LOC --> PARTNER[Điều phối bên nhận có nghĩa vụ xóa]
-    LOC --> BACKUP[Áp dụng lịch và biện pháp backup]
-    MAIN --> VERIFY[Xác minh và lưu bằng chứng]
+    REQ[Valid deletion request / retention expired] --> CHECK[Check retention basis and exceptions]
+    CHECK --> LOC[Query data map by asset and identifier]
+    LOC --> MAIN[Handle primary source]
+    LOC --> CACHE[Handle caches and search indices]
+    LOC --> DERIVED[Handle identifiable derived data]
+    LOC --> PARTNER[Coordinate recipients with deletion obligations]
+    LOC --> BACKUP[Apply backup schedule and safeguards]
+    MAIN --> VERIFY[Verify and store evidence]
     CACHE --> VERIFY
     DERIVED --> VERIFY
     PARTNER --> VERIFY
     BACKUP --> VERIFY
 ~~~
 
-Trong thực tế, việc **xóa từng bản ghi khỏi backup bất biến** có thể không khả thi ngay. Chính sách phải nêu thời hạn tồn tại, hạn chế truy cập, phương án hết hạn và cơ chế ngăn dữ liệu đã xóa bị đưa trở lại sử dụng sau khi phục hồi. Không báo “đã xóa ở mọi nơi” khi mới xóa bảng nguồn.
+In practice, **deleting individual records from immutable backups** may not be immediately feasible. Policy must state existence duration, access restrictions, expiration plans, and mechanisms preventing deleted data from returning to active use after recovery. Do not report "deleted everywhere" when only the source table was deleted.
 
-### 8.2. Lưu giữ ngắn hơn không phải lúc nào cũng đúng
+### 8.2. Shorter Retention Is Not Always Right
 
-Tối thiểu hóa yêu cầu giữ **không lâu hơn mức cần thiết** theo mục đích và nghĩa vụ liên quan. Nếu dữ liệu cần thiết để thực hiện giao dịch, đối soát, giải quyết khiếu nại hoặc phục hồi sau sự cố, việc giữ trong thời hạn đã được phê duyệt có thể hợp lý. Data map giúp phân biệt **thời hạn hợp lệ của bản gốc** với **bản sao tạm không còn mục đích**.
+Minimization requires retaining **no longer than necessary** for relevant purposes and obligations. If data is needed to execute transactions, reconcile accounts, resolve disputes, or recover from incidents, retaining within an approved duration can be justified. The data map helps distinguish **valid retention of the primary copy** from **temporary copies with no remaining purpose**.
 
-## 9. Điểm lưu trữ và mô hình đe dọa
+## 9. Storage Locations and Threat Modeling
 
-Một điểm lưu có thể làm tăng rủi ro vì thêm tài khoản, đường truyền, chính sách quyền, vùng xử lý hoặc bên nhận. Khi xem xét từng node, hãy xây dựng ít nhất một kịch bản lộ, sửa hoặc mất dữ liệu.
+A storage point can increase risk by adding accounts, transmission paths, permission policies, processing regions, or recipients. When reviewing each node, construct at least one scenario of data exposure, tampering, or loss.
 
-| Điểm và kịch bản | Điều cần đánh giá | Ví dụ giảm rủi ro |
+| Point and Scenario | What to Assess | Risk Reduction Example |
 | --- | --- | --- |
-| Bucket export có link công khai | Quyền đọc ẩn danh, thời hạn link, khối lượng và nhãn dữ liệu | Chặn công khai, cấp link ngắn hạn và dọn bản xuất |
-| Cache dùng chung giữa tenant | Cô lập key, xác thực, phân tách quyền | Tenant-aware key và kiểm tra ủy quyền ở phía server |
-| Log nhận token hoạt động | Quyền truy cập log, archive và thời hạn token | Ngừng ghi, xử lý log, thu hồi/đổi token |
-| Read replica chưa quản lý | Nhóm được quyền, vị trí triển khai, vòng đời replica | Kiểm kê và áp dụng bảo vệ tương đương nguồn |
-| Staging từ bản production | Mức dữ liệu thật, quyền kỹ sư, tích hợp ngoài | Thay bằng synthetic data, secret thử nghiệm |
-| Kho BI có quyền export hàng loạt | Dữ liệu chi tiết, phạm vi người dùng, truy vấn suy luận | Tổng hợp và giới hạn trường/bản ghi, kiểm soát export |
+| Export bucket with public link | Anonymous read rights, link lifespan, volume, and data label | Block public access, issue short-lived links, and clean exports |
+| Cache shared across tenants | Key isolation, authentication, permission separation | Tenant-aware keys and server-side authorization checks |
+| Log receiving active tokens | Log access rights, archives, and token lifespan | Stop logging, remediate logs, revoke/rotate tokens |
+| Unmanaged read replica | Authorized groups, deployment location, replica lifecycle | Inventory and apply protection equivalent to source |
+| Staging from production copy | Real data level, engineer access, external integrations | Replace with synthetic data, test secrets |
+| BI warehouse with bulk export rights | Detailed data, user scope, inference queries | Aggregate and limit fields/records, control exports |
 
-Để đánh giá rủi ro, có thể dùng thang **khả năng xảy ra × tác động**, nhưng cần phân biệt **mức phân loại nội dung** và **rủi ro của kịch bản tại điểm lưu**. Bỏ bản sao không cần thiết có thể giảm cả số đường tiếp cận lẫn lượng dữ liệu bị ảnh hưởng. Mã hóa có thể giảm khả năng đọc trái phép trong một số kịch bản nhưng không chứng minh bản sao đó còn cần thiết.
+To assess risk, you can use a **likelihood × impact** scale, while distinguishing **content classification level** from **scenario risk at the storage point**. Removing unnecessary copies reduces both access paths and affected data volume. Encryption can reduce unauthorized reading in some scenarios, yet does not prove the copy is still needed.
 
-## 10. Kiểm tra tính đầy đủ và chính xác của data map
+## 10. Checking Completeness and Accuracy of the Data Map
 
-Một bản đồ đẹp chưa chắc đúng. Các trường hợp thường gặp:
+A neat map is not necessarily accurate. Common situations:
 
-- **Điểm không có trong bản đồ nhưng tồn tại thật:** file CSV thủ công, log có payload, storage của SaaS, bucket di trú cũ.
-- **Điểm có trong bản đồ nhưng đã ngừng hoạt động:** giữ lại bản ghi gây hiểu nhầm, bỏ qua nhiệm vụ xóa và thu hồi quyền.
-- **Sai phạm vi trường:** catalog ghi “chỉ lưu mã đơn”, nhưng payload queue chứa cả số điện thoại.
-- **Thiếu bản sao gián tiếp:** backup, DLQ, cache hay chỉ mục tìm kiếm vẫn giữ dữ liệu sau khi nguồn xóa.
-- **Sai vị trí/quyền:** tài nguyên đã chuyển region hoặc đổi role mà metadata chưa cập nhật.
-- **Sai retention:** chính sách ghi TTL 24 giờ nhưng cấu hình thực tế không đặt expire.
+- **Point missing from map yet actually exists:** manual CSV files, logs with payloads, SaaS storage, old migration buckets.
+- **Point on map yet decommissioned:** leaves misleading records, omits deletion tasks and permission revocation.
+- **Wrong field scope:** catalog states "stores only order ID," yet queue payloads carry phone numbers too.
+- **Missing indirect copies:** backups, DLQs, caches, or search indices still hold data after source deletion.
+- **Wrong location/permissions:** resource moved regions or changed roles without updating metadata.
+- **Wrong retention:** policy states 24-hour TTL yet actual configuration has no expiration set.
 
-### 10.1. Nguồn bằng chứng phù hợp
+### 10.1. Suitable Evidence Sources
 
-| Câu hỏi cần xác minh | Bằng chứng có thể dùng |
+| Question to Verify | Usable Evidence |
 | --- | --- |
-| Điểm có tồn tại không? | Danh sách tài nguyên, inventory cloud, cấu hình hạ tầng, sơ đồ triển khai |
-| Có loại dữ liệu nào? | Schema, hợp đồng API, cấu hình serializer/pipeline, mẫu dữ liệu đã được xử lý an toàn |
-| Ai có thể truy cập? | IAM, role database, service account, quyền bucket, nhật ký truy cập quản trị |
-| Bản sao tạo từ đâu? | Cấu hình CDC, job ETL, message subscription, backup schedule, luồng tích hợp |
-| Dữ liệu lưu bao lâu? | TTL runtime, lifecycle rule, retention policy, cấu hình archive và backup |
-| Xóa có hiệu quả không? | Kết quả kiểm thử, log tác vụ dọn dẹp, kiểm tra bản sao/index và quy trình restore |
-| Đối tác nhận gì? | Contract, payload được duyệt, tài liệu điểm đến, bằng chứng đối soát/phê duyệt |
+| Does the point exist? | Resource lists, cloud inventory, infrastructure configs, deployment diagrams |
+| What data types are present? | Schemas, API contracts, serializer/pipeline configs, safely sanitized data samples |
+| Who can access? | IAM, database roles, service accounts, bucket permissions, admin access logs |
+| Where are copies created from? | CDC configs, ETL jobs, message subscriptions, backup schedules, integration flows |
+| How long is data stored? | Runtime TTLs, lifecycle rules, retention policies, archive and backup configs |
+| Is deletion effective? | Test results, cleanup job logs, copy/index checks, and restore procedures |
+| What do partners receive? | Contracts, approved payloads, destination docs, reconciliation/approval evidence |
 
-Khi phát hiện metadata thiếu hoặc bằng chứng mâu thuẫn, ghi **issue** với người phụ trách, mức ưu tiên, thời hạn và điều kiện xác minh đóng. Không tự đánh dấu “đã kiểm kê” chỉ vì một trường trong form có giá trị.
+When missing metadata or conflicting evidence is found, file an **issue** with an assignee, priority, deadline, and closing verification condition. Do not mark "inventoried" just because a form field has a value.
 
-### 10.2. Quy tắc xác minh tự động minh họa
+### 10.2. Illustrative Automated Verification Rules
 
-Ví dụ mã giả Python kiểm tra một danh sách điểm lưu đã xuất từ catalog. Mục tiêu là **phát hiện metadata thiếu**, không phải tự chứng nhận hệ thống an toàn:
+Python pseudocode example checking a list of storage points exported from a catalog. The goal is **detecting missing metadata**, not self-certifying system security:
 
 ~~~python
 REQUIRED = {
@@ -377,71 +377,71 @@ def audit_storage_point(point):
     return issues
 ~~~
 
-Quy tắc trên chỉ là gợi ý. Một queue có retention do hệ thống quản lý và một file tạm có lịch dọn khác nhau; công cụ thực tế nên có **schema riêng cho từng loại điểm**, kiểm tra đúng trường, liên kết tới cấu hình thật và tránh cảnh báo sai vì khác tên metadata.
+The rules above are only suggestive. A queue has system-managed retention while a temporary file has a different cleanup schedule; actual tooling should have **point-type-specific schemas**, check the right fields, link to real configurations, and avoid false alerts from differing metadata names.
 
-### 10.3. Chỉ số quản trị nên theo dõi
+### 10.3. Governance Metrics to Track
 
-| Chỉ số | Cách tính | Lưu ý |
+| Metric | Calculation | Notes |
 | --- | --- | --- |
-| **Độ bao phủ điểm lưu** | Điểm đã được kiểm kê / tổng điểm đã phát hiện | Mẫu số phải bao gồm cả điểm tự động phát hiện và bản sao ngoài quy trình |
-| **Tỷ lệ có owner** | Điểm có technical owner và data owner hợp lệ / số điểm trong phạm vi | Người được ghi có thực sự nhận trách nhiệm không? |
-| **Tỷ lệ có phân loại** | Điểm nhạy cảm có nhãn phù hợp / tổng điểm nhạy cảm | Nhãn phản ánh nội dung và dữ liệu trộn hay chưa? |
-| **Tỷ lệ có retention** | Điểm có quy tắc đã duyệt và có bằng chứng thực thi / tổng điểm cần giữ có thời hạn | Có tính đến cache, queue, backup, export không? |
-| **Số điểm lưu không còn mục đích** | Điểm được xác nhận không còn nhu cầu nhưng chưa xử lý | Phải theo dõi tới khi thu hồi, xóa hoặc có ngoại lệ được duyệt |
-| **Thời gian cập nhật map** | Từ thay đổi hệ thống đến xác minh metadata | Giúp phát hiện độ trễ gây sai lệch inventory |
+| **Storage location coverage** | Inventoried points / total discovered points | Denominator must include auto-discovered points and out-of-band copies |
+| **Ownership rate** | Points with valid technical owner and data owner / points in scope | Do listed people actually accept accountability? |
+| **Classification rate** | Sensitive points with appropriate labels / total sensitive points | Do labels reflect content and mixed data? |
+| **Retention rate** | Points with approved rules and enforcement evidence / total points needing bounded retention | Does it include caches, queues, backups, exports? |
+| **Points with no remaining purpose** | Points confirmed no longer needed yet unhandled | Must track until retired, deleted, or granted approved exception |
+| **Map update time** | From system change to metadata verification | Helps detect lag causing inventory drift |
 
-Số lượng điểm lưu **không phải chỉ số an toàn duy nhất**: một điểm giữ toàn bộ bí mật không kiểm soát vẫn nguy hiểm hơn nhiều điểm được phân vùng, bảo vệ và có mục đích hợp lệ. Cần xem đồng thời nhãn, quyền, thời gian giữ, tác động và chất lượng kiểm soát.
+Number of storage locations **is not the sole safety metric**: one location holding all secrets uncontrolled is still riskier than multiple partitioned, protected locations with valid purposes. Labels, permissions, retention periods, impact, and control quality must be examined together.
 
-## 11. Những sai lầm thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 | --- | --- | --- |
-| Chỉ vẽ database chính | Bỏ sót bản sao ở cache, log, BI, staging, backup | Lần theo từng luồng và điểm nhận; kiểm tra bản sao |
-| Gộp tất cả cloud storage thành một node | Không biết tài nguyên, region, quyền hay lifecycle nào cần sửa | Phân rã theo ranh giới kiểm soát và trách nhiệm |
-| Chỉ mô tả nơi truyền dữ liệu, không mô tả nơi ghi | Không thể áp dụng retention hay xóa cho từng điểm | Tách node lưu với mũi tên truyền/biến đổi |
-| Đặt một retention cho mọi bản sao | Cache/CSV lưu quá lâu hoặc nguồn xóa sớm trái nghĩa vụ | Xác định mục đích và lịch riêng cho từng nơi |
-| Cho rằng mã hóa làm dữ liệu ít nhạy cảm | Nhãn bị hạ sai, bỏ qua yêu cầu tối thiểu hóa | Gắn nhãn theo nội dung và tác động; mã hóa là kiểm soát |
-| Cho rằng tệp tạm tự biến mất | File có thể còn sau lỗi hoặc timeout | Cơ chế dọn, hạn hết, kiểm thử tình huống lỗi |
-| Cho rằng xóa ở nguồn là hoàn tất | Bản sao và đối tác vẫn còn dữ liệu | Truy theo lineage, xác minh từng nơi và ngoại lệ backup |
-| Bỏ qua quyền export của BI và log | Người dùng có thể lấy dữ liệu dù không có quyền DB nguồn | Kiểm tra quyền ở từng điểm, giới hạn trường và bản ghi |
-| Lưu dữ liệu thật trong catalog | Catalog trở thành nơi chứa dữ liệu nhạy cảm mới | Chỉ lưu metadata và tham chiếu đã được kiểm soát |
-| Không cập nhật map khi hệ thống thay đổi | Quyền, vùng và điểm lưu thực lệch khỏi tài liệu | Gắn rà soát map với change management và kiểm thử |
+| Drawing only primary databases | Misses copies in caches, logs, BI, staging, backups | Trace each flow and receiving point; check for copies |
+| Merging all cloud storage into one node | Unclear which resource, region, permissions, or lifecycle to fix | Decompose by control boundaries and accountability |
+| Describing only transmission points, not write points | Cannot enforce retention or deletion per location | Separate storage nodes from transmission/transformation arrows |
+| Setting one retention for all copies | Caches/CSVs kept too long or source deleted early violating obligations | Define distinct purposes and schedules per location |
+| Assuming encryption makes data less sensitive | Labels downgraded wrongly, skipping minimization requirements | Label by content and impact; encryption is a control |
+| Assuming temporary files vanish on their own | Files may remain after errors or timeouts | Cleanup mechanisms, expiration limits, failure scenario testing |
+| Assuming source deletion completes everything | Copies and partners still retain data | Trace via lineage, verify each location and backup exceptions |
+| Ignoring BI and log export permissions | Users can extract data despite lacking source DB access | Check permissions at each point, restrict fields and records |
+| Storing real data inside catalog | Catalog becomes a new sensitive data store | Store only metadata and controlled references |
+| Not updating map when systems change | Actual permissions, regions, and storage points diverge from docs | Tie map review to change management and testing |
 
-## 12. Bài tập thực hành: tìm điểm lưu còn thiếu
+## 12. Practice Exercise: Finding Missing Storage Locations
 
-**Tình huống:** Một ứng dụng đặt lịch dịch vụ có database production chứa tên, số điện thoại, địa chỉ và thời gian hẹn. Tài liệu data map hiện chỉ có **Appointment API → PostgreSQL**. Nhóm vận hành cho biết ứng dụng còn có Redis cache, log tập trung, báo cáo BI, một bucket chứa file export hằng ngày, bản snapshot để phục hồi, staging copy từ production và một đối tác gửi SMS nhắc lịch. Khi xử lý lỗi, ứng dụng ghi nguyên payload request; file export chưa có lịch xóa.
+**Scenario:** A service-booking app has a production database holding name, phone number, address, and appointment time. Current data map docs show only **Appointment API → PostgreSQL**. Operations reports the app also has a Redis cache, centralized logs, BI reports, a bucket holding daily export files, snapshots for recovery, staging copied from production, and an SMS partner sending appointment reminders. On errors, the app logs raw request payloads; export files have no deletion schedule.
 
-Hãy thực hiện các nhiệm vụ:
+Perform these tasks:
 
-1. Bổ sung các điểm lưu và luồng truyền bị thiếu, phân biệt nguồn với bản sao.
-2. Với từng điểm, ghi mục đích, tài sản/trường liên quan, nhãn, người quản lý, quyền và retention cần xác minh.
-3. Đề xuất ba cách giảm bản sao hoặc giảm trường dữ liệu không cần thiết.
-4. Chỉ ra trường hợp nào cần xử lý nhanh và bằng chứng nào dùng để xác minh sau sửa.
-5. Mô tả quy trình xử lý một yêu cầu xóa hợp lệ liên quan tới lịch hẹn và những bản sao cần xem xét.
+1. Add the missing storage locations and transmission flows, distinguishing source from copies.
+2. For each point, record purpose, related assets/fields, label, custodian, permissions, and retention to verify.
+3. Propose three ways to reduce copies or unnecessary data fields.
+4. Indicate which cases need rapid remediation and which evidence verifies the fix afterward.
+5. Describe the workflow for handling a valid deletion request related to an appointment and which copies need review.
 
-### 12.1. Đáp án định hướng
+### 12.1. Guided Answer
 
-**Các điểm cần bổ sung:** PostgreSQL (nguồn), Redis (bản cache), log store (bản ghi sự kiện), kho BI và extract, object bucket (export), backup/snapshot, staging (bản sao test), cùng hệ thống của đối tác SMS nhận số điện thoại và thông tin hẹn cần thiết. Kiểm tra thêm queue, thư mục tạm, file tải về và đường truyền API nếu hạ tầng có sử dụng.
+**Points to add:** PostgreSQL (source), Redis (cache copy), log store (event records), BI warehouse and extracts, object bucket (exports), backups/snapshots, staging (test copy), plus the SMS partner system receiving phone numbers and needed appointment info. Also check queues, temp directories, downloaded files, and API paths if used by infrastructure.
 
-**Dữ liệu và mục đích:** PostgreSQL phục vụ vận hành lịch hẹn; Redis chỉ cache bản ghi cần thiết trong thời gian ngắn; BI nên nhận số liệu tổng hợp thay cho địa chỉ và điện thoại; SMS partner chỉ nhận số điện thoại và nội dung/timing cần gửi; log giữ request ID, trạng thái và mã lỗi thay vì payload liên hệ; staging ưu tiên dữ liệu giả lập. Mỗi điểm có owner, phạm vi người nhận và lịch giữ riêng.
+**Data and purpose:** PostgreSQL serves appointment operations; Redis caches only necessary records short-term; BI should receive aggregated figures instead of addresses and phones; SMS partner receives only phone number and message/timing needed to send; logs keep request ID, status, and error code instead of contact payloads; staging prefers synthetic data. Each point has its own owner, recipient scope, and retention schedule.
 
-**Ưu tiên giảm rủi ro:** Ngừng ghi payload nhạy cảm vào log, đánh giá và xử lý dữ liệu log đã tồn tại theo quy trình; đặt thời hạn và quyền cho file export; thay snapshot production trong staging bằng dữ liệu giả; cắt bớt dữ liệu chuyển vào BI và đối tác nếu không phục vụ mục đích. Nếu log chứa token hoặc secret còn hiệu lực, cần áp dụng quy trình xử lý sự cố và thu hồi credential phù hợp.
+**Risk reduction priorities:** Stop logging sensitive payloads, assess and remediate existing log data per process; set expiration and permissions on export files; replace production snapshots in staging with synthetic data; trim data sent to BI and partners if not serving the purpose. If logs contain valid tokens or secrets, apply incident handling and appropriate credential revocation.
 
-**Xác minh:** so sánh schema API, payload sự kiện, cấu hình filter log, quyền bucket, lifecycle policy, bằng chứng dọn file, dữ liệu staging và contract/điều kiện chia sẻ của đối tác. Thử kiểm tra trường hợp lỗi vì đây là lúc payload hay bị ghi ngoài ý muốn.
+**Verification:** compare API schemas, event payloads, log filter configs, bucket permissions, lifecycle policies, file cleanup evidence, staging data, and partner contracts/sharing conditions. Test error cases since that is when payloads are often logged unintentionally.
 
-**Xóa:** xác định yêu cầu hợp lệ và ngoại lệ giữ, xử lý bản gốc, vô hiệu hóa Redis, xem xét chỉ mục/BI còn nhận dạng, log và file export theo quy trình, điều phối với đối tác; backup theo lịch và chính sách khôi phục đã được phê duyệt. Lưu bằng chứng hoàn thành hoặc những ngoại lệ có thời hạn rõ.
+**Deletion:** verify valid request and retention exceptions, handle primary copy, invalidate Redis, inspect identifiable indices/BI, logs and export files per process, coordinate with partner; backups per approved schedule and recovery policy. Save completion evidence or clearly time-bounded exceptions.
 
-### 12.2. Checklist để tự rà soát một điểm lưu
+### 12.2. Checklist for Self-Reviewing a Storage Location
 
-- [ ] Có mã định danh, hệ thống và môi trường cụ thể; không chỉ ghi “database” hoặc “cloud”.
-- [ ] Biết **nguồn**, **bản sao liên quan** và ít nhất một luồng đi/đến.
-- [ ] Biết loại dữ liệu, trường nhạy cảm và **nhãn phân loại** dựa trên nội dung thực.
-- [ ] Có data owner, người duy trì inventory và technical owner chịu trách nhiệm thực thi.
-- [ ] Có mục đích, phạm vi bản ghi/trường và người/bên nhận được phép.
-- [ ] Có thông tin tài nguyên, vùng lưu và nhà cung cấp khi cần cho đánh giá.
-- [ ] Có quyền đọc, ghi, export, khôi phục và các kiểm soát kỹ thuật phù hợp.
-- [ ] Có retention/TTL, trigger xóa và xử lý bản sao, backup, dữ liệu test.
-- [ ] Đã kiểm tra log, cache, queue, file tạm, chỉ mục và dữ liệu đối tác.
-- [ ] Có bằng chứng đối chiếu hiện trạng, ngày kiểm tra và người chịu trách nhiệm vấn đề còn mở.
+- [ ] Has a specific identifier, system, and environment; not just "database" or "cloud."
+- [ ] Knows **source**, **related copies**, and at least one inbound/outbound flow.
+- [ ] Knows data types, sensitive fields, and **classification label** based on real content.
+- [ ] Has data owner, inventory maintainer, and technical owner accountable for execution.
+- [ ] Has purpose, record/field scope, and authorized people/recipients.
+- [ ] Has resource, storage region, and provider info when needed for assessment.
+- [ ] Has read, write, export, restore permissions and suitable technical controls.
+- [ ] Has retention/TTL, delete triggers, and handling for copies, backups, test data.
+- [ ] Has inspected logs, caches, queues, temp files, indices, and partner data.
+- [ ] Has evidence reconciling current state, inspection date, and owners of open issues.
 
-**Ghi nhớ:** data map hữu ích khi nó trả lời được **“Dữ liệu này đang tồn tại ở đâu và vì sao?”** đến mức có thể hành động. Việc nhận diện điểm lưu trữ phải bao phủ cả dữ liệu gốc và các bản sao hữu hình hoặc phát sinh tự động. Từ đó, tổ chức mới áp dụng nhất quán phân loại, giới hạn chia sẻ, masking, retention, xóa dữ liệu và bảo vệ log, backup, staging trên toàn bộ vòng đời.
+**Remember:** a data map is useful when it answers **"Where does this data currently exist and why?"** at an actionable level. Identifying storage locations must cover both source data and tangible or automatically generated copies. Only then can an organization consistently apply classification, sharing limits, masking, retention, deletion, and protection of logs, backups, and staging across the entire lifecycle.

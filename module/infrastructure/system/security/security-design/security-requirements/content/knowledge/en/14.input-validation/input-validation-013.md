@@ -1,54 +1,54 @@
-# Từ chối đầu vào không hợp lệ sớm — Reject invalid input sớm
+# Rejecting Invalid Input Early — Early invalid-input rejection
 
-## 1. “Sớm” phải được gắn với một mốc xử lý
+## 1. "Early" must be anchored to a processing milestone
 
-Một API có trả lỗi cho dữ liệu sai chưa chắc đã bảo vệ hệ thống đúng cách. Nếu nó đọc toàn bộ một body rất lớn rồi mới kiểm tra kích thước, bộ nhớ đã được sử dụng. Nếu nó giữ hàng rồi mới phát hiện số lượng âm, trạng thái kho đã bị tác động.
+An API returning an error for bad data does not automatically protect the system properly. If it reads an entire huge body before checking size, memory has already been consumed. If it reserves inventory before discovering a negative quantity, warehouse state has already been mutated.
 
-**Từ chối đầu vào không hợp lệ sớm** nghĩa là phát hiện và dừng dữ liệu sai tại điểm sớm nhất có đủ thông tin để kết luận, trước khi dữ liệu đó gây chi phí hoặc tác dụng phụ mà yêu cầu bảo mật muốn ngăn.
+**Rejecting invalid input early** means detecting and halting bad data at the earliest point where enough information exists to decide, before that data incurs the costs or side effects the security requirement seeks to prevent.
 
-Không có một vị trí duy nhất có thể thực hiện mọi phép kiểm tra:
+No single location can perform every check:
 
-- Kích thước thực tế cần được giới hạn trong lúc đọc dữ liệu.
-- Độ sâu cấu trúc cần được giới hạn khi parser đi qua cấu trúc đó.
-- Miền giá trị trường được kiểm tra sau khi xác định đúng kiểu và biểu diễn.
-- Quyền truy cập đối tượng cần ngữ cảnh danh tính và đối tượng tương ứng.
-- Tính sẵn có của tài nguyên có thể cần được xác nhận tại thời điểm cập nhật trạng thái.
+- Actual size must be bounded while reading data.
+- Structural depth must be bounded as the parser traverses the structure.
+- Field value domains are checked after confirming type and representation.
+- Object access control requires identity and target object context.
+- Resource availability may need confirmation at state-update time.
 
-Vì vậy, câu “validate ngay đầu request” vẫn chưa đủ rõ để triển khai. Một yêu cầu có thể kiểm chứng cần chỉ ra **kiểm tra gì, ở đâu, trước công việc nào và khi thất bại phải dừng những gì**.
+Therefore, "validate right at the start of the request" is still too vague to implement. A verifiable requirement must state **what is checked, where, before which work, and what must stop upon failure**.
 
-So sánh:
+Compare:
 
-> Mơ hồ: Hệ thống phải reject invalid input càng sớm càng tốt.
+> Vague: The system must reject invalid input as early as possible.
 
-> Cụ thể: Với request giữ hàng, nếu `quantity` không phải số nguyên từ 1 đến 100 thì máy chủ phải trả lỗi trước khi đọc dữ liệu tồn kho, tạo reservation hoặc phát sự kiện giữ hàng. Kết quả lỗi không được làm giảm tồn kho hay tạo reservation.
+> Concrete: For inventory reservation requests, if `quantity` is not an integer from 1 to 100, the server must return an error before reading inventory data, creating a reservation, or emitting reservation events. The error outcome must neither decrement stock nor create a reservation.
 
-Câu thứ hai đưa ra được bằng chứng: bên cạnh response lỗi, có thể quan sát số lần gọi phụ thuộc và thay đổi trạng thái. Nó cũng phân biệt phần kiểm tra trường với các điều kiện nghiệp vụ cần thực hiện sau đó.
+The second phrasing establishes observable evidence: alongside the error response, dependency calls and state changes can be observed. It also separates field checks from business conditions checked later.
 
-Bài học dùng dịch vụ giữ hàng làm ví dụ. Endpoint, giới hạn, mã yêu cầu và mã lỗi dưới đây là lựa chọn minh họa, không phải ngưỡng bắt buộc cho mọi hệ thống.
+This lesson uses an inventory reservation service as an example. Endpoints, limits, requirement IDs, and error codes below are illustrative choices, not mandatory thresholds for every system.
 
-## 2. Phân biệt dừng sớm, từ chối an toàn và phản hồi nhanh
+## 2. Distinguish fail fast, fail closed, and fast response
 
-Ba ý tưởng thường bị dùng lẫn:
+Three ideas are often conflated:
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| Dừng sớm — fail fast | Khi đã biết không thể tiếp tục hợp lệ, có dừng phần việc phía sau không? | Số lượng sai thì không gọi kho |
-| Từ chối an toàn — fail closed | Khi điều kiện bảo mật không được xác nhận, hệ thống có tránh cấp phép thao tác không? | Không xác minh được quyền thì không giữ hàng |
-| Phản hồi nhanh | Người gọi nhận được kết quả trong ngân sách thời gian nào? | Có deadline cho việc đọc request và gọi phụ thuộc |
+| Fail fast | Once validity is known impossible, does downstream work stop? | Invalid quantity skips calling inventory |
+| Fail closed | When security conditions cannot be confirmed, does the system refrain from granting the operation? | Cannot verify permission, so do not reserve |
+| Fast response | Within what time budget does the caller receive a result? | Read deadlines on request reads and dependency calls |
 
-Một hàm `return error` có thể dừng luồng hiện tại nhưng không dừng một tác vụ đã chạy song song. Nó cũng không hoàn tác một message đã được gửi.
+A `return error` statement stops the current thread yet does not stop an already-launched parallel task. Nor does it undo an already-sent message.
 
-Tương tự, nếu dịch vụ kiểm tra quyền bị timeout, hệ thống không được suy ra “người gọi có quyền”. Tuy nhiên, điều đó cũng không chứng minh input của người gọi sai. Cần dừng thao tác và phân loại đúng lỗi vận hành, thay vì đổi mọi lỗi thành `INVALID_INPUT`.
+Similarly, if the authorization service times out, the system must not assume "caller has permission." However, that also does not prove the caller's input is invalid. Stop the operation and classify the operational error accurately instead of turning every failure into `INVALID_INPUT`.
 
-“Phản hồi nhanh” không yêu cầu kiểm tra tất cả dữ liệu bằng những phép kiểm tra hời hợt. Một phản hồi thành công nhanh nhưng bỏ qua quyền hoặc điều kiện nghiệp vụ không đáp ứng yêu cầu từ chối an toàn.
+"Fast response" does not mean checking all data with superficial rules. A quick success response that skips authorization or business conditions fails fail-closed requirements.
 
-Trong tài liệu yêu cầu, nên ghi riêng ba mục tiêu: vị trí dừng, điều kiện không được phép tiếp tục và ngân sách thời gian. Chúng liên quan nhưng không thay thế nhau.
+In requirements documents, list all three goals separately: stopping point, prohibited continuation conditions, and time budget. They are related yet do not substitute for one another.
 
-## 3. Nhận diện chi phí và tác dụng phụ cần được bảo vệ
+## 3. Identifying costs and side effects to protect against
 
-Muốn biết kiểm tra đang diễn ra muộn hay sớm, trước hết phải xác định công việc nào không nên xảy ra với input sai.
+To tell whether a check runs too late or early enough, first list what work should not happen for invalid input.
 
-Giả sử dịch vụ cung cấp `POST /inventory-reservations`, nhận:
+Suppose the service exposes `POST /inventory-reservations`, receiving:
 
 ~~~json
 {
@@ -57,95 +57,95 @@ Giả sử dịch vụ cung cấp `POST /inventory-reservations`, nhận:
 }
 ~~~
 
-Tenant và danh tính người gọi được lấy từ ngữ cảnh xác thực đã được máy chủ kiểm chứng, không từ một trường `tenantId` tùy ý trong body.
+Tenant and caller identity come from server-verified authentication context, not an arbitrary `tenantId` field in the body.
 
-Những mốc cần quan tâm gồm:
+Milestones of concern include:
 
-| Công việc | Chi phí hoặc tác động | Điều kiện cần đạt trước đó |
+| Work | Cost or impact | Precondition required beforehand |
 | --- | --- | --- |
-| Buffer body | Dùng bộ nhớ theo dữ liệu đọc | Giới hạn kích thước khi đọc |
-| Parse JSON | Dùng CPU, bộ nhớ và độ sâu ngăn xếp theo implementation | Body có giới hạn; parser có giới hạn cấu trúc |
-| Ánh xạ trường | Tạo object và có thể ép kiểu | Schema và chính sách kiểu được xác định |
-| Đọc catalog hoặc tồn kho | Dùng connection, I/O và quota phụ thuộc | Kiểm tra trường cục bộ đã đạt |
-| Giữ hàng | Thay đổi tài nguyên nghiệp vụ | Danh tính, quyền và điều kiện nghiệp vụ đã được bảo đảm |
-| Tạo reservation | Ghi trạng thái người dùng có thể quan sát | Các bất biến cần thiết được thực thi |
-| Phát sự kiện thành công | Kích hoạt xử lý ở hệ thống khác | Thay đổi nghiệp vụ đã thành công theo thiết kế nhất quán |
+| Body buffering | Consumes memory proportional to bytes read | Size limit enforced during reading |
+| JSON parsing | Consumes CPU, memory, and stack depth per implementation | Bounded body; parser structural limits |
+| Field mapping | Allocates objects and may coerce types | Schema and type policy defined |
+| Catalog or stock read | Consumes connections, I/O, and dependency quota | Local field checks passed |
+| Stock reservation | Mutates business resource | Identity, permissions, and business conditions ensured |
+| Create reservation | Persists user-observable state | Required invariants enforced |
+| Emit success event | Triggers processing in other systems | Business change succeeded per consistency design |
 
-Không phải mọi hoạt động ghi đều là tác dụng phụ cần cấm tuyệt đối. Bộ đếm giới hạn lưu lượng, telemetry hoặc audit về request bị từ chối có thể vẫn được ghi theo chính sách. Yêu cầu phải phân biệt chúng với ghi dữ liệu nghiệp vụ.
+Not every write operation is a strictly forbidden side effect. Rate-limit counters, telemetry, or audits of rejected requests may still be recorded per policy. Requirements must distinguish them from business data writes.
 
-Ví dụ, “không có bất kỳ ghi nào” có thể mâu thuẫn với yêu cầu audit. Câu chính xác hơn là:
+For example, "no writes whatsoever" can conflict with audit requirements. More accurate phrasing is:
 
-> Request bị từ chối vì input sai không được tạo reservation, giảm tồn kho hoặc phát sự kiện giữ hàng thành công; telemetry bảo mật có thể được ghi theo chính sách đã chốt.
+> Requests rejected for invalid input must not create reservations, decrement inventory, or emit reservation-succeeded events; security telemetry may be recorded per agreed policy.
 
-## 4. Đặt các điểm chặn theo đường đi của dữ liệu
+## 4. Placing stopping points along the data path
 
-Một luồng minh họa có thể được tổ chức như sau:
+An illustrative flow can be structured as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận request] --> B[Kiểm soát giao thức và ngân sách đọc]
-    B --> C[Đọc body có giới hạn]
-    C --> D[Parse và kiểm tra cấu trúc]
-    D --> E[Kiểm tra giá trị cục bộ]
-    E --> F[Xác nhận quyền và điều kiện cần dữ liệu]
-    F --> G[Thực hiện thay đổi nghiệp vụ nhất quán]
-    G --> H[Trả thành công]
-    B -->|Không đạt| R[Từ chối có kiểm soát]
-    C -->|Không đạt| R
-    D -->|Không đạt| R
-    E -->|Không đạt| R
-    F -->|Không đạt| R
+    A[Receive request] --> B[Enforce protocol controls and read budget]
+    B --> C[Bounded body read]
+    C --> D[Parse and validate structure]
+    D --> E[Validate local values]
+    E --> F[Verify permissions and data-dependent conditions]
+    F --> G[Execute consistent business mutation]
+    G --> H[Return success]
+    B -->|Fail| R[Controlled rejection]
+    C -->|Fail| R
+    D -->|Fail| R
+    E -->|Fail| R
+    F -->|Fail| R
 ~~~
 
-Sơ đồ thể hiện đường đi của payload. Xác thực người gọi và một số kiểm tra truy cập ở cấp endpoint có thể diễn ra trước khi đọc body hoặc đan xen theo kiến trúc. Không nên hiểu sơ đồ là chỉ kiểm tra danh tính sau khi đã parse.
+The diagram depicts the payload's path. Caller authentication and some endpoint-level access checks can occur before reading the body or interleave per architecture. Never interpret the diagram as requiring identity checks only after parsing.
 
-Một số nguyên tắc sắp xếp hữu ích:
+Several ordering principles help:
 
-**Chặn trước chi phí cần ngăn.** Kiểm tra chiều dài string sau khi cả body đã được buffer không giải quyết được chi phí buffer body.
+**Block before the cost you want to prevent.** Checking string length after buffering the whole body fails to protect body-buffering cost.
 
-**Chỉ kiểm tra khi có đủ ngữ cảnh.** Không thể xác minh người gọi được thao tác trên SKU nào chỉ từ regex của SKU.
+**Check only when sufficient context exists.** You cannot verify whether a caller may operate on a SKU solely from the SKU's regex.
 
-**Ưu tiên điều kiện cục bộ trước phụ thuộc đắt tiền khi an toàn.** Với request đã qua chính sách truy cập thích hợp, số lượng âm có thể được từ chối mà không gọi catalog.
+**Prefer local conditions before expensive dependencies when safe.** For requests passing appropriate access policies, negative quantities can be rejected without calling catalog services.
 
-**Không làm lộ thông tin nhờ thứ tự lỗi.** Một endpoint nhạy cảm có thể yêu cầu trả lỗi xác thực hoặc truy cập trước chi tiết validation. Thứ tự phải theo chính sách bảo mật, không chỉ theo chi phí CPU.
+**Do not leak information via error ordering.** Sensitive endpoints may require returning authentication or access errors before validation details. Ordering must follow security policy, not CPU cost alone.
 
-**Kiểm tra lại trạng thái có thể thay đổi ở nơi cập nhật.** Kết quả đọc tồn kho trước đó không đủ để bảo đảm tồn kho vẫn còn khi thực hiện giữ hàng.
+**Re-check mutable state at the point of update.** Prior inventory reads do not guarantee stock remains available when executing the reservation.
 
-OWASP khuyến nghị áp dụng giới hạn request trước buffering hoặc parsing, rồi kiểm tra giá trị trước xử lý nghiệp vụ và lưu trữ. Điều này phân biệt kiểm soát bảo vệ parser với validation chạy sau parser. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
+OWASP recommends enforcing request limits before buffering or parsing, then validating values before business processing and storage. This separates parser-protecting controls from post-parser validation. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
 
-## 5. Hợp đồng đầu vào của ví dụ
+## 5. Input contract for the example
 
-Để diễn giải yêu cầu “sớm”, giả sử API giữ hàng có hợp đồng:
+To operationalize "early," suppose the reservation API has this contract:
 
-| Thành phần | Quy định minh họa |
+| Component | Illustrative rule |
 | --- | --- |
-| Media type | Body JSON với media type được endpoint hỗ trợ |
-| Content encoding | Không hỗ trợ body nén ở endpoint này |
-| Body | Tối đa 8.192 byte nội dung trước parse |
-| Encoding chuỗi | UTF-8 hợp lệ, không tự thay byte lỗi bằng ký tự thay thế |
-| JSON root | Một object |
-| Độ sâu JSON | Tối đa 4 container; root tính là mức 1 |
-| Tên trường | Chỉ `sku` và `quantity`; không có tên trường lặp |
-| `sku` | String ASCII dài 1–64, khớp toàn bộ `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` |
-| `quantity` | Token số nguyên JSON theo chính sách parser, giá trị 1–100 |
-| Thiếu/null | Cả hai trường đều bắt buộc và không nhận null |
-| Ép kiểu | Không tự đổi string, boolean hoặc số thập phân thành số lượng |
+| Media type | JSON body with endpoint-supported media type |
+| Content encoding | Compressed bodies not supported on this endpoint |
+| Body | Maximum 8,192 content bytes before parsing |
+| String encoding | Valid UTF-8; do not silently substitute bad bytes with replacement chars |
+| JSON root | Single object |
+| JSON depth | Maximum 4 containers; root counts as level 1 |
+| Field names | `sku` and `quantity` only; no duplicate field names |
+| `sku` | ASCII string, length 1–64, full match `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` |
+| `quantity` | JSON integer token per parser policy, value `1–100` |
+| Missing/null | Both fields required and reject `null` |
+| Type coercion | Do not auto-convert strings, booleans, or decimals to quantity |
 
-Đối với hợp đồng này, `"quantity": "2"` phải bị từ chối. Nếu mapper tự chuyển string thành `Integer` rồi validator chỉ kiểm tra [1, 100], hệ thống đã mất bằng chứng để thực thi quy tắc kiểu gốc.
+Under this contract, `"quantity": "2"` must be rejected. If a mapper auto-converts the string to `Integer` and the validator checks only `[1, 100]`, the system loses the evidence needed to enforce the source-type rule.
 
-Trường dư như `tenantId` hoặc `approved` cũng phải bị từ chối tại tầng cấu trúc. Không để chúng đi sâu vào object nghiệp vụ rồi mới hy vọng service bỏ qua đúng cách.
+Extra fields like `tenantId` or `approved` must also be rejected at the structural layer. Never let them enter business objects and hope services ignore them properly.
 
-Nếu body vượt giới hạn, không cần tiếp tục parse để tìm đủ các lỗi trường. Nếu body nằm trong giới hạn nhưng có `quantity = 0`, hệ thống không được gọi kho để hỏi liệu có đủ hàng hay không.
+If the body exceeds limits, do not continue parsing just to collect all field errors. If the body is within bounds yet has `quantity = 0`, the system must not call the inventory service to ask whether stock is sufficient.
 
-Giới hạn 8.192 byte không thay thế deadline đọc request. Một client gửi rất chậm vẫn có thể chiếm tài nguyên dù tổng dữ liệu nhỏ. Dịch vụ cần ngân sách thời gian hoặc chính sách chống kết nối chậm ở tầng HTTP phù hợp.
+The 8,192-byte limit does not replace request read deadlines. A very slow client can still tie up resources even with small payloads. The service needs time budgets or slow-connection policies at the HTTP layer.
 
-OWASP REST Security cũng yêu cầu công bố media type hỗ trợ, từ chối kiểu nội dung không được hỗ trợ và đặt giới hạn kích thước request. [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html).
+OWASP REST Security also requires publishing supported media types, rejecting unsupported content types, and setting request size limits. [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html).
 
-## 6. Giới hạn phải được thực thi trước công việc nguy hiểm
+## 6. Limits must be enforced before dangerous work
 
-### 6.1. Không đọc hết rồi mới kiểm tra kích thước
+### 6.1. Do not read everything before checking size
 
-Cách làm sau đặt điều kiện đúng ở sai vị trí:
+The following puts the right condition in the wrong place:
 
 ~~~java
 byte[] bytes = body.readAllBytes();
@@ -154,9 +154,9 @@ if (bytes.length > MAX_BODY_BYTES) {
 }
 ~~~
 
-Dù cuối cùng có từ chối, nó đã cho phép ứng dụng đọc và cấp phát theo toàn bộ nội dung trước khi áp dụng giới hạn.
+Even if it eventually rejects, it lets the application read and allocate the entire content before applying the limit.
 
-Một helper minh họa bằng Java có thể chỉ đọc tối đa giới hạn cộng một byte để phân biệt hai trường hợp “đúng giới hạn” và “vượt giới hạn”:
+An illustrative Java helper can read at most `limit + 1` bytes to distinguish "at limit" from "over limit":
 
 ~~~java
 import java.io.IOException;
@@ -186,80 +186,80 @@ public final class BoundedReservationBody {
 }
 ~~~
 
-Helper này minh họa một body nhỏ được buffer có giới hạn. Nó không thay thế HTTP server, JSON parser hoặc cơ chế quản lý connection. Luồng được truyền vào phải là stream nội dung của **đúng một request** do tầng HTTP quản lý, không phải socket thô chứa nhiều message.
+This helper illustrates a small bounded-buffer body. It does not replace an HTTP server, JSON parser, or connection manager. The stream passed in must be the content stream of **exactly one request** managed by the HTTP layer, not a raw socket carrying multiple messages.
 
-`readNBytes(n)` có thể chờ tới khi đọc đủ số byte yêu cầu, gặp cuối stream hoặc có lỗi. Nó không tự áp dụng read deadline và không tự đóng stream. `available()` chỉ là ước lượng dữ liệu đọc được mà không chặn, không phải độ dài body đáng tin để dùng làm giới hạn. [Java SE 21 — InputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/InputStream.html).
+`readNBytes(n)` may block until reading `n` bytes, reaching EOF, or encountering an error. It does not enforce a read deadline or close streams on its own. `available()` is only an estimate of non-blocking readable bytes, not a reliable body length to use as a limit. [Java SE 21 — InputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/InputStream.html).
 
-Do đó, helper phải đi cùng timeout của tầng I/O. Khi từ chối, tầng HTTP chịu trách nhiệm xử lý phần body còn lại hoặc kết thúc stream/connection theo giao thức; không đọc bỏ không giới hạn chỉ để tái sử dụng connection.
+Therefore, pair the helper with I/O-layer timeouts. On rejection, the HTTP layer handles any remaining body or terminates the stream/connection per protocol rather than draining unbounded bytes just to reuse connections.
 
-Nếu framework đã buffer toàn bộ request trước khi helper được gọi, helper không còn bảo vệ được chi phí buffer đó. Cần đặt giới hạn tại thành phần nhận dữ liệu ban đầu.
+If the framework already buffered the whole request before calling the helper, the helper can no longer protect that buffering cost. Place limits at the component reading data initially.
 
-### 6.2. Đọc số byte thực tế, không chỉ tin header
+### 6.2. Read actual bytes, do not trust headers alone
 
-Có thể từ chối sớm dựa trên kích thước khai báo lớn hơn giới hạn, nhưng vẫn phải có giới hạn trên dữ liệu thực tế. Một request có thể được tiếp nhận bằng cơ chế không cung cấp toàn bộ chiều dài trước khi đọc.
+You can reject early based on declared size exceeding the limit, yet must still cap actual bytes read. A request may arrive via mechanisms that do not provide total length upfront before reading.
 
-Các tầng xử lý phải thống nhất framing theo giao thức được dùng. Validator nghiệp vụ không nên tự viết lại logic diễn giải các header framing hoặc sửa request mơ hồ để cố tiếp tục.
+Processing layers must align on framing per the protocol used. Business validators should not re-implement framing-header logic or patch up ambiguous requests to keep going.
 
-Nếu endpoint hỗ trợ nén, cần giới hạn tài nguyên cả ở bước giải nén, chẳng hạn lượng nội dung sau giải nén và ngân sách xử lý. Kiểm tra sau khi giải nén hoàn toàn là quá muộn để bảo vệ bước đó. Ví dụ hiện tại chọn không hỗ trợ body nén để giữ hợp đồng đơn giản.
+If an endpoint supports compression, bound resources at decompression as well—such as decompressed content size and processing budget. Checking only after full decompression completes is too late to protect that step. The current example disables compressed bodies to keep the contract simple.
 
-### 6.3. Giới hạn parser trước validation trường
+### 6.3. Parser limits before field validation
 
-Một annotation trên `quantity` chỉ có thể chạy sau khi mapper tạo được object. Nó không thể tự bảo vệ parser khỏi độ sâu lồng quá mức hoặc token rất dài.
+An annotation on `quantity` runs only after the mapper constructs an object. It cannot protect the parser from excessive nesting depth or huge tokens.
 
-Yêu cầu parser cần được cấu hình ở nơi bắt đầu parse: giới hạn độ sâu, độ dài token nếu cần, chính sách trường lặp và cấu trúc được hỗ trợ. Không biến lỗi parse thành một object rỗng rồi cho service tự điền default.
+Parser requirements must be configured where parsing starts: depth limits, token-length limits if needed, duplicate-field policies, and supported structures. Never turn parse errors into an empty object and let services fill defaults.
 
-## 7. Dừng luồng trước tác dụng phụ nghiệp vụ
+## 7. Halting the flow before business side effects
 
-Xét một luồng sai về thứ tự:
-
-~~~text
-1. Đọc toàn bộ body.
-2. Ánh xạ request.
-3. Tạo reservation tạm.
-4. Gọi dịch vụ kho để giữ hàng.
-5. Kiểm tra quantity có thuộc [1, 100] không.
-6. Nếu không đạt, trả lỗi.
-~~~
-
-Luồng này có thể trả response lỗi đúng nhưng đã tạo dữ liệu và gọi phụ thuộc. Nếu rollback không bao phủ dịch vụ kho, việc giữ hàng có thể còn tồn tại.
-
-Một luồng được phân ranh rõ hơn:
+Consider an out-of-order flow:
 
 ~~~text
-1. Áp dụng kiểm soát giao thức, truy cập và ngân sách đọc phù hợp.
-2. Đọc body có giới hạn.
-3. Parse JSON nghiêm ngặt và kiểm tra cấu trúc.
-4. Kiểm tra sku và quantity cục bộ.
-5. Xác nhận quyền trên tài nguyên và điều kiện cần dữ liệu hiện thời.
-6. Thực hiện giữ hàng và tạo reservation theo cơ chế nhất quán đã chọn.
-7. Phát tín hiệu thành công theo thiết kế giao dịch/sự kiện.
+1. Read entire body.
+2. Map request.
+3. Create temporary reservation.
+4. Call inventory service to reserve stock.
+5. Check whether quantity is in [1, 100].
+6. If invalid, return error.
 ~~~
 
-Đây là mã giả về thứ tự, không phải một triển khai giao dịch hoàn chỉnh. Bước 5 và 6 cần được thiết kế để tránh khoảng trống giữa kiểm tra trạng thái và cập nhật.
+This flow might return the right error response yet already created data and called dependencies. If rollback fails to cover the inventory service, the reservation hold may linger.
 
-Trong code ứng dụng, cần chú ý những vị trí có thể gây tác dụng phụ ngoài dự kiến:
+A better-bounded flow:
 
-- Constructor hoặc mapper gọi repository.
-- Validator gọi dịch vụ ngoài dù điều kiện cục bộ đã sai.
-- Filter ghi business event trước khi controller quyết định.
-- Tác vụ song song bắt đầu giữ hàng trước khi validation hoàn tất.
-- Handler bắt exception nhưng vẫn chạy khối xử lý phía sau.
-- Một bước “kiểm tra” thực chất là phép gọi có tác dụng ghi ở hệ thống khác.
+~~~text
+1. Enforce protocol, access, and read-budget controls appropriately.
+2. Read bounded body.
+3. Strictly parse JSON and check structure.
+4. Validate sku and quantity locally.
+5. Verify resource permissions and current data conditions.
+6. Reserve stock and create reservation per chosen consistency mechanism.
+7. Emit success signal per transaction/event design.
+~~~
 
-Đặt tên phương thức là `validate` không bảo đảm phương thức đó không gây thay đổi. Hợp đồng giữa các thành phần phải nêu rõ phép nào chỉ đọc và phép nào thực hiện thao tác.
+This is ordering pseudocode, not a complete transactional implementation. Steps 5 and 6 must be designed to avoid gaps between state check and update.
 
-Một thiết kế hữu ích là chỉ tạo command nghiệp vụ sau khi kiểm tra cục bộ đạt, rồi yêu cầu service thực thi command qua các kiểm soát quyền và trạng thái cần thiết. Tuy nhiên, tên kiểu command không phải bảo đảm bảo mật nếu đường gọi khác vẫn có thể tạo dữ liệu không hợp lệ.
+In application code, watch for places that can cause unexpected side effects:
 
-## 8. Dừng sớm không đồng nghĩa chỉ được báo một lỗi
+- Constructors or mappers calling repositories.
+- Validators calling external services even when local conditions already failed.
+- Filters emitting business events before controller decisions.
+- Parallel tasks starting stock holds before validation finishes.
+- Handlers catching exceptions yet continuing subsequent processing blocks.
+- A "check" step that actually executes a mutating call in another system.
 
-Có hai quyết định khác nhau:
+Naming a method `validate` does not guarantee it causes no mutations. Component contracts must state which calls are read-only and which perform mutations.
 
-1. Có tiếp tục công việc nghiệp vụ sau khi biết request sai không?
-2. Có thu thập thêm một số lỗi trường để hỗ trợ người gọi không?
+A helpful design constructs business commands only after local checks pass, then requires services to execute commands through necessary permission and state checks. Still, a command type name is no security guarantee if other call paths can construct invalid data.
 
-Hệ thống có thể từ chối sớm về mặt nghiệp vụ nhưng vẫn trả nhiều lỗi trường trong một body nhỏ đã được parse an toàn.
+## 8. Stopping early does not mean reporting only one error
 
-Ví dụ:
+There are two separate decisions:
+
+1. Continue business work after knowing the request is invalid?
+2. Collect a few more field errors to help the caller?
+
+The system can stop business execution early while still returning multiple field errors within a small, safely parsed body.
+
+For example:
 
 ~~~json
 {
@@ -268,150 +268,150 @@ Ví dụ:
 }
 ~~~
 
-Sau khi body và cấu trúc đã qua các giới hạn, validator có thể báo cả `sku` rỗng và `quantity` ngoài khoảng. Nó vẫn không được đọc tồn kho hoặc tạo reservation.
+Once body and structure pass limits, the validator can report both empty `sku` and out-of-range `quantity`. It still must not read inventory or create a reservation.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-| Loại lỗi | Hành vi |
+| Error type | Behavior |
 | --- | --- |
-| Body vượt giới hạn hoặc cấu trúc vượt ngân sách | Dừng ngay, không tìm đủ lỗi trường |
-| Không xác thực hoặc không có quyền ở cấp endpoint | Theo chính sách truy cập; không trả chi tiết validation nhạy cảm |
-| Một số trường cục bộ sai trong body đã giới hạn | Cho phép thu thập tối đa hai lỗi |
-| Kiểm tra phụ thuộc thất bại | Dừng các bước phụ thuộc phía sau; phân loại lỗi đúng |
-| Đã biết request không được thực hiện | Không bắt đầu thao tác nghiệp vụ |
+| Body or structure exceeds budget | Stop immediately, do not scan for all field errors |
+| Unauthenticated or unauthorized at endpoint level | Follow access policy; omit sensitive validation details |
+| Multiple local field errors in bounded body | Allow collecting up to two errors |
+| Dependency check failure | Halt downstream dependency steps; classify error accurately |
+| Request known unexecutable | Do not start business operations |
 
-Nếu muốn thu thập lỗi, số lỗi và khối lượng công việc phải có giới hạn. Không quét hàng triệu phần tử chỉ để đưa tất cả lỗi vào response.
+If collecting errors, both error count and work performed must be bounded. Never scan millions of items just to pack every error into the response.
 
-Thứ tự lỗi cũng cần ổn định nếu client phụ thuộc vào nó. Tuy nhiên, việc trả lỗi đầu tiên không chứng minh các trường chưa được kiểm tra đã đúng.
+Error ordering should also be deterministic if clients depend on it. However, returning the first error never proves unchecked fields are valid.
 
-## 9. Lỗi input, lỗi quyền và lỗi phụ thuộc phải được phân loại đúng
+## 9. Input errors, permission errors, and dependency errors must be classified accurately
 
-Giả sử `quantity = 2` và SKU đúng hình dạng, nhưng dịch vụ kiểm tra quyền không truy cập được. Hệ thống chưa biết người gọi được phép thao tác hay không. Nó phải tránh giữ hàng, nhưng không nên kết luận input sai.
+Suppose `quantity = 2` and `sku` has valid shape, yet the authorization service is unreachable. The system does not yet know whether the caller may perform the action. It must refrain from reserving stock, yet must not conclude the input is invalid.
 
-Một bảng phân loại cho ví dụ:
+A classification table for the example:
 
-| Tình huống | Phân loại | Hành vi chính |
+| Scenario | Classification | Primary behavior |
 | --- | --- | --- |
-| JSON hỏng hoặc trường sai kiểu/miền giá trị | Input không hợp lệ | Trả lỗi hợp đồng; không gọi thao tác nghiệp vụ |
-| Body vượt giới hạn | Nội dung vượt chính sách tiếp nhận | Dừng đọc/xử lý theo cơ chế HTTP phù hợp |
-| Media type không hỗ trợ | Biểu diễn không hỗ trợ | Không thử một parser khác để “đoán” nội dung |
-| Người gọi không có quyền | Truy cập bị từ chối | Không thực hiện thao tác; phản hồi theo chính sách tiết lộ |
-| Không đủ hàng tại thời điểm thực thi | Xung đột trạng thái nghiệp vụ | Không tạo reservation thành công |
-| Dịch vụ cần thiết tạm thời không khả dụng | Lỗi phụ thuộc | Không mặc định cấp phép; trả lỗi vận hành phù hợp |
-| Lỗi lập trình không dự kiến | Lỗi máy chủ | Phản hồi kiểm soát, ghi chẩn đoán nội bộ |
+| Malformed JSON or wrong field type/range | Invalid input | Return contract error; skip business operations |
+| Body exceeds limit | Content exceeds ingestion policy | Stop reading/processing per HTTP mechanism |
+| Unsupported media type | Unsupported representation | Do not try another parser to "guess" content |
+| Caller unauthorized | Access denied | Do not execute; respond per disclosure policy |
+| Insufficient stock at execution | Business state conflict | Do not create successful reservation |
+| Required service temporarily unavailable | Dependency failure | Do not allow by default; return operational error |
+| Unexpected programming bug | Server error | Controlled response, internal diagnostics |
 
-Ở API minh họa, nhóm có thể chọn `400` cho input sai, `413` cho body quá lớn, `415` cho biểu diễn không hỗ trợ, `409` cho xung đột tồn kho và `503` khi dịch vụ tạm thời không thể đáp ứng do phụ thuộc thiết yếu không khả dụng.
+In the illustrative API, the team might pick `400` for bad input, `413` for oversized bodies, `415` for unsupported representations, `409` for inventory conflicts, and `503` when essential dependencies are unavailable.
 
-HTTP phân biệt lỗi request, nội dung quá lớn, biểu diễn không được hỗ trợ và lỗi máy chủ. Ánh xạ tình huống cụ thể cần được chốt trong hợp đồng API thay vì gom tất cả thành một mã lỗi. [RFC 9110 — HTTP Semantics, mục 15](https://www.rfc-editor.org/rfc/rfc9110.html).
+HTTP distinguishes bad requests, oversized content, unsupported representations, and server errors. Exact mappings must be locked in the API contract rather than collapsing everything into one error code. [RFC 9110 — HTTP Semantics, Section 15](https://www.rfc-editor.org/rfc/rfc9110.html).
 
-Nếu một request đồng thời có body lớn và thiếu xác thực, thứ tự phản hồi không nên bị tự suy ra từ bảng. Dự án cần công bố chính sách ưu tiên cho các điểm chặn phù hợp, bảo đảm giới hạn tài nguyên và tránh lộ thông tin.
+If a request simultaneously has an oversized body and lacks authentication, response precedence should not be guessed from the table. The project must publish priority rules for blocking points, preserving resource limits while avoiding information leaks.
 
-Response không nên chứa stack trace, tên lớp, đường dẫn nội bộ hay thông báo thô từ phụ thuộc. Chi tiết chẩn đoán được giữ ở phía máy chủ theo chính sách logging. [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html).
+Responses must not include stack traces, class names, internal paths, or raw dependency errors. Diagnostic details stay server-side per logging policy. [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html).
 
-## 10. Những trường hợp không thể kiểm tra toàn bộ ngay đầu luồng
+## 10. Cases that cannot be fully checked at the start of the flow
 
-### 10.1. Trạng thái thay đổi đồng thời
+### 10.1. Concurrently changing state
 
-Một lần đọc thấy còn 5 sản phẩm không bảo đảm vẫn còn 5 sản phẩm khi request giữ hàng được thực thi. Hai request hợp lệ có thể cạnh tranh cùng tài nguyên.
+Reading 5 units remaining does not guarantee 5 units remain when the reservation executes. Two valid requests can contend on the same resource.
 
-Kiểm tra sớm giúp loại bỏ những request chắc chắn sai, nhưng điều kiện “không giữ vượt tồn” phải được bảo vệ tại thao tác cập nhật, bằng cơ chế nhất quán phù hợp với kiến trúc.
+Early checks eliminate requests guaranteed to fail, yet the invariant "do not reserve past stock" must be protected at update time using an architecture-appropriate consistency mechanism.
 
-Không kéo giao dịch database dài hơn cần thiết chỉ để bao cả việc đọc request chậm. Các kiểm tra tĩnh thường nên hoàn tất trước khi giữ tài nguyên giao dịch; kiểm tra trạng thái động vẫn phải nằm trong ranh giới bảo vệ thao tác.
+Do not hold database transactions open longer than necessary merely to span slow request reads. Static checks should generally finish before holding transactional resources; dynamic state checks must still sit inside the operation-protection boundary.
 
-### 10.2. Xử lý bất đồng bộ
+### 10.2. Asynchronous processing
 
-Với message, producer kiểm tra đúng không có nghĩa consumer được phép tin mọi message. Consumer cần có điểm chặn trước tác dụng phụ của chính nó.
+For messages, producer validation does not mean consumers can trust every message. Consumers need stopping points before their own side effects.
 
-Message không hợp lệ vĩnh viễn thường không nên bị retry vô hạn như một lỗi mạng tạm thời. Thiết kế cần xác định cách phân loại, cách ly hoặc ghi nhận message, giới hạn lần thử và quyền truy cập vùng cách ly.
+Permanently invalid messages should generally not retry infinitely like transient network errors. Design must define classification, quarantine or dead-letter handling, retry limits, and access controls for quarantine storage.
 
-Nếu lưu payload vào vùng cách ly, phải xét dữ liệu nhạy cảm, giới hạn kích thước và thời hạn lưu. “Đưa vào dead-letter queue” không tự giải quyết bảo mật của dữ liệu được giữ lại.
+If storing payloads in quarantine, consider sensitive data, size caps, and retention periods. "Send to dead-letter queue" does not solve the security of retained data on its own.
 
-Nếu hai nhánh xử lý chạy song song, lỗi validation ở một nhánh không tự hủy nhánh kia. Yêu cầu phải đặt rào chắn trước khi các nhánh được phép thực hiện tác dụng phụ; cancellation chỉ là biện pháp hỗ trợ, không phải rollback của thao tác đã hoàn tất.
+If two processing branches run in parallel, a validation failure in one does not automatically cancel the other. Requirements must place barriers before branches are allowed to produce side effects; cancellation is a helper, not a rollback of completed operations.
 
-### 10.3. File nhập nhiều dòng và streaming
+### 10.3. Multi-line imports and streaming
 
-Với file nhập lô, cần chọn rõ một trong các hợp đồng:
+For batch import files, pick one contract clearly:
 
-| Hợp đồng | Khi một dòng cuối file sai |
+| Contract | When a line near end of file fails |
 | --- | --- |
-| Toàn bộ hoặc không gì cả | Không được công bố các thay đổi nghiệp vụ của những dòng trước như đã hoàn tất |
-| Chấp nhận từng phần | Các dòng hợp lệ có thể được ghi theo quy tắc rõ ràng; kết quả chỉ ra dòng nào thành công/thất bại |
+| All or nothing | Earlier lines' business changes must not be published as complete |
+| Partial acceptance | Valid lines can persist under explicit rules; results report which lines succeeded/failed |
 
-Nếu chọn toàn bộ hoặc không gì cả, có thể cần staging có giới hạn trước khi apply. Staging phải được phân biệt với dữ liệu nghiệp vụ đã được chấp nhận và có quy trình dọn dẹp.
+If choosing all-or-nothing, bounded staging before apply may be needed. Staging must be separated from accepted business state and include cleanup workflows.
 
-Nếu chọn từng phần, không được trả một thông báo lỗi chung khiến người dùng tưởng chưa dòng nào được ghi rồi nhập lại toàn file gây trùng. Yêu cầu idempotency và báo cáo kết quả từng phần phải đi cùng thiết kế.
+If choosing partial acceptance, never return a generic error making users think zero lines succeeded and re-import the whole file causing duplicates. Idempotency and per-line reporting must accompany the design.
 
-Nguyên tắc “reject sớm” vẫn áp dụng cho từng đơn vị công việc, nhưng không thể thay thế quyết định về ranh giới atomic của cả lô.
+The "reject early" principle still applies per work unit, yet cannot substitute for whole-batch atomicity boundary decisions.
 
-## 11. Đặc tả thành yêu cầu có thể kiểm chứng
+## 11. Specifying as verifiable requirements
 
-Một bộ yêu cầu minh họa:
+An illustrative requirement set:
 
-| ID | Yêu cầu | Điểm chặn và bằng chứng |
+| ID | Requirement | Stopping point and evidence |
 | --- | --- | --- |
-| EARLY-001 | Giới hạn body thực tế ở 8.192 byte trước parse | Body vượt giới hạn không được gọi parser nghiệp vụ |
-| EARLY-002 | Áp dụng giới hạn cấu trúc trong khi parse | Độ sâu vượt 4 bị dừng ở parser, không đợi tạo DTO |
-| EARLY-003 | Từ chối kiểu và miền giá trị sai trước đọc tồn kho | `quantity = 0`, `101` hoặc string làm số lần đọc tồn kho bằng 0 |
-| EARLY-004 | Không sửa ngầm dữ liệu sai để tiếp tục | Không đổi quantity sai thành giá trị mặc định, không cắt SKU quá dài |
-| EARLY-005 | Request bị từ chối không gây tác dụng phụ nghiệp vụ | Không reservation, không giảm tồn kho, không sự kiện giữ hàng thành công |
-| EARLY-006 | Không bỏ qua quyền khi không xác minh được | Lỗi phụ thuộc kiểm tra quyền không dẫn đến giữ hàng |
-| EARLY-007 | Chặn tiếp tục xử lý sau quyết định từ chối | Không tác vụ ghi nghiệp vụ nào được khởi động từ nhánh lỗi |
-| EARLY-008 | Trả lỗi giới hạn và đúng phân loại | Không đổi timeout phụ thuộc thành thành công hoặc lỗi input mặc định |
-| EARLY-009 | Có ngân sách đọc request độc lập kích thước | Request nhỏ gửi quá chậm được xử lý theo deadline đã cấu hình |
-| EARLY-010 | Có telemetry đủ xác định điểm từ chối | Log/metric ghi stage và rule ID từ tập hữu hạn, không ghi toàn payload |
+| EARLY-001 | Cap actual body at 8,192 bytes before parsing | Over-limit bodies never invoke the business parser |
+| EARLY-002 | Enforce structural limits during parsing | Depth over 4 halts inside parser, before constructing DTOs |
+| EARLY-003 | Reject invalid types and value ranges before reading inventory | `quantity = 0`, `101`, or strings yield zero inventory reads |
+| EARLY-004 | Do not silently fix bad data to continue | Never default invalid quantities or truncate oversized SKUs |
+| EARLY-005 | Rejected requests produce no business side effects | Zero reservations, zero stock decrements, zero reservation-succeeded events |
+| EARLY-006 | Do not bypass permissions when verification fails | Auth dependency failure never results in a reservation |
+| EARLY-007 | Halt downstream processing after rejection decision | No business write tasks launched from failure branches |
+| EARLY-008 | Return bounded, accurately classified errors | Never turn dependency timeouts into success or generic input errors |
+| EARLY-009 | Enforce request read time budgets independent of size | Small requests trickled past deadline trigger configured timeout |
+| EARLY-010 | Emit telemetry pinpointing rejection stage | Logs/metrics record stage and rule ID from finite set, omitting full payloads |
 
-EARLY-001 cần được diễn giải đúng: parser của ví dụ được gọi sau helper buffer có giới hạn, nên body vượt giới hạn không đi tới parser đó. Với một kiến trúc parser streaming, điều kiện tương đương là parser không tiêu thụ nội dung vượt ngân sách và không tạo tác dụng phụ; không áp nguyên xi cách đếm lời gọi của kiến trúc buffer.
+EARLY-001 must be interpreted accurately: the example's parser runs after a bounded buffer helper, so oversized bodies never reach that parser. In a streaming parser architecture, the equivalent condition is that the parser consumes no bytes past budget and creates no side effects; do not mechanically copy call-count assertions from buffered designs.
 
-Với EARLY-003, “số lần đọc tồn kho bằng 0” không có nghĩa không được có một lời gọi xác thực cần thiết ở trước đó. Yêu cầu cần nêu rõ phụ thuộc nghiệp vụ nào được bảo vệ, không đánh đồng mọi I/O.
+For EARLY-003, "zero inventory reads" does not forbid necessary authentication calls beforehand. Requirements must name which business dependencies are protected rather than treating all I/O identically.
 
-Các điều kiện về deadline phải có giá trị cụ thể được lựa chọn theo tải, môi trường triển khai và loại endpoint trước nghiệm thu. Con số không được tự lấy từ một ví dụ nhỏ rồi áp cho upload hoặc stream dài.
+Deadline conditions must have concrete values chosen for load, deployment environment, and endpoint type before sign-off. Numbers must not be copied from a tiny example onto large uploads or long streams.
 
-## 12. Bằng chứng phải bao gồm thứ chưa xảy ra
+## 12. Evidence must cover what did not happen
 
-Một response `400` chỉ cho biết client nhận lỗi. Nó không chứng minh service đã chặn sớm.
+A `400` response tells only that the client received an error. It does not prove the service blocked early.
 
-Để nghiệm thu, cần quan sát:
+For sign-off, observe:
 
-- Phần việc nào đã chạy trước khi từ chối.
-- Lời gọi phụ thuộc nào không được thực hiện.
-- Trạng thái nghiệp vụ nào không được thay đổi.
-- Công việc đang chờ hoặc đang chạy có được kiểm soát không.
-- Response và telemetry có đúng hợp đồng không.
+- Which work ran before rejection.
+- Which dependency calls were never executed.
+- Which business state remained untouched.
+- Whether pending or active tasks were controlled.
+- Whether responses and telemetry matched the contract.
 
-Ma trận dưới đây là đặc tả ca kiểm thử cho ví dụ, không phải kết quả đã được thực thi:
+The matrix below is a test specification for the example, not executed results:
 
-| Ca | Điều kiện | Kết quả và bằng chứng cần có |
+| Case | Condition | Required outcome and evidence |
 | --- | --- | --- |
-| T01 | Body hợp lệ, `quantity = 1` | Qua validation cục bộ; chỉ thành công nếu các điều kiện sau cũng đạt |
-| T02 | Body đúng 8.192 byte và cấu trúc hợp lệ | Qua giới hạn kích thước |
-| T03 | Body 8.193 byte | Bị từ chối; parser ở sau buffer không được gọi |
-| T04 | Không biết trước toàn bộ chiều dài body | Giới hạn dựa trên dữ liệu đọc thực tế vẫn có hiệu lực |
-| T05 | Body nhỏ nhưng vượt độ sâu 4 | Parser dừng theo giới hạn; không tạo reservation |
-| T06 | JSON hỏng hoặc có tên trường lặp | Từ chối có kiểm soát; không tạo DTO hợp lệ để xử lý tiếp |
-| T07 | `quantity = 0` hoặc `101` | Không đọc tồn kho, không giữ hàng |
-| T08 | `quantity = "2"` hoặc null | Từ chối kiểu/null, không ép về giá trị hợp lệ |
-| T09 | SKU dài quá giới hạn | Không regex/parse sâu hơn cần thiết, không đọc tồn kho |
-| T10 | Chèn `tenantId` hoặc `approved` | Từ chối trường dư; không ánh xạ vào quyền hoặc trạng thái |
-| T11 | Phụ thuộc kiểm tra quyền timeout | Không giữ hàng; lỗi được phân loại là phụ thuộc/vận hành |
-| T12 | Người gọi không được phép trên SKU | Không giữ hàng; phản hồi theo chính sách truy cập |
-| T13 | Hai request cạnh tranh lượng tồn cuối | Không vượt tồn; kiểm tra trạng thái được bảo vệ tại thao tác |
-| T14 | Validation thất bại trong luồng có xử lý song song | Không nhánh nào đã được phép tạo tác dụng phụ trước rào chắn |
-| T15 | Client ngắt kết nối khi chưa đọc xong | Không tiếp tục tạo reservation từ payload chưa được xác nhận |
-| T16 | Lỗi xảy ra sau khi thao tác đã commit | Không mô tả sai là lỗi validation trước xử lý; xử lý retry/idempotency đúng hợp đồng |
-| T17 | Input sai chứa dữ liệu nhạy cảm hoặc ký tự điều khiển | Response/log không phản chiếu toàn bộ input |
-| T18 | Request nhỏ được gửi chậm quá deadline | Có hành vi timeout/cancellation ở tầng I/O; không chạy nghiệp vụ |
+| T01 | Valid body, `quantity = 1` | Passes local validation; succeeds only if later checks pass |
+| T02 | Validly structured body of exactly 8,192 bytes | Passes size limit |
+| T03 | 8,193-byte body | Rejected; downstream parser after buffer never invoked |
+| T04 | Total body length unknown upfront | Actual bytes-read limit still holds |
+| T05 | Small body exceeding depth 4 | Parser stops at limit; no reservation created |
+| T06 | Malformed JSON or duplicate field names | Controlled rejection; no valid DTO proceeds |
+| T07 | `quantity = 0` or `101` | Zero inventory reads, zero holds |
+| T08 | `quantity = "2"` or `null` | Type/null rejection, not coerced to valid value |
+| T09 | SKU past length limit | No unnecessary deep regex/parsing, zero inventory reads |
+| T10 | Inject `tenantId` or `approved` | Reject extra fields; never mapped to privileges or state |
+| T11 | Authorization dependency times out | No hold created; classified as dependency/operational error |
+| T12 | Caller unauthorized for SKU | No hold created; response follows access policy |
+| T13 | Two requests race on last remaining stock | No oversell; state check protected at update operation |
+| T14 | Validation fails in parallel processing flow | No branch allowed to produce side effects prior to barrier |
+| T15 | Client disconnects mid-body | Do not create reservation from unconfirmed payload |
+| T16 | Error occurs after operation commits | Never mislabel as pre-processing validation error; handle retry/idempotency per contract |
+| T17 | Bad input contains sensitive data or control chars | Response/logs omit full input |
+| T18 | Small request trickled past deadline | I/O timeout/cancellation occurs; business logic never runs |
 
-Để dựng T02, có thể bổ sung whitespace JSON tới đúng số byte mà không đổi giá trị object. Đối với T03, cần kiểm tra cả response và việc parser chưa chạy trong triển khai buffer minh họa.
+To construct T02, JSON whitespace can pad up to exact byte count without changing object values. For T03, verify both the response and that the parser did not run in the illustrative buffered implementation.
 
-Trong kiểm thử đơn vị, test double hoặc spy có thể xác nhận các lời gọi nghiệp vụ bằng 0. Ở kiểm thử tích hợp, cần quan sát trạng thái reservation, tồn kho và nơi phát sự kiện trong một khoảng quan sát phù hợp với hệ thống.
+In unit tests, test doubles or spies can assert zero business calls. In integration tests, inspect reservations, stock, and event emitters over a system-appropriate observation window.
 
-Không dùng việc “chưa thấy event ngay” làm bằng chứng duy nhất cho hệ thống bất đồng bộ. Cần có dấu vết hoặc điểm kiểm soát cho thấy không có công việc thành công nào đã được đưa vào hàng đợi chờ phát.
+Never use "event not immediately visible" as sole evidence in async systems. Provide traces or checkpoints showing no success work item was enqueued for emission.
 
-Một lỗi được phát hiện sau commit không thể được đổi tên thành “đã reject input sớm”. Tình huống đó cần cơ chế nhất quán, khôi phục và idempotency riêng.
+An error discovered after commit cannot be renamed "rejected input early." That scenario requires separate consistency, recovery, and idempotency mechanisms.
 
-## 13. Telemetry và những phản mẫu cần tránh
+## 13. Telemetry and anti-patterns to avoid
 
-Một sự kiện từ chối có thể có dạng:
+A rejection event may look like:
 
 ~~~json
 {
@@ -424,26 +424,26 @@ Một sự kiện từ chối có thể có dạng:
 }
 ~~~
 
-`stage` và `ruleId` giúp xác định dữ liệu đã bị chặn ở đâu. Không cần ghi nguyên body hoặc dữ liệu xác thực để chứng minh một số lượng nằm ngoài miền được chấp nhận.
+`stage` and `ruleId` pinpoint where data was stopped. There is no need to log full bodies or auth credentials to prove a quantity fell out of domain.
 
-Metric nên có tập nhãn hữu hạn như route, stage và reason code. Tránh dùng SKU tùy ý hoặc thông điệp exception đầy đủ làm nhãn. Giới hạn cả lượng telemetry để một làn request sai không tạo tải không kiểm soát lên hệ thống logging.
+Metrics should use finite label sets like route, stage, and reason code. Avoid arbitrary SKUs or full exception messages as labels. Bound telemetry volume too so waves of invalid requests do not overload logging systems.
 
-Các phản mẫu thường gặp:
+Common anti-patterns:
 
-**Validate chỉ ở frontend.** Người gọi có thể gửi request trực tiếp. Điểm chặn bảo vệ máy chủ phải được thực thi ở phía máy chủ và các đường vào tương ứng.
+**Frontend-only validation.** Callers can send requests directly. Server-protecting stopping points must run server-side and across corresponding entry paths.
 
-**Đọc hết rồi kiểm tra.** Điều kiện kích thước chạy sau buffering chỉ là kết luận muộn, không bảo vệ bước buffer.
+**Read everything then check.** Size conditions running after buffering are late observations, offering no protection to the buffering step.
 
-**Tạo dữ liệu “tạm” rồi mới hỏi request có hợp lệ không.** Dữ liệu tạm có thể đã được job khác đọc hoặc đã kích hoạt sự kiện. Nếu cần staging, phải có ranh giới rõ ràng và chưa được coi là trạng thái nghiệp vụ đã chấp nhận.
+**Create "temporary" records before asking if the request is valid.** Temporary data may already be read by other jobs or trigger events. If staging is required, enforce explicit boundaries and do not treat it as accepted business state.
 
-**Bắt mọi exception và trả `INVALID_INPUT`.** Cách này che lỗi phụ thuộc hoặc lỗi lập trình, khiến retry và vận hành xử lý sai nguyên nhân.
+**Catch all exceptions and return `INVALID_INPUT`.** This hides dependency failures or code bugs, causing retries and operations to misdiagnose root causes.
 
-**Bỏ qua lỗi để giữ khả dụng.** Nếu kiểm tra quyền không thực hiện được, tiếp tục giữ hàng không phải là một chiến lược cải thiện khả dụng đúng yêu cầu bảo mật.
+**Ignore errors to preserve availability.** If authorization cannot run, proceeding to reserve stock is not an availability strategy compliant with security requirements.
 
-**Tự sửa và tiếp tục.** Đổi số lượng âm thành 1, cắt dữ liệu dài hoặc bỏ trường lạ chỉ được phép nếu hợp đồng đã công bố hành vi ấy; không được xem đó là cách từ chối.
+**Auto-fix and continue.** Turning negative quantities into `1`, truncating long data, or dropping extra fields is permitted only if published in the contract; never treat it as rejection.
 
-**Khởi chạy việc ghi song song với validation.** Một lỗi được trả nhanh không thu hồi được thao tác đã hoàn tất ở nhánh khác.
+**Launch writes in parallel with validation.** A fast error return cannot recall an operation already completed on another branch.
 
-**Cố kiểm tra mọi thứ ngay đầu rồi bỏ bảo vệ ở lúc cập nhật.** Kiểm tra sớm không thay thế ràng buộc chống vượt tồn hoặc kiểm tra trạng thái động tại thời điểm thực thi.
+**Try to check everything upfront then skip protection at update time.** Early checks do not replace oversell constraints or dynamic state checks at execution time.
 
-Yêu cầu “reject invalid input sớm” đạt giá trị khi gắn được một lỗi với ranh giới dừng cụ thể. Thiết kế cần cho thấy dữ liệu sai bị chặn trước chi phí cần bảo vệ, thao tác bị từ chối không tạo tác dụng phụ nghiệp vụ và lỗi được phản hồi đủ rõ mà không làm lộ nội dung không cần thiết.
+"Reject invalid input early" achieves value when each failure binds to a concrete stopping boundary. Designs must demonstrate bad data stops before protected costs, rejected operations cause no business side effects, and errors respond clearly without leaking unnecessary content.

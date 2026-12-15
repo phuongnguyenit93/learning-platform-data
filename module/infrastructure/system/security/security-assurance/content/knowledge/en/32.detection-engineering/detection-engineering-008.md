@@ -1,215 +1,215 @@
-# Độ phủ detection: Chứng minh năng lực phát hiện theo kịch bản đe dọa
+# Detection Coverage: Proving Detection Capability Against Threat Scenarios
 
-## 1. Độ phủ detection là gì?
+## 1. What Is Detection Coverage?
 
-**Detection coverage** (độ phủ phát hiện) mô tả **mức độ mà tổ chức có khả năng phát hiện những hành vi và kịch bản đe dọa quan trọng trong một phạm vi tài sản, môi trường và thời gian xác định**, với bằng chứng kiểm thử và vận hành tương ứng.
+**Detection coverage** describes **the extent to which an organization can detect critical behaviors and threat scenarios within a defined scope of assets, environments, and timeframe**, backed by corresponding test and operational evidence.
 
-Một tổ chức có 500 luật SIEM vẫn có thể bỏ sót hành vi cấp quyền quản trị trong cloud production; ngược lại, một tổ chức có 30 luật được thiết kế theo rủi ro, đủ dữ liệu, đã kiểm thử và có người xử lý có thể bảo vệ các kịch bản trọng yếu hiệu quả hơn. Vì vậy, **số lượng luật không phải thước đo trực tiếp của độ phủ**.
+An organization with 500 SIEM rules can still miss unauthorized admin privilege grants in cloud production; conversely, an organization with 30 risk-driven rules backed by complete data, thorough tests, and active responders can protect critical scenarios far more effectively. Therefore, **rule count is not a direct measure of coverage**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là đánh giá dựa trên bằng chứng rằng security controls đáp ứng yêu cầu, từ phân tích rủi ro đến kiểm thử, audit, xử lý phát hiện và xác minh khắc phục. Với detection engineering, câu hỏi không dừng ở việc “rule đã được bật chưa?” mà bao gồm:
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is evidence-based evaluation that security controls meet requirements—from risk analysis to testing, auditing, finding handling, and remediation verification. For detection engineering, questions do not stop at "is the rule turned on?" but include:
 
-1. Những kịch bản đe dọa nào tổ chức **cần phát hiện**, trên tài sản và môi trường nào?
-2. Dữ liệu nào bắt buộc phải có, và nguồn đó có thực sự bao phủ các tài sản cần bảo vệ?
-3. Logic phát hiện có đủ điều kiện, ngữ cảnh và khả năng phân biệt sự kiện hợp lệ không?
-4. Detection được kiểm thử bằng tình huống tích cực, tiêu cực và thiếu dữ liệu ra sao?
-5. Alert có được chuyển đến người xử lý đủ nhanh, có hồ sơ bằng chứng và được theo dõi đến khi đóng không?
+1. Which threat scenarios does the organization **need to detect**, on which assets and environments?
+2. Which data is mandatory, and do those sources actually cover the protected assets?
+3. Does detection logic have sufficient conditions, context, and ability to distinguish legitimate events?
+4. How are detections tested across positive, negative, and missing-data scenarios?
+5. Do alerts reach responders fast enough, carry evidence records, and get tracked through closure?
 
-**Phát biểu đúng về độ phủ luôn có phạm vi**. Ví dụ: “Trong nhóm 6 kịch bản cloud/Kubernetes production đã xác định, 3 kịch bản có detection được kiểm thử thành công trong 30 ngày qua; 2 kịch bản chỉ có một phần chuỗi bằng chứng; 1 kịch bản chưa có dữ liệu”. Không thể từ đó suy ra “phát hiện được 50% mọi cuộc tấn công trên cloud”.
+**Accurate coverage statements are always scoped.** For example: "Across the 6 identified cloud/Kubernetes production scenarios, 3 have detections successfully tested in the past 30 days; 2 have only partial evidence chains; 1 lacks data." You cannot extrapolate from that to "we detect 50% of all cloud attacks."
 
-## 2. Phân biệt detection coverage với các khái niệm liên quan
+## 2. Distinguishing Detection Coverage from Related Concepts
 
-| Khái niệm | Nó trả lời điều gì? | Ví dụ | Giới hạn |
+| Concept | What Does It Answer? | Example | Limitation |
 | --- | --- | --- | --- |
-| **Telemetry coverage** | Dữ liệu cần thiết có được thu thập từ tài sản thuộc phạm vi không? | 20/24 cloud accounts có management audit logs | Có log chưa chứng minh phát hiện được hành vi cụ thể |
-| **Detection logic coverage** | Đã có logic phù hợp với kịch bản không? | Rule nhận diện thay đổi IAM trust ngoài allowlist | Rule tồn tại chưa chứng minh nó chạy đúng |
-| **Validated detection coverage** | Kịch bản đã có đủ dữ liệu, rule, test và đầu ra hoạt động chưa? | Canary event được phát hiện, tạo alert đúng | Test có phạm vi; không bảo đảm phát hiện mọi biến thể |
-| **Response coverage** | Alert có owner, playbook và đường xử lý hiệu lực không? | Alert đến SOC, được phân loại và lập finding | Có phản ứng chưa chứng minh mọi tình huống đều được phát hiện |
-| **Security-control coverage** | Các biện pháp phòng ngừa/kiểm soát đã được đánh giá đến đâu? | Admission policy chặn Pod privileged | Chặn thành công là biện pháp phòng ngừa, không tự chứng minh detection hoạt động |
-| **ATT&CK mapping coverage** | Luật hoặc kịch bản được ánh xạ vào kỹ thuật nào? | Một rule gắn với technique thuộc privilege escalation | Đánh dấu một technique không có nghĩa bao phủ mọi biến thể |
+| **Telemetry coverage** | Is required data collected from in-scope assets? | 20/24 cloud accounts have management audit logs | Having logs does not prove a specific behavior is detected |
+| **Detection logic coverage** | Does logic exist matching the scenario? | Rule identifies IAM trust changes outside allowlist | A rule existing does not prove it executes accurately |
+| **Validated detection coverage** | Does the scenario have working data, rules, tests, and outputs? | Canary event is detected and creates an accurate alert | Tests are scoped; no guarantee over every variant |
+| **Response coverage** | Do alerts have owners, playbooks, and active handling paths? | Alert reaches SOC, gets triaged, and opens a finding | Having response does not prove all scenarios are detected |
+| **Security-control coverage** | How far have preventive/security controls been assessed? | Admission policy blocks privileged Pods | Successful blocking is prevention, not proof detection works |
+| **ATT&CK mapping coverage** | Which techniques are rules or scenarios mapped to? | A rule tagged with a privilege-escalation technique | Tagging a technique does not mean covering every variant |
 
-**Monitoring gap** và **detection gap** có liên quan nhưng khác nhau. Monitoring gap có thể là thiếu nguồn hoặc thiếu khả năng quan sát ở một giai đoạn pipeline. Detection gap là không thể nhận diện một kịch bản đe dọa quan trọng ở mức yêu cầu, nguyên nhân có thể do monitoring gap, logic thiếu, test thất bại hoặc alert không đến người xử lý.
+**Monitoring gaps** and **detection gaps** are related yet distinct. A monitoring gap may be a missing source or missing visibility at one pipeline stage. A detection gap is the inability to recognize a critical threat scenario at the required level—caused by monitoring gaps, missing logic, failed tests, or unrouted alerts.
 
-Ví dụ: cloud audit log đã đến SIEM nhưng rule chỉ phát hiện thao tác tạo IAM role, bỏ qua cập nhật trust policy. Khi đó telemetry có thể đủ cho event cập nhật, nhưng detection vẫn có khoảng trống logic.
+For example: cloud audit logs reach the SIEM, yet the rule checks only IAM role creation while ignoring trust policy updates. Telemetry may suffice for the update event, yet detection still suffers a logic gap.
 
-## 3. Mô hình độ phủ theo chuỗi điều kiện
+## 3. Conditional-Chain Coverage Model
 
-Một kịch bản chỉ được công nhận **đã được kiểm chứng độ phủ** khi những điều kiện thiết yếu đều có bằng chứng hợp lệ.
+A scenario is recognized as **coverage-verified** only when essential conditions all hold valid evidence.
 
 ```mermaid
 flowchart LR
-    A["Threat scenario trong phạm vi"] --> B["Asset và identity inventory"]
-    B --> C["Telemetry nguồn và dữ liệu đúng"]
-    C --> D["Parser, schema và detection logic"]
-    D --> E["Kết quả kiểm thử"]
-    E --> F["Finding / alert đúng"]
-    F --> G["Owner, triage và hành động"]
-    G --> H["Bằng chứng assurance và retest"]
-    X["Baseline, độ mới, ngoại lệ"] -.-> B
+    A["In-scope threat scenario"] --> B["Asset and identity inventory"]
+    B --> C["Source telemetry and accurate data"]
+    C --> D["Parser, schema, and detection logic"]
+    D --> E["Test results"]
+    E --> F["Accurate finding / alert"]
+    F --> G["Owner, triage, and action"]
+    G --> H["Assurance evidence and retesting"]
+    X["Baselines, freshness, exceptions"] -.-> B
     X -.-> C
     X -.-> D
     X -.-> E
     X -.-> H
 ```
 
-Các điều kiện nên được xem riêng:
+Evaluate each condition separately:
 
-- **Threat-scenario applicability:** kịch bản có liên quan tới tài sản và quyền truy cập thực tế không?
-- **Asset scope:** mọi tài sản/identity liên quan có được xác định từ inventory đáng tin cậy không?
-- **Telemetry readiness:** nguồn tạo, collector, parser và kho dữ liệu có cung cấp các trường bắt buộc trong thời gian yêu cầu không?
-- **Analytic readiness:** logic có hoạt động trên schema và giá trị dữ liệu hiện hành, với xử lý ngoại lệ được phê duyệt không?
-- **Test validation:** có positive, negative và kiểm thử nguồn thiếu hoặc dữ liệu sai để xác nhận phạm vi đúng không?
-- **Operational readiness:** kết quả phát hiện đến người xử lý, kèm ngữ cảnh đủ để đánh giá và escalations phù hợp không?
-- **Evidence readiness:** có thể truy xuất trạng thái rule, nguồn dữ liệu, input test, output và thời gian đánh giá không?
+- **Threat-scenario applicability:** does the scenario apply to actual assets and access paths?
+- **Asset scope:** are all relevant assets/identities identified from a trustworthy inventory?
+- **Telemetry readiness:** do event emitters, collectors, parsers, and stores supply required fields within required latency?
+- **Analytic readiness:** does logic work on current schemas and data values, with approved exception handling?
+- **Test validation:** do positive, negative, missing-source, and bad-data tests confirm proper scope?
+- **Operational readiness:** do findings reach responders with sufficient context for evaluation and proper escalation?
+- **Evidence readiness:** are rule state, data sources, test inputs, outputs, and assessment timestamps traceable?
 
-Nếu chỉ một phần điều kiện được đáp ứng, hãy ghi **PARTIAL** ở bảng quản trị độ phủ cùng lý do cụ thể. Khi đánh giá một control theo baseline, cần sử dụng trạng thái **PASS / FAIL / UNKNOWN / EXCEPTION / NOT_APPLICABLE** với quy tắc rõ ràng; *PARTIAL* là nhãn tiến độ hoặc mức bao phủ của một kịch bản, không nên tự động gộp thành PASS.
+If only some conditions are met, record **PARTIAL** in the coverage governance table with explicit reasons. When evaluating a control against a baseline, apply clear rules for **PASS / FAIL / UNKNOWN / EXCEPTION / NOT_APPLICABLE**; *PARTIAL* is a scenario progress/coverage label that should never be automatically rolled into PASS.
 
-## 4. Xác định mẫu số: không bắt đầu bằng danh sách luật SIEM
+## 4. Choosing the Denominator: Do Not Start from the SIEM Rule List
 
-Độ phủ chỉ có ý nghĩa khi **mẫu số là tập kịch bản quan trọng cần phát hiện**, được xác định độc lập với các luật hiện có. Nếu dùng danh sách rule hiện hành làm mẫu số, kịch bản chưa từng được nghĩ đến sẽ không xuất hiện như một khoảng trống.
+Coverage is meaningful only when **the denominator is the set of critical scenarios requiring detection**, defined independently of existing rules. Using existing rules as the denominator hides unimagined scenarios so they never appear as gaps.
 
-Cách hình thành danh sách kịch bản:
+How to build the scenario list:
 
-1. **Bắt đầu từ tài sản và mục tiêu bảo mật:** data stores, IAM, CI/CD, control plane, secret manager, workload, network và backup.
-2. **Nhận diện threat paths:** credential bị lộ, trust federation quá rộng, privilege escalation, lateral movement, xóa log, thay đổi image, truy cập dữ liệu trái phép.
-3. **Tham khảo threat intelligence và kiến thức về hành vi:** incident history, abuse cases, threat modeling và MITRE ATT&CK khi phù hợp.
-4. **Viết scenario bằng ngôn ngữ kiểm chứng được:** chủ thể, hành động, tài nguyên, điều kiện rủi ro và kết quả cần phát hiện.
-5. **Chọn mức ưu tiên và scope:** môi trường, phiên bản nền tảng, nhóm ứng dụng, mức độ thiệt hại và khả năng xảy ra.
-6. **Chỉ định owner và kỳ review:** thay đổi kiến trúc, lỗ hổng mới hoặc nguồn threat intelligence có thể yêu cầu thêm kịch bản.
+1. **Start from assets and security objectives:** data stores, IAM, CI/CD, control planes, secret managers, workloads, networks, and backups.
+2. **Identify threat paths:** compromised credentials, overly broad federation trust, privilege escalation, lateral movement, log deletion, image tampering, unauthorized data access.
+3. **Consult threat intelligence and behavioral knowledge:** incident history, abuse cases, threat modeling, and MITRE ATT&CK where appropriate.
+4. **Write scenarios in testable language:** subject, action, resource, risk condition, and expected detection outcome.
+5. **Assign priority and scope:** environment, platform version, app cohort, potential damage, and likelihood.
+6. **Assign owners and review cadences:** architecture shifts, new vulnerabilities, or fresh threat intelligence may add scenarios.
 
-Ví dụ: câu “bao phủ kỹ thuật privilege escalation” quá rộng để làm acceptance criterion. Một kịch bản cụ thể hơn là:
+Example: "cover privilege escalation techniques" is too broad for an acceptance criterion. A concrete scenario is:
 
-> Trong account cloud production, phát hiện khi một principal ngoài danh sách quản trị được phê duyệt tạo hoặc thay đổi policy làm xuất hiện quyền quản lý IAM rộng hơn baseline, và tạo finding đến người chịu trách nhiệm theo ngưỡng đã thống nhất.
+> In production cloud accounts, detect when a principal outside approved administrative channels creates or alters a policy granting broader IAM management privileges than baseline, and generate a finding for responsible owners within agreed thresholds.
 
-Để kiểm thử scenario này cần xác định những API actions nào tạo thay đổi, resource policy/binding nào có thể ảnh hưởng quyền hiệu lực và cách liên kết với phê duyệt. Không nên chỉ nhận diện dựa trên tên vai trò “admin”.
+Testing this scenario requires identifying which API actions cause changes, which resource policies/bindings affect effective permissions, and how approvals link. Never rely solely on the role name containing `"admin"`.
 
-### Sử dụng MITRE ATT&CK đúng mục đích
+### Using MITRE ATT&CK Appropriately
 
-MITRE ATT&CK giúp tổ chức mô tả **tactic, technique và hành vi** theo ngôn ngữ chung. Có thể gắn một scenario với một hay nhiều kỹ thuật phù hợp để thấy những nhóm hành vi đang được quan tâm. Nhưng:
+MITRE ATT&CK provides a common language for describing **tactics, techniques, and behaviors**. Mapping a scenario to relevant techniques highlights which behavioral areas receive attention. However:
 
-- Một technique có thể được thực hiện theo nhiều biến thể; một rule chỉ bắt được một biến thể **không bao phủ toàn bộ technique**.
-- Một rule có thể gắn với nhiều techniques nhưng vẫn phụ thuộc vào cùng một nguồn log; mất nguồn có thể vô hiệu hóa cả nhóm.
-- Tên/ID technique có thể được cập nhật theo phiên bản framework; lưu **phiên bản mapping** và thời điểm review.
-- Không có mapping ATT&CK không chứng minh không có rủi ro; một số yêu cầu assurance về logging, cấu hình và gian lận nghiệp vụ cần scenario riêng.
+- One technique can have many implementations; a rule catching one variant **does not cover the entire technique**.
+- One rule tagged with many techniques may still rely on a single log source; losing that source breaks the whole group.
+- Technique names/IDs evolve across framework versions; store the **mapping version** and review timestamp.
+- Lacking an ATT&CK mapping does not mean zero risk; assurance requirements around logging, configuration, and business fraud need dedicated scenarios.
 
-Nên xây **ma trận scenario–technique–asset–telemetry–detection–test**; ATT&CK chỉ là một trục tham chiếu để kiểm tra các vùng hành vi có thể bỏ sót.
+Build a **scenario–technique–asset–telemetry–detection–test** matrix; ATT&CK is simply one reference axis to spot overlooked behavioral areas.
 
-## 5. Từ threat scenario đến detection objective
+## 5. From Threat Scenario to Detection Objective
 
-Một **detection objective** đủ rõ phải mô tả *sự kiện/hành vi cần nhận biết, phạm vi, độ trễ, mức ngữ cảnh và trách nhiệm xử lý*.
+A clear **detection objective** defines *behavior to recognize, scope, latency, context depth, and handling ownership*.
 
-| Thành phần | Câu hỏi thiết kế | Ví dụ IAM |
+| Component | Design Question | IAM Example |
 | --- | --- | --- |
-| Scenario ID | Đối tượng kiểm tra có định danh ổn định không? | DET-IAM-01 |
-| Threat behavior | Hành vi nào cần nhận biết? | Policy/trust bị mở rộng quyền ngoài phê duyệt |
-| Scope | Ở đâu và đối tượng nào? | Accounts production; privileged roles |
-| Preconditions | Bối cảnh nào khiến hành vi trở nên nguy hiểm? | Principal không thuộc kênh thay đổi được duyệt |
-| Required data | Trường nào bắt buộc? | Account ID, principal, operation, target, timestamp, policy diff |
-| Logic | Điều kiện phát hiện và ngoại lệ? | So baseline + change approval + actual policy |
-| Detection SLO | Khi nào cảnh báo phải sẵn sàng xử lý? | Ví dụ trong 5 phút sau ingest; do tổ chức duyệt |
-| Expected output | Cảnh báo cần có gì? | Asset, actor, old/new policy, severity, ticket |
-| Owner/runbook | Ai điều tra, làm gì trước? | Cloud Security/SOC và Cloud Platform |
-| Validation | Cần thử kịch bản gì? | Positive/negative và missing-source tests |
+| Scenario ID | Does the check target have a stable identifier? | `DET-IAM-01` |
+| Threat behavior | Which behavior must be recognized? | Policy/trust expanded beyond approval |
+| Scope | Where and which targets? | Production accounts; privileged roles |
+| Preconditions | What context makes the behavior risky? | Principal outside approved change channels |
+| Required data | Which fields are mandatory? | Account ID, principal, operation, target, timestamp, policy diff |
+| Logic | Detection conditions and exclusions? | Baseline comparison + change approval + effective policy |
+| Detection SLO | When must alerts be actionable? | E.g., within 5 minutes of ingest; approved by org |
+| Expected output | What must alerts contain? | Asset, actor, old/new policy, severity, ticket |
+| Owner/runbook | Who investigates, what first steps? | Cloud Security/SOC and Cloud Platform |
+| Validation | Which scenarios must be tested? | Positive/negative and missing-source tests |
 
-Trong nhiều trường hợp chỉ có event “policy updated” **chưa đủ** để kết luận tăng quyền. Cần đọc chính sách trước/sau, quyền hiệu lực và phạm vi tài nguyên. Một detection có thể phát tín hiệu sớm về thay đổi IAM, còn bước phân loại và kiểm chứng sau đó quyết định mức độ nghiêm trọng.
+Often a `"policy updated"` event alone is **insufficient** to conclude privilege escalation. Inspect before/after policies, effective privileges, and resource scope. One detection may fire early signals on IAM edits while downstream classification and verification establish severity.
 
-## 6. Ma trận độ phủ mẫu theo rủi ro
+## 6. Sample Risk-Weighted Coverage Matrix
 
-Giả sử một tổ chức chạy dịch vụ thanh toán trên cloud và Kubernetes, đã phê duyệt 6 kịch bản sau. Bảng là **tình huống minh họa**, không đại diện dữ liệu đo thực tế.
+Suppose an organization runs payment services on cloud and Kubernetes and approved these 6 scenarios. The table is an **illustrative situation**, not real measured data.
 
-| Scenario | Tình huống | Mức trọng số rủi ro | Nguồn dữ liệu tối thiểu | Trạng thái độ phủ |
+| Scenario | Situation | Risk Weight | Minimum Data Sources | Coverage Status |
 | --- | --- | ---: | --- | --- |
-| DET-01 | IAM principal được cấp thêm quyền nhạy cảm | 5 | Cloud management audit + actual IAM policies | **VALIDATED**: có test và alert |
-| DET-02 | OIDC trust của pipeline được mở cho branch/repo ngoài dự kiến | 5 | IAM trust diff + IdP/CI context + audit | **PARTIAL**: có event, thiếu kiểm tra điều kiện |
-| DET-03 | ClusterRoleBinding cấp quyền quản trị ngoài thay đổi được duyệt | 4 | Kubernetes API audit + RBAC state + approval | **VALIDATED**: test source-to-alert |
-| DET-04 | Pod privileged xuất hiện ngoài phạm vi ngoại lệ | 3 | PodSpec/runtime + admission/audit events | **VALIDATED**: test đủ phạm vi mẫu |
-| DET-05 | Storage nhạy cảm được công khai ngoài chủ đích | 2 | Resource policy/state + change events | **UNKNOWN**: collector thiếu quyền |
-| DET-06 | Audit logging của account bị tắt hoặc điều hướng | 1 | Control-plane audit + cấu hình nguồn/sink | **GAP**: chưa có logic |
+| DET-01 | IAM principal granted extra sensitive privileges | 5 | Cloud management audit + actual IAM policies | **VALIDATED**: tested and alerting |
+| DET-02 | Pipeline OIDC trust opened to unexpected branch/repo | 5 | IAM trust diff + IdP/CI context + audit | **PARTIAL**: event exists, missing condition checks |
+| DET-03 | ClusterRoleBinding grants admin rights outside approved change | 4 | Kubernetes API audit + RBAC state + approval | **VALIDATED**: source-to-alert tested |
+| DET-04 | Privileged Pod appears outside exception scope | 3 | PodSpec/runtime + admission/audit events | **VALIDATED**: tested across sample scope |
+| DET-05 | Sensitive storage exposed publicly unintentionally | 2 | Resource policy/state + change events | **UNKNOWN**: collector lacks permissions |
+| DET-06 | Account audit logging disabled or redirected | 1 | Control-plane audit + source/sink configs | **GAP**: no logic yet |
 
-**Trọng số 5, 4, 3, 2, 1 chỉ là dữ liệu minh họa của tổ chức giả định**, không phải thang chuẩn bắt buộc. Ba scenario được xác minh là DET-01, DET-03 và DET-04. DET-02 chưa thể công nhận đã phủ vì thiếu bước kiểm tra trust; DET-05 không có đủ dữ liệu; DET-06 chưa có logic phát hiện.
+**Weights 5, 4, 3, 2, 1 are illustrative values for a hypothetical organization**, not a mandatory standard scale. The three validated scenarios are DET-01, DET-03, and DET-04. DET-02 cannot be marked covered because trust checks are missing; DET-05 lacks sufficient data; DET-06 lacks detection logic.
 
-Khi một kịch bản có mức quan trọng cao nhưng coverage thấp, ưu tiên của detection backlog phải phản ánh **mức rủi ro còn lại**, không chỉ tổng số gap.
+When a high-criticality scenario has low coverage, detection backlog priority must reflect **residual risk**, not just total gap count.
 
-## 7. Đo lường coverage và tránh tỷ lệ gây hiểu nhầm
+## 7. Measuring Coverage and Avoiding Misleading Ratios
 
-Có thể chọn những chỉ số đơn giản, nhưng **mỗi chỉ số phải công bố mẫu số và quy tắc tính**.
+Simple metrics work, provided **every metric states its denominator and calculation rules**.
 
-### 7.1. Tỷ lệ scenario được kiểm chứng
+### 7.1. Validated Scenario Rate
 
-Với tập scenario áp dụng `S` và tập `V` gồm scenario đã đáp ứng đầy đủ tiêu chí kiểm chứng:
+Given applicable scenario set `S` and subset `V` meeting all verification criteria:
 
 \[
 \text{Validated scenario coverage} = \frac{|V|}{|S|}\times 100\%.
 \]
 
-Trong ví dụ: `|S|=6`, `|V|=3` nên **coverage kiểm chứng = 3/6 = 50%**. Đây là tỷ lệ trong danh mục **6 scenario đã xác định**, không phải phần trăm cuộc tấn công có thể bị phát hiện.
+In the example: `|S|=6`, `|V|=3`, so **validated coverage = 3/6 = 50%**. This is a ratio within the **6 identified scenarios**, not the percentage of all attacks detectable.
 
-### 7.2. Coverage có trọng số theo rủi ro
+### 7.2. Risk-Weighted Coverage
 
-Nếu mỗi scenario `i` có trọng số `w_i` đã được phê duyệt:
+If each scenario `i` carries an approved weight `w_i`:
 
 \[
 \text{Risk-weighted validated coverage} =
 \frac{\sum_{i\in V} w_i}{\sum_{i\in S}w_i}\times 100\%.
 \]
 
-Ví dụ: tổng trọng số `5+5+4+3+2+1 = 20`; nhóm đã kiểm chứng có `5+4+3=12`, vậy **coverage có trọng số = 12/20 = 60%**. Kết quả 60% chỉ có ý nghĩa trong **thang trọng số và tập scenario này**. Không nên gán điểm một phần tùy tiện cho PARTIAL rồi cộng vào PASS nếu tổ chức chưa định nghĩa và phê duyệt phương pháp.
+Example: total weight `5+5+4+3+2+1 = 20`; validated group sums to `5+4+3 = 12`, so **weighted coverage = 12/20 = 60%**. That 60% holds meaning only under **this weight scale and scenario set**. Never assign arbitrary partial credit to PARTIAL items and roll them into PASS unless the organization explicitly defines and approves that scoring method.
 
-### 7.3. Asset–scenario coverage
+### 7.3. Asset–Scenario Coverage
 
-Một detection kiểm thử thành công ở một cluster chưa chắc bao phủ mọi cluster. Với tập các **cặp (asset, scenario) áp dụng**, đo tỷ lệ cặp đã có đủ dữ liệu và kiểm thử phù hợp:
+A detection passing on one cluster does not guarantee coverage across all clusters. Over applicable **(asset, scenario) pairs**, measure the proportion holding sufficient data and verification:
 
 \[
 \text{Asset-scenario coverage} =
-\frac{\#\text{ cặp asset--scenario đã kiểm chứng}}{\#\text{ cặp asset--scenario bắt buộc}}\times100\%.
+\frac{\#\text{ validated asset--scenario pairs}}{\#\text{ required asset--scenario pairs}}\times100\%.
 \]
 
-Ví dụ một rule chạy trên 4/5 cluster production nhưng cluster thứ năm không chuyển audit log thì **rule có độ phủ theo cluster chưa đầy đủ**. Nếu chỉ tính rule “enabled = true”, điểm mù đó sẽ bị che khuất.
+For instance, a rule running on 4/5 production clusters while the fifth cluster ships no audit logs has **incomplete cluster coverage**. Tracking only `enabled = true` hides that blind spot.
 
-### 7.4. Các chỉ số không nên trộn lẫn
+### 7.4. Metrics That Should Not Be Conflated
 
-| Chỉ số | Đo gì? | Không chứng minh điều gì? |
+| Metric | What It Measures | What It Does Not Prove |
 | --- | --- | --- |
-| Rule count | Số analytic rules có trong kho | Chúng đúng, đầy đủ, còn chạy hay có giá trị |
-| ATT&CK-tag count | Số kỹ thuật được gắn nhãn | Mọi biến thể hành vi đều được phát hiện |
-| Telemetry availability | Tỷ lệ nguồn có dữ liệu | Logic có dùng đúng dữ liệu |
-| Positive test pass rate | Tỷ lệ bài thử phải phát hiện đã đạt | Tỷ lệ false positive trong môi trường thật |
-| Alert delivery success | Cảnh báo thử đến đúng nơi | Người nhận đã điều tra và khắc phục |
-| Mean time to detect | Thời gian phát hiện trong các sự kiện đo được | Hành vi không có log hoặc không bị phát hiện |
-| Confirmed false positive rate | Tỷ lệ cảnh báo được xác nhận là báo sai trong tập được review | False negatives chưa quan sát được |
+| Rule count | Number of analytic rules in repo | Whether they are accurate, complete, running, or valuable |
+| ATT&CK-tag count | Number of tagged techniques | Whether every behavioral variant is detected |
+| Telemetry availability | Fraction of sources emitting data | Whether logic consumes the data properly |
+| Positive test pass rate | Fraction of must-detect tests passing | False-positive rate in live traffic |
+| Alert delivery success | Test alerts reaching destinations | Whether responders investigated and remediated |
+| Mean time to detect | Detection timing across measured events | Behavior lacking logs or missed entirely |
+| Confirmed false positive rate | Rate of reviewed alerts confirmed false | Unobserved false negatives |
 
-**Không có dữ liệu** là một thông tin cần hiển thị trong báo cáo, không phải lý do loại scenario/asset khỏi mẫu số để làm tăng điểm số.
+**Missing data** belongs visibly in reports—never drop unobservable scenarios or assets from the denominator to inflate scores.
 
-## 8. Chọn dữ liệu và đánh giá telemetry readiness
+## 8. Selecting Data and Evaluating Telemetry Readiness
 
-Một detection có thể yêu cầu nhiều loại dữ liệu đồng thời:
+A detection often demands multiple concurrent data streams:
 
-| Threat behavior | Nguồn chính | Nguồn ngữ cảnh | Điểm mù điển hình |
+| Threat Behavior | Primary Source | Context Source | Typical Blind Spots |
 | --- | --- | --- | --- |
-| IAM policy/trust thay đổi | Cloud management audit | IAM actual state, Git diff, approval | Provider/account chưa bật log, audit chưa bao phủ |
-| Truy cập secret nhạy cảm | Secret manager audit | Identity, secret classification, workload catalog | Chỉ log quyền quản trị, thiếu data-access events |
-| Kubernetes quyền quản trị mở rộng | API server audit | RBAC state, user/group, ticket | Audit policy bỏ qua verb/resource, cluster mới không onboard |
-| Workload privileged xuất hiện | Admission events + runtime PodSpec | Namespace labels, exception register | Admission cho phép Pod cũ; thiếu dữ liệu init/ephemeral container |
-| Thay image ngoài release | Deployment events + runtime digest | Release manifest, registry provenance | Chỉ xem tag trong Git, bỏ qua digest thực tế |
-| Lưu lượng egress bất thường | Network flow/proxy/DNS | Service identity, allowlist, dữ liệu nhạy cảm | Không có flow logs ở một segment hoặc thiếu request context |
+| IAM policy/trust changes | Cloud management audit | IAM actual state, Git diff, approval | Provider/account logging off, incomplete audit scope |
+| Sensitive secret access | Secret manager audit | Identity, secret classification, workload catalog | Admin actions logged only; data-access events missing |
+| Kubernetes privilege expansion | API server audit | RBAC state, user/group, tickets | Audit policy skips verbs/resources; new cluster un-onboarded |
+| Privileged workload launch | Admission events + runtime PodSpec | Namespace labels, exception register | Admission grandfathers old Pods; init/ephemeral containers missed |
+| Out-of-band image changes | Deployment events + runtime digest | Release manifest, registry provenance | Checking Git tags only, ignoring live image digests |
+| Unusual egress traffic | Network flow/proxy/DNS | Service identity, allowlist, sensitive data | Missing flow logs in a segment or lacking request context |
 
-**Data requirements** phải cụ thể tới trường và ngữ nghĩa. Ví dụ, để so chính sách IAM với approval cần `actor`, `target`, loại thay đổi, thời gian, policy revision và cách đọc quyền mới. Nếu parser đổi tên trường `target_resource` mà rule vẫn đọc tên cũ, ingest không lỗi nhưng analytic có thể âm thầm mất khả năng phát hiện.
+**Data requirements** must reach field-level semantics. For instance, comparing IAM policy against approvals needs `actor`, `target`, change type, timestamp, policy revision, and resolved new privileges. If a parser renames `target_resource` while the rule reads the old name, ingestion reports zero errors while the analytic goes blind silently.
 
-Nguồn log có thể có sampling, filtering, lưu trữ ngắn hoặc trễ. Vì vậy cần xác minh cấu hình tạo event, collector, transport, parser, retention và query permissions. Một thiết lập “logging enabled” không đủ chứng minh event của scenario thực sự đến bộ phát hiện.
+Log sources may apply sampling, filtering, short retention, or buffering delays. Verify event-emission configs, collectors, transport, parsers, retention, and query permissions. A `"logging enabled"` flag does not prove scenario events actually reach the detector.
 
-### Mất target khỏi inventory
+### Assets Missing from Inventory
 
-Giám sát chỉ những nguồn đã đăng ký có thể bỏ sót tài sản mới. Khi thiết kế độ phủ, phải đối chiếu **inventory từ nguồn độc lập** với danh sách tài sản mà SIEM/detection pipeline nhìn thấy. Tài sản không có nguồn thích hợp nên được ghi `MISSING_SOURCE` hoặc `UNKNOWN`; không thể coi chúng đã có coverage bằng kết quả từ tài sản khác.
+Monitoring only registered sources misses newly created assets. When modeling coverage, reconcile an **independent asset inventory** against assets visible inside the SIEM/detection pipeline. Assets lacking appropriate sources must be marked `MISSING_SOURCE` or `UNKNOWN`—never inherit coverage from other assets.
 
-## 9. Thiết kế detection rule có thể kiểm chứng
+## 9. Designing Verifiable Detection Rules
 
-Một rule hoàn chỉnh cần phân biệt **tín hiệu sơ bộ** với **kết luận nguy hiểm thực tế**. Ví dụ, cập nhật IAM policy không phải lúc nào cũng đáng ngờ; ngữ cảnh thay đổi được duyệt, phạm vi quyền và người thực hiện mới quyết định mức ưu tiên.
+A complete rule separates **preliminary signals** from **actual risk verdicts**. For example, an IAM policy update is not inherently suspicious; approved change context, privilege scope, and executing principal determine priority.
 
-Đây là cấu trúc *đặc tả nghiệp vụ giả định*, **không phải cấu hình sẵn có của một SIEM**:
+Below is a *hypothetical business specification structure*, **not out-of-the-box configuration for any SIEM**:
 
 ```yaml
 detection:
   id: DET-IAM-01
-  title: "Cảnh báo thay đổi IAM làm mở rộng quyền nhạy cảm"
+  title: "Alert on IAM changes expanding sensitive privileges"
   version: "1.2.0"
   state: approved
   scope:
@@ -247,11 +247,11 @@ detection:
     missingSourceTest: "missing-policy-state"
 ```
 
-Một số trường như `criticalAssetsOnly`, `detectNewSensitivePermission` và `change_revision` là **quy ước do tổ chức tự định nghĩa**. Khi triển khai thật cần xác định API provider, schema, logic quyền hiệu lực, nguồn approval và quyền truy vấn; trường hợp thiếu policy snapshot có thể phải ghi UNKNOWN hoặc tạo cảnh báo riêng theo baseline.
+Fields like `criticalAssetsOnly`, `detectNewSensitivePermission`, and `change_revision` are **organization-defined conventions**. Production deployment requires identifying cloud provider APIs, schemas, effective-permission logic, approval stores, and query rights; missing policy snapshots may warrant `UNKNOWN` or separate baseline alerts.
 
-### Ví dụ SQL giả lập trên dữ liệu đã chuẩn hóa
+### Illustrative SQL Over Normalized Data
 
-Giả sử SIEM có bảng `normalized_cloud_events`, `policy_analysis` và `change_approvals`. Mã sau thể hiện ý tưởng đối chiếu, **không khẳng định các bảng hoặc cột tồn tại trong bất kỳ cloud/SIEM cụ thể nào**:
+Assume the SIEM exposes `normalized_cloud_events`, `policy_analysis`, and `change_approvals`. The query shows the reconciliation idea **without claiming these exact tables or columns exist in any specific cloud/SIEM**:
 
 ```sql
 SELECT
@@ -274,83 +274,83 @@ WHERE e.environment = 'production'
   AND a.change_revision IS NULL;
 ```
 
-Trong thực tế, cần xử lý sai lệch thời gian, idempotency, thay đổi được gửi lại, phân quyền gián tiếp, approval hết hạn, false positive và cách hệ thống nhận diện “sensitive permission”. **Thiếu bản ghi approval không tự động chứng minh thay đổi trái phép** nếu kho approval lỗi hoặc dữ liệu không đồng bộ; lúc đó cần tạo finding điều tra với lý do dữ liệu chưa đầy đủ.
+In practice, handle time skew, idempotency, retried changes, indirect grants, expired approvals, false positives, and how "sensitive permission" is computed. **A missing approval row does not automatically prove unauthorized change** if the approval store failed or lagged synchronization; emit an investigative finding citing incomplete data.
 
-## 10. Đánh giá chất lượng detection logic
+## 10. Assessing Detection Logic Quality
 
-Một rule có thể có dữ liệu và vẫn bỏ sót hành vi bởi nhiều nguyên nhân:
+Even with data present, a rule can miss behaviors for many reasons:
 
-- **Logic quá hẹp:** chỉ nhận diện hành động cấp quyền trực tiếp, không nhận ra role assumption, impersonation hoặc resource policy.
-- **Logic quá rộng:** cảnh báo mọi thao tác quản trị hợp lệ, gây alert fatigue và giảm khả năng xử lý.
-- **Sai schema/normalization:** trường `actor` hoặc `resource` đã đổi sau khi nâng cấp collector.
-- **Sai correlation:** chỉ nối theo hostname, bỏ qua cloud resource ID và thay đổi tên tài sản.
-- **Whitelist không giới hạn:** bỏ qua toàn bộ hoạt động của một service account dù nó có thể bị chiếm quyền.
-- **Kết luận quá sớm:** event tạo Pod privileged bị từ chối tại admission vẫn bị báo như “Pod đã chạy đặc quyền”.
-- **Sai thời điểm:** log đến muộn bị loại khỏi cửa sổ correlation, hoặc retry khiến một sự kiện tạo nhiều finding.
-- **Không kiểm tra drift của rule:** policy, môi trường và dữ liệu thay đổi nhưng analytic không được cập nhật.
+- **Overly narrow logic:** catches direct privilege grants only, missing role assumption, impersonation, or resource policies.
+- **Overly broad logic:** alerts on routine valid admin work, causing alert fatigue and degraded handling.
+- **Schema/normalization mismatch:** `actor` or `resource` renamed after a collector upgrade.
+- **Faulty correlation:** joining solely on hostname while ignoring cloud resource IDs and renames.
+- **Unbounded whitelists:** ignoring all actions by a service account despite compromise risk.
+- **Premature conclusions:** privileged Pod rejected by admission still flagged as "running privileged Pod."
+- **Timing errors:** delayed logs excluded from correlation windows, or retries generating duplicate findings.
+- **Unmonitored rule drift:** policies, environments, and data evolve while analytics stay frozen.
 
-Nên lưu **phiên bản rule và parser** cùng bằng chứng test. Khi thay detection, cần đối chiếu điều kiện trước/sau để xem liệu những hành vi được phát hiện trước đây có còn được bao phủ không.
+Store **rule and parser versions** alongside test evidence. When modifying detections, compare before/after conditions to verify previously covered behaviors remain intact.
 
-## 11. Thiết kế kiểm thử cho detection coverage
+## 11. Designing Tests for Detection Coverage
 
-Để ghi một scenario là VALIDATED, cần bằng chứng rằng detection **thực sự nhận diện hành vi đã định nghĩa** trong điều kiện đủ đại diện. Những bài thử nên tách rõ:
+To mark a scenario `VALIDATED`, produce evidence that detection **actually recognizes the defined behavior** under representative conditions. Separate test types clearly:
 
-| Loại test | Mục tiêu | Kỳ vọng |
+| Test Type | Objective | Expected |
 | --- | --- | --- |
-| **Positive test** | Sự kiện khớp scenario được phát hiện | Có finding và dữ liệu ngữ cảnh cần thiết |
-| **Negative test** | Hành vi hợp lệ hoặc gần giống không gây báo sai | Không tạo cảnh báo sai, hoặc phân loại mức thấp hợp lý |
-| **Boundary test** | Điều kiện sát ngưỡng/đối tượng ngoài scope được xử lý đúng | Rule không bỏ sót hoặc lạm dụng wildcard |
-| **Missing-source test** | Mất API/log, parser lỗi, quyền truy vấn thiếu | Hệ thống báo gap/UNKNOWN, không kết luận PASS |
-| **Late/duplicate test** | Event đến trễ hoặc bị gửi lại | Đúng window, có cơ chế trùng lặp phù hợp |
-| **Cross-asset test** | Rule áp dụng cho các asset class/cluster liên quan | Không chỉ hoạt động tại một account thử nghiệm |
-| **Delivery test** | Alert thực sự đến đúng người | Có alert ID, route và bằng chứng nhận |
-| **Regression test** | Nâng version parser/rule/platform | Những kịch bản quan trọng vẫn được phát hiện |
+| **Positive test** | Events matching scenario are detected | Finding emitted with needed context |
+| **Negative test** | Legitimate or similar activity avoids false alerts | No false alert, or appropriately low classification |
+| **Boundary test** | Near-threshold or out-of-scope subjects handled properly | No misses or wildcard abuse |
+| **Missing-source test** | Lost API/logs, broken parser, missing query permissions | System flags gap/UNKNOWN, never PASS |
+| **Late/duplicate test** | Delayed or replayed events | Window respected, proper deduplication |
+| **Cross-asset test** | Rule applies across relevant asset classes/clusters | Does not work solely in one test account |
+| **Delivery test** | Alerts actually reach the right responders | Alert ID, route, and receipt proof |
+| **Regression test** | Parser/rule/platform upgrades | Critical scenarios still detected |
 
-Dùng **synthetic events có schema hợp lệ**, replay dữ liệu đã làm sạch hoặc các thao tác thử được phê duyệt trên sandbox/staging. Khi test phải phát sinh một thay đổi thực, sử dụng tài nguyên thử có quyền tối thiểu và rollback rõ ràng; không tạo đặc quyền production hoặc hành vi gây hại chỉ để kiểm tra alert.
+Use **schema-valid synthetic events**, sanitized replays, or approved actions in sandboxes/staging. When tests must execute real changes, use minimal-privilege test resources with clean rollback—never create production privileges or harmful behavior just to test alerts.
 
-Test từ một JSON giả lập chỉ chứng minh logic parser/rule trên input đó; **không chứng minh API nguồn thật có tạo event** hoặc collector vận chuyển thành công. Test end-to-end phải kiểm tra từ nguồn phát sinh tới log store, analytic, alert và ticket.
+Passing on a single dummy JSON proves parser/rule logic on that input only; it **does not prove real source APIs emit events** or that collectors deliver them. End-to-end tests must verify from emitter to log store, analytic, alert, and ticket.
 
-### Acceptance criteria minh họa
+### Illustrative Acceptance Criteria
 
-Với DET-03 (thay đổi ClusterRoleBinding), tiêu chí có thể gồm:
+For DET-03 (ClusterRoleBinding changes), criteria might include:
 
-1. Cả Kubernetes API audit và trạng thái RBAC thực tế đều được đọc trên cluster thuộc phạm vi.
-2. Sự kiện thử được phê duyệt có `event_id` và mô tả rõ principal, action, target.
-3. Event xuất hiện tại sink trong thời hạn được quy định cho môi trường.
-4. Rule version hiện hành phát hiện đúng kịch bản vi phạm và bỏ qua thử nghiệm hợp lệ.
-5. Alert kèm cluster/namespace khi phù hợp, chủ thể, tài nguyên, bằng chứng và owner.
-6. Test mất nguồn tạo kết quả UNKNOWN/gap alert thay vì trạng thái xanh giả tạo.
-7. Evidence còn truy xuất được theo retention và lịch kiểm thử.
+1. Both Kubernetes API audit and actual RBAC state are readable across in-scope clusters.
+2. Approved test events carry `event_id` and clearly identify principal, action, and target.
+3. Events arrive at the sink within the environment's latency target.
+4. Active rule version detects violation scenarios and ignores valid test activity.
+5. Alerts attach cluster/namespace where applicable, subject, resource, evidence, and owner.
+6. Missing-source tests trigger UNKNOWN/gap alerts rather than false green states.
+7. Evidence remains retrievable per retention and test schedules.
 
-Một lần test đạt trong staging **không đủ tuyên bố production đã được kiểm chứng** nếu policy, quyền, log route hoặc schema production khác. Có thể dùng staging để chứng minh logic và ghi bổ sung kết quả nguồn–đích trên production theo cách an toàn.
+A passing test in staging **cannot certify production** if production policies, permissions, log routes, or schemas differ. Use staging to prove logic and safely supplement with source-to-sink verification in production.
 
-## 12. Phân tích độ phủ theo thời gian và vòng đời tài sản
+## 12. Temporal Coverage Analysis and Asset Lifecycles
 
-Độ phủ thay đổi liên tục:
+Coverage shifts continuously:
 
-- Account/cloud region mới có thể chưa bật log hoặc chưa được SIEM onboarding.
-- Workload autoscale trong thời gian ngắn có thể xuất hiện rồi biến mất giữa hai lần kiểm tra snapshot.
-- Runtime/Kubernetes/cloud API nâng cấp khiến schema hoặc event names thay đổi.
-- Rule bị tắt để giảm noise, suppression hết hạn hoặc route không còn người trực.
-- Credential của collector hết hạn khiến data ingestion dừng mà dashboard vẫn có dữ liệu cũ.
-- Threat intelligence mới hoặc sự cố thực tế làm lộ một kịch bản trước đây chưa có trong catalog.
+- New cloud accounts/regions may lack logging or SIEM onboarding.
+- Ephemeral autoscaled workloads can appear and terminate between snapshot scans.
+- Runtime/Kubernetes/cloud API upgrades alter schemas or event names.
+- Rules get disabled to cut noise, suppressions expire, or routes lose active staff.
+- Collector credentials expire, halting ingestion while old data keeps dashboards looking populated.
+- New threat intelligence or real incidents reveal scenarios absent from the catalog.
 
-Do đó, một bản báo cáo phải gắn **assessment window**, `lastValidatedAt`, `ruleVersion`, `dataSourceVersion`, danh sách asset áp dụng và các **khoảng mất telemetry** đã biết.
+Therefore, reports must bind an **assessment window**, `lastValidatedAt`, `ruleVersion`, `dataSourceVersion`, applicable asset lists, and known **telemetry outage intervals**.
 
-Phân biệt:
+Distinguish:
 
-- **Event time:** thời điểm sự kiện được ghi ở nguồn.
-- **Ingest time:** thời điểm pipeline tiếp nhận.
-- **Detection time:** thời điểm rule tạo finding.
-- **Notification time:** thời điểm alert đến hệ thống/người xử lý.
+- **Event time:** when the source recorded the event.
+- **Ingest time:** when the pipeline received it.
+- **Detection time:** when the rule generated a finding.
+- **Notification time:** when the alert reached the handling system/responder.
 
-Detection latency cần nêu mốc đo. Chẳng hạn từ event time đến alert time bao gồm cả ingest delay và analytic/routing delay; timestamp không đồng bộ hoặc event replay có thể gây hiểu sai.
+Detection latency must state measurement endpoints. Measuring event time to alert time spans ingest lag plus analytic/routing lag; unsynchronized clocks or replays can distort figures.
 
-Một detection đã test thành công cách đây 3 tháng không tự động còn VALIDATED nếu cluster, IAM model hoặc schema đã đổi. Cần đặt điều kiện **hết hạn bằng chứng** và trigger kiểm thử lại sau những thay đổi liên quan.
+A detection validated 3 months ago does not automatically stay VALIDATED if clusters, IAM models, or schemas changed. Enforce **evidence expiration** and retest triggers upon relevant changes.
 
-## 13. Hồ sơ bằng chứng cho một scenario được kiểm chứng
+## 13. Evidence Record for a Validated Scenario
 
-Bằng chứng hữu ích cần cho phép một người đánh giá độc lập trả lời: *Kịch bản nào? Ở đâu? Phiên bản nào? Test như thế nào? Kết quả và giới hạn là gì?*
+Useful evidence enables an independent assessor to answer: *Which scenario? Where? Which version? How tested? What were results and limits?*
 
 ```json
 {
@@ -381,143 +381,143 @@ Bằng chứng hữu ích cần cho phép một người đánh giá độc lậ
 }
 ```
 
-**Đây là bản ghi giả định**, không phải kết quả thực thi trên hệ thống thật. Giá trị `VALIDATED` chỉ áp dụng cho **hai cluster và các bài thử đã mô tả**, không bao gồm các cluster production khác chưa kiểm tra.
+**This is a hypothetical record**, not an actual execution result on a real system. `VALIDATED` applies strictly to **the two clusters and tests described**, excluding untested production clusters.
 
-Hồ sơ thực tế nên lưu thêm:
+Real records should also archive:
 
-- Nguồn inventory và revision của catalog scenario/threat model.
-- Phiên bản detection query, parser, môi trường chạy rule và cấu hình suppression.
-- Raw event reference hoặc checksum, schema và quyền thu thập; không chép secret/token vào finding.
-- Thời điểm test, phạm vi, sự kiện tích cực/tiêu cực, nhận diện alert và đầu ra ticket.
-- Giới hạn đã biết: sự kiện không mô phỏng được, asset chưa có quyền đọc, dữ liệu thiếu hoặc test chỉ ở staging.
-- Người phê duyệt kết quả và người chịu trách nhiệm tái kiểm tra.
+- Inventory source and revision of the scenario catalog/threat model.
+- Detection query version, parser version, runtime execution environment, and suppression configs.
+- Raw event references or checksums, schemas, and collection permissions; never copy secrets/tokens into findings.
+- Test timestamps, scope, positive/negative events, alert IDs, and ticket outputs.
+- Known limitations: unsimulatable events, assets lacking read access, missing data, or staging-only tests.
+- Approvers of results and owners accountable for retesting.
 
-Bằng chứng phải được bảo vệ bằng kiểm soát truy cập, retention và cơ chế kiểm tra integrity phù hợp. Không nên đưa nguyên payload chứa thông tin cá nhân, credential hoặc dữ liệu khách hàng vào các báo cáo phổ biến rộng.
+Protect evidence with appropriate access controls, retention, and integrity checks. Never embed raw payloads containing personal data, credentials, or customer records into widely shared reports.
 
-## 14. Phân loại detection gaps và xử lý ngoại lệ
+## 14. Classifying Detection Gaps and Handling Exceptions
 
-| Trạng thái quản trị | Khi nào áp dụng? | Việc tiếp theo |
+| Governance Status | When Applied? | Next Action |
 | --- | --- | --- |
-| **VALIDATED** | Có bằng chứng test và vận hành đủ theo tiêu chí đã duyệt | Theo dõi freshness, drift và regression |
-| **PARTIAL** | Một số mắt xích đã có nhưng chưa đủ để chứng minh kịch bản | Xác định điều kiện/test còn thiếu |
-| **GAP** | Thiếu rõ ràng logic, dữ liệu hoặc capability bắt buộc | Ghi finding và kế hoạch bổ sung |
-| **UNKNOWN** | Chưa biết thực trạng do thiếu quyền, inventory hoặc dữ liệu đánh giá | Thu thập thêm, không coi PASS |
-| **EXCEPTION** | Gap đã được chấp nhận rủi ro có phê duyệt và hạn | Theo dõi biện pháp bù trừ, ngày hết hạn |
-| **NOT_APPLICABLE** | Kịch bản được loại trừ đúng theo điều kiện scope đã phê duyệt | Giữ lý do, chứng cứ và lịch review |
+| **VALIDATED** | Sufficient test and operational evidence meeting approved criteria | Monitor freshness, drift, and regressions |
+| **PARTIAL** | Some links exist yet are insufficient to prove the scenario | Identify missing conditions/tests |
+| **GAP** | Clear absence of required logic, data, or capability | Open finding and remediation plan |
+| **UNKNOWN** | Actual state unknown due to missing access, inventory, or assessment data | Gather more data; never treat as PASS |
+| **EXCEPTION** | Gap has approved risk acceptance and expiration | Track compensating controls and expiry date |
+| **NOT_APPLICABLE** | Scenario excluded validly under approved scope conditions | Retain rationale, evidence, and review schedule |
 
-Đây là các **trạng thái quản trị độ phủ scenario**. Khi ánh xạ sang kết quả đánh giá control, tổ chức cần quy định rõ các trạng thái PASS/FAIL/UNKNOWN và EXCEPTION; tránh ghép tất cả PARTIAL và EXCEPTION thành PASS.
+These are **scenario coverage governance states**. When mapping to control assessment results, organizations must explicitly define `PASS`/`FAIL`/`UNKNOWN` and `EXCEPTION` rules—avoiding collapsing all `PARTIAL` and `EXCEPTION` entries into `PASS`.
 
-Mỗi gap cần có:
+Every gap requires:
 
-1. **Scenario ID, asset scope, mức độ rủi ro và chủ sở hữu.**
-2. **Nguyên nhân cụ thể:** thiếu event type, thiếu data source, rule lỗi, thiếu ngữ cảnh, test không đạt hoặc alert routing không hoạt động.
-3. **Bằng chứng hiện có và điều chưa thể kết luận.**
-4. **Rủi ro còn lại:** hành vi nào kẻ tấn công có thể thực hiện mà không bị phát hiện đúng hạn.
-5. **Biện pháp bù trừ:** preventive policy, access review, giám sát nguồn thay thế hoặc hạn chế quyền tạm thời.
-6. **Thời hạn khắc phục, quyết định chấp nhận rủi ro nếu có và retest.**
+1. **Scenario ID, asset scope, risk severity, and owner.**
+2. **Specific cause:** missing event type, missing data source, broken rule, missing context, failed test, or broken alert routing.
+3. **Available evidence and what remains inconclusive.**
+4. **Residual risk:** what an attacker could do without timely detection.
+5. **Compensating controls:** preventive policies, access reviews, alternative monitoring, or temporary privilege limits.
+6. **Remediation deadline, risk acceptance if applicable, and retest.**
 
-Gap trên control plane hoặc secrets của production thường cần ưu tiên cao hơn cùng loại gap ở workload thử nghiệm. Nhưng mức ưu tiên phải dựa trên **mức rủi ro được phân tích**, không chỉ tên kỹ thuật hay độ phổ biến của ATT&CK.
+Gaps on production control planes or secrets usually warrant higher priority than equivalent gaps on test workloads. Still, prioritize by **analyzed risk**, not merely ATT&CK technique names or popularity.
 
-## 15. Case study: khoảng trống phát hiện OIDC trust trong pipeline
+## 15. Case Study: OIDC Trust Detection Gap in CI/CD Pipelines
 
-Một nhóm sử dụng OIDC để pipeline triển khai ứng dụng lên cloud production. Baseline chỉ cho phép workflow đã phê duyệt từ repository và branch cụ thể nhận role phát hành. SIEM có rule nhận diện **tạo mới role**, nhưng chưa có điều kiện cảnh báo khi **trust policy của role hiện hữu bị mở rộng**.
+A team uses OIDC so pipelines deploy applications to cloud production. The baseline permits only approved workflows from specific repositories and branches to assume release roles. The SIEM has a rule detecting **new role creation**, yet lacks conditions alerting when an **existing role's trust policy is broadened**.
 
-### Điều gì đã xảy ra?
+### What Happened?
 
-Một thay đổi vận hành cập nhật trust policy, cho phép thêm subject ngoài danh sách dự kiến. Cloud audit event đã đi đến kho log; không có cảnh báo vì rule không xem các thao tác cập nhật policy hoặc không phân tích các điều kiện issuer/audience/subject. Nhóm phát hiện qua đợt review IAM định kỳ.
+An operational edit updated a trust policy, adding an unexpected subject. Cloud audit events reached the log store, yet fired no alert because the rule ignored policy updates or failed to parse `issuer`/`audience`/`subject` conditions. The team discovered it during a periodic IAM review.
 
-**Phân tích coverage:** nguồn telemetry có thể đã hiện diện, nhưng DET-02 mới chỉ **PARTIAL**. Nếu có điều kiện trust nguy hiểm nhưng không có rule tương ứng, đây là **logic gap**. Nếu rule tồn tại nhưng không đọc được policy hiện hành, đó là **data/context gap**. Cần đối chiếu bằng chứng để phân loại chính xác.
+**Coverage analysis:** telemetry may already exist, making DET-02 **PARTIAL**. If dangerous trust conditions lack a corresponding rule, it is a **logic gap**. If the rule exists yet fails to read current policy state, it is a **data/context gap**. Reconcile evidence to classify accurately.
 
-### Cách khắc phục có kiểm chứng
+### Verifiable Remediation
 
-| Bước | Hành động | Bằng chứng cần lưu |
+| Step | Action | Evidence to Retain |
 | --- | --- | --- |
-| 1. Inventory | Liệt kê production roles dùng federation, issuer và owner | Danh sách roles/approved subjects |
-| 2. Đối chiếu | Xác định trust hiện tại với baseline, change request và chủ sở hữu | Policy diff, approval, effective trust review |
-| 3. Xây logic | Bổ sung phân tích trust policy thay đổi, kiểm tra subject/audience và asset scope | Rule version, parser fields, decision logic |
-| 4. Kiểm thử | Dùng synthetic/replay hoặc sandbox thay đổi trust có kiểm soát | Positive/negative test IDs và kết quả |
-| 5. End-to-end | Xác nhận event đến SIEM, analytic tạo finding và alert đến owner | Event/correlation ID, alert receipt |
-| 6. Phòng ngừa | Kiểm tra IAM policy qua IaC/CI, giới hạn quyền sửa trust ngoài pipeline | Policy gate, owner, change-control evidence |
-| 7. Retest | Đánh giá lại toàn bộ roles trong phạm vi và lịch sử dữ liệu thiếu | Coverage matrix, residual risks, review date |
+| 1. Inventory | List production roles using federation, issuers, and owners | Role/approved-subject inventory |
+| 2. Reconcile | Compare current trust against baseline, change requests, and owners | Policy diffs, approvals, effective trust reviews |
+| 3. Build logic | Add trust-policy change analysis checking subject/audience and asset scope | Rule version, parser fields, decision logic |
+| 4. Test | Use synthetic/replay or controlled sandbox trust edits | Positive/negative test IDs and outcomes |
+| 5. End-to-end | Confirm event reaches SIEM, analytic creates finding, alert reaches owner | Event/correlation IDs, alert receipt |
+| 6. Prevent | Gate IAM policies via IaC/CI; restrict trust edits outside pipelines | Policy gates, owners, change-control evidence |
+| 7. Retest | Reassess all in-scope roles and historical data-gap intervals | Coverage matrix, residual risks, review date |
 
-Khi đánh giá sự cố thực tế, cần kiểm tra xem trong khoảng phơi lộ có phiên federation nào được cấp hay không, quyền đích cho phép làm gì và audit log bao phủ đến đâu. **Không thấy hoạt động assume role không chứng minh không có khả năng khai thác** nếu log thiếu hoặc retention đã hết.
+During real incident assessment, check whether any federated sessions were issued during the exposure window, what the target role permits, and how far audit logs reach. **Seeing no assume-role events does not prove no exploitation occurred** if logs are missing or retention expired.
 
-Khi rule được sửa, chỉ tuyên bố DET-02 VALIDATED cho những asset và dạng trust đã được kiểm thử đủ theo tiêu chí; các dạng khác tiếp tục nằm trong backlog hoặc UNKNOWN.
+Once the rule is fixed, mark DET-02 `VALIDATED` strictly for tested assets and trust patterns; keep other patterns in the backlog or `UNKNOWN`.
 
-## 16. Detection coverage trong SDLC và vận hành liên tục
+## 16. Detection Coverage in the SDLC and Continuous Operations
 
-| Thời điểm | Hoạt động | Bằng chứng |
+| Lifecycle Point | Activity | Evidence |
 | --- | --- | --- |
-| Threat modeling | Bổ sung threat scenarios vào catalog dựa trên architecture và risk | Scenario IDs, scope, ưu tiên, owner |
-| Thiết kế logging | Chỉ định trường dữ liệu, event sources, retention, pipeline | Data contract, kiểm tra quyền và coverage |
-| Pull request | Review detection-as-code, logic, suppression, parser và schema | Diff, unit tests, review/approval |
-| Trước deploy | Test positive, negative và missing-source trong môi trường đại diện | Test report và expected outputs |
-| Sau deploy | Kiểm tra rule active, source-to-sink và alert routing | Runtime readback, canary/event ID |
-| Vận hành | Theo dõi rule failures, data gaps, false positives, bypass và drift | Health metrics, alert/finding history |
-| Sau incident | Đối chiếu hành vi đã xảy ra với scenario catalog và các detection có/không kích hoạt | Incident timeline, detection gap analysis |
-| Định kỳ | Đánh giá lại risk-weighted coverage, evidence freshness và exceptions | Matrix phiên bản mới, backlog và quyết định |
+| Threat modeling | Add threat scenarios to catalog from architecture and risk | Scenario IDs, scope, priority, owners |
+| Logging design | Specify fields, event sources, retention, pipelines | Data contracts, permission checks, coverage |
+| Pull request | Review detection-as-code, logic, suppressions, parsers, schemas | Diffs, unit tests, reviews/approvals |
+| Pre-deploy | Test positive, negative, and missing-source in representative environments | Test reports and expected outputs |
+| Post-deploy | Verify rule active, source-to-sink, and alert routing | Runtime readbacks, canary/event IDs |
+| Operations | Track rule failures, data gaps, false positives, bypasses, drift | Health metrics, alert/finding history |
+| Post-incident | Compare actual attack chain against scenario catalog and fired/missed rules | Incident timelines, detection gap analyses |
+| Periodic | Reassess risk-weighted coverage, evidence freshness, exceptions | Updated matrices, backlogs, decisions |
 
-Một hoạt động quan trọng là **regression khi thay nguồn dữ liệu**: cloud provider đổi event schema, collector nâng version hoặc tổ chức chuyển SIEM có thể làm logic cũ không còn hoạt động. Các scenario trọng yếu cần được kiểm thử lại sau thay đổi, dù số lượng rules không đổi.
+A critical activity is **regression testing upon data-source changes**: cloud providers changing event schemas, collector upgrades, or SIEM migrations can silently break old logic. Retest critical scenarios after such changes even if rule counts stay identical.
 
-Đội platform/observability chịu trách nhiệm về ingestion và health; detection engineering về logic, test và rule lifecycle; threat/risk owners về phạm vi và mức ưu tiên; SOC/incident response về xử lý alert; nhóm assurance về độ tin cậy của bằng chứng. Tên tổ chức có thể khác nhưng phải có **owner cụ thể trên từng scenario và từng gap**.
+Platform/observability teams own ingestion and health; detection engineering owns logic, tests, and rule lifecycles; threat/risk owners own scope and priority; SOC/incident response owns alert handling; assurance teams verify evidence trustworthiness. Organizational titles vary, yet every scenario and every gap must have an **explicit owner**.
 
-## 17. Dashboard và báo cáo phù hợp với security assurance
+## 17. Dashboards and Reporting Fit for Security Assurance
 
-Một dashboard detection coverage nên trình bày rõ:
+A detection coverage dashboard should clearly show:
 
-- **Số scenario trong phạm vi** theo môi trường, nhóm tài sản, rủi ro, threat family và phiên bản catalog.
-- **VALIDATED / PARTIAL / GAP / UNKNOWN / EXCEPTION / N/A**, kèm số lượng và trọng số.
-- **Asset–scenario coverage:** cùng một detection có áp dụng cho tất cả account, cluster, tenant và data sources cần bảo vệ không?
-- **Data health:** tài sản chưa onboard, event types bị thiếu, ingestion lag, parse errors, last validated.
-- **Chất lượng và độ mới:** test mới nhất, số kịch bản regression thất bại, rule disabled, suppression hết hạn.
-- **Khả năng phản ứng:** alert routing test, số finding chưa đóng, thời gian xử lý và owner.
-- **Giới hạn kết luận:** các kịch bản chưa định nghĩa, thiếu dữ liệu lịch sử, nguồn provider không hỗ trợ và ngoại lệ được duyệt.
+- **In-scope scenarios** by environment, asset group, risk, threat family, and catalog version.
+- **`VALIDATED` / `PARTIAL` / `GAP` / `UNKNOWN` / `EXCEPTION` / `N/A`**, with counts and weights.
+- **Asset–scenario coverage:** does the same detection apply across all protected accounts, clusters, tenants, and data sources?
+- **Data health:** un-onboarded assets, missing event types, ingest lag, parse errors, last validated.
+- **Quality and freshness:** latest tests, failing regressions, disabled rules, expired suppressions.
+- **Response readiness:** alert routing tests, open findings, handling times, and owners.
+- **Conclusion limits:** undefined scenarios, missing historical data, unsupported provider logs, and approved exceptions.
 
-Ví dụ hiển thị “validated 50% (3/6), weighted 60% (12/20)” phải đi kèm số PARTIAL, UNKNOWN, GAP, danh sách scenario và điều kiện kiểm chứng. Nếu cần biểu đồ heatmap, hàng nên là **scenario/technique có phạm vi**, cột là **asset group/environment hoặc detection stage**; màu sắc chỉ có nghĩa khi người xem biết rõ cách đánh giá.
+For example, displaying `"validated 50% (3/6), weighted 60% (12/20)"` must be accompanied by counts of `PARTIAL`, `UNKNOWN`, `GAP`, the scenario list, and verification conditions. For heatmaps, rows should represent **scoped scenarios/techniques** and columns **asset groups/environments or detection stages**; colors mean nothing unless readers know the grading criteria.
 
-Việc nâng điểm coverage bằng cách loại bỏ scenario khó khỏi danh mục mà không có phân tích rủi ro là sai lệch phương pháp đo. Thay đổi mẫu số phải được quản lý phiên bản, ghi lý do và so sánh các kỳ trên một cơ sở thống nhất.
+Boosting coverage scores by deleting hard scenarios from the catalog without risk analysis invalidates measurement. Denominator changes must be versioned, justified, and compared consistently across periods.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-1. **Dùng số lượng rules làm chỉ số chính:** không phản ánh hành vi quan trọng được phát hiện.
-2. **Chỉ đếm ATT&CK techniques có tag:** một detection trên một biến thể không phủ mọi cách thực hiện technique.
-3. **Bắt đầu từ nguồn log đang có:** bỏ qua scenario cần dữ liệu chưa thu thập.
-4. **Không đối soát inventory:** tài sản mới không có trong SIEM tự biến mất khỏi mẫu số.
-5. **Chỉ chạy unit test với JSON giả lập:** chưa kiểm chứng event source, collector, alert và response.
-6. **Đồng nhất cảnh báo với phát hiện đúng:** rule tạo alert nhưng thiếu context, không tới owner hoặc bị suppression.
-7. **Bỏ qua hiệu lực quyền:** chỉ xem tên role trong log và suy luận sai về privilege escalation.
-8. **Coi test staging là đủ cho production:** policy, nguồn dữ liệu và pipeline thực tế có thể khác.
-9. **Không phân biệt FAIL với UNKNOWN:** lỗi quyền truy vấn bị biến thành kết luận rủi ro hoặc PASS tùy tiện.
-10. **Không theo dõi biến thể bypass:** một attacker thay đường đi, identity, API hoặc thời điểm làm rule bỏ sót.
-11. **Chỉ báo tỷ lệ tổng:** che giấu những scenario critical chưa phủ.
-12. **Không giữ bằng chứng gốc:** chỉ còn ảnh dashboard không thể tái dựng test và quyết định.
-13. **Không retest sau khi sửa:** PR đã merge nhưng rule vẫn sai do parser hoặc cấu hình runtime.
-14. **Ghi secrets/raw sensitive data vào evidence:** tạo thêm rủi ro bảo mật trong chính hệ thống assurance.
-15. **Không cập nhật scenario catalog theo threat model:** số liệu coverage đứng yên dù kiến trúc và rủi ro đã thay đổi.
+1. **Using rule count as the primary metric:** fails to reflect critical behaviors detected.
+2. **Counting tagged ATT&CK techniques alone:** one rule on one variant does not cover all ways to execute a technique.
+3. **Starting from available log sources:** overlooks scenarios needing uncollected data.
+4. **Skipping inventory reconciliation:** new assets missing from the SIEM silently vanish from denominators.
+5. **Running only unit tests with dummy JSON:** fails to verify emitters, collectors, alerts, and response.
+6. **Equating alerts with accurate detection:** rules alert without context, miss owners, or get suppressed.
+7. **Ignoring effective permissions:** inspecting only role names in logs leads to false privilege conclusions.
+8. **Treating staging tests as sufficient for production:** real policies, sources, and pipelines may differ.
+9. **Conflating FAIL with UNKNOWN:** query permission errors turned arbitrarily into risk verdicts or PASS.
+10. **Ignoring bypass variants:** attackers alter paths, identities, APIs, or timing so rules miss them.
+11. **Reporting only aggregate percentages:** hides uncovered critical scenarios.
+12. **Discarding raw evidence:** leaving only dashboard screenshots that cannot reproduce tests or decisions.
+13. **Skipping retests after fixes:** PR merged while rule remains broken in parsers or runtime configs.
+14. **Logging secrets/raw sensitive data in evidence:** introduces secondary security risks inside assurance systems.
+15. **Failing to update scenario catalogs with threat models:** coverage metrics stay static while architectures and risks shift.
 
-## 19. Bài tập tự đánh giá
+## 19. Self-Assessment Exercises
 
-1. Đội có 350 rules nhưng chỉ 10/15 kịch bản production quan trọng được kiểm thử thành công. Hãy giải thích vì sao báo cáo “350 detection đã triển khai” không đủ để chứng minh độ phủ.
-2. Một rule phát hiện quyền IAM cấp trực tiếp, nhưng không phát hiện role trust cho phép assume từ account bên ngoài. Hãy xác định scenario gap, required telemetry và điều kiện kiểm thử.
-3. Có 4 cluster production, trong đó 3 cluster đã kiểm thử detection thay đổi ClusterRoleBinding và 1 cluster không có audit. Nên tính asset–scenario coverage và trạng thái của cluster còn lại ra sao?
-4. Ma trận gồm 6 scenario có trọng số 5, 5, 4, 3, 2, 1 và trạng thái như bảng trong bài. Tính tỷ lệ validated thông thường, tỷ lệ có trọng số và nêu giới hạn của hai con số.
-5. Sau khi nâng cấp parser, log volume không giảm nhưng rule phát hiện Pod privileged ngừng tạo alert. Hãy mô tả positive, negative, missing-source và schema tests cần chạy.
-6. Phát hiện một alert được tạo đúng nhưng route tới nhóm đã giải thể. Đây là gap ở lớp nào? Cần evidence gì để công nhận khắc phục?
-7. Một sự cố thực tế có event ở log store nhưng không tạo finding. Làm sao xác định nguyên nhân ở logic, schema, suppression, time window hay scope?
-8. Một workload chạy ngắn hạn không có log agent vì bị xóa trước khi quét. Hãy đề xuất nguồn tín hiệu bổ sung và cách đo độ phủ theo vòng đời.
-9. Tại sao không thể kết luận “100% ATT&CK coverage” chỉ từ một heatmap? Hãy mô tả một cách báo cáo có scope và test evidence.
-10. Thiết kế hồ sơ assurance tối thiểu để công nhận detection kịch bản “thay đổi OIDC trust ngoài phê duyệt” trong cloud production.
+1. A team has 350 rules, yet only 10/15 critical production scenarios have passing tests. Explain why reporting "350 detections deployed" cannot prove coverage.
+2. A rule catches direct IAM role grants, yet misses role trust updates allowing external-account assumption. Identify the scenario gap, required telemetry, and test conditions.
+3. Out of 4 production clusters, 3 have tested ClusterRoleBinding change detections and 1 lacks audit logs. How should asset–scenario coverage and the remaining cluster's status be reported?
+4. A matrix has 6 scenarios weighted 5, 5, 4, 3, 2, 1 with statuses as in this lesson's table. Compute unweighted validated rate, weighted rate, and state limits of both numbers.
+5. After a parser upgrade, log volume stays flat yet the privileged-Pod rule stops alerting. Describe positive, negative, missing-source, and schema tests to run.
+6. An alert fires accurately yet routes to a disbanded team. Which layer holds the gap? What evidence certifies remediation?
+7. A real incident has events in the log store yet generated no finding. How do you isolate whether the fault lies in logic, schema, suppression, time window, or scope?
+8. An ephemeral workload lacks log agents because it terminates before inventory scans. Propose supplementary signals and lifecycle-aware coverage metrics.
+9. Why can you never claim "100% ATT&CK coverage" from a heatmap alone? Describe a reporting format with scope and test evidence.
+10. Design a minimal assurance record to certify detection of "unapproved OIDC trust modification" in cloud production.
 
-**Tiêu chí của một câu trả lời tốt:** phải nối được **tài sản và rủi ro → threat scenario cụ thể → dữ liệu bắt buộc → detection logic → kiểm thử và phạm vi → bằng chứng → kết luận có giới hạn → remediation/retest**.
+**Criteria for strong answers:** trace **assets and risks → concrete threat scenarios → mandatory data → detection logic → tests and scope → evidence → scoped conclusions → remediation/retesting**.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- **MITRE ATT&CK** – hệ thống mô tả tactic, technique và hành vi tấn công; nên tham khảo đúng domain và phiên bản đang áp dụng, không dùng mapping như một chứng nhận coverage.
-- **NIST SP 800-137 – Information Security Continuous Monitoring (ISCM)** – phương pháp giám sát an ninh dựa trên yêu cầu và rủi ro.
-- **NIST SP 800-53** – các họ kiểm soát `AU` (Audit and Accountability), `SI` (System and Information Integrity), `CA` (Assessment, Authorization, and Monitoring), `IR` (Incident Response), `AC` (Access Control).
-- **NIST SP 800-61** và hướng dẫn xử lý sự cố của tổ chức – kết nối detection, triage, điều tra, phản ứng và cải tiến sau sự cố.
-- **Sigma detection rule specification** và tài liệu của nền tảng SIEM đang sử dụng – quản lý rule-as-code, trường dữ liệu, phiên bản và kiểm thử.
-- **Kubernetes Documentation – Auditing, RBAC, Pod Security Admission** – nguồn audit và ngữ nghĩa hành động/quyền; cần phân biệt Kubernetes Events với API audit logs.
-- **Tài liệu logging/IAM của AWS, Microsoft Azure và Google Cloud** – kiểm tra chính xác loại event, quyền truy vấn, retention, nghĩa của policy/trust và giới hạn dịch vụ.
+- **MITRE ATT&CK** – taxonomy of adversary tactics, techniques, and behaviors; reference the exact domain and version applied, never treating tags as coverage certification.
+- **NIST SP 800-137 – Information Security Continuous Monitoring (ISCM)** – requirements- and risk-driven continuous security monitoring methodology.
+- **NIST SP 800-53** – control families `AU` (Audit and Accountability), `SI` (System and Information Integrity), `CA` (Assessment, Authorization, and Monitoring), `IR` (Incident Response), `AC` (Access Control).
+- **NIST SP 800-61** and organizational incident handling guides – linking detection, triage, investigation, response, and post-incident improvement.
+- **Sigma detection rule specification** and vendor SIEM documentation – managing rule-as-code, fields, versions, and testing.
+- **Kubernetes Documentation – Auditing, RBAC, Pod Security Admission** – audit sources and action/privilege semantics; distinguish Kubernetes Events from API audit logs.
+- **AWS, Microsoft Azure, and Google Cloud logging/IAM documentation** – verify exact event types, query permissions, retention, policy/trust semantics, and service limits.
 
-**Độ phủ detection** là một **khẳng định có phạm vi và bằng chứng**, không phải phép đếm rules hoặc bản đồ kỹ thuật được tô màu. Năng lực security assurance mạnh khi tổ chức biết rõ những hành vi quan trọng đã được kiểm chứng khả năng phát hiện, những kịch bản còn điểm mù, mức rủi ro của chúng và kết quả kiểm thử sau mỗi lần khắc phục.
+**Detection coverage** is a **scoped, evidence-backed assertion**, not a rule tally or a colored technique map. Security assurance is strong when an organization knows exactly which critical behaviors have verified detection, which scenarios remain blind spots, their risk levels, and post-remediation test outcomes.

@@ -1,149 +1,149 @@
-# Tách management plane khỏi user traffic
+# Separating the Management Plane from User Traffic
 
-## 1. Mục tiêu của việc tách mạng quản trị
+## 1. Objective of Separating the Management Network
 
-Trong chương **Hardening thiết bị và dịch vụ mạng** thuộc module **SECURITY_NETWORK_SECURITY**, một yêu cầu nền tảng là tách lưu lượng quản trị thiết bị khỏi lưu lượng phục vụ người dùng. Đây là biện pháp giảm bề mặt tấn công đối với switch, router, firewall, wireless controller, thiết bị VPN, load balancer và các dịch vụ hạ tầng. Kiến thức này gắn với phân đoạn mạng, chính sách firewall, xác thực kết nối, IDS/IPS, giám sát xâm nhập, bảo vệ DNS, mạng không dây và kiến trúc mạng an toàn trong môi trường on-premises cũng như cloud.
+Within the **Network Device and Service Hardening** chapter of the **SECURITY_NETWORK_SECURITY** module, a foundational requirement is separating device management traffic from user-facing traffic. This reduces the attack surface for switches, routers, firewalls, wireless controllers, VPN appliances, load balancers, and infrastructure services. This topic connects directly to network segmentation, firewall policy, connection authentication, IDS/IPS, intrusion monitoring, DNS protection, wireless networks, and secure network architecture across both on-premises and cloud environments.
 
-**Management plane** là tập hợp giao diện, giao thức và dịch vụ dùng để cấu hình, giám sát, kiểm tra trạng thái, sao lưu và bảo trì hệ thống. Ví dụ: SSH, HTTPS quản trị, SNMPv3, NETCONF, RESTCONF, gNMI, API của controller, console, truy cập BMC/iLO/iDRAC và những kết nối tới hệ thống AAA, log, NTP hoặc backup.
+The **management plane** comprises the interfaces, protocols, and services used to configure, monitor, check status, back up, and maintain systems. Examples include SSH, administrative HTTPS, SNMPv3, NETCONF, RESTCONF, gNMI, controller APIs, consoles, BMC/iLO/iDRAC access, and connections to AAA, logging, NTP, or backup systems.
 
-**User traffic** là lưu lượng nghiệp vụ hoặc truy cập của người dùng đi qua thiết bị để đến ứng dụng, Internet, máy chủ và dịch vụ. Mục tiêu của việc tách là giới hạn ai, ở đâu và bằng giao thức nào được tiếp cận bề mặt quản trị, kể cả khi một máy người dùng hoặc phân đoạn mạng đã bị xâm nhập.
+**User traffic** is business or user-access traffic traversing devices toward applications, the Internet, servers, and services. Separation aims to limit who, from where, and over which protocols anyone can reach the management surface—even if a user workstation or network segment has been compromised.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt management plane, control plane và data/forwarding plane.
-2. So sánh quản trị **out-of-band (OOB)**, quản trị **in-band được phân đoạn** bằng VLAN/VRF, và quản trị chung với user traffic.
-3. Thiết kế các vùng tin cậy, địa chỉ, tuyến đường và chính sách least privilege cho luồng quản trị.
-4. Sử dụng bastion/jump host, VPN quản trị, MFA, AAA, PKI, role-based access control và nhật ký kiểm toán.
-5. Áp dụng hardening cho giao diện quản trị của switch, router, firewall, hệ thống Wi-Fi và workload cloud.
-6. Xây dựng quy trình chuyển đổi, kiểm thử được cả **luồng cho phép** và **luồng phải bị từ chối**, có kế hoạch phục hồi quyền truy cập khi gặp lỗi.
-7. Đọc log và bằng chứng mạng để phát hiện truy cập trái phép vào management plane.
+1. Distinguish the management plane, control plane, and data/forwarding plane.
+2. Compare **out-of-band (OOB)** management, **segmented in-band** management using VLANs/VRFs, and management mixed with user traffic.
+3. Design trust zones, addressing, routing paths, and least-privilege policies for management flows.
+4. Apply bastions/jump hosts, management VPNs, MFA, AAA, PKI, role-based access control, and audit logging.
+5. Harden management interfaces across switches, routers, firewalls, Wi-Fi systems, and cloud workloads.
+6. Build a migration workflow with testable **allowed flows** and **must-deny flows**, plus an access recovery plan for misconfigurations.
+7. Read logs and network evidence to detect unauthorized access to the management plane.
 
-**Điều cần nhớ:** tách bằng VLAN, VRF hoặc dây mạng riêng chỉ giải quyết một phần ranh giới. Biện pháp hoàn chỉnh cần cả định tuyến có kiểm soát, firewall/ACL, xác thực danh tính, giám sát, cấu hình an toàn và quy trình thay đổi.
+**Key point:** separating with VLANs, VRFs, or dedicated cabling addresses only part of the boundary. A complete control set requires controlled routing, firewalls/ACLs, identity authentication, monitoring, secure configuration, and change management.
 
-## 2. Ba plane trong thiết bị mạng
+## 2. Three Planes in a Network Device
 
-Một router hoặc switch thường được mô tả qua ba plane có vai trò khác nhau:
+A router or switch is typically described through three functional planes:
 
-| Plane | Nhiệm vụ | Ví dụ | Rủi ro nếu không kiểm soát |
+| Plane | Responsibility | Examples | Risk If Uncontrolled |
 |---|---|---|---|
-| **Data plane / forwarding plane** | Chuyển tiếp lưu lượng theo bảng chuyển tiếp và chính sách | Forward packet, chuyển frame, thực hiện NAT/ACL, truyền lưu lượng ứng dụng | Luồng của người dùng có thể chạm đến dịch vụ quản trị ngoài ý muốn |
-| **Control plane** | Hình thành và duy trì thông tin điều khiển của hệ thống mạng | Routing protocol như OSPF/BGP, ARP/ND, STP và một số heartbeat | Gói tin bất thường có thể ảnh hưởng CPU, routing adjacency hoặc tính ổn định mạng |
-| **Management plane** | Vận hành, cấu hình, giám sát và quản trị trạng thái | SSH/HTTPS/API, SNMP, telemetry, cấu hình thiết bị, AAA | Chiếm quyền quản trị, sửa ACL/routing, đọc cấu hình hoặc vô hiệu hóa giám sát |
+| **Data plane / forwarding plane** | Forwards traffic per forwarding tables and policy | Packet forwarding, frame switching, NAT/ACL execution, app traffic delivery | User flows might unexpectedly reach management services |
+| **Control plane** | Builds and maintains network control state | Routing protocols like OSPF/BGP, ARP/ND, STP, and certain heartbeats | Malformed packets can impact CPU, routing adjacencies, or network stability |
+| **Management plane** | Operates, configures, monitors, and administers state | SSH/HTTPS/API, SNMP, telemetry, device config, AAA | Management takeover, ACL/routing tampering, config theft, or disabled monitoring |
 
-Các plane là **khái niệm chức năng**, không nhất thiết là ba CPU hoặc ba phần cứng khác nhau. Một thiết bị có thể chuyển packet bằng ASIC nhưng xử lý SSH, BGP và log trên cùng bộ xử lý điều khiển. Bởi vậy, tách tuyến truy cập quản trị không loại bỏ nhu cầu **control-plane policing (CoPP/CPPr)**, giới hạn kết nối và bảo vệ CPU.
+These planes are **functional concepts**, not necessarily three separate CPUs or hardware units. A device may forward packets via ASICs while processing SSH, BGP, and logs on the same control CPU. Thus, separating management access paths does not remove the need for **control-plane policing (CoPP/CPPr)**, connection rate limits, and CPU protection.
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng / ứng dụng"] --> D["Data plane<br/>chuyển tiếp lưu lượng"]
-    P["Thiết bị định tuyến lân cận"] --> C["Control plane<br/>routing, adjacency"]
-    A["Quản trị viên / Automation"] --> M["Management plane<br/>SSH, HTTPS, API, SNMP"]
-    M -. "cấu hình và trạng thái" .-> D
-    C -. "thông tin định tuyến" .-> D
+    U["Users / Applications"] --> D["Data plane<br/>traffic forwarding"]
+    P["Neighboring routing devices"] --> C["Control plane<br/>routing, adjacency"]
+    A["Administrators / Automation"] --> M["Management plane<br/>SSH, HTTPS, API, SNMP"]
+    M -. "configuration and state" .-> D
+    C -. "routing information" .-> D
 ~~~
 
-Ví dụ: một người dùng truy cập website qua firewall là **user traffic**. Một quản trị viên dùng SSH để thay đổi rule firewall là **management traffic**. Hai luồng đi qua cùng một đường WAN không có nghĩa phải có cùng quyền truy cập hoặc cùng đường định tuyến đến địa chỉ quản trị firewall.
+Example: a user browsing a website through a firewall is **user traffic**. An administrator using SSH to modify a firewall rule is **management traffic**. Two flows sharing the same WAN link do not imply they should share access rights or routing paths to the firewall's management address.
 
-## 3. Vì sao phải tách management plane?
+## 3. Why Separate the Management Plane?
 
-### 3.1. Những đường tấn công thường xuất hiện
+### 3.1. Common Attack Paths
 
-- Máy trạm người dùng bị nhiễm mã độc, từ VLAN người dùng kết nối được đến trang quản trị switch, router hoặc firewall.
-- Dịch vụ Telnet, HTTP không mã hóa, SNMPv1/v2c hoặc API quản trị quá rộng bị lộ trên một interface có nhiều client.
-- Thiết bị quản trị sử dụng chung mật khẩu hoặc tài khoản quyền cao, khiến việc đánh cắp thông tin đăng nhập mở đường cho thay đổi cấu hình.
-- Truy cập quản trị qua Internet hoặc VPN dùng chung với người dùng thông thường, không có danh sách nguồn cho phép.
-- Mạng Wi-Fi khách hoặc IoT định tuyến được vào subnet chứa thiết bị quản trị.
-- Một ACL chỉ lọc IPv4, bỏ quên IPv6; hoặc chỉ bảo vệ interface quản trị thứ nhất, còn SVI/loopback khác vẫn tiếp nhận dịch vụ.
-- Đường định tuyến giữa các VRF bị **route leak** ngoài thiết kế, NAT/firewall policy quá rộng hoặc dynamic routing quảng bá nhầm mạng quản trị.
-- Trong cloud, security group hoặc public IP làm endpoint API quản trị của thiết bị ảo có thể truy cập từ bên ngoài.
+- A compromised user workstation on a user VLAN connects directly to switch, router, or firewall admin pages.
+- Telnet, unencrypted HTTP, SNMPv1/v2c, or overly broad management APIs are exposed on interfaces serving many clients.
+- Network devices share passwords or high-privilege accounts, allowing credential theft to enable widespread configuration changes.
+- Management access occurs over the Internet or a general-purpose user VPN without source allowlists.
+- Guest Wi-Fi or IoT networks can route to subnets hosting device management interfaces.
+- An ACL filters only IPv4 while overlooking IPv6; or protects only the primary management interface while another SVI/loopback still accepts admin services.
+- Routing between VRFs suffers an unintended **route leak**, overly broad NAT/firewall policy, or dynamic routing mistakenly advertising management subnets.
+- In the cloud, security groups or public IPs expose virtual appliance management APIs externally.
 
-Mối đe dọa không dừng ở việc đăng nhập được. Chỉ cần truy cập tới bề mặt quản trị, kẻ tấn công đã có thể thử thông tin xác thực, dò phiên bản dịch vụ, tạo nhiều kết nối làm cạn tài nguyên hoặc tìm lỗi cấu hình. Nếu quản trị viên dùng máy trạm hằng ngày để truy cập trực tiếp thiết bị trọng yếu, trình duyệt, email và phần mềm trên máy đó còn mở thêm đường dẫn tới thông tin đặc quyền.
+The threat extends beyond successful login. Merely reaching the management surface allows an attacker to test credentials, fingerprint service versions, exhaust connection resources, or probe for misconfigurations. If administrators use daily-driver workstations to connect directly to critical gear, browsers, email, and local software on those machines introduce extra pathways to privileged credentials.
 
-### 3.2. Các mục tiêu có thể kiểm chứng
+### 3.2. Verifiable Objectives
 
-Một thiết kế phân tách tốt cần trả lời được:
+A well-separated design must answer:
 
-1. **Ai được quản trị?** Danh tính cá nhân, vai trò, phê duyệt, thiết bị nguồn và phương thức MFA.
-2. **Quản trị từ đâu?** VPN quản trị hoặc jump host được bảo vệ; không phải toàn bộ office LAN.
-3. **Tới thiết bị nào?** Tập địa chỉ management/IP thiết bị và mức quyền tương ứng.
-4. **Bằng dịch vụ nào?** Chỉ SSH, HTTPS/API, SNMPv3 hoặc công cụ quản trị thực sự cần.
-5. **Đường đi nào?** OOB, management VLAN, VRF, firewall và đường trả lời đã được xác định.
-6. **Kiểm toán thế nào?** AAA command accounting, log, SIEM, session recording nếu phù hợp.
-7. **Khôi phục quyền truy cập ra sao?** Console/OOB, tài khoản khẩn cấp có bảo vệ và rollback có phê duyệt.
+1. **Who may administer?** Individual identities, roles, approvals, source devices, and MFA methods.
+2. **From where?** Management VPN or hardened jump host; not the entire office LAN.
+3. **To which devices?** Specific management IP ranges and corresponding privilege tiers.
+4. **Over which services?** Only SSH, HTTPS/API, SNMPv3, or genuinely needed management tools.
+5. **Along which path?** Defined OOB, management VLAN, VRF, firewalls, and return paths.
+6. **How is it audited?** AAA command accounting, logs, SIEM, and session recording where appropriate.
+7. **How is access recovered?** Console/OOB, protected emergency accounts, and approved rollbacks.
 
-Chỉ số hiệu quả không phải “đã tạo VLAN 90” mà là **người dùng không có quyền không thể chạm tới service quản trị**, trong khi quản trị viên hợp lệ vẫn vào được qua đường được kiểm soát và có nhật ký.
+The measure of effectiveness is not “created VLAN 90”, but that **unauthorized users cannot touch management services**, while legitimate administrators connect through controlled, logged paths.
 
-## 4. Các kiến trúc phân tách và mức bảo đảm
+## 4. Separation Architectures and Assurance Levels
 
-### 4.1. Quản trị out-of-band (OOB)
+### 4.1. Out-of-Band (OOB) Management
 
-**OOB management** sử dụng đường kết nối quản trị tách khỏi đường truyền lưu lượng sản xuất, thường qua cổng management riêng của thiết bị, OOB switch, console server và một đường kết nối từ xa riêng nếu cần.
+**OOB management** uses administrative connectivity separated from production traffic paths, typically via dedicated management ports, OOB switches, console servers, and an isolated remote access link if required.
 
 ~~~mermaid
 flowchart LR
     ADMIN["Admin VPN + MFA"] --> BASTION["Bastion / PAM"]
-    BASTION --> OOBFW["Firewall quản trị"]
-    OOBFW --> OOBSW["OOB switch riêng"]
+    BASTION --> OOBFW["Management Firewall"]
+    OOBFW --> OOBSW["Dedicated OOB switch"]
     OOBSW --> MG1["mgmt0: Router"]
     OOBSW --> MG2["mgmt0: Firewall"]
     OOBSW --> MG3["Console server"]
     USERS["User VLAN"] --> PROD["Production switch / router"]
-    PROD --> APPS["Ứng dụng / Internet"]
+    PROD --> APPS["Applications / Internet"]
 ~~~
 
-**Ưu điểm:** có thể quản lý thiết bị ngay cả khi forwarding/routing sản xuất gặp sự cố; giảm phụ thuộc vào user VLAN và production route. **Giới hạn:** OOB vẫn là một mạng cần firewall, AAA, logging và cập nhật bảo mật. Nếu OOB và production dùng chung đường uplink, nguồn điện, firewall hoặc đường WAN, cần ghi rõ phụ thuộc còn lại. “Có cổng mgmt0” không mặc nhiên chứng minh OOB đã độc lập.
+**Pros:** devices remain manageable even when production forwarding/routing fails; reduces reliance on user VLANs and production routes. **Limits:** OOB is still a network requiring firewalls, AAA, logging, and security updates. If OOB and production share uplinks, power, firewalls, or WAN links, document those remaining dependencies. “Having an mgmt0 port” does not automatically prove OOB independence.
 
-**Phù hợp:** thiết bị lõi, edge firewall, core router, switch quan trọng, hạ tầng hypervisor và các nơi có yêu cầu phục hồi khi mạng sản xuất gặp lỗi.
+**Best suited for:** core infrastructure, edge firewalls, core routers, critical switches, hypervisors, and environments requiring recovery during production network outages.
 
-### 4.2. In-band management qua VLAN riêng
+### 4.2. In-Band Management via Dedicated VLAN
 
-**Management VLAN** dùng một VLAN quản trị tách broadcast domain khỏi các VLAN người dùng trên cùng hạ tầng switch. Có thể đặt địa chỉ quản trị trên SVI hoặc interface logic nếu thiết bị hỗ trợ.
+A **Management VLAN** separates broadcast domains from user VLANs on the same switching infrastructure. Management addresses can be placed on an SVI or logical interface if supported by the device.
 
-**Ưu điểm:** triển khai thuận tiện và ít thêm thiết bị. **Giới hạn:** nếu cùng router/L3 switch vẫn định tuyến tự do giữa hai subnet thì người dùng vẫn chạm được management IP. Việc tách VLAN **không phải chính sách kiểm soát L3**. Cần ACL/firewall và khóa trunk/port đúng thiết kế.
+**Pros:** convenient deployment with minimal extra hardware. **Limits:** if a router or L3 switch freely routes between the two subnets, users can still reach the management IP. VLAN separation **is not an L3 control policy**. Proper ACLs/firewalls and trunk/port lockdown are still needed.
 
-**Phù hợp:** mạng nhỏ, lab, access layer hoặc hệ thống chưa có cổng management chuyên dụng. Tránh xem VLAN là ranh giới bảo mật duy nhất.
+**Best suited for:** small networks, labs, access layers, or systems without dedicated management ports. Never treat a VLAN as the sole security boundary.
 
-### 4.3. Management VRF / routing instance riêng
+### 4.3. Dedicated Management VRF / Routing Instance
 
-**VRF (Virtual Routing and Forwarding)** tạo bảng định tuyến tách biệt trên thiết bị. Management interface thuộc VRF quản trị sẽ dùng route của VRF này khi xử lý traffic tương ứng, nếu hệ điều hành thiết bị thực sự hỗ trợ service binding theo VRF.
+**VRF (Virtual Routing and Forwarding)** creates an isolated routing table on the device. A management interface placed in the management VRF uses that VRF's routes when handling matching traffic, provided the device OS genuinely supports VRF-aware service binding.
 
-**Ưu điểm:** giảm nguy cơ route người dùng trực tiếp dẫn vào subnet quản trị; cho phép quản lý mạng in-band phức tạp hơn. **Giới hạn:** VRF dùng chung thiết bị vật lý và thường chung control/management CPU. Sai sót ở route leaking, firewall policy, tunnel, NAT hoặc service bind vẫn có thể mở đường từ user network.
+**Pros:** reduces risk of user routes leading directly into management subnets; enables cleaner complex in-band architectures. **Limits:** VRFs share physical hardware and usually share control/management CPUs. Errors in route leaking, firewall policies, tunnels, NAT, or service bindings can still open paths from user networks.
 
-Khi triển khai VRF phải kiểm tra cả:
+When deploying VRFs, verify all of the following:
 
-- Interface quản trị thực sự nằm trong VRF nào.
-- Default route của management VRF dẫn đi đâu.
-- Dịch vụ SSH/HTTPS/SNMP/API lắng nghe ở interface nào và có hỗ trợ chọn VRF hay không.
-- DNS, NTP, syslog, AAA, backup và automation dùng **source interface/VRF** nào.
-- Có route leaking nào giữa \`MGMT\` và \`PROD\`, và rule nào cho phép đường đi qua firewall.
-- Đường trả lời từ dịch vụ chung hoặc jump host có tuyến ngược hợp lệ hay không.
+- Which VRF the management interface actually belongs to.
+- Where the management VRF's default route points.
+- Which interfaces SSH/HTTPS/SNMP/API listen on and whether VRF selection is supported.
+- Which **source interface/VRF** DNS, NTP, syslog, AAA, backup, and automation use.
+- Whether any route leaking exists between `MGMT` and `PROD`, and which firewall rules allow traversal.
+- Whether return traffic from shared services or jump hosts has valid reverse routes.
 
-### 4.4. So sánh ba lựa chọn
+### 4.4. Comparing the Three Options
 
-| Tiêu chí | OOB độc lập | VLAN quản trị | Management VRF |
+| Criterion | Independent OOB | Management VLAN | Management VRF |
 |---|---|---|---|
-| Cách tách chính | Cáp/cổng/hạ tầng quản trị riêng | Broadcast domain riêng | Bảng định tuyến/đường đi L3 riêng |
-| Khả năng thao tác khi production routing lỗi | Thường tốt nếu phụ thuộc thật sự độc lập | Thường thấp nếu dùng production path | Phụ thuộc hạ tầng vật lý và routing |
-| Nguy cơ cấu hình sai | OOB uplink, ACL, AAA, hạ tầng chung | Trunk, ACL inter-VLAN, SVI | Route leak, service binding, NAT, return path |
-| Chi phí vận hành | Cao hơn do thêm thiết bị/đường kết nối | Thấp hơn | Trung bình, cần năng lực vận hành L3 |
-| Nên bổ sung | Bastion, MFA, ACL, logs, console | Firewall/ACL L3, bastion, log | Firewall tại ranh giới VRF, bastion, log |
+| Primary isolation | Separate cabling/ports/management infrastructure | Separate broadcast domain | Separate L3 routing table/path |
+| Operability when production routing fails | Usually high if dependencies are truly independent | Usually low if sharing production paths | Depends on physical hardware and routing |
+| Misconfiguration risks | Shared OOB uplink, ACL, AAA, shared infra | Trunks, inter-VLAN ACLs, SVIs | Route leaks, service binding, NAT, return paths |
+| Operational cost | Higher due to extra gear/links | Lower | Medium, requires L3 operational skill |
+| Recommended additions | Bastion, MFA, ACLs, logs, console | L3 firewall/ACL, bastion, logs | Firewall at VRF boundary, bastion, logs |
 
-Có thể **kết hợp**: dùng OOB cho hạ tầng trọng yếu; dùng VRF và VLAN quản trị cho thiết bị access. Chọn thiết kế theo mức độ quan trọng, khả năng cô lập khi lỗi và các ràng buộc sẵn có.
+These can be **combined**: use OOB for critical infrastructure, and management VRFs/VLANs for access devices. Select designs based on criticality, fault isolation requirements, and existing constraints.
 
-## 5. Mô hình lab: user VLAN, bastion và management VRF
+## 5. Lab Model: User VLAN, Bastion, and Management VRF
 
-Mọi địa chỉ sau đây là **địa chỉ riêng trong lab**, không phải cấu hình của một tổ chức thực.
+All addresses below are **private lab addresses**, not a real organization's configuration.
 
-| Vùng | Subnet/địa chỉ | Vai trò |
+| Zone | Subnet/Address | Role |
 |---|---|---|
-| USER | \`10.20.10.0/24\` | Máy trạm và lưu lượng nghiệp vụ |
-| ADMIN-VPN | \`10.20.50.0/24\` | Phiên VPN quản trị đã xác thực |
-| ADMIN-SERVICES | \`10.20.91.0/24\` | Bastion \`10.20.91.10\` |
-| MANAGEMENT | \`10.20.90.0/24\` | Management VRF \`MGMT\` |
-| MGMT-SERVICES | \`10.20.92.0/24\` | AAA, log, NTP, DNS, monitoring |
-| MANAGEMENT gateway | \`10.20.90.1\` | Firewall/gateway của vùng quản trị |
-| Switch management | \`10.20.90.11\` | SSH/HTTPS quản trị switch |
-| Router management | \`10.20.90.21\` | SSH/telemetry quản trị router |
-| Wi-Fi controller management | \`10.20.90.31\` | HTTPS/API controller |
+| USER | `10.20.10.0/24` | Workstations and business traffic |
+| ADMIN-VPN | `10.20.50.0/24` | Authenticated management VPN sessions |
+| ADMIN-SERVICES | `10.20.91.0/24` | Bastion `10.20.91.10` |
+| MANAGEMENT | `10.20.90.0/24` | Management VRF `MGMT` |
+| MGMT-SERVICES | `10.20.92.0/24` | AAA, logs, NTP, DNS, monitoring |
+| MANAGEMENT gateway | `10.20.90.1` | Management zone firewall/gateway |
+| Switch management | `10.20.90.11` | Switch SSH/HTTPS management |
+| Router management | `10.20.90.21` | Router SSH/telemetry management |
+| Wi-Fi controller management | `10.20.90.31` | Controller HTTPS/API |
 
 ~~~mermaid
 flowchart LR
@@ -155,171 +155,171 @@ flowchart LR
     G --> SW["Switch mgmt<br/>.11"]
     G --> RT["Router mgmt<br/>.21"]
     G --> WC["WLAN controller<br/>.31"]
-    U --> APP["Ứng dụng người dùng"]
+    U --> APP["User applications"]
 ~~~
 
-Các kết nối trong sơ đồ thể hiện **khả năng kết nối vật lý/logic**, không đồng nghĩa tất cả luồng được phép. Firewall phải áp dụng chính sách cụ thể trước khi lưu lượng qua ranh giới. Bastion là điểm truy cập được cấp quyền từ VPN quản trị, không phải một proxy mặc định mở cho toàn mạng.
+Links in the diagram represent **physical/logical reachability potential**, not that all flows are permitted. The firewall must enforce explicit policies before traffic crosses boundaries. The bastion is an authorized entry point from the management VPN, not an open proxy for the whole network.
 
-Thiết kế này mô phỏng **in-band management có phân vùng**, vì các subnet có thể vẫn dùng chung switch và đường uplink. Nếu yêu cầu tiếp cận thiết bị lúc production bị lỗi, cần thêm OOB switch, console server và đường remote access độc lập.
+This design models **partitioned in-band management**, because subnets may still share switches and uplinks. If access is required during production outages, add OOB switches, console servers, and an independent remote access link.
 
-### 5.1. Bảng vùng tin cậy
+### 5.1. Trust Zone Table
 
-| Vùng | Độ tin cậy và quyền | Điều không được mặc định |
+| Zone | Trust Level and Privileges | What Must Not Be Assumed |
 |---|---|---|
-| USER | Chỉ truy cập dịch vụ nghiệp vụ đã phê duyệt | Không được vào management SSH, HTTPS, SNMP, API |
-| Guest Wi-Fi / IoT | Giới hạn Internet hoặc ứng dụng chuyên biệt | Không được định tuyến vào management network |
-| ADMIN-VPN | Chỉ phiên có danh tính, MFA và chính sách thiết bị phù hợp | Không có quyền trực tiếp tới mọi địa chỉ quản trị |
-| Bastion | Điểm truy cập quản trị có ghi log và phân quyền | Không tự động cho phép mọi port/mọi thiết bị |
-| MANAGEMENT | Địa chỉ và dịch vụ quản trị của network device | Không là transit network cho user traffic |
-| MGMT-SERVICES | AAA, DNS, NTP, syslog, monitoring, backup | Không tự động có quyền đăng nhập đặc quyền vào thiết bị |
+| USER | Access only approved business services | Must not reach management SSH, HTTPS, SNMP, or APIs |
+| Guest Wi-Fi / IoT | Restricted to Internet or dedicated apps | Must not route into the management network |
+| ADMIN-VPN | Only sessions with identity, MFA, and compliant device posture | Does not automatically grant direct access to all management IPs |
+| Bastion | Audited and role-restricted management entry point | Does not automatically permit all ports/devices |
+| MANAGEMENT | Management addresses and services of network devices | Not a transit network for user traffic |
+| MGMT-SERVICES | AAA, DNS, NTP, syslog, monitoring, backup | Does not automatically hold privileged login rights on devices |
 
-Trong mạng lớn, nên chia **management zone theo mức độ quan trọng**: firewall/core, switch access, Wi-Fi, virtualization, BMC, cloud control. Việc gom toàn bộ management interface vào một subnet duy nhất có thể khiến rủi ro lan ngang quá rộng.
+In large networks, divide **management zones by criticality**: firewall/core, access switches, Wi-Fi, virtualization, BMC, cloud control. Lumping every management interface into one flat subnet can create an overly wide lateral-movement radius.
 
-## 6. Ma trận truy cập tối thiểu
+## 6. Least-Privilege Access Matrix
 
-**Default deny** giữa USER và MANAGEMENT; chỉ tạo quy tắc rõ nguồn, đích, giao thức, chiều và mục đích. Bảng dưới đây là **ví dụ học tập**; cổng thực tế phụ thuộc sản phẩm và cấu hình dịch vụ.
+Enforce **default deny** between USER and MANAGEMENT; create rules specifying exact source, destination, protocol, direction, and purpose. The table below is an **educational example**; actual ports depend on products and service configurations.
 
-| Nguồn | Đích | Giao thức/cổng | Quyết định | Lý do |
+| Source | Destination | Protocol/Port | Decision | Rationale |
 |---|---|---|---|---|
-| USER \`10.20.10.0/24\` | MGMT \`10.20.90.0/24\` | Mọi dịch vụ | **DENY** | Người dùng không quản trị thiết bị |
-| Guest/IoT | MGMT | Mọi dịch vụ | **DENY** | Không có quan hệ tin cậy |
-| ADMIN-VPN người được duyệt | Bastion \`10.20.91.10\` | HTTPS/TCP 443 hoặc giao thức quản trị bastion được phê duyệt | **ALLOW có MFA** | Truy cập có danh tính |
-| Bastion \`10.20.91.10/32\` | Các IP MGMT cụ thể | SSH/TCP 22 | **ALLOW có điều kiện** | CLI quản trị qua điểm kiểm soát |
-| Bastion \`10.20.91.10/32\` | Thiết bị cần Web UI | HTTPS/TCP 443 | **ALLOW có điều kiện** | Chỉ thiết bị có Web UI cần thiết |
-| Monitoring \`10.20.92.10/32\` | Thiết bị MGMT | SNMPv3/UDP 161 | **ALLOW giới hạn** | Giám sát, phân quyền đọc phù hợp |
-| Thiết bị MGMT | AAA \`10.20.92.11/32\` | TACACS+/TCP 49 nếu sử dụng | **ALLOW** | Xác thực/ủy quyền/ghi nhận lệnh |
-| Thiết bị MGMT | Syslog \`10.20.92.12/32\` | Syslog over TLS/TCP 6514 nếu hỗ trợ | **ALLOW** | Lưu log có bảo vệ truyền tải |
-| Thiết bị MGMT | NTP \`10.20.92.13/32\` | NTP/UDP 123 | **ALLOW** | Đồng bộ thời gian cho audit |
-| Thiết bị MGMT | DNS \`10.20.92.15/32\` | DNS/UDP,TCP 53 nếu cần | **ALLOW** | Phân giải đích nội bộ/được duyệt |
-| Backup \`10.20.92.14/32\` | IP MGMT được quản lý | SSH hoặc API chuyên dụng | **ALLOW theo tài khoản dịch vụ** | Sao lưu cấu hình có kiểm toán |
-| MGMT | Internet trực tiếp | Mọi dịch vụ | **DENY mặc định** | Cập nhật cần qua proxy/repository phê duyệt |
+| USER `10.20.10.0/24` | MGMT `10.20.90.0/24` | Any service | **DENY** | Users do not administer devices |
+| Guest/IoT | MGMT | Any service | **DENY** | No trust relationship |
+| Approved ADMIN-VPN users | Bastion `10.20.91.10` | HTTPS/TCP 443 or approved bastion admin protocol | **ALLOW with MFA** | Identity-verified access |
+| Bastion `10.20.91.10/32` | Specific MGMT IPs | SSH/TCP 22 | **Conditional ALLOW** | CLI management via control point |
+| Bastion `10.20.91.10/32` | Devices needing Web UI | HTTPS/TCP 443 | **Conditional ALLOW** | Only devices requiring Web UI |
+| Monitoring `10.20.92.10/32` | MGMT devices | SNMPv3/UDP 161 | **Restricted ALLOW** | Monitoring with read-scoped privileges |
+| MGMT devices | AAA `10.20.92.11/32` | TACACS+/TCP 49 if used | **ALLOW** | Authentication/authorization/command accounting |
+| MGMT devices | Syslog `10.20.92.12/32` | Syslog over TLS/TCP 6514 if supported | **ALLOW** | Transport-protected log shipping |
+| MGMT devices | NTP `10.20.92.13/32` | NTP/UDP 123 | **ALLOW** | Time sync for auditing |
+| MGMT devices | DNS `10.20.92.15/32` | DNS/UDP,TCP 53 if needed | **ALLOW** | Resolve internal/approved targets |
+| Backup `10.20.92.14/32` | Managed MGMT IPs | SSH or dedicated API | **ALLOW per service account** | Audited configuration backups |
+| MGMT | Direct Internet | Any service | **Default DENY** | Updates should use approved proxy/repository |
 
-**Chiều kết nối quan trọng:** SNMP polling thường đi từ monitoring đến thiết bị, trong khi syslog thường được thiết bị đẩy tới collector. SNMP traps có thể cần chiều khác (UDP 162); gNMI/streaming telemetry có thể cần phiên thiết bị hoặc collector chủ động tùy hệ thống. Chỉ mở giao thức thực sự triển khai.
+**Connection direction matters:** SNMP polling usually originates from monitoring to devices, whereas syslog is typically pushed from devices to collectors. SNMP traps may require the reverse direction (UDP 162); gNMI/streaming telemetry can be device-initiated or collector-initiated depending on the system. Only open protocols actually deployed.
 
-Các phiên phản hồi thuộc kết nối hợp lệ có thể được firewall stateful cho phép qua \`ESTABLISHED,RELATED\`; firewall stateless cần rule chiều về chính xác. Việc chặn traffic người dùng đến MGMT không thay thế quyền admin RBAC sau khi truy cập thành công.
+Reply packets for valid sessions are normally permitted by stateful firewalls via `ESTABLISHED,RELATED`; stateless firewalls require explicit return-path rules. Blocking user traffic to MGMT does not replace admin RBAC once access is established.
 
-## 7. Bảo vệ đường truy cập quản trị
+## 7. Protecting Management Access Paths
 
-### 7.1. VPN quản trị và jump host
+### 7.1. Management VPN and Jump Host
 
-Một luồng đăng nhập lý tưởng có thể là:
+An ideal login flow might look like:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Admin
     participant I as VPN / IdP
     participant B as Bastion / PAM
-    participant F as Firewall MGMT
+    participant F as MGMT Firewall
     participant D as Network Device
     participant L as AAA / Audit
-    A->>I: Xác thực + MFA
-    I-->>A: Phiên VPN quản trị theo chính sách
-    A->>B: Truy cập bastion bằng danh tính cá nhân
-    B->>L: Kiểm tra vai trò và ghi audit
-    B->>F: SSH/HTTPS tới thiết bị được phép
-    F->>D: Chỉ chuyển qua rule allow cụ thể
-    D->>L: Xác thực, ủy quyền, accounting
-    D-->>A: Kết quả phiên qua bastion
+    A->>I: Authenticate + MFA
+    I-->>A: Policy-compliant admin VPN session
+    A->>B: Access bastion with personal identity
+    B->>L: Check role and record audit
+    B->>F: SSH/HTTPS to permitted device
+    F->>D: Forward only on specific allow rule
+    D->>L: Authentication, authorization, accounting
+    D-->>A: Session output via bastion
 ~~~
 
-Các kiểm soát cần có:
+Required controls:
 
-- Quản trị viên sử dụng **tài khoản cá nhân**, MFA tại VPN/bastion, quy trình cấp và thu hồi quyền.
-- Bastion được harden, cập nhật, giám sát; chỉ những thiết bị và giao thức cần thiết được phép đi tiếp.
-- Quyền thao tác được cấp theo vai trò và thời hạn; ưu tiên tài khoản ít đặc quyền cho giám sát, backup, automation.
-- Nếu dùng privileged access management (PAM), cân nhắc cấp quyền just-in-time, quản lý khóa và ghi nhận phiên theo quy định dữ liệu.
-- Mã hóa phiên SSH/TLS; kiểm chứng host key và chứng chỉ CA. Tránh bỏ kiểm tra host key hoặc TLS trong thao tác thường ngày.
-- Có quy trình khẩn cấp khi VPN, IdP hoặc bastion lỗi: console/OOB và tài khoản **break-glass** được lưu giữ, giám sát và kiểm soát độc lập.
+- Administrators use **individual accounts**, MFA at VPN/bastion, and formal provisioning/revocation workflows.
+- The bastion is hardened, patched, and monitored; only necessary targets and protocols are allowed onward.
+- Operational privileges are granted by role and time window; prefer least-privilege service accounts for monitoring, backups, and automation.
+- If using privileged access management (PAM), consider just-in-time elevation, key management, and session recording per data policies.
+- Encrypt SSH/TLS sessions; verify host keys and CA certificates. Avoid bypassing host-key or TLS checks in daily operations.
+- Maintain emergency procedures when VPN, IdP, or bastion fails: console/OOB and **break-glass** accounts stored, monitored, and controlled independently.
 
-MFA ở bastion là bước tăng bảo vệ nhưng **không tự cấp quyền mọi thiết bị**. Thiết bị đích vẫn phải xác thực và ủy quyền lệnh qua AAA hoặc cơ chế tương đương.
+MFA at the bastion adds protection but **does not automatically authorize every downstream device**. Target devices must still authenticate and authorize commands via AAA or equivalent mechanisms.
 
-### 7.2. AAA, RBAC và logging
+### 7.2. AAA, RBAC, and Logging
 
-- **Authentication:** xác thực danh tính qua TACACS+, RADIUS, SSH key, certificate hoặc phương thức thiết bị hỗ trợ.
-- **Authorization:** quy định người dùng được đọc cấu hình, chỉnh interface, thay firewall policy hay chỉ xem telemetry.
-- **Accounting:** ghi thời điểm, kết quả đăng nhập, lệnh/thay đổi đã thực hiện, danh tính và địa chỉ nguồn.
+- **Authentication:** verify identity via TACACS+, RADIUS, SSH keys, certificates, or device-supported methods.
+- **Authorization:** define which users may read configs, edit interfaces, alter firewall policies, or only view telemetry.
+- **Accounting:** log timestamps, login outcomes, executed commands/changes, identities, and source addresses.
 
-TACACS+ thường được dùng cho quản trị thiết bị khi cần tách quyền lệnh và accounting; RADIUS phổ biến trong network access và cũng có thể hỗ trợ quản trị tùy khả năng của nhà cung cấp. Chọn giải pháp có **mã hóa kết nối phù hợp, cấu hình bí mật mạnh, phân quyền và log**, tránh suy đoán mọi vendor thực thi cùng một bộ chức năng.
+TACACS+ is commonly used for device management when granular command authorization and accounting are needed; RADIUS is widespread for network access and can also support device administration depending on vendor capabilities. Choose solutions with **appropriate transport encryption, strong shared secrets, role separation, and logging**, rather than assuming every vendor implements the same feature set.
 
-Khi AAA không truy cập được, thiết bị có thể cần tài khoản local khẩn cấp. Tài khoản đó phải có thông tin xác thực mạnh, quyền và điều kiện sử dụng được quy định, lưu trong vault, kiểm tra định kỳ và ghi nhận sau sự kiện. Không dùng một tài khoản admin chia sẻ vĩnh viễn cho mọi kỹ thuật viên.
+When AAA is unreachable, devices may need an emergency local account. That account must have strong credentials, defined privileges and usage conditions, vault storage, periodic verification, and post-use review. Never use one permanent shared admin account for all technicians.
 
-## 8. Hardening dịch vụ và giao diện quản trị
+## 8. Hardening Management Services and Interfaces
 
-### 8.1. Những dịch vụ nên ưu tiên kiểm soát
+### 8.1. Priority Services to Control
 
-| Dịch vụ | Cấu hình khuyến nghị | Điều cần xác minh |
+| Service | Recommended Configuration | What to Verify |
 |---|---|---|
-| SSH | Bật phiên bản an toàn, key/cipher hiện đại do sản phẩm hỗ trợ, timeout và giới hạn thử đăng nhập | Chỉ nghe trên management interface/VRF, ACL chỉ cho bastion |
-| HTTPS / Web UI | Tắt HTTP plaintext, dùng TLS/certificate hợp lệ, RBAC và timeout | Không còn Web UI mở ở user-facing IP |
-| SNMP | Ưu tiên SNMPv3 với authentication + privacy, hạn chế view và nguồn polling | Không còn community mặc định/v1/v2c khi không có ngoại lệ |
-| NETCONF / RESTCONF / gNMI | Chỉ bật khi cần; dùng SSH/TLS và danh tính máy rõ ràng | API không bị public hoặc mở cho mạng người dùng |
-| Telnet / HTTP cũ | Tắt nếu không có yêu cầu ngoại lệ có phê duyệt | Probe từ user VLAN và admin subnet đều không thấy service cũ |
-| Console / BMC | Đặt trên OOB hoặc vùng quản trị có ACL riêng, quyền cao được kiểm toán | Không lộ iLO/iDRAC/console server qua Internet |
-| Syslog / telemetry | Chọn nguồn mgmt nếu thiết bị hỗ trợ, chuyển tới collector được duyệt | Có timestamp đúng, log đăng nhập và cấu hình |
-| Backup / firmware management | Tài khoản dịch vụ giới hạn, kho bảo vệ, integrity và lịch bảo trì | Không cần cấp Internet trực tiếp cho mọi thiết bị |
+| SSH | Enable secure version, vendor-supported modern keys/ciphers, timeouts, and retry limits | Listens only on management interface/VRF; ACL permits bastion only |
+| HTTPS / Web UI | Disable plaintext HTTP, enforce valid TLS/certificates, RBAC, and timeouts | No Web UI exposed on user-facing IPs |
+| SNMP | Prefer SNMPv3 with authentication + privacy, restrict views and polling sources | No default/v1/v2c communities outside approved exceptions |
+| NETCONF / RESTCONF / gNMI | Enable only when needed; use SSH/TLS and clear machine identities | APIs not public or open to user networks |
+| Legacy Telnet / HTTP | Disable unless an approved exception requires it | Probes from user VLAN and admin subnet detect no legacy services |
+| Console / BMC | Place on OOB or dedicated ACL-protected admin zone; audit high privileges | iLO/iDRAC/console servers not exposed to the Internet |
+| Syslog / telemetry | Bind management source if supported; ship to approved collectors | Accurate timestamps; login and config logs present |
+| Backup / firmware management | Scoped service accounts, protected repositories, integrity checks, maintenance windows | Avoid granting direct Internet access to every device |
 
-Cần kiểm tra **mọi giao diện lắng nghe** của thiết bị. Một số sản phẩm cho phép SSH/HTTPS trên nhiều SVI, loopback hoặc interface data-plane dù đã có mgmt0. Giới hạn dịch vụ ở interface quản trị nếu được hỗ trợ; nếu không, áp dụng ACL lọc **đến control/management CPU của thiết bị** trên các interface liên quan, đồng thời lọc tại firewall.
+Inspect **all listening interfaces** on the device. Some products expose SSH/HTTPS on multiple SVIs, loopbacks, or data-plane interfaces even when `mgmt0` exists. Bind services to the management interface where supported; otherwise, apply ACLs filtering traffic **destined to the device's control/management CPU** on relevant interfaces alongside perimeter firewalls.
 
-### 8.2. IPv6 là một phần của chính sách
+### 8.2. IPv6 Is Part of the Policy
 
-Nếu thiết bị bật IPv6, phải kiểm tra:
+If IPv6 is enabled on the device, inspect:
 
-- Địa chỉ IPv6 link-local và global trên interface management lẫn production.
-- Dịch vụ quản trị có nghe trên \`::\` (mọi địa chỉ IPv6) hay không.
-- Chính sách firewall/ACL IPv6 và route/VRF IPv6 có tương đương với IPv4 không.
-- IPv6 neighbor discovery, router advertisement và các đường quản trị nội bộ có bị mở ngoài ý muốn không.
+- IPv6 link-local and global addresses on both management and production interfaces.
+- Whether management services listen on `::` (all IPv6 addresses).
+- Whether IPv6 firewall/ACL policies and IPv6 routes/VRFs match IPv4 controls.
+- Whether IPv6 neighbor discovery, router advertisements, and internal management paths are unintentionally exposed.
 
-Một thiết bị được chặn SSH bằng ACL IPv4 nhưng vẫn cho phép SSH qua IPv6 là **chưa hoàn tất phân tách**. Không tắt IPv6 máy móc nếu tổ chức có dùng; hãy cấu hình bảo mật tương ứng.
+A device blocking SSH via an IPv4 ACL while still accepting SSH over IPv6 has **incomplete separation**. Do not mechanically disable IPv6 if the organization uses it; configure equivalent security controls instead.
 
-### 8.3. Ngăn truy cập quản trị từ chính data-plane interface
+### 8.3. Preventing Management Access from Data-Plane Interfaces
 
-Có ba lớp kiểm soát nên kết hợp:
+Combine three control layers:
 
-1. **Service binding:** dịch vụ quản trị chỉ bind management interface/VRF nếu hệ điều hành hỗ trợ.
-2. **Network admission:** firewall hoặc ACL chỉ cho địa chỉ bastion/monitoring đến đúng port đích.
-3. **Identity and authorization:** AAA/RBAC giới hạn từng thao tác sau khi kết nối.
+1. **Service binding:** bind management services exclusively to the management interface/VRF if the OS supports it.
+2. **Network admission:** firewalls or ACLs permit only bastion/monitoring addresses to exact destination ports.
+3. **Identity and authorization:** AAA/RBAC restricts individual actions after connection.
 
-Trong một số thiết bị, traffic tới địa chỉ IP của chính thiết bị đi tới CPU theo đường **local input**, không đi qua rule forward thông thường. Vì vậy, chỉ cấu hình ACL giữa các subnet chưa đủ; cần kiểm tra management access class, control-plane ACL/host-inbound policy hoặc chức năng tương đương của đúng vendor. **CoPP** giới hạn tốc độ đến CPU, nhưng không thay thế danh sách nguồn quản trị được phép.
+On some devices, traffic addressed to the device's own IP enters the CPU via a **local input** path, bypassing standard forwarding rules. Therefore, inter-subnet ACLs alone are insufficient; check management access classes, control-plane ACLs/host-inbound policies, or vendor equivalents. **CoPP** rate-limits CPU-bound traffic, but does not replace an allowlist of authorized management sources.
 
-## 9. Quy trình chuyển đổi an toàn từ mạng quản trị chung
+## 9. Safe Migration Workflow from a Shared Management Network
 
-Thiết lập ranh giới trước khi thay đổi production là điều quan trọng: thay đổi SSH/VRF hoặc default route có thể làm mất phiên quản trị đang dùng.
+Establishing boundaries before altering production is critical: changing SSH, VRFs, or default routes can drop your active management session.
 
-### Bước 1 — Kiểm kê bề mặt quản trị
+### Step 1 — Inventory the Management Surface
 
-Lập bảng cho từng thiết bị gồm: tên/serial, vị trí, chủ sở hữu, phần mềm, IP quản trị hiện tại, interface/cổng mgmt riêng, dịch vụ SSH/HTTPS/SNMP/API, AAA, console/OOB, đường kết nối, logging và cấu hình backup. Đánh dấu thiết bị có địa chỉ quản trị trên user VLAN hoặc WAN.
+Build a per-device table listing: name/serial, location, owner, software, current management IP, dedicated mgmt ports/interfaces, SSH/HTTPS/SNMP/API services, AAA, console/OOB, access paths, logging, and backup config. Flag devices whose management IPs sit on user VLANs or WANs.
 
-### Bước 2 — Thiết kế và rà soát phụ thuộc
+### Step 2 — Design and Review Dependencies
 
-Vẽ đường từ admin VPN → bastion → firewall → interface quản trị; vẽ riêng đường chiều về. Liệt kê AAA, DNS, NTP, syslog, monitoring, backup, firmware repository, controller và automation. Kiểm tra thiết bị có hỗ trợ **management VRF**, routing theo VRF và ràng buộc service theo VRF hay không.
+Map the path from admin VPN → bastion → firewall → management interface; map the return path separately. List AAA, DNS, NTP, syslog, monitoring, backups, firmware repositories, controllers, and automation. Verify whether the device supports **management VRFs**, VRF-aware routing, and VRF-scoped service bindings.
 
-### Bước 3 — Chuẩn bị quyền truy cập phục hồi
+### Step 3 — Prepare Recovery Access
 
-- Xác nhận console/OOB thật sự hoạt động, đã kiểm thử và có người trực sử dụng.
-- Sao lưu running và startup configuration; xác minh khả năng phục hồi cấu hình.
-- Chuẩn bị maintenance window, người phê duyệt, liên lạc với NOC và service owner.
-- Xác định thời điểm tự động rollback hoặc phương án can thiệp qua console khi mất phiên.
-- Kiểm tra sẵn tài khoản/đường đăng nhập thứ hai qua mạng quản trị mới trước khi xóa đường cũ.
+- Confirm console/OOB actually works, has been tested, and has an operator available.
+- Back up running and startup configurations; verify restoration capability.
+- Schedule a maintenance window, obtain approvals, and coordinate with NOC and service owners.
+- Define automatic rollback triggers or console intervention procedures if sessions drop.
+- Test a secondary account/login path over the new management network before removing the old one.
 
-### Bước 4 — Dựng mạng quản trị và rule chính sách
+### Step 4 — Build the Management Network and Policy Rules
 
-Tạo management VLAN/VRF hoặc OOB link, địa chỉ quản trị, các static/default route theo thiết kế và vùng firewall. Áp chính sách default deny từ user zone. Cho phép luồng đến dịch vụ hạ tầng cần thiết theo **ma trận truy cập**.
+Create the management VLAN/VRF or OOB link, management addressing, planned static/default routes, and firewall zones. Apply default deny from user zones. Permit flows to required infrastructure services per the **access matrix**.
 
-### Bước 5 — Di chuyển dịch vụ và xác thực
+### Step 5 — Migrate Services and Authentication
 
-Ràng buộc SSH/HTTPS/API/SNMP vào management interface nếu hỗ trợ; cấu hình AAA, logging, source-interface và VRF cho DNS/NTP/syslog/telemetry/backup. Kiểm tra đăng nhập từ bastion bằng tài khoản ít quyền và tài khoản admin được phê duyệt. Không xóa địa chỉ quản trị cũ cho đến khi đường mới đã được xác minh theo change plan.
+Bind SSH/HTTPS/API/SNMP to the management interface where supported; configure AAA, logging, source-interfaces, and VRFs for DNS/NTP/syslog/telemetry/backups. Test login from the bastion using both least-privilege and approved admin accounts. Do not remove the old management IP until the new path is verified per the change plan.
 
-### Bước 6 — Khóa đường cũ và thực hiện negative test
+### Step 6 — Lock Down Legacy Paths and Run Negative Tests
 
-Tắt các dịch vụ không cần trên user-facing interface; cập nhật local input ACL và firewall. Từ **USER VLAN** và các vùng không được cấp quyền, thử truy cập các cổng quản trị đã nằm trong phạm vi kiểm thử; phải thất bại theo chính sách. Kiểm tra cả IPv4 và IPv6 nếu có.
+Disable unneeded services on user-facing interfaces; update local input ACLs and firewalls. From the **USER VLAN** and unauthorized zones, test connections to management ports within approved test scope; they must fail per policy. Test both IPv4 and IPv6 where present.
 
-### Bước 7 — Giám sát và đóng thay đổi
+### Step 7 — Monitor and Close the Change
 
-Quan sát log DENY/ALLOW, AAA login, tác động tới giám sát SNMP/telemetry, NTP, syslog, automation, ứng dụng nghiệp vụ và tình trạng CPU. Ghi bằng chứng trước/sau, xác nhận của người chịu trách nhiệm và mốc kết thúc thay đổi.
+Observe DENY/ALLOW logs, AAA logins, impact on SNMP/telemetry monitoring, NTP, syslog, automation, business applications, and CPU health. Record before/after evidence, owner sign-off, and change closure.
 
-## 10. Pseudoconfig: cách diễn đạt chính sách mà không phụ thuộc vendor
+## 10. Pseudoconfig: Expressing Policy Vendor-Neutrally
 
-Khối sau là **pseudocode minh họa ý định cấu hình**, không phải cú pháp có thể dán trực tiếp lên Cisco, Junos, FortiOS, RouterOS hay hệ điều hành mạng cụ thể. Cần đối chiếu tài liệu của chính thiết bị và kiểm thử trong lab.
+The block below is **pseudocode illustrating configuration intent**, not syntax to paste directly into Cisco, Junos, FortiOS, RouterOS, or any specific NOS. Always consult device documentation and test in a lab.
 
 ~~~yaml
 device: sw-access-01
@@ -336,7 +336,7 @@ management:
         - 10.20.91.10/32
       authentication: aaa_and_approved_ssh_keys
     https:
-      enabled: false  # chỉ bật nếu có Web UI thật sự cần
+      enabled: false  # enable only if Web UI is genuinely required
     telnet:
       enabled: false
     http:
@@ -356,9 +356,9 @@ management:
     local_break_glass: controlled_vault
 ~~~
 
-**Điểm kiểm chứng:** nếu thiết bị không hỗ trợ bind SSH vào \`mgmt0\`, cần áp ACL local input để nguồn từ data-plane không tới được SSH. Nếu SNMP polling dùng IP khác với \`10.20.92.10\`, thay đổi phải được cập nhật trong cả ACL thiết bị và firewall.
+**Verification point:** if the device cannot bind SSH solely to `mgmt0`, apply a local input ACL so data-plane sources cannot reach SSH. If SNMP polling uses an IP other than `10.20.92.10`, update both the device ACL and firewall rules.
 
-Ví dụ rule logic cho firewall ranh giới:
+Logical boundary firewall rule example:
 
 ~~~text
 POLICY MGMT-SEGMENT
@@ -377,264 +377,263 @@ POLICY MGMT-SEGMENT
   LOG   deny events at boundary, with rate limit
 ~~~
 
-Đây là **ma trận mục tiêu**: trên firewall thực tế phải xét thứ tự rule, zone, địa chỉ sau NAT, security policy, session tracking, IPv6, return traffic và giới hạn logging. Đừng chuyển pseudocode thành lệnh chạy production mà không kiểm tra syntax, phạm vi, change control và cơ chế rollback.
+This is a **target matrix**: on real firewalls, account for rule ordering, zones, post-NAT addresses, security policies, session tracking, IPv6, return traffic, and logging limits. Never translate pseudocode into production commands without verifying syntax, scope, change control, and rollback mechanisms.
 
-### 10.1. Source-interface và đường về
+### 10.1. Source-Interface and Return Paths
 
-Thiết bị có thể thực hiện SSH inbound qua management VRF nhưng tự gửi syslog hoặc TACACS+ qua routing table production do chưa cấu hình source VRF cho service tương ứng. Hậu quả: truy cập quản trị thành công nhưng AAA timeout, log mất hoặc gói phản hồi đi sai đường.
+A device might accept inbound SSH via the management VRF yet send outbound syslog or TACACS+ via the production routing table because the service's source VRF was not set. Result: admin login succeeds while AAA times out, logs drop, or reply packets take the wrong path.
 
-Với từng dịch vụ, kiểm tra đồng thời:
+For each service, check simultaneously:
 
-- Source IP và VRF khi thiết bị **khởi tạo** phiên đến server.
-- Route đi và route trở về đối với client, bastion, AAA, DNS, NTP, collector.
-- ACL/firewall ở cả hai phía, session state và NAT.
-- Kết quả DNS resolve và timezone/NTP; thất bại DNS có thể khiến tên AAA/syslog không phân giải.
-- Trạng thái khi một uplink hoặc một server AAA bị mất.
+- Source IP and VRF when the device **initiates** sessions to servers.
+- Forward and return routes for clients, bastions, AAA, DNS, NTP, and collectors.
+- Bidirectional ACLs/firewalls, session state, and NAT.
+- DNS resolution and timezone/NTP; DNS failure can prevent resolving AAA/syslog hostnames.
+- Behavior when an uplink or an AAA server fails.
 
-Trong mô hình OOB, nếu cổng mgmt0 dùng cáp riêng thì **không** giả định route/data-plane của thiết bị sẽ tự chuyển lưu lượng sang OOB khi một uplink lỗi. Khả năng chuyển đổi phụ thuộc thiết kế và hỗ trợ của thiết bị.
+In an OOB model, if `mgmt0` uses dedicated cabling, **do not** assume device data-plane/routing will automatically fail over traffic onto OOB during an uplink outage. Failover behavior depends on design and hardware/OS support.
 
-## 11. Kiểm thử kết nối và chứng minh đã phân tách
+## 11. Connectivity Testing and Proving Separation
 
-### 11.1. Positive test và negative test
+### 11.1. Positive Tests and Negative Tests
 
-Bộ kiểm thử phải kiểm tra cả đường được phép **hoạt động** lẫn đường bị cấm **thực sự bị chặn**.
+The test suite must confirm both that permitted paths **work** and prohibited paths **are actually blocked**.
 
-| Mã | Nguồn → đích | Kỳ vọng | Chứng cứ |
+| ID | Source → Destination | Expected | Evidence |
 |---|---|---|---|
-| T01 | Quản trị viên hợp lệ qua VPN → bastion | MFA và cấp quyền thành công | IdP/VPN log, bastion audit |
-| T02 | Bastion → switch \`10.20.90.11:22\` | SSH thành công với tài khoản đúng vai trò | Firewall ALLOW, AAA log, phiên SSH |
-| T03 | USER \`10.20.10.25\` → \`10.20.90.11:22\` | Kết nối bị từ chối/chặn theo chính sách | Firewall DENY hoặc ACL counter |
-| T04 | USER → \`10.20.90.11:443\` | Không có Web UI truy cập được | Local input ACL và test kết nối |
-| T05 | Guest Wi-Fi/IoT → subnet MGMT | Không truy cập dịch vụ quản trị | Zone policy và log |
-| T06 | Monitoring \`10.20.92.10\` → SNMPv3 | Poll đúng thiết bị, đúng quyền | Monitoring dashboard và audit |
-| T07 | Thiết bị → AAA/syslog/NTP | Giao tiếp bình thường qua management VRF | AAA auth, nhận log, offset NTP |
-| T08 | USER → mạng ứng dụng hợp lệ | Vẫn hoạt động | Health check nghiệp vụ |
-| T09 | Admin không đủ quyền → thao tác thay đổi | Bị từ chối, có audit | AAA authorization/accounting |
-| T10 | Truy cập từ mạng không được phép qua IPv6 | Bị chặn tương đương IPv4 | IPv6 ACL/firewall log |
-| T11 | Trình tự rollback/console theo lab | Lấy lại quyền quản trị được | Biên bản kiểm thử phục hồi |
+| T01 | Authorized admin via VPN → bastion | MFA and role grant succeed | IdP/VPN logs, bastion audit |
+| T02 | Bastion → switch `10.20.90.11:22` | SSH succeeds with right role | Firewall ALLOW, AAA log, SSH session |
+| T03 | USER `10.20.10.25` → `10.20.90.11:22` | Connection denied/blocked per policy | Firewall DENY or ACL counter |
+| T04 | USER → `10.20.90.11:443` | No Web UI accessible | Local input ACL and connection test |
+| T05 | Guest Wi-Fi/IoT → MGMT subnet | No access to management services | Zone policy and logs |
+| T06 | Monitoring `10.20.92.10` → SNMPv3 | Polls right device with right scope | Monitoring dashboard and audit |
+| T07 | Device → AAA/syslog/NTP | Normal comms over management VRF | AAA auth, log receipt, NTP offset |
+| T08 | USER → valid app network | Still operational | Business health checks |
+| T09 | Under-privileged admin → config change | Denied and audited | AAA authorization/accounting |
+| T10 | Access from unauthorized net via IPv6 | Blocked equivalently to IPv4 | IPv6 ACL/firewall logs |
+| T11 | Lab rollback/console procedure | Admin access successfully recovered | Recovery test record |
 
-**Không coi ping thất bại là bằng chứng đầy đủ**. ICMP có thể bị chặn trong khi SSH/HTTPS vẫn mở. Ngược lại, ping có thể được cho phép vì chẩn đoán mà cổng quản trị vẫn được bảo vệ.
+**Do not treat ping failure as sufficient proof**. ICMP may be blocked while SSH/HTTPS remains open. Conversely, ping may be allowed for diagnostics while management ports remain protected.
 
-### 11.2. Lệnh kiểm tra thụ động và kết nối hạn chế trong lab
+### 11.2. Passive Checks and Limited Lab Connectivity Tests
 
-Trên máy Linux ở đúng vùng kiểm thử:
+On a Linux machine in the target test zone:
 
 ~~~bash
-# Kiểm tra hệ điều hành chọn đường tới IP quản trị nào
+# Check which path the OS selects toward the management IP
 ip route get 10.20.90.11
 
-# Xem địa chỉ và route của máy kiểm thử
+# View addresses and routes on the test machine
 ip -brief address
 ip route show
 
-# Chỉ kiểm tra một cổng được cho phép thử trong lab
+# Probe only a single authorized lab test port
 nc -vz -w 3 10.20.90.11 22
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Test-NetConnection -ComputerName 10.20.90.11 -Port 22
 Get-NetRoute -AddressFamily IPv4
 ~~~
 
-Kết quả **T03** từ USER VLAN nên là kết nối thất bại và có bằng chứng policy từ firewall/ACL. Việc hiển thị một route trên máy nguồn **không đủ chứng minh** tuyến thực sự được phép đi tới đích; cần đối chiếu trạng thái trên ranh giới.
+Result **T03** from the USER VLAN should show connection failure corroborated by firewall/ACL policy logs. Seeing a route on the source host **does not prove** traffic is allowed through to the destination; corroborate with boundary enforcement state.
 
-Nếu đăng nhập SSH thành công từ bastion, kiểm tra host key, danh tính và quyền của tài khoản theo quy trình vận hành. Chỉ thực hiện thay đổi cấu hình trong maintenance window được phê duyệt.
+If SSH login succeeds from the bastion, verify host keys, identity, and account privileges per operational workflow. Perform configuration changes only within approved maintenance windows.
 
-### 11.3. Kiểm thử đường đi thực tế
+### 11.3. Testing the Actual Path
 
-Một lộ trình từ bastion tới IP quản trị phải thỏa mãn:
+A path from the bastion to a management IP must satisfy:
 
-1. Đi qua đúng interface/gateway của vùng quản trị.
-2. Không bypass firewall nhờ một route tắt, bridge, NAT hoặc trunk sai.
-3. Có đường trả lời hợp lệ, không rơi sang VRF sản xuất.
-4. Không có interface khác của thiết bị còn cho phép cùng dịch vụ từ USER/WAN.
-5. Hoạt động khi VLAN/VRF/route failover theo thiết kế; mất đường dự phòng phải phát cảnh báo.
+1. Traverses the intended management zone interface/gateway.
+2. Does not bypass the firewall via a shortcut route, bridge, NAT, or misconfigured trunk.
+3. Has a valid return path without falling back to the production VRF.
+4. No other device interface exposes the same service to USER/WAN zones.
+5. Functions during planned VLAN/VRF/route failover; loss of redundancy raises alerts.
 
-Nếu đang giám sát bằng flow log, phân biệt **flow bị DENY** với session thành công; số packet và byte trong metadata không chứng minh một phiên SSH đã xác thực.
+When monitoring with flow logs, distinguish **DENY flows** from successful sessions; packet and byte counts in metadata do not prove an SSH session authenticated.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Errors
 
-| Lỗi | Hệ quả | Cách kiểm tra và sửa |
+| Error | Consequence | How to Verify and Fix |
 |---|---|---|
-| Có VLAN quản trị nhưng vẫn route any-any | User traffic truy cập trực tiếp SSH/Web UI | Kiểm tra inter-VLAN ACL/firewall, negative test |
-| Management VRF nhưng có route leak rộng | Đường từ user network vẫn vào được MGMT | Audit VRF route table, import/export route-target, policy |
-| Quên local input ACL | Thiết bị nhận SSH ở IP của data interface | Xác minh service binding và ACL tới CPU |
-| Chỉ chặn IPv4 | IPv6 mở cửa quản trị | Kiểm tra listening sockets, IPv6 rules và test |
-| Bastion có quyền đến toàn subnet và mọi port | Nếu bastion bị chiếm, khó giới hạn ảnh hưởng | Thu hẹp theo host, port, nhóm quản trị, RBAC |
-| AAA chỉ đi qua production route | Khi đổi VRF, admin không đăng nhập được | Test source VRF, DNS và return path trước chuyển đổi |
-| Syslog/NTP/SNMP bị chặn sau thay đổi | Mất giám sát và lệch thời gian điều tra | Test đủ dependency và alert pipeline |
-| OOB dùng chung đúng một đường/uplink rủi ro | Production lỗi kéo theo OOB lỗi | Kiểm kê vật lý, đường WAN/nguồn và DR test |
-| Địa chỉ quản trị còn lộ trên WAN | Bị quét, brute force, lộ dịch vụ | Đánh giá mọi interface/listener và firewall edge |
-| Dùng SNMPv2c mặc định | Community bị lộ hoặc có quyền quá rộng | SNMPv3 authPriv, nguồn cho phép, quyền read-only |
-| Tắt đường quản trị cũ quá sớm | Bị lockout, cần thao tác onsite | Đường console/OOB, phiên thứ hai và rollback |
-| NAT che nguồn truy cập quản trị | Audit không xác định được ai | Bảo toàn định danh ở bastion/VPN, mapping NAT và log |
-| Quá nhiều ngoại lệ firewall | Dần trở về trạng thái any-any | Owner/hạn hết hiệu lực, review định kỳ, test hồi quy |
+| Management VLAN exists but routes any-any | User traffic reaches SSH/Web UI directly | Check inter-VLAN ACLs/firewalls, run negative tests |
+| Management VRF has broad route leaks | User networks can still route into MGMT | Audit VRF route tables, import/export route-targets, policies |
+| Missing local input ACL | Device accepts SSH on data-interface IPs | Verify service binding and CPU-bound ACLs |
+| Filtering only IPv4 | IPv6 leaves management open | Check listening sockets, IPv6 rules, and test |
+| Bastion can reach entire subnet on all ports | If bastion is compromised, impact is hard to contain | Restrict per host, port, admin group, and RBAC |
+| AAA routes only over production | When switching VRFs, admins cannot log in | Test source VRF, DNS, and return path prior to cutover |
+| Syslog/NTP/SNMP blocked post-change | Loss of visibility and skewed forensic timestamps | Test all dependencies and alert pipelines |
+| OOB shares a single risky production uplink | Production outage takes down OOB too | Audit physical links, uplinks, power, and DR tests |
+| Management IPs remain exposed on WAN | Scanned, brute-forced, services leaked | Audit all interfaces/listeners and edge firewalls |
+| Default SNMPv2c kept active | Community exposed or overly privileged | Switch to SNMPv3 authPriv, allowlist sources, read-only |
+| Legacy management path removed too early | Lockout requiring onsite recovery | Keep console/OOB, second test session, and rollback ready |
+| NAT hides management source IPs | Audits cannot attribute who connected | Preserve identity at bastion/VPN, log NAT mappings |
+| Too many firewall exceptions | Slowly reverts toward any-any access | Enforce owners/expirations, periodic reviews, regression tests |
 
-Một cách kiểm tra thiết kế hữu ích là chọn ngẫu nhiên một thiết bị bất kỳ và trả lời: **IP quản trị của nó có những đường vào nào, ai có thể sử dụng mỗi đường, quyền của họ là gì, bằng chứng nào cho thấy các đường khác bị chặn?**
+A useful design check is to pick any random device and ask: **what paths reach its management IP, who can use each path, what privileges do they hold, and what evidence proves all other paths are blocked?**
 
-## 13. Phối hợp với giám sát an ninh và điều tra sự cố
+## 13. Coordinating with Security Monitoring and Incident Response
 
-Tách management plane tạo ranh giới dễ giám sát hơn, nhưng cần có dữ liệu đủ tốt để phát hiện truy cập trái phép.
+Separating the management plane creates clearer boundaries for monitoring, yet reliable telemetry is needed to detect unauthorized access.
 
-### 13.1. Nguồn log và alert
+### 13.1. Log Sources and Alerts
 
-| Nguồn | Sự kiện cần giám sát | Ý nghĩa điều tra |
+| Source | Events to Monitor | Investigative Value |
 |---|---|---|
-| VPN/IdP | Login thất bại, MFA bất thường, nguồn địa lý/thiết bị lạ, cấp quyền mới | Xác minh ai bắt đầu phiên quản trị |
-| Bastion/PAM | Mở phiên, thiết bị đích, thời lượng, lệnh được duyệt và kết thúc phiên | Truy vết đường truy cập đặc quyền |
-| Device AAA | Login, command authorization, thay đổi quyền hoặc dùng break-glass | Xác minh hành động trên thiết bị |
-| Firewall/ACL | Truy cập USER → MGMT bị DENY, nguồn mới, spike thử cổng | Phát hiện truy cập từ vùng không được phép |
-| Switch/NAC | Thay đổi VLAN, trunk, switchport, 802.1X mapping | Tìm nguyên nhân phân đoạn bị thay đổi |
-| Routing/VRF | Route leak, thay đổi default route, dynamic routing adjacency | Phát hiện xuất hiện đường quản trị ngoài ý muốn |
-| Device config audit | Thay đổi SSH, SNMP, API, ACL, AAA hoặc firmware | Phát hiện suy giảm hardening |
-| Syslog/telemetry pipeline | Thiết bị ngừng gửi log, độ trễ tăng, collector lỗi | Phân biệt “không còn sự kiện” với mất quan sát |
+| VPN/IdP | Failed logins, MFA anomalies, unusual geo/device sources, new grants | Identifies who initiated management sessions |
+| Bastion/PAM | Session opens, target devices, durations, approved commands, session closes | Traces privileged access paths |
+| Device AAA | Logins, command authorization, privilege changes, break-glass use | Verifies actions on the device |
+| Firewall/ACL | USER → MGMT DENY hits, new sources, port-scan spikes | Detects access attempts from unauthorized zones |
+| Switch/NAC | Changes to VLANs, trunks, switchports, 802.1X mappings | Uncovers unintended segmentation alterations |
+| Routing/VRF | Route leaks, default route changes, dynamic routing adjacencies | Detects unintended management paths |
+| Device config audit | Changes to SSH, SNMP, API, ACL, AAA, or firmware | Detects hardening degradation |
+| Syslog/telemetry pipeline | Devices going silent, rising latency, collector errors | Distinguishes “no events” from lost visibility |
 
-**Ví dụ cảnh báo có giá trị:** “Một IP từ USER VLAN có 30 kết nối bị chặn tới \`10.20.90.11:22\` trong 2 phút, đồng thời thiết bị có thay đổi ACL”. Điều này chưa chứng minh xâm nhập, nhưng đủ căn cứ ưu tiên kiểm tra firewall, endpoint nguồn, nhật ký cấu hình và người thực hiện thay đổi.
+**Example high-value alert:** “An IP from USER VLAN triggered 30 blocked connections to `10.20.90.11:22` within 2 minutes while the device also recorded an ACL change.” This does not prove a breach, but warrants immediate inspection of firewalls, source endpoint, configuration logs, and the actor behind the change.
 
-### 13.2. Quy trình xử lý khi phát hiện đường tắt vào MGMT
+### 13.2. Process When Detecting a Shortcut into MGMT
 
-1. Xác nhận sensor/ACL báo sự kiện thật, xác định timestamp và IP nguồn/đích.
-2. Kiểm tra DHCP/NAC/VPN/NAT để biết tài sản và người dùng tại thời điểm đó.
-3. Kiểm tra thay đổi firewall, route, VRF và dịch vụ thiết bị gần thời điểm sự kiện.
-4. Đánh giá liệu phiên quản trị đã được thiết lập hay chỉ là kết nối bị từ chối.
-5. Giới hạn đường đi sai phạm bằng rule hẹp có phê duyệt; giữ chứng cứ và đảm bảo đường quản trị hợp lệ còn hoạt động.
-6. Tìm nguồn gốc sai cấu hình hoặc tài khoản bị lạm dụng, xử lý và xác minh lại bằng T01–T11.
-7. Bổ sung kiểm thử hồi quy, owner và hạn xử lý cho nguyên nhân gốc.
+1. Confirm the sensor/ACL reported a real event; capture timestamps and source/destination IPs.
+2. Check DHCP/NAC/VPN/NAT to identify the asset and user at that timestamp.
+3. Inspect recent firewall, route, VRF, and device service changes around the event time.
+4. Assess whether a management session was established or merely denied.
+5. Restrict the violating path using an approved narrow rule; preserve evidence and keep valid admin access working.
+6. Identify the root cause—misconfiguration or abused account—remediate, and re-verify with T01–T11.
+7. Add regression tests, an owner, and a remediation deadline for the root cause.
 
-Với mỗi kết luận, tách **fact**, **hypothesis** và **unknown**. Ví dụ “Firewall ghi DENY một phiên thử SSH” là fact; “máy nguồn bị chiếm quyền” mới là giả thuyết cần chứng cứ endpoint/EDR.
+For every finding, separate **fact**, **hypothesis**, and **unknown**. For instance, “Firewall logged DENY on an SSH attempt” is a fact; “the source host is compromised” is a hypothesis requiring endpoint/EDR evidence.
 
-## 14. Trường hợp đặc biệt: Wi-Fi, VPN, cloud và controller
+## 14. Special Cases: Wi-Fi, VPN, Cloud, and Controllers
 
-### 14.1. Wi-Fi và controller
+### 14.1. Wi-Fi and Controllers
 
-Access point có thể xử lý traffic SSID của người dùng, còn quản trị AP và controller cần mạng quản trị riêng. Cần phân biệt **SSID/VLAN của client** với **AP management VLAN** và đường CAPWAP/control của controller theo thiết kế. Guest SSID không được truy cập trang quản trị AP/controller. Kiểm tra trunk native VLAN, tagging, DHCP, NAC và lưu lượng controller–AP; nếu sai có thể làm AP mất liên lạc với controller.
+Access points handle user SSID traffic while AP and controller management needs a separate network. Distinguish **client SSIDs/VLANs** from the **AP management VLAN** and controller CAPWAP/control paths per design. Guest SSIDs must never reach AP/controller admin pages. Verify trunk native VLANs, tagging, DHCP, NAC, and controller–AP traffic; mistakes can disconnect APs from their controller.
 
-### 14.2. Thiết bị VPN và truy cập từ xa
+### 14.2. VPN Appliances and Remote Access
 
-VPN mang traffic người dùng có thể kết thúc trên cùng firewall với VPN admin. Phân biệt bằng chính sách xác thực, nhóm quyền, địa chỉ cấp phát, route/policy và security zone. Chỉ cấp đường đến bastion cho **nhóm quản trị**, sau MFA và kiểm tra thiết bị nếu áp dụng. Không cho phép mọi phiên VPN truy cập trực tiếp interface quản trị firewall.
+User VPNs may terminate on the same firewall as admin VPNs. Separate them via authentication policies, user groups, IP pools, routes/policies, and security zones. Grant bastion access only to **admin groups**, after MFA and device posture checks if applicable. Never allow all VPN sessions direct access to firewall management interfaces.
 
-### 14.3. Mạng cloud và thiết bị ảo
+### 14.3. Cloud Networks and Virtual Appliances
 
-Trong cloud, phân tách management plane có thể dùng VPC/VNet hoặc subnet riêng, route table, security group/NSG, network firewall, private endpoint và identity policy. Đối với network virtual appliance, kiểm tra cả management NIC và data NIC, các security group gắn với từng interface, public IP, route table và khả năng appliance tự chạy dịch vụ admin trên data interface.
+In the cloud, management-plane separation can use dedicated VPCs/VNets or subnets, route tables, security groups/NSGs, network firewalls, private endpoints, and identity policies. For network virtual appliances, inspect both management NICs and data NICs, security groups attached to each interface, public IPs, route tables, and whether the appliance exposes admin services on data interfaces.
 
-**Cloud provider control plane** (API quản lý tài nguyên cloud) khác với management plane của network appliance nằm trong workload. Bảo vệ control plane cloud còn cần IAM, MFA, audit API và chính sách tổ chức. Tạo management subnet riêng cho appliance không tự động khóa quyền thay đổi cloud route/security group.
+The **cloud provider control plane** (APIs managing cloud resources) differs from the management plane of a network appliance inside a workload. Protecting the cloud control plane also requires IAM, MFA, API auditing, and organizational policies. Creating a dedicated management subnet for an appliance does not automatically lock down permissions to modify cloud routes or security groups.
 
-### 14.4. Cơ sở hạ tầng dùng chung và tự động hóa
+### 14.4. Shared Infrastructure and Automation
 
-Automation platform, configuration management, backup và observability có thể cần kết nối xuyên vùng. Mỗi hệ thống nên có danh tính máy/tài khoản dịch vụ riêng, quyền hạn tối thiểu, log và cơ chế xoay khóa. Không gán cho mọi công cụ quyền SSH admin đến toàn bộ subnet. Nếu cần repository cập nhật firmware, dùng đường đi được kiểm soát thay vì mở unrestricted Internet từ management zone.
+Automation platforms, configuration management, backups, and observability may need cross-zone connectivity. Give each system its own machine identity/service account, least privilege, logging, and key rotation. Do not grant every tool SSH admin access across entire subnets. If a firmware update repository is needed, use a controlled path rather than opening unrestricted Internet access from the management zone.
 
-## 15. Thay đổi cấu hình, rollback và khả năng phục hồi
+## 15. Configuration Changes, Rollback, and Recoverability
 
-### 15.1. Hồ sơ thay đổi tối thiểu
+### 15.1. Minimum Change Record
 
-Mỗi thay đổi tách management plane nên ghi:
+Every change separating the management plane should document:
 
-- **Change ID**, thời gian, người phê duyệt, phạm vi thiết bị và phụ thuộc nghiệp vụ.
-- Sơ đồ trước/sau: management IP, interface, VLAN/VRF, firewall zone và route.
-- Ma trận traffic được cho phép và bị từ chối, gồm IPv4/IPv6.
-- Backup cấu hình và cách khôi phục, kiểm chứng console/OOB.
-- Lệnh/thao tác triển khai phù hợp đúng vendor/version và thứ tự thao tác.
-- Bộ test T01–T11, nguồn thực hiện, kỳ vọng và bằng chứng.
-- Điều kiện rollback: mất admin access, AAA/SNMP/syslog lỗi, hoặc nghiệp vụ bị ảnh hưởng ngoài ngưỡng.
-- Kết quả thực hiện, mọi ngoại lệ, owner theo dõi và ngày review.
+- **Change ID**, schedule, approvers, device scope, and business dependencies.
+- Before/after diagrams: management IPs, interfaces, VLANs/VRFs, firewall zones, and routes.
+- Permitted and denied traffic matrix, covering IPv4/IPv6.
+- Config backups, recovery method, and console/OOB verification.
+- Exact vendor/version deployment commands and execution sequence.
+- Test suite T01–T11, test sources, expected results, and evidence.
+- Rollback conditions: lost admin access, AAA/SNMP/syslog failure, or business impact exceeding thresholds.
+- Execution outcome, any exceptions, follow-up owner, and review date.
 
-### 15.2. Tình huống rollback mẫu
+### 15.2. Sample Rollback Scenario
 
-**Tình huống:** vừa gắn interface quản trị vào VRF \`MGMT\`, đội vận hành không còn SSH đến switch vì default route của VRF thiếu đường tới bastion.
+**Scenario:** after placing the management interface into VRF `MGMT`, operations loses SSH to the switch because the VRF default route lacks a path back to the bastion.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Giữ nguyên phạm vi thay đổi, báo Incident/Change Commander và kích hoạt mốc rollback.
-2. Sử dụng phiên console/OOB đã thử trước đó để kiểm tra table \`MGMT\`, route, gateway và binding SSH.
-3. Khôi phục route/policy đúng thiết kế hoặc hoàn tác cấu hình thay đổi theo kế hoạch đã được phê duyệt.
-4. Xác minh truy cập từ bastion, log AAA, NTP/syslog và negative test từ USER.
-5. Ghi nguyên nhân, dữ liệu chẩn đoán và cập nhật playbook trước khi triển khai tiếp.
+1. Freeze the change scope, notify the Incident/Change Commander, and trigger the rollback milestone.
+2. Use the previously tested console/OOB session to inspect the `MGMT` table, routes, gateway, and SSH bindings.
+3. Restore the intended routes/policies or revert the changed configuration per the approved plan.
+4. Verify bastion access, AAA logs, NTP/syslog, and negative tests from USER.
+5. Document the root cause and diagnostics, and update the playbook before retrying.
 
-Trong tình huống này, **không mở tạm SSH từ toàn user network** chỉ để khắc phục lockout. Giải pháp cần duy trì ranh giới đã đặt ra, đồng thời đảm bảo có lối khôi phục thông qua console/OOB.
+In this situation, **do not temporarily open SSH from the entire user network** just to bypass a lockout. The fix must preserve the intended boundaries while relying on console/OOB recovery paths.
 
-## 16. Bài thực hành: thiết kế phân tách cho văn phòng nhỏ
+## 16. Lab Exercise: Designing Separation for a Small Office
 
-### 16.1. Đề bài
+### 16.1. Prompt
 
-Một văn phòng có:
+An office has:
 
-- 120 laptop ở \`10.20.10.0/24\` và 40 thiết bị IoT ở \`10.20.30.0/24\`.
-- Hai access switch, một router biên và một wireless controller.
-- Địa chỉ quản trị hiện dùng chung với user VLAN; SSH và HTTPS có thể mở từ mọi laptop.
-- Một VPN người dùng đã tồn tại, nhưng chưa có VPN nhóm quản trị hoặc bastion.
-- Monitoring và syslog cần tiếp tục thu thập từ thiết bị khi tách mạng.
+- 120 laptops on `10.20.10.0/24` and 40 IoT devices on `10.20.30.0/24`.
+- Two access switches, one edge router, and one wireless controller.
+- Management addresses currently share the user VLAN; SSH and HTTPS are reachable from any laptop.
+- A user VPN exists, but there is no admin VPN group or bastion.
+- Monitoring and syslog must continue collecting from devices after network separation.
 
-Hãy thiết kế mô hình mục tiêu dùng mạng \`10.20.90.0/24\` cho thiết bị, bastion \`10.20.91.10\` và dịch vụ quản trị \`10.20.92.0/24\`. Cần nộp: sơ đồ mạng, ma trận firewall, danh sách dịch vụ cần bind, phương án xác thực, nguồn log, kịch bản kiểm thử và rollback.
+Design a target model using `10.20.90.0/24` for devices, bastion `10.20.91.10`, and management services `10.20.92.0/24`. Deliverables: network diagram, firewall matrix, list of services to bind, authentication plan, log sources, test scenarios, and rollback plan.
 
-### 16.2. Gợi ý giải pháp
+### 16.2. Solution Hints
 
-1. Chọn OOB nếu có hạ tầng/cổng riêng cho router hoặc firewall trọng yếu. Với access switch, dùng management VLAN và VRF nếu hỗ trợ, kèm policy L3.
-2. Phân biệt nhóm VPN quản trị với VPN người dùng, yêu cầu MFA và đi qua bastion.
-3. Cho bastion tới IP quản trị bằng SSH/HTTPS theo host và vai trò; cho monitoring SNMPv3, syslog/NTP/AAA theo đúng chiều.
-4. Cấu hình local input ACL; vô hiệu Telnet, HTTP plaintext và SNMP legacy khi không có yêu cầu ngoại lệ.
-5. Kiểm tra DHCP/NAC và trunk để thiết bị IoT không vào management VLAN.
-6. Chứng minh laptop/IoT không SSH/HTTPS tới các thiết bị; xác nhận backup, syslog, SNMP, NTP, AAA vẫn chạy.
-7. Đặt điều kiện rollback và xác minh console/OOB trước khi xóa management IP cũ.
+1. Use OOB if dedicated infrastructure/ports exist for critical routers or firewalls. For access switches, use a management VLAN and VRF if supported, paired with L3 policies.
+2. Separate the admin VPN group from the user VPN, requiring MFA and traversing the bastion.
+3. Allow the bastion to management IPs via SSH/HTTPS per host and role; allow SNMPv3, syslog/NTP/AAA in exact directions.
+4. Configure local input ACLs; disable Telnet, plaintext HTTP, and legacy SNMP unless an exception exists.
+5. Check DHCP/NAC and trunks so IoT devices cannot enter the management VLAN.
+6. Prove laptops/IoT cannot SSH/HTTPS to devices; confirm backups, syslog, SNMP, NTP, and AAA continue working.
+7. Set rollback criteria and verify console/OOB before removing legacy management IPs.
 
-### 16.3. Mẫu rubric 100 điểm
+### 16.3. Sample 100-Point Rubric
 
-| Tiêu chí | Điểm tối đa | Bằng chứng |
+| Criterion | Max Points | Evidence |
 |---|---:|---|
-| Phân biệt plane, chọn phương án tách | 15 | Sơ đồ và giải thích OOB/VLAN/VRF |
-| Phân vùng và định tuyến | 20 | Địa chỉ, VRF/VLAN, route đi và về, không route leak |
-| Chính sách least privilege | 20 | Ma trận nguồn/đích/cổng và default deny |
-| Danh tính và hardening service | 15 | VPN/MFA, bastion, AAA/RBAC, SSH/HTTPS/SNMPv3 |
-| Kiểm thử và giám sát | 20 | Positive/negative test, IPv6, log AAA/firewall/syslog |
-| Phục hồi và vận hành | 10 | Backup, console/OOB, rollback, change log |
-| **Tổng** | **100** | Không chấm “đã tạo VLAN” là hoàn thành nếu user vẫn vào được SSH |
+| Plane distinction, separation method choice | 15 | Diagram and rationale for OOB/VLAN/VRF |
+| Zoning and routing | 20 | Addressing, VRF/VLAN, forward/return routes, no route leaks |
+| Least-privilege policy | 20 | Source/destination/port matrix and default deny |
+| Identity and service hardening | 15 | VPN/MFA, bastion, AAA/RBAC, SSH/HTTPS/SNMPv3 |
+| Testing and monitoring | 20 | Positive/negative tests, IPv6, AAA/firewall/syslog logs |
+| Recovery and operations | 10 | Backups, console/OOB, rollback, change log |
+| **Total** | **100** | Do not award completion for “VLAN created” if users can still SSH |
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-**Câu 1.** Nếu management VLAN đã khác VLAN người dùng nhưng core switch vẫn có route giữa hai VLAN, mạng quản trị đã được cách ly đủ chưa?
+**Question 1.** If the management VLAN differs from the user VLAN, yet the core switch routes between both VLANs, is the management network sufficiently isolated?
 
-*Gợi ý:* Chưa. Routing L3 và ACL/firewall vẫn cho phép hoặc ngăn lưu lượng; phải kiểm tra policy thực tế và các cổng lắng nghe của thiết bị.
+*Hint:* No. L3 routing and ACLs/firewalls still permit or block traffic; inspect actual policies and device listening ports.
 
-**Câu 2.** Management VRF có thay thế firewall và AAA hay không?
+**Question 2.** Does a Management VRF replace firewalls and AAA?
 
-*Gợi ý:* Không. VRF cô lập bảng route, nhưng route leaking, service binding, NAT và cấu hình nhầm có thể làm lộ quản trị; AAA/RBAC giới hạn quyền của danh tính hợp lệ.
+*Hint:* No. VRFs isolate routing tables, but route leaking, service binding, NAT, and misconfigurations can still expose management; AAA/RBAC limits what valid identities can do.
 
-**Câu 3.** Vì sao phải kiểm tra cả DNS, NTP, syslog, SNMP và TACACS+ sau khi chuyển đường quản trị?
+**Question 3.** Why test DNS, NTP, syslog, SNMP, and TACACS+ after migrating management paths?
 
-*Gợi ý:* Chúng có thể dùng source-interface/VRF hoặc route khác SSH. Đăng nhập thành công chưa chứng minh giám sát, xác thực/ủy quyền và kiểm toán hoạt động.
+*Hint:* They may use different source-interfaces/VRFs or routes than SSH. Successful login does not prove monitoring, auth/authz, and auditing are working.
 
-**Câu 4.** Trong một hệ thống có cổng mgmt0 chuyên dụng nhưng OOB switch chia sẻ đúng uplink của production, có thể kết luận quản trị không bị ảnh hưởng khi production mất mạng không?
+**Question 4.** On a system with a dedicated `mgmt0` port where the OOB switch shares the exact same production uplink, can you conclude management is unaffected during a production outage?
 
-*Gợi ý:* Không. Phải kiểm kê và thử nghiệm phụ thuộc vật lý, upstream, power, firewall và WAN của đường quản trị.
+*Hint:* No. Inventory and test physical, upstream, power, firewall, and WAN dependencies of the management path.
 
-**Câu 5.** Nếu thử SSH từ USER VLAN thất bại, đã chứng minh toàn bộ management plane không thể truy cập từ user network chưa?
+**Question 5.** If an SSH attempt from the USER VLAN fails, does that prove the entire management plane is unreachable from the user network?
 
-*Gợi ý:* Chưa. Còn HTTPS/API/SNMP, interface/SVI/loopback khác, NAT bypass, IPv6, route tắt và quyền truy cập qua các vùng khác; phải kiểm tra cả ma trận.
+*Hint:* No. HTTPS/API/SNMP, other interfaces/SVIs/loopbacks, NAT bypasses, IPv6, shortcut routes, and paths from other zones may remain open; test the full matrix.
 
-**Câu 6.** Một tài khoản admin xác thực được trên bastion có nên mặc nhiên có quyền cấu hình mọi thiết bị không?
+**Question 6.** Should an admin account authenticated at the bastion automatically have privileges to configure every device?
 
-*Gợi ý:* Không. Đích được phép và quyền thiết bị vẫn phải giới hạn theo RBAC/AAA và nhu cầu công việc, có audit và quy trình cấp quyền.
+*Hint:* No. Allowed targets and device privileges must still be restricted via RBAC/AAA and job need, with auditing and provisioning workflows.
 
-**Câu 7.** Firewall ghi nhiều dòng DENY từ IoT VLAN tới management IP. Có thể kết luận thiết bị IoT đã bị chiếm quyền không?
+**Question 7.** The firewall logs many DENY lines from the IoT VLAN to a management IP. Can we conclude the IoT device is compromised?
 
-*Gợi ý:* Chưa. Cần phân biệt cấu hình sai, health probe, người vận hành kiểm thử hoặc mã độc; thu DHCP/NAC, firewall logs và EDR/asset telemetry, kiểm tra các giả thuyết.
+*Hint:* No. Distinguish misconfiguration, health probes, operator testing, or malware; gather DHCP/NAC, firewall logs, and EDR/asset telemetry to test hypotheses.
 
-## 18. Checklist hoàn thành
+## 18. Completion Checklist
 
-- [ ] Đã kiểm kê địa chỉ quản trị, giao thức admin, chủ sở hữu, interface và đường phụ thuộc của từng thiết bị.
-- [ ] Đã xác định chính xác management, control và data plane trong thiết kế.
-- [ ] Đã chọn OOB, management VLAN/VRF hoặc tổ hợp phù hợp với mức quan trọng.
-- [ ] Management traffic có phân vùng địa chỉ, route, firewall/ACL và local input policy rõ ràng.
-- [ ] USER, Guest/IoT và VPN người dùng không có đường truy cập trực tiếp tới management services.
-- [ ] Quản trị viên vào qua VPN/bastion được phê duyệt; MFA, danh tính cá nhân và RBAC/AAA hoạt động.
-- [ ] Dịch vụ SSH/HTTPS/API/SNMP chỉ bật khi cần, bind và lọc đúng nguồn; dịch vụ legacy được tắt hoặc có ngoại lệ.
-- [ ] IPv4 và IPv6 đều được kiểm tra; không còn SVI/loopback/data interface mở quản trị ngoài ý muốn.
-- [ ] DNS, NTP, syslog, SNMP/telemetry, backup và AAA dùng source route/VRF phù hợp.
-- [ ] Có positive test và negative test, lưu kết quả cùng firewall/AAA log.
-- [ ] Có backup cấu hình, đường console/OOB đã thử và quy trình rollback.
-- [ ] Có giám sát route leak, thay đổi policy, login thất bại và thiếu telemetry.
-- [ ] Các ngoại lệ có người phụ trách, thời hạn, lý do và kế hoạch xem xét lại.
+- [ ] Inventoried management addresses, admin protocols, owners, interfaces, and dependency paths for every device.
+- [ ] Accurately identified management, control, and data planes in the design.
+- [ ] Selected OOB, management VLAN/VRF, or a combination suited to criticality.
+- [ ] Management traffic has clear IP zoning, routing, firewall/ACL rules, and local input policies.
+- [ ] USER, Guest/IoT, and user VPNs have no direct access to management services.
+- [ ] Administrators enter via approved VPN/bastion; MFA, individual identities, and RBAC/AAA operate properly.
+- [ ] SSH/HTTPS/API/SNMP run only when needed, bound and source-filtered; legacy services disabled or under exception.
+- [ ] Both IPv4 and IPv6 inspected; no SVIs/loopbacks/data interfaces unexpectedly expose management.
+- [ ] DNS, NTP, syslog, SNMP/telemetry, backups, and AAA use appropriate source routes/VRFs.
+- [ ] Positive and negative tests executed, with results and firewall/AAA logs saved.
+- [ ] Config backups, tested console/OOB paths, and rollback procedures in place.
+- [ ] Monitoring covers route leaks, policy changes, failed logins, and missing telemetry.
+- [ ] Exceptions have owners, expiration dates, justifications, and review schedules.
 
-**Tiêu chí kết thúc:** tách management plane khỏi user traffic chỉ đạt yêu cầu khi có thể **chứng minh đường truy cập đặc quyền là hữu hạn, được xác thực và được kiểm toán**, trong khi tất cả các đường không được phép đều bị ngăn chặn bằng biện pháp phù hợp với kiến trúc thực tế. Thực hành cần gắn segmentation với firewall, AAA, vận hành, kiểm thử an toàn và khả năng khôi phục khi mạng gặp sự cố.
-
+**Completion criterion:** separating the management plane from user traffic is satisfactory only when you can **prove privileged access paths are finite, authenticated, and audited**, while all unauthorized paths are blocked by controls fitting the real architecture. Practice must tie segmentation to firewalls, AAA, operations, safe testing, and fault recovery.

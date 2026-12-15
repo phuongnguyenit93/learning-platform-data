@@ -1,47 +1,47 @@
-# Dynamic ORDER BY: xây dựng thứ tự sắp xếp động mà không mở đường cho SQL injection
+# Dynamic ORDER BY: Building Dynamic Sorting Without Opening Paths to SQL Injection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao `ORDER BY` là một phần của **cấu trúc SQL** và tại sao bind parameter không thể thay thế tùy ý tên cột, biểu thức hay từ khóa `ASC`/`DESC`.
-2. Thiết kế hợp đồng API sắp xếp dựa trên các khóa nghiệp vụ có **allowlist**, ánh xạ sang cột hoặc biểu thức SQL cố định và kiểm tra riêng chiều sắp xếp.
-3. Viết truy vấn an toàn với một hoặc nhiều khóa sắp xếp, `NULLS FIRST/LAST`, bộ lọc và giới hạn phân trang; bảo đảm kết quả có thứ tự ổn định khi cần phân trang.
-4. Nhận diện rủi ro khi sử dụng ORM raw SQL, nhận tên cột từ database, cấu hình đã lưu, hoặc ghép trực tiếp dữ liệu từ client vào `ORDER BY`.
-5. Thiết kế kiểm thử xác minh **đúng thứ tự, đúng quyền và tính bất biến của SQL**, không chỉ kiểm tra HTTP status hay ký tự đặc biệt.
+1. Explain why `ORDER BY` is part of **SQL structure** and why bind parameters cannot arbitrarily replace column names, expressions, or `ASC`/`DESC` keywords.
+2. Design a sorting API contract built on **allowlisted** business keys, mapping to fixed SQL columns or expressions and validating sort direction separately.
+3. Write safe queries supporting one or more sort keys, `NULLS FIRST/LAST`, filters, and pagination limits; ensure deterministic ordering when pagination requires it.
+4. Recognize risks when using ORM raw SQL, receiving column names from the database or saved configs, or concatenating client data directly into `ORDER BY`.
+5. Design tests verifying **correct ordering, correct authorization, and SQL invariance**, rather than merely checking HTTP status codes or special characters.
 
-Bài thuộc chương **SQL cấu trúc động** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module bao quát các lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi, cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Chủ đề trực tiếp ở đây là **Dynamic ORDER BY** trong SQL injection: cho phép người dùng chọn cách sắp xếp nhưng giữ quyền quyết định cú pháp SQL ở phía ứng dụng.
+This lesson belongs to the **Dynamic SQL Structure** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module covers injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax, together with parameterization, output encoding, testing, and context-aware defenses. The direct topic here is **Dynamic ORDER BY** in SQL injection: letting users choose sort behavior while keeping authority over SQL syntax on the application side.
 
-## 1. Vì sao ứng dụng cần ORDER BY động?
+## 1. Why Do Applications Need Dynamic `ORDER BY`?
 
-Một trang danh sách sản phẩm có thể cho phép người dùng chọn:
+A product listing page might let users choose:
 
-- **Mới nhất:** sắp theo thời điểm tạo.
-- **Tên A–Z/Z–A:** sắp theo tên.
-- **Giá thấp đến cao/cao đến thấp:** sắp theo giá.
-- **Bán chạy:** sắp theo điểm xếp hạng do hệ thống tính.
+- **Newest:** sort by creation timestamp.
+- **Name A–Z / Z–A:** sort by name.
+- **Price low-to-high / high-to-low:** sort by price.
+- **Best-selling:** sort by a system-computed ranking score.
 
-Từ góc nhìn người dùng, các lựa chọn chỉ là giá trị biểu mẫu như `sortBy=name` và `direction=asc`. Từ góc nhìn SQL, chúng quyết định **biểu thức nào** được đặt sau `ORDER BY` và **toán tử sắp xếp nào** được sử dụng.
+From the user's perspective, these choices are just form values like `sortBy=name` and `direction=asc`. From SQL's perspective, they determine **which expression** appears after `ORDER BY` and **which sorting operator** is applied.
 
 ~~~sql
--- Cách sắp xếp mới nhất:
+-- Sort by newest:
 SELECT id, name, price
 FROM products
 WHERE tenant_id = $1
 ORDER BY created_at DESC, id ASC;
 
--- Cách sắp xếp tên:
+-- Sort by name:
 SELECT id, name, price
 FROM products
 WHERE tenant_id = $1
 ORDER BY name ASC, id ASC;
 ~~~
 
-Hai câu SQL có **cấu trúc khác nhau** ở `ORDER BY`. Việc thay đổi cấu trúc có thể là yêu cầu hợp lệ của sản phẩm. Mục tiêu bảo mật là chỉ cho phép các biến thể được lập trình viên định nghĩa, đồng thời giữ mọi **giá trị dữ liệu** đi qua cơ chế bind parameters.
+The two SQL statements have **different structures** in `ORDER BY`. Varying query structure can be a legitimate product requirement. The security goal is permitting only developer-defined variants while keeping all **data values** routed through bind parameters.
 
-## 2. Cấu trúc của ORDER BY
+## 2. Anatomy of `ORDER BY`
 
-Trong SQL, một mục sắp xếp có thể bao gồm biểu thức, chiều sắp xếp và quy tắc xử lý giá trị NULL:
+In SQL, a sort item can include an expression, a sort direction, and null-handling rules:
 
 ~~~sql
 SELECT id, name, price
@@ -49,40 +49,40 @@ FROM products
 ORDER BY price ASC NULLS LAST, id ASC;
 ~~~
 
-Ở PostgreSQL, ví dụ trên có các thành phần:
+In PostgreSQL, the example above has these parts:
 
-| Thành phần | Vai trò | Nguồn được phép trong ứng dụng |
+| Component | Role | Permitted Source in the Application |
 |---|---|---|
-| `price` | Cột hoặc biểu thức làm khóa sắp xếp | Chọn từ allowlist do server định nghĩa |
-| `ASC` / `DESC` | Chiều tăng/giảm | Chọn từ enum/hằng số cố định |
-| `NULLS FIRST` / `NULLS LAST` | Vị trí của NULL | Chọn theo chính sách cố định hoặc enum được kiểm soát |
-| `, id ASC` | Khóa phụ để phá hòa | Quy định trong mã nguồn để có thứ tự ổn định |
+| `price` | Column or expression used as sort key | Selected from a server-defined allowlist |
+| `ASC` / `DESC` | Ascending/descending direction | Selected from a fixed enum/constant |
+| `NULLS FIRST` / `NULLS LAST` | Placement of `NULL` values | Selected by fixed policy or controlled enum |
+| `, id ASC` | Secondary tie-breaker key | Hardcoded in source for stable ordering |
 
-SQL cũng có thể hỗ trợ alias, số thứ tự biểu thức trong danh sách SELECT, collation hoặc hàm trong `ORDER BY`. Các tính năng đó **không nên được biến thành đầu vào SQL tự do** nếu người gọi chỉ được phép chọn một vài cách sắp xếp.
+SQL may also support aliases, select-list ordinal numbers, collations, or functions in `ORDER BY`. Those features **must not be turned into free-form SQL inputs** when callers are only allowed to pick among a few sort modes.
 
-### Trust boundary
+### Trust Boundary
 
 ~~~mermaid
 flowchart LR
     A["Client: sortBy, direction"] --> B["HTTP parser"]
-    B --> C["Schema: kiểu và enum"]
-    C --> D["Allowlist: khóa -> biểu thức SQL cố định"]
-    D --> E["Query builder tạo ORDER BY"]
-    F["Giá trị filter, tenant, limit"] --> G["Bind parameters"]
+    B --> C["Schema: type and enum"]
+    C --> D["Allowlist: key -> fixed SQL expression"]
+    D --> E["Query builder constructs ORDER BY"]
+    F["Filter, tenant, limit values"] --> G["Bind parameters"]
     E --> H["SQL text"]
     G --> I["DB driver"]
     H --> I
     I --> J[("Database")]
 ~~~
 
-Nguồn yêu cầu sắp xếp do client kiểm soát; **quy tắc ánh xạ** được kiểm soát trong server. Database nhận câu SQL do code tạo ra và các giá trị được bind riêng.
+The sort request originates from client-controlled input; **the mapping rules** are controlled on the server. The database receives code-generated SQL alongside separately bound values.
 
-## 3. Ví dụ dễ bị SQL injection
+## 3. SQL Injection Vulnerability Example
 
-Đoạn code dùng PostgreSQL và Node.js dưới đây minh họa cách làm nguy hiểm:
+The Node.js and PostgreSQL snippet below illustrates an unsafe pattern:
 
 ~~~javascript
-// SAI: sortBy và direction do client gửi.
+// WRONG: sortBy and direction are sent by the client.
 const sortBy = req.query.sortBy;
 const direction = req.query.direction;
 
@@ -93,25 +93,25 @@ const sql =
 const result = await pool.query(sql, [req.auth.tenantId]);
 ~~~
 
-Truy vấn có bind parameter cho `tenant_id`, nhưng **toàn bộ phần ORDER BY** vẫn nhận chuỗi tùy ý. Nếu `sortBy` chứa một biểu thức SQL ngoài thiết kế, database có thể diễn giải nó như cấu trúc truy vấn. Dù kết nối database không cho phép nhiều statement trong một lần gọi, việc chèn biểu thức hoặc thay đổi logic sắp xếp vẫn có thể ảnh hưởng đến tính bảo mật và tài nguyên. Không nên coi giới hạn multi-statement là biện pháp phòng ngừa đủ.
+The query binds `tenant_id`, yet **the entire `ORDER BY` clause** still accepts arbitrary strings. If `sortBy` contains an unintended SQL expression, the database can interpret it as query structure. Even when the database connection forbids multiple statements per call, injecting expressions or altering sort logic can still impact security and resources. Multi-statement restrictions must not be treated as a sufficient defense.
 
-Ngoài SQL injection, việc cho phép sắp xếp theo bất kỳ cột nào còn tạo nguy cơ lộ thông tin về trường nội bộ, lỗi phân quyền hoặc truy vấn quá tốn kém.
+Beyond SQL injection, permitting sorting by arbitrary columns risks leaking information about internal fields, authorization flaws, or prohibitively expensive queries.
 
-Một cách khắc phục sai thường gặp:
+A common flawed fix:
 
 ~~~javascript
-// Không giải quyết được vấn đề lựa chọn identifier.
+// Does not solve identifier selection.
 const result = await pool.query(
   "SELECT id, name FROM products ORDER BY $1",
   [req.query.sortBy]
 );
 ~~~
 
-Trong PostgreSQL, `$1` đại diện **giá trị của biểu thức**; nó không tự biến chuỗi `"name"` thành định danh cột `name`. Truy vấn kiểu này không thực hiện sắp xếp theo cột mà người viết kỳ vọng, hoặc có thể bị database từ chối tùy trường hợp. Bind parameters chỉ thay thế những vị trí **giá trị**, không thay thế cú pháp SQL tùy ý.
+In PostgreSQL, `$1` represents an **expression value**; it does not turn the string `"name"` into the column identifier `name`. Such a query will not sort by the column the author expected, or may be rejected by the database depending on the case. Bind parameters replace **value** positions, not arbitrary SQL syntax.
 
-## 4. Nguyên tắc chính: ánh xạ khóa sắp xếp sang hằng số đáng tin cậy
+## 4. Core Principle: Map Sort Keys to Trusted Constants
 
-Thay vì nhận một tên cột SQL, API nên nhận một **khóa nghiệp vụ** có số lượng giới hạn. Ví dụ:
+Instead of accepting a SQL column name, the API should accept a **business key** from a bounded set. For example:
 
 ~~~json
 {
@@ -120,9 +120,9 @@ Thay vì nhận một tên cột SQL, API nên nhận một **khóa nghiệp v�
 }
 ~~~
 
-Ứng dụng ánh xạ `newest` thành `p.created_at`, `name` thành `p.name`, `price` thành `p.price`. Người dùng không thể gửi một biểu thức SQL mới và buộc server sử dụng nó.
+The application maps `newest` to `p.created_at`, `name` to `p.name`, and `price` to `p.price`. Users cannot submit a new SQL expression and force the server to use it.
 
-### Ví dụ Node.js và PostgreSQL
+### Node.js and PostgreSQL Example
 
 ~~~javascript
 const SORT_COLUMNS = Object.freeze({
@@ -162,7 +162,7 @@ function buildProductQuery({
     throw new Error("Invalid offset");
   }
 
-  // Chỉ nội suy các hằng số được chọn từ mapping tĩnh.
+  // Only interpolate constants chosen from static mappings.
   const column = SORT_COLUMNS[sortBy];
   const order = SORT_DIRECTIONS[direction];
 
@@ -188,20 +188,20 @@ const query = buildProductQuery({
 const result = await pool.query(query);
 ~~~
 
-Tại đây, `column` và `order` là một trong các **hằng số do mã nguồn quyết định**. Dữ liệu `tenantId`, `limit`, `offset` được bind riêng. Các biểu thức trong `ORDER BY` không nhận nội dung SQL tùy ý từ request.
+Here, `column` and `order` are strictly **constants decided by source code**. The data values `tenantId`, `limit`, and `offset` are bound separately. Expressions inside `ORDER BY` never receive arbitrary SQL content from the request.
 
-Lưu ý chi tiết:
+Details to note:
 
-1. `Object.prototype.hasOwnProperty.call` đảm bảo chỉ nhận **own key** của mapping, không chấp nhận những tên được kế thừa từ prototype như `constructor`.
-2. `sortBy` và `direction` phải có kiểu string; array, object và chuỗi trống đều bị từ chối khi không nằm trong schema.
-3. `NULLS LAST` là cú pháp PostgreSQL được ứng dụng cố định trong ví dụ. Nếu cần hỗ trợ database khác, xác định rõ cú pháp và hành vi NULL của hệ đó.
-4. `p.id ASC` bổ sung **tie-breaker** khi nhiều sản phẩm có cùng tên, giá hoặc thời điểm tạo. `id` phải là khóa duy nhất trong tập kết quả.
-5. `tenantId` phải đến từ phiên/tài khoản được xác thực, không lấy từ hidden form field. Binding chống injection; xác thực quyền là bước độc lập.
-6. Các giới hạn `limit` và `offset` nhằm kiểm soát tài nguyên. Với nhiều truy vấn, offset lớn gây tốn chi phí; không nên chỉ dựa vào mức giới hạn trong ví dụ.
+1. `Object.prototype.hasOwnProperty.call` ensures only **own keys** of the mapping are accepted, rejecting prototype-inherited names like `constructor`.
+2. `sortBy` and `direction` must be strings; arrays, objects, and empty strings are rejected if outside the schema.
+3. `NULLS LAST` is PostgreSQL syntax fixed by the application in this example. To support other databases, explicitly define their null syntax and behavior.
+4. `p.id ASC` adds a **tie-breaker** when multiple products share the same name, price, or creation time. `id` must be unique within the result set.
+5. `tenantId` must originate from an authenticated session/account, never from a hidden form field. Binding prevents injection; authorization is an independent step.
+6. `limit` and `offset` bounds serve as resource controls. For many queries, large offsets are costly; do not rely solely on the example's bounds.
 
-### Nếu muốn cho phép chiều mặc định theo từng khóa
+### Supporting Default Directions Per Key
 
-Một thiết kế rõ ràng là định nghĩa mỗi lựa chọn sắp xếp thành một cặp `column` và `defaultDirection` cố định. Ví dụ `newest` mặc định `DESC`, `name` mặc định `ASC`. Tránh dùng cùng một quy tắc ngầm khiến UI hiển thị "Mới nhất" nhưng truy vấn chạy `created_at ASC`.
+A clean design defines each sort option as a fixed `column` and `defaultDirection` pair. For instance, `newest` defaults to `DESC`, while `name` defaults to `ASC`. Avoid applying one implicit rule that causes a UI labeled "Newest" to execute `created_at ASC`.
 
 ~~~javascript
 const SORT_OPTIONS = Object.freeze({
@@ -218,19 +218,19 @@ function resolveSortOption(sortKey) {
 }
 ~~~
 
-Giá trị mặc định do code quyết định; nếu API cho phép đảo chiều, vẫn phải kiểm tra `ASC` hoặc `DESC` qua allowlist riêng.
+The default is decided by code; if the API allows reversing direction, `ASC` or `DESC` must still be checked against a separate allowlist.
 
-## 5. Vì sao quote identifier chưa đủ?
+## 5. Why Is Identifier Quoting Not Enough?
 
-Một số thư viện cung cấp hàm quote identifier như dấu nháy kép cho tên cột trong PostgreSQL. Quoting đúng cách có thể giữ một chuỗi ở vai trò identifier, nhưng không quyết định **người dùng có được phép chọn identifier ấy hay không**.
+Some libraries provide identifier-quoting functions, such as double-quoting column names in PostgreSQL. Proper quoting keeps a string in the role of an identifier, yet does not determine **whether the user is authorized to choose that identifier**.
 
-Ví dụ, một chức năng cho client lựa chọn mọi tên cột sau khi quote có thể làm lộ cột nhạy cảm qua cách sắp xếp hoặc cho phép truy vấn thực hiện việc không thuộc phạm vi tính năng. Quoting cũng không thể biến một biểu thức SQL tùy ý thành một lựa chọn nghiệp vụ có kiểm soát.
+For example, a feature that quotes and accepts any column name from the client can leak sensitive columns via sort order or enable queries outside the intended feature scope. Quoting also cannot turn an arbitrary SQL expression into a controlled business option.
 
-Khi chỉ hỗ trợ ba lựa chọn `newest`, `name`, `price`, cách đơn giản và dễ review nhất là **allowlist khóa nghiệp vụ**. Nếu nghiệp vụ cần tên cột động từ metadata có nguồn đáng tin cậy, hãy sử dụng API identifier của thư viện và kiểm tra cả quyền truy cập cột; phần SQL động vẫn phải được xem là thay đổi cấu trúc.
+When only three options (`newest`, `name`, `price`) are supported, the simplest and most reviewable approach is **a business-key allowlist**. If business logic requires dynamic column names from trusted metadata, use the library's identifier API and verify column access permissions; the dynamic SQL still constitutes a structural change.
 
-## 6. Sắp xếp theo nhiều trường
+## 6. Sorting by Multiple Fields
 
-Một bảng quản trị có thể cho phép sắp xếp nhiều cấp: ưu tiên trạng thái, rồi ngày tạo. Khi đó request có thể là:
+An admin table may allow multi-level sorting: priority by status, then creation date. The request might look like:
 
 ~~~json
 {
@@ -241,7 +241,7 @@ Một bảng quản trị có thể cho phép sắp xếp nhiều cấp: ưu ti�
 }
 ~~~
 
-Không nối mảng này bằng cách lấy `field` và `direction` nguyên văn. Cần giới hạn **độ dài danh sách**, **trường được phép**, **chiều sắp xếp**, **trùng khóa** và **các field chỉ xuất hiện với quyền phù hợp**.
+Do not concatenate this array using verbatim `field` and `direction` strings. Bound **list length**, **allowed fields**, **sort direction**, **duplicate keys**, and **fields restricted to specific permissions**.
 
 ~~~javascript
 const MULTI_SORT_COLUMNS = Object.freeze({
@@ -303,21 +303,21 @@ function buildOrderBy(sortList) {
     );
   }
 
-  // id không phải lựa chọn tự do từ client; luôn là khóa phụ duy nhất.
+  // id is never client-chosen; always the unique secondary key.
   parts.push("p.id ASC");
   return "ORDER BY " + parts.join(", ");
 }
 ~~~
 
-Sau khi hàm trả về `ORDER BY` đã được xây từ cú pháp tĩnh, có thể đưa nó vào query builder của server. Giá trị trong `WHERE`, `LIMIT` và `OFFSET` vẫn phải được bind. Với API public, tốt nhất còn có schema validation chuyên dụng trước khi gọi hàm để từ chối nested object/array bất thường.
+Once the function returns an `ORDER BY` built solely from static syntax, it can be passed into the server's query builder. Values in `WHERE`, `LIMIT`, and `OFFSET` must still be bound. For public APIs, it is best to also apply dedicated schema validation before calling the function to reject unexpected nested objects or arrays.
 
-Nếu mỗi khóa sort có chính sách riêng, ví dụ trường chỉ dùng trong báo cáo tài chính, hãy áp dụng **phân quyền cho sort key**, không chỉ kiểm tra nó tồn tại trong một allowlist toàn hệ thống.
+If individual sort keys carry distinct policies—for instance, a field only permitted in financial reports—enforce **sort-key authorization** rather than checking only against a global allowlist.
 
-## 7. Tie-breaker: vì sao thứ tự ổn định quan trọng?
+## 7. Tie-Breakers: Why Does Stable Ordering Matter?
 
-SQL **không cam kết thứ tự giữa những hàng có cùng giá trị trong toàn bộ các biểu thức ORDER BY**. Chẳng hạn có 200 sản phẩm cùng giá 100.000; câu `ORDER BY price ASC` chưa quy định sản phẩm nào xuất hiện trước trong nhóm bằng giá.
+SQL **does not guarantee ordering among rows that share identical values across all `ORDER BY` expressions**. Suppose 200 products cost 100,000; `ORDER BY price ASC` does not dictate which product comes first within that equal-price group.
 
-Với phân trang:
+With pagination:
 
 ~~~sql
 SELECT id, name, price
@@ -327,9 +327,9 @@ ORDER BY price ASC
 LIMIT 20 OFFSET 20;
 ~~~
 
-Nếu nhiều sản phẩm bằng giá, kế hoạch truy vấn hoặc biến động dữ liệu có thể khiến các hàng ở ranh giới trang thay đổi. Hậu quả có thể là phần tử lặp hoặc bị bỏ sót khi người dùng chuyển trang.
+When many products share the same price, query-plan changes or data churn can shift rows across page boundaries. This can result in duplicate or skipped items when users paginate.
 
-Thêm khóa duy nhất:
+Adding a unique key:
 
 ~~~sql
 SELECT id, name, price
@@ -339,11 +339,11 @@ ORDER BY price ASC NULLS LAST, id ASC
 LIMIT $2 OFFSET $3;
 ~~~
 
-Ở đây, `id` dùng làm **tie-breaker** để tạo thứ tự xác định tại một ảnh chụp dữ liệu nhất định. Nhưng nếu dữ liệu thay đổi giữa các request, `OFFSET` vẫn có thể bị dịch vị trí. Với bảng có lưu lượng ghi cao, hãy xem xét **keyset/cursor pagination**, quy tắc snapshot/transaction phù hợp và cách xử lý hàng được thêm, xóa hoặc cập nhật.
+Here, `id` serves as a **tie-breaker** to establish deterministic ordering within a given data snapshot. However, if rows change between requests, `OFFSET` can still drift. For write-heavy tables, consider **keyset/cursor pagination**, appropriate snapshot/transaction semantics, and handling inserted, deleted, or updated rows.
 
-### Lưu ý khi dùng keyset pagination
+### Notes on Using Keyset Pagination
 
-Nếu thứ tự là `created_at DESC, id DESC` và hai cột đều NOT NULL, truy vấn trang tiếp theo có thể dùng cặp giá trị cuối cùng của trang hiện tại:
+If the order is `created_at DESC, id DESC` and both columns are `NOT NULL`, the next-page query can use the last row's pair of values from the current page:
 
 ~~~sql
 SELECT id, name, created_at
@@ -354,52 +354,52 @@ ORDER BY created_at DESC, id DESC
 LIMIT $4;
 ~~~
 
-Điều kiện tuple ở đây phù hợp với **hai khóa đều giảm dần, không NULL** trên PostgreSQL. Với chiều trộn lẫn, NULLS FIRST/LAST, collation đặc biệt hoặc khóa có thể thay đổi, điều kiện con trỏ phải được xây lại đúng ngữ nghĩa, không sao chép công thức một cách máy móc. Cursor cần mang giá trị sort đã được xác minh, được ràng buộc với bộ lọc/người dùng và chống sửa đổi khi có yêu cầu bảo mật.
+The tuple comparison here fits **two descending, non-NULL keys** in PostgreSQL. With mixed directions, `NULLS FIRST/LAST`, special collations, or mutable sort keys, the cursor predicate must be reconstructed with matching semantics rather than copied mechanically. Cursors should carry validated sort values, stay bound to the active filters/user, and be tamper-resistant when security requires it.
 
-## 8. NULLS FIRST/LAST: chính sách sắp xếp cũng là cú pháp
+## 8. `NULLS FIRST/LAST`: Null Placement Policy Is Also Syntax
 
-Giả sử giá của một số sản phẩm chưa được công bố (`price IS NULL`). Theo PostgreSQL, thứ tự mặc định đặt NULL **cuối với ASC** và **đầu với DESC**, nếu không khai báo `NULLS FIRST/LAST`.
+Suppose some products do not have a published price (`price IS NULL`). In PostgreSQL, default ordering puts `NULL`s **last for `ASC`** and **first for `DESC`**, unless `NULLS FIRST/LAST` is declared.
 
-Nếu giao diện luôn muốn đưa giá chưa có xuống cuối, câu lệnh nên quy định rõ:
+If the UI always wants unpriced items at the bottom, the query must state this explicitly:
 
 ~~~sql
 ORDER BY price ASC NULLS LAST, id ASC
 ORDER BY price DESC NULLS LAST, id ASC
 ~~~
 
-Tùy hệ quản trị, cú pháp và thứ tự mặc định của NULL có thể khác. Nếu API cho phép người dùng chọn vị trí NULL, cũng phải cho chọn qua enum hoặc mapping hằng số, ví dụ `last → NULLS LAST`, `first → NULLS FIRST`. Không nối nguyên `req.query.nulls` vào SQL.
+Syntax and default `NULL` ordering vary across DBMSs. If an API lets users choose null placement, restrict it via an enum or constant mapping, such as `last → NULLS LAST`, `first → NULLS FIRST`. Never concatenate raw `req.query.nulls` into SQL.
 
-Một cách khác là xây biểu thức `CASE WHEN price IS NULL THEN ...` do server xác định. Tuy nhiên, cần đánh giá chi phí, khả năng dùng index và hành vi với các kiểu dữ liệu khác.
+Another option is a server-defined `CASE WHEN price IS NULL THEN ...` expression. However, evaluate its cost, index usability, and behavior across data types.
 
-## 9. Biểu thức sắp xếp, collation và alias
+## 9. Sort Expressions, Collations, and Aliases
 
-Không phải mọi lựa chọn sắp xếp đều tương ứng với một tên cột đơn giản. Có thể cần:
+Not every sort option maps to a simple column name. You might need:
 
 ~~~sql
--- Sắp tên không phân biệt hoa thường theo biểu thức cố định:
+-- Case-insensitive name sorting via a fixed expression:
 ORDER BY lower(name) ASC, id ASC;
 
--- Sắp theo điểm đã tính trong truy vấn:
+-- Sorting by a computed score in the query:
 SELECT id, name, (views * 2 + sales * 3) AS popularity_score
 FROM products
 ORDER BY popularity_score DESC, id ASC;
 ~~~
 
-Khi hỗ trợ các lựa chọn này, ánh xạ khóa API đến **biểu thức do code viết sẵn**, chẳng hạn `nameInsensitive → lower(p.name)` hoặc `popular → popularity_score`. Không chấp nhận một field mang tên `expression` rồi chèn SQL tùy ý.
+When supporting such options, map API keys to **pre-written code expressions**, such as `nameInsensitive → lower(p.name)` or `popular → popularity_score`. Never accept an `expression` field to inject arbitrary SQL.
 
-Các vấn đề cần thiết kế rõ:
+Design considerations to clarify:
 
-- **Collation:** thứ tự chữ có thể phụ thuộc locale và cấu hình database. Nếu ứng dụng hỗ trợ locale, chỉ cho phép một tập collation đã cấu hình và được kiểm soát; không bind một tên collation như một giá trị rồi kỳ vọng nó trở thành cú pháp.
-- **Alias:** tên alias chỉ nên được chọn trong truy vấn do code tạo; bảo đảm alias tồn tại ở đúng scope.
-- **Biểu thức tốn kém:** sắp xếp theo hàm phức tạp có thể khiến database không dùng được index thường; cân nhắc index biểu thức hoặc cột đã tính trước.
-- **Giá trị nhạy cảm:** không cho người dùng sắp theo một cột mà họ không có quyền truy cập chỉ vì cột tồn tại.
-- **Portability:** cú pháp `NULLS LAST`, collation, cách xử lý alias hoặc function khác nhau giữa SQL dialect.
+- **Collation:** alphabetical order can depend on locale and database settings. If the application supports locales, permit only a preconfigured, controlled set of collations; never bind a collation name as a value expecting it to act as syntax.
+- **Alias:** alias names may only be selected inside code-generated queries; ensure the alias exists in the right scope.
+- **Expensive expressions:** sorting by complex functions can prevent the database from using regular indexes; consider expression indexes or precomputed columns.
+- **Sensitive values:** never let users sort by a column they lack permission to read merely because the column exists.
+- **Portability:** `NULLS LAST`, collations, alias handling, and function behavior vary across SQL dialects.
 
-Nếu một hệ thống hỗ trợ nhiều dialect, nên dùng query builder/ORM có khả năng tạo cấu trúc tương ứng thay vì ghép chuỗi đặc thù của một hệ trong mọi backend.
+If a system supports multiple dialects, use a query builder/ORM capable of emitting dialect-appropriate structures rather than concatenating one engine's string syntax across all backends.
 
-## 10. Ví dụ với SQLAlchemy: dùng column expression thay vì ghép SQL thô
+## 10. SQLAlchemy Example: Using Column Expressions Instead of Raw SQL Concatenation
 
-SQLAlchemy có thể tạo biểu thức ORDER BY bằng các đối tượng cột do ứng dụng kiểm soát. Ví dụ Python (SQLAlchemy Core):
+SQLAlchemy can construct `ORDER BY` expressions from application-controlled column objects. Python example (SQLAlchemy Core):
 
 ~~~python
 from sqlalchemy import (
@@ -433,7 +433,7 @@ def make_statement(tenant_id, sort_key, direction):
     column = SORT_COLUMNS[sort_key]
     ordered = column.asc() if direction == "asc" else column.desc()
 
-    # NULLS LAST yêu cầu dialect hỗ trợ tương ứng.
+    # NULLS LAST requires dialect support.
     return (
         select(products.c.id, products.c.name, products.c.price)
         .where(products.c.tenant_id == tenant_id)
@@ -442,13 +442,13 @@ def make_statement(tenant_id, sort_key, direction):
     )
 ~~~
 
-Điểm an toàn là `SORT_COLUMNS` chứa **column objects** được định nghĩa sẵn, và `.asc()`, `.desc()` được gọi sau khi kiểm tra enum. SQLAlchemy quản lý việc biên dịch biểu thức và binding các giá trị filter. Không thay bằng `text(request.query["orderBy"])`, `literal_column(untrusted_input)` hoặc các API nhận SQL fragment thô.
+The safety point is that `SORT_COLUMNS` holds **predefined column objects**, and `.asc()` / `.desc()` are called after enum validation. SQLAlchemy handles compiling expressions and binding filter values. Never replace this with `text(request.query["orderBy"])`, `literal_column(untrusted_input)`, or APIs accepting raw SQL fragments.
 
-Lưu ý kiểu ngày và index, phiên bản thư viện và dialect thực tế của dự án. Khi cần phân quyền theo sort key, xác định allowlist theo endpoint/vai trò trước khi xây statement.
+Verify date types, indexes, library version, and the project's actual dialect. When sort keys require authorization, determine the allowlist per endpoint/role before building the statement.
 
-## 11. Ví dụ Java với JDBC PreparedStatement
+## 11. Java Example With JDBC `PreparedStatement`
 
-JDBC `PreparedStatement` thường dùng `?` để bind giá trị, không bind tên cột hay từ khóa `ASC`/`DESC`. Vì vậy, với `ORDER BY`, lập trình viên có thể chọn cột và chiều từ enum:
+JDBC `PreparedStatement` uses `?` to bind values, not column names or `ASC`/`DESC` keywords. Therefore, for `ORDER BY`, developers can select the column and direction from enums:
 
 ~~~java
 enum SortField {
@@ -466,7 +466,7 @@ enum SortDirection {
     ASC, DESC
 }
 
-// field và direction đã được parse/validate thành enum.
+// field and direction have been parsed/validated into enums.
 String sql = "SELECT id, name, price FROM products " +
     "WHERE tenant_id = ? ORDER BY " +
     field.sqlColumn + " " + direction.name() +
@@ -476,20 +476,20 @@ try (PreparedStatement stmt = connection.prepareStatement(sql)) {
     stmt.setLong(1, authenticatedTenantId);
     try (ResultSet rs = stmt.executeQuery()) {
         while (rs.next()) {
-            // Đọc dữ liệu kết quả.
+            // Read result data.
         }
     }
 }
 ~~~
 
-Ví dụ này dùng cú pháp `NULLS LAST` phù hợp với PostgreSQL; với database khác có thể cần cách xử lý tương đương. `field` và `direction` phải là các enum do server parse từ các lựa chọn hợp lệ; không gán chúng bằng chuỗi SQL tùy ý từ client.
+This example uses `NULLS LAST` syntax compatible with PostgreSQL; other databases may require an equivalent approach. `field` and `direction` must be enums parsed on the server from valid options; never assign arbitrary client SQL strings to them.
 
-## 12. Có thể giữ SQL hoàn toàn cố định bằng CASE và bind sort key không?
+## 12. Can You Keep SQL Completely Fixed Using `CASE` and Bind the Sort Key?
 
-Trong một số trường hợp, có thể dùng `CASE` để chọn một **giá trị biểu thức** từ nhiều cột được viết sẵn:
+In some situations, `CASE` can select an **expression value** from multiple pre-written columns:
 
 ~~~sql
--- PostgreSQL: hai khóa tùy chọn có kiểu trả về được giữ riêng.
+-- PostgreSQL: two optional keys with separate return types kept distinct.
 SELECT id, name, created_at
 FROM products
 WHERE tenant_id = $1
@@ -499,19 +499,19 @@ ORDER BY
   id ASC;
 ~~~
 
-Trong ví dụ, `$2` là giá trị enum được bind; cả `name` và `created_at` nằm sẵn trong SQL cố định. Cách này có thể hữu ích khi số lựa chọn ít và chiều sắp xếp cố định. Tuy nhiên:
+In this example, `$2` is a bound enum value; both `name` and `created_at` are baked into fixed SQL. This can be useful when there are few options and fixed directions. However:
 
-- `CASE` quyết định **giá trị dùng để sort**, không thể thay một tên cột tùy ý bằng bind parameter.
-- Mỗi nhánh `CASE` trong cùng biểu thức phải có kiểu tương thích theo quy tắc của database; không trộn bừa string và timestamp.
-- Nếu muốn cả ASC/DESC động, sẽ cần các biểu thức cố định riêng hoặc nhiều nhánh `CASE`, làm truy vấn dài và khó bảo trì.
-- Cách viết này có thể hạn chế việc sử dụng index cho `ORDER BY` so với các truy vấn chuyên biệt; cần kiểm tra kế hoạch thực thi khi có dữ liệu lớn.
-- Vẫn cần validate `$2` thuộc allowlist và có tie-breaker.
+- `CASE` chooses **the value to sort by**; it cannot substitute an arbitrary column name via a bind parameter.
+- Every branch within a single `CASE` expression must have compatible types per database rules; do not mix strings and timestamps carelessly.
+- Supporting dynamic `ASC`/`DESC` as well requires separate fixed expressions or extra `CASE` branches, making queries verbose and hard to maintain.
+- This pattern can hinder index utilization for `ORDER BY` compared to dedicated queries; inspect execution plans on large datasets.
+- `$2` still needs allowlist validation and a tie-breaker.
 
-Trong phần lớn API có vài lựa chọn sort, **allowlist biểu thức SQL** hoặc **column expression của ORM** giúp mã dễ hiểu và kiểm soát hiệu năng hơn. `CASE` là một giải pháp có điều kiện, không phải lý do bỏ validation.
+In most APIs with several sort choices, **an allowlist of SQL expressions** or **ORM column expressions** produces clearer code and better performance control. `CASE` is a conditional technique, not a reason to skip validation.
 
-## 13. WHERE, LIMIT và OFFSET: bind đúng vị trí
+## 13. `WHERE`, `LIMIT`, and `OFFSET`: Binding the Right Positions
 
-Sắp xếp thường đi cùng filter và phân trang. Trong PostgreSQL, giá trị dùng trong `WHERE`, `LIMIT` và `OFFSET` có thể được bind; cần xác thực kiểu và miền giá trị trước khi sử dụng:
+Sorting commonly accompanies filtering and pagination. In PostgreSQL, values in `WHERE`, `LIMIT`, and `OFFSET` can be bound; validate types and ranges before use:
 
 ~~~javascript
 const status = req.query.status;
@@ -519,7 +519,7 @@ if (typeof status !== "string" || !["active", "archived"].includes(status)) {
   return res.status(400).json({ error: "Invalid status" });
 }
 
-const limit = 20;  // Giới hạn do backend quyết định hoặc đã validate.
+const limit = 20;  // Limit decided or validated by backend.
 const offset = 0;
 
 const query = {
@@ -534,13 +534,13 @@ const query = {
 const rows = await pool.query(query);
 ~~~
 
-Không dùng `req.query.limit` như một đoạn SQL raw. Nếu nhận từ query string, cần chuyển chuỗi thành số với kiểm tra chặt chẽ, từ chối NaN, số âm, phần thập phân, giá trị quá lớn hoặc ngoài hợp đồng. Việc `LIMIT` được bind không tự ngăn truy vấn quá nặng nếu cho phép giá trị không giới hạn.
+Never insert `req.query.limit` as raw SQL. When parsing from a query string, convert strings to numbers strictly, rejecting `NaN`, negative numbers, decimals, oversized values, or out-of-contract inputs. Having `LIMIT` bound does not prevent overly expensive queries if unbounded values are accepted.
 
-Với các hệ quản trị khác, cú pháp phân trang và khả năng bind có thể khác; không chuyển mẫu PostgreSQL sang một dialect khác mà không kiểm tra.
+Across different DBMSs, pagination syntax and bindability vary; never port a PostgreSQL pattern to another dialect without verifying.
 
-## 14. Dữ liệu từ database và cấu hình báo cáo đã lưu
+## 14. Data From the Database and Saved Report Configurations
 
-Một form có thể lưu sở thích sắp xếp vào database:
+A form may store sort preferences in the database:
 
 ~~~json
 {
@@ -549,14 +549,14 @@ Một form có thể lưu sở thích sắp xếp vào database:
 }
 ~~~
 
-Khi job đọc lại bản ghi, **giá trị vẫn là dữ liệu**. Không được lấy `savedReport.sortBy` và `savedReport.direction` rồi nối thẳng vào SQL với lý do dữ liệu đến từ database nội bộ.
+When a job reads the record back, **the values are still data**. Never take `savedReport.sortBy` and `savedReport.direction` and concatenate them directly into SQL on the assumption that data comes from an internal database.
 
-Rủi ro **second-order injection** xuất hiện khi dữ liệu bên ngoài được lưu ở thời điểm A và chỉ trở thành cú pháp trong câu SQL tại thời điểm B. Job nên áp dụng lại mapping allowlist theo schema hiện tại, xác minh quyền truy cập tài nguyên và dùng binding cho các giá trị khác.
+**Second-order injection** arises when external data stored at time A becomes syntax inside a SQL statement at time B. The job should re-apply the allowlist mapping against the current schema, verify resource permissions, and bind all other values.
 
 ~~~javascript
-// Ví dụ: dữ liệu đã được đọc từ DB nhưng vẫn phải được kiểm tra.
+// Example: data read from DB must still be validated.
 const query = buildProductQuery({
-  tenantId: jobTenantId,              // Ngữ cảnh job đã xác thực.
+  tenantId: jobTenantId,              // Authenticated job context.
   sortBy: savedReport.sortBy,
   direction: savedReport.direction,
   limit: 50,
@@ -566,38 +566,38 @@ const query = buildProductQuery({
 await pool.query(query);
 ~~~
 
-Nếu có nhiều phiên bản cấu hình báo cáo, hệ thống nên chuyển đổi dữ liệu cũ theo schema rõ ràng. Không nên tự lấy một tên cột mới từ cấu hình cũ rồi mặc định rằng nó được phép trong truy vấn hiện tại.
+If multiple report-configuration versions exist, migrate old data under an explicit schema. Never pull a column name from an old configuration and assume it remains permitted in current queries.
 
-## 15. Alternate encoding và input validation
+## 15. Alternate Encoding and Input Validation
 
-Client có thể gửi tên sort qua URL query, JSON, form hoặc các API đối tác. Ví dụ `sortBy=%6Eame` qua query URL-encoded có thể được parser giải mã thành `name`. Việc dùng allowlist **sau bước parsing hợp lệ** giúp kiểm tra trên giá trị mà ứng dụng thực sự sử dụng.
+Clients may submit sort names via URL queries, JSON, forms, or partner APIs. For example, `sortBy=%6Eame` in a URL-encoded query can be decoded by the parser into `name`. Applying the allowlist **after valid parsing** checks the exact value the application actually uses.
 
-Cần chú ý:
+Key precautions:
 
-- Không tự URL-decode lần nữa sau khi framework đã parse; double encoding có thể làm giá trị đổi nghĩa qua các tầng.
-- Chỉ nhận kiểu scalar string cho `sortBy` và `direction`; array, object hoặc duplicate fields phải có chính sách rõ ràng tại parser/schema.
-- Không tự trim/lowercase một cách mơ hồ nếu hợp đồng không định nghĩa; nếu cho phép chữ hoa/thường, chuẩn hóa một lần trước khi kiểm tra allowlist.
-- Không nhận identifier từ raw JSON object, cấu hình tùy ý hoặc filter DSL mà không ánh xạ lại thành cú pháp tĩnh.
-- Tham số hóa các giá trị `WHERE` dù chúng đã qua validation; validation không thay thế SQL binding.
+- Never URL-decode a second time after the framework has parsed parameters; double decoding can change meaning across layers.
+- Accept only scalar strings for `sortBy` and `direction`; arrays, objects, or duplicate fields need clear parser/schema policies.
+- Avoid ambiguous trimming/lowercasing unless specified in the contract; if casing is allowed, normalize once before checking the allowlist.
+- Never accept identifiers from raw JSON objects, arbitrary configs, or filter DSLs without mapping back to static syntax.
+- Parameterize `WHERE` values even after validation; validation never replaces SQL binding.
 
-Một chuỗi `"constructor"`, `"__proto__"` hoặc object thay cho string có thể làm lộ lỗi ở code tra cứu mapping không chặt chẽ. Kiểm tra đúng kiểu và own property, hoặc dùng `Map` với các khóa xác định, giúp xử lý nhất quán.
+Strings like `"constructor"`, `"__proto__"`, or an object in place of a string can trigger bugs in loose mapping lookups. Checking exact types and own properties, or using a `Map` with defined keys, ensures consistent handling.
 
-## 16. Phân quyền và hiệu năng của ORDER BY động
+## 16. Authorization and Performance in Dynamic `ORDER BY`
 
-### Phân quyền
+### Authorization
 
-Khi API cho phép `sortBy`, nó đang cho người dùng chọn **thuộc tính được dùng trong phép so sánh**. Dù câu SQL không trả một cột ra ngoài, việc quan sát thứ tự có thể tiết lộ thông tin tương quan về trường nội bộ. Vì vậy:
+When an API permits `sortBy`, it lets users choose **which attribute is used in comparisons**. Even if a column is not returned in the output, observing row order can reveal correlated information about internal fields. Therefore:
 
-1. Chỉ cho phép những trường thực sự cần thiết cho chức năng và quyền của người gọi.
-2. Luôn ràng buộc phạm vi tenant hoặc tài nguyên được phép ở `WHERE`.
-3. Không chuyển các SQL expression hoặc field names nội bộ thành API public.
-4. Với truy vấn đa tenant hoặc các bảng liên kết, dùng tên cột đầy đủ như `p.created_at` để tránh mơ hồ; ràng buộc quyền tại từng join cần thiết.
+1. Permit only fields genuinely required by the feature and the caller's role.
+2. Always constrain the tenant or authorized resource scope in `WHERE`.
+3. Never expose internal SQL expressions or field names as public APIs.
+4. In multi-tenant queries or joined tables, use qualified column names like `p.created_at` to avoid ambiguity; enforce permissions on every necessary join.
 
-### Hiệu năng
+### Performance
 
-`ORDER BY` có thể yêu cầu database sort một tập hàng lớn. Tùy điều kiện filter, index, collation và biểu thức, database có thể hoặc không thể dùng index để tránh sort tốn kém.
+`ORDER BY` may force the database to sort a large set of rows. Depending on filters, indexes, collations, and expressions, the database may or may not be able to use an index to avoid an expensive sort.
 
-Ví dụ truy vấn thường gặp:
+Common query pattern:
 
 ~~~sql
 SELECT id, name, created_at
@@ -607,45 +607,45 @@ ORDER BY created_at DESC, id ASC
 LIMIT $2;
 ~~~
 
-Một index có thể cân nhắc cho dạng truy vấn này (PostgreSQL):
+An index worth considering for this pattern (PostgreSQL):
 
 ~~~sql
 CREATE INDEX idx_products_tenant_created_id
 ON products (tenant_id, created_at DESC, id ASC);
 ~~~
 
-Đây là **gợi ý để thử trên dữ liệu thực tế**, không phải lời khẳng định index luôn được dùng hoặc luôn cải thiện hiệu năng. Các truy vấn sort theo `lower(name)` hoặc `price` có thể cần index khác, và việc tạo quá nhiều index làm tăng chi phí ghi dữ liệu.
+This is **a suggestion to test against real data**, not a guarantee that the index will always be used or improve performance. Queries sorting by `lower(name)` or `price` may need different indexes, and creating too many indexes increases write overhead.
 
-Khi kiểm tra hiệu năng, dùng `EXPLAIN` hoặc `EXPLAIN ANALYZE` trong môi trường thử nghiệm với tập dữ liệu đại diện; quan sát Sort, Index Scan, rows, thời gian và bộ nhớ. Với PostgreSQL, `EXPLAIN ANALYZE` **thực thi** truy vấn nên chỉ dùng với thao tác thích hợp trên môi trường được phép.
+When evaluating performance, use `EXPLAIN` or `EXPLAIN ANALYZE` in a test environment with representative datasets; inspect Sort, Index Scan, row counts, timing, and memory. In PostgreSQL, `EXPLAIN ANALYZE` **executes** the query, so use it only on appropriate operations in authorized environments.
 
-## 17. Kiểm thử ORDER BY động
+## 17. Testing Dynamic `ORDER BY`
 
-Đừng chỉ kiểm tra rằng server trả HTTP 200. Một API có thể trả 200 nhưng sắp sai vì `ORDER BY $1` dùng literal, hoặc chỉ đúng với vài bản ghi do dữ liệu trùng khóa.
+Do not merely check that the server returns HTTP 200. An API can return 200 while sorting incorrectly due to `ORDER BY $1` using a literal, or appear right on a handful of records until ties occur.
 
-| Ca kiểm thử | Đầu vào | Kết quả mong đợi |
+| Test Case | Input | Expected Result |
 |---|---|---|
-| Khóa mặc định | Không gửi `sortBy` | Dùng `created_at DESC` theo hợp đồng |
-| Sắp theo tên | `sortBy=name&direction=asc` | Cột `p.name`, chiều `ASC`, tie-breaker `p.id` |
-| Sắp theo giá | `price` + `desc` | Đúng giá giảm dần và chính sách NULL |
-| Khóa không tồn tại | `sortBy=private_note` | Từ chối; không đưa chuỗi vào SQL |
-| Chuỗi có cú pháp SQL | Một giá trị `sortBy` chứa dấu ngoặc/toán tử | Từ chối vì ngoài allowlist |
-| Chiều không hợp lệ | `direction=descending` | Từ chối, không nối raw input |
-| Kiểu sai | `sortBy` là array/object/null | Từ chối theo schema |
-| Duplicate key | Gửi hai giá trị `sortBy` | Parser/schema xử lý theo chính sách xác định |
-| Khóa prototype | `sortBy=constructor` | Không chấp nhận khóa ngoài mapping |
-| Nhiều sort key | Danh sách hợp lệ 1–3 khóa | Giữ đúng ưu tiên sắp xếp, thêm id tie-breaker |
-| Sort key lặp | Hai mục `name` | Từ chối hoặc chuẩn hóa theo hợp đồng |
-| NULL | Giá trị sort có NULL | Kết quả theo `NULLS LAST` đã định nghĩa |
-| Hàng trùng giá | Nhiều sản phẩm có giá bằng nhau | Phân biệt bằng khóa `id`, không trôi thứ tự trong cùng snapshot |
-| Phân trang | Trang liên tiếp | Không trùng/bỏ sót với tập dữ liệu cố định và thứ tự duy nhất |
-| Chéo tenant | Có cùng tên/giá ở hai tenant | Chỉ trả hàng được phép |
-| Stored preference | Đọc cấu hình sort từ DB | Vẫn qua allowlist trước khi dựng SQL |
-| Đầu vào được encode | `sortBy=%6Eame` qua query URL | Parse thành `name`, kiểm tra allowlist nhất quán |
-| Query tốn tài nguyên | Giá trị limit/offset quá lớn | Từ chối hoặc giới hạn theo hợp đồng |
+| Default key | `sortBy` omitted | Uses `created_at DESC` per contract |
+| Sort by name | `sortBy=name&direction=asc` | Column `p.name`, direction `ASC`, tie-breaker `p.id` |
+| Sort by price | `price` + `desc` | Correct descending price and NULL policy |
+| Nonexistent key | `sortBy=private_note` | Rejected; string never enters SQL |
+| String with SQL syntax | `sortBy` containing parentheses/operators | Rejected as outside allowlist |
+| Invalid direction | `direction=descending` | Rejected, raw input not concatenated |
+| Wrong type | `sortBy` as array/object/null | Rejected by schema |
+| Duplicate key | Sending two `sortBy` values | Parser/schema handles under deterministic policy |
+| Prototype key | `sortBy=constructor` | Rejects keys outside the mapping |
+| Multiple sort keys | Valid list of 1–3 keys | Preserves priority order, appends `id` tie-breaker |
+| Repeated sort key | Two `name` items | Rejected or normalized per contract |
+| NULL | Sort values containing `NULL` | Ordered per defined `NULLS LAST` |
+| Tied prices | Multiple products with identical price | Distinguished by `id`, no order drift within the same snapshot |
+| Pagination | Consecutive pages | No duplicates/skips on a fixed dataset with unique ordering |
+| Cross-tenant | Identical names/prices in two tenants | Returns only authorized rows |
+| Stored preference | Reading sort config from DB | Still passes through allowlist before building SQL |
+| Encoded input | `sortBy=%6Eame` in URL query | Parsed to `name`, validated consistently against allowlist |
+| Expensive query | Oversized limit/offset values | Rejected or capped per contract |
 
-### Unit test cho query builder
+### Unit Tests for the Query Builder
 
-Ví dụ sử dụng `node:test`; giả định hàm `buildProductQuery` đã được đưa vào module cần kiểm tra:
+Example using `node:test`, assuming `buildProductQuery` is exported by the module under test:
 
 ~~~javascript
 import test from "node:test";
@@ -711,70 +711,70 @@ test("rejects excessive pagination", () => {
 });
 ~~~
 
-Các unit test chỉ kiểm tra hợp đồng của **query builder**. Kiểm thử tích hợp cần dùng database thử nghiệm và dữ liệu được xây có chủ đích: hai bản ghi trùng tên, nhiều giá NULL, giá bằng nhau, hai tenant khác nhau và ít nhất vài trang kết quả. Khi sort theo tên, collation của DB có thể cho thứ tự khác quy tắc sắp chữ của giao diện; kết quả kỳ vọng phải theo đúng cấu hình database hoặc chính sách đã định nghĩa.
+Unit tests only check the **query builder** contract. Integration tests need a test database and intentionally crafted data: two records with the same name, multiple `NULL` prices, equal prices, two distinct tenants, and at least several pages of results. When sorting by name, DB collation may differ from UI alphabetical rules; expected results must match the database configuration or defined policy.
 
-### Kiểm tra hành vi cuối
+### Verifying End-to-End Behavior
 
-Nên quan sát:
+Verify that:
 
-1. SQL text do code tạo chỉ chứa những cột, chiều và biểu thức trong allowlist.
-2. Mảng bind chứa đúng tenant, giá trị lọc và tham số phân trang.
-3. Kết quả theo đúng chiều và chính sách NULL; tie-breaker có tác dụng.
-4. Không thể dùng lựa chọn sort để đọc dữ liệu ngoài tenant hoặc gây truy vấn ngoài phạm vi được phép.
-5. Job chạy lại cấu hình báo cáo đã lưu không tạo SQL fragment từ dữ liệu bên ngoài.
+1. Code-generated SQL text contains only allowlisted columns, directions, and expressions.
+2. The bind array holds the exact tenant, filter values, and pagination parameters.
+3. Results follow the expected direction and `NULL` policy; the tie-breaker works.
+4. Sort selections cannot be used to read cross-tenant data or execute out-of-scope queries.
+5. Jobs re-running saved report configs never create SQL fragments from external data.
 
-## 18. Những sai lầm phổ biến
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| `ORDER BY " + req.query.sortBy` | Chuỗi client bị diễn giải thành SQL | Mapping khóa nghiệp vụ sang cột cố định |
-| `ORDER BY $1` với giá trị tên cột | Không chọn identifier mong muốn | Allowlist hoặc ORM column expression |
-| Chỉ escape dấu nháy trong sortBy | Không giải quyết cú pháp biểu thức ORDER BY | Không chèn raw input vào SQL |
-| Chỉ whitelist cột, nối `direction` | Chiều vẫn là điểm nhận cú pháp tùy ý | Kiểm tra riêng `ASC`/`DESC` |
-| Whitelist ở root nhưng nhận nested sort array tùy ý | Bỏ sót object, duplicate, nhiều khóa quá mức | Schema đệ quy và giới hạn độ dài |
-| Cho phép mọi cột vì đã quote identifier | Mở rộng tính năng vượt quyền và có thể lộ tín hiệu dữ liệu | Allowlist theo endpoint/quyền |
-| Dùng `ORDER BY price` khi phân trang nhiều hàng bằng giá | Thứ tự không được xác định hoàn toàn | Thêm khóa duy nhất phá hòa |
-| Nối sở thích sort lấy từ database | Second-order injection | Validate/allowlist lại khi dùng |
-| Không quy định NULL ordering | Kết quả khác kỳ vọng hoặc khác DB | Chính sách NULL rõ ràng theo dialect |
-| Sắp xếp biểu thức quá tốn chi phí | Truy vấn chậm, có thể bị lạm dụng | Chỉ cho phép biểu thức cần thiết; index, quota, limit |
-| Cho client gửi `collation` tự do | Dữ liệu đổi thành cú pháp hoặc cách so sánh ngoài thiết kế | Tập collation tĩnh, được kiểm thử |
+| `ORDER BY " + req.query.sortBy` | Client string interpreted as SQL | Map business key to fixed column |
+| `ORDER BY $1` with column name value | Does not select intended identifier | Allowlist or ORM column expression |
+| Only escaping quotes in `sortBy` | Does not address `ORDER BY` expression syntax | Never insert raw input into SQL |
+| Allowlisting column only, concatenating `direction` | Direction remains an arbitrary syntax vector | Validate `ASC`/`DESC` separately |
+| Allowlisting at root while accepting arbitrary nested sort arrays | Misses objects, duplicates, excessive keys | Recursive schema and length limits |
+| Permitting all columns because identifiers are quoted | Expands feature beyond permissions and may leak data signals | Per-endpoint/role allowlist |
+| Using `ORDER BY price` when paginating many equal prices | Order is not fully deterministic | Add unique tie-breaker key |
+| Concatenating sort preferences loaded from database | Second-order injection | Re-validate/allowlist at use time |
+| Omitting `NULL` ordering policy | Unexpected or DBMS-dependent results | Explicit dialect-appropriate `NULL` policy |
+| Sorting on overly expensive expressions | Slow queries, abuse vector | Allow only necessary expressions; indexes, quotas, limits |
+| Letting clients pass arbitrary `collation` | Data turns into syntax or unintended comparison rules | Static, tested set of collations |
 
-## 19. Bài tập tình huống
+## 19. Case Exercise
 
-Một ứng dụng quản lý giao dịch có API:
+A transaction management application provides the API:
 
 ~~~http
 GET /transactions?sortBy=amount&direction=desc&pageSize=25
 ~~~
 
-Cơ sở dữ liệu có các cột `id`, `tenant_id`, `created_at`, `amount`, `status`, `internal_risk_score`. Người dùng thường chỉ được sắp theo `created_at`, `amount`, `status`; riêng nhân viên có quyền phù hợp được phép sắp theo `internal_risk_score`.
+The database has columns `id`, `tenant_id`, `created_at`, `amount`, `status`, and `internal_risk_score`. Standard users may only sort by `created_at`, `amount`, and `status`; staff with appropriate permissions may additionally sort by `internal_risk_score`.
 
-Hãy thiết kế:
+Design:
 
-1. Schema đầu vào: sort key và direction là enum, pageSize nguyên trong khoảng 1–100, cấu trúc request không cho phép giá trị array/object bất ngờ.
-2. Allowlist phân theo quyền: user thường không thể chọn `internal_risk_score`; admin có quyền phù hợp có thể chọn qua khóa nghiệp vụ riêng.
-3. Query builder: ánh xạ khóa thành cột SQL cố định; dùng bind cho `tenantId` và `pageSize`; không nhận raw identifier.
-4. Quy tắc NULL và tie-breaker: `ORDER BY amount DESC NULLS LAST, id ASC` cho trường hợp sort theo số tiền.
-5. Kiểm thử: cùng amount, nhiều hàng NULL, request chéo tenant, sort key có nội dung giống biểu thức SQL và trường sort chỉ admin được dùng.
-6. Hiệu năng: kiểm tra kế hoạch truy vấn cho ba sort phổ biến, mức dữ liệu lớn và phương án phân trang nếu offset ngày càng sâu.
+1. Input schema: `sort` key and `direction` as enums, `pageSize` integer in 1–100, request structure rejecting unexpected arrays/objects.
+2. Role-scoped allowlists: regular users cannot select `internal_risk_score`; appropriately authorized admins can select it via a dedicated business key.
+3. Query builder: map keys to fixed SQL columns; bind `tenantId` and `pageSize`; never accept raw identifiers.
+4. `NULL` and tie-breaker rules: `ORDER BY amount DESC NULLS LAST, id ASC` when sorting by amount.
+5. Testing: equal amounts, multiple `NULL` rows, cross-tenant requests, sort keys resembling SQL expressions, and admin-only sort fields.
+6. Performance: inspect query plans for the three common sorts, large datasets, and pagination strategy as offset grows deep.
 
-Sau đó mở rộng API cho hai khóa sắp xếp. Định nghĩa rõ thứ tự ưu tiên, giới hạn số khóa, cách xử lý duplicate và cách sinh một tie-breaker duy nhất. Không để người dùng tự gửi một mảnh `ORDER BY` hoàn chỉnh.
+Then extend the API to two sort keys. Explicitly define priority order, key count limits, duplicate handling, and how a unique tie-breaker is emitted. Never let users submit a full `ORDER BY` fragment themselves.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao bind parameter cho `WHERE` không tự bảo vệ phần `ORDER BY` nếu phần đó vẫn nối chuỗi từ request?
-2. Tại sao `ORDER BY $1` với tham số `"name"` không tương đương `ORDER BY name`?
-3. Phân biệt một khóa API `"newest"` và tên cột SQL `p.created_at`. Thành phần nào quyết định ánh xạ?
-4. Vì sao phải validate `direction` riêng dù `sortBy` đã thuộc allowlist?
-5. Khi `price` có nhiều NULL, cần lựa chọn nào để giao diện có hành vi nhất quán?
-6. Nếu có nhiều hàng cùng giá, việc thêm `id` làm tie-breaker cải thiện phân trang ra sao và chưa giải quyết vấn đề nào?
-7. Tại sao sort key lấy từ cấu hình đã lưu trong database vẫn cần kiểm tra lại?
-8. Vì sao quote identifier đúng cách vẫn không thay thế được giới hạn những cột người dùng có quyền chọn?
-9. Với SQLAlchemy, cách dùng column expression khác việc truyền SQL fragment dạng text do client kiểm soát ở điểm nào?
-10. `CASE` trong `ORDER BY` có thể dùng bind giá trị thế nào, và giới hạn về kiểu dữ liệu/hiệu năng là gì?
-11. Khi nào sắp xếp theo `lower(name)` có thể cần index khác so với sắp theo `name`?
-12. Kiểm thử tích hợp nào chứng minh truy vấn vừa tránh SQL injection, vừa sắp đúng với dữ liệu trùng khóa và đúng phạm vi tenant?
+1. Why does parameter binding for `WHERE` not protect `ORDER BY` if `ORDER BY` still concatenates request strings?
+2. Why is `ORDER BY $1` with parameter `"name"` not equivalent to `ORDER BY name`?
+3. Distinguish an API key `"newest"` from the SQL column name `p.created_at`. Which component decides the mapping?
+4. Why must `direction` be validated separately even when `sortBy` is already allowlisted?
+5. When `price` has many `NULL`s, what choice is needed for consistent UI behavior?
+6. When many rows share the same price, how does adding `id` as a tie-breaker improve pagination, and what problem does it not solve?
+7. Why do sort keys read from saved configurations in the database still need re-validation?
+8. Why does proper identifier quoting still fail to replace restricting which columns a user is authorized to pick?
+9. In SQLAlchemy, how does using column expressions differ from passing client-controlled text SQL fragments?
+10. How can `CASE` in `ORDER BY` use bound values, and what are its data-type and performance limitations?
+11. When might sorting by `lower(name)` require a different index than sorting by `name`?
+12. What integration test proves a query avoids SQL injection, sorts tied rows accurately, and enforces tenant scope?
 
-## Kết luận
+## Conclusion
 
-**Dynamic ORDER BY** là nhu cầu hợp lệ nhưng chạm vào **cấu trúc thực thi SQL**. Không thể dùng bind parameters để biến một chuỗi tùy ý thành tên cột hoặc chiều sắp xếp. Hãy nhận khóa nghiệp vụ, kiểm tra schema và quyền, ánh xạ qua allowlist sang cột/biểu thức SQL do code định nghĩa, rồi dùng bind parameters cho các **giá trị** trong filter và phân trang. Với nhiều khóa hoặc dữ liệu có NULL, phải quy định thứ tự, tie-breaker và ngữ nghĩa rõ ràng. Kiểm thử cần theo dõi cả SQL được xây, dữ liệu bind, kết quả sắp xếp, quyền truy cập, hiệu năng và luồng dữ liệu đã lưu được sử dụng lại.
+**Dynamic `ORDER BY`** is a valid requirement that touches **executable SQL structure**. Bind parameters cannot turn an arbitrary string into a column name or sort direction. Accept business keys, validate schemas and permissions, map through an allowlist to code-defined SQL columns/expressions, and use bind parameters for **values** in filters and pagination. With multiple keys or nullable data, define explicit ordering, tie-breakers, and semantics. Testing should inspect constructed SQL, bound data, sort results, access control, performance, and reused stored data flows.

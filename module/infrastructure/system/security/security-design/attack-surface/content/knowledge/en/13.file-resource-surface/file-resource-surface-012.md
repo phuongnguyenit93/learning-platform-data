@@ -1,372 +1,372 @@
-# CDR và antivirus boundary: kiểm kê và bảo vệ ranh giới xử lý tệp
+# CDR and antivirus boundary: inventorying and protecting file processing boundaries
 
-**Content Disarm and Reconstruction (CDR)** là kỹ thuật xử lý tệp bằng cách phân tích cấu trúc, loại bỏ những thành phần có thể gây rủi ro rồi tái tạo một bản tệp mới theo định dạng được hỗ trợ. **Antivirus (AV) scanning** là quá trình kiểm tra tệp để phát hiện mã độc hoặc dấu hiệu đáng ngờ bằng chữ ký, heuristic, phân tích hành vi hoặc sandbox. Hai cơ chế thường được kết hợp trong quy trình nhận tệp, nhưng giải quyết những vấn đề khác nhau.
+**Content Disarm and Reconstruction (CDR)** is a file-processing technique that parses structure, strips potentially risky elements, and reconstructs a new file copy in a supported format. **Antivirus (AV) scanning** inspects files for known malware or suspicious indicators using signatures, heuristics, behavioral analysis, or sandboxing. Both mechanisms are frequently combined in file intake pipelines, yet they solve distinct problems.
 
-Trong quản lý bề mặt tấn công, **CDR và antivirus boundary** là ranh giới tin cậy giữa tệp chưa được xác minh với nội dung đã qua kiểm tra và được phép sử dụng. Ranh giới này có thể nằm ở cổng upload, vùng quarantine, dịch vụ quét mã độc, worker CDR, object storage, hệ thống chia sẻ tài liệu hoặc pipeline xử lý tệp. Kiểm kê cần xác định nơi tệp đi vào, ai có thể truy cập từng trạng thái, công cụ nào phân tích tệp, kết quả được quyết định ra sao và bản nào được chuyển đến hệ thống downstream.
+In attack surface management, the **CDR and antivirus boundary** is the trust boundary separating unverified files from inspected, permitted content. This boundary may sit at upload gateways, quarantine zones, malware scanning services, CDR workers, object storage, document sharing systems, or file-processing pipelines. Inventorying must pinpoint where files enter, who can access each state, which tools inspect files, how verdicts are decided, and which copy reaches downstream systems.
 
-Không có kết quả antivirus nào chứng minh tuyệt đối rằng một tệp an toàn. CDR cũng không thể bảo đảm loại bỏ mọi rủi ro của mọi định dạng. Vì vậy, cần phối hợp kiểm tra loại tệp, giới hạn tài nguyên, quarantine, AV, CDR theo loại nội dung, xác minh đầu ra, kiểm soát quyền và theo dõi vòng đời. Chỉ bản tệp đã đạt chính sách của hệ thống mới được chuyển vào vùng phục vụ người dùng hoặc xử lý nghiệp vụ.
+No antivirus result absolutely proves a file is safe. Nor can CDR guarantee removing every risk across every format. Therefore, coordinate file type checks, resource caps, quarantine, AV, content-aware CDR, output validation, access controls, and lifecycle tracking. Only files meeting system policy should move into user-facing or business-processing zones.
 
-## 1. Phân biệt antivirus scanning và CDR
+## 1. Distinguishing antivirus scanning and CDR
 
-AV scanning tìm dấu hiệu mã độc hoặc hành vi nguy hiểm trong tệp. Công cụ có thể dùng chữ ký đã biết, heuristic, reputation, machine learning, emulation hoặc sandbox để phân tích. Kết quả thường cho biết tệp có dấu hiệu bị phát hiện, không phát hiện hoặc chưa thể kết luận theo engine và bộ dữ liệu tại thời điểm quét.
+AV scanning searches files for malware indicators or dangerous behaviors. Tools may rely on known signatures, heuristics, reputation, machine learning, emulation, or sandboxing. Results typically indicate whether a file triggered a detection, showed no detection, or could not be concluded under the engine and datasets active at scan time.
 
-CDR tập trung vào việc tạo lại nội dung theo cấu trúc cho phép. Ví dụ, với một tài liệu văn phòng, hệ thống có thể trích xuất văn bản và hình ảnh cần thiết rồi tạo tài liệu mới, loại bỏ macro, embedded object, script, liên kết hoặc thành phần không được phép. Với PDF, một giải pháp CDR có thể tái tạo trang hoặc nội dung đã được phân tích theo chính sách. Khả năng xử lý phụ thuộc định dạng và sản phẩm.
+CDR focuses on regenerating content under a permitted structure. For example, for an office document, a system may extract essential text and images to construct a fresh document while stripping macros, embedded objects, scripts, links, or disallowed components. For PDFs, a CDR solution may rebuild pages or parsed content per policy. Capabilities depend on format and product.
 
-| Cơ chế | Mục tiêu | Kết quả thường gặp | Giới hạn cần hiểu |
+| Mechanism | Objective | Common Outcomes | Limitations to Understand |
 |---|---|---|---|
-| Antivirus scan | Phát hiện mã độc hoặc dấu hiệu đáng ngờ | Clean/no detection, detected, suspicious, error hoặc unknown | Có thể bỏ sót mã độc mới, biến thể hoặc nội dung chưa được engine hỗ trợ |
-| CDR | Loại bỏ thành phần không được phép và tái tạo nội dung | Một bản tệp mới đã qua chính sách tái tạo | Có thể làm mất tính năng, sai khác định dạng hoặc không hỗ trợ mọi cấu trúc |
-| File type validation | Xác định định dạng thực tế và loại tệp được chấp nhận | Kết quả nhận dạng loại tệp | Không chứng minh tệp không có mã độc |
-| Sandbox analysis | Quan sát hành vi khi mở/chạy tệp trong môi trường cô lập | Dấu hiệu hành vi và verdict | Có thể không kích hoạt mọi hành vi; cần giới hạn và bảo vệ sandbox |
+| Antivirus scan | Detect malware or suspicious indicators | Clean/no detection, detected, suspicious, error, or unknown | Can miss novel malware, variants, or formats unsupported by engine |
+| CDR | Strip disallowed elements and rebuild content | A fresh file copy conforming to reconstruction policy | May drop features, alter formatting, or fail to support all structures |
+| File type validation | Identify actual format and permitted file types | File type identification result | Does not prove absence of malware |
+| Sandbox analysis | Observe behavior when opening/running files in isolation | Behavioral indicators and verdict | May not trigger all behaviors; requires bounding and protecting the sandbox |
 
-AV không thay thế CDR nếu tổ chức muốn loại bỏ active content khỏi tài liệu. CDR không thay thế AV nếu cần phát hiện mã độc đã biết hoặc nội dung nguy hiểm trong những định dạng không thể tái tạo. Tùy mức độ nhạy cảm và loại tệp, có thể dùng một hoặc cả hai, cùng với kiểm soát khác.
+AV does not replace CDR when an organization wants active content stripped from documents. CDR does not replace AV when detecting known malware or dangerous payloads in formats that cannot be reconstructed. Depending on sensitivity and file type, use one or both alongside complementary controls.
 
-## 2. Vì sao cần một ranh giới tin cậy riêng cho tệp?
+## 2. Why is a dedicated trust boundary needed for files?
 
-Tệp do người dùng hoặc hệ thống bên ngoài gửi vào là dữ liệu không đáng tin cậy, kể cả khi tên, phần mở rộng hoặc người gửi có vẻ hợp lệ. Một tài liệu có thể chứa macro, script, embedded file, liên kết ngoài, object nhúng, metadata nhạy cảm hoặc cấu trúc bất thường. Trình phân tích, previewer, converter và renderer đều phải đọc dữ liệu có thể được tạo có chủ đích để kích hoạt lỗi parser.
+Files sent by users or external systems are untrusted data, even when names, extensions, or senders look legitimate. A document can hold macros, scripts, embedded files, external links, embedded objects, sensitive metadata, or malformed structures. Parsers, previewers, converters, and renderers must all read data that may be intentionally crafted to trigger parser flaws.
 
-Nếu tệp được lưu ở vị trí công khai hoặc được worker nghiệp vụ xử lý ngay sau upload, nội dung chưa được kiểm tra có thể đi qua nhiều hệ thống trước khi phát hiện sự cố. Một quy trình an toàn cần tách rõ các trạng thái:
+If files land in public storage or are processed immediately by business workers upon upload, uninspected content can traverse multiple systems before an issue is noticed. A safe workflow separates states clearly:
 
-- **Untrusted:** tệp vừa nhận, chưa qua kiểm tra.
-- **Quarantined:** tệp được lưu riêng, chưa được phân phối hoặc xử lý nghiệp vụ.
-- **Under analysis:** AV, parser hoặc CDR đang xử lý trong môi trường giới hạn.
-- **Rejected/blocked:** tệp vi phạm chính sách, bị phát hiện hoặc không thể xử lý an toàn.
-- **Released/approved:** bản tệp cụ thể đã đạt điều kiện và được phép chuyển vào vùng phục vụ.
-- **Revoked:** tệp từng được phát hành nhưng bị thu hồi sau khi có verdict mới hoặc phát hiện sự cố.
+- **Untrusted:** newly received file, uninspected.
+- **Quarantined:** stored separately, not distributed or processed by business workflows.
+- **Under analysis:** AV, parsers, or CDR actively processing inside bounded environments.
+- **Rejected/blocked:** policy violation, positive detection, or cannot be safely processed.
+- **Released/approved:** specific file version meeting conditions and cleared to move to serving zones.
+- **Revoked:** previously released file revoked after a new verdict or incident finding.
 
-Tách trạng thái giúp ngăn một race condition phổ biến: tệp được tải lên và người dùng có thể mở hoặc chia sẻ trước khi scan hoàn tất. Chỉ việc ghi nhận “đã gửi đi quét” không đồng nghĩa tệp đã được phê duyệt.
+Separating states prevents a common race condition where uploaded files can be opened or shared before scanning completes. Simply recording "submitted for scanning" does not mean the file is approved.
 
-## 3. Bản đồ luồng xử lý tệp
+## 3. Mapping the file processing flow
 
-Một pipeline điển hình nhận tệp vào vùng quarantine, kiểm tra loại và kích thước, chạy AV, áp dụng CDR nếu định dạng thuộc phạm vi, quét lại bản tái tạo rồi mới phát hành. Các bước có thể khác nhau theo chính sách, nhưng phải có điểm quyết định rõ ràng trước khi tệp rời vùng không tin cậy.
+A typical pipeline places incoming files in quarantine, verifies type and size, runs AV, applies CDR for in-scope formats, rescans the reconstructed copy, and then releases. Exact steps may vary by policy, yet there must be an explicit decision gate before files leave the untrusted zone.
 
 ```mermaid
 flowchart TD
     A[Client / partner / integration] --> B[Upload gateway]
     B --> C[Quarantine storage]
-    C --> D[Type, size và archive validation]
+    C --> D[Type, size and archive validation]
     D --> E[Antivirus / sandbox scan]
-    E --> F{Verdict và file class}
-    F -->|Detected / unsupported / error| X[Block hoặc manual review]
+    E --> F{Verdict and file class}
+    F -->|Detected / unsupported / error| X[Block or manual review]
     F -->|Allowed for CDR| G[Isolated CDR worker]
     F -->|No CDR required| H[Policy decision]
     G --> I[Reconstruct output]
-    I --> J[Validate output và rescan]
+    I --> J[Validate output and rescan]
     J --> H
     H -->|Approved| K[Clean storage]
     H -->|Rejected / inconclusive| X
     K --> L[Preview / download / downstream]
-    X --> M[Audit, alert và retention cleanup]
+    X --> M[Audit, alert and retention cleanup]
 ```
 
-Từng mũi tên cần có danh tính kỹ thuật, quyền truy cập, mã tham chiếu, trạng thái và bằng chứng. Quarantine storage và clean storage nên có quyền, namespace hoặc bucket policy tách biệt. Nếu dùng chung object storage, cần tách prefix, role, policy và đường truy cập để ứng dụng không thể đọc tệp chưa được phê duyệt.
+Every arrow needs a technical identity, access permissions, reference ID, state, and evidence. Quarantine storage and clean storage should have separate permissions, namespaces, or bucket policies. If sharing object storage, separate prefixes, roles, policies, and access paths so applications cannot read unapproved files.
 
-### 3.1. Những ranh giới cần nhận diện
+### 3.1. Boundaries to identify
 
-| Ranh giới | Tài sản hoặc thành phần | Câu hỏi kiểm soát |
+| Boundary | Assets or Components | Control Question |
 |---|---|---|
-| Client đến upload gateway | Browser, mobile app, partner, API | Ai được upload và có giới hạn request không? |
-| Gateway đến quarantine | Upload service, object storage | Tệp có được lưu riêng và gắn ID bất biến không? |
-| Quarantine đến AV | Scanner service, scan worker | Worker nào được đọc tệp và có egress không? |
-| AV đến CDR | Verdict và file classification | Chỉ loại tệp được phép mới đi vào CDR? |
-| CDR đến output validation | Parser, converter, reconstructed file | Đầu ra có được kiểm tra cấu trúc và quét lại không? |
-| Decision đến clean storage | Policy engine, release service | Chỉ bản đúng hash/version mới được phát hành? |
-| Clean storage đến consumer | Previewer, downloader, ETL, SaaS | Consumer có chỉ đọc bản đã phê duyệt không? |
-| Scanner/CDR đến operations | Logs, metrics, audit, alerts | Kết quả có truy vết được mà không lộ dữ liệu không? |
+| Client to upload gateway | Browser, mobile app, partner, API | Who can upload and are requests bounded? |
+| Gateway to quarantine | Upload service, object storage | Are files stored separately with immutable IDs? |
+| Quarantine to AV | Scanner service, scan worker | Which workers read files and do they have egress? |
+| AV to CDR | Verdict and file classification | Do only permitted file types enter CDR? |
+| CDR to output validation | Parser, converter, reconstructed file | Is output structurally verified and rescanned? |
+| Decision to clean storage | Policy engine, release service | Is only the exact hash/version released? |
+| Clean storage to consumer | Previewer, downloader, ETL, SaaS | Do consumers read only approved versions? |
+| Scanner/CDR to operations | Logs, metrics, audit, alerts | Are outcomes traceable without leaking data? |
 
-## 4. Kiểm kê điểm nhận tệp và loại tài sản
+## 4. Inventorying file intake points and asset types
 
-Inventory cần bao phủ mọi nguồn tệp, không chỉ form upload trên website. Tệp có thể đến từ email gateway, SFTP, object storage event, webhook, ứng dụng di động, connector SaaS, tác vụ batch hoặc người quản trị nhập thủ công.
+The inventory must cover every file source, not only website upload forms. Files can arrive via email gateways, SFTP, object storage events, webhooks, mobile apps, SaaS connectors, batch jobs, or manual admin uploads.
 
-| Nguồn | Ví dụ | Điểm cần xác minh |
+| Source | Examples | Verification Points |
 |---|---|---|
-| Web/mobile upload | Ảnh đại diện, hồ sơ, tài liệu khách hàng | Authentication, authorization, CSRF, quota và file type |
-| API | Multipart upload hoặc file body | Token scope, tenant, request limit và idempotency |
-| Email | Tệp đính kèm gửi đến hộp thư nghiệp vụ | Sender trust, mail gateway, archive và macro policy |
-| SFTP/file exchange | Đối tác gửi bảng kê hoặc hợp đồng | SSH key, thư mục riêng, file naming và integrity |
-| Cloud storage event | Tệp được ghi vào bucket/container | Event authenticity, bucket policy và object version |
-| SaaS connector | Tệp đồng bộ từ CRM hoặc document platform | OAuth scope, tenant mapping và nguồn gốc |
-| Batch/ETL | Tệp nhập định kỳ từ hệ thống khác | Service identity, lịch chạy, retry và duplicate handling |
-| Admin tooling | Quản trị viên tải mẫu hoặc cấu hình | Privileged access, approval và audit |
+| Web/mobile upload | Avatars, records, customer documents | Authentication, authorization, CSRF, quotas, and file types |
+| API | Multipart uploads or file bodies | Token scope, tenant, request limits, and idempotency |
+| Email | Attachments sent to business mailboxes | Sender trust, mail gateway, archive, and macro policies |
+| SFTP/file exchange | Partners submitting statements or contracts | SSH keys, dedicated dirs, file naming, and integrity |
+| Cloud storage events | Files written into buckets/containers | Event authenticity, bucket policies, and object versions |
+| SaaS connectors | Files synced from CRM or document platforms | OAuth scopes, tenant mapping, and provenance |
+| Batch/ETL | Periodically ingested files from other systems | Service identity, schedules, retries, and duplicate handling |
+| Admin tooling | Admins uploading templates or configs | Privileged access, approvals, and auditing |
 
-Với mỗi nguồn, ghi nhận định dạng được chấp nhận, loại dữ liệu, phân loại nhạy cảm, số lượng dự kiến, người gửi, tenant, consumer và SLA xử lý. Không dùng mức tin cậy của người gửi để bỏ qua kiểm tra file; tài khoản đối tác hoặc nội bộ cũng có thể bị xâm phạm.
+For each source, record accepted formats, data types, sensitivity classifications, expected volumes, senders, tenants, consumers, and processing SLAs. Never use sender trust level to skip file checks; partner or internal accounts can also be compromised.
 
-## 5. Xác thực loại tệp trước khi phân tích
+## 5. Validating file types prior to analysis
 
-Phần mở rộng, tên file và MIME type do client gửi có thể sai hoặc bị giả mạo. Chúng hữu ích như tín hiệu ban đầu nhưng không đủ để quyết định parser hoặc chính sách xử lý.
+Client-sent extensions, filenames, and MIME types can be incorrect or spoofed. They serve as initial hints but cannot determine parsers or processing policies.
 
-Nên kết hợp:
+Combine:
 
-- **Extension allowlist:** chỉ nhận phần mở rộng cần thiết cho chức năng.
-- **MIME type:** so sánh loại được khai báo với loại dự kiến; không tin giá trị client tự gửi.
-- **Magic bytes/signature:** nhận dạng định dạng từ nội dung theo thư viện phù hợp.
-- **Structural parsing:** kiểm tra tệp có cấu trúc hợp lệ của định dạng được khai báo không.
-- **Business validation:** xác minh kích thước, số trang, độ phân giải, trường dữ liệu và mục đích sử dụng.
+- **Extension allowlist:** accept only extensions needed by the function.
+- **MIME type:** compare declared type against expected type; do not trust client-supplied values.
+- **Magic bytes/signatures:** detect formats from content via appropriate libraries.
+- **Structural parsing:** verify the file matches the valid structure of the declared format.
+- **Business validation:** verify size, page count, resolution, data fields, and intended use.
 
-Không nên cố gắng xử lý mọi định dạng bằng một parser tổng quát. Hãy giới hạn loại tệp theo nhu cầu nghiệp vụ. Ví dụ, chức năng avatar có thể chỉ nhận một số định dạng ảnh raster đã hỗ trợ và tái mã hóa thành định dạng chuẩn; không cần chấp nhận tài liệu văn phòng, archive hoặc tệp thực thi.
+Do not try to handle every format through one generic parser. Constrain file types to business requirements. For instance, an avatar feature may accept only specific supported raster image formats and re-encode them into a standard format; it never needs office documents, archives, or executables.
 
-### 5.1. File polyglot và định dạng không rõ ràng
+### 5.1. Polyglot files and ambiguous formats
 
-Một tệp có thể có phần mở rộng, MIME type và nội dung cấu trúc không thống nhất. Một số định dạng cũng có thể chứa nhiều cách diễn giải hoặc dữ liệu nối thêm. Nếu parser, antivirus và consumer nhận dạng khác nhau, một bước có thể đánh giá tệp là loại ít rủi ro trong khi bước khác diễn giải nó theo cách khác.
+A file may have mismatched extension, MIME type, and structural content. Some formats also support multiple interpretations or trailing data. If parsers, antivirus, and consumers identify formats differently, one stage might assess the file as low risk while another interprets it differently.
 
-Đối với tệp có nhận dạng mơ hồ, định dạng không được hỗ trợ hoặc parser không thể kết luận, chính sách nên từ chối hoặc đưa vào manual review. Không chọn parser dựa trên phần mở rộng đơn lẻ và không phát hành chỉ vì một scanner không báo mã độc.
+For ambiguously identified files, unsupported formats, or inconclusive parses, policy should reject or route to manual review. Never pick parsers solely by extension, and never release a file merely because one scanner reported no malware.
 
-### 5.2. Tên tệp và đường dẫn lưu
+### 5.2. Filenames and storage paths
 
-Tên tệp do người gửi cung cấp không nên được dùng trực tiếp làm đường dẫn lưu hoặc tên object duy nhất. Tạo ID nội bộ, chuẩn hóa tên hiển thị và lưu metadata tách biệt. Chặn path traversal, ký tự điều khiển và tên có thể gây nhầm lẫn trong log hoặc giao diện.
+Submitter-supplied filenames must not be used directly as storage paths or unique object names. Generate internal IDs, normalize display names, and store metadata separately. Block path traversal, control characters, and confusing names in logs or UIs.
 
-Khi giải nén, không tin đường dẫn bên trong archive. Cần ngăn ghi ra ngoài thư mục đích, xử lý symlink/hardlink theo chính sách và không cho archive quyết định đường dẫn tuyệt đối. Tệp được giải nén phải tiếp tục qua validation và scan như một đối tượng mới.
+When extracting archives, never trust paths inside the archive. Prevent writes outside the target directory, handle symlinks/hard links per policy, and disallow archives from setting absolute paths. Extracted files must pass through validation and scanning like new objects.
 
-## 6. Antivirus scanning và cách hiểu verdict
+## 6. Antivirus scanning and interpreting verdicts
 
-Antivirus engine có thể phát hiện mẫu mã độc đã biết bằng chữ ký, phân tích heuristic hoặc hành vi. Kết quả phụ thuộc engine, phiên bản, bộ chữ ký, cấu hình, loại tệp và khả năng giải nén/parse của scanner.
+Antivirus engines detect known malware samples via signatures, heuristic analysis, or behavior. Outcomes depend on engine, version, signature set, configuration, file type, and the scanner's extraction/parsing capability.
 
-Các verdict thường gặp:
+Common verdicts:
 
-| Verdict | Ý nghĩa vận hành | Hành động gợi ý |
+| Verdict | Operational Meaning | Recommended Action |
 |---|---|---|
-| Clean / no detection | Không phát hiện theo engine và cấu hình hiện tại | Chỉ tiếp tục nếu các bước policy khác đều đạt |
-| Detected | Có dấu hiệu mã độc hoặc mẫu bị cấm | Block, quarantine và xử lý theo incident policy |
-| Suspicious / heuristic | Có dấu hiệu bất thường nhưng chưa kết luận chắc chắn | Giữ quarantine, phân tích thêm hoặc manual review |
-| Unsupported | Engine không phân tích được định dạng hoặc thành phần | Từ chối hoặc dùng quy trình thay thế được phê duyệt |
-| Error / timeout | Scanner không hoàn thành kiểm tra | Không xem là clean; giữ lại và retry có giới hạn hoặc review |
-| Password-protected | Không thể kiểm tra nội dung được mã hóa nếu không có khóa | Áp dụng chính sách riêng; không tự động bỏ qua scan |
+| Clean / no detection | No threat detected under current engine and config | Proceed only if all other policy checks pass |
+| Detected | Malware indicators or prohibited signatures found | Block, quarantine, and handle per incident policy |
+| Suspicious / heuristic | Anomalous indicators without definitive match | Hold in quarantine, analyze further, or manual review |
+| Unsupported | Engine cannot parse the format or component | Reject or use an approved alternative workflow |
+| Error / timeout | Scanner failed to complete inspection | Do not mark clean; hold and bounded-retry or review |
+| Password-protected | Encrypted content cannot be inspected without key | Apply dedicated policy; never auto-skip scan |
 
-“Không phát hiện” không đồng nghĩa “không có mã độc”. Một tệp có thể chứa lỗ hổng khai thác parser, nội dung chưa được nhận diện, macro độc hại chưa kích hoạt hoặc thành phần scanner không hỗ trợ. Cần ghi rõ engine, version, signature timestamp và phạm vi scan để kết quả có thể diễn giải đúng.
+"No detection" does not mean "free of malware." Files can contain parser exploits, unrecognized payloads, dormant malicious macros, or scanner-unsupported components. Record engine, version, signature timestamp, and scan scope so verdicts are interpreted accurately.
 
-### 6.1. Bảo vệ dịch vụ antivirus
+### 6.1. Protecting antivirus services
 
-Scanner cũng phải đọc dữ liệu không đáng tin cậy và có thể chứa parser phức tạp. Vì vậy:
+Scanners also read untrusted data and can contain complex parsers. Therefore:
 
-- Cập nhật engine và signature theo quy trình quản lý bản vá.
-- Chạy scanner trong worker/container cô lập, không có quyền quản trị hệ thống.
-- Giới hạn filesystem, network egress, CPU, RAM, thời gian và số tác vụ đồng thời.
-- Không cho scanner truy cập secret hoặc dữ liệu production không cần thiết.
-- Xác thực service-to-service và giới hạn ai có thể gửi job hoặc đọc verdict.
-- Giám sát crash, timeout, queue backlog, signature age và lỗi parser.
-- Có kế hoạch xử lý khi engine lỗi, hết hạn license hoặc không cập nhật được.
+- Update engines and signatures per patch management workflows.
+- Run scanners inside isolated workers/containers without system admin rights.
+- Restrict filesystem, network egress, CPU, RAM, duration, and concurrency.
+- Deny scanners access to unneeded secrets or production data.
+- Authenticate service-to-service calls and restrict who can submit jobs or read verdicts.
+- Monitor crashes, timeouts, queue backlogs, signature age, and parser errors.
+- Plan for engine failures, license expirations, or update failures.
 
-### 6.2. Sandbox và phân tích hành vi
+### 6.2. Sandboxes and behavioral analysis
 
-Sandbox có thể quan sát hành vi của tệp trong môi trường kiểm soát, nhưng không phải bằng chứng tuyệt đối. Mẫu có thể không biểu hiện hành vi trong thời gian quan sát hoặc khi môi trường không đáp ứng điều kiện của nó. Sandbox cần giới hạn mạng, quyền, thời gian và khả năng tương tác với hệ thống khác.
+Sandboxes observe file behavior in controlled environments, yet are not absolute proof. Samples may withhold malicious behavior during observation or when environment checks fail. Sandboxes require network, privilege, duration, and cross-system interaction limits.
 
-Không dùng sandbox làm lý do để mở tệp nghi ngờ trên máy trạm thật. Nếu cần phân tích sâu, dùng môi trường chuyên dụng có kiểm soát và quy trình ứng phó sự cố.
+Never use sandboxes as an excuse to open suspect files on real workstations. For deep analysis, use dedicated controlled environments and incident response procedures.
 
 ## 7. Content Disarm and Reconstruction
 
-CDR phân tích định dạng được hỗ trợ, chọn thành phần nội dung cần giữ, loại bỏ thành phần không được phép và tạo một tệp mới. Mục tiêu là giữ lại giá trị nghiệp vụ trong khi giảm khả năng mang theo active content hoặc cấu trúc không cần thiết.
+CDR parses supported formats, selects permitted content elements, strips disallowed elements, and builds a fresh file. The goal is preserving business utility while reducing active content or unnecessary structures.
 
-### 7.1. Thành phần có thể được loại bỏ
+### 7.1. Elements that may be stripped
 
-Tùy định dạng và chính sách, CDR có thể loại bỏ hoặc chuẩn hóa:
+Depending on format and policy, CDR may strip or normalize:
 
-- Macro và nội dung script trong tài liệu.
-- Embedded object, OLE object hoặc tệp đính kèm bên trong.
-- Link ngoài hoặc tham chiếu đến tài nguyên không được phép.
-- Action, launch behavior, form hoặc nội dung tương tác trong PDF.
-- Metadata, comment, revision history hoặc hidden content.
-- Thành phần không được hỗ trợ hoặc cấu trúc không nằm trong profile cho phép.
+- Macros and document script content.
+- Embedded objects, OLE objects, or nested attachments.
+- External links or references to unpermitted resources.
+- Actions, launch behaviors, forms, or interactive content in PDFs.
+- Metadata, comments, revision histories, or hidden content.
+- Unsupported components or structures outside permitted profiles.
 
-Không phải sản phẩm CDR nào cũng xử lý tất cả loại thành phần. Inventory phải ghi rõ loại tệp, profile, tính năng được giữ, tính năng bị loại và cách xử lý khi không thể tái tạo đầy đủ.
+Not every CDR product handles every element type. The inventory must document file types, profiles, retained features, stripped features, and fallback behavior when full reconstruction fails.
 
-### 7.2. Ví dụ theo định dạng
+### 7.2. Format examples
 
-| Định dạng | Nội dung có thể giữ | Thành phần cần xem xét loại bỏ hoặc chuẩn hóa |
+| Format | Retainable Content | Elements to Consider Stripping or Normalizing |
 |---|---|---|
-| DOCX/XLSX/PPTX | Văn bản, bảng, hình ảnh và bố cục cần thiết | Macro, embedded object, external link, comment, revision và nội dung ẩn |
-| PDF | Văn bản, trang và hình ảnh | JavaScript, action, launch, embedded file, form hoặc nội dung tương tác theo policy |
-| RTF | Văn bản và định dạng cơ bản | Object nhúng, control word không cần thiết và nội dung không được hỗ trợ |
-| Email attachment | Nội dung tài liệu được chấp nhận | Tệp đính kèm lồng, macro, link và metadata theo chính sách |
-| Image | Pixel hoặc hình ảnh đã giải mã | Metadata nhạy cảm, profile hoặc dữ liệu nối thêm không cần thiết |
+| DOCX/XLSX/PPTX | Text, tables, images, and essential layout | Macros, embedded objects, external links, comments, revisions, and hidden content |
+| PDF | Text, pages, and images | JavaScript, actions, launch, embedded files, forms, or interactive features per policy |
+| RTF | Text and basic formatting | Embedded objects, unnecessary control words, and unsupported content |
+| Email attachment | Permitted document content | Nested attachments, macros, links, and metadata per policy |
+| Image | Decoded pixels or imagery | Sensitive metadata, profiles, or unnecessary appended data |
 
-Với hình ảnh, tái mã hóa qua thư viện đã được cập nhật có thể loại bỏ một số metadata và cấu trúc phụ. Tuy nhiên, bộ giải mã ảnh vẫn là parser xử lý dữ liệu không tin cậy và cần được cô lập, giới hạn kích thước, độ phân giải và thời gian.
+For images, re-encoding through an updated library strips some metadata and ancillary structures. However, image decoders remain parsers handling untrusted data and must be isolated with size, resolution, and duration limits.
 
-### 7.3. Tác động đến tính toàn vẹn nghiệp vụ
+### 7.3. Impact on business integrity
 
-CDR có thể thay đổi bố cục, font, công thức, chữ ký số, comment, liên kết, trường biểu mẫu hoặc nội dung động. Một tài liệu được tái tạo có thể không còn giữ nguyên chữ ký số hoặc tính chất pháp lý của bản gốc. Vì vậy, cần phân biệt:
+CDR can alter layouts, fonts, formulas, digital signatures, comments, links, form fields, or dynamic content. A reconstructed document may lose digital signatures or legal evidentiary properties of the original. Therefore, distinguish:
 
-- Bản gốc phục vụ bằng chứng, đối soát hoặc lưu trữ theo chính sách.
-- Bản đã xử lý được dùng để preview, chia sẻ hoặc đưa vào workflow.
-- Metadata thể hiện quan hệ giữa bản gốc và bản tái tạo.
+- Originals retained for evidence, reconciliation, or compliance storage.
+- Processed copies used for previews, sharing, or business workflows.
+- Metadata recording relationships between originals and reconstructed copies.
 
-Không âm thầm thay thế bản gốc trong các quy trình yêu cầu tính toàn vẹn hoặc lưu trữ pháp lý. Nếu người dùng cần bản đã được làm sạch, giao diện nên thông báo rằng nội dung có thể đã được tái tạo và một số tính năng có thể bị loại bỏ.
+Never silently overwrite originals in processes requiring legal retention or integrity. When users receive sanitized copies, the UI should indicate the content may have been reconstructed and certain features may have been removed.
 
-## 8. Thứ tự AV và CDR, kiểm tra đầu ra
+## 8. AV and CDR ordering, and output validation
 
-Không có thứ tự duy nhất phù hợp với mọi định dạng và sản phẩm. Một mô hình phổ biến là scan bản gốc, CDR với loại tệp được hỗ trợ, kiểm tra cấu trúc đầu ra và scan lại bản tái tạo. Chính sách có thể yêu cầu scan thêm sau khi giải nén hoặc sau khi chuyển đổi.
+There is no single order fitting all formats and products. A common pattern scans the original, runs CDR on supported formats, inspects output structure, and rescans the reconstructed copy. Policies may require extra scans after extraction or conversion.
 
-Các điểm cần bảo đảm:
+Key assurances:
 
-1. Tệp gốc được nhận dạng và lưu vào quarantine.
-2. AV scan bản gốc theo profile tương ứng.
-3. Nếu có verdict detected, suspicious hoặc error, không tự động phát hành.
-4. Chỉ chuyển định dạng phù hợp đến CDR worker đã được cô lập.
-5. CDR tạo object đầu ra mới; không ghi đè bản gốc.
-6. Kiểm tra loại, cấu trúc, kích thước và metadata của bản đầu ra.
-7. Quét lại bản đầu ra bằng AV hoặc bước kiểm tra phù hợp.
-8. Policy engine quyết định release dựa trên hash/version của đúng object đã kiểm tra.
-9. Chỉ clean storage hoặc download service được phép cung cấp bản đã phê duyệt.
+1. Original file is identified and saved to quarantine.
+2. AV scans the original under the matching profile.
+3. If verdict is `detected`, `suspicious`, or `error`, never release automatically.
+4. Route only eligible formats to isolated CDR workers.
+5. CDR writes a new output object; never overwrite the original.
+6. Inspect output type, structure, size, and metadata.
+7. Rescan the output via AV or appropriate verification steps.
+8. Policy engine decides release based on the hash/version of the exact inspected object.
+9. Only clean storage or download services may serve approved copies.
 
-CDR không đảm bảo đầu ra không có mã độc. Một lỗi parser, cấu hình sai hoặc thành phần được giữ lại có thể vẫn tạo rủi ro. AV scan đầu ra là lớp bổ sung, còn output validation và policy quyết định vẫn cần thiết.
+CDR does not guarantee malware-free outputs. Parser bugs, misconfigurations, or retained components can still pose risks. Output AV scanning adds another layer, while output validation and policy gating remain essential.
 
-### 8.1. Không nhầm verdict giữa bản gốc và bản tái tạo
+### 8.1. Do not confuse verdicts between original and reconstructed copies
 
-Mỗi bản tệp phải có định danh và hash riêng. Verdict “clean” của bản gốc không tự động áp dụng cho bản CDR output; ngược lại, bản output sạch không có nghĩa bản gốc có thể được phát hành. Ghi rõ object ID, SHA-256 hoặc digest phù hợp, phiên bản scanner, CDR profile và thời điểm kiểm tra.
+Each file copy must carry a distinct identifier and hash. A `clean` verdict on the original does not automatically transfer to the CDR output; conversely, a clean output does not mean the original can be released. Record object ID, SHA-256 or suitable digest, scanner version, CDR profile, and inspection timestamp.
 
-### 8.2. Xử lý tệp không được CDR hỗ trợ
+### 8.2. Handling formats unsupported by CDR
 
-Nếu định dạng không được hỗ trợ, không nên mặc định chuyển thẳng vào clean storage. Tùy mức rủi ro và mục đích, có thể từ chối, giữ quarantine, yêu cầu định dạng khác hoặc đưa vào quy trình manual review được kiểm soát. Chỉ miễn CDR khi có quyết định chính sách rõ ràng và các kiểm soát thay thế được xác định.
+If a format is unsupported, do not default to passing it straight into clean storage. Depending on risk level and purpose, reject it, hold in quarantine, request an alternative format, or route to controlled manual review. Exempting CDR requires explicit policy approval and defined compensating controls.
 
-## 9. Archive, file lồng và giới hạn tài nguyên
+## 9. Archives, nested files, and resource limits
 
-Archive như ZIP hoặc định dạng nén khác có thể chứa nhiều tệp, archive lồng nhau hoặc kích thước giải nén lớn hơn nhiều lần kích thước ban đầu. Scanner có thể không phân tích đầy đủ nếu vượt giới hạn hoặc gặp tệp mã hóa.
+Archives like ZIP or other compressed formats can hold many files, nested archives, or decompressed sizes vastly exceeding original size. Scanners may fail to analyze fully when hitting limits or encountering encrypted entries.
 
-Các giới hạn nên ghi nhận:
+Limits to document:
 
-- Kích thước upload tối đa.
-- Tổng kích thước sau giải nén.
-- Số lượng entry và độ sâu archive lồng nhau.
-- Kích thước tối đa của từng entry.
-- Tỷ lệ nén và thời gian giải nén.
-- Số lượng file được gửi cho scanner/CDR.
-- CPU, RAM, timeout và concurrency của worker.
-- Quy tắc đối với archive mã hóa hoặc entry không đọc được.
+- Maximum upload size.
+- Total decompressed size.
+- Entry count and nested archive depth.
+- Maximum size per entry.
+- Compression ratio and extraction duration.
+- Number of files routed to scanners/CDR.
+- Worker CPU, RAM, timeouts, and concurrency.
+- Rules for encrypted archives or unreadable entries.
 
-Không giải nén vào thư mục dùng chung hoặc đường dẫn do archive quyết định. Dùng thư mục tạm riêng, giới hạn quota, kiểm tra đường dẫn sau chuẩn hóa và ngăn symlink ghi ra ngoài vùng cho phép. Mỗi entry được trích xuất cần được nhận dạng và quét theo chính sách; verdict của archive không tự động bao phủ mọi entry nếu scanner không xác nhận đã phân tích chúng.
+Never extract into shared directories or archive-chosen paths. Use dedicated temporary directories, enforce quotas, check normalized paths, and block symlinks from writing outside permitted zones. Every extracted entry must undergo identification and scanning per policy; an archive verdict does not automatically cover all entries unless the scanner confirms full analysis.
 
-Nếu archive có mật khẩu, không gửi mật khẩu qua log hoặc kênh không bảo vệ. Chỉ hỗ trợ quy trình cung cấp mật khẩu khi có nhu cầu nghiệp vụ và cơ chế được phê duyệt. Nếu không thể kiểm tra nội dung, trạng thái phải là unknown/unsupported thay vì clean.
+For password-protected archives, never pass passwords via logs or unprotected channels. Support password submission workflows only with business justification and approved mechanisms. If contents cannot be inspected, mark status as `unknown`/`unsupported` rather than `clean`.
 
-## 10. Quarantine, trạng thái và quyền truy cập
+## 10. Quarantine, states, and access permissions
 
-Quarantine là vùng lưu giữ tệp chưa được phê duyệt. Tệp ở đây không được preview bằng parser production, chia sẻ qua URL công khai, gửi email hoặc xử lý bởi workflow nghiệp vụ thông thường.
+Quarantine holds unapproved files. Files here must never be previewed by production parsers, shared via public URLs, emailed, or processed by ordinary business workflows.
 
-### 10.1. Quyền theo trạng thái
+### 10.1. Permissions by state
 
-| Trạng thái | Người dùng cuối | Scanner/CDR | Operations/security |
+| State | End Users | Scanner/CDR | Operations/Security |
 |---|---|---|---|
-| Untrusted/quarantined | Không được tải hoặc preview | Được đọc theo job đã xác thực | Được xem metadata và xử lý theo quyền |
-| Under analysis | Chưa được sử dụng | Được truy cập đúng object/version | Theo dõi trạng thái và lỗi |
-| Rejected | Không được sử dụng | Chỉ đọc khi điều tra có kiểm soát | Có thể review, xử lý incident và retention |
-| Approved/clean | Được truy cập theo ACL nghiệp vụ | Không cần quyền ghi | Có thể thu hồi hoặc tái quét theo policy |
-| Revoked | Không được tải hoặc chia sẻ mới | Có thể quét lại nếu cần | Được điều tra và quản lý thu hồi |
+| Untrusted/quarantined | Cannot download or preview | Read access per authenticated job | Can view metadata and handle per privileges |
+| Under analysis | Not yet usable | Access strictly to specific object/version | Track status and errors |
+| Rejected | Unusable | Read-only during controlled investigations | Can review, handle incidents, and manage retention |
+| Approved/clean | Accessible per business ACL | No write access needed | Can revoke or rescan per policy |
+| Revoked | No new downloads or shares | Can rescan if needed | Investigated and revocation managed |
 
-Quyền của ứng dụng tải xuống cần kiểm tra trạng thái hiện tại ở server. Không chỉ dựa vào một URL đã phát hành trước đó; signed URL phải ngắn hạn, có thể thu hồi theo thiết kế và chỉ trỏ đến object đã phê duyệt. Nếu một tệp bị thu hồi sau khi đã tạo link, cần có cách ngăn cấp link mới và giảm thời gian tồn tại của link cũ.
+Download applications must check current server-side state. Never rely solely on previously issued URLs; signed URLs must be short-lived, revocable by design, and point only to approved objects. If a file is revoked after link issuance, block new link generation and minimize remaining lifetime of existing links.
 
-### 10.2. Không preview tệp chưa được xác minh
+### 10.2. Never preview unverified files
 
-Previewer, thumbnail generator, PDF renderer và document converter đều phân tích tệp. Nếu chạy trước AV/CDR hoặc dùng chung worker có quyền cao, chúng có thể trở thành đường thực thi parser attack. Chỉ preview bản đã được phê duyệt hoặc dùng môi trường preview riêng, cô lập và có giới hạn theo chính sách.
+Previewers, thumbnail generators, PDF renderers, and document converters all parse files. If run before AV/CDR or using broadly privileged shared workers, they become parser-attack vectors. Preview only approved versions or use isolated, restricted preview environments per policy.
 
-### 10.3. Quarantine retention và privacy
+### 10.3. Quarantine retention and privacy
 
-Tệp quarantine có thể chứa dữ liệu cá nhân hoặc thông tin bí mật. Giới hạn người truy cập, mã hóa khi lưu, ghi audit, đặt thời hạn lưu và xóa an toàn. Khi cần giữ bản nghi ngờ làm bằng chứng, dùng quy trình incident/legal hold riêng; không kéo dài retention mặc định cho mọi tệp.
+Quarantined files can hold personal data or confidential info. Restrict human access, encrypt at rest, audit access, set retention windows, and delete securely. When suspect files must be kept as evidence, use separate incident/legal-hold workflows rather than extending default retention for all files.
 
-## 11. Quyết định fail-open và fail-closed
+## 11. Fail-open vs. fail-closed decisions
 
-Khi AV/CDR không sẵn sàng, hệ thống cần có chính sách rõ ràng. Nếu scanner timeout mà ứng dụng vẫn cho tải tệp xuống, ranh giới kiểm tra có thể bị bỏ qua.
+When AV/CDR is unavailable, systems need explicit policy. If a scanner times out yet the application still permits downloads, the inspection boundary is bypassed.
 
-| Tình huống | Hành vi an toàn thường dùng | Ngoại lệ cần phê duyệt |
+| Scenario | Common Safe Behavior | Exception Requiring Approval |
 |---|---|---|
-| AV phát hiện mã độc | Block và quarantine | Không phát hành theo luồng thông thường |
-| AV timeout hoặc lỗi | Giữ quarantine, retry có giới hạn | Không tự coi là clean |
-| CDR lỗi với định dạng bắt buộc CDR | Không release bản gốc; giữ quarantine hoặc từ chối | Chỉ miễn nếu có chính sách thay thế rõ ràng |
-| Định dạng không hỗ trợ | Từ chối hoặc manual review | Quy trình ngoại lệ theo loại dữ liệu và consumer |
-| Scanner mất kết nối kéo dài | Tạm dừng xử lý hoặc tiếp nhận vào quarantine có quota | Thông báo SLA và giới hạn hàng đợi |
-| Clean storage không sẵn sàng | Không phát hành từ quarantine | Có thể giữ job chờ và retry |
+| AV detects malware | Block and quarantine | Never release in normal flows |
+| AV timeout or error | Hold in quarantine, bounded retry | Never auto-mark clean |
+| CDR fails on CDR-mandatory format | Do not release original; hold or reject | Exempt only with explicit alternative controls |
+| Unsupported format | Reject or manual review | Exception workflow per data type and consumer |
+| Prolonged scanner outage | Pause processing or accept into quota-limited quarantine | Communicate SLA and bound queue depth |
+| Clean storage unavailable | Do not release from quarantine | Can hold jobs queued and retry |
 
-Fail-closed đối với việc phát hành tệp chưa được xác minh thường phù hợp với dữ liệu nhạy cảm hoặc hành động có tác động cao. Để duy trì khả dụng, hệ thống có thể tiếp tục nhận tệp vào quarantine với quota và thông báo trạng thái đang chờ. Cách này không đồng nghĩa với fail-open vì tệp vẫn không được sử dụng.
+Fail-closed behavior for unverified file release suits sensitive data and high-impact actions. To preserve availability, systems may continue accepting uploads into quota-capped quarantine while reporting a pending status. This is not fail-open, because files remain unusable.
 
-Nếu nghiệp vụ yêu cầu ngoại lệ, cần xác định loại tệp, người phê duyệt, consumer, thời hạn, kiểm soát thay thế và audit. Không tạo một cờ “skip scan” dùng chung cho mọi người dùng hoặc tích hợp.
+If business requires exceptions, define file type, approver, consumer, expiration, compensating controls, and audits. Never create a global "skip scan" flag shared across all users or integrations.
 
-## 12. Chống TOCTOU và bảo đảm đúng bản tệp được phát hành
+## 12. Preventing TOCTOU and ensuring the exact tested version is released
 
-TOCTOU (time-of-check to time-of-use) xảy ra khi đối tượng được kiểm tra khác với đối tượng được sử dụng sau đó. Ví dụ, scanner kiểm tra object tại một key, nhưng một upload mới ghi đè key đó trước khi người dùng tải xuống. Verdict cũ khi đó không còn gắn với nội dung được phục vụ.
+TOCTOU (time-of-check to time-of-use) occurs when the inspected object differs from the object later consumed. For example, a scanner checks an object at a key, then a new upload overwrites that key before download. The old verdict no longer matches the served content.
 
-Biện pháp cần xem xét:
+Measures to consider:
 
-- Tạo object ID bất biến hoặc dùng object versioning; không tái sử dụng cùng key để thay nội dung.
-- Tính hash trên byte thực tế nhận và ghi nhận hash cho từng bản đầu ra CDR.
-- Gắn verdict với object ID, version ID, hash, scanner version và policy version.
-- Khi release, kiểm tra object version/hash vẫn khớp với bản đã được phê duyệt.
-- Tách quyền upload, scan, CDR, approve và download; không để client sửa metadata verdict.
-- Chỉ policy/release service được phép chuyển trạng thái sang approved.
-- Không cho phép ghi đè bản clean bằng cùng ID hoặc URL đã phát hành.
-- Nếu object thay đổi hoặc được chuyển đổi lại, tạo một chu kỳ scan và approval mới.
+- Generate immutable object IDs or enable object versioning; never reuse keys to swap content.
+- Compute hashes over actual received bytes and record hashes for every CDR output.
+- Bind verdicts to object ID, version ID, hash, scanner version, and policy version.
+- At release, verify object version/hash still matches the approved copy.
+- Separate upload, scan, CDR, approval, and download permissions; prevent clients from altering verdict metadata.
+- Allow only the policy/release service to transition state to `approved`.
+- Disallow overwriting clean objects under existing published IDs or URLs.
+- If an object changes or is re-converted, require a fresh scan and approval cycle.
 
-Không dùng tên tệp, timestamp hoặc client-provided checksum làm bằng chứng duy nhất. Hash nên được tính ở phía server từ nội dung thực tế; metadata verdict cần được bảo vệ khỏi chỉnh sửa trái phép.
+Never rely solely on filename, timestamp, or client-provided checksums. Compute hashes server-side from actual content, and protect verdict metadata from unauthorized edits.
 
-## 13. Logging, audit và giám sát vận hành
+## 13. Logging, auditing, and operational monitoring
 
-Audit cần cho biết tệp nào được nhận, ai gửi, được xử lý bởi phiên bản công cụ nào, verdict ra sao và bản nào được phát hành. Không cần lưu toàn bộ nội dung tệp trong log.
+Audits must show which file arrived, who sent it, which tool versions processed it, the verdict, and which version was released. Do not store full file contents in logs.
 
-Thông tin nên ghi nhận:
+Information to record:
 
-- File/object ID, hash, version và nguồn gửi.
-- User/service identity, tenant và thời điểm upload.
-- File type được nhận dạng, kích thước, số trang hoặc số entry theo định dạng.
-- Scanner engine/version, signature timestamp và scan profile.
-- Verdict, error code, thời gian xử lý và giới hạn đã áp dụng.
-- CDR engine/version, profile, kết quả tái tạo và hash đầu ra.
-- Kết quả output validation và rescan.
-- Policy version, quyết định release/reject và actor phê duyệt ngoại lệ.
-- Consumer hoặc workflow đã nhận bản approved.
+- File/object ID, hash, version, and intake source.
+- User/service identity, tenant, and upload timestamp.
+- Detected file type, size, page count, or entry count per format.
+- Scanner engine/version, signature timestamp, and scan profile.
+- Verdict, error codes, processing time, and applied limits.
+- CDR engine/version, profile, reconstruction outcome, and output hash.
+- Output validation and rescan outcomes.
+- Policy version, release/reject decision, and exception approver.
+- Consumers or workflows receiving the approved copy.
 
-Không ghi token, mật khẩu archive, nội dung tài liệu hoặc dữ liệu cá nhân đầy đủ vào log thông thường. Dùng metadata tối thiểu, redaction, phân quyền, retention và bảo vệ tính toàn vẹn. Nếu cần lưu bản gốc hoặc trích đoạn để điều tra, sử dụng kho riêng và quy trình phê duyệt.
+Never log tokens, archive passwords, document contents, or full personal data in regular logs. Apply minimal metadata, redaction, access control, retention, and integrity protection. When originals or excerpts must be kept for investigations, use dedicated repositories and approval workflows.
 
-Các chỉ số và cảnh báo hữu ích:
+Useful metrics and alerts:
 
-- Tỷ lệ upload ở trạng thái pending/quarantine và tuổi của job lâu nhất.
-- Số verdict detected, suspicious, unsupported và scanner error.
-- Thời gian scan/CDR p95/p99 và queue backlog.
-- Signature age và thời điểm cập nhật engine.
-- Số tệp không được CDR hỗ trợ hoặc không thể giải nén.
-- Số lần release bị từ chối do hash/version mismatch.
-- Số ngoại lệ skip CDR/AV và thời hạn của chúng.
-- Số tệp bị thu hồi sau khi đã phát hành.
-- Tỷ lệ tệp được xử lý bởi profile đúng với phân loại dữ liệu.
+- Percentage of uploads in `pending`/`quarantine` and age of oldest job.
+- Counts of `detected`, `suspicious`, `unsupported`, and scanner error verdicts.
+- Scan/CDR p95/p99 latency and queue backlogs.
+- Signature age and engine update timestamps.
+- Count of files unsupported by CDR or unextractable.
+- Release rejections caused by hash/version mismatches.
+- Count and expirations of AV/CDR-skip exceptions.
+- Files revoked after prior release.
+- Percentage of files processed under profiles matching their data classification.
 
-## 14. Kiểm thử CDR và antivirus boundary có phạm vi
+## 14. Scoped CDR and antivirus boundary testing
 
-Kiểm thử cần dùng môi trường, tenant, file class và tài khoản được phê duyệt. Không tải mã độc thật vào hệ thống production hoặc gửi tệp nghi ngờ cho người dùng. Ưu tiên bộ test của nhà cung cấp, tệp kiểm tra vô hại và fixture do tổ chức quản lý.
+Testing must use approved environments, tenants, file classes, and accounts. Never upload real malware into production or send suspect files to users. Prefer vendor test suites, harmless test files, and organization-managed fixtures.
 
-Các bước xác minh phù hợp:
+Appropriate verification steps:
 
-1. Kiểm tra upload luôn tạo object ở quarantine và không có đường tải công khai trước approval.
-2. Xác minh file type được nhận dạng từ nội dung, không chỉ từ extension hoặc MIME client gửi.
-3. Kiểm tra AV verdict clean, detected, unsupported, error và timeout bằng test fixture được phê duyệt.
-4. Xác minh CDR chỉ chạy trên loại tệp và profile được cấu hình.
-5. So sánh bản gốc với bản tái tạo để xác nhận thành phần bị loại đúng policy và nội dung cần thiết vẫn dùng được.
-6. Kiểm tra output validation và AV rescan áp dụng cho đúng hash của bản CDR.
-7. Mô phỏng scanner/CDR unavailable để xác minh tệp vẫn bị giữ trong quarantine.
-8. Kiểm tra archive limit, file lồng, password-protected và kích thước sau giải nén trong lab.
-9. Xác minh object version/hash không thể bị thay sau khi có verdict mà vẫn giữ trạng thái approved.
-10. Kiểm tra quyền preview/download và thu hồi link khi tệp bị revoke.
-11. Rà soát log, audit và alert để bảo đảm không lộ nội dung hoặc secret.
-12. Kiểm tra cleanup, retention và quy trình xử lý false positive.
+1. Verify uploads always land in quarantine with no public download path prior to approval.
+2. Confirm file types are detected from content rather than client extension or MIME alone.
+3. Test AV verdicts (`clean`, `detected`, `unsupported`, `error`, `timeout`) using approved fixtures.
+4. Confirm CDR runs strictly on configured file types and profiles.
+5. Compare originals with reconstructed outputs to confirm disallowed items are stripped while needed content remains usable.
+6. Verify output validation and AV rescanning target the exact CDR output hash.
+7. Simulate scanner/CDR unavailability to confirm files stay in quarantine.
+8. Test archive limits, nested files, password-protected archives, and decompressed size in a lab.
+9. Verify object versions/hashes cannot be swapped post-verdict while retaining `approved` state.
+10. Verify preview/download permissions and link revocation when files are revoked.
+11. Audit logs and alerts to ensure no content or secrets leak.
+12. Test cleanup, retention, and false-positive handling workflows.
 
-Có thể dùng tệp kiểm tra chuẩn của nhà cung cấp hoặc chuỗi kiểm tra AV vô hại như EICAR trong môi trường lab được kiểm soát để xác minh đường đi của verdict. Không dùng mã độc thật hoặc thử nghiệm vượt giới hạn scanner trên production. Với CDR, dùng tài liệu fixture chứa các thành phần mẫu không gây hại và xác minh kết quả tái tạo theo profile.
+Vendor standard test files or harmless AV test strings like EICAR may be used in controlled lab environments to verify verdict routing. Never use real malware or exceed scanner limits in production. For CDR, use fixture documents holding harmless sample elements and verify reconstructed outputs against policy profiles.
 
-## 15. Ưu tiên phát hiện và hướng xử lý
+## 15. Prioritizing findings and remediation
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential Impact | Initial Remediation |
 |---|---|---|
-| Tệp được tải xuống trước khi scan xong | Nội dung chưa xác minh được sử dụng | Giữ quarantine đến khi policy quyết định release |
-| Scanner error bị coi là clean | Tệp không được kiểm tra vẫn được phát hành | Tách error/unknown khỏi clean và giữ lại |
-| CDR chỉ áp dụng theo phần mở rộng | Định dạng thật có thể khác với parser dự kiến | Kết hợp signature, structural parsing và allowlist |
-| CDR output không được kiểm tra lại | Lỗi tái tạo hoặc thành phần còn sót có thể đi vào clean zone | Validate và rescan bản output |
-| Scanner và consumer xử lý khác phiên bản object | Verdict không gắn với nội dung được sử dụng | Object version bất biến, hash và release check |
-| Archive không có giới hạn giải nén | Resource exhaustion hoặc file traversal | Giới hạn entry, depth, expanded size và path |
-| Password-protected file được đánh dấu clean | Nội dung không thể kiểm tra bị bỏ qua | Đánh dấu unknown và áp dụng chính sách riêng |
-| Previewer mở tệp trong quarantine | Parser tệp không tin cậy chạy trước kiểm tra | Chặn preview hoặc dùng môi trường cô lập riêng |
-| Quarantine và clean storage dùng chung quyền rộng | Người dùng hoặc service có thể đọc tệp chưa duyệt | Tách bucket/prefix, IAM role và download policy |
-| AV/CDR worker có quyền mạng hoặc filesystem rộng | Lỗi parser có thể ảnh hưởng hệ thống khác | Sandbox, least privilege, egress restriction và resource limit |
-| Không lưu scanner/profile/version | Không thể giải thích hoặc tái lập verdict | Ghi metadata kiểm tra và policy version |
-| Ngoại lệ bỏ scan không có owner/hạn | Đường vòng trở thành mặc định | Approval, scope, expiry và audit cho từng ngoại lệ |
+| Files downloadable before scan finishes | Unverified content gets used | Hold in quarantine until policy decides release |
+| Scanner errors treated as `clean` | Uninspected files get released | Separate `error`/`unknown` from `clean` and hold |
+| CDR applied only by extension | Real format may mismatch expected parser | Combine signatures, structural parsing, and allowlist |
+| CDR output not re-verified | Reconstruction bugs or leftover items enter clean zone | Validate and rescan output copy |
+| Scanner and consumer handle different object versions | Verdict decoupled from consumed content | Immutable object versions, hashes, and release checks |
+| Unbounded archive extraction | Resource exhaustion or file traversal | Cap entries, depth, expanded size, and paths |
+| Password-protected files marked `clean` | Uninspectable content bypassed | Mark `unknown` and apply separate policy |
+| Previewers open quarantined files | Untrusted parsers run prior to checks | Block previews or use isolated environments |
+| Quarantine and clean storage share broad rights | Users or services read unapproved files | Separate buckets/prefixes, IAM roles, and download policy |
+| AV/CDR workers hold broad network or filesystem rights | Parser flaws compromise other systems | Sandboxing, least privilege, egress caps, and resource limits |
+| Missing scanner/profile/version records | Cannot explain or reproduce verdicts | Record inspection metadata and policy version |
+| Scan-skip exceptions lack owners/expirations | Bypasses become permanent defaults | Approval, scope, expiry, and auditing per exception |
 
-Ưu tiên cao với tệp có thể kích hoạt parser, tài liệu chứa macro hoặc active content, archive không rõ nguồn, tệp được dùng trong workflow đặc quyền và mọi đường có thể phát hành trước verdict. Mức rủi ro còn phụ thuộc consumer: một tệp được mở tự động trên máy chủ có mức tác động khác với tệp chỉ được lưu trữ và tải thủ công.
+Prioritize high for files capable of triggering parsers, documents carrying macros or active content, archives from unclear sources, files consumed by privileged workflows, and any path releasing files before verdicts. Risk also depends on consumers: a file auto-opened on a server has a different impact profile than one merely stored and manually downloaded.
 
-## 16. Ví dụ bản ghi CDR và antivirus boundary
+## 16. Example CDR and antivirus boundary record
 
-Ví dụ dưới đây mô tả luồng nhận tài liệu văn phòng, quét AV, tái tạo bằng CDR và phát hành bản mới. Các giá trị chỉ minh họa cấu trúc inventory.
+The example below describes an office document intake flow using AV scanning, CDR reconstruction, and releasing a fresh copy. Values illustrate inventory structure only.
 
 ```yaml
 file_security_boundary:
@@ -426,31 +426,31 @@ file_security_boundary:
     validation_status: owner-confirmed
 ```
 
-Khi xác minh, cần kiểm tra quarantine và clean bucket có policy khác nhau, scanner/CDR worker không thể phát hành trực tiếp, bản output có hash riêng, rescan áp dụng đúng object version và download service kiểm tra trạng thái approved hiện tại. Các giá trị `policy-defined` phải được đối chiếu với giới hạn cấu hình thực tế.
+During verification, confirm quarantine and clean buckets enforce distinct policies, scanner/CDR workers cannot publish directly, output copies carry unique hashes, rescanning targets the exact object version, and the download service checks current `approved` status. All `policy-defined` values must map to real configured thresholds.
 
-## 17. Checklist kiểm kê CDR và antivirus boundary
+## 17. CDR and antivirus boundary inventory checklist
 
-- [ ] Đã liệt kê mọi nguồn nhận tệp: web, API, email, SFTP, cloud event, SaaS và batch.
-- [ ] Đã xác định file type được phép theo mục đích nghiệp vụ.
-- [ ] Extension, MIME, magic bytes và cấu trúc tệp được kiểm tra kết hợp.
-- [ ] Tệp mới nhận được lưu ở quarantine và không thể preview/download trước approval.
-- [ ] Quarantine và clean storage được tách quyền truy cập.
-- [ ] AV verdict phân biệt clean, detected, suspicious, unsupported và error.
-- [ ] Scanner engine, signature version và thời điểm cập nhật được ghi nhận.
-- [ ] CDR profile xác định loại nội dung giữ lại và thành phần bị loại bỏ.
-- [ ] CDR worker chạy cô lập, quyền tối thiểu, giới hạn tài nguyên và network phù hợp.
-- [ ] Bản CDR output được kiểm tra cấu trúc và quét lại theo policy.
-- [ ] Verdict gắn với object ID, version và hash của đúng bản tệp.
-- [ ] Archive có giới hạn entry, depth, expanded size, timeout và path traversal.
-- [ ] Tệp mã hóa hoặc không hỗ trợ được đánh dấu unknown/unsupported, không tự coi là clean.
-- [ ] Previewer, converter và downstream chỉ nhận bản được phép.
-- [ ] Fail-open/fail-closed được xác định theo loại tệp và tác động nghiệp vụ.
-- [ ] Signed URL và download endpoint kiểm tra trạng thái hiện tại, hỗ trợ thu hồi.
-- [ ] Log không chứa nội dung tệp, password archive hoặc secret không cần thiết.
-- [ ] False positive, incident, retention và cleanup có quy trình rõ ràng.
-- [ ] Ngoại lệ scan/CDR có owner, phạm vi, thời hạn và audit.
-- [ ] Kiểm thử dùng fixture vô hại, môi trường và giới hạn được phê duyệt.
+- [ ] All file intake channels listed: web, API, email, SFTP, cloud events, SaaS, and batch.
+- [ ] Permitted file types defined by business purpose.
+- [ ] Extension, MIME, magic bytes, and file structure verified in combination.
+- [ ] Newly received files stored in quarantine and unpreviewable/undownloadable before approval.
+- [ ] Quarantine and clean storage enforce separated access permissions.
+- [ ] AV verdicts distinguish `clean`, `detected`, `suspicious`, `unsupported`, and `error`.
+- [ ] Scanner engine, signature version, and update timestamps recorded.
+- [ ] CDR profiles specify retained content and stripped elements.
+- [ ] CDR workers run isolated with least privilege, resource caps, and appropriate networking.
+- [ ] CDR outputs structurally validated and rescanned per policy.
+- [ ] Verdicts bound to exact object ID, version, and hash.
+- [ ] Archives cap entries, depth, expanded size, timeouts, and path traversal.
+- [ ] Encrypted or unsupported files marked `unknown`/`unsupported`, never auto-`clean`.
+- [ ] Previewers, converters, and downstream consumers receive only permitted copies.
+- [ ] Fail-open/fail-closed behavior defined by file type and business impact.
+- [ ] Signed URLs and download endpoints check current state and support revocation.
+- [ ] Logs exclude file contents, archive passwords, and unneeded secrets.
+- [ ] Explicit workflows exist for false positives, incidents, retention, and cleanup.
+- [ ] Scan/CDR exceptions carry owner, scope, expiration, and audit records.
+- [ ] Testing uses harmless fixtures, approved environments, and bounded limits.
 
-## Kết luận
+## Conclusion
 
-CDR và antivirus tạo thành các lớp kiểm soát khác nhau tại ranh giới tiếp nhận và xử lý tệp. Antivirus tìm dấu hiệu mã độc theo khả năng của engine; CDR tái tạo nội dung theo profile để loại bỏ thành phần không được phép. Cả hai đều cần được đặt trong một pipeline có quarantine, file type validation, giới hạn tài nguyên, worker cô lập, kiểm tra đầu ra và quyết định release rõ ràng. Gắn verdict với hash cùng object version giúp bảo đảm đúng bản đã kiểm tra mới được sử dụng; fail-closed khi scan lỗi, bảo vệ preview/download và theo dõi ngoại lệ giúp ngăn tệp chưa xác minh vượt qua ranh giới tin cậy. Khi từng nguồn tệp, công cụ, trạng thái và consumer có owner cùng bằng chứng, tổ chức có thể giảm rủi ro từ nội dung độc hại và lỗi xử lý tệp trong toàn bộ vòng đời.
+CDR and antivirus form complementary control layers at file intake and processing boundaries. Antivirus searches for malware indicators within engine capabilities; CDR reconstructs content per profile to strip disallowed elements. Both belong inside a pipeline enforcing quarantine, file type validation, resource caps, isolated workers, output verification, and explicit release decisions. Binding verdicts to hashes and object versions guarantees only inspected copies are used; failing closed on scan errors, securing previews/downloads, and tracking exceptions prevent unverified files from crossing the trust boundary. When every intake channel, tool, state, and consumer carries clear ownership and evidence, organizations reduce risks from malicious content and file-processing flaws throughout the lifecycle.

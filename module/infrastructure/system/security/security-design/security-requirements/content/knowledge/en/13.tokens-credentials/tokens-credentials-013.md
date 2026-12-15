@@ -1,153 +1,153 @@
-# Credential không nằm trong log
+# Credentials must not be in logs
 
-## 1. Từ lời nhắc lập trình đến yêu cầu bảo mật
+## 1. From a developer reminder to a security requirement
 
-“Đừng log password” là một lời nhắc đúng nhưng chưa đủ để nghiệm thu một hệ thống. Credential có thể đi vào access log của gateway trước khi ứng dụng nhận request, xuất hiện trong thông báo lỗi của HTTP client, được gắn vào trace, hoặc bị một công cụ hỗ trợ kỹ thuật sao chép sang ticket. Một dòng log ở chế độ DEBUG cũng có thể tồn tại trong bản sao lưu lâu hơn chính credential đó.
+"Don't log passwords" is a sound reminder, yet insufficient for signing off on a system. Credentials can enter gateway access logs before the application receives the request, appear in HTTP client error messages, get attached to traces, or be copied into a ticket by technical support tools. A single `DEBUG` log line can also persist in backups longer than the credential itself.
 
-Trong chương Token và credential, yêu cầu cần đặc tả là: **hệ thống ghi nhận được việc sử dụng credential và kết quả xác thực, nhưng không biến kênh quan sát thành nơi lưu giá trị bí mật có thể dùng để xác thực**. Bài học tập trung chuyển mục tiêu này thành phạm vi kiểm soát, hợp đồng dữ liệu log và bằng chứng kiểm thử.
+In the Tokens and Credentials chapter, the requirement to specify is: **the system records credential usage and authentication outcomes without turning observability channels into a store of secret values usable for authentication**. This lesson turns that goal into control scope, log data contracts, and testing evidence.
 
-Trong bài, credential bao gồm mật khẩu, access token, refresh token, API key, client secret, session secret, mã khôi phục và các giá trị khác có thể giúp một bên chứng minh danh tính hoặc giành quyền truy cập. Phạm vi còn bao gồm vật liệu mật mã và dữ liệu xác minh bí mật; không chỉ những chuỗi có tên trường là `password`.
+In this lesson, credentials include passwords, access tokens, refresh tokens, API keys, client secrets, session secrets, recovery codes, and other values that help a party prove identity or gain access. Scope also includes cryptographic material and secret verification data—not merely strings whose field name happens to be `password`.
 
-Một yêu cầu có thể kiểm chứng cần trả lời ít nhất năm câu hỏi:
+A verifiable requirement must answer at least five questions:
 
-1. Những giá trị nào bị cấm xuất hiện?
-2. Những thành phần và đích lưu nào nằm trong phạm vi?
-3. Hệ thống vẫn phải ghi những sự kiện nào để điều tra?
-4. Điều gì xảy ra khi phân loại hoặc loại bỏ dữ liệu thất bại?
-5. Bằng chứng nào cho thấy kiểm soát hoạt động ở cấu hình thực tế?
+1. Which values are prohibited from appearing?
+2. Which components and storage destinations are in scope?
+3. Which events must the system still record for investigation?
+4. What happens when data classification or stripping fails?
+5. What evidence shows the control works under real configurations?
 
-Đây là yêu cầu về thiết kế dữ liệu và luồng xử lý, không chỉ là cấu hình một bộ lọc tìm chuỗi.
+This is a requirement on data design and processing pipelines, not merely configuring a string-matching filter.
 
-## 2. Vì sao log là một bề mặt làm lộ credential
+## 2. Why logs are a credential exposure surface
 
-Giả sử dịch vụ thanh toán nhận request có `Authorization: Bearer ...`. Bộ xử lý nghiệp vụ không ghi token, nhưng middleware ghi toàn bộ request khi có lỗi. Sau đó collector chuyển log tới một hệ thống tìm kiếm mà nhiều nhóm vận hành được phép truy cập. Một người không có quyền đọc secret store có thể lấy credential từ log và sử dụng nó ở dịch vụ khác.
+Suppose a payment service receives a request with `Authorization: Bearer ...`. Business logic does not log the token, yet middleware logs the entire request on error. Collectors then forward logs to a search platform accessible to multiple operations teams. Someone without secrets-store permissions can grab the credential from logs and use it against another service.
 
-Đường rò rỉ có thể được mô tả như sau:
+The leak path can be illustrated as:
 
 ```text
-Credential trong request hoặc cấu hình
+Credential in request or config
           |
           v
-Middleware / client / exception / công cụ debug
+Middleware / client / exception / debug tool
           |
           v
-Đối tượng sự kiện chứa dữ liệu thô
+Event object containing raw data
           |
           v
-Hàng đợi / stdout / file cục bộ / collector
+Queue / stdout / local file / collector
           |
           v
-Kho log / trace / cảnh báo / bản xuất / bản sao lưu
+Log store / traces / alerts / exports / backups
 ```
 
-Nếu chỉ che token ở giao diện tìm kiếm cuối cùng, dữ liệu thô vẫn có thể nằm trong file cục bộ, hàng đợi và kho gốc. Một người đọc được API xuất dữ liệu có thể nhìn thấy thứ mà giao diện đã che.
+If tokens are masked only in the final search UI, raw data may still sit in local files, queues, and backing stores. Anyone with export-API access can see what the UI masked.
 
-Vì vậy, điểm loại bỏ dữ liệu chính phải nằm **trước khi credential được đưa vào sự kiện quan sát, hàng đợi hoặc đích lưu**. Bộ lọc tại collector vẫn có ích như một lớp phòng vệ bổ sung, nhưng không chứng minh được rằng phía trước collector chưa có rò rỉ.
+Therefore, the primary stripping point must sit **before credentials enter observability events, queues, or storage sinks**. Filtering at the collector remains useful as defense-in-depth, yet does not prove no leaks occurred upstream of the collector.
 
-Mã hóa đường truyền và giới hạn người đọc log vẫn cần thiết. Hai biện pháp này bảo vệ log được phép tồn tại; chúng không thay thế yêu cầu không ghi credential. Khi hệ thống log giải mã dữ liệu để tìm kiếm hoặc xuất bản ghi, credential được lưu trong đó vẫn có thể bị lộ.
+Transport encryption and log reader restrictions remain necessary. They protect legitimate logs; they do not replace the requirement not to write credentials. When the logging system decrypts data for indexing or exports, stored credentials inside can still be exposed.
 
-## 3. Phân loại dữ liệu trước khi thiết kế log
+## 3. Classify data before designing logs
 
-Không phải mọi thứ liên quan tới token đều là credential. Một yêu cầu quá rộng như “không log bất kỳ thông tin nào về xác thực” sẽ làm mất bằng chứng phát hiện tấn công. Ngược lại, coi mọi ID là vô hại có thể làm lộ giá trị dùng được để truy cập.
+Not everything related to tokens is a credential. An overly broad rule like "log nothing about authentication" destroys attack-detection evidence. Conversely, treating every ID as harmless can expose access-granting values.
 
-| Nhóm dữ liệu | Ví dụ | Chính sách trong thiết kế minh họa |
+| Data group | Examples | Policy in the illustrative design |
 |---|---|---|
-| Giá trị xác thực bí mật | Password, bearer token, refresh token, API key, client secret | Không ghi giá trị toàn phần hoặc phần có thể sử dụng để xác thực |
-| Secret đi kèm cơ chế khôi phục | Mã reset mật khẩu, recovery code, OTP còn hiệu lực | Không ghi; chỉ ghi loại thao tác và kết quả |
-| Vật liệu mật mã bí mật | Private key, khóa ký, khóa mã hóa, seed bí mật | Không ghi và không đưa vào thông báo lỗi |
-| Vật liệu xác minh nhạy cảm | Password hash, cấu hình chứa secret | Không coi là dữ liệu debug thông thường; loại khỏi log |
-| Định danh nội bộ đã phân loại | ID bản ghi credential, ID dịch vụ, phiên bản khóa | Chỉ ghi nếu bản thân ID không cấp quyền và có mục đích điều tra rõ ràng |
-| Metadata của quyết định | Loại credential, mã kết quả, mã lý do, route chuẩn hóa | Có thể ghi theo schema đã phê duyệt |
-| Nội dung người dùng kiểm soát | Header tùy ý, URL, body, tên tài khoản nhập vào | Không được đưa thẳng vào log; phân loại và giới hạn trước |
+| Secret authentication values | Passwords, bearer tokens, refresh tokens, API keys, client secrets | Never log full values or segments usable for authentication |
+| Recovery secrets | Password reset codes, recovery codes, active OTPs | Never log; record only operation type and outcome |
+| Secret cryptographic material | Private keys, signing keys, encryption keys, secret seeds | Never log and never embed in error messages |
+| Sensitive verification material | Password hashes, secret-bearing configs | Do not treat as ordinary debug data; exclude from logs |
+| Classified internal identifiers | Credential record ID, service ID, key version | Log only if the ID itself grants no access and has clear investigative purpose |
+| Decision metadata | Credential type, outcome code, reason code, normalized route | May log per approved schema |
+| User-controlled content | Arbitrary headers, URLs, bodies, entered account names | Never pass straight into logs; classify and bound first |
 
-Một URL ký sẵn có thể cấp quyền tải tài liệu dù không chứa trường `token`. Chuỗi kết nối có thể chứa mật khẩu. Một cookie có thể vừa mang preference vừa mang session secret. Phân loại phải dựa trên khả năng cấp quyền và mức nhạy cảm, không dựa riêng vào tên biến hoặc vị trí truyền tải.
+A pre-signed URL can grant document-download access without a `token` field. A connection string can contain a password. A cookie can carry both preferences and a session secret. Classification must rely on privilege-granting capability and sensitivity, not solely on variable names or transport locations.
 
-Các thuộc tính như `sub`, `jti`, email hoặc tên tài khoản cũng không mặc nhiên được ghi. Chúng có thể tạo khả năng theo dõi người dùng hoặc chứa dữ liệu do bên ngoài kiểm soát. Đội thiết kế cần chọn dữ liệu tối thiểu cho mục đích điều tra, kèm quyền truy cập và thời hạn lưu tương ứng.
+Attributes such as `sub`, `jti`, email, or username should also not be logged unconditionally. They can enable user tracking or contain externally controlled input. Design teams must choose minimal investigative data alongside matching access controls and retention limits.
 
-Nếu một trường được đặt tên `credential_id` nhưng giá trị của nó cũng được chấp nhận như API key, nó vẫn là credential và phải bị loại. Đổi tên trường không làm thay đổi tính chất bảo mật.
+If a field is named `credential_id` yet its value is also accepted as an API key, it remains a credential and must be excluded. Renaming a field does not change its security properties.
 
-## 4. Xác định phạm vi end-to-end
+## 4. Define end-to-end scope
 
-Phạm vi yêu cầu nên được ghi thành danh mục thành phần thực tế. Việc chỉ kiểm tra các lệnh `logger.info` trong mã nghiệp vụ sẽ bỏ sót những nơi tự động thu thập dữ liệu.
+Requirement scope should be documented as a concrete component inventory. Checking only `logger.info` calls in business code misses places that capture data automatically.
 
-| Vị trí | Nguồn rò rỉ thường gặp | Trách nhiệm cần xác định |
+| Location | Common leak sources | Responsibility to assign |
 |---|---|---|
-| Gateway, reverse proxy, load balancer | Request URI đầy đủ, header, access log mặc định | Chủ hạ tầng xác định field được phép và cấu hình log |
-| Ứng dụng | Request dump, DTO `toString`, câu lệnh log tạm | Chủ dịch vụ sở hữu schema sự kiện và điểm phát sinh |
-| HTTP client và SDK | Wire logging, request/response body, lỗi từ bên thứ ba | Chủ tích hợp cấu hình capture và ánh xạ lỗi |
-| Authentication middleware | Token lỗi, thông báo xác minh, cookie | Chủ xác thực ghi mã lý do thay cho dữ liệu bí mật |
-| Agent quan sát và tracing | Span attribute, baggage, exception event, auto capture | Chủ nền tảng quy định trường và cấu hình thu thập |
-| Container và hệ điều hành | stdout, stderr, crash output, cấu hình khởi động | Chủ runtime kiểm soát đường xuất và diagnostic artifact |
-| Collector và kho quan sát | Bản sao thô, retry buffer, dead-letter queue, index | Chủ logging kiểm soát lọc bổ sung và quyền truy cập |
-| Cảnh báo và hỗ trợ vận hành | Email, webhook, chat, ticket, file tải xuống | Chủ quy trình giới hạn payload và quyền chia sẻ |
+| Gateway, reverse proxy, load balancer | Full request URI, headers, default access logs | Infra owner defines allowed fields and log config |
+| Application | Request dumps, DTO `toString`, temporary debug statements | Service owner owns event schema and emission points |
+| HTTP clients and SDKs | Wire logging, request/response bodies, third-party errors | Integration owner configures capture and error mapping |
+| Authentication middleware | Malformed tokens, verification errors, cookies | Auth owner logs reason codes instead of secret data |
+| Observability agents and tracing | Span attributes, baggage, exception events, auto-capture | Platform owner specifies fields and collection settings |
+| Container and OS | stdout, stderr, crash output, startup configs | Runtime owner controls output paths and diagnostic artifacts |
+| Collectors and observability stores | Raw copies, retry buffers, dead-letter queues, indexes | Logging owner controls supplemental filtering and access rights |
+| Alerting and ops support | Emails, webhooks, chat, tickets, downloadable exports | Workflow owner bounds payloads and sharing permissions |
 
-Phải bao phủ cả sự kiện thành công và thất bại. Những đường lỗi như token hết hạn, chữ ký sai, credential bị thu hồi hoặc upstream timeout thường có nhiều dữ liệu chẩn đoán hơn đường thành công.
+Cover both success and failure events. Error paths like expired tokens, bad signatures, revoked credentials, or upstream timeouts often emit more diagnostic data than happy paths.
 
-Môi trường phát triển, kiểm thử và staging cũng cần chính sách rõ ràng. Một môi trường có thể dùng tài khoản thử nhưng vẫn kết nối dịch vụ trả phí hoặc tài nguyên dùng chung. “Không phải production” không phải bằng chứng rằng credential có thể công khai.
+Development, testing, and staging environments also need clear policies. An environment may use test accounts while still connecting to paid services or shared resources. "Not production" is not proof that credentials can be public.
 
-Với diagnostic artifact như heap dump hoặc core dump, không nên hứa rằng một bộ lọc log sẽ loại hết secret trong bộ nhớ. Chúng cần chính sách tạo, truy cập, lưu và hủy riêng. Yêu cầu logging phải ngăn việc tự động đính kèm các artifact này vào kênh log hoặc ticket thông thường.
+For diagnostic artifacts like heap dumps or core dumps, never promise that a log filter will strip all in-memory secrets. They need separate generation, access, storage, and destruction policies. Logging requirements must block automatically attaching such artifacts to routine log streams or tickets.
 
-## 5. Viết bộ yêu cầu có thể nghiệm thu
+## 5. Writing an acceptable requirement set
 
-Các mã dưới đây là ví dụ cho một hệ thống giả định. Đội dự án phải liên kết chúng với mô hình đe dọa, danh mục thành phần và chủ sở hữu của hệ thống mình.
+The IDs below illustrate a hypothetical system. Project teams must map them to their own threat models, component inventories, and owners.
 
-### LOG-CRED-01 — Không phát sinh giá trị bí mật
+### LOG-CRED-01 — Never emit secret values
 
-Mọi thành phần trong phạm vi không được đưa giá trị credential, private key, password hash hoặc secret cấu hình vào log, trace, metric label, thông báo cảnh báo hay artifact quan sát thông thường. Điều này áp dụng cho thông điệp, trường có cấu trúc, exception, request/response capture và dữ liệu do thư viện tự động bổ sung.
+No in-scope component may emit credential values, private keys, password hashes, or config secrets into logs, traces, metric labels, alert messages, or routine observability artifacts. This applies to messages, structured fields, exceptions, request/response captures, and data added automatically by libraries.
 
-**Bằng chứng:** schema sự kiện; cấu hình các điểm capture; kết quả thử nghiệm bằng credential tổng hợp trên các đường xử lý đã xác định.
+**Evidence:** event schemas; capture point configs; test results using synthetic credentials across defined processing paths.
 
-### LOG-CRED-02 — Schema cho phép thay cho ghi đối tượng tùy ý
+### LOG-CRED-02 — Allowlist schema instead of arbitrary object serialization
 
-Sự kiện xác thực phải được tạo từ một schema có danh sách trường được phép. Không serialize nguyên request, response, đối tượng credential hoặc cấu hình môi trường để ghi log. Trường không có trong schema không được tự động xuất ra.
+Authentication events must be built from an allowlisted schema. Never serialize raw requests, responses, credential objects, or environment configurations for logging. Fields absent from the schema must never be emitted automatically.
 
-**Bằng chứng:** hợp đồng field; điểm gọi API ghi sự kiện; kiểm thử thêm field nhạy cảm mới vào đối tượng đầu vào mà không làm thay đổi payload log.
+**Evidence:** field contracts; event-logging call sites; tests adding new sensitive fields to input objects without altering log payloads.
 
-### LOG-CRED-03 — Loại bỏ trước điểm lưu hoặc truyền
+### LOG-CRED-03 — Strip prior to storage or transmission
 
-Credential phải được loại trước khi tạo payload cho logging appender, hàng đợi bất đồng bộ, tracing exporter hoặc stdout/stderr. Collector có lớp phát hiện và lọc bổ sung, nhưng không phải điểm loại bỏ duy nhất.
+Credentials must be removed before constructing payloads for logging appenders, async queues, tracing exporters, or stdout/stderr. Collectors provide supplemental detection and filtering, not the sole stripping point.
 
-**Bằng chứng:** quan sát payload tại ranh giới ứng dụng, appender và collector; cấu hình buffer và retry; dữ liệu ghi cục bộ trong cùng kịch bản.
+**Evidence:** payload inspection at application, appender, and collector boundaries; buffer and retry configs; local output in the same scenarios.
 
-### LOG-CRED-04 — Bao phủ mọi mức log và đường lỗi
+### LOG-CRED-04 — Cover all log levels and error paths
 
-Chính sách phải giữ hiệu lực ở các mức INFO, WARN, ERROR, DEBUG và TRACE được phép sử dụng trong môi trường triển khai. Việc bật hỗ trợ chẩn đoán không được kích hoạt request dump, wire logging hoặc exception capture có credential.
+The policy must remain active across `INFO`, `WARN`, `ERROR`, `DEBUG`, and `TRACE` levels permitted in deployed environments. Enabling diagnostic support must never activate request dumps, wire logging, or credential-bearing exception captures.
 
-**Bằng chứng:** ma trận cấu hình được hỗ trợ; kiểm thử chuyển mức log; cấu hình ghi đè lúc chạy và quy trình thay đổi cấu hình.
+**Evidence:** supported config matrices; log-level toggle tests; runtime overrides and config-change workflows.
 
-### LOG-CRED-05 — Sự kiện điều tra vẫn đầy đủ
+### LOG-CRED-05 — Investigative events remain complete
 
-Hệ thống phải ghi sự kiện liên quan tới phát hành, sử dụng thất bại, thu hồi và thay đổi credential theo thiết kế audit đã phê duyệt, với định danh không bí mật và kết quả thích hợp. Không dùng giải pháp tắt toàn bộ logging để đáp ứng yêu cầu loại secret.
+The system must record events for issuance, failed usage, revocation, and credential changes per approved audit design, using non-secret identifiers and appropriate outcomes. Never disable all logging to satisfy secret-exclusion requirements.
 
-**Bằng chứng:** các sự kiện mong đợi xuất hiện khi chạy kịch bản; có mã liên kết để theo dõi cùng một thao tác mà không cần token.
+**Evidence:** expected events appear when executing scenarios; correlation IDs trace the same operation without tokens.
 
-### LOG-CRED-06 — Lỗi xử lý log không làm bật đường ghi thô
+### LOG-CRED-06 — Log processing failures never enable raw fallback writes
 
-Nếu bộ xử lý trường nhạy cảm, formatter hoặc exporter lỗi, hệ thống không được ghi lại payload gốc như một cơ chế fallback. Đường xử lý dự phòng chỉ được phát ra mã lỗi cố định và metadata đã được phân loại an toàn, hoặc bỏ sự kiện theo chính sách đã quyết định.
+If a sensitive-field processor, formatter, or exporter fails, the system must not write the original raw payload as a fallback. Fallback paths may emit only fixed error codes and safely classified metadata, or drop the event per decided policy.
 
-**Bằng chứng:** fault injection với lỗi formatter, lỗi collector và lỗi hàng đợi; không có request, exception message hoặc secret trong output dự phòng.
+**Evidence:** fault injection on formatter, collector, and queue errors; zero requests, exception messages, or secrets in fallback output.
 
-Quyết định có tiếp tục giao dịch khi audit không ghi được hay không thuộc yêu cầu audit và khả dụng riêng. Dù quyết định là tiếp tục hay từ chối giao dịch, hệ thống vẫn không được phát tán credential để báo lỗi logging.
+Whether to continue a transaction when auditing fails belongs to separate audit and availability requirements. Regardless of whether the transaction proceeds or aborts, the system must never spill credentials to report logging errors.
 
-### LOG-CRED-07 — Không tạo kênh vòng qua chính sách
+### LOG-CRED-07 — No policy-bypass channels
 
-Cấu hình runtime, endpoint debug, công cụ hỗ trợ và job xuất dữ liệu không được có chế độ bỏ qua chính sách credential. Thay đổi chính sách capture phải có chủ sở hữu, được đánh giá tác động và được ghi nhận bằng sự kiện không chứa secret.
+Runtime configs, debug endpoints, support tools, and data-export jobs must have no mode bypassing credential policy. Capture-policy changes require an owner, impact review, and secret-free change audit events.
 
-**Bằng chứng:** cấu hình triển khai; quyền thay đổi; kịch bản bật debug hoặc xuất bản ghi.
+**Evidence:** deployment configs; change permissions; scenarios enabling debug or exporting records.
 
-### LOG-CRED-08 — Bằng chứng quét không làm lộ secret lần nữa
+### LOG-CRED-08 — Scanning evidence does not re-leak secrets
 
-Công cụ phát hiện credential trong log phải hạn chế quyền đọc và không đưa đoạn khớp bí mật vào cảnh báo, tên file, artifact CI hoặc ticket. Kết quả báo cáo chỉ cần loại phát hiện, vị trí bản ghi, mã kiểm thử và số lượng phù hợp.
+Log credential-detection tools must restrict read access and never include matched secret snippets in alerts, filenames, CI artifacts, or tickets. Reports only need finding type, record location, test marker ID, and appropriate counts.
 
-**Bằng chứng:** payload cảnh báo khi cố ý đưa secret tổng hợp vào đích kiểm thử có kiểm soát; quyền truy cập của công cụ và chính sách artifact.
+**Evidence:** alert payloads after intentionally injecting synthetic secrets into controlled test sinks; tool permissions and artifact policies.
 
-Một câu yêu cầu như “không có credential trong log” có thể được dùng làm mục tiêu tổng quát. Tám yêu cầu chi tiết trên biến mục tiêu đó thành các trách nhiệm và bằng chứng khác nhau, tránh để một kết quả grep đơn lẻ đại diện cho toàn bộ thiết kế.
+A requirement like "no credentials in logs" can serve as the overarching goal. The eight detailed requirements above turn that goal into distinct responsibilities and evidence, preventing a single grep result from representing the whole design.
 
-## 6. Thiết kế sự kiện vẫn hữu ích khi không có token
+## 6. Designing events that remain useful without tokens
 
-Đội vận hành thường muốn biết “credential nào gặp lỗi” để liên hệ với người sở hữu hoặc xác định tác động. Cách thiết kế phù hợp là tạo định danh quản trị không bí mật, tách khỏi giá trị dùng để xác thực.
+Operations teams often want to know "which credential failed" to contact the owner or scope impact. The right design creates non-secret management identifiers separate from authenticating values.
 
-Ví dụ sự kiện:
+Event example:
 
 ```json
 {
@@ -161,23 +161,23 @@ Ví dụ sự kiện:
 }
 ```
 
-Giá trị trong ví dụ là dữ liệu minh họa. `credential_record_id` chỉ được ghi khi có sẵn từ một nguồn được tin cậy và được phân loại là không cấp quyền. Khi không xác định được bản ghi credential, có thể bỏ trường hoặc dùng một giá trị cố định như `UNKNOWN`; không lấy token làm ID thay thế.
+Example values are illustrative data. `credential_record_id` is logged only when available from a trusted source and classified as non-authorizing. When no credential record is identified, omit the field or use a constant like `UNKNOWN`; never substitute the token as the ID.
 
-`request_id` giúp liên kết gateway, ứng dụng và upstream. ID nên được tạo hoặc xác thực theo hợp đồng của hệ thống, có giới hạn độ dài và được xuất bằng serializer an toàn. Không chấp nhận header tùy ý rồi sao chép nguyên vào trường này.
+`request_id` correlates gateways, apps, and upstreams. IDs should be generated or validated per system contract, length-bounded, and emitted via safe serializers. Never accept arbitrary headers and copy them verbatim into this field.
 
-Route chuẩn hóa cho biết loại endpoint mà không chép toàn bộ query string hay giá trị đường dẫn. Nếu cần một resource ID cụ thể, nó phải qua quyết định phân loại riêng; route chuẩn hóa không tự động làm mọi metadata trở nên vô hại.
+Normalized routes indicate endpoint types without copying full query strings or path parameter values. If a specific resource ID is needed, it requires a separate classification decision; route normalization does not automatically render all metadata harmless.
 
-### Không mặc định dùng hash của secret để liên kết
+### Do not default to hashing secrets for correlation
 
-Hash một password rồi ghi ra log vẫn tạo thêm dữ liệu có thể hỗ trợ dò đoán, và không cần thiết cho phần lớn mục đích điều tra. Với token, hash có thể trở thành định danh bền vững giúp liên kết nhiều hoạt động vốn không cần liên kết.
+Hashing a password and logging it still creates material aiding guessing attacks and is unnecessary for most investigations. For tokens, hashes can turn into persistent identifiers linking activities that should remain unlinked.
 
-Ưu tiên request ID, session record ID không cấp quyền hoặc credential record ID nội bộ. Chỉ xem xét fingerprint dẫn xuất khi thực sự cần và đã đánh giá loại secret, entropy, nguy cơ liên kết, khóa bảo vệ, phân quyền và thời hạn lưu. Không coi việc đổi từ plaintext sang hash là tự động đáp ứng yêu cầu.
+Prefer request IDs, non-authorizing session record IDs, or internal credential record IDs. Consider derived fingerprints only when genuinely necessary after evaluating secret type, entropy, linkability risks, protection keys, access controls, and retention. Never treat switching from plaintext to hashes as automatically meeting requirements.
 
-Với token tự chứa, việc giải mã phần payload để lấy một claim cũng không đồng nghĩa claim đã đáng tin. Không dùng claim chưa được xác minh làm kết luận rằng một người dùng hay credential cụ thể đã thực hiện hành động.
+For self-contained tokens, decoding the payload to extract a claim does not make the claim trustworthy. Never log unverified claims as conclusive proof that a specific user or credential performed an action.
 
-## 7. Ví dụ Java: giới hạn dữ liệu ngay ở API logging
+## 7. Java example: constraining data right at the logging API
 
-Đoạn mã sau minh họa hợp đồng hẹp cho một loại sự kiện xác thực. Nó không phải một framework logging hoàn chỉnh. Điểm chính là API không nhận request, token, password hay exception tùy ý.
+The snippet below illustrates a narrow contract for one authentication event type. It is not a complete logging framework. The key point is that the API accepts no arbitrary requests, tokens, passwords, or exceptions.
 
 ```java
 import java.util.Objects;
@@ -241,136 +241,136 @@ public final class CredentialAuditExample {
 }
 ```
 
-Ví dụ dùng enum và UUID do hệ thống tạo nên không có chỗ để một caller truyền token vào trường lý do hoặc route. Khi thiết kế thực tế cần thêm field, từng field phải có mục đích và quy tắc phân loại; không thêm `Map<String, Object> extra` rồi cho phép tùy ý đưa dữ liệu vào.
+The example uses enums and system-generated UUIDs so callers have no place to pass tokens into reason or route fields. When real designs add fields, each field needs a purpose and classification rule; never add `Map<String, Object> extra` allowing arbitrary data dumps.
 
-Adapter của `sink` trong hệ thống thật vẫn phải kiểm soát serializer, context tự động, quyền truy cập, việc chuyển dữ liệu và lỗi ghi. Một API hẹp giảm nguy cơ từ caller nhưng không bảo đảm agent hoặc appender bên ngoài không thu thập thêm dữ liệu.
+In real systems, the `sink` adapter must still control serializers, automatic context enrichment, access rights, data transport, and write failures. A narrow API reduces caller risk yet does not guarantee external agents or appenders will not capture extra data.
 
-Ví dụ những cách gọi cần tránh:
+Examples of calls to avoid:
 
 ```java
-// Các dòng sau minh họa anti-pattern, không phải cách triển khai được phép.
+// The following lines illustrate anti-patterns, not permitted implementations.
 logger.debug("incoming request: {}", request);
 logger.warn("invalid credential: {}", rawCredential);
 logger.error("authentication failed: {}", exception.getMessage());
 logger.debug("client configuration: {}", clientConfiguration);
 ```
 
-Việc dùng placeholder của logger không tự che secret. Nó giúp định dạng thông điệp, nhưng đối tượng được truyền vào vẫn có thể bị chuyển thành chuỗi chứa credential. Structured logging cũng chỉ thay cách biểu diễn; một field JSON mang raw token vẫn là rò rỉ.
+Using logger placeholders does not hide secrets. It formats messages, yet passed objects can still stringify into credential-containing output. Structured logging likewise only changes representation; a JSON field holding a raw token is still a leak.
 
-Nếu thư viện tạo exception có URL, header hoặc body trong message, không truyền nguyên message hoặc nguyên throwable vào kênh quan sát thông thường. Cần ánh xạ sang mã lỗi nội bộ và cấu hình công cụ thu exception. Cả `cause`, suppressed exception và các thuộc tính do agent tự động gắn thêm cũng cần nằm trong phạm vi thiết kế.
+If a library throws exceptions containing URLs, headers, or bodies in messages, never pass the raw message or raw throwable into routine observability channels. Map to internal error codes and configure exception collectors. Include `cause`, suppressed exceptions, and attributes auto-attached by agents in design scope.
 
-## 8. Vai trò và giới hạn của redaction
+## 8. Role and limits of redaction
 
-Redaction là loại bỏ hoặc thay thế một giá trị nhạy cảm bằng dấu cố định như `[REDACTED]`. Nó hữu ích khi có trường nằm ở ranh giới tích hợp chưa thể thay đổi ngay, hoặc để bảo vệ thêm ở collector.
+Redaction strips or replaces sensitive values with a fixed marker such as `[REDACTED]`. It helps when fields sit at integration boundaries that cannot yet change, or as defense-in-depth at collectors.
 
-Tuy nhiên, redaction dựa trên blacklist khó bao phủ mọi cách biểu diễn:
+However, denylist-based redaction struggles to cover every representation:
 
-- Cùng một secret có thể nằm trong header, cookie, query, body, URL ký sẵn hoặc một exception.
-- Tên field có thể khác nhau giữa nhà cung cấp và các lớp lồng nhau.
-- Dữ liệu có thể được URL-encode, JSON-escape, chia thành nhiều trường hoặc ghi nhiều dòng.
-- Một token có thể không khớp hình thức mà biểu thức chính quy đang nhận diện.
-- Formatter có thể chuyển cả đối tượng thành một chuỗi trước khi bộ lọc field chạy.
+- The same secret can appear in headers, cookies, queries, bodies, pre-signed URLs, or exceptions.
+- Field names vary across vendors and nested layers.
+- Data may be URL-encoded, JSON-escaped, split across fields, or span multiple lines.
+- A token may not match the pattern targeted by regular expressions.
+- Formatters may serialize an entire object into a string before field filters run.
 
-Vì vậy, thứ tự ưu tiên là giảm capture, dùng schema cho phép, loại dữ liệu nhạy cảm tại nguồn, rồi mới dùng bộ lọc bổ sung. Không nên thu toàn bộ request chỉ vì “đã có regex che token”.
+Hence the priority order is reducing capture, enforcing allowlisted schemas, stripping sensitive data at the source, and only then adding supplemental filters. Never capture entire requests simply because "a token regex is configured."
 
-Nếu một pipeline bắt buộc xử lý dữ liệu hỗn hợp, hợp đồng redaction phải mô tả cấu trúc đầu vào, trường lồng nhau, mảng, so sánh tên trường, giới hạn kích thước, kiểu dữ liệu không hợp lệ và hành vi khi lỗi. Gặp input không phân loại được thì không xuất nguyên input ra log để giúp điều tra lỗi bộ lọc.
+If a pipeline must handle mixed data, the redaction contract must specify input structures, nested fields, arrays, field-name matching, size bounds, invalid types, and error behavior. Upon hitting unclassifiable input, never dump raw input to logs to debug filter errors.
 
-Không dùng phương án che phần giữa làm mặc định cho credential. Một phần còn lại có thể đủ để đối chiếu, suy luận hoặc phục vụ tấn công, tùy định dạng và cơ chế xác thực. Nếu chỉ cần biết một secret đã bị loại, marker cố định thường đủ.
+Never use partial middle-masking as a default for credentials. Remaining segments can suffice for correlation, inference, or attacks depending on format and authentication mechanics. When merely indicating a secret was stripped, a fixed marker usually suffices.
 
-Đối với input có ký tự xuống dòng hoặc delimiter, serializer và bộ mã hóa đầu ra phải ngăn việc giả mạo một bản ghi mới. Chống log injection bổ sung tính toàn vẹn của sự kiện; nó không thay thế việc loại secret.
+For inputs containing newlines or delimiters, serializers and output encoders must prevent forging new log records. Anti-log-injection preserves event integrity; it does not replace secret removal.
 
-## 9. Lập ma trận kiểm thử theo đường rò rỉ
+## 9. Building a test matrix by leak path
 
-Kiểm thử cần dùng credential tổng hợp hoặc tài nguyên thử chuyên biệt có kiểm soát. Không sao chép credential production vào bộ test, snapshot hoặc lệnh tìm kiếm để chứng minh rằng nó không xuất hiện trong log.
+Testing must use synthetic credentials or dedicated controlled test resources. Never copy production credentials into test suites, snapshots, or search commands to prove they are absent from logs.
 
-Mỗi lần chạy có thể sinh một marker khác nhau cho từng đường vào. Marker cần đủ đặc trưng để phát hiện và phải được quản lý trong test harness, thay vì in toàn bộ vào báo cáo CI.
+Each test run can generate a distinct marker per ingress path. Markers should be distinctive enough for detection and managed within the test harness rather than printed in full to CI reports.
 
-| Kịch bản | Điểm kích hoạt | Những đích phải quan sát | Kết quả mong đợi |
+| Scenario | Trigger point | Sinks to observe | Expected result |
 |---|---|---|---|
-| Xác thực thành công | Credential thử hợp lệ | Gateway, app, audit, trace, collector | Có sự kiện cần thiết; không có giá trị credential |
-| Token hết hạn hoặc sai | Đường từ chối xác thực | Error log, exception event, access log | Có mã lý do phù hợp; không có token hoặc message chứa token |
-| Refresh thất bại | Refresh token thử | Auth service, HTTP client, retry log | Không xuất refresh token và response nhạy cảm |
-| Upstream timeout | Gọi dịch vụ bằng API key thử | Client log, circuit-breaker event, trace | Có thông tin lỗi vận hành an toàn; không có header bí mật |
-| Bật mức DEBUG được hỗ trợ | Thay cấu hình lúc chạy | Wire log, stdout, agent | Chính sách loại credential tiếp tục hiệu lực |
-| Collector không sẵn sàng | Lỗi mạng hoặc queue đầy | Buffer, fallback, stderr | Không ghi payload thô trong đường dự phòng |
-| Body hoặc URL bất thường | Cấu trúc lồng, encoding, nhiều dòng | Capture middleware, parser error, access log | Không phát sinh bản dump chứa secret |
-| Xuất cảnh báo hoặc ticket | Sự kiện lỗi xác thực | Webhook, email, file xuất | Chỉ có metadata được phép và định danh liên kết |
+| Successful authentication | Valid test credential | Gateway, app, audit, trace, collector | Required events exist; zero credential values |
+| Expired or invalid token | Auth rejection path | Error log, exception event, access log | Appropriate reason code; no tokens or token-bearing messages |
+| Refresh failure | Test refresh token | Auth service, HTTP client, retry log | Refresh token and sensitive responses omitted |
+| Upstream timeout | Service call using test API key | Client log, circuit-breaker event, trace | Safe operational error info; secret headers omitted |
+| Supported DEBUG level enabled | Runtime config toggle | Wire log, stdout, agent | Credential exclusion policy stays in effect |
+| Collector unavailable | Network error or full queue | Buffer, fallback, stderr | Fallback paths write no raw payloads |
+| Anomalous body or URL | Nested structures, encoding, multiline | Capture middleware, parser errors, access logs | Zero secret-bearing dumps emitted |
+| Alert or ticket emission | Auth failure event | Webhooks, emails, exports | Only permitted metadata and correlation IDs |
 
-Một số hệ thống dùng request body hợp lệ cho logging nhưng gateway vẫn ghi URI ban đầu. Cần kiểm thử cả request bị từ chối trước ứng dụng, vì những request này không đi qua bộ lọc của ứng dụng.
+Some systems log sanitized request bodies while the gateway still logs the original URI. Test requests rejected prior to reaching the app as well, because those requests never traverse application filters.
 
-Với endpoint buộc phải tiếp nhận secret trong URL theo một tích hợp đặc thù, phải kiểm soát các lớp nhìn thấy URL trước khi request tới ứng dụng. Việc loại query trong application log không sửa được access log đã phát sinh ở gateway. Thiết kế giao thức nên tránh đặt credential trong URL khi có lựa chọn phù hợp.
+For endpoints forced to accept secrets in URLs due to legacy integrations, control every layer observing the URL before it reaches the app. Stripping queries in application logs does not fix access logs already emitted by the gateway. Protocol design should avoid credentials in URLs whenever suitable alternatives exist.
 
-Không chỉ tìm marker trong kho tập trung. Cần kiểm tra các đích cục bộ và trung gian được liệt kê trong phạm vi, kể cả bản ghi bị loại ở collector, bộ đệm retry và dữ liệu trace. Nếu không có quyền quan sát một đích, báo giới hạn bằng chứng và giao chủ thành phần xác minh, thay vì mặc định đích đó an toàn.
+Do not search only centralized stores for markers. Inspect local and intermediate sinks listed in scope, including records dropped at collectors, retry buffers, and trace payloads. If lacking access to observe a sink, report the evidence gap and assign verification to that component's owner rather than assuming it is safe.
 
-## 10. Tiêu chí chấp nhận và cách đọc kết quả
+## 10. Acceptance criteria and interpreting results
 
-Một bộ tiêu chí minh họa có thể gồm:
+An illustrative criteria set might include:
 
-1. Mọi thành phần trong danh mục có chủ sở hữu và cấu hình capture được ghi nhận.
-2. Sự kiện xác thực chỉ dùng schema đã phê duyệt; không có trường tùy ý chứa request hoặc secret.
-3. Mọi kịch bản trong ma trận đã được thực thi ở cấu hình cần hỗ trợ.
-4. Không phát hiện marker credential thử tại bất kỳ đích nào được kiểm tra, kể cả stderr và output dự phòng.
-5. Sự kiện điều tra mong đợi vẫn xuất hiện và liên kết được bằng ID không bí mật.
-6. Khi bộ lọc hoặc exporter lỗi, không phát sinh bản ghi dữ liệu thô.
-7. Báo cáo kiểm thử và cảnh báo không chứa giá trị secret được phát hiện.
+1. Every component in the inventory has an owner and documented capture configuration.
+2. Authentication events use only approved schemas; no arbitrary fields carry requests or secrets.
+3. Every scenario in the matrix has executed under supported configurations.
+4. Zero test credential markers appear at any inspected sink, including `stderr` and fallback outputs.
+5. Expected investigative events still appear and correlate via non-secret IDs.
+6. When filters or exporters fail, zero raw data records are emitted.
+7. Test reports and alerts contain no detected secret values.
 
-Mức “không phát hiện” là kết quả trong phạm vi và thời gian thử nghiệm, không phải chứng minh toán học rằng mọi input tương lai đều không thể rò rỉ. Bằng chứng mạnh hơn cần kết hợp thiết kế schema, giảm capture, cấu hình các lớp và thử nghiệm đường lỗi.
+"Zero findings" reflects outcomes within the tested scope and timeframe, not a mathematical proof that no future input can ever leak. Stronger assurance combines schema design, capture reduction, layered configuration, and error-path testing.
 
-Nếu dùng tỷ lệ bao phủ, mẫu số phải là danh mục cụ thể. “100% log an toàn” không có ý nghĩa rõ ràng nếu không biết đang đếm thành phần, event type hay kịch bản. Một chỉ số hữu ích hơn là “12/12 điểm capture thuộc phạm vi đã được cấu hình và kiểm tra trong cấu hình production tương đương”. Con số này chỉ là ví dụ, không phải mức tối thiểu áp dụng cho mọi hệ thống.
+If using coverage percentages, the denominator must be a concrete inventory. "100% safe logs" means little without knowing whether you count components, event types, or scenarios. A more useful metric is "12/12 in-scope capture points configured and tested in production-equivalent settings." This number is purely an example, not a minimum threshold for every system.
 
-Việc quét không có kết quả cũng có thể do test không đi qua nhánh cần kiểm tra, log chưa được flush, sampling bỏ bản ghi hoặc collector chưa nhận dữ liệu. Test harness cần xác nhận các sự kiện an toàn tương ứng đã tới các đích mong đợi, và phân biệt không có rò rỉ với không có dữ liệu quan sát.
+Empty scan results can also occur because tests never hit the target branch, logs were not flushed, sampling dropped records, or collectors missed events. Test harnesses must confirm corresponding safe control events reached expected sinks, distinguishing no-leak from no-observation.
 
-Đối với log có độ trễ, phải xác định cửa sổ chờ và điều kiện kết thúc kiểm tra. Đối với các lớp có sampling, cần cấu hình thử nghiệm bảo đảm đường kiểm tra được quan sát hoặc có bằng chứng thay thế phù hợp. Không suy rằng một token không xuất hiện chỉ vì bản ghi đã bị sampling bỏ qua.
+For delayed logs, specify wait windows and test-completion conditions. For sampled layers, configure test runs to guarantee the test path is observed or gather equivalent substitute evidence. Never infer a token stayed out of logs simply because sampling dropped the record.
 
-## 11. Xử lý khi đã phát hiện credential trong log
+## 11. Handling credentials discovered in logs
 
-Phát hiện secret trong log cần kích hoạt quy trình sự cố phù hợp với khả năng credential đã bị truy cập. Việc sửa câu lệnh log chỉ ngăn một phần phát sinh mới; nó không làm credential đã ghi trở nên an toàn.
+Finding a secret in logs must trigger an incident workflow matching the likelihood that the credential was accessed. Fixing the log statement only curbs partial future emissions; it does not make already-logged credentials safe.
 
-Luồng xử lý nên bao gồm:
+The workflow should include:
 
-1. Ngăn đường capture đang rò rỉ và hạn chế quyền truy cập vào dữ liệu liên quan.
-2. Xác định loại credential, phạm vi quyền, thời gian lộ, đích đã nhận dữ liệu và các bản sao có thể có.
-3. Thu hồi hoặc xoay vòng credential theo khả năng hệ thống, đồng thời xử lý các phụ thuộc cần cập nhật.
-4. Đánh giá dấu hiệu sử dụng bất thường trong khoảng thời gian liên quan bằng metadata an toàn.
-5. Bảo toàn bằng chứng cần thiết trong vùng hạn chế theo quy trình sự cố, rồi xử lý dữ liệu và bản sao theo chính sách đã thống nhất.
-6. Bổ sung kiểm soát và kịch bản tái hiện đường rò rỉ mà không dùng secret thật.
+1. Stop the leaking capture branch and restrict read access to affected data.
+2. Identify credential type, permission scope, exposure window, receiving sinks, and likely copies.
+3. Revoke or rotate the credential per system capabilities while updating affected dependencies.
+4. Assess signs of anomalous usage during the exposure window using safe metadata.
+5. Preserve needed evidence in restricted storage per incident workflow, then manage data and copies under agreed policy.
+6. Add controls and leak-path regression tests without using real secrets.
 
-Không đưa secret vào ticket để chứng minh sự cố. Dùng mã bản ghi, khoảng thời gian, tên nguồn và loại credential. Nếu cần tiếp cận bằng chứng gốc, dùng kênh được phân quyền riêng.
+Never paste secrets into tickets to prove an incident. Use record IDs, time windows, source names, and credential types. When raw evidence access is needed, use separately authorized channels.
 
-Việc xóa log cần phối hợp với trách nhiệm bảo toàn bằng chứng và lưu trữ của hệ thống; không tự động xóa toàn bộ audit trail chỉ vì một bản ghi có secret. Đồng thời, không chờ xóa sạch mọi bản sao mới xử lý credential bị lộ. Khi có thể, thu hồi hoặc xoay vòng sớm giúp vô hiệu hóa khả năng sử dụng tiếp giá trị đó.
+Log deletion must coordinate with evidence-preservation and system-retention duties; never wipe an entire audit trail merely because one entry holds a secret. At the same time, do not wait until all copies are purged before handling the compromised credential. Where possible, early revocation or rotation disables continued abuse of the value.
 
-## 12. Những cách đặc tả dễ gây hiểu nhầm
+## 12. Misleading specification phrasings
 
-| Cách viết chưa đủ | Vì sao khó nghiệm thu | Cách làm rõ |
+| Insufficient phrasing | Why hard to accept | How to clarify |
 |---|---|---|
-| “Không log password” | Bỏ sót token, API key, cookie, mã khôi phục | Liệt kê nhóm credential và vật liệu bí mật theo khả năng cấp quyền |
-| “Logger tự mask dữ liệu” | Không rõ ở nguồn hay ở giao diện cuối | Nêu điểm loại bỏ trước queue và mọi đích quan sát |
-| “Log production không có secret” | Debug hoặc staging có thể dùng credential thật | Xác định mọi môi trường và cấu hình được hỗ trợ |
-| “Có regex nhận dạng token” | Không bao phủ cấu trúc và định dạng tùy ý | Giảm capture, schema cho phép, lọc bổ sung và kiểm thử |
-| “Đã dùng JSON log” | JSON vẫn có thể mang raw credential | Giới hạn field và nguồn giá trị của từng field |
-| “Log đã được mã hóa” | Người hoặc dịch vụ được đọc vẫn lấy được credential | Loại credential; bảo vệ truy cập như một yêu cầu riêng |
-| “Tắt toàn bộ auth log” | Mất khả năng phát hiện và điều tra | Ghi loại thao tác, kết quả, mã lý do và ID không bí mật |
-| “Quét không thấy token nên PASS” | Có thể chưa chạy đúng nhánh hoặc log chưa tới | Xác nhận sự kiện đối chứng và phạm vi đích kiểm tra |
+| "Do not log passwords" | Misses tokens, API keys, cookies, recovery codes | List credential groups and secret material by privilege capability |
+| "Logger auto-masks data" | Unclear whether at source or final UI | Specify stripping points prior to queues and all observability sinks |
+| "Production logs have no secrets" | Debug or staging may use real credentials | Cover all supported environments and configurations |
+| "Regex detects tokens" | Misses arbitrary structures and formats | Reduce capture, use allowlist schemas, supplemental filters, and testing |
+| "JSON logs are used" | JSON can still carry raw credentials | Constrain fields and value sources per field |
+| "Logs are encrypted" | Authorized readers or services can still extract credentials | Exclude credentials; protect log access as a separate requirement |
+| "Disable all auth logs" | Destroys detection and investigation capability | Log operation type, outcome, reason code, and non-secret IDs |
+| "Scan found no tokens so PASS" | May have missed branches or delayed logs | Confirm control events arrived and verify sink coverage |
 
-Một đặc tả tốt làm rõ cả dữ liệu bị cấm lẫn dữ liệu phải có. Nó giúp đội phát triển, nền tảng và vận hành đạt cùng một kết quả mà không cần giả định tất cả đều hiểu giống nhau về từ “log”.
+A sound specification clarifies both prohibited data and required data. It aligns development, platform, and operations on the exact same outcome without assuming everyone shares the same mental model of the word "log."
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một API đăng nhập không log password trong controller. Khi xác thực lỗi, HTTP client ghi response body từ identity provider vào exception; agent quan sát tự động thu exception. Gateway ghi toàn bộ URI, còn đội hỗ trợ có quyền tải log ứng dụng nhưng không có quyền truy cập secret store.
+A login API does not log passwords in its controller. Upon auth failure, the HTTP client embeds the response body from the identity provider into an exception; an observability agent captures exceptions automatically. The gateway logs full URIs, while support staff can download application logs yet lack access to the secrets store.
 
-Hãy thực hiện các bước sau trên thiết kế của tình huống:
+Perform the following steps on this scenario's design:
 
-1. Vẽ các điểm credential hoặc nội dung chứa credential có thể được sao chép sang kênh quan sát.
-2. Viết một yêu cầu loại dữ liệu tại nguồn và một yêu cầu dành cho agent quan sát.
-3. Chọn các field an toàn cần giữ để điều tra một lần xác thực thất bại.
-4. Thiết kế kiểm thử khi identity provider trả một message chứa secret tổng hợp.
-5. Nêu điều kiện PASS, dữ liệu đối chứng và các đích cần kiểm tra ngoài log ứng dụng.
-6. Mô tả cách báo một phát hiện mà không sao chép giá trị bí mật vào ticket.
+1. Map the points where credentials or credential-bearing payloads can copy into observability channels.
+2. Write one requirement for source-side data exclusion and one for the observability agent.
+3. Select safe fields to retain for investigating a failed authentication attempt.
+4. Design a test where the identity provider returns a message containing a synthetic secret.
+5. State PASS criteria, control data, and sinks to check beyond application logs.
+6. Describe how to report a finding without copying secret values into tickets.
 
-Kết quả cần chỉ ra ranh giới kiểm soát cụ thể. Câu trả lời “thêm một regex ở collector” chưa xử lý bản ghi ở gateway, exception event và những bản sao xuất hiện trước collector.
+Results must pinpoint concrete control boundaries. Answering "add a regex at the collector" fails to address gateway logs, exception events, and copies emitted upstream of the collector.
 
-## 14. Nguồn tham khảo và hướng mở rộng
+## 14. References and further direction
 
-OWASP khuyến nghị loại hoặc xử lý dữ liệu nhạy cảm như mật khẩu, access token và khóa bí mật trước khi ghi log, đồng thời bảo vệ dữ liệu log đã thu thập. Đây là cơ sở tham khảo cho việc xác định nhóm dữ liệu; schema, phạm vi và mã yêu cầu trong bài là thiết kế minh họa riêng. Xem [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP recommends excluding or sanitizing sensitive data such as passwords, access tokens, and private keys before logging, while protecting collected log data. This serves as reference grounding for data classification; schemas, scope, and requirement IDs in this lesson are separate illustrative designs. See [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Khi áp dụng vào một hệ thống cụ thể, hãy gắn yêu cầu với danh mục điểm capture, hợp đồng sự kiện, cấu hình runtime và ma trận kiểm thử. Bằng chứng cần cho thấy đồng thời hai điều: credential không bị biến thành dữ liệu quan sát, và hệ thống vẫn có thông tin cần thiết để phát hiện, điều tra và phục hồi sau các vấn đề xác thực.
+When applying to a real system, bind requirements to the capture-point inventory, event contract, runtime configurations, and test matrix. Evidence must simultaneously demonstrate two things: credentials do not become observability data, and the system retains the information needed to detect, investigate, and recover from authentication issues.

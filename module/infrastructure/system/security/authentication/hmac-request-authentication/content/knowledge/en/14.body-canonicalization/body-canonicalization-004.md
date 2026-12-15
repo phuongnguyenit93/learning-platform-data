@@ -1,12 +1,12 @@
-# JSON body trong Body canonicalization
+# JSON body in Body canonicalization
 
-> **Chương:** Body canonicalization  
-> **Bài học:** JSON body — chọn và kiểm tra biểu diễn body được dùng trong chữ ký HMAC của HTTP request.  
-> **Bối cảnh:** Thiết kế xác thực HTTP request bằng shared secret và canonical request gồm method, URI, signed headers và body theo hợp đồng. Nội dung gắn với Java 17, timestamp/nonce chống replay, key rotation, proxy/gateway và phân biệt xác thực với phân quyền.
+> **Chapter:** Body canonicalization  
+> **Lesson:** JSON body — choosing and validating the body representation used in HMAC HTTP request signatures.  
+> **Context:** Designing HTTP request authentication using a shared secret and a canonical request comprising method, URI, signed headers, and body per contract. Content relates to Java 17, timestamp/nonce replay protection, key rotation, proxies/gateways, and distinguishing authentication from authorization.
 
-## 1. Vì sao JSON body là vấn đề của HMAC?
+## 1. Why is a JSON body an issue for HMAC?
 
-Một HTTP client gửi lệnh tạo đơn hàng:
+An HTTP client sends an order creation command:
 
 ```http
 POST /v1/orders?mode=commit HTTP/1.1
@@ -21,9 +21,9 @@ X-Signature: <base64url-hmac-sha256>
 {"orderId":"ORD-1024","amount":100000,"currency":"VND"}
 ```
 
-Giả sử bên gửi và bên nhận có cùng shared secret và thống nhất ký các thành phần HTTP quan trọng. Khi đó, server phải biết **body nào được đưa vào phép tính HMAC**.
+Assuming sender and receiver share the same secret and agree to sign the critical HTTP components, the server must know **which body goes into the HMAC calculation**.
 
-JSON là định dạng dữ liệu có cấu trúc, còn HMAC hoạt động trên **bytes**. Hai văn bản JSON có thể chứa cùng thông tin nghiệp vụ nhưng khác bytes:
+JSON is a structured data format, whereas HMAC operates on **bytes**. Two JSON documents can carry the exact same business information yet have different bytes:
 
 ```json
 {"orderId":"ORD-1024","amount":100000,"currency":"VND"}
@@ -37,75 +37,75 @@ JSON là định dạng dữ liệu có cấu trúc, còn HMAC hoạt động tr
 }
 ```
 
-Ở cấp object JSON thông thường, các cặp tên/giá trị này có thể được xem là cùng dữ liệu. Nhưng chúng khác thứ tự key, khoảng trắng và newline, vì vậy:
+At a typical JSON object level, these name/value pairs can be considered the same data. Yet they differ in key order, whitespace, and newlines, so:
 
 ```text
-SHA256(rawJsonA) != SHA256(rawJsonB)   (trong thực hành)
+SHA256(rawJsonA) != SHA256(rawJsonB)   (in practice)
 HMAC(secret, bytesA) != HMAC(secret, bytesB)
 ```
 
-Câu hỏi không phải “làm thế nào để HMAC hiểu JSON?”, mà là **hợp đồng ký quyết định biểu diễn bytes nào của JSON cần được bảo vệ**.
+The question is not "how does HMAC understand JSON?", but rather **which byte representation of JSON the signing contract decides to protect**.
 
-Có hai hướng thiết kế lớn:
+There are two major design directions:
 
-1. **Ký raw body bytes:** Hash bytes body thực gửi/nhận và đưa digest vào canonical request. Cách này đơn giản, bảo vệ biểu diễn chính xác và thường dễ kiểm toán hơn.
-2. **Ký canonical JSON bytes:** Parse JSON theo quy tắc chặt, serialize lại theo một thuật toán canonical JSON đã được đặc tả và ký bytes canonical. Cách này có thể cho phép nhiều biểu diễn JSON tương đương tạo cùng chữ ký, nhưng dễ sai nếu parser, số, Unicode và duplicate keys không nhất quán.
+1. **Sign raw body bytes:** Hash the actual sent/received body bytes and put the digest into the canonical request. This approach is simple, protects the exact representation, and is usually easier to audit.
+2. **Sign canonical JSON bytes:** Parse JSON under strict rules, re-serialize according to a specified canonical JSON algorithm, and sign the canonical bytes. This allows multiple equivalent JSON representations to yield the same signature, but is error-prone if parsers, numbers, Unicode, and duplicate keys are inconsistent.
 
-**Lựa chọn phải được ghi vào signing profile**. Không được để client ký raw body còn server tự serialize lại JSON, cũng không được âm thầm thử cả raw và canonical cho đến khi một MAC khớp.
+**The choice must be recorded in the signing profile.** Never let the client sign raw body bytes while the server re-serializes JSON, nor silently try both raw and canonical until one MAC matches.
 
-## 2. Body canonicalization không đồng nghĩa với JSON serialization
+## 2. Body canonicalization is not the same as JSON serialization
 
-Ba bước thường bị nhầm:
+Commonly confused steps:
 
-| Bước | Đầu vào | Đầu ra | Vai trò |
+| Step | Input | Output | Role |
 | --- | --- | --- | --- |
-| HTTP body framing | Bytes của thông điệp HTTP sau xử lý framing theo giao thức | Nội dung body được HTTP stack giao cho ứng dụng | Xác định request body thực sự là gì |
-| JSON parsing | Bytes body theo charset/encoding được phép | Object/array/number/string/boolean/null | Kiểm tra cú pháp, diễn giải dữ liệu |
-| JSON canonicalization | Mô hình JSON đã parse hợp lệ | Một chuỗi bytes JSON xác định theo thuật toán | Chỉ dùng nếu signing profile yêu cầu ký canonical JSON |
-| Cryptographic digest | Một chuỗi bytes đã chọn | Digest SHA-256 32 bytes | Ràng buộc nội dung body vào canonical request |
-| HMAC | Shared secret + canonical HTTP request bytes | MAC/tag | Xác thực toàn vẹn phần dữ liệu đã ký |
+| HTTP body framing | Bytes of the HTTP message after protocol framing handling | Body content handed by the HTTP stack to the application | Determines what the actual request body is |
+| JSON parsing | Body bytes in allowed charset/encoding | Object/array/number/string/boolean/null | Checks syntax, interprets data |
+| JSON canonicalization | Valid parsed JSON model | A deterministic JSON byte sequence per algorithm | Used only if the signing profile requires canonical JSON signing |
+| Cryptographic digest | A chosen byte sequence | 32-byte SHA-256 digest | Binds body content into the canonical request |
+| HMAC | Shared secret + canonical HTTP request bytes | MAC/tag | Authenticates integrity of signed data |
 
-**Serialize thông thường không nhất thiết là canonicalize.** Một serializer có thể thay thứ tự property theo thư viện, đổi biểu diễn số, escape ký tự Unicode, thêm khoảng trắng hoặc newline cuối. Hai bản Java/JavaScript/Go khác nhau có thể sinh bytes khác nhau dù object JSON tương đương ở tầng nghiệp vụ.
+**Normal serialization is not necessarily canonicalization.** A serializer can vary property order by library, change number formatting, escape Unicode characters, or add trailing whitespace or newlines. Java, JavaScript, and Go implementations may emit different bytes for the same business JSON object.
 
-### 2.1 JSON object và array có tính chất khác nhau
+### 2.1 JSON objects and arrays have different properties
 
-Ví dụ:
+For example:
 
 ```json
 {"a":1,"b":2}
 ```
 
-và:
+and:
 
 ```json
 {"b":2,"a":1}
 ```
 
-thường được xem là cùng tập property nếu object có tên key duy nhất và ứng dụng không phụ thuộc thứ tự property.
+are typically treated as the same set of properties if the object has unique key names and the application does not depend on property order.
 
-Nhưng:
+However:
 
 ```json
 ["a","b"]
 ```
 
-và:
+and:
 
 ```json
 ["b","a"]
 ```
 
-**không tương đương** vì thứ tự phần tử trong array có ý nghĩa. Một thuật toán “sort toàn bộ JSON” kể cả array sẽ làm thay đổi dữ liệu nghiệp vụ. Nếu dùng canonical JSON, chỉ thực hiện các phép biến đổi **đúng theo thuật toán đã chọn**, không tự sắp xếp array hoặc nội dung string.
+are **not equivalent** because element order in an array is meaningful. An algorithm that "sorts all of JSON" including arrays will alter business data. If using canonical JSON, perform only transformations **explicitly defined by the chosen algorithm**; never sort arrays or string contents.
 
-### 2.2 “Cùng nghĩa” phụ thuộc cả ứng dụng
+### 2.2 "Same meaning" also depends on the application
 
-Ngay cả khi hai tài liệu JSON được coi là tương đương ở mô hình dữ liệu, **backend vẫn phải nhất quán** về cách parse và sử dụng chúng. Nếu verifier parse theo một thư viện còn business handler parse theo thư viện khác, hai bên có thể xử lý duplicate property, số rất lớn hay escape theo cách khác nhau.
+Even when two JSON documents are considered equivalent in the data model, **the backend must remain consistent** in how it parses and uses them. If the verifier parses with one library while the business handler parses with another, the two sides may treat duplicate properties, very large numbers, or escapes differently.
 
-Bảo mật yêu cầu: **dữ liệu được xác minh phải là dữ liệu được thực thi**. Việc ràng buộc một biểu diễn canonical với HMAC không bù được lỗi khi API đọc một biểu diễn khác để tính tiền, chọn tenant hoặc quyết định quyền.
+Security requires: **the verified data must be the executed data**. Binding a canonical representation with HMAC does not compensate for a bug where the API reads a different representation to calculate money, select a tenant, or decide permissions.
 
-## 3. Chiến lược A: ký raw JSON body bytes
+## 3. Strategy A: signing raw JSON body bytes
 
-Đây là điểm khởi đầu khuyến nghị cho nhiều API HMAC. Thay vì canonicalize nội bộ JSON, hợp đồng ký **digest các bytes body được định nghĩa tại trust boundary**:
+This is the recommended starting point for many HMAC APIs. Instead of canonicalizing JSON internally, the contract signs the **digest of the body bytes defined at the trust boundary**:
 
 ```text
 bodyDigestHex = lowercase_hex(SHA256(rawBodyBytes))
@@ -115,28 +115,28 @@ canonicalRequest = version + LF + audience + LF
 tag = HMAC_SHA256(sharedSecret, UTF8(canonicalRequest))
 ```
 
-Server **không cần** đổi thứ tự key hay xóa whitespace JSON để xác minh chữ ký. Client ký đúng bytes mà client gửi, server kiểm tra đúng bytes mà server nhận theo hợp đồng.
+The server **does not need** to reorder keys or strip JSON whitespace to verify the signature. The client signs the exact bytes it sends, and the server checks the exact bytes it receives under the contract.
 
-### 3.1 Ưu điểm của raw-byte signing
+### 3.1 Advantages of raw-byte signing
 
-- Dễ định nghĩa: “hash chính xác dãy bytes”, không phụ thuộc cách serializer sắp xếp property.
-- Phát hiện mọi thay đổi byte trong body, kể cả đổi khoảng trắng, newline, escape, biểu diễn số hoặc thứ tự key.
-- Áp dụng được với nhiều loại payload, không chỉ JSON, nếu giao thức định nghĩa đúng Content-Type/Content-Encoding.
-- Dễ tạo golden test vectors: raw bytes, SHA-256 digest và HMAC tag.
-- Giảm rủi ro parser differential **trong bước tính MAC** vì HMAC không cần hiểu JSON.
+- Easy to specify: "hash the exact byte sequence," independent of how serializers order properties.
+- Detects every byte-level change in the body, including whitespace, newlines, escapes, number representations, or key order.
+- Applicable to many payload types beyond JSON when the protocol properly defines `Content-Type`/`Content-Encoding`.
+- Easy to produce golden test vectors: raw bytes, SHA-256 digest, and HMAC tag.
+- Reduces parser differential risk **during MAC calculation** because HMAC does not need to understand JSON.
 
-### 3.2 Hạn chế phải chấp nhận
+### 3.2 Trade-offs to accept
 
-- Hai tài liệu JSON tương đương về nghiệp vụ nhưng khác bytes tạo MAC khác nhau.
-- Proxy không được tự format, “làm đẹp”, sửa newline, thay encoding hay sửa body sau điểm ký mà không có một hợp đồng ký lại tương ứng.
-- Nếu client ký JSON được serialize tại một thời điểm nhưng HTTP library gửi lại phiên bản serialize khác, chữ ký sai.
-- Streaming, body compression và body buffering cần thiết kế để verifier hash **đúng bytes mà handler sử dụng**.
+- Two JSON documents that are equivalent at the business level but differ in bytes yield different MACs.
+- Proxies must not reformat, "prettify," alter newlines, change encoding, or modify the body after the signing point without a corresponding re-signing contract.
+- If the client signs JSON serialized at one point while the HTTP library sends a re-serialized version, the signature fails.
+- Streaming, body compression, and body buffering must be designed so the verifier hashes **the exact bytes the handler uses**.
 
-Vì vậy, đối với raw-byte signing, nên **serialize JSON một lần**, lấy bytes đó để tính digest/HMAC và gửi **cùng mảng bytes hoặc stream bất biến** qua HTTP. Tránh chu trình “serialize để ký rồi serialize lại để gửi”.
+Therefore, for raw-byte signing, **serialize JSON once**, use those bytes for digest/HMAC calculation, and transmit the **same immutable byte array or stream** over HTTP. Avoid a "serialize to sign, then re-serialize to send" cycle.
 
-### 3.3 Body digest khác HMAC
+### 3.3 Body digest differs from HMAC
 
-Một cấu trúc thường gặp:
+A common structure:
 
 ```text
 rawBodyBytes = UTF8('{"amount":100000}')
@@ -145,32 +145,32 @@ messageToSign = canonicalHttpFields + LF + hex(bodyHash)
 hmacTag = HMAC_SHA256(secret, UTF8(messageToSign))
 ```
 
-SHA-256 body digest **không có key**; bất kỳ bên nào cũng tính lại được. Nó giúp đại diện body một cách cố định trong canonical request. **MAC HMAC ở lớp ngoài** mới ràng buộc digest cùng method, URI, headers và client/key context với shared secret.
+The SHA-256 body digest **is unkeyed**; any party can recompute it. It serves as a fixed-size representative of the body inside the canonical request. The **outer HMAC layer** binds that digest along with method, URI, headers, and client/key context using the shared secret.
 
-Nếu chỉ gửi `X-Body-SHA256` do client tự khai rồi xác minh HMAC trên header đó, server vẫn phải **tính lại digest từ body thật** và đối chiếu. Không được tin digest client đưa mà không ràng buộc nó với body được xử lý.
+If a client merely sends a self-declared `X-Body-SHA256` and the server verifies HMAC over that header, the server must still **recompute the digest from the real body** and compare. Never trust a client-supplied digest without binding it to the processed body.
 
-## 4. Chiến lược B: ký canonical JSON bytes
+## 4. Strategy B: signing canonical JSON bytes
 
-Nếu giao thức có yêu cầu cụ thể rằng JSON khác whitespace hoặc thứ tự property vẫn tạo cùng chữ ký, cần định nghĩa **JSON canonicalization** chính thức.
+If a protocol specifically requires that JSON differing in whitespace or property order still produce the same signature, a formal **JSON canonicalization** must be defined.
 
-Một ví dụ tiêu biểu là **JSON Canonicalization Scheme (JCS, RFC 8785)**: nó định nghĩa cách biểu diễn JSON xác định, trong đó property object được sắp xếp theo quy tắc của JCS, number và string được serialize theo ràng buộc kỹ thuật rõ. JCS **không** đơn giản là “sort key alphabet rồi loại whitespace”.
+A prime example is **JSON Canonicalization Scheme (JCS, RFC 8785)**: it defines a deterministic JSON representation where object properties are sorted per JCS rules and numbers/strings are serialized under explicit technical constraints. JCS is **not** simply "sort keys alphabetically and strip whitespace."
 
-Nếu chọn JCS, client và server cần thống nhất:
+If choosing JCS, client and server must agree on:
 
-- Phiên bản/đặc tả của thuật toán (ví dụ JCS RFC 8785), không chỉ nhãn mơ hồ “canonical JSON”.
-- Yêu cầu input JSON hợp lệ, xử lý duplicate object keys và dữ liệu ngoài phạm vi cho phép.
-- Cách sắp xếp **property names theo UTF-16 code units** trong JCS, thay vì collation locale hoặc byte UTF-8 tùy ý.
-- Quy tắc biểu diễn number kiểu ECMAScript/JCS: số mũ, dấu chấm thập phân, số âm không, độ chính xác; đặc biệt cẩn trọng khi giao dịch chứa **số tiền**.
-- Quy tắc escape string và bảo toàn nội dung Unicode; không tự áp dụng Unicode NFC/NFD nếu thuật toán không yêu cầu.
-- Cách xử lý JSON arrays: giữ nguyên thứ tự các phần tử.
-- Cách chuyển kết quả thành bytes UTF-8 trước khi hash/HMAC.
-- Bộ test vector độc lập giữa các ngôn ngữ triển khai.
+- The algorithm version/specification (e.g., JCS RFC 8785), not a vague "canonical JSON" label.
+- Valid JSON input requirements, handling of duplicate object keys, and out-of-range values.
+- Sorting **property names by UTF-16 code units** in JCS, rather than locale collation or arbitrary UTF-8 bytes.
+- ECMAScript/JCS number serialization rules: exponents, decimal points, negative zero, precision; take special care when transactions involve **monetary amounts**.
+- String escaping rules and Unicode preservation; do not apply Unicode NFC/NFD normalization unless the algorithm requires it.
+- Handling JSON arrays: preserve element order.
+- Converting the result to UTF-8 bytes before hashing/HMAC.
+- Cross-language independent test vectors.
 
-**JCS thường giả định mô hình dữ liệu JSON phù hợp với I-JSON**, bao gồm các ràng buộc nhằm tránh tính nhập nhằng giữa implementation. Nếu dữ liệu tài chính chứa decimal chính xác hoặc integer lớn không thể biểu diễn an toàn trong mô hình số mà thuật toán yêu cầu, cần thiết kế schema như **chuỗi decimal có grammar riêng** hoặc chọn hợp đồng raw-byte signing. Không âm thầm làm tròn số tiền rồi ký.
+**JCS generally assumes a JSON data model aligned with I-JSON**, including constraints to avoid cross-implementation ambiguity. If financial data contains exact decimals or large integers that cannot be safely represented in the number model required by the algorithm, design the schema with **decimal strings having an explicit grammar** or choose raw-byte signing. Never silently round monetary amounts before signing.
 
-### 4.1 Ví dụ “minify + sort key” chưa phải JCS
+### 4.1 Why "minify + sort keys" is not JCS
 
-Các thao tác sau **không tự tạo ra một thuật toán canonical JSON đủ chặt**:
+The following operations **do not produce a sufficiently rigorous canonical JSON algorithm**:
 
 ```text
 json.replaceAll("\\s+", "")
@@ -178,20 +178,20 @@ serializeObjectWithAlphabeticKeys()
 JSON.stringify(parseJson(input))
 ```
 
-Vì:
+Because:
 
-- Xóa whitespace bằng regex có thể xóa **whitespace bên trong JSON string**, làm biến đổi giá trị.
-- Sort key theo locale/UTF-8/Unicode code point có thể khác comparator của thuật toán đã chọn.
-- Một serializer có thể viết số `1.0`, `1`, `1e0` hoặc xử lý `-0` theo một quy tắc khác.
-- Escape string có thể khác (`"/"`, `"\/"`, `"\u0061"`, UTF-8 trực tiếp).
-- Duplicate properties có thể bị parser giữ đầu, giữ cuối hoặc báo lỗi.
-- Một số trường hợp Unicode không hợp lệ (ví dụ surrogate lẻ) cần được từ chối, không tự sửa trong khi ký.
+- Removing whitespace with regex can strip **whitespace inside JSON strings**, corrupting values.
+- Sorting keys by locale/UTF-8/Unicode code point may differ from the chosen algorithm's comparator.
+- A serializer might write `1.0`, `1`, `1e0`, or handle `-0` differently.
+- String escaping may differ (`"/"`, `"\/"`, `"\u0061"`, raw UTF-8).
+- Duplicate properties might be kept first, kept last, or rejected depending on the parser.
+- Invalid Unicode cases (such as lone surrogates) must be rejected rather than silently repaired during signing.
 
-### 4.2 Nếu cần canonical JSON, đừng tự chế bằng regex
+### 4.2 If canonical JSON is needed, do not roll your own with regex
 
-Tốt nhất sử dụng thư viện hỗ trợ **đúng một đặc tả canonical JSON** và đã được kiểm thử, đồng thời cấu hình parser từ chối duplicate properties và các giá trị không hợp lệ trước canonicalization. Cần ghi rõ tên thuật toán, phiên bản và mapping số theo schema ở cả client/server.
+Preferably use a tested library supporting **one exact canonical JSON specification**, while configuring the parser to reject duplicate properties and invalid values before canonicalization. Document the algorithm name, version, and numeric mapping per schema on both client and server.
 
-Mã giả:
+Pseudocode:
 
 ```text
 rawBody = receiveExactlyOnceAtTrustedBoundary()
@@ -206,78 +206,78 @@ expectedTag = HMAC(secretForClientAndKeyId, canonicalHttpBytes)
 compareTagBytes(expectedTag, receivedTag)
 ```
 
-Nếu backend thực hiện nghiệp vụ dựa trên JSON, hãy dùng **cùng object đã parse và xác minh**, hoặc cùng bytes đã được xác minh theo cùng một parser; không parse lại bằng cấu hình khác. Tránh TOCTOU (*time-of-check to time-of-use*): có thể xác minh một object rồi handler đọc lại stream/raw body đã bị biến đổi.
+If the backend executes business logic on JSON, use the **same parsed and verified object**, or the exact verified bytes with the exact same parser; never re-parse with a different configuration. Avoid TOCTOU (*time-of-check to time-of-use*): verifying one object while the handler re-reads a modified stream/raw body.
 
-## 5. Những khác biệt JSON phải đưa vào threat model
+## 5. JSON differences that belong in the threat model
 
-| Trường hợp | Hai biểu diễn | Tác động với raw-byte signing | Điều cần quyết định nếu canonicalize JSON |
+| Case | Two representations | Impact on raw-byte signing | Decision needed if canonicalizing JSON |
 | --- | --- | --- | --- |
-| Whitespace | `{"a":1}` và `{ "a": 1 }` | Digest khác | Whitespace ngoài string thường có thể bị loại theo đặc tả |
-| Thứ tự property | `{"a":1,"b":2}` và `{"b":2,"a":1}` | Digest khác | Sort property object theo quy tắc đã công bố |
-| Array order | `[1,2]` và `[2,1]` | Digest khác | **Không được** tự sắp xếp array |
-| Number lexical form | `1`, `1.0`, `1e0` | Raw bytes khác | Phải theo quy tắc serialize number đã chọn |
-| Negative zero | `-0` và `0` | Raw bytes khác | Phải theo đặc tả; đánh giá ý nghĩa nghiệp vụ |
-| String escapes | `"a"` và `"\u0061"` | Raw bytes khác | Parse/escape nhất quán |
-| Unicode normalization | `"\u00E9"` và `"e\u0301"` | Raw bytes khác | Không tự coi tương đương nếu không có quy tắc rõ |
-| Duplicate object key | `{"role":"user","role":"admin"}` | Raw digest bảo vệ bytes nhưng không quyết định parser lấy giá trị nào | **Từ chối** để tránh parser differential |
-| Large integers | `9007199254740993` | Raw digest vẫn xác định | Tránh mất chính xác ở implementation dùng IEEE 754 double |
-| Decimal tiền tệ | `0.1`, `0.10` | Raw bytes khác | Dùng schema decimal phù hợp, không tự làm tròn |
-| null vs absent | `{"x":null}` và `{}` | Raw digest khác | Không tự gộp nếu backend có ngữ nghĩa khác |
-| UTF-8 BOM | Có/không có BOM ở đầu body | Raw digest khác | Hợp đồng nên chọn cấm BOM hoặc xử lý rõ |
-| Newline cuối | Có/không có LF sau JSON | Raw digest khác | Raw bytes được bảo vệ đúng như gửi |
-| Invalid UTF-8 | Byte sequence không decode được | Digest vẫn tính được nếu chỉ nhìn bytes | Parser phải từ chối; không thay bằng U+FFFD |
-| JSON comments/trailing comma | `{"a":1,}` hoặc comment | Raw bytes khác | JSON nghiêm ngặt phải từ chối nếu không có profile riêng |
+| Whitespace | `{"a":1}` and `{ "a": 1 }` | Digest differs | Outside-string whitespace can typically be stripped per spec |
+| Property order | `{"a":1,"b":2}` and `{"b":2,"a":1}` | Digest differs | Sort object properties per published rule |
+| Array order | `[1,2]` and `[2,1]` | Digest differs | **Must not** sort arrays |
+| Number lexical form | `1`, `1.0`, `1e0` | Raw bytes differ | Must follow chosen number serialization rule |
+| Negative zero | `-0` and `0` | Raw bytes differ | Follow spec; evaluate business meaning |
+| String escapes | `"a"` and `"\u0061"` | Raw bytes differ | Parse/escape consistently |
+| Unicode normalization | `"\u00E9"` and `"e\u0301"` | Raw bytes differ | Do not auto-equate without explicit rule |
+| Duplicate object key | `{"role":"user","role":"admin"}` | Raw digest protects bytes, does not decide which value parser picks | **Reject** to prevent parser differentials |
+| Large integers | `9007199254740993` | Raw digest remains deterministic | Avoid precision loss in IEEE 754 double implementations |
+| Monetary decimals | `0.1`, `0.10` | Raw bytes differ | Use appropriate decimal schema, never auto-round |
+| null vs absent | `{"x":null}` and `{}` | Raw digest differs | Do not auto-merge if backend gives them different semantics |
+| UTF-8 BOM | With/without leading BOM | Raw digest differs | Contract should forbid BOM or handle explicitly |
+| Trailing newline | With/without LF after JSON | Raw digest differs | Raw bytes protected exactly as sent |
+| Invalid UTF-8 | Undecodable byte sequence | Digest still computable on raw bytes | Parser must reject; do not replace with U+FFFD |
+| JSON comments/trailing comma | `{"a":1,}` or comment | Raw bytes differ | Strict JSON must reject unless a specific profile applies |
 
-### 5.1 Duplicate keys: nguy hiểm dù HMAC khớp
+### 5.1 Duplicate keys: dangerous even when HMAC matches
 
-Giả sử request body:
+Suppose the request body is:
 
 ```json
 {"amount":100,"amount":100000}
 ```
 
-Một parser có thể chọn giá trị đầu, parser khác chọn giá trị cuối, hoặc từ chối. Nếu hệ thống xác minh HMAC trên raw bytes thì tag vẫn có thể hoàn toàn đúng, nhưng verifier và backend **vẫn có thể hiểu số tiền khác nhau**.
+One parser may pick the first value, another the last value, or reject it. If the system verifies HMAC over raw bytes, the tag can be completely valid, yet verifier and backend **may still interpret different amounts**.
 
-Do đó, với API giao dịch:
+Therefore, for transactional APIs:
 
-1. Dùng strict JSON parser và cấu hình **reject duplicate object keys**.
-2. Tránh parse một lần ở gateway và lần nữa ở backend bằng quy tắc khác.
-3. Không dùng một parser cho authorization còn parser khác cho nghiệp vụ.
-4. Xác thực schema, range và kiểu dữ liệu **sau** kiểm tra HMAC, trước khi thực hiện giao dịch; có thể validate format sớm để giới hạn tài nguyên nhưng không tin client trước khi xác thực.
-5. Nếu hệ thống chỉ cần JSON schema cố định, thà từ chối dữ liệu nhập nhằng còn hơn tự “sửa” nó.
+1. Use a strict JSON parser configured to **reject duplicate object keys**.
+2. Avoid parsing once at the gateway and again at the backend under different rules.
+3. Never use one parser for authorization and another for business logic.
+4. Validate schema, ranges, and data types **after** HMAC verification and before executing the transaction; format checks can occur earlier to cap resources, but never trust the client before authentication.
+5. If the system only expects a fixed JSON schema, prefer rejecting ambiguous inputs over silently "fixing" them.
 
-**HMAC chứng thực bytes, không tự chứng thực một cách diễn giải JSON duy nhất.**
+**HMAC authenticates bytes; it does not automatically guarantee a single JSON interpretation.**
 
-### 5.2 Giá trị số và tiền
+### 5.2 Numeric and monetary values
 
-Với số tiền, rủi ro rất thực tế là một phía dùng decimal chính xác còn phía khác dùng floating-point. Ví dụ các giá trị lớn hơn ngưỡng integer an toàn của JavaScript có thể bị thay đổi khi parse/serialize lại.
+With money, a very real risk is one side using exact decimals while the other uses floating-point. For example, values exceeding JavaScript's safe integer threshold can be altered upon parse/re-serialize.
 
-Chọn schema có ý nghĩa rõ:
+Choose a schema with clear semantics:
 
 ```json
 {"amountMinorUnits":100000,"currency":"VND"}
 ```
 
-hoặc:
+or:
 
 ```json
 {"amount":"1000.00","currency":"USD"}
 ```
 
-Nếu dùng chuỗi decimal, cần grammar về dấu, phần thập phân, số 0 đầu/cuối và range; không coi hai biểu diễn là một trừ khi hợp đồng định nghĩa. Khi ký raw bytes, số vẫn cần được validate bởi business schema, nhưng digest không phụ thuộc round-trip serializer.
+If using decimal strings, define a grammar for sign, fractional digits, leading/trailing zeros, and range; do not treat two representations as identical unless defined by the contract. When signing raw bytes, numbers must still be validated against the business schema, though the digest does not depend on serializer round-tripping.
 
-### 5.3 Unicode và JSON string
+### 5.3 Unicode and JSON strings
 
-Unicode có hai lớp cần phân biệt:
+Unicode has two layers to distinguish:
 
-- **Biểu diễn JSON source bytes**: ví dụ UTF-8 trực tiếp so với escape `\uXXXX`.
-- **Giá trị chuỗi sau JSON parsing**: một chuỗi Unicode có thể được biểu diễn qua nhiều escape, nhưng không phải mọi chuỗi nhìn giống nhau đều có cùng code point.
+- **JSON source byte representation:** e.g., direct UTF-8 versus `\uXXXX` escapes.
+- **String value after JSON parsing:** a Unicode string can be written via various escapes, yet not all visually identical strings share the same code points.
 
-Nếu hợp đồng chỉ ký raw bytes, giữ nguyên dãy bytes. Nếu dùng canonical JSON, phải làm đúng quy tắc của đặc tả, tránh thay đổi Unicode normalization khi server kiểm tra tài nguyên, tenant, tên người dùng hoặc object key.
+If the contract signs raw bytes, preserve the exact byte sequence. If using canonical JSON, follow the specification's rules accurately and avoid altering Unicode normalization when the server checks resources, tenants, usernames, or object keys.
 
-## 6. Nội dung HTTP thực sự được hash ở đâu?
+## 6. Where is HTTP content actually hashed?
 
-Một lỗi dễ gặp là client tính SHA-256 ở một lớp, nhưng server xác minh ở **một lớp khác sau khi body đã bị biến đổi**.
+A common mistake is the client computing SHA-256 at one layer while the server verifies at **a different layer after the body has been transformed**.
 
 ```mermaid
 sequenceDiagram
@@ -285,84 +285,84 @@ sequenceDiagram
     participant G as Gateway/Proxy
     participant V as HMAC verifier
     participant B as Business handler
-    C->>C: Serialize JSON thành raw bytes
+    C->>C: Serialize JSON to raw bytes
     C->>C: Hash bytes + HMAC canonical request
     C->>G: HTTP body + headers + signature
     G->>G: HTTP framing / optional transformations
-    G->>V: Body ở trust boundary đã thống nhất
-    V->>V: Kiểm tra size, encoding, method, URI, headers
-    V->>V: Hash đúng body bytes của hợp đồng
-    V->>V: Dựng canonical request và so sánh HMAC
-    alt MAC không hợp lệ
-        V-->>C: Từ chối
-    else MAC hợp lệ
-        V->>V: Kiểm tra signed timestamp / atomic nonce claim
-        V->>B: Chuyển payload đã xác minh
-        B->>B: JSON schema + phân quyền + nghiệp vụ
+    G->>V: Body at agreed trust boundary
+    V->>V: Check size, encoding, method, URI, headers
+    V->>V: Hash exact contract body bytes
+    V->>V: Build canonical request and compare HMAC
+    alt Invalid MAC
+        V-->>C: Reject
+    else Valid MAC
+        V->>V: Check signed timestamp / atomic nonce claim
+        V->>B: Forward verified payload
+        B->>B: JSON schema + authorization + business logic
     end
 ```
 
-### 6.1 Transfer framing không đồng nghĩa body content
+### 6.1 Transfer framing is not body content
 
-Trong HTTP/1.1, Transfer-Encoding có thể chia một body thành các chunk khi truyền. Những byte điều khiển framing **không mặc nhiên là một phần JSON payload** mà ứng dụng nhận sau HTTP parsing.
+In HTTP/1.1, `Transfer-Encoding` may split a body into chunks during transmission. Those framing control bytes **are not inherently part of the JSON payload** the application receives after HTTP parsing.
 
-Hợp đồng raw-byte signing nên định nghĩa body là **payload bytes do HTTP stack giao cho verifier sau khi xử lý message framing**, ở đúng trust boundary. Không tự ký cả dấu kích thước chunk, ranh giới HTTP/2 DATA frames hay raw TCP stream nếu giao thức ứng dụng không yêu cầu.
+A raw-byte signing contract should define the body as the **payload bytes delivered by the HTTP stack to the verifier after message framing handling**, at the proper trust boundary. Do not sign chunk size markers, HTTP/2 DATA frame boundaries, or raw TCP streams unless the application protocol requires it.
 
-Nếu có HTTP trailers, chúng cũng cần chính sách rõ và không được nhầm với signed headers ở phần đầu request.
+If HTTP trailers exist, they also need an explicit policy and must not be confused with signed headers at the start of the request.
 
-### 6.2 Content-Encoding và giải nén
+### 6.2 Content-Encoding and decompression
 
-Ví dụ client gửi JSON nén:
+Example of a client sending compressed JSON:
 
 ```http
 Content-Type: application/json
 Content-Encoding: gzip
 ```
 
-Có ít nhất hai lựa chọn khác nhau:
+There are at least two distinct choices:
 
-- **Ký bytes nén**: server hash compressed payload bytes sau transfer framing, trước decompression. Body mà nghiệp vụ dùng sau giải nén phải được liên kết đúng với bytes đã xác minh; Content-Encoding cần được ràng buộc.
-- **Ký bytes đã giải nén**: server/cổng xác minh phải có quy tắc giải nén xác định và giới hạn resource; client phải ký đúng bytes sau giải nén theo hợp đồng.
+- **Sign compressed bytes:** the server hashes compressed payload bytes after transfer framing, before decompression. The body used by business logic after decompression must be securely linked to the verified bytes; `Content-Encoding` must be bound.
+- **Sign decompressed bytes:** the server/verification gateway must enforce deterministic decompression rules and resource limits; the client must sign the exact post-decompression bytes per contract.
 
-**Không trộn hai lựa chọn.** Nếu gateway giải nén rồi backend kiểm tra digest của body gốc dạng nén, MAC sẽ khác. Nếu gateway chuyển `Content-Encoding` mà không ràng buộc nó trong chữ ký, backend có thể diễn giải payload theo một cách khác.
+**Do not mix the two choices.** If the gateway decompresses while the backend checks the digest of the originally compressed body, the MAC will differ. If the gateway passes `Content-Encoding` without binding it in the signature, the backend could interpret the payload differently.
 
-Đối với bài thực hành, đơn giản nhất là **chỉ chấp nhận Content-Encoding vắng mặt hoặc identity theo policy**, body JSON UTF-8 không nén và Content-Type chính xác `application/json`. Cần đặt giới hạn kích thước cả **trước và sau giải nén** nếu production hỗ trợ compressed bodies để phòng decompression bomb.
+For practice, the simplest approach is **accepting only absent or `identity` `Content-Encoding` per policy**, uncompressed UTF-8 JSON bodies, and exact `Content-Type: application/json`. Size limits must be enforced both **before and after decompression** if production supports compressed bodies to prevent decompression bombs.
 
-### 6.3 Content-Length, Transfer-Encoding và request smuggling
+### 6.3 Content-Length, Transfer-Encoding, and request smuggling
 
-Header framing nhập nhằng, nhiều `Content-Length` khác nhau hoặc parser front/back không thống nhất có thể khiến verifier ký một payload nhưng backend xử lý payload khác. Đây là vấn đề **HTTP message parsing/trust boundary**, không phải lỗi nguyên thủy HMAC.
+Ambiguous framing headers, multiple conflicting `Content-Length` headers, or front/back parser discrepancies can cause the verifier to sign/verify one payload while the backend processes another. This is an **HTTP message parsing/trust boundary** issue, not a flaw in the HMAC primitive.
 
-Gateway phải tuân thủ HTTP framing, từ chối request nhập nhằng và bảo đảm chỉ chuyển downstream payload đã xác minh. Không dùng header `X-Body-Hash` do client tự khai làm nguồn sự thật thay cho body bytes thật.
+The gateway must enforce HTTP framing, reject ambiguous requests, and ensure only the verified payload is forwarded downstream. Never use a client-declared `X-Body-Hash` header as the source of truth instead of real body bytes.
 
-### 6.4 Không đọc body hai lần với kết quả khác nhau
+### 6.4 Do not read the body twice with different results
 
-Trong Java web framework, request body thường là stream một lần. Nếu verifier đọc stream để tính digest rồi controller tiếp tục đọc một stream khác hoặc body đã được deserialize/re-serialize, có thể xảy ra:
+In Java web frameworks, the request body is usually a single-read stream. If the verifier reads the stream to compute the digest and then the controller reads a different stream or a deserialized/re-serialized body, issues arise:
 
-- Backend không nhận body do stream đã tiêu thụ.
-- Backend xử lý bytes khác bản đã xác minh.
-- Bộ nhớ tăng cao vì buffer không giới hạn.
-- Sai thứ tự middleware khiến HMAC kiểm tra payload sau một bước biến đổi không được quy định.
+- The backend receives no body because the stream was consumed.
+- The backend processes different bytes from the verified copy.
+- Memory spikes due to unbounded buffering.
+- Incorrect middleware ordering causes HMAC to check a payload after an unspecified transformation step.
 
-Cần một adapter có giới hạn kích thước, capture body ở điểm tin cậy, tính digest, xác minh signature và **truyền chính bytes bất biến/parsed object đã xác minh** cho các lớp sau. Với payload lớn, có thể streaming digest nhưng vẫn phải giải quyết cách không xử lý side effect trước khi xác minh hoàn tất.
+You need a size-bounded adapter that captures the body at a trusted point, computes the digest, verifies the signature, and **passes the exact immutable bytes / verified parsed object** to subsequent layers. For large payloads, streaming digests can be used, but you still must avoid executing side effects before verification completes.
 
-## 7. Hợp đồng canonical request cho JSON raw bytes
+## 7. Canonical request contract for JSON raw bytes
 
-Để thực hành, chọn signing profile `hmac-json-raw-v1`:
+For practice, choose the signing profile `hmac-json-raw-v1`:
 
-| Thành phần | Giá trị minh họa | Quy tắc |
+| Component | Illustrative value | Rule |
 | --- | --- | --- |
-| Version | `hmac-json-raw-v1` | Cố định và được ký |
-| Audience | `orders-api-prod` | Server cấu hình, không lấy tự do từ client |
-| Method | `POST` | Method thực ở trust boundary |
-| Target | `/v1/orders?mode=commit` | Raw target tại điểm xác minh đã thống nhất |
-| Content-Type | `application/json` | Chỉ UTF-8 JSON, không parameter tùy ý trong ví dụ |
-| Client ID | `partner-01` | Key resolver phía server kiểm tra |
-| Key ID | `partner-2026-11` | Gắn với secret còn hiệu lực |
-| Timestamp | Unix epoch seconds | Được ký; server kiểm tra time window |
-| Nonce | Base64URL không padding, 16 bytes | Được ký; server claim nguyên tử |
-| Body digest | SHA-256 hex chữ thường | Hash chính xác raw JSON body bytes |
+| Version | `hmac-json-raw-v1` | Fixed and signed |
+| Audience | `orders-api-prod` | Server-configured, never freely taken from client |
+| Method | `POST` | Actual method at trust boundary |
+| Target | `/v1/orders?mode=commit` | Raw target at the agreed verification point |
+| Content-Type | `application/json` | UTF-8 JSON only, no arbitrary parameters in this example |
+| Client ID | `partner-01` | Checked by server key resolver |
+| Key ID | `partner-2026-11` | Bound to an active secret |
+| Timestamp | Unix epoch seconds | Signed; server checks time window |
+| Nonce | Unpadded Base64URL, 16 bytes | Signed; server claims atomically |
+| Body digest | Lowercase hex SHA-256 | Hash of exact raw JSON body bytes |
 
-Ghép các dòng bằng một byte LF `0x0A`, UTF-8, **không có LF cuối**:
+Join lines with a single LF byte `0x0A`, UTF-8, **no trailing LF**:
 
 ```text
 hmac-json-raw-v1
@@ -377,7 +377,7 @@ partner-2026-11
 <sha256-hex-of-raw-json-bytes>
 ```
 
-Client ký:
+Client signing:
 
 ```text
 rawBody = exactlyBytesSentOverConfiguredHttpPayloadBoundary
@@ -389,25 +389,25 @@ signature = BASE64URL_NO_PADDING(
               HMAC_SHA256(sharedSecret, canonicalBytes))
 ```
 
-Server dựng lại **cùng dãy bytes** từ request nhận được. Không đưa signature header vào chính dữ liệu ký; không lấy “canonical JSON” do client gửi trong header làm sự thật. Nếu ứng dụng dựa vào Host/authority, tenant, Content-Encoding hoặc signed headers khác, phải bổ sung chúng vào profile hoặc ràng buộc đáng tin ở gateway.
+The server reconstructs the **exact same byte sequence** from the received request. Do not place the signature header into the signed data itself; do not treat client-sent "canonical JSON" in a header as truth. If the application relies on Host/authority, tenant, `Content-Encoding`, or other signed headers, add them to the profile or bind them reliably at the gateway.
 
-Một khi đã chọn `hmac-json-raw-v1`, **không được tự động thử thêm JSON canonicalization** nếu kiểm tra raw MAC thất bại. Việc fallback làm mơ hồ hợp đồng và có thể chấp nhận những body mà backend xử lý khác đi.
+Once `hmac-json-raw-v1` is selected, **never automatically fall back to JSON canonicalization** if raw MAC verification fails. Falling back makes the contract ambiguous and may accept bodies that the backend handles differently.
 
-## 8. Java 17: ký và xác minh raw JSON body
+## 8. Java 17: signing and verifying a raw JSON body
 
-Ví dụ dưới đây có thể biên dịch trực tiếp trên JDK 17, không cần thư viện ngoài. Nó minh họa **đúng điểm khác biệt giữa raw-byte signing và JSON semantic equivalence**.
+The example below compiles directly on JDK 17 with no external libraries. It illustrates the **exact distinction between raw-byte signing and JSON semantic equivalence**.
 
-Chương trình:
+The program:
 
-1. Sinh shared secret thử nghiệm bằng `SecureRandom`.
-2. Tạo timestamp và nonce ngẫu nhiên cho request.
-3. Hash raw JSON bytes bằng `MessageDigest SHA-256`.
-4. Dựng canonical HTTP request với body digest.
-5. Tính tag bằng `Mac.getInstance("HmacSHA256")` và `Mac.init`.
-6. Xác minh tag Base64URL với kiểm tra định dạng và `MessageDigest.isEqual`.
-7. Thử body JSON thay thứ tự property/khoảng trắng và body bị sửa amount.
+1. Generates a test shared secret using `SecureRandom`.
+2. Creates a timestamp and random nonce for the request.
+3. Hashes raw JSON bytes with `MessageDigest SHA-256`.
+4. Constructs the canonical HTTP request with the body digest.
+5. Computes the tag via `Mac.getInstance("HmacSHA256")` and `Mac.init`.
+6. Verifies the Base64URL tag with format checks and `MessageDigest.isEqual`.
+7. Tests a JSON body with reordered properties/whitespace and a body with a tampered amount.
 
-**Giới hạn:** JDK 17 không có JSON parser chuẩn nằm trong Java SE; đoạn mã chỉ minh họa body hashing và HMAC, **không tuyên bố body đã được parse/validate là JSON hợp lệ**. Production phải dùng strict JSON parser/schema phù hợp và từ chối duplicate keys theo chính sách.
+**Limitations:** JDK 17 has no built-in JSON parser in Java SE; this snippet only demonstrates body hashing and HMAC, **and does not claim the body is parsed/validated as valid JSON**. Production must use a strict JSON parser/schema and reject duplicate keys per policy.
 
 ```java
 import java.nio.ByteBuffer;
@@ -431,7 +431,7 @@ public final class RawJsonBodyHmacDemo {
 
     private RawJsonBodyHmacDemo() {}
 
-    // Chỉ kiểm tra UTF-8 và BOM; KHÔNG phải JSON parser.
+    // Checks UTF-8 and BOM only; NOT a JSON parser.
     private static boolean validUtf8Body(byte[] rawBody) {
         if (rawBody == null || rawBody.length == 0
                 || rawBody.length > MAX_BODY_BYTES) {
@@ -441,7 +441,7 @@ public final class RawJsonBodyHmacDemo {
                 && (rawBody[0] & 0xff) == 0xef
                 && (rawBody[1] & 0xff) == 0xbb
                 && (rawBody[2] & 0xff) == 0xbf) {
-            return false; // Profile demo từ chối UTF-8 BOM.
+            return false; // Demo profile rejects UTF-8 BOM.
         }
 
         try {
@@ -572,8 +572,8 @@ public final class RawJsonBodyHmacDemo {
         String timestamp =
                 Long.toString(Instant.now().getEpochSecond());
 
-        // Hai JSON object có cùng tên/giá trị property, khác
-        // thứ tự và whitespace trong phần body thực gửi.
+        // Two JSON objects with identical property names/values, differing
+        // in key order and whitespace on the wire.
         byte[] bodyA = (
                 "{\"orderId\":\"ORD-1024\","
                 + "\"amount\":100000,\"currency\":\"VND\"}"
@@ -623,14 +623,14 @@ public final class RawJsonBodyHmacDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac RawJsonBodyHmacDemo.java
 java RawJsonBodyHmacDemo
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Raw bodies equal: false
@@ -641,107 +641,107 @@ Modified amount valid: false
 Exact replay MAC valid: true
 ```
 
-Diễn giải:
+Interpretation:
 
-- **Raw bodies equal: false:** JSON có thể biểu đạt cùng các cặp property, nhưng bytes khác.
-- **Canonical bytes equal: false:** Body digest nằm trong canonical HTTP request nên thay đổi bytes làm canonical request khác.
-- **Original valid:** Chữ ký đúng cho raw body ban đầu.
-- **Reordered JSON valid: false:** Không thể dùng tag của body A cho body B vì hợp đồng của demo là **raw-byte signing**, không phải JCS.
-- **Modified amount valid: false:** Đổi số tiền cũng làm body digest và MAC không khớp.
-- **Exact replay MAC valid: true:** Gửi lại nguyên request thì phép HMAC vẫn khớp; timestamp/nonce replay gate phải chặn lần dùng tiếp theo.
+- **Raw bodies equal: false:** JSON may represent the same property pairs, yet bytes differ.
+- **Canonical bytes equal: false:** The body digest sits inside the canonical HTTP request, so changing bytes alters the canonical request.
+- **Original valid:** Signature matches the original raw body.
+- **Reordered JSON valid: false:** Body A's tag cannot be reused for body B because the demo's contract is **raw-byte signing**, not JCS.
+- **Modified amount valid: false:** Changing the amount also causes the body digest and MAC to mismatch.
+- **Exact replay MAC valid: true:** Resending the exact request still yields a valid HMAC; the timestamp/nonce replay gate must block subsequent uses.
 
-**Giới hạn cần đọc kỹ:** Để tập trung vào chủ đề body, hàm `verify` nhận canonical bytes đã được chuẩn bị. Trong HTTP verifier thật, **không được nhận canonical bytes từ client**; phải dựng lại từ request thực, tự hash raw body, kiểm tra key ID, timestamp, nonce và phân quyền. Ví dụ cũng không parse JSON hay kiểm tra duplicate keys; một JSON parser nghiêm ngặt là cần thiết trước nghiệp vụ.
+**Important limitation to read carefully:** To focus on the body topic, `verify` takes pre-built canonical bytes. In a real HTTP verifier, **never accept canonical bytes from the client**; reconstruct them from the actual request, hash the raw body yourself, and check key ID, timestamp, nonce, and authorization. The example also does not parse JSON or check duplicate keys; a strict JSON parser is required before business logic.
 
-## 9. Kiến trúc verifier hoàn chỉnh với JSON body
+## 9. Complete verifier architecture with JSON body
 
 ```mermaid
 flowchart TD
-    A["Nhận HTTP request"] --> B{"HTTP framing, body size, headers hợp lệ?"}
-    B -->|Không| X["Từ chối"]
-    B -->|Có| C{"Content-Type/Encoding đúng signing profile?"}
-    C -->|Không| X
-    C -->|Có| D["Đọc raw body theo trust boundary; giới hạn bytes"]
-    D --> E["Tra active key theo client ID + key ID + audience"]
-    E --> F{"Key/profile được phép?"}
-    F -->|Không| X
-    F -->|Có| G["Tạo body digest theo profile raw/JCS đã chọn"]
-    G --> H["Dựng canonical HTTP bytes từ request thực"]
-    H --> I["HMAC(secret, canonical bytes), so sánh tag"]
-    I --> J{"MAC khớp?"}
-    J -->|Không| X
-    J -->|Có| K{"Signed timestamp còn hạn?"}
-    K -->|Không| X
-    K -->|Có| L["Claim signed nonce nguyên tử trong replay store"]
-    L --> M{"Claim chắc chắn thành công?"}
-    M -->|"Trùng / lỗi / không rõ"| X
-    M -->|Có| N["Parse JSON nghiêm ngặt + validate schema"]
-    N --> O["Phân quyền theo client + resource + action"]
-    O --> P["Xử lý nghiệp vụ với idempotency"]
+    A["Receive HTTP request"] --> B{"HTTP framing, body size, headers valid?"}
+    B -->|No| X["Reject"]
+    B -->|Yes| C{"Content-Type/Encoding match signing profile?"}
+    C -->|No| X
+    C -->|Yes| D["Read raw body at trust boundary; cap bytes"]
+    D --> E["Look up active key by client ID + key ID + audience"]
+    E --> F{"Key/profile allowed?"}
+    F -->|No| X
+    F -->|Yes| G["Compute body digest per chosen raw/JCS profile"]
+    G --> H["Build canonical HTTP bytes from real request"]
+    H --> I["HMAC(secret, canonical bytes), compare tag"]
+    I --> J{"MAC matches?"}
+    J -->|No| X
+    J -->|Yes| K{"Signed timestamp valid?"}
+    K -->|No| X
+    K -->|Yes| L["Claim signed nonce atomically in replay store"]
+    L --> M{"Claim definitively succeeded?"}
+    M -->|"Duplicate / error / unknown"| X
+    M -->|Yes| N["Strict JSON parse + validate schema"]
+    N --> O["Authorize by client + resource + action"]
+    O --> P["Execute business logic with idempotency"]
 ```
 
-### 9.1 Key lookup và rotation
+### 9.1 Key lookup and rotation
 
-Một mapping điển hình:
+A typical mapping:
 
 ```text
 (clientId, keyId, audience, signingProfile)
-    -> shared secret còn hiệu lực
+    -> active shared secret
 ```
 
-Trong rotation, có thể cho phép key hiện hành và key trước đó trong một khoảng chuyển tiếp rõ ràng. Key cũ hết hạn hoặc bị thu hồi phải bị từ chối. Không tự thử mọi key; không để client chọn thuật toán hoặc canonical JSON strategy ngoài danh sách policy được phép.
+During rotation, both the current key and previous key may be allowed during an explicit transition window. Expired or revoked keys must be rejected. Never try all keys; never let the client choose an algorithm or canonical JSON strategy outside the allowed policy list.
 
-Nếu đổi từ raw JSON body signing sang JCS, đó là **thay đổi signing profile**, không phải chỉ đổi key: cần version mới, test vectors, quy tắc chống downgrade và lộ trình chuyển đổi client. Nếu client gửi version cũ sau thời hạn sunset, từ chối trước nghiệp vụ.
+Switching from raw JSON body signing to JCS is a **signing profile change**, not just a key change: it requires a new version, test vectors, anti-downgrade rules, and a client migration schedule. If a client sends an old version past its sunset deadline, reject before business logic.
 
-### 9.2 Timestamp/nonce vẫn bắt buộc
+### 9.2 Timestamp/nonce remain mandatory
 
-HMAC trên raw JSON không tự chống replay. Server phải:
+HMAC over raw JSON does not prevent replay on its own. The server must:
 
-- Ký timestamp và nonce trong canonical request.
-- Kiểm tra timestamp trong cửa sổ chấp nhận, ví dụ ±300 giây.
-- Claim nonce đã ký **một lần** trong kho chung bằng thao tác insert-if-absent nguyên tử.
-- Dùng TTL đủ bao phủ toàn bộ thời gian request có thể còn hợp lệ (với ±300 giây, khoảng từ lần chấp nhận sớm nhất tới hạn cuối có thể gần 600 giây; cộng margin phù hợp).
-- **Fail closed** khi replay store timeout/failover/trả kết quả không chắc chắn.
+- Sign timestamp and nonce in the canonical request.
+- Validate timestamp within the accepted window, e.g., ±300 seconds.
+- Claim the signed nonce **once** in a shared store via atomic insert-if-absent.
+- Use a TTL covering the full window during which the request could remain valid (for ±300 seconds, the span from earliest acceptance to final expiration can be nearly 600 seconds; add an appropriate margin).
+- **Fail closed** when the replay store times out, fails over, or returns an indeterminate result.
 
-Không xử lý nghiệp vụ trước khi MAC, timestamp và nonce đã qua. Không claim nonce từ request chưa xác minh HMAC để tránh attacker tiêu tốn replay store.
+Do not run business logic before MAC, timestamp, and nonce have passed. Do not claim nonces from requests that have not passed HMAC verification, preventing attackers from exhausting the replay store.
 
-### 9.3 Phân quyền và idempotency
+### 9.3 Authorization and idempotency
 
-Một client có HMAC hợp lệ vẫn có thể gửi body JSON hợp lệ yêu cầu truy cập tenant hoặc resource không thuộc quyền của mình. Sau xác thực, server phải kiểm tra action/resource/tenant theo danh tính đã chứng thực. HMAC chỉ bảo vệ dữ liệu đã ký; nó không tự cấp quyền.
+A client with a valid HMAC can still send a valid JSON body attempting to access a tenant or resource it does not own. After authentication, the server must check action/resource/tenant permissions against the authenticated identity. HMAC only protects signed data; it does not grant authorization.
 
-Với nghiệp vụ thanh toán/đơn hàng, retry bằng **nonce mới** vẫn có thể tạo request ký hợp lệ khác cho cùng một thao tác. Cần transaction ID hoặc idempotency key được ràng buộc vào thông điệp đã ký và cơ chế lưu kết quả để tránh side effect lặp. Nonce và idempotency giải quyết hai vấn đề khác nhau.
+For payment/order operations, retrying with a **fresh nonce** can still produce another validly signed request for the same operation. You need a transaction ID or idempotency key bound into the signed message and result-persistence mechanisms to prevent duplicate side effects. Nonce and idempotency solve two distinct problems.
 
-## 10. Ma trận kiểm thử JSON body canonicalization
+## 10. JSON body canonicalization test matrix
 
-Kiểm thử nên phân biệt **raw-body signing** và **canonical-JSON signing** vì một trường hợp có thể được raw profile từ chối nhưng được profile chuẩn hóa JSON chấp nhận.
+Testing should distinguish **raw-body signing** from **canonical-JSON signing** because a case rejected by the raw profile may be accepted by a JSON canonicalization profile.
 
-| Ca kiểm thử | Biến đổi | Raw-byte signing | Canonical JSON profile |
+| Test case | Mutation | Raw-byte signing | Canonical JSON profile |
 | --- | --- | --- | --- |
-| Baseline | Body/headers/key đúng | MAC khớp | MAC khớp nếu implementation đúng đặc tả |
-| Thay whitespace ngoài string | Thêm SP/LF giữa property | MAC cũ sai | Có thể cùng canonical nếu thuật toán cho phép |
-| Đổi thứ tự object properties | Thứ tự key A ↔ B | MAC cũ sai | Có thể cùng canonical nếu object hợp lệ và sort đúng |
-| Đổi thứ tự array | `[1,2]` ↔ `[2,1]` | MAC cũ sai | **Phải khác**, không sort array |
-| Đổi amount | `100000` ↔ `900000` | MAC cũ sai | MAC cũ sai |
-| Escaped string | `"a"` ↔ `"\u0061"` | MAC cũ sai | Kết quả theo đặc tả canonical JSON |
-| Number representation | `1` ↔ `1.0` | MAC cũ sai | Phải theo quy tắc serialize number của profile |
-| Integer lớn | Vượt integer safe range của một số runtime | Raw digest vẫn xác định | Schema/profile phải xử lý an toàn hoặc từ chối |
-| Unicode normalization | NFC ↔ NFD | Raw digest khác | Không tự normalize nếu đặc tả không yêu cầu |
-| Duplicate property | `{"a":1,"a":2}` | Có thể có MAC hợp lệ trên bytes đó | **Từ chối** trước diễn giải nghiệp vụ/canonical |
-| Invalid UTF-8 | Byte sequence lỗi | Hash bytes được nhưng JSON không hợp lệ | Từ chối |
-| UTF-8 BOM | Có BOM đầu body | Khác digest hoặc bị cấm theo profile | Chính sách phải rõ; demo từ chối |
-| Trailing comma/comments | Cú pháp không chuẩn JSON | Có thể được hash, nhưng strict parser từ chối | Từ chối |
-| Content-Type thay đổi | `application/json` ↔ loại khác | MAC/policy từ chối | MAC/policy từ chối |
-| Gzip body | Gateway nén/giải nén | Phải hash đúng bytes hợp đồng | Phải decode/parse đúng theo hợp đồng |
-| Proxy sửa JSON | Reformat body sau khi client ký | MAC mismatch | Chỉ tương đương nếu canonical algorithm và dữ liệu hợp lệ |
-| Query/URI đổi | Sửa path/mode | MAC sai nếu signed | MAC sai nếu signed |
-| Duplicate HTTP header | Hai `X-Client-Id` hoặc `Content-Type` | Từ chối nhập nhằng | Từ chối nhập nhằng |
-| Replay nguyên request | Giữ nguyên body/nonce/signature | HMAC đúng, nonce chặn | HMAC đúng, nonce chặn |
-| Replay store không sẵn sàng | Timeout claim | Fail closed | Fail closed |
-| Key rotation | Key ID đã hết hiệu lực | Từ chối | Từ chối |
-| HMAC đúng nhưng sai quyền | Body tham chiếu tenant khác | Authorization từ chối | Authorization từ chối |
+| Baseline | Valid body/headers/key | MAC matches | MAC matches if implementation conforms to spec |
+| Change whitespace outside strings | Add SP/LF between properties | Old MAC fails | May produce same canonical if algorithm allows |
+| Reorder object properties | Swap key order A ↔ B | Old MAC fails | May produce same canonical if object valid and sorted properly |
+| Reorder array | `[1,2]` ↔ `[2,1]` | Old MAC fails | **Must differ**, never sort arrays |
+| Change amount | `100000` ↔ `900000` | Old MAC fails | Old MAC fails |
+| Escaped string | `"a"` ↔ `"\u0061"` | Old MAC fails | Result per canonical JSON spec |
+| Number representation | `1` ↔ `1.0` | Old MAC fails | Must follow profile's number serialization rule |
+| Large integer | Exceeds safe integer range of some runtimes | Raw digest still deterministic | Schema/profile must handle safely or reject |
+| Unicode normalization | NFC ↔ NFD | Raw digest differs | Do not auto-normalize unless spec requires |
+| Duplicate property | `{"a":1,"a":2}` | May have valid MAC on those bytes | **Reject** before business/canonical interpretation |
+| Invalid UTF-8 | Malformed byte sequence | Bytes can be hashed, yet JSON invalid | Reject |
+| UTF-8 BOM | Leading BOM in body | Digest differs or forbidden by profile | Policy must be clear; demo rejects |
+| Trailing comma/comments | Non-standard JSON syntax | May be hashed, yet strict parser rejects | Reject |
+| `Content-Type` changed | `application/json` ↔ other type | MAC/policy rejects | MAC/policy rejects |
+| Gzip body | Gateway compresses/decompresses | Must hash exact contract bytes | Must decode/parse strictly per contract |
+| Proxy reformats JSON | Reformats body after client signs | MAC mismatch | Equivalent only if canonical algorithm and data are valid |
+| Query/URI altered | Modify path/mode | MAC fails if signed | MAC fails if signed |
+| Duplicate HTTP header | Two `X-Client-Id` or `Content-Type` headers | Reject ambiguity | Reject ambiguity |
+| Replay exact request | Keep body/nonce/signature | HMAC valid, nonce blocks | HMAC valid, nonce blocks |
+| Replay store unavailable | Claim timeout | Fail closed | Fail closed |
+| Key rotation | Expired/revoked Key ID | Reject | Reject |
+| Valid HMAC, wrong permission | Body references another tenant | Authorization rejects | Authorization rejects |
 
-### 10.1 Golden vectors cho raw-byte signing
+### 10.1 Golden vectors for raw-byte signing
 
-Bộ vector cần ghi rõ **exact bytes**, không chỉ object JSON sau parse:
+Vectors must record **exact bytes**, not merely the parsed JSON object:
 
 ```text
 profile: hmac-json-raw-v1
@@ -761,62 +761,62 @@ hmac_sha256_hex: <64-lowercase-hex>
 signature_base64url: <43-character-tag>
 ```
 
-Các chỗ placeholder trong tài liệu là **mô tả trường**, không phải vector đã tính. Trong test thực, điền dữ liệu/giá trị được tạo bằng implementation kiểm chứng độc lập và so sánh giữa các ngôn ngữ client/server. Nếu hai phía cùng dùng một thư viện canonicalization lỗi, test “ký rồi tự xác minh” vẫn có thể cho kết quả đúng giả.
+Placeholders in the documentation are **field descriptions**, not precomputed vectors. In real tests, populate data/values generated by an independent verification implementation and compare across client/server languages. If both sides share the same buggy canonicalization library, a "sign then self-verify" test can still pass falsely.
 
-### 10.2 Golden vectors cho canonical JSON
+### 10.2 Golden vectors for canonical JSON
 
-Nếu API chọn JCS, vector cần có:
+If an API adopts JCS, vectors should include:
 
-- JSON source bytes và kết quả **strict parse** mong đợi.
-- Chính xác bytes canonical theo JCS, kèm hex.
-- Body digest của canonical JSON bytes.
-- HTTP canonical bytes và HMAC tag.
-- Vector negative cho duplicate keys, invalid Unicode, out-of-range number và trường hợp parser khác nhau.
-- Vector chứng minh JSON có whitespace/thứ tự property khác nhau nhưng cùng canonical output **khi đặc tả bảo đảm**, và JSON array khác thứ tự phải có output khác.
+- JSON source bytes and expected **strict parse** outcome.
+- Exact JCS canonical bytes, with hex.
+- Body digest of the canonical JSON bytes.
+- HTTP canonical bytes and HMAC tag.
+- Negative vectors for duplicate keys, invalid Unicode, out-of-range numbers, and parser-differential cases.
+- Vectors proving JSON differing in whitespace/property order yields identical canonical output **when guaranteed by spec**, while arrays with different order produce different output.
 
-Không nên trộn kết quả của raw profile và JCS vào một bộ kiểm thử duy nhất nếu không ghi rõ version; cũng không coi `JSON.stringify` trên JavaScript là tương đương JCS cho mọi dữ liệu mà không kiểm tra đầy đủ thuật toán.
+Do not mix raw-profile and JCS results in a single test suite without clear versioning; likewise, never assume JavaScript's `JSON.stringify` equals JCS for all inputs without verifying the full algorithm.
 
-### 10.3 Quy trình tìm nguyên nhân HMAC mismatch
+### 10.3 Troubleshooting procedure for HMAC mismatches
 
-1. Xác định signing profile được phép: raw JSON hay canonical JSON, phiên bản và HMAC algorithm.
-2. Đối chiếu client/key ID, audience, trạng thái key rotation và secret bytes đúng.
-3. Đối chiếu method, raw target, signed headers, Content-Type và Content-Encoding tại trust boundary.
-4. So sánh chiều dài raw body bytes, digest SHA-256 và chính xác bytes dùng hash; với JSON raw profile, **không dùng JSON đã deserialize**.
-5. Nếu dùng canonical JSON, kiểm tra strict parser, duplicate keys, Unicode, number, property order, canonical output bytes.
-6. So sánh canonical HTTP UTF-8 bytes (test vectors với dữ liệu thử nghiệm), newline LF và thứ tự trường.
-7. Cuối cùng mới kiểm tra HMAC algorithm, encoding Base64URL/hex và so sánh tag.
+1. Determine the allowed signing profile: raw JSON or canonical JSON, version, and HMAC algorithm.
+2. Verify client/key ID, audience, key rotation status, and exact secret bytes.
+3. Verify method, raw target, signed headers, `Content-Type`, and `Content-Encoding` at the trust boundary.
+4. Compare raw body byte length, SHA-256 digest, and the exact bytes hashed; for the raw JSON profile, **do not use deserialized JSON**.
+5. If using canonical JSON, verify strict parser, duplicate keys, Unicode, numbers, property order, and canonical output bytes.
+6. Compare canonical HTTP UTF-8 bytes (using test vectors with non-sensitive data), LF newlines, and field order.
+7. Finally check HMAC algorithm, Base64URL/hex encoding, and tag comparison.
 
-Trong production, không log raw shared secret, expected MAC, JSON body nhạy cảm hoặc full canonical string có dữ liệu khách hàng. Dùng correlation ID, profile, key ID, độ dài body, error category và digest chẩn đoán đã đánh giá an toàn để gỡ lỗi.
+In production, never log raw shared secrets, expected MACs, sensitive JSON bodies, or full canonical strings containing customer data. Use correlation IDs, profile, key ID, body length, error category, and safely evaluated diagnostic digests for debugging.
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-**Bài 1 — Thay whitespace:** Dùng demo Java 17 ký body `{"a":1,"b":2}`, sau đó xác minh body `{ "a": 1, "b": 2 }` với tag cũ. Vì sao HMAC sai dù object có thể tương đương?
+**Exercise 1 — Changing whitespace:** Using the Java 17 demo, sign `{"a":1,"b":2}`, then verify `{ "a": 1, "b": 2 }` with the old tag. Why does HMAC fail even though the objects may be equivalent?
 
-**Bài 2 — Order của property và array:** Cho hai object JSON khác thứ tự property và hai array khác thứ tự phần tử. Giải thích trường hợp nào có thể được một profile JSON canonicalization coi tương đương và vì sao array không được tự sort.
+**Exercise 2 — Property and array ordering:** Given two JSON objects with different property order and two arrays with different element order, explain when a JSON canonicalization profile may treat them as equivalent and why arrays must never be auto-sorted.
 
-**Bài 3 — Duplicate keys:** Tạo JSON `{"amount":100,"amount":999999}`. Thử parser configured reject duplicates và parser giữ giá trị cuối. Vì sao cùng raw HMAC đúng vẫn có thể không bảo đảm cùng ngữ nghĩa? Đề xuất chính sách parse một lần và từ chối.
+**Exercise 3 — Duplicate keys:** Construct JSON `{"amount":100,"amount":999999}`. Test a parser configured to reject duplicates and one that keeps the last value. Why does a valid raw HMAC not guarantee consistent semantics? Propose a parse-once-and-reject policy.
 
-**Bài 4 — Unicode, numbers:** So sánh `"\u00E9"` với `"e\u0301"`; `1` với `1.0`; và integer lớn. Chọn raw signing hay canonical JSON theo từng yêu cầu và nêu quy tắc có thể kiểm thử.
+**Exercise 4 — Unicode and numbers:** Compare `"\u00E9"` with `"e\u0301"`; `1` with `1.0`; and large integers. Choose raw signing or canonical JSON per requirement and state testable rules.
 
-**Bài 5 — Content-Encoding:** Cho client ký compressed gzip bytes nhưng gateway giải nén trước backend. Hãy xác định vị trí verifier hoặc version mới của hợp đồng để không có tình trạng ký một payload nhưng xử lý payload khác.
+**Exercise 5 — Content-Encoding:** Suppose a client signs gzip-compressed bytes while the gateway decompresses before the backend. Determine the verifier placement or a new contract version so one payload is not signed while another is processed.
 
-**Bài 6 — Key rotation và replay:** Ký request với key active, signed timestamp và nonce. Sau lần chấp nhận đầu, gửi lại nguyên request. Kiểm tra HMAC vẫn có thể đúng nhưng replay store từ chối; với key bị thu hồi, request phải bị chặn theo key policy.
+**Exercise 6 — Key rotation and replay:** Sign a request with an active key, signed timestamp, and nonce. After initial acceptance, resend the exact request. Verify that HMAC may still match yet the replay store rejects; with a revoked key, the request must be blocked by key policy.
 
-**Bài 7 — Spring/Servlet integration:** Phác thảo filter đọc raw body một lần với giới hạn kích thước, tính digest và chuyển bản body đã xác minh cho controller. Xác định nơi reject duplicate HTTP headers, Content-Type sai, JSON duplicate properties, timeout replay store và kiểm tra authorization.
+**Exercise 7 — Spring/Servlet integration:** Sketch a filter that reads the raw body once with a size limit, computes the digest, and passes the verified body to the controller. Identify where to reject duplicate HTTP headers, invalid `Content-Type`, duplicate JSON properties, replay-store timeouts, and authorization checks.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao HMAC không thể tự biết hai biểu diễn JSON khác bytes có cùng ý nghĩa?
-2. Khác biệt giữa ký raw JSON body bytes và ký canonical JSON bytes là gì?
-3. Khi nào nên chọn raw-byte signing để giảm rủi ro?
-4. Vì sao chỉ gọi JSON serializer “minify + sort key” không đủ khẳng định đã tuân thủ JCS?
-5. Nếu JSON chứa duplicate object keys, MAC hợp lệ có chứng minh backend sẽ hiểu đúng cùng một amount không?
-6. Với JSON array, có được sắp xếp phần tử để canonicalize như object properties không?
-7. Vì sao floating-point/large integer và Unicode cần quy tắc chặt khi ký canonical JSON?
-8. Nếu client ký bytes nén gzip nhưng backend hash bytes đã giải nén, kết quả thế nào?
-9. Trong Java web framework, vì sao verifier không nên hash body từ một stream rồi controller xử lý một bản body khác?
-10. Body SHA-256 digest có phải chữ ký xác thực đã dùng secret không?
-11. Khi đổi từ raw profile sang JCS, vì sao cần profile version mới và chống downgrade?
-12. HMAC hợp lệ trên body JSON có tự chống replay và tự cấp quyền thao tác không?
+1. Why cannot HMAC automatically know that two JSON representations with different bytes share the same meaning?
+2. What is the difference between signing raw JSON body bytes and signing canonical JSON bytes?
+3. When should you choose raw-byte signing to reduce risk?
+4. Why is calling a JSON serializer with "minify + sort keys" insufficient to claim JCS compliance?
+5. If JSON contains duplicate object keys, does a valid MAC prove the backend will interpret the exact same amount?
+6. For JSON arrays, can elements be sorted for canonicalization like object properties?
+7. Why do floating-point/large integers and Unicode require strict rules when signing canonical JSON?
+8. If the client signs gzip-compressed bytes while the backend hashes decompressed bytes, what happens?
+9. In a Java web framework, why should the verifier not hash a body from one stream while the controller processes another copy?
+10. Is a body SHA-256 digest an authentication signature that used a secret?
+11. When switching from a raw profile to JCS, why do you need a new profile version and downgrade protection?
+12. Does a valid HMAC on a JSON body automatically prevent replay and grant operation authorization?
 
-**Ghi nhớ:** JSON body canonicalization là **quyết định về bytes được ký**, không phải bước trang trí JSON. Với HMAC HTTP, ký **raw body bytes** là lựa chọn đơn giản và rõ ràng khi client/server có thể truyền nguyên vẹn bytes; nếu cần các biểu diễn JSON tương đương tạo cùng chữ ký, phải dùng một canonical JSON specification được triển khai và kiểm thử chặt, tránh duplicate keys, sai số và parser differential. Dù dùng cách nào, server vẫn phải tái dựng canonical HTTP request từ dữ liệu thật, kiểm tra MAC bằng key đang hiệu lực, chống replay bằng timestamp/nonce và thực hiện phân quyền, idempotency nghiệp vụ.
+**Remember:** JSON body canonicalization is a **decision about which bytes are signed**, not JSON formatting aesthetics. For HTTP HMAC, signing **raw body bytes** is the simplest, clearest choice when client and server can transmit bytes intact; if equivalent JSON representations must yield identical signatures, you must use a strictly implemented and tested canonical JSON specification, guarding against duplicate keys, numeric errors, and parser differentials. Either way, the server must rebuild the canonical HTTP request from real data, verify the MAC with an active key, prevent replay via timestamp/nonce, and enforce authorization and business idempotency.

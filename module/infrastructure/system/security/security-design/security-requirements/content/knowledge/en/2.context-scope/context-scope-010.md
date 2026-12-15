@@ -1,173 +1,173 @@
-# Xác định trách nhiệm của từng component
+# Defining Responsibilities for Each Component
 
-## 1. Vì sao yêu cầu bảo mật phải được phân bổ cho component?
+## 1. Why Must Security Requirements Be Allocated to Components?
 
-Một yêu cầu như “người dùng chỉ được tải dữ liệu thuộc phạm vi được cấp quyền” mô tả kết quả cần đạt của cả hệ thống. Để triển khai được, cần xác định thành phần nào xác minh danh tính, thành phần nào quyết định quyền trên dữ liệu, thành phần nào tạo tệp và thành phần nào kiểm tra trước khi cho tải.
+A requirement like “users may download only data within their granted scope” describes a system-wide outcome. To implement it, you must determine which component verifies identity, which decides data permissions, which generates the file, and which checks permissions before allowing download.
 
-Nếu các nhóm đều cho rằng thành phần khác đã xử lý, hệ thống có thể có nhiều cơ chế bảo mật nhưng vẫn thiếu một bước quyết định. Ví dụ, API tạo tác vụ đã kiểm tra quyền khi nhận yêu cầu, nhưng worker chạy sau đó dùng service account có quyền rộng và xuất thêm dữ liệu không thuộc yêu cầu ban đầu.
+If teams each assume another component handled it, a system may contain multiple security mechanisms yet still miss a decisive step. For example, the job-creation API checked permissions on intake, while a worker running later uses a broadly privileged service account and exports additional data outside the original request.
 
-**Component**, hay **thành phần**, là đơn vị có trách nhiệm và giao diện xác định trong mô hình kiến trúc đang xét. Nó có thể là mô-đun trong một ứng dụng, dịch vụ độc lập, gateway, worker, kho dữ liệu hoặc dịch vụ bên ngoài. Phân bổ trách nhiệm bảo mật không bắt buộc phải chia hệ thống thành microservice.
+A **component** is a unit with defined responsibilities and interfaces in the architectural model under review. It may be a module within an application, an independent service, a gateway, a worker, a data store, or an external service. Allocating security responsibilities does not force splitting a system into microservices.
 
-**Trách nhiệm bảo mật của component** là nghĩa vụ cụ thể về quyết định, xử lý, bảo vệ hoặc cung cấp bằng chứng mà thành phần phải thực hiện trong một phạm vi đã định. Nghĩa vụ đó phải thể hiện được qua hành vi và hợp đồng giao tiếp, không chỉ qua tên thành phần.
+A **component's security responsibility** is a concrete obligation regarding decisions, processing, protection, or providing evidence that the component must fulfill within a defined scope. That obligation must be expressed through behavior and communication contracts, not merely the component's name.
 
-Kết quả phân tích cần làm rõ:
+Analysis results should clarify:
 
-- Component phải bảo vệ tài sản hoặc bất biến nào?
-- Component nhận dữ liệu và căn cứ tin cậy từ đâu?
-- Component tự kiểm tra điều gì và dựa vào cam kết nào của thành phần khác?
-- Khi thiếu dữ liệu, quyền thay đổi hoặc phụ thuộc lỗi, component phải phản ứng ra sao?
-- Ai chịu trách nhiệm triển khai, cấu hình, vận hành và kiểm chứng nghĩa vụ đó?
+- Which assets or invariants must the component protect?
+- Where does the component receive data and trust foundations from?
+- What does the component verify itself and which commitments from other components does it rely on?
+- When data is missing, permissions change, or dependencies fail, how must the component react?
+- Who is responsible for implementing, configuring, operating, and verifying that obligation?
 
-Một yêu cầu xuyên suốt có thể cần nhiều component phối hợp. Giao trách nhiệm cho một nơi không có nghĩa các thành phần còn lại được miễn kiểm tra những điều kiện thuộc phạm vi của chúng.
+A cross-cutting requirement may involve coordination among multiple components. Assigning responsibility to one place does not exempt remaining components from checking conditions within their own scope.
 
-## 2. Phân biệt chức năng, trách nhiệm bảo mật và chủ sở hữu
+## 2. Distinguishing Functions, Security Responsibilities, and Owners
 
-| Khái niệm | Ví dụ trong luồng xuất tài liệu | Điều cần đặc tả |
+| Concept | Example in Document Export Flow | What Must Be Specified |
 |---|---|---|
-| Chức năng | Tạo tệp xuất tài liệu. | Đầu vào, kết quả và quy tắc nghiệp vụ. |
-| Trách nhiệm bảo mật | Worker chỉ xử lý tài liệu thuộc phạm vi được cho phép và không công bố tệp khi kiểm tra quyền thất bại. | Chủ thể, dữ liệu, thời điểm kiểm tra, phản ứng và bằng chứng. |
-| Hợp đồng giữa component | Thông điệp tác vụ tham chiếu đến hồ sơ công việc đã được tạo bởi API tin cậy. | Nguồn phát, định danh, tính toàn vẹn, phiên bản và xử lý sai lệch. |
-| Chủ sở hữu kỹ thuật | Nhóm phụ trách dịch vụ xuất tài liệu. | Ai triển khai, sửa lỗi, theo dõi và duy trì trách nhiệm của worker. |
-| Người chịu trách nhiệm yêu cầu | Vai trò được dự án giao chịu trách nhiệm về yêu cầu cách ly tenant. | Ai xác nhận phạm vi và quyết định xử lý khi yêu cầu chưa được đáp ứng. |
+| Function | Generate document export file. | Inputs, outputs, and business rules. |
+| Security responsibility | Worker processes only documents within authorized scope and does not publish file if permission check fails. | Principals, data, check timing, reactions, and evidence. |
+| Inter-component contract | Job message references a job record created by a trusted API. | Origin, identifiers, integrity, versioning, and mismatch handling. |
+| Technical owner | Team owning the document export service. | Who implements, fixes bugs, monitors, and maintains the worker's obligations. |
+| Requirement owner | Role assigned by project to own the tenant isolation requirement. | Who confirms scope and decides handling when requirements are unmet. |
 
-Không nên đồng nhất component với đội phụ trách. “Nhóm nền tảng lo bảo mật” chưa cho biết gateway, dịch vụ nghiệp vụ và kho lưu trữ phải thực hiện điều gì. Tương tự, “cơ sở dữ liệu bảo vệ dữ liệu” chưa giải thích ứng dụng có thể đọc bản ghi nào hoặc dùng danh tính dịch vụ ra sao.
+Do not equate components with responsible teams. “Platform team handles security” does not tell you what the gateway, business services, and storage repositories must do. Similarly, “database protects data” does not explain which records the application can read or how service identities are used.
 
-Độ chi tiết phải phù hợp mục đích. Ở mức bối cảnh, có thể chỉ thấy ứng dụng và nhà cung cấp định danh. Khi thiết kế luồng xuất bất đồng bộ, cần tách API nhận yêu cầu, hàng đợi, worker và đường tải để làm rõ các thời điểm kiểm tra quyền khác nhau. Không cần liệt kê mọi lớp hoặc hàm nếu việc đó không giúp phân định nghĩa vụ.
+Granularity must fit the purpose. At the context level, you may see only the application and identity provider. When designing an asynchronous export flow, separate the intake API, queue, worker, and download path to clarify differing authorization check times. There is no need to list every class or function if doing so does not help partition obligations.
 
-## 3. Bối cảnh xuyên suốt: xuất tài liệu trong hệ thống nhiều tenant
+## 3. Running Context: Document Export in a Multi-Tenant System
 
-Giả sử một hệ thống quản lý tài liệu phục vụ nhiều tổ chức. Mỗi tổ chức là một **tenant**, có người dùng và dữ liệu riêng. Người dùng có thể xem tài liệu theo quyền được cấp; quyền xuất hàng loạt được quản lý riêng. Một yêu cầu xuất được nhận qua API, đưa vào hàng đợi, xử lý bởi worker và lưu kết quả vào kho tệp riêng tư. Người dùng tải kết quả qua một API kiểm soát truy cập.
+Suppose a document management system serves multiple organizations. Each organization is a **tenant** with separate users and data. Users can view documents per granted permissions; bulk export permissions are managed separately. An export request arrives via an API, enters a queue, is processed by a worker, and stores results in a private file store. Users download results through an access-controlled API.
 
-Các tài sản cần bảo vệ gồm nội dung tài liệu, metadata, quyền người dùng, hồ sơ tác vụ, tệp xuất, danh tính dịch vụ, nhật ký kiểm toán và bản sao lưu.
+Assets needing protection include document contents, metadata, user permissions, job records, export files, service identities, audit logs, and backups.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> G[Gateway]
-    G --> E[API xuất tài liệu]
-    E --> J[Kho hồ sơ tác vụ]
-    E --> Q[Hàng đợi]
-    Q --> W[Worker xuất]
-    W --> D[Kho tài liệu]
-    W --> O[Kho tệp riêng tư]
-    U --> A[API tải kết quả]
+    U[User] --> G[Gateway]
+    G --> E[Document export API]
+    E --> J[Job record store]
+    E --> Q[Queue]
+    Q --> W[Export worker]
+    W --> D[Document store]
+    W --> O[Private file store]
+    U --> A[Result download API]
     A --> O
-    E --> P[Dịch vụ chính sách quyền]
+    E --> P[Authorization policy service]
     W --> P
     A --> P
 ```
 
-Sơ đồ chỉ thể hiện các thành phần và quan hệ chính. Dịch vụ định danh, quản lý khóa, logging và phục hồi vẫn thuộc phân tích trách nhiệm dù không được vẽ đầy đủ.
+The diagram shows only primary components and relationships. Identity, key management, logging, and recovery services remain within responsibility analysis even if not drawn in full.
 
-Các mục tiêu đầu ra cho ví dụ là:
+Target outcomes for the example are:
 
-1. Chỉ danh tính đã được xác minh và có quyền phù hợp mới tạo được yêu cầu xuất.
-2. Tác vụ không được mở rộng sang tenant hoặc tài liệu ngoài phạm vi được cho phép.
-3. Tệp không được công bố cho người dùng trước khi hoàn tất các kiểm tra theo chính sách.
-4. Mỗi lần tải phải đáp ứng điều kiện truy cập hiện hành đã đặc tả.
-5. Có thể truy được người khởi tạo, danh tính thực thi, phạm vi dữ liệu và kết quả của tác vụ.
-6. Lỗi hoặc phục hồi không tạo đường truy cập bỏ qua các điều kiện trên.
+1. Only verified identities with appropriate permissions can create export requests.
+2. Jobs must not expand to tenants or documents outside authorized scope.
+3. Files must not be published to users before completing policy-mandated checks.
+4. Each download must satisfy currently active specified access conditions.
+5. Initiator, executing identity, data scope, and job outcome must be traceable.
+6. Failures or recovery must not create paths bypassing the conditions above.
 
-Đây là các nghĩa vụ của cả luồng. Bước tiếp theo là xác định nghĩa vụ con của từng component và các hợp đồng nối chúng lại.
+These are end-to-end flow obligations. The next step is defining each component's sub-obligations and the contracts connecting them.
 
-## 4. Phương pháp phân bổ trách nhiệm
+## 4. Method for Allocating Responsibilities
 
-### Bước 1: Viết kết quả bảo vệ và bất biến
+### Step 1: Write Protection Outcomes and Invariants
 
-Một **bất biến** là điều kiện hệ thống phải duy trì trong phạm vi đã xác định. Ví dụ: “không đưa tài liệu của tenant B vào tệp xuất của tác vụ tenant A” hoặc “tệp chưa đủ điều kiện công bố không được tải qua giao diện người dùng”.
+An **invariant** is a condition the system must uphold within a defined scope. For example: “never include tenant B's documents in an export file for tenant A's job” or “files not yet eligible for publication cannot be downloaded via user interfaces.”
 
-Bất biến giúp tránh việc bắt đầu bằng tên giải pháp như “có JWT”, “có gateway” hoặc “có mã hóa”. Các cơ chế này chỉ có ý nghĩa khi giải thích được chúng bảo vệ kết quả nào.
+Invariants prevent starting with solution names like “has JWT,” “has gateway,” or “has encryption.” Those mechanisms are meaningful only when explaining which outcome they protect.
 
-### Bước 2: Đi theo luồng dữ liệu và luồng điều khiển
+### Step 2: Follow Data Flows and Control Flows
 
-Liệt kê các điểm nhận yêu cầu, gọi dịch vụ, đọc dữ liệu, phát thông điệp, lưu tệp, tải tệp, ghi log và phục hồi. Cần xét cả API gọi trực tiếp, thao tác quản trị, tác vụ nền và đường tích hợp.
+List points receiving requests, calling services, reading data, publishing messages, storing files, downloading files, logging, and recovering. Examine direct API calls, admin operations, background jobs, and integration paths.
 
-Luồng điều khiển trả lời ai ra quyết định hoặc khởi tạo bước tiếp theo; luồng dữ liệu trả lời thông tin nào đi qua đâu. Hai luồng có thể dùng danh tính khác nhau. Worker dùng danh tính máy để đọc dữ liệu không có nghĩa người tạo tác vụ được hưởng mọi quyền của danh tính máy đó.
+Control flow answers who makes decisions or triggers the next step; data flow answers which information goes where. The two flows may use different identities. A worker using a machine identity to read data does not mean the job creator inherits all permissions of that machine identity.
 
-### Bước 3: Đánh dấu ranh giới tin cậy
+### Step 3: Mark Trust Boundaries
 
-Mỗi nơi dữ liệu hoặc danh tính đi qua ranh giới cần có điều kiện chấp nhận rõ ràng. Nằm cùng mạng nội bộ chưa đủ để coi mọi header, thông điệp hoặc mã tài nguyên là đáng tin.
+Everywhere data or identities cross a boundary needs explicit acceptance conditions. Residing on the same internal network is insufficient to treat all headers, messages, or resource IDs as trustworthy.
 
-Ví dụ, API không được tin `tenantId` trong body mà không đối chiếu với chủ thể và chính sách. Worker cũng không được coi mọi thông điệp đến từ hàng đợi là một tác vụ hợp lệ nếu producer có thể gửi sai phạm vi hoặc hồ sơ tác vụ đã bị hủy.
+For example, the API must not trust `tenantId` in the body without reconciling against the principal and policy. The worker must also not treat every message from the queue as a valid job if a producer could send an incorrect scope or a job record has been canceled.
 
-### Bước 4: Chọn nơi có đủ ngữ cảnh để quyết định
+### Step 4: Pick the Place with Sufficient Context to Decide
 
-Xác thực danh tính có thể được thực hiện ở gateway hoặc cơ chế dùng chung. Quyền trên từng tài liệu thường cần thông tin nghiệp vụ mà gateway không nắm đủ. Thành phần sở hữu hành động và dữ liệu phải có nghĩa vụ thực thi quyết định phù hợp trước khi gây tác dụng phụ hoặc trả dữ liệu.
+Identity authentication may occur at the gateway or a shared mechanism. Per-document permissions typically require business context the gateway lacks. The component owning the action and data must carry the obligation to enforce appropriate decisions before causing side effects or returning data.
 
-Nếu dùng dịch vụ chính sách tập trung, cần phân biệt:
+When using a centralized policy service, distinguish:
 
-- **Điểm quyết định chính sách:** đánh giá đầu vào và đưa ra kết quả cho phép hoặc từ chối theo chính sách.
-- **Điểm thực thi chính sách:** áp dụng kết quả trước hành động được bảo vệ, với đúng chủ thể, hành động và tài nguyên.
+- **Policy Decision Point:** evaluates inputs and outputs allow or deny per policy.
+- **Policy Enforcement Point:** applies the outcome before the protected action, for the exact principal, action, and resource.
 
-Một kết quả cho phép chỉ có ý nghĩa trong phạm vi và thời hạn của nó. Dịch vụ chính sách không thể chịu trách nhiệm thay cho API nếu API gọi kiểm tra cho tài liệu A rồi lại trả tài liệu B.
+An allow result is meaningful only within its scope and validity window. The policy service cannot take responsibility for an API that checks permission for document A and then returns document B.
 
-### Bước 5: Xác định nghĩa vụ chính và phần phối hợp
+### Step 5: Identify Primary Obligations and Supporting Parts
 
-Với mỗi yêu cầu, chỉ rõ component chịu trách nhiệm thực thi chính và các component cung cấp điều kiện hỗ trợ. Ví dụ, API tải kết quả chịu trách nhiệm quyết định có trả tệp cho người dùng hay không; kho tệp chịu trách nhiệm giới hạn truy cập theo danh tính dịch vụ và cấu hình riêng tư.
+For each requirement, pinpoint the primary enforcing component and components supplying supporting conditions. For instance, the download API bears primary responsibility for deciding whether to return a file to the user; the file store is responsible for restricting access by service identity and private configuration.
 
-Đồng thời cần một vai trò hoặc nhóm chịu trách nhiệm theo dõi việc đáp ứng yêu cầu xuyên suốt. Không chia một bất biến thành nhiều mảnh rồi bỏ trống người xác nhận rằng toàn bộ luồng đáp ứng.
+Also assign a role or team accountable for tracking end-to-end compliance. Do not split an invariant into pieces and leave nobody responsible for verifying the whole flow satisfies it.
 
-### Bước 6: Định nghĩa hợp đồng và chế độ lỗi
+### Step 6: Define Contracts and Failure Modes
 
-Mỗi quan hệ phối hợp phải xác định dữ liệu trao đổi, nguồn có thẩm quyền, điều kiện kiểm tra, thời gian hiệu lực, xử lý lỗi và dấu vết. “Component A gọi component B” mới chỉ mô tả kết nối, chưa mô tả trách nhiệm bảo mật.
+Every coordination relationship must specify exchanged data, authoritative sources, validation conditions, validity duration, error handling, and trails. “Component A calls component B” describes connectivity, not security responsibility.
 
-Phải tách trường hợp chính sách xác nhận từ chối với trường hợp chưa đánh giá được vì phụ thuộc lỗi. Với hành động nhạy cảm, cả hai đều không được thực hiện khi chưa có căn cứ hợp lệ để cho phép, nhưng phản hồi, retry và cảnh báo có thể khác nhau.
+Separate cases where policy confirms denial from cases where evaluation failed due to dependency outage. For sensitive actions, neither should proceed without valid authorization grounds, yet responses, retries, and alerts may differ.
 
-### Bước 7: Gắn tiêu chí chấp nhận và bằng chứng
+### Step 7: Attach Acceptance Criteria and Evidence
 
-Mỗi nghĩa vụ cần kiểm tra được tại component và trong luồng tích hợp. Kiểm thử cục bộ có thể chứng minh một hàm đánh giá chính sách đúng; kiểm thử tích hợp mới quan sát được worker có dùng đúng kết quả và API tải có bảo vệ tệp tương ứng không.
+Each obligation must be testable at the component and in integrated flows. Local tests can prove a policy evaluation function works; integration tests observe whether the worker uses the result properly and the download API protects the corresponding file.
 
-Khi chưa xác định được nơi thực thi một nghĩa vụ, ghi rõ khoảng trống và chủ sở hữu xử lý. Không điền “tất cả component” vào bảng để thay cho một phân công còn mơ hồ.
+When an enforcement location for an obligation is not yet determined, record the gap and responsible owner. Never fill “all components” in a table to disguise an ambiguous assignment.
 
-## 5. Ma trận trách nhiệm cho các component
+## 5. Component Responsibility Matrix
 
-Bảng sau là một phương án cho hệ thống giả định, không phải kiến trúc bắt buộc cho mọi dự án.
+The following table is one option for the hypothetical system, not a mandatory architecture for every project.
 
-| Component | Trách nhiệm bảo mật chính | Hợp đồng hoặc điều kiện cần từ thành phần khác |
+| Component | Primary Security Responsibility | Contracts or Conditions Needed from Other Components |
 |---|---|---|
-| Nhà cung cấp định danh | Xác minh danh tính theo cơ chế đã chọn, phát bằng chứng xác thực theo cấu hình tin cậy. | Tài khoản, vòng đời danh tính, nguồn tin cậy và chính sách xác thực phải được quản lý. |
-| Gateway | Kiểm tra bằng chứng xác thực hoặc nhận kết quả từ cơ chế tin cậy; chặn đường không được phép; giới hạn lưu lượng theo thiết kế. | Hợp đồng danh tính với dịch vụ nhận phải ngăn client giả mạo ngữ cảnh nội bộ. |
-| API xuất tài liệu | Kiểm tra quyền tạo tác vụ, xác lập tenant và phạm vi yêu cầu, lưu hồ sơ tác vụ hợp lệ. | Chính sách quyền, dữ liệu tài liệu và danh tính đã được xác minh. |
-| Dịch vụ chính sách quyền | Đánh giá nhất quán chủ thể, hành động, tài nguyên và điều kiện; cung cấp phiên bản hoặc thông tin hiệu lực khi hợp đồng cần. | Thuộc tính đầu vào có nguồn và mức độ mới phù hợp; điểm gọi thực thi đúng kết quả. |
-| Kho hồ sơ tác vụ và hàng đợi | Giới hạn ai tạo/sửa hồ sơ, ai phát/nhận thông điệp; bảo vệ tính toàn vẹn và khả năng truy vết. | API cung cấp hồ sơ đúng phạm vi; worker kiểm tra trạng thái và ngữ cảnh tác vụ. |
-| Worker xuất | Xác minh tác vụ, áp giới hạn tenant/tài liệu, kiểm tra quyền theo chính sách thực thi, xử lý lặp an toàn và chỉ công bố kết quả đủ điều kiện. | Hồ sơ có thẩm quyền, chính sách hiện hành, dữ liệu đầu vào và cơ chế lưu tệp an toàn. |
-| Kho dữ liệu tài liệu | Chỉ nhận truy cập từ danh tính được phép; bảo vệ dữ liệu và giới hạn truy vấn theo thiết kế. | Dịch vụ gọi phải mang đúng phạm vi nghiệp vụ; quyền tài khoản máy phải được giới hạn. |
-| Kho tệp xuất | Giữ tệp riêng tư, giới hạn truy cập dịch vụ, áp mã hóa, thời hạn lưu và xóa theo chính sách. | Worker gắn đúng tệp với tác vụ; API tải kiểm tra quyền người dùng trước khi trả dữ liệu. |
-| API tải kết quả | Đối chiếu người tải, tenant, tác vụ, tệp và điều kiện quyền hiện hành; áp hợp đồng phản hồi. | Ánh xạ tác vụ–tệp đáng tin và trạng thái công bố hợp lệ. |
-| Hệ thống logging/kiểm toán | Tiếp nhận, bảo vệ, lưu giữ và hỗ trợ truy vấn các sự kiện theo hợp đồng. | Component phát sự kiện đúng thời điểm, đủ trường và không đưa dữ liệu bị cấm vào log. |
-| Quản lý khóa và bí mật | Kiểm soát cấp phát, sử dụng, thay thế và thu hồi khóa/bí mật theo chính sách. | Danh tính workload, phạm vi dữ liệu và quy trình phục hồi khóa được xác định. |
-| Sao lưu và phục hồi | Tạo, bảo vệ và phục hồi dữ liệu theo mục tiêu; kiểm tra quyền và trạng thái trước khi mở lại dịch vụ. | Chủ dữ liệu xác định phạm vi, mức mất dữ liệu được chấp nhận và tiêu chí phục hồi. |
+| Identity provider | Verify identities per chosen mechanism; issue auth assertions per trust configuration. | Accounts, identity lifecycle, trust anchors, and auth policies must be managed. |
+| Gateway | Verify auth assertions or accept results from trusted mechanisms; block disallowed paths; enforce rate limits per design. | Identity contract with downstream services must prevent clients from spoofing internal context. |
+| Export API | Check job-creation permissions, establish tenant and request scope, persist valid job records. | Permission policies, document metadata, and verified identities. |
+| Authorization policy service | Consistently evaluate principal, action, resource, and conditions; supply versions or validity info if contracts require. | Input attributes have proper origin and freshness; callers enforce outcomes accurately. |
+| Job record store and queue | Restrict who creates/edits records and publishes/consumes messages; protect integrity and traceability. | API supplies scoped records; worker verifies job status and context. |
+| Export worker | Verify job, enforce tenant/document bounds, check permissions per execution policy, handle retries safely, publish only eligible results. | Authoritative records, current policies, input data, and secure file-storage mechanisms. |
+| Document data store | Accept access only from permitted identities; protect data and bound queries per design. | Calling services carry accurate business scope; machine account permissions must be restricted. |
+| Export file store | Keep files private, restrict service access, apply encryption, retention, and deletion per policy. | Worker binds right file to job; download API checks user permissions before returning data. |
+| Result download API | Reconcile downloader, tenant, job, file, and current permission conditions; enforce response contracts. | Trusted job–file mapping and valid publication state. |
+| Logging/audit system | Ingest, protect, retain, and support querying events per contract. | Components emit events at right times with sufficient fields and exclude prohibited data. |
+| Key and secret management | Control issuance, usage, rotation, and revocation of keys/secrets per policy. | Workload identities, data scope, and key recovery procedures are defined. |
+| Backup and recovery | Create, protect, and restore data per targets; verify permissions and states before reopening service. | Data owners define scope, acceptable data loss, and recovery criteria. |
 
-Một component có thể đảm nhiệm nhiều dòng nếu kiến trúc gộp chúng. Ngược lại, một dòng có thể được nhiều tiến trình thực hiện. Điều phải giữ là nghĩa vụ rõ ràng và hợp đồng có thể kiểm chứng, không phải số lượng ô trong sơ đồ.
+One component can shoulder multiple rows if the architecture merges them. Conversely, one row may be executed by multiple processes. What must hold are clear obligations and verifiable contracts, not the box count on a diagram.
 
-## 6. Hợp đồng bảo mật giữa các component
+## 6. Security Contracts Between Components
 
-### 6.1. Hợp đồng danh tính: biết ai đang thực hiện hành động
+### 6.1. Identity Contract: Knowing Who Is Performing the Action
 
-Dịch vụ nhận một request phải biết danh tính nào đang được dùng để quyết định quyền và căn cứ nào cho phép tin danh tính đó. Có thể xác minh trực tiếp bằng chứng xác thực hoặc nhận ngữ cảnh từ một thành phần đã được tin cậy theo thiết kế. Trong cả hai cách, cần ngăn đường mà client tự đặt header nội bộ để mạo danh.
+A service receiving a request must know which identity is used for authorization decisions and what basis permits trusting that identity. It may verify credentials directly or accept context from a component trusted by design. In either case, prevent paths where clients inject internal headers to impersonate.
 
-Ví dụ, nếu chỉ gateway được phép tạo ngữ cảnh danh tính cho API, hợp đồng phải quy định cách xác thực nguồn gọi và cách loại bỏ hoặc từ chối giá trị giả mạo do bên ngoài gửi. Nếu API còn một đường truy cập khác, đường đó cũng phải có điều kiện xác thực tương đương phù hợp, không được mặc định đã đi qua gateway.
+For example, if only the gateway may construct identity context for APIs, the contract must specify how caller origin is authenticated and how external forged values are stripped or rejected. If the API has another access path, that path must also enforce equivalent appropriate authentication rather than assuming traffic came via the gateway.
 
-Những điều cần thống nhất gồm chủ thể, tenant đang thao tác, danh tính dịch vụ gọi, hành động ủy nhiệm nếu có, thời gian hiệu lực và cách xử lý khi các thông tin mâu thuẫn. Một mã tương quan giúp nối dấu vết nhưng không tự là bằng chứng danh tính hoặc quyền.
+Items to align include principal, active tenant, calling service identity, delegation if present, validity period, and handling conflicting claims. A correlation ID links trails yet is not by itself proof of identity or permission.
 
-### 6.2. Hợp đồng quyền: đầu vào, quyết định và thực thi
+### 6.2. Authorization Contract: Inputs, Decisions, and Enforcement
 
-Một lời gọi đánh giá quyền nên làm rõ ít nhất:
+An authorization evaluation call should clarify at least:
 
-| Nội dung | Câu hỏi cần trả lời |
+| Element | Question to Answer |
 |---|---|
-| Chủ thể | Định danh đã xác minh là ai? Đang hành động cho chính mình hay theo ủy nhiệm? |
-| Hành động | Tạo tác vụ, đọc nội dung, công bố tệp hay tải tệp? |
-| Tài nguyên | Tenant, tài liệu hoặc tác vụ cụ thể nào được xét? |
-| Thuộc tính | Vai trò, trạng thái tài liệu, thành viên tenant và các thuộc tính khác đến từ nguồn nào? |
-| Hiệu lực | Kết quả có thể dùng trong bao lâu, với phiên bản dữ liệu hoặc chính sách nào? |
-| Kết quả | Cho phép, từ chối hay không đánh giá được? Có nghĩa vụ bổ sung nào phải thực hiện? |
-| Điểm thực thi | Component nào phải chặn trước khi đọc, ghi hoặc trả dữ liệu? |
+| Principal | Who is the verified identity? Acting for themselves or via delegation? |
+| Action | Create job, read content, publish file, or download file? |
+| Resource | Which specific tenant, document, or job is evaluated? |
+| Attributes | Which source supplies roles, document state, tenant membership, and other attributes? |
+| Validity | How long can the decision be used, under which data or policy version? |
+| Decision | Allow, deny, or indeterminate? Are there additional obligations to fulfill? |
+| Enforcement point | Which component must block before reading, writing, or returning data? |
 
-Một kết quả “cho phép xuất tài liệu D-1 trong tenant T-A” không được dùng cho D-2, tenant T-B hoặc hành động cấp quyền. Nếu cache quyết định, khóa cache và điều kiện hết hiệu lực phải phản ánh đầy đủ các yếu tố ảnh hưởng tới quyền, không chỉ mã người dùng.
+A decision “allow exporting document D-1 in tenant T-A” must not be reused for D-2, tenant T-B, or permission-granting actions. If caching decisions, cache keys and invalidation conditions must reflect all factors affecting permissions, not just user ID.
 
-### 6.3. Hợp đồng tác vụ: hàng đợi không tự tạo thẩm quyền
+### 6.3. Job Contract: Queues Do Not Create Authority
 
-Thông điệp có thể chỉ mang tham chiếu tối thiểu:
+Messages may carry only minimal references:
 
 ```json
 {
@@ -177,194 +177,194 @@ Thông điệp có thể chỉ mang tham chiếu tối thiểu:
 }
 ```
 
-Worker dùng `jobId` để lấy hồ sơ tác vụ từ nguồn có thẩm quyền, kiểm tra trạng thái và các ràng buộc. Ví dụ hồ sơ đó có chủ thể khởi tạo, tenant, tập tài liệu yêu cầu, hành động, thời điểm tạo và giới hạn thực thi.
+The worker uses `jobId` to fetch the job record from an authoritative source, checking status and constraints. For example, that record contains initiator, tenant, requested document set, action, creation time, and execution limits.
 
-Cách thiết kế này vẫn cần bảo vệ cả thông điệp lẫn hồ sơ tác vụ. Ai được phát thông điệp, ai được sửa hồ sơ, worker kiểm tra quan hệ giữa chúng thế nào và thông điệp cũ được xử lý ra sao phải được đặc tả. Không coi `jobId` khó đoán là cơ chế phân quyền.
+This design still requires protecting both messages and job records. Who may publish messages, who may alter job records, how the worker validates their relationship, and how stale messages are handled must be specified. Do not treat an unguessable `jobId` as an authorization mechanism.
 
-Không cần đưa token người dùng còn hiệu lực hoặc toàn bộ nội dung tài liệu vào hàng đợi nếu công việc chỉ cần tham chiếu. Danh tính máy của worker và quyền thực hiện thay người khởi tạo phải được quản lý riêng theo hợp đồng tác vụ.
+There is no need to place active user tokens or full document contents into the queue if the job only needs references. The worker's machine identity and authority to act on behalf of the initiator must be managed separately per the job contract.
 
-Nếu quyền được chốt tại lúc tạo thay vì đánh giá lại khi chạy, đó là một chính sách nghiệp vụ và bảo mật cần ghi rõ phạm vi ủy nhiệm, thời hạn và hành vi khi thu hồi. Trong ví dụ của bài, chính sách được chọn là đánh giá lại điều kiện quyền khi thực thi và trước công bố theo giới hạn độ mới đã thỏa thuận.
+If permissions are locked at creation time rather than re-evaluated at runtime, that is a business and security policy requiring explicit scope of delegation, duration, and revocation behavior. In this lesson's example, the chosen policy re-evaluates permission conditions at execution and prior to publication within agreed freshness bounds.
 
-### 6.4. Hợp đồng dữ liệu và tệp kết quả
+### 6.4. Data and Result File Contract
 
-Component phải thống nhất cách gắn tài liệu với tenant, tác vụ với người khởi tạo và tệp với tác vụ. Đường dẫn lưu tệp không nên trở thành nguồn duy nhất quyết định tenant nếu có thể bị thay thế hoặc đưa vào từ phía client.
+Components must agree on how documents bind to tenants, jobs to initiators, and files to jobs. Storage file paths should not be the sole determinant of tenant if they can be substituted or supplied by clients.
 
-Tệp tạm, tệp hoàn chỉnh và tệp được phép tải là các trạng thái khác nhau. Ghi xong nội dung chưa đồng nghĩa được công bố. API tải phải đối chiếu trạng thái và ánh xạ có thẩm quyền; kho tệp phải giữ các trạng thái chưa công bố ngoài đường truy cập của người dùng.
+Temporary files, completed files, and downloadable files are distinct states. Finishing writing content does not mean it is published. The download API must reconcile state and authoritative mappings; the file store must keep unpublished states outside user access paths.
 
-Nếu dùng liên kết mang quyền tải có thời hạn, việc người dùng giữ liên kết có thể tạo một đường truy cập khác với API kiểm tra quyền mỗi lần. Yêu cầu về hết hạn và thu hồi phải tính đến đường này. Không tuyên bố thu hồi tức thời nếu thiết kế vẫn cho phép liên kết cũ hoạt động trong một khoảng thời gian không đáp ứng yêu cầu.
+If using time-limited bearer download links, users holding links can create an access path differing from an API checking permissions every time. Expiration and revocation requirements must account for this path. Do not claim immediate revocation if the design still lets old links work for an uncompliant duration.
 
-## 7. Đi xuyên suốt luồng xuất để tìm trách nhiệm còn thiếu
+## 7. Walking the Export Flow to Find Missing Responsibilities
 
-### 7.1. Khi nhận yêu cầu
+### 7.1. Upon Receiving a Request
 
-API xuất xác minh chủ thể và quyền xuất; xác lập tenant từ ngữ cảnh đã kiểm chứng; đối chiếu tập tài liệu yêu cầu với phạm vi được phép. Trong ví dụ này, chính sách là **toàn bộ hoặc không công bố**: nếu một tài liệu trong yêu cầu không hợp lệ về quyền, không được âm thầm tạo tệp đầy đủ hoặc công bố phần chứa dữ liệu trái phép.
+The export API verifies principal and export permission; establishes tenant from verified context; cross-checks the requested document set against authorized scope. In this example, the policy is **all-or-nothing publication**: if one document in the request is invalid regarding permissions, do not silently produce a full file or publish a portion containing unauthorized data.
 
-API lưu hồ sơ tác vụ với phạm vi không thể bị client tùy ý mở rộng. Việc tạo hồ sơ và chuyển công việc cho worker cần cơ chế nhất quán: không nhận thành công rồi làm mất tác vụ, cũng không để worker xử lý một hồ sơ chưa được ghi hợp lệ. Thiết kế có thể chọn cơ chế giao dịch và chuyển tiếp bền vững phù hợp; yêu cầu cần nêu kết quả phải bảo đảm.
+The API saves the job record with a scope that clients cannot arbitrarily expand. Creating the record and handing work to the worker requires a consistent mechanism: neither accept successfully and drop the job, nor let the worker process an improperly persisted record. Design may pick suitable transactional and durable forwarding mechanisms; requirements must state the guaranteed outcome.
 
-Nếu request được gửi lại, hợp đồng chống xử lý lặp phải xác định phạm vi khóa, thời hạn và phản ứng khi cùng khóa nhưng khác nội dung. Một lần retry không được tạo thêm tệp ngoài phạm vi hoặc làm mất liên kết kiểm toán.
+If requests are retried, idempotency contracts must define key scope, duration, and response when the same key carries different content. A retry must not generate out-of-scope files or break audit linkage.
 
-### 7.2. Khi worker bắt đầu và đọc dữ liệu
+### 7.2. When Worker Starts and Reads Data
 
-Worker xác minh thông điệp, nạp hồ sơ tác vụ và kiểm tra tác vụ còn được phép chạy. Quyền của danh tính worker cho phép nó dùng hạ tầng; quyền của người khởi tạo giới hạn dữ liệu và hành động nghiệp vụ. Cả hai lớp phải thỏa mãn chính sách tương ứng.
+The worker verifies the message, loads the job record, and checks whether the job remains permitted to run. Worker identity permissions allow infrastructure usage; initiator permissions limit business data and actions. Both layers must satisfy their respective policies.
 
-Worker không được chuyển “xuất các tài liệu D-1 và D-2” thành “xuất toàn bộ tenant”. Các truy vấn, cache và thao tác đọc phải giữ ràng buộc tenant và phạm vi tài liệu. Nếu tài liệu đổi tenant, bị xóa hoặc quyền bị thu hồi, worker xử lý theo chính sách đã công bố.
+The worker must not turn “export documents D-1 and D-2” into “export entire tenant.” Queries, caches, and reads must preserve tenant constraints and document scope. If a document changes tenant, is deleted, or permissions are revoked, the worker handles it per published policy.
 
-Kiểm tra quyền và đọc dữ liệu cũng có khoảng thời gian giữa chúng. Cần xác định giới hạn độ mới, cách xử lý thay đổi đồng thời và thời điểm kiểm tra lại; không chỉ thêm một bước kiểm tra rồi giả định quyền sẽ giữ nguyên cho toàn bộ tác vụ kéo dài.
+Time also elapses between permission check and data read. Define freshness bounds, concurrent change handling, and re-check timing; do not merely add one check and assume permissions hold throughout a long-running job.
 
-### 7.3. Trước khi công bố tệp
+### 7.3. Before Publishing the File
 
-Worker hoặc component công bố được chỉ định phải xác nhận tác vụ hoàn thành, tệp thuộc đúng hồ sơ và các điều kiện quyền còn đáp ứng theo hợp đồng. Nếu không đủ điều kiện, tệp không được chuyển sang trạng thái người dùng tải được.
+The worker or designated publishing component must confirm the job completed, the file matches the right record, and permission conditions still hold per contract. If ineligible, the file must not transition to a user-downloadable state.
 
-Trong chính sách toàn bộ hoặc không công bố của ví dụ, một tác vụ thất bại không để lại kết quả một phần có thể tải. Tệp tạm vẫn là dữ liệu nhạy cảm: phải riêng tư, được giới hạn quyền đọc và xóa theo thời hạn lưu đã xác định. Thất bại nghiệp vụ không tự xóa trách nhiệm bảo vệ dữ liệu đã tạo.
+Under the example's all-or-nothing policy, a failed job leaves no downloadable partial result. Temporary files remain sensitive data: they must stay private, read-restricted, and deleted per defined retention limits. Business failure does not erase responsibility to protect generated data.
 
-### 7.4. Khi tải kết quả
+### 7.4. Upon Downloading Results
 
-API tải kiểm tra chủ thể, tenant, quyền tải và điều kiện đọc tập dữ liệu được chứa trong tệp theo chính sách của sản phẩm. Việc người dùng từng được phép tạo tác vụ không tự chứng minh họ còn quyền tải sau đó.
+The download API verifies principal, tenant, download permission, and read conditions for the dataset inside the file per product policy. Having been allowed to create a job earlier does not prove the user still has permission to download later.
 
-API lấy ánh xạ tác vụ–tệp từ nguồn có thẩm quyền, không dùng đường dẫn tùy ý do người dùng gửi để đọc kho lưu trữ. Khi bị từ chối, phản hồi và log phải tuân theo chính sách không tiết lộ dữ liệu được bảo vệ.
+The API obtains job–file mappings from an authoritative source, never using arbitrary user-supplied paths to read the store. When denied, responses and logs must comply with policies against disclosing protected data.
 
-Thu hồi quyền chỉ kiểm soát những lần truy cập còn nằm trong phạm vi kiểm soát của hệ thống. Dữ liệu đã được người dùng nhận hợp lệ từ trước không thể được thu hồi chỉ bằng cách đóng quyền API; kỳ vọng về sử dụng dữ liệu sau tải cần được xử lý bằng biện pháp thích hợp khác.
+Permission revocation controls only accesses still within the system's reach. Data legitimately received earlier by a user cannot be clawed back merely by closing API permissions; expectations for post-download data usage must be addressed through other appropriate measures.
 
-## 8. Phân công trách nhiệm khi có lỗi và thay đổi trạng thái
+## 8. Assigning Responsibilities During Failures and State Changes
 
-| Tình huống | Component có nghĩa vụ xử lý | Phản ứng cần đặc tả |
+| Situation | Component Obligated to Handle | Reaction to Specify |
 |---|---|---|
-| Thiếu hoặc sai bằng chứng danh tính | Gateway và điểm tiếp nhận theo từng đường truy cập. | Không tạo ngữ cảnh người dùng hợp lệ; không chuyển tiếp như một request đã xác thực. |
-| Dịch vụ chính sách không phản hồi | Component đang yêu cầu quyết định và điểm thực thi. | Không thực hiện hành động nhạy cảm nếu chưa có căn cứ cho phép; phân biệt lỗi phụ thuộc với từ chối quyền. |
-| Thông điệp được gửi lại | Worker phối hợp kho hồ sơ tác vụ. | Xử lý lặp theo hợp đồng, giữ tính nhất quán và không tạo công bố ngoài ý muốn. |
-| Thông điệp hoặc hồ sơ mâu thuẫn tenant | Worker và nguồn quản lý hồ sơ. | Không tiếp tục xử lý bằng cách chọn tùy ý một giá trị; ghi nhận và đưa về trạng thái lỗi an toàn. |
-| Quyền bị thu hồi trong khi tác vụ chờ hoặc chạy | Dịch vụ quyền, worker, component công bố và API tải. | Áp thời hạn hiệu lực và chính sách request/tác vụ đang chạy đã xác định. |
-| Lưu tệp chỉ thành công một phần | Worker, kho tệp và component quản lý trạng thái. | Không công bố trạng thái hoàn tất; bảo vệ và dọn dữ liệu tạm theo chính sách. |
-| Đường chuyển log lỗi | Component phát sự kiện và nền tảng logging. | Áp cơ chế lưu bền vững/đệm, cảnh báo và hành vi giao dịch đã thỏa thuận; không âm thầm bỏ dấu vết bắt buộc. |
-| Thông điệp lỗi được chuyển sang hàng đợi xử lý lỗi | Worker và nền tảng hàng đợi. | Giữ phạm vi dữ liệu tối thiểu, quyền đọc và thời hạn lưu; không để nơi xử lý lỗi thành kho chứa bí mật. |
-| Khôi phục bản sao cũ | Thành phần phục hồi và các dịch vụ sở hữu trạng thái. | Kiểm tra quyền hiện hành, trạng thái công bố, tác vụ và khóa trước khi mở lại truy cập nhạy cảm. |
+| Missing or invalid identity assertions | Gateway and intake point per access path. | Do not build valid user context; do not forward as an authenticated request. |
+| Policy service unresponsive | Component requesting decision and enforcement point. | Do not perform sensitive action without authorization grounds; distinguish dependency error from permission denial. |
+| Message redelivered | Worker coordinating with job record store. | Handle idempotently per contract, preserving consistency and avoiding unintended publication. |
+| Message or record has conflicting tenant | Worker and record-managing source. | Do not proceed by picking one value arbitrarily; log and transition to safe failure state. |
+| Permission revoked while job queued or running | Authorization service, worker, publisher, and download API. | Apply defined validity bounds and in-flight request/job policies. |
+| Partial file storage failure | Worker, file store, and state-managing component. | Do not publish completed status; protect and clean up temp data per policy. |
+| Log delivery path failure | Event-emitting components and logging platform. | Apply agreed durable storage/buffering, alerting, and transaction behavior; do not silently drop mandatory trails. |
+| Failed message moved to dead-letter queue | Worker and queue platform. | Keep minimal data scope, read permissions, and retention limits; prevent error queues from becoming secret stores. |
+| Restoring old backup | Recovery component and state-owning services. | Check current permissions, publication state, jobs, and keys before reopening sensitive access. |
 
-“Đóng an toàn” cần được định nghĩa theo hành động. Đọc dữ liệu chưa xác định được quyền thì không trả dữ liệu; tác vụ đang tạo tệp có thể dừng, giữ trạng thái chờ hoặc thất bại theo hợp đồng. Không nên dùng một khẩu hiệu chung để bỏ trống xử lý retry, dữ liệu tạm và thông báo cho người dùng.
+“Fail closed” must be defined by action. Reading data with undetermined permissions means returning no data; a job creating files may pause, hold pending, or fail per contract. Do not use a generic slogan to leave retries, temporary data, and user notifications unspecified.
 
-## 9. Ví dụ yêu cầu có phân bổ và tiêu chí chấp nhận
+## 9. Example Allocated Requirements and Acceptance Criteria
 
-Các ngưỡng thời gian bên dưới là giả định để minh họa, không phải chuẩn áp dụng cho mọi hệ thống.
+Time thresholds below are illustrative assumptions, not standards applicable to every system.
 
-### REQ-COMP-01 — Ngữ cảnh danh tính có nguồn tin cậy
+### REQ-COMP-01 — Identity Context from Trusted Source
 
-> Mọi đường vào API xuất và API tải phải cung cấp danh tính đã được xác minh hoặc ngữ cảnh từ một nguồn được tin cậy theo thiết kế. Giá trị danh tính và tenant do client tự gửi không được mở rộng quyền. Khi không xác minh được nguồn hoặc các thông tin mâu thuẫn, không thực hiện hành động nhạy cảm.
+> Every entry path into the export API and download API shall supply a verified identity or context from a source trusted by design. Client-supplied identity and tenant values shall not expand permissions. When origin cannot be verified or claims conflict, sensitive actions shall not proceed.
 
-- **Thực thi chính:** điểm tiếp nhận API và cơ chế xác thực được chỉ định cho từng đường.
-- **Phối hợp:** gateway, nhà cung cấp định danh, cấu hình kết nối giữa dịch vụ.
-- **Chấp nhận:** giả header nội bộ, thay tenant hoặc gọi đường truy cập thay thế không tạo được danh tính/quyền ngoài chính sách; chủ thể hợp lệ vẫn thực hiện được hành động được phép.
+- **Primary enforcement:** API intake points and designated authentication mechanisms per path.
+- **Supporting:** gateway, identity provider, inter-service connection configurations.
+- **Acceptance:** spoofing internal headers, altering tenant, or calling alternate access paths cannot establish out-of-policy identity/permissions; valid principals can still perform permitted actions.
 
-### REQ-COMP-02 — Giữ phạm vi quyền qua tác vụ bất đồng bộ
+### REQ-COMP-02 — Preserve Permission Scope Across Asynchronous Jobs
 
-> API xuất phải lưu chủ thể khởi tạo, tenant và tập tài liệu yêu cầu trong hồ sơ tác vụ được bảo vệ. Worker phải đối chiếu hồ sơ, quyền thực thi của workload và quyền nghiệp vụ của người khởi tạo trước các lần đọc được bảo vệ theo hợp đồng. Component công bố phải kiểm tra lại điều kiện theo chính sách trước khi chuyển tệp sang trạng thái tải được. Tác vụ không được tự mở rộng phạm vi qua retry, thay thông điệp hoặc sửa tham chiếu.
+> The export API shall persist initiator, tenant, and requested document set in a protected job record. The worker shall reconcile the record, workload execution permissions, and initiator business permissions prior to protected reads per contract. The publishing component shall re-verify policy conditions before transitioning a file to downloadable state. Jobs shall not self-expand scope via retries, altered messages, or modified references.
 
-- **Thực thi chính:** API xuất, worker và component công bố tại các bước tương ứng.
-- **Phối hợp:** kho hồ sơ, hàng đợi, dịch vụ chính sách và kho dữ liệu.
-- **Chấp nhận:** thay mã tác vụ, gửi lặp, đưa tài liệu sai tenant hoặc thay quyền trong lúc chờ không tạo tệp công bố vượt phạm vi. Hồ sơ, dữ liệu đọc và kết quả phải liên kết đúng.
+- **Primary enforcement:** export API, worker, and publishing component at their respective steps.
+- **Supporting:** record store, queue, policy service, and data store.
+- **Acceptance:** altering job IDs, sending duplicates, injecting wrong-tenant documents, or changing permissions while queued produces no over-scoped published file. Records, read data, and outcomes must link accurately.
 
-### REQ-COMP-03 — Tải tệp và thu hồi quyền
+### REQ-COMP-03 — File Download and Permission Revocation
 
-> Chỉ API tải hoặc đường truy cập đã được đặc tả tương đương mới được trả tệp cho người dùng. Kho tệp không cho truy cập công khai. Khi thao tác thu hồi được xác nhận tại t0, mọi yêu cầu tải mới bắt đầu từ t0 + 60 giây phải bị từ chối nếu quyền cần thiết đã bị thu hồi và không có căn cứ cấp quyền độc lập khác còn hợp lệ.
+> Only the download API or an equivalently specified access path may return files to users. The file store shall disallow public access. When a revocation action is confirmed at t0, every new download request starting from t0 + 60 seconds shall be denied if required permissions were revoked and no other independent valid grant exists.
 
-- **Thực thi chính:** API tải và các điểm kiểm soát của mọi đường tải được cho phép.
-- **Phối hợp:** kho tệp, dịch vụ chính sách, cache và cơ chế liên kết tải nếu có.
-- **Chấp nhận:** kiểm tra cache hit/miss, đường tải trực tiếp, liên kết cũ và người khác dùng mã tác vụ. Quy tắc với lượt tải đã bắt đầu trước mốc hiệu lực phải được ghi riêng.
+- **Primary enforcement:** download API and control points of all permitted download paths.
+- **Supporting:** file store, policy service, caches, and download-link mechanisms if any.
+- **Acceptance:** test cache hit/miss, direct download paths, old links, and another user using the job ID. Rules for downloads already started before the effective cutoff must be documented separately.
 
-Giới hạn 60 giây là khoảng trễ tối đa được chấp nhận trong ví dụ. Thiết kế dùng cache, token hoặc liên kết tải phải chứng minh đáp ứng giới hạn đó; không nên gọi đây là thu hồi tức thời.
+The 60-second limit is the maximum tolerated delay in the example. Designs using caches, tokens, or download links must prove they meet that bound; this should not be called immediate revocation.
 
-### REQ-COMP-04 — Dấu vết xuyên suốt nhưng không rò rỉ dữ liệu
+### REQ-COMP-04 — End-to-End Trail Without Data Leakage
 
-> Các sự kiện tạo, chạy, công bố, tải, từ chối và hủy tác vụ phải liên kết được với chủ thể khởi tạo khi có, danh tính thực thi, tenant, mã tác vụ, hành động và kết quả. Trong điều kiện tải đã thống nhất, sự kiện phải truy xuất được tại nơi điều tra trong tối đa 60 giây tính từ thời điểm component ghi nhận sự kiện. Không ghi token, khóa bí mật hoặc nội dung tài liệu vào log này.
+> Job creation, execution, publication, download, denial, and cancellation events shall link to initiating principal when applicable, executing identity, tenant, job ID, action, and outcome. Under agreed load conditions, events shall be retrievable at the investigation location within at most 60 seconds from when the component records the event. Do not log tokens, secret keys, or document contents in these logs.
 
-- **Thực thi chính:** từng component phát đúng sự kiện của mình; nền tảng logging đáp ứng tiếp nhận, bảo vệ và truy vấn theo hợp đồng.
-- **Phối hợp:** cơ chế tương quan và đồng bộ thời gian phù hợp.
-- **Chấp nhận:** truy được một luồng hoàn chỉnh, phân biệt người khởi tạo với workload, đo độ trễ và kiểm tra trường bị cấm. Lỗi chuyển log được thử theo chính sách lưu bền vững và cảnh báo đã định.
+- **Primary enforcement:** each component emits its own events; logging platform meets ingestion, protection, and query contracts.
+- **Supporting:** appropriate correlation mechanisms and time synchronization.
+- **Acceptance:** trace a complete flow, distinguish initiator from workload, measure latency, and check prohibited fields. Log delivery failures follow defined durable persistence and alerting policies.
 
-### REQ-COMP-05 — Phục hồi không mở lại quyền hoặc tệp ngoài chính sách
+### REQ-COMP-05 — Recovery Does Not Reopen Out-of-Policy Permissions or Files
 
-> Quy trình phục hồi phải xác định nhất quán trạng thái tác vụ, tệp kết quả, quyền hiện hành và khóa cần sử dụng trước khi mở lại chức năng xuất/tải. Không công bố tệp chỉ dựa trên bản ghi hoàn tất cũ khi ánh xạ hoặc điều kiện truy cập chưa được xác minh. Phạm vi sự cố, RTO và RPO phải được chốt riêng theo loại dữ liệu và nhu cầu nghiệp vụ.
+> Recovery procedures shall consistently establish job state, result files, current permissions, and usable keys before reopening export/download features. Do not publish files based solely on old completion records when mappings or access conditions remain unverified. Incident scope, RTO, and RPO shall be finalized separately per data type and business need.
 
-- **Thực thi chính:** quy trình phục hồi và các dịch vụ sở hữu trạng thái cần đối chiếu.
-- **Phối hợp:** kho dữ liệu, kho tệp, hệ thống quyền, quản lý khóa và vận hành.
-- **Chấp nhận:** diễn tập phục hồi với trường hợp quyền đã thu hồi, tác vụ đang chạy và tệp chưa công bố; kiểm tra dữ liệu, truy cập và thời gian theo mục tiêu đã chốt.
+- **Primary enforcement:** recovery procedure and services owning state requiring reconciliation.
+- **Supporting:** data store, file store, authorization system, key management, and operations.
+- **Acceptance:** run recovery drills covering revoked permissions, running jobs, and unpublished files; check data, access, and elapsed times against finalized targets.
 
-**RTO** là mục tiêu thời gian phục hồi; **RPO** là mục tiêu về khoảng mất dữ liệu tối đa tính theo thời gian. Nếu chưa định nghĩa mốc đo và phạm vi sự cố, hai thuật ngữ này chưa đủ để nghiệm thu khả năng phục hồi.
+**RTO** is recovery time objective; **RPO** is maximum acceptable data loss measured in time. Without defined measurement milestones and incident scope, these two terms are insufficient to accept recoverability.
 
-## 10. Liên kết trách nhiệm kỹ thuật với trách nhiệm của nhóm
+## 10. Linking Technical Responsibilities to Team Responsibilities
 
-Sau khi phân bổ cho component, dự án cần chỉ định ai duy trì các nghĩa vụ đó. Có thể dùng bảng trách nhiệm đơn giản hoặc RACI nếu phù hợp, nhưng phải phân biệt trách nhiệm hành vi của phần mềm với trách nhiệm của con người.
+After allocating to components, the project must designate who maintains those obligations. A simple responsibility table or RACI can be used if appropriate, while distinguishing software behavioral responsibilities from human responsibilities.
 
-| Phạm vi | Vai trò chịu trách nhiệm chính trong ví dụ | Phần phối hợp |
+| Scope | Primary Accountable Role in Example | Coordinating Parties |
 |---|---|---|
-| Ngữ nghĩa quyền đọc/xuất và cách ly tenant | Nhóm sở hữu nghiệp vụ tài liệu. | Nhóm định danh/chính sách, kiểm thử và kiến trúc. |
-| Hợp đồng API–tác vụ–worker–tệp | Nhóm sở hữu luồng xuất. | Nhóm nền tảng hàng đợi, dữ liệu và lưu trữ. |
-| Cấu hình danh tính, bí mật và truy cập dịch vụ | Nhóm sở hữu nền tảng tương ứng. | Nhóm ứng dụng xác định phạm vi quyền thật sự cần. |
-| Phát sự kiện và truy vết toàn luồng | Nhóm ứng dụng cho nội dung sự kiện; nhóm logging cho đường thu thập và bảo vệ. | Vai trò được giao xác nhận yêu cầu xuyên suốt có đủ bằng chứng. |
-| Phục hồi và mở lại dịch vụ | Vai trò điều phối phục hồi được chỉ định. | Chủ dữ liệu, hệ thống quyền, khóa, ứng dụng và vận hành. |
+| Read/export permission semantics and tenant isolation | Team owning document business domain. | Identity/policy team, testing, and architecture. |
+| API–job–worker–file contract | Team owning export flow. | Queue, data, and storage platform teams. |
+| Identity, secrets, and service access configuration | Teams owning corresponding platforms. | Application team defining truly needed permission scope. |
+| Event emission and full-flow traceability | Application team for event content; logging team for collection and protection paths. | Assigned role confirming cross-cutting requirements have sufficient evidence. |
+| Recovery and service reopening | Designated recovery coordinator role. | Data owners, authorization system, keys, application, and operations. |
 
-Bảng phải được cụ thể hóa thành đầu mối thực tế của dự án. “Cùng chịu trách nhiệm” mà không có người xử lý khoảng trống, chấp nhận thay đổi hoặc theo dõi bằng chứng sẽ dễ dẫn đến bỏ sót.
+The table must be made concrete with actual project focal points. “Shared responsibility” without someone resolving gaps, approving changes, or tracking evidence easily leads to oversights.
 
-Nếu một component do bên ngoài cung cấp, vẫn cần xác định tổ chức sử dụng phải cấu hình và kiểm tra gì. Ví dụ, kho lưu trữ có chức năng riêng tư không bảo đảm tệp luôn riêng tư nếu cấu hình triển khai cho phép công khai. Hợp đồng dịch vụ có thể là một nguồn bằng chứng, nhưng không thay thế kiểm chứng phần cấu hình và tích hợp thuộc trách nhiệm của dự án.
+If a component is externally provided, clarify what the consuming organization must configure and verify. For example, a storage repository with a private-access feature does not guarantee files stay private if deployment config enables public access. Service contracts can be one evidence source, yet do not replace verifying configuration and integration owned by the project.
 
-## 11. Kiểm chứng việc phân bổ trách nhiệm
+## 11. Verifying Responsibility Allocation
 
-### 11.1. Kiểm thử component và kiểm thử tích hợp bổ sung cho nhau
+### 11.1. Component Tests and Integration Tests Complement One Another
 
-Kiểm thử component tập trung vào hợp đồng cục bộ: API không tin tenant tự khai, worker từ chối hồ sơ sai, kho tệp chỉ nhận danh tính được phép hoặc chính sách đánh giá đúng một tổ hợp quyền.
+Component tests focus on local contracts: API distrusts self-asserted tenant, worker rejects invalid records, file store accepts only permitted identities, or policy evaluates a permission combination accurately.
 
-Kiểm thử tích hợp theo dõi bất biến xuyên suốt: người dùng hợp lệ tạo tác vụ, worker xử lý đúng phạm vi, tệp công bố đúng, quyền thay đổi và đường tải phản ứng đúng. Một tập kiểm thử cục bộ đều đạt vẫn có thể bỏ sót lỗi ánh xạ giữa hồ sơ tác vụ và tệp kết quả.
+Integration tests trace end-to-end invariants: valid user creates job, worker processes exact scope, file publishes properly, permissions change, and download path reacts properly. Passing all local tests can still miss mapping bugs between job records and result files.
 
-### 11.2. Kịch bản chấp nhận minh họa
+### 11.2. Illustrative Acceptance Scenario
 
 ```text
-Cho trước:
-  U thuộc tenant T-A và được xuất tài liệu D-1.
-  U không có quyền đối với tài liệu D-2 thuộc tenant T-B.
-  Worker dùng danh tính máy có khả năng đọc dữ liệu để làm nhiệm vụ.
+Given:
+  U belongs to tenant T-A and is permitted to export document D-1.
+  U lacks permission for document D-2 belonging to tenant T-B.
+  Worker uses a machine identity capable of reading data to perform tasks.
 
-Khi:
-  U yêu cầu xuất D-1.
-  Một thông điệp hoặc tham chiếu bị thay để đưa D-2 vào tác vụ.
+When:
+  U requests exporting D-1.
+  A message or reference is altered to inject D-2 into the job.
 
-Thì:
-  Worker phát hiện hồ sơ/phạm vi không đáp ứng hợp đồng.
-  D-2 không được đưa vào tệp công bố của tác vụ.
-  Không có tệp một phần chứa dữ liệu trái phép để người dùng tải.
-  Dấu vết liên kết được U, danh tính worker, tác vụ và kết quả xử lý.
+Then:
+  Worker detects record/scope violates contract.
+  D-2 is not included in any published file for the job.
+  No partial file containing unauthorized data exists for users to download.
+  Trail links U, worker identity, job, and processing outcome.
 ```
 
-Cần có ca thành công tương ứng để chứng minh luồng hợp lệ hoạt động. Các ca khác nên bao gồm đổi quyền khi chờ, cache quyền cũ, thông điệp lặp, gọi API không qua đường dự kiến, tệp tạm, lỗi chính sách, lỗi log và phục hồi bản sao cũ.
+A corresponding success case is needed to prove legitimate flows work. Other cases should cover permission changes while queued, stale permission caches, duplicate messages, bypassing expected API paths, temporary files, policy errors, log errors, and restoring old backups.
 
-### 11.3. Ghi bằng chứng và giới hạn
+### 11.3. Recording Evidence and Limits
 
-Ma trận truy vết nên nối rủi ro, mã yêu cầu, component thực thi, chủ sở hữu và bằng chứng. Ví dụ rủi ro truy cập chéo tenant nối với REQ-COMP-02, các bước của worker và kết quả kiểm thử thao túng tác vụ.
+A traceability matrix should connect risks, requirement IDs, enforcing components, owners, and evidence. For instance, cross-tenant access risk links to REQ-COMP-02, worker steps, and job-tampering test results.
 
-Bằng chứng phải ghi phiên bản phần mềm, cấu hình, chính sách, dữ liệu và điều kiện lỗi được thử. “Đã gọi hàm kiểm tra quyền” hoặc “đã bật mã hóa” chưa đủ chứng minh kết quả bảo vệ. Kết quả của tập kiểm thử hữu hạn cũng không chứng minh mọi đường lạm dụng có thể có đều đã bị loại bỏ.
+Evidence must record software version, configuration, policies, data, and tested failure conditions. “Called permission-check function” or “enabled encryption” is insufficient to prove protection outcomes. Passing a finite test suite also does not prove all possible abuse paths have been eliminated.
 
-Khi thay đổi component hoặc giao diện, cần đánh giá lại các nghĩa vụ bị ảnh hưởng. Ví dụ thay API tải bằng liên kết có thời hạn làm thay đổi nơi thực thi quyền và khả năng thu hồi; thay worker không được làm mất liên kết người khởi tạo; tách kho dữ liệu có thể đổi ranh giới tin cậy và nguồn thuộc tính quyền.
+When changing components or interfaces, re-evaluate affected obligations. For example, replacing a download API with time-limited links shifts enforcement points and revocation capabilities; replacing a worker must not break initiator linkage; splitting a data store can shift trust boundaries and permission attribute sources.
 
-## 12. Các lỗi phân công thường gặp
+## 12. Common Allocation Errors
 
-| Lỗi | Khoảng trống tạo ra | Hướng sửa |
+| Error | Gap Created | Fix Direction |
 |---|---|---|
-| “Gateway đã bảo mật mọi request.” | Thiếu kiểm tra quyền trên tài nguyên và đường vào khác. | Xác định hợp đồng danh tính và điểm thực thi quyền tại hành động nghiệp vụ. |
-| “Có dịch vụ chính sách nên các service không cần quan tâm quyền.” | Kết quả được đánh giá nhưng không áp đúng trước khi trả dữ liệu. | Chỉ rõ điểm quyết định, điểm thực thi và phạm vi quyết định. |
-| “Worker là nội bộ nên được tin hoàn toàn.” | Quyền máy rộng lấn át giới hạn của người khởi tạo. | Kiểm tra hồ sơ, ủy nhiệm và phạm vi nghiệp vụ ở luồng bất đồng bộ. |
-| “Kho tệp riêng tư là đủ.” | API hoặc liên kết tải có thể đưa tệp cho sai người. | Phân công riêng việc bảo vệ kho và cho phép tải. |
-| “Logging do đội logging chịu trách nhiệm.” | Component không phát đủ sự kiện hoặc phát dữ liệu nhạy cảm. | Tách trách nhiệm tạo sự kiện với tiếp nhận, bảo vệ và truy vấn. |
-| “Backup thuộc hạ tầng nên ứng dụng không cần tham gia.” | Khôi phục dữ liệu nhưng sai quyền, tác vụ hoặc trạng thái công bố. | Đặt tiêu chí phục hồi cùng chủ dữ liệu và dịch vụ sở hữu trạng thái. |
-| “Tất cả component cùng chịu trách nhiệm.” | Không xác định nơi chặn, chủ sở hữu hoặc bằng chứng. | Ghi nghĩa vụ cụ thể tại từng bước và người theo dõi yêu cầu xuyên suốt. |
+| “The gateway already secures all requests.” | Missing resource permission checks and alternate entry paths. | Define identity contracts and enforcement points at business actions. |
+| “We have a policy service so services don't need to care about permissions.” | Decisions evaluated yet not applied properly before returning data. | Pinpoint decision points, enforcement points, and decision scope. |
+| “Workers are internal so they are fully trusted.” | Broad machine privileges override initiator limits. | Check records, delegation, and business scope in asynchronous flows. |
+| “A private file store is enough.” | Download API or links can serve files to wrong people. | Allocate repository protection and download authorization separately. |
+| “Logging is the logging team's responsibility.” | Components emit insufficient events or emit sensitive data. | Separate event generation from ingestion, protection, and querying. |
+| “Backups belong to infrastructure so app stays out.” | Data restores with wrong permissions, jobs, or publication states. | Set recovery criteria together with data owners and state-owning services. |
+| “All components share responsibility.” | Unclear where blocking occurs, who owns it, or where evidence lives. | Record concrete obligations per step and end-to-end requirement trackers. |
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-Hệ thống bổ sung chức năng nhập tài liệu từ một đối tác. Đối tác gửi thông báo có mã lô; API tiếp nhận tạo tác vụ; worker tải tệp, kiểm tra, lưu tài liệu và cập nhật chỉ mục tìm kiếm. Có thể gửi lại cùng thông báo và có thể xảy ra lỗi giữa chừng.
+The system adds document ingestion from a partner. The partner sends a notification with a batch ID; the intake API creates a job; a worker fetches the file, validates, saves documents, and updates the search index. Duplicate notifications may arrive and mid-process failures can occur.
 
-Hãy thực hiện các bước sau:
+Perform the following steps:
 
-1. Vẽ các component và luồng dữ liệu, đánh dấu nơi đi qua ranh giới tin cậy.
-2. Xác định ai xác thực đối tác, ai quyết định tenant và ai xác minh nguồn tệp được phép tải.
-3. Phân công trách nhiệm kiểm tra nội dung đầu vào, chống xử lý lặp, lưu tài liệu, công bố kết quả và cập nhật chỉ mục.
-4. Viết hợp đồng cho thông báo và hồ sơ tác vụ, nêu nguồn có thẩm quyền và cách xử lý khi các thông tin mâu thuẫn.
-5. Đặt yêu cầu cho quyền bị thu hồi khi tác vụ đang chờ, lỗi tải tệp, lỗi log và phục hồi sau khi đã xử lý một phần.
-6. Tạo ma trận nối ít nhất ba rủi ro với yêu cầu, component thực thi, chủ sở hữu và bằng chứng kiểm chứng. Thêm một ca hợp lệ và một ca bị từ chối cho mỗi yêu cầu phù hợp.
+1. Draw components and data flows, marking where trust boundaries are crossed.
+2. Determine who authenticates the partner, who decides the tenant, and who verifies allowed file download sources.
+3. Allocate responsibilities for validating input content, preventing duplicate processing, saving documents, publishing results, and updating the search index.
+4. Write contracts for notifications and job records, stating authoritative sources and handling when claims conflict.
+5. State requirements for permissions revoked while a job is queued, file-fetch failures, log failures, and recovery after partial processing.
+6. Build a matrix linking at least three risks to requirements, enforcing components, owners, and verification evidence. Add one valid case and one denied case for each applicable requirement.
 
-Một kết quả đầy đủ sẽ giải thích được từng component phải tin gì, kiểm tra gì, bảo vệ gì và phản ứng thế nào khi không đáp ứng điều kiện. Chính sự rõ ràng ở các điểm nối giúp yêu cầu bảo mật trở thành trách nhiệm có thể triển khai, kiểm thử và duy trì trong vòng đời phát triển.
+A complete result explains what each component must trust, verify, protect, and how it reacts when conditions are unmet. Clarity at those junctions turns security requirements into responsibilities that can be implemented, tested, and maintained across the development lifecycle.

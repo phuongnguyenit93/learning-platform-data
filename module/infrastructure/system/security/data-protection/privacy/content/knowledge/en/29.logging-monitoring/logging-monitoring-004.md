@@ -1,92 +1,92 @@
-# Audit log cho truy cập dữ liệu
+# Audit logging for data access
 
-## 1. Mục tiêu và vai trò trong bảo vệ quyền riêng tư
+## 1. Objectives and role in privacy protection
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích audit log là gì, khác gì với log vận hành và vì sao phải ghi nhận cả **đọc, tìm kiếm, xuất, chia sẻ và giải mã** dữ liệu cá nhân.
-- Thiết kế bộ sự kiện audit có đủ ngữ cảnh **ai làm gì, với dữ liệu nào, khi nào, cho mục đích gì, theo quyền nào, kết quả ra sao** nhưng không ghi lộ nội dung nhạy cảm.
-- Triển khai đường đi của sự kiện audit đáng tin cậy, bảo vệ nhật ký trước truy cập trái phép, chỉnh sửa và xóa dấu vết.
-- Xây dựng cảnh báo, điều tra sự cố, kiểm tra tính bao phủ và quy trình lưu giữ/xóa nhật ký phù hợp Privacy by Design.
-- Nhận diện giới hạn của audit log và biết cách kết hợp với phân quyền, quản trị chia sẻ, minh bạch và quyền của chủ thể dữ liệu.
+- Explain what an audit log is, how it differs from operational logs, and why **reading, searching, exporting, sharing, and decrypting** personal data must all be recorded.
+- Design audit event schemas with sufficient context—**who did what, to which data, when, for what purpose, under what authorization, and with what outcome**—without leaking sensitive contents.
+- Implement reliable audit event pipelines, protecting logs against unauthorized access, modification, and erasure.
+- Build alerts, incident investigations, coverage checks, and log retention/deletion procedures aligned with Privacy by Design.
+- Recognize the limitations of audit logs and combine them with access control, sharing governance, transparency, and data subject rights.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, quyền riêng tư cần được bảo vệ xuyên suốt vòng đời dữ liệu cá nhân: từ xác định mục đích và giảm thu thập, đến xử lý, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư. Audit log cho truy cập dữ liệu là một lớp **trách nhiệm giải trình**: nó cung cấp bằng chứng về các hoạt động đã diễn ra, hỗ trợ phát hiện lạm dụng và xác minh một yêu cầu quyền riêng tư đã được xử lý đến đâu.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, privacy must be protected across the entire personal data lifecycle: from purpose specification and collection minimization to processing, sharing, retention, deletion, and privacy impact assessment. Audit logging for data access is a layer of **accountability**: it provides evidence of activities that occurred, supports abuse detection, and verifies how far a privacy request has been processed.
 
-Ví dụ, một hệ thống chăm sóc khách hàng chỉ cho phép nhân viên xem số điện thoại đầy đủ khi xử lý yêu cầu gọi lại. Nếu có khiếu nại rằng hồ sơ khách hàng bị xem trái phép, doanh nghiệp cần xác định tài khoản nào đã mở hồ sơ, thời điểm, quyền và mục đích được hệ thống ghi nhận, có xuất dữ liệu hay không, cũng như giới hạn đáng tin cậy của bằng chứng.
+For example, a customer support system permits staff to view full phone numbers only when handling a callback request. If a complaint alleges unauthorized viewing of a customer profile, the organization must determine which account opened the profile, the timestamp, permissions, and purpose recorded by the system, whether data was exported, and the reliability boundaries of that evidence.
 
-**Nguyên tắc cốt lõi:** hệ thống chỉ nên xử lý dữ liệu thật sự cần thiết, chỉ cấp quyền truy cập tương ứng và chỉ ghi vào audit log **metadata tối thiểu để chứng minh, giám sát và điều tra**. Audit log không phải lý do để thu thập thêm dữ liệu cá nhân không cần thiết.
+**Core principle:** the system should process only strictly necessary data, grant only corresponding access rights, and write to the audit log **only the minimal metadata needed to prove, monitor, and investigate**. Audit logging is not an excuse to collect extra unnecessary personal data.
 
-## 2. Hiểu đúng audit log cho truy cập dữ liệu
+## 2. Understanding data access audit logs
 
-**Audit log** là tập bản ghi sự kiện có cấu trúc, thể hiện các hành động quan trọng liên quan đến dữ liệu hoặc thay đổi quyền truy cập, nhằm phục vụ kiểm toán, điều tra, trách nhiệm giải trình và giám sát bảo mật.
+An **audit log** is a structured collection of event records representing significant actions related to data or access permission changes, aimed at auditing, investigation, accountability, and security monitoring.
 
-Một sự kiện audit hữu ích phải hỗ trợ trả lời:
+A useful audit event must help answer:
 
-| Câu hỏi | Bằng chứng cần ghi nhận | Ví dụ |
+| Question | Evidence to record | Example |
 | --- | --- | --- |
-| **Ai?** | Danh tính xác thực của người dùng, dịch vụ hoặc tác nhân thay mặt. | Nhân viên hỗ trợ A, dịch vụ xuất báo cáo B. |
-| **Làm gì?** | Hành động có ý nghĩa nghiệp vụ, không chỉ HTTP method. | Xem hồ sơ, xuất danh sách, cấp quyền chia sẻ. |
-| **Với dữ liệu nào?** | Loại tài nguyên, mã tham chiếu, tenant, phạm vi bản ghi. | Hồ sơ khách hàng thuộc doanh nghiệp X. |
-| **Khi nào?** | Thời điểm UTC và thứ tự/định danh sự kiện. | Lúc 08:31:22 UTC. |
-| **Vì sao?** | Mục đích xử lý, mã yêu cầu hoặc tác vụ nghiệp vụ đã được hệ thống xác minh ở mức khả thi. | Xử lý phiếu hỗ trợ được phân công. |
-| **Theo quyền nào?** | Quyết định và chính sách phân quyền áp dụng. | Vai trò support, chính sách phiên bản 7. |
-| **Kết quả?** | Cho phép/từ chối, thành công/thất bại và phạm vi kết quả. | Cho phép xem 1 hồ sơ; chặn xuất 500 bản ghi. |
-| **Nguồn gốc?** | Request ID, session ID, hệ thống phát sinh, đường truy cập. | Ứng dụng web qua API hồ sơ. |
+| **Who?** | Authenticated identity of the user, service, or acting agent. | Support agent A, report export service B. |
+| **What action?** | Business-meaningful action, not just an HTTP method. | View profile, export list, grant sharing access. |
+| **Which data?** | Resource type, reference ID, tenant, record scope. | Customer profile belonging to enterprise X. |
+| **When?** | UTC timestamp and event ordering/identifier. | At 08:31:22 UTC. |
+| **Why?** | Processing purpose, request ID, or business task verified by the system where feasible. | Handling an assigned support ticket. |
+| **Under what authority?** | Applied authorization decision and policy. | Support role, policy version 7. |
+| **Outcome?** | Allowed/denied, success/failure, and result scope. | Allowed viewing 1 profile; denied exporting 500 records. |
+| **Origin?** | Request ID, session ID, originating system, access path. | Web app via profile API. |
 
-### 2.1. Phân biệt với những loại log khác
+### 2.1. Distinguishing from other log types
 
-| Loại log | Mục tiêu chính | Ví dụ |
+| Log type | Primary goal | Example |
 | --- | --- | --- |
-| **Audit log dữ liệu** | Truy vết truy cập và thay đổi với dữ liệu và quyền. | Người dùng X đọc hồ sơ Y, kết quả ALLOWED. |
-| **Application log** | Chẩn đoán hành vi và lỗi ứng dụng. | Lỗi timeout khi gọi dịch vụ hồ sơ. |
-| **Access log HTTP** | Ghi các request ở web server/API gateway. | GET /customers/123 trả HTTP 200. |
-| **Database audit log** | Ghi thao tác tại hệ quản trị cơ sở dữ liệu. | Tài khoản dịch vụ chạy SELECT trên bảng customer. |
-| **Security log** | Phát hiện và điều tra hành vi an ninh. | Đăng nhập thất bại, thay đổi quyền quản trị. |
+| **Data audit log** | Trace access and changes to data and permissions. | User X read profile Y, result ALLOWED. |
+| **Application log** | Diagnose application behavior and errors. | Timeout error calling profile service. |
+| **HTTP access log** | Record requests at web server/API gateway. | GET /customers/123 returned HTTP 200. |
+| **Database audit log** | Record operations at the DBMS layer. | Service account ran SELECT on customer table. |
+| **Security log** | Detect and investigate security events. | Failed login, admin privilege change. |
 
-Các log bổ trợ nhau nhưng không hoàn toàn thay thế nhau. Một request HTTP 200 không chứng minh người dùng đã đọc đúng hồ sơ nào nếu truy vấn trả nhiều bản ghi. Ngược lại, audit log do ứng dụng tạo có thể bỏ sót truy cập trực tiếp database, truy cập qua công cụ quản trị hoặc truy cập bản sao dữ liệu. Cần đánh giá phạm vi bao phủ của từng lớp.
+Logs complement one another but do not fully substitute for one another. An HTTP 200 request does not prove which exact profiles the user read if the query returned multiple records. Conversely, application-generated audit logs may miss direct database access, admin tool access, or access to data replicas. Coverage of every layer must be assessed.
 
-**Không nhầm sự kiện đăng nhập với sự kiện truy cập dữ liệu.** Người dùng đăng nhập hợp lệ vẫn có thể đọc trái phép hồ sơ không thuộc nhiệm vụ. Audit log phải ghi hành động trên dữ liệu, kể cả khi hành động bị từ chối.
+**Do not confuse login events with data access events.** A legitimately logged-in user can still read profiles unauthorized for their duties. Audit logs must record actions on data, including when the action is denied.
 
-### 2.2. Những gì audit log có thể và không thể chứng minh
+### 2.2. What audit logs can and cannot prove
 
-Audit log có thể cho biết hệ thống **đã ghi nhận một quyết định hay hành động**. Nó không tự chứng minh rằng con người đã đọc/hiểu nội dung trả về, rằng dữ liệu chưa từng bị sao chép ở nơi khác, hoặc rằng tất cả đường truy cập đều đã được instrument.
+Audit logs can show that the system **recorded a decision or action**. They do not automatically prove that a human read or understood the returned content, that data was never copied elsewhere, or that every access path was instrumented.
 
-Ví dụ: ghi “API trả 200” không đủ kết luận “đúng 12 bản ghi đã tới người dùng” nếu có cache, streaming lỗi một phần hoặc kết quả bị cắt. Khi cần độ chính xác, nên ghi kết quả ở điểm hoàn tất hoạt động và phân biệt trạng thái: **REQUESTED**, **AUTHORIZED/DENIED**, **COMPLETED**, **FAILED**, **PARTIAL**.
+For example, logging "API returned 200" is insufficient to conclude "all 12 records reached the user" if caching, partial streaming failures, or truncated responses occurred. When accuracy is needed, record outcomes at operation completion and distinguish states: **REQUESTED**, **AUTHORIZED/DENIED**, **COMPLETED**, **FAILED**, **PARTIAL**.
 
-Bằng chứng phải được đối chiếu với chính sách phân quyền, log hệ thống nguồn và điều kiện vận hành. Một nhật ký thiếu sự kiện có thể là do không có truy cập, nhưng cũng có thể do lỗi thu thập, sampling hoặc đường truy cập không được ghi log.
+Evidence must be corroborated with authorization policies, source system logs, and operational conditions. A log missing events could mean zero access occurred, or it could indicate collection failure, sampling, or an uninstrumented access path.
 
-## 3. Xác định sự kiện bắt buộc ghi nhận
+## 3. Identifying mandatory events to record
 
-Hãy xác định sự kiện theo **rủi ro của hành động đối với dữ liệu**, không chỉ dựa trên màn hình giao diện.
+Determine events based on the **risk of the action to the data**, not merely UI screens.
 
-| Nhóm | Hành động tiêu biểu | Metadata nên ghi |
+| Category | Typical actions | Metadata to log |
 | --- | --- | --- |
-| **Đọc/xem** | Mở hồ sơ, xem trường nhạy cảm, xem tệp đính kèm, tra cứu bản ghi. | Actor, phạm vi tài nguyên, mục đích/ticket hợp lệ, kết quả, số lượng. |
-| **Tìm kiếm/liệt kê** | Tra danh sách khách hàng, lọc theo thuộc tính, xem kết quả tìm kiếm. | Loại truy vấn đã chuẩn hóa, loại dữ liệu, số lượng kết quả; không ghi giá trị tìm kiếm nhạy cảm. |
-| **Xuất/tải** | Tải CSV, Excel, PDF, sao chép hoặc trích xuất dữ liệu hàng loạt. | Số bản ghi/trường, job ID, kênh nhận, thời điểm xuất hoàn tất. |
-| **Thay đổi dữ liệu** | Tạo, sửa, xóa, khôi phục, thay đổi thông tin nhạy cảm. | Thao tác, tài nguyên, trường thay đổi dưới dạng tên trường; không log giá trị trước/sau tùy tiện. |
-| **Chia sẻ/cấp quyền** | Cấp, sửa, thu hồi quyền; tạo liên kết chia sẻ; chuyển dữ liệu cho đối tác. | Chủ thể cấp quyền, nhóm nhận/đối tác, phạm vi, thời hạn, kết quả. |
-| **Thao tác bảo mật** | Giải mã, sử dụng khóa, truy cập kho sao lưu, nâng quyền khẩn cấp. | Danh tính, key reference an toàn, lý do, kết quả, đối tượng áp dụng. |
-| **Quản trị audit** | Thay cấu hình, chính sách lưu giữ, truy cập/xuất audit log, thử xóa audit log. | Người thực hiện, thay đổi chính sách, phê duyệt, kết quả. |
-| **Quyền riêng tư** | Yêu cầu truy cập, chỉnh sửa, rút đồng ý nếu áp dụng, xóa, giới hạn xử lý. | Mã yêu cầu, hành động xử lý, hệ thống đích, trạng thái; không sao chép nội dung hồ sơ vào log. |
+| **Read/view** | Open profile, view sensitive fields, view attachments, look up record. | Actor, resource scope, valid purpose/ticket, outcome, count. |
+| **Search/list** | Search customer list, filter by attributes, view search results. | Normalized query type, data category, result count; do not log sensitive search values. |
+| **Export/download** | Download CSV, Excel, PDF, copy or bulk-extract data. | Record/field count, job ID, delivery channel, export completion time. |
+| **Data modification** | Create, edit, delete, restore, change sensitive details. | Operation, resource, changed fields as field names; do not arbitrarily log before/after values. |
+| **Sharing/granting access** | Grant, edit, revoke permissions; create share links; transfer data to partners. | Granting principal, recipient group/partner, scope, duration, outcome. |
+| **Security operations** | Decrypt, use keys, access backup stores, break-glass elevation. | Identity, safe key reference, reason, outcome, target object. |
+| **Audit administration** | Change config, retention policies, access/export audit logs, attempt to delete audit logs. | Actor, policy change, approval, outcome. |
+| **Privacy rights** | Requests for access, correction, consent withdrawal if applicable, deletion, processing restriction. | Request ID, processing action, target system, status; never copy profile contents into logs. |
 
-Cần ghi cả **thành công và từ chối** tại các điểm nhạy cảm. Một quyết định từ chối có thể cho thấy hành vi dò quét tài nguyên; một quyết định cho phép có thể giúp điều tra tài khoản bị chiếm quyền. Tuy nhiên, ghi log không đồng nghĩa gửi cảnh báo cho mọi truy cập hợp lệ: tiêu chí cảnh báo phải dựa trên rủi ro và ngữ cảnh.
+Record both **successes and denials** at sensitive points. A denial decision may indicate resource scanning; an allow decision helps investigate compromised accounts. However, logging does not mean alerting on every valid access: alert criteria must be based on risk and context.
 
-### 3.1. Lập ma trận bao phủ truy cập
+### 3.1. Mapping an access coverage matrix
 
-Audit log chỉ đáng tin cậy khi nhóm phát triển biết rõ các đường truy cập:
+Audit logs are trustworthy only when developers know all access paths:
 
-- Ứng dụng web/mobile → API → dịch vụ nghiệp vụ → database.
-- Công việc tự động/batch → kho dữ liệu → báo cáo hoặc file xuất.
-- Admin console, truy vấn database trực tiếp, công cụ hỗ trợ khách hàng.
-- Kho lưu trữ đối tượng, backup/replica, cache, công cụ BI, tích hợp đối tác.
-- Các luồng thay mặt người dùng (delegation/impersonation), truy cập khẩn cấp, tác vụ hệ thống.
+- Web/mobile app → API → business service → database.
+- Automated/batch jobs → data warehouse → reports or export files.
+- Admin consoles, direct database queries, customer support tools.
+- Object storage, backups/replicas, caches, BI tools, partner integrations.
+- Delegation/impersonation flows, emergency access, system tasks.
 
-Mỗi đường phải xác định **điểm ghi log**, **nguồn danh tính đáng tin**, **chính sách cấp quyền**, **kho lưu trữ audit** và **cách phát hiện khi nguồn log ngừng gửi**. Với truy vấn trả nhiều đối tượng, cần chọn mức ghi phù hợp giữa từng bản ghi và hành động tổng hợp; các thao tác rủi ro cao như xuất dữ liệu nhạy cảm cần đủ metadata để xác định phạm vi.
+Each path must define its **logging point**, **trusted identity source**, **authorization policy**, **audit storage**, and **how to detect when a log source stops emitting**. For queries returning multiple objects, balance logging individual items versus an aggregate action; high-risk operations like exporting sensitive data require enough metadata to determine scope.
 
-## 4. Thiết kế cấu trúc sự kiện audit
+## 4. Designing audit event structure
 
-Ưu tiên định dạng sự kiện **có schema**, nhất quán và có phiên bản. Tránh chuỗi tự do kiểu “user did something”. Mẫu sau dùng định danh tham chiếu giả lập và không chứa dữ liệu hồ sơ.
+Prefer a **schema-driven**, consistent, versioned event format. Avoid free-form strings like "user did something." The sample below uses synthetic reference IDs and contains no profile data.
 
 ~~~json
 {
@@ -127,24 +127,24 @@ Mỗi đường phải xác định **điểm ghi log**, **nguồn danh tính đ
 }
 ~~~
 
-**Giải thích các nhóm trường:**
+**Explanation of field groups:**
 
-| Trường | Ý nghĩa và lưu ý |
+| Field | Meaning and notes |
 | --- | --- |
-| **event_id** | Định danh duy nhất để đối soát và loại bản ghi trùng khi gửi lại. |
-| **schema_version** | Giúp đọc log lịch sử khi định dạng thay đổi; có quy trình tương thích schema. |
-| **event_time** | Thời điểm phát sinh theo chuẩn UTC, ví dụ RFC 3339/ISO 8601 có ký hiệu Z; phân biệt với thời điểm máy thu log nhận. |
-| **event_type** | Tên hành động nghiệp vụ chuẩn hóa theo quy tắc đặt tên nhất quán. |
-| **actor.principal_ref** | Danh tính đã xác thực hoặc tham chiếu giả danh có thể đối chiếu khi được phép; không dùng email/số điện thoại nguyên văn nếu không cần. |
-| **tenant_ref/resource.ref** | Mã tham chiếu tài nguyên; phải đánh giá liệu mã có tự chứa thông tin nhận dạng hoặc cho phép suy luận. |
-| **access.purpose_code** | Mục đích xử lý đã được chính sách/quy trình xác minh; không tin một giá trị lý do do client tự điền mà không kiểm tra. |
-| **access.decision** | Quyết định kiểm soát truy cập: ALLOW hoặc DENY; không đồng nghĩa hành động đã hoàn tất. |
-| **outcome.status** | COMPLETED, FAILED, PARTIAL, CANCELED, v.v. |
-| **correlation** | Liên kết audit với request và trace kỹ thuật mà không phải lưu payload nhạy cảm. |
+| **event_id** | Unique identifier for reconciliation and deduplication on retries. |
+| **schema_version** | Enables reading historical logs as formats evolve; maintain schema compatibility procedures. |
+| **event_time** | UTC occurrence timestamp, e.g. RFC 3339/ISO 8601 with `Z`; distinct from collector ingestion time. |
+| **event_type** | Standardized business action name following consistent naming conventions. |
+| **actor.principal_ref** | Authenticated identity or pseudonym reference resolvable when authorized; avoid raw email/phone unless necessary. |
+| **tenant_ref/resource.ref** | Resource references; evaluate whether IDs embed identifying info or permit inference. |
+| **access.purpose_code** | Processing purpose verified by policy/workflow; do not trust a self-reported client reason unchecked. |
+| **access.decision** | Access control decision: ALLOW or DENY; does not equate to action completion. |
+| **outcome.status** | COMPLETED, FAILED, PARTIAL, CANCELED, etc. |
+| **correlation** | Links audit events with technical requests and traces without storing sensitive payloads. |
 
-**Chú ý:** ví dụ trên mô tả **thiết kế**, không phải API/schema bắt buộc của một nhà cung cấp. Định danh giả danh vẫn có thể là dữ liệu cá nhân khi hệ thống có khả năng liên kết với cá nhân. Việc lưu mã tài nguyên, tenant, case, địa chỉ IP hoặc user agent cũng cần xem xét mục đích và thời hạn lưu giữ.
+**Caution:** the example above illustrates **design**, not a mandatory vendor API/schema. Pseudonymous identifiers can still be personal data when the system can link them to individuals. Storing resource IDs, tenants, cases, IP addresses, or user agents must also consider purpose and retention limits.
 
-### 4.1. Một sự kiện từ chối
+### 4.1. A denial event
 
 ~~~json
 {
@@ -164,50 +164,50 @@ Mỗi đường phải xác định **điểm ghi log**, **nguồn danh tính đ
 }
 ~~~
 
-Ghi **reason_code** có kiểm soát, tránh lưu thông báo lỗi đầy đủ chứa tham số truy vấn, access token, thông tin hồ sơ hoặc stack trace. Nếu một truy cập không được phép, log cũng không nên tiết lộ dữ liệu mà người đó cố truy cập.
+Log a controlled **reason_code**; avoid storing full error messages containing query parameters, access tokens, profile details, or stack traces. When an access attempt is unauthorized, the log must also avoid exposing the data the actor tried to access.
 
-### 4.2. Dữ liệu không nên xuất hiện trong audit log
+### 4.2. Data that should not appear in audit logs
 
-Không ghi toàn bộ request/response body, mật khẩu, token xác thực, cookie, khóa giải mã, tài liệu đính kèm, email/điện thoại nguyên văn, nội dung tìm kiếm nhạy cảm, hoặc giá trị trường hồ sơ trước/sau thay đổi nếu không có sự cần thiết và cơ sở xử lý rõ ràng.
+Never log full request/response bodies, passwords, authentication tokens, cookies, decryption keys, attachments, verbatim emails/phone numbers, sensitive search queries, or before/after profile field values without clear necessity and processing basis.
 
-Thay thế bằng: mã tài nguyên, danh mục dữ liệu, tên trường đã thay đổi, số lượng bản ghi, mức độ nhạy cảm, mã nguyên nhân đã chuẩn hóa, ID tác vụ và mã tham chiếu có kiểm soát. Khi thực sự phải lưu chi tiết nhận dạng để điều tra, giới hạn trường, vị trí lưu, quyền xem, thời hạn và khả năng giải trình.
+Substitute with: resource ID, data category, names of changed fields, record count, sensitivity level, normalized reason code, job ID, and controlled reference IDs. When identifying details must genuinely be stored for investigation, restrict the fields, storage location, viewers, duration, and accountability.
 
-## 5. Kiến trúc thu thập audit log đáng tin cậy
+## 5. Reliable audit log collection architecture
 
-Một kiến trúc phổ biến tách **xử lý nghiệp vụ** khỏi **ghi nhận bằng chứng** để giảm nguy cơ ứng dụng tự ý sửa nhật ký.
+A common architecture separates **business processing** from **evidence recording** to reduce the risk of applications tampering with logs.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng / dịch vụ / quản trị"] --> B["Xác thực, phân quyền, kiểm tra mục đích"]
-    B --> C["Hành động trên dữ liệu"]
-    B --> D["Sự kiện quyết định truy cập"]
-    C --> E["Sự kiện kết quả và phạm vi"]
-    D --> F["SDK / outbox / hàng đợi bền vững"]
+    A["User / service / admin"] --> B["Authentication, authorization, purpose check"]
+    B --> C["Action on data"]
+    B --> D["Access decision event"]
+    C --> E["Outcome and scope event"]
+    D --> F["SDK / outbox / durable queue"]
     E --> F
-    F --> G["Bộ thu audit xác thực nguồn"]
-    G --> H["Chuẩn hóa schema, lọc bí mật"]
-    H --> I["Kho audit phân quyền, chống sửa/xóa"]
-    I --> J["Truy vấn điều tra có kiểm soát"]
-    I --> K["Quy tắc phát hiện & cảnh báo"]
+    F --> G["Source-authenticating audit collector"]
+    G --> H["Normalize schema, filter secrets"]
+    H --> I["Role-restricted, tamper-resistant audit store"]
+    I --> J["Controlled investigative queries"]
+    I --> K["Detection rules & alerts"]
     L["DB audit / KMS / API gateway / storage"] --> G
-    M["Giám sát độ trễ và thiếu sự kiện"] --> K
+    M["Lag and missing-event monitoring"] --> K
     F --> M
 ~~~
 
-### 5.1. Các lựa chọn thiết kế quan trọng
+### 5.1. Key design choices
 
-1. **Ghi tại nơi hiểu ngữ cảnh nghiệp vụ.** Service quyết định cho phép/từ chối thường biết loại dữ liệu, mục đích, quyền và kết quả. Gateway/DB/KMS bổ sung bằng chứng ở lớp hạ tầng.
-2. **Không tin metadata do client tự khai.** Actor phải xuất phát từ phiên xác thực/token đã kiểm chứng; resource và tenant phải qua đối chiếu quyền; purpose cần liên hệ với workflow hoặc chính sách được áp dụng.
-3. **Gửi qua kênh bảo vệ.** Xác thực dịch vụ phát sinh, mã hóa truyền tải và giới hạn ai được gửi sự kiện. Phân biệt nguồn đáng tin với một chương trình giả mạo log.
-4. **Dùng bộ đệm bền vững.** Hàng đợi hoặc transactional outbox giúp giảm mất log khi ứng dụng khởi động lại. Cần retry có kiểm soát, mã sự kiện duy nhất, xử lý trùng và đường xử lý lỗi.
-5. **Chọn chính sách khi không ghi log được.** Với tác vụ đặc biệt nhạy cảm, có thể từ chối hoặc tạm dừng nếu không thể tạo bằng chứng bắt buộc; với tác vụ khác, có thể cho tiếp tục nhưng báo động, dùng bộ đệm và đối soát. Quyết định phải dựa trên rủi ro, tính sẵn sàng và nghĩa vụ áp dụng.
-6. **Tách quyền truy cập kho audit.** Dịch vụ nghiệp vụ chỉ được thêm sự kiện; người quản trị ứng dụng thường không được sửa/xóa nhật ký đã lưu.
-7. **Đồng bộ thời gian.** Dùng thời gian UTC và đồng bộ đồng hồ hệ thống; lưu cả thời điểm phát sinh và nhận log khi cần xử lý độ trễ. Timestamp một mình không đủ xác nhận thứ tự toàn cục trong hệ phân tán.
-8. **Đo độ bao phủ.** Giám sát nguồn log, hàng đợi, độ trễ, tỷ lệ lỗi, schema bị từ chối, gap theo sequence/checkpoint nếu có, và các đường truy cập chưa instrument.
+1. **Emit where business context is understood.** The service making allow/deny decisions usually knows the data category, purpose, permissions, and outcome. Gateway/DB/KMS supplement evidence at the infrastructure layer.
+2. **Never trust client-supplied metadata.** Actor must come from verified auth sessions/tokens; resource and tenant must pass authorization checks; purpose must tie to an active workflow or applied policy.
+3. **Send over protected channels.** Authenticate emitting services, encrypt in transit, and restrict who can submit events. Distinguish trusted sources from a program spoofing logs.
+4. **Use durable buffering.** Queues or transactional outboxes reduce log loss during app restarts. Require controlled retries, unique event IDs, deduplication, and dead-letter handling.
+5. **Define failure policy when logging fails.** For highly sensitive tasks, deny or pause if mandatory evidence cannot be recorded; for others, proceed while raising alerts, buffering, and reconciling. Base decisions on risk, availability, and applicable obligations.
+6. **Separate audit store access.** Business services only append events; application admins generally cannot edit/delete stored logs.
+7. **Synchronize clocks.** Use UTC time and synchronized system clocks; record both event emission and ingestion timestamps when handling lag. Timestamps alone are insufficient for global ordering in distributed systems.
+8. **Measure coverage.** Monitor log sources, queues, lag, error rates, schema rejections, sequence/checkpoint gaps if present, and uninstrumented access paths.
 
-Tính “không mất sự kiện” là yêu cầu khó trong hệ thống phân tán. Cần xác định mức độ đảm bảo của từng phần (ít nhất một lần gửi, dedup ở đích, outbox gắn với transaction, xác nhận từ kho nhận) và các trường hợp có thể mất sự kiện.
+"Zero event loss" is hard in distributed systems. Specify the delivery guarantees of each component (at-least-once delivery, target-side deduplication, transaction-bound outbox, store acknowledgment) and cases where events could be lost.
 
-### 5.2. Mã giả: kiểm tra quyền và ghi sự kiện
+### 5.2. Pseudocode: checking authorization and recording events
 
 ~~~text
 function readProfile(principal, tenant, profileRef, caseRef):
@@ -251,30 +251,30 @@ function readProfile(principal, tenant, profileRef, caseRef):
         throw error
 ~~~
 
-Mã trên **chỉ minh họa**, không bảo đảm transaction hay gửi sự kiện thành công. Khi đưa vào thực tế cần xác định rõ: sự kiện AUTHORIZE được ghi bền vững lúc nào, hành động dữ liệu có cùng transaction với outbox hay không, liệu request có thể hoàn tất trước khi audit được xác nhận, và cách xử lý lỗi emit. Với export bất đồng bộ, phải ghi riêng **yêu cầu xuất**, **phê duyệt**, **kết quả tạo file**, **tải file** và **chuyển cho người nhận** nếu các bước tồn tại.
+The code above is **illustrative only** and does not guarantee transactions or event delivery success. Production implementations must clarify: when the AUTHORIZE event is durably persisted, whether the data operation shares a transaction with an outbox, whether the request can finish before audit confirmation, and how emit errors are handled. For async exports, separately log **export request**, **approval**, **file creation outcome**, **file download**, and **delivery to recipient** if those steps exist.
 
-### 5.3. Ghi sự kiện ở mức nghiệp vụ
+### 5.3. Recording events at business granularity
 
-Một thao tác “xem 1 trang có 20 hồ sơ” có thể gây 1 request API và nhiều truy vấn database. Nếu chỉ ghi 1 sự kiện ứng dụng, cần chứa đủ phạm vi dữ liệu (bộ dữ liệu, số lượng, tenant, tiêu chí truy vấn đã chuẩn hóa) để điều tra. Khi kiểm toán truy cập từng đối tượng là yêu cầu rõ ràng, cân nhắc ghi từng mã tài nguyên hoặc danh sách tham chiếu được bảo vệ, thay vì chỉ tổng số.
+An action like "view 1 page of 20 profiles" can trigger 1 API request and multiple DB queries. If emitting only 1 application event, include enough data scope (dataset, count, tenant, normalized query criteria) for investigation. When object-level access auditing is an explicit requirement, consider recording individual resource IDs or a protected reference list rather than just totals.
 
-Giải pháp phải cân bằng độ chính xác và nguyên tắc giảm dữ liệu: việc đưa danh sách hàng trăm nghìn mã hồ sơ vào audit log có thể tạo thành một kho dữ liệu cá nhân thứ hai. Có thể dùng manifest riêng có phân quyền và thời hạn, lưu trong audit log chỉ ID manifest và tổng số; điều kiện là manifest bảo vệ tốt và đủ khả năng đối chiếu trong thời hạn cần thiết.
+Solutions must balance precision against data minimization: dumping hundreds of thousands of profile IDs into audit logs can create a secondary personal data store. A separate access-controlled, time-limited manifest can be used, storing only the manifest ID and total count in the audit log—provided the manifest is well-protected and reconcilable within the required period.
 
-## 6. Bảo vệ tính toàn vẹn, bí mật và khả dụng của audit log
+## 6. Protecting integrity, confidentiality, and availability of audit logs
 
-Audit log thường chứa dấu vết về con người, quy trình, quyền truy cập và tài nguyên; nếu bị lộ, nó có thể tiết lộ quan hệ khách hàng, thói quen làm việc hoặc cấu trúc hệ thống. Nếu bị sửa hoặc xóa, doanh nghiệp có thể mất khả năng chứng minh sự kiện.
+Audit logs often hold traces of people, workflows, permissions, and resources; if exposed, they can reveal customer relationships, work habits, or system architecture. If altered or deleted, the organization may lose its ability to prove events.
 
-| Mục tiêu | Cách triển khai | Giới hạn cần nhớ |
+| Objective | Implementation | Limitations to remember |
 | --- | --- | --- |
-| **Toàn vẹn** | Append-only, lưu trữ bất biến có chính sách phù hợp, kiểm soát phiên bản, checksum/ký số, phê duyệt thay đổi retention. | Quyền admin cực cao hoặc cấu hình sai vẫn có thể ảnh hưởng nếu không tách miền tin cậy. |
-| **Chống sửa/xóa dấu vết** | Đẩy log sang tài khoản/kho độc lập, ít quyền xóa, WORM/retention lock khi thích hợp. | “Append-only” ở API không tự chứng minh nguồn sự kiện ban đầu chính xác. |
-| **Bí mật** | Mã hóa khi truyền/lưu, RBAC/ABAC, tách nhiệm vụ, giới hạn truy vấn và export audit. | Mã hóa không bù được tài khoản xem log có quyền quá rộng. |
-| **Sẵn sàng** | Sao lưu, phân vùng, giám sát pipeline và khôi phục có diễn tập. | Backup log cũng cần chịu lịch lưu giữ và quyền riêng tư. |
-| **Độ tin cậy thời gian** | Đồng bộ thời gian, giữ timestamp nguồn và đích, định danh sự kiện và request. | Clock skew hoặc sự kiện bất đồng bộ có thể làm lệch thứ tự. |
-| **Truy nguyên nguồn** | Xác thực producer, schema, ký bản ghi/lô khi phù hợp, kiểm soát khóa ký. | Chữ ký của producer bị xâm nhập không làm nội dung tự trở nên đúng. |
+| **Integrity** | Append-only, policy-aligned immutable storage, versioning, checksums/digital signatures, approval for retention changes. | Super-admin privileges or misconfiguration can still affect logs without trust-domain separation. |
+| **Tamper/deletion resistance** | Ship logs to an independent account/store with minimal delete rights, WORM/retention lock where appropriate. | API-level "append-only" does not itself prove the originating event source was truthful. |
+| **Confidentiality** | Encryption in transit/at rest, RBAC/ABAC, separation of duties, query and audit export restrictions. | Encryption does not compensate for overly broad log-viewer account permissions. |
+| **Availability** | Backups, partitioning, pipeline monitoring, and tested recovery drills. | Log backups must also obey retention schedules and privacy rules. |
+| **Time reliability** | Time synchronization, retaining both source and target timestamps, event and request IDs. | Clock skew or asynchronous events can distort ordering. |
+| **Source attribution** | Producer authentication, schemas, record/batch signing where appropriate, signing key protection. | A compromised producer's signature does not make forged content truthful. |
 
-### 6.1. Hash chain và chữ ký số
+### 6.1. Hash chains and digital signatures
 
-Với yêu cầu kiểm chứng cao, có thể tính chuỗi băm cho bản ghi/lô audit đã chuẩn hóa:
+For high-assurance verification needs, a hash chain can be computed over canonicalized audit records/batches:
 
 ~~~text
 hash_0 = trusted_initial_value
@@ -282,201 +282,200 @@ hash_i = HASH(hash_(i-1) || canonicalize(event_i))
 signature_i = SIGN(audit_signing_key, hash_i)
 ~~~
 
-Điều này giúp phát hiện một số trường hợp sửa/xóa hoặc thay đổi thứ tự khi có điểm neo giá trị băm được lưu độc lập và khóa ký được bảo vệ. Phải quy định phương pháp canonicalization, cách kiểm tra chuỗi, lưu checkpoint và xử lý khi xuất hiện khoảng trống. Hash chain **không tự xác nhận sự kiện có thật**, không phát hiện tất cả việc bỏ sự kiện trước khi ghi nhận và không thay thế kiểm soát quyền trong hệ thống nguồn.
+This helps detect certain cases of modification, deletion, or reordering when hash anchors are stored independently and signing keys are protected. Canonicalization rules, chain verification procedures, checkpoint storage, and gap handling must be specified. Hash chains **do not independently verify that an event actually happened**, do not catch every dropped event prior to recording, and do not replace access controls in source systems.
 
-Khi cần phục vụ điều tra hoặc kiểm toán có giá trị pháp lý, cần lưu thêm thông tin về người thu thập, thời điểm trích xuất, phương pháp kiểm chứng, phiên bản truy vấn và lịch sử bàn giao (**chain of custody**); giá trị chứng cứ thực tế vẫn tùy ngữ cảnh và quy định áp dụng.
+When serving legal investigations or formal audits, also record the collector identity, extraction timestamp, verification method, query version, and handoff history (**chain of custody**); actual evidentiary weight still depends on context and applicable regulations.
 
-### 6.2. Không biến tính bất biến thành lý do giữ dữ liệu vô hạn
+### 6.2. Do not turn immutability into an excuse to keep data forever
 
-Cơ chế WORM hoặc retention lock phải được cấu hình theo **thời hạn lưu giữ hợp lệ** ngay từ đầu. Một kho audit không thể xóa trong thời gian đã khóa có thể xung đột với chính sách xóa nếu ghi quá nhiều dữ liệu cá nhân không cần thiết. Thiết kế tốt bắt đầu bằng giảm dữ liệu trong log và xác định lịch lưu giữ, sau đó mới chọn độ bất biến và cơ chế hủy khi hết thời hạn.
+WORM or retention-lock mechanisms must be configured with **valid retention durations** from the start. A locked audit store that cannot be deleted during lock time can conflict with deletion policies if excessive unnecessary personal data was written to it. Good design starts by minimizing logged data and defining retention schedules, then choosing immutability and end-of-life disposal mechanisms.
 
-## 7. Privacy by Design cho chính audit log
+## 7. Privacy by Design for the audit log itself
 
-Audit log không nằm ngoài vòng đời dữ liệu cá nhân. Một định danh pseudonym, IP, thiết bị, mã nhân viên, mã hồ sơ hoặc lịch sử truy cập có thể cho phép liên kết đến cá nhân. Vì vậy, audit log cũng phải có mục đích rõ ràng, phân quyền, thông báo phù hợp và thời hạn xử lý.
+Audit logs do not sit outside the personal data lifecycle. A pseudonym, IP, device, employee ID, profile ID, or access history can allow linkage to an individual. Thus, audit logs must also have a clear purpose, access controls, appropriate notice, and processing limits.
 
-### 7.1. Tối thiểu hóa dữ liệu ngay từ khi tạo
+### 7.1. Minimizing data from creation
 
-- **Chỉ thu thập metadata cần thiết** cho bảo mật, kiểm toán và trách nhiệm giải trình. Tránh log nội dung tài liệu, toàn bộ câu truy vấn có PII hoặc toàn bộ kết quả API.
-- **Giả danh định danh khi phù hợp:** ánh xạ principal ID sang audit reference bằng phương pháp quản trị được kiểm soát; khóa/bảng ánh xạ cần tách quyền. Không xem pseudonymization là ẩn danh tuyệt đối.
-- **Tách ngữ cảnh nhạy cảm:** ví dụ lý do y tế hoặc văn bản khiếu nại ở hệ thống nghiệp vụ; audit chỉ cần mã loại yêu cầu và mã tham chiếu.
-- **Giới hạn chi tiết vị trí/IP/user agent:** chỉ ghi khi cần cho mục đích an ninh, tuân thủ chính sách retention và cân nhắc giảm độ chính xác.
-- **Lọc bí mật trước khi ghi:** áp dụng whitelist schema, kiểm soát kiểu dữ liệu, giới hạn độ dài, chuẩn hóa ký tự và xử lý giá trị bất thường. Chỉ dùng blacklist để hỗ trợ, không làm biện pháp chính.
+- **Collect only metadata needed** for security, auditing, and accountability. Avoid logging document contents, full queries with PII, or full API responses.
+- **Pseudonymize identifiers where appropriate:** map principal IDs to audit references using governed methods; isolate access to keys/mapping tables. Never treat pseudonymization as absolute anonymization.
+- **Isolate sensitive context:** e.g., keep medical reasons or complaint text in business systems; audit logs need only request category codes and reference IDs.
+- **Limit location/IP/user agent detail:** record only when needed for security, follow retention policies, and consider reducing granularity.
+- **Filter secrets before writing:** enforce allowlist schemas, data type validation, length limits, character normalization, and anomalous value handling. Use blocklists only as a backup, never as the primary control.
 
-**Ví dụ:** khi một nhân viên tìm hồ sơ theo số điện thoại, sự kiện chỉ nên thể hiện hành động tìm kiếm, tenant, danh tính nhân viên, số lượng kết quả và mục đích đã kiểm tra. Không ghi nguyên số điện thoại vào trường search_query trong audit.
+**Example:** when an employee searches profiles by phone number, the event should capture only the search action, tenant, employee identity, result count, and verified purpose. Never write the raw phone number into a `search_query` audit field.
 
-### 7.2. Minh bạch và mục đích xử lý
+### 7.2. Transparency and processing purpose
 
-Thông báo nội bộ cho nhân viên và thông báo quyền riêng tư áp dụng cho khách hàng nên giải thích ở mức phù hợp rằng hệ thống ghi nhận truy cập để bảo vệ dữ liệu, phát hiện lạm dụng, kiểm toán và xử lý sự cố. Nội dung minh bạch cần tương ứng với thực tiễn thu thập và quyền liên quan; không mặc định mọi cơ chế giám sát nhân sự đều được phép chỉ vì có mục tiêu an ninh.
+Internal employee notices and customer-facing privacy notices should appropriately explain that the system logs access for data protection, abuse detection, auditing, and incident handling. Transparency disclosures must match actual collection practices and related rights; never assume all employee monitoring mechanisms are permitted merely because they cite a security goal.
 
-Cần phân biệt **mục đích nghiệp vụ của hành động truy cập** với **mục đích thu thập và sử dụng audit log**. Audit log không được dùng tùy ý cho mục đích phân tích hành vi hoặc giám sát nhân sự ngoài phạm vi đã được phê duyệt, thông báo và đánh giá phù hợp.
+Distinguish the **business purpose of the access action** from the **purpose of collecting and using the audit log**. Audit logs must not be arbitrarily repurposed for behavioral analytics or employee performance monitoring outside approved, disclosed, and properly assessed scopes.
 
-### 7.3. Lưu giữ và xóa nhật ký
+### 7.3. Log retention and deletion
 
-Chính sách lưu giữ nên giải thích được:
+A retention policy should explain:
 
-1. Tại sao cần audit cho từng nhóm dữ liệu/hành động.
-2. Thời hạn theo rủi ro, nghĩa vụ pháp lý/hợp đồng và mục đích điều tra.
-3. Khi hết hạn, bản chính, bản sao lưu, chỉ mục tìm kiếm, bản xuất SIEM và các hệ thống liên quan sẽ được xử lý như thế nào.
-4. Cơ chế khóa lưu giữ hoặc giữ lại để giải quyết vụ việc/hồ sơ pháp lý được phê duyệt và xem xét ra sao.
-5. Ai được phê duyệt, ai được thực thi, ai kiểm tra việc xóa.
+1. Why audit logs are needed for each data/action category.
+2. Retention periods based on risk, legal/contractual obligations, and investigative purposes.
+3. Upon expiration, how primary stores, backups, search indexes, SIEM exports, and downstream systems are handled.
+4. How retention locks or holds for resolving incidents/legal cases are approved and reviewed.
+5. Who approves, who executes, and who verifies deletion.
 
-**Không dùng một mốc thời gian cứng cho mọi trường hợp.** Log chứa dấu vết truy cập hồ sơ sức khỏe, giao dịch tài chính hoặc truy cập thông thường có thể có mức độ rủi ro và nghĩa vụ khác nhau. Thời hạn phải dựa trên chính sách, quy định và mục đích cụ thể; “giữ càng lâu càng tốt” không phải nguyên tắc bảo vệ quyền riêng tư.
+**Do not apply a single rigid timeframe to every case.** Logs tracing access to health records, financial transactions, or routine access carry different risk levels and obligations. Durations must be grounded in specific policies, regulations, and purposes; "keep as long as possible" is not a privacy principle.
 
-### 7.4. Yêu cầu của chủ thể dữ liệu
+### 7.4. Data subject requests
 
-Khi tiếp nhận yêu cầu truy cập, chỉnh sửa hoặc xóa dữ liệu cá nhân, cần xem audit log có chứa thông tin về người yêu cầu không. Cách đáp ứng phụ thuộc quyền áp dụng, nghĩa vụ giữ bằng chứng và quyền lợi của người khác:
+When receiving a personal data access, correction, or deletion request, verify whether audit logs contain information about the requester. Fulfillment depends on applicable rights, evidence-retention obligations, and the rights of others:
 
-- **Truy cập thông tin:** có thể cần xác định các sự kiện liên quan để cung cấp thông tin thích hợp; tránh tiết lộ thông tin của người khác, nhân viên hoặc cấu trúc bảo mật ngoài phạm vi được phép.
-- **Đính chính:** nếu metadata tham chiếu hoặc danh tính bị sai, lưu dấu sửa lỗi có kiểm soát (ví dụ thêm bản đính chính và liên kết sự kiện); không lặng lẽ viết lại lịch sử kiểm toán.
-- **Xóa/giới hạn xử lý:** đánh giá phần nào được xóa, giả danh hoặc hạn chế truy cập; trường hợp phải giữ một số bằng chứng cần có căn cứ, giới hạn mục đích và thời hạn.
-- **Rút lại đồng ý nếu áp dụng:** không suy luận rằng mọi audit log phải bị xóa tức thì; phải đánh giá mục đích và cơ sở xử lý của nhật ký theo quy định áp dụng.
+- **Access:** relevant events may need to be identified to provide appropriate information; avoid disclosing details of other individuals, employees, or security architecture beyond permitted scope.
+- **Correction:** if reference metadata or identity was wrong, record a controlled correction trail (e.g., append a correction entry linked to the event); do not silently rewrite audit history.
+- **Deletion/restriction:** evaluate which parts can be deleted, pseudonymized, or access-restricted; where certain evidence must be retained, establish a valid basis, purpose limitation, and timeframe.
+- **Withdrawal of consent if applicable:** do not assume all audit logs must be deleted immediately; evaluate the purpose and legal basis of the log under applicable regulations.
 
-Việc lưu audit log có thể cần để chứng minh yêu cầu xóa đã được xử lý, nhưng bằng chứng đó chỉ cần chứa **mã yêu cầu, trạng thái, hệ thống liên quan và thời điểm**, không cần giữ lại nội dung đã bị xóa.
+Retaining an audit record may be necessary to prove a deletion request was fulfilled, but that evidence need only contain **request ID, status, involved systems, and timestamp**—without retaining the deleted profile content.
 
-## 8. Phân quyền xem và truy vấn audit log
+## 8. Access control for viewing and querying audit logs
 
-Audit log có thể trở thành nguồn gây rò rỉ thứ cấp nếu nhiều người dễ dàng xem hoạt động của khách hàng hoặc đồng nghiệp. Phân biệt những nhóm quyền sau:
+Audit logs can become a secondary leak source if many people can easily inspect customer or coworker activities. Separate the following permission groups:
 
-| Vai trò | Quyền phù hợp | Hạn chế trọng yếu |
+| Role | Appropriate permissions | Key restrictions |
 | --- | --- | --- |
-| Dịch vụ phát sinh | Gửi sự kiện hợp lệ cho kho thu thập. | Không đọc toàn bộ log hoặc sửa/xóa sự kiện cũ. |
-| Nhân sự bảo mật/SOC | Truy vấn theo vụ việc, thực thi quy tắc phát hiện, xem ngữ cảnh cần thiết. | Không xuất đại trà không có lý do; truy vấn có audit. |
-| Kiểm toán nội bộ | Xem báo cáo/bằng chứng và phương pháp xác minh trong phạm vi được cấp. | Không thay đổi sự kiện, chính sách lưu giữ hoặc khóa kiểm chứng. |
-| Nhóm quyền riêng tư | Kiểm tra yêu cầu dữ liệu, retention và quá trình đáp ứng quyền. | Chỉ thấy trường dữ liệu phục vụ nhiệm vụ, hạn chế nhận dạng không cần thiết. |
-| Quản trị hạ tầng | Duy trì pipeline, lưu trữ và khả dụng. | Giới hạn khả năng đọc chi tiết và xóa trái phép; phân tách nhiệm vụ. |
+| Emitting services | Submit valid events to the collector store. | Cannot read all logs or modify/delete past events. |
+| Security/SOC personnel | Query by incident, run detection rules, view needed context. | No unjustified bulk exports; queries are audited. |
+| Internal audit | View reports/evidence and verification methods within granted scope. | Cannot modify events, retention policies, or verification keys. |
+| Privacy team | Check data requests, retention, and rights fulfillment workflows. | See only task-relevant fields; limit unnecessary identification. |
+| Infrastructure admins | Maintain pipelines, storage, and availability. | Restrict detailed read access and unauthorized deletion; separation of duties. |
 
-Những thao tác như **truy vấn audit của một người**, **xuất dữ liệu audit**, **sửa rule phát hiện**, **tắt nguồn log**, **đổi retention** hoặc **xóa dữ liệu** nên có audit sự kiện riêng với phân quyền phù hợp. Cần kiểm tra truy cập audit log ở cả UI truy vấn, API, bản sao dữ liệu, SIEM và công cụ BI.
+Actions like **querying a specific person's audit history**, **exporting audit data**, **editing detection rules**, **disabling log sources**, **changing retention**, or **deleting data** should have their own audited events with appropriate authorization. Check audit log access across query UIs, APIs, data replicas, SIEMs, and BI tools.
 
-## 9. Giám sát truy cập bất thường từ audit log
+## 9. Monitoring anomalous access via audit logs
 
-Việc ghi sự kiện chỉ tạo giá trị khi tổ chức có khả năng phát hiện và xử lý dấu hiệu bất thường. Cần thiết kế rule dựa trên **mối đe dọa và hành vi thông thường** của hệ thống.
+Recording events creates value only when the organization can detect and act on anomalous signs. Rules should be designed around **threats and normal system behavior**.
 
-| Tín hiệu | Ví dụ rule/điều kiện | Việc cần xác minh |
+| Signal | Example rule/condition | What to verify |
 | --- | --- | --- |
-| **Đọc dữ liệu hàng loạt** | Một tài khoản xem nhiều hồ sơ hơn mức thường thấy trong khoảng thời gian ngắn. | Có phân công hỗ trợ, tác vụ batch hoặc sự kiện hợp lệ? |
-| **Truy cập ngoài phạm vi** | Nhiều lượt DENY ở các tenant hoặc hồ sơ không thuộc quyền. | Lỗi triển khai, quét ID hay chiếm quyền tài khoản? |
-| **Xuất dữ liệu nhạy cảm** | Export số lượng lớn, xuất ngoài khung công việc hoặc mới cấp quyền. | Phê duyệt xuất, đích nhận, nội dung và thời hạn chia sẻ? |
-| **Truy cập bất thường của admin** | Sử dụng tài khoản break-glass, impersonation hoặc truy vấn database trực tiếp. | Có vụ việc khẩn cấp, mã phê duyệt, người giám sát? |
-| **Thay đổi quyền gần sự kiện xuất** | Cấp quyền rộng rồi truy xuất khối lượng lớn, sau đó thu hồi. | Có dấu hiệu lạm dụng đặc quyền tạm thời? |
-| **Audit bị gián đoạn** | Producer ngừng gửi log, độ trễ cao, hàng đợi đầy, schema lỗi hàng loạt. | Có thao tác cố ý làm mù giám sát hay sự cố vận hành? |
-| **Truy cập log trái thường** | Xuất toàn bộ audit log hoặc truy vấn một cá nhân liên tục. | Có điều tra hợp lệ hay sử dụng nhật ký sai mục đích? |
+| **Bulk data reads** | An account views far more profiles than usual within a short window. | Is there an assigned support case, batch job, or valid event? |
+| **Out-of-scope access** | Multiple DENY results across tenants or unauthorized profiles. | Implementation bug, ID enumeration, or account compromise? |
+| **Sensitive data exports** | Large-volume export, out-of-workflow export, or newly granted rights. | Export approval, destination, content, and sharing duration? |
+| **Anomalous admin access** | Break-glass account usage, impersonation, or direct DB queries. | Is there an emergency ticket, approval ID, and supervisor? |
+| **Permission changes near exports** | Broad rights granted, bulk extraction performed, then rights revoked. | Signs of temporary privilege abuse? |
+| **Audit interruption** | Producer stops emitting, high lag, full queue, widespread schema errors. | Intentional blinding of monitoring or operational outage? |
+| **Unusual log access** | Exporting entire audit logs or repeatedly querying one individual. | Legitimate investigation or misuse of logs? |
 
-Một cảnh báo tốt cần kèm: khoảng thời gian, actor/tenant, số lượng và phân loại sự kiện, độ lệch so với đường cơ sở, mức nhạy cảm, link đến truy vấn kiểm chứng, người chịu trách nhiệm xử lý và bằng chứng triage. Tránh đưa plaintext hay thông tin nhạy cảm trực tiếp vào nội dung cảnh báo qua email/chat.
+A good alert includes: time window, actor/tenant, event count and category, baseline deviation, sensitivity level, link to verification query, assigned responder, and triage evidence. Avoid embedding plaintext or sensitive details directly into email/chat alerts.
 
-### 9.1. Giảm nhiễu mà không đánh mất bằng chứng
+### 9.1. Reducing noise without losing evidence
 
-- **Gắn ngữ cảnh:** giờ làm việc, ca trực, đợt di chuyển dữ liệu đã duyệt, loại tác vụ hệ thống, tenant và vai trò.
-- **Phân tầng mức độ:** một lượt xem hợp lệ không tương đương tải 100.000 hồ sơ, thao tác KMS hoặc thay đổi quyền quản trị.
-- **Điều chỉnh ngưỡng theo vai trò và phạm vi:** một nhân viên hỗ trợ và một batch job có hành vi chuẩn khác nhau.
-- **Đối chiếu nhiều nguồn:** quyết định ALLOW/DENY từ service, event export, DB audit, log KMS, xác thực và cảnh báo DLP.
-- **Không sampling sự kiện audit quan trọng chỉ để giảm chi phí:** có thể tối ưu lưu trữ, tổng hợp phục vụ dashboard hoặc phân tầng retention nhưng vẫn giữ bằng chứng cần thiết theo chính sách.
-- **Theo dõi false positive và false negative:** sự kiện bị bỏ sót cũng quan trọng như cảnh báo quá nhiều.
+- **Add context:** business hours, on-call shifts, approved data migrations, system job types, tenants, and roles.
+- **Tier by severity:** one valid profile view is not equivalent to downloading 100,000 profiles, KMS operations, or admin permission changes.
+- **Tune thresholds by role and scope:** a support agent and a batch job have different normal baselines.
+- **Correlate multiple sources:** ALLOW/DENY decisions from services, export events, DB audits, KMS logs, authentication, and DLP alerts.
+- **Do not sample critical audit events just to cut costs:** optimize storage, aggregate for dashboards, or tier retention while preserving required evidentiary coverage per policy.
+- **Track false positives and false negatives:** missed events matter just as much as noisy alerts.
 
-## 10. Điều tra một sự cố truy cập dữ liệu
+## 10. Investigating a data access incident
 
-Giả sử một nhân viên có khả năng đã mở hồ sơ khách hàng không thuộc nhiệm vụ và xuất một tập bản ghi. Quy trình thực tế:
+Suppose an employee may have opened customer profiles outside their duties and exported a batch of records. Practical procedure:
 
-1. **Tiếp nhận tín hiệu:** tạo incident/case ID, ghi thời điểm, quy tắc phát hiện, người tiếp nhận; tránh sao chép dữ liệu nhạy cảm vào ticket.
-2. **Bảo toàn bằng chứng:** kiểm soát truy vấn/thu thập log, lưu hash hoặc snapshot phù hợp, ghi người truy cập và thời điểm, áp dụng thời hạn giữ phục vụ điều tra theo chính sách.
-3. **Xác minh danh tính và phiên truy cập:** đối chiếu tài khoản, phiên xác thực, quyền, máy dịch vụ, dấu hiệu impersonation; không mặc định actor ID đồng nghĩa người thực hiện thực tế.
-4. **Dựng dòng thời gian:** kết hợp REQUESTED → AUTHORIZED/DENIED → COMPLETED/FAILED với request_id, trace_id, sự kiện DB, KMS, storage, export và chia sẻ.
-5. **Khoanh vùng dữ liệu:** xác định loại bản ghi, tenant, số lượng, đường xuất, kênh nhận, tác vụ liên quan, bản sao có thể tồn tại. Phân biệt *có thể truy cập* và *bằng chứng đã truy cập*.
-6. **Ngăn hành vi tiếp diễn:** thu hồi quyền/phiên cần thiết, khóa tác vụ xuất, cô lập đầu ra hoặc kênh chia sẻ theo quy trình và mức độ ảnh hưởng.
-7. **Đánh giá quyền riêng tư:** nhóm phụ trách xem xét dữ liệu cá nhân nào có nguy cơ bị ảnh hưởng, mức độ rủi ro, nghĩa vụ thông báo/khắc phục và yêu cầu theo quy định áp dụng.
-8. **Khắc phục và cải tiến:** thu hẹp quyền, sửa luồng truy cập, cải thiện coverage, điều chỉnh rule và lưu bằng chứng kết thúc vụ việc.
+1. **Triage the signal:** create an incident/case ID, record timestamp, detection rule, and assignee; avoid copying sensitive data into tickets.
+2. **Preserve evidence:** control log queries/collection, save appropriate hashes or snapshots, log who accessed them and when, and apply investigative retention holds per policy.
+3. **Verify identity and session:** correlate account, auth session, permissions, service host, and impersonation signs; never assume actor ID automatically equals the actual human operator.
+4. **Reconstruct timeline:** combine REQUESTED → AUTHORIZED/DENIED → COMPLETED/FAILED with `request_id`, `trace_id`, DB, KMS, storage, export, and sharing events.
+5. **Scope the data:** determine record types, tenants, counts, export paths, recipient channels, related tasks, and potential copies. Distinguish *accessible* from *evidenced as accessed*.
+6. **Contain ongoing behavior:** revoke necessary rights/sessions, halt export jobs, isolate outputs or sharing channels per procedure and impact severity.
+7. **Assess privacy impact:** privacy leads review which personal data is at risk, risk severity, notification/remediation duties, and requirements under applicable regulations.
+8. **Remediate and improve:** tighten permissions, fix access flows, improve coverage, refine rules, and store case-closure evidence.
 
-**Không kết luận vượt quá bằng chứng.** Sự kiện export REQUESTED không chứng minh đã tạo file; COMPLETED tạo file chưa chắc chứng minh đối tác đã tải; log ứng dụng có thể không biết file có bị sao chép sau khi gửi đi. Các kết luận phải chỉ rõ nguồn và giới hạn quan sát.
+**Do not conclude beyond the evidence.** An export REQUESTED event does not prove a file was created; COMPLETED file creation does not prove a partner downloaded it; application logs may not know whether a file was copied after delivery. Conclusions must cite sources and observation limits.
 
-### 10.1. Phân tích theo correlation ID
+### 10.1. Correlation ID analysis
 
-Ví dụ dòng thời gian (giờ UTC):
+Example timeline (UTC):
 
-| Thời gian | Nguồn | Sự kiện | Nhận định có căn cứ |
+| Time | Source | Event | Evidentiary assessment |
 | --- | --- | --- | --- |
-| 03:31:22 | Identity service | Phiên nhân viên đã xác thực | Có phiên xác thực; chưa biết ai đang sử dụng thực tế. |
-| 03:31:23 | Profile API | read hồ sơ A: ALLOW/COMPLETED | Có bằng chứng API đã hoàn tất trả dữ liệu theo chính sách được ghi. |
-| 03:32:05 | Export service | export customer dataset: DENY | Yêu cầu xuất bị từ chối tại điểm kiểm soát đó. |
-| 03:33:10 | Admin tool | Quyền export được cấp tạm | Cần kiểm tra người phê duyệt, mục đích và thời hạn. |
-| 03:34:01 | Export service | export: COMPLETED, 120 bản ghi | Hệ thống đã tạo kết quả xuất; cần xác định lưu ở đâu và ai tải. |
-| 03:34:08 | Object storage | Download object: SUCCESS | Có bằng chứng thao tác tải thành công theo log storage. |
+| 03:31:22 | Identity service | Employee session authenticated | Authenticated session exists; does not yet prove who is physically using it. |
+| 03:31:23 | Profile API | read profile A: ALLOW/COMPLETED | Evidence exists that API finished returning data under recorded policy. |
+| 03:32:05 | Export service | export customer dataset: DENY | Export request was denied at that control point. |
+| 03:33:10 | Admin tool | Temporary export permission granted | Must check approver, purpose, and duration. |
+| 03:34:01 | Export service | export: COMPLETED, 120 records | System generated export output; must determine storage location and who downloaded it. |
+| 03:34:08 | Object storage | Download object: SUCCESS | Storage logs show evidence of a successful download operation. |
 
-Đây là chuỗi dữ liệu giả định để luyện phân tích; sự kiện cần correlation ID và metadata đủ nhất quán mới nối được. Khi thời gian các máy lệch nhau, cần sử dụng timestamp nhận log, thứ tự event và quan hệ request/job để tránh dựng sai dòng thời gian.
+This is a synthetic sequence for analytical practice; events need consistent correlation IDs and metadata to stitch together. When machine clocks drift, use log ingestion timestamps, event sequence numbers, and request/job relationships to avoid building an inaccurate timeline.
 
-## 11. Ví dụ triển khai: hệ thống xử lý yêu cầu xóa dữ liệu
+## 11. Implementation example: handling data deletion requests
 
-Một nền tảng lưu hồ sơ người dùng nhận yêu cầu xóa dữ liệu cá nhân. Yêu cầu có thể liên quan cơ sở dữ liệu nghiệp vụ, tệp đính kèm, chỉ mục tìm kiếm, bản xuất và backup.
+A platform storing user profiles receives a personal data deletion request. The request may touch business databases, attachments, search indexes, exports, and backups.
 
-**Mục tiêu audit** là chứng minh những hệ thống nào đã nhận và xử lý yêu cầu, ai đã phê duyệt, thời điểm và kết quả, mà không tái tạo hồ sơ cần xóa trong log.
+**Audit objective** is to prove which systems received and processed the request, who approved it, timestamps, and outcomes—without recreating the deleted profile inside logs.
 
-| Bước | Sự kiện audit mẫu | Metadata tối thiểu |
+| Step | Sample audit event | Minimal metadata |
 | --- | --- | --- |
-| Xác minh yêu cầu | privacy_request.verified | Request ref, phương thức kiểm tra được phân loại, kết quả. |
-| Xác định phạm vi | privacy_request.scope_resolved | Request ref, nhóm dữ liệu/hệ thống bị ảnh hưởng, version chính sách. |
-| Phê duyệt/ngoại lệ | privacy_request.decision | Quyết định, reason code, thẩm quyền, thời hạn xem xét nếu giữ lại. |
-| Xóa ở nguồn | personal_data.delete.completed | Hệ thống đích, nhóm dữ liệu, số lượng, kết quả, thời điểm. |
-| Thông báo hệ thống phụ | privacy_request.propagated | Đích, trạng thái gửi/nhận, retry hoặc lỗi. |
-| Đối soát | privacy_request.reconciled | Các hệ thống đã hoàn thành, hạng mục còn chờ, bằng chứng kiểm tra. |
-| Phản hồi chủ thể | privacy_request.responded | Trạng thái phản hồi, kênh an toàn, thời điểm; không log nội dung nhạy cảm. |
+| Verify request | `privacy_request.verified` | Request ref, categorized verification method, outcome. |
+| Resolve scope | `privacy_request.scope_resolved` | Request ref, affected data categories/systems, policy version. |
+| Approval/exception | `privacy_request.decision` | Decision, reason code, authority, review deadline if retained. |
+| Delete at source | `personal_data.delete.completed` | Target system, data category, count, outcome, timestamp. |
+| Notify downstream systems | `privacy_request.propagated` | Target, send/ack status, retries or errors. |
+| Reconcile | `privacy_request.reconciled` | Completed systems, pending items, verification evidence. |
+| Respond to subject | `privacy_request.responded` | Response status, secure channel, timestamp; no sensitive content logged. |
 
-Nếu cần giữ một bản ghi audit để chứng minh đã xóa, chỉ giữ metadata thiết yếu theo thời hạn phù hợp. **Một bản ghi “delete completed” không đảm bảo dữ liệu đã mất ở mọi nơi** nếu không có đối soát hệ thống phụ, backup, bản xuất và bên nhận chia sẻ.
+If an audit record must be kept to prove deletion occurred, retain only essential metadata for an appropriate duration. **A single "delete completed" record does not guarantee data is gone everywhere** without reconciling downstream systems, backups, exports, and sharing recipients.
 
-### 11.1. Minh bạch đối với việc theo dõi quyền truy cập
+### 11.1. Transparency regarding access tracking
 
-Khi chủ thể dữ liệu hỏi ai đã sử dụng dữ liệu của họ, audit log là nguồn hữu ích để kiểm tra, nhưng báo cáo cho chủ thể phải qua quy trình xác minh danh tính, đánh giá quyền được cung cấp, bảo vệ người khác và rà soát độ đầy đủ. Có thể cung cấp thông tin về nhóm bên truy cập, mục đích, thời điểm hoặc hoạt động phù hợp, thay vì tự động xuất raw log đầy đủ.
+When a data subject asks who used their data, audit logs are a useful lookup source, but reporting to the subject must pass through identity verification, assessment of disclosure scope, protection of others, and completeness checks. Information about recipient categories, purposes, timeframes, or appropriate activities can be provided rather than automatically exporting full raw logs.
 
-## 12. Lỗi thường gặp và cách tránh
+## 12. Common pitfalls and how to avoid them
 
-| Lỗi thiết kế/vận hành | Rủi ro | Biện pháp |
+| Design/operational pitfall | Risk | Mitigation |
 | --- | --- | --- |
-| Chỉ ghi login hoặc access log HTTP | Không biết actor đã thao tác với dữ liệu nào và lý do nào. | Ghi event nghiệp vụ ở điểm kiểm soát truy cập dữ liệu. |
-| Log nguyên request, response, SQL kèm tham số | Log trở thành kho PII/bí mật thứ hai. | Schema whitelist, phân loại trường, giảm dữ liệu, lọc đầu vào. |
-| Chỉ log thành công, bỏ qua DENY và lỗi | Mất bằng chứng về dò quét, lạm dụng hoặc hành động thất bại. | Phân biệt quyết định và kết quả, ghi cả DENY và lỗi có ý nghĩa. |
-| Ghi mục đích truy cập do client nhập mà không kiểm tra | Bằng chứng mục đích không đáng tin. | Liên hệ tác vụ, case, chính sách và quyền được xác minh ở server. |
-| Cùng admin có thể sửa application DB và xóa audit | Kẻ xâm nhập dễ xóa dấu vết. | Tách miền quyền, kho độc lập, kiểm chứng toàn vẹn, audit thao tác quản trị. |
-| Gửi log bất đồng bộ không có retry/outbox | Mất event khi crash, lỗi mạng hoặc hàng đợi đầy. | Durable queue/outbox, idempotency, theo dõi lag và lỗi. |
-| Dùng sampling cho tất cả sự kiện truy cập | Không thể chứng minh đầy đủ một chuỗi sự kiện. | Xác định sự kiện trọng yếu cần bao phủ đầy đủ; tối ưu chi phí ở lớp khác. |
-| Giữ log vô thời hạn | Tăng rủi ro rò rỉ và xung đột nguyên tắc lưu giữ. | Retention theo mục đích, xóa từ bản chính và bản phụ, xử lý ngoại lệ kiểm soát. |
-| Không audit thao tác xem/xuất chính audit log | Người có quyền xem log có thể giám sát trái phép. | Audit truy vấn, export và thay đổi cấu hình hệ thống audit. |
-| Tin rằng “không thấy log = không có truy cập” | Bỏ sót bypass, nguồn ngừng gửi hoặc schema lỗi. | Coverage matrix, health monitoring, đối chiếu đa nguồn. |
-| Cảnh báo trực tiếp bằng plaintext PII | Kênh thông báo thứ cấp làm lộ dữ liệu. | Cảnh báo dùng ID/case link có phân quyền, không đính kèm dữ liệu gốc. |
+| Logging only logins or HTTP access logs | Unknown which data the actor accessed or why. | Emit business events at data access control points. |
+| Logging raw requests, responses, SQL with parameters | Logs become a secondary store of PII/secrets. | Allowlist schemas, field classification, data minimization, input filtering. |
+| Logging only successes, skipping DENY and errors | Loses evidence of probing, abuse, or failed attempts. | Distinguish decision from outcome; log DENY and meaningful errors. |
+| Logging unverified client-supplied access purposes | Purpose evidence is untrustworthy. | Tie to server-verified tasks, cases, policies, and permissions. |
+| Same admin can alter app DB and delete audit logs | Intruders can easily erase tracks. | Separate privilege domains, independent stores, integrity verification, admin audit. |
+| Sending logs async without retry/outbox | Events lost on crashes, network errors, or full queues. | Durable queues/outboxes, idempotency, lag and error monitoring. |
+| Sampling all access events | Unable to prove a complete event sequence. | Identify critical events needing full coverage; optimize cost at other layers. |
+| Retaining logs indefinitely | Increases leak risk and conflicts with storage limitation. | Purpose-based retention, delete from primary and copies, governed exception handling. |
+| Not auditing reads/exports of audit logs themselves | Authorized log viewers can conduct unauthorized surveillance. | Audit queries, exports, and audit system configuration changes. |
+| Assuming "no logs = no access" | Misses bypasses, silent sources, or broken schemas. | Coverage matrix, health monitoring, cross-source reconciliation. |
+| Alerting directly with plaintext PII | Secondary notification channels leak data. | Alerts use role-restricted IDs/case links without attaching raw data. |
 
-## 13. Danh sách kiểm tra triển khai
+## 13. Implementation checklist
 
-- [ ] Xác định mục đích audit log, nhóm dữ liệu cá nhân và các nghĩa vụ liên quan.
-- [ ] Liệt kê đầy đủ đường truy cập: ứng dụng, API, job nền, DB, storage, KMS, admin và tích hợp.
-- [ ] Chuẩn hóa event schema: event_id, schema_version, UTC time, actor, action, resource, purpose, decision, outcome, correlation.
-- [ ] Có quy tắc nhận dạng actor và nguồn sự kiện đã xác thực; không tin dữ liệu client tự khai.
-- [ ] Ghi nhận truy cập bị từ chối, hoàn tất, lỗi, hành động hàng loạt, chia sẻ và thay đổi quyền.
-- [ ] Không ghi plaintext hồ sơ, secret, token, request/response body hoặc truy vấn nhạy cảm vào log.
-- [ ] Kiểm tra schema và thực hiện minimization, masking/pseudonymization khi phù hợp.
-- [ ] Có chiến lược gửi bền vững, retry, dedup, cảnh báo khi producer ngừng gửi và đối soát phạm vi bao phủ.
-- [ ] Kho audit có phân quyền, mã hóa, tách nhiệm vụ, chính sách chống sửa/xóa và quy trình kiểm chứng.
-- [ ] Mọi truy vấn, export, thay đổi quyền và retention của chính audit log đều được kiểm soát và ghi nhận.
-- [ ] Có thời hạn lưu giữ, xử lý backup, ngoại lệ giữ lại và cơ chế xóa khi hết thời hạn.
-- [ ] Xác định cách audit phục vụ quyền của chủ thể dữ liệu, thông báo minh bạch và đánh giá tác động quyền riêng tư.
-- [ ] Kiểm thử một luồng truy cập hợp lệ, một lần DENY, một export, một tác vụ batch, một lỗi emit và một vụ việc điều tra.
+- [ ] Defined audit log purpose, personal data categories, and applicable obligations.
+- [ ] Inventoried all access paths: apps, APIs, background jobs, DBs, storage, KMS, admin tools, and integrations.
+- [ ] Standardized event schema: `event_id`, `schema_version`, UTC time, actor, action, resource, purpose, decision, outcome, correlation.
+- [ ] Established rules for identifying authenticated actors and event sources; never trust self-declared client data.
+- [ ] Recorded denied accesses, completions, errors, bulk actions, sharing, and permission changes.
+- [ ] Never write plaintext profiles, secrets, tokens, request/response bodies, or sensitive queries into logs.
+- [ ] Validated schemas and applied minimization, masking/pseudonymization where appropriate.
+- [ ] Implemented durable delivery, retries, deduplication, silent-producer alerts, and coverage reconciliation.
+- [ ] Audit store enforces access control, encryption, separation of duties, tamper/deletion protection, and verification procedures.
+- [ ] All queries, exports, permission changes, and retention updates on the audit log itself are controlled and audited.
+- [ ] Defined retention periods, backup handling, legal holds, and end-of-life deletion mechanisms.
+- [ ] Defined how audit logs support data subject rights, transparent notice, and privacy impact assessment.
+- [ ] Tested one valid access flow, one DENY, one export, one batch job, one emit failure, and one investigative case.
 
-## 14. Câu hỏi tự kiểm tra và bài tập
+## 14. Self-check questions and exercises
 
-**Câu hỏi 1.** Một API gateway ghi: GET /profile/123, HTTP 200, user_id=45. Vì sao log này chưa đủ để trả lời “ai đã truy cập dữ liệu cá nhân nào, vì mục đích gì”?
+**Question 1.** An API gateway logs: `GET /profile/123, HTTP 200, user_id=45`. Why is this log insufficient to answer "who accessed which personal data, and for what purpose"?
 
-*Gợi ý:* so sánh metadata HTTP với tenant, mục đích xử lý, chính sách cho phép, phạm vi trường và kết quả nghiệp vụ thực tế.
+*Hint:* compare HTTP metadata against tenant, processing purpose, authorization policy, field scope, and actual business outcome.
 
-**Câu hỏi 2.** Một quản trị viên yêu cầu lưu toàn bộ request/response body vào audit để “dễ điều tra”. Bạn sẽ đề xuất schema và kiểm soát nào để vẫn có thể điều tra mà giảm rủi ro quyền riêng tư?
+**Question 2.** An administrator asks to store full request/response bodies in audit logs for "easier investigation." What schema and controls would you propose to preserve investigative capability while reducing privacy risk?
 
-*Gợi ý:* whitelist sự kiện, ID tham chiếu, reason code, record count, dữ liệu nhạy cảm, quyền truy vấn và retention.
+*Hint:* event allowlist, reference IDs, reason codes, record counts, sensitive data handling, query permissions, and retention.
 
-**Câu hỏi 3.** Audit pipeline bị ngừng gửi 20 phút. Nhóm vận hành không thấy yêu cầu xuất dữ liệu trong thời gian đó. Có thể kết luận không có export hay không? Cần đối chiếu nguồn nào?
+**Question 3.** The audit pipeline stops emitting for 20 minutes. Operations sees no data export requests during that window. Can we conclude no exports occurred? Which sources must be reconciled?
 
-*Gợi ý:* health monitoring, job export, object storage, DB audit, outbox/queue, API log và dấu hiệu mất sự kiện.
+*Hint:* health monitoring, export jobs, object storage, DB audits, outboxes/queues, API logs, and event-loss indicators.
 
-**Bài tập tình huống:** doanh nghiệp vận hành hệ thống hồ sơ khách hàng đa tenant, trong đó nhân viên hỗ trợ được xem một phần thông tin; quản trị viên có thể cấp quyền xuất dữ liệu; đối tác được nhận báo cáo tổng hợp. Hãy thiết kế:
+**Scenario exercise:** an enterprise runs a multi-tenant customer profile system where support staff view partial details, admins can grant export permissions, and partners receive aggregated reports. Design:
 
-1. Ma trận sự kiện cho đọc, tìm kiếm, xuất, chia sẻ, thay đổi quyền và từ chối truy cập.
-2. Một JSON audit event có đủ actor, mục đích, phân quyền, kết quả, correlation nhưng không lộ PII.
-3. Cách tách audit service khỏi application service, ngăn xóa dấu vết và xác minh pipeline không mất log.
-4. Ba rule cảnh báo cụ thể kèm cách giảm false positive.
-5. Chính sách retention và cách phản hồi yêu cầu truy cập/xóa liên quan đến log, bao gồm các trường hợp phải giữ bằng chứng hợp lệ.
+1. An event matrix for read, search, export, share, permission change, and access denial.
+2. A JSON audit event containing actor, purpose, authorization, outcome, and correlation without leaking PII.
+3. How to isolate the audit service from the application service, prevent trail deletion, and verify zero log loss in the pipeline.
+4. Three concrete alert rules along with false-positive reduction techniques.
+5. A retention policy and approach to responding to access/deletion requests involving logs, including cases where valid evidence must be retained.
 
-**Kết luận:** audit log cho truy cập dữ liệu là năng lực kiểm chứng và trách nhiệm giải trình thiết yếu của hệ thống bảo vệ quyền riêng tư. Một giải pháp tốt ghi nhận **đúng hành động, đúng ngữ cảnh, đủ bằng chứng**, đồng thời giới hạn dữ liệu được ghi, người được xem và thời gian lưu, để hoạt động giám sát không trở thành một nguồn rủi ro mới.
-
+**Conclusion:** data access audit logging is a core verification and accountability capability of privacy protection systems. A strong solution records **the right actions, right context, and sufficient evidence**, while limiting what data is recorded, who can view it, and how long it is kept, so monitoring does not become a new source of risk.

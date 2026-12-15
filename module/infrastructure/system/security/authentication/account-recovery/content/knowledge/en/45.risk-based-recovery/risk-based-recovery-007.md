@@ -1,106 +1,106 @@
 # Risk decision explanation
 
-## 1. Giải thích quyết định rủi ro trong khôi phục tài khoản
+## 1. Explaining risk decisions in account recovery
 
-Risk decision explanation là cách hệ thống mô tả **quyết định đã đưa ra, căn cứ của quyết định, phạm vi áp dụng và bước tiếp theo** trong một hồ sơ khôi phục tài khoản.
+Risk decision explanation is how the system describes **the decision made, the basis for the decision, the applicable scope, and the next step** in an account recovery case.
 
-Người dùng có thể mất mật khẩu, TOTP, passkey hoặc thiết bị xác thực. Hệ thống phục hồi có thể yêu cầu bằng chứng bổ sung, tạm hoãn một thao tác, chuyển sang hỗ trợ hoặc từ chối sử dụng một mã. Nếu chỉ hiện “Không thể tiếp tục”, người dùng khó biết cần làm gì. Nếu trả toàn bộ tín hiệu và ngưỡng điểm, hệ thống có thể tiết lộ thông tin tài khoản hoặc giúp kẻ tấn công điều chỉnh hành vi.
+Users may lose a password, TOTP, passkey, or authentication device. The recovery system may require additional evidence, pause an operation, route to support, or reject use of a code. If it only displays "Cannot continue", users struggle to know what to do. If it returns all signals and score thresholds, the system may leak account information or help attackers tune their behavior.
 
-Thiết kế lời giải thích cần đáp ứng đồng thời ba nhu cầu:
+Explanation design must simultaneously meet three needs:
 
-- Người dùng hiểu trạng thái và có bước tiếp theo khả thi.
-- Nhân viên có thẩm quyền hiểu đủ để hỗ trợ đúng quy trình.
-- Nhóm bảo mật truy xuất được quyết định thực tế để điều tra và cải tiến.
+- Users understand the status and have an actionable next step.
+- Authorized staff understand enough to provide support per procedure.
+- Security teams can trace actual decisions for investigation and improvement.
 
-Ví dụ, một hồ sơ bị chuyển sang kiểm tra bổ sung vì kênh phục hồi vừa thay đổi và chưa có bằng chứng độc lập đủ mạnh. Lời giải thích cho người dùng có thể là: “Để tiếp tục khôi phục, bạn cần hoàn tất bước xác minh bổ sung được hiển thị.” Bản ghi nội bộ lưu rõ quy tắc, phiên bản chính sách và bằng chứng còn thiếu.
+For example, a case is routed to additional checks because the recovery channel recently changed and there is not yet sufficiently strong independent evidence. The user-facing explanation could be: "To continue recovery, you need to complete the additional verification step shown." The internal record stores the exact rules, policy version, and missing evidence.
 
-**Phạm vi minh họa:** tên mã lý do, cấu trúc dữ liệu, API và mẫu thông báo trong bài là thiết kế ví dụ. Chúng cần được điều chỉnh theo mô hình đe dọa, phương thức phục hồi và chính sách của từng dịch vụ.
+**Illustrative scope:** reason code names, data structures, APIs, and notification templates in this lesson are example designs. They must be adapted to each service's threat model, recovery methods, and policies.
 
-## 2. Phân biệt dữ kiện, suy luận, chính sách và kết quả
+## 2. Distinguish facts, inferences, policy, and outcomes
 
-Một lời giải thích chính xác không được biến chỉ báo rủi ro thành kết luận chắc chắn về danh tính.
+An accurate explanation must not turn a risk indicator into a definitive conclusion about identity.
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Dữ kiện đã quan sát | Có sự kiện đổi email phục hồi vào thời điểm T | Thông tin có nguồn và thời điểm cụ thể |
-| Chất lượng dữ liệu | Nguồn lịch sử thiết bị chưa trả lời | Chưa có đủ dữ liệu để đánh giá phần tương ứng |
-| Suy luận rủi ro | Tổ hợp tín hiệu làm tăng mức bất định | Ước lượng hoặc phân loại, có thể sai |
-| Điều kiện chính sách | Thay MFA cần bộ bằng chứng được chấp nhận | Điều kiện bắt buộc của thao tác |
-| Quyết định | Yêu cầu xác minh bổ sung | Hành động hệ thống chọn tại thời điểm đánh giá |
-| Kết quả thực thi | Chưa thay đổi MFA | Điều thực sự đã xảy ra sau quyết định |
+| Observed fact | Recovery email change event occurred at time T | Information with a specific source and timestamp |
+| Data quality | Device history source did not respond | Insufficient data yet to assess the corresponding part |
+| Risk inference | Signal combination increases uncertainty level | Estimate or classification; can be wrong |
+| Policy condition | Replacing MFA requires an accepted evidence set | Mandatory condition of the operation |
+| Decision | Require additional verification | Action selected by the system at assessment time |
+| Execution outcome | MFA not yet changed | What actually happened after the decision |
 
-“Thiết bị chưa được nhận diện trong lịch sử” không đồng nghĩa “người yêu cầu là kẻ tấn công”. “Không truy xuất được dữ liệu” cũng không đồng nghĩa “người dùng cung cấp thông tin sai”.
+"Device not recognized in history" does not mean "the requester is an attacker". "Unable to retrieve data" also does not mean "the user provided wrong information".
 
-Điểm rủi ro thấp chỉ thể hiện đánh giá trong bối cảnh đã quan sát. Nó không tự chứng minh quyền đặt lại mật khẩu, gỡ MFA hoặc đăng ký passkey. NIST SP 800-63B-4 nêu rõ chỉ báo gian lận không thay thế yếu tố xác thực hoặc tự thay đổi AAL của giao dịch. [NIST SP 800-63B-4, mục 2](https://pages.nist.gov/800-63-4/sp800-63b.html#aal)
+A low risk score only reflects assessment within the observed context. It does not by itself prove permission to reset a password, remove MFA, or register a passkey. NIST SP 800-63B-4 states clearly that fraud indicators do not replace authentication factors or automatically change a transaction's AAL. [NIST SP 800-63B-4, Section 2](https://pages.nist.gov/800-63-4/sp800-63b.html#aal)
 
-Lời giải thích cần giữ đúng ranh giới này. Tránh diễn đạt “đã xác minh danh tính” khi hệ thống mới chỉ xác nhận người yêu cầu truy cập được một hộp thư.
+Explanations must preserve this boundary. Avoid phrasing like "identity verified" when the system has only confirmed the requester can access a single mailbox.
 
-## 3. Tách lời giải thích theo đối tượng được phép xem
+## 3. Separate explanations by authorized audience
 
-Một bản ghi quyết định có thể tạo ra nhiều cách trình bày. Quyền xem phải được kiểm tra trên máy chủ cho từng lần truy cập.
+One decision record can produce multiple presentations. Viewing permissions must be checked on the server for each access.
 
-| Đối tượng | Thông tin phù hợp | Thông tin cần hạn chế |
+| Audience | Appropriate information | Information to restrict |
 | --- | --- | --- |
-| Người chưa xác minh quyền đối với hồ sơ | Thông báo tiếp nhận chung và hướng dẫn chung | Tài khoản có tồn tại không, phương thức đã đăng ký, tín hiệu nội bộ |
-| Người có ngữ cảnh phục hồi đã được xác minh phù hợp | Trạng thái hồ sơ, bước xác minh được phép, cách nhờ hỗ trợ | Trọng số, ngưỡng phát hiện, danh sách nguồn tình báo |
-| Nhân viên hỗ trợ đúng thẩm quyền | Lý do nghiệp vụ, yêu cầu còn thiếu, đường xử lý được phép | Bí mật xác thực, dữ liệu điều tra ngoài phạm vi công việc |
-| Nhóm điều tra được phân quyền | Chuỗi quyết định, căn cứ, phiên bản chính sách, tham chiếu bằng chứng | Dữ liệu không cần thiết cho mục đích điều tra |
+| Person who has not verified rights to the case | Generic intake notice and general guidance | Whether account exists, registered methods, internal signals |
+| Person with appropriately verified recovery context | Case status, permitted verification steps, how to reach support | Weights, detection thresholds, intelligence source lists |
+| Properly authorized support staff | Business reasons, missing requirements, permitted handling paths | Authentication secrets, investigation data outside job scope |
+| Authorized investigation team | Decision chain, basis, policy version, evidence references | Data unnecessary for investigation purposes |
 
-Mức chi tiết không chỉ phụ thuộc người xem đã đăng nhập hay chưa. Phiên hiện tại có thể bị chiếm quyền hoặc chưa đủ bảo đảm cho một thao tác nhạy cảm. Ngữ cảnh phục hồi chỉ nên cấp quyền hẹp, gắn với đúng hồ sơ và mục đích.
+The level of detail does not depend solely on whether the viewer is logged in. The current session may be compromised or lack sufficient assurance for a sensitive operation. A recovery context should only grant narrow privileges bound to the exact case and purpose.
 
-Một người đã xác minh mã gửi qua email không mặc nhiên có quyền xem toàn bộ lịch sử thiết bị, đổi số điện thoại hoặc thay MFA. Hệ thống xác định phạm vi được xem riêng với phạm vi được thay đổi.
+Someone who verified a code sent via email does not implicitly have permission to view full device history, change a phone number, or replace MFA. The system defines viewing scope separately from modification scope.
 
-### 3.1. Không làm lộ tài khoản ở bước khởi tạo
+### 3.1. Do not disclose account existence at initiation
 
-Tại endpoint công khai nhận email hoặc tên đăng nhập, lời giải thích có thể dùng:
+At a public endpoint accepting an email or username, the explanation can use:
 
-> Nếu thông tin phù hợp với một tài khoản và có phương thức khôi phục khả dụng, hướng dẫn sẽ được gửi qua kênh đã đăng ký. Bạn cũng có thể xem hướng dẫn hỗ trợ chung.
+> If the information matches an account and an available recovery method exists, instructions will be sent via the registered channel. You can also view general support instructions.
 
-Không trả “Tài khoản này vừa thay số điện thoại nên bị chặn” cho bất kỳ ai nhập email. Thông báo như vậy vừa xác nhận tài khoản tồn tại vừa tiết lộ lịch sử bảo mật.
+Do not return "This account recently changed its phone number so it is blocked" to anyone entering an email. Such a message both confirms the account exists and leaks security history.
 
-OWASP khuyến nghị phản hồi xác thực và phục hồi theo cách chung để hạn chế dò tài khoản; sự khác biệt ở HTTP status hoặc thời gian xử lý cũng có thể làm lộ thông tin dù nội dung trang giống nhau. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
+OWASP recommends generic authentication and recovery responses to limit account enumeration; differences in HTTP status or processing time can also leak information even when page content is identical. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
 
-Trong một API minh họa, server có thể trả cùng dạng 202 Accepted cho các yêu cầu khởi tạo được tiếp nhận. Đây là lựa chọn thiết kế, không phải yêu cầu phải dùng 202 cho mọi lỗi. Lỗi cú pháp hoặc giới hạn lưu lượng có thể có phản hồi riêng, nhưng không được phụ thuộc vào việc tài khoản có tồn tại để tạo kênh dò.
+In an illustrative API, the server can return the same `202 Accepted` form for accepted initiation requests. This is a design choice, not a requirement to use 202 for every error. Syntax errors or rate limits can have separate responses, but must not depend on whether the account exists to create an enumeration oracle.
 
-## 4. Thiết kế mã lý do ổn định và có ý nghĩa
+## 4. Design stable and meaningful reason codes
 
-Mã lý do là định danh máy đọc được, tách khỏi câu chữ hiển thị. Mỗi mã cần có định nghĩa, nguồn sinh, điều kiện áp dụng và chính sách tiết lộ.
+Reason codes are machine-readable identifiers, separate from display wording. Each code needs a definition, generation source, applicability conditions, and disclosure policy.
 
-| Mã lý do nội bộ minh họa | Định nghĩa | Hướng giải thích cho người dùng đã có quyền xem |
+| Illustrative internal reason code | Definition | Explanation direction for authorized viewers |
 | --- | --- | --- |
-| REQUIRED_PROOF_MISSING | Chưa có đủ bằng chứng cho thao tác yêu cầu | Cần hoàn tất xác minh bổ sung |
-| RECENT_RECOVERY_CHANNEL_CHANGE | Có thay đổi kênh phục hồi trong khoảng theo dõi | Dùng thông báo về yêu cầu kiểm tra bổ sung nếu chính sách cho phép |
-| ELEVATED_REQUEST_RISK | Tổ hợp tín hiệu đạt điều kiện xử lý tăng cường | Yêu cầu cần được xem xét thêm |
-| REQUIRED_SIGNAL_UNAVAILABLE | Thiếu dữ liệu bắt buộc để ra quyết định hiện tại | Chưa thể hoàn tất kiểm tra; thử lại hoặc chọn đường hỗ trợ |
-| CURRENT_PROOF_INVALID | Bằng chứng hiện tại không dùng được | Không thể dùng mã hoặc liên kết này |
-| RECOVERY_CASE_EXPIRED | Hồ sơ đã hết hạn | Cần bắt đầu lại theo hướng dẫn |
-| PROTECTED_ACCOUNT_POLICY | Tài khoản hoặc thao tác có kiểm soát đặc biệt | Cần đi theo quy trình được chỉ định |
+| `REQUIRED_PROOF_MISSING` | Insufficient evidence yet for the requested operation | Need to complete additional verification |
+| `RECENT_RECOVERY_CHANNEL_CHANGE` | Recovery channel changed within the monitoring window | Use notice about additional check requirement if policy allows |
+| `ELEVATED_REQUEST_RISK` | Signal combination meets criteria for enhanced handling | Request requires further review |
+| `REQUIRED_SIGNAL_UNAVAILABLE` | Missing mandatory data to make the current decision | Cannot complete checks yet; retry or choose support path |
+| `CURRENT_PROOF_INVALID` | Current evidence cannot be used | Cannot use this code or link |
+| `RECOVERY_CASE_EXPIRED` | Case has expired | Need to restart per instructions |
+| `PROTECTED_ACCOUNT_POLICY` | Account or operation has special controls | Must follow the designated workflow |
 
-Một mã như RECENT_RECOVERY_CHANNEL_CHANGE không nên chứa cả email, số điện thoại và tên nguồn phát hiện trong chuỗi của nó. Dữ liệu ngữ cảnh, nếu cần lưu, phải nằm trong trường có cấu trúc và được kiểm soát truy cập.
+A code such as `RECENT_RECOVERY_CHANNEL_CHANGE` should not embed the email, phone number, and detection source name inside its string. Contextual data, if it needs to be stored, must live in structured fields with access control.
 
-Không sử dụng câu tiếng Việt làm khóa nghiệp vụ. Thay đổi bản dịch hoặc sửa chính tả không được làm thay đổi logic hoặc phá liên kết lịch sử.
+Do not use natural-language sentences as business keys. Updating translations or fixing typos must not alter logic or break historical links.
 
-### 4.1. Chọn lý do chính nhưng giữ các lý do liên quan
+### 4.1. Pick a primary reason while keeping related reasons
 
-Một hồ sơ có thể đồng thời thiếu bằng chứng, có điểm cao và gặp nguồn dữ liệu timeout. Không nên lấy phần tử đầu tiên của một tập hợp không có thứ tự rồi gọi đó là “lý do chính”.
+A case can simultaneously lack evidence, have a high score, and hit a timed-out data source. Do not take the first element of an unordered set and call it the "primary reason".
 
-Chính sách cần quy định ưu tiên. Ví dụ:
+Policy needs to specify precedence. Example:
 
-1. Tình trạng làm thao tác hiện tại không còn hợp lệ, như hồ sơ hết hạn.
-2. Điều kiện bảo vệ bắt buộc của tài khoản hoặc sự cố đã được xác nhận.
-3. Dữ liệu bắt buộc chưa đủ.
-4. Yêu cầu kiểm soát tăng cường do đánh giá rủi ro.
-5. Bộ bằng chứng còn thiếu ở đường phục hồi hiện tại.
+1. Conditions making the current operation no longer valid, such as case expiration.
+2. Mandatory account protection conditions or confirmed incidents.
+3. Insufficient mandatory data.
+4. Enhanced control requirement from risk assessment.
+5. Missing evidence set on the current recovery path.
 
-Thứ tự này là ví dụ, không phải quy tắc chung cho mọi hệ thống. Điều quan trọng là bộ quyết định và bộ trình bày sử dụng cùng cách xác định nguyên nhân.
+This ordering is an example, not a universal rule for all systems. What matters is that the decision engine and presentation layer use the same way of determining causes.
 
-Bản ghi nội bộ vẫn giữ toàn bộ lý do có liên quan. Thông báo người dùng có thể chỉ nêu một trạng thái và một bước tiếp theo để tránh gây rối hoặc tiết lộ quá mức.
+The internal record still retains all relevant reasons. User messages may state only one status and one next step to avoid confusion or over-disclosure.
 
-## 5. Tạo bản ghi giải thích cùng lúc với quyết định
+## 5. Generate the explanation record alongside the decision
 
-Không đợi đến khi có khiếu nại rồi chạy lại mô hình hiện tại để đoán vì sao hệ thống đã xử lý hồ sơ hôm trước.
+Do not wait until a complaint arrives and re-run the current model to guess why the system handled a case yesterday.
 
-Một cấu trúc nội bộ có thể như sau:
+An internal structure can look like:
 
 ~~~json
 {
@@ -124,88 +124,88 @@ Một cấu trúc nội bộ có thể như sau:
 }
 ~~~
 
-Đây là dữ liệu giả định dành cho hệ thống nội bộ. Không dùng nguyên đối tượng này làm response của endpoint công khai.
+This is hypothetical data for internal systems. Do not use this raw object as the response of a public endpoint.
 
-Các trường cần được hiểu cụ thể:
+Fields must be understood specifically:
 
-- policyVersion xác định chính sách đã dùng, bao gồm ưu tiên quy tắc.
-- modelVersion xác định mô hình hoặc bộ quy tắc chấm điểm, nếu có.
-- dataQuality mô tả độ đầy đủ đối với chính sách đó; COMPLETE không có nghĩa hệ thống biết mọi thông tin về người dùng.
-- evidenceRefs tham chiếu sự kiện hoặc kết quả kiểm tra, không chứa OTP, recovery code hay token.
-- publicTemplateVersion giúp xác định người dùng đã nhận loại thông báo nào.
-- executionStatus tách đề xuất xử lý khỏi việc thay đổi tài khoản đã thực hiện.
+- `policyVersion` identifies the policy used, including rule precedence.
+- `modelVersion` identifies the scoring model or rule set, if applicable.
+- `dataQuality` describes completeness relative to that policy; `COMPLETE` does not mean the system knows everything about the user.
+- `evidenceRefs` references events or verification check results; it does not contain OTPs, recovery codes, or tokens.
+- `publicTemplateVersion` helps identify which type of message the user received.
+- `executionStatus` separates the handling proposal from the account change actually executed.
 
-Nếu dữ liệu và mô hình cho phép, lưu đủ đặc trưng đã chuẩn hóa để tái hiện đánh giá trong thời hạn lưu cho phép. Không giữ mọi dữ liệu thô vô thời hạn chỉ để phục vụ khả năng tái hiện.
+If data and models allow, store sufficient normalized features to reproduce the evaluation within the permitted retention period. Do not keep all raw data indefinitely solely for reproducibility.
 
-Sau khi dữ liệu được xóa theo chính sách, hệ thống phải phản ánh giới hạn điều tra còn lại. Không khẳng định có thể tái hiện chính xác nếu những đầu vào cần thiết đã không còn.
+Once data is deleted per policy, the system must reflect the remaining investigation limitations. Do not claim exact reproducibility if the required inputs no longer exist.
 
-## 6. Viết thông báo rõ ràng và có bước tiếp theo
+## 6. Write clear messages with next steps
 
-Một thông báo dành cho người dùng đã có quyền xem hồ sơ nên làm rõ bốn điểm:
+A message for a user authorized to view the case should clarify four points:
 
 ~~~text
-Trạng thái: Hồ sơ đang ở đâu?
-Phạm vi: Thao tác nào chưa được thực hiện?
-Bước tiếp theo: Người dùng có thể làm gì?
-Hỗ trợ: Có đường thay thế nào nếu không còn phương tiện đó?
+Status: Where does the case stand?
+Scope: Which operation has not yet been performed?
+Next step: What can the user do?
+Support: What alternative path exists if that method is unavailable?
 ~~~
 
-Ví dụ:
+Example:
 
-> Yêu cầu thay phương thức xác thực cần thêm một bước kiểm tra. Phương thức hiện tại chưa được thay đổi. Hãy chọn một cách xác minh khả dụng bên dưới. Nếu bạn không còn truy cập được các phương thức này, hãy dùng quy trình hỗ trợ khôi phục.
+> The request to change your authentication method requires an additional check. Your current method has not been changed yet. Please choose an available verification option below. If you no longer have access to these methods, use the recovery support workflow.
 
-Câu “phương thức hiện tại chưa được thay đổi” chỉ được hiển thị khi máy chủ đã xác định đúng trạng thái thực thi. Nếu chưa biết thao tác đã thành công hay chưa, dùng trạng thái đang xác nhận và ngăn gửi lặp gây thay đổi cạnh tranh.
+The sentence "Your current method has not been changed yet" should only be displayed when the server has confirmed the exact execution status. If it is not yet known whether the operation succeeded, use a confirming status and prevent duplicate submissions from causing concurrent changes.
 
-### 6.1. Tránh hứa hẹn không có cơ sở
+### 6.1. Avoid unsubstantiated promises
 
-Không nói “Sau 24 giờ tài khoản chắc chắn được mở lại” nếu hết thời gian chờ vẫn còn phải đánh giá và xác minh.
+Do not say "After 24 hours your account will definitely be unlocked" if evaluation and verification are still required after the waiting period expires.
 
-Có thể nói:
+Instead, say:
 
-> Yêu cầu đang trong giai đoạn chờ kiểm tra. Sau thời điểm hiển thị, hệ thống sẽ đánh giá điều kiện tiếp tục. Nếu cần thêm thông tin, hướng dẫn sẽ được cập nhật trong hồ sơ.
+> The request is in a review waiting period. After the displayed time, the system will evaluate conditions to continue. If additional information is needed, instructions will be updated in the case.
 
-Chỉ hiển thị thời điểm khi chính sách cho phép công bố và server đã có mốc thời gian hợp lệ. Thời gian chờ không tự chứng minh người yêu cầu là chủ tài khoản.
+Only display timestamps when policy permits disclosure and the server holds a valid timestamp. Waiting time does not by itself prove the requester is the account owner.
 
-### 6.2. Tránh yêu cầu không thể hoàn thành
+### 6.2. Avoid impossible-to-complete prompts
 
-Nếu người dùng đã khai mất thiết bị TOTP, lời giải thích không nên kết thúc bằng “Hãy nhập TOTP trên thiết bị đã mất” mà không cung cấp phương án khác.
+If the user has stated they lost their TOTP device, the explanation should not end with "Enter the TOTP on your lost device" without offering another option.
 
-Hệ thống chỉ hiển thị phương thức thay thế thực sự được hỗ trợ và được phép cho hồ sơ. Không bịa đường phục hồi, không tự hạ yêu cầu xác minh vì người dùng không còn phương tiện.
+The system only displays alternative methods that are genuinely supported and permitted for the case. Do not invent recovery paths, and do not lower verification requirements just because the user no longer has their method.
 
-### 6.3. Tránh quy kết người dùng gian lận
+### 6.3. Avoid accusing the user of fraud
 
-| Câu dễ gây hiểu nhầm | Cách diễn đạt phù hợp hơn |
+| Misleading phrasing | More appropriate phrasing |
 | --- | --- |
-| Bạn là người dùng nguy hiểm | Yêu cầu này cần kiểm tra bổ sung |
-| Bạn đã khai sai thông tin vì hệ thống không có dữ liệu | Hiện chưa thể hoàn tất một số kiểm tra cần thiết |
-| Điểm 82 chứng minh tài khoản bị đánh cắp | Đánh giá hiện tại yêu cầu xử lý tăng cường |
-| Mã sai vì email không thuộc tài khoản nào | Không thể dùng mã hoặc liên kết này; hãy làm theo hướng dẫn khôi phục |
-| Tắt VPN là chắc chắn được chấp thuận | Hãy dùng quy trình xác minh được cung cấp |
+| You are a dangerous user | This request requires additional verification |
+| You submitted false info because the system lacks data | Some required checks cannot be completed right now |
+| Score 82 proves the account was stolen | Current evaluation requires enhanced handling |
+| Invalid code because email belongs to no account | Cannot use this code or link; please follow recovery instructions |
+| Turn off VPN and you will definitely be approved | Please use the provided verification workflow |
 
-Thông báo cần hỗ trợ khả năng tiếp cận và bản địa hóa. Không dùng riêng màu đỏ hoặc một biểu tượng để truyền đạt trạng thái; nút hành động cần có tên rõ ràng.
+Messages need to support accessibility and localization. Do not rely solely on red color or a single icon to convey status; action buttons need clear labels.
 
-## 7. Không biến lời giải thích thành công cụ dò quy tắc
+## 7. Do not turn explanations into a rule-probing oracle
 
-Một endpoint trả chi tiết sau mỗi lần thử có thể trở thành oracle: kẻ tấn công thay một đầu vào, quan sát điểm hoặc mã lý do, rồi suy ra cách né kiểm soát.
+An endpoint returning detailed feedback after every attempt can become an oracle: an attacker varies one input, observes the score or reason code, and deduces how to evade controls.
 
-Những dữ liệu không nên mặc nhiên công bố gồm:
+Data that should not be disclosed by default includes:
 
-- Trọng số và ngưỡng chính xác của từng tín hiệu.
-- Danh sách IP hoặc thiết bị được tin cậy của một tài khoản.
-- Phương thức MFA hoặc kênh phục hồi khi chưa đủ quyền xem.
-- Tên nguồn chống gian lận, kết quả tra cứu hoặc dữ liệu điều tra.
-- Quy tắc nội bộ cho phép bỏ qua một điều kiện.
-- Khác biệt chi tiết giữa mã không tồn tại, mã của tài khoản khác và mã đã dùng.
+- Exact weights and thresholds of individual signals.
+- Lists of trusted IPs or devices for an account.
+- MFA methods or recovery channels without sufficient viewing privileges.
+- Anti-fraud vendor names, lookup results, or investigation data.
+- Internal rules allowing a condition to be bypassed.
+- Detailed differences between a nonexistent code, another account's code, and an already-used code.
 
-Thông báo chung cần nhất quán ở response body, header, URL chuyển hướng và luồng giao diện. Trang tracking hoặc endpoint xem lời giải thích cũng có thể làm lộ thông tin nếu chỉ endpoint khởi tạo được bảo vệ.
+Generic messages must be consistent across response bodies, headers, redirect URLs, and UI flows. Tracking pages or explanation-viewing endpoints can also leak information if only the initiation endpoint is protected.
 
-Nếu cung cấp mã tham chiếu công khai, mã đó không phải bằng chứng danh tính và không thay thế kiểm soát truy cập. Việc biết caseId hoặc decisionId không được cho phép đọc hồ sơ, thay email, gỡ MFA hoặc duyệt khôi phục.
+If providing a public reference code, that code is not proof of identity and does not replace access control. Knowing `caseId` or `decisionId` must not grant permission to read the case, change email, remove MFA, or approve recovery.
 
-Để giảm lạm dụng, áp dụng kiểm soát truy cập theo đối tượng và giới hạn truy vấn phù hợp. Với API hiển thị dữ liệu nhạy cảm, cần cấu hình cache để tránh trình duyệt hoặc proxy dùng lại thông tin giữa các người dùng.
+To reduce abuse, apply object-level access control and appropriate query rate limits. For APIs displaying sensitive data, configure caching to avoid browsers or proxies reusing information across users.
 
-## 8. Ví dụ Java: tách quyết định nội bộ khỏi thông báo
+## 8. Java example: separate internal decisions from messages
 
-Đoạn mã sau chỉ minh họa lớp biểu diễn thông báo. Nó không thực hiện xác thực, xác minh danh tính, chấm điểm hoặc thay đổi tài khoản. Ví dụ dùng record nên cần Java 16 trở lên.
+The snippet below only illustrates the message-representation layer. It does not perform authentication, identity verification, scoring, or account modifications. The example uses records, requiring Java 16 or higher.
 
 ~~~java
 import java.util.List;
@@ -288,120 +288,120 @@ public final class RecoveryExplanation {
 }
 ~~~
 
-Các điểm thiết kế trong ví dụ:
+Design points in the example:
 
-- PublicReceipt không nhận thông tin tài khoản hoặc quyết định nội bộ, nên lớp này không tạo thông báo khác nhau theo việc tài khoản tồn tại.
-- CaseExplanation chỉ biểu diễn bước tiếp theo, không chứa score hoặc reasonCodes.
-- InternalDecision là đối tượng riêng; không serialize nó trực tiếp vào response.
-- Danh sách lý do được sao chép để hạn chế việc sửa dữ liệu sau khi tạo đối tượng.
-- Message key do server chọn từ tập hữu hạn, sau đó được dịch bằng bộ tài nguyên đã quản lý phiên bản.
+- `PublicReceipt` does not accept account information or internal decisions, so this class does not produce different messages based on whether the account exists.
+- `CaseExplanation` only represents the next step, containing no `score` or `reasonCodes`.
+- `InternalDecision` is a separate object; do not serialize it directly into responses.
+- The reason list is copied to restrict modifying data after object creation.
+- Message keys are chosen by the server from a finite set, then translated via version-managed resource bundles.
 
-Phương thức forAuthorizedCase không tự kiểm tra quyền. Tên phương thức và phạm vi package không phải biện pháp phân quyền. Service gọi nó phải xác minh người yêu cầu có quyền xem đúng hồ sơ ở trạng thái hiện tại.
+The `forAuthorizedCase` method does not check permissions itself. Method names and package visibility are not authorization controls. Services calling it must verify the requester is authorized to view the exact case in its current state.
 
-Đường hỗ trợ trong nextStepKey cũng không cấp quyền thay đổi tài khoản. Backend vẫn cần kiểm tra mọi điều kiện khi người dùng thực hiện bước tiếp theo.
+The support path in `nextStepKey` also does not grant permission to modify the account. The backend still needs to verify all conditions when the user performs the next step.
 
-Trong hệ thống thật, cần ràng buộc tổ hợp action và reasons bằng schema hoặc bộ quyết định để tránh tổ hợp mâu thuẫn. Ví dụ chỉ mô tả cách tách DTO, không mô tả toàn bộ workflow.
+In a real system, combinations of `action` and `reasons` must be constrained by schema or the decision engine to avoid contradictory combinations. The example only illustrates separating DTOs, not the entire workflow.
 
-## 9. Giữ lời giải thích nhất quán với thực thi
+## 9. Keep explanations consistent with execution
 
-Giả sử đánh giá D1 lúc 10:00 cho phép tiếp tục xác minh. Lúc 10:02, tài khoản nhận báo cáo sự cố đã được xác nhận. Lúc 10:03, người dùng nộp mã để hoàn tất.
+Suppose evaluation D1 at 10:00 allows continuing verification. At 10:02, the account receives a confirmed incident report. At 10:03, the user submits a code to complete.
 
-Nếu server chỉ dựa vào D1, quyết định cũ có thể không còn phù hợp. Nếu giao diện hiển thị lời giải thích của D1 trong khi backend đã chuyển sang D2, người dùng và nhân viên hỗ trợ có thể hiểu sai trạng thái.
+If the server relies solely on D1, the old decision may no longer be valid. If the UI displays the explanation for D1 while the backend has moved to D2, users and support staff may misunderstand the status.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant R as Dịch vụ phục hồi
-    participant P as Bộ chính sách
-    participant S as Kho quyết định
-    U->>R: Yêu cầu tiếp tục hồ sơ
-    R->>R: Kiểm tra quyền và trạng thái hiện tại
-    R->>P: Đánh giá với dữ liệu và revision hiện tại
-    P-->>R: Quyết định và căn cứ
-    R->>S: Lưu quyết định cùng phiên bản giải thích
-    R->>R: Kiểm tra điều kiện và thực hiện bước được phép
-    R->>S: Ghi kết quả thực thi
-    R-->>U: Trạng thái phù hợp với quyền xem
+    participant U as User
+    participant R as Recovery service
+    participant P as Policy engine
+    participant S as Decision store
+    U->>R: Request to continue case
+    R->>R: Check permissions and current state
+    R->>P: Evaluate with current data and revision
+    P-->>R: Decision and basis
+    R->>S: Store decision with explanation version
+    R->>R: Check conditions and execute permitted step
+    R->>S: Record execution outcome
+    R-->>U: Status matching viewing permissions
 ~~~
 
-Một thiết kế có thể lưu quyết định mới với supersedesDecisionId tham chiếu quyết định trước. Không sửa bản ghi cũ thành lý do mới rồi mất dấu lịch sử.
+A design can store the new decision with `supersedesDecisionId` referencing the previous decision. Do not overwrite the old record with the new reason and lose historical traceability.
 
-Trước thay đổi nhạy cảm, kiểm tra revision hoặc dùng cơ chế kiểm soát đồng thời tương đương để phát hiện dữ liệu đã thay đổi. Nếu cần đánh giá lại, tạo quyết định và lời giải thích tương ứng với lần đánh giá mới.
+Before sensitive changes, check revisions or use an equivalent concurrency control mechanism to detect modified data. If re-evaluation is required, create a decision and explanation corresponding to the new evaluation.
 
-Khi thông báo gửi bất đồng bộ, thông báo nên cho biết trạng thái tại thời điểm được ghi nhận hoặc hướng người dùng tới hồ sơ hiện tại. Không để một email cũ được hiểu là giấy phép thực hiện thao tác mới.
+When sending asynchronous notifications, messages should state the status at the recorded time or direct the user to the current case. Do not let an old email be interpreted as a permit to execute a new operation.
 
-Lời giải thích không thay thế kiểm soát token dùng một lần, thời hạn, ràng buộc đúng mục đích hoặc kiểm soát phiên. Dù màn hình hiện “được tiếp tục”, backend vẫn phải xác minh các điều kiện khi thao tác thực sự được thực hiện.
+Explanations do not replace single-use token controls, expirations, exact-purpose bindings, or session controls. Even if the screen displays "allowed to continue", the backend must verify conditions when the operation is actually executed.
 
-## 10. Giải thích khi dùng mô hình học máy hoặc dịch vụ bên ngoài
+## 10. Explain when using machine learning models or external services
 
-Với mô hình quy tắc, lý do có thể bắt nguồn trực tiếp từ các quy tắc đã kích hoạt. Với mô hình học máy, các yếu tố đóng góp cần được diễn giải thận trọng.
+With rule-based models, reasons can derive directly from triggered rules. With machine learning models, contributing factors must be interpreted cautiously.
 
-Một đặc trưng đóng góp nhiều vào dự đoán không chứng minh nó gây ra gian lận. Hai đặc trưng tương quan có thể chia sẻ ảnh hưởng; lời giải thích sau mô hình có thể không phản ánh đầy đủ logic chính sách ở lớp ngoài.
+A feature contributing heavily to a prediction does not prove it causes fraud. Two correlated features can share influence; post-hoc model explanations may not fully reflect policy logic in the outer layer.
 
-Cần phân biệt:
+Distinguish:
 
-| Nội dung | Ví dụ |
+| Content | Example |
 | --- | --- |
-| Đầu ra mô hình | Đánh giá rủi ro tăng so với baseline |
-| Giải thích mô hình | Các nhóm đặc trưng đóng góp lớn |
-| Quy tắc chính sách | Đầu ra đó yêu cầu xem xét thêm |
-| Hành động thực tế | Chưa thay MFA, đã tạo yêu cầu hỗ trợ |
+| Model output | Risk assessment elevated compared to baseline |
+| Model explanation | Major contributing feature groups |
+| Policy rule | That output requires additional review |
+| Actual action | MFA not yet changed, support request created |
 
-Nếu nhà cung cấp chỉ trả một score và không có lý do đáng tin cậy, ghi rõ giới hạn này. Không tự gán RECENT_RECOVERY_CHANNEL_CHANGE chỉ vì điểm cao trong khi không có dữ kiện về thay đổi kênh.
+If a vendor only returns a score without reliable reasons, document this limitation clearly. Do not automatically assign `RECENT_RECOVERY_CHANNEL_CHANGE` merely because the score is high when there is no fact about a channel change.
 
-Nếu dùng công cụ sinh ngôn ngữ để soạn thông báo, nội dung phải bị giới hạn bởi dữ kiện đã xác thực và chính sách tiết lộ. Một cách triển khai dễ kiểm soát hơn là dùng template được duyệt và tập biến đầu vào hữu hạn. Công cụ viết câu không được quyết định thêm phương thức phục hồi hoặc hứa hẹn chấp thuận.
+If using language-generation tools to draft messages, content must be constrained by verified facts and disclosure policies. A more controllable implementation uses approved templates and a finite set of input variables. Text-generation tools must not decide extra recovery methods or promise approval.
 
-Lời giải thích có thể tự tin về điều hệ thống đã làm, chẳng hạn “hồ sơ đã chuyển sang xem xét”, trong khi vẫn thể hiện bất định về việc người yêu cầu có phải chủ tài khoản hay không.
+Explanations can be confident about what the system did, such as "case routed to review", while expressing uncertainty about whether the requester is the account owner.
 
-## 11. Hỗ trợ xem xét lại mà không mở đường bỏ qua xác minh
+## 11. Support review without opening verification bypasses
 
-Người dùng hợp lệ có thể bị yêu cầu kiểm tra thêm vì đang đi công tác, đổi thiết bị hoặc không còn phương tiện xác thực cũ. Lời giải thích cần chỉ ra đường hỗ trợ dễ tìm và khả thi.
+Legitimate users may be asked for extra checks due to traveling, switching devices, or losing old authentication methods. Explanations need to point to an easy-to-find and viable support path.
 
-NIST SP 800-63B-4 yêu cầu cơ chế xử lý phản ánh và vấn đề phát sinh từ xác thực phải dễ tìm, dễ sử dụng và được đánh giá hiệu quả trong phạm vi áp dụng của hướng dẫn. [NIST SP 800-63B-4, mục 2.4.4](https://pages.nist.gov/800-63-4/sp800-63b.html#redress)
+NIST SP 800-63B-4 requires mechanisms for handling complaints and issues arising from authentication to be easy to find, easy to use, and evaluated for effectiveness within the guidance's scope. [NIST SP 800-63B-4, Section 2.4.4](https://pages.nist.gov/800-63-4/sp800-63b.html#redress)
 
-Trong thiết kế minh họa này, quy trình xem xét lại cần:
+In this illustrative design, the review process needs to:
 
-1. Gắn yêu cầu với hồ sơ và quyết định đã được lưu.
-2. Cho nhân viên thấy đúng căn cứ và yêu cầu còn thiếu trong quyền hạn của họ.
-3. Kiểm tra thông tin hoặc bằng chứng bổ sung theo quy trình.
-4. Ghi một quyết định mới khi kết quả thay đổi.
-5. Thông báo kết quả và bước tiếp theo trong phạm vi được phép.
+1. Bind the request to the stored case and decision.
+2. Show staff the exact basis and missing requirements within their authority.
+3. Check supplementary information or evidence per procedure.
+4. Record a new decision when the outcome changes.
+5. Notify the result and next steps within permitted scope.
 
-Nhân viên không nên có nút “bỏ qua mọi kiểm tra” chỉ vì người yêu cầu biết mã hồ sơ hoặc kể được lịch sử sử dụng tài khoản. Thông tin đó có thể bị thu thập từ nguồn khác.
+Staff should not have a "bypass all checks" button just because the requester knows the case ID or recounts account usage history. That information can be gathered from other sources.
 
-Nếu có quyền ngoại lệ, phải xác định rõ ai có quyền, điều kiện sử dụng, phạm vi thao tác và yêu cầu phê duyệt. Ghi nguyên nhân thay đổi quyết định; không xóa hoặc sửa ngược lý do ban đầu.
+If exception privileges exist, clearly define who holds authority, usage conditions, operation scope, and approval requirements. Record the cause of changing a decision; do not delete or retroactively alter original reasons.
 
-## 12. Bảo vệ dữ liệu giải thích và dấu vết quyết định
+## 12. Protect explanation data and decision trails
 
-Bản ghi giải thích có thể chứa thông tin bảo mật nhạy cảm ngay cả khi không chứa mật khẩu. Cần kiểm soát quyền đọc, việc xuất dữ liệu và thời hạn lưu.
+Explanation records can contain sensitive security information even without passwords. Read access, data exports, and retention periods must be controlled.
 
-OWASP hướng dẫn ghi sự kiện với hành động, kết quả và lý do, đồng thời hạn chế ghi trực tiếp các giá trị như access token, mật khẩu và session identifier. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes)
+OWASP guides logging events with action, outcome, and reason, while restricting direct logging of values such as access tokens, passwords, and session identifiers. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes)
 
-Áp dụng vào hồ sơ phục hồi:
+Applying to recovery cases:
 
-- Không ghi OTP, recovery code, reset token hoặc liên kết chứa token vào log.
-- Tham chiếu kết quả kiểm tra bằng chứng thay vì sao chép bí mật.
-- Hạn chế dữ liệu cá nhân ở mức cần thiết; giá trị đã che bớt vẫn có thể nhạy cảm khi kết hợp với dữ liệu khác.
-- Dùng trường có cấu trúc, giới hạn độ dài và xử lý dữ liệu không tin cậy trước khi hiển thị.
-- Phân quyền truy cập theo nhiệm vụ; ghi lại việc nhân viên xem hoặc xuất dữ liệu cần bảo vệ.
-- Bảo vệ tính toàn vẹn của bản ghi và quản lý thay đổi phiên bản template.
-- Quy định cách xử lý khi không lưu được bản ghi quyết định bắt buộc; không tự tuyên bố thao tác đã hoàn tất khi chưa xác nhận được kết quả.
+- Do not log OTPs, recovery codes, reset tokens, or links containing tokens.
+- Reference evidence verification results rather than copying secrets.
+- Minimize personal data to what is necessary; masked values can still be sensitive when combined with other data.
+- Use structured fields, length limits, and sanitize untrusted data before display.
+- Authorize access by duty; log staff views or exports of protected data.
+- Protect record integrity and manage template version changes.
+- Define handling when a mandatory decision record fails to save; do not declare an operation completed without confirming the outcome.
 
-Bản dịch mới có thể cải thiện câu chữ cho các lần hiển thị tiếp theo, nhưng lịch sử cần còn thông tin về template đã dùng lúc thông báo được tạo. Khi điều tra, phải phân biệt câu đã gửi với câu đang hiển thị hiện nay.
+New translations can improve wording for subsequent displays, but history must retain information on the template used when the message was generated. During investigations, distinguish what was sent from what is currently displayed.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Handling |
 | --- | --- | --- |
-| Chỉ trả “risk score quá cao” | Người dùng không biết làm gì | Nêu trạng thái và bước tiếp theo được phép |
-| Công bố chi tiết trọng số sau mỗi lần thử | Tạo vòng phản hồi để dò kiểm soát | Ánh xạ sang thông báo theo quyền xem |
-| Giải thích dựa trên mô hình hiện tại thay vì bản ghi cũ | Mất căn cứ lịch sử | Lưu snapshot và phiên bản lúc quyết định |
-| Trả nguyên đối tượng nội bộ ra API | Lộ dữ liệu và quy tắc không cần thiết | Dùng DTO công khai riêng |
-| Dùng caseId như quyền truy cập | Người biết mã có thể xem hồ sơ khác | Kiểm tra quyền đối với từng hồ sơ |
-| Gọi timeout là “người dùng gian lận” | Quy kết sai và gây khó hỗ trợ | Phân biệt dữ liệu thiếu với cảnh báo |
-| Báo đã đổi mật khẩu khi mới cho phép bước tiếp theo | Người dùng hiểu sai trạng thái bảo mật | Tách quyết định khỏi kết quả thực thi |
-| Dùng lời giải thích làm căn cứ duyệt khôi phục | Thông báo bị biến thành quyền | Backend kiểm tra bằng chứng và trạng thái độc lập |
-| Hứa chắc chắn được duyệt khi hết thời gian chờ | Tạo kỳ vọng sai và áp lực bỏ qua kiểm soát | Mô tả đúng điều kiện đánh giá tiếp |
-| Cung cấp đường hỗ trợ không thực sự hoạt động | Người hợp lệ bị mắc kẹt | Duy trì quy trình thay thế có thẩm quyền rõ ràng |
+| Returning only "risk score too high" | User does not know what to do | State status and permitted next steps |
+| Exposing detailed weights after every attempt | Creates feedback loop to probe controls | Map to messages by viewing permissions |
+| Explaining based on current model instead of old record | Loses historical basis | Store snapshot and version at decision time |
+| Returning raw internal object to API | Leaks unnecessary data and rules | Use separate public DTOs |
+| Using `caseId` as access permission | Anyone knowing the ID can view other cases | Check authorization per individual case |
+| Calling a timeout "fraudulent user" | Misattribution and support friction | Distinguish missing data from alerts |
+| Reporting password changed when only next step is allowed | User misunderstands security state | Separate decision from execution outcome |
+| Using explanation as basis to approve recovery | Notification turns into privilege | Backend checks evidence and state independently |
+| Promising guaranteed approval when wait time ends | Creates false expectations and pressure to bypass controls | Describe next evaluation conditions accurately |
+| Providing a support path that does not actually work | Legitimate users get stuck | Maintain an alternative workflow with clear authority |
 
-Một lời giải thích hữu ích phải bám vào quyết định thực tế, giữ đúng mức độ chắc chắn của dữ liệu và chỉ dẫn được hành động tiếp theo. Khả năng giải thích cần được xây cùng bộ quyết định, cơ chế thực thi và phân quyền của luồng khôi phục.
+A useful explanation must stick to the actual decision, preserve the exact certainty level of the data, and guide the next action. Explainability must be built alongside the decision engine, execution mechanism, and authorization of the recovery flow.

@@ -1,72 +1,72 @@
 # Contact invitation security
 
-## 1. Lời mời liên hệ khôi phục là một thao tác bảo mật
+## 1. Recovery contact invitation is a security operation
 
-Trong khôi phục tài khoản, **recovery contact** là người liên hệ được thiết lập trước để hỗ trợ chủ tài khoản khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Trước khi người đó có thể hỗ trợ, hệ thống cần xác định ai được mời, lời mời do ai tạo và người nhận có thực sự đồng ý với vai trò hay không.
+In account recovery, a **recovery contact** is a contact set up in advance to assist the account owner when they lose a password, MFA, passkey, or authentication device. Before that person can assist, the system must determine who is invited, who created the invitation, and whether the recipient genuinely agrees to the role.
 
-**Contact invitation security** là việc bảo vệ quá trình thiết lập quan hệ này. Một lời mời bị chiếm hoặc gắn nhầm người có thể tạo ra đường khôi phục do đối phương kiểm soát, dù luồng đăng nhập thông thường vẫn dùng MFA.
+**Contact invitation security** is the protection of the process of establishing this relationship. A hijacked invitation or one bound to the wrong person can create a recovery path controlled by an adversary, even though the normal sign-in flow still uses MFA.
 
-Ví dụ, Lan muốn mời Minh làm liên hệ khôi phục. Nếu kẻ đang giữ một phiên của Lan có thể thay địa chỉ người nhận bằng địa chỉ của mình rồi tự chấp nhận, hệ thống có thể vô tình biến quyền truy cập tạm thời thành khả năng chiếm lại tài khoản về sau.
+For example, Lan wants to invite Minh as a recovery contact. If someone holding a session of Lan's can replace the recipient's address with their own and self-accept, the system could inadvertently turn temporary access into the ability to retake the account later.
 
-NIST SP 800-63B-4 mô tả recovery contacts như các địa chỉ của người quen đáng tin được chỉ định để nhận mã khôi phục. Tài liệu cũng yêu cầu khả năng xem và quản lý các liên hệ này. [Nguồn: NIST, Recovery Contacts](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery-contacts).
+NIST SP 800-63B-4 describes recovery contacts as the addresses of trusted acquaintances designated to receive recovery codes. The document also requires the ability to view and manage these contacts. [Source: NIST, Recovery Contacts](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery-contacts).
 
-Bài học xây dựng một mô hình lời mời có xác nhận rõ ràng để phân tích các rủi ro triển khai. Các trạng thái, cấu trúc dữ liệu và điều kiện kích hoạt bên dưới là thiết kế minh họa. Chúng không phải giao thức lời mời bắt buộc của NIST, cũng không có nghĩa mọi dịch vụ phải triển khai khôi phục bằng người liên hệ.
+This lesson builds an invitation model with explicit confirmation to analyze implementation risks. The states, data structures, and activation conditions below are illustrative designs. They are neither a mandatory NIST invitation protocol nor an implication that every service must implement contact-based recovery.
 
-## 2. Phân biệt ba sự kiện dễ bị đánh đồng
+## 2. Distinguish three easily conflated events
 
-| Sự kiện | Ý nghĩa | Quyền chưa được suy ra |
+| Event | Meaning | Privileges not yet implied |
 | --- | --- | --- |
-| Gửi lời mời | Dịch vụ đã tạo yêu cầu tới một người nhận dự kiến | Người nhận đã thấy, đã đồng ý hoặc đang là liên hệ có hiệu lực |
-| Chấp nhận lời mời | Người nhận được xác định theo chính sách đã đồng ý tham gia | Một yêu cầu khôi phục cụ thể đã được phê duyệt |
-| Hỗ trợ khôi phục | Liên hệ đủ điều kiện tham gia một case khôi phục riêng | Liên hệ có quyền đăng nhập, đọc dữ liệu hoặc thay MFA tùy ý |
+| Sending an invitation | The service created a request to an intended recipient | The recipient has seen, agreed, or is currently an active contact |
+| Accepting an invitation | The policy-identified recipient agreed to participate | A specific recovery request has been approved |
+| Assisting with recovery | An eligible contact participates in a separate recovery case | The contact has permission to sign in, read data, or change MFA arbitrarily |
 
-Không dùng chung một token cho ba sự kiện. Token chấp nhận lời mời chỉ nên cho phép hoàn tất một bước thiết lập quan hệ xác định. Nó không phải recovery code, access token hay phiếu chấp thuận cho mọi lần khôi phục tương lai.
+Do not reuse a single token across all three events. An invitation acceptance token should only allow completing a specific relationship setup step. It is not a recovery code, an access token, or a blanket approval vote for all future recoveries.
 
-Một phản hồi “email đã gửi thành công” cũng không phải bằng chứng người nhận kiểm soát địa chỉ. Ngay cả khi xác minh được quyền truy cập hộp thư, hệ thống vẫn chưa tự chứng minh được quan hệ ngoài đời giữa hai người.
+An "email sent successfully" response is also not proof that the recipient controls the address. Even when mailbox access is verified, the system still has not automatically proven the real-world relationship between the two people.
 
-Số lượng liên hệ không tự tạo ra nhiều nguồn độc lập. Ba địa chỉ cùng được một người hoặc một hộp thư quản lý không mặc nhiên tương đương ba người xác nhận.
+Contact count does not automatically create multiple independent sources. Three addresses managed by one person or one mailbox do not implicitly equal three confirmers.
 
-## 3. Những rủi ro cần xử lý ngay từ lúc tạo lời mời
+## 3. Risks to address right when creating an invitation
 
-| Rủi ro | Ví dụ | Điểm kiểm soát chính |
+| Risk | Example | Key control point |
 | --- | --- | --- |
-| Phiên chủ tài khoản bị chiếm | Đối phương thêm chính mình làm liên hệ | Xác thực lại phù hợp, kiểm tra quyền đổi cấu hình và trạng thái rủi ro |
-| Lời mời tới sai người | Gõ nhầm địa chỉ hoặc gắn nhầm tenant | Xác nhận đích gửi và ràng buộc người nhận ở máy chủ |
-| Liên kết bị chuyển tiếp | Một người khác mở link rồi nhận vai trò | Kiểm tra người đang chấp nhận có đúng chủ thể dự kiến không |
-| Token bị dùng sai mục đích | Link mời được đưa vào endpoint hoàn tất khôi phục | Phân tách purpose, endpoint và quyền |
-| Tự chấp nhận khi quét link | Bộ kiểm tra email truy cập URL trước người dùng | Không thay đổi quan hệ qua GET hoặc HEAD |
-| Gửi lại làm sống link cũ | Hai email khác nhau cùng kích hoạt được vai trò | Thế hệ lời mời và thu hồi token trước đó |
-| Tranh chấp với thu hồi | Nhấn chấp nhận đồng thời với chủ tài khoản hủy | Giao dịch và kiểm tra trạng thái hiện tại |
-| Lạm dụng gửi thư | Một tài khoản gửi hàng nghìn lời mời | Hạn mức theo người gửi, người nhận và quan hệ |
-| Mạo danh trong nội dung | Tên hiển thị khiến người nhận tưởng là người quen | Hiển thị ngữ cảnh đáng tin và hướng dẫn từ chối |
+| Account owner session hijacked | Adversary adds themselves as a contact | Appropriate re-authentication, configuration-change authorization check, and risk state |
+| Invitation sent to wrong person | Mistyped address or bound to wrong tenant | Destination confirmation and server-side recipient binding |
+| Link forwarded | Someone else opens the link and takes the role | Verify whether the accepting actor matches the intended principal |
+| Token misused for wrong purpose | Invitation link fed into recovery completion endpoint | Separate purpose, endpoint, and privileges |
+| Auto-acceptance during link scanning | Email scanner accesses URL before user | Do not mutate relationship state via GET or HEAD |
+| Resend revives old link | Two different emails can both activate the role | Invitation generation and revocation of prior tokens |
+| Race with revocation | Accept clicked concurrently with account owner cancellation | Transactions and current-state checks |
+| Mail sending abuse | One account sends thousands of invitations | Rate limits by sender, recipient, and relationship |
+| Impersonation in content | Display name makes recipient think it is an acquaintance | Display trustworthy context and instructions to decline |
 
-Không có một thuộc tính như “token đủ dài” giải quyết được toàn bộ bảng. Token chống đoán vẫn có thể bị chuyển tiếp; chữ ký hợp lệ vẫn có thể đi kèm một lời mời do phiên bị chiếm tạo ra.
+No single attribute like "sufficiently long token" solves the entire table. Unpredictable tokens can still be forwarded; a valid signature can still accompany an invitation created by a hijacked session.
 
-## 4. Cho phép ai tạo và thay đổi lời mời?
+## 4. Who is allowed to create and modify invitations?
 
-Việc thêm liên hệ khôi phục là thay đổi cấu hình bảo mật. Máy chủ cần xác định người gọi có quyền thực hiện thao tác đó cho đúng tài khoản và phạm vi tổ chức hay không.
+Adding a recovery contact is a security configuration change. The server must determine whether the caller is authorized to perform that operation for the exact account and organizational scope.
 
-Một chính sách có thể yêu cầu xác thực lại gần thời điểm tạo lời mời, bằng phương thức phù hợp với mức rủi ro. Không chỉ dựa vào việc trình duyệt đang có một cookie phiên lâu ngày. Đặc biệt, quyền hạn chế của một phiên khôi phục chưa hoàn tất không nên tự cho phép thiết lập một liên hệ mới rồi dùng chính liên hệ đó để vượt qua bước đang thiếu.
+A policy may require recent re-authentication close to the time the invitation is created, using a method suited to the risk level. Do not rely solely on the browser having a long-lived session cookie. In particular, the restricted permissions of an incomplete recovery session should not automatically permit setting up a new contact and then using that very contact to bypass the missing step.
 
-Các ràng buộc có ích gồm:
+Useful constraints include:
 
-- Lấy ID chủ tài khoản từ ngữ cảnh đã được máy chủ xác thực và cho phép, không tin `ownerUserId` tùy ý trong body.
-- Kiểm tra tenant, loại tài khoản và chính sách liên hệ khôi phục tương ứng.
-- Không để trạng thái “đang khôi phục” tự mở rộng quyền quản lý liên hệ.
-- Không coi liên hệ vừa thêm là bằng chứng đã được thiết lập trước cho một case đang mở.
-- Tách quyền gửi lời mời khỏi quyền thay đổi các điều kiện khôi phục khác.
+- Derive the account owner ID from the server-authenticated and authorized context, without trusting an arbitrary `ownerUserId` in the body.
+- Check the tenant, account type, and corresponding recovery contact policy.
+- Do not let an "in-recovery" state automatically expand contact management privileges.
+- Do not treat a newly added contact as pre-established evidence for an open case.
+- Separate permission to send invitations from permission to modify other recovery conditions.
 
-Nếu dịch vụ cho phép thiết lập liên hệ trong một quy trình hỗ trợ đặc biệt, quyền đó phải đến từ bằng chứng độc lập và một bước cấp phép riêng. Lập luận “cần khôi phục để thêm người giúp khôi phục” không được biến thành vòng tròn tự xác nhận.
+If a service allows setting up a contact during a special support workflow, that authority must come from independent evidence and a separate authorization step. The reasoning "need recovery in order to add someone to help recover" must not turn into a self-validating loop.
 
-Khi tài khoản có dấu hiệu bị chiếm, dữ liệu khôi phục vừa thay đổi cần được xem xét thận trọng. OWASP nhấn mạnh việc sử dụng bằng chứng khôi phục độc lập đã được thiết lập trước trong tình huống nghi ngờ chiếm đoạt. [Nguồn: OWASP, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
+When an account shows signs of compromise, recently modified recovery data must be treated cautiously. OWASP emphasizes using independent, pre-established recovery evidence in suspected compromise scenarios. [Source: OWASP, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
 
-## 5. Ràng buộc đúng người nhận và đúng quan hệ
+## 5. Bind to the right recipient and the right relationship
 
-### 5.1. Địa chỉ gửi không phải định danh bất biến của một con người
+### 5.1. Delivery address is not an immutable identifier of a human
 
-Email hoặc số điện thoại có thể thay đổi chủ sở hữu, dùng chung hoặc chuyển tiếp. Tên hiển thị cũng không phải khóa định danh an toàn.
+An email or phone number can change owners, be shared, or be forwarded. A display name is also not a secure identifying key.
 
-Một lời mời nên giữ quan hệ rõ ràng:
+An invitation should preserve a clear relationship:
 
 ```text
 invitation_id
@@ -81,172 +81,172 @@ invitation_id
     └── status
 ```
 
-`intended_recipient_binding` là tham chiếu do máy chủ quản lý tới đích nhận hoặc chủ thể dự kiến, không phải chuỗi client được tự đổi khi chấp nhận.
+`intended_recipient_binding` is a server-managed reference to the intended destination or principal, not a client string that can be arbitrarily altered during acceptance.
 
-Nếu người nhận đã có tài khoản trong dịch vụ, có thể yêu cầu đăng nhập và đối chiếu với định danh đã được xác minh theo chính sách. Không chỉ so tên hiển thị hoặc địa chỉ email do người nhận tự nhập ở màn hình chấp nhận.
+If the recipient already has an account in the service, signing in and matching against verified identifiers can be required per policy. Do not just compare a display name or an email address self-entered by the recipient on the acceptance screen.
 
-Trong hệ thống liên kết danh tính, một subject cần được hiểu cùng issuer và phạm vi tenant phù hợp. Không coi hai subject giống chuỗi ở hai nhà cung cấp khác nhau là một người.
+In federated identity systems, a subject must be interpreted together with its issuer and appropriate tenant scope. Do not treat two identical subject strings across two different providers as the same person.
 
-### 5.2. Người nhận chưa có tài khoản
+### 5.2. Recipients without an account
 
-Dịch vụ có thể thiết kế xác nhận qua kênh liên hệ thay vì bắt mọi người đăng ký tài khoản. Khi đó cần ghi rõ mức bảo đảm: hệ thống xác nhận quyền truy cập kênh và sự đồng ý theo quy trình, không tự xác minh danh tính ngoài đời.
+A service may design confirmation via a contact channel rather than forcing everyone to register an account. In that case, the assurance level must be clearly stated: the system confirms channel access and procedural consent, without automatically verifying real-world identity.
 
-Một link dạng bearer có thể được người nhận chuyển tiếp. Nếu chính sách yêu cầu chống việc người khác nhận vai trò qua link chuyển tiếp, chỉ nắm token là chưa đủ; cần thêm bước ràng buộc với đúng chủ thể hoặc xác nhận kênh dự kiến theo thiết kế.
+A bearer-style link can be forwarded by the recipient. If policy requires preventing someone else from claiming the role via a forwarded link, holding the token alone is insufficient; an additional step binding to the right principal or confirming the intended channel per design is required.
 
-Nếu hộp thư đã bị chiếm hoặc chủ hộp thư chủ động chuyển tiếp mọi mã, kiểm tra email bổ sung không tạo ra một nguồn bảo đảm độc lập. Phải nhận biết giới hạn này khi quyết định liên hệ được quyền hỗ trợ đến mức nào.
+If the mailbox is already compromised or the mailbox owner actively forwards all codes, additional email checks do not create an independent assurance source. This limitation must be recognized when deciding how much authority a contact is permitted to assist with.
 
-Không tùy tiện hợp nhất các địa chỉ bằng cách xóa dấu chấm, phần sau dấu cộng hoặc áp dụng quy tắc riêng của một nhà cung cấp cho mọi domain. Định tuyến nhầm do chuẩn hóa sai có thể trở thành gắn nhầm quyền.
+Do not arbitrarily merge addresses by stripping dots, suffixes after plus signs, or applying one provider's rules to every domain. Misrouting due to improper normalization can result in misbinding privileges.
 
-## 6. Token lời mời chỉ mang quyền chấp nhận lời mời
+## 6. Invitation tokens carry only invitation-acceptance authority
 
-Token nên được tạo bằng bộ sinh ngẫu nhiên mật mã, đủ khó đoán, có thời hạn và bị vô hiệu hóa khi đã dùng. Đây cũng là các nguyên tắc OWASP nêu cho token trong luồng đặt lại mật khẩu; áp dụng chúng cho lời mời là một lựa chọn thiết kế ở đây. [Nguồn: OWASP, General Security Practices](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
+Tokens should be generated by a cryptographic random generator, be sufficiently unpredictable, have an expiration, and be invalidated upon use. These are also the principles OWASP specifies for tokens in password reset flows; applying them to invitations is a design choice here. [Source: OWASP, General Security Practices](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
 
-Một thiết kế minh họa dùng token opaque sinh từ 32 byte ngẫu nhiên, mã hóa Base64url. Con số này là ví dụ triển khai cho lời mời, không phải yêu cầu riêng của NIST về invitation token.
+An illustrative design uses an opaque token generated from 32 random bytes, Base64url-encoded. This number is an implementation example for invitations, not a specific NIST requirement on invitation tokens.
 
-Máy chủ cần kiểm tra đồng thời:
+The server must check simultaneously:
 
-1. Token khớp bản ghi lời mời.
-2. Purpose là `RECOVERY_CONTACT_ENROLLMENT`.
-3. Tenant, chủ tài khoản, quan hệ và người nhận đúng với bản ghi.
-4. Thế hệ lời mời còn hiện hành.
-5. Trạng thái vẫn cho phép chấp nhận và chưa hết hạn theo giờ máy chủ.
-6. Các điều kiện bảo mật của chủ tài khoản chưa làm lời mời mất hiệu lực.
-7. Người đang chấp nhận đáp ứng chính sách ràng buộc người nhận.
+1. The token matches the invitation record.
+2. Purpose is `RECOVERY_CONTACT_ENROLLMENT`.
+3. Tenant, account owner, relationship, and recipient match the record.
+4. The invitation generation is still current.
+5. The status still permits acceptance and has not expired per server clock.
+6. The account owner's security conditions have not invalidated the invitation.
+7. The accepting actor satisfies the recipient binding policy.
 
-Chỉ lưu `expires_at` trong token có chữ ký không đủ để thu hồi trước hạn. JWT có thể dùng trong một thiết kế phù hợp, nhưng yêu cầu thu hồi, dùng một lần và chống thế hệ cũ vẫn cần trạng thái hoặc cơ chế tương đương ở phía máy chủ.
+Merely storing `expires_at` in a signed token is insufficient for early revocation. A JWT may be used in a suitable design, but revocation, single-use, and stale-generation protection still require server-side state or an equivalent mechanism.
 
-Với token ngẫu nhiên có entropy cao, kho lời mời có thể lưu digest để đối chiếu thay vì lưu token thô. Điều này khác với xử lý mật khẩu hoặc câu trả lời ít khả năng đoán. Digest không giảm trách nhiệm bảo vệ các bản sao token trong hệ thống gửi thư, log và hàng đợi.
+With high-entropy random tokens, the invitation store can store a digest for verification instead of storing raw tokens. This differs from handling passwords or low-entropy answers. Storing a digest does not reduce the responsibility to protect token copies in mail delivery systems, logs, and queues.
 
-Nếu hàng đợi cần chứa liên kết đầy đủ để gửi, phải bảo vệ dữ liệu đó, giới hạn quyền truy cập và vòng đời lưu trữ. Không tuyên bố “chỉ lưu hash” trong khi một bảng outbox giữ link thô vô thời hạn.
+If a queue needs to hold the full link for delivery, that data must be protected, with restricted access and retention lifecycle. Do not claim "hashes only" while an outbox table holds raw links indefinitely.
 
-Thời hạn lời mời, thời gian chờ kích hoạt và thời hạn mã khôi phục là ba tham số khác nhau. Không lấy thời hạn của recovery code rồi mặc nhiên áp dụng cho mọi invitation link.
+Invitation lifetime, activation waiting period, and recovery code lifetime are three different parameters. Do not take a recovery code's lifetime and blindly apply it to every invitation link.
 
-## 7. Mở liên kết không đồng nghĩa đồng ý
+## 7. Opening a link is not synonymous with consent
 
-Hệ thống kiểm tra email, trình xem trước tin nhắn hoặc trình duyệt có thể tự truy cập liên kết. Nếu `GET /contact-invitations/accept?token=...` trực tiếp kích hoạt quan hệ, một yêu cầu xem trước có thể bị hiểu nhầm là sự đồng ý của người nhận.
+Email scanners, message previewers, or browsers may automatically access links. If `GET /contact-invitations/accept?token=...` directly activates the relationship, a preview request may be mistaken for the recipient's consent.
 
-RFC 9110 xác định GET và HEAD là các phương thức có ngữ nghĩa an toàn, phục vụ truy xuất thay vì yêu cầu thay đổi trạng thái. [Nguồn: RFC 9110, Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
+RFC 9110 defines GET and HEAD as methods with safe semantics, intended for retrieval rather than requesting state changes. [Source: RFC 9110, Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
 
-Một luồng phù hợp hơn là:
+A more appropriate flow is:
 
-1. GET mở trang giải thích lời mời và kiểm tra khả năng sử dụng ở mức cần thiết.
-2. Người nhận đăng nhập hoặc xác minh kênh theo chính sách.
-3. Trang hiển thị vai trò, người mời và các lựa chọn chấp nhận hoặc từ chối.
-4. Người nhận chủ động gửi POST có bảo vệ CSRF.
-5. Máy chủ kiểm tra lại toàn bộ điều kiện trước khi ghi nhận sự đồng ý.
+1. GET opens a page explaining the invitation and checks usability as needed.
+2. The recipient signs in or verifies the channel per policy.
+3. The page displays the role, the inviter, and choices to accept or decline.
+4. The recipient deliberately submits a CSRF-protected POST.
+5. The server re-checks all conditions before recording consent.
 
-GET hoặc HEAD không được tiêu thụ token, chấp nhận lời mời, từ chối thay người dùng hay kích hoạt liên hệ. Việc tạo ngữ cảnh trình bày ngắn hạn hoặc ghi log truy cập cần được phân biệt với thay đổi trạng thái quan hệ bảo mật.
+GET or HEAD must not consume the token, accept the invitation, decline on the user's behalf, or activate the contact. Creating a short-lived presentation context or logging access must be separated from mutating security relationship state.
 
-Không chỉ đổi GET thành POST rồi tự động gửi form ngay khi trang tải. Cách đó vẫn thiếu thao tác đồng ý rõ ràng và có thể bị tác vụ tự động kích hoạt.
+Do not merely switch GET to POST and auto-submit a form as soon as the page loads. That approach still lacks explicit consent and can be triggered by automated tasks.
 
-POST cũng không tự chống CSRF. Khi dùng cookie phiên, cần cơ chế bảo vệ phù hợp như token CSRF gắn với phiên và kiểm tra nguồn yêu cầu theo kiến trúc ứng dụng. Trang xác nhận cũng cần được bảo vệ khỏi việc nhúng giao diện để đánh lừa thao tác.
+POST also does not automatically prevent CSRF. When using session cookies, appropriate defenses such as session-bound CSRF tokens and request-origin checks per application architecture are needed. The confirmation page must also be protected from UI framing to prevent clickjacking.
 
-### Bảo vệ liên kết trong quá trình điều hướng
+### Protecting links during navigation
 
-Một số biện pháp triển khai cần được thiết kế cùng nhau:
+Several implementation measures need to be designed together:
 
-- Dùng HTTPS và domain gửi liên kết được cấu hình tin cậy.
-- Không để input của người gọi quyết định host hoặc redirect tới domain tùy ý.
-- Hạn chế nội dung bên thứ ba trên trang chứa token.
-- Áp dụng chính sách referrer phù hợp, chẳng hạn `Referrer-Policy: no-referrer`, và tránh cache trang chứa bí mật.
-- Loại token khỏi access log, analytics, báo lỗi và dữ liệu theo dõi phiên.
-- Không đưa toàn bộ URL chứa token vào tham số chuyển sang trang đăng nhập hoặc nhà cung cấp danh tính.
+- Use HTTPS and a reliably configured link-sending domain.
+- Do not let caller input determine the host or redirect to an arbitrary domain.
+- Restrict third-party content on pages containing tokens.
+- Apply an appropriate referrer policy, such as `Referrer-Policy: no-referrer`, and avoid caching pages containing secrets.
+- Exclude tokens from access logs, analytics, error reports, and session replay data.
+- Do not put the entire URL containing the token into redirect parameters sent to sign-in pages or identity providers.
 
-Có thể lưu ngữ cảnh lời mời ở máy chủ và chuyển tiếp bằng một tham chiếu opaque có phạm vi hẹp. Việc điều hướng trở lại phải gắn với đúng luồng và phiên, không dùng tham số `returnTo` tùy ý để chuyển token sang website khác.
+Invitation context can be stored on the server and passed along via a narrowly scoped opaque reference. Redirecting back must bind to the exact flow and session, rather than using an arbitrary `returnTo` parameter to leak tokens to other websites.
 
-Việc làm sạch URL sau khi mở không xóa được các bản sao đã vào log hoặc hạ tầng trung gian. Phải giảm rò rỉ ngay từ nơi nhận yêu cầu.
+Scrubbing the URL after opening does not erase copies already written to logs or intermediate infrastructure. Leakage must be reduced right at the point requests are received.
 
-## 8. Tách trạng thái lời mời khỏi trạng thái liên hệ
+## 8. Separate invitation state from contact state
 
-Một mô hình lời mời có thể gồm:
+An invitation model may include:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> ACCEPTED: Người nhận hợp lệ đồng ý
-    PENDING --> DECLINED: Người nhận từ chối
-    PENDING --> REVOKED: Chủ tài khoản hủy
-    PENDING --> EXPIRED: Quá thời hạn
-    PENDING --> SUPERSEDED: Phát hành thế hệ mới
+    PENDING --> ACCEPTED: Valid recipient agrees
+    PENDING --> DECLINED: Recipient declines
+    PENDING --> REVOKED: Account owner cancels
+    PENDING --> EXPIRED: Past expiration
+    PENDING --> SUPERSEDED: New generation issued
 ```
 
-`ACCEPTED` ghi nhận sự kiện chấp nhận. Quan hệ liên hệ có vòng đời riêng:
+`ACCEPTED` records the acceptance event. The contact relationship has its own lifecycle:
 
 ```text
-PENDING_ACTIVATION -> ACTIVE -> SUSPENDED hoặc REVOKED
+PENDING_ACTIVATION -> ACTIVE -> SUSPENDED or REVOKED
 ```
 
-Trong mô hình này, chấp nhận tạo quan hệ `PENDING_ACTIVATION`. Quan hệ chỉ chuyển `ACTIVE` khi các điều kiện kích hoạt của dịch vụ được đáp ứng. Tùy chính sách, các điều kiện có thể gồm thông báo qua kênh đã có, xác nhận bổ sung hoặc một khoảng chờ được xác định trước.
+In this model, acceptance creates a `PENDING_ACTIVATION` relationship. The relationship only transitions to `ACTIVE` when the service's activation conditions are met. Depending on policy, conditions may include notification over an existing channel, additional confirmation, or a predetermined waiting period.
 
-Không có một khoảng chờ chung phù hợp cho mọi dịch vụ. Quan trọng là máy chủ thi hành điều kiện đó và không để client tự gửi `active=true`.
+There is no universal waiting period suitable for every service. What matters is that the server enforces that condition and does not let the client self-submit `active=true`.
 
-Nếu dịch vụ cho kích hoạt ngay sau chấp nhận, vẫn phải thể hiện rõ đó là quyết định của chính sách; không để việc “đã mở email” vô tình đóng vai trò quyết định kích hoạt.
+If a service allows immediate activation upon acceptance, that must still be explicitly represented as a policy decision; do not let "email opened" accidentally serve as the activation decision.
 
-Một invitation đã chấp nhận không nên là công cụ quản lý quan hệ vĩnh viễn. Khi liên hệ muốn rút khỏi vai trò, hệ thống dùng một thao tác được cấp phép riêng để thu hồi quan hệ. Không cho người giữ link cũ tùy ý bật, tắt hoặc đổi người nhận sau này.
+An accepted invitation should not act as a permanent relationship management tool. When a contact wants to withdraw from the role, the system uses a separately authorized operation to revoke the relationship. Do not let someone holding an old link arbitrarily enable, disable, or change recipients later.
 
-## 9. Luồng tham khảo từ gửi đến chấp nhận
+## 9. Reference flow from sending to acceptance
 
 ```mermaid
 sequenceDiagram
-    participant O as Chủ tài khoản
-    participant S as Máy chủ
-    participant D as Kênh gửi
-    participant C as Người liên hệ
+    participant O as Account Owner
+    participant S as Server
+    participant D as Delivery Channel
+    participant C as Contact
 
-    O->>S: Yêu cầu mời liên hệ sau bước xác thực phù hợp
-    S->>S: Kiểm tra quyền, hạn mức và cấu hình bảo mật
-    S->>S: Tạo lời mời PENDING và bản ghi gửi
-    S->>D: Gửi liên kết có phạm vi hẹp
-    D-->>C: Lời mời
-    C->>S: GET mở trang
-    S-->>C: Giải thích vai trò, chưa ghi nhận đồng ý
-    C->>S: Đăng nhập hoặc xác minh kênh
-    C->>S: POST chấp nhận cùng bằng chứng cần thiết
-    S->>S: Kiểm tra lại và tiêu thụ token trong giao dịch
-    S->>S: Tạo quan hệ PENDING_ACTIVATION
-    S-->>C: Đã ghi nhận lựa chọn
-    S-->>O: Thông báo thay đổi liên hệ
+    O->>S: Request to invite contact after appropriate auth step
+    S->>S: Check authorization, rate limits, and security config
+    S->>S: Create PENDING invitation and delivery record
+    S->>D: Send narrowly scoped link
+    D-->>C: Invitation
+    C->>S: GET open page
+    S-->>C: Explain role, consent not recorded yet
+    C->>S: Sign in or verify channel
+    C->>S: POST accept with required evidence
+    S->>S: Re-verify and consume token in transaction
+    S->>S: Create PENDING_ACTIVATION relationship
+    S-->>C: Choice recorded
+    S-->>O: Notify contact change
 ```
 
-Thông báo cho chủ tài khoản nên đi tới các kênh thông báo phù hợp đã được thiết lập, thay vì chỉ gửi cho địa chỉ mới vừa được nhập. Nội dung cần có cách xem và báo cáo thay đổi không được phép.
+Notifications to the account owner should go to appropriate established notification channels, rather than solely to the newly entered address. Content needs a way to review and report unauthorized changes.
 
-Không đưa mật khẩu, mã MFA, recovery code hoặc dữ liệu nhạy cảm của chủ tài khoản vào email mời. Người nhận cần hiểu mình được mời hỗ trợ khôi phục, nhưng không cần quyền xem nội dung riêng tư của tài khoản.
+Do not include passwords, MFA codes, recovery codes, or sensitive data of the account owner in the invitation email. The recipient needs to understand they are invited to assist with recovery, without needing permission to view private account contents.
 
-Tên người mời do người dùng tự đặt phải được hiển thị an toàn và không tạo cảm giác dịch vụ đã xác thực quan hệ ngoài đời. Lời mời cũng nên giải thích rằng dịch vụ không yêu cầu người nhận cung cấp mật khẩu của người mời.
+User-chosen inviter names must be displayed safely and must not give the impression that the service has verified a real-world relationship. The invitation should also explain that the service never asks the recipient to provide the inviter's password.
 
-## 10. Gửi lại, thu hồi và xử lý đồng thời
+## 10. Resending, revocation, and concurrency handling
 
-### 10.1. Gửi lại không tạo nhiều token có hiệu lực
+### 10.1. Resending does not create multiple valid tokens
 
-Một cách triển khai là tăng `generation` khi phát hành lại, chuyển lời mời trước sang `SUPERSEDED` và chỉ cho phép thế hệ hiện hành được chấp nhận.
+One implementation approach is incrementing `generation` on re-issuance, transitioning the prior invitation to `SUPERSEDED`, and allowing only the current generation to be accepted.
 
-Phải xử lý cả bản ghi gửi đang nằm trong hàng đợi. Một email cũ có thể đến sau email mới. Máy chủ vẫn từ chối token cũ, dù thứ tự nhận thư khiến người dùng nghĩ đó là link mới nhất.
+Delivery records sitting in queues must also be handled. An older email may arrive after a newer email. The server must still reject the old token, even if delivery ordering leads the user to think it is the newest link.
 
-Worker gửi thư nên đối chiếu trạng thái và thế hệ trước khi gửi khi có thể. Tuy nhiên, một email đã được chuyển tới nhà cung cấp vẫn có thể đến sau thu hồi. Vì vậy, tính an toàn không được phụ thuộc vào việc có thu hồi được email khỏi hộp thư hay không.
+Mail delivery workers should check current status and generation before sending when possible. However, an email already handed off to a provider can still arrive after revocation. Therefore, safety must not depend on being able to recall an email from a mailbox.
 
-Không tự đổi đích nhận của một token cũ khi người mời sửa địa chỉ. Đổi người nhận phải được xử lý như một lời mời mới, có binding và token mới theo chính sách.
+Do not reassign the destination of an old token when the inviter edits the address. Changing the recipient must be treated as a new invitation, with a new binding and new token per policy.
 
-### 10.2. Thu hồi phải thắng các thao tác đến muộn theo một thứ tự nhất quán
+### 10.2. Revocation must win over late operations in a consistent order
 
-Nếu chủ tài khoản thu hồi lời mời và người nhận chấp nhận gần như cùng lúc, hai thao tác phải được tuần tự hóa bằng khóa hoặc cập nhật có điều kiện thích hợp.
+If the account owner revokes an invitation and the recipient accepts nearly simultaneously, the two operations must be serialized via locks or appropriate conditional updates.
 
-- Nếu thu hồi có hiệu lực trước, thao tác chấp nhận không được kích hoạt lại.
-- Nếu chấp nhận đã hoàn tất trước, yêu cầu hủy cần xử lý quan hệ vừa tạo theo chính sách thu hồi, không chỉ tìm một invitation còn `PENDING`.
-- Nếu tác vụ kích hoạt chạy sau một lần thu hồi quan hệ, nó phải đọc trạng thái hiện tại và không khôi phục quan hệ đó.
+- If revocation takes effect first, the acceptance operation must not re-activate it.
+- If acceptance completed first, the cancellation request must handle the newly created relationship under revocation policy, rather than only looking for an invitation still in `PENDING`.
+- If an activation job runs after a relationship revocation, it must read the current state and not restore that relationship.
 
-Một phiên bản cấu hình bảo mật, chẳng hạn `owner_security_epoch`, có thể giúp vô hiệu hóa các lời mời đang chờ khi cấu hình thay đổi hoặc xảy ra sự kiện rủi ro. Việc so sánh phiên bản cần nằm trong cùng cơ chế đồng bộ với thao tác ghi; đọc một lần trước giao dịch rồi dùng mãi không giải quyết được tranh chấp.
+A security configuration version, such as `owner_security_epoch`, can help invalidate pending invitations when configuration changes or risk events occur. Version comparisons must occur inside the same synchronization mechanism as the write operation; reading once before the transaction and relying on it forever does not resolve races.
 
-### 10.3. Dùng một lần vẫn cần hành vi retry rõ ràng
+### 10.3. Single-use still requires clear retry behavior
 
-Hai lần POST giống nhau do mạng gửi lại không nên tạo hai liên hệ. Máy chủ có thể trả trạng thái hiện tại cho đúng người nhận sau khi xác minh binding, nhưng không phát sinh thêm tác dụng bảo mật.
+Two identical POSTs due to network retries should not create two contacts. The server may return the current status to the right recipient after verifying the binding, without triggering additional security side effects.
 
-Nếu lời mời từng được chấp nhận rồi quan hệ đã bị thu hồi, retry phải phản ánh việc đã thu hồi. Không trả một kết quả lịch sử rồi khiến client hiểu quan hệ vẫn đang hoạt động.
+If the invitation had been accepted and the relationship was subsequently revoked, retries must reflect the revocation. Do not return a historical result that misleads the client into thinking the relationship is still active.
 
-## 11. Ví dụ ghi nhận sự đồng ý phía máy chủ
+## 11. Example of recording consent server-side
 
-Đoạn sau là **mã giả theo cú pháp Java**. Nó minh họa thứ tự kiểm tra, không phải một triển khai đầy đủ hay API của thư viện.
+The following is **pseudocode in Java syntax**. It illustrates the order of checks, not a complete implementation or library API.
 
-Trước khi gọi hàm, lớp xử lý HTTP phải kiểm tra CSRF, xác thực phiên hoặc bằng chứng người nhận, giới hạn đầu vào và hạn mức phù hợp. `actor` là ngữ cảnh do máy chủ xác minh, không phải đối tượng client được tự khai.
+Before calling the function, the HTTP handler layer must check CSRF, session authentication or recipient evidence, input limits, and appropriate rate limits. `actor` is a server-verified context, not a self-declared client object.
 
 ```java
 ContactState acceptContactInvitation(
@@ -297,42 +297,42 @@ ContactState acceptContactInvitation(
 }
 ```
 
-Giao dịch cần bảo đảm tạo quan hệ, tiêu thụ token và ghi nhận sự đồng ý không bị tách thành các bước có thể hoàn tất một phần. Bản ghi quan hệ cũng cần ràng buộc duy nhất phù hợp để xử lý request đồng thời hoặc gửi lại.
+The transaction must ensure that creating the relationship, consuming the token, and recording consent are not split into steps that can partially complete. The relationship record also needs appropriate unique constraints to handle concurrent or retried requests.
 
-Bản ghi gửi thông báo có thể dùng transactional outbox. Thành phần phát thông báo cần chống xử lý lặp và không làm sống lại một lời mời bị thu hồi. Thông báo gửi thất bại phải được theo dõi, còn việc quan hệ có được kích hoạt khi chưa thông báo thành công hay không cần thuộc điều kiện kích hoạt rõ ràng của dịch vụ.
+Notification delivery records can use a transactional outbox. The notification dispatcher must resist duplicate processing and must not revive a revoked invitation. Failed notifications must be tracked, and whether a relationship may activate before notification succeeds must be governed by explicit service activation conditions.
 
-Đừng chỉ kiểm tra token rồi tin các ID còn lại trong body. Người nhận có thể giữ token hợp lệ của một invitation nhưng cố áp dụng nó cho tài khoản khác. Mọi binding phải được lấy từ hoặc đối chiếu với bản ghi lời mời ở máy chủ.
+Do not merely check the token and then trust the remaining IDs in the body. A recipient could hold a valid token for one invitation and try to apply it to another account. All bindings must be retrieved from or checked against the server-side invitation record.
 
-## 12. Chống lạm dụng, bảo vệ riêng tư và giới hạn quyền
+## 12. Abuse prevention, privacy protection, and privilege limits
 
-### 12.1. Hạn chế gửi mời như một kênh quấy rối
+### 12.1. Limit invitation sending as a harassment channel
 
-Có thể giới hạn tần suất theo người gửi, tài khoản đích, địa chỉ nhận và cặp quan hệ. Chỉ giới hạn IP dễ gây ảnh hưởng người dùng chung mạng mà vẫn bỏ sót nguồn gửi phân tán.
+Rate limits can be applied per sender, target account, destination address, and relationship pair. Limiting by IP alone easily affects users sharing networks while still missing distributed senders.
 
-Gửi lại không được liên tục gia hạn một lời mời vô thời hạn hoặc vượt qua lựa chọn từ chối của người nhận. Cần có cách bỏ qua, báo cáo hoặc chặn lời mời theo phạm vi phù hợp.
+Resending must not continuously extend an invitation indefinitely or bypass the recipient's decline choice. There must be ways to ignore, report, or block invitations within an appropriate scope.
 
-Người gọi API không nên nhận thông tin thừa như “địa chỉ này có tài khoản”, “đang bị đình chỉ” hoặc “đã làm liên hệ cho ba người khác”. Dù người nhận có cần đăng nhập, quy trình gửi lời mời vẫn nên tránh trở thành công cụ dò tài khoản.
+API callers should not receive excessive details like "this address has an account", "currently suspended", or "already a contact for three other people". Even if recipients must sign in, the invitation flow should still avoid becoming an account enumeration oracle.
 
-### 12.2. Chỉ lưu và hiển thị dữ liệu cần thiết
+### 12.2. Store and display only necessary data
 
-Một bản ghi truy vết có thể gồm ID invitation, ID quan hệ, người tạo, người chấp nhận, thế hệ, phiên bản chính sách và thời điểm chuyển trạng thái. Không cần ghi token thô hay toàn bộ nội dung hộp thư.
+An audit trail record may include invitation ID, relationship ID, creator, acceptor, generation, policy version, and state transition timestamps. There is no need to log raw tokens or full mailbox contents.
 
-Người mời cần quản lý được các liên hệ của mình. Người nhận cũng cần biết vai trò, cách rút khỏi vai trò và phạm vi thông tin được chia sẻ. Không hiển thị danh bạ của chủ tài khoản hoặc các liên hệ khác chỉ vì người nhận mở một lời mời.
+Inviters must be able to manage their contacts. Recipients also need to know the role, how to withdraw from the role, and the scope of shared information. Do not display the account owner's address book or other contacts just because a recipient opened an invitation.
 
-Mời một người làm recovery contact không tự cho phép nhập hoặc đọc danh bạ của họ. Nếu có tích hợp bên ngoài, quyền truy cập cần đúng mục đích và giới hạn dữ liệu cần dùng.
+Inviting someone to be a recovery contact does not automatically grant permission to import or read their address book. If external integrations exist, access permissions must fit the purpose and minimize required data.
 
-### 12.3. Điều kiện tham gia một case khôi phục được kiểm tra riêng
+### 12.3. Eligibility to participate in a recovery case is checked separately
 
-Khi có yêu cầu khôi phục về sau, máy chủ cần xác định quan hệ có đủ điều kiện cho chính case đó hay không: đã được thiết lập đúng thời điểm, còn hiệu lực, không bị thu hồi và đáp ứng chính sách hiện hành.
+When a future recovery request occurs, the server must determine whether the relationship is eligible for that specific case: established at the right time, still active, not revoked, and satisfying current policy.
 
-Snapshot quan hệ dùng cho case giúp xác định nguồn bằng chứng dự kiến, nhưng không nên là lý do bỏ qua một lần thu hồi hoặc dấu hiệu chiếm đoạt mới. Điều kiện lịch sử và điều kiện hiện tại cần được xét cùng nhau.
+A relationship snapshot used for a case helps identify expected evidence sources, but should not be a reason to ignore a subsequent revocation or new compromise indicators. Historical conditions and current conditions must be evaluated together.
 
-Ba tình huống điển hình:
+Three typical scenarios:
 
-**Người nhận mở link nhưng chưa nhấn đồng ý:** quan hệ vẫn chưa được chấp nhận. Không gửi yêu cầu hỗ trợ khôi phục như thể người đó đã đăng ký.
+**Recipient opens link but does not click agree:** the relationship is still not accepted. Do not send recovery assistance requests as if that person were enrolled.
 
-**Link được chuyển tiếp cho người khác:** máy chủ kiểm tra binding người nhận; token hợp lệ không tự cho phép đổi người tham gia.
+**Link is forwarded to someone else:** the server checks recipient binding; a valid token does not automatically permit changing the participant.
 
-**Liên hệ vừa được thêm trong lúc đang khôi phục:** không tự dùng quan hệ mới để chứng minh quyền cho case đang thiếu bằng chứng. Cần xử lý theo quy trình được phép, tránh tự tạo nguồn xác nhận.
+**Contact newly added during recovery:** do not automatically use the new relationship to prove authority for a case lacking evidence. Handle through permitted processes to avoid creating a self-confirming source.
 
-Lời mời an toàn thiết lập một quan hệ có chủ thể, sự đồng ý, phạm vi và vòng đời rõ ràng. Việc khôi phục tài khoản vẫn là một quyết định riêng, dựa trên toàn bộ bằng chứng và chính sách cần thiết.
+Secure invitations establish a relationship with clear principals, consent, scope, and lifecycle. Account recovery remains a separate decision based on all required evidence and policies.

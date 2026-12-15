@@ -1,37 +1,37 @@
-# Không lộ database detail
+# No database detail disclosure
 
-## 1. Mục tiêu bảo mật của thông báo lỗi database
+## 1. Security objective of database error messages
 
-**Không lộ database detail** nghĩa là bên gọi không được nhận các chi tiết lưu trữ và chẩn đoán vượt quyền hoặc vượt nhu cầu xử lý lỗi của họ. Những chi tiết này gồm câu truy vấn, cấu trúc schema, tên bảng/cột/ràng buộc, mã lỗi nhà cung cấp, địa chỉ kết nối, tài khoản database, stack trace và giá trị dữ liệu xuất hiện trong lỗi.
+**No database detail disclosure** means callers must not receive storage and diagnostic details beyond their authorization or error-handling needs. These details include query statements, schema structures, table/column/constraint names, vendor error codes, connection addresses, database accounts, stack traces, and data values surfaced in errors.
 
-Ví dụ, API đăng ký khóa học bị lỗi khi ghi dữ liệu. Người dùng cần biết thao tác chưa được xác nhận và cách theo dõi phù hợp. Họ không cần biết câu `INSERT`, tên constraint, tên database hay địa chỉ máy chủ nội bộ.
+For example, a course-enrollment API fails while writing data. Users need to know the operation was not confirmed and how to track it appropriately. They do not need to know the `INSERT` statement, constraint name, database name, or internal server address.
 
-Thông báo lỗi chi tiết có thể hỗ trợ nhận diện công nghệ, tìm cấu trúc dữ liệu hoặc suy ra dữ liệu đang tồn tại. [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html) khuyến nghị xử lý lỗi bất ngờ qua phản hồi phù hợp cho người gọi và giữ chẩn đoán ở phía được kiểm soát.
+Detailed error messages can assist technology fingerprinting, schema discovery, or inferring existing records. The [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html) recommends handling unexpected errors with appropriate responses to callers while keeping diagnostics on the controlled side.
 
-Yêu cầu này không có nghĩa là mọi lỗi đều phải trả một chuỗi vô nghĩa. Một lỗi nghiệp vụ đã được thiết kế có thể cung cấp thông tin cần thiết để người dùng sửa yêu cầu. Điều phải giữ là ranh giới giữa **contract công khai** và **cách database triển khai contract đó**.
+This requirement does not mean every error must return a meaningless string. A designed business error can provide the information users need to fix a request. What must be preserved is the boundary between the **public contract** and **how the database implements that contract**.
 
-Trong chương Error handling của module yêu cầu bảo mật, mục tiêu là chuyển nguyên tắc trên thành quy tắc đo được: trường nào được phép xuất hiện, nơi nào phải áp dụng, khi nào cần từ chối an toàn và bằng chứng nào xác nhận không rò rỉ. Các mã lỗi, ID và tình huống dưới đây là ví dụ giả định.
+In the Error handling chapter of the security requirements module, the goal is to translate that principle into measurable rules: which fields may appear, where controls apply, when to fail closed, and what evidence confirms zero leakage. Error codes, IDs, and scenarios below are hypothetical examples.
 
-## 2. Chi tiết nào có thể làm lộ database?
+## 2. Which details can expose the database?
 
-### 2.1. Danh mục thông tin cần kiểm soát
+### 2.1. Inventory of information to control
 
-| Nhóm | Ví dụ cần tránh đưa ra cho người gọi thông thường |
+| Category | Examples to avoid exposing to ordinary callers |
 |---|---|
-| Nhận diện công nghệ | Tên, phiên bản database, driver, lớp ORM hoặc pool kết nối |
-| Cấu trúc lưu trữ | Database, schema, table, column, index, sequence, constraint |
-| Câu truy vấn | SQL đầy đủ, vị trí lỗi cú pháp, kế hoạch thực thi, tham số bind |
-| Dữ liệu trong lỗi | Giá trị khóa trùng, dữ liệu dòng, email, số định danh, nội dung bản ghi |
-| Kết nối và hạ tầng | JDBC URL, DSN, hostname, IP, port, username, đường dẫn chứng nhận |
-| Credential | Mật khẩu, token, secret hoặc thông tin khóa trong cấu hình kết nối |
-| Dấu vết thực thi | Stack trace, tên class, package, file, dòng mã, chuỗi cause |
-| Mã chẩn đoán | SQLState, vendor code hoặc thông điệp nguyên gốc của driver |
+| Technology fingerprinting | Database name, version, driver, ORM layer, or connection pool |
+| Storage structure | Database, schema, table, column, index, sequence, constraint |
+| Queries | Full SQL, syntax error position, execution plans, bind parameters |
+| Data in errors | Duplicate key values, row data, emails, ID numbers, record contents |
+| Connections and infrastructure | JDBC URL, DSN, hostname, IP, port, username, certificate paths |
+| Credentials | Passwords, tokens, secrets, or key info in connection configs |
+| Execution traces | Stack traces, class names, packages, files, line numbers, cause chains |
+| Diagnostic codes | SQLState, vendor codes, or raw driver messages |
 
-Không phải mọi giá trị trong bảng đều bí mật trong mọi hệ thống. Tuy nhiên, chúng không nên tự động trở thành một phần response chỉ vì driver hoặc framework cung cấp sẵn.
+Not every value in the table is secret in every system. However, they should not automatically become part of a response simply because the driver or framework supplies them.
 
-Trong Java, `SQLException` có message, SQLState, mã lỗi nhà cung cấp, exception kế tiếp và quan hệ cause. Xem [tài liệu Java về SQLException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLException.html). Vì vậy, bỏ một field `stackTrace` chưa đủ nếu serializer vẫn trả message hoặc exception lồng bên trong.
+In Java, `SQLException` carries a message, SQLState, vendor error code, next exception, and cause chain. See the [Java documentation for SQLException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLException.html). Thus, omitting a `stackTrace` field is insufficient if the serializer still returns nested messages or exceptions.
 
-### 2.2. Ví dụ phản hồi không đạt yêu cầu
+### 2.2. Non-compliant response example
 
 ```json
 {
@@ -46,39 +46,39 @@ Trong Java, `SQLException` có message, SQLState, mã lỗi nhà cung cấp, exc
 }
 ```
 
-Các tên trên đều là dữ liệu giả. Ví dụ cho thấy đổi code bên ngoài thành `DATABASE_ERROR` không giúp gì nếu phần còn lại vẫn chép chi tiết lưu trữ.
+All names above are synthetic. The example shows that changing the outer code to `DATABASE_ERROR` helps nothing if the rest still copies storage details.
 
-Tương tự, bọc lỗi thành HTML hoặc dịch sang tiếng Việt không làm dữ liệu an toàn hơn. Một chuỗi “Bảng demo_enrollment không tồn tại” vẫn công bố cấu trúc nội bộ.
+Similarly, wrapping the error in HTML or translating it into another language does not make the data safer. A string like "Table demo_enrollment does not exist" still publishes internal structure.
 
-## 3. Mô hình đe dọa và bất biến cần giữ
+## 3. Threat model and invariants to maintain
 
-| Mã | Tình huống | Hậu quả cần hạn chế |
+| ID | Scenario | Consequences to limit |
 |---|---|---|
-| R1 | Client làm phát sinh lỗi và đọc thông tin driver/schema | Nhận diện công nghệ, cấu trúc và điểm yếu để khai thác tiếp |
-| R2 | Lỗi constraint hoặc dữ liệu dòng chứa giá trị của người khác | Lộ dữ liệu cá nhân hoặc dữ liệu giữa tenant |
-| R3 | Lỗi khác nhau theo sự tồn tại của tài khoản hoặc tài nguyên | Enumeration qua code, thông điệp hoặc tín hiệu khác |
-| R4 | Một endpoint, protocol hoặc proxy không qua handler chuẩn | Rò rỉ ở đường lỗi chưa được bao phủ |
-| R5 | Response sạch nhưng log/APM/debug endpoint giữ dữ liệu quá mức | Tạo thêm đường đọc thông tin nhạy cảm |
-| R6 | Handler tự lỗi, gọi lại database hoặc bật debug khi phụ thuộc hỏng | Mất lớp bảo vệ đúng lúc xảy ra sự cố |
-| R7 | Ánh xạ lỗi sai hoặc chỉ yêu cầu client retry | Báo sai thành công, ghi lặp hoặc che giấu trạng thái chưa xác định |
+| R1 | Client triggers an error and reads driver/schema info | Technology, structure, and weakness discovery for further exploitation |
+| R2 | Constraint errors or row data contain another person's values | Personal data or cross-tenant data leakage |
+| R3 | Errors differ depending on account or resource existence | Enumeration via codes, messages, or other signals |
+| R4 | An endpoint, protocol, or proxy bypasses the standard handler | Leakage on uncovered error paths |
+| R5 | Responses are clean, but logs/APM/debug endpoints retain excessive data | Creates additional paths to read sensitive information |
+| R6 | Handler itself fails, queries the database again, or enables debug during dependency outage | Loses protection precisely when incidents occur |
+| R7 | Misclassified errors or instructions telling clients simply to retry | False success reporting, duplicate writes, or hiding indeterminate state |
 
-Bất biến minh họa:
+Illustrative invariants:
 
-1. Output cho client chỉ chứa các field và giá trị đã được phê duyệt trong contract lỗi.
-2. Không có đường truyền thẳng exception database, query hoặc connection detail tới client.
-3. Lỗi chưa được nhận diện rơi về một phản hồi an toàn, không rơi về trang debug mặc định.
-4. Chẩn đoán nội bộ có quyền truy cập và mức dữ liệu phù hợp, không phải nơi ghi tùy ý mọi secret.
-5. Giảm thông tin lỗi không được làm hệ thống bỏ phân quyền, xác nhận thành công sai hoặc thực hiện lại thao tác không an toàn.
+1. Output to clients contains only fields and values approved in the error contract.
+2. No path forwards raw database exceptions, queries, or connection details directly to clients.
+3. Unrecognized errors fall back to a safe response, never to a default debug page.
+4. Internal diagnostics enforce appropriate access permissions and data levels, rather than logging all secrets arbitrarily.
+5. Error minimization must never cause the system to bypass authorization, falsely confirm success, or unsafely re-execute operations.
 
-Một yêu cầu chỉ ghi “ẩn stack trace” chưa bao phủ được các bất biến này.
+A requirement stating only "hide stack traces" fails to cover these invariants.
 
-## 4. Đặc tả contract lỗi công khai
+## 4. Specifying the public error contract
 
-### 4.1. Xây response từ allowlist
+### 4.1. Build responses from an allowlist
 
-Một contract nên định nghĩa schema, mã lỗi ổn định, thông điệp được duyệt, HTTP status hoặc trạng thái giao thức tương ứng, định danh hỗ trợ và cách client xử lý.
+A contract should define schema, stable error codes, approved messages, matching HTTP statuses or protocol states, support identifiers, and client handling guidance.
 
-Ví dụ cho một lỗi gián đoạn tạm thời đã được phân loại:
+Example for a classified transient interruption:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -87,81 +87,81 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.invalid/problems/service-unavailable",
-  "title": "Tạm thời chưa thể xử lý yêu cầu",
+  "title": "Temporarily unable to process request",
   "status": 503,
-  "detail": "Chưa thể xác nhận thao tác. Vui lòng theo dõi trạng thái bằng mã yêu cầu.",
+  "detail": "Operation could not be confirmed yet. Please check status using the request identifier.",
   "code": "SERVICE_TEMPORARILY_UNAVAILABLE",
   "requestId": "req-demo-8a71"
 }
 ```
 
-Đây là lựa chọn của API giả định, không phải template bắt buộc cho mọi lỗi. `requestId` phải liên kết được với luồng xử lý thích hợp; thông điệp về theo dõi trạng thái chỉ được dùng khi sản phẩm thật sự có cơ chế đó.
+This is a hypothetical API's choice, not a mandatory template for every error. `requestId` must link to the appropriate processing flow; guidance to track status should only be given when the product actually supports that mechanism.
 
-[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) mô tả Problem Details, các member và extension cho HTTP API. Tiêu chuẩn cũng nhấn mạnh rủi ro lộ implementation detail. Dùng định dạng này không tự làm nội dung `detail` hoặc extension an toàn; chúng vẫn cần policy.
+[RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) describes Problem Details, its members, and extensions for HTTP APIs. The standard also emphasizes the risk of exposing implementation details. Using this format does not automatically make `detail` or extensions safe; they still require policy.
 
-Không đặt tên class exception, SQLState, tên shard hoặc địa chỉ database vào `type`, `code`, `requestId` hay URI `instance`. Mã hỗ trợ không được là credential hoặc đường đọc log không kiểm quyền.
+Never place exception class names, SQLState, shard names, or database addresses into `type`, `code`, `requestId`, or `instance` URIs. Support IDs must not act as credentials or unauthenticated log-read paths.
 
-### 4.2. Giá trị thông điệp phải đến từ nguồn an toàn
+### 4.2. Message values must come from safe sources
 
-Các trường công khai nên được tạo từ catalog hữu hạn hoặc dữ liệu nghiệp vụ đã được kiểm tra quyền. Không dùng `exception.getMessage()`, `getLocalizedMessage()` hay `toString()` để điền tự động vào message/detail.
+Public fields should be built from a finite catalog or permission-checked business data. Never use `exception.getMessage()`, `getLocalizedMessage()`, or `toString()` to auto-populate `message`/`detail`.
 
-Cần quy định fallback khi mã chưa được ánh xạ hoặc bản dịch bị thiếu. Fallback là thông điệp chung được duyệt, không phải message gốc của driver. Các bản dịch phải giữ cùng mức tiết lộ thông tin.
+Define fallbacks when a code is unmapped or a translation is missing. The fallback is an approved generic message, not the raw driver message. All translations must maintain the same disclosure level.
 
-Định danh tương quan có thể do server tạo hoặc tiếp nhận theo quy tắc tin cậy đã xác định. Nếu lấy từ client, cần kiểm kiểu, độ dài, ký tự và không coi nó là bằng chứng danh tính. Không phản chiếu tùy ý giá trị header vào response hoặc log.
+Correlation identifiers can be server-generated or accepted under defined trust rules. If accepted from clients, validate type, length, and characters, and never treat them as identity proof. Never reflect arbitrary header values into responses or logs.
 
-### 4.3. Không chỉ kiểm JSON body
+### 4.3. Inspect more than JSON bodies
 
-Contract cần bao phủ body, header, cookie, redirect, trailer, tên file export và metadata khác. Một response body chung nhưng header `X-Database-Host` chứa hostname vẫn vi phạm mục tiêu.
+Contracts must cover bodies, headers, cookies, redirects, trailers, export filenames, and other metadata. A generic response body paired with an `X-Database-Host` header containing a hostname still violates the goal.
 
-Với API dùng Problem Details, giá trị `status` nếu có phải khớp status thực do server tạo. Không đổi mọi lỗi thành HTTP `200` chỉ để giấu lỗi; client và hệ thống vận hành vẫn cần hiểu kết quả theo ngữ nghĩa giao thức.
+For APIs using Problem Details, the `status` field if present must match the actual server status. Never turn all errors into HTTP `200` just to hide failures; clients and operations still need protocol-accurate semantics.
 
-## 5. Ánh xạ lỗi lưu trữ sang lỗi nghiệp vụ
+## 5. Mapping storage errors to business errors
 
-### 5.1. Phân loại theo ngữ cảnh thay vì sao chép thông điệp
+### 5.1. Classify by context rather than copying messages
 
-Một lỗi database không tự quyết định điều gì người gọi được biết. Tầng ứng dụng cần biết thao tác, quyền người gọi và ý nghĩa nghiệp vụ của thất bại.
+A database error does not itself decide what callers may learn. The application layer needs to know the operation, caller permissions, and business meaning of the failure.
 
-| Trường hợp | Cách đáp ứng minh họa | Điểm phải kiểm soát |
+| Case | Illustrative response | What to control |
 |---|---|---|
-| Input không hợp lệ đã phát hiện theo contract | Lỗi validation như `INVALID_REQUEST` | Dùng field nghiệp vụ, không trả tên cột database |
-| Xung đột trạng thái nghiệp vụ đã xác minh | Lỗi như `ENROLLMENT_STATE_CONFLICT`, có thể dùng HTTP 409 | Không suy mọi lỗi integrity đều là xung đột mà client được biết |
-| Không tìm thấy tài nguyên trong scope được phép | `RESOURCE_NOT_FOUND` theo policy | Không xác nhận tài nguyên ở tenant khác |
-| Phụ thuộc tạm thời không khả dụng đã phân loại | Lỗi dịch vụ tạm thời, có thể dùng HTTP 503 | Không trả hostname, pool, replica hoặc lý do kết nối chi tiết |
-| Lỗi cấu hình, schema hoặc lỗi chưa biết | Lỗi phía server theo contract, thường HTTP 500 | Không tự đổ lỗi cho client hoặc tiết lộ chi tiết để họ debug |
-| Kết quả ghi chưa xác định sau mất kết nối | Luồng trạng thái thao tác theo contract | Không khẳng định rollback hoặc yêu cầu ghi lại mù quáng |
+| Invalid input caught per contract | Validation error such as `INVALID_REQUEST` | Use business field names; do not return database column names |
+| Verified business state conflict | Error such as `ENROLLMENT_STATE_CONFLICT`, possibly HTTP 409 | Do not infer every integrity error is a client-disclosable conflict |
+| Resource not found in permitted scope | `RESOURCE_NOT_FOUND` per policy | Do not confirm resources in other tenants |
+| Classified transient dependency unavailability | Temporary service error, possibly HTTP 503 | Do not return hostnames, pools, replicas, or detailed connection reasons |
+| Configuration, schema, or unknown error | Server-side error per contract, usually HTTP 500 | Do not blame the client or leak internals for them to debug |
+| Write outcome indeterminate after disconnect | Contract-defined operation status flow | Do not claim rollback or instruct blind re-writes |
 
-Bảng là một thiết kế minh họa. Từng API phải chọn status và code phù hợp với hành vi đã công bố, không ánh xạ toàn bộ `SQLException` thành một lỗi 4xx cố định.
+The table is an illustrative design. Each API must pick statuses and codes matching its published behavior, rather than mapping all `SQLException` instances to a single fixed 4xx error.
 
-### 5.2. Không phân loại bằng cách match chuỗi driver
+### 5.2. Do not classify by matching driver message strings
 
-Một quy tắc như “message chứa duplicate thì trả `EMAIL_ALREADY_EXISTS`” có thể sai do thay driver, ngôn ngữ, schema hoặc ngữ cảnh. Nó cũng dễ trả một tín hiệu tồn tại mà người gọi không được biết.
+A rule like "if message contains duplicate, return `EMAIL_ALREADY_EXISTS`" can break across driver updates, locales, schemas, or contexts. It also easily leaks an existence signal the caller is not allowed to see.
 
-Có thể dùng thông tin cấu trúc ở tầng adapter, như nhóm exception hoặc mã chẩn đoán phù hợp với driver đã chọn, để tạo một lỗi nội bộ được kiểm soát. Sau đó, tầng nghiệp vụ mới quyết định lỗi công khai. Mã chẩn đoán không được tự động chuyển sang payload bên ngoài.
+Structured info at the adapter layer—such as exception categories or driver-specific diagnostic codes—can be used to build a controlled internal error. The business layer then decides the public error. Diagnostic codes must never be copied straight into external payloads.
 
-Nếu cần mapping constraint nội bộ sang invariant nghiệp vụ, mapping đó phải có owner và được kiểm cùng migration. Một constraint mới chưa được biết phải về fallback an toàn, không về tên constraint gốc.
+If mapping an internal constraint to a business invariant is necessary, that mapping needs an owner and must be reviewed alongside migrations. Any newly introduced unknown constraint must fall back safely, never to the raw constraint name.
 
-### 5.3. Client cần mã ổn định
+### 5.3. Clients need stable codes
 
-Client nên dựa vào code hoặc problem type đã công bố, không parse đoạn message. Khi database hoặc ORM thay đổi, contract công khai không nên đổi theo tên bảng, SQLState hay cách viết của nhà cung cấp.
+Clients should branch on published codes or problem types, not parse message strings. When the database or ORM changes, the public contract should not change with table names, SQLState, or vendor phrasing.
 
-Thông điệp hướng dẫn người dùng nên nói hành động có ích và đúng sự thật. Nếu hệ thống không biết giao dịch đã commit hay chưa, không ghi “Dữ liệu chưa được lưu, hãy gửi lại ngay”.
+User guidance should state helpful and truthful actions. If the system does not know whether the transaction committed, never say "Data was not saved, please submit again immediately."
 
-## 6. Kiến trúc xử lý lỗi và ví dụ Java
+## 6. Error-handling architecture and Java example
 
-Một cách phân chia trách nhiệm:
+One way to divide responsibilities:
 
 ```mermaid
 flowchart LR
-    D[Database hoặc driver] --> P[Adapter persistence]
-    P --> A[Tầng ứng dụng và nghiệp vụ]
-    A --> H[Boundary xử lý lỗi]
-    H --> C[Response theo contract công khai]
-    H --> L[Chẩn đoán đã kiểm soát]
+    D[Database or driver] --> P[Persistence adapter]
+    P --> A[Application and business layer]
+    A --> H[Error-handling boundary]
+    H --> C[Public-contract response]
+    H --> L[Controlled diagnostics]
 ```
 
-Adapter hiểu lỗi lưu trữ. Tầng ứng dụng hiểu ngữ cảnh và quyền. Boundary bảo đảm response chỉ chứa phần đã được phép. Chẩn đoán có thể giữ tham chiếu nội bộ phù hợp nhưng không đi chung object được serialize cho client.
+The adapter understands storage errors. The application layer understands context and permissions. The boundary ensures responses contain only approved elements. Diagnostics may retain appropriate internal references without sharing objects serialized to clients.
 
-Ví dụ Java minh họa cấu trúc response cho lỗi bất ngờ:
+Java example illustrating an unexpected-error response structure:
 
 ```java
 final class PublicErrors {
@@ -172,16 +172,16 @@ final class PublicErrors {
     static PublicError unexpected(String trustedRequestId) {
         return new PublicError(
             "INTERNAL_ERROR",
-            "Chưa thể xử lý yêu cầu. Vui lòng cung cấp mã hỗ trợ khi cần.",
+            "Unable to process the request. Please provide the support ID if needed.",
             trustedRequestId
         );
     }
 }
 ```
 
-Đoạn mã chỉ minh họa DTO theo allowlist; nó chưa phải một HTTP handler hoàn chỉnh. `trustedRequestId` là giá trị đã được tạo hoặc kiểm tra theo contract. Không thêm `Throwable`, `SQLException`, `cause`, `query` hay object ORM vào DTO này.
+This snippet only illustrates an allowlist DTO; it is not a complete HTTP handler. `trustedRequestId` is generated or validated per contract. Never add `Throwable`, `SQLException`, `cause`, `query`, or ORM objects to this DTO.
 
-Mã giả cho boundary:
+Boundary pseudocode:
 
 ```text
 onFailure(error, trustedContext):
@@ -197,44 +197,44 @@ onFailure(error, trustedContext):
     return serializeOnlyApprovedFields(publicFailure)
 ```
 
-Không phải mọi lỗi đều phải có cùng nội dung; mọi nhánh đều phải qua cùng quy tắc công bố. Nếu implementation vẫn giữ cause để debug, phải bảo đảm nó không trở thành field tự động của response, GraphQL extension hoặc kết quả job.
+Not every error must have identical content; every branch must pass through the same disclosure rules. If an implementation retains `cause` for debugging, ensure it never becomes an automatic field in responses, GraphQL extensions, or job results.
 
-## 7. Bao phủ mọi đường trả lỗi
+## 7. Covering all error paths
 
-### 7.1. Handler toàn cục không bao phủ mọi thời điểm
+### 7.1. Global handlers do not cover every moment
 
-Một handler ở tầng controller có thể không xử lý lỗi phát sinh trong filter, xác thực, middleware, proxy, serialization, xử lý bất đồng bộ hoặc lúc kết thúc transaction. Cần lập danh sách boundary thực tế của ứng dụng.
+A controller-level handler may miss errors in filters, authentication, middleware, proxies, serialization, asynchronous execution, or transaction finalization. Compile an inventory of the application's actual boundaries.
 
-| Đường lỗi | Rủi ro cần kiểm |
+| Error path | Risks to inspect |
 |---|---|
-| REST/JSON hoặc trang HTML | Trang lỗi mặc định hoặc serializer trả exception |
-| GraphQL | `errors`, extension hoặc dữ liệu trả một phần có chi tiết database |
-| RPC hoặc WebSocket | Status description, metadata, trailer hoặc close reason chứa lỗi gốc |
-| Bulk API | Từng item có message gốc dù lỗi tổng đã được chuẩn hóa |
-| Job bất đồng bộ | Endpoint trạng thái, callback hoặc email lỗi chứa stack trace |
-| Export/stream | Thông tin database bị chèn vào nội dung file hoặc phần cuối stream |
-| Gateway/proxy | Trang lỗi upstream hoặc thông tin nội bộ được chuyển nguyên |
-| Health/debug/admin endpoint | Credential hoặc connection detail vượt quyền người xem |
+| REST/JSON or HTML pages | Default error pages or serializers returning exceptions |
+| GraphQL | `errors`, extensions, or partial data containing database details |
+| RPC or WebSocket | Status descriptions, metadata, trailers, or close reasons containing raw errors |
+| Bulk APIs | Per-item errors containing raw messages even when overall error is normalized |
+| Async jobs | Status endpoints, callbacks, or failure emails containing stack traces |
+| Exports/streams | Database details injected into file contents or stream tails |
+| Gateways/proxies | Upstream error pages or internal info forwarded verbatim |
+| Health/debug/admin endpoints | Credentials or connection details exceeding viewer permissions |
 
-API dành cho đối tác hoặc mạng nội bộ vẫn cần contract phù hợp với người gọi. “Internal” không đồng nghĩa được xem mọi chẩn đoán và secret.
+Partner or internal-network APIs still require contracts suited to their callers. "Internal" does not imply permission to read all diagnostics and secrets.
 
-### 7.2. Khi response đã bắt đầu được gửi
+### 7.2. When responses have already begun sending
 
-Nếu headers hoặc một phần body đã được gửi, ứng dụng có thể không còn thay cả response bằng JSON lỗi mới. Với stream hoặc export, cần thiết kế trước cách kết thúc, đánh dấu kết quả chưa hoàn chỉnh và phần lỗi được phép xuất hiện.
+Once headers or part of a body have been sent, the application typically cannot replace the entire response with a new JSON error. For streams or exports, pre-design how to terminate, flag incomplete results, and emit permitted error segments.
 
-Không nối raw stack trace vào cuối CSV hoặc JSON đang truyền. Cũng không đánh dấu file là hoàn chỉnh nếu quá trình đọc database đã lỗi giữa chừng. Nếu dùng kết quả job, phải có trạng thái chưa hoàn tất và đường nhận thông báo lỗi an toàn.
+Never append raw stack traces to the end of a streaming CSV or JSON output. Likewise, never mark a file complete if database reads failed mid-way. When using job outputs, provide an incomplete state and a safe error-notification path.
 
-Các lỗi phát sinh khi commit hoặc lazy loading cần được kiểm ở đúng vị trí xảy ra, không chỉ ở lời gọi repository ban đầu.
+Errors occurring at commit or during lazy loading must be caught at the actual point of failure, not just on initial repository calls.
 
-## 8. Chẩn đoán nội bộ không đồng nghĩa ghi mọi thứ vào log
+## 8. Internal diagnostics do not mean logging everything
 
-### 8.1. Bảo vệ log theo mức dữ liệu
+### 8.1. Protect logs by data classification
 
-Một response đã làm sạch vẫn có thể đi kèm log chứa SQL, bind value, credential hoặc dữ liệu dòng. Các bản log đó có thể được chuyển tới APM, hệ thống tập trung, dashboard hỗ trợ hoặc nhà cung cấp khác.
+A sanitized response may still be accompanied by logs containing SQL, bind values, credentials, or row data. Those logs may be shipped to APMs, central stores, support dashboards, or external vendors.
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) nêu những loại dữ liệu cần loại bỏ hoặc bảo vệ, như mật khẩu, access token và connection string. Với lỗi database, cần áp policy cho toàn bộ đường telemetry, không chỉ phần code logger do ứng dụng tự viết.
+The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) lists data types to exclude or protect, such as passwords, access tokens, and connection strings. For database errors, apply policy across the entire telemetry pipeline, not solely application-written log calls.
 
-Một diagnostic event minh họa:
+An illustrative diagnostic event:
 
 ```yaml
 eventType: DATA_OPERATION_FAILED
@@ -247,122 +247,122 @@ deploymentVersion: demo-release-12
 correlationId: trace-demo-301
 ```
 
-Event không chứa SQL, tham số bind, host, DSN hoặc giá trị dữ liệu. Các field như `operation` và `errorCategory` phải đến từ tập giá trị được kiểm soát, không phải cắt một đoạn exception message rồi gán vào.
+The event contains no SQL, bind parameters, hosts, DSNs, or data values. Fields like `operation` and `errorCategory` come from controlled value sets, not sliced exception messages.
 
-Nếu cần chẩn đoán sâu hơn, phải xác định rõ ai được mở, ở đâu, có thể giữ trường nào, thời hạn và cách xử lý dữ liệu nhạy cảm. Quyền xem log thông thường không mặc nhiên bao gồm quyền xem mọi chi tiết hỗ trợ database.
+If deeper diagnostics are needed, define who can open them, where, which fields are kept, retention limits, and sensitive-data handling. Routine log-viewing permissions do not automatically grant access to all database support details.
 
-### 8.2. Stack trace cũng có thể mang dữ liệu
+### 8.2. Stack traces can also carry data
 
-Một lệnh kiểu `logger.error("Database failed", exception)` có thể ghi cả message và cause. Đổi template log thành chuỗi cố định không tự làm phần exception an toàn.
+A call like `logger.error("Database failed", exception)` can record both message and cause. Changing the log template to a fixed string does not make the exception parameter safe.
 
-Cần kiểm driver logging, ORM SQL logging, bind logging, connection pool, APM auto-instrumentation và cơ chế ghi unhandled exception. Chỉ tắt một câu log trong controller có thể không ảnh hưởng những nguồn còn lại.
+Check driver logging, ORM SQL logging, bind logging, connection pools, APM auto-instrumentation, and unhandled-exception loggers. Disabling a single controller log statement may leave the remaining sources active.
 
-Policy có thể cho phép metadata chẩn đoán nội bộ có kiểm soát, nhưng phải loại secret và dữ liệu không cần thiết trước điểm xuất sang hệ thống có mức bảo vệ thấp hơn. Lọc lúc hiển thị dashboard không xóa những bản thô đã được lưu và truyền trước đó.
+Policy may allow controlled internal diagnostic metadata, but secrets and unnecessary data must be stripped before export to lower-trust systems. Filtering at dashboard display time does not erase raw records already stored and transmitted.
 
-### 8.3. Log phải chịu được dữ liệu không tin cậy
+### 8.3. Logs must withstand untrusted data
 
-Thông điệp lỗi có thể chứa giá trị từ input, gồm ký tự xuống dòng hoặc chuỗi rất dài. Nếu giữ bất kỳ dữ liệu này trong chẩn đoán, cần giới hạn kích thước và encode theo định dạng log.
+Error messages may include input values, including newlines or very long strings. If any of this data is kept in diagnostics, bound its size and encode for the log format.
 
-Không dùng nội dung client làm template log hoặc metric label tùy ý. Metric nên có nhóm lỗi hữu hạn, không đặt raw SQL, email, request ID hoặc message gốc vào nhãn gây lộ dữ liệu và tăng cardinality không kiểm soát.
+Do not use client content as log templates or arbitrary metric labels. Metrics should use finite error categories, keeping raw SQL, emails, request IDs, or original messages out of labels to avoid data leaks and uncontrolled cardinality growth.
 
-## 9. Fallback khi handler, logger hoặc hạ tầng lỗi
+## 9. Fallbacks when handlers, loggers, or infrastructure fail
 
-### 9.1. Handler lỗi cần ít phụ thuộc
+### 9.1. Error handlers need minimal dependencies
 
-Một handler gọi database để lấy bản dịch, cấu hình hay thông tin hỗ trợ có thể tiếp tục lỗi khi database đang hỏng. Lớp trả lỗi tối thiểu nên có template và quy tắc đủ dùng mà không phụ thuộc chính dịch vụ vừa thất bại.
+A handler that queries the database for translations, configs, or support info will keep failing when the database is down. The minimal error-response layer should hold self-sufficient templates and rules without depending on the failing service.
 
-Nếu việc ghi chẩn đoán lỗi, không được phản hồi message của logger, địa chỉ sink hoặc cấu hình kết nối. Cần có fallback phù hợp và giới hạn tài nguyên; không rơi sang trang exception mặc định.
+If diagnostic recording fails, do not echo logger messages, sink addresses, or connection configs. Provide bounded fallbacks and resource limits; never fall back to default exception pages.
 
-Đối với hành động bắt buộc có audit, quy tắc tiếp tục hay từ chối phải được đặc tả riêng. Không suy rằng luôn được bỏ audit, cũng không làm mọi đường xử lý lỗi phụ thuộc vào một database log đang mất kết nối.
+For actions requiring mandatory audit, specify continue-or-deny rules separately. Do not assume audit can always be skipped, nor make all error-handling paths depend on an unreachable logging database.
 
-### 9.2. Môi trường phục vụ phải có cấu hình an toàn
+### 9.2. Serving environments must have safe configurations
 
-Yêu cầu triển khai nên kiểm:
+Deployment requirements should verify:
 
-- Debug page, stack trace và hiển thị exception message không được bật trên đường truy cập ngoài phạm vi chẩn đoán đã cấp.
-- Query parameter hoặc header như `debug=true` không tự mở chi tiết database cho người gọi.
-- Lỗi bootstrap, migration hoặc kết nối ban đầu không bị ingress/proxy đưa nguyên ra endpoint công khai.
-- Thay cấu hình hoặc rollback không làm mất catalog lỗi và fallback an toàn.
-- Môi trường thử nghiệm có dữ liệu thật áp mức bảo vệ phù hợp, không mặc định mở debug cho mọi người.
+- Debug pages, stack traces, and exception message displays are disabled on paths outside authorized diagnostic scopes.
+- Query parameters or headers like `debug=true` cannot unlock database details for callers.
+- Bootstrap, migration, or initial connection failures are not exposed verbatim by ingress/proxies on public endpoints.
+- Config changes or rollbacks do not lose error catalogs and safe fallbacks.
+- Test environments holding real data apply appropriate protections rather than enabling debug for everyone by default.
 
-Các công cụ chẩn đoán riêng vẫn có thể tồn tại, nhưng cần xác thực, phân quyền, giới hạn dữ liệu và audit. Không gắn quyền xem debug chỉ với việc request đi từ một địa chỉ được coi là “nội bộ”.
+Dedicated diagnostic tools may exist, but they require authentication, authorization, data limits, and audit. Never grant debug access solely because a request originates from an "internal" address.
 
-### 9.3. Không cam kết quá mức cho mọi sự cố tiến trình
+### 9.3. Do not overpromise for all process failures
 
-Một lỗi runtime nghiêm trọng có thể làm ứng dụng không trả response bình thường. Mục tiêu là những thành phần còn phục vụ được không tiết lộ chẩn đoán qua response lỗi hoặc trang thay thế.
+A severe runtime error can prevent the application from returning normal responses. The objective is that components still able to serve do not leak diagnostics through error responses or fallback pages.
 
-Không cần bắt mọi `Throwable` rồi tiếp tục chạy như hệ thống vẫn khỏe. Cần xác định trách nhiệm của framework, process manager và gateway, cùng trang hoặc response lỗi tối thiểu của chúng.
+Do not catch every `Throwable` and keep running as if the system were healthy. Define the responsibilities of frameworks, process managers, and gateways alongside their minimal error pages or responses.
 
-## 10. Không lộ chi tiết còn bao gồm chống dò dữ liệu
+## 10. Non-disclosure also includes preventing data enumeration
 
-### 10.1. Xóa tên database chưa loại được enumeration
+### 10.1. Stripping database names does not eliminate enumeration
 
-Giả sử một API công khai trả `ACCOUNT_NOT_FOUND` khi email chưa tồn tại, nhưng trả `PASSWORD_WRONG` khi email đã có. Dù không có SQL hoặc stack trace, kết quả vẫn giúp phân biệt tài khoản.
+Suppose a public API returns `ACCOUNT_NOT_FOUND` when an email does not exist, but `PASSWORD_WRONG` when it does. Even without SQL or stack traces, the result distinguishes accounts.
 
-Hoặc một thao tác tạo hồ sơ trả tên trường bị trùng và giá trị hiện có của người khác. Đó là rò rỉ dữ liệu dù message đã được viết bằng ngôn ngữ nghiệp vụ.
+Or a profile-creation call returns the duplicate field name and another person's existing value. That is a data leak even when phrased in business language.
 
-Yêu cầu cần nêu rõ những thông tin tồn tại nào người gọi được phép biết. Với luồng phải chống enumeration, các trường hợp tương đương theo policy cần có contract nhất quán về status, code, nội dung, redirect và tín hiệu liên quan.
+Requirements must state which existence facts callers are allowed to learn. For flows requiring anti-enumeration, policy-equivalent cases must have consistent contracts across status, code, content, redirects, and related signals.
 
-Không suy rằng mọi lỗi trên mọi API đều phải giống nhau. Ví dụ, người đã có quyền trên một tài nguyên có thể được biết xung đột phiên bản của chính tài nguyên đó. Quyết định phải dựa trên quyền và rủi ro của luồng.
+Do not assume every error on every API must look identical. For example, a user already authorized on a resource may be permitted to learn about version conflicts on that resource. Decisions must rest on flow permissions and risk.
 
-### 10.2. Thực hiện kiểm quyền trước khi công bố thông tin
+### 10.2. Enforce authorization before disclosing information
 
-Các lỗi ràng buộc có thể tham chiếu bản ghi ở tenant khác. Không trả lời “khóa học đã được người X đăng ký” chỉ vì database báo xung đột mà chưa kiểm scope của người gọi.
+Constraint failures may reference records in another tenant. Never reply "course already enrolled by user X" solely because the database reported a conflict before checking caller scope.
 
-Nếu policy muốn che sự tồn tại tài nguyên trái quyền, code và message phải giữ policy đó ở mọi đường, kể cả khi lỗi phát sinh từ foreign key hoặc constraint. Không để một handler chung vô tình biến thông tin nội bộ thành một xác nhận tồn tại.
+If policy hides unauthorized resource existence, codes and messages must preserve that policy across all paths, including foreign-key or constraint errors. Never let a generic handler turn internal constraint info into an existence confirmation.
 
-### 10.3. Thời gian và kích thước cũng có thể là tín hiệu
+### 10.3. Timing and size can also be signals
 
-Cùng một chuỗi message chưa chứng minh không phân biệt được hai trường hợp. Thời gian xử lý, độ dài response, số redirect hoặc cách retry có thể khác nhau.
+Identical message strings do not prove two cases are indistinguishable. Processing time, response length, redirect count, or retry behavior may differ.
 
-Cần chọn ca thử và mức khác biệt phù hợp với mô hình đe dọa. Không khẳng định API chạy “constant time” chỉ vì thêm một khoảng sleep hoặc làm message giống nhau. Chậm ngẫu nhiên cũng không thay thế việc thiết kế và kiểm soát tín hiệu theo contract.
+Choose test cases and acceptable variance aligned with the threat model. Never claim an API is "constant time" merely by adding a sleep or matching messages. Random delays likewise do not replace contract-driven signal design and control.
 
-## 11. Phục hồi và retry phải giữ tính đúng đắn
+## 11. Recovery and retries must preserve correctness
 
-### 11.1. Lỗi kết nối không luôn chứng minh thao tác chưa xảy ra
+### 11.1. Connection errors do not always prove an operation did not happen
 
-Client hoặc server có thể mất kết nối sau khi database đã commit nhưng trước khi nhận được xác nhận. Nếu chỉ nhìn exception rồi báo “thất bại, gửi lại”, hệ thống có thể tạo tác động lặp.
+Clients or servers can lose connections after the database commits but before confirmation arrives. Looking only at the exception and reporting "failed, resend" can cause duplicate effects.
 
-Đặc tả cần phân biệt:
+Specifications must distinguish:
 
-- Thao tác chắc chắn chưa bắt đầu hoặc đã được hủy theo cơ chế có bằng chứng.
-- Thao tác chắc chắn đã hoàn tất.
-- Kết quả chưa xác định đối với người đang xử lý lỗi.
+- Operations guaranteed not to have started or canceled with evidence.
+- Operations confirmed completed.
+- Operations whose outcome is indeterminate to the error handler.
 
-Trong trường hợp chưa xác định, có thể cần operation ID, idempotency contract và đường kiểm tra trạng thái có phân quyền. Những mã này mô tả giao thức nghiệp vụ; chúng không cần tiết lộ transaction ID nội bộ, tên node hoặc câu SQL.
+In indeterminate cases, operation IDs, idempotency contracts, and authorized status-lookup paths may be needed. These identifiers describe business protocol; they do not need to expose internal transaction IDs, node names, or SQL.
 
-Không gắn `retryable: true` cho mọi exception tạm thời mà không xét tính chất của thao tác và trạng thái đã thực thi. Nếu API công bố hướng dẫn retry, client phải có đủ điều kiện để làm đúng.
+Do not mark every transient exception `retryable: true` without examining operation semantics and execution state. If an API publishes retry guidance, clients must have the conditions needed to act safely.
 
-### 11.2. Không dùng che lỗi để bỏ qua kiểm soát
+### 11.2. Do not bypass controls under the guise of hiding errors
 
-Nếu kiểm quyền phụ thuộc database bị lỗi, không trả dữ liệu từ một nhánh không kiểm quyền chỉ để tránh HTTP 500. Nếu validation hoặc transaction không hoàn tất, không báo thành công với object do client gửi lại như thể đã được lưu.
+If database-backed authorization fails, do not serve data from an unchecked branch just to avoid HTTP 500. If validation or transactions fail to complete, do not return success echoing the client's object as if saved.
 
-Bulk API cần mô tả rõ phần nào đã hoàn tất, phần nào thất bại hoặc chưa xác định trong phạm vi người gọi được biết. Không cần dùng thông điệp driver để giải thích các trạng thái đó.
+Bulk APIs must clearly indicate which items succeeded, failed, or remain unknown within the caller's permitted scope. Driver messages are unnecessary to explain those states.
 
-### 11.3. Không thay thế các biện pháp bảo vệ database khác
+### 11.3. Not a substitute for other database protections
 
-Che chi tiết lỗi làm giảm thông tin công bố, không tự ngăn SQL injection, thiếu phân quyền hoặc quyền database quá rộng. Các yêu cầu về truy vấn tham số hóa, validation, least privilege và quản lý secret vẫn cần được đặc tả theo phạm vi tương ứng.
+Hiding error details reduces disclosure; it does not prevent SQL injection, missing authorization, or overly broad database privileges. Parameterized queries, validation, least privilege, and secret management still require specifications within their respective scopes.
 
-Một endpoint không còn lộ SQL nhưng vẫn thực thi truy vấn không an toàn chưa thể coi là đã được bảo vệ đầy đủ.
+An endpoint that stops leaking SQL while still executing unsafe queries cannot be considered adequately protected.
 
-## 12. Bộ yêu cầu bảo mật mẫu có thể nghiệm thu
+## 12. Sample verifiable security requirements suite
 
-| ID | Yêu cầu | Rủi ro và bằng chứng |
+| ID | Requirement | Risk and evidence |
 |---|---|---|
-| DBERR-01 | Mọi response lỗi có schema công khai theo allowlist; không serialize exception hoặc object persistence | R1, R2; schema test và response qua các boundary |
-| DBERR-02 | Message, problem type và code công khai đến từ mapping được duyệt; lỗi chưa biết có fallback an toàn | R1, R6; ca lỗi chưa ánh xạ và thay catalog/bản dịch |
-| DBERR-03 | SQL, schema, constraint, giá trị dòng, connection detail, SQLState và vendor message không xuất hiện ngoài contract được cấp | R1, R2; canary trong nhiều phần của lỗi và kiểm toàn bộ output |
-| DBERR-04 | Ánh xạ lỗi nghiệp vụ xét thao tác, quyền và scope; không tự biến mọi lỗi integrity thành lỗi client | R2, R3, R7; thử xung đột đã biết, chưa biết và khác tenant |
-| DBERR-05 | Lỗi trong filter, serialization, commit, async, bulk và gateway vẫn giữ mức công bố đã đặc tả | R4; fault injection ở từng giai đoạn và protocol được mở |
-| DBERR-06 | Log/APM/driver/ORM áp chính sách dữ liệu, quyền truy cập và retention; không tự ghi raw exception chứa secret | R5; kiểm luồng telemetry, cấu hình và dữ liệu lưu thực tế |
-| DBERR-07 | Handler hoặc sink chẩn đoán lỗi không làm lộ lỗi thứ cấp; fallback tối thiểu không gọi lại database vừa lỗi | R6; ngắt sink, catalog lỗi và dịch vụ phụ thuộc |
-| DBERR-08 | Production không mở debug qua tham số client, cấu hình mặc định, proxy hoặc endpoint không được cấp | R4, R6; kiểm cấu hình hiệu lực và đường trực tiếp |
-| DBERR-09 | Luồng có yêu cầu chống enumeration có phản hồi và tín hiệu nhất quán trong phạm vi đã công bố | R3; so các trường hợp tồn tại/không tồn tại/trái quyền |
-| DBERR-10 | Hướng dẫn retry và kết quả thao tác phản ánh trạng thái thực; không báo rollback hoặc thành công khi chưa xác định | R7; thử mất kết nối quanh commit và gửi lại theo contract |
-| DBERR-11 | Mã tương quan không chứa dữ liệu database hoặc tạo quyền đọc log; việc tra cứu chẩn đoán được phân quyền | R2, R5; kiểm định danh và endpoint hỗ trợ |
-| DBERR-12 | Thay driver, ORM, migration hoặc cấu hình lỗi phải giữ contract và được kiểm trên đường lỗi liên quan | R1, R4; regression theo thay đổi và bằng chứng triển khai |
+| DBERR-01 | Every error response has an allowlisted public schema; never serialize exceptions or persistence objects | R1, R2; schema tests and responses across boundaries |
+| DBERR-02 | Public messages, problem types, and codes come from approved mappings; unknown errors have safe fallbacks | R1, R6; unmapped error cases and catalog/translation swaps |
+| DBERR-03 | SQL, schemas, constraints, row values, connection details, SQLState, and vendor messages do not appear outside approved contracts | R1, R2; canaries in multiple error layers and full output inspection |
+| DBERR-04 | Business error mapping considers operation, permissions, and scope; do not turn all integrity errors into client errors | R2, R3, R7; known, unknown, and cross-tenant conflict tests |
+| DBERR-05 | Errors in filters, serialization, commit, async, bulk, and gateways preserve specified disclosure levels | R4; fault injection across stages and open protocols |
+| DBERR-06 | Logs/APM/drivers/ORM enforce data policies, access controls, and retention; do not auto-log raw exceptions with secrets | R5; telemetry flow, config, and stored record inspection |
+| DBERR-07 | Handler or diagnostic sink failures leak no secondary errors; minimal fallbacks do not re-query the failing database | R6; disconnecting sinks, error catalogs, and dependencies |
+| DBERR-08 | Production disables debug via client parameters, default configs, proxies, or unapproved endpoints | R4, R6; effective config and direct-path checks |
+| DBERR-09 | Anti-enumeration flows exhibit consistent responses and signals within published scope | R3; comparing existent/nonexistent/unauthorized cases |
+| DBERR-10 | Retry guidance and operation outcomes reflect actual state; never claim rollback or success when indeterminate | R7; disconnect tests around commit and contract-based retries |
+| DBERR-11 | Correlation IDs contain no database data and grant no log-read rights; diagnostic lookups are authorized | R2, R5; identifier checks and support endpoints |
+| DBERR-12 | Driver, ORM, migration, or error-config changes preserve contracts and are verified on affected error paths | R1, R4; change regressions and deployment evidence |
 
-Ví dụ một yêu cầu chi tiết:
+Detailed requirement example:
 
 ```yaml
 id: DBERR-03
@@ -384,60 +384,60 @@ evidence:
 owner: application-platform
 ```
 
-Các con số trong mẫu là tiêu chí của phạm vi kiểm thử đã xác định. “Không thấy từ SQL” không đủ chứng minh không rò rỉ: email, tên máy chủ hoặc giá trị bản ghi có thể xuất hiện mà không chứa từ khóa đó.
+The numbers in the template are criteria for the defined test scope. "No SQL keywords seen" does not prove non-disclosure: emails, hostnames, or record values can appear without those keywords.
 
-Allowlist của response, nguồn gốc giá trị và test canary cần phối hợp. Không coi một bộ regex xóa vài từ như `SELECT`, `table` hoặc tên driver là ranh giới bảo mật hoàn chỉnh.
+Response allowlists, value provenance, and canary tests must work together. Never treat a regex stripping a few words like `SELECT`, `table`, or driver names as a complete security boundary.
 
-## 13. Ma trận kiểm thử để chứng minh đúng thuộc tính
+## 13. Test matrix to prove properties
 
-Đây là tiêu chí thiết kế kiểm thử, chưa phải kết quả QA của một triển khai cụ thể. Chỉ tạo lỗi và dữ liệu canary trong môi trường kiểm thử có thẩm quyền.
+These are test design criteria, not QA results of a specific implementation. Induce faults and use canary data only in authorized test environments.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Lỗi cú pháp hoặc tên đối tượng không hợp lệ được mô phỏng trong adapter | Không trả câu SQL, vị trí lỗi hoặc tên schema |
-| Database không kết nối được | Code công khai phù hợp; không có URL, host, port hoặc username |
-| Credential database sai trong cấu hình test | Không lộ secret hoặc connection detail ở response và telemetry ngoài policy |
-| Lỗi constraint đã biết trong một thao tác có quyền | Lỗi nghiệp vụ đã duyệt, không kèm constraint/message gốc |
-| Lỗi integrity chưa được ánh xạ | Fallback an toàn; không tự công bố tên constraint mới |
-| Giá trị khóa trùng là canary của tenant khác | Không công bố canary hoặc xác nhận tồn tại ngoài scope |
-| Message ở cause, exception kế tiếp hoặc suppressed exception có canary | Không xuất hiện trong output công khai |
-| Serializer gặp object chứa exception hoặc lỗi lazy loading | Không serialize lỗi gốc hoặc trang debug |
-| Lỗi phát sinh lúc kết thúc transaction | Vẫn qua contract và không báo kết quả sai |
-| Bulk API có một item database lỗi | Error từng item không lộ dữ liệu dù response tổng hợp lệ |
-| Async job hoặc callback lỗi | Endpoint trạng thái và thông báo không chứa stack trace/SQL |
-| Export đã truyền một phần rồi nguồn đọc lỗi | Không chèn lỗi gốc; đánh dấu/kết thúc theo contract chưa hoàn tất |
-| Client thay Accept, ngôn ngữ, route hoặc protocol được hỗ trợ | Không mở trang HTML hoặc nhánh lỗi chi tiết hơn |
-| Client gửi debug flag, trace header lạ hoặc request ID rất dài | Không tăng quyền chẩn đoán hoặc phản chiếu dữ liệu không kiểm soát |
-| Handler, logger, catalog hoặc APM lỗi | Fallback an toàn, không rò rỉ lỗi thứ cấp |
-| Hai trường hợp nhạy cảm có/không tồn tại dữ liệu | Mức tiết lộ và tín hiệu đáp ứng policy chống enumeration |
-| Mất kết nối sau commit, trước xác nhận | Không yêu cầu ghi lặp mù quáng; xử lý trạng thái theo contract |
-| Proxy hoặc container tự tạo response lỗi | Không có default stack trace hoặc nội dung upstream nhạy cảm |
-| Rà log, trace và metric sau cả ca thành công/lỗi | Không có secret/PII ngoài policy, vẫn có bằng chứng cần thiết |
-| Thay driver, migration hoặc rollback phiên bản | Contract lỗi và fallback không đổi ngoài thay đổi đã duyệt |
+| Simulated syntax error or invalid object name in adapter | No SQL statement, error position, or schema name returned |
+| Database unreachable | Appropriate public code; no URL, host, port, or username |
+| Wrong database credential in test config | No secrets or connection details leaked in responses or out-of-policy telemetry |
+| Known constraint error in an authorized operation | Approved business error without raw constraint or message |
+| Unmapped integrity error | Safe fallback; new constraint name not exposed |
+| Duplicate key value is another tenant's canary | Canary not disclosed and existence outside scope not confirmed |
+| Canary in cause, next exception, or suppressed exception message | Absent from public output |
+| Serializer encounters object containing exception or lazy-loading error | Does not serialize raw error or debug page |
+| Error occurs at transaction finalization | Still passes through contract and reports accurate state |
+| Bulk API has one database-failing item | Per-item error leaks no data even within a valid aggregate response |
+| Async job or callback fails | Status endpoints and notifications contain no stack traces/SQL |
+| Partial export streamed then read source fails | No raw error appended; terminated/marked incomplete per contract |
+| Client varies Accept, language, route, or supported protocol | Does not open HTML debug pages or more verbose error branches |
+| Client sends debug flags, unusual trace headers, or oversized request IDs | Does not elevate diagnostic privileges or reflect data unchecked |
+| Handler, logger, catalog, or APM fails | Safe fallback, no secondary error leakage |
+| Sensitive existence/nonexistence pair | Disclosure level and signals satisfy anti-enumeration policy |
+| Connection lost after commit, before confirmation | No blind re-write instruction; state handled per contract |
+| Proxy or container generates error response | No default stack traces or sensitive upstream content |
+| Audit logs, traces, and metrics after both success and error runs | No out-of-policy secrets/PII while retaining needed evidence |
+| Driver change, migration, or version rollback | Error contract and fallbacks remain unchanged outside approved changes |
 
-Canary nên được đặt riêng ở query text, bind value, constraint, hostname, exception lồng và bản ghi của chủ thể khác. Khi tìm thấy một giá trị, cần xác định chính xác đường làm lộ thay vì chỉ sửa chuỗi cuối response.
+Place canaries separately in query text, bind values, constraints, hostnames, nested exceptions, and other principals' records. When a leak is found, pinpoint the exact leak path rather than merely patching the final response string.
 
-Kiểm cả response nguyên gốc từ server, response sau gateway và dữ liệu mà SDK/UI nhận được. Không chỉ đọc thông báo trên màn hình: UI có thể đã ẩn một field nhưng dữ liệu vẫn nằm trong network response.
+Inspect raw server responses, post-gateway responses, and data received by SDKs/UI. Do not rely solely on on-screen messages: the UI may hide a field while the data remains in the network response.
 
-So sánh status và body cần đi cùng kiểm header, metadata, output job và artifact. Với tín hiệu thời gian, thiết kế phép đo theo mô hình đe dọa và điều kiện kiểm thử; không kết luận an toàn từ một vài lần gọi riêng lẻ.
+Comparing statuses and bodies must accompany checking headers, metadata, job outputs, and artifacts. For timing signals, design measurements per threat model and test conditions; do not conclude safety from a few isolated calls.
 
-## 14. Vận hành và thay đổi mà không làm mất ranh giới lỗi
+## 14. Operating and changing without breaking error boundaries
 
-Danh mục lỗi và mapping cần có owner. Khi thêm constraint hoặc thay driver, nhóm phát triển phải biết mapping nào được tác động và nhánh chưa nhận diện sẽ xử lý ra sao.
+Error catalogs and mappings require owners. When adding constraints or changing drivers, developers must know which mappings are affected and how unrecognized branches behave.
 
-Theo dõi tăng bất thường của nhóm lỗi, tần suất fallback và những route hay trả lỗi, nhưng không đưa message gốc vào dashboard công khai để thuận tiện điều tra. Một lỗi mới chưa được phân loại là việc cần xem xét nội bộ, không phải lý do bật stack trace cho người dùng.
+Monitor unusual spikes in error categories, fallback rates, and frequently failing routes, without putting raw messages on broad dashboards for convenience. A newly unclassified error is an item for internal review, not a reason to enable user-facing stack traces.
 
-Khi phát hiện rò rỉ, cần chặn đường trả lỗi bị ảnh hưởng, xác định dữ liệu và response đã được giao, kiểm cache/log/APM và thu hồi credential nếu secret đã lộ. Chỉ thay câu message hiện tại không xóa bản đã nằm trong telemetry hoặc bản sao của client.
+When a leak is detected, block the affected error path, identify disclosed data and delivered responses, inspect caches/logs/APMs, and revoke credentials if secrets were exposed. Changing the current message text alone does not purge records already in telemetry or client copies.
 
-Những lỗi đặc tả thường gặp:
+Common specification mistakes:
 
-- **“Chỉ cần tắt stack trace.”** Message, query, constraint, header và cause vẫn có thể làm lộ dữ liệu.
-- **“Ghi toàn bộ exception vào log là an toàn.”** Bỏ qua secret, bind value, quyền đọc và nơi log được chuyển tới.
-- **“Mọi SQLException đều là input sai.”** Trả sai ngữ nghĩa và che lỗi hạ tầng/cấu hình.
-- **“Lỗi duplicate cứ nói dữ liệu đã tồn tại.”** Có thể tạo đường enumeration hoặc lộ dữ liệu khác tenant.
-- **“Đổi mọi lỗi thành 200.”** Làm client hiểu sai kết quả mà không tạo thêm ranh giới công bố.
-- **“Global handler đã xử lý hết.”** Bỏ qua filter, async, commit, stream, gateway và trang lỗi mặc định.
-- **“Xóa tên database bằng regex.”** Không kiểm nguồn giá trị, nested object và đường trả lỗi mới.
-- **“Lỗi tạm thời thì cứ retry.”** Chưa xác định tác động đã xảy ra hay chưa.
+- **"Just turn off stack traces."** Messages, queries, constraints, headers, and causes can still leak data.
+- **"Logging full exceptions is safe."** Ignores secrets, bind values, read permissions, and downstream log destinations.
+- **"Every SQLException is bad input."** Returns wrong semantics and hides infrastructure/config bugs.
+- **"For duplicate errors, just say the data already exists."** Can create enumeration channels or leak cross-tenant data.
+- **"Change all errors to 200."** Misleads clients without creating any real disclosure boundary.
+- **"The global handler covers everything."** Misses filters, async flows, commits, streams, gateways, and default error pages.
+- **"Strip database names with regex."** Fails to control value provenance, nested objects, and new error paths.
+- **"Transient error means just retry."** Fails to establish whether side effects already occurred.
 
-Một yêu cầu tốt giúp client hiểu trạng thái và bước xử lý hợp lệ bằng contract ổn định, đồng thời giữ chi tiết lưu trữ trong ranh giới chẩn đoán có kiểm soát. Khi schema response, mapping, telemetry, fallback và kiểm thử đều xuất phát từ cùng bất biến, hệ thống có thể xử lý sự cố mà không biến lỗi database thành một kênh công bố dữ liệu ngoài ý muốn.
+Good requirements help clients understand state and valid next steps through a stable contract while keeping storage details inside controlled diagnostic boundaries. When response schemas, mappings, telemetry, fallbacks, and tests all stem from the same invariants, the system handles failures without turning database errors into unintended data-disclosure channels.

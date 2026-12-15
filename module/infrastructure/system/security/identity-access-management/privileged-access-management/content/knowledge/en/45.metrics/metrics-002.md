@@ -1,147 +1,147 @@
-# Standing privilege count: đếm quyền đặc quyền thường trực trong PAM
+# Standing privilege count: counting persistent privileged access in PAM
 
-## 1. Chỉ số này cho biết điều gì?
+## 1. What does this metric tell us?
 
-**Standing privilege** là quyền đặc quyền mà một chủ thể được duy trì sẵn để sử dụng, thay vì chỉ được cấp cho một nhiệm vụ cụ thể trong một khoảng thời gian ngắn có kiểm soát. Ví dụ, tài khoản được gắn thường xuyên vào nhóm quản trị production có standing privilege ngay cả khi người dùng chưa đăng nhập trong nhiều tuần.
+**Standing privilege** is a special privilege that a principal retains continuously on standby for use, rather than being granted only for a specific task within a short, controlled time window. For example, an account permanently attached to a production administrative group holds a standing privilege even if the user has not logged in for weeks.
 
-**Standing privilege count** đo số lượng quyền đặc quyền thường trực theo một đơn vị đếm đã thống nhất. Chỉ số giúp chương trình Privileged Access Management (PAM) trả lời: “Trong phạm vi đang đo, có bao nhiêu quyền mạnh vẫn luôn sẵn sàng cho các danh tính sử dụng?”
+**Standing privilege count** measures the volume of persistent privileged access according to an agreed counting unit. This metric helps a Privileged Access Management (PAM) program answer: "Within the measured scope, how many powerful permissions remain continuously ready for identities to use?"
 
-Một con số giảm có thể cho thấy tổ chức đã chuyển từ quyền quản trị cố định sang Just-in-Time (JIT), thu hẹp quyền hoặc loại bỏ quyền không cần thiết. Tuy nhiên, con số đó chỉ có ý nghĩa khi phạm vi, cách chuẩn hóa và độ đầy đủ của dữ liệu được giữ nhất quán.
+A decreasing number can indicate that the organization has shifted from fixed administrative rights to Just-in-Time (JIT), narrowed permissions, or removed unneeded privileges. However, that number is meaningful only when scope, normalization rules, and data completeness remain consistent.
 
-Trong bài này, đơn vị chính là **quan hệ quyền thường trực có hiệu lực đã chuẩn hóa**, gọi ngắn là *standing entitlement*. Đồng thời, ta báo cáo số danh tính có ít nhất một standing entitlement để thấy quyền đang tập trung vào bao nhiêu chủ thể. Đây là một hợp đồng đo lường minh họa; khi triển khai phải xác nhận đơn vị mà công cụ PAM và tổ chức thực sự sử dụng.
+In this lesson, the primary unit is a **normalized effective standing privilege relationship**, shortened to *standing entitlement*. At the same time, we report the number of identities holding at least one standing entitlement to see how many principals hold those privileges. This is an illustrative measurement contract; during implementation, confirm the exact unit used by the organization and its PAM tooling.
 
-> Mười tài khoản quản trị, mười lần gán role và mười quyền có hiệu lực là ba đại lượng khác nhau. Không dùng chúng thay thế cho nhau dưới cùng một nhãn.
+> Ten administrative accounts, ten role assignments, and ten effective permissions are three different quantities. Do not use them interchangeably under the same label.
 
-## 2. Phân biệt quyền thường trực, phiên truy cập và credential
+## 2. Distinguishing standing privileges, access sessions, and credentials
 
-Một tài khoản có thể không có phiên hoạt động nhưng vẫn giữ quyền quản trị thường trực. Vì vậy, “không có session” không có nghĩa là “không có standing privilege”.
+An account may have no active sessions yet still retain persistent administrative privileges. Therefore, "no sessions" does not mean "no standing privilege."
 
-Tương tự, thời hạn của credential và thời hạn của quyền là hai yếu tố khác nhau:
+Similarly, credential lifetime and privilege lifetime are two distinct factors:
 
-- Một credential ngắn hạn được cấp liên tục cho một workload có quyền quản trị cố định không tự làm quyền đó trở thành JIT.
-- Một mật khẩu được vault quản lý và luân chuyển thường xuyên có thể bảo vệ credential tốt hơn, nhưng quyền quản trị của tài khoản vẫn có thể tồn tại liên tục.
-- Một grant có ngày hết hạn xa vẫn có thể được xem là standing theo chính sách nếu quyền được duy trì sẵn, không gắn với nhiệm vụ và cửa sổ truy cập ngắn.
-- Một role đủ điều kiện kích hoạt nhưng chưa được kích hoạt khác với một grant đang có hiệu lực.
+- A short-lived credential issued continuously to a workload with fixed administrative rights does not by itself turn that privilege into JIT.
+- A password managed and rotated regularly by a vault may protect the credential better, yet the account's administrative rights may still exist continuously.
+- A grant with a distant expiration date can still be considered standing under policy if the privilege remains persistently available, unbound to a task and a short access window.
+- A role eligible for activation but not yet activated differs from an effective grant.
 
-JIT cũng cần được chứng minh bằng trạng thái thực tế. Grant được gắn nhãn “temporary” nhưng tự gia hạn vô hạn, không thu hồi được hoặc vẫn để lại đường quản trị cố định cần được điều tra. Không tự loại mọi grant có trường `expires_at` ra khỏi chỉ số.
+JIT must also be substantiated by actual state. Grants labeled "temporary" that auto-renew indefinitely, fail to revoke, or leave behind fixed administrative paths require investigation. Do not automatically exclude every grant with an `expires_at` field from the metric.
 
-Đối với grant JIT đang trong cửa sổ hợp lệ, có nhiệm vụ rõ ràng và cơ chế hết hạn được thực thi, bài này ghi nhận nó là **quyền đặc quyền tạm thời đang hoạt động**, không phải standing entitlement. Chỉ số riêng phải theo dõi số grant JIT đang hoạt động và các grant quá hạn để tránh tạo điểm mù.
+For a JIT grant currently within a valid window, tied to an explicit task, and subject to enforced expiration, this lesson records it as an **active temporary privileged grant**, not a standing entitlement. A separate metric must track active JIT grants and overdue grants to avoid creating blind spots.
 
-## 3. Chốt hợp đồng đo lường trước khi đếm
+## 3. Locking down the measurement contract before counting
 
-Một định nghĩa dùng được trong vận hành cần có tối thiểu các thành phần sau.
+An operationally usable definition requires at least the following components.
 
-| Thành phần | Câu hỏi cần chốt | Ví dụ trong bài |
+| Component | Question to settle | Example in this lesson |
 |---|---|---|
-| Phạm vi | Đo hệ thống, môi trường và tenant nào? | Production của đơn vị Payments |
-| Thời điểm | Snapshot biểu diễn trạng thái lúc nào? | 09:00 UTC, ngày đo giả lập |
-| Chủ thể | Đếm con người, workload hay cả hai? | Human, service account và break-glass |
-| Đặc quyền | Hành động nào đủ mạnh để tính? | Quản trị hệ thống, triển khai production, đọc secret quản trị |
-| Thường trực | Điều kiện nào phân biệt standing với JIT? | Quyền duy trì sẵn theo chính sách phân loại đã duyệt |
-| Đơn vị | Đếm danh tính, grant hay entitlement? | Entitlement có hiệu lực sau loại trùng |
-| Scope | Wildcard, tổ chức và tài nguyên đơn lẻ được chuẩn hóa thế nào? | Dùng scope key được quản lý, giữ thông tin độ rộng |
-| Đường kế thừa | Có phân tích nhóm lồng nhau, role và policy không? | Có, trong giới hạn khả năng của từng nguồn |
-| Chất lượng dữ liệu | Dữ liệu thiếu hoặc chưa xác định được biểu diễn thế nào? | Tách UNKNOWN; không đổi thành 0 |
-| Phiên bản | Định nghĩa có thay đổi giữa các kỳ không? | `standing-count-v1` |
+| Scope | Which systems, environments, and tenants are measured? | Payments business unit production |
+| Timestamp | What point in time does the snapshot represent? | 09:00 UTC, simulated measurement day |
+| Principal | Are humans, workloads, or both counted? | Humans, service accounts, and break-glass |
+| Privilege | Which actions are powerful enough to count? | System administration, production deployment, reading admin secrets |
+| Standing condition | What criteria separate standing from JIT? | Persistently maintained privilege per approved classification policy |
+| Unit | Count identities, grants, or entitlements? | Effective entitlements after deduplication |
+| Scope normalization | How are wildcards, organizations, and single resources normalized? | Use managed scope keys, preserving breadth metadata |
+| Inheritance paths | Are nested groups, roles, and policies resolved? | Yes, within the capabilities of each source |
+| Data quality | How are missing or undetermined data represented? | Separate `UNKNOWN`; do not convert to 0 |
+| Version | Can the definition change between periods? | `standing-count-v1` |
 
-Các giá trị trong bảng là lựa chọn minh họa, không phải ngưỡng bắt buộc cho mọi hệ thống.
+The values in the table are illustrative choices, not mandatory thresholds for every system.
 
-### 3.1. Danh tính phải có khóa ổn định
+### 3.1. Identities must have stable keys
 
-Không dùng display name làm khóa chính. Hai tài khoản cùng tên ở hai tenant có thể là hai chủ thể khác nhau. Ngược lại, một tài khoản xuất hiện dưới nhiều alias trong cùng hệ thống không nên tự động biến thành nhiều danh tính.
+Do not use display names as primary keys. Two accounts with the same name in different tenants can be two distinct principals. Conversely, one account appearing under multiple aliases in the same system should not automatically become multiple identities.
 
-Khóa chủ thể nên chứa namespace của nguồn, tenant hoặc miền và định danh bất biến mà nguồn cung cấp. Nếu ánh xạ nhiều tài khoản về một con người, báo cáo thêm số người riêng; vẫn giữ số tài khoản đặc quyền vì mỗi tài khoản là một bề mặt cần quản lý.
+The principal key should include the source namespace, tenant or domain, and an immutable identifier provided by the source. If mapping multiple accounts to one human user, report the person count separately; keep the privileged account count because each account is a surface that must be managed.
 
-Đối với workload, phân biệt danh tính logic với bản sao runtime. Nếu một workload tạo hàng nghìn pod nhưng đều sử dụng cùng một danh tính được cấp quyền, không để số pod làm tăng giả số standing entitlement. Ngược lại, các danh tính runtime thực sự độc lập cần được xử lý theo hợp đồng đã chốt.
+For workloads, distinguish the logical identity from runtime replicas. If a workload spawns thousands of pods that all use the same privileged identity, do not let the pod count artificially inflate the standing entitlement count. Conversely, genuinely independent runtime identities must be handled according to the agreed contract.
 
-### 3.2. Danh mục đặc quyền phải phản ánh tác động
+### 3.2. The privilege catalog must reflect impact
 
-Một capability có thể là `system.administer`, `production.deploy` hoặc `admin-secret.read`. Tên capability là ví dụ nội bộ; điều quan trọng là định nghĩa rõ nó cho phép làm gì.
+A capability might be `system.administer`, `production.deploy`, or `admin-secret.read`. Capability names are internal examples; what matters is clearly defining what the capability allows.
 
-Quyền sửa policy, thêm thành viên nhóm quản trị hoặc lấy credential quản trị có thể tạo đường tới đặc quyền, dù tên role không chứa từ “admin”. Danh mục đo cần bao gồm các đường nâng quyền đã xác nhận trong phạm vi phân tích. Nếu công cụ chưa đánh giá được chúng, ghi rõ giới hạn thay vì khẳng định đã đo toàn bộ quyền có hiệu lực.
+Permissions to edit policies, add members to administrative groups, or retrieve administrative credentials can create privilege escalation paths even if the role name does not contain "admin." The measurement catalog should include confirmed escalation paths within the analysis scope. If tooling cannot yet evaluate them, state the limitation explicitly instead of claiming to have measured all effective privileges.
 
-Không chia một capability thành nhiều capability nhỏ chỉ để tăng độ chi tiết rồi so trực tiếp với chuỗi số cũ. Thay đổi danh mục có thể làm chỉ số tăng dù không có grant mới.
+Do not split one capability into multiple finer-grained capabilities just to increase granularity and then compare directly against the old time series. Changing the catalog can make the metric rise even when no new grants were issued.
 
-## 4. Định nghĩa bằng tập hợp
+## 4. Set-theoretic definition
 
-Tại thời điểm `t`, đặt:
+At time `t`, let:
 
 ```text
-E(t) = tập entitlement đặc quyền có hiệu lực trong phạm vi đo
+E(t) = set of effective privileged entitlements in the measurement scope
 
-Mỗi entitlement được chuẩn hóa thành:
+Each entitlement is normalized to:
 (principal_key, resource_scope_key, capability_key)
 ```
 
-Một entitlement có thể được suy ra từ nhiều đường cấp quyền: gán trực tiếp, nhóm, nhóm lồng nhau hoặc role. Trong đơn vị đếm của bài, các đường cấp cùng một bộ ba không làm tăng số entitlement.
+An entitlement may be derived from multiple grant paths: direct assignment, group, nested group, or role. Under this lesson's counting unit, multiple paths granting the same tuple do not increase the entitlement count.
 
-Đặt `S(t)` là tập entitlement trong `E(t)` được xác nhận là standing theo chính sách:
+Let `S(t)` be the subset of entitlements in `E(t)` confirmed as standing under policy:
 
 ```text
 Standing entitlement count(t) = |S(t)|
 
 Standing privileged identity count(t)
-    = số principal_key khác nhau xuất hiện trong S(t)
+    = number of distinct principal_key values appearing in S(t)
 ```
 
-Hai số này nên hiển thị cạnh nhau. Chúng trả lời hai câu hỏi:
+These two numbers should be displayed side by side. They answer two questions:
 
-- Có bao nhiêu quan hệ quyền thường trực?
-- Có bao nhiêu danh tính đang nắm ít nhất một quan hệ như vậy?
+- How many standing privilege relationships exist?
+- How many identities hold at least one such relationship?
 
-Nếu một người có quyền quản trị ba scope khác nhau, standing identity count có thể là 1 trong khi standing entitlement count là 3. Nếu hai đường khác nhau cùng cấp một capability trên cùng scope cho người đó, số entitlement vẫn là 1, nhưng số đường cấp quyền có thể là 2.
+If one person has administrative rights over three different scopes, standing identity count may be 1 while standing entitlement count is 3. If two different paths both grant one capability on the same scope to that person, the entitlement count remains 1, while the grant-path count may be 2.
 
-### 4.1. “Có hiệu lực” không chỉ là “có bản ghi allow”
+### 4.1. "Effective" does not mean merely "has an allow record"
 
-Để đưa một quan hệ vào `E(t)`, cần xem xét các yếu tố mà nền tảng thực sự áp dụng: trạng thái chủ thể, membership, điều kiện của policy, phạm vi tài nguyên, thời gian hiệu lực và cơ chế deny hoặc giới hạn quyền tương ứng.
+To place a relationship into `E(t)`, examine the factors the platform actually enforces: principal status, membership, policy conditions, resource scope, validity window, and applicable deny or permission-boundary mechanisms.
 
-Không mặc định mọi hệ thống có cùng thứ tự ưu tiên policy. Một bộ thu thập chỉ liệt kê role assignment chưa đủ để tuyên bố đã tính quyền có hiệu lực đầy đủ.
+Do not assume every system shares the same policy precedence order. A collector that merely lists role assignments is insufficient to claim full calculation of effective privileges.
 
-Khi chưa xác định được hiệu lực, dùng trạng thái `UNKNOWN`. Không tự coi bản ghi là an toàn vì thiếu log sử dụng, cũng không tự coi mọi bản ghi cấu hình là quyền chắc chắn đang dùng được.
+When effectiveness cannot be determined, use the `UNKNOWN` state. Do not assume a record is safe due to lack of usage logs, nor assume every configuration record represents a usable privilege.
 
-### 4.2. Wildcard không tương đương tài nguyên đơn lẻ
+### 4.2. Wildcards are not equivalent to single resources
 
-Theo hợp đồng ví dụ, một entitlement có scope toàn tenant có thể được đếm là 1. Một entitlement giới hạn trên một máy cũng có thể được đếm là 1. Tác động của chúng rất khác nhau.
+Under the example contract, an entitlement scoped to an entire tenant may count as 1. An entitlement restricted to a single host may also count as 1. Their impact differs dramatically.
 
-Vì vậy, ngoài số đếm phải báo cáo tối thiểu:
+Therefore, in addition to the count, report at minimum:
 
-- Số entitlement có scope rộng hoặc wildcard.
-- Phân bố theo cấp độ rủi ro và môi trường.
-- Số entitlement trên tài sản quan trọng.
-- Số danh tính không xác định được owner.
+- Number of entitlements with broad or wildcard scopes.
+- Distribution by risk level and environment.
+- Number of entitlements on critical assets.
+- Number of identities with an undetermined owner.
 
-Nếu cần một chỉ số đã nhân theo từng tài nguyên, đặt tên riêng và cố định tập tài nguyên dùng để khai triển. Khi tài nguyên tăng, số khai triển có thể tăng dù policy không đổi. Không trộn cách đếm đó với cách đếm theo scope key.
+If a metric expanded per individual resource is needed, give it a separate name and fix the resource set used for expansion. When resources grow, the expanded count can rise even if policies remain unchanged. Do not mix that counting method with counting by scope key.
 
-## 5. Nguồn dữ liệu và đường đi từ grant tới metric
+## 5. Data sources and the path from grant to metric
 
-Một pipeline tối thiểu có thể được hình dung như sau:
+A minimal pipeline can be visualized as follows:
 
 ```text
-Nguồn danh tính + membership + policy + trạng thái tài nguyên
+Identity sources + membership + policies + resource state
                          |
                          v
-       Xác định hiệu lực và đường kế thừa quyền
+       Determine effectiveness and privilege inheritance paths
                          |
                          v
-    Chuẩn hóa principal / scope / capability, giữ provenance
+    Normalize principal / scope / capability, retain provenance
                          |
                          v
-          Phân loại standing / JIT / eligible / unknown
+           Classify standing / JIT / eligible / unknown
                          |
                          v
-             Loại trùng entitlement tại snapshot
+              Deduplicate entitlements at snapshot
                          |
                          v
-        Count + phân nhóm + kiểm tra chất lượng dữ liệu
+         Count + group + data quality checks
 ```
 
-Đây là luồng xử lý logic. Tùy hệ thống, một số bước có thể được nền tảng nguồn thực hiện sẵn; cần biết phần nào là dữ liệu quan sát được và phần nào là kết quả suy diễn.
+This is a logical processing flow. Depending on the system, some steps may already be performed by the source platform; it is important to know which parts are observed data and which are inferred results.
 
-### 5.1. Dữ liệu cần thu thập
+### 5.1. Data to collect
 
-Nguồn thường bao gồm directory hoặc IdP, hệ điều hành, IAM của cloud, cơ sở dữ liệu, nền tảng container, công cụ triển khai và vault/PAM. Không bắt buộc mọi tổ chức dùng đủ các nguồn đó; chỉ đưa vào phạm vi những nguồn đã được khai báo và kiểm kê.
+Sources typically include directories or IdPs, operating systems, cloud IAM, databases, container platforms, deployment tools, and vault/PAM. Not every organization is required to use all of these sources; include in scope only those sources that have been declared and inventoried.
 
-Mỗi entitlement nên truy được về bằng chứng:
+Each entitlement should be traceable to evidence:
 
 ```text
 snapshot_id
@@ -159,93 +159,93 @@ evidence_reference
 classification_version
 ```
 
-Metadata bổ sung như đường membership, policy ID, ngày hết hạn, mức quan trọng của tài sản và trạng thái thu hồi giúp giải thích số liệu. Bản ghi đo lường không cần chứa mật khẩu, token, private key hoặc nội dung secret.
+Additional metadata such as membership paths, policy IDs, expiration dates, asset criticality, and revocation status help explain the numbers. Measurement records do not need to contain passwords, tokens, private keys, or secret contents.
 
-### 5.2. Giữ cả entitlement và đường cấp quyền
+### 5.2. Retain both entitlements and grant paths
 
-Loại trùng trong bảng metric không có nghĩa là xóa provenance.
+Deduplicating in the metric table does not mean deleting provenance.
 
-Ví dụ, Alice có quyền quản trị từ cả grant trực tiếp và nhóm `ProdAdmins`. Metric chỉ tính một entitlement, nhưng thao tác thu hồi phải xử lý cả hai đường. Xóa grant trực tiếp rồi thấy entitlement vẫn còn là kết quả đúng, không phải lỗi bộ đếm.
+For example, Alice holds administrative rights from both a direct grant and the `ProdAdmins` group. The metric counts only one entitlement, but remediation must address both paths. Removing the direct grant and seeing the entitlement remain is the correct outcome, not a counter bug.
 
-Dữ liệu đường cấp quyền có thể nằm trong bảng khác với khóa liên kết tới entitlement. Cách này cho phép trả lời đồng thời “có bao nhiêu quyền?” và “cần sửa ở đâu để quyền thực sự biến mất?”.
+Grant-path data can reside in another table with a foreign key linking to the entitlement. This allows answering both "how many privileges exist?" and "where must changes be made for the privilege to actually disappear?"
 
-### 5.3. Snapshot phải đủ nhất quán
+### 5.3. Snapshots must be sufficiently consistent
 
-Nếu membership lấy lúc 09:00 nhưng role definition lấy từ ba ngày trước, phép suy ra quyền có thể sai. Ghi thời gian thu thập từng nguồn, quy định độ trễ chấp nhận được và đánh dấu nguồn quá hạn.
+If membership is collected at 09:00 but role definitions come from three days earlier, privilege inference can be wrong. Record collection timestamps per source, define acceptable lag, and flag overdue sources.
 
-Nếu thiếu một connector, không xóa các quyền của nguồn đó khỏi tổng rồi công bố số giảm như một thành tựu. Có thể giữ bản quan sát gần nhất để hỗ trợ điều tra, nhưng phải gắn nhãn cũ và không mô tả nó là trạng thái hiện tại đã xác nhận.
+If a connector is missing, do not drop that source's privileges from the total and announce the drop as an achievement. You may retain the most recent observation to support investigation, but label it stale and do not describe it as the confirmed current state.
 
-## 6. Ví dụ đếm có quyền kế thừa và JIT
+## 6. Counting example with inherited privileges and JIT
 
-Giả sử snapshot `T0` của Payments production có các bản ghi sau. Tên danh tính và scope đều là dữ liệu giả lập.
+Suppose snapshot `T0` of Payments production contains the following records. Identity and scope names are simulated data.
 
-| Bản ghi | Chủ thể | Capability và scope | Đường cấp hoặc trạng thái | Tính standing? |
+| Record | Principal | Capability and scope | Grant path or status | Count as standing? |
 |---|---|---|---|---|
-| 1 | Alice | `system.administer / vm-prod` | Grant trực tiếp, có hiệu lực | Có |
-| 2 | Alice | `system.administer / vm-prod` | Nhóm quản trị, có hiệu lực | Trùng entitlement của dòng 1 |
-| 3 | Bob | `database.administer / db-payments` | Role DBA cố định | Có |
-| 4 | Bob | `admin-secret.read / vault-payments` | Policy đọc secret quản trị cố định | Có |
-| 5 | CI workload | `production.deploy / payments-api` | Role triển khai cố định | Có |
-| 6 | Break-glass | `platform.administer / prod-platform` | Tài khoản khẩn cấp giữ quyền sẵn | Có |
-| 7 | Carol | `system.administer / vm-prod` | JIT hợp lệ cho một nhiệm vụ, trong cửa sổ cấp | Không, theo dõi ở chỉ số JIT |
-| 8 | Dave | `database.administer / db-payments` | Chỉ eligible, chưa kích hoạt | Không phải grant đang có hiệu lực |
-| 9 | Eric | `system.administer / vm-prod` | Đã yêu cầu thu hồi nhưng quyền vẫn có hiệu lực | Có |
-| 10 | Frank | `database.administer / db-payments` | Grant hết hạn, đã xác nhận không còn hiệu lực | Không |
+| 1 | Alice | `system.administer / vm-prod` | Direct grant, effective | Yes |
+| 2 | Alice | `system.administer / vm-prod` | Admin group, effective | Duplicate of row 1 entitlement |
+| 3 | Bob | `database.administer / db-payments` | Fixed DBA role | Yes |
+| 4 | Bob | `admin-secret.read / vault-payments` | Fixed admin secret read policy | Yes |
+| 5 | CI workload | `production.deploy / payments-api` | Fixed deployment role | Yes |
+| 6 | Break-glass | `platform.administer / prod-platform` | Emergency account holding standing privilege | Yes |
+| 7 | Carol | `system.administer / vm-prod` | Valid JIT for a task, within grant window | No, tracked in JIT metrics |
+| 8 | Dave | `database.administer / db-payments` | Eligible only, not activated | Not an effective grant |
+| 9 | Eric | `system.administer / vm-prod` | Revocation requested but privilege still effective | Yes |
+| 10 | Frank | `database.administer / db-payments` | Expired grant, confirmed no longer effective | No |
 
-Kết quả:
+Results:
 
 ```text
 Standing entitlement count(T0) = 6
 Standing privileged identity count(T0) = 5
 
-Danh tính được tính: Alice, Bob, CI workload, Break-glass, Eric.
-Bob giữ 2 entitlement; Alice có 2 đường cấp cho 1 entitlement.
+Counted identities: Alice, Bob, CI workload, Break-glass, Eric.
+Bob holds 2 entitlements; Alice has 2 grant paths for 1 entitlement.
 ```
 
-Chỉ đếm số dòng có grant cố định sẽ đếm thừa Alice. Chỉ đếm người dùng sẽ bỏ mất sự khác biệt giữa Bob và các danh tính chỉ có một entitlement. Loại Eric vì ticket đã đóng sẽ đếm thiếu nếu quyền vẫn sử dụng được.
+Counting only rows with fixed grants would overcount Alice. Counting only users would lose the distinction between Bob and identities holding a single entitlement. Excluding Eric because a ticket was closed would undercount if the privilege remains usable.
 
-Tại `T1`, đội vận hành hoàn thành hai thay đổi:
+At `T1`, the operations team completes two changes:
 
-1. Thu hồi cả hai đường standing của Alice, xác nhận hiệu lực đã mất; Alice chuyển sang JIT.
-2. Thu hồi quyền đọc secret quản trị của Bob và xác nhận đã mất quyền; role DBA của Bob vẫn còn.
+1. Revokes both of Alice's standing paths and confirms effectiveness is lost; Alice moves to JIT.
+2. Revokes Bob's administrative secret read privilege and confirms loss of access; Bob's DBA role remains.
 
-Khi phạm vi và phương pháp không đổi:
+With unchanged scope and methodology:
 
 ```text
 Standing entitlement count(T1) = 4
 Standing privileged identity count(T1) = 4
 
-Mức giảm entitlement tuyệt đối = 6 - 4 = 2
-Mức giảm entitlement tương đối = (6 - 4) / 6 × 100% ≈ 33,3%
+Absolute entitlement reduction = 6 - 4 = 2
+Relative entitlement reduction = (6 - 4) / 6 × 100% ≈ 33.3%
 ```
 
-Eric vẫn được tính cho đến khi bằng chứng hiệu lực cho thấy quyền đã mất theo phạm vi kiểm tra. Nếu Eric còn token hoặc session giữ được đặc quyền, quy trình thu hồi cần xem xét phần đó; chỉ xóa role assignment chưa đủ cho mọi nền tảng.
+Eric remains counted until effectiveness evidence shows the privilege is gone within the verification scope. If Eric still holds tokens or sessions retaining privileges, the revocation process must examine those; simply deleting a role assignment is insufficient on many platforms.
 
-Không diễn giải mức giảm 33,3% là “rủi ro đã giảm 33,3%”. Rủi ro còn phụ thuộc loại quyền, độ rộng scope, khả năng truy cập và giá trị tài sản.
+Do not interpret a 33.3% reduction as "risk decreased by 33.3%." Risk also depends on privilege type, scope breadth, reachability, and asset value.
 
-## 7. Minh họa truy vấn trên snapshot đã chuẩn hóa
+## 7. Illustrative queries on a normalized snapshot
 
-Ví dụ SQL dưới đây chỉ minh họa cách tổng hợp một snapshot. Nó không thay thế bộ phân tích quyền kế thừa hoặc policy của hệ thống nguồn và không giả định một sản phẩm PAM cụ thể.
+The SQL examples below only illustrate aggregating a single snapshot. They do not replace the source system's inheritance or policy resolver and do not assume a specific PAM product.
 
-Giả sử bảng `effective_privilege_snapshot` có ràng buộc duy nhất:
+Suppose table `effective_privilege_snapshot` has a unique constraint:
 
 ```text
 (snapshot_id, principal_key, resource_scope_key, capability_key)
 ```
 
-Mỗi dòng đã là một entitlement đặc quyền được chuẩn hóa, không phải một đường grant. Nếu chưa loại trùng ở đầu vào, phải làm bước đó trước khi dùng `COUNT(*)`.
+Each row is already one normalized privileged entitlement, not one grant path. If deduplication has not been performed on input, that step must happen before using `COUNT(*)`.
 
-Các cột phân loại:
+Classification columns:
 
 ```text
 effective_state = EFFECTIVE | INEFFECTIVE | UNKNOWN
 access_mode     = STANDING | JIT | ELIGIBLE | NONE | UNKNOWN
-principal_type = HUMAN | WORKLOAD | BREAK_GLASS | OTHER
+principal_type  = HUMAN | WORKLOAD | BREAK_GLASS | OTHER
 ```
 
-Tên trạng thái là ví dụ thiết kế. Snapshot được chọn phải có manifest phạm vi và phiên bản hợp đồng đo lường đi kèm.
+Status names are design examples. The selected snapshot must be accompanied by its scope manifest and measurement contract version.
 
-### 7.1. Tổng số entitlement và danh tính
+### 7.1. Total entitlements and identities
 
 ```sql
 SELECT
@@ -257,9 +257,9 @@ WHERE snapshot_id = :snapshot_id
   AND access_mode = 'STANDING';
 ```
 
-Query không loại bỏ quyền chỉ vì nó đã nằm trong danh sách “được chấp thuận ngoại lệ” hoặc đã có ticket thu hồi. Ngoại lệ là ngữ cảnh quản trị, không làm quan hệ quyền tự biến mất.
+The query does not exclude a privilege simply because it is on an "approved exception" list or has an open revocation ticket. Exceptions are governance context; they do not make the privilege relationship disappear.
 
-### 7.2. Phân nhóm theo loại danh tính
+### 7.2. Breakdown by identity type
 
 ```sql
 SELECT
@@ -274,9 +274,9 @@ GROUP BY principal_type
 ORDER BY standing_entitlement_count DESC;
 ```
 
-Loại danh tính phải được chuẩn hóa nhất quán. Nếu một tài khoản khẩn cấp trước đây được gắn `HUMAN` rồi được chuyển sang `BREAK_GLASS`, thay đổi đó làm dịch chuyển số giữa các nhóm nhưng không nhất thiết làm thay đổi tổng.
+Identity types must be normalized consistently. If an emergency account was previously tagged `HUMAN` and later reclassified to `BREAK_GLASS`, that change shifts numbers between groups without necessarily changing the total.
 
-### 7.3. Theo dõi phần chưa đủ dữ liệu
+### 7.3. Tracking insufficient data
 
 ```sql
 SELECT COUNT(*) AS unresolved_entitlement_count
@@ -291,225 +291,225 @@ WHERE snapshot_id = :snapshot_id
   );
 ```
 
-Đây chỉ là số bản ghi đã phát hiện nhưng chưa phân loại đủ. Nó không đo được quyền chưa được phát hiện do connector mất dữ liệu hoặc thiếu hệ thống trong inventory. Vì vậy, phải có chỉ số độ phủ nguồn riêng.
+This only counts records that were discovered but not sufficiently classified. It does not measure undiscovered privileges caused by connector data loss or missing systems in inventory. Therefore, a separate source coverage metric is required.
 
-Ví dụ cách hiển thị:
+Example display:
 
 ```text
-Standing entitlement đã xác nhận: 124
-Entitlement chưa xác định hiệu lực/chế độ: 17
-Nguồn cập nhật đúng hạn: 8/9
-Trạng thái so sánh với kỳ trước: CHƯA ĐỦ ĐIỀU KIỆN
+Confirmed standing entitlements: 124
+Entitlements with undetermined effectiveness/mode: 17
+Sources updated on time: 8/9
+Period-over-period comparison status: NOT QUALIFIED
 ```
 
-Không cộng máy móc 17 vào 124 để gọi đó là tổng standing chính xác; cũng không ngầm coi 17 là 0.
+Do not mechanically add 17 to 124 and call it the exact standing total; nor silently treat 17 as 0.
 
-### 7.4. So sánh hai kỳ bằng danh sách thay đổi
+### 7.4. Comparing two periods via change lists
 
-Ngoài chênh lệch tổng, đối chiếu theo bộ khóa entitlement để tạo hai danh sách:
+Beyond total deltas, reconcile by entitlement key tuple to produce two lists:
 
 ```text
 Added standing entitlements
-    = S(T1) trừ S(T0)
+    = S(T1) minus S(T0)
 
 Removed standing entitlements
-    = S(T0) trừ S(T1)
+    = S(T0) minus S(T1)
 ```
 
-Phần tăng và phần giảm có thể bù nhau. Tổng giữ nguyên không có nghĩa là trạng thái quyền không đổi.
+Additions and removals can offset each other. An unchanged total does not mean the privilege state remained unchanged.
 
-Mỗi entitlement rời khỏi tập standing cần có lý do: thu hồi, chuyển JIT đã xác nhận, thay đổi phạm vi được phê duyệt, thay đổi phân loại hoặc sửa lỗi dữ liệu. Chỉ các lý do thực sự làm giảm quyền thường trực mới nên được tính là kết quả khắc phục.
+Each entitlement leaving the standing set should have a reason: revocation, confirmed migration to JIT, approved scope change, classification update, or data fix. Only reasons that genuinely reduce persistent privilege should be credited as remediation outcomes.
 
-## 8. Đọc xu hướng mà không bị số liệu đánh lừa
+## 8. Reading trends without being misled by numbers
 
-### 8.1. So sánh cùng phạm vi
+### 8.1. Compare across the same scope
 
-Giả sử tháng trước đo 100 hệ thống, tháng này chỉ có dữ liệu của 70 hệ thống. Số standing entitlement giảm từ 500 xuống 350 chưa chứng minh đã loại bỏ 150 entitlement.
+Suppose last month measured 100 systems, while this month only has data for 70 systems. Standing entitlements dropping from 500 to 350 does not prove 150 entitlements were eliminated.
 
-Báo cáo nên có:
+The report should show:
 
-- Tổng trong phạm vi hiện tại.
-- Số thay đổi trên tập hệ thống chung giữa hai kỳ.
-- Phần tăng/giảm do thêm hoặc bớt hệ thống.
-- Phần thay đổi do danh mục capability hoặc thuật toán phân tích.
-- Phần thay đổi do hoạt động thu hồi hoặc chuyển JIT.
+- Total within the current scope.
+- Changes on the common set of systems present in both periods.
+- Increase/decrease caused by adding or removing systems.
+- Changes caused by capability catalog or analyzer algorithm updates.
+- Changes caused by actual revocation or JIT migration.
 
-Nếu thay đổi định nghĩa lớn, tạo baseline mới hoặc tính lại lịch sử bằng cùng một định nghĩa khi có đủ dữ liệu. Không nối hai chuỗi khác phương pháp mà bỏ chú thích.
+If a major definition change occurs, create a new baseline or recompute history under the same definition when sufficient data exists. Do not splice two series with different methodologies without annotation.
 
-### 8.2. Tỷ lệ giảm cần baseline hợp lệ
+### 8.2. Reduction rate requires a valid baseline
 
-Công thức giảm theo baseline là:
+The baseline reduction formula is:
 
 ```text
 Reduction rate
     = (baseline_count - current_count) / baseline_count × 100%
 ```
 
-Chỉ dùng khi baseline lớn hơn 0 và hai số so sánh được. Nếu baseline bằng 0, tỷ lệ không xác định; báo số tăng/giảm tuyệt đối thay vì chia cho 0 hoặc tự hiển thị 100%.
+Use only when the baseline is greater than 0 and the two numbers are comparable. If the baseline is 0, the rate is undefined; report the absolute increase/decrease rather than dividing by 0 or displaying 100%.
 
-Nếu số hiện tại lớn hơn baseline, kết quả âm biểu thị mức tăng theo công thức này. Đừng ép về 0 để biểu đồ trông đẹp hơn.
+If the current count exceeds the baseline, a negative result indicates an increase under this formula. Do not clamp it to 0 to make charts look nicer.
 
-### 8.3. “Tỷ lệ standing” phải ghi rõ mẫu số
+### 8.3. "Standing ratio" must state its denominator
 
-Có thể định nghĩa:
+One can define:
 
 ```text
 Standing identity ratio
-    = số danh tính có ít nhất một standing privilege
-      / số danh tính có ít nhất một quyền đặc quyền có hiệu lực
+    = number of identities with at least one standing privilege
+      / number of identities with at least one effective privilege
       × 100%
 ```
 
-Một danh tính vừa có standing vừa có JIT vẫn xuất hiện một lần ở tử và một lần ở mẫu theo định nghĩa trên.
+An identity holding both standing and JIT privileges appears once in the numerator and once in the denominator under this definition.
 
-Tỷ lệ theo danh tính không tương đương tỷ lệ theo entitlement. Tỷ lệ có mẫu số bao gồm quyền JIT cũng dễ dao động khi số phiên JIT thay đổi. Bởi vậy, count tuyệt đối, tỷ lệ và phạm vi phải xuất hiện cùng nhau.
+An identity-based ratio is not equivalent to an entitlement-based ratio. A ratio whose denominator includes JIT privileges also fluctuates as active JIT sessions change. Therefore, absolute counts, ratios, and scope must appear together.
 
-### 8.4. Count bằng 0 chưa chứng minh không còn đường tấn công
+### 8.4. A count of zero does not prove zero attack paths
 
-Kết quả 0 chỉ nói rằng không có entitlement standing được xác nhận trong phạm vi và định nghĩa đang đo.
+A result of 0 only states that no confirmed standing entitlements exist within the measured scope and definition.
 
-Nó có thể đồng thời tồn tại với tài sản chưa kiểm kê, quyền chưa phân tích được, đường nâng quyền gián tiếp hoặc eligible role có điều kiện kích hoạt quá yếu. Các vấn đề đó cần chỉ số và kiểm tra bổ sung, không nên bị che bởi một ô dashboard màu xanh.
+It can coexist with uninventoried assets, unanalyzable permissions, indirect privilege escalation paths, or eligible roles with overly weak activation conditions. Those issues require additional metrics and checks, and should not be hidden behind a green dashboard tile.
 
-## 9. Các nhóm quyền cần xử lý thận trọng
+## 9. Privilege groups requiring careful handling
 
-### 9.1. Tài khoản khẩn cấp
+### 9.1. Emergency accounts
 
-Tài khoản break-glass giữ sẵn quyền quản trị vẫn tạo standing privilege. Việc credential được niêm phong, giám sát và chỉ mở trong trường hợp khẩn cấp là biện pháp kiểm soát bổ sung.
+Break-glass accounts holding ready-to-use administrative rights still create standing privilege. Sealing credentials, monitoring, and opening only in emergencies are compensating controls.
 
-Nên báo cáo riêng nhóm này với owner, lý do tồn tại, điều kiện sử dụng và kỳ rà soát. Nếu nó nằm trong phạm vi đo, giữ nó trong tổng; không loại chỉ để đạt mục tiêu “zero standing”.
+Report this group separately with owner, justification, usage conditions, and review cycle. If it falls within the measurement scope, keep it in the total; do not exclude it just to claim a "zero standing" target.
 
-### 9.2. Service account và workload
+### 9.2. Service accounts and workloads
 
-Một dịch vụ có thể cần một số quyền liên tục để thực hiện chức năng. Mục tiêu là loại quyền dư thừa và thu hẹp quyền cần thiết, không thu hồi toàn bộ quyền làm ngừng hệ thống.
+A service may require some continuous privileges to perform its function. The goal is removing excess permissions and narrowing required privileges, not revoking everything and breaking the system.
 
-Phân biệt quyền nghiệp vụ liên tục với quyền quản trị quá rộng. Ví dụ, workload cần cập nhật một tài nguyên cụ thể không mặc nhiên cần quản trị toàn bộ tenant. Theo dõi thêm scope, credential exposure, owner và cơ chế kiểm soát thay đổi của workload.
+Distinguish continuous business-function permissions from overly broad administrative rights. For example, a workload needing to update a specific resource does not inherently need tenant-wide administration. Also track scope, credential exposure, owner, and change control mechanisms for the workload.
 
-### 9.3. Eligible role và khả năng tự kích hoạt
+### 9.3. Eligible roles and self-activation capability
 
-Role chỉ đủ điều kiện kích hoạt, chưa có hiệu lực, không thuộc standing entitlement của ví dụ. Tuy nhiên, nếu chủ thể có thể tự kích hoạt liên tục, không có ràng buộc nhiệm vụ hoặc có đường bỏ qua kiểm soát, phần rủi ro đó vẫn phải được theo dõi.
+Eligible-only roles, not currently effective, do not belong to standing entitlements in the example. However, if a principal can self-activate continuously, lacks task binding, or has a control bypass path, that risk must still be tracked.
 
-Có thể dùng chỉ số riêng như số eligible role không có điều kiện kích hoạt phù hợp hoặc số lần gia hạn liên tiếp bất thường. Không tự đổi định nghĩa standing theo từng trường hợp mà không cập nhật hợp đồng đo lường.
+Separate metrics can be used, such as the number of eligible roles lacking proper activation conditions or unusual consecutive extensions. Do not arbitrarily alter the standing definition per case without updating the measurement contract.
 
-### 9.4. Grant đang thu hồi
+### 9.4. Grants undergoing revocation
 
-Một workflow có thể đi qua các trạng thái:
+A workflow may pass through these states:
 
 ```text
-Phát hiện → Phê duyệt thu hồi → Gửi lệnh → Nguồn chấp nhận
-          → Xác nhận quyền mất hiệu lực → Đóng việc
+Discovered -> Revocation approved -> Command sent -> Source accepted
+           -> Loss of effectiveness confirmed -> Closed
 ```
 
-Metric cần phản ánh trạng thái quyền, không chỉ trạng thái workflow. Với hệ thống có độ trễ, cache hoặc session độc lập, cần ghi nhận thời điểm nào đã xác nhận mất hiệu lực và phần nào chưa kiểm chứng.
+The metric must reflect privilege state, not merely workflow state. For systems with propagation lag, caching, or independent sessions, record when loss of effectiveness was confirmed and what remains unverified.
 
-Nếu sau khi gửi lệnh không còn đủ dữ liệu để đánh giá, chuyển phần đó sang chưa xác định theo hợp đồng, đồng thời giữ nó trong hàng đợi điều tra. Không ghi nhận một lần giảm đã xác nhận chỉ từ việc thiếu quan sát.
+If after sending the command there is insufficient data to evaluate, move that portion to undetermined per the contract while keeping it in the investigation queue. Do not record a confirmed reduction solely from lack of visibility.
 
-## 10. Biến kết quả thành kế hoạch giảm quyền
+## 10. Turning results into a privilege-reduction plan
 
-Một danh sách khắc phục hữu ích thường gồm chủ thể, entitlement, nguồn cấp, owner, rủi ro, hành động dự kiến và bằng chứng hoàn tất.
+A useful remediation list typically includes principal, entitlement, grant source, owner, risk, planned action, and completion evidence.
 
-Trình tự thực tế có thể là:
+A practical sequence may be:
 
-1. Xác nhận entitlement và các đường cấp quyền còn hiệu lực.
-2. Liên hệ owner qua quy trình hiện có để xác nhận nhu cầu.
-3. Chọn cách xử lý: thu hồi, thu hẹp scope, thay role hoặc chuyển sang JIT/JEA.
-4. Thực hiện trong quy trình thay đổi phù hợp với hệ thống.
-5. Xác minh quyền cũ đã mất và đường truy cập cần thiết vẫn hoạt động.
-6. Thu snapshot mới, ghi rõ entitlement đã rời tập standing vì lý do gì.
+1. Confirm the entitlement and remaining effective grant paths.
+2. Contact the owner through existing processes to validate business need.
+3. Choose the treatment: revoke, narrow scope, replace role, or migrate to JIT/JEA.
+4. Execute within the system's appropriate change management process.
+5. Verify the old privilege is gone and required access paths still work.
+6. Capture a new snapshot, recording why the entitlement left the standing set.
 
-**JEA — Just Enough Administration** có thể giảm tập capability hoặc scope mà vẫn để lại một số quyền thường trực cần thiết. JIT và JEA tác động khác nhau: JIT giới hạn thời gian; JEA giới hạn quyền được làm. Hai cơ chế có thể kết hợp.
+**JEA — Just Enough Administration** can reduce the capability set or scope while leaving certain necessary persistent rights. JIT and JEA act differently: JIT limits time; JEA limits allowable actions. Both mechanisms can be combined.
 
-Ưu tiên xử lý dựa trên tác động, không chỉ số lượng. Loại bỏ một quyền quản trị toàn bộ production thường có giá trị khác với loại bỏ nhiều quyền hẹp trên hệ thống thử nghiệm.
+Prioritize remediation based on impact, not count alone. Removing one production-wide administrative right typically carries different value than removing several narrow permissions on a test system.
 
-Không tự động thu hồi chỉ từ dashboard nếu chưa có quy trình đánh giá nhu cầu và ảnh hưởng. Chỉ số dùng để định hướng và theo dõi; hành động lên hệ thống cần có ngữ cảnh và cơ chế triển khai của tổ chức.
+Do not auto-revoke straight from a dashboard without a process to assess operational need and impact. Metrics guide and track progress; actions on live systems require context and the organization's deployment mechanisms.
 
-## 11. Dashboard và bằng chứng cần đủ để giải thích con số
+## 11. Dashboards and evidence sufficient to explain the numbers
 
-Một dashboard vận hành gọn nhưng có ích có thể gồm:
+A lean yet useful operational dashboard can include:
 
-| Thành phần | Nội dung cần hiển thị |
+| Component | Content to display |
 |---|---|
-| Count chính | Standing entitlement count |
-| Count đồng hành | Số danh tính có standing privilege |
-| Phân nhóm | Human, workload, break-glass; owner; môi trường |
-| Mức tác động | Scope rộng, tài sản quan trọng, capability rủi ro cao |
-| Thay đổi | Added/removed so với kỳ trước và lý do |
-| Chất lượng | Nguồn đủ dữ liệu, độ mới, UNKNOWN, lỗi thu thập |
-| Ngoại lệ | Số quyền được chấp thuận giữ lại và kỳ rà soát |
-| Hợp đồng | Phạm vi, thời điểm snapshot, phiên bản định nghĩa |
+| Primary count | Standing entitlement count |
+| Companion count | Number of identities with standing privilege |
+| Breakdown | Human, workload, break-glass; owner; environment |
+| Impact level | Broad scopes, critical assets, high-risk capabilities |
+| Changes | Added/removed versus prior period and reasons |
+| Quality | Sufficient source data, freshness, `UNKNOWN`, collection errors |
+| Exceptions | Number of privileges approved for retention and review cycle |
+| Contract | Scope, snapshot timestamp, definition version |
 
-Để một số liệu có thể kiểm chứng, lưu manifest snapshot, thời gian thu thập, phiên bản phân loại, truy vấn hoặc phiên bản pipeline và tham chiếu bằng chứng của entitlement. Giữ đủ dữ liệu để giải thích chênh lệch giữa các kỳ.
+For a metric to be verifiable, store the snapshot manifest, collection timestamps, classification version, query or pipeline version, and entitlement evidence references. Retain sufficient data to explain period-over-period variances.
 
-Thông tin quyền và membership có thể nhạy cảm. Chỉ cấp quyền đọc cần thiết cho kho dữ liệu metric; báo cáo tổng hợp không nên tiết lộ credential hay nội dung phiên quản trị.
+Permission and membership information can be sensitive. Grant only necessary read access to the metric data store; summary reports should not expose credentials or privileged session contents.
 
-Nếu nguồn hỗ trợ bằng chứng thu hồi, lưu tham chiếu tương ứng. Một ticket “done” có ích cho truy vết quy trình, nhưng không tự thay thế bằng chứng trạng thái quyền.
+If the source supports revocation evidence, store the corresponding reference. A "done" ticket helps process tracking, but does not by itself replace privilege-state evidence.
 
-## 12. Lỗi đo lường thường gặp
+## 12. Common measurement errors
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Error | Consequence | Remediation |
 |---|---|---|
-| Đếm role assignment như entitlement hiệu lực | Sai do kế thừa, trùng đường hoặc policy hạn chế | Phân tích hiệu lực, chuẩn hóa và giữ provenance |
-| Đếm một nhóm quản trị là một danh tính | Che số thành viên thực sự nhận quyền | Mở rộng membership trong phạm vi phân tích |
-| Loại tài khoản đã lâu không đăng nhập | Bỏ sót quyền vẫn sẵn sàng | Dùng trạng thái quyền, không dùng hoạt động làm tiêu chí duy nhất |
-| Coi credential rotation là loại standing privilege | Báo thành công dù quyền không đổi | Tách metric credential và metric quyền |
-| Loại break-glass hoặc ngoại lệ khỏi tổng một cách âm thầm | Làm số liệu thiếu phạm vi | Giữ trong tổng đã khai báo và phân nhóm riêng |
-| Bỏ quyền ngay khi có yêu cầu revoke | Ghi giảm trước khi quyền mất hiệu lực | Xác nhận trạng thái sau thu hồi |
-| Đổi capability catalog nhưng giữ baseline cũ | Tạo xu hướng giả | Phiên bản hóa và giải thích thay đổi |
-| Coi mất connector là count bằng 0 | Biến lỗi thu thập thành thành tích | Gắn trạng thái dữ liệu thiếu, chặn so sánh sai |
-| Trộn scope toàn tenant với scope một máy mà không phân nhóm | Count không thể hiện mức tác động | Báo độ rộng scope và mức quan trọng |
-| Chỉ nhìn chênh lệch tổng | Bỏ qua quyền tăng và giảm bù nhau | Xem danh sách added/removed |
+| Counting role assignments as effective entitlements | Inaccurate due to inheritance, duplicate paths, or restrictive policies | Analyze effectiveness, normalize, and retain provenance |
+| Counting one administrative group as one identity | Hides the actual number of members receiving privileges | Expand membership within analysis scope |
+| Excluding accounts inactive for a long time | Misses privileges that remain ready for use | Use privilege state, not activity, as the sole criterion |
+| Treating credential rotation as eliminating standing privilege | Reports success even though privileges did not change | Separate credential metrics from privilege metrics |
+| Silently dropping break-glass or exceptions from totals | Leaves the metric incomplete relative to scope | Keep within declared totals and segment separately |
+| Dropping privileges as soon as a revoke request is filed | Records reduction before privilege loses effectiveness | Verify state after revocation |
+| Changing capability catalog while keeping old baseline | Creates false trends | Version definitions and explain changes |
+| Treating a lost connector as count = 0 | Turns collection failures into achievements | Flag missing data status, block invalid comparisons |
+| Mixing tenant-wide scopes with single-host scopes without grouping | Count fails to represent impact | Report scope breadth and criticality |
+| Looking only at total delta | Misses offsetting additions and removals | Inspect added/removed lists |
 
-## 13. Bài thực hành với dữ liệu giả lập
+## 13. Practice exercise with simulated data
 
-Bạn quản lý PAM cho một môi trường production có dữ liệu sau:
+You manage PAM for a production environment with the following data:
 
-- Lan có quyền quản trị scope `linux-prod` qua hai nhóm khác nhau.
-- Lan có thêm quyền quản trị scope `database-prod`.
-- Một workload có quyền triển khai scope `api-prod` được duy trì liên tục.
-- Một tài khoản break-glass có quyền quản trị scope `platform-prod`.
-- Minh có grant JIT hợp lệ cho `linux-prod` trong thời gian bảo trì.
-- Huy chỉ có eligible role chưa kích hoạt cho `database-prod`.
-- Một nguồn IAM khác chưa cung cấp được dữ liệu đúng hạn.
+- Lan has administrative rights on scope `linux-prod` via two different groups.
+- Lan also has administrative rights on scope `database-prod`.
+- A workload has continuous deployment rights on scope `api-prod`.
+- A break-glass account holds administrative rights on scope `platform-prod`.
+- Minh has a valid JIT grant for `linux-prod` during a maintenance window.
+- Huy only has an unactivated eligible role for `database-prod`.
+- Another IAM source failed to deliver data on time.
 
-Theo cùng đơn vị đếm của bài, trên **phần dữ liệu đã xác nhận**, kết quả là:
+Under this lesson's counting unit, on the **confirmed data**, the results are:
 
 ```text
 Standing entitlement count = 4
 Standing privileged identity count = 3
 
-Lan: 2 entitlement.
+Lan: 2 entitlements.
 Workload: 1 entitlement.
 Break-glass: 1 entitlement.
 ```
 
-Hai nhóm của Lan cùng cấp một capability trên cùng scope `linux-prod`, nên chỉ tạo một entitlement cho scope đó. Grant JIT của Minh và eligible role của Huy được theo dõi riêng.
+Lan's two groups both grant the same capability on the same `linux-prod` scope, so they create only one entitlement for that scope. Minh's JIT grant and Huy's eligible role are tracked separately.
 
-Tuy nhiên, không được công bố “toàn bộ production chỉ còn 4 standing entitlement” vì còn một nguồn thiếu dữ liệu. Cần ghi số 4 là số đã xác nhận trong tập nguồn hiện có, kèm trạng thái độ phủ chưa đầy đủ.
+However, do not announce "all of production has only 4 standing entitlements left" because one source is missing data. State 4 as the confirmed count within currently available sources, along with incomplete coverage status.
 
-Nếu xóa một trong hai membership của Lan:
-
-```text
-Standing entitlement count vẫn là 4.
-Standing privileged identity count vẫn là 3.
-Số đường cấp quyền của Lan giảm, nhưng entitlement linux-prod vẫn tồn tại.
-```
-
-Nếu sau đó thu hồi đường còn lại tới `linux-prod` và xác nhận quyền mất hiệu lực:
+If one of Lan's two memberships is removed:
 
 ```text
-Standing entitlement count giảm từ 4 xuống 3.
-Standing privileged identity count vẫn là 3.
+Standing entitlement count remains 4.
+Standing privileged identity count remains 3.
+Lan's grant-path count decreases, but the linux-prod entitlement still exists.
 ```
 
-Lan vẫn có standing privilege trên `database-prod`. Bài tập này cho thấy vì sao giảm số entitlement không nhất thiết làm giảm số danh tính đặc quyền.
+If the remaining path to `linux-prod` is subsequently revoked and loss of privilege is confirmed:
 
-Để hoàn tất bài thực hành, hãy lập một bảng với các cột: chủ thể, scope, capability, các đường cấp, hiệu lực, chế độ truy cập, owner và bằng chứng. Sau đó thử thay một grant từ standing sang JIT, một nguồn từ đầy đủ sang thiếu và một scope từ tài nguyên đơn lẻ sang toàn tenant. Với mỗi thay đổi, giải thích count nào đổi, count nào giữ nguyên và giới hạn diễn giải.
+```text
+Standing entitlement count drops from 4 to 3.
+Standing privileged identity count remains 3.
+```
 
-## 14. Những điểm cần nhớ
+Lan still holds standing privilege on `database-prod`. This exercise demonstrates why reducing the entitlement count does not necessarily reduce the privileged identity count.
 
-Standing privilege count chỉ có ý nghĩa khi ghi rõ **đếm cái gì, trong phạm vi nào, tại thời điểm nào và dựa trên dữ liệu đầy đủ tới đâu**.
+To complete the exercise, build a table with columns: principal, scope, capability, grant paths, effectiveness, access mode, owner, and evidence. Then try changing one grant from standing to JIT, one source from complete to missing, and one scope from single resource to tenant-wide. For each change, explain which counts change, which stay the same, and the interpretation limits.
 
-Trong hợp đồng của bài, entitlement được đếm theo bộ ba danh tính–scope–capability có hiệu lực; nhiều đường cấp trùng không tạo thêm entitlement. Số danh tính có standing privilege là chỉ số đồng hành, không phải tên khác của cùng một đại lượng.
+## 14. Key takeaways
 
-Giảm quyền thường trực cần được xác nhận bằng trạng thái sau thay đổi. Vault, rotation, ticket thu hồi và thời hạn credential là các dữ kiện liên quan nhưng không tự chứng minh quyền thường trực đã bị loại bỏ.
+Standing privilege count is meaningful only when specifying **what is counted, in what scope, at what point in time, and based on how complete the underlying data is**.
 
-Khi dùng metric để điều hành PAM, hãy đọc số đếm cùng độ rộng scope, tài sản quan trọng, loại danh tính, ngoại lệ và chất lượng dữ liệu. Mục tiêu là giảm quyền duy trì sẵn không cần thiết trong khi vẫn giữ khả năng vận hành được kiểm soát và có bằng chứng.
+Under this lesson's contract, entitlements are counted by effective identity–scope–capability tuples; duplicate grant paths do not create additional entitlements. The count of identities with standing privilege is a companion metric, not another name for the same quantity.
+
+Reducing persistent privileges must be verified by post-change state. Vault onboarding, rotation, revocation tickets, and credential lifetimes are related facts, but do not by themselves prove persistent privilege has been removed.
+
+When using metrics to govern PAM, read counts alongside scope breadth, critical assets, identity types, exceptions, and data quality. The goal is reducing unnecessary standing privileges while maintaining controlled, evidence-backed operational capability.

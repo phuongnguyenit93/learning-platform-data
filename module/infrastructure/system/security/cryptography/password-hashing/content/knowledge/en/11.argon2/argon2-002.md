@@ -1,185 +1,185 @@
-# Argon2id: băm mật khẩu với chi phí bộ nhớ có thể điều chỉnh
+# Argon2id: Password Hashing with Tunable Memory Cost
 
-## 1. Argon2id giải quyết bài toán gì?
+## 1. What Problem Does Argon2id Solve?
 
-Khi ứng dụng cho phép đăng nhập bằng mật khẩu, máy chủ cần xác minh bí mật người dùng nhập mà **không lưu mật khẩu gốc**. Nếu cơ sở dữ liệu tài khoản bị đánh cắp, kẻ tấn công có thể sao chép các giá trị hash rồi thử mật khẩu ứng viên trên máy riêng. Đây là **dò mật khẩu ngoại tuyến** (*offline password cracking*), không chịu giới hạn số lần đăng nhập của ứng dụng.
+When an application allows password-based login, the server needs to verify the secret entered by the user **without storing the original password**. If the account database is stolen, an attacker can copy the hash values and test candidate passwords on their own machines. This is **offline password cracking**, which is not subject to the application's login attempt limits.
 
-Các hàm băm mật mã nhanh như SHA-256 rất hữu ích cho kiểm tra toàn vẹn, nhưng không phù hợp để lưu trực tiếp `SHA256(password)`: một kẻ tấn công có thể kiểm tra khối lượng lớn ứng viên, đặc biệt khi mật khẩu phổ biến hoặc bị tái sử dụng.
+Fast cryptographic hash functions like SHA-256 are very useful for integrity checks, but they are unsuitable for storing `SHA256(password)` directly: an attacker can check vast numbers of candidates, especially when passwords are common or reused.
 
-**Argon2id** là biến thể kết hợp của họ **Argon2**, một thuật toán dẫn xuất khóa từ mật khẩu (*password-based key derivation function*, KDF). Nó được thiết kế để mỗi lần thử mật khẩu đòi hỏi **thời gian xử lý và lượng bộ nhớ đáng kể**, khiến dò đoán hàng loạt, đặc biệt trên phần cứng xử lý song song, tốn kém hơn.
+**Argon2id** is the hybrid variant of the **Argon2** family, a *password-based key derivation function* (KDF). It is designed so that each password attempt requires **significant processing time and memory**, making mass guessing—especially on parallel processing hardware—more expensive.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, Argon2id là một giải pháp trọng tâm để **lưu và xác minh mật khẩu trước nguy cơ dò ngoại tuyến**. Nó hoạt động cùng salt ngẫu nhiên, chính sách mật khẩu, cơ chế nâng cấp hash và các lớp bảo vệ đăng nhập.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, Argon2id is a core solution for **storing and verifying passwords against offline guessing risks**. It works alongside random salts, password policies, hash upgrade mechanisms, and login protection layers.
 
-> **Nhớ:** Argon2id **không mã hóa mật khẩu để giải mã về sau**. Hệ thống lưu một *verifier* (dữ liệu xác minh), rồi dùng thư viện để kiểm tra mật khẩu người dùng nhập. Argon2id không biến mật khẩu như `123456` thành bí mật mạnh và không thay thế MFA hay rate limiting.
+> **Remember:** Argon2id **does not encrypt passwords for later decryption**. The system stores a *verifier*, then uses a library to check the password entered by the user. Argon2id does not turn a password like `123456` into a strong secret, nor does it replace MFA or rate limiting.
 
-## 2. Argon2id khác Argon2i và Argon2d thế nào?
+## 2. How Does Argon2id Differ from Argon2i and Argon2d?
 
-Argon2 có ba biến thể thường được nhắc đến:
+Argon2 has three commonly referenced variants:
 
-| Biến thể | Cách truy cập bộ nhớ | Đặc tính chính | Hướng sử dụng |
+| Variant | Memory access pattern | Key property | Usage direction |
 | --- | --- | --- | --- |
-| **Argon2i** | Truy cập bộ nhớ theo mẫu **không phụ thuộc mật khẩu** (*data-independent*) | Giảm nguy cơ rò thông tin qua các kênh kề liên quan đến mẫu truy cập bộ nhớ | Hữu ích ở những bối cảnh cần cân nhắc nghiêm ngặt kênh kề |
-| **Argon2d** | Truy cập bộ nhớ theo mẫu **phụ thuộc dữ liệu** (*data-dependent*) | Gây khó khăn cho một số cách tăng tốc việc thử đoán bằng phần cứng; mẫu truy cập có thể làm lộ thông tin qua kênh kề | Không nên chọn mặc định cho password hashing chịu nguy cơ kênh kề |
-| **Argon2id** | **Kết hợp** hai kiểu truy cập | Cân bằng khả năng chống một số kiểu kênh kề và chi phí tấn công bằng phần cứng | **Thường được ưu tiên** để lưu mật khẩu trong ứng dụng |
+| **Argon2i** | Memory access following a **password-independent** pattern (*data-independent*) | Reduces the risk of information leakage via side channels related to memory access patterns | Useful in contexts requiring strict side-channel consideration |
+| **Argon2d** | Memory access following a **data-dependent** pattern (*data-dependent*) | Makes certain hardware guessing accelerations harder; access patterns can leak information via side channels | Should not be the default choice for password hashing exposed to side-channel risks |
+| **Argon2id** | **Combines** both access patterns | Balances resistance to certain side-channel types and hardware attack cost | **Usually preferred** for storing passwords in applications |
 
-Ở chế độ Argon2id, **nửa đầu của lượt xử lý đầu tiên** dùng kiểu truy cập bộ nhớ không phụ thuộc dữ liệu (tương tự Argon2i); phần còn lại dùng kiểu phụ thuộc dữ liệu (tương tự Argon2d). Sự kết hợp này được thiết kế để hạn chế một số kênh kề trong giai đoạn đầu và vẫn làm khó quá trình thử đoán hàng loạt.
+In Argon2id mode, the **first half of the first pass** uses data-independent memory access (like Argon2i); the remainder uses data-dependent access (like Argon2d). This combination is designed to limit certain side channels in the early phase while still making mass guessing difficult.
 
-Điều đó **không có nghĩa Argon2id miễn nhiễm mọi side-channel**. An toàn còn phụ thuộc thư viện, môi trường thực thi, thời gian xử lý, truy cập khóa bí mật và những thông tin ứng dụng để lộ.
+That **does not mean Argon2id is immune to every side channel**. Security still depends on the library, execution environment, processing time, secret key access, and other information the application exposes.
 
 ~~~mermaid
 flowchart LR
-    A["Mật khẩu + salt + tham số"] --> B["Khởi tạo vùng bộ nhớ"]
-    B --> C["Argon2id: giai đoạn đầu truy cập không phụ thuộc dữ liệu"]
-    C --> D["Các giai đoạn tiếp: truy cập phụ thuộc dữ liệu"]
-    D --> E["Kết quả dẫn xuất / password verifier"]
+    A["Password + salt + parameters"] --> B["Initialize memory region"]
+    B --> C["Argon2id: initial phase uses data-independent access"]
+    C --> D["Subsequent phases: data-dependent access"]
+    D --> E["Derived output / password verifier"]
 ~~~
 
-Argon2id được chuẩn hóa trong **RFC 9106**. Ở cấp ứng dụng, nên dùng thư viện hiện hành triển khai chuẩn thay vì tự viết thuật toán, tự xây cấu trúc bộ nhớ hay cố sao chép các bước xử lý nội bộ.
+Argon2id is standardized in **RFC 9106**. At the application level, use a current library implementing the standard rather than writing the algorithm yourself, building custom memory structures, or trying to replicate internal processing steps.
 
-## 3. Salt, tham số và hash: những thành phần cần lưu
+## 3. Salt, Parameters, and Hash: Components to Store
 
-Một phép tạo hash Argon2id phụ thuộc vào:
+An Argon2id hash computation depends on:
 
-- **Mật khẩu:** bí mật người dùng nhập; không lưu plaintext và không ghi log.
-- **Salt:** dãy byte ngẫu nhiên riêng cho mỗi lần tạo hash; **không phải bí mật** và thường lưu cùng hash.
-- **Tham số chi phí:** bộ nhớ `m`, số lượt `t` và mức song song `p`.
-- **Phiên bản thuật toán và độ dài đầu ra:** cần thiết cho việc xác minh tương thích trong tương lai.
+- **Password:** the user-entered secret; never store plaintext and never log it.
+- **Salt:** a random byte sequence unique to each hash creation; **not a secret**, and typically stored alongside the hash.
+- **Cost parameters:** memory `m`, passes `t`, and parallelism `p`.
+- **Algorithm version and output length:** required for compatible verification in the future.
 
-Một chuỗi lưu trữ theo kiểu **PHC string format** có dạng minh họa:
+An illustrative **PHC string format** storage string looks like:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
 ~~~
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `argon2id` | Biến thể thuật toán |
-| `v=19` | Phiên bản Argon2, biểu thị bằng giá trị thập phân 19 trong định dạng |
-| `m=65536` | Yêu cầu **65.536 KiB = 64 MiB** bộ nhớ cho một phép tính |
-| `t=3` | Ba lượt xử lý vùng bộ nhớ (*passes*) |
-| `p=1` | Một luồng xử lý logic/lane theo cấu hình của thuật toán |
-| `salt-base64` | Salt được mã hóa để đưa vào chuỗi, không cần giấu |
-| `hash-base64` | Kết quả Argon2id được mã hóa để lưu, không phải mật khẩu gốc |
+| `argon2id` | Algorithm variant |
+| `v=19` | Argon2 version, represented as decimal 19 in the format |
+| `m=65536` | Requires **65,536 KiB = 64 MiB** of memory for a single computation |
+| `t=3` | Three passes over the memory region (*passes*) |
+| `p=1` | One logical processing stream/lane as configured by the algorithm |
+| `salt-base64` | Encoded salt embedded in the string; does not need to be hidden |
+| `hash-base64` | Encoded Argon2id result for storage, not the original password |
 
-Đây là **mẫu cấu trúc**, không phải hash hợp lệ để đưa vào cơ sở dữ liệu. Khi làm thật, hãy lưu chính chuỗi do thư viện trả về; không tự ghép chuỗi, tự cắt hay tự chuyển đổi salt.
+This is a **structural template**, not a valid hash to put into a database. In production, store the exact string returned by the library; do not manually assemble strings, slice them, or convert the salt yourself.
 
-Muốn xác minh, thư viện phải đọc **salt và tham số của bản ghi đã lưu**. Nếu tự sinh salt khác rồi băm mật khẩu người dùng nhập, kết quả thường không khớp ngay cả khi mật khẩu đúng.
+To verify, the library must read the **salt and parameters from the stored record**. If you generate a different salt and hash the user's input password, the result will generally not match even when the password is correct.
 
-## 4. Ba tham số quan trọng: m, t, p
+## 4. Three Key Parameters: m, t, p
 
-### 4.1. Bộ nhớ `m`
+### 4.1. Memory `m`
 
-`m` là tổng lượng bộ nhớ được Argon2 yêu cầu, thường được khai báo bằng **KiB** trong thư viện và chuỗi PHC. Ví dụ:
+`m` is the total amount of memory requested by Argon2, usually declared in **KiB** in libraries and PHC strings. For example:
 
 \[
 m = 65\,536 \text{ KiB} = 64 \text{ MiB}.
 \]
 
-Tăng `m` làm mỗi phép thử đòi hỏi nhiều bộ nhớ hơn, khiến việc triển khai lượng lớn phép thử song song khó hoặc đắt hơn. Đây là một điểm khác biệt quan trọng giữa Argon2id và những cơ chế chủ yếu tốn CPU.
+Increasing `m` makes each guess require more memory, making it harder or more expensive to deploy large numbers of parallel guesses. This is a key distinction between Argon2id and mechanisms that are primarily CPU-bound.
 
-**Lưu ý:** `m` là tổng bộ nhớ của phép tính Argon2, **không phải bộ nhớ cho mỗi lane**. Không tự nhân `m` với `p` để ước lượng bộ nhớ cho một hash. Tuy nhiên, nếu có nhiều hash chạy **đồng thời**, bộ nhớ tổng của các phép tính đó cộng lại và còn có overhead của tiến trình.
+**Note:** `m` is the total memory of the Argon2 computation, **not memory per lane**. Do not multiply `m` by `p` to estimate memory for a single hash. However, if multiple hashes run **concurrently**, the total memory of those computations adds up along with process overhead.
 
-### 4.2. Số lượt `t`
+### 4.2. Passes `t`
 
-`t` (*time cost*) biểu thị **số lượt xử lý vùng bộ nhớ**, không phải trực tiếp số mili giây. Tăng `t` thường tăng công việc và thời gian tính, nhưng tác động đo được còn tùy CPU, RAM, băng thông bộ nhớ, `m` và `p`.
+`t` (*time cost*) represents the **number of passes over the memory region**, not directly a number of milliseconds. Increasing `t` generally increases work and computation time, though the measured impact depends on CPU, RAM, memory bandwidth, `m`, and `p`.
 
-Không thể nói `t=3` nghĩa là “mất ba giây”. Đây là một tham số thuật toán, không phải đồng hồ đo thời gian.
+You cannot say `t=3` means "takes three seconds." It is an algorithm parameter, not a timer.
 
-### 4.3. Mức song song `p`
+### 4.3. Parallelism `p`
 
-`p` là **số lane** mà Argon2 sử dụng; tùy thư viện có thể được ánh xạ sang số luồng hỗ trợ tính toán đồng thời. Nó ảnh hưởng đến cách chia công việc và sử dụng tài nguyên.
+`p` is the **number of lanes** used by Argon2; depending on the library, it may map to threads supporting parallel computation. It affects how work is split and how resources are used.
 
-Tăng `p` không mặc nhiên làm hash “mạnh hơn `p` lần” hoặc khiến độ trễ giảm tương ứng. Tác động phụ thuộc kiến trúc phần cứng, chi phí điều phối luồng và cấu hình bộ nhớ; cần đo thực tế.
+Increasing `p` does not automatically make a hash "`p` times stronger" or reduce latency proportionally. The effect depends on hardware architecture, thread scheduling overhead, and memory configuration; it must be measured in practice.
 
-### Bảng so sánh cách thay tham số
+### Comparison Table of Parameter Changes
 
-| Thay đổi | Hệ quả thường gặp | Điều cần đo |
+| Change | Common consequence | What to measure |
 | --- | --- | --- |
-| Tăng `m` | Tăng RAM cho mỗi phép thử, có thể tăng thời gian và chi phí tấn công hàng loạt | RAM đỉnh, băng thông bộ nhớ, số xác minh đồng thời |
-| Tăng `t` | Tăng công việc trên cùng vùng bộ nhớ | Độ trễ xác minh, CPU, throughput |
-| Thay `p` | Thay cách phân chia công việc, số lane và khả năng dùng luồng | CPU, số luồng thực, độ trễ và độ ổn định khi có nhiều request |
+| Increase `m` | Increases RAM per guess; can raise latency and mass-attack cost | Peak RAM, memory bandwidth, concurrent verifications |
+| Increase `t` | Increases work over the same memory region | Verification latency, CPU, throughput |
+| Change `p` | Changes work splitting, lane count, and thread usage capability | CPU, actual threads, latency, and stability under many requests |
 
-**Không so sánh trực tiếp** `Argon2id t=3` với `bcrypt cost=12`: các tham số có ý nghĩa và thang đo khác nhau. Cũng không chọn duy nhất theo một phép thử trên laptop cá nhân.
+**Do not directly compare** `Argon2id t=3` with `bcrypt cost=12`: the parameters have different meanings and scales. Nor should you choose solely from a single test on a personal laptop.
 
-## 5. Vì sao Argon2id chống dò đoán ngoại tuyến tốt hơn hash nhanh?
+## 5. Why Does Argon2id Resist Offline Guessing Better Than Fast Hashes?
 
-Giả sử attacker lấy được bản ghi tài khoản gồm chuỗi Argon2id, salt và cost. Salt không bí mật nên attacker có thể thử mật khẩu ứng viên với đúng salt; nhưng **mỗi ứng viên phải trả chi phí Argon2id**.
+Suppose an attacker obtains an account record containing the Argon2id string, salt, and cost. Salt is not secret, so the attacker can test candidate passwords with the exact salt; however, **each candidate must pay the Argon2id cost**.
 
 ~~~mermaid
 flowchart TD
-    A["Attacker có bản sao hash và salt"] --> B["Chọn mật khẩu ứng viên"]
-    B --> C["Tính Argon2id với m, t, p đã lưu"]
-    C --> D{"Hash có khớp?"}
-    D -->|"Không"| B
-    D -->|"Có"| E["Ứng viên có thể là mật khẩu đúng"]
+    A["Attacker has a copy of hash and salt"] --> B["Pick candidate password"]
+    B --> C["Compute Argon2id with stored m, t, p"]
+    C --> D{"Does hash match?"}
+    D -->|"No"| B
+    D -->|"Yes"| E["Candidate may be the right password"]
 ~~~
 
-So sánh tác dụng của từng lớp:
+Comparing the effect of each layer:
 
-| Biện pháp | Giảm rủi ro gì? | Không giải quyết được |
+| Control | What risk does it reduce? | What it cannot solve |
 | --- | --- | --- |
-| **Salt ngẫu nhiên riêng** | Ngăn tái sử dụng bảng hash tính trước/rainbow table trên nhiều bản ghi | Không chặn việc thử ứng viên riêng từng bản ghi |
-| **Argon2id có cost phù hợp** | Tăng CPU/RAM/thời gian cho từng lần thử mật khẩu | Không loại bỏ mật khẩu dễ đoán; attacker có thời gian/tài nguyên vẫn có thể thử |
-| **Mật khẩu dài, khó đoán** | Giảm xác suất một ứng viên trúng | Không bảo vệ hash nếu lưu bằng thuật toán yếu hay lộ plaintext |
-| **Pepper bí mật, tùy chọn** | Có thể ngăn thử offline độc lập khi chỉ lộ DB, nếu tích hợp đúng và pepper vẫn bí mật | Không thay thế salt, cost và quản lý khóa |
-| **Rate limit / MFA** | Bảo vệ đường đăng nhập trực tuyến | Không giới hạn số phép thử trên bản sao hash bị đánh cắp |
+| **Unique random salt** | Prevents reusing precomputed hash tables / rainbow tables across multiple records | Does not block testing candidates individually per record |
+| **Argon2id with proper cost** | Increases CPU/RAM/time for each password guess | Does not eliminate guessable passwords; an attacker with time/resources can still try |
+| **Long, unpredictable password** | Reduces the probability of a candidate succeeding | Does not protect the hash if stored with a weak algorithm or leaked in plaintext |
+| **Secret, optional pepper** | Can prevent independent offline attempts when only the DB leaks, if properly integrated and the pepper stays secret | Does not replace salt, cost, and key management |
+| **Rate limit / MFA** | Protects the online login path | Does not limit attempts against a stolen copy of the hashes |
 
-Argon2id **không đảm bảo an toàn tuyệt đối** khi mật khẩu là `123456` hoặc người dùng dùng lại mật khẩu bị lộ. Nên kiểm tra danh sách mật khẩu phổ biến/bị lộ, cho phép passphrase dài, hỗ trợ trình quản lý mật khẩu và MFA khi phù hợp.
+Argon2id **does not guarantee absolute security** when a password is `123456` or when users reuse breached passwords. Check against common/leaked password lists, allow long passphrases, and support password managers and MFA where appropriate.
 
-## 6. Chọn cấu hình Argon2id cho hệ thống thực
+## 6. Choosing an Argon2id Configuration for a Real System
 
-Không tồn tại bộ tham số tốt nhất cho mọi máy chủ. Các hướng dẫn bảo mật như RFC 9106 và OWASP đưa ra cấu hình tham khảo cho những mục tiêu/tài nguyên khác nhau; khi triển khai, cần đối chiếu hướng dẫn hiện hành và **đo trên phần cứng thật**.
+There is no single best parameter set for every server. Security guides such as RFC 9106 and OWASP provide reference configurations for different goals and resources; when deploying, consult current guidance and **measure on real hardware**.
 
-Ví dụ cấu hình ứng dụng có thể đem đi benchmark:
+Example application configuration to take into benchmarking:
 
 ~~~text
 Argon2id
 memory_cost = 65536 KiB   # 64 MiB
 time_cost   = 3
 parallelism = 1
-salt_len    = 16 byte
-hash_len    = 32 byte
+salt_len    = 16 bytes
+hash_len    = 32 bytes
 ~~~
 
-Đây là **ứng viên thử nghiệm**, không phải tuyên bố “mức tối ưu” hay chuẩn bắt buộc. Chọn cấu hình cần xem xét đồng thời:
+This is a **test candidate**, not a claim of an "optimal level" or mandatory standard. Choosing a configuration requires considering simultaneously:
 
-1. **Độ trễ một lần xác minh:** thời gian chạy KDF ở tải nhẹ.
-2. **p95/p99 toàn tuyến đăng nhập:** gồm tra cứu DB, xác thực, mạng, hàng đợi và kiểm tra MFA.
-3. **Bộ nhớ mỗi phép thử:** số phép KDF được chạy cùng lúc trên mỗi instance.
-4. **Thông lượng và burst:** số yêu cầu tại giờ cao điểm, lưu lượng từ bot và khi một nút trong cụm bị lỗi.
-5. **Khả năng tăng chi phí trong tương lai:** cấu hình và định dạng cho phép xác minh hash cũ rồi nâng cấp an toàn.
+1. **Single-verification latency:** time to run the KDF under light load.
+2. **End-to-end login p95/p99:** including DB lookup, validation, network, queuing, and MFA checks.
+3. **Memory per attempt:** the number of KDFs running simultaneously per instance.
+4. **Throughput and bursts:** request volume at peak hours, bot traffic, and when a cluster node fails.
+5. **Ability to increase cost in the future:** configuration and format allowing verification of old hashes followed by safe upgrades.
 
-### Ví dụ ngân sách bộ nhớ
+### Memory Budget Example
 
-Nếu cấu hình yêu cầu **64 MiB** cho mỗi phép thử, **24** phép thử chạy đồng thời có thể sử dụng khoảng:
+If a configuration requires **64 MiB** per attempt, **24** concurrent attempts can use roughly:
 
 \[
-24 \times 64\text{ MiB} = 1536\text{ MiB} = 1{,}5\text{ GiB}.
+24 \times 64\text{ MiB} = 1536\text{ MiB} = 1.5\text{ GiB}.
 \]
 
-Đây là **ước lượng phần bộ nhớ KDF**, chưa tính overhead thư viện, runtime, luồng, network, cache và các tiến trình khác. Nếu chạy trên container giới hạn 2 GiB, chỉ nhìn số này đã thấy cần cân nhắc giới hạn đồng thời và ngân sách cho phần còn lại. Không suy ra 24 request đồng thời là luôn an toàn trên máy có 2 GiB RAM.
+This is an **estimate of the KDF memory portion**, excluding library overhead, runtime, threads, networking, caches, and other processes. When running in a 2 GiB-capped container, this number alone shows the need for concurrency limits and budgeting for the rest. Do not infer that 24 concurrent requests are always safe on a machine with 2 GiB of RAM.
 
-### Benchmark nên làm gì?
+### What Should Benchmarking Do?
 
-- Đo nhiều lần tạo hash và xác minh trên máy có cấu hình tương đương production, với dữ liệu thử không nhạy cảm.
-- Đo **p50/p95/p99**, RAM, CPU, số thread và độ dài hàng đợi dưới tải tăng dần.
-- Thử các đợt đăng nhập đồng loạt và nhiều yêu cầu sai mật khẩu, không chỉ một request tuần tự.
-- Giới hạn tối đa số phép Argon2id đang chạy; áp dụng rate limit và kiểm tra đầu vào **trước** khi tốn tài nguyên băm.
-- Ghi lại phiên bản thư viện, các tham số và ngày đo để có căn cứ rà soát.
+- Measure multiple hash creations and verifications on hardware equivalent to production, using non-sensitive test data.
+- Measure **p50/p95/p99**, RAM, CPU, thread count, and queue length under increasing load.
+- Test concurrent login bursts and high volumes of wrong-password requests, not just one sequential request.
+- Cap the maximum number of active Argon2id operations; apply rate limits and input validation **before** spending hashing resources.
+- Record library version, parameters, and measurement date as a basis for future review.
 
-## 7. Thực hành Python với thư viện argon2-cffi
+## 7. Python Practice with the `argon2-cffi` Library
 
-Đoạn mã sau minh họa thao tác **tạo hash**, **xác minh** và **phát hiện cần nâng cấp hash**. Thư viện tự tạo salt ngẫu nhiên và trả về chuỗi tự mô tả, phù hợp để lưu ở trường `password_hash`.
+The following snippet demonstrates **hashing**, **verifying**, and **detecting when a hash needs an upgrade**. The library automatically generates a random salt and returns a self-describing string suitable for storing in a `password_hash` field.
 
 ~~~python
-# Cài đặt: pip install argon2-cffi
+# Install: pip install argon2-cffi
 from argon2 import PasswordHasher
 from argon2.low_level import Type
 from argon2.exceptions import InvalidHashError, VerificationError
 
-# Tham số để minh họa, cần benchmark trước khi dùng production.
+# Illustrative parameters; must be benchmarked before production use.
 hasher = PasswordHasher(
     time_cost=3,
     memory_cost=65536,  # KiB = 64 MiB
@@ -191,8 +191,8 @@ hasher = PasswordHasher(
 
 
 def hash_new_password(password: str) -> str:
-    # Thư viện tự sinh salt bằng nguồn ngẫu nhiên an toàn.
-    # Ứng dụng chỉ lưu chuỗi trả về, không lưu password.
+    # The library generates a salt using a secure random source.
+    # The application stores only the returned string, never the password.
     return hasher.hash(password)
 
 
@@ -204,7 +204,7 @@ def verify_and_plan_upgrade(
     except (VerificationError, InvalidHashError):
         return False, None
 
-    # Chỉ chạy sau khi mật khẩu được xác minh thành công.
+    # Runs only after the password has been successfully verified.
     if hasher.check_needs_rehash(stored_hash):
         return True, hasher.hash(submitted_password)
     return True, None
@@ -218,158 +218,158 @@ assert valid
 assert upgraded is None
 ~~~
 
-Trong ví dụ, `upgraded is None` vì bản ghi vừa tạo bằng chính cấu hình đang dùng. Nếu ứng dụng đã tăng cost so với thời điểm lưu hash cũ, `check_needs_rehash()` có thể trả về `True` và hàm tạo một hash mới với **salt mới**.
+In the example, `upgraded is None` because the record was just created with the active configuration. If the application has raised the cost compared to when an older hash was stored, `check_needs_rehash()` can return `True` and the function creates a new hash with a **new salt**.
 
-**Lưu ý triển khai:**
+**Implementation notes:**
 
-- Không ghi mật khẩu trong code thật, log hoặc công cụ APM. Giá trị ví dụ ở trên chỉ để minh họa.
-- Không chuyển hash sang loại mã hóa khác hoặc tự viết phép kiểm tra string. Hãy dùng `verify()` của thư viện.
-- Xử lý thông điệp lỗi ở endpoint đăng nhập theo cách không tiết lộ tài khoản có tồn tại hay không; với hash hỏng, cần ghi nhận lỗi vận hành mà không lộ bí mật.
-- Không trả hash đã lưu về trình duyệt. Ứng dụng chỉ cần lưu hash ở máy chủ và cung cấp kết quả xác thực.
-- Nếu ứng dụng có **chuẩn hóa Unicode** cho mật khẩu, phải áp dụng nhất quán trước cả `hash()` và `verify()`; thay đổi quy tắc trên hash đã lưu cần kế hoạch tương thích.
-- Giới hạn kích thước đầu vào ở mức hợp lý để tránh yêu cầu khổng lồ gây quá tải, nhưng hỗ trợ passphrase dài và **không cắt mật khẩu âm thầm**.
+- Never hardcode passwords in real code, logs, or APM tools. The example value above is purely illustrative.
+- Do not convert hashes into another encoding or write your own string comparison. Use the library's `verify()`.
+- Handle error messages on the login endpoint in a way that does not reveal whether an account exists; for corrupted hashes, record an operational error without exposing secrets.
+- Never return stored hashes to the browser. The application only needs to store hashes on the server and provide the authentication result.
+- If the application applies **Unicode normalization** to passwords, apply it consistently before both `hash()` and `verify()`; changing rules on existing hashes requires a compatibility plan.
+- Cap input sizes at a reasonable limit to prevent massive payloads from overloading the server, while supporting long passphrases and **never silently truncating passwords**.
 
-## 8. Sử dụng kết quả trong đăng ký và đăng nhập
+## 8. Using the Result in Registration and Login
 
-### Khi đăng ký hoặc đặt lại mật khẩu
+### During Registration or Password Reset
 
-1. Kiểm tra mật khẩu mới theo chính sách về độ dài, blocklist và kiểu ký tự được hỗ trợ.
-2. Áp dụng quy tắc Unicode nhất quán nếu hệ thống có quy định.
-3. Dùng `hash_new_password(password)` để tạo chuỗi Argon2id có salt mới.
-4. Lưu chuỗi đó trong database; không lưu plaintext, không đưa hash vào log.
-5. Khi người dùng đổi/đặt lại mật khẩu, quản lý trạng thái credential và thu hồi phiên theo chính sách.
+1. Validate the new password against length policies, blocklists, and supported character rules.
+2. Apply consistent Unicode rules if defined by the system.
+3. Call `hash_new_password(password)` to generate an Argon2id string with a new salt.
+4. Store that string in the database; do not store plaintext, and do not put hashes in logs.
+5. When a user changes/resets a password, manage credential state and revoke sessions per policy.
 
-### Khi đăng nhập
+### During Login
 
-1. Kiểm tra giới hạn tốc độ, kích thước yêu cầu và tín hiệu lạm dụng trước bước Argon2id tốn tài nguyên.
-2. Lấy bản ghi hiện hành, xác nhận tài khoản và phương thức mật khẩu có trạng thái được phép.
-3. Gọi `verify_and_plan_upgrade(password, stored_hash)`.
-4. Nếu sai mật khẩu, phản hồi chung; nếu đúng, **kiểm tra lại trạng thái/phiên bản credential khi cấp phiên** để tránh cuộc đua với việc đổi mật khẩu.
-5. Tiếp tục MFA và điều kiện chính sách trước khi cấp session/token.
-6. Nếu có hash mới do nâng cấp, thực hiện cập nhật có điều kiện bằng phiên bản bản ghi để không ghi đè một lần đổi mật khẩu khác.
+1. Check rate limits, request size, and abuse signals before the resource-intensive Argon2id step.
+2. Fetch the active record and confirm the account and password method are in an allowed state.
+3. Call `verify_and_plan_upgrade(password, stored_hash)`.
+4. If the password is wrong, return a generic response; if right, **recheck credential state/version when issuing the session** to avoid races with password changes.
+5. Proceed with MFA and policy checks before issuing a session/token.
+6. If a new upgraded hash exists, perform a conditional update using the record version so you do not overwrite another password change.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as API đăng nhập
+    actor U as User
+    participant A as Login API
     participant D as Database
     participant K as Argon2id
-    U->>A: Nhập tài khoản và mật khẩu qua TLS
-    A->>A: Rate limit, kiểm tra đầu vào
-    A->>D: Lấy trạng thái và hash hiện hành
+    U->>A: Submit username and password over TLS
+    A->>A: Rate limit, input validation
+    A->>D: Fetch status and active hash
     D-->>A: PHC hash + credential version
-    A->>K: verify(hash đã lưu, mật khẩu nhập)
-    K-->>A: Đúng / sai
-    alt Sai
-        A-->>U: Thông báo lỗi chung
-    else Đúng
-        A->>D: Xác nhận lại trạng thái/phiên bản
-        A->>A: MFA, chính sách rủi ro
-        A-->>U: Cấp phiên nếu đủ điều kiện
+    A->>K: verify(stored hash, submitted password)
+    K-->>A: Valid / invalid
+    alt Invalid
+        A-->>U: Generic error message
+    else Valid
+        A->>D: Recheck status/version
+        A->>A: MFA, risk policy
+        A-->>U: Issue session if eligible
     end
 ~~~
 
-Không nên dùng cache “mật khẩu đã đúng” để bỏ qua việc xác minh khi có một **yêu cầu đăng nhập mới**. Phiên đã xác thực có cơ chế riêng và phải hỗ trợ thu hồi khi credential bị thay đổi.
+Do not use a "password was valid" cache to skip verification on a **new login request**. Authenticated sessions have their own mechanisms and must support revocation when credentials change.
 
-## 9. Nâng cấp hash khi thay tham số
+## 9. Upgrading Hashes When Changing Parameters
 
-Khả năng nâng cấp lâu dài là ưu điểm của định dạng hash chứa thuật toán và tham số. Khi phần cứng hoặc mức đe dọa thay đổi, ta có thể tăng bộ nhớ/số lượt mà vẫn xác minh được hash tạo từ cấu hình trước.
+Long-term upgradability is an advantage of a hash format that embeds algorithm and parameters. As hardware or threat levels change, you can increase memory/passes while still verifying hashes created with previous configurations.
 
-Ví dụ:
+Example:
 
 ~~~text
-Hash cũ: $argon2id$v=19$m=32768,t=2,p=1$...$...
-Hash mới: $argon2id$v=19$m=65536,t=3,p=1$...$...
+Old hash: $argon2id$v=19$m=32768,t=2,p=1$...$...
+New hash: $argon2id$v=19$m=65536,t=3,p=1$...$...
 ~~~
 
-Hai chuỗi là **minh họa**, không phải hash hợp lệ. Luồng nâng cấp an toàn:
+Both strings are **illustrative**, not valid hashes. Safe upgrade flow:
 
-1. Dùng metadata trong hash cũ để **xác minh mật khẩu** bằng thư viện được hỗ trợ.
-2. Nếu mật khẩu đúng và chính sách hiện hành yêu cầu cấu hình mới, tạo hash mới từ **mật khẩu người dùng vừa gửi**, với salt ngẫu nhiên mới.
-3. Cập nhật theo kiểu compare-and-swap: chỉ thay hash khi bản ghi vẫn là phiên bản vừa xác minh.
-4. Khi cập nhật thành công, các lượt đăng nhập sau dùng hash mới; nếu có cập nhật đồng thời, không ghi đè giá trị mới hơn.
-5. Với tài khoản lâu không đăng nhập, có thể hỗ trợ hash cũ trong giai đoạn chuyển đổi có kiểm soát hoặc dùng luồng đặt lại mật khẩu theo chính sách.
+1. Use metadata in the old hash to **verify the password** with a supported library.
+2. If the password is correct and current policy requires the new configuration, create a new hash from **the password the user just submitted**, with a new random salt.
+3. Perform a compare-and-swap update: replace the hash only if the record is still the version just verified.
+4. Once updated successfully, subsequent logins use the new hash; if a concurrent update occurred, do not overwrite the newer value.
+5. For accounts that rarely log in, you can support old hashes during a controlled transition period or apply a policy-driven password reset flow.
 
-Không lưu mật khẩu plaintext hoặc gửi vào hàng đợi để “rehash sau”. Không thể tạo hash Argon2id đúng cho một mật khẩu **chỉ từ chuỗi hash cũ** nếu không có mật khẩu gốc. Cũng không được nhầm **rehash cùng mật khẩu** với **vô hiệu hóa mật khẩu đã lộ**: nếu một người khác biết bí mật đó thì họ vẫn có thể đăng nhập, trừ khi người dùng đổi hoặc hệ thống thu hồi credential.
+Do not store plaintext passwords or enqueue them to "rehash later." It is impossible to generate a valid Argon2id hash for a password **solely from the old hash string** without the original password. Nor should **rehashing the same password** be confused with **invalidating a leaked password**: if someone else knows that secret, they can still log in unless the user changes it or the system revokes the credential.
 
-### Vì sao không tự động hạ work factor?
+### Why Not Automatically Lower the Work Factor?
 
-`check_needs_rehash()` thường chỉ nhận ra hash cũ **khác cấu hình hiện tại**; bản thân hàm không thể quyết định cấu hình hiện tại mạnh hơn hay yếu hơn. Nếu thư viện thay mặc định hoặc triển khai lùi cấu hình, việc rehash có thể vô tình làm yếu bản ghi.
+`check_needs_rehash()` usually only detects that the old hash **differs from the current configuration**; the function itself cannot judge whether the current configuration is stronger or weaker. If a library changes its defaults or a deployment rolls back settings, rehashing could accidentally weaken records.
 
-Hãy quản lý tham số theo phiên bản chính sách bảo mật, kiểm tra trước khi triển khai và chỉ nâng cấp theo thay đổi **có chủ đích**.
+Manage parameters by security policy version, test before deployment, and upgrade only through **intentional** changes.
 
-## 10. Giới hạn tài nguyên và xử lý đầu vào không đáng tin cậy
+## 10. Resource Limits and Handling Untrusted Input
 
-Argon2id được thiết kế để tốn tài nguyên. Điều này giúp chống dò ngoại tuyến nhưng cũng tạo một bề mặt bị lạm dụng khi nhiều yêu cầu đăng nhập đồng thời.
+Argon2id is designed to consume resources. This helps resist offline guessing but also creates an abuse surface when many login requests arrive concurrently.
 
-| Nguy cơ | Hướng giảm thiểu |
+| Risk | Mitigation |
 | --- | --- |
-| Bot gửi nhiều mật khẩu sai | Rate limit trước KDF, giám sát theo nhiều tín hiệu, giới hạn số phép Argon2id đang chạy |
-| Nhiều request KDF dùng RAM cùng lúc | Bounded worker pool, semaphore, backpressure và ngân sách RAM trên mỗi instance |
-| Hash/metadata bất thường chứa cost rất lớn | Chỉ chấp nhận thuật toán, phiên bản và khoảng tham số được phép; không cấp phát tài nguyên vô hạn theo bản ghi thiếu tin cậy |
-| User không tồn tại trả quá nhanh, lộ trạng thái tài khoản | Phản hồi chung; cân nhắc dummy hash/timing cân bằng, kết hợp rate limit vì dummy hash cũng tiêu thụ tài nguyên |
-| Đăng nhập thành công cần rehash thêm lần nữa | Tính vào capacity planning; giám sát tỷ lệ rehash và độ trễ trong giai đoạn di chuyển |
-| Thư viện, runtime hoặc cấu hình thay đổi | Benchmark lại trên môi trường tương đương production và giám sát rollout |
+| Bots sending many wrong passwords | Rate limit before the KDF, monitor across multiple signals, cap active Argon2id operations |
+| Many KDF requests using RAM simultaneously | Bounded worker pool, semaphore, backpressure, and per-instance RAM budget |
+| Abnormal hash/metadata containing huge cost | Allow only approved algorithms, versions, and parameter ranges; never allocate unbounded resources from untrusted records |
+| Non-existent user responds too fast, leaking account status | Generic response; consider balanced dummy hash/timing paired with rate limits since dummy hashes also consume resources |
+| Successful login needs another rehash | Account for this in capacity planning; monitor rehash rate and latency during migration |
+| Library, runtime, or configuration changes | Re-benchmark on production-equivalent environments and monitor rollout |
 
-Nếu dùng dummy hash để giảm khác biệt thời gian giữa tài khoản tồn tại và không tồn tại, hãy nhớ nó cũng tiêu hao CPU/RAM. Không đặt dummy hash cấu hình quá lớn mà thiếu rate limit; cũng không thể loại bỏ mọi kênh lộ tài khoản chỉ nhờ một phép băm giả.
+If using a dummy hash to reduce timing differences between existing and non-existing accounts, remember it also consumes CPU/RAM. Do not configure an excessively heavy dummy hash without rate limiting; nor can a single dummy hash eliminate every account enumeration channel.
 
-Khi một node bị quá tải, cần cơ chế từ chối/thử lại có kiểm soát thay vì để hàng đợi đăng nhập phát triển vô hạn. Độ trễ p95/p99, RSS/RAM đỉnh, CPU và số request đang chờ là tín hiệu vận hành quan trọng.
+When a node becomes overloaded, use controlled rejection/retry mechanisms rather than letting the login queue grow unboundedly. p95/p99 latency, peak RSS/RAM, CPU, and pending request count are critical operational signals.
 
-## 11. Argon2id so với bcrypt, scrypt và PBKDF2
+## 11. Argon2id Compared to bcrypt, scrypt, and PBKDF2
 
-| Thuật toán | Khả năng điều chỉnh chi phí | Điểm mạnh | Giới hạn/lưu ý |
+| Algorithm | Cost tunability | Strengths | Limitations / notes |
 | --- | --- | --- | --- |
-| **Argon2id** | Thời gian, **bộ nhớ**, song song | Lựa chọn hiện đại cân bằng nhiều mối đe dọa và hỗ trợ tham số bộ nhớ | Cần quản lý RAM và giới hạn đồng thời |
-| **scrypt** | CPU/bộ nhớ qua `N, r, p` | Cũng có thiết kế tiêu thụ bộ nhớ | Tham số khác Argon2id; phải tính tài nguyên và kiểm thử tải |
-| **bcrypt** | `cost` tăng khối lượng tính toán | Được dùng lâu năm, có nhiều thư viện hỗ trợ | Nhiều triển khai giới hạn khoảng **72 byte** mật khẩu đầu vào; chủ yếu điều chỉnh thời gian |
-| **PBKDF2** | Số vòng lặp với PRF như HMAC-SHA-256 | Tương thích trong môi trường có ràng buộc tiêu chuẩn hoặc API | Ít tốn bộ nhớ, cần số vòng lặp được cập nhật theo khuyến nghị hiện hành |
+| **Argon2id** | Time, **memory**, parallelism | Modern choice balancing multiple threats and supporting memory parameters | Requires RAM management and concurrency limits |
+| **scrypt** | CPU/memory via `N, r, p` | Also designed to consume memory | Parameters differ from Argon2id; requires resource calculation and load testing |
+| **bcrypt** | `cost` increases computation volume | Long-standing use, wide library support | Many implementations limit password input to around **72 bytes**; mainly time-tuned |
+| **PBKDF2** | Iteration count with a PRF like HMAC-SHA-256 | Compatible in environments with standards or API constraints | Low memory usage; requires iteration counts updated to current recommendations |
 
-Không phải hệ thống dùng bcrypt/PBKDF2 đều “hỏng”. Độ an toàn phụ thuộc tham số, thư viện, chính sách mật khẩu và khả năng vận hành. Tuy nhiên, khi xây ứng dụng mới và có thư viện đáng tin cậy, **Argon2id thường là lựa chọn ưu tiên**.
+Not every system using bcrypt/PBKDF2 is "broken." Security depends on parameters, libraries, password policies, and operations. However, when building a new application with a trusted library available, **Argon2id is typically the preferred choice**.
 
-Nếu di chuyển từ bcrypt/PBKDF2/scrypt sang Argon2id, hãy lưu rõ loại thuật toán của bản ghi cũ để xác minh bằng đúng cơ chế, rồi **nâng cấp khi người dùng đăng nhập thành công**. Cần tránh tự dùng Argon2id trực tiếp lên chuỗi hash cũ như thể đó là mật khẩu gốc. Với bcrypt cũ, kiểm tra kỹ giới hạn **72 byte** và cách thư viện xử lý đầu vào Unicode hoặc quá dài; không âm thầm cắt mật khẩu khi chuyển đổi.
+When migrating from bcrypt/PBKDF2/scrypt to Argon2id, store the legacy record's algorithm type explicitly so it is verified with the right mechanism, then **upgrade upon successful user login**. Avoid feeding the old hash string directly into Argon2id as if it were the original password. For legacy bcrypt, carefully inspect the **72-byte** limit and how the library handles Unicode or overly long inputs; never silently truncate passwords during conversion.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-**“Argon2id chỉ là SHA-256 lặp nhiều lần.”** Sai. Đây là password KDF được thiết kế với cấu trúc sử dụng bộ nhớ và cơ chế truy cập phức tạp hơn, không thể thay bằng vòng lặp SHA-256 tự viết.
+**"Argon2id is just repeated SHA-256."** False. It is a password KDF designed with memory usage structures and more complex access mechanisms; it cannot be replaced with a hand-written SHA-256 loop.
 
-**“Salt phải được giữ bí mật.”** Sai. Salt có thể nằm trong PHC string; nhiệm vụ của nó là khiến mỗi hash có bài toán riêng, không phải làm khóa bí mật.
+**"Salt must be kept secret."** False. Salt can reside inside the PHC string; its job is to give each hash an independent problem, not to act as a secret key.
 
-**“Tăng `p` từ 1 lên 4 nghĩa là dùng RAM gấp bốn lần.”** Không đúng về định nghĩa. `m` mô tả tổng bộ nhớ cho một phép Argon2; `p` là số lane. Số phép thử chạy **đồng thời** mới làm tổng bộ nhớ toàn hệ thống cộng dồn.
+**"Increasing `p` from 1 to 4 means using four times the RAM."** Incorrect by definition. `m` specifies the total memory for one Argon2 execution; `p` is the lane count. It is **concurrent** executions that multiply total system memory usage.
 
-**“Argon2id với `m=65536` luôn mất đúng một khoảng thời gian.”** Sai. `m` là KiB, `t` là số lượt, còn độ trễ phụ thuộc phần cứng và tải thực tế.
+**"Argon2id with `m=65536` always takes a fixed amount of time."** False. `m` is KiB and `t` is the pass count, while latency depends on hardware and real-world load.
 
-**“Chỉ cần Argon2id thì mật khẩu `123456` an toàn.”** Sai. Attacker thường thử mật khẩu rất phổ biến trước. Cost làm mỗi phép thử đắt hơn nhưng không làm bí mật dễ đoán trở nên ngẫu nhiên.
+**"With Argon2id alone, the password `123456` is safe."** False. Attackers usually try very common passwords first. Cost makes each attempt more expensive, but it does not make a guessable secret random.
 
-**“Thay đổi cấu hình làm hash cũ tự được nâng cấp.”** Sai. Hash cũ chứa metadata chi phí cũ và thường được xác minh theo thông số đó, cần rehash có kiểm soát.
+**"Changing the configuration automatically upgrades old hashes."** False. Old hashes carry old cost metadata and are typically verified using those parameters; controlled rehashing is required.
 
-**“Rehash làm mật khẩu từng bị lộ không còn hợp lệ.”** Sai nếu vẫn dùng cùng mật khẩu. Phải đổi hoặc vô hiệu hóa mật khẩu và xử lý phiên bị ảnh hưởng.
+**"Rehashing makes a previously leaked password invalid."** False if the same password is still used. The password must be changed or invalidated and affected sessions handled.
 
-**“Argon2id cho phép bỏ giới hạn tốc độ đăng nhập.”** Sai. Password hashing chủ yếu tăng chi phí dò ngoại tuyến, còn rate limit/MFA bảo vệ đường đăng nhập trực tuyến.
+**"Argon2id allows removing login rate limits."** False. Password hashing mainly raises offline guessing costs, whereas rate limits/MFA protect the online login path.
 
-## 13. Checklist khi triển khai Argon2id
+## 13. Argon2id Deployment Checklist
 
-- [ ] Dùng thư viện Argon2id uy tín, được duy trì; không tự triển khai hàm mật mã.
-- [ ] Lưu PHC string hoặc định dạng tương đương chứa đủ thuật toán, phiên bản, salt và tham số.
-- [ ] Tạo salt ngẫu nhiên mới mỗi khi tạo/đổi/đặt lại password hash.
-- [ ] Chọn `m, t, p` sau khi benchmark cả độ trễ KDF và tải đăng nhập đồng thời.
-- [ ] Giới hạn RAM/CPU mỗi instance, số phép KDF song song, rate limit và timeout.
-- [ ] Xác minh bằng API thư viện với tham số trong hash đã lưu; không tự sinh salt khi verify.
-- [ ] Có quy trình nâng cấp hash theo phiên bản cấu hình, chỉ rehash sau khi xác minh thành công.
-- [ ] Không dùng cache mật khẩu plaintext; không ghi mật khẩu, hash hoặc dữ liệu trung gian vào log.
-- [ ] Từ chối hash không hợp lệ và cost ngoài phạm vi hỗ trợ; theo dõi lỗi vận hành tách khỏi phản hồi công khai.
-- [ ] Có blocklist mật khẩu bị lộ, hỗ trợ passphrase dài và xử lý Unicode nhất quán.
-- [ ] Bảo vệ đường đăng nhập bằng TLS, rate limit, MFA và quản lý phiên/thu hồi credential.
-- [ ] Có kế hoạch xử lý rò rỉ password hash, kể cả trường hợp mật khẩu yếu hoặc đã bị kẻ tấn công biết.
+- [ ] Use a reputable, maintained Argon2id library; do not implement cryptographic functions yourself.
+- [ ] Store a PHC string or equivalent format containing full algorithm, version, salt, and parameters.
+- [ ] Generate a new random salt every time a password hash is created, changed, or reset.
+- [ ] Choose `m, t, p` after benchmarking both KDF latency and concurrent login load.
+- [ ] Cap RAM/CPU per instance, concurrent KDFs, rate limits, and timeouts.
+- [ ] Verify using the library API with parameters from the stored hash; do not generate a salt during verify.
+- [ ] Establish a hash upgrade workflow by configuration version, rehashing only after successful verification.
+- [ ] Do not cache plaintext passwords; never write passwords, hashes, or intermediate data to logs.
+- [ ] Reject invalid hashes and out-of-range costs; track operational errors separately from public responses.
+- [ ] Enforce a breached-password blocklist, support long passphrases, and handle Unicode consistently.
+- [ ] Protect the login path with TLS, rate limits, MFA, and session management/credential revocation.
+- [ ] Maintain an incident response plan for leaked password hashes, including weak or already compromised passwords.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-1. **Argon2id có mục tiêu gì khi băm mật khẩu?** Làm phép thử mật khẩu tốn thời gian và bộ nhớ để giảm lợi thế dò đoán ngoại tuyến, đồng thời hỗ trợ xác minh mà không lưu mật khẩu gốc.
-2. **Argon2id khác Argon2i và Argon2d ra sao?** Nó kết hợp kiểu truy cập bộ nhớ không phụ thuộc dữ liệu ở giai đoạn đầu với kiểu phụ thuộc dữ liệu ở phần còn lại.
-3. **Ba tham số `m, t, p` lần lượt biểu thị gì?** Bộ nhớ, số lượt và độ song song; `t` không phải số giây, `m` thường là KiB.
-4. **Vì sao hai tài khoản dùng cùng mật khẩu vẫn có hash khác nhau?** Mỗi lần tạo hash có salt ngẫu nhiên riêng.
-5. **Thư viện cần dùng salt nào khi xác minh?** Salt và tham số của bản ghi hash đã lưu, không phải salt sinh mới.
-6. **24 lượt Argon2id đồng thời dùng 64 MiB/lượt yêu cầu khoảng bao nhiêu bộ nhớ cho phần KDF?** Khoảng 1,5 GiB, chưa tính overhead.
-7. **Tại sao phải dùng `check_needs_rehash()` sau verify thành công?** Để biết hash được tạo bằng cấu hình khác chính sách hiện hành, rồi nâng cấp có kiểm soát mà không lưu mật khẩu gốc.
-8. **Nếu mật khẩu đã lộ, chỉ tăng bộ nhớ Argon2id và rehash có đủ không?** Không. Bí mật cũ vẫn hợp lệ nếu không được thay hoặc vô hiệu hóa.
+1. **What is Argon2id's goal when hashing passwords?** Making password guesses consume time and memory to reduce offline guessing advantages, while supporting verification without storing the original password.
+2. **How does Argon2id differ from Argon2i and Argon2d?** It combines data-independent memory access in the initial phase with data-dependent access in the remainder.
+3. **What do the three parameters `m, t, p` represent respectively?** Memory, number of passes, and parallelism; `t` is not seconds, and `m` is usually in KiB.
+4. **Why do two accounts with the same password still have different hashes?** Each hash creation uses its own random salt.
+5. **Which salt should the library use when verifying?** The salt and parameters from the stored hash record, not a newly generated salt.
+6. **Approximately how much memory for the KDF portion do 24 concurrent Argon2id runs at 64 MiB each require?** About 1.5 GiB, excluding overhead.
+7. **Why call `check_needs_rehash()` after a successful verify?** To detect that the hash was created with a configuration different from the current policy, then perform a controlled upgrade without storing the original password.
+8. **If a password was leaked, is merely increasing Argon2id memory and rehashing enough?** No. The old secret remains valid unless changed or invalidated.
 
-**Ghi nhớ:** Argon2id là một **password KDF có thể điều chỉnh bộ nhớ, số lượt và độ song song**, giúp tăng chi phí dò mật khẩu ngoại tuyến. Để dùng an toàn, cần salt ngẫu nhiên, cấu hình được benchmark dưới tải, API xác minh chuẩn, kế hoạch nâng cấp hash và những lớp bảo vệ luồng đăng nhập ngoài thuật toán băm.
+**Key takeaway:** Argon2id is a **password KDF with tunable memory, passes, and parallelism** that increases the cost of offline password guessing. Using it safely requires random salts, load-benchmarked configurations, standard verification APIs, a hash upgrade plan, and login-flow defenses beyond the hashing algorithm itself.

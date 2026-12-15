@@ -1,188 +1,188 @@
-# Lawful basis: xác định cơ sở xử lý dữ liệu hợp pháp và chứng minh trách nhiệm
+# Lawful basis: identifying a lawful basis for data processing and demonstrating accountability
 
-**Lawful basis** là **cơ sở pháp lý cho phép một hoạt động xử lý dữ liệu cá nhân được thực hiện** trong phạm vi pháp luật áp dụng. Cơ sở đó phải gắn với **mục đích xử lý cụ thể**, loại dữ liệu cần thiết, chủ thể có trách nhiệm và điều kiện thực tế của hoạt động xử lý. Chọn một nhãn như “consent” hoặc “contract” trong biểu mẫu nội bộ không tự làm hoạt động trở nên hợp pháp.
+**Lawful basis** is the **legal ground that permits a personal data processing activity to be carried out** within the scope of applicable law. That basis must be tied to a **specific processing purpose**, the necessary data categories, the accountable actor, and the actual conditions of the processing activity. Selecting a label such as "consent" or "contract" in an internal form does not by itself make the activity lawful.
 
-Bài nằm trong chương **Cơ sở và trách nhiệm** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Khi thiết kế chính sách phân loại và tối thiểu hóa dữ liệu, lawful basis cần được đánh giá cùng **data inventory, data map, nhãn nhạy cảm, purpose limitation, masking, giới hạn chia sẻ, retention, xóa dữ liệu và kiểm soát bản sao tại log, backup, môi trường kiểm thử**.
+This lesson is in the **Legal Basis and Accountability** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. When designing data classification and minimization policies, lawful basis must be evaluated together with **data inventory, data map, sensitivity labels, purpose limitation, masking, sharing restrictions, retention, data deletion, and copy controls in logs, backups, and test environments**.
 
-Mục tiêu của bài là giúp người học trả lời được:
+The goal of this lesson is to help learners answer:
 
-1. Vì sao một mục đích xử lý cần được xem xét cơ sở pháp lý trước khi thu thập hoặc tái sử dụng dữ liệu?
-2. Những cơ sở xử lý phổ biến được quy định thế nào trong GDPR, và vì sao không được áp dụng nguyên danh sách đó cho mọi quốc gia?
-3. Làm sao chứng minh cơ sở đã chọn là phù hợp, thay vì chỉ ghi một nhãn trên tài liệu?
-4. Khi thay đổi mục đích, nhà cung cấp, loại dữ liệu hoặc vòng đời, cần xem xét lại quyết định ở đâu?
+1. Why must a processing purpose have its legal basis reviewed before collecting or reusing data?
+2. How are common lawful bases defined under the GDPR, and why must that exact list not be applied indiscriminately to every country?
+3. How do you demonstrate that the chosen basis is appropriate, rather than merely recording a label on a document?
+4. When a purpose, provider, data type, or lifecycle changes, where must the decision be re-evaluated?
 
-> **Phạm vi:** Các khái niệm và ví dụ GDPR dưới đây dùng để học phương pháp thiết kế. Phần Việt Nam nêu khung pháp luật có hiệu lực tại thời điểm biên soạn. Khi áp dụng thực tế, phải xác định đúng lãnh thổ, đối tượng, ngành nghề và phiên bản pháp luật liên quan; tài liệu học tập không thay thế việc thẩm định pháp lý cho một sản phẩm cụ thể.
+> **Scope:** The GDPR concepts and examples below are used to teach design methodology. The Vietnam section outlines the legal framework in effect at the time of writing. In real-world application, you must identify the exact jurisdiction, data subjects, industry sector, and relevant version of the law; learning materials do not replace legal review for a specific product.
 
-## 1. Phân biệt lawful basis, mục đích và trách nhiệm giải trình
+## 1. Distinguishing lawful basis, purpose, and accountability
 
-Ba câu hỏi cốt lõi khác nhau:
+Three distinct core questions:
 
-| Khái niệm | Câu hỏi | Ví dụ với đơn hàng |
+| Concept | Question | Order example |
 | --- | --- | --- |
-| **Purpose (mục đích)** | Dữ liệu được xử lý để đạt kết quả nào? | Dùng địa chỉ để giao hàng đã đặt. |
-| **Lawful basis (cơ sở xử lý)** | Vì sao pháp luật cho phép xử lý dữ liệu cho mục đích đó? | Trong một trường hợp chịu GDPR, xử lý cần thiết để thực hiện hợp đồng có thể phù hợp với giao hàng. |
-| **Accountability (trách nhiệm giải trình)** | Ai quyết định, có bằng chứng gì và chứng minh tuân thủ bằng cách nào? | Ma trận mục đích–trường–cơ sở, luồng gửi hãng giao, retention và hồ sơ review. |
+| **Purpose** | What outcome is the data processed to achieve? | Using the address to deliver a placed order. |
+| **Lawful basis** | Why does the law permit processing data for that purpose? | In a GDPR-governed scenario, processing necessary for performing a contract may fit delivery. |
+| **Accountability** | Who decides, what evidence exists, and how is compliance demonstrated? | Purpose–field–basis matrix, carrier dispatch flow, retention, and review records. |
 
-Một mục đích có ích cho doanh nghiệp chưa chắc đã có cơ sở xử lý hợp lệ. Ngược lại, có một cơ sở xử lý không có nghĩa được thu **mọi trường** hoặc dùng lại dữ liệu cho **mọi mục đích**.
+A purpose that is useful to a business does not necessarily have a valid lawful basis. Conversely, having a lawful basis does not mean **every field** may be collected or data may be reused for **every purpose**.
 
-**Ví dụ:** thu địa chỉ để giao hàng không tự động cho phép gửi địa chỉ cho đơn vị quảng cáo. Luồng quảng cáo là mục đích mới, có bên nhận mới và có thể cần cơ sở/điều kiện khác. Kể cả khi hoạt động được phép, vẫn phải đánh giá dữ liệu có thật sự cần thiết và được giữ bao lâu.
+**Example:** collecting an address for delivery does not automatically permit sending the address to an advertising partner. The advertising flow is a new purpose, involves a new recipient, and may require a different basis/condition. Even when an activity is permitted, you must still evaluate whether the data is genuinely necessary and how long it may be retained.
 
-### Cơ sở xử lý không thay thế các nguyên tắc còn lại
+### A lawful basis does not replace the remaining principles
 
-Một hoạt động xử lý còn phải đáp ứng các yêu cầu áp dụng khác về minh bạch, công bằng, mục đích, tối thiểu hóa, tính chính xác, thời hạn lưu giữ, bảo mật và trách nhiệm giải trình. Trong GDPR, những nguyên tắc này được nêu tại Điều 5; Điều 6 quy định tính hợp pháp của hoạt động xử lý.
+A processing activity must also satisfy other applicable requirements regarding transparency, fairness, purpose limitation, minimization, accuracy, storage limitation, security, and accountability. Under the GDPR, these principles are stated in Article 5; Article 6 governs the lawfulness of processing.
 
-Ví dụ, người dùng đồng ý nhận bản tin bằng email không làm cho việc đòi ngày sinh đầy đủ trở nên cần thiết nếu hệ thống không hề sử dụng ngày sinh cho bản tin.
+For example, a user consenting to receive an email newsletter does not make requiring a full date of birth necessary if the system never uses date of birth for the newsletter.
 
-## 2. Trước tiên phải xác định hệ quy định nào áp dụng
+## 2. First determine which legal regime applies
 
-Các khuôn khổ pháp luật có thể khác nhau về cách xác định cơ sở xử lý, yêu cầu về đồng ý, ngoại lệ, quyền của cá nhân và nghĩa vụ của tổ chức. Doanh nghiệp có thể chịu **nhiều khuôn khổ cùng lúc**, tùy người được xử lý dữ liệu, nơi hoạt động, đối tượng hướng đến và hành vi xử lý.
+Legal frameworks may differ in how they define lawful bases, consent requirements, exceptions, individual rights, and organizational obligations. A business may be subject to **multiple frameworks simultaneously**, depending on whose data is processed, where operations occur, who is targeted, and the processing behavior.
 
-| Bước đánh giá phạm vi | Câu hỏi cần làm rõ |
+| Scope assessment step | Questions to clarify |
 | --- | --- |
-| Đối tượng dữ liệu | Dữ liệu của ai, thuộc nhóm nào, có trẻ em hoặc dữ liệu nhạy cảm không? |
-| Nơi và bên tham gia | Controller/processor, đơn vị xử lý, nhà cung cấp và bên nhận ở đâu? |
-| Phạm vi luật | GDPR, pháp luật Việt Nam, luật ngành và quy định về thông tin liên lạc/marketing nào liên quan? |
-| Mục đích cụ thể | Mỗi thao tác dùng dữ liệu để làm gì, dữ liệu nào là cần thiết? |
-| Thời điểm | Luật và văn bản hướng dẫn nào đang có hiệu lực khi hoạt động bắt đầu và diễn ra? |
+| Data subjects | Whose data is it, which group do they belong to, and are children or sensitive data involved? |
+| Locations and actors | Where are the controller/processor, processing unit, providers, and recipients located? |
+| Applicable laws | Which aspects of GDPR, Vietnamese law, sector laws, and electronic communications/marketing rules apply? |
+| Specific purpose | What is each operation using the data for, and which data is necessary? |
+| Timing | Which laws and implementing regulations are in effect when the activity starts and runs? |
 
-**Không nên đồng nhất** thuật ngữ “sáu lawful bases của GDPR” với một danh sách chung cho Việt Nam. Phần tiếp theo trình bày hai khung để minh họa phương pháp tư duy và điểm cần phân biệt.
+**Do not equate** the phrase "the six GDPR lawful bases" with a universal list for Vietnam. The next sections present two frameworks to illustrate the analytical method and points of distinction.
 
-## 3. Sáu cơ sở xử lý theo GDPR — Điều 6(1)
+## 3. Six lawful bases under the GDPR — Article 6(1)
 
-GDPR liệt kê sáu cơ sở tại Điều 6(1). Phải chọn cơ sở **thật sự áp dụng** cho **mục đích và hoạt động xử lý đang xem xét**. Một hệ thống có thể dùng các cơ sở khác nhau cho các mục đích khác nhau.
+The GDPR lists six bases in Article 6(1). You must choose the basis that **genuinely applies** to the **purpose and processing activity under review**. A single system may use different bases for different purposes.
 
-| Cơ sở GDPR | Khi nào có thể phù hợp | Ví dụ minh họa | Điều cần kiểm chứng |
+| GDPR basis | When it may be appropriate | Illustrative example | What must be verified |
 | --- | --- | --- | --- |
-| **(a) Consent — Đồng ý** | Cá nhân tự nguyện đồng ý cho một hoặc nhiều mục đích xác định, đáp ứng điều kiện hiệu lực. | Tự chọn đăng ký email quảng bá. | Đồng ý cụ thể, có thông tin, có thể chứng minh và rút lại; không dùng im lặng làm đồng ý. |
-| **(b) Contract — Hợp đồng** | Xử lý **cần thiết khách quan** để thực hiện hợp đồng với cá nhân hoặc bước trước hợp đồng theo yêu cầu của họ. | Địa chỉ đủ chi tiết để giao đơn đã đặt. | Hoạt động thật sự cần cho dịch vụ cốt lõi, không chỉ được đưa vào điều khoản sử dụng cho tiện. |
-| **(c) Legal obligation — Nghĩa vụ pháp lý** | Cần xử lý để tuân thủ nghĩa vụ pháp luật áp dụng với controller. | Giữ một số thông tin giao dịch theo nghĩa vụ lưu trữ thực tế. | Xác định văn bản, nghĩa vụ, tập trường và thời hạn liên quan. |
-| **(d) Vital interests — Lợi ích sống còn** | Cần bảo vệ tính mạng hoặc lợi ích sống còn của một người trong hoàn cảnh phù hợp. | Cung cấp dữ liệu cần thiết để xử lý tình huống nguy cấp đe dọa tính mạng. | Không dùng cho tình huống vận hành thông thường chỉ vì muốn xử lý nhanh. |
-| **(e) Public task / official authority — Nhiệm vụ công / thẩm quyền công** | Cần để thực hiện nhiệm vụ vì lợi ích công hoặc quyền lực công có căn cứ luật định. | Cơ quan có thẩm quyền xử lý dữ liệu để thực hiện nhiệm vụ theo luật. | Nhiệm vụ và thẩm quyền phải có cơ sở trong luật thích hợp. |
-| **(f) Legitimate interests — Lợi ích hợp pháp** | Cần cho lợi ích chính đáng của controller/bên thứ ba và không bị quyền, lợi ích, tự do cơ bản của cá nhân lấn át. | Một số biện pháp phát hiện gian lận, tùy đánh giá cân bằng cụ thể. | Xác định lợi ích, chứng minh tính cần thiết, đánh giá tác động và quyền của cá nhân. |
+| **(a) Consent** | The individual freely agrees to one or more specific purposes, meeting validity conditions. | Voluntarily opting in to promotional emails. | Consent is specific, informed, demonstrable, and withdrawable; silence is not consent. |
+| **(b) Contract** | Processing is **objectively necessary** to perform a contract with the individual or pre-contractual steps at their request. | An address sufficiently detailed to deliver a placed order. | The activity is genuinely needed for the core service, not merely inserted into terms of service for convenience. |
+| **(c) Legal obligation** | Processing is needed to comply with a legal obligation applicable to the controller. | Retaining certain transaction details under an actual retention obligation. | Identify the relevant statute, obligation, field set, and retention period. |
+| **(d) Vital interests** | Necessary to protect a person's life or vital interests in appropriate circumstances. | Providing necessary data to handle a life-threatening emergency. | Not used for routine operations merely to process faster. |
+| **(e) Public task / official authority** | Necessary to perform a task in the public interest or exercise official authority grounded in law. | A competent authority processing data to perform a statutory task. | The task and authority must have a basis in appropriate law. |
+| **(f) Legitimate interests** | Necessary for legitimate interests of the controller/third party and not overridden by the individual's rights, interests, and fundamental freedoms. | Certain fraud detection measures, subject to a specific balancing test. | Identify the interest, prove necessity, and assess impact and individual rights. |
 
-**Các giới hạn quan trọng:**
+**Important limitations:**
 
-- Theo Điều 6(1), cơ sở (f) **không áp dụng cho hoạt động của cơ quan công quyền trong khi thực hiện nhiệm vụ của họ**.
-- Các cơ sở (c) và (e) gắn với yêu cầu về căn cứ trong luật EU hoặc luật quốc gia thành viên theo Điều 6(3).
-- **Lợi ích hợp pháp** không đồng nghĩa “doanh nghiệp thấy có lợi”; cần đánh giá mục đích, tính cần thiết, cân bằng tác động và kỳ vọng hợp lý của cá nhân.
-- **Hợp đồng** không tự hợp pháp hóa quảng cáo cá nhân hóa, thu thập vị trí chính xác hoặc bất kỳ điều khoản nào được thêm vào hợp đồng.
-- Nếu một xử lý dựa trên **đồng ý**, cần thiết kế việc chứng minh đồng ý và xử lý khi rút lại; không dùng “cơ sở dự phòng” tùy tiện để tiếp tục đúng hoạt động sau khi cá nhân rút đồng ý.
+- Under Article 6(1), basis (f) **does not apply to processing carried out by public authorities in the performance of their tasks**.
+- Bases (c) and (e) are tied to requirements for a legal basis in EU or Member State law under Article 6(3).
+- **Legitimate interests** does not mean "the business finds it beneficial"; it requires assessing purpose, necessity, balancing of impact, and the individual's reasonable expectations.
+- **Contract** does not automatically legitimize personalized advertising, precise location collection, or any arbitrary clause added to a contract.
+- If processing relies on **consent**, you must design proof of consent and handling of withdrawal; do not arbitrarily use a "fallback basis" to continue the exact same activity after an individual withdraws consent.
 
-### Dữ liệu thuộc nhóm đặc biệt cần thêm điều kiện
+### Special categories of data require additional conditions
 
-Với **nhóm dữ liệu cá nhân đặc biệt (special categories)** thuộc Điều 9 GDPR, một cơ sở Điều 6 **chưa đủ**: còn phải xác định **điều kiện ngoại lệ thích hợp theo Điều 9(2)** cho hoạt động đó. Trong một số trường hợp liên quan dữ liệu về bản án và tội phạm, Điều 10 đặt ra điều kiện riêng. Không giả định “đã có consent thông thường” hoặc “đã mã hóa” là đủ cho mọi loại dữ liệu nhạy cảm.
+For **special categories of personal data** under GDPR Article 9, an Article 6 basis is **not sufficient**: you must also identify an **appropriate exception condition under Article 9(2)** for that activity. In certain cases involving data relating to criminal convictions and offences, Article 10 sets separate conditions. Do not assume "ordinary consent exists" or "it is encrypted" is sufficient for every type of sensitive data.
 
-Ví dụ, ứng dụng chỉ cần chứng minh người dùng **đủ điều kiện** thì nên xem xét cách xác minh và lưu **kết quả tối thiểu** thay vì mặc nhiên thu và lưu mọi dữ liệu gốc; điều kiện luật chuyên ngành và khả năng chứng minh vẫn phải được đánh giá.
+For example, if an application only needs to prove a user is **eligible**, consider verifying and storing a **minimal outcome** rather than collecting and storing all raw source data by default; sector-specific legal conditions and demonstrability must still be evaluated.
 
-Nguồn chính thức: [GDPR (EU) 2016/679 — EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), đặc biệt Điều 5, 6, 7, 9, 10, 13–14, 25 và 30.
+Official source: [GDPR (EU) 2016/679 — EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), especially Articles 5, 6, 7, 9, 10, 13–14, 25, and 30.
 
-## 4. Khung pháp luật về sự đồng ý và trường hợp không cần đồng ý tại Việt Nam
+## 4. Legal framework on consent and processing without consent in Vietnam
 
-Tại Việt Nam, **Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15**, ban hành ngày **26/06/2025**, có hiệu lực từ **01/01/2026**. Văn bản hướng dẫn quan trọng gồm **Nghị định 356/2025/NĐ-CP**, có hiệu lực từ **01/01/2026**. Khi xác định căn cứ xử lý, phải đọc các quy định này cùng luật chuyên ngành và các văn bản áp dụng với hoạt động cụ thể.
+In Vietnam, the **Personal Data Protection Law No. 91/2025/QH15**, enacted on **June 26, 2025**, takes effect from **January 1, 2026**. Key implementing guidance includes **Decree No. 356/2025/ND-CP**, effective from **January 1, 2026**. When determining grounds for processing, these provisions must be read alongside sector-specific laws and regulations applicable to the concrete activity.
 
-### 4.1. Sự đồng ý theo Điều 9
+### 4.1. Consent under Article 9
 
-Điều 9 Luật Bảo vệ dữ liệu cá nhân quy định về **sự đồng ý của chủ thể dữ liệu cá nhân**. Những điểm quan trọng cho thiết kế hệ thống gồm:
+Article 9 of the Personal Data Protection Law governs **consent of the personal data subject**. Key points for system design include:
 
-- Đồng ý phải dựa trên **sự tự nguyện** và cá nhân **biết rõ** loại dữ liệu, mục đích, bên kiểm soát hoặc bên kiểm soát và xử lý cùng quyền, nghĩa vụ liên quan.
-- Hình thức thể hiện phải **rõ ràng, cụ thể**, có khả năng thể hiện hoặc kiểm chứng theo quy định.
-- **Từng mục đích** phải được xử lý rõ; không buộc cá nhân đồng ý với mục đích khác ngoài nội dung thỏa thuận như một điều kiện kèm theo.
-- **Im lặng hoặc không phản hồi không được coi là đồng ý**.
-- Khi có thay đổi lựa chọn hoặc yêu cầu của cá nhân, cần xử lý theo quyền, nghĩa vụ và ngoại lệ được luật quy định, không coi một nút checkbox cũ là quyền sử dụng vô thời hạn cho mọi mục đích.
+- Consent must be based on **voluntariness**, and the individual must **clearly know** the types of data, purposes, the controller or controller-and-processor, and related rights and obligations.
+- The form of expression must be **clear and specific**, capable of being expressed or verified as prescribed.
+- **Each purpose** must be handled clearly; do not force an individual to consent to purposes outside the agreed scope as an attached condition.
+- **Silence or non-response is not considered consent**.
+- When an individual changes a choice or submits a request, handle it according to the rights, obligations, and exceptions prescribed by law—do not treat an old checkbox as an indefinite right to use data for any purpose.
 
-### 4.2. Các trường hợp xử lý không cần sự đồng ý theo Điều 19
+### 4.2. Cases of processing without consent under Article 19
 
-Điều 19 quy định các **trường hợp không cần sự đồng ý**, trong đó có các tình huống bảo vệ tính mạng, sức khỏe hoặc quyền, lợi ích hợp pháp trong hoàn cảnh theo luật; xử lý liên quan tình huống khẩn cấp/an ninh, phòng chống vi phạm; hoạt động cơ quan nhà nước theo pháp luật; **thực hiện thỏa thuận** giữa chủ thể dữ liệu và chủ thể liên quan theo luật; cùng các trường hợp khác được pháp luật quy định.
+Article 19 specifies **cases where consent is not required**, including situations to protect life, health, or legitimate rights and interests in circumstances prescribed by law; processing related to emergencies/security and violation prevention; activities of state agencies in accordance with law; **performing an agreement** between the data subject and relevant entities in accordance with law; and other cases prescribed by law.
 
-**Không thể suy ra** rằng bất kỳ hợp đồng, lợi ích thương mại hoặc mục đích an ninh nào đều tự động được miễn đồng ý. Mỗi trường hợp cần xác định **đúng điều kiện điều luật**, chứng minh tính cần thiết, nghĩa vụ giám sát/bảo vệ và yêu cầu khác tương ứng.
+**It cannot be inferred** that any contract, commercial interest, or security purpose is automatically exempt from consent. Each case requires identifying the **exact statutory conditions**, proving necessity, oversight/safeguard obligations, and other corresponding requirements.
 
-### 4.3. Không sao chép máy móc quy tắc giữa các khuôn khổ
+### 4.3. Do not mechanically copy rules across frameworks
 
-| Tình huống | Cách tư duy phù hợp |
+| Situation | Appropriate way of thinking |
 | --- | --- |
-| Hệ thống chịu GDPR | Đối chiếu một trong các cơ sở Điều 6 và điều kiện bổ sung nếu cần; bảo đảm các nguyên tắc GDPR. |
-| Hệ thống chịu pháp luật Việt Nam | Đối chiếu quy định về đồng ý, các trường hợp không cần đồng ý và nghĩa vụ liên quan theo luật Việt Nam, không chỉ gắn nhãn “legitimate interest”. |
-| Hoạt động có yếu tố quốc tế | Xác định đồng thời các yêu cầu thực sự áp dụng; luồng xuyên biên giới có thể có nghĩa vụ độc lập khác với cơ sở xử lý. |
-| Hoạt động thuộc lĩnh vực đặc thù | Kiểm tra quy định chuyên ngành, yêu cầu thông báo, bảo mật, lưu trữ và quyền của cá nhân liên quan. |
+| System governed by GDPR | Map to one of the Article 6 bases and additional conditions if needed; ensure GDPR principles are met. |
+| System governed by Vietnamese law | Map to rules on consent, non-consent cases, and related obligations under Vietnamese law—do not merely attach a "legitimate interest" label. |
+| Cross-border activity | Identify all genuinely applicable requirements simultaneously; cross-border flows may carry independent obligations distinct from the processing basis. |
+| Sector-specific activity | Check sector regulations, notice requirements, security, retention, and relevant individual rights. |
 
-Nguồn tra cứu chính thức: [Luật số 91/2025/QH15 — Cổng thông tin văn bản Chính phủ](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) và [Nghị định 356/2025/NĐ-CP — Công báo Chính phủ](https://congbao.chinhphu.vn/van-ban/nghi-dinh-so-356-2025-nd-cp-468371.htm). Với một bài toán thực tế, nên đối chiếu điều khoản tiếng Việt và tình trạng hiệu lực tại thời điểm triển khai.
+Official references: [Law No. 91/2025/QH15 — Government Legal Documents Portal](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) and [Decree No. 356/2025/ND-CP — Government Official Gazette](https://congbao.chinhphu.vn/van-ban/nghi-dinh-so-356-2025-nd-cp-468371.htm). For a real-world case, verify the Vietnamese statutory provisions and effective status at the time of deployment.
 
-## 5. Chọn cơ sở theo **mục đích**, không theo tên bảng hoặc ứng dụng
+## 5. Choose a basis by **purpose**, not by table or application name
 
-Một bảng `customers` có thể phục vụ giao hàng, phát hành chứng từ, chăm sóc khách hàng, chống gian lận và quảng cáo. Những mục đích này có thể có **cơ sở/điều kiện pháp lý khác nhau**, tập trường và thời hạn lưu khác nhau.
+A single `customers` table may serve order delivery, invoicing/document issuance, customer support, fraud prevention, and advertising. These purposes may have **different legal bases/conditions**, different field sets, and different retention periods.
 
-| Mục đích xử lý | Dữ liệu ứng viên | Ví dụ tư duy theo GDPR | Cần làm rõ thêm |
+| Processing purpose | Candidate data | Example GDPR reasoning | Further clarification needed |
 | --- | --- | --- | --- |
-| Giao đơn hàng đã đặt | Mã đơn, người nhận, địa chỉ cần thiết | Hợp đồng, nếu thật sự cần để thực hiện giao hàng. | Có cần số điện thoại? Đối tác nhận những trường nào? |
-| Gửi bản tin tiếp thị tự chọn | Email, trạng thái và bằng chứng đăng ký | Đồng ý có thể là cơ sở phù hợp; còn phải kiểm tra quy tắc marketing điện tử áp dụng. | Cách đăng ký, rút đồng ý và thời hạn lưu bằng chứng tối thiểu. |
-| Tuân thủ nghĩa vụ chứng từ | Trường dữ liệu mà quy định đòi hỏi | Nghĩa vụ pháp lý khi có căn cứ luật cụ thể. | Văn bản, loại chứng từ, thời hạn và quyền truy cập. |
-| Phát hiện hành vi sử dụng API bất thường | Tín hiệu kỹ thuật được lựa chọn | Có thể xem xét legitimate interests nếu đủ điều kiện và qua đánh giá cân bằng. | Dữ liệu nào thực sự cần, cửa sổ theo dõi, rủi ro đối với cá nhân. |
-| Phân tích số giao dịch theo ngày | Ngày, số lượng tổng hợp | Trước hết xem có thể xử lý dưới dạng thống kê không nhận diện không; nếu vẫn là dữ liệu cá nhân phải chọn cơ sở tương ứng. | Nhóm nhỏ có thể tái nhận diện; ai được xem báo cáo? |
-| Hỗ trợ khách về đơn đang thực hiện | Mã đơn và thông tin cần xác minh | Phụ thuộc yêu cầu thực tế và quan hệ với cá nhân; không mặc nhiên cho phép xem toàn bộ hồ sơ. | Quy trình xác thực người hỏi, quyền nhân viên, retention log hỗ trợ. |
+| Deliver a placed order | Order ID, recipient, necessary address | Contract, if genuinely needed to perform delivery. | Is a phone number needed? Which fields does the partner receive? |
+| Send an optional marketing newsletter | Email, subscription status, and proof | Consent may be appropriate; applicable e-marketing rules must also be checked. | Opt-in flow, consent withdrawal, and minimum evidence retention period. |
+| Comply with statutory record obligations | Data fields required by regulation | Legal obligation where a specific statutory ground exists. | Statute, record type, period, and access rights. |
+| Detect anomalous API usage | Selected technical signals | Legitimate interests may be considered if conditions are met and a balancing test passes. | Which data is actually needed, monitoring window, and risk to individuals. |
+| Analyze daily transaction counts | Date, aggregated counts | First check whether processing as non-identifying statistics is feasible; if still personal data, determine a basis. | Could small groups enable re-identification; who can view reports? |
+| Support a customer on an active order | Order ID and verification info | Depends on actual request and relationship with the individual; does not implicitly allow viewing the entire profile. | Caller authentication flow, staff permissions, support log retention. |
 
-Đây là **ví dụ đánh giá**, không phải kết luận pháp lý áp dụng giống nhau cho mọi ứng dụng. Một cơ sở được viện dẫn phải gắn với **sự kiện thực tế**, phạm vi luật, bên chịu trách nhiệm và bằng chứng tương ứng.
+These are **assessment examples**, not legal conclusions applicable uniformly to every application. An invoked basis must be tied to **actual facts**, legal scope, accountable parties, and corresponding evidence.
 
-## 6. Quy trình xác định và lưu bằng chứng lawful basis
+## 6. Process for determining and documenting lawful basis evidence
 
-### Bước 1 — Liệt kê các hoạt động xử lý
+### Step 1 — List processing activities
 
-Đừng bắt đầu từ cột `legal_basis: consent` trong một file chung. Lập danh sách các **hoạt động có mục đích riêng**: đăng ký tài khoản, hoàn tất đơn hàng, gửi marketing, bảo vệ tài khoản, báo cáo, hỗ trợ khách, kiểm thử, chia sẻ đối tác.
+Do not start with a `legal_basis: consent` column in a shared file. List **activities with distinct purposes**: account registration, order fulfillment, sending marketing, account protection, reporting, customer support, testing, partner sharing.
 
-Mỗi hoạt động cần mô tả: **ai**, **dữ liệu nào**, **làm gì**, **vì sao**, **ở đâu**, **đến khi nào**.
+Each activity must describe: **who**, **which data**, **does what**, **why**, **where**, and **until when**.
 
-### Bước 2 — Xác định luật áp dụng cho hoạt động
+### Step 2 — Identify applicable laws for the activity
 
-Xem xét đối tượng, tổ chức chịu trách nhiệm, nước/vùng hoạt động, bên nhận, dữ liệu đặc biệt và quy định chuyên ngành. Nếu không rõ, phải ghi thành vấn đề cần thẩm định, **không tự chọn cơ sở thuận tiện nhất**.
+Review the data subjects, accountable organization, operating countries/regions, recipients, special data, and sector rules. If unclear, record it as an item requiring legal review—**do not pick the most convenient basis yourself**.
 
-### Bước 3 — Kiểm tra tính cần thiết và phương án ít dữ liệu hơn
+### Step 3 — Test necessity and lower-data alternatives
 
-Với từng trường, trả lời “Nếu bỏ trường này, mục đích cụ thể nào không đạt được?”. Có thể chuyển từ ngày sinh sang cờ đủ tuổi, từ địa chỉ chính xác sang khu vực, từ định danh khách sang thống kê tổng hợp hoặc không tạo bản sao ở warehouse hay không?
+For each field, answer: "If this field is removed, which specific purpose fails?". Can date of birth be replaced by an age-threshold flag, exact address by region, customer identifier by aggregated metrics, or can creating a warehouse copy be avoided?
 
-**Lawful basis và data minimization phải cùng được đánh giá**: có một căn cứ xử lý không cho phép thu thập dư thừa.
+**Lawful basis and data minimization must be evaluated together**: having a ground for processing does not permit excessive collection.
 
-### Bước 4 — Chọn cơ sở/điều kiện đúng với sự thật
+### Step 4 — Select the basis/condition that matches reality
 
-- Nếu dựa trên **đồng ý**, thiết kế luồng lựa chọn, thông tin cung cấp, bằng chứng và xử lý việc rút lại.
-- Nếu dựa trên **hợp đồng/thỏa thuận**, chứng minh dữ liệu là cần thiết cho nghĩa vụ hoặc yêu cầu cụ thể, không chỉ được liệt kê trong điều khoản dịch vụ.
-- Nếu dựa trên **nghĩa vụ luật định**, chỉ ra văn bản và nội dung nghĩa vụ áp dụng.
-- Nếu viện dẫn **lợi ích hợp pháp theo GDPR**, ghi rõ đánh giá lợi ích, tính cần thiết, cân bằng quyền và biện pháp giảm tác động.
-- Nếu viện dẫn **khẩn cấp, lợi ích sống còn hoặc thẩm quyền công**, ghi tình huống, thẩm quyền, điều kiện, thời điểm và giới hạn sử dụng.
+- If relying on **consent**, design the choice flow, provided notice, evidence, and withdrawal handling.
+- If relying on **contract/agreement**, demonstrate that the data is necessary for a specific obligation or request, not merely listed in terms of service.
+- If relying on a **legal obligation**, point to the applicable enactment and obligation content.
+- If invoking **GDPR legitimate interests**, document the interest assessment, necessity, rights balancing, and impact-mitigation measures.
+- If invoking **emergency, vital interests, or public authority**, record the situation, authority, conditions, timing, and usage limits.
 
-### Bước 5 — Ghi quyết định và sự không chắc chắn
+### Step 5 — Record the decision and uncertainty
 
-Hồ sơ phải thể hiện **người quyết định, ngày quyết định, căn cứ và bằng chứng**. Khi chưa xác minh được điều kiện hoặc có ý kiến khác nhau, ghi trạng thái **cần review**, tránh đánh dấu “approved” chỉ vì đã có dữ liệu trong hệ thống.
+Records must show **who decided, decision date, legal ground, and evidence**. When conditions remain unverified or opinions differ, set status to **needs review** instead of marking "approved" just because data already exists in the system.
 
-### Bước 6 — Biến quyết định thành hành vi kỹ thuật
+### Step 6 — Turn decisions into technical behavior
 
-Các điều kiện pháp lý cần có cơ chế thực thi: mục đích và lựa chọn của cá nhân được tách riêng, API giới hạn trường, người nhận có quyền phù hợp, log được lọc, retention được định nghĩa, yêu cầu xóa được chuyển tới các bản sao liên quan.
+Legal conditions require enforcement mechanisms: purposes and individual choices are separated, APIs restrict fields, recipients have appropriate permissions, logs are filtered, retention is defined, and deletion requests propagate to relevant copies.
 
-### Bước 7 — Kiểm tra trước phát hành và sau khi đổi hệ thống
+### Step 7 — Verify before release and after system changes
 
-Đối chiếu form/consent, API, queue, DB, BI, nhà cung cấp và log thực tế với hồ sơ quyết định. Khi có mục đích mới, dữ liệu mới, thay đổi bên nhận hoặc sửa retention, mở lại đánh giá.
+Reconcile forms/consent, APIs, queues, DBs, BI, vendors, and actual logs against the decision record. When a new purpose, new data, recipient change, or retention modification occurs, reopen the assessment.
 
 ```mermaid
 flowchart TD
-    A["Hoạt động xử lý và mục đích cụ thể"] --> B["Xác định hệ pháp luật và đối tượng áp dụng"]
-    B --> C["Tập trường, dữ liệu nhạy cảm, người nhận, thời hạn"]
-    C --> D{"Có thể không xử lý hoặc dùng ít dữ liệu hơn?"}
-    D -- "Có" --> E["Loại bỏ, rút gọn hoặc tổng hợp"]
-    D -- "Không" --> F["Giữ dữ liệu cần thiết"]
-    E --> G["Đối chiếu cơ sở/điều kiện pháp lý áp dụng"]
+    A["Processing activity and specific purpose"] --> B["Identify applicable legal regime and scope"]
+    B --> C["Field set, sensitive data, recipients, retention"]
+    C --> D{"Can processing be avoided or use less data?"}
+    D -- "Yes" --> E["Eliminate, minimize, or aggregate"]
+    D -- "No" --> F["Keep only necessary data"]
+    E --> G["Map against applicable legal basis / conditions"]
     F --> G
-    G --> H{"Có đủ căn cứ và bằng chứng?"}
-    H -- "Chưa" --> I["Bổ sung đánh giá hoặc thay đổi thiết kế"]
+    G --> H{"Sufficient grounds and evidence?"}
+    H -- "Not yet" --> I["Supplement assessment or redesign"]
     I --> C
-    H -- "Có" --> J["Ghi quyết định, owner, kiểm soát và retention"]
-    J --> K["Kiểm thử, triển khai và theo dõi thay đổi"]
+    H -- "Yes" --> J["Record decision, owner, controls, and retention"]
+    J --> K["Test, deploy, and monitor changes"]
 ```
 
-## 7. Thiết kế consent đúng mục đích và có thể kiểm chứng
+## 7. Designing purpose-specific, verifiable consent
 
-Khi một hoạt động thực sự dựa trên đồng ý, giao diện và backend phải giúp tổ chức **chứng minh người dùng đã đồng ý cho nội dung gì và ở thời điểm nào**.
+When an activity genuinely relies on consent, the UI and backend must enable the organization to **prove what the user consented to and when**.
 
-**Ví dụ:** màn hình thanh toán có tùy chọn đăng ký bản tin tiếp thị. Không nên coi việc mua hàng là đồng ý với email marketing. Nên cho người dùng lựa chọn riêng, diễn đạt rõ nội dung nhận và có cách thay đổi lựa chọn theo yêu cầu áp dụng.
+**Example:** a checkout screen includes an option to subscribe to a marketing newsletter. Making a purchase should not be treated as consent to marketing emails. Give users a separate choice, clearly state what they will receive, and provide a way to change their choice as required.
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ```json
 {
@@ -195,143 +195,143 @@ Một bản ghi minh họa:
 }
 ```
 
-Mô hình này chỉ là **một cách lưu bằng chứng**, không có nghĩa mọi tổ chức phải lưu chính xác các trường đó hoặc dùng định danh cá nhân trực tiếp. Tập bằng chứng, quyền truy cập và thời gian giữ phải được xác định theo nghĩa vụ thực tế. Không ghi toàn bộ session, IP, fingerprint hay nội dung biểu mẫu ngoài nhu cầu chỉ để “bảo đảm có bằng chứng”.
+This model is only **one way to store evidence**; it does not mean every organization must store those exact fields or use direct personal identifiers. The evidence set, access permissions, and retention period must be determined by actual obligations. Do not record full sessions, IPs, fingerprints, or form payloads beyond necessity just to "ensure we have evidence".
 
-### Khi người dùng thay đổi hoặc rút lại đồng ý
+### When a user changes or withdraws consent
 
-Một luồng kỹ thuật cần xử lý đồng nhất:
+A technical flow needs consistent handling:
 
-1. Xác minh đúng người thực hiện hành động theo mức độ phù hợp.
-2. Cập nhật lựa chọn **theo mục đích** với dấu thời gian và trạng thái.
-3. Ngăn các job/event gửi mới cho mục đích đã rút, xử lý hàng đợi còn chờ.
-4. Thông báo hoặc đồng bộ trạng thái cho bên xử lý liên quan nếu cần.
-5. Đánh giá việc xóa, rút gọn hoặc giữ bằng chứng tối thiểu có căn cứ; không mặc nhiên xóa mọi dữ liệu cần cho nghĩa vụ khác.
-6. Kiểm tra hoạt động thực tế và khả năng job cũ, cache hay backup làm trạng thái lỗi thời xuất hiện lại.
+1. Authenticate the person performing the action at an appropriate assurance level.
+2. Update the choice **per purpose** with timestamp and status.
+3. Prevent new dispatch jobs/events for the withdrawn purpose and handle pending queues.
+4. Notify or synchronize status to relevant processors if needed.
+5. Evaluate deletion, minimization, or retaining minimal grounded evidence; do not blindly delete data needed for another valid obligation.
+6. Verify actual behavior and whether stale jobs, caches, or backups could reintroduce outdated state.
 
-Với GDPR, Điều 7(3) quy định việc rút lại đồng ý không ảnh hưởng tính hợp pháp của xử lý dựa trên đồng ý **trước thời điểm rút**; việc rút phải có thể thực hiện dễ dàng như việc đưa ra đồng ý. Quy tắc chi tiết của những hệ pháp luật khác cần đối chiếu riêng.
+Under the GDPR, Article 7(3) provides that withdrawal of consent does not affect the lawfulness of processing based on consent **before its withdrawal**, and withdrawing must be as easy as giving consent. Detailed rules under other legal systems must be checked separately.
 
-## 8. Khi cơ sở không phải consent: chứng minh “cần thiết”
+## 8. When the basis is not consent: proving "necessity"
 
-Một lỗi phổ biến là sử dụng từ “necessary” như lời giải thích duy nhất. Cần có **lập luận và bằng chứng cụ thể**.
+A common mistake is using the word "necessary" as the sole explanation. Concrete **reasoning and evidence** are required.
 
 ### Contract / agreement
 
-Nếu chức năng giao hàng cần địa chỉ để chuyển hàng đến khách, hãy ghi:
+If delivery requires an address to ship goods to a customer, record:
 
-- Giao dịch hoặc dịch vụ cụ thể mà cá nhân yêu cầu.
-- Vì sao thiếu địa chỉ thì không thực hiện được giao tận nơi.
-- Độ chi tiết tối thiểu: địa chỉ chỉ thu ở bước giao hàng; chọn nhận tại điểm tập kết có thể cần tập trường khác.
-- Những bên nhận thật sự cần trường này; ví dụ bộ phận thống kê không cần toàn bộ địa chỉ.
-- Thời điểm hết nhu cầu và căn cứ giữ lại một phần dữ liệu nếu có.
+- The specific transaction or service requested by the individual.
+- Why home delivery cannot be performed without the address.
+- Minimum granularity: the address is collected only at the delivery step; choosing pickup at a collection point may require a different field set.
+- Which recipients truly need this field; for example, the analytics team does not need the full street address.
+- When the need ends and the ground for retaining a subset of data, if any.
 
-Nếu một sản phẩm muốn thu `birth_date` chỉ để giao đơn đồ gia dụng không có yêu cầu độ tuổi, việc ghi “để thực hiện hợp đồng” không chứng minh được tính cần thiết.
+If a product wants to collect `birth_date` just to deliver ordinary household items with no age requirement, writing "to perform the contract" does not prove necessity.
 
 ### Legal obligation
 
-Để viện dẫn nghĩa vụ pháp lý, hồ sơ cần liên kết đến **nghĩa vụ thực sự áp dụng**, chỉ rõ tài liệu/trường phải giữ, thời hạn và phạm vi được sử dụng. Một chính sách nội bộ của công ty **không tự biến thành nghĩa vụ pháp lý**.
+To invoke a legal obligation, the record must link to the **genuinely applicable obligation**, specifying required documents/fields, retention period, and permitted scope of use. An internal company policy **does not turn itself into a legal obligation**.
 
-### Legitimate interests theo GDPR
+### Legitimate interests under the GDPR
 
-Một **Legitimate Interests Assessment (LIA)** thường xem xét ba nhóm vấn đề:
+A **Legitimate Interests Assessment (LIA)** typically examines three areas:
 
-| Nhóm | Câu hỏi |
+| Area | Question |
 | --- | --- |
-| **Purpose test** | Lợi ích theo đuổi có cụ thể và hợp pháp không? Ai được hưởng lợi? |
-| **Necessity test** | Hoạt động có thật sự cần cho lợi ích đó; có phương án ít xâm phạm hơn không? |
-| **Balancing test** | Quyền, tự do và lợi ích của cá nhân có lấn át lợi ích được viện dẫn không? Xét kỳ vọng hợp lý, mức nhạy cảm, nguy cơ, đối tượng dễ bị tổn thương và biện pháp bảo vệ. |
+| **Purpose test** | Is the pursued interest specific and lawful? Who benefits? |
+| **Necessity test** | Is the activity genuinely necessary for that interest; is there a less intrusive alternative? |
+| **Balancing test** | Do the individual's rights, freedoms, and interests override the invoked interest? Consider reasonable expectations, sensitivity, risks, vulnerable groups, and safeguards. |
 
-Kết quả không nên chỉ ghi “đã cân bằng, đạt”. Cần nêu các lựa chọn bị loại, dữ liệu còn giữ, quyền phản đối của cá nhân trong trường hợp áp dụng, cách minh bạch thông tin và các điều kiện rà soát lại. LIA theo GDPR **không được dùng như tên thay thế** cho các trường hợp không cần đồng ý của luật Việt Nam.
+The outcome should not simply say "balanced, passed". It must state rejected alternatives, retained data, the individual's right to object where applicable, transparency measures, and re-review conditions. A GDPR LIA **must not be used as a substitute label** for non-consent grounds under Vietnamese law.
 
-## 9. Lawful basis và dữ liệu nhạy cảm, trẻ em, dữ liệu suy luận
+## 9. Lawful basis and sensitive data, children, and inferred data
 
-Tính hợp lệ thường đòi hỏi đánh giá **sâu hơn** khi dữ liệu hay đối tượng có đặc điểm đặc biệt. Đây là nơi classification hỗ trợ xác định độ ưu tiên review.
+Validity often requires **deeper assessment** when data or subjects have special characteristics. This is where classification helps prioritize review.
 
-| Tình huống | Vì sao cần chú ý | Thiết kế dữ liệu đề xuất |
+| Situation | Why attention is needed | Recommended data design |
 | --- | --- | --- |
-| Dữ liệu sức khỏe, sinh trắc hoặc đặc biệt nhạy cảm | Có thể chịu điều kiện pháp lý bổ sung, kiểm soát cao hơn. | Chỉ nhận trường/cờ kết quả thật sự cần, giới hạn nơi lưu và bên nhận. |
-| Dữ liệu trẻ em | Quy định về quyền, sự đồng ý/đại diện và biện pháp bảo vệ có thể khác. | Tránh định danh và theo dõi không cần thiết, rà soát độ tuổi và quy trình phù hợp. |
-| Dữ liệu suy luận hoặc điểm rủi ro | Có thể tiết lộ hoặc tác động mạnh đến cá nhân dù không chứa tên. | Xác định mục đích, nguồn tạo, độ chính xác, thời hạn và cách giải thích. |
-| Dữ liệu có định danh gián tiếp | ID thiết bị, cookie, mã đơn hoặc tổ hợp thuộc tính có thể liên kết với người. | Không tự coi dữ liệu là phi cá nhân khi chưa đánh giá khả năng nhận diện. |
-| Chia sẻ xuyên biên giới | Có thể có nghĩa vụ riêng về chuyển dữ liệu và bên nhận. | Lập data map, xác định vai trò, phạm vi, nơi lưu và yêu cầu chuyển dữ liệu. |
+| Health, biometric, or specially sensitive data | May face additional legal conditions and stricter controls. | Accept only strictly necessary fields/outcome flags; restrict storage locations and recipients. |
+| Children's data | Rules on rights, consent/representation, and safeguards may differ. | Avoid unnecessary identification and tracking; review age verification and appropriate workflows. |
+| Inferred data or risk scores | May reveal sensitive traits or strongly affect individuals even without a name. | Define purpose, generation source, accuracy, retention, and explainability. |
+| Indirectly identifiable data | Device IDs, cookies, order IDs, or attribute combinations may link to a person. | Do not assume data is non-personal without assessing identifiability. |
+| Cross-border sharing | May carry separate obligations on data transfers and recipients. | Build a data map; clarify roles, scope, storage locations, and transfer requirements. |
 
-**Masking, pseudonymization và encryption** làm giảm một số rủi ro nhưng không tự tạo ra lawful basis. Một định danh được băm vẫn có thể là dữ liệu cá nhân khi có khả năng liên kết ngược. Ngược lại, khi đã tạo dữ liệu tổng hợp thực sự không thể nhận diện trong bối cảnh áp dụng, cách đánh giá có thể thay đổi; không nên tuyên bố ẩn danh chỉ vì đã bỏ tên.
+**Masking, pseudonymization, and encryption** reduce certain risks but do not by themselves create a lawful basis. A hashed identifier can still be personal data when re-linking is possible. Conversely, once aggregated data is genuinely non-identifiable in the applicable context, the assessment may change; do not claim anonymization merely because names were stripped.
 
-## 10. Gắn lawful basis với data inventory và data map
+## 10. Linking lawful basis to data inventory and data map
 
-Hồ sơ pháp lý phải gắn với **luồng và các bản sao thực tế**; nếu chỉ nằm trong một bản memo, người phát triển khó biến nó thành giới hạn kỹ thuật.
+Legal records must connect to **actual flows and copies**; if they sit only in a memo, developers struggle to translate them into technical limits.
 
-Xem luồng dữ liệu minh họa cho cửa hàng trực tuyến:
+Consider an illustrative data flow for an online store:
 
 ```mermaid
 flowchart LR
-    U["Khách hàng"] --> O["Checkout API"]
+    U["Customer"] --> O["Checkout API"]
     O --> DB[("Orders DB")]
     DB --> SH["Shipping Adapter"]
-    SH --> P["Đơn vị vận chuyển"]
-    O --> EV["Event Broker: mã đơn + trạng thái"]
-    EV --> BI["Thống kê tổng hợp"]
-    O --> LG[("Log metadata tối thiểu")]
-    DB --> BK[("Backup theo chính sách")]
-    U --> MC["Lựa chọn nhận bản tin"]
+    SH --> P["Shipping Partner"]
+    O --> EV["Event Broker: order ID + status"]
+    EV --> BI["Aggregated Metrics"]
+    O --> LG[("Minimal metadata logs")]
+    DB --> BK[("Policy-governed backups")]
+    U --> MC["Newsletter opt-in"]
     MC --> ML["Mailing List"]
 ```
 
-Lập ma trận theo **mục đích**, thay vì gán một cơ sở chung cho node `Orders DB`:
+Build the matrix by **purpose**, rather than assigning one blanket basis to the `Orders DB` node:
 
-| Flow/hoạt động | Mục đích | Trường cần thiết | Điều kiện pháp lý cần đánh giá | Vòng đời/bản sao |
+| Flow / activity | Purpose | Necessary fields | Legal conditions to evaluate | Lifecycle / copies |
 | --- | --- | --- | --- | --- |
-| `checkout_to_orders` | Lập và xử lý đơn | Mã đơn, thông tin đơn/giao phù hợp | Quan hệ hợp đồng/thỏa thuận và luật áp dụng. | DB, backup, log; có mốc retention. |
-| `orders_to_shipping` | Giao hàng | Tên/địa chỉ/điện thoại **nếu cần** cho cách giao | Phạm vi xử lý phù hợp mục đích giao và nghĩa vụ chia sẻ. | Dữ liệu ở đối tác theo thỏa thuận và pháp luật. |
-| `orders_to_metrics` | Đếm đơn theo ngày | Ngày và chỉ số tổng hợp | Đánh giá liệu còn là dữ liệu cá nhân; nếu có, xác định cơ sở. | Dataset tổng hợp; hạn giữ riêng. |
-| `checkout_to_newsletter` | Gửi thông tin tiếp thị | Email và trạng thái lựa chọn | Khi dựa trên đồng ý, phải chứng minh đồng ý theo từng mục đích. | Ngừng gửi khi thay đổi lựa chọn; quản lý bằng chứng. |
-| `orders_to_logs` | Chẩn đoán lỗi | Mã tương quan, lỗi, độ trễ | Đánh giá cơ sở/điều kiện cho mục đích vận hành. | TTL và lọc PII/token trước ghi. |
-| `orders_to_backup` | Phục hồi hệ thống | Dữ liệu đủ cho yêu cầu phục hồi hợp lệ | Xác định mục đích và nghĩa vụ bảo vệ/lưu trữ có liên quan. | Hạn giữ, quyền restore, xử lý dữ liệu đã xóa. |
+| `checkout_to_orders` | Create and process orders | Order ID, relevant order/delivery info | Contractual/agreement relationship and applicable law. | DB, backup, logs; defined retention milestones. |
+| `orders_to_shipping` | Delivery | Name/address/phone **if needed** for delivery method | Processing scope matching delivery purpose and sharing obligations. | Data at partner under agreement and law. |
+| `orders_to_metrics` | Count daily orders | Date and aggregated metrics | Assess whether still personal data; if so, determine basis. | Aggregated dataset; separate retention limit. |
+| `checkout_to_newsletter` | Send marketing info | Email and choice status | When consent-based, prove consent per purpose. | Stop sending on choice change; manage evidence. |
+| `orders_to_logs` | Error diagnosis | Correlation ID, error code, latency | Assess basis/conditions for operational purpose. | TTL and PII/token filtering before writing. |
+| `orders_to_backup` | System recovery | Data sufficient for valid recovery needs | Identify relevant purpose and safeguard/storage obligations. | Retention limit, restore permissions, handling deleted data. |
 
-**Lưu ý:** cùng một `email` có thể phục vụ liên hệ đơn hàng và marketing; hai mục đích cần được quản lý tách biệt, kể cả khi dữ liệu về mặt vật lý nằm chung một bảng. Việc ngừng marketing không mặc nhiên yêu cầu xóa email còn cần cho đơn hàng; ngược lại, còn lưu email để xử lý đơn không cho phép tiếp tục gửi quảng cáo.
+**Note:** the same `email` may serve order communications and marketing; the two purposes must be managed separately even if the data physically resides in the same table. Opting out of marketing does not automatically require deleting an email still needed for an order; conversely, retaining an email for order processing does not permit continuing promotional messages.
 
-## 11. Hồ sơ giải trình: nên lưu những bằng chứng gì?
+## 11. Accountability records: what evidence should be kept?
 
-**Accountability** trong GDPR bao gồm trách nhiệm tuân thủ và **khả năng chứng minh tuân thủ** theo Điều 5(2). Trong thực hành, hồ sơ phải cho phép reviewer trả lời: *Ai cho phép hoạt động này, theo cơ sở nào, với dữ liệu gì, cho ai và trong bao lâu?*
+**Accountability** under the GDPR includes responsibility for compliance and the **ability to demonstrate compliance** under Article 5(2). In practice, records must allow a reviewer to answer: *Who authorized this activity, on what basis, with what data, for whom, and for how long?*
 
-Một hồ sơ ngắn theo từng hoạt động có thể chứa:
+A concise per-activity record may contain:
 
-| Trường hồ sơ | Ý nghĩa |
+| Record field | Meaning |
 | --- | --- |
-| `processing_activity_id` | ID duy nhất cho hoạt động và các phiên bản. |
-| `purpose` | Mục đích cụ thể có thể kiểm chứng. |
-| `applicable_regimes` | Những hệ quy định đã được đánh giá. |
-| `legal_basis_assessment` | Điều khoản/cơ sở và lý do phù hợp cho từng hệ pháp luật. |
-| `data_categories` | Trường/nhóm dữ liệu và phân loại nhạy cảm. |
-| `necessity_rationale` | Vì sao cần từng nhóm dữ liệu; phương án ít dữ liệu hơn. |
-| `controller_processor_roles` | Chủ thể quyết định và bên xử lý thực hiện. |
-| `recipients_and_locations` | Hệ thống, đối tác, vùng xử lý và luồng chuyển. |
-| `transparency_and_rights` | Thông tin cung cấp cho cá nhân và cách xử lý quyền áp dụng. |
-| `retention_and_deletion` | Mốc hết nhu cầu, nghĩa vụ giữ, cơ chế xóa, bản sao liên quan. |
-| `evidence_refs` | Tham chiếu tới notice, hợp đồng, LIA, consent record, test, phiên bản sơ đồ. |
-| `owner_review_status` | Người chịu trách nhiệm, trạng thái, ngày duyệt và lần xem xét tiếp. |
+| `processing_activity_id` | Unique ID for the activity and its versions. |
+| `purpose` | Specific, verifiable purpose. |
+| `applicable_regimes` | Legal regimes that have been assessed. |
+| `legal_basis_assessment` | Applicable provisions/bases and rationale per legal regime. |
+| `data_categories` | Fields/data categories and sensitivity classification. |
+| `necessity_rationale` | Why each data group is needed; lower-data alternatives considered. |
+| `controller_processor_roles` | Decision-making entity and executing processors. |
+| `recipients_and_locations` | Systems, partners, processing regions, and transfer flows. |
+| `transparency_and_rights` | Information provided to individuals and how applicable rights are handled. |
+| `retention_and_deletion` | End-of-need triggers, retention obligations, deletion mechanism, and related copies. |
+| `evidence_refs` | References to notices, contracts, LIAs, consent records, tests, and diagram versions. |
+| `owner_review_status` | Accountable owner, status, approval date, and next review date. |
 
-Ví dụ metadata phục vụ **mục đích gửi bản tin**:
+Example metadata for the **newsletter sending purpose**:
 
 ```yaml
 processing_activity_id: newsletter_signup
-purpose: "Gửi email bản tin do người nhận lựa chọn"
+purpose: "Send newsletter emails chosen by the recipient"
 data_categories:
   - email_address
   - consent_status
 applicable_regimes:
-  - "Xác định theo phạm vi người dùng và hoạt động thực tế"
+  - "Determine by actual user scope and operations"
 legal_basis_assessment:
   status: "pending_legal_review"
   candidate: "consent"
-  explanation: "Bản tin tự chọn; cần kiểm tra quy định áp dụng"
+  explanation: "Optional newsletter; applicable regulations must be checked"
 minimization:
   collect: [email_address]
   avoid: [date_of_birth, home_address, full_profile]
 recipients:
-  - "Dịch vụ gửi email được phê duyệt"
+  - "Approved email delivery service"
 retention:
-  active_subscription: "Theo nhu cầu gửi bản tin và chính sách được duyệt"
-  evidence_after_opt_out: "Xác định theo nghĩa vụ/chính sách áp dụng"
+  active_subscription: "Per newsletter need and approved policy"
+  evidence_after_opt_out: "Determine per applicable obligations/policy"
 controls:
   opt_out_by_purpose: true
   log_full_email_by_default: false
@@ -343,129 +343,128 @@ evidence_refs:
   - "provider-contract-id"
 ```
 
-Giá trị `pending_legal_review` là **trạng thái chưa phê duyệt**, không phải bằng chứng có quyền triển khai. Mẫu này không đòi lưu trữ văn bản luật hoặc thông tin cá nhân nhạy cảm trong chính YAML. Chỉ nên giữ **tham chiếu và metadata cần thiết** ở tài liệu kiểm kê.
+The value `pending_legal_review` is an **unapproved status**, not evidence of permission to deploy. This template does not require storing statutory texts or sensitive personal data inside the YAML itself. Keep only **necessary references and metadata** in the inventory document.
 
-### Lưu hồ sơ một cách tối thiểu
+### Store accountability records minimally
 
-“Có trách nhiệm giải trình” không đồng nghĩa giữ toàn bộ IP, nội dung trình duyệt, request body và lịch sử hoạt động vô thời hạn. Bằng chứng nên được thiết kế **đúng mục đích, đủ kiểm chứng, có hạn lưu và bảo vệ quyền truy cập**. Những tài liệu chứa dữ liệu cá nhân cũng là tài sản cần được phân loại và quản lý vòng đời.
+"Being accountable" does not mean keeping every IP address, browser payload, request body, and activity history indefinitely. Evidence should be designed to be **purpose-bound, sufficiently verifiable, time-limited, and access-controlled**. Documents containing personal data are also assets that require classification and lifecycle management.
 
-## 12. Khi mục đích hoặc điều kiện thay đổi
+## 12. When purposes or conditions change
 
-Một cơ sở xử lý được đánh giá ở thời điểm thiết kế không bảo đảm mọi phiên bản tương lai đều phù hợp. Một số thay đổi phải mở lại review:
+A lawful basis assessed at design time does not guarantee every future version remains appropriate. Certain changes must reopen review:
 
-- **Thêm mục đích mới:** dùng dữ liệu giao dịch để quảng cáo, huấn luyện mô hình hoặc phân tích hành vi cá nhân.
-- **Thêm trường/dữ liệu nhạy cảm:** thu vị trí chính xác, sinh trắc, giấy tờ, sức khỏe hoặc kết hợp nguồn có khả năng nhận diện mới.
-- **Thay đổi người nhận:** tích hợp bên thứ ba, SDK analytics, webhook hoặc chuyển dữ liệu sang vùng mới.
-- **Đổi phương thức xử lý:** profiling, quyết định tự động, gắn định danh xuyên dịch vụ.
-- **Kéo dài retention:** giữ log/backup/warehouse vượt mục đích ban đầu.
-- **Người dùng đổi lựa chọn:** rút đồng ý, phản đối hoặc yêu cầu xóa/chỉnh sửa theo quyền áp dụng.
-- **Luật hoặc quy định thay đổi:** cần xác nhận điều kiện mới và cập nhật cơ chế kỹ thuật.
+- **Adding a new purpose:** using transaction data for advertising, model training, or individual behavioral profiling.
+- **Adding sensitive fields/data:** collecting precise location, biometrics, identity documents, health data, or combining sources that create new identifiability.
+- **Changing recipients:** integrating third parties, analytics SDKs, webhooks, or transferring data to a new region.
+- **Changing processing methods:** profiling, automated decision-making, cross-service identifier linking.
+- **Extending retention:** keeping logs/backups/warehouses beyond the original purpose.
+- **User choice changes:** withdrawing consent, objecting, or requesting deletion/rectification under applicable rights.
+- **Legal or regulatory changes:** confirming new conditions and updating technical mechanisms.
 
-Một mô hình review thay đổi:
+A change review model:
 
 ```text
 Change request
-  -> xác định mục đích cũ và mục đích mới
-  -> kiểm tra luật và các bên chịu trách nhiệm
-  -> đánh giá lại tính cần thiết, phân loại, nơi nhận
-  -> xác định căn cứ và biện pháp bảo vệ cho mục đích mới
-  -> cập nhật notice, quyền lựa chọn, hợp đồng khi cần
-  -> cập nhật data inventory, data map, retention, test
-  -> phê duyệt theo mức tác động
-  -> triển khai và xác minh thực tế
+  -> identify old purpose and new purpose
+  -> check applicable laws and accountable parties
+  -> re-evaluate necessity, classification, and recipients
+  -> determine basis and safeguards for the new purpose
+  -> update notices, user choices, and contracts as needed
+  -> update data inventory, data map, retention, and tests
+  -> approve according to impact level
+  -> deploy and verify in practice
 ```
 
-Nếu xử lý tiếp cho một mục đích khác, phải đánh giá các điều kiện về **mục đích và khả năng sử dụng tiếp** theo đúng hệ pháp luật; không suy rằng cơ sở xử lý ban đầu tự động theo dữ liệu đến mọi nơi.
+If processing continues for another purpose, conditions on **purpose compatibility and further use** must be evaluated under the applicable legal regime; never assume the initial lawful basis automatically follows the data everywhere.
 
-## 13. Trách nhiệm cụ thể của từng vai trò
+## 13. Specific responsibilities of each role
 
-| Vai trò | Trách nhiệm thường gặp trong quy trình |
+| Role | Common responsibilities in the process |
 | --- | --- |
-| **Business/product owner** | Nêu mục đích, chứng minh nhu cầu nghiệp vụ, quyết định phạm vi chức năng và xử lý thay đổi mục đích. |
-| **Data owner** | Kiểm kê loại dữ liệu, phân loại, mục đích, người nhận, retention và nghĩa vụ xử lý bản sao. |
-| **Legal/privacy/compliance** | Đánh giá hệ luật áp dụng, căn cứ, điều kiện đặc biệt, thông báo, quyền cá nhân và yêu cầu cần thiết khác. |
-| **Architect/backend/data engineer** | Thiết kế API/event schema, giới hạn trường, quyền truy cập, luồng chia sẻ và xóa dữ liệu. |
-| **Security/SRE/operations** | Bảo vệ log, backup, key/secret, giám sát, phục hồi và thực thi retention. |
-| **QA/test** | Kiểm tra luồng đồng ý, quyền, điều kiện tắt xử lý, giới hạn payload và dữ liệu trong test. |
-| **Processor/nhà cung cấp** | Thực hiện trong phạm vi được giao và các nghĩa vụ pháp luật/hợp đồng áp dụng; cung cấp thông tin vận hành cần cho kiểm kê, giám sát và xử lý yêu cầu. |
+| **Business/product owner** | State the purpose, justify business need, define feature scope, and handle purpose changes. |
+| **Data owner** | Inventory data categories, classification, purposes, recipients, retention, and copy obligations. |
+| **Legal/privacy/compliance** | Assess applicable legal regimes, bases, special conditions, notices, individual rights, and other required conditions. |
+| **Architect/backend/data engineer** | Design API/event schemas, field restrictions, access controls, sharing flows, and data deletion. |
+| **Security/SRE/operations** | Protect logs, backups, keys/secrets, monitoring, recovery, and retention enforcement. |
+| **QA/test** | Verify consent flows, rights, processing-stop conditions, payload limits, and test data. |
+| **Processor/vendor** | Execute within assigned scope and applicable legal/contractual obligations; provide operational info needed for inventory, monitoring, and request handling. |
 
-Vai trò và trách nhiệm pháp lý cụ thể cần xác định theo **định nghĩa của từng hệ quy định**, không chỉ theo tên chức danh nội bộ. Có thể một tổ chức vừa quyết định mục đích ở một luồng, vừa làm bên xử lý theo chỉ dẫn ở luồng khác.
+Specific legal roles and responsibilities must be determined by the **definitions of each applicable legal regime**, not solely by internal job titles. One organization may decide purposes in one flow while acting as a processor following instructions in another.
 
-## 14. Các sai lầm thường gặp
+## 14. Common mistakes
 
-**“Muốn xử lý gì cũng được miễn có checkbox.”** Đồng ý phải hợp lệ, cụ thể và phù hợp với mục đích. Một lựa chọn nhận bản tin không biện minh cho việc thu địa chỉ nhà, vị trí hay lịch sử mua hàng không cần cho bản tin.
+**"We can process anything as long as there is a checkbox."** Consent must be valid, specific, and aligned with the purpose. An option to receive a newsletter does not justify collecting home address, location, or purchase history unnecessary for the newsletter.
 
-**“Đã ký điều khoản sử dụng nên mọi dữ liệu đều cần cho hợp đồng.”** Một điều khoản được viết vào hợp đồng không tự chứng minh từng trường dữ liệu cần thiết để thực hiện dịch vụ theo pháp luật áp dụng.
+**"The user agreed to the Terms of Service, so all data is necessary for the contract."** Writing a clause into a contract does not by itself prove each data field is necessary to deliver the service under applicable law.
 
-**“Legitimate interests là cơ sở chung trên toàn cầu.”** Đây là cơ sở cụ thể của GDPR và một số khuôn khổ có quy định tương tự; không được áp dụng nguyên nhãn đó cho Việt Nam mà bỏ qua luật đang có hiệu lực.
+**"Legitimate interests is a universal global basis."** It is a specific basis under the GDPR and certain frameworks with similar provisions; that label cannot be applied directly in Vietnam while disregarding laws currently in force.
 
-**“Bảo mật tốt thì không phải xác định lawful basis.”** Mã hóa, masking, IAM và audit là biện pháp kiểm soát; chúng không thay thế căn cứ xử lý hoặc giới hạn mục đích.
+**"Good security means we don't need a lawful basis."** Encryption, masking, IAM, and auditing are security controls; they do not replace a processing ground or purpose limitation.
 
-**“Một bảng chỉ được có một lawful basis.”** Cùng trường có thể phục vụ nhiều mục đích, mỗi mục đích đòi hỏi phân tích riêng. Cần tránh sử dụng lẫn dữ liệu giữa các mục đích.
+**"One table can only have one lawful basis."** The same field may serve multiple purposes, each requiring its own analysis. Mixing data across purposes must be avoided.
 
-**“Rút đồng ý nghĩa là phải xóa tất cả dữ liệu của người đó ngay lập tức.”** Việc xử lý yêu cầu và xóa phải xét **các mục đích, nghĩa vụ giữ và ngoại lệ hợp lệ**. Cũng không thể tiếp tục mục đích dựa trên đồng ý đã bị rút mà không xem xét lại tính hợp pháp.
+**"Withdrawing consent means deleting all of that person's data immediately."** Request handling and deletion must consider **all purposes, retention obligations, and valid exceptions**. Nor may a consent-based purpose continue after consent is withdrawn without re-examining lawfulness.
 
-**“Đã xóa trong bảng chính thì kết thúc nghĩa vụ.”** Bản sao ở cache, search index, queue/DLQ, export, vendor, log và backup có vòng đời khác nhau; cần cơ chế phù hợp và bằng chứng xử lý.
+**"Deleting from the primary table ends the obligation."** Copies in caches, search indexes, queues/DLQs, exports, vendors, logs, and backups have different lifecycles; appropriate mechanisms and processing evidence are required.
 
-**“Không thu tên thì không có dữ liệu cá nhân.”** ID phiên, IP, mã thiết bị và sự kiện kết hợp có thể nhận diện hoặc liên kết với một cá nhân, tùy bối cảnh và luật áp dụng.
+**"No name collected means no personal data."** Session IDs, IPs, device IDs, and combined events can identify or link to an individual, depending on context and applicable law.
 
-## 15. Bài tập thực hành: phân tách mục đích của một ứng dụng đặt hàng
+## 15. Practical exercise: separating purposes in an ordering application
 
-**Bối cảnh:** Một cửa hàng trực tuyến xử lý:
+**Context:** An online store processes:
 
-- `email`, `recipient_name`, `delivery_address`, `order_id` để giao hàng.
-- `invoice_info` để phát hành, lưu chứng từ theo yêu cầu áp dụng.
-- `email` và `purchase_history` để gợi ý quảng cáo cá nhân hóa.
-- `ip_address`, `request_id`, `error_code` để phát hiện lỗi và hoạt động bất thường.
-- Bản sao dữ liệu đơn hàng vào warehouse và staging.
+- `email`, `recipient_name`, `delivery_address`, `order_id` for delivery.
+- `invoice_info` to issue and retain mandatory records per applicable requirements.
+- `email` and `purchase_history` to suggest personalized ads.
+- `ip_address`, `request_id`, `error_code` to detect errors and anomalous activity.
+- Copies of order data into a warehouse and staging environment.
 
-Nhóm sản phẩm đề xuất gắn **một nhãn “consent” cho toàn bộ bảng `customers`** và giữ tất cả trường trong năm năm.
+The product team proposes attaching **a single "consent" label to the entire `customers` table** and keeping all fields for five years.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chia thành các hoạt động xử lý có mục đích riêng và nêu cơ sở/điều kiện cần kiểm tra **nếu áp dụng GDPR**. Nếu triển khai tại Việt Nam, nêu cách xác định điều kiện tương ứng theo luật Việt Nam.
-2. Chỉ ra trường nào nên giới hạn hoặc bỏ ở mỗi hoạt động và vì sao.
-3. Thiết kế ma trận bằng chứng cần lưu cho ít nhất hai mục đích.
-4. Nêu cách xử lý nếu khách hủy nhận quảng cáo nhưng đơn hàng còn phải giao.
-5. Xác định những bản sao cần review trước khi kết luận xóa dữ liệu hoàn tất.
+1. Split into distinct processing activities by purpose and state the basis/conditions to verify **if GDPR applies**. If deployed in Vietnam, describe how to identify corresponding conditions under Vietnamese law.
+2. Identify which fields should be restricted or removed in each activity and why.
+3. Design an evidence matrix to retain for at least two purposes.
+4. Explain how to handle a customer opting out of advertising while an order still needs delivery.
+5. Identify which copies must be reviewed before concluding data deletion is complete.
 
-### Gợi ý lời giải
+### Suggested solution
 
-| Hoạt động | Hướng đánh giá | Tối thiểu hóa đề xuất |
+| Activity | Assessment direction | Proposed minimization |
 | --- | --- | --- |
-| Hoàn thành giao hàng | Với GDPR, xem tính cần thiết cho hợp đồng; với Việt Nam, xem xử lý theo thỏa thuận và các điều kiện luật áp dụng. | Chỉ lấy thông tin liên hệ/giao nhận cần cho phương thức giao; không chuyển lịch sử mua cho hãng vận chuyển. |
-| Lưu chứng từ bắt buộc | Với GDPR, xem nghĩa vụ pháp lý; tại Việt Nam tra cứu nghĩa vụ lưu theo pháp luật chuyên ngành. | Chỉ lưu trường/chứng từ mà nghĩa vụ thực tế yêu cầu và trong thời hạn phù hợp. |
-| Tiếp thị cá nhân hóa | Đánh giá riêng cơ sở hợp lệ, thông báo, lựa chọn và quy tắc marketing áp dụng. | Không mặc nhiên sử dụng lịch sử mua hoặc gửi cho đối tác khi không có căn cứ; thu theo đúng mục đích. |
-| An toàn và vận hành | Đánh giá cơ sở theo hệ luật, mức cần thiết và tác động; xem xét biện pháp giám sát ít xâm phạm. | Dùng mã lỗi, thời gian, tín hiệu kỹ thuật vừa đủ; không lưu mọi request body. |
-| Analytics/staging | Đánh giá mục đích và nơi nhận, đặc biệt khả năng dùng dữ liệu tổng hợp/sinh giả. | Warehouse chỉ lưu tập trường cần phân tích; staging ưu tiên dữ liệu giả. |
+| Order delivery fulfillment | Under GDPR, assess contractual necessity; under Vietnam law, assess processing under agreement and applicable statutory conditions. | Collect only contact/delivery info needed for the delivery method; do not pass purchase history to the carrier. |
+| Mandatory record retention | Under GDPR, assess legal obligation; in Vietnam, check retention duties under sector laws. | Retain only fields/records actually required by the obligation and for the appropriate period. |
+| Personalized marketing | Separately evaluate valid basis, notice, choice, and applicable marketing rules. | Do not reuse purchase history or send to partners by default without grounds; collect strictly by purpose. |
+| Security and operations | Assess basis under legal regime, necessity, and impact; consider less intrusive monitoring measures. | Use error codes, timestamps, and sufficient technical signals; do not log every request body. |
+| Analytics/staging | Evaluate purpose and recipients, especially feasibility of aggregated/synthetic data. | Warehouse stores only fields needed for analysis; staging prioritizes synthetic data. |
 
-Nếu khách hủy quảng cáo, cần ngừng các job quảng cáo và xử lý dữ liệu/bản sao **dành cho mục đích quảng cáo**, đồng thời xác định các mục đích khác còn căn cứ hợp lệ để tiếp tục phục vụ đơn hàng hoặc nghĩa vụ giữ chứng từ. Ma trận phải thể hiện rõ **điều khoản tham chiếu, người phê duyệt, điều kiện rút/đổi lựa chọn, retention và các nơi nhận**.
+If the customer cancels advertising, stop advertising jobs and handle data/copies **dedicated to the advertising purpose**, while confirming which other purposes retain valid grounds to continue serving the order or mandatory record retention. The matrix must clearly show **referenced provisions, approver, choice change/withdrawal conditions, retention, and recipients**.
 
-Các bản sao cần rà soát có thể gồm primary DB, read replica, cache, queue, log, warehouse, export, nhà cung cấp tiếp thị/vận chuyển, snapshot backup và staging. Không nên khẳng định tất cả bản sao được xóa tức thì nếu kiến trúc backup hoặc bên thứ ba chưa hỗ trợ; phải ghi chính sách và giới hạn thực tế.
+Copies to review may include primary DB, read replicas, caches, queues, logs, warehouse, exports, marketing/shipping providers, backup snapshots, and staging. Do not claim all copies are deleted immediately if backup architecture or third parties do not yet support it; document actual policy and practical limitations.
 
-## 16. Checklist review lawful basis và accountability
+## 16. Lawful basis and accountability review checklist
 
-- [ ] Đã liệt kê **mục đích xử lý cụ thể** thay vì chọn một cơ sở cho toàn bộ database.
-- [ ] Đã xác định **hệ pháp luật và thời điểm hiệu lực** áp dụng.
-- [ ] Đã đối chiếu cơ sở/điều kiện xử lý với **sự kiện và bằng chứng thực tế**.
-- [ ] Đã kiểm tra điều kiện bổ sung cho dữ liệu nhạy cảm, trẻ em hoặc hoạt động đặc biệt khi áp dụng.
-- [ ] Mỗi trường dữ liệu có lý do cần thiết; đã cân nhắc bỏ, rút gọn, dùng cờ kết quả hoặc tổng hợp.
-- [ ] Đã đánh giá tính minh bạch, quyền cá nhân, điều kiện đồng ý/rút lại hoặc phản đối khi tương ứng.
-- [ ] Đã ghi người chịu trách nhiệm, người review, điều khoản liên quan và trạng thái phê duyệt.
-- [ ] Đã ghi người nhận, bên thứ ba, vùng xử lý, các bản sao và data lineage cần thiết.
-- [ ] Retention, xóa hoặc hạn chế sử dụng được xác định **theo mục đích và nghĩa vụ**, kể cả log, backup, test.
-- [ ] Có kiểm thử đảm bảo API/event chỉ chứa tập trường cần; log không ghi PII/token ngoài nhu cầu.
-- [ ] Thay đổi mục đích, schema, bên nhận hoặc luật sẽ kích hoạt đánh giá lại.
-- [ ] Có bằng chứng để kiểm tra sau triển khai và cơ chế xử lý khi thực tế khác với thiết kế.
+- [ ] Listed **specific processing purposes** instead of picking one basis for the entire database.
+- [ ] Identified the **applicable legal regime and effective dates**.
+- [ ] Mapped processing bases/conditions against **actual facts and evidence**.
+- [ ] Checked additional conditions for sensitive data, children, or special processing where applicable.
+- [ ] Every data field has a necessity rationale; removal, reduction, outcome flags, or aggregation considered.
+- [ ] Assessed transparency, individual rights, consent/withdrawal, or objection conditions where relevant.
+- [ ] Recorded accountable owner, reviewer, relevant provisions, and approval status.
+- [ ] Recorded recipients, third parties, processing regions, copies, and necessary data lineage.
+- [ ] Retention, deletion, or restriction of use defined **by purpose and obligation**, including logs, backups, and tests.
+- [ ] Tests exist ensuring APIs/events contain only necessary fields and logs do not record unnecessary PII/tokens.
+- [ ] Changes in purpose, schema, recipients, or law trigger re-evaluation.
+- [ ] Evidence exists for post-deployment verification and mechanisms exist when reality diverges from design.
 
-## 17. Tài liệu pháp luật và hướng dẫn để tra cứu
+## 17. Legal and guidance references
 
-Các nguồn dưới đây là **điểm xuất phát để đối chiếu điều khoản**, không thay thế xác định phạm vi pháp luật cho từng hoạt động:
+The sources below are **starting points for cross-referencing provisions**, not a substitute for determining legal scope for each activity:
 
-1. **Liên minh châu Âu:** [GDPR — Quy định (EU) 2016/679, văn bản trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/). Xem Điều 5 (nguyên tắc và accountability), Điều 6 (cơ sở xử lý), Điều 7 (điều kiện đồng ý), Điều 9–10 (một số dữ liệu đặc biệt), Điều 13–14 (cung cấp thông tin), Điều 25 (bảo vệ dữ liệu từ thiết kế) và Điều 30 (hồ sơ hoạt động xử lý).
-2. **Ủy ban châu Âu:** [Legal grounds for processing data](https://commission.europa.eu/law/law-topic/data-protection/information-business-and-organisations/legal-grounds-processing-data_en) — giải thích các trường hợp xử lý theo GDPR.
-3. **Việt Nam:** [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 — Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/?docid=214590&pageid=27160), ban hành 26/06/2025, hiệu lực 01/01/2026; đặc biệt Điều 9 và Điều 19.
-4. **Việt Nam:** [Nghị định 356/2025/NĐ-CP — Công báo Chính phủ](https://congbao.chinhphu.vn/van-ban/nghi-dinh-so-356-2025-nd-cp-468371.htm), hiệu lực 01/01/2026, quy định chi tiết một số điều và biện pháp thi hành Luật Bảo vệ dữ liệu cá nhân.
+1. **European Union:** [GDPR — Regulation (EU) 2016/679 on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/). See Article 5 (principles and accountability), Article 6 (lawfulness of processing), Article 7 (conditions for consent), Articles 9–10 (special data categories), Articles 13–14 (information to be provided), Article 25 (data protection by design), and Article 30 (records of processing activities).
+2. **European Commission:** [Legal grounds for processing data](https://commission.europa.eu/law/law-topic/data-protection/information-business-and-organisations/legal-grounds-processing-data_en) — explanation of processing grounds under the GDPR.
+3. **Vietnam:** [Personal Data Protection Law No. 91/2025/QH15 — Government Legal Documents Portal](https://vanban.chinhphu.vn/?docid=214590&pageid=27160), enacted June 26, 2025, effective January 1, 2026; especially Article 9 and Article 19.
+4. **Vietnam:** [Decree No. 356/2025/ND-CP — Government Official Gazette](https://congbao.chinhphu.vn/van-ban/nghi-dinh-so-356-2025-nd-cp-468371.htm), effective January 1, 2026, detailing several articles and implementation measures of the Personal Data Protection Law.
 
-Lawful basis chỉ được áp dụng có trách nhiệm khi **mỗi mục đích có căn cứ rõ, dữ liệu được giới hạn đủ dùng, các nơi nhận và bản sao được kiểm soát, thời hạn lưu có lý do và mọi quyết định đều có thể chứng minh**. Khả năng giải trình nằm ở sự nhất quán giữa hồ sơ, thiết kế và hệ thống đang vận hành.
-
+Lawful basis is applied accountably only when **each purpose has a clear ground, data is limited to what is sufficient, recipients and copies are controlled, retention periods are justified, and every decision can be demonstrated**. Accountability lies in consistency among documentation, design, and the running system.

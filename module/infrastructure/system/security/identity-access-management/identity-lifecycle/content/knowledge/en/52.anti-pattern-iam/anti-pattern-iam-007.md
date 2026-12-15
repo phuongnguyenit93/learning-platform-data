@@ -1,172 +1,172 @@
-# Credential lưu trong mã nguồn: anti-pattern trong quản lý vòng đời danh tính IAM
+# Hard-Coded Credentials in Source Code: An Anti-Pattern in IAM Identity Lifecycle Management
 
-## 1. Credential lưu trong mã nguồn là gì?
+## 1. What Are Hard-Coded Credentials in Source Code?
 
-Trong **Identity and Access Management (IAM)**, credential là thông tin hoặc vật liệu mật mã dùng để **chứng minh danh tính**, **nhận token** hoặc **truy cập một tài nguyên**. Credential có thể là mật khẩu, API key, personal access token (PAT), OAuth client secret, cloud access key, khóa SSH riêng, private key của chứng chỉ, khóa ký JWT hoặc bí mật kết nối cơ sở dữ liệu.
+In **Identity and Access Management (IAM)**, a credential is information or cryptographic material used to **prove an identity**, **obtain a token**, or **access a resource**. Credentials include passwords, API keys, personal access tokens (PATs), OAuth client secrets, cloud access keys, SSH private keys, certificate private keys, JWT signing keys, and database connection secrets.
 
-**“Credential lưu trong mã nguồn”** là anti-pattern khi các giá trị bí mật được ghi trực tiếp vào Java, YAML, JSON, properties, script, notebook, Dockerfile, test fixture hoặc bất kỳ tệp nào được đưa vào hệ thống quản lý phiên bản, đóng gói trong artifact hay chia sẻ cho người không cần biết. Tác hại không phụ thuộc tệp đó được đặt tên là `application.yml`, `secrets.json` hay `config-prod.java`: một khi chứa **giá trị credential thực**, nó có thể bị sao chép, tìm kiếm và sử dụng ngoài phạm vi dự kiến.
+**"Hard-coded credentials in source code"** is the anti-pattern where secret values are written directly into Java, YAML, JSON, properties, scripts, notebooks, Dockerfiles, test fixtures, or any file committed to version control, packaged into artifacts, or shared with people who do not need to know them. The harm does not depend on whether the file is named `application.yml`, `secrets.json`, or `config-prod.java`: once it holds a **real credential value**, it can be copied, searched, and used outside its intended scope.
 
-Ví dụ phản diện dưới đây chỉ chứa **giá trị minh họa vô hiệu**, không phải credential có thật:
+The negative example below uses an **inert placeholder value**, not a real credential:
 
 ```java
-// SAI: giá trị bí mật được nhúng trực tiếp vào mã nguồn.
+// WRONG: secret value embedded directly in source code.
 class PartnerClientConfig {
     static final String API_TOKEN = "<hard-coded-secret>";
 }
 ```
 
-Với module quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, anti-pattern đặc biệt nguy hiểm vì credential nằm trong mã nguồn thường sống độc lập với người tạo ra nó. Khi người tạo chuyển vai trò hoặc nghỉ việc, khóa vẫn có thể tiếp tục hoạt động; khi role bị gỡ ở IdP, một ứng dụng hoặc script vẫn có thể dùng secret cũ để truy cập tài nguyên.
+In the **Joiner–Mover–Leaver (JML)** identity lifecycle module, this anti-pattern is particularly dangerous because credentials in source code live independently of their creator. When the creator changes roles or leaves the organization, the key may keep working; when a role is removed in the IdP, an app or script can still use the old secret to access resources.
 
-Mục tiêu sau bài học:
+Lesson objectives:
 
-- Nhận diện các dạng credential bị nhúng và phân biệt bí mật với định danh công khai.
-- Hiểu đường rò rỉ qua Git, pull request, CI/CD, log, image và artifact.
-- Thiết kế quản lý secret theo vòng đời, owner, phạm vi quyền, thời hạn và kiểm toán.
-- Liên hệ IdP, SSO, SCIM, RBAC/ABAC và danh tính workload với việc ngăn quyền tồn dư.
-- Xử lý secret đã lộ theo trình tự **thu hồi/xoay vòng → kiểm chứng → loại bỏ nguồn lộ → điều tra và phòng ngừa**, tránh nhầm việc xóa dòng code với hoàn tất khắc phục.
+- Identify embedded credential patterns and distinguish secrets from public identifiers.
+- Understand exposure paths across Git, pull requests, CI/CD, logs, images, and artifacts.
+- Design lifecycle-governed secret management with owners, permission scopes, expirations, and audits.
+- Connect IdP, SSO, SCIM, RBAC/ABAC, and workload identities to preventing residual access.
+- Respond to exposed secrets in sequence: **revoke/rotate → verify → purge exposure paths → investigate and prevent**, avoiding mistaking deleting a line of code for complete remediation.
 
-## 2. Nhận diện đúng loại dữ liệu nhạy cảm
+## 2. Classifying Sensitive Data Accurately
 
-Không phải mọi chuỗi giống token đều là secret. Việc phân loại đúng giúp phát hiện hiệu quả và tránh sửa nhầm những cấu hình công khai.
+Not every token-like string is a secret. Accurate classification improves detection and prevents breaking public configuration.
 
-| Loại | Ví dụ về vai trò | Thường phải giữ bí mật? | Ghi chú |
+| Type | Example role | Usually must remain secret? | Notes |
 |---|---|---|---|
-| Mật khẩu user/database | Đăng nhập hoặc thiết lập kết nối | **Có** | Không dùng chung thông tin của người với ứng dụng |
-| API key/PAT | Cho phép gọi API hoặc repository | **Có**, nếu key dùng để xác thực | Chỉ cấp quyền và TTL cần thiết |
-| OAuth `client_secret` | Chứng minh danh tính confidential client | **Có** | `client_id` thường chỉ là định danh, không tự là secret |
-| Cloud access key + secret key | Ký request tới cloud API | **Có**, đặc biệt private/secret part | Ưu tiên role/identity ngắn hạn, federation khi hỗ trợ |
-| SSH private key | Xác thực và ký khi kết nối | **Có** | SSH public key thường được phép chia sẻ |
-| TLS private key | Xác nhận quyền sở hữu khóa của chứng chỉ | **Có** | Chứng chỉ công khai không đồng nghĩa private key được công khai |
-| JWT signing key/HMAC key | Tạo hoặc kiểm tra chữ ký token | **Có** | Khóa xác minh công khai trong mô hình bất đối xứng có thể phân phối |
-| Webhook signing secret | Xác minh thông điệp từ hệ thống khác | **Có** | Không nhầm với URL endpoint công khai |
-| ID tài nguyên, tên host, `client_id` | Định tuyến, cấu hình | **Không mặc định** | Có thể vẫn là thông tin nội bộ, cần phân loại riêng |
-| Mật khẩu giả trong unit test | Kiểm thử cục bộ, không có khả năng đăng nhập | **Không nếu thực sự vô hiệu** | Tránh dùng lại secret có thật và định dạng gây nhầm lẫn |
+| User/database password | Login or establishing connection | **Yes** | Never share human credentials with applications |
+| API key/PAT | Authorize API or repository calls | **Yes**, if key authenticates | Grant only required scope and TTL |
+| OAuth `client_secret` | Prove confidential client identity | **Yes** | `client_id` is usually an identifier, not a secret itself |
+| Cloud access key + secret key | Sign requests to cloud APIs | **Yes**, especially the secret part | Prefer short-lived roles/identities and federation where supported |
+| SSH private key | Authenticate and sign connections | **Yes** | SSH public keys are generally safe to share |
+| TLS private key | Prove key ownership for a certificate | **Yes** | A public certificate does not make the private key public |
+| JWT signing / HMAC key | Sign or verify token signatures | **Yes** | Asymmetric public verification keys may be distributed |
+| Webhook signing secret | Verify messages from external systems | **Yes** | Do not confuse with public endpoint URLs |
+| Resource IDs, hostnames, `client_id` | Routing, configuration | **Not by default** | May still be internal information; classify separately |
+| Dummy password in unit tests | Local testing, non-functional | **No if genuinely inert** | Avoid reusing real secrets or confusing formats |
 
-Các dạng mã hóa như **Base64, hex, URL encoding, nén, “chia chuỗi rồi nối lại” hoặc mã hóa đối xứng với khóa nằm cùng repository** không biến credential thành an toàn. Chúng chỉ thay hình thức biểu diễn; bên có mã nguồn thường có đủ dữ liệu để khôi phục.
+Encodings such as **Base64, hex, URL encoding, compression, "splitting and concatenating strings," or symmetric encryption with the key in the same repository** do not make credentials safe. They merely change representation; anyone with source access can usually recover the value.
 
-Ngay cả khi tệp nằm trong repository **private**, credential không mặc nhiên an toàn: người có quyền đọc mã, bản sao trên máy nhà phát triển, tài khoản CI, cache, bản sao lưu và lịch sử commit có thể đều chứa nó. Quyền đọc mã nguồn và quyền sử dụng hệ thống production là hai nhu cầu khác nhau, cần được phân tách.
+Even in a **private** repository, credentials are not automatically safe: developers with read access, local clones, CI accounts, caches, backups, and commit history can all hold copies. Source read access and production execution access are distinct needs that must be separated.
 
-## 3. Secret lọt vào hệ thống phát triển bằng những con đường nào?
+## 3. How Do Secrets Enter the Development Ecosystem?
 
-| Vị trí | Ví dụ nguyên nhân | Kết quả có thể xảy ra |
+| Location | Example cause | Possible outcome |
 |---|---|---|
-| File Java/Kotlin/JavaScript | Đặt token thành hằng số để “test nhanh” rồi quên xóa | Secret được commit và đóng gói trong binary |
-| `application.yml`, `.properties`, JSON | Ghi mật khẩu DB production trong cấu hình | Dev/CI có mã nguồn có thể nhìn thấy credential |
-| `.env` đưa lên Git | Nhầm file môi trường với cấu hình mẫu | Secret bị sao chép sang clone, fork, PR |
-| Unit/integration test | Dùng tài khoản thật vì thiếu test double | Secret nằm trong test fixture, log hoặc report |
-| Script triển khai, IaC, Dockerfile | `ARG`/`ENV` hoặc lệnh chứa mật khẩu | Có thể lộ trong image metadata/layer, build log và cache |
-| CI/CD workflow | Ghi trực tiếp token trong YAML hoặc echo biến ra log | Secret vào lịch sử, artifact và quyền xem CI |
-| Notebook, tài liệu và comment | Dán output debug có credential | Người đọc tài liệu hoặc index tìm kiếm thấy secret |
-| `git stash`, commit cũ, nhánh phụ | Xóa khỏi HEAD nhưng vẫn còn trong object Git | Người đã clone hoặc còn quyền đọc history vẫn lấy được |
-| File backup/export | Copy `config-prod.yml` vào thư mục phát hành | Artifact phát hành chứa bí mật không dành cho người nhận |
+| Java/Kotlin/JavaScript files | Setting a token as a constant for "quick testing" and forgetting to remove it | Secret gets committed and compiled into binaries |
+| `application.yml`, `.properties`, JSON | Putting production DB password in config files | Anyone with source/CI read access sees the credential |
+| `.env` committed to Git | Confusing real environment files with sample templates | Secret spreads to clones, forks, and PRs |
+| Unit/integration tests | Using real accounts due to missing test doubles | Secrets leak into fixtures, logs, or test reports |
+| Deploy scripts, IaC, Dockerfiles | `ARG`/`ENV` or commands containing passwords | Exposed in image metadata/layers, build logs, and caches |
+| CI/CD workflows | Writing tokens directly in YAML or echoing variables to logs | Secrets persist in build history, artifacts, and CI viewers |
+| Notebooks, docs, and comments | Pasting debug output containing credentials | Documentation readers or search indexes expose secrets |
+| `git stash`, old commits, side branches | Deleted from HEAD yet still in Git objects | Anyone with clones or history access can extract them |
+| Backup/export files | Copying `config-prod.yml` into release folders | Release artifacts ship unintended secrets |
 
-Một biến thể phổ biến là **để sẵn “mật khẩu dự phòng” trong cấu hình**:
+A common variant is **leaving a "fallback password" in configuration**:
 
 ```java
-// SAI: khi biến môi trường bị thiếu, ứng dụng quay về secret cố định.
+// WRONG: when the environment variable is missing, the app falls back to a fixed secret.
 String dbPassword = System.getenv("DB_PASSWORD");
 if (dbPassword == null) {
     dbPassword = "<fallback-production-password>";
 }
 ```
 
-Trạng thái thiếu secret nên khiến tiến trình **không khởi chạy hoặc báo lỗi cấu hình có kiểm soát**, thay vì âm thầm dùng credential cố định. Không in giá trị secret trong thông báo lỗi.
+A missing secret should cause the process to **fail to start or raise a controlled configuration error**, rather than silently falling back to a fixed credential. Never print secret values in error messages.
 
-## 4. Tình huống: nhân viên nghỉ việc nhưng token vẫn nằm trong repository
+## 4. Scenario: Employee Departs Yet Token Remains in Repository
 
-Một công ty có ứng dụng đồng bộ đơn hàng sang hệ thống báo cáo. Lúc **Joiner**, kỹ sư An nhận quyền deploy và được cấp API key để kiểm thử tích hợp. An chèn key vào tệp cấu hình Java rồi push lên repository nội bộ.
+A company runs an app syncing orders to a reporting system. At **Joiner**, engineer An receives deploy permissions and an API key to test the integration. An embeds the key in a Java config file and pushes to an internal repository.
 
-Sau đó:
+Subsequently:
 
-1. **Tháng 1 — Joiner:** key của An có quyền đọc dữ liệu đơn hàng production, không có ngày hết hạn và không ghi rõ owner của integration.
-2. **Tháng 3 — Mover:** An chuyển sang đội khác. Nhóm IdP bị gỡ nhưng secret vẫn nằm trong mã và job đồng bộ tiếp tục gọi API.
-3. **Tháng 5 — Leaver:** tài khoản SSO của An bị disable. Không ai kiểm kê API key từng tạo; CI/CD tiếp tục triển khai code từ repository.
-4. **Tháng 6 — Phát hiện:** secret scanner tìm thấy một chuỗi có dạng credential trong lịch sử commit. Trên hệ thống đích, key vẫn active và có lần sử dụng gần đây.
+1. **Month 1 — Joiner:** An's key holds production order-read rights, no expiration, and no recorded integration owner.
+2. **Month 3 — Mover:** An transfers teams. His IdP groups are removed, yet the secret stays in code and the sync job keeps calling the API.
+3. **Month 5 — Leaver:** An's SSO account is disabled. Nobody inventories API keys he created; CI/CD continues deploying from the repository.
+4. **Month 6 — Discovery:** A secret scanner flags a credential-like string in commit history. On the target system, the key is still active with recent usage.
 
-Điều này cho thấy hai vấn đề liên tiếp: **secret bị phơi lộ qua mã nguồn** và **vòng đời credential tách khỏi vòng đời danh tính/owner**. Một bản ghi `employee=TERMINATED` hoặc `idpUser=DISABLED` không chứng minh key đã bị thu hồi.
+This exposes two compounded issues: **a secret leaked via source code** and **credential lifecycle detached from identity/owner lifecycle**. An `employee=TERMINATED` or `idpUser=DISABLED` record does not prove the key was revoked.
 
-Nếu chỉ xóa key khỏi phiên bản mới và tạo commit “fix security”, nguy cơ vẫn còn:
+Simply deleting the key in a new commit labeled "fix security" leaves risks intact:
 
-- Lịch sử Git, pull request diff, fork hoặc clone cũ còn bản sao secret.
-- Key hiện hành vẫn được phía API chấp nhận.
-- Binary/image/container đã phát hành có thể vẫn chứa key.
-- Script khác có thể đã lấy secret và tiếp tục sử dụng.
+- Git history, PR diffs, forks, and old clones still hold copies.
+- The active key is still accepted by the API.
+- Already-built binaries/images/containers may still embed the key.
+- Other scripts may have copied the secret and kept using it.
 
-Việc khắc phục đúng phải bắt đầu bằng **xác định scope và thu hồi hoặc xoay vòng key tại issuer/hệ thống đích**, chuyển workload sang credential do hệ thống quản lý, sau đó loại bỏ dấu vết và kiểm tra những bản sao còn tồn tại.
+Proper remediation starts by **scoping and revoking or rotating the key at the issuer/target**, moving the workload to managed credentials, and only then scrubbing traces and checking remaining copies.
 
-## 5. Vì sao secret trong code làm tăng rủi ro?
+## 5. Why Do Secrets in Code Multiply Risk?
 
-### 5.1. Git tạo nhiều bản sao khó thu hồi
+### 5.1. Git Creates Hard-to-Revoke Copies
 
-Git là hệ thống phân tán: clone, fork, commit, tag và bản sao lưu có thể giữ lại object từng chứa secret. Xóa một dòng khỏi bản HEAD **không xóa các bản sao đã phát tán**. Việc viết lại history cũng cần phối hợp với người đang có clone, CI cache, bản mirror và nhánh; không thể buộc những người đã tải secret “quên” giá trị đó.
+Git is distributed: clones, forks, commits, tags, and backups retain objects that once held secrets. Deleting a line in HEAD **does not delete distributed copies**. Rewriting history also requires coordination across clones, CI caches, mirrors, and branches; people who already downloaded the secret cannot be forced to "forget" it.
 
-### 5.2. Quyền xem code bị nhầm với quyền dùng production
+### 5.2. Code Read Access Is Confused with Production Access
 
-Lập trình viên, reviewer, contractor hoặc hệ thống CI có thể cần đọc mã nguồn nhưng không cần truy cập dữ liệu production. Secret hard-code vô tình trao khả năng đăng nhập hoặc gọi API cho bất kỳ ai xem được giá trị, tạo đường truy cập vượt khỏi IdP/SSO của họ.
+Developers, reviewers, contractors, or CI systems may need to read source code without needing production data access. Hard-coded secrets inadvertently grant login or API access to anyone viewing the value, bypassing IdP/SSO controls.
 
-### 5.3. Secret tĩnh khó đổi và dễ tồn tại quá lâu
+### 5.3. Static Secrets Are Hard to Rotate and Live Too Long
 
-Credential trong code thường gắn chặt với nhiều bản deploy. Mỗi lần đổi secret lại phải cập nhật cấu hình, build, triển khai và phối hợp nhiều môi trường. Khi rotate khó, đội dự án có xu hướng giữ credential nhiều năm, tạo **standing access** không cần thiết.
+Credentials in code are tightly coupled to deployments. Changing a secret requires config edits, rebuilds, deploys, and multi-environment coordination. When rotation is painful, teams leave credentials unchanged for years, creating unnecessary **standing access**.
 
-### 5.4. Quyền của secret thường quá rộng
+### 5.4. Secret Permissions Are Often Overly Broad
 
-Một PAT hoặc cloud key của người quản trị có thể được dùng để chạy một tác vụ đọc đơn giản. Kẻ chiếm được credential sẽ có quyền **của credential**, không chỉ quyền tác vụ mà tác giả dự định. Vì thế thiết kế phải dùng RBAC/ABAC hoặc chính sách tài nguyên để giảm quyền từ nguồn cấp.
+An administrator's PAT or cloud key may be embedded to run a simple read task. Anyone capturing that credential inherits **the credential's permissions**, not the narrower intent of the script author. Design must apply RBAC/ABAC or resource policies at issuance to minimize scope.
 
-### 5.5. Dữ liệu có thể rò rỉ qua build và runtime
+### 5.5. Data Can Leak Through Builds and Runtimes
 
-Secret có thể xuất hiện trong class file, Java archive, client bundle, Docker layer, image history, crash dump, log lỗi, trace, build cache hoặc CI artifact. Đặc biệt, **mọi bí mật được đóng gói vào mã chạy trên trình duyệt/mobile đều phải coi là có thể được người dùng trích xuất**: không thể bảo vệ client secret bằng cách “obfuscate” frontend.
+Secrets can surface in class files, JARs, client bundles, Docker layers, image history, crash dumps, error logs, traces, build caches, and CI artifacts. Specifically, **any secret bundled into browser/mobile code must be treated as extractable by users**: frontend "obfuscation" cannot protect a client secret.
 
-### 5.6. Khó kiểm toán và quy trách nhiệm
+### 5.6. Difficult Auditing and Accountability
 
-Khi nhiều bản deploy cùng dùng một token, log ở API đích thường chỉ ghi **service principal/token ID**. Nó không cho biết ai đã sao chép key, ai thực hiện mỗi lệnh thông qua key hoặc ai còn giữ bản cũ. Việc định danh owner, ghi nhận nơi dùng và hạn quyền là yêu cầu cơ bản để điều tra.
+When multiple deployments share one token, target API logs typically record only the **service principal/token ID**. They do not show who copied the key, who issued which command via the key, or who still retains old copies. Naming owners, tracking usage sites, and scoping permissions are foundational for investigations.
 
-## 6. Luồng tấn công và phạm vi ảnh hưởng
+## 6. Attack Flow and Blast Radius
 
 ```mermaid
 flowchart TD
-    A[Secret được ghi trong source/config] --> B[Commit lên Git hoặc đóng gói]
-    B --> C[Clone / fork / PR / CI / image / artifact]
-    C --> D[Bên không phù hợp đọc được secret]
-    D --> E{Secret còn được chấp nhận?}
-    E -->|Không| F[Không dùng được secret đã thu hồi]
-    E -->|Có| G[Dùng secret để xác thực với hệ thống đích]
-    G --> H{Quyền hiệu lực của secret?}
-    H --> I[Đọc / thay đổi dữ liệu]
-    H --> J[Đổi cấu hình / cấp thêm quyền]
-    H --> K[Truy cập hệ thống khác qua quyền kế thừa]
-    I --> L[Kiểm toán và ứng cứu]
+    A[Secret written in source/config] --> B[Committed to Git or packaged]
+    B --> C[Clones / forks / PRs / CI / images / artifacts]
+    C --> D[Unauthorized party reads secret]
+    D --> E{Secret still accepted?}
+    E -->|No| F[Revoked secret fails]
+    E -->|Yes| G[Authenticate to target with secret]
+    G --> H{Effective secret permissions?}
+    H --> I[Read / modify data]
+    H --> J[Alter config / grant extra access]
+    H --> K[Pivot via inherited rights]
+    I --> L[Audit and incident response]
     J --> L
     K --> L
 ```
 
-Trong điều tra, cần tách **khả năng đã lộ** khỏi **bằng chứng đã bị lạm dụng**. Một secret active trong kho mã có rủi ro dù chưa thấy hành vi lạ. Ngược lại, không có log bất thường không chứng minh secret an toàn, vì telemetry có thể thiếu hoặc request trông giống tác vụ hợp lệ.
+During investigations, distinguish **potential exposure** from **evidence of abuse**. An active secret in a repository poses risk even without anomalous activity. Conversely, the absence of anomalous logs does not prove safety, since telemetry may be missing or malicious requests may resemble routine jobs.
 
-Mức ưu tiên khắc phục thường phụ thuộc vào:
+Remediation priority typically depends on:
 
-| Yếu tố | Rủi ro tăng khi |
+| Factor | Risk rises when |
 |---|---|
-| Khả năng truy cập nguồn | Repository public, nhiều bản fork/clone hoặc artifact phát hành rộng |
-| Quyền của credential | Có quyền admin, ghi/xóa, truy cập dữ liệu nhạy cảm, nhiều tenant/môi trường |
-| Thời gian hiệu lực | Không có expiry, không rotation, nhiều năm chưa review |
-| Khả năng lạm dụng | Có thể gọi API từ Internet, không ràng buộc workload/thiết bị/nguồn |
-| Độ khó thu hồi | Không biết nơi dùng, không có owner, nhiều hệ thống phụ thuộc |
-| Bằng chứng hoạt động | Log cho thấy sử dụng ngoài lịch/nguồn dự kiến, tạo token mới, thay đổi policy |
+| Source accessibility | Public repository, many forks/clones, or broadly distributed artifacts |
+| Credential permissions | Admin rights, write/delete, sensitive data access, cross-tenant/environment scope |
+| Validity lifetime | No expiration, no rotation, years without review |
+| Exploitability | Callable over the internet, no workload/device/network constraints |
+| Revocation difficulty | Unknown usage locations, no owner, many dependent systems |
+| Activity evidence | Logs show unexpected times/sources, new token creation, or policy changes |
 
-Không dùng mỗi điểm entropy của chuỗi để quyết định mức độ nghiêm trọng: **quyền thực tế và tình trạng còn hiệu lực của secret** thường quan trọng hơn định dạng nhìn bề ngoài.
+Never rely on string entropy alone to judge severity: **actual permissions and whether the secret remains valid** matter far more than surface formatting.
 
-## 7. Kiến trúc thay thế: mã nguồn chỉ chứa tham chiếu bí mật
+## 7. Alternative Architecture: Source Contains Only Secret References
 
-Nguyên tắc thiết kế là **không đưa plaintext credential vào source, artifact công khai hoặc kênh phân phối mã**. Ứng dụng dùng một **danh tính workload** để lấy secret lúc khởi chạy hoặc nhận credential ngắn hạn từ hạ tầng đã xác thực.
+The design principle is **never placing plaintext credentials in source, public artifacts, or code distribution channels**. Applications use a **workload identity** to fetch secrets at startup or obtain short-lived credentials from authenticated infrastructure.
 
 ```mermaid
 flowchart TD
     DEV[Developer / repository] --> BUILD[Build & CI/CD]
-    BUILD --> ARTIFACT[Artifact không chứa plaintext secret]
+    BUILD --> ARTIFACT[Artifact with no plaintext secrets]
     ARTIFACT --> RUNTIME[Runtime / workload]
     IDP[IdP / IAM: workload trust & policies] --> AUTH[Workload authentication]
     RUNTIME --> AUTH
     AUTH --> MANAGER[Secrets manager / token issuer]
-    MANAGER -->|Secret hoặc token ngắn hạn| RUNTIME
+    MANAGER -->|Secret or short-lived token| RUNTIME
     RUNTIME --> API[Database / API / cloud resource]
     OWNER[Business & technical owner] --> POLICY[RBAC / ABAC / rotation / TTL]
     POLICY --> IDP
@@ -175,51 +175,51 @@ flowchart TD
     API --> AUDIT
 ```
 
-Các thành phần:
+Components:
 
-1. **Source repository** chứa tên cấu hình, endpoint không nhạy cảm và *tham chiếu* đến secret, chẳng hạn `orders/prod/db/read-only`; không chứa giá trị cần giữ bí mật.
-2. **Workload identity** xác nhận ứng dụng đang chạy trong môi trường được tin cậy. Có thể là managed identity, Kubernetes service account gắn định danh hoặc OIDC workload federation tùy nền tảng.
-3. **Issuer/secrets manager** kiểm tra quyền của workload rồi cung cấp secret hoặc token có scope/TTL thích hợp.
-4. **RBAC/ABAC** giới hạn tài nguyên, thao tác, môi trường, namespace, dự án hoặc các điều kiện được hệ thống đích hỗ trợ.
-5. **Runtime** nhận secret qua kênh an toàn, giữ trong bộ nhớ hoặc cơ chế mount có kiểm soát, tránh ghi log và giải phóng/rotate theo vòng đời.
-6. **Audit và owner** cho biết ai có thể đổi secret, workload nào được lấy, thời điểm phát hành/sử dụng và khi nào đã thu hồi.
+1. **Source repository** stores config keys, non-sensitive endpoints, and secret *references* like `orders/prod/db/read-only`, never confidential values.
+2. **Workload identity** verifies the app runs in a trusted environment—such as managed identity, bound Kubernetes service accounts, or OIDC workload federation depending on the platform.
+3. **Issuer/secrets manager** checks the workload's authorization and delivers scoped, TTL-bounded secrets or tokens.
+4. **RBAC/ABAC** restricts resources, actions, environments, namespaces, projects, or supported target conditions.
+5. **Runtime** receives secrets over secure channels, keeps them in memory or controlled mounts, avoids logging them, and releases/rotates per lifecycle.
+6. **Audit and owners** track who may change secrets, which workloads retrieve them, issuance/usage timestamps, and revocation.
 
-**Secret manager không tự sửa quyền quá rộng.** Nếu mọi workload đều có thể đọc mọi secret production, anti-pattern chỉ chuyển từ repository sang kho bí mật. Cần phân tách role theo ứng dụng, môi trường và nhiệm vụ.
+**A secrets manager does not automatically fix overly broad permissions.** If every workload can read every production secret, the anti-pattern merely moves from Git to the vault. Separate roles by application, environment, and duty.
 
-## 8. Ưu tiên không cần secret dài hạn: workload federation
+## 8. Prefer Secretless Design First: Workload Federation
 
-Với hệ thống hỗ trợ, nên tránh tạo key tĩnh rồi cất trong vault nếu có thể dùng **workload identity federation** hoặc managed identity.
+Where supported, avoid minting static keys stored in vaults if **workload identity federation** or managed identities can be used.
 
-Ví dụ quy trình:
+Example workflow:
 
-1. CI hoặc ứng dụng chạy trong một môi trường đã có identity được quản lý.
-2. Nền tảng phát hành một **assertion/token ngắn hạn** thể hiện workload, issuer, audience và thông tin đáng tin cậy.
-3. Dịch vụ IAM của đích kiểm tra trust policy: issuer, subject, audience, nhánh/môi trường hoặc điều kiện tương đương.
-4. IAM cấp **credential tạm thời** đúng resource/scope.
-5. Workload sử dụng credential; sau TTL nó hết hạn và phải xin lại theo chính sách.
+1. CI or the application runs in an environment with a managed identity.
+2. The platform issues a **short-lived assertion/token** stating workload, issuer, audience, and trusted claims.
+3. The target IAM service checks its trust policy: issuer, subject, audience, branch/environment, or equivalent conditions.
+4. IAM issues **temporary credentials** scoped to exact resources.
+5. The workload uses the credentials; after TTL expires, it re-acquires them per policy.
 
 ```mermaid
 sequenceDiagram
     participant W as CI / workload
-    participant O as OIDC issuer / nền tảng
-    participant I as IAM đích
-    participant T as API / tài nguyên
-    W->>O: Xin assertion theo danh tính workload
-    O-->>W: Token ngắn hạn đã ký
-    W->>I: Đổi assertion lấy credential giới hạn scope
-    I->>I: Kiểm tra issuer, audience, subject, policy
-    I-->>W: Credential tạm thời / expiry
-    W->>T: Gọi API bằng credential tạm thời
-    T-->>W: Kết quả theo quyền được cấp
+    participant O as OIDC issuer / platform
+    participant I as Target IAM
+    participant T as API / resource
+    W->>O: Request assertion for workload identity
+    O-->>W: Signed short-lived token
+    W->>I: Exchange assertion for scoped credentials
+    I->>I: Verify issuer, audience, subject, policy
+    I-->>W: Temporary credentials / expiry
+    W->>T: Call API with temporary credentials
+    T-->>W: Response per granted permissions
 ```
 
-Federation **không có nghĩa mọi token đều an toàn**. Trust policy cho phép sai subject/branch/repository, audience quá rộng, runner không tin cậy hoặc role ở đích quá mạnh đều có thể cho phép workload không phù hợp xin credential. Phải bảo vệ pipeline, rà soát trust relation và kiểm tra quyền thực tế ở đích.
+Federation **does not automatically make every token safe**. Over-permissive subject/branch/repository trust rules, overly broad audiences, untrusted runners, or over-privileged target roles still let unauthorized workloads obtain credentials. Secure pipelines, review trust relations, and verify effective target permissions.
 
-Khi federation không khả dụng, secret manager với **credential có hạn, rotation tự động, quyền đọc theo workload và audit** là lựa chọn hợp lý; kế hoạch dài hạn nên giảm phụ thuộc vào khóa tĩnh.
+When federation is unavailable, a secrets manager offering **bounded credentials, automated rotation, workload-scoped read policies, and audits** is a solid choice; long-term roadmaps should reduce reliance on static keys.
 
-## 9. Cấu hình Java/Spring Boot không nhúng mật khẩu
+## 9. Java/Spring Boot Configuration Without Embedded Passwords
 
-Một chương trình Java nên nhận cấu hình từ môi trường thực thi hoặc secret provider theo chính sách. Ví dụ tối giản với biến môi trường:
+A Java program should receive configuration from its execution environment or a secret provider per policy. Minimal example using environment variables:
 
 ```java
 public final class DbCredentialConfig {
@@ -235,65 +235,65 @@ public final class DbCredentialConfig {
 }
 ```
 
-Đoạn code này minh họa **tách nguồn credential khỏi source** và xử lý thiếu cấu hình. Trong ứng dụng thực tế nên dùng cơ chế binding/config của framework hoặc secret provider tích hợp; không lưu biến trả về vào log, exception message, endpoint debug hoặc public field.
+This snippet illustrates **separating credential sources from code** and failing safely on missing config. Production applications should use framework config binding or integrated secret providers; never write the returned value into logs, exception messages, debug endpoints, or public fields.
 
-Trong Spring Boot, có thể dùng cơ chế binding của framework để cung cấp biến môi trường `SPRING_DATASOURCE_PASSWORD` khi ứng dụng chạy, mà không khai báo giá trị mật khẩu trong YAML. Ví dụ cấu hình kết nối:
+In Spring Boot, framework binding can inject `SPRING_DATASOURCE_PASSWORD` at runtime without declaring password values in YAML. Example connection config:
 
 ```yaml
 spring:
   datasource:
     url: "jdbc:postgresql://db.internal:5432/orders"
     username: "orders_runtime"
-# Password được cung cấp qua SPRING_DATASOURCE_PASSWORD lúc chạy.
+# Password is supplied via SPRING_DATASOURCE_PASSWORD at runtime.
 ```
 
-**Không coi environment variable là kho bí mật an toàn mặc định.** Giá trị vẫn có thể bị lộ qua quyền đọc môi trường tiến trình, debug endpoint, crash dump, script CI hoặc logs. Phải bảo vệ môi trường chạy, quyền xem biến, secret injection và vòng đời quay vòng. Với yêu cầu bảo mật cao, tích hợp secrets manager hoặc cấp credential ngắn hạn qua workload identity thường tốt hơn.
+**Do not treat environment variables as a secure vault by default.** Values can leak via process-env inspection, debug endpoints, crash dumps, CI scripts, or logs. Protect the runtime environment, variable-read permissions, secret injection, and rotation lifecycle. For stricter security requirements, direct secrets manager integration or short-lived workload-identity credentials are preferred.
 
-### 9.1. Ví dụ cấu hình sai và đúng theo mục đích
+### 9.1. Examples of Wrong vs. Appropriate Approaches
 
-| Cách làm | Đánh giá | Lý do |
+| Approach | Assessment | Reason |
 |---|---|---|
-| Viết `password: "<actual-password>"` trong YAML commit lên Git | **Sai** | Plaintext secret phát tán qua source/history |
-| Đưa mật khẩu vào Base64 rồi hard-code | **Sai** | Decode được, không thay đổi quyền truy cập |
-| Đặt secret trong `.env` và commit | **Sai** | Vẫn là plaintext trong repository |
-| `.env` local không được commit, quyền file hạn chế | **Chỉ phù hợp một số môi trường dev** | Vẫn phải kiểm soát backup, chia sẻ và việc secret từng bị commit |
-| CI inject secret từ vault vào runtime | **Tốt hơn** | Không gắn secret vào mã; cần kiểm soát CI logs/artifact và quyền đọc vault |
-| Workload lấy token ngắn hạn qua federation | **Ưu tiên khi hỗ trợ** | Giảm credential tĩnh, kiểm soát trust và quyền của workload |
-| Lưu ciphertext mã hóa trong repository theo cơ chế quản lý khóa độc lập | **Có thể phù hợp nếu thiết kế đúng** | Chỉ lưu ciphertext; quyền giải mã, key rotation, audit và pipeline phải được quản trị |
+| Writing `password: "<actual-password>"` in YAML committed to Git | **Wrong** | Plaintext secret spreads across source and history |
+| Base64-encoding and hard-coding the password | **Wrong** | Trivially decoded; changes nothing about access |
+| Putting secrets in `.env` and committing it | **Wrong** | Still plaintext inside the repository |
+| Local uncommitted `.env` with restricted file permissions | **Suited only to some dev setups** | Must still guard against backups, sharing, and accidental commits |
+| CI injecting vault secrets at runtime | **Better** | Keeps secrets out of code; must guard CI logs/artifacts and vault read policies |
+| Workload fetching short-lived tokens via federation | **Preferred when supported** | Eliminates static credentials; enforces workload trust and scoping |
+| Storing ciphertext in repo with independent key management | **Conditionally viable if designed properly** | Repo holds only ciphertext; decryption rights, key rotation, audits, and pipelines must be governed |
 
-Mã hóa secret để lưu dưới dạng ciphertext trong repo là một phương án có điều kiện. Nếu khóa giải mã cũng nằm trong repo hoặc mọi reviewer đều có quyền giải mã production, lợi ích bảo mật gần như mất đi.
+Encrypting secrets as ciphertext inside a repo is conditional. If the decryption key sits in the same repo or every reviewer can decrypt production secrets, security gains largely vanish.
 
-## 10. Git và lịch sử: vì sao xóa khỏi HEAD chưa đủ?
+## 10. Git and History: Why Deleting from HEAD Is Not Enough
 
-Khi một credential bị commit, có ít nhất bốn nơi phải cân nhắc:
+When a credential is committed, at least four areas must be addressed:
 
-- **Working tree/HEAD**: phiên bản hiện tại của mã.
-- **Lịch sử và ref Git**: commit cũ, tag, branch, reflog, fork, mirror.
-- **Hệ sinh thái phát triển**: PR diff, review comment, issue, chat, CI log, job cache, artifact, search index.
-- **Artifact và runtime**: Java archive, image layer, build cache, container, máy chủ, bản backup.
+- **Working tree/HEAD**: current code version.
+- **Git history and refs**: older commits, tags, branches, reflogs, forks, mirrors.
+- **Development ecosystem**: PR diffs, review comments, issues, chat, CI logs, job caches, artifacts, search indexes.
+- **Artifacts and runtime**: JARs, image layers, build caches, containers, hosts, backups.
 
-Thứ tự xử lý ưu tiên khi secret thực sự bị lộ là **revoke/rotate tại issuer**, thay code để lấy secret mới qua kênh quản lý, kiểm tra phụ thuộc và mới thực hiện làm sạch repository/history theo quy trình được phê duyệt. **Rewrite history không thay thế rotation** vì bản sao cũ vẫn có thể tồn tại ngoài tầm kiểm soát.
+When a real secret leaks, the priority sequence is **revoke/rotate at the issuer**, update code to fetch the new secret via managed channels, check dependencies, and only then scrub repository/history per approved procedures. **Rewriting history never replaces rotation** because old copies may still exist outside control.
 
-Khi phải viết lại Git history để giảm khả năng tiếp tục xuất hiện plaintext, cần phối hợp người sở hữu repository, nhánh bảo vệ, commit đã tham chiếu từ hệ thống ngoài, fork/mirror và lịch sử CI. Việc này có thể thay đổi hash commit và ảnh hưởng người đang làm việc. Bảo toàn bằng chứng cần thiết cho điều tra theo quy trình, không tự xóa toàn bộ dấu vết nếu đang có incident.
+When Git history must be rewritten to reduce ongoing plaintext exposure, coordinate with repository owners, protected branches, external commit references, forks/mirrors, and CI history. Rewriting alters commit hashes and affects active contributors. Preserve forensic evidence required by incident procedures rather than wiping traces mid-investigation.
 
-Để phòng ngừa, cấu hình `.gitignore` giúp tránh thêm **file chưa tracked**, nhưng **không xóa file đã commit và không bảo vệ các secret trong file tracked**. Vì vậy cần kết hợp policy, kiểm tra trước commit, scanner ở pull request và kiểm tra cả lịch sử có liên quan.
+Preventively, `.gitignore` blocks **untracked files** from being added, yet **neither removes already-committed files nor protects secrets inside tracked files**. Combine repository policies, pre-commit checks, PR scanners, and history checks.
 
-## 11. CI/CD: nơi secret có thể phát tán ngoài source
+## 11. CI/CD: Where Secrets Spread Outside Source
 
-CI thường có quyền tải source, chạy script, tạo artifact và triển khai. Nếu dùng một key production dài hạn cho mọi workflow, rủi ro từ một pull request hoặc runner bị chiếm có thể lan sang hệ thống đích.
+CI systems typically read source, run scripts, build artifacts, and deploy. Using one long-lived production key across workflows lets a compromised PR or runner threaten target systems.
 
-Các nguyên tắc chính:
+Core principles:
 
-1. **Tách môi trường:** pipeline build/test không mặc nhiên có credential triển khai production; môi trường deploy cần kiểm tra nhánh/tag và phê duyệt tương ứng.
-2. **Giới hạn permission của job:** chỉ cấp quyền tối thiểu cho repository và khả năng xin identity token khi thực sự cần.
-3. **Ưu tiên OIDC federation:** CI đổi assertion workload thành credential ngắn hạn có scope ở hệ thống đích.
-4. **Không truyền secret cho code không tin cậy:** kiểm tra quyền của PR từ fork, build plugin, dependency và step do bên thứ ba cung cấp.
-5. **Không in credential ra log:** tránh `echo`, trace verbose, dump toàn bộ env, set-x hoặc command line chứa mật khẩu.
-6. **Không nhúng secret vào artifact:** kiểm tra Dockerfile, build ARG/ENV, layer, output test, source map, client bundle và cache.
-7. **Hạn chế nơi lưu kết quả:** bảo vệ artifact, log, runner và môi trường deployment theo mức nhạy cảm.
-8. **Có owner và bằng chứng:** ghi workload ID, repo/workflow, target, phạm vi quyền, thời điểm cấp/thu hồi và truy vết một deploy.
+1. **Separate environments:** build/test pipelines must not hold production deploy credentials by default; deploy environments require branch/tag checks and approvals.
+2. **Restrict job permissions:** grant minimal repository permissions and identity-token issuance only where needed.
+3. **Prefer OIDC federation:** CI exchanges workload assertions for short-lived scoped target credentials.
+4. **Never expose secrets to untrusted code:** guard fork PRs, build plugins, dependencies, and third-party steps.
+5. **Never print credentials to logs:** avoid `echo`, verbose tracing, full env dumps, `set -x`, or passwords on command lines.
+6. **Never bake secrets into artifacts:** check Dockerfiles, build `ARG`/`ENV`, image layers, test outputs, source maps, client bundles, and caches.
+7. **Restrict storage access:** protect artifacts, logs, runners, and deploy environments according to sensitivity.
+8. **Maintain owners and evidence:** record workload ID, repo/workflow, target, permission scope, issuance/revocation times, and deploy traceability.
 
-Một workflow CI minh họa chỉ nêu quyền cơ bản, chưa tích hợp nhà cung cấp nào:
+Illustrative CI workflow showing minimal permissions without vendor lock-in:
 
 ```yaml
 name: deploy-with-workload-identity
@@ -311,102 +311,102 @@ jobs:
         run: ./scripts/deploy-with-federation.sh
 ```
 
-Ví dụ này chỉ thể hiện **ý tưởng cấu hình**. Workload federation chỉ hoạt động khi script, IAM đích và trust policy đã được cấu hình đúng, có kiểm tra issuer/subject/audience; nó không tự động hoạt động nhờ `id-token: write`. Quyền `id-token: write` cũng phải được giới hạn vào job/môi trường thật sự cần thiết.
+This example expresses **configuration intent only**. Workload federation works only when the script, target IAM, and trust policy are properly configured to validate issuer/subject/audience; `id-token: write` alone enables nothing automatically, and must itself be restricted to jobs/environments that truly need it.
 
-## 12. Quản lý credential theo vòng đời và ownership
+## 12. Managing Credentials by Lifecycle and Ownership
 
-Một credential đúng thiết kế phải có **issuer, chủ thể sử dụng, owner, scope, ngày cấp, hạn/rotation, nơi sử dụng và cách thu hồi**.
+A properly designed credential tracks **issuer, consumer subject, owner, scope, issue date, expiration/rotation, usage locations, and revocation method**.
 
-| Giai đoạn | Việc phải thực hiện | Bằng chứng cần có |
+| Stage | Required actions | Required evidence |
 |---|---|---|
-| **Yêu cầu** | Xác định workload, tài nguyên, action và người chịu trách nhiệm | Ticket, owner, lý do |
-| **Cấp** | Tạo credential bằng issuer hợp lệ với scope và TTL phù hợp | Credential ID, policy, thời điểm cấp |
-| **Phân phối** | Cấp cho runtime qua secret manager/federation, không qua source/chat | Audit lần lấy hoặc token exchange |
-| **Sử dụng** | Kiểm soát nơi chạy, quyền thực tế, log và bất thường | Workload ID, session/correlation ID |
-| **Rotation** | Cấp secret mới, chuyển consumer, xác minh và vô hiệu secret cũ | Thời điểm cutover, kết quả tại đích |
-| **Thu hồi** | Revoke khi workload dừng, owner đổi, lộ secret hoặc hết hạn | Trạng thái issuer/target, lần dùng sau revoke |
-| **Rà soát** | Kiểm tra owner, quyền, TTL, nơi dùng, đối tượng không hoạt động | Quyết định review và remediation |
+| **Request** | Identify workload, resource, actions, and accountable owner | Ticket, owner, justification |
+| **Issuance** | Mint credential via valid issuer with proper scope and TTL | Credential ID, policy, issuance timestamp |
+| **Distribution** | Deliver to runtime via secrets manager/federation, never source/chat | Retrieval audit or token exchange log |
+| **Usage** | Control execution environment, effective permissions, logs, anomalies | Workload ID, session/correlation ID |
+| **Rotation** | Issue new secret, switch consumers, verify, disable old secret | Cutover timestamp, target confirmation |
+| **Revocation** | Revoke on workload retirement, owner change, leak, or expiry | Issuer/target status, post-revoke usage check |
+| **Review** | Inspect owner, permissions, TTL, usage sites, dormant objects | Review decisions and remediation |
 
-Đối với việc rotate secret không hỗ trợ song song hai giá trị, phải có kế hoạch tránh downtime, nhưng **thời gian chờ chuyển đổi không được bị kéo dài vô hạn**. Nếu phát hiện secret lộ đang bị khai thác, ưu tiên cô lập và thu hồi khẩn theo mức rủi ro, đồng thời phối hợp khôi phục dịch vụ.
+When rotating secrets on systems lacking dual-active support, plan cutovers to avoid downtime, yet **never allow transition delays to drag on indefinitely**. If a leaked secret is actively exploited, prioritize urgent containment and revocation per risk while coordinating service recovery.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Issued: Kiểm tra owner và policy
-    Issued --> Active: Phân phối an toàn tới workload
-    Active --> Rotating: Tới lịch hoặc phát hiện rủi ro
-    Rotating --> Active: Consumer dùng credential mới
-    Rotating --> Revoked: Credential cũ bị vô hiệu
-    Active --> Revoked: Leaver / đóng workload / incident
-    Active --> Expired: TTL kết thúc
-    Revoked --> Verified: Kiểm tra không còn hiệu lực
-    Expired --> Verified: Kiểm tra hành vi hết hạn
+    Requested --> Issued: Check owner and policy
+    Issued --> Active: Securely delivered to workload
+    Active --> Rotating: Scheduled or risk detected
+    Rotating --> Active: Consumer uses new credential
+    Rotating --> Revoked: Old credential disabled
+    Active --> Revoked: Leaver / workload retired / incident
+    Active --> Expired: TTL elapsed
+    Revoked --> Verified: Confirm no longer valid
+    Expired --> Verified: Confirm expiration behavior
     Verified --> [*]
 ```
 
-Trạng thái minh họa nên được hiểu **theo từng credential version**: khi xoay vòng, bản cũ đi đến `Revoked` còn bản mới có chu kỳ `Issued → Active` riêng. Không có nghĩa một credential đã thu hồi trở thành active trở lại.
+These illustrative states apply **per credential version**: on rotation, the old version transitions to `Revoked` while the new version follows its own `Issued → Active` lifecycle. A revoked credential must never revert to active.
 
-## 13. Joiner–Mover–Leaver: xử lý secret do con người tạo ra
+## 13. Joiner–Mover–Leaver: Handling Human-Created Secrets
 
-### 13.1. Joiner — cấp quyền, không cấp “một khóa dùng chung”
+### 13.1. Joiner — Grant Access, Not a "Shared Key"
 
-Nhân viên mới cần account cá nhân trong IdP, đăng nhập SSO/MFA và nhận role theo công việc. Nếu công việc là phát triển ứng dụng, người đó có thể được quyền **quản trị secret metadata hoặc triển khai trong môi trường dev**, nhưng không mặc định được đọc plaintext secret production.
+New hires receive personal IdP accounts, SSO/MFA login, and job-appropriate roles. A developer may receive rights to **manage secret metadata or deploy in dev**, without default read access to plaintext production secrets.
 
-Khi tạo một integration mới, cần ghi nhận **business owner, technical owner và workload identity**, tránh coi credential của người tạo là tài khoản vận hành lâu dài. Quyền thao tác trên secret manager nên tách với quyền ứng dụng lấy secret lúc runtime.
+When creating a new integration, record **business owner, technical owner, and workload identity**, avoiding treating the creator's personal credential as a long-term service account. Rights to administer secrets-manager configs should be separated from runtime secret retrieval.
 
-### 13.2. Mover — chuyển role và rà soát mọi đường truy cập
+### 13.2. Mover — Transition Roles and Review All Access Paths
 
-Khi nhân viên đổi bộ phận/dự án, gỡ role cũ và rà soát quyền đọc/chỉnh secret, quyền deploy, service principal họ quản lý và các token cá nhân đã cấp. Nếu workload còn hoạt động, chuyển owner và giảm quyền về nhu cầu thật; không để API key của đội cũ tiếp tục sống chỉ vì pipeline vẫn chạy.
+When an employee switches teams or projects, remove old roles and review secret read/edit rights, deploy permissions, service principals they managed, and personal tokens. If a workload stays active, hand over ownership and trim rights to actual need; never leave an old team's API key alive merely because a pipeline still runs.
 
-### 13.3. Leaver — thu hồi cả credential ngoài SSO
+### 13.3. Leaver — Revoke Out-of-Band Credentials Too
 
-Disable IdP và ngăn đăng nhập mới qua SSO là cần thiết, nhưng chưa chắc thu hồi được:
+Disabling the IdP and blocking SSO logins are necessary, yet do not reliably revoke:
 
-- PAT/API token do người đó tạo ở hệ thống bên ngoài.
-- Cloud access key hoặc SSH private key từng dùng để truy cập trực tiếp.
-- Tài khoản local, session, refresh token, certificate và khóa đăng nhập phụ.
-- Secret chung hoặc mật khẩu của service account người đó từng biết.
-- Quyền lấy bí mật trong vault, cấu hình CI/CD hoặc cơ chế impersonation.
+- PATs/API tokens created by the user in external systems.
+- Cloud access keys or SSH private keys used for direct access.
+- Local accounts, sessions, refresh tokens, certificates, and secondary keys.
+- Shared secrets or service-account passwords previously known by the user.
+- Vault retrieval rights, CI/CD configs, or impersonation paths.
 
-Với người rời tổ chức, phải **thu hồi credential cá nhân và quyền lấy/đổi secret**, rà soát rotation với các secret từng được biết, đồng thời **bàn giao owner cho workload**. Một service account thuộc ứng dụng không nên bị xóa máy móc chỉ vì owner nhân sự đã Leaver; cần xác minh phụ thuộc và chuyển đổi an toàn.
+At departure, **revoke personal credentials and secret read/modify permissions**, evaluate rotating any secrets the person knew, and **hand over workload ownership**. An application service account must not be blindly deleted merely because its human owner departed; verify dependencies and transition safely.
 
-### 13.4. Tài khoản bên ngoài và nhà thầu
+### 13.4. External and Contractor Accounts
 
-Nhà thầu có thể không xuất hiện trong HRIS của nhân viên, nhưng vẫn có repo access, secret access hoặc token vendor. Cần sponsor nội bộ, hạn hợp đồng, thời điểm kết thúc và quá trình deprovisioning riêng. Khi sponsor chuyển bộ phận hoặc nghỉ việc, quyền của nhà thầu và trách nhiệm review cũng phải được rà soát.
+Contractors may not appear in employee HRIS yet hold repo access, secret access, or vendor tokens. Require an internal sponsor, contract expiration, end timestamp, and dedicated deprovisioning. When a sponsor transfers or departs, contractor access and review accountability must also be re-evaluated.
 
-## 14. IdP, SSO, SCIM, RBAC/ABAC giúp gì và không giúp gì?
+## 14. What IdP, SSO, SCIM, and RBAC/ABAC Do—and Do Not—Solve
 
-| Thành phần | Vai trò | Giới hạn liên quan hard-coded credential |
+| Component | Role | Limitation regarding hard-coded credentials |
 |---|---|---|
-| **IdP** | Quản lý danh tính, trạng thái nhân sự và xác thực | API key độc lập với IdP có thể vẫn active sau khi account bị khóa |
-| **SSO/MFA** | Bảo vệ luồng đăng nhập có liên kết IdP | Secret hard-code gọi API trực tiếp có thể không đi qua MFA hay SSO |
-| **SCIM/provisioning** | Tạo/cập nhật/vô hiệu user, nhóm và thuộc tính ứng dụng hỗ trợ | Không tự thu hồi mọi secret, PAT, session hay credential tích hợp |
-| **RBAC** | Giới hạn quyền lấy secret, quản lý và dùng tài nguyên | Role cấp quá rộng làm secret lộ có phạm vi ảnh hưởng lớn |
-| **ABAC** | Ràng buộc thuộc tính workload, môi trường, thời gian và tài nguyên | Thuộc tính sai hoặc policy không thực thi tại đích làm kiểm soát vô hiệu |
-| **PAM/PIM** | Kiểm soát đặc quyền, checkout/rotation, JIT | Secret đã từng commit vẫn phải thu hồi dù được đưa vào vault sau đó |
-| **IGA/access review** | Xác nhận owner, mục đích, quyền và quá trình thu hồi | Review không sửa được vấn đề nếu quyết định revoke không chạy tại đích |
-| **Secrets manager / issuer** | Cấp phát, lưu, rotate và revoke credential có kiểm toán | Cần trust, policy, identity và cấu hình runtime đúng |
+| **IdP** | Manages identities, workforce status, and authentication | API keys decoupled from IdP stay active after account lock |
+| **SSO/MFA** | Protects IdP-integrated login flows | Hard-coded secrets calling APIs directly bypass MFA and SSO |
+| **SCIM/provisioning** | Creates/updates/disables supported app users, groups, attributes | Does not revoke all secrets, PATs, sessions, or integration keys |
+| **RBAC** | Bounds secret-access, admin, and resource rights | Over-broad roles give leaked secrets a massive blast radius |
+| **ABAC** | Enforces workload, environment, time, and resource conditions | Stale attributes or missing target enforcement nullify controls |
+| **PAM/PIM** | Governs privileges, checkouts/rotation, JIT | Previously committed secrets must still be revoked even after moving to a vault |
+| **IGA/access review** | Certifies owners, purpose, permissions, and revocation | Reviews fail if revoke decisions never execute at targets |
+| **Secrets manager / issuer** | Mints, stores, rotates, and revokes audited credentials | Still requires sound trust, policy, identity, and runtime config |
 
-Điểm trung tâm: **không thể dùng đăng nhập SSO an toàn để biện hộ cho một API key production nằm trong Git**. Cơ chế xác thực của credential đó là một đường truy cập riêng và phải được quản trị theo vòng đời của nó.
+Core takeaway: **secure SSO logins cannot excuse a production API key sitting in Git**. That credential's authentication path is an independent entry vector and must be governed across its own lifecycle.
 
-## 15. Phát hiện sớm bằng secret scanning và kiểm tra ngữ cảnh
+## 15. Early Detection via Secret Scanning and Context Checks
 
-### 15.1. Các lớp phát hiện
+### 15.1. Detection Layers
 
-Nên triển khai:
+Implement scanning across:
 
-1. **Editor/pre-commit:** cảnh báo trước khi developer commit những chuỗi có mẫu secret hoặc private key.
-2. **Pull request/CI:** quét phần thay đổi và các tệp nhạy cảm; có chính sách chặn merge khi xác minh có secret thật.
-3. **Repository/history:** kiểm tra nhánh, tag và commit đã có; đối chiếu phát hiện từ Git hosting.
-4. **Artifact/container:** kiểm tra image, bundle, layer, build output, cấu hình hoặc file bị đóng gói nhầm.
-5. **Runtime/issuer:** kiểm kê credential active, thời gian hiệu lực, lần dùng và credential không có owner.
-6. **Event/incident:** theo dõi cảnh báo từ provider khi một secret bị phát hiện hoặc có hành vi sử dụng bất thường.
+1. **Editor/pre-commit:** warn developers before committing secret patterns or private keys.
+2. **Pull request/CI:** scan diffs and sensitive files; enforce merge blocks when a real secret is confirmed.
+3. **Repository/history:** scan existing branches, tags, and commits; correlate alerts from Git hosting.
+4. **Artifacts/containers:** inspect images, bundles, layers, build outputs, configs, or accidentally packaged files.
+5. **Runtime/issuer:** inventory active credentials, lifetimes, usage, and unowned credentials.
+6. **Events/incidents:** monitor provider alerts when secrets surface or exhibit anomalous use.
 
-Các công cụ thường kết hợp **mẫu định dạng, entropy, kiểm tra ngữ cảnh và xác minh trạng thái**. Dữ liệu giả, hash, identifier công khai và chuỗi ngẫu nhiên có thể tạo false positive. Quy trình triage phải phân biệt rõ `SUSPECTED`, `VERIFIED_SECRET`, `REVOKED` và `FALSE_POSITIVE`; không âm thầm bỏ qua kết quả vì pipeline đang bị chặn.
+Scanners usually combine **format patterns, entropy, context checks, and validity verification**. Dummy data, hashes, public IDs, and random strings can trigger false positives. Triage workflows must clearly distinguish `SUSPECTED`, `VERIFIED_SECRET`, `REVOKED`, and `FALSE_POSITIVE`; never silently dismiss findings merely to unblock a pipeline.
 
-**Không đưa secret thật vào issue, bình luận PR, ticket hoặc log scanner** để giải thích phát hiện. Báo cáo nên dùng fingerprint hoặc identifier an toàn, đường dẫn và vị trí đã được hạn chế truy cập, issuer, mức rủi ro, trạng thái xử lý.
+**Never paste real secrets into issues, PR comments, tickets, or scanner logs** to explain a finding. Reports should reference safe fingerprints/IDs, restricted file paths/locations, issuer, risk level, and remediation status.
 
-### 15.2. Quy tắc scanner minh họa
+### 15.2. Illustrative Scanner Policy
 
 ```yaml
 secretScanningPolicy:
@@ -428,39 +428,39 @@ secretScanningPolicy:
     recordReviewer: true
 ```
 
-Đây là **chính sách ví dụ để diễn đạt ý tưởng**, không phải file cấu hình có thể nạp trực tiếp vào một secret scanner cụ thể. Tên công cụ, định dạng rule và khả năng xác minh cần kiểm tra theo nền tảng triển khai.
+This is an **illustrative policy expressing concepts**, not a drop-in config for a specific secret scanner. Verify tool names, rule syntax, and validation features per platform.
 
-## 16. Incident response khi đã commit credential
+## 16. Incident Response After Committing a Credential
 
-Khi credential thật đã xuất hiện trong source hoặc artifact, giả định rằng người có quyền truy cập tới bản sao đó **có thể đã thấy giá trị**. Cần hành động theo mức nhạy cảm và mức bằng chứng:
+Once a real credential appears in source or an artifact, assume anyone with read access to that copy **may have seen the value**. Act according to sensitivity and evidence:
 
-### Bước 1 — Xác định secret, owner và phạm vi
+### Step 1 — Identify Secret, Owner, and Scope
 
-Xác định loại credential, issuer, resource, người/workload đứng tên, quyền hiệu lực, thời điểm phát hành, lần dùng, repository/commit hoặc artifact liên quan, mức public/private và các hệ thống có thể đã sao chép. Không tải/hiển thị toàn bộ secret trong kênh báo cáo.
+Determine credential type, issuer, resource, owning person/workload, effective permissions, issuance time, usage history, affected repos/commits/artifacts, public/private exposure, and downstream copies. Never post the full secret in reporting channels.
 
-### Bước 2 — Chặn khả năng sử dụng credential lộ
+### Step 2 — Block Use of the Exposed Credential
 
-**Revoke ngay** nếu có dấu hiệu lạm dụng hoặc rủi ro cao; nếu credential thiết yếu đang vận hành, phối hợp cấp bản thay thế và chuyển consumer trong giới hạn ứng cứu cho phép. Một số hệ thống hỗ trợ hai phiên bản để xoay vòng an toàn; số khác cần cắt truy cập, khôi phục dịch vụ sau đó. Bảo vệ hệ thống và dữ liệu phải được ưu tiên theo chính sách ứng cứu sự cố.
+**Revoke immediately** if abuse is suspected or risk is high; if a critical production credential is active, coordinate issuing a replacement and switching consumers within incident tolerances. Some systems support dual-version safe rotation; others require cutting access first and restoring service afterward. Protecting systems and data takes priority per incident response policy.
 
-### Bước 3 — Cấp credential thay thế an toàn
+### Step 3 — Issue a Safe Replacement Credential
 
-Chuyển ứng dụng sang workload identity, federation hoặc vault. Credential mới phải khác giá trị cũ, có quyền và TTL phù hợp, chỉ phân phối cho workload hợp lệ. Không commit giá trị mới để “sửa nhanh”, vì như vậy lặp lại sự cố.
+Migrate the app to workload identity, federation, or a vault. The new credential must differ from the old value, carry least-privilege scope and TTL, and reach only authorized workloads. Never commit the new secret as a "quick fix," which repeats the incident.
 
-### Bước 4 — Xác nhận thu hồi tại đích
+### Step 4 — Verify Revocation at the Target
 
-Kiểm tra status ở issuer, quyền hiệu lực, phiên/token liên quan và các log sử dụng sau thời điểm thu hồi. Trường hợp không thể kiểm chứng bằng API, ghi rõ giới hạn và dùng kiểm soát bù trừ có owner. **Một lệnh revoke báo thành công chưa luôn chứng minh session hoặc credential khác đã bị vô hiệu.**
+Check issuer status, effective permissions, related sessions/tokens, and post-revocation usage logs. Where API verification is impossible, document the limitation and apply owned compensating controls. **A successful revoke API call does not always prove existing sessions or derived credentials are invalidated.**
 
-### Bước 5 — Làm sạch nơi rò rỉ
+### Step 5 — Clean Exposure Paths
 
-Sửa mã để không cần secret, loại bỏ plaintext khỏi cấu hình và pipeline, kiểm tra PR, CI logs, cache, image, artifact, mirror. Nếu cần rewrite history, thực hiện phối hợp theo quy trình quản trị repository và bảo toàn bằng chứng điều tra. Giới hạn quyền đọc vào các nguồn chưa được làm sạch.
+Refactor code to avoid embedded secrets, purge plaintext from configs and pipelines, and inspect PRs, CI logs, caches, images, artifacts, and mirrors. If history rewriting is needed, coordinate under repository governance while preserving forensic evidence. Restrict read access to uncleaned sources.
 
-### Bước 6 — Điều tra khả năng sử dụng trái phép
+### Step 6 — Investigate Unauthorized Usage
 
-Đối chiếu audit log ở issuer/API, nguồn mạng, resource, hành động, thời điểm từ lúc secret có khả năng bị lộ, các token hoặc role được tạo từ credential đó và thay đổi cấu hình/dữ liệu. Mở incident theo mức độ khi có dấu hiệu đáng tin cậy. Không kết luận “không có xâm nhập” chỉ từ việc không thấy log.
+Inspect issuer/API audit logs, network sources, resources, actions since potential exposure, newly minted tokens/roles, and config/data changes. Escalate incident severity if credible abuse indicators appear. Never conclude "no breach" solely from missing logs.
 
-### Bước 7 — Ngăn lặp lại
+### Step 7 — Prevent Recurrence
 
-Bổ sung secret scanning, policy branch, giới hạn quyền CI, inventory owner, review credential, chuẩn hóa rotation và hướng dẫn developer. Tránh chỉ đào tạo cá nhân mà giữ nguyên cơ chế buộc họ phải dùng secret tĩnh trong code.
+Add secret scanning, branch policies, CI permission bounds, owner inventories, credential reviews, standardized rotation, and developer guidance. Avoid relying solely on training while keeping workflows that force engineers to hard-code static secrets.
 
 ```mermaid
 sequenceDiagram
@@ -469,40 +469,40 @@ sequenceDiagram
     participant I as Credential issuer
     participant W as Workload / CI
     participant R as Repository / artifacts
-    S->>O: Phát hiện secret nghi ngờ trong commit
-    O->>I: Xác minh ID, scope và tình trạng active
-    I-->>O: Credential active và phạm vi quyền
-    O->>I: Revoke / rotate theo mức rủi ro
-    I-->>O: Trạng thái credential cũ
-    O->>W: Chuyển sang federation hoặc secret mới
-    W-->>O: Consumer hoạt động với credential mới
-    O->>I: Kiểm tra credential cũ không còn hiệu lực
-    O->>R: Loại plaintext và kiểm tra bản sao liên quan
-    O->>O: Đối chiếu log, lưu bằng chứng và đóng remediation
+    S->>O: Suspected secret detected in commit
+    O->>I: Verify ID, scope, and active status
+    I-->>O: Credential active and permission scope
+    O->>I: Revoke / rotate per risk
+    I-->>O: Old credential status
+    O->>W: Migrate to federation or new secret
+    W-->>O: Consumer running with new credential
+    O->>I: Verify old credential no longer valid
+    O->>R: Purge plaintext and check related copies
+    O->>O: Review logs, store evidence, close remediation
 ```
 
-## 17. Kiểm toán và dữ liệu theo dõi
+## 17. Auditing and Tracking Data
 
-Một bản ghi secret inventory nên có:
+A secret inventory record should contain:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `credentialId` / fingerprint an toàn | Nhận dạng và đối soát mà không lộ giá trị |
-| `issuer` / `targetSystem` | Biết nơi xác thực, thu hồi và truy vấn log |
-| `workloadId` / `subjectId` | Danh tính được credential đại diện |
-| `businessOwnerId` / `technicalOwnerId` | Người quyết định mục đích và người vận hành |
-| `resourceScope` / `permissions` | Đánh giá least privilege và phạm vi ảnh hưởng |
-| `createdAt` / `expiresAt` / `lastRotatedAt` | Theo dõi vòng đời và credential quá hạn |
-| `lastUsedAt` / `allowedSources` | Đánh giá sử dụng, bất thường và dependency |
-| `distributionMethod` | Vault, federation, runtime injection hoặc legacy |
-| `exposureStatus` / `incidentId` | Theo dõi secret từng bị lộ và xử lý |
-| `revokedAt` / `targetVerifiedAt` | Xác nhận thu hồi đã được thực thi |
+| `credentialId` / safe fingerprint | Identify and reconcile without exposing the secret |
+| `issuer` / `targetSystem` | Know where to authenticate, revoke, and query logs |
+| `workloadId` / `subjectId` | Identity represented by the credential |
+| `businessOwnerId` / `technicalOwnerId` | Purpose decision maker and technical operator |
+| `resourceScope` / `permissions` | Assess least privilege and blast radius |
+| `createdAt` / `expiresAt` / `lastRotatedAt` | Track lifecycle and overdue credentials |
+| `lastUsedAt` / `allowedSources` | Evaluate usage, anomalies, and dependencies |
+| `distributionMethod` | Vault, federation, runtime injection, or legacy |
+| `exposureStatus` / `incidentId` | Track exposed secrets and remediation |
+| `revokedAt` / `targetVerifiedAt` | Confirm revocation was enforced |
 
-Không đặt **plaintext secret** vào registry hoặc log chỉ để tiện đối soát. Bản ghi có thể tham chiếu secret manager path hoặc credential ID; việc xem giá trị thực phải dùng kênh có kiểm soát và phân quyền riêng.
+Never put **plaintext secrets** into registries or logs for reconciliation convenience. Records may reference a secrets-manager path or credential ID; viewing actual values must require separate controlled access.
 
-### Truy vấn phát hiện credential đã hết hạn hoặc không có owner
+### Query to Detect Expired or Ownerless Credentials
 
-Giả sử có bảng nội bộ `credential_inventory`. SQL sau dùng cú pháp gần PostgreSQL và chỉ mang tính minh họa:
+Assume an internal table `credential_inventory`. The SQL uses PostgreSQL-like syntax and is illustrative only:
 
 ```sql
 SELECT credential_id, issuer, workload_id,
@@ -516,9 +516,9 @@ WHERE status = 'ACTIVE'
   );
 ```
 
-Truy vấn tạo **danh sách cần điều tra**, không kết luận toàn bộ credential là rò rỉ. Dữ liệu ở inventory có thể chưa đồng bộ với issuer; cần đọc lại trạng thái thực tế. Một access token hết hạn không cần rotation như mật khẩu tĩnh; quản trị phải phân loại credential trước khi quyết định.
+This produces an **investigation list**, not a conclusion that every flagged credential is leaked. Inventory data may lag behind issuers; read back actual state. An expiring access token does not rotate like a static password; governance must classify credential types before acting.
 
-### Truy vấn tìm key còn hoạt động sau khi owner nghỉ
+### Query to Find Keys Active After Creator Departure
 
 ```sql
 SELECT c.credential_id, c.issuer, c.workload_id,
@@ -529,102 +529,102 @@ WHERE c.status = 'ACTIVE'
   AND p.employment_status = 'TERMINATED';
 ```
 
-Đây là tín hiệu cần **kiểm tra ownership và mức độ phụ thuộc**. Không phải mọi service credential do người đã nghỉ tạo đều phải xóa ngay: workload có thể vẫn hoạt động hợp lệ. Cần bàn giao owner, xác minh nơi sử dụng và rotate nếu người cũ có thể giữ bản sao.
+This signals a need to **inspect ownership and dependencies**. Not every service credential created by a former employee should be deleted immediately: the workload may still validly run. Hand over ownership, verify usage sites, and rotate if the departed person could retain a copy.
 
-## 18. Kế hoạch loại bỏ secret hard-code khỏi dự án
+## 18. Plan to Eliminate Hard-Coded Secrets from Projects
 
-### Giai đoạn 1 — Kiểm kê và chặn secret mới
+### Phase 1 — Inventory and Block New Secrets
 
-Tổng hợp repository, CI, artifact, image, cấu hình và credential issuer. Bật quét trước commit và PR, ban hành quy tắc không đưa plaintext secret vào code. Các phát hiện đã xác minh cần owner và thời hạn khắc phục, phân loại theo rủi ro.
+Catalog repositories, CI, artifacts, images, configs, and credential issuers. Enable pre-commit and PR scanning and establish rules banning plaintext secrets in code. Confirmed findings require owners, deadlines, and risk tiers.
 
-### Giai đoạn 2 — Xác định dependency
+### Phase 2 — Map Dependencies
 
-Với từng credential, tìm workload và môi trường sử dụng; kiểm tra nơi phân phối, quyền cần thiết, khả năng rotation, phiên/token phụ thuộc và kế hoạch chuyển đổi. Chú ý secret bị nhân bản trong nhiều ứng dụng có thể đòi hỏi chuyển dần từng consumer.
+For each credential, locate consuming workloads and environments; inspect distribution, required permissions, rotation capability, dependent sessions/tokens, and migration plans. Watch for secrets copied across multiple apps requiring phased consumer cutovers.
 
-### Giai đoạn 3 — Xây kênh cấp credential an toàn
+### Phase 3 — Build Secure Credential Delivery Channels
 
-Ưu tiên managed identity/federation. Nếu phải dùng secret, triển khai secrets manager và policy đọc theo workload. Tránh một “tài khoản vault toàn năng” cho mọi ứng dụng. Cấu hình ứng dụng đọc secret khi chạy và loại bỏ fallback hard-code.
+Prefer managed identities/federation. Where secrets remain necessary, deploy a secrets manager with workload-scoped read policies. Avoid one "omnipotent vault account" shared across apps. Configure runtime retrieval and remove hard-coded fallbacks.
 
-### Giai đoạn 4 — Rotate và thu hồi credential cũ
+### Phase 4 — Rotate and Revoke Old Credentials
 
-Cấp credential mới với scope tối thiểu, đổi consumer, kiểm tra hành vi và vô hiệu bản cũ theo mức rủi ro. Không đặt credential mới vào repository. Nếu có nghi ngờ lạm dụng, mở quy trình incident response và ưu tiên thu hồi khẩn.
+Issue new least-privilege credentials, switch consumers, verify behavior, and disable old ones per risk. Never commit new credentials to repos. If abuse is suspected, initiate incident response and prioritize urgent revocation.
 
-### Giai đoạn 5 — Dọn bản sao và xác minh
+### Phase 5 — Scrub Copies and Verify
 
-Kiểm tra file HEAD, lịch sử, artifact, CI log và image phát hành. Với history rewrite, phối hợp repo owner và những người đang dùng nhánh. Kiểm tra tại issuer rằng secret cũ không dùng được, theo dõi việc gọi API với credential đã thu hồi và xử lý lỗi còn mở.
+Check HEAD, history, artifacts, CI logs, and published images. Coordinate history rewrites with repo owners and active branch users. Confirm at issuers that old secrets fail, monitor API calls attempting revoked credentials, and resolve remaining errors.
 
-### Giai đoạn 6 — Duy trì kiểm soát
+### Phase 6 — Sustain Controls
 
-Đưa credential vào inventory có owner, định kỳ review scope và vòng đời. Gắn sự kiện JML với quyền cá nhân, token do cá nhân tạo và việc bàn giao workload; cảnh báo secret lâu không rotate, secret không owner và credential còn active dù integration đã đóng.
+Register credentials in an owned inventory and review scopes/lifecycles periodically. Tie JML events to personal rights, personally created tokens, and workload handovers; alert on unrotated secrets, ownerless secrets, and active keys for retired integrations.
 
-## 19. Kiểm thử giải pháp sau chuyển đổi
+## 19. Post-Migration Solution Testing
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Clone repository từ đầu | Không có plaintext secret trong các tệp hiện hành |
-| Secret scanner chạy trên PR và phần lịch sử phù hợp | Phát hiện hoặc chặn secret thật, có quy trình xử lý false positive |
-| Build artifact và container image | Không chứa credential cần giữ bí mật |
-| Runtime không được cấp secret | Khởi động hoặc tác vụ nhạy cảm bị từ chối an toàn, không dùng fallback hard-code |
-| Runtime có workload identity hợp lệ | Nhận credential đúng scope và kết nối được đích cần thiết |
-| Runtime giả mạo sai workload/namespace/repo | Không xin được credential của workload khác |
-| Workload chỉ có quyền đọc | Thử thao tác ghi/xóa bị từ chối tại hệ thống đích |
-| Secret cũ đã revoke | Bị issuer/đích từ chối; phiên/token phụ thuộc được xử lý theo thiết kế |
-| Secret mới rotate | Consumer hợp lệ hoạt động; bản cũ bị vô hiệu và có audit |
-| Mover hoặc Leaver của owner | Quyền cá nhân bị thu hồi, workload được bàn giao, credential cũ được rà soát |
-| Pipeline chạy từ nguồn không tin cậy | Không được cấp secret production hoặc quyền federation của môi trường deploy |
-| Log và crash report | Không chứa plaintext credential hoặc token nguyên vẹn |
+| Fresh clone of repository | No plaintext secrets in current files |
+| Secret scanner on PRs and relevant history | Detects or blocks real secrets, with false-positive workflow |
+| Build artifacts and container images | Contain no confidential credentials |
+| Runtime starts without supplied secret | Startup or sensitive task fails safely without hard-coded fallback |
+| Runtime with valid workload identity | Receives scoped credential and connects to intended target |
+| Spoofed wrong workload/namespace/repo | Cannot obtain another workload's credentials |
+| Read-only workload | Write/delete attempts denied at target system |
+| Revoked old secret | Rejected by issuer/target; dependent sessions/tokens handled per design |
+| Newly rotated secret | Valid consumer continues; old version disabled and audited |
+| Owner Mover or Leaver | Personal access revoked, workload handed over, old secrets reviewed |
+| Pipeline triggered from untrusted source | Cannot access production secrets or deploy federation roles |
+| Logs and crash reports | Contain no plaintext credentials or full tokens |
 
-Nên thực hiện kiểm thử với **credential thử nghiệm, môi trường kiểm soát và tài nguyên được phép**. Không đăng secret thật vào ticket hoặc nhờ người khác thử bằng khóa bị lộ trên môi trường ngoài quy trình.
+Test using **test credentials, controlled environments, and authorized resources**. Never paste real secrets into tickets or ask others to test leaked keys outside approved procedures.
 
-## 20. Chỉ số đo lường và mục tiêu cải thiện
+## 20. Metrics and Improvement Targets
 
-Chương trình giảm credential hard-code có thể theo dõi:
+Programs reducing hard-coded credentials can track:
 
-- **Số phát hiện secret thật còn active trong repository** và thời gian từ phát hiện đến thu hồi tại issuer.
-- **Tỷ lệ workload dùng federation/managed identity** so với credential tĩnh.
-- **Tỷ lệ credential có owner, TTL/rotation và scope rõ ràng**.
-- **Số secret từng bị lộ mà chưa xác minh thu hồi**, tách rõ đã xóa khỏi code nhưng vẫn active.
-- **Số credential có quyền quá rộng**, không sử dụng hoặc không gắn với workload hiện hành.
-- **Số key/PAT cá nhân được dùng trong CI/CD**, đặc biệt khi người tạo đã Mover/Leaver.
-- **Tỷ lệ PR được quét**, thời gian triage, tỷ lệ false positive và tỷ lệ khắc phục trước merge.
-- **Số vụ lộ secret qua image, log, artifact**, để kiểm soát cả đường phân phối ngoài Git.
+- **Active real secrets detected in repositories** and time from detection to issuer revocation.
+- **Percentage of workloads using federation/managed identities** versus static credentials.
+- **Percentage of credentials with explicit owner, TTL/rotation, and scope**.
+- **Exposed secrets lacking verified revocation**, separating "removed from code" from "still active."
+- **Over-privileged, unused, or unattached credentials**.
+- **Personal keys/PATs used in CI/CD**, especially after creator Mover/Leaver.
+- **PR scan coverage**, triage time, false-positive rate, and pre-merge fix rate.
+- **Secret leaks via images, logs, and artifacts**, governing delivery paths beyond Git.
 
-Không đánh giá hiệu quả chỉ qua số cảnh báo scanner: cảnh báo nhiều hơn có thể do phạm vi quét được mở rộng. Chỉ số quan trọng hơn là **credential thực sự đã mất hiệu lực khi bị lộ**, ít quyền hơn và không còn phụ thuộc vào secret tĩnh không có owner.
+Never judge effectiveness by scanner alert counts alone: higher alerts may reflect expanded scanning scope. Better indicators are **exposed credentials actually invalidated**, narrower scopes, and fewer ownerless static secrets.
 
-## 21. Tình huống tự kiểm tra
+## 21. Self-Check Scenarios
 
-**Tình huống A.** Nhóm phát triển xóa mật khẩu production khỏi `application.yml` và commit thay đổi. Mật khẩu cũ vẫn hoạt động. Đã khắc phục xong chưa?
+**Scenario A.** A development team deletes a production password from `application.yml` and commits the change. The old password still works. Is remediation done?
 
-**Chưa.** Phải revoke/rotate tại issuer, đổi consumer, kiểm tra Git history/CI/artifact và xác minh mật khẩu cũ không còn sử dụng được.
+**No.** Revoke/rotate at the issuer, update consumers, inspect Git history/CI/artifacts, and verify the old password no longer works.
 
-**Tình huống B.** Một API key đã được mã hóa Base64 và hard-code vào `Config.java`. Đã an toàn hơn chưa?
+**Scenario B.** An API key is Base64-encoded and hard-coded in `Config.java`. Is it safer?
 
-**Không về mặt giữ bí mật.** Base64 có thể decode trực tiếp; secret vẫn bị phát tán qua source và artifact.
+**Not for confidentiality.** Base64 decodes directly; the secret still spreads via source and artifacts.
 
-**Tình huống C.** CI dùng secret từ vault nhưng chạy workflow trên mọi pull request từ fork và cấp quyền đọc secret production. Cách làm có phù hợp không?
+**Scenario C.** CI pulls secrets from a vault, yet runs workflows with production vault read access on every forked pull request. Is this sound?
 
-**Không.** Phải giới hạn quyền theo nguồn đáng tin, môi trường, subject/audience và quy trình phê duyệt; vault không bù được một trust policy mở quá rộng.
+**No.** Restrict access by trusted source, environment, subject/audience, and approval workflow; a vault cannot compensate for an overly permissive trust policy.
 
-**Tình huống D.** Một token 15 phút lấy qua workload federation nhưng role ở đích có quyền quản trị toàn tenant. Vấn đề còn tồn tại gì?
+**Scenario D.** A 15-minute token is obtained via workload federation, yet its target role holds tenant-wide admin rights. What flaw remains?
 
-**Quyền quá rộng.** Token ngắn hạn giảm thời gian rủi ro credential nhưng phải tiếp tục thực thi least privilege trên tài nguyên và thao tác.
+**Over-broad permissions.** Short-lived tokens limit credential lifetime, yet least privilege must still be enforced on resources and actions.
 
-**Tình huống E.** Nhân viên nghỉ việc từng tạo API key cho một job backup. IAM định xóa key ngay mà chưa kiểm tra job. Đúng không?
+**Scenario E.** A departing employee created an API key for a backup job. IAM plans to delete the key immediately without checking the job. Is that right?
 
-**Cần đánh giá phụ thuộc và mức rủi ro.** Thu hồi quyền cá nhân, bàn giao owner và thay bằng workload identity hợp lệ; nếu key đã lộ hoặc có dấu hiệu lạm dụng thì ưu tiên cô lập/thu hồi theo ứng cứu.
+**Assess dependencies and risk first.** Revoke personal access, hand over ownership, and migrate to a valid workload identity; if the key leaked or shows abuse, prioritize containment/revocation per incident response.
 
-**Tình huống F.** Một mật khẩu được đưa từ mã nguồn sang biến môi trường trong CI; pipeline vẫn `echo` toàn bộ env vào log. Đã giải quyết chưa?
+**Scenario F.** A password moves from source code into a CI environment variable; the pipeline still runs `echo` on all env vars in logs. Is the problem solved?
 
-**Chưa.** Bí mật vẫn có đường rò qua log. Cần quản lý quyền xem log, ngăn dump environment, runtime injection an toàn và giảm phụ thuộc secret tĩnh.
+**No.** The secret still leaks via logs. Control log access, block environment dumps, use safe runtime injection, and reduce static-secret reliance.
 
-**Tình huống G.** Repository đã rewrite history. Vì mọi nhánh chính không còn chứa token nên có thể không đổi token?
+**Scenario G.** Repository history was rewritten. Since main branches no longer contain the token, can rotation be skipped?
 
-**Không.** Clone, fork và bản sao cũ có thể còn token. Chỉ thu hồi/rotation và xác minh ở issuer mới ngăn credential cũ được sử dụng.
+**No.** Clones, forks, and old copies may still hold the token. Only revocation/rotation and issuer verification stop the old credential from working.
 
-**Tình huống H.** Frontend JavaScript tải client secret OAuth từ API rồi dùng trực tiếp để xin access token. Có nên làm vậy?
+**Scenario H.** Frontend JavaScript fetches an OAuth client secret from an API and uses it directly to request access tokens. Should this be done?
 
-**Không.** Mã client và dữ liệu gửi xuống trình duyệt có thể bị trích xuất. Ứng dụng công khai nên dùng luồng xác thực phù hợp (ví dụ Authorization Code với PKCE khi áp dụng) và giữ confidential client secret ở thành phần máy chủ có thể bảo vệ nó.
+**No.** Client-side code and data sent to browsers can be extracted. Public clients should use appropriate flows (e.g., Authorization Code with PKCE where applicable) and keep confidential client secrets on protected server-side components.
 
-## Kết luận
+## Conclusion
 
-**Credential lưu trong mã nguồn là anti-pattern IAM vì biến quyền truy cập thành một giá trị có thể bị sao chép cùng code, vượt ra ngoài vòng đời danh tính và cơ chế phê duyệt.** Việc xóa một chuỗi khỏi file không bảo đảm credential đã hết hiệu lực; phải thu hồi hoặc xoay vòng ở hệ thống cấp, kiểm tra các bản sao, artifact và log, đồng thời xác minh quyền thực tế tại đích. Thiết kế bền vững ưu tiên **workload identity/federation, credential ngắn hạn, secrets manager có RBAC/ABAC, owner rõ ràng, kiểm toán và secret scanning xuyên suốt CI/CD**. Gắn những kiểm soát đó với **Joiner–Mover–Leaver, IdP/SSO/SCIM và review quyền** giúp giảm secret mồ côi, đặc quyền tồn dư và khả năng truy cập trái phép sau thay đổi vai trò hoặc nghỉ việc.
+**Hard-coded credentials in source code are an IAM anti-pattern because they turn access rights into copyable values outside identity lifecycles and approval controls.** Deleting a string from a file does not invalidate a credential; it must be revoked or rotated at the issuer, checked across copies, artifacts, and logs, and verified at target systems. Sustainable design prioritizes **workload identity/federation, short-lived credentials, RBAC/ABAC-governed secrets managers, clear owners, auditing, and end-to-end CI/CD secret scanning**. Tying those controls to **Joiner–Mover–Leaver, IdP/SSO/SCIM, and access reviews** cuts orphaned secrets, residual privileges, and unauthorized access after role changes or departures.

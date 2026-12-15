@@ -1,175 +1,175 @@
-# Điều kiện kích hoạt
+# Activation criteria
 
-## 1. Kích hoạt break-glass là một quyết định có giới hạn
+## 1. Break-glass activation is a bounded decision
 
-Break-glass là cơ chế truy cập khẩn cấp được chuẩn bị để xử lý tình huống đường quản trị thông thường không đáp ứng được nhu cầu khôi phục hoặc ứng phó quan trọng. Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), cơ chế này có thể phục vụ sự cố của IdP, PAM, quy trình kích hoạt quyền hoặc một thành phần phụ thuộc.
+Break-glass is an emergency access mechanism prepared to handle situations where the normal administrative path cannot meet critical recovery or response needs. In Privileged Access Management (PAM), this mechanism may cover outages of the IdP, PAM, privilege activation workflows, or a dependent component.
 
-Điều kiện kích hoạt phải trả lời: tình huống nào được phép dùng, ai có thẩm quyền, công việc nào cần thực hiện, bằng đường nào và khi nào phải kết thúc. Việc một tài khoản có sẵn quyền khẩn cấp không có nghĩa mọi người giữ credential đều được sử dụng tùy ý.
+Activation criteria must answer: which situations are permitted, who holds authority, what work is to be performed, by which path, and when it must end. Having emergency permissions prepared on an account does not mean anyone holding credentials may use them at will.
 
-Sau bài học, người học có thể:
+After this lesson, the learner will be able to:
 
-- Phân biệt nhu cầu khẩn cấp thực sự với sự bất tiện của quy trình thông thường.
-- Xây dựng tiêu chí kích hoạt dựa trên tác động, thời gian và khả năng của đường truy cập bình thường.
-- Xác định thẩm quyền cùng nhánh xử lý khi hệ thống phê duyệt hoặc liên lạc bị ảnh hưởng.
-- Giới hạn phạm vi, thời gian và bằng chứng cho một lần sử dụng.
-- Kiểm thử quyết định kích hoạt và điều kiện kết thúc trong môi trường được phép.
+- Distinguish genuine emergency needs from normal workflow inconvenience.
+- Build activation criteria based on impact, timing, and normal access path capability.
+- Define authority along with escalation branches when approval or communication systems are affected.
+- Bound scope, duration, and evidence for a single use.
+- Test activation decisions and stop conditions in an authorized environment.
 
-Các mức sự cố, thời lượng, vai trò và biểu mẫu trong bài là ví dụ thiết kế. Chúng cần được chủ sở hữu dịch vụ và kiểm soát truy cập cụ thể hóa cho tổ chức.
+The incident levels, durations, roles, and forms in this lesson are design examples. They must be tailored for the organization by service owners and access control owners.
 
-## 2. Tình huống: PAM không mở được phiên trong lúc dịch vụ cần khôi phục
+## 2. Scenario: PAM fails to open a session while a service needs recovery
 
-Dịch vụ payment đang gián đoạn. Người trực ca được phân công cần thực hiện tác vụ khôi phục trên app-pay-01, nhưng broker PAM không tạo được phiên. Một đường khẩn cấp đã được chuẩn bị cho đúng hệ thống và người đủ điều kiện.
+The payment service is disrupted. The assigned on-call engineer needs to perform a recovery task on `app-pay-01`, but the PAM broker cannot create a session. An emergency path has been prepared for that exact system and eligible personnel.
 
-Không nên chỉ dựa vào câu “PAM lỗi” để kích hoạt. Cần xác định tác động của dịch vụ, tác vụ cần quyền, tình trạng đường bình thường và lý do không thể chờ theo thời gian đáp ứng đã được định nghĩa.
+Do not activate solely based on the statement “PAM is broken.” Determine the service impact, the task requiring privileges, the status of normal paths, and why waiting for the defined response time is not possible.
 
-Nếu broker chỉ lỗi với một client nhưng một đường quản trị bình thường khác vẫn hoạt động, đủ an toàn và đáp ứng thời gian cần thiết, có thể sử dụng đường đó. Nếu lỗi làm mất toàn bộ khả năng thực hiện tác vụ khôi phục cần thiết, điều kiện break-glass có thể được xem xét theo policy.
+If the broker only fails for one client while another normal administrative path remains operational, sufficiently secure, and meets the required timeframe, that path may be used. If the failure eliminates all ability to perform the necessary recovery task, break-glass criteria may be evaluated per policy.
 
-Quyết định không cho phép mở rộng từ “khôi phục payment-worker trên một máy” thành “dùng mọi quyền quản trị trong suốt ca”. Phạm vi khẩn cấp phải gắn với mục đích đã được xác định.
+The decision does not permit expanding from “recover payment-worker on one host” to “use all administrative privileges for the entire shift.” Emergency scope must remain tied to the defined objective.
 
-## 3. Các loại tình huống có thể cần xem xét
+## 3. Types of situations that may warrant consideration
 
-| Nhóm tình huống | Vấn đề cần xác minh | Phạm vi khôi phục có thể liên quan |
+| Situation category | Issue to verify | Potentially relevant recovery scope |
 |---|---|---|
-| Đường danh tính không khả dụng | Không thể xác thực bằng đường quản trị thông thường | Khôi phục truy cập hoặc thực hiện tác vụ quan trọng qua đường độc lập đã chuẩn bị |
-| Workflow PAM/PIM bị khóa | Không thể kích hoạt quyền hợp lệ do phụ thuộc bị lỗi | Sửa cấu hình hoặc phục hồi khả năng kích hoạt |
-| Policy sai gây lockout | Những quản trị viên cần thiết không thể sửa lỗi bằng đường thường | Khôi phục cấu hình truy cập trong phạm vi được phép |
-| Thành phần danh tính bị nghi xâm nhập | Đường thường có thể không còn đủ tin cậy dù vẫn hoạt động | Ứng phó theo đường khẩn cấp đã được thiết kế cho tình huống đó |
-| Sự cố nghiêm trọng cần thao tác kịp thời | Chậm truy cập làm tăng tác động vượt ngưỡng tổ chức chấp nhận | Tác vụ khống chế hoặc khôi phục được xác định |
+| Identity path unavailable | Unable to authenticate via normal administrative path | Restore access or execute critical tasks via a prepared independent path |
+| PAM/PIM workflow locked out | Unable to activate valid privileges due to failed dependency | Fix configuration or restore activation capability |
+| Misconfigured policy causing lockout | Required administrators cannot fix the issue via normal path | Restore access configuration within permitted scope |
+| Identity component suspected compromised | Normal path may no longer be trusted even if still working | Respond using the emergency path designed for that situation |
+| Severe incident requiring timely action | Access delay increases impact beyond organizational tolerance | Defined containment or recovery tasks |
 
-Microsoft nêu các ví dụ emergency access như federation không khả dụng, phương thức xác thực thông thường không sử dụng được hoặc quy trình kích hoạt role bị lockout. Những ví dụ này cho thấy cần chuẩn bị cho lỗi của cả công nghệ lẫn phụ thuộc vận hành; chúng không tự tạo quyền sử dụng khẩn cấp cho mọi trường hợp tương tự. [Hướng dẫn emergency access của Microsoft](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
+Microsoft cites emergency access examples such as unavailable federation, unusable normal authentication methods, or locked-out role activation workflows. These examples illustrate preparing for both technology and operational dependency failures; they do not automatically grant emergency usage rights for every similar case. [Microsoft emergency access guidance](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
 
-Không phải mọi incident đều cần break-glass. Một sự cố nghiêm trọng vẫn có thể được xử lý qua đường bình thường nếu đường đó còn tin cậy và đáp ứng nhu cầu. Ngược lại, đường đăng nhập còn hoạt động không tự có nghĩa nó phù hợp khi chính hệ thống danh tính đang bị điều tra.
+Not every incident requires break-glass. A severe incident can still be handled through the normal path if that path remains trustworthy and meets requirements. Conversely, a still-working sign-in path does not automatically mean it is appropriate when the identity system itself is under investigation.
 
-## 4. Bộ tiêu chí kích hoạt theo công việc
+## 4. Task-driven activation criteria set
 
-Một lần sử dụng có thể chỉ được cho phép khi các nhóm điều kiện sau đã được đáp ứng theo policy:
+A single use may only be permitted when the following condition groups are met per policy:
 
-1. **Có nhu cầu đủ nghiêm trọng hoặc đủ khẩn cấp:** tác động hiện tại hoặc sắp xảy ra thuộc tiêu chí tổ chức đã định nghĩa.
-2. **Có tác vụ cần thiết và cụ thể:** biết quyền được dùng để khống chế, khôi phục hoặc bảo vệ điều gì.
-3. **Đường thông thường không phù hợp:** không khả dụng, không còn đủ tin cậy hoặc không đáp ứng thời gian xử lý được phép.
-4. **Đúng chủ thể và thẩm quyền:** người thực hiện cùng người ra quyết định đáp ứng quy trình đã được cho phép.
-5. **Có đường khẩn cấp phù hợp:** khả năng truy cập đã được chuẩn bị, còn sử dụng được và không phụ thuộc sai vào thành phần đang lỗi.
-6. **Có giới hạn và trách nhiệm:** phạm vi, thời hạn, điều kiện dừng, ghi nhận và đối chiếu được xác định.
+1. **Sufficiently severe or urgent need:** current or imminent impact meets defined organizational criteria.
+2. **Necessary and specific task:** clear knowledge of what the privileges will be used to contain, recover, or protect.
+3. **Normal path unsuitable:** unavailable, no longer sufficiently trusted, or unable to meet permitted response times.
+4. **Right subject and authority:** operator and decision-maker satisfy the authorized procedure.
+5. **Suitable emergency path exists:** access capability is prepared, usable, and does not wrongly depend on the failing component.
+6. **Boundaries and accountability exist:** scope, duration, stop conditions, recording, and reconciliation are defined.
 
-Không dùng một phép tính điểm đơn giản để bù trừ các điều kiện cấm. Ví dụ, tác động rất cao không tự hợp thức hóa việc một người không có thẩm quyền sử dụng credential của người khác.
+Do not use a simple scoring formula to offset prohibited conditions. For instance, very high impact does not legitimize an unauthorized person using someone else's credential.
 
-Một số dữ liệu có thể chưa đầy đủ lúc đầu. Policy cần nêu thông tin tối thiểu cho quyết định, phần nào được bổ sung sau và ai chịu trách nhiệm. “Chưa có toàn bộ nguyên nhân gốc” khác với “chưa xác minh được ai đang yêu cầu quyền”.
+Some data may initially be incomplete. Policy must specify the minimum data required for a decision, what may be added later, and who is accountable. “Root cause not yet fully known” differs from “requester identity not yet verified.”
 
-## 5. Xác định tác động và tính khẩn cấp
+## 5. Determining impact and urgency
 
-Tác động có thể liên quan đến dịch vụ trọng yếu, nguy cơ mất dữ liệu, khả năng tiếp tục lan rộng của một sự cố hoặc mất khả năng kiểm soát truy cập. Tổ chức nên định nghĩa ngưỡng bằng tiêu chí nghiệp vụ và kỹ thuật có thể quan sát.
+Impact may relate to critical services, risk of data loss, continued incident propagation, or loss of access control. Organizations should define thresholds using observable business and technical criteria.
 
-Không chỉ dựa vào người yêu cầu tự đánh dấu mức cao nhất. Nên có căn cứ như tình trạng dịch vụ, sự kiện giám sát, xác nhận của người điều phối hoặc thông tin từ đội ứng phó.
+Do not rely solely on the requester self-flagging the highest severity. There should be basis such as service status, monitoring events, coordinator confirmation, or response team intelligence.
 
-Tính khẩn cấp cần gắn với cửa sổ ra quyết định. Nếu tác vụ có thể đợi quy trình cấp quyền thông thường mà không làm vượt mức tác động cho phép, break-glass thường chưa phải lựa chọn cần thiết.
+Urgency must tie to a decision window. If a task can wait for the normal entitlement workflow without exceeding acceptable impact, break-glass is usually not yet required.
 
-Tuy nhiên, không buộc người vận hành thử mọi cách có thể tưởng tượng hoặc chờ hết một thời gian cố định trong khi tác động đang tăng nhanh. Quy trình nên có tập kiểm tra ngắn, thời gian giới hạn và thẩm quyền chuyển nhánh rõ ràng.
+However, do not force operators to try every imaginable workaround or wait out a fixed timer while impact escalates rapidly. The procedure should have a short checklist, bounded wait time, and clear authority to switch branches.
 
-Có thể ghi lập luận quyết định như sau:
+The decision rationale may be recorded as follows:
 
 ```text
-Tác động đã quan sát:
-  Dịch vụ quan trọng không đáp ứng; cần thực hiện tác vụ khôi phục đã xác định.
+Observed impact:
+  Critical service unresponsive; defined recovery task must be executed.
 
-Hệ quả của việc chờ:
-  Dự kiến vượt cửa sổ xử lý được người điều phối cho phép.
+Consequence of waiting:
+  Projected to exceed the handling window permitted by the coordinator.
 
-Đường thông thường:
-  Chưa thể tạo phiên; các kiểm tra tối thiểu cho thấy vấn đề tại thành phần liên quan.
+Normal path:
+  Unable to establish session; minimal checks indicate an issue at the relevant component.
 
-Phạm vi khẩn cấp đề xuất:
-  Chỉ tác vụ khôi phục trên tài nguyên đã chỉ định, có mốc đánh giá lại.
+Proposed emergency scope:
+  Recovery task only on designated resource, with a re-evaluation checkpoint.
 ```
 
-Đây là lập luận phải được đối chiếu theo tình huống, không phải mẫu câu sao chép để mọi yêu cầu tự đạt điều kiện.
+This rationale must be verified against the actual situation, not treated as copy-paste text making every request automatically qualify.
 
-## 6. Kiểm tra đường thông thường trước khi chuyển nhánh
+## 6. Checking the normal path before switching branches
 
-Tập kiểm tra tối thiểu nên được định nghĩa trước theo kiến trúc. Có thể gồm khả năng xác thực, nhận phê duyệt, kích hoạt quyền, lấy credential và mở phiên đến đúng tài nguyên.
+A minimum verification set should be pre-defined by architecture. It may cover authentication capability, approval delivery, privilege activation, credential retrieval, and opening a session to the right resource.
 
-Phân biệt những trường hợp sau:
+Distinguish the following cases:
 
-| Quan sát | Ý nghĩa cần xem xét | Có tự đủ để kích hoạt không? |
+| Observation | Meaning to consider | Sufficient on its own to activate? |
 |---|---|---|
-| Một người nhập sai mật khẩu | Có thể là lỗi cá nhân hoặc vấn đề tài khoản | Không |
-| Một authenticator bị mất nhưng phương thức dự phòng còn dùng được | Có thể xử lý bằng đường đã cho phép | Không tự động |
-| Yêu cầu bị từ chối vì không có quyền | Có thể là kiểm soát hoạt động đúng | Không |
-| Broker không mở được phiên cho tài nguyên cần khôi phục | Có thể là lỗi đường quản trị liên quan | Cần xét tác động, đường thay thế và thẩm quyền |
-| IdP bị nghi xâm nhập | Có thể không nên tiếp tục tin đường thường | Cần quyết định ứng phó và đường độc lập phù hợp |
-| Phê duyệt thông thường đang chờ nhưng không có tác động khẩn cấp | Chưa chứng minh cần vượt workflow | Không |
+| One user enters a wrong password | May be user error or an individual account issue | No |
+| An authenticator is lost but a backup method works | Can be handled via an already permitted path | Not automatically |
+| Request denied due to lack of permission | May be a control working properly | No |
+| Broker cannot open a session to the resource needing recovery | May be a related administrative path failure | Evaluate impact, alternate paths, and authority |
+| IdP is suspected compromised | May no longer be safe to trust the normal path | Requires response decision and suitable independent path |
+| Normal approval is pending without urgent impact | Need to bypass workflow not yet proven | No |
 
-Không biến break-glass thành cách xử lý một lần từ chối đúng policy. Nếu người dùng cần quyền mới cho công việc thường lệ, đi theo luồng cấp quyền hoặc ngoại lệ phù hợp, không dùng tài khoản khẩn cấp để tự tạo quyền.
+Do not turn break-glass into a workaround for a valid policy denial. If a user needs new permissions for routine work, follow the appropriate provisioning or exception workflow rather than using an emergency account to grant themselves permissions.
 
-Ghi các kiểm tra đã làm, kết quả và thời điểm. Trong sự cố, một bản ghi ngắn nhưng có căn cứ hữu ích hơn một câu chung chung “đã thử tất cả”.
+Record checks performed, results, and timestamps. During an incident, a brief evidence-backed note is more useful than a generic “tried everything.”
 
-## 7. Đường khẩn cấp phải phù hợp với kiểu sự cố
+## 7. The emergency path must fit the failure mode
 
-Tính độc lập là tương đối với một failure mode cụ thể. Một đường dự phòng vẫn cần IdP ngoài tổ chức sẽ không giải quyết sự cố chính IdP đó.
+Independence is relative to a specific failure mode. A backup path that still requires an external IdP will not solve an outage of that external IdP.
 
-Tài liệu AWS phân biệt cấu hình emergency access qua federation trực tiếp khi IAM Identity Center không khả dụng nhưng IAM data plane và IdP bên ngoài vẫn hoạt động. Nếu không muốn phụ thuộc IdP đó, cần đánh giá thiết kế break-glass tương ứng khác. Đây là ví dụ cho thấy phải đọc rõ giả định hoạt động của từng đường. [Hướng dẫn emergency access của AWS](https://docs.aws.amazon.com/singlesignon/latest/userguide/emergency-access.html).
+AWS documentation distinguishes emergency access configurations via direct federation when IAM Identity Center is unavailable while the IAM data plane and external IdP remain operational. If avoiding dependency on that IdP is desired, a different break-glass design must be evaluated. This example shows why operational assumptions for each path must be read carefully. [AWS emergency access guidance](https://docs.aws.amazon.com/singlesignon/latest/userguide/emergency-access.html).
 
-Trước kích hoạt, kiểm tra đường đã chọn có giải quyết đúng phụ thuộc đang lỗi không:
+Before activation, check whether the selected path resolves the actual failing dependency:
 
-- Credential có lấy được nếu vault thông thường đang không khả dụng không?
-- Người ra quyết định có truy cập được kênh liên lạc dự phòng không?
-- Thiết bị và phương thức xác thực còn đáp ứng được luồng khẩn cấp không?
-- Đường mạng có cùng điểm lỗi với đường bình thường không?
-- Vai trò khẩn cấp có cần kích hoạt qua chính workflow đang hỏng không?
+- Can credentials be retrieved if the normal vault is unavailable?
+- Can decision-makers reach backup communication channels?
+- Do devices and authentication methods still support the emergency flow?
+- Does the network path share the same point of failure as the normal path?
+- Does the emergency role require activation through the very workflow that is broken?
 
-Các vấn đề này cần được chuẩn bị và diễn tập trước. Không giả định có thể tạo mọi role hoặc lấy mọi bí mật sau khi quyền quản trị đã bị khóa.
+These issues must be prepared and drilled beforehand. Do not assume any role can be created or any secret retrieved after administrative privileges are locked out.
 
-Nếu đường dự phòng cũng không đáp ứng, chuyển theo phương án khôi phục hoặc hỗ trợ đã được cho phép. Không tự tìm cách chiếm hoặc mở rộng quyền ngoài phạm vi chỉ vì nhánh khẩn cấp đầu tiên không hoạt động.
+If the backup path also fails to meet needs, switch to an authorized recovery or support plan. Do not attempt to seize or expand privileges out of scope merely because the first emergency branch failed.
 
-## 8. Thẩm quyền kích hoạt và vai trò trong sự kiện
+## 8. Activation authority and roles in the event
 
-Một thiết kế có thể phân biệt người phát hiện/yêu cầu, người điều phối sự cố, người có thẩm quyền chấp thuận sử dụng và người thực hiện. Vai trò có thể do cùng người đảm nhiệm ở một số trường hợp được policy cho phép, nhưng phải ghi rõ.
+A design may distinguish the detector/requester, incident coordinator, activation approver, and operator. Roles may be held by the same individual in certain policy-permitted cases, but this must be stated explicitly.
 
-Với thao tác đặc biệt nhạy cảm, có thể yêu cầu người kiểm tra độc lập hoặc hai người tham gia sử dụng theo cơ chế được hỗ trợ. Không đặt điều kiện nhiều người một cách hình thức nếu trong tình huống dự kiến không ai có thể đáp ứng và không có nhánh thay thế.
+For particularly sensitive actions, an independent verifier or two-person participation via a supported mechanism may be required. Do not impose multi-person requirements purely on paper if no one can fulfill them in the expected scenario and no alternate branch exists.
 
-Cần tách ba loại quyết định:
+Separate three types of decisions:
 
-| Loại | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| Cho phép từ trước bằng policy | Xác định ai được hành động trong tình huống và giới hạn cụ thể |
-| Chấp thuận từng sự kiện | Xác nhận lần sử dụng này đáp ứng điều kiện và phạm vi |
-| Xem xét sau sử dụng | Đối chiếu quyết định, hành động và kết quả, tìm sai lệch và cải tiến |
+| Pre-authorized by policy | Defines who may act in specific situations and boundaries |
+| Per-event approval | Confirms this single use meets conditions and scope |
+| Post-use review | Reconciles decisions, actions, and outcomes to identify deviations and improvements |
 
-Xem xét sau sự kiện không tự biến một lần dùng không được cho phép thành có phê duyệt trước. Ngược lại, nếu policy đã cho phép một người đủ điều kiện hành động trong nhánh khẩn cấp cuối cùng, không nên đòi thêm một approval thông thường vốn đang không thể thực hiện rồi làm nhánh đó vô dụng.
+Post-event review does not turn an unauthorized use into pre-approved. Conversely, if policy pre-authorizes a qualified individual to act in a last-resort emergency branch, do not demand an impossible normal approval on top of it and render that branch useless.
 
-Nhánh cuối cùng cần được thiết kế rõ: loại sự cố, người được hành động, mức quyền tối đa, cách báo và mốc liên hệ lại. Đây là thẩm quyền được quy định trước, không phải người thực hiện tự tạo quyền khi tình huống xảy ra.
+A last-resort branch must be clearly designed: incident type, authorized actors, maximum privilege level, notification method, and check-in checkpoint. This is pre-defined authority, not the operator inventing authority on the spot.
 
-## 9. Phạm vi kích hoạt phải đủ cho tác vụ, không rộng tùy ý
+## 9. Activation scope must fit the task, not expand arbitrarily
 
-Một lần kích hoạt nên xác định tối thiểu:
+An activation should define at minimum:
 
-- Hệ thống, tenant, tài nguyên hoặc miền quản trị liên quan.
-- Mục tiêu khôi phục hoặc khống chế và tác vụ dự kiến.
-- Tài khoản, role hoặc credential được sử dụng.
-- Người thực hiện và căn cứ thẩm quyền.
-- Thời điểm bắt đầu, thời hạn hoặc mốc đánh giá lại.
-- Điều kiện phải dừng, mở rộng phạm vi hoặc chuyển người chịu trách nhiệm.
+- Relevant system, tenant, resource, or administrative domain.
+- Recovery or containment objective and expected tasks.
+- Account, role, or credential to be used.
+- Operator and basis of authority.
+- Start time, duration, or re-evaluation checkpoint.
+- Conditions requiring stop, scope expansion, or handoff of ownership.
 
-Nếu tài khoản khẩn cấp có quyền kỹ thuật rộng do yêu cầu khôi phục nền tảng, phạm vi nhiệm vụ vẫn phải được giới hạn và giám sát. Không gọi tài khoản đó là least privilege tuyệt đối nếu nó còn nhiều quyền hơn tác vụ hiện tại.
+If an emergency account has broad technical permissions due to platform recovery requirements, the task scope must still be bounded and monitored. Do not call that account strict least privilege if it retains more permissions than the current task needs.
 
-Khi có lựa chọn capability hẹp hơn đáp ứng được nhu cầu, nên dùng lựa chọn đó theo kiến trúc đã chuẩn bị. Nhưng không giả định mọi nền tảng có thể cấp quyền JEA hoặc JIT trong khi chính hệ thống cấp quyền đang lỗi.
+When a narrower capability option meets the need, use it per the prepared architecture. However, do not assume every platform can grant JEA or JIT privileges while the provisioning system itself is down.
 
-Phạm vi mới cần được đánh giá lại. Khôi phục một policy truy cập không tự cho phép đọc dữ liệu nghiệp vụ không liên quan hoặc tạo credential dài hạn cho công việc về sau.
+New scope needs re-evaluation. Restoring an access policy does not permit reading unrelated business data or creating long-lived credentials for future work.
 
-## 10. Xác thực và thiết bị khi sử dụng khẩn cấp
+## 10. Authentication and devices during emergency use
 
-Break-glass không mặc định đồng nghĩa bỏ MFA. Có thể cần phương thức mạnh có phụ thuộc khác đường thường, thiết bị quản trị được chuẩn bị và cách giữ credential phù hợp.
+Break-glass does not default to dropping MFA. It may require strong methods with different dependencies from the normal path, prepared administrative devices, and proper credential custody.
 
-Hướng dẫn Microsoft về emergency access đề cập sử dụng phương thức xác thực mạnh khác với tài khoản quản trị thông thường và kiểm soát các phụ thuộc có thể gây lockout. Vì vậy, thiết kế cần xác định điều gì được thay đổi trong nhánh khẩn cấp, không mô tả chung là “tắt hết kiểm soát”. [Yêu cầu đối với emergency access](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
+Microsoft's emergency access guidance discusses using strong authentication methods distinct from normal administrative accounts and controlling dependencies that could cause lockout. Therefore, designs must specify what changes in the emergency branch rather than broadly describing it as “turning off all controls.” [Emergency access requirements](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
 
-Trước sử dụng, xác minh đúng chủ thể và đường nhận credential. Một tin nhắn khẩn cấp từ tài khoản lạ không đủ để chuyển bí mật. Nếu kênh danh tính thông thường không còn tin cậy, dùng quy trình xác minh dự phòng đã được cho phép.
+Before use, verify the subject and credential delivery path. An urgent message from an unfamiliar account is insufficient to hand over secrets. If the normal identity channel is untrusted, use the authorized backup verification procedure.
 
-Nếu nghi máy trạm bị xâm nhập, không nạp thêm credential khẩn cấp lên máy đó chỉ vì công việc gấp. Chọn môi trường quản trị theo phương án đã thiết kế hoặc chuyển người có khả năng sử dụng đường phù hợp.
+If a workstation is suspected compromised, do not load emergency credentials onto it just because the work is urgent. Select an administrative environment per the designed plan or transfer to someone capable of using the proper path.
 
-Không đưa giá trị password, private key, OTP hoặc mã khôi phục vào hồ sơ kích hoạt. Hồ sơ chỉ cần tham chiếu được quản lý và bằng chứng trách nhiệm, không cần bản sao bí mật.
+Do not place password values, private keys, OTPs, or recovery codes into the activation record. The record only needs managed references and accountability evidence, not copies of secrets.
 
-## 11. Bằng chứng tối thiểu ngay khi kích hoạt
+## 11. Minimum evidence immediately upon activation
 
-Một bản ghi có thể ngắn ở thời điểm bắt đầu nhưng phải đủ để giải thích quyết định. Ví dụ sau là mô hình nội bộ, không phải payload sản phẩm:
+A record may start brief but must suffice to explain the decision. The following example is an internal model, not a product payload:
 
 ```json
 {
@@ -189,15 +189,15 @@ Một bản ghi có thể ngắn ở thời điểm bắt đầu nhưng phải �
 }
 ```
 
-Các field cần được xác minh theo quy trình. Một chuỗi `authority_reference` do client tự điền không tự chứng minh thẩm quyền; nó là điểm nối tới policy hoặc quyết định cần đối chiếu.
+Fields must be verified according to procedure. A client-supplied `authority_reference` string does not prove authority on its own; it points to the policy or decision requiring verification.
 
-Nếu ITSM không hoạt động và policy cho phép ghi nhận qua kênh dự phòng, có thể dùng định danh tạm thời được quản lý rồi đối soát sau. Không bịa một ticket đã được phê duyệt hoặc để mất lịch sử vì chưa có hệ thống nhập liệu chính.
+If ITSM is down and policy allows recording via a backup channel, a managed temporary identifier may be used and reconciled later. Do not fabricate a pre-approved ticket or lose history just because the primary intake system is unavailable.
 
-Nên lưu thời điểm, căn cứ, người quyết định và phần chưa biết lúc đó. Khi bổ sung thông tin, giữ lịch sử thay đổi thay vì viết lại quyết định ban đầu như thể mọi dữ kiện đều đã rõ.
+Record timestamps, basis, decision-makers, and what was unknown at the time. When adding information later, preserve change history instead of rewriting the initial decision as if all facts were known upfront.
 
-## 12. Mô hình quyết định kích hoạt
+## 12. Activation decision model
 
-Mã giả dưới đây thể hiện luồng trách nhiệm, không cấp quyền thực tế và không thay thế một policy engine:
+The pseudocode below illustrates the chain of accountability; it does not grant actual privileges and does not replace a policy engine:
 
 ```text
 function assessEmergencyActivation(event, operator, verifiedContext):
@@ -228,78 +228,78 @@ function assessEmergencyActivation(event, operator, verifiedContext):
     return AUTHORIZE_BOUNDED_EMERGENCY_USE
 ```
 
-Tên `FOLLOW_PREDEFINED_LAST_RESORT_OR_STOP` không cho phép người thực hiện tự quyết có một ngoại lệ vô hạn. Nó chỉ biểu diễn hai nhánh phải được định nghĩa từ trước: có nhánh cuối cùng phù hợp thì áp dụng đúng điều kiện; không có thẩm quyền thì chuyển theo quy trình khôi phục/điều phối được cho phép.
+The name `FOLLOW_PREDEFINED_LAST_RESORT_OR_STOP` does not let the operator invent an unlimited exception. It simply represents two pre-defined branches: if an appropriate last-resort branch exists, apply it under exact conditions; if no authority exists, escalate via the authorized recovery/coordination process.
 
-Kết quả cho phép sử dụng khẩn cấp không đồng nghĩa tác vụ đã thành công. Cần tiếp tục quản lý phiên, bằng chứng hành động và điều kiện kết thúc.
+Authorizing emergency use does not mean the task has succeeded. Session management, action evidence, and stop conditions must continue to be enforced.
 
-## 13. Tình huống không đủ căn cứ kích hoạt
+## 13. Situations lacking sufficient basis for activation
 
-| Yêu cầu | Vì sao chưa đủ | Hướng phù hợp |
+| Request | Why it is insufficient | Appropriate direction |
 |---|---|---|
-| “Quy trình duyệt lâu” | Chưa có tác động khẩn cấp hoặc thất bại đường truy cập | Điều phối phê duyệt theo workflow |
-| “Tôi cần quyền cao hơn role hiện tại” | Có thể là nhu cầu cấp quyền thường lệ | Đánh giá quyền và phạm vi công việc |
-| “Tôi quên authenticator” | Có thể còn đường dự phòng hợp lệ | Khôi phục phương thức theo quy trình |
-| “Sắp hết hạn bàn giao” | Áp lực tiến độ không tự tạo thẩm quyền khẩn cấp | Điều phối công việc và người chịu trách nhiệm |
-| “Tôi là quản trị viên nên được dùng tài khoản này” | Chưa xác định điều kiện và phạm vi sử dụng | Đối chiếu policy và trách nhiệm |
-| “Đã có incident nên dùng mọi quyền” | Incident chưa định nghĩa tác vụ và giới hạn | Làm rõ mục tiêu và quyền cần thiết |
+| “Approval takes too long” | No urgent impact or access path failure | Coordinate approval through the workflow |
+| “I need higher permissions than my current role” | Likely a routine access provisioning need | Evaluate privileges and job scope |
+| “I forgot my authenticator” | A valid backup recovery path may exist | Recover authentication method per procedure |
+| “Handover deadline is approaching” | Schedule pressure does not create emergency authority | Coordinate tasks and owners |
+| “I am an admin so I can use this account” | Usage conditions and scope not established | Check policy and accountability |
+| “There is an incident so use all permissions” | Incident does not define task and boundaries | Clarify objective and required privileges |
 
-Một lần bị chặn do tài khoản hoặc thiết bị không đáp ứng policy cần được điều tra đúng nguyên nhân. Không xem việc đi qua một kiểm soát đang hoạt động đúng là thất bại nền tảng để hợp thức hóa bypass.
+A block caused by an account or device failing policy must be investigated for root cause. Do not treat a properly functioning control stopping access as a platform failure to justify a bypass.
 
-Nếu xuất hiện thông tin mới làm tăng tác động, có thể đánh giá lại. Quyết định “chưa đủ điều kiện” không phải cấm vĩnh viễn; nó phản ánh dữ liệu và thẩm quyền tại thời điểm đó.
+If new information arises that increases impact, re-evaluation is possible. An “ineligible” ruling is not a permanent ban; it reflects the data and authority at that point in time.
 
-## 14. Thời hạn, đánh giá lại và điều kiện dừng
+## 14. Duration, re-evaluation, and stop conditions
 
-Kích hoạt phải có mốc xem lại phù hợp với công việc. Không có một thời lượng chung cho mọi incident, nhưng không nên cho phép một lần kích hoạt không có điểm kiểm tra tiếp theo.
+Activations must have a review checkpoint suited to the work. There is no universal duration for all incidents, yet no activation should be granted without a subsequent check-in point.
 
-Các điều kiện đánh giá lại có thể gồm tác vụ không còn đủ, cần thêm tài nguyên, hết mốc thời gian, chuyển người thực hiện hoặc xuất hiện dấu hiệu đường khẩn cấp không còn tin cậy.
+Re-evaluation triggers may include the task no longer being sufficient, needing additional resources, reaching the time checkpoint, operator handoff, or signs that the emergency path is no longer trustworthy.
 
-Nên dừng hoặc chuyển lại đường thường khi đã khôi phục khả năng quản trị cần thiết, mục tiêu khẩn cấp hoàn thành hoặc thẩm quyền sử dụng kết thúc. Nếu cần tiếp tục, ghi căn cứ cho phần gia hạn hoặc phạm vi mới.
+Stop or return to the normal path once required administrative capability is restored, the emergency objective is complete, or usage authority ends. If continuation is needed, document the basis for extension or new scope.
 
-Phân biệt thời hạn nhiệm vụ với trạng thái sẵn sàng của tài khoản khôi phục. Một số kiến trúc cần tài khoản khẩn cấp tồn tại và sẵn sàng lâu dài. Đóng incident không có nghĩa tùy tiện xóa hoặc vô hiệu hóa mọi đường khôi phục; cần kết thúc lần sử dụng, xử lý phiên, quyền tạm và credential theo thiết kế.
+Distinguish task duration from recovery account readiness. Some architectures require emergency accounts to remain present and ready long-term. Closing an incident does not mean arbitrarily deleting or disabling all recovery paths; conclude the single use and handle sessions, temporary permissions, and credentials by design.
 
-Nếu bí mật đã được tiết lộ hoặc có khả năng mất kiểm soát, đánh giá việc luân chuyển và các phụ thuộc. Đừng coi nhãn “incident closed” là bằng chứng credential đã được xử lý.
+If a secret was disclosed or control may have been lost, evaluate rotation and dependencies. Do not treat an “incident closed” label as proof that credentials were handled.
 
-## 15. Giám sát và đối chiếu sau sử dụng
+## 15. Monitoring and post-use reconciliation
 
-Mỗi lần dùng đường khẩn cấp cần được nhìn thấy bởi người có trách nhiệm. Nếu hệ thống cảnh báo chính bị ảnh hưởng, cần kênh ghi nhận và thông báo dự phòng đã được thiết kế, không im lặng bỏ qua.
+Every emergency path use must be visible to accountable parties. If primary alerting is affected, use a pre-designed backup recording and notification channel rather than silently skipping it.
 
-Đối chiếu sau sử dụng nên xác định:
+Post-use reconciliation should determine:
 
-- Điều kiện kích hoạt có phù hợp với policy và dữ kiện lúc đó không?
-- Người quyết định và người thực hiện có đúng thẩm quyền không?
-- Hành động thực tế có nằm trong mục tiêu và phạm vi đã cho phép không?
-- Có quyền, phiên, token, thay đổi hoặc credential nào còn phải xử lý không?
-- Điểm lỗi nào khiến phải dùng break-glass và cần cải tiến điều gì?
+- Did activation conditions match policy and facts at the time?
+- Did the decision-maker and operator hold proper authority?
+- Did actual actions stay within the authorized objective and scope?
+- Do any permissions, sessions, tokens, changes, or credentials still require cleanup?
+- Which failure point forced break-glass use and what needs improvement?
 
-Việc điều tra phải dựa trên bằng chứng, không mặc định mọi sử dụng khẩn cấp đều là lạm dụng. Ngược lại, một kết quả khôi phục thành công cũng không tự chứng minh mọi hành động đã đúng phạm vi.
+Investigations must be evidence-based rather than assuming every emergency use is abuse. Conversely, a successful recovery does not automatically prove every action stayed within scope.
 
-NIST SP 800-61 Rev. 3 đặt hoạt động chuẩn bị, phát hiện, ứng phó và khôi phục trong quản lý rủi ro rộng hơn. Với break-glass, cách áp dụng hữu ích là đưa bài học từ lần sử dụng trở lại policy, đường khôi phục và kế hoạch diễn tập, thay vì chỉ lưu một biên bản rồi kết thúc. [Hướng dẫn incident response của NIST](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
+NIST SP 800-61 Rev. 3 places preparation, detection, response, and recovery within broader risk management. For break-glass, a useful practice is feeding lessons learned back into policies, recovery paths, and drill plans rather than just filing a report and closing. [NIST incident response guidance](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
 
-## 16. Kiểm thử tiêu chí bằng tabletop và lab
+## 16. Testing criteria with tabletops and labs
 
-Diễn tập không phải sự cố thật. Cần có kế hoạch, người biết việc diễn tập, tài nguyên được phép và cách phân loại cảnh báo phát sinh. Không tạo gián đoạn production chỉ để xem có đủ điều kiện kích hoạt hay không.
+Drills are not real incidents. They need a plan, briefed participants, authorized resources, and alert classification. Do not cause a production outage just to see if activation criteria trigger.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Dịch vụ quan trọng gián đoạn, đường thường lỗi, đúng người và đúng đường dự phòng | Có thể cho phép phạm vi khẩn cấp theo policy |
-| Chỉ một người lỗi đăng nhập, đường thường khác đáp ứng nhu cầu | Không tự kích hoạt break-glass |
-| Bị từ chối đúng quyền trong công việc thường lệ | Chuyển luồng cấp quyền, không dùng tài khoản khẩn cấp |
-| IAM Identity Center lỗi nhưng đường dự phòng vẫn cần IdP cũng đang lỗi | Phát hiện đường không phù hợp failure mode |
-| Hệ thống phê duyệt chính không dùng được | Áp đúng nhánh thẩm quyền dự phòng, không tự bỏ quy trình |
-| ITSM không hoạt động nhưng policy cho phép hồ sơ tạm | Ghi nhận tối thiểu qua kênh được phép và đối soát sau |
-| Người yêu cầu ngoài danh sách được phép | Chuyển người có thẩm quyền, không giao credential tùy ý |
-| Phạm vi cần mở rộng sau khi bắt đầu | Đánh giá và ghi quyết định mới phù hợp |
-| Đường bình thường phục hồi trong lúc thao tác | Đánh giá kết thúc hoặc chuyển về đường thường |
-| Mốc thời gian hết nhưng công việc chưa hoàn thành | Đánh giá lại, không tự kéo dài vô hạn |
-| Đường khẩn cấp bị nghi mất tin cậy | Dừng hoặc chuyển theo phương án được cho phép |
-| Tác vụ hoàn thành nhưng token/quyền tạm còn tồn tại | Phát hiện và xử lý trước khi đóng lần sử dụng |
+| Critical service down, normal path broken, right person and backup path | Bounded emergency scope may be permitted per policy |
+| Single user sign-in failure, another normal path meets need | Do not auto-activate break-glass |
+| Valid permission denial during routine work | Route to access request flow; do not use emergency account |
+| IAM Identity Center down but backup path relies on also-failing IdP | Detect mismatch between path and failure mode |
+| Primary approval system unavailable | Apply backup authority branch properly; do not drop workflow |
+| ITSM down but policy allows temporary record | Record minimum via permitted channel and reconcile later |
+| Requester outside authorized list | Escalate to authorized person; do not hand out credentials arbitrarily |
+| Scope needs expansion after start | Evaluate and record new decision appropriately |
+| Normal path recovers mid-operation | Evaluate stopping or switching back to normal path |
+| Checkpoint expires while work is incomplete | Re-evaluate; do not auto-extend indefinitely |
+| Emergency path suspected untrusted | Stop or switch to an authorized alternative |
+| Task completes but temporary tokens/permissions remain | Detect and clean up before closing the use |
 
-Bằng chứng diễn tập cần cho thấy chất lượng quyết định, không chỉ việc đăng nhập được. Có thể một đường kỹ thuật hoạt động nhưng chưa đủ người có thẩm quyền, hoặc một điều kiện kích hoạt đúng nhưng runbook lại phụ thuộc chính thành phần đang lỗi.
+Drill evidence must demonstrate decision quality, not merely that sign-in succeeded. A technical path might work while authorized decision-makers are missing, or activation criteria might be sound while the runbook depends on the very failing component.
 
-## 17. Thực hành xây dựng điều kiện kích hoạt
+## 17. Practice building activation criteria
 
-Chọn một failure mode cụ thể trong lab, chẳng hạn broker PAM không tạo được phiên khi cần khôi phục dịch vụ giả lập. Xác định tác động, tác vụ cần thiết, kiểm tra đường thường và mốc thời gian quyết định.
+Pick a specific failure mode in a lab, such as a PAM broker unable to create sessions during simulated service recovery. Define the impact, required task, normal path checks, and decision timeline.
 
-Viết tiêu chí cho phép và không cho phép, danh sách vai trò có thẩm quyền, nhánh liên lạc dự phòng và giới hạn sử dụng. Mô tả đường khẩn cấp cùng các giả định mà nó cần để hoạt động.
+Write criteria for allowing and disallowing activation, list of authorized roles, backup communication branches, and usage limits. Describe the emergency path alongside the assumptions it requires to operate.
 
-Cuối cùng, chạy tabletop với một kịch bản đủ điều kiện và một kịch bản chỉ có sự bất tiện. Kết quả đạt yêu cầu khi người tham gia có thể đưa ra quyết định nhất quán, giữ đúng thẩm quyền, xác định phạm vi hữu ích và biết rõ khi nào phải kết thúc hoặc đánh giá lại.
+Finally, run a tabletop with one qualifying scenario and one convenience-only scenario. The exercise succeeds when participants make consistent decisions, preserve proper authority, define useful boundaries, and know clearly when to stop or re-evaluate.

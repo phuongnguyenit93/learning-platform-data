@@ -1,80 +1,80 @@
-# Tenant recovery audit: kiểm toán khôi phục tài khoản trong hệ thống đa tenant
+# Tenant recovery audit: auditing account recovery in multi-tenant systems
 
-## 1. Audit recovery phải giữ đúng ranh giới tenant
+## 1. Recovery auditing must preserve exact tenant boundaries
 
-Trong hệ thống đa tenant, một người dùng có thể tham gia nhiều tổ chức, còn nhân viên hỗ trợ có thể được giao xử lý một số tenant cụ thể. Một sự kiện “MFA reset approved” sẽ thiếu ý nghĩa nếu không biết phê duyệt thuộc tổ chức nào, ai có quyền ở phạm vi đó và thao tác đã ảnh hưởng tới credential nào.
+In a multi-tenant system, a user may belong to multiple organizations, while support staff may be assigned to specific tenants. An "MFA reset approved" event lacks meaning if it does not show which organization the approval belonged to, who held authority in that scope, and which credential the operation affected.
 
-**Tenant recovery audit** là việc ghi nhận, bảo vệ, tra cứu và đối chiếu các sự kiện recovery theo phạm vi tenant được xác định có thẩm quyền. Nó phải vừa phục vụ truy trách nhiệm, vừa ngăn dữ liệu kiểm toán trở thành một đường truy cập chéo tổ chức.
+**Tenant recovery audit** is the recording, protection, querying, and reconciliation of recovery events within an authoritatively determined tenant scope. It must serve accountability while preventing audit data from becoming a cross-organization access path.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, các sự kiện có thể liên quan mất mật khẩu, MFA, passkey hoặc thiết bị xác thực; đánh giá rủi ro, token dùng một lần, xác minh danh tính, chống lạm dụng và kiểm soát phiên. Mỗi bước cần giữ được liên hệ với đúng chủ thể, tài khoản và ranh giới quản trị.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, events may involve lost passwords, MFA, passkeys, or authentication devices; risk assessment, one-time tokens, identity verification, anti-abuse, and session control. Every step must retain its link to the exact subject, account, and administrative boundary.
 
-Hai yêu cầu phải được đáp ứng đồng thời:
+Two requirements must be satisfied simultaneously:
 
-- Tenant có thể xem những bằng chứng recovery thuộc phạm vi họ được phép quản lý.
-- Tenant không được biết hồ sơ, bằng chứng, membership hoặc hoạt động của tổ chức khác chỉ vì cùng một người dùng xuất hiện ở cả hai nơi.
+- Tenants can view recovery evidence within the scope they are authorized to manage.
+- Tenants must not learn of another organization's cases, evidence, memberships, or activity merely because the same user appears in both places.
 
-Một event có trường `tenantId` chưa đủ. Cần bảo đảm trường đó được xác định đúng, không thể bị tráo ở đường ghi và luôn được thực thi tại đường đọc, tìm kiếm, export và lưu trữ.
+An event having a `tenantId` field is insufficient. That field must be resolved accurately, tamper-proof on the write path, and consistently enforced on read, search, export, and storage paths.
 
-## 2. Làm rõ tài khoản thuộc tenant hay danh tính dùng chung
+## 2. Clarifying tenant-owned accounts versus shared identities
 
-Trước khi thiết kế audit, cần hiểu mô hình danh tính của sản phẩm.
+Before designing auditing, the product's identity model must be understood.
 
-| Mô hình | Ví dụ | Hệ quả với recovery audit |
+| Model | Example | Consequence for recovery audit |
 | --- | --- | --- |
-| Tài khoản độc lập theo tenant | Mỗi tổ chức có account và credential riêng | Recovery có thể gắn trực tiếp với một tenant account |
-| Principal toàn nền tảng, membership theo tenant | Một danh tính đăng nhập vào nhiều workspace | Thay credential có thể ảnh hưởng nhiều membership; cần phân biệt phạm vi identity và tenant |
-| Danh tính liên kết qua provider của tenant | Tổ chức quản lý đăng nhập bằng IdP riêng | Cần ghi provider scope và quyền quản trị tương ứng |
-| Tài khoản hỗ trợ có quyền ủy nhiệm | Nhân viên nền tảng xử lý theo access grant | Cần ghi cả actor nền tảng và tenant được phép hỗ trợ |
+| Tenant-independent accounts | Each organization has its own accounts and credentials | Recovery can attach directly to a single tenant account |
+| Platform-wide principal, tenant memberships | One identity signing into multiple workspaces | Credential changes may affect multiple memberships; identity and tenant scopes must be distinguished |
+| Federated identity via tenant provider | Organization manages sign-in with its own IdP | Must record provider scope and corresponding administrative authority |
+| Support accounts with delegated rights | Platform staff acting under an access grant | Must record both platform actor and authorized tenant |
 
-Một tenant admin có quyền quản lý membership không mặc nhiên được reset credential toàn nền tảng của một người dùng thuộc nhiều tenant. Nếu hệ thống cho phép loại thao tác đó, quyền phải được xác định riêng và tác động phải được kiểm soát rõ ràng.
+A tenant admin with membership management rights does not implicitly get to reset platform-wide credentials for a multi-tenant user. If the system allows such an operation, permissions must be defined separately and impacts controlled explicitly.
 
-Audit cần biểu diễn **phạm vi credential bị thay đổi** chứ không chỉ tenant đang được chọn trên giao diện. Có thể phân biệt `TENANT_ACCOUNT`, `TENANT_IDENTITY_LINK` và `GLOBAL_PRINCIPAL` theo mô hình của hệ thống.
+Audits must represent the **scope of the modified credential**, not merely the tenant currently selected in the UI. Models may distinguish `TENANT_ACCOUNT`, `TENANT_IDENTITY_LINK`, and `GLOBAL_PRINCIPAL`.
 
-Với recovery của danh tính dùng chung, có thể lưu một sự kiện gốc tại miền identity của nền tảng và tạo projection tối thiểu cho từng tenant được phép nhận thông tin. Projection không sao chép danh sách các tenant khác, bằng chứng danh tính hoặc thông tin mà tổ chức nhận không có quyền xem.
+For shared-identity recovery, an authoritative root event can be stored in the platform's identity domain with minimal projections generated for each authorized tenant. Projections do not copy lists of other tenants, identity evidence, or information the receiving organization is unauthorized to view.
 
-## 3. Tenant context phải đến từ nguồn có thẩm quyền
+## 3. Tenant context must come from authoritative sources
 
-Header, query parameter, subdomain hoặc một trường trong request có thể giúp định tuyến, nhưng không tự chứng minh người gọi có quyền với tenant được nêu.
+Headers, query parameters, subdomains, or a request field can aid routing, yet do not prove the caller has rights to the named tenant.
 
-Đối với một thao tác recovery, máy chủ cần đối chiếu:
+For a recovery operation, the server must verify:
 
-1. Actor đã được xác thực là ai?
-2. Actor có quyền hoặc access grant hiện hành cho tenant nào?
-3. Case, tài khoản đích và credential thuộc phạm vi nào trong nguồn dữ liệu chuẩn?
-4. Hành động cụ thể có được phép trong phạm vi đó không?
+1. Who is the authenticated actor?
+2. Which tenant does the actor have current permissions or an access grant for?
+3. Which scope do the case, target account, and credential belong to in authoritative data sources?
+4. Is the specific action permitted in that scope?
 
-Tenant của sự kiện được lấy từ kết quả phân giải và kiểm tra tài nguyên, không chỉ chép `X-Tenant-Id` từ request. Nếu client gửi tenant A nhưng case thuộc tenant B, hành động cần bị từ chối hoặc xử lý theo cổng quyền phù hợp; không sửa event thành tenant A để làm nó trông hợp lệ.
+The event's tenant comes from resource resolution and verification outcomes, not just copying `X-Tenant-Id` from the request. If the client sends tenant A while the case belongs to tenant B, the action must be rejected or handled by the appropriate authorization gate; never rewrite the event to tenant A to make it appear valid.
 
-Các đường không có phiên người dùng cũng cần tenant context có thẩm quyền: worker, scheduler, webhook và dịch vụ gửi thông báo. Một queue message cần tham chiếu tới case và scope đã được máy chủ xác minh, còn consumer phải kiểm tra ràng buộc nguồn và đối tượng trước khi tạo tác động.
+Paths without user sessions also need authoritative tenant context: workers, schedulers, webhooks, and notification services. A queue message must reference a server-verified case and scope, and the consumer must verify source and target bindings before creating effects.
 
-Nếu không xác định được tenant, không mặc định gán vào tenant hiện tại, tenant đầu tiên hoặc một tenant dùng chung có thể đọc rộng. Sự kiện lỗi cần vào luồng bảo vệ dành cho nền tảng hoặc vùng cách ly để điều tra, với phạm vi truy cập rõ ràng.
+If the tenant cannot be determined, never default to the current tenant, the first tenant, or a broadly readable shared tenant. Failed events must go to a protected platform pipeline or quarantine area for investigation, with explicit access scopes.
 
-## 4. Những sự kiện recovery cần có phạm vi tenant
+## 4. Recovery events requiring tenant scope
 
-Không chỉ kết quả thành công mới cần audit. Các lần thử sai phạm vi và các quyết định bị chặn giúp phát hiện lạm dụng.
+Not only successful outcomes require auditing. Out-of-scope attempts and blocked decisions help detect abuse.
 
-| Nhóm sự kiện | Nội dung cần giải thích |
+| Event group | Details to explain |
 | --- | --- |
-| Khởi tạo recovery | Yêu cầu thuộc tài khoản và tenant scope nào, qua kênh nào |
-| Xác minh danh tính | Phương thức, kết quả và tham chiếu bằng chứng phù hợp |
-| Đánh giá rủi ro | Quyết định cho tiếp tục, chặn hoặc yêu cầu kiểm tra thêm |
-| Phê duyệt | Actor, quyền, phạm vi đã duyệt, case version và thời hạn |
-| Cấp hoặc dùng capability | Mục đích, tham chiếu token, scope và kết quả tiêu thụ |
-| Thay factor hoặc credential | Loại thay đổi, đối tượng và phạm vi tác động |
-| Kiểm soát phiên | Credential hoặc phiên nào thuộc diện thu hồi, kết quả áp dụng |
-| Hoàn tất, hủy, hết hạn | Trạng thái cuối và hạn chế còn hiệu lực |
-| Truy cập audit | Ai đã tìm kiếm, xem hoặc xuất sự kiện của tenant nào |
-| Vi phạm phạm vi | Hành động bị từ chối vì tenant, tài nguyên hoặc quyền không khớp |
+| Recovery initiation | Which account and tenant scope the request belongs to, via which channel |
+| Identity verification | Method, outcome, and appropriate evidence reference |
+| Risk assessment | Decision to proceed, block, or require additional checks |
+| Approval | Actor, permissions, approved scope, case version, and expiration |
+| Grant issuance or consumption | Purpose, token reference, scope, and consumption outcome |
+| Factor or credential change | Change type, target, and impact scope |
+| Session control | Which credentials or sessions fell under revocation, application outcome |
+| Completion, cancellation, expiration | Final state and remaining active restrictions |
+| Audit access | Who searched, viewed, or exported which tenant's events |
+| Scope violations | Actions rejected due to tenant, resource, or permission mismatch |
 
-Không ghi token thật, secret TOTP, recovery code hoặc mật khẩu. Một token reference opaque và trạng thái tiêu thụ đủ để nối sự kiện mà không biến audit thành nơi chứa khả năng đăng nhập.
+Never log real tokens, TOTP secrets, recovery codes, or passwords. An opaque token reference and consumption state suffice to link events without turning audits into a store of login capabilities.
 
-Tùy mô hình, sự kiện từ chối có thể chứa thông tin chỉ nền tảng được đọc. Giao diện tenant không nên tiết lộ tên tenant hoặc tài khoản đích ngoài phạm vi chỉ để giải thích rằng một request đã bị từ chối.
+Depending on the model, rejection events may contain data readable only by the platform. Tenant UIs should not expose out-of-scope tenant names or target accounts just to explain why a request was denied.
 
-## 5. Schema sự kiện và các phạm vi actor khác nhau
+## 5. Event schema and distinct actor scopes
 
-Actor thuộc tenant nào, đang được ủy quyền cho tenant nào và đang tác động đến tenant nào là những khái niệm có thể khác nhau.
+Which tenant an actor belongs to, which tenant they are delegated to act in, and which tenant they are affecting can be different concepts.
 
-Một event khái niệm:
+A conceptual event:
 
 ```json
 {
@@ -100,43 +100,43 @@ Một event khái niệm:
 }
 ```
 
-Các giá trị chỉ minh họa. Event được tạo từ trạng thái có thẩm quyền và quyết định thực tế, không phải từ nội dung client tự khai là đã được phê duyệt.
+Values are illustrative only. Events are generated from authoritative state and actual decisions, not from client content claiming approval.
 
-Các trường có thể cần bổ sung theo hệ thống:
+Fields that may need to be added depending on the system:
 
-- Actor khởi xướng khác actor thực thi, nếu có automation hoặc ủy quyền.
-- Phạm vi access grant và thời điểm hết hiệu lực của quyền hỗ trợ.
-- Credential scope, provider configuration reference hoặc principal reference có quyền đọc riêng.
-- Correlation, parent event và tham chiếu thay đổi phiên.
-- Phân loại dữ liệu và projection mà một tenant được phép xem.
+- Initiating actor separate from executing actor, if automation or delegation is involved.
+- Access grant scope and expiration time of support permissions.
+- Credential scope, provider configuration reference, or principal reference with separate read rights.
+- Correlation, parent event, and session-change references.
+- Data classification and projections a tenant is permitted to view.
 
-Không cần đưa tất cả các trường nội bộ vào projection của tenant. Principal ID toàn nền tảng có thể tạo khả năng liên kết một người giữa các tổ chức; có thể dùng tenant-scoped reference cho người xem tenant, còn ánh xạ toàn cục nằm trong miền truy cập điều tra riêng.
+Not all internal fields need to appear in tenant projections. Platform-wide principal IDs could enable cross-organization correlation; tenant-scoped references can be used for tenant viewers while global mappings remain in a separate investigative access domain.
 
-## 6. Bảo vệ đường ghi: không để producer tự nhận tenant bất kỳ
+## 6. Protecting the write path: do not let producers claim arbitrary tenants
 
-Một broker xác thực được service account chỉ chứng minh danh tính producer, chưa chắc chứng minh producer được phát sự kiện cho mọi tenant.
+A broker authenticating a service account proves only the producer's identity, not necessarily that the producer may emit events for every tenant.
 
-Audit ingestion cần kiểm tra nguồn được phép ghi phạm vi nào, schema nào và loại sự kiện nào. Producer của một tích hợp tenant A không được tự khai `tenantId=B` rồi khiến kho audit chấp nhận như sự kiện có thẩm quyền của B.
+Audit ingestion must verify which scopes, schemas, and event types a source is permitted to write. A producer for tenant A's integration must not self-declare `tenantId=B` and have the audit store accept it as an authoritative event of B.
 
-Các lớp kiểm soát có thể gồm:
+Control layers may include:
 
-- Access grant hoặc namespace được ràng buộc với producer.
-- Kiểm tra case và account reference khi nguồn được thiết kế có quyền tra cứu đó.
-- Metadata được bảo vệ về tenant scope trong command hoặc outbox.
-- Xác thực nguồn, toàn vẹn thông điệp và chống sửa trường scope.
-- Từ chối hoặc cách ly sự kiện thiếu thông tin bắt buộc thay vì tự điền tenant.
+- Access grants or namespaces bound to the producer.
+- Case and account reference checks when the source is designed with that lookup permission.
+- Protected tenant scope metadata in commands or outboxes.
+- Source authentication, message integrity, and scope-field tampering protection.
+- Rejecting or quarantining events missing required fields instead of auto-filling the tenant.
 
-Chữ ký hợp lệ không tự giải quyết quyền phạm vi. Nếu một service có thể ký bất kỳ tenant ID nào nhưng chính sách chỉ cho nó phục vụ A, ingestion vẫn phải kiểm tra điều kiện đó.
+A valid signature alone does not resolve scope authority. If a service can sign any tenant ID while policy permits it to serve only A, ingestion must still enforce that condition.
 
-Đối với quyết định nằm trong một database, thay đổi recovery và audit journal hoặc outbox có thể được ghi trong cùng transaction. Tenant context của outbox phải lấy từ chính đối tượng đã kiểm tra, không từ một biến request có thể bị thay đổi sau đó.
+For decisions inside a single database, recovery mutations and the audit journal or outbox can be written in the same transaction. Outbox tenant context must come from the verified entity itself, not from a request variable that could change afterward.
 
-Nếu sự kiện bị phát lại, khóa deduplication cần gồm namespace phù hợp, chẳng hạn tenant, source và event ID. Cùng khóa nhưng payload khác là dấu hiệu sai lệch cần xử lý, không phải lý do âm thầm ghi đè event cũ.
+If events are replayed, deduplication keys must include an appropriate namespace, such as tenant, source, and event ID. Same key with differing payloads is an anomaly to investigate, not a reason to silently overwrite the old event.
 
-## 7. Bảo vệ đường đọc: tenant filter là điều kiện bắt buộc
+## 7. Protecting the read path: tenant filters are mandatory
 
-Tenant admin cần quyền xem audit ở phạm vi tenant của họ. Có role `AUDIT_VIEWER` không mặc nhiên cho phép tra mọi event trong nền tảng.
+Tenant admins need read access to audits within their tenant's scope. Holding an `AUDIT_VIEWER` role does not implicitly permit querying every event across the platform.
 
-Một truy vấn sự kiện cụ thể nên thể hiện scope:
+A specific event query should explicitly express scope:
 
 ```sql
 SELECT event_id,
@@ -150,23 +150,23 @@ WHERE tenant_id = :authorized_tenant_id
   AND event_id = :event_id;
 ```
 
-`:authorized_tenant_id` được lấy từ quyết định quyền hiện hành của máy chủ. Không chỉ dùng tenant ID client gửi vì tên biến nghe có vẻ an toàn.
+`:authorized_tenant_id` is obtained from the server's current authorization decision. Never use a client-sent tenant ID merely because the variable name sounds safe.
 
-Các điểm cần kiểm soát:
+Control points:
 
-- Endpoint xem chi tiết, danh sách và tìm kiếm đều áp dụng tenant scope.
-- Truy vấn theo `caseId`, `accountId` hoặc actor không bỏ mất tenant predicate.
-- Bộ lọc nâng cao không cho người dùng mở rộng phạm vi ngoài quyền.
-- Search index, cache và materialized view giữ tenant context tương ứng.
-- Dữ liệu trả về chỉ gồm projection được phép đọc, không serialize nguyên entity nội bộ.
+- Detail, listing, and search endpoints all enforce tenant scope.
+- Queries by `caseId`, `accountId`, or actor never omit the tenant predicate.
+- Advanced filters do not let users expand scope beyond permissions.
+- Search indexes, caches, and materialized views preserve corresponding tenant context.
+- Returned data contains only authorized projections, never serializing raw internal entities.
 
-Row-level security hoặc tách database có thể tăng lớp bảo vệ, nhưng cấu hình connection pool, quyền service account và các đường quản trị vẫn cần đúng. Không giả định có partition theo tenant thì mọi API đã tự an toàn.
+Row-level security or separated databases can add defense layers, yet connection pool settings, service account privileges, and admin paths must still be right. Never assume partitioning by tenant automatically secures every API.
 
-Phản hồi khi không có quyền không nên tiết lộ một event hoặc case của tenant khác có tồn tại hay không. Audit nội bộ vẫn giữ thông tin cần thiết cho điều tra theo phạm vi quyền phù hợp.
+Unauthorized responses must not reveal whether an event or case of another tenant exists. Internal audits still retain details necessary for investigation within the proper authorization scope.
 
-## 8. Ví dụ Java: API đọc audit chỉ làm việc trong phạm vi đã duyệt
+## 8. Java example: audit read API operating only in approved scope
 
-Ví dụ dưới minh họa service đọc projection của một tenant. Nó không xác thực session hoặc truy cập database thật. `AccessDecision` phải được máy chủ tạo từ actor đã xác thực và quyền hiện hành, không được nhận nguyên từ body request.
+The example below illustrates a service reading a tenant's projections. It does not authenticate sessions or access a real database. `AccessDecision` must be constructed server-side from the authenticated actor and current permissions, never accepted verbatim from the request body.
 
 ```java
 import java.time.Instant;
@@ -231,129 +231,129 @@ public final class TenantRecoveryAuditReader {
 }
 ```
 
-Giới hạn 200 là ví dụ, không phải giá trị bắt buộc. Repository thật phải áp dụng predicate tenant trong truy vấn; kiểm tra sau khi đọc chỉ là phòng thủ bổ sung, không cho phép nạp toàn bộ dữ liệu mọi tenant rồi lọc trong bộ nhớ.
+The limit of 200 is illustrative, not a mandatory value. Real repositories must apply the tenant predicate in the query; post-read checking is only defense-in-depth, never permission to load all tenants' data and filter in memory.
 
-Service gọi phải ghi nhận hành động đọc hoặc xuất audit theo chính sách. Khi phát hiện repository trả sai tenant, không trả các dòng còn lại như thể mọi thứ bình thường; cần chặn phản hồi và tạo tín hiệu điều tra tại nguồn audit bảo vệ phù hợp.
+The calling service must record audit-read or export actions per policy. When detecting that the repository returned the wrong tenant, do not return the remaining rows as if everything were normal; block the response and raise an investigative signal to the appropriate protected audit sink.
 
-Ví dụ dùng quyền hiện hành của một request. Một access decision cũ không được tái sử dụng vô thời hạn sau khi người xem bị gỡ quyền. Pagination dài và export bất đồng bộ cần chính sách kiểm tra lại riêng.
+The example uses current permissions for a single request. An old access decision must not be reused indefinitely after a viewer's permissions are revoked. Long pagination and asynchronous exports need separate re-check policies.
 
-## 9. Pagination, tìm kiếm, cache và export cũng là đường truy cập dữ liệu
+## 9. Pagination, search, caches, and exports are data access paths too
 
-Nhiều lỗi cách ly tenant nằm ngoài endpoint xem chi tiết.
+Many tenant isolation bugs live outside detail endpoints.
 
 ### Pagination
 
-Cursor cần ràng buộc với tenant, bộ lọc, thứ tự và phạm vi truy vấn tương ứng. Không cho một cursor tạo ở tenant A được dùng để tiếp tục trang ở tenant B. Nếu cursor chứa thông tin nhạy cảm hoặc có thể bị sửa, cần cơ chế bảo vệ phù hợp và kiểm tra ở máy chủ.
+Cursors must bind to the tenant, filters, ordering, and corresponding query scope. Do not let a cursor created in tenant A continue paging in tenant B. If cursors contain sensitive data or can be tampered with, appropriate protection mechanisms and server-side checks are needed.
 
-### Tìm kiếm và cache
+### Search and caches
 
-Cache key cần bao phủ tenant cùng các yếu tố quyền và truy vấn có liên quan. Một cache chỉ theo `caseId` có thể trả kết quả của tenant khác. Search query cũng phải giữ scope dù tìm theo email, actor hoặc một đoạn reason code.
+Cache keys must cover the tenant along with relevant permission and query factors. A cache keyed solely by `caseId` can return another tenant's results. Search queries must also preserve scope whether searching by email, actor, or a reason code snippet.
 
-Không đưa dữ liệu bằng chứng hoặc token vào search index chung. Tìm kiếm audit nên dùng projection tối thiểu và thông tin đã phân loại.
+Never put evidence data or tokens into shared search indexes. Audit search should use minimal projections and classified fields.
 
-### Export bất đồng bộ
+### Asynchronous exports
 
-Job export cần ghi tenant scope và quyền đã cho phép. Trước khi thực hiện hoặc bàn giao file, hệ thống phải xử lý trường hợp quyền bị thu hồi theo chính sách hiện hành. Một job được mở trước khi actor mất quyền không mặc nhiên được phép gửi dữ liệu sau đó.
+Export jobs must record the tenant scope and granted permissions. Before executing or delivering the file, the system must handle permission revocation under current policy. A job started before an actor lost permissions is not implicitly allowed to deliver data afterward.
 
-File kết quả cần có kiểm soát truy cập theo tenant và người nhận hoặc quyền được cấp. Đường dẫn object chứa tenant ID không tự bảo đảm cách ly. URL được ký có thể là bearer capability; cần giới hạn phạm vi, thời hạn và tránh xuất hiện trong log hoặc kênh không phù hợp.
+Result files require access control by tenant and recipient or granted permission. An object path containing a tenant ID does not by itself guarantee isolation. Signed URLs can act as bearer capabilities; restrict scope and lifetime and avoid exposing them in logs or improper channels.
 
-Nếu audit thay đổi hoặc có event đến muộn trong khi export, báo cáo cần nói rõ cutoff và phạm vi dữ liệu. Không mô tả một bản export theo checkpoint là toàn bộ lịch sử hiện hành nếu điều kiện đó chưa được chứng minh.
+If audits change or late events arrive during export, the report must explicitly state the cutoff and data scope. Do not describe a checkpoint-based export as complete current history unless that condition is proven.
 
-## 10. Danh tính dùng chung cần projection có chọn lọc
+## 10. Shared identities need selective projections
 
-Giả sử principal P là thành viên tenant A và B. P trải qua recovery credential toàn nền tảng. Một event gốc có thể cần biết tác động tới phiên và credential của P, nhưng A không vì thế được biết P có membership tại B.
+Suppose principal P is a member of tenants A and B. P undergoes platform-wide credential recovery. A root event may need to capture impacts on P's sessions and credentials, yet A must not thereby learn that P holds membership in B.
 
-Một cách tổ chức:
+One way to structure this:
 
 ```text
-Sự kiện identity gốc — quyền truy cập nền tảng chuyên biệt
-  ├── Projection tenant A: tác động được phép biết trong A
-  └── Projection tenant B: tác động được phép biết trong B
+Root identity event — specialized platform access rights
+  ├── Tenant A projection: permitted visible impact in A
+  └── Tenant B projection: permitted visible impact in B
 ```
 
-Projection có thể thông báo credential đã trải qua recovery và các phiên thuộc tenant cần xác thực lại, nếu chính sách cho phép. Nó không chứa danh sách tổ chức, bằng chứng identity hoặc reason chi tiết làm lộ dữ liệu của bên khác.
+Projections can notify that the credential underwent recovery and tenant sessions must re-authenticate, if policy allows. They do not contain organization lists, identity evidence, or detailed reasons exposing another party's data.
 
-Việc tạo projection cần dựa trên quan hệ đã xác minh và chính sách công bố. Không phát event tới mọi tenant trong một danh sách client gửi. Cũng không dùng chính projection của A làm bằng chứng rằng admin A được phép thực thi recovery toàn nền tảng.
+Projection generation must rely on verified relationships and disclosure policies. Never emit events to every tenant in a client-supplied list. Nor use A's projection as proof that A's admin is permitted to execute platform-wide recovery.
 
-Liên kết toàn cục phục vụ điều tra có thể cần tồn tại, nhưng chỉ một nhóm có quyền chuyên biệt mới được tra cứu. Tenant-scoped reference giúp giảm khả năng liên kết chéo, không tự thay thế authorization khi người xem có thể truy cập nguồn ánh xạ.
+Global links for investigation may need to exist, yet only a specially privileged group may look them up. Tenant-scoped references reduce cross-correlation ability; they do not replace authorization when a viewer can access the mapping source.
 
-## 11. Tính toàn vẹn, sequence và audit bền vững theo tenant
+## 11. Integrity, sequences, and durable per-tenant auditing
 
-Audit cần phát hiện sửa, mất hoặc phát lại sự kiện mà không tạo cảnh báo sai do lọc tenant.
+Audits must detect tampering, loss, or replay of events without generating false alarms due to tenant filtering.
 
-Nếu một nguồn dùng sequence toàn cục cho A, B và C, người xem A sẽ thấy các số bị khuyết hợp lệ. Không được kết luận mỗi khoảng khuyết là thiếu event của A. Có thể dùng sequence theo tenant và nguồn, checkpoint được bảo vệ hoặc cơ chế chứng minh phạm vi phù hợp với thiết kế.
+If a source uses a global sequence for A, B, and C, A's viewers will see legitimate gaps. Do not conclude every gap means A is missing events. Per-tenant and per-source sequences, protected checkpoints, or design-appropriate scope proofs can be used.
 
-Thời gian xảy ra và thời gian nhận có thể khác nhau. Timestamp một mình không chứng minh một phê duyệt đã có trước lúc cấp token. Cần liên kết case version, quyết định và trạng thái thực thi bằng các tham chiếu có ý nghĩa.
+Occurrence time and ingestion time can differ. Timestamps alone do not prove an approval preceded token issuance. Case versions, decisions, and execution states must be linked via meaningful references.
 
-Các cơ chế như append-only, hash chain, chữ ký hoặc MAC có thể giúp bảo vệ toàn vẹn theo mô hình đe dọa. Nhưng nếu actor có thể sửa cả lịch sử lẫn checkpoint, hoặc nguồn ký được phép giả mọi tenant, một lớp mật mã đơn thuần không giải quyết được quyền phạm vi.
+Mechanisms such as append-only logs, hash chains, signatures, or MACs can help protect integrity per the threat model. Yet if an actor can rewrite both history and checkpoints, or a signing source is allowed to forge any tenant, cryptography alone does not solve scope authorization.
 
-Audit cần chiến lược bền vững và phục hồi phù hợp. Restore snapshot cũ không được làm mất duy nhất các sự kiện thu hồi hoặc quyết định tenant sau checkpoint. Khi có khoảng lịch sử chưa xác định, phải ghi rõ và áp dụng hạn chế hoặc đối soát thay vì coi không có event là không có hành động.
+Audits require appropriate durability and recovery strategies. Restoring an old snapshot must not uniquely erase revocation events or tenant decisions after the checkpoint. When an undetermined history gap exists, record it explicitly and apply restrictions or reconciliation instead of assuming no event means no action.
 
-Retention và quyền xóa cần được thực thi đúng phạm vi. Một thao tác quản lý audit của tenant A không được xóa partition, khóa hoặc manifest đang bảo vệ tenant B. Nếu dùng hạ tầng chung, quy trình vận hành phải nhận diện được tài nguyên dùng chung trước khi thay đổi.
+Retention and deletion rights must be enforced strictly within scope. An audit management operation for tenant A must not delete partitions, keys, or manifests protecting tenant B. On shared infrastructure, operational procedures must identify shared resources before making changes.
 
-## 12. Truy cập audit cần được audit
+## 12. Audit access must itself be audited
 
-Thông tin recovery có thể tiết lộ người dùng bị mất thiết bị, thời điểm hỗ trợ, loại factor và các hoạt động an ninh. Đọc audit vì vậy cũng là một hành động cần kiểm soát, không chỉ là tính năng báo cáo.
+Recovery data can reveal when users lost devices, support interactions, factor types, and security operations. Reading audits is therefore an action requiring control, not just a reporting feature.
 
-Một access event có thể ghi:
+An access event can record:
 
-- Actor đã xác thực và access grant được sử dụng.
-- Tenant được phép đọc, loại projection và phạm vi thời gian.
-- Hành động xem chi tiết, tìm kiếm, export hoặc tải file.
-- Số lượng kết quả hoặc tham chiếu job, không sao chép toàn bộ kết quả vào log.
-- Kết quả cho phép hoặc từ chối cùng mã lý do an toàn.
+- Authenticated actor and access grant used.
+- Authorized tenant read, projection type, and time range.
+- Action: view details, search, export, or download file.
+- Result count or job reference, without copying full results into logs.
+- Allow or deny outcome with safe reason codes.
 
-Không ghi query thô nếu nó chứa email, số điện thoại hoặc dữ liệu nhạy cảm không cần thiết. Có thể dùng loại bộ lọc hoặc fingerprint theo chính sách, nhưng fingerprint không mặc nhiên làm dữ liệu vô danh nếu giá trị đầu vào dễ đoán.
+Do not log raw queries if they contain emails, phone numbers, or unnecessary sensitive data. Filter types or fingerprints may be used per policy, though fingerprints do not automatically anonymize data if input values are easily guessable.
 
-Không thiết kế vòng lặp vô hạn “đọc audit tạo event, đọc event đó lại tạo event tiếp”. Các sự kiện truy cập có thể được ghi tại journal chuyên biệt và hiển thị theo quy tắc rõ ràng. Việc ghi không được vô tình phát lộ tenant khác cho người đang tra cứu.
+Do not design an infinite loop where "reading audit creates an event, reading that event creates another event." Access events can go to a dedicated journal and be surfaced under explicit rules. Recording must not accidentally disclose another tenant to the person querying.
 
-Nhân viên hỗ trợ cần quyền đọc tạm thời theo hồ sơ, lý do và thời hạn khi chính sách yêu cầu. Quyền nền tảng không nên đồng nghĩa với quyền xem mọi bằng chứng mọi tenant mà không có mục đích.
+Support staff need temporary read permissions scoped by case, reason, and duration when policy requires. Platform privileges should not mean permission to view every tenant's evidence without purpose.
 
-## 13. Giám sát xâm phạm ranh giới và giới hạn tài nguyên
+## 13. Monitoring boundary violations and resource limits
 
-Các tín hiệu đáng điều tra có thể gồm:
+Signals worth investigating may include:
 
-- Actor đổi tenant ID nhiều lần trong cùng chuỗi request bị từ chối.
-- Producer phát event cho tenant ngoài access grant.
-- Case reference, account reference và tenant context không khớp.
-- Cố dùng cursor hoặc URL export của tenant khác.
-- Một tài khoản hỗ trợ truy cập nhiều tenant ngoài phạm vi công việc.
-- Event thiếu tenant context hoặc payload khác nhau với cùng khóa deduplication.
-- Độ trễ audit hoặc số sự kiện bị cách ly tăng bất thường.
+- An actor switching tenant IDs repeatedly within a sequence of rejected requests.
+- A producer emitting events for a tenant outside its access grant.
+- Mismatches across case reference, account reference, and tenant context.
+- Attempts to reuse another tenant's cursor or export URL.
+- A support account accessing multiple tenants outside its work scope.
+- Events missing tenant context or differing payloads sharing the same deduplication key.
+- Unusual spikes in audit latency or quarantined events.
 
-Cảnh báo cần gửi tới nhóm có quyền xử lý đúng phạm vi. Tenant A không nên nhận thông báo chứa chi tiết tài nguyên của B chỉ vì request sai phạm vi xuất phát từ một actor của A. Có thể cần một cảnh báo tenant đã rút gọn và một cảnh báo điều tra nền tảng được bảo vệ riêng.
+Alerts must route to the team authorized to handle that scope. Tenant A should not receive notifications containing B's resource details merely because an out-of-scope request originated from an actor of A. A redacted tenant alert and a separately protected platform investigative alert may be needed.
 
-Tenant nhiều lưu lượng không được làm mất audit quan trọng của tenant khác. Có thể dùng quota, phân vùng xử lý, backpressure và dung lượng dự phòng theo kiến trúc. Tuy nhiên, không lấy mẫu mất các quyết định recovery quan trọng chỉ để giữ biểu đồ đẹp.
+High-volume tenants must not cause loss of critical audits for other tenants. Quotas, processing partitions, backpressure, and headroom can be applied per architecture. However, never sample away critical recovery decisions merely to keep dashboards clean.
 
-Nếu không ghi bền vững được audit cho một hành động nhạy cảm, hành vi phải theo chính sách của hành động đó. Đường cấp hoặc sử dụng capability có thể cần bị chặn; các thao tác chỉ đọc phục vụ chẩn đoán có thể có quy tắc riêng. Không dùng một chế độ bỏ audit chung cho toàn bộ hệ thống khi một tenant gây quá tải.
+If audits cannot be durably recorded for a sensitive action, behavior must follow that action's policy. Grant issuance or consumption paths may need to be blocked; read-only diagnostic operations may have separate rules. Never apply a global audit-skip mode across the whole system when one tenant causes overload.
 
-## 14. Ví dụ xuyên suốt: admin tenant A xem recovery của người dùng nhiều tổ chức
+## 14. End-to-end example: tenant A admin views recovery of a multi-org user
 
-Linh là thành viên tenant A và B, dùng một principal toàn nền tảng. Linh mất thiết bị xác thực và hoàn tất recovery qua miền identity của nền tảng. Sự kiện gốc chứa tham chiếu bằng chứng và kết quả xử lý phiên, chỉ nhóm có quyền chuyên biệt mới được xem đầy đủ.
+Linh is a member of tenants A and B, using a platform-wide principal. Linh loses her authentication device and completes recovery through the platform's identity domain. The root event holds evidence references and session-handling outcomes, readable in full only by a specialized privileged group.
 
-Tenant A nhận projection được phép biết: tài khoản thành viên của Linh trong A chịu tác động xác thực lại theo chính sách. Projection không liệt kê B và không chứa giấy tờ dùng để xác minh Linh.
+Tenant A receives the projection it is authorized to know: Linh's member account in A is subject to re-authentication under policy. The projection does not list B and contains no identity documents used to verify Linh.
 
-Hà là audit viewer của A. Khi Hà xem sự kiện, API xác thực actor, kiểm tra quyền hiện hành với A và truy vấn projection theo đúng tenant. Một event ID của B được gửi vào cùng endpoint không trả dữ liệu B hoặc tiết lộ chi tiết rằng B có hồ sơ tương ứng.
+Ha is A's audit viewer. When Ha views events, the API authenticates the actor, verifies current permissions for A, and queries projections for the exact tenant. Submitting B's event ID to the same endpoint returns neither B's data nor details disclosing that B has a corresponding case.
 
-Hà tạo export, rồi quyền audit của Hà bị thu hồi trước lúc file được bàn giao. Hệ thống xử lý quyền tại thời điểm bàn giao theo chính sách, không gửi file chỉ vì job từng được chấp thuận. Quyết định và kết quả được ghi vào access audit.
+Ha creates an export, and then Ha's audit permissions are revoked before the file is delivered. The system evaluates permissions at delivery time per policy, refusing to send the file merely because the job was once approved. The decision and outcome are recorded in the access audit.
 
-Trong cùng thời gian, một producer tích hợp của A gửi event tự khai thuộc B. Ingestion phát hiện scope không khớp, giữ dấu vết ở luồng điều tra bảo vệ và không đưa sự kiện đó vào audit chính thức của B như một hành động đã được B cho phép.
+Meanwhile, an integration producer for A sends an event self-declaring ownership by B. Ingestion detects the scope mismatch, retains the trace in the protected investigative pipeline, and does not place that event into B's official audit as an action authorized by B.
 
-Ví dụ cho thấy tenant scope phải giữ xuyên suốt từ nguồn sự kiện tới projection, API, export và điều tra. Chỉ lọc ở một màn hình giao diện không tạo ra cách ly tenant.
+This example shows tenant scope must hold end to end—from event source to projection, API, export, and investigation. Filtering only on a single UI screen does not create tenant isolation.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng thiết kế |
+| Mistake | Consequence | Design direction |
 | --- | --- | --- |
-| Chép tenant ID từ request vào audit | Có thể giả phạm vi hoặc che thao tác chéo tenant | Phân giải tài nguyên và quyền từ nguồn có thẩm quyền |
-| Truy vấn chỉ theo event ID | Lộ sự kiện ngoài tenant | Tenant predicate bắt buộc và kiểm tra quyền trên tài nguyên |
-| Role audit viewer có phạm vi toàn nền tảng mặc định | Tenant admin xem dữ liệu tổ chức khác | Grant theo tenant, projection và loại dữ liệu |
-| Gửi nguyên event global cho mọi membership | Lộ liên kết tổ chức và bằng chứng identity | Event gốc bảo vệ riêng, projection có chọn lọc |
-| Producer đã xác thực được coi là được ghi mọi tenant | Service có thể giả sự kiện tenant khác | Kiểm tra thẩm quyền nguồn theo scope và event type |
-| Cache hoặc cursor không ràng buộc tenant | Kết quả hoặc trang tiếp theo bị trộn | Scope trong cache key, cursor và kiểm tra phía máy chủ |
-| Export bỏ kiểm tra quyền sau khi job được tạo | Người mất quyền vẫn nhận dữ liệu | Kiểm tra quyền theo các cổng thực thi và bàn giao đã định |
-| Log token hoặc bằng chứng nguyên vẹn | Audit trở thành kho bí mật | Reason code và tham chiếu có kiểm soát |
-| Coi sequence toàn cục bị khuyết sau lọc là mất event | Cảnh báo sai hoặc hiểu nhầm tính đầy đủ | Dùng checkpoint và ngữ nghĩa sequence đúng phạm vi |
-| Quyền tenant admin bao gồm reset global credential ngầm định | Tác động tới tài khoản ngoài thẩm quyền tenant | Tách credential scope và quyền recovery tương ứng |
+| Copying tenant ID from request into audit | Can spoof scope or mask cross-tenant operations | Resolve resources and permissions from authoritative sources |
+| Querying solely by event ID | Exposes events outside the tenant | Mandatory tenant predicate and resource authorization checks |
+| Defaulting audit viewer role to platform-wide scope | Tenant admins view other organizations' data | Grants scoped by tenant, projection, and data type |
+| Sending full global events to all memberships | Leaks org associations and identity evidence | Protect root event separately, use selective projections |
+| Treating authenticated producer as allowed to write any tenant | Services can spoof another tenant's events | Verify source authority by scope and event type |
+| Caches or cursors unbound to tenant | Results or next pages get mixed | Include scope in cache keys, cursors, and server checks |
+| Exports skipping permission re-checks after job creation | Revoked users still receive data | Check permissions at defined execution and delivery gates |
+| Logging full tokens or evidence | Audit becomes a secret store | Use reason codes and controlled references |
+| Treating filtered global sequence gaps as missing events | False alarms or misread completeness | Use appropriately scoped checkpoints and sequence semantics |
+| Implicitly including global credential reset in tenant admin rights | Impacts accounts beyond tenant authority | Separate credential scope and corresponding recovery permissions |
 
-Tenant recovery audit có giá trị khi mỗi sự kiện giữ được phạm vi đáng tin, mọi đường truy cập thực thi đúng quyền và các bằng chứng nhạy cảm không lan qua ranh giới tổ chức. Khả năng điều tra toàn nền tảng cần một miền quyền riêng, trong khi tenant chỉ nhận những thông tin thực sự thuộc thẩm quyền của họ.
+Tenant recovery auditing is valuable when every event preserves a trustworthy scope, every access path enforces proper authorization, and sensitive evidence never crosses organizational boundaries. Platform-wide investigative capabilities require a dedicated permission domain, while tenants receive only information genuinely within their authority.

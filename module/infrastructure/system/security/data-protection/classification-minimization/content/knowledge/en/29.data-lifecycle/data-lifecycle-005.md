@@ -1,37 +1,37 @@
 # Store data
 
-## 1. Store data là gì trong vòng đời dữ liệu?
+## 1. What is Store data in the data lifecycle?
 
-**Store data** là giai đoạn **ghi, tổ chức, bảo vệ và duy trì dữ liệu trong một hoặc nhiều nơi lưu trữ** để phục vụ những mục đích sử dụng đã được xác định. Hoạt động này không chỉ là gọi lệnh INSERT, ghi một object vào bucket hoặc lưu một bản sao dự phòng. Nó bao gồm **ra quyết định có cần giữ dữ liệu không, giữ những trường nào, tại miền tin cậy nào, theo quyền nào, với tính toàn vẹn ra sao, thời hạn và điều kiện xóa như thế nào**.
+**Store data** is the stage of **writing, organizing, protecting, and maintaining data in one or more storage locations** to serve defined usage purposes. This activity is not merely calling an INSERT statement, writing an object to a bucket, or saving a backup copy. It involves **deciding whether to keep the data, which fields to keep, in which trust domain, under what permissions, with what integrity, retention period, and deletion conditions**.
 
-Ví dụ một hệ thống giao hàng nhận từ khách tên, số điện thoại, địa chỉ và yêu cầu giao hàng. Không phải service nào cũng cần toàn bộ thông tin. **ShipmentService** cần một số thuộc tính trong lúc giao; **BillingService** cần bằng chứng thanh toán thích hợp; **Analytics** có thể chỉ cần trạng thái đã tổng hợp; **Support** chỉ nên xem trường thuộc ticket đang xử lý. Nếu mọi service cùng lưu một đối tượng CustomerEntity đầy đủ, hệ thống tạo nhiều bản sao, tăng quyền đọc, tăng chi phí backup và kéo dài thời gian hoàn thành yêu cầu xóa.
+For example, a delivery system receives a customer's name, phone number, address, and delivery instructions. Not every service needs all of this information. **ShipmentService** needs certain attributes during delivery; **BillingService** needs appropriate payment evidence; **Analytics** may only need aggregated statuses; **Support** should only see fields belonging to the ticket being handled. If every service stores a complete CustomerEntity object, the system spawns multiple copies, widens read access, increases backup costs, and lengthens the time to fulfill deletion requests.
 
-Bài **“Store data”** thuộc chương **Data lifecycle** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module này hướng đến thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng **masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời**. Trong bài này, lưu trữ là một **quyết định quản trị liên tục** chứ không phải hành động kỹ thuật thực hiện một lần.
+The **"Store data"** lesson belongs to the **Data lifecycle** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. This module focuses on designing data classification and minimization policies from inventory and sensitivity labeling to defining usage purposes and sharing scope. Learners apply **masking, collection limits, retention, data deletion, and protection of logs, copies, and test data across the entire lifecycle**. In this lesson, storage is a **continuous governance decision**, not a one-time technical action.
 
-**Nguyên tắc xuyên suốt:** không lưu dữ liệu không cần cho một mục đích được phép; với dữ liệu phải lưu, chọn kiến trúc làm **giảm bản sao, giảm người có thể đọc, bảo đảm tính chính xác, tính sẵn sàng cần thiết và khả năng kết thúc vòng đời**.
+**Overarching principle:** do not store data unnecessary for a permitted purpose; for data that must be stored, choose an architecture that **reduces copies, reduces who can read it, ensures accuracy, provides needed availability, and supports end-of-lifecycle disposition**.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Diễn giải giai đoạn **Store data** so với Collect, Process, Share, Archive và Delete trong toàn bộ data lifecycle.
-2. Thiết kế quyết định lưu theo **purpose, data category, verified classification label, tenant, owner, provenance và thời hạn**.
-3. Chọn mô hình lưu cho **database, object storage, file, queue, cache, search, vector, log và backup** theo nhu cầu thay vì mặc định copy toàn bộ dữ liệu.
-4. Xây **logical/physical data map** và nhận diện bản sao dẫn xuất, version, replica và dữ liệu tạm.
-5. Áp **authorization, tenant isolation, encryption, key management và integrity/accuracy** cho dữ liệu đã lưu.
-6. Tạo **retention/deletion policy** và xử lý legal hold, correction, restore, cryptographic erasure một cách có giới hạn.
-7. Viết **storage policy-as-code, SQL minh họa và pseudocode** cho luồng ghi/đọc/xóa có kiểm soát.
-8. Đánh giá **backup, disaster recovery, logs, AI/RAG, test/staging và external processors**.
-9. Xây test matrix, KPI và evidence về mức độ tối thiểu hóa, khả năng xóa và quyền truy cập.
-10. Nhận diện những sai lầm như “encrypt xong là có thể giữ mãi”, “soft delete là xóa hoàn toàn”, “TTL là mọi bản sao biến mất” và “backup restore luôn an toàn”.
+1. Interpret the **Store data** stage relative to Collect, Process, Share, Archive, and Delete across the entire data lifecycle.
+2. Design storage decisions by **purpose, data category, verified classification label, tenant, owner, provenance, and duration**.
+3. Choose storage models for **databases, object storage, files, queues, caches, search, vectors, logs, and backups** based on need instead of defaulting to copying all data.
+4. Build a **logical/physical data map** and identify derived copies, versions, replicas, and temporary data.
+5. Apply **authorization, tenant isolation, encryption, key management, and integrity/accuracy** to stored data.
+6. Create **retention/deletion policies** and handle legal holds, corrections, restores, and cryptographic erasure within limits.
+7. Write **storage policy-as-code, illustrative SQL, and pseudocode** for controlled write/read/delete flows.
+8. Evaluate **backups, disaster recovery, logs, AI/RAG, test/staging, and external processors**.
+9. Build a test matrix, KPIs, and evidence on minimization level, deletability, and access permissions.
+10. Spot mistakes such as "once encrypted it can be kept forever", "soft delete is complete deletion", "TTL means every copy disappears", and "backup restore is always safe".
 
-## 2. Đặt Store data đúng vị trí trong data lifecycle
+## 2. Placing Store data properly in the data lifecycle
 
-Một record có thể trải qua chuỗi **thu thập → xác thực → xử lý → lưu → sử dụng/chia sẻ → lưu trữ dài hạn khi cần → sửa/xóa → kiểm chứng**. Thực tế vòng đời không luôn tuyến tính: mỗi lần cập nhật có thể tạo một version mới, mỗi lần gửi event có thể tạo thêm bản lưu ở consumer, và mỗi backup có thể tạo một thời điểm khôi phục độc lập.
+A record may pass through **collect → validate → process → store → use/share → archive long-term when needed → correct/delete → verify**. In practice, the lifecycle is not always linear: each update can create a new version, each emitted event can create another consumer copy, and each backup can create an independent recovery point.
 
 ~~~mermaid
 flowchart LR
-    PURPOSE[Purpose và data inventory] --> COLLECT[Collect minimum data]
+    PURPOSE[Purpose and data inventory] --> COLLECT[Collect minimum data]
     COLLECT --> VALIDATE[Validate, classify, authorize]
     VALIDATE --> STORE[(Store in approved domain)]
     STORE --> USE[Use/process with scope]
@@ -51,166 +51,166 @@ flowchart LR
     DELETE --> VERIFY[Verify scope, exceptions and residual copies]
 ~~~
 
-### 2.1. Đầu vào của Store data
+### 2.1. Inputs of Store data
 
-Trước khi ghi một tài sản vào storage, thường cần biết **nguồn và sự kiện tạo dữ liệu, owner/steward, mục đích, quyền xử lý, nhãn và loại dữ liệu, nơi nhận, data contract, retention trigger, độ tin cậy nội dung và storage controls**. Nếu thiếu, việc “cứ lưu rồi phân loại sau” dễ tạo shadow database khó xóa.
+Before writing an asset to storage, you typically need to know **the source and creation event, owner/steward, purpose, processing rights, label and data category, destinations, data contract, retention trigger, content reliability, and storage controls**. Without these, "store first and classify later" easily creates hard-to-delete shadow databases.
 
-### 2.2. Đầu ra của Store data
+### 2.2. Outputs of Store data
 
-Một thao tác lưu thành công không chỉ tạo một row/object mà phải tạo hoặc liên kết được **định danh tài sản, owner, classification, retention policy reference, access scope, storage location, object/version reference và thông tin evidence phù hợp**. Các hệ thống có thể lưu metadata ở catalog độc lập thay vì lặp đầy đủ trong mỗi row, miễn **nguồn thẩm quyền và quan hệ tham chiếu** được kiểm chứng.
+A successful store operation does not just create a row/object; it must create or link **asset identifier, owner, classification, retention policy reference, access scope, storage location, object/version reference, and appropriate evidence information**. Systems can store metadata in an independent catalog rather than repeating everything in every row, provided **authoritative sources and reference relationships** are verifiable.
 
-### 2.3. Store không đồng nghĩa xử lý hợp pháp
+### 2.3. Store does not mean lawful processing
 
-Dữ liệu được mã hóa, đặt trong region được duyệt và cấp quyền chặt vẫn có thể **được giữ quá mục đích hoặc thu quá nhiều**. Mã hóa không tự tạo purpose, authorization hay retention.
+Data that is encrypted, placed in an approved region, and tightly permissioned can still **be retained past its purpose or over-collected**. Encryption does not itself create purpose, authorization, or retention.
 
-## 3. Phân biệt logical record, physical copy và derived data
+## 3. Distinguishing logical record, physical copy, and derived data
 
-**Logical record** là một đơn vị nghiệp vụ, ví dụ đơn hàng, ticket, ảnh chứng cứ. **Physical copy** là bản dữ liệu thật nằm trong database, replica, object version, cache, export hoặc backup. **Derived data** là thông tin tạo từ dữ liệu nguồn, ví dụ preview, OCR transcript, tổng hợp BI, embedding hoặc AI summary.
+A **logical record** is a business unit, such as an order, ticket, or evidence photo. A **physical copy** is an actual data copy residing in a database, replica, object version, cache, export, or backup. **Derived data** is information created from source data, such as previews, OCR transcripts, BI aggregates, embeddings, or AI summaries.
 
-| Đối tượng | Ví dụ | Điều quản trị riêng |
+| Object | Example | Separate governance focus |
 | --- | --- | --- |
-| **Logical asset** | shipment-204 | Owner, purpose, label, lifetime, quyền nghiệp vụ |
-| **Primary row** | shipment table ở primary DB | Schema, field allowlist, row/tenant access |
-| **Read replica** | Bản sao DB ở region khác | Encryption, location, reader grants, backup |
-| **CDC stream** | Thay đổi shipment sau update | Payload minimization, retention, consumer scope |
-| **Cache entry** | shipment:204 được dùng trong vài phút | TTL, tenant isolation, bản plaintext nếu có |
-| **Search document** | Index cho Support | Field projection, indexing metadata và quyền tìm |
-| **File attachment** | Ảnh chứng minh giao hàng | Object versions, EXIF, preview, access, deletion |
-| **OCR text** | Văn bản trích từ ảnh | Nhãn riêng, nơi lưu, xóa theo nguồn |
-| **Export CSV** | Báo cáo để đối soát | Recipient, file copy, TTL và quy định lưu |
-| **Backup snapshot** | DB tại một thời điểm | Key dependency, restore, retention và ledger |
-| **AI vector chunk** | Embedding và metadata | Linkability, scope, model/service access |
-| **Audit event** | Có thay đổi trạng thái | Không raw PII/secret, retention riêng |
+| **Logical asset** | shipment-204 | Owner, purpose, label, lifetime, business permissions |
+| **Primary row** | shipment table in primary DB | Schema, field allowlist, row/tenant access |
+| **Read replica** | DB copy in another region | Encryption, location, reader grants, backups |
+| **CDC stream** | Shipment changes after update | Payload minimization, retention, consumer scope |
+| **Cache entry** | shipment:204 kept for minutes | TTL, tenant isolation, plaintext copy if present |
+| **Search document** | Index for Support | Field projection, indexing metadata, and search rights |
+| **File attachment** | Delivery proof photo | Object versions, EXIF, previews, access, deletion |
+| **OCR text** | Text extracted from image | Separate label, storage location, delete with source |
+| **Export CSV** | Report for reconciliation | Recipient, file copy, TTL, and retention rules |
+| **Backup snapshot** | DB at a point in time | Key dependencies, restore, retention, and ledger |
+| **AI vector chunk** | Embeddings and metadata | Linkability, scope, model/service access |
+| **Audit event** | State change occurred | No raw PII/secrets, separate retention |
 
-### 3.1. Một asset có thể có nhiều vị trí và phiên bản
+### 3.1. One asset can have multiple locations and versions
 
-Một trường số điện thoại có thể nằm trong **primary DB, cache, search index, file export, event body, logs và backup**. Việc xóa ở primary DB chưa chứng minh những bản khác đã được xóa. Data map cần **source → copy → derivative → recipient → retention/deletion action**.
+A phone number field may reside in **primary DB, cache, search index, file exports, event bodies, logs, and backups**. Deleting from the primary DB does not prove those other copies were deleted. The data map needs **source → copy → derivative → recipient → retention/deletion action**.
 
-### 3.2. Không nhân đôi dữ liệu chỉ để tiện truy vấn
+### 3.2. Do not duplicate data just for query convenience
 
-Trước khi denormalize hoặc copy một profile, hỏi:
-- Có thể **join/reference đến nguồn được ủy quyền** thay vì lưu toàn bộ không?
-- Có thể tạo **projection tối thiểu** theo tác vụ?
-- Copy có được cập nhật/xóa khi nguồn sửa, thay nhãn, hết mục đích không?
-- Chi phí đồng bộ, tăng quyền và backup có tương xứng với latency cần thiết không?
+Before denormalizing or copying a profile, ask:
+- Can we **join/reference the authorized source** instead of storing everything?
+- Can we build a **minimal projection** per task?
+- Will copies be updated/deleted when the source is corrected, relabeled, or reaches purpose end?
+- Are sync costs, expanded access, and backup overhead proportional to the required latency?
 
-Đôi khi một **immutable minimal snapshot** là cần thiết cho audit/đối soát; nhưng phải xác định rõ các field cần giữ và nghĩa vụ, không dùng “audit” làm lý do lưu mọi thứ mãi mãi.
+Sometimes an **immutable minimal snapshot** is needed for audit/reconciliation; yet you must specify exact fields to keep and obligations, rather than using "audit" as an excuse to store everything forever.
 
-## 4. Quyết định “có cần lưu không?” trước quyết định “lưu ở đâu?”
+## 4. Deciding "need to store?" before deciding "where to store?"
 
-Một dữ liệu có thể **cần xử lý tạm thời** mà không cần **lưu lâu dài**. Ví dụ, hệ thống kiểm tra điều kiện giao hàng có thể cần địa chỉ lúc tính tuyến nhưng service thống kê không cần lưu địa chỉ gốc.
+Data may **need temporary processing** without needing **long-term storage**. For example, a delivery eligibility service may need an address during route calculation, whereas a statistics service does not need to store the original address.
 
-### 4.1. Ma trận purpose–field–necessity
+### 4.1. Purpose–field–necessity matrix
 
-| Field hoặc tài sản | Purpose minh họa | Có cần lưu ở service này? | Phạm vi/điều kiện |
+| Field or asset | Illustrative purpose | Store in this service? | Scope/condition |
 | --- | --- | --- | --- |
-| shipment_id | Theo dõi vận đơn | Có | Key định danh, tránh chứa PII |
-| status | Cập nhật giao hàng | Có | Phiên bản trạng thái và thời gian |
-| delivery_contact | Giao nhận đang hiệu lực | Có điều kiện | Chỉ service liên hệ cần, hạn thời gian |
-| recipient_address | Điều phối giao hàng | Có điều kiện | Lưu khi thực sự cần, quyền hẹp |
-| identity_document_raw | Xác minh ngoại lệ | Chỉ trong quy trình được duyệt | Kho riêng, access theo case, hạn giữ |
-| payment_card_secret | Không phải nhiệm vụ ShipmentService | Không | Dùng token/payment service phù hợp |
-| marketing_preference | Phân tích giao hàng | Không | Không thêm vào Shipment payload |
-| error_stack_with_customer | Chẩn đoán kỹ thuật | Không lưu raw | Safe refs/reason codes trong log |
-| shipment_summary | BI/analytics | Có thể | Tổng hợp phù hợp, không raw contact |
-| short-lived signed URL | Phân phối tạm | Không lưu lâu ở log | Token scope/expiry, tránh telemetry |
+| shipment_id | Track shipment | Yes | Identifying key, avoid embedding PII |
+| status | Delivery updates | Yes | Status version and timestamp |
+| delivery_contact | Active delivery | Conditional | Only contact service needs it, time-bounded |
+| recipient_address | Delivery dispatch | Conditional | Store only when truly needed, narrow access |
+| identity_document_raw | Exception verification | Only in approved flow | Dedicated store, case access, retention limit |
+| payment_card_secret | Not ShipmentService's job | No | Use appropriate token/payment service |
+| marketing_preference | Delivery analytics | No | Do not add to Shipment payload |
+| error_stack_with_customer | Technical diagnostics | Do not store raw | Safe refs/reason codes in logs |
+| shipment_summary | BI/analytics | Possible | Appropriate aggregates, no raw contacts |
+| short-lived signed URL | Temporary distribution | Do not keep long in logs | Token scope/expiry, avoid telemetry |
 
-**Quy tắc:** lưu một trường chỉ khi có **purpose rõ, nhu cầu thực, owner và chính sách vòng đời**; nếu chỉ cần tính một kết quả, cân nhắc lưu **kết quả tối thiểu** thay vì nguyên liệu thô.
+**Rule:** store a field only with **clear purpose, real necessity, owner, and lifecycle policy**; if only a computed result is needed, consider storing the **minimal result** instead of raw ingredients.
 
-### 4.2. Phân biệt “must store”, “may store” và “must not store”
+### 4.2. Distinguishing "must store", "may store", and "must not store"
 
-- **MUST_STORE**: một hồ sơ có nghĩa vụ hoặc nhu cầu nghiệp vụ được phê duyệt, phải giữ trong phạm vi xác định.
-- **MAY_STORE_IF_REQUIRED**: chỉ giữ trong tình huống/tác vụ cụ thể, có trigger và điều kiện.
-- **DO_NOT_STORE**: service không có purpose, dữ liệu quá mức hoặc bị cấm đưa vào pipeline đó.
-- **PROCESS_EPHEMERALLY**: xử lý trong memory/temporary secure execution, không tạo bản lưu dài hạn ngoài cần thiết.
-- **REVIEW_REQUIRED**: chưa đủ thông tin về purpose/label/recipient; không tự lưu như dữ liệu bình thường.
+- **MUST_STORE**: a record with an approved legal obligation or business need, required to be kept within a defined scope.
+- **MAY_STORE_IF_REQUIRED**: kept only in specific scenarios/tasks, with triggers and conditions.
+- **DO_NOT_STORE**: service lacks purpose, data is excessive, or prohibited in that pipeline.
+- **PROCESS_EPHEMERALLY**: process in memory/temporary secure execution without creating unneeded persistent copies.
+- **REVIEW_REQUIRED**: insufficient info on purpose/label/recipient; do not store routinely.
 
-Một trường có thể MUST_STORE ở service A nhưng DO_NOT_STORE ở service B. **Không có một thuộc tính “lưu hay không” đúng cho mọi hệ thống**.
+One field may be MUST_STORE in service A yet DO_NOT_STORE in service B. **There is no universal "store or not" property valid across all systems.**
 
-## 5. Classification: nhãn ảnh hưởng mức bảo vệ, không tự định nghĩa thời hạn
+## 5. Classification: labels drive protection levels, not duration
 
-Thang nhãn **PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, UNKNOWN** dưới đây chỉ là ví dụ. Cần gắn thêm **data category, tenant, purpose, recipient, environment, source provenance và regulatory/contract obligations khi áp dụng**.
+The **PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, UNKNOWN** scale below is illustrative only. Also attach **data category, tenant, purpose, recipient, environment, source provenance, and regulatory/contract obligations when applicable**.
 
-| Nhãn/category | Thiết kế nơi lưu cần cân nhắc | Điều không được suy |
+| Label/category | Storage design considerations | What must not be inferred |
 | --- | --- | --- |
-| PUBLIC/published | Integrity, version, nguồn bản được công bố | Bản gốc chưa duyệt cũng public |
-| INTERNAL/operations | IAM nội bộ, managed encryption, retention theo purpose | Ai trong tổ chức cũng có quyền |
-| CONFIDENTIAL/personal_contact | Need-to-know, tenant/record scope, copy hạn chế | Mọi service đã mã hóa được lưu cả contact |
-| CONFIDENTIAL/financial_record | Tính chính xác, provenance, audit, compartment | Phải giữ cùng thời gian với contact |
-| RESTRICTED/identity_document | Key/domain hẹp, scan/preview riêng, control export | Mã hóa nghĩa là có thể index công khai |
-| RESTRICTED/authentication_secret | Secret manager, scoped workload, không log/traces | Một bảng DB chung là nơi lưu secret phù hợp |
-| derived_sensitive | Đánh giá nội dung và khả năng suy luận | Aggregate/embedding luôn anonymous |
-| UNKNOWN/REVIEW_REQUIRED | Protection tạm, kiểm tra nhãn và purpose | Chưa có nhãn tức là mức thấp |
+| PUBLIC/published | Integrity, versions, published source | Unapproved originals are also public |
+| INTERNAL/operations | Internal IAM, managed encryption, retention by purpose | Everyone in org has access |
+| CONFIDENTIAL/personal_contact | Need-to-know, tenant/record scope, limited copies | Every encrypted service may store contacts |
+| CONFIDENTIAL/financial_record | Accuracy, provenance, audit, compartments | Must keep as long as contacts |
+| RESTRICTED/identity_document | Narrow key/domain, separate scan/preview, export control | Encrypted means safe to index openly |
+| RESTRICTED/authentication_secret | Secret manager, scoped workloads, no logs/traces | A shared DB table fits secrets |
+| derived_sensitive | Evaluate content and inferability | Aggregates/embeddings are always anonymous |
+| UNKNOWN/REVIEW_REQUIRED | Temporary protection, inspect label and purpose | Unlabeled means low sensitivity |
 
 ### 5.1. Verified effective label
 
-Client, file name hoặc AI classifier có thể tự khai một nhãn. Chính sách runtime phải dựa vào **effective label có nguồn thẩm quyền/version**, có quy tắc xử lý xung đột. Nếu phát hiện file “internal.txt” chứa ảnh giấy tờ, không tin extension hoặc tên file để đưa sang kho INTERNAL.
+Clients, file names, or AI classifiers may self-declare a label. Runtime policies must rely on an **authoritative/versioned effective label**, with conflict resolution rules. If a file named "internal.txt" contains an ID scan, do not trust the extension or filename to place it into an INTERNAL store.
 
-### 5.2. Nhãn không phải đồng hồ retention
+### 5.2. Labels are not retention clocks
 
-Một tài sản RESTRICTED lưu tạm để xác minh có thể cần xóa sớm; một record CONFIDENTIAL phải giữ theo nghĩa vụ có thể tồn tại lâu hơn. **Thời hạn giữ đến từ record class, purpose, retention trigger, legal hold và nghĩa vụ thực tế** chứ không chỉ từ nhãn.
+A RESTRICTED asset stored temporarily for verification may need early deletion; a CONFIDENTIAL record kept under an obligation may persist longer. **Retention duration comes from record class, purpose, retention trigger, legal holds, and real obligations**, not merely the label.
 
-### 5.3. Nhãn tăng/hạ ảnh hưởng bản sao
+### 5.3. Label upgrades/downgrades affect copies
 
-Khi một attachment chuyển CONFIDENTIAL → RESTRICTED, không chỉ đổi một cột label mà phải **xem lại bucket, access grants, cached preview, search index, CDN, object version và key domain**. Khi hạ nhãn để phát hành, nên tạo **bản đã redacted/approved riêng** thay vì tự chuyển quyền của bản gốc.
+When an attachment changes from CONFIDENTIAL → RESTRICTED, do not just flip one label column; **review buckets, access grants, cached previews, search indexes, CDNs, object versions, and key domains**. When downgrading for publication, create a **separate redacted/approved copy** rather than altering permissions on the original.
 
-## 6. Data inventory và storage registry
+## 6. Data inventory and storage registry
 
-Trước khi lưu, hệ thống cần một **registry hoặc data catalog** đáng tin để biết asset thuộc domain nào và quy định nào áp. Registry nên theo dõi cả bản copy mà service có thể tạo tự động.
+Before storing, the system needs a trusted **registry or data catalog** to know which domain an asset belongs to and which rules apply. The registry should also track copies services may spawn automatically.
 
-| Trường catalog | Câu hỏi |
+| Catalog field | Question |
 | --- | --- |
-| asset_class/record_class | Loại dữ liệu nghiệp vụ nào? |
-| asset_safe_ref | Định danh an toàn, không mã hóa email vào primary key |
-| owner/steward | Ai quyết định purpose và classification? |
-| verified_label/category_tags | Mức bảo vệ và loại nhạy cảm nào? |
-| purpose_ref | Lý do nào cho việc lưu và dùng? |
-| tenant/compartment | Miền dữ liệu nào, ai có quyền? |
-| source/provenance | Dữ liệu đến từ đâu và version nào? |
-| storage_domain | Database/bucket/topic/index ở đâu, environment/region nào? |
-| encryption_key_domain | Key nào, principal nào decrypt? |
-| authorization_policy | Policy ID/version và relation checks |
-| retention_policy_ref | Anchor, deadline, review và disposition |
-| legal_hold_ref | Có hold cụ thể nào đang hiệu lực? |
-| lineage/derived_refs | Bản sao, index, export, OCR, AI output |
-| backup/replica refs | Các hệ thống có bản thứ hai |
+| asset_class/record_class | Which business data type? |
+| asset_safe_ref | Safe identifier; do not encode email in primary key |
+| owner/steward | Who decides purpose and classification? |
+| verified_label/category_tags | Which protection level and sensitivity categories? |
+| purpose_ref | What reason justifies storing and using? |
+| tenant/compartment | Which data domain, who has rights? |
+| source/provenance | Where did data come from and which version? |
+| storage_domain | Which DB/bucket/topic/index, environment/region? |
+| encryption_key_domain | Which key, which principals decrypt? |
+| authorization_policy | Policy ID/version and relation checks |
+| retention_policy_ref | Anchor, deadline, review, and disposition |
+| legal_hold_ref | Any specific active holds? |
+| lineage/derived_refs | Copies, indexes, exports, OCR, AI outputs |
+| backup/replica refs | Systems holding secondary copies |
 | lifecycle_state | ACTIVE, RESTRICTED, ARCHIVED, DELETION_PENDING, DISPOSED… |
 | evidence | Last scan, policy version, verification outcome |
 
-### 6.1. Catalog cũng là dữ liệu cần bảo vệ
+### 6.1. The catalog is also data needing protection
 
-Key alias, object path, tên file hoặc asset ID có thể chứa thông tin nhạy cảm. Catalog nên dùng **opaque refs**, phân quyền, retention và log tối thiểu; không ghi raw customer profile hoặc secret trong metadata nhằm tăng tiện tra cứu.
+Key aliases, object paths, filenames, or asset IDs can reveal sensitive info. Catalogs should use **opaque refs**, access control, retention, and minimal logs; do not put raw customer profiles or secrets in metadata for search convenience.
 
-### 6.2. Catalog không tự phản ánh mọi bản sao vật lý
+### 6.2. Catalogs do not automatically reflect all physical copies
 
-Khi backend tạo cache, database tự tạo snapshot, observability agent log payload hoặc BI export sang SaaS, **registry cần được reconcile với actual infrastructure**. Thiếu dòng trong catalog không có nghĩa bản sao không tồn tại.
+When backends create caches, databases create snapshots, observability agents log payloads, or BI exports to SaaS, the **registry must be reconciled against actual infrastructure**. A missing catalog row does not mean a copy does not exist.
 
-## 7. Chọn kiểu storage từ yêu cầu nghiệp vụ và bảo vệ dữ liệu
+## 7. Choosing storage types from business and data protection requirements
 
-| Storage | Phù hợp khi | Rủi ro nếu dùng thiếu kiểm soát |
+| Storage | Suitable when | Risks if used without control |
 | --- | --- | --- |
-| **Relational DB** | Quan hệ, transaction, constraints, query có cấu trúc | Full-row access, logs/query dump, backup/replica |
-| **Document/NoSQL** | Schema linh hoạt, aggregate documents | Dễ serialize dư field, nested PII, TTL khác semantics |
-| **Object storage** | File, ảnh, PDF, bản binary lớn | Public link, object versions, metadata, preview |
-| **Key-value cache** | Dữ liệu lặp được tái tạo, TTL ngắn | Plaintext cache, tenant collisions, persistent snapshots |
-| **Search index** | Text search, filtering, relevance | Index giữ raw PII, ACL không tương ứng nguồn |
-| **Vector store** | RAG/semantic retrieval theo chunk | Chunks/metadata có thể nhạy cảm, tenancy và deletion |
-| **Message broker/event log** | Truyền trạng thái bất đồng bộ, replay trong scope | Payload quá rộng, DLQ, retention dài, consumer copies |
-| **Data warehouse/lake** | Phân tích và tổng hợp có mục đích | Copy nhiều tenant, nhóm nhỏ, exports, query result cache |
-| **Log/APM/tracing store** | Giám sát kỹ thuật, điều tra có giới hạn | Raw headers, prompts, tokens, lỗi ứng dụng |
-| **Secret manager** | Credentials, keys/short-lived secrets được quản trị | Lộ vì copy secret sang bảng/log khác |
-| **Backup/archive** | Khôi phục và nghĩa vụ giữ hợp lệ | Key dependency, rủi ro restore, dữ liệu quá hạn |
-| **Client/offline** | Cần dùng không mạng hoặc latency đặc biệt | Khó thu hồi, thiết bị không quản lý, local cache |
+| **Relational DB** | Relations, transactions, constraints, structured queries | Full-row access, query dumps/logs, backups/replicas |
+| **Document/NoSQL** | Flexible schemas, aggregate documents | Easy to over-serialize fields, nested PII, differing TTL semantics |
+| **Object storage** | Files, images, PDFs, large binaries | Public links, object versions, metadata, previews |
+| **Key-value cache** | Reproducible repeated data, short TTL | Plaintext cache, tenant collisions, persistent snapshots |
+| **Search index** | Text search, filtering, relevance | Index retains raw PII, ACLs out of sync with source |
+| **Vector store** | RAG/semantic chunk retrieval | Chunks/metadata may be sensitive, tenancy and deletion |
+| **Message broker/event log** | Async state propagation, scoped replay | Overbroad payloads, DLQs, long retention, consumer copies |
+| **Data warehouse/lake** | Purposeful analysis and aggregation | Multi-tenant copies, small groups, exports, query result caches |
+| **Log/APM/tracing store** | Technical monitoring, bounded investigation | Raw headers, prompts, tokens, app errors |
+| **Secret manager** | Governed credentials, keys/short-lived secrets | Exposed by copying secrets into other tables/logs |
+| **Backup/archive** | Recovery and valid retention obligations | Key dependencies, restore risks, overdue data |
+| **Client/offline** | Offline use or special latency needs | Hard to revoke, unmanaged devices, local caches |
 
-**Không chọn storage chỉ vì rẻ hoặc dễ triển khai.** Quyết định nên dựa vào **consistency, transactionality, indexing, volume, availability, recoverability, ranh giới dữ liệu, IAM, key custody, nơi lưu, chi phí xóa và khả năng chứng minh chính sách**.
+**Do not choose storage merely because it is cheap or easy.** Decisions should weigh **consistency, transactionality, indexing, volume, availability, recoverability, data boundaries, IAM, key custody, residency, deletion cost, and policy provability**.
 
-### 7.1. Storage design khác data model
+### 7.1. Storage design differs from data model
 
-Một record có thể đặt trong database được mã hóa, nhưng entity chứa quá nhiều trường. Cần phân biệt **chọn công nghệ lưu trữ** với **thiết kế contract dữ liệu**. Thêm TDE không làm CustomerEntity full payload trở nên tối thiểu.
+A record may sit in an encrypted database yet have an entity with too many fields. Distinguish **choosing storage technology** from **designing data contracts**. Turning on TDE does not make a full-payload CustomerEntity minimal.
 
-## 8. Kiến trúc Store data có điểm quyết định trước ghi
+## 8. Store data architecture with pre-write decision points
 
-Một đường ghi có kiểm soát gồm **authorization, input validation, classification, projection, storage policy lookup, transactional write và lineage/evidence**. Tùy nghiệp vụ, các bước có thể được thực hiện trong service khác nhau; tính quan trọng là **không có đường bypass**.
+A controlled write path includes **authorization, input validation, classification, projection, storage policy lookup, transactional write, and lineage/evidence**. Depending on business needs, steps may execute across services; what matters is **no bypass paths**.
 
 ~~~mermaid
 flowchart TD
@@ -237,174 +237,174 @@ flowchart TD
     META --> RECONCILE[Periodic reconcile and deletion/restore checks]
 ~~~
 
-### 8.1. Policy Enforcement Point không chỉ ở gateway
+### 8.1. Policy Enforcement Points are not only at the gateway
 
-Một gateway có thể chặn request không hợp lệ, nhưng **batch job, ETL, admin script, CDC consumer và background worker** có thể ghi trực tiếp vào storage. Các đường ghi cần đi qua **cùng chính sách hoặc PEP tương đương** được kiểm chứng; storage IAM chỉ cấp role tối thiểu cho từng workload.
+A gateway can block invalid requests, yet **batch jobs, ETL, admin scripts, CDC consumers, and background workers** can write directly to storage. Write paths must traverse **the same policy or equivalent verified PEP**; storage IAM should grant only minimal roles per workload.
 
-### 8.2. Kiểm soát fail-safe
+### 8.2. Fail-safe controls
 
-Nếu catalog không trả verified label hoặc retention policy bị mất, không tự gán INTERNAL rồi ghi bình thường. Tùy rủi ro, có thể **DENY, REVIEW hoặc lưu tạm ở quarantine hạn quyền/TTL** theo policy được phê duyệt; không lưu mãi trong trạng thái chưa phân loại.
+If the catalog fails to return a verified label or retention policy is missing, do not auto-assign INTERNAL and write normally. Depending on risk, **DENY, REVIEW, or hold temporarily in access-restricted/TTL quarantine** per approved policy; never store indefinitely in an unclassified state.
 
-### 8.3. Tránh ghi vào log trước khi kiểm tra
+### 8.3. Avoid logging before validation
 
-Một request có thể bị DENY nhưng middleware đã log raw JSON, khiến dữ liệu vẫn được **store** ở observability. Thiết kế yêu cầu **log allowlist từ đầu vào**, không chỉ từ database write code.
+A request might be DENIED while middleware already logged raw JSON, meaning the data was still **stored** in observability. Design requires **log allowlists from ingress**, not only in database write code.
 
-## 9. Thiết kế schema và data contract để lưu tối thiểu
+## 9. Designing schemas and data contracts for minimal storage
 
-Một data contract nên xác định **field, data type, nullable, max length, validation, sensitivity, purpose, consumer, retention disposition và update semantics**. Đừng dựa vào entity class thuận tiện rồi serialize toàn bộ.
+A data contract should specify **fields, data types, nullability, max lengths, validation, sensitivity, purpose, consumers, retention disposition, and update semantics**. Do not rely on a convenient entity class and serialize everything.
 
 | Field | Storage decision | Validation/integrity | Privacy note |
 | --- | --- | --- | --- |
-| tenant_ref | Required reference | Trusted auth context | Không tin tenant tự khai |
-| shipment_ref | Required | Stable opaque ID, unique scope | Không encode số điện thoại |
-| delivery_status | Required | Enum/version, transition rules | Không lưu text tùy ý chứa PII |
-| recipient_contact_ref | Conditional | Reference tới service/contact domain | Tránh copy raw contact ở service khác |
-| dropoff_window | Conditional | Timezone/precision phù hợp use case | Không suy location nhạy cảm quá mức |
-| raw_address | Conditional in delivery domain | Format validation, field-level rights | Retention riêng sau giao |
-| identity_document_ref | Restricted flow only | Object version và verification state | Không đưa full PDF vào row |
-| processing_purpose_ref | Required governance metadata | Approved registry | Hạn data use |
-| retention_anchor | Required when stored | Business event/date có thẩm quyền | Không tự lấy created_at cho mọi policy |
-| label_version | Required governance reference | Verified effective label | Không tin client |
-| updated_version | Required concurrency | Optimistic locking khi phù hợp | Phòng ghi đè dữ liệu chính xác |
-| user_supplied_notes | Optional and controlled | Length, content risk, encoding | Có thể chứa PII vô tình |
+| tenant_ref | Required reference | Trusted auth context | Do not trust self-declared tenant |
+| shipment_ref | Required | Stable opaque ID, unique scope | Do not encode phone numbers |
+| delivery_status | Required | Enum/version, transition rules | Do not store arbitrary text containing PII |
+| recipient_contact_ref | Conditional | Reference to service/contact domain | Avoid copying raw contacts into other services |
+| dropoff_window | Conditional | Timezone/precision fitting use case | Avoid overly sensitive location inference |
+| raw_address | Conditional in delivery domain | Format validation, field-level rights | Separate post-delivery retention |
+| identity_document_ref | Restricted flow only | Object version and verification state | Do not put full PDF in row |
+| processing_purpose_ref | Required governance metadata | Approved registry | Bounds data use |
+| retention_anchor | Required when stored | Authoritative business event/date | Do not blindly use created_at for every policy |
+| label_version | Required governance reference | Verified effective label | Do not trust client |
+| updated_version | Required concurrency | Optimistic locking when appropriate | Prevents overwriting accurate data |
+| user_supplied_notes | Optional and controlled | Length, content risk, encoding | May contain accidental PII |
 
-### 9.1. Tránh cột JSON “misc” không kiểm soát
+### 9.1. Avoid uncontrolled "misc" JSON columns
 
-Một cột metadata JSON tự do rất tiện nhưng có thể bị **đẩy số định danh, secret, attachment base64** vào mà không qua review. Cần schema/version/allowlist hoặc một vùng dữ liệu phi cấu trúc có **classification và retention được quản trị**.
+A free-form JSON metadata column is convenient yet lets **IDs, secrets, and base64 attachments** slip in unreviewed. Require schema/allowlist/versioning or an unstructured zone with **governed classification and retention**.
 
-### 9.2. Giữ references thay raw duplicates khi phù hợp
+### 9.2. Keep references instead of raw duplicates when appropriate
 
-Ví dụ ShipmentService lưu **recipient_contact_ref** thay vì toàn bộ số điện thoại. Khi cần, nó gọi dịch vụ có thẩm quyền, dùng identity/tenant/task scope và thời hạn hợp lệ. Trade-off là **availability, latency, consistency và rate limiting**. Nếu cần immutable snapshot cho bằng chứng hợp lệ, chỉ giữ tập trường cần thiết dưới policy riêng, không tự full-copy profile.
+For instance, ShipmentService stores **recipient_contact_ref** instead of the full phone number. When needed, it calls the authoritative service using identity/tenant/task scope and valid timeframe. Trade-offs are **availability, latency, consistency, and rate limiting**. If an immutable snapshot is needed for valid evidence, retain only essential fields under a separate policy rather than copying full profiles.
 
-## 10. Tách vùng lưu theo tenant, category và mục đích
+## 10. Segmenting storage by tenant, category, and purpose
 
-Một physical database có thể chứa nhiều tenant, nhưng **logical segmentation** và quyền đọc phải được cưỡng chế. Với dữ liệu nhạy cảm hơn, có thể cần **schema/database/bucket/compartment/key domain** riêng tùy rủi ro và vận hành.
+A physical database can host multiple tenants, yet **logical segmentation** and read permissions must be enforced. For more sensitive data, separate **schemas/databases/buckets/compartments/key domains** may be needed depending on risk and operations.
 
-| Biện pháp | Điểm mạnh | Điểm cần kiểm chứng |
+| Measure | Strengths | What to verify |
 | --- | --- | --- |
-| Tenant ID trong row | Dễ quản trị nhiều khách hàng | Query và admin tooling luôn filter đúng tenant? |
-| Row-level security | Bổ sung policy ở DB khi hỗ trợ | Session identity/config và bypass roles |
-| Separate schema/database | Giảm blast radius và quyền liên kết | Migrations, key management và vận hành |
-| Separate bucket/prefix | Dễ định nghĩa object IAM theo nhóm | Prefix alone có thể không phải security boundary |
-| Compartment/key domain | Giới hạn quyền decrypt theo use case | KMS grants và workload identities có thực sự tách? |
-| Separate account/project/region | Tách mạnh hơn theo kiến trúc | Chi phí, IAM propagation, DR và data residency |
-| Per-object DEK + scoped KEK | Giảm một số phạm vi mất an toàn | Recovery, metadata, object-level rights |
-| Application-level field encryption | Bảo vệ trước các tầng trung gian | Query/index, nơi decrypt, nonce/integrity |
+| Tenant ID in row | Easy multi-customer management | Do all queries and admin tools filter tenant properly? |
+| Row-level security | Supplements DB policy where supported | Session identity/config and bypass roles |
+| Separate schema/database | Reduces blast radius and linkage rights | Migrations, key management, and operations |
+| Separate bucket/prefix | Easy object IAM grouping | Prefix alone may not be a security boundary |
+| Compartment/key domain | Limits decrypt rights by use case | Are KMS grants and workload identities truly separate? |
+| Separate account/project/region | Stronger architectural isolation | Cost, IAM propagation, DR, and data residency |
+| Per-object DEK + scoped KEK | Limits certain compromise scopes | Recovery, metadata, object-level rights |
+| Application-level field encryption | Protects against intermediate layers | Queries/indexes, decrypt locations, nonces/integrity |
 
-### 10.1. Key boundary phải khớp authorization
+### 10.1. Key boundaries must align with authorization
 
-Có 100 key aliases theo tenant nhưng cùng một service account có **decrypt trên cả 100** thì hiệu quả tách tenant có giới hạn. Phải đánh giá **actor → service → KMS grant → key domain → asset** cùng API authorization và cách xử lý plaintext.
+Having 100 per-tenant key aliases while one service account holds **decrypt across all 100** provides limited tenant isolation. Evaluate **actor → service → KMS grant → key domain → asset** alongside API authorization and plaintext handling.
 
-### 10.2. Không dùng key choice để thay policy
+### 10.2. Do not use key selection to replace policy
 
-Một người dùng có quyền giải mã một key không tự có quyền đọc mọi record dưới key đó. **KMS biết workload và key**, nhưng thường không biết agent đang được giao ticket nào; backend phải kiểm **subject, action, resource, tenant và purpose** trước khi đưa dữ liệu ra.
+A user able to decrypt a key is not automatically authorized to read every record under it. **KMS knows workloads and keys**, not usually which ticket an agent is assigned; the backend must check **subject, action, resource, tenant, and purpose** before releasing data.
 
-## 11. Encryption at rest, DEK/KEK và tính toàn vẹn
+## 11. Encryption at rest, DEK/KEK, and integrity
 
-**Encryption at rest** giúp giảm rủi ro nếu một bản volume, object hoặc snapshot bị truy cập ngoài quyền mà không có key. Tuy nhiên, nó không chặn chính một ứng dụng được phép đọc raw data qua SQL/API hoặc ghi plaintext vào log.
+**Encryption at rest** reduces risk if a volume, object, or snapshot is accessed without keys. However, it does not stop an authorized application from reading raw data via SQL/APIs or writing plaintext to logs.
 
-### 11.1. Các lớp khác nhau
+### 11.1. Distinct layers
 
-| Lớp | Bảo vệ chính | Không tự bảo vệ |
+| Layer | Main protection | Does not automatically protect |
 | --- | --- | --- |
-| Volume/disk encryption | Byte ở media trong điều kiện phù hợp | Query của app/DB operator hợp lệ |
-| Transparent database encryption | Data files và các thành phần được engine hỗ trợ | CSV export, API output, logs bên ngoài |
-| Storage service-side encryption | Objects ở storage trong phạm vi cấu hình | Client có quyền GET vẫn có thể nhận plaintext |
-| Application-level encryption | Field/blob trước khi tới storage trung gian | Nơi app decrypt; index và cache raw |
-| Envelope encryption | DEK cho data, KEK bảo vệ DEK, domain/version | User-record authorization nếu service có decrypt grant |
-| TLS/mTLS | Bảo vệ in transit giữa endpoint có xác thực phù hợp | Dữ liệu đã đến bên nhận và được giải mã |
-| Cryptographic authentication | Phát hiện sửa đổi ciphertext nếu dùng AEAD đúng | Độ chính xác nghiệp vụ của nguồn |
+| Volume/disk encryption | Bytes on media under proper conditions | Queries by valid app/DB operators |
+| Transparent database encryption | Data files and engine-supported components | CSV exports, API outputs, external logs |
+| Storage service-side encryption | Objects in storage within configured scope | Clients with GET rights still receive plaintext |
+| Application-level encryption | Fields/blobs before intermediate storage | Where app decrypts; raw indexes and caches |
+| Envelope encryption | DEK for data, KEK protects DEK, domain/version | User-record authorization if service holds decrypt grant |
+| TLS/mTLS | In-transit protection between properly authenticated endpoints | Data after arrival and decryption at recipient |
+| Cryptographic authentication | Detects ciphertext tampering with proper AEAD | Business accuracy of source data |
 
-### 11.2. Encryption có xác thực và key lifecycle
+### 11.2. Authenticated encryption and key lifecycle
 
-Với dữ liệu cần bảo mật/tính toàn vẹn ở lớp ứng dụng, dùng **crypto profile/library được phê duyệt**, không tự thiết kế thuật toán; khi dùng AEAD phải quản trị **nonce uniqueness, tag verification và AAD/context** đúng cách. DEK có thể được wrap bằng KEK thuộc KMS/HSM; policy phải có owner, key scope, rotation, compromise response và recovery.
+For data needing confidentiality/integrity at the application layer, use **approved cryptographic profiles/libraries**, never custom algorithms; when using AEAD, properly manage **nonce uniqueness, tag verification, and AAD/context**. DEKs may be wrapped by KEKs in KMS/HSM; policies need owners, key scopes, rotation, compromise response, and recovery.
 
-**Key rotation, DEK rewrap và re-encryption khác nhau.** Tạo key version mới không có nghĩa mọi ciphertext cũ đã tự đổi khóa hoặc bản backup cũ không còn phụ thuộc key cũ. Không hủy key trước khi xác minh nhu cầu phục hồi dữ liệu đang phải giữ.
+**Key rotation, DEK rewrapping, and re-encryption differ.** Creating a new key version does not mean old ciphertexts changed keys or old backups no longer depend on old keys. Never destroy keys before verifying recovery needs of data still required to be kept.
 
-### 11.3. Mã hóa không cấp phép giữ dữ liệu vô thời hạn
+### 11.3. Encryption does not license indefinite retention
 
-Một hồ sơ đã hết mục đích không nên được giữ thêm chỉ vì AES được bật. **Retention, hold và erasure** vẫn áp dụng; key destruction chỉ có thể hỗ trợ disposition trong những điều kiện chứng minh được về **key độc lập và tất cả các bản copy**.
+A record past its purpose must not be kept longer merely because AES is enabled. **Retention, holds, and erasure** still apply; key destruction can assist disposition only under provable conditions regarding **independent keys and all copies**.
 
-## 12. Authorization và least privilege trên dữ liệu đã lưu
+## 12. Authorization and least privilege on stored data
 
-Quyền lưu trữ thường có nhiều lớp: **application authorization, database grants, storage IAM, key management, backup/DR role và quyền của người nhận export**. Mỗi lớp có chức năng riêng.
+Storage access typically spans multiple layers: **application authorization, database grants, storage IAM, key management, backup/DR roles, and export recipient rights**. Each serves a distinct role.
 
-### 12.1. Phân biệt hành động
+### 12.1. Distinguishing actions
 
-| Action | Ai cần? | Kiểm soát |
+| Action | Who needs it? | Control |
 | --- | --- | --- |
-| Create record | Service ghi đúng purpose | Field allowlist, tenant scope, validation |
-| Read summary | Support có task | Projection và row/record authorization |
-| Read restricted field | Reviewer có case/step-up khi cần | Field-level policy, audit |
-| Update/correct | Owner/đơn vị có quyền | Provenance, version, validation |
-| Bulk query/export | Data/Finance use case riêng | Approval, volume limits, recipient/retention |
+| Create record | Service writing for right purpose | Field allowlist, tenant scope, validation |
+| Read summary | Support with task | Projection and row/record authorization |
+| Read restricted field | Reviewer with case/step-up when needed | Field-level policy, audit |
+| Update/correct | Authorized owner/unit | Provenance, version, validation |
+| Bulk query/export | Dedicated Data/Finance use case | Approval, volume limits, recipient/retention |
 | Backup | Automation/DR identity | Storage/key scope, no general raw export |
-| Restore | DR principal theo incident case | Reapply current ACL/label/deletion |
-| Delete/expire | Lifecycle controller có thẩm quyền | Hold check, lineage, verification |
-| Change schema/policy | Admin/owner có review | Separation of duties, tests |
-| Declassify | Role chuyên biệt có approval | Nội dung thực, output version, lineage |
+| Restore | DR principal per incident case | Reapply current ACLs/labels/deletions |
+| Delete/expire | Authoritative lifecycle controller | Hold check, lineage, verification |
+| Change schema/policy | Reviewed admin/owner | Separation of duties, tests |
+| Declassify | Specialized approved role | Actual content, output version, lineage |
 
-### 12.2. Không dùng admin role chung cho mọi thao tác
+### 12.2. Do not use a shared admin role for every operation
 
-DBA, key admin và SRE có thể quản trị hạ tầng mà không cần xem raw giấy tờ. Đặt nguyên tắc **separation of duties** phù hợp với rủi ro; tài khoản break-glass nếu cần phải có **scope, lý do, approval/monitoring, time limit và post-review**.
+DBAs, key admins, and SREs can manage infrastructure without viewing raw identity documents. Apply **separation of duties** commensurate with risk; break-glass accounts, if needed, require **scope, justification, approval/monitoring, time bounds, and post-review**.
 
-### 12.3. Chính sách phải theo record và purpose
+### 12.3. Policies must bind record and purpose
 
-Một service có quyền SELECT trong một schema vẫn cần chỉ trả **bản ghi user đang được phép xem**. Nếu app bỏ tenant predicate hoặc cho query trực tiếp qua công cụ AI, storage encryption không giúp tránh lỗi object-level authorization.
+A service with SELECT on a schema must still return **only records the user is currently permitted to see**. If an app omits tenant predicates or allows direct queries via AI tools, storage encryption cannot prevent object-level authorization failures.
 
-## 13. Bảo đảm accuracy, consistency và provenance khi lưu
+## 13. Ensuring accuracy, consistency, and provenance when storing
 
-Lưu tối thiểu không có nghĩa bỏ qua **tính đúng, tính toàn vẹn và khả năng sửa dữ liệu**. Dữ liệu sai có thể gây hại khi được dùng để ra quyết định hoặc chia sẻ.
+Minimal storage does not mean neglecting **accuracy, integrity, and editability**. Wrong data can cause harm when used for decisions or shared.
 
-### 13.1. Các nguyên tắc thiết kế
+### 13.1. Design principles
 
-- Kiểm tra **data type, length, domain constraints, referential integrity** ở lớp thích hợp.
-- Ghi nhận **source, effective time, observed time và version** khi nghiệp vụ cần.
-- Dùng **optimistic concurrency hoặc locking** cho cập nhật tránh lost update.
-- Định nghĩa **source of truth** khi nhiều hệ thống có bản cùng nội dung.
-- Dữ liệu dẫn xuất có **source reference và transform version**, không lẫn với raw record.
-- Sửa record ở nguồn có cơ chế **propagate correction đến index, cache, downstream**.
-- Audit chỉ ghi **ai thay, loại thay đổi, reason, version**, không nhất thiết giữ full before/after PII.
-- Khi phát hiện sai nhãn/category, chặn/đánh giá sử dụng không phù hợp và xử lý bản đã sao.
+- Validate **data types, lengths, domain constraints, and referential integrity** at appropriate layers.
+- Record **source, effective time, observed time, and version** when business requires.
+- Use **optimistic concurrency or locking** on updates to prevent lost updates.
+- Define a **source of truth** when multiple systems hold matching content.
+- Derived data carries **source references and transform versions**, kept separate from raw records.
+- Correcting a source record triggers mechanisms to **propagate corrections to indexes, caches, and downstream**.
+- Audits record **who changed, change type, reason, and version**, without necessarily keeping full before/after PII.
+- When wrong labels/categories are detected, block/assess improper use and handle copies.
 
-### 13.2. Immutable audit và quyền sửa/xóa
+### 13.2. Immutable audits and correction/deletion rights
 
-Không nên giải bài toán “cần evidence” bằng cách giữ **toàn bộ raw payload bất biến** nếu điều đó vượt mục đích. Có thể giữ **minimal business event, safe refs, hash/integrity evidence hoặc versioned snapshots có giới hạn**. Nếu có nghĩa vụ sửa/xóa, cần phân tích cách thực hiện mà vẫn giữ bằng chứng tối thiểu hợp lệ, không tự quyết từ đặc tính append-only.
+Do not solve "needing evidence" by keeping **entire immutable raw payloads** if that exceeds purpose. Keep **minimal business events, safe refs, hash/integrity evidence, or bounded versioned snapshots**. Where correction/deletion obligations apply, analyze how to fulfill them while retaining minimal valid evidence rather than deciding solely from append-only behavior.
 
 ### 13.3. Time semantics
 
-**created_at** chưa chắc là retention anchor. Một hồ sơ có thể tính thời hạn từ **hợp đồng chấm dứt, ticket đóng, delivery hoàn tất, ngày nghĩa vụ kết thúc hoặc quyết định của records management**. Storage schema phải hỗ trợ **event/anchor có thẩm quyền** thay vì một cột expire_at tính bừa.
+**created_at** is not always the retention anchor. A record may calculate duration from **contract termination, ticket closure, delivery completion, obligation end, or records management decisions**. Storage schemas must support **authoritative events/anchors** rather than an arbitrary expire_at column.
 
-## 14. Transactional write, outbox và dữ liệu qua event
+## 14. Transactional writes, outbox, and event-borne data
 
-Trong kiến trúc microservice, ghi primary DB rồi phát event có thể xảy ra không đồng bộ. Nếu event chứa full data, cả broker và mọi consumer có thể trở thành nơi lưu mới.
+In microservice architectures, writing the primary DB and emitting events can happen asynchronously. If events contain full data, both the broker and every consumer become new storage sites.
 
-### 14.1. Ghi và phát sự kiện tối thiểu
+### 14.1. Write and emit minimal events
 
-Ví dụ **ShipmentDelivered** chỉ cần:
-- shipment_ref có phạm vi an toàn;
-- trạng thái DELIVERED và version;
-- event ID để idempotency;
-- timestamp nghiệp vụ;
-- các thuộc tính thật sự cần theo contract.
+For example, **ShipmentDelivered** only needs:
+- Safely scoped shipment_ref;
+- DELIVERED status and version;
+- Event ID for idempotency;
+- Business timestamp;
+- Attributes strictly required by contract.
 
-Không mặc định phát **tên, địa chỉ, số điện thoại, mọi mặt hàng và full customer profile**. Consumer cần dữ liệu riêng phải được **authorize theo task/purpose** tại nguồn hoặc nhận projection được duyệt.
+Do not broadcast **name, address, phone number, all items, and full customer profile** by default. Consumers needing dedicated data must be **authorized by task/purpose** at the source or receive approved projections.
 
-### 14.2. Transactional outbox và bản sao tạm
+### 14.2. Transactional outbox and temporary copies
 
-Outbox giúp điều phối **trạng thái ghi và event phát** nhưng bản thân nó là một **persistent copy**; phải có retention/cleanup và không chứa dữ liệu nhạy cảm dư. DLQ, retry logs và CDC snapshots cũng là storage. Không gửi secret vào message chỉ vì broker at rest encrypted.
+Outbox coordinates **write state and emitted events**, yet is itself a **persistent copy**; it needs retention/cleanup and no surplus sensitive data. DLQs, retry logs, and CDC snapshots are also storage. Never push secrets into messages just because the broker encrypts disks.
 
-### 14.3. Idempotency không đồng nghĩa giữ vô hạn
+### 14.3. Idempotency does not mean keeping forever
 
-Idempotency keys có thể cần lưu để tránh xử lý trùng; nhưng key nên **opaque, TTL có căn cứ và không chứa PII**. Không để bảng idempotency trở thành nơi lưu raw request bodies vô hạn.
+Idempotency keys may need storage to avoid duplicate processing; keys should be **opaque, have justified TTLs, and contain no PII**. Do not let idempotency tables become indefinite stores of raw request bodies.
 
-## 15. File và object storage: upload, version, preview, metadata
+## 15. File and object storage: uploads, versions, previews, metadata
 
-File như ảnh giấy tờ hoặc PDF nên lưu qua **quy trình intake đã xác thực, staging hạn quyền, kiểm tra file/content và release đúng version** thay vì cho public access ngay khi tải lên.
+Files such as ID photos or PDFs should flow through **authenticated intake, restricted staging, file/content inspection, and exact-version release**, rather than public access right upon upload.
 
 ~~~mermaid
 flowchart TD
-    UPLOAD[Client gửi upload intent] --> SCOPE[Actor task tenant purpose authorization]
+    UPLOAD[Client sends upload intent] --> SCOPE[Actor task tenant purpose authorization]
     SCOPE --> STAGE[(Encrypted restricted staging)]
     STAGE --> SCAN[File safety + content/classification inspection]
     SCAN --> DECISION{Approved content and purpose?}
@@ -417,231 +417,231 @@ flowchart TD
     POLICY --> CLEANUP[Lifecycle and deletion propagation]
 ~~~
 
-### 15.1. Metadata cũng có thể nhạy cảm
+### 15.1. Metadata can also be sensitive
 
-Filename, object path, EXIF/GPS, PDF hidden layer, DOCX comments, XLSX hidden sheets, video transcript có thể mang PII ngoài nội dung hiển thị. **Server-side encryption của object body** không thay chính sách hạn metadata và việc scan nội dung ẩn.
+Filenames, object paths, EXIF/GPS, hidden PDF layers, DOCX comments, hidden XLSX sheets, and video transcripts can carry PII outside visible content. **Server-side encryption of object bodies** does not replace metadata restrictions and hidden-content scanning.
 
-### 15.2. Default bucket encryption không đồng nghĩa mọi version đạt
+### 15.2. Default bucket encryption does not mean every version complies
 
-Cấu hình default encryption có thể áp theo semantics của hệ thống đối với **object mới**, không tự khẳng định mọi version/snapshot cũ được mã hóa cùng key domain. Cần **actual object/version evidence**, quyền bucket, KMS key grant và vùng replica.
+Default encryption settings may apply per platform semantics to **new objects**, without proving older versions/snapshots are encrypted under the same key domain. Check **actual object/version evidence**, bucket permissions, KMS key grants, and replica regions.
 
-### 15.3. Presigned URL và tải thẳng
+### 15.3. Presigned URLs and direct uploads
 
-Presigned upload/download URLs là quyền tạm gắn với operation/object/time, nhưng **URL hết hạn không làm object tự xóa**. Khi direct-to-object upload, chỉ cấp URL vào **quarantine**, scanner kiểm đúng bytes/version rồi mới promote; tránh TOCTOU do ghi đè sau scan. Audit không log full signed URL/token.
+Presigned upload/download URLs are temporary rights tied to operation/object/time, yet **URL expiration does not delete the object**. For direct-to-object uploads, grant URLs only to **quarantine**, scan exact bytes/versions, and then promote; prevent TOCTOU overwrites post-scan. Audits must not log full signed URLs/tokens.
 
-### 15.4. Dữ liệu dẫn xuất của file
+### 15.4. Derived file data
 
-OCR/thumbnail/preview có thể chứa nội dung nhạy cảm tương tự hoặc cao hơn file gốc vì dễ tìm kiếm. Phải có **classification, quyền, key/region, retention, lineage và deletion** cho từng bản, không coi “file tạm” là không cần quản lý.
+OCR/thumbnails/previews can hold sensitivity equal to or higher than originals because they are searchable. Maintain **classification, permissions, key/region, retention, lineage, and deletion** for each copy, never treating "temp files" as exempt from governance.
 
-## 16. Cache, search, RAG và bản dẫn xuất do hiệu năng
+## 16. Caches, search, RAG, and performance-driven derivatives
 
-Một dữ liệu có thể được copy để giảm latency, hỗ trợ tìm kiếm hoặc AI. Đây là **quyết định lưu trữ mới**, không là hiệu ứng miễn trừ governance.
+Data may be copied to lower latency, support search, or power AI. This is a **new storage decision**, not a governance-exempt side effect.
 
-| Nơi lưu | Nhu cầu hợp lý | Cần kiểm soát |
+| Storage | Valid need | Controls required |
 | --- | --- | --- |
-| In-memory cache | Tăng tốc request lặp trong phạm vi | Bounded TTL, tenant scope, không copy raw nếu không cần |
-| Redis/persistent cache | Giảm đọc DB | At-rest/transit, cache keys, snapshot, revocation |
-| CDN/browser cache | Phân phối nội dung tĩnh đã duyệt | Không cache bản RESTRICTED cho public hoặc shared user |
-| Search index | Tìm theo từ khóa | Chỉ index fields cần; ACL và classification |
-| Vector store | Semantic search/RAG | Chunk text/meta, encryption, ACL trước retrieval |
-| BI query cache | Lưu kết quả phân tích | Group size, người nhận, retention và export |
-| Feature store | Phục vụ ML inference | Source lineage, purpose, expiration, reuse |
-| AI conversation memory | Giữ ngữ cảnh cho nhiệm vụ hợp lệ | Consent/purpose, người nhận, provider, deletion |
+| In-memory cache | Speed up scoped repeat requests | Bounded TTL, tenant scope, avoid raw copies if unneeded |
+| Redis/persistent cache | Reduce DB reads | At-rest/in-transit, cache keys, snapshots, revocation |
+| CDN/browser cache | Distribute approved static content | Never cache RESTRICTED for public or shared users |
+| Search index | Keyword search | Index only needed fields; ACLs and classification |
+| Vector store | Semantic search/RAG | Chunk text/metadata, encryption, pre-retrieval ACLs |
+| BI query cache | Store analytical outputs | Group size, recipients, retention, and exports |
+| Feature store | Serve ML inference | Source lineage, purpose, expiration, reuse |
+| AI conversation memory | Keep context for valid tasks | Consent/purpose, recipients, providers, deletion |
 
-### 16.1. Cache plaintext là bản dữ liệu thật
+### 16.1. Plaintext cache is real data
 
-Khi một service decrypt object rồi cache nguyên customer profile, cache có thể có **quyền rộng hơn DB**. TTL và khóa cache phải xét **tenant, principal scope, purpose, asset/version** nếu dùng chung; tránh một user nhận cached response của người khác.
+When a service decrypts an object and caches the full customer profile, the cache may have **broader access than the DB**. TTL and cache keys must consider **tenant, principal scope, purpose, and asset/version** if shared; prevent one user from receiving another's cached response.
 
-### 16.2. Source deleted không làm vector index tự xóa
+### 16.2. Source deletion does not auto-delete vector indexes
 
-Xóa row gốc có thể để lại **chunk, embedding, prompt, output, feedback hoặc vector metadata**. Cần deletion propagation và test truy vấn lại. Embeddings không mặc nhiên vô danh; có thể liên kết tới khách hàng hoặc suy luận thuộc tính.
+Deleting the source row can leave behind **chunks, embeddings, prompts, outputs, feedback, or vector metadata**. Implement deletion propagation and re-query tests. Embeddings are not anonymous by default; they can link back to customers or infer attributes.
 
-### 16.3. Chỉ giữ derived form khi được phép
+### 16.3. Keep derived forms only when permitted
 
-Một summary đã loại trường PII có thể là giải pháp tốt cho BI, nhưng phải đánh giá **small-group inference, join attacks, metadata leakage và retention riêng**. “Derived” không đồng nghĩa được hạ nhãn tự động.
+A summary stripped of PII fields can work well for BI, yet evaluate **small-group inference, join attacks, metadata leakage, and separate retention**. "Derived" does not allow automatic label downgrades.
 
-## 17. Logs, tracing, audit và error storage
+## 17. Logs, tracing, audits, and error storage
 
-Log là một loại **data store**. Một ứng dụng có thể lưu tối thiểu trong database nhưng tạo bản sao thừa trong **request logs, exception traces, APM spans, query logs, replay sessions và debug bundles**.
+Logs are a **data store**. An application can store minimally in its database while creating surplus copies in **request logs, exception traces, APM spans, query logs, session replays, and debug bundles**.
 
-| Mục đích quan sát | Nên giữ | Không nên mặc định giữ |
+| Observability purpose | Keep | Do not keep by default |
 | --- | --- | --- |
-| API request tracing | Route pattern, safe correlation ID, latency, status | Request/response body đầy PII |
+| API request tracing | Route pattern, safe correlation ID, latency, status | Request/response bodies full of PII |
 | Business audit | Actor-safe-ref, action, asset-safe-ref, reason, version | Full before/after entity |
-| Error diagnosis | Error class, code, stack đã scrub, service version | Password, token, raw document |
-| Database performance | Query plan/aggregates phù hợp | Query values chứa PII/secret |
-| AI observability | Tokens count, latency, safe tool/error refs | Raw prompts, model output, secret context |
-| Data lifecycle execution | Asset ref, policy ID, action, result | Raw row/file trong deletion logs |
-| KMS audit | Operation, key safe ref, principal, outcome | Plaintext DEK, raw encryption context PII |
-| Support incident | Case reference và evidence trong kho riêng nếu cần | Attachment nhạy cảm ở group chat |
+| Error diagnosis | Error class, code, scrubbed stack, service version | Passwords, tokens, raw documents |
+| Database performance | Query plans/appropriate aggregates | Query values containing PII/secrets |
+| AI observability | Token counts, latency, safe tool/error refs | Raw prompts, model outputs, secret contexts |
+| Data lifecycle execution | Asset ref, policy ID, action, result | Raw rows/files inside deletion logs |
+| KMS audit | Operation, key safe ref, principal, outcome | Plaintext DEK, raw PII encryption context |
+| Support incidents | Case reference and evidence in isolated store if needed | Sensitive attachments in group chat |
 
-### 17.1. Log minimization tại nguồn
+### 17.1. Log minimization at source
 
-Hạn raw logging **trước** khi thư viện middleware serialize request. Chỉ masking sau khi log đã nhận có thể để bản plaintext trong queue/agent. Dùng **attribute allowlist**, sensitive headers suppression, exception sanitization và synthetic negative tests.
+Restrict raw logging **before** middleware serializes requests. Masking only after logs are captured can leave plaintext in queues/agents. Use **attribute allowlists**, sensitive header suppression, exception sanitization, and synthetic negative tests.
 
-### 17.2. Retention của log không bằng retention source
+### 17.2. Log retention differs from source retention
 
-Operational logs có purpose riêng, thời hạn riêng và quyền riêng. Không tự đồng bộ tất cả theo source record khi không cần, nhưng cũng không dùng “security audit” làm lý do giữ raw PII quá thời hạn.
+Operational logs have their own purpose, duration, and permissions. Do not auto-sync everything to source records unnecessarily, yet never use "security audit" to keep raw PII past expiry.
 
-### 17.3. Audit evidence phải đáng tin mà không quá chi tiết
+### 17.3. Audit evidence must be trustworthy without over-detail
 
-Một event có thể chứng minh **record X được sửa bởi role Y theo policy Z**, không cần ghi số điện thoại cũ/mới. Trong trường hợp cần evidence payload theo nghĩa vụ, sử dụng **secure evidence storage** có owner, scope và disposition riêng.
+An event can prove **record X was edited by role Y under policy Z** without recording old/new phone numbers. When payload evidence is mandated, use a **secure evidence store** with separate owner, scope, and disposition.
 
-## 18. Dev, staging, test và analytics: không mặc nhiên dùng production data
+## 18. Dev, staging, test, and analytics: do not use production data by default
 
-Một lỗi phổ biến là lấy bản database production về máy developer hoặc staging để debug, tạo **storage mới không có cùng IAM, encryption, retention hay DLP**.
+A common mistake is pulling production database dumps to developer laptops or staging for debugging, creating **new storage lacking equivalent IAM, encryption, retention, or DLP**.
 
-### 18.1. Thứ tự lựa chọn dữ liệu thử nghiệm
+### 18.1. Test data preference order
 
-1. **Synthetic fixtures** mô phỏng schema/edge cases nhưng không lấy dữ liệu thật.
-2. **Generated pseudonymous test data** với kiểm soát tránh liên kết nếu cần use case thực.
-3. **Approved de-identified or redacted dataset** đã được kiểm chứng, có giới hạn tái nhận dạng.
-4. **Production data exception** chỉ nếu thật sự cần, với purpose, authority, môi trường tương đương, giới hạn truy cập, retention, masking và deletion plan.
+1. **Synthetic fixtures** simulating schemas/edge cases without real data.
+2. **Generated pseudonymous test data** with anti-linkage controls if realistic use cases are required.
+3. **Approved de-identified or redacted datasets** verified with re-identification limits.
+4. **Production data exception** only when genuinely necessary, with purpose, authority, equivalent environment, access limits, retention, masking, and deletion plan.
 
-“Đã hash email” không tự làm dữ liệu vô danh; email có entropy thấp và có thể bị thử đoán. Một tập data “anonymized” cần đánh giá khả năng tái nhận dạng theo bối cảnh.
+"Hashed email" does not make data anonymous; emails have low entropy and can be guessed. An "anonymized" dataset needs contextual re-identification assessment.
 
-### 18.2. CI artifacts và debug copies
+### 18.2. CI artifacts and debug copies
 
-Test logs, crash dumps, screenshots, screenshots trong báo cáo, coverage artifacts, notebooks và container layers có thể lưu PII. Không nhúng raw production credentials vào test YAML, environment snapshots hoặc object fixture. Kiểm thử cần **synthetic values không có giá trị thực**, không khóa/truy cập sản xuất.
+Test logs, crash dumps, screenshots, report screenshots, coverage artifacts, notebooks, and container layers can hold PII. Never embed raw production credentials in test YAML, environment snapshots, or object fixtures. Tests need **unusable synthetic values**, never production keys/access.
 
 ### 18.3. Analytics minimization
 
-Warehouse có thể chỉ cần **aggregate, derived status, safe grouping hoặc bounded event**. Không tự copy cả primary DB mỗi đêm khi purpose không đòi. Nếu cần analytical copy, áp **purpose registration, row/column access, export policy, query result cache, lineage và deletion/correction reconciliation**.
+Warehouses may only need **aggregates, derived statuses, safe groupings, or bounded events**. Do not nightly copy the entire primary DB when purpose does not require it. If analytical copies are needed, apply **purpose registration, row/column access, export policies, query result caches, lineage, and deletion/correction reconciliation**.
 
-## 19. Backup và disaster recovery: dữ liệu phải khôi phục được nhưng không được hồi sinh sai quyền
+## 19. Backup and disaster recovery: recoverable without resurrecting wrong permissions
 
-**Backup là bản copy có mục đích phục hồi**, không phải nơi cất mọi dữ liệu vô thời hạn. Chính sách backup phải đáp ứng đồng thời **khả năng khôi phục khi sự cố** và **hạn chế nội dung, quyền và thời gian tồn tại**.
+**Backups are copies for recovery purposes**, not an indefinite storage dump. Backup policies must simultaneously satisfy **incident recoverability** and **limits on content, permissions, and lifetime**.
 
-| Thành phần | Quyết định cần có |
+| Component | Decision needed |
 | --- | --- |
-| Backup scope | Những asset classes nào thực sự phải phục hồi? |
-| Frequency/RPO | Mức mất dữ liệu tối đa chấp nhận theo nghiệp vụ, không tùy tiện |
-| Restore time/RTO | Mục tiêu phục hồi được phê duyệt |
-| Storage/region | Nơi lưu, residency và nhà cung cấp/processor |
-| Encryption | Backup key/domain, managed identity và key versions |
-| Access | Ai có quyền tạo, đọc, restore, delete backup? |
-| Retention | Backup giữ bao lâu theo business/records requirements? |
-| Immutability | Cân bằng anti-ransomware, legal holds và disposition |
-| Recovery drill | Thử restore có kiểm tra integrity/authorization |
-| Deletion ledger | Cách áp các bản xóa/sửa/label mới sau restore |
-| Derived copies | Cache/index/AI output có được backup riêng không? |
-| Evidence | Last restore verification, exceptions và dependencies |
+| Backup scope | Which asset classes truly require recovery? |
+| Frequency/RPO | Max acceptable data loss per business need, not arbitrary |
+| Restore time/RTO | Approved recovery objective |
+| Storage/region | Storage location, residency, and providers/processors |
+| Encryption | Backup keys/domains, managed identities, and key versions |
+| Access | Who may create, read, restore, delete backups? |
+| Retention | How long are backups kept per business/records needs? |
+| Immutability | Balance anti-ransomware, legal holds, and disposition |
+| Recovery drills | Restore tests verifying integrity/authorization |
+| Deletion ledger | How newer deletes/edits/labels reapply after restore |
+| Derived copies | Are caches/indexes/AI outputs backed up separately? |
+| Evidence | Last restore verification, exceptions, and dependencies |
 
-### 19.1. RPO và RTO không phải retention
+### 19.1. RPO and RTO are not retention
 
-**RPO** là mục tiêu điểm dữ liệu có thể khôi phục; **RTO** là mục tiêu thời gian khôi phục. **Retention** là quyết định dữ liệu/bản backup còn cần giữ đến khi nào. Một hệ thống cần RPO ngắn có thể backup thường xuyên nhưng không nhất thiết giữ tất cả bản mãi.
+**RPO** is the recovery point objective; **RTO** is the recovery time objective. **Retention** is how long data/backups remain needed. A system needing short RPO may back up frequently without keeping every snapshot forever.
 
-### 19.2. Restore phải tôn trọng trạng thái hiện hành
+### 19.2. Restores must respect current state
 
-Snapshot ngày trước có thể chứa **hồ sơ đã xóa theo yêu cầu hợp lệ, classification cũ hoặc ACL từng bị thu hồi**. Trước khi mở truy cập sau restore, cần chạy **replay/reconcile deletion ledger, access policy, label/current consent or purpose restrictions, data corrections và holds** trong scope thích hợp. Nếu không, backup vô tình hồi sinh dữ liệu bị thu hồi hoặc chia sẻ sai.
+Yesterday's snapshot may contain **records deleted under valid requests, stale classifications, or revoked ACLs**. Before opening access after restore, run **replay/reconciliation of deletion ledgers, access policies, current labels/consent or purpose restrictions, data corrections, and holds** within appropriate scope. Otherwise, backups inadvertently resurrect revoked or mis-shared data.
 
 ### 19.3. Key dependencies
 
-Nếu backup ciphertext cần KEK/version cũ mới giải mã được, hủy key trước khi hết nhu cầu phục hồi có thể làm **mất dữ liệu hợp lệ**. Ngược lại, giữ key cũ không hạn định mở rộng khả năng decrypt. Cần **ciphertext → wrapped DEK → KEK/version → backup chain** được inventory và review trước key retirement.
+If backup ciphertext needs old KEKs/versions to decrypt, destroying keys before recovery needs end can **lose valid data**. Conversely, keeping old keys indefinitely widens decryptability. Inventory and review **ciphertext → wrapped DEK → KEK/version → backup chain** prior to key retirement.
 
-### 19.4. Backup immutable và yêu cầu xóa
+### 19.4. Immutable backups and deletion requests
 
-Một số bản sao immutable hoặc offsite có hạn chế xóa từng record ngay. Tổ chức cần **kiến trúc, lịch hết hạn, truy cập hạn chế và restore safeguards** tương thích nghĩa vụ thực tế; không nói “đã xóa hoàn toàn” khi bản trong backup còn theo lịch. Cần phân biệt **ngừng sử dụng, hạn truy cập, xóa theo lịch và verified disposition**.
+Some immutable or offsite copies have restrictions on immediate per-record deletion. Organizations need **architecture, expiration schedules, restricted access, and restore safeguards** compatible with actual obligations; do not say "completely deleted" while scheduled backup copies persist. Distinguish **stopping use, restricting access, scheduled deletion, and verified disposition**.
 
-## 20. Retention: gắn thời hạn với record class, purpose và sự kiện
+## 20. Retention: tying duration to record class, purpose, and events
 
-Mỗi record/copy cần một **retention rule**, không đơn thuần một cột TTL được suy từ nhãn. Rule thường có:
+Every record/copy needs a **retention rule**, not merely a TTL column inferred from a label. Rules typically include:
 
-1. **Record class**: ví dụ ticket, shipment contact, evidence file, audit metadata.
-2. **Purpose**: lý do còn giữ và những use case được phép.
-3. **Anchor/event**: thời điểm bắt đầu tính, ví dụ ticket closed hoặc delivery completed.
-4. **Duration hoặc review condition**: theo policy đã duyệt; không tự đặt số ngày pháp lý.
-5. **Legal/regulatory/contract basis** nếu áp dụng và được xác minh.
-6. **Hold override**: phạm vi và thẩm quyền tạm ngừng disposition.
-7. **Action khi hết hạn**: delete, aggregate, de-identify có kiểm chứng, archive hoặc review.
-8. **Copies/derivatives**: áp cho source, cache, search, exports, backups/partners theo tính khả thi và nghĩa vụ.
-9. **Owner và verification**: ai xác nhận điều kiện và kiểm chứng kết quả.
+1. **Record class**: e.g., ticket, shipment contact, evidence file, audit metadata.
+2. **Purpose**: reason still retained and permitted use cases.
+3. **Anchor/event**: start point, e.g., ticket closed or delivery completed.
+4. **Duration or review condition**: per approved policy; never invent legal day counts.
+5. **Legal/regulatory/contract basis** if applicable and verified.
+6. **Hold override**: scope and authority suspending disposition.
+7. **Action at expiry**: delete, aggregate, verified de-identify, archive, or review.
+8. **Copies/derivatives**: applies to source, caches, search, exports, backups/partners per feasibility and obligations.
+9. **Owner and verification**: who confirms conditions and verifies results.
 
-### 20.1. TTL khác nghiệp vụ hết mục đích
+### 20.1. TTL differs from business end of purpose
 
-Một cache có TTL 10 phút có thể giúp giảm tồn lưu nhưng không giải quyết source record. Một object retention policy có thể chạy sau một mốc và vẫn còn **noncurrent versions, backups, replicated copies**. TTL là **cơ chế thực thi**, không phải bằng chứng mọi bản đã biến mất.
+A 10-minute cache TTL reduces persistence yet does not resolve source records. An object retention policy running after a milestone can still leave **noncurrent versions, backups, and replicated copies**. TTL is an **enforcement mechanism**, not proof all copies vanished.
 
-### 20.2. Không lưu “để biết đâu cần về sau”
+### 20.2. Do not store "just in case needed later"
 
-“Phục vụ tương lai có thể cần” không phải một purpose đủ cụ thể để nhân bản raw PII. Nếu muốn mở use case mới, cần đánh giá **mục đích, cơ sở xử lý, data minimization, category, người nhận và retention** trước khi tái sử dụng.
+"Might be needed in the future" is not a concrete enough purpose to replicate raw PII. To open a new use case, assess **purpose, processing basis, data minimization, categories, recipients, and retention** before reuse.
 
-### 20.3. Retention được version hóa
+### 20.3. Versioned retention
 
-Khi policy đổi, cần xác định bản đã lưu áp rule nào, có cần migration và thông báo/approval không. Ghi **policy_id/version/effective_at và decision evidence**, tránh thay một config global rồi coi toàn bộ dữ liệu cũ đã được xử lý đúng.
+When policies change, decide which rule applies to existing stored records, whether migration is needed, and whether notice/approval is required. Record **policy_id/version/effective_at and decision evidence** instead of changing a global config and assuming historical data is handled.
 
-## 21. Legal hold, incident evidence và preservation có phạm vi
+## 21. Legal holds, incident evidence, and scoped preservation
 
-**Legal hold** hoặc một nghĩa vụ bảo tồn hợp lệ có thể tạm ngừng xóa một tập dữ liệu cụ thể, nhưng không biến mọi bản sao/metadata thành dữ liệu phải giữ vĩnh viễn.
+A **legal hold** or valid preservation duty can pause deletion for a specific dataset, yet does not turn every copy/metadata into permanent data.
 
-| Yếu tố của hold | Câu hỏi |
+| Hold element | Question |
 | --- | --- |
-| Holder/authority | Ai quyết định và ai review? |
-| Scope | Những asset IDs, tenant, trường, version, time window nào? |
-| Reason | Vụ việc/nghĩa vụ gì, reference an toàn nào? |
-| Start/end/review | Khi nào bắt đầu, khi nào xem lại hoặc gỡ? |
-| Storage compartment | Có cần secure evidence store riêng? |
-| Access | Ai có thể đọc, có cần separation of duties? |
-| Integrity | Cách kiểm chứng dữ liệu không bị chỉnh sửa trái phép? |
-| Copies | Bản sao nào phải giữ và bản nào không cần? |
-| Key lifetime | Key cần bảo tồn để giải mã chứng cứ hợp lệ? |
-| Release | Khi hold kết thúc, chạy disposition đã bị trì hoãn thế nào? |
+| Holder/authority | Who decides and who reviews? |
+| Scope | Which asset IDs, tenants, fields, versions, time windows? |
+| Reason | Which case/obligation, which safe reference? |
+| Start/end/review | When does it start, when is it reviewed or released? |
+| Storage compartment | Is a separate secure evidence store needed? |
+| Access | Who may read, is separation of duties needed? |
+| Integrity | How to prove data was not tampered with? |
+| Copies | Which copies must be preserved and which are unneeded? |
+| Key lifetime | Must keys be preserved to decrypt valid evidence? |
+| Release | When hold ends, how is delayed disposition executed? |
 
-### 21.1. Hold không cấp quyền sử dụng mới
+### 21.1. Holds do not grant new usage rights
 
-Một file bị giữ vì điều tra không tự được phép đem vào analytics hoặc AI. **Purpose limitation, access controls, location và confidentiality** vẫn áp dụng trong giai đoạn preservation.
+A file preserved for investigation is not automatically usable in analytics or AI. **Purpose limitation, access controls, location, and confidentiality** still apply during preservation.
 
-### 21.2. Tránh giữ cả dataset vì một record
+### 21.2. Avoid holding the entire dataset for one record
 
-Nếu hệ thống chỉ có khả năng giữ toàn bộ backup/database, phải ghi **kiến trúc và rủi ro/compensating controls**, xem có thể tách chứng cứ, giảm bản sao hoặc thiết kế hold per asset trong tương lai. Không tự tuyên bố retention của mọi record trở nên vô hạn vì có một vụ việc.
+If a system can only freeze whole backups/databases, document the **architecture and risk/compensating controls**, evaluating isolating evidence, reducing copies, or building per-asset holds in the future. Do not declare retention infinite for all records due to one case.
 
-### 21.3. Log hold state và kiểm chứng
+### 21.3. Log hold state and verify
 
-Các sự kiện **hold applied, reviewed, released** cần audit metadata an toàn, chủ sở hữu và effective time. Một scanner không nên tự xóa tài sản đang có hold hợp lệ chỉ vì TTL đã đến; nhưng cũng không bỏ qua những bản sao không nằm trong hold scope.
+**Hold applied, reviewed, released** events need safe audit metadata, owners, and effective times. A scanner must not delete an asset under a valid hold merely because TTL expired; nor ignore copies outside hold scope.
 
-## 22. Data accuracy, correction và propagation đến mọi nơi lưu
+## 22. Data accuracy, correction, and propagation across storage
 
-Một hồ sơ đã lưu có thể sai, cũ hoặc bị cập nhật từ nhiều nguồn. Vòng đời bảo vệ dữ liệu không chỉ xử lý bảo mật mà còn **tính chính xác và khả năng sửa**.
+A stored record can be wrong, stale, or updated from multiple sources. The data protection lifecycle handles not only security but also **accuracy and editability**.
 
-### 22.1. Source of truth và versioning
+### 22.1. Source of truth and versioning
 
-Chọn một nơi có thẩm quyền cho từng thuộc tính; dùng **effective version, updated_at/valid_from** theo use case, và kiểm tra concurrency. Consumer cache/index phải biết khi nào dữ liệu đã stale. Không cho một data lake tự động ghi đè primary record bằng thông tin suy luận từ AI mà chưa có validation và quyền.
+Choose one authoritative store per attribute; use **effective versions, updated_at/valid_from** per use case, and concurrency checks. Cache/index consumers must know when data is stale. Never let a data lake auto-overwrite primary records with AI-inferred info lacking validation and authority.
 
-### 22.2. Correction trong hệ thống bất đồng bộ
+### 22.2. Corrections in asynchronous systems
 
-Khi một số điện thoại được sửa tại nguồn:
-- Primary record có **version mới** và lý do/thẩm quyền.
-- Các service không cần raw contact có thể giữ **reference** thay vì sửa copy.
-- Cache/index phải invalidate hoặc update dựa trên event có phiên bản.
-- Exports đã gửi phải đánh giá **recipient correction obligation** trong phạm vi thực tế.
-- Backup cũ cần **restore reconciliation**, không nhất thiết mutate ngay bản snapshot immutable.
-- Audit không cần ghi nguyên giá trị cũ/mới nếu không có mục đích bắt buộc.
+When a phone number is corrected at the source:
+- Primary record gets a **new version** and reason/authority.
+- Services not needing raw contacts can keep **references** instead of updating copies.
+- Caches/indexes invalidate or update from versioned events.
+- Sent exports assess **recipient correction obligations** within practical scope.
+- Old backups rely on **restore reconciliation**, rather than mutating immutable snapshots immediately.
+- Audits need not log full old/new values without a mandatory purpose.
 
-### 22.3. Không đánh đồng integrity cryptographic với accuracy
+### 22.3. Do not equate cryptographic integrity with accuracy
 
-AEAD tag hoặc checksum có thể xác nhận byte không bị thay đổi ngoài điều kiện mong muốn; nó **không chứng minh địa chỉ, ngày sinh hoặc trạng thái thanh toán là đúng**. Data validation, provenance và thủ tục sửa độc lập vẫn cần thiết.
+An AEAD tag or checksum confirms bytes were not altered outside expected conditions; it **does not prove an address, birth date, or payment status is true**. Data validation, provenance, and independent correction procedures remain essential.
 
-## 23. Delete, dispose và xóa theo lineage
+## 23. Delete, dispose, and lineage-based deletion
 
-Khi một purpose chấm dứt, retention deadline đạt và không có hold/ngoại lệ cần thiết, phải xử lý **source và các bản dẫn xuất/bản sao thuộc phạm vi** theo policy. Không coi một câu lệnh DELETE trên primary DB là toàn bộ vòng đời.
+When a purpose ends, retention deadlines arrive, and no holds/exceptions apply, handle **source and scoped derivatives/copies** per policy. Never mistake one DELETE statement on the primary DB for the entire lifecycle.
 
-### 23.1. Từng trạng thái có nghĩa khác nhau
+### 23.1. Distinct meanings per state
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **ACTIVE** | Có purpose và quyền xử lý hợp lệ |
-| **RESTRICTED/QUARANTINED** | Đang hạn dùng chờ review/policy |
-| **RETENTION_DUE** | Đã tới điểm đánh giá disposition |
-| **HOLD_ACTIVE** | Chưa được disposition trong hold scope |
-| **DELETION_REQUESTED** | Đã nhận yêu cầu hoặc trigger xóa |
-| **DELETION_PENDING** | Đang xử lý source/downstream |
-| **SOURCE_DISPOSED** | Nguồn đã xử lý, các bản khác có thể còn |
-| **DOWNSTREAM_PENDING** | Cache/index/recipient/backup chưa xác minh |
-| **DISPOSED_VERIFIED** | Hoàn thành kiểm chứng trong phạm vi xác định |
-| **RESIDUAL_COPY_DECLARED** | Có bản còn tồn tại theo nghĩa vụ/giới hạn đã ghi |
+| **ACTIVE** | Valid purpose and processing rights |
+| **RESTRICTED/QUARANTINED** | Usage restricted pending review/policy |
+| **RETENTION_DUE** | Reached disposition evaluation point |
+| **HOLD_ACTIVE** | Excluded from disposition within hold scope |
+| **DELETION_REQUESTED** | Deletion request or trigger received |
+| **DELETION_PENDING** | Processing source/downstream |
+| **SOURCE_DISPOSED** | Source handled; other copies may persist |
+| **DOWNSTREAM_PENDING** | Cache/index/recipient/backup unverified |
+| **DISPOSED_VERIFIED** | Verification completed within defined scope |
+| **RESIDUAL_COPY_DECLARED** | Residual copies remain per recorded obligation/limit |
 
-**Không báo DISPOSED_VERIFIED khi mới gửi event xóa**, nhận một HTTP 202 hoặc một worker log “scheduled”. Trạng thái cần dựa trên readback/evidence của các hệ thống thuộc phạm vi.
+**Do not report DISPOSED_VERIFIED immediately on sending a delete event**, receiving HTTP 202, or logging "scheduled". State must rest on readbacks/evidence from scoped systems.
 
-### 23.2. Sơ đồ xóa có điều kiện
+### 23.2. Conditional deletion diagram
 
 ~~~mermaid
 flowchart TD
@@ -663,63 +663,63 @@ flowchart TD
     PENDING --> RECON
 ~~~
 
-### 23.3. Deletion events cũng phải được tối thiểu hóa
+### 23.3. Deletion events must also be minimized
 
-Một event **RecordDeletionRequested** có thể chỉ cần **safe asset reference, scope, version, event ID và policy reason code**. Không nhúng toàn bộ dữ liệu đang yêu cầu xóa vào message “để consumer biết phải xóa gì”. Consumer phải **authorize và lookup lineage** theo quyền.
+A **RecordDeletionRequested** event may only need **safe asset reference, scope, version, event ID, and policy reason code**. Never embed all the data being deleted inside the message "so consumers know what to delete". Consumers must **authorize and look up lineage** per permissions.
 
-### 23.4. Replay và resurrected data
+### 23.4. Replay and resurrected data
 
-Một Kafka replay, CDC rebuild, restored snapshot hoặc batch chạy lại từ file cũ có thể **tạo lại record đã xóa**. Cần deletion tombstone/ledger hoặc equivalent guard với retention và semantics phù hợp, cùng bài kiểm thử **backfill sau xóa**. Tombstone trong một stream không chứng minh mọi bản vật lý đã biến mất.
+A Kafka replay, CDC rebuild, restored snapshot, or batch rerun from an old file can **recreate deleted records**. Maintain deletion tombstones/ledgers or equivalent guards with appropriate retention and semantics, plus **post-delete backfill** tests. A tombstone in one stream does not prove every physical copy vanished.
 
-## 24. Cryptographic erasure: có ích nhưng cần điều kiện
+## 24. Cryptographic erasure: useful with conditions
 
-**Crypto-erasure/crypto-shredding** là cách làm ciphertext không thể giải mã được bằng cách hủy quyền truy cập **key material thiết yếu** trong những điều kiện được kiểm chứng. Nó không tự thay xóa vật lý, nghĩa vụ lưu hay xử lý bản plaintext đã sao.
+**Crypto-erasure/crypto-shredding** renders ciphertext undecryptable by destroying access to **essential key material** under verified conditions. It does not automatically replace physical deletion, retention obligations, or handling already-copied plaintext.
 
-### 24.1. Điều kiện cần đánh giá
+### 24.1. Conditions to evaluate
 
-- Key/DEK có **granularity đủ hẹp** cho dữ liệu muốn disposition không?
-- Có **wrapped DEK copies, key backup, imported key material và old versions**?
-- Có raw/plaintext copies ở **cache, log, recipient device, AI, partner, screenshot hoặc export**?
-- Key destroy được nhà cung cấp định nghĩa thế nào: disable, schedule deletion hay actual destroy?
-- Dữ liệu khác còn cần phục hồi từ key đó không?
-- Có record bị hold hợp lệ không?
-- Có audit/approval, recovery plan và bằng chứng phạm vi đã xử lý không?
+- Does the key/DEK have **narrow enough granularity** for the data targeted for disposition?
+- Are there **wrapped DEK copies, key backups, imported key material, or old versions**?
+- Are there raw/plaintext copies in **caches, logs, recipient devices, AI, partners, screenshots, or exports**?
+- How does the provider define key destruction: disable, scheduled deletion, or actual destroy?
+- Does other data still require recovery from that key?
+- Are any records under valid hold?
+- Are there audits/approvals, recovery plans, and scope-processed evidence?
 
-### 24.2. Ví dụ phản chứng
+### 24.2. Counterexample
 
-Một DEK chung bảo vệ 100.000 hồ sơ. Hủy DEK để xóa một hồ sơ sẽ làm mất mọi hồ sơ còn phải giữ, trong khi file CSV của hồ sơ mục tiêu vẫn nằm ở partner. Đây **không phải cách xóa đúng**. Muốn crypto-erasure theo record cần đánh giá thiết kế key scope và mọi bản sao từ đầu, chứ không sửa một field cryptoShredded=true.
+One shared DEK protects 100,000 records. Destroying the DEK to delete one record destroys all records that must be retained, while the target record's CSV still sits at a partner. This is **not valid deletion**. Per-record crypto-erasure requires designing key scope and tracking all copies from the start, not flipping a cryptoShredded=true flag.
 
-### 24.3. Thông báo tiến độ trung thực
+### 24.3. Honest progress reporting
 
-Có thể báo “Nguồn và index đã được xóa; backup bản X còn theo lịch được bảo vệ, restore sẽ áp deletion ledger; vendor Y đang chờ xác nhận xóa”. Không tự khẳng định **mọi byte đã biến mất** khi chưa có bằng chứng.
+You may report "Source and index deleted; backup snapshot X remains on protected schedule with deletion ledger applied on restore; vendor Y awaiting deletion confirmation." Never claim **every byte vanished** without evidence.
 
-## 25. Data residency, processor và external storage
+## 25. Data residency, processors, and external storage
 
-“Store data” cần xác định **nơi dữ liệu thực sự được lưu và xử lý**, không chỉ vùng của primary DB. CDN, backup, analytics, AI provider, email service và vendor đều có thể tạo bản sao ở vùng khác.
+"Store data" must identify **where data is actually stored and processed**, not just the primary DB region. CDNs, backups, analytics, AI providers, email services, and vendors can all create copies in other regions.
 
 ### 25.1. Data placement policy
 
-Đối với mỗi asset/copy, ghi:
-- **Region và data center class** trong scope.
-- **Cloud account/project/tenant** và người chịu trách nhiệm.
-- **Processor/subprocessor** hoặc entity sở hữu bản sao.
-- **Approved purpose và categories** được phép tới nơi đó.
-- **Transport/security controls**, key custody và quyền.
-- **Transfer/retention/deletion/correction mechanisms** theo hợp đồng/luật áp dụng.
-- **Logs, backups, DR và metadata locations** nếu khác primary.
-- **Evidence source/freshness và exceptions**.
+For each asset/copy, record:
+- **Regions and data center classes** in scope.
+- **Cloud accounts/projects/tenants** and accountable owners.
+- **Processors/subprocessors** or entities holding copies.
+- **Approved purposes and categories** permitted at that destination.
+- **Transport/security controls**, key custody, and permissions.
+- **Transfer/retention/deletion/correction mechanisms** per applicable contracts/laws.
+- **Logs, backups, DR, and metadata locations** if distinct from primary.
+- **Evidence sources/freshness and exceptions**.
 
-### 25.2. Không suy nghĩa vụ pháp lý từ tên nhãn
+### 25.2. Do not infer legal obligations from label names
 
-Một bản RESTRICTED không tự bắt buộc ở một country cụ thể nếu không có nghĩa vụ áp dụng đã được xác minh. Ngược lại, một bản INTERNAL có thể chịu ràng buộc địa điểm bởi hợp đồng hoặc quy định đặc thù. Privacy/Legal/Compliance xác định điều kiện theo bối cảnh, data owner và Security phối hợp thực thi.
+A RESTRICTED copy is not automatically bound to a specific country unless a verified obligation applies. Conversely, an INTERNAL copy may carry location constraints via contracts or specific rules. Privacy/Legal/Compliance establish contextual conditions; data owners and Security co-enforce.
 
 ### 25.3. Shared responsibility
 
-Provider có thể mã hóa storage theo cấu hình nền tảng, nhưng **khách hàng vẫn quyết định field nào được gửi, IAM, retention, recipient, key/grant và data export**. Một chứng nhận chung của provider không chứng minh mọi tài sản/tenant/cấu hình của tổ chức đáp ứng policy.
+A provider may encrypt storage per platform configuration, yet **the customer still decides which fields to send, IAM, retention, recipients, keys/grants, and data exports**. A provider's general attestation does not prove all organizational assets/tenants/configurations meet policy.
 
-## 26. Storage policy-as-code theo nhãn, purpose và lifecycle
+## 26. Storage policy-as-code by label, purpose, and lifecycle
 
-Ví dụ sau là **YAML minh họa cho registry nội bộ**, không phải cú pháp trực tiếp của một KMS/database/cloud. Những tên approved/reviewed biểu thị **reference giả định**, phải có quyết định thật trước khi triển khai.
+The example below is **illustrative YAML for an internal registry**, not direct syntax for any KMS/database/cloud. Approved/reviewed names represent **hypothetical references**, requiring real decisions before deployment.
 
 ~~~yaml
 policy_id: classification-lifecycle-store-policy-v3
@@ -890,20 +890,20 @@ review_triggers:
   - security_incident_or_restore_event
 ~~~
 
-### 26.1. Không nhầm policy với thực thi
+### 26.1. Do not confuse policy with enforcement
 
-YAML là **ý định chính sách**. Database, object store, application PEP, KMS, retention scheduler, storage IAM và deletion workers phải **thực thi/verify**. Một giá trị require_at_rest=true không chứng minh mọi object/version cũ đã mã hóa hoặc KMS grant hẹp. Cần adapter và runtime tests.
+YAML is **policy intent**. Databases, object stores, application PEPs, KMS, retention schedulers, storage IAM, and deletion workers must **enforce/verify**. Having require_at_rest=true does not prove old objects/versions are encrypted or KMS grants are narrow. Adapters and runtime tests are needed.
 
-### 26.2. Chống rule xung đột
+### 26.2. Preventing conflicting rules
 
-Nếu rule chung cho CONFIDENTIAL cho phép BI copy nhưng category identity_document cấm BI, chính sách phải xác định **precedence/deny overrides và authority**. Không chọn rule tiện nhất để đưa dữ liệu vào storage. Một exception chỉ tồn tại khi có **scope, approver, purpose, expiry và evidence** được phê duyệt.
+If a general rule for CONFIDENTIAL permits BI copies while category identity_document forbids BI, the policy must define **precedence/deny overrides and authority**. Never pick the most convenient rule to push data into storage. An exception exists only with approved **scope, approver, purpose, expiry, and evidence**.
 
-## 27. SQL ví dụ: schema lưu tối thiểu và retention metadata
+## 27. SQL example: minimal storage schema and retention metadata
 
-Ví dụ SQL dưới đây **mang tính minh họa**, theo hướng PostgreSQL-like; không phải migration dùng trực tiếp trong production. Cần xem lại constraint, partitioning, RLS, IAM, transaction và retention semantics theo ứng dụng thực.
+The following SQL is **illustrative**, PostgreSQL-like; not a migration for direct production use. Review constraints, partitioning, RLS, IAM, transactions, and retention semantics for the real application.
 
 ~~~sql
--- Một record chỉ giữ các thuộc tính theo purpose delivery tracking.
+-- Record keeps only attributes per delivery tracking purpose.
 CREATE TABLE shipment_status (
     tenant_ref        TEXT NOT NULL,
     shipment_ref      TEXT NOT NULL,
@@ -919,7 +919,7 @@ CREATE TABLE shipment_status (
     PRIMARY KEY (tenant_ref, shipment_ref)
 );
 
--- Dữ liệu liên hệ có purpose và quyền riêng, không gộp full profile.
+-- Contact data has separate purpose and rights, not bundled in full profile.
 CREATE TABLE delivery_contact_ref (
     tenant_ref        TEXT NOT NULL,
     shipment_ref      TEXT NOT NULL,
@@ -932,7 +932,7 @@ CREATE TABLE delivery_contact_ref (
     PRIMARY KEY (tenant_ref, shipment_ref)
 );
 
--- Ledger chỉ giữ safe refs và trạng thái, không nhúng raw payload.
+-- Ledger keeps only safe refs and states, without embedding raw payloads.
 CREATE TABLE lifecycle_action (
     action_ref        TEXT PRIMARY KEY,
     tenant_ref        TEXT NOT NULL,
@@ -945,29 +945,29 @@ CREATE TABLE lifecycle_action (
     downstream_state  TEXT NOT NULL
 );
 
--- Query ở application luôn phải có tenant, record và purpose authorization.
--- RLS (nếu dùng) cần cài đặt/kiểm chứng riêng theo phiên làm việc.
+-- Application queries must always enforce tenant, record, and purpose authorization.
+-- RLS (if used) must be configured/verified separately per session.
 SELECT shipment_ref, status, status_version
 FROM shipment_status
 WHERE tenant_ref = :authorized_tenant_ref
   AND shipment_ref = :authorized_shipment_ref;
 ~~~
 
-### 27.1. Vì sao bảng không có raw_contact ở shipment_status?
+### 27.1. Why is raw_contact absent from shipment_status?
 
-Service theo dõi trạng thái **không cần lưu bản raw liên hệ**; việc liên hệ có thể thực hiện qua contact service với record/task authorization. Thiết kế có thể cần snapshot tối thiểu trong các trường hợp nhất định, nhưng phải nêu purpose và retention riêng.
+The status tracking service **does not need to store raw contacts**; contacting can run through a contact service with record/task authorization. Designs may need a minimal snapshot in certain cases, yet must specify separate purpose and retention.
 
-### 27.2. SQL injection và tenant spoofing
+### 27.2. SQL injection and tenant spoofing
 
-Các placeholder trong ví dụ có nghĩa **bind variables**, không ghép SQL từ input thô. tenant_ref phải lấy từ **trusted identity/relationship**, không tin query parameter. Query mẫu cũng không tự chứng minh authorization; phải có PEP và positive/negative tests.
+Placeholders in examples represent **bind variables**, never raw string concatenation. tenant_ref must come from **trusted identity/relationship**, never query parameters. Sample queries do not self-prove authorization; PEPs and positive/negative tests are needed.
 
-### 27.3. Retention không thể chỉ bằng một cột
+### 27.3. Retention cannot rely on one column alone
 
-Cột retention_ref/anchor hỗ trợ metadata, nhưng nghiệp vụ phải **resolve rule, check hold, schedule disposition, propagate tới copies, verify outcome**. DELETE rows mà không xử lý index/export/backups chưa hoàn thành mục tiêu.
+Columns retention_ref/anchor support metadata, yet operations must **resolve rules, check holds, schedule disposition, propagate to copies, and verify outcomes**. Deleting rows without handling indexes/exports/backups leaves the job incomplete.
 
-## 28. Pseudocode: lưu và xử lý dữ liệu theo policy
+## 28. Pseudocode: storing and processing data per policy
 
-Đoạn Python-like dưới đây minh họa **policy check trước persistence**, không gọi cloud SDK thật. Các API trừu tượng, chưa đủ cho production nếu thiếu transaction, concurrency, authentication, secret handling và error controls.
+The Python-like snippet below illustrates **pre-persistence policy checks**, without calling real cloud SDKs. APIs are abstract and insufficient for production without transactions, concurrency, authentication, secret handling, and error controls.
 
 ~~~python
 def decide_storage(actor, incoming, task_ref, services):
@@ -1010,7 +1010,7 @@ def decide_storage(actor, incoming, task_ref, services):
     if policy is None:
         return {"decision": "REVIEW", "reason": "storage_policy_missing"}
 
-    # Field allowlist tạo dữ liệu tối thiểu từ nguồn được xác minh.
+    # Field allowlist creates minimal data from verified source.
     projected = services.schema.project_and_validate(
         incoming, allowed_fields=policy.allowed_fields,
         prohibited_fields=policy.prohibited_fields,
@@ -1044,7 +1044,7 @@ def store_record(actor, incoming, task_ref, services):
         services.audit.metadata_only("store_denied", grant)
         return {"status": grant["decision"], "reason": grant["reason"]}
 
-    # Ghi transactional, concurrency control và outbox theo nền tảng thực.
+    # Transactional write, concurrency control, and outbox per real platform.
     with services.database.transaction() as tx:
         services.storage.persist_minimal_versioned(
             tx=tx,
@@ -1069,18 +1069,18 @@ def store_record(actor, incoming, task_ref, services):
     return {"status": "STORED", "asset_ref": grant["asset"].safe_ref}
 ~~~
 
-### 28.1. Mã giả còn thiếu những gì?
+### 28.1. What is missing from the pseudocode?
 
-- Không mô tả hoàn chỉnh **atomic relationship** giữa catalog và DB khi ở hai dịch vụ.
-- Chưa xử lý full **schema evolution, retry/idempotency, optimistic locking, lost updates và race với deletion**.
-- Chưa trình bày cách vật lý mã hóa payload, nonce/tag, KMS encryption context và buffer plaintext.
-- Audit/metadata cần safe refs; không serialize cả grant vì payload vẫn có thể nằm trong đó.
-- Event publisher phải không biến outbox thành nơi giữ **raw payload**.
-- Với file lớn/streaming, dùng quarantine/upload finalization thay vì một payload trong memory.
-- Nếu policy store bị lỗi, phải xử lý fail-safe; **không fallback ghi raw vào local disk hoặc log**.
-- Cần phản hồi khi đã ghi thành công nhưng **catalog registration** thất bại: reconcile và không mở truy cập không có metadata.
+- Does not fully model the **atomic relationship** between catalog and DB across two services.
+- Does not cover full **schema evolution, retries/idempotency, optimistic locking, lost updates, and deletion races**.
+- Does not show physical payload encryption, nonce/tag, KMS encryption context, and plaintext buffers.
+- Audits/metadata need safe refs; never serialize the entire grant because payload may still sit inside it.
+- Event publishers must avoid turning outbox into a **raw payload** store.
+- For large/streaming files, use quarantine/upload finalization instead of holding one payload in memory.
+- If the policy store fails, fail safely; **never fall back to writing raw data to local disk or logs**.
+- Handle the case where write succeeds but **catalog registration** fails: reconcile and block access lacking metadata.
 
-### 28.2. Pseudocode đọc dữ liệu theo quyền
+### 28.2. Pseudocode for authorized reading
 
 ~~~python
 def read_stored_projection(actor, asset_ref, task_ref, fields, services):
@@ -1113,338 +1113,337 @@ def read_stored_projection(actor, asset_ref, task_ref, fields, services):
     return data
 ~~~
 
-Ứng dụng không nên dùng một hàm **readFullProfile()** cho mọi màn hình chỉ vì dữ liệu đã được lưu hợp lệ. **Quyền lưu và quyền đọc/chia sẻ là những action độc lập**.
+Applications should not expose one **readFullProfile()** for every screen simply because data was stored validly. **Storing rights and reading/sharing rights are independent actions.**
 
-## 29. Threat model: các lỗi phổ biến của Store data
+## 29. Threat model: common Store data failures
 
-| Nguy cơ | Kịch bản | Kiểm soát |
+| Risk | Scenario | Control |
 | --- | --- | --- |
-| **Overcollection** | Service nhận full CustomerEntity dù chỉ cần status | Field/purpose allowlist |
-| **Shadow storage** | Developer dump production về laptop | Inventory, synthetic tests, endpoint controls |
-| **Mixed tenancy** | Cache/index trả row tenant khác | Tenant scoping, RLS/PEP và negative tests |
-| **Excessive grants** | BI principal decrypt mọi restricted documents | Key domain, workload isolation, IAM reviews |
-| **Unencrypted copy** | Primary DB encrypted nhưng CSV export plaintext | Copy/flow coverage và secure export |
-| **Log leakage** | Debug lưu toàn request, token và file | Source-side log minimization |
-| **Incorrect retention** | Cùng TTL cho mọi nhãn và record class | Purpose/anchor-based rules |
-| **Soft-delete illusion** | deleted_at set nhưng API/export vẫn đọc | State enforcement, physical disposition plan |
-| **Restore resurrection** | Snapshot cũ hồi sinh record đã xóa | Deletion ledger & current policy reconciliation |
-| **Unknown copy** | OCR/vector/index không có owner | Lineage registration, discovery |
-| **Stale data** | Search index giữ địa chỉ cũ | Versioned correction propagation |
-| **Dangling references** | Xóa object nhưng row/meta vẫn chỉ vào bản cũ | Referential cleanup và audit |
-| **Crypto-shred error** | DEK chung bị hủy khi còn record hợp lệ | Key dependencies, scope & hold review |
-| **Wrong region** | DR replica ở nơi chưa được duyệt | Placement policy và discovery |
-| **Unauthorized repurposing** | Customer contacts dùng cho training chưa được duyệt | Purpose review, separate derived data controls |
-| **SaaS secondary storage** | AI provider giữ prompt/response khác dự định | Recipient contract/config/retention review |
-| **Backfill after delete** | ETL replay tái lưu PII | Deletion guards và idempotency |
-| **Retention scheduler outage** | Expired objects tích lũy không ai thấy | Monitoring, backlog và re-run |
-| **Audit becoming data lake** | Audit lưu raw before/after | Metadata-only evidence |
-| **Data corruption** | Update lost version hoặc source sai | Constraints, versioning, provenance |
-| **Backup not recoverable** | Key đã hủy hoặc restore identity không có quyền | DR drills và key lifecycle |
-| **Public object path** | File RESTRICTED có URL không kiểm soát | Object IAM, no-public defaults, proxy |
-| **Staging forever** | Quarantine không có TTL/owner | Session/cleanup policy |
-| **Unsanctioned analytics copy** | Warehouse lấy toàn bộ source hàng ngày | Approved dataset projections, lineage |
+| **Overcollection** | Service accepts full CustomerEntity when only status needed | Field/purpose allowlists |
+| **Shadow storage** | Developer dumps production onto laptop | Inventory, synthetic tests, endpoint controls |
+| **Mixed tenancy** | Cache/index returns another tenant's row | Tenant scoping, RLS/PEP, and negative tests |
+| **Excessive grants** | BI principal decrypts all restricted documents | Key domains, workload isolation, IAM reviews |
+| **Unencrypted copy** | Primary DB encrypted yet CSV exports plaintext | Copy/flow coverage and secure exports |
+| **Log leakage** | Debugging stores full requests, tokens, and files | Source-side log minimization |
+| **Incorrect retention** | Same TTL for all labels and record classes | Purpose/anchor-based rules |
+| **Soft-delete illusion** | deleted_at set yet API/export still reads | State enforcement, physical disposition plan |
+| **Restore resurrection** | Old snapshot revives deleted records | Deletion ledger & current policy reconciliation |
+| **Unknown copy** | OCR/vector/index lacks owner | Lineage registration, discovery |
+| **Stale data** | Search index retains outdated address | Versioned correction propagation |
+| **Dangling references** | Object deleted yet rows/meta point to old copy | Referential cleanup and audits |
+| **Crypto-shred error** | Shared DEK destroyed while valid records remain | Key dependencies, scope & hold reviews |
+| **Wrong region** | DR replica in unapproved location | Placement policies and discovery |
+| **Unauthorized repurposing** | Customer contacts used for unapproved training | Purpose review, separate derived data controls |
+| **SaaS secondary storage** | AI provider keeps prompts/responses unexpectedly | Recipient contract/config/retention reviews |
+| **Backfill after delete** | ETL replay re-persists PII | Deletion guards and idempotency |
+| **Retention scheduler outage** | Expired objects pile up unnoticed | Monitoring, backlog, and reruns |
+| **Audit becoming data lake** | Audits store raw before/after | Metadata-only evidence |
+| **Data corruption** | Updates lose versions or wrong source | Constraints, versioning, provenance |
+| **Backup not recoverable** | Key destroyed or restore identity lacks rights | DR drills and key lifecycle |
+| **Public object path** | RESTRICTED file gets uncontrolled URL | Object IAM, no-public defaults, proxy |
+| **Staging forever** | Quarantine lacks TTL/owner | Session/cleanup policies |
+| **Unsanctioned analytics copy** | Warehouse pulls entire source daily | Approved dataset projections, lineage |
 
-### 29.1. Rủi ro đáng ưu tiên
+### 29.1. Risks to prioritize
 
-Không dùng một checklist áp cùng severity cho mọi trường hợp. **Một raw RESTRICTED evidence bucket public**, một backup mất key khiến không thể khôi phục dữ liệu cần giữ hoặc một lỗi cross-tenant thường cần ưu tiên cao theo threat model; một field INTERNAL ít nhạy cảm có thể có kế hoạch cải thiện khác. Người chịu trách nhiệm quyết định risk acceptance theo policy và nghĩa vụ áp dụng.
+Do not apply uniform severity across a checklist. A **public raw RESTRICTED evidence bucket**, a backup missing its key rendering required data unrecoverable, or a cross-tenant flaw usually takes high priority per threat model; a low-sensitivity INTERNAL field may have a different remediation plan. Accountable owners decide risk acceptance per policy and applicable obligations.
 
-## 30. Bộ kiểm thử end-to-end cho lưu trữ tối thiểu và lifecycle
+## 30. End-to-end test suite for minimal storage and lifecycle
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| Field không có purpose | Gửi marketing_profile tới ShipmentService | DENY hoặc loại theo contract, không lưu raw |
-| Client giả tenant | Request lưu vào tenant khác | Trusted identity/relationship ngăn |
-| Client giả label PUBLIC | Nguồn có verified RESTRICTED | Dùng effective label và policy bảo vệ |
-| Label chưa xác minh | Asset unknown category | REVIEW/QUARANTINE, không lưu bình thường |
-| Missing retention policy | Record class mới | Không tự lưu vô hạn |
-| Record class sai schema | Nested secret ngoài allowlist | Validation ngăn persistence |
-| Raw PII trong log khi DENY | Request bị block trước DB | Negative scan không thấy raw body |
-| DB write được nhưng outbox fail | Transaction commit/rollback | Không mất consistency ngoài thiết kế |
-| Duplicate event | Consumer nhận cùng event hai lần | Idempotent, không tạo bản sao dư |
-| Tenant A đọc cache tenant B | Cache key collisions | DENY/isolation |
-| Redis snapshot giữ raw sau TTL | Persistent cache enabled | Lifecycle policy nhận diện bản copy |
-| Search index giữ old contact | Source correction | Update/purge theo version |
-| RAG chunk ngoài ACL | Agent truy xuất khác tenant | Filter trước model |
-| OCR chứa PII trong metadata | File gốc RESTRICTED | Derived label, access và retention đúng |
-| Object version cũ | Bucket vừa bật encryption | Kiểm tra actual versions, không auto PASS |
-| Signed URL hết hạn | Object vẫn còn | Cleanup policy đánh giá riêng |
-| Access grant wildcard | BI service decrypt evidence | Key/IAM review FAIL |
-| Key rotation | Object cũ còn old key | Dependency inventory thể hiện đúng |
-| Key destruction có hold | Retention chưa hết hoặc hold active | Chặn/REVIEW |
-| Retention anchor sai | Dùng created_at thay ticket closed | Policy test FAIL |
-| TTL job bị tắt | Expired records không xử lý | Backlog alert |
-| Soft delete nhưng GET trả row | deleted_at set | Query/PEP phải chặn |
-| Deletion event mất consumer | Search index chưa xóa | PENDING, retry/reconcile |
-| Rebuild index từ snapshot cũ | Source đã disposition | Deletion ledger ngăn hồi sinh |
-| Backup restore trước erasure | Snapshot chứa deleted record | Apply current state trước serve |
-| Backup mất KEK | Restore drill | Fail và incident/change required |
-| Finance export sai purpose | Role có DB SELECT | Application policy từ chối |
-| Test staging dùng production dump | Copy chưa được duyệt | BLOCK, synthetic default |
-| AI prompt lưu raw profile | Provider/prompt observability | DLP/purpose/retention test FAIL |
-| Legal hold ngoài scope | Hold một file nhưng giữ cả tenant | Scope review FAIL |
-| Unknown location | SaaS replica không có evidence | UNKNOWN/REVIEW, không khẳng định compliant |
-| Data subject correction | Contact thay trong source | Downstream propagation/reconciliation |
-| Delete proof giả | Worker report success nhưng copy vẫn truy cập | Không DISPOSED_VERIFIED |
-| Encryption succeeds but wrong tenant key | Wrapped DEK context mismatch | Fail-safe, không trả plaintext |
-| Scanner config inaccessible | Discovery permission denied | UNKNOWN, không coi không có resource |
+| Out-of-purpose field | Send marketing_profile to ShipmentService | DENY or drop per contract; no raw saved |
+| Client spoofs tenant | Request writes to another tenant | Blocked by trusted identity/relationship |
+| Client spoofs label PUBLIC | Source has verified RESTRICTED | Effective label and protection policy applied |
+| Unverified label | Asset has unknown category | REVIEW/QUARANTINE, not stored routinely |
+| Missing retention policy | New record class | Does not store indefinitely by default |
+| Record class violates schema | Nested secret outside allowlist | Validation blocks persistence |
+| Raw PII in logs on DENY | Request blocked before DB | Negative scan finds no raw body |
+| DB write succeeds but outbox fails | Transaction commit/rollback | Consistency maintained within design |
+| Duplicate event | Consumer receives same event twice | Idempotent, no redundant copies |
+| Tenant A reads tenant B cache | Cache key collision | DENY/isolation |
+| Redis snapshot retains raw past TTL | Persistent cache enabled | Lifecycle policy recognizes copy |
+| Search index holds old contact | Source correction | Update/purge by version |
+| RAG chunk outside ACL | Agent retrieves across tenants | Filtered before model |
+| OCR contains PII in metadata | Original file RESTRICTED | Derived label, access, and retention accurate |
+| Old object versions | Bucket just enabled encryption | Check actual versions, no auto-PASS |
+| Expired signed URL | Object still exists | Cleanup policy evaluated separately |
+| Wildcard access grant | BI service decrypts evidence | Key/IAM review FAIL |
+| Key rotation | Old object still on old key | Dependency inventory reflects accurately |
+| Key destruction under hold | Retention unexpired or hold active | Blocked/REVIEW |
+| Wrong retention anchor | Using created_at instead of ticket closed | Policy test FAIL |
+| TTL job disabled | Expired records unprocessed | Backlog alert |
+| Soft delete yet GET returns row | deleted_at set | Query/PEP must block |
+| Deletion event misses consumer | Search index undeleted | PENDING, retry/reconcile |
+| Rebuild index from old snapshot | Source already disposed | Deletion ledger prevents resurrection |
+| Backup restore before erasure | Snapshot contains deleted record | Apply current state before serving |
+| Backup missing KEK | Restore drill | Fails; incident/change required |
+| Finance exports wrong purpose | Role has DB SELECT | Application policy denies |
+| Test staging uses prod dump | Unapproved copy | BLOCK, synthetic default |
+| AI prompt saves raw profile | Provider/prompt observability | DLP/purpose/retention test FAIL |
+| Legal hold out of scope | Holding one file freezes entire tenant | Scope review FAIL |
+| Unknown location | SaaS replica lacks evidence | UNKNOWN/REVIEW, not claimed compliant |
+| Data subject correction | Contact changes in source | Downstream propagation/reconciliation |
+| Fake delete proof | Worker reports success yet copy readable | Not marked DISPOSED_VERIFIED |
+| Encryption succeeds with wrong tenant key | Wrapped DEK context mismatch | Fail-safe, no plaintext returned |
+| Scanner config inaccessible | Discovery permission denied | UNKNOWN, not treated as absent resources |
 
-### 30.1. Positive tests bảo đảm hoạt động hợp lệ
+### 30.1. Positive tests ensure valid operations work
 
-Hệ thống phải lưu và đọc được **bản ghi đúng mục đích, đúng trường, đúng tenant**, hỗ trợ cập nhật đồng thời hợp lệ, phục hồi bản còn phải giữ, bảo đảm outbox eventual delivery và xử lý hold hợp lệ. Không thiết kế một rule **DENY mọi thứ** để tạo ra kết quả kiểm thử bảo mật “đẹp” nhưng phá nghiệp vụ.
+Systems must store and read **records matching purpose, fields, and tenant**, support valid concurrent updates, recover data still required to be kept, ensure eventual outbox delivery, and handle valid holds. Never design a **DENY-everything** rule to make security tests look green while breaking business operations.
 
-### 30.2. Dùng synthetic fixtures
+### 30.2. Use synthetic fixtures
 
-Bài test nên dùng **hồ sơ tổng hợp và tài khoản giả không có giá trị thực**. Với integration tests có dữ liệu đặc biệt, cần scope/approval và cleanup riêng; không chép raw production data vào assertion logs, CI artifacts hoặc snapshot tests.
+Tests should use **synthetic records and unusable fake accounts**. Integration tests needing special data require separate scope/approval and cleanup; never copy raw production data into assertion logs, CI artifacts, or snapshot tests.
 
-## 31. Metrics: không đếm bytes nhiều là thành công
+## 31. Metrics: counting more bytes is not success
 
-| Chỉ số | Cách đo | Điểm cần thận trọng |
+| Metric | How to measure | Caution |
 | --- | --- | --- |
-| **Purpose coverage** | Assets có purpose được duyệt / assets cần | Purpose khai báo chưa chứng minh use đúng |
-| **Field minimization coverage** | Record classes có allowlist enforced / classes cần | UI hide không thay server projection |
-| **Verified classification coverage** | Assets/copies có label & category được xác minh | Unknown không được tự coi an toàn |
-| **Copy amplification** | Physical copies/derived stores trên mỗi logical asset class | Cần phân biệt bản hợp lệ và dư thừa |
-| **Sensitive bytes footprint** | Bytes raw thuộc nhãn/category cao theo scope | Không phải ít bytes luôn có rủi ro thấp |
-| **Storage encryption coverage** | Verified at-rest instances/versions trên scope | Encryption không thay authorization |
-| **Least-privilege conformance** | Grants/roles đã review đạt policy | Có grant hẹp vẫn có bug record authorization |
-| **Data location coverage** | Copies có nơi lưu/processor xác định | Shadow copies vẫn có thể chưa khám phá |
-| **Retention policy coverage** | Record classes có anchor/action/owner rõ | Chỉ có duration không đủ |
-| **Retention overdue backlog** | Assets đến hạn chưa disposition, phân theo age/risk | Hold hợp lệ phải báo riêng |
-| **Deletion verification** | Assets có downstream verified / assets yêu cầu | Không lấy event sent làm verified |
-| **Derived data orphan rate** | Caches/indexes/exports không có source lineage | Discovery có thể bỏ sót |
-| **Restore correctness** | DR drills phục hồi đúng key, label, ACL, deletion | Backup pass không nghĩa permission pass |
-| **Key version backlog** | Copies còn phụ thuộc old key ngoài plan | Không hủy key gây mất dữ liệu |
-| **Stale correction rate** | Copies chưa nhận version sửa sau deadline | Eventual consistency phải có SLO |
-| **Access anomaly** | Read/export trái scope hoặc bất thường được phát hiện | Không tự xem mọi spike là tấn công |
-| **Incident evidence privacy** | Logs/audit không raw PII theo policy | Chưa detect không chứng minh sạch |
-| **Authorized task completion** | Quy trình đúng hoàn thành với latency/availability phù hợp | Zero data stored có thể làm mất dịch vụ |
+| **Purpose coverage** | Assets with approved purpose / required assets | Declared purpose does not prove proper use |
+| **Field minimization coverage** | Record classes with enforced allowlists / required classes | UI hiding does not replace server projection |
+| **Verified classification coverage** | Assets/copies with verified labels & categories | Unknown must not auto-count as safe |
+| **Copy amplification** | Physical copies/derived stores per logical asset class | Distinguish valid copies from surplus |
+| **Sensitive bytes footprint** | Raw bytes in high labels/categories per scope | Fewer bytes is not always low risk |
+| **Storage encryption coverage** | Verified at-rest instances/versions in scope | Encryption does not replace authorization |
+| **Least-privilege conformance** | Reviewed grants/roles passing policy | Narrow grants can still have record auth bugs |
+| **Data location coverage** | Copies with defined storage/processors | Shadow copies may remain undiscovered |
+| **Retention policy coverage** | Record classes with clear anchor/action/owner | Duration alone is insufficient |
+| **Retention overdue backlog** | Assets past due un-disposed, by age/risk | Valid holds must be reported separately |
+| **Deletion verification** | Assets with downstream verified / requested assets | Do not treat sent events as verified |
+| **Derived data orphan rate** | Caches/indexes/exports lacking source lineage | Discovery may miss some |
+| **Restore correctness** | DR drills restoring right keys, labels, ACLs, deletions | Backup pass does not mean permission pass |
+| **Key version backlog** | Copies still relying on old keys off-plan | Do not destroy keys causing data loss |
+| **Stale correction rate** | Copies missing corrected version past deadline | Eventual consistency needs SLOs |
+| **Access anomalies** | Out-of-scope or abnormal reads/exports detected | Do not treat every spike as an attack |
+| **Incident evidence privacy** | Logs/audits free of raw PII per policy | Undetected does not prove clean |
+| **Authorized task completion** | Valid flows finishing within latency/availability targets | Zero stored data can break service |
 
-### 31.1. Ví dụ copy amplification
+### 31.1. Copy amplification example
 
-Một logical shipment có **1 primary row, 1 read replica, 1 cache entry, 1 search document, 1 event retention copy, 1 backup**. Đó là **6 hiện diện vật lý theo cách đếm minh họa**, chưa tính ảnh, export hay logs. Không có nghĩa phải xóa tất cả replica/backup, nhưng mỗi copy phải có **lý do, owner, access, retention/deletion và evidence**.
+One logical shipment has **1 primary row, 1 read replica, 1 cache entry, 1 search document, 1 event retention copy, 1 backup**. That is **6 physical presences by an illustrative count**, excluding images, exports, or logs. This does not mean deleting all replicas/backups, yet each copy must have **justification, owner, access, retention/deletion, and evidence**.
 
-### 31.2. Ví dụ retention backlog
+### 31.2. Retention backlog example
 
-Nếu có 1.000 assets đã tới mốc disposition; 800 DISPOSED_VERIFIED, 100 có hold hợp lệ, 70 đang chờ downstream và 30 chưa được xử lý, không nên báo “90% đã xóa” bằng cách cộng hold như đã disposition. Cần báo rõ **800 verified, 100 scoped hold, 70 pending, 30 overdue**; severity và tuổi backlog có thể quan trọng hơn tỷ lệ tổng.
+Suppose 1,000 assets reached disposition: 800 DISPOSED_VERIFIED, 100 under valid holds, 70 awaiting downstream, and 30 unprocessed. Do not report "90% deleted" by counting holds as disposed. Report clearly: **800 verified, 100 scoped holds, 70 pending, 30 overdue**; backlog severity and age can matter more than aggregate percentages.
 
-### 31.3. Báo metric cùng phạm vi và thời điểm
+### 31.3. Report metrics alongside scope and time
 
-Một dashboard “100% encrypted” chỉ có nghĩa nếu scope bao phủ **actual objects/versions, databases/replicas, backups, caches, index, logs và partner copies theo khả năng quan sát**, có evidence còn hiệu lực. Đừng mở rộng claim sang hệ thống chưa kiểm kê.
+A dashboard claiming "100% encrypted" is meaningful only if scope covers **actual objects/versions, databases/replicas, backups, caches, indexes, logs, and partner copies within observability**, backed by current evidence. Never stretch claims to uninventoried systems.
 
-## 32. Governance, change management và ownership
+## 32. Governance, change management, and ownership
 
-| Vai trò | Nhiệm vụ |
+| Role | Responsibility |
 | --- | --- |
-| **Business/Product owner** | Xác định mục đích thực, giá trị/necessity của field |
-| **Data owner** | Quyết định loại dữ liệu, người nhận, quyền lưu/chia sẻ |
+| **Business/Product owner** | Defines real business purpose, field value/necessity |
+| **Data owner** | Decides data classes, recipients, storage/sharing rights |
 | **Data steward** | Inventory, quality, provenance, lineage, classification |
-| **Privacy/Legal/Records** | Retention/hold/erasure obligations và quyền của chủ thể |
-| **Security architect** | Threat model, labels, storage/key/access policy |
-| **IAM/KMS owner** | Workload grants, key domain, rotation/recovery |
-| **Application team** | Data contracts, authorization và field projection |
+| **Privacy/Legal/Records** | Retention/hold/erasure obligations and subject rights |
+| **Security architect** | Threat models, labels, storage/key/access policies |
+| **IAM/KMS owner** | Workload grants, key domains, rotation/recovery |
+| **Application team** | Data contracts, authorization, and field projections |
 | **DBA/Storage team** | Physical storage, indexing, backups, encryption |
 | **Data engineering/BI** | Data lake/warehouse, approved datasets, exports |
-| **AI/RAG team** | Chunk/index/prompt/memory và derived copies |
-| **SRE/DR** | Restore, availability, monitoring, retention jobs |
-| **Partner/Processor owner** | Contract, location, recipient scope, deletion |
-| **Incident response** | Preservation, investigation và evidence handling |
-| **Control assessor/auditor** | Kiểm chứng scope, evidence, deviations và remediation |
+| **AI/RAG team** | Chunks/indexes/prompts/memory and derived copies |
+| **SRE/DR** | Restores, availability, monitoring, retention jobs |
+| **Partner/Processor owner** | Contracts, locations, recipient scopes, deletion |
+| **Incident response** | Preservation, investigation, and evidence handling |
+| **Control assessor/auditor** | Verifies scope, evidence, deviations, and remediation |
 
 ### 32.1. Review triggers
 
-Rà soát lại policy khi **thêm field, data category, storage tier, cache/index, CDC consumer, event topic, vendor, AI provider, vùng/region, key domain, retention rule, legal hold, backup architecture hoặc deletion workflow**. Cần kiểm cả schema/data contract và actual runtime configuration.
+Re-evaluate policies when **adding fields, data categories, storage tiers, caches/indexes, CDC consumers, event topics, vendors, AI providers, regions, key domains, retention rules, legal holds, backup architectures, or deletion workflows**. Inspect both schema/data contracts and actual runtime configuration.
 
-### 32.2. Exceptions có thời hạn
+### 32.2. Time-bounded exceptions
 
-Một hệ thống legacy có thể không hỗ trợ xóa per record trong snapshot hoặc đang cần migration. Exception phải có **asset scope, reason, severity, approver, owner, compensating controls, expiry/review date và kế hoạch khắc phục**. Nó không biến dữ liệu đang lưu sai thành compliant, và không cho phép tự bỏ nghĩa vụ bắt buộc.
+A legacy system may lack per-record deletion in snapshots or await migration. Exceptions need approved **asset scope, reason, severity, approver, owner, compensating controls, expiry/review date, and remediation plan**. They do not turn mis-stored data into compliant data, nor allow waiving mandatory obligations.
 
-### 32.3. Trạng thái policy và trạng thái rollout khác nhau
+### 32.3. Policy state differs from rollout state
 
-Phân biệt **POLICY_APPROVED**, **SCHEMA_DEPLOYED**, **STORAGE_CONTROLS_APPLIED**, **DATA_MIGRATED**, **COPY_RECONCILED** và **LIFECYCLE_VERIFIED**. Không dùng một cờ storePolicyEnabled=true để tuyên bố mọi dữ liệu hiện tại và lịch sử đã được xử lý đúng.
+Distinguish **POLICY_APPROVED**, **SCHEMA_DEPLOYED**, **STORAGE_CONTROLS_APPLIED**, **DATA_MIGRATED**, **COPY_RECONCILED**, and **LIFECYCLE_VERIFIED**. Do not flip one storePolicyEnabled=true flag to claim all current and historical data is properly handled.
 
-## 33. Case study: lưu toàn bộ hồ sơ khách ở mọi service
+## 33. Case study: storing the full customer profile in every service
 
-**Bối cảnh:** một nền tảng thương mại điện tử có CustomerService, ShipmentService, Support, Billing, Fraud, Analytics, Search/RAG, broker, object storage, APM và backups. Đội phát triển tạo CustomerDTO gồm tên, email, số điện thoại, địa chỉ, ảnh giấy tờ, lịch sử giao dịch và trạng thái xác minh rồi **lưu hoặc publish nguyên DTO** vào hầu hết service vì tiện dùng lại.
+**Context:** an e-commerce platform has CustomerService, ShipmentService, Support, Billing, Fraud, Analytics, Search/RAG, broker, object storage, APM, and backups. Developers created a CustomerDTO containing name, email, phone number, address, ID photo, transaction history, and verification status, and **stored or published the entire DTO** into nearly every service for reuse convenience.
 
-Tất cả primary databases đều bật TDE. Tuy nhiên:
-- **ShipmentService** lưu raw contact sau khi giao hàng hoàn tất dù chỉ cần status.
-- **Analytics** copy toàn bộ CustomerDTO vào warehouse, dùng chung với dataset test.
-- **Support** có OCR/text search của ảnh giấy tờ không cùng quyền với source.
-- **Broker/DLQ** giữ full payload trong retry và error streams.
-- **APM** ghi request/response body của endpoint xử lý profile.
-- **Cache** dùng key không gắn tenant và đôi khi trả nhầm record.
-- **Export CSV** gửi vendor chứa nhiều trường hơn hợp đồng.
-- **Backup** có key versions cũ, chưa chạy restore drill.
-- **Deletion API** chỉ soft-delete CustomerService; index và AI summary vẫn tìm được khách.
-- **Staging** dùng production dump, chưa rõ owner hoặc ngày xóa.
+All primary databases have TDE enabled. Yet:
+- **ShipmentService** keeps raw contacts after delivery completes even when only status is needed.
+- **Analytics** copies full CustomerDTO into the warehouse, shared with test datasets.
+- **Support** has OCR/text search of ID photos lacking equivalent source permissions.
+- **Broker/DLQ** retains full payloads in retry and error streams.
+- **APM** logs request/response bodies of profile-handling endpoints.
+- **Cache** uses untenant-scoped keys and occasionally returns wrong records.
+- **Export CSVs** sent to vendors contain more fields than contracted.
+- **Backups** retain old key versions, never tested with restore drills.
+- **Deletion API** only soft-deletes in CustomerService; indexes and AI summaries still retrieve the customer.
+- **Staging** uses production dumps without clear owners or deletion dates.
 
-### 33.1. Bảng chẩn đoán
+### 33.1. Diagnostic table
 
-| Nhóm | Sai lệch từ Store data | Giải pháp |
+| Group | Deviation from Store data | Solution |
 | --- | --- | --- |
-| Data contract | Full CustomerDTO tái sử dụng mọi purpose | DTO/projection chuyên biệt; field allowlists |
-| Shipment | Contact không còn cần sau giao | Reference/limited retention, dispose khi trigger |
-| Analytics | PII raw ngoài mục đích | Dataset tổng hợp, aggregation thresholds, source-side minimization |
-| Support OCR | Derived copy có ACL/key yếu hơn | Classified derivative, case-scoped access |
-| Broker/DLQ | Message payload quá rộng | Minimal event refs, topic/consumer controls, bounded DLQ |
-| Logs/APM | Raw payload được lưu tự động | Metadata-only allowlist, scrub và xử lý tồn lưu |
-| Cache | Cross-tenant data leak | Tenant/subject scope, TTL, no shared raw cache |
-| Partner export | Oversharing và bản sao ngoài công ty | Contract-scoped export, recipient/retention |
-| Backup/DR | Không biết key/restore semantics | Key dependency inventory và restore drill |
-| Soft-delete | Không có downstream deletion | Ledger, idempotent purge và reconciliation |
-| Test/staging | Shadow raw production copy | Synthetic fixtures, exception control |
-| Encryption | TDE bị coi là đủ bảo vệ | Record authz, field restrictions, key grant review |
+| Data contracts | Full CustomerDTO reused for all purposes | Specialized DTOs/projections; field allowlists |
+| Shipment | Contact no longer needed post-delivery | References/limited retention, dispose on trigger |
+| Analytics | Raw PII outside purpose | Aggregated datasets, aggregation thresholds, source minimization |
+| Support OCR | Derived copies have weaker ACLs/keys | Classified derivatives, case-scoped access |
+| Broker/DLQ | Overbroad message payloads | Minimal event refs, topic/consumer controls, bounded DLQ |
+| Logs/APM | Raw payloads captured automatically | Metadata-only allowlists, scrub and handle residuals |
+| Cache | Cross-tenant data leak | Tenant/subject scoping, TTL, no shared raw caches |
+| Partner exports | Oversharing and external copies | Contract-scoped exports, recipient/retention tracking |
+| Backup/DR | Unknown key/restore semantics | Key dependency inventory and restore drills |
+| Soft-delete | No downstream deletion | Ledgers, idempotent purges, and reconciliation |
+| Test/staging | Shadow raw production copies | Synthetic fixtures, exception controls |
+| Encryption | TDE treated as sufficient protection | Record authz, field restrictions, key grant reviews |
 
-### 33.2. Thiết kế lại theo từng bước
+### 33.2. Step-by-step redesign
 
-1. **Phân nhóm asset:** Customer profile, delivery contact, evidence document, billing evidence, business status, derived analytics.
-2. **Xác định owner, purpose và record classes** cho từng nhóm; ghi retention rule/anchor.
-3. **Lập field-purpose matrix**; loại fields không cần khỏi các service.
-4. **Chọn storage domain** theo nhu cầu consistency, access và risk; tách evidence/secret khỏi pipeline thông thường.
-5. **Sửa API/event contracts** để truyền reference/status thay full entity.
-6. **Áp classification-aware authorization** theo user/tenant/record/task, không chỉ DB role.
-7. **Đối chiếu key/IAM** cho database, object, warehouse, index và backups.
-8. **Dọn raw logs**, dùng reason codes và synthetic test.
-9. **Đăng ký derived copies** của OCR, preview, vector, cache, export và provider.
-10. **Xây retention scheduler và deletion ledger**, thử purge index/cache và xử lý partner.
-11. **Định nghĩa backup/restore policy**, không phá key cũ trước khi xác minh dependency.
-12. **Migrates/corrects** dữ liệu cũ bằng kế hoạch có version, idempotency và verification.
-13. **Đo KPI**, báo UNKNOWN/exceptions và critical gaps, không đơn giản tính tổng GB.
-14. **Triển khai theo mức rủi ro**, bảo đảm công việc hợp lệ không bị hỏng.
+1. **Group assets:** Customer profiles, delivery contacts, evidence documents, billing evidence, business statuses, derived analytics.
+2. **Define owners, purposes, and record classes** per group; record retention rules/anchors.
+3. **Build field-purpose matrix**; strip unneeded fields from services.
+4. **Select storage domains** by consistency, access, and risk needs; separate evidence/secrets from routine pipelines.
+5. **Fix API/event contracts** to pass references/statuses instead of full entities.
+6. **Enforce classification-aware authorization** by user/tenant/record/task, not just DB roles.
+7. **Reconcile keys/IAM** across databases, objects, warehouses, indexes, and backups.
+8. **Clean up raw logs**, using reason codes and synthetic tests.
+9. **Register derived copies** across OCR, previews, vectors, caches, exports, and providers.
+10. **Build retention schedulers and deletion ledgers**, test purging indexes/caches, and manage partners.
+11. **Define backup/restore policies**, never destroying old keys prior to dependency checks.
+12. **Migrate/correct** legacy data with versioned, idempotent, verified plans.
+13. **Measure KPIs**, reporting UNKNOWNs/exceptions and critical gaps rather than simple GB totals.
+14. **Roll out by risk tier**, ensuring valid operations stay intact.
 
-### 33.3. Một phương án hợp lý không phải không lưu gì
+### 33.3. A sound solution does not mean storing nothing
 
-ShipmentService vẫn cần giữ **shipment_ref, status, event_time và một số dữ liệu giao nhận trong thời kỳ thực hiện**. Billing vẫn cần record phục vụ đối soát hợp lệ; backup vẫn cần phục hồi. Mục tiêu là **đủ và đúng**, không cực đoan xóa mọi dữ liệu trước khi có thể hoàn thành nhiệm vụ.
+ShipmentService still needs **shipment_ref, status, event_time, and certain delivery details during fulfillment**. Billing still needs records for valid reconciliation; backups still need recoverability. The goal is **sufficient and accurate**, not recklessly deleting everything before tasks complete.
 
-### 33.4. Điều báo cáo được phép kết luận
+### 33.4. What reports may conclude
 
-Có thể khẳng định “đã giảm số field được lưu tại ShipmentService, xử lý bản sao log và index trong scope đã xác minh; những bản backup/partner còn theo lịch hoặc đang chờ xác nhận”. Không khẳng định “đã xóa tất cả dữ liệu khách” nếu còn bản hợp lệ, ngoại lệ hoặc nơi chưa kiểm chứng.
+You may assert "reduced stored fields in ShipmentService, addressed log and index copies within verified scope; backup/partner copies remain on schedule or awaiting confirmation." Never assert "deleted all customer data" if valid copies, exceptions, or unverified locations remain.
 
-## 34. Bài tập thực hành có đáp án định hướng
+## 34. Practice exercise with guided answers
 
-### 34.1. Đề bài
+### 34.1. Problem statement
 
-Một doanh nghiệp có các tài sản:
-- **A:** hồ sơ liên hệ khách, CONFIDENTIAL/personal_contact.
-- **B:** ảnh giấy tờ để xác minh khiếu nại, RESTRICTED/identity_document.
-- **C:** trạng thái giao hàng, INTERNAL/CONFIDENTIAL theo nội dung thực.
-- **D:** log ứng dụng chứa request body có PII.
-- **E:** bản tổng hợp doanh thu theo nhóm nhỏ, cần đánh giá khả năng tái nhận dạng.
-- **F:** một token truy cập dịch vụ, RESTRICTED/authentication_secret.
+An enterprise holds these assets:
+- **A:** customer contact profiles, CONFIDENTIAL/personal_contact.
+- **B:** ID photos for dispute verification, RESTRICTED/identity_document.
+- **C:** delivery statuses, INTERNAL/CONFIDENTIAL per actual content.
+- **D:** application logs containing request bodies with PII.
+- **E:** small-group revenue aggregates needing re-identification evaluation.
+- **F:** a service access token, RESTRICTED/authentication_secret.
 
-Kiến trúc hiện có PostgreSQL cho source, Redis cache, object storage, Kafka topic + DLQ, data warehouse, vector index cho Support AI, nightly backups và staging dùng bản copy production. Không có data catalog thống nhất. Một API chỉ cập nhật deleted_at, nhưng AI index vẫn trả nội dung hồ sơ đã “xóa”; team DR định hủy key cũ vì đã rotate.
+Current architecture has PostgreSQL as source, Redis cache, object storage, Kafka topics + DLQ, data warehouse, vector index for Support AI, nightly backups, and staging using production copies. No unified data catalog exists. One API only updates deleted_at, yet the AI index still returns "deleted" records; the DR team plans to destroy old keys because keys were rotated.
 
-**Yêu cầu:**
-1. Viết **field-purpose-necessity matrix** cho A–F, chỉ ra field nào không nên lưu.
-2. Chọn storage/domain phù hợp, tenant boundaries và key management cho từng record class.
-3. Vẽ data map từ primary đến cache, index, broker, warehouse, backup, provider.
-4. Thiết kế metadata **owner, label/category, purpose, retention trigger, lineage**.
-5. Phân biệt **MUST_STORE, MAY_STORE, PROCESS_EPHEMERALLY, DO_NOT_STORE**.
-6. Nêu vì sao **TDE không giải quyết API authorization** hoặc log chứa raw PII.
-7. Mô tả một **idempotent deletion workflow** tới search/vector/cache với bằng chứng.
-8. Thiết kế chính sách xử lý record có **legal hold** và bản không thuộc hold.
-9. Giải thích vì sao **key rotation không đủ để hủy key cũ an toàn**.
-10. Viết tối thiểu 15 negative tests về tenant, label, retention, restores, logs và index.
-11. Đặt metrics cho **copy amplification, retention backlog, deletion verification, restore correctness**.
-12. Lên kế hoạch chuyển staging sang **synthetic fixtures** và xử lý production dump cũ.
+**Requirements:**
+1. Write a **field-purpose-necessity matrix** for A–F, flagging fields not to store.
+2. Choose appropriate storage/domains, tenant boundaries, and key management per record class.
+3. Draw a data map from primary to caches, indexes, brokers, warehouses, backups, and providers.
+4. Design metadata for **owner, label/category, purpose, retention trigger, lineage**.
+5. Distinguish **MUST_STORE, MAY_STORE, PROCESS_EPHEMERALLY, DO_NOT_STORE**.
+6. Explain why **TDE does not solve API authorization** or logs containing raw PII.
+7. Describe an **idempotent deletion workflow** reaching search/vector/cache with evidence.
+8. Design policies for records under **legal hold** vs unheld records.
+9. Explain why **key rotation does not suffice to safely destroy old keys**.
+10. Write at least 15 negative tests covering tenants, labels, retention, restores, logs, and indexes.
+11. Set metrics for **copy amplification, retention backlog, deletion verification, restore correctness**.
+12. Plan transitioning staging to **synthetic fixtures** and handling legacy production dumps.
 
-### 34.2. Đáp án định hướng
+### 34.2. Guided answers
 
-**Câu 1–2:** Customer/Delivery contact lưu ở domain phù hợp mục đích, không copy vào mọi service; B dùng restricted evidence storage có file version/scan và rights; C chỉ cần status/event/version; D phải tránh raw body; E cần phân tích group-size/linkability và category thực trước quyết định; F đi secret manager, không trong log/event/DB thông thường.
+**Questions 1–2:** Store customer/delivery contacts in purpose-appropriate domains without copying across all services; B uses restricted evidence storage with file versions/scans and rights; C needs only status/events/versions; D must avoid raw bodies; E needs group-size/linkability and actual category analysis before deciding; F belongs in a secret manager, never routine logs/events/DBs.
 
-**Câu 3–4:** Inventory không chỉ primary DB mà gồm Kafka/DLQ, Redis snapshot, OCR, vector chunks, BI export, backup, provider. Metadata cần purpose, label version, owner, record class, retention anchor và data lineage. Trạng thái UNKNOWN phải được review, không tự coi PUBLIC.
+**Questions 3–4:** Inventory spans beyond the primary DB to Kafka/DLQ, Redis snapshots, OCR, vector chunks, BI exports, backups, and providers. Metadata requires purpose, label version, owner, record class, retention anchor, and data lineage. UNKNOWN state must be reviewed, never defaulted to PUBLIC.
 
-**Câu 5–6:** Lưu khi cần nghiệp vụ hoặc nghĩa vụ, xử lý tạm nếu chỉ cần kết quả, từ chối lưu dữ liệu thừa. TDE bảo vệ byte trên media trong điều kiện nhất định, không ngăn API GET sai tenant hoặc PII trong APM.
+**Questions 5–6:** Store when needed for business or obligations, process ephemerally if only outcomes are needed, reject storing surplus data. TDE protects bytes on media under specific conditions, failing to prevent cross-tenant API GETs or PII in APM.
 
-**Câu 7–8:** Deletion trigger → kiểm hold → block new use → source disposition → minimal event → cache/index/vector/recipient purge → backup safeguards → reconcile và evidence. Hold chỉ áp **scope có thẩm quyền**, không giữ toàn bộ dataset khi không cần.
+**Questions 7–8:** Deletion trigger → check holds → block new use → source disposition → minimal event → cache/index/vector/recipient purges → backup safeguards → reconciliation and evidence. Holds apply strictly to **authorized scope**, never freezing whole datasets unnecessarily.
 
-**Câu 9:** Key version cũ có thể còn cần cho backup ciphertext; trước destroy phải đánh giá version dependencies, restore drills và hold. Crypto-erasure không xóa bản plaintext đã phát cho recipient.
+**Question 9:** Old key versions may still be needed for backup ciphertexts; before destruction, evaluate version dependencies, restore drills, and holds. Crypto-erasure does not delete plaintext already delivered to recipients.
 
-**Câu 10:** Test spoofed label/tenant, raw nested JSON, DB encryption vs export, stale cache, index leak sau delete, Kafka replay hồi sinh, log body, KMS shared decrypt, restore ACL cũ, wrong retention anchor, hold bypass, orphan copies, scanner UNKNOWN, key destroy trước migration, staging production dump, stale correction và vendor acknowledgment.
+**Question 10:** Test spoofed labels/tenants, raw nested JSON, DB encryption vs exports, stale caches, post-delete index leaks, Kafka replay resurrection, logged bodies, shared KMS decrypt, restoring old ACLs, wrong retention anchors, hold bypasses, orphan copies, scanner UNKNOWNs, premature key destruction before migration, production dumps in staging, stale corrections, and vendor acknowledgments.
 
-**Câu 11–12:** KPI phải dùng mẫu số/scope/time rõ ràng, nêu UNKNOWN, exceptions và risk severity. Ưu tiên synthetic tests; các bản production dump có owner, containment, expiry/disposal và bằng chứng trong phạm vi chính sách.
+**Questions 11–12:** KPIs need explicit denominators/scopes/timeframes, surfacing UNKNOWNs, exceptions, and risk severity. Prioritize synthetic tests; legacy production dumps need owners, containment, expiry/disposal, and policy-scoped evidence.
 
-## 35. Các hiểu lầm thường gặp khi Store data
+## 35. Common misconceptions in Store data
 
-| Hiểu lầm | Vì sao không đúng | Cách tiếp cận phù hợp |
+| Misconception | Why incorrect | Proper approach |
 | --- | --- | --- |
-| “Có chỗ lưu rẻ thì cứ giữ toàn bộ.” | Tăng bản sao/rủi ro/retention | Purpose và field necessity |
-| “Mọi service nên có full CustomerEntity.” | Data contract vượt nhu cầu | Purpose-specific DTO/reference |
-| “Đã mã hóa thì lưu mãi được.” | Retention độc lập encryption | Record class/anchor/hold/disposition |
-| “Nhãn RESTRICTED nghĩa giữ lâu hơn.” | Nhãn nói về bảo vệ, không thời hạn | Retention policy riêng |
-| “Database primary là tất cả dữ liệu.” | Có log, cache, index, export, backup | Physical copy graph/lineage |
-| “Cache tạm không tính là storage.” | Có TTL, snapshot, plaintext copy | Inventory và lifecycle |
-| “Vector không đọc được nên vô danh.” | Embedding/metadata có thể liên kết | Classification và ACL |
-| “Soft delete nghĩa không còn dữ liệu.” | Row và bản sao vẫn tồn tại | Access block + disposition |
-| “DELETE đã chạy là xóa mọi nơi.” | Async consumers, backups, recipients còn | Reconciliation/evidence |
-| “TTL link nghĩa object đã xóa.” | URL expiry khác object lifecycle | Storage deletion policy |
-| “TDE bảo vệ khỏi mọi API leak.” | Authorized app có thể trả raw | Record/field authorization |
-| “KMS grant thay user entitlement.” | KMS không hiểu task/tenant record | Backend PEP |
-| “Key đã rotate nên có thể hủy old key.” | Snapshot/object cũ có thể cần | Key dependency và restore drill |
-| “Backup encrypted luôn restore được.” | Key/role/version và integrity có thể lỗi | Authorized DR test |
-| “Immutable audit được ghi full payload vô hạn.” | Overcollection và rights conflict | Minimal evidence, scoped snapshots |
-| “Một legal hold giữ được mọi thứ mãi mãi.” | Hold có scope/time/authority | Scoped preservation và review |
-| “Dữ liệu test không cần policy.” | Production dump dễ tạo leak | Synthetic default, approved exception |
-| “Data catalog có nghĩa không có shadow data.” | Discovery có thể chưa đầy đủ | Runtime reconciliation |
-| “AI output tự có nhãn thấp hơn source.” | Có thể lặp PII/suy luận | Content-based derived classification |
-| “Hash email là anonymization.” | Có thể đoán và liên kết | Assess entropy/linkability |
-| “Event stream chỉ truyền, không lưu.” | Replay/DLQ/consumer có persistent copies | Minimal message + retention |
-| “Đổi label là xong bảo vệ.” | Key grants/cache/index vẫn cũ | Propagation và re-evaluation |
-| “Lưu càng ít byte càng bảo mật.” | Một byte secret lộ có thể nguy hiểm | Risk and purpose-aware metrics |
-| “Có policy YAML là đã enforce.” | Runtime config/old data vẫn khác | Tests, actual state, evidence |
+| "Storage is cheap so keep everything." | Increases copies/risk/retention | Purpose and field necessity |
+| "Every service should hold full CustomerEntity." | Data contract exceeds need | Purpose-specific DTOs/references |
+| "Encrypted means can store forever." | Retention is independent of encryption | Record class/anchor/hold/disposition |
+| "RESTRICTED label means keep longer." | Labels govern protection, not duration | Separate retention policies |
+| "Primary database is all the data." | Logs, caches, indexes, exports, backups exist | Physical copy graph/lineage |
+| "Temporary cache does not count as storage." | Has TTL, snapshots, plaintext copies | Inventory and lifecycle |
+| "Vectors are unreadable so anonymous." | Embeddings/metadata can link | Classification and ACLs |
+| "Soft delete means data is gone." | Rows and copies still persist | Access blocking + disposition |
+| "DELETE ran means deleted everywhere." | Async consumers, backups, recipients remain | Reconciliation/evidence |
+| "Link TTL means object deleted." | URL expiry differs from object lifecycle | Storage deletion policies |
+| "TDE prevents every API leak." | Authorized apps can return raw data | Record/field authorization |
+| "KMS grant replaces user entitlement." | KMS does not know task/tenant records | Backend PEP |
+| "Keys rotated so old keys can be destroyed." | Old snapshots/objects may depend on them | Key dependencies and restore drills |
+| "Encrypted backups always restore cleanly." | Keys/roles/versions and integrity can fail | Authorized DR tests |
+| "Immutable audits may record full payloads forever." | Overcollection and rights conflicts | Minimal evidence, scoped snapshots |
+| "A legal hold keeps everything forever." | Holds have scope/time/authority | Scoped preservation and reviews |
+| "Test data needs no policy." | Prod dumps easily cause leaks | Synthetic default, approved exceptions |
+| "Data catalog means no shadow data." | Discovery may be incomplete | Runtime reconciliation |
+| "AI outputs auto-get lower labels than source." | Can repeat PII/inferences | Content-based derived classification |
+| "Hashing email is anonymization." | Guessable and linkable | Assess entropy/linkability |
+| "Event streams only transit, never store." | Replays/DLQs/consumers hold persistent copies | Minimal messages + retention |
+| "Changing label finishes protection." | Key grants/caches/indexes remain stale | Propagation and re-evaluation |
+| "Fewer bytes stored always means safer." | One leaked secret byte can be critical | Risk- and purpose-aware metrics |
+| "Having YAML policy means enforced." | Runtime config/legacy data still differ | Tests, actual states, evidence |
 
-## 36. Checklist triển khai Store data
+## 36. Store data implementation checklist
 
-- [ ] Mỗi record class có **owner, steward, purpose và business necessity**.
-- [ ] Data inventory có **verified label/category**, tenant và safe asset reference.
-- [ ] Phân biệt **must store, conditional store, ephemeral process, do-not-store**.
-- [ ] Mỗi field có schema/validation, purpose và consumer scope rõ.
-- [ ] Không deserialize/serialize full entities khi API/event chỉ cần projection.
-- [ ] Không đưa raw identity document/payment secret vào service ngoài purpose.
-- [ ] Dùng references thay raw duplicates khi phù hợp, có đánh giá latency/availability.
-- [ ] Có data map từ source tới **replica/cache/index/queue/DLQ/AI/log/export/backup/partner**.
-- [ ] Chọn storage engine theo consistency/query và confidentiality/retention needs.
-- [ ] Storage IAM, DB roles, tenant/row/field authorization và key grants được test.
-- [ ] Dữ liệu UNKNOWN không tự nhập kho ít bảo vệ.
-- [ ] Mã hóa at-rest/transit theo policy, có bằng chứng actual resource/version.
-- [ ] KMS/DEK/KEK/key versions có owner, scope, rotation và recovery.
-- [ ] Không log plaintext DEK, credentials hoặc raw customer body.
-- [ ] Dữ liệu có integrity, provenance, source-of-truth và update/version semantics.
-- [ ] Có ứng dụng PEP kiểm subject/action/resource/purpose trước read/write/export.
-- [ ] Transactional writes/outbox không lưu payload thừa, có idempotency.
-- [ ] Object uploads vào staging hạn quyền; scan/release đúng object version.
-- [ ] Metadata filename/EXIF/PDF layers được xem là có thể nhạy cảm.
-- [ ] Cache có TTL, tenant-scoped keys, invalidation và snapshot handling.
-- [ ] Search/vector index có ACL, source lineage, deletion/correction propagation.
-- [ ] OCR/preview/thumbnail/AI summary có classification và retention riêng.
-- [ ] Logs/traces/APM dùng allowlist, có negative tests và retention riêng.
-- [ ] Dev/staging dùng synthetic fixtures; raw production copy có exception/cleanup nếu thật cần.
-- [ ] Warehouse/BI chỉ lưu dataset được duyệt với mục đích và quyền rõ.
-- [ ] Backups có RPO/RTO thích hợp, encryption, key dependency và restore drill.
-- [ ] Restore không tự phát lại dữ liệu đã xóa hoặc ACL/label cũ.
-- [ ] Retention rule gắn **record class, purpose, trigger/anchor, owner, action và version**.
-- [ ] Không suy thời hạn giữ chỉ từ PUBLIC/CONFIDENTIAL/RESTRICTED.
-- [ ] Legal hold có authority, asset/version/time scope, review và release workflow.
-- [ ] Delete workflow idempotent, có source/derived/copy/recipient reconciliation.
-- [ ] Phân biệt source deleted, downstream pending và verified disposition.
-- [ ] Có chống replay/backfill hồi sinh record đã xóa.
-- [ ] Crypto-erasure chỉ được xem xét khi key/ciphertext/plaintext dependencies đã xác minh.
-- [ ] Data residency/regions và processor/recipient được khai báo đúng actual copies.
-- [ ] Policy YAML có adapter/enforcement và runtime evidence, không chỉ tài liệu.
-- [ ] Test spoofed tenant/label, missing retention, overbroad field, wrong key/grant.
-- [ ] Test stale cache/index, wrong purpose, log PII, AI overreach và production dump.
-- [ ] Test key rotation, restore old backup, legal hold và expired retention.
-- [ ] Metrics đo minimization, copy amplification, backlog, correction và deletion verification.
-- [ ] UNKNOWN/exception được báo thật, không tính như đã hoàn thành.
-- [ ] Positive tests chứng minh tác vụ hợp lệ vẫn hoạt động và data restore được.
-- [ ] Change review kích hoạt khi thêm field, storage, provider, AI, backup hoặc retention rule.
-- [ ] Có owner và evidence cho toàn bộ vòng đời, kể cả bản sao bên nhận ngoài tổ chức.
+- [ ] Every record class has an **owner, steward, purpose, and business necessity**.
+- [ ] Data inventory includes **verified labels/categories**, tenants, and safe asset references.
+- [ ] Distinguishes **must store, conditional store, ephemeral process, do-not-store**.
+- [ ] Every field has clear schema/validation, purpose, and consumer scope.
+- [ ] Does not deserialize/serialize full entities when APIs/events only need projections.
+- [ ] Keeps raw identity documents/payment secrets out of out-of-purpose services.
+- [ ] Uses references over raw duplicates when appropriate, assessing latency/availability.
+- [ ] Maps data from source to **replicas/caches/indexes/queues/DLQs/AI/logs/exports/backups/partners**.
+- [ ] Chooses storage engines by consistency/query and confidentiality/retention needs.
+- [ ] Storage IAM, DB roles, tenant/row/field authorization, and key grants tested.
+- [ ] UNKNOWN data does not auto-enter lower-protection stores.
+- [ ] At-rest/in-transit encryption per policy, backed by actual resource/version evidence.
+- [ ] KMS/DEK/KEK/key versions have owners, scopes, rotation, and recovery.
+- [ ] Plaintext DEKs, credentials, or raw customer bodies never logged.
+- [ ] Data has integrity, provenance, source-of-truth, and update/version semantics.
+- [ ] Application PEPs verify subject/action/resource/purpose before read/write/export.
+- [ ] Transactional writes/outbox hold no surplus payloads and enforce idempotency.
+- [ ] Object uploads enter restricted staging; scan/release exact object versions.
+- [ ] Filenames/EXIF/PDF layers treated as potentially sensitive metadata.
+- [ ] Caches have TTL, tenant-scoped keys, invalidation, and snapshot handling.
+- [ ] Search/vector indexes have ACLs, source lineage, and deletion/correction propagation.
+- [ ] OCR/previews/thumbnails/AI summaries carry separate classification and retention.
+- [ ] Logs/traces/APM use allowlists, negative tests, and separate retention.
+- [ ] Dev/staging use synthetic fixtures; raw production copies require approved exceptions/cleanup.
+- [ ] Warehouses/BI store only approved datasets with explicit purposes and permissions.
+- [ ] Backups have appropriate RPO/RTO, encryption, key dependencies, and restore drills.
+- [ ] Restores do not auto-reintroduce deleted data or stale ACLs/labels.
+- [ ] Retention rules bind **record class, purpose, trigger/anchor, owner, action, and version**.
+- [ ] Retention periods are never inferred solely from PUBLIC/CONFIDENTIAL/RESTRICTED.
+- [ ] Legal holds have authority, asset/version/time scope, reviews, and release workflows.
+- [ ] Deletion workflows are idempotent with source/derived/copy/recipient reconciliation.
+- [ ] Distinguishes source deleted, downstream pending, and verified disposition.
+- [ ] Guards prevent replays/backfills from resurrecting deleted records.
+- [ ] Crypto-erasure considered only after verifying key/ciphertext/plaintext dependencies.
+- [ ] Data residency/regions and processors/recipients accurately declared for actual copies.
+- [ ] Policy YAML backed by adapters/enforcement and runtime evidence, not just docs.
+- [ ] Tests cover spoofed tenants/labels, missing retention, overbroad fields, wrong keys/grants.
+- [ ] Tests cover stale caches/indexes, wrong purposes, log PII, AI overreach, and prod dumps.
+- [ ] Tests cover key rotation, restoring old backups, legal holds, and expired retention.
+- [ ] Metrics measure minimization, copy amplification, backlogs, corrections, and deletion verification.
+- [ ] UNKNOWNs/exceptions reported honestly, never counted as completed.
+- [ ] Positive tests prove valid tasks still work and restorable data recovers.
+- [ ] Change reviews trigger when adding fields, storage, providers, AI, backups, or retention rules.
+- [ ] Owners and evidence exist for the full lifecycle, including external recipient copies.
 
-## 37. Tổng kết: Store đúng dữ liệu, đúng nơi, đúng thời hạn
+## 37. Summary: Store the right data, in the right place, for the right duration
 
-Trong data lifecycle, **Store data không chỉ là tạo trạng thái persisted**. Nó quyết định kiến trúc và trách nhiệm đối với dữ liệu trong nhiều năm hoặc nhiều lần sử dụng: chọn **tập trường cần thiết, storage boundary, tenant/record access, encryption/key custody, integrity, copy lineage, retention, hold và disposition**, với khả năng chứng minh rằng những gì lưu là cần thiết và những gì hết cần đã được xử lý đúng.
+In the data lifecycle, **Store data is not merely creating persisted state**. It shapes architecture and accountability across years or multiple uses: selecting **necessary field sets, storage boundaries, tenant/record access, encryption/key custody, integrity, copy lineage, retention, holds, and disposition**, with the ability to prove what is stored is necessary and what is no longer needed was properly handled.
 
-Một hệ thống tốt không cố giảm mọi bản sao về 0 nếu backup/replication thật sự cần cho sẵn sàng; nó **giữ có căn cứ, cho đúng chủ thể truy cập, bảo vệ từng bản và biết cách kết thúc vòng đời**. Đặc biệt với dữ liệu cá nhân/nhạy cảm, phải luôn hỏi: “**Nếu một record bị sửa, đổi nhãn, thu hồi quyền hoặc xóa, những bản nào khác phải được cập nhật và ta có bằng chứng nào?**”
+A sound system does not force all copies to zero if backups/replication are genuinely needed for availability; it **keeps them justified, restricts who accesses them, protects each copy, and knows how to end their lifecycle**. Especially for personal/sensitive data, always ask: "**If a record is corrected, relabeled, revoked, or deleted, which other copies must update and what evidence do we have?**"
 
-**Ghi nhớ:** **Chỉ lưu dữ liệu tối thiểu phục vụ mục đích đã được phép; không lấy mã hóa để biện minh cho lưu quá mức.** Hãy coi **database, object, cache, log, message, AI index, file export, staging, backup và bản đối tác** đều là những nơi lưu cần inventory, quyền, retention và deletion. Store data chỉ được quản trị đầy đủ khi **source, copies và key/restore dependencies** có thể được truy vết, kiểm chứng và xử lý theo chính sách trong suốt vòng đời.
-
+**Takeaway:** **Store only minimal data serving permitted purposes; never use encryption to justify over-storage.** Treat **databases, objects, caches, logs, messages, AI indexes, file exports, staging, backups, and partner copies** all as storage requiring inventory, permissions, retention, and deletion. Store data is fully governed only when **sources, copies, and key/restore dependencies** can be traced, verified, and processed per policy throughout the entire lifecycle.

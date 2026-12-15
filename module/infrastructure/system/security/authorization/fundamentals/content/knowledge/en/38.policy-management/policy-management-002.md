@@ -1,32 +1,32 @@
-# Policy repository: kho lưu trữ và quản lý chính sách phân quyền
+# Policy repository: storing and managing authorization policies
 
-Trong một hệ thống có RBAC, ABAC, quyền trên từng đối tượng và nhiều tenant, chính sách phân quyền không thể chỉ tồn tại dưới dạng một vài điều kiện `if (role === "admin")` nằm rải rác trong mã nguồn. Khi số lượng dịch vụ, vai trò và quy tắc tăng, nhóm vận hành phải biết **quy tắc nào đang có hiệu lực, ai thay đổi nó, thay đổi được phê duyệt ra sao và có thể khôi phục phiên bản an toàn nào nếu xảy ra sự cố**.
+In a system with RBAC, ABAC, per-object permissions, and multiple tenants, authorization policies cannot simply exist as a few `if (role === "admin")` conditions scattered throughout source code. As the number of services, roles, and rules grows, the operations team must know **which rules are currently in effect, who changed them, how the change was approved, and which safe version can be restored if an incident occurs**.
 
-**Policy repository** là thành phần quản lý nguồn chính sách, phiên bản, trạng thái phê duyệt và bản phát hành dùng để đánh giá quyền. Bài học thuộc chương **Policy management** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`: nắm nền tảng phân quyền theo **subject – action – resource – context**, phân biệt xác thực với quyết định cấp quyền, thực hành RBAC/ABAC, quyền cấp đối tượng và tenant, kiểm soát phía server, kiểm toán và kiểm thử lỗ hổng truy cập.
+A **policy repository** is the component that manages policy sources, versions, approval states, and releases used for permission evaluation. This lesson belongs to the **Policy management** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module: mastering **subject – action – resource – context** authorization fundamentals, distinguishing authentication from authorization decisions, practicing RBAC/ABAC, object-level and tenant-level permissions, server-side enforcement, auditing, and access vulnerability testing.
 
-Ví dụ xuyên suốt: tổ chức cung cấp ứng dụng quản lý tài liệu cho nhiều công ty. Tenant A cho phép nhân viên có vai trò `editor` chỉnh sửa tài liệu nội bộ; tenant B yêu cầu thêm điều kiện chủ sở hữu và tài liệu chưa bị khóa. Các quy tắc có thể cùng được lưu trong kho chính sách nhưng phải được phát hành, chọn và đánh giá **đúng phạm vi tenant**.
+Running example: an organization provides a document management application to multiple companies. Tenant A allows employees with the `editor` role to edit internal documents; tenant B additionally requires ownership and that the document is not locked. Rules can be stored together in the policy repository, yet must be released, selected, and evaluated within the **proper tenant scope**.
 
-## 1. Policy repository giải quyết vấn đề gì?
+## 1. What problems does a policy repository solve?
 
-Một repository chính sách tốt hỗ trợ những nhu cầu sau:
+A well-designed policy repository supports the following needs:
 
-- **Nguồn chính sách có kiểm soát:** lưu điều kiện cho phép/từ chối theo hành động, tài nguyên, tenant và ngữ cảnh; có thể giải thích nguồn gốc của một quyết định.
-- **Phiên bản hóa:** biết chính xác nội dung `revision 12` khác `revision 11` ở điểm nào, lưu được lịch sử và đối chiếu quyết định với phiên bản đã dùng.
-- **Quản lý vòng đời:** phân biệt bản nháp, bản được duyệt, bản phát hành và bản ngừng dùng; tránh sửa trực tiếp chính sách đang chạy.
-- **Phân tách môi trường và phạm vi:** chính sách được thử ở staging trước khi áp dụng production; một tenant không thể vô ý sử dụng chính sách của tenant khác.
-- **Kiểm thử, mô phỏng và rà soát:** nhận diện thay đổi khiến chủ thể bất ngờ được cấp thêm quyền hoặc bị từ chối.
-- **Khôi phục và kiểm toán:** quay về phiên bản đã biết an toàn khi cần, giữ dấu vết người phê duyệt, người phát hành và thời điểm đổi chính sách.
+- **Controlled policy source:** stores allow/deny conditions by action, resource, tenant, and context; makes it possible to explain the origin of a decision.
+- **Versioning:** knows the exact differences between `revision 12` and `revision 11`, preserves history, and correlates decisions with the version used.
+- **Lifecycle management:** distinguishes drafts, approved versions, released versions, and retired versions; avoids directly editing running policies.
+- **Environment and scope isolation:** policies are tested in staging before applying to production; one tenant cannot accidentally use another tenant's policies.
+- **Testing, simulation, and review:** identifies changes where a subject unexpectedly gains extra permissions or gets denied.
+- **Recovery and auditing:** rolls back to a known-safe version when needed, retaining traces of approvers, publishers, and timestamps of policy changes.
 
-Repository là một **nguồn dữ liệu quản trị**. Nó không tự động thay thế việc gọi kiểm quyền tại server. Nếu endpoint bỏ qua điểm thực thi chính sách thì kho chính sách có được quản lý tốt đến đâu cũng không ngăn truy cập trái phép.
+The repository is a **governance data store**. It does not automatically replace server-side authorization checks. If an endpoint bypasses its policy enforcement point, no matter how well the policy repository is managed, unauthorized access will not be prevented.
 
-## 2. Phân biệt repository, PDP, PEP và dữ liệu phân quyền
+## 2. Distinguishing the repository, PDP, PEP, and authorization data
 
 ```mermaid
 flowchart LR
     A[Policy author] --> B[Policy repository]
     R[Reviewer] --> B
     B -->|Approved immutable bundle| P[Policy distributor/cache]
-    P --> D[PDP: đánh giá chính sách]
+    P --> D[PDP: evaluate policy]
     C[API / Service PEP] -->|Subject + Action + Resource + Context| D
     D -->|Allow / Deny / Error| C
     C -->|Decision + revision| L[Audit]
@@ -34,44 +34,44 @@ flowchart LR
     U[Identity, membership, resource DB] --> C
 ```
 
-| Thành phần | Trách nhiệm | Không nên làm |
+| Component | Responsibility | Must not do |
 | --- | --- | --- |
-| **Policy repository** | Lưu nội dung, metadata, phiên bản, approval, lịch sử phát hành | Tự cho phép request chỉ vì có policy phù hợp |
-| **Policy decision point (PDP)** | Đánh giá chính sách áp dụng với `subject + action + resource + context` | Mặc định `allow` khi policy không đọc được |
-| **Policy enforcement point (PEP)** | Chặn/cho thực hiện thao tác tại API, service hoặc lớp truy cập dữ liệu | Tin quyết định từ frontend mà không kiểm tra lại |
-| **Identity / membership** | Cung cấp danh tính, trạng thái, role/grant hiện hành | Gộp role ở mọi tenant thành quyền toàn cục |
-| **Resource store** | Cung cấp tenant, owner, classification, trạng thái đối tượng | Trả dữ liệu ngoài tenant trước khi kiểm quyền |
-| **Audit** | Ghi quyết định và lịch sử thay đổi chính sách | Dùng message lỗi công khai thay cho dữ liệu điều tra nội bộ |
+| **Policy repository** | Store content, metadata, versions, approvals, release history | Grant a request simply because a matching policy exists |
+| **Policy decision point (PDP)** | Evaluate applicable policies against `subject + action + resource + context` | Default to `allow` when policies cannot be read |
+| **Policy enforcement point (PEP)** | Block/allow operations at the API, service, or data-access layer | Trust decisions from the frontend without re-checking |
+| **Identity / membership** | Provide identity, status, and current roles/grants | Merge roles across all tenants into global permissions |
+| **Resource store** | Provide tenant, owner, classification, and object state | Return cross-tenant data before checking permissions |
+| **Audit** | Record decisions and policy change history | Use public error messages in place of internal investigation data |
 
-Ví dụ: người dùng `user-42` gửi `PATCH /documents/doc-7`. PEP xác thực subject, tìm tài liệu trong tenant đã xác minh, xác định action `document:update` và đưa dữ liệu cần thiết cho PDP. PDP đánh giá **bản chính sách đang có hiệu lực** được lấy từ repository/distributor, trả `allow` hoặc `deny`. PEP mới thực thi hoặc từ chối thao tác. Audit ghi lại quyết định cùng revision.
+Example: user `user-42` sends `PATCH /documents/doc-7`. The PEP authenticates the subject, locates the document in the verified tenant, determines the `document:update` action, and passes the required data to the PDP. The PDP evaluates the **currently active policy version** fetched from the repository/distributor and returns `allow` or `deny`. Only then does the PEP execute or reject the operation. Audit records the decision along with the revision.
 
-**Policy repository lưu quy tắc; permission assignment lưu quan hệ được cấp quyền.** Chẳng hạn chính sách quy định `editor` có thể cập nhật tài liệu `internal`, còn bảng membership xác định user nào đang có role `editor` tại tenant nào. Hai nguồn có thể độc lập nhưng đều phải được xem xét khi đánh giá quyền.
+**The policy repository stores rules; permission assignments store granted relationships.** For example, the policy specifies that `editor` may update `internal` documents, while the membership table determines which users hold the `editor` role in which tenant. Both sources can be independent, yet both must be considered when evaluating permissions.
 
-## 3. Những đối tượng dữ liệu nên quản lý
+## 3. Data objects that should be managed
 
-Một cách tổ chức dễ kiểm soát là coi mỗi bản phát hành là một **policy bundle bất biến**, chứa đủ các quy tắc cần thiết để PDP đánh giá trong một phạm vi. Repository lưu bản bundle và con trỏ tới bản đang chạy.
+An easily controllable organization treats each release as an **immutable policy bundle** containing all rules required for the PDP to evaluate within a scope. The repository stores the bundles and a pointer to the currently active one.
 
-| Đối tượng | Trường gợi ý | Mục đích |
+| Object | Suggested fields | Purpose |
 | --- | --- | --- |
-| `PolicyBundle` | `scopeKey`, `revision`, `schemaVersion`, `document`, `sha256`, `createdAt`, `createdBy` | Nội dung chính sách bất biến |
-| `Review` / `Approval` | `scopeKey`, `revision`, `reviewerId`, `result`, `approvedAt`, `checksDigest` | Xác nhận bản được duyệt và bằng chứng kiểm tra |
-| `ReleaseChannel` | `environment`, `scopeKey`, `activeRevision`, `generation`, `activatedAt` | Chỉ đến revision đang áp dụng |
-| `PolicyChangeEvent` | `actorId`, `action`, `fromRevision`, `toRevision`, `reason`, `requestId` | Truy vết tạo/sửa/duyệt/phát hành/rollback |
-| `PolicyTestCase` | `subject`, `action`, `resource`, `context`, `expectedDecision` | Kiểm tra thay đổi chính sách trước và sau phát hành |
+| `PolicyBundle` | `scopeKey`, `revision`, `schemaVersion`, `document`, `sha256`, `createdAt`, `createdBy` | Immutable policy content |
+| `Review` / `Approval` | `scopeKey`, `revision`, `reviewerId`, `result`, `approvedAt`, `checksDigest` | Confirms approved version and check evidence |
+| `ReleaseChannel` | `environment`, `scopeKey`, `activeRevision`, `generation`, `activatedAt` | Points to the currently applied revision |
+| `PolicyChangeEvent` | `actorId`, `action`, `fromRevision`, `toRevision`, `reason`, `requestId` | Traces create/edit/approve/publish/rollback actions |
+| `PolicyTestCase` | `subject`, `action`, `resource`, `context`, `expectedDecision` | Tests policy changes before and after release |
 
-**Phân biệt ba khái niệm phiên bản:**
+**Distinguishing three version concepts:**
 
-1. `schemaVersion` nói định dạng của policy document. Thay schema cần tương thích bộ đọc hoặc bước chuyển đổi có kiểm soát.
-2. `revision` xác định **nội dung** một bản chính sách cụ thể; sau khi tạo và cố định nội dung thì không sửa trực tiếp.
-3. `generation` của release channel tăng mỗi lần chuyển con trỏ tới revision, kể cả khi rollback về revision cũ. Nhờ đó có thể nhận ra một sự kiện phát hành mới mà không cần tạo lại bundle.
+1. `schemaVersion` indicates the format of the policy document. Changing schemas requires reader compatibility or controlled migration steps.
+2. `revision` identifies the **content** of a specific policy version; once created and finalized, content must not be modified in place.
+3. The release channel's `generation` increments every time the pointer moves to a revision, including rollbacks to an older revision. This enables recognizing a new release event without recreating the bundle.
 
-Ví dụ `production/tenant:A` có `activeRevision=18`, `generation=34`. Nếu sự cố buộc quay về bản 17, con trỏ đổi thành `activeRevision=17` và `generation=35`. Bản 18 vẫn tồn tại trong lịch sử để phục vụ điều tra.
+For example, `production/tenant:A` has `activeRevision=18`, `generation=34`. If an incident forces reverting to version 17, the pointer switches to `activeRevision=17` and `generation=35`. Version 18 remains in history for investigation.
 
-`scopeKey` chỉ được tạo từ định danh tenant đã xác minh hoặc cơ chế phạm vi chính sách nội bộ. Không lấy chuỗi tùy ý từ client rồi dùng nó làm căn cứ chọn bản chính sách. Nên đặt quy ước rõ, ví dụ `tenant:A`, `tenant:B`, `global`; mọi giao diện truy vấn phải kiểm soát quyền theo scope.
+`scopeKey` must only be constructed from a verified tenant identifier or an internal policy scoping mechanism. Do not take an arbitrary string from the client and use it to select a policy version. Establish clear conventions such as `tenant:A`, `tenant:B`, `global`; all query interfaces must enforce scope-based access control.
 
-## 4. Cấu trúc của một policy document
+## 4. Structure of a policy document
 
-Một policy document nên có định dạng khai báo ổn định để nhóm quản trị hiểu, kiểm thử và so sánh phiên bản. Ví dụ dưới đây là **minh họa DSL**, không đại diện cho cú pháp chuẩn của một policy engine cụ thể:
+A policy document should have a stable declarative format so administrators can understand, test, and diff versions. The example below is an **illustrative DSL**, not representative of the standard syntax of any specific policy engine:
 
 ```json
 {
@@ -109,63 +109,63 @@ Một policy document nên có định dạng khai báo ổn định để nhóm
 }
 ```
 
-Trong ví dụ, quyết định phải có các quy ước **được định nghĩa rõ trong evaluator**:
+In the example, decisions must follow conventions **explicitly defined in the evaluator**:
 
-- Mặc định **`deny`** nếu không có rule `allow` phù hợp.
-- Với `deny-overrides`, một rule `deny` phù hợp thắng rule `allow` phù hợp.
-- Khi thiếu thuộc tính bắt buộc hoặc không đọc được rule, evaluator phải đưa ra quyết định an toàn (`deny` hoặc trạng thái lỗi khiến PEP từ chối thực thi); tuyệt đối không tự suy ra `allow`.
-- Điều kiện `subject.tenantId = resource.tenantId` phải dựa trên thuộc tính đã xác minh tại server. Các ví dụ `contains`, `equalsField` và `in` chỉ có nghĩa khi DSL định nghĩa cụ thể cú pháp, kiểu dữ liệu và ngữ nghĩa khớp.
-- Khi nhiều bundle (global và tenant) cùng áp dụng, **thứ tự kết hợp và độ ưu tiên phải được công bố và kiểm thử**. Không dựa vào thứ tự nhận từ database hoặc “rule đầu tiên” ngẫu nhiên.
+- Default to **`deny`** if no `allow` rule matches.
+- Under `deny-overrides`, a matching `deny` rule beats a matching `allow` rule.
+- When required attributes are missing or rules cannot be read, the evaluator must yield a safe decision (`deny` or an error state causing the PEP to reject execution); never infer `allow`.
+- The condition `subject.tenantId = resource.tenantId` must rely on server-verified attributes. Examples like `contains`, `equalsField`, and `in` are meaningful only when the DSL explicitly defines their syntax, data types, and matching semantics.
+- When multiple bundles (global and tenant) apply together, **combining order and precedence must be published and tested**. Do not rely on database retrieval order or an arbitrary "first rule".
 
-Đối với production, nên biên dịch/kiểm tra policy document qua một trình phân tích cú pháp có schema chặt, kiểm tra tên action/resource/attribute và chỉ cho phép toán tử đã hỗ trợ. Không sử dụng `eval()` hay thực thi tùy ý biểu thức do người dùng cung cấp để áp dụng chính sách.
+For production, compile/validate policy documents through a strict-schema parser that checks action/resource/attribute names and allows only supported operators. Never use `eval()` or execute arbitrary user-supplied expressions to apply policies.
 
-## 5. Các giai đoạn của vòng đời chính sách
+## 5. Stages of the policy lifecycle
 
 ```mermaid
 flowchart TD
-    A[Draft: tạo revision mới] --> B[Validate schema + lint]
+    A[Draft: create new revision] --> B[Validate schema + lint]
     B --> C[Test + simulate + diff]
     C --> D[Review / approval]
     D --> E[Staging activation]
-    E --> F[Đánh giá canary / monitoring]
+    E --> F[Canary evaluation / monitoring]
     F --> G[Production activation]
     G --> H[Monitor + audit]
-    H -->|Phát hiện sự cố| I[Rollback pointer]
+    H -->|Incident detected| I[Rollback pointer]
     I --> H
-    H -->|Cần thay đổi| A
+    H -->|Change needed| A
 ```
 
-### 5.1. Draft — soạn thay đổi
+### 5.1. Draft — authoring changes
 
-Người quản trị đề xuất một revision mới, ghi lý do, ticket liên quan và phạm vi áp dụng. Bản nháp có thể còn sửa trong khu vực làm việc của công cụ authoring, nhưng khi đóng gói thành **revision chính thức**, nội dung phải bất biến. Việc sửa policy đang active tại chỗ khiến không thể tái hiện quyết định cũ.
+Administrators propose a new revision, recording the reason, linked ticket, and applicability scope. Drafts may be edited in the authoring tool's workspace, but once packaged into an **official revision**, the content must be immutable. Editing an active policy in place makes it impossible to reproduce past decisions.
 
-### 5.2. Validate — kiểm tra cấu trúc và an toàn
+### 5.2. Validate — checking structure and safety
 
-Trước khi nhận vào kho chính thức, kiểm tra: JSON/schema hợp lệ, operator được hỗ trợ, action và resource type tồn tại, kiểu dữ liệu nhất quán, policy ID duy nhất trong bundle, không có trường không xác định, không đưa secret vào nội dung và không có nhánh `allow` vô điều kiện ngoài chủ đích.
+Before admitting into the official repository, verify: valid JSON/schema, supported operators, existing actions and resource types, consistent data types, unique policy IDs within the bundle, no unknown fields, no secrets embedded in the content, and no unintended unconditional `allow` branches.
 
-Cần xác định rõ *deny by default*, sự kết hợp giữa các rule và cách xử lý thuộc tính thiếu hoặc lỗi. Lưu hash nội dung chuẩn hóa để phát hiện lệch nội dung. Hash bảo đảm phát hiện khác biệt khi được kiểm chứng bằng nguồn tin cậy, nhưng **hash đơn lẻ không chứng minh tác giả hay quyền phát hành**; cần thêm kiểm soát truy cập, chữ ký hoặc kênh phân phối tin cậy khi phù hợp.
+Explicitly define *deny by default*, rule combination, and handling of missing attributes or errors. Store a canonical content hash to detect content drift. A hash guarantees detecting differences when verified against a trusted source, yet **a hash alone does not prove authorship or publish authority**; add access controls, signatures, or trusted distribution channels as appropriate.
 
-### 5.3. Test và simulate — dự đoán tác động
+### 5.3. Test and simulate — predicting impact
 
-Với từng thay đổi, chạy các ca điển hình: role hợp lệ, role không đủ, khác tenant, resource bị khóa, object owner thay đổi, policy bị thiếu trường. Nếu có dữ liệu mô phỏng từ quyết định thực tế, chỉ dùng dữ liệu đã giảm thiểu/ràng buộc quyền truy cập.
+For each change, run representative cases: valid role, insufficient role, different tenant, locked resource, changed object owner, and policies with missing fields. If simulating against real decision data, use only minimized/access-restricted data.
 
-Một bản diff có ý nghĩa không chỉ là “đổi 5 dòng JSON” mà còn cần ước lượng tập quyết định thay đổi: **`deny → allow`** là cấp thêm quyền, **`allow → deny`** là thu hẹp quyền. Những thay đổi quyền rộng cần review đặc biệt; tập test không thể chứng minh không có mọi lỗ hổng nên vẫn cần kiểm soát ở runtime.
+A meaningful diff is not just "5 lines of JSON changed", but must estimate the set of altered decisions: **`deny → allow`** grants additional permissions, while **`allow → deny`** narrows permissions. Broad permission expansions require special review; a test suite cannot prove the absence of all vulnerabilities, so runtime controls remain necessary.
 
-### 5.4. Review và phê duyệt
+### 5.4. Review and approval
 
-Áp dụng nguyên tắc phân tách trách nhiệm cho thay đổi nhạy cảm: người soạn không tự duyệt bản do mình soạn nếu quy trình không cho phép. Ghi danh tính người duyệt, thời điểm, revision và hash nội dung được duyệt. Nếu nội dung thay đổi sau duyệt thì approval cũ không còn giá trị cho nội dung mới.
+Apply the principle of separation of duties for sensitive changes: authors do not self-approve changes they authored when policy forbids it. Record reviewer identity, timestamp, revision, and the approved content hash. If content changes after approval, the prior approval is no longer valid for the new content.
 
-### 5.5. Publish và activate
+### 5.5. Publish and activate
 
-Phát hành tạo hoặc chuyển con trỏ `activeRevision` của môi trường và scope. Nên có điều kiện so khớp phiên bản đang chạy (optimistic concurrency) để tránh hai lần publish ghi đè quyết định của nhau. Một môi trường production không được mặc nhiên lấy revision thử nghiệm của staging.
+Publishing creates or shifts the `activeRevision` pointer for an environment and scope. Include an expected running version check (optimistic concurrency) so two concurrent publishes do not overwrite each other's decisions. Production environments must not implicitly pick up experimental staging revisions.
 
-### 5.6. Observe và rollback
+### 5.6. Observe and rollback
 
-Sau activate, theo dõi tỷ lệ từ chối, lỗi policy resolution, độ trễ evaluator, bất thường số lượng hành động nhạy cảm và kiểm thử canary theo phạm vi. Rollback chuyển con trỏ về **revision cũ đã kiểm chứng**, tạo sự kiện phát hành mới và phát tín hiệu invalidation cache. Việc quay lại bản cũ phải qua quyền và audit tương tự publish; không xoá revision gây sự cố khỏi lịch sử.
+After activation, monitor denial rates, policy resolution errors, evaluator latency, spikes in sensitive actions, and scoped canary tests. Rollback shifts the pointer back to a **previously verified revision**, emits a new release event, and broadcasts cache invalidation signals. Reverting to a prior version must go through authorization and auditing similar to publishing; do not delete the incident-causing revision from history.
 
-## 6. Thiết kế lưu trữ: immutable revision và active pointer
+## 6. Storage design: immutable revisions and active pointers
 
-Một cách triển khai với PostgreSQL là lưu revision và con trỏ active riêng nhau. Sơ đồ sau tập trung vào bất biến và tính nhất quán; hệ thống thật phải bổ sung quyền, quy trình approval, bản ghi audit/outbox và kiểm soát phạm vi.
+One PostgreSQL implementation stores revisions and active pointers separately. The schema below focuses on immutability and consistency; production systems must add permissions, approval workflows, audit/outbox records, and scope controls.
 
 ```sql
 CREATE TABLE policy_revisions (
@@ -193,39 +193,39 @@ CREATE TABLE policy_channels (
 );
 ```
 
-**Các bất biến quan trọng:**
+**Key invariants:**
 
-1. `(scope_key, revision)` định danh một nội dung chính sách. Không có thao tác `UPDATE content` hoặc `DELETE revision` trong luồng publish; hạn chế quyền sửa trực tiếp bằng phân quyền database và quy trình vận hành.
-2. `policy_channels` chỉ ra revision đang active cho đúng scope và môi trường. Foreign key ngăn con trỏ chỉ đến revision không tồn tại trong cùng scope.
-3. `generation` tăng mỗi lần con trỏ thay đổi để nhận diện lần phát hành và làm mới cache.
-4. `scope_key` phải được server xác định từ scope hợp lệ; không dùng giá trị do client khai báo để bỏ qua giới hạn tenant.
-5. Lưu approval, yêu cầu thử nghiệm và sự kiện phát hành ở bảng hoặc dịch vụ phù hợp. **Bảng trên chưa đủ để bảo đảm rằng một revision đã được duyệt**; đây là trách nhiệm của luồng publish.
+1. `(scope_key, revision)` identifies a policy content version. There is no `UPDATE content` or `DELETE revision` in the publish flow; restrict direct modification privileges via database permissions and operational procedures.
+2. `policy_channels` points to the active revision for the exact scope and environment. The foreign key prevents pointing to a nonexistent revision in the same scope.
+3. `generation` increments on every pointer change to identify release events and refresh caches.
+4. `scope_key` must be determined by the server from a valid scope; do not use client-declared values to bypass tenant restrictions.
+5. Store approvals, test requirements, and release events in appropriate tables or services. **The tables above alone are not enough to guarantee a revision was approved**; that is the responsibility of the publish workflow.
 
-Nếu dùng nhiều policy rời rạc, cần xác định thế nào là một **snapshot nhất quán**. Ví dụ global rule revision 8 và tenant rule revision 16 có thể phụ thuộc lẫn nhau; nếu mỗi service tự tải một phiên bản khác nhau, cùng request có thể nhận quyết định không ổn định. Một lựa chọn là build **effective bundle** hoàn chỉnh cho từng tenant rồi phát hành một revision bất biến, ghi rõ phiên bản các thành phần nguồn.
+If multiple separate policies are used, define what constitutes a **consistent snapshot**. For example, global rule revision 8 and tenant rule revision 16 may depend on each other; if services load different versions independently, the same request could receive unstable decisions. One option is building a complete **effective bundle** per tenant and releasing an immutable revision recording the source component versions.
 
-## 7. Publish an toàn với kiểm tra đồng thời
+## 7. Safe publishing with concurrency control
 
-Giả sử hai quản trị viên đồng thời duyệt và phát hành revision 19 và 20 trong production. Nếu cả hai chỉ gọi `UPDATE policy_channels SET active_revision = ...` thì lần cập nhật cuối có thể ghi đè kết quả trước mà không ai biết.
+Suppose two administrators concurrently approve and publish revisions 19 and 20 in production. If both simply call `UPDATE policy_channels SET active_revision = ...`, the last update can silently overwrite the earlier result.
 
-Với transaction và điều kiện `expectedRevision`, service có thể từ chối lần publish dựa trên trạng thái cũ. Mẫu logic sau là **giả mã SQL trong một transaction**, không phải một script có thể chạy độc lập vì các bước xác thực và kiểm tra approval cần được cài đặt tại service:
+Using a transaction and an `expectedRevision` condition, the service can reject publishes based on stale state. The pattern below is **SQL pseudocode inside a transaction**, not a standalone runnable script because authentication and approval checks must be implemented in the service:
 
 ```sql
 BEGIN;
 
--- Trước bước này, service đã xác thực người phát hành và scope.
--- Trong transaction, khóa con trỏ hiện tại để tránh race.
+-- Prior to this step, the service authenticated the publisher and scope.
+-- Inside the transaction, lock the current pointer to prevent races.
 SELECT active_revision, generation
 FROM policy_channels
 WHERE scope_key = :scope_key
   AND environment = :environment
 FOR UPDATE;
 
--- Bắt buộc kiểm tra:
--- 1) exactly one channel đang được khóa và current revision khớp expected;
--- 2) target revision tồn tại đúng scope;
--- 3) approval/test gate hợp lệ cho đúng hash/revision và environment;
--- 4) actor được quyền publish tại đúng scope.
--- Nếu bất kỳ điều kiện nào sai: ROLLBACK và báo lỗi xung đột/từ chối.
+-- Mandatory checks:
+-- 1) exactly one channel is locked and current revision matches expected;
+-- 2) target revision exists in the exact scope;
+-- 3) approval/test gate is valid for the exact hash/revision and environment;
+-- 4) actor is authorized to publish in the exact scope.
+-- If any condition fails: ROLLBACK and return a conflict/denial error.
 
 UPDATE policy_channels
 SET active_revision = :target_revision,
@@ -235,16 +235,16 @@ WHERE scope_key = :scope_key
   AND environment = :environment
   AND active_revision = :expected_revision;
 
--- Kiểm tra row count = 1; ngược lại ROLLBACK.
--- Trong cùng transaction, ghi sự kiện vào audit/outbox để
--- publisher thông báo revision mới sau commit.
+-- Verify row count = 1; otherwise ROLLBACK.
+-- In the same transaction, write an event to audit/outbox so the
+-- publisher announces the new revision after commit.
 
 COMMIT;
 ```
 
-Với channel chưa tồn tại, phải có quy trình khởi tạo được kiểm soát và xử lý cạnh tranh khi tạo mới (ví dụ khóa phù hợp/unique constraint). Không dùng các lệnh `UPDATE` phía trên để “vô tình” tạo chính sách mặc định cho tenant chưa cấu hình. Nếu policy bắt buộc mà chưa được phát hành, runtime cần xử lý như trạng thái **không có chính sách hợp lệ**, theo nguyên tắc fail closed.
+For channels that do not yet exist, provide a controlled initialization procedure that handles creation races (e.g., proper locking/unique constraints). Do not use the `UPDATE` statements above to "accidentally" create a default policy for an unconfigured tenant. If a mandatory policy has not been released yet, runtime must treat it as **no valid policy present**, following fail-closed principles.
 
-Một bản ghi audit publish có thể chứa:
+A publish audit record may contain:
 
 ```json
 {
@@ -262,16 +262,16 @@ Một bản ghi audit publish có thể chứa:
 }
 ```
 
-Sự kiện này phục vụ điều tra nội bộ; không đưa toàn bộ policy hoặc các định danh nhạy cảm vào response công khai. Nếu yêu cầu lưu audit bền vững, sử dụng transaction/outbox hoặc cơ chế có độ tin cậy tương đương để bảo đảm publish và dấu vết phát hành không tách rời nhau.
+This event supports internal investigation; do not expose full policies or sensitive identifiers in public responses. If durable audit storage is required, use a transaction/outbox or an equivalent reliability mechanism to ensure publishing and audit trails never diverge.
 
-## 8. Đọc đúng phiên bản chính sách ở runtime
+## 8. Reading the right policy version at runtime
 
-PEP thường không đọc trực tiếp mọi dòng trong repository cho mỗi request. Runtime có thể nhận bundle từ policy distribution service hoặc cache, nhưng phải đảm bảo **đúng scope, môi trường, phiên bản và tính toàn vẹn**.
+The PEP typically does not read every row from the repository on every request. Runtime may fetch bundles from a policy distribution service or cache, but must ensure **correct scope, environment, version, and integrity**.
 
 ```ts
 type Subject = Readonly<{
   id: string;
-  activeTenantId: string; // Đã kiểm tra membership phía server.
+  activeTenantId: string; // Server-verified membership.
   rolesInTenant: readonly string[];
 }>;
 
@@ -289,7 +289,7 @@ type PolicySnapshot = Readonly<{
   environment: "production";
   revision: number;
   generation: number;
-  verifiedDocument: unknown; // Đã được parse/validate từ nguồn tin cậy.
+  verifiedDocument: unknown; // Parsed/validated from a trusted source.
 }>;
 
 type PolicyDecision =
@@ -330,7 +330,7 @@ class PolicyUnavailable extends Error {}
 
 export async function updateDocument(
   subject: Subject,
-  resource: Resource | null, // Đã truy vấn với tenant filter.
+  resource: Resource | null, // Queried with a tenant filter.
   requestId: string,
   deps: Dependencies
 ): Promise<void> {
@@ -338,7 +338,7 @@ export async function updateDocument(
     throw new NotFound();
   }
 
-  // Mỗi tenant dùng effective bundle được phát hành riêng.
+  // Each tenant uses its own released effective bundle.
   const scopeKey = `tenant:${subject.activeTenantId}`;
   const snapshot = await deps.getActivePolicy(scopeKey, "production");
 
@@ -350,8 +350,8 @@ export async function updateDocument(
     throw new PolicyUnavailable();
   }
 
-  // getActivePolicy phải kiểm tra nguồn, hash/chữ ký nếu áp dụng,
-  // schema và độ tươi cache trước khi trả snapshot.
+  // getActivePolicy must verify source, hash/signature if applicable,
+  // schema, and cache freshness before returning the snapshot.
   const decision = await deps.decide({
     policy: snapshot,
     subject,
@@ -373,8 +373,8 @@ export async function updateDocument(
     throw new Forbidden();
   }
 
-  // Hàm ghi phải ràng buộc tenant, trạng thái và quyền còn hiệu lực
-  // theo chiến lược nhất quán của ứng dụng, trước khi tạo tác dụng phụ.
+  // The write function must constrain tenant, state, and active permissions
+  // per the application's consistency strategy before causing side effects.
   await deps.updateDocumentIfStillAllowed({
     document: resource,
     subject,
@@ -383,116 +383,116 @@ export async function updateDocument(
 }
 ```
 
-Ví dụ giả định rằng `getActivePolicy` chỉ trả về **snapshot đã được kiểm chứng**. Nếu dịch vụ phân phối trả bundle sai scope, chưa xác minh hash, không tương thích schema, bị thu hồi hoặc vượt giới hạn độ tươi, service phải dừng đánh giá và từ chối thực thi. `decide` có thể ném lỗi khi gặp rule không hợp lệ; lỗi này không được biến thành quyết định `allow`.
+The example assumes `getActivePolicy` returns only a **verified snapshot**. If the distribution service returns a bundle with the wrong scope, unverified hash, incompatible schema, revoked status, or exceeded freshness limit, the service must halt evaluation and refuse execution. `decide` may throw on invalid rules; such errors must never become an `allow` decision.
 
-Hàm `updateDocumentIfStillAllowed` là một hợp đồng bảo mật, không chỉ là cập nhật SQL. Trong production, cần xác định cách xử lý tình huống tài nguyên hoặc quyền đã đổi sau khi PDP kiểm tra: ràng buộc tenant và các điều kiện quan trọng trong transaction, kiểm tra phiên bản, hoặc tái đánh giá đúng chỗ. Tham số `expectedPolicyRevision` giúp theo dõi sự nhất quán nhưng **chỉ truyền revision không tự bảo đảm quyền được kiểm tra lại**.
+The `updateDocumentIfStillAllowed` function is a security contract, not just an SQL update. In production, define how to handle situations where the resource or permissions change after the PDP check: enforcing tenant and critical conditions inside a transaction, version checks, or re-evaluating at the right point. Passing `expectedPolicyRevision` helps track consistency, yet **merely passing a revision does not automatically ensure permissions are rechecked**.
 
-Nếu chính sách đổi ngay sau khi request đã lấy snapshot, một request đang chạy có thể vẫn sử dụng revision cũ. Cần định nghĩa rõ **mức độ nhất quán và mục tiêu thời gian thu hồi** cho từng hành động. Các thao tác nhạy cảm như đổi role, xóa dữ liệu hàng loạt hoặc xuất dữ liệu có thể yêu cầu kiểm tra phiên bản đang active hoặc tái đánh giá tại thời điểm commit.
+If a policy changes immediately after a request has fetched its snapshot, an in-flight request might still use the old revision. Clearly define the **consistency level and revocation time target** for each action. Sensitive operations such as role changes, bulk deletion, or data export may require checking the active version or re-evaluating at commit time.
 
-## 9. Chính sách toàn cục, policy theo tenant và thứ tự ưu tiên
+## 9. Global policies, tenant policies, and precedence
 
-Một hệ thống thường có ba nguồn:
+A system typically has three sources:
 
-- **Global baseline:** những ràng buộc mọi tenant phải tuân thủ, ví dụ cấm truy cập chéo tenant hoặc bắt buộc re-authentication trước khi thay đổi cấu hình nhạy cảm.
-- **Tenant policy:** những quy tắc riêng của doanh nghiệp A hoặc B, ví dụ role `editor` được phép sửa tài liệu nào.
-- **Resource facts / grants:** owner, trạng thái đối tượng, membership, quyền cấp riêng cho user/nhóm, được cung cấp từ nguồn dữ liệu nghiệp vụ tại thời điểm đánh giá.
+- **Global baseline:** constraints every tenant must obey, such as forbidding cross-tenant access or requiring re-authentication before modifying sensitive settings.
+- **Tenant policy:** company-specific rules for A or B, such as which documents the `editor` role may modify.
+- **Resource facts / grants:** owner, object status, membership, and per-user/group grants provided by business data sources at evaluation time.
 
-Ví dụ, nếu tenant A cấu hình “editor được cập nhật mọi tài liệu”, cấu hình đó không được làm mất một **global deny** bắt buộc như “không truy cập đối tượng thuộc tenant khác”. Cách phối hợp cần được định nghĩa rõ: build effective bundle kiểm tra các bất biến toàn cục, hoặc evaluator kết hợp rule theo thuật toán đã công bố.
+For example, if tenant A configures "editors may update all documents", that configuration must not override a mandatory **global deny** like "no access to objects belonging to another tenant". The combination method must be clearly defined: building an effective bundle that validates global invariants, or an evaluator combining rules according to a published algorithm.
 
-Tránh triển khai kiểu “nếu tenant policy không tìm thấy thì `allow` theo global policy” trừ khi đó thực sự là chính sách được thiết kế và phê duyệt. Nếu thiếu dữ liệu cần thiết cho một quyết định, phải xử lý an toàn. Không chọn policy chỉ theo `tenantId` do client gửi; cần đối chiếu tenant trong authorization context từ session/token/membership đã kiểm chứng.
+Avoid implementing behavior like "if tenant policy is not found, `allow` via global policy" unless that is explicitly designed and approved. When data needed for a decision is missing, handle it safely. Never select a policy solely based on a client-sent `tenantId`; match the tenant in the authorization context from verified session/token/membership data.
 
-Khi dùng **role hierarchy**, deny overrides, policy inheritance hoặc exception, ghi rõ cách kết hợp các rule và có test cho xung đột giữa allow/deny. Một test quan trọng: người dùng giữ vai trò `admin` ở tenant B nhưng là `viewer` ở tenant A; policy repo không được đưa role B vào quyết định của tài liệu A.
+When using **role hierarchies**, deny overrides, policy inheritance, or exceptions, document how rules combine and write tests for allow/deny conflicts. One critical test: a user holds the `admin` role in tenant B but `viewer` in tenant A; the policy repository must never inject role B into decisions for document A.
 
-## 10. Cache, đồng bộ và độ tươi của chính sách
+## 10. Caching, synchronization, and policy freshness
 
-Repository có thể cập nhật con trỏ active nhanh, nhưng nhiều PDP instance đang giữ policy ở cache. Phải lựa chọn một chiến lược rõ ràng để tránh áp dụng sai chính sách:
+The repository can update the active pointer quickly, while multiple PDP instances hold policies in cache. Choose a clear strategy to avoid applying stale policies:
 
-| Cách tiếp cận | Lợi ích | Rủi ro cần xử lý |
+| Approach | Benefit | Risk to manage |
 | --- | --- | --- |
-| Fetch active pointer + bundle mỗi lần | Dễ thấy bản đang active | Độ trễ và phụ thuộc repository/distributor |
-| Cache bundle theo `scopeKey + environment + revision` | Nội dung bất biến, dễ tái sử dụng | Phải kiểm tra revision đang active và giới hạn độ tươi |
-| Push invalidation sau publish | PDP nhận thông báo nhanh | Mất sự kiện hoặc kết nối gián đoạn cần cơ chế đối chiếu định kỳ |
-| Poll active generation | Phát hiện cập nhật bị bỏ lỡ | Có độ trễ giữa các lần poll |
-| Snapshot theo request | Một request dùng một revision rõ ràng | Quyền thu hồi khẩn cấp có thể cần đánh giá lại |
+| Fetch active pointer + bundle every time | Immediately sees active version | Latency and dependency on repository/distributor |
+| Cache bundles by `scopeKey + environment + revision` | Immutable content, easy reuse | Must verify active revision and freshness bounds |
+| Push invalidation after publish | PDPs receive fast notifications | Lost events or dropped connections require periodic reconciliation |
+| Poll active generation | Catches missed updates | Delay between polling intervals |
+| Per-request snapshot | One request uses one explicit revision | Emergency revocations may require re-evaluation |
 
-**Khóa cache không được thiếu scope và environment.** `tenant:A/production/revision:18` và `tenant:B/production/revision:18` là hai bundle khác nhau. Tránh nhầm lẫn giữa “cache của policy document” với “cache của quyết định cấp quyền”: cache quyết định còn phụ thuộc subject, action, resource, grants và context nên nguy hiểm hơn.
+**Cache keys must never omit scope and environment.** `tenant:A/production/revision:18` and `tenant:B/production/revision:18` are distinct bundles. Avoid confusing "caching policy documents" with "caching authorization decisions": decision caches also depend on subject, action, resource, grants, and context, making them riskier.
 
-Với nguồn chính sách bị gián đoạn, phải đặt giới hạn **max staleness** theo độ rủi ro. Có hệ thống chấp nhận đọc một revision đã biết tốt trong một khoảng ngắn cho thao tác ít nhạy cảm; nhưng một số yêu cầu phải fail closed khi không kiểm chứng được bản active. Đây là lựa chọn chính sách vận hành phải được quy định và kiểm thử, không được lập trình ngầm theo kiểu `catch { return true; }`.
+When the policy source experiences disruption, set **max staleness** limits according to risk. Some systems tolerate reading a known-good revision briefly for low-sensitivity operations; certain requests must fail closed when the active version cannot be verified. This is an operational policy choice that must be specified and tested—never implicitly coded as `catch { return true; }`.
 
-Thực hiện rollback đồng nghĩa đổi active pointer và generation; publisher phải thông báo để các PDP vô hiệu hóa trạng thái active cũ. Có thể giữ cache bundle revision cũ do nó bất biến, nhưng phải chọn **con trỏ active mới** trước khi tiếp tục đánh giá.
+Executing a rollback means changing the active pointer and generation; the publisher must notify PDPs to invalidate old active states. Old revision bundles may stay cached since they are immutable, but the **new active pointer** must be selected before continuing evaluation.
 
-## 11. Bảo mật kho chính sách và quy trình quản trị
+## 11. Securing the policy repository and governance processes
 
-Kho chính sách là một thành phần nhạy cảm: thay đổi một rule có thể cấp quyền cho hàng nghìn người. Các biện pháp quan trọng gồm:
+The policy repository is a sensitive component: changing one rule can grant permissions to thousands of users. Key measures include:
 
-1. **Quyền theo hành động quản trị:** phân biệt `policy:read`, `policy:draft`, `policy:approve`, `policy:publish`, `policy:rollback`, `policy:audit:read`; kiểm tra quyền ở server cho đúng scope và environment.
-2. **Phân tách trách nhiệm:** sử dụng reviewer độc lập hoặc quy trình phê duyệt nhiều người khi tăng quyền hoặc sửa policy bảo vệ tài nguyên quan trọng.
-3. **Kiểm soát truy cập vào nguồn và artifact:** giới hạn quyền sửa trực tiếp database, registry, Git repository hoặc kho bundle; bảo vệ branch, tag và pipeline phát hành nếu dùng GitOps.
-4. **Tính toàn vẹn:** lưu digest, kiểm tra nội dung khi phân phối, xác định provenance và chữ ký trong môi trường cần chống giả mạo artifact.
-5. **Audit bất biến theo yêu cầu:** ghi ai tạo, sửa, duyệt, từ chối, phát hành và rollback, thời điểm, scope, revision/hash, lý do và kết quả. Bảo vệ chính hệ thống lưu audit.
-6. **Giới hạn dữ liệu:** policy có thể chứa tên nhóm, thuộc tính nhạy cảm hoặc thông tin cấu trúc nội bộ; không đưa rule đầy đủ vào thông báo `403` cho client.
-7. **Giảm tác động sự cố:** có quy trình thu hồi khẩn cấp, kịch bản rollout từng tenant, giám sát bất thường và cách xử lý policy không tải được.
-8. **Tách bí mật:** không lưu API key, mật khẩu hoặc token trong DSL policy. Nếu policy cần thông tin nhạy cảm, dùng tham chiếu và dịch vụ quản lý bí mật có phân quyền.
+1. **Action-based administrative permissions:** distinguish `policy:read`, `policy:draft`, `policy:approve`, `policy:publish`, `policy:rollback`, and `policy:audit:read`; enforce permissions server-side for the exact scope and environment.
+2. **Separation of duties:** require independent reviewers or multi-person approval workflows when elevating permissions or modifying policies protecting critical resources.
+3. **Access control on sources and artifacts:** restrict direct edits to the database, registry, Git repository, or bundle store; protect branches, tags, and release pipelines if using GitOps.
+4. **Integrity:** store digests, verify content upon distribution, and enforce provenance and signatures in environments requiring tamper-resistance.
+5. **Immutable audits per policy:** record who created, edited, approved, rejected, published, and rolled back, along with timestamps, scope, revision/hash, reason, and outcome. Protect the audit store itself.
+6. **Data minimization:** policies may contain group names, sensitive attributes, or internal structural details; never expose full rules in `403` messages to clients.
+7. **Incident mitigation:** maintain emergency revocation procedures, per-tenant rollout playbooks, anomaly monitoring, and fallback handling when policies fail to load.
+8. **Secret separation:** never store API keys, passwords, or tokens inside policy DSLs. If a policy needs sensitive info, use references and an access-controlled secret management service.
 
-Git có thể là một lớp lưu phiên bản tiện cho việc review và diff, nhưng riêng lịch sử commit **không đủ** bảo đảm đúng phiên bản đang phục vụ ở runtime. Vẫn cần quản lý bản phát hành, quyền publish, kiểm tra artifact, phạm vi tenant và trạng thái phân phối.
+Git can serve as a convenient versioning layer for reviews and diffs, but commit history alone is **not sufficient** to guarantee the exact version served at runtime. You still need release management, publish permissions, artifact verification, tenant scoping, and distribution state tracking.
 
-## 12. Kiểm thử policy repository và việc áp dụng policy
+## 12. Testing the policy repository and policy enforcement
 
-Không chỉ test một rule trong isolation. Cần test cả quy trình thay đổi và đường đi thực tế từ repository đến PEP.
+Do not test rules only in isolation. Test both the change workflow and the actual path from repository to PEP.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Revision có JSON sai schema hoặc toán tử lạ | Bị chặn ở validate; không được activate |
-| Draft có rule `allow all` ngoài chủ đích | Lint/test phát hiện theo guardrail, reviewer có cơ sở từ chối |
-| Reviewer duyệt hash A, author thay thành hash B | Approval A không hợp lệ cho B |
-| User chỉ có quyền `policy:draft` gọi publish | Bị từ chối; active pointer không đổi |
-| Admin tenant A phát hành cho tenant B | Bị chặn do sai scope; không sửa channel B |
-| Hai publish đồng thời cùng expectedRevision | Chỉ một publish thành công; lần còn lại nhận conflict |
-| Publisher audit/outbox lỗi trong transaction | Con trỏ active không commit nếu audit là bắt buộc |
-| Rollback về revision đã biết tốt | `activeRevision` trở về bản cũ; `generation` tăng; audit có sự kiện rollback |
-| PDP nhận bundle khác scope hoặc hash sai | Không sử dụng; từ chối thực thi và báo lỗi vận hành |
-| Tenant A và B cùng revision number | Cache/PDP vẫn chọn đúng bundle theo scope |
-| Global deny xung đột tenant allow | Kết quả tuân theo thuật toán kết hợp đã thiết kế |
-| Không tìm thấy policy active cần thiết | Không tự cho phép request |
-| PDP/distributor timeout | Fail closed theo chính sách; không phát sinh hành động trái phép |
-| Invalidation bị mất | Poll/reconciliation phát hiện generation mới trong giới hạn được yêu cầu |
-| Role/grant bị thu hồi, policy chưa thay | Request tiếp theo bị đánh giá với membership hiện hành theo mục tiêu thu hồi |
-| Resource đổi trạng thái sau khi kiểm quyền | Không commit tác động trái phép khi điều kiện đã thay đổi |
-| User thử BOLA/IDOR bằng cách sửa resource ID | Resource ngoài tenant không được trả hoặc sửa; phản hồi không lộ metadata |
-| Production chưa phát hành policy staging | Không vô ý áp dụng revision staging ở production |
+| Revision has invalid JSON schema or unknown operator | Blocked at validation; never activated |
+| Draft has an unintended `allow all` rule | Caught by lint/test guardrails, giving reviewers grounds to reject |
+| Reviewer approves hash A, author changes it to hash B | Approval A is invalid for B |
+| User with only `policy:draft` calls publish | Denied; active pointer unchanged |
+| Admin of tenant A publishes for tenant B | Blocked due to wrong scope; channel B untouched |
+| Two concurrent publishes with same expectedRevision | Only one succeeds; the other receives a conflict |
+| Publisher audit/outbox fails inside transaction | Active pointer does not commit if auditing is mandatory |
+| Rollback to a known-good revision | `activeRevision` reverts to old version; `generation` increments; audit records rollback |
+| PDP receives a bundle with wrong scope or bad hash | Rejected; execution denied and operational error alerted |
+| Tenant A and B share the same revision number | Cache/PDP still selects the right bundle per scope |
+| Global deny conflicts with tenant allow | Outcome follows the designed combining algorithm |
+| Required active policy not found | Request is not automatically allowed |
+| PDP/distributor timeout | Fails closed per policy; no unauthorized action occurs |
+| Invalidation message lost | Poll/reconciliation detects new generation within required SLA |
+| Role/grant revoked while policy unchanged | Next request evaluates against current membership per revocation target |
+| Resource state changes after permission check | Unauthorized side effect does not commit after conditions changed |
+| User attempts BOLA/IDOR by modifying resource ID | Cross-tenant resource is neither returned nor modified; response leaks no metadata |
+| Production has not released staging policy | Staging revision is never accidentally applied in production |
 
-Đối với kiểm thử tích hợp, ghi lại **revision/generation được sử dụng trong quyết định**, cùng `requestId` và các trường audit đủ để tái dựng ca lỗi. Xác minh cả response và trạng thái dữ liệu: HTTP `403` nhưng database đã cập nhật vẫn là lỗ hổng phân quyền.
+For integration tests, log the **revision/generation used in the decision**, along with `requestId` and audit fields sufficient to reproduce failures. Verify both responses and data state: an HTTP `403` where the database was still updated remains an authorization vulnerability.
 
-## 13. Tình huống thực hành: đổi chính sách xuất báo cáo
+## 13. Practical scenario: changing report export policy
 
-Ứng dụng có hai tenant:
+An application has two tenants:
 
-- **Tenant A:** role `analyst` được xem dashboard nhưng không được xuất dữ liệu khách hàng.
-- **Tenant B:** role `analyst` được xuất báo cáo tổng hợp khi `classification=internal` và người dùng vừa xác thực mạnh.
-- **Global baseline:** không được xuất dữ liệu khách hàng thuộc tenant khác và không cho phép nếu không xác định được owner/tenant của tập dữ liệu.
+- **Tenant A:** role `analyst` may view dashboards but may not export customer data.
+- **Tenant B:** role `analyst` may export summary reports when `classification=internal` and the user has recently performed strong authentication.
+- **Global baseline:** never export customer data belonging to another tenant, and never allow export if the dataset's owner/tenant cannot be determined.
 
-Nhóm sản phẩm muốn cho `analyst` của tenant A quyền xuất báo cáo tổng hợp có điều kiện. Hãy thiết kế một thay đổi qua repository:
+The product team wants to grant Tenant A's `analyst` conditional permission to export summary reports. Design a change through the repository:
 
-1. Tạo revision mới của effective bundle cho tenant A, không sửa nội dung revision đang active.
-2. Mô tả rule `allow` cho `report:export` và cách giữ nguyên global deny.
-3. Chuẩn bị ca test cho ba nhóm: `analyst` ở A, `analyst` ở B và người ngoài tenant. Thêm ca policy engine timeout, thiếu `classification` và export chứa dữ liệu chéo tenant.
-4. Yêu cầu review và phê duyệt đúng revision/hash; thử ở staging rồi publish production bằng `expectedRevision`.
-5. Ghi sự kiện activate, kiểm tra generation ở PDP và đo tỷ lệ `report:export` allow/deny sau phát hành.
-6. Nếu phát hiện xuất dữ liệu sai phạm vi, quay con trỏ về revision trước, bảo đảm các PDP nhận revision mới đang active và xác minh lại các thao tác nhạy cảm.
+1. Create a new revision of the effective bundle for Tenant A without modifying the currently active revision's content.
+2. Specify the `allow` rule for `report:export` and how the global deny remains intact.
+3. Prepare test cases for three groups: `analyst` in A, `analyst` in B, and an external non-tenant user. Add cases for policy engine timeout, missing `classification`, and an export containing cross-tenant data.
+4. Require review and approval bound to the exact revision/hash; test in staging, then publish to production using `expectedRevision`.
+5. Record the activation event, verify generation on PDPs, and measure `report:export` allow/deny rates post-release.
+6. If out-of-scope data export is detected, revert the pointer to the prior revision, verify PDPs adopt the newly active revision, and re-verify sensitive operations.
 
-Một đáp án đúng phải mô tả được **policy nào đang có hiệu lực cho tenant và môi trường nào**, kiểm quyền trên **subject – action – resource – context** bằng dữ liệu đáng tin cậy, có kiểm thử chống cấp quyền ngoài dự kiến và có đường rollback được kiểm soát.
+A complete solution must specify **which policy is active for which tenant and environment**, check permissions across **subject – action – resource – context** using trusted data, include tests against unintended grants, and provide a controlled rollback path.
 
-## 14. Checklist áp dụng
+## 14. Adoption checklist
 
-Trước khi đưa policy repository vào môi trường thật, kiểm tra các câu hỏi sau:
+Before taking a policy repository into production, check these questions:
 
-- Chính sách có **schema, revision và nội dung bất biến** để xác định chính xác thứ đã được duyệt và phát hành không?
-- Mỗi bản đang chạy có **scope/tenant/environment** cụ thể, với một con trỏ active và quy tắc kết hợp rõ ràng không?
-- Quyền `draft / approve / publish / rollback` có được thực thi tại server và ghi audit độc lập không?
-- Pipeline có kiểm tra schema, quyền tăng thêm, trường hợp từ chối và truy cập chéo tenant trước khi activate không?
-- Publisher có xử lý cạnh tranh, đảm bảo audit và thông báo cache invalidation không?
-- PDP/PEP có từ chối an toàn khi chính sách không có, bị hỏng, lỗi nguồn hoặc không đủ độ tươi không?
-- Có giám sát revision/generation đang chạy, độ trễ phân phối, tỷ lệ từ chối và quy trình rollback đã kiểm thử không?
-- Các endpoint và worker thực thi dữ liệu có kiểm quyền theo **resource thật và tenant hiện hành**, kể cả khi thay đổi chính sách trong lúc request đang chạy không?
+- Does each policy have a **schema, revision, and immutable content** to uniquely identify what was approved and released?
+- Does every running version have an explicit **scope/tenant/environment**, a single active pointer, and clear combining rules?
+- Are `draft / approve / publish / rollback` permissions enforced on the server and independently audited?
+- Does the pipeline verify schemas, privilege expansions, denial cases, and cross-tenant access before activation?
+- Does the publisher handle concurrency, guarantee auditing, and broadcast cache invalidations?
+- Do PDPs/PEPs fail safely when policies are missing, corrupted, experiencing source errors, or insufficiently fresh?
+- Are active revisions/generations, distribution latency, denial rates, and tested rollback procedures monitored?
+- Do data-executing endpoints and workers enforce permissions against **actual resources and current tenants**, even when policies change mid-request?
 
-Một policy repository được thiết kế tốt tạo ra **tính truy nguyên và khả năng kiểm soát thay đổi** cho hệ thống phân quyền. An toàn của toàn hệ thống phụ thuộc đồng thời vào nguồn dữ liệu quyền hiện hành, cách phân phối revision, đánh giá chính sách và điểm thực thi quyền tại server.
+A well-designed policy repository delivers **traceability and change control** for an authorization system. Overall system security depends simultaneously on current entitlement data sources, revision distribution, policy evaluation, and server-side enforcement points.

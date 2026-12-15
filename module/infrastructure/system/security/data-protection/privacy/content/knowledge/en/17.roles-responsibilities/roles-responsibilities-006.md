@@ -1,583 +1,583 @@
-# Trách nhiệm của pháp chế và compliance
+# Responsibilities of Legal and Compliance
 
-Một nền tảng học tập muốn bổ sung tính năng gợi ý khóa học bằng AI. Nhóm kỹ thuật dự kiến dùng lịch sử xem bài, thời gian đăng nhập, kết quả kiểm tra và thông tin đơn vị công tác. Nhóm sản phẩm nói: **“Nhờ pháp chế duyệt chính sách quyền riêng tư, còn lại chúng tôi triển khai.”** Pháp chế trả lời rằng cần xác định mục đích, căn cứ xử lý, vai trò nhà cung cấp AI và tác động đối với người học. Compliance hỏi thêm ai sẽ kiểm tra hệ thống có thực thi đúng các điều kiện đã duyệt sau khi ra mắt.
+A learning platform plans to add an AI course recommendation feature. Engineering expects to use lesson viewing history, login timestamps, quiz results, and workplace department info. Product says: **“Ask Legal to approve the privacy policy, and we will build the rest.”** Legal replies that the purpose, processing basis, AI vendor role, and impact on learners must be established first. Compliance additionally asks who will verify that the live system enforces approved conditions after launch.
 
-Tình huống này cho thấy: **pháp chế và compliance không chỉ là nơi ký xác nhận một văn bản trước khi phát hành**. Họ có trách nhiệm khác nhau nhưng phối hợp chặt chẽ để chuyển các yêu cầu quyền riêng tư thành quy tắc quản trị, quyết định có căn cứ, bằng chứng thực thi và cơ chế giám sát trong toàn bộ vòng đời dữ liệu.
+This scenario shows that **Legal and Compliance are not merely a sign-off desk before release**. They hold distinct yet tightly coordinated responsibilities to translate privacy requirements into governance rules, grounded decisions, execution evidence, and monitoring mechanisms across the entire data lifecycle.
 
-Bài thuộc chương **Vai trò và trách nhiệm** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Trong phạm vi học về bảo vệ quyền riêng tư từ xác định mục đích, giảm thu thập, thông báo minh bạch, quyền chủ thể, *Privacy by Design*, chia sẻ, lưu giữ, xóa và đánh giá tác động, bài làm rõ **pháp chế làm gì, compliance làm gì, phối hợp với ai, đầu ra nào cần có và khi nào phải chuyển cấp quyết định**.
+This lesson belongs to the **Roles and responsibilities** chapter of module **SECURITY_DATA_PROTECTION_PRIVACY**. Within the scope of learning privacy protection from purpose specification, collection minimization, transparent notice, subject rights, *Privacy by Design*, sharing, retention, deletion, and impact assessment, it clarifies **what Legal does, what Compliance does, who they partner with, what outputs are required, and when decisions must escalate**.
 
-> **Giới hạn pháp lý:** Cơ cấu pháp chế, compliance, DPO/cán bộ bảo vệ dữ liệu, quyền quyết định và nghĩa vụ tuân thủ thay đổi theo pháp luật áp dụng, ngành, quy mô và vai trò của tổ chức. Không có một sơ đồ tổ chức hoặc điều luật chung cho mọi quốc gia. Các ví dụ, hạn xử lý và mẫu hồ sơ dưới đây mang tính hướng dẫn; quyết định thật phải dựa trên quy định hiện hành, bối cảnh xử lý và thẩm quyền được xác định.
+> **Legal boundary:** The structure of Legal, Compliance, DPO/data protection officers, decision rights, and compliance obligations varies by applicable law, sector, size, and organizational role. No single org chart or statute fits every country. Examples, deadlines, and record templates below are illustrative; real decisions must rely on effective regulations, processing context, and defined authority.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chức năng **pháp chế (Legal)** và **tuân thủ (Compliance)** trong một chương trình bảo vệ dữ liệu cá nhân.
-2. Giải thích vai trò riêng của **DPO/đầu mối quyền riêng tư**, người quyết định mục đích xử lý, nhà cung cấp, bảo mật và các nhóm triển khai.
-3. Xác định trách nhiệm pháp chế/compliance tại mỗi giai đoạn: đề xuất tính năng, xác định căn cứ, thiết kế, triển khai, vận hành, xử lý yêu cầu quyền, lưu giữ và xóa.
-4. Thiết kế quy trình đánh giá thay đổi sản phẩm có **đầu vào, điểm quyết định, điều kiện phát hành, người phụ trách và bằng chứng**.
-5. Lập ma trận RACI, hồ sơ mục đích–căn cứ, sổ nghĩa vụ, sổ rủi ro, báo cáo sai lệch và kế hoạch khắc phục.
-6. Phân biệt việc **đánh giá pháp lý**, **kiểm tra tuân thủ vận hành**, **giám sát độc lập** và **quyết định chấp nhận rủi ro**.
-7. Phân tích tình huống nền tảng học tập chia sẻ dữ liệu cho AI, xuất điểm tham gia cho HR và xử lý yêu cầu xóa.
+1. Distinguish **Legal** and **Compliance** functions within a personal data protection program.
+2. Explain the distinct roles of the **DPO/privacy focal point**, processing purpose deciders, vendors, security, and implementation teams.
+3. Define Legal/Compliance duties at each stage: feature proposal, basis identification, design, implementation, operations, rights handling, retention, and deletion.
+4. Design a product change review process with **inputs, decision gates, release conditions, owners, and evidence**.
+5. Build RACI matrices, purpose–basis dossiers, obligation registers, risk registers, deviation reports, and remediation plans.
+6. Distinguish **legal assessment**, **operational compliance checking**, **independent oversight**, and **risk-acceptance decisions**.
+7. Analyze scenarios where a learning platform shares data with AI, exports engagement scores to HR, and handles deletion requests.
 
-## 2. Vì sao phải tách rõ pháp chế và compliance?
+## 2. Why Separate Legal and Compliance Clearly?
 
-### 2.1. Pháp chế tập trung vào diễn giải và áp dụng quy định
+### 2.1. Legal Focuses on Interpreting and Applying Regulations
 
-Nhóm **pháp chế** thường hỗ trợ xác định:
+The **Legal** team typically helps establish:
 
-- Những bộ luật, quy định, nghĩa vụ hợp đồng và hướng dẫn pháp lý nào thực sự áp dụng.
-- Vai trò của tổ chức và các bên trong từng hoạt động xử lý.
-- Mục đích và **cơ sở xử lý** nào có thể phù hợp, với điều kiện, giới hạn và bằng chứng gì.
-- Nghĩa vụ thông báo, lựa chọn, thực hiện quyền chủ thể, lưu giữ, xóa, chia sẻ và chuyển dữ liệu.
-- Cần đánh giá tác động, tham vấn hoặc thông báo đến cơ quan có thẩm quyền khi nào, theo quy định áp dụng.
-- Điều khoản với nhà cung cấp, khách hàng, đối tác và các trách nhiệm khi xảy ra tranh chấp hoặc sự cố.
-- Những điểm chưa chắc chắn cần nghiên cứu, lấy ý kiến chuyên môn hoặc chuyển người có thẩm quyền.
+- Which laws, regulations, contractual duties, and regulatory guidance actually apply.
+- Roles of the organization and parties in each processing activity.
+- Which purposes and **processing bases** are appropriate, with what conditions, limits, and evidence.
+- Obligations regarding notice, choice, subject rights execution, retention, deletion, sharing, and transfers.
+- When impact assessments, consultations, or notifications to authorities are required under applicable rules.
+- Terms with vendors, customers, partners, and liabilities during disputes or incidents.
+- Uncertainties needing research, specialist opinions, or escalation to authorized decision-makers.
 
-**Đầu ra của pháp chế** không chỉ là một chữ “OK” mà là phân tích có phạm vi, điều kiện, ngoại lệ, rủi ro pháp lý và phương án cần triển khai.
+**Legal’s output** is not merely an “OK,” but a scoped analysis with conditions, exceptions, legal risks, and required implementation paths.
 
-### 2.2. Compliance tập trung vào làm cho nghĩa vụ được thực hiện và kiểm chứng
+### 2.2. Compliance Focuses on Making Obligations Executable and Verifiable
 
-Nhóm **compliance** thường thiết kế hoặc điều phối:
+The **Compliance** team typically designs or coordinates:
 
-- Sổ đăng ký nghĩa vụ, chính sách, tiêu chuẩn và kiểm soát nội bộ.
-- Quy trình tiếp nhận thay đổi, rà soát trước phát hành và kiểm tra sau phát hành.
-- Danh mục bằng chứng: ai duyệt, ai triển khai, kiểm tra gì, kết quả ra sao.
-- Đào tạo, truyền thông nội bộ và xác định người chịu trách nhiệm.
-- Theo dõi kiểm soát, kiểm tra mẫu, phát hiện sai lệch, mở hành động khắc phục.
-- Chỉ số tuân thủ, hạn hành động, báo cáo quản trị và leo thang.
-- Chuẩn bị cho hoạt động kiểm tra, đánh giá nội bộ hoặc bên ngoài.
+- Obligation registers, policies, standards, and internal controls.
+- Change intake workflows, pre-release reviews, and post-release checks.
+- Evidence catalogs: who approved, who implemented, what was tested, and results.
+- Training, internal communications, and accountability assignment.
+- Control monitoring, sample testing, deviation detection, and opening corrective actions.
+- Compliance metrics, action deadlines, governance reporting, and escalations.
+- Readiness for internal or external audits and inspections.
 
-**Đầu ra của compliance** là khả năng trả lời: “Quy định đã được chuyển thành kiểm soát nào, có hoạt động không, ai chịu trách nhiệm và bằng chứng ở đâu?”
+**Compliance’s output** is the ability to answer: “Which controls implement the requirement, are they working, who owns them, and where is the evidence?”
 
-### 2.3. Hai bên không thể thay nhau hoàn toàn
+### 2.3. Neither Can Fully Replace the Other
 
-| Câu hỏi | Pháp chế dẫn dắt phần nào? | Compliance dẫn dắt phần nào? |
+| Question | What Legal Leads | What Compliance Leads |
 | --- | --- | --- |
-| Có quy định nào áp dụng? | Phân tích luật, vai trò và phạm vi. | Đưa nghĩa vụ đã xác định vào register và cơ chế theo dõi. |
-| Một tính năng được phép xử lý dữ liệu nào? | Đánh giá căn cứ, giới hạn và điều kiện. | Kiểm tra các điều kiện đã được triển khai và thử nghiệm. |
-| Thông báo quyền riêng tư cần ghi gì? | Kiểm tra nghĩa vụ và độ chính xác pháp lý. | Quản lý phiên bản, phê duyệt, thời điểm hiển thị, bằng chứng. |
-| Hợp đồng với nhà cung cấp cần điều khoản nào? | Soạn/rà soát trách nhiệm và điều kiện pháp lý. | Theo dõi yêu cầu đánh giá, tái kiểm tra và bằng chứng thực thi. |
-| Yêu cầu xóa có ngoại lệ không? | Đánh giá quyền và nghĩa vụ giữ dữ liệu. | Theo dõi quy trình, tác vụ xóa, xác minh, phản hồi và hạn. |
-| Một kiểm soát vận hành lỗi? | Đánh giá nghĩa vụ/hệ quả pháp lý phát sinh. | Ghi phát hiện, giao chủ sở hữu, theo dõi khắc phục và kiểm thử lại. |
+| Which rules apply? | Analyze laws, roles, and scope. | Map identified obligations into registers and tracking mechanisms. |
+| Which data may a feature process? | Assess bases, boundaries, and conditions. | Verify conditions are implemented and tested. |
+| What must the privacy notice state? | Check statutory duties and legal accuracy. | Manage versions, approvals, display timing, and evidence. |
+| Which terms must vendor contracts contain? | Draft/review legal liabilities and conditions. | Track assessment requirements, re-checks, and execution evidence. |
+| Does a deletion request have exceptions? | Evaluate rights and retention duties. | Track workflows, delete tasks, verification, replies, and deadlines. |
+| Did an operational control fail? | Assess resulting legal obligations/consequences. | Log findings, assign owners, track fixes, and retest. |
 
-Tên nhóm có thể khác nhau; ở tổ chức nhỏ một người có thể kiêm nhiệm. **Kiêm nhiệm không có nghĩa được bỏ qua việc phân biệt nhiệm vụ, thẩm quyền phê duyệt và kiểm tra độc lập khi cần.**
+Team names vary; in small organizations one person may hold both duties. **Dual-hatting does not remove the need to separate duties, approval authority, and independent checking where required.**
 
-## 3. Vai trò pháp lý của tổ chức khác với tên phòng ban
+## 3. An Organization’s Legal Role Differs From Department Names
 
-Một tổ chức có phòng “Legal” không tự động là bên kiểm soát mọi dữ liệu mà họ nhận. Phải xác định **vai trò thực tế của các pháp nhân và bên xử lý** theo khung luật áp dụng.
+Having a “Legal” department does not automatically make an organization the controller of all data it receives. Establish the **actual roles of legal entities and processors** under applicable legal frameworks.
 
-### 3.1. Bên quyết định mục đích và phương tiện xử lý
+### 3.1. Entities Deciding Purposes and Means of Processing
 
-Trong một số hệ thống pháp luật, có cách phân biệt tương tự **controller** và **processor**. Ví dụ, bên quyết định mục đích và phương tiện thiết yếu của xử lý có trách nhiệm khác bên xử lý theo chỉ dẫn. Có thể tồn tại trường hợp nhiều bên cùng quyết định hoặc một nhà cung cấp xử lý cho mục đích riêng.
+In some legal systems, distinctions analogous to **controller** and **processor** apply. For instance, the party deciding purposes and essential means bears different duties from one processing on instructions. Multiple parties may also decide jointly, or a vendor may process for its own purposes.
 
-Pháp chế cần cùng nghiệp vụ/kỹ thuật xác định:
+Legal must work with business/engineering to determine:
 
-1. Ai quyết định **vì sao** dữ liệu được dùng?
-2. Ai quyết định các **phương tiện thiết yếu**?
-3. Ai chỉ thực hiện xử lý theo chỉ dẫn và trong phạm vi nào?
-4. Những bên nào tự đặt mục đích mới?
-5. Ai có trách nhiệm thông báo, nhận yêu cầu quyền, quản lý bên nhận và kiểm tra điều kiện chuyển dữ liệu?
+1. Who decides **why** data is used?
+2. Who decides **essential means**?
+3. Who merely processes on instructions and within what scope?
+4. Which parties establish new independent purposes?
+5. Who handles notices, rights intake, recipient management, and transfer checks?
 
-**Không suy vai trò chỉ từ câu chữ hợp đồng** nếu hành vi thực tế khác. Cũng không tự dùng thuật ngữ controller/processor của một khung pháp luật làm nhãn bắt buộc cho mọi nơi.
+**Never infer roles solely from contract wording** if real behavior differs. Nor treat controller/processor terms from one legal regime as mandatory labels everywhere.
 
-### 3.2. Pháp chế không “sở hữu” toàn bộ dữ liệu
+### 3.2. Legal Does Not “Own” All Data
 
-Chủ sản phẩm quyết định tính năng trong phạm vi thẩm quyền; data owner chịu trách nhiệm nguồn dữ liệu; kỹ thuật vận hành hạ tầng; bảo mật quản lý nhiều kiểm soát; lãnh đạo chịu trách nhiệm các quyết định đã được phân cấp.
+Product owners decide features within authority; data owners manage source data; engineering runs infrastructure; security manages many controls; leadership holds accountability for delegated decisions.
 
-Pháp chế giúp định nghĩa **ranh giới pháp lý**, nhưng họ thường không có quyền hoặc năng lực xác thực từng payload API. Compliance theo dõi kiểm soát, nhưng họ không tự sửa logic backend nếu không được giao và kiểm tra phù hợp.
+Legal helps define **legal boundaries**, yet rarely holds permission or capability to inspect every API payload. Compliance monitors controls, yet does not rewrite backend logic unless assigned and verified properly.
 
-### 3.3. DPO hoặc đầu mối bảo vệ dữ liệu là vai trò cần xem riêng
+### 3.3. DPO or Data Protection Focal Point Requires Separate Consideration
 
-Một số quy định yêu cầu hoặc khuyến khích bổ nhiệm **DPO (Data Protection Officer)** hay vị trí tương đương với nhiệm vụ và yêu cầu độc lập cụ thể. DPO không mặc nhiên đồng nghĩa trưởng phòng pháp chế, compliance hoặc CISO.
+Some rules require or encourage appointing a **DPO (Data Protection Officer)** or equivalent role with specific tasks and independence criteria. A DPO does not automatically equate to the head of Legal, Compliance, or CISO.
 
-Các điểm cần xem theo luật áp dụng:
+Points to examine under applicable law:
 
-- Có bắt buộc chỉ định hay không; ai có thể đảm nhận?
-- Nhiệm vụ tư vấn, giám sát, đào tạo và phối hợp cơ quan/chủ thể dữ liệu.
-- Cách bảo đảm độc lập chuyên môn, không xung đột lợi ích, có nguồn lực.
-- Có được tham gia sớm trong những quyết định liên quan đến dữ liệu hay không.
-- Vai trò giám sát/tư vấn khác với **trách nhiệm của tổ chức trong việc xử lý hợp lệ**.
+- Whether designation is mandatory; who qualifies?
+- Advisory, oversight, training, and regulator/subject liaison tasks.
+- How specialist independence, freedom from conflicts of interest, and resources are protected.
+- Whether engaged early in data-related decisions.
+- How advisory/oversight differs from **the organization’s responsibility for compliant processing**.
 
-**Không dùng DPO làm “người ký miễn trách nhiệm”** để tổ chức triển khai hoạt động chưa đáp ứng điều kiện.
+**Never use a DPO as an “indemnity signer”** to ship activities lacking required conditions.
 
-## 4. Ba tuyến trách nhiệm cần phân biệt
+## 4. Three Lines of Accountability to Distinguish
 
-Một mô hình điều hành hữu ích có thể phân biệt:
+A useful governance model distinguishes:
 
-1. **Người sở hữu hoạt động và thực thi kiểm soát:** product owner, bộ phận nghiệp vụ, kỹ thuật, data owner, nhà cung cấp theo vai trò.
-2. **Nhóm thiết lập yêu cầu và giám sát tuân thủ:** pháp chế, compliance, privacy office hoặc DPO trong phạm vi nhiệm vụ.
-3. **Đánh giá độc lập:** kiểm toán nội bộ hoặc chức năng được giao kiểm tra độc lập khi phù hợp.
+1. **Activity owners and control executors:** product owners, business units, engineering, data owners, vendors by role.
+2. **Requirement setters and compliance monitors:** legal, compliance, privacy office, or DPO within mandate.
+3. **Independent assurance:** internal audit or functions tasked with independent verification where fitting.
 
-Đây là mô hình tổ chức tham khảo, **không áp đặt một sơ đồ “ba tuyến” bắt buộc**. Trách nhiệm và mức độc lập thực tế phải được xác định bởi tổ chức và yêu cầu pháp luật áp dụng.
+This is a reference organizational model, **not a mandated rigid “three lines” blueprint**. Actual responsibilities and independence levels must be defined by the organization and applicable law.
 
-### 4.1. Tại sao không để người tự triển khai tự xác nhận mọi thứ?
+### 4.1. Why Not Let Implementers Self-Certify Everything?
 
-Một nhóm phát triển có thể viết code xử lý rút lại sự đồng ý rồi tự kết luận “hoàn toàn tuân thủ” mà không thử queue, đối tác hoặc trường hợp restore. Rủi ro thiên lệch và bỏ sót lớn hơn nếu **không có người rà soát khác nhìn vào bằng chứng và mục đích thực tế**.
+A dev team might code consent withdrawal and self-declare “fully compliant” without testing queues, partners, or restores. Bias and blind spots grow if **no separate reviewer examines real evidence and actual purposes**.
 
-### 4.2. Ai quyết định chấp nhận rủi ro còn lại?
+### 4.2. Who Decides Residual Risk Acceptance?
 
-Pháp chế nêu điều kiện pháp lý; privacy/compliance đánh giá hiệu quả kiểm soát; chủ sản phẩm nêu nhu cầu; người có thẩm quyền quản trị quyết định theo quy định và phân cấp. **Không ai được “chấp nhận” việc không đáp ứng một nghĩa vụ bắt buộc chỉ vì có áp lực tiến độ.**
+Legal states legal conditions; privacy/compliance evaluates control effectiveness; product owners state needs; authorized governance leaders decide per policies and delegation. **No one may “accept” non-compliance with a mandatory obligation merely due to schedule pressure.**
 
-Nếu chưa xác định đủ căn cứ hoặc rủi ro không nằm trong ngưỡng được phép, có thể phải **dừng, thu hẹp hoặc hoãn triển khai** và chuyển đánh giá tiếp.
+If bases remain unverified or risks exceed allowed thresholds, it may be necessary to **halt, narrow, or delay deployment** and escalate for further review.
 
-## 5. Công việc theo toàn bộ vòng đời dữ liệu
+## 5. Work Across the Entire Data Lifecycle
 
-| Giai đoạn | Trách nhiệm pháp chế | Trách nhiệm compliance | Bên thực thi chủ yếu |
+| Stage | Legal Responsibility | Compliance Responsibility | Primary Executor |
 | --- | --- | --- | --- |
-| Xác định mục đích | Phân tích điều kiện/mục đích và căn cứ. | Bảo đảm có hồ sơ mục đích và điểm phê duyệt. | Product, nghiệp vụ, data owner. |
-| Thiết kế thu thập | Đánh giá thông tin bắt buộc, điều kiện, dữ liệu nhạy cảm. | Theo dõi kiểm soát tối thiểu hóa/schema. | UX, frontend, backend. |
-| Thông báo/lựa chọn | Kiểm tra nghĩa vụ thông báo, consent khi áp dụng. | Kiểm tra phiên bản, hiển thị, bằng chứng và trạng thái lựa chọn. | UX/content, kỹ thuật. |
-| Sử dụng và phân tích | Xem có mục đích mới, suy luận, quyết định tự động không. | Theo dõi thay đổi, policy gate và testing. | Product, analytics, AI team. |
-| Chia sẻ/đối tác | Rà vai trò, thỏa thuận, chuyển dữ liệu, dùng tiếp. | Quản lý vendor lifecycle, bằng chứng và phát hiện lệch. | Procurement, vendor manager, kỹ thuật. |
-| Thực hiện quyền | Diễn giải quyền/ngoại lệ, cách tính hạn theo luật. | Vận hành SLA, theo dõi trạng thái và kiểm chứng. | DSAR team, hỗ trợ, kỹ thuật. |
-| Lưu giữ/xóa | Đánh giá thời hạn, legal hold, quyền xóa. | Theo dõi retention register, job, restore test và ngoại lệ. | Data, SRE, vận hành. |
-| Rủi ro/sự cố | Đánh giá nghĩa vụ và thông báo pháp lý. | Theo dõi sự cố, khắc phục, báo cáo và bài học. | Security/incident response, nghiệp vụ. |
-| Rà soát định kỳ | Xem thay đổi luật và ý nghĩa pháp lý mới. | Kiểm tra kiểm soát, bằng chứng, KPI, audit. | Các chủ sở hữu kiểm soát. |
+| Purpose specification | Analyze purpose conditions and bases. | Ensure purpose dossier and approval gate exist. | Product, business, data owner. |
+| Collection design | Evaluate required info, conditions, sensitive data. | Track minimization/schema controls. | UX, frontend, backend. |
+| Notice/choice | Check notice and consent duties where applicable. | Check versions, placement, evidence, and choice states. | UX/content, engineering. |
+| Use and analytics | Check for new purposes, inferences, automated decisions. | Monitor changes, policy gates, and testing. | Product, analytics, AI team. |
+| Sharing/partners | Review roles, agreements, transfers, onward use. | Manage vendor lifecycle, evidence, and drift detection. | Procurement, vendor manager, engineering. |
+| Rights fulfillment | Interpret rights/exceptions, statutory deadline calculation. | Operate SLAs, track statuses, and verify. | DSAR team, support, engineering. |
+| Retention/deletion | Evaluate lifetimes, legal holds, erasure rights. | Monitor retention register, jobs, restore tests, exceptions. | Data, SRE, operations. |
+| Risk/incidents | Assess legal duties and statutory notifications. | Track incidents, fixes, reporting, and lessons. | Security/incident response, business. |
+| Periodic review | Monitor legal changes and new interpretations. | Audit controls, evidence, KPIs. | Control owners. |
 
-Không phải lúc nào pháp chế cũng phải xử lý trực tiếp từng giao dịch thông thường. Mục tiêu là **định nghĩa các quy tắc ổn định**, các tình huống cần chuyển chuyên trách và việc giám sát đủ đáng tin cậy.
+Legal need not manually clear every routine transaction. The aim is **defining stable rules**, clear escalation triggers, and trustworthy oversight.
 
-## 6. Xây dựng sổ nghĩa vụ và bản đồ luật áp dụng
+## 6. Building an Obligation Register and Applicable Law Map
 
-### 6.1. Khởi đầu từ hoạt động cụ thể
+### 6.1. Start From Concrete Activities
 
-Trước khi viết “chúng tôi tuân thủ mọi luật về dữ liệu cá nhân”, cần xác định:
+Before writing “we comply with all personal data laws,” establish:
 
-- Tổ chức đang cung cấp loại dịch vụ nào, cho nhóm người nào?
-- Dữ liệu được thu tại đâu, từ ai và chuyển đến những nơi nào?
-- Tổ chức quyết định mục đích hay xử lý theo chỉ dẫn của một bên khác?
-- Có dữ liệu trẻ em, người lao động, sức khỏe hoặc loại dữ liệu cần bảo vệ tăng cường không?
-- Có nhà cung cấp, bên liên kết hoặc chuyển dữ liệu giữa những khu vực pháp lý không?
-- Hành vi nào có thể tạo quyết định ảnh hưởng đáng kể tới cá nhân?
-- Các nghĩa vụ về thông báo, lựa chọn, chứng minh, thời hạn và quyền chủ thể được kích hoạt như thế nào?
+- What services does the organization provide, and to which groups?
+- Where is data collected, from whom, and where does it go?
+- Does the organization decide purposes or process on another party’s instructions?
+- Is children’s, employee, health, or heightened-protection data involved?
+- Are there vendors, affiliates, or cross-jurisdiction data transfers?
+- Which behaviors generate decisions significantly affecting individuals?
+- How are notice, choice, proof, deadline, and subject rights obligations triggered?
 
-**Luật áp dụng không nên được suy ra chỉ từ nơi đặt server**, vì vai trò, chủ thể, thị trường, quan hệ và nhiều yếu tố pháp lý khác có thể liên quan.
+**Applicable law should not be inferred solely from server location**, as roles, subjects, markets, relationships, and other legal factors may apply.
 
-### 6.2. Sổ đăng ký nghĩa vụ (obligation register)
+### 6.2. Obligation Register
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Mã nghĩa vụ | Tham chiếu ổn định cho yêu cầu đã được xác định. |
-| Nguồn quy định và phiên bản | Văn bản/căn cứ có hiệu lực, cùng lịch sử cập nhật. |
-| Phạm vi áp dụng | Pháp nhân, khu vực, hoạt động, loại chủ thể, dữ liệu. |
-| Nội dung phải làm | Nghĩa vụ được diễn giải thành yêu cầu hành động cụ thể. |
-| Điều kiện/ngoại lệ | Trường hợp kích hoạt, ngoại lệ, tiêu chí cần đánh giá. |
-| Chủ sở hữu pháp lý | Người chịu trách nhiệm duy trì cách hiểu. |
-| Chủ kiểm soát | Nhóm thực thi hoạt động tương ứng. |
-| Bằng chứng | Artifact, log, kiểm thử, quyết định, phản hồi hoặc hồ sơ phù hợp. |
-| Tần suất xem lại | Định kỳ hoặc khi luật/tính năng/bên nhận thay đổi. |
-| Trạng thái | Đã đánh giá, chờ triển khai, đang hoạt động, sai lệch, cần xem lại. |
+| Obligation ID | Stable reference for an identified requirement. |
+| Regulatory source & version | Effective law/basis plus update history. |
+| Applicable scope | Legal entity, region, activity, subject category, data. |
+| Required action | Obligation translated into concrete actionable requirement. |
+| Conditions/exceptions | Triggers, exemptions, assessment criteria. |
+| Legal owner | Person accountable for maintaining interpretation. |
+| Control owner | Team executing corresponding operations. |
+| Evidence | Artifacts, logs, tests, decisions, replies, or matching records. |
+| Review frequency | Periodic or upon legal/feature/recipient changes. |
+| Status | Assessed, pending implementation, active, non-conforming, needs review. |
 
-### 6.3. Đừng nhầm số điều khoản với kiểm soát đang hoạt động
+### 6.3. Do Not Mistake Article Numbers for Working Controls
 
-Sổ nghĩa vụ nói “phải thông báo phù hợp” chỉ là bước đầu. Compliance cần truy vết đến **vị trí thông báo trong sản phẩm, phiên bản nội dung, kết quả kiểm tra mạng và quyền truy cập thực tế của người dùng**.
+An obligation register saying “must notify appropriately” is only step one. Compliance must trace through to **product notice placement, copy version, network test results, and real user access**.
 
-Một “tick xanh” trong bảng nghĩa vụ mà không gắn bằng chứng thực thi có thể tạo **cảm giác tuân thủ giả**.
+A “green tick” in an obligation spreadsheet unattached to execution evidence creates **false compliance assurance**.
 
-### 6.4. Quản lý thay đổi pháp luật
+### 6.4. Managing Legal Changes
 
-Pháp chế cần có cách tiếp nhận và đánh giá khi luật, văn bản hướng dẫn, hợp đồng mẫu hoặc cách diễn giải liên quan thay đổi. Compliance cần xác định **quy tắc nào, hệ thống nào và owner nào** phải cập nhật, đặt hạn nội bộ, kiểm chứng triển khai và ghi lý do khi chưa áp dụng.
+Legal needs a mechanism to intake and assess changes in laws, guidelines, standard contracts, or interpretations. Compliance must identify **which rules, systems, and owners** must update, set internal deadlines, verify rollout, and document gaps when unapplied.
 
-Không tự dùng ngày sửa chính sách website làm bằng chứng mọi hệ thống đã được cập nhật.
+Never treat the website policy’s “last updated” date as proof that all systems updated.
 
-## 7. Thẩm định mục đích, cơ sở xử lý và tính cần thiết
+## 7. Validating Purpose, Processing Basis, and Necessity
 
-### 7.1. Một hoạt động không thể có căn cứ “toàn công ty”
+### 7.1. An Activity Cannot Share One “Company-Wide” Basis
 
-Ví dụ cùng email người học có thể phục vụ:
+For example, the same learner email might serve:
 
-- Xác thực tài khoản.
-- Gửi thông báo khóa học cần thiết.
-- Gửi bản tin giới thiệu khóa mới.
-- Tạo nhóm quảng cáo.
-- Kết nối lịch sử học với điểm tham gia lao động.
+- Account authentication.
+- Necessary course notifications.
+- Newsletters promoting new courses.
+- Ad audience creation.
+- Linking study history to workplace attendance scores.
 
-Đây là những **mục đích có thể có điều kiện và căn cứ khác nhau**. Pháp chế cần xác định cách đánh giá từng hoạt động; compliance bảo đảm bản ghi không bị thay bằng một cờ chung kiểu `consented=true`.
+These are **purposes potentially carrying distinct conditions and bases**. Legal defines per-activity assessment rules; compliance ensures records are not replaced by a generic `consented=true` flag.
 
-### 7.2. Cần ghi những câu hỏi nào?
+### 7.2. Questions to Record
 
-1. Mục đích đủ cụ thể hay mới chỉ là “cải thiện trải nghiệm”?
-2. Dữ liệu nào thật sự cần cho kết quả dự kiến?
-3. Căn cứ xử lý nào có thể áp dụng và những điều kiện nào phải đáp ứng?
-4. Nếu dựa trên sự đồng ý, lựa chọn có thực chất, cụ thể, dễ rút lại và được chứng minh phù hợp không?
-5. Nếu dùng căn cứ khác, nghĩa vụ và quyền liên quan được đánh giá thế nào?
-6. Có dữ liệu nhạy cảm, trẻ em, nhân viên hoặc chênh lệch quyền lực không?
-7. Có nguồn dữ liệu gián tiếp hoặc người thứ ba trong tài liệu gửi lên không?
-8. Việc dùng lại dữ liệu có tạo mục đích mới ngoài phạm vi ban đầu không?
-9. Có phương án **không thu hoặc thu ít hơn** mà vẫn đạt mục tiêu không?
-10. Ai chịu trách nhiệm rà soát lại khi sản phẩm đổi mục đích?
+1. Is the purpose concrete enough, or merely “improve experience”?
+2. Which data is genuinely required for the intended outcome?
+3. Which processing basis applies and which conditions must be met?
+4. If consent-based, is choice genuine, granular, easy to withdraw, and properly evidenced?
+5. If another basis applies, how are related obligations and rights assessed?
+6. Is sensitive data, children’s data, employee data, or power imbalance present?
+7. Are there indirect sources or third parties inside uploaded documents?
+8. Does data reuse create a new purpose beyond original scope?
+9. Is there a **zero-collection or lower-data option** achieving the goal?
+10. Who owns re-review if the product changes purpose?
 
-### 7.3. Không chuyển mọi vấn đề sang xin sự đồng ý
+### 7.3. Do Not Push Everything Into Asking Consent
 
-Một checkbox không thay cho việc đánh giá tính cần thiết, độ chính xác, quyền, thời hạn và tác động. Mặt khác, không phải hoạt động nào cũng phải dựa trên sự đồng ý. Pháp chế và compliance cần giúp sản phẩm **sử dụng căn cứ thực chất**, không chọn căn cứ thuận tiện chỉ để triển khai nhanh.
+A checkbox cannot replace evaluating necessity, accuracy, rights, retention, and impact. Conversely, not every activity must rest on consent. Legal and compliance must help products **rely on substantive bases**, not whichever basis seems fastest to ship.
 
-### 7.4. Hồ sơ đánh giá phải gắn với dữ liệu thật
+### 7.4. Assessment Dossiers Must Tie to Live Data
 
-Có thể lưu:
+Store:
 
-- Mã hoạt động và phiên bản.
-- Căn cứ/điều kiện được rà soát.
-- Trường dữ liệu và nguồn thực tế.
-- Luồng xử lý, bên nhận, hệ quả.
-- Điều kiện thông báo, quyền và lựa chọn.
-- Quy tắc lưu giữ/xóa.
-- Cơ sở nhận định, người tham gia và những điểm chưa rõ.
+- Activity ID and version.
+- Reviewed basis/conditions.
+- Actual data fields and sources.
+- Processing flows, recipients, consequences.
+- Notice, rights, and choice conditions.
+- Retention/deletion rules.
+- Reasoning, participants, and unresolved items.
 
-Hồ sơ phải được cập nhật khi thay **API, SDK, nguồn dữ liệu, đối tác hoặc mục đích**, không chỉ khi nội dung pháp lý được biên tập lại.
+Dossiers must update when **APIs, SDKs, data sources, partners, or purposes** change—not only when legal copy gets edited.
 
-## 8. Thông báo minh bạch và quản lý sự đồng ý
+## 8. Transparent Notices and Consent Management
 
-### 8.1. Pháp chế xác định điều kiện thông tin
+### 8.1. Legal Defines Disclosure Conditions
 
-Pháp chế rà soát nội dung nào phải được công bố, lúc nào, ở đâu và cho ai theo quy định. Nội dung có thể liên quan đến chủ thể xử lý, mục đích, loại dữ liệu, căn cứ, bên nhận, thời hạn/tiêu chí lưu, quyền và kênh liên hệ.
+Legal reviews what must be disclosed, when, where, and to whom under regulations—covering controller identity, purposes, data types, bases, recipients, retention/criteria, rights, and contact channels.
 
-Không chỉ rà một trang chính sách chung; **thời điểm thu có thể nằm ở form, SDK, API, thiết bị và luồng thu gián tiếp**.
+Do not review only a generic policy page; **collection moments can live in forms, SDKs, APIs, devices, and indirect flows**.
 
-### 8.2. Compliance kiểm tra tính nhất quán và thực thi
+### 8.2. Compliance Checks Consistency and Execution
 
-Những bằng chứng hữu ích:
+Useful evidence includes:
 
-- Phiên bản thông báo và mốc hiệu lực.
-- Vị trí thông báo trong luồng đăng ký, tải tệp, bật tính năng.
-- Kiểm thử khả năng tiếp cận/hiểu và các ngôn ngữ áp dụng.
-- Đối chiếu nội dung với payload, nhà cung cấp, SDK và metadata.
-- Cách quản lý lựa chọn, bằng chứng và rút lại khi cần sự đồng ý.
-- Cơ chế đánh giá lại khi mục đích mới hoặc bên nhận mới xuất hiện.
+- Notice versions and effective dates.
+- Notice placement in signup, file upload, and feature opt-in flows.
+- Accessibility/comprehension tests and supported languages.
+- Cross-checking copy against payloads, vendors, SDKs, and metadata.
+- Managing choices, evidence, and withdrawal when consent is required.
+- Reassessment triggers when new purposes or recipients appear.
 
-### 8.3. Không để thuật ngữ pháp lý che sự thật
+### 8.3. Do Not Let Legalese Hide Reality
 
-Câu “chúng tôi xử lý theo những lợi ích thích hợp nhằm tối ưu vận hành” không giúp người học biết liệu lịch sử xem video có được dùng cho chấm điểm lao động hay không.
+Saying “we process under appropriate interests to optimize operations” fails to tell learners whether video watch history scores employee performance.
 
-Pháp chế cần bảo đảm **câu chữ chính xác**, nhưng cũng cần cùng UX/content tạo **ngôn ngữ dễ hiểu và đúng thực tế**. Compliance kiểm thử việc người dùng nhìn thấy và hiểu được thông tin ở bối cảnh liên quan.
+Legal ensures **accurate wording**, yet must partner with UX/content for **plain language matching reality**. Compliance tests whether users see and grasp disclosures in context.
 
-### 8.4. Trẻ em và người đại diện
+### 8.4. Children and Representatives
 
-Nếu dịch vụ liên quan đến trẻ em, phải xem điều kiện theo tuổi/năng lực, ai có thẩm quyền đại diện, phạm vi đồng ý, quyền của trẻ và cách xác minh tương xứng. **Không tự dùng một ngưỡng tuổi cho mọi quốc gia hoặc coi người tự khai “phụ huynh” luôn có toàn quyền**.
+If services involve children, examine age/capacity thresholds, who holds representative authority, consent scope, children’s rights, and proportional verification. **Never apply one age threshold to all jurisdictions or assume any self-declared “parent” holds unlimited authority.**
 
-## 9. Quyền của chủ thể dữ liệu: từ diễn giải đến thực thi
+## 9. Data Subject Rights: From Interpretation to Execution
 
-### 9.1. Vai trò của pháp chế
+### 9.1. Role of Legal
 
-Pháp chế xác định quyền nào có thể áp dụng cho yêu cầu, điều kiện, ngoại lệ, hạn, cách tính hạn và nội dung giải thích cần thiết. Đặc biệt chú ý:
+Legal defines which rights apply to requests, conditions, exceptions, deadlines, deadline counting, and required explanation content—paying close attention to:
 
-- Yêu cầu truy cập có thông tin của người khác.
-- Sửa dữ liệu suy luận hoặc hồ sơ ảnh hưởng quyết định.
-- Xóa khi một phần dữ liệu có nghĩa vụ giữ.
-- Phản đối hoạt động tiếp thị hoặc hoạt động khác theo từng căn cứ.
-- Rút lại sự đồng ý khi hoạt động thực sự dựa vào căn cứ đó.
-- Yêu cầu từ người đại diện, trẻ em hoặc người không có tài khoản.
-- Nhiều yêu cầu trong một thông điệp hoặc tranh chấp quyền.
+- Access requests containing third-party data.
+- Rectifying inferred data or decision-impacting profiles.
+- Deletion when part of the data carries retention obligations.
+- Objecting to marketing or other activities per basis.
+- Withdrawing consent when processing genuinely relies on that basis.
+- Requests from representatives, children, or non-account holders.
+- Multiple rights in one message or disputed rights.
 
-### 9.2. Vai trò của compliance
+### 9.2. Role of Compliance
 
-Compliance tổ chức hoặc giám sát workflow:
+Compliance organizes or oversees the workflow:
 
-1. Nhận diện yêu cầu từ các kênh phù hợp.
-2. Ghi thời điểm **thực sự nhận**, không chỉ ngày tạo ticket.
-3. Xác minh tương xứng, tránh thu giấy tờ nhạy cảm mặc định.
-4. Phân loại quyền và phạm vi theo mục đích/dữ liệu.
-5. Tính hạn từ quy tắc pháp lý đã được đánh giá.
-6. Phân công tìm nguồn, thực thi và phối hợp bên nhận.
-7. Theo dõi trạng thái, phụ thuộc và cảnh báo trước hạn.
-8. Kiểm chứng thay đổi tại hệ thống và chuẩn bị phản hồi đúng thực tế.
-9. Lưu bằng chứng tối thiểu, hạn chế quyền truy cập và có lịch hết hạn.
+1. Recognize requests across appropriate channels.
+2. Log **actual receipt time**, not just ticket creation date.
+3. Verify proportionally, avoiding default collection of sensitive IDs.
+4. Classify rights and scope per purpose/data.
+5. Calculate deadlines using assessed statutory rules.
+6. Assign source lookup, execution, and recipient coordination.
+7. Monitor statuses, dependencies, and pre-deadline alerts.
+8. Verify system changes and prepare factual replies.
+9. Retain minimal evidence with restricted access and expiry schedules.
 
-**Trạng thái “đang xác minh” hoặc “chờ nhà cung cấp” không tự động dừng đồng hồ pháp lý.** Ảnh hưởng của từng sự kiện đến thời hạn phải được xác định theo quy định áp dụng.
+**“Pending verification” or “awaiting vendor” statuses do not automatically pause statutory clocks.** Each event’s effect on deadlines must match applicable regulations.
 
-### 9.3. Không chỉ đóng ticket
+### 9.3. Do Not Merely Close Tickets
 
-Một yêu cầu xóa có thể cần nhiều tác vụ tại database, cache, search index, warehouse, queue và đối tác. Nếu hệ thống trả `HTTP 202 Accepted`, đó có thể chỉ là **đã nhận tác vụ**, không phải đã xóa.
+A deletion request can span tasks in databases, caches, search indexes, warehouses, queues, and partners. A system returning `HTTP 202 Accepted` may only mean **task queued**, not deleted.
 
-Compliance cần bằng chứng **đã thực hiện và kiểm chứng trong phạm vi quyết định**, không chỉ trạng thái UI.
+Compliance requires evidence of **verified execution within decision scope**, not just UI statuses.
 
-### 9.4. Mẫu phân chia trách nhiệm
+### 9.4. Responsibility Split Pattern
 
-| Bước | Nhóm chính | Pháp chế/compliance tham gia như thế nào? |
+| Step | Primary Team | How Legal/Compliance Participates |
 | --- | --- | --- |
-| Tiếp nhận | DSR/support | Compliance đặt yêu cầu ghi mốc, điều phối và hạn. |
-| Xác minh | Support/security | Pháp chế xem quyền đại diện/ngoại lệ khi cần; compliance kiểm tra mức dữ liệu thu. |
-| Đánh giá quyền | Privacy/legal | Pháp chế định điều kiện, ngoại lệ và quyết định theo thẩm quyền. |
-| Tìm dữ liệu | Data owner/engineering | Compliance kiểm tra danh mục và bằng chứng đầy đủ. |
-| Thực thi | Engineering/vendor | Compliance theo dõi tác vụ, legal xem trường hợp khó. |
-| Kiểm chứng | QA/DSR/privacy | Compliance kiểm tra phạm vi; pháp chế rà câu chữ phản hồi phức tạp. |
-| Phản hồi | DSR/support | Pháp chế kiểm tra nội dung phải nêu; compliance kiểm tra thời hạn và dấu vết. |
+| Intake | DSR/support | Compliance sets timestamping, routing, and deadline rules. |
+| Verification | Support/security | Legal checks representative authority/exceptions as needed; compliance audits collection level. |
+| Rights assessment | Privacy/legal | Legal defines conditions, exceptions, and authorized decisions. |
+| Locate data | Data owner/engineering | Compliance verifies inventory and completeness evidence. |
+| Execution | Engineering/vendor | Compliance tracks tasks; legal handles complex cases. |
+| Verification | QA/DSR/privacy | Compliance verifies scope; legal reviews complex reply wording. |
+| Response | DSR/support | Legal checks mandatory disclosures; compliance tracks deadlines and trails. |
 
-## 10. Hợp đồng, nhà cung cấp và chuyển dữ liệu
+## 10. Contracts, Vendors, and Data Transfers
 
-### 10.1. Tại sao vendor management là trách nhiệm chung?
+### 10.1. Why Is Vendor Management a Shared Duty?
 
-Một nhà cung cấp SaaS có thể nhận email, lịch sử học, bài tập, token, log và dữ liệu suy luận. **Hợp đồng đúng nhưng API gửi thừa trường** vẫn tạo rủi ro. Ngược lại, kỹ thuật dùng TLS và phân quyền tốt không tự giải quyết mục đích sử dụng và vai trò pháp lý của bên nhận.
+A SaaS vendor may receive emails, study history, assignments, tokens, logs, and inferred data. **A solid contract paired with an API leaking extra fields** still creates risk. Conversely, strong TLS and permissions do not settle the recipient’s usage purpose and legal role.
 
-### 10.2. Pháp chế cần làm rõ
+### 10.2. Legal Must Clarify
 
-- Bên nhận thực sự xử lý theo chỉ dẫn hay quyết định mục đích riêng?
-- Loại dữ liệu, mục đích, hoạt động, thời hạn và vị trí xử lý nào được cho phép?
-- Nghĩa vụ bảo mật, hỗ trợ thực hiện quyền, lưu/xóa, kết thúc hợp đồng.
-- Bên phụ hoặc bên nhận tiếp theo có được dùng hay không, điều kiện thế nào?
-- Có chuyển dữ liệu giữa các khu vực pháp lý, yêu cầu cơ chế/điều kiện nào?
-- Cách thông báo, phối hợp và trách nhiệm khi xảy ra sự cố.
-- Quyền kiểm tra hoặc bằng chứng nào cần thiết cho hoạt động thực tế.
+- Does the recipient actually process on instructions or define its own purposes?
+- Which data types, purposes, operations, durations, and locations are permitted?
+- Security, rights-support, retention/deletion, and contract-exit obligations.
+- Are subprocessors or onward recipients allowed, under what conditions?
+- Are there cross-jurisdiction transfers, and what mechanisms/conditions apply?
+- Notification, coordination, and liability terms during incidents.
+- Which audit rights or evidence are needed for live operations.
 
-Không tự gán “DPA đã ký” = mọi luồng đã phù hợp. Điều khoản phải **khớp với dịch vụ, vai trò, dữ liệu và nghĩa vụ áp dụng**.
+Never equate “DPA signed” with “all flows compliant.” Terms must **align with real services, roles, data, and applicable duties**.
 
-### 10.3. Compliance cần theo dõi
+### 10.3. Compliance Must Monitor
 
-- Danh sách nhà cung cấp, chủ sở hữu hợp đồng, dịch vụ và dữ liệu nhận.
-- Trạng thái thẩm định trước kết nối và những điều kiện phải hoàn tất.
-- Những nguồn, endpoint hoặc SKU được cấp quyền gửi dữ liệu.
-- Kết quả kiểm tra định kỳ, thay đổi chính sách bên nhận, bên phụ.
-- Quy trình nhận yêu cầu quyền, dừng xử lý hoặc xóa/trả dữ liệu.
-- Xác nhận hoàn tất theo phạm vi, không chỉ xác nhận “đã tiếp nhận yêu cầu”.
-- Hạn hợp đồng, thời điểm gia hạn hoặc kết thúc, các công việc còn lại.
+- Register of vendors, contract owners, services, and received data.
+- Pre-connection vetting status and mandatory completion conditions.
+- Authorized sources, endpoints, or SKUs permitted to transmit data.
+- Periodic review findings, recipient policy updates, subprocessors.
+- Workflows to pass rights requests, halt processing, or delete/return data.
+- Scoped completion confirmations, not just “request acknowledged.”
+- Contract expiration, renewal, or offboarding tasks remaining.
 
-### 10.4. Chuyển dữ liệu xuyên biên giới
+### 10.4. Cross-Border Data Transfers
 
-Không kết luận một hoạt động hợp lệ hay không hợp lệ chỉ từ tên nhà cung cấp hoặc nơi đặt server. Pháp chế cần đánh giá **pháp luật áp dụng, loại chuyển giao, vai trò các bên và điều kiện chuyển**, còn compliance phải kiểm tra các điều kiện được triển khai và còn hiệu lực.
+Never conclude an activity is lawful or unlawful merely from vendor name or server location. Legal must evaluate **applicable law, transfer types, party roles, and transfer conditions**, while compliance verifies safeguards are deployed and active.
 
-Khi nhà cung cấp thêm khu vực xử lý hoặc bên phụ mới, phải có **trigger rà soát** phù hợp, không đợi đến kỳ kiểm toán hàng năm nếu ảnh hưởng đáng kể.
+When a vendor adds a processing region or new subprocessor, fire an appropriate **review trigger**, rather than waiting for annual audits if impact is significant.
 
-## 11. Thời hạn lưu giữ, xóa và ngoại lệ giữ lại
+## 11. Retention Limits, Deletion, and Retention Exceptions
 
-### 11.1. Pháp chế xác định lý do và giới hạn giữ dữ liệu
+### 11.1. Legal Defines Rationale and Limits for Retention
 
-Câu hỏi nền tảng:
+Foundational questions:
 
-1. Dữ liệu được giữ để phục vụ mục đích nào?
-2. Thời hạn hoặc tiêu chí kết thúc xác định theo nghĩa vụ nào?
-3. Khởi tính hạn từ khi thu, hoàn thành khóa, kết thúc hợp đồng hay sự kiện nào?
-4. Có nghĩa vụ bảo quản chứng cứ hoặc ngoại lệ hợp lệ nào?
-5. Dữ liệu nào có thể được xóa hoặc ẩn danh khi mục đích kết thúc?
-6. Quyền xóa của cá nhân có áp dụng và có ngoại lệ nào không?
-7. Khi ngoại lệ hết hiệu lực, ai rà soát và xử lý?
+1. For which purpose is data kept?
+2. Which obligation sets the duration or termination criteria?
+3. Does the clock start at collection, course end, contract end, or another event?
+4. Are there evidence-preservation duties or valid exceptions?
+5. Which data can be erased or anonymized once the purpose ends?
+6. Do individual erasure rights apply and what exceptions exist?
+7. When an exception expires, who reviews and disposes of it?
 
-Không tự đưa ra một số ngày chung cho mọi loại dữ liệu. **Dữ liệu phục vụ nhiều mục đích phải được giới hạn cách dùng theo từng mục đích**, không giữ lâu vì một mục đích rồi tự tiếp tục dùng cho mọi mục đích khác.
+Never apply one blanket day count across all data categories. **Multi-purpose data must have use bounded per purpose**, rather than keeping it long for one purpose and continuing to use it for every other purpose.
 
-### 11.2. Compliance gắn quy tắc với kiểm soát
+### 11.2. Compliance Connects Rules to Controls
 
-Ví dụ kiểm soát:
+Example controls:
 
-- Retention registry theo loại dữ liệu/mục đích.
-- Có `retention_rule_id` hoặc tham chiếu chính sách trong hệ thống khi phù hợp.
-- Job hết hạn, hành động xóa/ẩn danh hoặc giữ hạn chế có trạng thái riêng.
-- Kiểm thử database, file, cache, log, queue, search index, warehouse.
-- Chính sách backup và restore tránh làm dữ liệu bị xóa hợp lệ xuất hiện lại.
-- Theo dõi ngoại lệ/legal hold có chủ sở hữu và hạn rà soát.
-- Bằng chứng tác vụ đã xử lý và kiểm chứng, không giữ nội dung đã xóa vô hạn chỉ để làm chứng cứ.
+- Retention registry per data category/purpose.
+- Embedding `retention_rule_id` or policy references in systems where fitting.
+- Expiry jobs, delete/anonymize actions, or restricted-hold states with dedicated statuses.
+- Testing databases, files, caches, logs, queues, search indexes, and warehouses.
+- Backup and restore policies preventing resurrected lawful deletions.
+- Tracking exceptions/legal holds with owners and review deadlines.
+- Execution/verification evidence without retaining erased contents indefinitely as proof.
 
-### 11.3. Legal hold phải có phạm vi
+### 11.3. Legal Holds Must Be Scoped
 
-Nếu có căn cứ giữ chứng cứ theo pháp luật áp dụng, không nên gắn nhãn “giữ vĩnh viễn”. Hồ sơ cần **dữ liệu nào, mục đích giữ, người duyệt, quyền truy cập, sự kiện kết thúc, lịch rà soát và phương án sau khi hết điều kiện**.
+When a valid basis exists to preserve evidence under applicable law, never tag it “keep forever.” Records need **exact data, preservation purpose, approver, access permissions, end trigger, review schedule, and post-hold disposition**.
 
-Một bản ghi đang legal hold không được tự động tiếp tục được dùng cho marketing hoặc xây mô hình gợi ý chỉ vì nó vẫn còn lưu.
+Records under legal hold must not remain usable for marketing or recommendation models merely because they sit in storage.
 
-## 12. Đánh giá rủi ro và tác động quyền riêng tư
+## 12. Risk Assessment and Privacy Impact Assessment
 
-### 12.1. Vai trò của pháp chế trong PIA/DPIA
+### 12.1. Legal’s Role in PIA/DPIA
 
-Tùy pháp luật áp dụng, nhóm pháp chế hoặc DPO/privacy office hỗ trợ xác định:
+Depending on applicable law, Legal or the DPO/privacy office helps establish:
 
-- Khi nào phải thực hiện PIA/DPIA hoặc đánh giá tương đương.
-- Đầu vào bắt buộc và người cần tham gia.
-- Hoạt động có căn cứ, mục đích và tính cần thiết/tương xứng không.
-- Loại quyền và nghĩa vụ minh bạch, thông báo, hạn, chia sẻ nào liên quan.
-- Trường hợp nào cần tham vấn, quyết định bổ sung hoặc chưa được triển khai.
-- Tiêu chí phê duyệt và việc rà soát khi mục đích hoặc công nghệ thay đổi.
+- When a PIA/DPIA or equivalent assessment is mandatory.
+- Required inputs and participants.
+- Whether the activity has valid basis, purpose, and necessity/proportionality.
+- Which rights and transparency, notice, deadline, and sharing duties apply.
+- When prior consultation, extra decisions, or non-deployment are required.
+- Approval criteria and triggers for reassessment on purpose or tech changes.
 
-### 12.2. Vai trò compliance
+### 12.2. Compliance’s Role
 
-Compliance đảm bảo đánh giá:
+Compliance ensures assessments:
 
-- Được khởi tạo **đủ sớm**, không sau khi hệ thống đã thu dữ liệu.
-- Có bản đồ dữ liệu và bên nhận, không chỉ mô tả ý tưởng chung.
-- Nêu tác động đối với con người, không chỉ tiền phạt hay doanh thu.
-- Có rủi ro vốn có, kiểm soát hiện tại, biện pháp đề xuất và **rủi ro còn lại**.
-- Có nhiệm vụ giảm thiểu, người thực hiện, hạn và bằng chứng kiểm thử.
-- Có quyết định/điều kiện phát hành đúng thẩm quyền.
-- Được đánh giá lại khi thêm SDK, AI, kết hợp dữ liệu hoặc thay bên nhận.
+- Start **early enough**, never after live data collection begins.
+- Include real data maps and recipients, not just high-level pitches.
+- Detail impact on human beings, not only fines or revenue.
+- Document inherent risk, existing controls, proposed safeguards, and **residual risk**.
+- Assign mitigation tasks, owners, deadlines, and test evidence.
+- Receive release decisions/conditions from proper authority.
+- Re-trigger when adding SDKs, AI, dataset joins, or changing recipients.
 
-### 12.3. Không dùng điểm rủi ro thay nghĩa vụ bắt buộc
+### 12.3. Never Substitute Risk Scores for Mandatory Obligations
 
-Một bài chấm Likelihood × Impact = 4 **không chứng minh được phép xử lý** nếu hoạt động thiếu căn cứ hoặc chưa đáp ứng yêu cầu bắt buộc. Ngược lại, một hoạt động có vẻ hợp pháp vẫn có thể cần **biện pháp giảm rủi ro đáng kể**.
+A score like `Likelihood × Impact = 4` **does not establish permission to process** if the activity lacks a basis or misses mandatory requirements. Conversely, an apparently lawful activity may still require **substantial risk mitigations**.
 
-### 12.4. Giám sát tính độc lập khi có DPO
+### 12.4. Independence Oversight When a DPO Exists
 
-Nếu pháp luật quy định DPO có vai trò tư vấn/giám sát độc lập, cần tôn trọng cơ chế đó trong quy trình DPIA. Không yêu cầu DPO tự xác nhận **mọi quyết định triển khai đã phù hợp** để xóa trách nhiệm của người quyết định xử lý.
+Where law assigns the DPO independent advisory/oversight duties, respect that structure within DPIA workflows. Never demand the DPO certify **every deployment decision is compliant** to absolve processing decision-makers.
 
-## 13. Sự cố liên quan đến dữ liệu cá nhân
+## 13. Personal Data Incidents
 
-### 13.1. Security incident không tự đồng nhất với mọi privacy violation
+### 13.1. Security Incidents Do Not Automatically Equal All Privacy Violations
 
-Một sự cố có thể liên quan truy cập trái phép, mất tính toàn vẹn hoặc tính sẵn sàng, nhưng cũng có tình huống sử dụng dữ liệu **ngoài mục đích** hoặc gửi sang bên nhận sai dù không có tấn công.
+An incident may involve unauthorized access, integrity loss, or availability loss, yet privacy violations also occur from **out-of-purpose use** or sending to the wrong recipient without any attack.
 
-Cần phân loại sự kiện, dữ liệu, người bị ảnh hưởng và nghĩa vụ tương ứng, tránh vội gắn hoặc loại bỏ nhãn “vi phạm dữ liệu” chỉ từ một cảnh báo kỹ thuật.
+Classify the event, data, affected people, and corresponding duties—avoiding hastily applying or dismissing “data breach” labels from a single technical alert.
 
-### 13.2. Trách nhiệm của pháp chế
+### 13.2. Legal Responsibilities
 
-- Xác định khái niệm sự cố/vi phạm theo luật áp dụng.
-- Đánh giá nghĩa vụ, điều kiện và mốc thông báo tới cơ quan hoặc cá nhân khi cần.
-- Xem phạm vi dữ liệu, nhóm chủ thể, mức rủi ro và nguồn thông tin cần kiểm chứng.
-- Rà nội dung thông báo, hợp đồng và yêu cầu liên quan bên nhận.
-- Tư vấn về lưu giữ chứng cứ, bảo toàn hồ sơ và nghĩa vụ trong tranh chấp.
-- Xác định tình huống cần tham vấn cơ quan chuyên môn hoặc lãnh đạo.
+- Define incident/breach concepts under applicable law.
+- Assess notification duties, triggers, and timelines to regulators or individuals when needed.
+- Examine data scope, subject groups, risk severity, and facts requiring verification.
+- Review notice contents, contracts, and recipient-related clauses.
+- Advise on evidence preservation, legal privilege, and dispute duties.
+- Identify cases needing specialist consultation or executive escalation.
 
-**Không tự gán một thời hạn 24, 48 hay 72 giờ cho mọi nơi.** Cách tính, nghĩa vụ và điều kiện phải dựa trên luật áp dụng.
+**Never hardcode 24, 48, or 72 hours universally.** Calculation, duties, and triggers must follow applicable law.
 
-### 13.3. Trách nhiệm compliance
+### 13.3. Compliance Responsibilities
 
-- Đảm bảo kênh báo cáo sự cố và người điều phối được xác định.
-- Theo dõi thời điểm phát hiện, mốc đánh giá, quyết định và thông báo đã thực hiện.
-- Giữ bằng chứng tối thiểu, đúng phân quyền, tránh công khai hồ sơ nhạy cảm.
-- Ghi những hành động chặn luồng, khắc phục, thông tin người bị ảnh hưởng và rà soát sau sự cố.
-- Theo dõi nguyên nhân hệ thống và bài học để cải thiện kiểm soát.
+- Ensure incident reporting channels and coordinators are defined.
+- Track detection timestamps, assessment milestones, decisions, and sent notices.
+- Keep minimal, permissioned evidence without exposing sensitive records.
+- Log containment actions, fixes, subject outreach, and post-incident reviews.
+- Track systemic root causes and lessons to strengthen controls.
 
-### 13.4. Điều phối cùng security và incident response
+### 13.4. Coordinating With Security and Incident Response
 
-Đội bảo mật chịu trách nhiệm kỹ thuật như cô lập, phân tích nguyên nhân và khắc phục. Pháp chế/compliance cần nhận **thông tin đủ tin cậy, cập nhật liên tục** mà không cản trở xử lý khẩn cấp. Không đợi có tất cả kết quả điều tra mới mở hồ sơ các nghĩa vụ thời hạn có thể phát sinh.
+Security handles technical containment, root cause analysis, and remediation. Legal/Compliance needs **reliable, continuous updates** without obstructing urgent containment. Do not wait for full forensics to finish before opening tracking for time-bound statutory duties.
 
-## 14. Chính sách, tiêu chuẩn và quy trình nội bộ
+## 14. Internal Policies, Standards, and Procedures
 
-### 14.1. Ba cấp tài liệu không nên lẫn nhau
+### 14.1. Three Document Tiers Not to Conflate
 
-| Cấp | Trả lời câu hỏi | Ví dụ |
+| Tier | Answers | Example |
 | --- | --- | --- |
-| **Chính sách (policy)** | Tổ chức cam kết và yêu cầu gì ở mức nguyên tắc? | Chỉ dùng dữ liệu theo mục đích và căn cứ được xác định. |
-| **Tiêu chuẩn/kiểm soát (standard/control)** | Tiêu chí cụ thể nào phải đáp ứng? | Endpoint không được nhận trường ngoài schema được duyệt. |
-| **Quy trình/hướng dẫn (procedure/runbook)** | Ai làm gì, khi nào, bằng công cụ nào và bằng chứng nào? | Quy trình rà soát SDK mới, yêu cầu xóa, xử lý sự cố. |
+| **Policy** | What principles does the org commit to and require? | Use data strictly per defined purposes and bases. |
+| **Standard/control** | Which concrete criteria must be met? | Endpoints reject fields outside approved schemas. |
+| **Procedure/runbook** | Who does what, when, with which tools, and which evidence? | New SDK review, deletion handling, incident runbook. |
 
-Pháp chế cần rà soát nội dung mang nghĩa vụ pháp lý; compliance thường quản lý **vòng đời tài liệu, điều kiện áp dụng, phiên bản, chủ sở hữu, thời điểm và kiểm tra tuân thủ**.
+Legal reviews content carrying legal obligations; compliance typically manages **document lifecycles, applicability, versions, owners, timing, and compliance audits**.
 
-### 14.2. Tài liệu phải bám vào kiến trúc
+### 14.2. Documents Must Anchor to Architecture
 
-Một chính sách nói “xóa khi mục đích kết thúc” chưa đủ nếu backend không có retention trigger hoặc không biết bản sao ở đâu. Chính sách nên có **đường truy vết** đến tiêu chuẩn, công việc kỹ thuật và kết quả kiểm thử.
+A policy stating “delete when purpose ends” is insufficient if backends lack retention triggers or copy inventories. Policies should have **traceability** to standards, engineering tasks, and test results.
 
-### 14.3. Quản lý ngoại lệ chính sách
+### 14.3. Managing Policy Exceptions
 
-Nếu một đội không thể đáp ứng một kiểm soát nội bộ vào một thời điểm, cần ghi:
+If a team cannot satisfy an internal control at a point in time, document:
 
-- Kiểm soát nào chưa đáp ứng và phạm vi dữ liệu ảnh hưởng.
-- Vì sao, trong bao lâu và thay thế bằng biện pháp nào.
-- Nghĩa vụ pháp lý bắt buộc có bị ảnh hưởng không.
-- Người có quyền phê duyệt theo chính sách.
-- Ngày hết hiệu lực, kiểm tra lại và điều kiện thu hồi ngoại lệ.
-- Người bị ảnh hưởng có cần được thông tin hoặc xử lý quyền theo luật không.
+- Which control is unmet and affected data scope.
+- Why, for how long, and compensating controls.
+- Whether mandatory legal duties are impacted.
+- Authorized approver per policy.
+- Expiry date, re-check, and revocation triggers.
+- Whether affected individuals need notice or rights handling under law.
 
-**Không dùng “exception approved” để hợp thức hóa việc vi phạm nghĩa vụ bắt buộc.**
+**Never use “exception approved” to legitimize breaching mandatory legal duties.**
 
-## 15. Đào tạo và xây dựng văn hóa tuân thủ
+## 15. Training and Building a Compliance Culture
 
-### 15.1. Đào tạo theo hành vi công việc
+### 15.1. Role-Behavior-Driven Training
 
-Một bài đào tạo chung “phải bảo mật dữ liệu” không đủ cho kỹ sư API, người quản lý hợp đồng, nhân viên hỗ trợ và nhà phân tích AI. Mỗi vai trò cần biết **quyết định nào họ được phép làm, tình huống nào phải hỏi pháp chế/compliance và cách ghi bằng chứng**.
+A generic course saying “protect data security” is inadequate for API engineers, contract managers, support staff, and AI analysts. Every role must know **which decisions they may make, when to ask Legal/Compliance, and how to log evidence**.
 
-| Nhóm | Tình huống đào tạo nên có |
+| Group | Training Scenarios Needed |
 | --- | --- |
-| Product manager | Mục đích mới, lựa chọn tính năng, đánh giá tác động trước phát hành. |
-| Backend/frontend | Thu thập tối thiểu, thông báo đúng thời điểm, purpose gate, log và SDK. |
-| Data/AI engineer | Ghép dữ liệu, suy luận, nhà cung cấp, dữ liệu dẫn xuất, xóa và đánh giá ảnh hưởng. |
-| Marketing | Mục đích tiếp thị, lựa chọn, phản đối và danh sách không liên hệ. |
-| Support/DSR | Nhận diện yêu cầu quyền từ ngôn ngữ đời thường, xác minh tương xứng, hạn. |
-| Procurement/vendor manager | Bên nhận, vai trò, hợp đồng, kiểm tra và kết thúc dịch vụ. |
-| Security/SRE | Sự cố, log, backup/restore và bảo vệ workflow xóa. |
-| Lãnh đạo | Rủi ro còn lại, thẩm quyền quyết định, nguồn lực và trách nhiệm giải trình. |
+| Product manager | New purposes, feature choices, pre-release impact assessments. |
+| Backend/frontend | Minimal collection, just-in-time notices, purpose gates, logs, and SDKs. |
+| Data/AI engineer | Data joins, inferences, vendors, derived data, deletion, and impact review. |
+| Marketing | Marketing purposes, choice, objection, and suppression lists. |
+| Support/DSR | Spotting rights requests in plain speech, proportional verification, deadlines. |
+| Procurement/vendor manager | Recipients, roles, contracts, audits, and offboarding. |
+| Security/SRE | Incidents, logs, backup/restore, and protecting deletion workflows. |
+| Leadership | Residual risks, decision authority, resourcing, and accountability. |
 
-### 15.2. Compliance theo dõi hiệu quả, không chỉ tỷ lệ hoàn thành
+### 15.2. Compliance Tracks Effectiveness, Not Completion Rates Alone
 
-Một khóa học có 100% nhân viên bấm “hoàn thành” không chứng minh mọi người biết xử lý đúng. Nên dùng **tình huống sát công việc, kiểm thử quy trình, phát hiện sai lệch và đánh giá lại**.
+100% of staff clicking “complete” on a course does not prove competence. Use **job-realistic scenarios, workflow tests, drift detection, and reassessments**.
 
-### 15.3. Pháp chế giúp diễn giải để người thực thi hiểu
+### 15.3. Legal Translates Rules Into Actionable Guidance
 
-Một quy định dài có thể được chuyển thành câu hỏi kiểm soát:
+A long statute can become a control question:
 
-> “Trước khi đưa dữ liệu người học sang AI, mục đích và căn cứ nào áp dụng, trường nào thực sự cần, nhà cung cấp có dùng tiếp không, người học biết và thực hiện quyền ra sao?”
+> “Before sending learner data to AI, which purpose and basis apply, which fields are genuinely needed, does the vendor reuse data, and how do learners know and exercise rights?”
 
-Nhưng bản hướng dẫn ngắn phải **giữ những điều kiện quan trọng**, không đơn giản hóa bằng cách xóa ngoại lệ pháp lý hoặc đưa ra lời hứa tuyệt đối.
+Yet concise guides must **retain critical conditions**, never oversimplifying by deleting legal exceptions or making absolute promises.
 
-## 16. RACI: ai chịu trách nhiệm trong từng quyết định?
+## 16. RACI: Who Is Accountable for Each Decision?
 
-**RACI** là công cụ mô tả trách nhiệm công việc, không phải phân bổ trách nhiệm pháp lý tự động.
+**RACI** describes task roles, not automatic statutory liability allocation.
 
-- **R – Responsible:** thực hiện công việc.
-- **A – Accountable:** chịu trách nhiệm cuối cùng cho quyết định/kết quả trong phạm vi được giao.
-- **C – Consulted:** cần tham vấn, góp ý chuyên môn.
-- **I – Informed:** cần được thông tin.
+- **R – Responsible:** executes the work.
+- **A – Accountable:** ultimately accountable for decision/outcome within assigned scope.
+- **C – Consulted:** consulted for specialist input.
+- **I – Informed:** informed.
 
-Thực hành tốt là có **một A rõ ràng cho mỗi công việc**, nhưng RACI cụ thể phải phản ánh quyền hạn, vai trò pháp lý, mô hình tổ chức và quy định áp dụng.
+Good practice assigns **one clear A per task**, yet real RACI designs must reflect authority, legal roles, org models, and applicable rules.
 
-### 16.1. Ma trận RACI minh họa
+### 16.1. Illustrative RACI Matrix
 
-| Hoạt động | Product/data owner | Legal | Compliance/privacy office | Engineering/security | Lãnh đạo có thẩm quyền |
+| Activity | Product/Data Owner | Legal | Compliance/Privacy Office | Engineering/Security | Authorized Leadership |
 | --- | --- | --- | --- | --- | --- |
-| Định nghĩa nhu cầu và mục đích | **A/R** | C | C | C | I |
-| Phân tích luật/căn cứ và điều kiện | C | **A/R** trong việc đưa ý kiến pháp lý | C | C | I |
-| Thiết kế thông báo và luồng người dùng | **A** | C | C | **R** (phối hợp UX) | I |
-| Triển khai purpose gate, schema và log | **A** đối với yêu cầu | C | C | **R** | I |
-| Quản lý obligation register và kiểm soát | C | C | **A/R** | R tại những kiểm soát được giao | I |
-| Vận hành yêu cầu quyền | R nghiệp vụ | C khi cần | **A** cho điều phối theo mô hình minh họa | **R** kỹ thuật | I |
-| Thẩm định vendor trước tích hợp | **A** với bên mua/dùng | **R/C** pháp lý | **R/C** kiểm tra tuân thủ | C | I |
-| Đánh giá PIA/DPIA | **A** với hoạt động được đề xuất | C | **R** điều phối | R cung cấp bằng chứng | I hoặc A theo phân cấp đặc biệt |
-| Phê duyệt rủi ro còn lại | C | C | C | C | **A** |
-| Khắc phục phát hiện audit | **A** tại control owner | C | **R** theo dõi | R triển khai | I |
+| Define need and purpose | **A/R** | C | C | C | I |
+| Analyze law/basis and conditions | C | **A/R** for issuing legal opinion | C | C | I |
+| Design notices and user flows | **A** | C | C | **R** (with UX) | I |
+| Implement purpose gates, schemas, logs | **A** for requirements | C | C | **R** | I |
+| Manage obligation register and controls | C | C | **A/R** | R for assigned controls | I |
+| Operate rights requests | R business | C when needed | **A** for coordination per illustrative model | **R** technical | I |
+| Vet vendors pre-integration | **A** as buyer/user | **R/C** legal | **R/C** compliance checks | C | I |
+| Assess PIA/DPIA | **A** for proposed activity | C | **R** coordinate | R supply evidence | I or A per special tier |
+| Approve residual risk | C | C | C | C | **A** |
+| Remediate audit findings | **A** at control owner | C | **R** track | R implement | I |
 
-**Lưu ý:** Bảng này chỉ là ví dụ về *phân công nội bộ*, không tự định nghĩa bên chịu trách nhiệm pháp lý theo luật, và có thể khác khi có DPO độc lập hoặc mô hình quản trị riêng. Không để chữ A ở “Legal” làm hiểu nhầm rằng pháp chế chịu trách nhiệm vận hành mọi hệ thống; cũng không để lãnh đạo ký thay những đánh giá pháp lý bắt buộc.
+**Note:** This table only illustrates *internal assignment*; it does not define statutory liable entities and can vary with an independent DPO or specific governance models. Do not let an A under “Legal” imply Legal operates all systems; nor let leadership sign off instead of mandatory legal assessments.
 
-### 16.2. Ví dụ xung đột trách nhiệm
+### 16.2. Example of Accountability Conflict
 
-Nhóm product tuyên bố “pháp chế đã duyệt, chúng tôi không cần test”. Pháp chế thực tế chỉ xác nhận điều kiện nếu dữ liệu được giữ tối đa trong phạm vi chính sách và không chia sẻ cho mục đích riêng.
+Product claims “Legal approved, no tests needed.” Legal actually confirmed conditions only if data stays strictly within policy scope and is not shared for secondary purposes.
 
-**Cách giải quyết:** hồ sơ duyệt phải ghi **điều kiện**, engineering chịu trách nhiệm triển khai, compliance kiểm tra bằng chứng, product chịu trách nhiệm không bật tính năng khi chưa đủ điều kiện.
+**Resolution:** Approval records must capture **conditions**, engineering implements, compliance verifies evidence, and product ensures features do not enable before conditions are met.
 
-### 16.3. RACI không thay thế escalation
+### 16.3. RACI Does Not Replace Escalation
 
-Khi legal và product có nhận định khác về một điều kiện quan trọng, không nên để một người sửa dòng bảng RACI rồi tự coi là xong. Cần có kênh đưa vấn đề tới **người có thẩm quyền**, giữ hồ sơ luận cứ, lựa chọn ít rủi ro hơn và quyết định có căn cứ theo quy định.
+When Legal and Product disagree on a critical condition, do not edit a RACI cell and call it solved. Maintain paths to **authorized decision-makers**, documenting arguments, lower-risk options, and regulation-grounded rulings.
 
-## 17. Quy trình rà soát quyền riêng tư trước khi phát hành
+## 17. Pre-Release Privacy Review Process
 
-### 17.1. Privacy review như một cổng quyết định
+### 17.1. Privacy Review as a Decision Gate
 
 ~~~mermaid
 flowchart TD
-    A["Ý tưởng tính năng / thay đổi dữ liệu"] --> B["Product mô tả mục đích và giá trị"]
-    B --> C["Data/Engineering lập bản đồ thu, dùng, chia sẻ, lưu"]
-    C --> D["Legal đánh giá luật, vai trò, căn cứ và nghĩa vụ"]
-    D --> E["Privacy/Compliance sàng lọc rủi ro và kiểm soát"]
-    E --> F{"Có điều kiện chưa đáp ứng?"}
-    F -- "Có" --> G["Giao khắc phục, giới hạn phạm vi hoặc đánh giá sâu"]
+    A["Feature idea / data change"] --> B["Product describes purpose and value"]
+    B --> C["Data/Engineering maps collect, use, share, store"]
+    C --> D["Legal assesses law, roles, basis, and duties"]
+    D --> E["Privacy/Compliance screens risks and controls"]
+    E --> F{"Unmet conditions remain?"}
+    F -- "Yes" --> G["Assign fixes, scope cuts, or deep assessment"]
     G --> C
-    F -- "Không" --> H["Engineering/UX triển khai theo điều kiện"]
-    H --> I["QA kiểm tra luồng và bằng chứng"]
-    I --> J{"Điều kiện phát hành được xác nhận?"}
-    J -- "Chưa" --> G
-    J -- "Có" --> K["Người có thẩm quyền quyết định release"]
-    K --> L["Compliance giám sát sau release và thay đổi"]
+    F -- "No" --> H["Engineering/UX builds per conditions"]
+    H --> I["QA tests flows and evidence"]
+    I --> J{"Release conditions verified?"}
+    J -- "No" --> G
+    J -- "Yes" --> K["Authorized person decides release"]
+    K --> L["Compliance monitors post-release and changes"]
     L --> A
 ~~~
 
-Quy trình minh họa cho thấy pháp chế và compliance **không thay đội kỹ thuật kiểm thử** hoặc lãnh đạo ra quyết định. Trong tình huống có nghĩa vụ cụ thể chưa đáp ứng, việc “đủ điều kiện” phải được đánh giá từ thực tế, không chỉ dựa trên trạng thái ticket.
+The workflow shows Legal and Compliance **neither replace engineering testing** nor leadership decisions. Where concrete duties remain unmet, “readiness” must reflect live reality, not ticket flags.
 
-### 17.2. Đầu vào tối thiểu của một review
+### 17.2. Minimum Review Inputs
 
-- Chủ tính năng, mô tả nghiệp vụ và nhóm người dùng.
-- Mục đích xử lý hiện tại và mục đích được đề xuất.
-- Loại dữ liệu, nguồn, mức chi tiết và khả năng liên kết/suy luận.
-- Sơ đồ API, SDK, log, queue, warehouse, AI và nơi dữ liệu được gửi.
-- Vai trò và bên nhận, bao gồm bên phụ hoặc nhà cung cấp có mục đích riêng.
-- Dự kiến căn cứ, thông báo, lựa chọn, quyền và hạn lưu/xóa.
-- Rủi ro tác động đến cá nhân, đặc biệt trẻ em/người lao động.
-- Thay đổi hệ thống nào cần kiểm thử, ai chịu trách nhiệm và kế hoạch rollout.
+- Feature owner, business description, and user groups.
+- Current and proposed processing purposes.
+- Data types, sources, granularity, and linking/inference potential.
+- Diagrams of APIs, SDKs, logs, queues, warehouses, AI, and destinations.
+- Roles and recipients, including subprocessors or vendors with own purposes.
+- Planned basis, notices, choices, rights, and retention/deletion limits.
+- Individual impact risks, especially children/employees.
+- System changes needing tests, owners, and rollout plans.
 
-### 17.3. Ba loại kết quả review
+### 17.3. Three Review Outcomes
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| **Đủ điều kiện theo phạm vi đã đánh giá** | Những điều kiện cần thiết đã có bằng chứng; vẫn phải giám sát thay đổi. |
-| **Chấp thuận có điều kiện** | Chỉ được bật khi các điều kiện cụ thể đã hoàn tất và được xác minh trước thời điểm được phép. |
-| **Chưa đủ điều kiện/không triển khai** | Có khoảng trống pháp lý, rủi ro hoặc kiểm soát chưa giải quyết; cần điều chỉnh và đánh giá lại. |
+| **Eligible within assessed scope** | Needed conditions have evidence; changes still monitored. |
+| **Conditionally approved** | Enabled only once concrete conditions finish and verify before permitted launch. |
+| **Ineligible/do not deploy** | Legal, risk, or control gaps unresolved; revise and reassess. |
 
-Không đồng nhất **“Legal reviewed”** với **“Engineering controls verified”**. Cần ghi rõ trạng thái từng phần thay vì một checkbox chung.
+Never equate **“Legal reviewed”** with **“Engineering controls verified.”** Track each status separately rather than using one combined checkbox.
 
-## 18. Mẫu hồ sơ đánh giá pháp lý và kiểm soát
+## 18. Legal and Control Assessment Record Templates
 
-### 18.1. YAML minh họa
+### 18.1. Illustrative YAML
 
 ~~~yaml
 review_id: PRIV-LEGAL-COMP-006
@@ -627,21 +627,21 @@ review_triggers:
 status: illustrative_not_approved
 ~~~
 
-Đây là **mẫu học tập**, chưa phải bằng chứng một sản phẩm được phép triển khai. Các giá trị `pending` cần được điền bằng kết quả đánh giá thật, không để công cụ tự thay bằng “approved” khi có người nhấn một nút.
+This is a **learning template**, not proof a product can launch. `pending` values must be replaced with real assessments, never auto-flipped to “approved” by clicking a button.
 
-### 18.2. Ghi điều kiện thành kiểm soát kiểm chứng được
+### 18.2. Translating Conditions Into Verifiable Controls
 
-**Điều kiện pháp lý:** “Không sử dụng bài tập cá nhân để huấn luyện mô hình khi chưa có căn cứ và điều kiện phù hợp.”
+**Legal condition:** “Do not use individual assignments for model training without proper basis and conditions.”
 
-**Kiểm soát kỹ thuật:** cấu hình nhà cung cấp và luồng gửi dữ liệu để tính năng chỉ chuyển các trường đã được phê duyệt; kiểm soát mục đích dùng tiếp theo hợp đồng và kỹ thuật trong khả năng phù hợp.
+**Technical control:** configure vendor and outbound flow so only approved fields transfer; restrict onward use via contract and technical safeguards where feasible.
 
-**Bằng chứng kiểm tra:** danh mục payload, network trace, cấu hình vendor, kiểm tra quyền và thử tình huống không đủ điều kiện.
+**Verification evidence:** payload inventories, network traces, vendor configs, permission checks, and negative condition tests.
 
-**Kiểm tra sau release:** phát hiện thay SDK/model, thay điều khoản nhà cung cấp hoặc thêm trường dữ liệu.
+**Post-release checks:** detect SDK/model swaps, vendor term updates, or added data fields.
 
-Một câu chung “AI dùng an toàn” **không phải tiêu chí kiểm soát đủ rõ**.
+A generic sentence “AI used safely” **is not a clear enough control criterion**.
 
-### 18.3. Mẫu decision log
+### 18.3. Decision Log Template
 
 ~~~json
 {
@@ -669,331 +669,331 @@ Một câu chung “AI dùng an toàn” **không phải tiêu chí kiểm soát
 }
 ~~~
 
-Hồ sơ cố ý **không phê duyệt** một hoạt động chỉ từ lời mô tả. Các trường `legal_review`, `compliance_verification` và `release_decision` được tách để tránh nhầm nhiệm vụ.
+The record intentionally **denies authorizing** an activity from description alone. `legal_review`, `compliance_verification`, and `release_decision` stay separate to prevent conflating duties.
 
-## 19. Tình huống xuyên suốt: nền tảng học tập thêm AI và bảng xếp hạng
+## 19. End-to-End Case: Learning Platform Adding AI and Leaderboards
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Nền tảng học tập hiện lưu mã người học, email, tiến độ và kết quả bài kiểm tra để cung cấp chức năng học. Đội sản phẩm đề xuất:
+A learning platform currently stores learner IDs, emails, progress, and quiz results for instruction. Product proposes:
 
-1. Dùng hành vi xem bài để tạo **điểm mức độ tham gia** từng nhân viên.
-2. Xuất điểm sang dashboard nhân sự cho người quản lý.
-3. Gửi lịch sử học và bài tập sang nhà cung cấp AI để dự đoán ai có nguy cơ không hoàn thành.
-4. Giữ dữ liệu sự kiện chi tiết lâu hơn vì có thể có tác dụng cho các dự án tương lai.
+1. Using lesson watch behavior to compute an **engagement score** per employee.
+2. Exporting scores to an HR manager dashboard.
+3. Sending study history and assignments to an AI vendor to predict dropout risk.
+4. Retaining granular event data longer as it may benefit future projects.
 
-Nhóm product muốn phát hành nhanh, cho rằng dữ liệu đã được thu hợp lệ trong tính năng học nên chỉ cần viết thêm vào chính sách quyền riêng tư.
+Product wants to launch fast, assuming data was lawfully collected for learning so updating the privacy policy suffices.
 
-### 19.2. Pháp chế phải hỏi gì?
+### 19.2. What Must Legal Ask?
 
-| Chủ đề | Câu hỏi pháp chế |
+| Topic | Legal Questions |
 | --- | --- |
-| Mục đích | Gợi ý bài, chấm điểm lao động và huấn luyện AI có phải cùng mục đích ban đầu không? |
-| Căn cứ | Với từng mục đích, căn cứ và điều kiện xử lý nào thật sự phù hợp? |
-| Người bị ảnh hưởng | Dữ liệu của người lao động có tác động và chênh lệch quyền lực nào? |
-| Minh bạch | Người học được biết việc chấm điểm, bên nhận, đầu vào và hệ quả ra sao? |
-| Quyền | Có quyền phản đối, truy cập, sửa, xóa hoặc cơ chế đánh giá quyết định liên quan theo điều kiện áp dụng không? |
-| Nhà cung cấp AI | Vai trò, điều khoản dùng tiếp, bên phụ, log, hạn lưu, huấn luyện và chuyển dữ liệu? |
-| Thời hạn | Vì sao cần giữ sự kiện chi tiết lâu hơn, theo quy tắc nào và cách xóa? |
-| Tác động | Có cần sàng lọc/PIA/DPIA hoặc phê duyệt/điều kiện chuyên môn khác không? |
+| Purpose | Are lesson suggestions, employee scoring, and AI training the same original purpose? |
+| Basis | For each purpose, which processing basis and conditions genuinely apply? |
+| Affected persons | What workplace impact and power imbalance exist for employees? |
+| Transparency | Are learners informed of scoring, recipients, inputs, and consequences? |
+| Rights | Are rights to object, access, edit, delete, or human review applicable? |
+| AI vendor | Role, reuse terms, subprocessors, logs, retention, training, and transfers? |
+| Retention | Why keep granular events longer, under what rule, and how erased? |
+| Impact | Is PIA/DPIA screening or specialist approval required? |
 
-Nếu chưa trả lời được, pháp chế không nên ghi “approved” chỉ vì đã đọc slide mô tả tính năng.
+While unanswered, Legal must not mark “approved” merely after reading feature slides.
 
-### 19.3. Compliance phải kiểm tra gì?
+### 19.3. What Must Compliance Check?
 
-- Product có gửi yêu cầu review trước khi dữ liệu đi sang nguồn mới không?
-- Data owner đã cung cấp sơ đồ luồng, danh mục trường và bên nhận thực tế chưa?
-- Căn cứ/điều kiện đã có ý kiến pháp lý bằng văn bản và còn trong phạm vi không?
-- Backend có kiểm tra purpose, quyền và giới hạn export không?
-- Có bằng chứng trường ngoài allowlist bị từ chối không?
-- Nhà cung cấp AI đã được đánh giá và có điều kiện dùng tiếp/xóa phù hợp chưa?
-- Đã rà soát thông báo, lựa chọn và cách phản hồi yêu cầu quyền chưa?
-- Rủi ro đối với người lao động và dữ liệu suy luận đã được đánh giá chưa?
-- Có hạn lưu, quy tắc xóa và cơ chế không tái tạo bản sao không?
-- Người có thẩm quyền phê duyệt điều kiện phát hành và rủi ro còn lại chưa?
+- Did Product request review before data moved to new sinks?
+- Did the data owner supply flow diagrams, field lists, and actual recipients?
+- Do bases/conditions have written legal opinions still within scope?
+- Does backend enforce purposes, permissions, and export limits?
+- Is there evidence out-of-allowlist fields are rejected?
+- Was the AI vendor vetted with proper reuse/deletion terms?
+- Were notices, choices, and rights-fulfillment paths reviewed?
+- Were employee and inferred-data risks evaluated?
+- Do retention limits, deletion rules, and anti-resurrection controls exist?
+- Did authorized roles approve release conditions and residual risks?
 
-### 19.4. Phương án giảm rủi ro trước khi bàn chuyện chấp thuận
+### 19.4. Risk-Reduction Options Before Discussing Approval
 
-Nhóm liên chức năng có thể cân nhắc:
+Cross-functional teams can evaluate:
 
-**Phương án A — Không chấm điểm cá nhân:** chỉ dùng thống kê nhóm phù hợp để cải thiện chương trình. Vẫn cần kiểm tra nhóm nhỏ và khả năng tái nhận diện.
+**Option A — No individual scoring:** use appropriate group statistics to improve programs. Still check small-group and re-identification risks.
 
-**Phương án B — Gợi ý bài học trong nền tảng:** chỉ dùng những trường thực sự cần cho gợi ý, không đưa dữ liệu nhân sự hoặc nội dung bài tập sang bên ngoài nếu không cần.
+**Option B — In-platform lesson recommendations:** use strictly necessary suggestion fields, keeping HR data and assignment content in-house where unneeded externally.
 
-**Phương án C — Chỉ triển khai xử lý có tác động cao sau đánh giá:** nếu chấm điểm cá nhân thực sự cần và có cơ sở phù hợp, phải xác định người nhận, tác động, giới hạn, độ chính xác, cơ chế giải thích/quyền và kiểm soát thực tế trước triển khai.
+**Option C — High-impact processing only post-assessment:** if individual scoring is genuinely needed and grounded, establish recipients, impacts, bounds, accuracy, explainability/rights, and live controls prior to launch.
 
-**Phương án D — Tạm hoãn luồng AI bên ngoài:** cho đến khi bên nhận, mục đích dùng tiếp, điều kiện chuyển và khả năng thực thi quyền được làm rõ.
+**Option D — Hold external AI stream:** until recipients, onward purposes, transfer conditions, and rights executability are clear.
 
-Điểm cần nhớ: **Pháp chế và compliance không nhất thiết “giúp viết cách làm cho mọi đề xuất được thông qua”**. Họ phải giúp tổ chức chọn phương án có căn cứ và giảm rủi ro, kể cả **không triển khai** một cách dùng dữ liệu.
+Remember: **Legal and compliance need not “figure out how to approve every proposal.”** They must help the organization choose grounded, lower-risk options—including **not deploying** a data use.
 
-### 19.5. Quyết định minh họa
+### 19.5. Illustrative Decision
 
 ~~~text
 Review: PRIV-LEGAL-COMP-006
-Scope: Điểm đánh giá cấp cá nhân và kết nối AI bên ngoài
-Legal assessment: Chưa đủ thông tin để kết luận điều kiện áp dụng
-Compliance verification: Chưa có bằng chứng kiểm soát đầy đủ
+Scope: Individual evaluation scores and external AI integration
+Legal assessment: Insufficient info to conclude applicable conditions
+Compliance verification: Incomplete control evidence
 Action:
-  - Chưa bật pipeline xuất điểm sang HR
-  - Chưa gửi bài tập cá nhân sang bên nhận AI mới
-  - Đánh giá phương án chỉ dùng thống kê nhóm
-  - Làm rõ mục đích, căn cứ, quyền, đối tác và hạn lưu
+  - Do not enable HR score export pipeline
+  - Do not send individual assignments to new AI recipient
+  - Evaluate group-statistics-only option
+  - Clarify purpose, basis, rights, partner, and retention limits
 Release: NOT AUTHORIZED for the new processing scope
 ~~~
 
-Đây là **kết luận minh họa trong bài học**, không phải phán quyết pháp lý đối với một doanh nghiệp thực. Phạm vi tính năng học tập hiện tại cũng cần được quản trị theo chính sách của nó.
+This is an **illustrative lesson conclusion**, not a legal ruling for a live business. Current learning features also require governance under their own policies.
 
-### 19.6. Nếu nhóm kỹ thuật đã bật pipeline trước review?
+### 19.6. What If Engineering Enabled the Pipeline Before Review?
 
-Đây là tình huống cần **ghi nhận sai lệch hoặc sự cố theo quy trình thích hợp**, xác định dữ liệu đã chuyển, bên nhận, mục đích, hậu quả và nghĩa vụ pháp lý có thể phát sinh. Cần kiểm soát luồng đang diễn ra, đánh giá khả năng khắc phục và ghi bằng chứng; **không chỉ sửa ngày approval về trước** để làm hồ sơ trông hợp lệ.
+Handle as a **deviation or incident per appropriate workflow**, determining transferred data, recipients, purposes, consequences, and potential legal obligations. Contain ongoing flows, evaluate fixes, and record evidence; **never backdate approvals** to make files look compliant.
 
-## 20. Xử lý bất đồng giữa nghiệp vụ, pháp chế và compliance
+## 20. Handling Disagreements Among Business, Legal, and Compliance
 
-### 20.1. Không dùng chữ ký như một công cụ chuyển trách nhiệm
+### 20.1. Do Not Use Signatures to Shift Responsibility
 
-**Tình huống:** Product nói “Chỉ cần Legal chịu trách nhiệm”. Legal nói “Chúng tôi chưa thấy payload thật”. Engineering nói “Hợp đồng nhà cung cấp do Procurement giữ”. Compliance nói “Chưa đủ bằng chứng để đóng action”.
+**Scenario:** Product says “We just need Legal to own it.” Legal says “We haven’t seen real payloads.” Engineering says “Procurement holds the vendor contract.” Compliance says “Insufficient evidence to close actions.”
 
-Nếu không có cơ chế điều phối, mỗi nhóm có thể nghĩ công việc thuộc về nhóm khác.
+Without coordination, each team thinks someone else owns it.
 
-**Cách làm:** tách câu hỏi:
+**Approach:** split the questions:
 
-1. Vấn đề pháp lý nào chưa được xác định? — Pháp chế chủ trì phân tích.
-2. Dữ liệu và luồng thật ra sao? — Chủ hệ thống cung cấp, QA kiểm chứng.
-3. Điều kiện kiểm soát nào chưa có? — Compliance xác định và theo dõi với owner.
-4. Phương án giảm phạm vi là gì? — Product và kỹ thuật đề xuất.
-5. Ai có quyền quyết định khi điều kiện đã đáp ứng? — Theo phân cấp thực tế.
-6. Nếu vẫn thiếu nghĩa vụ bắt buộc thì sao? — Không dùng phê duyệt rủi ro để bỏ qua luật.
+1. Which legal question remains undecided? — Legal leads analysis.
+2. What are real data and flows? — System owner supplies, QA verifies.
+3. Which control condition is missing? — Compliance tracks with owners.
+4. What scope-reduction options exist? — Product and engineering propose.
+5. Who holds decision rights once conditions pass? — Per actual delegation.
+6. What if mandatory duties remain unmet? — Never use risk acceptance to skip law.
 
-### 20.2. Dấu hiệu cần chuyển cấp
+### 20.2. Escalation Triggers
 
-- Không thống nhất được vai trò các bên hoặc phạm vi luật áp dụng.
-- Chưa xác định căn cứ nhưng có yêu cầu phát hành gấp.
-- Có dữ liệu nhạy cảm, trẻ em, nhân viên hoặc quyết định tác động đáng kể.
-- Nhà cung cấp thay mục đích dùng tiếp hoặc chuyển dữ liệu ngoài phạm vi dự kiến.
-- Không thể thực thi quyền xóa/phản đối theo hệ thống đã thiết kế.
-- Có khả năng cần thông báo sự cố hoặc phản hồi cơ quan có thẩm quyền.
-- Một yêu cầu quyền gần hạn nhưng chưa giải quyết ngoại lệ.
-- Control owner đề nghị chấp nhận ngoại lệ ảnh hưởng tới nghĩa vụ bắt buộc.
+- Disagreement on party roles or applicable law scope.
+- Unclear basis paired with urgent launch demands.
+- Sensitive data, children, employees, or high-impact decisions.
+- Vendor alters onward use or transfers data beyond planned scope.
+- Inability to execute erasure/objection in designed systems.
+- Potential incident notifications or regulatory responses.
+- Approaching rights request deadline with unresolved exceptions.
+- Control owner proposing an exception impacting mandatory obligations.
 
-Cần **ghi nội dung, người chịu trách nhiệm, hạn và quyết định**, tránh tranh luận miệng kéo dài mà sản phẩm vẫn âm thầm chạy.
+Record **content, accountable owners, deadlines, and decisions**, avoiding endless verbal debates while the product runs quietly in production.
 
-## 21. Kiểm soát và bằng chứng: từ giấy tờ sang hệ thống
+## 21. Controls and Evidence: From Paper to Systems
 
-### 21.1. Pháp chế không thể xác nhận tính hợp lệ của dữ liệu không nhìn thấy
+### 21.1. Legal Cannot Validate Invisible Data
 
-Một văn bản có thể nói “Chỉ thu dữ liệu cần thiết”, trong khi API vẫn chấp nhận toàn bộ hồ sơ với số điện thoại, ảnh và thuộc tính không cần cho tính năng. Pháp chế cần điều kiện và mô tả kỹ thuật; compliance cần kiểm chứng rằng **hệ thống đã dùng allowlist/schema hoặc biện pháp tương ứng**.
+A document may state “collect only needed data,” while the API still accepts full profiles with phone numbers, photos, and unneeded attributes. Legal needs conditions and technical descriptions; compliance must verify **systems enforce allowlists/schemas or matching measures**.
 
-### 21.2. Các bằng chứng cần cân đối
+### 21.2. Balanced Evidence
 
-| Nghĩa vụ/kiểm soát | Bằng chứng có thể hữu ích | Điều chưa đủ |
+| Obligation/Control | Useful Evidence | Insufficient Alone |
 | --- | --- | --- |
-| Giới hạn mục đích | Purpose register, schema, kiểm tra data flow. | Một đoạn chính sách chung. |
-| Thu tối thiểu | API contract, allowlist, test request thừa trường. | Câu “Chúng tôi tối thiểu hóa dữ liệu”. |
-| Thông báo tại điểm thu | Mock được duyệt, phiên bản, test UX/network. | Chỉ có trang policy trên web. |
-| Đồng ý khi áp dụng | Cấu hình lựa chọn, record theo mục đích, test rút lại. | Checkbox chung hoặc cờ `consent=true`. |
-| Quyền chủ thể | Hồ sơ yêu cầu, hạn theo quy tắc, tác vụ và kết quả. | Ticket `closed` nhưng backend chưa xử lý. |
-| Chia sẻ nhà cung cấp | Hợp đồng, data map, kiểm thử payload, bằng chứng xóa. | DPA được ký nhưng không biết trường được gửi. |
-| Lưu giữ/xóa | Retention register, job log tối thiểu, restore test. | Cấu hình TTL ở một bảng. |
-| Rủi ro/DPIA | Scenario, biện pháp, owner, kết quả kiểm thử và quyết định. | Một điểm “medium” không có lập luận. |
-| Sự cố | Timeline, quyết định, bằng chứng khắc phục/thông báo khi cần. | Chỉ có ticket security “resolved”. |
+| Purpose limitation | Purpose register, schemas, data flow checks. | One generic policy paragraph. |
+| Minimal collection | API contracts, allowlists, extra-field rejection tests. | Statement “we minimize data.” |
+| Just-in-time notice | Approved mocks, versions, UX/network tests. | Only a website policy page. |
+| Consent when applicable | Choice configs, per-purpose records, withdrawal tests. | Blanket checkbox or `consent=true` flag. |
+| Subject rights | Request logs, rule-based deadlines, tasks, outcomes. | Ticket `closed` without backend execution. |
+| Vendor sharing | Contracts, data maps, payload tests, deletion proofs. | Signed DPA without knowing sent fields. |
+| Retention/deletion | Retention register, minimal job logs, restore tests. | TTL configured on one table. |
+| Risk/DPIA | Scenarios, controls, owners, test results, decisions. | A “medium” score without rationale. |
+| Incidents | Timeline, decisions, remediation/notice evidence when needed. | Only a security ticket marked `resolved`. |
 
-### 21.3. Đừng tạo thêm dữ liệu nhạy cảm chỉ để chứng minh compliance
+### 21.3. Avoid Creating Sensitive Data Just to Prove Compliance
 
-Ảnh giấy tờ, email người dùng, bản sao toàn bộ request, prompt AI và dữ liệu quyền riêng tư có thể lọt vào kho audit. Dùng **ID tham chiếu, kết quả kiểm tra, mẫu giả, bản đã che dữ liệu** khi đủ mục đích. Cần quy tắc giữ hồ sơ bằng chứng, quyền xem và biện pháp xóa tương ứng.
+ID photos, user emails, full request copies, AI prompts, and privacy records can flood audit stores. Use **reference IDs, test results, synthetic samples, and masked artifacts** where sufficient. Set evidence retention limits, access controls, and deletion methods.
 
-## 22. Chỉ số theo dõi tuân thủ và rủi ro
+## 22. Compliance and Risk Monitoring Metrics
 
-Một chương trình compliance cần đo cả **mức độ bao phủ, hiệu quả kiểm soát, tồn đọng và kết quả đối với người có dữ liệu**.
+A compliance program must measure **coverage, control effectiveness, backlogs, and outcomes for data subjects**.
 
-| Chỉ số | Dùng để phát hiện | Giới hạn |
+| Metric | Detects | Limitation |
 | --- | --- | --- |
-| Tỷ lệ hoạt động có purpose/basis record được rà soát | Khoảng trống hồ sơ xử lý. | Có bản ghi chưa chứng minh hành vi hệ thống phù hợp. |
-| Số SDK/API mới chưa qua privacy review | Luồng dữ liệu mới ngoài quy trình. | Phải kiểm tra payload thật để biết mức rủi ro. |
-| Tỷ lệ nhà cung cấp có đánh giá và data map | Bên nhận chưa được quản trị. | Hợp đồng có thể lệch với cấu hình thực tế. |
-| Số yêu cầu quyền quá hạn | Vấn đề điều phối/hạn. | Cần tính hạn đúng luật và xét kết quả thực chất. |
-| Tỷ lệ quyền đã thực thi có kiểm chứng | Chênh lệch ticket với hệ thống. | Còn những nguồn ngoài inventory có thể chưa được kiểm tra. |
-| Số dữ liệu quá hạn lưu còn tồn | Việc xóa/hạn chế chưa hoạt động. | Cần có retention policy hợp lệ trước khi chấm. |
-| Số ngoại lệ chính sách quá kỳ rà soát | Ngoại lệ trở thành trạng thái thường trực. | Phải xét mức rủi ro và nghĩa vụ thực tế. |
-| Tỷ lệ action PIA/DPIA hoàn thành và kiểm thử | Rủi ro còn lại chưa được xử lý. | Đóng action không tự chứng minh hiệu quả. |
-| Số sai lệch tái phát sau kiểm toán | Kiểm soát hoặc ownership yếu. | Một số phát hiện mới có thể cho thấy giám sát tốt hơn. |
-| Số lần dữ liệu xuất hiện lại sau restore/replay | Khuyết điểm vòng đời/xóa. | Phải phân biệt với dữ liệu được giữ hợp lệ. |
-| Tỷ lệ nhân viên giải quyết đúng tình huống đào tạo | Hiệu quả đào tạo thực tế. | Không chỉ đo số người xem hết video. |
+| % of activities with reviewed purpose/basis records | Processing record gaps. | Records alone do not prove matching runtime behavior. |
+| New SDKs/APIs lacking privacy review | Unvetted data flows. | Must check live payloads for true risk. |
+| % of vendors with assessments and data maps | Ungoverned recipients. | Contracts may diverge from live configs. |
+| Overdue rights requests | Coordination/deadline issues. | Must calculate statutory deadlines accurately and inspect real results. |
+| % of fulfilled rights verified | Ticket-vs-system drift. | Uninventoried sources may remain unchecked. |
+| Data persisting past retention | Deletion/restriction failures. | Requires valid retention policies before scoring. |
+| Policy exceptions past review date | Exceptions becoming permanent. | Weigh true risk and live duties. |
+| % of PIA/DPIA actions completed and tested | Unaddressed residual risks. | Closing actions does not self-prove effectiveness. |
+| Repeat deviations post-audit | Weak controls or ownership. | Rising new findings can reflect better monitoring. |
+| Post-restore/replay data resurrections | Lifecycle/deletion flaws. | Separate from lawfully retained records. |
+| Staff accuracy on training scenarios | Practical training impact. | Do not count only video completions. |
 
-### 22.1. Không tối ưu chỉ số theo cách làm mất quyền
+### 22.1. Do Not Game Metrics at the Expense of Rights
 
-Mục tiêu “100% ticket quyền được đóng trước hạn” có thể khuyến khích **từ chối vội, ẩn ticket hoặc ghi nhận xóa khi mới enqueue**. Thước đo tốt cần phân biệt **đã phản hồi đúng hạn, quyết định hợp lệ, thực thi đúng và khiếu nại/sai lệch được khắc phục**.
+Targets like “100% of rights tickets closed before deadline” can incentivize **hasty denials, hiding tickets, or marking erased right on enqueue**. Good metrics separate **timely responses, valid decisions, accurate execution, and resolved complaints/drift**.
 
-### 22.2. Báo cáo lãnh đạo cần điều gì?
+### 22.2. What Executive Reporting Needs
 
-Thay vì chỉ hiển thị một điểm xanh:
+Instead of one green indicator:
 
-- Nghĩa vụ và kiểm soát nào đang có sai lệch quan trọng?
-- Nhóm người dùng và dữ liệu nào có thể bị ảnh hưởng?
-- Những rủi ro nào chưa có chủ sở hữu hoặc quá hạn hành động?
-- Biện pháp nào đã triển khai, hiệu quả đã được kiểm chứng đến đâu?
-- Có cần dừng/giới hạn tính năng hoặc cấp thêm nguồn lực không?
-- Quyết định nào thuộc thẩm quyền lãnh đạo, và bằng chứng gì cần trước quyết định?
+- Which obligations and controls show material deviations?
+- Which user groups and data could be impacted?
+- Which risks lack owners or have overdue actions?
+- Which safeguards rolled out and how far are they verified?
+- Should features stop/limit or receive more resources?
+- Which decisions belong to leadership, and what evidence is needed beforehand?
 
-## 23. Kiểm toán, kiểm tra và xử lý phát hiện
+## 23. Audits, Inspections, and Handling Findings
 
-### 23.1. Compliance chuẩn bị bằng chứng, không làm thay kiểm toán độc lập
+### 23.1. Compliance Prepares Evidence Without Replacing Independent Audit
 
-Một kỳ kiểm tra có thể yêu cầu:
+Audits may request:
 
-- Danh mục mục đích, căn cứ, bên nhận và quy tắc lưu giữ.
-- Policy, procedure, version và người phê duyệt.
-- Mẫu yêu cầu quyền và kết quả kiểm chứng.
-- Mẫu review SDK, AI, nhà cung cấp hoặc sản phẩm mới.
-- Log thay đổi kiểm soát, kiểm thử, sai lệch và khắc phục.
-- Bằng chứng đào tạo và phân công ownership.
+- Catalogs of purposes, bases, recipients, and retention rules.
+- Policies, procedures, versions, and approvers.
+- Rights request samples and verification outcomes.
+- Reviews of new SDKs, AI, vendors, or products.
+- Control change logs, tests, deviations, and fixes.
+- Training records and ownership assignments.
 
-Compliance nên đảm bảo bằng chứng **tìm được, đầy đủ phạm vi, được bảo vệ và không bị sửa ngược lịch sử**. Không tạo tài liệu giả, backdate approval hoặc xóa phát hiện để có báo cáo đẹp.
+Compliance must ensure evidence is **findable, complete in scope, protected, and tamper-free**. Never fabricate docs, backdate approvals, or hide findings for tidy reports.
 
-### 23.2. Pháp chế có vai trò gì khi phát hiện sai lệch?
+### 23.2. Legal’s Role When Deviations Surface
 
-Pháp chế xem sai lệch có làm phát sinh nghĩa vụ/thủ tục pháp lý nào không; hỗ trợ đánh giá ảnh hưởng, bên nhận, phản hồi người có dữ liệu, điều kiện giữ chứng cứ và quyết định sửa chính sách/hợp đồng. Compliance điều phối hành động và theo dõi bằng chứng.
+Legal assesses whether deviations trigger legal obligations/procedures; supports evaluating impact, recipients, subject communications, evidence holds, and policy/contract amendments. Compliance coordinates actions and tracks evidence.
 
-### 23.3. Root cause quan trọng hơn vá một ticket
+### 23.3. Root Causes Matter More Than Patching One Ticket
 
-Nếu liên tục phát hiện SDK thu trước thông báo, có thể nguyên nhân là **quy trình release không yêu cầu inventory và kiểm tra network** chứ không phải một kỹ sư quên cập nhật câu chữ. Kế hoạch khắc phục nên sửa **quy trình nguồn**, không chỉ sửa bản thông báo đang lỗi.
+If SDKs repeatedly collect before notices, the root cause may be **a release process lacking inventory and network checks**, not one engineer forgetting copy updates. Remediation plans should fix **the root workflow**, not just patch the broken notice.
 
-## 24. Hướng dẫn xử lý những trường hợp khó
+## 24. Guidance for Handling Tough Cases
 
-### 24.1. Pháp chế thiếu thông tin kỹ thuật
+### 24.1. Legal Lacks Technical Details
 
-**Không nên:** ký “đồng ý về mặt pháp lý” với mô tả chưa có trường dữ liệu, nguồn, bên nhận hoặc luồng.
+**Do not:** sign “legally approved” on descriptions missing fields, sources, recipients, or flows.
 
-**Nên:** chỉ rõ thông tin cần có, giả định và điều kiện; đề nghị owner cung cấp sơ đồ và kiểm thử. Ghi trạng thái **chưa đủ dữ liệu để kết luận**.
+**Do:** specify missing info, assumptions, and conditions; ask owners for diagrams and tests. Record status **insufficient data to conclude**.
 
-### 24.2. Compliance phát hiện trường dữ liệu mới sau release
+### 24.2. Compliance Finds a New Data Field Post-Release
 
-**Không nên:** chỉ thêm một dòng vào checklist để hợp thức hóa.
+**Do not:** just add a line to a checklist to rubber-stamp it.
 
-**Nên:** đánh giá mục đích, căn cứ và tác động; xem cần chặn/giảm luồng; cập nhật mapping, notice, kiểm soát và bằng chứng; rà sự cố/nghĩa vụ khi cần.
+**Do:** assess purpose, basis, and impact; check if flows must halt/shrink; update mappings, notices, controls, and evidence; review incidents/duties if needed.
 
-### 24.3. Nhà cung cấp đổi chính sách dùng dữ liệu
+### 24.3. Vendor Changes Data Usage Terms
 
-**Không nên:** tự coi điều khoản cũ bao phủ mọi thay đổi.
+**Do not:** assume old terms cover all changes.
 
-**Nên:** đánh giá phạm vi dữ liệu, mục đích dùng tiếp, bên nhận phụ, chuyển dữ liệu, thời hạn, quyền và khả năng chấm dứt/đổi cấu hình. Gắn trigger review vào vendor lifecycle.
+**Do:** evaluate data scope, onward purposes, subprocessors, transfers, retention, rights, and exit/reconfig options. Embed review triggers into the vendor lifecycle.
 
-### 24.4. Dữ liệu người thứ ba trong ticket hỗ trợ
+### 24.4. Third-Party Data Inside Support Tickets
 
-**Không nên:** cho rằng người gửi đã nhìn thấy thông báo thì mọi người trong ảnh/chat đều được thông báo hoặc đã đồng ý.
+**Do not:** assume because the sender saw a notice, everyone in uploaded photos/chats was notified or consented.
 
-**Nên:** xác định nguồn thu gián tiếp, dữ liệu người khác, sự cần thiết, quyền truy cập, giảm/che dữ liệu và nghĩa vụ theo luật áp dụng.
+**Do:** determine indirect sources, others’ data, necessity, access controls, reduction/masking, and statutory duties.
 
-### 24.5. Xung đột giữa nghĩa vụ giữ chứng cứ và yêu cầu xóa
+### 24.5. Conflict Between Evidence Preservation and Deletion Requests
 
-**Không nên:** xóa toàn bộ ngay hoặc giữ toàn bộ hồ sơ vô hạn.
+**Do not:** wipe everything immediately or keep everything forever.
 
-**Nên:** pháp chế xác định phần có căn cứ giữ và kỳ rà soát; kỹ thuật tách/lưu hạn chế; compliance theo dõi xóa phần khác và kết thúc ngoại lệ.
+**Do:** Legal identifies valid hold portions and review dates; engineering isolates/restricts access; compliance tracks deleting the rest and closing exceptions.
 
-### 24.6. Chỉ số báo “đúng hạn” nhưng phản hồi sai nội dung
+### 24.6. Metrics Show “On Time,” Yet Reply Content Is Wrong
 
-**Không nên:** coi việc đã gửi email trước hạn là bằng chứng hoàn tất nếu email nói sai phạm vi.
+**Do not:** treat timely email delivery as completion if the email misstated scope.
 
-**Nên:** kiểm tra tính chính xác của quyết định và bằng chứng thực thi; khi phát hiện sai lệch, mở quy trình khắc phục và nghĩa vụ phản hồi liên quan.
+**Do:** inspect decision accuracy and execution evidence; when drift appears, open remediation and related response duties.
 
-### 24.7. DPO và người quyết định sản phẩm có bất đồng
+### 24.7. DPO and Product Decision-Maker Disagree
 
-**Không nên:** thay đổi vai trò trong bảng RACI để bỏ ý kiến độc lập hoặc giao DPO chịu trách nhiệm cho rủi ro sản phẩm.
+**Do not:** edit RACI roles to strip independent advice or make the DPO own product risk.
 
-**Nên:** giữ ý kiến tư vấn/giám sát, làm rõ nghĩa vụ và người quyết định theo pháp luật và phân cấp, ghi quyết định, điều kiện, hạn khắc phục và escalation khi cần.
+**Do:** preserve advisory/oversight opinions, clarify obligations and statutory decision-makers, log decisions, conditions, remediation deadlines, and escalate as needed.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** Legal đã xác định điều kiện phải hạn chế dữ liệu gửi cho nhà cung cấp AI. Ai phải thực thi điều kiện đó?
+**Q1.** Legal established conditions restricting data sent to an AI vendor. Who must enforce them?
 
-**Gợi ý:** Product và engineering/data owner triển khai theo phạm vi, QA kiểm chứng; compliance theo dõi bằng chứng, legal rà vấn đề pháp lý. Legal review không tự thay code.
+**Hint:** Product and engineering/data owners implement within scope, QA verifies; compliance tracks evidence, legal reviews legal issues. Legal review does not write code.
 
-**Câu 2.** Compliance có thể tự quyết định một mục đích hoàn toàn hợp pháp vì checklist đã có đủ dấu tích không?
+**Q2.** Can Compliance declare a purpose fully lawful because a checklist is fully ticked?
 
-**Gợi ý:** Không. Cần phân tích căn cứ/điều kiện pháp lý và hoạt động thực tế, quyết định đúng thẩm quyền. Checklist chỉ hỗ trợ giám sát.
+**Hint:** No. Requires analyzing legal basis/conditions and real activities, decided by proper authority. Checklists only assist oversight.
 
-**Câu 3.** Tại sao DPO không nên được mặc định là cùng một vai trò với pháp chế hoặc compliance?
+**Q3.** Why should a DPO not be assumed identical to Legal or Compliance?
 
-**Gợi ý:** Một số luật quy định nhiệm vụ, độc lập và xung đột lợi ích của DPO riêng; cần xác định mô hình và điều kiện áp dụng thực tế.
+**Hint:** Some laws define distinct DPO tasks, independence, and conflict-of-interest rules; evaluate actual applicable models and conditions.
 
-**Câu 4.** Hợp đồng với nhà cung cấp đã ký. Có thể cho API gửi toàn bộ hồ sơ người học không?
+**Q4.** The vendor contract is signed. Can the API send entire learner profiles?
 
-**Gợi ý:** Không suy ra. Phải kiểm tra mục đích, trường cần thiết, vai trò bên nhận, điều kiện chia sẻ và payload thực tế.
+**Hint:** Do not infer. Check purpose, necessary fields, recipient role, sharing conditions, and actual payloads.
 
-**Câu 5.** Tại sao một ô `parent_consented=true` không đủ cho mọi cách dùng dữ liệu của trẻ?
+**Q5.** Why is one `parent_consented=true` flag insufficient for all uses of children’s data?
 
-**Gợi ý:** Cần xác định quyền đại diện, từng mục đích, điều kiện luật áp dụng, phiên bản thông báo, phạm vi lựa chọn và cách rút lại.
+**Hint:** Verify representative authority, each purpose, statutory conditions, notice version, choice scope, and withdrawal paths.
 
-**Câu 6.** Yêu cầu quyền chủ thể gửi vào cuối tuần nhưng được tạo ticket vài ngày sau. Mốc nào cần ghi?
+**Q6.** A rights request arrives on the weekend yet the ticket is logged days later. Which timestamp must be recorded?
 
-**Gợi ý:** Mốc thực sự tiếp nhận, và thời hạn được tính theo quy tắc luật áp dụng; không tự coi ngày tạo ticket là mốc pháp lý.
+**Hint:** Actual receipt timestamp, calculating deadlines per applicable statutory rules; never treat ticket creation date as the legal start.
 
-**Câu 7.** Một API xóa trả HTTP 202. Compliance có thể đóng yêu cầu là đã xóa không?
+**Q7.** A deletion API returns HTTP 202. Can Compliance close the request as deleted?
 
-**Gợi ý:** HTTP 202 có thể chỉ là nhận tác vụ bất đồng bộ; cần theo dõi thực thi và bằng chứng kiểm chứng trong phạm vi cần thiết.
+**Hint:** HTTP 202 may mean async task accepted; track execution and verification evidence within required scope.
 
-**Câu 8.** Có thể dùng đánh giá “rủi ro thấp” để bỏ qua một nghĩa vụ thông báo bắt buộc không?
+**Q8.** Can a “low risk” rating waive a mandatory notice duty?
 
-**Gợi ý:** Không. Điểm rủi ro và nghĩa vụ bắt buộc là hai vấn đề khác nhau.
+**Hint:** No. Risk ratings and mandatory obligations are two separate questions.
 
-**Câu 9.** Khi product muốn dùng tiến độ học để xếp hạng nhân viên, legal/compliance phải làm gì trước?
+**Q9.** When Product wants to use study progress to rank employees, what must Legal/Compliance do first?
 
-**Gợi ý:** Xác định mục đích mới, căn cứ, tác động, minh bạch, người nhận, quyền, lưu giữ và khả năng phải đánh giá tác động; kiểm soát và quyết định phát hành có căn cứ.
+**Hint:** Assess new purpose, basis, impact, transparency, recipients, rights, retention, and potential impact assessments; ensure grounded controls and release decisions.
 
-**Câu 10.** Vì sao không thể coi hợp đồng xử lý dữ liệu là toàn bộ chương trình vendor compliance?
+**Q10.** Why is a Data Processing Agreement not the entirety of vendor compliance?
 
-**Gợi ý:** Phải xem payload, bên phụ, thay đổi mục đích, trạng thái quyền và xóa, bằng chứng thực thi.
+**Hint:** Must check payloads, subprocessors, purpose changes, rights/deletion execution, and evidence.
 
-**Câu 11.** Một dữ liệu đang legal hold có được phép tự động tiếp tục dùng cho marketing không?
+**Q11.** May data under a legal hold automatically continue being used for marketing?
 
-**Gợi ý:** Không. Lý do giữ chứng cứ không tự cho phép sử dụng cho mục đích khác; cần giới hạn truy cập/mục đích và rà soát ngoại lệ.
+**Hint:** No. Evidence preservation never authorizes unrelated purposes; restrict access/purpose and review exceptions.
 
-**Câu 12.** Trường hợp nào cần escalation thay vì để một nhóm tự nhấn “approved”?
+**Q12.** When must issues escalate rather than letting one team click “approved”?
 
-**Gợi ý:** Chưa đủ căn cứ, có bất đồng quan trọng, rủi ro tác động lớn, nhà cung cấp đổi mục đích hoặc kiểm soát bắt buộc chưa có bằng chứng.
+**Hint:** Missing basis, material disagreement, high-impact risks, vendor purpose changes, or unverified mandatory controls.
 
-**Câu 13.** Tỷ lệ hoàn thành đào tạo 100% chứng minh chương trình compliance hiệu quả không?
+**Q13.** Does a 100% training completion rate prove an effective compliance program?
 
-**Gợi ý:** Không. Nên kiểm tra khả năng ra quyết định theo tình huống và sai lệch vận hành thực tế.
+**Hint:** No. Test scenario-based decision-making and real operational deviations.
 
-**Câu 14.** Tại sao sổ nghĩa vụ phải có liên kết tới control owner và bằng chứng?
+**Q14.** Why must an obligation register link to control owners and evidence?
 
-**Gợi ý:** Để chuyển nghĩa vụ được giải thích thành hoạt động triển khai, giám sát và kiểm chứng thay vì chỉ là tài liệu.
+**Hint:** To turn interpreted rules into implemented, monitored, and verifiable operations rather than static text.
 
-## 26. Checklist trách nhiệm pháp chế và compliance
+## 26. Legal and Compliance Accountability Checklist
 
-Trước khi phê duyệt hoặc tiếp tục một hoạt động xử lý dữ liệu cá nhân:
+Before approving or continuing any personal data processing activity:
 
-- [ ] Đã xác định phạm vi pháp luật, pháp nhân, vai trò và những bên quyết định mục đích thực tế.
-- [ ] Đã phân biệt nhiệm vụ Legal, Compliance, DPO/privacy office, product, data owner, security và engineering.
-- [ ] Có người chịu trách nhiệm pháp lý/chuyên môn cho cách hiểu quy định và người có thẩm quyền cho quyết định release.
-- [ ] Sổ nghĩa vụ ghi nguồn, phiên bản, phạm vi, điều kiện, ngoại lệ, owner và cách kiểm chứng.
-- [ ] Mỗi hoạt động có mục đích cụ thể, dữ liệu cần thiết, căn cứ và điều kiện đã được đánh giá.
-- [ ] Đã đánh giá nguy cơ mở rộng mục đích, dữ liệu suy luận, người lao động, trẻ em và dữ liệu người thứ ba khi liên quan.
-- [ ] Đã rà soát thông báo tại điểm thu, bản chi tiết và sự nhất quán với API/SDK thực tế.
-- [ ] Cơ chế đồng ý/lựa chọn được phân biệt khỏi thông báo và căn cứ khác; có cách quản lý/rút lại khi áp dụng.
-- [ ] Có quy trình quyền chủ thể với mốc nhận, tính hạn theo luật, xác minh tương xứng và thực thi đa hệ thống.
-- [ ] Nhà cung cấp và bên nhận có vai trò, điều kiện chia sẻ, dùng tiếp, chuyển dữ liệu, giữ/xóa và bằng chứng phối hợp.
-- [ ] Quy tắc thời hạn lưu, hết hạn, legal hold và xóa được gắn với hệ thống thực tế.
-- [ ] Có sàng lọc PIA/DPIA và hồ sơ rủi ro còn lại khi cần.
-- [ ] Điều kiện pháp lý được chuyển thành kiểm soát kỹ thuật/UX/quy trình rõ ràng với owner cụ thể.
-- [ ] Có kiểm thử control tại API, queue, log, warehouse, AI, backup và bên nhận trong phạm vi liên quan.
-- [ ] Chưa có control hoặc bằng chứng cần thiết thì không tự chuyển trạng thái “đã duyệt”.
-- [ ] RACI chỉ rõ người làm, người chịu trách nhiệm, người tham vấn và người được thông tin; có escalation khi bất đồng.
-- [ ] Các ngoại lệ chính sách có căn cứ, thời hạn, người duyệt và lịch rà soát; không dùng để bỏ qua luật.
-- [ ] Có kênh báo cáo sự cố và cơ chế đánh giá nghĩa vụ thông báo theo đúng quy định áp dụng.
-- [ ] Có chương trình đào tạo theo vai trò và kiểm tra hiệu quả qua tình huống thực tế.
-- [ ] Có dashboard về nghĩa vụ, quyền, vendor, retention, phát hiện audit và kế hoạch khắc phục.
-- [ ] Bằng chứng compliance được lưu tối thiểu, bảo vệ quyền truy cập và có thời hạn phù hợp.
-- [ ] Có trigger review khi đổi mục đích, AI, SDK, dữ liệu, khu vực xử lý, bên nhận, thời hạn hoặc luật.
-- [ ] Các quyết định phát hành, hoãn hoặc dừng được ghi rõ căn cứ, phạm vi và người có thẩm quyền.
-- [ ] Những trường hợp chưa rõ được đánh dấu chờ đánh giá, không tự khẳng định đã hợp pháp hoặc không còn rủi ro.
+- [ ] Legal scope, entities, roles, and real purpose deciders are identified.
+- [ ] Duties of Legal, Compliance, DPO/privacy office, product, data owners, security, and engineering are separated.
+- [ ] Clear owners exist for regulatory interpretation and authorized release decisions.
+- [ ] Obligation register tracks sources, versions, scopes, conditions, exceptions, owners, and verification.
+- [ ] Each activity has an assessed specific purpose, necessary data, basis, and conditions.
+- [ ] Purpose creep, inferred data, employees, children, and third-party data are evaluated where relevant.
+- [ ] Just-in-time notices, detailed notices, and consistency with live APIs/SDKs are reviewed.
+- [ ] Consent/choice mechanisms stay distinct from notices and other bases; revocation works when applicable.
+- [ ] Subject rights workflows track receipt timestamps, statutory deadlines, proportional verification, and multi-system execution.
+- [ ] Vendors and recipients have defined roles, sharing/onward-use/transfer terms, retention/deletion, and coordination proofs.
+- [ ] Retention, expiry, legal hold, and deletion rules attach to real systems.
+- [ ] PIA/DPIA screening and residual risk records exist when needed.
+- [ ] Legal conditions convert into clear technical/UX/process controls with named owners.
+- [ ] Controls are tested across APIs, queues, logs, warehouses, AI, backups, and recipients within scope.
+- [ ] Missing controls or evidence block transitioning status to “approved.”
+- [ ] RACI clearly names responsible, accountable, consulted, and informed roles, with escalation on disputes.
+- [ ] Policy exceptions record rationale, expiry, approver, and review schedules; never used to bypass law.
+- [ ] Incident reporting channels and statutory notification evaluations follow applicable rules.
+- [ ] Role-based training exists and tests effectiveness via practical scenarios.
+- [ ] Dashboards track obligations, rights, vendors, retention, audit findings, and remediation plans.
+- [ ] Compliance evidence is minimized, access-controlled, and retained appropriately.
+- [ ] Review triggers fire on purpose, AI, SDK, data, region, recipient, retention, or legal changes.
+- [ ] Decisions to launch, delay, or halt record basis, scope, and authorized deciders.
+- [ ] Unclear cases remain flagged pending assessment, never self-asserted lawful or risk-free.
 
-Checklist là công cụ giúp tổ chức không bỏ sót trách nhiệm, **không phải bằng chứng tự thân rằng hoạt động đã tuân thủ mọi luật hoặc đã hoàn tất đánh giá pháp lý chuyên môn**.
+This checklist helps prevent dropped responsibilities; **it is not standalone proof of full statutory compliance or completed specialist legal review**.
 
-## 27. Kết luận
+## 27. Conclusion
 
-**Trách nhiệm của pháp chế là giúp tổ chức hiểu đúng các nghĩa vụ pháp lý, điều kiện và giới hạn xử lý dữ liệu cá nhân. Trách nhiệm của compliance là biến những nghĩa vụ ấy thành cơ chế vận hành có chủ sở hữu, kiểm soát, bằng chứng, giám sát và khắc phục.** Cả hai cần phối hợp cùng chủ sản phẩm, kỹ thuật, bảo mật, data governance, hỗ trợ, quản lý nhà cung cấp và lãnh đạo; không thể chỉ ký một văn bản rồi coi quyền riêng tư đã được bảo đảm.
+**Legal’s responsibility is helping the organization accurately understand legal duties, conditions, and boundaries for personal data processing. Compliance’s responsibility is turning those duties into operational mechanisms with owners, controls, evidence, monitoring, and remediation.** Both must collaborate with product owners, engineering, security, data governance, support, vendor management, and leadership; signing one document never guarantees privacy.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, bảo vệ quyền riêng tư xuyên suốt vòng đời đòi hỏi pháp chế và compliance cùng nhìn vào **mục đích, thu thập tối thiểu, căn cứ xử lý, minh bạch, quyền chủ thể, Privacy by Design, chia sẻ, lưu giữ, xóa và rủi ro còn lại**. Một quyết định tốt phải **đúng về pháp lý, triển khai được về kỹ thuật và kiểm chứng được khi vận hành**.
+In module **SECURITY_DATA_PROTECTION_PRIVACY**, lifecycle privacy protection requires Legal and Compliance to examine **purpose, minimal collection, processing basis, transparency, subject rights, Privacy by Design, sharing, retention, deletion, and residual risks** together. A sound decision must be **legally grounded, technically implementable, and operationally verifiable**.
 
-**Trước khi một sản phẩm được gắn nhãn “đã qua Legal & Compliance”, hãy hỏi: “Pháp chế đã xác định điều kiện pháp lý nào, ai triển khai các điều kiện đó, compliance kiểm chứng bằng chứng nào và ai chịu trách nhiệm khi thực tế khác với hồ sơ đã duyệt?”**
+**Before labeling a product “Legal & Compliance cleared,” ask: “Which legal conditions did Legal define, who implemented them, which evidence did Compliance verify, and who is accountable if live behavior diverges from the approved dossier?”**

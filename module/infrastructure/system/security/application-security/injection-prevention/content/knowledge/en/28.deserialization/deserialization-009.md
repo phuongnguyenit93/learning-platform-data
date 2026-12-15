@@ -1,10 +1,10 @@
-# Reject unknown type: từ chối kiểu dữ liệu không được định nghĩa khi deserialization
+# Reject Unknown Type: Refusing Undefined Data Types During Deserialization
 
-## 1. Vì sao phải từ chối kiểu không xác định?
+## 1. Why Reject Unknown Types?
 
-Khi một hệ thống nhận JSON, YAML, XML, message queue event hoặc object đã được serialize, bước **deserialization** chuyển dữ liệu bên ngoài thành những giá trị mà ứng dụng xử lý. Vấn đề không chỉ là “các bytes có parse được hay không” mà còn là **ứng dụng được phép tạo và thực thi logic cho những kiểu dữ liệu nào**.
+When a system receives JSON, YAML, XML, message queue events, or serialized objects, **deserialization** converts external data into values the application processes. The question is not solely "can the bytes be parsed," but also **which data types the application is allowed to instantiate and execute logic for**.
 
-Một API có thể nhận các công việc với trường phân loại:
+An API may receive jobs with a classification field:
 
 ~~~json
 {
@@ -16,18 +16,18 @@ Một API có thể nhận các công việc với trường phân loại:
 }
 ~~~
 
-`kind` thường được gọi là **type discriminator**, **type tag**, **variant tag** hoặc **message type**. Nó cho biết payload phải tuân theo schema nào và đôi khi tác vụ nào sẽ được chạy.
+`kind` is commonly called a **type discriminator**, **type tag**, **variant tag**, or **message type**. It indicates which schema the payload must follow and sometimes which task will run.
 
-**Reject unknown type** nghĩa là khi discriminator **không thuộc tập kiểu đã được ứng dụng cho phép**, hệ thống **từ chối thông điệp và không cố tạo một kiểu đối tượng thay thế**. Đây là nguyên tắc *fail closed*.
+**Reject unknown type** means that when the discriminator **does not belong to the application-permitted set of types**, the system **rejects the message and does not attempt to instantiate a substitute object type**. This is the *fail closed* principle.
 
-Giả sử ứng dụng chỉ hỗ trợ:
+Suppose the application only supports:
 
 ~~~text
 resize_image
 render_report
 ~~~
 
-Nếu một message khai báo:
+If a message declares:
 
 ~~~json
 {
@@ -36,28 +36,28 @@ Nếu một message khai báo:
 }
 ~~~
 
-thì hành vi đúng là **báo kiểu không được hỗ trợ**, không tìm một class cùng tên, không tự tải plugin, không chạy một handler mặc định có quyền rộng và không tiếp tục bằng cách đoán “ý định tương tự”.
+then the proper behavior is **reporting an unsupported type**, never looking up a class of the same name, never auto-loading plugins, never running a broad-privilege default handler, and never proceeding by guessing a "similar intent."
 
-Đặc biệt nguy hiểm là thiết kế cho phép dữ liệu lựa chọn **tên class, module, phương thức hoặc constructor** để khởi tạo. Đó là điểm giao giữa **injection** và **unsafe deserialization**: dữ liệu không đáng tin bị nâng lên thành quyết định **chương trình nào được tạo/chạy**.
+Particularly dangerous is a design allowing data to select **class names, modules, methods, or constructors** for instantiation. That is the intersection between **injection** and **unsafe deserialization**: untrusted data is elevated into deciding **which program code is created or run**.
 
-Bài **“Reject unknown type”** thuộc chương **“Deserialization”**, module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu injection khi dữ liệu bên ngoài được diễn giải thành lệnh, truy vấn hay cú pháp điều khiển, bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection và biện pháp tách dữ liệu khỏi syntax. Trong deserialization, nguyên tắc trọng tâm là: **dữ liệu có thể chọn trong những kiểu/biến thể được công bố, nhưng không được tự định nghĩa thêm kiểu thực thi**.
+The lesson **"Reject unknown type"** belongs to the **"Deserialization"** chapter, module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. The module studies injection when external data is interpreted as commands, queries, or control syntax, covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection, and separating data from syntax. In deserialization, the core principle is: **data may choose among published types/variants, but must never define additional executable types**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **unknown type**, **unknown field**, **invalid value** và **unsupported schema version**.
-2. Giải thích vì sao type discriminator từ request hoặc queue là dữ liệu không tin cậy.
-3. Thiết kế **allowlist kiểu tĩnh** cùng schema cụ thể cho từng biến thể.
-4. Tránh generic object deserialization, dynamic class loading, catch-all object fallback và unsafe polymorphic configurations.
-5. Biết cách kiểm tra discriminated unions trong Python, TypeScript/Node.js, Go, Java/Jackson, Kotlin và Rust.
-6. Hiểu vai trò của duplicate fields, normalization, nested objects, event versioning và tương thích ngược.
-7. Thiết kế xử lý lỗi, DLQ, audit và authorization khi type không được hỗ trợ.
-8. Viết regression tests cho hành vi từ chối kiểu không xác định và bảo đảm không có side effects.
+1. Distinguish **unknown type**, **unknown field**, **invalid value**, and **unsupported schema version**.
+2. Explain why type discriminators from requests or queues are untrusted data.
+3. Design a **static type allowlist** paired with concrete schemas for each variant.
+4. Avoid generic object deserialization, dynamic class loading, catch-all object fallbacks, and unsafe polymorphic configurations.
+5. Know how to validate discriminated unions in Python, TypeScript/Node.js, Go, Java/Jackson, Kotlin, and Rust.
+6. Understand the roles of duplicate fields, normalization, nested objects, event versioning, and backward compatibility.
+7. Design error handling, DLQs, auditing, and authorization when a type is unsupported.
+8. Write regression tests verifying unknown-type rejection and ensuring zero side effects.
 
-## 2. Type discriminator là gì?
+## 2. What Is a Type Discriminator?
 
-Một hệ thống có nhiều dạng object thường cần một chỉ dấu để chọn schema:
+A system handling multiple object shapes often needs an indicator to pick a schema:
 
 ~~~json
 {
@@ -69,7 +69,7 @@ Một hệ thống có nhiều dạng object thường cần một chỉ dấu �
 }
 ~~~
 
-Ứng dụng có thể dùng discriminator để chọn một trong hai biến thể:
+The application can use the discriminator to pick one of two variants:
 
 ~~~text
 Job
@@ -77,34 +77,34 @@ Job
 └── RenderReport { report_id, format }
 ~~~
 
-`Job` là một **sum type / tagged union**: thông điệp phải thuộc đúng một biến thể trong tập đã biết. Trường `kind` chỉ có ý nghĩa trong hợp đồng API cụ thể, không phải một class name toàn cục.
+`Job` is a **sum type / tagged union**: the message must belong to exactly one variant from the known set. The `kind` field carries meaning only within the specific API contract, not as a global class name.
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Envelope** | Đối tượng bao bọc metadata như `kind`, `version`, `payload` |
-| **Discriminator** | Field phân loại biến thể, ví dụ `kind` |
-| **Known type** | Biến thể có schema và handler đã được ứng dụng chấp thuận |
-| **Unknown type** | Discriminator không có trong tập cho phép |
-| **Unknown field** | Một property không thuộc schema của **biến thể đã biết** |
-| **Invalid value** | Field có mặt nhưng sai kiểu/range/format |
-| **Unknown version** | Phiên bản schema hoặc event không được consumer hỗ trợ |
-| **Opaque data** | Bytes/text được giữ như dữ liệu, không tự decode thành object thực thi |
+| **Envelope** | Wrapper object carrying metadata such as `kind`, `version`, `payload` |
+| **Discriminator** | Variant-classification field, such as `kind` |
+| **Known type** | Variant with an application-approved schema and handler |
+| **Unknown type** | Discriminator absent from the permitted set |
+| **Unknown field** | A property outside the schema of a **known variant** |
+| **Invalid value** | Present field with wrong type/range/format |
+| **Unknown version** | Schema or event version unsupported by the consumer |
+| **Opaque data** | Bytes/text retained as raw data without decoding into executable objects |
 
-### 2.1. Vì sao từ “type” dễ gây hiểu nhầm?
+### 2.1. Why Can the Word "Type" Be Misleading?
 
-`type` có thể nghĩa là:
+`type` can mean:
 
 - **Wire-level variant:** `"resize_image"`.
-- **Ngôn ngữ lập trình:** `ResizeImageJob` class/struct.
+- **Programming language construct:** `ResizeImageJob` class/struct.
 - **Resource type:** `"image/png"`.
 - **Business operation:** `"approve_refund"`.
 - **Content encoding:** `"application/json"`.
 
-Không được mặc định cho các khái niệm này tương đương. Một wire tag có thể map đến một DTO hoặc handler nội bộ, nhưng **client không nên biết hoặc quyết định tên class thực**.
+Do not assume these concepts are equivalent. A wire tag can map to an internal DTO or handler, yet **clients must not know or choose the real class name**.
 
-### 2.2. Unknown type khác unknown field
+### 2.2. Unknown Type Differs from Unknown Field
 
-Thông điệp:
+The message:
 
 ~~~json
 {
@@ -117,86 +117,86 @@ Thông điệp:
 }
 ~~~
 
-có **known type** nhưng **unknown field** `surprise`. Một hệ thống nghiêm ngặt có thể từ chối cả unknown fields; hệ thống versioning khác có thể cho phép bỏ qua vài trường mới. Đây là **quyết định riêng**.
+has a **known type** yet an **unknown field** `surprise`. A strict system may reject unknown fields as well; another versioning system might ignore certain new fields. That is a **separate decision**.
 
-Ngược lại, `kind="unknown_operation"` là **unknown type**. Không nên dùng chính sách “ignore unknown fields” để biện minh việc bỏ qua/đoán một kiểu hoàn toàn không tồn tại.
+By contrast, `kind="unknown_operation"` is an **unknown type**. Never use an "ignore unknown fields" policy to justify ignoring or guessing a completely nonexistent type.
 
-## 3. Cơ chế nguy hiểm: dữ liệu chọn kiểu thực thi
+## 3. Dangerous Mechanism: Data Selects Executable Types
 
-Một thiết kế không an toàn có thể trông như:
+An unsafe design can look like:
 
 ~~~python
-# ANTI-PATTERN minh họa, không dùng trong ứng dụng thật.
+# Illustrative ANTI-PATTERN; never use in real applications.
 import importlib
 
 def load_job_unsafe(message: dict):
-    module_name = message["module"]  # do client chọn
-    class_name = message["class"]     # do client chọn
+    module_name = message["module"]  # chosen by client
+    class_name = message["class"]     # chosen by client
     module = importlib.import_module(module_name)
     klass = getattr(module, class_name)
     return klass(**message.get("payload", {}))
 ~~~
 
-Tại đây, thay vì chọn một trong những **DTO được biết trước**, client có thể điều khiển việc **import module** và chọn **class/constructor** được gọi. Đây là một bề mặt rất khác việc cho chọn `resize_image` hay `render_report`.
+Here, instead of picking one of the **predetermined DTOs**, the client controls **module importing** and picks the invoked **class/constructor**. That is a vastly different surface from choosing `resize_image` or `render_report`.
 
-Các dấu hiệu tương tự trong nhiều hệ sinh thái:
+Similar signs across ecosystems:
 
-- Java: dữ liệu quyết định `Class.forName(...)` hoặc cơ chế polymorphic type id rộng.
-- .NET: dữ liệu chọn assembly-qualified type name trong serializer không an toàn.
-- Python: `eval`, `globals()[name]`, `getattr` hoặc pickle object constructors trên dữ liệu ngoài.
-- JavaScript: `globalThis[type]`, dynamic import path hoặc map handler không kiểm soát.
-- YAML: object tags có thể yêu cầu tạo kiểu hoặc gọi constructor tùy loader.
-- XML hoặc nhị phân: serializer tự động phục dựng đồ thị object với các types không được hạn chế.
+- Java: data drives `Class.forName(...)` or broad polymorphic type-ID mechanisms.
+- .NET: data chooses assembly-qualified type names in unsafe serializers.
+- Python: `eval`, `globals()[name]`, `getattr`, or pickle object constructors on external data.
+- JavaScript: `globalThis[type]`, dynamic import paths, or uncontrolled handler maps.
+- YAML: object tags capable of instantiating types or calling constructors depending on loader.
+- XML or binary: serializers automatically restoring object graphs with unrestricted types.
 
-**Cấm unknown type là một ranh giới quan trọng**, nhưng nó không tự sửa mọi lỗ hổng nếu **một known type vẫn có constructor nguy hiểm**, hoặc định dạng serialize cho phép code/object graph được thực thi **trước khi kiểm tra discriminator**.
+**Forbidding unknown types is an important boundary**, yet does not fix everything on its own if **a known type still has a dangerous constructor**, or if the serialization format executes code/object graphs **before checking the discriminator**.
 
-## 4. Mô hình trust boundary đúng
+## 4. Proper Trust-Boundary Model
 
 ~~~mermaid
 flowchart TD
-    A["HTTP / Queue / DB / Webhook / AI output"] --> B["Bytes chưa tin cậy"]
-    B --> C["Kích thước + encoding + parser an toàn"]
+    A["HTTP / Queue / DB / Webhook / AI output"] --> B["Untrusted bytes"]
+    B --> C["Size + encoding + safe parser"]
     C --> D["Validate envelope schema"]
-    D --> E{"kind và version<br/>có trong allowlist?"}
-    E -->|Không| F["Reject / DLQ / error code"]
-    E -->|Có| G["Parse payload theo đúng schema biến thể"]
-    G --> H{"Fields, values<br/>và constraints hợp lệ?"}
-    H -->|Không| F
-    H -->|Có| I["Authenticate + authorize actor, scope"]
-    I --> J["Chọn handler code-defined"]
-    J --> K["Thực thi với resource/time limits"]
+    D --> E{"Are kind and version<br/>in allowlist?"}
+    E -->|No| F["Reject / DLQ / error code"]
+    E -->|Yes| G["Parse payload per exact variant schema"]
+    G --> H{"Are fields, values,<br/>and constraints valid?"}
+    H -->|No| F
+    H -->|Yes| I["Authenticate + authorize actor, scope"]
+    I --> J["Select code-defined handler"]
+    J --> K["Execute with resource/time limits"]
     K --> L["Output encoding + audit"]
-    M["Dynamic class loading / generic fallback"] -. "Không dùng" .-> J
+    M["Dynamic class loading / generic fallback"] -. "Never use" .-> J
 ~~~
 
-Một số bước authorization có thể cần diễn ra **trước khi parse payload chi tiết**, tùy ứng dụng. Điều bất biến là: **không thực hiện side effects từ input chưa qua type/schema/authorization checks**.
+Some authorization checks may need to run **before detailed payload parsing**, depending on the application. The invariant is: **never execute side effects from input that has not passed type/schema/authorization checks**.
 
-### 4.1. “Parse thành JSON” chưa phải “đã validate”
+### 4.1. "Parsed into JSON" Does Not Mean "Validated"
 
-`JSON.parse(...)` trong JavaScript hay `json.loads(...)` trong Python chỉ xác nhận một số điều kiện cú pháp của JSON và tạo object/array/primitive. Chúng không biết `kind` nào được phép, `width` là số hợp lệ hay `asset_id` thuộc tenant nào.
+`JSON.parse(...)` in JavaScript or `json.loads(...)` in Python only verifies JSON syntactic rules and constructs objects/arrays/primitives. They do not know which `kind`s are permitted, whether `width` is a valid number, or which tenant owns `asset_id`.
 
-Ba lớp cần tách:
+Separate three layers:
 
-1. **Syntax parsing:** bytes/text → cấu trúc JSON.
-2. **Schema/variant validation:** cấu trúc → **một DTO cụ thể**.
-3. **Business authorization/execution:** DTO đã validate → thao tác được phép.
+1. **Syntax parsing:** bytes/text -> JSON structure.
+2. **Schema/variant validation:** structure -> **a concrete DTO**.
+3. **Business authorization/execution:** validated DTO -> permitted operation.
 
-### 4.2. Chặn sớm trước side effects
+### 4.2. Block Early Before Side Effects
 
-Nếu message có `kind` không hỗ trợ, không nên:
+If a message carries an unsupported `kind`, never:
 
-- Tạo file, directory hoặc network request.
-- Ghi database mutation.
-- Chạy subprocess.
-- Khởi động plugin/dynamic import.
-- Đưa message vào handler mặc định có quyền rộng.
-- Tiếp tục retry vô hạn với cùng dữ liệu.
+- Create files, directories, or network requests.
+- Write database mutations.
+- Spawn subprocesses.
+- Start plugins/dynamic imports.
+- Route the message into a broad-privilege default handler.
+- Keep retrying infinitely with the same data.
 
-Đặc biệt trong queue consumers, **unknown type không phải một lỗi tạm thời do mạng**. Cần phân biệt lỗi hợp đồng với lỗi transient để xử lý DLQ/alert đúng.
+Especially in queue consumers, **an unknown type is not a transient network error**. Separate permanent contract errors from transient failures for proper DLQ/alerting.
 
-## 5. Chính sách fail closed: tập kiểu do code quản lý
+## 5. Fail-Closed Policy: Code-Managed Type Set
 
-Một policy tối thiểu:
+A minimal policy:
 
 ~~~text
 Allowed kinds:
@@ -207,18 +207,18 @@ All other kinds:
   reject
 ~~~
 
-Không triển khai bằng denylist:
+Never implement via a denylist:
 
 ~~~javascript
-// ANTI-PATTERN: chỉ cấm vài tên được cho là nguy hiểm.
+// ANTI-PATTERN: blocking only a few names deemed dangerous.
 if (job.kind !== "delete_all" && job.kind !== "run_shell") {
   processByType(job.kind, job.payload);
 }
 ~~~
 
-Một operation mới, sai chính tả hoặc một alias không được kiểm soát vẫn có thể đi qua.
+A new operation, typo, or unreviewed alias can still slip through.
 
-Hướng đúng:
+Right approach:
 
 ~~~javascript
 const SUPPORTED_KINDS = new Set([
@@ -231,18 +231,18 @@ if (!SUPPORTED_KINDS.has(job.kind)) {
 }
 ~~~
 
-**Type được biết trước không tự đồng nghĩa actor được phép sử dụng type ấy**. Có thể mọi actor được gửi `resize_image` nhưng chỉ một role được gửi `render_report`. Allowlist xác định **những gì hệ thống hiểu**; authorization xác định **ai được làm gì với đối tượng nào**.
+**A known type does not automatically mean the actor is allowed to use that type.** Every actor might be allowed `resize_image` while only one role may submit `render_report`. The allowlist defines **what the system understands**; authorization defines **who can do what with which object**.
 
-## 6. Exact match: không đoán type, không tự normalize tùy tiện
+## 6. Exact Match: Never Guess Types or Normalize Arbitrarily
 
-Hãy định nghĩa discriminator là một enum **chuỗi ASCII chính xác**, ví dụ:
+Define discriminators as an **exact ASCII string** enum, e.g.:
 
 ~~~text
 resize_image
 render_report
 ~~~
 
-Các chuỗi sau không tự được xem là tương đương:
+The following strings are not automatically treated as equivalent:
 
 ~~~text
 Resize_Image
@@ -253,30 +253,30 @@ resize_image.v2
 renderreport
 ~~~
 
-Trong ví dụ, `<SPACE>` ký hiệu một dấu cách **ở cuối giá trị**; không phải chuỗi ký tự `<` và `>` thực sự được gửi trong discriminator.
+In this example, `<SPACE>` denotes a trailing space character **at the end of the value**; literal `<` and `>` characters are not actually sent in the discriminator.
 
-### 6.1. Vì sao không dùng fuzzy matching?
+### 6.1. Why Avoid Fuzzy Matching?
 
-Nếu server tự lower-case, trim, bỏ dấu, thay dấu gạch nối hoặc loại ký tự lạ ở nhiều bước, một input có thể được hiểu theo nhiều cách giữa gateway và backend. Khi type tag liên quan đến **hành động có quyền**, việc đoán type không rõ ràng là rủi ro.
+If the server lower-cases, trims, strips accents, replaces hyphens, or strips unfamiliar characters across multiple steps, input can be interpreted inconsistently between the gateway and backend. When type tags govern **privileged actions**, ambiguous type guessing is risky.
 
-Chính sách đơn giản:
+Simple policy:
 
-- Type phải là `string` đúng kiểu.
-- Có giới hạn độ dài.
-- Chỉ thuộc enum được định nghĩa.
-- Không có leading/trailing whitespace.
-- Không nhận alias ngoài hợp đồng.
-- Không tự thêm tên type từ request hoặc database runtime.
+- Type must be a true `string`.
+- Bounded in length.
+- Belongs strictly to the defined enum.
+- No leading/trailing whitespace.
+- Reject out-of-contract aliases.
+- Never add type names from requests or runtime databases.
 
-Nếu cần alias để hỗ trợ phiên bản cũ, đăng ký **alias explicit**, có ngày hết hạn và test riêng, không normalize tùy ý.
+If aliases are needed for backward compatibility, register **explicit aliases** with deprecation dates and dedicated tests, rather than normalizing arbitrarily.
 
-### 6.2. Unicode confusables và case
+### 6.2. Unicode Confusables and Case
 
-Các chuỗi có chữ trông giống Latin nhưng khác Unicode code point không tự đồng nhất với wire tag ASCII. Không dùng so sánh “nhìn giống” cho type. Nếu business thật sự cần Unicode tags, hãy công bố quy tắc normalization cụ thể và áp nhất quán ở **tất cả** producers/consumers.
+Strings containing characters visually resembling Latin yet having different Unicode code points never match ASCII wire tags. Never use "look-alike" matching for types. If Unicode tags are genuinely needed by the business, publish exact normalization rules and enforce them uniformly across **all** producers/consumers.
 
-## 7. Thiết kế envelope typed rõ ràng
+## 7. Explicit Typed Envelope Design
 
-Một message có thể có ba thành phần:
+A message can have three components:
 
 ~~~json
 {
@@ -289,32 +289,32 @@ Một message có thể có ba thành phần:
 }
 ~~~
 
-Một hợp đồng có thể yêu cầu:
+A contract can require:
 
-| Field | Yêu cầu |
+| Field | Requirement |
 | --- | --- |
-| `schema_version` | Integer cụ thể, ví dụ chỉ `1` |
+| `schema_version` | Concrete integer, e.g., `1` only |
 | `kind` | Exact enum literal |
-| `payload` | Object theo schema của kind tương ứng |
-| Extra envelope properties | Từ chối theo policy nghiêm ngặt |
-| Duplicate JSON keys | Từ chối nếu cần bảo đảm một cách hiểu duy nhất |
-| Total bytes | Có hard limit trước parse |
-| Nesting depth / element count | Giới hạn theo parser/runtime và contract |
-| Operation authorization | Kiểm tra actor/tenant/role trước thực thi |
+| `payload` | Object matching the schema of the corresponding kind |
+| Extra envelope properties | Reject under strict policy |
+| Duplicate JSON keys | Reject if a single unambiguous interpretation is required |
+| Total bytes | Hard limit prior to parsing |
+| Nesting depth / element count | Bounded per parser/runtime and contract |
+| Operation authorization | Check actor/tenant/role before execution |
 
-Có thể triển khai bằng **discriminated union** hoặc hai bước **envelope parse → switch kind → specific DTO validation**. Không cần dùng reflection để tìm class theo string.
+Implement using a **discriminated union** or two-step **envelope parse -> switch kind -> specific DTO validation**. Reflection to look up classes from strings is unnecessary.
 
-### 7.1. Tại sao tách payload?
+### 7.1. Why Separate the Payload?
 
-Envelope giữ các field định tuyến ổn định, còn payload có schema riêng cho từng loại. Type discriminator không nằm lẫn trong arbitrary user object và không bị một `payload.kind` khác **ghi đè** trong quá trình merge.
+The envelope keeps routing fields stable while the payload carries a per-type schema. Type discriminators do not mix inside arbitrary user objects and cannot be **overwritten** by another `payload.kind` during merging.
 
-### 7.2. Discriminator không phải quyền
+### 7.2. Discriminators Are Not Permissions
 
-Một message do user gửi `kind="render_report"` chỉ nói rằng caller **muốn** thực hiện công việc. Nó không chứng minh caller có quyền xem `report_id` hoặc quyền sử dụng tài nguyên của tenant khác.
+A user-sent message with `kind="render_report"` only indicates the caller **wants** to perform the task. It does not prove the caller has permission to read `report_id` or use another tenant's resources.
 
-## 8. Python: registry tĩnh thay importlib/globals
+## 8. Python: Static Registry Instead of `importlib`/`globals`
 
-Một ví dụ đơn giản dùng chuẩn JSON và functions được định nghĩa trong source code:
+A simple example using standard JSON and source-defined functions:
 
 ~~~python
 import json
@@ -386,22 +386,22 @@ def parse_known_job(raw_json: str) -> tuple[str, dict]:
     return kind, payload
 ~~~
 
-**Những điểm được bảo vệ:**
+**What is protected:**
 
-- `VALIDATORS` là registry **cố định**, không trỏ đến class theo tên client.
-- Unknown `kind` bị reject trước khi tạo domain object hoặc gọi handler.
-- Mỗi payload có **exact field set** và ràng buộc kiểu.
-- `type(width) is int` không nhận Boolean như số nguyên (vì `bool` là subclass của `int` trong Python).
-- `schema_version` cũng dùng exact integer check.
-- Hàm chỉ **parse/validate**, chưa thực hiện file/network/database side effects.
+- `VALIDATORS` is a **fixed** registry, never pointing to classes from client names.
+- Unknown `kind` is rejected before instantiating domain objects or invoking handlers.
+- Each payload enforces an **exact field set** and type constraints.
+- `type(width) is int` rejects Booleans as integers (since `bool` subclasses `int` in Python).
+- `schema_version` also uses an exact integer check.
+- Functions only **parse/validate**, performing zero file/network/database side effects.
 
-**Giới hạn:** đây là validator minh họa cho message nhỏ; việc giới hạn `len(raw_json)` theo số ký tự không thay **byte limit ở HTTP/queue boundary**. Nó chưa chống mọi parser resource exhaustion, chưa phát hiện duplicate JSON keys và chưa xác minh quyền đối với asset/report. Những lớp này cần bổ sung ở pipeline thực.
+**Limitations:** this illustrates validation for small messages; character-length checks via `len(raw_json)` do not replace **byte limits at HTTP/queue boundaries**. It does not yet defend against all parser resource exhaustion, detect duplicate JSON keys, or verify asset/report permissions. Those layers must be added in real pipelines.
 
-### 8.1. Handler registry nên tách khỏi validator registry
+### 8.1. Handler Registries Should Stay Separate from Validator Registries
 
 ~~~python
 def handle_resize(actor, payload, repository):
-    # Kiểm tra quyền actor trước khi thao tác ảnh.
+    # Check actor permission before manipulating the image.
     asset = repository.require_asset_access(
         actor, payload["asset_id"]
     )
@@ -419,19 +419,19 @@ HANDLERS = MappingProxyType({
 })
 ~~~
 
-Sau khi `parse_known_job` trả known `kind`, hệ thống mới xác thực actor và dispatch qua `HANDLERS[kind]`. Registry phải nằm trong code/deployment tin cậy. Các hàm `repository.require_*` là **interface nghiệp vụ giả định**, không phải API chuẩn của Python.
+Only after `parse_known_job` returns a known `kind` does the system authenticate the actor and dispatch via `HANDLERS[kind]`. Registries must live in trusted code/deployments. `repository.require_*` are **hypothetical business interfaces**, not standard Python APIs.
 
-Không chấp nhận:
+Never accept:
 
 ~~~python
-# ANTI-PATTERN: kiểu hoặc class name do client chọn.
+# ANTI-PATTERN: client picks type or class name.
 klass = globals()[message["kind"]]
 object_instance = klass(**message["payload"])
 ~~~
 
-## 9. Python: Pydantic v2 discriminated union
+## 9. Python: Pydantic v2 Discriminated Unions
 
-Với ứng dụng dùng Pydantic v2, có thể mô tả **hai biến thể cụ thể** bằng `Literal` và `Field(discriminator=...)`.
+For applications using Pydantic v2, **two concrete variants** can be described with `Literal` and `Field(discriminator=...)`.
 
 ~~~python
 from typing import Annotated, Literal, Union
@@ -483,27 +483,27 @@ def decode_job(raw_json: bytes):
         raise ValueError("Invalid or unsupported job") from exc
 ~~~
 
-Ví dụ này dùng **định dạng phẳng**: `kind` nằm cùng các fields của payload. Khi API dùng envelope `{"kind": "...", "payload": {...}}`, cần khai báo schema envelope tương ứng, không copy class trên rồi giả định cấu trúc giống nhau.
+This example uses a **flat format**: `kind` sits alongside payload fields. When an API uses an envelope `{"kind": "...", "payload": {...}}`, declare the corresponding envelope schema rather than copying these classes and assuming identical shapes.
 
-### 9.1. Unknown type bị reject ở đâu?
+### 9.1. Where Are Unknown Types Rejected?
 
-Một `kind` khác `"resize_image"` hoặc `"render_report"` không thuộc union variant đã đăng ký; Pydantic trả lỗi validation thay vì tìm một class khác ngoài danh sách.
+A `kind` other than `"resize_image"` or `"render_report"` matches no registered union variant; Pydantic raises a validation error instead of searching for an unlisted class.
 
-`extra="forbid"` là biện pháp riêng để **từ chối unknown fields** trong biến thể đã biết. Nó không thay discriminator allowlist. Nếu một variant có nested objects, hãy định nghĩa strict schema **cho từng nested object** thay vì cho arbitrary dict ở mọi nơi.
+`extra="forbid"` is a separate measure to **reject unknown fields** within known variants. It does not replace discriminator allowlists. If a variant contains nested objects, define strict schemas **for every nested object** rather than permitting arbitrary dicts anywhere.
 
-### 9.2. Validation không thay authorization
+### 9.2. Validation Does Not Replace Authorization
 
-Một `ResizeImage` hợp lệ với `asset_id="asset_123"` vẫn có thể nhắm đến asset của tenant khác. Sau khi parse, vẫn phải kiểm tra actor và asset ownership tại service/storage layer.
+A valid `ResizeImage` with `asset_id="asset_123"` can still target another tenant's asset. After parsing, check actor and asset ownership at the service/storage layer.
 
-### 9.3. Phiên bản thư viện là một phần contract
+### 9.3. Library Versions Are Part of the Contract
 
-Đoạn code sử dụng **Pydantic v2**, không mặc định áp dụng cho v1. Khi nâng thư viện, cần regression tests cho union discriminator, strict integer, extra fields, alias và JSON parse semantics.
+The snippet uses **Pydantic v2** and does not automatically apply to v1. On library upgrades, run regression tests covering union discriminators, strict integers, extra fields, aliases, and JSON parse semantics.
 
-## 10. JavaScript/TypeScript: Zod discriminatedUnion
+## 10. JavaScript/TypeScript: Zod `discriminatedUnion`
 
-Trong Node.js có thể dùng schema library như Zod để kiểm tra runtime. TypeScript types **chỉ kiểm tra tĩnh lúc build**, không tự validate JSON từ HTTP.
+In Node.js, schema libraries such as Zod provide runtime checking. TypeScript types **check only statically at build time**, never validating HTTP JSON at runtime.
 
-Ví dụ Zod với hai biến thể:
+Zod example with two variants:
 
 ~~~typescript
 import { z } from "zod";
@@ -536,26 +536,26 @@ function parseJob(body: unknown): Job {
 }
 ~~~
 
-**Phạm vi:** mẫu này giả định payload đã được JSON parser tạo thành một object và là **format phẳng**, không phải envelope với `payload` riêng. Unknown `kind` bị reject; unknown fields trong mỗi object bị reject bởi `strict()`.
+**Scope:** this pattern assumes the payload was parsed by a JSON parser into an object and uses a **flat format**, not an envelope with a separate `payload`. Unknown `kind` is rejected; unknown fields inside each object are rejected by `.strict()`.
 
-### 10.1. Không dùng TypeScript cast làm validation
+### 10.1. Never Use TypeScript Casts as Validation
 
 ~~~typescript
-// ANTI-PATTERN: cast không kiểm dữ liệu runtime.
+// ANTI-PATTERN: cast performs no runtime data check.
 const job = request.body as Job;
 ~~~
 
-`as Job` không thực hiện kiểm tra và không từ chối unknown type khi runtime chạy JavaScript. Phải dùng runtime schema, manual checks hoặc typed parser thực sự.
+`as Job` performs zero runtime checks and never rejects unknown types when executing JavaScript. Use runtime schemas, manual checks, or real typed parsers.
 
-### 10.2. Không dùng object constructor do client chọn
+### 10.2. Never Use Client-Selected Object Constructors
 
 ~~~javascript
-// ANTI-PATTERN: client chọn một thuộc tính object/function.
+// ANTI-PATTERN: client picks an object property/function.
 const handler = globalThis[body.kind];
 handler(body.payload);
 ~~~
 
-Ngay cả một generic map động lấy từ module namespace hoặc object prototype có thể có behavior không dự kiến nếu `kind` không được allowlist. Dùng registry được tạo từ **functions cụ thể do code định nghĩa**, kiểm tra exact key và không nhận keys như `__proto__` hay `constructor` ngoài tập.
+Even a dynamic generic map pulled from a module namespace or object prototype can exhibit unexpected behavior if `kind` is not allowlisted. Use a registry built from **concrete code-defined functions**, check exact keys, and reject keys like `__proto__` or `constructor`.
 
 ~~~javascript
 const handlers = Object.freeze({
@@ -564,7 +564,7 @@ const handlers = Object.freeze({
 });
 
 function dispatchJob(validatedJob, actor) {
-  // validatedJob đã qua JobSchema.
+  // validatedJob already passed JobSchema.
   if (!Object.hasOwn(handlers, validatedJob.kind)) {
     throw new Error("UNSUPPORTED_JOB_TYPE");
   }
@@ -572,32 +572,32 @@ function dispatchJob(validatedJob, actor) {
 }
 ~~~
 
-`handleResizeImage` và `handleRenderReport` là hàm ứng dụng cần định nghĩa; mỗi hàm vẫn phải kiểm tra quyền actor đối với resource trong payload.
+`handleResizeImage` and `handleRenderReport` are application functions you define; each must still check actor permissions on payload resources.
 
-## 11. Prototype pollution và object merging
+## 11. Prototype Pollution and Object Merging
 
-Một số code gộp JSON object vào cấu hình hoặc prototype-bearing object trước khi validate:
+Some code merges JSON objects into configuration or prototype-bearing objects before validating:
 
 ~~~javascript
-// ANTI-PATTERN: merge raw client object vào config.
+// ANTI-PATTERN: merge raw client object into config.
 Object.assign(runtimeConfig, req.body);
 ~~~
 
-Nếu dữ liệu ngoài có những property names đặc biệt, việc copy/merge với cấu trúc object nhất định có thể gây các lỗi prototype/property semantics, đặc biệt khi dùng thư viện deep merge không an toàn.
+If external data contains special property names, copying/merging onto certain object structures can cause prototype/property semantics bugs, especially with unsafe deep-merge libraries.
 
-Với tagged union:
+With tagged unions:
 
-- Parse một **schema cụ thể**, không merge raw object vào config.
-- Không dùng `__proto__`, `prototype`, `constructor` như type alias hoặc keys của handler registry.
-- Dùng `Object.hasOwn` và mapping literal khi dispatch.
-- Hạn chế nested arbitrary dictionaries; validate keys khi thực sự cần dynamic map.
-- Cập nhật thư viện JSON/schema/merge và test những keys đặc biệt.
+- Parse a **concrete schema**, never merging raw objects into configs.
+- Never allow `__proto__`, `prototype`, `constructor` as type aliases or handler registry keys.
+- Use `Object.hasOwn` and literal mappings during dispatch.
+- Restrict nested arbitrary dictionaries; validate keys if dynamic maps are truly needed.
+- Keep JSON/schema/merge libraries updated and test special keys.
 
-**Reject unknown type không tự bảo vệ mọi key trong nested objects**. Cần bảo vệ cả đường xử lý field names theo ngôn ngữ và thư viện đang dùng.
+**Rejecting unknown types does not automatically protect all keys in nested objects.** Protect property-name handling according to your language and libraries.
 
-## 12. Go: json.RawMessage và switch loại rõ ràng
+## 12. Go: `json.RawMessage` and Explicit Type Switch
 
-Go `encoding/json` có thể parse envelope trước rồi unmarshal `payload` sang struct cụ thể theo `kind`.
+Go `encoding/json` can parse the envelope first and then unmarshal `payload` into a concrete struct based on `kind`.
 
 ~~~go
 package jobs
@@ -634,7 +634,7 @@ func decodeStrict(data []byte, dest any) error {
         return err
     }
 
-    // Không chấp nhận trailing JSON value.
+    // Do not accept trailing JSON values.
     var trailing any
     if err := dec.Decode(&trailing); err != io.EOF {
         return errors.New("trailing JSON data")
@@ -683,30 +683,30 @@ func DecodeJob(raw []byte) (any, error) {
 }
 ~~~
 
-Điểm chính:
+Key points:
 
-- `switch env.Kind` chứa **exact known variants**.
-- Không dùng reflection để tạo một Go type từ raw `kind`.
-- `json.RawMessage` **hoãn parse payload**, không tự biến bytes thành code hoặc arbitrary object.
-- `DisallowUnknownFields()` kiểm **unknown fields** với struct destination, nhưng **không tự từ chối unknown variants**; điều đó do `switch` làm.
-- Ví dụ xử lý lỗi trước khi gọi handler/side effects.
+- `switch env.Kind` contains **exact known variants**.
+- Zero reflection to construct Go types from raw `kind`.
+- `json.RawMessage` **defers payload parsing**, never turning bytes into code or arbitrary objects.
+- `DisallowUnknownFields()` checks **unknown fields** against the destination struct, yet **does not reject unknown variants by itself**; `switch` handles that.
+- Errors are handled before invoking handlers/side effects.
 
-### 12.1. Giới hạn quan trọng của encoding/json
+### 12.1. Important Limitations of `encoding/json`
 
-- `encoding/json` mặc định có thể chấp nhận **duplicate object keys** theo semantics của thư viện, thường dùng giá trị sau cùng hoặc merge tùy destination.
-- Khi unmarshal vào Go struct, field-name matching có thể có xử lý **không phân biệt hoa/thường** cho một số trường hợp. Nếu wire contract yêu cầu exact key spelling, cần bước kiểm tra bổ sung bằng parser phù hợp.
-- `int` mặc định thành zero khi field không tồn tại; ví dụ có kiểm domain, nhưng một số fields vẫn cần **xác nhận có mặt** bằng pointer hoặc validation riêng.
-- Không xem `DisallowUnknownFields` là bộ chống mọi parser differential/JSON ambiguity.
-- `RawMessage` không tự ràng buộc nested depth; cần request byte limits và runtime/parser constraints.
-- Các lỗi trả về được cố ý làm ngắn để không làm lộ raw payload.
+- `encoding/json` by default accepts **duplicate object keys** per library semantics, typically using the last value or merging depending on destination.
+- When unmarshalling into Go structs, field-name matching can be **case-insensitive** in certain cases. If the wire contract requires exact key spelling, add checks with an appropriate parser.
+- `int` defaults to zero when a field is missing; this example checks domain bounds, yet some fields still require **presence verification** via pointers or separate validation.
+- Do not treat `DisallowUnknownFields` as protection against all parser differentials/JSON ambiguities.
+- `RawMessage` does not bound nesting depth by itself; enforce request byte limits and runtime/parser constraints.
+- Returned errors are kept concise intentionally to avoid leaking raw payloads.
 
-### 12.2. JSON schema evolution ở Go
+### 12.2. JSON Schema Evolution in Go
 
-Nếu thêm một known variant mới, phải sửa `switch` và tests. Không dùng nhánh `default` để tự unmarshal vào arbitrary interface rồi gọi method theo type name. Một unknown variant phải được reject hoặc đưa vào kênh **unsupported event** rõ ràng mà không thực thi nghiệp vụ.
+To add a new known variant, update the `switch` and tests. Never use the `default` branch to unmarshal into an arbitrary interface and invoke methods by type name. Unknown variants must be rejected or routed explicitly to an **unsupported event** channel without executing business logic.
 
-## 13. Java/Jackson: chỉ dùng logical type names được đăng ký
+## 13. Java/Jackson: Use Only Registered Logical Type Names
 
-Jackson hỗ trợ polymorphic deserialization. Một mô hình có thể sử dụng **logical type identifiers** thay vì tên class.
+Jackson supports polymorphic deserialization. One pattern uses **logical type identifiers** instead of class names.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -753,41 +753,41 @@ class JobDecoder {
 }
 ~~~
 
-**Đây là ví dụ khái niệm** cho Jackson/Java phiên bản có hỗ trợ records. Trong dự án thật, cần cấu hình naming/constructor handling phù hợp và **validation field values**, ví dụ `width` trong khoảng cho phép, `assetId` không rỗng và quyền với asset. `FAIL_ON_INVALID_SUBTYPE` giúp yêu cầu fail khi subtype id không hợp lệ trong cấu hình này; nếu code thêm `defaultImpl` hoặc fallback rộng, cần review lại.
+**This is a conceptual example** for Jackson/Java versions supporting records. In real projects, configure appropriate naming/constructor handling and **field value validation**, such as `width` within permitted bounds, non-empty `assetId`, and asset authorization. `FAIL_ON_INVALID_SUBTYPE` requires failure when a subtype ID is invalid in this configuration; if code adds `defaultImpl` or broad fallbacks, re-review carefully.
 
-### 13.1. Đừng dùng class name trong dữ liệu không tin cậy
+### 13.1. Never Use Class Names in Untrusted Data
 
-Cấu hình kiểu:
+Configurations like:
 
 ~~~java
-// ANTI-PATTERN cho untrusted payload nếu cho phép tên class tự do.
+// ANTI-PATTERN for untrusted payloads if arbitrary class names are allowed.
 // @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
 ~~~
 
-có thể khiến payload liên hệ trực tiếp với classpath/runtime types. Điều này khác với `Id.NAME` dùng logical type names trong một danh sách cụ thể.
+can directly connect payloads to classpath/runtime types. This differs from `Id.NAME` using logical type names from a concrete list.
 
-Cần thận trọng với:
+Be cautious of:
 
-- Jackson default typing được bật quá rộng.
-- `Id.CLASS` / `Id.MINIMAL_CLASS` với dữ liệu ngoài.
-- Polymorphic base types quá tổng quát như `Object`.
-- Subtype validators quá rộng hoặc default implementations tùy tiện.
-- Thư viện/plugin đăng ký subtypes ngoài review.
-- Known subclasses có lifecycle hooks hoặc setters với side effects.
+- Broadly enabled Jackson default typing.
+- `Id.CLASS` / `Id.MINIMAL_CLASS` on external data.
+- Overly general polymorphic base types like `Object`.
+- Overly broad subtype validators or arbitrary default implementations.
+- Libraries/plugins registering subtypes outside review.
+- Known subclasses carrying lifecycle hooks or side-effecting setters.
 
-**Không khẳng định mọi trường hợp polymorphic Jackson đều có RCE**. Rủi ro phụ thuộc version, config, gadget classes và dữ liệu; mục tiêu là **không để input quyết định tên kiểu runtime tùy ý**.
+**Do not claim every polymorphic Jackson setup has RCE.** Risk depends on versions, configs, gadget classes, and data; the goal is **never letting input pick arbitrary runtime type names**.
 
-### 13.2. PolymorphicTypeValidator và allowlist
+### 13.2. `PolymorphicTypeValidator` and Allowlists
 
-Khi ứng dụng có lý do chính đáng để dùng Jackson polymorphic typing, cần một **PolymorphicTypeValidator** giới hạn rõ subtype được phép và các ràng buộc khác. Nhưng một package-prefix broad allowlist có thể không tương đương đăng ký exact classes; hãy ưu tiên kiểu logical/name và subtypes cụ thể nếu hợp đồng cho phép.
+When an application has a valid reason to use Jackson polymorphic typing, enforce a **`PolymorphicTypeValidator`** that tightly bounds allowed subtypes and constraints. Yet a broad package-prefix allowlist is not equivalent to registering exact classes; prefer logical/name types and concrete subtypes whenever the contract permits.
 
-### 13.3. Jackson không thay Bean Validation
+### 13.3. Jackson Does Not Replace Bean Validation
 
-ObjectMapper có thể tạo một known DTO với `width=-1` hoặc `reportId=""` nếu model không có checks thích hợp. Bean Validation (hoặc logic domain) cần chạy **trước khi thực thi handler**. Type allowlist chỉ là bước đầu.
+`ObjectMapper` can construct a known DTO with `width=-1` or `reportId=""` unless the model enforces constraints. Bean Validation (or domain logic) must run **before invoking the handler**. A type allowlist is only the first step.
 
-## 14. Kotlinx Serialization: sealed polymorphism
+## 14. Kotlinx Serialization: Sealed Polymorphism
 
-Trong Kotlin, một sealed hierarchy cùng logical serial names có thể mô tả tập biến thể giới hạn.
+In Kotlin, a sealed hierarchy paired with logical serial names describes a bounded set of variants.
 
 ~~~kotlin
 import kotlinx.serialization.SerialName
@@ -820,19 +820,19 @@ fun decodeKnownJob(raw: String): Job =
     jobJson.decodeFromString<Job>(raw)
 ~~~
 
-Unknown discriminator không thuộc các sealed subtypes được đăng ký sẽ gây lỗi deserialization, thay vì âm thầm chọn arbitrary class. Tuy nhiên, **kiểm tra giá trị fields vẫn cần thêm**: `width` chỉ là `Int`, chưa có min/max; `format` là `String`, chưa giới hạn enum.
+Unknown discriminators outside the registered sealed subtypes raise a deserialization error rather than silently choosing arbitrary classes. Still, **field value checks are still needed**: `width` is merely `Int` without min/max; `format` is `String` without enum limits.
 
-### 14.1. Đừng giải quyết unknown type bằng default object quá rộng
+### 14.1. Never Solve Unknown Types with an Overly Broad Default Object
 
-Nếu ứng dụng thêm một subtype `UnknownJob` để nhận mọi tag rồi chuyển tiếp vào một handler chung có quyền thực thi, nó có thể làm mất fail-closed property. Một placeholder dành cho **lưu trữ/quan sát không có side effects** chỉ hợp lý khi contract định nghĩa rõ và không bao giờ dispatch như known job.
+If an application adds an `UnknownJob` subtype to accept any tag and forwards it to a shared privileged handler, it can break the fail-closed property. A placeholder for **side-effect-free storage/observability** makes sense only when explicitly contracted and never dispatched like a known job.
 
-### 14.2. Sealed không phải authorization
+### 14.2. Sealed Is Not Authorization
 
-Compiler biết tập subclass không có nghĩa user có quyền thực thi mọi subclass. Phân quyền phải ở service/use-case layer, theo actor, tenant và resource.
+Compiler awareness of subclasses does not mean users are permitted to run all subclasses. Authorization belongs at the service/use-case layer per actor, tenant, and resource.
 
-## 15. Rust Serde: tagged enum từ chối variant lạ
+## 15. Rust Serde: Tagged Enums Reject Unfamiliar Variants
 
-Rust Serde hỗ trợ internally tagged enums:
+Rust Serde supports internally tagged enums:
 
 ~~~rust
 use serde::Deserialize;
@@ -851,21 +851,21 @@ enum Job {
 }
 ~~~
 
-Một JSON object với `kind="resize_image"` được decode thành variant `ResizeImage`; `kind` không nằm trong tập enum variants sẽ bị lỗi. Đây là **mẫu reject unknown type** ở mức type system + serializer.
+A JSON object with `kind="resize_image"` decodes to the `ResizeImage` variant; any `kind` outside the enum variants errors. This is the **reject unknown type** pattern enforced at the type-system + serializer level.
 
-### 15.1. Unknown fields và variants khác nhau
+### 15.1. Unknown Fields and Variants Differ
 
-Serde có các thuộc tính như `deny_unknown_fields` cho những contexts phù hợp; chúng xử lý **unknown fields**, không phải một thiết lập để cho mọi unknown variant thành hợp lệ. Hành vi field rejection trên nested variants/structs cần được kiểm thử đúng schema.
+Serde offers attributes like `deny_unknown_fields` for appropriate contexts; they handle **unknown fields**, not a setting making unknown variants valid. Field rejection on nested variants/structs must be tested against the exact schema.
 
-Nếu thêm catch-all như `#[serde(other)]` ở kiểu enum hỗ trợ nó, cần xem đây là quyết định compatibility, **không được tự dispatch unknown variant thành hành động có quyền**.
+If adding a catch-all like `#[serde(other)]` on supporting enums, treat it as a compatibility decision and **never dispatch unknown variants into privileged actions**.
 
-### 15.2. Values vẫn cần domain checks
+### 15.2. Values Still Need Domain Checks
 
-`width: u32` chặn số âm ở bước parse, nhưng vẫn cho phép width bằng 0 hoặc quá lớn; cần validation domain như `1..=4096` và authorization trên `asset_id`.
+`width: u32` blocks negative numbers during parsing, yet permits `width` of 0 or huge numbers; enforce domain validation such as `1..=4096` and authorization on `asset_id`.
 
-## 16. Unknown fields, unknown enum values, unknown types: quyết định riêng
+## 16. Unknown Fields, Unknown Enum Values, Unknown Types: Separate Decisions
 
-Một response validator nghiêm ngặt có thể từ chối:
+A strict response validator might reject:
 
 ~~~json
 {
@@ -876,30 +876,30 @@ Một response validator nghiêm ngặt có thể từ chối:
 }
 ~~~
 
-vì `extra` là unknown field. Nhưng một consumer event có yêu cầu forward compatibility có thể bỏ qua field mới. Không cần buộc mọi API có một policy giống nhau.
+because `extra` is an unknown field. Yet an event consumer requiring forward compatibility might ignore new fields. Not every API needs the exact same policy.
 
-| Trường hợp | Fail-closed mặc định cho operation có side effects? | Ghi chú |
+| Case | Default Fail-Closed for Side-Effecting Operations? | Notes |
 | --- | --- | --- |
-| Unknown `kind` | **Có, reject** | Không biết schema/handler được phép |
-| Known `kind`, unknown field | Thường reject nếu contract strict | Có thể ignore trong event schema có versioning rõ |
-| Known `kind`, invalid enum | Reject | Không “đoán” hành động gần giống |
-| Missing discriminator | Reject | Không tự chọn một handler quyền cao |
-| Null/array/object thay string type | Reject | Kiểm kiểu trước so sánh |
-| Unsupported version | Reject hoặc gửi DLQ | Không lặng lẽ parse bằng schema khác |
-| Extra nested arbitrary object | Validate theo schema riêng | Không đưa tiếp vào config/class loader |
-| Deprecated alias | Chỉ cho nếu alias được đăng ký explicit | Có migration và sunset policy |
+| Unknown `kind` | **Yes, reject** | Permitted schema/handler is unknown |
+| Known `kind`, unknown field | Usually reject under strict contracts | May ignore in explicitly versioned event schemas |
+| Known `kind`, invalid enum | Reject | Never "guess" a close action |
+| Missing discriminator | Reject | Never auto-select a high-privilege handler |
+| Null/array/object instead of string type | Reject | Check type before comparing |
+| Unsupported version | Reject or route to DLQ | Never silently parse using another schema |
+| Extra nested arbitrary object | Validate per dedicated schema | Never pass onward into configs/class loaders |
+| Deprecated alias | Allow only if explicitly registered | Maintain migration and sunset policies |
 
-### 16.1. “Ignore unknown properties” không nên trở thành “ignore unknown type”
+### 16.1. "Ignore Unknown Properties" Must Not Become "Ignore Unknown Type"
 
-Một serializer có thể có tùy chọn bỏ qua fields không biết. Khi cùng lúc hỗ trợ polymorphism, code phải vẫn **phân biệt discriminator không hợp lệ** và tránh tạo default object với những giá trị thiếu.
+A serializer may have an option to skip unknown fields. When simultaneously using polymorphism, code must still **reject invalid discriminators** and avoid constructing default objects with missing fields.
 
-### 16.2. Fail safe khi dữ liệu được dùng để bảo mật
+### 16.2. Fail Safe When Data Drives Security
 
-Nếu một policy object, auth role, payment operation hoặc job type bị lỗi schema, lựa chọn an toàn thường là **không thực thi**. Một “best effort” fallback có thể nguy hiểm vì nó biến dữ liệu mơ hồ thành quyết định có side effects.
+If a policy object, auth role, payment operation, or job type fails schema checks, the safe choice is normally **do not execute**. A "best effort" fallback can be dangerous by turning ambiguous data into side-effecting decisions.
 
-## 17. Duplicate discriminator và parser disagreement
+## 17. Duplicate Discriminators and Parser Disagreement
 
-Một JSON object có thể xuất hiện **hai keys cùng tên**:
+A JSON object can contain **two keys with the same name**:
 
 ~~~json
 {
@@ -909,18 +909,18 @@ Một JSON object có thể xuất hiện **hai keys cùng tên**:
 }
 ~~~
 
-JSON syntax cho phép object members xuất hiện, nhưng **duplicate member names tạo tính mơ hồ ở các consumer**; nhiều JSON parsers nhận giá trị cuối, một số pipeline có thể chọn giá trị đầu, gộp hoặc từ chối.
+JSON syntax permits repeated member names, yet **duplicate member names create ambiguity across consumers**; many JSON parsers pick the last value, while some pipelines pick the first, merge, or reject.
 
-Nếu gateway và backend hiểu duplicate keys khác nhau, bước validate có thể phê duyệt `resize_image`, trong khi handler phía sau lại dispatch `render_report`. Đây là một **parser differential**.
+If the gateway and backend interpret duplicate keys differently, validation might approve `resize_image` while the downstream handler dispatches `render_report`. This is a **parser differential**.
 
-### 17.1. Cách xử lý
+### 17.1. How to Handle It
 
-- Nếu protocol yêu cầu một cách hiểu duy nhất, **từ chối duplicate JSON object keys** khi parse.
-- Sử dụng cùng parser/model hoặc bảo đảm canonical representation giữa các tầng.
-- Validate trên **cùng object được dùng để dispatch**, không validate một bản raw rồi decode lại theo cách khác.
-- Không sửa bằng regex tìm chuỗi `"kind"` trong raw JSON: escapes, whitespace, nested objects và string values làm cách này không đúng.
+- Where the protocol requires a single unambiguous interpretation, **reject duplicate JSON object keys** during parsing.
+- Use the same parser/model or guarantee a canonical representation across layers.
+- Validate on **the exact object used for dispatch**, rather than validating raw text and re-decoding differently later.
+- Never fix this with regex searching for `"kind"` in raw JSON: escapes, whitespace, nested objects, and string values break regex approaches.
 
-### 17.2. Python: minh họa reject duplicate keys khi parse
+### 17.2. Python: Illustrating Duplicate-Key Rejection During Parsing
 
 ~~~python
 import json
@@ -940,66 +940,66 @@ def parse_no_duplicate_keys(raw: str):
     )
 ~~~
 
-`object_pairs_hook` chạy ở từng JSON object, không chỉ envelope. Bản thân hàm trên **chưa ràng buộc known types, depth, byte size, NaN/Infinity hoặc authorization**; đây chỉ là một lớp tránh ambiguity do duplicate names. Nếu cần strict JSON spec với non-finite numbers, cần policy parser tương ứng (Python `json.loads` mặc định có các extension cho giá trị như `NaN`).
+`object_pairs_hook` runs on every JSON object, not only the envelope. This function alone **does not enforce known types, depth, byte size, NaN/Infinity, or authorization**; it is purely a layer preventing ambiguity from duplicate names. For strict JSON spec compliance on non-finite numbers, apply corresponding parser policies (Python's `json.loads` accepts extensions like `NaN` by default).
 
-## 18. Không parse message bằng hai con đường khác nhau
+## 18. Do Not Parse Messages via Two Different Paths
 
 Anti-pattern:
 
 ~~~text
 Gateway:
-  parse JSON -> đọc kind -> kiểm allowlist
+  parse JSON -> read kind -> check allowlist
 
 Backend:
-  parse lại raw JSON bằng một parser khác
-  -> tự dispatch theo kind mới
+  re-parse raw JSON using a different parser
+  -> dispatch based on newly parsed kind
 ~~~
 
-Ngay cả khi cả hai thành phần đều “validate”, **kết quả khác nhau do duplicates, Unicode, number parsing hoặc casing** có thể tạo sai khác.
+Even when both components "validate," **differing results from duplicates, Unicode, number parsing, or casing** can create discrepancies.
 
-Hướng tốt hơn:
+Better approach:
 
-1. Định nghĩa canonical wire contract.
-2. Từ chối những biểu diễn mơ hồ theo mức rủi ro.
-3. Validate discriminator **ở đúng nơi thực thi action**.
-4. Nếu chuyển qua service, gửi một typed/canonical envelope hoặc validate lại bằng schema tương đương.
-5. Không để source/queue message sau validate bị sửa giữa check và use.
-6. Test với parser versions và formats production.
+1. Define a canonical wire contract.
+2. Reject ambiguous representations commensurate with risk.
+3. Validate the discriminator **right where the action executes**.
+4. When forwarding across services, send a typed/canonical envelope or re-validate against an equivalent schema.
+5. Never allow source/queue messages to be modified between validation check and use (TOCTOU).
+6. Test with production parser versions and formats.
 
-**Không phụ thuộc chỉ vào gateway validation** nếu backend có thể được gọi trực tiếp, nhận event từ queue hoặc có consumer khác.
+**Do not rely solely on gateway validation** if the backend can be invoked directly, receives queue events, or has other consumers.
 
-## 19. Schema versioning: không biến unknown type thành known bằng phỏng đoán
+## 19. Schema Versioning: Do Not Turn Unknown Types into Known Types by Guessing
 
-Khi API phát triển, thêm kiểu mới là bình thường. Nhưng consumer cũ không thể tự hiểu đúng ý nghĩa của kiểu chưa được công bố.
+As APIs evolve, adding new types is normal. However, older consumers cannot automatically understand unpublished types.
 
-Ví dụ v1:
+For example, v1:
 
 ~~~text
 resize_image
 render_report
 ~~~
 
-v2 thêm:
+v2 adds:
 
 ~~~text
 archive_records
 ~~~
 
-Một consumer v1 nhận `archive_records` có thể:
+A v1 consumer receiving `archive_records` can:
 
-- Trả một mã lỗi **unsupported type** rõ ràng.
-- Trong queue, đưa event vào **DLQ** hoặc trạng thái unsupported theo chính sách.
-- Cảnh báo producer/consumer version mismatch.
-- Chờ deploy consumer có handler mới.
+- Return a clear **unsupported type** error code.
+- In queues, route the event to a **DLQ** or unsupported state per policy.
+- Alert on producer/consumer version mismatch.
+- Wait for deploying a consumer with the new handler.
 
-Không nên:
+Avoid:
 
-- Đổi `archive_records` thành `render_report` vì “trông giống”.
-- Bỏ qua `kind` rồi chạy generic handler.
-- Cast payload thành một DTO có fields giống nhau.
-- Ghi nhận `success` dù không thực thi operation.
+- Treating `archive_records` as `render_report` because they "look similar."
+- Ignoring `kind` and running a generic handler.
+- Casting the payload into a DTO with similar fields.
+- Recording `success` despite not executing the operation.
 
-### 19.1. Version là một field khác với kind
+### 19.1. Version Is a Separate Field from Kind
 
 ~~~json
 {
@@ -1013,11 +1013,11 @@ Không nên:
 }
 ~~~
 
-Có thể cùng một `kind` với schema khác theo version. **Bộ giải mã phải biết cặp (version, kind)** được hỗ trợ, hoặc có một chiến lược tương thích được công bố. Không chỉ thấy `kind` hợp lệ rồi dùng cấu trúc payload mới một cách mù quáng.
+The same `kind` can have different schemas across versions. **The decoder must know which `(version, kind)` pairs** are supported, or follow a published compatibility strategy. Never see a valid `kind` and blindly apply a new payload structure.
 
-### 19.2. Alias được đăng ký, không phải guess
+### 19.2. Registered Aliases, Not Guesses
 
-Một alias cũ như `resize_photo` chỉ nên được map sang `resize_image` khi có một migration cụ thể:
+An old alias like `resize_photo` should only map to `resize_image` via an explicit migration:
 
 ~~~python
 LEGACY_KIND_ALIASES = {
@@ -1025,40 +1025,40 @@ LEGACY_KIND_ALIASES = {
 }
 ~~~
 
-Alias policy nên kèm version và quan sát usage, tránh vô tình cho phép nhiều tên khác nhau cùng hoạt động lâu dài. **Alias không được mở rộng quyền** hoặc tránh validation theo type đích.
+Alias policies should carry versions and usage telemetry, avoiding accidentally keeping multiple names active indefinitely. **Aliases must not expand privileges** or bypass target-type validation.
 
-### 19.3. Backward vs forward compatibility
+### 19.3. Backward vs. Forward Compatibility
 
-- **Backward compatibility:** consumer mới hiểu message hợp lệ do producer cũ gửi.
-- **Forward compatibility:** consumer cũ xử lý/không xử lý message của producer mới một cách xác định.
-- **Reject unknown type:** consumer cũ **không thực thi** unknown action, dù có thể lưu thông điệp như opaque data nếu được thiết kế an toàn.
+- **Backward compatibility:** new consumers understand valid messages from older producers.
+- **Forward compatibility:** older consumers handle/decline messages from newer producers deterministically.
+- **Reject unknown type:** older consumers **do not execute** unknown actions, even if safely storing messages as opaque data when designed cleanly.
 
-“Không hiểu thì bỏ qua” có thể phù hợp với **telemetry không quan trọng**, nhưng không phù hợp với job command có tiền, quyền hoặc thay đổi trạng thái quan trọng nếu bỏ qua làm báo thành công sai.
+"Ignore if unrecognized" may suit **non-critical telemetry**, never job commands involving money, privileges, or critical state changes where ignoring yields false success.
 
-## 20. Khi nào có thể lưu unknown type như opaque bytes?
+## 20. When Can Unknown Types Be Stored as Opaque Bytes?
 
-Một số hệ thống là **message router, event archive hoặc observability pipeline**, không phải business executor. Chúng có thể cần lưu những events thuộc type chưa biết để chuyển tiếp cho consumer phù hợp.
+Some systems are **message routers, event archives, or observability pipelines**, not business executors. They may need to store unrecognized event types to forward to appropriate consumers.
 
-Điều kiện:
+Conditions:
 
-1. Không deserialize unknown type thành arbitrary runtime object.
-2. Không gọi handler/business action theo guessed type.
-3. Ghi `unsupported_type`/`unrecognized_version` một cách rõ ràng.
-4. Lưu data trong **opaque, bounded storage** có retention và quyền phù hợp.
-5. Không coi một event chưa xử lý là `processed_successfully`.
-6. Không tự retry vô hạn mà không có khả năng thay đổi phiên bản hoặc xử lý thủ công.
-7. Nếu chuyển tiếp tới service khác, consumer đích **vẫn phải validate** type, schema và authorization.
-8. Khi hiển thị/export, vẫn output encode theo HTML/CSV/log sink.
+1. Never deserialize unknown types into arbitrary runtime objects.
+2. Never invoke handlers/business actions from guessed types.
+3. Explicitly record `unsupported_type`/`unrecognized_version`.
+4. Store data in **opaque, bounded storage** with proper retention and permissions.
+5. Never mark an unprocessed event as `processed_successfully`.
+6. Never retry infinitely without version upgrades or manual intervention.
+7. When forwarded to another service, the destination consumer **must still validate** types, schemas, and authorization.
+8. When displaying/exporting, still apply output encoding for HTML/CSV/log sinks.
 
-**Opaque archive không phải polymorphic fallback.** Tập known operations của executor vẫn phải đóng.
+**An opaque archive is not a polymorphic fallback.** The executor's set of known operations must remain closed.
 
-## 21. YAML, XML và native deserialization: type có thể nằm ngoài field kind
+## 21. YAML, XML, and Native Deserialization: Types Can Sit Outside a `kind` Field
 
-Không phải mọi format dùng explicit JSON field `kind`.
+Not every format uses an explicit JSON `kind` field.
 
-### 21.1. YAML tags
+### 21.1. YAML Tags
 
-YAML cho phép **tags** trong representation. Tùy library/loader, một số tags có thể yêu cầu khởi tạo object theo kiểu runtime hoặc áp custom constructors. Nếu nguồn không tin cậy, ưu tiên **safe loader** và schema dạng dữ liệu đơn giản.
+YAML allows **tags** in its representation. Depending on library/loader, some tags can request instantiating runtime objects or applying custom constructors. For untrusted sources, prefer a **safe loader** and simple data schemas.
 
 Python:
 
@@ -1069,7 +1069,7 @@ def read_untrusted_yaml(text: str):
     if type(text) is not str or len(text) > 4096:
         raise ValueError("Invalid YAML length")
 
-    # SafeLoader không xây arbitrary Python objects từ tags tùy ý.
+    # SafeLoader does not construct arbitrary Python objects from tags.
     value = yaml.safe_load(text)
 
     if type(value) is not dict:
@@ -1079,90 +1079,90 @@ def read_untrusted_yaml(text: str):
     if kind not in ("resize_image", "render_report"):
         raise ValueError("Unsupported type")
 
-    return value  # Cần validate fields theo kind ở bước tiếp.
+    return value  # Must still validate fields per kind next.
 ~~~
 
-`safe_load` giúp hạn chế các constructor nguy hiểm so với loaders cho phép Python-specific objects, nhưng không tự giải quyết **resource exhaustion, unknown fields, duplicate YAML mapping keys, alias bombs hoặc authorization**. Với untrusted YAML, cần kiểm tra loader/version, kích thước và complexity cũng như schema validation.
+`safe_load` restricts dangerous constructors compared to loaders allowing Python-specific objects, yet does not solve **resource exhaustion, unknown fields, duplicate YAML mapping keys, alias bombs, or authorization**. For untrusted YAML, check loader/version, size, complexity, and schema validation.
 
-Không dùng loader cho phép arbitrary object construction chỉ để “hỗ trợ mọi type tag”.
+Never use loaders permitting arbitrary object construction just to "support every type tag."
 
-### 21.2. XML namespaces và xsi:type
+### 21.2. XML Namespaces and `xsi:type`
 
-XML có cơ chế namespaces, schemas và một số hệ thống dùng `xsi:type` để chỉ định kiểu. Nếu ứng dụng dùng XML polymorphism:
+XML provides namespaces, schemas, and `xsi:type` for specifying types in some systems. When using XML polymorphism:
 
-- Xác minh QName/type theo **tập schema được phép**.
-- Không resolve arbitrary class/assembly từ type name.
-- Kiểm soát XML parser features như external entities/DTD theo threat model.
-- Từ chối unknown type và type substitution ngoài contract.
-- Không cho XML schema validation thay authorization trên object IDs.
+- Verify QName/type against the **permitted schema set**.
+- Never resolve arbitrary classes/assemblies from type names.
+- Enforce XML parser features like blocking external entities/DTDs per threat model.
+- Reject unknown types and out-of-contract type substitutions.
+- Never let XML schema validation replace object-ID authorization.
 
-### 21.3. XML unknown type khác XXE
+### 21.3. XML Unknown Types Differ from XXE
 
-**XXE** liên quan external entities/DTD và parser configuration, còn **unknown type** liên quan type dispatch/schema. Hai lớp có thể cùng tồn tại trong một XML endpoint nhưng yêu cầu phòng vệ khác nhau.
+**XXE** concerns external entities/DTDs and parser configuration, whereas **unknown types** concern type dispatch/schemas. Both can coexist on one XML endpoint yet demand distinct defenses.
 
-## 22. Pickle, Java native serialization và BinaryFormatter: denylist type chưa đủ
+## 22. Pickle, Java Native Serialization, and BinaryFormatter: Type Denylists Are Insufficient
 
-Một số định dạng native object serialization có khả năng phục dựng **object graph**, constructor hooks, callback methods hoặc những cơ chế runtime phức tạp.
+Native object serialization formats can reconstruct **object graphs**, constructor hooks, callback methods, or complex runtime mechanisms.
 
-### 22.1. Python pickle
+### 22.1. Python Pickle
 
-Với nguồn không tin cậy, **không gọi `pickle.loads`**. Pickle không chỉ là “JSON có type”; cơ chế deserialization có thể gọi tới functions/classes theo pickle opcodes, và việc kiểm type **sau khi loads** có thể đã quá muộn.
+For untrusted sources, **never call `pickle.loads`**. Pickle is not just "typed JSON"; deserialization can invoke functions/classes via pickle opcodes, and checking types **after `loads`** can be too late.
 
 ~~~python
-# ANTI-PATTERN với bytes từ user/queue không đáng tin:
+# ANTI-PATTERN with bytes from untrusted users/queues:
 # object_value = pickle.loads(raw_bytes)
 ~~~
 
-Thay bằng JSON/CBOR/MessagePack ở chế độ dữ liệu, typed schema và explicit allowlist variants, tùy khả năng thư viện. Cần kiểm tra các extensions của từng format, không mặc định mọi decoder của MessagePack/CBOR đều không có object hooks.
+Replace with JSON/CBOR/MessagePack in data-only mode, typed schemas, and explicit variant allowlists depending on library support. Inspect each format's extensions; never assume every MessagePack/CBOR decoder lacks object hooks.
 
-### 22.2. Java native serialization
+### 22.2. Java Native Serialization
 
-`ObjectInputStream` có thể đọc object graphs với behavior của các classes. Nếu buộc phải dùng legacy Java serialization, cần xem **JEP 290 ObjectInputFilter** và các giới hạn class/graph depth/references/bytes, nhưng ngay cả một filter cũng cần được review nghiêm túc; ưu tiên **định dạng dữ liệu + DTO schema** thay native serialized objects từ nguồn ngoài.
+`ObjectInputStream` can read object graphs carrying class behaviors. When legacy Java serialization is unavoidable, inspect **JEP 290 `ObjectInputFilter`** and limits on classes/graph depth/references/bytes, though even filters require serious review; prefer **data formats + DTO schemas** over external native serialized objects.
 
 ### 22.3. .NET BinaryFormatter
 
-`BinaryFormatter` từ lâu bị coi là không phù hợp cho input không tin cậy và đã bị deprecate/loại hỗ trợ ở các .NET versions hiện đại. Không cố “vá” nó bằng một kiểm tra typename sau deserialization. Chọn serializer dữ liệu an toàn với **known DTO types** và schema constraints.
+`BinaryFormatter` has long been deemed unsuitable for untrusted input and is deprecated/unsupported in modern .NET versions. Never try to "patch" it with post-deserialization typename checks. Choose safe data serializers with **known DTO types** and schema constraints.
 
-### 22.4. Known type có gadget nguy hiểm vẫn là vấn đề
+### 22.4. Known Types with Dangerous Gadgets Remain a Problem
 
-Ngay cả khi tập allowed types hữu hạn, một class có side effects trong setter/constructor/deserialization callback có thể nguy hiểm. **Allowlist type làm giảm bề mặt**, nhưng không thay review lifecycle hooks, dependencies, privileges và việc dùng **DTO đơn giản không có side effects**.
+Even when the allowed type set is finite, a class with side effects in setters/constructors/deserialization callbacks can be hazardous. **Type allowlists narrow the surface**, yet do not replace reviewing lifecycle hooks, dependencies, privileges, and using **simple side-effect-free DTOs**.
 
-## 23. Graph/object references, recursion và resource exhaustion
+## 23. Graph/Object References, Recursion, and Resource Exhaustion
 
-Một message có known `kind` có thể chứa nested data rất lớn hoặc sâu, ví dụ hàng nghìn levels của arrays/maps. Reject unknown type **không chặn**:
+A message with a known `kind` can still hold huge or deeply nested data, such as thousands of levels of arrays/maps. Rejecting unknown types **does not prevent**:
 
 - Excessive nesting / parser stack overflow.
-- Large strings, arrays hoặc maps.
+- Large strings, arrays, or maps.
 - Too many fields / high cardinality.
-- Object graphs nhiều references/cycles (với formats hỗ trợ).
-- Exponential expansion từ anchors/aliases của một số formats.
-- Expensive validation hoặc conversion.
-- Repeated deserialization trong retry loop.
-- Output size quá lớn hoặc unbounded recursion.
+- Object graphs with many references/cycles (on supporting formats).
+- Exponential expansion from anchors/aliases in certain formats.
+- Expensive validation or conversions.
+- Repeated deserialization in retry loops.
+- Overly large outputs or unbounded recursion.
 
-### 23.1. Các mức giới hạn
+### 23.1. Limit Layers
 
-| Mức | Ví dụ chính sách |
+| Layer | Policy Example |
 | --- | --- |
-| Bytes trước parse | Max request/message size |
-| JSON nesting | Depth limit theo parser/runtime |
+| Bytes before parsing | Max request/message size |
+| JSON nesting | Parser/runtime depth limit |
 | Array lengths | Max items per field |
-| String length | Max bytes/code points |
-| Number precision/range | Enum/range theo business |
-| Variant count | Tập hữu hạn, code-defined |
-| Validation CPU/time | Deadline, resource budget |
+| String lengths | Max bytes/code points |
+| Number precision/range | Business enum/bounds |
+| Variant count | Finite, code-defined set |
+| Validation CPU/time | Deadlines, resource budgets |
 | Handler resources | Queue, DB, file, subprocess/network quotas |
-| Object graph | Max depth/references nếu format có references |
+| Object graph | Max depth/references if format supports references |
 
-**Giá trị ngưỡng phải dựa trên nghiệp vụ.** Không có số chung “4.096 bytes” phù hợp mọi API. Ví dụ code trong bài dùng giới hạn nhỏ để làm rõ contract.
+**Thresholds must reflect business needs.** No universal "4,096 bytes" fits every API. Code examples use small limits to clarify contracts.
 
-### 23.2. Parse errors cần kiểm soát
+### 23.2. Parse Errors Must Be Controlled
 
-Khi parser gặp unsupported type hoặc oversized message, không gửi nguyên raw payload vào logs/HTTP error. Phản hồi nên có **mã lỗi ổn định**, correlation ID và metadata không nhạy cảm.
+When a parser encounters an unsupported type or oversized message, never emit raw payloads into logs/HTTP errors. Responses should carry a **stable error code**, correlation ID, and non-sensitive metadata.
 
-## 24. Error handling: reject nhưng không để side effect hoặc thông tin nhạy cảm
+## 24. Error Handling: Reject Without Side Effects or Sensitive Information Leaks
 
-Một API có thể trả:
+An API may return:
 
 ~~~json
 {
@@ -1171,28 +1171,28 @@ Một API có thể trả:
 }
 ~~~
 
-Status HTTP cụ thể phụ thuộc contract: `400 Bad Request` hoặc `422 Unprocessable Content` có thể phù hợp tùy cách hệ thống phân loại schema error. Không phải mọi API phải dùng cùng một status.
+The exact HTTP status depends on contract: `400 Bad Request` or `422 Unprocessable Content` can fit depending on how schema errors are classified. Not every API must use the same status.
 
-Điều quan trọng hơn status code:
+More important than the status code:
 
-1. Không deserialize hoặc dispatch fallback.
-2. Không chạy operation đã không hiểu.
-3. Không thay dữ liệu persistent.
-4. Không lộ stack trace, classpath, list classes hoặc secrets.
-5. Ghi audit event ở mức vừa đủ, không log raw object nguy hiểm.
-6. Đảm bảo client nhận lỗi **tường minh**, không nhận success giả.
+1. Never deserialize or dispatch a fallback.
+2. Never run an unrecognized operation.
+3. Never mutate persistent data.
+4. Never expose stack traces, classpaths, class lists, or secrets.
+5. Record a concise audit event without logging dangerous raw objects.
+6. Ensure the client receives an **explicit error**, never a false success.
 
-### 24.1. Không trả toàn bộ registry trong lỗi public
+### 24.1. Never Return the Full Registry in Public Errors
 
-Nếu error nói `Unknown class: package.private.AdminExecutor. Known classes: ...`, nó có thể tiết lộ cấu trúc nội bộ. Công bố API variant names trong tài liệu dành cho client là một việc khác; lỗi runtime nên chỉ nói operation/schema không được hỗ trợ.
+An error saying `Unknown class: package.private.AdminExecutor. Known classes: ...` can disclose internal structure. Documenting API variant names in client documentation is separate; runtime errors should only state that the operation/schema is unsupported.
 
-### 24.2. Log kiểu không hợp lệ như dữ liệu
+### 24.2. Log Invalid Types Strictly as Data
 
-`kind` từ user có thể chứa CR/LF, dấu nháy hoặc Unicode control characters. Nếu cần log, dùng structured logging, max length và proper encoding. Không ghép raw `kind` vào một dòng audit log text.
+User-supplied `kind` can contain CR/LF, quotes, or Unicode control characters. When logging, use structured logging, max lengths, and proper encoding. Never concatenate raw `kind` into a plain-text audit log line.
 
-## 25. Queue consumers: unknown event không phải lỗi mạng tạm thời
+## 25. Queue Consumers: Unknown Events Are Not Transient Network Errors
 
-Một queue consumer thường có vòng:
+A queue consumer typically follows:
 
 ~~~text
 Receive
@@ -1202,50 +1202,50 @@ Receive
   -> Ack/Nack/Retry/DLQ
 ~~~
 
-Nếu `kind` không được hỗ trợ:
+If `kind` is unsupported:
 
-- **Không chạy handler mặc định**.
-- Không ack dưới nghĩa “business operation completed” nếu chưa có hành động.
-- Tách lỗi **permanent contract mismatch** khỏi lỗi **transient** (network timeout, database unavailable).
-- Có thể đưa vào **dead-letter queue (DLQ)** hoặc trạng thái quarantine/unsupported.
-- Áp retention và quyền cho raw message trong DLQ vì message có thể chứa dữ liệu nhạy cảm.
-- Chặn infinite retries gây poison-message loop.
-- Alert/metrics cho unknown types để phát hiện producer/consumer version drift.
-- Có quy trình reprocess sau khi consumer đã hỗ trợ version/type, nếu nghiệp vụ cho phép.
+- **Never run a default handler**.
+- Never ack as "business operation completed" when no action ran.
+- Separate **permanent contract mismatches** from **transient errors** (network timeouts, DB unavailability).
+- Route to a **dead-letter queue (DLQ)** or quarantine/unsupported state.
+- Enforce retention and access controls on raw DLQ messages, as they may contain sensitive data.
+- Prevent infinite retries causing poison-message loops.
+- Emit alerts/metrics for unknown types to detect producer/consumer version drift.
+- Support reprocessing once consumers upgrade to support the version/type, if permitted by business rules.
 
-### 25.1. Ack và DLQ tùy queue implementation
+### 25.1. Ack and DLQ Depend on Queue Implementation
 
-Không có một quy tắc ACK/NACK duy nhất cho mọi queue: một số hệ thống xử lý bằng transaction/offset, một số có dead-letter exchange, một số có retry topics. **Chính sách phải bảo đảm không mất message quan trọng và không gây vòng lặp vô hạn**.
+No single ACK/NACK rule fits all queues: some use transactions/offsets, some dead-letter exchanges, and some retry topics. **Policies must prevent losing critical messages while preventing infinite loops.**
 
-### 25.2. Event khác command
+### 25.2. Events Differ from Commands
 
-Một **command** yêu cầu side effect cụ thể, nên unknown type gần như luôn là lỗi cần dừng thực thi. Một **telemetry event** không liên quan đến state có thể được một consumer không quan tâm bỏ qua một cách được thiết kế rõ; tuy nhiên consumer **không được giả định đã xử lý một tác vụ quan trọng**.
+A **command** demands a specific side effect, so an unknown type is almost always an error halting execution. A **telemetry event** unrelated to state might be cleanly skipped by an uninterested consumer by explicit design; however, the consumer **must never claim to have processed a critical task**.
 
-## 26. Plugin systems: registry mở rộng phải có quyền quản trị
+## 26. Plugin Systems: Expanding Registries Require Administrative Authority
 
-Một platform hỗ trợ plugins có thể có thêm types khi plugin được cài đặt. Điều đó không có nghĩa client được tự thêm `kind` mới để nạp plugin bất kỳ.
+A platform supporting plugins may gain new types when plugins are installed. That does not mean clients can submit new `kind` values to dynamically load arbitrary plugins.
 
-Thiết kế đúng:
+Proper design:
 
-1. Plugin được cài/enable bởi **deployment/admin workflow có thẩm quyền**.
-2. Mỗi plugin đăng ký một số **logical type names cụ thể**.
-3. Registry được xây ở startup hoặc theo một lifecycle đồng bộ, có audit/version.
-4. Type name conflict được phát hiện, không silently override.
-5. Plugin handler chạy theo policy quyền và resource limits.
-6. Client gửi type chỉ được chọn **trong registry đã được phê duyệt**.
-7. Unknown type vẫn bị reject; không tự dynamic import plugin theo raw string.
+1. Plugins are installed/enabled via an **authorized deployment/admin workflow**.
+2. Each plugin registers a finite set of **concrete logical type names**.
+3. The registry is constructed at startup or along a synchronized lifecycle, with auditing/versioning.
+4. Type name conflicts are detected, never silently overridden.
+5. Plugin handlers execute under permission policies and resource limits.
+6. Client-submitted types select **only from the approved registry**.
+7. Unknown types remain rejected; never dynamically import plugins from raw strings.
 
-### 26.1. Một plugin được đăng ký vẫn có thể không được phép cho tenant
+### 26.1. A Registered Plugin May Still Be Unauthorized for a Tenant
 
-Type registry trả lời “hệ thống có hiểu type không?”. Plugin licensing/tenant entitlement trả lời “tenant này có được dùng không?”. Hai check độc lập.
+The type registry answers "does the system understand this type?" Plugin licensing/tenant entitlement answers "may this tenant use it?" These are two independent checks.
 
-### 26.2. Dynamic discovery không phải free-form execution
+### 26.2. Dynamic Discovery Is Not Free-Form Execution
 
-Không gọi reflection, importlib, ServiceLoader hoặc dynamic loading trực tiếp từ request. Nếu runtime cần plugin discovery, nó phải dựa trên **trusted configuration**, không dựa vào class name hoặc path do client cung cấp.
+Never invoke reflection, `importlib`, `ServiceLoader`, or dynamic loading directly from requests. If the runtime needs plugin discovery, drive it from **trusted configuration**, never client-supplied class names or paths.
 
-## 27. Nested polymorphism: từ chối unknown type ở mọi tầng
+## 27. Nested Polymorphism: Reject Unknown Types at Every Level
 
-Một message có known `kind="render_report"` nhưng payload có nested objects:
+A message with a known `kind="render_report"` can carry nested objects in its payload:
 
 ~~~json
 {
@@ -1260,32 +1260,32 @@ Một message có known `kind="render_report"` nhưng payload có nested objects
 }
 ~~~
 
-Nếu `output` cũng là một polymorphic union, ứng dụng phải validate **nested discriminator** riêng. Không chỉ kiểm top-level `kind` rồi cho nested object tự chọn arbitrary delivery handler.
+If `output` is also a polymorphic union, the application must validate the **nested discriminator** separately. Never check only top-level `kind` and allow nested objects to pick arbitrary delivery handlers.
 
-Ví dụ contract:
+Example contract:
 
 ~~~text
 ReportOutput =
     DownloadLink
   | ApprovedObjectStorage
 
-Không cho:
+Forbid:
     EmailDelivery
     ArbitraryWebhook
     ExecuteScript
 ~~~
 
-Một biến thể không có trong tập được phép phải bị reject hoặc xử lý như unsupported data theo policy rõ ràng. Cần phân biệt nested `kind` trong business payload với envelope `kind` ở top-level và tránh merge/override sai.
+Variants outside the permitted set must be rejected or handled as unsupported data per an explicit policy. Distinguish nested `kind` inside business payloads from the top-level envelope `kind`, avoiding flawed merges/overrides.
 
-### 27.1. Arbitrary maps có thể che giấu unknown polymorphic data
+### 27.1. Arbitrary Maps Can Hide Unknown Polymorphic Data
 
-Một field kiểu `dict[str, Any]` hoặc `Map<String, Object>` có thể khiến schema validator bỏ qua toàn bộ nested structure. Nếu payload sau đó được chuyển cho plugin hoặc serializer khác, kiểu không biết có thể được đánh giá **ở sink thứ hai**.
+A field typed as `dict[str, Any]` or `Map<String, Object>` can make schema validators skip the entire nested structure. If the payload is later passed to a plugin or another serializer, unknown types may be evaluated **at a second sink**.
 
-Hãy dùng typed nested schemas. Chỉ nhận arbitrary maps khi thực sự là business data, có giới hạn keys/values và không dispatch bất kỳ property nào như class/handler name.
+Use typed nested schemas. Accept arbitrary maps only when genuinely required as plain business data, with key/value limits and never dispatching any property as a class/handler name.
 
-## 28. Multi-tenant authorization và ownership
+## 28. Multi-Tenant Authorization and Ownership
 
-Giả sử API job có known type `render_report`:
+Suppose a job API accepts known type `render_report`:
 
 ~~~json
 {
@@ -1297,41 +1297,41 @@ Giả sử API job có known type `render_report`:
 }
 ~~~
 
-Một strict schema có thể cho message này qua nếu `report_id` là chuỗi hợp lệ. Tuy nhiên, actor thuộc tenant A vẫn **không được phép** xem báo cáo của tenant B.
+A strict schema lets this message pass if `report_id` is a valid string. Nevertheless, an actor in tenant A **must not be permitted** to view tenant B's report.
 
-### 28.1. Các lớp kiểm tra
+### 28.1. Verification Layers
 
-1. Authenticate actor bằng session/token đáng tin.
-2. Validate wire type/version và payload schema.
-3. Check **operation entitlement** của actor đối với `render_report`.
-4. Resolve `report_id` theo **tenant/owner** từ database, không chỉ từ string.
-5. Áp resource/time/size quotas.
-6. Chạy handler được code đăng ký.
-7. Lưu artifact theo object ID/server-managed path; không trao raw output path.
-8. Khi download, kiểm tra quyền mỗi lần truy cập.
+1. Authenticate the actor via trusted session/token.
+2. Validate wire type/version and payload schema.
+3. Verify the actor's **operation entitlement** for `render_report`.
+4. Resolve `report_id` scoped by **tenant/owner** from the database, not merely from the string.
+5. Enforce resource/time/size quotas.
+6. Run the code-registered handler.
+7. Store artifacts under object IDs/server-managed paths; never expose raw output paths.
+8. Re-verify permissions on every download access.
 
-**Reject unknown type không thay authorization**. Một operation đã biết vẫn có thể bị lạm dụng để thao tác tài nguyên ngoài phạm vi.
+**Rejecting unknown types does not replace authorization.** Even a known operation can be abused to access out-of-scope resources.
 
-### 28.2. Status nào nên dùng?
+### 28.2. Which Status Codes to Use?
 
-Có thể phân biệt:
+You can distinguish:
 
-- `UNSUPPORTED_TYPE`: kind ngoài contract.
-- `UNSUPPORTED_VERSION`: version không được consumer hỗ trợ.
-- `INVALID_PAYLOAD`: known kind nhưng field sai.
-- `FORBIDDEN_OPERATION`: actor không được phép dùng known kind.
-- `NOT_FOUND_OR_FORBIDDEN_RESOURCE`: không được truy xuất tài nguyên.
+- `UNSUPPORTED_TYPE`: out-of-contract `kind`.
+- `UNSUPPORTED_VERSION`: consumer-unsupported version.
+- `INVALID_PAYLOAD`: known `kind` with invalid fields.
+- `FORBIDDEN_OPERATION`: actor not permitted to invoke known `kind`.
+- `NOT_FOUND_OR_FORBIDDEN_RESOURCE`: resource inaccessible.
 
-Không cần tiết lộ resource có tồn tại cho actor ngoài quyền; thiết kế error semantics theo threat model. Điều quan trọng là không gộp mọi lỗi thành một code rồi tự retry.
+Avoid leaking whether out-of-scope resources exist; design error semantics per threat model. Crucially, never collapse all errors into one code and auto-retry.
 
-## 29. Case study: background report/image worker có type tag
+## 29. Case Study: Background Report/Image Worker with Type Tags
 
-Một nền tảng xử lý tài liệu cho nhiều tenant nhận jobs từ HTTP API và đưa vào queue.
+A multi-tenant document processing platform accepts jobs via an HTTP API and enqueues them.
 
-### 29.1. Thiết kế lỗi
+### 29.1. Flawed Design
 
 ~~~python
-# ANTI-PATTERN: client-controlled class và kwargs đi vào runtime.
+# ANTI-PATTERN: client-controlled classes and kwargs enter runtime.
 job = request.get_json()
 
 module = importlib.import_module(job["module"])
@@ -1341,19 +1341,19 @@ instance = cls(**job["args"])
 queue.publish(instance)
 ~~~
 
-Consumer nhận một object graph có thể được deserialize hoặc thực thi theo class không được review. Vấn đề tồn tại ở cả producer lẫn consumer:
+The consumer receives an object graph that can be deserialized or executed under unreviewed classes. Flaws exist at both producer and consumer:
 
-- Class/module names do user chọn.
-- Không có known job type allowlist.
-- Không validate payload schema.
-- Không giới hạn resource IDs theo tenant.
-- Queue có thể chứa object serialization nguy hiểm.
-- Unknown type có thể chạy trong quyền của background worker.
-- Một retry loop có thể tái thực hiện side effects.
+- User-selected class/module names.
+- No known job type allowlist.
+- No payload schema validation.
+- No tenant scoping on resource IDs.
+- Queue can carry dangerous serialized objects.
+- Unknown types can execute with background worker privileges.
+- Retry loops can re-trigger side effects.
 
-### 29.2. Thiết kế tốt hơn
+### 29.2. Better Design
 
-API nhận:
+API accepts:
 
 ~~~json
 {
@@ -1369,73 +1369,73 @@ API nhận:
 Producer:
 
 1. Authenticate actor.
-2. Enforce request byte limit, parse JSON.
-3. Reject unknown version/kind và malformed envelope.
-4. Validate `ResizeImage` payload theo typed schema.
-5. Check actor có quyền với `asset_id` và quota.
-6. Publish **JSON data envelope**, không publish arbitrary serialized runtime objects.
-7. Gắn metadata job ID/actor reference do server quản lý.
+2. Enforce request byte limits, parse JSON.
+3. Reject unknown versions/kinds and malformed envelopes.
+4. Validate `ResizeImage` payload via typed schema.
+5. Check actor permission on `asset_id` and quotas.
+6. Publish a **JSON data envelope**, never arbitrary serialized runtime objects.
+7. Attach server-managed job ID/actor reference metadata.
 
 Consumer:
 
-1. Xác minh nguồn message phù hợp với mô hình tin cậy.
-2. Parse envelope bằng cùng contract và **validate lại known type**.
-3. Resolve handler từ static registry, không dynamic import.
-4. Recheck resource authorization/trust assumptions khi chạy lâu hoặc quyền có thể đổi.
-5. Run trong worker ít quyền, resource/time quotas.
-6. Write results dưới server-managed asset ID.
-7. Ack thành công sau khi xử lý đúng, hoặc đưa unknown type vào DLQ/quarantine.
+1. Verify message provenance per trust model.
+2. Parse envelope with the identical contract and **revalidate known type**.
+3. Resolve handler from static registry, zero dynamic imports.
+4. Recheck resource authorization/trust assumptions for long-running jobs or where permissions may change.
+5. Run in a low-privilege worker with resource/time quotas.
+6. Write results under a server-managed asset ID.
+7. Ack success upon completion, or route unknown types to DLQ/quarantine.
 
-### 29.3. Tại sao consumer vẫn phải validate?
+### 29.3. Why Must the Consumer Still Validate?
 
-Queue có thể có message từ producer cũ, bug, operator tool, compromised service hoặc replay. “Producer đã validate” không phải bảo đảm bất biến cho mọi message tồn tại trong queue. **Mỗi executor phải enforce chính sách type/permission của mình**.
+Queues can carry messages from older producers, bugs, operator tools, compromised services, or replays. "Producer already validated" is no guarantee for every message in the queue. **Every executor must enforce its own type/permission policies.**
 
-### 29.4. Tiêu chí chấp nhận
+### 29.4. Acceptance Criteria
 
-- Unknown `kind` không gọi bất kỳ handler nào.
-- Wrong type/version gây lỗi có kiểm soát.
-- Unknown fields không vượt qua strict schema của variants.
-- Duplicate discriminator bị reject nếu contract yêu cầu.
-- Known kind nhưng resource khác tenant bị từ chối.
-- Queue unknown command không retry vô hạn và không ack như completed.
-- No raw class/module names từ request được import/instantiate.
-- Event logs không chứa secrets hoặc raw payload nguy hiểm.
-- Có test cho schema migration và plugin registry.
-- Side effects chỉ xảy ra **sau** validation và authorization.
+- Unknown `kind` invokes zero handlers.
+- Wrong types/versions yield controlled errors.
+- Unknown fields do not pass strict variant schemas.
+- Duplicate discriminators are rejected if contracted.
+- Known kinds targeting cross-tenant resources are rejected.
+- Unknown queue commands do not retry infinitely and are never acked as completed.
+- Zero raw class/module names from requests are imported/instantiated.
+- Event logs contain no secrets or dangerous raw payloads.
+- Tests cover schema migrations and plugin registries.
+- Side effects execute only **after** validation and authorization.
 
-## 30. Kiểm thử negative: không chỉ kiểm happy path
+## 30. Negative Testing: Do Not Test Only the Happy Path
 
-Một số test cases:
+Sample test cases:
 
-| Input | Kỳ vọng |
+| Input | Expected Outcome |
 | --- | --- |
-| `kind="resize_image"`, schema đúng | Parse ra đúng biến thể |
-| `kind="render_report"`, schema đúng | Parse ra đúng biến thể |
+| `kind="resize_image"`, valid schema | Parses exact variant |
+| `kind="render_report"`, valid schema | Parses exact variant |
 | `kind="unknown"` | Reject unknown type |
 | Missing `kind` | Reject |
 | `kind=null` | Reject |
-| `kind=[]` hoặc object | Reject |
-| `kind="Resize_Image"` | Reject nếu exact contract |
-| `kind="resize_image "` | Reject nếu không hỗ trợ alias/trim |
-| `kind="__proto__"` | Reject, không map tới prototype |
-| Class-qualified name | Reject, không dynamic class load |
-| Unknown `schema_version` | Reject hoặc unsupported DLQ |
-| Known type + unknown field | Theo strict field policy, thường reject |
-| Known type + invalid value | Reject theo domain schema |
-| Duplicate `kind` keys | Reject nếu cần canonical parsing |
-| Different parser interpretations | Không dispatch từ cách hiểu khác validator |
+| `kind=[]` or object | Reject |
+| `kind="Resize_Image"` | Reject under exact contract |
+| `kind="resize_image "` | Reject if aliases/trimming unsupported |
+| `kind="__proto__"` | Reject, never map to prototype |
+| Class-qualified name | Reject, no dynamic class loading |
+| Unknown `schema_version` | Reject or route to unsupported DLQ |
+| Known type + unknown field | Per strict field policy, typically reject |
+| Known type + invalid value | Reject per domain schema |
+| Duplicate `kind` keys | Reject when canonical parsing required |
+| Divergent parser interpretations | Never dispatch under a different view than validator |
 | Nested unknown discriminator | Reject nested variant |
-| Large/recursive payload | Reject trong resource bounds |
-| Unauthorized actor + known type | Reject trước side effect |
+| Large/recursive payload | Reject within resource bounds |
+| Unauthorized actor + known type | Reject before side effects |
 | Cross-tenant resource ID | Reject |
-| Unknown queue command | DLQ/quarantine, không execute |
-| Plugin not installed/authorized | Reject |
-| AI-generated unknown type | Reject như input ngoài |
-| Error/log display | Không leak classes/secrets hoặc gây log injection |
+| Unknown queue command | DLQ/quarantine, never execute |
+| Uninstalled/unauthorized plugin | Reject |
+| AI-generated unknown type | Reject as external input |
+| Error/log output | Leak no classes/secrets or cause log injection |
 
-### 30.1. Test biến thể lỗi có side effects bằng spy
+### 30.1. Testing Error Variants with Side Effects via Spies
 
-Một test quan trọng là kiểm tra **không có handler nào được gọi** khi type không biết:
+An essential test verifies **zero handlers are called** when a type is unknown:
 
 ~~~python
 import pytest
@@ -1463,9 +1463,9 @@ def test_unknown_type_never_invokes_handler():
     assert calls == []
 ~~~
 
-Đây là test **dispatch policy** đơn giản. Production phải parse/validate message trước khi dispatch; fake không thay business authorization hoặc những side effects xảy ra ở bước khác.
+This is a simple **dispatch policy** test. Production must parse/validate messages prior to dispatch; fakes do not replace business authorization or side effects occurring in other steps.
 
-### 30.2. Test payload parser của Python mẫu
+### 30.2. Testing the Sample Python Payload Parser
 
 ~~~python
 import json
@@ -1513,36 +1513,36 @@ def test_bool_is_not_accepted_as_integer():
         parse_known_job(raw)
 ~~~
 
-Các tests này giả định `parse_known_job` từ mục 8 đã được import. **Đây là đoạn mã minh họa chưa chạy trong nhiệm vụ soạn bài**.
+These tests assume `parse_known_job` from section 8 is imported. **These are illustrative code snippets not executed during lesson authoring.**
 
-## 31. Test hợp đồng giữa producer và consumer
+## 31. Contract Testing Between Producers and Consumers
 
-Một producer và consumer có thể chạy các versions khác nhau. Cần kiểm thử:
+A producer and consumer may run differing versions. Test:
 
-1. Producer v1 → Consumer v1: known variants hoạt động.
-2. Producer v1 → Consumer v2: backward compatibility.
-3. Producer v2 có type mới → Consumer v1: **unknown type bị từ chối có kiểm soát**.
-4. Producer v2 gửi thêm field → Consumer v1: đúng policy unknown fields.
-5. Producer tạo invalid version → Consumer reject.
-6. Consumer không chấp nhận arbitrary class name.
-7. Queue không retry vô hạn khi type không được hỗ trợ.
-8. Handler có authorization theo tenant/resource.
-9. Registry plugin version drift gây warning/metrics, không dispatch không rõ.
-10. Parser duplicates/case/aliases không tạo cách hiểu khác nhau.
-11. Raw dữ liệu trong DLQ được giữ opaque và có quyền truy cập phù hợp.
-12. Rollback deploy không biến unknown type thành một known action sai.
+1. Producer v1 -> Consumer v1: known variants work.
+2. Producer v1 -> Consumer v2: backward compatibility.
+3. Producer v2 emits new type -> Consumer v1: **unknown type rejected cleanly**.
+4. Producer v2 sends extra field -> Consumer v1: matches unknown-field policy.
+5. Producer sends invalid version -> Consumer rejects.
+6. Consumer rejects arbitrary class names.
+7. Queue avoids infinite retries on unsupported types.
+8. Handlers enforce tenant/resource authorization.
+9. Plugin registry version drift emits warnings/metrics rather than dispatching blindly.
+10. Parser duplicates/casing/aliases create no divergent interpretations.
+11. Raw DLQ data stays opaque with proper access controls.
+12. Deployment rollbacks do not map an unknown type into a wrong known action.
 
-### 31.1. Consumer-driven contracts
+### 31.1. Consumer-Driven Contracts
 
-Nếu hệ thống dùng schema registry (Avro/Protobuf/JSON Schema), quản lý schema IDs/versions giúp kiểm compatibility. Tuy nhiên, **schema registry không tự cấp quyền thực thi mọi type**: consumer vẫn phải có một tập message types và handlers được duyệt.
+If using a schema registry (Avro/Protobuf/JSON Schema), managing schema IDs/versions checks compatibility. However, **a schema registry does not grant execution authority for every type**: consumers must still maintain an approved set of message types and handlers.
 
-### 31.2. Unknown enum values trong Protobuf
+### 31.2. Unknown Enum Values in Protobuf
 
-Các hệ thống Protobuf có thể có semantics riêng cho **unknown enum numeric values** và **unknown fields**, tùy language/runtime/schema version. Không giả định parser tự reject. Nếu một enum xác định **operation có side effects**, application layer phải kiểm tra số enum/variant thuộc tập được hỗ trợ và **không xem giá trị không xác định là default action**.
+Protobuf systems have specific semantics for **unknown numeric enum values** and **unknown fields**, depending on language/runtime/schema version. Never assume parsers reject them automatically. When an enum specifies a **side-effecting operation**, the application layer must verify the enum number/variant belongs to the supported set and **never treat unrecognized values as a default action**.
 
-## 32. JSON Schema oneOf và discriminator
+## 32. JSON Schema `oneOf` and Discriminator
 
-Có thể mô tả các biến thể bằng JSON Schema `oneOf` với trường `kind` dùng `const`:
+Variants can be expressed via JSON Schema `oneOf` using `const` on `kind`:
 
 ~~~json
 {
@@ -1585,100 +1585,100 @@ Có thể mô tả các biến thể bằng JSON Schema `oneOf` với trường 
 }
 ~~~
 
-Với `oneOf`, dữ liệu phải hợp lệ với **đúng một** schema nhánh. Vì mỗi nhánh có `kind.const` khác nhau, một unknown `kind` không khớp bất kỳ nhánh nào.
+With `oneOf`, data must validate against **exactly one** schema branch. Because each branch sets a distinct `kind.const`, an unknown `kind` matches none of them.
 
-### 32.1. Vì sao vẫn phải kiểm code dispatch?
+### 32.1. Why Still Inspect Dispatch Code?
 
-JSON Schema chỉ là một contract validation. Nếu ứng dụng parse/validate một object rồi về sau dùng raw `message["class"]` để nạp một runtime type khác, ranh giới vẫn bị phá. **Validation result phải là chính dữ liệu được dùng để dispatch**, không phải một bản sao bị thay đổi sau bước check.
+JSON Schema is only contract validation. If the application parses/validates an object and then uses raw `message["class"]` to load another runtime type later, the boundary is still broken. **The validated result must be the exact data passed to dispatch**, not an unvalidated copy altered post-check.
 
-### 32.2. OpenAPI discriminator
+### 32.2. OpenAPI Discriminator
 
-OpenAPI có khái niệm `discriminator` để hỗ trợ mô tả polymorphic schemas và code generation. Tuy nhiên, không mặc định trường `discriminator` trong tài liệu API **tự khiến mọi runtime JSON validator từ chối unknown kinds**; cần kiểm cách codegen/validation library triển khai `oneOf`/`const`/mapping, đặc biệt khi strict mode không được bật.
+OpenAPI defines a `discriminator` keyword to document polymorphic schemas and assist code generation. However, never assume `discriminator` in API docs **automatically makes every runtime JSON validator reject unknown kinds**; verify how your codegen/validation library handles `oneOf`/`const`/mappings, especially if strict mode is disabled.
 
-## 33. Những sai lầm thường gặp
+## 33. Common Mistakes
 
-**“Nếu JSON parse thành công nghĩa là type hợp lệ.”** Không. JSON parser không biết danh sách business variants được phép.
+**"If JSON parses successfully, the type is valid."** No. JSON parsers do not know the list of permitted business variants.
 
-**“`type` là string nên không thể gây injection.”** Không. Nếu string được dùng để chọn constructor/module/handler tùy ý, nó trở thành quyết định cú pháp/thực thi.
+**"`type` is a string so it cannot cause injection."** No. If the string is used to pick arbitrary constructors/modules/handlers, it becomes a syntax/execution decision.
 
-**“Chỉ cần blacklist những class nguy hiểm.”** Không. Tập class/thư viện thay đổi, và unknown variants vẫn có thể tạo behavior mới. Allowlist exact logical types.
+**"Just blacklist dangerous classes."** No. Classes/libraries shift, and unknown variants can introduce new behaviors. Allowlist exact logical types.
 
-**“Unknown type thì dùng DefaultJob cho tiện.”** Không nếu DefaultJob có side effects hoặc rộng quyền. Unknown command phải fail closed.
+**"For unknown types, fall back to `DefaultJob` for convenience."** Not if `DefaultJob` has side effects or broad privileges. Unknown commands must fail closed.
 
-**“Ignore unknown fields thì ignore unknown type cũng ổn.”** Không. Unknown field và unknown discriminator có ý nghĩa khác nhau.
+**"If we ignore unknown fields, ignoring unknown types is fine too."** No. Unknown fields and unknown discriminators carry completely different meanings.
 
-**“Type đã thuộc enum thì ai cũng được thực thi.”** Không. Role, tenant và resource authorization là bước độc lập.
+**"Since the type is in the enum, anyone may execute it."** No. Role, tenant, and resource authorization are independent steps.
 
-**“Pydantic model hay TypeScript interface tự chặn dữ liệu JSON lạ.”** Chỉ Pydantic runtime validation đúng cấu hình mới kiểm được; TypeScript types bị xóa ở runtime.
+**"Pydantic models or TypeScript interfaces automatically block unfamiliar JSON."** Only properly configured Pydantic runtime validation checks at runtime; TypeScript types are erased at runtime.
 
-**“JSON Schema cho biết mọi chuyện đã an toàn.”** Không. Schema không thay permissions, side effects và resource limits.
+**"JSON Schema proves everything is safe."** No. Schemas do not replace permissions, side-effect control, and resource limits.
 
-**“Có `ObjectMapper` là Jackson tự cấm mọi class type.”** Không. Polymorphic settings, default typing và registered subtypes quyết định behavior.
+**"Having an `ObjectMapper` means Jackson blocks all class types."** No. Polymorphic settings, default typing, and registered subtypes dictate behavior.
 
-**“Dùng `Id.CLASS` để tiện mở rộng, rồi check sau.”** Rủi ro vì runtime type selection có thể xảy ra trong quá trình deserialization. Nên map logical tags sang DTO đã đăng ký.
+**"Use `Id.CLASS` for easy extensibility, then check afterward."** Risky because runtime type selection can happen during deserialization. Map logical tags to registered DTOs.
 
-**“`json.RawMessage` trong Go tự reject unknown type.”** Không. Phải có `switch`/registry và validate nested payload.
+**"`json.RawMessage` in Go automatically rejects unknown types."** No. You still need a `switch`/registry and nested payload validation.
 
-**“YAML safe_load tự xác minh application schema.”** Không. Safe loader hạn chế object construction nhưng không biết enum kinds hoặc quyền.
+**"YAML `safe_load` validates application schemas."** No. Safe loaders restrict object construction yet know nothing about enum kinds or permissions.
 
-**“Lọc type sau pickle.loads là đủ.”** Không. Những behavior nguy hiểm có thể xảy ra ngay trong deserialization.
+**"Filtering types after `pickle.loads` is enough."** No. Dangerous behaviors can trigger during deserialization itself.
 
-**“Duplicate JSON keys vô hại.”** Không chắc. Parser/gateway/backend có thể hiểu khác nhau.
+**"Duplicate JSON keys are harmless."** Not necessarily. Parsers/gateways/backends may interpret them differently.
 
-**“Một kiểu từ producer nội bộ chắc chắn trusted.”** Không. Queue messages có thể đến từ producer cũ, bị lỗi, bị replay hoặc nguồn chưa được bảo vệ.
+**"A type from an internal producer is guaranteed trusted."** No. Queue messages can arrive from stale producers, bugs, replays, or unprotected sources.
 
-**“Version cũ gặp type mới thì đoán handler gần nhất.”** Không. Phải fail closed hoặc lưu opaque và xử lý version mismatch rõ ràng.
+**"Older versions seeing new types should guess the closest handler."** No. Fail closed or store opaquely and handle version mismatches explicitly.
 
-**“Unknown event có thể retry mãi.”** Không. Poison messages cần DLQ/quarantine và chính sách retry hữu hạn.
+**"Unknown events can retry forever."** No. Poison messages need DLQs/quarantine and finite retry policies.
 
-**“Có schema registry thì không cần handler allowlist.”** Không. Registry định nghĩa schema, không quyết định ai được thực thi các operations.
+**"Having a schema registry removes the need for a handler allowlist."** No. Registries define schemas, not who is authorized to run operations.
 
-**“Plugin được cài nghĩa là mọi tenant được dùng.”** Không. Registry capability và tenant entitlement khác nhau.
+**"Installed plugins mean every tenant may use them."** No. Registry capability and tenant entitlement differ.
 
-**“Known type luôn an toàn về CPU/RAM.”** Không. Payload vẫn có thể quá lớn, nested sâu hoặc kích hoạt tác vụ nặng.
+**"Known types are always CPU/RAM-safe."** No. Payloads can still be huge, deeply nested, or trigger expensive tasks.
 
-**“Unknown type phải trả toàn bộ payload để debug.”** Không. Error/log không nên lộ secrets hoặc tạo log injection.
+**"Unknown types must return the entire payload for debugging."** No. Errors/logs must not disclose secrets or enable log injection.
 
-## 34. Checklist code review — Reject unknown type
+## 34. Code Review Checklist — Reject Unknown Type
 
-1. Nguồn input đến từ request, queue, DB, webhook, file, AI hay storage?
-2. Định dạng là JSON/YAML/XML/Protobuf/Avro/native object serialization nào?
-3. Type discriminator ở đâu? Có nested polymorphic fields không?
-4. Tập known types có được **định nghĩa từ code/trusted deployment config**?
-5. Unknown discriminator có bị **reject trước side effects**?
-6. Missing/null/wrong-typed discriminator có bị reject?
-7. Có case folding/trim/alias implicit làm đổi semantics không?
-8. Có giới hạn length/charset của discriminator và version fields không?
-9. Có dùng dynamic class loading, reflection, `eval` hoặc `globals()[type]` từ input không?
-10. Jackson/.NET/YAML serializer có cấu hình phục dựng arbitrary runtime types không?
-11. Có sử dụng pickle/native deserialization từ nguồn không tin cậy không?
-12. Nếu polymorphism hợp lệ, có exact allowlist subtypes và default/fallback policy?
-13. Known type có strict schema, domain validation và nested schema riêng không?
-14. Unknown fields có policy rõ, không nhầm với unknown type?
-15. Version/kind pair có được kiểm tra trước khi chọn handler?
-16. Duplicate keys và parser differential giữa gateway/backend có được xử lý?
-17. Validation dùng **cùng object/value** mà dispatcher thực thi không?
-18. Handler registry có dùng literal functions/classes, không tự import theo user string?
-19. Có tránh merge raw JSON vào config, prototype hoặc service object không?
-20. Known type có kiểm tra **operation authorization** theo actor/role?
-21. Resource IDs trong payload có kiểm tra ownership/tenant?
-22. Có byte/depth/array/string/CPU/output limits?
-23. Error paths có bảo đảm không có file/DB/network/subprocess side effects?
-24. Unknown queue command có DLQ/quarantine, không poison retry loop?
-25. Có audit/metrics cho unsupported kinds với log field encoding?
-26. Plugin registry có trusted installation, version và no silent override?
-27. Saved messages/events có revalidate khi consumer thay đổi version?
-28. HTML/CSV/log/template sinks sau deserialization có encoding riêng?
-29. Có negative tests unknown type/field/version, duplicates, aliases, nested variants?
-30. Có tests chứng minh handler không gọi và không data cross-tenant?
-31. Có contract tests producer/consumer trước rollout/rollback?
-32. Có tài liệu migration và deprecation cho type aliases/versions?
+1. Does input originate from requests, queues, DBs, webhooks, files, AI, or storage?
+2. Which format is used: JSON/YAML/XML/Protobuf/Avro/native object serialization?
+3. Where is the type discriminator? Are there nested polymorphic fields?
+4. Is the known type set **defined by code/trusted deployment configs**?
+5. Are unknown discriminators **rejected before side effects**?
+6. Are missing/null/wrong-typed discriminators rejected?
+7. Does implicit case folding/trimming/aliasing alter semantics?
+8. Are discriminator and version fields bounded in length/charset?
+9. Is dynamic class loading, reflection, `eval`, or `globals()[type]` driven by input?
+10. Do Jackson/.NET/YAML serializers allow restoring arbitrary runtime types?
+11. Is pickle/native deserialization used on untrusted sources?
+12. Where polymorphism is valid, are there exact subtype allowlists and explicit default/fallback policies?
+13. Do known types enforce strict schemas, domain validation, and dedicated nested schemas?
+14. Do unknown fields have clear policies without being confused with unknown types?
+15. Is the `(version, kind)` pair verified prior to selecting a handler?
+16. Are duplicate keys and parser differentials between gateway/backend handled?
+17. Does validation inspect **the exact object/value** executed by the dispatcher?
+18. Does the handler registry use literal functions/classes rather than dynamic imports from user strings?
+19. Is merging raw JSON onto configs, prototypes, or service objects avoided?
+20. Do known types check **operation authorization** per actor/role?
+21. Do resource IDs in payloads check ownership/tenant?
+22. Are byte/depth/array/string/CPU/output limits enforced?
+23. Do error paths guarantee zero file/DB/network/subprocess side effects?
+24. Do unknown queue commands route to DLQ/quarantine without poison retry loops?
+25. Are audits/metrics recorded for unsupported kinds with log field encoding?
+26. Do plugin registries enforce trusted installation, versioning, and zero silent overrides?
+27. Are persisted messages/events revalidated when consumers change versions?
+28. Do HTML/CSV/log/template sinks post-deserialization apply dedicated encoding?
+29. Are there negative tests for unknown types/fields/versions, duplicates, aliases, and nested variants?
+30. Are there tests proving handlers are never invoked and cross-tenant data is blocked?
+31. Are there producer/consumer contract tests prior to rollout/rollback?
+32. Are migration and deprecation documented for type aliases/versions?
 
-## 35. Bài tập thực hành
+## 35. Practice Exercises
 
-### Bài 1 — Phân biệt ba lỗi
+### Exercise 1 — Distinguish Three Flaws
 
-Cho ba message:
+Given three messages:
 
 ~~~json
 {"kind":"unknown","asset_id":"a1","width":100}
@@ -1692,9 +1692,9 @@ Cho ba message:
 {"kind":"resize_image","asset_id":"a1","width":-1}
 ~~~
 
-**Yêu cầu:** phân biệt **unknown type**, **unknown field**, **invalid value**. Đề xuất error code và thời điểm reject phù hợp.
+**Task:** distinguish **unknown type**, **unknown field**, and **invalid value**. Propose appropriate error codes and rejection points.
 
-### Bài 2 — Thay dynamic import bằng registry tĩnh
+### Exercise 2 — Replace Dynamic Imports with a Static Registry
 
 Code:
 
@@ -1704,64 +1704,64 @@ klass = getattr(module, request["class"])
 obj = klass(**request["payload"])
 ~~~
 
-**Yêu cầu:** thiết kế known kinds `resize_image`/`render_report`, validate payload theo từng schema, check actor/tenant rồi mới dispatch. Không truyền raw class name tới runtime loader.
+**Task:** design known kinds `resize_image`/`render_report`, validate payloads per schema, check actor/tenant, and then dispatch. Never pass raw class names to runtime loaders.
 
-### Bài 3 — TypeScript type không phải runtime check
+### Exercise 3 — TypeScript Types Are Not Runtime Checks
 
-Một service gán:
+A service assigns:
 
 ~~~typescript
 const job = req.body as Job;
 ~~~
 
-**Yêu cầu:** giải thích vì sao một unknown `kind` vẫn có thể đi qua. Viết runtime discriminated union validator và negative test.
+**Task:** explain why an unknown `kind` can still slip through. Write a runtime discriminated-union validator and negative test.
 
-### Bài 4 — Jackson default typing
+### Exercise 4 — Jackson Default Typing
 
-Một legacy service bật polymorphic typing rất rộng để nhận object graphs.
+A legacy service enabled broad polymorphic typing to accept object graphs.
 
-**Yêu cầu:** đề xuất DTOs, logical type names, exact subtype registration và domain checks. Phân biệt việc thay serializer configuration với việc chỉ check `instanceof` sau khi deserialize.
+**Task:** propose DTOs, logical type names, exact subtype registration, and domain checks. Distinguish changing serializer configuration from merely checking `instanceof` after deserialization.
 
-### Bài 5 — Duplicate kind
+### Exercise 5 — Duplicate Kind
 
-Một JSON message có hai thuộc tính `kind` với giá trị khác nhau.
+A JSON message contains two `kind` properties with differing values.
 
-**Yêu cầu:** giải thích parser differential, thiết kế parser hoặc canonicalization reject duplicate keys và đảm bảo dispatcher dùng đúng object đã validate.
+**Task:** explain parser differentials, design a parser or canonicalization step rejecting duplicate keys, and ensure the dispatcher uses the exact validated object.
 
-### Bài 6 — Queue consumer cũ gặp event mới
+### Exercise 6 — Older Queue Consumer Encounters a New Event
 
-Producer v2 gửi `archive_records`, consumer v1 chỉ biết `resize_image` và `render_report`.
+Producer v2 sends `archive_records`, while consumer v1 knows only `resize_image` and `render_report`.
 
-**Yêu cầu:** thiết kế DLQ/quarantine, error classification, rollout compatibility tests và reprocess strategy; không dùng generic fallback.
+**Task:** design DLQ/quarantine, error classification, rollout compatibility tests, and reprocessing strategy; avoid generic fallbacks.
 
-### Bài 7 — Known type nhưng sai quyền
+### Exercise 7 — Known Type Yet Wrong Permission
 
-Tenant A gửi known kind `render_report` với `report_id` của tenant B.
+Tenant A sends known kind `render_report` with tenant B's `report_id`.
 
-**Yêu cầu:** bổ sung authenticate/authorization checks, giải thích vì sao type allowlist không ngăn IDOR/BOLA.
+**Task:** add authentication/authorization checks and explain why a type allowlist does not prevent IDOR/BOLA.
 
-### Bài 8 — YAML tags và native objects
+### Exercise 8 — YAML Tags and Native Objects
 
-Một tool nhận YAML text rồi dùng loader có thể dựng Python-specific objects.
+A tool reads YAML text using a loader capable of instantiating Python-specific objects.
 
-**Yêu cầu:** đề xuất safe loader + known schema và giới hạn tài nguyên. Nêu tại sao lọc type **sau khi đã gọi một native deserializer nguy hiểm** là quá muộn.
+**Task:** propose a safe loader + known schema and resource limits. Explain why filtering types **after calling a dangerous native deserializer** is too late.
 
-### Bài 9 — Plugin registry
+### Exercise 9 — Plugin Registry
 
-Một plugin mới đăng ký `external_delivery` nhưng chỉ tenant trả phí được sử dụng.
+A new plugin registers `external_delivery`, yet only paid tenants may use it.
 
-**Yêu cầu:** mô tả hai cấp **known type** và **tenant entitlement**. Viết test rằng type có trong registry nhưng tenant không có quyền vẫn bị từ chối.
+**Task:** describe the two tiers—**known type** and **tenant entitlement**. Write a test ensuring a type in the registry is still rejected for an unentitled tenant.
 
-### Bài 10 — LLM sinh JSON actions
+### Exercise 10 — LLM-Generated JSON Actions
 
-Một assistant trả JSON có `kind` đề nghị gọi một hành động backend.
+An assistant returns JSON with `kind` proposing a backend action call.
 
-**Yêu cầu:** giải thích tại sao output mô hình vẫn là input không tin cậy; thiết kế enum known types, schema checks, human approval nếu operation nhạy cảm và authorization trước khi thực thi.
+**Task:** explain why model output remains untrusted input; design a known-types enum, schema checks, human approval for sensitive operations, and authorization before execution.
 
-## 36. Tổng kết
+## 36. Summary
 
-**Reject unknown type** là nguyên tắc quan trọng trong deserialization: dữ liệu có thể chọn **một biến thể đã được hệ thống công bố**, nhưng không được tùy ý chỉ định class, module, plugin hoặc hành động cần thực thi. Cần dùng **allowlist exact logical type names**, discriminated unions/tagged enums hoặc switch/registry tĩnh, và từ chối unknown kind/version **trước khi có side effects**.
+**Reject unknown type** is a vital deserialization principle: data may select **one of the system's published variants**, yet must never arbitrarily name classes, modules, plugins, or actions to execute. Use **exact logical type-name allowlists**, discriminated unions/tagged enums, or static switches/registries, rejecting unknown kinds/versions **before side effects occur**.
 
-Phân biệt rõ **unknown type** với **unknown field**: một số API có thể bỏ qua field mới theo hợp đồng tương thích, nhưng điều đó không cho phép một command chưa được biết trở thành generic handler. Đồng thời phải xử lý duplicate discriminators, parser mismatch, nested polymorphism, schema evolution và lỗi khi producer/consumer khác phiên bản.
+Clearly separate **unknown type** from **unknown field**: some APIs may ignore new fields for forward compatibility, yet that never justifies letting an unknown command reach a generic handler. Handle duplicate discriminators, parser mismatches, nested polymorphism, schema evolution, and producer/consumer version discrepancies.
 
-Type allowlist không thay **safe parser, DTO đơn giản không có deserialization hooks nguy hiểm, domain validation, authorization theo actor/tenant, giới hạn tài nguyên hay output encoding ở những sink tiếp theo**. Với pickle/native object deserialization hoặc cấu hình polymorphism rộng, kiểm tra type sau khi dựng object có thể quá muộn. Nguyên tắc xuyên suốt module phòng chống injection vẫn là **giữ dữ liệu ngoài khỏi quyền quyết định cú pháp và hành vi của hệ thống; chỉ những operations được code và quyền cho phép mới được thực thi**.
+A type allowlist does not replace **safe parsers, simple DTOs without dangerous deserialization hooks, domain validation, actor/tenant authorization, resource limits, or output encoding at downstream sinks**. With pickle/native object deserialization or broad polymorphism, checking types after constructing objects can be too late. The module-wide injection prevention rule remains: **keep external data out of deciding system syntax and behavior; execute only operations authorized by both code and permissions**.

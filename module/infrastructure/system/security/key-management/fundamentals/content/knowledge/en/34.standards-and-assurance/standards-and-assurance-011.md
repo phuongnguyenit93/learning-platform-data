@@ -1,90 +1,90 @@
-# Security review của key system
+# Security Review of a Key System
 
-**Security review của key system** là hoạt động đánh giá có hệ thống để xác định liệu kiến trúc, cấu hình, quy trình và bằng chứng vận hành của hệ thống quản lý khóa mật mã có bảo vệ được khóa trong toàn bộ vòng đời hay không. Review cần xem xét cách khóa được tạo, cấp phát, lưu trữ, sử dụng, backup, phục hồi, xoay vòng, thu hồi và hủy; đồng thời kiểm tra danh tính, quyền truy cập, thuật toán, KMS/HSM, ứng dụng tiêu thụ khóa, audit và khả năng khôi phục.
+A **security review of a key system** is a systematic evaluation determining whether the architecture, configuration, processes, and operational evidence of a cryptographic key management system protect keys across their entire lifecycle. The review must inspect how keys are generated, provisioned, stored, used, backed up, recovered, rotated, revoked, and destroyed—while verifying identities, access permissions, algorithms, KMS/HSM, consuming applications, auditing, and recoverability.
 
-Một key system có thể dùng thuật toán mạnh nhưng vẫn không an toàn nếu private key được export tùy tiện, service account có quyền quá rộng, backup không thể restore, audit log có thể bị xóa hoặc ứng dụng âm thầm chuyển sang software provider khi HSM lỗi. Vì vậy, security review phải đánh giá cả thiết kế lẫn cách hệ thống thực sự vận hành. Kết quả là các phát hiện có bằng chứng, mức độ rủi ro, owner, thời hạn xử lý và cách xác minh remediation.
+A key system can employ strong algorithms yet remain insecure if private keys are exported arbitrarily, service accounts hold overly broad privileges, backups fail to restore, audit logs can be deleted, or applications silently fall back to software providers when HSMs fail. Consequently, security reviews must evaluate both design and actual system operation. Outputs consist of evidence-backed findings, risk ratings, accountable owners, remediation deadlines, and retest verification criteria.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Chuẩn và assurance**. Nội dung kết nối review với mật mã đối xứng, bất đối xứng, chữ ký số, certificate/PKI, KMS/HSM, envelope encryption, kiểm soát truy cập, kiểm toán và các tiêu chuẩn quản lý khóa.
+This lesson sits within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chapter **Standards and Assurance**. It links security reviews across symmetric/asymmetric cryptography, digital signatures, certificates/PKI, KMS/HSM, envelope encryption, access control, auditing, and key management standards.
 
-## 1. Mục tiêu của security review
+## 1. Objectives of a Security Review
 
-Một cuộc review tốt cần trả lời:
+A thorough review must answer:
 
-- Tổ chức có biết tất cả key, secret và hệ thống nào nằm trong phạm vi không?
-- Mỗi key có owner, purpose, classification, consumer và cryptoperiod rõ ràng không?
-- Thuật toán, key size, curve, mode và tham số có phù hợp policy không?
-- Key material được bảo vệ ở mức nào và có thể export hay không?
-- Ai có thể tạo, dùng, quản trị, backup, restore, rotate hoặc destroy key?
-- KMS/HSM và ứng dụng có thực thi đúng policy không?
-- Có thể phát hiện và điều tra việc sử dụng key bất thường không?
-- Có thể khôi phục dữ liệu khi KMS/HSM, region hoặc operator không sẵn sàng không?
-- Key bị compromise có thể được revoke/rotate và giới hạn ảnh hưởng không?
-- Có bằng chứng chứng minh control hoạt động trong thực tế không?
+- Does the organization know every key, secret, and system within scope?
+- Does each key have a clear owner, purpose, classification, consumer list, and cryptoperiod?
+- Do algorithms, key sizes, curves, modes, and parameters comply with policy?
+- How strongly is key material protected, and can it be exported?
+- Who can create, use, administer, back up, restore, rotate, or destroy keys?
+- Do the KMS/HSM and applications enforce policy accurately?
+- Can anomalous key usage be detected and investigated?
+- Can data be recovered if a KMS/HSM, region, or operator is unavailable?
+- Can compromised keys be revoked/rotated while bounding impact?
+- Does evidence prove controls operate effectively in practice?
 
-Mục tiêu không phải chỉ xác nhận có tài liệu policy. Review cần kiểm tra policy có được cấu hình, thực thi, giám sát và kiểm thử hay không.
+The goal is not merely confirming policy documents exist. Reviews verify whether policies are configured, enforced, monitored, and tested.
 
-## 2. Phân biệt security review, audit và certification
+## 2. Distinguishing Security Review, Audit, and Certification
 
-Các hoạt động này có liên quan nhưng khác mục tiêu:
+These activities are related yet serve distinct objectives:
 
-| Hoạt động | Trọng tâm | Kết quả thường có |
+| Activity | Primary Focus | Typical Deliverables |
 |---|---|---|
-| Security review | Đánh giá thiết kế, cấu hình, threat và hiệu quả kiểm soát | Findings, risk, remediation plan |
-| Internal audit | Đánh giá độc lập việc tuân thủ chính sách/quy trình và bằng chứng | Audit observations, nonconformity, action tracking |
-| Compliance assessment | Đối chiếu control với tiêu chuẩn hoặc yêu cầu áp dụng | Control status, evidence, gap |
-| Penetration test | Thử khai thác đường tấn công trong phạm vi được phép | Exploit path, impact và khuyến nghị |
-| Cryptographic module validation | Đánh giá module theo chương trình validation cụ thể | Trạng thái validation của module/configuration |
-| Certification/attestation | Xác nhận theo scheme, scope và cơ quan đánh giá cụ thể | Certificate hoặc attestation có phạm vi xác định |
+| Security review | Evaluate design, configuration, threats, and control effectiveness | Findings, risks, remediation plan |
+| Internal audit | Independently evaluate compliance with policies/procedures and evidence | Audit observations, nonconformities, action tracking |
+| Compliance assessment | Compare controls against standards or applicable mandates | Control status, evidence, gaps |
+| Penetration test | Attempt to exploit attack paths within authorized scope | Exploit paths, impact, and recommendations |
+| Cryptographic module validation | Evaluate a module under a specific validation program | Validation status of module/configuration |
+| Certification/attestation | Formal confirmation under a specific scheme, scope, and assessor | Certificate or attestation with defined scope |
 
-Một HSM dùng cryptographic module đã được FIPS 140-3 validation không có nghĩa toàn bộ key system tự động đạt chuẩn hoặc an toàn. Ứng dụng, IAM, key policy, backup, operator process và cấu hình triển khai vẫn cần được review.
+An HSM using a FIPS 140-3 validated cryptographic module does not automatically make the entire key system compliant or secure. Applications, IAM, key policies, backups, operator workflows, and deployment configs still require review.
 
-## 3. Xác định phạm vi và ranh giới hệ thống
+## 3. Defining System Scope and Boundaries
 
-Trước khi đánh giá, xác định chính xác:
+Before assessing, precisely define:
 
-- Business service, dữ liệu và môi trường được bảo vệ.
-- KMS, HSM, cloud account/project, region và security domain.
-- Software keystore, PKCS#11 provider, Java KeyStore và trust store.
-- Certificate authority, PKI, TLS termination và code-signing system.
-- Secret manager, identity provider và workload identity.
-- Backup, archive, recovery vault, replication và offline media.
-- Ứng dụng, batch job, pipeline và service sử dụng key.
-- Nhà cung cấp, bên vận hành và external trust boundary.
-- Tenant, data residency và yêu cầu pháp lý/hợp đồng liên quan.
+- Protected business services, data, and environments.
+- KMS, HSMs, cloud accounts/projects, regions, and security domains.
+- Software keystores, PKCS#11 providers, Java KeyStores, and trust stores.
+- Certificate authorities, PKI, TLS termination, and code-signing systems.
+- Secret managers, identity providers, and workload identities.
+- Backups, archives, recovery vaults, replication, and offline media.
+- Applications, batch jobs, pipelines, and services consuming keys.
+- Vendors, operators, and external trust boundaries.
+- Tenants, data residency, and relevant legal/contractual mandates.
 
-Ranh giới cần thể hiện cả luồng key material và luồng quyền. Ví dụ, ứng dụng có thể không nhận private key nhưng vẫn có quyền yêu cầu HSM ký; đó vẫn là một đường sử dụng key cần được đánh giá.
+Boundaries must depict both key material flows and permission flows. For instance, an application may never receive a private key yet hold permission to ask the HSM to sign—that remains a key-usage path requiring review.
 
-## 4. Lập inventory trước khi review
+## 4. Building an Inventory Before Review
 
-Không thể đánh giá đầy đủ một hệ thống nếu không biết các key và consumer nằm ở đâu. Inventory nên có:
+You cannot thoroughly assess a system without knowing where keys and consumers reside. Inventory should capture:
 
-| Trường | Nội dung cần biết |
+| Field | Required Details |
 |---|---|
-| Key ID/version | Định danh ổn định và phiên bản |
-| Key type | Symmetric, private, public, DEK, KEK, signing hoặc MAC |
-| Algorithm/profile | Thuật toán, key size/curve và tham số liên quan |
-| Purpose | Encryption, signing, TLS, backup, wrapping... |
-| Owner | Nhóm chịu trách nhiệm |
-| Consumer | Ứng dụng, workload, tenant hoặc dữ liệu sử dụng |
-| Backend | KMS, HSM, software keystore hoặc OS store |
-| Exportability | Non-exportable, wrapped-only hoặc exportable theo policy |
+| Key ID/version | Stable identifier and version |
+| Key type | Symmetric, private, public, DEK, KEK, signing, or MAC |
+| Algorithm/profile | Algorithm, key size/curve, and relevant parameters |
+| Purpose | Encryption, signing, TLS, backup, wrapping, etc. |
+| Owner | Accountable team |
+| Consumer | Applications, workloads, tenants, or data sets using the key |
+| Backend | KMS, HSM, software keystore, or OS store |
+| Exportability | Non-exportable, wrapped-only, or policy-controlled exportable |
 | Lifecycle | Created, active, decrypt-only, disabled, revoked, pending destruction |
-| Cryptoperiod | Thời gian sử dụng và mốc rotate/review |
-| Backup/recovery | Backup domain, key version dependency và restore procedure |
-| Classification | Mức độ nhạy cảm và business criticality |
+| Cryptoperiod | Usage duration and rotation/review milestones |
+| Backup/recovery | Backup domain, key version dependencies, and restore procedures |
+| Classification | Sensitivity level and business criticality |
 
-Đối chiếu inventory với API/resource inventory, ứng dụng thực tế, backup catalog và certificate inventory. Key không có owner, key version không rõ consumer hoặc consumer không có key reference là những dấu hiệu cần điều tra.
+Reconcile inventory against API/resource inventories, live applications, backup catalogs, and certificate inventories. Ownerless keys, versions with unknown consumers, or consumers lacking valid key references require investigation.
 
-## 5. Xây dựng threat model
+## 5. Building a Threat Model
 
-Threat model giúp review tập trung vào cách key có thể bị lộ, bị sử dụng sai hoặc bị mất khả năng phục hồi. Xác định:
+Threat modeling focuses reviews on how keys could be exposed, misused, or lose recoverability. Identify:
 
-- Tài sản cần bảo vệ: key material, wrapped key, key metadata, policy, audit evidence và dữ liệu phụ thuộc.
-- Threat actor: attacker bên ngoài, insider, workload bị chiếm quyền, operator, nhà cung cấp hoặc malware.
-- Trust boundary: application-to-KMS, admin-to-HSM, cloud account, region, CI/CD và backup storage.
-- Entry point: API, management console, SDK, PKCS#11, file keystore, pipeline và recovery procedure.
-- Abuse case: export key, cấp quyền decrypt, sửa policy, giả mạo certificate, xóa backup hoặc tắt audit.
-- Impact: confidentiality, integrity, authenticity, availability và recoverability.
+- Protected assets: key material, wrapped keys, key metadata, policies, audit evidence, and dependent data.
+- Threat actors: external attackers, insiders, compromised workloads, operators, vendors, or malware.
+- Trust boundaries: application-to-KMS, admin-to-HSM, cloud accounts, regions, CI/CD, and backup storage.
+- Entry points: APIs, management consoles, SDKs, PKCS#11, keystore files, pipelines, and recovery workflows.
+- Abuse cases: exporting keys, granting decrypt access, altering policies, forging certificates, deleting backups, or disabling audits.
+- Impact: confidentiality, integrity, authenticity, availability, and recoverability.
 
 ~~~mermaid
 flowchart TD
@@ -101,124 +101,124 @@ flowchart TD
     G --> H
 ~~~
 
-Threat model cần bao gồm cả tình huống availability: KMS outage, mất region, operator nghỉ việc, mất recovery share hoặc key version bị xóa sớm. Một hệ thống có thể chống lộ key nhưng vẫn thất bại nếu không thể giải mã dữ liệu hợp lệ.
+Threat models must include availability scenarios: KMS outages, region loss, operator departures, lost recovery shares, or premature key-version deletion. A system may prevent key leakage yet still fail if legitimate data becomes undecryptable.
 
-## 6. Review kiến trúc và cryptographic boundary
+## 6. Reviewing Architecture and Cryptographic Boundaries
 
-Đánh giá nơi key được tạo, xử lý và lưu trữ:
+Evaluate where keys are generated, processed, and stored:
 
-- Key được tạo bên trong KMS/HSM hay sinh trong ứng dụng rồi import?
-- Plaintext key material có bao giờ đi qua process, network, disk hoặc log không?
-- HSM có giữ key non-exportable theo đúng use case không?
-- KMS thực hiện operation hay chỉ quản lý wrapping key?
-- DEK được xử lý trong memory bao lâu và có cache không?
-- Software provider có thể trở thành fallback ngoài dự kiến không?
-- Các trust boundary có xác thực lẫn nhau và mã hóa kênh không?
-- Key handle/reference có bị coi nhầm là key material không?
+- Are keys generated inside the KMS/HSM or generated in applications and imported?
+- Does plaintext key material ever traverse processes, networks, disks, or logs?
+- Does the HSM keep keys non-exportable per use case?
+- Does the KMS execute operations directly or only manage wrapping keys?
+- How long do DEKs remain in memory, and are they cached?
+- Could software providers become unintended fallbacks?
+- Do trust boundaries mutually authenticate and encrypt channels?
+- Are key handles/references mistaken for actual key material?
 
-Vẽ data-flow diagram cho key material và control-flow diagram cho request/authorization. Cần phân biệt plaintext key, wrapped key, public key, certificate, key handle và metadata; mỗi loại có yêu cầu bảo vệ khác nhau.
+Draw data-flow diagrams for key material and control-flow diagrams for requests/authorization. Distinguish plaintext keys, wrapped keys, public keys, certificates, key handles, and metadata—each carries different protection rules.
 
-## 7. Review thuật toán và tham số mật mã
+## 7. Reviewing Cryptographic Algorithms and Parameters
 
-Đối chiếu cấu hình thực tế với security standard và use case:
+Compare live configurations against security standards and use cases:
 
-- Symmetric encryption: thuật toán, key size, mode, nonce/IV và authentication tag.
-- Asymmetric encryption: key type, size/curve, padding và parameter profile.
-- Digital signature: signature algorithm, digest, PSS/ECDSA parameters và verification policy.
-- MAC: thuật toán, key size và cách so sánh tag.
-- Key derivation: KDF, salt, context và work factor.
-- Randomness: nguồn entropy và SecureRandom/provider được sử dụng.
-- Key wrapping: thuật toán, integrity/authentication và context binding.
-- Certificate: key usage, extended key usage, subject/SAN, issuer và validity.
+- Symmetric encryption: algorithm, key size, mode, nonce/IV, and authentication tag.
+- Asymmetric encryption: key type, size/curve, padding, and parameter profiles.
+- Digital signatures: signature algorithm, digest, PSS/ECDSA parameters, and verification policy.
+- MAC: algorithm, key size, and tag comparison method.
+- Key derivation: KDF, salt, context, and work factor.
+- Randomness: entropy source and `SecureRandom`/provider used.
+- Key wrapping: algorithm, integrity/authentication, and context binding.
+- Certificates: key usage, extended key usage, subject/SAN, issuer, and validity.
 
-Không chỉ kiểm tra tên thuật toán. Ví dụ, AES-GCM cần nonce duy nhất trong phạm vi key và tag được xác thực; RSA-PSS cần tham số nhất quán giữa sign và verify; OAEP cần digest/MGF parameters phù hợp. Một tên transformation chung có thể che giấu khác biệt giữa provider.
+Do not inspect algorithm names alone. For example, AES-GCM requires per-key unique nonces and verified tags; RSA-PSS requires consistent parameters between signing and verification; OAEP requires appropriate digest/MGF parameters. A generic transformation string can mask differences across providers.
 
-Review cũng cần tìm thuật toán legacy, tham số mặc định không được pin, provider order không ổn định hoặc fallback không được phê duyệt.
+Reviews must also catch legacy algorithms, unpinned defaults, unstable provider ordering, or unapproved fallbacks.
 
-## 8. Review tạo và cấp phát key
+## 8. Reviewing Key Generation and Provisioning
 
-Kiểm tra:
+Check:
 
-- Key generation dùng CSPRNG/entropy source được phê duyệt.
-- Key được tạo đúng backend, key type, size/curve và purpose.
-- Import key có nguồn gốc, integrity và dual control phù hợp.
-- Key ID, alias, owner và consumer được đăng ký.
-- Key attributes như sensitive, extractable và allowed mechanisms đúng policy.
-- Quy trình cấp phát không đưa key material vào ticket, chat hoặc repository.
-- Mỗi môi trường có key riêng hoặc có ranh giới tách biệt theo policy.
-- Key được cấp cho workload bằng identity có scope hẹp.
+- Key generation uses approved CSPRNGs/entropy sources.
+- Keys are generated on the right backend, key type, size/curve, and purpose.
+- Imported keys have verified provenance, integrity, and appropriate dual control.
+- Key ID, alias, owner, and consumers are registered.
+- Key attributes—such as sensitive, extractable, and allowed mechanisms—match policy.
+- Provisioning workflows never put key material in tickets, chat, or repositories.
+- Environments have separate keys or policy-mandated isolation boundaries.
+- Keys are provisioned to workloads using tightly scoped identities.
 
-Không dùng chung một key cho nhiều purpose không tương thích chỉ vì tiện quản lý. Nếu có ngoại lệ, phải có threat analysis, owner và approval rõ.
+Never share a single key across incompatible purposes purely for convenience. Any exception requires explicit threat analysis, owner, and approval.
 
-## 9. Review lưu trữ và bảo vệ key material
+## 9. Reviewing Key Material Storage and Protection
 
-Đánh giá các lớp bảo vệ:
+Evaluate protection layers:
 
-- HSM/KMS protection level và trạng thái validation nếu có.
-- Software keystore encryption, password/KDF và filesystem permissions.
-- Key non-exportability và quyền export/unwrap.
-- Tách biệt key material với backup ciphertext và password bảo vệ.
-- Memory, heap dump, crash dump, swap và temporary file.
-- Key replication, cache và session lifetime.
-- Quyền quản trị storage, HSM partition và security domain.
-- Bảo vệ physical media và recovery shares.
+- HSM/KMS protection levels and validation status where applicable.
+- Software keystore encryption, passwords/KDFs, and filesystem permissions.
+- Key non-exportability and export/unwrap permissions.
+- Separation of key material from ciphertext backups and protecting passwords.
+- Memory, heap dumps, crash dumps, swap, and temporary files.
+- Key replication, caching, and session lifetimes.
+- Administrative permissions over storage, HSM partitions, and security domains.
+- Physical media and recovery share protection.
 
-Không chấp nhận kết luận “key an toàn vì file đã mã hóa” nếu password nằm cạnh file, quyền đọc quá rộng hoặc file tạm chưa được xử lý. Với HSM, review cả cấu hình thiết bị, firmware, partition, operator role và backup domain.
+Reject claims that "a key is safe because the file is encrypted" if the password sits next to the file, read permissions are broad, or temp files are left behind. For HSMs, review device configuration, firmware, partitions, operator roles, and backup domains.
 
-## 10. Review IAM và separation of duties
+## 10. Reviewing IAM and Separation of Duties
 
-Key system cần tách các quyền:
+Key systems must separate permissions:
 
-| Vai trò | Quyền có thể cần | Quyền cần hạn chế |
+| Role | Potentially Needed Permissions | Restricted Permissions |
 |---|---|---|
-| Runtime workload | Operation đúng purpose như encrypt/decrypt/sign | Key admin, export, policy update, destroy |
-| Key administrator | Tạo key, metadata và policy theo quy trình | Sử dụng key nghiệp vụ nếu không cần |
-| Security approver | Phê duyệt thao tác nhạy cảm | Tự thực hiện và tự phê duyệt cùng một change |
-| Backup operator | Backup/restore theo scope | Export plaintext hoặc đọc dữ liệu không cần thiết |
-| Auditor | Đọc evidence và policy | Thay đổi key, policy hoặc audit log |
-| Emergency operator | Quyền tạm thời trong incident | Quyền vĩnh viễn và phạm vi rộng |
+| Runtime workload | Purpose-aligned operations like encrypt/decrypt/sign | Key admin, export, policy updates, destroy |
+| Key administrator | Create keys, metadata, and policies per workflow | Using business keys unless explicitly needed |
+| Security approver | Approve sensitive actions | Self-executing and self-approving the same change |
+| Backup operator | Scoped backup/restore | Exporting plaintext or reading unneeded data |
+| Auditor | Read evidence and policies | Modifying keys, policies, or audit logs |
+| Emergency operator | Temporary incident permissions | Permanent, overly broad permissions |
 
-Review least privilege, MFA, workload identity, session duration, role assumption, break-glass, dual control và access review. Kiểm tra quyền thực tế từ policy/IAM API thay vì chỉ dựa trên role description.
+Review least privilege, MFA, workload identity, session durations, role assumption, break-glass, dual control, and access reviews. Verify effective permissions via policy/IAM APIs rather than trusting role descriptions alone.
 
-## 11. Review KMS/HSM và provider
+## 11. Reviewing KMS/HSM and Providers
 
-Với KMS, kiểm tra:
+For KMS, verify:
 
-- Key policy, IAM policy và grant.
-- Region, replication, key version và alias.
-- Key state, rotation, deletion window và protection level.
-- Encryption context/condition và operation permissions.
-- Audit event, quota, throttling và service dependency.
+- Key policies, IAM policies, and grants.
+- Regions, replication, key versions, and aliases.
+- Key states, rotation, deletion windows, and protection levels.
+- Encryption context/conditions and operation permissions.
+- Audit events, quotas, throttling, and service dependencies.
 
-Với HSM, kiểm tra:
+For HSMs, verify:
 
-- Module/model, firmware và security configuration.
-- Partition, role, authentication, quorum và operator ceremony.
-- Key attributes, object access và allowed mechanisms.
-- Backup/restore domain, replication và tamper response.
-- Vendor support, lifecycle và quy trình thay thế thiết bị.
+- Module/model, firmware, and security configurations.
+- Partitions, roles, authentication, quorums, and operator ceremonies.
+- Key attributes, object access, and allowed mechanisms.
+- Backup/restore domains, replication, and tamper responses.
+- Vendor support, lifecycle, and hardware replacement procedures.
 
-Với Java/JCA provider, kiểm tra:
+For Java/JCA providers, verify:
 
-- Provider name/version và thứ tự provider.
-- KeyStore type và backend thực tế.
-- Transformation, algorithm parameters và default behavior.
-- Key object có phải opaque handle hay exportable object.
-- Exception/fallback behavior khi provider unavailable.
-- Compatibility matrix khi nâng JDK/provider.
+- Provider name/version and provider precedence order.
+- KeyStore type and actual backend.
+- Transformations, algorithm parameters, and default behaviors.
+- Whether `Key` objects are opaque handles or exportable objects.
+- Exception/fallback behavior when providers are unavailable.
+- Compatibility matrices across JDK/provider upgrades.
 
-## 12. Review envelope encryption
+## 12. Reviewing Envelope Encryption
 
-Đối với envelope encryption, đánh giá toàn bộ quan hệ DEK/KEK:
+For envelope encryption, evaluate the entire DEK/KEK relationship:
 
-1. DEK được tạo bằng KMS hoặc CSPRNG theo kiến trúc được duyệt.
-2. DEK plaintext chỉ tồn tại trong memory và scope cần thiết.
-3. KEK trong KMS/HSM wrap DEK.
-4. Ciphertext, wrapped DEK và metadata được lưu nhất quán.
-5. Encryption context/AAD ràng buộc đúng tenant, object hoặc purpose.
-6. Quyền unwrap chỉ cấp cho workload cần thiết.
-7. DEK cache có TTL, scope và revocation behavior rõ.
-8. Rotation KEK có quy trình rewrap; rotation DEK có quy trình re-encrypt.
+1. DEKs are generated by KMS or CSPRNG per approved architecture.
+2. Plaintext DEKs exist in memory strictly for needed scope.
+3. KEKs inside KMS/HSM wrap DEKs.
+4. Ciphertext, wrapped DEKs, and metadata are stored consistently.
+5. Encryption context/AAD binds the right tenant, object, or purpose.
+6. Unwrap rights are granted strictly to necessary workloads.
+7. DEK caches enforce clear TTLs, scope, and revocation handling.
+8. KEK rotation has rewrap workflows; DEK rotation has re-encryption workflows.
 
 ~~~mermaid
 flowchart TD
@@ -234,154 +234,154 @@ flowchart TD
     E --> J["Application audit"]
 ~~~
 
-Review phải xác minh ứng dụng không lưu plaintext DEK vào disk/log, không bỏ qua AEAD tag và không cho phép một tenant dùng wrapped DEK của tenant khác.
+Reviews must confirm applications never write plaintext DEKs to disk/logs, never bypass AEAD tags, and cannot let one tenant use another tenant's wrapped DEK.
 
-## 13. Review key lifecycle và cryptoperiod
+## 13. Reviewing Key Lifecycle and Cryptoperiods
 
-Kiểm tra quy trình và bằng chứng cho từng trạng thái:
+Inspect procedures and evidence for every state:
 
-- Creation và activation.
+- Creation and activation.
 - Distribution/provisioning.
-- Active use và usage monitoring.
-- Rotation và version migration.
-- Deactivation hoặc decrypt-only.
-- Revocation và consumer update.
-- Backup, recovery và retention.
+- Active usage and usage monitoring.
+- Rotation and version migration.
+- Deactivation or decrypt-only states.
+- Revocation and consumer updates.
+- Backup, recovery, and retention.
 - Destruction/zeroization.
 
-Cryptoperiod phụ thuộc loại key, purpose, thuật toán, lượng dữ liệu, exposure và tiêu chuẩn áp dụng. Không dùng một con số cố định cho mọi key. Review cần đối chiếu policy nội bộ với hướng dẫn tiêu chuẩn và xác minh job rotation có thực sự hoàn tất.
+Cryptoperiods depend on key type, purpose, algorithm, data volume, exposure, and applicable standards. Never apply one fixed interval to all keys. Reviews must compare internal policy against standard guidance and verify rotation jobs actually complete.
 
-Key version cũ có thể còn cần để giải mã dữ liệu lịch sử hoặc backup. Không destroy trước khi inventory chứng minh dependency đã được xử lý và recovery test đã đạt.
+Older key versions may still be needed for historical data or backup decryption. Never destroy before inventory confirms dependencies are cleared and recovery tests pass.
 
-## 14. Review backup, restore và disaster recovery
+## 14. Reviewing Backup, Restore, and Disaster Recovery
 
-Một key system an toàn phải khôi phục được trong điều kiện đã xác định. Kiểm tra:
+A secure key system must recover under defined conditions. Verify:
 
-- Backup key được phép theo policy và backend/vendor procedure.
-- Wrapped backup package và wrapping key được tách biệt.
-- Backup storage có encryption, access control, immutable retention và account separation.
-- Key version cũ còn được giữ khi ciphertext/backup phụ thuộc.
-- Recovery shares/quorum được kiểm soát và custodians được kiểm kê.
-- Restore runbook có approval, identity tạm thời và audit.
-- Restore test có kết quả, thời gian và bằng chứng.
-- KMS/HSM outage hoặc regional failure có phương án được diễn tập.
-- Temporary plaintext và session được cleanup sau restore.
+- Key backups follow policy and backend/vendor procedures.
+- Wrapped backup packages and wrapping keys are separated.
+- Backup storage enforces encryption, access controls, immutable retention, and account isolation.
+- Older key versions remain retained while ciphertexts/backups depend on them.
+- Recovery shares/quorums are controlled and custodians are inventoried.
+- Restore runbooks include approvals, temporary identities, and auditing.
+- Restore tests include outcomes, durations, and evidence.
+- KMS/HSM outages or regional failures have rehearsed playbooks.
+- Temporary plaintext and sessions are cleaned up after restores.
 
-Chỉ có bản backup không chứng minh khả năng phục hồi. Review cần kiểm tra một lần restore thực tế trong môi trường kiểm soát.
+Having backups does not prove recoverability. Reviews must inspect an actual restore performed in a controlled environment.
 
-## 15. Review certificate, PKI và trust
+## 15. Reviewing Certificates, PKI, and Trust
 
-Đánh giá:
+Evaluate:
 
-- CA hierarchy, trust anchor và quyền cấp phát.
-- CSR approval, certificate profile và identity binding.
-- Key usage/EKU, SAN, issuer và validity.
-- Certificate renewal, revocation và CRL/OCSP distribution.
-- Private key protection và non-exportability.
-- TLS hostname verification và algorithm constraints.
-- Certificate inventory, expiry monitoring và consumer migration.
-- Code-signing key custody và release approval.
+- CA hierarchy, trust anchors, and issuance permissions.
+- CSR approvals, certificate profiles, and identity bindings.
+- Key usage/EKU, SAN, issuer, and validity.
+- Certificate renewal, revocation, and CRL/OCSP distribution.
+- Private key protection and non-exportability.
+- TLS hostname verification and algorithm constraints.
+- Certificate inventory, expiry monitoring, and consumer migration.
+- Code-signing key custody and release approvals.
 
-Certificate công khai không cần giữ bí mật như private key, nhưng tính toàn vẹn, issuer trust và binding với identity rất quan trọng. Revoking certificate không tự động destroy private key; cần review cả hai quy trình.
+Public certificates do not require secrecy like private keys, yet integrity, issuer trust, and identity binding are critical. Revoking a certificate does not automatically destroy the private key; review both processes.
 
-## 16. Review ứng dụng và tích hợp mật mã
+## 16. Reviewing Applications and Cryptographic Integration
 
-Kiểm tra cách ứng dụng sử dụng key:
+Examine how applications invoke keys:
 
-- Chỉ gọi operation được phép cho đúng purpose.
-- Không hardcode password, token hoặc key material.
-- Không ghi secret, plaintext DEK hoặc private key vào log.
-- Xác thực ciphertext/tag trước khi sử dụng plaintext.
-- Pin algorithm/parameters khi cần, không phụ thuộc default ngoài ý muốn.
-- Quản lý nonce/IV đúng yêu cầu của mode.
-- Không fallback sang provider hoặc key khác ngoài policy.
-- Xử lý exception, timeout, throttling và KMS outage đúng cách.
-- Không để key object hoặc credential tồn tại lâu hơn cần thiết.
-- Có test cho rotation, revoke, provider upgrade và restore.
+- Call only permitted operations for the assigned purpose.
+- Never hardcode passwords, tokens, or key material.
+- Never log secrets, plaintext DEKs, or private keys.
+- Verify ciphertext/tags before using plaintext.
+- Pin algorithms/parameters where needed; avoid unintended defaults.
+- Manage nonces/IVs per mode requirements.
+- Never fall back to out-of-policy providers or keys.
+- Handle exceptions, timeouts, throttling, and KMS outages properly.
+- Avoid holding key objects or credentials longer than necessary.
+- Maintain tests for rotation, revocation, provider upgrades, and restores.
 
-Review code, configuration, runtime telemetry và test result. Source code đúng không đủ nếu production config khác hoặc runtime có provider khác.
+Review code, configurations, runtime telemetry, and test outcomes. Clean source code does not suffice if production configs differ or runtime loads a different provider.
 
-## 17. Review audit, logging và monitoring
+## 17. Reviewing Auditing, Logging, and Monitoring
 
-Audit cần bao phủ:
+Auditing must cover:
 
-- Key generate/import, policy update và permission grant.
+- Key generation/import, policy updates, and permission grants.
 - Encrypt/decrypt/sign/verify/wrap/unwrap.
-- Export, backup, restore, rotation, revoke và destroy.
-- Denied request và lỗi kỹ thuật.
-- Break-glass, key ceremony và thay đổi audit configuration.
+- Exports, backups, restores, rotations, revocations, and destructions.
+- Denied requests and technical errors.
+- Break-glass access, key ceremonies, and audit config changes.
 
-Mỗi event cần principal, key ID/version, operation, timestamp, outcome, policy decision và request/correlation ID khi có thể. Không ghi key material, password, PIN, token hoặc plaintext nhạy cảm.
+Each event needs principal, key ID/version, operation, timestamp, outcome, policy decision, and request/correlation ID where possible. Never log key material, passwords, PINs, tokens, or sensitive plaintext.
 
-Review việc gửi log tới miền lưu trữ tách biệt, immutable/WORM nếu phù hợp, phân quyền emit/read/configure/delete và alert khi audit pipeline bị tắt hoặc mất event. Kiểm tra detection cho export bất thường, decrypt/sign volume tăng đột biến và quyền vừa được mở rộng.
+Review log shipping to isolated storage domains, immutability/WORM where appropriate, separation of emit/read/configure/delete rights, and alerts if audit pipelines halt or drop events. Verify detections for anomalous exports, spikes in decrypt/sign volume, and newly expanded privileges.
 
-## 18. Review threat response và compromise handling
+## 18. Reviewing Threat Response and Compromise Handling
 
-Một key system cần quy trình khi key hoặc principal bị compromise:
+A key system needs clear workflows when keys or principals are compromised:
 
-1. Xác định key ID/version, loại key và consumer.
-2. Xác định operation đã xảy ra và khoảng thời gian nghi ngờ.
-3. Cô lập principal/session và chặn operation không cần thiết.
-4. Disable/revoke key theo policy, có đánh giá impact.
-5. Tạo key mới và cập nhật consumer.
-6. Rewrap DEK hoặc re-encrypt dữ liệu nếu cần.
-7. Revoke certificate và phát hành certificate mới nếu private key liên quan.
-8. Kiểm tra backup, artifact, cache và bản export.
-9. Bảo toàn audit evidence và chain of custody.
-10. Xác minh old key không còn được dùng ngoài mục đích cho phép.
+1. Identify key ID/version, key type, and consumers.
+2. Determine invoked operations and suspected exposure timeframe.
+3. Isolate principals/sessions and block unneeded operations.
+4. Disable/revoke keys per policy with impact assessment.
+5. Issue new keys and update consumers.
+6. Rewrap DEKs or re-encrypt data if needed.
+7. Revoke and reissue certificates if private keys are involved.
+8. Inspect backups, artifacts, caches, and exported copies.
+9. Preserve audit evidence and chain of custody.
+10. Verify old keys are no longer used outside permitted bounds.
 
-Review diễn tập tabletop hoặc incident exercise để kiểm tra owner, quyền quyết định, thứ tự hành động và thời gian phục hồi.
+Review tabletop exercises or incident drills to validate owners, decision authorities, action ordering, and recovery times.
 
-## 19. Review availability và failure handling
+## 19. Reviewing Availability and Failure Handling
 
-Đánh giá KMS/HSM là dependency:
+Evaluate KMS/HSM as critical dependencies:
 
-- Timeout, retry bounded, exponential backoff và jitter.
-- Circuit breaker, bulkhead và queue giới hạn.
-- Phân loại unavailable, throttled, denied, invalid request và key state.
-- Fail-closed cho operation không thể xác thực hoặc thực hiện theo policy.
-- Graceful degradation cho chức năng không phụ thuộc key.
-- DEK cache chỉ khi được policy cho phép, có TTL/scope/revocation handling.
-- Multi-region failover giữ đúng key identity và policy.
-- Recovery traffic không gây quá tải khi service phục hồi.
+- Timeouts, bounded retries, exponential backoff, and jitter.
+- Circuit breakers, bulkheads, and bounded queues.
+- Distinct handling for unavailable, throttled, denied, invalid requests, and key states.
+- Fail-closed behavior for operations failing policy verification or execution.
+- Graceful degradation for key-independent functionality.
+- DEK caching only if policy permits, with clear TTL/scope/revocation rules.
+- Multi-region failover preserving exact key identities and policies.
+- Recovery traffic protection to prevent thundering herds upon restoration.
 
-Không chấp nhận fallback tự động sang software key, thuật toán yếu hoặc bỏ qua xác thực dữ liệu. Review cần xem test evidence chứ không chỉ runbook trên giấy.
+Reject automatic fallback to software keys, weak algorithms, or skipped data verification. Reviews must inspect test evidence, not just paper runbooks.
 
-## 20. Bằng chứng cần thu thập
+## 20. Evidence to Collect
 
-Evidence phải đủ để người review khác có thể lặp lại kết luận. Ví dụ:
+Evidence must enable another reviewer to reproduce conclusions. Examples:
 
-| Chủ đề | Evidence phù hợp |
+| Topic | Suitable Evidence |
 |---|---|
-| Inventory | Export metadata đã làm sạch, owner và consumer mapping |
-| Architecture | Data-flow, trust boundary, key hierarchy |
-| Crypto policy | Standard, algorithm profile, key attribute report |
-| KMS/HSM | Key policy, IAM policy, module/configuration evidence |
-| Access | Role/grant listing, access review và approval |
-| Lifecycle | Rotation job history, key state và destruction record |
-| Backup/DR | Backup catalog, restore test report và recovery runbook |
-| PKI | CA policy, certificate inventory, revocation evidence |
-| Application | Code/config review, provider list và integration test |
-| Audit | Sample event đã redacted, retention và SIEM alert |
-| Operations | Incident exercise, outage test và remediation record |
+| Inventory | Sanitized metadata exports, owner and consumer mappings |
+| Architecture | Data-flow diagrams, trust boundaries, key hierarchies |
+| Crypto policy | Standards, algorithm profiles, key attribute reports |
+| KMS/HSM | Key policies, IAM policies, module/config evidence |
+| Access | Role/grant listings, access reviews, and approvals |
+| Lifecycle | Rotation job history, key states, and destruction records |
+| Backup/DR | Backup catalogs, restore test reports, and recovery runbooks |
+| PKI | CA policies, certificate inventories, revocation evidence |
+| Application | Code/config reviews, provider lists, and integration tests |
+| Audit | Redacted sample events, retention configs, and SIEM alerts |
+| Operations | Incident exercises, outage tests, and remediation records |
 
-Ưu tiên evidence trực tiếp từ hệ thống và có timestamp. Screenshot đơn lẻ có thể thiếu ngữ cảnh; cần kèm resource ID, environment, query/filter và thời điểm lấy dữ liệu. Không thu thập key bytes hoặc secret value làm bằng chứng.
+Prefer direct, timestamped system exports. Single screenshots often lack context; accompany them with resource IDs, environments, queries/filters, and collection timestamps. Never collect raw key bytes or secrets as evidence.
 
-## 21. Phương pháp thực hiện review
+## 21. Review Execution Methodology
 
-Một quy trình có thể triển khai theo các bước:
+Reviews can proceed through these steps:
 
-1. **Scope:** xác định service, dữ liệu, môi trường, provider và tiêu chuẩn áp dụng.
-2. **Inventory:** thu thập key, consumer, owner và dependency.
-3. **Architecture:** xem data flow, trust boundary và threat model.
-4. **Control mapping:** liên kết yêu cầu với control, owner và evidence.
-5. **Configuration review:** kiểm tra KMS/HSM, IAM, algorithm, lifecycle và audit.
-6. **Operational review:** phỏng vấn owner, xem runbook, rotation, backup và incident.
-7. **Technical validation:** chạy test an toàn, read-only checks và fault injection được phê duyệt.
-8. **Evidence analysis:** xác minh tính mới, tính toàn vẹn và phạm vi evidence.
-9. **Findings:** ghi gap, impact, likelihood, root cause và risk.
-10. **Remediation:** thống nhất owner, deadline, kế hoạch và cách kiểm chứng.
-11. **Retest:** kiểm tra lại observed state và bằng chứng sau khắc phục.
+1. **Scope:** define services, data, environments, providers, and applicable standards.
+2. **Inventory:** gather keys, consumers, owners, and dependencies.
+3. **Architecture:** inspect data flows, trust boundaries, and threat models.
+4. **Control mapping:** link requirements to controls, owners, and evidence.
+5. **Configuration review:** check KMS/HSM, IAM, algorithms, lifecycle, and auditing.
+6. **Operational review:** interview owners; inspect runbooks, rotation, backups, and incidents.
+7. **Technical validation:** run safe tests, read-only checks, and approved fault injections.
+8. **Evidence analysis:** verify currency, integrity, and evidence scope.
+9. **Findings:** document gaps, impact, likelihood, root causes, and risks.
+10. **Remediation:** align on owners, deadlines, plans, and verification criteria.
+11. **Retest:** verify observed post-remediation state and evidence.
 
 ~~~mermaid
 flowchart TD
@@ -395,185 +395,185 @@ flowchart TD
     H --> I["Retest and close"]
 ~~~
 
-## 22. Ma trận control và evidence
+## 22. Control and Evidence Matrix
 
-Ma trận giúp tránh review rời rạc:
+A matrix prevents fragmented reviews:
 
-| Control objective | Câu hỏi đánh giá | Evidence |
+| Control Objective | Assessment Question | Evidence |
 |---|---|---|
-| Key ownership | Mỗi key có owner và purpose không? | Inventory, owner attestation |
-| Strong cryptography | Thuật toán/profile có được phê duyệt không? | Crypto standard, config report |
-| Key protection | Key material có được bảo vệ và hạn chế export không? | HSM/KMS attributes, policy |
-| Least privilege | Principal có đúng operation/scope không? | IAM/KMS policy, access review |
-| Lifecycle | Rotation/revocation/destruction có được thực hiện không? | Job history, key state, records |
-| Recovery | Backup có restore được không? | Restore test, DR evidence |
-| Auditability | Operation và thay đổi quyền có được ghi không? | Sample event, pipeline health |
-| Incident response | Có thể xử lý key compromise không? | Runbook, exercise, incident record |
-| Change control | Thay đổi có approval và rollback không? | Change ticket, IaC review |
-| Provider assurance | Module/backend có phù hợp yêu cầu không? | Validation certificate, configuration |
+| Key ownership | Does every key have an owner and purpose? | Inventory, owner attestations |
+| Strong cryptography | Are algorithms/profiles approved? | Crypto standards, config reports |
+| Key protection | Is key material protected and export restricted? | HSM/KMS attributes, policies |
+| Least privilege | Do principals hold strictly needed operations/scope? | IAM/KMS policies, access reviews |
+| Lifecycle | Are rotation/revocation/destruction executed? | Job history, key states, records |
+| Recovery | Do backups restore cleanly? | Restore tests, DR evidence |
+| Auditability | Are operations and permission changes logged? | Sample events, pipeline health |
+| Incident response | Can key compromises be contained? | Runbooks, exercises, incident records |
+| Change control | Do changes have approvals and rollbacks? | Change tickets, IaC reviews |
+| Provider assurance | Do modules/backends meet requirements? | Validation certificates, configurations |
 
-Mỗi control nên có trạng thái effective, partially effective, ineffective, not applicable hoặc not verified, cùng lý do và evidence reference. Không đánh dấu effective chỉ vì tài liệu policy tồn tại.
+Each control should receive a status—effective, partially effective, ineffective, not applicable, or not verified—with rationale and evidence references. Never mark effective merely because a policy exists.
 
-## 23. Tham chiếu tiêu chuẩn và framework
+## 23. Standards and Framework References
 
-Các tài liệu dưới đây thường hữu ích khi xây dựng review criteria:
+The publications below help build review criteria:
 
-| Tài liệu | Phạm vi liên quan | Cách dùng trong review |
+| Document | Relevant Scope | Role in Reviews |
 |---|---|---|
-| NIST SP 800-57 Part 1 Rev. 5 | General guidance về key management | Phân loại key, lifecycle, protection, cryptoperiod và usage |
-| NIST SP 800-152 | Framework cho Cryptographic Key Management Systems | Xem xét yêu cầu và thành phần của CKMS |
-| NIST SP 800-53 Rev. 5 | Security/privacy controls | Tham chiếu AC, AU, CM, CP, SC và CA controls |
-| FIPS 140-3 | Security requirements cho cryptographic modules | Xác minh module validation và cấu hình được đánh giá |
-| ISO/IEC 27001:2022 Annex A | Information security controls | Đối chiếu use of cryptography, logging, monitoring, access và backup |
-| ISO/IEC 27002:2022 | Hướng dẫn triển khai control | Thiết kế quy trình và biện pháp vận hành |
-| PCI DSS v4.0.1 | Bảo vệ account data trong môi trường thuộc phạm vi PCI | Đối chiếu key management requirements khi hệ thống nằm trong PCI scope |
-| SOC 2 Trust Services Criteria | Assurance về security, availability, confidentiality và tiêu chí liên quan | Tổ chức evidence và đánh giá control theo scope engagement |
+| NIST SP 800-57 Part 1 Rev. 5 | General key management guidance | Key classification, lifecycle, protection, cryptoperiods, and usage |
+| NIST SP 800-152 | Framework for Cryptographic Key Management Systems | Evaluating CKMS requirements and components |
+| NIST SP 800-53 Rev. 5 | Security/privacy controls | Referencing AC, AU, CM, CP, SC, and CA controls |
+| FIPS 140-3 | Security requirements for cryptographic modules | Verifying module validation and evaluated configurations |
+| ISO/IEC 27001:2022 Annex A | Information security controls | Checking cryptography use, logging, monitoring, access, and backup |
+| ISO/IEC 27002:2022 | Control implementation guidance | Designing procedures and operational measures |
+| PCI DSS v4.0.1 | Protecting account data in PCI-scoped environments | Checking key management rules when systems lie in PCI scope |
+| SOC 2 Trust Services Criteria | Assurance over security, availability, confidentiality, and related criteria | Structuring evidence and evaluating controls per engagement scope |
 
-Ví dụ mapping trong NIST SP 800-53 Rev. 5 gồm SC-12 (Cryptographic Key Establishment and Management), SC-13 (Cryptographic Protection), AC-2 (Account Management), AC-3 (Access Enforcement), AC-6 (Least Privilege), AU-2 (Event Logging), AU-9 (Protection of Audit Information), CP-9 (System Backup), CP-10 (System Recovery), CM-6 (Configuration Settings), RA-3 (Risk Assessment) và CA-2 (Control Assessments). Mapping phải được xác minh với control catalog và tailoring áp dụng cho hệ thống. NIST SP 800-152 là profile dành cho Cryptographic Key Management Systems trong bối cảnh liên bang Hoa Kỳ; khi áp dụng ngoài bối cảnh đó, cần chọn profile/control phù hợp thay vì mặc định coi mọi yêu cầu là bắt buộc.
+Examples of NIST SP 800-53 Rev. 5 mappings include SC-12 (Cryptographic Key Establishment and Management), SC-13 (Cryptographic Protection), AC-2 (Account Management), AC-3 (Access Enforcement), AC-6 (Least Privilege), AU-2 (Event Logging), AU-9 (Protection of Audit Information), CP-9 (System Backup), CP-10 (System Recovery), CM-6 (Configuration Settings), RA-3 (Risk Assessment), and CA-2 (Control Assessments). Mappings must be verified against the control catalog and system tailoring applied. NIST SP 800-152 is a profile for Cryptographic Key Management Systems in U.S. federal contexts; outside that context, select appropriate profiles/controls rather than treating every mandate as universally binding.
 
-ISO/IEC 27001:2022 có các control liên quan như 8.24 (Use of cryptography), 8.15 (Logging), 8.16 (Monitoring activities), 5.17 (Authentication information), 5.18 (Access rights), 8.9 (Configuration management), 8.13 (Information backup) và 8.25 (Secure development life cycle). Trong PCI DSS v4.0.1, Requirement 3.6 tập trung vào việc bảo vệ cryptographic keys dùng bảo vệ stored account data; Requirement 3.7 yêu cầu quy trình và thủ tục key management bao phủ vòng đời khóa được xác định và triển khai. Chỉ áp dụng mapping PCI khi hệ thống nằm trong scope PCI tương ứng.
+ISO/IEC 27001:2022 includes controls such as 8.24 (Use of cryptography), 8.15 (Logging), 8.16 (Monitoring activities), 5.17 (Authentication information), 5.18 (Access rights), 8.9 (Configuration management), 8.13 (Information backup), and 8.25 (Secure development life cycle). In PCI DSS v4.0.1, Requirement 3.6 focuses on protecting cryptographic keys used to protect stored account data; Requirement 3.7 requires defining and implementing key management policies and procedures covering the key lifecycle. Apply PCI mappings only when systems fall within respective PCI scope.
 
-Phiên bản tiêu chuẩn, control wording, applicability và yêu cầu đánh giá có thể thay đổi. Trước khi dùng làm tiêu chí audit/compliance, cần xác nhận bản chính thức hiện hành, hợp đồng, regulatory scope và tailoring của tổ chức.
+Standard versions, control wording, applicability, and assessment mandates may change. Before using them as audit/compliance criteria, confirm active official editions, contracts, regulatory scope, and organizational tailoring.
 
-## 24. FIPS validation không chứng minh toàn bộ key system an toàn
+## 24. FIPS Validation Does Not Prove the Entire Key System is Secure
 
-FIPS 140-3 đặt yêu cầu cho cryptographic module và chương trình CMVP đánh giá module theo cấu hình/phạm vi được xác định. Khi review:
+FIPS 140-3 sets requirements for cryptographic modules, and CMVP evaluates modules under defined configurations and scopes. During reviews:
 
-- Xác minh đúng module, version, firmware/software và operational environment.
-- Kiểm tra trạng thái validation và certificate details từ nguồn chính thức.
-- Xác minh deployment đang dùng đúng validated configuration.
-- Xem security policy của module, approved mode và giới hạn sử dụng.
-- Kiểm tra cách ứng dụng kết nối và sử dụng module.
-- Đánh giá key policy, IAM, backup, audit và operational procedures bên ngoài module.
+- Verify exact module, version, firmware/software, and operational environment.
+- Confirm validation status and certificate details from authoritative sources.
+- Verify deployments use the exact validated configuration.
+- Inspect the module's Security Policy, approved modes, and usage limits.
+- Inspect how applications connect to and invoke the module.
+- Evaluate key policies, IAM, backups, audits, and operational procedures outside the module.
 
-Không tuyên bố toàn bộ ứng dụng hoặc key management process FIPS certified chỉ vì dùng một module đã validation. Validation của module là một bằng chứng thành phần; system-level assurance cần review rộng hơn.
+Never claim an entire application or key management process is FIPS certified merely for using a validated module. Module validation is one component piece of evidence; system-level assurance requires broader review.
 
-## 25. Phân loại findings và đánh giá rủi ro
+## 25. Classifying Findings and Assessing Risk
 
-Một finding nên ghi:
+Each finding should record:
 
-- ID, title và control objective.
-- Asset/key ID, environment và owner.
-- Expected state và observed state.
-- Evidence reference và thời điểm quan sát.
-- Threat scenario và root cause.
-- Impact lên confidentiality, integrity, availability, authenticity hoặc recoverability.
-- Likelihood, exposure và blast radius.
+- ID, title, and control objective.
+- Asset/key ID, environment, and owner.
+- Expected state and observed state.
+- Evidence references and observation timestamp.
+- Threat scenario and root cause.
+- Impact on confidentiality, integrity, availability, authenticity, or recoverability.
+- Likelihood, exposure, and blast radius.
 - Existing compensating controls.
-- Risk rating và deadline xử lý.
+- Risk rating and remediation deadline.
 
-Ví dụ mức độ:
+Example severity tiers:
 
-| Mức | Ví dụ | Phản ứng |
+| Tier | Example | Response |
 |---|---|---|
-| Critical | Private key production export plaintext ngoài policy; KEK compromise; không còn đường khôi phục dữ liệu quan trọng | Incident/containment ngay, escalation và risk owner |
-| High | Quyền decrypt/export quá rộng; audit bị tắt; key version quá hạn vẫn dùng cho signing | Ưu tiên khắc phục, deadline ngắn và theo dõi chặt |
-| Medium | Rotation trễ trong giới hạn bù trừ; restore test quá hạn; certificate sắp hết hạn | Kế hoạch remediation có owner và deadline |
-| Low | Metadata/inventory thiếu field nhưng không ảnh hưởng trực tiếp đến operation | Cập nhật theo kế hoạch và cải thiện governance |
+| Critical | Production private key exported in plaintext out of policy; KEK compromise; zero recovery path for critical data | Immediate incident/containment, escalation, and risk owner |
+| High | Overly broad decrypt/export rights; auditing disabled; overdue key version still signing | Prioritize remediation, tight deadline, close tracking |
+| Medium | Delayed rotation within compensating bounds; overdue restore test; expiring certificate | Remediation plan with owner and deadline |
+| Low | Missing inventory metadata fields without direct operational impact | Planned updates and governance improvement |
 
-Risk rating cần dựa trên impact, likelihood, exposure, key criticality và độ tin cậy evidence. Không hạ mức chỉ vì chưa thấy dấu hiệu khai thác; thiếu log có thể khiến khả năng quan sát thấp.
+Risk ratings must reflect impact, likelihood, exposure, key criticality, and evidence reliability. Never downgrade severity merely because exploitation has not been seen; missing logs can blind visibility.
 
-## 26. Ví dụ finding
+## 26. Example Finding
 
-**Finding:** Workload production có quyền export KEK không phù hợp với purpose.
+**Finding:** Production workload holds KEK export permissions incompatible with its purpose.
 
-| Trường | Nội dung minh họa |
+| Field | Illustrative Content |
 |---|---|
-| Asset | production/customer-data-kek |
-| Expected | Chỉ encrypt/decrypt qua KMS; export bị deny |
-| Observed | Role customer-api-runtime có operation export |
-| Evidence | KMS policy snapshot, IAM grant và policy-change event |
-| Threat | Workload bị chiếm quyền có thể tạo bản sao key hoặc wrapped export ngoài quy trình |
-| Impact | Có thể ảnh hưởng dữ liệu được bảo vệ bởi KEK và backup phụ thuộc |
-| Rating | High hoặc Critical tùy khả năng export thực tế và exposure |
-| Root cause | Policy dùng role dùng chung cho runtime và administration |
-| Remediation | Tách role, thu hồi export grant, kiểm tra lịch sử export, rotate/rewrap nếu cần |
-| Retest | Xác minh runtime export bị deny và encrypt/decrypt hợp lệ vẫn hoạt động |
+| Asset | `production/customer-data-kek` |
+| Expected | Only encrypt/decrypt via KMS; export denied |
+| Observed | Role `customer-api-runtime` holds export operation permission |
+| Evidence | KMS policy snapshot, IAM grants, and policy-change events |
+| Threat | Compromised workload could create key copies or wrapped exports outside workflow |
+| Impact | Could affect data protected by the KEK and dependent backups |
+| Rating | High or Critical depending on practical exportability and exposure |
+| Root cause | Policy reuses shared role for runtime and administration |
+| Remediation | Separate roles, revoke export grant, audit export history, rotate/rewrap if needed |
+| Retest | Verify runtime export is denied and legitimate encrypt/decrypt still succeeds |
 
-Finding cần giữ bằng chứng đủ để reviewer khác lặp lại kết luận. Không đính kèm key material hoặc wrapped package vào ticket.
+Findings must preserve sufficient evidence for another reviewer to reproduce conclusions. Never attach key material or wrapped packages to tickets.
 
-## 27. Exception và risk acceptance
+## 27. Exceptions and Risk Acceptance
 
-Không phải mọi gap đều có thể sửa ngay. Exception cần:
+Not every gap can be fixed immediately. Exceptions require:
 
-- Finding/control ID liên quan.
-- Lý do kỹ thuật hoặc nghiệp vụ.
-- Risk owner có thẩm quyền.
-- Scope rõ: key, principal, operation, environment và dữ liệu.
-- Biện pháp bù trừ.
-- Ngày bắt đầu và ngày hết hạn.
-- Approval và bằng chứng.
-- Kế hoạch khắc phục hoặc quyết định chấp nhận rủi ro.
+- Related finding/control ID.
+- Technical or business justification.
+- Authorized risk owner.
+- Explicit scope: keys, principals, operations, environments, and data.
+- Compensating controls.
+- Start date and expiration date.
+- Approvals and evidence.
+- Remediation plan or formal risk acceptance decision.
 
-Không chấp nhận exception vô thời hạn cho quyền export rộng, audit bị tắt hoặc key không thể khôi phục. Khi exception hết hạn, phải kiểm tra lại trạng thái và mở finding nếu gap còn tồn tại.
+Never approve indefinite exceptions for broad export permissions, disabled auditing, or unrecoverable keys. Upon expiration, re-verify state and reopen findings if gaps remain.
 
-## 28. Remediation và retest
+## 28. Remediation and Retesting
 
-Remediation cần xử lý nguyên nhân gốc:
+Remediation must address root causes:
 
-1. Xác định policy/config/code/process tạo ra gap.
-2. Đánh giá dependency và blast radius.
-3. Chuẩn bị change plan, approval, rollback và recovery.
-4. Thực hiện thay đổi theo least privilege.
-5. Kiểm tra operation hợp lệ vẫn hoạt động.
-6. Kiểm tra operation bị cấm thực sự bị deny.
-7. Thu thập observed state và audit event mới.
-8. Chạy test backup/restore hoặc rotation nếu bị ảnh hưởng.
-9. Cập nhật inventory, runbook và control evidence.
-10. Retest độc lập và đóng finding khi đủ bằng chứng.
+1. Identify the policy/config/code/process creating the gap.
+2. Assess dependencies and blast radius.
+3. Prepare change plan, approvals, rollback, and recovery.
+4. Apply changes under least privilege.
+5. Verify legitimate operations continue working.
+6. Verify prohibited operations are genuinely denied.
+7. Collect fresh observed state and audit events.
+8. Run backup/restore or rotation tests if affected.
+9. Update inventory, runbooks, and control evidence.
+10. Independently retest and close findings once evidence suffices.
 
-Không đóng finding chỉ vì ticket được đánh dấu resolved. Cần xác minh trạng thái thực tế và kiểm tra side effect như mất khả năng decrypt dữ liệu lịch sử.
+Never close a finding simply because a ticket was marked resolved. Verify actual state and inspect side effects such as broken historical decryption.
 
-## 29. Tần suất và trigger cho security review
+## 29. Security Review Frequency and Triggers
 
-Review có thể được thực hiện:
+Reviews may occur:
 
-- Trước khi đưa key system hoặc key purpose mới vào production.
-- Khi thay KMS/HSM, provider, algorithm hoặc cryptographic module.
-- Khi chuyển region, cloud account, tenant hoặc data center.
-- Khi thay đổi key policy, exportability hoặc quyền administrator.
-- Trước và sau migration, backup architecture hoặc DR redesign.
-- Sau incident, unexpected export hoặc phát hiện key compromise.
-- Định kỳ theo criticality, regulatory requirement và risk appetite.
+- Before launching a new key system or key purpose into production.
+- When changing KMS/HSMs, providers, algorithms, or cryptographic modules.
+- When migrating regions, cloud accounts, tenants, or data centers.
+- When modifying key policies, exportability, or administrator rights.
+- Before and after migrations, backup architecture changes, or DR redesigns.
+- Following incidents, unexpected exports, or discovered key compromises.
+- Periodically based on criticality, regulatory mandates, and risk appetite.
 
-Không dùng một lịch cố định cho mọi hệ thống. Key bảo vệ dữ liệu thanh toán hoặc signing root thường cần review sâu và thường xuyên hơn key thử nghiệm đã được cô lập.
+Avoid a single fixed cadence for every system. Keys protecting payment data or root signing typically demand deeper, more frequent reviews than isolated test keys.
 
-## 30. Checklist review hệ thống quản lý khóa
+## 30. Key Management System Security Review Checklist
 
-Trước khi kết luận review, hãy xác nhận:
+Before concluding a review, confirm:
 
-- [ ] Scope, trust boundary, data flow và owner đã được xác định.
-- [ ] Inventory bao phủ key, version, consumer, backend và dependency.
-- [ ] Threat model xét attacker, insider, workload compromise và outage.
-- [ ] Thuật toán, key size/curve, mode và tham số phù hợp policy.
-- [ ] Key được tạo/import và cấp phát theo quy trình được duyệt.
-- [ ] Key material được bảo vệ; exportability đúng yêu cầu.
-- [ ] KMS/HSM/provider và configuration được xác minh.
-- [ ] IAM, workload identity, MFA, least privilege và separation of duties phù hợp.
-- [ ] Envelope encryption, DEK/KEK, context binding và cache được review.
-- [ ] Rotation, revocation, cryptoperiod và destruction có bằng chứng.
-- [ ] Backup, restore, recovery quorum và DR đã được test.
-- [ ] Certificate/PKI, trust anchor và revocation được kiểm soát.
-- [ ] Ứng dụng không log secret và không fallback ngoài policy.
-- [ ] Audit bao phủ lifecycle, key operation, policy và admin event.
-- [ ] Audit log được bảo vệ, có retention và alert health.
-- [ ] Incident response và KMS/HSM outage runbook đã được diễn tập.
-- [ ] Standards mapping có phiên bản, scope và evidence phù hợp.
-- [ ] Findings có risk, owner, deadline, exception và retest plan.
+- [ ] Scope, trust boundaries, data flows, and owners are defined.
+- [ ] Inventory covers keys, versions, consumers, backends, and dependencies.
+- [ ] Threat model covers external attackers, insiders, workload compromise, and outages.
+- [ ] Algorithms, key sizes/curves, modes, and parameters follow policy.
+- [ ] Keys are generated/imported and provisioned per approved workflows.
+- [ ] Key material is protected; exportability matches requirements.
+- [ ] KMS/HSM/providers and configurations are verified.
+- [ ] IAM, workload identity, MFA, least privilege, and separation of duties are sound.
+- [ ] Envelope encryption, DEKs/KEKs, context binding, and caches are reviewed.
+- [ ] Rotation, revocation, cryptoperiods, and destruction have evidence.
+- [ ] Backups, restores, recovery quorums, and DR are tested.
+- [ ] Certificates/PKI, trust anchors, and revocation are controlled.
+- [ ] Applications do not log secrets and never fall back out of policy.
+- [ ] Audits cover lifecycle, key operations, policies, and admin events.
+- [ ] Audit logs are protected, retained, and pipeline-health alerted.
+- [ ] Incident response and KMS/HSM outage runbooks are rehearsed.
+- [ ] Standards mappings specify versions, scope, and suitable evidence.
+- [ ] Findings have risks, owners, deadlines, exceptions, and retest plans.
 
-## 31. Checklist evidence và báo cáo assurance
+## 31. Evidence and Assurance Reporting Checklist
 
-Mỗi kết luận nên có bằng chứng:
+Every conclusion requires evidence:
 
-- [ ] Nguồn evidence và thời điểm thu thập được ghi rõ.
-- [ ] Resource ID, key ID/version và environment có thể đối chiếu.
-- [ ] Evidence đủ mới và đại diện cho phạm vi review.
-- [ ] Screenshot/log đã được redaction và không chứa key material.
-- [ ] Policy snapshot được đối chiếu với trạng thái thực tế.
-- [ ] Test result có expected/actual, setup, outcome và request ID.
-- [ ] Exception có approver, owner, scope và expiry.
-- [ ] Remediation được xác minh bằng retest.
-- [ ] Giới hạn quan sát và điểm chưa xác minh được nêu rõ.
-- [ ] Báo cáo phân biệt compliance status với security risk.
+- [ ] Evidence sources and collection timestamps are documented.
+- [ ] Resource IDs, key IDs/versions, and environments can be reconciled.
+- [ ] Evidence is sufficiently current and representative of review scope.
+- [ ] Screenshots/logs are redacted and exclude key material.
+- [ ] Policy snapshots are reconciled against live state.
+- [ ] Test results include expected/actual outcomes, setup, results, and request IDs.
+- [ ] Exceptions have approvers, owners, scope, and expirations.
+- [ ] Remediations are verified via retesting.
+- [ ] Observation limits and unverified items are explicitly stated.
+- [ ] Reports distinguish compliance status from security risk.
 
-Security review của key system là đánh giá kết hợp kiến trúc, mật mã, quyền truy cập, vận hành và bằng chứng. Tiêu chuẩn cung cấp tiêu chí tham chiếu, nhưng assurance chỉ đáng tin khi control được quan sát và kiểm thử trong cấu hình thực tế. Một báo cáo tốt chỉ ra key nào, principal nào, operation nào và bằng chứng nào tạo nên rủi ro; sau đó xác định owner, cách xử lý và phép retest để chứng minh hệ thống đã trở về trạng thái được chấp thuận.
+A key system security review combines architecture, cryptography, access control, operations, and evidence. Standards provide reference criteria, yet assurance is credible only when controls are observed and tested in live configurations. A strong report pinpoints exactly which keys, principals, operations, and evidence create risk—then defines owners, remediation, and retests proving the system returned to an approved state.

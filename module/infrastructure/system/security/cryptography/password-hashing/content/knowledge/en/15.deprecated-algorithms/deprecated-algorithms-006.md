@@ -1,194 +1,194 @@
-# Mã hóa thay cho KDF
+# Encryption Instead of a KDF
 
-**Mã hóa mật khẩu để lưu trong cơ sở dữ liệu rồi giải mã khi đăng nhập không phải phương án thay thế thích hợp cho password KDF.** Mã hóa (*encryption*) được thiết kế để người có khóa hợp lệ **khôi phục được plaintext**. Ngược lại, khi một ứng dụng chỉ cần kiểm tra người dùng có nhập đúng mật khẩu hay không, nó thường **không cần khôi phục mật khẩu gốc**: ứng dụng có thể lưu một bản ghi dẫn xuất bằng password KDF có salt riêng và xác minh mật khẩu ứng viên mỗi lần đăng nhập.
+**Encrypting passwords for database storage and decrypting them at login is not an appropriate substitute for a password KDF.** *Encryption* is designed so someone holding the valid key can **recover the plaintext**. Conversely, when an application only needs to check whether a user entered the right password, it typically **does not need to recover the original password**: it can store a derived record using a password KDF with a unique salt and verify candidate passwords at each login.
 
-Trong chương **Thuật toán lỗi thời** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`, bài này giải thích vì sao **“dùng AES để lưu mật khẩu”** là một sai lầm thiết kế thường gặp, nó khác gì với dùng SHA-256 trực tiếp hoặc các thuật toán password hashing chuyên dụng, và cách chuyển đổi những hệ thống cũ. Mục tiêu rộng hơn là lưu và xác minh mật khẩu an toàn trước **dò đoán ngoại tuyến**, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, sử dụng salt đúng cách, hiệu chỉnh chi phí và bảo vệ luồng đăng nhập.
+Within the **Deprecated Algorithms** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module, this lesson explains why **"using AES to store passwords"** is a common design mistake, how it differs from direct SHA-256 or dedicated password hashing algorithms, and how to migrate legacy systems. The broader goal is storing and verifying passwords safely against **offline guessing**, comparing **Argon2id, bcrypt, scrypt, and PBKDF2**, salting properly, tuning cost, and protecting the login flow.
 
-> **Phạm vi:** ở đây, “mật khẩu” chủ yếu là **mật khẩu người dùng dùng để xác thực với chính ứng dụng**. Có những tình huống hệ thống buộc phải lấy lại một bí mật để gửi tới dịch vụ khác hoặc giải mã dữ liệu; khi ấy có thể cần **mã hóa có xác thực và quản lý khóa**. Tình huống đó khác với việc lưu mật khẩu đăng nhập của người dùng để so khớp.
+> **Scope:** here, "password" primarily refers to **user passwords used to authenticate to the application itself**. There are scenarios where a system must retrieve a secret to forward to another service or decrypt data; those may require **authenticated encryption and key management**. That scenario is distinct from storing user login passwords solely for verification.
 
-## 1. Hai nhu cầu khác nhau: xác minh hay khôi phục?
+## 1. Two Different Needs: Verification or Recovery?
 
-Giả sử người dùng tạo tài khoản với mật khẩu `P`. Lần đăng nhập tiếp theo, ứng dụng nhận một mật khẩu ứng viên `P'`. Nhu cầu của ứng dụng là trả lời câu hỏi:
+Suppose a user creates an account with password `P`. On the next login, the application receives a candidate password `P'`. The application needs to answer the question:
 
-> “`P'` có phải là mật khẩu hợp lệ cho tài khoản này không?”
+> "Is `P'` a valid password for this account?"
 
-**Ứng dụng không cần trả lời**: “Mật khẩu gốc `P` là chuỗi gì để đọc, hiển thị hoặc gửi đi?”
+**The application does not need to answer**: "What string is the original password `P` so I can read, display, or send it?"
 
-### Cách dùng mã hóa để lưu mật khẩu — không nên dùng cho xác thực thông thường
+### Using Encryption to Store Passwords — Do Not Use for Normal Authentication
 
 ```text
-Đăng ký:
-  Mật khẩu P + khóa K --> Encrypt_K(P) --> ciphertext lưu trong DB
+Registration:
+  Password P + Key K --> Encrypt_K(P) --> ciphertext stored in DB
 
-Đăng nhập:
-  ciphertext + khóa K --> Decrypt_K(ciphertext) --> P
-  So sánh P với mật khẩu ứng viên P'
+Login:
+  ciphertext + Key K --> Decrypt_K(ciphertext) --> P
+  Compare P against candidate password P'
 ```
 
-Sơ đồ này tạo ra **một đường dẫn có thể khôi phục mọi mật khẩu gốc** khi có quyền dùng khóa. Ngay cả khi thuật toán mã hóa là AES-GCM mạnh và nonce được dùng đúng, đặc tính *giải mã được* vẫn tồn tại theo thiết kế.
+This scheme creates **a path capable of recovering every original password** for anyone authorized to use the key. Even when the cipher is strong AES-GCM and nonces are handled properly, *decryptability* remains by design.
 
-### Cách dùng password KDF — phù hợp cho việc xác minh
+### Using a Password KDF — Appropriate for Verification
 
 ```text
-Đăng ký:
-  Mật khẩu P + salt ngẫu nhiên S + tham số chi phí C
+Registration:
+  Password P + random salt S + cost parameters C
                 |
                 v
             Password KDF
                 |
                 v
-  Lưu {algorithm, params, salt, derived_hash}
+  Store {algorithm, params, salt, derived_hash}
 
-Đăng nhập:
-  Mật khẩu ứng viên P' + salt/tham số từ bản ghi
+Login:
+  Candidate password P' + salt/params from record
                 |
                 v
             Password KDF / verify
                 |
                 v
-  Kết quả xác minh đúng/sai; không giải mã ra P
+  Match/no-match result; never decrypts back to P
 ```
 
-Password KDF không có **khóa giải mã** biến password hash thành plaintext. Tuy vậy, hash **không phải phép bảo vệ tuyệt đối**: nếu mật khẩu yếu, đối tượng tấn công có bản dump hash và salt vẫn có thể thử ứng viên ngoại tuyến. Chính vì vậy KDF phải có **chi phí phù hợp** và người dùng cần mật khẩu khó đoán, duy nhất.
+A password KDF has no **decryption key** turning a password hash back into plaintext. Even so, hashing **is not absolute protection**: if a password is weak, an attacker with a dump of hashes and salts can still test candidates offline. That is why the KDF must carry an **appropriate cost** and users need unique, hard-to-guess passwords.
 
-## 2. Vì sao “AES-256 mạnh hơn hash” là so sánh sai?
+## 2. Why Is "AES-256 Is Stronger Than a Hash" a Wrong Comparison?
 
-AES-256 là thuật toán mã hóa đối xứng dùng **khóa 256 bit**. Điều đó nói về độ dài khóa AES, **không có nghĩa mật khẩu người dùng đã nhận 256 bit entropy** và cũng không có nghĩa lưu mật khẩu bằng AES an toàn hơn lưu bằng Argon2id.
+AES-256 is a symmetric encryption algorithm using a **256-bit key**. That describes the AES key size—it **does not mean the user's password gained 256 bits of entropy**, nor does it mean storing passwords with AES is safer than Argon2id.
 
-| Thuộc tính | Mã hóa có khóa, ví dụ AES-GCM | Password hashing bằng KDF, ví dụ Argon2id |
+| Property | Keyed Encryption, e.g., AES-GCM | Password Hashing via KDF, e.g., Argon2id |
 | --- | --- | --- |
-| Mục tiêu chính | Giữ bí mật dữ liệu nhưng cho phép người được cấp khóa **giải mã** | Kiểm tra mật khẩu ứng viên mà **không cần lưu plaintext có thể lấy lại** |
-| Đầu vào | Plaintext, khóa, nonce và các tham số chế độ mã hóa | Mật khẩu, salt và tham số chi phí |
-| Đầu ra cần lưu | Ciphertext, nonce, authentication tag, metadata khóa | Hash dẫn xuất, salt, thuật toán, phiên bản và tham số chi phí |
-| Đọc lại mật khẩu gốc | **Có thể**, khi có khóa và dữ liệu mã hóa hợp lệ | Không có thao tác giải mã; chỉ có thể **đoán rồi xác minh** |
-| Giả định bảo mật chính | Khóa phải còn bí mật; nonce/chế độ mã hóa phải sử dụng đúng | Salt riêng, mật khẩu khó đoán, KDF/chi phí phù hợp |
-| Rủi ro khi mất khóa bí mật | Có thể mất tính bí mật của **mọi ciphertext** dưới khóa đó | KDF không có khóa giải mã chung như vậy; nếu dùng pepper thì pepper cần đánh giá riêng |
-| Chi phí thử một mật khẩu ứng viên | Mã hóa/giải mã thường được thiết kế **nhanh** | KDF được thiết kế **tốn tài nguyên có chủ đích** |
+| Primary goal | Keep data confidential while letting key holders **decrypt** it | Check candidate passwords **without storing recoverable plaintext** |
+| Inputs | Plaintext, key, nonce, and mode parameters | Password, salt, and cost parameters |
+| Stored output | Ciphertext, nonce, authentication tag, key metadata | Derived hash, salt, algorithm, version, and cost parameters |
+| Recovering original password | **Possible**, given the key and valid ciphertext | No decryption operation; only **guess and verify** |
+| Key security assumption | Key must remain secret; nonce/mode must be used properly | Unique salt, hard-to-guess password, proper KDF/cost |
+| Risk if secret key is compromised | Confidentiality of **all ciphertexts** under that key can be lost | KDF has no such shared decryption key; if a pepper is used, evaluate it separately |
+| Cost to test a candidate password | Encryption/decryption is typically designed to be **fast** | KDF is designed to be **deliberately resource-intensive** |
 
-Vấn đề nằm ở **mô hình sử dụng**, không phải do AES là một thuật toán yếu. AES-GCM vẫn là một cơ chế mã hóa có xác thực phù hợp trong nhiều trường hợp **cần giải mã**. Nhưng khi chỉ cần kiểm tra mật khẩu đăng nhập, khả năng giải mã plaintext tạo ra một rủi ro và đặc quyền không cần thiết.
+The flaw lies in the **usage model**, not in AES being a weak algorithm. AES-GCM remains a sound authenticated encryption mechanism for many cases **where decryption is needed**. When you only need to check a login password, however, plaintext decryptability creates unnecessary risk and privilege.
 
-**Không tồn tại quy tắc “mã hóa cộng SHA-256 là tốt hơn Argon2id”** nếu các bước được ghép tùy ý. Cần xác định đúng mục tiêu, mô hình đe dọa, thao tác nào được phép và dữ liệu nào cần được giữ lại.
+**There is no rule that "encryption plus SHA-256 beats Argon2id"** when steps are combined arbitrarily. Identify the actual goal, threat model, allowed operations, and what data must be retained.
 
-## 3. Mô hình đe dọa: lộ database khác với lộ khóa
+## 3. Threat Model: Database Leak vs. Key Leak
 
-Những vụ lộ dữ liệu khác nhau có thể khiến thiết kế lưu mật khẩu thất bại theo các cách khác nhau.
+Different data breaches cause password storage designs to fail in different ways.
 
-| Sự cố | Nếu lưu mật khẩu có thể giải mã | Nếu lưu password hash bằng KDF có salt riêng |
+| Incident | If Passwords Are Stored Decryptably | If Passwords Are Stored via KDF with Unique Salt |
 | --- | --- | --- |
-| **Chỉ lộ database**, khóa mã hóa thực sự tách biệt và chưa bị lấy | Ciphertext có thể vẫn giữ bí mật trong mô hình bảo mật của thuật toán và quản lý khóa; cần điều tra đường truy cập khóa | Kẻ tấn công có hash/salt và có thể **thử ứng viên ngoại tuyến**, mỗi lần chịu chi phí KDF |
-| **Database và khóa mã hóa đều lộ** | Đối tượng tấn công có thể giải mã các mật khẩu thuộc phạm vi khóa đó; hậu quả có thể xảy ra **hàng loạt** | Không có khóa giải mã chung để lấy lại plaintext; vẫn phải thử ứng viên, trừ khi mật khẩu bị lộ qua kênh khác |
-| **Chiếm quyền gọi dịch vụ giải mã** dù khóa không xuất được | Có thể lợi dụng dịch vụ để yêu cầu giải mã ciphertext khi chính sách và quyền cho phép | Một dịch vụ verify cũng có thể bị lạm dụng để thử trực tuyến; cần giới hạn và giám sát |
-| **Chiếm máy chủ đăng nhập khi người dùng nhập mật khẩu** | Có thể lấy plaintext trong lúc xử lý và chiếm phiên | Cũng có thể lấy plaintext trong lúc xử lý và chiếm phiên; KDF không bảo vệ được endpoint đã bị kiểm soát |
-| **Lộ khóa mã hóa nhưng chưa lộ database** | Cần xoay khóa và đánh giá các bản sao ciphertext hiện có hoặc có thể bị lấy về sau | Password hash thông thường không phụ thuộc khóa mã hóa đó; tác động riêng nếu có pepper hoặc cơ chế phụ trợ |
-| **Lộ backup chứa mã nguồn và khóa cấu hình** | Có thể mở rộng phạm vi giải mã nếu backup cũng chứa ciphertext | Cần đánh giá backup chứa hash/salt, secret và quyền truy cập có liên quan |
+| **Database leaked only**, encryption key truly isolated and uncompromised | Ciphertext may remain confidential under the cipher's security model and key management; investigate key access paths | Attacker has hashes/salts and can **test candidates offline**, paying the KDF cost per guess |
+| **Both database and encryption key leaked** | Adversary can decrypt passwords in that key's scope; impact can occur **en masse** | No shared decryption key to recover plaintext; must still test candidates unless passwords leaked elsewhere |
+| **Access to decryption service compromised** even without key export | Can abuse the service to request plaintext decryption where policy/permissions allow | A verification service can also be abused for online guessing; requires limits and monitoring |
+| **Login server compromised when user enters password** | Can capture plaintext during processing and hijack sessions | Can likewise capture plaintext during processing and hijack sessions; KDF cannot protect a compromised endpoint |
+| **Encryption key leaked without database leak** | Must rotate keys and assess existing or subsequently obtainable ciphertext copies | Standard password hashes do not depend on that encryption key; assess separately if a pepper or auxiliary mechanism is used |
+| **Backup containing source code and config keys leaked** | Can expand decryption exposure if backups also hold ciphertexts | Must assess backups holding hashes/salts, secrets, and related permissions |
 
-Điều này **không** có nghĩa bản dump hash là vô hại. Với password KDF, kẻ tấn công vẫn có thể dùng phần cứng mạnh và từ điển mật khẩu để thử ngoại tuyến. Một bản ghi dùng mật khẩu yếu và tham số KDF quá nhẹ có thể bị tìm ra nhanh. **Password hashing giảm thiệt hại theo cơ chế khác với mã hóa**: nó bỏ khả năng giải mã trực tiếp và cố tình làm tăng chi phí kiểm tra ứng viên.
+This **does not** mean a hash dump is harmless. With a password KDF, attackers can still throw powerful hardware and password wordlists at offline guessing. A record with a weak password and overly light KDF parameters can be cracked quickly. **Password hashing limits damage through a different mechanism than encryption**: it removes direct decryption and deliberately increases per-candidate verification cost.
 
-### Tại sao một khóa chung gây rủi ro lan rộng?
+### Why Does a Shared Key Create Broad Blast Radius?
 
-Giả sử ứng dụng mã hóa mọi mật khẩu bằng **cùng khóa `K`**. Chừng nào khóa được bảo vệ và chỉ thành phần tin cậy mới có thể sử dụng, database có thể không cho kẻ tấn công đọc được mật khẩu. Nhưng khi `K` bị tiết lộ cùng ciphertext, các mật khẩu trong phạm vi đó đều có thể **bị khôi phục** bằng cơ chế giải mã thông thường.
+Suppose an application encrypts all passwords using the **same key `K`**. As long as the key is protected and only trusted components can invoke it, the database may prevent attackers from reading passwords. Once `K` is exposed alongside ciphertexts, however, every password in that scope can be **recovered** through normal decryption.
 
-Tách khóa theo môi trường, tenant hoặc bản ghi có thể giảm phạm vi ảnh hưởng, nhưng **không thay đổi bản chất rằng mật khẩu có đường giải mã**. Thêm một hệ thống quản lý khóa phức tạp chỉ để xác minh `P'` không phải lựa chọn mặc định khi có thể dùng password KDF.
+Splitting keys by environment, tenant, or record narrows blast radius, yet **does not change the fact that passwords have a decryption path**. Adding complex key-management infrastructure merely to verify `P'` is not the right default when a password KDF works.
 
-## 4. Mã hóa nhanh không làm một mật khẩu yếu khó đoán hơn
+## 4. Fast Encryption Does Not Make a Weak Password Harder to Guess
 
-Mã hóa đối xứng được thiết kế để xử lý dữ liệu hiệu quả. Password KDF lại **cố tình tốn thời gian và/hoặc bộ nhớ** để việc thử nhiều mật khẩu ứng viên trở nên đắt đỏ.
+Symmetric encryption is built to process data efficiently. A password KDF, by contrast, **deliberately spends time and/or memory** so testing large candidate sets becomes expensive.
 
-Một hiểu nhầm phổ biến là:
+A common misconception is:
 
-> “Nếu mật khẩu được mã hóa bằng AES-256 thì kẻ tấn công phải tìm khóa AES-256, nên mật khẩu yếu cũng an toàn tương đương 256 bit.”
+> "If a password is encrypted with AES-256, an attacker has to find the 256-bit AES key, so even a weak password gets 256-bit security."
 
-Lập luận này bỏ qua hai điều:
+This argument overlooks two facts:
 
-1. Nếu đối tượng tấn công có quyền sử dụng/khôi phục **khóa AES**, họ không cần brute-force 256 bit khóa: họ **giải mã dữ liệu đã lưu**.
-2. Nếu khóa AES được **dẫn xuất từ mật khẩu yếu** bằng một phép biến đổi nhanh hoặc seed dự đoán được, chi phí tấn công có thể bị giới hạn bởi không gian mật khẩu hoặc seed yếu, chứ không phải độ dài khóa AES.
+1. If an adversary gains access to use or recover the **AES key**, they do not brute-force 256 key bits: they **decrypt the stored data**.
+2. If the AES key is **derived from a weak password** via a fast transform or predictable seed, attack cost can be bounded by the password space or weak seed, not the AES key length.
 
-Ví dụ, từ một PIN sáu chữ số ngẫu nhiên đều chỉ có `10^6` ứng viên (khoảng **19,9 bit entropy**). Việc dẫn xuất một khóa AES 256 bit từ PIN không tự biến `10^6` khả năng thành `2^{256}` khả năng độc lập. Khi đối thủ có dữ liệu giúp kiểm tra ứng viên, họ có thể ưu tiên thử các PIN khả dĩ.
+For example, a uniformly random 6-digit PIN has only `10^6` candidates (around **19.9 bits of entropy**). Deriving a 256-bit AES key from that PIN does not magically expand `10^6` possibilities into `2^{256}` independent possibilities. When an adversary holds data enabling candidate verification, they can test likely PINs first.
 
-**Password KDF không tăng entropy của mật khẩu**, nhưng làm **tăng chi phí của mỗi lần thử**. Salt riêng làm giảm khả năng tiền tính toán hoặc dùng lại phép tính giữa nhiều bản ghi; KDF như Argon2id/scrypt làm tốn thêm RAM và tính toán, trong khi bcrypt/PBKDF2 chủ yếu tăng chi phí tính theo mô hình của từng thuật toán.
+**A password KDF does not increase password entropy**, yet it **raises the cost per attempt**. Unique salts hinder precomputation or reusing work across records; KDFs like Argon2id/scrypt demand extra RAM and compute, while bcrypt/PBKDF2 primarily raise computational cost under each algorithm's model.
 
-## 5. Cũng đừng thay mã hóa bằng hash nhanh đơn lẻ
+## 5. Also Do Not Replace Encryption with a Single Fast Hash
 
-Khi phát hiện việc lưu mật khẩu bằng AES là sai mục đích, một cách sửa quá vội là đổi sang `SHA256(password)` hoặc `SHA256(salt || password)`. Điều đó loại bỏ đường giải mã trực tiếp nhưng vẫn tạo ra **hash quá nhanh để bảo vệ mật khẩu** khi kẻ tấn công có database.
+When teams realize AES password storage is misapplied, a hasty fix is switching to `SHA256(password)` or `SHA256(salt || password)`. That eliminates direct decryption, yet still produces **hashes too fast to protect passwords** if an attacker obtains the database.
 
-| Cách lưu | Có giải mã lấy lại plaintext? | Vấn đề chính |
+| Storage Method | Decryptable Back to Plaintext? | Main Issue |
 | --- | --- | --- |
-| `AES-GCM_Encrypt(K, password)` | Có, khi dùng được `K` | Khả năng giải mã mật khẩu hàng loạt nếu khóa hoặc quyền giải mã bị chiếm |
-| `SHA256(password)` | Không có giải mã chuẩn | Tính quá nhanh; không có salt riêng; hash giống nhau cho mật khẩu giống nhau |
-| `SHA256(salt || password)` | Không có giải mã chuẩn | Salt riêng giúp tách bản ghi nhưng phép thử từng ứng viên vẫn rất nhanh |
-| `PBKDF2-HMAC(password, salt, iterations)` | Không | Có salt và tăng công việc CPU; cần số vòng lặp được hiệu chỉnh |
-| `bcrypt(password, salt, cost)` | Không | Có salt và cost; nhiều triển khai có giới hạn **72 byte đầu vào** |
-| `scrypt(password, salt, N, r, p)` | Không | Có chi phí bộ nhớ/tính toán; phải cấu hình và kiểm soát tải |
-| `Argon2id(password, salt, m, t, p)` | Không | Có chi phí bộ nhớ/tính toán có thể điều chỉnh; thường phù hợp cho hệ thống mới |
+| `AES-GCM_Encrypt(K, password)` | Yes, with access to `K` | Bulk password decryption risk if key or decryption access is compromised |
+| `SHA256(password)` | No standard decryption | Computes too quickly; unsalted; identical hashes for identical passwords |
+| `SHA256(salt || password)` | No standard decryption | Unique salt separates records, yet each candidate guess remains very fast |
+| `PBKDF2-HMAC(password, salt, iterations)` | No | Has salt and increases CPU work; requires tuned iteration count |
+| `bcrypt(password, salt, cost)` | No | Has salt and cost; many implementations impose a **72-byte input limit** |
+| `scrypt(password, salt, N, r, p)` | No | Has memory/compute cost; requires tuning and load control |
+| `Argon2id(password, salt, m, t, p)` | No | Tunable memory/compute cost; generally suitable for new systems |
 
-**Argon2id** thường là lựa chọn tốt khi môi trường và thư viện cho phép. **scrypt** có thể phù hợp với yêu cầu kỹ thuật hoặc tương thích. **bcrypt** có thể được duy trì khi di chuyển dữ liệu legacy, nhưng cần hiểu giới hạn byte. **PBKDF2** có thể được chọn do yêu cầu tuân thủ, tương thích hoặc giới hạn nền tảng, với số vòng được rà soát định kỳ.
+**Argon2id** is usually a strong choice where environment and libraries permit. **scrypt** may fit technical or compatibility requirements. **bcrypt** can be maintained during legacy data migrations, provided its byte limit is understood. **PBKDF2** may be chosen for compliance, compatibility, or platform constraints, with iteration counts reviewed periodically.
 
-Không có một cấu hình nào đúng cho mọi máy chủ. Ngoài chi phí chống dò đoán ngoại tuyến, hệ thống còn phải xử lý xác minh đồng thời, giới hạn tài nguyên, từ chối dịch vụ, quản lý phiên và độ trễ đăng nhập.
+No single configuration fits every server. Beyond offline guessing resistance, systems must handle concurrent verifications, resource caps, denial of service, session management, and login latency.
 
-## 6. Salt của password KDF khác nonce/IV của mã hóa
+## 6. Password KDF Salts Differ from Encryption Nonces/IVs
 
-Việc cả password hashing và mã hóa đều sử dụng các giá trị trông “ngẫu nhiên” dễ dẫn đến nhầm lẫn. **Salt, nonce/IV và khóa mã hóa có vai trò khác nhau.**
+Because both password hashing and encryption use "random-looking" values, confusion often arises. **Salts, nonces/IVs, and encryption keys serve different roles.**
 
-| Thành phần | Dùng ở đâu? | Vai trò | Có bí mật không? |
+| Component | Where Used? | Role | Secret? |
 | --- | --- | --- | --- |
-| **Salt** | Password KDF như Argon2id/PBKDF2/scrypt/bcrypt | Tách biệt các phép dẫn xuất giữa bản ghi, hạn chế tiền tính toán | Không |
-| **Nonce/IV** | Chế độ mã hóa như AES-GCM | Bảo đảm yêu cầu về tính duy nhất/định dạng của thao tác mã hóa; tránh các hậu quả nghiêm trọng của việc tái sử dụng nonce | Không |
-| **Khóa mã hóa** | AES-GCM hoặc AEAD khác | Cho phép mã hóa/giải mã khi có quyền | **Có** |
-| **Pepper** (tùy thiết kế) | Lớp bảo vệ bổ sung cho password hashing | Tăng bảo vệ nếu database bị lộ nhưng pepper còn bí mật | **Có** |
+| **Salt** | Password KDFs like Argon2id/PBKDF2/scrypt/bcrypt | Separates derivations across records, limits precomputation | No |
+| **Nonce/IV** | Encryption modes like AES-GCM | Satisfies uniqueness/format rules of the cipher mode; prevents severe consequences of nonce reuse | No |
+| **Encryption key** | AES-GCM or other AEAD | Authorizes encryption/decryption | **Yes** |
+| **Pepper** (design-dependent) | Extra layer for password hashing | Increases protection if the DB leaks while the pepper stays secret | **Yes** |
 
-Với **AES-GCM**, không được tái sử dụng **cùng nonce với cùng khóa**: đó có thể là lỗi mật mã nghiêm trọng ảnh hưởng tính bí mật và tính xác thực. Với salt, mục tiêu là sinh riêng ngẫu nhiên cho mỗi bản ghi KDF. Hai yêu cầu này khác nhau; **không lấy một trường `salt` rồi mặc nhiên xem nó là nonce phù hợp mọi chế độ mã hóa**.
+With **AES-GCM**, you must never reuse **the same nonce with the same key**: that can be a severe cryptographic failure compromising confidentiality and authenticity. For salts, the goal is unique random generation per KDF record. These requirements differ; **do not take a `salt` field and assume it works as a safe nonce for any encryption mode**.
 
-Một số thiết kế mã hóa có thể dùng nonce theo bộ đếm hoặc sinh ngẫu nhiên tùy giao thức và cách quản lý khóa. Ngược lại, khi lưu mật khẩu, hãy để thư viện password KDF được bảo trì **sinh salt ngẫu nhiên riêng** hoặc dùng CSPRNG qua API đúng chuẩn.
+Some encryption designs use counter-based or randomly generated nonces depending on protocol and key lifecycle. Conversely, when storing passwords, let a maintained password KDF library **generate a unique random salt** or invoke a CSPRNG through proper APIs.
 
-### Lưu ý: AES-CBC, ECB và AES-GCM không phải tên có thể thay nhau
+### Note: AES-CBC, ECB, and AES-GCM Are Not Interchangeable Names
 
-- **ECB** không che giấu mẫu dữ liệu lặp một cách an toàn cho các loại dữ liệu nói chung và không phải lựa chọn để lưu bí mật.
-- **CBC** nếu sử dụng phải có thiết kế xác thực phù hợp, IV đúng và bảo vệ khỏi các lỗi như padding oracle; không nên phát minh sơ đồ mã hóa riêng.
-- **GCM** là chế độ mã hóa có xác thực (*AEAD*), có yêu cầu quản lý nonce và khóa nghiêm ngặt.
+- **ECB** fails to conceal repeated data patterns safely for general data and is never suitable for storing secrets.
+- **CBC**, if used, requires proper authentication design, proper IVs, and protection against attacks like padding oracles; never invent custom encryption schemes.
+- **GCM** is an authenticated encryption (*AEAD*) mode with strict nonce and key management rules.
 
-Ngay cả khi dùng **AEAD đúng cách**, mã hóa vẫn cho phép giải mã plaintext khi có khóa hợp lệ. Không có chế độ AES nào tự biến việc lưu mật khẩu đăng nhập theo cách có thể khôi phục thành password hashing một chiều.
+Even when using **AEAD properly**, encryption still permits plaintext decryption given the valid key. No AES mode magically converts recoverable login password storage into one-way password hashing.
 
-## 7. Có trường hợp nào phải mã hóa một bí mật giống mật khẩu không?
+## 7. Are There Any Cases Where a Password-Like Secret Must Be Encrypted?
 
-**Có, nhưng phải phân biệt mục đích.** Không phải mọi chuỗi được gọi là “password”, “token” hay “credential” đều có thể được thay bằng một hash không khôi phục được.
+**Yes, but you must distinguish purpose.** Not every string labeled "password," "token," or "credential" can be replaced by a non-recoverable hash.
 
-Ví dụ:
+Examples:
 
-1. **Ứng dụng tích hợp với một hệ thống bên thứ ba cũ** buộc phải gửi lại một mật khẩu/API credential ở mỗi lần kết nối. Nếu không thể thay bằng OAuth, token có phạm vi hẹp hoặc ủy quyền khác, ứng dụng có thể cần **lưu bí mật có thể giải mã** để sử dụng.
-2. **Tệp dữ liệu được mã hóa bằng khóa dẫn xuất từ passphrase**: ứng dụng cần dẫn xuất khóa để **giải mã tệp**, không phải để xác minh mật khẩu đăng nhập vào một tài khoản web.
-3. **Khôi phục một bí mật vận hành** mà phần mềm phải trình cho một hệ thống khác: bí mật có thể cần lưu trong secret manager hoặc dưới dạng ciphertext có khóa quản lý bởi KMS/HSM.
+1. **Integrating with a legacy third-party system** that requires sending back a password/API credential on every connection. If it cannot be replaced with OAuth, scoped tokens, or other delegation, the app may need to **store a decryptable secret** for outbound use.
+2. **Data files encrypted under a passphrase-derived key**: the app needs to derive a key to **decrypt the file**, not to verify a web account login password.
+3. **Retrieving an operational secret** that software must present to another system: the secret may belong in a secret manager or as ciphertext under a KMS/HSM-managed key.
 
-Trong các trường hợp đó, áp dụng **mã hóa có xác thực (AEAD)**, quản lý khóa chặt chẽ, phân quyền tối thiểu, giám sát hoạt động giải mã, khả năng xoay/revoke secret, và chỉ giữ plaintext trong bộ nhớ trong thời gian cần thiết. Với hệ thống bên thứ ba, ưu tiên thiết kế **không phải lưu mật khẩu người dùng** nếu nhà cung cấp hỗ trợ phương thức xác thực tốt hơn.
+In those cases, use **authenticated encryption (AEAD)**, strict key management, least privilege, decryption audit logging, secret rotation/revocation, and retain plaintext in memory only as long as necessary. For third-party integrations, prefer designs that **avoid storing user passwords** whenever the provider supports better auth flows.
 
-**Những trường hợp này không phải lý do mã hóa mật khẩu đăng nhập của chính ứng dụng** nếu mục tiêu chỉ là kiểm tra mật khẩu do người dùng nhập.
+**These cases are not a reason to encrypt your own application's login passwords** when the sole goal is checking user-submitted passwords.
 
-### “Dùng PBKDF2 để tạo khóa AES” có khác “lưu password hash” không?
+### Is "Using PBKDF2 to Derive an AES Key" Different from "Storing a Password Hash"?
 
-Có. PBKDF2, scrypt hoặc Argon2id có thể được dùng làm **KDF dẫn xuất khóa mã hóa** từ một passphrase trong một số thiết kế:
+Yes. PBKDF2, scrypt, or Argon2id can act as a **KDF deriving an encryption key** from a passphrase in certain designs:
 
 ```text
-Passphrase + salt của KDF + tham số
+Passphrase + KDF salt + parameters
              |
              v
           Password KDF
              |
              v
-          Khóa mã hóa
+         Encryption key
              |
              v
-     AEAD_Encrypt(plaintext, nonce, khóa)
+     AEAD_Encrypt(plaintext, nonce, key)
 ```
 
-Ở đây, **mục đích của KDF là tạo khóa** để mã hóa/giải mã dữ liệu. Muốn mở tệp, người dùng cung cấp đúng passphrase để dẫn xuất lại khóa. Cần có salt KDF, tham số được lưu, nonce AEAD độc lập theo giao thức và tag xác thực.
+Here, the **KDF's purpose is key derivation** to encrypt/decrypt data. To open the file, the user supplies the matching passphrase to re-derive the key. You need a KDF salt, stored parameters, a protocol-compliant independent AEAD nonce, and an authentication tag.
 
-Không được hiểu sơ đồ này là “mã hóa chính mật khẩu người dùng rồi lưu ciphertext để so khớp” trong dịch vụ đăng nhập. Dùng PBKDF2 để tạo khóa AES cũng **không tự xóa rủi ro mật khẩu yếu**: nếu kẻ tấn công có ciphertext, salt và metadata để thử, họ có thể kiểm tra ứng viên ngoại tuyến với chi phí mỗi lần phụ thuộc KDF.
+Never interpret this diagram as "encrypt the user's login password itself and store ciphertext for comparison." Using PBKDF2 to derive an AES key also **does not eliminate weak-password risk**: if an attacker obtains the ciphertext, salt, and metadata needed to test guesses, they can check candidates offline at the KDF's per-guess cost.
 
-## 8. Ví dụ thiết kế sai và thiết kế đúng cho tài khoản
+## 8. Bad vs. Good Account Storage Design Examples
 
-### Phản ví dụ: cơ sở dữ liệu lưu mật khẩu có thể giải mã
+### Anti-Pattern: Database Storing Decryptable Passwords
 
 ```python
-# PSEUDOCODE - ANTI-PATTERN; KHÔNG triển khai cho password login.
+# PSEUDOCODE - ANTI-PATTERN; DO NOT deploy for password logins.
 def register_bad(user_id, password):
     ciphertext = encrypt_with_server_key(password)
     users.store(user_id, ciphertext)
@@ -199,28 +199,28 @@ def login_bad(user_id, candidate):
     return compare(actual_password, candidate)
 ```
 
-Vấn đề không chỉ là độ mạnh của `encrypt_with_server_key`. Nếu máy chủ hoặc người quản trị có khả năng giải mã, **mật khẩu gốc của nhiều người dùng có thể bị khôi phục**, dù ứng dụng chỉ cần giá trị đúng/sai. Khóa thường phải được triển khai tới ít nhất một thành phần có quyền dùng nó, tạo thêm một bề mặt tấn công.
+The issue is not just how strong `encrypt_with_server_key` is. If servers or administrators have decryption capability, **many users' original passwords can be recovered**, even though the application only needs a boolean check. The key typically must be deployed to at least one component authorized to use it, creating an extra attack surface.
 
-### Ví dụ: lưu hash bằng Argon2id với salt riêng
+### Good Example: Storing Hashes via Argon2id with Unique Salts
 
-Ví dụ Python sau dùng thư viện `argon2-cffi`. Nó tạo password hash có **salt ngẫu nhiên riêng**, mã hóa thuật toán/phiên bản/tham số vào chuỗi và dùng API xác minh đúng chức năng:
+The Python example below uses `argon2-cffi`. It creates password hashes with **unique random salts**, encodes algorithm/version/parameters into the string, and uses the verification API properly:
 
 ```python
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
 
-# Tham số minh họa; kiểm tra khuyến nghị và benchmark trên hạ tầng thật.
+# Illustrative parameters; verify recommendations and benchmark on real infrastructure.
 hasher = PasswordHasher(
     type=Type.ID,        # Argon2id
-    memory_cost=65536,  # KiB = 64 MiB mỗi phép hash
+    memory_cost=65536,  # KiB = 64 MiB per hash
     time_cost=3,
     parallelism=1,
 )
 
 
 def create_password_record(password: str) -> str:
-    # Thư viện tự sinh salt mới cho bản ghi mới.
+    # The library generates a fresh salt for each new record.
     return hasher.hash(password)
 
 
@@ -235,178 +235,178 @@ record = create_password_record("demo-only-not-a-real-password")
 assert verify_password("demo-only-not-a-real-password", record)
 assert not verify_password("incorrect-password", record)
 
-# Chỉ xét nâng cấp sau khi đã xác minh đúng mật khẩu.
+# Consider upgrading only after verifying the correct password.
 if verify_password("demo-only-not-a-real-password", record):
     if hasher.check_needs_rehash(record):
         new_record = create_password_record(
             "demo-only-not-a-real-password"
         )
-        # Trong hệ thống thật: cập nhật DB nguyên tử/có điều kiện.
+        # In a real system: atomic/conditional DB update.
 ```
 
-**Điểm cần lưu ý:**
+**Important notes:**
 
-- `hash()` tạo salt ngẫu nhiên riêng và trả về chuỗi chứa metadata; `verify()` sử dụng salt/tham số từ bản ghi đã lưu, **không sinh salt mới để xác minh**.
-- `check_needs_rehash()` giúp nhận biết bản ghi cần nâng cấp theo chính sách hiện tại, nhưng phải **xác minh mật khẩu trước**, rồi tạo hash mới từ mật khẩu hợp lệ.
-- Không lưu mật khẩu trong log, URL, trace, event analytics hoặc bản ghi lỗi. Mã ví dụ chỉ dùng dữ liệu giả, không phải luồng production hoàn chỉnh.
-- Chi phí 64 MiB, `t=3`, `p=1` chỉ để minh họa cách cấu hình; cần đo độ trễ, CPU, RAM, số lượt xác minh đồng thời và nguy cơ DoS.
-- `verify()` không thay thế chống credential stuffing, MFA, kiểm soát phiên, bảo vệ reset hoặc phát hiện hành vi bất thường.
+- `hash()` generates a unique random salt and returns a metadata-rich string; `verify()` reads the salt/parameters from the stored record and **does not generate a new salt to verify**.
+- `check_needs_rehash()` detects records needing an upgrade under current policy, yet you must **verify the password first**, then compute the new hash from the valid password.
+- Never store passwords in logs, URLs, traces, analytics events, or error records. Sample code uses synthetic data and is not a complete production flow.
+- Cost `64 MiB, t=3, p=1` only illustrates configuration syntax; measure latency, CPU, RAM, concurrency, and DoS risk.
+- `verify()` does not replace credential stuffing defense, MFA, session controls, reset protection, or anomaly detection.
 
-Khác với phản ví dụ mã hóa, **database không có ciphertext của mật khẩu có thể giải mã**. Nếu bị lộ, đối tượng tấn công vẫn có thể thử mật khẩu ứng viên nhưng phải chạy KDF với chi phí và salt của từng bản ghi.
+Unlike the encryption anti-pattern, **the database contains no decryptable password ciphertext**. If leaked, an adversary can still test candidate passwords, but must run the KDF at each record's cost and salt.
 
-## 9. Chuyển đổi hệ thống cũ: từ password encryption sang password KDF
+## 9. Migrating Legacy Systems: From Password Encryption to Password KDF
 
-Khi phát hiện hệ thống đang mã hóa mật khẩu người dùng để xác minh, không nên chỉ sửa một hàm `verify`. Cần xem đây là **di chuyển dữ liệu xác thực nhạy cảm**, có mô hình đe dọa và kế hoạch kiểm soát tác động.
+When you discover a system encrypting user passwords for verification, do not merely patch a `verify` function. Treat it as a **sensitive authentication data migration** with a threat model and impact-control plan.
 
-### 9.1. Khảo sát cách lưu và nơi khóa tồn tại
+### 9.1. Surveying Storage and Where Keys Reside
 
-Ghi nhận:
+Document:
 
-- Thuật toán và chế độ mã hóa thực tế; cách lưu nonce/IV, tag, khóa và phiên bản khóa.
-- Mật khẩu có bị chuẩn hóa, cắt hoặc thay đổi ký tự trong quá trình đăng ký/đăng nhập không?
-- Khóa mã hóa có nằm trong source code, file cấu hình, môi trường, secret manager, KMS/HSM hay được chia sẻ giữa nhiều dịch vụ?
-- Ngoài database chính, có backup, bản sao kiểm thử, log, báo cáo hỗ trợ hoặc hệ thống ETL lưu ciphertext/plaintext không?
-- Có bằng chứng **khóa hoặc quyền giải mã đã bị lộ** cùng database không? Nếu có, phải xử lý như sự cố bảo mật, không chỉ như một đợt refactor.
+- Actual cipher and mode; how nonces/IVs, tags, keys, and key versions are stored.
+- Whether passwords are normalized, truncated, or transformed during registration/login.
+- Whether encryption keys sit in source code, config files, environment variables, secret managers, KMS/HSM, or are shared across services.
+- Besides the primary database, whether backups, test clones, logs, support reports, or ETL pipelines hold ciphertexts/plaintext.
+- Whether any evidence indicates **keys or decryption privileges were exposed** alongside the database. If so, handle it as a security incident, not just a refactor.
 
-**Không trích xuất danh sách mật khẩu plaintext ra CSV, nhật ký, bảng tính hoặc hệ thống analytics** để “dễ chuyển đổi”. Nếu cần sử dụng một thời điểm plaintext khi di chuyển, hãy hạn chế nó trong vùng xử lý tin cậy, với quyền tối thiểu, không ghi log và không tạo bản sao trung gian.
+**Never export plaintext password lists to CSVs, logs, spreadsheets, or analytics tools** for "easy migration." If plaintext must be handled briefly during migration, confine it inside a trusted execution boundary with least privilege, zero logging, and zero intermediate copies.
 
-### 9.2. Chọn một trong hai chiến lược chính
+### 9.2. Choosing Between Core Migration Strategies
 
-| Chiến lược | Cách hoạt động | Điều kiện và rủi ro |
+| Strategy | How It Works | Conditions and Risks |
 | --- | --- | --- |
-| **Di chuyển có kiểm soát trong môi trường tin cậy** | Thành phần được ủy quyền giải mã từng bản ghi rồi **ngay lập tức** tạo password hash mới bằng KDF/salt riêng; chỉ lưu hash mới | Chỉ thực hiện khi quy trình và quyền giải mã được đánh giá an toàn; tránh ghi plaintext; cần quản lý transaction, audit và bản sao lưu |
-| **Chuyển dần khi người dùng đăng nhập hợp lệ** | Trong giai đoạn chuyển tiếp, luồng cũ xác minh ứng viên; nếu hợp lệ thì hash lại **chính mật khẩu vừa nhập** bằng KDF/salt mới | Không phải tài khoản nào cũng đăng nhập; phải giữ cơ chế legacy có thời hạn và có hướng reset cho tài khoản chưa chuyển |
-| **Bắt buộc reset mật khẩu** | Không cần tiếp tục giải mã dữ liệu legacy để tạo hash mới; người dùng đặt mật khẩu qua kênh khôi phục an toàn | Phù hợp hơn khi khóa/plaintext có thể đã bị lộ, hoặc không thể tin tưởng cơ chế cũ; gây tác động vận hành |
+| **Controlled migration in a trusted environment** | An authorized component decrypts each record and **immediately** computes a new KDF hash with a unique salt; only the new hash is saved | Execute only when decryption workflow and privileges are assessed safe; avoid writing plaintext; manage transactions, auditing, and backups |
+| **Gradual migration on valid user login** | During transition, legacy path verifies candidates; if valid, rehashes **the just-submitted password** with new KDF/salt | Not every account logs in; must keep time-bounded legacy support and a reset path for unmigrated accounts |
+| **Mandatory password reset** | Avoids continuing to decrypt legacy records to build new hashes; users set new passwords via a secure recovery channel | Preferable when keys/plaintext may be compromised, or legacy storage cannot be trusted; causes operational impact |
 
-Việc **di chuyển chủ động trong môi trường tin cậy** chỉ khả thi khi còn quyền giải mã plaintext hợp lệ, đủ quyền xử lý dữ liệu và không có rủi ro làm lộ mật khẩu mới qua quy trình. Không nhất thiết phải luôn chọn giải mã hàng loạt: với sự cố nghiêm trọng, **reset bắt buộc** có thể thích hợp hơn.
+**Proactive migration in a trusted environment** is viable only when legitimate plaintext decryption access remains, data-handling permissions exist, and the process risks no new password exposure. Batch decryption is not always mandatory: in severe compromises, **mandatory resets** may be more appropriate.
 
-### 9.3. Luồng chuyển dần có thể biểu diễn như sau
+### 9.3. Gradual Migration Flow
 
 ```mermaid
 flowchart TD
-    A["Người dùng đăng nhập"] --> B["Đọc metadata password record"]
-    B --> C{"Định dạng bản ghi"}
-    C -->|KDF mới| D["Verify bằng KDF và salt đã lưu"]
-    C -->|Ciphertext legacy| E["Xác minh qua cơ chế legacy được kiểm soát"]
-    E --> F{"Ứng viên hợp lệ?"}
-    F -->|Không| G["Phản hồi lỗi chung, áp dụng chống lạm dụng"]
-    F -->|Có| H["Hash lại mật khẩu ứng viên bằng Argon2id và salt mới"]
-    H --> I["Ghi bản ghi mới nguyên tử/có điều kiện"]
-    I --> J["Tiếp tục kiểm tra MFA / phiên"]
+    A["User logs in"] --> B["Read password record metadata"]
+    B --> C{"Record format"}
+    C -->|New KDF| D["Verify with stored KDF and salt"]
+    C -->|Legacy ciphertext| E["Verify via controlled legacy mechanism"]
+    E --> F{"Candidate valid?"}
+    F -->|No| G["Generic error response, apply anti-abuse"]
+    F -->|Yes| H["Rehash candidate password with Argon2id and new salt"]
+    H --> I["Write new record atomically/conditionally"]
+    I --> J["Proceed to MFA / session checks"]
     D --> J
 ```
 
-**Không** chỉ mã hóa lại ciphertext bằng khóa AES mới rồi coi là đã chuyển sang password hashing. Đó vẫn là lưu bí mật có thể giải mã. Ngược lại, **không** lấy ciphertext làm đầu vào của Argon2id rồi tưởng hash mới sẽ xác minh trực tiếp mật khẩu người dùng: đầu vào khi đăng nhập là mật khẩu gốc, không phải ciphertext cũ.
+**Never** re-encrypt ciphertexts under a new AES key and call it migrating to password hashing. That remains decryptable secret storage. Conversely, **never** feed ciphertext directly into Argon2id expecting the new hash to verify user passwords: login input is the original password, not the old ciphertext.
 
-### 9.4. Hoàn tất chuyển đổi và loại bỏ đường giải mã
+### 9.4. Completing Migration and Retiring the Decryption Path
 
-1. Ngừng tạo bản ghi mật khẩu có thể giải mã khi người dùng đăng ký hoặc đổi mật khẩu.
-2. Theo dõi tỉ lệ bản ghi đã chuyển, tài khoản lỗi, tài khoản lâu không đăng nhập và các cơ chế legacy còn hoạt động.
-3. Đặt thời hạn vô hiệu hóa luồng xác minh/giải mã cũ; người dùng chưa chuyển phải reset qua kênh an toàn.
-4. Thu hồi quyền giải mã không còn cần; quản lý việc xóa bản ghi ciphertext cũ trong database và vòng đời backup theo chính sách. **Không thể thu hồi** những bản sao dữ liệu đã bị đối tượng tấn công lấy trước đó.
-5. Nếu có dấu hiệu lộ khóa hoặc plaintext, đánh giá **buộc đổi mật khẩu**, thu hồi phiên và thông báo sự cố theo quy trình/pháp luật áp dụng.
+1. Stop creating decryptable password records on registration or password changes.
+2. Track migrated record percentage, failing accounts, dormant accounts, and active legacy mechanisms.
+3. Set a deadline to disable the legacy verify/decrypt path; unmigrated users must reset through a secure channel.
+4. Revoke unneeded decryption permissions; manage deletion of old ciphertexts in the DB and backup retention per policy. **You cannot revoke** data copies already exfiltrated by an adversary earlier.
+5. If signs of key or plaintext exposure exist, evaluate **forced password changes**, session revocation, and incident notifications under applicable policies/regulations.
 
-Hệ thống sau chuyển đổi phải **không còn chức năng “xem mật khẩu hiện tại”**. Chức năng đúng khi quên mật khẩu là **đặt lại mật khẩu** sau khi xác minh quyền sở hữu tài khoản, không phải giải mã rồi gửi mật khẩu cũ qua email.
+Post-migration, the system must **no longer offer a "view current password" feature**. The proper forgotten-password feature is a **password reset** after verifying account ownership, not decrypting and emailing old passwords.
 
-## 10. Salt, pepper và quản lý khóa sau chuyển đổi
+## 10. Salts, Peppers, and Key Management After Migration
 
-Việc bỏ lưu ciphertext không có nghĩa hệ thống không còn secret nào ở phía máy chủ. Những secret khác vẫn có thể tồn tại: session-signing keys, API tokens, khóa mã hóa dữ liệu kinh doanh, pepper tùy thiết kế.
+Stopping ciphertext storage does not mean the server holds zero secrets. Other secrets may still exist: session-signing keys, API tokens, business-data encryption keys, and optional peppers.
 
 ### Salt
 
-Salt **không bí mật**, cần được sinh mới bằng **CSPRNG** cho từng password hash. Thư viện Argon2id, bcrypt, scrypt hoặc PBKDF2 có thể hỗ trợ tạo/lưu salt hoặc nhận salt qua API. Salt giúp các bản ghi có cùng mật khẩu thường có hash khác nhau và không dùng chung một kết quả thử đoán giữa các salt.
+Salts are **not secret**, and must be freshly generated via **CSPRNG** per password hash. Argon2id, bcrypt, scrypt, and PBKDF2 libraries either generate/store salts automatically or accept them through APIs. Salts ensure records with identical passwords normally yield distinct hashes and cannot share guessing work across salts.
 
 ### Pepper
 
-Pepper là **bí mật bổ sung**, có thể được kết hợp trong một sơ đồ password hashing đã được kiểm chứng. Nếu dùng pepper thì phải lưu và quản lý nó **tách khỏi database**, kiểm soát quyền sử dụng, theo dõi và có kế hoạch xoay khóa. Pepper **không thay thế** salt/KDF; khi cả pepper và database bị lộ, đối tượng tấn công lại có thể thử ứng viên theo sơ đồ đã dùng.
+A pepper is an **optional extra secret** that can be integrated into a vetted password hashing scheme. If used, store and manage it **separately from the database**, restrict access, monitor usage, and plan key rotation. A pepper **does not replace** salts/KDFs; if both the pepper and database leak, attackers can again test candidates against the scheme.
 
-Việc dùng **khóa AES chung** để mã hóa mật khẩu không trở thành “dùng pepper” chỉ nhờ đổi tên khóa. Pepper là một yếu tố trong quy trình bảo vệ giá trị **dẫn xuất một chiều**, còn ciphertext của mật khẩu vẫn có thể giải mã khi có khóa tương ứng.
+Using a **shared AES key** to encrypt passwords does not become "using a pepper" merely by renaming the key. A pepper is an input to protecting a **one-way derived** value, whereas password ciphertext remains decryptable with the corresponding key.
 
-### Quản lý khóa đúng mục đích
+### Purpose-Built Key Management
 
-Với dữ liệu **thật sự cần giải mã**, dùng secret manager/KMS/HSM, phân quyền tối thiểu, audit log và AEAD được cấu hình đúng. Với **mật khẩu đăng nhập**, dùng password KDF một chiều và loại bỏ đường giải mã không cần thiết. Hai chính sách bổ sung cho nhau nhưng **không hoán đổi**.
+For data that **genuinely requires decryption**, use a secret manager/KMS/HSM, least privilege, audit logging, and properly configured AEAD. For **login passwords**, use a one-way password KDF and eliminate unnecessary decryption paths. Both policies complement each other but **are not interchangeable**.
 
-## 11. Bảo vệ luồng đăng nhập vẫn là yêu cầu bắt buộc
+## 11. Protecting the Login Flow Remains Mandatory
 
-Di chuyển từ mã hóa sang Argon2id có thể giảm hậu quả khi database mật khẩu bị lộ, nhưng không tự bảo vệ toàn bộ quá trình xác thực.
+Moving from encryption to Argon2id reduces fallout if the password database leaks, yet does not protect the entire authentication lifecycle on its own.
 
-| Rủi ro | Password KDF có giúp? | Biện pháp bổ sung |
+| Risk | Does Password KDF Help? | Complementary Controls |
 | --- | --- | --- |
-| **Dò đoán ngoại tuyến hash đã lộ** | Tăng chi phí mỗi phép thử; salt riêng cô lập các bản ghi | Mật khẩu ngẫu nhiên dài, tham số KDF phù hợp, kiểm soát lộ dữ liệu |
-| **Mật khẩu phổ biến/đã rò rỉ** | Mỗi lần thử đắt hơn nhưng ứng viên có thể được ưu tiên thử sớm | Kiểm tra danh sách mật khẩu phổ biến/bị lộ, hỗ trợ password manager |
-| **Credential stuffing** | Không ngăn việc dùng mật khẩu plaintext đã lộ ở nơi khác | Mật khẩu duy nhất cho mỗi tài khoản, MFA/passkey, giám sát bất thường |
-| **Phishing** | Không ngăn người dùng nhập mật khẩu vào trang giả | Passkey/WebAuthn, bảo vệ giao diện, giáo dục và phát hiện giả mạo |
-| **Brute force trực tuyến** | KDF làm máy chủ tốn tài nguyên cho mỗi verify | Rate limiting, quota, kiểm soát đồng thời, chống bot |
-| **Lộ plaintext qua log/trace** | Không | Không ghi request body chứa mật khẩu, redaction, kiểm toán log |
-| **Đánh cắp phiên/token** | Không | Cookie/refresh token an toàn, xoay và thu hồi phiên |
-| **Khôi phục mật khẩu yếu** | Không | Token reset một lần, thời hạn ngắn, xác minh quyền sở hữu và chống lạm dụng |
+| **Offline guessing of leaked hashes** | Raises per-attempt cost; unique salts isolate records | Long random passwords, tuned KDF params, leak prevention |
+| **Common/breached passwords** | Each guess costs more, yet likely candidates are tested early | Check common/breached password lists, support password managers |
+| **Credential stuffing** | Does not stop plaintext passwords leaked elsewhere from working | Unique passwords per account, MFA/passkeys, anomaly monitoring |
+| **Phishing** | Does not stop users from typing passwords on fake pages | Passkeys/WebAuthn, UI protections, education, and spoof detection |
+| **Online brute force** | KDF consumes server resources per verify call | Rate limiting, quotas, concurrency caps, anti-bot controls |
+| **Plaintext leaks via logs/traces** | No | Never log request bodies with passwords, redaction, log auditing |
+| **Session/token theft** | No | Secure cookies/refresh tokens, rotation, and session revocation |
+| **Weak password recovery** | No | Single-use short-lived reset tokens, ownership checks, anti-abuse |
 
-**KDF có chi phí cao** cũng có thể bị lợi dụng làm cạn CPU/RAM nếu kẻ tấn công gửi nhiều yêu cầu xác minh. Đặt giới hạn số phép KDF chạy đồng thời, giám sát phân vị độ trễ và thử tải trước khi tăng `memory_cost` hoặc số vòng tính. Không đánh đổi toàn bộ tính sẵn sàng của dịch vụ để theo đuổi một bộ tham số càng lớn càng tốt.
+**Expensive KDFs** can also be weaponized to exhaust CPU/RAM if attackers flood verification requests. Bound concurrent KDF operations, monitor latency percentiles, and load-test before raising `memory_cost` or iteration counts. Never trade away overall service availability chasing ever-larger parameter numbers.
 
-## 12. Tình huống thực hành: “Mật khẩu được bảo mật bằng AES-256”
+## 12. Practical Scenario: "Passwords Protected by AES-256"
 
-**Bối cảnh:** một ứng dụng quảng bá “mật khẩu của bạn được mã hóa AES-256”, lưu `ciphertext` trong bảng `users`, còn khóa AES được đặt trong biến môi trường của các máy chủ đăng nhập. Lúc xác minh, code giải mã ciphertext để so sánh với chuỗi người dùng nhập. Một ngày, bộ phận vận hành phát hiện bản sao database bị truy cập trái phép; chưa rõ biến môi trường trên máy chủ có lộ hay không.
+**Context:** an application advertises "your passwords are encrypted with AES-256," storing `ciphertext` in a `users` table while placing the AES key in environment variables on login servers. At login, code decrypts the ciphertext to compare against the submitted string. One day, operations detects unauthorized access to a database snapshot; it is unclear whether server environment variables were also exposed.
 
-**Câu hỏi phân tích:**
+**Analysis Questions:**
 
-1. Có thể kết luận mọi mật khẩu plaintext đã lộ ngay chỉ vì database ciphertext bị sao chép không?
-2. Tại sao tuyên bố “AES-256” không đủ để khẳng định đây là cách lưu mật khẩu đăng nhập phù hợp?
-3. Nếu kẻ tấn công lấy được cả khóa AES và bản sao database, hậu quả khác gì so với một bản dump Argon2id có salt riêng?
-4. Nếu nhóm phát triển đổi sang `SHA256(password)` và bỏ AES, hệ thống đã xử lý đúng nguy cơ thử mật khẩu ngoại tuyến chưa?
-5. Nên chuyển dữ liệu sang Argon2id bằng cách nào và khi nào cần đặt lại mật khẩu?
+1. Can you immediately conclude all plaintext passwords leaked solely because the ciphertext DB was copied?
+2. Why is the claim "AES-256" insufficient to show this is appropriate login password storage?
+3. If the attacker obtained both the AES key and the DB copy, how does the impact differ from an Argon2id dump with unique salts?
+4. If developers replace AES with `SHA256(password)`, has the system properly addressed offline guessing risk?
+5. How should data be migrated to Argon2id, and when are password resets needed?
 
-**Phân tích:**
+**Analysis:**
 
-- Nếu database bị lộ nhưng **khóa AES vẫn bí mật**, ciphertext có thể chưa bị giải mã; phải điều tra chế độ mã hóa, nonce, quyền truy cập khóa, bản sao lưu và phạm vi sự cố. Không có đủ bằng chứng để khẳng định tất cả mật khẩu đã lộ ngay.
-- Vấn đề của thiết kế nằm ở việc **cho phép khôi phục plaintext hàng loạt** trong khi ứng dụng chỉ cần xác minh đúng/sai. Sức mạnh của AES không xóa đường giải mã đó.
-- Nếu kẻ tấn công có cả khóa hợp lệ và ciphertext, họ có thể giải mã những mật khẩu trong phạm vi ảnh hưởng. Với Argon2id, salt và hash không cung cấp thao tác giải mã tương đương; đối tượng tấn công phải thử ứng viên và trả chi phí mỗi lần.
-- `SHA256(password)` quá nhanh và không có salt riêng; cần một password KDF chuyên dụng với salt ngẫu nhiên và tham số được hiệu chỉnh.
-- Nhóm vận hành cần bảo toàn bằng chứng, cô lập đường truy cập bị xâm phạm, đánh giá khả năng lộ khóa và plaintext; chọn **di chuyển có kiểm soát**, **rehash sau đăng nhập hợp lệ** hoặc **reset bắt buộc** theo rủi ro. Khi di chuyển, không xuất danh sách plaintext ra file trung gian, không cho tiếp tục truy cập chức năng giải mã sau khi hoàn tất.
+- If the DB leaked while the **AES key remained secret**, ciphertexts may still be undecrypted; investigate cipher mode, nonces, key access, backups, and incident scope. There is not enough evidence to assert all passwords leaked immediately.
+- The design flaw is **enabling bulk plaintext recovery** when the app only needs true/false verification. AES's strength does not remove that decryption path.
+- If the attacker holds both a valid key and ciphertexts, they can decrypt passwords within scope. With Argon2id, salts and hashes offer no equivalent decryption operation; the adversary must guess candidates and pay the per-guess cost.
+- `SHA256(password)` is too fast and unsalted; a dedicated password KDF with random salts and tuned parameters is required.
+- Operations should preserve evidence, isolate compromised access paths, evaluate key/plaintext exposure risk, and pick **controlled migration**, **rehash on valid login**, or **mandatory reset** based on risk. During migration, never dump plaintext lists to intermediate files, and disable decryption access once complete.
 
-**Kết quả mong muốn:** các tài khoản được bảo vệ bằng password hash một chiều với salt riêng; ứng dụng có thể xác minh đúng/sai, nâng cấp cost khi cần và **không có API lấy lại mật khẩu hiện tại**. Tài khoản có nguy cơ lộ plaintext cần chính sách đổi mật khẩu/thu hồi phiên tương ứng.
+**Desired outcome:** accounts are protected by one-way password hashes with unique salts; the app can verify true/false, upgrade costs when needed, and **has no API to retrieve current passwords**. Accounts at risk of plaintext exposure receive appropriate password-change/session-revocation policies.
 
-## 13. Những ngộ nhận cần tránh
+## 13. Misconceptions to Avoid
 
-**“AES-256 mạnh hơn Argon2id vì có 256 bit.”** Hai thuật toán có mục tiêu khác nhau. 256 bit là chiều dài khóa AES, không phải entropy của mật khẩu; Argon2id tạo chi phí cố ý để xác minh ứng viên mà không cần lưu bản có thể giải mã.
+**"AES-256 is stronger than Argon2id because it has 256 bits."** The two algorithms serve different purposes. 256 bits is the AES key length, not password entropy; Argon2id imposes deliberate cost to verify candidates without storing decryptable values.
 
-**“Chỉ cần giữ khóa AES trên server khác thì lưu mật khẩu mã hóa là tối ưu.”** Tách khóa giúp giảm rủi ro một số kiểu lộ database, nhưng vẫn có đường giải mã hàng loạt và phải quản trị quyền sử dụng khóa. Nếu ứng dụng chỉ cần xác minh, password KDF thường thích hợp hơn.
+**"Just keep the AES key on another server and encrypted password storage is optimal."** Separating keys reduces risk for certain DB leaks, yet preserves bulk decryption capability and key-usage governance burden. If the app only needs verification, a password KDF is normally preferable.
 
-**“Mã hóa bằng AES-GCM có authentication tag nên cũng là password hash.”** Tag của AEAD dùng xác thực ciphertext theo cơ chế mã hóa; vẫn **giải mã được plaintext** khi có khóa đúng. Không phải password hash một chiều.
+**"AES-GCM has an authentication tag, so it also acts as a password hash."** AEAD tags authenticate ciphertext under encryption; plaintext remains **decryptable** with the valid key. It is not a one-way password hash.
 
-**“Dùng PBKDF2 tạo khóa AES tức là PBKDF2 không phải thuật toán password hashing.”** PBKDF2 là KDF có thể dùng để dẫn xuất khóa mã hóa **hoặc** làm thành phần password verification theo thiết kế. Mục tiêu sử dụng và đầu ra được lưu quyết định giao thức.
+**"Using PBKDF2 to derive an AES key means PBKDF2 isn't a password hashing algorithm."** PBKDF2 is a KDF usable for key derivation **or** password verification by design. The usage goal and stored output define the protocol.
 
-**“Dùng SHA-256 có salt là đã thay thế được Argon2id.”** Salt giảm chia sẻ công sức giữa bản ghi, nhưng SHA-256 đơn lẻ vẫn rất nhanh cho dò đoán. Cần một password KDF chuyên dụng với chi phí được đo và cập nhật.
+**"Salted SHA-256 replaces Argon2id."** Salt reduces work sharing across records, yet standalone SHA-256 remains very fast for guessing. Use a dedicated password KDF with measured, updatable cost.
 
-**“Có thể lấy ciphertext AES cũ làm đầu vào Argon2id và coi như chuyển xong.”** Điều đó không tạo hash của mật khẩu gốc. Muốn xác minh ứng viên do người dùng nhập, bản ghi mới phải được dẫn xuất từ **mật khẩu gốc hợp lệ**.
+**"You can feed old AES ciphertext into Argon2id and call migration done."** That does not hash the original password. To verify user-supplied candidates, new records must derive from the **valid original password**.
 
-**“Sau khi rehash thì bản dump cũ đã bị thu hồi.”** Không thể xóa bản sao dữ liệu đã rời khỏi hệ thống. Nếu khóa/plaintext cũ có thể đã lộ, cần đánh giá đặt lại mật khẩu và bảo vệ các tài khoản tái sử dụng.
+**"Once rehashed, old dumps are revoked."** Data copies that left the system cannot be recalled. If old keys/plaintext may have leaked, assess password resets and protecting reused accounts.
 
-**“Password KDF giúp chống mọi hình thức chiếm tài khoản.”** Không. Phishing, credential stuffing, brute force trực tuyến, mã độc, lỗi khôi phục và đánh cắp phiên cần lớp bảo vệ khác.
+**"A password KDF stops every form of account takeover."** No. Phishing, credential stuffing, online brute force, malware, recovery bugs, and session theft require separate defensive layers.
 
-## 14. Checklist triển khai và câu hỏi tự kiểm tra
+## 14. Implementation Checklist and Self-Check Questions
 
-### Checklist cho hệ thống lưu mật khẩu
+### Password Storage System Checklist
 
-- [ ] Ứng dụng **chỉ cần xác minh mật khẩu**, không cần đọc lại plaintext, và đã loại bỏ lưu trữ mã hóa có thể giải mã?
-- [ ] Đang dùng password KDF chuyên dụng (ưu tiên Argon2id khi phù hợp), không dùng `SHA256(password)` trực tiếp?
-- [ ] Mỗi bản ghi có salt ngẫu nhiên riêng do CSPRNG/thư viện tạo, và xác minh dùng salt đã lưu?
-- [ ] Metadata chứa thuật toán, phiên bản, salt và cost để xác minh được dữ liệu cũ và nâng cấp dần?
-- [ ] Tham số KDF được benchmark theo CPU/RAM, p95/p99 và mức xác minh đồng thời thực tế?
-- [ ] Những hệ thống đang lưu ciphertext legacy có danh sách phụ thuộc khóa, bản sao dữ liệu, kế hoạch migration/rehash/reset an toàn?
-- [ ] Không có API xem lại mật khẩu cũ, không xuất plaintext vào file CSV/log và không gửi mật khẩu qua email?
-- [ ] Dữ liệu thực sự cần giải mã dùng AEAD và hệ thống quản lý khóa phù hợp, tách khỏi luồng password verification?
-- [ ] Có rate limiting, MFA/passkey, kiểm soát phiên, khôi phục tài khoản an toàn và chính sách phản ứng khi dữ liệu bị lộ?
-- [ ] Có kế hoạch vô hiệu hóa cơ chế xác minh cũ và xử lý tài khoản không đăng nhập trong thời gian chuyển đổi?
+- [ ] Does the app **only need password verification** (never plaintext recovery), and has decryptable storage been eliminated?
+- [ ] Is a dedicated password KDF used (preferring Argon2id where suitable), never direct `SHA256(password)`?
+- [ ] Does each record have a unique random salt generated by a CSPRNG/library, and does verify use the stored salt?
+- [ ] Does metadata capture algorithm, version, salt, and cost to verify legacy data and upgrade over time?
+- [ ] Are KDF parameters benchmarked against CPU/RAM, p95/p99, and realistic concurrent verifications?
+- [ ] Do systems holding legacy ciphertexts inventory key dependencies, data copies, and a safe migration/rehash/reset plan?
+- [ ] Is there no "view password" API, no plaintext exports to CSV/logs, and no passwords sent via email?
+- [ ] Does data genuinely needing decryption use AEAD and proper key management, separated from password verification?
+- [ ] Are rate limiting, MFA/passkeys, session controls, secure recovery, and breach-response policies active?
+- [ ] Is there a plan to disable legacy verification and handle accounts that do not log in during transition?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi một hệ thống chỉ cần kiểm tra mật khẩu ứng viên có đúng không, tại sao việc lưu ciphertext AES có thể giải mã lại là quyền năng không cần thiết?
-2. Sự cố **chỉ lộ database** và sự cố **lộ cả database cùng khóa AES** khác nhau thế nào?
-3. Vì sao khóa AES-256 không làm mật khẩu sáu chữ số tự có 256 bit entropy?
-4. Salt của password KDF có cùng chức năng với nonce của AES-GCM không? Điều gì có thể xảy ra khi dùng lại nonce GCM dưới cùng khóa?
-5. Tại sao `SHA256(salt || password)` vẫn chưa đủ để thay PBKDF2/Argon2id/scrypt/bcrypt?
-6. Khi nào ứng dụng thật sự cần lưu một bí mật có thể giải mã, và biện pháp bảo vệ khóa nào cần đi kèm?
-7. Nếu muốn chuyển dữ liệu AES ciphertext sang Argon2id, có thể chỉ hash ciphertext cũ không? Khi nào cần xác minh người dùng hoặc đặt lại mật khẩu?
-8. Vì sao thay phương án lưu hash không ngăn credential stuffing hoặc phishing?
+1. When a system only needs to verify whether a candidate password is right, why is storing decryptable AES ciphertext an unnecessary privilege?
+2. How does a **database-only leak** differ from a **database-plus-AES-key leak**?
+3. Why doesn't an AES-256 key give a 6-digit password 256 bits of entropy?
+4. Does a password KDF salt serve the same role as an AES-GCM nonce? What can go wrong when reusing a GCM nonce under the same key?
+5. Why is `SHA256(salt || password)` still insufficient to replace PBKDF2/Argon2id/scrypt/bcrypt?
+6. When does an application genuinely need to store a decryptable secret, and what key protections must accompany it?
+7. To migrate AES ciphertexts to Argon2id, can you simply hash the old ciphertexts? When is user verification or password reset required?
+8. Why does changing hash storage fail to prevent credential stuffing or phishing?
 
-**Ghi nhớ:** **mã hóa có thể giải mã và password hashing bằng KDF giải quyết hai nhu cầu khác nhau**. Nếu chỉ cần xác minh mật khẩu đăng nhập, đừng lưu bản có thể giải mã rồi khôi phục plaintext khi so khớp. Hãy lưu **password hash một chiều với salt riêng, thuật toán/tham số có thể nâng cấp và chi phí được hiệu chỉnh**, đồng thời bảo vệ luồng đăng nhập, phiên và khôi phục tài khoản. Chỉ sử dụng mã hóa có xác thực khi nghiệp vụ thực sự cần **khôi phục một bí mật**, và khi đó phải quản lý khóa, quyền sử dụng cùng vòng đời dữ liệu như một phần không thể tách rời của thiết kế.
+**Key takeaway:** **decryptable encryption and KDF-based password hashing solve two different problems**. If you only need to verify login passwords, do not store decryptable records that recover plaintext during comparison. Store **one-way password hashes with unique salts, upgradable algorithms/parameters, and tuned cost**, while protecting the login flow, sessions, and account recovery. Use authenticated encryption only when business logic genuinely needs to **recover a secret**, treating key, access, and lifecycle management as inseparable parts of the design.

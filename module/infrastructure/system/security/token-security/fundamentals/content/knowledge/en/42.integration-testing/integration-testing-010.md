@@ -1,36 +1,36 @@
-# Test key rotation trong hệ thống JWT
+# Testing Key Rotation in JWT Systems
 
-## 1. Mục tiêu của kiểm thử key rotation
+## 1. Objectives of Key Rotation Testing
 
-**Key rotation** là quá trình thay khóa ký token đang sử dụng bằng một khóa mới, đồng thời giữ cho Resource Server xác minh được token hợp lệ trong khoảng chuyển tiếp. Với JWT access token ký bằng JWS, Authorization Server giữ private signing key; API/resource server thường nhận public key qua JWKS để xác minh chữ ký.
+**Key rotation** is the process of replacing an active token-signing key with a new key while keeping Resource Servers able to verify valid tokens during the transition window. For JWS-signed JWT access tokens, the Authorization Server holds the private signing key, and APIs/resource servers typically receive public keys via JWKS to verify signatures.
 
-Kiểm thử tích hợp phải chứng minh toàn bộ chuỗi hoạt động đúng:
+Integration tests must prove the entire chain works properly:
 
-- Authorization Server phát hành token mới bằng đúng key version đã kích hoạt.
-- Public key mới được công bố và các verifier có thể lấy được trước khi token mới được phát hành.
-- Token ký bằng key cũ vẫn được chấp nhận trong cửa sổ overlap theo policy.
-- Token ký bằng key mới được chấp nhận sau khi signer chuyển key.
-- Key cũ bị loại khỏi khả năng ký và cuối cùng bị loại khỏi trust khi không còn token hợp lệ cần xác minh.
-- Key bị compromise có thể bị vô hiệu hóa theo thời gian đáp ứng sự cố đã cam kết.
-- Tenant, issuer, audience và thuật toán không bị nhầm lẫn trong lúc đổi key.
+- The Authorization Server issues new tokens using the exact activated key version.
+- The new public key is published and reachable by verifiers before new tokens are issued.
+- Tokens signed with the old key continue to be accepted during the policy overlap window.
+- Tokens signed with the new key are accepted once the signer switches keys.
+- The old key is removed from signing eligibility and eventually retired from trust once no valid tokens need verification.
+- A compromised key can be invalidated within the committed incident response SLA.
+- Tenants, issuers, audiences, and algorithms are never confused during key transitions.
 
-**Một bài test chỉ gọi hàm tạo JWT hoặc chỉ kiểm tra JWKS JSON chưa phải integration test key rotation.** Cần chạy luồng giữa signer/Authorization Server, endpoint JWKS, cache key của Resource Server và một API thực sự xác minh token.
+**A test that merely calls a JWT creation helper or inspects JWKS JSON is not a key rotation integration test.** You must exercise the flow across the signer/Authorization Server, the JWKS endpoint, the Resource Server's key cache, and an API that actually verifies tokens.
 
-## 2. Thuật ngữ và trạng thái key cần thống nhất
+## 2. Terminology and Key States to Align On
 
-| Thành phần | Ý nghĩa trong rotation |
+| Component | Meaning in Rotation |
 |---|---|
-| **Signing key** | Private key dùng ký JWT; phải được bảo vệ trong KMS/HSM hoặc kho khóa được kiểm soát |
-| **Verification key** | Public key dùng xác minh chữ ký; có thể công bố qua JWKS |
-| **JWK / JWKS** | Biểu diễn một public key / tập public key |
-| **kid** | Key ID trong JOSE header; giúp chọn public key trong tập key đã tin cậy |
-| **Issuer (iss)** | Authorization Server phát hành token; xác định namespace tin cậy |
-| **Audience (aud)** | Resource Server mà token được cấp cho |
-| **Key version** | Phiên bản khóa trong registry/KMS; không nhất thiết bằng kid |
-| **Overlap window** | Khoảng thời gian verifier chấp nhận cả key cũ và key mới |
-| **Emergency revocation** | Vô hiệu hóa key bị compromise theo quy trình sự cố |
+| **Signing key** | Private key used to sign JWTs; must be protected in KMS/HSM or a controlled key store |
+| **Verification key** | Public key used to verify signatures; may be published via JWKS |
+| **JWK / JWKS** | Representation of a public key / set of public keys |
+| **kid** | Key ID in the JOSE header; helps select the public key from trusted keys |
+| **Issuer (iss)** | Authorization Server issuing tokens; defines the trust namespace |
+| **Audience (aud)** | Resource Server the token is issued for |
+| **Key version** | Key version in the registry/KMS; not necessarily identical to `kid` |
+| **Overlap window** | Period during which verifiers accept both the old key and the new key |
+| **Emergency revocation** | Disabling a compromised key per incident response procedure |
 
-Một lifecycle thường dùng:
+A typical lifecycle:
 
 ```text
 PENDING -> PUBLISHED -> ACTIVE -> VERIFY_ONLY -> RETIRED
@@ -38,18 +38,18 @@ PENDING -> PUBLISHED -> ACTIVE -> VERIFY_ONLY -> RETIRED
                            +-> COMPROMISED / REVOKED
 ```
 
-- **PENDING:** key đã được tạo nhưng chưa công bố hoặc sử dụng.
-- **PUBLISHED:** public key đã xuất hiện trong JWKS; signer vẫn có thể ký bằng key cũ.
-- **ACTIVE:** key được phép ký token mới và xác minh token.
-- **VERIFY_ONLY:** key ngừng ký mới nhưng vẫn xác minh token cũ còn hiệu lực.
-- **RETIRED:** key không còn được sử dụng để ký hoặc xác minh sau khi hết cửa sổ cần thiết.
-- **COMPROMISED/REVOKED:** key bị nghi lộ; dừng ký và loại khỏi trust theo quy trình khẩn cấp.
+- **PENDING:** key has been created but not yet published or used.
+- **PUBLISHED:** public key appears in JWKS; the signer may still be signing with the old key.
+- **ACTIVE:** key is permitted to sign new tokens and verify tokens.
+- **VERIFY_ONLY:** key stops signing new tokens but still verifies unexpired old tokens.
+- **RETIRED:** key is no longer used for signing or verifying after the required window ends.
+- **COMPROMISED/REVOKED:** key is suspected exposed; stop signing and remove from trust per emergency procedure.
 
-Không phải mọi hệ thống cần lưu trạng thái đúng các tên này, nhưng phải có trạng thái tương đương để test được transition và quyền thao tác.
+Not every system must store states with these exact names, but equivalent states are needed to test transitions and operational permissions.
 
-## 3. Quy trình rotation bình thường và thứ tự bắt buộc
+## 3. Normal Rotation Procedure and Mandatory Order
 
-Giả sử Authorization Server đang ký bằng `K1` và chuẩn bị chuyển sang `K2`.
+Suppose the Authorization Server currently signs with `K1` and prepares to switch to `K2`.
 
 ```mermaid
 sequenceDiagram
@@ -58,35 +58,35 @@ sequenceDiagram
     participant AS as Authorization Server
     participant J as JWKS endpoint
     participant RS as Resource Server
-    AS->>K: Tạo key K2
+    AS->>K: Create key K2
     K-->>AS: Key reference + public key
-    AS->>J: Publish public K2, vẫn giữ K1
+    AS->>J: Publish public K2, keep K1
     RS->>J: Refresh JWKS
     J-->>RS: K1 + K2
-    Note over RS: Verifier đã biết K2
-    AS->>K: Chuyển signer sang K2
-    AS-->>RS: Phát token mới ký K2
-    RS->>RS: Xác minh token K2
-    Note over AS,RS: Token K1 vẫn hợp lệ trong overlap
-    AS->>J: Gỡ K1 sau khi hết hạn token cũ
+    Note over RS: Verifier already knows K2
+    AS->>K: Switch signer to K2
+    AS-->>RS: Issue new tokens signed with K2
+    RS->>RS: Verify K2 tokens
+    Note over AS,RS: K1 tokens remain valid during overlap
+    AS->>J: Remove K1 after old tokens expire
     RS->>J: Refresh JWKS
-    J-->>RS: Chỉ còn K2
+    J-->>RS: Only K2 remains
 ```
 
-Thứ tự khuyến nghị:
+Recommended sequence:
 
-1. Tạo `K2` trong KMS/HSM với thuật toán và key type được cho phép.
-2. Lưu metadata và gắn `kid` mới, duy nhất trong phạm vi resolver.
-3. Publish **public key K2 trước khi ký token bằng K2**.
-4. Chờ hoặc xác nhận các Resource Server có thể nhận K2 qua JWKS refresh/cache policy.
-5. Chuyển signer sang K2; từ thời điểm này token mới mang `kid=K2`.
-6. Giữ public key K1 để xác minh token cũ còn hiệu lực.
-7. Sau khi token K1 cuối cùng hết hạn, cộng clock skew và khoảng đệm cache/propagation theo policy, gỡ K1 khỏi JWKS.
-8. Xác minh các verifier đã ngừng chấp nhận K1.
+1. Create `K2` in KMS/HSM with an allowed algorithm and key type.
+2. Store metadata and assign a new `kid`, unique within the resolver scope.
+3. Publish **public key K2 before signing tokens with K2**.
+4. Wait for or verify that Resource Servers can receive `K2` per JWKS refresh/cache policy.
+5. Switch the signer to `K2`; from this point on, new tokens carry `kid=K2`.
+6. Retain public key `K1` to verify unexpired old tokens.
+7. After the last `K1` token expires, plus clock skew and cache/propagation margin per policy, remove `K1` from JWKS.
+8. Verify that verifiers stop accepting `K1`.
 
-**Không xóa K1 ngay khi chuyển signer.** Nếu làm vậy, access token K1 vẫn còn hạn sẽ bị từ chối dù đã được phát hành hợp lệ. Ngược lại, không giữ K1 vô thời hạn nếu không còn nhu cầu xác minh.
+**Never delete K1 immediately upon switching the signer.** Doing so causes still-valid `K1` access tokens to be rejected even though they were legitimately issued. Conversely, do not retain `K1` indefinitely once no verification need remains.
 
-Công thức thời gian giữ key cũ phải căn cứ vào cấu hình thực tế:
+The retention formula for the old key must reflect real configuration:
 
 ```text
 minimum_retention_for_K1 =
@@ -95,109 +95,109 @@ minimum_retention_for_K1 =
   + verifier_cache_and_propagation_margin
 ```
 
-Nếu có token lifetime khác nhau theo client hoặc tenant, phải tính từ **thời điểm hết hạn muộn nhất của token thực sự đã phát hành bằng K1**, không chỉ lấy default TTL hiện tại.
+If token lifetimes vary by client or tenant, calculate from the **latest expiration time of tokens actually issued with K1**, not merely the current default TTL.
 
-## 4. Kiến trúc môi trường integration test
+## 4. Integration Test Environment Architecture
 
-Một môi trường test đủ dùng có thể gồm:
+An adequate test environment can consist of:
 
-| Thành phần | Cách dựng trong test | Điều cần quan sát |
+| Component | How to Set Up in Tests | What to Observe |
 |---|---|---|
-| Authorization Server / signer | Test instance hoặc service chạy với test key provider | Token phát ra có kid, iss, aud, exp đúng |
-| KMS/HSM adapter | Fake/stub cho integration test; sandbox KMS cho test hệ thống | Tạo key, ký, permission, disable và lỗi |
-| JWKS endpoint | HTTP server test có thể thay đổi nội dung theo từng giai đoạn | Public key được publish/removed, cache headers |
-| Resource Server | Ứng dụng thật dùng JWT decoder/JWKS resolver | Token K1/K2 được chấp nhận/từ chối |
-| Clock | FixedClock hoặc controllable clock | Kiểm tra ranh giới exp, overlap và clock skew |
-| Cache | Cache thật của thư viện hoặc cache adapter test | TTL, refresh, unknown kid, invalidation |
-| Test observer | HTTP recorder, audit sink và log capture | Số lần fetch JWKS, không lộ private key/token |
+| Authorization Server / signer | Test instance or service running with a test key provider | Issued tokens have accurate `kid`, `iss`, `aud`, `exp` |
+| KMS/HSM adapter | Fake/stub for integration tests; sandbox KMS for system tests | Key creation, signing, permissions, disabling, and failures |
+| JWKS endpoint | Test HTTP server able to update responses across phases | Public keys published/removed, cache headers |
+| Resource Server | Real application using JWT decoder/JWKS resolver | `K1`/`K2` tokens accepted/rejected |
+| Clock | `FixedClock` or controllable clock | `exp` boundaries, overlap, and clock skew |
+| Cache | Real library cache or test cache adapter | TTL, refresh, unknown `kid`, invalidation |
+| Test observer | HTTP recorder, audit sink, and log capture | JWKS fetch count, no leaked private keys/tokens |
 
-Tách test thành ba lớp:
+Split tests into three layers:
 
-1. **Unit test:** trạng thái key registry, mapping tenant/key, tính toán thời gian và policy transition.
-2. **Component/integration test:** signer, JWKS endpoint, JWT decoder và cache giao tiếp với nhau.
-3. **End-to-end/security test:** phát token qua Authorization Server, gọi API qua security filter chain, rotate key và quan sát kết quả HTTP thực tế.
+1. **Unit tests:** key registry states, tenant/key mapping, time calculations, and state transition policies.
+2. **Component/integration tests:** signer, JWKS endpoint, JWT decoder, and cache communicating with each other.
+3. **End-to-end/security tests:** issuing tokens via the Authorization Server, calling APIs through the security filter chain, rotating keys, and observing real HTTP results.
 
-Không dùng private key production trong test. Tạo key pair riêng cho từng test run hoặc dùng key fixture chỉ dành cho môi trường test. Nếu dùng sandbox KMS/HSM, tách account/project và IAM policy khỏi production.
+Never use production private keys in tests. Generate dedicated key pairs per test run or use test-only key fixtures. If using a sandbox KMS/HSM, isolate accounts/projects and IAM policies from production.
 
-## 5. Bộ token fixture cần chuẩn bị
+## 5. Token Fixtures to Prepare
 
-Một test suite nên tạo các token có thể kiểm soát key và claims:
+A test suite should build tokens with controllable keys and claims:
 
-| Token fixture | Key ký | Claims chính | Mục đích |
+| Token Fixture | Signing Key | Key Claims | Purpose |
 |---|---|---|---|
-| `T1-old` | K1 | iss đúng, aud=orders-api, exp còn hạn | Token trước rotation |
-| `T2-new` | K2 | iss đúng, aud=orders-api, exp còn hạn | Token sau rotation |
-| `T-wrong-kid` | K1 hoặc key khác | kid không tồn tại | Test unknown key |
-| `T-wrong-iss` | K2 | Issuer khác cấu hình | Test issuer validation |
-| `T-wrong-aud` | K2 | Audience khác API | Test audience validation |
-| `T-expired` | K1 | exp đã qua | Test hết hạn |
-| `T-forged` | Key do attacker tạo | Có thể giả kid=K1 | Test chữ ký không hợp lệ |
-| `T-wrong-alg` | Key không tương thích | Thuật toán ngoài allowlist | Test algorithm policy |
-| `T-tenant-A` | Key tenant A | tid=A | Test tenant binding |
-| `T-tenant-B` | Key tenant B | tid=B | Test cross-tenant rejection |
+| `T1-old` | K1 | Right `iss`, `aud=orders-api`, unexpired `exp` | Pre-rotation token |
+| `T2-new` | K2 | Right `iss`, `aud=orders-api`, unexpired `exp` | Post-rotation token |
+| `T-wrong-kid` | K1 or another key | Nonexistent `kid` | Unknown key test |
+| `T-wrong-iss` | K2 | Different issuer from config | Issuer validation test |
+| `T-wrong-aud` | K2 | Different API audience | Audience validation test |
+| `T-expired` | K1 | Past `exp` | Expiration test |
+| `T-forged` | Attacker-created key | May spoof `kid=K1` | Invalid signature test |
+| `T-wrong-alg` | Incompatible key | Algorithm outside allowlist | Algorithm policy test |
+| `T-tenant-A` | Tenant A key | `tid=A` | Tenant binding test |
+| `T-tenant-B` | Tenant B key | `tid=B` | Cross-tenant rejection test |
 
-Các token cần được ký bằng thư viện JOSE/JWT thực. Không sửa payload của token đã ký rồi giả định chữ ký vẫn hợp lệ; muốn test claim khác, tạo token fixture mới và ký bằng test key tương ứng.
+Tokens must be signed using a real JOSE/JWT library. Do not edit the payload of an already-signed token and expect the signature to stay valid; to test different claims, build a new token fixture and sign it with the corresponding test key.
 
-## 6. Test publish-before-sign
+## 6. Testing Publish-Before-Sign
 
-Đây là test quan trọng nhất để ngăn khoảng trống xác minh khi đổi key.
+This is the most critical test to prevent a verification gap during key rotation.
 
 **Setup:**
 
-- JWKS ban đầu chỉ chứa public K1.
-- Authorization Server đang ký token bằng K1.
-- Resource Server đã tải JWKS K1 và cache.
+- Initial JWKS contains only public `K1`.
+- Authorization Server is signing tokens with `K1`.
+- Resource Server has fetched JWKS `K1` and cached it.
 
-**Thực hiện:**
+**Execution:**
 
-1. Tạo K2.
-2. Thêm public K2 vào JWKS, vẫn giữ K1.
-3. Yêu cầu Resource Server refresh JWKS hoặc mô phỏng cache hết TTL.
-4. Xác minh verifier đã thấy K2.
-5. Chuyển signer sang K2.
-6. Phát T2 và gọi endpoint bảo vệ bằng T2.
+1. Create `K2`.
+2. Add public `K2` to JWKS while keeping `K1`.
+3. Trigger a Resource Server JWKS refresh or simulate cache TTL expiration.
+4. Verify the verifier sees `K2`.
+5. Switch the signer to `K2`.
+6. Issue `T2` and call a protected endpoint with `T2`.
 
 **Assertions:**
 
-- JWKS có cả K1 và K2 trước khi signer bắt đầu phát T2.
-- T2 có header `kid=K2`.
-- Resource Server xác minh T2 thành công.
-- T1 vẫn xác minh thành công trong overlap.
-- Không có khoảng thời gian token mới bị 401 do verifier chưa biết public K2.
+- JWKS contains both `K1` and `K2` before the signer begins issuing `T2`.
+- `T2` carries header `kid=K2`.
+- The Resource Server verifies `T2` successfully.
+- `T1` still verifies successfully during overlap.
+- There is no window where new tokens receive 401 because the verifier does not yet know public `K2`.
 
-Nếu hệ thống cho phép unknown `kid` kích hoạt refresh JWKS, vẫn phải test cơ chế đó có giới hạn và không thay thế thứ tự publish-before-sign. Việc dựa hoàn toàn vào unknown-kid refresh có thể tạo lỗi tạm thời khi endpoint JWKS chậm hoặc cache không cập nhật.
+Even if the system allows an unknown `kid` to trigger a JWKS refresh, that mechanism must still be tested as bounded and must not replace publish-before-sign ordering. Relying solely on unknown-kid refreshes can cause transient failures when the JWKS endpoint is slow or caches do not update.
 
-## 7. Test overlap: token cũ và mới cùng hợp lệ
+## 7. Testing Overlap: Old and New Tokens Valid Simultaneously
 
-Sau khi signer chuyển sang K2, Resource Server cần chấp nhận cả token K1 còn hạn và token K2 mới.
+After the signer switches to `K2`, the Resource Server must accept both unexpired `K1` tokens and new `K2` tokens.
 
-| Thời điểm | JWKS | Token được phát | Kết quả cần có |
+| Time Point | JWKS | Issued Token | Required Result |
 |---|---|---|---|
-| Trước rotation | K1 | T1 bằng K1 | T1 thành công |
-| K2 đã publish | K1 + K2 | T1 bằng K1 | T1 thành công |
-| Signer đã chuyển | K1 + K2 | T2 bằng K2 | T2 thành công |
-| Trong overlap | K1 + K2 | T1 và T2 | Cả hai thành công nếu claims hợp lệ |
-| Sau khi T1 hết hạn | K1 + K2 | T1 | 401 do token hết hạn |
-| K1 đã gỡ và cache cập nhật | K2 | T2 | T2 thành công; token K1 bị từ chối |
+| Before rotation | K1 | T1 signed by K1 | T1 succeeds |
+| K2 published | K1 + K2 | T1 signed by K1 | T1 succeeds |
+| Signer switched | K1 + K2 | T2 signed by K2 | T2 succeeds |
+| During overlap | K1 + K2 | T1 and T2 | Both succeed if claims are valid |
+| After T1 expires | K1 + K2 | T1 | 401 due to expired token |
+| K1 removed and cache updated | K2 | T2 | T2 succeeds; K1 tokens are rejected |
 
-Cần kiểm tra cả các instance Resource Server khác nhau. Nếu có nhiều pod với cache JWKS độc lập, một pod có thể biết K2 trong khi pod khác vẫn dùng cache cũ. Test phân tán nên xác nhận rollout/refresh strategy đáp ứng SLA, không chỉ test một instance.
+Test across multiple Resource Server instances as well. When multiple pods maintain independent JWKS caches, one pod might know `K2` while another still serves an old cache. Distributed tests should verify that the rollout/refresh strategy meets the SLA rather than testing only a single instance.
 
-## 8. Test JWKS cache, refresh và unknown kid
+## 8. Testing JWKS Caching, Refresh, and Unknown `kid`
 
-Resource Server thường cache JWKS theo HTTP cache headers hoặc cache nội bộ của thư viện. Rotation phải được kiểm thử với cache thật.
+Resource Servers typically cache JWKS using HTTP cache headers or internal library caches. Rotation must be tested with real caching enabled.
 
-Các tình huống:
+Scenarios:
 
-- **Cache còn mới:** token K1 được xác minh bằng key đã cache; không fetch JWKS cho mỗi request.
-- **Cache hết hạn:** verifier tải JWKS mới và xác minh được K2.
-- **Unknown kid:** verifier có thể thực hiện một lần refresh có kiểm soát rồi từ chối nếu key vẫn không tồn tại.
-- **Nhiều request cùng unknown kid:** không tạo hàng trăm request JWKS đồng thời; cần single-flight/coalescing hoặc rate limit.
-- **JWKS endpoint timeout:** không tự chấp nhận token có key không xác minh được.
-- **JWKS trả JSON lỗi hoặc key sai schema:** verifier từ chối refresh, không thay cache tốt bằng dữ liệu hỏng.
-- **JWKS có key trùng kid:** resolver phải từ chối hoặc xử lý theo policy rõ ràng; không chọn ngẫu nhiên.
-- **JWKS trả public key bị thay nội dung nhưng giữ kid:** không được coi cùng kid là cùng key nếu key material thay đổi ngoài rotation contract.
+- **Fresh cache:** `K1` tokens are verified using the cached key without fetching JWKS on every request.
+- **Expired cache:** the verifier fetches updated JWKS and verifies `K2`.
+- **Unknown `kid`:** the verifier may execute one controlled refresh and reject if the key still does not exist.
+- **Concurrent requests with unknown `kid`:** must not trigger hundreds of simultaneous JWKS fetches; requires single-flight/coalescing or rate limiting.
+- **JWKS endpoint timeout:** must not accept tokens whose keys cannot be verified.
+- **JWKS returns malformed JSON or invalid key schema:** the verifier rejects the refresh and does not overwrite a good cache with corrupted data.
+- **JWKS has duplicate `kid`:** the resolver must reject or handle per explicit policy; never pick arbitrarily.
+- **JWKS alters public key material while reusing `kid`:** must not treat the same `kid` as the same key if key material changed outside the rotation contract.
 
-Ví dụ JWKS response:
+JWKS response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -208,111 +208,111 @@ ETag: "jwks-version-2"
 {"keys":[{"kty":"RSA","kid":"K1","use":"sig","alg":"RS256","n":"...","e":"AQAB"},{"kty":"RSA","kid":"K2","use":"sig","alg":"RS256","n":"...","e":"AQAB"}]}
 ```
 
-Ví dụ trên đã rút gọn key parameters. Test nên kiểm tra `ETag`, `Cache-Control`, conditional request (`If-None-Match`) và cách thư viện xử lý 304 nếu hệ thống dùng HTTP caching. Không mặc định mọi JWT decoder xử lý cache giống nhau; cần xác minh behavior của implementation đang chạy.
+Key parameters are abbreviated above. Tests should check `ETag`, `Cache-Control`, conditional requests (`If-None-Match`), and how the library handles 304 when HTTP caching is used. Do not assume all JWT decoders cache identically; verify the behavior of the running implementation.
 
-**Unknown kid không được dẫn tới trust-on-first-use.** Verifier không được lấy URL `jku`/`x5u` tùy ý từ token hoặc tự tải key từ domain do caller kiểm soát. Chỉ dùng JWKS URI gắn với issuer đã được cấu hình tin cậy.
+**Unknown `kid` must never lead to trust-on-first-use.** Verifiers must never fetch arbitrary `jku`/`x5u` URLs from a token or download keys from caller-controlled domains. Use only the JWKS URI bound to the configured trusted issuer.
 
-## 9. Test loại bỏ key cũ sau overlap
+## 9. Testing Old Key Removal After Overlap
 
-Khi token K1 cuối cùng đã hết hạn, issuer có thể gỡ public K1 khỏi JWKS. Test cần kiểm tra hai điều kiện:
+Once the last `K1` token has expired, the issuer can remove public `K1` from JWKS. Tests must check two conditions:
 
-1. Không còn token hợp lệ cần K1 để xác minh theo lifetime/clock skew policy.
-2. Verifier đã refresh key set và không còn chấp nhận token K1.
+1. No valid tokens still require `K1` for verification per lifetime/clock skew policy.
+2. Verifiers have refreshed their key set and no longer accept `K1` tokens.
 
-Quy trình test với fixed clock:
+Test procedure using a fixed clock:
 
-- Phát T1 tại thời điểm t0, với lifetime xác định.
-- Chuyển signer sang K2.
-- Giữ K1 trong JWKS trong overlap.
-- Dịch test clock tới sau T1.exp + allowedClockSkew.
-- Gỡ K1 khỏi JWKS.
-- Ép hoặc chờ cache refresh theo contract.
-- Gọi API với T1 và xác nhận 401.
-- Gọi API với T2 và xác nhận vẫn thành công.
+- Issue `T1` at time t0 with a defined lifetime.
+- Switch signer to `K2`.
+- Keep `K1` in JWKS during overlap.
+- Advance the test clock past `T1.exp + allowedClockSkew`.
+- Remove `K1` from JWKS.
+- Trigger or wait for cache refresh per contract.
+- Call the API with `T1` and assert 401.
+- Call the API with `T2` and assert it still succeeds.
 
-Phân biệt nguyên nhân 401: sau khi T1 hết hạn, request có thể bị từ chối do exp ngay cả khi K1 vẫn còn trong JWKS. Vì vậy cần thêm test sau khi token K1 **vẫn còn hạn nhưng K1 đã bị gỡ** để chứng minh verifier không còn tin key cũ; dùng fixture và clock phù hợp để xác nhận chính xác nguyên nhân.
+Distinguish the reason for 401: once `T1` expires, requests fail due to `exp` even if `K1` remains in JWKS. Therefore, add a test where `T1` **is still unexpired yet `K1` has been removed**, proving the verifier no longer trusts the old key; use appropriate fixtures and clocks to verify the exact cause.
 
-## 10. Test emergency rotation khi key bị compromise
+## 10. Testing Emergency Rotation on Key Compromise
 
-Rotation bình thường cho phép overlap để không làm gián đoạn token hợp lệ. Khi private key bị compromise, yêu cầu khác: **ngừng tin key bị lộ nhanh nhất có thể theo incident policy**, kể cả token đã ký còn hạn.
+Normal rotation permits an overlap window to avoid disrupting valid tokens. When a private key is compromised, the requirement changes: **stop trusting the exposed key as fast as possible per incident policy**, including still-unexpired signed tokens.
 
-Các bước cần kiểm thử:
+Steps to test:
 
-1. Đánh dấu K1 là `COMPROMISED`.
-2. Ngăn mọi thao tác ký mới bằng K1 tại KMS/HSM và signer.
-3. Chuyển signer sang key mới K2 nếu K2 đã provision; nếu chưa, tạo key mới theo incident procedure.
-4. Gỡ K1 khỏi JWKS hoặc phát tín hiệu denylist/key-status tới verifier.
-5. Invalidate cache/refresh key set theo SLA thu hồi.
-6. Xác minh T1 bị từ chối tại tất cả Resource Server instance.
-7. Xác minh T2 bằng K2 được chấp nhận.
-8. Xác minh hệ thống không fallback sang shared key hoặc key của tenant khác.
-9. Ghi audit sự kiện compromise/disable/rotation mà không lưu private key hoặc token nguyên văn.
+1. Mark `K1` as `COMPROMISED`.
+2. Block all new signing operations with `K1` at the KMS/HSM and signer.
+3. Switch the signer to new key `K2` if already provisioned; otherwise generate a new key per incident procedure.
+4. Remove `K1` from JWKS or emit a denylist/key-status signal to verifiers.
+5. Invalidate caches/refresh key sets within the revocation SLA.
+6. Confirm `T1` is rejected across all Resource Server instances.
+7. Confirm `T2` signed by `K2` is accepted.
+8. Confirm the system does not fall back to a shared key or another tenant's key.
+9. Record audit events for compromise/disable/rotation without storing raw private keys or tokens.
 
-**JWT offline verification không tự có revocation tức thời.** Nếu Resource Server vẫn cache public K1 và chỉ xác minh chữ ký local, T1 có thể tiếp tục được chấp nhận cho đến khi cache cập nhật hoặc token hết hạn. Nếu yêu cầu emergency revocation chặt, cần một trong các cơ chế như key denylist/status check, introspection, push invalidation hoặc token lifetime rất ngắn kết hợp cache policy. Test phải đo **thời gian từ lúc đánh dấu compromise đến lúc mọi verifier từ chối token**, không chỉ kiểm tra JWKS endpoint đã xóa K1.
+**Offline JWT verification does not provide instant revocation by itself.** If Resource Servers cache public `K1` and verify signatures locally, `T1` can remain accepted until caches update or tokens expire. If strict emergency revocation is required, implement a mechanism such as a key denylist/status check, introspection, push invalidation, or very short token lifetimes combined with cache policy. Tests must measure the **elapsed time from marking compromise until every verifier rejects the token**, rather than merely checking that the JWKS endpoint dropped `K1`.
 
-## 11. Test key rotation với multi-tenant
+## 11. Testing Multi-Tenant Key Rotation
 
-Nếu mỗi tenant có signing key riêng, rotation phải giữ tenant binding:
+If each tenant has dedicated signing keys, rotation must preserve tenant binding:
 
-- Tenant Acme có K1-A và K2-A.
-- Tenant Northwind có K1-N và K2-N.
-- JWKS có thể dùng chung hoặc tách theo issuer, nhưng resolver phải xác định đúng trust namespace.
-- `kid` cần duy nhất trong phạm vi resolver; registry phải biết key thuộc tenant nào.
-- Token của Acme không được xác minh bằng key của Northwind dù `kid` tình cờ trùng.
-- Tenant A rotation không làm tenant B bị từ chối token hợp lệ.
-- KMS signer của tenant A không được gọi key reference của tenant B.
+- Tenant Acme has `K1-A` and `K2-A`.
+- Tenant Northwind has `K1-N` and `K2-N`.
+- JWKS may be shared or separated by issuer, yet the resolver must identify the exact trust namespace.
+- `kid` must be unique within the resolver scope; the registry must track which tenant owns each key.
+- Acme tokens must never verify with Northwind keys even if `kid` accidentally collides.
+- Rotating Tenant A must not cause Tenant B's valid tokens to be rejected.
+- Tenant A's KMS signer must never invoke Tenant B's key reference.
 
-| Test | Kết quả mong đợi |
+| Test | Expected Result |
 |---|---|
-| T1-A và T2-A trong overlap | Cả hai hợp lệ cho Acme nếu claims còn hạn |
-| T1-N trong khi Acme rotate | Northwind không bị ảnh hưởng |
-| Token Acme gửi vào request tenant Northwind | 403/401 theo policy; không cross-tenant |
-| kid trùng giữa hai namespace | Resolver dùng issuer/namespace đã tin cậy; không chọn nhầm |
-| KMS permission của Acme truy cập key Northwind | Access denied và có audit |
-| Disable key Acme | Chỉ Acme bị ảnh hưởng, trừ khi có issuer/shared-key failure được xác định rõ |
+| `T1-A` and `T2-A` during overlap | Both valid for Acme while claims are unexpired |
+| `T1-N` while Acme rotates | Northwind is unaffected |
+| Acme token sent to Northwind request | 403/401 per policy; no cross-tenant access |
+| Duplicate `kid` across two namespaces | Resolver uses trusted issuer/namespace; never picks the wrong key |
+| Acme KMS permission accessing Northwind key | Access denied and audited |
+| Disabling Acme key | Only Acme is affected, unless a shared-key/issuer failure is explicitly defined |
 
-Không chọn tenant key chỉ từ unverified `tid` trong JWT. Tenant context phải đến từ route/client/session đã xác minh; `kid` chỉ là selector trong key set tin cậy. Sau khi verify chữ ký, kiểm tra `iss`, `aud` và tenant claim khớp request context.
+Never select a tenant key solely from an unverified `tid` inside the JWT. Tenant context must come from the verified route/client/session; `kid` is only a selector within a trusted key set. After signature verification, verify `iss`, `aud`, and tenant claims match the request context.
 
-## 12. Test thuật toán, key type và key confusion
+## 12. Testing Algorithms, Key Types, and Key Confusion
 
-Key rotation cũng là thời điểm dễ phát sinh lỗi do thay thuật toán hoặc thay loại key. Nên có test:
+Key rotation is also when bugs from switching algorithms or key types often appear. Include tests for:
 
-- RS256 → RS256 với RSA key version mới.
-- Thay key size/curve chỉ khi verifier và profile hỗ trợ rõ.
-- PS256/ES256 chỉ được chấp nhận khi được cấu hình allowlist.
-- JWT `alg=none` bị từ chối.
-- Token tự khai thuật toán khác với key type bị từ chối.
-- Không dùng chung một `kid` cho hai key material khác nhau trong cùng resolver namespace.
-- Không tin `jku`/`x5u` do token tự khai.
-- Không chấp nhận key có `use`/`key_ops` không phù hợp nếu implementation kiểm tra các thuộc tính đó.
-- Không fallback sang HMAC secret khi RSA verification thất bại hoặc ngược lại.
-- Không chấp nhận ID token như access token chỉ vì ký cùng key.
+- `RS256` → `RS256` with a new RSA key version.
+- Changing key size/curve only when explicitly supported by both verifier and profile.
+- `PS256`/`ES256` accepted only when configured in the allowlist.
+- `alg=none` JWTs rejected.
+- Tokens declaring an algorithm incompatible with the key type rejected.
+- Never reusing the same `kid` for two different key materials in the same resolver namespace.
+- Never trusting `jku`/`x5u` headers self-declared by tokens.
+- Rejecting keys with inappropriate `use`/`key_ops` if the implementation checks those attributes.
+- Never falling back to an HMAC secret when RSA verification fails, or vice versa.
+- Never accepting an ID token as an access token merely because both are signed with the same key.
 
-**Rotation key không đồng nghĩa rotation thuật toán.** Nếu cần đổi cả thuật toán, hãy tách thành một migration có compatibility matrix và test riêng. Việc thay đồng thời key, algorithm, issuer và token profile làm khó xác định nguyên nhân khi verifier từ chối.
+**Key rotation does not equal algorithm rotation.** If you must also change algorithms, separate that into a migration with its own compatibility matrix and dedicated tests. Changing key, algorithm, issuer, and token profile simultaneously makes pinpointing verifier rejections difficult.
 
-## 13. Test KMS/HSM và quyền ký
+## 13. Testing KMS/HSM and Signing Permissions
 
-Với signer sử dụng KMS/HSM, integration test cần xác minh quyền truy cập key chứ không chỉ kiểm tra JWT tạo được.
+For signers backed by KMS/HSM, integration tests must verify key access permissions rather than just checking that a JWT was produced.
 
-| Ca test | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Signer có quyền dùng key ACTIVE của tenant | Ký thành công |
-| Signer gọi key PENDING chưa được kích hoạt | Bị từ chối |
-| Signer gọi key VERIFY_ONLY/RETIRED | Không được ký token mới |
-| Signer tenant A gọi key tenant B | Access denied |
-| Key bị disable/compromise | Lệnh ký thất bại |
-| KMS throttling/timeout | Issuer fail closed, không dùng shared fallback |
-| KMS trả public key không khớp key reference | Không publish hoặc sử dụng key |
-| KMS rotate version nhưng registry chưa cập nhật | Không phát token với kid/key mapping sai |
-| Audit log của KMS | Có principal, key reference, operation, timestamp; không có private key/token |
+| Signer authorized for tenant's `ACTIVE` key | Signing succeeds |
+| Signer calls unactivated `PENDING` key | Rejected |
+| Signer calls `VERIFY_ONLY`/`RETIRED` key | Cannot sign new tokens |
+| Tenant A signer calls Tenant B key | Access denied |
+| Disabled/compromised key | Signing command fails |
+| KMS throttling/timeout | Issuer fails closed; no shared fallback used |
+| KMS returns public key mismatching key reference | Key not published or used |
+| KMS rotates version while registry is unupdated | Does not issue tokens with wrong `kid`/key mapping |
+| KMS audit log | Records principal, key reference, operation, timestamp; no private keys/tokens |
 
-Không cần dùng KMS production để chạy mọi test. Có thể dùng fake adapter cho component test, rồi dùng sandbox KMS/HSM để chạy một nhóm smoke/integration tests có kiểm soát. Fake phải mô phỏng cả success, permission denied, timeout và key disabled để không bỏ sót failure mode.
+You do not need a production KMS for every test. Use a fake adapter for component tests, then run a controlled suite of smoke/integration tests against a sandbox KMS/HSM. Fakes must simulate success, permission denied, timeout, and disabled keys so no failure modes are missed.
 
-## 14. Ví dụ Spring Security test qua JWKS endpoint giả lập
+## 14. Spring Security Test Example via Mock JWKS Endpoint
 
-Một Resource Server Spring Security có thể cấu hình JWT decoder trỏ tới JWKS endpoint test. Cách cụ thể phụ thuộc phiên bản Spring Security/Nimbus và HTTP mock server đang dùng.
+A Spring Security Resource Server can configure its JWT decoder against a test JWKS endpoint. Exact setup depends on the Spring Security/Nimbus version and HTTP mock server used.
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```java
 @Test
@@ -336,9 +336,9 @@ void acceptsOldAndNewKeysDuringOverlap() {
 }
 ```
 
-Đây là **pseudocode**, không phải test class compile-ready. Trong test thật, `jwksServer`, `resourceServer`, `signer` và helper phải được nối với ứng dụng thật hoặc test harness của dự án. Điểm quan trọng là test đi qua **HTTP resource endpoint và JWT decoder thực**, không gọi trực tiếp một hàm `verifySignature()` rồi kết luận rotation hoạt động.
+This is **pseudocode**, not a compile-ready test class. In real tests, wire `jwksServer`, `resourceServer`, `signer`, and helpers to your real application or project test harness. The key is that tests traverse **real HTTP resource endpoints and the real JWT decoder**, rather than calling a `verifySignature()` helper directly and concluding rotation works.
 
-Một nhóm test bổ sung:
+An additional test group:
 
 ```java
 @Test
@@ -356,13 +356,13 @@ void rejectsOldKeyAfterEmergencyRevocation() {
 }
 ```
 
-Pseudocode trên giả định verifier có cơ chế invalidation/status đủ mạnh. Nếu implementation chỉ dùng JWKS cache offline và không có push invalidation, test phải mô phỏng đúng TTL/refresh và đo độ trễ thực tế; không được thêm một lời gọi `invalidateKeyCache()` giả định không tồn tại rồi tuyên bố revocation tức thời.
+The pseudocode above assumes the verifier has a sufficiently strong invalidation/status mechanism. If the implementation uses only offline JWKS caching without push invalidation, tests must simulate the exact TTL/refresh behavior and measure actual latency; never insert an imaginary `invalidateKeyCache()` call that does not exist and claim instant revocation.
 
-## 15. Kiểm thử observability và vận hành rollout
+## 15. Testing Observability and Rollout Operations
 
-Trong rotation, telemetry cần cho biết trạng thái nhưng không tiết lộ credential.
+During rotation, telemetry must reveal status without exposing credentials.
 
-Có thể ghi:
+You can log:
 
 ```json
 {
@@ -376,67 +376,67 @@ Có thể ghi:
 }
 ```
 
-Không ghi private key, secret, raw JWT, full claims nhạy cảm hoặc token response. `kid` thường không phải bí mật, nhưng cần xem xét liệu nó có tiết lộ cấu trúc tenant/key nội bộ hay không trước khi đưa vào log công khai.
+Never log private keys, secrets, raw JWTs, sensitive full claims, or token responses. `kid` is usually not a secret, yet evaluate whether it reveals internal tenant/key structure before emitting it into public logs.
 
-Chỉ số nên theo dõi:
+Metrics to monitor:
 
-- Số token phát hành theo `kid`/issuer/tenant.
-- Tỷ lệ xác minh thành công/thất bại theo key ID và lý do.
-- Unknown-kid refresh count và JWKS fetch latency.
-- Cache age, JWKS version/ETag và số verifier đã nhận key mới.
-- KMS signing latency, throttling và permission errors.
-- Số token còn hạn được ký bằng key cũ.
-- Thời gian hoàn tất normal rotation và emergency revocation.
-- Tỷ lệ 401 bất thường trong từng bước rollout.
+- Tokens issued by `kid`/issuer/tenant.
+- Verification success/failure rates by key ID and reason.
+- Unknown-kid refresh counts and JWKS fetch latency.
+- Cache age, JWKS version/ETag, and count of verifiers holding the new key.
+- KMS signing latency, throttling, and permission errors.
+- Unexpired tokens still signed with the old key.
+- Completion time of normal rotation and emergency revocation.
+- Anomalous 401 rates at each rollout step.
 
-Test rollout trên nhiều Resource Server replica, nhiều region nếu có, và các cache độc lập. Một instance thành công không chứng minh mọi instance đã nhận key mới. Với multi-region, phải đo propagation và đặt rollout gate theo dữ liệu thực tế.
+Test rollouts across multiple Resource Server replicas, multiple regions if applicable, and independent caches. One instance succeeding does not prove every instance has received the new key. In multi-region setups, measure propagation and set rollout gates based on empirical data.
 
-## 16. Bộ test matrix tổng hợp
+## 16. Comprehensive Test Matrix
 
-| Nhóm | Test chính | Kỳ vọng |
+| Group | Core Test | Expectation |
 |---|---|---|
-| Initial state | K1 ký và verify | Token K1 thành công |
-| Publish | K2 xuất hiện trong JWKS trước khi ký | Không có khoảng trống key |
-| Switch signer | T2 mang kid=K2 | T2 thành công |
-| Overlap | T1 và T2 cùng còn hạn | Cả hai thành công |
-| Retire | T1 hết hạn, K1 gỡ khỏi JWKS | T1 bị từ chối, T2 vẫn thành công |
-| Unknown kid | kid lạ, JWKS refresh có giới hạn | Không trust key lạ |
-| JWKS outage | Endpoint lỗi trong lúc cache hết hạn | Fail closed theo policy |
-| Cache | Nhiều verifier/replica có cache khác nhau | Tất cả hội tụ trong SLA |
-| Compromise | K1 bị disable/denylist | Token K1 bị từ chối trong revocation SLA |
-| Tenant | A rotate, B vẫn hoạt động | Không cross-tenant, không ảnh hưởng tenant khác |
-| Algorithm | alg ngoài allowlist, key type sai | Từ chối |
-| KMS | Permission/timeout/disabled key | Không fallback key sai |
-| Observability | Logs/traces/metrics | Không lộ token/private key |
-| Recovery | Rollback signer hoặc phục hồi JWKS theo runbook | Không tạo khoảng trống trust hoặc dùng key compromised |
+| Initial state | K1 signs and verifies | K1 tokens succeed |
+| Publish | K2 appears in JWKS before signing | No key gap |
+| Switch signer | T2 carries `kid=K2` | T2 succeeds |
+| Overlap | T1 and T2 both unexpired | Both succeed |
+| Retire | T1 expires, K1 removed from JWKS | T1 rejected, T2 still succeeds |
+| Unknown `kid` | Unknown `kid`, bounded JWKS refresh | Untrusted keys rejected |
+| JWKS outage | Endpoint fails when cache expires | Fail closed per policy |
+| Cache | Multiple verifiers/replicas with different caches | All converge within SLA |
+| Compromise | K1 disabled/denylisted | K1 tokens rejected within revocation SLA |
+| Tenant | A rotates while B keeps operating | No cross-tenant access; other tenants unaffected |
+| Algorithm | `alg` outside allowlist, wrong key type | Rejected |
+| KMS | Permissions/timeouts/disabled keys | No fallback to wrong keys |
+| Observability | Logs/traces/metrics | No leaked tokens/private keys |
+| Recovery | Signer rollback or JWKS recovery per runbook | No trust gaps or compromised key usage |
 
-Mỗi test nên assert cả **HTTP status**, **WWW-Authenticate/error category**, **token header/claims ở fixture**, **JWKS fetch count**, **key state** và **audit event** khi phù hợp. Không chỉ assert status 200/401; cần biết request bị từ chối vì hết hạn, unknown key, issuer mismatch hay tenant mismatch.
+Every test should assert **HTTP status**, **WWW-Authenticate/error category**, **fixture token headers/claims**, **JWKS fetch count**, **key state**, and **audit events** where appropriate. Do not assert only 200/401 status codes; confirm whether rejections occurred due to expiration, unknown key, issuer mismatch, or tenant mismatch.
 
-## 17. Checklist trước khi hoàn tất rotation
+## 17. Pre-Completion Checklist for Rotation
 
-1. Key mới được tạo trong KMS/HSM và có metadata/key ID duy nhất.
-2. Public key mới đã được publish vào JWKS trước khi signer dùng key mới.
-3. Các Resource Server đã có thể lấy key mới; cache/propagation được đo.
-4. Token mới được ký bằng đúng key version và có kid chính xác.
-5. Token cũ và mới cùng xác minh được trong overlap bình thường.
-6. K1 ngừng ký token mới nhưng vẫn verify trong khoảng cần thiết.
-7. K1 bị gỡ sau khi token cũ hết hạn và cache window kết thúc.
-8. Unknown kid, JWKS outage và malformed JWKS không làm verifier fail open.
-9. Emergency compromise test chứng minh mọi verifier từ chối key cũ trong SLA.
-10. Multi-tenant test xác nhận key của tenant A không xác minh token tenant B.
-11. KMS/HSM permission test xác nhận signer chỉ dùng key được cấp.
-12. Logs, traces, metrics và audit không chứa token hoặc private key.
-13. Có runbook cho normal rotation, emergency revocation và recovery.
-14. Rollout được xác minh trên tất cả replica/region liên quan.
+1. New key is created in KMS/HSM with unique metadata and key ID.
+2. New public key is published in JWKS before the signer uses the new key.
+3. Resource Servers can fetch the new key; cache/propagation timing is measured.
+4. New tokens are signed with the right key version and carry the exact `kid`.
+5. Old and new tokens both verify during normal overlap.
+6. `K1` stops signing new tokens while remaining valid for verification as long as needed.
+7. `K1` is removed after old tokens expire and the cache window closes.
+8. Unknown `kid`, JWKS outages, and malformed JWKS do not cause verifiers to fail open.
+9. Emergency compromise tests prove all verifiers reject the old key within SLA.
+10. Multi-tenant tests confirm Tenant A's key never verifies Tenant B's tokens.
+11. KMS/HSM permission tests confirm signers use only granted keys.
+12. Logs, traces, metrics, and audits contain no tokens or private keys.
+13. Runbooks exist for normal rotation, emergency revocation, and recovery.
+14. Rollout is verified across all relevant replicas and regions.
 
-**Nguyên tắc cốt lõi:** Rotation thành công khi issuer chỉ ký bằng key mới sau khi public key đã được phân phối, verifier chấp nhận token cũ/mới đúng trong overlap, và key cũ bị loại khỏi trust đúng thời điểm. Khi compromise, ưu tiên vô hiệu hóa key theo SLA và đo kết quả ở tất cả Resource Server, thay vì chỉ kiểm tra JWKS endpoint.
+**Core Principle:** Rotation succeeds when the issuer signs with the new key only after the public key has been distributed, verifiers accept both old and new tokens strictly during overlap, and the old key is retired from trust on schedule. Upon compromise, prioritize disabling the key within SLA and measuring results across all Resource Servers rather than checking only the JWKS endpoint.
 
-### Tài liệu tiêu chuẩn tham khảo
+### Reference Standards
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc chữ ký và JOSE header.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK và JWKS.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims và thời hạn.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): metadata và discovery của Authorization Server.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm, issuer, audience và JWT validation.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0 hiện đại.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signature structure and JOSE headers.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK and JWKS.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims and expiration.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): Authorization Server metadata and discovery.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithms, issuer, audience, and JWT validation.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): modern OAuth 2.0 security recommendations.

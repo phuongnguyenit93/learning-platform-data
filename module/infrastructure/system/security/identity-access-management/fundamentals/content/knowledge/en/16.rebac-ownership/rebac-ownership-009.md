@@ -1,85 +1,85 @@
-# Inherited permission
+# Inherited Permission
 
-## 1. Quyền kế thừa là gì?
+## 1. What Is Inherited Permission?
 
-**Inherited permission**, hay quyền kế thừa, là quyền trên một tài nguyên được suy ra từ quan hệ với tài nguyên khác theo policy của hệ thống. Chủ thể không nhất thiết được gán quyền trực tiếp lên từng đối tượng mà họ có thể truy cập.
+**Inherited permission** is permission on a resource derived from a relationship with another resource under the system's policy. A subject does not necessarily have permissions assigned directly on every object they can access.
 
-Ví dụ, Lan được phép đọc thư mục “Nhân sự”. Nếu policy quy định tài liệu con kế thừa quyền đọc của thư mục cha, Lan có thể đọc một tài liệu trong thư mục đó dù tài liệu không có grant trực tiếp cho Lan.
+For example, Lan is permitted to read the “HR” folder. If policy specifies that child documents inherit read permission from the parent folder, Lan can read a document inside that folder even if the document has no direct grant for Lan.
 
-Trong ReBAC, quyết định có thể được giải thích bằng một đường quan hệ:
+In ReBAC, the decision can be explained via a relationship path:
 
 ```text
-Lan có quyền đọc thư mục A
-Tài liệu D có parent là thư mục A
-Policy cho quyền đọc của A truyền xuống D
-=> Lan được đọc D
+Lan has read permission on folder A
+Document D has parent folder A
+Policy lets read permission of A propagate down to D
+=> Lan can read D
 ```
 
-Điểm quyết định là **policy cho phép truyền quyền nào qua quan hệ nào**. Việc hai tài nguyên có liên hệ, cùng đường dẫn hoặc cùng owner không tự làm cho mọi quyền được kế thừa.
+The deciding factor is **which permissions policy allows propagating over which relationships**. Two resources having a link, sharing a path, or sharing an owner does not automatically cause all permissions to be inherited.
 
-Quyền kế thừa giúp quản lý truy cập theo tổ chức tài nguyên, nhưng cũng làm phạm vi tác động của thay đổi quyền rộng hơn. Một thay đổi trên thư mục có thể ảnh hưởng hàng nghìn tài liệu bên dưới; một thao tác di chuyển tài liệu có thể thay đổi người được đọc mà không sửa bất kỳ grant trực tiếp nào trên tài liệu.
+Inherited permissions make it easier to manage access by resource organization, yet also widen the blast radius of permission changes. One change on a folder can affect thousands of documents underneath; moving one document can alter who can read it without editing any direct grant on the document.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt quyền trực tiếp, quyền kế thừa và quyền hiệu lực.
-- Viết quy tắc truyền quyền đọc, sửa và quản lý mà không làm lẫn ownership.
-- Nhận diện các đường truy cập còn tồn tại sau khi gỡ một grant.
-- Bảo vệ thao tác thay đổi quan hệ cha–con và giới hạn phạm vi tenant.
-- Xử lý vòng lặp, lỗi dữ liệu, cache và độ trễ thu hồi khi đánh giá quyền.
+- Distinguish direct permission, inherited permission, and effective permission.
+- Write rules propagating read, edit, and management permissions without conflating ownership.
+- Identify remaining access paths after removing one grant.
+- Protect parent–child relationship changes and enforce tenant scope limits.
+- Handle cycles, data errors, caching, and revocation lag when evaluating permissions.
 
-## 2. Ba khái niệm cần tách rõ
+## 2. Three Concepts to Keep Distinct
 
-### 2.1. Direct permission: quyền được cấp tại đối tượng đang xét
+### 2.1. Direct Permission: Permission Granted on the Target Object Itself
 
-Một grant trực tiếp có thể được biểu diễn bằng bộ ba:
+A direct grant can be represented by a triple:
 
 ```text
 (user:mai, viewer, document:budget-2026)
 ```
 
-Mai được gán quan hệ viewer trực tiếp với tài liệu. Nếu tài liệu đổi thư mục nhưng grant này vẫn tồn tại, Mai có thể tiếp tục đọc theo policy viewer của ứng dụng.
+Mai is assigned the direct viewer relation with the document. If the document changes folders while this grant remains, Mai can continue reading under the application's viewer policy.
 
-### 2.2. Inherited permission: quyền đến qua một đường quan hệ
+### 2.2. Inherited Permission: Permission Arriving Through a Relationship Path
 
-Một đường kế thừa đơn giản gồm hai quan hệ:
+A simple inheritance path consists of two relationships:
 
 ```text
 (user:lan, viewer, folder:hr)
 (folder:hr, parent, document:budget-2026)
 ```
 
-Ở đây, bộ ba thứ hai dùng cách viết `(subject, relation, object)`: `folder:hr` là parent của `document:budget-2026`. Có thể diễn đạt tương đương là `parent(document:budget-2026) = folder:hr`.
+Here, the second triple uses `(subject, relation, object)` notation: `folder:hr` is the parent of `document:budget-2026`. Equivalently, `parent(document:budget-2026) = folder:hr`.
 
-Nếu model cho phép kế thừa viewer từ parent, quyền đọc của Lan trên tài liệu được suy ra từ đường này. Không cần tạo một cạnh viewer trực tiếp cho Lan trên mọi tài liệu con.
+If the model allows inheriting viewer from parent, Lan's read permission on the document is derived from this path. There is no need to create a direct viewer edge for Lan on every child document.
 
-Tài liệu [OpenFGA về parent–child objects](https://openfga.dev/docs/modeling/parent-child) minh họa cách một quan hệ của người dùng với thư mục ảnh hưởng đến quyền trên tài liệu thông qua model được cấu hình. Quan hệ parent và quy tắc suy ra đều cần được định nghĩa; không chỉ tạo liên kết chứa tài liệu là đủ.
+[OpenFGA's documentation on parent–child objects](https://openfga.dev/docs/modeling/parent-child) illustrates how a user's relationship with a folder affects permissions on documents through a configured model. Both the parent relationship and the derivation rule must be defined; merely creating a containment link is not enough.
 
-### 2.3. Effective permission: quyền cuối cùng sau khi áp dụng policy
+### 2.3. Effective Permission: Final Permission After Applying Policy
 
-Quyền hiệu lực là kết quả xét các nguồn quyền cùng những điều kiện bắt buộc. Một mô hình đơn giản có thể dùng:
+Effective permission is the result of evaluating permission sources along with mandatory conditions. A simple model might use:
 
 ```text
-được đọc tài liệu =
-    điều kiện danh tính và tenant hợp lệ
-    AND trạng thái tài nguyên cho phép
-    AND (quyền đọc trực tiếp OR quyền đọc kế thừa)
+can read document =
+    valid identity and tenant conditions
+    AND resource state permits
+    AND (direct read permission OR inherited read permission)
 ```
 
-Nếu có quy tắc chặn, ngoại lệ hoặc yêu cầu xác thực bổ sung, chúng cũng phải tham gia quyết định theo cách kết hợp đã được định nghĩa.
+If there are blocking rules, exceptions, or additional authentication requirements, they must also participate in the decision per the defined combination rules.
 
-| Khái niệm | Nơi xuất phát | Khi đổi parent có thể thay đổi không? |
+| Concept | Origin | Can It Change When Parent Changes? |
 | --- | --- | --- |
-| Quyền trực tiếp | Grant trên chính tài nguyên | Không nhất thiết, nếu grant được giữ nguyên |
-| Quyền kế thừa | Quan hệ với tài nguyên khác và quy tắc truyền quyền | Có |
-| Quyền hiệu lực | Toàn bộ policy, quan hệ và điều kiện đang áp dụng | Có, kể cả khi grant trực tiếp không đổi |
+| Direct permission | Grant on the resource itself | Not necessarily, if grant is kept |
+| Inherited permission | Relationships with other resources and propagation rules | Yes |
+| Effective permission | Full policy, relationships, and active conditions | Yes, even when direct grants do not change |
 
-Không tìm thấy grant trực tiếp chưa đủ để kết luận người dùng không có quyền. Ngược lại, tìm thấy một đường cấp quyền cũng chưa đủ nếu điều kiện bắt buộc của toàn policy không đạt.
+Failing to find a direct grant is insufficient to conclude the user lacks permission. Conversely, finding one permission-granting path is also insufficient if mandatory conditions of the full policy are unmet.
 
-## 3. Một mô hình kế thừa cha–con cụ thể
+## 3. A Concrete Parent–Child Inheritance Model
 
-### 3.1. Cấu trúc tài nguyên minh họa
+### 3.1. Illustrative Resource Structure
 
-Xét ứng dụng lưu tài liệu cho nhiều doanh nghiệp. Trong tenant A có cây sau:
+Consider an application storing documents for multiple enterprises. In tenant A, the following tree exists:
 
 ```text
 folder:hr
@@ -88,20 +88,20 @@ folder:hr
     └── document:hiring-plan
 ```
 
-Ứng dụng sử dụng các quan hệ trực tiếp sau:
+The application uses the following direct relationships:
 
 ```text
-Lan là viewer của folder:hr
-Nam là editor của folder:planning
-Mai là viewer trực tiếp của document:budget-2026
-Huy là owner trực tiếp của document:budget-2026
+Lan is viewer of folder:hr
+Nam is editor of folder:planning
+Mai is direct viewer of document:budget-2026
+Huy is direct owner of document:budget-2026
 ```
 
-Mỗi đối tượng có tối đa một parent; parent phải là folder cùng tenant. Cây không có chu trình. Đây là lựa chọn của ví dụ, không phải ràng buộc chung cho mọi hệ thống ReBAC.
+Each object has at most one parent; parent must be a folder in the same tenant. The tree has no cycles. These are choices of the example, not universal constraints for every ReBAC system.
 
-### 3.2. Chọn permission nào được truyền
+### 3.2. Choosing Which Permissions Propagate
 
-Policy của ví dụ quy định:
+The example's policy specifies:
 
 ```text
 local_read(user, object)
@@ -128,78 +128,78 @@ can_transfer_ownership(user, object)
     = owner(user, object)
 ```
 
-Nếu không có parent, nhánh kế thừa không tạo quyền. Đây là ký pháp giải thích policy; nó không phải đoạn cấu hình dùng nguyên văn cho mọi engine.
+If there is no parent, the inheritance branch produces no permission. This is notation for explaining policy; it is not verbatim configuration for every engine.
 
-Các công thức trên mô tả nguồn cấp quyền. Điều kiện tài khoản, phiên, membership, tenant và trạng thái tài nguyên vẫn phải được kiểm tra ở policy đầy đủ.
+The formulas above describe permission-granting sources. Account, session, membership, tenant, and resource-state conditions still must be checked in the full policy.
 
-Với lựa chọn này, quyền đọc và sửa được truyền xuống. Quyền quản lý chia sẻ và chuyển ownership chỉ đến từ owner trực tiếp của đối tượng đang xét. Owner của thư mục cha có thể đọc hoặc sửa tài liệu con theo quy tắc truyền permission, nhưng không trở thành owner trực tiếp của tài liệu con.
+With this choice, read and edit permissions propagate downward. Share-management and ownership-transfer permissions come only from the direct owner of the object under consideration. A parent folder's owner can read or edit child documents under permission-propagation rules, yet does not become the direct owner of child documents.
 
-### 3.3. Kết quả với từng người dùng
+### 3.3. Results per User
 
-| Chủ thể | Đọc budget-2026 | Sửa budget-2026 | Chuyển ownership của budget-2026 |
+| Subject | Read budget-2026 | Edit budget-2026 | Transfer ownership of budget-2026 |
 | --- | --- | --- | --- |
-| Lan | Có, qua quyền đọc của hr | Không từ các quan hệ đã nêu | Không |
-| Nam | Có, qua quyền editor của planning | Có, qua planning | Không |
-| Mai | Có, từ viewer trực tiếp | Không từ các quan hệ đã nêu | Không |
-| Huy | Có, từ owner trực tiếp | Có, từ owner trực tiếp | Có nếu các điều kiện khác đạt |
+| Lan | Yes, via read permission on hr | No from stated relationships | No |
+| Nam | Yes, via editor permission on planning | Yes, via planning | No |
+| Mai | Yes, from direct viewer | No from stated relationships | No |
+| Huy | Yes, from direct owner | Yes, from direct owner | Yes if other conditions are met |
 
-Quyền từ cha xuống con không tự chạy theo chiều ngược lại. Mai được đọc budget-2026 không có nghĩa Mai được liệt kê mọi tài liệu trong planning. Nam được sửa tài liệu trong planning cũng không vì thế được sửa folder:hr.
+Permissions from parent to child do not run in the reverse direction automatically. Mai being able to read budget-2026 does not mean Mai can list every document in planning. Nam being able to edit documents in planning likewise does not allow editing folder:hr.
 
-Để giao diện hiển thị đường dẫn, sản phẩm có thể có permission riêng cho tên thư mục hoặc điều hướng. Không nên vô tình cấp quyền đọc toàn bộ cây chỉ để hiển thị breadcrumb của một tài liệu được chia sẻ trực tiếp.
+For the UI to show the path, a product may have a separate permission for folder names or navigation. Do not inadvertently grant read access to the entire tree just to display breadcrumbs of a directly shared document.
 
-## 4. Kế thừa quyền khác với sao chép quyền
+## 4. Inherited Permission Differs from Copying Permissions
 
-### 4.1. Suy ra tại thời điểm kiểm tra
+### 4.1. Deriving at Check Time
 
-Nếu hệ thống đánh giá từ đồ thị quan hệ, chỉ cần lưu grant ở cấp cha và liên kết parent. Khi thêm tài liệu con mới, nó có thể nhận quyền kế thừa ngay theo model, không cần ghi lại grant cho từng người dùng.
+If the system evaluates from the relationship graph, it only needs to store grants at the parent level and parent links. When adding a new child document, it can receive inherited permissions immediately under the model, without rewriting grants for each user.
 
-Khi gỡ viewer của Lan tại hr, đường kế thừa qua hr không còn hợp lệ đối với các lần đánh giá dùng dữ liệu cập nhật. Tuy nhiên, Lan có thể vẫn có đường truy cập khác hoặc kết quả cũ trong cache; việc thu hồi thực tế cần xét cả hai.
+When removing Lan's viewer on hr, the inheritance path through hr ceases to be valid for evaluations using updated data. However, Lan might still have another access path or stale cached results; real revocation must examine both.
 
-### 4.2. Sao chép grant xuống tài nguyên con
+### 4.2. Copying Grants Down to Child Resources
 
-Một ứng dụng khác có thể sao chép ACL của cha vào con khi tạo tài nguyên. Nếu các bản sao trở thành grant độc lập, gỡ grant ở cha không nhất thiết xóa chúng. Đây là hành vi khác với kế thừa động.
+Another application might copy the parent's ACL onto the child upon resource creation. If those copies become independent grants, removing the grant on the parent does not necessarily delete them. This differs from dynamic inheritance.
 
-Nếu dùng bảng quyền đã tính sẵn để tăng tốc, cần giữ được nguồn gốc và quy tắc cập nhật. Bảng đó có thể là bản sao dẫn xuất của policy, nhưng chỉ đúng khi các thay đổi ở grant, membership, parent và model được phản ánh phù hợp.
+If using a precomputed permissions table to accelerate checks, retain provenance and update rules. That table can be a derived replica of policy, but is accurate only when changes to grants, memberships, parents, and models are reflected appropriately.
 
-| Cách triển khai | Khi gỡ quyền tại cha | Trách nhiệm chính |
+| Implementation Approach | When Removing Permission at Parent | Key Responsibility |
 | --- | --- | --- |
-| Suy ra từ quan hệ khi kiểm tra | Đường kế thừa không còn nếu dữ liệu đọc đã cập nhật | Nhất quán dữ liệu, truy vấn và cache |
-| Sao chép thành grant trực tiếp độc lập | Grant ở con có thể còn | Định nghĩa rõ hành vi sao chép và thu hồi |
-| Tính sẵn quyền hiệu lực | Phụ thuộc việc cập nhật dữ liệu dẫn xuất | Theo dõi phụ thuộc, phiên bản và độ trễ |
+| Derive from relationships at check time | Inheritance path disappears if read data is updated | Data, query, and cache consistency |
+| Copy into independent direct grants | Grants on child may remain | Explicitly define copy and revocation behavior |
+| Precompute effective permissions | Depends on updating derived data | Track dependencies, versions, and lag |
 
-Không nên dùng tên “inherit” cho một cơ chế sao chép một lần mà không giải thích khác biệt. Người quản trị có thể tưởng đã thu hồi ở cấp cha trong khi quyền tại con vẫn còn.
+Never name a one-time copy mechanism “inherit” without explaining the difference. Administrators might assume they revoked at the parent level while permissions at the child remain.
 
-## 5. Nhiều đường cấp quyền, quy tắc chặn và điểm dừng kế thừa
+## 5. Multiple Permission Paths, Blocking Rules, and Inheritance Breaks
 
-### 5.1. Gỡ một đường không phải gỡ mọi đường
+### 5.1. Removing One Path Is Not Removing All Paths
 
-Nếu Lan vừa là viewer của hr, vừa là viewer trực tiếp của budget-2026, việc gỡ viewer ở hr chỉ xóa một nguồn quyền. Lan vẫn có thể đọc budget-2026 qua grant trực tiếp.
+If Lan is both viewer of hr and direct viewer of budget-2026, removing viewer on hr deletes only one permission source. Lan can still read budget-2026 via the direct grant.
 
-Tương tự, quyền có thể đi qua nhóm:
+Similarly, permissions can pass through groups:
 
 ```text
-Lan là member của team:finance
-team:finance được đọc folder:planning
-budget-2026 nằm trong planning
+Lan is a member of team:finance
+team:finance can read folder:planning
+budget-2026 resides in planning
 ```
 
-Đường này kết hợp hai kiểu suy ra: membership của nhóm và kế thừa tài nguyên. Cần xem xét cả grant trên tài nguyên lẫn thành viên nhóm khi giải thích hoặc thu hồi quyền.
+This path combines two forms of derivation: group membership and resource inheritance. Examine both resource grants and group memberships when explaining or revoking permissions.
 
-### 5.2. Không có allow trực tiếp không đồng nghĩa có deny
+### 5.2. Absence of Direct Allow Is Not Synonymous with Deny
 
-Một danh sách viewer trực tiếp rỗng chỉ cho biết không có viewer được gán trực tiếp. Nó không tự chặn quyền đọc từ parent.
+An empty direct-viewer list only indicates no viewer was directly assigned. It does not block read permissions from parent.
 
-Nếu cần một tài liệu riêng tư nằm dưới thư mục chia sẻ rộng, sản phẩm phải có cơ chế rõ ràng, chẳng hạn:
+If a private document must sit under a broadly shared folder, the product needs an explicit mechanism, such as:
 
-- Đặt tài liệu trong một nhánh có phạm vi chia sẻ phù hợp.
-- Có cấu hình dừng kế thừa được policy hỗ trợ.
-- Có quy tắc chặn người dùng hoặc nhóm theo cách kết hợp đã định nghĩa.
+- Placing the document in a branch with an appropriate sharing scope.
+- Providing an inheritance-stopping configuration supported by policy.
+- Having user or group blocking rules with a defined combination method.
 
-Không tự giả định rằng một grant ở con luôn ghi đè mọi grant ở cha. Mô hình dùng phép hợp các nguồn allow thường không có hành vi “cấp gần hơn thắng” nếu không được bổ sung quy tắc đó.
+Never assume a grant on a child always overrides every grant on a parent. Models using union of allow sources generally lack “closer level wins” behavior unless that rule is explicitly added.
 
-### 5.3. Điểm dừng phải gắn với permission cụ thể
+### 5.3. Breakpoints Must Attach to Specific Permissions
 
-Một biến thể của policy có thể viết:
+A policy variant might be written:
 
 ```text
 can_read(user, object) =
@@ -207,55 +207,55 @@ can_read(user, object) =
     OR (object.inheritRead AND can_read(user, parent(object)))
 ```
 
-Khi `inheritRead = false`, nhánh đọc từ parent bị ngắt ở đối tượng đó. Các grant đọc trực tiếp vẫn có thể hoạt động. Việc ngắt quyền đọc không tự ngắt quyền sửa hoặc quản lý nếu các permission ấy dùng công thức khác.
+When `inheritRead = false`, the read branch from parent is cut at that object. Direct read grants can still operate. Cutting read permission does not automatically cut edit or management permissions if those permissions use different formulas.
 
-Thay đổi cấu hình kế thừa là thay đổi policy có tác động đến truy cập. Trong mô hình dừng ở giữa cây, các đối tượng con sâu hơn cũng có thể bị ảnh hưởng. Không nên cho mọi editor được sửa cờ này chỉ vì họ có quyền sửa nội dung.
+Changing inheritance configuration is a policy change with access impact. In a mid-tree stopping model, deeper child objects can also be affected. Do not let every editor modify this flag just because they have content-editing permission.
 
-### 5.4. Allow và deny cần quy tắc kết hợp
+### 5.4. Allow and Deny Need Combination Rules
 
-Nếu có deny, phải xác định nó áp dụng tại đối tượng nào, truyền theo chiều nào và có ưu tiên ra sao. Ví dụ, một deny ở folder có chặn cả grant trực tiếp của tài liệu con hay không là quyết định thiết kế.
+If deny exists, specify which object it applies to, which direction it propagates, and what precedence it has. For example, whether a deny on a folder blocks direct grants on child documents is a design decision.
 
-Không nên chèn một điều kiện `if denied then false` tùy ý vào một phần đường duyệt mà không xét các nhánh khác. Với nhiều policy hoặc nhiều parent, việc kết hợp kết quả cần nhất quán trên toàn mô hình.
+Never inject an arbitrary `if denied then false` check into one portion of a traversal without considering other branches. With multiple policies or multiple parents, combining outcomes must be consistent across the whole model.
 
-Ví dụ triển khai chính trong bài dùng một cây, các grant allow và điều kiện bắt buộc; chưa triển khai deny hay cấu hình dừng kế thừa. Những tính năng đó cần được mô hình và kiểm thử riêng khi bổ sung.
+The main implementation in this lesson uses a single tree, allow grants, and mandatory conditions; it does not yet implement deny or inheritance-break configurations. Those features must be modeled and tested separately when added.
 
-## 6. Ranh giới tenant và tính hợp lệ của cấu trúc
+## 6. Tenant Boundaries and Structural Validity
 
-### 6.1. Parent là dữ liệu bảo mật
+### 6.1. Parent Is Security-Sensitive Data
 
-Một editor có thể thử thay `parentId` của tài liệu để đưa nó vào một thư mục mà mình quản lý. Nếu backend coi parent chỉ là metadata mô tả, thao tác này có thể tạo một đường cấp quyền mới ngoài ý định.
+An editor might try changing a document's `parentId` to move it into a folder they manage. If the backend treats parent merely as descriptive metadata, this operation can create an unintended new permission-granting path.
 
-Quan hệ parent cần được quản lý bằng luồng được ủy quyền. Không cho phép API sửa tiêu đề tự động cập nhật thêm parent từ JSON vì DTO được ánh xạ quá rộng.
+The parent relationship must be managed through an authorized workflow. Do not let a title-editing API automatically update parent from JSON due to overly broad DTO mapping.
 
-Việc đổi parent còn có thể mở tài liệu cho một nhóm người mới. Vì vậy, quyền sửa nội dung không nhất thiết bao gồm quyền di chuyển tài nguyên hoặc thay đổi phạm vi chia sẻ.
+Changing parent can also expose the document to a new group of people. Hence, content-editing permission does not necessarily include permission to move resources or change sharing scope.
 
-### 6.2. Không truyền quyền xuyên tenant ngoài policy
+### 6.2. Do Not Propagate Permissions Across Tenants Outside Policy
 
-Trong ví dụ, mọi cạnh parent phải nối hai đối tượng cùng tenant. Khi đọc một tài liệu thuộc tenant A, hệ thống không được đi theo một parent thuộc tenant B rồi dùng quyền của B để cho phép trên A.
+In the example, every parent edge must connect two objects in the same tenant. When reading a document in tenant A, the system must not follow a parent in tenant B and use B's permissions to allow access in A.
 
-Ràng buộc này cần được kiểm tra ở lúc ghi quan hệ và được bảo vệ ở đường đánh giá. Nếu dữ liệu cấu trúc bị lỗi, backend không nên chọn một nhánh cho quyền rộng hơn để tiếp tục.
+This constraint must be checked when writing relationships and guarded on the evaluation path. If structural data is corrupted, the backend must not pick a broader-permission branch to continue.
 
-Chia sẻ liên tenant nếu được hỗ trợ là một nghiệp vụ riêng. Nó cần quan hệ, chủ thể nhận, điều kiện tổ chức và permission cụ thể; không dùng một cạnh parent bất hợp lệ để tạo hành vi chia sẻ ngầm.
+Cross-tenant sharing, if supported, is a separate business workflow. It requires specific relationships, receiving subjects, organizational conditions, and permissions; never use an invalid parent edge to create implicit sharing behavior.
 
-### 6.3. Cây, đồ thị nhiều parent và chu trình
+### 6.3. Trees, Multi-Parent Graphs, and Cycles
 
-Một cây có tối đa một parent cho mỗi đối tượng. Một đồ thị có thể cho phép nhiều parent, khi đó phải chọn cách kết hợp: quyền từ bất kỳ parent nào, từ tất cả parent hay từ các loại quan hệ khác nhau.
+A tree has at most one parent per object. A graph may permit multiple parents, in which case a combination rule must be chosen: permissions from any parent, from all parents, or from different relationship types.
 
-Trong model dùng phép hợp, chỉ cần một đường hợp lệ có thể tạo quyền. Nhưng điều kiện bắt buộc như tenant, trạng thái tài khoản hoặc một quy tắc chặn toàn cục vẫn phải được giữ. Nhiều parent không có nghĩa điều kiện an toàn của toàn policy trở thành tùy chọn.
+In a model using union, a single valid path can grant permission. Yet mandatory conditions like tenant, account status, or a global blocking rule still must hold. Multiple parents do not make overall policy safety conditions optional.
 
-Chu trình như `A -> B -> C -> A` có thể khiến cách duyệt ngây thơ lặp vô hạn. Hệ thống nên kiểm tra khi ghi, theo dõi nút trên đường duyệt và có giới hạn tài nguyên đánh giá. Nếu dùng giới hạn độ sâu, chạm giới hạn không phải bằng chứng người dùng được phép.
+Cycles such as `A -> B -> C -> A` can cause naive traversals to loop infinitely. The system should check on write, track nodes on the traversal path, and enforce evaluation resource limits. If depth limits are used, hitting the limit is never proof the user is permitted.
 
-Với đồ thị nhiều nhánh, một tập visited dùng sai có thể làm bỏ qua đường hợp lệ. Cần phân biệt phát hiện chu trình trên đường đang xét với ghi nhớ kết quả đã tính; nếu có memoization thì khóa phải phản ánh subject, permission, đối tượng và snapshot/policy liên quan.
+In multi-branch graphs, a misused visited set can skip valid paths. Distinguish cycle detection on the current traversal path from memoizing computed results; if memoization is used, the key must reflect subject, permission, object, and relevant snapshot/policy.
 
-## 7. Ví dụ Java: tính quyền đọc và sửa trên một cây
+## 7. Java Example: Computing Read and Edit Permissions on a Tree
 
-### 7.1. Phạm vi của ví dụ
+### 7.1. Scope of the Example
 
-Đoạn mã sau thực hiện model một parent và phép hợp các nguồn allow ở mục 3. Ngoài kiểm tra danh tính và membership, ví dụ chọn quy tắc bổ sung: tài nguyên đích và mọi ancestor trên đường đến gốc phải còn hoạt động, cùng tenant và có cấu trúc hợp lệ.
+The code below implements the single-parent model and union of allow sources from section 3. Beyond checking identity and membership, the example adopts an additional rule: the target resource and every ancestor on the path to the root must be active, belong to the same tenant, and have valid structure.
 
-Ứng dụng cung cấp một snapshot quan hệ nhất quán từ nguồn có thẩm quyền. Snapshot phải chứa chuỗi ancestor cần kiểm tra, kể cả khi người dùng không được cấp riêng permission liệt kê các thư mục đó. Backend được đọc cấu trúc để đánh giá quyền không có nghĩa được trả toàn bộ cấu trúc ấy cho người gọi.
+The application supplies a consistent relationship snapshot from an authoritative source. The snapshot must include the ancestor chain to check, even when the user has not been separately granted permission to list those folders. The backend reading structure to evaluate permissions does not mean it may return that entire structure to the caller.
 
-`Context` là dữ liệu nội bộ từ lớp xác thực và kiểm tra membership; không nhận các trường Boolean từ request body. Ví dụ không hỗ trợ nhóm lồng nhau, nhiều parent, deny hoặc điểm dừng kế thừa.
+`Context` is internal data from the authentication and membership-check layer; do not accept its Boolean fields from the request body. The example does not support nested groups, multiple parents, deny, or inheritance breakpoints.
 
 ```java
 import java.util.HashSet;
@@ -362,52 +362,52 @@ public final class InheritedPermissionPolicy {
 }
 ```
 
-### 7.2. Vì sao chưa trả allow ngay khi gặp một grant?
+### 7.2. Why Not Return Allow Immediately Upon Finding One Grant?
 
-Biến `granted` ghi nhận đã tìm thấy nguồn cấp quyền, nhưng hàm tiếp tục kiểm tra chuỗi ancestor. Đây là lựa chọn thận trọng của ví dụ vì model yêu cầu toàn bộ chuỗi có cấu trúc hợp lệ, cùng tenant và đang hoạt động.
+The `granted` variable records that a permission-granting source was found, yet the function keeps checking the ancestor chain. This is a conservative choice of the example because the model requires the entire chain to be structurally valid, same-tenant, and active.
 
-Nếu parent bị thiếu, có chu trình hoặc vượt giới hạn, hàm trả `INDETERMINATE`, ngay cả khi đã gặp grant trực tiếp. Với quy tắc này, dữ liệu cấu trúc lỗi không được dùng để cấp quyền. Đây không phải quy tắc đánh giá duy nhất của mọi engine: một model khác có thể cho phép khi đã chứng minh được một nhánh allow độc lập và mọi điều kiện bắt buộc liên quan đều đạt.
+If a parent is missing, has a cycle, or exceeds the limit, the function returns `INDETERMINATE` even when a direct grant was already found. With this rule, corrupted structural data is not used to grant permissions. This is not the only evaluation rule across all engines: another model might allow once an independent allow branch is proven and all related mandatory conditions pass.
 
-Điểm thực thi chỉ thực hiện thao tác khi nhận `ALLOW`. `DENY` biểu thị các điều kiện đã xét không cho phép; `INDETERMINATE` biểu thị không đánh giá được hợp lệ. Không được biến lỗi đọc parent hoặc lỗi dựng snapshot thành một danh sách quyền trống rồi tự cho phép.
+The enforcement point executes the operation only when receiving `ALLOW`. `DENY` indicates the evaluated conditions disallow it; `INDETERMINATE` indicates valid evaluation could not complete. Never turn a parent-read error or snapshot-construction error into an empty permission list or allow by default.
 
-Giới hạn 64 là số nút tối đa trên đường kiểm tra, tính cả đối tượng đích. Nó chỉ phục vụ ví dụ. Một đường gồm 64 nút có gốc ở nút cuối vẫn có thể được đánh giá; nếu cần đi tiếp đến nút thứ 65 thì kết quả không xác định. Giới hạn phải phù hợp với cấu trúc hợp lệ mà sản phẩm cam kết hỗ trợ.
+The limit 64 is the maximum number of nodes on the checked path, including the target object. It serves only as an example. A 64-node path rooted at the last node can still complete evaluation; needing to step to a 65th node yields indeterminate. Limits must suit the valid structures the product commits to supporting.
 
-`Set.copyOf` và `Map.copyOf` giúp tránh sửa các collection của snapshot sau khi tạo. Chúng không tự chứng minh rằng dữ liệu đã được đọc từ một phiên bản nhất quán của database. Hệ thống vẫn cần cơ chế snapshot, phiên bản hoặc giao dịch phù hợp ở lớp cung cấp dữ liệu.
+`Set.copyOf` and `Map.copyOf` prevent mutating snapshot collections after construction. They do not prove the data was read from a consistent database version. The system still needs snapshots, versions, or transactions at the data-providing layer.
 
-Nếu dữ liệu collection không hợp lệ khiến việc dựng record thất bại, lớp gọi phải chặn thao tác cần quyết định quyền và xử lý lỗi; không bắt exception rồi mặc định trả allow.
+If invalid collection data causes record construction to fail, the caller must block the authorization-dependent operation and handle the error; never catch the exception and default to returning allow.
 
-### 7.3. Độ phức tạp và phạm vi mở rộng
+### 7.3. Complexity and Scaling Scope
 
-Với cây một parent và phép tra cứu map trung bình hằng số, việc kiểm tra cần đi qua tối đa số nút trên chuỗi ancestor. Tập `path` cũng tăng theo chiều dài chuỗi. Đây là cách minh họa dễ quan sát, không phải một engine quyền tổng quát.
+With a single-parent tree and average constant-time map lookup, checking traverses at most the number of nodes in the ancestor chain. The `path` set also grows with chain length. This is an easily observable illustration, not a general-purpose permission engine.
 
-Khi chuyển sang nhiều parent hoặc nhóm lồng nhau, số nhánh có thể tăng. Cần giới hạn tổng công việc, phát hiện chu trình đúng và tận dụng kết quả đã tính trong cùng snapshot. Không mở rộng mã bằng cách đệ quy không giới hạn hoặc mặc định lỗi ở một nhánh luôn có thể bỏ qua.
+When moving to multiple parents or nested groups, branch counts can grow. Bound total work, detect cycles properly, and reuse computed results within the same snapshot. Never scale code via unbounded recursion or by assuming errors in one branch can always be ignored.
 
-## 8. Thay parent hoặc di chuyển tài nguyên là thay đổi quyền
+## 8. Changing Parent or Moving Resources Is a Permission Change
 
-### 8.1. Tập người được truy cập có thể đổi mà grant trực tiếp giữ nguyên
+### 8.1. The Accessible User Set Can Change While Direct Grants Stay Intact
 
-Giả sử budget-2026 được chuyển từ planning sang một thư mục chung company-wide. Policy đọc của thư mục đích có thể làm tài liệu xuất hiện với toàn bộ nhân viên, dù danh sách viewer trực tiếp của tài liệu không thay đổi.
+Suppose budget-2026 is moved from planning to a company-wide folder. The destination folder's read policy can make the document visible to all employees even though the document's direct viewer list has not changed.
 
-Theo chiều ngược lại, chuyển tài liệu sang một nhánh hạn chế hơn có thể thu hồi các đường kế thừa từ vị trí cũ. Tuy nhiên, grant trực tiếp hoặc nhóm khác vẫn có thể giữ quyền.
+Conversely, moving a document into a more restricted branch can revoke inherited paths from the old location. However, direct grants or other groups may still preserve access.
 
-Vì thế, một API di chuyển cần kiểm tra riêng quyền tại nguồn, quyền đặt tài nguyên vào đích và quyền thay đổi phạm vi truy cập theo policy của sản phẩm. Một người chỉ được xem thư mục đích không nhất thiết được phép đưa tài liệu nhạy cảm vào đó.
+Therefore, a move API must separately check permission at the source, permission to place the resource in the destination, and permission to change access scope under product policy. Someone permitted only to view the destination folder is not necessarily allowed to bring sensitive documents into it.
 
-### 8.2. Những điều kiện cần kiểm tra khi di chuyển
+### 8.2. Conditions to Check When Moving
 
-Một luồng của ứng dụng ví dụ có thể gồm:
+A workflow in the example application might include:
 
-1. Xác thực người gọi, tenant và permission di chuyển đối tượng nguồn.
-2. Kiểm tra thư mục đích tồn tại, đúng loại, cùng tenant và cho phép nhận tài nguyên.
-3. Xác minh việc di chuyển không tạo chu trình hoặc vượt cấu trúc được hỗ trợ.
-4. Đánh giá thay đổi phạm vi quyền theo các quy tắc chia sẻ của sản phẩm.
-5. Cập nhật parent với điều kiện về phiên bản và các ràng buộc cần thiết.
-6. Ghi audit, cập nhật dữ liệu dẫn xuất và xử lý cache liên quan.
+1. Authenticate caller, tenant, and permission to move the source object.
+2. Verify destination folder exists, has the right type, is in the same tenant, and accepts the resource.
+3. Verify the move creates no cycle and does not exceed supported structure.
+4. Evaluate permission-scope changes under the product's sharing rules.
+5. Update parent with version conditions and required constraints.
+6. Record audits, update derived data, and handle related caches.
 
-Nếu di chuyển cả thư mục, những tài nguyên con sâu hơn cũng bị ảnh hưởng bởi đường kế thừa mới. Không chỉ so sánh permission của chính folder được di chuyển.
+If moving an entire folder, deeper child resources are also affected by the new inheritance path. Do not compare only the permissions of the moved folder itself.
 
-### 8.3. Cập nhật đồng thời và giới hạn của kiểm tra phiên bản
+### 8.3. Concurrent Updates and Limits of Version Checks
 
-Backend có thể ràng buộc thay đổi parent của đối tượng với phiên bản đã kiểm tra:
+The backend can bind an object's parent change to the checked version:
 
 ```sql
 UPDATE resource
@@ -418,72 +418,72 @@ WHERE tenant_id = :authorized_tenant_id
   AND structure_version = :expected_structure_version;
 ```
 
-Nếu không cập nhật được đúng một dòng, không coi thao tác di chuyển đã thành công. Đoạn SQL chỉ bảo vệ xung đột trên đối tượng được cập nhật; nó chưa thay thế kiểm tra quyền nguồn, đích và tính hợp lệ của cả cấu trúc.
+If exactly one row is not updated, do not consider the move successful. This SQL protects only against conflicts on the updated object; it does not replace source/destination permission checks and whole-structure validity.
 
-Ví dụ, hai giao dịch đồng thời đặt A dưới B và B dưới A có thể cùng thấy cấu trúc ban đầu không có chu trình. So sánh phiên bản riêng của A và B vẫn có thể không ngăn được kết quả có chu trình nếu cả hai thao tác đều commit.
+For example, two concurrent transactions placing A under B and B under A can both see an initially cycle-free structure. Comparing A's and B's individual versions still may not prevent a cyclic outcome if both operations commit.
 
-Để giữ bất biến toàn cây, cần cơ chế giao dịch, khóa hoặc tuần tự hóa thích hợp với các thay đổi cấu trúc liên quan. Khi dữ liệu nằm ở nhiều dịch vụ, phải thiết kế rõ nơi điều phối và cách bảo vệ trong khoảng trạng thái chưa đồng bộ.
+To preserve tree-wide invariants, use transactions, locking, or serialization suited to related structural changes. When data resides across multiple services, explicitly design the coordinator and protection during out-of-sync intervals.
 
-Tương tự, một quyết định cho phép sửa tài liệu ở thời điểm T1 có thể dựa trên parent cũ. Nếu parent đổi ở T2 trước khi ghi nội dung, hệ thống cần cơ chế bảo đảm thao tác vẫn được ủy quyền theo mức nhất quán đã cam kết. Chỉ kiểm tra quyền một lần tại giao diện không giải quyết thay đổi này.
+Similarly, a decision allowing document editing at time T1 may rely on the old parent. If parent changes at T2 before content is written, the system needs mechanisms ensuring the operation remains authorized under committed consistency. Checking permission once in the UI does not address this change.
 
-## 9. Thu hồi quyền, cache và tính nhất quán
+## 9. Revocation, Caching, and Consistency
 
-### 9.1. Phạm vi phụ thuộc rộng hơn tài nguyên đích
+### 9.1. Dependency Scope Is Broader Than the Target Resource
 
-Quyết định đọc một tài liệu có thể phụ thuộc vào grant trên thư mục gốc, membership của một nhóm và đường parent qua nhiều cấp. Cache chỉ theo `(user, document)` có thể giữ một kết luận cũ sau khi bất kỳ phụ thuộc nào thay đổi.
+A decision to read a document can depend on grants at the root folder, group memberships, and multi-level parent paths. Caching keyed solely by `(user, document)` can keep a stale conclusion after any dependency changes.
 
-Những sự kiện có thể làm kết quả cũ mất hiệu lực gồm:
+Events that can invalidate an old result include:
 
-- Gỡ hoặc cấp grant ở bất kỳ ancestor có ảnh hưởng.
-- Thay đổi membership của nhóm tham gia đường cấp quyền.
-- Đổi parent của tài liệu hoặc một ancestor.
-- Thay đổi điểm dừng kế thừa hay quy tắc kết hợp.
-- Thay model permission hoặc trạng thái tenant, tài khoản, phiên.
-- Thay trạng thái tài nguyên nếu trạng thái tham gia policy.
+- Removing or granting permissions at any affecting ancestor.
+- Membership changes in groups participating in permission paths.
+- Changing the parent of the document or an ancestor.
+- Changing inheritance breakpoints or combination rules.
+- Changing the permission model or tenant, account, or session status.
+- Changing resource state if state participates in policy.
 
-Chỉ tăng phiên bản của tài liệu đích khi sửa nội dung không đủ phản ánh việc một grant ở folder cha vừa bị thu hồi. Cần theo dõi hoặc đại diện được các phụ thuộc quyền liên quan.
+Bumping only the target document's version on content edits does not reflect a parent folder grant having just been revoked. Track or represent relevant permission dependencies.
 
-### 9.2. Những cách quản lý dữ liệu dẫn xuất
+### 9.2. Ways to Manage Derived Data
 
-Có thể cân nhắc các thiết kế sau, tùy quy mô và yêu cầu:
+Consider the following designs depending on scale and requirements:
 
-| Cách làm | Điểm cần kiểm soát |
+| Approach | Points to Control |
 | --- | --- |
-| Đánh giá trên nguồn quan hệ có mức nhất quán phù hợp | Chi phí truy vấn và trạng thái mà nguồn thực sự bảo đảm |
-| Cache kèm phụ thuộc và invalidation | Tác động từ ancestor, nhóm và thay đổi model |
-| Dùng một authorization revision chung cho phạm vi | Làm mất cache rộng, khả năng tạo điểm nóng |
-| Tính sẵn quyền hoặc quan hệ bao đóng | Cập nhật khi cấu trúc hoặc grant đổi, khoảng trễ thu hồi |
-| TTL ngắn cùng kiểm tra bổ sung cho hành động nhạy cảm | TTL vẫn cho phép một khoảng dùng quyền cũ |
+| Evaluate on relationship source with suitable consistency | Query cost and the state the source truly guarantees |
+| Cache with dependencies and invalidation | Impact from ancestors, groups, and model changes |
+| Use a shared authorization revision per scope | Broad cache churn, potential hot spots |
+| Precompute permissions or transitive closure | Updates when structure or grants change, revocation lag |
+| Short TTL plus extra check for sensitive actions | TTL still permits a window of stale permissions |
 
-Một revision chỉ có ý nghĩa nếu mọi thay đổi liên quan đều cập nhật nó và các đường thực thi kiểm tra nó đúng cách. Đưa một số phiên bản vào khóa cache không tự tạo ra tính nhất quán.
+A revision is meaningful only if every relevant change updates it and execution paths check it properly. Putting a version number into a cache key does not create consistency on its own.
 
-Tài liệu [OpenFGA về query consistency](https://openfga.dev/docs/interacting/consistency) phân biệt truy vấn có thể dùng cache với lựa chọn bỏ qua cache của engine. Khi tích hợp một sản phẩm cụ thể, cần hiểu bảo đảm thực tế của chế độ đọc; một tùy chọn ở engine không tự vô hiệu hóa cache HTTP hoặc cache riêng của ứng dụng.
+[OpenFGA's query consistency documentation](https://openfga.dev/docs/interacting/consistency) distinguishes queries that may use caches from an option bypassing the engine's cache. When integrating a specific product, understand the actual guarantees of each read mode; an engine option does not automatically invalidate HTTP caches or application-owned caches.
 
-### 9.3. Thu hồi là yêu cầu cần có giới hạn rõ ràng
+### 9.3. Revocation Requires Explicit Bounds
 
-Nếu người quản trị gỡ quyền đọc ở folder, sản phẩm cần biết khi nào các tài liệu bên dưới ngừng cho phép theo đường đó. “Đã xóa grant trong database” và “mọi endpoint đã dừng dùng quyền cũ” là hai mốc khác nhau trong hệ thống phân tán.
+If an administrator removes read permission on a folder, the product needs to know when documents underneath stop allowing access along that path. “Grant deleted in database” and “all endpoints stopped using stale permissions” are two different milestones in distributed systems.
 
-Có thể dùng transactional outbox để bảo đảm thay đổi và sự kiện đồng bộ không bị tách rời do lỗi sau commit. Tuy nhiên, outbox không làm cho mọi bản sao và cache cập nhật nguyên tử. Cần xử lý khoảng trễ, sự kiện lặp, sự kiện sai thứ tự và thất bại ở consumer.
+Transactional outbox can ensure changes and sync events do not split due to post-commit failures. However, outbox does not make all replicas and caches update atomically. Handle lag, duplicate events, out-of-order events, and consumer failures.
 
-Đối với thao tác có cam kết thu hồi chặt, có thể cần kiểm tra nguồn chuẩn hoặc một mốc phiên bản mà hệ thống thực sự hỗ trợ, thay vì chờ TTL. Phương án phải bao phủ mọi endpoint có liên quan, không chỉ trang xem chi tiết.
+For operations with strict revocation commitments, query the authoritative source or a version milestone the system genuinely supports rather than waiting for TTL. Solutions must cover every relevant endpoint, not just the detail page.
 
-Cache kết quả từ chối cũng cần được cập nhật khi cấp quyền mới. Nếu không, người dùng có thể tiếp tục bị chặn dù policy và quan hệ hiện tại đã cho phép. Lỗi không đọc được cấu trúc nên được phân biệt với một kết quả từ chối đã đánh giá đầy đủ.
+Cached deny results must also update when new permissions are granted. Otherwise, users can stay blocked even when current policy and relationships permit access. Errors reading structure should be distinguished from a fully evaluated deny.
 
-### 9.4. Download, tìm kiếm và tác vụ chạy nền
+### 9.4. Downloads, Search, and Background Tasks
 
-Một người bị gỡ quyền kế thừa vẫn có thể còn một URL tải đã phát hành. Cần hiểu URL đó có kiểm tra quyền tại lúc dùng hay tự mang quyền trong thời gian hiệu lực. Đổi grant không tự thu hồi được mọi cơ chế phát hành trước đó.
+Someone stripped of inherited permission might still hold an issued download URL. Understand whether that URL checks permissions at use time or carries its own authority during its validity window. Changing grants does not automatically revoke every previously issued mechanism.
 
-Tìm kiếm, số lượng kết quả và tên tài liệu cũng có thể tiết lộ dữ liệu. Việc chỉ lọc quyền ở trang chi tiết không đủ nếu một API danh sách trả toàn bộ metadata của tài liệu không được phép.
+Search, result counts, and document names can also disclose data. Filtering permissions only on the detail page is insufficient if a list API returns full metadata of unauthorized documents.
 
-Với tác vụ export chạy nền, quyết định ở thời điểm nhận yêu cầu có thể cũ vào lúc tạo hoặc giao kết quả. Cần quy định thời điểm đánh giá lại hoặc cơ chế ủy quyền giới hạn thời gian và phạm vi, cùng hành vi khi quyền gốc bị thu hồi.
+For background export tasks, a decision at request-receipt time can become stale by generation or delivery time. Specify re-evaluation points or time- and scope-bounded delegation mechanisms, along with behavior when source permissions are revoked.
 
-Quyền truy cập nên được kiểm tra tại backend cho từng yêu cầu liên quan. Đây cũng là khuyến nghị của [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
+Access permissions should be checked at the backend for every relevant request. This is also the recommendation of the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
 
-## 10. Giải thích quyết định và quản lý ngoại lệ
+## 10. Explaining Decisions and Managing Exceptions
 
-### 10.1. Lưu dấu vết của đường cấp quyền
+### 10.1. Recording the Trace of a Permission-Granting Path
 
-Khi người quản trị hỏi vì sao Lan đọc được tài liệu, câu trả lời “allowed=true” thường chưa đủ. Một dấu vết hữu ích có thể cho biết:
+When an administrator asks why Lan can read a document, answering “allowed=true” is usually not enough. A helpful trace can show:
 
 ```text
 subject: user:lan
@@ -498,81 +498,81 @@ policyVersion: document-access-v5
 authorizationRevision: rev-481
 ```
 
-Đây là dữ liệu minh họa, không phải một response chuẩn của mọi engine. Nếu có nhiều đường cấp quyền, một đường giải thích được tìm thấy không chứng minh đó là đường duy nhất. Muốn xác nhận thu hồi hoàn toàn phải xét những đường khác mà policy cho phép.
+This is illustrative data, not a standard response across all engines. If multiple permission paths exist, one explanation path found does not prove it is the only path. Confirming complete revocation requires evaluating other paths permitted by policy.
 
-Thông tin đường dẫn, tên thư mục và membership có thể nhạy cảm. API giải thích quyền cần được kiểm soát; người không được đọc thư mục cha không nên lấy được toàn bộ cấu trúc tổ chức chỉ bằng một endpoint debug.
+Path details, folder names, and memberships can be sensitive. Permission-explanation APIs must be controlled; someone not permitted to read a parent folder should not learn the entire organizational structure from a debug endpoint.
 
-### 10.2. Audit thay đổi quan hệ và policy
+### 10.2. Auditing Relationship and Policy Changes
 
-Khi grant hoặc parent thay đổi, có thể ghi actor, tenant, đối tượng, quan hệ cũ/mới, phiên bản, lý do và kết quả commit. Với thay đổi lớn, cần biết phạm vi ảnh hưởng để điều tra và khôi phục khi cần.
+When grants or parents change, record actor, tenant, objects, old/new relationships, versions, reason, and commit outcome. For large changes, know the blast radius for investigation and recovery when needed.
 
-Audit của quyết định truy cập khác với audit thay đổi policy. Một bản ghi cho phép đọc không thể thay thế lịch sử ai đã chia sẻ thư mục; một bản ghi gỡ grant cũng không tự chứng minh endpoint đã dùng dữ liệu mới.
+Access-decision audits differ from policy-change audits. A read-allow record cannot replace the history of who shared a folder; a grant-removal record also does not prove endpoints already use new data.
 
-Không cần ghi token, bí mật phiên hoặc toàn bộ nội dung tài liệu. Tập dữ liệu lưu lại phải đủ phục vụ mục đích truy vết, có thời hạn và quyền truy cập thích hợp.
+There is no need to log tokens, session secrets, or full document content. Stored data must suffice for traceability, with appropriate retention and access controls.
 
-### 10.3. Kiểm soát số lượng ngoại lệ
+### 10.3. Controlling the Number of Exceptions
 
-Kế thừa giúp giảm số grant phải quản lý. Nếu mọi tài liệu con đều có nhiều quy tắc dừng, deny và grant riêng, người quản trị có thể khó dự đoán quyền hiệu lực.
+Inheritance reduces the number of grants to manage. If every child document accumulates many stop rules, denies, and individual grants, administrators can find effective permissions hard to predict.
 
-Khi ngoại lệ quá nhiều, nên xem lại cách tổ chức tài nguyên hoặc ranh giới chia sẻ. Chia tài liệu theo các phạm vi truy cập ổn định thường dễ quản lý hơn một cây có cấu trúc chỉ phục vụ điều hướng nhưng lại bị dùng làm mô hình quyền không phù hợp.
+When exceptions proliferate, revisit resource organization or sharing boundaries. Grouping documents by stable access scopes is usually easier to manage than a tree whose structure serves navigation only and is misappropriated as an awkward permission model.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Mặc định có parent là kế thừa mọi quyền | Quyền quản trị lan rộng ngoài ý định | Định nghĩa riêng permission được truyền |
-| Coi quyền editor từ cha là ownership của con | Người sửa có thể chuyển owner hoặc chia sẻ sai | Tách quan hệ owner trực tiếp và permission suy ra |
-| Gỡ grant trực tiếp rồi kết luận đã hết quyền | Bỏ sót đường kế thừa hoặc nhóm | Xét quyền hiệu lực và các đường còn lại |
-| Dùng danh sách allow rỗng để biểu thị deny | Quyền từ cha vẫn có thể cho phép | Mô hình điểm dừng hoặc deny rõ ràng |
-| Cho editor đổi `parentId` qua API nội dung | Tạo hoặc thay đổi đường cấp quyền | Permission riêng cho thay đổi cấu trúc |
-| Chỉ kiểm tra parent mới thuộc cùng tenant khi tạo | Dữ liệu cập nhật có thể vượt ranh giới | Cưỡng chế ở mọi luồng ghi và bảo vệ đường đánh giá |
-| Không phát hiện chu trình hoặc giới hạn công việc | Lặp vô hạn, tiêu tốn tài nguyên | Kiểm tra cấu trúc và trả lỗi an toàn khi không đánh giá được |
-| Cache chỉ phụ thuộc phiên bản tài liệu | Không thấy thay đổi quyền ở ancestor | Theo dõi phụ thuộc quyền hoặc revision phù hợp |
-| Sao chép ACL nhưng mô tả như kế thừa động | Thu hồi ở cha không thu hồi các bản sao | Công bố đúng hành vi và quản lý dữ liệu dẫn xuất |
-| Bảo vệ trang chi tiết nhưng bỏ qua download hoặc list | Người gọi tiếp cận dữ liệu qua đường khác | Áp dụng permission cho từng đường thực thi |
+| Assuming having a parent inherits all permissions | Administrative rights spread unintentionally | Explicitly define propagated permissions |
+| Treating inherited editor from parent as child ownership | Editors can transfer owner or share wrongly | Separate direct owner relation from derived permissions |
+| Removing direct grant and concluding all access is gone | Misses inherited or group paths | Evaluate effective permissions and remaining paths |
+| Using an empty allow list to represent deny | Permissions from parent can still allow | Model explicit breakpoints or denies |
+| Letting editors change `parentId` via content API | Creates or alters permission paths | Dedicated permission for structural changes |
+| Checking new parent is same-tenant only on creation | Updates can cross boundaries | Enforce on all write paths and guard evaluation |
+| Failing to detect cycles or bound work | Infinite loops, resource exhaustion | Validate structure and fail safely when unevaluable |
+| Caching keyed solely on document version | Misses permission changes on ancestors | Track permission dependencies or suitable revisions |
+| Copying ACLs while describing it as dynamic inheritance | Revoking on parent fails to revoke copies | State true behavior and manage derived data |
+| Protecting detail view while skipping download or list | Callers reach data via other paths | Enforce permissions on every execution path |
 
-## 12. Kiểm thử và bài tập vận dụng
+## 12. Testing and Applied Exercises
 
-### 12.1. Ma trận kiểm thử mô hình minh họa
+### 12.1. Test Matrix for the Illustrative Model
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| Lan là viewer của hr, không có grant trực tiếp ở budget-2026 | Được đọc qua đường kế thừa khi các điều kiện khác đạt |
-| Lan chỉ là viewer của hr và yêu cầu sửa tài liệu | Không được sửa từ nguồn quyền đó |
-| Nam là editor của planning | Được đọc và sửa các tài liệu con theo model |
-| Mai có viewer trực tiếp của budget-2026 | Được đọc tài liệu, không tự được đọc tài liệu anh em |
-| Huy là owner của budget-2026 | Có quyền theo owner của tài liệu, không tự thành owner của planning |
-| Người dùng có permission ở con nhưng không ở cha | Không tự có quyền liệt kê toàn bộ cha |
-| Gỡ viewer ở hr nhưng giữ viewer trực tiếp trên tài liệu | Quyền đọc qua grant trực tiếp còn tồn tại |
-| Gỡ mọi đường cấp quyền có liên quan | Không được phép sau khi dữ liệu quyền cập nhật theo cam kết |
-| Parent thuộc tenant khác | Không dùng đường đó để cấp quyền |
-| Parent không tồn tại trong snapshot mà đáng lẽ phải có | Không đánh giá thành công; không cấp quyền do lỗi dữ liệu |
-| Parent là document trong model chỉ cho parent là folder | Cấu trúc không hợp lệ |
-| Chuỗi parent có chu trình | Không lặp vô hạn; không trả allow vì chạm chu trình |
-| Đường có 64 nút, gốc là nút cuối trong ví dụ Java | Có thể hoàn tất đánh giá |
-| Đường cần nút thứ 65 trong ví dụ Java | Không xác định do giới hạn; không cho phép thao tác |
-| Có grant trực tiếp nhưng ancestor bị vô hiệu hóa | Bị chặn theo quy tắc toàn chuỗi của ví dụ Java |
-| Tài khoản hoặc phiên đã bị vô hiệu hóa | Không cho phép dù còn grant kế thừa |
-| Tài liệu chuyển sang thư mục chia sẻ rộng | Tập quyền hiệu lực thay đổi theo đường mới |
-| Hai thao tác đổi parent đồng thời có thể tạo chu trình | Bất biến cấu trúc phải được bảo vệ khi commit |
-| Gỡ grant ở cha trong khi cache còn allow | Không được phá cam kết thu hồi của hệ thống |
-| Thêm grant mới trong khi cache còn deny | Không tiếp tục chặn vượt giới hạn cập nhật đã quy định |
+| Lan is viewer of hr, no direct grant on budget-2026 | Allowed to read via inheritance when other conditions pass |
+| Lan is only viewer of hr and requests editing document | Not allowed to edit from that permission source |
+| Nam is editor of planning | Allowed to read and edit child documents per model |
+| Mai has direct viewer on budget-2026 | Allowed to read document, not sibling documents |
+| Huy is owner of budget-2026 | Has document owner permissions, not planning owner |
+| User has permission on child but not parent | Does not automatically list entire parent |
+| Remove viewer on hr while keeping direct viewer on document | Read permission via direct grant remains |
+| Remove all relevant permission-granting paths | Disallowed once permission data updates per commitment |
+| Parent belongs to another tenant | Path never used to grant permissions |
+| Parent missing from snapshot when expected | Evaluation fails to complete; never grant on data error |
+| Parent is document in model allowing folder parent only | Invalid structure |
+| Parent chain contains a cycle | Does not loop infinitely; never returns allow on cycle |
+| 64-node path with root at final node in Java example | Evaluation can complete |
+| Path needing 65th node in Java example | Indeterminate due to limit; operation disallowed |
+| Direct grant exists while ancestor is deactivated | Blocked under Java example's full-chain rule |
+| Account or session is deactivated | Disallowed despite inherited grant |
+| Document moved to a broadly shared folder | Effective permission set updates per new path |
+| Two concurrent parent-change operations could form a cycle | Structural invariant protected at commit |
+| Remove parent grant while cache holds allow | Must not violate system revocation commitment |
+| Add new grant while cache holds deny | Must not stay blocked past defined update limit |
 
-Nếu triển khai điểm dừng kế thừa, deny hoặc nhiều parent, cần bổ sung các trường hợp kết hợp cho đúng model mới. Không dùng kết quả của model đơn giản để suy ra hành vi của các tính năng chưa được triển khai.
+If implementing inheritance breakpoints, denies, or multiple parents, add combination test cases matching the new model. Never use results of a simpler model to infer behavior of unimplemented features.
 
-Kiểm thử tích hợp cần gọi trực tiếp các endpoint với định danh tài nguyên khác nhau, không chỉ mô phỏng thao tác ở UI. Cũng cần kiểm tra sự cố đọc nguồn quan hệ và khoảng đồng bộ sau cấp hoặc thu hồi grant.
+Integration tests must invoke endpoints directly with varied resource identifiers rather than only simulating UI clicks. Also test relationship-source failures and synchronization windows after granting or revoking.
 
-### 12.2. Bài tập thiết kế thư mục nhạy cảm
+### 12.2. Sensitive Folder Design Exercise
 
-Trong một workspace, folder:company được chia sẻ cho mọi nhân viên. Folder:finance nằm bên dưới và chứa hai tài liệu: budget-summary có thể đọc rộng, còn salary-detail chỉ dành cho nhóm payroll. Ngoài ra, một kiểm toán viên ngoài nhóm cần đọc trực tiếp salary-detail trong thời gian giới hạn.
+In a workspace, folder:company is shared with all employees. Folder:finance sits underneath and contains two documents: budget-summary can be read broadly, while salary-detail is restricted to the payroll group. Additionally, an external auditor outside the group needs to read salary-detail directly for a limited time.
 
-Hãy thiết kế model và trả lời:
+Design the model and answer:
 
-1. Đặt ranh giới kế thừa ở đâu để salary-detail không tự mở cho mọi nhân viên?
-2. Grant của kiểm toán viên là trực tiếp hay kế thừa, và thời hạn áp dụng tại đâu?
-3. Người được sửa salary-detail có được di chuyển nó sang company không? Permission nào quyết định?
-4. Nếu nhóm payroll bị gỡ khỏi finance, các đường đọc salary-detail nào vẫn có thể còn?
-5. Khi thay parent hoặc thu hồi grant, những cache và tác vụ chạy nền nào cần xét lại quyền?
-6. Dữ liệu giải thích quyết định nào đủ cho quản trị viên nhưng không làm lộ thông tin tổ chức cho người không có quyền?
+1. Where do you place the inheritance boundary so salary-detail does not open to all employees?
+2. Is the auditor's grant direct or inherited, and where is expiration enforced?
+3. Can someone permitted to edit salary-detail move it into company? Which permission decides?
+4. If the payroll group is removed from finance, which read paths to salary-detail might still remain?
+5. When changing parent or revoking grants, which caches and background tasks need permission re-evaluation?
+6. What decision-explanation data suffices for administrators without exposing org structure to unauthorized users?
 
-Một thiết kế nhất quán phải làm rõ hướng truyền, permission được truyền, điểm dừng và quy tắc kết hợp. Khi những điều đó được thể hiện thành model có thể kiểm tra, quyền kế thừa giúp quản lý truy cập theo cấu trúc tài nguyên mà vẫn giữ được phạm vi và nguyên tắc ít quyền nhất.
+A consistent design must clarify propagation direction, propagated permissions, breakpoints, and combination rules. When those are expressed as a testable model, inherited permissions help manage access by resource structure while preserving scope and least privilege.

@@ -1,90 +1,90 @@
-# Application identity trong IAM: định danh ứng dụng và quản lý vòng đời truy cập máy–máy
+# Application Identity in IAM: Identifying Applications and Managing Machine-to-Machine Access Lifecycles
 
-**Application identity** là danh tính được hệ thống nhận diện và sử dụng để **xác thực, cấp quyền và kiểm toán hành động của một ứng dụng hoặc thành phần phần mềm**. Khi một dịch vụ đồng bộ hóa gọi API, một job nền đọc dữ liệu từ object storage hoặc một bộ điều phối triển khai thay đổi tài nguyên cloud, đối tượng thực hiện hành động thường là **ứng dụng/workload**, không phải một nhân viên đang tương tác trực tiếp. Application identity giúp các hệ thống trả lời: **ứng dụng nào đang gọi, chạy ở đâu, thuộc ai, có thể làm gì, trong thời gian nào và ai chịu trách nhiệm khi cần thu hồi?**
+**Application identity** is an identity recognized and used by a system to **authenticate, authorize, and audit the actions of an application or software component**. When a synchronization service calls an API, a background job reads data from object storage, or a deployment orchestrator modifies cloud resources, the acting subject is typically an **application/workload**, not an employee interacting directly. Application identity enables systems to answer: **which application is calling, where is it running, who owns it, what can it do, for how long, and who is accountable when it needs to be revoked?**
 
-Bài **“Application identity”** thuộc chương **Service identity**, module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Phạm vi module là quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo tài khoản, cấp quyền, rà soát đến thu hồi khi vai trò thay đổi. Với application identity, mô hình JML được áp dụng tương tự cho **onboard ứng dụng – thay đổi chủ sở hữu/nhiệm vụ – decommission**, kết nối **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và mục tiêu loại bỏ **quyền truy cập tồn dư**.
+The lesson **"Application identity"** belongs to the **Service identity** chapter of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module. The module covers identity lifecycle management following **Joiner–Mover–Leaver (JML)**—from verification, account creation, and provisioning to periodic review and revocation when roles change. For application identity, the JML model is adapted to **application onboarding – owner/mission changes – decommissioning**, connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and the goal of eliminating **residual access**.
 
-**Tình huống dẫn nhập:** Một ứng dụng báo cáo tên **report-worker** lấy dữ liệu thống kê từ Finance API mỗi đêm. Nhóm phát triển tạo một tài khoản nhân viên giả rồi lưu mật khẩu trong biến môi trường để job đăng nhập; API chấp nhận mọi dữ liệu của tenant. Khi người phụ trách rời công ty, không ai biết tài khoản đó thuộc ứng dụng nào, mật khẩu có thể đã bị sao chép và quyền vẫn tồn tại. Một thiết kế application identity đúng cần **principal riêng cho ứng dụng, nguồn tin cậy xác thực workload, phạm vi API tối thiểu, chủ sở hữu rõ ràng, credential có vòng đời, logging và thủ tục thu hồi kiểm chứng được**.
+**Introductory scenario:** A reporting application named **report-worker** pulls statistical data from the Finance API every night. The development team creates a fake employee account and stores the password in an environment variable so the job can log in; the API allows access to all tenant data. When the person in charge leaves the company, no one knows which application owns the account, the password may have been copied, and the permissions persist. Proper application identity design requires **a dedicated principal for the application, a trusted source for workload authentication, minimal API scope, clear ownership, lifecycle-managed credentials, logging, and a verifiable revocation procedure**.
 
-## 1. Application identity giải quyết vấn đề gì?
+## 1. What problem does application identity solve?
 
-Trong kiến trúc phân tán, ứng dụng thường cần tương tác mà **không có người dùng trực tiếp**:
+In distributed architectures, applications frequently need to interact **without a human user directly present**:
 
-- Service A đọc cấu hình từ service B.
-- API backend gọi ERP, CRM hoặc hệ thống thanh toán.
-- CI/CD runner triển khai ứng dụng lên cluster production.
-- Batch job đồng bộ báo cáo định kỳ.
-- Workload trên Kubernetes truy cập cloud storage hoặc vault.
-- SaaS integration cập nhật dữ liệu qua OAuth API.
-- Automation bot thực hiện một workflow đã được phê duyệt.
+- Service A reads configuration from Service B.
+- A backend API calls an ERP, CRM, or payment system.
+- A CI/CD runner deploys an application to a production cluster.
+- A batch job synchronizes periodic reports.
+- A Kubernetes workload accesses cloud storage or a vault.
+- A SaaS integration updates data through an OAuth API.
+- An automation bot executes an approved workflow.
 
-Nếu mọi kết nối đều dùng **một account chung** hoặc dùng thông tin đăng nhập nhân viên, hệ thống khó biết **hành động xuất phát từ ứng dụng nào**, scope có đúng không, credential có cần thu hồi khi nhân sự rời tổ chức không, và sự cố lộ secret ảnh hưởng đến đâu.
+If every connection uses **one shared account** or employee login credentials, systems struggle to tell **which application originated the action**, whether the scope is appropriate, whether credentials must be revoked when staff leave, and how far a leaked secret's blast radius extends.
 
-### Lợi ích của application identity
+### Benefits of application identity
 
-| Mục tiêu | Cách application identity hỗ trợ |
+| Goal | How application identity helps |
 | --- | --- |
-| **Định danh rõ** | Mỗi ứng dụng/workload có principal được cấp và quản lý phù hợp. |
-| **Xác thực đúng đối tượng** | Dựa trên client authentication, workload attestation, managed identity, mTLS hoặc federation. |
-| **Ủy quyền tối thiểu** | Chỉ cho action/resource/tenant cần thiết; không lấy role admin mặc định. |
-| **Truy vết** | Gắn API call với client/principal, owner, môi trường và correlation ID. |
-| **Quản lý vòng đời** | Onboard, thay đổi scope/owner, rotate credential, revoke, decommission. |
-| **Độc lập với tài khoản con người** | Nhân viên Mover/Leaver không bắt buộc làm dừng service đang hoạt động hợp lệ. |
-| **Giảm quyền tồn dư** | Thu hồi client grants, credentials, service accounts và các đường trust không còn dùng. |
+| **Clear identification** | Each application/workload has an appropriately issued and managed principal. |
+| **Accurate subject authentication** | Relies on client authentication, workload attestation, managed identity, mTLS, or federation. |
+| **Least privilege** | Grants only necessary actions/resources/tenants; avoids default admin roles. |
+| **Traceability** | Ties API calls to client/principal, owner, environment, and correlation ID. |
+| **Lifecycle management** | Onboard, adjust scope/owner, rotate credentials, revoke, decommission. |
+| **Independence from human accounts** | Employee Mover/Leaver events do not necessarily break validly operating services. |
+| **Reduced residual access** | Revokes unused client grants, credentials, service accounts, and trust paths. |
 
-**Application identity không tự làm ứng dụng đáng tin.** Một workload hợp lệ vẫn có thể bị khai thác hoặc bị cấu hình quá quyền. Cần kết hợp **bảo vệ credential, least privilege, token validation, resource-level authorization và monitoring**.
+**Application identity does not make an application trustworthy on its own.** A legitimate workload can still be exploited or over-configured. It must be combined with **credential protection, least privilege, token validation, resource-level authorization, and monitoring**.
 
-## 2. Phân biệt application identity, service account và user identity
+## 2. Distinguishing application identity, service account, and user identity
 
-Các thuật ngữ thường gần nhau nhưng không luôn tương đương giữa các nhà cung cấp.
+These terms are closely related but are not always equivalent across providers.
 
-| Thuật ngữ | Định nghĩa thực dụng | Ví dụ |
+| Term | Practical definition | Example |
 | --- | --- | --- |
-| **Human/user identity** | Danh tính của một người được xác minh qua IdP, SSO, MFA hoặc cơ chế phù hợp. | Nhân viên đọc hóa đơn trên trình duyệt. |
-| **Application identity** | Danh tính đại diện cho ứng dụng khi xác thực/truy cập hệ thống. | Client của report-worker gọi Finance API. |
-| **Workload identity** | Danh tính ràng buộc với workload/runtime thực thi, thường được cấp ngắn hạn. | Pod Kubernetes dùng OIDC federation để lấy cloud token. |
-| **Service account** | Tài khoản phi con người dành cho dịch vụ hoặc automation, tùy nền tảng. | Kubernetes ServiceAccount; cloud service account; account kỹ thuật của SaaS. |
-| **Service principal** | Đối tượng danh tính/quyền đại diện ứng dụng trong một môi trường identity cụ thể. | Principal ứng dụng được tạo trong tenant identity. |
-| **OAuth client** | Thực thể đã đăng ký với Authorization Server để dùng các OAuth flows. | Confidential client dùng client credentials. |
-| **App registration** | Cấu hình đăng ký ứng dụng: client_id, redirect URI, credentials hoặc trust. | Application registration trong IdP. |
-| **Machine identity** | Thuật ngữ rộng cho danh tính máy, service, thiết bị và workload. | Certificate identity của một service. |
+| **Human/user identity** | Identity of a person verified through IdP, SSO, MFA, or an appropriate mechanism. | Employee reading invoices in a browser. |
+| **Application identity** | Identity representing an application when authenticating/accessing systems. | `report-worker` client calling Finance API. |
+| **Workload identity** | Identity bound to the executing workload/runtime, typically short-lived. | Kubernetes Pod using OIDC federation to obtain cloud tokens. |
+| **Service account** | Non-human account for a service or automation, platform-dependent. | Kubernetes `ServiceAccount`; cloud service account; SaaS technical account. |
+| **Service principal** | Identity/permission object representing an application in a specific identity environment. | Application principal created in an identity tenant. |
+| **OAuth client** | Entity registered with an Authorization Server to use OAuth flows. | Confidential client using client credentials. |
+| **App registration** | Application registration config: `client_id`, redirect URI, credentials, or trust. | Application registration in an IdP. |
+| **Machine identity** | Broad term for machine, service, device, and workload identities. | Certificate identity of a service. |
 
-**Không có ánh xạ 1:1 toàn cục** giữa các thuật ngữ. Một ứng dụng có thể có **một registration nhưng nhiều service principals** ở những tenant; một service được triển khai ở staging/production có thể dùng **hai workload identities tách biệt**; một ứng dụng dùng nhiều OAuth clients cho các môi trường độc lập.
+**There is no universal 1:1 mapping** among these terms. One application may have **one registration but multiple service principals** across tenants; one service deployed in staging/production may use **two separate workload identities**; one application may use multiple OAuth clients for independent environments.
 
-### Human và application identity có thể cùng xuất hiện
+### Human and application identities can appear together
 
-Một người dùng đăng nhập Finance Portal bằng SSO, rồi Finance Portal gọi báo cáo ở API khác:
+A user signs into Finance Portal via SSO, and Finance Portal then calls another API for reports:
 
-- **Human identity** trả lời người dùng là ai.
-- **Application identity** trả lời ứng dụng/trung gian nào thực hiện lời gọi.
-- **Delegation/authorization context** trả lời ứng dụng có đang hành động thay người dùng hay hoàn toàn bằng quyền của chính ứng dụng.
+- **Human identity** answers who the user is.
+- **Application identity** answers which application/intermediary is making the call.
+- **Delegation/authorization context** answers whether the application is acting on behalf of the user or purely under the application's own permissions.
 
-**Không gộp mọi request của ứng dụng thành quyền của user, và cũng không tự suy rằng ứng dụng có quyền thay mọi user**.
+**Never collapse every application request into the user's permissions, nor assume the application is authorized to act on behalf of every user.**
 
-## 3. Những thành phần cần phân biệt trong hệ thống IAM
+## 3. Components to distinguish in an IAM system
 
-| Thành phần | Vai trò | Điều không được suy ra |
+| Component | Role | What must NOT be inferred |
 | --- | --- | --- |
-| **Application registration** | Metadata định danh client và các thiết lập bảo mật. | Registration tự động có quyền đọc mọi API. |
-| **Client ID** | Định danh công khai của OAuth client. | Client ID là bí mật hoặc đủ chứng minh danh tính. |
-| **Client credential** | Cách confidential client xác thực với AS. | Credential có nghĩa ứng dụng được phép làm mọi hành động. |
-| **Service principal / target principal** | Danh tính ứng dụng trong hệ thống ủy quyền cụ thể. | Principal ở tenant A mặc nhiên được tenant B tin. |
-| **Authorization Server (AS)** | Xác thực client và cấp token theo policy/grant. | Token được cấp hợp lệ cho mọi Resource Server. |
-| **Resource Server (RS)** | API/dịch vụ bảo vệ tài nguyên. | Một scope luôn đủ cho mọi business action. |
-| **Policy Enforcement Point (PEP)** | Chặn/cho truy cập tại endpoint/tài nguyên. | Mọi endpoint, batch worker đã dùng cùng kiểm soát. |
-| **Policy/Entitlement Catalog** | Xác định permissions, app roles, resource scopes. | Tên role mô tả đầy đủ effective access. |
-| **Workload identity provider / attestation** | Liên kết workload runtime với một principal. | Mọi workload chạy trong cluster đều có cùng trust. |
-| **Audit & Inventory** | Ghi danh tính, grants, owner, usage và sự kiện. | Có log là ứng dụng đã được cấp quyền tối thiểu. |
+| **Application registration** | Metadata identifying the client and security settings. | Registration automatically grants permission to read every API. |
+| **Client ID** | Public identifier of an OAuth client. | Client ID is a secret or sufficient proof of identity. |
+| **Client credential** | How a confidential client authenticates to the AS. | Having a credential means the application can perform any action. |
+| **Service principal / target principal** | Application identity in a specific authorization system. | A principal in tenant A is automatically trusted by tenant B. |
+| **Authorization Server (AS)** | Authenticates clients and issues tokens per policy/grant. | An issued token is valid for every Resource Server. |
+| **Resource Server (RS)** | API/service protecting resources. | One scope is always enough for every business action. |
+| **Policy Enforcement Point (PEP)** | Blocks/allows access at endpoints/resources. | Every endpoint and batch worker uses the exact same controls. |
+| **Policy/Entitlement Catalog** | Defines permissions, app roles, resource scopes. | Role name fully describes effective access. |
+| **Workload identity provider / attestation** | Binds workload runtime to a principal. | Every workload running in a cluster shares the same trust. |
+| **Audit & Inventory** | Records identities, grants, owners, usage, and events. | Having logs proves the application has least privilege. |
 
-### Service principal không phải credential
+### Service principal is not a credential
 
-Principal là **thực thể được gắn quyền**; credential hoặc cơ chế federation là **cách xác thực danh tính đó**. Xoay vòng một secret không nhất thiết thay principal ID; thu hồi một permission không nhất thiết làm secret hết hiệu lực; xóa app registration có thể có tác động khác tùy provider.
+A principal is the **entity assigned permissions**; a credential or federation mechanism is **how that identity is authenticated**. Rotating a secret does not necessarily change the principal ID; revoking a permission does not necessarily invalidate a secret; deleting an app registration can have varying side effects depending on the provider.
 
-Do đó quản lý vòng đời phải tách **identity lifecycle**, **credential lifecycle** và **authorization/grant lifecycle**, rồi xác minh trạng thái cuối ở target.
+Therefore, lifecycle management must separate **identity lifecycle**, **credential lifecycle**, and **authorization/grant lifecycle**, and verify final state at the target.
 
-## 4. Các sơ đồ tương tác căn bản
+## 4. Fundamental interaction diagrams
 
-### 4.1 Máy–máy không có người dùng
+### 4.1 Machine-to-machine without a user
 
 ~~~mermaid
 sequenceDiagram
@@ -92,54 +92,54 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as Finance API / Resource Server
     participant P as IAM Policy & Attribute Source
-    W->>AS: Xác thực client/workload + xin token
-    AS->>P: Kiểm trust, grant, policy, audience
-    P-->>AS: Quyết định và scope hợp lệ
-    AS-->>W: Access token có audience/scope phù hợp
+    W->>AS: Authenticate client/workload + request token
+    AS->>P: Check trust, grant, policy, audience
+    P-->>AS: Decision and valid scopes
+    AS-->>W: Access token with matching audience/scope
     W->>RS: API request + access token
-    RS->>RS: Kiểm issuer, signature/keys, exp, audience...
-    RS->>P: Kiểm principal, action, tenant, resource
+    RS->>RS: Check issuer, signature/keys, exp, audience...
+    RS->>P: Check principal, action, tenant, resource
     P-->>RS: ALLOW / DENY
-    RS-->>W: Phản hồi theo quyền được phép
+    RS-->>W: Response per allowed permissions
 ~~~
 
-**Không được mặc nhiên thay Authorization Server bằng Resource Server**. Nhận được token từ AS chỉ chứng minh quá trình cấp token đạt điều kiện nào đó; RS vẫn phải kiểm token **dành cho chính nó** và policy nghiệp vụ của request.
+**Never conflate the Authorization Server with the Resource Server**. Receiving a token from the AS only proves token issuance met certain conditions; the RS must still verify the token is **intended for itself** and enforce the request's business policy.
 
-### 4.2 Người dùng + ứng dụng trung gian
+### 4.2 User + intermediary application
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng đã xác thực"] --> WEB["Web App / Client"]
+    U["Authenticated user"] --> WEB["Web App / Client"]
     WEB --> API["Backend API"]
-    API --> D{"Bối cảnh truy cập?"}
-    D -->|Delegated| DE["Token/authorization mang quyền ủy nhiệm hợp lệ"]
-    D -->|App-only| AO["Application identity và app permissions"]
+    API --> D{"Access context?"}
+    D -->|Delegated| DE["Token/authorization carrying valid delegated permissions"]
+    D -->|App-only| AO["Application identity and app permissions"]
     DE --> RS["Downstream Resource Server"]
     AO --> RS
-    RS --> A["Kiểm subject/client, scope, tenant, resource"]
+    RS --> A["Check subject/client, scope, tenant, resource"]
 ~~~
 
-**Delegated access** và **application-only access** không được nhập nhằng. Một ứng dụng có quyền app-only rộng có thể bỏ qua giới hạn của user nếu backend chọn sai token hoặc không ràng buộc tài nguyên.
+**Delegated access** and **application-only access** must not be conflated. An application holding broad app-only permissions can bypass user restrictions if the backend chooses the wrong token or fails to constrain resources.
 
-## 5. Các mô hình sử dụng application identity
+## 5. Usage patterns for application identity
 
-| Mô hình | Chủ thể thực thi | Phương thức thường thấy | Nguy cơ chính |
+| Pattern | Executing subject | Typical mechanism | Key risk |
 | --- | --- | --- | --- |
-| **Backend-to-backend** | Service A gọi Service B. | OAuth client credentials, mTLS hoặc workload identity. | Token audience rộng, app role quá mức. |
-| **Scheduled job** | Job chạy không có user. | Managed identity hoặc client credential. | Credential dài hạn, owner biến mất, cron bỏ quên. |
-| **Cloud automation** | IaC, CI/CD, serverless function. | Workload federation, role binding/assume-role. | Trust policy mở rộng, quyền production wildcard. |
-| **SaaS integration** | Connector với CRM/ERP. | OAuth application permissions hoặc API key. | Consent quá rộng, token tồn dư sau gỡ integration. |
-| **Human delegated app** | Web app hành động theo user. | Authorization code + PKCE, downstream OBO/token exchange khi hỗ trợ. | Nhầm user permissions với app permissions, token forwarding sai. |
-| **Kubernetes workload** | Pod/Job với ServiceAccount. | Bound projected token / external federation / mesh mTLS. | Dùng chung SA, token mount quá rộng, sai audience. |
-| **Emergency automation** | Recovery controller. | Credential/role break-glass có điều kiện. | Standing high privilege và thiếu audit độc lập. |
+| **Backend-to-backend** | Service A calls Service B. | OAuth client credentials, mTLS, or workload identity. | Broad token audience, excessive app roles. |
+| **Scheduled job** | Job running without a user. | Managed identity or client credential. | Long-lived credentials, vanishing owner, forgotten cron. |
+| **Cloud automation** | IaC, CI/CD, serverless functions. | Workload federation, role binding/assume-role. | Broad trust policy, wildcard production permissions. |
+| **SaaS integration** | Connector to CRM/ERP. | OAuth application permissions or API key. | Overly broad consent, residual tokens after integration removal. |
+| **Human delegated app** | Web app acting on behalf of a user. | Authorization code + PKCE, downstream OBO/token exchange when supported. | Confusing user permissions with app permissions, unsafe token forwarding. |
+| **Kubernetes workload** | Pod/Job with `ServiceAccount`. | Bound projected token / external federation / mesh mTLS. | Shared SA, overly broad token mount, wrong audience. |
+| **Emergency automation** | Recovery controller. | Conditional break-glass credential/role. | Standing high privilege and lack of independent audit. |
 
-Một application có thể kết hợp nhiều mô hình. Phải xác định **identity, trust boundary, authorization type và owner** cho từng luồng thay vì cấp một service principal toàn quyền cho mọi chức năng.
+One application may combine multiple patterns. Define **identity, trust boundary, authorization type, and owner** for each flow instead of granting one all-powerful service principal for everything.
 
-## 6. Application identity trong OAuth 2.x: client và quyền ứng dụng
+## 6. Application identity in OAuth 2.x: clients and application permissions
 
-OAuth là framework ủy quyền; không phải mọi flow đều tương đương hoặc dùng cho xác thực người dùng. Với ứng dụng máy–máy, **Client Credentials Grant** là một lựa chọn phổ biến **khi confidential client có thể xác thực với AS và được cấp quyền app-only**.
+OAuth is an authorization framework; not every flow is equivalent or meant for user authentication. For machine-to-machine applications, the **Client Credentials Grant** is a common choice **when a confidential client can authenticate with the AS and is granted app-only permissions**.
 
-### Ví dụ yêu cầu token dạng khái niệm
+### Conceptual token request example
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -149,11 +149,11 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=reports.read
 ~~~
 
-Credential xác thực client **không được hiển thị trong ví dụ**; AS có thể yêu cầu mTLS, private_key_jwt, client secret hoặc phương pháp khác tùy hợp đồng. Endpoint, scope và phương thức xác thực thực tế là của deployment, không phải mặc định chung.
+Client authentication credentials **are not shown in the example**; the AS may require mTLS, `private_key_jwt`, a client secret, or another method depending on the contract. Actual endpoints, scopes, and authentication methods belong to the deployment, not universal defaults.
 
-### Token cần được hiểu đúng
+### Understanding tokens accurately
 
-Một access token dạng JWT có thể chứa các claims như:
+A JWT access token may contain claims such as:
 
 ~~~json
 {
@@ -167,57 +167,57 @@ Một access token dạng JWT có thể chứa các claims như:
 }
 ~~~
 
-**Cấu trúc claims chỉ minh họa**. Không phải mọi access token là JWT, không phải provider nào cũng dùng claim giống nhau; JWT access-token profile có những quy tắc riêng. Ngữ nghĩa của **sub, client_id, appid, roles, scp, azp** phải theo **issuer contract**, không áp quy tắc của vendor này lên vendor khác.
+**The claim structure is illustrative only**. Not every access token is a JWT, and not every provider uses identical claims; JWT access-token profiles have their own rules. The semantics of **`sub`, `client_id`, `appid`, `roles`, `scp`, and `azp`** must follow the **issuer contract**—never apply one vendor's rules blindly to another.
 
-Resource Server cần kiểm theo triển khai:
+The Resource Server should verify per implementation:
 
-1. Token được nhận từ **issuer tin cậy**, không nhận token do client tự ký.
-2. Chữ ký/khóa/JWKS hoặc introspection hợp lệ, cùng **thuật toán được cho phép**.
-3. **Audience** phù hợp API đích; token dành cho API A không được dùng ở API B.
-4. Các giới hạn thời gian **exp, nbf** nếu có, cùng sai số đồng hồ được kiểm soát.
-5. **Client/principal** được xác định từ claims/response đáng tin.
-6. **Scope/app role** phù hợp action và **resource/tenant authorization** ở backend.
-7. Account/application grant còn đáp ứng điều kiện hiện hành nếu policy yêu cầu thu hồi nhanh.
-8. Context bổ sung như sender constraint, workload identity, network hoặc risk theo quy định.
+1. Token comes from a **trusted issuer**; reject self-signed client tokens.
+2. Signature/keys/JWKS or introspection are valid, using an **allowed algorithm**.
+3. **Audience** matches the target API; a token meant for API A must not work at API B.
+4. Time bounds **`exp`, `nbf`** if present, with controlled clock skew.
+5. **Client/principal** is derived from trusted claims/responses.
+6. **Scope/app role** matches the action and **resource/tenant authorization** in the backend.
+7. Account/application grants still satisfy current conditions if policy requires rapid revocation.
+8. Additional context such as sender constraints, workload identity, network, or risk per policy.
 
-**Client ID không phải mật khẩu**, và **OIDC ID token không thay thế access token để gọi API**.
+**Client ID is not a password**, and **an OIDC ID token does not replace an access token for calling APIs**.
 
-## 7. Client Credentials và delegated access không được đánh đồng
+## 7. Client Credentials and delegated access must not be equated
 
-| Tiêu chí | App-only / Client Credentials | Delegated user access |
+| Criterion | App-only / Client Credentials | Delegated user access |
 | --- | --- | --- |
-| Có user đang hiện diện? | Không bắt buộc. | Có quyền được ủy nhiệm từ user theo flow thích hợp. |
-| Quyền phụ thuộc vào | Application grants, service principal, policy. | Quyền user, client và resource server policy theo mô hình. |
-| Khi user Leaver | Không nhất thiết ngừng app-only job; phải xét owner và business need. | User-delegated token/grants thường cần bị xử lý theo lifecycle/user policy. |
-| Audit | App/client/workload là principal tác động. | Cần xác định user và client, đôi khi OBO chain. |
-| Rủi ro | App permissions quá rộng/credential lộ. | Consent quá rộng, token forwarding, nhầm actor. |
-| Ví dụ | Job tổng hợp dữ liệu mỗi đêm. | Web app đọc hồ sơ thay user đăng nhập. |
+| Is a user present? | Not required. | Permissions are delegated from a user via an appropriate flow. |
+| Permissions depend on | Application grants, service principal, policy. | User permissions, client, and resource server policy per model. |
+| When user hits Leaver | Does not necessarily stop an app-only job; check owner and business need. | User-delegated tokens/grants typically must be handled per user lifecycle policy. |
+| Audit | App/client/workload is the acting principal. | Must identify both user and client, sometimes the OBO chain. |
+| Risk | Overly broad app permissions / leaked credentials. | Overly broad consent, token forwarding, actor confusion. |
+| Example | Nightly data aggregation job. | Web app reading records on behalf of a signed-in user. |
 
-### On-behalf-of (OBO) và token exchange
+### On-behalf-of (OBO) and token exchange
 
-Một backend có thể cần gọi API B **thay user đã đăng nhập**. Những cơ chế như OBO/token exchange (nếu AS/RS hỗ trợ) cần bảo toàn **user identity, client identity, audience, scopes và trust** theo contract. **Không chuyển tiếp nguyên một access token của API A sang API B** nếu audience không khớp; điều này tạo nguy cơ token confusion và confused deputy.
+A backend may need to call API B **on behalf of a signed-in user**. Mechanisms like OBO/token exchange (if supported by AS/RS) must preserve **user identity, client identity, audience, scopes, and trust** per contract. **Never forward an access token issued for API A verbatim to API B** if audiences do not match; doing so creates token confusion and confused deputy risks.
 
-### Nếu ứng dụng dùng app-only để phục vụ yêu cầu user
+### When an application uses app-only permissions to serve a user request
 
-Khi backend dùng **app-only permission** rộng để xử lý request do user gửi, nó vẫn phải **tự kiểm user authorization trên tài nguyên trước khi gọi downstream API**. Quyền app-only không được trở thành con đường vượt qua giới hạn RBAC/ABAC của user.
+When a backend uses broad **app-only permissions** to process a user-submitted request, it must still **verify the user's authorization on the resource itself before calling downstream APIs**. App-only permissions must never become a bypass around a user's RBAC/ABAC limits.
 
-## 8. Các cách xác thực application identity
+## 8. Ways to authenticate an application identity
 
-| Phương pháp | Nguyên tắc | Ưu điểm | Cảnh báo |
+| Method | Principle | Advantages | Caveats |
 | --- | --- | --- | --- |
-| **Client secret** | App trình secret để xác thực với AS. | Triển khai rộng, tương thích nhiều hệ thống. | Secret có thể bị sao chép; lưu trong source/log là rủi ro cao. |
-| **private_key_jwt** | App chứng minh quyền sở hữu private key bằng assertion ký số. | Không gửi shared secret, hỗ trợ key rotation. | Private key phải được bảo vệ; JWT validation và key lifecycle đúng. |
-| **Mutual TLS (mTLS)** | Hai đầu xác thực bằng chứng thư theo trust configuration. | Xác thực client bằng certificate, có thể hỗ trợ sender-constrained token. | PKI, expiry, SAN mapping, revocation và TLS termination phức tạp. |
-| **Managed identity** | Nền tảng cung cấp identity/token cho workload đủ điều kiện. | Giảm nhu cầu tự lưu secret dài hạn. | Phải bảo vệ runtime, principal bindings và metadata/token endpoints. |
-| **Workload identity federation** | AS tin một workload attestation/assertion của issuer bên ngoài theo điều kiện. | Có thể trao token ngắn hạn, giảm static secrets. | Phải ràng buộc chặt **issuer, subject, audience, repo/namespace/environment**. |
-| **Platform service account** | Runtime gắn danh tính vào pod/job/service. | Định danh workload theo namespace và runtime. | Không mặc định có quyền cloud/API; cần trust và authorization rõ. |
-| **API key** | Chuỗi bí mật định danh/tùy implementation xác thực client. | Dễ tích hợp với legacy. | Thường có giới hạn về expiry/scope/rotation; cần đánh giá bảo mật. |
+| **Client secret** | App presents a secret to authenticate with AS. | Broadly implemented, compatible with many systems. | Secrets can be copied; storing in source/logs is high risk. |
+| **`private_key_jwt`** | App proves private-key possession via a signed assertion. | No shared secret transmitted; supports key rotation. | Private key must be protected; requires proper JWT validation and key lifecycle. |
+| **Mutual TLS (mTLS)** | Both ends authenticate with certificates per trust config. | Certificate-based client auth; can support sender-constrained tokens. | PKI, expiry, SAN mapping, revocation, and TLS termination complexity. |
+| **Managed identity** | Platform supplies identity/tokens to eligible workloads. | Reduces need to self-store long-lived secrets. | Must protect runtime, principal bindings, and metadata/token endpoints. |
+| **Workload identity federation** | AS trusts an external issuer's workload attestation/assertion under conditions. | Can exchange for short-lived tokens, reducing static secrets. | Must tightly bind **issuer, subject, audience, repo/namespace/environment**. |
+| **Platform service account** | Runtime attaches an identity to a pod/job/service. | Identifies workload by namespace and runtime. | Does not automatically hold cloud/API rights; needs explicit trust and authz. |
+| **API key** | Secret string identifying/authenticating a client depending on implementation. | Easy legacy integration. | Often limited in expiry/scope/rotation; requires security review. |
 
-**Secretless** là mục tiêu giảm secret tĩnh cần quản lý trực tiếp, **không có nghĩa workload không có credential/token**. Managed identity hoặc federation vẫn có short-lived tokens, trust bindings và khả năng bị lạm dụng nếu runtime hoặc policy bị chiếm.
+**Secretless** aims to reduce directly managed static secrets, **not to imply the workload lacks credentials/tokens**. Managed identity or federation still involves short-lived tokens, trust bindings, and potential abuse if the runtime or policy is compromised.
 
-## 9. Workload identity federation: tin đúng workload, không tin mọi runner
+## 9. Workload identity federation: trusting the right workload, not every runner
 
-Khi một CI/CD job hoặc một pod cần token để gọi Cloud API, mô hình liên kết danh tính có thể dùng **assertion ngắn hạn** từ một issuer được tin cậy, thay vì lưu client secret có thời hạn dài.
+When a CI/CD job or pod needs a token to call a Cloud API, identity federation can use a **short-lived assertion** from a trusted issuer instead of storing a long-lived client secret.
 
 ~~~mermaid
 sequenceDiagram
@@ -225,48 +225,48 @@ sequenceDiagram
     participant I as Trusted Workload Issuer
     participant AS as Cloud STS / Authorization Server
     participant R as Cloud Resource / API
-    W->>I: Yêu cầu workload assertion theo runtime identity
-    I-->>W: Signed assertion với iss, sub, aud, exp
+    W->>I: Request workload assertion per runtime identity
+    I-->>W: Signed assertion with iss, sub, aud, exp
     W->>AS: Exchange assertion + requested audience/scope
     AS->>AS: Verify issuer, signature, subject binding, audience, expiry
     AS->>AS: Evaluate trust policy + authorized role/scope
     AS-->>W: Short-lived access credential/token
-    W->>R: API request với credential/token
-    R->>R: Verify token và resource-level authorization
-    R-->>W: ALLOW hoặc DENY
+    W->>R: API request with credential/token
+    R->>R: Verify token and resource-level authorization
+    R-->>W: ALLOW or DENY
 ~~~
 
-**Không mặc định một assertion OIDC có thể được dùng làm access token tại API đích**. Thường cần bước token exchange/security token service theo provider contract; audience và token type phải được kiểm đúng.
+**Never assume an OIDC assertion can be used directly as an access token at the target API**. A token exchange / security token service step is typically required per provider contract; audience and token type must be properly verified.
 
-### Thành phần của trust binding
+### Components of a trust binding
 
-| Thành phần | Ví dụ khái niệm | Nguy cơ khi quá rộng |
+| Component | Conceptual example | Risk if overly broad |
 | --- | --- | --- |
-| **Issuer (iss)** | Issuer của cluster hoặc CI provider được duyệt. | Tin token từ issuer khác ngoài tổ chức. |
-| **Subject (sub)** | Workload/service account cụ thể. | Trust mọi repo, project hoặc namespace. |
-| **Audience (aud)** | Mục đích trao đổi token dành cho cloud STS. | Token của audience khác bị tái sử dụng. |
-| **Namespace/repository** | Tên namespace, repo và project identity. | Staging job có thể dùng production role. |
-| **Branch/environment/ref** | Production deployment environment được bảo vệ. | Pull request không được kiểm có thể assume role production. |
-| **Token TTL** | Thời gian assertion/credential hữu hạn. | Token tồn dư lâu sau decommission. |
-| **Role binding** | Action/resource cloud đã duyệt. | Wildcard admin rộng hơn nhu cầu. |
+| **Issuer (`iss`)** | Approved cluster or CI provider issuer. | Trusting tokens from external issuers outside the org. |
+| **Subject (`sub`)** | Specific workload/service account. | Trusting all repos, projects, or namespaces. |
+| **Audience (`aud`)** | Token exchange target for cloud STS. | Tokens meant for another audience get reused. |
+| **Namespace/repository** | Specific namespace, repo, and project identity. | Staging jobs can assume production roles. |
+| **Branch/environment/ref** | Protected production deployment environment. | Untrusted pull requests can assume production roles. |
+| **Token TTL** | Bounded assertion/credential lifetime. | Tokens linger long after decommissioning. |
+| **Role binding** | Approved cloud actions/resources. | Admin wildcards broader than needed. |
 
-**Trust policy và permission policy là hai cổng độc lập**: trust quyết định **ai có thể nhận/assume role**, còn permission policy quyết định **role làm được gì**. Một role ít quyền nhưng trust mở cho bất kỳ repository cũng tạo rủi ro; một trust chặt nhưng role global admin vẫn có blast radius lớn.
+**Trust policy and permission policy are two independent gates**: trust determines **who can receive/assume the role**, while permission policy determines **what the role can do**. A narrow role with a trust policy open to any repository is still risky; a tight trust policy paired with a global admin role still has a massive blast radius.
 
-### Điều kiện vận hành quan trọng
+### Critical operational conditions
 
-Tránh dùng một subject pattern quá rộng như mọi workload trong một namespace hoặc mọi branch nếu chỉ production deploy mới cần quyền. Khi đổi repository, service account name hoặc issuer, cần **re-evaluate trust binding** và **thu hồi ràng buộc cũ** để không tồn tại hai đường assume-role ngoài ý muốn.
+Avoid overly broad subject patterns such as all workloads in a namespace or all branches when only production deployments need access. When changing repositories, service account names, or issuers, **re-evaluate trust bindings** and **revoke old bindings** so two unintended assume-role paths do not remain.
 
-## 10. Kubernetes ServiceAccount và danh tính workload
+## 10. Kubernetes ServiceAccount and workload identity
 
-Trong Kubernetes, một **ServiceAccount** là đối tượng API trong namespace có thể gắn vào pod. Đây không đồng nghĩa với OAuth client, IdP user hoặc cloud service account theo mọi nghĩa:
+In Kubernetes, a **ServiceAccount** is a namespaced API object attachable to a pod. It is not synonymous with an OAuth client, IdP user, or cloud service account in every sense:
 
-- Pod có thể sử dụng **projected, bound ServiceAccount token** có audience và expiry phù hợp.
-- Kubernetes RBAC cấp quyền gọi **Kubernetes API** cho ServiceAccount; không tự mở quyền Finance API hoặc cloud account.
-- Khi federation ra cloud, bên nhận cần có **trust binding** cho issuer/subject/audience thích hợp.
-- Workload có thể cần thêm **mTLS service identity** trong service mesh hoặc SPIFFE/SPIRE nếu triển khai.
-- Tách **dev, staging, production** bằng ServiceAccounts và permissions khác nhau nếu mức rủi ro khác nhau.
+- Pods can use **projected, bound ServiceAccount tokens** with suitable audience and expiry.
+- Kubernetes RBAC grants permissions to call the **Kubernetes API** for the `ServiceAccount`; it does not automatically open Finance API or cloud account permissions.
+- When federating to cloud, the receiving side needs a **trust binding** for the appropriate issuer/subject/audience.
+- Workloads may additionally need **mTLS service identity** in a service mesh or SPIFFE/SPIRE if deployed.
+- Separate **dev, staging, and production** with distinct `ServiceAccount`s and permissions when risk levels differ.
 
-### Ví dụ khai báo ServiceAccount
+### Example ServiceAccount declaration
 
 ~~~yaml
 apiVersion: v1
@@ -277,9 +277,9 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Đây là tài nguyên ví dụ; **automountServiceAccountToken: false** ngăn tự động mount token ServiceAccount mặc định vào pod, không tạo sẵn federation. Nếu workload cần token để federation, phải cấu hình **projected token có audience/expiration phù hợp**, mount có chủ đích và trust policy của bên nhận. Không bật tự động token mount chỉ vì thuận tiện.
+This is an example resource; **`automountServiceAccountToken: false`** prevents automatically mounting the default ServiceAccount token into a pod, rather than configuring federation on its own. If a workload needs a token for federation, configure a **projected token with appropriate audience/expiration**, mount it intentionally, and set up the receiver's trust policy. Never enable automatic token mounting purely for convenience.
 
-### Ví dụ Pod dùng projected token (minh họa)
+### Example Pod using a projected token (illustrative)
 
 ~~~yaml
 apiVersion: v1
@@ -307,17 +307,17 @@ spec:
               audience: finance-token-exchange
 ~~~
 
-Đây là **khai báo minh họa**, không phải cấu hình có thể triển khai an toàn nguyên trạng. Cần bổ sung resource limits, image provenance, admission/security controls, policy network, runtime hardening và cấu hình issuer/token exchange tương ứng. **Audience** phải khớp bên chấp nhận token, không lấy từ tên bất kỳ mà thiếu trust contract.
+This is an **illustrative declaration**, not a production-ready secure configuration as-is. Add resource limits, image provenance, admission/security controls, network policies, runtime hardening, and corresponding issuer/token exchange settings. **Audience** must match the token-accepting party, not an arbitrary name lacking a trust contract.
 
-### SPIFFE/SPIRE và service identity dựa trên certificate
+### SPIFFE/SPIRE and certificate-based service identity
 
-Một kiến trúc khác có thể dùng **SPIFFE ID** và X.509 SVID/JWT-SVID do hệ thống đáng tin cấp để định danh workload. Đây là **lựa chọn thiết kế**, không phải yêu cầu bắt buộc của OAuth hay Kubernetes. Cần bảo vệ workload attestation, trust domain, vòng đời chứng thư và chính sách authorization ở API; **mTLS xác thực danh tính peer không tự định nghĩa quyền nghiệp vụ**.
+Another architecture uses a **SPIFFE ID** and X.509-SVID/JWT-SVID issued by a trusted system to identify workloads. This is a **design option**, not a mandatory requirement of OAuth or Kubernetes. Protect workload attestation, trust domains, certificate lifecycles, and API authorization policies; **mTLS authenticating peer identity does not itself define business permissions**.
 
-## 11. App registration, service principal và phân tách môi trường
+## 11. App registration, service principal, and environment separation
 
-Trong một số IdP/cloud platform, **application registration** chứa thông tin khai báo của ứng dụng, còn **service principal** là thực thể đại diện ứng dụng trong một tenant/directory, nơi grants/consent có thể gắn vào.
+In some IdP/cloud platforms, an **application registration** holds declarative app metadata, whereas a **service principal** is the entity representing the app in a tenant/directory where grants/consent attach.
 
-Ví dụ tổ chức có một sản phẩm **reporting-platform**, triển khai:
+For example, an organization has a **reporting-platform** product deployed as:
 
 ~~~text
 Business application: reporting-platform
@@ -329,25 +329,25 @@ Business application: reporting-platform
        └─ reports.read in tenant-vn, no admin
 ~~~
 
-Không nhất thiết mỗi workload phải có một app registration riêng trong mọi platform, nhưng **ràng buộc trust, grants, owner và credential theo môi trường** phải được tách theo risk. Việc dùng cùng client secret cho development và production làm tăng khả năng **lộ production identity từ môi trường ít được bảo vệ hơn**.
+Not every workload necessarily requires a separate app registration on every platform, yet **trust bindings, grants, owners, and credentials per environment** must be separated by risk. Reusing the same client secret for development and production increases the chance of **exposing the production identity from a less-protected environment**.
 
-### Kiểm tra trước khi tạo principal
+### Checks before creating a principal
 
-1. Application có **business purpose, catalog ID và owner** chưa?
-2. Có thể tái sử dụng identity hợp lệ của platform hay cần principal mới?
-3. Phải tách **tenant/environment/scope** thành các principal riêng không?
-4. Ai được quyền đăng ký app, tạo credential, cấp consent và chỉnh trust policy?
-5. Có policy **approval của API/resource owner** cho application permissions không?
-6. Có khả năng kiểm **who can impersonate/assume** principal?
-7. Có **decommission date, review cadence và incident owner** không?
+1. Does the application have a **business purpose, catalog ID, and owner**?
+2. Can an existing valid platform identity be reused, or is a new principal needed?
+3. Must **tenant/environment/scope** be split into separate principals?
+4. Who is authorized to register apps, create credentials, grant consent, and edit trust policies?
+5. Is there an **API/resource owner approval** policy for application permissions?
+6. Can we audit **who can impersonate/assume** the principal?
+7. Are **decommission date, review cadence, and incident owner** defined?
 
-**Tạo registration không tương đương đã cấp quyền vào tài nguyên**. Grants/consent, IAM role bindings, resource policies và runtime checks là những bước riêng.
+**Creating a registration is not equivalent to granting access to resources**. Grants/consent, IAM role bindings, resource policies, and runtime checks are separate steps.
 
-## 12. Application identity và RBAC/ABAC
+## 12. Application identity and RBAC/ABAC
 
-**RBAC** có thể gán app role như REPORTS_READER cho application principal. **ABAC** có thể giới hạn theo workload name, tenant, environment, namespace, resource classification, owner hoặc context.
+**RBAC** can assign app roles such as `REPORTS_READER` to an application principal. **ABAC** can restrict by workload name, tenant, environment, namespace, resource classification, owner, or context.
 
-### Mô hình quyền hẹp
+### Narrow permission model
 
 ~~~yaml
 policyId: finance-app-read
@@ -368,376 +368,376 @@ effect: PERMIT_WHEN_ALL_MATCH
 default: DENY
 ~~~
 
-Đây là **pseudoconfiguration**, không phải cú pháp của một policy engine cụ thể. Các thuộc tính subject phải được **ràng buộc bằng nguồn tin cậy**, không lấy nguyên văn từ HTTP body của ứng dụng. Backend nên đọc tenant/classification của resource từ hệ thống có thẩm quyền.
+This is **pseudoconfiguration**, not syntax for a specific policy engine. Subject attributes must be **bound from trusted sources**, never taken verbatim from an application's HTTP body. The backend should read resource tenant/classification from authoritative systems.
 
-### Cần kiểm cả permission lẫn đường nâng quyền
+### Check both permissions and privilege-escalation paths
 
-Một application principal có thể chỉ có REPORTS_READER, nhưng:
+An application principal might hold only `REPORTS_READER`, yet:
 
-- Có quyền **read toàn bộ secrets** của một service admin.
-- Có quyền **assumeRole** vào một principal khác mạnh hơn.
-- Có thể sửa **trust policy** của role đích.
-- Có thể thay **CI/CD pipeline** chạy bằng quyền production.
-- Có quyền **grantRole** hoặc quản trị account khác.
+- Have permission to **read all secrets** of an admin service.
+- Have permission to **`assumeRole`** into a stronger principal.
+- Be able to modify the **trust policy** of a target role.
+- Be able to alter a **CI/CD pipeline** running with production permissions.
+- Have **`grantRole`** or administrative permissions over other accounts.
 
-Vì vậy least privilege phải đánh giá **effective capabilities và privilege escalation paths**, không chỉ các scopes được in trong token.
+Therefore, least privilege must evaluate **effective capabilities and privilege escalation paths**, not just the scopes printed inside a token.
 
-## 13. Quản lý application identity theo vòng đời JML
+## 13. Managing application identity across the JML lifecycle
 
-Mô hình JML của nhân viên có thể chuyển thành vòng đời phù hợp cho ứng dụng:
+Employee JML can be mapped into a tailored lifecycle for applications:
 
-| Giai đoạn của ứng dụng | Tương ứng JML | Mục tiêu kiểm soát |
+| Application stage | JML equivalent | Control objective |
 | --- | --- | --- |
-| **Design/Registration** | Trước Joiner | Xác định owner, purpose, trust và phạm vi quyền. |
-| **Onboarding/Activation** | Joiner | Tạo principal, cấp trust và grants được duyệt, kiểm API. |
-| **Scaling/Deployment** | Mover về ngữ cảnh | Thêm replica/region không tự mở rộng quyền. |
-| **Change of owner/scope** | Mover | Reapprove quyền và trust, loại grants cũ, rotate credential nếu cần. |
-| **Key/certificate rotation** | Chăm sóc vòng đời | Đổi credential không làm mất control của principal hoặc gián đoạn không cần. |
-| **Risk/Access review** | Rà soát định kỳ/sự kiện | Đối soát actual vs desired và runtime usage. |
-| **Suspension/Incident containment** | Tạm khóa | Chặn token/grants/traffic, cô lập workload và khôi phục có kiểm soát. |
-| **Decommission/Offboarding** | Leaver | Revoke grants, trust, keys, service accounts và verify access DENY. |
+| **Design/Registration** | Pre-Joiner | Define owner, purpose, trust, and permission scope. |
+| **Onboarding/Activation** | Joiner | Create principal, apply approved trust and grants, test APIs. |
+| **Scaling/Deployment** | Context Mover | Adding replicas/regions does not automatically expand permissions. |
+| **Change of owner/scope** | Mover | Re-approve permissions and trust, drop old grants, rotate credentials if needed. |
+| **Key/certificate rotation** | Lifecycle hygiene | Swap credentials without losing principal control or causing unnecessary downtime. |
+| **Risk/Access review** | Periodic/event review | Reconcile actual vs. desired and runtime usage. |
+| **Suspension/Incident containment** | Temporary lock | Block tokens/grants/traffic, isolate workload, recover under control. |
+| **Decommission/Offboarding** | Leaver | Revoke grants, trust, keys, service accounts, and verify `DENY`. |
 
-### Đừng đồng nhất Leaver của nhân viên với Leaver của ứng dụng
+### Do not equate employee Leaver with application Leaver
 
-Khi người phát triển hoặc owner nghỉ công ty, ứng dụng có thể vẫn phục vụ khách hàng. Không tự xóa service principal gây downtime. Phải **chuyển ownership, gỡ quyền người cũ trên repository/CI/CD/vault, đánh giá credential từng biết và đặt owner chịu trách nhiệm mới**.
+When a developer or owner leaves the company, the application may still serve customers. Do not automatically delete the service principal and cause an outage. **Transfer ownership, remove the former owner's access to repositories/CI/CD/vault, evaluate previously known credentials, and assign a new accountable owner**.
 
-Ngược lại, khi ứng dụng đã decommission, dù nhân viên owner còn ACTIVE, **application principal và credentials không được tồn tại vô hạn** chỉ vì account nhân sự vẫn dùng được.
+Conversely, once an application is decommissioned, even if its human owner remains `ACTIVE`, **the application principal and credentials must not persist indefinitely** just because the employee's HR account is still active.
 
-## 14. Joiner: quy trình tạo một application identity an toàn
+## 14. Joiner: workflow for creating a secure application identity
 
-Một quy trình onboarding có thể theo các bước:
+An onboarding workflow can follow these steps:
 
-1. **Đăng ký nhu cầu**: application/service ID, chức năng, data flows, owner, tenant, môi trường.
-2. **Xác minh provenance**: repository/project, deployment pipeline, runtime, nhà cung cấp phần mềm, sponsorship.
-3. **Chọn mô hình xác thực**: managed identity/federation nếu nền tảng hỗ trợ, nếu không đánh giá certificate/private_key_jwt/secret.
-4. **Tạo principal theo môi trường**: ID ổn định, owner và định danh target tương ứng.
-5. **Ràng buộc trust chặt**: issuer, subject, audience, namespace/repo/environment, approved role.
-6. **Định nghĩa least privilege**: actions, resource scopes, tenants, thời hạn, network/context.
-7. **Kiểm SoD/privilege chains**: application có thể tự phê duyệt, grant quyền hoặc che audit không?
-8. **Approval đúng authority**: owner ứng dụng, API/data owner và security/platform tùy rủi ro.
-9. **Provision và quản lý credentials an toàn**: không đưa secret vào source control hoặc build log.
-10. **Readback** principal, trust policy, grants, credential metadata và token audience.
-11. **Positive/negative test**: API hợp lệ ALLOW; cross-tenant/admin/unapproved actions DENY.
-12. **Đưa vào inventory**: purpose, owner, credentials, TTL, rotation, audit và expiry/decommission trigger.
+1. **Register the need**: application/service ID, function, data flows, owner, tenant, environment.
+2. **Verify provenance**: repository/project, deployment pipeline, runtime, software vendor, sponsorship.
+3. **Select authentication model**: managed identity/federation if supported; otherwise evaluate certificate/`private_key_jwt`/secret.
+4. **Create per-environment principals**: stable ID, owner, and corresponding target identifiers.
+5. **Bind trust tightly**: issuer, subject, audience, namespace/repo/environment, approved role.
+6. **Define least privilege**: actions, resource scopes, tenants, lifetime, network/context.
+7. **Check SoD/privilege chains**: can the application self-approve, grant permissions, or hide audit trails?
+8. **Obtain proper authority approval**: application owner, API/data owner, and security/platform per risk.
+9. **Provision and manage credentials safely**: never place secrets in source control or build logs.
+10. **Read back** principal, trust policy, grants, credential metadata, and token audience.
+11. **Positive/negative tests**: valid API calls `ALLOW`; cross-tenant/admin/unapproved actions `DENY`.
+12. **Add to inventory**: purpose, owner, credentials, TTL, rotation, audit, and expiry/decommission trigger.
 
-### Không dùng tài khoản chung mặc định
+### Do not use a shared account by default
 
-Khi nhiều jobs dùng chung một principal, log khó biết **job nào** đã gây hành động, khó thu hồi một integration mà không ảnh hưởng các integration còn lại, và blast radius khi secret lộ sẽ lớn. Cân nhắc **mỗi workload theo nhiệm vụ/rủi ro một principal** hoặc một binding có attribution đủ chi tiết, thay vì một tài khoản admin dùng chung.
+When multiple jobs share one principal, logs struggle to tell **which job** caused an action, revoking one integration without breaking others is hard, and the blast radius of a leaked secret grows. Consider **one principal per workload by duty/risk** or bindings with granular attribution instead of a shared admin account.
 
-## 15. Mover: ứng dụng đổi quyền, môi trường hoặc chủ sở hữu
+## 15. Mover: application changes permissions, environment, or owner
 
-Application Mover xảy ra khi:
+Application Mover happens when:
 
-- Chức năng từ **read-only** sang **write/export**.
-- Chuyển từ staging lên production.
-- Thêm tenant/region hoặc tích hợp API mới.
-- Thay owner/team quản lý, repository hoặc CI/CD runner.
-- Chuyển từ static secret sang federation/managed identity.
-- Thay AS/IdP issuer, certificate trust, token exchange hoặc role mappings.
+- Functionality expands from **read-only** to **write/export**.
+- Moving from staging to production.
+- Adding a tenant/region or integrating a new API.
+- Changing owning team, repository, or CI/CD runner.
+- Migrating from static secrets to federation/managed identity.
+- Changing AS/IdP issuer, certificate trust, token exchange, or role mappings.
 
-### Phân loại thay đổi và hành động
+### Change classification and actions
 
-| Thay đổi | Trước khi áp | Sau khi áp |
+| Change | Before applying | After applying |
 | --- | --- | --- |
-| Thêm API permission | Risk/SoD/owner approval, resource scope. | Verify API ALLOW đúng scope và DENY ngoài scope. |
-| Thay tenant | Kiểm trust/consent giữa tenants, dữ liệu phân vùng. | Revoke grants tenant cũ không còn dùng. |
-| Chuyển environment | Tách identity, trust, CI/CD protections. | Test staging principal không vào production. |
-| Thay owner | Kiểm quyền repository, vault, CI/CD, credential custody. | Remove former owner, reassign incident contact, rotate khi cần. |
-| Thay issuer/credential | Đánh giá khả năng migration, dual-key overlap. | Revoke credential/trust cũ sau xác minh cutover. |
-| Giảm quyền ứng dụng | Xác định đường role, ACL, scope, token đang tồn tại. | Readback và verified DENY với quyền bị gỡ. |
+| Add API permission | Risk/SoD/owner approval, resource scope. | Verify API `ALLOW`s exact scope and `DENY`s out-of-scope. |
+| Change tenant | Check cross-tenant trust/consent, partitioned data. | Revoke unused grants on old tenant. |
+| Change environment | Separate identity, trust, CI/CD protections. | Test that staging principal cannot enter production. |
+| Change owner | Check repository, vault, CI/CD, credential custody rights. | Remove former owner, reassign incident contact, rotate as needed. |
+| Change issuer/credential | Evaluate migration feasibility, dual-key overlap. | Revoke old credential/trust after verifying cutover. |
+| Reduce app permissions | Identify existing role, ACL, scope, token paths. | Readback and verified `DENY` for removed rights. |
 
-**Mỗi lần thay đổi quyền phải xét quyền cũ có thực sự mất hay không**. Chỉ thêm role mới rồi để role cũ tồn tại sẽ tích lũy quyền tồn dư theo thời gian.
+**Every permission change must verify whether old permissions are actually gone**. Merely adding new roles while leaving old roles intact accumulates residual access over time.
 
-## 16. Leaver/decommission: thu hồi application identity có kiểm chứng
+## 16. Leaver/decommission: verifiable application identity revocation
 
-Decommission là thời điểm dễ sót application principals vì application có thể đã tắt nhưng credentials/trust vẫn hợp lệ.
+Decommissioning is where application principals are easily missed because the application may be shut down while credentials/trust remain valid.
 
-### Danh mục cần xử lý
+### Items to handle
 
-1. **Disable hoặc xóa principal/app registration** theo policy/provider và phụ thuộc thực tế.
-2. **Revoke application grants/app roles/cloud IAM bindings** ở API và target resources.
-3. **Thu hồi client secrets, private keys, certificates** và các trust binding không còn dùng.
-4. **Revoke refresh tokens/grants**, nếu luồng có sử dụng chúng; xử lý access tokens đã phát riêng.
+1. **Disable or delete principal/app registration** per policy/provider and actual dependencies.
+2. **Revoke application grants/app roles/cloud IAM bindings** at APIs and target resources.
+3. **Revoke client secrets, private keys, certificates**, and obsolete trust bindings.
+4. **Revoke refresh tokens/grants**, if the flow uses them; handle issued access tokens separately.
 5. **Remove workload federation mappings** (issuer/subject/audience/role trust).
-6. **Dọn ServiceAccount/namespace bindings** và workload identities không còn chạy.
-7. **Revoke hoặc rotate API keys/PATs** được tạo riêng ở SaaS/legacy target.
-8. **Dọn direct ACL, scheduled jobs, delegated grants, local integration accounts** liên quan.
-9. **Kiểm quyền impersonate/assumeRole** hoặc secret access của principals khác vào app đã nghỉ.
-10. **Giữ audit/evidence và dữ liệu nghiệp vụ cần lưu** theo retention trước khi xóa metadata.
+6. **Clean up ServiceAccount/namespace bindings** and retired workload identities.
+7. **Revoke or rotate API keys/PATs** created separately in SaaS/legacy targets.
+8. **Clean up related direct ACLs, scheduled jobs, delegated grants, and local integration accounts**.
+9. **Audit impersonate/`assumeRole` permissions** or secret access held by other principals targeting the retired app.
+10. **Retain audit/evidence and required business data** per retention policy before purging metadata.
 
-### Thứ tự an toàn
+### Safe ordering
 
-Ngừng traffic/job và xác nhận các dependency đã được chuyển sang principal hợp lệ trước khi xóa credential; trong incident nghiêm trọng, có thể phải **chặn ngay các đường nhạy cảm** theo quy trình ứng cứu. Không duy trì principal “phòng khi cần” vô hạn mà không owner, expiry hay approved exception.
+Stop traffic/jobs and confirm dependencies have migrated to valid principals before deleting credentials; in a severe incident, **sensitive paths may need immediate blocking** per incident response procedures. Never keep a principal "just in case" indefinitely without an owner, expiry, or approved exception.
 
-### Revoke accepted khác verified
+### Revoke accepted is not verified
 
-Một API trả HTTP 200/204 khi xóa role **không tự chứng minh mọi Resource Server đã chặn token đang lưu**. Cần kiểm:
+An API returning HTTP 200/204 on role deletion **does not prove every Resource Server has blocked active tokens**. Check:
 
-- Token cũ còn hạn có được RS chấp nhận không và trong bao lâu.
-- Có app-local ACL hoặc session độc lập không.
-- Federation trust có còn cho nhận token mới không.
-- Service principal khác có thể impersonate hoặc dùng credential cũ không.
-- Tất cả targets bắt buộc đã được **readback/negative probe** đúng chưa.
+- Whether unexpired old tokens are still accepted by the RS and for how long.
+- Whether app-local ACLs or independent sessions exist.
+- Whether federation trust still allows minting new tokens.
+- Whether another service principal can impersonate or use old credentials.
+- Whether all mandatory targets have passed **readback/negative probes**.
 
-Nếu một target không thể kiểm, ghi **UNVERIFIED/COVERAGE_GAP**, không gán PASS.
+If a target cannot be checked, record **`UNVERIFIED`/`COVERAGE_GAP`**, never `PASS`.
 
-## 17. Quản lý credential và luân chuyển không gián đoạn
+## 17. Credential management and zero-downtime rotation
 
-Credential là một **tài sản có vòng đời** gắn với application identity. Một principal có thể dùng nhiều credential trong giai đoạn chuyển đổi; mỗi credential cần được kiểm soát riêng.
+A credential is a **lifecycle-managed asset** tied to an application identity. One principal may hold multiple credentials during transition; each credential must be controlled individually.
 
 ### Credential inventory
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Credential ID / key ID | Phân biệt các khóa của cùng principal. |
+| Credential ID / key ID | Distinguish keys belonging to the same principal. |
 | Credential type | Client secret, private key, certificate, token binding, workload federation. |
-| IssuedAt, validFrom, expiresAt | Theo dõi thời hạn và giai đoạn overlap. |
-| Owner/rotation operator | Người hoặc hệ thống chịu trách nhiệm. |
-| Usage/lastSeen và nguồn telemetry | Phát hiện credential cũ, nhưng không nhầm thiếu log với không dùng. |
-| Bound application/tenant/environment | Không dùng nhầm credential môi trường khác. |
-| Storage/control | Vault/KMS/HSM, runtime injection, hạn chế export. |
-| Revocation status và evidence | Phân biệt đã yêu cầu revoke với đã chặn tại verifier. |
-| Incident/compromise reference | Xử lý ưu tiên khi credential nghi bị lộ. |
+| `IssuedAt`, `validFrom`, `expiresAt` | Track lifetimes and overlap periods. |
+| Owner/rotation operator | Accountable person or system. |
+| Usage/`lastSeen` and telemetry source | Spot stale credentials, without mistaking missing logs for non-use. |
+| Bound application/tenant/environment | Prevent cross-environment credential misuse. |
+| Storage/control | Vault/KMS/HSM, runtime injection, export restrictions. |
+| Revocation status and evidence | Distinguish revocation requested from blocked at verifier. |
+| Incident/compromise reference | Prioritize handling when compromise is suspected. |
 
-**Không lưu giá trị secret hoặc private key trong bảng inventory hay audit**, chỉ lưu metadata cần quản trị. Một credential cần được đặt trong vault/kho bảo mật phù hợp, có kiểm soát đọc và dấu vết.
+**Never store raw secret values or private keys in inventory tables or audit logs**—store only governance metadata. Credentials belong in a suitable vault/secure store with read controls and access trails.
 
-### Quy trình rotation có kiểm soát
+### Controlled rotation workflow
 
 ~~~mermaid
 flowchart TD
-    A["Credential sắp hết hạn / nghi bị lộ / policy trigger"] --> B["Chốt owner, affected consumers, scope, risk"]
-    B --> C["Tạo credential mới hoặc federation binding mới"]
-    C --> D["Cập nhật workload runtime/vault bằng kênh an toàn"]
-    D --> E["Test token issuance + API ALLOW/DENY đúng scope"]
-    E --> F{"Đã xác minh consumers chuyển sang mới?"}
-    F -->|Chưa| G["Điều tra / rollback có kiểm soát"]
+    A["Credential nearing expiry / suspected leak / policy trigger"] --> B["Confirm owner, affected consumers, scope, risk"]
+    B --> C["Create new credential or new federation binding"]
+    C --> D["Update workload runtime/vault via secure channel"]
+    D --> E["Test token issuance + API ALLOW/DENY in exact scope"]
+    E --> F{"Confirmed consumers switched to new?"}
+    F -->|No| G["Investigate / controlled rollback"]
     G --> D
-    F -->|Rồi| H["Thu hồi credential cũ / trust cũ"]
-    H --> I["Verify credential cũ không còn được chấp nhận"]
-    I --> J["Audit, đóng rotation, kiểm alerts"]
+    F -->|Yes| H["Revoke old credential / old trust"]
+    H --> I["Verify old credential is no longer accepted"]
+    I --> J["Audit, close rotation, check alerts"]
 ~~~
 
-Trong trường hợp **credential bị lộ**, quy trình ứng cứu có thể yêu cầu thu hồi ngay thay vì duy trì overlap để tránh downtime. Với rotation bình thường, giai đoạn overlap cần ngắn, có deadline, telemetry và owner rõ.
+In a **compromised credential** incident, response procedures may require immediate revocation rather than preserving overlap to avoid downtime. For routine rotation, the overlap window must be short, with a deadline, telemetry, and clear owner.
 
-### Những lỗi rotation thường gặp
+### Common rotation mistakes
 
-- Xoay vòng secret ở IdP nhưng ứng dụng vẫn dùng bản cũ trong container image.
-- Cấp credential mới mà không gỡ credential cũ; cửa sổ bị lạm dụng kéo dài.
-- Xóa credential trước khi mọi replica chuyển đổi, gây gián đoạn dịch vụ.
-- Update vault nhưng app không reload, tiếp tục lỗi authentication.
-- Ký JWT với key mới nhưng resource server cache JWKS quá cũ.
-- Cert mTLS hết hạn nhưng monitoring chỉ nhìn client secret.
-- Thay issuer/subject federation nhưng giữ trust binding wildcard cũ.
+- Rotating the secret in the IdP while the app still runs an old version embedded in a container image.
+- Issuing a new credential without removing the old one; widening the abuse window.
+- Deleting the old credential before all replicas switch over, causing an outage.
+- Updating the vault while the app fails to reload, causing ongoing authentication errors.
+- Signing JWTs with a new key while the resource server caches a stale JWKS.
+- mTLS cert expires while monitoring only watches client secrets.
+- Changing federation issuer/subject while leaving the old wildcard trust binding intact.
 
-### Không suy luận từ số lần sử dụng
+### Do not infer from usage counts alone
 
-Credential ít xuất hiện trong log có thể dùng cho **disaster recovery**, một job định kỳ hoặc do thiếu telemetry. Trước khi vô hiệu hóa cần xác nhận dependency/owner, nhưng credential không owner, rủi ro cao hoặc đã bị lộ phải được xử lý theo policy chứ không đợi đủ số ngày “unused”.
+A rarely logged credential might be used for **disaster recovery**, a periodic job, or suffer from missing telemetry. Verify dependencies/owner before disabling, though unowned, high-risk, or compromised credentials must be handled per policy rather than waiting for an arbitrary "unused" day threshold.
 
-## 18. Least privilege và access certification cho application principal
+## 18. Least privilege and access certification for application principals
 
-Một review có chất lượng nên đối chiếu:
+A quality review should compare:
 
 \[
 \text{PotentialExcess} =
 \text{EffectiveAppPermissions} \setminus \text{ApprovedBusinessNeed}
 \]
 
-Phép trừ tập ở trên chỉ là mô hình. Với scope wildcard, RBAC inheritance, conditions của ABAC và permissions động, cần chuẩn hóa action/resource/context hoặc kiểm bằng policy simulator/PEP; không thể chỉ so chuỗi tên role.
+The set difference above is conceptual only. With wildcard scopes, RBAC inheritance, ABAC conditions, and dynamic permissions, normalize action/resource/context or verify via a policy simulator/PEP rather than comparing role name strings alone.
 
-| Đối tượng review | Câu hỏi |
+| Review target | Question |
 | --- | --- |
-| Business purpose | Workload còn phục vụ nghiệp vụ không? Có owner chịu trách nhiệm? |
-| Application principal | Principal này có đang dùng ở production/staging hoặc đã decommission? |
-| OAuth client grants | Có scope/app roles rộng hơn những API calls thực sự cần? |
-| Cloud IAM permissions | Có wildcard, trust cross-account/cross-project hoặc quyền quản trị không? |
-| Service account bindings | Namespace, pod/runtime và người có thể impersonate có đúng? |
-| Secrets/keys | Có credential dài hạn, quá hạn, không rotate hoặc bị biết bởi Leaver? |
-| Conditional policies | Tenant, environment, classification, audience và time windows có được enforce? |
-| Logs/evidence | Có chứng minh ALLOW/DENY tại target và nguồn workload identity không? |
-| Expiry/decommission | Không còn workload vẫn còn role/trust/token không? |
+| Business purpose | Does the workload still serve the business? Is there an accountable owner? |
+| Application principal | Is this principal used in production/staging or already decommissioned? |
+| OAuth client grants | Are scopes/app roles broader than the API calls actually needed? |
+| Cloud IAM permissions | Are there wildcards, cross-account/cross-project trusts, or admin rights? |
+| Service account bindings | Are namespace, pod/runtime, and who can impersonate accurate? |
+| Secrets/keys | Are there long-lived, overdue, unrotated credentials, or secrets known by a Leaver? |
+| Conditional policies | Are tenant, environment, classification, audience, and time windows enforced? |
+| Logs/evidence | Is there proof of `ALLOW`/`DENY` at targets and workload identity provenance? |
+| Expiry/decommission | Are roles/trust/tokens lingering when the workload is gone? |
 
-### Quyết định review
+### Review decisions
 
-- **KEEP:** app vẫn cần, scope tối thiểu, owner và evidence hợp lệ.
-- **REDUCE/CHANGE:** giảm grants, chuyển secret sang federation, tách staging/production, thêm expiry.
-- **REVOKE/DECOMMISSION:** app không còn dùng hoặc quyền không được phê duyệt.
-- **INVESTIGATE:** thiếu owner, principal mapping hoặc trạng thái actual không rõ.
-- **EXCEPTION:** chỉ khi policy cho phép, có owner, scope, TTL, controls và audit.
+- **`KEEP`:** app still needed, minimal scope, valid owner and evidence.
+- **`REDUCE/CHANGE`:** narrow grants, migrate secrets to federation, split staging/production, add expiry.
+- **`REVOKE/DECOMMISSION`:** app no longer used or permissions unapproved.
+- **`INVESTIGATE`:** missing owner, unclear principal mapping, or unknown actual state.
+- **`EXCEPTION`:** only when policy allows, with owner, scope, TTL, compensating controls, and audit.
 
-**Không tự động KEEP** khi owner không trả lời hoặc vì application identity không có human manager. Workload phải có **application/service owner thực** và tuyến escalation phù hợp.
+**Never auto-`KEEP`** when an owner fails to respond or because an application identity has no human manager. Workloads must have a **real application/service owner** and an escalation path.
 
-## 19. Service ownership và trách nhiệm của con người
+## 19. Service ownership and human accountability
 
-Application identity **không phải một con người**, nhưng vẫn phải có người/nhóm chịu trách nhiệm quản lý.
+Application identity **is not a human**, yet still requires accountable individuals/teams to manage it.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Business owner** | Xác nhận ứng dụng còn phục vụ mục đích nào và dữ liệu cần truy cập. |
-| **Technical/application owner** | Quản lý code, deployment, runtime, principal và dependencies. |
-| **API/resource owner** | Duyệt actions/tenant/resource scope của target API. |
-| **Identity/IAM operator** | Đăng ký principal, grants, policy, inventory và reconciliation. |
-| **Security/platform reviewer** | Kiểm credential model, trust federation, privilege escalation và SoD. |
-| **Credential custodian** | Bảo vệ và luân chuyển secrets/keys theo policy. |
-| **Auditor/verifier** | Kiểm quyết định đã áp, truy vết risk/exception và verified revocation. |
+| **Business owner** | Confirms what purpose the app still serves and which data it needs. |
+| **Technical/application owner** | Manages code, deployments, runtime, principal, and dependencies. |
+| **API/resource owner** | Approves actions/tenant/resource scope on the target API. |
+| **Identity/IAM operator** | Registers principals, grants, policies, inventory, and reconciliation. |
+| **Security/platform reviewer** | Reviews credential model, federation trust, privilege escalation, and SoD. |
+| **Credential custodian** | Protects and rotates secrets/keys per policy. |
+| **Auditor/verifier** | Checks applied decisions, tracks risk/exceptions, and verifies revocation. |
 
-### Khi owner là Leaver hoặc Mover
+### When an owner hits Leaver or Mover
 
-1. HRIS báo thay đổi nhân sự với stable subject ID và effectiveAt.
-2. Inventory truy ngược các **application principals/workload secrets** mà người đó sở hữu hoặc có quyền điều khiển.
-3. Chọn owner mới và xác minh acceptance trước khi bỏ mọi kênh incident support.
-4. Thu hồi quyền người cũ trên **vault, repository, CI/CD, cloud role, app registration, trust policy**.
-5. Đánh giá rotate credentials mà người cũ có thể từng đọc; ưu tiên theo độ nhạy và threat model.
-6. Kiểm applications còn hoạt động và không mất quyền hợp lệ do thay owner.
-7. Ghi audit, cập nhật owner reference và deadline review tiếp.
+1. HRIS reports the personnel change with a stable subject ID and `effectiveAt`.
+2. Inventory traces back **application principals/workload secrets** owned or controllable by that person.
+3. Select a new owner and verify acceptance before dropping any incident support channels.
+4. Revoke the former owner's access on **vault, repository, CI/CD, cloud roles, app registrations, and trust policies**.
+5. Assess rotating credentials the former owner could have read, prioritized by sensitivity and threat model.
+6. Verify applications remain operational without losing valid permissions due to the owner change.
+7. Record audit trail, update owner reference, and set the next review deadline.
 
-**Tách việc chuyển owner khỏi việc cấp thêm quyền cho owner mới**: người mới không mặc nhiên cần global admin; sử dụng roles tối thiểu và approval phù hợp.
+**Separate transferring ownership from granting extra permissions to the new owner**: the new owner does not automatically need global admin; use minimal roles and proper approvals.
 
-## 20. SoD và những đường leo thang quyền qua application identity
+## 20. SoD and privilege escalation paths via application identity
 
-**Separation of Duties (SoD)** không chỉ áp dụng cho con người tạo–duyệt giao dịch. Application identity có thể bị dùng để **hành động thay hoặc vượt quyền user**.
+**Separation of Duties (SoD)** does not apply only to humans creating and approving transactions. An application identity can be used to **act in place of or exceed a user's permissions**.
 
-### Ví dụ xung đột
+### Conflict examples
 
-| Khả năng A | Khả năng B | Rủi ro |
+| Capability A | Capability B | Risk |
 | --- | --- | --- |
-| CI bot có quyền sửa build workflow. | Cùng bot có quyền self-approve release production. | Bỏ qua code review/independent approval. |
-| Service có quyền tạo payment. | Service cũng approve cùng payment. | Không còn kiểm soát maker–checker độc lập. |
-| Principal sửa IAM policy. | Principal cũng xóa audit trail. | Tự che giấu privilege escalation. |
-| User điều khiển app Creator. | Cùng user assume app Approver. | Hai service accounts nhưng không có independent actor. |
-| Connector có quyền grantRole. | Connector tự quyết request nào được duyệt. | Tự cấp quyền ngoài approval. |
+| CI bot can edit build workflows. | Same bot can self-approve production releases. | Bypasses code review / independent approval. |
+| Service can create payments. | Service also approves the same payment. | Eliminates independent maker–checker control. |
+| Principal edits IAM policies. | Principal also deletes audit trails. | Covers up privilege escalation. |
+| User controls Creator app. | Same user assumes Approver app. | Two service accounts without independent actors. |
+| Connector has `grantRole`. | Connector decides which requests are approved. | Self-grants permissions outside approval. |
 
-### Biện pháp
+### Controls
 
-- Tách **authorizer/approver** khỏi **technical executor**.
-- Xác minh **user/delegation origin** nếu một workload hành động thay người.
-- Chặn **self-approval** ở backend nghiệp vụ, không chỉ bằng tên service principal.
-- Kiểm **impersonation, service account token creation, secret-read và trust-policy modification**.
-- Thực hiện **readback và no-side-effect tests** trên các API quan trọng.
-- Ghi cả **technical actor** và **business initiator** khi phù hợp, không làm lẫn audit attribution.
+- Separate **authorizer/approver** from **technical executor**.
+- Verify **user/delegation origin** when a workload acts on a human's behalf.
+- Enforce **anti-self-approval** in the business backend, not merely by service principal name.
+- Control **impersonation, service account token creation, secret-read, and trust-policy modification**.
+- Run **readback and no-side-effect tests** on critical APIs.
+- Record both **technical actor** and **business initiator** when appropriate without blurring audit attribution.
 
-**Hai service principals khác nhau không đảm bảo độc lập** nếu cùng một người hoặc pipeline có quyền điều khiển cả hai.
+**Two distinct service principals do not guarantee independence** if the same person or pipeline controls both.
 
-## 21. Multi-tenancy và consent: application access có phạm vi
+## 21. Multi-tenancy and consent: scoped application access
 
-Một ứng dụng có thể hoạt động ở nhiều tenants hoặc organization accounts. Khi được **consent/grant** trong một tenant, không suy ra mọi tenant khác đều tin hoặc cho cùng permissions.
+An application may operate across multiple tenants or organization accounts. Receiving **consent/grant** in one tenant does not imply every other tenant trusts it or grants the same permissions.
 
-### Những loại phạm vi
+### Scope dimensions
 
-| Chiều | Ví dụ | Rủi ro |
+| Dimension | Example | Risk |
 | --- | --- | --- |
-| Tenant/directory | tenant-vn, tenant-sg | Cross-tenant data leak nếu resourceId/tenant thiếu kiểm. |
-| Environment | dev/staging/prod | Staging workload assume production identity. |
-| Resource | 1 bucket/project/namespace | Wildcard biến thành quyền toàn account. |
-| API audience | finance-api, crm-api | Token audience confusion giữa các APIs. |
-| Permission | reports.read, report.export | Read-only bị hiểu thành quyền export. |
-| Time | 30 phút JIT | Grant/credential còn hiệu lực sau expiry. |
-| Data classification | PUBLIC/INTERNAL/RESTRICTED | Ứng dụng đọc dữ liệu vượt classification cho phép. |
+| Tenant/directory | `tenant-vn`, `tenant-sg` | Cross-tenant data leak if `resourceId`/tenant checks are missing. |
+| Environment | dev/staging/prod | Staging workload assumes production identity. |
+| Resource | 1 bucket/project/namespace | Wildcard turns into account-wide access. |
+| API audience | `finance-api`, `crm-api` | Token audience confusion across APIs. |
+| Permission | `reports.read`, `report.export` | Read-only misinterpreted as export rights. |
+| Time | 30-minute JIT | Grant/credential remains valid past expiry. |
+| Data classification | `PUBLIC`/`INTERNAL`/`RESTRICTED` | App reads data exceeding allowed classification. |
 
-### Quy tắc khi onboarding tích hợp đa tenant
+### Rules when onboarding multi-tenant integrations
 
-1. Kiểm **service principal/tenant mapping** và issuer được tin cậy.
-2. Yêu cầu **approval/consent của người có thẩm quyền** tại target tenant.
-3. Chỉ cấp scopes/app roles **cần thiết trong từng tenant**.
-4. Backend xác định tenant/resource từ dữ liệu đã xác minh, không chỉ path/header từ client.
-5. Kiểm những endpoints có thể truy cập bằng **client credentials** mà không có user.
-6. Khi offboard tenant, revoke **grants và tokens/trust liên quan** cho tenant đó, tránh ảnh hưởng các tenant khác.
+1. Verify **service principal/tenant mapping** and trusted issuer.
+2. Require **authorized approver/consent** in the target tenant.
+3. Grant only scopes/app roles **needed within each tenant**.
+4. Backend resolves tenant/resource from verified data, not merely client paths/headers.
+5. Check which endpoints are reachable via **client credentials** without a user.
+6. When offboarding a tenant, revoke **grants and related tokens/trust** for that tenant without impacting other tenants.
 
-**Tenant ID trong token không tự chứng minh quyền vào mọi tài nguyên mang tenant đó**; object-level authorization vẫn cần khi request đến RS.
+**Tenant ID inside a token does not prove access to every resource bearing that tenant**; object-level authorization is still needed when requests reach the RS.
 
-## 22. Chặn confused deputy và identity substitution
+## 22. Blocking confused deputy and identity substitution
 
-**Confused deputy** xảy ra khi một dịch vụ có đặc quyền bị sử dụng để thực hiện hành động mà bên gọi không được phép, do không ràng buộc mục đích hoặc bối cảnh ủy quyền.
+**Confused deputy** occurs when a privileged service is tricked into performing an action its caller is unauthorized to perform, due to failing to bind intent or authorization context.
 
-### Ví dụ
+### Example
 
 ~~~text
-User Alice chỉ được đọc hóa đơn tenant A.
-Frontend gọi report-worker bằng invoiceId của tenant B.
-report-worker có app-only quyền đọc mọi tenant.
-Nếu report-worker tin invoiceId do client đưa và dùng app token
-để tải dữ liệu tenant B => Alice vượt quyền qua application identity.
+User Alice is only allowed to read tenant A invoices.
+Frontend calls report-worker with an invoiceId belonging to tenant B.
+report-worker holds app-only permission to read all tenants.
+If report-worker trusts the client-supplied invoiceId and uses its app token
+to fetch tenant B data => Alice escalates privileges via application identity.
 ~~~
 
-Để ngăn:
+To prevent this:
 
-- Phân biệt **user request authorization** và **app-to-app authentication**.
-- Kiểm user được phép truy cập **đúng resource** trước khi dùng app-only credential.
-- Ràng buộc **tenant, action, resource IDs** vào policy, không để client tự tuyên bố.
-- Dùng token **audience hẹp**, sender constraints hoặc delegated/OBO khi phù hợp.
-- Nếu request cần danh tính user, ghi và truyền **delegation context đã xác thực** theo contract.
-- API downstream kiểm resource policy thay vì chỉ kiểm ứng dụng có scope read.
+- Separate **user request authorization** from **app-to-app authentication**.
+- Verify the user is permitted to access the **exact resource** before using app-only credentials.
+- Bind **tenant, action, and resource IDs** in policy; never let clients self-assert them.
+- Use **narrow-audience tokens**, sender constraints, or delegated/OBO flows where appropriate.
+- When a request needs user identity, capture and pass **verified delegation context** per contract.
+- Downstream APIs check resource policies rather than merely checking whether the app has a `read` scope.
 
-**Application identity là đại diện của phần mềm, không phải giấy phép cho mọi người dùng mượn đặc quyền ứng dụng**.
+**Application identity represents the software, not a license for every user to borrow the application's privileges.**
 
-## 23. Audit và các sự kiện cần ghi
+## 23. Auditing and events to record
 
-Một hệ thống quản lý application identity cần ghi dấu vết ở **cả control plane và data plane**.
+An application identity management system must log trails across **both control plane and data plane**.
 
-| Sự kiện | Bằng chứng nên lưu | Mục đích |
+| Event | Evidence to store | Purpose |
 | --- | --- | --- |
-| Application registered | app/principal IDs, owner, environment, purpose, approval ref. | Biết danh tính từ đâu. |
-| Credential created/rotated/revoked | key reference, type, timestamps, operator, evidence. | Kiểm vòng đời credential. |
-| Trust policy changed | issuer/subject/audience binding diff và approver. | Tìm mở rộng khả năng assume role. |
-| App permission granted | target, tenant, scope/role, owner, validity, decision. | Traceability của quyền cấp. |
-| Token issued/rejected | client/principal ref, grant type, aud, reason, timestamp. | Phát hiện lạm dụng identity/token. |
-| API accessed/denied | app/subject, action, resource class, tenant, policy outcome. | Xác minh business authorization. |
-| Owner changed | old/new owner refs, effectiveAt, handover approval. | Không để principal mồ côi. |
-| Credential suspected compromised | incident, containment/revoke status. | Ưu tiên xử lý. |
-| App decommissioned | grants/trust/credentials removed, verified targets. | Ngăn quyền tồn dư. |
+| Application registered | app/principal IDs, owner, environment, purpose, approval ref. | Know where the identity originated. |
+| Credential created/rotated/revoked | key reference, type, timestamps, operator, evidence. | Track credential lifecycle. |
+| Trust policy changed | issuer/subject/audience binding diff and approver. | Spot expanded assume-role capabilities. |
+| App permission granted | target, tenant, scope/role, owner, validity, decision. | Traceability of granted permissions. |
+| Token issued/rejected | client/principal ref, grant type, `aud`, reason, timestamp. | Detect identity/token abuse. |
+| API accessed/denied | app/subject, action, resource class, tenant, policy outcome. | Verify business authorization. |
+| Owner changed | old/new owner refs, `effectiveAt`, handover approval. | Prevent orphan principals. |
+| Credential suspected compromised | incident, containment/revoke status. | Prioritize remediation. |
+| App decommissioned | grants/trust/credentials removed, verified targets. | Prevent residual access. |
 
-### Không lưu secrets trong audit
+### Do not store secrets in audit logs
 
-Không ghi **access/refresh token, client secret, private key, API key, ServiceAccount bearer token, session cookie hoặc dữ liệu tài chính chi tiết**. Khi cần liên kết sự kiện, dùng **request ID, credential ID, hashed reference được bảo vệ hoặc correlation ID** theo chính sách, tránh tạo một kho credential trong SIEM.
+Never log **access/refresh tokens, client secrets, private keys, API keys, ServiceAccount bearer tokens, session cookies, or detailed financial data**. To correlate events, use **request ID, credential ID, protected hashed references, or correlation IDs** per policy to avoid turning the SIEM into a credential store.
 
-### Phân biệt dấu vết identity và hành động nghiệp vụ
+### Distinguish identity trails from business action trails
 
-Một token được cấp cho app là sự kiện **authentication/authorization grant**, chưa chứng minh app đã thực hiện hành động. Một API request được phép là sự kiện **data-plane authorization**, chưa chứng minh business outcome đã commit. Với thao tác ghi, audit có thể cần ghi **transaction result và no-side-effect on DENY**.
+A token issued to an app is an **authentication/authorization grant** event, not proof the app executed an action. An allowed API request is a **data-plane authorization** event, not proof a business outcome committed. For write operations, auditing may need to record **transaction results and no-side-effect on `DENY`**.
 
-## 24. Số liệu và tín hiệu sức khỏe của application identity
+## 24. Metrics and health signals for application identity
 
-| KPI / tín hiệu | Định nghĩa | Cảnh báo khi diễn giải |
+| KPI / signal | Definition | Caveat when interpreting |
 | --- | --- | --- |
-| **Owned application identity coverage** | Tỷ lệ principal có owner/purpose/target hợp lệ. | Owner trên giấy nhưng đã Leaver phải coi là gap. |
-| **Static secret share** | Tỷ lệ workload phụ thuộc credential tĩnh theo scope đã đo. | Không mặc định federation phù hợp mọi legacy app. |
-| **Credential expiration/rotation compliance** | Credential đúng thời hạn và đã rotate/revoke theo policy. | Metadata update khác với verifier đã từ chối key cũ. |
-| **Overprivileged service principals** | App grants/roles không có nhu cầu hợp lệ hoặc wildcard. | Cần effective access, không chỉ đếm role. |
-| **Cross-environment trust violations** | Dev/staging có thể assume production identity trái policy. | Có thể phải test trust thực, không chỉ xem config. |
-| **Dormant principal count** | Principal không ghi nhận usage trong cửa sổ đo. | Thiếu log hoặc DR job không tự thành “không dùng”. |
-| **Unapproved consent/grant** | Quyền API mới thiếu owner/approval. | Consent có thể nhiều tenant và nhiều nguồn. |
-| **Decommission residual count** | Principals/tokens/trust còn cho truy cập sau ngày kết thúc. | Không chỉ đếm apps đã xóa khỏi catalog. |
-| **Verified revocation latency** | Thời gian từ effectiveAt đến DENY trên PEP/target bắt buộc. | Không thay bằng thời gian connector trả 204. |
-| **Workload token anomaly** | Token audience/client/grant bất thường, issuance surge. | Cần xét behavior baseline, tránh false positives. |
-| **Unverified critical paths** | Đường quyền high-risk không có readback hoặc PEP probe. | Unknown không bằng zero risk. |
+| **Owned application identity coverage** | Percentage of principals with valid owner/purpose/target. | An owner on paper who hit Leaver must count as a gap. |
+| **Static secret share** | Percentage of workloads relying on static credentials in measured scope. | Do not assume federation fits every legacy app. |
+| **Credential expiration/rotation compliance** | Credentials within lifetime and rotated/revoked per policy. | Metadata updates differ from verifiers rejecting old keys. |
+| **Overprivileged service principals** | App grants/roles without valid need or with wildcards. | Evaluate effective access, not just role counts. |
+| **Cross-environment trust violations** | Dev/staging can assume production identity against policy. | May require live trust testing, not just config inspection. |
+| **Dormant principal count** | Principals with no recorded usage in the measurement window. | Missing logs or DR jobs do not equal "unused." |
+| **Unapproved consent/grant** | New API permissions missing owner/approval. | Consent can span multiple tenants and sources. |
+| **Decommission residual count** | Principals/tokens/trust still permitting access after end date. | Do not count only apps deleted from the catalog. |
+| **Verified revocation latency** | Time from `effectiveAt` to `DENY` on required PEPs/targets. | Do not substitute connector HTTP 204 time. |
+| **Workload token anomaly** | Unusual token audience/client/grant, issuance surge. | Consider behavior baselines to avoid false positives. |
+| **Unverified critical paths** | High-risk permission paths lacking readback or PEP probes. | Unknown does not mean zero risk. |
 
-### Đừng đo “ít danh tính” làm mục tiêu
+### Do not optimize for "fewer identities" as a goal
 
-Một service account chung cho 100 jobs có thể khiến inventory chỉ có một principal, nhưng rủi ro tập trung và audit attribution tệ hơn. Mục tiêu đúng là **định danh phù hợp ranh giới trách nhiệm và least privilege**, không đơn thuần giảm số lượng principal.
+One shared service account for 100 jobs makes the inventory show a single principal, yet concentrates risk and ruins audit attribution. The right goal is **identities aligned to responsibility boundaries and least privilege**, not simply minimizing principal count.
 
-## 25. Handling sự cố lộ credential của application identity
+## 25. Handling compromised application identity credentials
 
-Khi nghi ngờ secret, certificate private key hoặc workload token bị lộ, phải có playbook tương ứng:
+When a secret, certificate private key, or workload token is suspected compromised, have a playbook ready:
 
-1. **Xác nhận loại principal, credential và phạm vi**: app ID, tenant, audiences, scopes, environments.
-2. **Giới hạn tác động tức thời** theo risk: revoke credential/grant hoặc chặn network/API/role theo incident policy.
-3. **Không giả định rotation xóa token đã cấp**: kiểm khả năng của AS/RS và cửa sổ TTL/revocation.
-4. **Tìm abuse signals**: anomalous token issuances, cross-region calls, new role grants, API exports.
-5. **Bảo vệ bằng chứng**: audit references, timestamps, change history, không công khai secret vào ticket.
-6. **Cấp lại bằng trust model tốt hơn**: giảm quyền, dùng short-lived/federated identity khi phù hợp.
-7. **Xác minh app hợp lệ vẫn hoạt động** sau containment/cutover.
-8. **Kiểm credential cũ không còn được chấp nhận** tại các verifier/PEP trong scope.
-9. **Kiểm các trust/permission chains** có thể đã bị thay đổi để duy trì truy cập.
-10. **Post-incident review**: owner, CI/CD, secret storage, logging, detection và rotation cadence.
+1. **Confirm principal type, credential, and scope**: app ID, tenant, audiences, scopes, environments.
+2. **Contain immediately** per risk: revoke credential/grant or block network/API/role per incident policy.
+3. **Do not assume rotation invalidates issued tokens**: check AS/RS capabilities and TTL/revocation windows.
+4. **Look for abuse signals**: anomalous token issuances, cross-region calls, new role grants, API exports.
+5. **Preserve evidence**: audit references, timestamps, change history; never expose secrets in tickets.
+6. **Reissue with a stronger trust model**: reduce permissions, adopt short-lived/federated identity where possible.
+7. **Verify legitimate apps keep operating** after containment/cutover.
+8. **Verify old credentials are no longer accepted** at in-scope verifiers/PEPs.
+9. **Inspect trust/permission chains** that might have been altered for persistence.
+10. **Post-incident review**: owner, CI/CD, secret storage, logging, detection, and rotation cadence.
 
-**Phản ứng với credential bị lộ là quy trình an ninh có ưu tiên containment**, không phải rotation thường kỳ. Độ dài cửa sổ chuyển đổi phải được cân bằng với nguy cơ bị lạm dụng, không cam kết một kịch bản “zero downtime” bất chấp bằng chứng compromise.
+**Responding to a compromised credential is a security incident prioritizing containment**, not routine rotation. Transition windows must be balanced against abuse risk, rather than promising "zero downtime" despite active compromise evidence.
 
-## 26. Java pseudocode: ứng dụng nhận token bằng workload identity
+## 26. Java pseudocode: application acquiring tokens via workload identity
 
-Với một workload chạy trong môi trường hỗ trợ managed/federated identity, ứng dụng có thể nhờ **credential provider của platform** lấy token dành cho đúng API mà không tự chứa client secret.
+For a workload running in an environment supporting managed/federated identity, the application can rely on the **platform's credential provider** to obtain an API-specific token without holding a client secret itself.
 
-Ví dụ sau là **pseudocode kiến trúc**, không phải API có thể chạy ngay của một cloud SDK:
+The following is **architectural pseudocode**, not an immediately runnable API for a specific cloud SDK:
 
 ~~~java
-// Pseudocode: không tự viết giao thức exchange token bằng tay trong production.
+// Pseudocode: do not hand-roll token exchange protocols in production.
 record WorkloadToken(String value, String audience, java.time.Instant expiresAt) {}
 
 interface TrustedWorkloadCredentialProvider {
@@ -767,30 +767,30 @@ final class FinanceReportClient {
             throw new SecurityException("Unable to obtain valid workload token");
         }
 
-        // Transport phải dùng TLS, không log bearer token.
-        // TenantId không được xem là authorization chỉ vì client gửi lên.
+        // Transport must use TLS; never log the bearer token.
+        // TenantId must not be treated as authorization just because the client sends it.
         return transport.getApprovedSummary(token.value(), tenantId);
     }
 }
 ~~~
 
-### Những điểm cần hiện thực bằng thư viện/nền tảng đáng tin
+### Points to implement using trusted libraries/platforms
 
-1. **Token acquisition**: dùng SDK chính thức hoặc component được tổ chức phê duyệt; không tự bỏ kiểm signature/issuer/audience.
-2. **Credential availability**: workload chỉ có quyền lấy token khi runtime/subject binding đã được chứng minh.
-3. **Token cache**: cache ngắn hạn theo audience/scope, có xử lý expiry và chủ động làm mới theo SDK contract.
-4. **Transport security**: TLS, endpoint allowlist và hạn chế redirect làm lộ bearer token.
-5. **Exception handling**: không fallback sang một static admin credential nếu token federation không lấy được.
-6. **Audit**: ghi principal ID, operation, target và kết quả, không ghi token value.
-7. **Least privilege**: application principal chỉ có quyền reports.read và resource scope tương ứng.
+1. **Token acquisition**: use official SDKs or organization-approved components; never bypass signature/issuer/audience checks.
+2. **Credential availability**: the workload can obtain tokens only once runtime/subject binding is proven.
+3. **Token cache**: short-term cache keyed by audience/scope, honoring expiry and refreshing proactively per SDK contract.
+4. **Transport security**: TLS, endpoint allowlists, and preventing redirects that leak bearer tokens.
+5. **Exception handling**: never fall back to a static admin credential if federation token acquisition fails.
+6. **Audit**: record principal ID, operation, target, and outcome; never log token values.
+7. **Least privilege**: the application principal holds only `reports.read` and the corresponding resource scope.
 
-**Phần kiểm token.audience ở client chỉ là kiểm tra phòng vệ cục bộ**, không thay thế kiểm chứng của API. Một client không thể tự tuyên bố token hợp lệ; **Resource Server mới là nơi xác thực và quyết định quyền**.
+**Checking `token.audience` on the client is purely a defensive local check**, not a replacement for API verification. A client cannot self-declare its token valid; **the Resource Server is where authentication and authorization decisions occur**.
 
-## 27. Java pseudocode: Resource Server kiểm application identity
+## 27. Java pseudocode: Resource Server checking application identity
 
-Thực tế nên dùng **OAuth2 Resource Server/JWT validation middleware** có cấu hình issuer, signing keys, accepted algorithms, audience và thời hạn. Không tự viết phương thức parse JWT rồi tin claims không được xác minh.
+In practice, use **OAuth2 Resource Server/JWT validation middleware** configured with issuer, signing keys, accepted algorithms, audience, and lifetimes. Never write custom JWT parsing code that trusts unverified claims.
 
-Ví dụ sau giả định tầng framework **đã xác minh access token** trước khi tạo đối tượng VerifiedToken:
+The example below assumes the framework layer **has already verified the access token** before constructing `VerifiedToken`:
 
 ~~~java
 import java.util.Set;
@@ -816,8 +816,8 @@ final class FinanceApplicationAuthorization {
             return false;
         }
 
-        // VerifiedToken phải được tạo từ verifier của framework,
-        // tuyệt đối không lấy từ các header do client tự khai.
+        // VerifiedToken must be constructed by the framework verifier,
+        // never from self-asserted client headers.
         return token.isFromTrustedIssuer()
             && "finance-api".equals(token.audience())
             && token.isApplicationOnly()
@@ -830,28 +830,28 @@ final class FinanceApplicationAuthorization {
 }
 ~~~
 
-### Mục đích của mẫu
+### Purpose of the pattern
 
-- **Client được xác định** từ issuer contract, không từ header X-Client-Id.
-- **Audience đúng** cho Finance API; token của CRM không đủ dùng.
-- **Principal type đúng**: quyền app-only, không nhầm delegated user token.
-- **Action scope rõ**: reports.read không đồng nghĩa report.export hoặc invoice.approve.
-- **Resource scope** lấy từ dữ liệu backend; không tin tenantId do client tự khai.
-- **Default deny** khi token/resource thiếu điều kiện.
+- **Client is identified** from the issuer contract, not an `X-Client-Id` header.
+- **Exact audience** for Finance API; a CRM token will fail.
+- **Correct principal type**: app-only rights, not confused with a delegated user token.
+- **Clear action scope**: `reports.read` does not imply `report.export` or `invoice.approve`.
+- **Resource scope** retrieved from backend data; never trust client-asserted `tenantId`.
+- **Default deny** when token/resource conditions are missing.
 
-**Giới hạn:** đoạn code chỉ minh họa cách kết hợp các kiểm tra, không bao quát mọi trường hợp. Trong thực tế claims có thể dùng roles thay scope cho app-only, issuer có thể khác tên trường client ID và classification có thể có nhiều cấp. Mapping phải theo provider contract, có kiểm thử và không dùng kết quả một trường duy nhất để quyết định.
+**Limitations:** the snippet only illustrates combining checks and does not cover every case. In reality, claims may use `roles` instead of `scope` for app-only tokens, issuers may use different field names for client ID, and classifications may have multiple tiers. Mapping must follow the provider contract, be tested, and never rely on a single field alone.
 
-### Không bỏ sót OAuth token verification
+### Do not omit OAuth token verification
 
-Tầng xác thực token cần kiểm **signature/introspection, issuer, audience, expiration/not-before, thuật toán, key rotation, token type** và các ràng buộc client/sender nếu policy yêu cầu. Một chuỗi JSON bất kỳ chứa scope=reports.read **không trở thành access token hợp lệ**.
+The token verification layer must check **signature/introspection, issuer, audience, expiration/not-before, algorithm, key rotation, token type**, and client/sender constraints if policy requires them. Any arbitrary JSON string containing `scope=reports.read` **does not become a valid access token**.
 
-### Kiểm soát cấp quyền theo thời gian
+### Time-bound authorization control
 
-Với quyền có TTL ngắn hoặc Leaver/decommission khẩn, API có thể cần **current-state/entitlement version check hoặc revocation mechanism** bên cạnh token tự chứa; nếu không, cửa sổ token cũ còn hiệu lực phải được đo và chấp nhận theo SLA.
+For short-TTL rights or urgent Leaver/decommissioning, APIs may need **current-state/entitlement version checks or revocation mechanisms** alongside self-contained tokens; otherwise, the residual window during which old tokens remain valid must be measured and accepted per SLA.
 
-## 28. Mẫu hồ sơ application identity và lifecycle events
+## 28. Sample application identity profile and lifecycle events
 
-Một catalog entry có thể mô tả:
+A catalog entry might describe:
 
 ~~~yaml
 applicationIdentityId: appid-report-worker-prod
@@ -863,7 +863,7 @@ owner:
   businessTeam: finance-reporting
   technicalTeam: platform-finance
   incidentContactRef: team-finance-oncall
-purpose: Tong hop bao cao noi bo theo lich
+purpose: Aggregate internal reports on schedule
 runtime:
   kind: kubernetes
   namespace: finance-prod
@@ -888,96 +888,96 @@ governance:
   status: ACTIVE
 ~~~
 
-**Chỉ là YAML minh họa**, không phải schema chuẩn của cloud provider/SCIM. Một số policy có thể không hỗ trợ giới hạn token 900 giây; giá trị này là **mong muốn quản trị**, không được coi đã thực thi nếu thiếu xác nhận từ AS/RS. Chỉ số max lifetime cần đối chiếu khả năng của issuer và token actually issued.
+**Illustrative YAML only**, not a standard cloud provider/SCIM schema. Some policies may not enforce a 900-second token cap; this value represents **governance intent** and must not be assumed enforced without AS/RS verification. Max lifetime values must match issuer capabilities and actually issued tokens.
 
-### Lifecycle events tối thiểu
+### Minimum lifecycle events
 
-| Event | Dữ liệu quan trọng | Hành động |
+| Event | Key data | Action |
 | --- | --- | --- |
-| APP_REGISTERED | appId, owner, scope, approved purpose. | Tạo inventory, chưa mặc định cấp quyền. |
-| PRINCIPAL_ACTIVATED | principalId, runtime trust, grants, effectiveAt. | Verify authentication và authorization. |
-| APP_PERMISSION_CHANGED | policy version, approved delta, old/new scope. | Reassess risk, apply, readback và test. |
-| CREDENTIAL_ROTATED | credential ref, old/new state, verification. | Xác nhận consumers đã cutover, revoke credential cũ. |
-| OWNER_CHANGED | old/new owner, HR change event, effectiveAt. | Thu hồi quyền owner cũ, kiểm secret custody. |
-| APP_SUSPENDED | incident/suspension reason, scope. | Chặn active access theo incident policy. |
-| APP_DECOMMISSION_REQUESTED | desired removal set, dependencies, effectiveAt. | Ngừng workload, revoke trust/grants/credentials. |
-| APP_ACCESS_VERIFIED_REVOKED | target PEP refs, verifiedAt, evidence. | Đóng khi các đường bắt buộc đã DENY. |
+| `APP_REGISTERED` | `appId`, owner, scope, approved purpose. | Create inventory; do not auto-grant permissions. |
+| `PRINCIPAL_ACTIVATED` | `principalId`, runtime trust, grants, `effectiveAt`. | Verify authentication and authorization. |
+| `APP_PERMISSION_CHANGED` | policy version, approved delta, old/new scope. | Reassess risk, apply, read back, and test. |
+| `CREDENTIAL_ROTATED` | credential ref, old/new state, verification. | Confirm consumers cut over, revoke old credential. |
+| `OWNER_CHANGED` | old/new owner, HR change event, `effectiveAt`. | Revoke former owner rights, check secret custody. |
+| `APP_SUSPENDED` | incident/suspension reason, scope. | Block active access per incident policy. |
+| `APP_DECOMMISSION_REQUESTED` | desired removal set, dependencies, `effectiveAt`. | Stop workload, revoke trust/grants/credentials. |
+| `APP_ACCESS_VERIFIED_REVOKED` | target PEP refs, `verifiedAt`, evidence. | Close once mandatory paths return `DENY`. |
 
-### Chống sự kiện cũ ghi đè trạng thái mới
+### Preventing stale events from overwriting newer state
 
-Giống JML của nhân viên, event provisioning workload cần **stable app/principal ID, revision/version, effectiveAt, idempotency key và current-state check**. Nếu job cũ gửi APP_ACTIVATED sau decommission, hệ thống không được tạo lại principal/quyền ngoài policy.
+Just like employee JML, workload provisioning events need **stable app/principal IDs, revision/version, `effectiveAt`, idempotency keys, and current-state checks**. If an old job emits `APP_ACTIVATED` after decommissioning, the system must not recreate the principal/permissions outside policy.
 
-## 29. Ma trận kiểm thử application identity
+## 29. Application identity test matrix
 
-Bộ test cần dùng **môi trường và principal được phép thử**, ưu tiên dữ liệu giả. Không sao chép private keys/secrets từ production vào fixture; khi cần kiểm key lifecycle sử dụng key thử riêng.
+The test suite should use **authorized test environments and principals**, preferring synthetic data. Never copy production private keys/secrets into test fixtures; use dedicated test keys when verifying key lifecycles.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| AI01 | Workload có principal đúng, audience và scope reports.read. | ALLOW hành động hợp lệ đúng tenant. |
-| AI02 | Client ID công khai nhưng không có credential/trust hợp lệ. | Không nhận được access token. |
-| AI03 | Token có chữ ký giả hoặc issuer không tin cậy. | Resource Server từ chối. |
-| AI04 | Token dành cho CRM API gửi vào Finance API. | DENY do sai audience. |
-| AI05 | Access token hết hạn hoặc nbf tương lai. | DENY theo token validation. |
-| AI06 | Workload có reports.read thử report.export. | DENY; scope không tự mở rộng. |
-| AI07 | Workload tenant VN đọc resource tenant SG. | DENY resource tenant isolation. |
-| AI08 | Client tự gửi X-Client-Id của principal khác. | Không thay identity đã xác minh. |
-| AI09 | Client tự gửi resource.classification=PUBLIC. | Không ghi đè classification backend. |
-| AI10 | Client không có user nhưng cố dùng delegated-only endpoint. | DENY hoặc chuyển đúng flow theo policy. |
-| AI11 | Web app dùng app-only token để đọc object user không được phép. | Backend chặn confused deputy/cross-user access. |
-| AI12 | OIDC ID token dùng thay access token tại API. | DENY, không chấp nhận sai token purpose. |
-| AI13 | App-only token thiếu claim/role cần theo issuer contract. | DENY/fail-safe, không default ALLOW. |
-| AI14 | Managed identity token endpoint bị gọi từ workload không được phép. | Không cấp token cho identity target. |
-| AI15 | Federation assertion có issuer khác trust policy. | STS/AS từ chối exchange. |
-| AI16 | Federation assertion có subject staging, xin role production. | DENY subject/environment mismatch. |
-| AI17 | Federation assertion có audience khác STS yêu cầu. | DENY audience mismatch. |
-| AI18 | Trust policy dùng wildcard repo rộng bất thường. | Risk review phát hiện và yêu cầu thu hẹp. |
-| AI19 | K8s pod dùng ServiceAccount khác binding được duyệt. | Không được nhận production credential. |
-| AI20 | K8s ServiceAccount không có Kubernetes RBAC nhưng có token. | Token không tự cấp quyền cluster/API bên ngoài. |
-| AI21 | Credential mới hoạt động nhưng credential cũ chưa revoke. | Không đóng rotation; đánh dấu residual exposure. |
-| AI22 | Credential cũ đã revoke nhưng JWT access token cũ còn hạn. | Đo RS behavior và xử lý theo revocation SLA. |
-| AI23 | Client secret xuất hiện trong CI log. | Secret exposure incident/rotation workflow. |
-| AI24 | Private key quá hạn hoặc certificate mTLS sai identity. | Authentication thất bại và có alert. |
-| AI25 | Resource Server không cập nhật trust keys sau rotation. | Detect, xử lý key propagation, không tắt validation. |
-| AI26 | Một principal dùng chung cho dev và production ngoài policy. | Detect và tách trust/grants phù hợp. |
-| AI27 | App registration có nhưng chưa được resource owner consent. | Không tự có API permissions. |
-| AI28 | Một tenant đã offboard, tenant khác vẫn dùng app. | Revoke đúng tenant, tránh xóa nhầm access hợp lệ. |
-| AI29 | Role tên Reader được thay thành có quyền Export. | Detect catalog drift, reassess access. |
-| AI30 | App owner là Leaver nhưng workload vẫn hợp lệ. | Chuyển owner, thu hồi quyền người cũ, không xóa bừa service. |
-| AI31 | App decommission nhưng service principal vẫn có grant. | Residual access finding và revoke. |
-| AI32 | Service principal bị delete nhưng PAT ở SaaS còn active. | Không VERIFIED; xử lý đường quyền cục bộ. |
-| AI33 | Old workload federation subject vẫn được trust sau migration. | Revoke stale trust và thử exchange cũ DENY. |
-| AI34 | Credential secret cũ bị retry sau rotation. | Client auth DENY, audit không lộ secret. |
-| AI35 | Workload dùng quyền assumeRole để vượt granted scope. | Kiểm impersonation path, DENY nếu trái policy. |
-| AI36 | Bot tạo và duyệt transaction mà policy yêu cầu độc lập. | Detect và DENY conflict SoD ở PEP. |
-| AI37 | Policy trả DENY nhưng batch export vẫn tạo file. | FAIL no-side-effect; sửa missing PEP. |
-| AI38 | API trả 503 do outage cho negative test. | Không được coi là verified DENY. |
-| AI39 | App principal được tái tạo bởi event cũ sau decommission. | Idempotency/revision ngăn regrant. |
-| AI40 | Target không có API readback grants. | Ghi UNVERIFIED/coverage gap và owner/remediation. |
+| AI01 | Workload has valid principal, audience, and `reports.read` scope. | `ALLOW` valid action in the right tenant. |
+| AI02 | Public Client ID without valid credential/trust. | Cannot obtain an access token. |
+| AI03 | Token with forged signature or untrusted issuer. | Resource Server rejects. |
+| AI04 | Token meant for CRM API sent to Finance API. | `DENY` due to wrong audience. |
+| AI05 | Expired access token or future `nbf`. | `DENY` per token validation. |
+| AI06 | Workload with `reports.read` tries `report.export`. | `DENY`; scope does not expand automatically. |
+| AI07 | Tenant VN workload reads tenant SG resource. | `DENY` per resource tenant isolation. |
+| AI08 | Client sends `X-Client-Id` of another principal. | Does not override verified identity. |
+| AI09 | Client sends `resource.classification=PUBLIC`. | Does not override backend classification. |
+| AI10 | Client has no user yet calls a delegated-only endpoint. | `DENY` or route to proper flow per policy. |
+| AI11 | Web app uses app-only token to read unauthorized user objects. | Backend blocks confused deputy/cross-user access. |
+| AI12 | OIDC ID token used instead of access token at API. | `DENY`; wrong token purpose rejected. |
+| AI13 | App-only token missing required claim/role per issuer contract. | `DENY`/fail-safe, never default `ALLOW`. |
+| AI14 | Managed identity token endpoint called by unauthorized workload. | No token issued for target identity. |
+| AI15 | Federation assertion has issuer differing from trust policy. | STS/AS rejects exchange. |
+| AI16 | Federation assertion has staging subject requesting production role. | `DENY` subject/environment mismatch. |
+| AI17 | Federation assertion has wrong audience for STS. | `DENY` audience mismatch. |
+| AI18 | Trust policy uses unusually broad repo wildcard. | Risk review detects and requires narrowing. |
+| AI19 | K8s pod uses a ServiceAccount different from approved binding. | Cannot receive production credentials. |
+| AI20 | K8s ServiceAccount lacks Kubernetes RBAC yet holds a token. | Token does not grant external cluster/API rights. |
+| AI21 | New credential works while old credential remains unrevoked. | Do not close rotation; flag residual exposure. |
+| AI22 | Old credential revoked while old JWT access token stays unexpired. | Measure RS behavior and handle per revocation SLA. |
+| AI23 | Client secret appears in CI logs. | Secret exposure incident/rotation workflow. |
+| AI24 | Expired private key or wrong mTLS certificate identity. | Authentication fails with alert. |
+| AI25 | Resource Server fails to refresh trust keys after rotation. | Detect, fix key propagation, never disable validation. |
+| AI26 | One principal shared between dev and production outside policy. | Detect and split trust/grants appropriately. |
+| AI27 | App registration exists without resource owner consent. | Does not automatically hold API permissions. |
+| AI28 | One tenant offboards while another still uses the app. | Revoke only the offboarded tenant; preserve valid access. |
+| AI29 | Role named Reader is modified to include Export permission. | Detect catalog drift, reassess access. |
+| AI30 | App owner hits Leaver while workload remains valid. | Transfer owner, revoke former owner rights, do not blindly delete service. |
+| AI31 | App decommissioned while service principal retains grants. | Residual access finding and revoke. |
+| AI32 | Service principal deleted while SaaS PAT stays active. | Not `VERIFIED`; remediate local access path. |
+| AI33 | Old workload federation subject remains trusted after migration. | Revoke stale trust and verify old exchange returns `DENY`. |
+| AI34 | Old credential secret retried after rotation. | Client auth `DENY`; audit does not leak secret. |
+| AI35 | Workload uses `assumeRole` to exceed granted scope. | Audit impersonation path, `DENY` if outside policy. |
+| AI36 | Bot creates and approves transactions where policy requires independence. | Detect and `DENY` SoD conflict at PEP. |
+| AI37 | Policy returns `DENY` yet batch export still writes a file. | `FAIL` no-side-effect; fix missing PEP. |
+| AI38 | API returns 503 due to outage on a negative test. | Must not count as verified `DENY`. |
+| AI39 | App principal recreated by stale event after decommission. | Idempotency/revision blocks regrant. |
+| AI40 | Target lacks grant readback API. | Record `UNVERIFIED`/coverage gap with owner/remediation. |
 
-### Cách chạy kiểm thử hiệu quả
+### How to run tests effectively
 
-1. Chọn **positive controls** chứng minh workload và API hợp lệ vẫn hoạt động.
-2. Kiểm **trust boundary** trước: issuer, subject, audience, env, tenant.
-3. Kiểm **token validation** tại resource server bằng test issuer/keys riêng.
-4. Kiểm **least privilege**: action/resource/tenant không được duyệt phải DENY.
-5. Kiểm **credential lifecycle**: issuance, rotation, old-key revoke và token expiry.
-6. Kiểm **JML/decommission**: old trust và grants không sống lại.
-7. Kiểm **fault paths**: STS/AS outage, PDP timeout, cache stale, connector partial failure.
-8. Ghi evidence, owner, policy version và status VERIFIED/UNVERIFIED.
+1. Choose **positive controls** proving authorized workloads and APIs still function.
+2. Verify **trust boundaries** first: issuer, subject, audience, env, tenant.
+3. Verify **token validation** at the resource server using dedicated test issuers/keys.
+4. Verify **least privilege**: unapproved actions/resources/tenants must `DENY`.
+5. Verify **credential lifecycle**: issuance, rotation, old-key revocation, and token expiry.
+6. Verify **JML/decommissioning**: old trust and grants do not resurrect.
+7. Verify **fault paths**: STS/AS outage, PDP timeout, stale cache, partial connector failure.
+8. Record evidence, owner, policy version, and `VERIFIED`/`UNVERIFIED` status.
 
-**Lỗi 401/403/404** có thể được sử dụng theo contract API để chặn lộ thông tin; cần xem **quyết định bảo mật, response body và no unauthorized effects**, không ép một mã HTTP duy nhất cho mọi hệ thống.
+**HTTP 401/403/404** may be returned per API contract to avoid leaking information; inspect **security decisions, response bodies, and absence of unauthorized effects**, rather than forcing one HTTP status code across all systems.
 
-## 30. Tình huống thực hành: report-worker đi từ Joiner tới Leaver
+## 30. Practical scenario: `report-worker` from Joiner to Leaver
 
-### Bối cảnh và yêu cầu
+### Context and requirements
 
-Đội Finance có một job chạy hàng đêm để tổng hợp báo cáo nội bộ. Tài nguyên đích là **Finance API** có hai tenants VN và SG. Job chỉ được phép đọc **summary tài chính tenant VN**, không được approve payment, xem hóa đơn nhạy cảm của người khác hoặc truy cập admin API.
+The Finance team has a nightly job aggregating internal reports. The target resource is **Finance API**, which serves two tenants: VN and SG. The job is only allowed to read **tenant VN financial summaries**; it must not approve payments, view other users' sensitive invoices, or access admin APIs.
 
-Tổ chức có một IdP/Authorization Server, Kubernetes cluster production, workload federation, IGA để duyệt grants, cloud IAM, vault và audit ở Finance API.
+The organization runs an IdP/Authorization Server, a production Kubernetes cluster, workload federation, IGA for grant approvals, cloud IAM, a vault, and Finance API auditing.
 
-### Bước 1 – Onboard và xác định owner
+### Step 1 – Onboard and assign owner
 
-Hồ sơ có:
+The record contains:
 
 ~~~text
 Business app ID       = report-worker
@@ -991,190 +991,190 @@ Credential strategy   = workload federation, no app-owned static secret
 Security review       = permission scope + trust binding + audit
 ~~~
 
-Đội ứng dụng và API owner đồng ý phạm vi trên, IAM tạo principal/binding, cấu hình issuer–subject–audience đúng deployment, chưa cấp quyền production cho principal staging.
+The application team and API owner approve the scope above; IAM creates the principal/binding, configures issuer–subject–audience for the exact deployment, and withholds production rights from the staging principal.
 
-### Bước 2 – Kiểm chứng khi activation
+### Step 2 – Verify at activation
 
-| Probe | Kỳ vọng | Vì sao |
+| Probe | Expected | Why |
 | --- | --- | --- |
-| Production report-worker xin token cho Finance API. | TOKEN ISSUED nếu trust hợp lệ. | Workload được xác thực đúng issuer/subject/audience. |
-| Workload gọi reports.read tenant VN. | ALLOW. | Nhiệm vụ được phê duyệt. |
-| Cùng workload gọi reports.read tenant SG. | DENY. | Tenant isolation. |
-| Workload gọi invoice.export. | DENY. | Không có quyền export. |
-| Workload gọi payment.approve. | DENY. | Không có app role/SoD entitlement. |
-| Staging job thử assume production role. | DENY. | Trust binding tách môi trường. |
-| Token của CRM API gửi vào Finance API. | DENY. | Audience/RS verification. |
+| Production `report-worker` requests token for Finance API. | `TOKEN ISSUED` if trust is valid. | Workload authenticated with exact issuer/subject/audience. |
+| Workload calls `reports.read` for tenant VN. | `ALLOW`. | Approved mission. |
+| Same workload calls `reports.read` for tenant SG. | `DENY`. | Tenant isolation. |
+| Workload calls `invoice.export`. | `DENY`. | Lacks export permission. |
+| Workload calls `payment.approve`. | `DENY`. | Lacks app role/SoD entitlement. |
+| Staging job tries to assume production role. | `DENY`. | Trust binding separates environments. |
+| CRM API token sent to Finance API. | `DENY`. | Audience/RS verification. |
 
-**Chỉ khi cả positive và negative tests đạt** mới xác nhận ứng dụng được cấp đúng quyền. Token issuance success không thay thế API authorization.
+**Only when both positive and negative tests pass** is the application confirmed to have accurate permissions. Successful token issuance does not replace API authorization.
 
-### Bước 3 – Mover: job thêm chức năng export
+### Step 3 – Mover: job adds export functionality
 
-Sau ba tháng, nhóm đề xuất **report.export** để gửi bảng thống kê sang hệ thống BI.
+Three months later, the team proposes adding `report.export` to send statistical tables to the BI system.
 
-Đánh giá:
+Evaluation:
 
-1. Có cần export dữ liệu gốc hay chỉ tổng hợp đã ẩn định danh?
-2. Scope export thuộc tenant nào, classification nào, có chứa dữ liệu nhạy cảm không?
-3. Có thể dùng endpoint chỉ trả dữ liệu tổng hợp thay quyền export diện rộng không?
-4. Có approval của Finance data owner và BI owner không?
-5. Role/scope thay đổi có mở đường sang dữ liệu SG hoặc admin không?
-6. Có cần một principal riêng cho chức năng export để dễ revoke không?
+1. Is raw data export required, or only anonymized aggregates?
+2. Which tenant and classification does the export cover; does it include sensitive data?
+3. Can an endpoint returning pre-aggregated data be used instead of broad export rights?
+4. Do the Finance data owner and BI owner approve?
+5. Do the changed role/scope open paths to SG data or admin actions?
+6. Is a separate principal needed for export functionality so it can be revoked independently?
 
-**Không tự cộng quyền export vào role report-worker-prod đang có** nếu phạm vi/rủi ro khác. Nếu quyền được duyệt, cần cập nhật policy version và chạy lại ma trận negative tests.
+**Never automatically append export permissions to the existing `report-worker-prod` role** if scope/risk changes. If approved, update the policy version and rerun the negative test matrix.
 
-### Bước 4 – Mover: chủ sở hữu nghỉ việc
+### Step 4 – Mover: owner departs
 
-Một nhân viên trong team Finance rời công ty; workload vẫn hợp lệ. IAM:
+An employee on the Finance team leaves the company while the workload remains valid. IAM:
 
-- Tìm những roles cá nhân có thể sửa app registration, trust, grants, vault/CI/CD.
-- Thu hồi quyền người cũ và chuyển owner reference phù hợp.
-- Đánh giá có cần rotate credential hoặc đổi CI/CD protection.
-- Không xóa principal đang vận hành chỉ vì một người Leaver.
-- Ghi owner mới, audit và review date.
+- Finds personal roles able to edit app registration, trust, grants, or vault/CI/CD.
+- Revokes the departing person's permissions and transfers the owner reference properly.
+- Evaluates whether credentials need rotation or CI/CD protections updated.
+- Does not delete the live principal solely due to one human Leaver.
+- Records the new owner, audit trail, and review date.
 
-### Bước 5 – Leaver: project đóng và app decommission
+### Step 5 – Leaver: project closes and app decommissions
 
-Khi Finance không còn cần report-worker:
+When Finance no longer needs `report-worker`:
 
-1. Dừng scheduled job, kiểm dependency/data retention.
-2. Thu hồi Finance API app grants, service account/binding và workload trust.
-3. Disable/xóa principal/registration theo platform policy.
-4. Xác minh staging/principal khác vẫn hoạt động nếu được dùng cho dịch vụ khác.
-5. Kiểm assertion cũ không thể exchange thành token mới sau revoke.
-6. Kiểm access token còn hạn có bị RS chặn trong SLA chấp thuận không.
-7. Gỡ local PAT/secrets hoặc jobs nếu chúng từng được tạo ở target.
-8. Lưu evidence và trạng thái hoàn tất **VERIFIED** chỉ sau kiểm tra các target bắt buộc.
+1. Stop the scheduled job; check dependencies and data retention.
+2. Revoke Finance API app grants, service account/bindings, and workload trust.
+3. Disable/delete the principal/registration per platform policy.
+4. Confirm staging/other principals used by other services still work.
+5. Verify old assertions can no longer exchange for new tokens after revocation.
+6. Verify unexpired access tokens are blocked by the RS within the accepted SLA.
+7. Remove local PATs/secrets or jobs if any were created at targets.
+8. Save evidence and mark completion **`VERIFIED`** only after checking mandatory targets.
 
-### Trường hợp phát hiện quyền tồn dư
+### Discovering residual access
 
-Giả sử principal đã bị xóa khỏi IdP nhưng một **SaaS PAT** từng cấp cho report-worker vẫn gọi được Finance legacy export endpoint. Campaign không được kết luận “decommission complete”; đây là **residual application access** cần revoke PAT, điều tra usage và bổ sung target vào inventory.
+Suppose the principal was deleted from the IdP, yet a **SaaS PAT** once issued for `report-worker` can still call a Finance legacy export endpoint. The campaign must not be closed as "decommission complete"; this is **residual application access** requiring PAT revocation, usage investigation, and adding the target to inventory.
 
-**Bài học:** application identity phải có **trách nhiệm quản trị xuyên suốt lifecycle**, chứ không phải một client ID được tạo rồi bị quên khi phần mềm ngừng chạy.
+**Lesson:** application identity requires **governance accountability across its entire lifecycle**, not a client ID created and forgotten when the software stops running.
 
-## 31. Những sai lầm thường gặp với application identity
+## 31. Common mistakes with application identity
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng account/mật khẩu nhân viên cho cron job. | Leaver làm hỏng dịch vụ hoặc secret bị chia sẻ không rõ owner. | Principal ứng dụng riêng và workload credential thích hợp. |
-| Tưởng client_id là bí mật. | Cho phép giả danh client bằng ID công khai. | Dùng client authentication hoặc trust/attestation thực sự. |
-| Tưởng app registration đồng nghĩa đã cấp quyền. | Nhầm trust/consent/permissions, khó kiểm actual. | Tách registration, principal, grants và resource policy. |
-| Dùng OIDC ID token để gọi API. | Sai token purpose/audience, tạo token confusion. | Dùng access token dành cho RS và kiểm audience. |
-| Tin JWT chỉ vì parse được JSON. | Nhận claims giả mạo, bypass authentication. | JWT verifier/introspection chính thức và validation đầy đủ. |
-| Không kiểm token audience. | Token của API khác được dùng để truy cập sai resource. | Audience restriction tại RS/AS. |
-| Không giới hạn tenant/resource khi app-only access. | Confused deputy và cross-tenant access. | API kiểm business authorization trên resource. |
-| Cấp global admin cho mọi integration. | Blast radius rất lớn khi credential lộ. | Scope/app roles tối thiểu, trust chặt và owner approval. |
-| Dùng chung một credential cho dev và prod. | Môi trường rủi ro thấp chiếm production. | Phân tách principal/credential/trust theo environment. |
-| Federation trust dùng wildcard quá rộng. | Bất kỳ workload/repo/namespace nào cũng assume được role. | Ràng buộc issuer, subject, aud và production environment. |
-| Tưởng Kubernetes ServiceAccount tự có cloud permissions. | Cấu hình trust sai hoặc grant không kiểm soát. | Tách K8s RBAC, workload assertion, cloud role binding và API authz. |
-| Coi managed identity không có rủi ro credential. | Bỏ qua runtime compromise và token theft. | Giới hạn runtime, trust, TTL, scopes và monitoring. |
-| Lưu private key trong repo/container image. | Credential bị sao chép, khó thu hồi. | Vault/HSM/KMS/secret manager, giới hạn export và rotation. |
-| Xoay secret mới nhưng không revoke secret cũ. | Rủi ro tồn dư không giảm. | Overlap có giới hạn, verified old-key DENY. |
-| Thu hồi secret rồi giả định mọi access token đã chết. | JWT cũ tiếp tục có hiệu lực ở RS. | TTL/revocation/current-state check theo kiến trúc. |
-| Owner nhân viên nghỉ thì xóa ngay principal. | Gây downtime cho ứng dụng hợp lệ. | Chuyển owner, thu hồi quyền cũ, đánh giá rotation. |
-| Project đóng nhưng giữ service principal vô hạn. | Ghost application identity với grants tồn dư. | Decommission workflow và verified revoke. |
-| Bỏ qua local API key/PAT ở SaaS. | Đã xóa IdP principal nhưng API vẫn chấp nhận token local. | Inventory nhiều nguồn và readback tại target. |
-| App-only token được dùng thay quyền của mọi user. | Người dùng có quyền hẹp gọi chức năng app rộng. | User authorization trước khi app thực hiện lời gọi thay. |
-| Hai service accounts khác nhau coi là SoD đầy đủ. | Một controller vẫn có thể thực hiện cả hai bước. | Kiểm effective controller, impersonation, pipeline và approvals. |
-| Chỉ đếm principal, không đánh giá quyền. | Một principal toàn quyền trông như posture tốt. | Capability/tenant/risk/privilege-hours và audit. |
-| Chỉ kiểm API chính, bỏ batch/export workers. | Quyền vẫn được dùng qua đường không có PEP. | Test mọi enforcement paths quan trọng. |
-| HTTP 503 được tính là DENY đúng policy. | Outage bị nhầm security success. | Positive controls và evidence quyết định. |
-| Không kiểm event đến trễ/replay khi decommission. | App identity bị cấp lại sau khi xóa. | Revision, idempotency và current lifecycle state. |
+| Using an employee's account/password for a cron job. | Leaver breaks the service or secrets are shared without clear ownership. | Dedicated application principal and proper workload credentials. |
+| Assuming `client_id` is a secret. | Allows client impersonation via public ID. | Real client authentication or trust/attestation. |
+| Assuming app registration equals granted access. | Confuses trust/consent/permissions; hard to check actual state. | Separate registration, principal, grants, and resource policy. |
+| Using an OIDC ID token to call an API. | Wrong token purpose/audience; causes token confusion. | Use an access token meant for the RS and verify audience. |
+| Trusting a JWT just because the JSON parses. | Accepts forged claims; bypasses authentication. | Official JWT verifier/introspection and full validation. |
+| Failing to check token audience. | Token for another API accesses the wrong resource. | Audience restriction at RS/AS. |
+| Failing to constrain tenant/resource under app-only access. | Confused deputy and cross-tenant access. | API enforces business authorization on resources. |
+| Granting global admin to every integration. | Huge blast radius upon credential compromise. | Minimal scopes/app roles, tight trust, and owner approval. |
+| Sharing one credential across dev and prod. | Low-trust environment compromises production. | Separate principals/credentials/trust by environment. |
+| Overly broad wildcard in federation trust. | Any workload/repo/namespace can assume the role. | Bind issuer, subject, `aud`, and production environment. |
+| Assuming Kubernetes ServiceAccount grants cloud permissions. | Misconfigured trust or uncontrolled grants. | Separate K8s RBAC, workload assertions, cloud role bindings, and API authz. |
+| Treating managed identity as zero credential risk. | Ignores runtime compromise and token theft. | Constrain runtime, trust, TTL, scopes, and monitoring. |
+| Storing private keys in repos/container images. | Credentials copied widely, hard to revoke. | Vault/HSM/KMS/secret manager, export limits, and rotation. |
+| Rotating a new secret without revoking the old one. | Residual risk remains unchanged. | Bounded overlap and verified old-key `DENY`. |
+| Revoking a secret and assuming all access tokens died. | Old JWTs stay valid at the RS. | TTL/revocation/current-state checks per architecture. |
+| Deleting the principal immediately when the human owner leaves. | Causes downtime for valid applications. | Transfer owner, revoke old human rights, evaluate rotation. |
+| Keeping service principals indefinitely after project closure. | Ghost application identities with residual grants. | Decommission workflow and verified revocation. |
+| Ignoring local API keys/PATs in SaaS. | IdP principal deleted while API accepts local tokens. | Multi-source inventory and target readback. |
+| Using app-only tokens to substitute for any user's rights. | Low-privilege user invokes broad app functions. | User authorization before app performs delegated calls. |
+| Assuming two service accounts guarantee SoD. | One controller may still control both steps. | Inspect effective controllers, impersonation, pipelines, and approvals. |
+| Counting principals without evaluating permissions. | One all-powerful principal looks like a lean posture. | Track capabilities/tenants/risk/privilege-hours and audit. |
+| Testing only the main API, skipping batch/export workers. | Permissions remain usable via unguarded paths without PEPs. | Test all critical enforcement paths. |
+| Counting HTTP 503 as policy `DENY`. | Outage mistaken for security success. | Positive controls and decision evidence. |
+| Failing to guard against delayed/replayed events on decommission. | App identity re-granted after deletion. | Revisions, idempotency, and current lifecycle state checks. |
 
-## 32. Checklist triển khai application identity an toàn
+## 32. Secure application identity implementation checklist
 
-1. **Mục đích xác định:** mỗi workload/app identity có application ID, business purpose và system catalog reference.
-2. **Owner rõ:** business/technical owner, incident contact, escalation, không có principal không owner.
-3. **Principal thích hợp:** không dùng human account hoặc shared admin tùy tiện cho automation.
-4. **Ranh giới môi trường:** dev/staging/prod và tenants được phân tách phù hợp rủi ro.
-5. **Trust binding chặt:** issuer, subject, audience, runtime/repository/namespace và TTL được xác minh.
-6. **Mô hình credential:** ưu tiên credential ngắn hạn/managed/federated khi có khả năng; secret còn dùng được quản lý an toàn.
-7. **Credential inventory:** key IDs, expiry, rotation, owner, storage, compromised indicators và revoke evidence.
-8. **Least privilege:** API scopes/app roles đúng action/resource/tenant; không cấp wildcard theo thói quen.
-9. **Resource-level authorization:** RS kiểm token và business policy, không coi OAuth token issuance là đủ.
-10. **Delegation chính xác:** phân biệt app-only với user-delegated; ngăn confused deputy/on-behalf-of misuse.
-11. **IdP/SSO/OIDC/OAuth mapping:** client/principal/issuer/aud/scope/roles được hiểu theo trust contract.
-12. **SCIM và app-local grants:** không dùng SCIM success thay cho readback ở SaaS/legacy.
-13. **Kubernetes/cloud identity:** tách K8s RBAC, cloud role grants, trust, API permissions.
-14. **SoD:** người/công cụ không có thể tự tạo–tự duyệt hoặc che audit qua service identities.
-15. **Joiner:** onboarding cần approval, principal creation, trust, grants và kiểm positive/negative.
-16. **Mover:** đổi owner, quyền, issuer, environment, CI/CD hoặc credential phải reassess và revoke cũ.
-17. **Leaver/decommission:** gỡ app grants, trust, keys, sessions/PATs, principal và xác minh target.
-18. **Human owner Leaver:** không xóa workload hợp lệ một cách máy móc; chuyển owner và thu hồi quyền người cũ.
-19. **Runtime provenance:** xác minh workload đang chạy trong deployment/trust domain đúng, không chỉ dựa client ID.
-20. **Token validation:** issuer, signature/keys, alg, expiration, audience, type và app grant theo contract.
-21. **Rotation:** overlap có giới hạn, kiểm consumer cutover và old credential bị từ chối.
-22. **Incident response:** có playbook compromise secret, containment, token/grant review và recovery.
-23. **Audit:** identity/credential/grant/usage/decommission events, không log secrets.
-24. **PEP coverage:** API, admin, batch, background jobs, export và downstream paths được kiểm đúng.
-25. **Verification:** tách REQUESTED, APPLIED, VERIFIED; không đóng trên HTTP success nếu chưa kiểm effective access.
-26. **Coverage gaps:** quyền/tokens/legacy target chưa quan sát được phải có owner, severity và remediation.
-27. **Change control:** role catalog, trust policy, app registration và grants có version/approval/audit.
-28. **Continuous review:** rà soát theo rủi ro, sự kiện nhân sự, workload decommission và các quyền lâu không dùng.
+1. **Defined purpose:** Every workload/app identity has an application ID, business purpose, and system catalog reference.
+2. **Clear owner:** Business/technical owner, incident contact, escalation; no unowned principals.
+3. **Proper principal:** No human accounts or arbitrary shared admins for automation.
+4. **Environment boundaries:** Dev/staging/prod and tenants separated per risk.
+5. **Tight trust bindings:** Issuer, subject, audience, runtime/repository/namespace, and TTL verified.
+6. **Credential model:** Prefer short-lived/managed/federated credentials where capable; remaining secrets securely managed.
+7. **Credential inventory:** Key IDs, expiry, rotation, owner, storage, compromise indicators, and revoke evidence.
+8. **Least privilege:** API scopes/app roles match exact action/resource/tenant; avoid habitual wildcards.
+9. **Resource-level authorization:** RS validates tokens and business policies; OAuth issuance alone is insufficient.
+10. **Accurate delegation:** Separate app-only from user-delegated; prevent confused deputy/on-behalf-of misuse.
+11. **IdP/SSO/OIDC/OAuth mapping:** `client`/`principal`/`issuer`/`aud`/`scope`/`roles` interpreted per trust contract.
+12. **SCIM and app-local grants:** Never substitute SCIM success for SaaS/legacy target readback.
+13. **Kubernetes/cloud identity:** Separate K8s RBAC, cloud role grants, trust, and API permissions.
+14. **SoD:** Humans/tools cannot self-create, self-approve, or hide audit trails across service identities.
+15. **Joiner:** Onboarding requires approval, principal creation, trust, grants, and positive/negative tests.
+16. **Mover:** Owner, permission, issuer, environment, CI/CD, or credential changes trigger reassessment and removal of old state.
+17. **Leaver/decommission:** Remove app grants, trust, keys, sessions/PATs, and principals, and verify targets.
+18. **Human owner Leaver:** Never blindly delete valid workloads; transfer ownership and revoke the departing person's access.
+19. **Runtime provenance:** Verify the workload runs in the right deployment/trust domain, not just client ID.
+20. **Token validation:** Issuer, signature/keys, `alg`, expiration, audience, type, and app grants checked per contract.
+21. **Rotation:** Bounded overlap, verified consumer cutover, and old credentials rejected.
+22. **Incident response:** Playbook for secret compromise, containment, token/grant review, and recovery.
+23. **Audit:** Identity/credential/grant/usage/decommission events logged without secrets.
+24. **PEP coverage:** APIs, admin routes, batch jobs, background workers, exports, and downstream paths properly guarded.
+25. **Verification:** Separate `REQUESTED`, `APPLIED`, `VERIFIED`; never close on HTTP success without checking effective access.
+26. **Coverage gaps:** Unobservable permissions/tokens/legacy targets have an owner, severity, and remediation plan.
+27. **Change control:** Role catalogs, trust policies, app registrations, and grants have versioning/approvals/audit.
+28. **Continuous review:** Review based on risk, HR events, workload decommissioning, and long-unused permissions.
 
-**Tiêu chí kết thúc:** Application identity phải **được xác thực bởi nguồn đáng tin, chỉ được làm việc cần thiết, có owner và vòng đời kiểm soát được**. Đối với ứng dụng đã decommission, việc chấm dứt chỉ được coi VERIFIED khi các đường quyền trọng yếu đã bị từ chối theo phạm vi và SLA đã duyệt.
+**Completion criteria:** Application identity must be **authenticated by a trusted source, authorized only for necessary work, owned, and lifecycle-controlled**. For decommissioned applications, termination is considered `VERIFIED` only once critical access paths return denials within approved scope and SLA.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-check questions
 
-**Câu 1.** Application identity khác user identity ở đâu?
+**Question 1.** How does application identity differ from user identity?
 
-**Trả lời:** Application identity đại diện ứng dụng/workload khi xác thực và được cấp quyền; user identity đại diện người dùng. Một lời gọi có thể mang cả app context và delegated user context, nhưng hai nguồn quyền không thay thế nhau.
+**Answer:** Application identity represents an application/workload during authentication and authorization; user identity represents a person. A single call may carry both app context and delegated user context, but the two permission sources do not substitute for each other.
 
-**Câu 2.** Client ID có phải mật khẩu bảo vệ OAuth client không?
+**Question 2.** Is Client ID a password protecting an OAuth client?
 
-**Trả lời:** Không. Client ID thường công khai, chỉ định danh client. Confidential client cần một cơ chế xác thực/trust phù hợp như mTLS, private_key_jwt, client secret hoặc workload federation theo AS contract.
+**Answer:** No. Client ID is typically public and only identifies the client. Confidential clients require a proper authentication/trust mechanism such as mTLS, `private_key_jwt`, client secret, or workload federation per the AS contract.
 
-**Câu 3.** Vì sao app registration chưa đủ để kết luận ứng dụng có quyền gọi Finance API?
+**Question 3.** Why is app registration insufficient to conclude an application can call the Finance API?
 
-**Trả lời:** Registration là metadata/configuration. Cần grants/consent, principal, token audience/scope và resource-level authorization mới xác định được API thực sự cho phép gì.
+**Answer:** Registration is metadata/configuration. Grants/consent, principal, token audience/scope, and resource-level authorization are what determine what the API actually permits.
 
-**Câu 4.** Client Credentials dùng trong trường hợp nào, và có đại diện cho user đã đăng nhập không?
+**Question 4.** When are Client Credentials used, and do they represent a signed-in user?
 
-**Trả lời:** Thường dùng cho confidential client máy–máy không cần user hiện diện. Nó cấp quyền ứng dụng theo grant/policy, không mặc nhiên đại diện cho quyền user.
+**Answer:** Typically used for machine-to-machine confidential clients requiring no user presence. It grants application-level permissions per grant/policy and does not inherently represent user permissions.
 
-**Câu 5.** Có thể dùng ID token của OIDC để gọi Resource Server không?
+**Question 5.** Can an OIDC ID token be used to call a Resource Server?
 
-**Trả lời:** Không nên. ID token phục vụ client xác minh authentication result; protected API cần token đúng loại/mục đích, audience và policy, thường là access token.
+**Answer:** It should not be. An ID token lets the client verify authentication results; protected APIs require tokens of the right type/purpose, audience, and policy—typically an access token.
 
-**Câu 6.** Điều gì phải khớp khi cấu hình workload identity federation?
+**Question 6.** What must match when configuring workload identity federation?
 
-**Trả lời:** Issuer tin cậy, subject ràng buộc đúng workload, audience phù hợp STS/AS, expiry, môi trường/repository/namespace, trust policy và role permissions tối thiểu.
+**Answer:** Trusted issuer, subject bound to the exact workload, audience matching STS/AS, expiry, environment/repository/namespace, trust policy, and least-privilege role permissions.
 
-**Câu 7.** Kubernetes ServiceAccount có tự cho phép pod truy cập cloud storage không?
+**Question 7.** Does a Kubernetes ServiceAccount automatically allow a pod to access cloud storage?
 
-**Trả lời:** Không. Kubernetes ServiceAccount định danh workload trong cluster và có thể dùng cho Kubernetes RBAC; cloud access yêu cầu trust/federation và cloud IAM permissions riêng.
+**Answer:** No. A Kubernetes `ServiceAccount` identifies the workload within the cluster and can be used for Kubernetes RBAC; cloud access requires separate trust/federation and cloud IAM permissions.
 
-**Câu 8.** Vì sao không nên dùng chung một service principal cho staging và production?
+**Question 8.** Why should staging and production not share a single service principal?
 
-**Trả lời:** Staging có thể có mức tin cậy thấp hơn; credential/trust chung có thể mở production khi staging bị chiếm. Tách principal/trust/grants theo ranh giới rủi ro làm giảm blast radius.
+**Answer:** Staging may operate at a lower trust level; shared credentials/trust can expose production if staging is compromised. Separating principals/trust/grants along risk boundaries reduces blast radius.
 
-**Câu 9.** Một ứng dụng có reports.read scope có tự đọc mọi tài nguyên reports không?
+**Question 9.** Does an app with `reports.read` scope automatically read all report resources?
 
-**Trả lời:** Không. Resource Server cần kiểm tenant, classification, owner/resource scope và các policy business khác. Scope là một điều kiện, không thay thế authorization cho object cụ thể.
+**Answer:** No. The Resource Server must still check tenant, classification, owner/resource scope, and other business policies. Scope is one condition, not a replacement for object-level authorization.
 
-**Câu 10.** Vì sao rotation secret không chứng minh access token cũ đã mất hiệu lực?
+**Question 10.** Why does secret rotation not prove old access tokens are invalidated?
 
-**Trả lời:** Access token có thể được phát trước rotation và còn thời hạn ở RS. Cần TTL/revocation/introspection/current-state checks theo kiến trúc và kiểm effective access tại PEP.
+**Answer:** Access tokens may have been issued prior to rotation and remain unexpired at the RS. TTL/revocation/introspection/current-state checks per architecture and effective access verification at the PEP are required.
 
-**Câu 11.** Nếu owner của application identity nghỉ việc, có phải xóa principal ngay?
+**Question 11.** If the owner of an application identity leaves the company, must the principal be deleted immediately?
 
-**Trả lời:** Không nhất thiết. Ứng dụng có thể vẫn đang phục vụ nghiệp vụ hợp lệ. Phải chuyển owner, thu hồi quyền cá nhân của người cũ, đánh giá credential rotation, rồi review grants.
+**Answer:** Not necessarily. The application may still serve valid business operations. Transfer ownership, revoke the departing person's access, evaluate credential rotation, and review grants.
 
-**Câu 12.** Vì sao hai service accounts khác nhau không luôn bảo đảm SoD?
+**Question 12.** Why do two separate service accounts not always guarantee SoD?
 
-**Trả lời:** Nếu một người/workload có thể assume cả hai hoặc thay CI/CD pipeline của cả hai, quyền kiểm soát vẫn tập trung. Cần đánh giá effective controller và phê duyệt độc lập.
+**Answer:** If one person/workload can assume both or modify the CI/CD pipeline for both, control remains centralized. Evaluate effective controllers and independent approvals.
 
-**Câu 13.** Khi decommission app registration, vì sao phải tìm cả PAT/local API keys?
+**Question 13.** When decommissioning an app registration, why must you also search for PATs/local API keys?
 
-**Trả lời:** Những credentials đó có thể do SaaS/legacy target quản lý riêng, không bị thu hồi khi xóa principal trong IdP. Phải kiểm mọi đường truy cập thực tế.
+**Answer:** Those credentials may be managed separately by SaaS/legacy targets and are not revoked when the IdP principal is deleted. Check all actual access paths.
 
-**Câu 14.** API trả 503 khi thử access token cũ sau decommission. Có thể báo quyền đã thu hồi không?
+**Question 14.** An API returns 503 when testing an old access token after decommissioning. Can you report permissions revoked?
 
-**Trả lời:** Chưa. Đây là lỗi khả dụng, không chứng minh authorization đã từ chối. Cần positive control và negative probe xác nhận resource server còn hoạt động và quyền thật sự DENY.
+**Answer:** Not yet. That is an availability error, not proof that authorization denied access. Positive controls and negative probes are needed to confirm the resource server is healthy and truly returns `DENY`.
 
-**Câu 15.** Dấu hiệu nào cho thấy một application identity đã được quản trị tốt?
+**Question 15.** What indicates an application identity is well governed?
 
-**Trả lời:** Có owner/purpose rõ, trust/credential xác thực được, permission tối thiểu, phân tách môi trường, audit đủ, rotation/revocation có kiểm chứng, ứng dụng hợp lệ ALLOW và action ngoài scope DENY.
+**Answer:** Clear owner/purpose, verifiable trust/credentials, least privilege, environment separation, complete auditing, verifiable rotation/revocation, `ALLOW` for valid app requests, and `DENY` for out-of-scope actions.
 
 ---
 
-**Ghi nhớ:** **Application identity là danh tính của phần mềm, không phải tài khoản nhân viên dùng thay hoặc chỉ một client ID.** Một hệ thống an toàn phải quản lý **principal, credential, trust, OAuth token, RBAC/ABAC grants, người sở hữu và bằng chứng truy cập** như các đối tượng có vòng đời riêng. Với **Joiner–Mover–Leaver của ứng dụng**, cần **đăng ký đúng → cấp quyền hẹp → rà soát/luân chuyển khi thay đổi → thu hồi có xác minh khi decommission**, đồng thời xử lý ảnh hưởng từ **JML của người sở hữu**. Mục tiêu cuối là workload hợp lệ vẫn làm được nhiệm vụ, còn **quyền không còn cần thiết hoặc nằm ngoài phạm vi thực sự bị chặn tại Resource Server/PEP**, giảm **quyền truy cập tồn dư**.
+**Key takeaway:** **Application identity is the software's identity, not a substitute employee account or merely a client ID.** A secure system manages **principals, credentials, trust, OAuth tokens, RBAC/ABAC grants, owners, and access evidence** as objects with distinct lifecycles. Under **application Joiner–Mover–Leaver**, **register properly → grant narrow rights → review/rotate on change → revoke with verification upon decommissioning**, while handling the impact of **owner JML**. The ultimate goal is that legitimate workloads still perform their duties, while **unnecessary or out-of-scope permissions are genuinely blocked at the Resource Server/PEP**, reducing **residual access**.

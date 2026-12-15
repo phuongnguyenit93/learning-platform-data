@@ -1,10 +1,10 @@
-# SOD exception — Ngoại lệ đối với phân tách nhiệm vụ
+# SOD exception — Exceptions to separation of duties
 
-> **Chương:** Separation of duties  
+> **Chapter:** Separation of duties  
 > **Module:** §SECURITY_AUTHORIZATION_FUNDAMENTALS§  
-> **Trọng tâm:** Nhận diện, phê duyệt, giới hạn và thực thi **ngoại lệ Separation of Duties (SoD)** mà không tạo đường bỏ qua phân quyền. Ngoại lệ phải gắn với quy tắc cụ thể, chủ thể, hành động, tài nguyên, tenant và ngữ cảnh; các điều kiện bắt buộc vẫn phải được áp dụng.
+> **Focus:** Identifying, approving, constraining, and enforcing **Separation of Duties (SoD) exceptions** without creating an authorization bypass. Exceptions must bind to a specific rule, subject, action, resource, tenant, and context; all mandatory conditions must still be enforced.
 
-Một hệ thống hóa đơn yêu cầu người lập **không được tự phê duyệt** hóa đơn do chính mình tạo. Vào cuối tuần, người kiểm tra độc lập vắng mặt và có yêu cầu xử lý gấp. Nếu backend bổ sung tham số:
+An invoicing system requires that the creator **must not self-approve** an invoice they created. Over the weekend, the independent checker is absent and an urgent request arrives. If the backend adds a parameter:
 
 ~~~http
 POST /tenants/t1/invoices/inv42/approve
@@ -13,39 +13,39 @@ Content-Type: application/json
 {"ignoreSod": true}
 ~~~
 
-rồi viết:
+and writes:
 
 ~~~ts
-// KHÔNG AN TOÀN: client tự quyết định ngoại lệ.
+// UNSAFE: client decides its own exception.
 if (request.body.ignoreSod) {
   await invoices.approve(invoiceId);
 }
 ~~~
 
-thì một request trái quyền có thể vượt kiểm soát maker–checker chỉ bằng một Boolean. Đây là cách **biến ngoại lệ thành bypass**, không phải quản trị rủi ro.
+then an unauthorized request can bypass maker–checker control with a single Boolean. That **turns an exception into a bypass**, not risk governance.
 
-Một thiết kế đúng bắt đầu bằng việc tìm **người duyệt độc lập thay thế**. Chỉ khi policy tổ chức cho phép miễn trừ một SoD rule nhất định và những phương án an toàn hơn không khả thi, hệ thống mới xem xét **exception** có reviewer độc lập, reason/ticket, thời hạn ngắn, một phạm vi resource cụ thể, giới hạn lượt sử dụng, kiểm soát bù trừ và kiểm toán.
+A sound design starts by finding an **independent backup approver**. Only when organizational policy permits waiving a specific SoD rule and safer alternatives are infeasible does the system consider an **exception** with an independent reviewer, reason/ticket, short duration, specific resource scope, usage limit, compensating controls, and auditing.
 
-Điều quan trọng nhất: **SoD exception không miễn những điều kiện bắt buộc khác** như authentication, tenant isolation, permission nghiệp vụ, trạng thái resource và các hard constraints. Nếu quy định buộc hai người thực sự độc lập thì không được cho một người tự duyệt bằng cách tạo một exception.
+Most importantly: **an SoD exception never waives other mandatory conditions** such as authentication, tenant isolation, business permissions, resource state, and hard constraints. If regulations strictly require two genuinely independent people, one person must not self-approve by creating an exception.
 
-Bài học thuộc module về phân quyền **subject – action – resource – context**, sử dụng RBAC/ABAC, quyền theo object và tenant, thực thi tại server, quản lý policy, kiểm toán và kiểm thử các đường vượt quyền.
+This lesson belongs to the authorization module covering **subject – action – resource – context**, using RBAC/ABAC, object- and tenant-scoped permissions, server-side enforcement, policy management, auditing, and testing authorization bypasses.
 
-### Kết quả học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **Static SoD (SSD)**, **Dynamic SoD (DSD)** và ngoại lệ SoD.
-- Nhận biết rule được phép miễn trừ và **non-waivable hard constraints**.
-- Ưu tiên thay thế người duyệt độc lập trước khi cấp waiver.
-- Mô hình hóa request/approve/activate/revoke/expire/consume exception.
-- Thiết kế quyền reviewer độc lập, MFA, TTL, maxUses, scope theo tenant/resource/action.
-- Kết hợp SoD exception với RBAC, ABAC, object-level authorization và PDP/PEP.
-- Triển khai TypeScript, SQL transaction, kiểm soát TOCTOU và cache.
-- Viết audit và ma trận kiểm thử cho self-approval, cross-tenant, concurrent consume, replay và worker.
+- Distinguish **Static SoD (SSD)**, **Dynamic SoD (DSD)**, and SoD exceptions.
+- Recognize waivable rules vs. **non-waivable hard constraints**.
+- Prioritize assigning an independent backup approver before granting a waiver.
+- Model requesting, approving, activating, revoking, expiring, and consuming an exception.
+- Design independent reviewer permissions, MFA, TTL, `maxUses`, and tenant/resource/action scoping.
+- Combine SoD exceptions with RBAC, ABAC, object-level authorization, and PDP/PEP.
+- Implement TypeScript, SQL transactions, TOCTOU controls, and caching.
+- Write audits and a test matrix covering self-approval, cross-tenant, concurrent consumption, replay, and workers.
 
-## 1. Ôn lại nguyên tắc Separation of Duties
+## 1. Reviewing the Separation of Duties principle
 
-**Separation of Duties** là cơ chế phân nhiệm để một cá nhân không thể tự thực hiện toàn bộ chuỗi thao tác rủi ro. Ví dụ:
+**Separation of Duties** divides responsibilities so one individual cannot independently complete an entire risky action chain. For example:
 
 ~~~text
 invoice.createDraft -> invoice.submit -> invoice.approve
@@ -53,22 +53,22 @@ payment.prepare -> payment.authorize -> payment.execute
 access.request -> access.approve -> access.grant
 ~~~
 
-Với quy trình hóa đơn, người tạo và người duyệt cần độc lập để giảm nguy cơ một người tự tạo chứng từ không hợp lệ rồi hợp thức hóa nó.
+In an invoicing workflow, the creator and approver need independence to reduce the risk of someone fabricating an invalid document and legitimizing it themselves.
 
-| Cơ chế | Quy tắc | Ví dụ |
+| Mechanism | Rule | Example |
 |---|---|---|
-| **SSD** | Không được đồng thời nhận các role xung đột trong cùng scope | Cấm gán §payroll_preparer§ và §payroll_final_approver§ cho cùng user nếu policy quy định |
-| **DSD** | Kiểm xung đột trên một giao dịch cụ thể | Dù có role approver, user không được duyệt invoice do chính mình tạo |
-| **Maker–checker** | Người lập và người kiểm tra khác nhau | §invoice.createdBy != approver.id§ |
-| **Four-eyes** | Tối thiểu hai người độc lập tham gia khi chính sách yêu cầu | Một người chuẩn bị, người khác kiểm tra và phê duyệt |
+| **SSD** | Cannot simultaneously receive conflicting roles in the same scope | Forbid assigning both §payroll_preparer§ and §payroll_final_approver§ to the same user if policy specifies |
+| **DSD** | Check conflicts on a specific transaction | Even with approver role, a user cannot approve an invoice they created |
+| **Maker–checker** | Creator and verifier differ | §invoice.createdBy != approver.id§ |
+| **Four-eyes** | At least two independent people participate when policy requires | One prepares, another verifies and approves |
 
-Không nên đồng nhất SSD và DSD. Một user có thể giữ cả role requester và approver để xử lý **những chứng từ khác nhau**, trong khi **vẫn bị DSD chặn khi tự duyệt chứng từ của mình**.
+Do not conflate SSD and DSD. One user may hold both requester and approver roles to handle **different documents**, while **still being blocked by DSD from self-approving their own document**.
 
-## 2. SOD exception là gì?
+## 2. What is an SOD exception?
 
-**SOD exception** là một ngoại lệ **được cấp có chủ đích** đối với một quy tắc SoD **mà policy xác định có thể miễn trừ**, trong tình huống, phạm vi và thời gian được giới hạn.
+An **SOD exception** is an **intentionally granted** waiver for an SoD rule **designated by policy as waivable**, within strictly bounded circumstances, scope, and time.
 
-Một bản ghi ví dụ:
+Example record:
 
 ~~~text
 Exception ex42:
@@ -79,38 +79,38 @@ Exception ex42:
   resourceId = inv42
   ruleId = CREATOR_CANNOT_APPROVE_OWN_INVOICE
   reviewerId = u19
-  reason = "Thiếu reviewer trực theo kế hoạch xử lý sự cố"
+  reason = "Missing on-call reviewer per incident response plan"
   ticketId = INC-12345
   state = ACTIVE
   maxUses = 1
   expiresAt = 2026-12-01T10:15:00Z
 ~~~
 
-Khi u17 gọi approve inv42, bộ máy policy có thể xem xét ex42 để cho phép **chỉ rule DSD trên inv42 được miễn trừ**. Nếu actor không có permission §invoice.approve§, invoice thuộc t2, invoice đã cancelled hoặc ex42 hết hạn, vẫn phải **DENY**.
+When u17 calls approve on inv42, the policy engine can inspect ex42 to allow **only that DSD rule on inv42 to be waived**. If the actor lacks §invoice.approve§ permission, the invoice belongs to t2, the invoice is cancelled, or ex42 is expired, it must still **DENY**.
 
-**Ngoại lệ không phải role toàn năng, không phải một thuộc tính Boolean trên user và không phải một request body có §ignoreSod§.**
+**An exception is not an omnipotent role, not a Boolean flag on a user, and not a request body containing §ignoreSod§.**
 
-## 3. Ngoại lệ hợp lệ khác đường bypass như thế nào?
+## 3. How does a valid exception differ from a bypass?
 
-| Trường hợp | Ý nghĩa | Nhận định |
+| Case | Meaning | Assessment |
 |---|---|---|
-| Client tự gửi §ignoreSod=true§ | Client tự tuyên bố được miễn | Không an toàn |
-| Backend §if(isAdmin) skipSoD()§ | Role rộng bỏ toàn bộ SoD | Tạo nguy cơ leo thang chức năng |
-| Tháo middleware trên endpoint khẩn cấp | Bỏ PEP | Không an toàn |
-| Assign người duyệt dự phòng độc lập | Giữ nguyên DSD | Ưu tiên khi khả thi |
-| Waiver theo actor/action/invoice có reviewer độc lập | Ngoại lệ hẹp có policy | Có thể hợp lệ nếu rule waivable |
-| Break-glass có scope/TTL/MFA/audit | Một quy trình khẩn cấp riêng | Không tự miễn mọi hard constraint |
-| Ngoại lệ vi phạm yêu cầu hai người bắt buộc | Bỏ kiểm soát không được miễn | Không được phép |
+| Client sends §ignoreSod=true§ | Client self-declares exemption | Unsafe |
+| Backend §if(isAdmin) skipSoD()§ | Broad role skips all SoD | Creates function-escalation risk |
+| Removing middleware on emergency endpoint | Drops PEP | Unsafe |
+| Assigning an independent backup approver | Preserves DSD | Preferred whenever feasible |
+| Waiver scoped by actor/action/invoice with independent reviewer | Narrow policy-governed exception | May be valid if rule is waivable |
+| Break-glass with scope/TTL/MFA/audit | Separate emergency workflow | Does not waive hard constraints |
+| Exception violating mandatory two-person rule | Waives a non-waivable control | Prohibited |
 
-Nếu hệ thống phải tuân thủ quy định bắt buộc hai người độc lập, **không được dùng ngoại lệ để thay hai người bằng một người**. Post-facto review hoặc cảnh báo sau giao dịch **không thể biến hành động bị cấm tuyệt đối thành hợp lệ**.
+If the system must comply with a rule requiring two independent people, **never use an exception to replace two people with one**. Post-facto reviews or post-transaction alerts **cannot turn an unconditionally prohibited action into a valid one**.
 
-## 4. Phân loại waivable và non-waivable rules
+## 4. Classifying waivable and non-waivable rules
 
-Một policy có thể chứa:
+A policy may contain:
 
 ~~~text
 rule: CREATOR_CANNOT_APPROVE_OWN_INVOICE
-waivable: true (chỉ trong môi trường/nghiệp vụ đã định)
+waivable: true (only in defined environments/business contexts)
 exceptionApproval: independentReviewer
 maxUses: 1
 ttlMinutes: 15
@@ -122,24 +122,24 @@ rule: TENANT_ISOLATION
 waivable: false
 ~~~
 
-Phân loại **waivable** phải được quản trị qua PAP, review và version. Không cho client thay §waivable=false§ thành §true§.
+The **waivable** classification must be governed through PAP, reviewed, and versioned. Never let clients change §waivable=false§ to §true§.
 
-### Những điều kiện phải giữ khi xét exception
+### Conditions that must remain enforced when evaluating an exception
 
-| Điều kiện | Có bị SoD exception bỏ qua không? |
+| Condition | Bypassed by an SoD exception? |
 |---|---|
-| Subject được xác thực, tài khoản active | **Không** |
-| Actor có action permission trong scope | **Không**, trừ khi có grant tạm thời hợp lệ **riêng** |
-| Membership đúng tenant | **Không** |
-| Resource tồn tại và đúng tenant/owner/scope | **Không** |
-| Invoice đang ở state cho phép approve | **Không** |
-| Số tiền và ràng buộc nghiệp vụ bắt buộc | **Không** |
-| SoD rule được gắn nhãn non-waivable | **Không** |
-| Reviewer độc lập của **chính exception** | **Không** |
-| MFA/compensating controls theo policy exception | Không được bỏ |
-| SoD rule được đánh dấu waivable | **Có thể**, chỉ khi exception hợp lệ |
+| Authenticated subject, active account | **No** |
+| Actor holds action permission in scope | **No**, unless a **separate** valid temporary grant exists |
+| Membership in the right tenant | **No** |
+| Resource exists and matches tenant/owner/scope | **No** |
+| Invoice is in a state allowing approval | **No** |
+| Amount and mandatory business constraints | **No** |
+| SoD rule marked non-waivable | **No** |
+| Independent reviewer for the **exception itself** | **No** |
+| MFA/compensating controls per exception policy | Must not be skipped |
+| SoD rule marked waivable | **Possibly**, only with a valid exception |
 
-Một công thức logic:
+Logical formula:
 
 ~~~text
 PERMIT =
@@ -159,48 +159,48 @@ PERMIT =
   )
 ~~~
 
-**Chỉ một SoD rule cụ thể được thay bằng điều kiện exception.** Các nhánh §DENY§ khác vẫn có hiệu lực.
+**Only a specific SoD rule is replaced by the exception condition.** All other §DENY§ branches remain in force.
 
-## 5. Khi nào cần ngoại lệ và khi nào không?
+## 5. When is an exception needed and when is it not?
 
-Những tình huống có thể dẫn tới đề nghị exception:
+Situations that may prompt an exception request:
 
-- Reviewer chính thức nghỉ hoặc vắng mặt trong khung xử lý cấp bách.
-- Sự cố sản xuất làm quy trình phê duyệt bình thường không khả dụng.
-- Đội trực có ít nhân sự, cần xử lý action rủi ro cao.
-- Chuyển giao nhân sự hoặc đổi cơ cấu tổ chức khiến role assignment chưa hoàn chỉnh.
-- Một hoạt động khôi phục dịch vụ có thời hạn bắt buộc theo kế hoạch ứng cứu.
+- Regular reviewer is on leave or unavailable during an urgent processing window.
+- A production incident renders the normal approval workflow unavailable.
+- On-call team has limited staff and must handle a high-risk action.
+- Staff handovers or organizational changes leave role assignments incomplete.
+- A service recovery operation has a mandatory deadline under the response plan.
 
-**Trước khi miễn SoD**, cần kiểm tra những phương án tốt hơn:
+**Before waiving SoD**, check better options:
 
-1. Chuyển giao cho **checker dự phòng độc lập**.
-2. Cấp quyền approver có thời hạn cho một người **không tham gia tạo giao dịch**.
-3. Nhờ nhóm kiểm soát tập trung hoặc reviewer khác tenant **nếu policy cho phép đúng scope**.
-4. Trì hoãn tác vụ đến khi có đầy đủ người.
-5. Chia nhỏ hoạt động để một bước kỹ thuật có thể tự động hóa **sau khi** đã có approval độc lập.
-6. Đánh giá lại yêu cầu nghiệp vụ thay vì bật exception lặp lại thường xuyên.
+1. Hand off to an **independent backup checker**.
+2. Grant time-bound approver permissions to someone **not involved in creating the transaction**.
+3. Engage a centralized control team or cross-tenant reviewer **if policy authorizes that exact scope**.
+4. Defer the task until sufficient people are available.
+5. Split the operation so a technical step can be automated **after** independent approval.
+6. Re-evaluate business requirements instead of turning exceptions into a routine habit.
 
-Khi một người độc lập khác có thể được ủy quyền duyệt một cách hợp lệ, đó là **delegation**, thường không phải waiver cho tự duyệt.
+When another independent person can be validly delegated to approve, that is **delegation**, usually not a self-approval waiver.
 
-## 6. Các loại ngoại lệ và phạm vi áp dụng
+## 6. Types of exceptions and their scope
 
-| Cơ chế | Mục tiêu | Giới hạn |
+| Mechanism | Purpose | Limitation |
 |---|---|---|
-| **Temporary SSD waiver** | Cấp đồng thời role xung đột trong thời gian ngắn | Chỉ khi SSD rule cho phép; DSD từng transaction vẫn phải check |
-| **Transaction-specific DSD waiver** | Miễn một rule trên một record | Actor, rule, action, object, tenant, TTL, lượt dùng |
-| **Delegated approval** | Reviewer khác thay người vắng | Giữ tính độc lập, không tự miễn SoD |
-| **Emergency break-glass** | Khôi phục hệ thống khi có sự cố | Policy riêng, action/scope hẹp, MFA, giám sát |
-| **Post-use review** | Kiểm tra tính hợp lý sau khi dùng ngoại lệ | Bổ trợ; không thay điều kiện bắt buộc trước khi làm |
+| **Temporary SSD waiver** | Grant conflicting roles simultaneously for a short time | Only if SSD rule allows; per-transaction DSD still checked |
+| **Transaction-specific DSD waiver** | Waive one rule on one record | Bound to actor, rule, action, object, tenant, TTL, uses |
+| **Delegated approval** | Another reviewer covers for an absent one | Preserves independence; does not waive SoD |
+| **Emergency break-glass** | Restore service during an incident | Separate policy, narrow action/scope, MFA, monitoring |
+| **Post-use review** | Assess reasonableness after using an exception | Supplementary; never replaces mandatory pre-conditions |
 
-Đừng gộp tất cả thành một role §emergency_admin§ hoặc §bypass_all_sod§. Tùy loại, những ràng buộc và hậu quả hoàn toàn khác nhau.
+Never lump everything into an §emergency_admin§ or §bypass_all_sod§ role. Depending on the type, constraints and consequences differ completely.
 
-## 7. Ví dụ xuyên suốt: hóa đơn của hai tenant
+## 7. Running example: invoices across two tenants
 
-Giả sử:
+Suppose:
 
 ~~~text
 Tenant t1:
-  u17: invoice_creator và invoice_approver
+  u17: invoice_creator and invoice_approver
   u18: invoice_creator
   u19: sod_exception_reviewer
   u20: invoice_approver
@@ -222,37 +222,37 @@ Invoices:
          amountMinor=800000, version=4
 ~~~
 
-Policy minh họa:
+Illustrative policy:
 
-- Normal approve cần role §invoice_approver§ tại tenant resource và actor không là creator.
-- Rule §CREATOR_CANNOT_APPROVE_OWN_INVOICE§ **được giả định waivable** với giao dịch dưới ngưỡng policy trong tình huống được phê duyệt.
-- §tenant isolation§, account state, invoice state, action permission và hard rules khác **không waivable**.
-- Ngoại lệ được requester tạo, reviewer độc lập approve; chỉ có hiệu lực với một actor, một invoice, một action, một rule, một tenant.
-- Exception có TTL ngắn, tối đa một lượt, MFA và kiểm soát bù trừ; có audit khi cấp và khi dùng.
-- §invoice.executePayment§ không được phép bằng exception dành cho §invoice.approve§.
+- Normal approve requires §invoice_approver§ role in the resource's tenant and actor ≠ creator.
+- Rule §CREATOR_CANNOT_APPROVE_OWN_INVOICE§ is **assumed waivable** for transactions below policy threshold in approved circumstances.
+- §tenant isolation§, account state, invoice state, action permission, and other hard rules are **non-waivable**.
+- Exception is requested by requester, approved by independent reviewer; valid for one actor, one invoice, one action, one rule, one tenant.
+- Exception has short TTL, max one use, MFA, and compensating controls; audited at grant and at use.
+- §invoice.executePayment§ is never permitted using an exception meant for §invoice.approve§.
 
-### Ma trận quyết định
+### Decision matrix
 
-| Actor và thao tác | Kết quả |
+| Actor and operation | Outcome |
 |---|---|
-| u20 approve inv42 với quyền đúng, không là creator | Có thể PERMIT normal |
-| u17 approve inv42 không có exception | DENY theo DSD |
-| u17 approve inv42 với exception hợp lệ | Có thể PERMIT exception |
-| u17 dùng exception inv42 để approve inv43 | DENY sai resource |
-| u17 dùng exception t1 trên inv44 t2 | DENY sai tenant/role |
-| u17 approve inv45 cancelled | DENY sai trạng thái |
-| u18 có exception nhưng không có approver permission | DENY |
-| u17 tự phê duyệt exception của mình | DENY |
-| u21 tenant_admin không có reviewer permission | DENY |
-| Exception hết hạn/đã dùng một lượt | DENY |
-| Exception cố miễn một non-waivable rule | DENY |
-| Exception approve được dùng để execute payment | DENY sai action |
+| u20 approves inv42 with proper permission, not creator | May PERMIT normal |
+| u17 approves inv42 without exception | DENY per DSD |
+| u17 approves inv42 with valid exception | May PERMIT exception |
+| u17 uses inv42 exception to approve inv43 | DENY wrong resource |
+| u17 uses t1 exception on t2's inv44 | DENY wrong tenant/role |
+| u17 approves cancelled inv45 | DENY wrong state |
+| u18 has exception but lacks approver permission | DENY |
+| u17 self-approves own exception | DENY |
+| u21 tenant_admin lacks reviewer permission | DENY |
+| Expired or already used once exception | DENY |
+| Exception attempts to waive a non-waivable rule | DENY |
+| Approve exception used to execute payment | DENY wrong action |
 
-Ngưỡng tiền, thời gian và hình thức waiver trong ví dụ **không phải quy tắc bắt buộc cho mọi hệ thống**; sản phẩm thật phải được bộ phận nghiệp vụ/bảo mật/tuân thủ xác nhận.
+Monetary thresholds, durations, and waiver forms in the example **are not mandatory rules across all systems**; real products must have business, security, and compliance sign-off.
 
-## 8. Permission theo từng bước
+## 8. Permissions per step
 
-Có thể định nghĩa:
+Can define:
 
 ~~~text
 invoice.approve
@@ -264,178 +264,178 @@ sodException.view
 sodException.audit
 ~~~
 
-- Có §invoice.approve§ không tự có quyền xin exception cho mọi user.
-- Có §sodException.request§ chỉ được đề nghị, **chưa tạo quyền sử dụng**.
-- Có §sodException.approve§ cho phép xét ngoại lệ theo scope, **không tự được duyệt invoice**.
-- Có §sodException.revoke§ không tự được sửa amount, tenant hay resource của exception.
-- Có ACTIVE exception không tự cấp role §invoice_approver§ còn thiếu.
+- Holding §invoice.approve§ does not grant permission to request exceptions for any user.
+- Holding §sodException.request§ only lets you propose, **not grant usage rights**.
+- Holding §sodException.approve§ lets you evaluate exceptions within scope, **not approve invoices directly**.
+- Holding §sodException.revoke§ does not let you alter amount, tenant, or resource of an exception.
+- Holding an ACTIVE exception does not supply a missing §invoice_approver§ role.
 
-Nếu cần **JIT role assignment**, đó là một quy trình grant có authorization/TTL/SoD riêng, không phải tác dụng ngầm của record ngoại lệ.
+If a **JIT role assignment** is needed, that is a separate grant workflow with its own authorization/TTL/SoD, not an implicit side effect of an exception record.
 
-## 9. Request exception: scope phải cụ thể
+## 9. Requesting an exception: scope must be specific
 
-Một yêu cầu có thể chứa:
+A request may contain:
 
 ~~~json
 {
   "ruleId": "CREATOR_CANNOT_APPROVE_OWN_INVOICE",
-  "reason": "Người duyệt dự phòng không có mặt",
+  "reason": "Backup approver unavailable during shift",
   "ticketId": "INC-12345"
 }
 ~~~
 
-Route và actor xác định resource/scope:
+Route and actor determine resource/scope:
 
 ~~~http
 POST /tenants/t1/invoices/inv42/sod-exception-requests
 ~~~
 
-Server tải invoice và membership, rồi xác định:
+Server loads the invoice and membership, then determines:
 
 ~~~text
 actorId = authenticatedUser.id
 tenantId = invoice.tenantId
 resourceId = invoice.id
 action = invoice.approve
-ruleId = catalog đã allowlist
-maxUses = 1 theo policy
-startsAt / expiresAt = do server xác định
-policyVersion = phiên bản đang được áp
+ruleId = allowlisted catalog
+maxUses = 1 per policy
+startsAt / expiresAt = determined by server
+policyVersion = currently active version
 ~~~
 
-**Không nhận** §actorId§, §tenantId§, §approvedBy§, §state=ACTIVE§, §maxUses=9999§ hoặc §expiresAt=2099§ như giá trị cấp quyền do client tự quyết định.
+**Never accept** §actorId§, §tenantId§, §approvedBy§, §state=ACTIVE§, §maxUses=9999§, or §expiresAt=2099§ as client-decided authorization values.
 
-Request phải bị từ chối nếu action/rule không được waiver, invoice thuộc tenant khác, không có reason/evidence bắt buộc, resource không hợp trạng thái hoặc actor bị đình chỉ.
+The request must be rejected if the action/rule is non-waivable, the invoice belongs to another tenant, required reason/evidence is missing, the resource is in an invalid state, or the actor is suspended.
 
-## 10. Reviewer độc lập và chống self-approval
+## 10. Independent reviewers and preventing self-approval
 
-Reviewer duyệt exception phải:
+A reviewer approving an exception must:
 
-1. Có permission §sodException.approve§ trong **đúng tenant/scope**.
-2. Không trùng requester hoặc actor hưởng exception.
-3. Không là người hưởng lợi/xung đột lợi ích khác theo chính sách.
-4. Không tự được requester gán role qua lỗ hổng §changeRole§.
-5. Có chứng cứ/ticket hợp lệ và hiểu rõ rule bị đề nghị miễn.
-6. Đạt step-up MFA hoặc assurance bắt buộc.
-7. Không sửa target/action/rule tùy ý sau khi review.
-8. Ghi danh tính và thời điểm từ authentication/server clock.
+1. Hold §sodException.approve§ permission in **the right tenant/scope**.
+2. Not match the requester or the actor benefiting from the exception.
+3. Not be a beneficiary or hold another conflict of interest per policy.
+4. Not have been granted the role by the requester via a §changeRole§ vulnerability.
+5. Have valid evidence/ticket and understand the rule proposed for waiver.
+6. Satisfy step-up MFA or required assurance.
+7. Not arbitrarily change target/action/rule after review.
+8. Record identity and timestamp from authentication/server clock.
 
-Một pattern nguy hiểm là **approval vòng tròn**: u17 duyệt ngoại lệ của u19, u19 duyệt ngoại lệ của u17. Tùy rủi ro, tổ chức có thể yêu cầu reviewer từ một nhóm độc lập, nhiều người duyệt hoặc kiểm soát xung đột lợi ích.
+A dangerous pattern is **circular approval**: u17 approves u19's exception, and u19 approves u17's exception. Depending on risk, organizations may require reviewers from an independent team, multiple approvers, or conflict-of-interest checks.
 
-Hai user ID khác nhau chưa đủ chứng minh hai con người độc lập nếu thực tế một người kiểm soát hai tài khoản. Khi cần two-person integrity, phải bổ sung kiểm soát danh tính và quản trị tài khoản.
+Two different user IDs do not prove two independent humans if one person controls both accounts. When two-person integrity is required, add identity controls and account governance.
 
-## 11. Compensating controls và giới hạn bù trừ
+## 11. Compensating controls and their limits
 
-Ngoại lệ càng mạnh càng cần kiểm soát bù trừ:
+The stronger the exception, the stronger the compensating controls needed:
 
-| Kiểm soát | Tác dụng |
+| Control | Effect |
 |---|---|
-| **Independent pre-approval** | Phản biện lý do và phạm vi trước khi cho thực thi |
-| **MFA/reauth mới** | Hạn chế lạm dụng phiên |
-| **Resource-specific scope** | Không mở rộng sang nhiều invoice |
-| **Short TTL** | Giới hạn thời gian tồn tại grant |
-| **MaxUses = 1** | Không lặp cùng ngoại lệ |
-| **Amount/field cap** | Hạn chế hậu quả tài chính hoặc dữ liệu |
-| **Mandatory ticket + reason** | Có căn cứ nghiệp vụ và điều tra |
-| **Real-time alert** | Phát hiện ngay hoạt động ngoại lệ |
-| **Post-use review** | Kiểm tra kết quả và chặn tái diễn |
-| **Tamper-evident audit** | Bảo đảm khả năng truy vết |
-| **Automatic revoke/expiry** | Tránh grant tồn tại lâu |
+| **Independent pre-approval** | Challenges reason and scope before execution |
+| **Fresh MFA/reauth** | Limits session abuse |
+| **Resource-specific scope** | Prevents expanding to multiple invoices |
+| **Short TTL** | Limits grant lifetime |
+| **MaxUses = 1** | Prevents repeating the same exception |
+| **Amount/field cap** | Limits financial or data impact |
+| **Mandatory ticket + reason** | Provides business and investigative basis |
+| **Real-time alert** | Immediately surfaces exception activity |
+| **Post-use review** | Inspects outcomes and prevents recurrence |
+| **Tamper-evident audit** | Preserves traceability |
+| **Automatic revoke/expiry** | Avoids long-lived grants |
 
-**Kiểm toán sau thực thi không thay thế pre-approval nếu policy hoặc quy định yêu cầu người duyệt độc lập trước action.**
+**Post-execution auditing does not replace pre-approval if policy or regulation requires an independent approver before the action.**
 
-Ngoại lệ không nên chỉ bị “thuyết phục” bởi một trường §reason§ có nội dung hay; các điều kiện bù trừ phải được **kiểm chứng bởi reviewer và hệ thống**.
+Exceptions must not be "persuaded" merely by a well-written §reason§ string; compensating conditions must be **verified by the reviewer and the system**.
 
-## 12. State machine của một exception
+## 12. Exception state machine
 
 ~~~mermaid
 flowchart TD
-  A[REQUESTED] --> B{Reviewer quyết định}
-  B -- Không đạt --> C[REJECTED]
-  B -- Đạt --> D[APPROVED]
+  A[REQUESTED] --> B{Reviewer decides}
+  B -- Rejected --> C[REJECTED]
+  B -- Approved --> D[APPROVED]
   D --> E[ACTIVE]
-  E --> F{Actor dùng đúng scope?}
-  F -- Không --> G[DENY]
-  F -- Có --> H[Transaction dùng exception và action]
-  H --> I[CONSUMED khi hết lượt]
-  A --> J[CANCELLED hoặc EXPIRED]
+  E --> F{Actor uses exact scope?}
+  F -- No --> G[DENY]
+  F -- Yes --> H[Transaction uses exception and action]
+  H --> I[CONSUMED when uses exhausted]
+  A --> J[CANCELLED or EXPIRED]
   D --> J
   E --> J
   E --> K[REVOKED]
-  H --> L[Audit và post-use review]
+  H --> L[Audit and post-use review]
   I --> L
 ~~~
 
-| State | Ý nghĩa | Có cho miễn SoD không? |
+| State | Meaning | Allows waiving SoD? |
 |---|---|---|
-| §REQUESTED§ | Chưa được duyệt | Không |
-| §APPROVED§ | Reviewer đã duyệt, có thể chờ activation | Chưa chắc; theo workflow |
-| §ACTIVE§ | Đã được kích hoạt | Chỉ khi còn đủ scope/TTL/usage/context |
-| §REJECTED§ | Đã từ chối | Không |
-| §CANCELLED§ | Đã hủy | Không |
-| §REVOKED§ | Đã thu hồi | Không |
-| §EXPIRED§ | Đã quá hạn | Không |
-| §CONSUMED§ | Hết lượt | Không |
+| §REQUESTED§ | Not yet approved | No |
+| §APPROVED§ | Reviewer approved, may await activation | Not necessarily; per workflow |
+| §ACTIVE§ | Activated | Only while scope/TTL/usage/context match |
+| §REJECTED§ | Rejected | No |
+| §CANCELLED§ | Cancelled | No |
+| §REVOKED§ | Revoked | No |
+| §EXPIRED§ | Past expiration | No |
+| §CONSUMED§ | Uses exhausted | No |
 
-Mọi lần dùng exception phải check **§now < expiresAt§** ngay ở PDP/enforcement; không phụ thuộc cleanup job đổi state sang EXPIRED.
+Every exception use must check **§now < expiresAt§** directly at the PDP/enforcement point; never depend on a cleanup job flipping state to EXPIRED.
 
-Một exception §APPROVED§ cũng không được mặc nhiên sử dụng nếu chính sách yêu cầu bước ACTIVE riêng hoặc các obligations chưa hoàn thành.
+An §APPROVED§ exception also must not be used automatically if policy requires a separate ACTIVE step or unfulfilled obligations remain.
 
-## 13. Luồng PEP – PDP – PIP – PAP
+## 13. PEP – PDP – PIP – PAP flow
 
 ~~~mermaid
 flowchart TD
-  A[Actor yêu cầu approve invoice] --> B[Authentication]
-  B --> C[PEP xác định actor action object]
-  C --> D[PIP tải invoice membership và exception]
-  E[PAP cung cấp rule waivable và policy version] --> F[PDP kiểm hard constraints]
+  A[Actor requests approve invoice] --> B[Authentication]
+  B --> C[PEP identifies actor action object]
+  C --> D[PIP loads invoice membership and exception]
+  E[PAP supplies waivable rules and policy version] --> F[PDP checks hard constraints]
   D --> F
-  F --> G{Hard constraints đạt?}
-  G -- Không --> H[DENY]
-  G -- Có --> I{Normal SoD đạt?}
-  I -- Có --> J[PERMIT normal]
-  I -- Không --> K{Exception hợp lệ?}
-  K -- Không --> H
-  K -- Có --> L[PERMIT exception với obligations]
-  L --> M[Transaction action và consume]
+  F --> G{Hard constraints met?}
+  G -- No --> H[DENY]
+  G -- Yes --> I{Normal SoD met?}
+  I -- Yes --> J[PERMIT normal]
+  I -- No --> K{Valid exception?}
+  K -- No --> H
+  K -- Yes --> L[PERMIT exception with obligations]
+  L --> M[Transaction action and consume]
   J --> N[Guarded normal transaction]
-  M --> O[Audit decision và outcome]
+  M --> O[Audit decision and outcome]
   N --> O
   H --> O
 ~~~
 
-**PEP** phải chặn trước side effects. **PDP** chỉ đánh giá waiver cho đúng rule được đăng ký, không nới hard constraints. **PIP** cung cấp invoice, membership, creator, exception, reviewer provenance, MFA. **PAP** quản lý waivability, TTL, maxUses, ngưỡng amount, approval requirements và policy version.
+**PEP** must block before side effects. **PDP** evaluates waivers only for registered rules, never relaxing hard constraints. **PIP** supplies invoice, membership, creator, exception, reviewer provenance, and MFA. **PAP** manages waivability, TTL, `maxUses`, amount thresholds, approval requirements, and policy versions.
 
-Một service nhỏ có thể gộp các trách nhiệm vào cùng backend; điều bắt buộc là mọi đường API, worker và data mutation phải thực hiện cùng chính sách.
+A small service may combine these responsibilities in one backend; what is mandatory is that every API path, worker, and data mutation enforces the same policy.
 
-## 14. Policy evaluation: chỉ miễn điều kiện được chỉ định
+## 14. Policy evaluation: waive only the designated condition
 
-Một thiết kế dễ kiểm tra là **tách điều kiện không thể bỏ qua khỏi SoD rule**:
+A testable design **separates non-waivable conditions from the SoD rule**:
 
 ~~~text
 Step 1: Authenticate actor.
-Step 2: Resolve action, resource và tenant từ request có validate.
-Step 3: Kiểm action permission, membership, owner/scope,
-        resource state, amount và hard deny rules.
-Step 4: Nếu sai một điều kiện hard -> DENY.
-Step 5: Nếu normal SoD đạt -> PERMIT normal.
-Step 6: Nếu DSD/SSD rule bị vi phạm, xác định đúng ruleId.
-Step 7: Nếu ruleId không nằm trong waivable catalog -> DENY.
-Step 8: Load exception bằng actor/action/resource/tenant/ruleId.
+Step 2: Resolve action, resource, and tenant from validated request.
+Step 3: Check action permission, membership, owner/scope,
+        resource state, amount, and hard deny rules.
+Step 4: If any hard condition fails -> DENY.
+Step 5: If normal SoD passes -> PERMIT normal.
+Step 6: If DSD/SSD rule is violated, identify exact ruleId.
+Step 7: If ruleId is not in waivable catalog -> DENY.
+Step 8: Load exception by actor/action/resource/tenant/ruleId.
 Step 9: Check approval provenance, start/expiry, usage,
         amount/resource version, MFA, compensating controls.
-Step 10: Nếu đủ -> PERMIT exception kèm nghĩa vụ consume/audit.
-Step 11: Nếu thiếu dữ kiện -> DENY hoặc STEP_UP_REQUIRED;
-         tuyệt đối chưa thực thi business action.
+Step 10: If satisfied -> PERMIT exception with consume/audit obligations.
+Step 11: If facts missing -> DENY or STEP_UP_REQUIRED;
+         never execute business action yet.
 ~~~
 
-**Không đặt câu lệnh `if (exception) return PERMIT` ở đầu PDP.** Đó sẽ là đường cho một ngoại lệ vượt luôn RBAC, tenant isolation, resource state và deny rules có ưu tiên cao.
+**Never put `if (exception) return PERMIT` at the top of the PDP.** That would let an exception bypass RBAC, tenant isolation, resource state, and high-priority deny rules.
 
-Một exception phải được xét trên **subject – action – resource – context** cụ thể. Đã được duyệt exception cho `invoice.approve` trên `inv42` không có ý nghĩa với `invoice.executePayment` hoặc `inv43`.
+An exception must be evaluated against the specific **subject – action – resource – context**. Having an approved exception for `invoice.approve` on `inv42` means nothing for `invoice.executePayment` or `inv43`.
 
-## 15. TypeScript: mô hình subject, policy và exception
+## 15. TypeScript: subject, policy, and exception model
 
-Ví dụ tập trung vào một policy cho invoice. Giá trị amount minh họa dùng **số nguyên đơn vị tiền nhỏ nhất**, không dùng số thực làm căn cứ tài chính; production cần xử lý currency và decimal/BigInt theo hợp đồng.
+The example focuses on an invoice policy. Illustrative amounts use **integer minor currency units**, never floating-point numbers as financial basis; production must handle currencies and decimal/BigInt per contract.
 
 ~~~ts
 type Subject = {
@@ -538,11 +538,11 @@ function hasFreshMfa(
 }
 ~~~
 
-**Lưu ý về nguồn dữ liệu:** Actor lấy từ authentication; membership, invoice, exception từ DB/PIP; MFA timestamp từ authentication service; `nowMs` từ server; policy và `WAIVABLE_RULES` do PAP quản trị. Định nghĩa TypeScript không thay thế runtime validation với JSON từ client.
+**Note on data sources:** Actor comes from authentication; membership, invoice, and exception from DB/PIP; MFA timestamp from authentication service; `nowMs` from server; policy and `WAIVABLE_RULES` governed by PAP. TypeScript types do not replace runtime validation of client JSON.
 
-Không nhận `approvedBy` hay `state=ACTIVE` từ body như bằng chứng reviewer đã duyệt.
+Never accept `approvedBy` or `state=ACTIVE` from the request body as proof that a reviewer approved.
 
-## 16. TypeScript: PDP đánh giá đường normal và exception
+## 16. TypeScript: PDP evaluating normal and exception paths
 
 ~~~ts
 function decideInvoiceApproval(
@@ -554,7 +554,7 @@ function decideInvoiceApproval(
   const deny = (reason: string) =>
     outcome("DENY", "NONE", reason);
 
-  // Hard constraints - giữ nguyên ở cả normal và exception.
+  // Hard constraints - preserved on both normal and exception paths.
   if (actor.suspended) {
     return deny("ACCOUNT_SUSPENDED");
   }
@@ -575,14 +575,14 @@ function decideInvoiceApproval(
     return deny("INVALID_AMOUNT");
   }
 
-  // Đường bình thường không có xung đột DSD.
+  // Normal path with no DSD conflict.
   if (invoice.createdBy !== actor.id) {
     return outcome(
       "PERMIT", "NORMAL", "NORMAL_SOD_SATISFIED"
     );
   }
 
-  // Chỉ xét một rule được PAP đánh dấu waivable.
+  // Evaluate only one rule marked waivable by PAP.
   const rule: SodRule =
     "CREATOR_CANNOT_APPROVE_OWN_INVOICE";
 
@@ -645,22 +645,22 @@ function decideInvoiceApproval(
 }
 ~~~
 
-### Những bảo đảm chính
+### Key guarantees
 
-1. Actor phải có role `invoice_approver` tại đúng tenant.
-2. Invoice phải `submitted` với amount hợp lệ.
-3. Nếu actor không là creator, dùng đường normal, không tiêu hao exception.
-4. Nếu actor là creator, chỉ một rule được đánh dấu waivable mới được xét.
-5. Exception phải khớp **actor, action, rule, resource, tenant và policy version**.
-6. Reviewer không được là actor/creator.
-7. Exception phải ACTIVE, trong thời gian hiệu lực và chưa hết lượt.
-8. Invoice amount và revision không được thay ngoài phạm vi đã duyệt.
-9. MFA và compensating controls phải sẵn sàng.
-10. `STEP_UP_REQUIRED` không phải PERMIT; PEP chưa được update invoice.
+1. Actor must hold `invoice_approver` role in the right tenant.
+2. Invoice must be `submitted` with a valid amount.
+3. If actor is not the creator, use the normal path without consuming any exception.
+4. If actor is the creator, only a rule marked waivable is evaluated.
+5. Exception must match **actor, action, rule, resource, tenant, and policy version**.
+6. Reviewer must not be the actor/creator.
+7. Exception must be ACTIVE, within validity window, and under usage limit.
+8. Invoice amount and revision must not change beyond approved scope.
+9. MFA and compensating controls must be ready.
+10. `STEP_UP_REQUIRED` is not PERMIT; the PEP must not update the invoice yet.
 
-**Giới hạn chủ ý:** Hàm mẫu kiểm `approvedBy` khác actor, nhưng **không tự chứng minh reviewer thực có permission, được phân công, không xung đột lợi ích và MFA hợp lệ khi cấp exception**. Điều đó phải được bảo vệ trong workflow phê duyệt và được tái kiểm khi chính sách yêu cầu. Cũng không được dùng bản ghi exception do client tự dựng thay nguồn dữ liệu có thẩm quyền.
+**Intentional limitation:** the sample function checks `approvedBy` differs from actor, **but does not itself prove the real reviewer held permission, was assigned, had no conflict of interest, and had valid MFA when granting the exception**. That must be enforced in the approval workflow and rechecked when policy requires. Nor may a client-constructed exception record replace an authoritative source.
 
-## 17. Unit test PDP và xử lý dữ liệu không hợp lệ
+## 17. PDP unit tests and handling invalid data
 
 ~~~ts
 const now = 1_800_000_000_000;
@@ -735,11 +735,11 @@ expect(decideInvoiceApproval(
 ).effect).toBe("DENY");
 ~~~
 
-Những test này kiểm **PDP**. Integration test vẫn phải xác minh endpoint, DB transaction, worker, audit và những lần dùng song song.
+These tests check the **PDP**. Integration tests must still verify endpoints, DB transactions, workers, audits, and concurrent usage.
 
-## 18. API yêu cầu và phê duyệt exception
+## 18. APIs for requesting and approving exceptions
 
-Tách endpoints:
+Separate endpoints:
 
 ~~~http
 POST /tenants/t1/invoices/inv42/sod-exception-requests
@@ -747,7 +747,7 @@ Content-Type: application/json
 
 {
   "ruleId": "CREATOR_CANNOT_APPROVE_OWN_INVOICE",
-  "reason": "Ca trực thiếu checker độc lập",
+  "reason": "Shift lacks independent checker",
   "ticketId": "INC-12345"
 }
 ~~~
@@ -756,20 +756,20 @@ Content-Type: application/json
 POST /tenants/t1/sod-exceptions/ex42/approve
 Content-Type: application/json
 
-{"reviewNote": "Đã đánh giá lý do và các giới hạn"}
+{"reviewNote": "Reviewed justification and limits"}
 ~~~
 
-Đối với API approve exception, PEP phải kiểm:
+For the exception-approval API, the PEP must check:
 
-- Reviewer xác thực, active và có `sodException.approve` trong đúng tenant/scope.
-- Reviewer độc lập với requester, actor, beneficiary và những xung đột khác nếu policy định nghĩa.
-- Exception đang REQUESTED, rule waivable, resource/action và version còn phù hợp.
-- Bằng chứng, ticket, business impact và compensating-control plan đã được xác minh.
-- Reviewer đạt MFA freshness, và approval có provenance.
-- TTL, maxUses, amount limit được **server/policy** xác định.
-- Transaction chuyển state theo guard, audit decision và outcome.
+- Reviewer is authenticated, active, and holds `sodException.approve` in the exact tenant/scope.
+- Reviewer is independent from requester, actor, beneficiary, and other conflicts defined by policy.
+- Exception is `REQUESTED`, rule is waivable, and resource/action/version remain valid.
+- Evidence, ticket, business impact, and compensating-control plan are verified.
+- Reviewer satisfies MFA freshness, and approval records provenance.
+- TTL, `maxUses`, and amount limit are set by **server/policy**.
+- Transaction guards the state transition and audits both decision and outcome.
 
-Không nhận:
+Never accept:
 
 ~~~json
 {
@@ -781,11 +781,11 @@ Không nhận:
 }
 ~~~
 
-như giá trị quyền từ client. Một reviewer không thể đơn giản chọn bất kỳ `actorId` hoặc `resourceId` ở thời điểm duyệt để đổi người hưởng ngoại lệ.
+as authority values from the client. Nor can a reviewer simply choose any `actorId` or `resourceId` at approval time to change the beneficiary of an exception.
 
-## 19. SQL: lưu exception có cấu trúc rõ ràng
+## 19. SQL: storing exceptions with explicit structure
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE sod_exceptions (
@@ -828,24 +828,24 @@ CREATE INDEX ix_sod_exception_scope
   );
 ~~~
 
-**Schema chỉ minh họa**: production cần foreign keys, tenant-scoped keys, giới hạn tập action/rule, reviewer assignment, policy version, audit append-only và quyền DB thích hợp. `CHECK` không thể tự xác minh MFA hoặc authority của reviewer lúc approval.
+**Schema is illustrative only**: production needs foreign keys, tenant-scoped keys, constrained action/rule sets, reviewer assignments, policy versions, append-only auditing, and proper DB privileges. `CHECK` constraints cannot verify the reviewer's MFA or authority at approval time.
 
-### Vì sao không lưu ngoại lệ trên user?
+### Why not store exceptions on the user?
 
 ~~~sql
--- Anti-pattern: quyền quá rộng, không có object/TTL/reviewer.
+-- Anti-pattern: overly broad, no object/TTL/reviewer.
 ALTER TABLE users ADD COLUMN bypass_sod boolean;
 ~~~
 
-`bypass_sod=true` có thể mở mọi transaction, tenant hoặc action mà user gọi, trái nguyên tắc **least privilege**. Nên lưu exception theo scope hẹp, với approval riêng và lịch sử rõ.
+`bypass_sod=true` opens every transaction, tenant, or action the user invokes, violating **least privilege**. Store exceptions with narrow scope, separate approval, and clear history.
 
-## 20. SQL: phê duyệt exception có guard
+## 20. SQL: guarded exception approval
 
-Một query minh họa kiểm reviewer role, tenant, state và rule đúng:
+An illustrative query checking reviewer role, tenant, state, and exact rule:
 
 ~~~sql
--- $1 exceptionId, $2 reviewerId từ authentication
--- $3 tenantId đã xác minh
+-- $1 exceptionId, $2 reviewerId from authentication
+-- $3 verified tenantId
 UPDATE sod_exceptions AS e
 SET state = 'ACTIVE',
     approved_by = $2,
@@ -884,29 +884,29 @@ WHERE e.id = $1
 RETURNING e.id, e.state, e.approved_by;
 ~~~
 
-**Giới hạn:** Câu SQL chưa kiểm MFA của reviewer, ticket đã được xác minh, conflict-of-interest hay mục tiêu hạn/ngưỡng được policy phê duyệt. Các điều kiện này phải được PEP/PDP thực thi và gắn với transaction. Câu query cũng chưa đảm bảo tránh mọi race với role/membership bị thu hồi trong transaction khác; cần isolation/locking phù hợp với yêu cầu.
+**Limitations:** This SQL does not check reviewer MFA, verified tickets, conflicts of interest, or policy-approved thresholds. Those conditions must be enforced by PEP/PDP and bound to the transaction. Nor does the query prevent all races with roles/memberships revoked in concurrent transactions; use isolation/locking matched to requirements.
 
-Nếu `RETURNING` không có hàng, exception **chưa ACTIVE**. Không ghi audit giả rằng approval đã hoàn tất.
+If `RETURNING` yields zero rows, the exception is **not ACTIVE**. Never write a false audit claiming approval completed.
 
-## 21. TOCTOU và sử dụng exception nguyên tử
+## 21. TOCTOU and atomic exception consumption
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~text
-T0: API A đọc ex42 ACTIVE, usedCount=0.
-T1: API B cũng đọc ex42 ACTIVE, usedCount=0.
-T2: Cả hai đều chạy invoice approval.
-T3: ex42 bị dùng hơn maxUses=1.
+T0: API A reads ex42 ACTIVE, usedCount=0.
+T1: API B also reads ex42 ACTIVE, usedCount=0.
+T2: Both execute invoice approval.
+T3: ex42 is used beyond maxUses=1.
 ~~~
 
-Đây là **TOCTOU**. Với exception một lần, nên **kiểm, thực thi và consume** dưới cùng transaction hoặc cơ chế đồng bộ có bảo đảm tương đương.
+This is **TOCTOU**. For single-use exceptions, **check, execute, and consume** under the same transaction or an equivalent synchronization guarantee.
 
-Một trình tự SQL minh họa:
+Illustrative SQL sequence:
 
 ~~~sql
 BEGIN;
 
--- 1. Khóa exception và invoice mà nó bảo vệ.
+-- 1. Lock the exception and the invoice it protects.
 SELECT e.id, e.state, e.used_count, e.max_uses,
        e.actor_id, e.tenant_id, e.action,
        e.rule_id, e.resource_id,
@@ -921,12 +921,12 @@ JOIN invoices AS inv
 WHERE e.id = $1
 FOR UPDATE OF e, inv;
 
--- 2. Service kiểm lại tất cả hard constraints, policy
+-- 2. Service rechecks all hard constraints, policy
 --    waivability, actor authorization, reviewer provenance,
---    MFA và các compensating controls.
---    Nếu sai bất kỳ điều kiện nào: ROLLBACK.
+--    MFA, and compensating controls.
+--    If any check fails: ROLLBACK.
 
--- 3. Chỉ chuyển trạng thái business đúng scope.
+-- 3. Transition business state only in exact scope.
 UPDATE invoices AS inv
 SET status = 'approved',
     approved_by = $2,
@@ -952,9 +952,9 @@ WHERE e.id = $1
   AND inv.amount_minor <= e.max_amount_minor
 RETURNING inv.id;
 
--- Nếu UPDATE không trả đúng một hàng: ROLLBACK.
+-- If UPDATE does not return exactly one row: ROLLBACK.
 
--- 4. Tiêu hao đúng ngoại lệ.
+-- 4. Consume the exact exception.
 UPDATE sod_exceptions
 SET used_count = used_count + 1,
     state = CASE
@@ -967,109 +967,109 @@ WHERE id = $1
   AND used_count < max_uses
 RETURNING id, state, used_count;
 
--- Nếu UPDATE không trả đúng một hàng: ROLLBACK.
--- Ghi audit/outbox phù hợp trong cùng transaction.
+-- If UPDATE does not return exactly one row: ROLLBACK.
+-- Write appropriate audit/outbox within the same transaction.
 COMMIT;
 ~~~
 
-Đây là **trình tự có bước kiểm và điều khiển giữa các câu lệnh**, không phải SQL script chạy nguyên văn rồi tự bảo đảm bảo mật. Nếu service bỏ bước 2, query chưa đủ: nó không xác minh actor role, MFA, reviewer authority, policy hard constraints hoặc các nguồn dữ liệu bên ngoài DB.
+This is a **sequence with application checks and control between statements**, not a verbatim SQL script that guarantees security on its own. If the service skips step 2, the queries are insufficient: they do not verify actor roles, MFA, reviewer authority, policy hard constraints, or data sources outside the DB.
 
-### Các bất biến phải kiểm
+### Invariants to verify
 
-- Không có `invoice.status=approved` mới nếu không consume ngoại lệ được dùng.
-- Không mất một lượt exception khi business transition thất bại.
-- Không vượt `maxUses` khi nhiều request chạy song song.
-- Không dùng exception khác action, tenant, actor, rule, resource hoặc version.
-- Không tiếp tục dùng khi exception bị revoke/expired trước commit.
-- Audit `APPLIED` chỉ phát ra sau giao dịch thành công.
-- Side effect bên ngoài DB cần **outbox, idempotency và reconciliation** khi phù hợp.
+- No new `invoice.status=approved` without consuming the used exception.
+- No wasted exception use when the business transition fails.
+- Never exceed `maxUses` under concurrent requests.
+- Never apply an exception across mismatched action, tenant, actor, rule, resource, or version.
+- Never allow use if the exception is revoked/expired before commit.
+- Emit `APPLIED` audit only after the transaction succeeds.
+- External side effects outside the DB require **outbox, idempotency, and reconciliation** where appropriate.
 
-**Dùng idempotency key không thay authorization.** Kể cả request retry, nếu nguồn quyền đã bị thu hồi hoặc exception không còn hiệu lực, workflow phải xử lý theo hợp đồng bảo mật đã công bố.
+**Using an idempotency key does not replace authorization.** Even on a retry, if permissions were revoked or the exception is no longer valid, the workflow must obey the published security contract.
 
-## 22. SSD exception và temporary role elevation
+## 22. SSD exceptions and temporary role elevation
 
-Nếu hệ thống có quy tắc SSD:
+If the system has an SSD rule:
 
 ~~~text
-Không cấp đồng thời:
+Do not simultaneously grant:
   invoice_creator
   invoice_approver
-cho cùng user/tenant
+to the same user/tenant
 ~~~
 
-thì cấp thêm approver role là **một thay đổi phân quyền**, không phải thao tác chỉnh metadata thông thường.
+then granting an extra approver role is **an authorization change**, not an ordinary metadata edit.
 
-Nếu SSD rule **non-waivable**, mọi yêu cầu cấp tổ hợp role xung đột bị DENY. Nếu rule cho phép ngoại lệ tạm thời:
+If the SSD rule is **non-waivable**, any request creating the conflicting role combination is DENIED. If the rule permits temporary exceptions:
 
-1. Có permission quản lý role riêng và approval độc lập.
-2. Role grant có tenant/project/action scope và TTL.
-3. Không cho người yêu cầu tự cấp.
-4. Không cấp wildcard/global admin khi chỉ cần invoice approval cụ thể.
-5. DSD vẫn có thể ngăn **tự duyệt invoice mình tạo**.
-6. Cache/role claims được làm mới hoặc thu hồi đúng.
-7. Audit grant, expiry, usage và review.
+1. Require dedicated role-management permission and independent approval.
+2. Role grant has tenant/project/action scope and TTL.
+3. Forbid requester from self-granting.
+4. Never grant wildcard/global admin when only specific invoice approval is needed.
+5. DSD may still forbid **self-approving an invoice one created**.
+6. Refresh or revoke caches/role claims properly.
+7. Audit grant, expiry, usage, and review.
 
-**Có role approver không đồng nghĩa được miễn DSD.** SSD exception và DSD transaction waiver phải được quản lý riêng, tránh trộn thành một flag.
+**Holding the approver role does not waive DSD.** SSD exceptions and DSD transaction waivers must be managed separately rather than merged into one flag.
 
-## 23. Break-glass và service account
+## 23. Break-glass and service accounts
 
-**Break-glass** là đường truy cập khẩn cấp **được định nghĩa trước**, có thể dùng khi khôi phục dịch vụ nhưng không đồng nghĩa bỏ qua mọi SoD.
+**Break-glass** is a **predefined** emergency access path usable for service recovery, not a license to skip all SoD.
 
-Một workflow có thể yêu cầu:
+A workflow may require:
 
-- Người kích hoạt có `emergencyAccess.activate` đúng scope.
-- Ticket/incident có mức khẩn cấp hợp lệ.
-- MFA/reauth, session monitoring và TTL ngắn.
-- Approval độc lập trước khi làm khi khả thi; hậu kiểm chỉ bổ trợ theo policy.
-- Những hard constraints không thể miễn vẫn giữ nguyên.
-- Alert ngay, tự động revoke, post-incident review.
-- Không dùng break-glass như công cụ vận hành thường ngày.
+- Activator holds `emergencyAccess.activate` in the exact scope.
+- Ticket/incident has valid emergency severity.
+- MFA/reauth, session monitoring, and short TTL.
+- Independent pre-approval whenever feasible; post-review is only supplementary per policy.
+- Non-waivable hard constraints remain enforced.
+- Immediate alerts, automatic revocation, post-incident review.
+- Never use break-glass as an everyday operational tool.
 
-### Worker và confused deputy
+### Workers and confused deputy
 
-Một service account được phép sửa nhiều invoice có thể bị user ít quyền điều khiển qua queue:
+A service account allowed to modify multiple invoices can be manipulated by a low-privilege user via a queue:
 
 ~~~text
-T0: u17 được exception ex42 cho inv42.
-T1: Job approve được enqueue.
-T2: ex42 bị revoke.
-T3: Worker dùng PERMIT cũ và approve inv42.
+T0: u17 receives exception ex42 for inv42.
+T1: Approve job is enqueued.
+T2: ex42 is revoked.
+T3: Worker uses old PERMIT and approves inv42.
 ~~~
 
-Để tránh **confused deputy**, worker phải xác thực danh tính service và **ủy quyền/operation cụ thể**, kiểm exception/current resource tại lúc execute theo policy; không cho queue payload tự tạo role, reviewer hoặc exception state.
+To prevent **confused deputy**, the worker must authenticate service identity and **specific delegation/operation**, checking the exception and current resource at execution time per policy; never let queue payloads manufacture roles, reviewers, or exception state.
 
-Nếu permission đã được commit thành một approval artifact bất biến có hiệu lực theo chính sách, phải xác định rõ semantics, thời hạn và cơ chế revoke; không được ngầm dùng PERMIT cũ vô thời hạn.
+If permission was committed as an immutable approval artifact valid under policy, define its semantics, expiration, and revocation clearly; never reuse an old PERMIT indefinitely.
 
-## 24. API phụ, cache và policy version
+## 24. Secondary APIs, caching, and policy versions
 
-| Đường | Lỗi dễ gặp | Phòng ngừa |
+| Path | Common mistake | Prevention |
 |---|---|---|
-| REST approve | `ignoreSod=true` | Không nhận bypass flag |
-| GraphQL mutation | Resolver không gọi PDP | Cùng PEP/domain policy |
-| Legacy PATCH status | Ghi `approved` trực tiếp | Field-level whitelist, workflow command |
-| Admin console | Admin bỏ SoD | Permission riêng, SoD trên chính admin |
-| Batch approve | Một exception áp cho nhiều record | Scope và consume từng object |
-| Internal gRPC | Tin kết nối nội bộ là đủ | Workload identity + authorization |
-| Async worker | Dùng snapshot cũ | Recheck và transaction |
-| DB maintenance | Ghi trực tiếp không audit | DB roles/change process |
-| Permission cache | Reuse exception sau revoke | Revision/invalidation/recheck |
-| Event consumer | Tin message có `approved=true` | Kiểm nguồn, current state, provenance |
+| REST approve | `ignoreSod=true` | Reject/ignore bypass flags |
+| GraphQL mutation | Resolver skips PDP | Shared PEP/domain policy |
+| Legacy PATCH status | Writes `approved` directly | Field-level allowlist, workflow commands |
+| Admin console | Admin skips SoD | Dedicated permissions, SoD on admins too |
+| Batch approve | One exception applied to many records | Scope and consume per object |
+| Internal gRPC | Trusts internal network alone | Workload identity + authorization |
+| Async worker | Uses stale snapshot | Recheck and transaction |
+| DB maintenance | Direct writes without audit | DB roles/change process |
+| Permission cache | Reuses exception after revoke | Revision/invalidation/recheck |
+| Event consumer | Trusts message `approved=true` | Verify source, current state, provenance |
 
-Một cache key sai:
+A flawed cache key:
 
 ~~~text
 allow[userId, invoice.approve] = true
 ~~~
 
-không phân biệt invoice, tenant, rule, exception state, expiry và policy version.
+fails to distinguish invoice, tenant, rule, exception state, expiry, and policy version.
 
-Ngay cả khi cache key chứa mọi thuộc tính phù hợp, **single-use exception không nên được tiêu thụ dựa trên final ALLOW cache**. Luôn phải lock/consume và kiểm current state để tránh replay.
+Even when the cache key contains all right attributes, **single-use exceptions must never be consumed from a final ALLOW cache**. Always lock/consume and inspect current state to prevent replay.
 
-Khi PAP thay policy v4 sang v5 và đánh dấu một rule non-waivable, các exception v4 phải bị từ chối hoặc được migration/reapprove theo quyết định chính sách có thẩm quyền, **không tự giữ quyền cũ**.
+When PAP updates policy v4 to v5 and marks a rule non-waivable, v4 exceptions must be rejected or migrated/re-approved under an authoritative policy decision, **never silently retaining old rights**.
 
-## 25. Audit, giám sát và post-use review
+## 25. Auditing, monitoring, and post-use review
 
-Một event phê duyệt exception có thể ghi:
+An exception-approval event may record:
 
 ~~~json
 {
@@ -1089,7 +1089,7 @@ Một event phê duyệt exception có thể ghi:
 }
 ~~~
 
-Khi dùng:
+When used:
 
 ~~~json
 {
@@ -1108,75 +1108,75 @@ Khi dùng:
 }
 ~~~
 
-**Decision khác outcome.** Nếu PDP PERMIT nhưng SQL không cập nhật invoice vì conflict, ghi `CONFLICT`/`NOT_APPLIED`; không tạo event `APPLIED` sai.
+**Decision differs from outcome.** If PDP returns PERMIT yet SQL fails to update the invoice due to conflict, log `CONFLICT`/`NOT_APPLIED`; never emit a false `APPLIED` event.
 
-Giám sát nên tìm:
+Monitoring should look for:
 
-- Actor/reviewer liên tục xin hoặc cấp exception.
-- Cặp reviewer–requester phê duyệt qua lại bất thường.
-- Nhiều exception trên một rule, tenant hoặc resource.
-- Trùng thời điểm thay role rồi xin waiver.
-- Dùng exception ngay sát hết hạn hoặc vượt maxUses.
-- Exception giá trị cao hoặc với dữ liệu restricted.
-- Sự khác biệt giữa exception usage và business outcome.
-- Ngoại lệ chưa hậu kiểm/đóng hồ sơ đúng hạn.
+- Actors/reviewers repeatedly requesting or granting exceptions.
+- Unusual reviewer–requester pairs approving each other back and forth.
+- High concentration of exceptions on a rule, tenant, or resource.
+- Timing correlation between role changes and waiver requests.
+- Exception usage right near expiration or attempts exceeding `maxUses`.
+- High-value exceptions or exceptions on restricted data.
+- Discrepancies between exception usage and business outcomes.
+- Exceptions missing timely post-use review/closure.
 
-**Post-use review** nên kết luận lý do có thật không, phạm vi có bị vượt không, các kiểm soát bù trừ có hiệu quả không và có thể thay thế bằng reviewer dự phòng trong tương lai không.
+**Post-use review** should conclude whether the justification was genuine, scope was respected, compensating controls worked, and backup reviewers can replace exceptions in the future.
 
-Không ghi access token, MFA secrets, payment credentials hoặc toàn bộ payload nhạy cảm vào audit. Quyền xem audit cũng cần tenant/scope riêng.
+Do not log access tokens, MFA secrets, payment credentials, or full sensitive payloads in audits. Audit read access also needs tenant/scope isolation.
 
-## 26. Ma trận kiểm thử ngoại lệ SoD
+## 26. SoD exception test matrix
 
-| Ca kiểm thử | Kết quả |
+| Test case | Outcome |
 |---|---|
-| Approver không là creator, đúng tenant/state | PERMIT normal |
-| Creator tự approve, không exception | DENY |
-| Creator có exception ACTIVE đúng scope | Có thể PERMIT exception |
-| Actor thiếu `invoice.approve` | DENY dù có exception |
-| Actor bị đình chỉ | DENY |
-| Membership không thuộc tenant invoice | DENY |
-| Invoice t2 nhưng exception t1 | DENY |
-| Invoice cancelled/approved | DENY |
-| Amount vượt exception cap | DENY |
-| Exception action khác invoice.approve | DENY |
-| Exception resourceId không khớp | DENY |
-| Exception ruleId sai | DENY |
-| Rule non-waivable | DENY |
-| Exception chỉ REQUESTED hoặc APPROVED chưa active | DENY |
+| Approver is not creator, valid tenant/state | PERMIT normal |
+| Creator self-approves, no exception | DENY |
+| Creator has ACTIVE exception in exact scope | May PERMIT exception |
+| Actor lacks `invoice.approve` | DENY despite exception |
+| Actor is suspended | DENY |
+| Membership does not belong to invoice's tenant | DENY |
+| Invoice in t2 while exception is in t1 | DENY |
+| Invoice is cancelled/approved | DENY |
+| Amount exceeds exception cap | DENY |
+| Exception action differs from `invoice.approve` | DENY |
+| Exception `resourceId` mismatch | DENY |
+| Wrong exception `ruleId` | DENY |
+| Non-waivable rule | DENY |
+| Exception only REQUESTED or APPROVED not yet active | DENY |
 | Exception REJECTED/CANCELLED/REVOKED | DENY |
-| Exception hết hạn hoặc chưa bắt đầu | DENY |
-| usedCount đã bằng maxUses | DENY |
-| policyVersion cũ không hợp lệ | DENY |
-| approvedBy trùng actor/requester | DENY |
-| Reviewer thiếu role/tenant scope | Không được kích hoạt |
-| Reviewer bị đình chỉ trước approval | Không được kích hoạt |
-| Reviewer MFA quá hạn | STEP_UP_REQUIRED |
-| Actor MFA quá hạn lúc dùng | STEP_UP_REQUIRED |
-| Compensating controls chưa hoàn thành | DENY |
-| Invoice.version khác exception | DENY |
-| Client gửi `ignoreSod=true` | Không tạo PERMIT |
-| Client gửi `approvedBy` và `state=ACTIVE` | Không được tin |
-| Exception ex42 dùng trên inv43 | DENY |
-| Hai request dùng ex42 đồng thời | Tối đa một business transition |
-| Invoice update lỗi | Không consume exception |
-| Exception revoke trước worker execute | Không execute ngoài policy |
-| Policy/PIP lỗi | Không fail-open |
-| GraphQL/legacy đường approve | Phải áp same policy |
-| Batch nhiều invoice, một exception | Không apply cho item khác |
-| Audit PERMIT nhưng DB conflict | Outcome CONFLICT, không APPLIED |
-| Normal SoD đạt nhưng exception hỏng | Có thể PERMIT normal nếu hard conditions đạt |
+| Exception expired or not yet started | DENY |
+| `usedCount` already equals `maxUses` | DENY |
+| Old invalid `policyVersion` | DENY |
+| `approvedBy` matches actor/requester | DENY |
+| Reviewer lacks role/tenant scope | Cannot activate |
+| Reviewer suspended before approval | Cannot activate |
+| Reviewer MFA expired | STEP_UP_REQUIRED |
+| Actor MFA expired at use time | STEP_UP_REQUIRED |
+| Compensating controls incomplete | DENY |
+| `Invoice.version` differs from exception | DENY |
+| Client sends `ignoreSod=true` | Never produces PERMIT |
+| Client sends `approvedBy` and `state=ACTIVE` | Untrusted |
+| Exception ex42 used on inv43 | DENY |
+| Two requests use ex42 concurrently | At most one business transition |
+| Invoice update fails | Exception not consumed |
+| Exception revoked before worker executes | Never executes against policy |
+| Policy/PIP failure | Never fail-open |
+| GraphQL/legacy approve paths | Must enforce same policy |
+| Batch of multiple invoices, one exception | Never applied to other items |
+| Audit PERMIT yet DB conflicts | Outcome CONFLICT, not APPLIED |
+| Normal SoD passes yet broken exception exists | May PERMIT normal if hard conditions hold |
 
-**Chạy cả integration tests** qua controller, database, queue/worker, read-only replica và audit. Khi DENY hoặc STEP_UP_REQUIRED, phải xác minh **DB không đổi, không phát payment event và không có side effect**.
+**Run integration tests** across controller, database, queue/worker, read-only replicas, and audit. On DENY or STEP_UP_REQUIRED, verify **DB is unchanged, no payment event is emitted, and zero side effects occur**.
 
-## 27. Bài tập thực hành
+## 27. Practice exercise
 
-Giả sử tenant t1 có:
+Suppose tenant t1 has:
 
 ~~~text
 u17: invoice_creator + invoice_approver
 u19: sod_exception_reviewer
 u20: invoice_approver
-u30: approver tại t2, không thuộc t1
+u30: approver in t2, not in t1
 
 inv42: tenant=t1, creator=u17,
        status=submitted, amountMinor=3500000, version=12
@@ -1187,85 +1187,84 @@ ex42: actor=u17, tenant=t1, action=invoice.approve,
       resource=inv42, rule=CREATOR_CANNOT_APPROVE_OWN_INVOICE,
       reviewer=u19, state=ACTIVE, maxUses=1, usedCount=0,
       amountCap=5000000, expectedVersion=12,
-      expires còn 15 phút
+      expires in 15 minutes
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao ưu tiên u20 duyệt inv42 thay vì cho u17 tự duyệt?
-2. `ignoreSod=true` từ client có được tin không?
-3. Có ex42 nhưng actor mất role approver thì được approve không?
-4. Nếu inv42 chuyển sang `cancelled`, ex42 còn giúp approve được không?
-5. Nếu dùng ex42 cho inv43, vì sao DENY?
-6. Vì sao reviewer u19 không được là requester u17?
-7. Hai tài khoản khác nhau đã đủ chứng minh hai người độc lập chưa?
-8. Nếu reviewer tự set `approvedBy=u19` trong JSON, server làm gì?
-9. Tại sao cần `ruleId` và `policyVersion`?
-10. Rule trở thành non-waivable tại v5; xử lý ex42 v4 thế nào?
-11. Nếu MFA của u17 quá hạn, có được approve trước rồi challenge sau?
-12. Nếu ex42 hết hạn nhưng cleanup chưa chạy, có được dùng không?
-13. Hai request song song cùng dùng ex42 có nguy cơ gì?
-14. Transaction update invoice thành công nhưng update `usedCount` thất bại phải làm sao?
-15. Khi worker chạy sau khi ex42 bị revoke, cần kiểm gì?
-16. Tenant admin có đương nhiên quyền reviewer exception không?
-17. Tại sao idempotency key không thay authorization?
-18. Hậu kiểm có thay approval bắt buộc trước giao dịch không?
-19. Một exception cho mọi invoice t1 trong một năm có đạt least privilege không?
-20. Nếu PDP PERMIT nhưng SQL conflict, audit ghi gì?
-21. Có cả creator và approver role nhưng duyệt invoice của người khác, có cần DSD waiver không?
-22. SoD exception có cho thực hiện `payment.execute` không?
-23. Khi nào temporary role grant và DSD waiver là hai vấn đề riêng?
-24. Nếu team phải xin exception hằng ngày, nên cải tiến hệ thống ra sao?
+1. Why prefer u20 approving inv42 over letting u17 self-approve?
+2. Should client-sent `ignoreSod=true` ever be trusted?
+3. If ex42 exists yet the actor lost the approver role, can they approve?
+4. If inv42 moves to `cancelled`, does ex42 still allow approving?
+5. If ex42 is used on inv43, why is it DENIED?
+6. Why must reviewer u19 not be requester u17?
+7. Do two different account IDs suffice to prove two independent people?
+8. If the reviewer sets `approvedBy=u19` in JSON, what must the server do?
+9. Why are `ruleId` and `policyVersion` needed?
+10. The rule becomes non-waivable in v5; how should v4's ex42 be handled?
+11. If u17's MFA expired, can approval proceed first and challenge afterward?
+12. If ex42 expired yet cleanup hasn't run, can it still be used?
+13. What risk arises if two parallel requests try using ex42?
+14. If updating the invoice succeeds yet updating `usedCount` fails, what must happen?
+15. When a worker runs after ex42 was revoked, what must it check?
+16. Does tenant admin automatically carry exception-reviewer authority?
+17. Why does an idempotency key not replace authorization?
+18. Does post-review replace mandatory pre-transaction approval?
+19. Does an exception covering all t1 invoices for one year satisfy least privilege?
+20. If PDP returns PERMIT yet SQL conflicts, what does the audit record?
+21. Holding both creator and approver roles while approving someone else's invoice—is a DSD waiver needed?
+22. Does an SoD exception allow executing `payment.execute`?
+23. When are temporary role grants and DSD waivers two separate issues?
+24. If a team requests exceptions daily, how should the system improve?
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. Reviewer độc lập giúp **giữ nguyên SoD**, giảm rủi ro so với waiver.
-2. **Không**; client không cấp ngoại lệ.
-3. **Không**; exception không tạo role/action permission.
-4. **Không**; state hard constraint vẫn được kiểm.
-5. Exception chỉ dành cho inv42, không cho inv43.
-6. Reviewer phải độc lập với actor hưởng exception.
-7. Chưa; còn cần kiểm quản trị danh tính nếu yêu cầu two-person integrity.
-8. Reject/không dùng trường server-managed; reviewer identity lấy từ authentication.
-9. Để miễn đúng rule, không dùng waiver sai policy hoặc khi rule thay đổi.
-10. Deny hoặc migration/reapproval chính thức; không dùng ngầm exception cũ.
-11. **Không**; step-up và re-evaluation trước side effect.
-12. **Không**; expiry được PDP/PEP kiểm ngay.
-13. Double consume hoặc side effect trùng nếu không locking.
-14. **ROLLBACK** toàn bộ.
-15. Recheck exception state, resource, actor, policy trước commit.
-16. Không; tenant admin khác reviewer permission.
-17. Idempotency chống lặp, không chứng minh được cấp quyền.
-18. Không, nếu policy bắt buộc pre-approval.
-19. Không, scope/time quá rộng.
+1. An independent reviewer **preserves SoD**, carrying less risk than a waiver.
+2. **No**; clients never grant exceptions.
+3. **No**; exceptions do not grant role/action permissions.
+4. **No**; state hard constraints still apply.
+5. The exception applies only to inv42, not inv43.
+6. The reviewer must be independent from the actor benefiting from the exception.
+7. Not yet; identity governance checks are needed when two-person integrity is required.
+8. Reject/ignore server-managed fields; reviewer identity comes from authentication.
+9. To waive the exact rule and block waivers matching the wrong policy or changed rules.
+10. Deny or run formal migration/re-approval; never silently honor old exceptions.
+11. **No**; step-up and re-evaluation must occur before any side effect.
+12. **No**; expiration is checked immediately by PDP/PEP.
+13. Double consumption or duplicate side effects without locking.
+14. **ROLLBACK** the entire transaction.
+15. Recheck exception state, resource, actor, and policy before commit.
+16. No; tenant admin differs from exception reviewer permission.
+17. Idempotency prevents duplicates, not prove authorization.
+18. No, if policy mandates pre-approval.
+19. No, scope and duration are far too broad.
 20. Decision PERMIT, enforcement CONFLICT/NOT_APPLIED.
-21. Không nếu DSD chỉ cấm tự duyệt và hard conditions đạt.
-22. Không; action riêng.
-23. Grant role tạm thời chỉ xử lý SSD/permission; DSD từng invoice vẫn phải kiểm.
-24. Xem lại staffing, dự phòng checker, workflow, automation và SoD policy.
+21. No, if DSD only forbids self-approval and hard conditions pass.
+22. No; that is a separate action.
+23. Temporary role grants address only SSD/permissions; per-invoice DSD must still be checked.
+24. Review staffing, backup checkers, workflows, automation, and SoD policy.
 
-## 28. Checklist triển khai SOD exception
+## 28. SOD exception implementation checklist
 
-- [ ] Rule SoD được phân loại SSD/DSD, waivable và non-waivable rõ ràng.
-- [ ] Ưu tiên reviewer độc lập thay thế trước khi xem xét waiver.
-- [ ] Không nhận `ignoreSod` hoặc client-supplied reviewer/state/TTL làm thẩm quyền.
-- [ ] Có permission riêng request/approve/revoke/audit; deny by default.
-- [ ] Actor, reviewer và resource/tenant được xác minh từ nguồn tin cậy.
-- [ ] Reviewer độc lập với requester, actor hưởng exception và beneficiary theo policy.
-- [ ] Exception có actor, action, resourceId, tenant, ruleId và policyVersion cụ thể.
-- [ ] TTL ngắn, maxUses thấp, amount cap, resource version và reason/ticket rõ.
-- [ ] MFA, compensating controls, alert và post-use review được thực thi.
-- [ ] Action role, tenant/object, state và các hard constraints giữ nguyên ở đường exception.
-- [ ] Exception chưa ACTIVE, hết hạn, bị revoke hoặc dùng hết không tạo PERMIT.
-- [ ] PEP bảo vệ REST, GraphQL, gRPC, admin API, batch, worker và legacy update.
-- [ ] Consume exception atomically cùng business transition hoặc cơ chế tương đương.
-- [ ] Transaction bảo vệ TOCTOU, concurrent consume, retry và idempotency.
-- [ ] Worker/cache recheck trạng thái, revision, policy version và thu hồi quyền.
-- [ ] Audit tách reviewer approval, PDP decision, exception consume và business outcome.
-- [ ] Test negative cases: self-approval, cross-tenant, non-waivable, expired, race, stale state.
-- [ ] Không để temporary role grant hoặc break-glass mở rộng scope ngoài policy.
-- [ ] Theo dõi exception lặp lại để cải tiến quy trình và nguồn nhân lực.
-- [ ] Không dùng ngoại lệ để hợp thức hóa vi phạm kiểm soát không được miễn trừ.
+- [ ] SoD rules clearly classified into SSD/DSD, waivable, and non-waivable.
+- [ ] Prioritize finding an independent backup reviewer before considering a waiver.
+- [ ] Never accept `ignoreSod` or client-supplied reviewer/state/TTL as authority.
+- [ ] Separate request/approve/revoke/audit permissions; deny by default.
+- [ ] Verify actor, reviewer, and resource/tenant from trusted sources.
+- [ ] Reviewer independent from requester, exception-benefiting actor, and beneficiary per policy.
+- [ ] Exception specifies exact actor, action, `resourceId`, tenant, `ruleId`, and `policyVersion`.
+- [ ] Short TTL, low `maxUses`, amount cap, resource version, and clear reason/ticket.
+- [ ] Enforce MFA, compensating controls, alerts, and post-use review.
+- [ ] Keep action roles, tenant/object, state, and hard constraints intact on the exception path.
+- [ ] Unactivated, expired, revoked, or exhausted exceptions never produce PERMIT.
+- [ ] PEP protects REST, GraphQL, gRPC, admin APIs, batch, workers, and legacy updates.
+- [ ] Consume exceptions atomically with the business transition or equivalent mechanism.
+- [ ] Transactions protect against TOCTOU, concurrent consumption, retries, and idempotency issues.
+- [ ] Workers/caches recheck state, revision, policy version, and permission revocations.
+- [ ] Audits separate reviewer approval, PDP decision, exception consumption, and business outcome.
+- [ ] Test negative cases: self-approval, cross-tenant, non-waivable, expired, races, stale state.
+- [ ] Never allow temporary role grants or break-glass to expand scope beyond policy.
+- [ ] Track recurring exceptions to improve processes and staffing.
+- [ ] Never use exceptions to legitimize violations of non-waivable controls.
 
-**Điểm ghi nhớ:** **SOD exception không phải công tắc tắt phân quyền.** Nó là một **ngoại lệ hẹp, có reviewer độc lập, policy và bằng chứng**, chỉ áp dụng cho rule được phép miễn trừ, trong đúng **subject – action – resource – context**. Server phải kiểm mọi hard constraints, thời hạn, số lượt và tính nhất quán, rồi **tiêu thụ ngoại lệ cùng giao dịch thật**, có audit và hậu kiểm.
-
+**Key takeaway:** **An SOD exception is not a switch to turn off authorization.** It is a **narrow, independently reviewed, policy-governed, evidenced waiver** applied only to waivable rules within exact **subject – action – resource – context**. The server must check all hard constraints, validity windows, usage counts, and consistency, then **consume the exception atomically alongside the real transaction**, backed by auditing and post-use review.

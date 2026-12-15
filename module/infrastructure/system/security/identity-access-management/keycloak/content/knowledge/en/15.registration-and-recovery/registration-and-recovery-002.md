@@ -1,316 +1,316 @@
-# Xác minh email trước khi cho sử dụng đầy đủ
+# Verifying Email Before Granting Full Access
 
-Một người dùng có thể nhập một địa chỉ email hợp lệ về cú pháp nhưng không kiểm soát hộp thư đó. Nếu hệ thống lập tức cho dùng chức năng đầy đủ, dữ liệu và thông báo có thể bị gửi nhầm, đường khôi phục có thể không sử dụng được, hoặc tài khoản được tạo dưới địa chỉ của người khác.
+A user can enter a syntactically valid email address without controlling that mailbox. If the system immediately grants full functionality, data and notifications may be sent to the wrong party, recovery paths may be unusable, or an account may be created under someone else's address.
 
-Xác minh email tạo một điểm kiểm soát giữa **khai báo địa chỉ** và **tin rằng người dùng đã chứng minh quyền kiểm soát địa chỉ theo quy trình được chọn**. Trong Keycloak, việc này liên quan đến trạng thái email, chính sách Verify Email, required action, liên kết xác minh và cách ứng dụng thực thi quyền sau đăng nhập.
+Email verification establishes a checkpoint between **declaring an address** and **trusting that the user has proven control of the address according to the chosen workflow**. In Keycloak, this involves email state, the Verify Email policy, required actions, verification links, and how applications enforce permissions after login.
 
-Bài học tập trung vào thiết kế quyền sử dụng đầy đủ sau xác minh, áp dụng cho nền tảng danh tính tập trung và ứng dụng ở nhiều ngôn ngữ tích hợp.
+This lesson focuses on designing full access after verification, applicable to a centralized identity platform and integrated applications across any language.
 
-## 1. Email đã xác minh chứng minh điều gì?
+## 1. What does a verified email prove?
 
-Trong OIDC, `email_verified=true` cho biết nhà cung cấp đã có các bước tích cực để xác định địa chỉ đó được người dùng kiểm soát tại thời điểm xác minh. Cơ chế cụ thể phụ thuộc khung tin cậy. Claim không có nghĩa quyền kiểm soát hộp thư sẽ tồn tại mãi mãi. [Định nghĩa email_verified trong OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html).
+In OIDC, `email_verified=true` indicates that the provider has taken affirmative steps to determine that the address was controlled by the user at the time of verification. The exact mechanism depends on the trust framework. The claim does not mean mailbox control will persist forever. [Definition of email_verified in OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html).
 
-Cần giữ các giới hạn sau:
+Keep the following boundaries in mind:
 
-| Kết luận | Có thể suy chỉ từ email đã xác minh không? |
+| Conclusion | Can it be inferred solely from a verified email? |
 |---|---|
-| Địa chỉ đã vượt qua quy trình xác minh được tin cậy | Có, trong phạm vi ý nghĩa của quy trình |
-| Người dùng có danh tính pháp lý đúng như tên khai báo | Không |
-| Người dùng là nhân viên hiện tại của một tổ chức | Không tự động |
-| Tài khoản đã hoàn tất MFA | Không |
-| Người dùng có role hoặc quyền với mọi tài nguyên | Không |
-| Hộp thư vẫn thuộc cùng người ở một thời điểm xa hơn | Không bảo đảm |
-| Hai tài khoản có cùng email chắc chắn là cùng một chủ thể | Không |
+| The address passed a trusted verification process | Yes, within the scope of that process's meaning |
+| The user's legal identity matches the declared name | No |
+| The user is a current employee of an organization | Not automatically |
+| The account has completed MFA | No |
+| The user has roles or permissions for all resources | No |
+| The mailbox still belongs to the same person at a later time | Not guaranteed |
+| Two accounts sharing the same email are definitely the same subject | No |
 
-Một domain email có thể là điều kiện nghiệp vụ bổ sung, nhưng việc kiểm soát địa chỉ dưới domain đó không thay mọi kiểm tra thành viên, lời mời hoặc quan hệ tổ chức cần thiết.
+An email domain can be an additional business condition, but controlling an address under that domain does not replace any required membership, invitation, or organizational relationship checks.
 
-Xác minh email là một điều kiện trong chính sách truy cập, không phải một quyền quản trị tổng quát.
+Email verification is one condition in an access policy, not a broad administrative privilege.
 
-## 2. Xác định “sử dụng đầy đủ” bằng chức năng cụ thể
+## 2. Define "full access" in terms of concrete capabilities
 
-Nếu yêu cầu chỉ ghi “chưa xác minh thì không cho dùng”, các thành phần có thể hiểu khác nhau. Cần liệt kê rõ những hành động được và chưa được phép.
+If a requirement merely states "do not allow use if unverified," components may interpret it differently. Explicitly list which actions are allowed and which are not yet allowed.
 
-Ví dụ cho cổng học tập:
+Example for a learning portal:
 
-| Chức năng | Trước xác minh | Sau xác minh |
+| Capability | Before verification | After verification |
 |---|---|---|
-| Xem nội dung công khai | Có thể cho phép | Có thể cho phép |
-| Xem hướng dẫn xác minh | Cần cho phép theo đường phù hợp | Không còn là bước chờ |
-| Gửi lại email trong giới hạn | Có thể cho phép theo cơ chế bảo vệ | Theo nhu cầu tài khoản |
-| Sửa địa chỉ nhập nhầm | Có đường phù hợp | Cần workflow đổi email được bảo vệ |
-| Ghi danh khóa học riêng tư | Chưa cho phép theo chính sách mẫu | Còn phải kiểm tra quyền và điều kiện khác |
-| Gửi nội dung, mời người khác hoặc xuất dữ liệu | Chưa cho phép theo chính sách mẫu | Không tự được cấp; phụ thuộc quyền |
-| Quản trị hệ thống | Không | Không tự có chỉ vì xác minh email |
+| View public content | May be allowed | May be allowed |
+| View verification instructions | Must be allowed via appropriate path | No longer a waiting step |
+| Resend email within limits | May be allowed under protection mechanisms | According to account needs |
+| Fix a mistyped address | Appropriate path available | Requires protected email change workflow |
+| Enroll in private courses | Not allowed under sample policy | Must also check permissions and other conditions |
+| Submit content, invite others, or export data | Not allowed under sample policy | Not automatically granted; depends on permissions |
+| System administration | No | Not automatically granted merely from email verification |
 
-Đây là chính sách mẫu, không phải cấu hình mặc định của Keycloak. Mỗi sản phẩm cần xác định riêng các chức năng và điểm thực thi.
+This is a sample policy, not a default Keycloak configuration. Each product must define its own capabilities and enforcement points.
 
-### Hai kiểu kiến trúc cần phân biệt
+### Two architectural patterns to distinguish
 
-**Chặn hoàn tất đăng nhập tại Keycloak:** người dùng phải hoàn tất Verify Email trước khi nhận kết quả đăng nhập bình thường cho ứng dụng qua đường bị áp dụng chính sách. Trang của Keycloak đảm nhiệm việc chờ, gửi lại hoặc tiếp tục hành động.
+**Blocking login completion at Keycloak:** the user must complete Verify Email before receiving a normal login result for the application on the policy-enforced path. Keycloak's pages handle waiting, resending, or continuing the action.
 
-**Cho một trải nghiệm onboarding giới hạn:** hệ thống có mô hình quyền hoặc phiên giới hạn riêng, chỉ cho làm những việc cần để hoàn tất onboarding. Mô hình này cần thiết kế client, flow và backend tương ứng; không mặc định bật Verify Email toàn realm rồi vẫn nhận được phiên đăng nhập thông thường chưa xác minh.
+**Providing a limited onboarding experience:** the system has its own limited permission or session model that only permits actions needed to finish onboarding. This model requires dedicated client, flow, and backend design; do not assume you can enable Verify Email realm-wide and still receive a normal unverified login session.
 
-Chọn rõ một mô hình giúp tránh việc vừa kỳ vọng Keycloak chặn kết quả, vừa viết ứng dụng dựa vào token mà luồng ấy chưa cấp.
+Clearly choosing one pattern avoids expecting Keycloak to block the result while writing an application that relies on tokens that flow will not issue.
 
-## 3. Luồng cơ bản khi Keycloak yêu cầu Verify Email
+## 3. Baseline flow when Keycloak requires Verify Email
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Ứng dụng
+    actor U as User
+    participant A as Application
     participant K as Keycloak
-    participant M as Hệ thống email
-    U->>A: Bắt đầu đăng ký hoặc đăng nhập
-    A-->>U: Chuyển tới Keycloak
-    U->>K: Cung cấp dữ liệu và bằng chứng cần thiết
-    K->>K: Xác định email chưa đáp ứng chính sách
-    K->>M: Gửi liên kết xác minh
-    K-->>U: Trang chờ hoàn tất hành động
-    U->>M: Mở thư
-    M-->>U: Thư chứa liên kết
-    U->>K: Thực hiện liên kết và bước xác nhận được hỗ trợ
-    K->>K: Kiểm tra quyền hành động và cập nhật trạng thái
-    K-->>U: Tiếp tục hoặc yêu cầu bắt đầu lại theo ngữ cảnh
-    U->>A: Quay về với kết quả giao thức hợp lệ khi đủ điều kiện
+    participant M as Email system
+    U->>A: Start registration or login
+    A-->>U: Redirect to Keycloak
+    U->>K: Provide required data and evidence
+    K->>K: Determine email does not meet policy
+    K->>M: Send verification link
+    K-->>U: Waiting page to complete action
+    U->>M: Open email
+    M-->>U: Email containing link
+    U->>K: Follow link and supported confirmation step
+    K->>K: Check action permission and update state
+    K-->>U: Continue or prompt restart depending on context
+    U->>A: Return with valid protocol result when eligible
 ```
 
-Tài liệu Keycloak mô tả Verify Email là required action gửi liên kết xác minh và chỉ cho tiếp tục đăng nhập sau khi workflow được hoàn tất. [Verify Email của Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak documentation describes Verify Email as a required action that sends a verification link and only lets login proceed once the workflow is completed. [Keycloak Verify Email](https://www.keycloak.org/docs/latest/server_admin/).
 
-Các mốc phải được phân biệt:
+These milestones must be distinguished:
 
 ```text
-Đã tạo tài khoản
-≠ đã gửi email
-≠ email đã được chuyển đến hộp thư
-≠ người dùng đã mở email
-≠ workflow xác minh đã hoàn tất
-≠ người dùng có mọi quyền ứng dụng
+Account created
+≠ email sent
+≠ email delivered to mailbox
+≠ user opened email
+≠ verification workflow completed
+≠ user has all application permissions
 ```
 
-Không đặt `emailVerified=true` chỉ vì SMTP đã trả thành công. Kết quả gửi thư và kết quả xác minh quyền kiểm soát địa chỉ là hai sự kiện khác nhau.
+Do not set `emailVerified=true` just because SMTP returned success. Mail transmission and proving control of the address are two distinct events.
 
-## 4. Cấu hình chính sách Keycloak theo đúng phạm vi
+## 4. Configure the Keycloak policy with the right scope
 
-Một triển khai cần kiểm tra các nhóm cấu hình sau trong realm được chọn:
+An implementation must verify the following configuration areas in the selected realm:
 
-1. Email là dữ liệu cần có ở những ngữ cảnh onboarding liên quan và được kiểm tra cú pháp phù hợp.
-2. Realm có cấu hình gửi email hoạt động.
-3. Chính sách Verify Email được bật cho đường đăng nhập cần bảo vệ.
-4. Required action Verify Email có sẵn và được áp dụng theo cơ chế của chính sách.
-5. Các đường tạo người dùng, broker, import hoặc quản trị không vô tình đánh dấu email đã xác minh ngoài ý định.
+1. Email is required in the relevant onboarding contexts and checked for proper syntax.
+2. The realm has a working outbound email configuration.
+3. The Verify Email policy is enabled for the login paths to protect.
+4. The Verify Email required action is available and applied according to the policy mechanism.
+5. User creation, broker, import, or admin paths do not unintentionally mark emails as verified.
 
-Trong Admin Console, thiết lập gửi thư thuộc cấu hình Email của realm; tùy phiên bản, chính sách Verify Email nằm trong phần thiết lập đăng nhập hoặc email của realm. Cần đối chiếu tên mục với phiên bản đang dùng thay vì chỉ chép ảnh giao diện của một bản cũ.
+In the Admin Console, mail sending settings belong to the realm's Email configuration; depending on version, the Verify Email policy sits under the realm's login or email settings. Cross-check option names against the running version rather than copying screenshots from an older release.
 
-### Đừng nhầm bật action, default action và chính sách realm
+### Do not confuse enabling an action, default action, and realm policy
 
-| Cấu hình | Ý nghĩa cần kiểm tra |
+| Configuration | Meaning to verify |
 |---|---|
-| Action được bật | Provider cho hành động có sẵn |
-| Required action gán cho một người dùng | Tài khoản cụ thể có nghĩa vụ cần thực hiện |
-| Default action cho người dùng mới | Áp dụng mặc định theo các đường tạo người dùng được hỗ trợ |
-| Verify Email của realm | Chính sách xác minh được đánh giá ở đường xác thực liên quan |
-| Cờ Email Verified | Trạng thái địa chỉ đang được tin cậy theo nguồn quản lý |
+| Action enabled | Provider for the action is available |
+| Required action assigned to a user | Specific account has a pending obligation to fulfill |
+| Default action for new users | Applied by default across supported user creation paths |
+| Realm Verify Email | Verification policy evaluated on relevant authentication paths |
+| Email Verified flag | Address status currently trusted according to the managed source |
 
-Đặt một action làm default không tự là chiến dịch áp dụng ngược cho mọi tài khoản đã tồn tại. Bật provider cũng không tự chứng minh toàn bộ chính sách đăng nhập đã được thiết lập.
+Setting an action as default does not act as a retroactive campaign for all existing accounts. Enabling a provider also does not prove the entire login policy is configured.
 
-Với tài khoản đã có phiên ứng dụng hoặc token trước khi đổi chính sách, cần kế hoạch riêng để đưa chúng vào trạng thái phù hợp. Một thay đổi cấu hình không tự xóa các bản sao token đã cấp.
+For accounts that already hold application sessions or tokens before a policy change, create a separate plan to bring them into compliance. A configuration change does not automatically revoke already-issued token copies.
 
-### Kiểm tra đường tạo tài khoản thực tế
+### Test actual account creation paths
 
-Đăng ký tự do, quản trị viên tạo tài khoản, tạo qua API và first broker login có thể có ngữ cảnh khác nhau. Chạy thử từng đường được sản phẩm sử dụng, nhất là trường hợp có default role hoặc tự động cấp quyền nghiệp vụ.
+Self-registration, admin-created accounts, API creation, and first broker login may have different contexts. Test each path used by the product, especially cases with default roles or automated business permission grants.
 
-## 5. Hạn chế quyền phải được thực thi ở phía tin cậy
+## 5. Permission restrictions must be enforced on a trusted side
 
-Nếu yêu cầu là “chưa xác minh không được ghi danh”, kiểm tra phải nằm ở nơi xử lý ghi danh hoặc một lớp bảo vệ phía máy chủ thích hợp. Chỉ ẩn nút Ghi danh không chặn được request trực tiếp.
+If the requirement is "unverified users cannot enroll," the check must live where enrollment is processed or in an appropriate server-side protection layer. Hiding the Enroll button alone does not block direct requests.
 
-Giả mã quyết định truy cập:
+Access decision pseudocode:
 
 ```text
-principal = xác minh thông tin xác thực theo giao thức phù hợp
-kiểm tra issuer, audience và các điều kiện nền tảng
+principal = verify authentication credentials per appropriate protocol
+check issuer, audience, and baseline conditions
 
-nếu chức năng cần email đã xác minh:
-    đọc trạng thái từ nguồn đã tin cậy theo hợp đồng
-    nếu trạng thái không đáp ứng:
-        chưa thực hiện thao tác
-        trả kết quả hướng dẫn hoàn tất xác minh
+if capability requires verified email:
+    read status from trusted source per contract
+    if status does not meet requirement:
+        do not perform operation
+        return response guiding user to complete verification
 
-kiểm tra quyền, tài nguyên và các điều kiện nghiệp vụ khác
-thực hiện thao tác nếu tất cả điều kiện đều đạt
+check roles, resources, and other business conditions
+perform operation if all conditions pass
 ```
 
-Đây là logic trách nhiệm, không phải bộ xác minh token để tự thay thế thư viện.
+This is responsibility logic, not a token verifier meant to replace standard libraries.
 
-### Nếu dùng claim email_verified
+### If using the email_verified claim
 
-Chỉ tin claim sau khi token hoặc kết quả giao thức đã được xác minh theo đúng issuer và ngữ cảnh. Dữ liệu boolean trong body request, localStorage hoặc một trường do client gửi không phải bằng chứng.
+Only trust the claim after the token or protocol result has been verified for the right issuer and context. A boolean field in a request body, localStorage, or a client-submitted field is not proof.
 
-Cần xác nhận mapper/client scope thực sự cung cấp dữ liệu ở nơi backend/API dùng. Có claim trong ID token không đồng nghĩa mọi access token đều có cùng claim. Một số kiến trúc có thể phải dùng nguồn server tin cậy khác được thiết kế phù hợp.
+Verify which mapper/client scope actually provides the data where the backend/API consumes it. Having a claim in the ID token does not mean every access token carries the same claim. Some architectures may need another properly designed trusted server source.
 
-Nếu chức năng bắt buộc có bằng chứng mà claim bị thiếu, không nên tự coi thiếu là true. Đồng thời cần phân biệt thiếu claim do cấu hình phát hành với việc địa chỉ thực sự chưa xác minh khi chẩn đoán.
+If a capability requires proof and the claim is missing, do not assume missing means true. Also distinguish a missing claim caused by issuance configuration from an address that is genuinely unverified during diagnosis.
 
-### Email không phải khóa danh tính ổn định
+### Email is not a stable identity key
 
-Dùng issuer và subject thích hợp để liên kết danh tính với dữ liệu ứng dụng. Email có thể thay đổi và không nên được dùng như khóa duy nhất để tự hợp nhất tài khoản hoặc chuyển quyền sở hữu dữ liệu.
+Use the appropriate issuer and subject to link identity to application data. Email can change and should not be used as a unique key to auto-merge accounts or transfer data ownership.
 
-Ngay cả email đã xác minh cũng không tự cho phép bỏ qua quy trình liên kết tài khoản khi gặp một tài khoản khác cùng địa chỉ.
+Even a verified email does not justify skipping the account-linking workflow when encountering another account with the same address.
 
-## 6. Liên kết xác minh là một quyền hành động có thời hạn
+## 6. Verification links are time-limited action capabilities
 
-Ai nắm liên kết có thể sử dụng quyền mà hệ thống gắn vào liên kết ấy. Vì vậy, cần bảo vệ nó trong email, proxy, log và quá trình xử lý.
+Anyone holding the link may exercise the capability the system attaches to that link. Therefore, protect it in emails, proxies, logs, and processing.
 
-Một thiết kế cần xác định:
+A design must define:
 
-| Thuộc tính | Câu hỏi cần kiểm tra |
+| Property | Question to verify |
 |---|---|
-| Tài khoản | Liên kết thuộc đúng người dùng và realm nào? |
-| Địa chỉ đích | Nó xác minh địa chỉ nào, có còn là địa chỉ được yêu cầu không? |
-| Thời hạn | Sau thời gian cho phép, hệ thống xử lý ra sao? |
-| Dùng lại | Lượt mở lại có tạo tác động sai hoặc xác nhận nhầm không? |
-| Nhiều yêu cầu | Gửi lại hoặc đổi địa chỉ có tác động gì đến liên kết cũ? |
-| Redirect | Có thể bị đổi để quay về nơi không được phép không? |
-| Ngữ cảnh trình duyệt | Mở cùng tab, tab khác hoặc thiết bị khác được xử lý thế nào? |
+| Account | Which user and realm does the link belong to? |
+| Target address | Which address does it verify, and is it still the requested address? |
+| Expiration | After the allowed window, how does the system behave? |
+| Reuse | Does reopening the link cause unintended side effects or misconfirmation? |
+| Multiple requests | How does resending or changing the address affect old links? |
+| Redirect | Can it be altered to return to an unauthorized destination? |
+| Browser context | How are opening in the same tab, another tab, or another device handled? |
 
-Dùng workflow và action token được Keycloak hỗ trợ. Không thay bằng một endpoint như `/verify?userId=...` chỉ đặt cờ verified theo tham số mà không kiểm tra quyền hành động.
+Use Keycloak-supported workflows and action tokens. Do not replace them with an endpoint like `/verify?userId=...` that blindly sets the verified flag from a parameter without validating action authorization.
 
-### Không ghi liên kết nguyên vẹn vào log
+### Do not log full links
 
-URL có thể chứa dữ liệu cấp quyền. Access log, công cụ theo dõi lỗi, phân tích email và trace cần được xem xét để tránh tạo bản sao không cần thiết.
+URLs can contain credential-like authorization data. Access logs, error trackers, email analytics, and traces must be reviewed to avoid creating unnecessary copies.
 
-Hệ thống có thể ghi mã giao dịch đã bảo vệ, loại hành động, kết quả và thời gian. Không cần giữ token xác minh đầy đủ để biết người dùng đã hoàn tất hay chưa.
+The system can log a protected transaction ID, action type, outcome, and timestamp. It does not need to retain the full verification token to know whether the user completed the step.
 
-### Gửi lại không được hiểu theo giả định
+### Resending must not rely on assumptions
 
-Không mặc định mỗi lần bấm Gửi lại đều vô hiệu hóa mọi liên kết trước đó, hoặc tất cả liên kết cũ luôn tiếp tục hợp lệ. Cần kiểm tra hành vi trên phiên bản và workflow thực tế, đặc biệt sau khi địa chỉ đích thay đổi.
+Do not assume every click of Resend invalidates all previous links, or that all old links always remain valid. Check actual behavior on the deployed version and workflow, especially after the target address changes.
 
-Yêu cầu bảo mật là liên kết cũ không được dùng để đánh dấu một địa chỉ mới chưa được chứng minh là đã xác minh.
+The security requirement is that an old link must not be usable to mark a new, unproven address as verified.
 
-## 7. Đổi email cần giữ đúng cặp địa chỉ và trạng thái
+## 7. Email changes must keep the address and status paired correctly
 
-Trạng thái verified thuộc về địa chỉ và kết quả kiểm chứng cụ thể, không phải một huy hiệu vĩnh viễn của tài khoản bất kể email là gì.
+Verified status belongs to a specific address and verification result, not a permanent badge on the account regardless of what the email is.
 
-Sai lầm điển hình:
+Typical mistake:
 
 ```text
-Địa chỉ cũ đã verified
+Old address verified
         ↓
-Người dùng đổi sang địa chỉ mới
+User changes to new address
         ↓
-Ứng dụng giữ nguyên verified=true mà không đánh giá lại
+Application keeps verified=true without re-evaluating
 ```
 
-Keycloak có workflow Update Email với hành động `UPDATE_EMAIL`. Khi yêu cầu xác minh được áp dụng, tài liệu mô tả việc gửi liên kết đến địa chỉ mới và chỉ cập nhật email sau khi xác nhận; việc đổi email cũng có chính sách xác thực lại. [Update Email workflow của Keycloak](https://www.keycloak.org/docs/26.5.7/server_admin/index.html).
+Keycloak provides an Update Email workflow with the `UPDATE_EMAIL` action. When verification is required, the documentation describes sending a link to the new address and only updating the email after confirmation; email changes also have re-authentication policies. [Keycloak Update Email workflow](https://www.keycloak.org/docs/26.5.7/server_admin/index.html).
 
-Không tự sửa trực tiếp email qua một API ứng dụng rồi sao chép nguyên trạng thái xác minh. Nếu có nhiều nguồn quản lý như IdP, user federation và API quản trị, phải xác định nguồn nào có quyền cập nhật cặp dữ liệu đó.
+Do not directly overwrite the email via an application API while copying over the existing verification status. If multiple management sources exist such as IdP, user federation, and Admin API, define which source is authoritative for updating that pair of fields.
 
-### Phiên và token đang có
+### Existing sessions and tokens
 
-Một token đã phát hành có thể còn chứa email cũ và trạng thái cũ. Xác minh hoặc đổi địa chỉ không tự sửa nội dung token trong các ứng dụng đang giữ nó.
+An already-issued token may still contain the old email and old status. Verifying or changing an address does not automatically rewrite tokens already held by applications.
 
-Cần thống nhất:
+Align on:
 
-- Ứng dụng lấy dữ liệu mới bằng cách nào?
-- Hành động nào được phép dựa vào snapshot còn trong hạn?
-- Khi nào cần kiểm tra trạng thái hiện thời từ nguồn server?
-- Có cần kết thúc hoặc làm mới phiên trong tình huống thay đổi nhạy cảm không?
+- How do applications fetch fresh data?
+- Which actions are permitted based on a still-valid snapshot?
+- When must current state be checked from a server source?
+- Must sessions be terminated or refreshed in sensitive change scenarios?
 
-Đừng buộc mọi request gọi quản trị Keycloak một cách tùy tiện, nhưng cũng đừng coi token cũ là dữ liệu tài khoản hiện thời vô hạn. Lựa chọn cần dựa trên độ nhạy và kiến trúc truy cập.
+Do not blindly hit Keycloak admin endpoints on every request, nor treat old tokens as permanently current account data. Base the choice on sensitivity and access architecture.
 
-## 8. Email từ IdP bên ngoài và thiết lập Trust Email
+## 8. Emails from external IdPs and the Trust Email setting
 
-Khi liên kết nhà cung cấp danh tính, nguồn verified có thể đến từ upstream thay vì một email do Keycloak gửi.
+When federating identity providers, the verified state may come from upstream rather than an email sent by Keycloak.
 
-Cần đánh giá:
+Evaluate:
 
-- Nhà cung cấp có kiểm tra quyền kiểm soát email không?
-- Có phát hành thông tin xác minh theo giao thức không?
-- Dữ liệu có được xác minh từ đúng issuer không?
-- Khi email đổi ở upstream, trạng thái và dữ liệu local được đồng bộ thế nào?
-- Mapper có đang ép verified thành true bất kể dữ liệu nguồn không?
+- Does the provider check control over the email?
+- Does it emit verification data via the protocol?
+- Is the data verified from the right issuer?
+- When email changes upstream, how are local status and data synchronized?
+- Is a mapper forcing verified to true regardless of source data?
 
-Keycloak có thiết lập Trust Email và xử lý thông tin như `email_verified` từ IdP OIDC theo cấu hình và cơ chế đồng bộ. Do đó cần kiểm tra cả khi claim true, false và không xuất hiện, thay vì coi việc đăng nhập qua một IdP luôn chứng minh email đã xác minh. [Trust Email trong identity brokering Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak has a Trust Email setting and handles claims like `email_verified` from OIDC IdPs according to configuration and sync settings. Therefore test true, false, and missing claim cases rather than assuming logging in through an IdP always proves the email is verified. [Trust Email in Keycloak identity brokering](https://www.keycloak.org/docs/latest/server_admin/).
 
-Trust Email là một quyết định về nguồn tin cậy. Nó không nên được bật chỉ để bỏ một màn hình khó chịu mà chưa hiểu chính sách của nhà cung cấp.
+Trust Email is a trust-source decision. It should not be enabled merely to skip an inconvenient screen without understanding the provider's policy.
 
-Đối với hệ thống đa tenant hoặc nhiều tổ chức, kiểm tra nguồn IdP và quan hệ thành viên tách biệt với việc xác minh email. Địa chỉ đã xác minh không tự cho phép người dùng được nhập vào bất kỳ tenant nào chỉ bằng cách đổi domain hiển thị.
+For multi-tenant or multi-organization systems, verify IdP provenance and membership separately from email verification. A verified address does not allow a user to join any tenant simply by changing a display domain.
 
-## 9. Vận hành gửi thư là một phần của đường sử dụng
+## 9. Mail operations are part of the access path
 
-Nếu sản phẩm yêu cầu xác minh trước quyền đầy đủ, lỗi email có thể làm onboarding dừng lại. Cần thử từ đầu đến cuối, không chỉ kiểm tra nút Test SMTP.
+If the product requires verification before full access, email failures can stall onboarding. Test end-to-end, not just the Test SMTP button.
 
-| Điểm vận hành | Điều cần quan sát |
+| Operational point | What to observe |
 |---|---|
-| Kết nối SMTP | Máy chủ Keycloak có gửi được trong môi trường thật không? |
-| Bảo vệ kênh và credential SMTP | Cấu hình TLS, quyền và nơi lưu bí mật phù hợp |
-| Địa chỉ gửi | Người dùng nhận diện được nguồn và có đường hỗ trợ |
-| Template | Tên realm/sản phẩm, hướng dẫn và link đúng hostname công khai |
-| Khả năng chuyển thư | Độ trễ, thư bị từ chối, hộp thư rác và lỗi tạm thời |
-| Gửi lại | Có giới hạn, tránh tạo email hàng loạt ngoài ý định |
-| Quan sát | Phân biệt đã yêu cầu gửi, gửi thành công và đã xác minh |
+| SMTP connectivity | Can the Keycloak server send in the real environment? |
+| Channel protection and SMTP credentials | TLS configuration, permissions, and proper secret storage |
+| Sender address | Users recognize the source and have a support path |
+| Templates | Realm/product name, instructions, and links using the right public hostname |
+| Deliverability | Latency, rejected mail, spam folders, and transient errors |
+| Resending | Rate-limited to prevent unintended mass mailings |
+| Observability | Distinguish send requested, send succeeded, and verified |
 
-Hostname trong thư cần dẫn về nơi người dùng thực sự truy cập. Không để liên kết dùng tên container nội bộ hoặc một địa chỉ khác với cấu hình công khai của Keycloak.
+Hostnames in emails must point to where users actually access the service. Do not let links use an internal container name or an address different from Keycloak's public configuration.
 
-Không “sửa” sự cố SMTP bằng cách bật verified thủ công hàng loạt. Cách đó thay đổi ý nghĩa bảo mật của chính sách. Nếu có đường hỗ trợ ngoại lệ, nó cần bằng chứng, quyền hạn và log theo chính sách riêng.
+Do not "fix" an SMTP outage by bulk-marking users verified manually. That changes the security meaning of the policy. If an exception support path exists, it requires evidence, authorization, and logging per dedicated policy.
 
-### Hạn chế lạm dụng onboarding
+### Mitigate onboarding abuse
 
-Đăng ký tự do có thể bị dùng để tạo nhiều tài khoản chưa xác minh hoặc gửi thư đến địa chỉ của người khác. Cần có kiểm soát phù hợp cho tốc độ đăng ký, gửi lại, số lượng giao dịch và tài nguyên được cấp trước xác minh.
+Open registration can be used to create many unverified accounts or send mail to other people's addresses. Appropriate controls are needed for registration rate, resend rate, transaction volume, and resources provisioned before verification.
 
-Tài khoản có thể đã tồn tại trong kho danh tính khi quá trình xác minh chưa hoàn tất. Vì vậy, quota, default role và tài nguyên được cấp lúc tạo tài khoản cần được xem xét. Không cấp trước những tài nguyên đắt đỏ hoặc quyền đầy đủ chỉ vì bản ghi người dùng đã được tạo.
+An account may already exist in the identity store while verification is incomplete. Therefore, review quotas, default roles, and resources allocated at account creation. Do not pre-provision expensive resources or full permissions solely because the user record has been created.
 
-## 10. Trải nghiệm người dùng phải phản ánh đúng trạng thái
+## 10. User experience must accurately reflect state
 
-Một trang chờ rõ ràng nên nêu:
+A clear waiting page should state:
 
-- Địa chỉ đang chờ xác minh theo cách hiển thị phù hợp.
-- Việc cần làm tiếp theo.
-- Cách gửi lại trong giới hạn.
-- Cách sửa địa chỉ nhập nhầm qua workflow được bảo vệ.
-- Cách bắt đầu lại khi liên kết hoặc phiên đã hết hạn.
-- Kênh hỗ trợ nếu thư không đến.
+- The address pending verification in an appropriately masked form.
+- What to do next.
+- How to resend within limits.
+- How to correct a mistyped address through a protected workflow.
+- How to restart if the link or session has expired.
+- A support channel if mail does not arrive.
 
-Không dùng thông điệp “đã xác minh” chỉ vì người dùng quay về từ ứng dụng email. Chỉ trạng thái từ quy trình server đã được xác minh mới quyết định kết quả.
+Do not show a "verified" message merely because the user returned from an email app. Only state from a verified server process determines the outcome.
 
-Mở thư trên một thiết bị khác có thể xác minh địa chỉ nhưng không tự hoàn tất phiên ứng dụng ở thiết bị ban đầu. Trang cần hướng dẫn theo hành vi được hỗ trợ, chẳng hạn quay lại hoặc đăng nhập mới, thay vì yêu cầu người dùng sao chép các URL nội bộ giữa trình duyệt.
+Opening the email on another device may verify the address without automatically completing the application session on the original device. The page should guide the user according to supported behavior—such as returning or starting a fresh login—rather than asking users to copy internal URLs across browsers.
 
-Một số hệ thống email tự quét liên kết. Cần kiểm thử quy trình xác nhận với hạ tầng email được hỗ trợ để phân biệt truy cập tự động và thao tác hoàn tất theo workflow. Không xem thống kê “link được mở” của công cụ gửi thư như bằng chứng người dùng đã xác minh.
+Some email systems automatically scan links. Test the confirmation flow with supported email infrastructure to distinguish automated fetches from workflow completion actions. Do not treat "link opened" analytics from a mail provider as proof that the user verified the address.
 
-## 11. Ma trận kiểm thử quyền đầy đủ
+## 11. Full-access testing matrix
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| Người mới, email chưa verified | Không nhận quyền đầy đủ qua đường cần chặn |
-| SMTP gửi thành công nhưng chưa bấm liên kết | Trạng thái vẫn chưa được coi là verified |
-| Hoàn tất liên kết hợp lệ | Đúng địa chỉ/tài khoản được xác minh |
-| Liên kết hết hạn | Không cập nhật trạng thái trái phép, có đường tiếp tục phù hợp |
-| Mở lại liên kết đã hoàn tất | Không tạo tác động sai hoặc đổi danh tính |
-| Gửi lại nhiều lần | Giới hạn hoạt động và hành vi liên kết cũ rõ ràng |
-| Đổi email trước khi dùng link cũ | Link cũ không xác minh nhầm địa chỉ mới |
-| Tài khoản khác dùng dữ liệu của link | Không cập nhật nhầm tài khoản hoặc realm |
-| Đăng nhập từ thiết bị/tab khác | Kết quả verified và phiên được xử lý đúng từng ngữ cảnh |
-| Client gọi thẳng API khi chưa verified | API không dựa vào việc nút đã bị ẩn |
-| Claim thiếu hoặc do client tự khai | Không được tin như bằng chứng server |
-| Token cũ sau thay email | Hành vi đúng chính sách snapshot và kiểm tra hiện thời |
-| IdP trả true, false hoặc thiếu claim | Trạng thái tuân theo nguồn tin cậy và cấu hình |
-| Tài khoản tồn tại trước đổi chính sách | Có kế hoạch và kết quả áp dụng được kiểm chứng |
-| Admin/import đánh dấu verified | Chỉ nguồn có thẩm quyền và bằng chứng phù hợp làm được |
-| User đã verified nhưng thiếu role | Không tự được cấp quyền nghiệp vụ |
+| New user, unverified email | Does not gain full access via blocked paths |
+| SMTP sends successfully but link not clicked | Status is still not treated as verified |
+| Valid link completed | Correct address/account is verified |
+| Expired link | No unauthorized state update, appropriate path to continue |
+| Reopening completed link | Causes no wrong side effects or identity changes |
+| Multiple resends | Rate limits work and old-link behavior is clear |
+| Email changed before using old link | Old link does not mistakenly verify the new address |
+| Another account uses link data | Does not mistakenly update another account or realm |
+| Login from another device/tab | Verification outcome and session are handled properly in each context |
+| Client calls API directly while unverified | API does not rely on UI button hiding |
+| Missing or client-asserted claim | Not trusted as server evidence |
+| Old token after email change | Behavior matches snapshot and current-state check policy |
+| IdP returns true, false, or missing claim | Status follows trust source and configuration |
+| Pre-existing accounts before policy change | Plan and enforcement results are verified |
+| Admin/import marks verified | Only authoritative sources with proper evidence can do so |
+| Verified user lacking roles | Does not automatically receive business permissions |
 
-Tiêu chí cần được quan sát ở cả Keycloak và tài nguyên ứng dụng. Chỉ xem cờ Email Verified ở Admin Console không chứng minh mọi API đã chặn đúng trước đó hoặc nhận dữ liệu mới đúng sau đó.
+Criteria should be observed on both Keycloak and application resources. Merely viewing the Email Verified flag in the Admin Console does not prove all APIs blocked access beforehand or received updated data afterward.
 
-Nếu báo cáo dùng kết quả “chưa đăng nhập”, phải nói rõ đó là chưa hoàn tất login ở Keycloak hay đã có một trạng thái onboarding giới hạn của ứng dụng. Hai mô hình có cách kiểm tra khác nhau.
+If a report uses the outcome "not logged in," clarify whether login at Keycloak did not finish or whether the application has a limited onboarding state. The two models are tested differently.
 
-## 12. Chẩn đoán những lỗi thường gặp
+## 12. Diagnosing common failures
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | Points to check |
 |---|---|
-| Không có yêu cầu xác minh | Chính sách realm, provider, nguồn verified từ IdP và flow thực tế |
-| Thư không đến | SMTP, hostname/template, lỗi chuyển thư và giới hạn gửi |
-| Link mở được nhưng app chưa đổi trạng thái | Giao dịch xác thực, token snapshot và cách cập nhật phiên |
-| Đổi email mà quyền vẫn không bị đánh giá lại | Workflow đổi email và nguồn dữ liệu API đang dùng |
-| Một đường tạo tài khoản bỏ qua xác minh | Admin/import/broker và mapper của đường đó |
-| UI chặn nhưng API vẫn hoạt động | Thiếu điểm thực thi ở backend/API |
-| User khác cùng email bị liên kết tự động | Quy tắc định danh và account linking |
-| Gửi lại làm lỗi nhiều tab | Trạng thái giao dịch, vòng đời liên kết và callback |
+| No verification prompt | Realm policy, provider, IdP verified source, and actual flow |
+| Mail does not arrive | SMTP, hostname/template, delivery errors, and send rate limits |
+| Link opens but app status does not change | Authentication transaction, token snapshot, and session refresh mechanism |
+| Email changed yet permissions not re-evaluated | Email change workflow and the data source the API reads |
+| One account creation path skips verification | Admin/import/broker and that path's mappers |
+| UI blocks action yet API still works | Missing enforcement point in backend/API |
+| Different users with same email auto-linked | Identifier rules and account linking |
+| Resend breaks across multiple tabs | Transaction state, link lifecycle, and callback |
 
-Xác minh email đạt mục tiêu khi quyền đầy đủ phụ thuộc vào trạng thái được nguồn tin cậy xác nhận, trạng thái ấy gắn đúng địa chỉ hiện tại và mọi đường truy cập liên quan đều thực thi chính sách. Gửi một email chỉ là bước vận chuyển; ranh giới bảo vệ nằm ở việc hệ thống chưa cho thực hiện những hành động cần điều kiện cho đến khi quy trình đã thực sự hoàn tất.
+Email verification achieves its goal when full access depends on status confirmed by a trusted source, that status is bound to the exact current address, and all relevant access paths enforce the policy. Sending an email is only a transport step; the protective boundary lies in the system withholding conditional actions until the workflow is genuinely complete.

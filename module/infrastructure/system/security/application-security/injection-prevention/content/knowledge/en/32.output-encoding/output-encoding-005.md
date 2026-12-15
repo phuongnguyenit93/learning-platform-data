@@ -1,28 +1,28 @@
-# URL encoder: mã hóa đúng từng thành phần URL để bảo vệ ranh giới dữ liệu
+# URL Encoder: Context-Accurate Component Encoding to Protect Data Boundaries
 
-> **Chương:** Output encoding  
+> **Chapter:** Output encoding  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Chủ đề trực tiếp:** URL encoder — cách chuyển dữ liệu chưa tin cậy thành biểu diễn phù hợp với **từng thành phần URL** (query parameter, path segment, fragment, form field), tránh để ký tự dữ liệu trở thành cú pháp phân tách URL. Bài phân tích cả giới hạn: URL encoding **không thay** allowlist URL, phân quyền, phòng chống SSRF, path traversal, XSS hay SQL/command injection.
+> **Direct topic:** URL encoder — how to convert untrusted data into the representation appropriate for **each URL component** (query parameter, path segment, fragment, form field), preventing data characters from becoming URL structural delimiters. The lesson also examines its limits: URL encoding **does not replace** URL allowlists, authorization, or protections against SSRF, path traversal, XSS, or SQL/command injection.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích URL encoding/percent-encoding và cách UTF-8 bytes được biểu diễn dưới dạng `%HH`; phân biệt với HTML escaping, JavaScript string escaping, Base64 và encryption.
-2. Phân biệt **scheme**, **authority/host**, **path**, **path segment**, **query string**, **query parameter name/value** và **fragment**; chọn encoder chính xác cho từng vị trí.
-3. Hiểu khi nào dùng `encodeURIComponent`, `encodeURI`, `URL`, `URLSearchParams`, `urllib.parse.quote`, `urlencode`, Java `URLEncoder` và Go `net/url`.
-4. Tránh lỗi ghép raw input vào query/path, mã hóa cả URL thay vì component, double encoding, double decoding, dùng form encoding cho path, hoặc xem encoding như authorization.
-5. Phân biệt đường dẫn URL và filesystem, percent-encoded separators, dot-segments, normalization và proxy/router decoding differences.
-6. Kiểm soát **URL được người dùng cung cấp nguyên vẹn** bằng URL parsing, scheme/host/port policy, redirect validation và SSRF restrictions; không cố “sanitize” bằng `encodeURIComponent(fullURL)`.
-7. Hiểu rằng một URL đã được encode vẫn có thể tạo XSS nếu gắn vào HTML attribute, JavaScript source hoặc click handler mà không áp **output encoding ở ngữ cảnh ngoài** và scheme validation.
-8. Xây unit/integration tests cho Unicode, dấu `&`, `=`, `?`, `#`, `+`, `%`, `/`, `..`, query duplicates, redirects và URL transformations qua reverse proxy.
-9. Review một flow thực tế và viết checklist ứng dụng URL encoder trong phòng chống injection.
+1. Explain URL encoding/percent-encoding and how UTF-8 bytes are represented as `%HH`; distinguish it from HTML escaping, JavaScript string escaping, Base64, and encryption.
+2. Distinguish **scheme**, **authority/host**, **path**, **path segment**, **query string**, **query parameter name/value**, and **fragment**; pick the exact encoder for each position.
+3. Know when to use `encodeURIComponent`, `encodeURI`, `URL`, `URLSearchParams`, `urllib.parse.quote`, `urlencode`, Java `URLEncoder`, and Go `net/url`.
+4. Avoid concatenating raw input into queries/paths, encoding an entire URL instead of a component, double encoding, double decoding, using form encoding for paths, or treating encoding as authorization.
+5. Distinguish URL paths from filesystem paths, percent-encoded separators, dot-segments, normalization, and proxy/router decoding differences.
+6. Control **full user-supplied URLs** using URL parsing, scheme/host/port policies, redirect validation, and SSRF restrictions; never try to "sanitize" with `encodeURIComponent(fullURL)`.
+7. Understand that an encoded URL can still cause XSS if inserted into an HTML attribute, JavaScript source, or click handler without **outer-context output encoding** and scheme validation.
+8. Build unit/integration tests for Unicode, `&`, `=`, `?`, `#`, `+`, `%`, `/`, `..`, query duplicates, redirects, and URL transformations across reverse proxies.
+9. Review a real-world flow and write a checklist for applying URL encoders in injection prevention.
 
-## 1. URL encoder là gì?
+## 1. What Is a URL Encoder?
 
-**URL encoder** là một cơ chế biểu diễn những ký tự hoặc bytes trong URL theo quy tắc của **đúng thành phần** URL cần điền. Hình thức phổ biến nhất là **percent-encoding**: một byte được ghi dưới dạng dấu `%` và hai chữ số hexadecimal.
+A **URL encoder** is a mechanism that represents characters or bytes in a URL according to the rules of the **exact URL component** being populated. The most common form is **percent-encoding**: a byte is written as `%` followed by two hexadecimal digits.
 
-Ví dụ minh họa khi encode một **query parameter value**:
+Illustrative example when encoding a **query parameter value**:
 
 ```text
 Input text:       cà phê & trà
@@ -30,42 +30,42 @@ UTF-8 bytes:      ... C3 A0 ... C3 AA ... 26 ...
 Encoded value:    c%C3%A0%20ph%C3%AA%20%26%20tr%C3%A0
 ```
 
-Ở đây dấu `&` là dữ liệu thuộc tên sản phẩm, không còn được hiểu là dấu phân tách hai query parameters.
+Here `&` is data belonging to the product name, no longer interpreted as a separator between two query parameters.
 
-Một URL cuối có thể trông như:
+The resulting URL may look like:
 
 ```text
 https://shop.example/search?q=c%C3%A0%20ph%C3%AA%20%26%20tr%C3%A0
 ```
 
-Đây chỉ là domain minh họa. Encoder **không làm giá trị trở nên “đáng tin”**: nó chỉ giữ một số ký tự dữ liệu khỏi bị diễn giải như cú pháp URL tại vị trí xác định.
+This is an illustrative domain only. An encoder **does not make a value "trusted"**: it only keeps data characters from being interpreted as URL syntax at that specific position.
 
-### 1.1. Tại sao chủ đề nằm trong Injection Prevention?
+### 1.1. Why Does This Topic Belong in Injection Prevention?
 
-Injection thường xảy ra khi dữ liệu chưa tin cậy được đưa vào một ngôn ngữ hoặc giao thức có cú pháp riêng. URL có những ký tự cấu trúc như `?`, `&`, `=`, `#`, `/` và `:`. Nếu ghép dữ liệu vào URL mà không tách bạch **giá trị** với **cú pháp**, đầu vào có thể đổi meaning của request.
+Injection occurs when untrusted data enters a language or protocol with its own syntax. URLs have structural characters such as `?`, `&`, `=`, `#`, `/`, and `:`. Concatenating data into a URL without separating **values** from **syntax** lets input alter the meaning of the request.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```js
-// KHÔNG NÊN: dữ liệu user thay đổi cấu trúc query string.
+// AVOID: user data alters query string structure.
 const url = "/search?q=" + userSearch;
 ```
 
-Nếu `userSearch` là:
+If `userSearch` is:
 
 ```text
 notebook&sort=price
 ```
 
-thì URL ghép ra là:
+the concatenated URL becomes:
 
 ```text
 /search?q=notebook&sort=price
 ```
 
-Bây giờ `sort=price` đã trở thành **query parameter mới**, dù ứng dụng chỉ định nhận một giá trị tìm kiếm.
+Now `sort=price` has become a **new query parameter**, even though the application only intended to accept a single search value.
 
-Bằng cách dùng serializer cho query parameters:
+By using a query parameter serializer:
 
 ```js
 const params = new URLSearchParams();
@@ -74,23 +74,23 @@ params.set("q", userSearch);
 const url = "/search?" + params.toString();
 ```
 
-giá trị sẽ là dữ liệu của `q`, không tự tạo một key `sort`.
+the value stays data inside `q`, without creating a `sort` key.
 
-### 1.2. Tác hại có thể xảy ra khi xử lý URL sai
+### 1.2. Harm Caused by Improper URL Handling
 
-- **Parameter pollution/query injection:** đầu vào tạo thêm, thay đổi hoặc lặp query keys.
-- **Redirect manipulation:** chuỗi người dùng ảnh hưởng `Location`, route đích hoặc external URL.
-- **Path traversal qua URL route:** ký tự path/dot-segment và nhiều tầng decode tác động tới đường dẫn.
-- **SSRF:** backend fetch một URL trỏ tới host, IP hoặc tài nguyên ngoài policy.
-- **XSS trong HTML/JS contexts:** một URL được gắn trực tiếp vào HTML attribute hoặc JavaScript mà không xử lý đúng.
-- **Phân quyền sai:** backend dựa vào query parameter/URL path mà không xác thực object/tenant permissions.
-- **Chữ ký URL/HMAC không khớp:** bên ký và bên xác minh canonicalize/encode khác nhau.
+- **Parameter pollution/query injection:** input adds, modifies, or duplicates query keys.
+- **Redirect manipulation:** user strings influence `Location`, target routes, or external URLs.
+- **Path traversal via URL routes:** path characters/dot-segments and multi-layer decoding affect path resolution.
+- **SSRF:** the backend fetches a URL pointing to an out-of-policy host, IP, or internal resource.
+- **XSS in HTML/JS contexts:** a URL placed directly into an HTML attribute or JavaScript without proper handling.
+- **Broken authorization:** the backend trusts a query parameter/URL path without verifying object/tenant permissions.
+- **URL/HMAC signature mismatches:** signer and verifier canonicalize/encode differently.
 
-**Không phải rủi ro nào cũng được xử lý bằng URL encoder.** URL encoding giải quyết việc **giữ nguyên dữ liệu bên trong thành phần URL**. Những lựa chọn **đích truy cập, scheme, quyền và hành động** phải được kiểm soát bằng chính sách khác.
+**Not every risk is solved by a URL encoder.** URL encoding handles **preserving data inside a URL component**. Choices of **target destination, scheme, permissions, and actions** must be enforced by separate policies.
 
-## 2. Phân tích cấu trúc URL trước khi chọn encoder
+## 2. Break Down URL Structure Before Picking an Encoder
 
-Một URL đầy đủ có thể được biểu diễn:
+A full URL can be represented as:
 
 ```text
 https://user:pass@api.example.com:8443/orders/42?sort=price&view=full#details
@@ -98,53 +98,53 @@ https://user:pass@api.example.com:8443/orders/42?sort=price&view=full#details
 scheme  userinfo  authority/host   path        query             fragment
 ```
 
-Cách đọc rõ hơn:
+Reading it clearly:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Scheme | `https` | Giao thức xử lý URL |
-| Userinfo | `user:pass@` | Thông tin user trong authority; nên tránh cho URL web hiện đại khi không cần |
-| Host | `api.example.com` | Server/đích kết nối |
-| Port | `8443` | Cổng |
-| Path | `/orders/42` | Đường dẫn đến resource |
-| Path segment | `42` | Một thành phần giữa các dấu slash |
-| Query | `sort=price&view=full` | Chuỗi các cặp name/value theo quy ước ứng dụng |
-| Parameter value | `price` | Dữ liệu của key `sort` |
-| Fragment | `details` | Phần sau `#`, thông thường không gửi lên server trong HTTP request |
+| Scheme | `https` | Protocol governing URL handling |
+| Userinfo | `user:pass@` | User credentials in authority; avoid in modern web URLs unless needed |
+| Host | `api.example.com` | Target server/destination |
+| Port | `8443` | Network port |
+| Path | `/orders/42` | Path to the resource |
+| Path segment | `42` | A single component between slashes |
+| Query | `sort=price&view=full` | Sequence of name/value pairs per app convention |
+| Parameter value | `price` | Data for the key `sort` |
+| Fragment | `details` | Portion after `#`, normally not sent to the server in HTTP requests |
 
-Một URL có thể có cấu trúc đặc thù theo scheme; không nên coi mọi URL là HTTP URL. Bài này tập trung HTTP/HTTPS web APIs và browser URL contexts.
+URLs may have scheme-specific structures; never treat every URL as an HTTP URL. This lesson focuses on HTTP/HTTPS web APIs and browser URL contexts.
 
-### 2.1. Các ký tự có chức năng cấu trúc
+### 2.1. Characters with Structural Functions
 
-| Ký tự | Nghĩa thường gặp trong URL | Điều có thể sai khi ghép raw |
+| Character | Common Meaning in URLs | What Goes Wrong on Raw Concatenation |
 |---|---|---|
-| `?` | Mở đầu query | Giá trị trong path có thể bị coi là query |
-| `&` | Phân tách query pairs theo convention | Giá trị query thành parameter mới |
-| `=` | Phân tách name/value theo convention | Thay shape parameter |
-| `#` | Mở đầu fragment | Phần sau không còn thuộc query/path |
-| `/` | Phân tách path segments | Giá trị một segment thành nhiều segments |
-| `%` | Mở đầu percent-encoded octet | Decode không mong muốn hoặc malformed sequence |
-| `+` | Trong form-urlencoded thường tượng trưng space | Giá trị dấu cộng bị đổi thành space |
-| `:` | Scheme/port và các cú pháp khác | Dữ liệu bị hiểu là scheme nếu chọn sai vị trí |
-| `@` | Phân tách userinfo khỏi host | Host parsing confusion nếu xử lý URL thô |
+| `?` | Begins the query | A value in the path may be parsed as a query |
+| `&` | Separates query pairs by convention | A query value creates a new parameter |
+| `=` | Separates name/value by convention | Changes parameter shape |
+| `#` | Begins the fragment | Remainder is dropped from query/path |
+| `/` | Separates path segments | One segment value splits into multiple segments |
+| `%` | Starts a percent-encoded octet | Unintended decoding or malformed sequence |
+| `+` | In `form-urlencoded`, commonly represents space | Literal plus signs become spaces |
+| `:` | Scheme/port and other syntax | Data interpreted as a scheme in the wrong slot |
+| `@` | Separates userinfo from host | Host parsing confusion if handling raw URLs |
 
-Bảng chỉ minh họa các cách diễn giải phổ biến. **Ký tự nào cần encode phụ thuộc component, serializer và tiêu chuẩn được dùng**; không có “escape mọi ký tự nguy hiểm” chung cho mọi phần của URL.
+This table illustrates common interpretations. **Which characters require encoding depends on the component, serializer, and specification used**; there is no universal "escape all dangerous characters" rule across every part of a URL.
 
-### 2.2. URL đầy đủ khác một query value
+### 2.2. A Full URL Differs from a Query Value
 
-Đây là **URL đầy đủ**:
+This is a **full URL**:
 
 ```text
 https://example.test/search?q=hello%20world
 ```
 
-Đây là **query value** trước khi encode:
+This is a **query value** before encoding:
 
 ```text
 hello world
 ```
 
-Nếu dùng `encodeURIComponent` cho toàn bộ URL:
+If you pass the entire URL to `encodeURIComponent`:
 
 ```js
 const full = "https://example.test/search?q=hello world";
@@ -152,117 +152,116 @@ const broken = encodeURIComponent(full);
 // https%3A%2F%2Fexample.test%2Fsearch%3Fq%3Dhello%20world
 ```
 
-chuỗi nhận được không còn là một HTTP URL có cấu trúc như ban đầu: dấu `:`, `/`, `?` và `=` đã bị encode thành dữ liệu. **Encoder cho component không được dùng để encode nguyên URL đã được cấu trúc**.
+the resulting string is no longer a structured HTTP URL: `:`, `/`, `?`, and `=` have all been encoded into data. **A component encoder must not be used to encode an already-structured full URL.**
 
-### 2.3. Ký tự reserved và unreserved
+### 2.3. Reserved and Unreserved Characters
 
-Theo mô hình URI phổ biến, các ký tự như chữ cái ASCII, chữ số, `-`, `.`, `_`, `~` thuộc nhóm **unreserved**; các ký tự khác có thể mang nghĩa đặc biệt trong từng component.
+Under common URI models, ASCII letters, digits, `-`, `.`, `_`, and `~` belong to the **unreserved** set; other characters can carry special meaning in specific components.
 
-Nhưng **“unreserved” không đồng nghĩa an toàn trong mọi ngữ cảnh**. Ví dụ `..` gồm hai dấu chấm không cần percent-encode theo một số encoder, nhưng nó có thể là **parent path segment** sau khi URL/path được normalize.
+However, **"unreserved" does not mean safe in every context**. For example, `..` consists of two dots that need no percent-encoding under some encoders, yet it can act as a **parent path segment** once the URL/path is normalized.
 
-**Bất biến:** URL encoding bảo toàn *ranh giới cú pháp của một thành phần*, còn validation/authorization phải bảo toàn *ranh giới tài nguyên và hành động*.
+**Invariant:** URL encoding preserves *the syntactic boundary of a single component*, whereas validation and authorization preserve *resource and action boundaries*.
 
-## 3. Percent-encoding hoạt động trên UTF-8 bytes
+## 3. Percent-Encoding Operates on UTF-8 Bytes
 
-### 3.1. Quy trình khái niệm
+### 3.1. Conceptual Process
 
-Với một đoạn Unicode text cần percent-encode:
+For Unicode text needing percent-encoding:
 
-1. Biểu diễn text thành chuỗi UTF-8 bytes.
-2. Đối với byte cần encode theo component policy, ghi `%HH`.
-3. Giữ các ký tự được phép ở vị trí đó.
-4. Ghép **các component đã encode** vào cấu trúc URL do ứng dụng xây.
+1. Represent the text as UTF-8 bytes.
+2. For bytes requiring encoding per component policy, write `%HH`.
+3. Keep characters permitted at that position.
+4. Assemble **the encoded components** into the application-built URL structure.
 
-Ví dụ `&` là byte hexadecimal `26` nên dạng percent-encoded là `%26`. Một ký tự Unicode có thể tạo nhiều bytes UTF-8, mỗi byte được encode riêng.
+For example, `&` is hexadecimal byte `26`, so its percent-encoded form is `%26`. A single Unicode character can span multiple UTF-8 bytes, each encoded individually.
 
 ```text
 Text:          Hà Nội
 Query value:   H%C3%A0%20N%E1%BB%99i
 ```
 
-Không phải “mỗi ký tự Unicode biến thành một %HH”: các code point ngoài ASCII thường cần **nhiều** bytes.
+It is not "one `%HH` per Unicode character": non-ASCII code points commonly require **multiple** bytes.
 
-### 3.2. Percent-encoding không phải encryption
+### 3.2. Percent-Encoding Is Not Encryption
 
-Bất kỳ bên nhận URL nào cũng có thể decode `%26` thành `&`. Đây là **biểu diễn**, không phải bảo mật, mã hóa bí mật, che dấu PII hay ngăn truy cập dữ liệu.
+Any party receiving the URL can decode `%26` back to `&`. It is a **representation**, not security, secret encryption, PII masking, or access control.
 
-Không đặt token, mật khẩu, session IDs hoặc thông tin cá nhân vào query string rồi nghĩ URL encoding làm chúng bí mật. URL có thể xuất hiện trong log, browser history, referrer hoặc analytics.
+Never place tokens, passwords, session IDs, or personal data in query strings thinking URL encoding hides them. URLs can appear in logs, browser history, referrers, or analytics.
 
-### 3.3. Percent-encoding không phải Base64
+### 3.3. Percent-Encoding Is Not Base64
 
-Base64 biểu diễn binary thành một bảng ký tự khác; URL-safe Base64 thay một số ký tự để phù hợp URL. Nhưng nếu đưa chuỗi Base64 vào query/path, vẫn phải hiểu **semantics của vị trí đó**, padding `=`, normalization và parser.
+Base64 encodes binary data into a different character alphabet; URL-safe Base64 swaps a couple of characters to suit URLs. Even so, placing a Base64 string into a query or path still requires understanding **the position's semantics**, `=` padding, normalization, and parsers.
 
-Dùng Base64 hay URL-safe Base64 không tự ngăn open redirects, SSRF, authorization bypass hoặc command injection ở tầng tiếp theo.
+Using Base64 or URL-safe Base64 does not prevent open redirects, SSRF, authorization bypasses, or downstream command injection.
 
-### 3.4. Ký tự `%` và dữ liệu đã encode
+### 3.4. The `%` Character and Already-Encoded Data
 
-Giả sử text người dùng gõ là:
+Suppose the user types:
 
 ```text
 100% free
 ```
 
-Giá trị query theo `encodeURIComponent`:
+The query value under `encodeURIComponent`:
 
 ```text
 100%25%20free
 ```
 
-Nếu input đã là raw encoded text `%25` nhưng ứng dụng tưởng đó là plaintext và encode lại, ta có thể nhận `%2525`. Đây là **double encoding**, không nhất thiết là lỗi trong mọi pipeline, nhưng sẽ sai nếu caller và server hiểu khác nhau về “giá trị đã được encode hay chưa”.
+If input already contains raw encoded text `%25` and the application mistakes it for plaintext and encodes it again, you can get `%2525`. This is **double encoding**—not necessarily wrong in every pipeline, yet broken if caller and server disagree on whether "the value is already encoded."
 
-**Quy tắc thiết kế:** API function nhận **raw component value** và làm **một lần serialization có chủ đích**. Không chuyền string “có thể đã encode” giữa các tầng mà không có contract.
+**Design rule:** API functions should accept **raw component values** and perform **one intentional serialization**. Never pass strings that "might already be encoded" across layers without an explicit contract.
 
-## 4. Đặt encoding ở ranh giới sử dụng, không sửa dữ liệu gốc
+## 4. Encode at the Boundary of Use, Do Not Mutate Original Data
 
-Một dữ liệu như:
+Data such as:
 
 ```text
-Tên tìm kiếm: "sách & phim"
+Search term: "sách & phim"
 ```
 
-có thể đi đến:
+may flow to:
 
-- JSON API response.
-- HTML text node.
-- HTML attribute.
-- URL query value.
-- SQL query parameter.
-- Log event field.
+- A JSON API response.
+- An HTML text node.
+- An HTML attribute.
+- A URL query value.
+- A SQL query parameter.
+- A log event field.
 
-Mỗi đích có quy tắc riêng. Đừng lưu một bản “đã URL-encode” trong database rồi dùng nó trực tiếp vào HTML, SQL hoặc clipboard.
+Each destination has its own rules. Never store a "URL-encoded" version in the database and feed it straight into HTML, SQL, or clipboards.
 
-### 4.1. Data-first và sink-specific transformation
+### 4.1. Data-First and Sink-Specific Transformation
 
 ```mermaid
 flowchart TD
-    A["Dữ liệu gốc: sách & phim"] --> B["URL query serializer"]
+    A["Original data: sách & phim"] --> B["URL query serializer"]
     A --> C["HTML text/attribute encoder"]
     A --> D["SQL bound parameter"]
     A --> E["JSON serializer"]
     B --> F["Query q=s%C3%A1ch%20%26%20phim"]
-    C --> G["HTML phù hợp context"]
-    D --> H["DB query dùng bind"]
+    C --> G["Context-appropriate HTML"]
+    D --> H["DB query using bind"]
     E --> I["JSON response"]
 ```
 
-**Không lấy đầu ra của B để thay thế tất cả C/D/E.** URL encoding chỉ là một công cụ phù hợp với URL component.
+**Never use B's output to replace all of C/D/E.** URL encoding is only a tool for URL components.
 
-### 4.2. Chuỗi dữ liệu nào được xem là chưa tin cậy?
+### 4.2. Which Strings Count as Untrusted?
 
-Không chỉ có HTTP query input. URL component có thể đến từ:
+Not only HTTP query input. URL components can originate from:
 
-- Form field, JSON request body, route param.
-- Database record có dữ liệu người dùng.
-- Webhook, queue, CSV import, CMS content.
-- Tên file upload, display name, search string.
-- External API response hoặc AI-generated text.
+- Form fields, JSON request bodies, route params.
+- Database records holding user data.
+- Webhooks, queues, CSV imports, CMS content.
+- Uploaded filenames, display names, search strings.
+- External API responses or AI-generated text.
 
-**Stored data vẫn có thể không tin cậy** khi được đưa sang URL sink mới. Không coi việc một chuỗi đã nằm trong DB hoặc đã được URL-encoded bởi frontend là bằng chứng an toàn.
+**Stored data remains untrusted** when routed into a new URL sink. Never treat the fact that a string lived in the DB or was URL-encoded by the frontend as proof of safety.
 
+## 5. JavaScript: `encodeURIComponent` and `encodeURI` Have Different Purposes
 
-## 5. JavaScript: `encodeURIComponent` và `encodeURI` có mục đích khác nhau
-
-### 5.1. `encodeURIComponent` dành cho một giá trị URL component
+### 5.1. `encodeURIComponent` Is for a Single URL Component Value
 
 ```js
 const input = "book & film? giá=100%";
@@ -271,20 +270,20 @@ console.log(encodeURIComponent(input));
 // book%20%26%20film%3F%20gi%C3%A1%3D100%25
 ```
 
-Các ký tự `&`, `?`, `=` và `%` được encode để không tự thay đổi cấu trúc query khi input được đặt vào một **query parameter value**.
+`&`, `?`, `=`, and `%` are encoded so they cannot alter query structure when placed into a **query parameter value**.
 
-### 5.2. `encodeURI` giữ nhiều dấu cấu trúc
+### 5.2. `encodeURI` Preserves Many Structural Delimiters
 
 ```js
 const input = "https://shop.example/search?q=book & film";
 console.log(encodeURI(input));
-// Giữ https://, ?q= và dấu &.
+// Preserves https://, ?q=, and &.
 ```
 
-`encodeURI` có thể phù hợp khi biểu diễn một URI đã có cấu trúc, nhưng **không phù hợp để tách dữ liệu vào query value**:
+`encodeURI` can suit representing an already-structured URI, yet **is unsuitable for isolating data inside a query value**:
 
 ```js
-// KHÔNG NÊN: dấu & của userSearch có thể tồn tại.
+// AVOID: & inside userSearch remains unencoded.
 const url = "/search?q=" + encodeURI(userSearch);
 ```
 
@@ -299,9 +298,9 @@ const url = "/search?q=" + encodeURI(userSearch);
 | `a%b` | `a%25b` | `a%25b` |
 | `a+b` | `a%2Bb` | `a+b` |
 
-**Kết luận:** encoder phải khớp thành phần URL. Một API có tên “URL encoder” không đủ chứng minh dùng đúng.
+**Conclusion:** the encoder must match the URL component. An API called "URL encoder" does not by itself guarantee proper usage.
 
-### 5.3. Khi nào cần `decodeURIComponent`?
+### 5.3. When Is `decodeURIComponent` Needed?
 
 ```js
 const encoded = "s%C3%A1ch%20%26%20phim";
@@ -309,17 +308,17 @@ const decoded = decodeURIComponent(encoded);
 // sách & phim
 ```
 
-Chỉ decode **đúng một component** theo contract. `decodeURIComponent` có thể ném `URIError` với percent sequences hoặc UTF-8 không hợp lệ. Không gọi lặp nhiều lần chỉ để “làm sạch” và không decode lại giá trị mà framework query parser đã decode sẵn.
+Decode **exactly one component** per contract. `decodeURIComponent` can throw `URIError` on invalid percent sequences or malformed UTF-8. Never call it in a loop "to clean up" and never re-decode values already decoded by a framework query parser.
 
-### 5.4. Unicode string không hợp lệ
+### 5.4. Invalid Unicode Strings
 
-`encodeURIComponent` có thể ném `URIError` khi JavaScript string chứa **lone surrogate**. Một số APIs chuyển text thành Unicode scalar values và thay malformed input bằng replacement character; vì vậy không giả định mọi encoder có cùng behavior với Unicode không hợp lệ. Nếu cần bảo toàn byte-for-byte, hãy dùng contract bytes/encoding rõ ràng và test theo runtime thực.
+`encodeURIComponent` can throw `URIError` when a JavaScript string contains a **lone surrogate**. Some APIs convert text to Unicode scalar values and substitute malformed input with a replacement character; therefore, never assume all encoders behave identically on invalid Unicode. If byte-for-byte preservation is needed, define an explicit bytes/encoding contract and test on the real runtime.
 
-## 6. JavaScript hiện đại: `URL` và `URLSearchParams`
+## 6. Modern JavaScript: `URL` and `URLSearchParams`
 
-Thay vì tự ghép `?`, `&`, `=`, hãy dùng serializer biết cấu trúc query.
+Instead of manually concatenating `?`, `&`, and `=`, use a serializer that understands query structure.
 
-### 6.1. Một query value chứa ký tự phân tách
+### 6.1. A Query Value Containing Separators
 
 ```js
 const url = new URL("https://shop.example/search");
@@ -330,9 +329,9 @@ console.log(url.toString());
 // https://shop.example/search?q=s%C3%A1ch+%26+phim%3F+gi%C3%A1%3D100%25
 ```
 
-`URLSearchParams` áp dụng quy tắc `application/x-www-form-urlencoded`: spaces thường được biểu diễn là `+`. Trong khi đó `encodeURIComponent` encode spaces thành `%20`. Cả hai có thể phục hồi text nếu bên nhận dùng đúng parser, nhưng **không giống nhau byte-for-byte**.
+`URLSearchParams` applies `application/x-www-form-urlencoded` rules: spaces are typically represented as `+`. Meanwhile `encodeURIComponent` encodes spaces as `%20`. Both restore the text if the receiver uses the matching parser, yet they are **not byte-for-byte identical**.
 
-### 6.2. Truyền raw value, không truyền chuỗi đã encode
+### 6.2. Pass Raw Values, Not Pre-Encoded Strings
 
 ```js
 const params = new URLSearchParams();
@@ -346,9 +345,9 @@ console.log(params.toString());
 // q=a%26b
 ```
 
-`URLSearchParams` tự encode. Đừng encode thủ công trước khi gọi `set`/`append`.
+`URLSearchParams` encodes automatically. Never encode manually before calling `set`/`append`.
 
-### 6.3. `append` và `set` với duplicate query keys
+### 6.3. `append` and `set` with Duplicate Query Keys
 
 ```js
 const params = new URLSearchParams();
@@ -362,9 +361,9 @@ console.log(params.toString());
 // tag=green
 ```
 
-`append` cho phép nhiều values cùng key, còn `set` thay các values của key đó. Một API filter tags có thể cho phép duplicates; các keys nhạy cảm như `redirect_uri`, `role` hoặc `signature` thường cần quy tắc chặt hơn. **URL encoding không tự chống query parameter pollution** khi backend và gateway chọn first/last value khác nhau.
+`append` permits multiple values per key, while `set` replaces existing values for that key. A tag filter API may permit duplicates; sensitive keys like `redirect_uri`, `role`, or `signature` usually need stricter rules. **URL encoding does not prevent query parameter pollution** when backend and gateway pick first vs. last value differently.
 
-### 6.4. Query keys cũng cần cấu trúc và allowlist
+### 6.4. Query Keys Also Need Structure and Allowlists
 
 ```js
 const params = new URLSearchParams();
@@ -372,39 +371,38 @@ params.set("q", userText);
 params.set("sort", allowlistedSort); 
 ```
 
-Ở đây key names là constants. Nếu client được phép tự chọn query key, serializer sẽ encode đúng cú pháp nhưng vẫn có thể tạo **một key ngoài ý định nghiệp vụ**. Dùng enum/allowlist trên query keys và giá trị nhạy cảm; không giao quyền thiết kế request cho input.
+Here key names are constants. If clients can choose query keys freely, the serializer still encodes syntax validly yet can emit **unintended business keys**. Use enums/allowlists for query keys and sensitive values; never hand request design to untrusted input.
 
-### 6.5. Base URL phải thuộc chính sách
+### 6.5. Base URL Must Belong to Policy
 
 ```js
 const url = new URL("/search", "https://shop.example");
 url.searchParams.set("q", userText);
 ```
 
-`shop.example` là trusted base. Nếu user được chọn full base URL, `URLSearchParams` vẫn không chặn việc URL trỏ sang một host độc hại. **Destination selection** cần validation riêng để tránh SSRF/open redirect.
+`shop.example` is a trusted base. If users control the full base URL, `URLSearchParams` will not stop the URL from pointing at a malicious host. **Destination selection** requires separate validation to prevent SSRF and open redirects.
 
-### 6.6. Signed URLs và canonicalization
+### 6.6. Signed URLs and Canonicalization
 
-Một URL đã được ký có thể ràng buộc chữ ký với encoding, thứ tự parameters và canonical query string. `URLSearchParams.sort()` hoặc set một parameter có thể làm thay đổi biểu diễn (ví dụ space thành `+`) và phá signature, dù logic dữ liệu tưởng như không đổi.
+A signed URL may bind its signature to specific encoding, parameter order, and canonical query strings. `URLSearchParams.sort()` or setting a parameter can alter representation (such as space to `+`) and break the signature, even though logical data looks unchanged.
 
-Khi xử lý signed URLs, dùng serialization/canonicalization theo đúng provider protocol; không tự parse rồi serialize lại một signed URL và giả định signature vẫn hợp lệ. Nếu ký trên dữ liệu do user kiểm soát, phải định nghĩa chính xác các bytes được ký và không để gateway/backend chuẩn hóa khác nhau.
+When handling signed URLs, use the exact serialization/canonicalization specified by the provider protocol; never parse and re-serialize a signed URL assuming its signature stays valid. When signing user-controlled data, specify exact signed bytes and prevent gateway/backend normalization mismatches.
 
+## 7. Plus Signs `+` and Spaces in Query/Form Encoding
 
-## 7. Dấu cộng `+` và khoảng trắng trong query/form encoding
-
-`application/x-www-form-urlencoded` có những quy tắc riêng về spaces. Ví dụ:
+`application/x-www-form-urlencoded` has distinct rules for spaces. Example:
 
 ```text
-Giá trị gốc:       a+b c
+Original value:    a+b c
 Form encoded:      a%2Bb+c
 Decoded value:     a+b c
 ```
 
-- Dấu `+` là **ký tự dữ liệu** được encode thành `%2B`.
-- Dấu space trong dữ liệu thường được serialize thành `+`.
-- Form/query parser theo quy tắc này sẽ decode `+` thành space.
+- Literal `+` is **data** and gets encoded as `%2B`.
+- Spaces in data are normally serialized as `+`.
+- Form/query parsers following this spec decode `+` back to space.
 
-### 7.1. Hai cách encode space
+### 7.1. Two Ways to Encode Spaces
 
 ```js
 const value = "a b+c";
@@ -415,33 +413,33 @@ console.log(new URLSearchParams({ q: value }).toString());
 // q=a+b%2Bc
 ```
 
-Cả hai biểu diễn có thể phục hồi giá trị gốc ở bộ nhận phù hợp. Nhưng một HMAC signature dựa trên raw query string sẽ **khác nhau** nếu thay `%20` thành `+` mà không áp cùng canonicalization specification.
+Both forms recover the original value on a compatible receiver. However, an HMAC signature over the raw query string will **differ** if `%20` is changed to `+` without applying the same canonicalization specification.
 
-### 7.2. Parser khác nhau dẫn đến request confusion
+### 7.2. Parser Differentials Lead to Request Confusion
 
-Một parser có thể phân biệt hay gộp duplicate keys khác parser khác; một số thư viện xem dấu `;` như query separator còn thư viện khác không; một số decode malformed `%` lỏng hơn. Vì thế:
+One parser may preserve vs. merge duplicate keys differently from another; some libraries treat `;` as a query separator while others do not; some decode malformed `%` permissively. Therefore:
 
-- Áp cùng quy tắc canonicalization giữa nơi **check quyền/chữ ký** và nơi **sử dụng dữ liệu**.
-- Với query names quan trọng (ví dụ `redirect_uri`), quy định rõ zero/one/multiple occurrences.
-- Không tự tin rằng URL-encoded text là “một query value duy nhất” nếu cả URL đã được parse rồi input bị decode lại.
-- Nếu security check dùng raw query, business handler lại dùng parsed query, cần test parser differential.
+- Apply the same canonicalization rules between **permission/signature checks** and **data consumption**.
+- For critical query names (e.g., `redirect_uri`), specify zero/one/multiple occurrence rules explicitly.
+- Never assume URL-encoded text is "a single query value" if the entire URL is parsed and input is decoded again.
+- If a security check inspects the raw query while the business handler reads the parsed query, test for parser differentials.
 
-### 7.3. Dấu `#` trong query value
+### 7.3. `#` Inside a Query Value
 
 ```js
 const text = "document#chapter-2";
 
 const wrong = "/search?q=" + text;
-// #chapter-2 trở thành fragment, không còn thuộc q.
+// #chapter-2 becomes a fragment, no longer part of q.
 
 const right = "/search?" +
   new URLSearchParams({ q: text }).toString();
 // /search?q=document%23chapter-2
 ```
 
-Fragment thường **không được gửi** trong HTTP request target. Một dấu `#` không encode có thể khiến server không nhận đủ giá trị tìm kiếm.
+Fragments are normally **not sent** in HTTP request targets. An unencoded `#` can cause the server to receive a truncated search value.
 
-## 8. URL path segment khác query parameter
+## 8. URL Path Segments Differ from Query Parameters
 
 Path:
 
@@ -450,9 +448,9 @@ Path:
 /users/{userId}/invoices/{invoiceId}
 ```
 
-Mỗi phần trong ngoặc nhọn nên là một **path segment** có grammar rõ, không phải arbitrary relative path. Slash `/` và dot segments có ý nghĩa định tuyến riêng.
+Each braced part should be a **path segment** with a clear grammar, not an arbitrary relative path. Slashes `/` and dot segments carry routing semantics.
 
-### 8.1. Encode một segment, không encode toàn bộ path
+### 8.1. Encode One Segment, Not the Whole Path
 
 ```js
 const id = "user/42";
@@ -464,9 +462,9 @@ console.log(url.pathname);
 // /users/user%2F42
 ```
 
-Ở thời điểm serialize, `%2F` giữ slash như dữ liệu trong segment. Nhưng proxy/router/framework **có thể decode encoded slash trước routing** hoặc từ chối route chứa nó. Vì thế, **không nên coi encodeURIComponent đủ bảo đảm arbitrary slash vẫn thuộc một segment ở mọi backend**. Nếu ID không cần slash, tốt nhất **validate ID grammar** (UUID, opaque token, allowed characters) để từ chối slash từ đầu.
+At serialization time, `%2F` keeps the slash as data inside the segment. However, a proxy/router/framework **may decode encoded slashes before routing** or reject routes containing them. Therefore, **never assume `encodeURIComponent` guarantees an arbitrary slash remains inside one segment across every backend**. If an ID does not need slashes, **validate ID grammar** (UUID, opaque token, allowed characters) to reject slashes upfront.
 
-### 8.2. `..` là unreserved nhưng có ngữ nghĩa path
+### 8.2. `..` Is Unreserved Yet Carries Path Semantics
 
 ```js
 console.log(encodeURIComponent(".."));
@@ -477,48 +475,48 @@ console.log(url.pathname);
 // /private
 ```
 
-`..` gồm hai dấu chấm unreserved và có thể được giữ nguyên qua component encoding. Sau đó URL parser/path resolver có thể biến nó thành **parent navigation**. Một số URL parsers còn xử lý các dạng percent-encoded dot segments theo quy tắc riêng.
+`..` consists of two unreserved dots and passes unchanged through component encoding. Later, a URL parser/path resolver can turn it into **parent navigation**. Some URL parsers also process percent-encoded dot segments under specific rules.
 
-**Không dùng URL encoding để “chống path traversal”**. Nếu nghiệp vụ cần file, hãy nhận file ID và kiểm tra quyền; nếu cần relative path, validate segment, normalize/canonicalize dưới root và xử lý symlink/TOCTOU theo threat model.
+**Never use URL encoding to "prevent path traversal."** If a feature needs a file, accept a file ID and check authorization; if relative paths are needed, validate segments, normalize/canonicalize under a root, and address symlinks/TOCTOU per threat model.
 
-### 8.3. Encoded slash không có cùng behavior trên mọi tầng
+### 8.3. Encoded Slashes Do Not Behave Identically Across Layers
 
 ```text
 User input:           a/b
 URL-encoded segment:  a%2Fb
 Proxy decoded once:   a/b
-Router splits:        "a", "b" (tùy cấu hình)
+Router splits:        "a", "b" (depending on configuration)
 ```
 
-Khi gateway/edge và app có quy tắc decoding khác nhau, một field đã được encode có thể trở thành **route structure** ở tầng sau. Vì vậy test đường HTTP thực tế và tránh slash trong identifiers khi không cần.
+When gateway/edge and app apply different decoding rules, an encoded field can turn into **route structure** at a downstream layer. Test the real HTTP path and avoid slashes in identifiers when unneeded.
 
-### 8.4. Không dùng `URL.pathname` làm nơi “nhét raw path”
+### 8.4. Do Not Use `URL.pathname` to "Stuff Raw Paths"
 
-WHATWG `URL` có quy tắc riêng cho xử lý special URLs, dot segments, Unicode, percent escapes và separators. Chỉ đặt `url.pathname = rawInput` không đồng nghĩa rawInput được validate thành một segment; pathname mô tả **toàn path**, không phải value trong một parameter.
+WHATWG `URL` has specific rules for special URLs, dot segments, Unicode, percent escapes, and separators. Simply assigning `url.pathname = rawInput` does not validate `rawInput` as a single segment; `pathname` describes the **entire path**, not a parameter value.
 
-Tốt hơn là:
+Better approach:
 
-1. Thiết kế fixed route structure.
-2. Validate từng variable segment theo business grammar.
-3. Encode từng segment theo contract.
-4. Kiểm thử cách proxy/router decode.
-5. Ở server, kiểm tra object ID/authorization chứ không tin route text.
+1. Design a fixed route structure.
+2. Validate each variable segment against business grammar.
+3. Encode each segment per contract.
+4. Test how proxies/routers decode.
+5. On the server, verify object ID/authorization rather than trusting route text.
 
-### 8.5. URL path khác filesystem path
+### 8.5. URL Paths Differ from Filesystem Paths
 
-Nếu server nối raw HTTP path thành filesystem path, có thể gây **path traversal** dù URL đã được percent-encoded trước đó. Một file path nằm trong folder của tenant cũng không chứng minh user có quyền tải file ấy. Nên dùng opaque file ID → metadata → tenant/owner permission → storage key do server quản lý.
+If a server concatenates a raw HTTP path into a filesystem path, **path traversal** can occur even if the URL was percent-encoded earlier. A file path inside a tenant's folder also does not prove the user is authorized to download it. Use opaque file ID → metadata → tenant/owner permission → server-managed storage key.
 
-## 9. Path segment, relative path và fragment: dùng đúng ngữ cảnh
+## 9. Path Segments, Relative Paths, and Fragments: Context-Specific Usage
 
-### 9.1. Một segment an toàn hơn arbitrary path
+### 9.1. One Segment Is Safer Than an Arbitrary Path
 
-Ví dụ endpoint:
+Endpoint example:
 
 ```http
 GET /api/files/{fileId}
 ```
 
-Nếu `fileId` là UUID do server cấp, có thể validate:
+If `fileId` is a server-issued UUID, validate it:
 
 ```js
 const UUID_RE =
@@ -532,9 +530,9 @@ function requireFileId(value) {
 }
 ```
 
-Đây là một grammar UUID tổng quát phục vụ minh họa; hệ thống thực phải dùng định dạng ID đúng contract và **vẫn kiểm tra quyền** của object. Việc ID có hình dạng UUID không làm nó thành capability authorization.
+This is a generic UUID grammar for illustration; real systems must validate their exact ID format and **still check authorization** on the object. Looking like a UUID does not make an ID an authorization capability.
 
-### 9.2. Nếu cần nhiều segments, tách dữ liệu trước
+### 9.2. If Multiple Segments Are Needed, Split Data First
 
 ```js
 const trustedSegments = ["reports", "2026"];
@@ -546,28 +544,28 @@ const encodedPath = "/" +
     .join("/");
 ```
 
-Các dấu slash trong path được code ứng dụng đặt **giữa các segments**, không đến từ user input. Khi cho arbitrary segments, cần validate cả empty strings, `.`/`..`, separator, reserved names và độ sâu.
+The slashes in the path are inserted by application code **between segments**, not taken from user input. When accepting arbitrary segments, validate empty strings, `.`/`..`, separators, reserved names, and depth.
 
-### 9.3. Fragment không có nghĩa là authorization
+### 9.3. Fragments Do Not Provide Authorization
 
 ```js
 const url = new URL("https://docs.example/article");
 url.hash = "section-" + sectionId;
 ```
 
-URL fragment dùng cho navigation/client-side semantics và thường không gửi đến HTTP server. Không đặt token hoặc thông tin chứng minh quyền vào fragment rồi mong backend kiểm tra nó; nếu frontend tự dùng fragment để quyết định hành động, cần validation/DOM safety riêng.
+URL fragments serve navigation/client-side semantics and are normally not sent to the HTTP server. Never put tokens or authorization-proving data in a fragment expecting the backend to inspect it; if the frontend uses the fragment to decide actions, enforce separate validation/DOM safety.
 
-`URL.hash` là setter cho toàn fragment, không phải cơ chế phân quyền hay XSS sanitizer. Nếu thay fragment thành một selector hoặc HTML injection sink trong frontend, vẫn phải dùng DOM-safe API và kiểm tra grammar.
+`URL.hash` is a setter for the whole fragment, not an access-control or XSS sanitizer. If the frontend turns the fragment into a selector or HTML injection sink, still use DOM-safe APIs and validate grammar.
 
-### 9.4. Một số thư viện xử lý fragment khác query
+### 9.4. Some Libraries Handle Fragments Differently from Queries
 
-Đừng áp quy tắc `URLSearchParams` cho fragment tùy tiện nếu sản phẩm dùng fragment theo grammar khác (ví dụ SPA hash router). Hash route có thể là một **ngôn ngữ route riêng** với delimiters `?`/`/`/&`/`=`; cần parser/serializer riêng và kiểm thử code frontend.
+Do not apply `URLSearchParams` rules to fragments indiscriminately if the product uses a custom fragment grammar (e.g., an SPA hash router). A hash route can be its own **routing language** with `?`/`/`/`&`/`=` delimiters; use a dedicated parser/serializer and test frontend code.
 
-## 10. Python: `urllib.parse` và `requests`
+## 10. Python: `urllib.parse` and `requests`
 
-Python có nhiều APIs cho percent-encoding, mỗi API có semantics riêng.
+Python provides multiple percent-encoding APIs, each with distinct semantics.
 
-### 10.1. `quote` cho path segment
+### 10.1. `quote` for Path Segments
 
 ```python
 from urllib.parse import quote
@@ -578,18 +576,18 @@ print(quote(raw, safe=""))
 # b%C3%A1o%20c%C3%A1o%20%26%20gi%C3%A1%2F2026.pdf
 ```
 
-**Điểm quan trọng:** `urllib.parse.quote` mặc định có `safe="/"`, phù hợp khi muốn giữ path separators trong một path string, **không phù hợp khi cần cô lập một segment có slash**.
+**Important point:** `urllib.parse.quote` defaults to `safe="/"`, which suits keeping path separators in a full path string, yet **is wrong when isolating a segment that may contain slashes**.
 
 ```python
 from urllib.parse import quote
 
-assert quote("a/b") == "a/b"        # Default giữ slash.
+assert quote("a/b") == "a/b"        # Default preserves slash.
 assert quote("a/b", safe="") == "a%2Fb"
 ```
 
-Để encode một giá trị path segment, dùng `safe=""` và vẫn validate rằng giá trị không phải `.`/`..`, không chứa separators nếu business ID không cho phép.
+To encode a single path segment value, pass `safe=""` and still validate that the value is not `.`/`..` and contains no separators if the business ID forbids them.
 
-### 10.2. `urlencode` cho query parameters
+### 10.2. `urlencode` for Query Parameters
 
 ```python
 from urllib.parse import urlencode
@@ -604,7 +602,7 @@ print(query)
 # q=s%C3%A1ch+%26+phim&sort=relevance
 ```
 
-`urlencode` mặc định dùng `quote_plus` cho form encoding, nên space → `+`. Khi cần lặp key như tag filters:
+`urlencode` uses `quote_plus` for form encoding by default, turning space → `+`. When repeating keys such as tag filters:
 
 ```python
 from urllib.parse import urlencode
@@ -618,9 +616,9 @@ print(urlencode(params, doseq=True))
 # tag=red&tag=blue
 ```
 
-Đừng truyền query string đã URL-encoded vào `urlencode` như một **value gốc**; nếu làm vậy có thể double-encode percent signs.
+Never pass an already URL-encoded query string into `urlencode` as a **raw value**; doing so double-encodes percent signs.
 
-### 10.3. `quote_plus` khác `quote`
+### 10.3. `quote_plus` vs. `quote`
 
 ```python
 from urllib.parse import quote, quote_plus
@@ -632,14 +630,14 @@ print(quote_plus(value))
 # a+b%2Bc
 ```
 
-Chọn đúng hàm theo contract: URL path segment thường không dùng form-space `+`, còn query values theo HTML form encoding có thể dùng `quote_plus`.
+Choose the function matching the contract: URL path segments normally do not use form-space `+`, whereas HTML form-encoded query values may use `quote_plus`.
 
-### 10.4. `requests`: dùng tham số `params`
+### 10.4. `requests`: Use the `params` Argument
 
 ```python
 import requests
 
-# Chỉ dùng host/URL đã qua chính sách tin cậy.
+# Only use a host/URL that passed trust policy.
 response = requests.get(
     "https://api.example/search",
     params={"q": "sách & phim", "page": 2},
@@ -647,9 +645,9 @@ response = requests.get(
 )
 ```
 
-`requests` tự xây query string từ `params` thay vì ghép raw values. Nhưng nếu user được phép điều khiển **base URL**, `params` không chặn SSRF. Nếu app gửi requests đến đối tác, cần kiểm tra redirect, DNS/IP/host policy và quyền truy cập network.
+`requests` builds the query string from `params` rather than concatenating raw values. However, if the user controls the **base URL**, `params` does not prevent SSRF. If the app sends requests to partners, enforce redirect, DNS/IP/host policies, and network access controls.
 
-### 10.5. `urljoin` không dùng để kiểm soát untrusted relative targets
+### 10.5. `urljoin` Must Not Be Used to Control Untrusted Relative Targets
 
 ```python
 from urllib.parse import urljoin
@@ -658,19 +656,18 @@ base = "https://trusted.example/app/"
 assert urljoin(base, "profile") == \
        "https://trusted.example/app/profile"
 
-# Một user-controlled absolute URL có thể thay toàn bộ target.
+# A user-controlled absolute URL can replace the entire target.
 print(urljoin(base, "https://other.example/path"))
 # https://other.example/path
 ```
 
-`urljoin` làm URL resolution, không phải allowlist origin. Nếu phần thứ hai chưa tin cậy, **đừng giả định kết quả vẫn thuộc base host**. Cần validate grammar của relative target, từ chối absolute/scheme-relative URL nếu policy không cho, và kiểm tra parsed origin của kết quả.
+`urljoin` performs URL resolution, not origin allowlisting. If the second argument is untrusted, **never assume the result stays on the base host**. Validate the relative target's grammar, reject absolute/scheme-relative URLs if disallowed by policy, and verify the parsed origin of the result.
 
+## 11. Java: `URLEncoder` Is a Form Encoder, Not a Path Encoder
 
-## 11. Java: `URLEncoder` là form encoder, không phải path encoder
+`java.net.URLEncoder` uses `application/x-www-form-urlencoded` rules, not a general encoder for every URL slot.
 
-`java.net.URLEncoder` sử dụng quy tắc `application/x-www-form-urlencoded`, không phải một bộ encode tổng quát cho mọi vị trí URL.
-
-### 11.1. Query value với UTF-8
+### 11.1. Query Values with UTF-8
 
 ```java
 import java.net.URLEncoder;
@@ -684,9 +681,9 @@ String encoded = URLEncoder.encode(
 String url = "https://shop.example/search?q=" + encoded;
 ```
 
-Space được biểu diễn thành `+` như form encoding. **Không encode cả full URL** bằng `URLEncoder` rồi mong scheme, host, path và query separators được bảo toàn.
+Spaces are encoded as `+` per form encoding. **Never encode an entire URL** with `URLEncoder` expecting scheme, host, path, and query separators to remain intact.
 
-### 11.2. Tại sao không dùng trực tiếp cho path segment?
+### 11.2. Why Not Use It Directly for Path Segments?
 
 ```java
 String encoded = URLEncoder.encode(
@@ -695,9 +692,9 @@ String encoded = URLEncoder.encode(
 // my+report.pdf
 ```
 
-Trong path, dấu `+` thường là literal plus; server/router không bắt buộc decode `+` thành space như form query parser. Do đó đây là **representation sai ngữ cảnh** nếu bạn cần path segment chứa space.
+In a path, `+` is normally a literal plus; servers/routers do not automatically decode `+` into space as form query parsers do. Thus it is a **context-wrong representation** if you need a path segment containing a space.
 
-Ưu tiên URI builder của framework có API encode riêng cho path segment. Không tự thay `+` bằng `%20` bằng một regex đơn giản và nghĩ đã xử lý mọi edge cases về percent escapes, dot segments hoặc encoded slashes.
+Prefer the framework's URI builder with dedicated APIs for encoding path segments. Do not manually replace `+` with `%20` via a simple regex thinking you handled every edge case of percent escapes, dot segments, or encoded slashes.
 
 ### 11.3. Spring `UriComponentsBuilder`
 
@@ -715,17 +712,17 @@ URI uri = UriComponentsBuilder
     .toUri();
 ```
 
-`UriComponentsBuilder` hỗ trợ xây URL theo components, nhưng behavior với template expansion, reserved characters, `encode()`, `build()`, `buildAndExpand()` có thể khác theo version và cách gọi. **Test `/`, `?`, `#`, `%`, Unicode và `..` trên thư viện triển khai thật**; đừng đưa một value đã encoded vào builder rồi lại encode.
+`UriComponentsBuilder` constructs URLs by components, though behavior for template expansion, reserved characters, `encode()`, `build()`, and `buildAndExpand()` can vary across versions and call sequences. **Test `/`, `?`, `#`, `%`, Unicode, and `..` on the actual deployed library**; never pass an already-encoded value into a builder and encode it again.
 
-### 11.4. `java.net.URI` parse thành công không đồng nghĩa an toàn
+### 11.4. Successful `java.net.URI` Parsing Does Not Imply Safety
 
-Một `URI` object có thể cho biết `getScheme()`, `getHost()`, `getPath()` và `getRawQuery()`. Nhưng parse thành công **không chứng minh URL thuộc host được phép** hoặc không dẫn tới private IP, redirect, SSRF. Full destination URL cần chính sách riêng; URI builder là công cụ serialization chứ không phải access-control layer.
+A `URI` object exposes `getScheme()`, `getHost()`, `getPath()`, and `getRawQuery()`. However, parsing successfully **does not prove the URL belongs to an allowed host** or does not point to a private IP, redirect, or SSRF target. Full destination URLs need a separate policy; URI builders are serialization tools, not access-control layers.
 
-## 12. Go: `url.QueryEscape` và `url.PathEscape`
+## 12. Go: `url.QueryEscape` and `url.PathEscape`
 
-Go standard library `net/url` phân biệt query và path encoding.
+Go's `net/url` standard library distinguishes query and path encoding.
 
-### 12.1. `url.Values.Encode` cho query parameters
+### 12.1. `url.Values.Encode` for Query Parameters
 
 ```go
 package main
@@ -745,9 +742,9 @@ func main() {
 }
 ```
 
-`Values.Encode` serialize query keys/values theo quy tắc của Go. Nếu URL được ký, thứ tự keys/cách encode phải phù hợp protocol chữ ký; không tự đổi query string đã ký mà không verify canonicalization.
+`Values.Encode` serializes query keys/values per Go's rules. If a URL is signed, key ordering and encoding rules must match the signing protocol; never re-encode a signed query string without verifying canonicalization.
 
-### 12.2. Query và path khác nhau
+### 12.2. Query and Path Differ
 
 ```go
 package main
@@ -766,26 +763,26 @@ func main() {
 }
 ```
 
-`PathEscape` encode một segment khác `QueryEscape`. Nhưng server/proxy có thể xử lý encoded slash khác nhau, và `..` vẫn cần validation. API encode không thay authorization hoặc chống SSRF.
+`PathEscape` encodes a segment differently from `QueryEscape`. Still, servers/proxies may handle encoded slashes differently, and `..` still requires validation. Encoding APIs do not replace authorization or SSRF prevention.
 
-## 13. HTML attribute chứa URL: hai ngữ cảnh cần bảo vệ
+## 13. HTML Attributes Containing URLs: Two Contexts to Protect
 
-### 13.1. Query URL được nhúng trong `href`
+### 13.1. Query URL Embedded in `href`
 
-Một link:
+A link:
 
 ```html
 <a href="/search?q=...">Tìm kiếm</a>
 ```
 
-có hai lớp cú pháp:
+has two syntactic layers:
 
-1. `q` là một URL query value, cần URL component serialization.
-2. URL được đặt trong **HTML attribute**, cần HTML attribute encoding hoặc DOM/template API có thể render attribute an toàn.
+1. `q` is a URL query value, requiring URL component serialization.
+2. The URL sits inside an **HTML attribute**, requiring HTML attribute encoding or a DOM/template API that renders attributes safely.
 
-Không ghép raw user text vào HTML source và nghĩ `encodeURIComponent` là đủ cho cả HTML, đặc biệt khi người dùng được chọn **full URL**.
+Never concatenate raw user text into HTML source thinking `encodeURIComponent` suffices for HTML as well, especially when users can select a **full URL**.
 
-### 13.2. Ưu tiên DOM-safe APIs
+### 13.2. Prefer DOM-Safe APIs
 
 ```js
 const link = document.createElement("a");
@@ -798,19 +795,19 @@ link.textContent = "Tìm kiếm";
 container.append(link);
 ```
 
-Ở đây base origin/path được app chọn; `URLSearchParams` giữ query value là data, còn `textContent` đặt label dạng text. **Gán property `href` không tự loại bỏ scheme `javascript:` nếu input là một full URL do user gửi**; ví dụ trên an toàn hơn vì full destination không nằm trong quyền lựa chọn của user.
+Here the base origin/path is app-chosen; `URLSearchParams` keeps the query value as data, while `textContent` sets the label as text. **Assigning `href` does not automatically strip `javascript:` if the input is a user-supplied full URL**; this example is safer because the full destination is not chosen by the user.
 
-### 13.3. Template autoescaping và URI builders
+### 13.3. Template Autoescaping and URI Builders
 
 ```jinja2
 <a href="{{ search_url }}">Tìm kiếm</a>
 ```
 
-`search_url` phải được server tạo bằng URL builder/query serializer; template autoescape chịu trách nhiệm **HTML attribute context**. Không đánh dấu raw user URL là `safe` chỉ để bỏ HTML escaping.
+`search_url` should be built on the server via a URL builder/query serializer; template autoescaping handles the **HTML attribute context**. Never mark a raw user URL as `safe` just to skip HTML escaping.
 
-Một URL được HTML-escaped đúng vẫn có thể có scheme hoặc host nguy hiểm. **Output encoding của attribute và URL destination validation là hai lớp độc lập**.
+A properly HTML-escaped URL can still hold a dangerous scheme or host. **Attribute output encoding and URL destination validation are two independent layers.**
 
-### 13.4. URL trong JavaScript hoặc CSS là ngữ cảnh khác
+### 13.4. URLs in JavaScript or CSS Are Different Contexts
 
 ```html
 <script>
@@ -818,36 +815,36 @@ Một URL được HTML-escaped đúng vẫn có thể có scheme hoặc host ng
 </script>
 ```
 
-Đưa text vào JavaScript source cần **JavaScript string/JSON serialization** và phòng ngừa HTML script embedding context, không chỉ URL encoding. Đặt URL trong CSS `url(...)` lại có grammar/quoting và scheme policy riêng.
+Putting text into JavaScript source requires **JavaScript string/JSON serialization** and HTML script embedding protections, not just URL encoding. Placing a URL inside CSS `url(...)` has its own quoting grammar and scheme policy.
 
-Ưu tiên tránh inline JavaScript, dùng dữ liệu qua DOM APIs hoặc JSON response. Khi cần nhúng JSON vào `<script>`, cần HTML-safe serialization; không coi `JSON.stringify` một mình là bảo đảm mọi HTML embedding context.
+Prefer avoiding inline JavaScript, passing data via DOM APIs or JSON responses. When embedding JSON inside `<script>`, HTML-safe serialization is required; never assume `JSON.stringify` alone covers every HTML embedding context.
 
-### 13.5. Chặn scheme độc hại và URL không thuộc chính sách
+### 13.5. Block Malicious Schemes and Off-Policy URLs
 
-Trong `href`, `src`, iframe hoặc resource-loading contexts, full URL được user gửi có thể dùng `javascript:`, `data:`, `file:` hoặc các schemes khác. Nếu nghiệp vụ chỉ cho external HTTPS links, hãy parse và allowlist `https:`, kiểm tra host/port nếu cần. Với resource loads còn có CSP, sandbox và nguồn tin cậy riêng.
+In `href`, `src`, iframes, or resource-loading contexts, user-submitted full URLs can use `javascript:`, `data:`, `file:`, or other schemes. If business logic permits only external HTTPS links, parse and allowlist `https:`, validating host/port as needed. Resource loads also rely on CSP, sandboxing, and trusted origins.
 
-## 14. URL do user chọn: validate destination, không encode cả URL
+## 14. User-Chosen URLs: Validate Destination, Do Not Encode the Whole URL
 
-Hai bài toán:
+Two distinct problems:
 
-| Nhu cầu | Input | Biện pháp |
+| Requirement | Input | Defense |
 |---|---|---|
-| Tìm kiếm tại domain của ứng dụng | Raw `q` | Trusted base + `URLSearchParams` |
+| Search on app's own domain | Raw `q` | Trusted base + `URLSearchParams` |
 | Profile resource path | `userId` | Validate ID grammar + path segment encoding |
-| Redirect tới partner | Full URL | Parse + allowlist scheme/host/port |
-| Server tải URL từ user | Full URL | SSRF controls trên DNS/IP/redirect/egress |
+| Redirect to partner | Full URL | Parse + allowlist scheme/host/port |
+| Server fetches user URL | Full URL | SSRF controls over DNS/IP/redirects/egress |
 | File download | File ID | Authorization + server-managed storage key |
 | HTML links | URL/text | Scheme validation + HTML attribute encoding |
 
-### 14.1. Không dùng `encodeURIComponent(fullURL)` để validate host
+### 14.1. Do Not Use `encodeURIComponent(fullURL)` to Validate Hosts
 
 ```js
 const candidate = "https://other.example/path";
 const encoded = encodeURIComponent(candidate);
-// Đây là một URL component, không phải validated destination.
+// This is a URL component, not a validated destination.
 ```
 
-Thay bằng URL parser và chính sách đích:
+Use a URL parser and destination policy instead:
 
 ```js
 function approvedRedirect(raw) {
@@ -873,36 +870,35 @@ function approvedRedirect(raw) {
 }
 ```
 
-**Phạm vi:** mẫu này dùng cho **redirect destination allowlist**; không đủ để bảo vệ **server-side fetch**. SSRF cần kiểm tra DNS/IP/redirect và network egress riêng. Với WHATWG URL, default port có thể được normalized; test policy cụ thể khi triển khai.
+**Scope:** this pattern is for a **redirect destination allowlist**; it is insufficient for **server-side fetches**. SSRF requires separate DNS/IP/redirect and network egress controls. With WHATWG `URL`, default ports may be normalized; test your concrete policy on implementation.
 
-### 14.2. Scheme-relative URLs
+### 14.2. Scheme-Relative URLs
 
 ```text
 //other.example/path
 ```
 
-Một URL bắt đầu bằng `//` có thể đổi host dù không có `https:` trong chuỗi. Nếu redirect chỉ cho **relative path nội bộ**, từ chối scheme-relative và absolute targets; sau resolution hãy kiểm tra parsed origin vẫn được phép.
+A URL beginning with `//` can switch hosts even without `https:` in the string. If redirects permit only **internal relative paths**, reject scheme-relative and absolute targets; after resolution, verify the parsed origin remains permitted.
 
-### 14.3. Dấu `@` và userinfo
+### 14.3. `@` and Userinfo
 
 ```text
 https://trusted.example@other.example/path
 ```
 
-Trong URL này, `trusted.example` có thể là userinfo còn host thực là `other.example`. Kiểm tra `startsWith("https://trusted.example")` trên raw string có thể bị đánh lừa. **So sánh parsed hostname/origin**, không raw URL prefix.
+In this URL, `trusted.example` can be userinfo while the actual host is `other.example`. Checking `startsWith("https://trusted.example")` on the raw string can be fooled. **Compare the parsed hostname/origin**, never a raw URL prefix.
 
-### 14.4. IDNA, Unicode domains và trailing dots
+### 14.4. IDNA, Unicode Domains, and Trailing Dots
 
-Hostname có thể được chuẩn hóa qua IDNA/punycode, chữ hoa/thường, trailing dots hoặc các URL parser rules. Dùng parser chuẩn và allowlist **exact normalized hosts** hoặc subdomain match với ranh giới dấu chấm đúng, không dùng `endsWith("partner.example")` không kèm boundary (có thể nhận `notpartner.example`).
+Hostnames can be normalized via IDNA/punycode, case folding, trailing dots, or URL parser rules. Use a standard parser and allowlist **exact normalized hosts** or dot-bounded subdomain matches, never an unbounded `endsWith("partner.example")` (which matches `notpartner.example`).
 
-### 14.5. Open redirect cần đánh giá theo nghiệp vụ
+### 14.5. Evaluate Open Redirects Against Business Logic
 
-Một ứng dụng có thể chủ đích redirect đến một external partner. Rủi ro là **caller được chọn destination ngoài chính sách** hoặc sử dụng redirect link của domain tin cậy để đưa người nhận tới website không đáng tin. Nếu chỉ cần redirect nội bộ, ưu tiên **route names/tokens do server định nghĩa** thay vì cho client tự cung cấp full URL.
+An application may intentionally redirect to an external partner. The risk is letting **callers pick off-policy destinations** or abusing a trusted domain's redirect link to send recipients to untrusted websites. When only internal redirects are needed, prefer **server-defined route names/tokens** over letting clients supply full URLs.
 
+## 15. SSRF: URL Encoders Do Not Restrict Network Destinations
 
-## 15. SSRF: URL encoder không giới hạn network destination
-
-**SSRF** xảy ra khi server bị điều khiển để gửi HTTP/network requests tới đích nằm ngoài phạm vi được phép. Một URL có query values được encode đúng vẫn có thể trỏ tới loopback, private IP, metadata service hoặc một hệ thống nội bộ.
+**SSRF** occurs when a server is tricked into sending HTTP/network requests to destinations outside permitted scope. A URL with properly encoded query values can still point to loopback, private IPs, metadata services, or internal systems.
 
 ```text
 User input URL
@@ -914,35 +910,35 @@ User input URL
   -> fetch response
 ```
 
-### 15.1. Các lớp bảo vệ khi backend fetch URL
+### 15.1. Defense Layers When the Backend Fetches URLs
 
-- **Ưu tiên thiết kế:** nhận provider ID/resource ID, server tự chọn trusted base URL.
-- **Scheme/host/port:** allowlist theo nhu cầu; thường chỉ HTTP(S) và hosts cụ thể.
-- **DNS và IP:** kiểm tra resolved addresses thuộc dải được phép; chặn loopback/private/link-local/metadata và các vùng không phù hợp.
-- **Rebinding:** không để HTTP client resolve lại tới IP khác sau preflight mà không có cùng policy gần connection.
-- **Redirects:** tắt auto-follow hoặc **kiểm tra lại mỗi redirect target** cùng DNS/IP policy.
-- **Network egress:** áp outbound proxy/firewall/service-level network isolation, không chỉ application checks.
-- **Quotas:** timeout, maximum redirects, response bytes, concurrency và rate.
-- **Credentials:** không tự forward Authorization/Cookie headers sang redirected external hosts.
+- **Design preference:** accept a provider ID/resource ID and let the server select the trusted base URL.
+- **Scheme/host/port:** allowlist as needed; usually HTTP(S) and specific hosts only.
+- **DNS and IP:** verify resolved addresses belong to allowed ranges; block loopback/private/link-local/metadata and disallowed ranges.
+- **Rebinding:** prevent the HTTP client from re-resolving to a different IP after preflight without applying the same policy near connection time.
+- **Redirects:** disable auto-follow or **revalidate every redirect target** under the same DNS/IP policy.
+- **Network egress:** enforce outbound proxies/firewalls/service-level network isolation, not just application checks.
+- **Quotas:** timeouts, max redirects, response bytes, concurrency, and rate limits.
+- **Credentials:** never forward `Authorization`/`Cookie` headers to redirected external hosts automatically.
 
-Không dùng URL encoder, regex raw string hoặc `startsWith("https://")` để tuyên bố chống SSRF.
+Never cite a URL encoder, raw string regex, or `startsWith("https://")` as SSRF protection.
 
-### 15.2. Ví dụ tưởng an toàn nhưng sai ranh giới
+### 15.2. Example That Looks Safe Yet Crosses the Wrong Boundary
 
 ```js
-// KHÔNG NÊN: user chọn toàn bộ host/đích.
+// AVOID: user selects the entire host/destination.
 const url = new URL(req.body.targetUrl);
 url.searchParams.set("size", "small");
 const response = await fetch(url);
 ```
 
-`searchParams` encode `size` đúng nhưng không xác minh destination. Một endpoint cho phép resize ảnh nên nhận **image ID** rồi tự dựng trusted provider URL, hoặc dùng SSRF-safe fetch architecture nếu phải chấp nhận URL tùy ý.
+`searchParams` encodes `size` properly, yet never verifies the destination. An image-resizing endpoint should accept an **image ID** and construct a trusted provider URL, or use an SSRF-safe fetch architecture if arbitrary URLs must be accepted.
 
-### 15.3. Signed URLs không bảo đảm SSRF-safe
+### 15.3. Signed URLs Do Not Guarantee SSRF Safety
 
-Một URL có chữ ký hợp lệ theo provider không tự chứng minh host/IP được phép cho server fetch. URL signing, authorization, network destination và resource quotas là các ranh giới khác nhau.
+A URL carrying a valid provider signature does not prove the host/IP is permitted for a server-side fetch. URL signing, authorization, network destination, and resource quotas are distinct boundaries.
 
-## 16. Canonicalization, double encoding và nhiều tầng decode
+## 16. Canonicalization, Double Encoding, and Multi-Layer Decoding
 
 ```mermaid
 flowchart LR
@@ -953,7 +949,7 @@ flowchart LR
     E --> F["Destination"]
 ```
 
-### 16.1. Double encoding
+### 16.1. Double Encoding
 
 ```text
 Raw text:                    ../private
@@ -963,91 +959,91 @@ One decode of double:       ..%2Fprivate
 Second decode:              ../private
 ```
 
-Nếu bộ kiểm tra nhìn representation ở tầng C nhưng sink thực tế còn decode thêm ở tầng E, dữ liệu có thể trở thành **path structure** sau khi validation đã hoàn thành.
+If validation inspects the representation at layer C while the real sink decodes again at layer E, data can turn into **path structure** after validation has completed.
 
-**Giải pháp không phải encode lặp thêm nhiều lần.** Định nghĩa rõ tầng nào decode, kiểm tra chính giá trị sẽ được sử dụng, và tránh chuyền chuỗi không rõ “raw hay encoded” qua nhiều parsers.
+**The solution is not encoding more times.** Define clearly which layer decodes, validate the exact value that will be used, and avoid passing strings of unclear "raw vs. encoded" status across parsers.
 
-### 16.2. Canonicalization và authorization khác nhau
+### 16.2. Canonicalization and Authorization Are Different
 
-URL parser có thể normalize hostname, default port, dot segments, percent escapes và Unicode. Điều đó hỗ trợ so sánh nhưng không làm URL được phép theo nghiệp vụ. Kiểm tra **resource ID, origin, host, quyền và destination IP** sau bước normalization thích hợp.
+URL parsers may normalize hostnames, default ports, dot segments, percent escapes, and Unicode. That assists comparison, yet does not make the URL authorized for business purposes. Check **resource ID, origin, host, permissions, and destination IP** after appropriate normalization.
 
-### 16.3. Percent-escape case, dấu cộng và chữ ký
+### 16.3. Percent-Escape Case, Plus Signs, and Signatures
 
-`%2f` và `%2F` decode cùng byte nhưng **khác raw string**; `+` và `%20` có thể cùng biểu diễn space trong form parser nhưng khác bytes. Nếu xây signed URL/HMAC scheme, phải dùng cùng canonicalization rules cho:
+`%2f` and `%2F` decode to the same byte yet **differ as raw strings**; `+` and `%20` can both represent space in form parsers yet differ in bytes. When building signed URL/HMAC schemes, apply identical canonicalization rules for:
 
-1. Percent encoding và capitalization.
-2. Query ordering và duplicate keys.
+1. Percent encoding and hex capitalization.
+2. Query ordering and duplicate keys.
 3. Space/plus behavior.
 4. Unicode text normalization.
-5. Resource ID, expiry, permissions và issuer.
-6. Không tái serialize signed URL bằng một serializer khác sau khi ký.
+5. Resource ID, expiry, permissions, and issuer.
+6. Never re-serializing a signed URL with a different serializer after signing.
 
-Nên dùng provider signing library nếu API đã định nghĩa algorithm; tự ghép raw query string có thể làm chữ ký/authorization không nhất quán.
+Use the provider's signing library if an API defines the algorithm; manual query string concatenation risks inconsistent signatures and authorization.
 
-### 16.4. Query parameter pollution
+### 16.4. Query Parameter Pollution
 
 ```text
 /action?role=user&role=admin
 ```
 
-Một tầng lấy giá trị đầu, tầng khác lấy giá trị cuối sẽ hiểu request khác nhau. URL encoding chỉ làm value không vô tình tạo thêm parameter; nếu client **đã có quyền đưa cả raw query** hoặc xây nhiều values, vẫn cần duplicate-key policy và kiểm tra quyền dựa trên **chính parsed representation** dùng để execute.
+If one layer picks the first value and another picks the last, they interpret the request differently. URL encoding only stops a value from accidentally injecting extra parameters; if the client **can already pass a raw query** or supply multiple values, you still need a duplicate-key policy and authorization enforced on the **exact parsed representation** used for execution.
 
-### 16.5. Header/redirect sink không được xử lý như query sink
+### 16.5. Header/Redirect Sinks Must Not Be Treated Like Query Sinks
 
 ```js
-// KHÔNG NÊN: user tự chọn redirect đích đầy đủ.
+// AVOID: user chooses the full redirect destination.
 res.redirect(req.query.next);
 ```
 
-Phải có route ID hoặc allowed destinations, dùng response header API của framework, không tự ghép raw CR/LF vào Location header. URL encoding **không thay HTTP header safety hoặc open redirect validation**.
+Use route IDs or allowed destinations via the framework's response header API, never concatenating raw CR/LF into `Location` headers. URL encoding **does not replace HTTP header safety or open-redirect validation**.
 
-## 17. Phân biệt URL encoding với các injection defenses khác
+## 17. Distinguishing URL Encoding from Other Injection Defenses
 
-| Sink | Điều dữ liệu có thể bị diễn giải thành | Bảo vệ đúng |
+| Sink | What Data Could Be Interpreted As | Proper Defense |
 |---|---|---|
-| URL query value | `&`/`=` thành parameter syntax | Query serializer (`URLSearchParams`, `urlencode`) |
-| URL path | Slash/dot segments, route structure | Segment grammar + encoder + server routing policy |
-| HTML attribute | Quotes/markup/scriptable URL | Attribute escaping/DOM + scheme policy |
-| JavaScript source | String/code syntax | JS/JSON serialization phù hợp + tránh inline code |
-| SQL/NoSQL | Query structure/operators | Parameter binding/allowlist structures |
-| OS command | Shell/argument syntax | Fixed executable, separate argv, option allowlist |
+| URL query value | `&`/`=` as parameter syntax | Query serializer (`URLSearchParams`, `urlencode`) |
+| URL path | Slashes/dot segments, route structure | Segment grammar + encoder + server routing policy |
+| HTML attribute | Quotes/markup/scriptable URLs | Attribute escaping/DOM + scheme policy |
+| JavaScript source | String/code syntax | Context-right JS/JSON serialization + avoid inline code |
+| SQL/NoSQL | Query structure/operators | Parameter binding/allowlisted structures |
+| OS command | Shell/argument syntax | Fixed executable, separate `argv`, option allowlist |
 | LDAP/XPath | Filter/expression syntax | Context-safe binding/encoding |
-| Template | Template source/expression | Template source fixed, named data binding |
+| Template | Template source/expressions | Fixed template source, named data binding |
 | File path | Filesystem target | Opaque ID, containment, symlink/TOCTOU policy |
 | Server HTTP fetch | Network destination | SSRF-safe scheme/host/IP/redirect/egress |
-| CSV/Log | Spreadsheet formula/log control chars | CSV quoting + formula policy/structured logging |
+| CSV/Log | Spreadsheet formulas/log control chars | CSV quoting + formula policy/structured logging |
 | AI tool URL | Untrusted instruction/tool destination | Allowed tools/targets + authorization |
 
-### 17.1. URL-encoded text không phải SQL-safe
+### 17.1. URL-Encoded Text Is Not SQL-Safe
 
 ```js
-// KHÔNG AN TOÀN dù đã encode URI component.
+// UNSAFE even after encoding the URI component.
 const q = encodeURIComponent(userSearch);
 db.query("SELECT * FROM items WHERE name = '" + q + "'");
 ```
 
-Đây vẫn là SQL string concatenation. Dùng prepared statements và tenant scoping.
+This is still SQL string concatenation. Use prepared statements and tenant scoping.
 
-### 17.2. URL encoding không chống command injection
+### 17.2. URL Encoding Does Not Prevent Command Injection
 
 ```js
-// KHÔNG NÊN:
+// AVOID:
 exec("curl " + encodeURIComponent(userUrl));
 ```
 
-Ngoài sai representation của URL, code vẫn tạo một command string. Dùng HTTP client, SSRF policy, hoặc fixed executable/argv tách biệt nếu bắt buộc phải gọi process.
+Beyond corrupting URL representation, the code still builds a command string. Use an HTTP client with SSRF policy, or a fixed executable with separate `argv` if invoking a process is mandatory.
 
-### 17.3. URL trong HTML là nested context
+### 17.3. URLs in HTML Are a Nested Context
 
-Quy trình tạo link an toàn: dữ liệu → URL query serializer → URL → **HTML attribute encoder/DOM property**. Nếu full URL đến từ user, cần scheme/host allowlist trước. Một URL được HTML-escaped vẫn có thể là destination không được phép.
+Safe link construction flow: data → URL query serializer → URL → **HTML attribute encoder/DOM property**. If a full URL comes from the user, enforce a scheme/host allowlist first. An HTML-escaped URL can still be a disallowed destination.
 
-### 17.4. URL xuất ra CSV/log/JSON có thêm bước riêng
+### 17.4. URLs Emitted to CSV/Logs/JSON Need Extra Steps
 
-Khi ghi CSV để mở trong spreadsheet, vẫn cần CSV quoting và formula policy. Khi log, dùng structured fields, redaction query secrets và chống forged log lines. Khi đưa vào JSON response, dùng JSON serializer, không tự concatenate percent-encoded strings.
+When writing CSV for spreadsheets, still apply CSV quoting and formula policies. When logging, use structured fields, redact query secrets, and prevent forged log lines. When placing into JSON responses, use a JSON serializer rather than manually concatenating percent-encoded strings.
 
-## 18. Luồng triển khai: output encoding ở đúng ranh giới
+## 18. Implementation Flows: Output Encoding at the Right Boundary
 
-### 18.1. Link tìm kiếm
+### 18.1. Search Link
 
 ```mermaid
 flowchart TD
@@ -1056,13 +1052,13 @@ flowchart TD
     C --> D["App-owned /search path"]
     D --> E["DOM-safe href/HTML attribute"]
     E --> F["Browser HTTP request"]
-    F --> G["Server query parse once"]
+    F --> G["Server query parsed once"]
     G --> H["Schema/authz/bound SQL"]
 ```
 
-Data gốc không bị lưu trong database dưới dạng “URL-safe string”. Khi output sang URL, serializer chọn chính xác component. Khi server nhận query, vẫn cần schema/authorization và SQL binding.
+Original data is never stored in the database as a "URL-safe string." When emitted into a URL, the serializer targets the exact component. When the server receives the query, schema/authorization and SQL binding remain necessary.
 
-### 18.2. Partner redirect
+### 18.2. Partner Redirect
 
 ```text
 Validated partner ID
@@ -1073,7 +1069,7 @@ Validated partner ID
   -> log metadata without secret-bearing URL
 ```
 
-### 18.3. Server-side fetch
+### 18.3. Server-Side Fetch
 
 ```text
 Validated resource ID
@@ -1084,69 +1080,68 @@ Validated resource ID
   -> validate parsed response and authorization
 ```
 
-**URL encoder là một bước nhỏ trong pipeline phòng vệ, không phải “bộ lọc đầu vào” thay tất cả các bước khác.**
+**A URL encoder is one small step in a defense pipeline, not an "input filter" replacing all other steps.**
 
+## 19. Component-Based URL Encoder Test Matrix
 
-## 19. Ma trận kiểm thử URL encoder theo thành phần
+Test suites must distinguish **query value serialization**, **path segment encoding**, **full URL parsing**, **HTML embedding**, **destination validation**, and **real HTTP layer behavior**.
 
-Bộ kiểm thử phải phân biệt **query value serialization**, **path segment encoding**, **full URL parsing**, **HTML embedding**, **destination validation** và **behavior của tầng HTTP thật**.
-
-| Nhóm | Input/tình huống | Kỳ vọng |
+| Category | Input / Scenario | Expected Result |
 |---|---|---|
-| Query text bình thường | `hello world` | Giá trị giữ nguyên sau round-trip; space theo serializer policy. |
-| Ampersand | `a&b` | Không tạo query parameter mới. |
-| Equals | `a=b` | Không tự đổi name/value boundary. |
-| Question mark | `a?b` | Không tạo query mới ngoài vị trí được chọn. |
-| Hash | `a#b` | Không tự trở thành fragment. |
-| Percent | `100%` | `%` được biểu diễn hợp lệ, không là malformed escape. |
-| Plus | `a+b` | Dấu `+` literal được round-trip, không bị thành space. |
-| Slash trong query | `a/b` | Không đổi route path. |
-| Slash trong path ID | `a/b` | Theo grammar, thường reject hoặc encode một segment; verify routing. |
-| Dot segment | `..` | Không dùng encoding thay traversal validation. |
-| Unicode Việt | `cà phê & trà` | Encode UTF-8 và round-trip đúng text. |
-| Emoji | `😀` | UTF-8 percent escapes/round-trip đúng. |
-| Combining marks | Unicode precomposed vs decomposed | Policy normalization rõ nếu so sánh/chữ ký quan trọng. |
-| Lone surrogate JS | Malformed Unicode string | Encoder behavior/error được kiểm thử. |
-| Empty value | `q=` | Phân biệt empty vs missing theo contract. |
-| Null/undefined | JS API input không phải string | Không tự serialize literal ngoài policy. |
-| Duplicate keys | `tag=red&tag=blue` | Được phép nếu schema cho; không nhầm với sensitive keys. |
-| Sensitive duplicate | `redirect_uri` xuất hiện hai lần | Reject hoặc xử lý theo quy tắc duy nhất. |
-| Query already encoded | `a%26b` là raw string | Tránh double encoding tùy contract. |
-| Two decode layers | `..%252Fprivate` | Không bypass path check qua second decode. |
-| Malformed percent | `%ZZ` hoặc `%` | Parser error/representation rõ, không fallback mơ hồ. |
-| Encoded slash | `a%2Fb` | Integration test gateway/router; không nhầm segment count. |
-| Absolute URL as relative | `https://other.example` | Không override trusted base. |
-| Scheme-relative URL | `//other.example` | Bị chặn khi redirect chỉ cho internal route. |
-| Userinfo host confusion | `https://good.example@bad.example` | Validate parsed host, không raw prefix. |
-| JavaScript scheme | `javascript:...` | Không cho vào link destination nếu policy chỉ HTTPS. |
-| Data/file scheme | `data:...`, `file:...` | Bị từ chối khi không thuộc business policy. |
-| Unicode/IDNA domain | Unicode hostname | Normalize/allowlist theo URL parser chuẩn. |
-| Port | `https://partner.example:8443` | Theo allowed port policy. |
-| Redirect chain | Partner URL redirect sang internal host | SSRF/network/redirect policy chặn. |
-| DNS rebinding | Host đổi IP giữa check/connect | Egress enforcement gần connection. |
-| HTML attribute | User text/URL có quotes và markup | DOM/attribute encoding, không innerHTML. |
-| JavaScript embedding | URL trong inline script | JS/HTML-safe serialization hoặc tránh inline script. |
-| Signed URL | Query re-serialization | Đúng canonicalization/expiry; không phá signature. |
-| CSV export of URL | URL có formula-like prefix | CSV/spreadsheet policy riêng. |
-| Backend query parsing | `+`, `%20`, duplicates | Cùng semantics giữa validator và handler. |
-| Authorization | File ID hợp lệ nhưng tenant khác | Từ chối quyền dù URL encode đúng. |
-| SQL sink | URL query value chứa SQL-like text | Parameterized query, không concat. |
-| Header destination | Redirect target có control chars | Header API và destination allowlist. |
+| Normal query text | `hello world` | Value preserved after round-trip; space follows serializer policy. |
+| Ampersand | `a&b` | Creates no new query parameter. |
+| Equals | `a=b` | Does not split name/value boundary. |
+| Question mark | `a?b` | Starts no new query outside the target slot. |
+| Hash | `a#b` | Does not turn into a fragment. |
+| Percent | `100%` | `%` validly represented, not a malformed escape. |
+| Plus | `a+b` | Literal `+` round-trips without becoming a space. |
+| Slash in query | `a/b` | Does not alter route path. |
+| Slash in path ID | `a/b` | Per grammar, usually rejected or encoded as one segment; verify routing. |
+| Dot segment | `..` | Never rely on encoding instead of traversal validation. |
+| Vietnamese Unicode | `cà phê & trà` | UTF-8 encoded and round-trips exact text. |
+| Emoji | `😀` | UTF-8 percent escapes/round-trips accurately. |
+| Combining marks | Precomposed vs. decomposed Unicode | Explicit normalization policy when comparisons/signatures matter. |
+| JS lone surrogate | Malformed Unicode string | Encoder behavior/errors tested. |
+| Empty value | `q=` | Distinguish empty vs. missing per contract. |
+| Null/undefined | Non-string JS API input | Does not serialize literal strings outside policy. |
+| Duplicate keys | `tag=red&tag=blue` | Allowed if schema permits; distinguish from sensitive keys. |
+| Sensitive duplicate | `redirect_uri` appears twice | Reject or handle under strict uniqueness rules. |
+| Already-encoded query | `a%26b` as raw string | Avoid double encoding per contract. |
+| Two decode layers | `..%252Fprivate` | Does not bypass path check via second decode. |
+| Malformed percent | `%ZZ` or `%` | Clear parser error/representation, no ambiguous fallback. |
+| Encoded slash | `a%2Fb` | Integration test gateway/router; no segment-count confusion. |
+| Absolute URL as relative | `https://other.example` | Does not override trusted base. |
+| Scheme-relative URL | `//other.example` | Blocked when redirect permits internal routes only. |
+| Userinfo host confusion | `https://good.example@bad.example` | Validate parsed host, not raw prefix. |
+| JavaScript scheme | `javascript:...` | Blocked from link destinations under HTTPS-only policy. |
+| Data/file scheme | `data:...`, `file:...` | Rejected when outside business policy. |
+| Unicode/IDNA domain | Unicode hostname | Normalize/allowlist via standard URL parser. |
+| Port | `https://partner.example:8443` | Enforces allowed port policy. |
+| Redirect chain | Partner URL redirects to internal host | Blocked by SSRF/network/redirect policy. |
+| DNS rebinding | Host changes IP between check and connect | Egress enforcement near connection time. |
+| HTML attribute | User text/URL with quotes and markup | DOM/attribute encoding, not `innerHTML`. |
+| JavaScript embedding | URL inside inline script | JS/HTML-safe serialization or avoid inline scripts. |
+| Signed URL | Query re-serialization | Preserves canonicalization/expiry; does not break signature. |
+| CSV export of URL | URL with formula-like prefix | Separate CSV/spreadsheet policy. |
+| Backend query parsing | `+`, `%20`, duplicates | Identical semantics between validator and handler. |
+| Authorization | Valid file ID for another tenant | Denied despite valid URL encoding. |
+| SQL sink | URL query value containing SQL-like text | Parameterized query, no concatenation. |
+| Header destination | Redirect target with control chars | Header API and destination allowlist. |
 
-### 19.1. Test round-trip quan trọng hơn nhìn “đẹp”
+### 19.1. Round-Trip Tests Matter More Than "Looking Pretty"
 
-Một test encoder nên xác minh cả hai chiều:
+An encoder test should verify both directions:
 
 ```text
 raw component value
   -> serialize component
-  -> parse/decode bằng bộ nhận tương ứng
-  -> giá trị semantic ban đầu
+  -> parse/decode with matching receiver
+  -> original semantic value
 ```
 
-Không nhất thiết so raw URL strings bằng equality vì `%20` và `+` hoặc thứ tự query keys có thể khác nhưng parser cho ra cùng một giá trị. **Tuy nhiên**, nếu hệ thống ký raw bytes, raw byte equality/canonicalization lại là điều kiện bắt buộc. Test phải phản ánh **hợp đồng thực**.
+Do not necessarily compare raw URL strings for equality because `%20` vs. `+` or key ordering may differ while the parser yields the same value. **However**, if the system signs raw bytes, raw byte equality/canonicalization is mandatory. Tests must reflect the **real contract**.
 
-### 19.2. Test query không tạo key ngoài ý muốn
+### 19.2. Test That Queries Create No Unintended Keys
 
 ```js
 import assert from "node:assert/strict";
@@ -1161,9 +1156,9 @@ assert.equal(u.searchParams.has("sort"), false);
 assert.equal(u.searchParams.size, 1);
 ```
 
-Mẫu này xác minh dữ liệu chỉ nằm trong một `q` value sau khi serialize/parse. Nó **không** xác minh server hiểu HTTP query giống JavaScript; cần integration test backend.
+This snippet verifies data stays inside a single `q` value after serialize/parse. It **does not** verify the server parses HTTP queries identically to JavaScript; backend integration tests are required.
 
-### 19.3. Test dấu `+` và space
+### 19.3. Test `+` and Space
 
 ```js
 import assert from "node:assert/strict";
@@ -1180,9 +1175,9 @@ assert.equal(parsed.get("q"), input);
 assert.equal(encodeURIComponent(input), "a%20b%2Bc");
 ```
 
-Test này nêu rõ hai API tạo representations khác nhau nhưng có thể round-trip cùng text.
+This test highlights two APIs producing different representations that still round-trip the same text.
 
-### 19.4. Test dấu percent và double encoding
+### 19.4. Test Percent Signs and Double Encoding
 
 ```js
 import assert from "node:assert/strict";
@@ -1200,9 +1195,9 @@ assert.equal(twice.toString(), "q=a%2526b");
 assert.equal(twice.get("q"), alreadyEncoded);
 ```
 
-**Không tự gọi `decodeURIComponent(twice.get("q"))` lần thứ hai** khi contract định nghĩa giá trị gốc đúng là `a%26b`. Nếu thêm decode, nó biến text literal thành `a&b`.
+**Never call `decodeURIComponent(twice.get("q"))` a second time** when the contract defines the original value as `a%26b`. Decoding again turns literal text into `a&b`.
 
-### 19.5. Test path ID validation không chỉ encoding
+### 19.5. Test Path ID Validation Beyond Encoding
 
 ```js
 import assert from "node:assert/strict";
@@ -1222,9 +1217,9 @@ assert.throws(() => requireResourceId("u/1001"));
 assert.throws(() => requireResourceId("u%2F1001"));
 ```
 
-Ở đây schema deliberately từ chối dấu `%` và slash, giúp không phụ thuộc việc server/router có decode encoded slash thêm lần nữa. Đây là một **giới hạn business ID**, không phải quy tắc rằng mọi URL path đều phải cấm percent.
+Here the schema deliberately rejects `%` and slashes so it never depends on whether the server/router decodes encoded slashes again. This is a **business ID constraint**, not a universal rule forbidding percent signs in all URL paths.
 
-### 19.6. Test Python query builder
+### 19.6. Python Query Builder Test
 
 ```python
 from urllib.parse import urlencode, parse_qs, quote
@@ -1241,45 +1236,45 @@ assert quote("a/b", safe="") == "a%2Fb"
 assert quote("a/b") == "a/b"
 ```
 
-`parse_qs` trả **list values** theo parameter; application cần quyết định duplicates/empty values theo contract trước khi business authorization. Một parser khác có thể có behaviors khác khi gặp malformed escapes hoặc empty values.
+`parse_qs` returns **lists of values** per parameter; the application must decide duplicate/empty-value rules per contract before business authorization. Other parsers may behave differently on malformed escapes or empty values.
 
-### 19.7. Integration test qua gateway
+### 19.7. Integration Test Across the Gateway
 
-Cần test trên stack thật:
+Test against the real stack:
 
-1. Browser/HTTP client encode một query value chứa `&`, `#`, `+`, `%` và Unicode.
-2. Gateway nhận request, không rewrite unsafe path/query.
-3. Router parse đúng **một** parameter key/value như schema định nghĩa.
-4. Controller không decode thêm lần hai.
-5. Database sử dụng bound parameters và tenant scope.
-6. Response link được render vào HTML/DOM context an toàn.
+1. Browser/HTTP client encodes a query value containing `&`, `#`, `+`, `%`, and Unicode.
+2. Gateway receives the request without unsafe path/query rewriting.
+3. Router parses exactly **one** parameter key/value as defined by schema.
+4. Controller does not decode a second time.
+5. Database uses bound parameters and tenant scoping.
+6. Response links render safely into the HTML/DOM context.
 
-Với encoded slash và dot segments, cần kiểm tra **đường đi của URL qua reverse proxy và framework**, không chỉ một hàm JS đơn lẻ.
+For encoded slashes and dot segments, inspect the **URL path through the reverse proxy and framework**, not just a standalone JS function.
 
-## 20. Case study: link tìm kiếm bị query parameter injection
+## 20. Case Study: Search Link Suffering Query Parameter Injection
 
-Ứng dụng tạo link:
+An app constructs a link:
 
 ```js
-// Ban đầu:
+// Initially:
 const href = "/products?q=" + searchText;
 ```
 
-Người dùng nhập:
+User enters:
 
 ```text
 headphones&sort=price-desc
 ```
 
-Frontend tạo:
+Frontend produces:
 
 ```text
 /products?q=headphones&sort=price-desc
 ```
 
-Mặc dù mục đích chỉ là tìm kiếm chuỗi có dấu `&`, backend nhận thêm `sort`. Nếu `sort` điều khiển SQL `ORDER BY` mà không có allowlist, tình huống còn có thể kết hợp với **dynamic SQL structure injection**.
+Even though the intent was only searching for a string containing `&`, the backend receives an extra `sort` parameter. If `sort` drives SQL `ORDER BY` without an allowlist, the issue can combine with **dynamic SQL structure injection**.
 
-### 20.1. Sửa tầng URL serialization
+### 20.1. Fix the URL Serialization Layer
 
 ```js
 const link = document.createElement("a");
@@ -1292,12 +1287,12 @@ link.textContent = "Xem sản phẩm";
 container.append(link);
 ```
 
-Bây giờ dấu `&` trong `searchText` thành dữ liệu của `q`. Không có `sort` ngoài ý định.
+Now `&` in `searchText` remains data inside `q`. No unintended `sort` appears.
 
-### 20.2. Sửa tầng backend
+### 20.2. Fix the Backend Layer
 
 ```ts
-// Pseudocode: request params được parse bởi framework.
+// Pseudocode: request params are parsed by the framework.
 const q = requireBoundedSearchText(req.query.q);
 
 const sort = parseSortEnum(req.query.sort ?? "relevance");
@@ -1309,36 +1304,36 @@ const items = await repository.search({
 });
 ```
 
-`parseSortEnum` phải dùng allowlist fixed identifiers, không dùng client value làm SQL syntax. `repository.search` cần parameterization, quyền, pagination và rate limits. **URL encoding chỉ sửa tầng đưa giá trị vào query**, không tự sửa việc sử dụng `sort` ở database.
+`parseSortEnum` must map from an allowlist of fixed identifiers rather than using client values as SQL syntax. `repository.search` needs parameterization, authorization, pagination, and rate limits. **URL encoding only fixes placing the value into the query**, not how `sort` is handled at the database.
 
-### 20.3. Nếu link được xuất vào HTML email
+### 20.3. If the Link Is Emitted into HTML Email
 
-Link được tạo bằng URL builder, sau đó đặt vào HTML attribute bằng template autoescape. Không nối raw URL/text vào HTML source. Với email clients, cần kiểm tra output encoding và scheme; không gửi raw HTML user text chỉ vì URL đã encode.
+Build the link with a URL builder, then place it into an HTML attribute using template autoescaping. Never concatenate raw URLs/text into HTML source. For email clients, verify output encoding and schemes; never send raw user HTML merely because the URL was encoded.
 
-### 20.4. Nếu hệ thống tạo signed search links
+### 20.4. If the System Generates Signed Search Links
 
-Signature/canonicalization nên được áp **sau khi URL được serialize đúng** theo protocol. Không thêm/sort parameters sau ký nếu signature gắn vào raw query. Backend xác minh signature với cùng algorithm, kiểm tra expiry/scope và authorization; không dùng chữ ký như lý do bỏ pagination/DB quotas.
+Apply signing/canonicalization **after the URL is serialized properly** per protocol. Never add or sort parameters after signing if the signature covers the raw query. The backend verifies the signature using the same algorithm, checks expiry/scope and authorization; never use signatures as a reason to drop pagination or DB quotas.
 
-## 21. Case study: redirect tham số `next`
+## 21. Case Study: `next` Redirect Parameter
 
-Một login endpoint nhận:
+A login endpoint accepts:
 
 ```http
 GET /login?next=/account
 ```
 
-Sau login, app redirect đến `next`. Một phương án không an toàn:
+After login, the app redirects to `next`. An unsafe approach:
 
 ```js
-// KHÔNG NÊN:
+// AVOID:
 res.redirect(req.query.next);
 ```
 
-User có thể thay `next` thành external URL hoặc một network-path reference. **URL encoding query `next` đúng cú pháp không chặn open redirect**, vì sau decode backend vẫn nhận được một full URL do user chọn.
+Users can swap `next` for an external URL or a network-path reference. **Syntactically valid URL encoding of `next` does not prevent open redirects**, because after decoding, the backend still receives a user-chosen full URL.
 
-### 21.1. Thiết kế ưu tiên
+### 21.1. Preferred Design
 
-Nếu chỉ có một số đích hợp lệ, dùng tên route do app quản lý:
+If only a small set of targets is valid, use app-managed route names:
 
 ```js
 const routes = new Map([
@@ -1359,44 +1354,43 @@ if (!target) {
 res.redirect(target);
 ```
 
-Đây là registry static; caller chỉ chọn một **key hợp lệ**, không chọn arbitrary URL destination. Nếu ứng dụng yêu cầu deep links, cần strict relative target grammar, parsing/normalization và same-origin checking theo browser/router behavior.
+This is a static registry; callers pick only a **valid key**, never an arbitrary URL destination. If deep links are needed, enforce a strict relative target grammar, parsing/normalization, and same-origin verification matching browser/router behavior.
 
-### 21.2. Full URL redirects có thể cần HTTPS/host allowlist
+### 21.2. Full URL Redirects May Need HTTPS/Host Allowlists
 
-Nếu business cho phép chuyển sang partner, dùng parsed scheme/host allowlist như mục 14, kiểm tra target sau URL normalization và scope theo actor. Đừng dùng raw prefix `https://trusted.example` làm điều kiện vì userinfo và hostname confusion.
+If business requirements permit redirecting to partners, use a parsed scheme/host allowlist as in section 14, checking the target after URL normalization and scoping by actor. Never rely on a raw `https://trusted.example` prefix due to userinfo and hostname confusion.
 
-### 21.3. Redirect không phải request signing
+### 21.3. Redirects Are Not Request Signing
 
-Một URL có `next` đã URL-encoded không có nghĩa nó được ký hoặc đã qua kiểm tra quyền. Nếu redirect sau login ảnh hưởng access tokens/authorization code/OAuth callback, cần **protocol-specific exact redirect URI matching, state/nonce/PKCE** và security controls tương ứng, không đơn giản dùng generic allowlist theo domain.
+A URL with a URL-encoded `next` parameter is neither signed nor authorized. When post-login redirects touch access tokens, authorization codes, or OAuth callbacks, enforce **protocol-specific exact redirect URI matching, `state`/nonce/PKCE**, and related security controls rather than a loose domain allowlist.
 
+## 22. Self-Assessment Exercises with Answers
 
-## 22. Bài tập tự đánh giá có đáp án
-
-### Bài A — `encodeURI` có bảo vệ query value?
+### Exercise A — Does `encodeURI` Protect a Query Value?
 
 ```js
 const value = "áo&discount=100";
 const url = "/search?q=" + encodeURI(value);
 ```
 
-**Đáp án:** Không. `encodeURI` giữ `&` trong các trường hợp này, cho phép tạo key `discount` ngoài ý định. Dùng `URLSearchParams.set("q", value)` hoặc component encoder cho đúng query value.
+**Answer:** No. `encodeURI` preserves `&` in such cases, allowing an unintended `discount` key to be created. Use `URLSearchParams.set("q", value)` or a component encoder for the query value.
 
-### Bài B — Encode toàn URL
+### Exercise B — Encoding an Entire URL
 
 ```js
 const full = "https://shop.example/search?q=hi";
 const encoded = encodeURIComponent(full);
 ```
 
-**Đáp án:** Sai ngữ cảnh. Dấu `:`, `/`, `?` và `=` vốn thuộc URL structure lại biến thành dữ liệu. Dùng `URL`/`URLSearchParams` và serialize từng thành phần.
+**Answer:** Wrong context. `:`, `/`, `?`, and `=` belonging to URL structure get converted into data. Use `URL`/`URLSearchParams` and serialize each component individually.
 
-### Bài C — Dấu cộng và space
+### Exercise C — Plus Signs and Spaces
 
-Cho `text = "red+blue shirt"`. **`URLSearchParams` sẽ biểu diễn như thế nào?**
+Given `text = "red+blue shirt"`. **How will `URLSearchParams` represent it?**
 
-**Đáp án:** `red%2Bblue+shirt` trong query value: literal plus thành `%2B`, space thành `+` theo form-urlencoded rules.
+**Answer:** `red%2Bblue+shirt` in the query value: the literal plus becomes `%2B` and the space becomes `+` per `x-www-form-urlencoded` rules.
 
-### Bài D — Slash và dot segment
+### Exercise D — Slashes and Dot Segments
 
 ```js
 const value = "team/42";
@@ -1404,139 +1398,139 @@ const encoded = encodeURIComponent(value);
 // team%2F42
 ```
 
-**Hỏi:** backend có chắc vẫn chỉ thấy một path segment không?
+**Question:** Is the backend guaranteed to still see a single path segment?
 
-**Đáp án:** Không. Proxy/router có thể decode `%2F` thành slash trước routing. Nếu ID không cần slash, validate grammar để từ chối; nếu cần, phải thiết kế route/protocol đúng và test full path.
+**Answer:** No. A proxy or router may decode `%2F` back to a slash before routing. If the ID does not need slashes, validate grammar to reject them; if needed, design the route/protocol carefully and test the full path.
 
-**Hỏi tiếp:** `encodeURIComponent("..")` có chống traversal không?
+**Follow-up:** Does `encodeURIComponent("..")` stop traversal?
 
-**Đáp án:** Không; kết quả vẫn là `..`. Cần path/ID validation và authorization.
+**Answer:** No; the output is still `..`. Path/ID validation and authorization are required.
 
-### Bài E — Double encoding
+### Exercise E — Double Encoding
 
 ```js
 const q = encodeURIComponent("a&b");
 const params = new URLSearchParams({ q });
 ```
 
-**Đáp án:** `q=a%2526b` (percent đã encode một lần bị encode lần nữa). Truyền raw value cho serializer và định nghĩa contract nhất quán.
+**Answer:** `q=a%2526b` (the percent sign from the first encoding is encoded again). Pass the raw value to the serializer and maintain a consistent contract.
 
-### Bài F — Open redirect
+### Exercise F — Open Redirect
 
 ```http
 GET /login?next=https%3A%2F%2Fother.example%2F
 ```
 
-**Đáp án:** URL-encode không ngăn redirect. Backend sẽ decode `next` thành external URL; dùng approved route ID hoặc parsed destination allowlist. Nếu là OAuth callback, cần exact redirect URI/state/nonce/PKCE và chính sách protocol.
+**Answer:** URL encoding does not stop redirects. The backend decodes `next` into an external URL; use an approved route ID or a parsed destination allowlist. For OAuth callbacks, enforce exact redirect URI matching, `state`/nonce/PKCE, and protocol policies.
 
-### Bài G — Host confusion
+### Exercise G — Host Confusion
 
 ```text
 https://trusted.example@other.example/path
 ```
 
-**Đáp án:** Host thực là `other.example`; `trusted.example` có thể là userinfo. Check raw prefix không đủ. Parse rồi đối chiếu hostname/origin trong allowlist.
+**Answer:** The real host is `other.example`; `trusted.example` can be userinfo. Raw prefix checks fail. Parse and match the hostname/origin against an allowlist.
 
-### Bài H — URL trong HTML attribute
+### Exercise H — URL in an HTML Attribute
 
 ```html
 <a href="USER_INPUT">Mở</a>
 ```
 
-**Đáp án:** Cần HTML attribute escaping hoặc DOM API và scheme validation nếu USER_INPUT là full URL. URL encoding không tự chống `javascript:` hoặc HTML context injection.
+**Answer:** HTML attribute escaping or a DOM API is needed, plus scheme validation if `USER_INPUT` is a full URL. URL encoding alone does not prevent `javascript:` or HTML context injection.
 
-### Bài I — Signed URL và space
+### Exercise I — Signed URLs and Spaces
 
-Một signed URL có `q=a%20b` bị serializer khác đổi thành `q=a+b`. **Có chắc signature không đổi?**
+A signed URL containing `q=a%20b` is rewritten by another serializer to `q=a+b`. **Is the signature guaranteed to remain valid?**
 
-**Đáp án:** Không. Hai raw strings có thể khác bytes dù form parser trả cùng value. Dùng canonicalization protocol của issuer, không mutate sau signing.
+**Answer:** No. The two raw strings differ in bytes even if form parsers return the same value. Follow the issuer's canonicalization protocol and never mutate after signing.
 
-### Bài J — Python `urljoin`
+### Exercise J — Python `urljoin`
 
 ```python
 from urllib.parse import urljoin
 url = urljoin("https://trusted.example/app/", user_supplied)
 ```
 
-**Đáp án:** Nếu input là absolute hoặc scheme-relative URL, nó có thể override host. Phải kiểm tra grammar relative path và parsed origin, không coi `urljoin` là một origin allowlist.
+**Answer:** If input is an absolute or scheme-relative URL, it can override the host. Enforce relative path grammar and check the parsed origin; never treat `urljoin` as an origin allowlist.
 
-### Bài K — URL-encoded value và SQL
+### Exercise K — URL-Encoded Value and SQL
 
-Input được percent-encoded rồi backend dùng string concatenation để dựng SQL.
+Input is percent-encoded and then the backend uses string concatenation to build SQL.
 
-**Đáp án:** Vẫn có thể thành SQL injection ở tầng sau khi decode, và kể cả trước khi decode, concatenation không phải parameterization. Dùng bound SQL parameters và permission checks.
+**Answer:** SQL injection can still occur after decoding—and even before decoding, concatenation is not parameterization. Use bound SQL parameters and permission checks.
 
-### Bài L — SSRF
+### Exercise L — SSRF
 
-Một server nhận full `targetUrl` từ user, dùng `new URL(targetUrl)` và thêm query bằng `URLSearchParams` trước `fetch`.
+A server accepts a full `targetUrl` from a user, runs `new URL(targetUrl)`, and appends a query via `URLSearchParams` before `fetch`.
 
-**Đáp án:** Chỉ serialization được cải thiện. Phải giới hạn scheme/host/port, DNS/IP/redirect/egress và resource budgets, hoặc đổi thiết kế sang trusted provider URL + validated resource ID.
+**Answer:** Only serialization improved. You must restrict scheme/host/port, DNS/IP/redirects/egress, and resource budgets, or redesign around a trusted provider URL + validated resource ID.
 
-### Bài M — Fragment
+### Exercise M — Fragments
 
 ```js
 const bad = "/search?q=" + "doc#part2";
 ```
 
-**Đáp án:** Browser có thể hiểu `#part2` là fragment, không gửi phần này trong HTTP request. Query serializer phải encode `#` thành `%23` nếu là data của `q`.
+**Answer:** Browsers treat `#part2` as a fragment and omit it from the HTTP request. The query serializer must encode `#` as `%23` when it is part of `q`'s data.
 
-## 23. Checklist code review: URL encoder
+## 23. Code Review Checklist: URL Encoder
 
-### Component và encoding
+### Components and Encoding
 
-- [ ] Đã xác định vị trí dữ liệu: query name/value, path segment, fragment hay full URL.
-- [ ] Dùng `URLSearchParams`/`urlencode` hoặc builder tương đương cho query, không ghép raw values.
-- [ ] Không dùng `encodeURI` để cô lập untrusted query parameter values.
-- [ ] Không dùng `encodeURIComponent` trên toàn URL.
-- [ ] Không đưa already-encoded values vào serializer để tránh double encoding.
-- [ ] Phân biệt `+`, `%20`, `%2B` theo form/query semantics.
-- [ ] Với Python, phân biệt `quote(safe="")` và `quote_plus`; với Java `URLEncoder` là form encoding, không phải path; với Go `QueryEscape` khác `PathEscape`.
-- [ ] Unicode/UTF-8, dấu `&`, `=`, `?`, `#`, `/`, `%`, quotes và non-ASCII đã có test round-trip.
-- [ ] Query duplicates/empty/missing values có hợp đồng rõ; sensitive keys không nhận giá trị mâu thuẫn.
-- [ ] Giá trị nghiệp vụ được lưu dạng data gốc, encode theo sink khi sử dụng.
+- [ ] Identified the exact data slot: query name/value, path segment, fragment, or full URL.
+- [ ] Used `URLSearchParams`/`urlencode` or equivalent builders for queries rather than raw concatenation.
+- [ ] Avoided using `encodeURI` to isolate untrusted query parameter values.
+- [ ] Avoided calling `encodeURIComponent` on an entire URL.
+- [ ] Avoided passing already-encoded values into serializers to prevent double encoding.
+- [ ] Distinguished `+`, `%20`, and `%2B` per form/query semantics.
+- [ ] In Python, distinguished `quote(safe="")` vs. `quote_plus`; in Java, treated `URLEncoder` as form encoding, not path; in Go, distinguished `QueryEscape` vs. `PathEscape`.
+- [ ] Tested round-trips for Unicode/UTF-8, `&`, `=`, `?`, `#`, `/`, `%`, quotes, and non-ASCII.
+- [ ] Defined clear contracts for duplicate/empty/missing query values; sensitive keys reject conflicting values.
+- [ ] Stored business values in raw semantic form and encoded per sink on output.
 
-### Routing, canonicalization và quyền
+### Routing, Canonicalization, and Authorization
 
-- [ ] Path identifiers có grammar/size allowlist, không chỉ URL-encode rồi tin là an toàn.
-- [ ] Đã xử lý `.`, `..`, absolute/relative paths, encoded slashes, double decoding và percent normalization.
-- [ ] Proxy/router/backend có cùng policy decoding; integration tests qua đường HTTP thật.
-- [ ] Không tự decode thêm lần nữa dữ liệu mà framework đã decode.
-- [ ] Security check và business action dùng cùng parsed/validated representation.
-- [ ] URL path không tự trở thành arbitrary filesystem path; file access dựa ID, confinement và quyền.
-- [ ] Tenant/object/action authorization độc lập với URL encoding.
-- [ ] Signed URLs dùng canonicalization đúng issuer/protocol, không bị mutate sau signing.
+- [ ] Path identifiers enforce grammar/size allowlists instead of relying solely on URL encoding.
+- [ ] Handled `.`, `..`, absolute/relative paths, encoded slashes, double decoding, and percent normalization.
+- [ ] Proxy/router/backend share consistent decoding policy; integration tested over the real HTTP path.
+- [ ] Avoided decoding data a second time after the framework already decoded it.
+- [ ] Security checks and business actions operate on the same parsed/validated representation.
+- [ ] URL paths never map directly to arbitrary filesystem paths; file access relies on IDs, confinement, and permissions.
+- [ ] Tenant/object/action authorization is independent of URL encoding.
+- [ ] Signed URLs follow the issuer/protocol canonicalization and are never mutated after signing.
 
-### Full URL, redirect, SSRF
+### Full URLs, Redirects, and SSRF
 
-- [ ] URL user-controlled được parse và áp scheme/host/port/userinfo policy trước khi dùng.
-- [ ] Không kiểm tra host bằng raw string prefix/suffix thiếu boundary.
-- [ ] Open redirect có route registry/allowlist; không cho raw `next` chọn đích bất kỳ.
-- [ ] Scheme-relative URLs và userinfo host confusion được test.
-- [ ] Hostname IDNA, Unicode, trailing dot và normalization được xử lý bằng parser chuẩn.
-- [ ] Server-side fetch có DNS/IP, redirect, rebinding, network egress policy gần connection.
-- [ ] Không forward credential headers/cookies tới hosts ngoài phạm vi.
-- [ ] Có timeout, redirect count, response byte và concurrency quotas.
-- [ ] Signed URL không được coi là bằng chứng user có mọi quyền trên tài nguyên.
+- [ ] User-controlled URLs are parsed and checked against scheme/host/port/userinfo policies before use.
+- [ ] Hosts are never validated via unbounded raw string prefix/suffix checks.
+- [ ] Open redirects use a route registry/allowlist; raw `next` cannot pick arbitrary destinations.
+- [ ] Scheme-relative URLs and userinfo host confusion are covered by tests.
+- [ ] Hostname IDNA, Unicode, trailing dots, and normalization are handled by a standard parser.
+- [ ] Server-side fetches enforce DNS/IP, redirect, rebinding, and network egress policies near connection time.
+- [ ] Credential headers/cookies are never forwarded to out-of-scope hosts.
+- [ ] Timeouts, redirect counts, response byte caps, and concurrency quotas are enforced.
+- [ ] Signed URLs are never treated as proof that a user owns all permissions on a resource.
 
-### Nested sinks và kiểm thử
+### Nested Sinks and Testing
 
-- [ ] URL trong HTML `href`/`src` sử dụng DOM API hoặc attribute autoescape và scheme policy.
-- [ ] URL trong JavaScript/CSS/JSON có serializer theo context riêng, không dùng URL encoding thay thế.
-- [ ] Không dùng percent encoding làm SQL/NoSQL/LDAP/XPath/shell/template sanitizer.
-- [ ] URL xuất CSV/log có spreadsheet/structured logging policy và redaction query secrets.
-- [ ] Unit tests đo query serialization, round-trip, double encoding và unexpected key creation.
-- [ ] Integration tests đo router/path, signed URL, redirect, proxy normalization và authorization.
-- [ ] Test SSRF network policy trong môi trường staging/harness được cấp phép.
-- [ ] Sau nâng version framework/URL parser/HTTP client, test lại encoding/canonicalization.
-- [ ] Không tài liệu hóa một URL-encoded string là “đã sanitize mọi injection”.
+- [ ] URLs in HTML `href`/`src` use DOM APIs or attribute autoescape plus a scheme policy.
+- [ ] URLs in JavaScript/CSS/JSON use context-specific serializers rather than URL encoding alone.
+- [ ] Percent-encoding is never used as a SQL/NoSQL/LDAP/XPath/shell/template sanitizer.
+- [ ] URLs exported to CSV/logs apply spreadsheet/structured-logging policies and redact query secrets.
+- [ ] Unit tests verify query serialization, round-trips, double encoding, and prevention of unexpected keys.
+- [ ] Integration tests verify router/paths, signed URLs, redirects, proxy normalization, and authorization.
+- [ ] SSRF network policies are tested in an authorized staging/harness environment.
+- [ ] After upgrading frameworks, URL parsers, or HTTP clients, encoding/canonicalization is retested.
+- [ ] Documentation never describes a URL-encoded string as "sanitized against all injections."
 
-## 24. Hướng dẫn lựa chọn encoder trong 5 bước
+## 24. Five-Step Guide to Choosing an Encoder
 
-1. **Xác định quyền lựa chọn cấu trúc.** Scheme, host, route/query keys do ứng dụng quyết định hay user được chọn cả URL?
-2. **Xác định component.** Query parameter, một path segment, fragment hay full destination?
-3. **Validate nghiệp vụ.** Kiểu, độ dài, ID, enum, separators, duplicated keys; nếu là full URL thì scheme/host/port/network policy.
-4. **Serialize một lần.** Truyền raw value vào serializer theo component. Không ghép raw strings và không double encoding.
-5. **Bảo vệ các sink tiếp theo.** HTML/DOM escaping, browser URL scheme policy, server-side authz/parameterization, SSRF controls, signatures và end-to-end tests.
+1. **Determine structural authority.** Does the application control scheme, host, route, and query keys, or can the user choose the entire URL?
+2. **Identify the component.** Query parameter, single path segment, fragment, or full destination?
+3. **Validate business rules.** Type, length, ID, enum, separators, duplicate keys; if a full URL, enforce scheme/host/port/network policy.
+4. **Serialize once.** Pass raw values to the component serializer. Avoid raw concatenation and double encoding.
+5. **Protect downstream sinks.** HTML/DOM escaping, browser URL scheme policies, server-side authz/parameterization, SSRF controls, signatures, and end-to-end tests.
 
 ```mermaid
 flowchart TD
@@ -1551,24 +1545,12 @@ flowchart TD
     G --> H["Server parsing + authorization + sink defense"]
 ```
 
-## Ghi nhớ
+## Key Takeaways
 
-**URL encoder giúp dữ liệu chưa tin cậy nằm đúng trong một thành phần URL.** Percent-encoding dùng biểu diễn `%HH` trên bytes; dấu `&` trong query value hoặc slash trong một path segment có thể được encode để không bị hiểu là dấu cấu trúc **tại bước serialization đó**. Tuy nhiên query/form, path, fragment và full URL có những quy tắc khác nhau — `encodeURI`, `encodeURIComponent`, `URLSearchParams`, `quote`, `URLEncoder` và `PathEscape` không phải các công cụ thay thế tự do cho nhau.
+**A URL encoder keeps untrusted data safely within a single URL component.** Percent-encoding uses `%HH` over bytes; `&` inside a query value or `/` inside a path segment can be encoded so they are not parsed as structural delimiters **at that serialization step**. Still, query/form, path, fragment, and full URLs follow different rules—`encodeURI`, `encodeURIComponent`, `URLSearchParams`, `quote`, `URLEncoder`, and `PathEscape` are not freely interchangeable.
 
-**Ưu tiên URL builders với trusted base**, truyền raw values, kiểm thử round-trip, và tránh double encoding/decoding. Một path segment đã URL-encoded **chưa** tự an toàn trước dot segments, encoded slash, symlink/path traversal hoặc authorization bypass. Một full URL đã encode **chưa** được phép redirect/fetch nếu thiếu scheme/host policy, SSRF-safe DNS/IP/redirect/egress controls.
+**Prefer URL builders with a trusted base**, pass raw values, test round-trips, and avoid double encoding/decoding. A URL-encoded path segment is **not** automatically safe against dot segments, encoded slashes, symlink/path traversal, or authorization bypasses. An encoded full URL is **not** automatically safe to redirect or fetch without scheme/host policies and SSRF-safe DNS/IP/redirect/egress controls.
 
-Cuối cùng, URL nằm trong HTML/JavaScript/CSS/SQL/shell/CSV/log còn cần biện pháp theo **sink context** của chúng. URL encoding là một lớp bảo vệ cú pháp URL, không phải một bộ “sanitize input” vạn năng.
+Finally, URLs placed inside HTML/JavaScript/CSS/SQL/shell/CSV/logs still require defenses matching **their target sink context**. URL encoding is a URL-syntax layer, not a universal "input sanitizer."
 
-**Bất biến cần kiểm chứng:** một giá trị do người dùng cung cấp chỉ được trở thành **dữ liệu của URL component đã được định nghĩa**, không tự thay đổi URL structure, chọn destination/resource ngoài quyền hoặc trở thành cú pháp thực thi ở các sink downstream.
-
-
-
-
-
-
-
-
-
-
-
-
+**Testable invariant:** a user-supplied value may become **only the data of a defined URL component**, never altering URL structure, choosing an unauthorized destination/resource, or turning into executable syntax at downstream sinks.

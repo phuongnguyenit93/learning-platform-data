@@ -1,163 +1,163 @@
-# Phishing resistant factors — Yếu tố xác thực chống phishing
+# Phishing resistant factors
 
-## 1. Vì sao khôi phục tài khoản cần quan tâm đến yếu tố chống phishing?
+## 1. Why must account recovery care about phishing-resistant factors?
 
-Một hệ thống có thể đăng nhập bằng passkey nhưng vẫn bị chiếm đoạt qua chức năng “Tôi mất thiết bị”. Nếu chức năng này chỉ yêu cầu một mã email rồi cho phép thay mọi phương thức xác thực, kẻ tấn công sẽ chọn đường khôi phục thay vì đối đầu với passkey.
+A system can require passkey sign-in and still be taken over through the "I lost my device" feature. If that feature only asks for an email code and then lets anyone replace all authentication methods, attackers will choose the recovery path rather than confronting passkeys.
 
-Trong bài này, **yếu tố xác thực chống phishing** là authenticator được sử dụng qua giao thức giúp bên xác minh phân biệt đúng dịch vụ, thay vì trông chờ người dùng luôn nhận ra trang giả. Cần đánh giá cả authenticator, giao thức sử dụng và cách máy chủ xác minh.
+In this lesson, a **phishing-resistant factor** is an authenticator used over a protocol that enables the verifier to distinguish the genuine service, rather than expecting the user to always spot fake pages. One must evaluate the authenticator, the protocol used, and how the server verifies it.
 
-Bài học tập trung vào ba quyết định trong khôi phục tài khoản:
+This lesson focuses on three decisions in account recovery:
 
-- Khi người dùng còn một authenticator hợp lệ, sử dụng nó để cho phép thay thiết bị như thế nào?
-- Khi họ mất tất cả authenticator, bằng chứng khôi phục cho phép những hành động nào?
-- Sau khi gắn một passkey mới, khi nào có thể cấp lại quyền truy cập đầy đủ?
+- When the user still has a valid authenticator, how should it be used to authorize replacing a device?
+- When they lose all authenticators, which actions does recovery evidence permit?
+- After enrolling a new passkey, when can full access be restored?
 
-Ví dụ xuyên suốt là dịch vụ quản lý tài khoản có tên miền hợp lệ `https://accounts.example.com`. Các trạng thái và chính sách minh họa dưới đây là một thiết kế đề xuất cho dịch vụ này, không phải tên trạng thái bắt buộc của một tiêu chuẩn.
+The running example is an account management service with the valid domain `https://accounts.example.com`. The illustrative states and policies below are a proposed design for this service, not mandatory state names from a standard.
 
-## 2. Chống phishing khác với có thêm một bước xác thực
+## 2. Phishing resistance differs from adding another verification step
 
-### 2.1. Mã dùng một lần vẫn có thể bị chuyển tiếp
+### 2.1. One-time codes can still be relayed
 
-Giả sử người dùng nhập mật khẩu và TOTP vào một trang giả. Kẻ tấn công có thể chuyển tiếp chúng ngay đến dịch vụ thật trước khi mã hết hạn. Việc mã chỉ dùng một lần không ngăn được lần sử dụng đầu tiên của kẻ tấn công.
+Suppose a user enters their password and TOTP into a fake site. The attacker can relay them immediately to the real service before the code expires. The code being single-use does not prevent the attacker's first use.
 
-NIST phân biệt khả năng chống phát lại và khả năng chống phishing: đầu ra OTP nhập thủ công không được ràng buộc vào đúng phiên xác thực nên không được xem là chống phishing. Một cơ chế có thể chống phát lại nhưng vẫn bị chuyển tiếp trực tiếp. [NIST SP 800-63B-4, Phishing Resistance và Replay Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing-resistance)
+NIST distinguishes replay resistance from phishing resistance: manually entered OTP outputs are not bound to the right authentication session and therefore are not considered phishing-resistant. A mechanism can be replay-resistant yet still directly relayable. [NIST SP 800-63B-4, Phishing Resistance and Replay Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing-resistance)
 
-### 2.2. So sánh theo vai trò trong recovery
+### 2.2. Comparison by role in recovery
 
-| Phương thức | Điểm cần hiểu | Vai trò có thể có khi khôi phục |
+| Method | Key point to understand | Potential role during recovery |
 | --- | --- | --- |
-| Mật khẩu | Bí mật người dùng có thể nhập vào trang giả | Một phần bằng chứng theo chính sách; không tự chứng minh chống phishing |
-| SMS OTP hoặc TOTP | Mã còn hạn có thể bị chuyển tiếp | Kênh dự phòng cần kiểm soát rủi ro riêng |
-| Recovery code nhập thủ công | Là bí mật có thể bị đánh cắp hoặc bị lừa cung cấp | Bằng chứng khôi phục có phạm vi sử dụng cụ thể |
-| Push chỉ yêu cầu bấm chấp thuận | Người dùng có thể chấp thuận yêu cầu do kẻ tấn công tạo | Không suy ra chống phishing chỉ từ thao tác bấm |
-| Passkey hoặc khóa bảo mật dùng WebAuthn đúng cách | Bằng chứng mật mã được gắn với bên xác minh | Lựa chọn để xác thực lại bằng credential đã đăng ký |
-| Chứng thư máy khách dùng trong giao thức phù hợp | Cần xem xét cách chứng minh khóa và ràng buộc kênh | Phù hợp với một số môi trường được quản lý |
+| Password | Secret a user can type into a fake site | Partial evidence per policy; does not prove phishing resistance |
+| SMS OTP or TOTP | Unexpired code can be relayed | Backup channel requiring dedicated risk controls |
+| Manually entered recovery code | Secret that can be stolen or phished | Recovery evidence with specific usage scope |
+| Push requiring only tap-to-approve | User can approve an attacker-created request | Do not infer phishing resistance from tapping alone |
+| Passkey or security key using WebAuthn properly | Cryptographic proof bound to the verifier | Option to re-authenticate using an enrolled credential |
+| Client certificate in an appropriate protocol | Must examine key proof and channel binding | Suitable for certain managed environments |
 
-Bảng này phân loại mục đích sử dụng, không xếp mọi triển khai của cùng một sản phẩm vào một mức bảo đảm cố định. Chẳng hạn, thiết bị phần cứng hiển thị OTP và khóa phần cứng dùng FIDO2 là hai cơ chế khác nhau.
+This table classifies intended use rather than placing every implementation of the same product category at a fixed assurance level. For example, a hardware token displaying an OTP and a FIDO2 hardware security key are two different mechanisms.
 
-Tương tự, “passwordless” chỉ mô tả trải nghiệm không nhập mật khẩu. Một liên kết đăng nhập qua email cũng có thể passwordless nhưng không vì thế mà có các thuộc tính chống phishing của WebAuthn.
+Similarly, "passwordless" only describes an experience without typing a password. An email magic link can also be passwordless without possessing WebAuthn's phishing-resistant properties.
 
-## 3. Passkey và WebAuthn tạo ra sự khác biệt ở đâu?
+## 3. Where do passkeys and WebAuthn make the difference?
 
-Passkey sử dụng cặp khóa: dịch vụ giữ khóa công khai, còn authenticator thực hiện thao tác với khóa riêng. Người dùng có thể mở khóa cục bộ bằng PIN hoặc sinh trắc học; dữ liệu sinh trắc học không được gửi đến dịch vụ để thay cho chữ ký. [FIDO Alliance, Passkeys](https://fidoalliance.org/passkeys/)
+Passkeys use key pairs: the service holds the public key, while the authenticator operates with the private key. Users can unlock locally via PIN or biometrics; biometric data is not sent to the service in place of a signature. [FIDO Alliance, Passkeys](https://fidoalliance.org/passkeys/)
 
-Trong WebAuthn, credential có phạm vi RP ID. Dữ liệu phục vụ xác minh chứa challenge, origin và authenticator data; máy chủ phải kiểm tra đúng các giá trị dự kiến cùng chữ ký. Yêu cầu user verification còn cần được đối chiếu với cờ UV. Đây là những phần của quy trình xác minh được W3C quy định, không phải các trường chỉ để ghi log. [W3C WebAuthn Level 2, Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-2/#sctn-verifying-assertion)
+In WebAuthn, credentials are scoped to an RP ID. Verification data contains the challenge, origin, and authenticator data; the server must check the expected values along with the signature. User verification requirements must also be checked against the UV flag. These are parts of the verification procedure specified by W3C, not fields meant only for logging. [W3C WebAuthn Level 2, Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-2/#sctn-verifying-assertion)
 
-Với ví dụ của bài học:
+For this lesson's example:
 
 ```text
-Origin được dịch vụ chấp nhận:
+Origin accepted by the service:
     https://accounts.example.com
 
-RP ID được dịch vụ cấu hình:
+RP ID configured by the service:
     accounts.example.com
 
-Trang giả:
+Fake site:
     https://accounts-example.net
 ```
 
-Trong mô hình trình duyệt và authenticator tuân thủ WebAuthn, trang giả trên không thể yêu cầu sử dụng credential thuộc RP ID `accounts.example.com` như thể nó là dịch vụ thật. Việc sao chép giao diện và có chứng thư HTTPS cho tên miền giả không làm hai tên miền trở thành cùng một RP.
+In a WebAuthn-compliant browser and authenticator model, the fake site above cannot request using a credential belonging to RP ID `accounts.example.com` as if it were the real service. Copying the UI and obtaining an HTTPS certificate for the fake domain do not make the two domains the same RP.
 
-### User presence và user verification
+### User presence and user verification
 
-Hai khái niệm cần được phân biệt:
+Two concepts must be distinguished:
 
-- **User presence (UP):** có tương tác của người dùng, chẳng hạn chạm khóa bảo mật.
-- **User verification (UV):** authenticator đã thực hiện xác minh người dùng theo cơ chế của nó, chẳng hạn PIN hoặc sinh trắc học.
+- **User presence (UP):** user interaction occurred, such as touching a security key.
+- **User verification (UV):** the authenticator performed user verification via its mechanism, such as PIN or biometrics.
 
-Một lần chạm không mặc nhiên tương đương xác minh bằng PIN. Với tác vụ thay phương thức xác thực, thiết kế minh họa yêu cầu UV và để máy chủ thực thi yêu cầu đó. Giao diện hiển thị “Đã xác minh” không phải bằng chứng thay thế cho kết quả giao thức.
+A touch is not implicitly equivalent to PIN verification. For replacing authentication methods, the illustrative design requires UV and enforces that requirement on the server. A UI displaying "Verified" is not a substitute for protocol results.
 
-Việc xác minh WebAuthn nên được giao cho thư viện hoặc dịch vụ triển khai giao thức đầy đủ. Đoạn chính sách trong bài không thay thế việc xác minh chữ ký, origin, challenge hoặc dữ liệu authenticator.
+WebAuthn verification should be delegated to a library or service implementing the full protocol. Policy snippets in this lesson do not replace verifying signatures, origins, challenges, or authenticator data.
 
-## 4. Chống phishing và khả năng khôi phục là hai trục khác nhau
+## 4. Phishing resistance and recoverability are two different axes
 
-### 4.1. Passkey đồng bộ
+### 4.1. Synced passkeys
 
-Một passkey được đồng bộ có thể xuất hiện trên thiết bị khác trong hệ sinh thái được người dùng cho phép. Khả năng đồng bộ giúp giảm tình huống mất toàn bộ phương tiện đăng nhập.
+A synced passkey can appear on other devices within a user-authorized ecosystem. Syncing helps reduce cases where all sign-in means are lost.
 
-Tuy nhiên, thiết kế phải tính đến cách bảo vệ tài khoản và hạ tầng đồng bộ. NIST đưa ra yêu cầu riêng về bảo vệ khóa trong sync fabric và kiểm soát truy cập vào đó. Việc đồng bộ cũng có nghĩa khóa có thể xuất ra khỏi thiết bị, khác với yêu cầu khóa không thể xuất của AAL3. [NIST SP 800-63B-4, Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/)
+However, design must account for how the sync account and infrastructure are protected. NIST specifies dedicated requirements on protecting keys in a sync fabric and controlling access to it. Syncing also means keys can leave a device, differing from AAL3's non-exportable key requirement. [NIST SP 800-63B-4, Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/)
 
-Do đó, không nên suy luận:
-
-```text
-Chống phishing
-    => khóa chắc chắn chỉ tồn tại trên một thiết bị
-    => mọi quy trình khôi phục của nhà cung cấp đều tương đương
-```
-
-Trong một dịch vụ dành cho người dùng phổ thông, passkey đồng bộ có thể là lựa chọn thực tế. Với tài khoản đặc quyền, tổ chức có thể đề xuất authenticator gắn thiết bị và phương tiện dự phòng độc lập, sau khi xem xét yêu cầu bảo đảm và khả năng vận hành.
-
-### 4.2. Khóa hoặc thiết bị dự phòng
-
-Ví dụ, người dùng có:
-
-- Một authenticator sử dụng hằng ngày.
-- Một khóa bảo mật dự phòng được đăng ký trước và cất ở nơi khác.
-
-Nếu mất thiết bị chính nhưng vẫn dùng được khóa dự phòng, dịch vụ có thể xác thực người dùng bằng credential đã gắn với tài khoản trước sự cố. Đây là tình huống khác với việc một người hoàn toàn chưa xác thực xin gắn khóa mới.
-
-Hai bản sao phụ thuộc cùng một tài khoản đồng bộ không nhất thiết cung cấp mức độc lập giống hai phương tiện được quản lý riêng. Khi lập phương án dự phòng, cần xét nguyên nhân mất quyền truy cập chung, không chỉ đếm số thiết bị hiển thị trong giao diện.
-
-## 5. Phân nhánh theo authenticator còn sử dụng được
-
-### 5.1. Còn authenticator đã đăng ký
-
-Người dùng báo mất điện thoại nhưng vẫn có khóa dự phòng. Luồng minh họa:
-
-1. Tạo yêu cầu thay authenticator trên miền chính thức.
-2. Yêu cầu xác thực mới bằng khóa dự phòng đã đăng ký.
-3. Xác minh bằng chứng và gắn kết quả với yêu cầu thay authenticator cụ thể.
-4. Cho phép đăng ký credential mới theo chính sách.
-5. Xác thực thử bằng credential mới trước khi hoàn tất việc chuyển đổi.
-6. Thu hồi credential bị mất nếu được xác định là không còn an toàn.
-7. Thông báo thay đổi và xử lý các session liên quan theo tình trạng sự cố.
-
-NIST khuyến khích có nhiều phương tiện xác thực để giảm nhu cầu account recovery, đồng thời yêu cầu kiểm soát khi gắn authenticator mới. NIST cũng phân biệt việc thay mật khẩu trong khi vẫn xác thực được bằng authenticator khác với account recovery khi mất khả năng xác thực cần thiết. [NIST SP 800-63B-4, Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/)
-
-### 5.2. Mất tất cả authenticator
-
-Nếu người dùng không còn credential khả dụng, yêu cầu “hãy dùng passkey cũ” sẽ không giải quyết được vấn đề. Dịch vụ cần một chính sách recovery riêng, phù hợp với loại tài khoản và bằng chứng đã thiết lập từ trước.
-
-Ví dụ, dịch vụ có thể chấp nhận recovery code để mở hồ sơ khôi phục có giới hạn, rồi áp dụng bước xác minh bổ sung trước khi cho phép gắn authenticator mới. Các tài khoản có hậu quả chiếm đoạt lớn có thể cần quy trình xét duyệt khác tài khoản thông thường.
-
-Điểm mấu chốt là ghi nhận đúng nguồn bằng chứng. Việc một recovery code hợp lệ được trình bày không tự trở thành một lần xác thực chống phishing.
-
-## 6. Credential mới không chứng minh ai đã yêu cầu khôi phục
-
-Xét tình huống:
+Therefore, do not infer:
 
 ```text
-Kẻ tấn công chiếm hộp thư của nạn nhân
-    -> mở liên kết recovery
-    -> đăng ký passkey trên thiết bị của mình
-    -> xác thực thành công bằng passkey vừa tạo
+Phishing-resistant
+    => key definitely exists on only one device
+    => all provider recovery workflows are equivalent
 ```
 
-Chữ ký cuối cùng có thể hoàn toàn hợp lệ. Nó chứng minh quyền kiểm soát khóa mới, nhưng không trả lời được việc khóa đó có được gắn vào đúng tài khoản với sự cho phép của chủ tài khoản hay không.
+In a consumer service, synced passkeys may be a practical choice. For privileged accounts, organizations may recommend device-bound authenticators and independent backup methods after reviewing assurance requirements and operational feasibility.
 
-Đây là suy luận thiết kế quan trọng từ việc tách **xác thực bằng credential** và **ủy quyền gắn credential**. Nếu gộp hai bước, hệ thống có thể biến một phiên recovery yếu thành quyền truy cập mạnh chỉ bằng cách cho người đang giữ phiên tự tạo một passkey.
+### 4.2. Backup keys or devices
 
-Một mô hình trạng thái minh họa:
+For example, a user has:
+
+- An everyday authenticator.
+- A backup security key registered beforehand and stored elsewhere.
+
+If the primary device is lost while the backup key still works, the service can authenticate the user using a credential already bound to the account before the incident. This differs from a completely unauthenticated person asking to attach a new key.
+
+Two copies relying on the same sync account do not necessarily provide the same independence as two separately managed methods. When designing backups, consider shared failure causes rather than merely counting devices shown in the UI.
+
+## 5. Branching based on usable authenticators
+
+### 5.1. An enrolled authenticator remains
+
+A user reports a lost phone but still has a backup key. Illustrative flow:
+
+1. Create an authenticator replacement request on the official domain.
+2. Require fresh authentication using the enrolled backup key.
+3. Verify the evidence and bind the outcome to the specific replacement request.
+4. Permit registering the new credential according to policy.
+5. Test-authenticate with the new credential before finalizing the switch.
+6. Revoke the lost credential if determined to no longer be safe.
+7. Notify of the change and handle related sessions based on incident status.
+
+NIST encourages having multiple authenticators to reduce the need for account recovery, while requiring controls when binding new authenticators. NIST also distinguishes changing factors while still able to authenticate with another authenticator from account recovery when necessary authentication capability is lost. [NIST SP 800-63B-4, Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/)
+
+### 5.2. All authenticators are lost
+
+If the user has no usable credentials left, prompting "please use your old passkey" solves nothing. The service needs a dedicated recovery policy suited to the account type and pre-established evidence.
+
+For instance, the service may accept a recovery code to open a limited recovery case, then apply additional verification steps before permitting new authenticator enrollment. Accounts with severe takeover consequences may require a review process distinct from regular accounts.
+
+The key point is accurately recording the evidence source. Presenting a valid recovery code does not turn into a phishing-resistant authentication event.
+
+## 6. A new credential does not prove who requested recovery
+
+Consider this scenario:
+
+```text
+Attacker compromises victim's mailbox
+    -> opens recovery link
+    -> registers a passkey on attacker's device
+    -> authenticates successfully with the newly created passkey
+```
+
+The final signature can be completely valid. It proves control of the new key, but cannot answer whether that key was attached to the right account with the account owner's permission.
+
+This is a critical design deduction from separating **credential authentication** from **credential enrollment authorization**. Merging the two steps lets a system turn a weak recovery session into strong access simply by letting whoever holds the session create a passkey.
+
+An illustrative state model:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu khôi phục] --> B{Còn authenticator đã đăng ký?}
-    B -->|Có| C[Xác thực lại bằng credential cũ]
-    C --> D[Ủy quyền thay authenticator]
-    B -->|Không| E[Kiểm tra bằng chứng recovery]
-    E --> F[Phiên khôi phục có giới hạn]
-    F --> G[Áp dụng chính sách cấp lại quyền]
+    A[Recovery request] --> B{Enrolled authenticator remains?}
+    B -->|Yes| C[Re-authenticate with old credential]
+    C --> D[Authorize authenticator replacement]
+    B -->|No| E[Verify recovery evidence]
+    E --> F[Limited recovery session]
+    F --> G[Apply re-grant policy]
     G --> D
-    D --> H[Đăng ký credential mới]
-    H --> I[Xác thực bằng credential mới]
-    I --> J[Hoàn tất khôi phục và xử lý session]
+    D --> H[Enroll new credential]
+    H --> I[Authenticate with new credential]
+    I --> J[Complete recovery and handle sessions]
 ```
 
-Nếu chính sách ở bước G chưa đạt, dịch vụ giữ yêu cầu ở trạng thái giới hạn hoặc chuyển sang xét duyệt. Thành công ở bước I không được dùng để bỏ qua một điều kiện chưa đạt ở bước G.
+If policy at step G is not satisfied, the service keeps the request in a limited state or routes to review. Success at step I must never be used to bypass an unmet condition at step G.
 
-## 7. Ví dụ chính sách ở tầng ứng dụng
+## 7. Application-layer policy example
 
-Đoạn giả mã sau mô tả việc cấp quyền cho một thao tác cụ thể. Nó sử dụng kết quả xác minh do máy chủ tạo ra và không tự triển khai WebAuthn.
+The pseudocode below illustrates authorizing a specific operation. It consumes server-generated verification results and does not implement WebAuthn itself.
 
 ```text
 authorizeAuthenticatorReplacement(requestId, authenticatedSession):
@@ -197,100 +197,100 @@ authorizeAuthenticatorReplacement(requestId, authenticatedSession):
         )
 ```
 
-Các tên như `serverEvidence` và `recoveryPolicySatisfied` biểu diễn dữ liệu tin cậy do backend tạo. Client không được gửi một cờ `true` để tự xác nhận rằng chính sách đã đạt.
+Names like `serverEvidence` and `recoveryPolicySatisfied` represent trusted backend-generated data. The client cannot send a `true` flag to self-certify that policy has been met.
 
-Thiết kế minh họa sử dụng ba ràng buộc:
+The illustrative design uses three constraints:
 
-1. **Đúng tài khoản và yêu cầu:** bằng chứng của tài khoản A không thể dùng cho yêu cầu của tài khoản B.
-2. **Đúng mục đích:** bằng chứng cho thao tác đăng nhập không mặc nhiên cấp quyền thay authenticator.
-3. **Đúng thời điểm và số lần:** quyền ngắn hạn được tiêu thụ nguyên tử, tránh hai yêu cầu đồng thời cùng sử dụng một bằng chứng.
+1. **Right account and request:** evidence for account A cannot be used for a request on account B.
+2. **Right purpose:** evidence for a sign-in operation does not implicitly grant permission to replace an authenticator.
+3. **Right timing and usage count:** short-lived grants are consumed atomically, preventing two concurrent requests from reusing one piece of evidence.
 
-Quyền trả về chỉ cho phép đăng ký credential thay thế. Nó chưa phải session đăng nhập đầy đủ và chưa cấp quyền đổi địa chỉ recovery, xuất dữ liệu hoặc thực hiện giao dịch.
+The returned grant only permits registering a replacement credential. It is not yet a full login session and does not authorize changing recovery addresses, exporting data, or executing transactions.
 
-Sau khi đăng ký, ứng dụng phải hoàn tất bước xác thực bằng credential mới, ghi nhận kết quả recovery và quyết định quyền của session theo chính sách. Đây là bước độc lập với quyền đăng ký vừa được cấp.
+After enrollment, the app must complete an authentication step using the new credential, record the recovery outcome, and determine session permissions per policy. This step is independent of the registration grant just issued.
 
-## 8. Recovery token, recovery code và session cần được kiểm soát riêng
+## 8. Recovery tokens, recovery codes, and sessions must be controlled separately
 
-### 8.1. Token có hạn dùng không trở thành yếu tố chống phishing
+### 8.1. Expiring tokens do not become phishing-resistant factors
 
-Đối với đặt lại mật khẩu, OWASP khuyến nghị token ngẫu nhiên an toàn, đủ dài, lưu an toàn, dùng một lần và hết hạn; đồng thời kiểm soát lạm dụng và tránh tiết lộ sự tồn tại của tài khoản qua phản hồi. [OWASP, Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+For password resets, OWASP recommends cryptographically random tokens of sufficient length, stored securely, single-use, and expiring; alongside abuse controls and avoiding leaking account existence via responses. [OWASP, Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Các thuộc tính này giúp bảo vệ token. Chúng không tạo ra ràng buộc mật mã với đúng bên xác minh tương đương WebAuthn. Trong thiết kế minh họa, token recovery chỉ mở một phạm vi thao tác đã định nghĩa.
+These properties protect the token. They do not create cryptographic binding to the right verifier equivalent to WebAuthn. In the illustrative design, a recovery token only opens a defined scope of operations.
 
-Ví dụ:
+Example:
 
 ```text
 RECOVERY_LIMITED:
-    được xem tiến độ hồ sơ khôi phục của chính tài khoản
-    được gửi bằng chứng bổ sung qua luồng được cho phép
-    không được thay email recovery
-    không được tắt toàn bộ MFA
-    không được truy cập dữ liệu nhạy cảm
+    allowed to view recovery case progress for the account itself
+    allowed to submit additional evidence through permitted flows
+    not allowed to change recovery email
+    not allowed to disable all MFA
+    not allowed to access sensitive data
 ```
 
-Quyền cụ thể cần được kiểm tra tại backend cho từng endpoint. Ẩn nút trên giao diện không tạo ra giới hạn quyền.
+Specific permissions must be checked on the backend for every endpoint. Hiding buttons in the UI creates no permission boundary.
 
-### 8.2. Session đang tồn tại cũng cần được xem xét
+### 8.2. Existing sessions must also be considered
 
-OWASP khuyến nghị xác thực lại khi thay yếu tố MFA, không chỉ dựa vào session đang hoạt động, và cân nhắc kiểm soát rủi ro cùng thông báo độc lập. Một cookie phiên bị chiếm có thể cho phép kẻ tấn công yêu cầu thay authenticator. [OWASP, Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
+OWASP recommends re-authentication when changing MFA factors rather than relying solely on an active session, and considering risk controls alongside independent notifications. A stolen session cookie can let an attacker request replacing an authenticator. [OWASP, Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
 
-Áp dụng vào ví dụ của bài:
+Applied to this lesson's example:
 
-- Yêu cầu một bằng chứng mới cho thao tác thay credential nhạy cảm.
-- Gắn thời điểm và mục đích xác thực lại với yêu cầu đang xử lý.
-- Khi hoàn tất recovery, thay định danh session và vô hiệu hóa quyền recovery tạm.
-- Nếu có dấu hiệu chiếm đoạt, thu hồi session và refresh token liên quan theo chính sách sự cố.
-- Gửi thông báo tới kênh đã thiết lập, tránh chỉ thông báo qua địa chỉ vừa được thay trong cùng yêu cầu.
+- Require fresh evidence for sensitive credential-replacement actions.
+- Bind the re-authentication timestamp and purpose to the request being processed.
+- Upon completing recovery, rotate session identifiers and invalidate temporary recovery grants.
+- If signs of compromise exist, revoke related sessions and refresh tokens per incident policy.
+- Send notifications to established channels, avoiding notifying only via an address newly changed in the same request.
 
-Chống phishing tại bước đăng nhập không thay thế bảo vệ session sau đăng nhập.
+Phishing resistance at sign-in does not replace post-login session protection.
 
-## 9. Ba tình huống để vận dụng
+## 9. Three scenarios to apply
 
-### Tình huống A — Mất điện thoại, còn khóa dự phòng
+### Scenario A — Lost phone, backup key remains
 
-An có một khóa dự phòng được đăng ký từ trước. An dùng khóa đó xác thực lại tại miền chính thức rồi đăng ký thiết bị mới.
+An has a pre-registered backup key. An uses that key to re-authenticate on the official domain and then enrolls a new device.
 
-**Quyết định thiết kế:** ưu tiên credential còn sử dụng được. Không buộc An đi qua một kênh recovery yếu hơn chỉ vì đã chọn nút “Mất điện thoại”. Vẫn cần xử lý credential và session của thiết bị bị mất theo mức rủi ro thực tế.
+**Design decision:** prioritize the still-usable credential. Do not force An through a weaker recovery channel just because she clicked "Lost phone." Still handle the lost device's credential and sessions according to actual risk level.
 
-### Tình huống B — Chỉ còn recovery code
+### Scenario B — Only recovery code remains
 
-Bình có recovery code nhưng không còn authenticator dùng hằng ngày.
+Binh has a recovery code but no remaining everyday authenticator.
 
-**Quyết định thiết kế:** chấp nhận code trong phạm vi chính sách recovery đã công bố. Không ghi sự kiện này thành `phishing_resistant_authentication`. Với tài khoản đặc quyền của Bình, ví dụ yêu cầu xét duyệt bổ sung phải hoàn tất trước khi cấp quyền gắn khóa mới.
+**Design decision:** accept the code within the published recovery policy scope. Do not log this event as `phishing_resistant_authentication`. For Binh's privileged account, for instance, require additional review to complete before granting permission to attach a new key.
 
-Nếu người giữ code thực ra là kẻ tấn công, việc họ tạo được một passkey không làm điều kiện xét duyệt biến mất.
+If the holder of the code is actually an attacker, their ability to create a passkey does not make the review requirement disappear.
 
-### Tình huống C — Hỗ trợ viên nhận yêu cầu tắt MFA
+### Scenario C — Support agent receives request to disable MFA
 
-Một người cung cấp đúng tên, ngày sinh và ảnh giấy tờ qua kênh hỗ trợ, rồi yêu cầu hỗ trợ viên tắt MFA ngay.
+Someone provides accurate name, date of birth, and document photos via support, then asks the agent to disable MFA immediately.
 
-**Quyết định thiết kế:** thông tin cá nhân có vẻ thuyết phục không tự tạo ra một authenticator chống phishing. Hỗ trợ viên cần đi qua quy trình recovery được ủy quyền, với bằng chứng và phạm vi thao tác rõ ràng; không được dùng quyền hỗ trợ để tự tạo đường bỏ qua kiểm soát.
+**Design decision:** plausible-looking personal data does not create a phishing-resistant authenticator. The support agent must go through an authorized recovery workflow with clear evidence and operation scope; support privileges must not be used to carve out a control bypass.
 
-Thời gian chờ hoặc thông báo có thể hỗ trợ phát hiện bất thường, nhưng không thay thế bằng chứng đủ để cấp lại quyền.
+Waiting periods or notifications can aid anomaly detection, but do not replace sufficient evidence to re-grant access.
 
-## 10. Giới hạn của yếu tố chống phishing
+## 10. Limits of phishing-resistant factors
 
-Phishing resistance xử lý một nhóm đe dọa cụ thể. Nó không tự giải quyết toàn bộ các trường hợp sau:
+Phishing resistance addresses a specific threat class. It does not automatically solve all of the following:
 
-- Mã độc điều khiển thiết bị hoặc trình duyệt hợp lệ.
-- Cookie bị đánh cắp sau một lần xác thực thành công.
-- Lỗ hổng tại ứng dụng trên origin được tin cậy.
-- Quyền hỗ trợ hoặc quản trị bị lạm dụng.
-- Đăng ký credential mới được ủy quyền sai.
-- Người dùng bị lừa thực hiện một hành động thật trên dịch vụ thật.
+- Malware controlling a legitimate device or browser.
+- Cookies stolen after a successful authentication.
+- Application vulnerabilities on a trusted origin.
+- Abused support or administrative privileges.
+- Improperly authorized enrollment of a new credential.
+- Users tricked into performing a genuine action on the genuine service.
 
-Vì vậy, khi thiết kế account recovery, cần mô tả rõ **bằng chứng nào đã được kiểm tra, credential nào đã có từ trước, hành động nào được cấp phép và session nào được cấp sau cùng**.
+Therefore, when designing account recovery, clearly state **which evidence was checked, which credential existed beforehand, which action was authorized, and which session was granted at the end**.
 
-Một thiết kế có passkey ở đầu vào nhưng bỏ qua các câu hỏi này vẫn có thể tạo điều kiện chiếm đoạt tài khoản qua recovery.
+A design with passkeys at the front door that skips these questions can still enable account takeover via recovery.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Vì sao một TOTP chỉ dùng một lần vẫn có thể bị phishing theo thời gian thực?
-2. Một khóa USB hiển thị OTP có tự động tương đương khóa bảo mật FIDO2 không?
-3. UP khác UV như thế nào khi người dùng thay authenticator?
-4. Vì sao chữ ký hợp lệ của passkey vừa tạo chưa chứng minh chủ tài khoản đã yêu cầu recovery?
-5. Nếu còn khóa dự phòng đã đăng ký, dịch vụ nên phân nhánh yêu cầu mất điện thoại ra sao?
-6. Một phiên recovery có giới hạn cần bị chặn những hành động nhạy cảm nào?
-7. Khi sử dụng passkey đồng bộ, cần xem xét thêm sự phụ thuộc nào trong phương án dự phòng?
+1. Why can a single-use TOTP still be phished in real time?
+2. Is a USB token displaying OTP automatically equivalent to a FIDO2 security key?
+3. How does UP differ from UV when a user replaces an authenticator?
+4. Why does a valid signature from a newly created passkey not prove the account owner requested recovery?
+5. If an enrolled backup key remains, how should the service branch a lost-phone request?
+6. Which sensitive actions must be blocked in a limited recovery session?
+7. When using synced passkeys, what additional dependencies must be examined in backup planning?
 
-Điểm cần giải thích được sau bài học: yếu tố chống phishing hỗ trợ xác thực với đúng dịch vụ; còn việc cấp lại quyền kiểm soát tài khoản phải dựa trên một quy trình recovery được ủy quyền và kiểm soát riêng.
+Takeaway to be able to explain after the lesson: phishing-resistant factors support authenticating with the right service; re-granting account control must rely on a separately authorized and controlled recovery process.

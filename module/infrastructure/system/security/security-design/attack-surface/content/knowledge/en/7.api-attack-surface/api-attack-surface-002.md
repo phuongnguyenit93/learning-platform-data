@@ -1,16 +1,16 @@
 # REST endpoint
 
-REST API thường được tổ chức quanh các tài nguyên như người dùng, đơn hàng, hóa đơn, hồ sơ hoặc thiết bị. Client truy cập tài nguyên thông qua các URI và sử dụng HTTP method để đọc hoặc thay đổi trạng thái. Mỗi tổ hợp host, path, method, phiên bản API và quyền truy cập tạo nên một bề mặt tương tác cần được kiểm kê.
+REST APIs are typically organized around resources such as users, orders, invoices, profiles, or devices. Clients access resources through URIs and use HTTP methods to read or modify state. Each combination of host, path, method, API version, and access permissions creates an interaction surface that must be inventoried.
 
-**REST endpoint** là điểm cuối HTTP mà client sử dụng để tương tác với tài nguyên hoặc chức năng của một dịch vụ theo cách thiết kế REST. Endpoint thường được mô tả bằng hostname, path, method, tham số, schema request/response và cơ chế bảo mật. Một route có thể hỗ trợ nhiều method; mỗi method có hành vi, dữ liệu và yêu cầu quyền riêng.
+A **REST endpoint** is an HTTP endpoint that clients use to interact with a service's resource or function following REST design principles. An endpoint is typically described by its hostname, path, method, parameters, request/response schemas, and security mechanisms. One route can support multiple methods; each method has its own behavior, data, and permission requirements.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, kiểm kê REST endpoint giúp xác định API nào đang được công bố, ai có thể gọi, tài nguyên và thuộc tính nào có thể truy cập, các dịch vụ nào được gọi tiếp và kiểm soát nào đang bảo vệ luồng đó. Mục tiêu là phát hiện điểm vào bị bỏ sót, quyền vượt quá nhu cầu, dữ liệu bị lộ và những đường kết nối có thể làm tăng tác động khi endpoint bị lạm dụng.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, inventorying REST endpoints helps identify which APIs are exposed, who can call them, which resources and attributes can be accessed, which downstream services are called, and which controls protect that flow. The goal is to uncover missed entry points, excessive permissions, exposed data, and connection paths that could amplify impact if an endpoint is abused.
 
-## 1. REST endpoint là gì?
+## 1. What is a REST endpoint?
 
-REST (Representational State Transfer) là phong cách kiến trúc dùng các tài nguyên, representation và giao diện thống nhất để xây dựng hệ thống phân tán. Trong HTTP, tài nguyên thường được định danh bằng URI; client dùng method để thể hiện hành động và trao đổi representation, phổ biến là JSON.
+REST (Representational State Transfer) is an architectural style that uses resources, representations, and a uniform interface to build distributed systems. Over HTTP, resources are typically identified by URIs; clients use methods to express actions and exchange representations, commonly JSON.
 
-Ví dụ:
+Example:
 
 ~~~~http
 GET /api/v1/orders/ord-1042 HTTP/1.1
@@ -19,269 +19,269 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ~~~~
 
-Request trên truy cập tài nguyên đơn hàng có định danh ord-1042. Hostname xác định dịch vụ; path xác định tài nguyên; method GET thể hiện ý định đọc; header Accept cho biết loại representation client mong muốn; Authorization mang thông tin xác thực.
+The request above accesses the order resource with identifier `ord-1042`. The hostname identifies the service; the path identifies the resource; the GET method expresses a read intent; the Accept header specifies the representation type the client expects; Authorization carries authentication credentials.
 
-Một endpoint cần được hiểu trong ngữ cảnh đầy đủ:
+An endpoint must be understood in its full context:
 
-- **Host/base URL:** nơi API được cung cấp, ví dụ hostname public, internal hoặc partner.
-- **Path:** đường dẫn định danh tài nguyên hoặc collection.
-- **Method:** hành động HTTP được hỗ trợ.
-- **Version:** phiên bản API hoặc hợp đồng tương thích.
-- **Parameters:** path, query, header và body parameters.
-- **Request/response schema:** cấu trúc, kiểu dữ liệu, giới hạn và trường có thể xuất hiện.
-- **Authentication:** cách xác định client hoặc người dùng.
-- **Authorization:** tài nguyên, thao tác và thuộc tính mà danh tính được phép sử dụng.
-- **Dependencies:** gateway, service, queue, database và nhà cung cấp được gọi trong quá trình xử lý.
+- **Host/base URL:** where the API is served, such as a public, internal, or partner hostname.
+- **Path:** the route identifying the resource or collection.
+- **Method:** the supported HTTP action.
+- **Version:** the API or compatibility contract version.
+- **Parameters:** path, query, header, and body parameters.
+- **Request/response schema:** structure, data types, limits, and fields that may appear.
+- **Authentication:** how the client or user is identified.
+- **Authorization:** resources, actions, and attributes the identity is allowed to use.
+- **Dependencies:** gateways, services, queues, databases, and providers called during processing.
 
-Chỉ ghi một URL trong inventory là chưa đủ. Cùng một URI có thể có GET và DELETE với tác động khác nhau; cùng một method có thể trả dữ liệu khác nhau tùy danh tính, tenant hoặc trạng thái tài nguyên.
+Recording only a URL in an inventory is insufficient. The same URI can have GET and DELETE with vastly different impacts; the same method can return different data depending on identity, tenant, or resource state.
 
-## 2. Tổ chức endpoint theo tài nguyên
+## 2. Organizing endpoints by resource
 
-Thiết kế REST thường dùng danh từ để đặt tên tài nguyên và biểu diễn quan hệ giữa chúng. Ví dụ:
+REST design typically uses nouns to name resources and represent relationships between them. Example:
 
-| URI mẫu | Tài nguyên | Mục đích thường gặp |
+| Sample URI | Resource | Common Purpose |
 |---|---|---|
-| /api/v1/users | Collection người dùng | Liệt kê hoặc tạo người dùng theo quyền |
-| /api/v1/users/{userId} | Một người dùng | Đọc, cập nhật hoặc xóa người dùng cụ thể |
-| /api/v1/orders | Collection đơn hàng | Tìm kiếm, liệt kê hoặc tạo đơn |
-| /api/v1/orders/{orderId} | Một đơn hàng | Đọc hoặc thay đổi đơn theo trạng thái |
-| /api/v1/orders/{orderId}/items | Các dòng hàng của đơn | Truy cập thành phần thuộc đơn hàng |
-| /api/v1/invoices/{invoiceId} | Hóa đơn | Đọc hóa đơn theo quyền và phạm vi dữ liệu |
+| /api/v1/users | User collection | List or create users according to permissions |
+| /api/v1/users/{userId} | A single user | Read, update, or delete a specific user |
+| /api/v1/orders | Order collection | Search, list, or create orders |
+| /api/v1/orders/{orderId} | A single order | Read or modify an order based on state |
+| /api/v1/orders/{orderId}/items | Line items of an order | Access components belonging to the order |
+| /api/v1/invoices/{invoiceId} | Invoice | Read an invoice according to permissions and data scope |
 
-Path parameter như {orderId} là định danh tài nguyên, không phải bằng chứng rằng caller có quyền truy cập tài nguyên đó. Server phải kiểm tra quyền trên đối tượng được yêu cầu sau khi xác thực danh tính.
+A path parameter like `{orderId}` is a resource identifier, not proof that the caller has permission to access that resource. The server must check permissions on the requested object after authenticating the identity.
 
-### Collection và resource
+### Collections and resources
 
-Collection là tập hợp tài nguyên, thường được dùng để tìm kiếm hoặc tạo mới. Resource là một đối tượng cụ thể. Quyền trên collection không tự động đồng nghĩa với quyền trên mọi resource bên trong collection.
+A collection is a set of resources, typically used for searching or creating new entries. A resource is a specific object. Permission on a collection does not automatically imply permission on every resource inside that collection.
 
-Ví dụ, người dùng có thể được phép GET /orders để xem các đơn của mình. Server cần áp dụng bộ lọc quyền ở phía máy chủ để kết quả chỉ chứa đơn thuộc tài khoản hoặc tenant được phép. Nếu client truyền userId hoặc tenantId tùy ý trong query, server không được tin giá trị đó như bằng chứng phân quyền.
+For example, a user may be permitted to `GET /orders` to view their own orders. The server must apply a server-side permission filter so that results only contain orders belonging to the authorized account or tenant. If the client passes an arbitrary `userId` or `tenantId` in the query, the server must not trust that value as authorization proof.
 
-### Sub-resource và hành động nghiệp vụ
+### Sub-resources and business actions
 
-Sub-resource biểu diễn quan hệ giữa tài nguyên, chẳng hạn /orders/{orderId}/items. Một số hành động nghiệp vụ không tự nhiên là thao tác CRUD thuần túy, như hoàn tiền, phê duyệt hoặc gửi lại hóa đơn. Có thể mô hình hóa chúng thành resource hoặc action endpoint rõ ràng, nhưng cần mô tả chính xác quyền, trạng thái và tác động.
+Sub-resources represent relationships between resources, such as `/orders/{orderId}/items`. Some business actions do not naturally fit pure CRUD operations, such as refunds, approvals, or resending invoices. They can be modeled as explicit resources or action endpoints, provided their permissions, state transitions, and impact are accurately described.
 
-Không nên tạo endpoint hành động chung có quyền quá rộng, chẳng hạn một route cho phép truyền tên thao tác tùy ý rồi thực thi trên tài nguyên. Mỗi thao tác quan trọng cần có hợp đồng, quyền và điều kiện nghiệp vụ được xác định.
+Avoid creating generic action endpoints with overly broad permissions, such as a route that accepts an arbitrary operation name and executes it on a resource. Every critical operation needs a clearly defined contract, permissions, and business preconditions.
 
-## 3. Các thành phần của một REST endpoint
+## 3. Components of a REST endpoint
 
-Một inventory hữu ích cần ghi lại nhiều hơn method và path:
+A useful inventory needs to capture more than method and path:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to Answer |
 |---|---|
-| Host và base path | Endpoint nằm trên hostname nào, thuộc môi trường nào? |
-| Path và resource | Tài nguyên nào được định danh? |
-| Method | Endpoint đọc, tạo, thay thế, cập nhật hay xóa? |
-| Path parameter | ID nào được truyền trong URI và server xác minh quyền ra sao? |
-| Query parameter | Có lọc, sắp xếp, phân trang hoặc mở rộng dữ liệu không? |
-| Header | Có version, content type, correlation ID, conditional request hoặc thông tin xác thực nào? |
-| Request body | Client có thể gửi trường nào, kích thước và định dạng ra sao? |
-| Response | Trả về trường nào, status code nào và dữ liệu có nhạy cảm không? |
-| Authentication | Client được nhận diện bằng session, token, mTLS hay cơ chế khác? |
-| Authorization | Quyền được kiểm tra theo chức năng, đối tượng, tenant và thuộc tính thế nào? |
-| Dependencies | Endpoint gọi service, queue, database hoặc nhà cung cấp nào? |
-| Controls | Validation, rate limit, logging, gateway policy và giám sát nào đang áp dụng? |
+| Host and base path | Which hostname does the endpoint reside on, and in which environment? |
+| Path and resource | Which resource is identified? |
+| Method | Does the endpoint read, create, replace, update, or delete? |
+| Path parameter | Which IDs are passed in the URI and how does the server verify permissions? |
+| Query parameter | Are filtering, sorting, pagination, or data expansion supported? |
+| Header | Are there version, content type, correlation ID, conditional request, or authentication headers? |
+| Request body | Which fields can the client send, and what are the size and format limits? |
+| Response | Which fields and status codes are returned, and is the data sensitive? |
+| Authentication | Is the client identified by session, token, mTLS, or another mechanism? |
+| Authorization | How are permissions checked by function, object, tenant, and attribute? |
+| Dependencies | Which services, queues, databases, or providers does the endpoint call? |
+| Controls | What validation, rate limiting, logging, gateway policies, and monitoring are applied? |
 
-### Path, query và header parameters
+### Path, query, and header parameters
 
-Path parameter thường chọn tài nguyên cụ thể, ví dụ /users/{userId}. Query parameter thường điều khiển cách tìm kiếm hoặc biểu diễn kết quả, ví dụ ?status=pending&page=2. Header có thể mang thông tin xác thực, content negotiation, caching hoặc tracing.
+Path parameters typically select a specific resource, e.g., `/users/{userId}`. Query parameters typically control how results are searched or represented, e.g., `?status=pending&page=2`. Headers may carry authentication information, content negotiation, caching, or tracing.
 
-Mỗi tham số cần được kiểm tra kiểu dữ liệu, độ dài, giá trị cho phép, cách chuẩn hóa và tác động khi kết hợp. Đặc biệt, tham số chọn tenant, user, role hoặc trạng thái không được tin cậy chỉ vì client đã đăng nhập.
+Each parameter must be validated for data type, length, allowed values, normalization, and combined effects. In particular, parameters selecting a tenant, user, role, or state must never be trusted merely because the client is logged in.
 
-### Request body và response schema
+### Request body and response schemas
 
-Request body cần có schema rõ ràng: trường bắt buộc, kiểu dữ liệu, giới hạn kích thước, enum, định dạng và quan hệ giữa các trường. Response schema cũng cần được giới hạn để không vô tình trả thêm thuộc tính nội bộ như password hash, secret, token, cờ quản trị hoặc metadata không dành cho client.
+The request body needs a clear schema: required fields, data types, size limits, enums, formats, and cross-field relationships. Response schemas also need to be restricted so they do not inadvertently return internal attributes such as password hashes, secrets, tokens, admin flags, or metadata not intended for the client.
 
-Chỉ cho phép những trường mà chức năng cần nhận hoặc trả về. Không tự động bind toàn bộ JSON request vào object nội bộ nếu điều đó có thể cho phép client sửa trường nhạy cảm.
+Allow only the fields the function needs to receive or return. Do not automatically bind the entire JSON request into an internal object if doing so allows clients to modify sensitive fields.
 
-## 4. HTTP method và hành vi endpoint
+## 4. HTTP methods and endpoint behavior
 
-REST API sử dụng HTTP method để thể hiện hành động. Một số method phổ biến:
+REST APIs use HTTP methods to express actions. Common methods include:
 
-| Method | Cách dùng thường gặp | Điểm cần kiểm soát |
+| Method | Common Usage | Points to Control |
 |---|---|---|
-| GET | Đọc resource hoặc collection | Quyền đọc, lọc theo tenant, dữ liệu trả về và cache |
-| HEAD | Lấy metadata tương tự GET | Không tiết lộ metadata của resource ngoài quyền |
-| POST | Tạo resource hoặc gửi yêu cầu xử lý | Xác thực, quyền tạo, validation, chống lặp và rate limit |
-| PUT | Thay thế trạng thái resource | Quyền ghi, phạm vi thay thế và kiểm tra dữ liệu |
-| PATCH | Cập nhật một phần resource | Quyền theo từng trường và loại patch được hỗ trợ |
-| DELETE | Xóa hoặc yêu cầu xóa resource | Quyền xóa, trạng thái nghiệp vụ, phụ thuộc và audit |
-| OPTIONS | Công bố tùy chọn giao tiếp hoặc xử lý CORS preflight | Cấu hình Allow/CORS và thông tin được tiết lộ |
+| GET | Read a resource or collection | Read permissions, tenant filtering, returned data, and caching |
+| HEAD | Retrieve metadata similar to GET | Do not leak metadata of unauthorized resources |
+| POST | Create a resource or submit a processing request | Authentication, creation permissions, validation, duplicate prevention, and rate limits |
+| PUT | Replace resource state | Write permissions, replacement scope, and data validation |
+| PATCH | Partially update a resource | Field-level permissions and supported patch formats |
+| DELETE | Delete or request deletion of a resource | Delete permissions, business state, dependencies, and auditing |
+| OPTIONS | Advertise communication options or handle CORS preflight | Allow/CORS configuration and disclosed information |
 
-Method là một phần của danh tính endpoint. GET /users/{id} và DELETE /users/{id} không phải cùng một quyền. Một API specification có thể khai báo method nhưng gateway hoặc backend thực tế có cấu hình khác; cần đối chiếu cả các lớp.
+The method is part of the endpoint's identity. `GET /users/{id}` and `DELETE /users/{id}` do not share the same permissions. An API specification might declare a method while the actual gateway or backend has a different configuration; all layers must be reconciled.
 
-Không dùng GET hoặc HEAD để thực hiện thay đổi trạng thái nghiệp vụ. Các thao tác tạo, sửa hoặc xóa cần dùng method và cơ chế bảo vệ phù hợp. Với POST có thể được gửi lại sau timeout, hãy thiết kế idempotency cho giao dịch quan trọng.
+Do not use GET or HEAD to perform business state changes. Creation, modification, or deletion operations require appropriate methods and safeguards. For POST requests that may be retried after timeouts, design idempotency for critical transactions.
 
-## 5. Xác thực API
+## 5. API authentication
 
-Authentication xác định client hoặc người dùng đang gọi API. Một số mô hình thường gặp:
+Authentication identifies the client or user calling the API. Common models include:
 
-- **Session/cookie:** thường dùng với ứng dụng web; cần quản lý phiên, cookie flags và bảo vệ CSRF.
-- **Bearer token:** client gửi access token trong Authorization header; server kiểm tra chữ ký hoặc introspection, issuer, audience, thời hạn và scope.
-- **API key:** nhận diện ứng dụng hoặc tích hợp; cần giới hạn quyền, bảo vệ khi lưu và xoay vòng. API key đơn lẻ không nên được xem như xác thực người dùng có đặc quyền.
-- **Mutual TLS (mTLS):** hai phía xác thực chứng thư trong kết nối TLS, thường dùng giữa dịch vụ hoặc đối tác.
-- **Workload identity:** danh tính được cấp cho workload để gọi dịch vụ khác, thường gắn với nền tảng và quyền ngắn hạn.
+- **Session/cookie:** commonly used with web applications; requires session management, cookie flags, and CSRF protection.
+- **Bearer token:** client sends an access token in the Authorization header; server verifies signature or introspection, issuer, audience, expiration, and scopes.
+- **API key:** identifies an application or integration; requires scoped permissions, secure storage, and rotation. A standalone API key should not be treated as privileged user authentication.
+- **Mutual TLS (mTLS):** both parties authenticate certificates during the TLS handshake, commonly used between services or partners.
+- **Workload identity:** an identity issued to a workload to call other services, usually platform-bound and short-lived.
 
-Không nên đặt token, API key hoặc secret trong URL query vì URL có thể xuất hiện trong log, browser history, analytics hoặc referrer. Ưu tiên header hoặc cơ chế được giao thức và nền tảng hỗ trợ.
+Do not place tokens, API keys, or secrets in URL query strings because URLs can appear in logs, browser history, analytics, or referrers. Prefer headers or mechanisms supported by the protocol and platform.
 
-### Kiểm tra token
+### Token verification
 
-Với JWT hoặc token tương tự, xác minh đầy đủ các thuộc tính cần thiết như chữ ký, issuer, audience, expiration, not-before và thuật toán được phép. Không tin các claim do client tự cung cấp nếu chúng không được xác thực bởi nguồn phát hành đáng tin cậy.
+For JWTs or similar tokens, thoroughly verify required attributes such as signature, issuer, audience, expiration, not-before, and allowed algorithms. Do not trust client-supplied claims unless validated by a trusted issuer.
 
-Token hợp lệ chỉ chứng minh một danh tính hoặc quyền hạn nhất định. Nó không tự động cấp quyền truy cập mọi object hoặc mọi thao tác. Authorization phải được thực thi riêng ở endpoint và trên tài nguyên cụ thể.
+A valid token only proves a certain identity or set of grants. It does not automatically grant access to every object or operation. Authorization must be enforced separately at the endpoint and on specific resources.
 
-## 6. Phân quyền: chức năng, đối tượng và thuộc tính
+## 6. Authorization: function, object, and property
 
-Authorization quyết định danh tính đã xác thực được phép thực hiện hành động nào trên tài nguyên nào. Với REST API, cần kiểm tra ít nhất ba lớp:
+Authorization determines which actions an authenticated identity is allowed to perform on which resources. For REST APIs, check at least three layers:
 
 ### 6.1. Function-level authorization
 
-Kiểm tra caller có quyền sử dụng chức năng hoặc thao tác hay không. Ví dụ, chỉ nhân viên hỗ trợ được phép xem màn hình quản trị; chỉ vai trò tài chính được phép tạo yêu cầu hoàn tiền.
+Check whether the caller is allowed to use the function or operation. For example, only support staff may view administrative screens; only finance roles may create refund requests.
 
-Không dựa vào việc endpoint khó đoán, ẩn khỏi giao diện hoặc không có trong tài liệu công khai để bảo vệ chức năng. Server phải kiểm tra quyền ở mỗi request.
+Do not rely on an endpoint being hard to guess, hidden from the UI, or absent from public documentation to protect a function. The server must verify permissions on every request.
 
 ### 6.2. Object-level authorization
 
-Kiểm tra caller có quyền trên đúng đối tượng được định danh hay không. Đây là điểm quan trọng với path như /orders/{orderId} hoặc /documents/{documentId}.
+Check whether the caller has permission on the exact identified object. This is critical for paths like `/orders/{orderId}` or `/documents/{documentId}`.
 
-Nếu người dùng A thay ID trong request để truy cập đơn của người dùng B, server phải từ chối dù token của A hợp lệ. Lỗi thiếu kiểm tra này thường được gọi là Broken Object Level Authorization (BOLA), trước đây thường liên hệ với IDOR.
+If user A swaps the ID in a request to access user B's order, the server must reject it even though A's token is valid. Missing this check is commonly known as Broken Object Level Authorization (BOLA), previously often associated with IDOR.
 
-Không dựa vào ID khó đoán để thay thế kiểm soát quyền. UUID hoặc ID dài có thể giảm khả năng đoán, nhưng vẫn không chứng minh caller có quyền.
+Do not rely on unguessable IDs as a substitute for access controls. UUIDs or long IDs reduce guessability, but they still do not prove the caller is authorized.
 
 ### 6.3. Property-level authorization
 
-Kiểm tra caller được đọc hoặc sửa những thuộc tính nào của resource. Một người dùng có thể được phép cập nhật địa chỉ giao hàng nhưng không được sửa role, ownerId, balance, isAdmin hoặc paymentStatus.
+Check which attributes of a resource the caller is permitted to read or modify. A user may be permitted to update a shipping address but not modify `role`, `ownerId`, `balance`, `isAdmin`, or `paymentStatus`.
 
-Rủi ro có thể xảy ra khi:
+Risks can arise when:
 
-- API trả toàn bộ object nội bộ thay vì response DTO được giới hạn.
-- Server tự động bind mọi trường trong request body.
-- Client có thể gửi thêm trường không xuất hiện trên giao diện.
-- Một endpoint dùng cùng schema cho cả người dùng thường và quản trị.
+- The API returns the entire internal object instead of a restricted response DTO.
+- The server automatically binds every field in the request body.
+- Clients can send extra fields not displayed in the user interface.
+- One endpoint shares the same schema for both regular users and administrators.
 
-Hãy định nghĩa allowlist trường đọc và ghi theo vai trò, chức năng và trạng thái tài nguyên. Kiểm tra quyền thuộc tính ở server trước khi lưu hoặc trả dữ liệu.
+Define read and write field allowlists by role, function, and resource state. Enforce property-level permissions on the server before persisting or returning data.
 
-### Ma trận quyền mẫu
+### Sample permission matrix
 
-| Vai trò | Đọc đơn hàng | Tạo đơn | Sửa địa chỉ | Hoàn tiền |
+| Role | Read Orders | Create Order | Edit Address | Refund |
 |---|---|---|---|---|
-| Khách hàng | Đơn của mình | Được phép theo nghiệp vụ | Đơn của mình khi còn trạng thái cho phép | Không |
-| Hỗ trợ | Theo phạm vi ticket | Không hoặc theo quy trình riêng | Theo nhiệm vụ và phê duyệt | Không |
-| Tài chính | Theo phạm vi nghiệp vụ | Không | Không | Theo hạn mức và phê duyệt |
-| Service identity | Chỉ dữ liệu cần cho workload | Theo luồng được giao | Chỉ trường được cấp | Chỉ khi được thiết kế rõ |
+| Customer | Own orders | Permitted per business rules | Own orders while in allowed state | No |
+| Support | Within ticket scope | No, or via separate workflow | Per task and approval | No |
+| Finance | Within business scope | No | No | Within limits and approval |
+| Service identity | Only data needed for workload | Per assigned flow | Only granted fields | Only when explicitly designed |
 
-Ma trận chỉ là ví dụ. Quyền thực tế phải phản ánh nghiệp vụ, phân tách nhiệm vụ và chính sách dữ liệu của tổ chức.
+This matrix is only an example. Actual permissions must reflect business logic, separation of duties, and organizational data policies.
 
-## 7. Kiểm tra dữ liệu đầu vào và đầu ra
+## 7. Input and output validation
 
-REST endpoint thường nhận dữ liệu từ client hoặc hệ thống bên ngoài. Dữ liệu phải được xem là không đáng tin cậy cho tới khi được xác thực và kiểm tra.
+REST endpoints regularly receive data from clients or external systems. Data must be treated as untrusted until validated and verified.
 
-### Đầu vào
+### Input
 
-- Kiểm tra schema, kiểu, độ dài, định dạng và tập giá trị cho phép.
-- Giới hạn request body, số phần tử, độ sâu JSON và kích thước file.
-- Chuẩn hóa dữ liệu trước khi so sánh hoặc sử dụng.
-- Kiểm tra quan hệ giữa các trường và trạng thái nghiệp vụ.
-- Dùng truy vấn tham số hóa khi truy cập cơ sở dữ liệu.
-- Không ghép trực tiếp dữ liệu client vào câu lệnh, đường dẫn file hoặc truy vấn hệ thống.
-- Xử lý an toàn URL do client cung cấp để tránh endpoint trở thành proxy tới đích không được phép.
+- Validate schema, types, lengths, formats, and allowed value sets.
+- Limit request body size, element counts, JSON depth, and file sizes.
+- Normalize data before comparison or use.
+- Validate cross-field relationships and business state.
+- Use parameterized queries when accessing databases.
+- Never concatenate client data directly into commands, file paths, or system queries.
+- Safely handle client-provided URLs to prevent the endpoint from acting as a proxy to unauthorized destinations.
 
-### Đầu ra
+### Output
 
-- Chỉ trả các trường cần thiết cho caller.
-- Áp dụng lọc theo tenant và quyền trước khi serialize response.
-- Không trả secret, token, mật khẩu, hash xác thực hoặc cấu hình nội bộ.
-- Dùng status code và error response nhất quán, không để lộ stack trace.
-- Kiểm soát cache cho dữ liệu riêng tư và response có chứa thông tin nhạy cảm.
-- Đảm bảo log không lưu request/response body nhạy cảm nếu không có nhu cầu và kiểm soát phù hợp.
+- Return only the fields required by the caller.
+- Apply tenant and permission filtering before serializing the response.
+- Do not return secrets, tokens, passwords, authentication hashes, or internal configurations.
+- Use consistent status codes and error responses without exposing stack traces.
+- Control caching for private data and responses containing sensitive information.
+- Ensure logs do not store sensitive request/response bodies unless specifically needed with proper controls.
 
-### Content-Type và parser
+### Content-Type and parsers
 
-Chỉ chấp nhận Content-Type cần thiết cho endpoint. Xác minh dữ liệu thực tế khớp định dạng khai báo; không chỉ dựa vào tên file hoặc header do client gửi. Cấu hình parser an toàn, giới hạn kích thước và tránh bật tính năng xử lý không cần thiết.
+Accept only the Content-Type required by the endpoint. Verify that actual data matches the declared format; do not rely solely on filenames or client-sent headers. Configure parsers safely, enforce size limits, and avoid enabling unnecessary processing features.
 
-Với JSON, cần giới hạn độ sâu và số lượng phần tử. Với XML hoặc định dạng có tham chiếu ngoài, tắt tính năng không cần thiết có thể dẫn tới truy cập file hoặc tài nguyên mạng ngoài ý muốn. Với upload, cần kiểm tra loại file, nội dung, lưu trữ riêng và quy trình quét phù hợp.
+For JSON, limit nesting depth and element counts. For XML or formats supporting external references, disable unnecessary features that could lead to unintended file or network resource access. For uploads, validate file type and content, store separately, and apply appropriate scanning workflows.
 
-## 8. Query, pagination, filtering và sorting
+## 8. Querying, pagination, filtering, and sorting
 
-Các endpoint collection thường cho phép lọc, sắp xếp và phân trang. Đây là chức năng hữu ích nhưng có thể làm tăng khả năng truy cập dữ liệu và tải hệ thống.
+Collection endpoints often support filtering, sorting, and pagination. While useful, these capabilities can expand data access and system load.
 
-Các điểm cần rà soát:
+Items to review:
 
-- Mặc định giới hạn page size và áp dụng maximum page size.
-- Chỉ cho phép filter field và sort key nằm trong allowlist.
-- Kiểm tra quyền trước khi áp dụng filter để tránh truy vấn dữ liệu của tenant khác.
-- Không để client truyền trực tiếp tên cột hoặc biểu thức truy vấn vào database.
-- Giới hạn độ phức tạp, số filter, số trường mở rộng và thời gian xử lý.
-- Dùng cursor hoặc pagination ổn định cho collection lớn khi phù hợp.
-- Tránh response vô tình tiết lộ tổng số bản ghi hoặc sự tồn tại của tài nguyên ngoài quyền.
+- Enforce a default page size and a maximum page size.
+- Allow filter fields and sort keys only from an allowlist.
+- Verify permissions before applying filters to avoid querying another tenant's data.
+- Never let clients pass raw column names or query expressions directly to the database.
+- Limit query complexity, number of filters, expanded fields, and processing time.
+- Use cursors or stable pagination for large collections where appropriate.
+- Avoid responses that inadvertently leak total record counts or the existence of unauthorized resources.
 
-Ví dụ, GET /api/v1/orders?tenantId=other-tenant không được phép trả dữ liệu tenant khác chỉ vì client truyền một tenant ID hợp lệ về mặt cú pháp. Phạm vi dữ liệu phải được xác định từ danh tính và quyền đã xác thực.
+For example, `GET /api/v1/orders?tenantId=other-tenant` must never return another tenant's data simply because the client passed a syntactically valid tenant ID. Data scope must be determined from the authenticated identity and permissions.
 
-## 9. Versioning, lỗi và hợp đồng API
+## 9. Versioning, errors, and API contracts
 
-API versioning giúp quản lý thay đổi có tính tương thích. Phiên bản có thể được thể hiện trong path, header hoặc cơ chế khác. Inventory cần ghi rõ version và endpoint cũ còn hoạt động đến khi nào.
+API versioning helps manage compatibility across changes. Versions can be expressed in paths, headers, or other mechanisms. The inventory should record the version and how long legacy endpoints remain active.
 
-Khi thêm version:
+When adding a version:
 
-- Xác định hành vi, schema, method và quyền có thay đổi không.
-- Không mặc định rằng phiên bản mới kế thừa đầy đủ kiểm soát của phiên bản cũ.
-- Theo dõi endpoint deprecated và client còn sử dụng.
-- Có kế hoạch ngừng phiên bản, thông báo và kiểm tra phụ thuộc.
-- Xác minh rằng route cũ không còn là đường vòng bỏ qua kiểm soát mới.
+- Determine whether behavior, schemas, methods, and permissions change.
+- Do not assume a new version inherits all controls from the old version.
+- Track deprecated endpoints and remaining active consumers.
+- Maintain a retirement plan, notifications, and dependency checks.
+- Verify that old routes cannot act as a bypass around newer controls.
 
 ### Error handling
 
-Response lỗi nên đủ hữu ích cho client nhưng không tiết lộ chi tiết nội bộ. Không trả stack trace, truy vấn SQL, đường dẫn hệ thống, token, secret hoặc cấu trúc hạ tầng. Dùng mã lỗi ổn định và correlation/request ID để đội vận hành tra cứu log phía server.
+Error responses should be helpful enough for clients without disclosing internal details. Do not return stack traces, SQL queries, system paths, tokens, secrets, or infrastructure layout. Use stable error codes and correlation/request IDs so operations teams can look up server-side logs.
 
-Một số status code thường gặp:
+Common status codes:
 
-| Status | Ý nghĩa thường dùng | Điểm cần lưu ý |
+| Status | Common Meaning | Points to Note |
 |---|---|---|
-| 200 OK | Request thành công | Response vẫn phải tuân theo quyền và schema |
-| 201 Created | Tạo tài nguyên thành công | Location và representation không được lộ dữ liệu ngoài quyền |
-| 202 Accepted | Đã nhận yêu cầu xử lý bất đồng bộ | Theo dõi trạng thái job và quyền đọc kết quả |
-| 204 No Content | Thành công, không có response body | Không gửi body ngoài hợp đồng |
-| 400 Bad Request | Request không hợp lệ | Không tiết lộ chi tiết parser hoặc nội bộ |
-| 401 Unauthorized | Thiếu hoặc không hợp lệ thông tin xác thực | Phân biệt với lỗi phân quyền theo thiết kế |
-| 403 Forbidden | Đã hiểu request nhưng không cho phép thao tác | Cân nhắc không tiết lộ sự tồn tại của tài nguyên |
-| 404 Not Found | Không tìm thấy tài nguyên hoặc che giấu sự tồn tại | Cần nhất quán để tránh dò dữ liệu |
-| 405 Method Not Allowed | Method không được hỗ trợ cho tài nguyên | Allow cần phản ánh chính sách thực tế |
-| 409 Conflict | Xung đột trạng thái hoặc điều kiện | Không tiết lộ dữ liệu của đối tượng khác |
-| 413 Content Too Large | Request body vượt giới hạn | Áp dụng giới hạn ở gateway và ứng dụng |
-| 415 Unsupported Media Type | Content-Type không được hỗ trợ | Chỉ chấp nhận định dạng cần thiết |
-| 429 Too Many Requests | Vượt giới hạn request | Có thể kèm Retry-After theo chính sách |
-| 500 Internal Server Error | Lỗi xử lý phía server | Không đưa chi tiết stack trace ra client |
+| 200 OK | Request succeeded | Response must still comply with permissions and schema |
+| 201 Created | Resource created successfully | Location and representation must not leak unauthorized data |
+| 202 Accepted | Asynchronous processing request accepted | Track job status and result-reading permissions |
+| 204 No Content | Success, no response body | Do not send a body outside the contract |
+| 400 Bad Request | Invalid request | Do not disclose parser or internal details |
+| 401 Unauthorized | Missing or invalid credentials | Distinguish from authorization failures by design |
+| 403 Forbidden | Request understood but operation not permitted | Consider not disclosing whether the resource exists |
+| 404 Not Found | Resource not found or existence hidden | Maintain consistency to prevent data enumeration |
+| 405 Method Not Allowed | Method not supported for the resource | Allow header should reflect actual policy |
+| 409 Conflict | State or condition conflict | Do not leak data belonging to another object |
+| 413 Content Too Large | Request body exceeds limit | Enforce limits at both gateway and application |
+| 415 Unsupported Media Type | Unsupported Content-Type | Accept only required formats |
+| 429 Too Many Requests | Request limit exceeded | May include Retry-After per policy |
+| 500 Internal Server Error | Server processing error | Do not expose stack trace details to the client |
 
-## 10. Rate limit, quota và idempotency
+## 10. Rate limiting, quotas, and idempotency
 
-REST API có thể bị lạm dụng qua số lượng request lớn, request tốn tài nguyên hoặc thao tác lặp. Rate limit và quota cần được thiết kế theo rủi ro và loại endpoint.
+REST APIs can be abused via high request volumes, resource-intensive requests, or repeated operations. Rate limits and quotas must be designed based on risk and endpoint type.
 
-- Giới hạn theo danh tính, tenant, API key hoặc nguồn phù hợp.
-- Dùng mức giới hạn riêng cho đăng nhập, tìm kiếm, export, gửi OTP, tạo giao dịch và endpoint tốn tài nguyên.
-- Kết hợp giới hạn tốc độ với quota theo thời gian, concurrency và kích thước request.
-- Có cơ chế trả 429 và hướng dẫn retry phù hợp.
-- Theo dõi mẫu lưu lượng bất thường và điều chỉnh giới hạn theo hành vi hợp lệ.
-- Không chỉ dựa vào IP vì nhiều người dùng có thể dùng chung NAT hoặc attacker có thể thay đổi nguồn.
+- Limit by identity, tenant, API key, or appropriate source.
+- Use dedicated limits for login, search, export, OTP delivery, transaction creation, and resource-heavy endpoints.
+- Combine rate limits with time-based quotas, concurrency limits, and request size limits.
+- Return `429` with appropriate retry guidance.
+- Monitor abnormal traffic patterns and tune limits around legitimate behavior.
+- Do not rely solely on IP addresses, as many users may share NAT or attackers may rotate sources.
 
-Với thao tác quan trọng qua POST, có thể dùng idempotency key. Server cần lưu quan hệ giữa key, caller, endpoint và kết quả xử lý trong một khoảng thời gian phù hợp. Cùng một key không được dùng để thực hiện một giao dịch khác hoặc truy cập kết quả của caller khác.
+For critical POST operations, use an idempotency key. The server should store the mapping between key, caller, endpoint, and processing result for an appropriate duration. The same key must not be used to execute a different transaction or access another caller's result.
 
-## 11. Liên kết endpoint với gateway, service và dữ liệu
+## 11. Linking endpoints to gateways, services, and data
 
-REST endpoint thường nằm sau CDN, WAF, API gateway hoặc reverse proxy. Sau đó request có thể đi qua nhiều service, queue và kho dữ liệu. Để hiểu attack surface, cần vẽ đường đi từ caller tới tài nguyên và theo cả các kết nối đi ra.
+REST endpoints typically sit behind a CDN, WAF, API gateway, or reverse proxy. Requests may then traverse multiple services, queues, and data stores. To understand the attack surface, trace the path from caller to resource and follow outbound connections as well.
 
-Với mỗi endpoint, xác định:
+For each endpoint, determine:
 
-1. Caller là người dùng, ứng dụng, đối tác hay workload?
-2. Request đi qua DNS, CDN, WAF, gateway hoặc proxy nào?
-3. Gateway có xác thực, giới hạn method, rate limit hoặc biến đổi header không?
-4. Backend nào xử lý và trên host/workload nào?
-5. Danh tính dịch vụ sử dụng có quyền gì?
-6. Dữ liệu được đọc, ghi hoặc gửi tới dịch vụ nào?
-7. Ranh giới tin cậy nào được vượt qua?
-8. Log và trace nào cho phép nối request qua các thành phần?
+1. Is the caller a user, application, partner, or workload?
+2. Which DNS, CDN, WAF, gateway, or proxy does the request pass through?
+3. Does the gateway perform authentication, method restrictions, rate limiting, or header transformations?
+4. Which backend processes it and on which host/workload?
+5. What permissions does the service identity hold?
+6. Which data is read, written, or sent to other services?
+7. Which trust boundaries are crossed?
+8. Which logs and traces allow correlating the request across components?
 
 ~~~~mermaid
 flowchart LR
-    C["Client / đối tác"] --> W["CDN / WAF"]
+    C["Client / partner"] --> W["CDN / WAF"]
     W --> G["API Gateway"]
     G --> R["REST endpoint"]
     R --> S["Application service"]
@@ -295,62 +295,62 @@ flowchart LR
     class W,G,R,S,I,D,Q,O internal
 ~~~~
 
-Sơ đồ chỉ minh họa một luồng phổ biến. Trong hệ thống thực tế, cần thay bằng thành phần và quan hệ đã xác minh. Không giả định rằng gateway là lớp duy nhất có thể tiếp cận backend; cần kiểm tra có đường nội bộ hoặc địa chỉ upstream cho phép bỏ qua policy hay không.
+This diagram illustrates a common flow. In a real system, replace it with verified components and relationships. Do not assume the gateway is the only layer capable of reaching the backend; check whether internal paths or upstream addresses allow bypassing policy.
 
-## 12. Xây dựng REST endpoint inventory
+## 12. Building a REST endpoint inventory
 
-Một bản ghi endpoint có thể gồm các trường:
+An endpoint record may contain these fields:
 
-| Trường | Ví dụ nội dung |
+| Field | Example Content |
 |---|---|
 | Endpoint ID | API-ORD-014 |
 | Service | Order API |
 | Environment | Production |
 | Base URL/path | https://api.example.test/api/v1/orders/{orderId} |
 | Method | GET |
-| Resource/action | Đọc chi tiết đơn hàng |
-| Exposure | Internet-facing qua API gateway |
+| Resource/action | Read order details |
+| Exposure | Internet-facing via API gateway |
 | Authentication | Access token |
-| Authorization | Chủ sở hữu đơn hoặc vai trò hỗ trợ có phạm vi |
+| Authorization | Order owner or scoped support role |
 | Input | Path parameter orderId |
-| Output | Trường đơn hàng được phép đọc |
-| Data classification | Dữ liệu giao dịch và thông tin khách hàng |
+| Output | Permitted order fields |
+| Data classification | Transaction data and customer information |
 | Dependencies | Order service, database |
 | Controls | Object-level authorization, schema validation, rate limit, audit |
-| Owner | Nhóm Order Platform |
-| Evidence | OpenAPI, gateway config, test record và timestamp |
-| Lifecycle | Active, deprecated hoặc retired |
+| Owner | Order Platform team |
+| Evidence | OpenAPI, gateway config, test record, and timestamp |
+| Lifecycle | Active, deprecated, or retired |
 
-### Nguồn khám phá
+### Discovery sources
 
-- OpenAPI/Swagger và API catalog để lấy route, method, schema và security scheme.
-- Source code/framework routing để phát hiện route được khai báo.
-- API gateway, WAF, reverse proxy và service mesh để xem route và lưu lượng thực tế.
-- Cloud inventory và cấu hình mạng để liên kết endpoint với load balancer, host và workload.
-- IAM, SSO và secrets management để hiểu danh tính và quyền.
-- Application log, trace và audit log để kiểm chứng hoạt động.
-- Tài liệu tích hợp và cấu hình tenant để nhận diện API đối tác.
+- OpenAPI/Swagger and API catalogs for routes, methods, schemas, and security schemes.
+- Source code/framework routing to discover declared routes.
+- API gateways, WAFs, reverse proxies, and service meshes to inspect routes and actual traffic.
+- Cloud inventory and network configurations to link endpoints to load balancers, hosts, and workloads.
+- IAM, SSO, and secrets management to understand identities and permissions.
+- Application logs, traces, and audit logs to verify activity.
+- Integration documentation and tenant configurations to identify partner APIs.
 
-Đối chiếu endpoint được khai báo với endpoint runtime. Route có trong OpenAPI có thể chưa triển khai; route xuất hiện trong runtime có thể chưa được tài liệu hóa. Cả hai trường hợp đều cần trạng thái và owner rõ ràng.
+Reconcile declared endpoints with runtime endpoints. Routes in OpenAPI may not yet be deployed; routes appearing at runtime may not be documented. Both cases require clear status and ownership.
 
-## 13. Rà soát và kiểm thử REST endpoint có kiểm soát
+## 13. Controlled REST endpoint review and testing
 
-Trước khi kiểm thử, xác định hostname, route, method, môi trường, nguồn kiểm tra, tài khoản và dữ liệu thử được phép. Với endpoint của nhà cung cấp, cần có phạm vi và ủy quyền phù hợp. Không mở rộng sang hệ thống hoặc tenant ngoài phạm vi.
+Before testing, define the authorized hostnames, routes, methods, environments, test sources, accounts, and test data. For vendor endpoints, ensure appropriate scope and authorization. Do not expand into out-of-scope systems or tenants.
 
-Các bước thường dùng:
+Common steps:
 
-1. Đối chiếu route và method với API specification.
-2. Kiểm tra authentication bằng tài khoản thử được cấp.
-3. Kiểm tra function-level authorization theo vai trò.
-4. Kiểm tra object-level authorization bằng các đối tượng thử thuộc phạm vi.
-5. Kiểm tra property-level authorization cho trường nhạy cảm.
-6. Kiểm tra schema validation, Content-Type, kích thước và lỗi.
-7. Xác minh pagination, filter, sort và giới hạn tài nguyên.
-8. Kiểm tra rate limit và idempotency trong môi trường phù hợp.
-9. Đối chiếu log, trace và audit event để xác nhận request được xử lý đúng.
-10. Ghi bằng chứng, giới hạn và trạng thái khắc phục.
+1. Reconcile routes and methods against the API specification.
+2. Test authentication using provisioned test accounts.
+3. Test function-level authorization by role.
+4. Test object-level authorization using in-scope test objects.
+5. Test property-level authorization for sensitive fields.
+6. Test schema validation, Content-Type handling, size limits, and error handling.
+7. Verify pagination, filtering, sorting, and resource limits.
+8. Test rate limits and idempotency in an appropriate environment.
+9. Check logs, traces, and audit events to confirm requests are handled properly.
+10. Record evidence, limitations, and remediation status.
 
-Ví dụ request đọc tới endpoint thử nghiệm đã được cấp quyền:
+Example read request to an authorized test endpoint:
 
 ~~~~bash
 curl --request GET \
@@ -359,80 +359,80 @@ curl --request GET \
   "https://api.test.example.test/api/v1/orders/ord-test-1042"
 ~~~~
 
-Chỉ sử dụng hostname, token và mã tài nguyên thử đã được cấp cho môi trường kiểm thử. Không đưa token thật vào shell history, tài liệu hoặc log chia sẻ.
+Use only hostnames, tokens, and test resource identifiers provisioned for the test environment. Do not put real tokens into shell history, documentation, or shared logs.
 
-Với các thao tác làm thay đổi dữ liệu như POST, PUT, PATCH hoặc DELETE, dùng staging hoặc môi trường kiểm thử và dữ liệu giả lập. Không gửi request thay đổi tới production chỉ để xác nhận endpoint có phản hồi hay không.
+For data-modifying operations such as POST, PUT, PATCH, or DELETE, use staging or test environments with mock data. Do not send mutating requests to production merely to verify whether an endpoint responds.
 
-## 14. Các lỗi REST API thường gặp và cách giảm rủi ro
+## 14. Common REST API flaws and risk mitigation
 
-| Tình huống | Rủi ro | Biện pháp |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Thiếu object-level authorization | Người dùng truy cập dữ liệu của người khác | Kiểm tra quyền trên từng object ở server |
-| Function-level authorization yếu | Người dùng thường gọi chức năng quản trị | Kiểm tra vai trò và quyền trên từng operation |
-| Mass assignment | Client sửa trường nội bộ như role hoặc owner | Dùng DTO và allowlist trường ghi |
-| Excessive data exposure | Response trả quá nhiều thuộc tính | Dùng response schema theo vai trò và mục đích |
-| Token không kiểm tra audience/issuer/expiry | Token được chấp nhận sai ngữ cảnh | Xác minh đầy đủ claim và chữ ký |
-| Filter/pagination không giới hạn | Lộ dữ liệu hoặc tiêu hao tài nguyên | Áp dụng quyền, allowlist và giới hạn kích thước |
-| Rate limit không phù hợp | Brute force, scraping hoặc DoS logic | Giới hạn theo danh tính, tenant và mức độ tốn tài nguyên |
-| Error response chi tiết | Lộ stack trace, query hoặc cấu hình | Dùng lỗi chung và correlation ID |
-| API cũ còn hoạt động | Đường vòng bỏ qua kiểm soát mới | Theo dõi version, deprecation và tắt endpoint cũ |
-| Gateway và backend khác policy | Có thể truy cập upstream hoặc method ngoài dự kiến | Đồng bộ policy và chặn đường truy cập trực tiếp |
-| URL chứa token hoặc secret | Bí mật xuất hiện trong log và history | Dùng header hoặc cơ chế xác thực phù hợp |
-| SSRF qua URL do client cung cấp | Server gọi tới tài nguyên nội bộ hoặc đích không mong muốn | Allowlist đích, kiểm soát DNS/redirect và giới hạn egress |
+| Missing object-level authorization | Users access other users' data | Enforce per-object authorization on the server |
+| Weak function-level authorization | Regular users invoke administrative functions | Enforce role and permission checks per operation |
+| Mass assignment | Clients modify internal fields like role or owner | Use DTOs and write-field allowlists |
+| Excessive data exposure | Responses return too many attributes | Use response schemas tailored by role and purpose |
+| Token missing audience/issuer/expiry checks | Tokens accepted in the wrong context | Verify all required claims and signature |
+| Unbounded filtering/pagination | Data exposure or resource exhaustion | Enforce permissions, allowlists, and size limits |
+| Inadequate rate limits | Brute force, scraping, or logic DoS | Limit by identity, tenant, and resource cost |
+| Detailed error responses | Stack trace, query, or config disclosure | Use generic errors and correlation IDs |
+| Legacy APIs still active | Bypass around newer controls | Track versions, deprecate, and shut down old endpoints |
+| Policy mismatch between gateway and backend | Access to unexpected upstreams or methods | Synchronize policies and block direct access paths |
+| URLs containing tokens or secrets | Secrets appear in logs and history | Use headers or appropriate authentication mechanisms |
+| SSRF via client-supplied URLs | Server calls internal resources or unintended targets | Allowlist targets, control DNS/redirects, and restrict egress |
 
-Không phải mọi bất thường đều là lỗ hổng đã xác nhận. Cần tái hiện trong phạm vi cho phép, xác định điều kiện, tác động, dữ liệu và bằng chứng trước khi phân loại.
+Not every anomaly is a confirmed vulnerability. Reproduce within authorized scope and establish preconditions, impact, data involved, and evidence before classifying.
 
-## 15. Quản lý vòng đời và thay đổi API
+## 15. Managing API lifecycle and changes
 
-REST endpoint cần được theo dõi từ lúc thiết kế tới khi ngừng sử dụng:
+REST endpoints must be tracked from design through retirement:
 
-| Giai đoạn | Việc cần làm |
+| Phase | Actions Required |
 |---|---|
-| Thiết kế | Xác định resource, method, schema, authentication, authorization và dữ liệu |
-| Review | Đánh giá route mới, quyền, trường nhạy cảm, rate limit và dependency |
-| Triển khai | Cập nhật API catalog, gateway route, owner và inventory |
-| Vận hành | Theo dõi request, lỗi, quyền, lưu lượng và thay đổi cấu hình |
-| Thay đổi | Đánh giá schema, method, version, quyền và tương thích client |
-| Deprecation | Xác định client còn dùng, thông báo và thời hạn ngừng |
-| Thu hồi | Tắt route, thu hồi credential và xác minh không còn đường truy cập |
+| Design | Define resources, methods, schemas, authentication, authorization, and data |
+| Review | Evaluate new routes, permissions, sensitive fields, rate limits, and dependencies |
+| Deployment | Update API catalog, gateway routes, owner, and inventory |
+| Operations | Monitor requests, errors, permissions, traffic, and configuration changes |
+| Change | Assess schemas, methods, versions, permissions, and client compatibility |
+| Deprecation | Identify active consumers, notify them, and set retirement deadlines |
+| Retirement | Disable routes, revoke credentials, and verify no access paths remain |
 
-Gắn cập nhật inventory với pull request, API design review, CI/CD và change management. Mọi thay đổi mở thêm method, trường dữ liệu, scope hoặc hostname cần được đánh giá trước khi đưa vào production.
+Tie inventory updates to pull requests, API design reviews, CI/CD, and change management. Any change introducing new methods, data fields, scopes, or hostnames must be evaluated before production release.
 
-Khi ngừng API, kiểm tra cả route ở gateway, backend, DNS, certificate, API key, OAuth client, webhook và tài liệu tích hợp. Chỉ đánh dấu retired khi đã xác minh endpoint không còn hoạt động và các quyền hoặc bí mật liên quan đã được thu hồi.
+When retiring an API, check gateway routes, backends, DNS, certificates, API keys, OAuth clients, webhooks, and integration docs. Mark an endpoint as retired only after verifying it is no longer served and associated permissions or secrets have been revoked.
 
-## 16. Ví dụ áp dụng: rà soát API đơn hàng
+## 16. Applied example: reviewing an Orders API
 
-Một hệ thống thương mại điện tử có REST API cho khách hàng, hỗ trợ và bộ phận tài chính. Inventory cũ chỉ liệt kê /api/v1/orders và ghi “Order API”. Khi rà soát sâu, nhóm tách theo method và tài nguyên:
+An e-commerce system has REST APIs for customers, support, and finance. The old inventory only listed `/api/v1/orders` labeled as "Order API". During a deep review, the team broke it down by method and resource:
 
-| Endpoint | Caller | Hành động | Kiểm soát cần xác minh |
+| Endpoint | Caller | Action | Controls to Verify |
 |---|---|---|---|
-| GET /api/v1/orders | Khách hàng | Liệt kê đơn | Lọc theo owner/tenant ở server, page size |
-| POST /api/v1/orders | Khách hàng | Tạo đơn | Validation giá/sản phẩm, idempotency |
-| GET /api/v1/orders/{id} | Khách hàng, hỗ trợ | Xem đơn | Object-level authorization |
-| PATCH /api/v1/orders/{id} | Khách hàng | Sửa địa chỉ | Allowlist trường, trạng thái đơn |
-| POST /api/v1/orders/{id}/refunds | Tài chính | Tạo yêu cầu hoàn tiền | Role, hạn mức, phê duyệt, audit |
+| GET /api/v1/orders | Customer | List orders | Server-side owner/tenant filtering, page size |
+| POST /api/v1/orders | Customer | Create order | Price/product validation, idempotency |
+| GET /api/v1/orders/{id} | Customer, support | View order | Object-level authorization |
+| PATCH /api/v1/orders/{id} | Customer | Edit address | Field allowlist, order state |
+| POST /api/v1/orders/{id}/refunds | Finance | Create refund request | Role, limits, approval, audit |
 
-Khi đối chiếu OpenAPI với backend, nhóm phát hiện response GET trả cả trường nội bộ riskScore và PATCH chấp nhận paymentStatus dù nghiệp vụ không cho khách hàng sửa trường này. Nhóm cũng xác nhận filter customerId có thể được truyền từ client nhưng chưa được ràng buộc với danh tính.
+When reconciling OpenAPI against the backend, the team discovered the GET response returned an internal `riskScore` field and PATCH accepted `paymentStatus` even though business rules prohibit customers from editing it. They also found that a `customerId` filter could be passed by the client without being bound to the authenticated identity.
 
-Nhóm cập nhật response DTO để bỏ trường nội bộ, giới hạn trường PATCH, áp dụng bộ lọc theo owner ở server và kiểm tra quyền theo từng đơn hàng. Kiểm thử được thực hiện trong staging bằng tài khoản và dữ liệu giả lập. Sau khi sửa, nhóm xác minh người dùng không thể đọc đơn khác, không thể thay đổi trạng thái thanh toán và response chỉ chứa dữ liệu được phép. Inventory ghi lại từng endpoint, quyền, owner, bằng chứng và ngày xác minh.
+The team updated the response DTO to strip internal fields, restricted PATCH fields, enforced server-side owner filtering, and checked permissions per order. Testing was conducted in staging using test accounts and mock data. After remediation, the team verified users could not read others' orders, could not alter payment status, and responses contained only permitted data. The inventory recorded each endpoint, permissions, owner, evidence, and verification date.
 
-Ví dụ này cho thấy việc kiểm kê ở mức path là quá thô. Phân tích theo resource, method, object, property và caller mới giúp hiểu chính xác hành động mà API đang mở ra.
+This example demonstrates that inventorying at the path level is too coarse. Analyzing by resource, method, object, property, and caller reveals the exact actions an API exposes.
 
-## 17. Danh sách tự kiểm tra
+## 17. Self-check list
 
-Trước khi kết thúc một lượt rà soát REST endpoint, hãy kiểm tra:
+Before concluding a REST endpoint review, verify:
 
-1. Inventory đã ghi host, path, method, version và môi trường cho từng endpoint chưa?
-2. Resource, collection, sub-resource và hành động nghiệp vụ đã được mô tả rõ chưa?
-3. Path, query, header, request body và response schema đã được giới hạn chưa?
-4. Authentication kiểm tra đúng issuer, audience, thời hạn và nguồn danh tính chưa?
-5. Function-level, object-level và property-level authorization được thực thi ở server chưa?
-6. Dữ liệu trả về có giới hạn theo caller, tenant và mục đích không?
-7. Pagination, filter, sorting, request size và rate limit có giới hạn không?
-8. Gateway, proxy và backend có cùng hiểu route, method và policy không?
-9. Endpoint có được liên kết với host, workload, danh tính, dữ liệu và dependency không?
-10. API version cũ, endpoint thử nghiệm và route không dùng có trạng thái vòng đời rõ ràng không?
-11. Kiểm thử có phạm vi, tài khoản, dữ liệu và bằng chứng phù hợp không?
-12. Thay đổi API có owner, review, change record và cập nhật inventory không?
+1. Does the inventory record host, path, method, version, and environment for each endpoint?
+2. Are resources, collections, sub-resources, and business actions clearly described?
+3. Are path, query, header, request body, and response schemas restricted?
+4. Does authentication validate issuer, audience, expiration, and identity source?
+5. Are function-level, object-level, and property-level authorization enforced on the server?
+6. Is returned data scoped by caller, tenant, and purpose?
+7. Are pagination, filtering, sorting, request size, and rate limits bounded?
+8. Do the gateway, proxy, and backend share the same understanding of routes, methods, and policies?
+9. Is the endpoint linked to hosts, workloads, identities, data, and dependencies?
+10. Do old API versions, test endpoints, and unused routes have clear lifecycle states?
+11. Does testing have appropriate scope, accounts, data, and evidence?
+12. Do API changes have an owner, review, change record, and inventory update?
 
-Nếu chưa thể trả lời, hãy ghi rõ endpoint, trường thông tin còn thiếu, nguồn cần xác minh và người chịu trách nhiệm. Một REST endpoint inventory hữu ích phải cho thấy ai có thể thực hiện hành động nào trên tài nguyên nào, dữ liệu đi đâu và những kiểm soát nào giới hạn tác động khi endpoint bị lạm dụng.
+If any item cannot be answered, record the endpoint, missing fields, sources to verify, and responsible owner. A useful REST endpoint inventory must show who can perform which actions on which resources, where data flows, and what controls limit impact if an endpoint is abused.

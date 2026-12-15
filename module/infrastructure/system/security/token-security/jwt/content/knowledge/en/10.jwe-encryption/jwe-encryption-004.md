@@ -1,15 +1,15 @@
-# Mã hóa xác thực và kiểm tra tính toàn vẹn của JWE
+# Authenticated Encryption and Integrity Verification of JWE
 
-## 1. JWE bảo vệ nội dung bằng mã hóa xác thực
+## 1. JWE Protects Content Using Authenticated Encryption
 
-**JSON Web Encryption (JWE)** bảo vệ payload bằng mã hóa và cơ chế kiểm tra tính toàn vẹn. Bên nhận cần xác minh rằng dữ liệu mã hóa và những dữ liệu được đưa vào vùng xác thực không bị thay đổi trước khi sử dụng plaintext.
+**JSON Web Encryption (JWE)** protects the payload with encryption and an integrity-checking mechanism. The recipient must verify that the encrypted data and the data included in the authenticated scope have not been altered before using the plaintext.
 
-JWE sử dụng các thuật toán mã hóa nội dung được định nghĩa trong JOSE/JWA. Các lựa chọn phổ biến gồm:
+JWE uses content encryption algorithms defined in JOSE/JWA. Common choices include:
 
-- **AEAD (Authenticated Encryption with Associated Data)** như AES-GCM: mã hóa nội dung đồng thời tạo authentication tag để xác minh ciphertext và dữ liệu phụ trợ.
-- **Tổ hợp AES-CBC và HMAC** như `A128CBC-HS256`: mã hóa bằng AES-CBC và tạo tag bằng HMAC theo cấu trúc được JWA quy định.
+- **AEAD (Authenticated Encryption with Associated Data)** such as AES-GCM: encrypts the content while simultaneously producing an authentication tag to verify the ciphertext and auxiliary data.
+- **AES-CBC combined with HMAC** such as `A128CBC-HS256`: encrypts using AES-CBC and produces a tag using HMAC according to the construction specified in JWA.
 
-Một JWE Compact thường có dạng:
+A Compact JWE typically has the form:
 
 ```text
 BASE64URL(protected-header)
@@ -19,44 +19,44 @@ BASE64URL(protected-header)
 .BASE64URL(authentication-tag)
 ```
 
-Trong đó:
+Where:
 
-- **Protected header** chứa các tham số JOSE được bảo vệ toàn vẹn, bao gồm thuật toán mã hóa nội dung `enc`.
-- **Encrypted key** mang CEK đã được bảo vệ theo `alg`, hoặc rỗng với cơ chế dùng/suy ra CEK trực tiếp.
-- **IV/nonce** là tham số đầu vào của phép mã hóa nội dung.
-- **Ciphertext** là nội dung đã mã hóa.
-- **Authentication tag** là giá trị dùng để kiểm tra tính toàn vẹn và xác thực dữ liệu theo thuật toán.
+- **Protected header** contains integrity-protected JOSE parameters, including the content encryption algorithm `enc`.
+- **Encrypted key** carries the CEK protected per `alg`, or is empty for direct CEK use/derivation mechanisms.
+- **IV/nonce** is the input parameter for the content encryption operation.
+- **Ciphertext** is the encrypted content.
+- **Authentication tag** is the value used to verify data integrity and authenticity per the algorithm.
 
-Mã hóa xác thực có hai mục tiêu liên quan nhưng khác nhau:
+Authenticated encryption has two related yet distinct goals:
 
-1. **Bí mật (confidentiality):** người không có khóa không đọc được plaintext.
-2. **Toàn vẹn và xác thực dữ liệu (integrity/authentication):** bên nhận phát hiện được thay đổi trái phép đối với ciphertext và dữ liệu phụ trợ được xác thực.
+1. **Confidentiality:** someone without the key cannot read the plaintext.
+2. **Integrity/authentication:** the recipient detects unauthorized modifications to the ciphertext and authenticated associated data.
 
-Từ “authentication” trong AEAD nói đến việc xác thực dữ liệu bằng khóa mật mã. Nó **không tự chứng minh danh tính người phát hành JWT**. Điểm khác biệt này rất quan trọng khi thiết kế hệ thống.
+The word "authentication" in AEAD refers to authenticating data with a cryptographic key. It **does not by itself prove the identity of the JWT issuer**. This distinction is critical when designing a system.
 
-Bài học này thuộc phần **Mã hóa JWE** của học phần **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`). Các nguyên tắc dưới đây áp dụng cho chuẩn JWT/JOSE nói chung, không phụ thuộc Java, Spring Security hay một nền tảng cụ thể.
+This lesson belongs to the **JWE Encryption** section of the **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`) module. The principles below apply to JWT/JOSE standards generally, independent of Java, Spring Security, or a specific platform.
 
-## 2. Authentication tag và Additional Authenticated Data (AAD)
+## 2. Authentication Tag and Additional Authenticated Data (AAD)
 
-### 2.1. Authentication tag là gì?
+### 2.1. What is the authentication tag?
 
-Khi mã hóa, thuật toán nội dung tạo ra ciphertext và một **authentication tag**. Khi giải mã, bên nhận dùng khóa và các tham số tương ứng để kiểm tra tag.
+During encryption, the content algorithm generates ciphertext and an **authentication tag**. During decryption, the recipient uses the key and corresponding parameters to verify the tag.
 
-Nếu tag không hợp lệ, dữ liệu có thể đã bị sửa, khóa không đúng, IV/AAD không khớp hoặc token bị hỏng. Bên nhận phải từ chối JWE và không được chuyển plaintext chưa xác thực sang xử lý nghiệp vụ.
+If the tag is invalid, the data may have been modified, the key may be wrong, the IV/AAD may mismatch, or the token may be corrupted. The recipient must reject the JWE and must not pass unauthenticated plaintext to business processing.
 
-Tag không phải chữ ký số. Với AES-GCM, bất kỳ bên nào có CEK đều có thể tạo ciphertext và tag hợp lệ. Với một CEK được chia sẻ, các bên cùng giữ khóa có khả năng tạo dữ liệu được xác thực bằng khóa đó.
+A tag is not a digital signature. With AES-GCM, any party holding the CEK can generate valid ciphertext and tag. With a shared CEK, all parties holding that key are capable of creating data authenticated by that key.
 
-### 2.2. AAD là gì?
+### 2.2. What is AAD?
 
-**AAD (Additional Authenticated Data)** là dữ liệu được đưa vào phép xác thực toàn vẹn nhưng **không được mã hóa**. Người quan sát có thể đọc AAD, nhưng nếu thay đổi AAD thì tag sẽ không còn hợp lệ.
+**AAD (Additional Authenticated Data)** is data included in the integrity authentication calculation that is **not encrypted**. Observers can read the AAD, but modifying the AAD will invalidate the tag.
 
-Trong JWE Compact Serialization, AAD là chuỗi ASCII của phần protected header đã được mã hóa Base64url:
+In JWE Compact Serialization, the AAD is the ASCII string of the Base64url-encoded protected header:
 
 ```text
 AAD = ASCII(BASE64URL(UTF8(JWE Protected Header)))
 ```
 
-Điều này có nghĩa protected header được gắn với authentication tag. Ví dụ header:
+This means the protected header is bound to the authentication tag. Example header:
 
 ```json
 {
@@ -67,9 +67,9 @@ AAD = ASCII(BASE64URL(UTF8(JWE Protected Header)))
 }
 ```
 
-Protected header vẫn **đọc được** từ token; Base64url chỉ là mã hóa biểu diễn. Tuy nhiên, nếu ai đó thay đổi nội dung header, chuỗi AAD được tính lại sẽ khác và kiểm tra tag thất bại.
+The protected header remains **readable** from the token; Base64url is only a representation encoding. However, if someone alters the header content, the recomputed AAD string will differ and tag verification will fail.
 
-Với JWE JSON Serialization, cấu trúc còn có thể mang trường `aad` chứa AAD bổ sung. Khi trường này được dùng, AAD cho phép mã hóa nội dung được hình thành theo quy tắc của RFC 7516 từ phần protected header đã Base64url và giá trị AAD bổ sung đã Base64url, ngăn cách bằng dấu chấm:
+In JWE JSON Serialization, the structure may also carry an `aad` field containing additional AAD. When this field is used, the AAD for content encryption is formed per RFC 7516 rules from the Base64url-encoded protected header and the Base64url-encoded additional AAD value, separated by a dot:
 
 ```text
 AAD = ASCII(BASE64URL(UTF8(Protected Header)))
@@ -77,37 +77,37 @@ AAD = ASCII(BASE64URL(UTF8(Protected Header)))
       || BASE64URL(JWE AAD)
 ```
 
-AAD không bí mật. Không đặt mật khẩu, khóa riêng hoặc claim cần che giấu vào AAD hay header.
+AAD is not confidential. Do not place passwords, private keys, or claims meant to be hidden into AAD or headers.
 
-### 2.3. Những dữ liệu nào được bảo vệ?
+### 2.3. Which data is protected?
 
-Với mã hóa nội dung AEAD, tag gắn với ciphertext, IV/nonce và AAD theo quy định của thuật toán. Với AES-CBC-HMAC trong JWA, HMAC được tính trên AAD, IV, ciphertext và trường biểu diễn độ dài AAD.
+With AEAD content encryption, the tag binds the ciphertext, IV/nonce, and AAD per the algorithm specification. With AES-CBC-HMAC in JWA, HMAC is computed over AAD, IV, ciphertext, and a field representing the AAD length.
 
-| Thành phần | Có được mã hóa? | Được kiểm tra toàn vẹn bởi cơ chế nội dung? |
+| Component | Is Encrypted? | Integrity-Checked by Content Mechanism? |
 | --- | --- | --- |
-| Plaintext | Có, trở thành ciphertext | Có, thông qua xác thực ciphertext |
-| Ciphertext | Đã là dữ liệu mã hóa | Có |
-| IV/nonce | Không | Có |
-| Protected header / AAD | Không | Có |
-| Authentication tag | Không; được truyền kèm token | Được bên nhận kiểm tra |
-| Header không được bảo vệ trong JSON Serialization | Không | Không được tag bảo vệ trực tiếp |
-| Encrypted key | Được bảo vệ theo cơ chế `alg` | Không phải một phần của AAD nội dung; xử lý theo thuật toán quản lý khóa |
+| Plaintext | Yes, becomes ciphertext | Yes, via ciphertext authentication |
+| Ciphertext | Already encrypted data | Yes |
+| IV/nonce | No | Yes |
+| Protected header / AAD | No | Yes |
+| Authentication tag | No; transmitted with token | Verified by recipient |
+| Unprotected headers in JSON Serialization | No | Not directly protected by the tag |
+| Encrypted key | Protected per `alg` mechanism | Not part of content AAD; handled per key management algorithm |
 
-Không nên diễn giải bảng này thành việc mọi thành phần của JWE đều được xác thực theo cùng một cách. Phép mã hóa nội dung xác thực AAD và dữ liệu nội dung theo `enc`; việc bảo vệ và khôi phục CEK thuộc trách nhiệm của `alg`. Một thay đổi ở encrypted key thường làm bước khôi phục CEK thất bại hoặc khiến CEK không thể xác minh tag, nhưng raw encrypted key không phải thành phần AAD của mã hóa nội dung.
+This table should not be interpreted to mean that every JWE component is authenticated in the exact same way. Content encryption authenticates AAD and content data per `enc`; protecting and recovering the CEK is the responsibility of `alg`. Modifying the encrypted key typically causes CEK recovery to fail or yields a mismatched CEK that fails tag verification, but the raw encrypted key is not part of the content encryption AAD.
 
-## 3. AES-GCM: mã hóa xác thực AEAD
+## 3. AES-GCM: AEAD Authenticated Encryption
 
-**AES-GCM** kết hợp AES với Galois/Counter Mode để cung cấp mã hóa và xác thực trong cùng một phép toán.
+**AES-GCM** combines AES with Galois/Counter Mode to provide encryption and authentication in a single operation.
 
-Trong JWE, các thuật toán nội dung AES-GCM phổ biến:
+Common AES-GCM content algorithms in JWE:
 
-| Thuật toán | Độ dài CEK | IV/nonce | Authentication tag |
+| Algorithm | CEK Length | IV/nonce | Authentication Tag |
 | --- | ---: | ---: | ---: |
-| `A128GCM` | 128 bit (16 byte) | 96 bit (12 byte) | 128 bit (16 byte) |
-| `A192GCM` | 192 bit (24 byte) | 96 bit (12 byte) | 128 bit (16 byte) |
-| `A256GCM` | 256 bit (32 byte) | 96 bit (12 byte) | 128 bit (16 byte) |
+| `A128GCM` | 128 bits (16 bytes) | 96 bits (12 bytes) | 128 bits (16 bytes) |
+| `A192GCM` | 192 bits (24 bytes) | 96 bits (12 bytes) | 128 bits (16 bytes) |
+| `A256GCM` | 256 bits (32 bytes) | 96 bits (12 bytes) | 128 bits (16 bytes) |
 
-### 3.1. Luồng mã hóa và giải mã
+### 3.1. Encryption and decryption flow
 
 ```mermaid
 flowchart TD
@@ -117,67 +117,67 @@ flowchart TD
     A[Protected header / AAD] --> E
     E --> C[Ciphertext]
     E --> T[Authentication tag]
-    C --> J[Đóng gói JWE]
+    C --> J[Assemble JWE]
     T --> J
     N --> J
     A --> J
     J --> D[AES-GCM decrypt and verify]
     K2[CEK] --> D
-    D -->|Tag hợp lệ| O[Plaintext được chấp nhận]
-    D -->|Tag không hợp lệ| X[Từ chối JWE]
+    D -->|Valid tag| O[Plaintext accepted]
+    D -->|Invalid tag| X[Reject JWE]
 ```
 
-Ở phía nhận, thuật toán không chỉ giải mã ciphertext mà còn kiểm tra tag dựa trên CEK, IV và AAD. Chỉ khi kiểm tra thành công, kết quả plaintext mới được xem là hợp lệ.
+On the receiving side, the algorithm not only decrypts the ciphertext but also verifies the tag using the CEK, IV, and AAD. Only when verification succeeds is the plaintext result considered valid.
 
-### 3.2. IV/nonce phải duy nhất với cùng một CEK
+### 3.2. IV/nonce must be unique with the same CEK
 
-Với AES-GCM, **không được tái sử dụng cùng IV/nonce với cùng CEK**. Việc lặp nonce có thể làm suy yếu nghiêm trọng tính bí mật và toàn vẹn, thậm chí cho phép suy ra thông tin về plaintext hoặc tạo dữ liệu giả mạo.
+With AES-GCM, **never reuse the same IV/nonce with the same CEK**. Nonce repetition can severely compromise confidentiality and integrity, potentially allowing inference of plaintext information or creation of forged data.
 
-Các nguyên tắc:
+Rules:
 
-- Dùng thư viện JOSE hoặc cơ chế tạo nonce được kiểm chứng.
-- Với cấu hình JWE chuẩn thường dùng IV 96 bit; không tự thay đổi kích thước IV nếu thuật toán không cho phép.
-- Nếu dùng `dir` hoặc một CEK tồn tại lâu dài, phải bảo đảm nonce không trùng trên toàn bộ các lần mã hóa dùng cùng khóa, kể cả khi nhiều máy chủ cùng phát hành token.
-- Không dùng timestamp, bộ đếm cục bộ dễ bị reset hoặc giá trị có thể đoán làm nonce nếu thiết kế không chứng minh được tính duy nhất.
-- Khi không thể bảo đảm nonce duy nhất, phải thiết kế lại vòng đời khóa hoặc cơ chế sinh nonce theo khuyến nghị mật mã phù hợp.
+- Use a JOSE library or a verified nonce generation mechanism.
+- Standard JWE configurations normally use a 96-bit IV; do not arbitrarily change the IV size if the algorithm does not permit it.
+- If using `dir` or a long-lived CEK, ensure nonces never collide across all encryptions using the same key, even when multiple servers issue tokens concurrently.
+- Do not use timestamps, easily reset local counters, or predictable values as nonces if the design cannot prove uniqueness.
+- When uniqueness cannot be guaranteed, redesign the key lifecycle or nonce generation strategy according to appropriate cryptographic guidance.
 
-Nếu mỗi JWE có CEK ngẫu nhiên riêng, xác suất trùng nonce giữa các CEK khác nhau không gây cùng kiểu vi phạm như tái sử dụng nonce với cùng CEK. Dù vậy, vẫn phải dùng thư viện và quy trình sinh IV đúng chuẩn.
+If each JWE has its own random CEK, the probability of nonce collision across different CEKs does not cause the same violation as reusing a nonce with the same CEK. Even so, you must still use a proper library and compliant IV generation process.
 
-### 3.3. Tag sai phải làm giải mã thất bại
+### 3.3. A wrong tag must fail decryption
 
-Một số thư viện có API trả về buffer plaintext trong lúc giải mã rồi mới xác minh tag khi kết thúc. Ứng dụng phải bảo đảm không sử dụng, gửi tiếp, ghi log hoặc phân tích plaintext đó trước khi thao tác xác thực hoàn tất.
+Some libraries expose APIs that output plaintext bytes into a buffer during decryption and only verify the tag at the end. The application must ensure that this plaintext is never used, forwarded, logged, or parsed before authentication completes.
 
-Không được tự bỏ qua lỗi tag, thay tag bằng giá trị mặc định hoặc tiếp tục với plaintext “có vẻ hợp lý”. Một tag không hợp lệ đồng nghĩa JWE không được chấp nhận.
+Never ignore a tag error, substitute a default tag, or proceed with plaintext that "looks valid." An invalid tag means the JWE must be rejected.
 
-## 4. AES-CBC-HMAC: mã hóa và xác thực theo cấu trúc JWA
+## 4. AES-CBC-HMAC: Encryption and Authentication per JWA Construction
 
-JWA cũng định nghĩa các thuật toán nội dung kết hợp **AES-CBC** và **HMAC-SHA-2**. Ví dụ:
+JWA also defines content algorithms combining **AES-CBC** and **HMAC-SHA-2**. Examples:
 
 - `A128CBC-HS256`
 - `A192CBC-HS384`
 - `A256CBC-HS512`
 
-Khác AES-GCM, mô hình này dùng một CEK gồm hai phần:
+Unlike AES-GCM, this model uses a CEK composed of two halves:
 
-- Phần đầu là **MAC_KEY**, dùng để tạo HMAC.
-- Phần sau là **ENC_KEY**, dùng để mã hóa bằng AES-CBC.
+- The first half is **MAC_KEY**, used to compute HMAC.
+- The second half is **ENC_KEY**, used to encrypt with AES-CBC.
 
-| Thuật toán | Tổng độ dài CEK | MAC_KEY | ENC_KEY | Độ dài tag |
+| Algorithm | Total CEK Length | MAC_KEY | ENC_KEY | Tag Length |
 | --- | ---: | ---: | ---: | ---: |
-| `A128CBC-HS256` | 256 bit | 128 bit | 128 bit | 128 bit |
-| `A192CBC-HS384` | 384 bit | 192 bit | 192 bit | 192 bit |
-| `A256CBC-HS512` | 512 bit | 256 bit | 256 bit | 256 bit |
+| `A128CBC-HS256` | 256 bits | 128 bits | 128 bits | 128 bits |
+| `A192CBC-HS384` | 384 bits | 192 bits | 192 bits | 192 bits |
+| `A256CBC-HS512` | 512 bits | 256 bits | 256 bits | 256 bits |
 
-### 4.1. Cách tính tag theo JWA
+### 4.1. How the tag is computed per JWA
 
-Với các thuật toán AES-CBC-HMAC-SHA2, quy trình khái quát:
+For AES-CBC-HMAC-SHA2 algorithms, the general process is:
 
-1. Chia CEK thành `MAC_KEY` và `ENC_KEY` theo thứ tự được JWA quy định.
-2. Mã hóa plaintext bằng AES-CBC với `ENC_KEY`, IV 128 bit và padding theo chuẩn.
-3. Tạo AAD từ protected header (và AAD bổ sung nếu JWE JSON Serialization sử dụng).
-4. Tạo `AL`, là biểu diễn 64 bit big-endian của độ dài AAD tính bằng bit.
-5. Tính HMAC trên chuỗi ghép `AAD || IV || ciphertext || AL`.
-6. Lấy các bit bên trái theo độ dài tag được định nghĩa cho thuật toán.
+1. Split the CEK into `MAC_KEY` and `ENC_KEY` in the order specified by JWA.
+2. Encrypt the plaintext with AES-CBC using `ENC_KEY`, a 128-bit IV, and standard padding.
+3. Construct AAD from the protected header (and additional AAD if used by JWE JSON Serialization).
+4. Create `AL`, the 64-bit big-endian representation of the AAD length in bits.
+5. Compute HMAC over the concatenation `AAD || IV || ciphertext || AL`.
+6. Take the leftmost bits corresponding to the tag length defined for the algorithm.
 
 ```text
 MAC_INPUT = AAD || IV || CIPHERTEXT || AL
@@ -185,92 +185,92 @@ HMAC_VALUE = HMAC(SHA-2, MAC_KEY, MAC_INPUT)
 AUTH_TAG = LEFTMOST_REQUIRED_BITS(HMAC_VALUE)
 ```
 
-Khi giải mã, bên nhận phải tính lại tag và so sánh an toàn trước khi chấp nhận plaintext. Phải dùng triển khai JOSE đúng chuẩn; không tự ghép AES-CBC và HMAC theo thứ tự tùy ý.
+Upon decryption, the recipient must recompute the tag and perform a secure comparison before accepting the plaintext. A standard-compliant JOSE implementation must be used; do not manually combine AES-CBC and HMAC in an arbitrary order.
 
-### 4.2. Vì sao phải xác thực trước khi sử dụng plaintext?
+### 4.2. Why must authentication happen before using plaintext?
 
-AES-CBC tự nó chỉ cung cấp mã hóa, không xác thực dữ liệu. Nếu ứng dụng giải mã CBC trước khi kiểm tra MAC hoặc để lộ sự khác biệt giữa lỗi padding và lỗi MAC, kẻ tấn công có thể khai thác **padding oracle** hoặc các kênh lỗi để suy luận plaintext.
+AES-CBC on its own provides only encryption, not data authentication. If an application performs CBC decryption before checking the MAC or exposes differences between padding errors and MAC errors, an attacker can exploit a **padding oracle** or error side-channels to infer plaintext.
 
-Với các thuật toán JWE AES-CBC-HMAC, phải tuân thủ quy trình xác thực được chuẩn định nghĩa. Triển khai nên kiểm tra MAC trước khi giải mã CBC và không tiết lộ chi tiết lỗi mật mã cho bên gửi. Thư viện JOSE tốt sẽ đóng gói quy trình này.
+With JWE AES-CBC-HMAC algorithms, the authentication flow defined by the standard must be followed. Implementations should verify the MAC before CBC decryption and must not reveal cryptographic error details to the sender. Good JOSE libraries encapsulate this workflow.
 
-## 5. So sánh AES-GCM và AES-CBC-HMAC
+## 5. Comparing AES-GCM and AES-CBC-HMAC
 
-| Tiêu chí | AES-GCM | AES-CBC-HMAC |
+| Criterion | AES-GCM | AES-CBC-HMAC |
 | --- | --- | --- |
-| Mô hình | AEAD, mã hóa và xác thực trong cùng thuật toán | Kết hợp AES-CBC với HMAC theo JWA |
-| CEK | Một khóa có độ dài theo AES | CEK chia thành MAC_KEY và ENC_KEY |
-| IV | 96 bit trong các thuật toán JWE GCM | 128 bit |
-| Tag | 128 bit | 128, 192 hoặc 256 bit tùy thuật toán |
-| Rủi ro vận hành nổi bật | Không tái sử dụng nonce với cùng CEK | Thứ tự xác thực/giải mã, padding oracle và xử lý MAC |
-| Cách triển khai | Dùng AEAD API có xác thực tag | Dùng đúng tổ hợp JWA, không tự xây dựng |
+| Model | AEAD, encryption and authentication in the same algorithm | Combines AES-CBC with HMAC per JWA |
+| CEK | Single key matching AES key length | CEK split into MAC_KEY and ENC_KEY |
+| IV | 96 bits in JWE GCM algorithms | 128 bits |
+| Tag | 128 bits | 128, 192, or 256 bits depending on algorithm |
+| Prominent operational risk | Never reuse nonce with the same CEK | Authentication/decryption order, padding oracle, and MAC handling |
+| Implementation approach | Use AEAD API with tag authentication | Use exact JWA construction, never roll your own |
 
-AES-GCM thường là lựa chọn đơn giản hơn khi các bên đều hỗ trợ và có thể quản lý nonce đúng cách. AES-CBC-HMAC vẫn là một bộ thuật toán chuẩn nhưng yêu cầu triển khai chính xác cả hai phần mã hóa và MAC.
+AES-GCM is generally the simpler choice when both sides support it and can manage nonces properly. AES-CBC-HMAC remains a standard algorithm suite but requires exact implementation of both encryption and MAC parts.
 
-Không chọn thuật toán chỉ vì độ dài tag hoặc tên có nhiều bit hơn. Cần xem xét chính sách mật mã, khả năng tương thích, thư viện và mô hình quản lý khóa.
+Do not choose an algorithm solely because of tag length or a larger bit count in the name. Consider cryptographic policy, interoperability, libraries, and key management model.
 
-## 6. Header được bảo vệ và header không được bảo vệ
+## 6. Protected Header and Unprotected Header
 
-JWE JSON Serialization có thể biểu diễn nhiều vùng header:
+JWE JSON Serialization can express multiple header areas:
 
-- **Protected Header:** được mã hóa Base64url và đưa vào AAD.
-- **Shared Unprotected Header:** header chung nhưng không được đưa vào AAD.
-- **Per-Recipient Unprotected Header:** thông tin riêng cho recipient, không được đưa vào AAD.
+- **Protected Header:** Base64url-encoded and included in AAD.
+- **Shared Unprotected Header:** shared header not included in AAD.
+- **Per-Recipient Unprotected Header:** per-recipient header info, not included in AAD.
 
-JWE Compact Serialization chỉ có protected header.
+JWE Compact Serialization only has a protected header.
 
-Protected header được xác thực bởi tag nhưng không được mã hóa. Ngược lại, các header không được bảo vệ trong JSON Serialization có thể bị thay đổi mà không làm tag nội dung thất bại. Do đó:
+The protected header is authenticated by the tag, yet not encrypted. Conversely, unprotected headers in JSON Serialization can be modified without causing the content tag to fail. Therefore:
 
-- Không dựa vào giá trị unprotected header để quyết định quyền, issuer, loại token hoặc chính sách bảo mật.
-- Tuân thủ vị trí header được RFC 7516/JWA quy định cho từng tham số.
-- Giới hạn thuật toán `alg` và `enc` bằng cấu hình tin cậy của ứng dụng; không để token tự mở rộng danh sách thuật toán được chấp nhận.
-- `kid` chỉ là gợi ý chọn khóa. Ánh xạ `kid` vào kho khóa đã tin cậy, không tải khóa tùy ý từ nguồn do token chỉ định.
-- Header và metadata cần được xác thực phải nằm trong vùng được bảo vệ theo đúng quy tắc của JOSE.
+- Do not rely on unprotected header values to decide permissions, issuer, token type, or security policy.
+- Follow the header placement specified by RFC 7516/JWA for each parameter.
+- Restrict `alg` and `enc` algorithms via trusted application configuration; do not let the token expand the list of accepted algorithms.
+- `kid` is only a key selection hint. Map `kid` to a trusted keystore; never load arbitrary keys from a source specified by the token.
+- Headers and metadata requiring authentication must reside in the integrity-protected area per JOSE rules.
 
-Ví dụ, nếu `cty` cho biết plaintext là một JWT lồng nhau, bên nhận phải dựa trên header được bảo vệ và chính sách định dạng đã cấu hình. Không dùng một giá trị `cty` không được xác thực làm cơ sở để chuyển token sang một bộ xử lý khác.
+For example, if `cty` indicates that the plaintext is a nested JWT, the recipient must rely on the protected header and configured format policy. Do not use an unauthenticated `cty` value as the basis for routing a token to a different processor.
 
-## 7. Điều gì xảy ra khi JWE bị sửa đổi?
+## 7. What Happens When a JWE Is Modified?
 
-Giả sử JWE sử dụng `A256GCM`. Các tình huống sau thường làm kiểm tra xác thực thất bại:
+Suppose a JWE uses `A256GCM`. The following scenarios normally cause authentication verification to fail:
 
-| Hành động của kẻ tấn công | Hệ quả dự kiến |
+| Attacker Action | Expected Outcome |
 | --- | --- |
-| Sửa ciphertext | Tag không còn hợp lệ |
-| Sửa IV/nonce | Tag không còn hợp lệ |
-| Sửa protected header, ví dụ `enc` hoặc `cty` | AAD thay đổi; tag không còn hợp lệ |
-| Sửa AAD bổ sung trong JSON Serialization | AAD thay đổi; tag không còn hợp lệ |
-| Sửa authentication tag | Kiểm tra tag thất bại |
-| Thay encrypted key | Khôi phục CEK có thể thất bại hoặc tạo CEK không khớp; xác thực nội dung thất bại |
-| Sửa unprotected header | Tag nội dung không nhất thiết phát hiện; ứng dụng không được tin giá trị đó như metadata đã xác thực |
+| Modify ciphertext | Tag becomes invalid |
+| Modify IV/nonce | Tag becomes invalid |
+| Modify protected header, e.g. `enc` or `cty` | AAD changes; tag becomes invalid |
+| Modify additional AAD in JSON Serialization | AAD changes; tag becomes invalid |
+| Modify authentication tag | Tag check fails |
+| Replace encrypted key | CEK recovery may fail or yield mismatched CEK; content authentication fails |
+| Modify unprotected header | Content tag does not necessarily detect it; application must not trust that value as authenticated metadata |
 
-Đây là lý do phải phân biệt **protected** và **unprotected**. Không phải mọi byte xuất hiện trong JSON JWE đều tự động được tag bảo vệ.
+This is why **protected** and **unprotected** must be distinguished. Not every byte appearing in a JSON JWE is automatically protected by the tag.
 
-Khi tag sai, phản hồi bên ngoài nên là lỗi xác thực JWE chung, không tiết lộ chi tiết liệu lỗi do padding, tag, khóa hay cấu trúc nội bộ. Log nội bộ có thể ghi mã lỗi kỹ thuật đã được làm sạch, nhưng không ghi plaintext, CEK hoặc khóa bí mật.
+When a tag is invalid, the external response should be a generic JWE validation error, without disclosing details such as whether the failure was due to padding, tag, key, or internal structure. Internal logs may record sanitized technical error codes, but must not log plaintext, CEK, or secret keys.
 
-## 8. Toàn vẹn JWE không đồng nghĩa xác thực danh tính issuer
+## 8. JWE Integrity Does Not Mean Issuer Identity Authentication
 
-Một nhầm lẫn phổ biến là: “JWE có authentication tag nên đã xác minh được bên phát hành JWT.” Điều này **không chính xác**.
+A common misconception is: "JWE has an authentication tag, so the JWT issuer has already been verified." This is **incorrect**.
 
-Authentication tag chứng minh rằng nội dung phù hợp với khóa và tham số đã dùng để tạo tag. Nó không tự tạo bằng chứng chữ ký số gắn với một issuer cụ thể:
+The authentication tag proves that the content matches the key and parameters used to generate the tag. It does not create digital signature proof tied to a specific issuer:
 
-- Với `dir` hoặc khóa đối xứng, mọi bên giữ CEK đều có thể tạo JWE có tag hợp lệ.
-- Với mã hóa cho public key của recipient, bất kỳ ai có public key đó cũng có thể tạo JWE gửi cho recipient.
-- Một JWE hợp lệ vì vậy không mặc nhiên chứng minh rằng claim do một issuer đáng tin cậy phát hành.
+- With `dir` or a symmetric key, any party holding the CEK can generate a JWE with a valid tag.
+- With encryption to a recipient's public key, anyone possessing that public key can create a JWE addressed to the recipient.
+- A valid JWE therefore does not automatically prove that the claims were issued by a trusted issuer.
 
-Nếu hệ thống cần cả bí mật nội dung và xác thực nguồn phát hành, một mô hình phổ biến là **nested JWT: ký JWS trước, sau đó mã hóa JWS bằng JWE**.
+If the system needs both content confidentiality and issuer origin authentication, a common pattern is a **nested JWT: sign a JWS first, then encrypt the JWS with JWE**.
 
 ```mermaid
 flowchart TD
-    A[JWT Claims] --> B[Ký bằng khóa issuer]
+    A[JWT Claims] --> B[Sign with issuer key]
     B --> C[JWS]
-    C --> D[Mã hóa xác thực bằng JWE]
-    D --> E[Recipient nhận JWE]
-    E --> F[Giải mã và xác thực tag JWE]
-    F --> G[Nhận JWS bên trong]
-    G --> H[Xác minh chữ ký JWS]
-    H --> I[Kiểm tra issuer, audience, thời hạn và quyền]
+    C --> D[Authenticated encryption with JWE]
+    D --> E[Recipient receives JWE]
+    E --> F[Decrypt and verify JWE tag]
+    F --> G[Extract inner JWS]
+    G --> H[Verify JWS signature]
+    H --> I[Check issuer, audience, expiration, and permissions]
 ```
 
-Ví dụ protected header bên ngoài:
+Example outer protected header:
 
 ```json
 {
@@ -280,31 +280,31 @@ Ví dụ protected header bên ngoài:
 }
 ```
 
-`cty: "JWT"` chỉ ra plaintext của JWE là một JWT lồng bên trong. Bên nhận giải mã JWE, xác minh chữ ký JWS bằng khóa issuer đã tin cậy, rồi mới kiểm tra claim và quyền. Không được bỏ bước xác minh JWS chỉ vì tag JWE hợp lệ.
+`cty: "JWT"` indicates that the JWE plaintext is a nested JWT inside. The recipient decrypts the JWE, verifies the JWS signature using a trusted issuer key, and only then checks claims and permissions. Do not skip JWS verification just because the JWE tag is valid.
 
-## 9. Toàn vẹn cũng không ngăn phát lại token
+## 9. Integrity Also Does Not Prevent Token Replay
 
-Một JWE hợp lệ có thể bị sao chép nguyên vẹn và gửi lại. Authentication tag phát hiện thay đổi dữ liệu, nhưng không biết một token đã được dùng trước đó hay chưa.
+A valid JWE can be copied verbatim and resent. The authentication tag detects data tampering, yet has no knowledge of whether a token has been used before.
 
-Để giảm nguy cơ replay, tùy loại luồng và yêu cầu nghiệp vụ có thể kết hợp:
+To mitigate replay risk, depending on flow type and business requirements, combine:
 
-- Thời hạn ngắn qua `exp` và kiểm tra `nbf` khi sử dụng.
-- Định danh token như `jti` cùng cơ chế lưu trạng thái để phát hiện hoặc từ chối lần dùng lại.
-- Nonce hoặc challenge gắn với một giao dịch cụ thể.
-- Ràng buộc token với người gửi hoặc kênh xác thực khi giao thức hỗ trợ.
-- Thu hồi phiên/token và giới hạn quyền truy cập khi phát hiện lộ token.
+- Short lifetime via `exp` and validation of `nbf` when used.
+- Token identifier such as `jti` with stateful storage to detect or reject reuse.
+- Nonce or challenge bound to a specific transaction.
+- Sender-constraining the token or binding it to an authenticated channel where supported by the protocol.
+- Session/token revocation and access restriction when token compromise is detected.
 
-Không nên nhầm IV của AES-GCM với nonce chống replay của ứng dụng. IV phục vụ an toàn mật mã của phép mã hóa; nó không tự bảo đảm token chỉ được chấp nhận một lần.
+Do not confuse the AES-GCM IV with an application-level anti-replay nonce. The IV serves the cryptographic security of the encryption operation; it does not by itself guarantee a token is accepted only once.
 
-## 10. Ví dụ mã giả xử lý JWE an toàn
+## 10. Pseudocode Example of Safe JWE Handling
 
-Đoạn mã dưới đây minh họa cách dùng thư viện JOSE. Tên hàm chỉ có tính khái niệm, không đại diện API của một ngôn ngữ cụ thể.
+The code below illustrates how to use a JOSE library. Function names are conceptual and do not represent the API of a specific language.
 
 ```text
-// BÊN NHẬN
+// RECIPIENT
 try {
-    // Thư viện tự thực hiện lấy CEK, xác thực tag và giải mã.
-    // Chỉ trả plaintext khi xác thực thành công.
+    // Library handles obtaining CEK, verifying tag, and decrypting.
+    // Returns plaintext only when authentication succeeds.
     plaintext = JOSE.decryptAndAuthenticate(
         jwe = receivedToken,
         recipientKey = trustedRecipientKey,
@@ -316,7 +316,7 @@ try {
     stop
 }
 
-// Nếu plaintext là JWT lồng nhau:
+// If plaintext is a nested JWT:
 innerJws = parseJWT(plaintext)
 claims = JOSE.verifyJWS(
     token = innerJws,
@@ -324,36 +324,36 @@ claims = JOSE.verifyJWS(
     allowedAlgorithms = ["ES256"]
 )
 
-// Kiểm tra ngữ nghĩa và quyền sau khi xác minh chữ ký.
+// Validate semantics and authorization after verifying signature.
 validateIssuerAudienceExpiryNotBeforeAndAuthorization(claims)
 ```
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-1. Dùng thư viện JOSE được duy trì và hỗ trợ đúng thuật toán.
-2. Cấu hình danh sách `alg` và `enc` được phép từ phía ứng dụng.
-3. Chỉ sử dụng plaintext sau khi thư viện xác minh tag thành công.
-4. Nếu có JWS lồng nhau, xác minh chữ ký bằng khóa issuer đáng tin cậy.
-5. Sau cùng kiểm tra issuer, audience, thời hạn, loại token và quyền.
-6. Không ghi token đầy đủ, plaintext, CEK hoặc private key vào log.
+1. Use a maintained JOSE library with proper algorithm support.
+2. Configure the allowed `alg` and `enc` lists from the application side.
+3. Only use plaintext after the library successfully verifies the tag.
+4. If there is a nested JWS, verify its signature with a trusted issuer key.
+5. Finally validate issuer, audience, expiration, token type, and permissions.
+6. Never write full tokens, plaintext, CEKs, or private keys to logs.
 
-## 11. Checklist kiểm tra tính toàn vẹn JWE
+## 11. JWE Integrity Verification Checklist
 
-- [ ] Đã chọn thuật toán nội dung được hỗ trợ và cho phép rõ ràng.
-- [ ] Bên nhận xác minh authentication tag trước khi sử dụng plaintext.
-- [ ] Với AES-GCM, IV/nonce không bị tái sử dụng với cùng CEK.
-- [ ] Protected header và AAD được xử lý chính xác theo JWE Serialization đang dùng.
-- [ ] Không dùng unprotected header làm bằng chứng về issuer, quyền hoặc chính sách bảo mật.
-- [ ] Encrypted key được xử lý đúng theo thuật toán `alg`; không tự sửa các thành phần JWE.
-- [ ] Lỗi tag, khóa hoặc cấu trúc đều dẫn đến từ chối token; không có fallback bỏ qua xác thực.
-- [ ] Với AES-CBC-HMAC, MAC được xác minh theo đúng JWA và tránh padding oracle.
-- [ ] Nếu cần xác thực issuer, chữ ký JWS hoặc cơ chế xác thực nguồn tương đương được kiểm tra.
-- [ ] Có biện pháp riêng cho replay, thu hồi và thời hạn token.
-- [ ] Log và phản hồi lỗi không làm lộ plaintext hoặc chi tiết có thể hỗ trợ tấn công.
+- [ ] Selected content algorithms that are supported and explicitly permitted.
+- [ ] Recipient verifies the authentication tag before using plaintext.
+- [ ] With AES-GCM, IV/nonce is never reused with the same CEK.
+- [ ] Protected header and AAD are processed accurately according to the JWE Serialization in use.
+- [ ] Unprotected headers are never used as evidence of issuer, permissions, or security policy.
+- [ ] Encrypted key is handled properly per `alg`; JWE components are never manually modified.
+- [ ] Tag, key, or structural errors result in token rejection; there is no fallback bypassing authentication.
+- [ ] With AES-CBC-HMAC, MAC is verified per JWA and padding oracles are prevented.
+- [ ] If issuer authentication is required, JWS signature or an equivalent origin-authentication mechanism is checked.
+- [ ] Separate controls exist for replay, revocation, and token expiration.
+- [ ] Logs and error responses do not leak plaintext or details that could aid attacks.
 
-**Kết luận:** JWE dùng mã hóa xác thực để bảo vệ bí mật và phát hiện thay đổi đối với ciphertext cùng AAD. Bên nhận chỉ được dùng plaintext sau khi tag hợp lệ. Protected header được xác thực nhưng vẫn có thể đọc; unprotected header không được tag bảo vệ. Authentication tag không thay thế chữ ký xác thực issuer và cũng không ngăn phát lại token. Thiết kế an toàn cần kết hợp xác thực JWE, xác minh nguồn phát hành khi cần, kiểm tra claim và quản lý phiên phù hợp.
+**Conclusion:** JWE uses authenticated encryption to protect confidentiality and detect modifications to ciphertext and AAD. The recipient may only use plaintext after the tag validates. The protected header is authenticated yet still readable; unprotected headers are not protected by the tag. The authentication tag neither replaces an issuer-authenticating signature nor prevents token replay. A secure design combines JWE authentication, origin verification when needed, claim validation, and proper session management.
 
-### Tài liệu tiêu chuẩn
+### Standard References
 
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)
 - [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518)

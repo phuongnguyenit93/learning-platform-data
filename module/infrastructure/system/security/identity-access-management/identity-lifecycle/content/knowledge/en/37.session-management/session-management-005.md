@@ -1,101 +1,101 @@
-# Absolute timeout: giới hạn thời gian sống tối đa của phiên trong IAM
+# Absolute Timeout: Maximum Session Lifetime Limits in IAM
 
-Một nhân viên mở ứng dụng quản trị lúc 09:00. Ứng dụng cấu hình **idle timeout 15 phút**, nhưng mỗi lần người dùng di chuyển chuột, gửi request hoặc gia hạn phiên, đồng hồ không hoạt động lại được đặt về 15 phút. Người này sử dụng liên tục đến 23:00 và vẫn giữ được phiên quản trị từ sáng. Nếu thiết bị đã bị chiếm quyền hoặc cookie phiên bị lộ, cơ chế chỉ dựa vào thời gian không hoạt động có thể kéo dài cửa sổ truy cập rất lâu.
+An employee opens an administrative application at 09:00. The application configures a **15-minute idle timeout**, yet each time the user moves the mouse, sends a request, or renews the session, the inactivity clock resets to 15 minutes. The person works continuously until 23:00 and still holds the morning's administrative session. If the device has been compromised or the session cookie leaked, a mechanism relying solely on inactivity can stretch the access window for a very long time.
 
-**Absolute timeout** (thời hạn tuyệt đối của phiên) đặt **giới hạn trên cho tuổi thọ của một phiên**, được tính từ một mốc khởi đầu được định nghĩa rõ, **bất kể người dùng có tiếp tục hoạt động hay không**. Hết thời hạn này, phiên phải **không còn được hệ thống chấp nhận** theo chính sách; muốn tiếp tục truy cập, chủ thể cần một quy trình xác thực/thiết lập phiên mới phù hợp. Absolute timeout bổ sung cho **idle timeout**, không thay thế các kiểm soát **thu hồi theo sự kiện Joiner–Mover–Leaver, phát hiện rủi ro, phân quyền và xác thực mạnh**.
+**Absolute timeout** places an **upper bound on a session's lifetime**, measured from a clearly defined starting milestone, **regardless of whether the user continues working**. Once this limit expires, the session must **no longer be accepted by the system** per policy; to continue accessing resources, the subject needs an appropriate fresh authentication/session-establishment process. Absolute timeout complements **idle timeout** and does not replace **Joiner–Mover–Leaver event-driven revocation, risk detection, authorization, and strong authentication**.
 
-Bài thuộc chương **Session management**, chủ đề trực tiếp **Absolute timeout**, trong mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Mô-đun nghiên cứu quản lý vòng đời danh tính **Joiner–Mover–Leaver**, từ xác minh, tạo tài khoản và cấp quyền đến rà soát, thu hồi khi đổi vai trò; có liên hệ **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**.
+This lesson belongs to the **Session management** chapter, directly addressing **Absolute timeout**, within the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module examines **Joiner–Mover–Leaver** identity lifecycle management, from verification, account creation, and provisioning to reviews and revocation on role changes; connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Định nghĩa chính xác **absolute timeout**, phân biệt với **idle timeout, token expiration, refresh token lifetime, cookie lifetime, reauthentication interval và session revocation**.
-- Thiết kế **deadline không trượt theo hoạt động**, tính ở server/điểm thực thi thay vì chỉ dựa vào JavaScript timer hoặc cookie ở browser.
-- Phân tích nhiều phiên/lớp trong **IdP–SSO–ứng dụng**, OAuth 2.0/OIDC, web/API/mobile và nền tảng phân tán.
-- Xử lý **absolute timeout đồng thời với idle timeout, token rotation, JIT/PAM, MFA step-up, risk-based access và device trust**.
-- Xác minh **Leaver, Mover, tài khoản máy, account disable, logout-all và sự kiện quyền thay đổi** có thể chấm dứt hoặc giảm quyền **trước deadline tuyệt đối**.
-- Xây dựng **policy, mô hình dữ liệu, pseudocode, ma trận kiểm thử, tình huống thực tế và chỉ số kiểm toán** để chứng minh phiên thực sự hết hiệu lực.
+- Precisely define **absolute timeout**, distinguishing it from **idle timeout, token expiration, refresh token lifetime, cookie lifetime, reauthentication interval, and session revocation**.
+- Design **non-sliding deadlines** calculated on the server/enforcement point rather than relying solely on JavaScript timers or browser cookies.
+- Analyze multiple sessions/layers across **IdP–SSO–applications**, OAuth 2.0/OIDC, web/API/mobile, and distributed platforms.
+- Handle **absolute timeout alongside idle timeout, token rotation, JIT/PAM, MFA step-up, risk-based access, and device trust**.
+- Verify that **Leaver, Mover, machine accounts, account disablement, logout-all, and permission-change events** can terminate or reduce access **before the absolute deadline**.
+- Build **policies, data models, pseudocode, test matrices, real-world scenarios, and audit metrics** to prove sessions genuinely expire.
 
-## 1. Absolute timeout là gì và vì sao cần có?
+## 1. What Is Absolute Timeout and Why Is It Needed?
 
-Một phiên đăng nhập (session) là trạng thái bảo mật cho phép hệ thống liên kết các request tiếp theo với một chủ thể đã được xác thực và bối cảnh tương ứng. Tùy kiến trúc, phiên có thể nằm ở **IdP**, **ứng dụng**, **API gateway**, **BFF (Backend for Frontend)**, **PAM** hoặc trong một cơ chế token.
+A login session is security state enabling the system to bind subsequent requests to an authenticated subject and corresponding context. Depending on architecture, sessions may live at the **IdP**, **application**, **API gateway**, **BFF (Backend for Frontend)**, **PAM**, or inside a token mechanism.
 
-**Absolute timeout** định nghĩa một mốc cố định cho **phiên cụ thể**:
+**Absolute timeout** defines a fixed deadline for a **specific session**:
 
 ~~~text
 sessionCreatedAt = 09:00
-absoluteLifetime = 8 giờ              # ví dụ minh họa, không phải ngưỡng chung
+absoluteLifetime = 8 hours              # illustrative example, not a universal threshold
 absoluteExpiresAt = 17:00
 
-09:05 request hợp lệ
-10:00 request hợp lệ
-16:59 request hợp lệ
-17:00 trở đi: phiên cũ không còn hợp lệ theo policy
+09:05 valid request
+10:00 valid request
+16:59 valid request
+17:00 onward: the old session is no longer valid per policy
 ~~~
 
-Các request hợp lệ trong ngày **không được đẩy absoluteExpiresAt từ 17:00 thành một thời điểm muộn hơn**. Nếu hệ thống cho phép xác thực lại và tạo phiên mới, phiên mới có **mốc bắt đầu, identifier, bằng chứng xác thực và deadline riêng**, thay vì âm thầm kéo dài phiên cũ vô hạn.
+Valid requests during the day **must not push `absoluteExpiresAt` from 17:00 to a later time**. If the system permits reauthentication and creates a new session, that new session gets **its own start time, identifier, authentication proof, and deadline**, rather than silently stretching the old session forever.
 
-### 1.1. Rủi ro mà absolute timeout giúp hạn chế
+### 1.1. Risks Mitigated by Absolute Timeout
 
-- **Phiên chiếm đoạt kéo dài:** cookie/session ID/token bị đánh cắp có thể tiếp tục được sử dụng lâu nếu chỉ kiểm idle và kẻ tấn công hoạt động đều.
-- **Tài khoản dùng chung/thiết bị bỏ quên:** trình duyệt mở suốt nhiều giờ mà không buộc kiểm lại danh tính.
-- **Assurance suy giảm theo thời gian:** bằng chứng xác thực lúc đầu không nên được coi hợp lệ vô hạn cho mọi tác vụ.
-- **Quyền hoặc ngữ cảnh thay đổi:** vai trò, hợp đồng, device posture và risk có thể đổi trong lúc phiên hoạt động.
-- **Session fixation/refresh kéo dài:** cơ chế sliding expiration có thể vô tình làm phiên tồn tại không giới hạn.
+- **Prolonged hijacked sessions:** a stolen cookie/session ID/token can remain usable long-term if only idle is checked and the attacker stays active.
+- **Shared accounts / abandoned devices:** browsers left open for hours without forcing identity re-verification.
+- **Assurance decay over time:** initial authentication evidence should not remain valid indefinitely for every task.
+- **Changing permissions or context:** roles, contracts, device posture, and risk can shift while a session stays active.
+- **Extended fixation / endless refreshes:** sliding expiration mechanisms can inadvertently make sessions live unboundedly.
 
-Absolute timeout **giảm giới hạn phơi lộ theo thời gian**, nhưng không ngăn mọi tấn công: một cookie bị lấy cắp vẫn có thể bị lạm dụng **trước deadline** nếu thiếu các kiểm soát khác.
+Absolute timeout **bounds exposure over time**, though it does not stop all attacks: a stolen cookie can still be abused **before the deadline** without other controls.
 
-### 1.2. Mốc khởi đầu phải được định nghĩa chính xác
+### 1.2. The Starting Milestone Must Be Defined Precisely
 
-Một hệ thống phải xác định tuyệt đối timeout tính từ:
+A system must measure absolute timeout from:
 
-1. **Phiên ứng dụng được tạo** sau xác thực thành công.
-2. **Lần xác thực đầy đủ gần nhất** được chính sách chấp nhận.
-3. **Lần kích hoạt quyền đặc biệt (privileged activation)** đối với phiên PAM/JIT riêng.
+1. **Application session creation** after successful authentication.
+2. **Most recent full authentication** accepted by policy.
+3. **Privileged activation** for dedicated PAM/JIT sessions.
 
-Không nên trộn các mốc tùy tiện. Ví dụ, session ứng dụng tạo lúc 10:00 trên nền IdP đã xác thực lúc 08:00 có thể phải tuân thủ **cả deadline của IdP và deadline riêng của ứng dụng** theo kiến trúc; không tự giả định hai phiên có cùng thời hạn.
+Do not mix milestones arbitrarily. For example, an app session created at 10:00 atop an IdP session authenticated at 08:00 may need to obey **both the IdP deadline and the application's own deadline** per architecture; never assume both sessions share the same lifetime.
 
-## 2. Phân biệt absolute timeout với các bộ đếm khác
+## 2. Distinguishing Absolute Timeout from Other Timers
 
-| Cơ chế | Khi nào hết hạn? | Hoạt động mới có gia hạn không? | Bảo vệ chính |
+| Mechanism | When Does It Expire? | Does New Activity Extend It? | Primary Protection |
 | --- | --- | --- | --- |
-| **Idle timeout** | Quá khoảng không có hoạt động hợp lệ. | Có thể cập nhật theo hoạt động được phép. | Người dùng bỏ quên phiên. |
-| **Absolute timeout** | Tới deadline cố định tính từ sự kiện khởi đầu. | **Không**, nếu chỉ có request thường/refresh. | Phiên tồn tại quá lâu. |
-| **Access token expiration** | `exp` của token hoặc quy tắc token tương đương. | Không đổi token cũ; có thể nhận token mới. | Giới hạn thời gian chấp nhận một token. |
-| **Refresh token expiration** | Refresh token/family hết hạn hoặc bị thu hồi. | Tùy loại: có thể rotation, idle và hard cap riêng. | Giới hạn cơ chế cấp access token mới. |
-| **Cookie Max-Age/Expires** | Trình duyệt bỏ hoặc ngừng gửi cookie theo quy tắc cookie. | Ứng dụng có thể set lại cookie. | Vòng đời lưu trữ cookie phía client. |
-| **Reauthentication interval** | Yêu cầu xác thực lại sau một khoảng hoặc sự kiện. | Chỉ sự kiện reauth hợp lệ mới đáp ứng. | Làm mới mức đảm bảo người dùng. |
-| **Privilege elevation TTL** | Vai trò/quyền đặc biệt hết hạn. | Chỉ gia hạn theo chính sách JIT/PAM. | Giảm thời gian đặc quyền. |
-| **Event-driven revocation** | Sự kiện Leaver, nghi lộ credential, mất thiết bị, admin revoke... | Không phụ thuộc timeout định kỳ. | Chấm dứt truy cập khi nguy cơ thay đổi. |
+| **Idle timeout** | After an interval with no valid activity. | May update on permitted activity. | Abandoned user sessions. |
+| **Absolute timeout** | At a fixed deadline measured from the starting event. | **No**, from normal requests/refreshes alone. | Overly long-lived sessions. |
+| **Access token expiration** | Token `exp` or equivalent token rule. | Does not alter old token; may obtain a new token. | Bounds acceptance of a single token. |
+| **Refresh token expiration** | Refresh token/family expires or is revoked. | Type-dependent: may have rotation, idle, and separate hard cap. | Bounds mechanism for issuing new access tokens. |
+| **Cookie Max-Age/Expires** | Browser drops or stops sending the cookie per cookie rules. | Application may re-set cookie. | Client-side cookie storage lifecycle. |
+| **Reauthentication interval** | Requires re-verification after an interval or event. | Only a valid reauth event satisfies it. | Refreshes user assurance level. |
+| **Privilege elevation TTL** | Elevated role/permission expires. | Extended only under JIT/PAM policy. | Limits privileged duration. |
+| **Event-driven revocation** | Leaver, suspected credential leak, lost device, admin revoke... | Independent of periodic timers. | Cuts off access when risk changes. |
 
-**Quan trọng:** Có access token 5 phút **không đồng nghĩa session absolute timeout là 5 phút** nếu refresh token có thể liên tục cấp token mới trong nhiều ngày. Ngược lại, session application có absolute lifetime 8 giờ không làm access token đã cấp trở nên tự động vô hiệu lúc giờ thứ 8 trừ khi **resource server thực thi ràng buộc tương ứng**.
+**Important:** Having a 5-minute access token **does not mean the session's absolute timeout is 5 minutes** if a refresh token can continuously mint new tokens for days. Conversely, an 8-hour app session absolute lifetime does not automatically invalidate issued access tokens at hour 8 unless **resource servers enforce the corresponding constraint**.
 
-### 2.1. Idle timeout là sliding window; absolute timeout là hard deadline
+### 2.1. Idle Timeout Is a Sliding Window; Absolute Timeout Is a Hard Deadline
 
 ~~~text
 sessionCreatedAt = 09:00
-idleTimeout      = 15 phút
-absoluteTimeout  = 8 giờ
+idleTimeout      = 15 minutes
+absoluteTimeout  = 8 hours
 
 09:00  authenticated
-09:10  request hợp lệ -> idle deadline = 09:25
-09:20  request hợp lệ -> idle deadline = 09:35
-16:50  request hợp lệ -> idle deadline = 17:05
+09:10  valid request -> idle deadline = 09:25
+09:20  valid request -> idle deadline = 09:35
+16:50  valid request -> idle deadline = 17:05
 
 Effective expiry = min(idleDeadline=17:05, absoluteDeadline=17:00)
                  = 17:00
 ~~~
 
-Thời điểm ví dụ là giả định. Nếu user không hoạt động từ 09:20, phiên hết vì **idle 09:35**, không cần chờ absolute 17:00.
+The timestamps are hypothetical. If the user is inactive from 09:20, the session expires via **idle at 09:35**, without waiting for absolute at 17:00.
 
-### 2.2. Không nên nhầm browser session cookie với server session
+### 2.2. Do Not Confuse Browser Session Cookies with Server Sessions
 
-Một cookie **không có Expires/Max-Age** thường được gọi là *session cookie* và trình duyệt có cơ chế lưu theo browser session. Điều đó **không phải bằng chứng** ứng dụng sẽ chặn request sau thời hạn tuyệt đối. Trình duyệt có thể khôi phục session theo chế độ hoạt động và cookie bị chiếm đoạt có thể được gửi bằng client khác. **Deadline phải được xác minh tại server/PEP**.
+A cookie **without `Expires`/`Max-Age`** is called a *session cookie* and follows browser-session storage rules. That is **no proof** the application blocks requests after an absolute lifetime. Browsers can restore sessions across restarts depending on settings, and stolen cookies can be replayed by another client. **Deadlines must be verified at the server/PEP**.
 
-## 3. Ba điều kiện cần để absolute timeout thực sự có hiệu lực
+## 3. Three Necessary Conditions for Absolute Timeout to Truly Hold
 
-### 3.1. Mốc hết hạn bất biến theo request thông thường
+### 3.1. Expiry Milestone Immutable Across Routine Requests
 
-Hệ thống lưu `createdAt`/`authenticatedAt` và `absoluteExpiresAt`, trong đó `absoluteExpiresAt` **không tự động thay đổi khi user tiếp tục hoạt động**.
+The system stores `createdAt`/`authenticatedAt` and `absoluteExpiresAt`, where `absoluteExpiresAt` **does not automatically shift as the user keeps working**.
 
 ~~~text
 session.id = randomOpaqueSessionId
@@ -108,19 +108,19 @@ onValidActivity:
     do not update absoluteExpiresAt
 ~~~
 
-### 3.2. Kiểm hạn tại điểm chấp nhận request
+### 3.2. Deadline Checked at Request Acceptance Points
 
-Server/API/PEP phải từ chối phiên đã hết hạn **trước khi xử lý một tác vụ cần xác thực**. Không dựa duy nhất vào thông báo UI, bộ đếm chạy ở browser hoặc việc trình duyệt xóa cookie.
+Servers/APIs/PEPs must reject expired sessions **before executing an authenticated operation**. Never rely solely on UI banners, browser-side countdowns, or the browser deleting cookies.
 
-### 3.3. Sau hết hạn, credential cũ không còn mở lại cùng phiên
+### 3.3. Post-Expiry, Old Credentials Cannot Reopen the Same Session
 
-Nếu session ID đã hết hạn nhưng một API “renew” trả lại **session ID có deadline mới** mà không qua chính sách xác thực/thiết lập phiên mới, absolute timeout đã bị vô hiệu trên thực tế.
+If an expired session ID can be passed to a `"renew"` API that returns a **session ID with a fresh deadline** without passing a valid reauthentication/new-session policy, the absolute timeout is effectively defeated.
 
-**Bất biến:** Request thường, heartbeat và token refresh trong cùng một phiên **không thể làm hard deadline dịch về sau** nếu policy chưa định nghĩa một sự kiện reauthentication/new-session hợp lệ.
+**Invariant:** Routine requests, heartbeats, and token refreshes within the same session **cannot push the hard deadline forward** unless policy explicitly defines a valid reauthentication/new-session event.
 
-## 4. Công thức hiệu lực của nhiều timeout
+## 4. Effective Validity Formula Across Multiple Timeouts
 
-Một phiên có thể bị chặn bởi **nhiều deadline và sự kiện**. Ví dụ:
+A session can be terminated by **multiple deadlines and events**. Example:
 
 ~~~text
 now = server time
@@ -128,7 +128,7 @@ now = server time
 idleExpiresAt       = lastMeaningfulActivityAt + idleLifetime
 absoluteExpiresAt   = sessionStartAt + absoluteLifetime
 privilegeExpiresAt  = privilegedActivationAt + elevationLifetime
-accountEndAt        = authoritativeEngagementEndAt (nếu áp dụng)
+accountEndAt        = authoritativeEngagementEndAt (if applicable)
 
 sessionValid =
     now < idleExpiresAt
@@ -143,84 +143,84 @@ privilegedActionValid =
     AND privileged role is still effective
 ~~~
 
-Đây là **logic minh họa**. Một số session áp dụng các policy khác và có thời gian grace/retry được thiết kế riêng, nhưng phải **định nghĩa rõ** và không để grace lén kéo dài khả năng thao tác nhạy cảm.
+This is **illustrative logic**. Some sessions follow different policies or designed grace/retry windows, which must be **explicitly defined** and never let grace periods silently extend sensitive actions.
 
-### 4.1. Deadline hiệu lực
+### 4.1. Effective Deadline
 
-Với trường hợp các hạn đều là ràng buộc bắt buộc, có thể mô tả:
+When all deadlines are mandatory constraints, we can express:
 
 \[
 T_{\mathrm{end}} = \min(T_{\mathrm{idle}}, T_{\mathrm{absolute}},
 T_{\mathrm{privileged}}, T_{\mathrm{other\ applicable\ deadlines}})
 \]
 
-Phép `min` chỉ mô tả **những deadline thực sự áp dụng cho cùng hành động**. Ví dụ, `T_privileged` hết hạn có thể chỉ chặn thao tác admin, **không bắt buộc chấm dứt toàn bộ phiên đọc tài liệu**.
+The `min` operator applies only to **deadlines actually governing the same action**. For instance, `T_privileged` expiring may block admin operations **without necessarily terminating the entire document-reading session**.
 
-### 4.2. Quyền thay đổi là một điều kiện, không chỉ là deadline
+### 4.2. Permission Changes Are Conditions, Not Just Deadlines
 
-Leaver hoặc khóa account không nên chờ tới `absoluteExpiresAt`. Một sự kiện thu hồi có hiệu lực tại `t_revoke` phải làm PEP chặn theo thời điểm/độ trễ mà hệ thống công bố. **Tuyệt đối timeout là giới hạn thời gian dự phòng, không thay điều kiện thu hồi theo sự kiện**.
+Leavers or locked accounts must not wait for `absoluteExpiresAt`. A revocation event effective at `t_revoke` must cause PEPs to block within the system's published latency/timing target. **Absolute timeout is a fallback time bound, not a substitute for event-driven revocation**.
 
-## 5. Ví dụ dòng thời gian: so sánh idle và absolute
+## 5. Timeline Example: Comparing Idle and Absolute
 
-Giả sử policy minh họa:
+Suppose an illustrative policy:
 
 ~~~text
 Session created:       09:00
-Idle timeout:          30 phút
-Absolute timeout:      8 giờ
+Idle timeout:          30 minutes
+Absolute timeout:      8 hours
 Absolute expires:      17:00
 ~~~
 
-| Mốc | Hành vi | Kết quả mong đợi |
+| Timestamp | Behavior | Expected Outcome |
 | --- | --- | --- |
-| **09:00** | Đăng nhập đầy đủ. | Tạo session, chốt absolute deadline 17:00. |
-| **09:10** | Mở trang hợp lệ. | lastActivity 09:10, idle deadline 09:40. |
-| **09:35** | Thao tác tiếp. | Idle deadline 10:05, absolute vẫn 17:00. |
-| **12:00** | Nếu không có hoạt động từ 09:35. | Session hết từ 10:05 do idle. |
-| **16:50** | Giả sử có hoạt động liên tục hợp lệ đến đây. | Idle có thể tới 17:20, absolute vẫn 17:00. |
-| **16:59** | API request hợp lệ. | Có thể xử lý nếu đáp ứng tất cả điều kiện khác. |
-| **17:00** | Thử request bằng cookie/token/session cũ. | Từ chối do absolute timeout. |
-| **17:01** | Người dùng xác thực lại hợp lệ. | Có thể tạo **session mới** với deadline mới. |
+| **09:00** | Full login. | Create session; lock absolute deadline 17:00. |
+| **09:10** | Valid page open. | `lastActivity` 09:10; idle deadline 09:40. |
+| **09:35** | Further action. | Idle deadline 10:05; absolute remains 17:00. |
+| **12:00** | If no activity since 09:35. | Session expired since 10:05 due to idle. |
+| **16:50** | Assuming continuous valid activity up to here. | Idle may reach 17:20; absolute remains 17:00. |
+| **16:59** | Valid API request. | May succeed if all other conditions pass. |
+| **17:00** | Request with old cookie/token/session. | Denied due to absolute timeout. |
+| **17:01** | User validly reauthenticates. | May create a **new session** with a new deadline. |
 
-### 5.1. Một request bắt đầu trước deadline nhưng hoàn tất sau deadline
+### 5.1. Requests Starting Before the Deadline and Finishing After
 
-Chính sách phải xác định **enforcement tại thời điểm nào**:
+Policy must specify **when enforcement happens**:
 
-- **Request nhỏ:** kiểm session khi xử lý authorization; nếu lúc kiểm đã hết hạn thì từ chối.
-- **Tác vụ dài/stream/download:** có thể cần giới hạn phiên stream, recheck trong quá trình xử lý hoặc authorization riêng cho job dài.
-- **Giao dịch nhạy cảm:** có thể cần revalidation ngay trước commit, đặc biệt khi quyền/JML/risk thay đổi.
+- **Short requests:** verify session during authorization handling; if expired at check time, deny.
+- **Long tasks/streams/downloads:** may require stream session caps, mid-execution rechecks, or separate authorization for long jobs.
+- **Sensitive transactions:** may require revalidation right before commit, especially if permissions/JML/risk changed.
 
-Không có quy tắc chung buộc mọi HTTP response đang truyền phải bị cắt chính xác tới từng mili giây khi absolute deadline đến. Nhưng **không được cho phép các thao tác nhạy cảm mới vượt deadline mà không kiểm theo policy**.
+There is no universal rule that every in-flight HTTP response must be severed to the exact millisecond at the absolute deadline. However, **new sensitive operations must never be allowed past the deadline without policy checks**.
 
-## 6. Chọn thời hạn tuyệt đối theo rủi ro
+## 6. Choosing Absolute Lifetimes Based on Risk
 
-Không tồn tại một con số `absoluteTimeoutMinutes` phù hợp mọi ứng dụng. Thời hạn phải được xác định từ:
+No single `absoluteTimeoutMinutes` fits all applications. Lifetimes must be derived from:
 
-- **Mức nhạy cảm tài nguyên:** dữ liệu public, PII, tài chính, production admin, secrets.
-- **Mức quyền của phiên:** đọc, giao dịch tiền, quản trị IAM, thay policy, xuất dữ liệu.
-- **Phương thức xác thực:** MFA/phishing-resistant, reauth khả dụng, khả năng nhận diện device.
-- **Môi trường sử dụng:** kiosk/shared device, BYOD, managed/compliant, VDI, mobile, server.
-- **Tần suất và thời lượng tác vụ:** ca trực, vận hành khẩn, giao dịch nhiều bước.
-- **Khả năng thu hồi hiện hữu:** IdP token, SP session, API, PAM, ứng dụng offline.
-- **Quy định/chính sách áp dụng:** yêu cầu về thời hạn xác thực, quản trị đặc quyền và audit.
+- **Resource sensitivity:** public data, PII, financial data, production admin, secrets.
+- **Session privilege level:** read, money transfer, IAM administration, policy edits, data export.
+- **Authentication method:** MFA/phishing-resistant, reauth availability, device identification capability.
+- **Usage environment:** kiosk/shared device, BYOD, managed/compliant, VDI, mobile, server.
+- **Task frequency and duration:** shift work, emergency ops, multi-step transactions.
+- **Available revocation capability:** IdP tokens, SP sessions, APIs, PAM, offline apps.
+- **Applicable rules/policies:** authentication lifetime, privilege governance, and audit requirements.
 
-### 6.1. Policy nhiều cấp
+### 6.1. Multi-Tiered Policy
 
-| Risk tier (minh họa) | Quy tắc mô tả | Điều cần tránh |
+| Risk Tier (Illustrative) | Descriptive Rule | What to Avoid |
 | --- | --- | --- |
-| **LOW** | Phiên có giới hạn tuyệt đối phù hợp trải nghiệm, vẫn kiểm role/user. | Phiên không hard cap. |
-| **MEDIUM** | Hard cap chặt hơn và idle timeout hợp lý. | Refresh vô hạn hoặc chỉ logout UI. |
-| **HIGH** | Hard cap ngắn hơn, reauth/step-up cho thao tác nhạy cảm. | Chỉ dùng cookie expiry. |
-| **PRIVILEGED** | Giới hạn phiên PAM/JIT, credential/session theo task. | Nắm standing admin và tự gia hạn elevation không kiểm. |
-| **EMERGENCY** | Cơ chế continuity riêng, time-bound, alert và hậu kiểm. | Mở admin vô thời hạn vì IdP outage. |
+| **LOW** | UX-appropriate hard cap while still checking role/user. | Uncapped sessions. |
+| **MEDIUM** | Tighter hard cap and reasonable idle timeout. | Infinite refreshes or UI-only logout. |
+| **HIGH** | Shorter hard cap; reauth/step-up for sensitive ops. | Relying on cookie expiry alone. |
+| **PRIVILEGED** | Task-scoped PAM/JIT session and credential bounds. | Standing admin and unchecked self-extending elevation. |
+| **EMERGENCY** | Dedicated continuity path, time-bound, alerted, post-reviewed. | Leaving admin open indefinitely during IdP outages. |
 
-Tất cả ví dụ chỉ có tính **định hướng**, không định ra số phút chung. **Thời hạn càng ngắn không tự động càng an toàn** nếu tạo vòng lặp đăng nhập, thúc đẩy chia sẻ credential hoặc buộc người dùng lưu token ngoài kiểm soát.
+All examples are **directional**, not universal minute prescriptions. **Shorter lifetimes are not automatically safer** if they cause login loops, push users into credential sharing, or encourage storing tokens outside controls.
 
-### 6.2. Cần tách session assurance và access authorization
+### 6.2. Separate Session Assurance from Access Authorization
 
-Việc session còn trong hard cap **không có nghĩa** người dùng giữ mãi mọi quyền. RBAC/ABAC, SoD, trạng thái account, device posture và policy vẫn có thể dẫn đến DENY ngay khi một hành động mới được yêu cầu.
+A session still within its hard cap **does not mean** the user keeps all permissions. RBAC/ABAC, SoD, account status, device posture, and policy can still produce DENY whenever a new action is requested.
 
-## 7. Mô hình vòng đời một phiên
+## 7. Session Lifecycle Model
 
 ~~~mermaid
 stateDiagram-v2
@@ -240,26 +240,26 @@ stateDiagram-v2
     REVOKED --> [*]
 ~~~
 
-### 7.1. Các trạng thái nên rõ ràng
+### 7.1. States Should Be Explicit
 
-| Trạng thái | Ý nghĩa | Xử lý request |
+| State | Meaning | Request Handling |
 | --- | --- | --- |
-| **ACTIVE** | Chưa hết hạn, chưa bị thu hồi và các điều kiện còn đạt. | Tiếp tục kiểm authorization từng hành động. |
-| **EXPIRED_IDLE** | Vượt giới hạn không hoạt động. | Không dùng session cũ. |
-| **EXPIRED_ABSOLUTE** | Vượt tuổi thọ tối đa. | Không dùng session cũ, kể cả refresh/heartbeat. |
-| **REVOKED** | Bị chấm dứt chủ động. | Từ chối theo điểm thực thi và cơ chế revoke. |
-| **RESTRICTED** | Rủi ro/posture thay đổi; còn phạm vi hẹp. | Chỉ cho thao tác được policy cho phép. |
-| **STEP_UP_REQUIRED** | Cần mức xác thực cao hơn cho thao tác. | Không coi step-up thành công là quyền admin tự động. |
+| **ACTIVE** | Unexpired, unrevoked, and conditions still met. | Continue evaluating per-action authorization. |
+| **EXPIRED_IDLE** | Exceeded inactivity limit. | Reject old session. |
+| **EXPIRED_ABSOLUTE** | Exceeded maximum lifetime. | Reject old session, including refreshes/heartbeats. |
+| **REVOKED** | Explicitly terminated. | Reject per enforcement points and revocation mechanism. |
+| **RESTRICTED** | Risk/posture shifted; narrowed scope. | Allow only policy-permitted operations. |
+| **STEP_UP_REQUIRED** | Higher authentication needed for action. | Never equate successful step-up with automatic admin rights. |
 
-Trong một hệ thống thật, có thể dùng trạng thái khác. Quan trọng là phân biệt **lý do phiên không hợp lệ** để xử lý đúng và audit.
+Real systems may use different state names. What matters is distinguishing **why a session is invalid** for accurate handling and auditing.
 
-### 7.2. Không tái kích hoạt phiên hết hạn bằng update trạng thái
+### 7.2. Never Reactivate an Expired Session via Status Updates
 
-Nếu session đã `EXPIRED_ABSOLUTE` thì việc client gửi request hoặc backend update `lastSeenAt` không được đưa về ACTIVE. Việc xác thực lại có thể tạo session mới **theo policy**, với mốc chứng cứ mới và session identifier mới được cấp an toàn.
+Once a session is `EXPIRED_ABSOLUTE`, client requests or backend updates to `lastSeenAt` must never return it to `ACTIVE`. Valid reauthentication may create a **new session per policy**, with fresh proof timestamps and a newly generated secure session identifier.
 
-## 8. Server-side session: lưu và kiểm hard deadline
+## 8. Server-Side Sessions: Storing and Checking the Hard Deadline
 
-Với ứng dụng dùng **opaque session ID** trong cookie, backend thường giữ trạng thái session ở storage có kiểm soát:
+For applications using an **opaque session ID** in a cookie, the backend typically stores session state in controlled storage:
 
 ~~~text
 SessionRecord
@@ -279,23 +279,23 @@ SessionRecord
   revokedAt?
 ~~~
 
-### 8.1. Vì sao lưu hash của session ID?
+### 8.1. Why Store a Hash of the Session ID?
 
-Opaque session identifier phải đủ ngẫu nhiên, khó đoán và được vận chuyển/lưu an toàn. Một số thiết kế **lưu hash của session secret** ở server nhằm giảm rủi ro lộ raw session IDs qua database. Đây là khuyến nghị thiết kế, không áp đặt mọi framework có cùng session-store layout.
+Opaque session identifiers must be sufficiently random, unguessable, and safely transported/stored. Some designs **store a hash of the session secret** server-side to mitigate exposure of raw session IDs from database dumps. This is a design recommendation, not a mandate that every framework uses the same store layout.
 
-### 8.2. Session TTL trong cache khác policy deadline
+### 8.2. Cache Session TTL Differs from Policy Deadlines
 
-Redis/cache có thể tự xóa record khi TTL kết thúc. Nhưng:
+Redis/caches can automatically evict records when TTL elapses. However:
 
-- Nếu ứng dụng **gia hạn TTL theo request**, record có thể không biến mất ở hard deadline.
-- Nếu session state được tái tạo từ refresh token, việc record bị xóa chưa đủ.
-- Nếu nhiều cache/replica có bản sao, có thể có trạng thái stale.
+- If the application **extends the TTL on every request**, the record may never vanish at the hard deadline.
+- If session state can be rebuilt from a refresh token, deleting the record is insufficient.
+- Multiple caches/replicas may serve stale copies.
 
-**Cache eviction là tiện ích vận hành; authorization check đối chiếu absolute deadline mới là ranh giới bảo mật**.
+**Cache eviction is an operational convenience; authorization checks against the absolute deadline are the security boundary.**
 
-### 8.3. Lưu policy phiên tại thời điểm tạo
+### 8.3. Persist Session Policy at Creation Time
 
-Một session có thể có `absoluteLifetime` phụ thuộc risk tier. Có thể lưu:
+A session's `absoluteLifetime` may depend on its risk tier. Store:
 
 ~~~json
 {
@@ -312,84 +312,84 @@ Một session có thể có `absoluteLifetime` phụ thuộc risk tier. Có th�
 }
 ~~~
 
-JSON chỉ **minh họa metadata nội bộ**. Không lưu raw cookie/session secret trong báo cáo; có thể dùng ID tham chiếu và chính sách truy xuất hạn chế.
+JSON **only illustrates internal metadata**. Never log raw cookies/session secrets in reports; use reference IDs and restricted access policies.
 
-## 9. Idle activity: request nào được tính là hoạt động?
+## 9. Idle Activity: Which Requests Count as Activity?
 
-Một lỗi thường gặp: mọi request nền đều làm mới `lastActivityAt`. Các cơ chế sau có thể âm thầm giữ phiên sống:
+A common pitfall: every background request refreshes `lastActivityAt`. The following mechanisms can quietly keep sessions alive:
 
-- Polling dashboard mỗi vài giây.
-- Heartbeat hoặc keep-alive từ SPA.
-- Fetch thông báo, prefetch/link preview.
-- Request telemetry, background synchronization.
-- Service worker gọi API khi người dùng đã rời máy.
+- Dashboard polling every few seconds.
+- Heartbeats or keep-alives from SPAs.
+- Notification fetches, prefetching/link previews.
+- Telemetry requests, background synchronization.
+- Service workers calling APIs after the user left the computer.
 
-### 9.1. Quy tắc meaningful activity
+### 9.1. Meaningful Activity Rules
 
-Policy cần định nghĩa **hoạt động có ý nghĩa** để làm mới idle timer:
+Policy must define **meaningful activity** to refresh the idle timer:
 
 ~~~text
 meaningfulActivity:
-    user-initiated action hợp lệ
-    OR tương tác được server xác nhận theo thiết kế
+    valid user-initiated action
+    OR server-verified interaction per design
 
 notMeaningfulForIdle:
     background heartbeat
     invisible polling
     analytics request
-    token-refresh endpoint chỉ chạy tự động
+    automatically running token-refresh endpoint
 ~~~
 
-**Phân biệt idle với absolute:** dù ứng dụng chọn một định nghĩa khác về meaningful activity, **không hoạt động nào được tự động kéo dài absolute deadline**. Bằng chứng activity từ client cũng cần tránh tin hoàn toàn vào dữ liệu tự khai.
+**Distinguish idle from absolute:** regardless of how an application defines meaningful activity, **no activity may automatically push the absolute deadline forward**. Evidence of client activity should also avoid trusting self-asserted client data outright.
 
-### 9.2. Tránh thời điểm giả do timer trên client
+### 9.2. Avoid Fake Timestamps from Client-Side Timers
 
-JavaScript trong background tab có thể bị throttle; đồng hồ thiết bị có thể bị chỉnh; app mobile có thể bị suspend. Client timer chỉ giúp **UX** như cảnh báo sắp hết hạn. **Server/PEP là nơi quyết định request được chấp nhận hay không**.
+JavaScript in background tabs can be throttled; device clocks can be modified; mobile apps can be suspended. Client timers are solely for **UX**, such as pre-expiry warnings. **The server/PEP decides whether a request is accepted.**
 
-## 10. Bảo vệ session cookie và session identifier
+## 10. Protecting Session Cookies and Session Identifiers
 
-Absolute timeout là một phần của session security, cần kết hợp bảo vệ cookie và định danh phiên:
+Absolute timeout is one part of session security, paired with cookie and identifier protections:
 
-| Kiểm soát | Tác dụng | Điều không thay thế |
+| Control | Effect | Does Not Replace |
 | --- | --- | --- |
-| **Secure cookie** | Chỉ gửi qua kết nối bảo mật theo semantics cookie. | Không tự giới hạn tuổi session tại server. |
-| **HttpOnly** | Hạn chế JS đọc cookie. | Không ngăn mọi XSS thực thi hành động từ browser. |
-| **SameSite** | Giúp giảm một số tình huống cross-site request. | Không thay toàn bộ CSRF defense và authorization. |
-| **Host/path/domain scoping** | Giảm phạm vi cookie được gửi. | Không tự ràng buộc quyền tenant/resource. |
-| **Random session ID** | Giảm khả năng đoán/fixate ID. | Không ngăn lấy cắp cookie qua endpoint bị chiếm. |
-| **Session rotation on authentication** | Giảm nguy cơ fixation khi nâng mức xác thực. | Không thay absolute deadline policy. |
-| **Server-side expiry/revoke** | Chặn credential cũ sau deadline/sự kiện. | Cần được kiểm ở mọi đường API liên quan. |
-| **TLS/HSTS** | Bảo vệ truyền tải và giảm downgrade theo cấu hình. | Không tự bảo vệ malware ở thiết bị. |
+| **Secure cookie** | Sent only over secure connections per cookie semantics. | Does not bound server-side session lifetime. |
+| **HttpOnly** | Restricts JS from reading the cookie. | Does not stop all XSS from acting inside the browser. |
+| **SameSite** | Mitigates certain cross-site request scenarios. | Does not replace full CSRF defense and authorization. |
+| **Host/path/domain scoping** | Restricts where the cookie is sent. | Does not bind tenant/resource permissions. |
+| **Random session ID** | Reduces guessing/fixation risk. | Does not stop cookie theft via compromised endpoints. |
+| **Session rotation on authentication** | Mitigates fixation when elevating assurance. | Does not replace absolute deadline policy. |
+| **Server-side expiry/revoke** | Blocks old credentials past deadline/events. | Must be checked on all relevant API paths. |
+| **TLS/HSTS** | Protects transport and curbs downgrades per config. | Does not protect against endpoint malware. |
 
-### 10.1. Cookie Max-Age không phải hard cap
+### 10.1. Cookie `Max-Age` Is Not a Hard Cap
 
-Nếu backend gửi lại `Set-Cookie: Max-Age=3600` sau mọi request, expiry phía browser có thể trượt. Đây có thể là cơ chế idle/rolling cookie, nhưng **server vẫn cần absoluteExpiresAt cố định**. Nếu cookie đã bị lấy, browser phía nạn nhân xóa cookie không khiến bản sao phía kẻ tấn công tự mất hiệu lực.
+If the backend re-sends `Set-Cookie: Max-Age=3600` on every request, browser-side expiry can slide. That may work as an idle/rolling cookie mechanism, yet **the server still needs an immutable `absoluteExpiresAt`**. If a cookie has been stolen, the victim's browser deleting its cookie does not invalidate the attacker's copy.
 
-### 10.2. Không tiết lộ session secret trong log
+### 10.2. Never Expose Session Secrets in Logs
 
-Log và audit không nên chứa raw cookie, session ID, bearer token, refresh token hoặc password. Dùng **session reference có tính riêng tư**, reason codes, issuer/audience, timestamps, policy version và thông tin cần điều tra.
+Logs and audits must not contain raw cookies, session IDs, bearer tokens, refresh tokens, or passwords. Use **privacy-preserving session references**, reason codes, issuer/audience, timestamps, policy versions, and investigative metadata.
 
-## 11. OAuth 2.0: access token, refresh token và hard cap
+## 11. OAuth 2.0: Access Tokens, Refresh Tokens, and Hard Caps
 
-Trong OAuth, **access token** cho phép client gọi resource server theo scope/quyền đã cấp; **refresh token** (nếu dùng) có thể giúp client nhận access token mới. Chúng **không mặc định đồng nhất với phiên đăng nhập web**.
+In OAuth, an **access token** lets a client call a resource server per granted scopes/permissions; a **refresh token** (if used) helps the client obtain new access tokens. They **are not by default identical to a web login session**.
 
-### 11.1. Ngộ nhận phổ biến
+### 11.1. Common Misconception
 
 ~~~text
-Access token TTL = 10 phút
-Refresh token rotation = mỗi lần refresh
-Refresh-token family = có thể tồn tại nhiều ngày
+Access token TTL = 10 minutes
+Refresh token rotation = on every refresh
+Refresh-token family = can live for days
 
-Nếu refresh tiếp tục được cho tới vô hạn:
-    tuổi access token ngắn không bảo đảm
-    session absolute timeout đúng nghĩa.
+If refreshing continues indefinitely:
+    short access token lifetime does not guarantee
+    a true session absolute timeout.
 ~~~
 
-Phải xác định **hard deadline** cho cơ chế được gọi là *session*, đồng thời áp policy cho refresh-token family hoặc quyền cấp token mới khi tương ứng.
+Define a **hard deadline** for whatever mechanism functions as the *session*, while applying corresponding policies to refresh-token families or token reissuance grants.
 
-### 11.2. Giới hạn family tuyệt đối
+### 11.2. Absolute Family Limits
 
-Một kiến trúc có thể lưu:
+An architecture may store:
 
 ~~~text
 familyCreatedAt       = 09:00
@@ -397,79 +397,79 @@ familyAbsoluteExpires = 17:00
 currentRefreshToken   = rotated at 10:00, 11:00, 12:00...
 
 at 16:59:
-    refresh có thể thành công nếu policy cho
-    token mới không được tạo khả năng truy cập vượt
-    hard deadline mà resource/PDP không kiểm
+    refresh may succeed if policy allows
+    new token must not enable access beyond
+    hard deadline unchecked by resource/PDP
 
 at 17:00:
-    không cho refresh trong family cũ
-    yêu cầu authorization/reauth phù hợp
+    disallow refresh in old family
+    require appropriate authorization/reauth
 ~~~
 
-**Quan trọng:** Việc chặn refresh sau 17:00 **không tự làm access token đã phát lúc 16:59 hết hiệu lực ngay** nếu token mang `exp` sau 17:00 và resource server chỉ kiểm `exp`. Muốn hard cap chặt tại resource phải ràng buộc token lifetime về deadline, dùng introspection/session lookup, revocation hoặc enforcement tương ứng.
+**Important:** Blocking refreshes after 17:00 **does not automatically invalidate an access token issued at 16:59** if the token carries an `exp` past 17:00 and the resource server checks only `exp`. For a strict resource hard cap, cap token lifetimes at the deadline, use introspection/session lookups, revocation, or equivalent enforcement.
 
-### 11.3. Refresh token rotation không đồng nghĩa absolute lifetime
+### 11.3. Refresh Token Rotation Is Not Absolute Lifetime
 
-Rotation giúp phát hiện/giảm một số rủi ro replay và thay credential, nhưng nếu mỗi refresh được cấp family deadline mới, cơ chế có thể tạo **chuỗi phiên không kết thúc**. Nên phân biệt:
+Rotation helps detect/curb certain replay risks and swaps credentials, yet if every refresh grants a new family deadline, it can create an **unending session chain**. Distinguish:
 
-- **Refresh token instance lifetime**.
-- **Inactivity timeout của refresh token/family** nếu dùng.
-- **Absolute lifetime của token family**.
-- **Authorization grant lifetime** và chính sách thu hồi.
-- **Application/IdP session absolute lifetime**.
+- **Refresh token instance lifetime.**
+- **Refresh token/family inactivity timeout**, if used.
+- **Token family absolute lifetime.**
+- **Authorization grant lifetime** and revocation policy.
+- **Application/IdP session absolute lifetime.**
 
-### 11.4. Refresh token cấp cho thiết bị hoặc native app
+### 11.4. Refresh Tokens Issued to Devices or Native Apps
 
-Native mobile app có thể lưu refresh token trong bộ nhớ an toàn của nền tảng theo khả năng; SPAs/BFF có mô hình khác. Bất kể loại client, phải định nghĩa **cửa sổ có thể nhận token mới**, session binding khi hỗ trợ, logout và revocation. Không giả định app mobile bị kill đồng nghĩa server đã thu hồi refresh token.
+Native mobile apps can store refresh tokens in platform-protected storage where supported; SPAs/BFFs follow different models. Regardless of client type, define the **window for obtaining new tokens**, session binding where supported, logout, and revocation. Never assume killing a mobile app process revokes the server's refresh token.
 
-## 12. OpenID Connect: IdP session, RP session và max_age
+## 12. OpenID Connect: IdP Sessions, RP Sessions, and `max_age`
 
-Trong OIDC, một **Identity Provider/OpenID Provider (OP)** xác thực người dùng; một **Relying Party (RP)** là ứng dụng tiêu thụ kết quả đăng nhập. Các lớp cần phân biệt:
+In OIDC, an **Identity Provider/OpenID Provider (OP)** authenticates the user; a **Relying Party (RP)** is the application consuming the login result. Distinguish these layers:
 
-1. **OP/IdP SSO session**: trạng thái đăng nhập tại nhà cung cấp danh tính.
-2. **RP/application session**: cookie hoặc trạng thái đăng nhập cục bộ sau OIDC login.
-3. **ID token**: assertion xác thực dành cho RP, có `iat`, `exp` và có thể `auth_time`.
-4. **Access/refresh tokens**: dùng cho API hoặc cấp lại token, theo policy khác.
+1. **OP/IdP SSO session**: login state at the identity provider.
+2. **RP/application session**: local cookie or login state after OIDC login.
+3. **ID token**: authentication assertion for the RP, carrying `iat`, `exp`, and potentially `auth_time`.
+4. **Access/refresh tokens**: used for APIs or reissuing tokens, governed by separate policies.
 
-### 12.1. max_age có liên quan gì?
+### 12.1. How Does `max_age` Relate?
 
-Tham số `max_age` trong OIDC Authentication Request thể hiện **tuổi tối đa cho phép của lần xác thực người dùng** theo yêu cầu; OP có trách nhiệm thực hiện hành vi tương ứng theo chuẩn, và `auth_time` được yêu cầu khi xử lý `max_age`.
+The `max_age` parameter in an OIDC Authentication Request specifies the **maximum allowable age of user authentication** requested; the OP is responsible for enforcing corresponding behavior per spec, and `auth_time` is required when processing `max_age`.
 
-**Không đồng nhất `max_age` với cấu hình absolute timeout của toàn bộ RP session**. RP vẫn phải:
+**Do not equate `max_age` with the absolute timeout configuration of the entire RP session.** The RP must still:
 
-- Kiểm ID token đúng issuer/audience/signature/nonce và các ràng buộc áp dụng.
-- Kiểm `auth_time` khi policy đòi recent authentication.
-- Tự quản lý **application session hard deadline**.
-- Phân biệt step-up/reauth với extension của session hiện tại.
+- Validate the ID token's issuer/audience/signature/`nonce` and applicable constraints.
+- Check `auth_time` when policy requires recent authentication.
+- Independently manage the **application session hard deadline**.
+- Distinguish step-up/reauth from extending the current session.
 
-### 12.2. SSO tự động không phải bằng chứng reauthentication mới
+### 12.2. Automatic SSO Is Not Proof of Fresh Reauthentication
 
-Một RP có thể redirect sang OP khi phiên local hết hạn; OP còn SSO cookie nên đăng nhập quay lại ngay mà người dùng không nhập credential. Điều này có thể là hành vi hợp lệ ở một số chính sách, nhưng **không nhất thiết đáp ứng yêu cầu tái xác thực mới ở mức assurance cao**. Khi policy cần reauthentication, phải yêu cầu và **kiểm bằng chứng thời điểm/phương thức** phù hợp, không suy từ việc trình duyệt được redirect qua IdP.
+An RP may redirect to the OP when a local session expires; the OP still has an SSO cookie and immediately logs the user back in without prompting for credentials. This may be valid under some policies, yet **does not necessarily satisfy high-assurance fresh reauthentication requirements**. When policy requires reauthentication, request and **verify appropriate timestamp/method evidence**, never inferring it merely from a browser redirect through the IdP.
 
-### 12.3. Logout ở OP không luôn chấm dứt mọi phiên RP
+### 12.3. OP Logout Does Not Always Terminate Every RP Session
 
-Một người logout khỏi IdP chưa chắc tất cả RP sessions tự chấm dứt ngay. Cần xác định **logout propagation, front-channel/back-channel logout, session identifiers, resource revoke** theo khả năng tích hợp. **Absolute timeout tại mỗi RP** vẫn phải được enforce độc lập theo policy.
+A user logging out of the IdP does not guarantee all RP sessions end immediately. Address **logout propagation, front-channel/back-channel logout, session identifiers, and resource revocation** per integration capabilities. **Absolute timeout at each RP** must still be enforced independently per policy.
 
-## 13. SAML SSO và session nhiều tầng
+## 13. SAML SSO and Multi-Layer Sessions
 
-Trong SAML, IdP có thể xác thực và phát assertion cho SP. SP sau đó tạo session riêng.
+In SAML, the IdP authenticates and issues an assertion to the SP. The SP then creates its own session.
 
-### 13.1. Các thời hạn thường khác nhau
+### 13.1. Lifetimes Typically Differ
 
-- **SAML assertion conditions** như `NotBefore`/`NotOnOrAfter` xác định điều kiện chấp nhận assertion; không mặc nhiên là SP session expiry.
-- **AuthnStatement/SessionNotOnOrAfter** (khi được sử dụng) có thể chuyển thông tin liên quan phiên IdP và được SP xử lý theo thiết kế.
-- **SP session absolute timeout** vẫn cần được cấu hình và kiểm bởi SP.
-- **IdP SSO session** có thời hạn riêng.
+- **SAML assertion conditions** like `NotBefore`/`NotOnOrAfter` govern acceptance of the assertion; they are not automatically SP session expiry.
+- **`AuthnStatement`/`SessionNotOnOrAfter`** (when present) may convey IdP session-related info handled by the SP per design.
+- **SP session absolute timeout** must still be configured and enforced by the SP.
+- **IdP SSO session** has its own lifetime.
 
-Một assertion được sử dụng hợp lệ lúc 09:00 không có nghĩa SP phải cho người dùng hoạt động tới vô hạn. Ngược lại, assertion hết hạn **không tự động chấm dứt mọi session SP đã tạo từ trước**, trừ khi kiến trúc thực thi điều đó.
+An assertion validly consumed at 09:00 does not mean the SP should let the user stay logged in indefinitely. Conversely, assertion expiration **does not automatically end previously established SP sessions** unless the architecture enforces it.
 
-### 13.2. Single Logout (SLO) và giới hạn
+### 13.2. Single Logout (SLO) and Limitations
 
-SAML SLO có thể hỗ trợ đồng bộ logout nhưng phụ thuộc triển khai và khả năng các SP. Cần **test cả đường thành công lẫn thất bại**, không coi đã gửi LogoutRequest là bằng chứng mọi session đã mất quyền. **Hard deadline ở SP** đóng vai trò một lớp bảo vệ ngay cả khi SLO gặp lỗi.
+SAML SLO can assist logout synchronization, yet depends on SP implementation and capability. **Test both success and failure paths**, never treating sending a `LogoutRequest` as proof every session lost access. **A hard deadline at the SP** acts as a safeguard even when SLO fails.
 
-## 14. JWT không lưu state và giới hạn thu hồi tuyệt đối
+## 14. Stateless JWTs and Absolute Revocation Limits
 
-Một resource server có thể kiểm **JWT access token** bằng chữ ký, `exp`, `iss`, `aud`, phạm vi và quyền liên quan mà **không cần truy vấn session store** trên mọi request. Điều này thuận lợi cho hiệu năng, nhưng có giới hạn:
+A resource server can verify a **JWT access token** using signature, `exp`, `iss`, `aud`, scopes, and permissions **without querying a session store** on every request. This improves performance, with a trade-off:
 
 ~~~text
 JWT:
@@ -479,110 +479,110 @@ JWT:
 Application session:
     absoluteExpiresAt = 17:00
 
-API chỉ kiểm JWT exp:
-    Có thể chấp nhận token sau 17:00 tới trước 17:05.
+API checks only JWT exp:
+    May accept the token after 17:00 until before 17:05.
 
-API có kiểm session hard cap hoặc token bound deadline:
-    Phải từ chối request ngoài policy từ 17:00.
+API checks session hard cap or token-bound deadline:
+    Must deny out-of-policy requests from 17:00.
 ~~~
 
-Đây là **ví dụ**, không phải hành vi của mọi OAuth resource server. Một JWT có chữ ký hợp lệ **không tự mang thông tin rằng session phía ứng dụng đã bị hủy** nếu không có ràng buộc/enforcement tương ứng.
+This is an **example**, not the behavior of all OAuth resource servers. A validly signed JWT **does not inherently carry information that the application-side session was invalidated** without explicit binding or enforcement.
 
-### 14.1. Ba nhóm phương án
+### 14.1. Three Strategy Groups
 
-| Phương án | Cách hạn chế cửa sổ | Chi phí/giới hạn |
+| Option | How It Bounds the Window | Cost / Limitation |
 | --- | --- | --- |
-| **Token exp không vượt session deadline** | `exp = min(now + tokenTTL, absoluteExpiresAt)` khi cấp. | Phải bảo đảm issuer nhận và enforce deadline đúng, không cho token khác bypass. |
-| **Introspection/session lookup ở API** | Resource server kiểm phiên/token còn active ở nguồn. | Có thêm phụ thuộc mạng, latency, cache và availability. |
-| **Revocation/version/denylist** | Gắn session/grant version, kiểm ID hoặc event revoke. | Event propagation và cache có thể tạo cửa sổ stale. |
+| **Cap token `exp` at session deadline** | `exp = min(now + tokenTTL, absoluteExpiresAt)` at issuance. | Must ensure issuer knows and enforces deadline properly, blocking alternate tokens. |
+| **Introspection/session lookup at API** | Resource server checks active status at source. | Adds network dependency, latency, caching, and availability considerations. |
+| **Revocation/version/denylist** | Attach session/grant version, check ID or revoke events. | Event propagation and caching can leave stale windows. |
 
-Những phương án có thể phối hợp. **Hard cap của session ở ứng dụng** vẫn cần nếu user dùng cookie riêng để gọi endpoint không đi qua OAuth access token.
+These strategies can be combined. **Application session hard caps** remain necessary if users use separate cookies to call endpoints outside OAuth access tokens.
 
-### 14.2. Kiểm JWT không được chỉ dựa vào expiry
+### 14.2. JWT Validation Must Not Check Expiry Alone
 
-Phải xác thực đúng **thuật toán cho phép, chữ ký, issuer, audience, thời gian, scope/authorization và token type**. Không dùng ID token như access token, không nhận token của tenant/resource khác và không thay security check bằng một phép so sánh `exp`.
+Validate **allowed algorithms, signature, issuer, audience, timestamps, scope/authorization, and token type**. Never treat an ID token as an access token, accept tokens from other tenants/resources, or reduce security checks to an `exp` comparison.
 
-### 14.3. Clock skew
+### 14.3. Clock Skew
 
-Resource server có thể cho một mức **clock skew tolerance** nhỏ khi kiểm thời gian token để giảm lỗi đồng hồ. Nếu muốn hard cap nghiêm ngặt tại 17:00, cần xác định **skew tolerance có cho access thêm sau deadline không**, và điều chỉnh thiết kế/enforcement phù hợp. Không mặc định có leeway bằng 0 khi mô tả bảo đảm thời gian nếu thư viện/kiến trúc thực tế dùng leeway.
+Resource servers may allow a small **clock skew tolerance** on token timestamps to absorb drift. If a strict hard cap at 17:00 is required, determine **whether skew tolerance grants extra post-deadline access**, and adjust design/enforcement accordingly. Never assume zero leeway when documenting time guarantees if underlying libraries/architectures apply leeway.
 
-## 15. Absolute timeout của Browser, SPA, BFF và Mobile
+## 15. Absolute Timeout for Browsers, SPAs, BFFs, and Mobile
 
-### 15.1. Ứng dụng web server-side
+### 15.1. Server-Side Web Applications
 
-Với web dùng cookie, backend thường giữ session record và kiểm `now >= absoluteExpiresAt` trên request cần xác thực. Khi hết hạn, backend xóa/invalidate session và trả response yêu cầu đăng nhập lại. Browser có thể được thông báo trước để tránh mất công việc chưa lưu, nhưng **không dùng timer browser làm security boundary**.
+For cookie-based web apps, the backend typically stores session records and checks `now >= absoluteExpiresAt` on authenticated requests. Upon expiration, the backend deletes/invalidates the session and returns a re-login response. Browsers may be warned in advance to avoid losing unsaved work, but **never use browser timers as a security boundary**.
 
-### 15.2. Single Page Application (SPA)
+### 15.2. Single Page Applications (SPAs)
 
-SPA có thể quản lý access tokens, có silent refresh hoặc redirect OIDC. Các vấn đề:
+SPAs may manage access tokens, silent refreshes, or OIDC redirects. Pitfalls:
 
-- `setTimeout` hoặc countdown JS có thể bị dừng khi tab ngủ.
-- Người dùng đóng/reopen browser không làm revoke session/token server.
-- Multiple tabs có thể dùng chung trạng thái đăng nhập nhưng local timers lệch.
-- Silent refresh có thể tiếp tục cho access token mới nếu chưa kiểm hard cap.
-- Background refresh và polling không được làm sống lại phiên hết hạn.
+- `setTimeout` or JS countdowns pause when tabs sleep.
+- Closing/reopening the browser does not revoke server sessions/tokens.
+- Multiple tabs share login state while local timers drift.
+- Silent refresh can keep issuing new access tokens if hard caps are unchecked.
+- Background refreshes and polling must never revive expired sessions.
 
-**Server/resource phải kiểm deadline**, còn SPA xử lý UX: lưu nháp an toàn, thông báo hết hạn và đưa người dùng qua login khi cần.
+**Servers/resources must enforce deadlines**, while SPAs handle UX: safe drafts, expiry notices, and routing users through login when needed.
 
 ### 15.3. Backend for Frontend (BFF)
 
-BFF có thể giữ OAuth tokens ở server, browser chỉ mang cookie tới BFF. Điều này giảm việc lộ token trực tiếp cho JavaScript trong một số kiến trúc, nhưng BFF vẫn phải:
+A BFF can keep OAuth tokens server-side while the browser holds only a cookie to the BFF. This curbs direct token exposure to JavaScript in many architectures, yet the BFF must still:
 
-1. Giữ **application session hard deadline**.
-2. Ngừng refresh token cho phiên đã hết hạn.
-3. Ràng buộc cookie và server record.
-4. Không tự động tạo session mới từ token cũ mà bỏ reauth policy.
-5. Đóng hoặc thu hồi token/session khi có logout/Leaver.
+1. Enforce the **application session hard deadline**.
+2. Stop refreshing tokens for expired sessions.
+3. Bind cookies to server records.
+4. Never auto-mint new sessions from old tokens bypassing reauth policies.
+5. Close or revoke tokens/sessions on logout/Leaver.
 
-### 15.4. Native mobile app
+### 15.4. Native Mobile Apps
 
-Mobile có thể hoạt động offline và lưu refresh tokens trong cơ chế bảo vệ của hệ điều hành. Cần phân biệt:
+Mobile apps may work offline and store refresh tokens in OS-protected storage. Distinguish:
 
-- **Local UI unlock** bằng biometrics/PIN: có thể chỉ mở khóa app trên thiết bị.
-- **Server session/authorization**: vẫn chịu hard deadline và token policy.
-- **Offline data/cache**: có thể đọc được cục bộ dù server đã revoke, tùy mô hình.
-- **API offline queue**: request cần được kiểm lại khi gửi, không dùng authorization snapshot cũ.
+- **Local UI unlock** via biometrics/PIN: may unlock only the local app UI on the device.
+- **Server session/authorization**: still bound by hard deadlines and token policies.
+- **Offline data/cache**: may remain readable locally even after server revocation, depending on model.
+- **Offline API queue**: requests must be re-authorized when sent, not evaluated with old authorization snapshots.
 
-Một app mở lại bằng vân tay **không mặc nhiên là server đã xác thực lại** với mức bảo đảm yêu cầu cho tài nguyên nhạy cảm.
+Unlocking an app via fingerprint **does not automatically prove server-side reauthentication** at the assurance level required for sensitive resources.
 
-## 16. Reauthentication và việc tạo phiên mới
+## 16. Reauthentication and Creating a New Session
 
-Khi absolute deadline đến, ứng dụng cần một **hành vi kết thúc rõ** và một **đường xác thực lại hợp lệ**. Không nên:
+When the absolute deadline arrives, the app needs a **clear termination behavior** and a **valid reauthentication path**. Never:
 
-- Đặt lại `createdAt` theo heartbeat.
-- Cho refresh token gia hạn family vô hạn.
-- Tạo cookie mới nhưng giữ cùng session ID và cùng authentication assurance cũ.
-- Tự redirect qua IdP rồi coi một SSO cookie cũ là “reauth mới” cho mọi mức risk.
+- Reset `createdAt` on heartbeats.
+- Let refresh tokens extend families indefinitely.
+- Issue a new cookie keeping the same session ID and old authentication assurance.
+- Redirect through the IdP and treat an old SSO cookie as "fresh reauth" for every risk tier.
 
-### 16.1. Step-up khác hard-cap reset
+### 16.1. Step-Up Differs from Hard-Cap Reset
 
-**Step-up authentication** yêu cầu bằng chứng xác thực mạnh hơn cho một hành động (ví dụ thay policy IAM). Trong một số policy, step-up thành công có thể tạo **subsession/privileged session** với deadline riêng. Nhưng **step-up không tự động kéo dài absolute lifetime của session gốc**, trừ khi policy rõ ràng xác định một quá trình reauthentication và session renewal hợp lệ.
+**Step-up authentication** demands stronger authentication proof for an action (e.g., editing IAM policies). Under some policies, successful step-up creates a **subsession/privileged session** with its own deadline. However, **step-up does not automatically extend the parent session's absolute lifetime**, unless policy explicitly defines a valid reauthentication and session-renewal flow.
 
-### 16.2. Session regeneration an toàn
+### 16.2. Safe Session Regeneration
 
-Khi một phiên mới được tạo:
+When a new session is created:
 
-1. Xác minh chủ thể và auth context theo policy.
-2. Tạo session ID mới đủ entropy, không nhận identifier do client chọn.
-3. Lưu `createdAt/authenticatedAt/absoluteExpiresAt` mới phù hợp.
-4. Invalidate session cũ nếu thiết kế yêu cầu ngăn session overlap hoặc fixation.
-5. Liên kết account/tenant/device/assurance mới theo dữ liệu đáng tin.
-6. Ghi audit **oldSessionRef → newSessionRef** nếu cần, không lưu raw secrets.
+1. Verify the subject and auth context per policy.
+2. Generate a new high-entropy session ID; never accept client-chosen identifiers.
+3. Record new `createdAt`/`authenticatedAt`/`absoluteExpiresAt`.
+4. Invalidate the old session if design requires preventing session overlap or fixation.
+5. Bind account/tenant/device/fresh assurance from trusted sources.
+6. Audit **`oldSessionRef → newSessionRef`** if needed, without logging raw secrets.
 
-### 16.3. Các mức reauthentication
+### 16.3. Reauthentication Tiers
 
-Không phải mọi tài nguyên đòi người dùng nhập mật khẩu mỗi lần absolute timeout:
+Not every resource forces users to re-enter a password on every absolute timeout:
 
-| Ngữ cảnh | Cách tái xác thực minh họa | Điều phải kiểm |
+| Context | Illustrative Reauthentication Method | What Must Be Checked |
 | --- | --- | --- |
-| Ứng dụng thông thường. | Luồng OIDC/SAML được chính sách chấp nhận. | Auth time/assurance và session deadline mới. |
-| Dữ liệu nhạy cảm. | Recent authentication/MFA phù hợp mức rủi ro. | Không chỉ dựa vào silent SSO nếu policy yêu cầu tương tác. |
-| Privileged action. | Step-up/JIT/PAM approval và phiên đặc quyền riêng. | Scope, TTL, SoD và actor. |
-| Emergency access. | Quy trình khẩn đã phê duyệt trước, có audit và hậu kiểm. | Không tạo bypass vô thời hạn. |
+| Routine application. | Policy-accepted OIDC/SAML flow. | Auth time/assurance and new session deadline. |
+| Sensitive data. | Recent authentication/MFA matching risk level. | Do not rely solely on silent SSO if policy demands interaction. |
+| Privileged action. | Step-up/JIT/PAM approval and separate privileged session. | Scope, TTL, SoD, and actor. |
+| Emergency access. | Pre-approved emergency process, audited and post-reviewed. | Never create indefinite bypasses. |
 
-## 17. Absolute timeout khi có nhiều ứng dụng SSO
+## 17. Absolute Timeout Across Multiple SSO Applications
 
-Một người dùng có thể đồng thời có:
+One user may simultaneously hold:
 
 ~~~text
 IdP SSO session: 08:00 → 18:00
@@ -592,30 +592,30 @@ PAM privileged session: 11:00 → 11:30
 API access token: 11:05 → 11:15
 ~~~
 
-Các mốc đều **minh họa**. Điều cần hiểu:
+All timestamps are **illustrative**. Key takeaways:
 
-- 17:00 **A hết session**, nhưng B có thể đã hết từ 14:30 và IdP vẫn còn session.
-- Một **SSO cookie tại IdP** còn sống có thể giúp mở luồng xác thực vào A lần nữa, tùy policy.
-- **PAM 30 phút** không làm A tự hết phiên lúc 11:30; chỉ quyền nâng cao phải hết.
-- Access token 10 phút không nói tuổi IdP/App session.
+- At 17:00 **A's session expires**, while B already expired at 14:30 and the IdP still holds a session.
+- A live **IdP SSO cookie** may allow starting a new auth flow into A, depending on policy.
+- **30-minute PAM** does not end A at 11:30; only elevated privileges must expire.
+- A 10-minute access token reveals nothing about IdP/App session age.
 
-### 17.1. Báo cáo quản trị phải nêu lớp nào
+### 17.1. Governance Reports Must Specify Which Layer
 
-Không viết chung chung “session timeout 8 giờ” nếu chưa chỉ rõ:
+Never write generically "session timeout 8 hours" without specifying:
 
-1. **IdP/OP session** hay **application/RP/SP session**?
-2. Thời điểm tính từ login hay reauthentication?
-3. Browser cookie, refresh family hay API access token?
-4. User thường hay privileged session?
-5. Có logout propagation hay enforcement ở resource không?
+1. **IdP/OP session** or **application/RP/SP session**?
+2. Measured from login or reauthentication?
+3. Browser cookie, refresh family, or API access token?
+4. Normal user or privileged session?
+5. Is there logout propagation or resource-side enforcement?
 
-### 17.2. Tránh mismatch nguy hiểm
+### 17.2. Avoid Dangerous Mismatches
 
-Nếu app hard cap 8 giờ nhưng API bearer token cho 24 giờ, **kẻ có token có thể gọi API sau khi UI hết hạn** nếu API không kiểm ràng buộc khác. Kiểm thử phải bao gồm **đường API trực tiếp**, không chỉ phiên browser.
+If an app enforces an 8-hour hard cap yet API bearer tokens last 24 hours, **someone with a token can call APIs after the UI expires** unless the API enforces another constraint. Testing must cover **direct API paths**, not only browser sessions.
 
-## 18. PAM/JIT: absolute timeout cho quyền đặc biệt
+## 18. PAM/JIT: Absolute Timeout for Elevated Privileges
 
-Phiên quản trị thường có rủi ro cao hơn session đọc thông thường. **PAM/PIM/JIT** có thể cung cấp một giới hạn riêng:
+Admin sessions carry higher risk than routine read sessions. **PAM/PIM/JIT** can impose separate limits:
 
 ~~~text
 User session absolute deadline:     17:00
@@ -623,298 +623,298 @@ Privileged elevation activated:     13:00
 Privileged elevation hard deadline: 13:30
 
 13:31:
-    user có thể còn phiên ứng dụng bình thường
-    nhưng thao tác production-admin phải bị từ chối.
+    user may still hold a normal app session
+    but production-admin operations must be denied.
 ~~~
 
-### 18.1. Các điều cần kiểm
+### 18.1. Controls to Check
 
-| Kiểm soát | Tác dụng |
+| Control | Effect |
 | --- | --- |
-| **Time-bound activation** | Đặc quyền chỉ được kích hoạt trong khoảng được duyệt. |
-| **Non-sliding elevation deadline** | Lệnh liên tục không tự kéo dài quyền admin. |
-| **Step-up/approval** | Bảo đảm activation đúng actor, authority và SoD. |
-| **Session/command monitoring** | Truy vết việc dùng quyền theo phạm vi được phép. |
-| **Revoke/readback** | Quyền ở PAM/target đã thực sự bị thu hồi. |
-| **Credential/session rotation** | Giảm việc giữ credential mạnh sau task. |
-| **JML event controls** | Mover/Leaver chấm dứt eligibility trước thời hạn nếu cần. |
+| **Time-bound activation** | Privileges are active only within the approved window. |
+| **Non-sliding elevation deadline** | Continuous commands never auto-extend admin rights. |
+| **Step-up/approval** | Ensures activation matches actor, authority, and SoD. |
+| **Session/command monitoring** | Traces privilege usage within permitted scope. |
+| **Revoke/readback** | Verifies target/PAM privileges were genuinely removed. |
+| **Credential/session rotation** | Reduces holding powerful credentials post-task. |
+| **JML event controls** | Mover/Leaver ends eligibility early if needed. |
 
-### 18.2. Không nhầm PAM dashboard hết giờ với quyền đích
+### 18.2. Do Not Confuse PAM Dashboard Expiry with Target Access
 
-Nếu PAM session hiển thị ENDED nhưng cloud role-assumption token hoặc SSH connection vẫn còn hiệu lực, phải có **resource/session-level verification**. Không đóng việc với bằng chứng “PAM timer=0” khi đường truy cập thực tế còn hoạt động.
+If the PAM session shows ENDED yet a cloud role-assumption token or SSH connection remains alive, perform **resource/session-level verification**. Never close tasks with `"PAM timer=0"` evidence while actual access paths stay active.
 
-### 18.3. Break-glass
+### 18.3. Break-Glass
 
-Emergency access có thể phải hoạt động khi IdP/PAM bình thường lỗi, nhưng vẫn cần **thời hạn, phạm vi, cảnh báo, actor accountability, thu hồi và hậu kiểm** theo chính sách. Không sử dụng “cấp cứu” để mặc định bỏ absolute timeout của mọi tài khoản quản trị.
+Emergency access may need to work when normal IdP/PAM fails, yet still requires **time limits, scope, alerts, actor accountability, revocation, and post-incident review** per policy. Never use "emergency" to strip absolute timeouts from all admin accounts by default.
 
-## 19. Joiner: absolute timeout không thay điều kiện Start date
+## 19. Joiner: Absolute Timeout Does Not Replace Start Date Checks
 
-Trong mô hình **Joiner**, IAM có thể tạo account và cấp thiết bị trước ngày nhân viên bắt đầu công việc.
+In the **Joiner** model, IAM may provision accounts and issue devices before an employee's start date.
 
-Giả sử `startDate` chưa tới nhưng user đã có cookie/session ứng dụng từ quá trình preboarding:
+Suppose `startDate` has not arrived yet the user already holds a preboarding app cookie/session:
 
-- Session chưa đạt absolute timeout **không có nghĩa** user được mở quyền dữ liệu production.
-- Authorization phải kiểm **Engagement effectiveAt** và role eligibility.
-- Khi Start date có hiệu lực, các quyền mới cần được cấp theo JML policy, không tái dùng session cũ như bằng chứng đủ cho mọi quyền.
-- Nếu role/assurance thay đổi, có thể cần reauthentication/session refresh hoặc token claims mới theo policy.
+- An unexpired session **does not mean** the user gets production data access.
+- Authorization must check **Engagement `effectiveAt`** and role eligibility.
+- Once Start date arrives, new permissions must be granted per JML policy rather than reusing old sessions as sufficient proof for all rights.
+- If roles/assurance change, reauthentication/session refresh or fresh token claims may be needed per policy.
 
-### 19.1. Kiểm mới quyền nhưng session cũ
+### 19.1. New Permissions Check vs. Old Session
 
-Một browser session được tạo để onboarding có thể có scope thấp. Sau khi Joiner ACTIVE, đừng tự cấp admin cho session đó vì group mới xuất hiện nếu thiếu yêu cầu auth strength. **Role eligibility, session assurance và device trust phải được kiểm riêng**.
+A browser session created for onboarding may carry low scope. Once the Joiner is ACTIVE, never auto-grant admin rights to that session solely because new groups appeared if auth strength requirements aren't met. **Role eligibility, session assurance, and device trust must be checked separately.**
 
-## 20. Mover: quyền thay đổi giữa phiên chưa hết hạn
+## 20. Mover: Permissions Change Mid-Unexpired Session
 
-Một nhân viên chuyển từ SRE sang Finance lúc 13:00 nhưng có session quản trị bắt đầu lúc 09:00, absolute deadline là 17:00.
+An employee transfers from SRE to Finance at 13:00 while holding an admin session started at 09:00 with an absolute deadline of 17:00.
 
 ~~~text
 09:00  User logs in, session hard cap = 17:00.
 13:00  HRIS Mover effective: SRE -> Finance.
-13:01  IAM revokes SRE/JIT roles theo policy.
-13:05  User dùng session 09:00 gọi production-admin API.
+13:01  IAM revokes SRE/JIT roles per policy.
+13:05  User uses 09:00 session to call production-admin API.
 
 Expected:
-    DENY vì quyền admin không còn hợp lệ.
-    Không đợi tới 17:00 mới chặn.
+    DENY because admin permissions are no longer valid.
+    Do not wait until 17:00 to block.
 ~~~
 
-### 20.1. Quyền cũ có thể còn trong token/session
+### 20.1. Old Permissions May Linger in Tokens/Sessions
 
-Những đường cần kiểm:
+Paths to check:
 
-- JWT có role claim cũ còn hạn.
-- Server session lưu authorization cache.
-- SSO application giữ local role assignment.
-- PAM eligible/active role chưa được thu hồi.
-- API key/PAT độc lập với phiên web.
-- Group lồng nhau hoặc direct local grant không đi qua IGA.
+- Unexpired JWTs carrying stale role claims.
+- Server sessions storing authorization caches.
+- SSO applications retaining local role assignments.
+- Unrevoked PAM eligible/active roles.
+- API keys/PATs independent of web sessions.
+- Nested groups or direct local grants bypassing IGA.
 
-**Hết absolute timeout là lớp giới hạn tối đa**, không đủ cho yêu cầu **MOVER_REVOKE_NOW** nếu policy buộc chặn quyền ngay theo sự kiện.
+**Reaching absolute timeout is a maximum safety ceiling**, insufficient for **MOVER_REVOKE_NOW** when policy requires immediate event-driven denial.
 
-### 20.2. Reauthentication sau Mover có đủ không?
+### 20.2. Is Reauthentication After Mover Sufficient?
 
-Reauthentication có thể làm mới claims, nhưng chỉ có ích nếu:
+Reauthentication can refresh claims, but only helps if:
 
-- IdP nhận thay đổi HRIS chính xác.
-- SP/API không dùng authorization stale sau khi nhận token mới.
-- Grant paths tại ứng dụng đã được xử lý.
-- Session cũ không tiếp tục dùng được qua đường khác.
+- The IdP ingested the HRIS update accurately.
+- SPs/APIs do not keep stale authorization after receiving new tokens.
+- Application-level grant paths were cleaned up.
+- Old sessions cannot still be used via another path.
 
-Phải kết hợp **event-driven revoke, entitlement reconciliation và session enforcement**.
+Combine **event-driven revocation, entitlement reconciliation, and session enforcement**.
 
-## 21. Leaver: không chờ hard deadline để chặn truy cập
+## 21. Leaver: Never Wait for the Hard Deadline to Block Access
 
-Với Leaver, mục tiêu là thu hồi theo **termination effectiveAt** và chính sách bảo mật, kể cả khi session hard cap còn nhiều giờ.
+For a Leaver, the objective is revocation per **termination `effectiveAt`** and security policy, even when hours remain on the session hard cap.
 
-### 21.1. Ví dụ
+### 21.1. Example
 
 ~~~text
 Session created:      09:00
 Absolute expires:     17:00
 HRIS Leaver effective: 11:30
 Last known API use:   11:25
-Request at 11:35:     phải bị chặn theo policy Leaver
+Request at 11:35:     must be blocked per Leaver policy
 ~~~
 
-Nếu API chỉ kiểm `now < absoluteExpiresAt` thì user vẫn có thể được phép tới 17:00, trái yêu cầu Leaver. Cần **session revoke/account disable, token invalidation hoặc authorization check theo nguồn hiện hành**.
+If the API checks only `now < absoluteExpiresAt`, the user could keep working until 17:00, violating Leaver rules. **Session revocation/account disablement, token invalidation, or current-source authorization checks** are required.
 
-### 21.2. Chuỗi thu hồi
+### 21.2. Revocation Chain
 
-| Thành phần | Thao tác | Xác minh |
+| Component | Operation | Verification |
 | --- | --- | --- |
-| **HRIS/IAM** | Phát sự kiện Leaver với Person/Engagement và effectiveAt. | Nguồn/version chính xác. |
-| **IdP/SSO** | Disable sign-in, revoke IdP sessions/refresh tokens theo khả năng. | Đường đăng nhập mới bị chặn. |
-| **Ứng dụng/SP** | Revoke local sessions, user grants. | Cookie cũ/API bị từ chối. |
-| **OAuth issuer** | Revoke refresh families và xử lý access tokens. | API chặn theo policy; ghi cửa sổ token còn hạn. |
-| **SCIM** | Disable User/remove Group khi hỗ trợ. | Provider readback và local role mapping. |
-| **PAM** | Thu hồi privileged eligibility/sessions. | Không còn admin action. |
-| **Device trust** | Xử lý device enrollment/cert/session liên quan. | Không còn đường từ thiết bị cũ. |
-| **Non-human credential** | Chuyển owner/rotate nếu principal phụ thuộc người nghỉ. | Workload hợp lệ tiếp tục mà không dùng credential Leaver. |
+| **HRIS/IAM** | Emit Leaver event with Person/Engagement and `effectiveAt`. | Accurate source/version. |
+| **IdP/SSO** | Disable sign-in; revoke IdP sessions/refresh tokens where supported. | New sign-in paths blocked. |
+| **Application/SP** | Revoke local sessions, user grants. | Old cookies/APIs rejected. |
+| **OAuth issuer** | Revoke refresh families and handle access tokens. | API blocks per policy; document unexpired token window. |
+| **SCIM** | Disable User / remove Groups where supported. | Provider readback and local role mapping. |
+| **PAM** | Revoke privileged eligibility/sessions. | No remaining admin actions. |
+| **Device trust** | Handle related device enrollment/certs/sessions. | No paths left from old devices. |
+| **Non-human credentials** | Transfer owner/rotate if principal depended on departing user. | Valid workloads continue without Leaver credentials. |
 
-### 21.3. SCIM và absolute timeout
+### 21.3. SCIM and Absolute Timeout
 
-**SCIM** có thể hỗ trợ disable User hoặc bỏ Group tại ứng dụng nhưng **không phải giao thức quản lý mọi phiên đăng nhập**. `active=false` ở provider không tự chứng minh **cookie local, refresh token, PAT hoặc service principal** đã hết hiệu lực. Cần kiểm nhiều đường và ghi **REVOKED_VERIFIED** theo scope.
+**SCIM** helps disable Users or remove Groups at applications, yet **is not a protocol managing all login sessions**. `active=false` at a provider does not prove **local cookies, refresh tokens, PATs, or service principals** are dead. Check multiple paths and record **REVOKED_VERIFIED** per scope.
 
-### 21.4. Session đã hết hạn vẫn cần kiểm quyền dư
+### 21.4. Expired Sessions Still Require Residual Permission Checks
 
-Ngay cả nếu phiên web tự hết hạn 17:00, một PAT 30 ngày hoặc role trực tiếp ở SaaS có thể tồn tại. **Absolute timeout của web session không thay account deprovisioning và credential lifecycle**.
+Even if a web session expires naturally at 17:00, a 30-day PAT or direct SaaS role can survive. **Web session absolute timeout does not replace account deprovisioning and credential lifecycle management.**
 
-## 22. Rehire, Contractor và nhiều Engagement
+## 22. Rehire, Contractors, and Multiple Engagements
 
-Một người được tuyển lại có thể giữ cùng Person ID nếu được xác minh, nhưng **Engagement mới** phải được xét riêng. Session hoặc refresh token của đợt làm việc cũ **không nên được hồi sinh** chỉ vì email/UPN được dùng lại.
+A rehired individual may keep the same Person ID if verified, yet a **new Engagement** must be evaluated separately. Sessions or refresh tokens from an earlier employment period **must not be resurrected** simply because an email/UPN is reused.
 
-### 22.1. Trường hợp rehire
+### 22.1. Rehire Case
 
-1. HRIS kết thúc Engagement E1; IAM revoke session và quyền liên quan.
-2. Sau đó HRIS tạo Engagement E2 cho cùng Person.
-3. Role/eligibility thuộc E2 được tính từ policy hiện hành.
-4. User phải tạo session mới theo điều kiện xác thực hiện tại.
-5. Session/token/approval của E1 không được mặc nhiên chuyển sang E2.
+1. HRIS ends Engagement E1; IAM revokes related sessions and permissions.
+2. HRIS later creates Engagement E2 for the same Person.
+3. Roles/eligibility for E2 are computed from current policy.
+4. User must create a new session under current authentication rules.
+5. E1's sessions/tokens/approvals must not carry over to E2 automatically.
 
-Nếu hệ thống dùng email thay subject/Engagement làm khóa session, **rehire hoặc email tái cấp có thể làm nhầm quyền**. Mô hình session phải lưu identity namespace và chủ thể đúng.
+If a system uses email instead of subject/Engagement as the session key, **rehires or recycled emails can misassign permissions**. Session models must store the proper identity namespace and subject.
 
-### 22.2. Contractor
+### 22.2. Contractors
 
-Hợp đồng có `endDate`; session hard deadline không được dùng để vượt qua mốc kết thúc hợp đồng. Nếu provider chưa cập nhật trạng thái Contractor, cần có **authorization checks và event propagation** bảo vệ tài nguyên, đặc biệt ngoài giờ khi không có operator theo dõi.
+Contracts carry an `endDate`; session hard deadlines must never override contract termination. If a provider has not yet synced Contractor state, **authorization checks and event propagation** must protect resources, especially off-hours when no operator is watching.
 
-### 22.3. Shared accounts
+### 22.3. Shared Accounts
 
-Một tài khoản dùng chung có thể khiến không xác định ai giữ phiên và ai đã thực hiện hành động. Với phiên nhạy cảm, ưu tiên **named identities, session checkout/recording và time-bound controls**; absolute timeout không tự giải quyết thiếu attribution.
+Shared accounts make it impossible to determine who holds a session or executed an action. For sensitive sessions, prefer **named identities, session checkout/recording, and time-bound controls**; absolute timeout alone does not fix missing attribution.
 
-## 23. Device trust và absolute timeout
+## 23. Device Trust and Absolute Timeout
 
-Một thiết bị đã trusted tại 09:00 có thể mất hoặc bị EDR đánh giá high-risk lúc 11:00. Session absolute deadline 17:00 **không nên chặn phản ứng sự kiện sớm**.
+A device trusted at 09:00 can be lost or flagged high-risk by EDR at 11:00. A 17:00 session absolute deadline **must not delay early event response**.
 
-| Device event | Phản ứng cần thiết | Không được suy luận |
+| Device Event | Required Response | Must Not Infer |
 | --- | --- | --- |
-| **Mất máy** | Chặn device credential, sessions/tokens và truy cập nhạy cảm theo policy. | Cookie tự hết hạn đủ để bảo vệ. |
-| **EDR HIGH_RISK** | Reassess/deny/quarantine theo khả năng, incident. | Session còn hard cap nên an toàn. |
-| **MDM compliance stale** | Hạn chế/step-up theo rủi ro, điều tra telemetry. | Không thấy lỗi nghĩa là compliant. |
-| **Device certificate revoked** | PEP/gateway kiểm revocation, đóng phiên theo hỗ trợ. | Certificate NotAfter còn xa là được phép. |
-| **Owner đổi sau bàn giao** | Rebind/re-enroll, xử lý session và local credential của chủ cũ. | Device ID không đổi nghĩa là ownership không đổi. |
+| **Device lost** | Block device credentials, sessions/tokens, and sensitive access per policy. | Cookie expiry alone protects sufficiently. |
+| **EDR HIGH_RISK** | Reassess/deny/quarantine per capability; open incident. | Session within hard cap is still safe. |
+| **MDM compliance stale** | Restrict/step-up per risk; inspect telemetry. | No error seen means compliant. |
+| **Device certificate revoked** | PEP/gateway checks revocation, closes sessions where supported. | Distant certificate `NotAfter` means permitted. |
+| **Owner changed after handover** | Rebind/re-enroll; handle prior owner's sessions and local credentials. | Unchanged Device ID means unchanged ownership. |
 
-### 23.1. Sender-constrained tokens
+### 23.1. Sender-Constrained Tokens
 
-mTLS-bound access tokens hoặc DPoP có thể giảm token replay giữa client khác. Tuy nhiên, **thiết bị bị chiếm** vẫn có thể dùng khóa hợp lệ, và DPoP không tự chứng minh OS posture. Hard cap, JML revoke và device/risk checks vẫn cần thực thi theo policy.
+mTLS-bound access tokens or DPoP can reduce token replay across clients. However, a **compromised device** can still use its valid keys, and DPoP alone does not prove OS posture. Hard caps, JML revocation, and device/risk checks still apply per policy.
 
-## 24. Service accounts và machine-to-machine sessions
+## 24. Service Accounts and Machine-to-Machine Sessions
 
-**Absolute timeout** không chỉ liên quan browser. Các máy, script, service principal, API client và workload cũng dùng **token, kết nối, phiên giao thức hoặc credential có thời hạn**.
+**Absolute timeout** does not apply solely to browsers. Machines, scripts, service principals, API clients, and workloads also use **time-bounded tokens, connections, protocol sessions, or credentials**.
 
-### 24.1. Không buộc machine login có cùng UX như human login
+### 24.1. Never Force Human Login UX onto Machine Logins
 
-Workload có thể dùng:
+Workloads may use:
 
-- OAuth 2.0 client credentials hoặc workload federation.
+- OAuth 2.0 client credentials or workload federation.
 - Short-lived certificates/mTLS.
-- Kubernetes service account tokens hoặc platform workload identity theo thiết kế.
-- SSH hoặc database sessions có TTL riêng.
+- Kubernetes service account tokens or platform workload identities per design.
+- SSH or database sessions with separate TTLs.
 - Cloud role-assumption tokens.
 
-**Không phải mọi machine-to-machine token đều gắn với một “human session”**. Cần xác định hard cap cho **credential, token family, connection hoặc privilege lease** mà hệ thống thật hỗ trợ, không áp máy móc cookie web.
+**Not every machine-to-machine token maps to a "human session."** Define hard caps for **credentials, token families, connections, or privilege leases** actually supported by the system—do not mechanically apply web cookies.
 
-### 24.2. Những thuộc tính nên quản lý
+### 24.2. Attributes to Govern
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| **principalId / workloadId** | Chủ thể máy nào được cấp quyền. |
-| **ownerTeam / purpose** | Ai chịu trách nhiệm và job gì cần quyền. |
-| **issuer, audience, scope** | Token/certificate dùng cho đâu và quyền gì. |
-| **issuedAt/expiresAt** | Giới hạn thời gian credential/token. |
-| **keyRotationAt / revocationRef** | Cách xử lý khi lộ hoặc kết thúc workload. |
-| **resourceSessionId** | Kết nối dài, SSH/DB session cụ thể. |
-| **device/host trust** | Nếu policy yêu cầu môi trường chạy đáng tin. |
-| **decommissionAt** | Khi workload không còn lý do tồn tại. |
+| **`principalId` / `workloadId`** | Which machine subject holds permissions. |
+| **`ownerTeam` / `purpose`** | Who is accountable and which job needs access. |
+| **`issuer`, `audience`, `scope`** | Where tokens/certs are valid and what they allow. |
+| **`issuedAt`/`expiresAt`** | Time bounds for credentials/tokens. |
+| **`keyRotationAt` / `revocationRef`** | How leaks or workload retirement are handled. |
+| **`resourceSessionId`** | Specific long-lived connections, SSH/DB sessions. |
+| **device/host trust** | If policy requires a trusted runtime environment. |
+| **`decommissionAt`** | When the workload no longer has a reason to exist. |
 
-### 24.3. Kết nối dài và workload không được tự gia hạn đặc quyền
+### 24.3. Long Connections and Workloads Must Not Self-Extend Privileges
 
-Một service có thể duy trì gRPC/WebSocket hoặc DB connection rất lâu. Nếu connection được cấp quyền quản trị tại thời điểm bắt đầu, cần xác định:
+A service may hold gRPC/WebSocket or DB connections open for a long time. If the connection received administrative permissions at open time, determine:
 
-- Có hard limit cho connection/session không?
-- Có kiểm quyền lại khi command mới được thực hiện không?
-- Khi service principal bị revoke, connection đang sống bị đóng/giới hạn thế nào?
-- Token rotate có làm mất hiệu lực session/token cũ theo policy không?
-- Có tình huống job dài được cấp quyền thấp hơn qua delegation/scope riêng thay vì giữ toàn quyền?
+- Is there a hard limit on connection/session duration?
+- Are permissions rechecked when new commands run?
+- When the service principal is revoked, how are live connections closed/restricted?
+- Does token rotation invalidate old sessions/tokens per policy?
+- Should long jobs run under narrower delegated/scoped permissions instead of full privileges?
 
-Không nên giữ credential admin vĩnh viễn chỉ vì “cron job cần chạy qua đêm”.
+Never leave permanent admin credentials running just because a "cron job runs overnight."
 
-### 24.4. Chủ sở hữu Leaver
+### 24.4. Owner Leaver
 
-Một workload có thể tiếp tục hợp lệ sau khi kỹ sư tạo nó nghỉ việc, nhưng cần **owner transfer, credential review, role least privilege và sự độc lập với PAT cá nhân**. Không giữ account Leaver ACTIVE để máy tiếp tục làm việc.
+A workload may legitimately keep running after its creator leaves, yet requires **owner transfer, credential review, least-privilege roles, and independence from personal PATs**. Never keep a Leaver account ACTIVE just to keep machines running.
 
-## 25. Hệ thống phân tán: clock, cache, replicas và race conditions
+## 25. Distributed Systems: Clocks, Caches, Replicas, and Race Conditions
 
-Absolute timeout tưởng đơn giản vì chỉ so sánh thời gian, nhưng trong hệ thống phân tán, **mỗi service, cache và token issuer có thể nhìn thấy trạng thái khác nhau**.
+Absolute timeout sounds simple because it just compares timestamps, yet in distributed systems, **each service, cache, and token issuer can observe different state**.
 
-### 25.1. Rủi ro đồng hồ
+### 25.1. Clock Risks
 
-Ví dụ:
+Example:
 
 ~~~text
 Session hard deadline: 17:00:00 UTC
 Gateway A clock:       17:00:03 UTC
 Gateway B clock:       16:59:55 UTC
 
-Gateway A đã từ chối.
-Gateway B có thể còn cho phép nếu đồng hồ bị chậm.
+Gateway A already rejects.
+Gateway B may still permit if its clock lags.
 ~~~
 
-Kiểm soát:
+Controls:
 
-- Đồng bộ thời gian server với nguồn tin cậy và theo dõi **clock drift**.
-- Dùng timestamps có timezone rõ, thường lưu UTC trong dữ liệu kỹ thuật.
-- Xác định tolerance được phép và **bảo đảm thực tế** của deadline.
-- Không lấy `Date.now` do client gửi làm giờ chuẩn.
-- Khi dùng monotonic clock trong một process để đo khoảng trôi, vẫn cần quản lý **absolute timestamp** bền vững giữa restart/nodes.
+- Synchronize server clocks with trusted time sources and monitor **clock drift**.
+- Use explicit timezone timestamps, typically storing UTC in technical records.
+- Define allowable tolerance and the **practical enforcement guarantees** of deadlines.
+- Never use client-sent `Date.now` as authoritative time.
+- When using monotonic clocks in-process for elapsed durations, still persist durable **absolute timestamps** across restarts/nodes.
 
-### 25.2. Cache còn session cũ
+### 25.2. Stale Cached Sessions
 
-Một API gateway có thể cache “session ACTIVE” trong 5 phút. Khi hard deadline đến:
+An API gateway may cache `"session ACTIVE"` for 5 minutes. When the hard deadline arrives:
 
 ~~~text
-16:58  Gateway cache validation result ACTIVE.
-17:00  Absolute deadline đến.
-17:02  Gateway vẫn dùng cache ACTIVE đến 17:03.
+16:58  Gateway caches ACTIVE validation result.
+17:00  Absolute deadline arrives.
+17:02  Gateway still serves cached ACTIVE until 17:03.
 ~~~
 
-Nếu PEP không kiểm thêm deadline ngay trên mỗi request, **một phiên có thể sống quá hard cap**. Giải pháp có thể là cache **kèm expiresAt chính xác**, tính TTL không vượt deadline, kiểm deadline tại PEP và xử lý invalidation/event revocation.
+Unless the PEP checks the deadline directly on each request, **a session can outlive its hard cap**. Solutions include caching **the exact `expiresAt`**, bounding cache TTL not to exceed the deadline, enforcing deadlines at the PEP, and handling invalidation/revocation events.
 
-### 25.3. Concurrent requests quanh mốc hết hạn
+### 25.3. Concurrent Requests Around Expiration
 
-| Tình huống | Lỗi có thể có | Kết quả cần kiểm |
+| Scenario | Potential Bug | Outcome to Verify |
 | --- | --- | --- |
-| Hai request lúc 16:59:59 và 17:00:01. | Node khác nhau có policy khác. | Request sau deadline bị từ chối theo mô hình enforcement. |
-| Refresh và expire chạy đồng thời. | Worker refresh tạo session/token mới. | Không cấp credential vượt hard deadline của family cũ. |
-| Logout/revoke trùng refresh. | Refresh resurrects revoked session. | Revoke precedence, version/atomic check. |
-| Leaver và grant chạy song song. | Một session mới được mở sau termination. | Kiểm lifecycle trước creation và activation. |
-| User reauthenticate đúng khi session cũ hết. | Hai session cùng active không kiểm soát. | Áp session rotation/overlap policy và audit. |
-| Policy hard cap thay đổi trong lúc session còn active. | Node dùng policy cũ/mới khác nhau. | Quy tắc hiệu lực phiên bản rõ và không bypass quy định khẩn. |
+| Two requests at 16:59:59 and 17:00:01. | Different nodes apply different policies. | Post-deadline requests rejected per enforcement model. |
+| Refresh and expiry run concurrently. | Refresh worker creates a new session/token. | Never issue credentials past the old family's hard deadline. |
+| Logout/revoke collides with refresh. | Refresh resurrects revoked session. | Revoke precedence, versioning/atomic checks. |
+| Leaver and grant run in parallel. | A new session opens post-termination. | Check lifecycle before creation and activation. |
+| User reauthenticates right as old session expires. | Two sessions stay active unchecked. | Enforce session rotation/overlap policy and audit. |
+| Policy hard cap changes mid-active session. | Nodes apply different old/new policies. | Clear version effective rules; never bypass emergency rules. |
 
-### 25.4. Fail-safe khi session store lỗi
+### 25.4. Fail-Safe When the Session Store Fails
 
-Nếu hệ thống không thể đọc record/deadline cần thiết, **không nên mặc định coi session hợp lệ**. Với resource nhạy cảm có thể DENY hoặc yêu cầu xác thực lại theo policy; với hoạt động ít nhạy cảm có thể dùng cơ chế continuity đã thiết kế, giới hạn chức năng và thời gian. Dù lựa chọn nào cũng phải **ghi nhận nguồn không thể xác minh, rủi ro và giới hạn**.
+If the system cannot read the needed record/deadline, **do not assume the session is valid by default**. High-risk resources should DENY or require reauthentication per policy; low-risk operations may use pre-designed continuity modes with restricted functions and time limits. Whatever the choice, **document unverifiable sources, risks, and boundaries**.
 
-### 25.5. Đừng gọi mọi độ trễ là “đã revoke”
+### 25.5. Never Call Unpropagated Delays "Revoked"
 
-Một event `EXPIRED_ABSOLUTE` trong session store không chứng minh mọi resource server biết nó. Đối với hệ thống đa gateway hoặc token tự chứa, cần có **verification ở đích** và báo rõ nếu chỉ có thể bảo đảm token hết hạn sau một khoảng hữu hạn.
+An `EXPIRED_ABSOLUTE` event in the session store does not prove every resource server knows about it. For multi-gateway setups or self-contained tokens, require **target-side verification** and disclose explicitly if tokens only expire after a bounded window.
 
-## 26. Thiết kế phiên nhiều miền và multi-tenant
+## 26. Multi-Domain and Multi-Tenant Session Design
 
-Absolute timeout phải gắn với **đúng session, đúng tenant và đúng chủ thể**.
+Absolute timeout must bind to the **exact session, exact tenant, and exact subject**.
 
-### 26.1. Những trường dễ bị nhầm
+### 26.1. Easily Confused Fields
 
 ~~~text
 tenantId          = namespace of tenant
-issuerId          = nguồn xác thực
-subjectId         = định danh của subject trong issuer/tenant
-engagementId      = quan hệ làm việc hiện hành
-sessionId         = định danh phiên được tạo an toàn
-sessionFamilyId?  = nhóm phiên/token khi kiến trúc có định nghĩa
-authTime          = thời điểm xác thực có ý nghĩa theo policy
-createdAt         = thời điểm tạo session
+issuerId          = authentication source
+subjectId         = subject identifier within issuer/tenant
+engagementId      = active employment relationship
+sessionId         = securely generated session identifier
+sessionFamilyId?  = session/token group where defined by architecture
+authTime          = meaningful authentication time per policy
+createdAt         = session creation time
 absoluteExpiresAt = hard deadline
-revocationVersion = phiên bản trạng thái thu hồi
+revocationVersion = revocation state version
 ~~~
 
-### 26.2. Không tin session từ tenant khác
+### 26.2. Never Trust Sessions From Another Tenant
 
-Một session được tạo ở tenant A không được sử dụng để gọi API tenant B chỉ vì `subjectId` trùng chuỗi. Kiểm issuer, audience, tenant, resource authorization và session reference đúng namespace.
+A session created in tenant A must not call tenant B APIs merely because `subjectId` matches strings. Validate issuer, audience, tenant, resource authorization, and session references within the right namespace.
 
-### 26.3. Nhiều session trên nhiều thiết bị
+### 26.3. Multiple Sessions Across Multiple Devices
 
-Một người có thể đăng nhập trên laptop và điện thoại; mỗi phiên có deadline riêng. Khi người dùng chọn **“Sign out all devices”** hoặc Security revoke, phải xác định tất cả session/families chịu ảnh hưởng.
+A person can log in on a laptop and a phone; each session has its own deadline. When the user chooses **"Sign out all devices"** or Security revokes, identify all affected sessions/families.
 
-| Hành động | Kỳ vọng |
+| Action | Expectation |
 | --- | --- |
-| Logout phiên trên laptop. | Ít nhất phiên laptop hết hiệu lực; không tùy tiện revoke máy khác nếu policy không yêu cầu. |
-| Logout all devices. | Tất cả session thuộc scope user/tenant bị xử lý. |
-| Leaver. | Mọi session và credential gắn engagement mất hiệu lực theo policy. |
-| Device lost. | Các phiên/credential liên quan device bị revoke hoặc giới hạn theo khả năng. |
-| API key bị lộ. | Thu hồi credential có liên quan; hard cap của browser không đủ. |
+| Logout laptop session. | At least the laptop session ends; do not arbitrarily revoke other devices unless policy mandates. |
+| Logout all devices. | All sessions within the user/tenant scope are handled. |
+| Leaver. | All sessions and credentials tied to the engagement become invalid per policy. |
+| Device lost. | Device-associated sessions/credentials are revoked or bounded per capability. |
+| Compromised API key. | Revoke the relevant credential; browser hard caps are insufficient. |
 
-## 27. Luồng request tại backend và pseudocode
+## 27. Backend Request Flow and Pseudocode
 
-### 27.1. Kiểm session trước authorization
+### 27.1. Checking Session Before Authorization
 
 ~~~text
 authenticateAndAuthorize(request):
@@ -952,20 +952,20 @@ authenticateAndAuthorize(request):
     return CONTINUE_TO_BUSINESS_ACTION
 ~~~
 
-**Đây là giả mã minh họa**, không phải mã triển khai. Trong thực tế cần xử lý phiên bản dữ liệu, cache, concurrency, token family, CSRF, request idempotency, exception mapping và race giữa authorization với commit.
+**This is illustrative pseudocode**, not production code. Real implementations must handle data versioning, caches, concurrency, token families, CSRF, request idempotency, exception mapping, and authorization-to-commit races.
 
-### 27.2. Điều kiện về thứ tự kiểm
+### 27.2. Ordering Conditions
 
-Nên kiểm **session validity trước khi thực hiện hành động nhạy cảm**. Nếu một API ghi thay đổi rồi mới phát hiện hết hạn, việc trả 401 sau đó **không chứng minh dữ liệu chưa bị thay đổi**. Trong các giao dịch nhiều bước, cần ràng buộc authorization tại transaction boundary phù hợp.
+Check **session validity before executing sensitive actions**. If an API mutates data and discovers expiration afterward, returning 401 later **does not undo data already modified**. In multi-step transactions, bind authorization at appropriate transaction boundaries.
 
-### 27.3. Phân biệt UNAUTHENTICATED và FORBIDDEN
+### 27.3. Distinguishing UNAUTHENTICATED and FORBIDDEN
 
-- **401 Unauthorized** trong HTTP authentication context thường thể hiện request chưa có thông tin xác thực hợp lệ hoặc cần challenge.
-- **403 Forbidden** thể hiện request đã được hiểu nhưng không được phép theo authorization policy.
+- **401 Unauthorized** in HTTP authentication contexts typically signals the request lacks valid credentials or needs a challenge.
+- **403 Forbidden** indicates the request was understood yet disallowed by authorization policy.
 
-Không áp cứng mọi framework phải trả chính xác cùng status trong mọi luồng UI/cookie; có thể redirect login cho web. Dù dùng mã gì, **không lộ session secret hoặc chi tiết nhạy cảm** và backend vẫn phải thực thi đúng deny.
+Do not force every framework to emit identical status codes in UI/cookie flows; web flows may redirect to login. Whatever codes are used, **never leak session secrets or sensitive details**, and enforce denial properly on the backend.
 
-### 27.4. Ví dụ TypeScript cho server session
+### 27.4. TypeScript Example for Server Sessions
 
 ~~~ts
 type SessionRecord = {
@@ -992,160 +992,160 @@ function validateSessionTime(
   return "VALID";
 }
 
-// Khi xử lý request: cập nhật lastMeaningfulActivityAtMs có điều kiện.
-// Không cập nhật createdAtMs/absoluteExpiresAtMs do hoạt động thường.
+// On request handling: conditionally update lastMeaningfulActivityAtMs.
+// Never update createdAtMs/absoluteExpiresAtMs from routine activity.
 ~~~
 
-Code chỉ minh họa **logic thời gian**, **chưa đủ** để làm auth middleware an toàn. Nó không kiểm signature/cookie/session ID, user lifecycle, token issuer, resource authorization, CSRF hoặc concurrency.
+This code illustrates **timing logic only** and is **insufficient** as secure auth middleware. It omits signature/cookie/session ID validation, user lifecycle, token issuers, resource authorization, CSRF, and concurrency.
 
-## 28. Các sai lầm triển khai khiến hard cap trở thành sliding timeout
+## 28. Implementation Mistakes That Turn Hard Caps Into Sliding Timeouts
 
-### 28.1. Sliding TTL ngầm qua middleware
+### 28.1. Implicit Sliding TTL in Middleware
 
-Một session library có thể reset cookie TTL hoặc TTL trong session store ở mỗi request. Nếu dùng nó làm nguồn duy nhất cho absolute timeout, phiên có thể tồn tại vô hạn.
+A session library may reset cookie TTL or session store TTL on every request. Using it as the sole source for absolute timeout lets sessions stay alive indefinitely.
 
-**Kiểm cần có:** một trường `absoluteExpiresAt` **không được cập nhật** bởi sliding middleware, và server check trường đó.
+**Required check:** an `absoluteExpiresAt` field **never updated** by sliding middleware, explicitly checked by the server.
 
-### 28.2. Silent SSO re-login mà không kiểm auth time
+### 28.2. Silent SSO Re-Login Without Checking `auth_time`
 
-RP thấy session local hết hạn, tự redirect OP và nhận ID token mới từ SSO cookie cũ. Nếu chính sách yêu cầu **reauthentication freshness**, phải kiểm `auth_time`/assurance, không chỉ nhìn `iat` của ID token mới.
+The RP sees a local session expired, redirects to the OP, and gets a fresh ID token from the old SSO cookie. If policy demands **reauthentication freshness**, check `auth_time`/assurance rather than only the new ID token's `iat`.
 
-### 28.3. Refresh token rotation reset family deadline
+### 28.3. Refresh Token Rotation Resetting Family Deadline
 
-Rotation phát refresh token mới nhưng đồng thời cập nhật `familyAbsoluteExpiresAt = now + maxAge` mỗi lần. Kết quả: refresh liên tục → **family không bao giờ hết hạn**.
+Rotation issues a new refresh token while updating `familyAbsoluteExpiresAt = now + maxAge` each time. Result: continuous refreshing → **the family never expires**.
 
-**Kiểm cần có:** giữ `familyCreatedAt`/`familyAbsoluteExpiresAt` bất biến cho family; nếu cần tạo family mới, phải qua quy trình có thẩm quyền.
+**Required check:** keep `familyCreatedAt`/`familyAbsoluteExpiresAt` immutable per family; creating a new family requires an authorized reauthentication flow.
 
-### 28.4. Token cuối cùng vượt deadline
+### 28.4. Final Token Overshooting the Deadline
 
-Một access token được cấp **ngay trước hard cap**, chứa `exp` sau deadline. API chỉ kiểm `exp` sẽ tiếp tục cho truy cập sau deadline.
+An access token is issued **right before the hard cap**, carrying an `exp` past the deadline. An API checking only `exp` continues granting access after the deadline.
 
-**Kiểm cần có:** hạn token/PEP/session consistency và test access trực tiếp qua API, không chỉ refresh endpoint.
+**Required check:** align token lifetime/PEP/session consistency and test direct API access, not just the refresh endpoint.
 
-### 28.5. Background requests giữ idle sống
+### 28.5. Background Requests Keeping Idle Alive
 
-Polling/heartbeat làm `lastActivityAt` trượt ngay cả khi user đã rời máy. Không phải lỗi absolute timeout, nhưng có thể khiến hệ thống **chỉ còn hard cap** và không đạt yêu cầu idle.
+Polling/heartbeats slide `lastActivityAt` even when the user left. While not strictly an absolute timeout bug, it leaves the system **with only a hard cap** and breaks idle controls.
 
-**Kiểm cần có:** định nghĩa hoạt động có ý nghĩa và test khi tab/background service chạy.
+**Required check:** define meaningful activity and test with background tabs/services running.
 
-### 28.6. Logout UI nhưng API vẫn cho phép
+### 28.6. UI Logout While API Still Permits
 
-Frontend xóa local state/cookie nhưng server session/refresh token chưa bị thu hồi. Kẻ có token khác vẫn truy cập.
+The frontend clears local state/cookies without revoking server sessions/refresh tokens. Anyone holding another token copy retains access.
 
-**Kiểm cần có:** server-side invalidation và kiểm thực tế tại resource.
+**Required check:** server-side invalidation and real verification at resource endpoints.
 
-### 28.7. Session record mới được tạo từ secret cũ
+### 28.7. New Session Record Created From Old Secret
 
-Session expired nhưng endpoint bootstrap chấp nhận session ID cũ để tạo record mới. Đây có thể là lỗ hổng tái tạo quyền không có authentication.
+A session expires, yet a bootstrap endpoint accepts the old session ID to create a new record. That can let attackers re-establish privileges without authentication.
 
-**Kiểm cần có:** các credential đã expired/revoked không đủ tư cách mở session mới.
+**Required check:** expired/revoked credentials must never be eligible to open a new session.
 
-### 28.8. Cron cleanup bị nhầm là security enforcement
+### 28.8. Confusing Cron Cleanup with Security Enforcement
 
-Cleanup job chạy 5 phút/lần để xóa session hết hạn. Nếu API không kiểm deadline trực tiếp, nó có thể cho phép truy cập trong 5 phút chờ job.
+A cleanup job runs every 5 minutes to purge expired sessions. If the API does not check the deadline directly, access stays open during the 5-minute gap.
 
-**Kiểm cần có:** enforcement theo `now >= absoluteExpiresAt` ngay tại request, cleanup chỉ phụ trợ.
+**Required check:** request-time enforcement of `now >= absoluteExpiresAt`; cleanup is purely auxiliary.
 
-## 29. Kịch bản kiểm thử Absolute timeout
+## 29. Absolute Timeout Test Scenarios
 
-Một bộ kiểm thử đầy đủ cần cả **positive**, **negative**, **boundary**, **concurrency**, **SSO**, **JML** và **effective API authorization**.
+A thorough test suite covers **positive**, **negative**, **boundary**, **concurrency**, **SSO**, **JML**, and **effective API authorization**.
 
-### 29.1. Ma trận test
+### 29.1. Test Matrix
 
-| Test ID | Tiền điều kiện | Hành động | Expected |
+| Test ID | Precondition | Action | Expected |
 | --- | --- | --- | --- |
-| **AT-01** | Session hợp lệ, chưa tới idle/absolute deadline. | Gọi API đúng quyền. | ALLOW, audit theo policy. |
-| **AT-02** | Session còn hoạt động liên tục, đến hard deadline. | Gọi API sau deadline. | DENY/re-auth; hard cap không trượt. |
-| **AT-03** | Không hoạt động quá idle timeout, absolute chưa tới. | Gọi API. | Session expired do IDLE. |
-| **AT-04** | Request lúc ngay trước deadline. | Gọi API cần xác thực. | Theo rule về thời điểm check, chưa expired nếu đủ điều kiện. |
-| **AT-05** | Request tại chính xác `absoluteExpiresAt`. | Gọi API. | EXPIRED; dùng so sánh `now >= expiresAt`. |
-| **AT-06** | Polling/heartbeat chạy liên tục. | Đợi tới hard deadline. | Hard deadline vẫn cố định. |
-| **AT-07** | Cookie `Max-Age` được middleware refresh. | Gọi API sau server hard deadline. | DENY dù browser còn cookie. |
-| **AT-08** | Refresh token family gần hard cap. | Rotate/refresh sau hard deadline. | Không cấp quyền vượt family deadline. |
-| **AT-09** | Access token phát sát hard cap, `exp` còn sau. | Gọi resource trực tiếp sau hard deadline. | Theo bảo đảm hard cap đã thiết kế; không bypass. |
-| **AT-10** | JWT đã expired nhưng session record ACTIVE. | Gọi API bằng token cũ. | DENY do token expiry. |
-| **AT-11** | RP session expired, IdP SSO session vẫn active. | Silent SSO redirect. | Chỉ tạo session mới khi policy/reauth được đáp ứng. |
-| **AT-12** | OIDC `max_age` yêu cầu recent auth. | SSO token có `auth_time` quá cũ. | Không coi recent auth là đạt. |
-| **AT-13** | SAML assertion expired nhưng SP session còn. | Gọi SP API. | Theo SP session policy, không suy tự động hai deadline giống nhau. |
-| **AT-14** | Role PAM hết sau 30 phút, user session còn. | Gọi privileged endpoint. | DENY privilege; session thường có thể còn. |
-| **AT-15** | Mover có hiệu lực trước hard deadline. | Dùng quyền cũ từ token/session. | DENY theo role hiện hành. |
-| **AT-16** | Leaver có hiệu lực trước hard deadline. | Thử cookie, API token, refresh. | Các đường còn trong scope bị chặn/revoked theo policy. |
-| **AT-17** | Device báo LOST/HIGH_RISK. | Dùng session trước deadline. | Deny/restrict và ghi security evidence. |
-| **AT-18** | Hai request quanh hard deadline đến hai gateway. | Kiểm kết quả. | Không có stale cache cho phép sai deadline. |
-| **AT-19** | Session revoked cùng lúc refresh. | Gọi refresh. | Không tái tạo phiên bị revoke. |
-| **AT-20** | User reauth hợp lệ sau hard deadline. | Tạo session mới. | ID/deadline mới, session cũ không sống lại. |
-| **AT-21** | Người dùng có hai thiết bị, logout-all. | Thử cả hai session. | Cả hai bị xử lý theo scope logout-all. |
-| **AT-22** | User rehire có Engagement mới. | Dùng cookie cũ của E1. | DENY; không kế thừa phiên cũ. |
-| **AT-23** | MDM/HRIS/session store outage. | Gọi resource high-risk. | UNKNOWN/FAIL-SAFE theo policy, không mặc định ALLOW. |
-| **AT-24** | Long-running job từ phiên hết hạn. | Thử commit hành động nhạy cảm sau deadline. | Revalidation/ủy quyền riêng đúng chính sách. |
-| **AT-25** | Machine client credential/token hết hạn. | Dùng connection/API với credential cũ. | Enforcement đúng token/connection policy. |
-| **AT-26** | Browser đóng/reopen với session restoration. | Dùng cookie cũ sau hard deadline. | Server DENY. |
-| **AT-27** | Session record hết cache TTL nhưng refresh còn hợp lệ sai policy. | Thử mở lại session bằng old refresh. | Không mở lại vượt hard cap. |
-| **AT-28** | Admin đổi session policy/risk tier lúc user active. | Thử hành động sau thay đổi. | Áp policy effective version và revocation thích hợp. |
+| **AT-01** | Valid session, before idle/absolute deadlines. | Call authorized API. | ALLOW, audited per policy. |
+| **AT-02** | Continuously active session reaches hard deadline. | Call API after deadline. | DENY/re-auth; hard cap does not slide. |
+| **AT-03** | Inactive past idle timeout, before absolute. | Call API. | Session expired via IDLE. |
+| **AT-04** | Request just before deadline. | Call authenticated API. | Valid per timing check rule if other conditions pass. |
+| **AT-05** | Request at exact `absoluteExpiresAt`. | Call API. | EXPIRED; uses `now >= expiresAt`. |
+| **AT-06** | Continuous polling/heartbeats. | Wait past hard deadline. | Hard deadline stays fixed. |
+| **AT-07** | Cookie `Max-Age` refreshed by middleware. | Call API after server hard deadline. | DENY even though browser keeps cookie. |
+| **AT-08** | Refresh token family near hard cap. | Rotate/refresh after hard deadline. | Cannot grant tokens past family deadline. |
+| **AT-09** | Access token issued near hard cap with later `exp`. | Call resource directly after hard deadline. | Enforces designed hard-cap guarantee; no bypass. |
+| **AT-10** | JWT expired while session record is ACTIVE. | Call API with old token. | DENY due to token expiry. |
+| **AT-11** | RP session expired, IdP SSO session still active. | Silent SSO redirect. | Creates new session only when policy/reauth met. |
+| **AT-12** | OIDC `max_age` requires recent auth. | SSO token has too-old `auth_time`. | Recent auth check fails. |
+| **AT-13** | SAML assertion expired while SP session valid. | Call SP API. | Follows SP session policy; never assume identical deadlines. |
+| **AT-14** | PAM role expires after 30 min, user session valid. | Call privileged endpoint. | DENY privilege; normal session may remain. |
+| **AT-15** | Mover takes effect before hard deadline. | Use old permission via token/session. | DENY per current roles. |
+| **AT-16** | Leaver takes effect before hard deadline. | Test cookie, API token, refresh. | In-scope paths blocked/revoked per policy. |
+| **AT-17** | Device marked LOST/HIGH_RISK. | Use session before deadline. | Deny/restrict and record security evidence. |
+| **AT-18** | Two requests around hard deadline hit two gateways. | Inspect results. | No stale cache allows past deadline. |
+| **AT-19** | Session revoked concurrently with refresh. | Call refresh. | Does not resurrect revoked session. |
+| **AT-20** | Valid user reauth after hard deadline. | Create new session. | New ID/deadline; old session stays dead. |
+| **AT-21** | User has two devices, triggers logout-all. | Test both sessions. | Both handled per logout-all scope. |
+| **AT-22** | Rehire user has new Engagement. | Present old E1 cookie. | DENY; never inherits old session. |
+| **AT-23** | MDM/HRIS/session store outage. | Call high-risk resource. | UNKNOWN/FAIL-SAFE per policy; never default ALLOW. |
+| **AT-24** | Long-running job from expired session. | Attempt sensitive commit post-deadline. | Policy-compliant revalidation/re-authorization. |
+| **AT-25** | Machine client credential/token expired. | Use connection/API with old credential. | Enforced per token/connection policy. |
+| **AT-26** | Browser closed/reopened with session restoration. | Send old cookie past hard deadline. | Server DENIES. |
+| **AT-27** | Session record cache TTL expires while refresh misused. | Attempt session reopen with old refresh. | Never reopens past hard cap. |
+| **AT-28** | Admin changes session policy/risk tier mid-session. | Attempt action after change. | Applies effective policy version and appropriate revocation. |
 
-Expected trong bảng là **mục tiêu kiểm soát theo kiến trúc/policy**, không phải mọi sản phẩm phải trả cùng HTTP code hoặc cùng cơ chế reauth. Với JWT tự chứa không có revoke tức thời, phải ghi rõ **cửa sổ không thể enforce** và đánh giá liệu thiết kế có thỏa policy hay không.
+Expectations represent **architectural/policy control goals**, not identical HTTP codes or reauth UX across every product. For self-contained JWTs lacking immediate revocation, explicitly document **the unenforceable window** and evaluate whether the design satisfies policy.
 
-### 29.2. Biên thời gian và fake clock
+### 29.2. Time Boundaries and Fake Clocks
 
-Test có thể dùng **fake clock/controllable time source** trong unit test:
+Unit tests can use a **fake clock/controllable time source**:
 
 ~~~text
 createdAt = 09:00:00
 absoluteExpiresAt = 17:00:00
 
-now = 16:59:59.999 -> VALID nếu các điều kiện khác đạt
+now = 16:59:59.999 -> VALID if other conditions hold
 now = 17:00:00.000 -> ABSOLUTE_EXPIRED
 now = 17:00:00.001 -> ABSOLUTE_EXPIRED
 ~~~
 
-Đừng chỉ kiểm log “expired” mà bỏ qua API actual. Integration test phải chứng minh **request ở resource bị từ chối**, session cũ không nhận token mới và không có side effects sau deadline.
+Never check only `"expired"` log entries while skipping actual API calls. Integration tests must prove **resource requests are rejected**, old sessions cannot mint new tokens, and no side effects occur post-deadline.
 
-### 29.3. Test refresh vượt deadline
+### 29.3. Testing Refresh Overshoot
 
-Một test quan trọng:
+A critical test:
 
 ~~~text
 Family created at:      09:00
 Family hard deadline:   17:00
 Refresh at:             16:59
-New access token exp:   17:04  (tình huống lỗi giả định)
+New access token exp:   17:04  (hypothetical defect scenario)
 Resource request at:    17:02
 
 Expected:
-    Nếu policy hard cap strict tại 17:00:
-    resource phải DENY, dù token signature/exp còn hợp lệ.
+    If policy mandates strict hard cap at 17:00:
+    resource must DENY, even if token signature/exp is valid.
 ~~~
 
-Nếu resource thực tế ALLOW, test FAIL đối với yêu cầu hard cap strict; cần sửa **issuer TTL cap hoặc API enforcement**.
+If the resource actually ALLOWS it, the test FAILS strict hard-cap requirements; fix **issuer TTL capping or API enforcement**.
 
-### 29.4. Không kiểm trên production bằng cách chặn phiên thật
+### 29.4. Never Test in Production by Disrupting Real Sessions
 
-Ưu tiên tenant staging, session test, clock injection hoặc các token giả do test issuer cấp trong hệ thống cho phép. Không thu hồi phiên của nhân viên thật, phá IdP hay cố lấy cookie người khác để test. Với production, dùng phương pháp được tổ chức cấp quyền và có kế hoạch rollback, giới hạn tác động.
+Prefer staging tenants, test sessions, clock injection, or synthetic tokens from test issuers in authorized environments. Never revoke real employees' sessions, break the IdP, or capture others' cookies to test. In production, use organization-authorized methods with rollback plans and bounded blast radius.
 
-## 30. Ghi nhận bằng chứng test và audit phiên
+## 30. Recording Test Evidence and Session Audits
 
-Một session audit record giúp trả lời **phiên nào, thuộc ai, hết hạn khi nào, bị chặn ở đâu và vì sao**.
+A session audit record answers **which session, belonging to whom, when it expired, where it was blocked, and why**.
 
-### 30.1. Trường gợi ý
+### 30.1. Recommended Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **sessionRef** | Tham chiếu session không lộ raw secret. |
-| **subjectId, engagementId, tenantId** | Danh tính và quan hệ làm việc. |
-| **applicationId / resourceId** | Phiên thuộc SP/RP/API nào. |
-| **createdAt, authTime** | Mốc tạo phiên và xác thực. |
-| **lastMeaningfulActivityAt** | Mốc kiểm idle. |
-| **absoluteExpiresAt** | Hard deadline đã chốt. |
-| **effectiveExpiresAt** | Deadline hiệu lực cho hành động theo policy, nếu tính được. |
-| **state, stateReason** | ACTIVE, EXPIRED_ABSOLUTE, REVOKED, IDLE... |
-| **policyVersion / riskTier** | Quy tắc nào đã áp. |
-| **deviceBindingRef / authStrength** | Bối cảnh xác thực và thiết bị, nếu dùng. |
-| **revokedAt / revokedBy / eventRef** | Thu hồi theo JML/admin/security. |
-| **tokenFamilyRef / issuer** | Liên kết refresh family và token issuance khi áp dụng. |
-| **PEPDecision / observedAt** | Bằng chứng thực thi ở resource. |
-| **exceptionId / owner** | Đường chưa thể xác minh hoặc rủi ro còn mở. |
+| **`sessionRef`** | Session reference exposing no raw secret. |
+| **`subjectId`, `engagementId`, `tenantId`** | Identity and employment relationship. |
+| **`applicationId` / `resourceId`** | Which SP/RP/API the session belongs to. |
+| **`createdAt`, `authTime`** | Session creation and authentication timestamps. |
+| **`lastMeaningfulActivityAt`** | Idle check timestamp. |
+| **`absoluteExpiresAt`** | Locked hard deadline. |
+| **`effectiveExpiresAt`** | Effective deadline for the action per policy, if computed. |
+| **`state`, `stateReason`** | `ACTIVE`, `EXPIRED_ABSOLUTE`, `REVOKED`, `IDLE`... |
+| **`policyVersion` / `riskTier`** | Which rules applied. |
+| **`deviceBindingRef` / `authStrength`** | Authentication and device context, if used. |
+| **`revokedAt` / `revokedBy` / `eventRef`** | Revocation via JML/admin/security. |
+| **`tokenFamilyRef` / `issuer`** | Refresh family and token issuance correlation where applicable. |
+| **`PEPDecision` / `observedAt`** | Enforcement proof at the resource. |
+| **`exceptionId` / `owner`** | Unverifiable paths or open risks. |
 
-### 30.2. Log minh họa
+### 30.2. Illustrative Log
 
 ~~~json
 {
@@ -1166,11 +1166,11 @@ Một session audit record giúp trả lời **phiên nào, thuộc ai, hết h�
 }
 ~~~
 
-Đây là **schema ví dụ**, không phải response của OAuth, OIDC, SAML hoặc một SIEM cụ thể. Không đưa raw session ID, cookie, JWT, PAT, refresh token, password hoặc OTP vào log.
+This is an **example schema**, not an OAuth, OIDC, SAML, or specific SIEM payload. Never log raw session IDs, cookies, JWTs, PATs, refresh tokens, passwords, or OTPs.
 
-### 30.3. Event chronology
+### 30.3. Event Chronology
 
-Một cuộc điều tra có thể cần:
+An investigation may require:
 
 ~~~text
 AUTHENTICATION_SUCCEEDED
@@ -1182,115 +1182,115 @@ AUTHENTICATION_SUCCEEDED
   -> RESOURCE_DENIED (verified at PEP)
 ~~~
 
-Ghi nhận **thứ tự và thời điểm của sự kiện**; nếu event đến muộn, dùng source version/effectiveAt thay vì tin thứ tự ghi log duy nhất.
+Record **event ordering and timestamps**; when events arrive out of order, rely on source versions/`effectiveAt` rather than log-write order alone.
 
-## 31. Case study 1 – Dashboard tự refresh khiến idle không bao giờ hết
+## 31. Case Study 1 – Auto-Refreshing Dashboard Prevents Idle Expiration
 
-**Bối cảnh giả định:** một dashboard quản trị tài chính dùng cookie và idle timeout 15 phút. Frontend tự polling số liệu mỗi 60 giây, backend ghi tất cả request vào `lastActivityAt`. Người dùng đóng laptop nhưng không logout; session cứ được gia hạn.
+**Hypothetical context:** A financial admin dashboard uses cookies and a 15-minute idle timeout. The frontend polls metrics every 60 seconds, and the backend writes every request into `lastActivityAt`. A user closes their laptop without logging out; the session keeps renewing.
 
-### 31.1. Quan sát
+### 31.1. Observations
 
-| Thời điểm giả định | Sự kiện | Kết quả của thiết kế lỗi |
+| Hypothetical Timestamp | Event | Flawed Design Result |
 | --- | --- | --- |
-| **09:00** | Người dùng đăng nhập. | Session tạo, idle deadline 09:15. |
-| **09:01** | Polling nền chạy. | Idle deadline bị kéo tới 09:16. |
-| **09:02–12:00** | Polling chạy liên tục. | Idle deadline trượt mãi, không có hard cap. |
-| **12:05** | Một request dùng cookie đã bị lấy cắp. | Có thể được chấp nhận nếu không có kiểm soát khác. |
-| **17:00** | Nếu thêm hard cap 8 giờ từ 09:00. | Session phải hết theo absolute dù polling vẫn chạy. |
+| **09:00** | User logs in. | Session created; idle deadline 09:15. |
+| **09:01** | Background poll runs. | Idle deadline pushed to 09:16. |
+| **09:02–12:00** | Polling runs continuously. | Idle deadline slides forever; no hard cap. |
+| **12:05** | Request using a stolen cookie arrives. | May be accepted absent other controls. |
+| **17:00** | If an 8-hour hard cap from 09:00 is added. | Session must end at absolute cap even while polling runs. |
 
-### 31.2. Cách xử lý
+### 31.2. Remediation
 
-1. Cập nhật policy để **không coi heartbeat/polling vô hình là meaningful activity** nếu mục tiêu idle là phát hiện người dùng vắng mặt.
-2. Lưu `absoluteExpiresAt` cố định khi tạo session.
-3. Backend kiểm hard cap trên mọi request cần xác thực.
-4. Khi deadline đến, không để refresh/cookie middleware kéo dài phiên.
-5. Trước deadline, UI có thể cảnh báo và hỗ trợ lưu nháp an toàn; không thay server enforcement.
-6. Chạy test AT-02, AT-06, AT-07, AT-26 và kiểm kết quả từ API.
+1. Update policy so **invisible heartbeats/polls do not count as meaningful activity** when idle targets absent users.
+2. Persist an immutable `absoluteExpiresAt` at session creation.
+3. Enforce the hard cap server-side on all authenticated requests.
+4. Once the deadline arrives, stop refresh/cookie middleware from extending the session.
+5. Before the deadline, the UI may warn and offer safe draft saving, without replacing server enforcement.
+6. Run tests AT-02, AT-06, AT-07, AT-26 and verify API outcomes.
 
-### 31.3. Bài học
+### 31.3. Lesson
 
-**Idle timeout và absolute timeout giải quyết hai bài toán khác nhau**. Sửa cách đếm hoạt động có ý nghĩa giúp xử lý idle; thiết lập hard cap bảo đảm **phiên không được kéo dài vô hạn ngay cả khi hoạt động hợp lệ liên tục**.
+**Idle timeout and absolute timeout solve two different problems.** Fixing meaningful-activity counting solves idle; adding a hard cap ensures **sessions never extend indefinitely even under continuous valid activity**.
 
-## 32. Case study 2 – OIDC refresh token kéo dài phiên sau hard cap
+## 32. Case Study 2 – OIDC Refresh Token Extends Session Past Hard Cap
 
-**Bối cảnh giả định:** ứng dụng ERP đặt absolute timeout 8 giờ cho phiên người dùng, access token TTL 10 phút. Client có cơ chế refresh rotation; issuer cấp access token mới bất cứ lúc nào refresh token family còn hoạt động, không kiểm hard cap.
+**Hypothetical context:** An ERP application sets an 8-hour absolute user session timeout and a 10-minute access token TTL. The client uses refresh rotation; the issuer mints new access tokens whenever the refresh token family remains active, ignoring the hard cap.
 
-### 32.1. Tình huống
+### 32.1. Scenario
 
 ~~~text
-09:00  User login, application session expires 17:00.
-16:59  Client refresh, issuer creates token exp=17:09.
+09:00  User logs in, application session expires 17:00.
+16:59  Client refreshes, issuer creates token exp=17:09.
 17:00  Browser UI reports "Session expired".
 17:05  Client calls ERP API directly with token exp=17:09.
-17:05  API only verifies JWT exp/signature; request succeeds.
+17:05  API verifies only JWT exp/signature; request succeeds.
 ~~~
 
-### 32.2. Lỗ hổng thực chất
+### 32.2. The Real Flaw
 
-Backend web session đã hết hạn nhưng **API authorization không chịu cùng giới hạn**. Việc UI logout không bảo vệ endpoint. Cần xác định policy muốn:
+The backend web session expired, yet **API authorization did not obey the same limit**. UI logout did not protect the endpoint. Clarify policy intent:
 
-- Chặn **mọi API action từ user session** tại 17:00?
-- Chặn refresh family từ 17:00 nhưng chấp nhận token cuối còn hạn vài phút?
-- Có bất kỳ ngoại lệ nào cho long-running jobs không?
+- Block **all API actions from the user session** at 17:00?
+- Block the refresh family at 17:00 while tolerating a final token with a few minutes left?
+- Are any exceptions allowed for long-running jobs?
 
-Nếu policy nêu **hard cap nghiêm ngặt 17:00**, đường API còn cho phép tới 17:09 là **không đáp ứng**.
+If policy mandates a **strict 17:00 hard cap**, allowing API calls until 17:09 **fails compliance**.
 
-### 32.3. Khắc phục
+### 32.3. Fix
 
-| Thành phần | Điều cần sửa/kiểm |
+| Component | What to Fix / Check |
 | --- | --- |
-| **Authorization server** | Gắn refresh family với deadline không trượt, không cấp token vượt giới hạn theo policy. |
-| **Resource server** | Kiểm session/deadline hoặc token boundary phù hợp. |
-| **BFF/Client** | Không coi silent refresh là reauth mới. |
-| **IdP/OP** | Khi policy đòi reauthentication, xác minh `auth_time` và yêu cầu phù hợp. |
-| **Audit** | Ghi token issuance/refresh/PEP decision bằng metadata, không log raw token. |
+| **Authorization server** | Bind refresh family to a non-sliding deadline; never issue tokens past policy limits. |
+| **Resource server** | Enforce session/deadline or corresponding token boundary. |
+| **BFF/Client** | Never treat silent refresh as fresh reauth. |
+| **IdP/OP** | When policy requires reauthentication, verify `auth_time` and corresponding requirements. |
+| **Audit** | Log token issuance/refresh/PEP decisions via metadata without raw tokens. |
 
 ### 32.4. Retest
 
-- AT-08: Refresh sau 17:00 không cho family cũ sống lại.
-- AT-09: Token cuối cấp trước 17:00 không vượt hard cap strict tại API.
-- AT-11/12: Reauthentication hợp lệ tạo session mới nếu policy cho.
-- AT-19/20: Revoke và reauth race không hồi sinh phiên cũ.
+- AT-08: Refresh after 17:00 cannot revive the old family.
+- AT-09: Final token issued before 17:00 cannot bypass strict hard cap at API.
+- AT-11/12: Valid reauthentication creates a new session if allowed by policy.
+- AT-19/20: Revocation and reauth races never resurrect old sessions.
 
-**Bài học:** **Token TTL ngắn không đảm bảo session TTL ngắn**. Phải bảo vệ toàn bộ **refresh lifecycle và resource enforcement**, không chỉ nút logout.
+**Lesson:** **Short token TTLs do not guarantee short session TTLs.** Protect the entire **refresh lifecycle and resource enforcement**, not just the logout button.
 
-## 33. Case study 3 – Leaver vẫn truy cập SaaS bằng session cũ
+## 33. Case Study 3 – Leaver Still Accesses SaaS via Old Session
 
-**Bối cảnh giả định:** nhân viên Bình đăng nhập SaaS lúc 09:00, absolute timeout 12 giờ. HRIS gửi Leaver có hiệu lực 11:00. IAM disable IdP account và SCIM cập nhật User `active=false`, nhưng SaaS dùng local cookie 12 giờ và chưa nhận session revocation.
+**Hypothetical context:** Employee Binh logs in to a SaaS app at 09:00 with a 12-hour absolute timeout. HRIS emits a Leaver effective at 11:00. IAM disables the IdP account and SCIM updates User `active=false`, yet the SaaS uses a 12-hour local cookie and never received session revocation.
 
-### 33.1. Dòng thời gian
+### 33.1. Timeline
 
-| Thời điểm giả định | Sự kiện | Kiểm chứng |
+| Hypothetical Timestamp | Event | Verification |
 | --- | --- | --- |
-| **09:00** | Bình đăng nhập; SP session tạo tới 21:00. | SP createdAt/hard deadline. |
-| **11:00** | Leaver effectiveAt từ HRIS. | Person/Engagement và source version. |
-| **11:01** | IdP disable account. | Sign-in mới bị chặn theo IdP. |
-| **11:03** | SCIM `active=false`, HTTP 204. | Provider ACK, chưa chứng minh session. |
-| **11:05** | Cookie SaaS cũ được gửi tới API. | Nếu API vẫn cho phép, đó là residual access. |
-| **11:07** | App owner xử lý local session/API access. | Revoke/deny theo khả năng sản phẩm. |
-| **11:10** | API kiểm chứng từ chối các đường thuộc phạm vi. | REVOKED_VERIFIED với evidence. |
+| **09:00** | Binh logs in; SP session created until 21:00. | SP `createdAt`/hard deadline. |
+| **11:00** | Leaver `effectiveAt` from HRIS. | Person/Engagement and source version. |
+| **11:01** | IdP disables account. | New sign-ins blocked per IdP. |
+| **11:03** | SCIM `active=false`, HTTP 204. | Provider ACK; does not prove session death. |
+| **11:05** | Old SaaS cookie sent to API. | If API still permits, that is residual access. |
+| **11:07** | App owner handles local session/API access. | Revoke/deny per product capabilities. |
+| **11:10** | API verifies denial across in-scope paths. | `REVOKED_VERIFIED` with evidence. |
 
-### 33.2. Phát biểu đúng trong báo cáo
+### 33.2. Accurate Reporting Language
 
-**Không nên:** “Leaver an toàn vì session sẽ tự hết lúc 21:00”.
+**Avoid:** "Leaver is safe because the session will auto-expire at 21:00."
 
-**Nên:** “Từ 11:00, user không còn đủ tư cách. Đăng nhập mới đã bị chặn; phiên cũ đã được phát hiện còn quyền tới khi ứng dụng xử lý. Cần ghi cửa sổ quyền tồn dư, owner, action và verifiedAt; đồng thời sửa tích hợp thu hồi phiên theo sự kiện Leaver.”
+**Use:** "Effective 11:00, the user is no longer eligible. New logins are blocked; an old session was observed retaining access until handled by the application. Residual access window, owner, actions, and `verifiedAt` are recorded, and Leaver session-revocation integration is scheduled for remediation."
 
-### 33.3. Những rủi ro bổ sung
+### 33.3. Additional Risks
 
-- PAT/API key độc lập với session web.
-- SaaS app-local grants và các group kế thừa.
-- Người dùng có nhiều ứng dụng SP và phiên trên nhiều thiết bị.
-- Cache authorization hoặc JWT có claims cũ.
-- Một request dài bắt đầu trước 11:00 nhưng commit sau 11:00.
+- PATs/API keys independent of web sessions.
+- SaaS app-local grants and inherited groups.
+- User holding multiple SP apps and sessions across multiple devices.
+- Authorization caches or JWTs with stale claims.
+- A long request started before 11:00 committing after 11:00.
 
-**Bài học:** Absolute timeout chỉ giới hạn **độ dài tối đa**; các sự kiện **Leaver và security revoke phải có cơ chế chặn sớm hơn**.
+**Lesson:** Absolute timeout bounds only **maximum duration**; **Leaver and security revocations require faster event-driven blocking**.
 
-## 34. Case study 4 – PAM JIT hết hạn trước session web
+## 34. Case Study 4 – PAM JIT Expires Before Web Session
 
-**Bối cảnh giả định:** một quản trị viên có phiên SSO vào portal tới 17:00. Lúc 13:00, họ được duyệt quyền JIT production-admin trong 30 phút để xử lý sự cố.
+**Hypothetical context:** An administrator holds an SSO portal session until 17:00. At 13:00, they receive 30-minute JIT `production-admin` approval to resolve an incident.
 
-### 34.1. Hai deadline khác nhau
+### 34.1. Two Different Deadlines
 
 ~~~text
 Web session:
@@ -1301,59 +1301,59 @@ PAM privileged activation:
     activatedAt = 13:00
     privilegeExpiresAt = 13:30
 
-13:29 - User xem dashboard thông thường: có thể ALLOW.
-13:29 - User sửa production IAM policy: có thể ALLOW nếu đủ approvals.
-13:31 - User xem dashboard thông thường: có thể ALLOW.
-13:31 - User sửa production IAM policy: phải DENY do JIT expired.
-17:00 - Web session cũng hết hard cap.
+13:29 - User views normal dashboard: may ALLOW.
+13:29 - User edits production IAM policy: may ALLOW with valid approvals.
+13:31 - User views normal dashboard: may ALLOW.
+13:31 - User edits production IAM policy: must DENY due to expired JIT.
+17:00 - Web session hits its own hard cap.
 ~~~
 
-### 34.2. Lỗi thường gặp
+### 34.2. Common Defect
 
-PAM UI ghi `ELEVATION_EXPIRED` lúc 13:30, nhưng một cloud role-assumption token phát lúc 13:20 vẫn cho phép sửa IAM tới 14:20 vì cloud API chỉ kiểm token. Nếu chính sách JIT yêu cầu **quyền đặc biệt chấm dứt lúc 13:30**, hệ thống phải dùng token/session/enforcement phù hợp; không thể coi một trạng thái UI là chứng cứ đủ.
+PAM UI displays `ELEVATION_EXPIRED` at 13:30, yet a cloud role-assumption token issued at 13:20 allows editing IAM until 14:20 because the cloud API checks only the token. If JIT policy requires **elevated privileges to stop at 13:30**, the system must enforce appropriate tokens/sessions/controls rather than treating a UI state as sufficient proof.
 
-### 34.3. Kiểm SoD
+### 34.3. Check SoD
 
-Nếu user được phép tự xin và tự duyệt elevation, hard cap 30 phút **không giải quyết vấn đề self-approval**. Cần kết hợp approver độc lập, approval scope, JIT TTL, session monitoring, readback và audit.
+If a user can both request and self-approve elevation, a 30-minute hard cap **does not fix self-approval**. Pair independent approvers, approval scoping, JIT TTL, session monitoring, readback, and auditing.
 
-### 34.4. Bài học
+### 34.4. Lesson
 
-Một người có thể giữ session thông thường sau khi đặc quyền đã hết; **hard cap của session và TTL của entitlement không phải cùng một bộ đếm**. Test phải ở **điểm thực thi hành động production**.
+A user may retain a routine session after privileges end; **session hard caps and entitlement TTLs are not the same timer**. Tests must target **production action enforcement points**.
 
-## 35. KPI và giám sát hiệu quả Absolute timeout
+## 35. KPIs and Monitoring Absolute Timeout Effectiveness
 
-Một dashboard quản trị cần đo **kết quả thực thi**, không chỉ số lượng session đã ghi log hết hạn.
+A governance dashboard should measure **enforcement outcomes**, not just counts of logged expirations.
 
-| KPI | Định nghĩa/đo lường gợi ý | Rủi ro phản ánh |
+| KPI | Suggested Definition / Measurement | Risk Reflected |
 | --- | --- | --- |
-| **Sessions with absolute deadline** | Session thuộc scope có `absoluteExpiresAt` hợp lệ ÷ tất cả session phải có. | Thiếu hard-cap policy. |
-| **Deadline immutability** | Session không bị cập nhật hard deadline bởi hoạt động/refresh thường. | Sliding timeout vô hạn. |
-| **Expired session deny rate** | Request dùng session đã hết hard cap bị PEP từ chối ÷ số request kiểm được. | Hiệu lực enforcement. |
-| **Post-deadline access count** | Request/giao dịch được chấp nhận sau hard deadline trái policy. | Lỗi critical cần ưu tiên. |
-| **Expired refresh family misuse** | Các lần family cũ tiếp tục cấp token sau hard cap. | Refresh lifecycle bị bypass. |
-| **Token overshoot distribution** | Token `exp` vượt session deadline bao lâu. | Cửa sổ API access sau timeout. |
-| **Cross-node expiry consistency** | Tỷ lệ gateway/PEP đưa ra quyết định nhất quán ở deadline. | Clock/cache stale. |
-| **Idle vs absolute expiry reasons** | Phân bố lý do hết phiên, không gộp chung. | Khả năng đặt policy đúng nhu cầu. |
-| **Reauthentication success/friction** | Tỷ lệ reauth hợp lệ, lỗi và tác vụ người dùng bị gián đoạn. | Cân bằng UX và bảo mật. |
-| **Revocation propagation latency** | Từ JML/security revoke đến khi PEP thực sự từ chối. | Quyền tồn dư theo sự kiện. |
-| **Privileged session overrun** | JIT/PAM action được phép sau privilege TTL. | Rủi ro admin quyền cao. |
-| **Unverifiable session paths** | Các API/app/session không có cách xác minh hard cap. | Giới hạn coverage kiểm soát. |
-| **Session store availability** | Lỗi đọc deadline và cách policy xử lý. | Fail-open rủi ro. |
-| **Clock skew alerts** | Node/issuer/PEP vượt ngưỡng đồng bộ giờ. | Sai so sánh timeout. |
+| **Sessions with absolute deadline** | In-scope sessions with valid `absoluteExpiresAt` ÷ all sessions requiring one. | Missing hard-cap policy. |
+| **Deadline immutability** | Sessions whose hard deadline was not shifted by normal activity/refresh. | Infinite sliding timeouts. |
+| **Expired session deny rate** | Requests using past-hard-cap sessions rejected by PEP ÷ inspected requests. | Enforcement effectiveness. |
+| **Post-deadline access count** | Requests/transactions accepted past hard deadline against policy. | Critical defect to prioritize. |
+| **Expired refresh family misuse** | Old families continuing to mint tokens after hard cap. | Bypassed refresh lifecycle. |
+| **Token overshoot distribution** | How far token `exp` exceeds session deadline. | Post-timeout API access window. |
+| **Cross-node expiry consistency** | Share of gateways/PEPs making consistent decisions at deadlines. | Clock skew / stale caches. |
+| **Idle vs. absolute expiry reasons** | Breakdown of expiration causes without lumping together. | Right-sizing policy parameters. |
+| **Reauthentication success/friction** | Valid reauth rate, errors, and interrupted user tasks. | Balancing UX and security. |
+| **Revocation propagation latency** | From JML/security revoke until PEP genuinely denies. | Event-driven residual access. |
+| **Privileged session overrun** | JIT/PAM actions permitted after privilege TTL. | High-privilege admin exposure. |
+| **Unverifiable session paths** | APIs/apps/sessions with no way to verify hard caps. | Control coverage gaps. |
+| **Session store availability** | Deadline lookup errors and policy fallback handling. | Fail-open risks. |
+| **Clock skew alerts** | Nodes/issuers/PEPs exceeding time-sync thresholds. | Incorrect timeout comparisons. |
 
-### 35.1. Mẫu số và giới hạn phải công bố
+### 35.1. Denominators and Limitations Must Be Disclosed
 
-Một báo cáo “100% sessions expire” chỉ có ý nghĩa khi biết:
+A report claiming "100% sessions expire" is meaningful only when stating:
 
-- Những ứng dụng, tenants và API nào thuộc scope.
-- Bao nhiêu phiên là cookie server-side, JWT stateless, refresh family hoặc PAM.
-- Bao nhiêu đường access có kiểm PEP thực tế.
-- Thời điểm `asOf`, thời gian delay của log và ngưỡng clock skew.
-- Những nơi **không thể quan sát token/session** hoặc chỉ có provider ACK.
+- Which applications, tenants, and APIs are in scope.
+- How many sessions are server-side cookies, stateless JWTs, refresh families, or PAM.
+- How many access paths have actual PEP verification.
+- The `asOf` timestamp, log ingestion delay, and clock skew threshold.
+- Where **tokens/sessions cannot be observed** or only provider ACKs exist.
 
-Nếu chỉ kiểm session store của portal nhưng không kiểm cloud API bearer tokens, không được kết luận hệ thống toàn doanh nghiệp tuân thủ hard cap.
+If only portal session stores are checked while cloud API bearer tokens are ignored, never conclude the enterprise fully complies with hard caps.
 
-### 35.2. Báo cáo vận hành minh họa
+### 35.2. Illustrative Operational Report
 
 ~~~text
 SESSION ABSOLUTE TIMEOUT – EXAMPLE REPORT
@@ -1376,43 +1376,43 @@ Priority actions:
   4. Retest across gateways and session state caches.
 ~~~
 
-Các số **hoàn toàn giả định**. 238/240 request bị chặn **không thể coi là đạt** nếu hai request còn lại cho phép thay cấu hình nhạy cảm. Severity và kiểm chứng thực tế quan trọng hơn một tỷ lệ trung bình đẹp.
+Numbers are **purely hypothetical**. 238/240 blocked requests **cannot be considered compliant** if the remaining two allowed modifying sensitive settings. Severity and actual verification matter far more than a flattering average percentage.
 
-## 36. Runbook khi phát hiện session vượt hard deadline
+## 36. Runbook When a Session Exceeds Its Hard Deadline
 
-### Bước 1 – Xác nhận bằng chứng
+### Step 1 – Confirm Evidence
 
-Lấy **sessionRef, tenant, subject, createdAt, absoluteExpiresAt, requestAt, PEP decision và policy version**. Không lấy raw cookie/JWT vào ticket. Kiểm timezones/clock skew và liệu session có thực sự được tạo mới qua reauthentication hợp lệ không.
+Collect **`sessionRef`, tenant, subject, `createdAt`, `absoluteExpiresAt`, `requestAt`, PEP decision, and policy version**. Never paste raw cookies/JWTs into tickets. Check timezones/clock skew and whether a genuinely new session was created through valid reauthentication.
 
-### Bước 2 – Kiểm đường truy cập và tác động
+### Step 2 – Check Access Paths and Impact
 
-Xác định **UI, API, refresh token, PAM, mobile, workload** nào đang chấp nhận phiên/credential ngoài deadline. Phân biệt:
+Identify which **UI, API, refresh token, PAM, mobile, or workload** accepted the session/credential past deadline. Distinguish:
 
-- Chỉ UI hiển thị sai countdown.
-- Backend nhận request nhưng chưa thực thi action.
-- Backend cho phép thao tác thật sau deadline.
-- Token gia hạn hoặc phiên bị hồi sinh dù đã revoked.
+- UI simply showed a stale countdown.
+- Backend received the request without executing an action.
+- Backend actually executed a mutation after the deadline.
+- Tokens refreshed or a revoked session was resurrected.
 
-### Bước 3 – Giảm thiểu theo rủi ro
+### Step 3 – Mitigate by Risk
 
-Theo quy trình được ủy quyền, có thể **revoke session/token family, giảm quyền tại API, chặn session renewal, khóa credential bị nghi lộ và áp gateway rules**. Không xóa bằng chứng hoặc sửa policy thành deadline dài hơn chỉ để hết cảnh báo.
+Through authorized procedures, **revoke the session/token family, drop API permissions, block session renewal, lock suspected compromised credentials, and apply gateway rules**. Never delete evidence or lengthen policy deadlines just to silence alerts.
 
-### Bước 4 – Tìm nguyên nhân
+### Step 4 – Identify Root Cause
 
-Các nguồn lỗi thường gặp:
+Common failure sources:
 
 - Middleware sliding `expiresAt`.
-- Cache TTL không xét hard deadline.
-- Refresh token family rotation reset max age.
-- JWT `exp` vượt hard cap và API không có session check.
-- IdP/RP timeout mismatch và silent login.
-- Clock skew, lag từ token revoke/SCIM/HRIS.
-- Worker async tiếp tục grant hoặc commit sau revoke.
-- Session store fail-open khi mất kết nối.
+- Cache TTL ignoring the hard deadline.
+- Refresh token family rotation resetting max age.
+- JWT `exp` exceeding hard cap with no API session check.
+- IdP/RP timeout mismatch and silent login.
+- Clock skew, lag from token revocation/SCIM/HRIS.
+- Async workers granting or committing post-revocation.
+- Session store failing open on connection loss.
 
-### Bước 5 – Sửa và retest
+### Step 5 – Fix and Retest
 
-Chạy lại **negative/positive/boundary tests**, xác minh quyền thực tế và ghi:
+Re-run **negative/positive/boundary tests**, verify effective permissions, and document:
 
 ~~~text
 Defect ID: SES-ABS-2026-007
@@ -1428,88 +1428,88 @@ Evidence: traceId, sessionRef, policyVersion, API readback.
 Status: OPEN UNTIL VERIFIED
 ~~~
 
-### Bước 6 – Đóng có xác minh
+### Step 6 – Close with Verification
 
-Chỉ kết luận **RESOLVED** khi đã kiểm đường bị lỗi và các đường liên quan không còn chấp nhận session/refresh trái chính sách, đồng thời mọi side effects/rủi ro được xử lý. Nếu không thể kiểm một API, ghi **UNVERIFIABLE** với owner, mitigation và hạn thay vì đánh dấu PASS.
+Mark **RESOLVED** only after testing the broken path and related paths to confirm out-of-policy sessions/refreshes are rejected and all side effects/risks are remediated. If an API cannot be checked, record **UNVERIFIABLE** with an owner, mitigation, and due date instead of marking PASS.
 
-## 37. Những sai lầm thường gặp khi thiết kế Absolute timeout
+## 37. Common Mistakes When Designing Absolute Timeout
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| **Chỉ cấu hình idle timeout** | Hoạt động liên tục giữ phiên vô hạn. | Thêm hard deadline bất biến. |
-| **Refresh reset createdAt** | Absolute trở thành sliding timeout. | Giữ family/session start và deadline cố định. |
-| **Chỉ dùng cookie Max-Age** | Browser hoặc client khác vẫn có thể gửi session ID/token. | Kiểm expiry/revoke tại server/PEP. |
-| **Chỉ dùng JavaScript countdown** | Tab ngủ, clock client sai, API bypass. | Server authoritative time. |
-| **Chỉ dùng cleanup job** | Session được chấp nhận trong lúc chờ xóa. | Request-time deadline validation. |
-| **JWT exp dài hơn session cap** | API sống sau khi web logout. | Cap token lifetime hoặc resource session enforcement. |
-| **Token rotation không có family max age** | Cấp token mới liên tục. | Tách sliding refresh với hard cap. |
-| **Silent SSO = reauth mới** | Assurance cũ được dùng vô hạn. | Kiểm auth_time và yêu cầu reauth phù hợp. |
-| **Nhầm SAML assertion expiry với SP session expiry** | Phiên SP kéo dài ngoài dự định. | SP absolute timeout riêng. |
-| **PAM UI hết giờ nhưng cloud token còn sống** | Privileged action ngoài JIT TTL. | Kiểm quyền tại resource, xử lý credential/session. |
-| **Background polling tính thành hoạt động người dùng** | Idle timeout không hoạt động. | Định nghĩa meaningful activity. |
-| **Leaver chờ hard deadline** | Quyền còn sau termination. | Event-driven revoke và effective-access verification. |
-| **Mover chỉ đổi group mà không chặn session cũ** | Quyền cũ còn trong token/local role. | Revalidate authorization và revoke target grants. |
-| **Không phân biệt nhiều phiên/thiết bị** | Logout-all hoặc device revoke chưa đầy đủ. | Session/family inventory theo principal/tenant/device. |
-| **Gateway cache result ACTIVE quá lâu** | Session sống quá hard deadline. | TTL cap và local deadline check. |
-| **Không theo dõi clock skew** | Node chấp nhận request khác nhau. | Trusted time, skew monitoring và test. |
-| **Chỉ báo logout UI thành công** | Resource API có thể vẫn chấp nhận token. | Test API và trạng thái đích. |
-| **Gia hạn session bằng approval đã hết hiệu lực** | Self-approval/privilege creep. | Reauth/approval authority và policy checks. |
-| **Đăng nhập lại làm sống token family cũ** | Revoked credentials có thể tái sử dụng. | New session family, invalidate old refs. |
-| **Không báo đường không kiểm chứng** | Kết luận tuân thủ sai. | Exception/coverage rõ và deadline khắc phục. |
+| **Only configuring idle timeout** | Continuous activity keeps sessions alive forever. | Add an immutable hard deadline. |
+| **Refresh resets `createdAt`** | Absolute turns into a sliding timeout. | Keep family/session start and deadline fixed. |
+| **Relying only on cookie `Max-Age`** | Browsers or other clients still send session IDs/tokens. | Enforce expiry/revocation at server/PEP. |
+| **Relying only on JavaScript countdowns** | Sleeping tabs, wrong client clocks, API bypass. | Server authoritative time. |
+| **Relying only on cleanup jobs** | Sessions stay accepted while awaiting purge. | Request-time deadline validation. |
+| **JWT `exp` longer than session cap** | API survives past web logout. | Cap token lifetimes or enforce resource session checks. |
+| **Token rotation without family max age** | New tokens minted indefinitely. | Separate sliding refresh from hard cap. |
+| **Silent SSO = fresh reauth** | Stale assurance reused indefinitely. | Check `auth_time` and enforce real reauth. |
+| **Confusing SAML assertion expiry with SP session expiry** | SP session lives longer than intended. | Separate SP absolute timeout. |
+| **PAM UI expires while cloud token stays alive** | Privileged actions outside JIT TTL. | Check permissions at resource; handle credentials/sessions. |
+| **Counting background polling as user activity** | Idle timeout stops working. | Define meaningful activity. |
+| **Leaver waits for hard deadline** | Access persists after termination. | Event-driven revocation and effective-access verification. |
+| **Mover only swaps groups without blocking old session** | Old permissions stay in tokens/local roles. | Revalidate authorization and revoke target grants. |
+| **Ignoring multi-session / multi-device** | Incomplete logout-all or device revocation. | Session/family inventory by principal/tenant/device. |
+| **Gateway caches ACTIVE result too long** | Sessions outlive hard deadline. | Cap TTL and check deadline locally. |
+| **Not monitoring clock skew** | Nodes accept requests inconsistently. | Trusted time, skew monitoring, and tests. |
+| **Only reporting UI logout success** | Resource APIs may still accept tokens. | Test APIs and target state. |
+| **Extending sessions using expired approvals** | Self-approval / privilege creep. | Reauth/approval authority and policy checks. |
+| **Re-login revives old token family** | Revoked credentials become reusable. | New session family; invalidate old refs. |
+| **Omitting unverifiable paths from reports** | False compliance claims. | Explicit exceptions/coverage and remediation deadlines. |
 
-## 38. Checklist triển khai Absolute timeout
+## 38. Absolute Timeout Implementation Checklist
 
-### 38.1. Policy và định nghĩa
+### 38.1. Policy and Definitions
 
-1. Đã xác định **session nào** có absolute timeout: IdP, SP/RP, BFF, API, PAM, workload không?
-2. Đã định nghĩa **mốc bắt đầu** `createdAt/authTime` và **hard deadline** cho từng phiên/nhóm không?
-3. `absoluteExpiresAt` có được giữ **bất biến theo request thường/heartbeat/refresh** không?
-4. Có phân biệt **idle timeout, access-token exp, refresh family, reauthentication interval và JIT TTL** không?
-5. Có risk tier theo **resource/action, role/privilege, device trust và yêu cầu nghiệp vụ** không?
-6. Có quy tắc về **reauthentication/new session** thay vì âm thầm kéo dài phiên cũ không?
+1. Have you identified **which sessions** require absolute timeouts: IdP, SP/RP, BFF, API, PAM, workloads?
+2. Are **start milestones** (`createdAt`/`authTime`) and **hard deadlines** defined for each session/tier?
+3. Is `absoluteExpiresAt` kept **immutable across routine requests/heartbeats/refreshes**?
+4. Are **idle timeout, access-token `exp`, refresh family, reauthentication interval, and JIT TTL** clearly distinguished?
+5. Are risk tiers defined by **resource/action, role/privilege, device trust, and business requirements**?
+6. Are rules clear on **reauthentication/new sessions** rather than silently stretching old sessions?
 
-### 38.2. Enforcement và giao thức
+### 38.2. Enforcement and Protocols
 
-7. Server/PEP có từ chối request khi `now >= absoluteExpiresAt` không?
-8. Tất cả đường **web/API/mobile/BFF** thuộc scope có thực thi cùng ranh giới security không?
-9. Cookie `Max-Age/Expires` có được hiểu là **client storage**, không thay server expiry không?
-10. Có chống **session fixation**, dùng session ID ngẫu nhiên và rotation khi cần không?
-11. OAuth access token `exp` có thể vượt hard cap không; nếu có, resource kiểm bằng gì?
-12. Refresh token/family có **absolute max age** không trượt và revoke đúng không?
-13. OIDC `max_age/auth_time` có được sử dụng đúng để kiểm recent authentication khi policy yêu cầu không?
-14. SAML assertion/IdP session có được phân biệt với SP session và có logout integration test không?
-15. Có quản lý **JWT introspection/denylist/version cache và leeway** theo giới hạn thực tế không?
-16. Với long-running job/WebSocket/DB session, có quy tắc revalidation và hard connection cap không?
+7. Does the server/PEP reject requests when `now >= absoluteExpiresAt`?
+8. Do all in-scope **web/API/mobile/BFF** paths enforce the same security boundary?
+9. Are cookie `Max-Age`/`Expires` treated strictly as **client storage**, not server expiry?
+10. Are **session fixation** defenses, random session IDs, and rotation in place where needed?
+11. Can OAuth access token `exp` overshoot the hard cap; if so, how do resources enforce cutoff?
+12. Do refresh tokens/families enforce non-sliding **absolute max age** and proper revocation?
+13. Are OIDC `max_age`/`auth_time` used correctly to enforce recent authentication when required?
+14. Are SAML assertions/IdP sessions distinguished from SP sessions with tested logout integration?
+15. Are **JWT introspection/denylist/version caches and leeway** managed within realistic limits?
+16. For long-running jobs/WebSockets/DB sessions, are revalidation and hard connection caps defined?
 
-### 38.3. Lifecycle và rủi ro
+### 38.3. Lifecycle and Risk
 
-17. **Joiner** có bị chặn trước Start date nếu session preboarding còn sống không?
-18. **Mover** có bị thu hồi quyền cũ giữa phiên ngay khi có hiệu lực theo policy không?
-19. **Leaver** có bị chặn trước hard deadline, bao gồm IdP, app, token, SCIM và PAM không?
-20. **Rehire** có tránh tái sử dụng session/token family của Engagement cũ không?
-21. Device LOST/HIGH_RISK có thể làm revoke/restrict session đang sống không?
-22. Privileged elevation/PAM có TTL riêng, SoD, approval và target verification không?
-23. Workload/service accounts có token/certificate/connection lifetime và owner phù hợp không?
-24. Có phương án emergency access kiểm soát khi hạ tầng SSO/IdP gặp sự cố không?
+17. Are **Joiners** blocked before Start date if preboarding sessions remain alive?
+18. Are **Movers** stripped of old permissions mid-session as soon as policy dictates?
+19. Are **Leavers** blocked before the hard deadline across IdP, apps, tokens, SCIM, and PAM?
+20. Do **Rehires** avoid reusing sessions/token families from prior Engagements?
+21. Can `Device LOST`/`HIGH_RISK` revoke or restrict live sessions?
+22. Does privileged elevation/PAM have separate TTLs, SoD, approvals, and target verification?
+23. Do workloads/service accounts have appropriate token/certificate/connection lifetimes and owners?
+24. Is there a controlled emergency access plan if SSO/IdP infrastructure fails?
 
-### 38.4. Kỹ thuật phân tán và kiểm toán
+### 38.4. Distributed Engineering and Auditing
 
-25. Đồng hồ server/issuer/PEP có được giám sát **clock skew và timezone** không?
-26. Cache/replica có giới hạn TTL không vượt session deadline không?
-27. Concurrent refresh/revoke/expiry có chống **resurrection hoặc double issuance** không?
-28. Khi session store/IdP/SCIM lỗi, có policy **UNKNOWN/FAIL-SAFE** theo risk không?
-29. Background polling có làm trượt idle nhưng không được làm trượt absolute không?
-30. Có audit **sessionRef, start, deadline, decision, reason, policyVersion và PEP** mà không lộ token không?
-31. Có kiểm thử tại **trước, đúng, sau deadline**, kể cả token cấp sát hết hạn không?
-32. Có test nhiều ứng dụng SSO, cross-tenant, device, reauth và logout-all không?
-33. Có test **session/API actual access** sau deadline, không chỉ UI hoặc provider ACK không?
-34. Có phân biệt **PASS/FAIL/INDETERMINATE/NOT_RUN** và nêu giới hạn coverage không?
-35. KPI có đo **post-deadline access, refresh-family overrun, revoke latency, privileged-session overrun và unverifiable paths** không?
-36. Khi phát hiện vi phạm, có owner, severity, remediation, evidence và verified closure không?
+25. Are server/issuer/PEP clocks monitored for **clock skew and timezones**?
+26. Are cache/replica TTLs capped not to exceed session deadlines?
+27. Do concurrent refresh/revoke/expiry paths prevent **resurrection or double issuance**?
+28. On session store/IdP/SCIM failures, is there a risk-aligned **UNKNOWN/FAIL-SAFE** policy?
+29. Does background polling avoid sliding idle while never sliding absolute?
+30. Are **`sessionRef`, start, deadline, decision, reason, `policyVersion`, and PEP** audited without leaking tokens?
+31. Are tests run **before, at, and after deadlines**, including tokens issued just before expiry?
+32. Are multi-app SSO, cross-tenant, device, reauth, and logout-all scenarios tested?
+33. Are **actual session/API accesses** tested post-deadline, not just UI or provider ACKs?
+34. Do results separate **PASS/FAIL/INDETERMINATE/NOT_RUN** and state coverage limitations?
+35. Do KPIs track **post-deadline access, refresh-family overruns, revoke latency, privileged-session overruns, and unverifiable paths**?
+36. When violations occur, are owners, severities, remediations, evidence, and verified closures tracked?
 
-## 39. Kết luận: Absolute timeout là hard boundary, không phải nút logout trang trí
+## 39. Conclusion: Absolute Timeout Is a Hard Boundary, Not a Decorative Logout Button
 
-Một thiết kế session an toàn cần kết hợp:
+A secure session design combines:
 
 ~~~text
 AUTHENTICATION / SESSION CREATION
@@ -1532,4 +1532,4 @@ VERIFICATION AND AUDIT
     expired/revoked session no longer authorizes protected actions
 ~~~
 
-**Ghi nhớ:** **Absolute timeout đặt tuổi thọ tối đa không trượt theo hoạt động cho một phiên được xác định rõ**. Nó khác **idle timeout**, thời hạn cookie, `exp` của một access token và giới hạn reauthentication; các lớp **IdP/SSO, RP/SP, OAuth refresh family, API và PAM/JIT** có thể có deadline độc lập. **Hard deadline phải được thực thi tại server/PEP**, không chỉ hiện countdown hoặc xóa cookie trên trình duyệt. Khi **Joiner–Mover–Leaver**, thiết bị bị mất, session rủi ro cao hoặc privilege bị thu hồi, **quyền phải bị chặn theo sự kiện trước deadline nếu policy yêu cầu**. Chỉ có thể tuyên bố kiểm soát hiệu quả khi **đường truy cập thực tế ở API/ứng dụng bị từ chối đúng thời điểm**, có evidence, giám sát độ trễ, xử lý refresh/revoke và giới hạn quan sát được báo cáo minh bạch.
+**Key takeaway:** **Absolute timeout imposes a non-sliding maximum lifetime on a clearly defined session.** It differs from **idle timeout**, cookie lifetimes, an access token's `exp`, and reauthentication limits; **IdP/SSO, RP/SP, OAuth refresh families, APIs, and PAM/JIT** layers can each enforce independent deadlines. **Hard deadlines must be enforced at the server/PEP**, not merely via browser countdowns or cookie deletion. On **Joiner–Mover–Leaver**, lost devices, high-risk sessions, or revoked privileges, **access must be blocked by events before the deadline whenever policy demands**. A control can be declared effective only when **actual API/application access paths deny requests on time**, backed by evidence, latency monitoring, refresh/revocation handling, and transparent reporting of observability limits.

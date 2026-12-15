@@ -1,44 +1,44 @@
-# Chuẩn bị tên miền thử nghiệm, trình duyệt và công cụ HTTP
+# Preparing Test Domains, Browsers, and HTTP Tools
 
-Một môi trường thực hành Keycloak dễ kiểm chứng cần những địa chỉ ổn định, trình duyệt có trạng thái kiểm soát được và công cụ HTTP giúp quan sát phản hồi ngoài giao diện. Nếu mỗi lần thử lại dùng một hostname khác, lỗi issuer, redirect URI hoặc cookie có thể bị nhầm thành lỗi cấu hình xác thực.
+A verifiable Keycloak lab environment requires stable addresses, a browser with controllable state, and an HTTP tool to observe responses outside the UI. If a different hostname is used on every test run, issuer, redirect URI, or cookie errors can be mistaken for authentication configuration errors.
 
-Bài học này chuẩn bị lớp nền trước khi chạy các bài cấu hình realm và client. Kết quả cần đạt là một bộ tên miền thử nghiệm có quy ước rõ ràng, kế hoạch HTTPS phù hợp, một hồ sơ trình duyệt riêng và khả năng kiểm tra lần lượt phân giải tên, kết nối, TLS và HTTP. Các thao tác áp dụng cho hệ thống tích hợp Keycloak nói chung, không phụ thuộc ngôn ngữ lập trình.
+This lesson prepares the foundational layer before running realm and client configuration lessons. The expected outcome is a set of test domains with clear conventions, an appropriate HTTPS plan, a dedicated browser profile, and the ability to verify name resolution, connectivity, TLS, and HTTP in order. These steps apply to Keycloak-integrated systems in general, regardless of programming language.
 
-## 1. Chốt sơ đồ địa chỉ trước khi tạo client
+## 1. Finalize the addressing scheme before creating a client
 
-Giả sử tất cả thành phần của lab chạy trên máy cá nhân. Ta chọn ba tên miền dưới `.test` và dùng các cổng cao để dễ tách dịch vụ:
+Assume all lab components run on a personal machine. We choose three domains under `.test` and use high ports to easily separate services:
 
-| Thành phần | URL bên ngoài mà người học sẽ dùng | Vai trò |
+| Component | External URL used by the learner | Role |
 | --- | --- | --- |
-| Keycloak | `https://id.auth-lab.test:8443` | Đăng nhập, endpoint OIDC và giao diện quản trị lab |
-| Ứng dụng thử nghiệm | `https://app.auth-lab.test:3443` | Khởi tạo đăng nhập, nhận callback |
-| API thử nghiệm | `https://api.auth-lab.test:9443` | Nhận access token và trả tài nguyên |
+| Keycloak | `https://id.auth-lab.test:8443` | Sign-in, OIDC endpoints, and lab administration UI |
+| Test application | `https://app.auth-lab.test:3443` | Initiate sign-in, receive callback |
+| Test API | `https://api.auth-lab.test:9443` | Receive access tokens and return resources |
 
-Tên `.test` dành cho thử nghiệm, tránh dùng tên miền của một tổ chức khác. Các tên trong bảng không tự có dịch vụ phía sau; chúng cần được ánh xạ và cần có tiến trình lắng nghe ở đúng địa chỉ, cổng.
+The `.test` suffix is reserved for testing, avoiding the use of another organization's domain. The names in the table do not automatically have services behind them; they need to be mapped and require a process listening on the exact address and port.
 
-Realm của ví dụ sau này là `lab`, do đó issuer dự kiến có dạng:
+The realm in later examples is `lab`, so the expected issuer has the form:
 
 ```text
 https://id.auth-lab.test:8443/realms/lab
 ```
 
-Một redirect URI của ứng dụng có thể là:
+A redirect URI of the application can be:
 
 ```text
 https://app.auth-lab.test:3443/callback
 ```
 
-Các giá trị này là hợp đồng của lab. Khi cấu hình Keycloak, ứng dụng và API, cần dùng nhất quán hostname, scheme, cổng và đường dẫn thực tế.
+These values form the lab's contract. When configuring Keycloak, the application, and the API, use the hostname, scheme, port, and actual path consistently.
 
-### 1.1. URL, origin và issuer khác nhau thế nào?
+### 1.1. How do URL, origin, and issuer differ?
 
-- **URL** xác định một địa chỉ đầy đủ, có thể gồm đường dẫn và query.
-- **Origin** gồm scheme, hostname và cổng; nó không chứa đường dẫn.
-- **Issuer** là định danh của bên phát hành token; API phải so khớp theo giá trị được tin cậy và metadata thực tế.
+- **URL** identifies a full address, which may include a path and query.
+- **Origin** consists of scheme, hostname, and port; it does not contain a path.
+- **Issuer** is the identifier of the token issuer; the API must match against the trusted value and actual metadata.
 
-Ví dụ, origin của ứng dụng là `https://app.auth-lab.test:3443`, còn redirect URI chứa thêm `/callback`. Khai báo một origin không thay thế đăng ký redirect URI, và cho phép CORS không làm một redirect URI bất kỳ trở nên hợp lệ.
+For example, the application's origin is `https://app.auth-lab.test:3443`, while the redirect URI also includes `/callback`. Declaring an origin does not replace registering a redirect URI, and allowing CORS does not make an arbitrary redirect URI valid.
 
-Các địa chỉ sau không nên được dùng thay thế tùy tiện trong cùng một lab:
+The following addresses should not be used interchangeably at will within the same lab:
 
 ```text
 http://localhost:8080
@@ -46,11 +46,11 @@ http://127.0.0.1:8080
 https://id.auth-lab.test:8443
 ```
 
-Chúng khác hostname, scheme hoặc cổng. Sự khác biệt có thể tác động đến issuer, origin, cookie, chứng chỉ và redirect URI.
+They differ in hostname, scheme, or port. Such differences can affect the issuer, origin, cookies, certificates, and redirect URIs.
 
-## 2. Ánh xạ tên miền về máy lab
+## 2. Map the domains to the lab machine
 
-Với một máy cá nhân, có thể thêm các bản ghi sau vào file `hosts`:
+For a personal machine, the following records can be added to the `hosts` file:
 
 ```text
 127.0.0.1 id.auth-lab.test
@@ -58,237 +58,237 @@ Với một máy cá nhân, có thể thêm các bản ghi sau vào file `hosts`
 127.0.0.1 api.auth-lab.test
 ```
 
-Các vị trí thông dụng:
+Common locations:
 
-| Hệ điều hành | File cần chỉnh |
+| Operating system | File to edit |
 | --- | --- |
 | Windows | `C:\Windows\System32\drivers\etc\hosts` |
-| Linux hoặc macOS | `/etc/hosts` |
+| Linux or macOS | `/etc/hosts` |
 
-Việc ghi file hệ thống thường cần quyền quản trị của máy. Chỉ thêm hoặc điều chỉnh các dòng thuộc lab và giữ lại nội dung khác. Không lưu file thành `hosts.txt`.
+Writing to system files usually requires administrator privileges on the machine. Only add or adjust the lines belonging to the lab and keep all other content intact. Do not save the file as `hosts.txt`.
 
-`127.0.0.1` luôn trỏ về chính máy đang thực hiện kết nối. Nếu lab chạy trên máy chủ khác, các dòng phải dùng IP có thể tiếp cận của máy chủ đó, đồng thời phải điều chỉnh chính sách mạng cho phạm vi người học.
+`127.0.0.1` always points to the machine initiating the connection. If the lab runs on another server, the lines must use a reachable IP of that server, and network policies must be adjusted for the learner's scope.
 
-Chỉ thêm ánh xạ IPv6 `::1` nếu dịch vụ thực sự lắng nghe trên IPv6 loopback. Thêm tên vào cả IPv4 lẫn IPv6 trong khi tiến trình chỉ hỗ trợ một phía có thể tạo lỗi kết nối khó đọc.
+Only add the IPv6 mapping `::1` if the service actually listens on IPv6 loopback. Adding a name to both IPv4 and IPv6 while the process only supports one side can cause hard-to-read connection errors.
 
-### 2.1. Kiểm tra bằng bộ phân giải của hệ điều hành
+### 2.1. Verify using the operating system's resolver
 
-Trên PowerShell, có thể kiểm tra:
+On PowerShell, you can check with:
 
 ```powershell
 [System.Net.Dns]::GetHostAddresses('id.auth-lab.test')
 ```
 
-Kết quả trong mô hình một máy phải chứa `127.0.0.1` theo bản ghi đã đặt. Trên Linux, một công cụ phù hợp là:
+The output in a single-machine setup must include `127.0.0.1` according to the configured record. On Linux, a suitable tool is:
 
 ```bash
 getent hosts id.auth-lab.test
 ```
 
-Các công cụ truy vấn DNS trực tiếp có thể không phản ánh file `hosts` theo cách ứng dụng sử dụng bộ phân giải hệ điều hành. Vì vậy, kết quả không có bản ghi từ một lệnh hỏi DNS công cộng chưa đủ để kết luận trình duyệt không phân giải được tên lab.
+Direct DNS query tools may not reflect the `hosts` file the way applications use the operating system resolver. Therefore, an empty result from a public DNS lookup command is not enough to conclude that the browser cannot resolve the lab name.
 
-Nếu vừa sửa `hosts` mà ứng dụng vẫn dùng địa chỉ cũ, xem xét cache của hệ điều hành, trình duyệt và proxy đang sử dụng. Đóng kết nối cũ hoặc khởi động lại hồ sơ trình duyệt có thể cần thiết, tùy môi trường.
+If you just edited `hosts` and the application still uses the old address, check the cache of the operating system, browser, and any active proxy. Closing old connections or restarting the browser profile may be necessary, depending on the environment.
 
-### 2.2. Cẩn thận với container và máy ảo
+### 2.2. Be careful with containers and virtual machines
 
-File `hosts` trên máy cá nhân chỉ tác động đến môi trường sử dụng file đó. Nó không tự cập nhật container, máy ảo hoặc một thiết bị khác.
+The `hosts` file on a personal machine only affects environments that use that file. It does not automatically update containers, virtual machines, or another device.
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt trên máy cá nhân]
-    H[Phân giải tên trên máy cá nhân]
-    P[Proxy / dịch vụ được xuất bản tại loopback]
-    K[Keycloak trong container hoặc tiến trình]
-    A[Ứng dụng trong container khác]
+    B[Browser on personal machine]
+    H[Name resolution on personal machine]
+    P[Proxy / service published on loopback]
+    K[Keycloak in container or process]
+    A[Application in another container]
     B --> H
     H --> P
     P --> K
-    A -->|Cần đường mạng và phân giải tên riêng| K
+    A -->|Needs separate network path and name resolution| K
 ```
 
-Trong container, `localhost` là chính container đó. Ứng dụng backend chạy trong một container không thể dùng `localhost` để mặc định truy cập Keycloak ở container khác.
+Inside a container, `localhost` is that container itself. A backend application running in one container cannot use `localhost` by default to reach Keycloak in another container.
 
-Đồng thời, issuer công khai vẫn phải nhất quán. Nếu trình duyệt thấy issuer là `https://id.auth-lab.test:8443/realms/lab`, backend không nên tự thay nó bằng một issuer mang tên dịch vụ nội bộ chỉ để kết nối thuận tiện. Cần thiết kế phân giải tên và đường truy cập phù hợp, hoặc cấu hình cơ chế truy cập backend được hỗ trợ mà vẫn giữ hợp đồng issuer đúng.
+At the same time, the public issuer must remain consistent. If the browser sees the issuer as `https://id.auth-lab.test:8443/realms/lab`, the backend should not replace it with an issuer carrying an internal service name just for connection convenience. Appropriate name resolution and access routing must be designed, or a supported backend access mechanism must be configured while keeping the issuer contract accurate.
 
-## 3. Chuẩn bị HTTPS cho tên miền thử nghiệm
+## 3. Prepare HTTPS for the test domains
 
-HTTPS giúp thực hành các hành vi gần môi trường thật hơn: cookie bảo mật, kiểm tra chứng chỉ, chuyển hướng và những tính năng của trình duyệt yêu cầu secure context.
+HTTPS enables practicing behaviors closer to a real environment: secure cookies, certificate verification, redirects, and browser features that require a secure context.
 
-Tên `.test` trỏ về loopback không khiến HTTP trên tên đó tự được trình duyệt coi như HTTPS. Ngoại lệ secure context dành cho một số địa chỉ như `localhost` không nên được suy rộng tùy tiện sang mọi hostname tự đặt.
+Pointing `.test` to loopback does not make HTTP on that name automatically treated as HTTPS by the browser. The secure context exception for certain addresses like `localhost` should not be arbitrarily extrapolated to every custom hostname.
 
-Một lựa chọn phù hợp cho máy cá nhân là tạo chứng chỉ do một CA cục bộ được tin cậy ký. Chứng chỉ phải có Subject Alternative Name chứa các hostname thực tế; cổng không phải một phần của tên trong chứng chỉ.
+A suitable option for a personal machine is generating a certificate signed by a trusted local CA. The certificate must have Subject Alternative Names containing the actual hostnames; the port is not part of the names in the certificate.
 
-### 3.1. Ví dụ tạo chứng chỉ bằng công cụ CA cục bộ
+### 3.1. Example of creating a certificate with a local CA tool
 
-Nếu đã có `mkcert` trong môi trường, một chuỗi lệnh minh họa là:
+If `mkcert` is available in the environment, an illustrative command sequence is:
 
 ```text
 mkcert -install
 mkcert -cert-file auth-lab.pem -key-file auth-lab-key.pem id.auth-lab.test app.auth-lab.test api.auth-lab.test
 ```
 
-Lệnh đầu đăng ký CA cục bộ vào các kho tin cậy được công cụ và hệ điều hành hỗ trợ; quá trình này có thể yêu cầu quyền quản trị. Lệnh sau tạo một chứng chỉ dùng cho các tên đã liệt kê cùng khóa riêng của chứng chỉ đó.
+The first command registers the local CA in the trust stores supported by the tool and the operating system; this process may require administrator privileges. The next command creates a certificate valid for the listed names along with that certificate's private key.
 
-Có thể dùng một công cụ hoặc CA nội bộ khác nếu môi trường đã có quy trình tương đương. Điều kiện cần kiểm chứng vẫn là hostname khớp, chuỗi tin cậy hợp lệ và tiến trình HTTPS sử dụng đúng chứng chỉ.
+Another tool or internal CA can be used if the environment already has an equivalent workflow. The conditions to verify remain matching hostnames, a valid trust chain, and the HTTPS process using the right certificate.
 
-Các file có vai trò khác nhau:
+The files have different roles:
 
-- `auth-lab.pem`: chứng chỉ phía server.
-- `auth-lab-key.pem`: khóa riêng phía server, cần bảo vệ và không đưa vào kho mã nguồn công khai.
-- Chứng chỉ CA gốc: dùng để thiết lập tin cậy cho client.
-- Khóa riêng CA gốc: có khả năng ký chứng chỉ mới, cần bảo vệ chặt hơn và không phân phối cho các client.
+- `auth-lab.pem`: server certificate.
+- `auth-lab-key.pem`: server private key, which must be protected and not placed into a public source repository.
+- Root CA certificate: used to establish trust for clients.
+- Root CA private key: capable of signing new certificates, requiring stricter protection and never distributed to clients.
 
-Một nhóm học viên không cần trao đổi khóa riêng CA gốc để tin cùng môi trường. Việc tin một CA là quyết định có tác động đến thiết bị, nên dùng CA dành riêng cho lab và phạm vi được kiểm soát.
+A group of learners does not need to share the root CA private key to trust the same environment. Trusting a CA is a decision that impacts the device, so use a CA dedicated to the lab within a controlled scope.
 
-### 3.2. Nơi kết thúc TLS
+### 3.2. Where to terminate TLS
 
-Có hai cách thường gặp:
+There are two common approaches:
 
-1. Mỗi dịch vụ tự phục vụ HTTPS trên cổng đã chọn.
-2. Một reverse proxy phục vụ HTTPS rồi chuyển tiếp đến dịch vụ lab ở phía sau.
+1. Each service serves HTTPS directly on its chosen port.
+2. A reverse proxy serves HTTPS and forwards traffic to the lab service behind it.
 
-Cách nào cũng cần làm cho URL bên ngoài trong bảng địa chỉ hoạt động đúng. Với reverse proxy, việc cấu hình hostname và header chuyển tiếp của Keycloak phải phù hợp để URL và issuer được tạo ra không trỏ về địa chỉ nội bộ.
+Either approach must make the external URLs in the address table work properly. With a reverse proxy, Keycloak's hostname and forwarded header configuration must be appropriate so that generated URLs and the issuer do not point to internal addresses.
 
-Bài này chuẩn bị tên, chứng chỉ và công cụ. Khi các dịch vụ được khởi động ở các bài tiếp theo, người học gắn chứng chỉ vào đúng listener hoặc proxy và kiểm tra lại toàn bộ đường đi.
+This lesson prepares names, certificates, and tools. When services are started in subsequent lessons, the learner attaches the certificate to the right listener or proxy and re-verifies the entire path.
 
-### 3.3. Kiểm tra kho tin cậy của từng client
+### 3.3. Check each client's trust store
 
-Trình duyệt và công cụ HTTP không nhất thiết dùng cùng một kho CA. Một trình duyệt có thể chấp nhận chứng chỉ trong khi một bản `curl` báo lỗi, hoặc ngược lại.
+Browsers and HTTP tools do not necessarily use the same CA store. A browser may accept a certificate while a `curl` build reports an error, or vice versa.
 
-Sau khi thiết lập CA:
+After setting up the CA:
 
-- Kiểm tra tên xuất hiện trong chứng chỉ có đúng hostname đang truy cập không.
-- Kiểm tra thời gian hệ thống và thời hạn chứng chỉ.
-- Xác nhận trình duyệt hoặc thư viện HTTP đã tin CA tương ứng.
-- Khởi động lại ứng dụng cần thiết nếu nó chỉ nạp kho tin cậy khi khởi chạy.
+- Check that the names appearing in the certificate match the hostname being accessed.
+- Check the system clock and certificate validity period.
+- Confirm that the browser or HTTP library trusts the corresponding CA.
+- Restart necessary applications if they only load the trust store at startup.
 
-Không dùng việc bỏ qua kiểm tra chứng chỉ làm cấu hình chuẩn của lab. Nếu chỉ tắt xác minh, người học sẽ không phát hiện được sai hostname hoặc chuỗi tin cậy vốn có thể gây lỗi khi tích hợp thật.
+Do not use disabling certificate verification as the standard lab configuration. If you only turn off verification, learners will fail to catch hostname or trust-chain mismatches that can cause failures in real integrations.
 
-## 4. Chuẩn bị hồ sơ trình duyệt riêng
+## 4. Prepare dedicated browser profiles
 
-Tạo một hồ sơ trình duyệt dành riêng cho lab giúp phân biệt phiên của người dùng với phiên quản trị và tránh cookie từ các thử nghiệm trước.
+Creating a browser profile dedicated to the lab helps separate user sessions from administrator sessions and avoids cookies from previous tests.
 
-Một cách tổ chức đơn giản:
+A simple way to organize:
 
-| Hồ sơ hoặc phiên | Mục đích |
+| Profile or session | Purpose |
 | --- | --- |
-| `Keycloak Lab Admin` | Thao tác quản trị realm và client |
-| `Keycloak Lab User` | Kiểm tra đăng nhập của người dùng ứng dụng |
-| Phiên riêng tư hoặc hồ sơ thứ ba | Kiểm tra người dùng khác, lần đăng nhập mới hoặc hành vi không có phiên |
+| `Keycloak Lab Admin` | Administering realms and clients |
+| `Keycloak Lab User` | Testing application user sign-in |
+| Private session or third profile | Testing another user, fresh sign-in, or sessionless behavior |
 
-Tên hồ sơ chỉ là quy ước quản lý. Hồ sơ riêng tư thường vẫn áp dụng chính sách TLS, proxy và một số thiết lập của trình duyệt; nó không phải cơ chế bỏ qua kiểm tra bảo mật.
+Profile names are only an organizational convention. Private profiles usually still apply browser TLS policies, proxy settings, and other preferences; they are not a mechanism to bypass security checks.
 
-### 4.1. Các công cụ cần dùng trong Developer Tools
+### 4.1. Tools to use in Developer Tools
 
-Mở Developer Tools và làm quen với:
+Open Developer Tools and get familiar with:
 
-- **Network:** quan sát request, mã HTTP, redirect và endpoint được gọi.
-- **Application hoặc Storage:** kiểm tra cookie và dữ liệu lưu trong origin của lab.
-- **Console:** xem lỗi JavaScript, CORS hoặc secure context.
-- **Security hoặc thông tin chứng chỉ:** xem trạng thái HTTPS và tên chứng chỉ.
+- **Network:** observe requests, HTTP status codes, redirects, and called endpoints.
+- **Application or Storage:** inspect cookies and data stored in the lab origin.
+- **Console:** view JavaScript, CORS, or secure context errors.
+- **Security or certificate info:** view HTTPS status and certificate names.
 
-Trong tab Network, bật giữ lại bản ghi qua chuyển trang khi cần quan sát chuỗi redirect. Tên tùy chọn thường tương tự `Preserve log`, tùy trình duyệt.
+In the Network tab, enable preserving records across page navigations when you need to observe a redirect chain. The option name is usually similar to `Preserve log`, depending on the browser.
 
-Cần phân biệt các dạng lỗi:
+Distinguish between types of errors:
 
 ```text
-Không phân giải được tên
-    -> Chưa đi tới bước kết nối dịch vụ
+Name resolution fails
+    -> Has not reached the service connection step
 
-Kết nối bị từ chối hoặc hết thời gian
-    -> Kiểm tra listener, cổng, firewall và đường mạng
+Connection refused or timed out
+    -> Check listener, port, firewall, and network path
 
-Lỗi chứng chỉ
-    -> Kết nối đã tới TLS nhưng chưa thiết lập tin cậy đúng
+Certificate error
+    -> Connection reached TLS, but trust is not configured properly
 
-HTTP 404, 401 hoặc 403
-    -> Đã nhận phản hồi HTTP; cần xem endpoint và chính sách
+HTTP 404, 401, or 403
+    -> Received an HTTP response; inspect the endpoint and policy
 
-CORS trong trình duyệt
-    -> Cần xem origin và phản hồi preflight hoặc request liên quan
+CORS in the browser
+    -> Inspect the origin and the preflight or related request's response
 ```
 
-Một lỗi CORS không chứng minh server ngừng hoạt động. Một lệnh HTTP ngoài trình duyệt có thể giúp tách lỗi trình duyệt khỏi lỗi kết nối hoặc endpoint.
+A CORS error does not prove the server is down. An HTTP command outside the browser can help separate browser-enforced errors from connection or endpoint errors.
 
-### 4.2. Quản lý trạng thái giữa các lần thử
+### 4.2. Managing state between test runs
 
-Khi muốn kiểm tra một lần đăng nhập mới, hãy xác định rõ cần xóa trạng thái ở đâu: ứng dụng, cookie Keycloak hay cả phiên phía server. Xóa local storage của ứng dụng không tự kết thúc mọi phiên SSO tại Keycloak.
+When you want to test a fresh sign-in, clearly identify where state needs to be cleared: the application, Keycloak cookies, or the server-side session as well. Clearing the application's local storage does not automatically terminate all SSO sessions at Keycloak.
 
-Khi muốn quan sát SSO, giữ trạng thái theo chủ đích. Khi muốn kiểm tra người dùng khác, dùng hồ sơ riêng thay vì sửa qua lại một phiên đang đăng nhập mà không ghi nhận.
+When you want to observe SSO, preserve state intentionally. When you want to test another user, use a separate profile instead of modifying an already signed-in session back and forth without tracking.
 
-Các file HAR, ảnh chụp Network và lệnh `Copy as cURL` có thể chứa cookie, authorization code, token hoặc header nhạy cảm. Trước khi chia sẻ, phải loại bỏ các giá trị này. Không dán token lab lên một website bên ngoài chỉ để giải mã.
+HAR files, Network screenshots, and `Copy as cURL` commands may contain cookies, authorization codes, tokens, or sensitive headers. Before sharing, redact these values. Do not paste lab tokens onto an external website just to decode them.
 
-## 5. Chuẩn bị công cụ HTTP
+## 5. Prepare HTTP tools
 
-Một công cụ dòng lệnh như `curl` đủ để kiểm tra nhiều lớp giao tiếp. Nếu thích giao diện đồ họa, có thể dùng một HTTP client tương đương, miễn nó cho phép kiểm soát method, URL, header, body, TLS và redirect.
+A command-line tool like `curl` is sufficient to test multiple communication layers. If you prefer a graphical interface, you can use an equivalent HTTP client, provided it lets you control method, URL, headers, body, TLS, and redirects.
 
-Trên Windows PowerShell, gọi `curl.exe` để chỉ rõ chương trình cURL, tránh nhầm với alias của môi trường. Kiểm tra khả năng chạy:
+On Windows PowerShell, invoke `curl.exe` to explicitly call the cURL executable and avoid confusion with the shell alias. Verify it runs:
 
 ```powershell
 curl.exe --version
 ```
 
-Trên hệ điều hành khác:
+On other operating systems:
 
 ```bash
 curl --version
 ```
 
-Thông tin phiên bản giúp nhận biết bản công cụ và thư viện TLS đang sử dụng. Không cần đưa đầu ra này vào log có token.
+Version output helps identify the tool build and TLS library in use. Do not include this output in logs that contain tokens.
 
-### 5.1. Một request kiểm tra có giới hạn thời gian
+### 5.1. A bounded-time test request
 
-Sau khi Keycloak được khởi động và realm `lab` đã tồn tại, có thể dùng:
+Once Keycloak is started and the `lab` realm exists, you can use:
 
 ```powershell
 curl.exe --connect-timeout 3 --max-time 10 --include "https://id.auth-lab.test:8443/realms/lab/.well-known/openid-configuration"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `--connect-timeout 3` giới hạn thời gian thiết lập kết nối.
-- `--max-time 10` giới hạn tổng thời gian của thao tác.
-- `--include` hiển thị header phản hồi cùng body.
+- `--connect-timeout 3` limits the time allowed to establish the connection.
+- `--max-time 10` limits the total time for the operation.
+- `--include` displays response headers together with the body.
 
-Trong bài chuẩn bị, nếu chưa có tiến trình chạy thì lỗi kết nối là kết quả có thể dự kiến. Không đánh dấu endpoint đạt chỉ vì tên đã phân giải đúng; cần thực hiện lại khi dịch vụ sẵn sàng.
+In this preparation lesson, if no process is running yet, a connection error is the expected result. Do not mark the endpoint as passing just because the name resolves properly; re-run the check when the service is ready.
 
-### 5.2. Chỉ định CA cho công cụ HTTP
+### 5.2. Specify a CA for the HTTP tool
 
-Nếu bản cURL chưa tin CA cục bộ qua kho của nó, có thể chỉ định chứng chỉ CA công khai:
+If the cURL build does not yet trust the local CA via its own store, you can specify the public CA certificate:
 
 ```powershell
-curl.exe --cacert "<THU_MUC_CA>\rootCA.pem" --connect-timeout 3 --max-time 10 --include "https://id.auth-lab.test:8443/realms/lab/.well-known/openid-configuration"
+curl.exe --cacert "<CA_DIR>\rootCA.pem" --connect-timeout 3 --max-time 10 --include "https://id.auth-lab.test:8443/realms/lab/.well-known/openid-configuration"
 ```
 
-Thay `<THU_MUC_CA>` bằng thư mục thực tế. Với `mkcert`, lệnh sau cho biết thư mục CA:
+Replace `<CA_DIR>` with the actual directory. With `mkcert`, the following command shows the CA directory:
 
 ```text
 mkcert -CAROOT
 ```
 
-Tham số `--cacert` cần chứng chỉ CA, không phải khóa riêng CA. Không sao chép khóa riêng CA vào thư mục ứng dụng chỉ để công cụ HTTP xác minh được server.
+The `--cacert` parameter expects the CA certificate, not the CA private key. Never copy the CA private key into an application directory just so an HTTP tool can verify the server.
 
-### 5.3. Kiểm tra một ánh xạ tên tạm thời
+### 5.3. Test a temporary name mapping
 
-Có thể dùng `--resolve` để kiểm tra một hostname với IP cụ thể mà không sửa thêm file `hosts`:
+You can use `--resolve` to test a hostname against a specific IP without further editing the `hosts` file:
 
 ```powershell
 curl.exe --resolve "id.auth-lab.test:8443:127.0.0.1" --connect-timeout 3 --max-time 10 --include "https://id.auth-lab.test:8443/realms/lab/.well-known/openid-configuration"
 ```
 
-URL vẫn dùng hostname cần kiểm tra, nên tên server trong TLS và kiểm tra chứng chỉ vẫn liên quan đến `id.auth-lab.test`. Đây là cách khác với đổi URL thành `https://127.0.0.1:8443`, vốn có thể tạo lỗi tên chứng chỉ và thay đổi thông tin host.
+The URL still uses the hostname being tested, so the server name in TLS and certificate validation still applies to `id.auth-lab.test`. This differs from changing the URL to `https://127.0.0.1:8443`, which can trigger a certificate name mismatch and alter host information.
 
-`--resolve` chỉ tác động đến lệnh đó. Trình duyệt và các tiến trình khác vẫn cần cơ chế phân giải tên riêng.
+`--resolve` only affects that command. The browser and other processes still require their own name resolution mechanism.
 
-### 5.4. Quan sát redirect trước khi tự động đi theo
+### 5.4. Observe redirects before following them automatically
 
-Khi kiểm tra đăng nhập, nên xem phản hồi chuyển hướng và header `Location` để biết request đi tới đâu. Chỉ bật tự động theo redirect khi đã hiểu chuỗi đích và cách công cụ chuyển tiếp credential.
+When testing sign-in, inspect the redirect response and the `Location` header to see where the request goes. Only enable automatic redirect following once you understand the target chain and how the tool forwards credentials.
 
-Một HTTP client không mặc nhiên tái hiện đầy đủ JavaScript, cookie và trải nghiệm tương tác của trình duyệt. Việc tải được trang đăng nhập bằng cURL không đồng nghĩa đã hoàn tất luồng OIDC, MFA hoặc SSO.
+An HTTP client does not by default reproduce the full JavaScript, cookies, and interactive experience of a browser. Successfully fetching the login page with cURL does not mean an OIDC, MFA, or SSO flow has been completed.
 
-## 6. Chuẩn bị workspace của HTTP client
+## 6. Prepare the HTTP client workspace
 
-Một workspace lab có thể chứa các biến sau:
+A lab workspace can contain the following variables:
 
 ```text
 identity_base = https://id.auth-lab.test:8443
@@ -299,93 +299,93 @@ redirect_uri = https://app.auth-lab.test:3443/callback
 api_base = https://api.auth-lab.test:9443
 ```
 
-Đây là các biến mô tả địa chỉ, chưa có credential. Với công cụ có tính năng environment hoặc collection, tách giá trị địa chỉ khỏi token và secret.
+These variables describe addresses and contain no credentials yet. With tools that have environment or collection features, separate address values from tokens and secrets.
 
-Khi các bài sau cần client secret hoặc token:
+When later lessons require a client secret or token:
 
-- Lưu chúng trong vùng riêng tư hoặc cơ chế secret của công cụ nếu có.
-- Không đưa chúng vào bản export chia sẻ cho lớp học hoặc kho mã nguồn.
-- Không đồng bộ sang tài khoản hoặc không gian làm việc ngoài phạm vi được phép.
-- Dùng dữ liệu người dùng giả và credential dành riêng cho lab.
+- Store them in the tool's private area or secret mechanism if available.
+- Do not include them in exports shared with a class or pushed to source repositories.
+- Do not sync them to accounts or workspaces outside the authorized scope.
+- Use synthetic user data and credentials dedicated to the lab.
 
-Nếu dùng chức năng OAuth tích hợp trong một HTTP client, redirect URI mà công cụ sử dụng phải được xem là một lựa chọn client riêng. Không thêm wildcard redirect rộng chỉ để làm cho công cụ hết báo lỗi.
+If using the built-in OAuth feature in an HTTP client, the redirect URI used by the tool must be treated as a separate client choice. Do not add broad wildcard redirects just to stop the tool from reporting an error.
 
-## 7. Kiểm tra theo thứ tự DNS, TCP, TLS, HTTP và giao thức
+## 7. Check in order: DNS, TCP, TLS, HTTP, and protocol
 
-Khi có lỗi, đi theo thứ tự giúp giảm việc sửa nhầm cấu hình.
+When an error occurs, checking in order helps reduce misdirected configuration changes.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ bằng chứng |
+| Layer | Question to answer | Example evidence |
 | --- | --- | --- |
-| Phân giải tên | Hostname có trỏ đến IP đúng trong môi trường đang gọi không? | Kết quả bộ phân giải hệ điều hành hoặc ánh xạ `--resolve` |
-| Kết nối | Có tiến trình nhận kết nối tại IP và cổng không? | Kết nối thành công hoặc lỗi refused/timeout |
-| TLS | Tên và chuỗi chứng chỉ có hợp lệ không? | Công cụ không báo lỗi chứng chỉ; SAN khớp hostname |
-| HTTP | Route có tồn tại và phản hồi gì? | Status, header và body |
-| OIDC/SAML | Metadata và thông điệp có đúng hợp đồng không? | Issuer, endpoint, redirect URI và kết quả kiểm tra luồng |
+| Name resolution | Does the hostname point to the right IP in the calling environment? | OS resolver output or `--resolve` mapping |
+| Connectivity | Is a process accepting connections at that IP and port? | Connection succeeds or refused/timeout error |
+| TLS | Are the certificate names and chain valid? | Tool reports no certificate error; SAN matches hostname |
+| HTTP | Does the route exist and what does it return? | Status, headers, and body |
+| OIDC/SAML | Do metadata and messages match the contract? | Issuer, endpoints, redirect URI, and flow test results |
 
-Ví dụ, nhận HTTP `404` ở discovery có thể do realm `lab` chưa được tạo hoặc đường dẫn sai. Nó khác với lỗi tên không phân giải được. Nhận một trang HTML của proxy thay vì JSON cũng chưa chứng minh Keycloak discovery hoạt động.
+For example, receiving HTTP `404` on discovery may occur because the `lab` realm has not been created yet or the path is wrong. That differs from a name resolution failure. Receiving an HTML page from a proxy instead of JSON also does not prove Keycloak discovery is working.
 
-Khi realm đã sẵn sàng, một phép kiểm tra discovery thành công cần xem cả nội dung:
+Once the realm is ready, a successful discovery check must examine the content as well:
 
 ```text
-issuer trả về đúng URL đã chọn
-các endpoint dùng hostname và scheme dự kiến
-jwks_uri trỏ đến endpoint khóa công khai của realm
-không có địa chỉ container hoặc cổng nội bộ lọt ra ngoài dự kiến
+issuer returns the exact chosen URL
+endpoints use the expected hostname and scheme
+jwks_uri points to the realm's public key endpoint
+no container addresses or internal ports leak unexpectedly
 ```
 
-Không chỉ tìm mã `200`, vì một proxy có thể trả trang mặc định với cùng mã đó.
+Do not look only for status `200`, because a proxy may return a default page with the same status code.
 
-## 8. Những vấn đề thường gặp trong lab
+## 8. Common issues in the lab
 
-### Tên phân giải đúng nhưng kết nối bị từ chối
+### Name resolves properly but connection is refused
 
-Kiểm tra tiến trình đã chạy chưa, cổng có đúng không và listener có bind vào địa chỉ phù hợp không. Nếu dịch vụ nằm trong container, kiểm tra cổng có được xuất bản về máy host như dự kiến.
+Check whether the process is running, whether the port is right, and whether the listener is bound to the appropriate address. If the service is in a container, verify that the port is published to the host as expected.
 
-### Trình duyệt vào được nhưng công cụ HTTP lỗi chứng chỉ
+### Browser connects successfully but HTTP tool reports a certificate error
 
-So sánh kho CA và cấu hình proxy của hai client. Dùng đúng chứng chỉ CA công khai cho công cụ HTTP khi cần. Không kết luận server phải đổi chứng chỉ chỉ từ việc hai chương trình có kho tin cậy khác nhau.
+Compare the CA store and proxy configuration of the two clients. Provide the right public CA certificate to the HTTP tool when needed. Do not conclude the server must change its certificate solely because two programs have different trust stores.
 
-### HTTP client hoạt động nhưng trình duyệt báo CORS
+### HTTP client works but browser reports CORS
 
-Kiểm tra origin đầy đủ của ứng dụng, bao gồm cổng. Xem request nào bị chặn, có preflight hay không và phản hồi của endpoint tương ứng. HTTP client ngoài trình duyệt thường không thực thi chính sách CORS giống trình duyệt.
+Check the full origin of the application, including the port. Inspect which request is blocked, whether there is a preflight, and the response of the corresponding endpoint. HTTP clients outside the browser typically do not enforce CORS policies the way browsers do.
 
-### Callback về `localhost` dù mở bằng tên miền lab
+### Callback goes back to `localhost` even though opened with the lab domain
 
-Kiểm tra URL ứng dụng, redirect URI gửi trong authorization request và cấu hình hostname hoặc proxy. Một giá trị cũ trong environment có thể khiến ứng dụng trộn hai bộ địa chỉ.
+Check the application URL, the redirect URI sent in the authorization request, and the hostname or proxy configuration. A stale value in an environment can cause the application to mix two sets of addresses.
 
-### Backend không truy cập được discovery
+### Backend cannot reach discovery
 
-Xác định backend chạy trên máy host, container hay máy ảo. Kiểm tra phân giải tên và đường mạng ngay trong môi trường đó. Kết quả truy cập từ trình duyệt trên máy cá nhân không đại diện cho kết nối của container.
+Determine whether the backend runs on the host machine, in a container, or in a virtual machine. Verify name resolution and network path from within that exact environment. Access results from a browser on the personal machine do not represent connectivity from inside a container.
 
-### Nhầm trạng thái đăng nhập giữa người dùng và quản trị
+### Mixing up sign-in state between user and admin
 
-Sử dụng các hồ sơ đã chuẩn bị và ghi rõ hồ sơ nào cho vai trò nào. Trước mỗi thử nghiệm, xác định muốn dùng lại SSO hay bắt đầu phiên mới.
+Use the prepared profiles and clearly note which profile serves which role. Before each test, decide whether you want to reuse SSO or start a fresh session.
 
-### Lab đi qua proxy doanh nghiệp ngoài dự kiến
+### Lab traffic unexpectedly goes through a corporate proxy
 
-Kiểm tra cấu hình proxy của hệ điều hành, trình duyệt và biến môi trường của công cụ HTTP. Nếu cần bỏ qua proxy cho hostname lab, áp dụng ngoại lệ đúng phạm vi và theo chính sách môi trường. Không tắt toàn bộ cơ chế mạng của thiết bị để xử lý một tên thử nghiệm.
+Check proxy settings in the operating system, browser, and HTTP tool environment variables. If you need to bypass the proxy for lab hostnames, apply an exception with the proper scope and in accordance with environment policy. Do not disable all networking mechanisms on the device to handle a test domain.
 
-## 9. Tiêu chí hoàn thành chuẩn bị
+## 9. Preparation completion criteria
 
-Ở thời điểm chưa triển khai dịch vụ, người học cần có:
+Before services are deployed, the learner should have:
 
-- Bảng địa chỉ thống nhất cho Keycloak, ứng dụng và API.
-- Cách phân giải ba hostname trong từng môi trường sẽ thực hiện request.
-- Chứng chỉ và kế hoạch tin cậy CA cho các client sử dụng HTTPS.
-- Hồ sơ trình duyệt riêng cho quản trị và người dùng.
-- Công cụ HTTP chạy được và các biến môi trường địa chỉ đã được đặt.
-- Hiểu rõ dịch vụ nào chưa chạy, để không nhầm lỗi kết nối với lỗi xác thực.
+- A unified address table for Keycloak, the application, and the API.
+- A way to resolve the three hostnames in every environment that will make requests.
+- Certificates and a CA trust plan for clients using HTTPS.
+- Separate browser profiles for administrator and user roles.
+- A working HTTP tool with address environment variables configured.
+- Clear awareness of which services are not yet running, so connection errors are not mistaken for authentication errors.
 
-Sau khi triển khai Keycloak và tạo realm ở các bài tiếp theo, hoàn tất xác nhận:
+After deploying Keycloak and creating the realm in subsequent lessons, complete verification:
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass condition |
 | --- | --- |
-| Trình duyệt truy cập Keycloak | HTTPS hợp lệ, hostname đúng |
-| HTTP client truy cập discovery | Nhận JSON của đúng realm |
-| Issuer | Khớp URL đã thống nhất |
-| Endpoint trong metadata | Không rò địa chỉ nội bộ ngoài thiết kế |
-| Redirect của ứng dụng | Trở về URI đã đăng ký chính xác |
-| Trạng thái trình duyệt | Phân biệt được phiên quản trị với phiên người dùng |
-| Dữ liệu chia sẻ | Không chứa password, secret, cookie hoặc token thực |
+| Browser accessing Keycloak | Valid HTTPS, correct hostname |
+| HTTP client accessing discovery | Receives JSON for the correct realm |
+| Issuer | Matches the agreed URL |
+| Endpoints in metadata | No unintended internal address leakage |
+| Application redirect | Returns to the exact registered URI |
+| Browser state | Admin session and user session are clearly separated |
+| Shared artifacts | Contain no real passwords, secrets, cookies, or tokens |
 
-Một môi trường lab ổn định giúp mỗi lỗi có ngữ cảnh rõ ràng. Khi tên miền, HTTPS, trình duyệt và công cụ HTTP được chuẩn bị nhất quán, người học có thể tập trung quan sát cách Keycloak cấp token, quản lý phiên và bảo vệ tài nguyên thay vì liên tục thay đổi địa chỉ để thử cho đến khi hoạt động.
+A stable lab environment gives every error clear context. When domains, HTTPS, browsers, and HTTP tools are prepared consistently, learners can focus on observing how Keycloak issues tokens, manages sessions, and protects resources instead of continually changing addresses by trial and error until something works.

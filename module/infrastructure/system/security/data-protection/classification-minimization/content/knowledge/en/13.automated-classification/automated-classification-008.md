@@ -1,66 +1,66 @@
-# False positive trong phân loại dữ liệu tự động: nhận diện, đo lường và giảm cảnh báo nhầm
+# False positives in automated data classification: detection, measurement, and reducing false alarms
 
-**False positive (dương tính giả, cảnh báo nhầm)** trong phân loại dữ liệu tự động xảy ra khi hệ thống **đánh dấu một đối tượng là có đặc điểm nhạy cảm hoặc vi phạm chính sách trong khi sự thật đối tượng không thuộc lớp đang được phát hiện**. Ví dụ, công cụ Data Loss Prevention (DLP) phát hiện một chuỗi giống số thẻ thanh toán trong tài liệu hướng dẫn dùng dữ liệu giả và kết luận tài liệu chứa thông tin thẻ thật; hoặc engine gắn `RESTRICTED` cho một báo cáo đã được duyệt công khai vì nhầm mã sản phẩm với số định danh.
+**False positives (false alarms)** in automated data classification occur when a system **flags an object as having sensitive traits or violating policy when in reality the object does not belong to the target class being detected**. For instance, a Data Loss Prevention (DLP) tool spots a payment-card-like digit sequence in a training manual using dummy data and concludes the file holds real cardholder data; or an engine labels an approved public report `RESTRICTED` by mistaking product codes for national ID numbers.
 
-Bài thuộc chương **Phân loại tự động** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Mục tiêu không chỉ là làm bộ phát hiện “ít báo động hơn”, mà là **giảm cảnh báo sai mà không làm tăng rủi ro bỏ sót dữ liệu nhạy cảm**, trong các luồng kiểm kê, gắn nhãn, giới hạn thu thập/chia sẻ, masking, log, retention, xóa và quản lý bản sao trên toàn vòng đời.
+This lesson belongs to the **Automated Classification** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. The goal is not merely making detectors "alert less," but **reducing false alarms without increasing the risk of missing real sensitive data**, across inventory, labeling, collection/sharing limitation, masking, logging, retention, deletion, and lifecycle copy governance.
 
-> **Kết quả mong đợi:** Người học phân biệt false positive với false negative; tính precision, recall, false-positive rate; giải thích tác động của tỷ lệ xuất hiện dữ liệu nhạy cảm; xây bộ đánh giá có ground truth; lựa chọn threshold/rule và quy trình review; rồi kiểm thử thay đổi mà không biến việc giảm cảnh báo thành nới lỏng bảo vệ dữ liệu.
+> **Expected outcomes:** Learners distinguish false positives from false negatives; compute precision, recall, and false-positive rate; explain the impact of base rates; construct ground-truth evaluation sets; tune thresholds, rules, and review workflows; and test changes without turning alert reduction into weakened data protection.
 
-## 1. Một false positive thực sự là gì?
+## 1. What truly constitutes a false positive?
 
-Giả sử công cụ phân loại quét một tài liệu `product-demo.pdf` và đánh nhãn `FINANCIAL_CARD_DATA` vì có chuỗi gồm các nhóm chữ số được trình bày giống số thẻ. Người review xác nhận đây là **mã giả trong ví dụ đào tạo** và không có dữ liệu chủ thẻ thật. Nếu mục tiêu classifier là phát hiện **dữ liệu thẻ thanh toán thật**, đây là một false positive.
+Suppose a classifier scans `product-demo.pdf` and assigns `FINANCIAL_CARD_DATA` because digit groups resemble a card number. A reviewer confirms these are **dummy codes in a training example** with no real cardholder data. If the classifier's target is detecting **real payment card data**, this is a false positive.
 
-Tuy nhiên, cần định nghĩa rõ **đối tượng và lớp đích** trước khi kết luận:
+However, **target object and class** must be clearly defined before concluding:
 
-- Nếu rule chỉ hỏi “văn bản có *chuỗi khớp mẫu* không?”, kết quả match có thể đúng về mặt cú pháp.
-- Nếu policy hỏi “tài liệu có *dữ liệu thanh toán cần hạn chế* không?”, match có thể là dương tính giả về mặt phân loại.
-- Nếu một tài liệu chứa cả mã giả và một số tài khoản thật ở trang khác, kết luận “tài liệu nhạy cảm” vẫn có thể đúng dù một match cụ thể là sai.
-- Nếu tài liệu đã công bố nhưng vẫn có dữ liệu cá nhân, trạng thái `PUBLISHED` không tự chứng minh nhãn thấp là phù hợp.
+- If a rule only asks "does text contain a *pattern-matching string*?", the match may be syntactically accurate.
+- If policy asks "does the document hold *restricted payment data*?", the match may be a classification false positive.
+- If a file holds both dummy codes and a real account number on another page, concluding "sensitive document" remains valid even if one specific match was wrong.
+- If a published document still contains personal data, `PUBLISHED` status does not prove a low label is appropriate.
 
-**False positive luôn tương đối với nhãn đích và ground truth đã được xác định.** Không có ground truth đáng tin cậy, việc gọi một cảnh báo là “nhầm” chỉ là đánh giá sơ bộ.
+**False positives are always relative to the target label and defined ground truth.** Without reliable ground truth, calling an alert "wrong" is only preliminary.
 
-### Mức độ phát hiện khác nhau
+### Different levels of detection
 
-| Cấp đo | Đối tượng được đánh giá | Ví dụ |
+| Measurement level | Object evaluated | Example |
 | --- | --- | --- |
-| **Match/span-level** | Một chuỗi hoặc vùng dữ liệu được phát hiện. | Một cụm chữ số có thực sự là thông tin tài khoản không? |
-| **Field-level** | Một trường hay cột trong dataset. | Cột `reference_code` có dữ liệu tài chính nhạy cảm không? |
-| **Record-level** | Một hàng/tài liệu/event cụ thể. | Ticket hỗ trợ có chứa thông tin tài chính cá nhân không? |
-| **Asset-level** | Một file, bảng, bucket hoặc tập tài liệu. | Workbook có chứa sheet nhạy cảm nào không? |
-| **Policy-action level** | Hành động thực thi có đúng không? | Có nên chặn việc xuất tài liệu cho đối tác không? |
+| **Match/span-level** | A single detected string or region. | Is this digit string truly an account number? |
+| **Field-level** | A field or column in a dataset. | Does column `reference_code` hold sensitive financial data? |
+| **Record-level** | A specific row, document, or event. | Does this support ticket contain personal financial info? |
+| **Asset-level** | A file, table, bucket, or document set. | Does this workbook contain any sensitive sheet? |
+| **Policy-action level** | Whether the enforced action is right. | Should exporting this doc to a partner be blocked? |
 
-Một file chứa hàng trăm số giống số tài khoản có thể sinh hàng trăm alert match-level, nhưng chỉ là **một file cần review**. Đánh giá theo đơn vị nào phải được nhất quán khi báo cáo KPI và chọn threshold.
+A single file with hundreds of account-like numbers may fire hundreds of match-level alerts yet represent **one file needing review**. Measurement granularity must stay consistent when reporting KPIs and picking thresholds.
 
-## 2. False positive khác false negative ra sao?
+## 2. How do false positives differ from false negatives?
 
-Hai sai lầm là hai hướng khác nhau:
+The two errors point in opposite directions:
 
-- **False positive (FP):** Hệ thống báo “có dữ liệu cần hạn chế” trong khi thực tế không có lớp đích được định nghĩa.
-- **False negative (FN):** Hệ thống không báo “có dữ liệu cần hạn chế” trong khi thực tế có.
+- **False positive (FP):** System flags "restricted data present" when none of the defined target class exists.
+- **False negative (FN):** System fails to flag "restricted data present" when it actually exists.
 
-Ví dụ trong cổng upload hợp đồng:
+Example at a contract upload portal:
 
-| Tình huống | Thực tế | Classifier dự đoán | Kết quả |
+| Scenario | Reality | Classifier prediction | Outcome |
 | --- | --- | --- | --- |
-| File chứa thông tin cá nhân cần bảo vệ | Positive | Positive | **True positive (TP)** |
-| File mẫu giả không chứa lớp nhạy cảm đích | Negative | Positive | **False positive (FP)** |
-| File scan có số định danh thật nhưng OCR bỏ sót | Positive | Negative | **False negative (FN)** |
-| File hướng dẫn không có dữ liệu nhạy cảm đích | Negative | Negative | **True negative (TN)** |
+| File containing protected personal info | Positive | Positive | **True positive (TP)** |
+| Synthetic sample lacking target sensitive class | Negative | Positive | **False positive (FP)** |
+| Scanned file with real ID number missed by OCR | Positive | Negative | **False negative (FN)** |
+| Guide file lacking target sensitive data | Negative | Negative | **True negative (TN)** |
 
-**Giảm false positive bằng cách luôn dự đoán “an toàn” sẽ làm false negative tăng mạnh.** Điều đó có thể giảm số ticket review nhưng không đáp ứng mục đích bảo vệ dữ liệu.
+**Cutting false positives by always predicting "safe" drives false negatives sharply upward.** That lowers review tickets yet fails data protection objectives.
 
-Ngược lại, gắn `RESTRICTED` cho mọi file có thể giảm bỏ sót ở một số tình huống, nhưng làm tắc chia sẻ, chậm xử lý và khiến người dùng tìm cách né hệ thống. Mục tiêu là **hiệu quả kiểm soát tổng thể**, không tối ưu một con số đơn lẻ.
+Conversely, labeling every file `RESTRICTED` may cut misses in some cases while blocking sharing, slowing workflows, and driving users to bypass controls. The aim is **overall control effectiveness**, not optimizing one metric in isolation.
 
-## 3. Confusion matrix và các chỉ số cần hiểu
+## 3. Confusion matrix and key metrics
 
-Với một lớp nhạy cảm cụ thể, mô hình hai nhãn **positive/negative** tạo ma trận:
+For a specific sensitive class, a binary **positive/negative** model forms this matrix:
 
-| | Thực tế positive | Thực tế negative |
+| | Actually positive | Actually negative |
 | --- | ---: | ---: |
-| **Dự đoán positive** | TP — phát hiện đúng | FP — báo nhầm |
-| **Dự đoán negative** | FN — bỏ sót | TN — không báo đúng |
+| **Predicted positive** | TP — true detection | FP — false alarm |
+| **Predicted negative** | FN — missed | TN — true pass |
 
-Các công thức quan trọng:
+Key formulas:
 
 ```text
 Precision = TP / (TP + FP)
@@ -71,81 +71,81 @@ Specificity = TN / (TN + FP) = 1 - FPR
 F1 = 2 * Precision * Recall / (Precision + Recall)
 ```
 
-- **Precision:** Trong các đối tượng hệ thống đã cảnh báo, bao nhiêu phần trăm thật sự thuộc lớp nhạy cảm?
-- **Recall:** Trong các đối tượng thật sự nhạy cảm, hệ thống phát hiện được bao nhiêu?
-- **FPR:** Trong các đối tượng thực tế âm tính, bao nhiêu phần trăm bị báo nhầm?
-- **FDR:** Trong các cảnh báo positive, phần nào là cảnh báo nhầm? Đây là chỉ số rất gần với **khối lượng review vô ích**.
-- **Specificity:** Trong các đối tượng âm tính, tỷ lệ được cho qua đúng.
-- **F1:** Giá trị tổng hợp precision và recall, hữu ích trong một số đánh giá nhưng **không thay thế chi phí rủi ro nghiệp vụ**.
+- **Precision:** among objects the system flagged, what percentage truly belong to the sensitive class?
+- **Recall:** among truly sensitive objects, what share did the system detect?
+- **FPR:** among truly negative objects, what percentage were falsely flagged?
+- **FDR:** among positive alerts, what fraction are false alarms? This closely tracks **wasted review workload**.
+- **Specificity:** among negative objects, the share accurately passed.
+- **F1:** harmonic summary of precision and recall; helpful in some evaluations yet **no substitute for business risk cost**.
 
-**Lưu ý mẫu số:** FPR không phải `FP / tổng số alert`; biểu thức ấy là FDR. Khi báo cáo “tỷ lệ false positive 10%”, phải ghi rõ mẫu số và cấp đánh giá.
+**Denominator warning:** FPR is not `FP / total alerts`; that expression is FDR. When reporting "10% false positive rate," state the denominator and evaluation granularity explicitly.
 
-Nếu mẫu số bằng 0, không nên tự điền 100% hoặc 0% mà không giải thích; đánh dấu **không xác định trong tập đo hiện tại** và bổ sung đánh giá phù hợp.
+If a denominator is zero, never silently substitute 100% or 0%; report **undefined in current measurement set** and gather appropriate evaluations.
 
-## 4. Ví dụ số liệu: vì sao FPR 5% vẫn có thể gây rất nhiều cảnh báo nhầm?
+## 4. Numerical example: why a 5% FPR can still flood queues with false alarms
 
-Giả sử hệ thống quét **10.000 tài liệu**, trong đó **200 tài liệu thực sự chứa dữ liệu thuộc lớp cần phát hiện**, còn **9.800 tài liệu không chứa**.
+Suppose a system scans **10,000 documents**, of which **200 truly contain target-class data** and **9,800 do not**.
 
-Kết quả kiểm chứng:
+Verification outcomes:
 
-| Phân loại thực tế | Hệ thống cảnh báo | Hệ thống không cảnh báo | Tổng |
+| Actual classification | System alerts | System does not alert | Total |
 | --- | ---: | ---: | ---: |
-| **Có dữ liệu nhạy cảm đích** | TP = 180 | FN = 20 | 200 |
-| **Không có dữ liệu nhạy cảm đích** | FP = 490 | TN = 9.310 | 9.800 |
-| **Tổng** | 670 | 9.330 | 10.000 |
+| **Contains target sensitive data** | TP = 180 | FN = 20 | 200 |
+| **No target sensitive data** | FP = 490 | TN = 9,310 | 9,800 |
+| **Total** | 670 | 9,330 | 10,000 |
 
-Tính ra:
+Calculations:
 
 ```text
-Precision = 180 / (180 + 490) = 26,87%
+Precision = 180 / (180 + 490) = 26.87%
 Recall = 180 / (180 + 20) = 90%
-FPR = 490 / (490 + 9.310) = 5%
-FDR = 490 / (180 + 490) = 73,13%
+FPR = 490 / (490 + 9,310) = 5%
+FDR = 490 / (180 + 490) = 73.13%
 ```
 
-Với **670 cảnh báo**, có **490 cảnh báo nhầm**. Vì dữ liệu nhạy cảm thật chỉ xuất hiện trong **2% tài liệu**, ngay cả FPR tương đối nhỏ cũng tạo số lượng FP lớn trên tập âm tính rất đông. Hiện tượng này liên quan đến **base rate (tỷ lệ xuất hiện thực tế của lớp đích)**.
+Out of **670 alerts**, **490 are false alarms**. Because real sensitive data occurs in only **2% of documents**, even a relatively small FPR generates a huge FP count across the massive negative population. This reflects the **base rate (actual prevalence of the target class)**.
 
-Nếu đội review chỉ nhìn `Recall = 90%` hoặc `FPR = 5%` mà không nhìn precision và số alert tuyệt đối, họ có thể đánh giá sai gánh nặng vận hành. Đồng thời, **20 FN** là các tài liệu bị bỏ sót có thể gây hậu quả nghiêm trọng.
+If a review team looks only at `Recall = 90%` or `FPR = 5%` without checking precision and absolute alert counts, they underestimate operational burden. Meanwhile, **20 FNs** are missed documents that could cause severe harm.
 
-### Cùng classifier nhưng khác môi trường
+### Same classifier, different environment
 
-Một engine có thể hoạt động tốt trong kho tài liệu KYC, nơi nhiều file thật sự chứa giấy tờ định danh, nhưng precision kém khi dùng để quét kho tài liệu đào tạo hoặc source code chứa nhiều dữ liệu giả.
+An engine may perform well in a KYC document store where many files genuinely contain ID docs, yet show poor precision scanning training materials or source code full of dummy data.
 
-**Không nên chuyển chỉ tiêu đánh giá từ một dataset sang dataset khác** nếu base rate, ngôn ngữ, định dạng, loại file và mục đích khác nhau.
+**Never transfer performance metrics from one dataset to another** if base rates, languages, formats, file types, and purposes differ.
 
-## 5. Những dạng false positive thường gặp khi phân loại tự động
+## 5. Common sources of false positives in automated classification
 
-| Nguồn gây cảnh báo nhầm | Ví dụ | Nguyên nhân |
+| Source of false alarms | Example | Root cause |
 | --- | --- | --- |
-| **Regex quá rộng** | Chuỗi mã đơn khớp mẫu số tài khoản. | Chỉ kiểm tra hình dạng, bỏ qua bối cảnh. |
-| **Dữ liệu giả/test** | Fixture có số giả hoặc email `example.org`. | Detector không phân biệt dữ liệu minh họa với dữ liệu thật. |
-| **Thuật ngữ có nhiều nghĩa** | “Account” trong tài liệu kỹ thuật bị hiểu là tài khoản ngân hàng. | Thiếu ngữ cảnh và ngành dữ liệu. |
-| **OCR nhận sai** | Chữ và ký hiệu trong ảnh biến thành số giống định danh. | Lỗi nhận dạng, chất lượng scan thấp. |
-| **Nhiều bản sao** | Một file được scan ở origin, preview, index và backup. | Một sự kiện nguồn được đếm thành nhiều alert. |
-| **Tổ hợp dữ liệu không nhạy cảm** | Số phiên bản và ngày tháng bị ghép thành định danh. | Cách tokenization/normalization không phù hợp. |
-| **Quy tắc nguồn lỗi thời** | Mọi file trong thư mục cũ bị coi là “đang xử lý thanh toán”. | Data map và chính sách không theo kịp kiến trúc. |
-| **Nhầm ngữ cảnh công bố** | Bảng giá công khai bị gắn `CONFIDENTIAL` chỉ vì có số tiền. | Category Financial bị đồng nhất với classification level. |
-| **Sai dữ liệu tham chiếu** | Danh mục cũ đánh dấu mã nội bộ là PII. | Dictionary, mapping và model drift. |
-| **Thiếu phân biệt field** | Cột `phone_example` bị coi như `customer_phone`. | Không sử dụng schema, nguồn và owner. |
+| **Overbroad regex** | Order code matches account-number pattern. | Checks syntax alone, ignores context. |
+| **Dummy/test data** | Fixture has dummy numbers or `example.org` emails. | Detector fails to distinguish illustrative data from real data. |
+| **Polysemous terms** | "Account" in technical docs interpreted as bank account. | Lacks domain and contextual cues. |
+| **OCR misreads** | Letters/symbols in images turn into ID-like digits. | Recognition errors, low scan quality. |
+| **Duplicate copies** | One file scanned across origin, preview, index, and backup. | One source event counted as multiple alerts. |
+| **Merging non-sensitive data** | Version numbers and dates concatenated into an ID. | Unsuitable tokenization/normalization. |
+| **Stale source rules** | Every file in a legacy folder treated as "payment processing." | Data maps and policies lag behind architecture. |
+| **Publication context errors** | Public price sheet marked `CONFIDENTIAL` just for currency amounts. | Financial category conflated with classification level. |
+| **Outdated reference lists** | Legacy dictionary flags internal codes as PII. | Dictionary, mapping, and model drift. |
+| **Ignoring field distinctions** | `phone_example` treated like `customer_phone`. | Fails to leverage schema, provenance, and owner. |
 
-**Đặc biệt thận trọng:** Không được tạo một rule “bỏ qua mọi file có chữ *test*” vì attacker hoặc người dùng có thể cố ý đặt tên file như vậy để né DLP. Context dùng để giảm cảnh báo nhầm phải dựa trên nguồn, policy và bằng chứng đáng tin cậy.
+**Special caution:** Never create a rule to "skip every file containing *test*" because attackers or users may intentionally name files that way to evade DLP. Context used to lower false alarms must rely on trusted provenance, policies, and evidence.
 
-## 6. Sự khác biệt giữa chuỗi khớp mẫu và phân loại đúng về nghiệp vụ
+## 6. Pattern-matching strings vs. accurate business classification
 
-DLP scanner thường dùng **phát hiện dấu hiệu (signal)**, ví dụ một chuỗi giống số thẻ, email, số tài khoản hoặc dữ liệu nhận dạng. Signal không tự là quyết định cuối cùng.
+DLP scanners typically use **signal detection**, such as strings resembling card numbers, emails, account numbers, or identifiers. Signals are not final decisions.
 
-Có thể xem xét nhiều tầng:
+Evaluate across multiple layers:
 
-1. **Pattern:** chuỗi trông giống định danh tài chính không?
-2. **Validation:** có thỏa mãn định dạng, độ dài, checksum hoặc quy tắc số định danh tương ứng không?
-3. **Context:** nằm cạnh từ khóa “số thẻ”, “khách hàng”, “thanh toán”, hay trong ví dụ “mã giả”?
-4. **Source metadata:** đến từ database giao dịch thật, hợp đồng, file test hoặc tài liệu đào tạo đã được kiểm soát?
-5. **Record evidence:** trong file có nhiều tín hiệu nhất quán, dữ liệu tài chính liên quan và ID nguồn hay không?
-6. **Policy and purpose:** lớp đang bảo vệ là “PAN thực”, “dữ liệu tài chính liên quan cá nhân” hay mọi chuỗi có hình dạng thẻ?
+1. **Pattern:** does the string resemble a financial identifier?
+2. **Validation:** does it satisfy format, length, checksum, or relevant ID-number rules?
+3. **Context:** does it sit beside keywords like "card number", "customer", "payment", or inside "dummy example"?
+4. **Source metadata:** does it originate from a real transaction DB, contract, test file, or governed training doc?
+5. **Record evidence:** does the file carry consistent supporting signals, related financial details, and source IDs?
+6. **Policy and purpose:** is the protected target class "real PAN," "person-linked financial data," or any card-shaped string?
 
-**Checksum/validation có thể giảm false positive về cú pháp, nhưng không chứng minh chuỗi là dữ liệu thật.** Một chuỗi giả vẫn có thể đúng checksum; một số định danh thật có thể bị OCR làm sai checksum và tạo FN. Cần đánh giá theo tập dữ liệu và threat model, không dùng một quy tắc duy nhất.
+**Checksums/validation cut syntactic false positives, yet do not prove strings are real.** Dummy strings can pass checksums; real IDs distorted by OCR can fail checksums and cause FNs. Calibrate against datasets and threat models rather than a single rule.
 
-### Ví dụ: phát hiện theo lớp thay vì chỉ regex
+### Example: layered detection instead of regex alone
 
 ```text
 Candidate signal:
@@ -163,62 +163,62 @@ Decision:
   apply document handling rules based on verified context
 ```
 
-Thông tin `approved_synthetic_fixture` phải được tạo từ một quy trình có quyền và kiểm tra, **không được tin lời khẳng định tùy ý từ filename hoặc người upload**.
+`approved_synthetic_fixture` must come from an authorized, verified process—**never trust arbitrary assertions from filenames or uploaders**.
 
-## 7. False positive ở từng mức xử lý và tác động của nó
+## 7. False positives across enforcement tiers and their impact
 
-Hệ thống phân loại có thể dùng nhãn để **chỉ cảnh báo**, **yêu cầu duyệt**, **tự động chặn** hoặc **cô lập dữ liệu**. Cùng một FP có hậu quả rất khác nhau.
+Classification systems may use labels to **alert only**, **require approval**, **auto-block**, or **quarantine data**. The same FP carries vastly different consequences.
 
-| Hành động tự động | Hậu quả khi FP | Kiểm soát giảm tác động |
+| Automated action | Consequence on FP | Impact-mitigation controls |
 | --- | --- | --- |
-| Ghi cảnh báo quan sát | Noise ở dashboard, log, ticket. | Deduplicate, ưu tiên độ tin cậy, phân nhóm theo asset/owner. |
-| Gắn nhãn cao hơn | Data owner phải xử lý, quyền chia sẻ bị thu hẹp. | Label `PENDING_REVIEW`, thời hạn review và quyền tối thiểu cần thiết. |
-| Chặn upload | Khách hoặc nhân viên không hoàn thành quy trình hợp lệ. | Thông báo rõ, quyền kháng nghị/review, kênh thay thế được kiểm soát. |
-| Chặn xuất dữ liệu | Báo cáo hoặc chứng từ hợp lệ không tới đối tác. | Review có SLA và chính sách ngoại lệ có kiểm toán. |
-| Cô lập file | Search/index hoặc workflow không thấy tài liệu. | Cách ly có thời hạn, phân tuyến ưu tiên và theo dõi backlog. |
-| Kích hoạt xóa/quarantine dài hạn | Có thể gây mất sẵn sàng, sai vòng đời hoặc mất dữ liệu cần giữ. | Không cho phép quyết định xóa không thể đảo ngược chỉ từ một tín hiệu chưa chắc chắn. |
+| Log observation alert | Noise in dashboards, logs, tickets. | Deduplicate, prioritize by confidence, group by asset/owner. |
+| Assign higher label | Data owner must intervene; sharing rights shrink. | Label `PENDING_REVIEW`, review SLAs, least-privilege defaults. |
+| Block upload | Customers or staff cannot finish legitimate workflows. | Clear notices, appeal/review rights, controlled alternate channels. |
+| Block export | Valid reports or records fail to reach partners. | SLA-backed review and audited exception policies. |
+| Quarantine file | Search/indexes or workflows lose visibility of docs. | Time-bound quarantine, priority routing, backlog tracking. |
+| Trigger deletion / long-term quarantine | Loss of availability, broken lifecycles, or loss of required records. | Prohibit irreversible deletion solely from unverified signals. |
 
-**Chi phí false positive không chỉ là thời gian xử lý ticket.** Nó có thể làm chậm giao hàng, thanh toán, tuyển dụng, hồ sơ pháp lý hoặc dịch vụ cho người dùng hợp lệ. Một chính sách vận hành tốt cân bằng **confidentiality, integrity, availability**, nhưng không dùng rủi ro gián đoạn làm lý do bỏ qua bảo vệ dữ liệu thật.
+**False-positive costs go beyond ticket handling time.** They can delay deliveries, payments, hiring, legal filings, or services for legitimate users. Good operational policy balances **confidentiality, integrity, and availability**, without citing disruption risk as an excuse to skip protecting real data.
 
-## 8. Tách nhãn phát hiện và nhãn chính sách đã được phê duyệt
+## 8. Separating detection labels from approved policy labels
 
-Một thiết kế hay gặp là classifier ghi thẳng `classification = RESTRICTED` khi phát hiện bất kỳ tín hiệu nào. Điều này khiến người dùng khó biết nhãn do **rule tự động**, **model**, **data owner** hay **reviewer** quyết định.
+A common design writes `classification = RESTRICTED` directly whenever any signal fires. Users then cannot tell whether a label came from **automated rules**, **models**, **data owners**, or **reviewers**.
 
-Nên tách:
+Separate:
 
-| Trường metadata | Ví dụ | Vai trò |
+| Metadata field | Example | Role |
 | --- | --- | --- |
-| `detected_category` | `FINANCIAL_PAYMENT_SIGNAL` | Loại dấu hiệu classifier thấy. |
-| `confidence` | `0.76` | Điểm hoặc độ tin cậy; cần hiệu chuẩn trước khi đọc như xác suất. |
-| `classification_candidate` | `RESTRICTED` | Nhãn đề xuất từ engine. |
-| `effective_classification` | `CONFIDENTIAL` | Nhãn hiện đang được policy sử dụng. |
-| `review_state` | `PENDING` / `APPROVED` / `OVERRIDDEN` | Trạng thái xử lý. |
-| `decision_reason` | `EXAMPLE_DATA_CONFIRMED` | Lý do chuẩn hóa, không chứa payload nhạy cảm. |
-| `rule_model_version` | `pii-rules-v7` | Truy vết và so sánh sau nâng cấp. |
-| `source_record_version` | `28` | Tránh áp kết quả cũ lên nội dung mới. |
-| `reviewer_ref` | `review-58` | Tham chiếu quyết định có thẩm quyền. |
+| `detected_category` | `FINANCIAL_PAYMENT_SIGNAL` | Signal type observed by classifier. |
+| `confidence` | `0.76` | Score or confidence; calibrate before reading as probability. |
+| `classification_candidate` | `RESTRICTED` | Engine-proposed label. |
+| `effective_classification` | `CONFIDENTIAL` | Label currently enforced by policy. |
+| `review_state` | `PENDING` / `APPROVED` / `OVERRIDDEN` | Processing status. |
+| `decision_reason` | `EXAMPLE_DATA_CONFIRMED` | Standardized code, free of sensitive payloads. |
+| `rule_model_version` | `pii-rules-v7` | Traceability and post-upgrade comparisons. |
+| `source_record_version` | `28` | Prevents applying stale results to updated content. |
+| `reviewer_ref` | `review-58` | Reference to authorized decision. |
 
-**Không nên để classifier tự ý hạ nhãn đã phê duyệt** chỉ vì một lần scan mới không thấy tín hiệu; việc hạ nhãn cần xét nguồn, nội dung đã thay đổi, lý do cũ và quyền phê duyệt.
+**Never allow classifiers to autonomously downgrade approved labels** simply because a fresh scan spots no signals; downgrades must examine provenance, content edits, prior rationales, and approval authority.
 
-## 9. Chọn threshold và chính sách theo mức hậu quả
+## 9. Choosing thresholds and policies by consequence
 
-Một mô hình có thể trả điểm `score ∈ [0,1]`; rule engine cũng có thể tổng hợp mức tin cậy từ nhiều dấu hiệu. Threshold là ngưỡng để chuyển từ “ứng viên” sang hành động.
+A model may emit `score ∈ [0,1]`; rule engines can similarly aggregate confidence across signals. Thresholds convert "candidates" into actions.
 
-Ví dụ **minh họa**, không phải ngưỡng chuẩn:
+**Illustrative** examples, not standard thresholds:
 
-| Điểm/điều kiện | Quyết định gợi ý | Lưu ý |
+| Score/condition | Suggested decision | Notes |
 | --- | --- | --- |
-| Tín hiệu yếu, dữ liệu không rõ | Ghi nhận ở mức phù hợp; kiểm tra theo mẫu. | Không công khai tự động chỉ vì score thấp. |
-| Tín hiệu vừa, hậu quả chặn lớn | Đưa vào review ưu tiên; giữ mức bảo vệ mặc định. | Cần owner và SLA rõ ràng. |
-| Tín hiệu mạnh, loại dữ liệu có hậu quả cao | Áp dụng kiểm soát bảo vệ tạm thời hoặc chặn theo policy đã duyệt. | Vẫn cần lối xử lý khi phân loại nhầm. |
-| Tín hiệu xung đột hoặc file không quét được | `UNCLASSIFIED_PENDING` hoặc cách ly theo rủi ro. | “Không phát hiện” không đồng nghĩa “an toàn”. |
-| Quyết định hạ nhãn/cho phép export công khai | Review nội dung đích và bằng chứng công bố. | Không chỉ dựa vào score. |
+| Weak signal, unclear data | Log at suitable level; sample-audit. | Never auto-publish solely due to low score. |
+| Moderate signal, high blocking impact | Route to priority review; keep default protection. | Requires clear owner and SLA. |
+| Strong signal, high-consequence category | Apply interim protective controls or block per approved policy. | Maintain escalation path for misclassifications. |
+| Conflicting signals or unscannable file | `UNCLASSIFIED_PENDING` or risk-based quarantine. | "Not detected" does not mean "safe." |
+| Downgrade / public export decision | Review target content and publication evidence. | Never rely solely on score. |
 
-Một ngưỡng thấp thường **tăng recall nhưng tăng false positive**; tăng ngưỡng thường **tăng precision nhưng có nguy cơ tăng FN**. Quan hệ chính xác phụ thuộc mô hình, dữ liệu và cách chọn ngưỡng; không nên cam kết mọi thước đo đều cải thiện khi tăng threshold.
+Lower thresholds generally **raise recall and raise false positives**; raising thresholds generally **raises precision while risking higher FN**. Exact curves depend on models, data, and thresholding; never promise every metric improves by shifting a threshold.
 
-### Chi phí kỳ vọng của hai loại sai lầm
+### Expected cost of both error types
 
-Có thể đánh giá đơn giản:
+A simple evaluation view:
 
 ```text
 Expected error cost =
@@ -228,168 +228,168 @@ Expected error cost =
   + other_operational_risks
 ```
 
-Đây là khung ra quyết định, không phải công thức đầy đủ cho an toàn dữ liệu. Một FN đơn lẻ liên quan bí mật truy cập hoặc giấy tờ nhận dạng có thể gây hậu quả không tuyến tính; yêu cầu pháp lý cũng có thể đặt **ràng buộc tối thiểu về bảo vệ** không được đánh đổi chỉ vì tổng chi phí dự kiến nhỏ hơn.
+This is a decision framework, not a complete formula for data safety. A single FN involving access secrets or ID documents can trigger non-linear harm; legal mandates may also enforce **minimum protection floors** that cannot be traded off merely because expected aggregate cost looks smaller.
 
-## 10. Xây ground truth đủ tin cậy để đo FP
+## 10. Building reliable ground truth to measure FPs
 
-Để biết điều gì là cảnh báo nhầm, cần **bộ dữ liệu đã được xác minh (ground truth)** phù hợp với nhãn đích, phiên bản policy và ngữ cảnh sử dụng.
+To know what counts as a false alarm, you need **verified datasets (ground truth)** aligned with target labels, policy versions, and usage contexts.
 
-### 10.1. Định nghĩa tiêu chí trước khi gán nhãn mẫu
+### 10.1. Define criteria before labeling samples
 
-Ví dụ mục tiêu: “phát hiện tài liệu chứa **dữ liệu tài khoản thanh toán có thể liên kết với người hoặc giao dịch thực**, cần xử lý theo chính sách”. Điều này khác với mục tiêu “tìm bất kỳ chuỗi nào có cấu trúc giống số tài khoản”.
+For example, target: "detect documents containing **payment account data linkable to real individuals or transactions**, requiring policy handling." That differs from "find every string shaped like an account number."
 
-Viết hướng dẫn reviewer cho các trường hợp:
+Write reviewer guidelines for:
 
-- Tài liệu dùng dữ liệu giả và đánh dấu rõ ràng.
-- Tài liệu đã redaction đúng và chỉ còn mã tham chiếu.
-- Tài liệu có nhiều trang, một trang chứa thông tin thật.
-- PDF scan có OCR mơ hồ hoặc lớp text không khớp ảnh.
-- Record có dữ liệu nhạy cảm nhưng đã được phép chia sẻ ở một phạm vi nhất định.
-- Nội dung nhiều ngôn ngữ, có dấu, viết tắt hoặc không theo mẫu.
+- Documents using clearly marked dummy data.
+- Properly redacted documents leaving only reference codes.
+- Multi-page documents with one page holding real info.
+- Scanned PDFs with ambiguous OCR or mismatched text layers.
+- Records with sensitive data permitted for sharing within a bounded scope.
+- Multilingual content, diacritics, abbreviations, or non-standard layouts.
 
-Nhãn ground truth cần đánh giá **nội dung và lớp đích**, còn quyền chia sẻ hợp lệ là **quyết định chính sách bổ sung**. Không đồng nhất “được phép xử lý” với “không có dữ liệu nhạy cảm”.
+Ground-truth labels must judge **content and target class**, while lawful sharing rights remain a **separate policy decision**. Never equate "permitted to process" with "contains no sensitive data."
 
-### 10.2. Lấy mẫu đúng để đo
+### 10.2. Sampling properly to measure
 
-Không chỉ lấy 50 alert bị người dùng phàn nàn rồi suy ra FPR toàn hệ thống. Cần lấy mẫu **cả positive và negative**, theo:
+Never take 50 user-complained alerts and extrapolate system-wide FPR. Sample **both positives and negatives** across:
 
-- Data source: production DB, tài liệu PDF/Office, ticket, log, event, warehouse.
-- Ngôn ngữ và định dạng: tiếng Việt, tiếng Anh, ảnh scan, text extraction, file mã hóa.
-- Nhóm dữ liệu: tài chính, định danh, liên hệ, hồ sơ hợp đồng.
-- Độ tin cậy/điểm score và thời điểm phát hiện.
-- Mức ảnh hưởng nếu chặn sai hoặc bỏ sót.
-- Tenant/đơn vị/nhà cung cấp trong giới hạn được phép.
+- Data sources: production DBs, PDF/Office docs, tickets, logs, events, warehouses.
+- Languages and formats: Vietnamese, English, scanned images, extracted text, encrypted files.
+- Data groups: financial, identifiers, contact, contract records.
+- Confidence/scores and detection timestamps.
+- Impact of false blocks vs. misses.
+- Tenants/units/vendors within authorized boundaries.
 
-**Stratified sampling** giúp kiểm tra nhóm hiếm/quan trọng, nhưng muốn ước lượng chỉ số tổng thể phải lưu trọng số hoặc đưa ra cách tính phù hợp với phân bố thực tế. Một tập đã cố tình cân bằng positive/negative không phản ánh base rate production; precision đo trên tập ấy có thể cao hơn thực tế.
+**Stratified sampling** inspects rare/critical groups, yet estimating global metrics requires proper weights or calculations matching real distributions. A deliberately balanced positive/negative set ignores production base rates; precision measured there will look artificially high.
 
-### 10.3. Review có kiểm soát và giải quyết bất đồng
+### 10.3. Controlled review and disagreement resolution
 
-- Người review có năng lực và quyền phù hợp; không gửi dữ liệu nhạy cảm cho người không có nhu cầu.
-- Có **quy tắc ra quyết định**, ví dụ hai reviewer độc lập cho mẫu khó và quy trình adjudication khi bất đồng.
-- Giữ lý do chuẩn hóa, guideline version và dấu vết phê duyệt; tránh chép toàn bộ nội dung thật vào bảng đánh giá.
-- Nếu không đủ căn cứ, dùng nhãn **`UNKNOWN` / `NEEDS_ADJUDICATION`**, không ép thành negative để giảm FP.
-- Đặt thời hạn và quyền cho các mẫu đánh giá. Ưu tiên dữ liệu tổng hợp/synthetic khi đủ phản ánh hành vi hệ thống; nếu phải dùng dữ liệu thật, áp dụng quy trình được duyệt.
+- Reviewers have competence and proper permissions; never send sensitive data to staff lacking need-to-know.
+- Enforce **decision rules**, such as two independent reviewers on hard samples and adjudication on conflicts.
+- Record standardized reasons, guideline versions, and approval trails; avoid copying full real contents into evaluation sheets.
+- When grounds are insufficient, use **`UNKNOWN` / `NEEDS_ADJUDICATION`** rather than forcing negative to lower FP counts.
+- Set expirations and permissions on evaluation samples. Prefer synthetic data when faithfully mirroring system behavior; if real data is required, follow approved workflows.
 
-Ground truth có thể lỗi thời khi taxonomy hoặc mục đích thay đổi. Những quyết định review cũ không nên được coi là “đúng vĩnh viễn” cho model mới và dữ liệu mới.
+Ground truth can go stale when taxonomies or purposes shift. Old review decisions should not stand forever for new models and new data.
 
-## 11. Những cách giảm false positive mà vẫn giữ recall
+## 11. Ways to reduce false positives while preserving recall
 
-### 11.1. Tăng chất lượng rule theo bối cảnh
+### 11.1. Contextualize rules
 
-Thay vì một regex cho toàn bộ file, kết hợp:
+Instead of a single whole-file regex, combine:
 
-- **Đúng kiểu trường:** `payment_ref` khác `bank_account_number`; có schema thì dùng schema.
-- **Validation phù hợp:** độ dài, checksum, cấu trúc cụ thể của loại dữ liệu.
-- **Context window:** những từ xung quanh, tiêu đề cột, loại tài liệu và vị trí phát hiện.
-- **Nguồn đáng tin:** data catalog/approved sandbox khác với filename tự khai báo.
-- **Tương quan nhiều dấu hiệu:** dữ liệu phải xuất hiện trong cấu trúc hỗ trợ giả thuyết, không chỉ một chuỗi đơn lẻ.
-- **Mức xử lý:** một tài liệu cần review một lần thay vì gửi hàng trăm alert cho từng số trùng.
+- **Exact field types:** `payment_ref` differs from `bank_account_number`; leverage schemas whenever available.
+- **Suitable validators:** length, checksums, category-specific structural checks.
+- **Context windows:** surrounding words, column headers, document types, and match locations.
+- **Trusted provenance:** data catalogs/approved sandboxes differ from self-asserted filenames.
+- **Multi-signal correlation:** data appearing within supporting structures, not isolated stray strings.
+- **Processing granularity:** a document needs one review rather than hundreds of alerts per repeated number.
 
-Một rule phức tạp hơn không tự động tốt hơn: cần kiểm thử **regression trên true positive**, nhất là các trường hợp hiếm và khó nhận dạng.
+More complex rules are not automatically better: run **regression tests on true positives**, especially rare and hard-to-detect cases.
 
-### 11.2. Phân loại nhiều tầng
+### 11.2. Multi-layer classification
 
-Dùng pipeline có thể hiểu như:
+Use a pipeline structured like:
 
 ```mermaid
 flowchart TD
-    A["Dữ liệu / file / record đầu vào"] --> B["Xác định loại nguồn và schema"]
-    B --> C["Scanner tìm tín hiệu ứng viên"]
+    A["Input data / file / record"] --> B["Identify source type and schema"]
+    B --> C["Scanner detects candidate signals"]
     C --> D["Validation + context + source metadata"]
-    D --> E["Tính candidate label, score và bằng chứng tối thiểu"]
-    E --> F{"Đủ điều kiện xử lý tự động?"}
-    F -- "Không" --> G["Human review theo quyền và mức tác động"]
-    F -- "Có" --> H["Quyết định policy đã phê duyệt"]
+    D --> E["Compute candidate label, score, minimal evidence"]
+    E --> F{"Eligible for automated handling?"}
+    F -- "No" --> G["Human review by permissions and impact"]
+    F -- "Yes" --> H["Approved policy decision"]
     G --> H
-    H --> I["Label hiệu lực và biện pháp bảo vệ"]
-    I --> J["Phản hồi đã xác minh / metrics"]
-    J --> K["Tuning + regression test"]
+    H --> I["Effective label and protective measures"]
+    I --> J["Verified feedback / metrics"]
+    J --> K["Tuning + regression tests"]
     K --> C
 ```
 
-Nên **tách detector khỏi policy engine**. Detector trả evidence/score; policy quyết định chặn, cho phép, cách ly hay yêu cầu review dựa trên mức nhạy cảm, hành động và hậu quả.
+**Separate detectors from the policy engine.** Detectors return evidence/scores; policy decides blocking, allowing, quarantining, or requiring review based on sensitivity, action, and impact.
 
-### 11.3. Deduplication không phải thay đổi classifier
+### 11.3. Deduplication does not alter the classifier
 
-Nếu một tài liệu tạo nhiều alert ở bản gốc, thumbnail/OCR, email attachment và backup, deduplication có thể giảm **số ticket** mà không thay đổi TP/FP theo từng đối tượng được quét.
+If a single document fires duplicate alerts across origin, thumbnail/OCR, email attachment, and backup, deduplication cuts **ticket volume** without altering per-scanned-object TP/FP metrics.
 
-Cần có `asset_id`, lineage, version, content fingerprint phù hợp và quy tắc correlation. Không dùng hash hoặc phép gộp thiếu kiểm soát khiến nhiều record nhạy cảm khác nhau bị coi là cùng một sự kiện và bị bỏ sót.
+This requires `asset_id`, lineage, version, suitable content fingerprints, and correlation rules. Never use uncontrolled hashing or merging that collapses distinct sensitive records into one event and hides misses.
 
-### 11.4. Allowlist/exception đúng giới hạn
+### 11.4. Strictly bounded allowlists/exceptions
 
-Một số kho hoặc mẫu dữ liệu tổng hợp được tổ chức **chính thức phê duyệt** có thể có ngoại lệ. Nhưng ngoại lệ nên:
+Repositories or synthetic corpora **formally approved** by the organization may hold exceptions. Exceptions must:
 
-- Có **phạm vi hẹp**: asset, field, tenant, nguồn và mục đích cụ thể.
-- Có người phê duyệt, lý do, ID và ngày hết hạn/review.
-- Không tạo lối bỏ qua cho người dùng tự gắn tag “demo”.
-- Được kiểm thử lại khi thay schema hoặc môi trường.
-- Không ngăn phát hiện dữ liệu nhạy cảm **mới được đưa vào** cùng nguồn.
+- Have **narrow scope**: specific asset, field, tenant, source, and purpose.
+- Carry an approver, rationale, ID, and expiry/review date.
+- Never allow users to bypass controls by self-tagging "demo."
+- Be re-tested when schemas or environments change.
+- Never suppress detection of **newly introduced** sensitive data in the same source.
 
-**Tránh allowlist toàn bộ thư mục hoặc tài khoản quản trị** chỉ vì đã xuất hiện nhiều false positive trong quá khứ.
+**Avoid allowlisting entire directories or admin accounts** merely due to past false positives.
 
-## 12. Score, confidence và calibration
+## 12. Scores, confidence, and calibration
 
-Một classifier có thể trả `score = 0.85`, nhưng không nên diễn giải tự động rằng “85% khả năng tài liệu là nhạy cảm”. Nhiều score chỉ là **điểm xếp hạng** chưa được hiệu chuẩn.
+A classifier may emit `score = 0.85`, yet this must not be read automatically as "85% chance the doc is sensitive." Many scores are uncalibrated **ranking scores**.
 
-**Calibration** đánh giá xem nhóm dự đoán với một mức xác suất có tần suất positive thực tế gần mức đó không, trên phân bố dữ liệu phù hợp. Ví dụ, nếu mô hình được hiệu chuẩn tốt, các mẫu được báo xác suất khoảng 0,8 thường có tỷ lệ positive gần mức ấy trong tập kiểm tra đại diện; không phải mọi mẫu có score 0,8 đều chắc chắn đúng 80%.
+**Calibration** evaluates whether predictions around a given probability match observed empirical positive frequencies under an appropriate distribution. For instance, with a well-calibrated model, samples scored near 0.8 show roughly 80% positives on representative checks—not that every individual item scored 0.8 is 80% certain.
 
-Khi chọn threshold:
+When picking thresholds:
 
-1. Lập tập validation đại diện, có ground truth độc lập.
-2. Vẽ/so sánh **precision–recall** và khối lượng alert theo ngưỡng; xét FPR tại các điểm quan trọng.
-3. Xác định ràng buộc recall hoặc số FN cho nhóm dữ liệu có hậu quả cao.
-4. Chọn ngưỡng theo chi phí, khả năng review và yêu cầu chính sách; có thể khác theo nguồn/nhóm dữ liệu.
-5. Kiểm thử trên tập holdout, bảo đảm dữ liệu trùng/bản sao không lọt từ train sang test.
-6. Theo dõi lại sau triển khai vì base rate và dữ liệu có thể đổi.
+1. Build a representative validation set with independent ground truth.
+2. Plot/compare **precision–recall** and alert volumes across thresholds; inspect FPR at key operating points.
+3. Enforce recall or FN constraints for high-consequence categories.
+4. Pick thresholds weighing costs, review capacity, and policy mandates; thresholds may vary by source/category.
+5. Verify on a holdout set, ensuring duplicates/copies do not leak from train to test.
+6. Monitor post-deployment as base rates and data evolve.
 
-**Đừng tuning trên test set rồi công bố test set ấy là đánh giá độc lập.** Việc liên tục sửa rule dựa trên cùng dữ liệu cuối cùng sẽ làm chỉ số lạc quan giả tạo.
+**Never tune on the test set and then present it as an independent evaluation.** Repeatedly tweaking rules against the same set breeds false optimism.
 
-## 13. Human-in-the-loop: review false positive đúng cách
+## 13. Human-in-the-loop: reviewing false positives properly
 
-Review thủ công là một phần của quy trình bảo vệ, không phải chức năng “bỏ chặn” tùy ý.
+Manual review is part of the protection workflow, not an arbitrary "unblock" button.
 
-### Đầu vào reviewer nên thấy
+### Inputs reviewers should see
 
-- ID tài sản và mục đích đã khai báo.
-- Nguồn đã xác minh, loại dữ liệu và mức ảnh hưởng.
-- Vị trí match hoặc đoạn trích **được giới hạn/mask hợp lý**.
-- Nhãn ứng viên, score, rule/model version, loại hành động đang bị chặn.
-- Quyết định đã từng có, nhưng phải thể hiện độ mới và phạm vi hiệu lực.
+- Asset ID and declared purpose.
+- Verified provenance, data category, and impact level.
+- **Appropriately bounded/masked** match locations or snippets.
+- Candidate label, score, rule/model version, and blocked action type.
+- Prior decisions, clearly showing recency and validity scope.
 
-Reviewer không cần tải toàn bộ file nhạy cảm nếu một đoạn/field đủ để xác minh. Với trường hợp cần xem bản gốc, quyền phải được cấp theo nhiệm vụ và ghi nhận theo chính sách.
+Reviewers need not download entire sensitive files if a snippet/field suffices to verify. When originals are required, grant task-scoped permissions and audit per policy.
 
-### Kết quả review không chỉ là “bỏ qua”
+### Review outcomes go beyond "ignore"
 
-| Quyết định | Ý nghĩa | Bước tiếp theo |
+| Decision | Meaning | Next step |
 | --- | --- | --- |
-| `TRUE_POSITIVE` | Có dữ liệu thuộc lớp cần bảo vệ. | Giữ/áp dụng biện pháp phù hợp; xác nhận nhãn và scope. |
-| `FALSE_POSITIVE` | Không thuộc lớp đích theo guideline hiện hành. | Điều chỉnh nhãn/alert trong phạm vi duyệt, lưu mã lý do. |
-| `PARTIALLY_CORRECT` | Match sai nhưng tài liệu vẫn nhạy cảm vì lý do khác. | Review theo record/asset; không hạ nhãn chỉ vì một match sai. |
-| `NEEDS_MORE_EVIDENCE` | Chưa thể kết luận. | Duy trì bảo vệ phù hợp và chuyển review có thẩm quyền. |
-| `POLICY_EXCEPTION` | Dữ liệu nhạy cảm thật nhưng có điều kiện xử lý/chia sẻ được duyệt. | Giữ đúng nhãn nội dung; áp dụng ngoại lệ theo mục đích và thời hạn. |
+| `TRUE_POSITIVE` | Contains protected target-class data. | Keep/apply appropriate controls; confirm label and scope. |
+| `FALSE_POSITIVE` | Does not belong to target class under active guidelines. | Adjust label/alert within approved scope; log reason code. |
+| `PARTIALLY_CORRECT` | Specific match wrong yet document remains sensitive for another reason. | Review at record/asset level; never downgrade due to one bad match. |
+| `NEEDS_MORE_EVIDENCE` | Inconclusive. | Maintain appropriate protection and route to competent authority. |
+| `POLICY_EXCEPTION` | Real sensitive data with approved processing/sharing conditions. | Keep accurate content label; apply purpose- and time-bound exception. |
 
-**False positive khác policy exception.** Một tài liệu thực sự chứa PII nhưng được chia sẻ hợp pháp cho nhà xử lý không nên bị ghi nhầm là FP; đó là trường hợp kiểm soát có thể cho phép hành động trong phạm vi nhất định.
+**False positives differ from policy exceptions.** A document genuinely holding PII shared lawfully with a processor must not be mislabeled FP; it is a case where controls allow action within defined bounds.
 
-### Chống lạm dụng quy trình override
+### Preventing override abuse
 
-- Phân quyền người có thể kết luận và người có thể bỏ chặn.
-- Có lý do/phiên bản/ID record và bằng chứng review tối thiểu.
-- Giới hạn thời hạn và phạm vi ngoại lệ.
-- Có cơ chế rà soát các thay đổi hàng loạt và các quyết định hạ nhãn.
-- Khi nội dung record đổi, ngoại lệ trước có thể hết hiệu lực.
-- Có đường kháng nghị khi chặn sai để giảm hành vi né hệ thống.
+- Separate who can adjudicate from who can unblock.
+- Require reason/version/record ID and minimal review evidence.
+- Bound exception durations and scopes.
+- Audit bulk changes and downgrade decisions.
+- Invalidate prior exceptions when record content changes.
+- Provide an appeal channel for false blocks to discourage policy evasion.
 
-## 14. Tích hợp với record-level label và ABAC
+## 14. Integration with record-level labels and ABAC
 
-Nhiều hệ thống tách:
+Many systems separate:
 
 1. **Detection result:** `possible_personal_data`.
 2. **Candidate label:** `CONFIDENTIAL`.
-3. **Effective label:** nhãn áp dụng theo review/policy.
-4. **Authorization decision:** người gọi có được đọc, sửa, tải hoặc chia sẻ record không?
-5. **Data projection:** trường nào thật sự cần được trả ra?
+3. **Effective label:** label enforced by review/policy.
+4. **Authorization decision:** can the caller read, edit, download, or share the record?
+5. **Data projection:** which fields actually need to be returned?
 
-Ví dụ một record đang chờ review:
+Example of a record awaiting review:
 
 ```json
 {
@@ -408,13 +408,13 @@ Ví dụ một record đang chờ review:
 }
 ```
 
-Trong giai đoạn chờ review, **quyền thực tế** phải tuân thủ chính sách bảo vệ tạm thời phù hợp; ví dụ cờ `EXPORT_REVIEW_REQUIRED` có thể chặn export mà không cần tự ghi đè toàn bộ nhãn đã được data owner phê duyệt.
+During review, **effective permissions** must honor appropriate interim protections; e.g., `EXPORT_REVIEW_REQUIRED` can block exports without overwriting the whole data-owner-approved label.
 
-**Không để payload từ client tự ghi `review_state=FALSE_POSITIVE` hoặc `effective_classification=PUBLIC`.** Quyết định thay đổi nhãn phải qua dịch vụ có quyền và có kiểm tra record version, tenant và reviewer.
+**Never let client payloads set `review_state=FALSE_POSITIVE` or `effective_classification=PUBLIC`.** Label updates must go through authorized services checking record version, tenant, and reviewer identity.
 
-## 15. Pseudocode xử lý false positive an toàn
+## 15. Pseudocode for safe false-positive handling
 
-Một thiết kế tham khảo:
+Reference design:
 
 ```text
 function classifyAndDecide(recordId, actor, requestedAction):
@@ -448,9 +448,9 @@ function classifyAndDecide(recordId, actor, requestedAction):
     return enforceApprovedDecision(decision)
 ```
 
-Pseudocode không định nghĩa sẵn “score thấp thì mở truy cập”. Cần bảo vệ race condition khi **nội dung đổi giữa detection và policy enforcement**; với hệ thống bất đồng bộ, phải bảo đảm kiểm tra version/transaction hoặc cơ chế tương đương để không áp kết quả cũ lên nội dung mới.
+This pseudocode does not imply "low score opens access." Guard against race conditions when **content changes between detection and policy enforcement**; asynchronous systems need version/transaction checks or equivalents so stale results never apply to new content.
 
-### Mẫu cấu hình policy, không phải cấu hình DLP dùng ngay
+### Policy config template, not an off-the-shelf DLP config
 
 ```yaml
 policy_id: data-classification-fp-handling
@@ -480,47 +480,47 @@ metrics:
   - review_backlog
 ```
 
-Không có threshold cố định trong mẫu vì threshold cần được xác định từ dữ liệu và yêu cầu bảo vệ cụ thể.
+No fixed threshold appears in the template because thresholds must derive from real data and protection requirements.
 
-## 16. False positive trong PDF, Office và dữ liệu phi cấu trúc
+## 16. False positives in PDFs, Office files, and unstructured data
 
-Các tài liệu phi cấu trúc thường chứa **nhiều tầng nội dung**, gây cảnh báo sai hoặc bỏ sót theo cách khác với bảng có schema.
+Unstructured documents often contain **multiple content layers**, triggering false alarms or misses differently from structured tables.
 
-| Định dạng | Nguyên nhân FP | Điểm kiểm tra thêm |
+| Format | Cause of FP | Additional checks |
 | --- | --- | --- |
-| PDF có text layer | Text từ footer/template bị ghép thành mã tài khoản. | Vị trí trang, vùng match, ngữ cảnh và nội dung hiển thị. |
-| PDF scan + OCR | OCR nhận chữ thành số giống định danh. | Ảnh gốc, độ tin cậy OCR, bố cục và ảnh có thể nhận diện. |
-| DOCX | Comment/Track Changes chứa mã giả từ vòng review. | Xác định lớp đích và quyền chia sẻ; comment cũng có thể nhạy cảm thật. |
-| XLSX | Công thức, mẫu dữ liệu hoặc giá trị cache bị hiểu là giao dịch thật. | Sheet ẩn, named range, data source, loại trường và bộ test. |
-| PPTX | Speaker notes/template chứa mã định danh ví dụ. | Notes, hidden slides, đối tượng nhúng, metadata. |
-| Search index | Một đoạn text được trích từ nhiều phiên bản và báo lặp. | Lineage, version và quyền index. |
+| Text-layer PDF | Footer/template text merges into account-like code. | Page position, match span, context, visible content. |
+| Scanned PDF + OCR | OCR misreads letters as ID-like digits. | Original image, OCR confidence, layout, recognizable imagery. |
+| DOCX | Comments/Track Changes hold dummy codes from reviews. | Verify target class and sharing scope; comments can hold real secrets too. |
+| XLSX | Formulas, sample data, or cached values mistaken for live transactions. | Hidden sheets, named ranges, data sources, field types, test suites. |
+| PPTX | Speaker notes/templates contain example IDs. | Notes, hidden slides, embedded objects, metadata. |
+| Search index | Text extracted across multiple versions fires repeated alerts. | Lineage, version, index permissions. |
 
-**Không xóa kết quả quét chỉ vì nó đến từ “metadata” hoặc “comment”.** Phần đó có thể thực sự chứa dữ liệu cá nhân hoặc bí mật; khi gửi file ra ngoài, nội dung ẩn vẫn có thể bị truy xuất.
+**Never discard findings merely because they came from "metadata" or "comments."** Those areas can hold real personal data or secrets; when files leave the org, hidden content remains extractable.
 
-Cần đánh giá đồng thời **FP và FN**: OCR sai có thể tạo số giống tài khoản ở chỗ không có (FP), nhưng cũng có thể khiến số thật không còn khớp mẫu (FN).
+Evaluate **FP and FN** together: OCR mistakes can fabricate account-like numbers (FP) yet also break real numbers so patterns fail to match (FN).
 
-## 17. False positive trong pipeline và bản sao dữ liệu
+## 17. False positives in pipelines and data copies
 
-Một record đi từ **source DB → CDC → queue → warehouse → export → backup** có thể bị scan nhiều lần. Nếu nguồn được xác minh là không nhạy cảm cho lớp đích, tại sao downstream vẫn cảnh báo?
+A record flowing through **source DB → CDC → queue → warehouse → export → backup** can be scanned repeatedly. If the source is verified non-sensitive for the target class, why do downstream alerts fire?
 
-Một số nguyên nhân:
+Common causes:
 
-- Metadata phân loại chưa được truyền hoặc không cùng taxonomy.
-- Một phép join ở warehouse tạo tín hiệu mới (có thể là FP hoặc **nhạy cảm thật do kết hợp**).
-- Index chứa text OCR khác bản gốc.
-- Event replay tạo alert lặp với ID mới.
-- Bản copy cũ chưa cập nhật sau khi source được làm sạch.
-- Scanner phiên bản mới phân tích format khác scanner trước.
-- Data owner xác nhận FP ở nguồn nhưng **không có cơ chế gắn kết kết quả** với bản dẫn xuất.
+- Classification metadata failed to propagate or taxonomies differ.
+- A warehouse join creates a new signal (either FP or **genuinely sensitive by combination**).
+- Indexes store OCR text differing from the original.
+- Event replays regenerate alerts under new IDs.
+- Stale copies were never updated after source cleanup.
+- Newer scanner versions parse formats differently from older ones.
+- Data owner confirmed FP at the source without **linking outcomes** to derived copies.
 
 ```mermaid
 flowchart LR
-    S[("Nguồn + nhãn + version")] --> C["CDC/Event"]
+    S[("Source + label + version")] --> C["CDC/Event"]
     C --> Q[("Queue / DLQ")]
     Q --> W[("Warehouse")]
     S --> I[("Search/OCR index")]
     S --> B[("Backup")]
-    W --> X["Export có kiểm soát"]
+    W --> X["Controlled export"]
     S --> R["Review result + evidence"]
     R --> P["Policy registry"]
     P --> C
@@ -528,28 +528,28 @@ flowchart LR
     P --> W
 ```
 
-**Không truyền “FP” như giấy miễn kiểm soát vô thời hạn.** Một quyết định false positive cần gắn với **class đích, record version, policy version, source evidence và thời hạn/phạm vi hiệu lực**. Khi dữ liệu đổi, phát hiện mới có thể trở thành TP.
+**Never propagate "FP" as an eternal exemption from inspection.** An FP decision must bind to **target class, record version, policy version, source evidence, and validity scope/expiry**. Once data changes, new detections can become true positives.
 
-Nên ưu tiên correlation ID, lineage và content version để tránh ticket lặp, nhưng vẫn quét và thực thi policy ở nơi nhận nếu có nội dung hay rủi ro mới.
+Use correlation IDs, lineage, and content versions to suppress duplicate tickets, while still scanning and enforcing policies at destinations if new content or risks emerge.
 
-## 18. Tác động tới minimization, retention và xóa dữ liệu
+## 18. Impact on minimization, retention, and deletion
 
-### 18.1. Giảm false positive không đồng nghĩa thu thêm dữ liệu
+### 18.1. Cutting false positives does not mean collecting more data
 
-Một cách dễ mắc lỗi là yêu cầu **toàn bộ hồ sơ khách, ảnh định danh hoặc request body** để classifier biết “đây là thông tin thật”. Việc đó có thể làm classifier tốt hơn trên một số mẫu nhưng mở rộng thu thập và bản sao nhạy cảm không cần thiết.
+A common pitfall is demanding **full customer profiles, ID photos, or request bodies** so classifiers know "whether this is real." While that may improve classification on some samples, it unnecessarily expands sensitive data collection and copies.
 
-Trước khi thêm trường, cân nhắc:
+Before adding fields, ask:
 
-- Có thể dùng **metadata nguồn đáng tin** thay cho payload thô?
-- Có thể dùng **trường đã có** hoặc dữ liệu đã được rút gọn?
-- Có thể xác nhận với data owner qua **tham chiếu asset/field**?
-- Có thể chỉ review **đoạn cần thiết** trong kho có phân quyền?
-- Có thể dùng bộ dữ liệu synthetic và mẫu đã được duyệt khi tuning?
-- Mục đích, nơi xử lý, quyền, retention của dữ liệu dùng để đánh giá đã được quyết định chưa?
+- Can **trusted source metadata** replace raw payloads?
+- Can **existing fields** or reduced data suffice?
+- Can data owners confirm via **asset/field references**?
+- Can reviews inspect **minimal spans** in permissioned stores?
+- Can synthetic datasets and vetted samples handle tuning?
+- Are purpose, processing zone, permissions, and retention settled for evaluation data?
 
-### 18.2. Retention cho bằng chứng review
+### 18.2. Retention for review evidence
 
-Bằng chứng xác minh một FP có thể cần lưu để audit rule/model, nhưng không có nghĩa được giữ **nguyên file nhạy cảm vô thời hạn**. Có thể lưu:
+Proof verifying an FP may need retention to audit rules/models, yet never justifies keeping **entire sensitive files indefinitely**. Store:
 
 ```json
 {
@@ -564,29 +564,29 @@ Bằng chứng xác minh một FP có thể cần lưu để audit rule/model, n
 }
 ```
 
-Các ID vẫn có thể liên kết với cá nhân, vì vậy hồ sơ review cũng cần **classification, quyền truy cập, retention và quy trình xóa**. Khi cần lưu một tập lỗi để cải tiến mô hình, cần xác định riêng mục đích và thời hạn; không mặc định copy mọi tài liệu production vào “training bucket”.
+IDs can still link to individuals, so review records also require **classification, access control, retention, and deletion workflows**. If error samples are retained to improve models, define separate purposes and deadlines; never dump all production docs into a "training bucket" by default.
 
-### 18.3. Nhãn sai có thể làm vòng đời sai
+### 18.3. Wrong labels distort lifecycles
 
-Một false positive có thể chuyển file nghiệp vụ bình thường sang vùng quarantine quá lâu; một nhãn sai cũng có thể khiến job retention áp dụng quy tắc không phù hợp. Không nên **xóa không thể đảo ngược** dựa hoàn toàn vào một dự đoán nhãn chưa xác minh.
+A false positive can trap normal business files in quarantine too long; mislabeling can also cause retention jobs to apply wrong rules. Never run **irreversible deletions** solely on unverified predicted labels.
 
-Ngược lại, một quyết định sửa FP không được tự xóa những bản lưu phải giữ theo nghĩa vụ hợp lệ. **Classification, purpose, retention và deletion là các metadata có liên quan nhưng không đồng nhất.**
+Conversely, resolving an FP must never delete records required under valid obligations. **Classification, purpose, retention, and deletion are related metadata, not identical.**
 
-## 19. Tối ưu False Positive qua vòng đời mô hình/rule
+## 19. Optimizing false positives across the model/rule lifecycle
 
-Một chu trình vận hành có thể gồm:
+An operational loop can follow:
 
-1. **Baseline:** xác định mục tiêu phát hiện, đơn vị đo và dữ liệu đại diện.
-2. **Đo FP/FN:** tính confusion matrix, precision, recall, FPR và số alert theo nguồn/nhóm.
-3. **Nhóm nguyên nhân:** regex, context, nguồn, OCR, duplicate, nhãn reviewer, policy mismatch.
-4. **Đề xuất cải tiến:** sửa rule, validation, threshold, routing hoặc dedup.
-5. **Regression test:** giữ bộ TP quan trọng và các FP đã xác minh; thêm mẫu khó và mẫu âm tính.
-6. **Shadow/canary:** chạy bản mới ở chế độ quan sát hoặc với phạm vi kiểm soát trước khi bật chặn đại trà.
-7. **Review kết quả:** đánh giá metric, hậu quả vận hành và quyền riêng tư.
-8. **Phát hành/rollback:** version hóa rule/model, có cách quay lại khi FN/FP tăng bất thường.
-9. **Theo dõi drift:** so sánh phân bố nguồn, score, số alert, tỷ lệ override và dữ liệu mới.
+1. **Baseline:** define detection target, measurement unit, and representative data.
+2. **Measure FP/FN:** compute confusion matrices, precision, recall, FPR, and alert counts per source/group.
+3. **Group root causes:** regex, context, provenance, OCR, duplicates, reviewer labels, policy mismatches.
+4. **Propose improvements:** refine rules, validators, thresholds, routing, or deduplication.
+5. **Regression testing:** preserve critical TPs and verified FPs; add hard and negative samples.
+6. **Shadow/canary:** run updates in observation mode or bounded scope before broad blocking.
+7. **Review outcomes:** assess metrics, operational impact, and privacy.
+8. **Release/rollback:** version rules/models with rollback if FN/FP spikes unexpectedly.
+9. **Monitor drift:** track shifts in source distributions, scores, alert volume, override rates, and new data.
 
-### Kiểm thử hồi quy ví dụ
+### Example regression tests
 
 ```text
 Given:
@@ -607,115 +607,114 @@ Also test:
   model version changes -> tracked regression and rollback decision
 ```
 
-Tập test cần dùng synthetic hoặc nguồn được phê duyệt; không lưu dữ liệu nhạy cảm trực tiếp vào test log hoặc tài liệu đào tạo.
+Test suites should use synthetic or approved sources; never store sensitive data directly in test logs or training manuals.
 
-## 20. Vận hành KPI: đo được bao nhiêu báo động sai?
+## 20. Operational KPIs: measuring false alarms
 
-| KPI | Cách tính/quan sát | Ý nghĩa |
+| KPI | Calculation/observation | Meaning |
 | --- | --- | --- |
-| **Precision theo lớp đích** | TP / (TP + FP) trên tập được kiểm chứng đại diện. | Chất lượng các cảnh báo gửi đến reviewer. |
-| **Recall theo lớp đích** | TP / (TP + FN). | Nguy cơ bỏ sót cần giữ dưới kiểm soát. |
-| **FPR theo nguồn** | FP / (FP + TN) của từng nguồn. | Nơi rule đang báo nhầm nhiều trên tập negative. |
-| **Absolute FP volume** | Số FP/tuần hoặc trên mỗi N tài liệu. | Gánh nặng vận hành thực tế. |
-| **Alert-to-unique-asset ratio** | Số cảnh báo / số tài sản khác nhau. | Mức độ duplicate do nhiều bản sao/match. |
-| **Review turnaround time** | Thời gian từ cảnh báo tới quyết định đã xác minh. | Tác động tới availability và SLA của workflow. |
-| **Override rate** | Tỷ lệ bị reviewer sửa nhãn/decision. | Tín hiệu chất lượng, nhưng không thay được ground truth. |
-| **Disagreement rate** | Tỷ lệ reviewer bất đồng trên mẫu kiểm tra. | Độ rõ ràng của guideline, chất lượng nhãn dữ liệu. |
-| **Missed-sensitive incidents** | Trường hợp dữ liệu nhạy cảm thật bị bỏ sót trong nguồn có kiểm chứng. | Tác động quan trọng mà precision cao có thể che khuất. |
-| **Drift/regression** | Thay đổi precision, recall, FPR và volume giữa phiên bản. | Xác định chính sách/model mới có tốt hơn hay không. |
+| **Precision for target class** | TP / (TP + FP) on representative verified sets. | Quality of alerts sent to reviewers. |
+| **Recall for target class** | TP / (TP + FN). | Miss risk needing tight control. |
+| **FPR by source** | FP / (FP + TN) per source. | Where rules misfire heavily on negatives. |
+| **Absolute FP volume** | FPs per week or per N documents. | Practical operational workload. |
+| **Alert-to-unique-asset ratio** | Alert count / distinct asset count. | Duplication from copies/repeated matches. |
+| **Review turnaround time** | Time from alert to verified decision. | Impact on workflow availability and SLAs. |
+| **Override rate** | Share of alerts overridden by reviewers. | Quality signal, though not a substitute for ground truth. |
+| **Disagreement rate** | Share of audited samples where reviewers disagree. | Guideline clarity and label quality. |
+| **Missed-sensitive incidents** | Real sensitive data missed in verified sources. | Critical impact hidden by high precision. |
+| **Drift/regression** | Shifts in precision, recall, FPR, and volume across versions. | Determines whether policy/model updates improved things. |
 
-**Không lấy “số nhân viên bấm false positive” làm FPR chính thức**: những cảnh báo không được mở, những tài liệu không bị alert và sai sót của reviewer đều ảnh hưởng mẫu số. Cần nguồn ground truth/cơ chế lấy mẫu đã mô tả.
+**Never treat "staff clicked false positive" as official FPR**: unopened alerts, unflagged docs, and reviewer mistakes distort denominators. Ground truth and proper sampling are required.
 
-### Khi nào cần cảnh báo vận hành?
+### When to raise operational alerts
 
-- Tỷ lệ hoặc số alert tăng mạnh sau đổi schema, OCR, thư viện hoặc rule.
-- Một tenant/nhóm file phát sinh phần lớn FP, làm chậm review phần quan trọng.
-- Tỷ lệ hạ nhãn không có lý do tăng cao.
-- Review backlog khiến tài liệu hợp lệ bị chặn quá lâu.
-- Shadow evaluation cho thấy FP giảm nhưng FN ở nhóm dữ liệu nhạy cảm cao tăng.
-- Các bản export hoặc search index có quyết định nhãn không nhất quán với nguồn.
+- Alert rate or count surges after schema, OCR, library, or rule updates.
+- One tenant/file group generates most FPs, delaying critical reviews.
+- Unjustified downgrade rates climb.
+- Review backlogs stall valid business documents too long.
+- Shadow evaluation shows FPs fell while FNs spiked on high-sensitivity groups.
+- Exports or search indexes show label decisions inconsistent with sources.
 
-Đặt ngưỡng và SLA theo năng lực, tác động nghiệp vụ và yêu cầu nội bộ thay vì sao chép một giá trị mặc định.
+Set thresholds and SLAs based on capacity, business impact, and internal needs rather than copying arbitrary defaults.
 
-## 21. Sai lầm thường gặp khi xử lý false positive
+## 21. Common pitfalls when handling false positives
 
-**“False positive càng ít thì càng an toàn.”** Nếu giảm bằng cách nới ngưỡng quá mức, số FN có thể tăng. An toàn phải xét cả hai hướng và hậu quả của chúng.
+**“Fewer false positives means safer.”** Raising thresholds too far spikes FNs. Safety requires weighing both directions and their harms.
 
-**“FPR 1% nghĩa là 99% alert đều đúng.”** Sai. Precision phụ thuộc tỷ lệ positive thực tế và cấu hình kiểm thử, như ví dụ số học ở trên.
+**“1% FPR means 99% of alerts are right.”** False. Precision depends on actual positive prevalence and test setup, as shown in the numerical example above.
 
-**“Người dùng báo nhầm nên gỡ nhãn ngay.”** Người dùng không nhất thiết biết toàn bộ nội dung ẩn hoặc yêu cầu chính sách. Phải xác minh theo mục đích và lớp đích.
+**“User reported a false alarm, so drop the label immediately.”** Users may not know hidden contents or policy rules. Verify against purpose and target class.
 
-**“Match sai nghĩa là tài liệu không nhạy cảm.”** Một match có thể sai nhưng tài liệu vẫn chứa thông tin nhạy cảm thật ở vùng khác.
+**“One match was wrong, so the document is non-sensitive.”** A single match can fail while real sensitive data sits elsewhere in the file.
 
-**“Có chữ ‘test’ trong filename nên không cần DLP.”** Đây có thể là đường né kiểm soát; chỉ tin metadata nguồn đã được chứng thực và phạm vi ngoại lệ hẹp.
+**“Filename contains ‘test’, so skip DLP.”** That invites control evasion; trust only verified source metadata and narrow exceptions.
 
-**“Override tất cả tài liệu của người gửi này.”** Ngoại lệ quá rộng có thể làm bỏ sót dữ liệu thật về sau. Dùng owner, mục đích, asset version và expiry.
+**“Override all documents from this sender.”** Overbroad exceptions miss real sensitive data later. Scope by owner, purpose, asset version, and expiry.
 
-**“Tuning trên 100 alert đã được review là đủ.”** Thiếu negative không được cảnh báo, thiếu những trường hợp bỏ sót và có thể sai phân bố production.
+**“Tuning on 100 reviewed alerts is enough.”** Lacks unflagged negatives, misses FNs, and skews away from production prevalence.
 
-**“Score 0.90 có nghĩa đúng 90%.”** Chỉ có thể diễn giải như xác suất khi score đã được hiệu chuẩn và đánh giá phù hợp.
+**“Score 0.90 means 90% accurate.”** Scores act as probabilities only after proper calibration and evaluation.
 
-**“Giữ toàn bộ file production để huấn luyện classifier.”** Mở rộng dữ liệu nhạy cảm và người có quyền truy cập; cần minimization, giới hạn purpose và retention.
+**“Keep all production files to train the classifier.”** Expands sensitive data and access sprawl; enforce minimization, purpose limits, and retention.
 
-**“Một bản gốc FP thì mọi bản dẫn xuất cũng FP.”** Các phép join, OCR, edit và thêm attachment có thể đổi nội dung; quyết định phải xét đúng phiên bản và phạm vi.
+**“If the source is FP, every derived copy is FP.”** Joins, OCR, edits, and added attachments alter content; verdicts must bind to exact versions and scopes.
 
-## 22. Case study: DLP báo nhầm trên kho hóa đơn và tài liệu đào tạo
+## 22. Case study: DLP false alarms across invoice and training stores
 
-**Bối cảnh:** Một doanh nghiệp quét cả kho `finance-invoices` và `training-materials` để tìm **dữ liệu tài chính cần bảo vệ**. Hai nguồn có hàng chục nghìn file PDF/DOCX/XLSX. Bộ scanner mới dựa chủ yếu trên regex cho các chuỗi dạng số tài khoản và số thẻ.
+**Context:** An enterprise scans `finance-invoices` and `training-materials` for **protected financial data**. Both stores hold tens of thousands of PDF/DOCX/XLSX files. A new scanner relies largely on regexes for account- and card-like digit strings.
 
-Sau rollout, nhiều file đào tạo bị `RESTRICTED`; nhân viên không tải được tài liệu học, queue review tăng. Đội bảo mật muốn thêm ngoại lệ `path startsWith "/training/"` cho toàn bộ kho. Đồng thời, một số scan PDF thật có chất lượng ảnh kém.
+After rollout, many training files receive `RESTRICTED`; staff cannot download learning materials and review queues swell. Security proposes adding `path startsWith "/training/"` as an exception for the whole store. Meanwhile, some real PDF scans have poor image quality.
 
-### Nhiệm vụ
+### Tasks
 
-1. Viết định nghĩa **positive/negative** theo đúng lớp đích; phân biệt match-level với document-level.
-2. Giải thích **ba nguyên nhân FP** có khả năng xảy ra và **hai cơ chế FN** cần kiểm tra.
-3. Dùng confusion matrix 10.000 tài liệu trong mục 4 để tính precision, recall, FPR và tổng số false alerts.
-4. Đề xuất phương án giảm FP mà **không bỏ qua toàn bộ thư mục training**.
-5. Thiết kế hướng review cho một file có mã giả và một file có dữ liệu thật nhưng được phép gửi cho bên xử lý.
-6. Thiết kế metadata verdict và cách hết hiệu lực khi file thay đổi hoặc được nhân bản.
-7. Đặt kế hoạch regression/shadow testing trước khi bật policy blocking mới.
-8. Chỉ ra dữ liệu nào cần giữ trong hồ sơ review và các bản sao nào cần quản lý retention.
+1. Define **positive/negative** precisely for the target class; distinguish match-level from document-level.
+2. Explain **three plausible FP causes** and **two FN mechanisms** to investigate.
+3. Use the 10,000-document confusion matrix in Section 4 to compute precision, recall, FPR, and total false alerts.
+4. Propose an FP-reduction plan **without ignoring the entire training folder**.
+5. Design review steps for a file with dummy codes vs. a file with real data permitted for transfer to a processor.
+6. Design verdict metadata and invalidation rules when files change or are copied.
+7. Outline regression/shadow testing before enabling blocking policy.
+8. Identify what review records must retain and which copies require retention governance.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-- **Positive**: tài liệu thực sự chứa thông tin tài chính trong phạm vi chính sách đã định; **negative**: không chứa. Một regex khớp không tự làm tài liệu positive.
-- FP có thể do fixture/mẫu số giả, OCR ghép chữ số sai, regex thiếu ngữ cảnh, hoặc cùng một bản sao bị đếm nhiều lần. FN có thể do OCR bỏ sót, định dạng không hỗ trợ, file mã hóa và ngưỡng quá cao.
-- Với số liệu mục 4: precision khoảng **26,87%**, recall **90%**, FPR **5%**, có **490 FP** trên **670 alert**. Đây là đánh giá theo *document-level*, không phải số dòng regex.
-- Kết hợp nguồn test **được quản lý và phê duyệt**, context, validation, rule/model version, dedup theo asset/version và human review. Không dùng filename/path bất kỳ làm điều kiện bỏ qua tuyệt đối.
-- File có mã giả đã xác minh có thể được ghi `FALSE_POSITIVE` cho đúng lớp đích; file chứa dữ liệu thật nhưng được chia sẻ hợp lệ **vẫn là TP**, và xử lý chia sẻ bằng policy/exception có phạm vi.
-- Verdict phải gắn với `asset_id`, `source_version`, `target_category`, `rule_version`, `review_ref`, reason và thời hạn khi cần. Tệp thêm nội dung mới phải được phân loại lại.
-- Chạy bộ regression có TP khó, file scan ảnh, PDF nhiều lớp và negative đã xác minh; triển khai shadow trước, so recall/precision/FPR, khối lượng review và tác động tới người dùng.
-- Lưu metadata/bằng chứng tối thiểu, không mặc định trích toàn bộ file thật sang tập huấn luyện. Inventory phải có bản OCR, index, cache, alert log, file export, backup và bản review có quyền.
+- **Positive:** document truly holds financial info within defined policy scope; **negative:** does not. A regex match alone does not make a document positive.
+- FPs can arise from fixtures/dummy numbers, OCR misjoining digits, contextless regexes, or duplicate scans of copies. FNs can arise from OCR misses, unsupported formats, encrypted files, and overly high thresholds.
+- From Section 4 figures: precision ≈ **26.87%**, recall **90%**, FPR **5%**, totaling **490 FPs** out of **670 alerts**. This evaluates *document-level*, not regex line matches.
+- Combine **governed, approved** test provenance, context, validators, rule/model versioning, asset/version deduplication, and human review. Never use arbitrary filenames/paths as absolute bypass rules.
+- Files with verified dummy codes can record `FALSE_POSITIVE` for that target class; files with real data shared lawfully **remain TP**, governed via scoped policies/exceptions.
+- Verdicts must bind to `asset_id`, `source_version`, `target_category`, `rule_version`, `review_ref`, rationale, and expiry where needed. Modified files must be reclassified.
+- Run regression tests with hard TPs, image scans, multi-layered PDFs, and verified negatives; deploy shadow mode first to compare recall/precision/FPR, review load, and user impact.
+- Store minimal metadata/evidence without defaulting to copying real files into training sets. Inventory must govern OCR outputs, indexes, caches, alert logs, exports, backups, and permissioned reviews.
 
-## 23. Checklist trước khi thay đổi quy tắc phân loại
+## 23. Checklist before changing classification rules
 
-- [ ] Đã định nghĩa chính xác **target class** và đơn vị đo (match, field, record, asset hoặc action).
-- [ ] Đã phân biệt **false positive, false negative, policy exception và declassification**.
-- [ ] Confusion matrix được tính trên tập có ground truth đủ chất lượng, không chỉ các alert bị phàn nàn.
-- [ ] Đã báo cáo precision, recall, FPR/FDR với **mẫu số rõ**, cùng số alert tuyệt đối.
-- [ ] Đã xem xét base rate theo từng nguồn, định dạng, ngôn ngữ và nhóm dữ liệu.
-- [ ] Có đánh giá nhóm dữ liệu có hậu quả FN cao và ràng buộc bảo vệ tối thiểu.
-- [ ] Đã tìm nguyên nhân FP: regex, context, dữ liệu giả, OCR, duplication, drift và mapping.
-- [ ] Rule/threshold/exception có phạm vi hẹp, người sở hữu, version và quy trình hết hiệu lực.
-- [ ] Classifier chỉ đề xuất nhãn; hạ nhãn hoặc bỏ chặn phải qua policy/quy trình được duyệt.
-- [ ] Trường hợp không quét được/thiếu bằng chứng không bị mặc định thành “an toàn”.
-- [ ] Reviewer có quyền cần thiết, thấy bằng chứng tối thiểu và có cơ chế giải quyết bất đồng.
-- [ ] Đã kiểm thử source/record version và ngăn worker cũ ghi đè nhãn mới.
-- [ ] Đã kiểm tra ảnh hưởng tới API, export, search index, queue, DLQ, backup và các bản dẫn xuất.
-- [ ] Không thu thập thêm PII hoặc giữ toàn bộ file gốc chỉ để giảm FP nếu không có mục đích, quyền và thời hạn.
-- [ ] Có regression set, holdout, shadow/canary, theo dõi drift và đường rollback.
-- [ ] Có chỉ số tác động vận hành: backlog review, thời gian chặn sai, nhu cầu hỗ trợ người dùng.
-- [ ] Có khả năng giải trình về thay đổi rule/model/decision mà không đưa raw data nhạy cảm vào log.
+- [ ] Accurately defined **target class** and measurement unit (match, field, record, asset, or action).
+- [ ] Distinguished **false positives, false negatives, policy exceptions, and declassification**.
+- [ ] Confusion matrix computed on quality ground truth, not merely user-complained alerts.
+- [ ] Reported precision, recall, FPR/FDR with **explicit denominators** and absolute alert counts.
+- [ ] Examined base rates across sources, formats, languages, and data categories.
+- [ ] Evaluated high-FN-consequence categories and minimum protection floors.
+- [ ] Investigated FP root causes: regex, context, dummy data, OCR, duplication, drift, and mappings.
+- [ ] Rules/thresholds/exceptions have narrow scope, owners, versions, and expiration workflows.
+- [ ] Classifiers only propose labels; downgrades or unblocks go through approved policies/workflows.
+- [ ] Unscannable or evidence-lacking items never default to "safe."
+- [ ] Reviewers have necessary permissions, see minimal evidence, and have disagreement resolution.
+- [ ] Verified source/record versions and blocked stale workers from overwriting newer labels.
+- [ ] Assessed impacts across APIs, exports, search indexes, queues, DLQs, backups, and derived data.
+- [ ] Avoided collecting extra PII or hoarding raw files just to cut FPs without valid purpose, permissions, and expiry.
+- [ ] Prepared regression sets, holdouts, shadow/canary runs, drift monitoring, and rollback paths.
+- [ ] Tracked operational impact metrics: review backlog, false-block duration, user support load.
+- [ ] Ensured auditability of rule/model/decision changes without placing sensitive raw data in logs.
 
-## 24. Tổng kết thực hành
+## 24. Practical summary
 
-False positive không chỉ là **lỗi mô hình**: nó là một sự kiện có thể ảnh hưởng **gắn nhãn, phân quyền, chia sẻ, tính sẵn sàng và vòng đời dữ liệu**. Để xử lý đúng:
+False positives are not merely **model bugs**: they are events impacting **labeling, authorization, sharing, availability, and data lifecycles**. To handle them properly:
 
-1. Định nghĩa rõ *điều gì đang được phát hiện*, ở *cấp đối tượng nào* và *theo nguồn ground truth nào*.
-2. Đo **precision/recall/FPR và số FP thực tế**, luôn xét base rate và rủi ro FN.
-3. Tìm nguyên nhân từ **rule, context, OCR, schema, nguồn, duplicate, drift** trước khi nới ngưỡng.
-4. Đưa **review/exception** vào quy trình có quyền, phạm vi, version, thời hạn và dấu vết.
-5. Kết nối quyết định đã xác minh với **classification, minimization, data map, retention, log, bản sao và xóa**, không biến verdict FP thành giấy miễn bảo vệ cho toàn bộ dữ liệu tương lai.
+1. Clearly define *what is being detected*, at *which granularity*, and *against which ground truth*.
+2. Measure **precision/recall/FPR and actual FP counts**, always weighing base rates and FN risk.
+3. Diagnose causes across **rules, context, OCR, schemas, provenance, duplicates, and drift** before loosening thresholds.
+4. Route **reviews and exceptions** through permissioned, scoped, versioned, time-bound, and auditable workflows.
+5. Connect verified decisions to **classification, minimization, data maps, retention, logs, copies, and deletion**, never turning an FP verdict into a blanket protection waiver for all future data.
 
-Một hệ thống phân loại tự động hữu ích không phải hệ thống **không còn alert**, mà là hệ thống **phát hiện đáng tin cậy, xử lý cảnh báo nhầm có kiểm soát và không làm mất khả năng bảo vệ dữ liệu nhạy cảm thật**.
-
+A useful automated classification system is not one with **zero alerts**, but one that **detects reliably, handles false alarms under control, and preserves protection for real sensitive data**.

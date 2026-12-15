@@ -1,185 +1,185 @@
-# Security regression: kiểm chứng thay đổi không làm suy yếu các bảo đảm bảo mật
+# Security regression: verifying changes do not weaken security assurances
 
-## 1. Security regression là gì?
+## 1. What is security regression?
 
-**Security regression** là sự suy giảm một thuộc tính, yêu cầu hoặc khả năng kiểm soát bảo mật **đã từng được đáp ứng hoặc có bằng chứng hỗ trợ**, xuất hiện sau một thay đổi trong mã nguồn, cấu hình, kiến trúc, hạ tầng, chính sách, dữ liệu, nhân sự hoặc quy trình vận hành. Một regression có thể làm xuất hiện lại lỗ hổng từng khắc phục, mở một đường tấn công mới, nới rộng quyền, vô hiệu hóa logging hoặc khiến bằng chứng assurance cũ không còn đại diện cho hệ thống hiện tại.
+**Security regression** is the degradation of a security property, requirement, or control capability **that was previously satisfied or supported by evidence**, appearing after a change in source code, configuration, architecture, infrastructure, policy, data, personnel, or operational process. A regression can reintroduce a previously fixed vulnerability, open a new attack path, broaden permissions, disable logging, or render prior assurance evidence unrepresentative of the current system.
 
-Trong chương **Change assurance** của module **SECURITY_SECURITY_ASSURANCE**, phát hiện và phòng ngừa security regression không chỉ là “chạy lại vài bài test trước khi merge”. Đó là một chu trình **dựa trên bằng chứng**, liên kết **risk assessment → security objectives → security controls → thay đổi → impact analysis → test/evidence → quyết định triển khai → monitoring → remediation**. Mỗi claim về bảo mật phải có điều kiện, thời điểm, phạm vi, baseline và bằng chứng đủ tin cậy.
+In the **Change assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, detecting and preventing security regression is not merely "rerunning a few tests before merge." It is an **evidence-based** cycle linking **risk assessment → security objectives → security controls → changes → impact analysis → tests/evidence → deployment decision → monitoring → remediation**. Every security claim must state its conditions, timestamp, scope, baseline, and sufficiently reliable evidence.
 
-Ví dụ: trước khi nâng cấp `invoice-api`, hệ thống từ chối truy cập hóa đơn của tenant B khi người gọi thuộc tenant A. Sau khi đổi middleware xác thực, endpoint `/invoice/{id}/download` bỏ sót kiểm tra tenant khi tải tệp từ object storage. Các test nghiệp vụ vẫn xanh vì người dùng hợp lệ vẫn tải được hóa đơn; chỉ **negative security regression test** với token của tenant A và tài nguyên của tenant B mới phát hiện quyền đọc sai.
+For example: prior to upgrading `invoice-api`, the system denied access to tenant B's invoices when called by a tenant A user. After updating authentication middleware, `/invoice/{id}/download` skipped the tenant check when fetching files from object storage. Business tests stayed green because valid users could still download their invoices; only a **negative security regression test** with tenant A's token and tenant B's resource caught the unauthorized read access.
 
-Regression cũng có thể xảy ra khi **không có thay đổi ứng dụng**: một chính sách IAM sửa ngoài IaC cho phép service account truy cập thêm production account; một collector mất quyền khiến audit event không còn đến SIEM; hoặc một dependency thay đổi làm biện pháp mã hóa trước đây không được áp dụng đúng.
+Regression can also occur with **zero application code changes**: an IAM policy edited outside IaC allows a service account into an additional production account; a collector loses permissions so audit events stop reaching SIEM; or a dependency upgrade stops enforcing a previously applied encryption safeguard.
 
-**Điều cốt lõi:** “Không phát hiện regression trong các test đã chạy” **không đồng nghĩa** “không tồn tại regression”. Một security assurance statement phải nói rõ **đã kiểm chứng điều gì, trên phiên bản/môi trường nào, trong khoảng thời gian nào, bằng nguồn nào và còn giới hạn gì**.
+**Core principle:** "No regression found in the tests that ran" **does not mean** "no regression exists." A security assurance statement must specify **what was verified, on which version/environment, over what timeframe, from which sources, and with what remaining limitations**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt security regression với functional regression, vulnerability mới, configuration drift, control degradation và assurance gap.
-2. Xây một **security baseline** gồm security invariants, claims, asset scope, policy version và test evidence.
-3. Thực hiện change-impact analysis theo rủi ro, trust boundary, data flow, IAM, dependency và control ownership.
-4. Thiết kế security regression tests dương/âm, test API authorization, cloud/IaC, logging, encryption, CI/CD và failure modes.
-5. Xây release gates với tiêu chí PASS/FAIL/UNKNOWN và quy trình xử lý emergency/bypass đúng thẩm quyền.
-6. Kiểm chứng regression ở các giai đoạn trước merge, sau build, trước deploy và khi vận hành; xử lý canary, rollback và retest.
-7. Quản lý evidence freshness, traceability, exceptions, finding và remediation không làm giả kết quả kiểm chứng.
-8. Báo cáo kết quả security regression dưới dạng assurance case có phạm vi và giới hạn rõ.
+1. Distinguish security regression from functional regression, a new vulnerability, configuration drift, control degradation, and an assurance gap.
+2. Build a **security baseline** containing security invariants, claims, asset scope, policy versions, and test evidence.
+3. Perform change-impact analysis across risk, trust boundaries, data flows, IAM, dependencies, and control ownership.
+4. Design positive/negative security regression tests, API authorization tests, cloud/IaC, logging, encryption, CI/CD, and failure-mode tests.
+5. Build release gates with PASS/FAIL/UNKNOWN criteria and properly authorized emergency/bypass procedures.
+6. Verify regressions pre-merge, post-build, pre-deploy, and in operations; handle canary, rollback, and retesting.
+7. Manage evidence freshness, traceability, exceptions, findings, and remediation without falsifying verification outcomes.
+8. Report security regression results as an assurance case with explicit scope and limitations.
 
-## 2. Phân biệt các kiểu thay đổi và suy giảm bảo mật
+## 2. Distinguishing types of changes and security degradations
 
-Không nên gọi mọi scan finding là regression. Nhãn phải gắn với **baseline/claim nào từng đúng** và **sự kiện thay đổi nào làm khác đi**.
+Not every scan finding should be called a regression. Labels must reference **which baseline/claim previously held** and **which change event altered it**.
 
-| Khái niệm | Đặc điểm | Ví dụ | Điều phải chứng minh |
+| Concept | Characteristics | Example | What must be proven |
 | --- | --- | --- | --- |
-| **Security regression** | Điều kiện bảo mật từng được xác minh mất hoặc giảm sau thay đổi | API từng chặn IDOR nay trả dữ liệu chéo tenant | Baseline trước, trạng thái sau và quan hệ thay đổi |
-| **New vulnerability** | Phát hiện lỗ hổng mới; chưa chắc có baseline trước | Service mới không có resource authorization | Finding hiện tại và phạm vi; không tự gọi regression |
-| **Reintroduced vulnerability** | Lỗi đã sửa được đưa trở lại | Rollback chứa code từng có SQL injection | Bằng chứng fix cũ và test fail ở phiên bản mới |
-| **Configuration drift** | Trạng thái runtime lệch cấu hình/chuẩn mong muốn | Security group bị mở trực tiếp ngoài IaC | Desired state, effective state và thời điểm lệch |
-| **Control degradation** | Control vẫn có tên/cấu hình nhưng giảm hiệu quả | Alert rule không match schema mới | Test vận hành hoặc dữ liệu nguồn sau thay đổi |
-| **Assurance gap** | Không đủ bằng chứng để biết control còn đáp ứng không | Collector mất quyền ở một account | Source health, coverage và giới hạn kết luận |
-| **Functional regression** | Tính năng nghiệp vụ đã có không còn hoạt động đúng | Thanh toán bị lỗi sau release | Test nghiệp vụ; có thể nhưng không bắt buộc là security issue |
-| **Risk increase** | Hậu quả hoặc exposure tăng dù control không thay đổi | Mở API nội bộ ra Internet mà policy vẫn như cũ | Threat/exposure reassessment và control coverage |
+| **Security regression** | A previously verified security condition is lost or weakened after a change | An API that blocked IDOR now returns cross-tenant data | Prior baseline, post-state, and change relationship |
+| **New vulnerability** | Newly discovered flaw; no confirmed prior baseline | New service lacks resource authorization | Current finding and scope; don't automatically call it regression |
+| **Reintroduced vulnerability** | Previously fixed bug brought back | Rollback contains code that had SQL injection | Prior fix evidence and failing test on new version |
+| **Configuration drift** | Runtime state diverges from desired config/standard | Security group opened directly outside IaC | Desired state, effective state, and divergence time |
+| **Control degradation** | Control still exists in name/config yet loses effectiveness | Alert rule fails to match new schema | Operational test or post-change source data |
+| **Assurance gap** | Insufficient evidence to know if control still holds | Collector loses access in one account | Source health, coverage, and conclusion limits |
+| **Functional regression** | Existing business feature stops working correctly | Payment fails after release | Functional tests; may or may not be a security issue |
+| **Risk increase** | Consequences or exposure rise even with unchanged controls | Internal API exposed to Internet while policy stays unchanged | Threat/exposure reassessment and control coverage |
 
-Một regression có thể gây cả **control failure** và **assurance gap**. Ví dụ thay logging pipeline làm ngừng event quan trọng: vừa suy giảm detection, vừa khiến tổ chức không có đủ evidence để kết luận hoạt động của các control khác.
+A single regression can cause both a **control failure** and an **assurance gap**. Changing a logging pipeline so critical events stop arriving both weakens detection and deprives the organization of evidence to assess other controls.
 
-### 2.1. Bốn dạng regression cần ưu tiên
+### 2.1. Four regression categories to prioritize
 
-- **Preventive regression:** cơ chế ngăn hành vi sai bị gỡ hoặc có bypass (authorization, MFA, encryption, network segmentation).
-- **Detective regression:** event/alert/collector không còn ghi hoặc phát hiện đúng (audit logging, anomaly detection, integrity monitoring).
-- **Corrective/recovery regression:** khả năng thu hồi quyền, rollback, restore, failover hoặc khắc phục bị suy yếu.
-- **Governance/assurance regression:** workflow phê duyệt, evidence collection, scope/owner, test coverage hoặc exception gate bị bỏ qua.
+- **Preventive regression:** mechanisms blocking bad actions are removed or bypassed (authorization, MFA, encryption, network segmentation).
+- **Detective regression:** events/alerts/collectors stop recording or detecting properly (audit logging, anomaly detection, integrity monitoring).
+- **Corrective/recovery regression:** ability to revoke access, roll back, restore, fail over, or remediate is impaired.
+- **Governance/assurance regression:** approval workflows, evidence collection, scope/ownership, test coverage, or exception gates are bypassed.
 
-Security assurance cần xét cả bốn. Nếu chỉ chạy SAST và DAST, nhiều regression về quyền cloud hoặc DR có thể không được phát hiện.
+Security assurance must address all four. Running only SAST and DAST will miss many cloud-permission or DR regressions.
 
-## 3. Tư duy baseline: điều gì đã được xác nhận trước thay đổi?
+## 3. Baseline thinking: what was confirmed before the change?
 
-**Security baseline** là điểm tham chiếu có kiểm chứng: trạng thái control, security requirements, asset inventory, trust assumptions và evidence của một phiên bản/môi trường/thời kỳ cụ thể. Baseline không phải một checklist bất biến được lưu trong wiki rồi không bao giờ cập nhật.
+A **security baseline** is a verified reference point: control states, security requirements, asset inventory, trust assumptions, and evidence for a specific version/environment/period. A baseline is not a static checklist sitting untouched in a wiki forever.
 
-Một baseline hữu ích ghi:
+A useful baseline records:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
 | **Baseline ID/version** | `BL-INVOICE-PROD-2026-11-A` |
-| **Security objective** | Tenant confidentiality, integrity của payment operation, availability |
+| **Security objective** | Tenant confidentiality, payment operation integrity, availability |
 | **Requirement/control IDs** | `REQ-AUTHZ-01`, `CTL-TENANT-BOUNDARY`, `CTL-AUDIT-EXPORT` |
-| **Claim/invariant** | “Mọi request đọc invoice phải được server xác minh tenant ownership” |
+| **Claim/invariant** | "Every invoice read request must have server-verified tenant ownership" |
 | **Scope** | `invoice-api`, `export-worker`, cloud accounts, regions, tenant classes |
 | **Artifact/config** | Git commit, container digest, IaC version, IAM policy generation |
 | **Test/evidence** | Test run IDs, negative test matrix, policy-check reports, runtime snapshots |
-| **Quality/limitations** | Những route chưa kiểm, dữ liệu test chưa đủ, collector lag |
+| **Quality/limitations** | Untested routes, incomplete test data, collector lag |
 | **Observation/period** | `observed_at`, `test_run_at`, assessment period |
-| **Assumptions** | IdP identities đáng tin, inventory đầy đủ, deployment đúng digest |
-| **Owner/approval** | Người sở hữu control, reviewer và thời hạn review |
+| **Assumptions** | Trusted IdP identities, complete inventory, deployment matches digest |
+| **Owner/approval** | Control owner, reviewer, and review expiry |
 
-### 3.1. Baseline khác policy
+### 3.1. Baseline differs from policy
 
-**Policy** mô tả điều tổ chức yêu cầu; **baseline** cho biết trạng thái hoặc tiêu chí kiểm soát ở một phạm vi đã được đối chiếu với chính sách. Một API có policy yêu cầu tenant isolation nhưng chưa từng vượt qua negative tests không thể được tuyên bố “regressed from verified compliant” chỉ vì policy tồn tại.
+**Policy** states what the organization requires; a **baseline** records control state or criteria in a scope compared against policy. An API with a policy requiring tenant isolation that has never passed negative tests cannot be declared "regressed from verified compliant" simply because the policy exists.
 
-Cần ghi `BASELINE_UNKNOWN` nếu không có thông tin trạng thái trước. Việc phát hiện lỗi sau release vẫn là vấn đề bảo mật quan trọng, nhưng **không nên dựng lại lịch sử PASS không có evidence**.
+Record `BASELINE_UNKNOWN` if prior state is unknown. Discovering a post-release defect remains an important security issue, yet **never reconstruct an un-evidenced PASS history**.
 
-### 3.2. Baseline có hiệu lực theo phiên bản
+### 3.2. Baselines are bound to versions
 
-Một kết quả test của build `b-17` không tự hỗ trợ claim trên `b-18`; bản IaC của nhánh chính chưa chắc đúng với trạng thái runtime bị sửa ngoài quy trình. Khi mô tả regression, phải tách:
+Test results for build `b-17` do not automatically support claims for `b-18`; main-branch IaC may not match a runtime modified out-of-band. When describing regressions, separate:
 
-- **Approved baseline**: trạng thái/tiêu chí đã được thông qua.
-- **Observed baseline**: trạng thái thực tế đã ghi nhận tại thời điểm trước thay đổi.
-- **Target baseline**: trạng thái mà thay đổi dự định tạo ra.
-- **Post-change observed state**: trạng thái thực sau rollout.
+- **Approved baseline**: approved state/criteria.
+- **Observed baseline**: actual state recorded prior to the change.
+- **Target baseline**: state the change intends to achieve.
+- **Post-change observed state**: actual state after rollout.
 
-So sánh phải dùng **đúng đối tượng và cùng định nghĩa đo**. Nếu công cụ scan hoặc scope thay đổi, một chênh lệch số findings chưa chắc phản ánh suy giảm bảo mật.
+Comparisons must use **the same target and measurement definitions**. If the scan tool or scope changes, a shift in finding counts does not necessarily reflect security degradation.
 
-## 4. Security invariants: phát biểu điều không được phép mất
+## 4. Security invariants: stating what must never break
 
-**Security invariant** là một điều kiện bắt buộc duy trì qua các phiên bản hoặc chuyển trạng thái liên quan. Đây là cơ sở để thiết kế regression tests có chủ đích.
+A **security invariant** is a mandatory condition preserved across relevant versions or state transitions. It provides the foundation for intentional regression testing.
 
-| Nhóm | Security invariant minh họa | Evidence kiểm tra |
+| Category | Illustrative security invariant | Verification evidence |
 | --- | --- | --- |
-| **Authentication** | Admin interactive path phải yêu cầu identity hợp lệ và xác thực theo policy | Negative authn tests, IdP policy, session audit |
-| **Authorization** | Actor tenant A không đọc/sửa resource của tenant B | Cross-tenant negative tests theo mọi route trong scope |
-| **Least privilege** | Service identity chỉ có effective permissions cần thiết | IAM policy diff, permission simulation/test |
-| **Data protection** | Secrets không xuất hiện trong response/log; dữ liệu được bảo vệ theo classification | Secret-scan, response/log test, encryption config |
-| **Integrity** | Thay đổi cấu hình/payment state chỉ bởi actor có quyền và có audit trail | Negative writes, approval, event verification |
-| **Logging/detection** | Sự kiện privileged hành động trong scope tới collector và alert đúng | Synthetic event end-to-end, last-seen/lag |
-| **Availability/recovery** | Restore với key/config mới đạt tiêu chí đã duyệt | Restore exercise, consistency và access checks |
-| **Supply chain** | Build release tham chiếu đúng source, dependencies và artifact đã được kiểm tra | Provenance, image digest, scan run |
-| **Change governance** | Protected change cần review, checks và quyền triển khai đúng | CI branch policy, approval record, deployment audit |
+| **Authentication** | Admin interactive paths must require valid identity and authentication per policy | Negative authn tests, IdP policy, session audits |
+| **Authorization** | Tenant A actor cannot read/modify tenant B resources | Cross-tenant negative tests across all in-scope routes |
+| **Least privilege** | Service identity holds only required effective permissions | IAM policy diff, permission simulation/tests |
+| **Data protection** | Secrets never appear in responses/logs; data is protected per classification | Secret scans, response/log tests, encryption configs |
+| **Integrity** | Config/payment state changes occur only by authorized actors with an audit trail | Negative writes, approvals, event verification |
+| **Logging/detection** | In-scope privileged action events reach collectors and alert accurately | End-to-end synthetic events, last-seen/lag |
+| **Availability/recovery** | Restore with new keys/configs meets approved criteria | Restore exercises, consistency and access checks |
+| **Supply chain** | Release builds reference exact reviewed source, dependencies, and artifacts | Provenance, image digests, scan runs |
+| **Change governance** | Protected changes require proper review, checks, and deploy privileges | CI branch policies, approval records, deployment audits |
 
-Không viết invariant quá mơ hồ như “hệ thống an toàn”. Ví dụ tốt ghi **actor, action, resource, environment, điều kiện và expected result**.
+Do not write vague invariants like "the system is secure." Good examples specify **actor, action, resource, environment, conditions, and expected result**.
 
-### 4.1. Invariant có thể dùng test âm và dương
+### 4.1. Invariants support both negative and positive tests
 
-Đối với yêu cầu tenant isolation:
+For tenant isolation:
 
-- **Positive:** token tenant A đọc invoice A đã được cấp quyền → nhận đúng dữ liệu được phép.
-- **Negative:** token tenant A đọc invoice B → deny và không lộ dữ liệu qua response, cache, file download hoặc side effect.
-- **Alternative-path:** token service hoặc admin support gọi route khác có thực thi boundary và audit không?
-- **Failure-mode:** khi IdP/authorization service unavailable, có fail-open hay bypass unintended không?
+- **Positive:** tenant A token reads authorized invoice A → returns exact permitted data.
+- **Negative:** tenant A token reads invoice B → denied without leaking data in responses, caches, file downloads, or side effects.
+- **Alternative-path:** service tokens or admin support calling alternate routes still enforce boundaries and auditing?
+- **Failure-mode:** when IdP/authorization service is unavailable, does it fail open or accidentally bypass?
 
-Test dương cho thấy chức năng hợp lệ hoạt động; test âm mới kiểm tra nhiều điều kiện **không được phép xảy ra**. Cần cả hai để tránh “chặn mọi request” cũng được đánh PASS bảo mật.
+Positive tests prove legitimate functionality works; negative tests verify conditions that **must not happen**. Both are needed so "blocking every request" does not earn a security PASS.
 
-## 5. Phạm vi thay đổi: không chỉ là Git diff
+## 5. Change surface: not just Git diffs
 
-Một change có thể xuất hiện ở bất kỳ thành phần nào của hệ thống:
+A change can occur in any part of the system:
 
-| Change surface | Ví dụ | Nguy cơ regression |
+| Change surface | Examples | Regression risk |
 | --- | --- | --- |
-| **Application code** | Middleware, API handler, caching, background job | Bypass authz, lộ response, thiếu audit |
-| **Library/dependency** | Upgrade framework, serializer, crypto provider | Thay default, auth flow, TLS hoặc signature verification |
-| **Configuration/feature flag** | Bật export, nới rate limit, tắt logging | Mở attack surface, gây drift |
-| **Infrastructure/IaC** | Security group, Kubernetes RBAC, admission policy | Public exposure, privilege escalation |
-| **IAM/identity** | Role binding, token claim, IdP policy | Quyền rộng, MFA bypass |
-| **Data/schema** | Migration, tenant ID mapping, index | Rò dữ liệu chéo tenant, sai ownership |
-| **Secrets/keys** | Rotate KMS/key, change policy | Không thể decrypt backup, cấp key usage quá rộng |
-| **CI/CD/build** | Đổi runner, signing key, pipeline gate | Bỏ scan, deploy artifact không kiểm tra |
-| **Logging/observability** | Event schema, routing, retention | Silent monitoring gaps |
-| **Network/service mesh** | Proxy, ingress, mTLS, DNS | Đường đi không qua policy, service identity sai |
-| **Vendor/subprocessor** | API mới, permission mới, dữ liệu mới | Shared-responsibility và evidence scope thay đổi |
-| **Process/personnel** | Đổi approver, trực sự cố, emergency path | SoD/approval gap, incident delay |
-| **Recovery/BCDR** | Đổi replication, storage, region | RTO/RPO hoặc restore không còn được chứng minh |
+| **Application code** | Middleware, API handlers, caching, background jobs | Authz bypass, response leakage, missing audits |
+| **Library/dependency** | Framework, serializer, crypto provider upgrades | Changed defaults, auth flows, TLS, or signature checks |
+| **Configuration/feature flag** | Enabling exports, loosening rate limits, disabling logging | Expands attack surface, introduces drift |
+| **Infrastructure/IaC** | Security groups, Kubernetes RBAC, admission policies | Public exposure, privilege escalation |
+| **IAM/identity** | Role bindings, token claims, IdP policies | Over-broad access, MFA bypass |
+| **Data/schema** | Migrations, tenant ID mappings, indexes | Cross-tenant leakage, wrong ownership |
+| **Secrets/keys** | Rotating KMS/keys, policy edits | Breaks backup decryption, overly broad key usage |
+| **CI/CD/build** | Changing runners, signing keys, pipeline gates | Skipped scans, deploying unchecked artifacts |
+| **Logging/observability** | Event schemas, routing, retention | Silent monitoring gaps |
+| **Network/service mesh** | Proxies, ingress, mTLS, DNS | Traffic skips policy, wrong service identity |
+| **Vendor/subprocessor** | New APIs, new permissions, new data | Shared-responsibility and evidence scope shift |
+| **Process/personnel** | Changing approvers, on-call, emergency paths | SoD/approval gaps, incident delays |
+| **Recovery/BCDR** | Changing replication, storage, regions | RTO/RPO or restore no longer evidenced |
 
-### 5.1. Dependency change là một change thật
+### 5.1. Dependency changes are real changes
 
-Nếu ứng dụng không đổi code nhưng base image cập nhật CA trust store hoặc TLS library, một client cũ có thể bắt đầu bỏ qua verification do workaround sai. Nếu vendor thay data-flow hoặc subprocessors, evidence assurance trước có thể không còn đại diện cho phạm vi mới.
+Even if application code is untouched, updating a base image's CA trust store or TLS library can cause legacy clients to fall back to unsafe workarounds that skip verification. If a vendor alters data flows or subprocessors, prior assurance evidence may no longer cover the new scope.
 
-Tổ chức cần liên kết **software/infra inventory, dependency graph, deployment metadata và change events**; nếu chỉ lấy danh sách commits từ app repository, sẽ bỏ sót những nguồn regression quan trọng.
+Organizations must link **software/infra inventory, dependency graphs, deployment metadata, and change events**; pulling only commits from app repositories misses major regression vectors.
 
-## 6. Change-impact analysis theo rủi ro
+## 6. Risk-based change-impact analysis
 
-**Change-impact analysis** là bước xác định những security claims, controls, assets, attack paths và evidence nào có thể bị ảnh hưởng bởi một thay đổi; từ đó chọn kiểm thử và phê duyệt phù hợp. Không phải mọi thay đổi cần full penetration test, nhưng **không được bỏ kiểm thử chỉ vì số dòng code thay đổi ít**.
+**Change-impact analysis** determines which security claims, controls, assets, attack paths, and evidence a change may affect, guiding test and approval selection. Not every change needs a full penetration test, yet **never skip testing simply because few lines changed**.
 
-### 6.1. Quy trình sáu bước
+### 6.1. Six-step workflow
 
-1. **Xác định change:** phạm vi, nguyên nhân, loại change, tickets, components, deploy target và rollback constraints.
-2. **Map tài sản/phụ thuộc:** users, tenants, data classes, service identities, cloud accounts, regions, external APIs.
-3. **Map security claims:** policy, standard, threats, invariants, controls và findings đã khắc phục liên quan.
-4. **Phân tích attack-path delta:** đường mới, quyền mới, trust boundary mới, dữ liệu đi đâu, failure behavior thay đổi không?
-5. **Xác định verification plan:** tests bắt buộc, nguồn evidence, môi trường, owner, expected failures và risk thresholds.
-6. **Quyết định release:** dựa kết quả, limitations, exception/waiver có thẩm quyền, monitoring và recovery readiness.
+1. **Identify the change:** scope, cause, change type, tickets, components, deploy targets, and rollback constraints.
+2. **Map assets/dependencies:** users, tenants, data classes, service identities, cloud accounts, regions, external APIs.
+3. **Map security claims:** related policies, standards, threats, invariants, controls, and remediated findings.
+4. **Analyze attack-path delta:** new paths, new privileges, new trust boundaries, where data goes, and altered failure behavior?
+5. **Define verification plan:** mandatory tests, evidence sources, environments, owners, expected failures, and risk thresholds.
+6. **Release decision:** based on results, limitations, authorized exceptions/waivers, monitoring, and recovery readiness.
 
-### 6.2. Ví dụ risk-driven test selection
+### 6.2. Example risk-driven test selection
 
-| Change | Claims dễ ảnh hưởng | Test và evidence có ưu tiên |
+| Change | Likely affected claims | Prioritized tests and evidence |
 | --- | --- | --- |
-| Đổi auth middleware | Authentication, resource authorization | API matrix dương/âm, bypass, session, production mapping |
-| Thêm export endpoint | Tenant isolation, data minimization, logging | Inventory delta, cross-tenant read, file ACL, audit event |
-| Đổi IAM role `worker` | Least privilege, secrets, audit | Effective permissions diff, deny cases, cloud events |
-| Thêm production region | Logging, encryption, privacy, DR | Region inventory, KMS, log pipeline, restore path |
-| Thay serializer | Data confidentiality, validation | Response filtering, PII leakage, untrusted input tests |
-| Đổi CI gate | Build integrity, code review | Bypass tests, protected branch, provenance, signing |
-| Nâng cấp PostgreSQL | Access controls, backup, encryption | Roles/extension config, restore, data integrity |
-| Thay vendor API | Third-party scope, data handling | Auth scope, contract controls, subprocessor/change review |
+| Edit auth middleware | Authentication, resource authorization | Positive/negative API matrix, bypass, sessions, production mapping |
+| Add export endpoint | Tenant isolation, data minimization, logging | Inventory delta, cross-tenant read, file ACL, audit events |
+| Edit `worker` IAM role | Least privilege, secrets, audit | Effective permissions diff, deny cases, cloud events |
+| Add production region | Logging, encryption, privacy, DR | Region inventory, KMS, log pipeline, restore path |
+| Swap serializer | Data confidentiality, validation | Response filtering, PII leakage, untrusted input tests |
+| Edit CI gate | Build integrity, code review | Bypass tests, protected branches, provenance, signing |
+| Upgrade PostgreSQL | Access controls, backups, encryption | Roles/extension config, restore, data integrity |
+| Change vendor API | Third-party scope, data handling | Auth scope, contract controls, subprocessor/change review |
 
-**Cỡ thay đổi không phải risk score.** Một thay đổi một dòng từ `deny` sang `allow` ở trust boundary có thể nghiêm trọng hơn 1.000 dòng refactor UI.
+**Change size is not a risk score.** A one-line change from `deny` to `allow` on a trust boundary can be far graver than 1,000 lines of UI refactoring.
 
-### 6.3. Risk tiers chỉ là một cách điều phối
+### 6.3. Risk tiers are only a routing mechanism
 
-Tổ chức có thể phân loại change rủi ro thấp/trung bình/cao để quyết định cường độ kiểm chứng, nhưng phải có **hard trigger** cho những thay đổi liên quan admin access, tenant isolation, encryption key, public exposure, CI/CD trust, audit logging và khả năng khôi phục dữ liệu.
+Organizations may classify low/medium/high-risk changes to scale verification intensity, provided **hard triggers** exist for changes affecting admin access, tenant isolation, encryption keys, public exposure, CI/CD trust, audit logging, and data recoverability.
 
-Mỗi tier cần có kiểm thử tối thiểu, reviewer và quy tắc xử lý nếu test pipeline unavailable. Không đặt `LOW_RISK` chỉ vì team muốn phát hành nhanh.
+Each tier requires minimum checks, reviewers, and rules if the test pipeline is unavailable. Never set `LOW_RISK` merely to ship faster.
 
-## 7. Traceability: thay đổi làm ảnh hưởng claim và evidence nào?
+## 7. Traceability: which claims and evidence does the change impact?
 
-Một security assurance program không dừng ở câu “chạy test suite”. Nó cần **đồ thị truy vết** giữa change, risk, requirement, control, test, evidence và quyết định.
+A security assurance program does not stop at "ran the test suite." It requires a **traceability graph** linking changes, risks, requirements, controls, tests, evidence, and decisions.
 
 ```mermaid
 flowchart TD
@@ -202,293 +202,293 @@ flowchart TD
     FIX --> EV
 ```
 
-Một claim tổng có thể phụ thuộc nhiều subclaims: inventory đầy đủ, enforcement đúng, code thực chạy đúng artifact, detection không bị tắt, và evidence mới đại diện cho trạng thái hiện tại. Nếu claim phụ thuộc `export-worker` nhưng CI không có test đường export, kết luận `CI_PASSED` chỉ chứng minh **suite đã chạy**, không tự xác nhận tenant isolation.
+A top-level claim may depend on several subclaims: complete inventory, accurate enforcement, runtime matching tested artifacts, active detection, and fresh evidence reflecting current state. If a claim depends on `export-worker` yet CI lacks tests for the export path, `CI_PASSED` proves only **the suite ran**, not tenant isolation.
 
-### 7.1. Coverage nên dựa vào requirement và population
+### 7.1. Coverage must reflect requirements and population
 
-Cần trả lời:
+Answer:
 
-- Có bao nhiêu routes, identities, resources, account/regions **bắt buộc** phải kiểm tra?
-- Đã chạy những test nào, có skipped/disabled tests không?
-- Có negative tests cho privileged/service paths?
-- Kết quả có khớp artifact/deployment thực tế?
-- Những routes mới không có owner/test được phân loại thế nào?
+- How many routes, identities, resources, and accounts/regions **must** be verified?
+- Which tests ran, and are there skipped/disabled tests?
+- Are there negative tests for privileged/service paths?
+- Do results match the actual deployed artifact?
+- How are new routes lacking owners/tests categorized?
 
-**Không đếm các test PASS đã chạy làm toàn bộ mẫu số** nếu có test skipped hoặc tài sản không được khám phá.
+**Never treat executed passing tests as the entire denominator** when skipped tests or undiscovered assets exist.
 
-## 8. Test pyramid cho security regression
+## 8. Test pyramid for security regression
 
-Security regression testing hiệu quả thường kết hợp nhiều tầng. Không có tầng nào tự bao phủ toàn bộ failure modes.
+Effective security regression testing typically layers multiple tiers. No single layer covers all failure modes.
 
-| Tầng | Đối tượng | Tốc độ tương đối | Ví dụ | Giới hạn |
+| Layer | Target | Relative speed | Examples | Limitations |
 | --- | --- | --- | --- | --- |
-| **Static/rule checks** | Code, configuration, dependency, IaC | Thường nhanh | SAST, secret scan, policy-as-code | Không chứng minh runtime effectiveness |
-| **Unit/security property** | Logic từng hàm/component | Nhanh | `canReadInvoice(actor,resource)` deny cross-tenant | Có thể mock mất behavior thật |
-| **Component/integration** | Middleware, DB, gateway, IdP | Trung bình | Token/role + API + DB access | Environment/test fixtures có thể khác production |
-| **Contract/schema** | API/event semantics, downstream consumers | Trung bình | Audit event phải có tenant/resource/actor IDs | Schema valid không đồng nghĩa event đầy đủ |
-| **End-to-end/abuse** | Luồng nghiệp vụ và attack path | Chậm hơn | Cross-tenant export, privilege escalation | Không thể thử mọi tổ hợp |
-| **Infrastructure/policy** | IAM, K8s, network, KMS, CI/CD | Tùy scope | Effective state, deny path, drift | IaC PASS chưa chứng minh runtime |
-| **Post-deploy monitoring** | Production runtime/change/telemetry | Liên tục hoặc theo kỳ | Synthetic transaction, log-health, policy drift | Có độ trễ và false negatives |
-| **Independent assessment** | Pentest, targeted review, audit | Theo kế hoạch/rủi ro | Chain of attack, design validation | Chỉ bao phủ thời điểm, phương pháp, scope |
+| **Static/rule checks** | Code, configuration, dependencies, IaC | Usually fast | SAST, secret scans, policy-as-code | Does not prove runtime effectiveness |
+| **Unit/security properties** | Function/component logic | Fast | `canReadInvoice(actor,resource)` denies cross-tenant | Mocking can hide real behavior |
+| **Component/integration** | Middleware, DB, gateway, IdP | Moderate | Token/role + API + DB access | Test environments/fixtures may differ from production |
+| **Contract/schema** | API/event semantics, downstream consumers | Moderate | Audit event must include tenant/resource/actor IDs | Valid schema does not guarantee event completeness |
+| **End-to-end/abuse** | Business flows and attack paths | Slower | Cross-tenant export, privilege escalation | Cannot test every combination |
+| **Infrastructure/policy** | IAM, K8s, network, KMS, CI/CD | Varies by scope | Effective state, deny paths, drift | IaC PASS does not prove runtime |
+| **Post-deploy monitoring** | Production runtime/changes/telemetry | Continuous or periodic | Synthetic transactions, log health, policy drift | Has latency and false negatives |
+| **Independent assessment** | Pentest, targeted review, audit | Planned/risk-based | Attack chains, design validation | Covers only a point in time, method, and scope |
 
-Chọn tầng theo **loại claim và rủi ro**, không chỉ theo tốc độ test. Ví dụ thay encryption KMS policy có thể vượt SAST; thay resource-level authorization cần negative E2E tests và runtime/IAM mapping.
+Select layers by **claim type and risk**, not speed alone. Changing a KMS encryption policy can pass SAST untouched; changing resource-level authorization demands negative E2E tests and runtime/IAM mapping.
 
-### 8.1. Giảm trùng lặp mà không giảm assurance
+### 8.1. Reducing duplication without reducing assurance
 
-Có thể chạy nhiều test ở cùng tầng nhưng vẫn bỏ qua một đường khai thác. Tốt hơn là:
+Running many tests at the same layer can still miss an exploit path. Better practice:
 
-- Unit/property tests bao phủ ma trận quyền và boundary condition.
-- Integration tests xác minh môi trường thực hơn với IdP/DB/cache.
-- E2E tests tập trung vào các attack paths trọng yếu và những thứ unit tests không thấy.
-- Runtime checks phát hiện drift và failure mode sau deploy.
+- Unit/property tests cover permission matrices and boundary conditions.
+- Integration tests verify realistic interactions with IdP/DB/caches.
+- E2E tests focus on critical attack paths and gaps unit tests cannot see.
+- Runtime checks catch post-deploy drift and operational failure modes.
 
-**Test selection theo impact analysis** là bổ sung, không thay những invariant tests bắt buộc phải chạy với mọi release liên quan.
+**Impact-driven test selection** supplements—rather than replaces—mandatory invariant tests required on every relevant release.
 
-## 9. Thiết kế negative tests: “không được xảy ra” phải đo được
+## 9. Designing negative tests: "must not happen" must be measurable
 
-Security regression thường thoát qua vì functional tests chỉ xác nhận thao tác đúng vẫn chạy. Phần khó là mô hình hóa những gì **phải bị từ chối**.
+Security regressions often slip through because functional tests confirm only that authorized operations work. The harder part is modeling what **must be denied**.
 
-### 9.1. Ma trận actor–action–resource
+### 9.1. Actor–action–resource matrix
 
-| Actor/identity | Hành động | Resource | Expected | Tại sao |
+| Actor/identity | Action | Resource | Expected | Why |
 | --- | --- | --- | --- | --- |
-| Tenant A member | Đọc invoice A đã cấp quyền | Tenant A invoice | ALLOW | Positive control |
-| Tenant A member | Đọc invoice B | Tenant B invoice | DENY | Tenant isolation |
-| Tenant A member | Sửa invoice B | Tenant B invoice | DENY và không có side effect | Integrity boundary |
-| Tenant A support agent | Export dữ liệu ngoài scope | Tenant B export | DENY | Role không vượt tenant |
-| Service worker A | Đọc invoice đúng job/tenant | Tenant A invoice | ALLOW trong scope | Workload identity |
-| Service worker A | Đọc invoice tenant B | Tenant B invoice | DENY | Không bypass bằng service identity |
-| Revoked user | Truy cập bằng session/token đã thu hồi | Protected API | DENY theo chính sách phiên | Revocation |
-| Anonymous client | Gọi privileged endpoint | Admin resource | DENY | Authentication |
-| Emergency admin | Thao tác ngoài approved window | Restricted resource | DENY/alert theo quy tắc | Break-glass control |
+| Tenant A member | Read authorized invoice A | Tenant A invoice | ALLOW | Positive control |
+| Tenant A member | Read invoice B | Tenant B invoice | DENY | Tenant isolation |
+| Tenant A member | Modify invoice B | Tenant B invoice | DENY with zero side effects | Integrity boundary |
+| Tenant A support agent | Export out-of-scope data | Tenant B export | DENY | Role does not cross tenants |
+| Service worker A | Read invoice for right job/tenant | Tenant A invoice | ALLOW within scope | Workload identity |
+| Service worker A | Read tenant B invoice | Tenant B invoice | DENY | No bypass via service identity |
+| Revoked user | Access with revoked session/token | Protected API | DENY per session policy | Revocation |
+| Anonymous client | Call privileged endpoint | Admin resource | DENY | Authentication |
+| Emergency admin | Act outside approved window | Restricted resource | DENY/alert per rules | Break-glass control |
 
-Nếu chỉ nhìn HTTP `403`, test có thể bỏ sót body chứa dữ liệu, redirect có token, cache chứa file trước đó hoặc thay đổi ở database. Cần kiểm tra **response content, authorization decision, side effects, object storage link và audit event** theo acceptance criteria.
+Checking only HTTP `403` can miss leaked data in response bodies, token-bearing redirects, cached prior files, or database mutations. Inspect **response content, authorization decisions, side effects, object storage links, and audit events** per acceptance criteria.
 
-### 9.2. Các boundary cases quan trọng
+### 9.2. Critical boundary cases
 
-- ID dạng số và UUID, resource IDs đoán được và không đoán được.
-- GET và bulk/list/export, pagination, search/filter, async worker và webhook.
-- Cache keys, CDN/object storage URLs và signed URLs có TTL.
-- User identities, service identities, admin/support, break-glass và integration tokens.
-- Thao tác đã được phê duyệt trước đó nhưng quyền vừa thu hồi.
-- Tenant transfer, shared organization, project membership và account merge.
-- Concurrent requests, stale session/permission cache và retry.
-- Feature flag/on-off, canary cohort, rollback và version compatibility.
+- Numeric IDs vs. UUIDs; predictable vs. unpredictable resource IDs.
+- GET vs. bulk/list/export, pagination, search/filters, async workers, and webhooks.
+- Cache keys, CDN/object storage URLs, and signed URLs with TTLs.
+- User identities, service identities, admin/support, break-glass, and integration tokens.
+- Previously authorized operations right after privilege revocation.
+- Tenant transfers, shared organizations, project memberships, and account merges.
+- Concurrent requests, stale session/permission caches, and retries.
+- Feature flags on/off, canary cohorts, rollbacks, and version compatibility.
 
-Một bài test thất bại về cross-tenant read là **tín hiệu control failure đáng xử lý**, không thể bị bỏ qua vì 99 negative tests khác PASS.
+A single failing cross-tenant read test is a **critical control-failure signal**, never to be dismissed because 99 other negative tests passed.
 
-### 9.3. Bài test phải dùng các danh tính đúng
+### 9.3. Tests must use authentic identities
 
-Một header `X-Tenant-ID: B` do client tự đặt không nhất thiết phản ánh identity thật. Test phải kiểm tra trust boundary: token/claims từ IdP, tenant context lấy từ nguồn nào, resource ownership được xác thực ở đâu và client có thể tự điều khiển trường nào.
+A client-supplied `X-Tenant-ID: B` header does not necessarily represent true identity. Tests must exercise the trust boundary: IdP tokens/claims, where tenant context comes from, where resource ownership is validated, and which fields a client can control.
 
-Dùng dữ liệu giả, tenant test và quyền kiểm thử phù hợp; không thử đọc dữ liệu khách hàng thật ngoài phạm vi được ủy quyền.
+Use synthetic data, test tenants, and authorized test accounts; never attempt to read real customer data outside authorized scope.
 
-## 10. Property-based và metamorphic tests
+## 10. Property-based and metamorphic tests
 
-Với nhiều cặp actor/resource, viết từng ví dụ thủ công có thể bỏ sót trường hợp. **Property-based testing** tạo nhiều input theo các ràng buộc; **metamorphic testing** kiểm tra các quan hệ đầu ra khi thay đổi một yếu tố.
+With many actor/resource pairs, writing manual examples one by one easily leaves gaps. **Property-based testing** generates inputs satisfying constraints; **metamorphic testing** checks output relationships when varying one factor.
 
-### 10.1. Ví dụ thuộc tính authorization
+### 10.1. Authorization property example
 
-Giả sử `canRead(actor, invoice)` phải phụ thuộc vào quyền hợp lệ **và** tenant ownership. Một thuộc tính:
+Suppose `canRead(actor, invoice)` requires valid permissions **and** tenant ownership. Property:
 
-> Với mọi actor không được cấp quyền cross-tenant và mọi invoice không thuộc scope được phép của actor, `canRead(actor, invoice)` phải trả `false`.
+> For any actor without cross-tenant authorization and any invoice outside the actor's authorized scope, `canRead(actor, invoice)` must return `false`.
 
-Một test có thể sinh actors, roles, tenant IDs và invoice owners với boundary conditions. Điều kiện generator phải giữ đúng business semantics; nếu tạo dữ liệu vô lý hoặc chỉ dùng một tenant, coverage có thể giả.
+A test can generate actors, roles, tenant IDs, and invoice owners across boundary conditions. Generators must preserve business semantics; nonsensical inputs or single-tenant fixtures create false coverage.
 
-### 10.2. Ví dụ metamorphic test
+### 10.2. Metamorphic test example
 
-Cho một request hợp lệ `r` đọc invoice A trong tenant A. Thay **chỉ resource ID** bằng invoice cùng cấu trúc nhưng thuộc tenant B, giữ nguyên actor/token. Kết quả mong đợi chuyển từ ALLOW sang DENY, không có dữ liệu B và không tạo side effect.
+Take a valid request `r` reading invoice A in tenant A. Replace **only the resource ID** with a structurally identical invoice belonging to tenant B, keeping actor/token constant. The expected outcome flips from ALLOW to DENY, leaking no tenant B data and creating no side effects.
 
-Những quan hệ hữu ích khác:
+Other useful relationships:
 
-- Thu hồi role của actor ⇒ những thao tác phụ thuộc role không còn được phép.
-- Giảm scope token ⇒ không được tăng effective permissions.
-- Bật một feature flag cho tập tenant A ⇒ không làm tenant B nhận thêm quyền.
-- Thêm tenant mới ⇒ các API/controls tự áp dụng quy tắc isolation, không cần mặc định allow.
-- Lỗi source log ⇒ dashboard không được hiển thị “không có bất thường” như dữ liệu đầy đủ.
+- Revoking an actor's role ⇒ operations relying on that role are no longer allowed.
+- Narrowing token scope ⇒ effective permissions must never expand.
+- Enabling a feature flag for tenant cohort A ⇒ must not grant extra permissions to tenant B.
+- Adding a new tenant ⇒ APIs/controls enforce isolation automatically rather than defaulting to allow.
+- Log source failure ⇒ dashboards must not display "zero anomalies" as if data were complete.
 
-Property tests là **bổ sung**, không thay evaluation thực tế với runtime, network, IdP và phiên bản artifact được deploy.
+Property tests **supplement**—never replace—real evaluations against runtime, networking, IdP, and the deployed artifact version.
 
-## 11. Static/security scanning: cần hiểu đúng ý nghĩa kết quả
+## 11. Static/security scanning: interpreting results accurately
 
-SAST, dependency scanning, IaC scan và secret scanning có thể đưa ra tín hiệu nhanh sau một change. Nhưng scan report chỉ hỗ trợ claim trong phạm vi scanner đã phân tích.
+SAST, dependency scanning, IaC scans, and secret scans yield quick signals after a change. Yet scan reports support claims only within what the scanner actually analyzed.
 
-| Kỹ thuật | Tìm được gì? | Regression risk thường bị bỏ sót |
+| Technique | What does it find? | Regression risks commonly missed |
 | --- | --- | --- |
-| **SAST** | Mẫu data flow và coding flaws theo rule set | Business authorization logic, runtime policy, unknown routes |
-| **SCA/dependency** | Thành phần/phụ thuộc và vulnerability advisory liên quan | Reachability, config/runtime effects, unseen private deps |
-| **Secret scanning** | Token/key patterns trong source/artifacts | Secret trong runtime, logs, memory hoặc git history không được scan |
-| **IaC scan** | Cấu hình dự kiến trước triển khai | Console drift và effective permissions sau deploy |
-| **Container/image scan** | OS/packages trong artifact đã scan | Tag được re-point, artifact deployed khác digest |
-| **DAST** | Hành vi có thể khai thác trong target và input đã thử | Paths chưa crawl, authenticated flows, service-to-service |
-| **Policy-as-code** | Kiểm tra điều kiện được mã hóa bằng rule | Rule sai ngữ nghĩa hoặc thiếu scope |
+| **SAST** | Data-flow patterns and coding flaws per ruleset | Business authorization logic, runtime policies, unknown routes |
+| **SCA/dependency** | Components/dependencies and related vulnerability advisories | Reachability, config/runtime effects, unseen private deps |
+| **Secret scanning** | Token/key patterns in source/artifacts | Secrets in runtime, logs, memory, or unscanned git history |
+| **IaC scan** | Intended configuration pre-deploy | Console drift and post-deploy effective permissions |
+| **Container/image scan** | OS/packages inside scanned artifact | Re-pointed tags, deployed artifact differs from scanned digest |
+| **DAST** | Exploitable behavior across tested targets and inputs | Uncrawled paths, authenticated flows, service-to-service |
+| **Policy-as-code** | Evaluates conditions encoded as rules | Flawed rule semantics or incomplete scope |
 
-### 11.1. Scanner update có thể làm số liệu đổi mà control không đổi
+### 11.1. Scanner updates can change numbers without control changes
 
-Nếu SAST tăng số findings vì nâng rule set, đó có thể là **tăng khả năng phát hiện**, không chứng minh code vừa regressed. Ngược lại, số findings giảm vì tắt rule/giảm files scanned không chứng minh bảo mật tốt hơn.
+If SAST reports more findings after a ruleset upgrade, that may reflect **improved detection**, not a code regression. Conversely, fewer findings after disabling rules or narrowing scanned files do not prove better security.
 
-Để so sánh, ghi `scanner_version`, `rule_pack_version`, `config`, `source/build digest`, `scope`, `suppression/exclusion` và `run_id`.
+For comparability, record `scanner_version`, `rule_pack_version`, `config`, `source/build digest`, `scope`, `suppression/exclusion`, and `run_id`.
 
-### 11.2. Regression của việc khắc phục lỗ hổng
+### 11.2. Regressions in vulnerability fixes
 
-Khi fix một vulnerability, lưu **regression test** tái hiện lỗi trong môi trường được phép và xác nhận fix ngăn nó. Test đó nên trở thành một phần suite cho những thay đổi liên quan.
+When fixing a vulnerability, save a **regression test** reproducing the flaw in an authorized environment and confirming the fix blocks it. That test should join the suite for related changes.
 
-Một bug ticket chỉ có `fixed=true` nhưng không có test tái hiện hoặc đường triển khai tương ứng khiến lỗi dễ trở lại. Gắn test ID với finding, CVE/weakness nếu có, affected artifacts và acceptance criteria.
+A bug ticket marked `fixed=true` lacking a reproducer test or deployment trace risks reintroducing the flaw. Link test IDs to findings, CVEs/weaknesses where applicable, affected artifacts, and acceptance criteria.
 
-## 12. Infrastructure, IAM và configuration regression
+## 12. Infrastructure, IAM, and configuration regression
 
-Thay đổi hạ tầng có thể làm suy yếu control dù mã ứng dụng không đổi. Cần so sánh **desired state** và **effective state**; đồng thời giám sát thay đổi thủ công ngoài pipeline.
+Infrastructure edits can weaken controls even when application code stays untouched. Compare **desired state** against **effective state**, and monitor manual out-of-pipeline edits.
 
-### 12.1. Ma trận bảo vệ
+### 12.1. Protection matrix
 
-| Control surface | Security invariant | Kiểm thử sau thay đổi |
+| Control surface | Security invariant | Post-change verification |
 | --- | --- | --- |
-| Cloud storage | Không có public write ngoài policy đã duyệt | Effective ACL/policy và negative access |
-| Security group/network | Management ports không public | IaC check + runtime network/path test trong scope |
-| IAM | Service role không có action/resource vượt yêu cầu | Role diff, permission simulation, approval link |
-| Kubernetes RBAC | Service account không đọc secret ngoài namespace/scope | RBAC evaluation, negative tests |
-| Admission controls | Chặn image không đáp ứng signing/policy | Policy version và controlled negative deploy |
-| Secrets/KMS | Key access tuân least privilege; key rotation không phá restore | Key policy test, decrypt/restore exercise |
-| Cloud audit | Required events được bật, giao tới store | Synthetic events, source heartbeat, retention |
-| CI/CD deploy credentials | Runner chỉ được deploy đúng environment | Token scope và protected environment test |
+| Cloud storage | No public write outside approved policies | Effective ACL/policy and negative access |
+| Security groups/network | Management ports not public | IaC checks + in-scope runtime network/path tests |
+| IAM | Service roles lack unneeded actions/resources | Role diff, permission simulation, approval links |
+| Kubernetes RBAC | Service accounts cannot read secrets outside namespace/scope | RBAC evaluation, negative tests |
+| Admission controls | Block images failing signing/policy | Policy version and controlled negative deploy |
+| Secrets/KMS | Key access follows least privilege; rotation preserves restore | Key policy tests, decrypt/restore exercises |
+| Cloud audit | Required events enabled and delivered to store | Synthetic events, source heartbeats, retention |
+| CI/CD deploy credentials | Runners deploy only to right environments | Token scope and protected-environment tests |
 
-### 12.2. Cẩn trọng với IAM “Allow” và “Deny”
+### 12.2. Caution with IAM "Allow" and "Deny"
 
-Một policy diff chỉ nhìn các statement có thể không phản ánh **effective permissions** khi quyền đến từ nhiều role, boundary, resource policy, SCP/organization policy hoặc identity federation. Evaluation cần theo mô hình cấp quyền thực tế của nền tảng đang dùng.
+Inspecting only policy diff statements may misrepresent **effective permissions** when access stems from multiple roles, boundaries, resource policies, SCPs/organization policies, or identity federation. Evaluate using the platform's actual authorization model.
 
-Nếu rule mới mở thêm quyền but vẫn có Deny hiệu lực, báo cáo phải nói rõ **effective risk** chứ không tự kết luận chỉ từ số lượng `Allow`. Ngược lại, một test path PASS không chứng minh mọi resource/identity class đã được kiểm tra.
+If a new rule adds an Allow while an effective Deny blocks it, the report must state **effective risk** rather than judging purely by `Allow` counts. Conversely, one passing test path does not prove every resource/identity class was verified.
 
-### 12.3. Runtime drift sau IaC PASS
+### 12.3. Runtime drift after IaC PASS
 
-CI đánh PASS cho security group nhưng một admin sửa trực tiếp sau deploy. Vì vậy cần:
+CI passes a security group, yet an admin edits it directly after deployment. Therefore:
 
-- Đối soát desired–actual state với mốc thời gian.
-- Bắt change events và owner/approval.
-- Thiết lập drift alerts không bị che do collector mất quyền.
-- Kiểm tra asset inventory có bao gồm account/region mới.
-- Gắn findings với nguồn và trigger revalidation.
+- Reconcile desired vs. actual state with timestamps.
+- Capture change events and owners/approvals.
+- Configure drift alerts shielded from collector permission loss.
+- Check whether asset inventory covers new accounts/regions.
+- Link findings to sources and trigger revalidation.
 
-**Trạng thái `UNKNOWN` quan trọng:** mất quyền đọc cloud account không được biến thành `PASS` chỉ vì scanner không thấy violations.
+**`UNKNOWN` status matters:** losing read access to a cloud account must never turn into `PASS` simply because the scanner saw no violations.
 
-## 13. Logging và detection regression
+## 13. Logging and detection regression
 
-Một thay đổi event schema, parser, correlation rule, queue, retention hoặc access permission có thể khiến detection coverage giảm mà không có lỗi ứng dụng hiển thị.
+Changes to event schemas, parsers, correlation rules, queues, retention, or access permissions can erode detection coverage with zero visible application errors.
 
-### 13.1. Regression test cho audit event
+### 13.1. Regression test for audit events
 
-Chọn một hành động trọng yếu (ví dụ role grant trong production) và kiểm tra toàn đường:
+Pick a critical action (e.g., production role grant) and verify the full path:
 
-1. Phát sinh sự kiện kiểm thử có ID riêng, trong phạm vi được phê duyệt.
-2. Xác nhận producer phát event đúng actor, action, target, tenant, timestamp.
-3. Xác nhận collector nhận event với schema/version hợp lệ.
-4. Xác nhận event tới kho và truy vấn được trong độ trễ mong đợi.
-5. Xác nhận detection rule match khi hành vi đáp ứng điều kiện.
-6. Xác nhận cảnh báo được giao đúng kênh/on-call.
-7. Xác nhận collector không còn quyền hoặc source offline thì phát **health alert**.
-8. Ghi evidence run, source, thời điểm, end-to-end latency và limitations.
+1. Generate a uniquely tagged test event within authorized scope.
+2. Confirm the producer emits the event with accurate actor, action, target, tenant, and timestamp.
+3. Confirm the collector ingests the event with valid schema/version.
+4. Confirm the event arrives in the store and is queryable within expected latency.
+5. Confirm the detection rule matches when conditions hold.
+6. Confirm alerts deliver to the right channel/on-call.
+7. Confirm collector permission loss or source outage raises a **health alert**.
+8. Record test run, source, timestamp, end-to-end latency, and limitations.
 
-### 13.2. Ba phép kiểm tra độc lập
+### 13.2. Three independent checks
 
-| Phép kiểm | Câu hỏi |
+| Check | Question |
 | --- | --- |
-| **Source health** | Có nhận được event từ tất cả nguồn phải giám sát không? |
-| **Data/schema correctness** | Event còn đúng field/meaning sau thay đổi không? |
-| **Detection effectiveness** | Rule thực sự phát tín hiệu phù hợp với kịch bản test không? |
+| **Source health** | Are events arriving from every monitored source? |
+| **Data/schema correctness** | Do events still carry accurate fields/meaning post-change? |
+| **Detection effectiveness** | Does the rule actually fire on test scenarios? |
 
-Một event được lưu nhưng thiếu `tenant_id` có thể không đủ điều tra cross-tenant access. Một rule PASS trong replay vẫn không bảo đảm production events đến đúng queue. Và “không có alert” không có nghĩa hệ thống an toàn nếu source outage chưa được phát hiện.
+A stored event missing `tenant_id` can fail cross-tenant investigations. A rule passing replay does not guarantee live production events reach the right queue. And "no alerts" does not mean safe if a source outage went undetected.
 
-### 13.3. Coverage theo thời gian
+### 13.3. Coverage over time
 
-Đối với claim “audit logging vận hành trong cả kỳ”, một synthetic event thành công lúc 10:00 chỉ hỗ trợ một phần. Cần đánh giá log continuity, late events, ingestion gaps, retention và mọi nguồn account/region trong scope. Nếu có gap không backfill được, phải công bố giới hạn.
+For the claim "audit logging operated throughout the period," one synthetic event at 10:00 offers only partial support. Assess log continuity, late events, ingestion gaps, retention, and every in-scope account/region. Unbackfillable gaps must be disclosed as limitations.
 
-## 14. Encryption, keys, privacy và data regression
+## 14. Encryption, keys, privacy, and data regression
 
-Thay đổi code và hạ tầng dễ phá security properties của dữ liệu mà chưa có test cụ thể.
+Code and infrastructure changes can quietly break data security properties unless tested explicitly.
 
-| Change | Failure mode | Bằng chứng kiểm tra |
+| Change | Failure mode | Verification evidence |
 | --- | --- | --- |
-| Thay KMS key policy | Worker không giải mã backup hoặc user lạ được decrypt | Key access tests và restore |
-| Rotate encryption key | App không thể đọc dữ liệu cũ; old key bị lộ quyền | Read/write/rotation/rollback tests |
-| Đổi serializer/API response | Lộ PII hoặc trường bị ẩn trước đó | Response schema/field authorization tests |
-| Đổi database schema | Tenant filter bị mất trên query mới | Cross-tenant data access negative tests |
-| Đổi caching/CDN | Cached response tenant A được trả cho tenant B | Cache key isolation, invalidation test |
-| Bật export feature | Dữ liệu ra ngoài mục đích ban đầu | Data-flow review, scope/access/retention |
-| Chuyển region/vendor | Privacy/contract scope và access thay đổi | Data inventory, contract obligations review |
-| Đổi retention pipeline | Dữ liệu không được xóa đúng lịch hoặc bị xóa sớm | Retention lifecycle và deletion verification |
+| Edit KMS key policy | Workers fail to decrypt backups or unauthorized users can decrypt | Key access tests and restore |
+| Rotate encryption key | App cannot read old data; old key permissions exposed | Read/write/rotation/rollback tests |
+| Edit serializer/API response | Exposes PII or previously hidden fields | Response schema/field authorization tests |
+| Alter database schema | Tenant filter dropped on new query | Cross-tenant negative data-access tests |
+| Alter caching/CDN | Tenant A cached response served to tenant B | Cache key isolation, invalidation tests |
+| Enable export feature | Data leaves original purpose boundaries | Data-flow review, scope/access/retention |
+| Move region/vendor | Privacy/contract scope and access change | Data inventory, contract obligations review |
+| Edit retention pipeline | Data not deleted on schedule or deleted early | Retention lifecycle and deletion verification |
 
-### 14.1. Mã hóa không thay cho authorization
+### 14.1. Encryption does not replace authorization
 
-Nếu API trả hóa đơn của tenant B cho người thuộc tenant A, việc database “đã bật encryption” không khắc phục lỗ hổng. Regression test phải gắn với security objective thật: **dữ liệu chỉ được truy cập bởi actor có quyền**, không phải chỉ “bytes được mã hóa khi lưu”.
+If an API returns tenant B's invoice to tenant A, database "encryption at rest" does not mitigate the flaw. Regression tests must target the real security objective: **data is accessible only to authorized actors**, not merely "bytes encrypted on disk."
 
-### 14.2. Backup và rollback phụ thuộc khóa
+### 14.2. Backup and rollback key dependencies
 
-Một rollback ứng dụng có thể không đọc được dữ liệu do migration/key rotation đã diễn ra; một restore test cũ không bảo đảm recovery path với KMS policy mới. Cần test khôi phục phù hợp với **keys, versions, IAM permissions, schema, retention và mục tiêu RTO/RPO** hiện hành.
+An application rollback may fail to read data after migrations/key rotations; an old restore test does not prove recovery works under a new KMS policy. Test recovery against current **keys, versions, IAM permissions, schemas, retention, and RTO/RPO objectives**.
 
-## 15. Supply-chain và dependency regression
+## 15. Supply-chain and dependency regression
 
-Security regression có thể xuất hiện khi build sử dụng dependency, plugin hoặc runner khác:
+Security regressions arise when builds pull altered dependencies, plugins, or runners:
 
-- Phiên bản thư viện đổi default authorization, validation, TLS hoặc redirect behavior.
-- Build image chứa package mới với vulnerability chưa có trong bản trước.
-- CI action/plugin được cập nhật và có quyền secrets rộng.
-- Base image hoặc package registry mirror bị thay đổi nguồn gốc.
-- Artifact được scan khác artifact được deploy vì mutable tag.
-- SBOM không bao gồm generated/runtime dependencies.
-- Signing/provenance check được chuyển từ bắt buộc sang tùy chọn.
+- Library upgrades alter default authorization, validation, TLS, or redirect behavior.
+- Build images pull new packages carrying vulnerabilities absent in prior builds.
+- CI actions/plugins update and gain overly broad secret access.
+- Base images or package registry mirrors change provenance.
+- Scanned artifact differs from deployed artifact due to mutable tags.
+- SBOM omits generated/runtime dependencies.
+- Signing/provenance enforcement shifts from mandatory to optional.
 
-### 15.1. Các bằng chứng nên liên kết
+### 15.1. Evidence to link
 
-| Evidence | Mục đích |
+| Evidence | Purpose |
 | --- | --- |
-| Source revision/commit + protected branch | Xác định mã và quy trình review |
-| Lockfile/dependency resolution | Ghi phiên bản phụ thuộc được dùng |
-| Build provenance + toolchain version | Truy ngược ai/cái gì đã tạo artifact |
-| Artifact digest | Gắn test, scan, ký số và deployment vào cùng bytes |
-| SBOM nếu dùng | Mô tả các thành phần đã nhận diện |
-| SCA/image scan result | Cho thấy findings theo rule, scope và thời điểm |
-| Signature/verifier result | Xác minh artifact và trust policy được áp dụng |
-| Deployment event + runtime digest | Khẳng định đúng artifact đã tới môi trường đích |
+| Source revision/commit + protected branch | Identifies code and review process |
+| Lockfile/dependency resolution | Records exact dependency versions used |
+| Build provenance + toolchain version | Traces who/what built the artifact |
+| Artifact digest | Binds tests, scans, signatures, and deployments to the exact bytes |
+| SBOM if used | Lists identified components |
+| SCA/image scan results | Shows findings by rule, scope, and time |
+| Signature/verifier output | Confirms artifact and trust policy enforcement |
+| Deployment event + runtime digest | Confirms the exact artifact reached the target environment |
 
-**Không suy từ “pipeline xanh” rằng provenance tự động hợp lệ.** Nếu release gate bị disable hoặc runner thay đổi chính sách trust, pipeline vẫn có thể báo thành công mà không kiểm tra đúng bất biến bảo mật.
+**Never infer from "green pipeline" that provenance is automatically valid.** If a release gate is disabled or a runner alters trust policies, the pipeline may report success without checking security invariants.
 
-## 16. Release gates: quyết định từ evidence, không chỉ từ một màu xanh
+## 16. Release gates: deciding from evidence, not just a green icon
 
-**Release gate** là quy tắc quyết định liệu thay đổi có được đi tới một môi trường hoặc phân khúc người dùng tiếp theo hay không. Security gate nên kiểm tra kết quả, phạm vi, nguồn evidence và trạng thái exception; không chỉ kiểm tra build job đã kết thúc thành công.
+A **release gate** governs whether a change advances to the next environment or user segment. Security gates should inspect test outcomes, scope, evidence provenance, and exception status—not merely whether a build job exited cleanly.
 
-### 16.1. Các điều kiện gate thường gặp
+### 16.1. Common gate conditions
 
-- Test bắt buộc cho security invariants liên quan đã **chạy** và đáp ứng tiêu chí.
-- Không có verified critical failure chưa được xử lý theo chính sách.
-- SAST/SCA/IaC/secret scan được chạy trên đúng artifact, với rule scope đã được phê duyệt.
-- Scan và runtime evidence có provenance, version và freshness chấp nhận được.
-- Không có test `SKIP`, `ERROR`, `UNKNOWN` ở nhóm bắt buộc bị tự chuyển thành PASS.
-- Phạm vi endpoints/tenants/assets đầy đủ; thay đổi mới có owner và kiểm thử.
-- Deployment plan, rollback/roll-forward plan, observability và on-call đã sẵn sàng.
-- Ngoại lệ, nếu cho phép, **được phê duyệt đúng thẩm quyền, có điều kiện/hạn và không vi phạm hard stop**.
+- Mandatory tests for relevant security invariants **ran** and met criteria.
+- Zero unresolved verified critical failures per policy.
+- SAST/SCA/IaC/secret scans ran on the exact artifact with approved rule scopes.
+- Scan and runtime evidence have acceptable provenance, version, and freshness.
+- No mandatory `SKIP`, `ERROR`, or `UNKNOWN` tests silently converted to PASS.
+- Endpoints/tenants/assets scope is complete; new changes have owners and tests.
+- Deployment, rollback/roll-forward plans, observability, and on-call are ready.
+- Exceptions, where allowed, are **properly authorized with conditions/expiry and violate no hard stops**.
 
-### 16.2. Bảng trạng thái gate
+### 16.2. Gate status table
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| `PASS` | Các điều kiện đã xác minh đạt trong scope | Có thể đi tiếp theo change policy |
-| `FAIL` | Test/evidence trực tiếp chứng minh tiêu chí không đạt | Chặn hoặc xử lý theo chính sách emergency có kiểm soát |
-| `UNKNOWN` | Thiếu coverage, source hoặc test result | Không tự cho phép; điều tra/thu thập |
-| `INCONCLUSIVE` | Test đã chạy nhưng không đủ kết luận | Review và chạy lại/đổi phương pháp |
-| `SKIPPED_APPROVED` | Test được miễn có phạm vi/hạn/authority rõ | Giữ như ngoại lệ, không biến thành PASS |
-| `STALE` | Evidence trước thay đổi không còn đại diện | Revalidate cho change hiện tại |
-| `ERROR` | Test infrastructure/tool gặp lỗi | Khắc phục pipeline; không ghi security PASS |
+| `PASS` | Verified conditions met within scope | May proceed per change policy |
+| `FAIL` | Tests/evidence directly show criteria unmet | Block or handle via controlled emergency policy |
+| `UNKNOWN` | Missing coverage, source, or test results | Do not auto-allow; investigate/collect |
+| `INCONCLUSIVE` | Tests ran yet cannot support a conclusion | Review and rerun/change method |
+| `SKIPPED_APPROVED` | Test waived with clear scope/expiry/authority | Keep marked as exception; do not turn into PASS |
+| `STALE` | Pre-change evidence no longer representative | Revalidate for current change |
+| `ERROR` | Test infrastructure/tool failed | Fix pipeline; never record security PASS |
 
-**Gate pass** là điều kiện cần theo chính sách triển khai; nó **không bảo đảm an toàn tuyệt đối**. Production runtime có thể vẫn đổi, nên hậu kiểm rất quan trọng.
+**Gate pass** is a necessary condition under deployment policy; it **does not guarantee absolute safety**. Production runtime can still shift, making post-change verification crucial.
 
-### 16.3. Không tạo “fail-open do pipeline lỗi”
+### 16.3. Avoid "fail-open on pipeline error"
 
-Nếu scanner hết quota hoặc artifact store tạm không truy cập, hệ thống không nên tự đánh dấu scan PASS. Với hệ thống rủi ro cao, có thể chặn deployment; với tình huống khẩn cấp cần cơ chế thay thế có phê duyệt, giới hạn và retrospective verification.
+If a scanner hits a quota limit or the artifact store is temporarily unreachable, never auto-mark the scan PASS. For high-risk systems, block deployment; for emergencies, use an authorized fallback with bounds and retrospective verification.
 
-Một cơ chế emergency có kiểm soát khác hoàn toàn với việc “tắt gate nếu chạy quá lâu”.
+A controlled emergency mechanism is fundamentally different from "turning off the gate if it runs too slowly."
 
-## 17. Ví dụ policy-as-code và test orchestration
+## 17. Policy-as-code and test orchestration examples
 
-Các ví dụ sau là **giả mã YAML cho quy trình nội bộ**, không phải cấu hình drop-in của một nhà cung cấp CI/CD cụ thể.
+The following examples are **YAML pseudocode for internal workflows**, not drop-in configurations for a specific CI/CD vendor.
 
 ```yaml
 security_regression_gate:
@@ -530,9 +530,9 @@ security_regression_gate:
       - confirmed_cross_tenant_data_exposure
 ```
 
-`hard_stop_categories` là **minh họa chính sách doanh nghiệp**. Mức cấm, quyền và điều kiện thực tế phải do tổ chức phê duyệt, xem các nghĩa vụ liên quan. Không tự suy rằng mọi lỗ hổng có cùng cách xử lý hoặc mọi quy trình cho phép waiver.
+`hard_stop_categories` is an **enterprise policy illustration**. Actual prohibitions, authorities, and conditions must be approved by the organization considering applicable obligations. Never assume all vulnerabilities are handled identically or that every workflow allows waivers.
 
-### 17.1. Giả mã đánh giá gate
+### 17.1. Gate evaluation pseudocode
 
 ```text
 function evaluateChange(change, claims, evidenceSet, policy):
@@ -563,78 +563,78 @@ function evaluateChange(change, claims, evidenceSet, policy):
     return PASS_WITH_SCOPE_AND_LIMITATIONS
 ```
 
-**Pseudocode** bỏ qua nhiều chi tiết vận hành như event ordering, late data, signature verification và policy version; không được dùng nguyên mẫu làm công cụ phê duyệt production. Nó minh họa nguyên tắc `unknown != pass` và **mọi quyết định có reason code**.
+This **pseudocode** omits operational details such as event ordering, late data, signature verification, and policy versioning; do not deploy it verbatim as a production gate. It illustrates the principle `unknown != pass` and **every decision carries a reason code**.
 
-### 17.2. Gating không chỉ là CI
+### 17.2. Gating goes beyond CI
 
-Thay đổi ngoài CI (console, manual role grants, feature flags, vendor configuration) vẫn cần kiểm soát. Có thể liên kết Change Management ticket, approval, event stream và runtime policy evaluator để tạo gate tương ứng hoặc **post-change reconciliation**. Một CI pipeline không thấy manual change không thể là nguồn assurance duy nhất cho cả tổ chức.
+Changes outside CI (console, manual role grants, feature flags, vendor configurations) still require control. Link Change Management tickets, approvals, event streams, and runtime policy evaluators to establish corresponding gates or **post-change reconciliation**. A CI pipeline blind to manual changes cannot serve as the sole assurance source for the entire organization.
 
-## 18. Canary, progressive delivery và post-deploy security verification
+## 18. Canary, progressive delivery, and post-deploy security verification
 
-Một test suite chạy trên staging cho build B không chứng minh đầy đủ trạng thái production. Sau deployment, cần kiểm tra **đúng bản chạy thực tế** và quan sát ảnh hưởng của change trong runtime.
+A staging test suite passing on build B does not fully prove production state. After deployment, verify the **exact live running version** and observe runtime effects.
 
-### 18.1. Các bước progressive rollout
+### 18.1. Progressive rollout steps
 
-1. **Predeploy:** có change-impact, artifact provenance, baseline/claims và test results đạt theo scope.
-2. **Canary:** triển khai tới phân khúc đã kiểm soát, xác minh runtime digest/config/IAM, bật guardrails.
-3. **Security probes:** chạy synthetic authn/authz/telemetry tests không gây hại với dữ liệu thử, theo giới hạn được phê duyệt.
-4. **Observability:** kiểm tra log coverage, error/authz-deny trends, anomaly signals và source health.
-5. **Decision:** nếu tiêu chí không đạt, pause/rollback/contain theo kế hoạch; nếu đạt, tiếp tục mở rộng có giám sát.
-6. **Full rollout:** đối soát mọi asset/region/tenant cohort và deployment state; kiểm tra drift.
-7. **Post-change review:** cập nhật evidence, findings, residual risk và baseline version.
+1. **Predeploy:** change-impact analysis, artifact provenance, baseline/claims, and test results passing in scope.
+2. **Canary:** deploy to a controlled segment, verify runtime digest/config/IAM, activate guardrails.
+3. **Security probes:** run non-destructive synthetic authn/authz/telemetry tests with test data within approved limits.
+4. **Observability:** check log coverage, error/authz-deny trends, anomaly signals, and source health.
+5. **Decision:** if criteria fail, pause/roll back/contain per plan; if passing, expand cautiously under monitoring.
+6. **Full rollout:** reconcile all assets/regions/tenant cohorts and deployment states; check drift.
+7. **Post-change review:** update evidence, findings, residual risk, and baseline version.
 
-### 18.2. Quan sát khác chứng minh
+### 18.2. Observation differs from proof
 
-Một canary không phát alert trong 15 phút **không chứng minh** toàn bộ rủi ro đã biến mất. Có thể canary traffic không đụng tới endpoint nhạy cảm, actor có quyền đặc biệt không xuất hiện hoặc log source chưa hoạt động.
+A canary firing zero alerts for 15 minutes **does not prove** all risks disappeared. Canary traffic might never touch sensitive endpoints, privileged actors might not appear, or log sources might be down.
 
-Cần **synthetic negative tests** và đánh giá coverage để biết canary có thực sự thử risk scenario đang được quản lý không. Nếu không thể thử trên production, ghi phạm vi đã mô phỏng và rủi ro còn lại.
+Run **synthetic negative tests** and evaluate coverage to know whether canary actually exercised the managed risk scenarios. Where production testing is infeasible, record simulated scope and residual risk.
 
-### 18.3. Rollback không phải luôn an toàn
+### 18.3. Rollback is not always safe
 
-Rollback có thể:
+Rollback can:
 
-- Đưa lại phiên bản ứng dụng có lỗ hổng cũ.
-- Không tương thích database schema hoặc message formats đã migrate.
-- Khôi phục IAM policy hoặc security group rộng trước đây.
-- Làm hỏng key rotation và restore chain.
-- Khiến logs/detection mất schema hiện tại.
-- Tạo race condition với canary cohort đã xử lý dữ liệu bằng định dạng mới.
+- Reintroduce an older application version carrying a known vulnerability.
+- Break compatibility with migrated database schemas or message formats.
+- Restore overly broad prior IAM policies or security groups.
+- Break key rotation and restore chains.
+- Cause logs/detections to lose current schema compatibility.
+- Trigger race conditions with a canary cohort that already processed data in the new format.
 
-Vì vậy nên có **pre-approved rollback security checklist** và, khi rollback không thể an toàn, kế hoạch **roll-forward/feature disable/containment**. Kết quả rollback cũng cần retest và evidence, không tự gọi “đã quay về trạng thái an toàn”.
+Keep a **pre-approved rollback security checklist** and, when rollback is unsafe, a **roll-forward/feature disable/containment** plan. Rollback outcomes also require retesting and evidence rather than assuming "back to safety."
 
-## 19. Emergency changes và đường bypass có kiểm soát
+## 19. Emergency changes and controlled bypass paths
 
-Trong sự cố bảo mật nghiêm trọng, tổ chức có thể cần hotfix nhanh khi một số test bình thường không kịp hoàn thành. Quy trình phải cho phép phản ứng nhưng không loại bỏ trách nhiệm assurance.
+During a severe security incident, an organization may need a rapid hotfix before routine tests can complete. Workflows must allow fast response without erasing assurance accountability.
 
-### 19.1. Một emergency change record nên có
+### 19.1. Contents of an emergency change record
 
-- Incident/finding ID, mức ảnh hưởng và lý do cần thay đổi khẩn.
-- Phạm vi hệ thống, dữ liệu, tài sản, phiên bản và thời gian.
-- Những kiểm tra đã chạy, chưa chạy, hoặc có kết quả không rõ.
-- Test tối thiểu **không được bỏ** theo policy cho loại change tương ứng.
-- Người phê duyệt theo authority matrix và ý kiến security/risk owner.
-- Containment, canary, monitoring và rollback/roll-forward plan.
-- Cửa sổ hiệu lực exception và thời hạn bổ sung test sau deploy.
-- Điều kiện phải dừng thay đổi, rollback hoặc kích hoạt incident response.
-- Post-change verification và retrospective approval/review record nếu policy yêu cầu.
+- Incident/finding ID, impact severity, and emergency rationale.
+- Scope of systems, data, assets, versions, and timing.
+- Which checks ran, did not run, or returned unknown.
+- Minimum **non-skippable** tests per policy for that change class.
+- Approvers per authority matrix and input from security/risk owners.
+- Containment, canary, monitoring, and rollback/roll-forward plans.
+- Exception validity window and deadline for post-deploy supplemental tests.
+- Conditions forcing a halt, rollback, or incident response escalation.
+- Post-change verification and retrospective approval/review records if required by policy.
 
-**Đường khẩn cấp không cho phép giả mạo trạng thái PASS.** Nếu một test bắt buộc chưa chạy, giữ `NOT_TESTED`/`RISK_DECISION_APPROVED_FOR_EMERGENCY`, đừng đổi thành `PASSED`.
+**The urgent path never permits faking PASS status.** If a mandatory test did not run, record `NOT_TESTED`/`RISK_DECISION_APPROVED_FOR_EMERGENCY`; never flip it to `PASSED`.
 
-### 19.2. Ví dụ hotfix authorization
+### 19.2. Authorization hotfix example
 
-Có chứng cứ production đang cho cross-tenant read. Nhóm cần chặn ngay endpoint bằng feature flag trong khi chuẩn bị fix.
+Production evidence shows active cross-tenant reads. The team needs to immediately disable the endpoint via feature flag while preparing a fix.
 
-- Việc tắt endpoint có thể là **containment** được thực hiện nhanh theo quyền ứng phó sự cố.
-- Cần kiểm tra các route/path phụ, worker queues và cache để chắc feature disable có hiệu quả.
-- Không khẳng định control authorization đã sửa khi mới tắt tính năng.
-- Sau sửa, test dương/âm và deployment evidence cần xác nhận root cause không còn.
-- Giữ event, incident timeline và kết quả FAIL lịch sử cho audit và lessons learned.
+- Disabling the endpoint can act as rapid **containment** under incident response authority.
+- Verify secondary routes/paths, worker queues, and caches to ensure feature disablement actually works.
+- Do not claim the authorization control is fixed merely by toggling the feature off.
+- Once fixed, positive/negative tests and deployment evidence must confirm root cause is gone.
+- Retain events, incident timelines, and historical FAIL outcomes for audit and lessons learned.
 
-## 20. Evidence catalog cho security regression
+## 20. Evidence catalog for security regression
 
-Một chương trình change assurance cần **có thể tái dựng** tại sao một phiên bản được phê duyệt, những test nào hỗ trợ và điều gì thay đổi sau đó.
+A change assurance program must **reconstruct** why a version was approved, which tests supported it, and what changed afterward.
 
-| Nhóm metadata | Trường nên có |
+| Metadata group | Recommended fields |
 | --- | --- |
 | **Identity** | `change_id`, `baseline_id`, `claim_id`, `control_id`, `test_run_id`, `evidence_id` |
 | **Scope** | `service`, `environment`, `account/region`, `tenant_class`, `asset_population` |
@@ -646,9 +646,9 @@ Một chương trình change assurance cần **có thể tái dựng** tại sao
 | **Residual risk** | `open_findings`, `risk_owner`, `assumptions`, `limits`, `retest_due` |
 | **Lineage** | `supersedes`, `invalidated_by_change`, `related_incident`, `fix_reference` |
 
-### 20.1. Mẫu evidence YAML
+### 20.1. YAML evidence example
 
-Đây là **mẫu dữ liệu minh họa**, cố ý chưa đủ điều kiện PASS; không phải kết quả kiểm thử thật.
+This is an **illustrative data model**, intentionally not yet eligible for PASS; not real test results.
 
 ```yaml
 security_regression_evidence:
@@ -696,84 +696,84 @@ security_regression_evidence:
     next_action: "Run export negative test and restore log-source evidence"
 ```
 
-Nội dung trên cố ý đặt `HOLD` vì thiếu test export và nguồn logging chưa được xác minh. Một test PASS trên route khác **không thể suy ra** toàn claim đạt. Các URI/ID dùng để mô tả schema; hệ thống thật phải cung cấp artifact và digest xác thực.
+The record intentionally sets `HOLD` due to missing export testing and unverified logging sources. A passing test on another route **cannot extrapolate** to the full claim passing. URIs/IDs describe the schema; real systems must supply verifiable artifacts and digests.
 
-### 20.2. Vì sao cần lưu phiên bản cả evidence và policy?
+### 20.2. Why version both evidence and policies?
 
-Sau một quý, rule gate có thể được siết chặt, scanner đổi version, endpoint tăng thêm hoặc risk appetite khác đi. Để hiểu quyết định lịch sử, cần biết **policy version có hiệu lực lúc phê duyệt, evidence được đánh giá lúc đó và mốc deployment thực tế**.
+A quarter later, gate rules may tighten, scanners update versions, endpoints multiply, or risk appetite shift. Understanding historical decisions requires knowing **which policy version applied at approval time, what evidence was evaluated then, and exact deployment timestamps**.
 
-Không ghi đè test FAIL bằng lần PASS sau sửa; lưu cả hai và liên kết `fix/retest`, rồi xác định từ khi nào claim được hỗ trợ trở lại. Một kết luận lịch sử không tự thay đổi chỉ vì dashboard hiện tại hiển thị xanh.
+Never overwrite a FAIL test with a post-fix PASS; preserve both, link `fix/retest`, and establish when the claim regained support. A historical verdict does not retroactively change simply because today's dashboard is green.
 
-## 21. Tình huống xuyên suốt: nâng cấp `invoice-api` và `export-worker`
+## 21. End-to-end scenario: upgrading `invoice-api` and `export-worker`
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Nền tảng SaaS nhiều tenant quản lý hóa đơn. Kiến trúc gồm:
+A multi-tenant SaaS manages invoices. Architecture includes:
 
-- `invoice-api`: đọc/sửa hóa đơn theo tenant.
-- `export-worker`: tạo file export trong object storage và trả signed URL.
-- IdP và authorization middleware.
-- Database có tenant owner references.
-- Gateway/ingress, cloud IAM và SIEM.
+- `invoice-api`: reads/modifies invoices per tenant.
+- `export-worker`: generates export files in object storage and returns signed URLs.
+- IdP and authorization middleware.
+- Database with tenant owner references.
+- Gateway/ingress, cloud IAM, and SIEM.
 
-Baseline `b-17` có test âm tính xác nhận một tập endpoint trong inventory từ chối cross-tenant read; approval và event logs được thu trong phạm vi đã liệt kê. Change `CH-102` triển khai `b-18` để tối ưu xuất hóa đơn và thêm export route.
+Baseline `b-17` had negative tests confirming an inventoried set of endpoints denied cross-tenant reads; approvals and event logs were captured within listed scope. Change `CH-102` deploys `b-18` to optimize invoice exports and adds an export route.
 
-**Yêu cầu:** thay đổi không làm suy giảm ranh giới tenant, least privilege của worker, audit event và khả năng rollback/recovery.
+**Requirement:** the change must not weaken tenant boundaries, worker least privilege, audit events, or rollback/recovery capability.
 
-### 21.2. Những thay đổi và dấu hiệu
+### 21.2. Changes and signals observed
 
-Giả sử quá trình đánh giá nhận được:
+Suppose the assessment receives:
 
-| Sự kiện giả định | Diễn giải |
+| Hypothetical event | Interpretation |
 | --- | --- |
-| CI unit tests PASS cho authorization helper | Hỗ trợ một nhánh logic; chưa chứng minh export route dùng helper |
-| 40 integration tests PASS ở staging trên `b-18` | Có evidence cho test cases đã chạy trong staging |
-| Production deploy đúng digest `b-18` | Có cầu nối artifact giữa test và runtime, cần xem config khác biệt |
-| Export endpoint chưa nằm trong API inventory | **Scope/coverage gap**, chưa đủ chứng cứ cho top claim |
-| Negative export test với tenant A nhận URL đọc được file tenant B | **Verified regression** nếu test/identity/scope được xác minh |
-| `export-worker` có cloud role `storage.read.*` thay vì prefix hẹp | Cần kiểm tra effective permission và attack path |
-| Log collector của worker mất dữ liệu 30 phút | Detection/assurance gap; không thể suy “không có truy cập” |
-| Rollback về `b-17` nhưng migration đã đổi object key format | Khả năng rollback an toàn cần được kiểm chứng |
+| CI unit tests PASS for authorization helper | Supports one logic branch; does not prove export route uses the helper |
+| 40 integration tests PASS in staging on `b-18` | Provides evidence for tested staging cases |
+| Production deploys exact `b-18` digest | Links tested artifact to runtime; still check config differences |
+| Export endpoint missing from API inventory | **Scope/coverage gap**; insufficient evidence for top claim |
+| Negative export test with tenant A gets URL reading tenant B file | **Verified regression** once test/identity/scope are verified |
+| `export-worker` holds cloud role `storage.read.*` instead of narrow prefix | Must inspect effective permissions and attack paths |
+| Worker log collector lost data for 30 minutes | Detection/assurance gap; cannot assume "no access occurred" |
+| Rollback to `b-17`, yet migration altered object key format | Safe rollback capability must be verified |
 
-### 21.3. Phân tích claim có chứng cứ
+### 21.3. Evidenced claim breakdown
 
-Top claim đề xuất:
+Proposed top claim:
 
-> “Tại thời điểm đánh giá, các đường đọc và xuất hóa đơn thuộc inventory phiên bản I trên production build B chỉ trả dữ liệu cho actor có quyền đối với tenant/resource tương ứng; các thay đổi liên quan được giám sát trong những nguồn và kỳ đã xác định.”
+> "At assessment time, invoice read and export paths in inventory version I on production build B return data only to actors authorized for the respective tenant/resource; related changes are monitored across defined sources and periods."
 
-Chia thành subclaims:
+Split into subclaims:
 
-| Subclaim | Test/evidence | Trạng thái giả định |
+| Subclaim | Test/evidence | Hypothetical status |
 | --- | --- | --- |
-| `G-1`: API/export inventory đầy đủ | Route scan + gateway + worker inventory | `INSUFFICIENT` do route export thiếu |
-| `G-2`: Authorization đúng với actor/resource | Cross-tenant negative API/export tests | `FAIL` nếu export trả file tenant B |
-| `G-3`: Worker có quyền tối thiểu | IAM effective policy diff + deny test | `UNDER_REVIEW` |
-| `G-4`: Audit/detection hoạt động | Synthetic export event và source health | `UNKNOWN` do 30 phút mất log |
-| `G-5`: Tested artifact khớp production | Build provenance + runtime digest | `SUPPORTED` trong phạm vi evidence |
-| `G-6`: Có rollback/containment khả thi | Feature disable/rollback drill | `PENDING` vì schema/data format mới |
+| `G-1`: Complete API/export inventory | Route scan + gateway + worker inventory | `INSUFFICIENT` as export route is missing |
+| `G-2`: Authorization enforces actor/resource | Cross-tenant negative API/export tests | `FAIL` if export returns tenant B file |
+| `G-3`: Worker has least privilege | IAM effective policy diff + deny tests | `UNDER_REVIEW` |
+| `G-4`: Audit/detection operates | Synthetic export event and source health | `UNKNOWN` due to 30-min log gap |
+| `G-5`: Tested artifact matches production | Build provenance + runtime digest | `SUPPORTED` within evidence scope |
+| `G-6`: Rollback/containment is viable | Feature disable/rollback drill | `PENDING` due to new schema/data format |
 
-**Kết luận:** không được báo top claim `SUPPORTED`, dù build và nhiều integration tests PASS. Negative test cho thấy vi phạm trọng yếu; nhiều nhánh khác còn thiếu coverage.
+**Conclusion:** do not report top claim `SUPPORTED`, despite passing builds and numerous integration tests. Negative testing revealed a critical violation; several other branches lack coverage.
 
-### 21.4. Hành động có thứ tự
+### 21.4. Ordered actions
 
-1. **Triage/contain:** ngăn export route có thể lộ chéo tenant theo quyền sự cố, bảo vệ logs/objects, xem ảnh hưởng và nghĩa vụ cần đánh giá.
-2. **Xác minh:** kiểm tra token test, signed URL, object ACL, response cache, side effects; loại trừ test fixture sai trước khi kết luận phạm vi.
-3. **Điều tra IAM:** xác định vì sao worker role rộng, quyền effective nào có thể truy cập, thay đổi nào mở scope.
-4. **Khôi phục nguồn:** sửa collector, backfill nếu có thể, công bố khoảng logging không đủ.
-5. **Remediate:** kiểm tra tenant/resource ownership trước khi tạo signed URL, giới hạn worker identity và cải thiện route inventory/test.
-6. **Retest:** positive/negative cases, bulk/export, service token, direct storage path, runtime deploy và logging.
-7. **Release decision:** chỉ mở lại khi đạt gate hoặc có quyết định đúng thẩm quyền theo policy, không có bypass đã xác minh chưa xử lý trong loại rủi ro cấm chấp nhận.
-8. **Lưu lịch sử:** liên kết baseline, regression finding, source test FAIL, change, fix build và retest PASS.
+1. **Triage/contain:** disable the export route leaking cross-tenant data under incident authority, preserve logs/objects, assess impact and obligations.
+2. **Verify:** inspect test token, signed URL, object ACL, response cache, and side effects; rule out faulty test fixtures before concluding scope.
+3. **Investigate IAM:** determine why the worker role broadened, which effective rights are accessible, and which change widened scope.
+4. **Restore sources:** fix collector, backfill if possible, disclose insufficient logging window.
+5. **Remediate:** enforce tenant/resource ownership prior to generating signed URLs, scope worker identity, and fix route inventory/tests.
+6. **Retest:** positive/negative cases, bulk/export, service tokens, direct storage paths, runtime deployment, and logging.
+7. **Release decision:** reopen only once gates pass or under an authorized policy decision with zero unresolved verified bypasses in non-acceptable risk classes.
+8. **Preserve history:** link baseline, regression finding, failing source test, change, fix build, and passing retest.
 
-### 21.5. Assurance statement mẫu
+### 21.5. Sample assurance statement
 
-> “Đánh giá change CH-102 đối với production build b-18 cho thấy bằng chứng khớp artifact giữa build và deployment ở các dịch vụ được kiểm tra. Tuy nhiên, một negative test export đã phát hiện quyền đọc dữ liệu tenant khác trong trường hợp thử xác định; inventory chưa bao phủ route export mới và audit source của worker có khoảng gián đoạn. Vì vậy, chưa thể xác nhận claim tenant isolation cho toàn bộ dịch vụ. Finding, containment và kiểm thử lại đang được quản lý theo hồ sơ liên quan.”
+> "Assessment of change CH-102 on production build b-18 shows matching artifact evidence between build and deployment across tested services. However, a negative export test detected unauthorized cross-tenant data read capability under defined test conditions; inventory does not yet cover the new export route, and the worker audit source experienced an outage gap. Accordingly, tenant isolation cannot yet be affirmed across the whole service. Findings, containment, and retesting are tracked in the linked records."
 
-Phát biểu này **không được tự coi đã xảy ra trên hệ thống thật**; là ví dụ về ngôn ngữ bảo đảm chính xác. Nó tách bằng chứng đã đạt, phản chứng và vùng chưa đủ dữ liệu.
+This statement **must not be assumed to describe an actual live incident**; it exemplifies precise assurance phrasing separating confirmed evidence, counter-evidence, and data gaps.
 
-## 22. Security regression trong change assurance liên tục
+## 22. Security regression in continuous change assurance
 
-Nếu tổ chức chỉ kiểm thử vào trước release, những thay đổi cloud, feature flags và vendor updates sau đó có thể làm evidence cũ lỗi thời. Continuous assurance cần đánh giá security claims **mỗi khi có material change hoặc khi nguồn giám sát mất**.
+If an organization tests only prior to release, subsequent cloud edits, feature flags, and vendor updates can make old evidence stale. Continuous assurance re-evaluates security claims **whenever a material change occurs or monitoring sources drop**.
 
 ```mermaid
 flowchart LR
@@ -791,188 +791,188 @@ flowchart LR
     R --> V
 ```
 
-### 22.1. Evidence invalidation là tính năng cốt lõi
+### 22.1. Evidence invalidation is a core capability
 
-Khi có change event liên quan, không nhất thiết test lại toàn bộ hệ thống; nhưng phải biết **claim nào bị ảnh hưởng** và đánh dấu evidence cũ `NEEDS_REVALIDATION` cho đúng scope.
+Upon a relevant change event, you need not retest the entire system; however, you must know **which claims are affected** and mark stale evidence `NEEDS_REVALIDATION` for that exact scope.
 
-Ví dụ:
+Examples:
 
-- Route mới có quyền đọc dữ liệu → inventory, authz negative test và logging claims cần review.
-- KMS policy thay đổi → key usage/restore claims cần review.
-- Role admin thay đổi → least-privilege và approval evidence cần review.
-- Collector ngừng gửi → detection/operating evidence cần đánh dấu coverage unknown.
-- Dependency change về transport security → TLS client/server tests có thể cần chạy lại.
+- New route with data read access → inventory, authz negative tests, and logging claims need review.
+- KMS policy changes → key usage/restore claims need review.
+- Admin role changes → least-privilege and approval evidence need review.
+- Collector stops sending → detection/operating evidence must mark coverage unknown.
+- Transport security dependency changes → TLS client/server tests may need re-running.
 
-**Không nhận được event** chưa phải bằng chứng không có change nếu event source đang lỗi. Nên bổ sung periodic resnapshot, nguồn inventory đối chứng và alert last-seen.
+**Zero events received** is not proof of zero changes if the event source is broken. Supplement with periodic resnapshots, independent inventory cross-checks, and last-seen alerts.
 
-### 22.2. Khi nào một baseline được cập nhật?
+### 22.2. When should a baseline be updated?
 
-Chỉ cập nhật một baseline assurance khi:
+Update an assurance baseline only when:
 
-- Những changes đã được mô tả và phạm vi được đối soát.
-- Required regression tests và evidence quality đạt theo chính sách.
-- Verified failures đã được sửa/contain đúng quy trình.
-- Accepted exceptions, nếu có, được giữ **riêng khỏi kết quả control**.
-- Release/deployment được chứng minh đúng version/môi trường.
-- Reviewer phê duyệt conclusion có thời điểm, giới hạn và trigger tiếp theo.
+- Changes are described and scopes reconciled.
+- Required regression tests and evidence quality pass per policy.
+- Verified failures are fixed/contained properly.
+- Accepted exceptions, if any, remain **separate from control results**.
+- Release/deployment is proven on the right version/environment.
+- The reviewer approves the conclusion with timestamp, limitations, and next triggers.
 
-Không cập nhật baseline chỉ vì code được merge hoặc vì hệ thống không gặp sự cố trong một vài giờ.
+Never update a baseline just because code merged or no incidents appeared for a few hours.
 
-## 23. Metrics và báo cáo security regression
+## 23. Metrics and security regression reporting
 
-Metrics nên giúp trả lời **mỗi thay đổi có còn duy trì bảo đảm bảo mật không**, không chỉ “pipeline chạy nhanh chừng nào”.
+Metrics should answer **whether each change preserves security assurances**, not merely "how fast the pipeline ran."
 
-| Metric | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation caveats |
 | --- | --- | --- |
-| **Security-regression findings per release** | Số regression được xác minh theo release/scope | Tăng khi mở rộng kiểm thử chưa chắc security xấu đi |
-| **Change-assurance coverage** | Changes có impact analysis/test phù hợp / changes bắt buộc | Mẫu số phải gồm manual/infra changes nếu áp dụng |
-| **Required invariant test coverage** | Số claim/test bắt buộc đã có kết quả hợp lệ / tổng yêu cầu | Không bỏ SKIP/UNKNOWN khỏi mẫu số |
-| **Post-deploy escape rate** | Findings regression được phát hiện sau phát hành / tập thay đổi theo định nghĩa | Phụ thuộc năng lực phát hiện và kỳ quan sát |
-| **Time to detect regression** | Từ thời điểm regression xuất hiện/được triển khai tới khi phát hiện, khi biết được | Không đồng nhất với thời gian từ lúc tạo ticket |
-| **Time to contain/remediate** | Từ phát hiện tới mitigation/fix/verified closure | Tách các mốc, không gộp PR merge với retest |
-| **High-risk blocked releases** | Số release bị chặn do verified failures | Nhiều lần chặn có thể là gate đang hoạt động đúng |
-| **Emergency bypass frequency** | Số lần dùng đường emergency và hậu kiểm | Không tự coi mọi bypass là sai nếu được phép có điều kiện |
-| **Evidence freshness/unknown count** | Claim thiếu evidence mới/đủ scope hoặc source health | “0 regression” có thể vì không nhìn thấy |
-| **Repeat/regression recurrence** | Lỗi đã sửa lại xuất hiện | Cần liên kết finding lineage và root cause |
-| **Runtime drift aging** | Thời gian trạng thái lệch baseline chưa xử lý | Tăng rủi ro qua thời gian |
-| **Retest lead time** | Từ fix deployed tới verified retest | Phát hiện bottleneck trong assurance |
+| **Security-regression findings per release** | Verified regressions per release/scope | Rising count when expanding tests does not mean security worsened |
+| **Change-assurance coverage** | Changes with appropriate impact analysis/tests / mandatory changes | Denominator must include manual/infra changes if in scope |
+| **Required invariant test coverage** | Mandatory claims/tests with valid results / total required | Never drop SKIP/UNKNOWN from denominator |
+| **Post-deploy escape rate** | Regression findings discovered post-release / defined change set | Depends on detection sensitivity and observation period |
+| **Time to detect regression** | From regression introduction/deployment to detection, where known | Not identical to ticket creation time |
+| **Time to contain/remediate** | From detection to mitigation/fix/verified closure | Separate milestones; never equate PR merge with retest |
+| **High-risk blocked releases** | Releases blocked due to verified failures | Frequent blocks may mean gates are working properly |
+| **Emergency bypass frequency** | Count of urgent-path uses and post-reviews | Do not treat all bypasses as improper if conditionally permitted |
+| **Evidence freshness/unknown count** | Claims lacking fresh/in-scope evidence or healthy sources | "0 regressions" may simply mean zero visibility |
+| **Repeat/regression recurrence** | Previously fixed issues reappearing | Maintain finding lineage and root causes |
+| **Runtime drift aging** | How long baseline divergence remains unresolved | Risk increases over time |
+| **Retest lead time** | From fix deployed to verified retest | Surfaces assurance bottlenecks |
 
-### 23.1. Ví dụ mẫu số đúng
+### 23.1. Example of an accurate denominator
 
-Giả sử kỳ này có **50 changes** thuộc phạm vi security assurance; trong đó 35 có impact analysis và required tests đạt, 5 có verified security failures, 6 có required tests chưa chạy, 4 có evidence không đầy đủ/nguồn lỗi.
+Suppose this period has **50 changes** within security assurance scope: 35 passed impact analysis and required tests, 5 had verified security failures, 6 had unrun required tests, and 4 had incomplete evidence/broken sources.
 
-- **Verified-gate PASS = 35/50 = 70%**, không phải “70% thay đổi an toàn”.
-- **Verified failure = 5/50 = 10%** trên phạm vi changes được đánh giá, chưa tính độ nghiêm trọng.
-- **Coverage/evidence incomplete = 10/50 = 20%**, không được loại khỏi tổng số vì làm giảm tỷ lệ đẹp.
-- Không nên chỉ tính 35/40 = 87,5% trên tập “đã có kết quả” rồi công bố như tỷ lệ đạt của toàn bộ 50 changes.
-- Nếu phát hiện một lỗi cross-tenant critical, không dùng tỷ lệ 70% để xem nhẹ tác động.
+- **Verified-gate PASS = 35/50 = 70%**, not "70% of changes are safe."
+- **Verified failure = 5/50 = 10%** across assessed changes, before severity weighting.
+- **Incomplete coverage/evidence = 10/50 = 20%**, never excluded from total just to boost pass rates.
+- Never compute 35/40 = 87.5% over only "changes with results" and present it as the pass rate for all 50 changes.
+- If one critical cross-tenant flaw is found, never use a 70% rate to downplay its impact.
 
-Đây là ví dụ phân nhóm giả định, không phải KPI chuẩn cho mọi doanh nghiệp. Cần công bố **scope, độ tin cậy nguồn, phương pháp chọn sample và severity**.
+This categorization is hypothetical, not a universal enterprise KPI standard. Always disclose **scope, source reliability, sampling method, and severity**.
 
-### 23.2. Dashboard hai tầng
+### 23.2. Two-tier dashboard
 
-**Dành cho engineering/SecOps:** change IDs, affected claims, test results, missing coverage, runtime drift, owner, gate status, rollback readiness, source health và retest deadlines.
+**For engineering/SecOps:** change IDs, affected claims, test results, missing coverage, runtime drift, owners, gate status, rollback readiness, source health, and retest deadlines.
 
-**Dành cho risk/security leadership:** verified high-impact regression, escaped findings, affected business services, containment/residual risk, repeat root causes, ngoại lệ sắp hết hạn, trend coverage và quyết định cần quyền cao hơn.
+**For risk/security leadership:** verified high-impact regressions, escaped findings, affected business services, containment/residual risk, repeat root causes, expiring exceptions, coverage trends, and decisions needing higher authority.
 
-Một dashboard chỉ báo “100% CI jobs success” có thể không kiểm soát manual IAM changes hoặc missing logging. Metric phải **hướng đến security objective**.
+A dashboard showing "100% CI jobs succeeded" may still miss manual IAM edits or lost logging. Metrics must **align with security objectives**.
 
-## 24. Ma trận kiểm thử chương trình security regression
+## 24. Security regression program test matrix
 
-Để kiểm tra hệ thống change assurance, cần thử cả hành vi kỹ thuật lẫn logic khi thiếu evidence.
+To verify the change assurance system itself, test both technical behavior and logic under missing evidence.
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| **SR-01** | Change không ảnh hưởng claim nào theo mapping đã kiểm chứng | Ghi rationale và áp đúng minimum checks |
-| **SR-02** | Authorization middleware sửa nhưng negative tests không chạy | Gate `UNKNOWN/HOLD`, không tự PASS |
-| **SR-03** | Token tenant A đọc resource tenant B thành công | `FAIL`, triage/contain và regression finding |
-| **SR-04** | Positive test user hợp lệ PASS, negative user trái quyền FAIL | Không lấy positive PASS che negative failure |
-| **SR-05** | Export endpoint mới không trong inventory | Coverage gap, bắt buộc impact/test bổ sung |
-| **SR-06** | CI test build `b-17`, production deploy `b-18` | Evidence version mismatch, cần revalidation |
-| **SR-07** | Tests SKIP do feature flag không có dữ liệu | SKIP/UNKNOWN giữ nguyên; scope check |
-| **SR-08** | Pipeline scanner gặp lỗi nhưng job shell trả 0 | Không xác nhận security gate PASS |
-| **SR-09** | SAST report tăng findings vì đổi rule set | Phân tích method delta, không gán mọi tăng là code regression |
-| **SR-10** | IaC policy PASS nhưng cloud console mở management port | Runtime drift finding, không tin IaC một mình |
-| **SR-11** | Role service identity mở rộng quyền sau baseline | Least-privilege revalidation, effective permission test |
-| **SR-12** | K8s/service mesh route mới bypass auth proxy | Negative path test FAIL và containment |
-| **SR-13** | Event schema đổi mất tenant_id | Logging quality/assurance regression |
-| **SR-14** | Collector mất quyền một account | Source coverage UNKNOWN, health alert |
-| **SR-15** | Detection rule replay PASS nhưng runtime event không đến queue | End-to-end evidence FAIL |
-| **SR-16** | Key rotation làm backup không giải mã được | Recovery regression; restore test FAIL |
-| **SR-17** | Migration thay data schema, rollback app mất đọc dữ liệu | Rollback safety FAIL, cần roll-forward/containment |
-| **SR-18** | Build digest đã scan khác runtime digest | Provenance/coverage mismatch |
-| **SR-19** | Emergency deploy thiếu test có approval hợp lệ | Ghi `EMERGENCY_APPROVED_WITH_GAPS`, không giả PASS |
-| **SR-20** | Gate bị bypass không có authority/expiry | Governance failure và escalation |
-| **SR-21** | Canary không có đủ loại actor/route nhạy cảm | Không khẳng định top claim cho toàn production |
-| **SR-22** | Một fix đã PASS, release tiếp theo tái mở vulnerability | Reintroduced regression, giữ historical evidence |
-| **SR-23** | Security finding đã fix bằng PR nhưng chưa deploy | Chưa `VERIFIED_REMEDIATED` trên production |
-| **SR-24** | Test negative trả 403 nhưng response body lộ PII | FAIL theo acceptance criteria dữ liệu |
-| **SR-25** | Changed feature flag chỉ ảnh hưởng một region, report áp toàn bộ | Scope mismatch, tách conclusion theo region |
-| **SR-26** | Source monitor im lặng do mất permission | Không suy “không có regression”; cảnh báo UNKNOWN |
-| **SR-27** | Scanner thấy thêm account mới với role rộng | Population/inventory delta và impact test |
-| **SR-28** | Audit chọn một release PASS để kiểm toán ngược | Truy được risk, policy, test, artifact, decision, deployment |
-| **SR-29** | Change xảy ra sau test nhưng trước rollout | Evidence stale, cần delta/retest |
-| **SR-30** | Rollback đưa trở lại endpoint từng có lỗ hổng | Rollback gate/retest chặn hồi quy |
-| **SR-31** | Ngoại lệ đã hết hạn nhưng gate vẫn nhận | Gate FAIL hoặc HOLD theo policy |
-| **SR-32** | Business owner đề xuất acceptance cho verified cross-tenant leak | Escalation đúng hard stop/incident và nghĩa vụ |
-| **SR-33** | Dependency mirror thay artifact cùng mutable tag | Digest mismatch, supply-chain review |
-| **SR-34** | Báo cáo bên thứ ba phát hành mới nhưng kỳ đánh giá cũ | Không dùng làm bằng chứng scope hiện tại |
-| **SR-35** | Log pipeline thay nhưng period evidence lịch sử được ghi đè | Version/retention audit FAIL |
-| **SR-36** | Khi retest PASS, finding cũ bị xóa và không còn traceability | Audit trail fail; giữ lineage nguyên vẹn |
+| **SR-01** | Change affects zero claims per verified mapping | Record rationale and enforce minimum checks |
+| **SR-02** | Authz middleware edited yet negative tests did not run | Gate `UNKNOWN/HOLD`, never auto-PASS |
+| **SR-03** | Tenant A token reads tenant B resource successfully | `FAIL`, triage/contain and raise regression finding |
+| **SR-04** | Positive test passes for valid user, negative fails for unauthorized user | Never let positive PASS mask negative failure |
+| **SR-05** | New export endpoint missing from inventory | Coverage gap; require supplemental impact/testing |
+| **SR-06** | CI tested build `b-17`, production deployed `b-18` | Evidence version mismatch; require revalidation |
+| **SR-07** | Tests SKIPPED due to feature flag lacking data | Keep SKIP/UNKNOWN; verify scope |
+| **SR-08** | Pipeline scanner errored yet shell step exited 0 | Never mark security gate PASS |
+| **SR-09** | SAST report adds findings due to ruleset update | Analyze method delta; don't label every increase a code regression |
+| **SR-10** | IaC policy PASSES yet cloud console opens management port | Runtime drift finding; don't trust IaC alone |
+| **SR-11** | Service identity role expands privileges post-baseline | Least-privilege revalidation, effective permission tests |
+| **SR-12** | New K8s/service mesh route bypasses auth proxy | Negative path test FAILS and triggers containment |
+| **SR-13** | Event schema change drops `tenant_id` | Logging quality/assurance regression |
+| **SR-14** | Collector loses read rights in one account | Source coverage UNKNOWN, health alert |
+| **SR-15** | Detection rule passes replay yet live events never hit queue | End-to-end evidence FAILS |
+| **SR-16** | Key rotation leaves backups undecryptable | Recovery regression; restore test FAILS |
+| **SR-17** | Migration alters schema; app rollback cannot read data | Rollback safety FAILS; require roll-forward/containment |
+| **SR-18** | Scanned build digest differs from runtime digest | Provenance/coverage mismatch |
+| **SR-19** | Urgent deploy lacking tests has valid emergency approval | Record `EMERGENCY_APPROVED_WITH_GAPS`, never fake PASS |
+| **SR-20** | Gate bypassed without authority/expiry | Governance failure and escalation |
+| **SR-21** | Canary lacks representative actors/sensitive routes | Cannot assert top claim for full production |
+| **SR-22** | Fixed issue passes, then subsequent release reopens vulnerability | Reintroduced regression; preserve historical evidence |
+| **SR-23** | Security finding fixed via PR yet un-deployed | Not yet `VERIFIED_REMEDIATED` in production |
+| **SR-24** | Negative test returns 403 yet body leaks PII | FAILS data acceptance criteria |
+| **SR-25** | Feature flag change hits one region, report claims all regions | Scope mismatch; split conclusions by region |
+| **SR-26** | Source monitor goes silent due to lost permission | Do not infer "no regression"; alert UNKNOWN |
+| **SR-27** | Scanner discovers new account with broad roles | Population/inventory delta and impact tests |
+| **SR-28** | Audit picks a passing release for backward trace | Traces risk, policy, test, artifact, decision, deployment |
+| **SR-29** | Change occurs after testing yet before rollout | Evidence stale; require delta/retest |
+| **SR-30** | Rollback restores an endpoint carrying an old flaw | Rollback gate/retest blocks regression |
+| **SR-31** | Expired exception still accepted by gate | Gate FAILS or HOLDS per policy |
+| **SR-32** | Business owner proposes acceptance for verified cross-tenant leak | Escalate per hard stop/incident and obligations |
+| **SR-33** | Dependency mirror swaps artifact under mutable tag | Digest mismatch; supply-chain review |
+| **SR-34** | Third-party report newly issued yet covers old assessment period | Do not use as current-scope evidence |
+| **SR-35** | Log pipeline changes and historical period evidence gets overwritten | Version/retention audit FAILS |
+| **SR-36** | Upon retest PASS, old finding is deleted erasing traceability | Audit trail fails; keep full lineage intact |
 
-### 24.1. Chất lượng của một regression test record
+### 24.1. Quality of a regression test record
 
-Mỗi test nên có `test_id`, security property, change/baseline IDs, scope, input actor/resource, expected/actual result, result classification, version, thời gian, test owner, artifact/provenance, limitation và liên kết finding. Đối với test security-sensitive, reviewer phải hiểu **bằng chứng thất bại lẫn bằng chứng thành công**, không chỉ một badge xanh.
+Every test should store `test_id`, security property, change/baseline IDs, scope, input actor/resource, expected/actual results, outcome classification, version, timestamp, test owner, artifact/provenance, limitations, and finding links. For security-sensitive tests, reviewers must understand **evidence of both failures and passes**, not just a green badge.
 
-## 25. Các sai lầm thường gặp và cách khắc phục
+## 25. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Proper practice |
 | --- | --- | --- |
-| “Code build thành công nên security không đổi” | Bỏ qua logic authz và infra changes | Invariant tests + impact analysis |
-| Chỉ chạy happy-path functional tests | Không phát hiện unauthorized access | Negative/abuse/security tests |
-| Test ở staging rồi kết luận production đạt | Config/identity/data khác biệt | Artifact mapping và post-deploy verification |
-| Đếm số test PASS thay security coverage | Nhiều test cùng route che path mới | Requirement/population-driven matrix |
-| Không biết security baseline trước thay đổi | Không chứng minh được regression claim | Versioned baseline và historical evidence |
-| Chỉ xem Git diff, bỏ cloud console và vendor | Drift/third-party regression bị mù | Runtime event monitoring và dependency graph |
-| Coi mọi scan finding mới là regression | Trộn discovery với control degradation | So baseline, rule version và scope |
-| Quên test sau sửa lỗ hổng | Vulnerability tái xuất hiện | Regression test gắn finding |
-| Chỉ scan IaC, không xem effective permissions | Nới quyền ở runtime không bị phát hiện | Cloud policy attestation và negative tests |
-| “Không có alert” được xem là PASS | Collector có thể ngừng gửi | Source-health/coverage tests |
-| Thay event schema không test detection | Rule không match nữa | Contract + end-to-end event test |
-| Rollback luôn được xem là an toàn | Lôi lại vuln hoặc hỏng data/key | Security rollback plan/retest |
-| Gate fail-open khi scanner lỗi | Release thiếu bằng chứng | UNKNOWN/HOLD hoặc approved emergency |
-| Bypass gate không để lại audit | Không truy được quyết định rủi ro | Approval, expiry, evidence gaps |
-| Đóng finding sau PR merge | Lỗi có thể vẫn còn ở production | Deploy evidence và verified retest |
-| Xóa FAIL cũ khi retest PASS | Mất lịch sử sự cố và năng lực kiểm toán | Immutable/versioned evidence |
-| Dùng risk acceptance như security PASS | Che rủi ro chưa sửa | Tách decision khỏi control effectiveness |
-| Không xem source/collector health | Coverage giả định đầy đủ | Missing count và last-seen monitoring |
-| Không cập nhật scope khi thêm endpoint | Regression tests bỏ chức năng mới | Change trigger invalidates evidence |
-| Chỉ đo tốc độ pipeline | Cắt test để đạt KPI | Risk-based metrics và escaped findings |
-| Tự tạo test destructive trên production | Có thể gây outage hoặc rò dữ liệu | Test authorization, safe fixtures, controlled exercise |
+| "Code builds cleanly so security is unchanged" | Misses authz logic and infra changes | Invariant tests + impact analysis |
+| Running only happy-path functional tests | Fails to detect unauthorized access | Negative/abuse/security tests |
+| Testing staging then assuming production passes | Config/identity/data differences | Artifact mapping and post-deploy verification |
+| Counting passing tests as security coverage | Multiple tests on one route hide new paths | Requirement/population-driven matrix |
+| Not knowing pre-change security baseline | Cannot prove regression claims | Versioned baselines and historical evidence |
+| Checking only Git diffs, ignoring console and vendors | Blind to drift and third-party regressions | Runtime event monitoring and dependency graphs |
+| Treating every new scan finding as a regression | Mixes discovery with control degradation | Compare baseline, rule version, and scope |
+| Forgetting to test after fixing a vulnerability | Vulnerability reappears | Regression tests bound to findings |
+| Scanning only IaC without effective permissions | Runtime privilege expansion goes unseen | Cloud policy attestation and negative tests |
+| Treating "no alerts" as PASS | Collector may have stopped sending | Source-health/coverage tests |
+| Changing event schemas without detection tests | Rules stop matching | Contract + end-to-end event tests |
+| Assuming rollback is always safe | Reintroduces flaws or breaks data/keys | Security rollback plans/retests |
+| Gate failing open on scanner error | Releases lack evidence | UNKNOWN/HOLD or approved emergency |
+| Bypassing gates without leaving an audit trail | Risk decisions untraceable | Approvals, expiry, evidence gaps |
+| Closing findings upon PR merge | Flaw may still live in production | Deployment evidence and verified retests |
+| Deleting prior FAILs once retest PASSES | Loses incident history and auditability | Immutable/versioned evidence |
+| Treating risk acceptance as security PASS | Hides unresolved risks | Separate decisions from control effectiveness |
+| Ignoring source/collector health | False assumption of full coverage | Missing counts and last-seen monitoring |
+| Not updating scope when adding endpoints | Regression tests skip new functionality | Change triggers invalidate stale evidence |
+| Measuring only pipeline speed | Cuts tests to hit KPIs | Risk-based metrics and escaped findings |
+| Running destructive tests in production | Can cause outages or data exposure | Test authorization, safe fixtures, controlled exercises |
 
-## 26. Bài tập thực hành
+## 26. Practical exercise
 
-Bạn phụ trách security assurance cho một nền tảng SaaS nhiều tenant có `invoice-api`, `export-worker`, `billing-db`, `IdP`, object storage, CI/CD và SIEM. Change `CH-102` dự định phát hành `b-18` với middleware mới, endpoint export mới và worker role mới. Baseline `b-17` có test âm tính cho 10 endpoint đọc hóa đơn, đã xác nhận audit event có trường actor/action/tenant/resource trong scope được liệt kê.
+You lead security assurance for a multi-tenant SaaS comprising `invoice-api`, `export-worker`, `billing-db`, an `IdP`, object storage, CI/CD, and SIEM. Change `CH-102` plans to release `b-18` with updated middleware, a new export endpoint, and a new worker role. Baseline `b-17` had negative tests across 10 invoice read endpoints and confirmed audit events included actor/action/tenant/resource fields within listed scope.
 
-Dữ liệu giả định tại thời điểm review:
+Hypothetical data at review time:
 
-1. Build pipeline của `b-18` đã PASS unit tests và scan code, nhưng bỏ qua `T-AUTHZ-EXPORT-DOWNLOAD`.
-2. Production rollout ở canary đã chạy `b-18`; endpoint export có response `403` với tenant A nhưng một signed URL cũ vẫn tải được file tenant B.
-3. `export-worker` có thêm quyền đọc object storage ngoài prefix tenant đã được phê duyệt.
-4. IaC network policy PASS, nhưng runtime scanner cho thấy một management port có thể truy cập từ subnet không thuộc allowlist.
-5. Event schema mới đổi tên `actor_id`; detection rule vẫn truy vấn field cũ nên synthetic event không tạo cảnh báo.
-6. KMS key policy đổi, restore test trước đây chỉ chạy với key cũ; chưa có retest.
-7. Security reviewer bị đề nghị “approve vì 95% test PASS” và business owner muốn dùng exception 30 ngày để mở toàn bộ rollout.
-8. Một rollback về `b-17` có thể không đọc được object key format do worker mới tạo.
+1. `b-18` pipeline passed unit tests and code scans, yet skipped `T-AUTHZ-EXPORT-DOWNLOAD`.
+2. Production canary ran `b-18`; the export endpoint returned `403` to tenant A, yet an older signed URL still downloaded tenant B's file.
+3. `export-worker` gained object storage read permissions beyond the approved tenant prefix.
+4. IaC network policy PASSED, yet a runtime scanner found a management port reachable from an un-allowlisted subnet.
+5. The new event schema renamed `actor_id`; the detection rule still queries the old field so synthetic events generate no alerts.
+6. KMS key policy changed; prior restore tests ran only with the old key and no retest occurred.
+7. The security reviewer is asked to "approve because 95% of tests PASSED" and the business owner wants a 30-day exception to roll out fully.
+8. Rolling back to `b-17` may fail to read the object key format written by the new worker.
 
-### Yêu cầu
+### Requirements
 
-1. Xác định top-level security claims và ít nhất sáu security invariants có liên quan.
-2. Phân loại các dữ kiện thành **verified regression**, **possible regression**, **assurance gap**, **runtime drift** hoặc **release-gate failure**, nêu evidence còn thiếu.
-3. Viết change-impact analysis theo asset, tenant boundary, identity, config, keys, logs và version.
-4. Thiết kế ma trận actor–action–resource cho ít nhất bốn negative tests; kiểm tra cả signed URLs, worker identity, cache và async path.
-5. Giải thích vì sao HTTP `403` không chứng minh không có rò rỉ nếu signed URL vẫn hoạt động.
-6. Đề xuất **containment có kiểm soát** và phân biệt containment với verified remediation.
-7. Thiết kế gate states cho `FAIL`, `SKIP`, `UNKNOWN` và trường hợp emergency approval, không chuyển tất cả thành PASS.
-8. Mô tả retest cho IAM effective permissions, management port, log event schema, detection rule và restore với key policy mới.
-9. Xác định điều kiện khiến rollback nguy hiểm, đề xuất roll-forward/disable-feature plan phù hợp.
-10. Lập evidence catalog record với `change_id`, baseline, test IDs, build digest, scope, source health, reviewer và limitations.
-11. Viết assurance statement cho canary hiện tại và điều kiện để mở tiếp rollout, không suy từ số test xanh.
-12. Thiết kế dashboard gồm test coverage, verified regression findings, monitoring gaps, release gates và remediation aging.
-13. Viết ít nhất tám test cases cho công cụ quản lý change assurance, gồm route mới, stale evidence, scanner outage, regression sau fix và missing approval.
-14. Giải thích ai chịu trách nhiệm technical fix, ai đánh giá bằng chứng, ai quyết định rủi ro và khi nào cần incident response.
-15. Nếu sau fix tất cả test mục tiêu PASS, nêu vì sao vẫn cần post-deploy verification và theo dõi drift.
+1. Identify top-level security claims and at least six relevant security invariants.
+2. Classify each fact as **verified regression**, **possible regression**, **assurance gap**, **runtime drift**, or **release-gate failure**, stating missing evidence.
+3. Write a change-impact analysis covering assets, tenant boundaries, identities, configs, keys, logs, and versions.
+4. Design an actor–action–resource matrix for at least four negative tests; inspect signed URLs, worker identities, caches, and async paths.
+5. Explain why HTTP `403` does not prove zero leakage if signed URLs still work.
+6. Propose **controlled containment** and distinguish containment from verified remediation.
+7. Design gate states for `FAIL`, `SKIP`, `UNKNOWN`, and emergency approval without turning everything into PASS.
+8. Describe retesting for IAM effective permissions, management ports, log event schemas, detection rules, and restores with the new key policy.
+9. Identify conditions making rollback hazardous and propose an appropriate roll-forward/feature-disable plan.
+10. Build an evidence catalog record with `change_id`, baseline, test IDs, build digest, scope, source health, reviewer, and limitations.
+11. Write an assurance statement for the current canary and conditions to proceed with rollout without extrapolating from green test counts.
+12. Design a dashboard displaying test coverage, verified regression findings, monitoring gaps, release gates, and remediation aging.
+13. Write at least eight test cases for the change assurance governance tool, covering new routes, stale evidence, scanner outages, post-fix regressions, and missing approvals.
+14. Explain who owns technical fixes, who evaluates evidence, who decides risk, and when incident response triggers.
+15. If all targeted tests PASS post-fix, explain why post-deploy verification and drift monitoring are still required.
 
-### Gợi ý
+### Hints
 
-- Signed URL đọc được file tenant B là bằng chứng quan trọng về **data access leak** trong kịch bản đã thử; không thể bị trung hòa bởi nhiều unit tests PASS.
-- Role của worker mở rộng, management port drift, detection rule mất schema và chưa có restore retest đều tạo các nhánh assurance chưa đáp ứng.
-- Risk acceptance/exception phải theo policy, scope và authority; không thể dùng như chứng nhận security hoặc tự động cho qua verified critical regression.
-- Rollback phải xét tương thích schema/data/key, không chỉ chuyển image digest.
-- Một claim được coi là hỗ trợ chỉ khi **evidence phù hợp artifact, population, thời điểm và nguồn**, đồng thời không có phản chứng trọng yếu chưa xử lý.
+- A signed URL reading tenant B's file is critical evidence of a **data access leak** in the tested scenario; it cannot be offset by many passing unit tests.
+- Broadened worker roles, management-port drift, schema-broken detection rules, and missing restore retests all leave unmet assurance branches.
+- Risk acceptance/exceptions must follow policy, scope, and authority; they never certify security or auto-approve verified critical regressions.
+- Rollback must weigh schema/data/key compatibility, not merely image digest swaps.
+- A claim is supported only when **evidence aligns with artifact, population, timing, and source**, with zero unresolved material counter-evidence.
 
-**Tiêu chí hoàn thành:** reviewer độc lập có thể lần từ **risk → security objective → change/baseline → affected controls → test plan → evidence → gate decision → deployment/runtime → remediation/retest**, và hiểu chính xác phần nào chưa thể kết luận.
+**Completion criteria:** an independent reviewer can trace **risk → security objective → change/baseline → affected controls → test plan → evidence → gate decision → deployment/runtime → remediation/retest**, and see precisely what remains inconclusive.
 
-## 27. Ghi nhớ
+## 27. Key takeaways
 
-**Security regression là sự suy giảm bảo đảm bảo mật có liên hệ tới thay đổi so với một baseline được kiểm chứng**, không chỉ là một lỗi test sau release. Phòng ngừa hiệu quả đòi hỏi claim rõ và security invariants, risk-based impact analysis, tests dương/âm theo toàn bộ đường tấn công, security gates không nhầm `UNKNOWN` với PASS, đối chiếu đúng build/runtime, giám sát drift và evidence freshness, cùng rollback/retest có giới hạn. Trong **SECURITY_SECURITY_ASSURANCE**, chỉ khi giữ được chuỗi **rủi ro → change → control → regression test → evidence → release decision → runtime verification → remediation** thì tổ chức mới có thể duy trì security assurance liên tục trong phát triển và vận hành.
+**Security regression is a change-linked decline in security assurance compared to a verified baseline**, not merely a post-release test failure. Effective prevention demands explicit claims and security invariants, risk-based impact analysis, positive/negative testing across full attack paths, security gates that never confuse `UNKNOWN` with PASS, exact build/runtime reconciliation, monitoring of drift and evidence freshness, and bounded rollback/retesting. In **SECURITY_SECURITY_ASSURANCE**, only by preserving the chain **risk → change → control → regression test → evidence → release decision → runtime verification → remediation** can an organization sustain continuous security assurance across development and operations.

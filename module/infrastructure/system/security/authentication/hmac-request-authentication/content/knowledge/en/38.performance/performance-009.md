@@ -1,54 +1,54 @@
-# Load test cho hệ thống xác thực HTTP request bằng HMAC
+# Load Testing an HMAC-Authenticated HTTP Request System
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Performance**, bài **Load test** hướng dẫn kiểm thử tải một hệ thống HTTP API sử dụng xác thực **HMAC với shared secret**. Mục tiêu không đơn thuần là tìm số request/giây cao nhất: cần chứng minh hệ thống **duy trì xác thực và chống replay đúng** khi tải tăng, không đánh đổi độ toàn vẹn request, quản lý khóa hoặc phân quyền để đạt hiệu năng tốt.
+In the **Performance** chapter, the **Load Test** lesson guides load testing of an HTTP API protected by **HMAC with a shared secret**. The goal is not simply finding the highest requests/second: you must prove the system **preserves accurate authentication and anti-replay** as load rises, without trading away request integrity, key management, or authorization for better performance numbers.
 
-Bài thuộc mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Theo hợp đồng ký, client xây một **canonical request** có thể bao gồm phương thức HTTP, URI, các header và/hoặc body; tính HMAC bằng shared secret tương ứng. Server kiểm MAC, giới hạn timestamp, chống replay bằng nonce, áp dụng vòng đời key, xử lý các biến đổi ở proxy/gateway và tạo principal trước khi phân quyền. Vì vậy, một bài load test có ý nghĩa phải đưa **toàn bộ các bước này** vào đường thực thi, thay vì benchmark riêng `Mac.doFinal()` rồi suy ra năng lực API.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. Per the signing contract, the client builds a **canonical request** that may include HTTP method, URI, headers, and/or body, and computes HMAC with the corresponding shared secret. The server verifies the MAC, enforces timestamp bounds, prevents replay via nonces, applies key lifecycle rules, handles proxy/gateway transformations, and builds a principal before authorization. Consequently, a meaningful load test must exercise **all of these steps** on the execution path, rather than benchmarking `Mac.doFinal()` alone and extrapolating API capacity.
 
-Sau khi học, người học có thể:
+After this lesson, learners can:
 
-- Xác định phạm vi tải: signer, gateway/TLS, Spring Security, body hashing, credential lookup, kho chống replay và business handler.
-- Phân biệt mô hình **open-loop** (arrival rate chủ động) và **closed-loop** (virtual users chờ phản hồi), tránh kết luận sai do coordinated omission.
-- Thiết kế payload, timestamp, nonce, signature và idempotency key khác nhau cho từng request hợp lệ.
-- Tạo kịch bản đo tải bằng công cụ như k6, xác lập baseline, ramp, peak, spike, soak và recovery.
-- Đo p50/p95/p99, throughput, error rate, saturation, tail latency và tỷ lệ 401/403/413/429/5xx theo nguyên nhân.
-- Load test các luồng âm tính: signature sai, timestamp expired/future, nonce replay, key rotation, multi-client/multi-tenant và lỗi replay store.
-- Phân tích ảnh hưởng của TLS termination, reverse proxy rewrite, body buffering, CPU/GC và Redis/network đến năng lực xác thực.
-- Xây báo cáo năng lực có số liệu tái lập, với tiêu chí **security correctness** và điều kiện dừng an toàn.
+- Define load scope: signer, gateway/TLS, Spring Security, body hashing, credential lookup, anti-replay store, and business handler.
+- Distinguish **open-loop** (controlled arrival rate) from **closed-loop** (virtual users waiting on responses) models, avoiding false conclusions from coordinated omission.
+- Generate distinct payloads, timestamps, nonces, signatures, and idempotency keys for every valid request.
+- Build load scenarios with tools like k6 covering baseline, ramp, peak, spike, soak, and recovery.
+- Measure p50/p95/p99, throughput, error rates, saturation, tail latency, and 401/403/413/429/5xx breakdowns by cause.
+- Load-test negative flows: bad signatures, expired/future timestamps, nonce replays, key rotation, multi-client/multi-tenant, and replay store outages.
+- Analyze how TLS termination, reverse proxy rewrites, body buffering, CPU/GC, and Redis/network affect authentication capacity.
+- Produce a reproducible capacity report with **security correctness** criteria and safe abort conditions.
 
-**Phạm vi:** các ví dụ k6, Java và Prometheus trong bài là mẫu triển khai dành cho môi trường thử nghiệm có quyền kiểm soát. Không chạy tải lớn lên hệ thống công khai, đối tác hoặc production khi chưa được cấp phép và chuẩn bị quota/rollback.
+**Scope:** k6, Java, and Prometheus examples here are reference patterns for authorized, controlled test environments. Never send heavy load at public, partner, or production systems without explicit authorization, quotas, and rollback plans.
 
-## 2. Định nghĩa “load test thành công” đối với HMAC
+## 2. Defining a "Successful Load Test" for HMAC
 
-Một load test thông thường thường tập trung vào throughput, độ trễ và lỗi HTTP. Với HMAC cần thêm tiêu chí an toàn: **request được chấp nhận phải đúng chữ ký, đúng thời điểm, chưa phát lại và đủ quyền**.
+Standard load tests usually focus on throughput, latency, and HTTP errors. For HMAC, add a security criterion: **accepted requests must carry valid signatures, fresh timestamps, unused nonces, and sufficient permissions**.
 
-Các kết quả cần phân biệt:
+Outcomes to distinguish:
 
-| Tình huống | Điều kiện HMAC/authorization | Kết quả đúng cần xác nhận |
+| Scenario | HMAC/Authorization Condition | Correct Outcome to Verify |
 | --- | --- | --- |
-| Client ký hợp lệ, nonce mới, timestamp đúng, key đang hiệu lực, đủ quyền | Authentication và authorization cùng đạt | Request tới handler; HTTP thành công theo hợp đồng. |
-| Chữ ký khác MAC kỳ vọng | Authentication thất bại | Thường `401`; không thực hiện side effect. |
-| Timestamp quá cũ hoặc quá xa tương lai | Freshness thất bại | Authentication failure theo scheme HMAC, thường `401`. |
-| Nonce đã được chấp nhận trước đó | Replay guard từ chối | Thường `401`; không xử lý lại nghiệp vụ. |
-| Key bị revoke hoặc client/tenant không khớp | Credential không hợp lệ | `401` hoặc mã auth failure đã định; không cấp principal. |
-| HMAC đúng nhưng thiếu authority | Authentication đạt, authorization từ chối | `403`; không gọi nghiệp vụ. |
-| Body vượt giới hạn | Chặn tài nguyên trước hoặc trong body processing | Thường `413 Content Too Large`. |
-| Bị rate limiter hạn chế | Giới hạn lưu lượng | Thường `429 Too Many Requests`, theo policy. |
-| Redis replay store không thể bảo đảm atomic nonce check | Lỗi hạ tầng xác thực | **Fail closed**; có thể `503` theo hợp đồng, không cho đi tiếp. |
+| Valid client signature, fresh nonce, valid timestamp, active key, authorized | Both authentication and authorization pass | Request reaches handler; HTTP succeeds per contract. |
+| Signature differs from expected MAC | Authentication fails | Typically `401`; zero side effects. |
+| Timestamp too old or too far in the future | Freshness fails | Authentication failure per HMAC scheme, typically `401`. |
+| Nonce already accepted previously | Replay guard rejects | Typically `401`; business logic not re-executed. |
+| Revoked key or mismatched client/tenant | Invalid credential | `401` or defined auth failure code; no principal granted. |
+| Valid HMAC, missing authority | Authentication passes, authorization denies | `403`; handler not invoked. |
+| Body exceeds limit | Resource blocked before or during body processing | Typically `413 Content Too Large`. |
+| Throttled by rate limiter | Traffic limit | Typically `429 Too Many Requests` per policy. |
+| Redis replay store cannot guarantee atomic nonce check | Auth infrastructure failure | **Fail closed**; may return `503` per contract, never let request through. |
 
-**Cảnh báo về số liệu:** Nếu dùng **cùng một signed request** để tạo 10.000 lần gọi, request đầu có thể được chấp nhận, 9.999 request sau bị replay guard chặn. Hệ thống có thể trả 401 rất nhanh, khiến kịch bản trông như chịu được RPS cao, nhưng thực chất **không đo năng lực xử lý request hợp lệ**.
+**Metric warning:** If you reuse **the exact same signed request** 10,000 times, the first request may succeed while the next 9,999 are blocked by the replay guard. The system may return 401 very quickly, making the test look like it sustained high RPS while actually **failing to measure valid request capacity**.
 
-Bài kiểm thử tải cần có hai nhóm rõ ràng:
+Load tests must cleanly separate two groups:
 
-- **Valid load:** phần lớn request phải dùng chữ ký đúng, nonce mới, timestamp mới, key hợp lệ và quyền phù hợp; đáp ứng tiêu chí nghiệp vụ.
-- **Adversarial/negative load:** cố tình phát request sai để đo khả năng từ chối an toàn, hạn chế CPU/I/O và không tạo side effect. Kết quả HTTP 401/403 được **kỳ vọng**, không tự coi là lỗi môi trường.
+- **Valid load:** the bulk of requests use valid signatures, fresh nonces, current timestamps, active keys, and valid permissions, satisfying business checks.
+- **Adversarial/negative load:** intentionally invalid requests measuring safe rejection, bounded CPU/I/O, and zero side effects. HTTP 401/403 responses are **expected**, never automatically counted as environment errors.
 
-Không gộp hai nhóm để tính một tỷ lệ thành công duy nhất. Nếu không, một thay đổi làm ngừng xác thực có thể khiến dashboard báo “throughput tốt” một cách nguy hiểm.
+Never merge both groups into one overall success rate. Otherwise, a bug that disables authentication could dangerously make a dashboard look like "great throughput."
 
-## 3. Vẽ đường đi của request trước khi đặt tải
+## 3. Map the Request Path Before Applying Load
 
-Sơ đồ luồng ví dụ khi backend xác minh HMAC:
+Example path when the backend verifies HMAC:
 
 ```mermaid
 flowchart LR
@@ -65,115 +65,115 @@ flowchart LR
     K --> G --> S --> C --> B --> M --> N --> A --> H
 ```
 
-Nếu **gateway** là nơi xác minh HMAC, hãy di chuyển verifier/key lookup/nonce guard đến gateway trong sơ đồ và kiểm tra backend chỉ tin danh tính đã được chuyển qua trust boundary được bảo vệ. TLS termination một mình không đồng nghĩa gateway đã xác thực request. Khi có nhiều tầng verifier, metric phải tách từng vị trí để tránh đếm cùng request hai lần.
+If the **gateway** verifies HMAC, move verifier/key lookup/nonce guard to the gateway in your diagram and confirm the backend trusts only identity propagated across a protected trust boundary. TLS termination alone does not mean the gateway authenticated the request. When multiple verification layers exist, separate metrics per layer so requests are not double-counted.
 
-Đặt phạm vi đo rõ:
+Define measurement scopes clearly:
 
-1. **Client-side end-to-end:** từ lúc gửi HTTP đến khi nhận response, bao gồm mạng, TLS, gateway, server và handler.
-2. **Gateway duration:** thời gian xử lý tại ingress, WAF, upstream connect/retry và TLS re-encryption.
-3. **Authentication duration:** từ đầu HMAC pipeline đến kết quả auth (bao gồm body read/hash, key lookup và nonce store nếu nằm trong pipeline).
-4. **Các stage:** parse/canonicalize, key lookup, SHA-256 body, HMAC compare, atomic replay reservation.
-5. **Business duration:** authorization, controller, DB/downstream; giúp không quy mọi p99 request cho HMAC.
+1. **Client-side end-to-end:** from HTTP send to response receipt, covering network, TLS, gateway, server, and handler.
+2. **Gateway duration:** time spent in ingress, WAF, upstream connect/retry, and TLS re-encryption.
+3. **Authentication duration:** start of HMAC pipeline to auth outcome (covering body read/hash, key lookup, and nonce store if inside the pipeline).
+4. **Stage timers:** parse/canonicalize, key lookup, body SHA-256, HMAC compare, atomic replay reservation.
+5. **Business duration:** authorization, controller, DB/downstream—preventing every request p99 spike from being blamed on HMAC.
 
-Độ trễ tổng không nhất thiết là tổng số đo từng stage do pipeline có thể overlap, queue, retry hoặc bất đồng bộ. Sử dụng tracing và timer để biết **critical path**, không cộng bừa các metric thời gian đo trong khoảng chồng nhau.
+Total latency is not necessarily the arithmetic sum of stage timings due to pipeline overlap, queueing, retries, or async execution. Use tracing and timers to identify the **critical path** instead of blindly adding overlapping timers.
 
-## 4. Xác lập workload và tiêu chí chấp nhận
+## 4. Establishing Workload and Acceptance Criteria
 
-Một workload hợp lý phải có **mô hình traffic** đại diện cho những gì hệ thống thật tiếp nhận: tỷ trọng method/route, body size, key cache hit/miss, số client/tenant, concurrency, hợp đồng canonicalization và loại lỗi.
+A sound workload models a **traffic profile** representative of real system traffic: method/route shares, body sizes, key cache hit/miss rates, client/tenant counts, concurrency, canonicalization rules, and error mixes.
 
-Ví dụ bảng giả định dùng để lập kế hoạch (không phải số đo production):
+Hypothetical planning table (not production measurements):
 
-| Loại lưu lượng | Tỷ trọng minh họa | Đặc điểm |
+| Traffic Class | Illustrative Share | Characteristics |
 | --- | ---: | --- |
-| `POST /api/orders` hợp lệ | 55% | Body JSON 1–32 KiB, SHA-256 body, key cache hit, nonce mới, handler ghi dữ liệu test. |
-| `GET /api/balance` hợp lệ | 25% | Body rỗng, response nhỏ, key lookup và nonce vẫn được kiểm. |
-| `POST` body trung bình | 10% | Body 64 KiB–1 MiB, stress hashing/buffering và gateway limits. |
-| Signature sai có chủ đích | 4% | Signature bị sửa hoặc body bị đổi sau khi ký; kỳ vọng từ chối. |
-| Timestamp expired/future | 2% | Kỳ vọng từ chối trước nghiệp vụ theo policy. |
-| Nonce replay | 2% | Gửi lại cùng signed request; kiểm atomic store và không có side effect. |
-| Key không hợp lệ hoặc thiếu authority | 2% | Tách authentication failure và 403. |
+| Valid `POST /api/orders` | 55% | JSON body 1–32 KiB, body SHA-256, key cache hit, fresh nonce, handler writes test data. |
+| Valid `GET /api/balance` | 25% | Empty body, small response, key lookup and nonce still verified. |
+| Medium-body `POST` | 10% | Body 64 KiB–1 MiB, stresses hashing/buffering and gateway limits. |
+| Intentional bad signature | 4% | Signature altered or body tampered after signing; expected rejection. |
+| Expired/future timestamp | 2% | Expected rejection before business logic per policy. |
+| Nonce replay | 2% | Resent identical signed request; tests atomic store and zero side effects. |
+| Invalid key or missing authority | 2% | Separates authentication failures from 403s. |
 
-Tỷ trọng chỉ có tác dụng khi data và hành vi **giống mục tiêu thử nghiệm**. Với endpoint thanh toán, load test nên chạy trong môi trường cô lập có dữ liệu giả, chính sách idempotency và cleanup. Một GET đọc cache có thể có throughput khác đáng kể POST ghi DB; không nên dùng nó để kết luận năng lực tải của mọi API.
+Weights are meaningful only when data and behavior **mirror the test target**. For payment endpoints, run load tests in an isolated environment with synthetic data, idempotency policies, and cleanup. A cached `GET` can exhibit vastly different throughput from a DB-writing `POST`; never use it to extrapolate capacity across all APIs.
 
-### Thiết lập acceptance criteria trước khi chạy
+### Define Acceptance Criteria Before Running
 
-Ví dụ mục tiêu thử nghiệm do nhóm vận hành tự chọn:
+Example operational test criteria:
 
-- Ở tải mục tiêu `R_target`, các request hợp lệ có p95 và p99 **dưới ngưỡng của SLO đã thỏa thuận**, đo tại client và server.
-- Tỷ lệ lỗi không mong đợi (5xx, timeouts, responses sai) dưới error budget, sau khi loại riêng các 401/403 **được chủ đích tạo trong test âm tính**.
-- Số `nonce_replay` trong valid load gần bằng 0; số replay cố tình gửi phải bị từ chối.
-- Không có request chữ ký sai được chấp nhận; không có request thiếu authority tạo side effect.
-- Replay store, key lookup và gateway không liên tục bão hòa; queue và memory không tăng không kiểm soát.
-- Sau ramp-down, p99, queue depth và tài nguyên trở về mức baseline; không còn request treo hoặc buffer leak.
+- At target load `R_target`, valid requests stay **below agreed SLO p95 and p99 thresholds**, measured on both client and server.
+- Unexpected error rate (5xx, timeouts, malformed responses) stays below the error budget, excluding intentional 401/403s from **negative test scenarios**.
+- `nonce_replay` count inside valid load is near zero; intentionally replayed requests are rejected.
+- Zero bad-signature requests accepted; zero unauthorized requests cause side effects.
+- Replay store, key lookup, and gateway do not remain continuously saturated; queues and memory do not grow unboundedly.
+- After ramp-down, p99, queue depth, and resources return to baseline; no hung requests or buffer leaks remain.
 
-Không chép các ngưỡng p95/p99/RPS từ một bài hướng dẫn thành SLO mặc định. Tài nguyên, kích thước body, RTT và logic nghiệp vụ của từng hệ thống khác nhau.
+Never copy p95/p99/RPS targets from a tutorial as default SLOs. Hardware, body sizes, RTT, and business logic differ across systems.
 
-## 5. Open-loop, closed-loop và bài toán phối hợp thời gian
+## 5. Open-Loop, Closed-Loop, and Coordinated Omission
 
-### Closed-loop: virtual users chờ response
+### Closed-Loop: Virtual Users Wait for Responses
 
-Một virtual user gửi request, **đợi response** rồi mới gửi request tiếp theo. Khi server chậm, VU cũng gửi chậm lại. Mô hình này phù hợp hành vi người dùng hoặc client có giới hạn số tác vụ đồng thời, nhưng có thể khiến tải **giảm đúng lúc server bị bão hòa**.
+A virtual user sends a request, **waits for the response**, and then sends the next request. When the server slows down, VUs also slow down. This fits user workflows or concurrency-bounded clients, yet causes load to **drop right when the server saturates**.
 
-Giả sử 100 VU, mỗi người dùng tạo một request rồi chờ 1 giây, năng lực phát tải tối đa theo mô hình giản lược khoảng 100 request/giây. Khi response chậm thành 2 giây, load generator chỉ phát khoảng 50 request/giây, có thể che tình trạng server không đáp ứng được arrival rate mục tiêu.
+For example, 100 VUs each issuing a request and waiting 1 second generate roughly 100 requests/second. When responses slow to 2 seconds, the load generator drops to ~50 requests/second, hiding the server's inability to sustain the target arrival rate.
 
-### Open-loop: kiểm soát tốc độ request đến
+### Open-Loop: Controlling Incoming Request Rate
 
-Với **constant-arrival-rate** hoặc ramping-arrival-rate, bộ phát tải cố gắng khởi tạo request theo lịch độc lập với thời điểm response trước hoàn thành. Nó mô phỏng traffic đến từ bên ngoài ở tốc độ đặt trước và thường phù hợp để tìm điểm bão hòa của một API.
+With **constant-arrival-rate** or ramping-arrival-rate, the load generator starts requests on a schedule independent of prior response times. It models external traffic arriving at a specified rate and usually works best for finding an API's saturation point.
 
-Đối với k6:
+In k6:
 
-- `constant-vus` / `ramping-vus` thuộc họ concurrency-driven, hữu ích khi muốn mô phỏng số client liên tục.
-- `constant-arrival-rate` / `ramping-arrival-rate` thuộc họ arrival-rate, hữu ích khi muốn kiểm định hệ thống tại RPS theo lịch.
-- Nếu VU được cấp không đủ, k6 báo `dropped_iterations`. Khi đó workload thực phát không đạt RPS đã đặt; không thể kết luận server đã chịu được mục tiêu.
+- `constant-vus` / `ramping-vus` are concurrency-driven, useful for modeling steady active clients.
+- `constant-arrival-rate` / `ramping-arrival-rate` are arrival-rate-driven, useful for testing scheduled RPS.
+- If allocated VUs are insufficient, k6 reports `dropped_iterations`. Actual offered load then fell short of configured RPS; you cannot claim the server sustained the target.
 
-**Coordinated omission** là hiện tượng hệ thống đo bỏ sót hoặc che độ trễ xuất hiện trong các khoảng mà tác nhân tải tự chậm theo server. Arrival-rate model giảm nguy cơ này, nhưng vẫn phải kiểm `dropped_iterations`, tình trạng saturation của load generator và độ chính xác lịch gửi.
+**Coordinated omission** occurs when a test system omits or masks latency spikes during intervals where the load driver slows down alongside the server. Arrival-rate models reduce this risk, though you must still watch `dropped_iterations`, load generator saturation, and schedule accuracy.
 
-### Ước lượng concurrency bằng Little's Law
+### Estimating Concurrency via Little's Law
 
-Trong hệ thống ổn định:
+In a stable system:
 
 ```text
 concurrent_in_flight ≈ arrival_rate × mean_response_time
 ```
 
-Ví dụ 500 request/giây với độ trễ trung bình 0,2 giây cho khoảng 100 request in-flight. Nếu độ trễ tăng lên 2 giây, số request in-flight có thể tiến tới 1.000 nếu không có giới hạn từ gateway/client; các request giữ body buffer khiến áp lực bộ nhớ tăng.
+For example, 500 requests/second at 0.2 s mean latency yields ~100 in-flight requests. If latency rises to 2 s, in-flight requests can climb toward 1,000 unless capped by the gateway/client; requests holding body buffers drive memory pressure upward.
 
-Công thức chỉ là mô hình ở trạng thái ổn định; khi server queueing, timeout hoặc từ chối tải, cần nhìn hàng đợi, response distribution và backlog thực.
+This formula applies to steady state; during queueing, timeouts, or load shedding, inspect actual queues, response distributions, and backlogs.
 
-## 6. Chuẩn bị môi trường đo tải an toàn
+## 6. Preparing a Safe Load Test Environment
 
-Một cuộc load test có thể gây gián đoạn tương tự spike traffic thật. Hãy làm rõ:
+A load test can disrupt systems just like a real traffic spike. Clarify upfront:
 
-1. **Phạm vi được phép:** hostname, tenant test, thời gian chạy, tốc độ tối đa, người điều phối, kill switch và kênh liên lạc khi có sự cố.
-2. **Môi trường cô lập:** ưu tiên staging/pre-production có cấu hình topology giống production; không gửi traffic vào đối tác hoặc vùng tài nguyên dùng chung không được phép.
-3. **Credentials giả:** shared secret, key ID và tenant riêng cho test, được cấp qua secret manager/env của runner; không hard-code khóa production vào script hoặc kho mã.
-4. **Dữ liệu giả và cleanup:** ID đơn hàng riêng cho mỗi request, idempotency key nếu business endpoint có side effect, khả năng rollback và giới hạn lượng dữ liệu phát sinh.
-5. **Replay store:** Redis/database test cô lập với production, có cấu hình atomicity/TTL/HA như mục tiêu; không dùng một in-memory set rồi kết luận multi-node replay an toàn.
-6. **Clock:** tất cả node dùng đồng hồ đồng bộ. Khi test timestamp expired/future có thể inject `Clock` trong môi trường chuyên dụng; không đổi giờ hệ điều hành production.
-7. **TLS và gateway:** test bằng hostname/trust store đúng, xác thực certificate; không dùng `-k` hoặc tắt TLS verification để làm kết quả “xanh”.
-8. **Quan sát:** CPU, memory/GC, event-loop/thread saturation, gateway latency, replay store RTT/errors, service timings và trạng thái load generator.
-9. **Điều kiện dừng:** tỉ lệ 5xx/timeouts vượt ngưỡng, OOM/restart, replay store quá tải, tài nguyên dùng chung bị ảnh hưởng hoặc unexpected side effects.
-10. **Giới hạn generator:** giám sát CPU, network, socket/FD, VU count, signer CPU và `dropped_iterations` để chắc chắn bottleneck không nằm tại máy phát tải.
+1. **Authorized scope:** hostnames, test tenants, test window, peak rate, test coordinator, kill switch, and incident contact channel.
+2. **Isolated environment:** prefer staging/pre-production with production-like topology; never send traffic to partners or unauthorized shared resources.
+3. **Synthetic credentials:** dedicated test shared secrets, key IDs, and tenants supplied via runner secret manager/env; never hardcode production keys in scripts or repos.
+4. **Synthetic data and cleanup:** unique order IDs per request, idempotency keys if business endpoints have side effects, rollback capability, and data growth caps.
+5. **Replay store:** test Redis/database isolated from production, configured with target atomicity/TTL/HA; never test with an in-memory set and claim multi-node replay safety.
+6. **Clocks:** all nodes clock-synchronized. To test expired/future timestamps, inject a test `Clock` in a dedicated environment; never alter production OS clocks.
+7. **TLS and gateway:** test with real hostnames/trust stores and certificate validation; never pass `-k` or disable TLS verification just to turn tests "green."
+8. **Observability:** CPU, memory/GC, event-loop/thread saturation, gateway latency, replay store RTT/errors, service timings, and load generator health.
+9. **Stop conditions:** 5xx/timeout rate exceeds threshold, OOM/restarts, replay store overload, impact on shared resources, or unexpected side effects.
+10. **Generator limits:** monitor CPU, network, sockets/FDs, VU counts, signer CPU, and `dropped_iterations` to ensure the generator itself is not the bottleneck.
 
-Nếu cần kiểm maximum sustainable throughput, **tăng tải từng bước** và dừng trước khi ảnh hưởng hệ thống ngoài phạm vi test. Một phép thử trên staging có DB hoặc Redis nhỏ hơn production có thể cho kết quả thấp hơn production; điều quan trọng là ghi rõ sự khác biệt, không ngoại suy tuyến tính thiếu căn cứ.
+When probing maximum sustainable throughput, **ramp stepwise** and stop before affecting systems outside test scope. Staging with a smaller DB or Redis than production may yield lower numbers; document differences explicitly rather than making unsubstantiated linear extrapolations.
 
-## 7. Ký request độc lập: điều kiện bắt buộc của valid load
+## 7. Independent Per-Request Signing: Mandatory for Valid Load
 
-Load generator phải đóng vai client thật. Một request thành công phải được tạo bằng:
+The load generator must behave like a real client. Every successful request must be built with:
 
-- **Body bytes xác định trước.** Không ký chuỗi A rồi dùng HTTP client serialize thành chuỗi B.
-- **Timestamp mới** theo format đã công bố, ví dụ UTC `2026-11-28T03:00:00Z`; đặt tại thời điểm gần khi gửi để tránh hết cửa sổ do queueing.
-- **Nonce mới và đủ uniqueness** trong namespace client/key, không tái sử dụng giữa VU, node phát tải và các lần chạy.
-- **Key ID/secret tương ứng** với client/tenant test và trạng thái hiệu lực của key.
-- **Canonical method/target/signed headers/body digest chính xác** theo cùng hợp đồng mà verifier áp dụng.
-- **Idempotency key** riêng nếu nghiệp vụ cần phân biệt retry với giao dịch mới; nonce HMAC không tự cung cấp idempotency.
+- **Deterministic body bytes beforehand.** Never sign string A and let the HTTP client serialize string B.
+- **Fresh timestamp** in the published format, e.g., UTC `2026-11-28T03:00:00Z`, generated close to send time so queueing does not expire it.
+- **Fresh, sufficiently unique nonce** within the client/key namespace, never reused across VUs, load nodes, or runs.
+- **Matching key ID/secret** for the test client/tenant and valid key state.
+- **Exact canonical method/target/signed headers/body digest** matching the verifier's contract.
+- **Separate idempotency key** if business logic must distinguish retries from new transactions; HMAC nonces do not provide idempotency by themselves.
 
-### Golden vector trước load test
+### Golden Vector Before Load Testing
 
-Trước khi bắn tải, dùng một bộ test vector bất biến để xác nhận client signer và server verifier cùng tính MAC từ đúng bytes:
+Before sending load, confirm with an immutable test vector that the client signer and server verifier compute MACs over identical bytes:
 
 ```text
-protocol:       HMAC-V1 (ví dụ)
+protocol:       HMAC-V1 (example)
 method:         POST
 raw-target:     /api/load/orders?source=synthetic
 content-type:   application/json
@@ -186,19 +186,19 @@ body-sha256:    hex(SHA256(UTF8(body)))
 signature:      base64(HMAC_SHA256(secret, UTF8(canonical)))
 ```
 
-Đây là **mô tả fixture**, không có MAC “đúng” cho tới khi ứng dụng cung cấp secret giả cụ thể và đặc tả canonical chính xác. Nên có golden vectors do signer **độc lập** tạo, bao gồm body UTF-8 đa byte, JSON khác whitespace, path/query percent-encoded và header đã ký với chữ hoa/thường. Nếu bộ sinh tải và server verifier dùng chung một canonicalizer đang lỗi, hai bên có thể cùng tính sai mà test vẫn đạt.
+This is a **fixture description**—there is no "valid" MAC until the application supplies a concrete test secret and exact canonical specification. Maintain golden vectors produced by an **independent** signer, including multi-byte UTF-8 bodies, varied JSON whitespace, percent-encoded paths/queries, and mixed-case signed headers. If the load generator and verifier share a buggy canonicalizer, both may compute the wrong answer while tests still pass.
 
-### Timestamp, queueing và giá trị nonce
+### Timestamps, Queueing, and Nonce Values
 
-Không sinh toàn bộ request đã ký **từ vài giờ trước**, sau đó mới đưa vào queue và bắn tải: request có thể bị `TIMESTAMP_EXPIRED` khi tới server. Cũng không dùng một nonce tĩnh cho toàn bộ suite. Trên nhiều load generator, phải có `RUN_ID` duy nhất cho lần chạy và định danh iteration/node để nonce không va chạm. Nếu contract bắt nonce là UUID, generator phải cấp UUID hợp lệ; ví dụ phía dưới chọn nonce ASCII opaque theo **hợp đồng test**, không giả định mọi API cho phép chuỗi bất kỳ.
+Do not pre-sign an entire batch of requests **hours ahead**, queue them, and fire them later: requests may arrive with `TIMESTAMP_EXPIRED`. Also never use a single static nonce for the whole suite. Across multiple load generators, include a unique `RUN_ID` per run plus runner/iteration identifiers so nonces never collide. If the contract mandates UUID nonces, emit valid UUIDs; the example below uses an opaque ASCII nonce per the **test contract**, without assuming every API permits arbitrary strings.
 
-Khi test lỗi replay, cần **cố tình gửi lại đúng timestamp, nonce, body, method, headers ký và chữ ký**. Ngược lại, khi đo throughput hợp lệ, **mỗi request** phải có nonce và MAC mới. Hai loại test không nên trộn dữ liệu hoặc reuse credential state không kiểm soát.
+When testing replay rejections, **intentionally resend the exact same timestamp, nonce, body, method, signed headers, and signature**. Conversely, when measuring valid throughput, **every request** must carry a fresh nonce and MAC. Keep datasets and credential state for the two test types isolated.
 
-## 8. Ví dụ k6: constant arrival rate với request HMAC hợp lệ
+## 8. k6 Example: Constant Arrival Rate with Valid HMAC Requests
 
-Ví dụ sau là một **kịch bản tham khảo** dùng k6. Nó giả định endpoint test `POST /api/load/orders?source=synthetic`, contract ký `HMAC-V1` như ở phần này, chấp nhận nonce chuỗi ASCII tối đa 128 ký tự và dùng shared secret fixture dạng chuỗi UTF-8. API thật phải có credential/route/body/permission tương ứng; không sao chép và chạy mà thiếu mapping contract.
+The following is a **reference k6 script**. It assumes test endpoint `POST /api/load/orders?source=synthetic`, signing contract `HMAC-V1` as shown in this section, ASCII nonces up to 128 characters, and a UTF-8 string test shared secret. Real APIs require matching credentials/routes/bodies/permissions; do not copy and run without mapping the contract.
 
-### 8.1. Canonical request của ví dụ
+### 8.1. Canonical Request for This Example
 
 ```text
 HMAC-V1
@@ -208,13 +208,13 @@ content-type:application/json
 x-client-id:load-client-a
 x-key-id:key-load-a
 x-timestamp:<UTC yyyy-MM-ddTHH:mm:ssZ>
-x-nonce:<nonce unique>
+x-nonce:<unique nonce>
 body-sha256:<lowercase SHA-256 hex of raw UTF-8 body>
 ```
 
-Tag là `Base64(HMAC_SHA256(testSecret, UTF8(canonicalRequest)))`. Trong ví dụ, hostname và scheme **không nằm trong hợp đồng ký**; nếu API của bạn ký `Host` hoặc scheme, hãy thêm chính xác cả hai vào contract và signer.
+The tag is `Base64(HMAC_SHA256(testSecret, UTF8(canonicalRequest)))`. Here hostname and scheme are **not in the signing contract**; if your API signs `Host` or scheme, add both consistently to contract and signer.
 
-### 8.2. Script k6 tham khảo
+### 8.2. Reference k6 Script
 
 ```javascript
 import http from "k6/http";
@@ -227,8 +227,8 @@ const BASE_URL = __ENV.BASE_URL;
 const TEST_SECRET = __ENV.TEST_HMAC_SECRET;
 const RUN_ID = __ENV.RUN_ID;
 
-// Thiếu dữ liệu test thì dừng, không tự sinh secret ngầm.
-// Không in TEST_SECRET vào thông báo, log hay summary.
+// Fail fast if test config is missing; never silently generate a secret.
+// Never print TEST_SECRET in errors, logs, or summaries.
 if (!BASE_URL || !TEST_SECRET || !RUN_ID) {
   throw new Error("Missing required test environment config");
 }
@@ -245,7 +245,7 @@ export const options = {
     },
   },
   thresholds: {
-    // Chỉ dùng cho workload dự kiến toàn bộ trả 201.
+    // Use only for workloads expected to return 201 for every request.
     http_req_failed: ["rate<0.01"],
     http_req_duration: ["p(95)<500", "p(99)<1000"],
     checks: ["rate>0.99"],
@@ -273,7 +273,7 @@ function sign(method, rawTarget, body, time, nonce) {
     "body-sha256:" + bodyHash,
   ].join("\n");
 
-  // Secret ASCII/UTF-8 fixture theo hợp đồng của bài.
+  // ASCII/UTF-8 fixture secret per this lesson's contract.
   const signature = crypto.hmac(
     "sha256", TEST_SECRET, canonical, "base64"
   );
@@ -289,13 +289,13 @@ function sign(method, rawTarget, body, time, nonce) {
 }
 
 export default function () {
-  // iterationInTest duy nhất trong một scenario của một test run.
-  // RUN_ID phải mới cho từng run; tenant/kho replay test phải cô lập.
+  // iterationInTest is unique within a scenario of a single test run.
+  // RUN_ID must be fresh per run; test tenant/replay store must be isolated.
   const index = exec.scenario.iterationInTest;
   const nonce = RUN_ID + "-" + String(index);
   const orderId = RUN_ID + "-order-" + String(index);
 
-  // Chính string này là byte UTF-8 sẽ được k6 gửi.
+  // This exact string provides the UTF-8 bytes k6 will send.
   const body = JSON.stringify({
     clientOrderId: orderId,
     amount: 1000,
@@ -316,92 +316,92 @@ export default function () {
 }
 ```
 
-### Những điều phải hiệu chỉnh trước khi dùng
+### Adjustments Required Before Running
 
-- `TEST_HMAC_SECRET` chỉ là khóa test; cấp vào process từ secret manager hoặc kênh cấu hình an toàn. Tránh lưu env dump, full request headers hoặc secret trong artifact CI. Hạn chế quyền truy cập máy chạy tải.
-- `RUN_ID` phải **khác giữa các lần chạy** và đủ ngắn để không vượt giới hạn nonce. Khi phân phối nhiều process k6 độc lập, RUN_ID cũng cần phân biệt từng process/shard hoặc áp dụng ID toàn cục không trùng. `iterationInTest` được dùng cho uniqueness trong một scenario của một test run, không phải ID toàn thế giới.
-- `BASE_URL` nên chỉ tới hostname HTTPS test đã được cấp phép; trust TLS certificate như client thật, không vô hiệu hóa verification.
-- `body` là string JSON được ký và được gửi **nguyên văn**. Nếu script chuyển sang `bodyValue`/serializer khác hoặc HTTP client tự biến đổi nội dung, phải bảo đảm bytes thực tế vẫn khớp.
-- `crypto.sha256`/`crypto.hmac` ở đây minh họa các API k6 crypto; kiểm phiên bản k6 đang dùng và kiểm golden vector trước đo tải. Đừng giải thích một `401` do signer sai là “server không chịu được tải”.
-- Endpoint test được giả định trả `201` và lưu mỗi `clientOrderId` khác nhau; cần có quota/dọn dữ liệu để tránh DB tăng không kiểm soát. Nếu endpoint không trả 201, thay assertions theo contract thực.
-- Các ngưỡng thời gian trong script **chỉ là số minh họa**, không phải SLO chuẩn. `http_req_duration` là thời gian request theo k6, không bao gồm toàn bộ thời gian chuẩn bị chữ ký trước HTTP call. Đo signer CPU riêng nếu cần.
-- Khi dùng nhiều scenario valid/invalid trong một file, không dùng `http_req_failed` chung để đánh giá lỗi cho cả workload âm tính, vì 401/403 cố ý có thể bị tính là failed.
+- `TEST_HMAC_SECRET` is strictly a test key; supply it from a secret manager or secure config channel. Avoid env dumps, full request headers, or secrets in CI artifacts. Restrict access to load runner machines.
+- `RUN_ID` must **differ across runs** and stay short enough to respect nonce limits. Across distributed k6 processes, `RUN_ID` must also distinguish process/shard or use a globally unique ID. `iterationInTest` is unique only within a scenario of one test run, not globally.
+- `BASE_URL` should point only to an authorized test HTTPS hostname; verify TLS certificates like a real client rather than disabling verification.
+- `body` is a JSON string signed and sent **verbatim**. If switching serializers or if an HTTP client modifies content, ensure the wire bytes still match.
+- `crypto.sha256`/`crypto.hmac` illustrate k6 crypto APIs; check your k6 version and verify golden vectors before running load. Do not blame a `401` caused by a buggy signer on "the server could not handle load."
+- The test endpoint is assumed to return `201` and persist distinct `clientOrderId` values; add quotas/cleanup to avoid unbounded DB growth. Adjust assertions if your endpoint returns another status.
+- Thresholds in the script are **purely illustrative**, not standard SLOs. `http_req_duration` measures k6 request duration, excluding pre-call signature preparation time. Measure signer CPU separately if needed.
+- When mixing valid and invalid scenarios in one file, never apply a blanket `http_req_failed` threshold across negative workloads where intentional 401/403s may count as failures.
 
-### 8.3. Tại sao nên đo riêng chi phí signer?
+### 8.3. Why Measure Signer Cost Separately?
 
-Trong một số test, máy tạo tải có thể tốn CPU cho JSON serialization, SHA-256 và HMAC. Khi signer không đủ mạnh, load generator không phát đạt arrival rate, dẫn đến kết luận sai về năng lực backend.
+In some tests, the load generator spends heavy CPU on JSON serialization, SHA-256, and HMAC. An underpowered signer cannot sustain the target arrival rate, yielding misleading conclusions about backend capacity.
 
-Nên đo CPU load generator, `dropped_iterations`, network throughput và thời gian sign. Có thể phân bổ signer vào nhiều máy/runner, nhưng phải giữ nonce unique xuyên các runner; nếu ký trước theo batch, bảo đảm timestamp không hết hạn trước khi gửi. Không loại bỏ việc ký từng request chỉ để đẩy RPS cao hơn nếu mục tiêu là đo valid HMAC API.
+Track load generator CPU, `dropped_iterations`, network throughput, and signing time. Distribute signers across multiple runners if needed while keeping nonces globally unique; if pre-signing in batches, ensure timestamps do not expire before dispatch. Never skip per-request signing just to inflate RPS when measuring valid HMAC APIs.
 
-## 9. Chạy tải theo các pha và hiểu kết quả
+## 9. Running Phased Load and Interpreting Results
 
-Không bắt đầu bằng một spike rất lớn rồi lấy số p99 duy nhất làm “capacity”. Một quy trình có thể lặp lại gồm:
+Do not start with a massive spike and treat a single p99 number as "capacity." A repeatable sequence includes:
 
-| Pha | Đặc điểm | Mục đích |
+| Phase | Characteristics | Purpose |
 | --- | --- | --- |
-| **Smoke / correctness** | Lưu lượng rất thấp, signed vector biết trước | Xác nhận TLS, signer, canonical bytes, credential, nonce, quyền và handler đúng. |
-| **Warm-up** | Vừa đủ làm nóng JIT/connection pools/cache | Tách cold start khỏi steady-state; quan sát cache/key lookup. |
-| **Baseline** | Tải thấp, giữ ổn định | Đo latency nền, CPU, memory, Redis RTT và expected status. |
-| **Ramp-up** | Tăng arrival rate có kiểm soát | Tìm điểm p99 bắt đầu tăng và các tài nguyên bão hòa. |
-| **Steady/target** | Giữ RPS mục tiêu đủ lâu | Xác định khả năng duy trì SLO và error budget. |
-| **Peak / stress** | Vượt mục tiêu trong giới hạn an toàn | Xác định điểm bão hòa, chính sách 429/503 và recovery. |
-| **Spike** | Tăng đột ngột rồi giảm | Kiểm autoscaling, connection pools, backpressure và queue draining. |
-| **Soak** | Tải vừa hoặc cao trong thời gian dài | Tìm heap/direct memory leak, replay key accumulation, GC, pool exhaustion. |
-| **Recovery** | Giảm về baseline và quan sát | Kiểm queue, p99, CPU, memory, Redis TTL và số request treo trở lại bình thường. |
+| **Smoke / correctness** | Very low traffic, known signed vectors | Confirm TLS, signer, canonical bytes, credentials, nonces, permissions, and handlers work. |
+| **Warm-up** | Enough traffic to warm JIT/connection pools/caches | Separate cold start from steady state; observe cache/key lookups. |
+| **Baseline** | Low, steady load | Measure baseline latency, CPU, memory, Redis RTT, and expected statuses. |
+| **Ramp-up** | Controlled arrival-rate increase | Find where p99 begins climbing and which resources saturate. |
+| **Steady/target** | Hold target RPS long enough | Confirm ability to sustain SLOs and error budgets. |
+| **Peak / stress** | Exceed target within safe bounds | Locate saturation point, 429/503 policies, and recovery. |
+| **Spike** | Sudden surge followed by drop | Test autoscaling, connection pools, backpressure, and queue draining. |
+| **Soak** | Moderate or high load over extended duration | Detect heap/direct memory leaks, replay key growth, GC issues, pool leaks. |
+| **Recovery** | Drop back to baseline and observe | Verify queues, p99, CPU, memory, Redis TTLs, and in-flight requests normalize. |
 
-Các pha có thể chạy trong cùng một bài test hoặc chia thành nhiều test riêng. Kịch bản lỗi hạ tầng (ví dụ mất replay store) nên chạy trong **môi trường kiểm soát và có chuẩn bị**, không tự gây outage trên môi trường có người dùng thật.
+Phases can run inside one script or as separate runs. Infrastructure fault scenarios (such as dropping the replay store) belong in **controlled, prepared environments**, never inducing outages where real users operate.
 
-Đối với kết quả steady-state, xác định thời gian warm-up bị loại khỏi phép thống kê hoặc được báo riêng. Luôn ghi lại thời gian bắt đầu/kết thúc, thay đổi cấu hình giữa các run, phiên bản application/gateway và điều kiện môi trường.
+For steady-state metrics, exclude or report the warm-up window separately. Always record start/end timestamps, configuration changes between runs, application/gateway versions, and environment conditions.
 
-## 10. Ma trận workload: hợp lệ và âm tính
+## 10. Workload Matrix: Valid and Negative
 
-Một bộ load test có chất lượng cần thể hiện các tình huống khác nhau mà không làm rối ý nghĩa metric.
+A high-quality load test suite exercises diverse scenarios without muddying metric semantics.
 
-| Workload | Cách tạo dữ liệu | Chỉ số cần assert |
+| Workload | Data Construction | Metrics/Assertions Needed |
 | --- | --- | --- |
-| **Valid HMAC** | Timestamp mới, nonce mới, signature và authority đúng | 2xx, business success, p95/p99, accepted RPS, nonce collisions bằng 0. |
-| **Body tampering** | Ký body A rồi gửi body B | 401, không có side effect, metric `signature_mismatch` tăng. |
-| **Header/URI mutation** | Ký target/header A rồi gửi B; route vẫn có handler | 401 nếu trường đó thuộc hợp đồng ký; không vào handler. |
-| **Malformed signature** | Base64 sai hoặc tag length sai | 401; bị phân loại parse/format, không nhất thiết tăng compare mismatch. |
-| **Expired/future timestamp** | Ký thật trên timestamp nằm ngoài cửa sổ | 401; không nhầm với test giữ signature cũ rồi sửa timestamp. |
-| **Nonce replay** | Gửi lại cùng một signed request | Chỉ request đầu tiên được phép qua nonce guard; request sau bị chặn. |
-| **Concurrent nonce race** | Gửi cùng nonce/signature gần đồng thời qua nhiều node | **Nhiều nhất một** request được chấp nhận trong cùng namespace/cửa sổ. |
-| **Key rotation** | Dùng active, verify-only, revoked key theo fixture | Chấp nhận/từ chối đúng policy, không dùng key sai tenant. |
-| **Cross-tenant key** | Claim tenant A nhưng dùng credential B | Không cấp principal A, không có side effect. |
-| **Authorization denied** | HMAC đúng với client chỉ có quyền đọc | 403, tách khỏi authentication 401. |
-| **Body quá lớn** | Gửi hơn body limit thực | 413, không OOM; đo memory và gateway/body limits. |
-| **Rate limited** | Bắn vượt quota test đã quy định | 429/contract, không bị crash, không tạo side effect ngoài quota. |
-| **Replay store unavailable** | Inject timeout/lỗi trên môi trường test | Fail closed, response hạ tầng đúng, không chấp nhận request. |
-| **Client cancellation** | Hủy kết nối khi body chưa gửi đủ | Cleanup body buffer, không cấp authentication, không rò rỉ tài nguyên. |
-| **Proxy rewrite** | Path/query/header/body qua gateway production-like | MAC pass/fail đúng hợp đồng ký, không bypass header forwarding. |
+| **Valid HMAC** | Fresh timestamp, fresh nonce, valid signature and authority | 2xx, business success, p95/p99, accepted RPS, zero nonce collisions. |
+| **Body tampering** | Sign body A, send body B | 401, zero side effects, `signature_mismatch` metric rises. |
+| **Header/URI mutation** | Sign target/header A, send B; route still resolves to handler | 401 if field is in signing contract; handler never invoked. |
+| **Malformed signature** | Invalid Base64 or wrong tag length | 401; classified under parse/format, not necessarily compare mismatch. |
+| **Expired/future timestamp** | Validly signed with out-of-window timestamp | 401; never conflate with reusing an old signature while editing the timestamp. |
+| **Nonce replay** | Resend the exact same signed request | Only the first request passes the nonce guard; subsequent ones fail. |
+| **Concurrent nonce race** | Send same nonce/signature near-simultaneously across nodes | **At most one** request accepted in that namespace/window. |
+| **Key rotation** | Active, verify-only, and revoked keys per fixture | Accepted/rejected per policy, no cross-tenant key misuse. |
+| **Cross-tenant key** | Claim tenant A using credential B | No principal A granted, zero side effects. |
+| **Authorization denied** | Valid HMAC for a read-only client | 403, distinct from authentication 401. |
+| **Body too large** | Exceed real body limit | 413, no OOM; verify memory and gateway/body limits. |
+| **Rate limited** | Exceed test quota | 429/contract, no crash, no side effects past quota. |
+| **Replay store unavailable** | Inject timeout/error in test environment | Fail closed, proper infrastructure status, never accept request. |
+| **Client cancellation** | Disconnect mid-body upload | Body buffer cleaned up, no auth granted, zero resource leaks. |
+| **Proxy rewrite** | Path/query/header/body through production-like gateway | MAC passes/fails per contract, no header-forwarding bypass. |
 
-**Phân loại thất bại:** 401/403 ở workload âm tính có thể là *test passed*. Đối với valid load, 401/replay/403 là lỗi nghiêm trọng của fixture hoặc hệ thống. Báo cáo phải lưu expected outcome theo scenario, không cộng gộp đơn thuần phần trăm 2xx toàn bộ.
+**Failure classification:** 401/403 in negative workloads can mean *test passed*. In valid load, 401/replay/403 indicates a serious fixture or system bug. Reports must track expected outcomes by scenario rather than aggregating one overall 2xx percentage.
 
-### Test concurrency chống replay phải thật sự đồng thời
+### Concurrency Anti-Replay Tests Must Be Truly Concurrent
 
-Hai request cùng nonce gửi **nối tiếp** chỉ chứng minh store nhận ra replay sau khi ghi thành công; không kiểm chứng race. Cần tạo barrier/đồng bộ launch từ nhiều runner/node, gửi request gần đồng thời vào nhiều instance cùng dùng replay store, và assert nhiều nhất một request vượt guard. Nếu code dùng cặp `EXISTS` rồi `SET` không nguyên tử, hai verifier có thể cùng nhìn thấy “chưa tồn tại”.
+Sending two requests with the same nonce **sequentially** proves only that the store detects replays after a successful write—not race safety. Use synchronized launch barriers across multiple runners/nodes hitting multiple instances sharing the replay store concurrently, and assert at most one passes the guard. If code uses non-atomic `EXISTS` then `SET`, two verifiers can both observe "absent."
 
-Khi hai request đều có thể đã tới handler, hãy kiểm **side effect** (số record tạo, transaction được thực thi), không chỉ HTTP status. Rate limiter ở gateway có thể chặn một request trước khi verifier; để kết luận tính nguyên tử nonce cần đảm bảo cả hai request **thật sự tới cùng replay protection policy**.
+When both requests could plausibly reach the handler, verify **side effects** (created records, executed transactions), not just HTTP status. A gateway rate limiter could block one request before the verifier; to prove nonce atomicity, ensure both requests **actually hit the anti-replay policy**.
 
-## 11. Metric, tracing và định nghĩa kết quả
+## 11. Metrics, Tracing, and Result Definitions
 
-### Các nhóm số liệu quan trọng
+### Key Metric Groups
 
-| Lớp | Metrics | Cách diễn giải |
+| Layer | Metrics | Interpretation |
 | --- | --- | --- |
-| Load generator | Scheduled iterations, completed iterations, `dropped_iterations`, active VUs, CPU/network | Generator có phát được arrival rate đã đặt hay không? |
-| Client HTTP | Success/failure theo scenario, p50/p95/p99, timeout, connection/TLS issues | Trải nghiệm nhìn từ bên ngoài. |
-| Gateway | RPS, status split, WAF/rate-limit decisions, upstream time, TLS handshake, queues | Request có bị từ chối/chậm trước backend? |
-| Authentication | `accepted/rejected/error` theo reason, total duration/stage timers | Bao nhiêu attempt qua verifier và thất bại ở đâu? |
-| HMAC compare | `match/mismatch` count, thời gian SHA-256/HMAC | Có sai canonical/signature và CPU crypto có là bottleneck? |
-| Credentials | Key cache hit/miss, key lookup latency, verify-only/revoked status | Key rotation/cache có ảnh hưởng p99? |
-| Replay store | Atomic reserve success/duplicate/error, RTT p95/p99, Redis CPU/memory/key count/eviction | Chống replay còn đúng và store có bão hòa? |
-| Runtime | CPU usage/throttling, JVM heap/direct memory, allocation, GC, thread/event-loop queues | Có bão hòa hay memory leak không? |
-| Business | Handler latency, DB pool, transaction rate, idempotency conflicts | Bottleneck có nằm ngoài authentication? |
+| Load generator | Scheduled iterations, completed iterations, `dropped_iterations`, active VUs, CPU/network | Did the generator sustain the configured arrival rate? |
+| Client HTTP | Success/failure by scenario, p50/p95/p99, timeouts, connection/TLS issues | External caller experience. |
+| Gateway | RPS, status split, WAF/rate-limit decisions, upstream time, TLS handshake, queues | Were requests rejected or delayed before the backend? |
+| Authentication | `accepted/rejected/error` by reason, total duration/stage timers | How many attempts hit the verifier and where did they fail? |
+| HMAC compare | `match/mismatch` counts, SHA-256/HMAC duration | Are canonical/signature errors occurring and is crypto CPU a bottleneck? |
+| Credentials | Key cache hit/miss, key lookup latency, verify-only/revoked states | Do key rotation/caching affect p99? |
+| Replay store | Atomic reserve success/duplicate/error, RTT p95/p99, Redis CPU/memory/key count/evictions | Is anti-replay intact and is the store saturated? |
+| Runtime | CPU usage/throttling, JVM heap/direct memory, allocations, GC, thread/event-loop queues | Is there saturation or a memory leak? |
+| Business | Handler latency, DB pool, transaction rate, idempotency conflicts | Is the bottleneck outside authentication? |
 
-### Công thức quan trọng
+### Key Ratios
 
-Gọi `N_valid` là request HMAC hợp lệ đã được phát thực tế và `N_success` là request hợp lệ xử lý đúng:
+Let `N_valid` be valid HMAC requests actually sent and `N_success` valid requests handled properly:
 
 ```text
 valid_success_ratio = N_success / N_valid
@@ -413,9 +413,9 @@ replay_rejection_ratio =
     nonce_replay_rejected / nonce_guard_attempts
 ```
 
-**Mẫu số phải cùng scope.** `compare_match + compare_mismatch` chỉ gồm những request thực sự đi tới bước so sánh MAC. Missing header, malformed signature, unknown key hoặc expired timestamp bị chặn sớm không nhất thiết nằm trong đó. `nonce_guard_attempts` chỉ gồm request thực sự tới bước reserve; đừng lấy tất cả request qua gateway làm mẫu số.
+**Denominators must match the scope.** `compare_match + compare_mismatch` includes only requests reaching MAC comparison. Missing headers, malformed signatures, unknown keys, or expired timestamps blocked early do not belong in it. `nonce_guard_attempts` includes only requests reaching reservation—never divide by total gateway requests.
 
-Một mô hình có thể hiển thị tách:
+A breakdown can display:
 
 ```text
 offered_RPS      = iterations scheduled per second
@@ -425,11 +425,11 @@ accepted_RPS     = HMAC-authenticated requests accepted per second
 business_RPS     = successful business actions per second
 ```
 
-Trong steady-state, các tốc độ có thể gần nhau; khi queue/tail latency tăng, các giá trị có thể chênh nhau. Không dùng số `http_reqs` riêng lẻ làm kết luận capacity nếu `dropped_iterations` tăng hoặc load generator đã bão hòa.
+In steady state, these rates converge; as queues/tail latency grow, they diverge. Never cite `http_reqs` alone as capacity if `dropped_iterations` climbed or the load generator saturated.
 
-## 12. Đo từng stage trong Micrometer và Prometheus
+## 12. Measuring Each Stage in Micrometer and Prometheus
 
-Ví dụ các meter ứng dụng:
+Example application meters:
 
 ```text
 hmac_authentication_duration_seconds_bucket{route="load_orders",le="..."}
@@ -439,9 +439,9 @@ hmac_replay_reservation_total{route="load_orders",result="duplicate"}
 hmac_replay_store_errors_total{route="load_orders",reason="timeout"}
 ```
 
-Tên trên là ví dụ cho Prometheus exporter; tên cuối cùng phụ thuộc cấu hình Micrometer và phiên bản registry. Timer muốn có `_bucket` phải được bật histogram phù hợp; không thể tính p99 từ riêng `sum/count`.
+These names illustrate Prometheus exporter output; final names depend on Micrometer config and registry version. Timers need histograms enabled to emit `_bucket`; p99 cannot be computed from `sum/count` alone.
 
-PromQL cho p99 authentication nếu histogram đã được bật:
+PromQL for authentication p99 once histograms are enabled:
 
 ```promql
 histogram_quantile(
@@ -452,7 +452,7 @@ histogram_quantile(
 )
 ```
 
-Tỷ lệ MAC mismatch trong số compare:
+MAC mismatch ratio among comparisons:
 
 ```promql
 sum by (route) (
@@ -467,211 +467,211 @@ clamp_min(
 )
 ```
 
-Khi route có ít request, ratio không có nhiều ý nghĩa. Cần hiển thị cả volume/mẫu số và quy định điều kiện tối thiểu trước khi cảnh báo. Những nhãn được chấp nhận nên thuộc tập hữu hạn do server kiểm soát: route ID, stage, outcome, reason enum. **Không** dùng shared secret, key ID, raw nonce, signature, body digest, URI/query, tenant/client ID vô hạn hoặc request ID làm metric labels.
+When a route has low volume, ratios are noisy. Display volume/denominator alongside and enforce minimum thresholds before alerting. Acceptable labels belong to server-controlled bounded sets: route ID, stage, outcome, reason enum. **Never** use shared secrets, key IDs, raw nonces, signatures, body digests, URIs/queries, unbounded tenant/client IDs, or request IDs as metric labels.
 
-Log/correlation an toàn có thể có `request_id` do ingress tạo, route ID, outcome và reason enum. Không in full canonical string, secret, raw body, `X-Signature` hoặc request headers để debug load test.
+Safe correlation logs may include ingress-generated `request_id`, route ID, outcome, and reason enum. Never print full canonical strings, secrets, raw bodies, `X-Signature`, or request headers to debug load tests.
 
-## 13. Xác định bottleneck theo biểu hiện thực tế
+## 13. Diagnosing Bottlenecks from Real Symptoms
 
-Khi tải tăng, HMAC primitive có thể không phải nguyên nhân đầu tiên. Cần dùng stage timers, runtime metrics và môi trường kiểm soát để phân biệt:
+Under rising load, the HMAC primitive may not be the first bottleneck. Use stage timers, runtime metrics, and controlled environments to distinguish:
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xác minh |
+| Symptom | Causes to Investigate | How to Verify |
 | --- | --- | --- |
-| CPU tăng theo body size, `body_digest` tăng | SHA-256 body, deserialize, copy buffer | Profile CPU và allocation; so input sizes. |
-| CPU tăng ngay cả body 0 byte | Canonicalization, `Mac.getInstance/init`, regex/parse header, framework overhead | Microbenchmark JMH và CPU profiler. |
-| Heap/GC tăng theo concurrency và body size | Buffer body lặp, object graph JSON, caches, quá nhiều in-flight | Đo allocation/GC, size limits và concurrency. |
-| Direct memory tăng trên WebFlux | Pooled `DataBuffer` không release hoặc cache không giới hạn | Kiểm cancel/error paths và leak detection trong lab. |
-| p99 cao nhưng CPU thấp | Redis/network/key store RTT, connection queue | Stage latency, pool metrics, network tracing. |
-| 401 signature tăng sau gateway deploy | URI/query/header/body rewrite lệch hợp đồng | Golden vectors qua gateway với request giả. |
-| 401 replay tăng trong **valid load** | Nonce trùng giữa VUs/runs, test retry reuse hoặc store namespace sai | Kiểm RUN_ID, nonce generator, số request accepted. |
-| Key rejected tăng khi rotation | Cache stale/revocation, mismatched key ID/tenant | Kiểm fixture active/verify-only và cache invalidation. |
-| 403 tăng | Authority mapping hoặc policy thay đổi | Tách authorization khỏi MAC và key lookup. |
-| `dropped_iterations` tăng, server CPU chưa cao | Load generator thiếu VUs/CPU, signer nặng, network sender bottleneck | Scale generator theo quyền test và đo client resource. |
-| 429 tăng | Rate limiter/quota áp dụng trước verifier | Xác định scope quota và phân biệt test rate-limit với valid capacity. |
-| Timeout/503 khi Redis lỗi | Replay store bị bão hòa, pool timeout hoặc failure injection | Xác nhận fail-closed; không chấp nhận request. |
+| CPU scales with body size, `body_digest` rises | Body SHA-256, deserialization, buffer copying | CPU and allocation profiling; compare input sizes. |
+| CPU rises even at 0-byte bodies | Canonicalization, `Mac.getInstance/init`, regex/header parse, framework overhead | JMH microbenchmarks and CPU profiler. |
+| Heap/GC climbs with concurrency and body size | Repeated body buffering, JSON object graphs, caches, excessive in-flight requests | Measure allocation/GC, size caps, and concurrency. |
+| Direct memory climbs on WebFlux | Unreleased pooled `DataBuffer`s or unbounded caches | Check cancel/error paths and lab leak detection. |
+| High p99 despite low CPU | Redis/network/key store RTT, connection queues | Stage latencies, pool metrics, network tracing. |
+| 401 signatures spike after gateway deploy | URI/query/header/body rewrite broke contract | Run golden vectors through gateway with synthetic requests. |
+| 401 replays spike in **valid load** | Nonce collisions across VUs/runs, test retries reusing nonces, wrong store namespace | Check `RUN_ID`, nonce generator, accepted counts. |
+| Key rejections rise during rotation | Cache staleness/revocation, mismatched key ID/tenant | Check active/verify-only fixtures and cache invalidation. |
+| 403s rise | Authority mapping or policy changed | Separate authorization from MAC and key lookup. |
+| `dropped_iterations` rises while server CPU is moderate | Generator lacks VUs/CPU, heavy signer, network sender bottleneck | Scale authorized generators and monitor client resources. |
+| 429s rise | Pre-verifier rate limiter/quota | Check quota scope; separate rate-limit tests from valid capacity. |
+| Timeouts/503s on Redis errors | Replay store saturated, pool timeouts, or fault injection | Confirm fail closed; never accept requests. |
 
-**Không bật mode “skip HMAC verify” rồi lấy kết quả đó làm năng lực của hệ thống bảo mật.** Có thể dùng một baseline endpoint không HMAC như phép đo overhead tương đối trong lab, nhưng phải đặt nhãn rõ và không so sánh thay thế valid authenticated throughput.
+**Never turn on a "skip HMAC verify" mode and publish those numbers as the security system's capacity.** You may run a non-HMAC baseline endpoint in the lab to measure relative overhead, provided it is labeled explicitly and never substituted for valid authenticated throughput.
 
-## 14. Spring MVC so với WebFlux khi bị tải
+## 14. Spring MVC vs. WebFlux Under Load
 
 ### Spring MVC / Servlet
 
-- `OncePerRequestFilter` có thể xác minh HMAC trước `AuthorizationFilter`. Kiểm vị trí filter trong `SecurityFilterChain` và đảm bảo không auto-register thêm như một Servlet filter gây chạy hai lần.
-- Body theo `ServletInputStream` thường bị tiêu thụ khi đọc. Với request ký body, verifier phải dùng wrapper phát lại có giới hạn nếu controller còn cần `@RequestBody`; `ContentCachingRequestWrapper` không tự biến input stream đã tiêu thụ thành replayable stream.
-- Thread-per-request hoặc thread pool blocking có thể bão hòa khi replay store/credential lookup chậm. Theo dõi request threads, connection pool, queue và timeout.
-- Benchmark qua `MockMvc` có thể kiểm correctness/security chain, nhưng không thay cho HTTP load test qua Servlet container và gateway thực.
+- `OncePerRequestFilter` can verify HMAC before `AuthorizationFilter`. Check filter order in `SecurityFilterChain` and ensure it is not also auto-registered as a Servlet filter causing double execution.
+- `ServletInputStream` bodies are consumed on read. When signing the body, the verifier needs a bounded replayable wrapper if the controller still reads `@RequestBody`; `ContentCachingRequestWrapper` does not automatically turn a consumed stream into a replayable stream.
+- Thread-per-request or blocking pools can saturate if the replay store or credential lookup slows down. Watch request threads, connection pools, queues, and timeouts.
+- `MockMvc` tests security chains/correctness, yet cannot replace HTTP load tests through a real Servlet container and gateway.
 
 ### Spring WebFlux / Reactive
 
-- Body là `Flux<DataBuffer>`. Khi verifier đọc body, cần cache/decorator có hạn mức và quản lý reference-counted pooled buffers; không giả định Flux có thể subscribe lại để đọc cùng dữ liệu.
-- `ReactiveSecurityContextHolder` dùng Reactor Context, không sử dụng `SecurityContextHolder` ThreadLocal của Servlet để xác thực principal reactive.
-- Gọi Redis hoặc credential DB **blocking** trên event loop có thể làm p99 tăng và kéo nhiều request xuống cùng lúc; dùng reactive driver hoặc bounded scheduler có chủ đích.
-- Khi đo bằng reactive operator, `Timer.Sample` phải được stop khi stream complete/error/cancel, không chỉ lúc tạo `Mono`. Phải kiểm hành vi retry/resubscribe để không đếm metric hai lần.
-- `WebTestClient.bindToApplicationContext(...)` hữu ích cho integration correctness, nhưng không đo TLS/gateway network path. Dùng client HTTP thực cho full load test.
+- Body is `Flux<DataBuffer>`. When the verifier reads the body, apply a bounded cache/decorator and manage reference-counted pooled buffers; never assume `Flux` can be re-subscribed to read the same bytes.
+- `ReactiveSecurityContextHolder` uses Reactor Context—never use Servlet's `ThreadLocal` `SecurityContextHolder` to authenticate reactive principals.
+- Calling **blocking** Redis or credential DBs on the event loop spikes p99 and stalls many concurrent requests at once; use reactive drivers or intentionally bounded schedulers.
+- With reactive operators, stop `Timer.Sample` on stream completion/error/cancellation, not only upon `Mono` creation. Check retry/resubscription behavior so metrics are not double-counted.
+- `WebTestClient.bindToApplicationContext(...)` verifies integration correctness but skips TLS/gateway network paths. Use real HTTP clients for full load tests.
 
-**Không suy ra WebFlux luôn nhanh hơn MVC.** Hiệu năng phụ thuộc body size, số downstream blocking, Redis RTT, GC, event loop/thread pool và gateway. Thay stack chỉ nên được quyết định bởi kiến trúc và phép đo thực.
+**Never conclude WebFlux is always faster than MVC.** Performance depends on body size, blocking downstreams, Redis RTT, GC, event loop/thread pools, and gateway. Platform decisions belong to architecture and real measurements.
 
-## 15. TLS termination, proxy và canonical request dưới tải
+## 15. TLS Termination, Proxies, and Canonical Requests Under Load
 
-Một gateway có thể làm sai signature ngay cả khi TLS hoạt động bình thường:
+A gateway can break signatures even while TLS works smoothly:
 
-- Strip prefix `/public`, reorder query, decode `%2F` hoặc chuyển `+` thành `%20`.
-- Thay `Host`, scheme `https` thành `http` trên upstream, truyền `Forwarded`/`X-Forwarded-*`.
-- Chuẩn hóa signed headers, thay `Content-Type`, gộp duplicate headers hoặc thay body encoding.
-- Nén/giải nén, buffer, chuyển HTTP/2 ở client sang HTTP/1.1 ở upstream.
-- Retry request có side effect sau upstream timeout, khiến nonce đã sử dụng bị gửi lại.
+- Stripping `/public` prefixes, reordering queries, decoding `%2F`, or turning `+` into `%20`.
+- Rewriting `Host`, downgrading `https` to `http` upstream, or passing `Forwarded`/`X-Forwarded-*`.
+- Normalizing signed headers, altering `Content-Type`, coalescing duplicate headers, or altering body encoding.
+- Compressing/decompressing, buffering, or translating client HTTP/2 to upstream HTTP/1.1.
+- Retrying side-effecting requests after upstream timeouts, re-sending an already-consumed nonce.
 
-Load test phải xác định verifier dùng **public canonical target** hay target backend nhìn thấy. Nếu gateway xác minh trước rewrite, backend cần xác thực gateway và các identity assertions; không được tin một header “đã xác thực” do client tùy ý gửi.
+Load tests must verify whether the verifier checks the **public canonical target** or the backend-observed target. If the gateway verifies before rewriting, the backend must authenticate the gateway and its identity assertions; never trust an arbitrary client-sent "authenticated" header.
 
-### Test qua hai đường
+### Testing Both Paths
 
-1. **Direct backend (lab):** xác nhận verifier/canonicalizer chạy đúng với request-target ở backend và đo overhead không có gateway.
-2. **Gateway end-to-end:** gửi đúng public URL bằng TLS/mTLS thật, qua cấu hình rewrite/forwarding đang dùng, giữ nguyên body bytes theo hợp đồng và kiểm chữ ký.
+1. **Direct backend (lab):** confirms the verifier/canonicalizer works on backend request-targets and measures non-gateway overhead.
+2. **Gateway end-to-end:** sends the exact public URL over real TLS/mTLS through active rewrite/forwarding configs, keeping contract body bytes intact and verifying signatures.
 
-Nếu kết quả khác nhau, kiểm hợp đồng đường đi: direct backend và gateway có thể dùng URI khác; hãy dùng golden vectors được thiết kế cho từng điểm nhìn. **Không loại bớt signed URI/header/body** chỉ để làm tỉ lệ 401 giảm sau proxy.
+If outcomes differ, inspect path contracts: direct backend and gateway may see different URIs; build golden vectors tailored to each vantage point. **Never strip signed URI/headers/body** just to lower 401 rates behind a proxy.
 
-Khi kiểm TLS, client phải xác minh certificate/hostname và gateway nên xác minh upstream certificate; không cho fallback từ HTTPS/mTLS sang HTTP plaintext để “cải thiện throughput” nếu risk policy yêu cầu mã hóa hop nội bộ.
+When testing TLS, clients must validate server certificates/hostnames and the gateway should validate upstream certificates; never fall back from HTTPS/mTLS to plaintext HTTP to "boost throughput" when risk policy mandates encrypted internal hops.
 
-## 16. Key rotation, multi-client và multi-tenant dưới tải
+## 16. Key Rotation, Multi-Client, and Multi-Tenant Under Load
 
-Trong hệ thống có nhiều shared secret, mục tiêu không chỉ là throughput mà còn là **không lẫn credential scope** khi đồng thời có nhiều tenant/client và một số key đang rotate.
+In systems with multiple shared secrets, the goal is not only throughput but **zero credential-scope leakage** when many tenants/clients run concurrently and some keys rotate.
 
-| Scenario | Thiết kế fixture | Bất biến cần chứng minh |
+| Scenario | Fixture Design | Invariant to Prove |
 | --- | --- | --- |
-| Một client, một active key | Nhiều request hợp lệ có nonce khác nhau | Không có false rejection do concurrency hoặc cache. |
-| Nhiều client/tenant | Secret và authority riêng từng tenant | Không rò principal/authority giữa các request song song. |
-| Key rotation overlap | Key hiện hành và key verify-only hợp lệ trong cửa sổ | Kết quả xác minh đúng policy, cache không gây false 401. |
-| Revoke key dưới tải | Dừng chấp nhận key theo SLA revocation đã thỏa thuận | Không giữ stale key vô hạn vì cache; không fail open. |
-| Unknown key burst | Nhiều key ID không tồn tại được tạo trong lab | Giới hạn lookup/negative-cache và tránh DB/KMS quá tải. |
-| Cross-tenant key claim | Client khai tenant A nhưng dùng key tenant B | Không được cấp principal A dù kết quả lookup sai phạm vi. |
-| Authorization policy change | HMAC đúng, authority thay đổi theo fixture | Response 403 đúng, side effect không xuất hiện. |
+| Single client, one active key | Many valid requests with distinct nonces | No false rejections from concurrency or caching. |
+| Multiple clients/tenants | Dedicated secrets and authorities per tenant | Zero principal/authority leakage across parallel requests. |
+| Key rotation overlap | Current key and verify-only key valid in window | Verification follows policy; caching causes zero false 401s. |
+| Key revocation under load | Stop accepting key within agreed revocation SLA | Never retain stale keys indefinitely in cache; never fail open. |
+| Unknown key burst | Many nonexistent key IDs generated in lab | Bounded lookups/negative cache; avoid DB/KMS overload. |
+| Cross-tenant key claim | Client claims tenant A using tenant B's key | Principal A never granted even if lookup scope misfired. |
+| Authorization policy change | Valid HMAC, authority changed in fixture | Exact 403 response, zero side effects. |
 
-**Credential caching** có thể cải thiện performance nhưng phải có bounded cache, TTL/invalidation và giới hạn staleness theo yêu cầu revoke. Một `Mac` object không nên được dùng chung giữa thread/request: JCA `Mac` có state, không mặc định thread-safe; tái dùng state quá lâu cũng có thể giữ key cũ sau rotation.
+**Credential caching** improves performance but requires bounded caches, TTL/invalidation, and staleness bounds matching revocation SLAs. Never share a `Mac` object across threads/requests: JCA `Mac` is stateful and not thread-safe by default; holding state too long also risks retaining old keys past rotation.
 
-Khi mô phỏng multi-tenant, không dùng client/tenant/key ID thô làm Prometheus label vì cardinality và rủi ro lộ thông tin. Muốn khoanh sự cố một tenant cụ thể, dùng audit/tracing có quyền truy cập hạn chế thay vì tăng số time series vô hạn.
+During multi-tenant simulations, never put raw client/tenant/key IDs in Prometheus labels due to cardinality and exposure risks. To debug a specific tenant incident, use access-controlled audits/tracing instead of unbounded time series.
 
-## 17. Nonce store, TTL và failure injection
+## 17. Nonce Store, TTL, and Failure Injection
 
-Hệ thống anti-replay thường ghi nonce sau khi kiểm MAC/freshness, bằng thao tác nguyên tử kiểu:
+Anti-replay systems typically record nonces after MAC/freshness verification via an atomic operation like:
 
 ```text
 SET replay:<tenant>:<client>:<keyId>:<nonce> 1 NX PX <ttlMillis>
 ```
 
-Đây là ví dụ syntax Redis; key scope và TTL do ứng dụng định nghĩa. Một thao tác kiểm tra riêng `EXISTS` rồi mới `SET` có race khi request đi tới nhiều node.
+This is an example Redis syntax; exact key scoping and TTL are application-defined. Checking `EXISTS` separately before `SET` introduces races across multiple nodes.
 
-Các trường hợp cần đưa vào load test:
+Include these cases in load tests:
 
-- **Healthy:** 100% nonce mới trong valid load, reserve thành công, TTL đúng.
-- **Concurrent replay:** hai node dùng cùng nonce, tối đa một request được chấp nhận; phải đo downstream side effects.
-- **Store latency injection:** RTT tăng; theo dõi p95/p99 authentication, concurrency và connection pool.
-- **Timeout/unavailable:** verifier fail closed, không chuyển sang “allow request” hoặc cache local không đồng bộ.
-- **Failover/reconnect:** đảm bảo atomicity và replay-state semantics khi chuyển node Redis/cluster.
-- **Large TTL/key cardinality:** kiểm Redis memory, eviction policy, key count và cleanup.
-- **Clock skew:** timestamp ở biên cửa sổ trên các node có clock khác nhau; quan sát false rejection và TTL.
+- **Healthy:** 100% fresh nonces in valid load, successful reserves, accurate TTLs.
+- **Concurrent replay:** two nodes receive the same nonce, at most one accepted; verify downstream side effects.
+- **Store latency injection:** elevated RTT; observe authentication p95/p99, concurrency, and connection pools.
+- **Timeout/unavailable:** verifier fails closed, never switching to "allow request" or unsynchronized local caches.
+- **Failover/reconnect:** maintain atomicity and replay-state semantics across Redis node/cluster failovers.
+- **Large TTL/key cardinality:** monitor Redis memory, eviction policy, key counts, and cleanup.
+- **Clock skew:** timestamps at window boundaries across nodes with clock drift; check false rejections and TTLs.
 
-Nếu cho phép timestamp **5 phút trong quá khứ và 30 giây trong tương lai**, TTL cố định đúng 5 phút từ lần nhận đầu có thể quá ngắn. Cần tính TTL tối thiểu bao phủ toàn bộ cửa sổ chấp nhận (và margin/clock skew theo policy) để nonce không bị quên trong khi request vẫn còn hợp lệ.
+If timestamps are allowed **5 minutes in the past and 30 seconds in the future**, a fixed 5-minute TTL from first receipt can be too short. Compute minimum TTL covering the full acceptance window (plus policy margin/clock skew) so nonces are never evicted while the request remains valid.
 
-**Quan trọng:** Redis eviction vì thiếu bộ nhớ có thể phá tính đúng của chống replay nếu các nonce còn hiệu lực bị xóa. Capacity planning phải xét key count, TTL, memory overhead và eviction policy, không chỉ latency trung bình.
+**Important:** Redis eviction from memory exhaustion can break anti-replay correctness if valid nonces get evicted early. Capacity planning must include key count, TTL, memory overhead, and eviction policy—not just average latency.
 
-## 18. Một ví dụ kết luận kết quả test có trách nhiệm
+## 18. Example of a Responsible Test Conclusion
 
-Giả sử chạy môi trường staging với endpoint test và thu được:
+Suppose a staging run against a test endpoint observes:
 
-| Chỉ số | Dữ liệu minh họa |
+| Metric | Illustrative Data |
 | --- | ---: |
-| Offered rate | 300 request/giây |
-| HTTP requests thật sự khởi tạo | 300 request/giây |
+| Offered rate | 300 requests/second |
+| HTTP requests actually initiated | 300 requests/second |
 | Dropped iterations | 0 |
-| Completed valid requests | 299 request/giây |
+| Completed valid requests | 299 requests/second |
 | Client p95 | 180 ms |
 | Client p99 | 420 ms |
-| 5xx | 0,2% |
-| Unexpected 401 trong valid workload | 0 |
+| 5xx | 0.2% |
+| Unexpected 401s in valid workload | 0 |
 | Redis nonce reservation p99 | 35 ms |
-| JVM CPU | 65% (trong tài nguyên được cấp) |
-| Replay guard correctness | Đạt các case replay đồng thời trong môi trường test |
+| JVM CPU | 65% (within allocated quota) |
+| Replay guard correctness | Passed concurrent replay cases in test environment |
 
-**Những số này hoàn toàn giả định**, không phải benchmark đo được của module. Báo cáo thực phải thêm thời lượng, percentile computation, sample count, body mix, topology, instance sizes, key-cache policy, retry policy, gateway configuration và điều kiện warm-up.
+**These numbers are completely hypothetical**, not real measurements from this module. Real reports must also include duration, percentile method, sample count, body mix, topology, instance sizing, key-cache policy, retry policy, gateway setup, and warm-up conditions.
 
-Từ bảng giả định **không thể** kết luận hệ thống “chịu tải 300 RPS cho mọi workload”. Chỉ có thể nói trong phạm vi môi trường và workload đã định, hệ thống **đạt hoặc không đạt** các tiêu chí chấp nhận đã công bố; không ngoại suy trực tiếp sang production.
+From this hypothetical table you **cannot** conclude the system "handles 300 RPS for all workloads." You can only state that within the tested environment and workload, the system **met or missed** published acceptance criteria, without extrapolating blindly to production.
 
-### Mẫu báo cáo hoàn chỉnh
+### Complete Report Template
 
-Một báo cáo load test nên có:
+A load test report should cover:
 
-1. **Test ID và phạm vi:** phiên bản app/gateway, vùng triển khai, tên route, loại credential test, thời gian và người phê duyệt.
-2. **Workload:** kịch bản, tỷ trọng valid/negative, body size, target arrival rate, concurrency, duration, key cache hit/miss.
-3. **Security assertions:** 401/403 theo từng test, nonce atomicity, key rotation, multi-tenant isolation, replay store fail-closed.
+1. **Test ID and scope:** app/gateway versions, region, route names, test credential types, timestamps, and sign-off.
+2. **Workload:** scenarios, valid/negative shares, body sizes, target arrival rate, concurrency, duration, key cache hit/miss.
+3. **Security assertions:** 401/403 per test, nonce atomicity, key rotation, multi-tenant isolation, replay store fail-closed.
 4. **Performance results:** offered/started/completed RPS, p50/p95/p99, timeout/error split, CPU/memory/GC, gateway and Redis timings.
-5. **Load generator health:** CPU, sockets, `dropped_iterations`, signer overhead và giới hạn VU.
-6. **Bottleneck và bằng chứng:** stage timers, metrics, tracing/log an toàn và so sánh với baseline.
-7. **Risk/limitation:** khác biệt giữa test và production, dữ liệu thiếu, đặc điểm gateway hoặc Redis chưa tái hiện.
-8. **Kết luận:** SLO nào đạt, tải bền vững đã kiểm chứng, điểm bão hòa, điều kiện dừng, khuyến nghị tối ưu và test hồi quy.
+5. **Load generator health:** CPU, sockets, `dropped_iterations`, signer overhead, and VU limits.
+6. **Bottlenecks and evidence:** stage timers, metrics, safe tracing/logs, and comparison against baseline.
+7. **Risks/limitations:** test vs production differences, missing data, unmodeled gateway or Redis traits.
+8. **Conclusion:** which SLOs passed, verified sustainable load, saturation point, stop conditions, optimization recommendations, and regression tests.
 
-**Không** đính kèm shared secret, full signature, raw canonical request, dữ liệu khách hàng hoặc dump body thật. Khi cần tái hiện lỗi, lưu test vectors giả và cấu hình đã làm sạch credential.
+**Never** attach shared secrets, full signatures, raw canonical requests, customer data, or real body dumps. To reproduce bugs, save synthetic test vectors and sanitized configs.
 
-## 19. Sai lầm thường gặp và biện pháp khắc phục
+## 19. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Practice |
 | --- | --- | --- |
-| Load test bằng một signed request lặp lại | Hầu hết bị nonce replay từ chối; throughput giả cao. | Nonce, timestamp, MAC mới cho mỗi valid request. |
-| Tạo sẵn chữ ký quá lâu trước khi gửi | Timestamp hết hạn lúc tới verifier. | Sign gần thời điểm gửi; theo dõi queue và clock skew. |
-| Chỉ tăng số VU mà không kiểm arrival rate | Khi server chậm, traffic tự giảm và che overload. | Kết hợp open-loop arrival rate với bài test VU khi phù hợp. |
-| Bỏ qua `dropped_iterations` | RPS thực thấp hơn target nhưng báo “đạt tải”. | Đo generator, cấp đủ VU/CPU, phân biệt offered vs started. |
-| Tính mọi 401 là lỗi hệ thống | Negative tests kỳ vọng 401 bị tính sai. | Expected outcome theo scenario; báo cáo valid và negative riêng. |
-| Không kiểm side effect | Request replay/tampered có thể vẫn tạo giao dịch dù status bị sửa. | Assert DB/service actions, idempotency và auth guard. |
-| Tắt anti-replay để tăng hiệu năng | Làm mất bất biến bảo mật của API HMAC. | Tối ưu atomic store, RTT, pool và capacity; fail closed. |
-| Dùng in-memory nonce store trong multi-node benchmark | Không phản ánh atomic shared replay protection. | Dùng store phân tán gần production với TTL và failover. |
-| Chỉ benchmark `Mac.doFinal()` | Bỏ body buffer, Redis, credential lookup, TLS, business. | Kết hợp microbenchmark và full-path load test. |
-| Dùng khóa production trong k6 script | Credential bị sao chép vào repo, CI và máy phát tải. | Test key riêng, secret manager, cleanup/rotation. |
-| Tắt TLS verify hoặc bypass gateway | Kết quả không đại diện đường triển khai an toàn. | Test qua TLS/gateway đúng hostname và trust policy. |
-| Load test endpoint ghi dữ liệu thật | Gây tổn thất/side effect ngoài phạm vi. | Fixture/test tenant, quota và rollback plan. |
-| Nhầm 403 thành sai signature | Sai phân loại authentication/authorization. | Phân tích HTTP outcome cùng internal reason. |
-| Dùng raw nonce/key/client ID làm metric label | Cardinality cao, có thể lộ dữ liệu và tốn observability. | Labels từ enum/route template hữu hạn. |
-| Nâng body limit vô hạn để giảm 413 | Nguy cơ OOM, GC, direct memory exhaustion. | Giới hạn byte/concurrency, spool/streaming phù hợp. |
-| Không đo recovery sau spike/soak | Không phát hiện queue, leak hay stale state. | Kiểm baseline sau ramp-down và tài nguyên cleanup. |
+| Load testing with one repeated signed request | Most blocked by nonce replay; fake high throughput. | Fresh nonce, timestamp, MAC for every valid request. |
+| Pre-signing requests too early before sending | Timestamps expire by arrival time. | Sign near send time; watch queues and clock skew. |
+| Raising VU count without controlling arrival rate | When server slows, traffic drops and hides overload. | Pair open-loop arrival rates with VU tests where appropriate. |
+| Ignoring `dropped_iterations` | Real RPS below target yet reported as "passed load." | Monitor generator, provision enough VUs/CPU, separate offered vs started. |
+| Counting all 401s as system failures | Expected 401s in negative tests miscounted. | Per-scenario expected outcomes; report valid and negative separately. |
+| Not checking side effects | Replayed/tampered requests may still create transactions despite status tweaks. | Assert DB/service actions, idempotency, and auth guards. |
+| Disabling anti-replay for higher performance | Breaks core HMAC API security invariant. | Optimize atomic store, RTT, pools, and capacity; fail closed. |
+| Using in-memory nonce store in multi-node benchmarks | Does not test atomic shared replay protection. | Use production-like distributed store with TTL and failover. |
+| Benchmarking only `Mac.doFinal()` | Misses body buffers, Redis, credential lookup, TLS, business logic. | Combine microbenchmarks and full-path load tests. |
+| Putting production keys in k6 scripts | Credentials copied into repos, CI, and load runners. | Dedicated test keys, secret manager, cleanup/rotation. |
+| Disabling TLS verify or bypassing the gateway | Results misrepresent secure deployment path. | Test via real TLS/gateway hostnames and trust policies. |
+| Load testing endpoints that write real data | Unintended damage/side effects out of scope. | Fixtures/test tenants, quotas, and rollback plans. |
+| Confusing 403 with invalid signature | Misclassifies authentication vs authorization. | Correlate HTTP outcomes with internal reasons. |
+| Using raw nonces/keys/client IDs as metric labels | High cardinality, potential data leaks, observability overhead. | Bounded enum/route-template labels. |
+| Raising body limits unboundedly to reduce 413s | OOM, GC, direct memory exhaustion risk. | Bound bytes/concurrency, use suitable spool/streaming. |
+| Skipping recovery checks after spike/soak | Misses lingering queues, leaks, or stale state. | Verify post-ramp-down baseline and resource cleanup. |
 
-## 20. Checklist trước khi chốt một bài load test
+## 20. Pre-Signoff Load Test Checklist
 
-- [ ] Có sự cho phép và phạm vi đích rõ ràng; không ảnh hưởng production/đối tác ngoài phạm vi.
-- [ ] Đã kiểm golden test vectors và signer k6 tạo đúng canonical bytes với backend.
-- [ ] Mỗi valid request dùng timestamp/nonce/signature mới; RUN_ID không trùng giữa các runner/run.
-- [ ] Dữ liệu test không chứa secret thật; business side effects có quota, idempotency và cleanup.
-- [ ] Test đi qua đúng TLS termination, gateway, Spring Security chain và replay store cần đánh giá.
-- [ ] Đã tách valid workload khỏi negative workload; response đúng được assert theo từng scenario.
-- [ ] Arrival rate, VU count, dropped iterations và sức khỏe load generator được ghi.
-- [ ] Có p50/p95/p99, RPS theo loại, error status, CPU/heap/GC, key lookup, body digest và replay store RTT.
-- [ ] Test đổi signed method/URI/header/body khiến HMAC sai; không có side effect.
-- [ ] Timestamp expired/future, nonce replay và cross-tenant key được từ chối chính xác.
-- [ ] Concurrent replay qua nhiều node được test với kho chung và atomicity, không chỉ tuần tự.
-- [ ] Key rotation/revoke vẫn đúng khi tải lớn và cache đang hoạt động.
-- [ ] Replay store timeout/eviction không làm fail open; có alert và error semantics phù hợp.
-- [ ] Không log secret, signature, canonical string, raw body, nonce hoặc query chứa dữ liệu nhạy cảm.
-- [ ] Có baseline, peak/stress, recovery và ít nhất một pha steady-state đủ dài cho mục đích đo.
-- [ ] Báo cáo mô tả giới hạn của môi trường và không suy diễn kết quả vượt phạm vi workload.
+- [ ] Explicit authorization and target scope defined; zero impact on out-of-scope production/partners.
+- [ ] Golden test vectors verified so the k6 signer builds identical canonical bytes to the backend.
+- [ ] Every valid request uses a fresh timestamp/nonce/signature; `RUN_ID` is unique across runners/runs.
+- [ ] Test data contains no real secrets; business side effects have quotas, idempotency, and cleanup.
+- [ ] Traffic traverses the exact TLS termination, gateway, Spring Security chain, and replay store under evaluation.
+- [ ] Valid workloads are separated from negative workloads; exact expected responses asserted per scenario.
+- [ ] Arrival rate, VU counts, `dropped_iterations`, and load generator health recorded.
+- [ ] Collected p50/p95/p99, RPS by type, error statuses, CPU/heap/GC, key lookup, body digest, and replay store RTT.
+- [ ] Mutating signed method/URI/header/body fails HMAC with zero side effects.
+- [ ] Expired/future timestamps, nonce replays, and cross-tenant keys are rejected accurately.
+- [ ] Concurrent multi-node replays tested against shared atomic store, not only sequentially.
+- [ ] Key rotation/revocation remains accurate under high load with active caching.
+- [ ] Replay store timeouts/evictions do not fail open; alerts and error semantics are accurate.
+- [ ] Zero logging of secrets, signatures, canonical strings, raw bodies, nonces, or sensitive queries.
+- [ ] Executed baseline, peak/stress, recovery, and at least one steady-state phase long enough for measurement goals.
+- [ ] Report documents environment limits and avoids extrapolating beyond tested workloads.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-1. Vì sao việc gửi lại cùng một request đã ký 10.000 lần không đo được throughput của luồng HMAC hợp lệ?
-2. Để bắn 500 RPS request hợp lệ, load generator cần tạo những giá trị mới nào trên mỗi request?
-3. So sánh cách hoạt động của `constant-vus` và `constant-arrival-rate` khi server chậm.
-4. `dropped_iterations` trong k6 nói lên điều gì, và vì sao nó quan trọng khi đánh giá năng lực chịu tải?
-5. Vì sao cần đo cả offered/started/completed RPS thay vì chỉ tổng số HTTP responses?
-6. Một request HMAC đúng nhưng thiếu authority trả 403. Tình huống này có được tính là signature mismatch không?
-7. Nếu ký JSON trước, rồi serializer HTTP thay thứ tự field/whitespace, kết quả MAC có thể thay đổi thế nào?
-8. Vì sao timestamp phải được tạo gần lúc gửi thay vì trước pha warm-up hàng giờ?
-9. Hai request cùng nonce đến hai node đồng thời: cần kiểm thứ gì ngoài status HTTP?
-10. Khi Redis replay store tạm mất kết nối, tải tăng cao có cho phép bỏ kiểm nonce để giữ availability không?
-11. Vì sao cần test key rotation và revoke dưới tải, không chỉ trong unit test?
-12. Khi có TLS gateway rewrite path/query/header, test trực tiếp backend bỏ sót lỗi nào?
-13. Nếu p99 tăng nhưng CPU chỉ 30%, những dependency và tài nguyên nào cần kiểm tra trước?
-14. Một generator hết CPU để tính HMAC có thể dẫn tới kết luận sai về backend thế nào?
-15. Khi nào body buffering có thể trở thành nguyên nhân OOM mặc dù HMAC-SHA256 chạy nhanh?
-16. Những yếu tố nào phải có trong báo cáo để một kết quả “300 RPS đạt SLO” có thể tái lập?
-17. Tại sao phải phân biệt lỗi 401 được tạo chủ đích trong negative test với unexpected 401 trong valid load?
-18. Một bài soak test cần quan sát những chỉ số nào để phát hiện replay key accumulation và direct-memory leak?
-19. Vì sao bật debug log raw canonical string để chữa lỗi signature trong load test là rủi ro?
-20. Điều kiện nào cho phép kết luận phiên bản mới có performance tốt hơn **mà vẫn giữ đúng bảo mật**?
+1. Why does resending the same signed request 10,000 times fail to measure valid HMAC path throughput?
+2. To sustain 500 RPS of valid requests, which fresh values must the load generator produce for every request?
+3. Compare how `constant-vus` and `constant-arrival-rate` behave when the server slows down.
+4. What does `dropped_iterations` in k6 mean, and why does it matter when assessing load capacity?
+5. Why measure offered/started/completed RPS instead of only total HTTP responses?
+6. A request with a valid HMAC but missing authority returns 403. Should that count as a signature mismatch?
+7. If you sign JSON first and the HTTP serializer later alters field order/whitespace, how can MAC verification fail?
+8. Why must timestamps be generated near send time rather than hours before warm-up?
+9. When two requests with the same nonce hit two nodes simultaneously, what must you verify beyond HTTP status?
+10. When the Redis replay store temporarily disconnects under high load, can you skip nonce checks to preserve availability?
+11. Why must key rotation and revocation be tested under load rather than only in unit tests?
+12. When a TLS gateway rewrites path/query/headers, which failures does direct-to-backend testing miss?
+13. If p99 climbs while CPU is only 30%, which dependencies and resources should you inspect first?
+14. How can a generator running out of CPU for HMAC computation produce false conclusions about the backend?
+15. When can body buffering cause OOM even though HMAC-SHA256 itself executes fast?
+16. Which details must a report include to make "300 RPS meets SLO" reproducible?
+17. Why separate intentional 401s in negative tests from unexpected 401s in valid load?
+18. Which metrics should a soak test monitor to catch replay-key accumulation and direct-memory leaks?
+19. Why is turning on debug logs of raw canonical strings to fix signature errors during a load test risky?
+20. Under what conditions can you conclude a new version has better performance **while remaining security-correct**?
 
-**Ghi nhớ:** Load test cho HTTP request HMAC có giá trị khi đo **đường xử lý xác thực thật** bằng request ký đúng với **nonce/timestamp mới**, giữ nguyên yêu cầu chống replay, key lifecycle và phân quyền. Số RPS hoặc p99 không đủ nếu bỏ qua `dropped_iterations`, signer bottleneck, gateway, nonce store, body buffering và security assertions. Hãy định nghĩa workload cùng acceptance criteria trước khi đo, tăng tải có kiểm soát, kiểm điểm bão hòa và recovery, rồi chỉ chấp nhận tối ưu không làm thay đổi canonical contract hoặc tính đúng đắn bảo mật.
+**Takeaway:** An HTTP HMAC load test has value only when it measures the **real authentication path** using validly signed requests with **fresh nonces/timestamps**, preserving anti-replay, key lifecycle, and authorization. RPS or p99 numbers are meaningless if they ignore `dropped_iterations`, signer bottlenecks, gateways, nonce stores, body buffering, and security assertions. Define workloads and acceptance criteria upfront, ramp load safely, verify saturation and recovery, and accept only optimizations that leave the canonical contract and security correctness intact.

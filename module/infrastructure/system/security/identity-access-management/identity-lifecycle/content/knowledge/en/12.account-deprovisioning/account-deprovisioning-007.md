@@ -1,95 +1,95 @@
-# Thu hồi API credential trong Account deprovisioning
+# Revoking API Credentials in Account Deprovisioning
 
-Một nhân viên đã nghỉ việc có thể không đăng nhập được qua Single Sign-On (SSO) nhưng vẫn gọi API của doanh nghiệp bằng **personal access token (PAT)** từng tạo trước đó. Một tác vụ tự động cũng có thể tiếp tục sử dụng **API key** của người đã rời tổ chức nếu bí mật ấy được sao chép vào biến môi trường hoặc hệ thống CI/CD. Vì vậy, **khóa tài khoản đăng nhập chưa đủ để khẳng định mọi đường truy cập API đã chấm dứt**.
+A departed employee may be unable to log in via Single Sign-On (SSO) yet still call corporate APIs using a **personal access token (PAT)** created earlier. An automated task may also continue using a departed person's **API key** if that secret was copied into environment variables or a CI/CD system. Therefore, **locking the login account is not enough to declare that all API access paths have ended**.
 
-Trong **Identity and Access Management (IAM)**, *thu hồi API credential* là quá trình làm mất hiệu lực những thông tin xác thực dùng để truy cập API, kiểm tra các hệ thống đích thực sự từ chối credential không còn hợp lệ và ngăn chúng bị sử dụng trở lại. Bài học thuộc chương **Account deprovisioning** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, liên hệ quy trình **Joiner–Mover–Leaver (JML)** với xác minh danh tính, quản lý tài khoản và quyền, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, tài khoản dịch vụ và kiểm toán nhằm giảm quyền truy cập tồn dư.
+In **Identity and Access Management (IAM)**, *revoking API credentials* is the process of invalidating credentials used for API access, verifying that target systems actually reject invalidated credentials, and preventing them from being reused. This lesson belongs to the **Account deprovisioning** chapter of module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, connecting the **Joiner–Mover–Leaver (JML)** workflow with identity verification, account and permission management, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, service accounts, and auditing to reduce residual access.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện các loại API credential và phân biệt **thu hồi**, **vô hiệu hóa**, **xoay vòng bí mật**, **hết hạn** và **thu hồi quyền**.
-- Xác định đúng chủ thể, tài khoản, ứng dụng và các workload đang sử dụng một credential trước khi deprovision.
-- Thiết kế quy trình thu hồi theo JML, xử lý PAT cá nhân và credential của service account mà vẫn duy trì các dịch vụ hợp lệ.
-- Giải thích giới hạn thu hồi của OAuth access token, JWT tự chứa, khóa API, credential lưu trong bộ nhớ đệm và các tích hợp không nằm trong IdP/SCIM.
-- Kiểm tra kết quả tại API đích, điều tra trường hợp credential còn hoạt động và lưu bằng chứng kiểm toán an toàn.
+- Recognize types of API credentials and distinguish **revocation**, **disablement**, **secret rotation**, **expiration**, and **permission revocation**.
+- Identify the exact subject, account, application, and workloads using a credential before deprovisioning.
+- Design JML-aligned revocation flows handling personal PATs and service account credentials while preserving valid services.
+- Explain revocation limitations for OAuth access tokens, self-contained JWTs, API keys, cached credentials, and integrations outside IdP/SCIM.
+- Verify outcomes at target APIs, investigate cases where credentials remain active, and store audit evidence securely.
 
-## 1. API credential là gì?
+## 1. What Is an API Credential?
 
-**API credential** là bằng chứng mà một hệ thống hoặc người gọi trình bày để được API xác thực. Credential có thể đại diện cho một **người dùng**, **ứng dụng**, **service account**, **service principal** hoặc **workload**. Nó có thể được gửi dưới dạng giá trị bí mật, token mang quyền truy cập hoặc cơ chế mật mã như chứng chỉ khách hàng.
+An **API credential** is proof presented by a system or caller to authenticate to an API. A credential can represent a **user**, **application**, **service account**, **service principal**, or **workload**. It may be transmitted as a secret value, a bearer access token, or a cryptographic mechanism such as a client certificate.
 
-Một API credential **không tự đồng nghĩa** với quyền truy cập: sau khi xác thực danh tính, máy chủ còn có thể đánh giá **scope, role, policy, thuộc tính và tài nguyên** để quyết định được phép làm gì. Tuy vậy, trong nhiều thiết kế, credential chứa hoặc tham chiếu tới các quyền đã được cấp, nên việc để credential hoạt động sau khi chủ thể hết thẩm quyền là rủi ro đáng kể.
+An API credential **does not automatically equal access permissions**: after authenticating identity, the server may still evaluate **scopes, roles, policies, attributes, and resources** to decide what is permitted. Nonetheless, in many designs, credentials carry or reference granted permissions, making leaving a credential active after its subject loses authority a significant risk.
 
-### Các loại credential thường gặp
+### Common Credential Types
 
-| Loại | Cách sử dụng | Điểm cần biết khi thu hồi |
+| Type | Usage | Key Points When Revoking |
 | --- | --- | --- |
-| **API key** | Chuỗi khóa ứng dụng/dự án/tài khoản dùng để gọi API. | Nhà cung cấp có thể cho xóa, disable hoặc rotate key; cần kiểm tra key còn được hệ thống đích chấp nhận không. |
-| **Personal Access Token (PAT)** | Token do người dùng tạo để gọi API, Git, CLI hoặc công cụ tự động. | Có thể nằm ngoài phiên SSO; cần kiểm kê theo người sở hữu, scope, hạn dùng và nơi đang sử dụng. |
-| **OAuth 2.0 access token** | Token để resource server cho phép truy cập tài nguyên trong khoảng hiệu lực. | Khả năng vô hiệu hóa ngay phụ thuộc mô hình token và cách resource server kiểm tra. |
-| **OAuth 2.0 refresh token** | Credential dùng để xin access token mới theo grant được cấp. | Thu hồi để ngăn lấy token mới; access token đã phát hành có thể vẫn còn hiệu lực một thời gian. |
-| **OAuth client secret** | Bí mật dùng bởi client được cấu hình là confidential client để xác thực với authorization server. | Xoay/thu hồi bí mật và đánh giá các grant, token đã phát hành; thay client secret không mặc nhiên thu hồi mọi access token cũ. |
-| **Khóa truy cập đám mây** | Access key/secret hoặc credential dài hạn của danh tính cloud. | Tắt hoặc xóa từng khóa, rà soát các phiên/credential tạm thời và quyền IAM liên quan. |
-| **Chứng chỉ mTLS / khóa ký** | Xác thực client hoặc chứng minh quyền sở hữu khóa bằng mật mã. | Thu hồi/thay chứng chỉ hoặc mapping trust, cập nhật cơ chế kiểm tra của API đích; CRL/OCSP chỉ có tác dụng khi hệ thống thực sự kiểm tra. |
-| **Credential ngắn hạn của workload** | Token do nền tảng cấp theo danh tính workload, thường có hạn ngắn. | Thu hồi quan hệ tin cậy/quyền cấp token mới và xem xét token còn sống cho tới hết hạn. |
+| **API key** | Key string for an app/project/account used to call APIs. | Providers may allow deleting, disabling, or rotating keys; verify whether the key is still accepted by the target system. |
+| **Personal Access Token (PAT)** | User-created token to call APIs, Git, CLI, or automation tools. | May sit outside SSO sessions; must be inventoried by owner, scope, expiration, and usage locations. |
+| **OAuth 2.0 access token** | Token for resource servers to authorize resource access during validity. | Immediate invalidation depends on token model and how resource servers verify. |
+| **OAuth 2.0 refresh token** | Credential used to request new access tokens per granted authorization. | Revoke to block obtaining new tokens; already-issued access tokens may stay valid for some time. |
+| **OAuth client secret** | Secret used by a confidential client to authenticate to an authorization server. | Rotate/revoke secret and evaluate issued grants and tokens; changing client secret does not automatically revoke all old access tokens. |
+| **Cloud access keys** | Long-lived access key/secret or credentials of a cloud identity. | Disable or delete individual keys, review temporary sessions/credentials and related IAM permissions. |
+| **mTLS certificates / signing keys** | Client authentication or cryptographic proof of key ownership. | Revoke/replace certificate or trust mapping, update target API verification; CRL/OCSP works only if the system actually checks it. |
+| **Short-lived workload credentials** | Platform-issued tokens tied to workload identity, usually short-lived. | Revoke trust relationship / new token issuance rights and consider live tokens until expiration. |
 
-Token SSO, cookie phiên trình duyệt, khóa SSH và mật khẩu **có thể tạo ra đường truy cập liên quan**, nhưng không phải tất cả đều là cùng một loại API credential. Inventory của deprovisioning cần bao quát những đường truy cập thực tế mà tổ chức sử dụng.
+SSO tokens, browser session cookies, SSH keys, and passwords **can create related access paths**, though not all are the same category of API credential. Deprovisioning inventories must cover the actual access paths the organization uses.
 
-## 2. Phân biệt những hành động dễ bị đánh đồng
+## 2. Distinguishing Easily Conflated Actions
 
-| Hành động | Ý nghĩa | Điều chưa chắc đã xảy ra |
+| Action | Meaning | What Has Not Necessarily Happened |
 | --- | --- | --- |
-| **Revoke credential** | Làm một credential hoặc grant không còn hợp lệ theo cơ chế của hệ thống phát hành/kiểm tra. | Không bảo đảm mọi bản sao token tự chứa bị từ chối tức thì nếu resource server chỉ kiểm tra chữ ký và hạn dùng. |
-| **Disable account/principal** | Khóa danh tính hoặc tài khoản ở IdP, cloud hoặc ứng dụng. | Không chắc vô hiệu hóa PAT, API key hay phiên cục bộ đã cấp độc lập. |
-| **Rotate credential** | Phát credential mới, thay ở bên dùng và vô hiệu hóa credential cũ theo kế hoạch. | Nếu bỏ quên bước hủy credential cũ thì hai credential có thể cùng hoạt động. |
-| **Expire** | Credential tự mất hiệu lực sau thời điểm hết hạn đã quy định. | Chờ hết hạn không nhất thiết đáp ứng yêu cầu khóa ngay của Leaver. |
-| **Revoke entitlement** | Thu hồi role, nhóm, scope, policy hoặc quyền ở hệ thống đích. | Một credential vẫn có thể xác thực thành công nhưng bị từ chối quyền cụ thể, hoặc được dùng ở hệ thống khác. |
-| **Delete secret from vault/config** | Loại bỏ bản sao bí mật tại nơi ứng dụng lưu. | Key/token ở nhà cung cấp có thể vẫn hoạt động nếu chưa bị thu hồi tại nguồn. |
-| **Delete account** | Xóa tài khoản và tài nguyên theo hành vi của provider. | Có thể làm mất hồ sơ kiểm toán và dữ liệu nghiệp vụ; không được mặc định là giải pháp phù hợp nhất. |
+| **Revoke credential** | Make a credential or grant invalid per the issuing/verifying system's mechanism. | Does not guarantee every copy of a self-contained token is rejected immediately if resource servers check only signature and expiration. |
+| **Disable account/principal** | Lock identity or account in IdP, cloud, or application. | May not disable independently issued PATs, API keys, or local sessions. |
+| **Rotate credential** | Issue new credential, swap at consumers, and disable old credential on schedule. | Forgetting to destroy the old credential allows both credentials to work concurrently. |
+| **Expire** | Credential becomes invalid automatically after its specified expiration time. | Waiting for expiration does not necessarily satisfy immediate Leaver locking requirements. |
+| **Revoke entitlement** | Revoke roles, groups, scopes, policies, or permissions on target systems. | A credential may still authenticate successfully yet be denied specific permissions, or work on another system. |
+| **Delete secret from vault/config** | Remove copy of secret where the app stores it. | Key/token at the provider may remain valid if not revoked at the source. |
+| **Delete account** | Remove account and resources per provider behavior. | Can destroy audit records and business data; should not be assumed the best solution by default. |
 
-**Quy tắc:** thu hồi một đường truy cập là đạt được khi **credential liên quan không còn cung cấp quyền truy cập ngoài ý muốn tại hệ thống đích**, với bằng chứng phù hợp về trạng thái và giới hạn kỹ thuật. Ticket “đã gửi lệnh revoke” chỉ xác nhận một bước của quy trình.
+**Rule:** revoking an access path is achieved when the **relevant credential can no longer provide unintended access at the target system**, backed by appropriate evidence of state and technical limitations. A ticket saying "revoke command sent" confirms only one step of the workflow.
 
-## 3. Vì sao API credential dễ bị bỏ sót khi Leaver?
+## 3. Why Are API Credentials Easily Missed on Leaver?
 
-API credential thường được tạo trong nhiều thời điểm và lưu tại nhiều nơi:
+API credentials are often created at various times and stored in many places:
 
-- Nhân viên dùng PAT để chạy script tích hợp CRM với bảng dữ liệu.
-- Developer tạo token cho Git, hệ thống quản lý issue, công cụ triển khai.
-- Job CI/CD dùng API key trong biến môi trường hoặc kho bí mật.
-- Ứng dụng dùng OAuth grant hoặc service principal để gọi API bên thứ ba.
-- Người vận hành tạo khóa phụ khi xử lý sự cố và không khai báo vào danh mục IAM.
-- API key được sao chép vào ứng dụng cũ, file cấu hình, bản backup hoặc notebook kỹ thuật.
+- Employees use PATs to run scripts integrating CRM with spreadsheets.
+- Developers create tokens for Git, issue trackers, and deployment tools.
+- CI/CD jobs use API keys in environment variables or secret stores.
+- Applications use OAuth grants or service principals to call third-party APIs.
+- Operators create secondary keys during incident troubleshooting without registering them in the IAM catalog.
+- API keys get copied into legacy apps, config files, backups, or technical notebooks.
 
-**Không thể hoàn toàn dựa vào một bảng tài khoản IdP để tìm các credential này**. Một số credential do chính ứng dụng SaaS, nền tảng cloud hoặc máy chủ API cấp và kiểm tra; những hệ thống ấy có thể có vòng đời riêng, không tự đồng bộ mọi key/token qua SCIM.
+**You cannot rely entirely on an IdP account table to find these credentials.** Some credentials are issued and verified directly by SaaS applications, cloud platforms, or API servers; those systems may have independent lifecycles and do not automatically sync every key/token via SCIM.
 
-### Ba dạng tồn dư khác nhau
+### Three Distinct Residual Forms
 
-1. **Credential của người đã rời tổ chức vẫn hợp lệ:** PAT cá nhân còn được API chấp nhận dù tài khoản SSO đã khóa.
-2. **Credential dùng chung có người nghỉ việc từng biết:** key không gắn trực tiếp với Leaver nhưng có nguy cơ bị họ tiếp tục sử dụng; cần thay key hoặc điều chỉnh trust.
-3. **Credential dịch vụ không còn owner hợp lệ:** một service principal tiếp tục chạy đúng chức năng, nhưng không có người chịu trách nhiệm rà soát quyền, lưu bí mật và xử lý sự cố.
+1. **Departed person's credential still valid:** personal PAT still accepted by API despite locked SSO account.
+2. **Shared credential known to departed person:** key not tied directly to the Leaver, yet at risk of continued use by them; requires key replacement or trust adjustment.
+3. **Service credential without valid owner:** a service principal continues performing legitimate functions, yet no one is accountable for reviewing permissions, storing secrets, and handling incidents.
 
-Ba trường hợp cần xử lý khác nhau. Việc xóa tất cả service account mà người nghỉ từng tạo có thể làm gián đoạn hệ thống; việc giữ nguyên mọi key vì sợ gián đoạn lại để lại quyền truy cập không được kiểm soát.
+These three cases require different handling. Deleting every service account a departed employee ever created can disrupt systems; keeping every key untouched out of fear of disruption leaves uncontrolled access behind.
 
-## 4. Chuẩn bị danh mục credential và liên kết chủ sở hữu
+## 4. Preparing a Credential Inventory and Ownership Links
 
-Deprovisioning chỉ đáng tin cậy nếu biết credential thuộc **chủ thể nào**, do **hệ thống nào phát hành**, còn được **workload nào sử dụng** và có **quyền gì**.
+Deprovisioning is reliable only when you know **which subject** a credential belongs to, **which system** issued it, **which workloads** still use it, and **what permissions** it holds.
 
-### Các trường cần thiết trong inventory
+### Required Fields in the Inventory
 
-| Thuộc tính | Ý nghĩa | Ghi chú bảo mật |
+| Attribute | Meaning | Security Note |
 | --- | --- | --- |
-| \`credentialId\` / key ID | Định danh tham chiếu tới credential. | Không lưu raw secret trong bảng inventory. |
-| \`credentialType\` | API key, PAT, refresh token, certificate, cloud access key... | Quy định cách thu hồi tương ứng. |
-| \`issuer\` / provider | Hệ thống phát hành hoặc quản lý credential. | Quyết định API/console kiểm tra trạng thái. |
-| \`subjectId\` / principal ID | Danh tính người hoặc máy mà credential đại diện. | Dùng ID ổn định, có namespace; tránh gắn bằng email đơn thuần. |
-| \`ownerSubjectId\` / \`ownerTeamId\` | Người/nhóm chịu trách nhiệm quản lý credential. | Có thể khác principal kỹ thuật dùng credential. |
-| \`applicationId\`, \`workloadId\` | Ứng dụng, pipeline, job hoặc dịch vụ đang sử dụng. | Hỗ trợ đánh giá tác động khi rotate/revoke. |
-| \`environment\`, \`resource\` | Môi trường và API đích. | Phân biệt production với thử nghiệm. |
-| \`scope\`, \`role\` hoặc policy | Phạm vi quyền hiện được cấp. | Đọc từ nguồn có thẩm quyền, không suy đoán từ tên key. |
-| \`issuedAt\`, \`expiresAt\`, \`lastUsedAt\` | Các mốc vòng đời và dữ liệu sử dụng. | \`lastUsedAt\` có thể chậm hoặc không đầy đủ; không sử dụng làm bằng chứng duy nhất. |
-| \`status\`, \`lastVerifiedAt\` | Trạng thái tại nhà cung cấp và lần xác minh gần nhất. | Phân biệt \`ACTIVE\`, \`REVOKE_REQUESTED\`, \`REVOKED_VERIFIED\`. |
-| \`secretLocationRef\` | Tham chiếu kho bí mật/vị trí cấu hình đã đăng ký. | Chỉ lưu đường tham chiếu được bảo vệ, không lưu giá trị key. |
-| \`retentionClass\`, \`auditRef\` | Quy tắc giữ metadata và chuỗi bằng chứng. | Không lưu bí mật đã thu hồi chỉ để tiện kiểm toán. |
+| `credentialId` / key ID | Reference identifier pointing to the credential. | Never store raw secrets in the inventory table. |
+| `credentialType` | API key, PAT, refresh token, certificate, cloud access key... | Dictates the corresponding revocation method. |
+| `issuer` / provider | System issuing or managing the credential. | Determines the API/console used to check status. |
+| `subjectId` / principal ID | Human or machine identity represented by the credential. | Use stable, namespaced IDs; avoid linking purely by email. |
+| `ownerSubjectId` / `ownerTeamId` | Person/team responsible for managing the credential. | May differ from the technical principal using the credential. |
+| `applicationId`, `workloadId` | Application, pipeline, job, or service using it. | Supports impact assessment during rotate/revoke. |
+| `environment`, `resource` | Target environment and API. | Distinguishes production from testing. |
+| `scope`, `role`, or policy | Currently granted permission scope. | Read from authoritative source, do not guess from key name. |
+| `issuedAt`, `expiresAt`, `lastUsedAt` | Lifecycle milestones and usage data. | `lastUsedAt` can lag or be incomplete; do not rely on it as sole evidence. |
+| `status`, `lastVerifiedAt` | Provider status and latest verification time. | Distinguish `ACTIVE`, `REVOKE_REQUESTED`, `REVOKED_VERIFIED`. |
+| `secretLocationRef` | Reference to secret store / registered config location. | Store only a protected reference path, never the key value. |
+| `retentionClass`, `auditRef` | Metadata retention rules and evidence chain. | Do not retain revoked secrets merely for audit convenience. |
 
-Ví dụ bản ghi kiểm kê **không chứa giá trị bí mật**:
+Example inventory record **containing no secret values**:
 
 ~~~json
 {
@@ -109,211 +109,211 @@ Ví dụ bản ghi kiểm kê **không chứa giá trị bí mật**:
 }
 ~~~
 
-**Không nên đưa API key, private key, bearer token hay refresh token vào log, ticket, file CSV hoặc ví dụ minh họa thật.** Trong trường hợp cần so sánh credential, ưu tiên ID do provider cấp hoặc giá trị nhận diện dẫn xuất không thể dùng để đăng nhập, theo thiết kế bảo mật được phê duyệt.
+**Never put API keys, private keys, bearer tokens, or refresh tokens into logs, tickets, CSV files, or real illustrative examples.** When comparing credentials is necessary, prefer provider-assigned IDs or derived non-authenticating identifiers per approved security design.
 
-### Nguồn dữ liệu kiểm kê
+### Inventory Data Sources
 
-Inventory thường phải tổng hợp từ **IdP/IGA**, bảng API key ở SaaS, công cụ quản lý cloud IAM, **secrets manager**, hệ thống CI/CD, API gateway, công cụ quản lý đặc quyền và chủ sở hữu ứng dụng. Nếu không kiểm kê được một provider, cần ghi rõ **khoảng trống bao phủ** và người chịu trách nhiệm xử lý; không kết luận “không có credential” khi nguồn chưa thể kiểm tra.
+Inventories typically aggregate from **IdP/IGA**, SaaS API-key tables, cloud IAM management tools, **secrets managers**, CI/CD systems, API gateways, PAM tools, and application owners. If a provider cannot be inventoried, explicitly record the **coverage gap** and accountable handler; never conclude "no credentials exist" when the source cannot be inspected.
 
-## 5. Luồng thu hồi API credential trong Account deprovisioning
+## 5. API Credential Revocation Flow in Account Deprovisioning
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn có thẩm quyền<br/>HRIS / hợp đồng / owner workload"] --> B["IAM/IGA tiếp nhận sự kiện JML"]
-    B --> C["Xác minh chủ thể và inventory<br/>credential + quyền + hệ thống đích"]
-    C --> D{"Credential gắn<br/>người hay dịch vụ?"}
-    D -->|Người| E["Thu hồi credential cá nhân<br/>và hạn chế truy cập ngay theo chính sách"]
-    D -->|Dịch vụ| F["Xác định owner mới<br/>đánh giá thay secret / chuyển trust"]
-    F --> G["Triển khai credential thay thế<br/>đã được phê duyệt"]
-    G --> H["Thu hồi credential cũ"]
-    E --> I["Kiểm tra provider và<br/>API/resource server"]
+    A["Authoritative Source<br/>HRIS / Contract / Workload Owner"] --> B["IAM/IGA ingests JML event"]
+    B --> C["Verify subject and inventory<br/>credentials + permissions + targets"]
+    C --> D{"Credential tied to<br/>human or service?"}
+    D -->|Human| E["Revoke personal credentials<br/>and restrict access immediately per policy"]
+    D -->|Service| F["Identify new owner<br/>assess secret replacement / trust shift"]
+    F --> G["Deploy approved<br/>replacement credential"]
+    G --> H["Revoke old credential"]
+    E --> I["Verify at provider and<br/>API/resource server"]
     H --> I
-    I --> J{"Đã xác minh<br/>không còn quyền?"}
-    J -->|Chưa| K["Cảnh báo / retry / biện pháp hạn chế<br/>ngoại lệ có owner và hạn xử lý"]
+    I --> J{"Verified<br/>no access remains?"}
+    J -->|No| K["Alert / retry / mitigating controls<br/>exception with owner and deadline"]
     K --> I
-    J -->|Rồi| L["Lưu bằng chứng kiểm toán<br/>đối soát và đóng tác vụ"]
+    J -->|Yes| L["Save audit evidence<br/>reconcile and close task"]
 ~~~
 
-### Bước 1. Xác định sự kiện, đúng danh tính và thời điểm hiệu lực
+### Step 1. Identify Event, Exact Identity, and Effective Time
 
-Với Leaver, nguồn có thẩm quyền có thể là **HRIS** đối với Employee hoặc hệ thống hợp đồng/sponsor đối với Contractor. Sự kiện cần có mã chủ thể/engagement, thời điểm có hiệu lực, loại thay đổi và mức ưu tiên (ví dụ chấm dứt khẩn).
+For Leaver, the authoritative source may be **HRIS** for Employees or contract/sponsor systems for Contractors. The event needs subject/engagement ID, effective timestamp, change type, and priority level (e.g., urgent termination).
 
-Với Mover, việc thay vai trò, bộ phận hoặc trách nhiệm có thể khiến một credential không còn được phép sử dụng dù chủ thể vẫn là nhân viên. Không nên chờ tới Leaver mới đánh giá key quá rộng hoặc credential cá nhân đang chạy hộ workload.
+For Mover, changes in role, department, or responsibilities may render a credential unauthorized even while the subject remains employed. Do not wait until Leaver to review overly broad keys or personal credentials running workloads.
 
-### Bước 2. Tìm đầy đủ credential và đường truy cập phụ thuộc
+### Step 2. Locate All Credentials and Dependent Access Paths
 
-Tra theo ID ổn định của người dùng, principal ID, service account, ứng dụng và owner. Phân loại:
+Look up by stable user ID, principal ID, service account, application, and owner. Classify:
 
-- Credential cá nhân phải thu hồi.
-- Credential dùng chung/người nghỉ từng biết phải thay hoặc thu hồi theo rủi ro.
-- Credential thuộc workload hợp lệ cần owner mới và kế hoạch chuyển đổi an toàn.
-- Credential không rõ owner hoặc không rõ ứng dụng cần cô lập, đánh giá trước khi tiếp tục cho phép.
+- Personal credentials requiring revocation.
+- Shared credentials / ones known by the departed person requiring replacement or revocation per risk.
+- Valid workload credentials needing a new owner and safe transition plan.
+- Credentials with unknown owner or unknown application requiring isolation and evaluation before continuing to allow them.
 
-Làm rõ tác động tới job production và các tích hợp phía sau; một credential có thể đang được nhiều hệ thống dùng do từng bị sao chép ngoài quy trình.
+Clarify impact on production jobs and downstream integrations; one credential may be used by multiple systems due to ad-hoc copying outside process.
 
-### Bước 3. Chặn khả năng tiếp tục phát sinh truy cập
+### Step 3. Block Ability to Generate Ongoing Access
 
-Tùy loại credential, ưu tiên **disable/revoke tại issuer**, thu hồi grant, khóa principal hoặc sửa trust/policy tại resource server. Với credential gắn người rời tổ chức, chính sách thường yêu cầu chấm dứt khả năng truy cập tại thời điểm Leaver có hiệu lực. Nếu một token cũ có thể vẫn sống đến lúc hết hạn, cần đánh giá biện pháp giảm thiểu tương ứng: denylist, introspection, vô hiệu hóa tài khoản ở resource server, thay policy hoặc thu ngắn thời hạn token nếu nền tảng hỗ trợ.
+Depending on credential type, prioritize **disabling/revoking at the issuer**, revoking grants, locking principals, or updating trust/policy at resource servers. For credentials tied to a departing individual, policy typically requires terminating access capability at the Leaver effective time. If an old token can remain alive until expiration, evaluate corresponding mitigations: denylists, introspection, disabling the account at the resource server, changing policies, or shortening token lifetimes where supported.
 
-### Bước 4. Di chuyển workload hợp lệ sang credential an toàn
+### Step 4. Migrate Valid Workloads to Safe Credentials
 
-Với tác vụ tự động cần tiếp tục chạy, có thể chuyển sang **workload identity** hoặc service principal riêng với owner nhóm, scope tối thiểu và credential ngắn hạn. Nếu phải rotate secret, cần triển khai key mới ở nơi dùng, kiểm tra chức năng rồi thu hồi key cũ.
+For automated tasks that must keep running, migrate to a dedicated **workload identity** or service principal owned by an accountable team, with least-privilege scopes and short-lived credentials. If secret rotation is necessary, deploy the new key at consumers, verify functionality, and then revoke the old key.
 
-**Không kéo dài hiệu lực PAT cá nhân sau ngày Leaver chỉ vì job đang dùng nó.** Cần phương án chuyển workload sang principal được phép; nếu chưa hoàn tất trong thời gian yêu cầu, áp dụng quy trình ngoại lệ và biện pháp giảm thiểu được phê duyệt, không bỏ qua thu hồi.
+**Do not extend a personal PAT past the Leaver date merely because a job uses it.** Establish a plan to migrate the workload to an authorized principal; if unable to finish within the required window, apply the approved exception process and mitigating controls rather than skipping revocation.
 
-### Bước 5. Xác minh tại hệ thống phát hành và API đích
+### Step 5. Verify at Issuing System and Target APIs
 
-Kiểm tra trạng thái key/token ở provider, kết quả API thu hồi, trạng thái grant và kết quả thực tế của các API thuộc phạm vi. Với hệ thống nhạy cảm, xác nhận không còn các lời gọi được **chấp nhận** từ credential đã bị thu hồi; theo dõi các nỗ lực sử dụng key cũ và lỗi phân quyền.
+Check key/token status at the provider, revocation API output, grant status, and actual outcomes on in-scope APIs. For sensitive systems, confirm calls from the revoked credential are no longer **accepted**; monitor usage attempts of old keys and authorization errors.
 
-Phản hồi \`200 OK\` từ thao tác revoke hoặc \`active=false\` trên tài khoản chưa luôn đủ để kết luận mọi resource server và cache đã ngừng chấp nhận credential. Phải dựa trên **cơ chế kiểm tra cụ thể** của hệ thống đích.
+A `200 OK` response from a revoke operation or `active=false` on an account is not always sufficient to conclude all resource servers and caches have stopped accepting the credential. Rely on the **specific verification mechanisms** of the target system.
 
-### Bước 6. Ghi bằng chứng, quản lý lỗi và đối soát
+### Step 6. Record Evidence, Manage Errors, and Reconcile
 
-Kết quả của từng credential cần có trạng thái riêng: được phát hiện, đã yêu cầu thu hồi, đã gửi tới provider, đã nhận phản hồi, đã xác minh vô hiệu hoặc đang có ngoại lệ. Gắn mọi bước với sự kiện JML và lưu log phù hợp, tránh ghi giá trị bí mật.
+Each credential's outcome needs its own status: discovered, revocation requested, sent to provider, response received, verified invalid, or active exception. Tie every step to the JML event and log appropriately without recording secret values.
 
-## 6. Thu hồi theo từng loại API credential
+## 6. Revoking by API Credential Type
 
-### 6.1. API key và Personal Access Token (PAT)
+### 6.1. API Keys and Personal Access Tokens (PATs)
 
-API key/PAT có thể được cấp trực tiếp trong ứng dụng SaaS hoặc cloud. Để thu hồi, thường cần thao tác tại **chính provider sở hữu key**, không chỉ đổi mật khẩu hoặc khóa SSO.
+API keys/PATs may be issued directly inside SaaS or cloud applications. To revoke them, action is usually needed at **the specific provider owning the key**, not merely changing passwords or locking SSO.
 
-Quy trình:
+Process:
 
-1. Liệt kê key/PAT theo owner/principal và phạm vi ứng dụng.
-2. Đối chiếu ID key, quyền, môi trường, thời hạn và nơi sử dụng.
-3. Disable hoặc revoke/delete key bằng API quản trị/console của provider theo quy định.
-4. Kiểm tra key ở danh sách quản trị đã mất hiệu lực, đồng thời kiểm tra API đích hoặc nhật ký từ chối khi thích hợp.
-5. Gỡ key khỏi secrets manager, pipeline, biến môi trường và nơi sao chép **sau khi đã xử lý quyền tại nguồn**; đánh giá backup/vòng đời bản sao.
-6. Nếu key do nhiều workload cùng dùng, chuyển từng workload sang credential riêng trước khi hủy theo kế hoạch đã phê duyệt.
+1. List keys/PATs by owner/principal and application scope.
+2. Verify key ID, permissions, environment, expiration, and usage locations.
+3. Disable or revoke/delete the key via the provider's admin API/console per rules.
+4. Check in the admin list that the key is invalidated, and verify target APIs or denial logs as appropriate.
+5. Remove the key from secrets managers, pipelines, environment variables, and copies **after handling authority at the source**; assess backups/copy lifecycles.
+6. If shared across multiple workloads, migrate each workload to its own credential before destroying it under an approved plan.
 
-Việc **xóa chuỗi key trong cấu hình** chỉ xóa một bản sao, không chứng minh provider đã vô hiệu hóa nó. Ngược lại, **thu hồi key tại provider** có thể làm ứng dụng đang dùng gặp lỗi; phải đánh giá tác động và theo dõi dịch vụ trong kế hoạch xử lý.
+**Deleting a key string from configuration** deletes only one copy; it does not prove the provider disabled it. Conversely, **revoking a key at the provider** can cause errors in consuming apps; assess impact and monitor services in the execution plan.
 
-### 6.2. OAuth 2.0 refresh token
+### 6.2. OAuth 2.0 Refresh Tokens
 
-Refresh token thường có khả năng xin access token mới mà không cần người dùng nhập lại thông tin xác thực. Một nhân viên nghỉ việc nhưng refresh token vẫn hợp lệ có thể tiếp tục lấy access token tùy hành vi của authorization server.
+Refresh tokens typically allow obtaining new access tokens without requiring the user to re-enter credentials. A departed employee with a valid refresh token can keep obtaining access tokens depending on authorization server behavior.
 
-Các bước phù hợp:
+Appropriate steps:
 
-- Thu hồi refresh token hoặc grant/session tương ứng bằng cơ chế provider hỗ trợ; trường hợp cần thiết thu hồi toàn bộ grant liên quan người dùng/client.
-- Kiểm tra có thể cấp access token mới bằng grant cũ hay không qua cơ chế kiểm soát phù hợp; không phát tán refresh token để “thử”.
-- Đánh giá các access token đã phát hành trước khi thu hồi refresh token vì chúng **có thể còn hiệu lực tới khi hết hạn** hoặc tới khi resource server nhận được tín hiệu thu hồi.
-- Nếu server sử dụng *refresh token rotation*, xử lý họ token/token family theo cơ chế provider thay vì chỉ hủy một bản sao đã biết.
+- Revoke the refresh token or corresponding grant/session using provider-supported mechanisms; where needed, revoke all grants associated with the user/client.
+- Verify through controlled checks whether new access tokens can be issued using the old grant; do not broadcast refresh tokens just to "test."
+- Evaluate access tokens issued prior to refresh-token revocation, as they **may remain valid until expiration** or until resource servers receive the revocation signal.
+- If the server uses *refresh token rotation*, handle the token family per provider mechanism rather than invalidating just one known copy.
 
-RFC 7009 định nghĩa một **token revocation endpoint** cho OAuth 2.0, nhưng việc provider có hỗ trợ token nào, hiệu lực dây chuyền với các token liên quan và khả năng các resource server nhận biết ngay vẫn phụ thuộc triển khai. Không giả định “revoke refresh token” đồng nghĩa mọi access token đang sống đều bị vô hiệu tức thì.
+RFC 7009 defines an OAuth 2.0 **token revocation endpoint**, yet which token types a provider supports, cascading effects on related tokens, and how quickly resource servers notice depend on implementation. Never assume "revoking refresh token" immediately invalidates all live access tokens.
 
-### 6.3. OAuth 2.0 access token và JWT
+### 6.3. OAuth 2.0 Access Tokens and JWTs
 
-Đây là trường hợp cần phân biệt kiến trúc:
+This case requires distinguishing architectures:
 
-| Cách resource server kiểm tra | Khả năng làm access token mất hiệu lực trước khi hết hạn |
+| How the Resource Server Verifies | Ability to Invalidate Access Token Before Expiration |
 | --- | --- |
-| **Opaque/reference token** tra trạng thái ở authorization server hoặc introspection endpoint. | Có thể ngừng cho phép sớm nếu nguồn kiểm tra cập nhật trạng thái và cache được xử lý đúng. |
-| **JWT tự chứa**, resource server chỉ kiểm chữ ký, \`aud\`, \`iss\`, \`exp\`, scope. | Có thể vẫn được chấp nhận tới hạn \`exp\` nếu không có cơ chế revocation/denylist/policy cập nhật. |
-| **JWT với denylist/token version hoặc tra quyền hiện tại** tại API. | Có thể chặn sớm nếu dữ liệu thu hồi được truyền tới mọi resource server có liên quan. |
-| **Token ràng buộc khóa/chứng chỉ** (sender-constrained). | Cần kiểm tra cả trạng thái token và khóa/chứng chỉ hoặc quan hệ tin cậy tương ứng theo triển khai. |
+| **Opaque/reference token** checking state at authorization server or introspection endpoint. | Can stop permitting early if the checking source updates status and caches are handled properly. |
+| **Self-contained JWT**, resource server checks only signature, `aud`, `iss`, `exp`, and scope. | May continue being accepted until `exp` if there is no revocation/denylist/updated-policy mechanism. |
+| **JWT with denylist/token version or live permission lookup** at API. | Can block early if revocation data propagates to all relevant resource servers. |
+| **Key/certificate-bound token** (sender-constrained). | Must check both token status and corresponding key/certificate or trust relationship per implementation. |
 
-Biện pháp thiết kế có thể gồm access token sống ngắn, thu hồi refresh token, kiểm tra quyền hiện hành tại API, introspection, denylist được đồng bộ, thay đổi phiên bản hoặc policy của principal. Không có một “lệnh thu hồi JWT” mang hiệu lực chung cho mọi hệ thống.
+Design measures can include short-lived access tokens, revoking refresh tokens, checking current permissions at APIs, introspection, synchronized denylists, or bumping principal version/policy. There is no universal "JWT revoke command" effective across all systems.
 
-Khi đánh giá sự cố, ghi rõ **khoảng thời gian token còn có thể hoạt động** và biện pháp kiểm soát được triển khai; không tuyên bố đã chặn tức thì nếu resource server chỉ kiểm \`exp\`.
+When assessing an incident, clearly state the **window during which a token can still function** and implemented controls; do not claim immediate blocking if resource servers check only `exp`.
 
-### 6.4. OAuth client secret, certificate và service principal
+### 6.4. OAuth Client Secrets, Certificates, and Service Principals
 
-Một **client secret** hoặc chứng chỉ thường xác thực ứng dụng, khác với access token mà ứng dụng dùng để gọi API. Khi người phụ trách rời tổ chức hoặc một secret bị lộ:
+A **client secret** or certificate usually authenticates an application, distinct from the access token the app uses to call APIs. When the custodian leaves or a secret is exposed:
 
-1. Xác định client/service principal, owner, workload, môi trường và các token/grant liên quan.
-2. Thiết lập credential thay thế theo chính sách, cập nhật nơi sử dụng và kiểm tra hoạt động nếu dịch vụ cần tiếp tục.
-3. Vô hiệu hóa secret/chứng chỉ cũ tại provider; rà soát quyền client và grant có còn hợp lệ không.
-4. Đánh giá token đã phát hành, khả năng giữ phiên, trust relationship và đường truy cập từ workload cũ.
-5. Lưu bằng chứng thời gian chuyển đổi và tình trạng từng đích; xử lý nơi còn secret cũ trong cấu hình, backup hoặc máy chạy.
+1. Identify client/service principal, owner, workload, environment, and related tokens/grants.
+2. Establish a replacement credential per policy, update consumers, and verify operation if the service must continue.
+3. Disable the old secret/certificate at the provider; review whether client permissions and grants remain valid.
+4. Assess already-issued tokens, session persistence, trust relationships, and access paths from old workloads.
+5. Record transition timestamps and per-target status evidence; clean up old secrets remaining in configs, backups, or runners.
 
-**Xoay client secret không nhất thiết thu hồi access token đã phát hành trước đó.** Phải đánh giá cả credential xác thực client và token dùng tại resource server.
+**Rotating a client secret does not necessarily revoke previously issued access tokens.** Evaluate both client authentication credentials and tokens used at resource servers.
 
-### 6.5. Credential đám mây và workload identity
+### 6.5. Cloud Credentials and Workload Identity
 
-Nhiều nền tảng cloud cho phép phát hành access key dài hạn, session token ngắn hạn hoặc credential từ workload identity federation. Việc thu hồi cần phân biệt:
+Many cloud platforms allow issuing long-lived access keys, short-lived session tokens, or credentials from workload identity federation. Revocation must distinguish:
 
-- **Khóa dài hạn**: disable/delete key theo tính năng provider; loại bỏ khỏi máy và kho bí mật.
-- **Phiên tạm thời**: đánh giá thời gian hiệu lực và cơ chế provider hỗ trợ để từ chối phiên/token đã phát hành.
-- **Quyền của principal**: cập nhật role, policy, trust relationship và quyền assume/impersonate.
-- **Workload identity federation**: chặn việc phát hành credential mới từ nguồn không còn tin cậy, đồng thời đánh giá token còn hiệu lực.
+- **Long-lived keys**: disable/delete keys per provider features; remove from machines and secret stores.
+- **Temporary sessions**: evaluate lifetime and provider-supported mechanisms to deny issued sessions/tokens.
+- **Principal permissions**: update roles, policies, trust relationships, and assume/impersonate permissions.
+- **Workload identity federation**: block issuing new credentials from untrusted sources while evaluating still-valid tokens.
 
-Với workload, ưu tiên credential ngắn hạn hoặc danh tính máy gắn chặt vào môi trường chạy khi nền tảng hỗ trợ; như vậy giảm rủi ro có một API key lâu năm không rõ owner.
+For workloads, prefer short-lived credentials or machine identities tightly bound to runtime environments where supported; this reduces the risk of a years-old API key with an unknown owner.
 
-## 7. API credential trong Joiner–Mover–Leaver
+## 7. API Credentials in Joiner–Mover–Leaver
 
-Thu hồi là bước nổi bật của Leaver nhưng việc quản lý credential phải bắt đầu từ khi chủ thể được cấp quyền.
+Revocation stands out during Leaver, yet credential governance must start when a subject is first granted access.
 
-| Giai đoạn | Cách xử lý API credential | Điểm kiểm soát |
+| Phase | How to Handle API Credentials | Control Point |
 | --- | --- | --- |
-| **Joiner** | Cấp credential chỉ sau khi xác minh, có owner, scope, hạn dùng và mục đích rõ. | Tránh tạo PAT cá nhân làm credential cố định cho hệ thống sản xuất. |
-| **Mover** | Rà soát scope, quyền, ứng dụng phụ thuộc, manager/owner và credential liên quan vai trò cũ. | Thu hồi/rotate credential không còn phù hợp, không chỉ cộng quyền mới. |
-| **Leaver** | Thu hồi credential cá nhân; xử lý key dùng chung người nghỉ từng biết; chuyển service account owner và secret hợp lệ. | Xác minh provider và API đích, phát hiện quyền tồn dư ngoài SSO. |
-| **Rehire** | Xác minh lại người thật và quan hệ mới; cấp credential mới theo chính sách. | Không tự phục hồi PAT, khóa hoặc grant của giai đoạn làm việc đã kết thúc. |
-| **Workload decommission** | Hủy trust, token, key, certificate và quyền của dịch vụ không còn vận hành. | Kiểm tra các ứng dụng đích và bản sao bí mật trước khi đóng. |
+| **Joiner** | Issue credentials only after verification, with clear owner, scope, expiration, and purpose. | Avoid creating personal PATs as permanent credentials for production systems. |
+| **Mover** | Review scopes, permissions, dependent apps, manager/owner, and credentials tied to old role. | Revoke/rotate no-longer-appropriate credentials rather than merely adding new rights. |
+| **Leaver** | Revoke personal credentials; handle shared keys the Leaver knew; transfer service account owner and valid secrets. | Verify at provider and target APIs; uncover residual access outside SSO. |
+| **Rehire** | Re-verify real person and new relationship; issue fresh credentials per policy. | Do not auto-restore PATs, keys, or grants from an ended employment period. |
+| **Workload decommission** | Destroy trusts, tokens, keys, certificates, and permissions of retired services. | Check target apps and secret copies before closing. |
 
-### Sự kiện Mover có thể cần thu hồi cả khi người dùng vẫn đăng nhập bình thường
+### Mover Events Can Require Revocation Even When the User Logs In Normally
 
-Ví dụ một kỹ sư chuyển khỏi đội vận hành sản xuất nhưng vẫn là Employee. Tài khoản IdP có thể giữ nguyên, trong khi cloud API key có quyền quản trị, PAT triển khai và token truy cập hệ thống quan sát cần được thu hồi hoặc giới hạn. **Trạng thái Employee = ACTIVE không bảo đảm mọi credential cũ vẫn được phép dùng.**
+For example, an engineer transfers off the production operations team while remaining an Employee. The IdP account can remain intact, whereas production-admin cloud API keys, deploy PATs, and observability access tokens need revocation or restriction. **`Employee = ACTIVE` status does not guarantee all old credentials remain permitted.**
 
-### Thời điểm thu hồi và tính nhất quán
+### Revocation Timing and Consistency
 
-Với sự kiện có hiệu lực trong tương lai, workflow cần lên lịch và **kiểm tra lại dữ liệu nguồn hiện tại khi đến hạn**. Với chấm dứt khẩn, cần ưu tiên hạn chế ngay các đường truy cập theo chính sách. Tác vụ thu hồi phải hỗ trợ sự kiện lặp, đến trễ, thất bại một phần và trạng thái không rõ. Không cho sự kiện cũ tự động khôi phục credential sau khi đã bị thu hồi.
+For future-dated effective events, the workflow must schedule and **recheck current source data when due**. For urgent terminations, prioritize immediately restricting access paths per policy. Revocation tasks must tolerate duplicate events, late arrivals, partial failures, and unknown states. Prevent stale events from automatically restoring credentials after revocation.
 
-## 8. IdP, SSO, SCIM và RBAC/ABAC liên quan thế nào?
+## 8. How Do IdP, SSO, SCIM, and RBAC/ABAC Relate?
 
-### IdP và SSO
+### IdP and SSO
 
-**IdP** quản lý xác thực và có thể cấp OAuth/OIDC token cho các ứng dụng. **SSO** giúp người dùng đăng nhập tập trung, nhưng nhiều API credential được quản lý **bên ngoài** IdP (PAT của SaaS, key trong cloud, credential của API gateway). Khóa SSO có thể chặn cấp token mới qua một số luồng, nhưng không tự chứng minh token, key và phiên đã cấp ở mọi hệ thống đã vô hiệu.
+The **IdP** manages authentication and can issue OAuth/OIDC tokens for applications. **SSO** centralizes login, yet many API credentials are managed **outside** the IdP (SaaS PATs, cloud keys, API gateway credentials). Locking SSO can stop issuing new tokens via certain flows, yet does not prove tokens, keys, and sessions already issued across all systems are invalidated.
 
 ### SCIM
 
-**SCIM** chủ yếu chuẩn hóa quản lý tài nguyên User và Group. Lệnh đặt \`active=false\` cho SCIM User có thể vô hiệu hóa tài khoản ứng dụng theo cách provider thực thi, **nhưng SCIM không phải giao thức tổng quát để liệt kê hoặc thu hồi mọi API key, OAuth grant, refresh token, chứng chỉ hay service principal**. Những đối tượng đó thường cần API quản trị riêng, tích hợp cloud, công cụ secrets hoặc thao tác chuyên biệt.
+**SCIM** primarily standardizes User and Group resource management. Setting `active=false` on a SCIM User may disable the application account as implemented by the provider, **but SCIM is not a universal protocol for listing or revoking every API key, OAuth grant, refresh token, certificate, or service principal**. Those objects typically require dedicated admin APIs, cloud integrations, secrets tools, or specialized procedures.
 
-Khi thiết kế offboarding, nên lưu ma trận **ứng dụng × loại credential × phương thức thu hồi × kết quả kiểm chứng** để biết chính xác hệ thống nào cần nhiều hơn thao tác SCIM.
+When designing offboarding, maintain a matrix of **application × credential type × revocation method × verification result** to know precisely which systems require more than SCIM operations.
 
-### RBAC/ABAC và least privilege
+### RBAC/ABAC and Least Privilege
 
-**RBAC** quyết định quyền từ vai trò, còn **ABAC** có thể dựa vào thuộc tính người dùng, tài nguyên và ngữ cảnh. Thu hồi vai trò/quyền có thể khiến một credential còn xác thực được nhưng không thể thực hiện API nhạy cảm; đó là một lớp bảo vệ hữu ích. Tuy nhiên, nếu credential còn được chấp nhận ở API khác hoặc một policy/cache chưa cập nhật, rủi ro vẫn tồn tại.
+**RBAC** decides permissions from roles, while **ABAC** can evaluate user attributes, resources, and context. Revoking roles/permissions can leave a credential able to authenticate yet unable to invoke sensitive APIs; that is a helpful layer of defense. However, if the credential is still accepted at another API or a policy/cache has not updated, risk remains.
 
-Nên kết hợp:
+Combine:
 
-- Thu hồi credential đã hết nhu cầu.
-- Thu hồi nhóm, scope, role hoặc trust liên quan.
-- Phân quyền tối thiểu cho credential mới.
-- Ràng buộc vào workload, môi trường và thời hạn khi có thể.
-- Rà soát quyền đặc quyền và separation of duties đối với người duyệt ngoại lệ.
+- Revoking credentials no longer needed.
+- Revoking related groups, scopes, roles, or trusts.
+- Applying least privilege to new credentials.
+- Binding to workload, environment, and expiration whenever possible.
+- Reviewing privileged rights and separation of duties for exception approvers.
 
-## 9. Đảm bảo dịch vụ tiếp tục hoạt động mà không giữ credential của Leaver
+## 9. Keeping Services Running Without Retaining a Leaver's Credentials
 
-Một lỗi kiến trúc phổ biến là dùng PAT do nhân viên cấp để chạy công việc tự động lâu dài. Khi người đó nghỉ việc, nhóm vận hành có thể muốn trì hoãn thu hồi để hệ thống “không bị ngắt”.
+A common architectural flaw is using employee-issued PATs to run long-lived automation. When that person leaves, operations may want to delay revocation so systems "don't break."
 
-**Tình huống:** PAT của Minh kích hoạt pipeline triển khai sản xuất. Minh nghỉ việc lúc 17:00, còn pipeline được lên lịch 18:00.
+**Scenario:** Minh's PAT triggers the production deployment pipeline. Minh resigns at 17:00, and the pipeline is scheduled for 18:00.
 
-Phương án phù hợp:
+Appropriate approach:
 
-1. Xác định pipeline, permission/scopes, chủ sở hữu nghiệp vụ và môi trường đang dùng PAT.
-2. Tạo danh tính workload/service principal riêng, thuộc nhóm có trách nhiệm và có quyền tối thiểu cho công việc triển khai.
-3. Lưu credential mới trong secrets manager hoặc dùng workload identity federation/credential ngắn hạn khi được hỗ trợ.
-4. Kiểm tra pipeline trong phạm vi có kiểm soát; cập nhật deployment/configuration, bảo đảm không còn tham chiếu tới PAT của Minh.
-5. Thu hồi PAT cá nhân của Minh tại provider **trong thời hạn được chính sách Leaver yêu cầu**; kiểm chứng việc không còn truy cập.
-6. Ghi owner mới, log thay đổi, kết quả job và mọi ngoại lệ chưa giải quyết.
+1. Identify the pipeline, permissions/scopes, business owner, and environment using the PAT.
+2. Create a dedicated workload identity / service principal owned by an accountable team with least privilege for deployment.
+3. Store the new credential in a secrets manager or use workload identity federation / short-lived credentials where supported.
+4. Test the pipeline in a controlled scope; update deployment/configuration, ensuring no references remain to Minh's PAT.
+5. Revoke Minh's personal PAT at the provider **within the deadline required by Leaver policy**; verify access is gone.
+6. Record new owner, change logs, job outcomes, and any unresolved exceptions.
 
-Nếu không thể hoàn tất chuyển đổi trước hạn thu hồi, phải ưu tiên kiểm soát truy cập và quy trình xử lý sự cố/ngoại lệ theo rủi ro. **Không dùng việc dịch vụ đang phụ thuộc vào key cá nhân làm lý do mặc định giữ key đó hoạt động sau khi chủ sở hữu mất thẩm quyền.**
+If migration cannot finish before the revocation deadline, prioritize access controls and risk-based incident/exception procedures. **Never use service reliance on a personal key as a default excuse to keep that key active after the owner loses authority.**
 
-### Chọn chiến lược thay credential
+### Choosing a Credential Replacement Strategy
 
-| Chiến lược | Khi nào phù hợp | Điều kiện an toàn |
+| Strategy | When Appropriate | Safety Conditions |
 | --- | --- | --- |
-| **Revoke ngay** | PAT người đã nghỉ, key bị lộ, principal không còn hợp lệ. | Biết tác động và có khả năng khôi phục dịch vụ bằng đường được phép; xử lý ưu tiên theo chính sách. |
-| **Create → migrate → revoke** | Workload hợp lệ phải tiếp tục dùng một credential dài hạn. | Thời gian chồng lấn ngắn và có phê duyệt, secret mới phân phối an toàn, key cũ bị hủy đúng hạn. |
-| **Chuyển sang workload identity/short-lived token** | Nền tảng hỗ trợ danh tính máy và phát credential theo phiên. | Trust giới hạn đúng workload/môi trường, owner rõ ràng, token có tuổi thọ và scope phù hợp. |
-| **Thu hồi grant/quyền và giữ bản ghi audit** | Cần chấm dứt khả năng cấp token nhưng phải giữ bằng chứng hoạt động. | Không giữ raw secret; đối soát token còn sống và thời hạn lưu log. |
+| **Immediate revoke** | Departed person's PAT, exposed key, invalid principal. | Impact known and service recoverable via permitted path; prioritize per policy. |
+| **Create → migrate → revoke** | Valid workload must continue using a long-lived credential. | Short approved overlap, new secret distributed securely, old key destroyed on schedule. |
+| **Migrate to workload identity / short-lived tokens** | Platform supports machine identities and session-issued credentials. | Trust tightly scoped to workload/environment, clear owner, appropriate token lifetime and scope. |
+| **Revoke grant/rights and keep audit record** | Need to halt token issuance while retaining activity evidence. | Do not store raw secrets; reconcile live tokens and log retention. |
 
-Không nên tạo một shared key mới rồi chia qua email hoặc ticket; cách đó chỉ chuyển rủi ro sang bí mật khác.
+Do not create a new shared key and send it over email or tickets; that merely shifts risk to another secret.
 
-## 10. Quy trình xử lý sự kiện và trạng thái
+## 10. Event Processing and State Flow
 
-Một thông điệp Leaver minh họa:
+An illustrative Leaver message:
 
 ~~~json
 {
@@ -328,7 +328,7 @@ Một thông điệp Leaver minh họa:
 }
 ~~~
 
-Một orchestrator có thể xử lý ở mức giả mã:
+An orchestrator may process at pseudocode level:
 
 ~~~text
 onTrustedLifecycleEvent(event):
@@ -368,76 +368,76 @@ onRevocationJob(job):
         markRevokedVerified(job)
 ~~~
 
-**Giả mã chỉ biểu diễn quy trình**, không phải triển khai API cụ thể. Trên thực tế cần xác thực thông điệp nguồn, chống xử lý trùng, giới hạn quyền của worker, retry có backoff, xử lý rate limit, bảo vệ bí mật, kiểm soát phiên bản và cách xác minh theo từng nhà cung cấp.
+**Pseudocode represents only the workflow**, not a specific API implementation. In practice, you need source message authentication, deduplication, worker least privilege, retries with backoff, rate-limit handling, secret protection, version control, and provider-specific verification methods.
 
-### 10.1. Trạng thái từng credential
+### 10.1. Per-Credential States
 
-| Trạng thái gợi ý | Ý nghĩa | Phải làm gì tiếp? |
+| Suggested State | Meaning | What to Do Next? |
 | --- | --- | --- |
-| \`DISCOVERED\` | Credential đã được phát hiện. | Liên kết owner/principal, phân loại và đánh giá rủi ro. |
-| \`REVOCATION_REQUIRED\` | Có căn cứ phải thu hồi. | Xác định nguồn phát hành và cách thu hồi được phép. |
-| \`REQUESTED\` | Tác vụ đã được tạo hoặc chấp thuận. | Điều phối tới provider. |
-| \`SENT\` | Đã gửi yêu cầu thu hồi. | Chờ/kiểm tra kết quả ở provider. |
-| \`ACKNOWLEDGED\` | Provider đã phản hồi theo giao thức. | Xem ngữ nghĩa phản hồi; có thể cần kiểm tra thêm tại API đích. |
-| \`REVOKED_VERIFIED\` | Đã xác minh credential không còn truy cập trái phép trong phạm vi và giả định đã ghi. | Lưu bằng chứng, đóng tác vụ. |
-| \`FAILED\` / \`UNKNOWN\` | Lỗi hoặc chưa có xác nhận đủ tin cậy. | Retry/cảnh báo, hạn chế quyền bổ sung, tạo ngoại lệ có owner. |
-| \`EXCEPTION_APPROVED\` | Có ngoại lệ hợp lệ, giới hạn rõ về lý do/thời hạn. | Giám sát liên tục và đóng khi điều kiện ngoại lệ kết thúc. |
+| `DISCOVERED` | Credential discovered. | Link owner/principal, classify, and assess risk. |
+| `REVOCATION_REQUIRED` | Basis for revocation exists. | Identify issuer and permitted revocation method. |
+| `REQUESTED` | Task created or approved. | Dispatch to provider. |
+| `SENT` | Revocation request sent. | Wait/check outcome at provider. |
+| `ACKNOWLEDGED` | Provider responded per protocol. | Evaluate response semantics; may need extra check at target API. |
+| `REVOKED_VERIFIED` | Verified credential can no longer gain unauthorized access within recorded scope and assumptions. | Save evidence, close task. |
+| `FAILED` / `UNKNOWN` | Error or lacking reliable confirmation. | Retry/alert, apply extra restrictions, open owner-assigned exception. |
+| `EXCEPTION_APPROVED` | Valid exception with clear reason/deadline limits. | Monitor continuously and close when exception conditions end. |
 
-Từ \`SENT\` sang \`REVOKED_VERIFIED\` **không phải là thay đổi trạng thái tự động chỉ dựa trên HTTP success**. Với provider khác nhau, phải hiểu rõ phản hồi chứng minh được điều gì.
+Transitioning from `SENT` to `REVOKED_VERIFIED` **is not an automatic state change based purely on HTTP success**. Understand what a response actually proves for each provider.
 
-### 10.2. Xử lý lỗi và sự kiện cạnh tranh
+### 10.2. Handling Errors and Competing Events
 
-- **Idempotency:** cùng sự kiện Leaver không được gây tạo thêm key, cấp lại credential hoặc làm hỏng trạng thái đã thu hồi.
-- **Stale events:** sự kiện Mover/Joiner cũ đến muộn không được kích hoạt lại credential của Leaver.
-- **Partial failure:** một SaaS thành công nhưng API key ở cloud vẫn hoạt động; giữ trạng thái riêng cho từng mục.
-- **Rate limit/timeout:** timeout không chứng minh lệnh thất bại; cần kiểm tra trạng thái provider trước khi retry.
-- **Rehire:** một người được tuyển lại là quan hệ mới có xác minh; cấp credential mới theo chính sách, không phục hồi token/PAT đã bị thu hồi.
-- **Emergency revoke:** với dấu hiệu key bị lộ hoặc truy cập trái phép, áp dụng ưu tiên xử lý sự cố thay vì chờ chu kỳ deprovision thông thường.
+- **Idempotency:** the same Leaver event must not cause duplicate key creation, re-issuance, or corrupt revoked state.
+- **Stale events:** late-arriving old Mover/Joiner events must not reactivate a Leaver's credentials.
+- **Partial failure:** one SaaS succeeds while a cloud API key stays active; maintain per-item state.
+- **Rate limit/timeout:** timeout does not prove the command failed; inspect provider state before retrying.
+- **Rehire:** a rehired person is a new verified relationship; issue new credentials per policy rather than restoring revoked tokens/PATs.
+- **Emergency revoke:** signs of exposed keys or unauthorized access invoke incident-response priority instead of waiting for normal deprovisioning cycles.
 
-## 11. Xác minh thu hồi: bằng chứng nào đủ?
+## 11. Verifying Revocation: What Evidence Suffices?
 
-Đánh dấu “đã thu hồi” phải dựa trên **nhiều loại bằng chứng phù hợp với provider**:
+Marking "revoked" must rely on **multiple types of evidence tailored to the provider**:
 
-| Bằng chứng | Điều có thể xác nhận | Giới hạn |
+| Evidence | What Can Be Confirmed | Limitations |
 | --- | --- | --- |
-| **API/console quản trị** | Key/token/grant đã bị disable/revoke theo hệ thống phát hành. | Không tự chứng minh resource server không còn dùng cache cũ. |
-| **Resource server từ chối credential** | Một lần yêu cầu có kiểm soát bị từ chối bởi API đích. | Chỉ kiểm tra đường đi, thời điểm và phạm vi cụ thể; không đại diện mọi API. |
-| **Log ứng dụng/API gateway** | Lệnh gọi sử dụng credential đã dừng được chấp nhận hoặc phát sinh từ chối. | Thiếu log không chắc có nghĩa không có truy cập; log có thể trễ. |
-| **Đối soát quyền/principal** | Scope, role, trust và account status đã phù hợp trạng thái mong đợi. | Credential khác cùng principal có thể vẫn truy cập; cần kiểm kê. |
-| **Xác minh đổi credential của workload** | Dịch vụ đã chuyển sang principal/key mới, key cũ bị thu hồi. | Cần kiểm tra job phụ, máy cũ và fallback configuration. |
-| **Giới hạn hiệu lực token** | Thời gian tối đa token còn có thể được chấp nhận theo thiết kế. | Dựa trên giả định đồng hồ, cache, verifier, token TTL và policy thực tế. |
+| **Admin API/console** | Key/token/grant disabled/revoked per issuing system. | Does not automatically prove resource servers are no longer using old caches. |
+| **Resource server rejects credential** | A controlled request is denied by the target API. | Tests only a specific path, timestamp, and scope; does not represent all APIs. |
+| **App / API gateway logs** | Calls using the credential stopped being accepted or show denials. | Absence of logs does not guarantee no access; logs may lag. |
+| **Permission/principal reconciliation** | Scopes, roles, trusts, and account status match expected state. | Other credentials on the same principal may still access; inventory required. |
+| **Workload credential switch verification** | Service switched to new principal/key and old key is revoked. | Must inspect secondary jobs, old hosts, and fallback configurations. |
+| **Token validity bounds** | Maximum duration token can still be accepted by design. | Relies on assumptions about clocks, caches, verifiers, token TTL, and actual policy. |
 
-**Không nên sao chép raw credential vào ticket hoặc thử gửi credential đó đến endpoint không được kiểm soát.** Việc kiểm thử âm tính, nếu cần, phải do quy trình bảo mật được phép thực hiện trong môi trường/đường gọi phù hợp và không làm lộ bí mật. Trong nhiều trường hợp có thể xác minh qua ID key, trạng thái issuer, policy và log của API đích mà không cần nắm giá trị bí mật.
+**Do not copy raw credentials into tickets or test sending them to uncontrolled endpoints.** Negative testing, if needed, must be performed by authorized security workflows in appropriate environments/channels without exposing secrets. Often verification can use key IDs, issuer status, policies, and target API logs without handling the secret value.
 
-### Đánh giá cửa sổ truy cập tồn dư
+### Assessing the Residual Access Window
 
-Có thể phân biệt:
+We can distinguish:
 
-- **Effective termination time:** thời điểm nguồn có thẩm quyền xác nhận chủ thể không còn quyền.
-- **Revocation requested at:** thời điểm IAM gửi yêu cầu.
-- **Issuer disabled at:** thời điểm issuer ghi nhận credential/grant bị vô hiệu.
-- **Target enforcement verified at:** thời điểm kiểm tra được API đích từ chối truy cập hoặc hết quyền theo cơ chế đã mô tả.
-- **Potential residual access window:** khoảng thời gian credential có thể còn được chấp nhận do cache, token đã phát hành hoặc hệ thống đích chưa cập nhật.
+- **Effective termination time:** when the authoritative source confirmed the subject lost rights.
+- **Revocation requested at:** when IAM sent the request.
+- **Issuer disabled at:** when the issuer recorded the credential/grant as invalid.
+- **Target enforcement verified at:** when the target API was confirmed to reject access or permissions ended per described mechanism.
+- **Potential residual access window:** period during which the credential might still be accepted due to caching, already-issued tokens, or un-updated target systems.
 
-Nếu không đo được toàn bộ cửa sổ truy cập tồn dư, hãy **ghi rõ giới hạn quan sát** thay vì báo “0 giây” hay “đã xóa mọi truy cập”.
+If the entire residual access window cannot be measured, **explicitly state observation limits** rather than reporting "0 seconds" or "all access removed."
 
-## 12. Truy vết và kiểm toán không làm lộ credential
+## 12. Traceability and Auditing Without Exposing Credentials
 
-Đối với một tác vụ thu hồi, thông tin tối thiểu nên gồm:
+For a revocation task, minimum information should include:
 
-| Trường | Ví dụ hoặc ý nghĩa |
+| Field | Example or Meaning |
 | --- | --- |
-| \`eventId\`, \`traceId\`, \`requestId\` | Liên kết sự kiện JML và mọi thao tác tại provider. |
-| \`subjectId\`, \`engagementId\` | Người/quan hệ làm việc bị tác động. |
-| \`credentialId\`, \`credentialType\`, \`issuer\` | Credential nào, loại gì, do hệ thống nào phát hành. |
-| \`ownerId\`, \`applicationId\` | Người/nhóm chịu trách nhiệm và ứng dụng sử dụng. |
-| \`action\`, \`reasonCode\` | Thu hồi do Leaver, Mover, hết hạn, key bị lộ hoặc decommission. |
-| \`effectiveAt\`, \`requestedAt\`, \`verifiedAt\` | Thời điểm nghiệp vụ, yêu cầu và xác minh ở hệ thống đích. |
-| \`providerResult\`, \`verificationMethod\` | Provider trả gì và đã kiểm tra trạng thái thế nào. |
-| \`policyId\`, \`policyVersion\` | Quy tắc kiểm soát dẫn đến hành động. |
-| \`exceptionId\`, \`evidenceRef\` | Tham chiếu lỗi, ngoại lệ, bằng chứng phê duyệt và kết quả. |
+| `eventId`, `traceId`, `requestId` | Links JML event and all operations at providers. |
+| `subjectId`, `engagementId` | Affected person / work relationship. |
+| `credentialId`, `credentialType`, `issuer` | Which credential, what type, issued by which system. |
+| `ownerId`, `applicationId` | Accountable person/team and consuming application. |
+| `action`, `reasonCode` | Revoked due to Leaver, Mover, expiration, exposed key, or decommission. |
+| `effectiveAt`, `requestedAt`, `verifiedAt` | Business effective time, request time, and verification time at target system. |
+| `providerResult`, `verificationMethod` | What the provider returned and how status was checked. |
+| `policyId`, `policyVersion` | Control rule driving the action. |
+| `exceptionId`, `evidenceRef` | References to errors, exceptions, approval evidence, and outcomes. |
 
-Ví dụ bản ghi audit **không chứa bí mật**:
+Example audit record **containing no secrets**:
 
 ~~~json
 {
@@ -460,63 +460,63 @@ Ví dụ bản ghi audit **không chứa bí mật**:
 }
 ~~~
 
-Các tên trường và trạng thái ở đây chỉ là **schema minh họa**. Trong triển khai thật phải ghi rõ kiểm chứng nào được thực hiện và kết luận bị giới hạn bởi hệ thống nào.
+Field names and statuses here are only an **illustrative schema**. Real implementations must specify which verification was performed and which systems limit conclusions.
 
-Log phải được bảo vệ khỏi chỉnh sửa/xóa trái phép, phân quyền theo nhu cầu, có thời hạn lưu hợp lệ và chỉ lưu **metadata hoặc fingerprint an toàn theo thiết kế**. Việc thu hồi credential không yêu cầu giữ giá trị credential gốc trong hồ sơ kiểm toán.
+Logs must be protected against unauthorized alteration/deletion, access-controlled on a need-to-know basis, retained validly, and store only **metadata or design-safe fingerprints**. Credential revocation does not require keeping original credential values in audit records.
 
-## 13. Tình huống thực hành: SSO bị khóa nhưng API vẫn chạy
+## 13. Practical Scenario: SSO Locked While API Continues Running
 
-**Bối cảnh:** Hải nghỉ việc lúc 17:00 ngày 30/11. Nhóm bảo mật thấy tài khoản IdP đã bị khóa nhưng từ 17:20 một API key vẫn gọi thành công API báo cáo. Sau khi kiểm tra, đây là key từng cấp cho Hải để tích hợp thử nghiệm và bị sao chép vào script ngoài quy trình.
+**Context:** Hai resigns at 17:00 on 30/11. Security sees the IdP account is disabled, yet from 17:20 an API key still successfully calls the reporting API. Upon inspection, this key was previously issued to Hai for test integration and copied into a script outside process.
 
-| Mốc (giờ Việt Nam, giả định) | Bằng chứng | Ý nghĩa |
+| Timestamp (Vietnam time, hypothetical) | Evidence | Meaning |
 | --- | --- | --- |
-| **16:00** | HRIS gửi sự kiện Leaver hiệu lực 17:00. | IAM có căn cứ lên lịch thu hồi. |
-| **17:00** | IdP ghi tài khoản Hải bị disable. | Đường đăng nhập tập trung đã thay đổi trạng thái. |
-| **17:01** | IGA gửi yêu cầu revoke PAT ở hệ thống nguồn mã. | Chỉ xác nhận thao tác với PAT được liệt kê. |
-| **17:20** | API gateway ghi một yêu cầu hợp lệ bằng key của Hải trong công cụ báo cáo. | Có credential nằm ngoài phạm vi thu hồi ban đầu. |
-| **17:25** | Owner API xác định key và ứng dụng sử dụng, disable key tại issuer. | Bắt đầu xử lý đường truy cập còn sót. |
-| **17:27** | Kiểm tra provider và API gateway xác nhận key bị từ chối; rà soát log trước đó. | Có bằng chứng thu hồi đối với API đích đã kiểm tra. |
+| **16:00** | HRIS sends Leaver event effective 17:00. | IAM has basis to schedule revocation. |
+| **17:00** | IdP logs Hai's account disabled. | Central login path changed state. |
+| **17:01** | IGA sends PAT revoke request to source-code system. | Confirms action only for inventoried PATs. |
+| **17:20** | API gateway logs a valid request using Hai's key in the reporting tool. | A credential existed outside initial revocation scope. |
+| **17:25** | API owner identifies key and consuming app, disables key at issuer. | Begins resolving the leftover access path. |
+| **17:27** | Provider and API gateway confirm key rejected; prior logs reviewed. | Revocation evidence established for checked target API. |
 
-**Các bước xử lý và điều tra:**
+**Handling and investigation steps:**
 
-1. Gắn API key với \`credentialId\`, issuer, principal/owner của Hải và các hệ thống có thể đang sử dụng; không đưa raw key lên ticket.
-2. Kiểm tra các lệnh trong offboarding để biết vì sao key không có trong inventory: provider chưa tích hợp, key có owner khác, hay dữ liệu kiểm kê bị thiếu.
-3. Thu hồi key tại provider và đánh giá các API/token/quyền liên quan; ưu tiên giới hạn truy cập đang bị khai thác.
-4. Nếu script đó là công việc hợp lệ cần tiếp tục, chuyển sang workload identity/service principal được phê duyệt và cấp quyền tối thiểu.
-5. Kiểm tra kết quả tại API đích, các credential phụ và những ứng dụng đã lưu bản sao key; phân tích log hoạt động trong khoảng có thể truy cập sai.
-6. Bổ sung kiểm soát inventory, quy trình rà soát PAT/API key và cảnh báo key của chủ thể đã terminated còn được chấp nhận.
+1. Associate the API key with `credentialId`, issuer, Hai's principal/owner, and potentially consuming systems; do not put raw keys into tickets.
+2. Check offboarding steps to understand why the key was absent from inventory: unintegrated provider, different key owner, or missing inventory data.
+3. Revoke the key at the provider and evaluate related APIs/tokens/permissions; prioritize restricting exploited access.
+4. If that script performs legitimate ongoing work, migrate to an approved workload identity / service principal with least privilege.
+5. Verify outcomes at target APIs, secondary credentials, and applications storing copies of the key; analyze activity logs during the potential unauthorized access window.
+6. Add inventory controls, PAT/API-key review workflows, and alerts whenever a terminated subject's key is still accepted.
 
-**Bài học:** thành công của bước khóa IdP **không chứng minh** đã thu hồi tất cả API credential; cần quản lý từng issuer, principal, ứng dụng và bằng chứng thực tế.
+**Lesson:** success of the IdP disable step **does not prove** all API credentials were revoked; manage every issuer, principal, application, and actual evidence.
 
-## 14. Chỉ số đánh giá chất lượng thu hồi API credential
+## 14. Quality Metrics for API Credential Revocation
 
-| Chỉ số | Cách đo gợi ý | Rủi ro cần kiểm soát |
+| Metric | Suggested Measurement | Risk to Control |
 | --- | --- | --- |
-| **Tỷ lệ credential có owner hợp lệ** | Credential hoạt động có principal/owner và mục đích được xác minh ÷ tổng credential trong phạm vi. | Key mồ côi, không người chịu trách nhiệm. |
-| **Tỷ lệ Leaver được kiểm kê đầy đủ** | Leaver có danh sách credential từ toàn bộ provider bắt buộc ÷ tổng Leaver cần xử lý. | Bỏ sót PAT hoặc key nằm ngoài IdP. |
-| **Tỷ lệ revoke đã xác minh** | Credential phải thu hồi đã có bằng chứng issuer/API đích phù hợp ÷ tổng credential cần thu hồi. | Lệnh gửi thành công nhưng quyền vẫn tồn tại. |
-| **Độ trễ thu hồi** | Từ thời điểm JML có hiệu lực đến thời điểm xác minh credential không còn quyền theo khả năng hệ thống. | Cửa sổ truy cập tồn dư. |
-| **Credential còn hoạt động sau Leaver** | Số key/token của principal đã terminated vẫn được provider chấp nhận. | Truy cập trái phép sau nghỉ việc. |
-| **Tỷ lệ workload chuyển khỏi PAT cá nhân** | Job hợp lệ đã chuyển sang credential dịch vụ được duyệt ÷ job còn phụ thuộc PAT người dùng. | Dịch vụ gián đoạn hoặc buộc trì hoãn thu hồi. |
-| **Số ngoại lệ quá hạn** | Tác vụ revoke/rotate chưa xác nhận, thiếu owner hoặc vượt thời hạn xử lý. | Tồn dư không được giải quyết. |
-| **Tỷ lệ key có hạn dùng/quyền tối thiểu** | Credential đáp ứng chính sách TTL, scope và môi trường ÷ số credential kiểm tra. | Key dài hạn/quyền quá rộng. |
-| **Số API chấp nhận credential đã bị thu hồi** | Sự kiện xác thực thành công sau thời điểm revoke có hiệu lực, được xác minh. | Cache, propagation, lỗ hổng thực thi chính sách. |
+| **Rate of credentials with valid owner** | Active credentials with verified principal/owner and purpose ÷ total credentials in scope. | Orphaned keys with no accountable party. |
+| **Rate of fully inventoried Leavers** | Leavers with credential lists from all mandatory providers ÷ total Leavers to process. | Missing PATs or keys outside IdP. |
+| **Verified revocation rate** | Credentials needing revocation with appropriate issuer/target-API evidence ÷ total credentials needing revocation. | Commands sent successfully while access persists. |
+| **Revocation latency** | From JML effective timestamp until verified credential has no remaining access per system capability. | Residual access window. |
+| **Credentials remaining active after Leaver** | Number of keys/tokens of terminated principals still accepted by providers. | Unauthorized post-termination access. |
+| **Rate of workloads migrated off personal PATs** | Valid jobs migrated to approved service credentials ÷ jobs still relying on user PATs. | Service outages or forced revocation delays. |
+| **Overdue exceptions count** | Unconfirmed revoke/rotate tasks lacking owners or past processing deadline. | Unresolved residual access. |
+| **Rate of keys with compliant expiration / least privilege** | Credentials meeting TTL, scope, and environment policy ÷ inspected credentials. | Long-lived or overly broad keys. |
+| **Number of APIs accepting revoked credentials** | Verified successful auth events after revocation effective time. | Cache, propagation, policy-enforcement gaps. |
 
-Ngưỡng vận hành phải dựa vào rủi ro hệ thống, yêu cầu doanh nghiệp và tính năng provider. Chỉ số cần công bố **phạm vi nhà cung cấp/API**, vì không thể kết luận “100% credential đã thu hồi” nếu chưa kiểm kê được các nền tảng nằm ngoài tích hợp.
+Operational thresholds must reflect system risk, business requirements, and provider features. Metrics must disclose **provider/API coverage scope**, because you cannot conclude "100% credentials revoked" without inventorying unintegrated platforms.
 
-## 15. Checklist triển khai và kiểm tra
+## 15. Implementation and Verification Checklist
 
-1. Đã lập **inventory API key, PAT, OAuth token/grant, cloud access key, certificate và credential workload** theo từng nhà cung cấp chưa?
-2. Mỗi credential có **principal, owner, ứng dụng, môi trường, scope, hạn dùng** và phương thức thu hồi rõ ràng không?
-3. Có phân biệt key cá nhân phải revoke với key dịch vụ cần owner mới/rotate, đồng thời bảo vệ dịch vụ hợp lệ không?
-4. Leaver từ HRIS/hệ thống hợp đồng có kích hoạt thu hồi đúng chủ thể, đúng thời điểm và xử lý cả tài khoản phụ ngoài SSO không?
-5. Mover có rà soát PAT/key liên quan vai trò cũ và quyền đặc quyền, tránh tích lũy quyền không?
-6. Có hiểu đúng giới hạn của OAuth refresh-token revocation, access token/JWT tự chứa và cache của resource server không?
-7. SCIM \`active=false\` có được phân biệt với thao tác thu hồi key/token/grant riêng của provider không?
-8. Có kiểm tra issuer, API gateway/resource server và trạng thái quyền thực tế trước khi đánh dấu \`REVOKED_VERIFIED\` không?
-9. Khi API revoke timeout hoặc thất bại một phần, có retry an toàn, cảnh báo, owner và thời hạn xử lý không?
-10. Có ngăn key bị sao chép vào log, ticket, email, source code và quản lý bản sao trong secrets manager/CI/CD không?
-11. Có giữ **audit trail** đủ từ sự kiện JML tới quyết định, lệnh revoke, kết quả provider và bằng chứng xác minh mà không chứa raw secret không?
-12. Có cơ chế phát hiện credential của người đã rời tổ chức vẫn được API chấp nhận và kiểm tra lại sau restore/backups không?
+1. Have you built an **inventory of API keys, PATs, OAuth tokens/grants, cloud access keys, certificates, and workload credentials** per provider?
+2. Does every credential have a clear **principal, owner, application, environment, scope, expiration**, and revocation method?
+3. Are personal keys requiring revocation distinguished from service keys needing new owner/rotation, while protecting valid services?
+4. Do Leaver events from HRIS/contract systems trigger revocation for the exact subject at the exact time, including secondary accounts outside SSO?
+5. Do Mover events review PATs/keys linked to old roles and privileged rights, avoiding privilege creep?
+6. Are limitations of OAuth refresh-token revocation, self-contained access tokens/JWTs, and resource server caches properly understood?
+7. Is SCIM `active=false` distinguished from provider-specific revocation of keys/tokens/grants?
+8. Are issuer, API gateway/resource server, and actual permission status checked before marking `REVOKED_VERIFIED`?
+9. When revocation APIs time out or partially fail, are there safe retries, alerts, owners, and remediation deadlines?
+10. Are keys prevented from being copied into logs, tickets, emails, or source code, with copies managed in secrets managers/CI/CD?
+11. Is a complete **audit trail** preserved from JML event through decision, revoke command, provider result, and verification evidence without raw secrets?
+12. Are there mechanisms to detect credentials of departed personnel still accepted by APIs and to recheck after restores/backups?
 
-**Ghi nhớ:** Thu hồi API credential trong **Account deprovisioning** là xử lý **mọi đường xác thực API còn hiệu lực** gắn với người, dịch vụ hoặc quan hệ công việc đã mất thẩm quyền. Cần xác định đúng issuer, principal và owner; thực hiện revoke/rotate/điều chỉnh quyền theo loại credential; xác minh tác động ở resource server; xử lý phiên/token còn sống; và lưu bằng chứng kiểm toán an toàn. **Khóa SSO, disable tài khoản hoặc xóa secret khỏi cấu hình chỉ là một phần của chuỗi kiểm soát**, không tự chứng minh đã loại bỏ toàn bộ quyền truy cập tồn dư.
+**Key takeaway:** Revoking API credentials in **Account deprovisioning** means handling **all remaining valid API authentication paths** tied to a person, service, or work relationship that has lost authority. Identify the right issuer, principal, and owner; execute revoke/rotate/permission adjustments by credential type; verify impact at resource servers; handle live sessions/tokens; and store audit evidence securely. **Locking SSO, disabling accounts, or deleting secrets from config are only parts of the control chain**, and do not prove by themselves that all residual access has been eliminated.

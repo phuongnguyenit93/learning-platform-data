@@ -1,44 +1,44 @@
-# Data flow analysis: Phân tích luồng dữ liệu trong Static Analysis cho Security Assurance
+# Data Flow Analysis in Static Analysis for Security Assurance
 
-## 1. Data flow analysis là gì?
+## 1. What Is Data Flow Analysis?
 
-**Data flow analysis (DFA)** là phương pháp phân tích chương trình để suy ra **thông tin về giá trị, nguồn gốc, trạng thái và cách sử dụng dữ liệu khi dữ liệu di chuyển qua các lệnh và nhánh điều khiển** mà không nhất thiết phải thực thi chương trình với mọi input thực tế.
+**Data flow analysis (DFA)** is a program analysis method for inferring **information about values, origins, states, and data usage as data moves across statements and control branches**, without necessarily executing the program on every real-world input.
 
-Trong **Static analysis**, DFA giúp trả lời các câu hỏi:
+In **Static analysis**, DFA helps answer questions such as:
 
-- Giá trị nào có thể đi tới một câu lệnh?
-- Giá trị tại đây được định nghĩa ở đâu và đã bị thay đổi ra sao?
-- Input không tin cậy có đi tới SQL, shell, file path hoặc HTTP client không?
-- Dữ liệu nhạy cảm có đi tới log, response hay external service không?
-- Một biến có thể null hoặc chưa được khởi tạo không?
-- Một nhánh có thể đến được với điều kiện cụ thể không?
-- Có đường đi nào đưa dữ liệu qua một sanitizer hoặc authorization check?
-- Một method hoặc component có thể làm thay đổi trạng thái bảo mật nào?
+- Which values can reach a statement?
+- Where was a value defined here and how has it been modified?
+- Can untrusted input reach SQL, a shell, a file path, or an HTTP client?
+- Can sensitive data reach logs, responses, or an external service?
+- Can a variable be null or uninitialized?
+- Can a branch be reached under specific conditions?
+- Is there a path routing data through a sanitizer or authorization check?
+- What security state changes can a method or component cause?
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, kết quả DFA là **bằng chứng phân tích tĩnh có điều kiện**, phục vụ chuỗi:
+In the **SECURITY_SECURITY_ASSURANCE** module, DFA results serve as **conditional static analysis evidence**, supporting the chain:
 
 **Security objective → Threat scenario → Requirement → Static-analysis rule/model → Finding/trace → Triage → Remediation → Security test → Verified evidence.**
 
-DFA thường là nền tảng của **taint analysis**, kiểm tra lỗi injection, uncontrolled data flow và nhiều rule SAST. Nó cũng hỗ trợ compiler optimization và kiểm tra chất lượng mã, nhưng trong bài này trọng tâm là **bảo mật và assurance**.
+DFA often forms the foundation of **taint analysis**, checking injection flaws, uncontrolled data flows, and many SAST rules. It also supports compiler optimization and code quality checks, though this lesson focuses on **security and assurance**.
 
-> **Điểm cần nhớ:** DFA suy luận trên mô hình chương trình và các giả định của công cụ. Một cảnh báo là bằng chứng về một đường luồng đáng xem xét, không tự động chứng minh có exploit thực tế. Ngược lại, không có cảnh báo không chứng minh ứng dụng không có lỗ hổng.
+> **Key point:** DFA reasons over a program model and tool assumptions. An alert is evidence of a flow path worth examining; it does not automatically prove real-world exploitability. Conversely, zero alerts does not prove the application has no vulnerabilities.
 
-### 1.1. Phân biệt data flow analysis với Data Flow Diagram
+### 1.1. Distinguishing Data Flow Analysis from Data Flow Diagrams
 
-Hai khái niệm có tên gần nhau nhưng phục vụ mục đích khác:
+Two similarly named concepts serve different purposes:
 
-| Khái niệm | Mức phân tích | Ví dụ | Đầu ra |
+| Concept | Analysis level | Example | Output |
 | --- | --- | --- | --- |
-| **Data Flow Diagram (DFD)** | Kiến trúc/hệ thống | Browser → API → database | Luồng dữ liệu giữa thành phần, trust boundaries |
-| **Static data flow analysis** | Code/program representation | Request parameter → variable → SQL call | Facts tại program points và path/source–sink |
-| **Dynamic taint tracking** | Thực thi một số input thật | Dữ liệu có nhãn được truyền qua runtime | Những luồng quan sát được trong các executions |
-| **Control flow analysis** | Khả năng chuyển điều khiển giữa basic blocks | if/else/loop/exception | Control Flow Graph, reachability |
-| **Data lineage** | Hệ thống dữ liệu/analytics | Source table → ETL → report | Nguồn gốc dữ liệu qua data pipelines |
-| **Information flow security** | Thuộc tính lan truyền thông tin | Secret không được ảnh hưởng public output | Chính sách noninterference/declassification tùy mô hình |
+| **Data Flow Diagram (DFD)** | Architecture/system | Browser → API → database | Data flows across components, trust boundaries |
+| **Static data flow analysis** | Code/program representation | Request parameter → variable → SQL call | Facts at program points and paths/source–sink |
+| **Dynamic taint tracking** | Execution of selected real inputs | Tagged data propagated at runtime | Flows observed in specific executions |
+| **Control flow analysis** | Control transfer possibilities across basic blocks | if/else/loop/exception | Control Flow Graph, reachability |
+| **Data lineage** | Data/analytics systems | Source table → ETL → report | Data provenance across data pipelines |
+| **Information flow security** | Information propagation properties | Secrets must not influence public output | Noninterference/declassification policies per model |
 
-DFA dùng **Control Flow Graph (CFG)** để tính facts trên code. DFD ở tầng kiến trúc hỗ trợ xác định **sources/sinks và boundaries** cần mô hình hóa trong code. Cả hai có thể cùng phục vụ threat modeling nhưng không được đánh đồng.
+DFA uses a **Control Flow Graph (CFG)** to compute facts over code. Architecture-level DFDs help identify **sources/sinks and boundaries** needing code-level modeling. Both support threat modeling, yet must not be equated.
 
-### 1.2. Ví dụ nhỏ
+### 1.2. Small Example
 
 ~~~java
 String search = request.getParameter("q");
@@ -46,70 +46,70 @@ String sql = "SELECT * FROM orders WHERE reference = '" + search + "'";
 jdbcTemplate.execute(sql);
 ~~~
 
-Câu hỏi của data flow analysis:
+Data flow analysis questions:
 
-1. Giá trị **search** bắt nguồn từ dữ liệu do client kiểm soát?
-2. Phép nối chuỗi có truyền tính **untrusted** tới **sql**?
-3. **sql** có được truyền tới phương thức thực thi SQL?
-4. Có cơ chế parameter binding, validation hoặc sanitizer nào giữa source và sink không?
-5. Nếu không có, có cần báo **potential SQL injection** và test/review không?
+1. Does **search** originate from client-controlled data?
+2. Does string concatenation propagate the **untrusted** property to **sql**?
+3. Is **sql** passed to a SQL execution method?
+4. Is there any parameter binding, validation, or sanitizer between source and sink?
+5. If not, should **potential SQL injection** be reported for testing/review?
 
-Nhận diện này **không cần chạy một payload SQL cụ thể**, nhưng vẫn phải đánh giá API, connection context và khả năng khai thác thực tế trước khi kết luận.
+This identification **requires no concrete SQL payload execution**, yet API, connection context, and actual exploitability must still be assessed before concluding.
 
-## 2. Vì sao DFA cần thiết cho Security Assurance?
+## 2. Why Is DFA Essential for Security Assurance?
 
-Một scanner chỉ tìm từ khóa có thể phát hiện **execute(sql)** nhưng không phân biệt:
+A scanner searching only for keywords might detect **execute(sql)** without distinguishing:
 
-- SQL được tạo từ constant tin cậy.
-- SQL được nối với input của user.
-- SQL dùng parameterized query đúng.
-- SQL được hình thành sau nhiều method và wrapper.
-- SQL thuộc đường code không reachable.
-- SQL được lưu trong object rồi sử dụng ở một module khác.
+- SQL built from trusted constants.
+- SQL concatenated with user input.
+- SQL using proper parameterized queries.
+- SQL assembled across multiple methods and wrappers.
+- SQL on an unreachable code path.
+- SQL stored in an object and used later in another module.
 
-DFA giúp đặt phát hiện vào **ngữ cảnh propagation của giá trị**, từ đó cải thiện chất lượng SAST và ưu tiên review.
+DFA places detections in the **context of value propagation**, thereby improving SAST signal quality and prioritizing reviews.
 
-### 2.1. Từ checklist đến evidence-based assessment
+### 2.1. From Checklists to Evidence-Based Assessment
 
-Một checklist “không được SQL injection” chưa đủ nếu không biết cách kiểm chứng. DFA có thể cung cấp:
+A checklist item saying “no SQL injection” is insufficient without knowing how to verify it. DFA can provide:
 
-- Source vị trí nhận dữ liệu không tin cậy.
-- Các bước propagation và transformation.
-- Sink nhạy cảm và API semantics.
-- Những checks/sanitizers được công cụ nhận biết.
-- File/line/function và call chain.
-- Rule/query ID, tool version và scan configuration.
-- Giả định về libraries, entry points và control flow.
+- Source location receiving untrusted data.
+- Propagation and transformation steps.
+- Sensitive sink and API semantics.
+- Checks/sanitizers recognized by the tool.
+- File/line/function and call chain.
+- Rule/query ID, tool version, and scan configuration.
+- Assumptions about libraries, entry points, and control flow.
 
-Tuy nhiên phải kết hợp với:
+However, it must be paired with:
 
-- **Review code/architecture:** bảo đảm semantics của source, sink, validation.
-- **Unit/integration tests:** xác nhận behavior trên build thật.
-- **Runtime/cloud tests:** kiểm tra permissions và data access.
-- **Threat model:** đánh giá reachability, attacker control và business impact.
-- **Assurance review:** kiểm tra scope, evidence quality và residual risk.
+- **Code/architecture review:** verify semantics of sources, sinks, and validation.
+- **Unit/integration tests:** confirm behavior on real builds.
+- **Runtime/cloud tests:** check permissions and data access.
+- **Threat model:** assess reachability, attacker control, and business impact.
+- **Assurance review:** inspect scope, evidence quality, and residual risk.
 
-### 2.2. Giá trị ở từng giai đoạn phát triển
+### 2.2. Value Across Development Stages
 
-| Giai đoạn | DFA hỗ trợ | Evidence cần giữ |
+| Stage | How DFA helps | Evidence to retain |
 | --- | --- | --- |
-| Design | Xác định untrusted/trusted data boundaries cần rule | Requirements, threat model, source–sink taxonomy |
-| Development | Phản hồi sớm khi code tạo unsafe flow | IDE/PR finding, diff, reviewer |
-| Build/CI | Quét code/version/rule set xác định | Scan ID, commit, config, SARIF/report |
-| Triage | Xác định luồng và exploit conditions | Source–sink trace, applicability review |
-| Fix | Thiết kế cắt unsafe path đúng vị trí | Patch, guard, API migration |
-| Test | Kiểm tra hành vi theo threat | Positive/negative tests, build digest |
-| Release | Không để bypass scanner hoặc unresolved blocker | Gate decision, exception |
-| Operation | Theo dõi drift, vulnerability tái diễn | Scan trend, production artifact linkage |
-| Audit | Chứng minh process và một phần code properties | Reviews, evidence lineage, closure |
+| Design | Identify untrusted/trusted data boundaries needing rules | Requirements, threat model, source–sink taxonomy |
+| Development | Early feedback when code introduces unsafe flows | IDE/PR findings, diffs, reviewers |
+| Build/CI | Scan defined code/version/rule sets | Scan ID, commit, config, SARIF/reports |
+| Triage | Identify flows and exploit conditions | Source–sink trace, applicability review |
+| Fix | Design cuts to unsafe paths at the right spot | Patches, guards, API migrations |
+| Test | Verify behavior against threats | Positive/negative tests, build digests |
+| Release | Prevent scanner bypasses or unresolved blockers | Gate decisions, exceptions |
+| Operation | Monitor drift and recurring vulnerabilities | Scan trends, production artifact linkage |
+| Audit | Prove process and selected code properties | Reviews, evidence lineage, closures |
 
-## 3. Các khái niệm nền tảng: Program point, CFG và def-use
+## 3. Foundational Concepts: Program Point, CFG, and Def-Use
 
-### 3.1. Program point
+### 3.1. Program Point
 
-**Program point** là vị trí trước/sau một instruction hoặc statement mà ta muốn biết một fact.
+A **program point** is a position immediately before or after an instruction or statement where we want to know a fact.
 
-Ví dụ:
+Example:
 
 ~~~java
 String input = request.getParameter("name");   // p1
@@ -118,18 +118,18 @@ String msg = "Hello " + normalized;            // p3
 logger.info(msg);                              // p4
 ~~~
 
-Facts có thể là:
+Facts may be:
 
-- Ở p1: input có nguồn gốc từ request parameter.
-- Ở p2: normalized vẫn chịu ảnh hưởng input; trim không tự làm an toàn.
-- Ở p3: msg được tạo từ input.
-- Ở p4: message truyền vào logging sink chứa dữ liệu do client kiểm soát.
+- At p1: input originates from a request parameter.
+- At p2: normalized remains influenced by input; trim does not by itself make it safe.
+- At p3: msg is constructed from input.
+- At p4: message passed to a logging sink contains client-controlled data.
 
-Nếu input là một secret từ nguồn bí mật, cùng luồng có thể liên quan **sensitive data disclosure** thay vì log injection.
+If input were a secret from a confidential source, the same flow could involve **sensitive data disclosure** rather than log injection.
 
-### 3.2. Basic block và CFG
+### 3.2. Basic Block and CFG
 
-**Basic block** là đoạn lệnh có luồng điều khiển tuyến tính giữa điểm vào và điểm ra; **Control Flow Graph** nối basic blocks bằng các cạnh biểu diễn khả năng chuyển điều khiển.
+A **basic block** is a linear sequence of statements with a single entry and exit; a **Control Flow Graph** connects basic blocks via directed edges representing possible control transfers.
 
 ~~~java
 String value = request.getParameter("q");
@@ -140,7 +140,7 @@ String normalized = value.strip();
 use(normalized);
 ~~~
 
-CFG rút gọn:
+Simplified CFG:
 
 ~~~mermaid
 flowchart TD
@@ -152,19 +152,19 @@ flowchart TD
     E --> F["use(normalized)"]
 ~~~
 
-Để suy ra giá trị tại **E**, engine phải **hợp nhất facts của các predecessor paths**. Nếu một nhánh an toàn và một nhánh còn tainted, kết quả hợp nhất phụ thuộc data-flow domain và operator.
+To infer facts at **E**, the engine must **merge facts from predecessor paths**. If one branch is safe and the other remains tainted, the merged result depends on the data-flow domain and operator.
 
-### 3.3. Control flow khác data flow
+### 3.3. Control Flow Differs from Data Flow
 
-**Control flow** hỏi: từ node A có thể thực thi node B không?
+**Control flow** asks: can execution move from node A to node B?
 
-**Data flow** hỏi: nếu thực thi B, giá trị nào có thể tới B, từ đâu và thuộc trạng thái gì?
+**Data flow** asks: if B executes, which values can reach B, from where, and in what state?
 
-Hai mối quan hệ liên quan nhưng khác nhau. Một nhánh không reachable có thể loại bỏ data-flow path; ngược lại một edge trong CFG không chứng minh giá trị user input đi qua edge đó.
+These relationships are connected yet distinct. An unreachable branch can eliminate a data-flow path; conversely, an edge in the CFG does not prove user input actually traverses that edge.
 
-### 3.4. Definition và use
+### 3.4. Definition and Use
 
-Một **definition (def)** ghi giá trị vào biến hoặc vị trí nhớ. Một **use** đọc giá trị đó.
+A **definition (def)** writes a value to a variable or memory location. A **use** reads that value.
 
 ~~~java
 int total = 0;                 // def total #1
@@ -174,24 +174,24 @@ if (premium) {
 int fee = total / 10;          // use total, def fee
 ~~~
 
-Tại use của total, có thể nhận definition #1 hoặc #2 tùy path. **Reaching definitions analysis** xác định definitions nào có thể đến use mà không bị ghi đè.
+At the use of total, it may receive definition #1 or #2 depending on the path. **Reaching definitions analysis** determines which definitions can reach a use without being overwritten.
 
-### 3.5. Def-use chain và use-def chain
+### 3.5. Def-Use Chains and Use-Def Chains
 
-- **Def-use:** từ một assignment, tìm các nơi sử dụng giá trị đó.
-- **Use-def:** tại một use, tìm definitions có thể cấp giá trị đó.
+- **Def-use:** from an assignment, find where that value is used.
+- **Use-def:** at a use, find which definitions can supply that value.
 
-Các liên kết này giúp trace:
+These links trace:
 
 **request input → intermediate variable → method argument → database query**.
 
-Khi xử lý variables mutable, aliases, collections và heap, một định nghĩa không còn đơn giản là một dòng assignment; engine phải mô hình hóa memory location và side effects.
+When dealing with mutable variables, aliases, collections, and heap state, a definition is no longer a simple single-line assignment; engines must model memory locations and side effects.
 
-### 3.6. SSA và phi node
+### 3.6. SSA and Phi Nodes
 
-**Static Single Assignment (SSA)** cố gắng cho mỗi variable version chỉ được định nghĩa một lần. Giá trị hợp nhất giữa các nhánh được biểu diễn bằng **phi node**.
+**Static Single Assignment (SSA)** ensures each variable version is defined only once. Values merged across branches are represented by a **phi node**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 v1 = getUntrustedInput()
@@ -203,25 +203,25 @@ v4 = phi(v2, v3)
 sendToSink(v4)
 ~~~
 
-Nếu nhánh else vẫn đưa v1 chưa được bảo vệ vào sink, data-flow join phải giữ khả năng **untrusted**. Một call sanitize ở một path không đủ chứng minh tất cả paths an toàn.
+If the else branch passes unprotected v1 to the sink, the data-flow join must preserve the **untrusted** possibility. Calling sanitize on one path does not prove all paths are safe.
 
-SSA là một representation giúp analysis, không phải cách tự động bảo vệ dữ liệu.
+SSA is a representation assisting analysis, not an automatic data protection mechanism.
 
-## 4. Lý thuyết data-flow framework ở mức vừa đủ dùng
+## 4. Essential Data-Flow Framework Theory
 
-Một data-flow problem thường có:
+A data-flow problem typically consists of:
 
-1. **Program graph:** CFG hoặc interprocedural graph.
-2. **Domain:** facts cần theo dõi.
-3. **Transfer function:** mỗi instruction thay đổi facts thế nào.
-4. **Merge/meet operator:** hợp nhất facts từ nhiều paths.
-5. **Direction:** phân tích tiến (forward) hay lùi (backward).
-6. **Boundary conditions:** facts ban đầu ở entry/exit.
-7. **Solver:** thuật toán lặp tới fixpoint hoặc approximation.
+1. **Program graph:** CFG or interprocedural graph.
+2. **Domain:** facts to track.
+3. **Transfer function:** how each instruction transforms facts.
+4. **Merge/meet operator:** combines facts from multiple paths.
+5. **Direction:** forward or backward analysis.
+6. **Boundary conditions:** initial facts at entry/exit.
+7. **Solver:** iterative algorithm reaching a fixpoint or approximation.
 
-### 4.1. Phương trình forward analysis
+### 4.1. Forward Analysis Equations
 
-Với node n:
+For node n:
 
 \[
 IN[n] = \bigsqcup_{p \in pred(n)} OUT[p]
@@ -231,19 +231,19 @@ IN[n] = \bigsqcup_{p \in pred(n)} OUT[p]
 OUT[n] = F_n(IN[n])
 \]
 
-Trong đó:
+Where:
 
-- **IN[n]:** facts trước node.
-- **OUT[n]:** facts sau node.
-- **pred(n):** predecessors trong CFG.
-- **F_n:** transfer function của node.
-- **\(\bigsqcup\):** operator hợp nhất phù hợp domain; ví dụ **union** cho một may-taint analysis.
+- **IN[n]:** facts before the node.
+- **OUT[n]:** facts after the node.
+- **pred(n):** predecessors in the CFG.
+- **F_n:** transfer function of the node.
+- **\(\bigsqcup\):** domain-appropriate merge operator; e.g., **union** for a may-taint analysis.
 
-Không phải bài toán nào cũng dùng union: **must analysis** có thể dùng intersection/meet và điều kiện khởi tạo khác. Operator đúng phụ thuộc lattice và điều cần chứng minh.
+Not every problem uses union: **must analysis** may use intersection/meet with different initialization. The right operator depends on the lattice and what needs to be proven.
 
-### 4.2. Phương trình backward analysis
+### 4.2. Backward Analysis Equations
 
-Với backward data-flow, lấy successors:
+For backward data-flow, use successors:
 
 \[
 OUT[n] = \bigsqcup_{s \in succ(n)} IN[s]
@@ -253,48 +253,48 @@ OUT[n] = \bigsqcup_{s \in succ(n)} IN[s]
 IN[n] = F_n(OUT[n])
 \]
 
-Ví dụ **liveness analysis** đặt câu hỏi biến nào có thể được dùng ở tương lai trước khi bị định nghĩa lại.
+For example, **liveness analysis** asks which variables may be used in the future before being redefined.
 
-Trong security, backward slicing từ sink có thể tìm source hoặc paths có khả năng ảnh hưởng sink.
+In security, backward slicing from a sink finds sources or paths capable of influencing the sink.
 
-### 4.3. Domain, lattice và thứ tự thông tin
+### 4.3. Domain, Lattice, and Information Ordering
 
-Một ví dụ domain đơn giản theo nguồn taint:
+A simple taint-source domain example:
 
-- **CLEAN:** không tìm được luồng untrusted trong mô hình.
-- **TAINTED:** có thể chịu ảnh hưởng input không tin cậy.
-- **UNKNOWN:** mô hình không xác định được trong tình huống cụ thể.
+- **CLEAN:** no untrusted flow found in the model.
+- **TAINTED:** potentially influenced by untrusted input.
+- **UNKNOWN:** model cannot determine in this situation.
 
-Những nhãn này chỉ minh họa. Một implementation có thể dùng **set of source IDs**, **set of taint kinds**, product lattice hoặc nhiều trạng thái context-specific. Nếu công cụ chọn UNKNOWN làm an toàn, có thể tạo false negative nghiêm trọng.
+These labels are illustrative. An implementation may use a **set of source IDs**, a **set of taint kinds**, a product lattice, or context-specific states. If a tool treats UNKNOWN as safe, it can introduce serious false negatives.
 
-Với may-taint sử dụng tập nguồn:
+For may-taint using sets of sources:
 
-- Domain: tập các source IDs có thể chảy tới program point.
-- Bottom: tập rỗng.
-- Merge: phép hợp tập.
-- Assignment thường copy hoặc transform tập nguồn.
-- Source instruction thêm source ID.
-- Sanitizer có semantics tùy sink/context và có thể bỏ hoặc biến đổi một loại taint.
-- Fixpoint: khi không còn facts thay đổi.
+- Domain: set of source IDs reachable at a program point.
+- Bottom: empty set.
+- Merge: set union.
+- Assignments generally copy or transform source sets.
+- Source instructions add source IDs.
+- Sanitizers have sink/context-specific semantics and can remove or transform a taint kind.
+- Fixpoint: reached when no facts change further.
 
-### 4.4. Transfer function và GEN/KILL
+### 4.4. Transfer Functions and GEN/KILL
 
-Đối với reaching definitions, có thể viết:
+For reaching definitions, we can write:
 
 \[
 OUT[n] = GEN[n] \cup (IN[n] \setminus KILL[n])
 \]
 
-- **GEN[n]:** definitions do node tạo.
-- **KILL[n]:** definitions cũ bị ghi đè.
-- **IN[n]:** definitions có thể đến node.
-- **OUT[n]:** definitions có thể tiếp tục ra khỏi node.
+- **GEN[n]:** definitions created by the node.
+- **KILL[n]:** older definitions overwritten.
+- **IN[n]:** definitions able to reach the node.
+- **OUT[n]:** definitions continuing out of the node.
 
-Đối với taint, cùng ý tưởng **propagate/overwrite** phải xét phép gán mạnh/yếu và khả năng alias; không được áp dụng một GEN/KILL đơn giản cho mọi heap update.
+For taint, the same **propagate/overwrite** idea must account for strong vs weak updates and aliasing; never apply naive GEN/KILL to arbitrary heap updates.
 
-### 4.5. Fixpoint và loops
+### 4.5. Fixpoints and Loops
 
-Vòng lặp tạo CFG có chu trình:
+Loops introduce cycles into the CFG:
 
 ~~~java
 String result = "";
@@ -304,9 +304,9 @@ for (String piece : pieces) {
 send(result);
 ~~~
 
-Engine lặp truyền facts qua các edges cho đến khi không còn thông tin mới. Với lattice hữu hạn chiều cao và transfer functions đơn điệu, solver kiểu worklist có thể hội tụ. Những domain vô hạn hoặc numerical abstraction phức tạp thường cần **widening/narrowing** để quản lý hội tụ.
+The engine iterates propagating facts along edges until no new information emerges. With finite-height lattices and monotonic transfer functions, worklist solvers converge. Infinite domains or complex numerical abstractions typically require **widening/narrowing** to guarantee convergence.
 
-### 4.6. Pseudocode worklist solver
+### 4.6. Worklist Solver Pseudocode
 
 ~~~text
 for every node n:
@@ -326,11 +326,11 @@ while worklist is not empty:
         add successors(n) to worklist
 ~~~
 
-Đây là **pseudocode**, không phải solver tổng quát hoàn chỉnh; initialization, backward traversal, exceptions, call summaries và termination phụ thuộc bài toán.
+This is **pseudocode**, not a complete general solver; initialization, backward traversal, exceptions, call summaries, and termination depend on the analysis problem.
 
-## 5. Ví dụ làm tay: source → biến trung gian → sink
+## 5. Hand-Traced Example: Source → Intermediate Variable → Sink
 
-Xét chương trình:
+Consider the program:
 
 ~~~java
 String user = request.getParameter("user");
@@ -346,136 +346,136 @@ if (enabled) {
 logger.info(result);
 ~~~
 
-Giả sử mục tiêu rule là xác định **untrusted data đi tới logging sink**.
+Assume the rule objective is detecting **untrusted data reaching a logging sink**.
 
-### 5.1. Khởi tạo facts
+### 5.1. Initial Facts
 
-- getParameter là source S-REQ.
-- **user** mang taint set {S-REQ}.
-- **prefix** có taint set rỗng.
+- `getParameter` is source S-REQ.
+- **user** carries taint set {S-REQ}.
+- **prefix** has the empty taint set.
 
-### 5.2. Xử lý nhánh
+### 5.2. Handling Branches
 
-- Nhánh enabled: result chứa {S-REQ}.
-- Nhánh else: result chứa tập rỗng.
-- Tại join: may-taint merge = {S-REQ} ∪ {} = {S-REQ}.
+- `enabled` branch: `result` carries {S-REQ}.
+- `else` branch: `result` carries the empty set.
+- At join: may-taint merge = {S-REQ} ∪ {} = {S-REQ}.
 
 ### 5.3. Sink
 
-- logger.info(result) nhận một giá trị **có thể chịu ảnh hưởng bởi user**.
-- Engine có thể báo taint path.
-- Nhưng liệu đó là **vulnerability** phụ thuộc rule: log injection, log forging, high-cardinality logging, mức dữ liệu, encoding, log processor và policy.
+- `logger.info(result)` receives a value **potentially influenced by the user**.
+- The engine may report a taint path.
+- Whether it is a **vulnerability** depends on rule criteria: log injection, log forging, high-cardinality logging, data tier, encoding, log processors, and policy.
 
-**Một luồng untrusted tới logger không tự đồng nghĩa có lỗ hổng.** Reviewer cần xác định liệu giá trị nguy hiểm với sink cụ thể hay chỉ được ghi trong log đã được xử lý an toàn.
+**An untrusted flow to a logger does not automatically mean a vulnerability.** Reviewers must determine if the value poses danger at that specific sink or is safely handled in logs.
 
-### 5.4. Taint không giống secret
+### 5.4. Taint Is Not the Same as Secret
 
-Dữ liệu “không tin cậy” và “nhạy cảm” là hai loại nhãn khác:
+“Untrusted” and “sensitive” data are two distinct label classes:
 
-- **Untrusted:** attacker có thể điều khiển nội dung; liên quan injection/SSRF/path traversal.
-- **Sensitive:** thông tin cần được giới hạn nơi tiết lộ; liên quan confidentiality/privacy/secrets.
-- Một giá trị có thể vừa untrusted vừa sensitive.
-- Một giá trị được xác thực đầu vào vẫn có thể **không được phép tiết lộ**.
-- Một secret được sinh nội bộ không phải untrusted input nhưng vẫn không được đưa vào public response.
+- **Untrusted:** attacker can control content; tied to injection/SSRF/path traversal.
+- **Sensitive:** information whose disclosure must be restricted; tied to confidentiality/privacy/secrets.
+- A value can be both untrusted and sensitive.
+- An input-validated value may still be **disallowed from disclosure**.
+- An internally generated secret is not untrusted input, yet must still never enter public responses.
 
-Rule design cần **taint kinds** và sources/sinks phù hợp, không gom mọi dữ liệu vào một cờ Boolean.
+Rule design needs distinct **taint kinds** and tailored sources/sinks rather than collapsing everything into one Boolean flag.
 
-## 6. Các bài toán data-flow kinh điển
+## 6. Classic Data-Flow Problems
 
-| Bài toán | Direction thường gặp | Fact theo dõi | Ứng dụng bảo mật |
+| Problem | Typical direction | Tracked fact | Security application |
 | --- | --- | --- | --- |
-| **Reaching definitions** | Forward | Assignment nào có thể đến use | Truy vết nguồn dữ liệu |
-| **Live variables** | Backward | Biến có thể dùng trước khi ghi đè | Code quality, hỗ trợ slicing |
-| **Available expressions** | Forward must | Biểu thức chắc chắn đã tính | Compiler/analysis optimization |
-| **Constant propagation** | Forward | Hằng số hoặc unknown | Xác định branch/path và insecure flags |
+| **Reaching definitions** | Forward | Which assignments can reach a use | Data origin tracing |
+| **Live variables** | Backward | Variables usable before overwrite | Code quality, supports slicing |
+| **Available expressions** | Forward must | Expressions guaranteed already computed | Compiler/analysis optimization |
+| **Constant propagation** | Forward | Constants or unknown | Identify reachable branches and insecure flags |
 | **Nullness analysis** | Forward | Null/non-null/maybe null | NPE, error-path analysis |
-| **Taint analysis** | Forward hoặc backward | Untrusted/sensitive source provenance | Injection, disclosure, unsafe dataflow |
-| **Typestate/resource analysis** | Nhiều hướng/model | State transition của object/resource | Unclosed resource, invalid API sequence |
-| **Range/interval analysis** | Forward | Khoảng giá trị số | Bounds, overflow, validation |
-| **Value-set analysis** | Forward | Khả năng giá trị biến/địa chỉ | Pointer targets, unsafe calls |
-| **Security slicing** | Forward/backward | Statements ảnh hưởng một source/sink | Triage và review hẹp hơn |
+| **Taint analysis** | Forward or backward | Untrusted/sensitive source provenance | Injection, disclosure, unsafe dataflow |
+| **Typestate/resource analysis** | Multi-directional/modeled | Object/resource state transitions | Unclosed resources, invalid API sequences |
+| **Range/interval analysis** | Forward | Numeric value bounds | Bounds, overflow, validation |
+| **Value-set analysis** | Forward | Possible variable/address values | Pointer targets, unsafe calls |
+| **Security slicing** | Forward/backward | Statements affecting a source/sink | Focused triage and review |
 
-Không phải công cụ SAST nào cũng hỗ trợ tất cả bài toán hay cùng độ chính xác. Một engine chủ yếu pattern matching có thể báo đúng một số trường hợp nhưng **không nên gọi nó là path-sensitive interprocedural DFA** nếu thực tế không có.
+Not every SAST tool supports all analyses or achieves equal precision. A primarily pattern-matching engine may catch some cases, yet **must not be called path-sensitive interprocedural DFA** if it lacks those capabilities.
 
-### 6.1. Taint analysis phổ biến vì sao?
+### 6.1. Why Is Taint Analysis Popular?
 
-Security flaws thường xuất hiện khi **dữ liệu từ trust level thấp ảnh hưởng operation có quyền cao hơn**:
+Security flaws commonly arise when **data from a lower trust level influences an operation with higher privileges**:
 
-- String điều khiển SQL được thực thi với database privilege.
-- Request URL làm server gửi HTTP request.
-- File path xác định resource đọc/ghi.
-- HTML content chuyển thành executable script trong browser.
-- Untrusted value đi tới shell interpreter.
-- Secret/PII đi tới logging hoặc external disclosure.
-- Tenant/role từ request được dùng như trusted authorization fact.
+- Strings steering SQL executed with database privileges.
+- Request URLs causing the server to make HTTP calls.
+- File paths determining which resource is read/written.
+- HTML content turning into executable browser scripts.
+- Untrusted values reaching shell interpreters.
+- Secrets/PII flowing to logs or external disclosure.
+- Tenants/roles from requests treated as trusted authorization facts.
 
-Taint analysis giúp nhận biết ứng viên của những luồng này, nhưng **business authorization invariants** và stateful workflows thường cần mô hình semantic hoặc tests bổ sung.
+Taint analysis surfaces candidates for these flows, yet **business authorization invariants** and stateful workflows typically need semantic models or supplemental tests.
 
-## 7. Taint analysis: source, sink và sanitizer
+## 7. Taint Analysis: Source, Sink, and Sanitizer
 
 ### 7.1. Source
 
-**Source** là API hoặc điểm tạo dữ liệu cần theo dõi.
+A **source** is an API or entry point producing data that must be tracked.
 
-Ví dụ sources cho untrusted input:
+Examples of sources for untrusted input:
 
 - HTTP path/query/body/header/cookie.
-- WebSocket message.
-- Queue/event payload từ producer có trust không được đảm bảo.
-- File upload content, filename hoặc metadata.
-- External API responses và webhook.
-- Environment variables nếu kẻ tấn công có thể ảnh hưởng context.
-- Database field từng được lưu từ user input.
-- Command-line arguments hoặc plugin/extension input.
+- WebSocket messages.
+- Queue/event payloads from producers without guaranteed trust.
+- File upload contents, filenames, or metadata.
+- External API responses and webhooks.
+- Environment variables if an attacker can influence context.
+- Database fields previously populated from user input.
+- Command-line arguments or plugin/extension inputs.
 
-Ví dụ sources cho sensitive data:
+Examples of sources for sensitive data:
 
-- Secret manager response.
-- Access/refresh token, credential, API key.
-- PII/health/financial records theo data classification.
-- Private key và signing material.
+- Secret manager responses.
+- Access/refresh tokens, credentials, API keys.
+- PII/health/financial records per data classification.
+- Private keys and signing material.
 - Service-generated confidential documents.
 
-Một trường database **không mặc định trusted** chỉ vì đã qua persistence; cần xét ai có thể ghi vào đó và data lineage.
+A database field is **not trusted by default** just because it passed through persistence; examine who can write it and its data lineage.
 
 ### 7.2. Sink
 
-**Sink** là operation cần ràng buộc dữ liệu khi dùng:
+A **sink** is an operation requiring data constraints when invoked:
 
-| Sink class | Ví dụ | Security concern |
+| Sink class | Example | Security concern |
 | --- | --- | --- |
-| SQL execution | Xây raw SQL statement | Injection |
+| SQL execution | Building raw SQL statements | Injection |
 | OS command execution | Runtime.exec/shell | Command injection |
-| HTTP client | URL/host/path từ request | SSRF, data exfiltration |
+| HTTP client | Request-derived URL/host/path | SSRF, data exfiltration |
 | File path | Files.read/write/delete | Path traversal |
-| Template/HTML | Unsafe HTML/DOM sink | XSS |
-| XML/XPath | Dynamic expression/parser | Injection, XXE nếu parser sai cấu hình |
-| Logging | Raw secret/PII hoặc unescaped log entries | Confidentiality/log forging |
-| Public response | Trả object chứa sensitive fields | Data disclosure |
-| Message broker | Publish vào topic không phù hợp | Wrong-tenant/data leak |
-| Deserialization | Untrusted serialized object | Unsafe object construction |
-| Authorization decision | Role/tenant do client tự khai | Privilege escalation |
-| Database mutation | Amount/state/owner từ untrusted body | Business logic tampering |
+| Template/HTML | Unsafe HTML/DOM sinks | XSS |
+| XML/XPath | Dynamic expressions/parsers | Injection, XXE if parser misconfigured |
+| Logging | Raw secrets/PII or unescaped log entries | Confidentiality/log forging |
+| Public response | Returning objects with sensitive fields | Data disclosure |
+| Message broker | Publishing to wrong topics | Cross-tenant/data leak |
+| Deserialization | Untrusted serialized bytes | Unsafe object construction |
+| Authorization decision | Client-asserted role/tenant | Privilege escalation |
+| Database mutation | Untrusted amount/state/owner fields | Business logic tampering |
 
-Một API có thể là sink cho **taint kind A** nhưng an toàn cho **taint kind B**. Ví dụ HTML encoding đúng context không thay thế SQL parameterization.
+An API can be a sink for **taint kind A** while safe for **taint kind B**. For instance, context-correct HTML encoding does not replace SQL parameterization.
 
-### 7.3. Sanitizer và validation
+### 7.3. Sanitizers and Validation
 
-Một **sanitizer** là phép biến đổi hoặc kiểm tra được mô hình hóa là làm giảm một loại rủi ro ở một sink **với điều kiện cụ thể**.
+A **sanitizer** is a transformation or check modeled as reducing a specific risk at a sink **under specific conditions**.
 
-Cần phân biệt:
+Distinguish:
 
-- **Normalization:** chuẩn hóa chữ/Unicode/path, không tự làm an toàn.
-- **Validation:** reject input không hợp lệ dựa trên schema/allowlist.
-- **Encoding:** encode cho một output context, ví dụ HTML text/attribute/JS string khác nhau.
-- **Parameterization:** tách dữ liệu khỏi cú pháp SQL; thường nên dùng thay escape thủ công.
-- **Canonicalization + containment:** dùng cho file paths, kèm kiểm tra thư mục đích và symlink/race.
-- **Authorization:** xác minh actor có quyền trên resource/action/context; không thể thay bằng string sanitizer.
-- **Declassification:** quyết định chính sách cho phép tiết lộ một phần dữ liệu nhạy cảm, có điều kiện.
+- **Normalization:** standardizing case/Unicode/paths; does not make input safe by itself.
+- **Validation:** rejecting invalid input based on schema/allowlists.
+- **Encoding:** encoding for a specific output context (HTML text/attribute/JS string differ).
+- **Parameterization:** separating data from SQL syntax; generally preferred over manual escaping.
+- **Canonicalization + containment:** used for file paths alongside target directory and symlink/race checks.
+- **Authorization:** verifying actor permissions for resource/action/context; cannot be replaced by string sanitizers.
+- **Declassification:** policy decision allowing partial disclosure of sensitive data under conditions.
 
-Hàm tên **sanitize()** không tự làm một giá trị an toàn. Công cụ phải biết semantics thật, context và điều kiện thực thi.
+A function named **sanitize()** does not make a value safe by name alone. Tools must understand actual semantics, context, and execution conditions.
 
-### 7.4. Validation một nhánh không đủ
+### 7.4. Validating Only One Branch Is Insufficient
 
 ~~~java
 String value = request.getParameter("target");
@@ -487,24 +487,24 @@ if (isAllowedTarget(value)) {
 httpClient.get(value);
 ~~~
 
-Nếu validator chỉ ghi log hoặc không chặn nhánh invalid, source vẫn đi tới sink. Static analyzer phải xem **control dependence** hoặc predicate semantics, không được xem sự xuất hiện của isAllowedTarget là đủ.
+If the validator only logs or fails to block invalid branches, the source still reaches the sink. Static analyzers must inspect **control dependence** or predicate semantics rather than assuming the mere presence of `isAllowedTarget` suffices.
 
-### 7.5. Tránh sanitizer không đúng context
+### 7.5. Avoid Context-Mismatched Sanitizers
 
-Ví dụ:
+Examples:
 
-- HTML-encode trước khi xây SQL không ngăn SQL injection.
-- SQL-escape trước khi tạo HTML không ngăn XSS.
-- Strip dấu chấm khỏi path không đủ chống traversal/encoding variants.
-- Chặn chuỗi localhost trong URL không bao phủ DNS rebinding hoặc redirects.
-- Truncate token trong log có thể vẫn tiết lộ phần bí mật đủ nhạy cảm theo policy.
-- JWT signature verified không cho phép bỏ resource authorization.
+- HTML-encoding before building SQL does not stop SQL injection.
+- SQL-escaping before emitting HTML does not stop XSS.
+- Stripping dots from paths does not stop traversal/encoding variants.
+- Blocking “localhost” strings in URLs does not cover DNS rebinding or redirects.
+- Truncating tokens in logs may still reveal enough secret material to violate policy.
+- Verified JWT signatures do not permit skipping resource authorization.
 
-## 8. Các chiều độ chính xác của data-flow analysis
+## 8. Dimensions of Precision in Data-Flow Analysis
 
-### 8.1. Flow-sensitive vs flow-insensitive
+### 8.1. Flow-Sensitive vs Flow-Insensitive
 
-**Flow-sensitive** xem thứ tự instructions, có thể phân biệt biến bị ghi đè trước sink:
+**Flow-sensitive** respects statement order and can tell when a variable is overwritten before a sink:
 
 ~~~java
 String x = request.getParameter("q");
@@ -512,13 +512,13 @@ x = "constant";
 use(x);
 ~~~
 
-Một analysis flow-sensitive có thể biết x ở use không còn phụ thuộc q. Flow-insensitive chỉ tổng hợp assignments cho variable có thể báo quá rộng.
+A flow-sensitive analysis recognizes `x` at `use` no longer depends on `q`. Flow-insensitive analysis merely aggregates assignments per variable and may over-report.
 
-Tuy nhiên nếu có aliases/side effects, việc loại bỏ taint chỉ vì thấy assignment có thể không đúng cho memory locations liên quan.
+However, if aliases/side effects exist, clearing taint merely upon assignment can be unsound for related memory locations.
 
-### 8.2. Path-sensitive vs path-insensitive
+### 8.2. Path-Sensitive vs Path-Insensitive
 
-**Path-sensitive** theo dõi điều kiện branch để nhận diện các đường khả thi:
+**Path-sensitive** tracks branch conditions to identify feasible paths:
 
 ~~~java
 String input = request.getParameter("q");
@@ -532,20 +532,20 @@ if (isTrustedConstant(input)) {
 }
 ~~~
 
-Một engine path-insensitive có thể kết hợp facts từ những branches loại trừ nhau, sinh false positive. Path-sensitive tăng độ chính xác nhưng có nguy cơ **path explosion**, đặc biệt với nhiều nhánh và loops.
+A path-insensitive engine can combine facts from mutually exclusive branches, generating false positives. Path sensitivity increases accuracy at the risk of **path explosion**, especially across many branches and loops.
 
-### 8.3. Context-sensitive vs context-insensitive
+### 8.3. Context-Sensitive vs Context-Insensitive
 
-Cùng một method được gọi từ hai contexts:
+The same method called from two contexts:
 
 ~~~java
 String safe = transform("constant");
 String unsafe = transform(request.getParameter("q"));
 ~~~
 
-Context-sensitive analysis có thể phân biệt kết quả theo call site, parameter mapping hoặc call string/object context. Context-insensitive analysis có thể hợp nhất nguồn và tạo cảnh báo ở safe call.
+Context-sensitive analysis distinguishes results by call site, parameter mapping, or call-string/object context. Context-insensitive analysis merges call sources and alerts on the safe call too.
 
-### 8.4. Field-sensitive vs field-insensitive
+### 8.4. Field-Sensitive vs Field-Insensitive
 
 ~~~java
 class Event {
@@ -554,81 +554,81 @@ class Event {
 }
 ~~~
 
-Field-sensitive analysis theo dõi **publicLabel** và **secretToken** riêng. Field-insensitive có thể gộp toàn object là tainted/sensitive, dẫn đến báo rộng hoặc bỏ sót tùy abstraction.
+Field-sensitive analysis tracks **publicLabel** and **secretToken** independently. Field-insensitive analysis may treat the whole object as tainted/sensitive, causing over-reporting or misses depending on abstraction.
 
-### 8.5. Object- và heap-sensitive
+### 8.5. Object- and Heap-Sensitive
 
-Khi có:
+When code involves:
 
-- Collections, maps và arrays.
+- Collections, maps, and arrays.
 - Mutable objects.
 - Shared references.
-- DI container và singleton state.
-- ORM entities và proxies.
-- Reflection và generated code.
+- DI containers and singleton state.
+- ORM entities and proxies.
+- Reflection and generated code.
 
-Engine cần mô hình alias/pointer targets và heap locations. Một method **event.setTenantId()** có thể thay state của nhiều alias cùng tham chiếu.
+The engine must model aliases/pointer targets and heap locations. Calling **event.setTenantId()** can mutate state visible through multiple aliases.
 
-### 8.6. Strong update vs weak update
+### 8.6. Strong Updates vs Weak Updates
 
-**Strong update** có thể xóa fact cũ nếu chắc chắn ghi đè **đúng một** memory location.
+A **strong update** clears old facts when guaranteed to overwrite **exactly one** memory location.
 
-**Weak update** giữ cả giá trị cũ và mới nếu assignment có thể ảnh hưởng nhiều locations do aliasing.
+A **weak update** retains both old and new facts when an assignment may affect multiple locations due to aliasing.
 
-Một implementation dùng strong update sai khi có aliases có thể tạo **false negative**, nguy hiểm hơn một trace dư.
+Using strong updates erroneously under aliasing creates **false negatives**, which are more dangerous than an extra trace.
 
-### 8.7. Interprocedural vs intraprocedural
+### 8.7. Interprocedural vs Intraprocedural
 
-**Intraprocedural:** phân tích trong một function/method.
+**Intraprocedural:** analyzes within a single function/method.
 
-**Interprocedural:** theo values qua call/return, parameters, captured state, exceptions và side effects giữa methods.
+**Interprocedural:** tracks values across calls/returns, parameters, captured state, exceptions, and side effects between methods.
 
-Các lỗ hổng thực tế thường đi qua:
+Real vulnerabilities typically flow across:
 
 **Controller → Service → Repository → HTTP client / Database**.
 
-Nếu engine dừng ở method boundary hoặc framework API không được mô hình hóa, sẽ mất trace.
+If an engine stops at method boundaries or unmodeled framework APIs, the trace breaks.
 
-### 8.8. Precision vs performance trade-off
+### 8.8. Precision vs Performance Trade-Off
 
-| Lựa chọn | Lợi ích | Chi phí/rủi ro |
+| Option | Benefit | Cost/risk |
 | --- | --- | --- |
-| Flow-sensitive | Biết overwrite/thứ tự | Thêm trạng thái mỗi program point |
-| Path-sensitive | Giảm impossible-path false positives | Explosion trên nhánh, loops |
-| Context-sensitive | Phân biệt call sites | Tăng call graph states |
-| Field-sensitive | Ít gộp data trong object | Phức tạp heap/model |
-| Interprocedural | Tìm long data paths | Cần call graph/summaries |
-| Incremental analysis | PR feedback nhanh | Cần đảm bảo baseline/changed code coverage |
-| Bounded analysis | Kiểm soát thời gian | Có thể bỏ long paths |
-| Whole-program analysis | Bao quát hơn | Tốn thời gian, phụ thuộc build completeness |
+| Flow-sensitive | Tracks overwrites/order | More state per program point |
+| Path-sensitive | Cuts impossible-path false positives | Branch/loop explosion |
+| Context-sensitive | Distinguishes call sites | Larger call graph state space |
+| Field-sensitive | Less over-merging within objects | Complex heap/modeling |
+| Interprocedural | Finds long data paths | Requires call graphs/summaries |
+| Incremental analysis | Fast PR feedback | Must ensure baseline/changed code coverage |
+| Bounded analysis | Controls runtime | May drop long paths |
+| Whole-program analysis | Broader reach | Expensive, depends on build completeness |
 
-**Không có cấu hình “chính xác nhất” miễn phí**. Assurance cần biết analysis budget, giới hạn engine và target finding classes.
+**There is no free “maximum precision.”** Assurance must know the analysis budget, engine limits, and target finding classes.
 
-## 9. Interprocedural data flow và framework modeling
+## 9. Interprocedural Data Flow and Framework Modeling
 
-### 9.1. Call graph
+### 9.1. Call Graph
 
-Call graph biểu diễn các quan hệ khả dĩ giữa caller và callee. Trong Java, việc xác định call target khó hơn khi có:
+A call graph represents possible caller-callee relationships. In Java, resolving call targets is harder with:
 
-- Interface và dynamic dispatch.
-- Inheritance và overridden methods.
+- Interfaces and dynamic dispatch.
+- Inheritance and overridden methods.
 - Reflection.
 - Spring dependency injection/proxies.
-- Lambdas và method references.
+- Lambdas and method references.
 - Annotation-driven controllers/listeners.
 - Serialization/deserialization.
 - Framework callbacks.
-- Generated code hoặc bytecode instrumentation.
+- Generated code or bytecode instrumentation.
 - Native/JNI operations.
-- Service-to-service calls vượt process boundary.
+- Service-to-service calls crossing process boundaries.
 
-Thiếu target calls có thể tạo false negative; thêm quá nhiều target giả có thể tạo false positive.
+Missing real targets causes false negatives; adding too many spurious targets causes false positives.
 
-### 9.2. Method summaries
+### 9.2. Method Summaries
 
-Một method summary mô tả cách method biến đổi facts mà không cần phân tích lại toàn thân ở mọi call.
+A method summary describes how a method transforms facts without re-analyzing its entire body at every call site.
 
-Ví dụ summary khái niệm:
+Conceptual summary example:
 
 ~~~text
 normalize(input):
@@ -645,76 +645,76 @@ jdbcQuery(sqlTemplate, parameters):
     parameters are treated as data values, not SQL syntax
 ~~~
 
-Đây là **model giả định**, không phải đặc tả chính xác của một thư viện/engine SAST. Summary phải đúng API overload và semantic conditions.
+This is a **hypothetical model**, not an exact specification of a library/SAST engine. Summaries must match exact API overloads and semantic conditions.
 
-### 9.3. Java framework sources/sinks
+### 9.3. Java Framework Sources/Sinks
 
-Ở Spring Boot, ví dụ sources có thể là:
+In Spring Boot, example sources include:
 
-- @RequestParam.
-- @PathVariable.
-- @RequestBody.
-- HttpServletRequest.getParameter/getHeader.
-- Webhook payload DTO.
-- Kafka/JMS message payload.
-- Redis/database contents do user ghi trước đó.
+- `@RequestParam`.
+- `@PathVariable`.
+- `@RequestBody`.
+- `HttpServletRequest.getParameter/getHeader`.
+- Webhook payload DTOs.
+- Kafka/JMS message payloads.
+- Redis/database contents previously written by users.
 
-Sinks có thể nằm ở:
+Sinks can reside in:
 
 - JDBC Statement/raw SQL string execution.
 - ProcessBuilder/shell.
-- HTTP client URL builder.
+- HTTP client URL builders.
 - Files/path APIs.
-- HTML/template unsafe output.
+- Unsafe HTML/template output.
 - Logging/telemetry.
-- Secret/external data export.
-- Resource lookup/authorization.
+- Secret/external data exports.
+- Resource lookups/authorization.
 
-Với Spring Data JPA, phương thức repository có thể ẩn SQL thật; engine không phải lúc nào cũng hiểu mọi derived query hoặc custom native query. Cần **framework models, code review và integration tests**.
+With Spring Data JPA, repository methods can hide underlying SQL; engines do not always understand every derived or custom native query. **Framework models, code review, and integration tests** are needed.
 
-### 9.4. Distributed data flows
+### 9.4. Distributed Data Flows
 
-Một static analyzer chỉ xem một repo có thể không theo được:
+A single-repo static analyzer may fail to trace:
 
 **API producer → serialized Kafka event → worker consumer → object storage**.
 
-Để đánh giá end-to-end:
+To evaluate end-to-end:
 
-- Nối kết quả analyzer nhiều modules nếu được hỗ trợ.
-- Dùng contract/schema và trust boundary review.
-- Đánh dấu message fields có source provenance.
-- Kiểm thử worker với forged/replayed/modified events.
-- Xem quyền workload tại sinks.
-- Dùng DFD và runtime audit để bổ sung evidence.
+- Link multi-module analyzer results if supported.
+- Use contracts/schemas and trust-boundary reviews.
+- Tag message fields with source provenance.
+- Test workers with forged/replayed/modified events.
+- Inspect workload privileges at sinks.
+- Supplement evidence with DFDs and runtime audits.
 
-Không tuyên bố một công cụ single-repo đã chứng minh an toàn của toàn bộ distributed architecture.
+Do not claim a single-repo tool has proven security for an entire distributed architecture.
 
-## 10. Sources và sinks theo threat model
+## 10. Sources and Sinks by Threat Model
 
-Không phải mọi nơi nhập dữ liệu đều cùng trust level. Tạo taxonomy theo application:
+Not every data entry point has the same trust level. Build an application-specific taxonomy:
 
 | Threat class | Source | Sink | Security invariant |
 | --- | --- | --- | --- |
-| SQL injection | Request q/filter | SQL text executor | Data không thay SQL structure |
-| Command injection | Job parameters | Shell command | Untrusted data không trở thành command |
-| SSRF | User callback URL | Server HTTP client | Chỉ kết nối approved destinations |
-| Path traversal | Filename/path từ client | File read/write | Giới hạn trong allowed resource scope |
+| SQL injection | Request q/filter | SQL text executor | Data cannot alter SQL structure |
+| Command injection | Job parameters | Shell command | Untrusted data cannot become commands |
+| SSRF | User callback URL | Server HTTP client | Connect only to approved destinations |
+| Path traversal | Client filename/path | File read/write | Confined to authorized resource scope |
 | XSS | Stored/reflected user text | Browser HTML/DOM | Contextual encoding/safe DOM APIs |
-| Log disclosure | Credentials/PII | Log/trace/error | Không lưu raw secret/sensitive fields |
-| Unauthorized export | User-selected tenant/data | Report/file/message sink | Resource authorization trước release |
+| Log disclosure | Credentials/PII | Log/trace/error | Do not store raw secrets/sensitive fields |
+| Unauthorized export | User-selected tenant/data | Report/file/message sink | Resource authorization prior to release |
 | Deserialization abuse | Untrusted serialized bytes | Unsafe object construction | Enforce safe types/formats/limits |
-| Tenant spoofing | X-Tenant-Id client header | DB query/resource decision | Trusted tenant context only |
+| Tenant spoofing | Client X-Tenant-Id header | DB query/resource decision | Trusted tenant context only |
 | Secret exfiltration | Secret store response | External HTTP/client response | Secrets only to approved consumers |
 | Weak crypto use | Sensitive plaintext | Cryptographic API | Approved protection/configuration |
-| Business logic tampering | Amount/owner fields | DB mutation/refund | Server-side invariant and authorization |
+| Business logic tampering | Amount/owner fields | DB mutation/refund | Server-side invariants and authorization |
 
-DFA hỗ trợ phát hiện **dòng giá trị**, nhưng có những security requirements đòi đánh giá **state transitions, business invariants, control dependencies hoặc external authorization**. Cần không đồng nhất tất cả với một source–sink rule.
+DFA helps detect **value flows**, yet some security requirements require evaluating **state transitions, business invariants, control dependencies, or external authorization**. Avoid forcing everything into a single source–sink rule.
 
-## 11. Ví dụ Java/Spring Boot: SQL injection qua dữ liệu người dùng
+## 11. Java/Spring Boot Example: SQL Injection via User Data
 
-### 11.1. Code rủi ro
+### 11.1. Risky Code
 
-Giả sử có API search order theo reference:
+Suppose an API searches orders by reference:
 
 ~~~java
 @GetMapping("/orders/search")
@@ -725,7 +725,7 @@ public List<OrderView> search(@RequestParam String ref) {
 }
 ~~~
 
-Một trace có thể là:
+A trace could look like:
 
 ~~~mermaid
 flowchart LR
@@ -738,15 +738,15 @@ flowchart LR
 
 **DFA facts:**
 
-1. Ref nhận giá trị từ HTTP.
-2. Concatenation đưa ref vào SQL syntax text.
-3. SQL text truyền vào query call.
-4. Analyzer gắn source–sink path.
-5. Reviewer đánh giá exploit conditions, affected permissions và query execution semantics.
+1. `ref` receives an HTTP value.
+2. Concatenation inserts `ref` into SQL syntax text.
+3. SQL text passes into the query call.
+4. Analyzer flags the source–sink path.
+5. Reviewer evaluates exploit conditions, affected permissions, and query execution semantics.
 
-Không cần cung cấp payload phá hoại để minh họa một injection risk.
+No destructive payload is needed to illustrate an injection risk.
 
-### 11.2. Thiết kế sửa bằng parameter binding
+### 11.2. Remediation Design via Parameter Binding
 
 ~~~java
 @GetMapping("/orders/search")
@@ -761,48 +761,48 @@ public List<OrderView> search(@RequestParam String ref) {
 }
 ~~~
 
-**Parameter binding** tách dữ liệu input khỏi cấu trúc câu SQL, giảm nguy cơ SQL injection từ tham số ref khi API được dùng đúng. Nhưng cần kiểm tra:
+**Parameter binding** separates input data from SQL structure, reducing SQL injection risk from `ref` when used properly. Still verify:
 
-- Dynamic table/column/order-by expressions nếu có: parameters không thay identifier SQL.
-- Tenant scope và object authorization.
-- Field-level masking và data classification.
-- Input length/rate limits để tránh resource exhaustion.
-- Driver và library behavior tương ứng.
-- SQL privilege của service account.
-- Các query khác có cùng anti-pattern.
+- Dynamic table/column/order-by expressions if any: parameters do not replace SQL identifiers.
+- Tenant scope and object authorization.
+- Field-level masking and data classification.
+- Input length/rate limits to avoid resource exhaustion.
+- Relevant driver and library behavior.
+- Service account SQL privileges.
+- Other queries sharing the same anti-pattern.
 
-**Truy vấn parameterized có thể hết SQL injection nhưng vẫn rò dữ liệu nếu thiếu authorization**.
+**A parameterized query may eliminate SQL injection while still leaking data if authorization is missing.**
 
-### 11.3. Unit test không đủ cho DB integrity
+### 11.3. Unit Tests Alone Are Insufficient for DB Integrity
 
-Một mock JdbcTemplate test có thể chứng minh controller gọi SQL dạng có placeholder, nhưng không tự xác minh:
+A mocked `JdbcTemplate` test can prove the controller passes a placeholder SQL string, yet does not verify:
 
-- Driver thực xử lý parameter binding đúng.
-- Query thật có tenant constraint.
-- DB role/RLS áp dụng đúng.
-- Endpoint other path không dùng unsafe SQL.
-- Staging/prod đang chạy build đã sửa.
+- The real driver handles parameter binding properly.
+- Real queries enforce tenant constraints.
+- DB roles/RLS apply properly.
+- Other endpoint paths avoid unsafe SQL.
+- Staging/prod runs the fixed build.
 
-Nên bổ sung integration tests với DB/SQL layer đại diện và security tests trên API.
+Add integration tests against a representative DB/SQL layer and API security tests.
 
-## 12. Ví dụ Java: Log leakage và taint kinds
+## 12. Java Example: Log Leakage and Taint Kinds
 
-Một giá trị có thể là **sensitive source** dù người dùng không kiểm soát.
+A value can be a **sensitive source** even when not user-controlled.
 
-### 12.1. Mã rủi ro
+### 12.1. Risky Code
 
 ~~~java
 String accessToken = tokenProvider.getAccessToken();
 logger.info("Using access token: {}", accessToken);
 ~~~
 
-DFA có thể model:
+DFA can model:
 
 **tokenProvider.getAccessToken → sensitive-taint → logger.info sink**.
 
-Nhưng nếu engine chỉ có untrusted-input taint rules, nó có thể **không báo lộ secret**. Rule cần taint kind hoặc data classification phù hợp.
+However, if the engine only has untrusted-input taint rules, it may **fail to report secret exposure**. Rules need matching taint kinds or data classifications.
 
-### 12.2. Sửa theo mục tiêu bảo mật
+### 12.2. Fix Aligned with Security Objectives
 
 ~~~java
 String accessToken = tokenProvider.getAccessToken();
@@ -811,20 +811,20 @@ logger.info("Request to partner initiated, correlationId={}",
 partnerClient.callWithToken(accessToken);
 ~~~
 
-Vẫn cần review:
+Still review:
 
-- HTTP client có vô tình log Authorization header qua debug interceptor?
-- Exceptions/traces có dump request headers?
-- Third-party telemetry có lưu tokens?
-- Correlation ID có chứa PII hoặc attacker-controlled control characters?
-- Token được dùng ở authorized destination?
-- Token lifecycle/rotation và response masking?
+- Does the HTTP client accidentally log the Authorization header via a debug interceptor?
+- Do exceptions/traces dump request headers?
+- Does third-party telemetry retain tokens?
+- Does correlation ID contain PII or attacker-controlled control characters?
+- Is the token sent only to authorized destinations?
+- Token lifecycle/rotation and response masking?
 
-Không nên “sanitize” access token bằng cách cắt vài ký tự rồi log nếu policy cấm lưu raw/semi-raw secret.
+Do not “sanitize” an access token by truncating a few characters and logging it if policy bans storing raw/semi-raw secrets.
 
-## 13. Ví dụ Java: SSRF và network sinks
+## 13. Java Example: SSRF and Network Sinks
 
-### 13.1. Unsafe dynamic URL
+### 13.1. Unsafe Dynamic URL
 
 ~~~java
 @GetMapping("/preview")
@@ -834,33 +834,33 @@ public String preview(@RequestParam String url) {
 }
 ~~~
 
-Một static taint rule có thể thấy:
+A static taint rule can detect:
 
 **HTTP request parameter → RestClient URI → outbound request**.
 
-Đây là **SSRF candidate** nếu attacker có thể điều khiển destination theo cách cho phép chạm internal metadata/admin services.
+This is an **SSRF candidate** if an attacker can steer destinations to touch internal metadata/admin services.
 
-### 13.2. Không có một sanitizer chuỗi đơn giản nào đủ
+### 13.2. No Single Simple String Sanitizer Suffices
 
-An toàn cần xem:
+Safety requires inspecting:
 
-- URL parser/canonicalization chính xác.
-- Scheme allowlist, thường chỉ cần những protocols cụ thể.
-- Hostname/domain allowlist gắn purpose.
-- Redirect policy: không tự theo tới đích ngoài allowlist.
-- DNS resolution, rebind và IPv4/IPv6.
+- Accurate URL parsing/canonicalization.
+- Scheme allowlist, usually restricted to specific protocols.
+- Purpose-bound hostname/domain allowlist.
+- Redirect policy: never auto-follow to destinations outside the allowlist.
+- DNS resolution, rebinding, and IPv4/IPv6.
 - Private/link-local/loopback/metadata addresses.
-- Egress firewall/proxy policy.
-- TLS verification và outbound credentials.
-- Request timeout, size, method và retry limits.
-- Client có DNS caching hoặc proxy behavior gì.
-- Có thể chuyển sang **server-side fixed destinations** thay vì user-supplied URL không?
+- Egress firewall/proxy policies.
+- TLS verification and outbound credentials.
+- Request timeouts, sizes, methods, and retry limits.
+- Client DNS caching or proxy behavior.
+- Can we switch to **server-side fixed destinations** instead of user-supplied URLs?
 
-DFA chỉ hỗ trợ tìm giá trị đi tới HTTP client; **network-level controls và runtime tests** mới giúp xác minh chặn đích không mong muốn.
+DFA only helps track values reaching the HTTP client; **network-level controls and runtime tests** verify blocking unintended destinations.
 
-### 13.3. Thiết kế giảm attack surface
+### 13.3. Design Reducing Attack Surface
 
-Nếu nghiệp vụ chỉ cần lấy metadata của ba partner, có thể đưa destination vào **trusted server-side mapping**, cho user chọn partner ID, không nhập arbitrary URL.
+If the business only needs metadata from three partners, place destinations in a **trusted server-side mapping**, letting users pick a partner ID rather than entering arbitrary URLs.
 
 ~~~java
 public URI endpointFor(Partner partner) {
@@ -872,11 +872,11 @@ public URI endpointFor(Partner partner) {
 }
 ~~~
 
-Hostnames là **giả định minh họa**. Vẫn cần outbound identity, TLS, timeout, redirects/egress và credential scope theo architecture.
+Hostnames are **illustrative placeholders**. Outbound identity, TLS, timeouts, redirects/egress, and credential scope still depend on architecture.
 
-## 14. Ví dụ Java: File path và traversal
+## 14. Java Example: File Paths and Traversal
 
-### 14.1. Rủi ro
+### 14.1. Risk
 
 ~~~java
 public byte[] download(String requestedPath) throws IOException {
@@ -885,15 +885,15 @@ public byte[] download(String requestedPath) throws IOException {
 }
 ~~~
 
-Nếu requestedPath đến từ HTTP, một analyzer có thể phát hiện:
+If `requestedPath` comes from HTTP, an analyzer can detect:
 
 **path parameter → string join → file read sink**.
 
-Một validation như “không chứa dấu chấm chấm” không đủ với encoding, separators, symlink, canonicalization và race.
+Validation like “no double-dots” is insufficient against encoding, separators, symlinks, canonicalization, and races.
 
-### 14.2. Thiết kế hạn chế input
+### 14.2. Input-Constraining Design
 
-Một giải pháp giảm attack surface là **chỉ chấp nhận export ID được server quản lý**, tra cứu metadata/owner trong DB rồi sử dụng storage key nội bộ thay vì cho client cung cấp arbitrary path.
+One attack-surface-reducing solution is **accepting only server-managed export IDs**, looking up metadata/ownership in the DB, and using an internal storage key rather than letting clients supply arbitrary paths.
 
 ~~~java
 public byte[] downloadExport(
@@ -914,11 +914,11 @@ public byte[] downloadExport(
 }
 ~~~
 
-**Giới hạn cần review:** đoạn này minh họa authorization và lexical/real base containment, **chưa giải quyết đầy đủ symlink race/TOCTOU** nếu attacker có thể sửa cây filesystem. Trong môi trường có untrusted filesystem actors, cần lựa chọn storage API/capability và open semantics an toàn (ví dụ no-follow, directory handles) theo OS/runtime; có thể tốt hơn sử dụng object storage keys và bucket policy. Cần test cả authorized/unauthorized export, symlink handling và worker-generated filenames.
+**Limitation requiring review:** this snippet demonstrates authorization and lexical/real base containment, yet **does not fully resolve symlink race/TOCTOU** if an attacker can modify the filesystem tree. In environments with untrusted filesystem actors, choose storage APIs/capabilities and safe open semantics (e.g., no-follow, directory handles) per OS/runtime; using object storage keys and bucket policies may be preferable. Test authorized/unauthorized exports, symlink handling, and worker-generated filenames.
 
-## 15. Ví dụ: Data flow không tự chứng minh tenant authorization
+## 15. Example: Data Flow Alone Does Not Prove Tenant Authorization
 
-### 15.1. Mã trông “có tenant” nhưng nguy hiểm
+### 15.1. Code That Looks “Tenant-Aware” Yet Is Dangerous
 
 ~~~java
 @GetMapping("/orders/{id}")
@@ -932,15 +932,15 @@ public OrderView getOrder(
 }
 ~~~
 
-Query có tenant filter nhưng tenantId đến từ **header do client tự khai**. User A có thể truyền tenant B.
+The query filters by tenant, yet `tenantId` comes from a **client-asserted header**. User A can pass tenant B.
 
-Đường DFA đáng theo dõi:
+DFA path worth tracking:
 
 **Untrusted header → tenantId → repository authorization-relevant query parameter**.
 
-Tuy nhiên, một taint analyzer chỉ biết SQL injection có thể không báo, vì **parameterized SQL không bị injection**. Vấn đề là **trust/authorization semantics** của tenant ID.
+However, a taint analyzer knowing only SQL injection may stay silent because **parameterized SQL is free of injection**. The flaw lies in the **trust/authorization semantics** of the tenant ID.
 
-### 15.2. Sửa bằng trusted principal
+### 15.2. Fix Using a Trusted Principal
 
 ~~~java
 @GetMapping("/orders/{id}")
@@ -961,23 +961,23 @@ public OrderView getOrder(
 }
 ~~~
 
-Một thiết kế hoàn chỉnh còn phải:
+A complete design must also:
 
-- Xác thực issuer/audience/signature/expiry và principal mapping.
-- Kiểm tra tenant membership còn hiệu lực.
-- Kiểm tra subject–action–resource nếu role không đủ.
-- Đảm bảo repository thật có tenant query đúng.
-- Không lộ qua cache/search/export/worker.
-- Xác minh support/admin cross-tenant use cases có case/approval scope.
-- Không fail-open khi policy service unavailable.
-- Audit decisions theo policy.
-- Kiểm tra quyền lúc actual resource access, tránh stale authorization.
+- Validate issuer/audience/signature/expiry and principal mapping.
+- Check active tenant membership.
+- Check subject–action–resource when roles are insufficient.
+- Ensure the real repository executes tenant-scoped queries.
+- Prevent leaks via caches/searches/exports/workers.
+- Verify support/admin cross-tenant use cases have case/approval scope.
+- Never fail-open when the policy service is unavailable.
+- Audit decisions per policy.
+- Check permissions at actual resource access time, avoiding stale authorization.
 
-**DFA hỗ trợ review source của tenant value, không thay integration tests về authorization.**
+**DFA helps review tenant value origin, not replace authorization integration tests.**
 
-## 16. Sơ đồ trace của một finding theo nhiều method
+## 16. Trace Diagram of an Interprocedural Finding
 
-Ví dụ controller gọi service, service gọi repository, repository tạo raw SQL:
+Example where controller calls service, service calls repository, and repository builds raw SQL:
 
 ~~~mermaid
 flowchart TD
@@ -993,101 +993,102 @@ flowchart TD
     K["Security finding: potential SQL injection"] -.-> E
 ~~~
 
-Trong report, reviewer cần phân biệt:
+In reports, reviewers must distinguish:
 
-- **Observed code path:** analyzer tìm được các call/value steps.
-- **Assumed path:** engine dựng thêm do dynamic dispatch/unknown calls.
-- **Validated sanitizer:** engine chứng minh một transform đúng trong điều kiện cụ thể.
-- **Unknown:** dynamic reflection/native/serialization mà engine không mô hình đầy đủ.
-- **Exploitability:** cần thêm threat context và testing.
+- **Observed code path:** call/value steps found by the analyzer.
+- **Assumed path:** paths synthesized by the engine due to dynamic dispatch/unknown calls.
+- **Validated sanitizer:** transformation proven valid by the engine under specific conditions.
+- **Unknown:** dynamic reflection/native/serialization not fully modeled by the engine.
+- **Exploitability:** requires additional threat context and testing.
 
-### 16.1. Trace có phải bằng chứng exploit?
+### 16.1. Is a Trace Proof of Exploit?
 
-Không. Static trace thường chứng minh **một luồng có thể tồn tại theo model**, không phải attacker đã khai thác, SQL executor thực sự chạy với payload nào hoặc database đã bị lộ.
+No. A static trace usually proves **a flow can exist under the model**, not that an attacker exploited it, which payloads the SQL executor actually ran, or that the database was compromised.
 
-Ngược lại, nếu test thực tế tái hiện lỗi, evidence runtime bổ sung nâng độ chắc chắn. Không nên đòi một exploit destructive để tin mọi static finding.
+Conversely, if real testing reproduces the flaw, runtime evidence raises certainty. Never demand a destructive exploit before acting on static findings.
 
-### 16.2. Trace path dài có thể đánh lạc hướng
+### 16.2. Long Trace Paths Can Mislead
 
-Một report 25 bước call chain có thể gồm nhiều wrapper hợp lệ, nhưng security question vẫn là:
+A 25-step call chain may traverse many legitimate wrappers, yet the security questions remain:
 
-- Source có thật sự untrusted trong deployment?
-- Có chỗ biến thành trusted context đúng policy?
-- Sink có nghĩa gì ở overload/API cụ thể?
-- Có chặn bởi branch cần thiết?
-- Có permission constraints giảm impact?
-- Có alternative path không?
+- Is the source truly untrusted in deployment?
+- Is it converted into a trusted context per policy anywhere?
+- What does the sink mean for that specific overload/API?
+- Is it blocked by a required branch?
+- Do permission constraints reduce impact?
+- Are there alternate paths?
 
-Độ dài trace không phải severity.
+Trace length does not equal severity.
 
-## 17. False positives và false negatives trong DFA
+## 17. False Positives and False Negatives in DFA
 
-### 17.1. False positive
+### 17.1. False Positive
 
-**False positive** là cảnh báo không tương ứng với vulnerability thật trong phạm vi đã xác minh.
+A **false positive** is an alert not matching a real vulnerability within the verified scope.
 
-Nguyên nhân:
+Causes:
 
-- Source thực tế chỉ nhận input từ trusted service nhưng model chung.
-- Analyzer hợp nhất hai branches không thể cùng xảy ra.
-- Không hiểu sanitizer/parameter-binding API.
-- Không biết method đã được wrap bởi guard đúng.
-- Không phân biệt object fields hoặc contexts.
-- Code không nằm trong deploy artifact.
-- Scanner hiểu sai framework behavior.
+- Source actually receives input only from trusted services, yet is broadly modeled.
+- Analyzer merges two mutually exclusive branches.
+- Misunderstands sanitizer/parameter-binding API.
+- Unaware a method is wrapped by a proper guard.
+- Fails to distinguish object fields or contexts.
+- Code is absent from the deployed artifact.
+- Scanner misinterprets framework behavior.
 
-Không nên suppress chỉ dựa vào cảm giác. Cần ghi **evidence và conditions** cho triage.
+Do not suppress based on intuition. Record **evidence and conditions** for triage.
 
-### 17.2. False negative
+### 17.2. False Negative
 
-**False negative** là lỗ hổng tồn tại nhưng tool không báo.
+A **false negative** is an existing vulnerability the tool fails to report.
 
-Nguyên nhân:
+Causes:
 
-- Không nhận biết source/sink/framework.
-- Không phân tích interprocedural hoặc async path.
-- Reflection/native/dynamic dispatch không được xử lý.
-- Taint propagation mất qua serializer/ORM/DTO.
-- Model sanitizer quá rộng, cho rằng mọi output an toàn.
-- Paths bị cắt do analysis timeout/budget.
-- Chỉ scan changed files, bỏ inherited dangerous code.
-- File/code generated hoặc module không được build/index.
-- Language/framework/tool version không được hỗ trợ.
-- Business logic flaw không biểu diễn được bằng taint model.
+- Unrecognized source/sink/framework.
+- Fails to analyze interprocedural or async paths.
+- Reflection/native/dynamic dispatch unhandled.
+- Taint propagation lost across serializers/ORMs/DTOs.
+- Overly broad sanitizer model assumes all output is safe.
+- Paths truncated by analysis timeout/budget.
+- Scans only changed files, missing inherited dangerous code.
+- Generated files/code or modules unbuilt/unindexed.
+- Unsupported language/framework/tool version.
+- Business logic flaws inexpressible via taint models.
 
-**Không có finding không tương đương không có vulnerability**, nhất là trong business logic, permission invariants và distributed workflows.
+**Zero findings does not equal zero vulnerabilities**, especially in business logic, permission invariants, and distributed workflows.
 
-### 17.3. Soundness và completeness
+### 17.3. Soundness and Completeness
 
-Trong static analysis:
+In static analysis:
 
-- Một **sound may-analysis** theo mô hình cố gắng không bỏ sót behaviors thuộc phạm vi trừu tượng, đổi lại có thể báo những paths không thể thực thi thực.
-- Một analysis thiên về precision hoặc performance có thể sử dụng heuristics, bounded paths hoặc modeling gaps.
-- Completeness/precision và soundness được định nghĩa theo analysis property, language semantics và assumptions, không nên tuyên bố chung “tool sound”.
+- A **sound may-analysis** tries not to miss behaviors within its abstraction scope, at the cost of reporting infeasible paths.
+- Analyses tuned for precision or performance may use heuristics, bounded paths, or modeling gaps.
+- Completeness/precision and soundness are defined relative to specific analysis properties, language semantics, and assumptions—never claim generically that “the tool is sound.”
 
-**Không dùng chữ sound một cách tuyệt đối** khi engine không bao phủ reflection, native operations hoặc dynamic language features.
+**Do not use the word “sound” absolutely** when an engine does not cover reflection, native operations, or dynamic language features.
 
-### 17.4. Triaging có trách nhiệm
+### 17.4. Accountable Triaging
 
-Một workflow phù hợp:
+An effective workflow:
 
-1. Xác nhận finding ID, code revision và rule.
-2. Đọc source–sink trace.
-3. Xác nhận attacker control và data classification.
-4. Xác định reachability, required privileges và environment.
-5. Review guard/sanitizer semantics và bypass paths.
-6. Kiểm tra actual artifact và affected services.
-7. Đánh giá impact và compensating controls.
-8. Chọn treatment: fix, investigate, not applicable, false positive hoặc authorized exception.
-9. Giữ rationale/evidence và reviewer.
-10. Reopen khi source/model/config/architecture thay đổi.
+1. Confirm finding ID, code revision, and rule.
+2. Read the source–sink trace.
+3. Verify attacker control and data classification.
+4. Determine reachability, required privileges, and environment.
+5. Review guard/sanitizer semantics and bypass paths.
+6. Inspect actual artifacts and affected services.
+7. Assess impact and compensating controls.
+8. Choose treatment: fix, investigate, not applicable, false positive, or authorized exception.
+9. Retain rationale/evidence and reviewer.
+10. Reopen when source/model/config/architecture changes.
 
-Việc gắn **FALSE_POSITIVE** phải có căn cứ; **LOW_PRIORITY** không tương đương FALSE_POSITIVE.
-## 18. Những luồng khó: implicit flow, aliasing và external state
+Marking **FALSE_POSITIVE** requires justification; **LOW_PRIORITY** does not equal FALSE_POSITIVE.
 
-### 18.1. Explicit information flow
+## 18. Hard Flows: Implicit Flows, Aliasing, and External State
 
-**Explicit flow** xảy ra khi dữ liệu được copy, tính toán hoặc đưa trực tiếp vào giá trị mới.
+### 18.1. Explicit Information Flow
+
+**Explicit flow** occurs when data is directly copied, computed into, or embedded in a new value.
 
 ~~~java
 String secret = secretStore.read("api-key");
@@ -1095,13 +1096,13 @@ String copied = secret;
 return copied;
 ~~~
 
-Một sensitive-taint engine tương đối đơn giản có thể theo trace:
+A relatively simple sensitive-taint engine can trace:
 
 **secretStore.read → secret → copied → HTTP response**.
 
-### 18.2. Implicit information flow
+### 18.2. Implicit Information Flow
 
-**Implicit flow** xảy ra khi một secret ảnh hưởng điều khiển, từ đó ảnh hưởng public output, dù secret không được copy trực tiếp.
+**Implicit flow** occurs when a secret influences control flow, thereby affecting public output even though the secret is not directly copied.
 
 ~~~java
 boolean privileged = account.isPrivileged();
@@ -1116,15 +1117,15 @@ if (privileged) {
 return result;
 ~~~
 
-Nếu **privileged** là thông tin nhạy cảm, public output tiết lộ một bit thông tin qua control dependence. Một taint analyzer chỉ theo **explicit assignments** có thể không nhận ra.
+If **privileged** is sensitive information, the public output leaks one bit via control dependence. A taint analyzer tracking only **explicit assignments** may miss this.
 
-Có những hệ thống cần ngăn thông tin rò qua implicit flows, nhưng theo dõi mọi control dependence có thể tạo lượng lớn cảnh báo không thực tế. Cần threat model và **information-flow policy** cụ thể.
+Some systems must prevent leaks through implicit flows, yet tracking every control dependence can generate impractical alert volumes. A threat model and specific **information-flow policy** are needed.
 
-### 18.3. Timing và side channels
+### 18.3. Timing and Side Channels
 
-Ngay cả khi public result giống nhau, execution time, resource use, error code hoặc response size có thể tiết lộ bí mật. DFA thông thường **không chứng minh constant-time behavior** hoặc không có side channel. Với crypto/protocol cực nhạy, cần review và testing chuyên biệt.
+Even when public results match, execution time, resource usage, error codes, or response sizes can leak secrets. Standard DFA **does not prove constant-time behavior** or absence of side channels. Highly sensitive cryptography/protocols require specialized review and testing.
 
-### 18.4. Alias và mutation
+### 18.4. Aliasing and Mutation
 
 ~~~java
 List<String> values = new ArrayList<>();
@@ -1134,9 +1135,9 @@ values.add(request.getParameter("q"));
 send(alias.get(0));
 ~~~
 
-Một engine không hiểu alias **values/alias** có thể mất propagation. Tương tự, đối tượng truyền qua setter/getter, collection wrappers và ORM hydration cần heap/field models chính xác.
+An engine unaware of the **values/alias** relationship can lose propagation. Similarly, objects passed via setters/getters, collection wrappers, and ORM hydration require accurate heap/field models.
 
-### 18.5. Serialization boundary
+### 18.5. Serialization Boundaries
 
 ~~~text
 Producer receives untrusted tenant field
@@ -1146,68 +1147,68 @@ Producer receives untrusted tenant field
     -> Repository query
 ~~~
 
-Nếu scanner không phân tích cả producer và consumer, cần dùng DFD/contract + tests để xác định **trust provenance** ở boundary; việc field được deserialize thành UUID không làm tenant đáng tin.
+If a scanner does not analyze both producer and consumer, use DFDs/contracts + tests to establish **trust provenance** at the boundary; deserializing a field into a UUID does not make the tenant trusted.
 
-### 18.6. Declassification và policy
+### 18.6. Declassification and Policy
 
-Một số thông tin nhạy cảm được phép công bố sau khi biến đổi được kiểm soát, ví dụ aggregate statistics đã qua đánh giá disclosure risk.
+Some sensitive information may be published after controlled transformation—for example, aggregate statistics vetted for disclosure risk.
 
-Một rule “mọi sensitive source không bao giờ đi tới public sink” có thể quá chặt hoặc không đủ chính xác. Cần:
+A rule banning “any sensitive source from ever reaching a public sink” may be overly strict or imprecise. Define:
 
-- Data classification và purpose.
+- Data classification and purpose.
 - Authorized disclosure paths.
 - Aggregation/redaction semantics.
 - Small-group leakage risks.
-- Reviewer, policy và evidence.
-- Negative tests cho sai purpose, scope, recipient.
+- Reviewers, policies, and evidence.
+- Negative tests for wrong purpose, scope, or recipient.
 
-**Declassification là quyết định bảo mật có điều kiện**, không chỉ đặt tên một function cho analyzer bỏ taint.
+**Declassification is a conditional security decision**, not merely naming a function to strip taint in the analyzer.
 
-## 19. Xây mô hình data-flow phù hợp một ứng dụng
+## 19. Building Data-Flow Models Tailored to an Application
 
-### 19.1. Các bước thiết kế rule
+### 19.1. Rule Design Steps
 
-1. Xác định **security objective** và threat class.
-2. Chọn **source kinds**: untrusted, secret, PII, tenant context, privilege claims.
-3. Chọn **sink kinds**: SQL, HTTP, shell, file, response, log, privileged data access.
-4. Ghi **propagation semantics** cho assignments, method returns, wrappers, collections.
-5. Ghi **sanitizers/validators** đúng context và điều kiện.
-6. Xem những framework entry points và callbacks.
-7. Định nghĩa **scope**: languages, modules, runtime, dependencies.
-8. Tạo positive/negative fixtures.
-9. Test rule với safe và unsafe code patterns.
-10. Chọn severity/priority mapping và triage workflow.
-11. Version hóa rule/model/config, có reviewer.
-12. Theo dõi false positives/false negatives và cải thiện.
+1. Define **security objectives** and threat classes.
+2. Select **source kinds**: untrusted, secret, PII, tenant context, privilege claims.
+3. Select **sink kinds**: SQL, HTTP, shell, file, response, log, privileged data access.
+4. Document **propagation semantics** across assignments, method returns, wrappers, collections.
+5. Document **sanitizers/validators** with exact contexts and conditions.
+6. Identify framework entry points and callbacks.
+7. Define **scope**: languages, modules, runtime, dependencies.
+8. Create positive/negative fixtures.
+9. Test rules against safe and unsafe code patterns.
+10. Map severity/priority and triage workflows.
+11. Version rules/models/configs with reviewers.
+12. Monitor false positives/false negatives and iterate.
 
-### 19.2. Source/sink catalog mẫu
+### 19.2. Sample Source/Sink Catalog
 
 | Model ID | Kind | API/Boundary | Notes |
 | --- | --- | --- | --- |
-| SRC-HTTP-01 | UNTRUSTED | Spring request parameters | Caller có thể kiểm soát |
-| SRC-HTTP-02 | UNTRUSTED | HTTP headers/body | Một số headers có thể được proxy bảo vệ; cần trust model |
-| SRC-QUEUE-01 | UNTRUSTED | Event payload from external producer | Verify provenance và schema |
-| SRC-SECRET-01 | SENSITIVE | Secret store/key retrieval | Không chảy tới public sinks |
-| SRC-PII-01 | SENSITIVE | Customer record fields | Output/analytics theo policy |
-| SRC-TENANT-01 | UNTRUSTED_AUTH_CONTEXT | Client tenant header | Không dùng làm verified ownership |
-| SINK-SQL-01 | SQL_TEXT | Raw statement execution | Tìm concatenated/untrusted SQL structure |
-| SINK-HTTP-01 | NETWORK_DESTINATION | Outbound client URI | SSRF và exfiltration |
+| SRC-HTTP-01 | UNTRUSTED | Spring request parameters | Caller-controllable |
+| SRC-HTTP-02 | UNTRUSTED | HTTP headers/body | Some headers may be proxy-protected; requires trust model |
+| SRC-QUEUE-01 | UNTRUSTED | Event payload from external producer | Verify provenance and schema |
+| SRC-SECRET-01 | SENSITIVE | Secret store/key retrieval | Must not flow to public sinks |
+| SRC-PII-01 | SENSITIVE | Customer record fields | Output/analytics per policy |
+| SRC-TENANT-01 | UNTRUSTED_AUTH_CONTEXT | Client tenant header | Never use as verified ownership |
+| SINK-SQL-01 | SQL_TEXT | Raw statement execution | Detect concatenated/untrusted SQL structure |
+| SINK-HTTP-01 | NETWORK_DESTINATION | Outbound client URI | SSRF and exfiltration |
 | SINK-LOG-01 | LOG_DISCLOSURE | Logger/tracer | Secrets/PII redaction |
 | SINK-RESP-01 | PUBLIC_OUTPUT | API response | Sensitive information policy |
 | SINK-FILE-01 | FILE_PATH | Read/write/delete APIs | Path traversal/authorization |
 | SINK-PRIV-01 | AUTHORIZATION_INPUT | Tenant/role decision | Caller-controlled trust injection |
 
-Ví dụ trên là **catalog đề xuất**. Cấu hình thực của CodeQL, Semgrep hay một engine khác sẽ có cú pháp và khả năng riêng; không chuyển bảng này thành executable rule một cách máy móc.
+The table above is a **suggested catalog**. Actual configs for CodeQL, Semgrep, or other engines have specific syntax and capabilities; do not mechanically translate this table into executable rules.
 
-### 19.3. Sanitizer model phải có điều kiện
+### 19.3. Sanitizer Models Must Be Conditional
 
-Một model dễ gây false negative:
+A model prone to false negatives:
 
 ~~~text
 function named "sanitize*" -> remove all taint kinds
 ~~~
 
-Đây là **anti-pattern**: một hàm có thể chỉ trim whitespace. Thay vào đó:
+This is an **anti-pattern**: a function might only trim whitespace. Instead:
 
 ~~~text
 parameterized SQL binding:
@@ -1226,87 +1227,87 @@ URL validation:
     not a generic "clean URL" guarantee
 ~~~
 
-### 19.4. Không tạo framework model từ giả định thiếu chứng cứ
+### 19.4. Never Create Framework Models from Unverified Assumptions
 
-Giả sử một repository method tên findAuthorizedOrder. Nếu model gắn mọi kết quả của method là authorized, nhưng implementation chỉ lọc tenant ID client gửi, scanner có thể **bỏ lỗ hổng thật**.
+Suppose a repository method is named `findAuthorizedOrder`. If a model marks all returns of that method authorized, yet the implementation only filters by a client-supplied tenant ID, the scanner can **miss real vulnerabilities**.
 
-Cần:
+Require:
 
-- Review implementation/contract và callers.
-- Xác minh preconditions.
-- Test positive và negative paths.
-- Version API/model khi thay đổi.
-- Hạn chế trusted annotations/allowlists không có owner.
-- Ghi những assumptions tới assurance evidence.
+- Review of implementation/contracts and callers.
+- Verification of preconditions.
+- Positive and negative path tests.
+- API/model versioning upon changes.
+- Restricting trusted annotations/allowlists lacking owners.
+- Recording assumptions in assurance evidence.
 
-## 20. Data-flow rules trong SAST toolchain
+## 20. Data-Flow Rules in the SAST Toolchain
 
-### 20.1. Các cách tiếp cận
+### 20.1. Approaches
 
-| Cách tiếp cận | Khả năng | Giới hạn |
+| Approach | Capability | Limitations |
 | --- | --- | --- |
-| **Pattern matching** | Nhận diện dangerous APIs/coding patterns nhanh | Thường không theo propagation nhiều bước |
-| **AST-aware rules** | Hiểu cú pháp, context và constructs | Có thể chưa theo data across calls |
-| **CFG/data-flow engine** | Theo definitions, assignments, conditions | Tùy interprocedural/framework modeling |
-| **Taint tracking** | Theo source–sink/sanitizer | Phụ thuộc source/sink taxonomy và trust semantics |
-| **Symbolic execution** | Xây path constraints, tìm feasible path | Tốn tài nguyên, giới hạn state space |
-| **Abstract interpretation** | Over-approximate program states theo domain | Precision/soundness tùy abstraction |
-| **Hybrid static + runtime context** | Dùng reachability/traces/asset context | Runtime visibility có giới hạn và có thể thiếu paths |
+| **Pattern matching** | Fast detection of dangerous APIs/coding patterns | Usually cannot track multi-step propagation |
+| **AST-aware rules** | Understands syntax, context, and constructs | May not track data across calls |
+| **CFG/data-flow engine** | Tracks definitions, assignments, conditions | Depends on interprocedural/framework modeling |
+| **Taint tracking** | Tracks source–sink/sanitizers | Depends on source/sink taxonomy and trust semantics |
+| **Symbolic execution** | Builds path constraints, finds feasible paths | Resource-heavy, bounded state space |
+| **Abstract interpretation** | Over-approximates program states over domains | Precision/soundness depend on abstraction |
+| **Hybrid static + runtime context** | Uses reachability/traces/asset context | Limited runtime visibility and may miss paths |
 
-Một sản phẩm có thể kết hợp nhiều kỹ thuật. Cần đọc khả năng thực tế của **phiên bản đang dùng** thay vì suy từ tên sản phẩm.
+One product may combine techniques. Check the actual capabilities of the **version in use** rather than inferring from product names.
 
-### 20.2. Khi chọn SAST cho một module
+### 20.2. Selecting SAST for a Module
 
-Câu hỏi:
+Questions:
 
-- Hỗ trợ Java version và Spring Boot/framework nào?
-- Scan source code, compiled bytecode hay cả hai?
-- Có model Spring MVC, JPA, JDBC, Kafka, HTTP clients không?
-- Có interprocedural taint analysis hay chỉ pattern?
-- Có support custom source/sink/sanitizer models?
-- Có giải thích trace và code locations?
-- Có phân tích PR incremental và full baseline scan?
-- Có rõ timeout, budget và skipped files?
-- Có định dạng report máy đọc như SARIF?
-- Có thể tách false positive/suppression theo rule+fingerprint?
-- Có data retention/access policy phù hợp cho source code và findings?
-- Có thể gắn scan results với commit/build/artifact?
-- Tool có bản quyền, triển khai và quyền truy cập tương ứng với policy?
+- Which Java versions and Spring Boot/frameworks are supported?
+- Does it scan source code, compiled bytecode, or both?
+- Does it model Spring MVC, JPA, JDBC, Kafka, HTTP clients?
+- Does it provide interprocedural taint analysis or pattern matching only?
+- Does it support custom source/sink/sanitizer models?
+- Does it explain traces and code locations?
+- Does it support PR incremental analysis and full baseline scans?
+- Are timeouts, budgets, and skipped files visible?
+- Does it export machine-readable reports like SARIF?
+- Can false positives/suppressions be tracked by rule+fingerprint?
+- Are data retention/access policies suitable for source code and findings?
+- Can scan results bind to commits/builds/artifacts?
+- Do licensing, deployment, and access controls align with policy?
 
-Không có một SAST tool bảo đảm mọi vulnerability class trong mọi codebase. Nên bổ sung công cụ khác theo threat: SCA, secrets scanning, IaC scanning, dynamic tests, review kiến trúc, API security tests.
+No single SAST tool guarantees covering every vulnerability class in every codebase. Complement with other threat-driven tools: SCA, secrets scanning, IaC scanning, dynamic tests, architecture reviews, API security tests.
 
-### 20.3. Các công cụ phổ biến và cách hiểu đúng
+### 20.3. Common Tools and Accurate Understanding
 
-Những tên công cụ thường gặp trong lĩnh vực:
+Frequently encountered names in the field:
 
-- **CodeQL:** hỗ trợ chương trình truy vấn dựa trên mô hình code và data flow cho các ngôn ngữ được hỗ trợ.
-- **Semgrep:** có các rule patterns và taint analysis tùy sản phẩm/engine/rule semantics.
-- **SpotBugs/FindSecBugs:** kiểm tra bytecode Java theo các bug/security patterns với phạm vi phù hợp.
-- **Sonar analyzers:** phân tích chất lượng và một số security rules tùy edition/language/version.
-- **Compiler analyzers/IDE inspections:** hỗ trợ data-flow/nullness/quality diagnostics.
+- **CodeQL:** supports code-model queries and data flow for supported languages.
+- **Semgrep:** provides pattern rules and taint analysis depending on product/engine/rule semantics.
+- **SpotBugs/FindSecBugs:** checks Java bytecode for bug/security patterns within applicable scope.
+- **Sonar analyzers:** quality analysis and selected security rules depending on edition/language/version.
+- **Compiler analyzers/IDE inspections:** assist with data-flow/nullness/quality diagnostics.
 
-Đây là **ví dụ nhóm công cụ**, không phải khuyến nghị phiên bản hiện tại, không khẳng định mỗi công cụ đều có path sensitivity hoặc supported model giống nhau. Trước khi đưa vào baseline, xác minh tài liệu/version và kết quả trên chính codebase.
+These are **tool category examples**, not endorsements of current versions, nor assertions that each has identical path sensitivity or model support. Before baselining, verify documentation/versions and results on your actual codebase.
 
-### 20.4. Rule identity và versioning
+### 20.4. Rule Identity and Versioning
 
-Một finding nên giữ:
+A finding should retain:
 
-- Tool và version.
-- Rule/query ID và rule pack revision.
+- Tool and version.
+- Rule/query ID and rule pack revision.
 - Custom models version.
-- Build mode và source revision.
-- Scan coverage, exclusions và timeout.
+- Build mode and source revision.
+- Scan coverage, exclusions, and timeouts.
 - Finding fingerprint/correlation identity.
-- Source–sink steps nếu có.
-- Severity từ rule và risk-based priority do tổ chức quyết định.
+- Source–sink steps if available.
+- Rule severity and organization-determined risk-based priority.
 
-Một rule update có thể làm thay số lượng findings dù code không đổi. Phải ghi **rule-set drift** khi so sánh trend.
+A rule update can change finding counts even when code stays unchanged. Record **rule-set drift** when comparing trends.
 
-## 21. Kiểm thử rule và model bằng fixture có kiểm soát
+## 21. Testing Rules and Models with Controlled Fixtures
 
-### 21.1. Positive testcase cho rule SQL injection
+### 21.1. Positive Test Case for a SQL Injection Rule
 
-Ví dụ cố tình không an toàn trong **test fixture**:
+Intentionally unsafe example in a **test fixture**:
 
 ~~~java
 final class UnsafeQueryFixture {
@@ -1319,9 +1320,9 @@ final class UnsafeQueryFixture {
 }
 ~~~
 
-Mong đợi rule source–sink có thể báo nếu userInput được gắn nhãn untrusted ở entry point. Nếu fixture không mô hình source, analyzer có thể không báo dù raw query rủi ro.
+A source–sink rule is expected to report if `userInput` is labeled untrusted at an entry point. If the fixture does not model the source, the analyzer may stay silent despite the risky raw query.
 
-### 21.2. Negative testcase cho parameter binding
+### 21.2. Negative Test Case for Parameter Binding
 
 ~~~java
 final class SafeQueryFixture {
@@ -1333,9 +1334,9 @@ final class SafeQueryFixture {
 }
 ~~~
 
-Mong đợi rule **không báo SQL structure injection cho data parameter này**. Nhưng điều đó không kiểm tra authorization hoặc application business logic.
+The rule is expected **not to report SQL structure injection for this data parameter**. However, that does not test authorization or application business logic.
 
-### 21.3. Positive testcase cho secret-to-log
+### 21.3. Positive Test Case for Secret-to-Log
 
 ~~~java
 final class UnsafeSecretLoggingFixture {
@@ -1346,9 +1347,9 @@ final class UnsafeSecretLoggingFixture {
 }
 ~~~
 
-Rule cần biết loadCredential trả sensitive data, còn info là sink không cho raw credential.
+The rule must know `loadCredential` returns sensitive data and `info` is a disallowed sink for raw credentials.
 
-### 21.4. Negative testcase cho secret logging
+### 21.4. Negative Test Case for Secret Logging
 
 ~~~java
 final class SafeSecretLoggingFixture {
@@ -1361,35 +1362,35 @@ final class SafeSecretLoggingFixture {
 }
 ~~~
 
-**Giới hạn:** log Boolean trong ví dụ chỉ minh họa không ghi raw credential; trong hệ thống cụ thể, ngay cả sự hiện diện của credential có thể là sensitive metadata. Safety được quyết định bởi data classification/logging policy.
+**Limitation:** logging a Boolean here only illustrates omitting raw credentials; in specific systems, even revealing a credential's existence may be sensitive metadata. Safety is governed by data classification/logging policy.
 
-### 21.5. Những khía cạnh test rule nên có
+### 21.5. Aspects Rule Tests Should Cover
 
 - Direct source → sink.
-- 2–5 bước propagation.
-- Call/return xuyên methods.
+- 2–5 step propagation.
+- Calls/returns across methods.
 - Field/collection/alias flows.
-- Safe overwrite trước sink.
-- Conditional sanitizer trên nhánh đúng.
-- Sanitizer sai context không loại báo.
-- Branch impossible hoặc unreachable path.
-- Async/serialization boundary nếu được hỗ trợ.
-- Reflection/framework callbacks có models.
-- Same method gọi từ trusted/untrusted contexts.
-- New API overload và dependency version.
-- Timeouts/skips không được tính như rule PASS.
+- Safe overwrites before sinks.
+- Conditional sanitizers on the right branch.
+- Context-wrong sanitizers do not silence alerts.
+- Impossible branches or unreachable paths.
+- Async/serialization boundaries if supported.
+- Modeled reflection/framework callbacks.
+- Same method called from trusted/untrusted contexts.
+- New API overloads and dependency versions.
+- Timeouts/skips never counted as rule PASS.
 
-### 21.6. Test rule khác test ứng dụng
+### 21.6. Rule Tests Differ from Application Tests
 
-- **Rule test:** kiểm tra engine phát hiện hoặc không phát hiện code patterns theo kỳ vọng.
-- **Security regression test:** kiểm tra application thật tuân security requirement.
-- **End-to-end test:** kiểm tra integration/runtime/deployment và authorization.
+- **Rule test:** checks that the engine detects or ignores code patterns as expected.
+- **Security regression test:** checks that the real application obeys security requirements.
+- **End-to-end test:** checks integration/runtime/deployment and authorization.
 
-Một rule test PASS không chứng minh code production an toàn; một ứng dụng test PASS không tự chứng minh SAST rule coverage đủ.
+A passing rule test does not prove production code is safe; a passing application test does not prove SAST rule coverage is adequate.
 
-## 22. Java demo: mô hình truyền taint ở cấp giá trị
+## 22. Java Demo: Value-Level Taint Propagation Model
 
-Để hiểu phép **join**, có thể xây toy model trong Java. Nó **không phân tích source code**, không parse AST/CFG và không thay SAST engine.
+To understand the **join** operation, we can build a toy model in Java. It **does not analyze source code**, parse AST/CFG, or replace a SAST engine.
 
 ~~~java
 import java.util.Collections;
@@ -1443,7 +1444,7 @@ final class ToyFlowModel {
 }
 ~~~
 
-### 22.1. JUnit 5 tests cho join
+### 22.1. JUnit 5 Tests for Join
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1490,14 +1491,14 @@ class ToyFlowModelTest {
 }
 ~~~
 
-Các test trên mô tả **semantics của join và taint kinds**, không phải các kết quả đã thực thi trong dự án. Đặc biệt overwrite chỉ an toàn nếu engine chắc chắn đã ghi đè đúng memory location và không còn alias khác.
+These tests describe the **semantics of joins and taint kinds**, not results executed in the project. Specifically, overwriting is safe only if the engine is certain the exact memory location was overwritten with no remaining aliases.
 
-### 22.2. Toy model bỏ sót điều gì?
+### 22.2. What Does the Toy Model Omit?
 
-- Parser/AST và CFG.
-- Interprocedural calls và path constraints.
+- Parser/AST and CFG.
+- Interprocedural calls and path constraints.
 - Aliasing, heap, concurrency.
-- Reflection và framework semantics.
+- Reflection and framework semantics.
 - Actual source/sink API catalogs.
 - Conditional sanitization.
 - SQL/HTML/HTTP API-specific semantics.
@@ -1505,26 +1506,26 @@ Các test trên mô tả **semantics của join và taint kinds**, không phải
 - Runtime data classification.
 - Assurance confidence.
 
-Đây là lý do xây SAST engine chất lượng là bài toán nhiều hơn việc cộng các cờ taint.
+This illustrates why building a quality SAST engine goes far beyond summing taint flags.
 
-## 23. Case study: Orders API nhiều tenant
+## 23. Case Study: Multi-Tenant Orders API
 
-### 23.1. Kiến trúc
+### 23.1. Architecture
 
-Một nền tảng SaaS giả định có:
+A hypothetical SaaS platform includes:
 
-- Browser và mobile clients.
+- Browser and mobile clients.
 - Identity provider/API gateway.
-- Orders API viết bằng Java/Spring Boot.
-- PostgreSQL và Redis cache.
+- Orders API written in Java/Spring Boot.
+- PostgreSQL and Redis cache.
 - Event bus/report worker.
 - Payment/webhook integration.
-- Secret manager và audit pipeline.
-- Support console dành cho operations.
+- Secret manager and audit pipeline.
+- Support console for operations.
 
-Data class minh họa: customer address/email và order/payment metadata thuộc nhóm Confidential theo tổ chức.
+Illustrative data classes: customer addresses/emails and order/payment metadata classified Confidential by the organization.
 
-### 23.2. Data Flow Diagram tầng hệ thống
+### 23.2. System-Level Data Flow Diagram
 
 ~~~mermaid
 flowchart LR
@@ -1542,7 +1543,7 @@ flowchart LR
     PROVIDER["Payment Provider"] -->|"Webhook"| API
 ~~~
 
-Các trust boundaries cần đánh giá:
+Trust boundaries to evaluate:
 
 - Client → API.
 - Identity claims → resource authorization.
@@ -1553,7 +1554,7 @@ Các trust boundaries cần đánh giá:
 - Provider → webhook receiver.
 - Support operator → cross-tenant data.
 
-### 23.3. Bốn data-flow findings minh họa
+### 23.3. Seven Illustrative Data-Flow Findings
 
 | Finding | Source | Sink | Threat |
 | --- | --- | --- | --- |
@@ -1565,113 +1566,113 @@ Các trust boundaries cần đánh giá:
 | **DF-ORD-06** | Customer PII fields | Telemetry exporter | Data minimization/privacy gap |
 | **DF-ORD-07** | User filename | File read | Path traversal |
 
-Không phải mọi engine SAST phát hiện đủ bảy loại. Một số yêu cầu **custom models** hoặc **dynamic/architecture tests**.
+Not every SAST engine detects all seven classes. Some require **custom models** or **dynamic/architecture tests**.
 
-### 23.4. Mapping finding sang security requirement
+### 23.4. Mapping Findings to Security Requirements
 
 | Finding | Requirement | Proposed control | Verification |
 | --- | --- | --- | --- |
-| DF-ORD-01 | SQL text không phụ thuộc dữ liệu untrusted | Parameterized queries | Rule test + DB integration |
-| DF-ORD-02 | Tenant context đến từ verified identity | Trusted principal, resource authz | Cross-tenant API tests |
-| DF-ORD-03 | Secret không ghi raw vào logs | Redaction + minimal logging | Canary secret log tests |
-| DF-ORD-04 | Outbound requests chỉ tới authorized destinations | Server-side mapping, egress controls | Controlled SSRF negative tests |
-| DF-ORD-05 | Export giữ verified tenant/recipient | Worker authorization and signed artifact link | Queue tamper/export tests |
-| DF-ORD-06 | Telemetry chỉ nhận permitted fields | Approved schema, masking | Data-flow review + runtime sample |
-| DF-ORD-07 | Chỉ đọc export thuộc user/tenant | Resource lookup and safe storage access | Path and ownership negative tests |
+| DF-ORD-01 | SQL text independent of untrusted data | Parameterized queries | Rule test + DB integration |
+| DF-ORD-02 | Tenant context comes from verified identity | Trusted principal, resource authz | Cross-tenant API tests |
+| DF-ORD-03 | Secrets never logged raw | Redaction + minimal logging | Canary secret log tests |
+| DF-ORD-04 | Outbound requests only to authorized destinations | Server-side mapping, egress controls | Controlled SSRF negative tests |
+| DF-ORD-05 | Exports preserve verified tenant/recipient | Worker authorization and signed artifact links | Queue tamper/export tests |
+| DF-ORD-06 | Telemetry receives only permitted fields | Approved schema, masking | Data-flow review + runtime samples |
+| DF-ORD-07 | Read only exports owned by user/tenant | Resource lookup and safe storage access | Path and ownership negative tests |
 
-### 23.5. Một luồng SAST có thể rất chính xác mà vẫn chưa đủ
+### 23.5. A SAST Flow Can Be Very Accurate Yet Insufficient
 
-Giả sử engine chứng minh DF-ORD-01 đã sửa bằng parameterized SQL. Tuy vậy, nó chưa chứng minh DF-ORD-02 nếu repository vẫn lấy tenant ID từ client. Hai yêu cầu là hai security properties khác nhau.
+Suppose the engine proves DF-ORD-01 is fixed via parameterized SQL. That still does not prove DF-ORD-02 is resolved if the repository continues accepting tenant IDs from the client. These are two distinct security properties.
 
-Một conclusion đúng:
+Accurate conclusion:
 
-> Trong build được scan, các SQL queries thuộc phạm vi rule đã được kiểm tra về untrusted-to-raw-SQL flow theo mô hình công cụ; những đường authorization và cache/worker chưa được xác minh đầy đủ.
+> In the scanned build, SQL queries within rule scope were checked for untrusted-to-raw-SQL flows per the tool model; authorization paths and cache/worker flows remain incompletely verified.
 
-Một conclusion không đúng:
+Incorrect conclusion:
 
-> Data flow analysis không còn alert, vì vậy Orders API không có security vulnerability.
+> Data flow analysis has zero alerts, therefore the Orders API has no security vulnerabilities.
 
-### 23.6. Cross-tenant authorization cần nhiều lớp
+### 23.6. Cross-Tenant Authorization Requires Multiple Layers
 
 Security invariant:
 
-> User thuộc tenant A không được xem hoặc export tài nguyên tenant B qua API, search, cache hoặc worker, kể cả khi biết object ID.
+> A user in tenant A must never view or export tenant B resources via API, search, cache, or worker, even if they know the object ID.
 
-Evidence cần:
+Required evidence:
 
 - Trusted identity/tenant membership source.
-- Code review của authorization PEP.
-- Repository query/DB RLS review nếu áp dụng.
+- Code review of the authorization PEP.
+- Repository query/DB RLS review where applicable.
 - Positive/negative API tests.
 - Cache cross-tenant tests.
 - Worker event provenance and authz tests.
 - Role/permission revocation behavior.
-- Runtime digest/config identity và protected audit.
+- Runtime digest/config identity and protected audit trails.
 
-DFA chỉ là **một trong nhiều nguồn bằng chứng** cho claim này.
+DFA is only **one among several sources of evidence** for this claim.
 
-## 24. Từ data-flow trace tới triage có thể giải thích
+## 24. From Data-Flow Trace to Explainable Triage
 
-### 24.1. Một checklist 10 câu cho reviewer
+### 24.1. A 10-Question Reviewer Checklist
 
-1. Source có thật sự attacker-controlled hoặc sensitive trong scope?
-2. Sink có thực sự dùng data theo cách nguy hiểm?
-3. Propagation có đúng code/overload và type semantics?
-4. Một sanitizer/validator có tồn tại không? Có hợp lệ cho sink/context?
-5. Có branch/path thực thi được?
-6. Có method/heap/serialization modeling gap?
-7. Affected code có trong artifact triển khai?
-8. Attacker cần identity, role, permission và điều kiện gì?
-9. Có network/IAM/DB/data controls giảm exploit path?
-10. Security requirement và business impact tương ứng là gì?
+1. Is the source truly attacker-controlled or sensitive within scope?
+2. Does the sink actually use the data in a dangerous way?
+3. Does propagation match actual code/overloads and type semantics?
+4. Does a sanitizer/validator exist? Is it valid for the sink/context?
+5. Is the branch/path executable?
+6. Are there method/heap/serialization modeling gaps?
+7. Is the affected code in the deployed artifact?
+8. What identity, role, permissions, and conditions does an attacker need?
+9. Do network/IAM/DB/data controls reduce the exploit path?
+10. What are the corresponding security requirement and business impact?
 
-### 24.2. Triage dispositions
+### 24.2. Triage Dispositions
 
-- **CONFIRMED:** threat path và context được xác minh có vấn đề.
-- **LIKELY:** trace đáng tin nhưng còn một số giả định phải kiểm tra.
-- **NEEDS_EVIDENCE:** chưa xác định được applicability/exploitability.
-- **FALSE_POSITIVE:** engine báo sai trong phạm vi có evidence.
-- **NOT_APPLICABLE:** component/path không nằm trong asset/version scope đã kiểm tra.
-- **MITIGATED:** compensating control đã có evidence.
-- **VERIFIED_FIXED:** fix được test trên build/deployment phù hợp.
-- **EXCEPTION_APPROVED:** risk được chấp nhận có điều kiện.
+- **CONFIRMED:** threat path and context verified as problematic.
+- **LIKELY:** trace is credible, though some assumptions need checking.
+- **NEEDS_EVIDENCE:** applicability/exploitability not yet determined.
+- **FALSE_POSITIVE:** engine alerted erroneously within evidenced scope.
+- **NOT_APPLICABLE:** component/path outside the checked asset/version scope.
+- **MITIGATED:** compensating control evidenced.
+- **VERIFIED_FIXED:** fix tested on matching build/deployment.
+- **EXCEPTION_APPROVED:** risk conditionally accepted.
 
-Đừng dùng một trạng thái **SUPPRESSED** để thay mọi disposition. Suppression cần reason, owner, scope và expiry/trigger nếu phù hợp.
+Do not use a single **SUPPRESSED** status to replace all dispositions. Suppressions require reason, owner, scope, and expiry/triggers where appropriate.
 
-### 24.3. Risk-based prioritization
+### 24.3. Risk-Based Prioritization
 
-Xem:
+Consider:
 
-- Có active exploitation hay public PoC phù hợp không?
-- Source có thể kiểm soát dễ dàng từ Internet không?
-- Sink có quyền đọc/sửa nhiều tenants không?
-- Dữ liệu/secret nào có nguy cơ bị lộ?
-- Có chain tới RCE, lateral movement hoặc control plane không?
-- Có mitigation thực sự hoạt động?
-- Có alert hoặc incident evidence?
-- Độ chắc chắn và impact của finding?
+- Is there active exploitation or an applicable public PoC?
+- Is the source easily controllable from the Internet?
+- Does the sink have read/write privileges across multiple tenants?
+- What data/secrets risk exposure?
+- Is there a chain to RCE, lateral movement, or control plane?
+- Is an effective mitigation actually operating?
+- Is there alert or incident evidence?
+- Certainty and impact of the finding?
 
-**Tool severity chưa phải organizational priority**. Một luồng secret-to-log trong production có thể rất nghiêm trọng dù rule mặc định là Medium; một trace injection vào query test helper không deploy cần applicability review.
+**Tool severity is not organizational priority.** A production secret-to-log flow can be severe even if the rule defaults to Medium; an injection trace into an undeployed query test helper needs applicability review.
 
-## 25. SARIF và lưu kết quả phân tích có cấu trúc
+## 25. SARIF and Storing Structured Analysis Results
 
-### 25.1. SARIF là gì?
+### 25.1. What Is SARIF?
 
-**Static Analysis Results Interchange Format (SARIF)** là định dạng JSON chuẩn hóa để trao đổi kết quả phân tích tĩnh, với schema/version tương ứng (ví dụ SARIF 2.1.0).
+**Static Analysis Results Interchange Format (SARIF)** is a standardized JSON format for exchanging static analysis results under an appropriate schema/version (e.g., SARIF 2.1.0).
 
-Kết quả có thể chứa:
+Results can contain:
 
-- Tool và rule information.
-- Rule ID và message.
-- Locations trong source.
+- Tool and rule information.
+- Rule ID and message.
+- Source locations.
 - Related locations/code flows.
-- Severity level và properties.
-- Fingerprints hoặc correlation metadata.
-- Artifact URIs và source references.
+- Severity levels and properties.
+- Fingerprints or correlation metadata.
+- Artifact URIs and source references.
 
-SARIF giúp tích hợp dashboard, IDE/PR review và lưu evidence. Tuy nhiên **không phải mọi tool hoặc mọi rule đều xuất full taint trace như nhau**.
+SARIF assists dashboard integration, IDE/PR reviews, and evidence storage. However, **not every tool or rule outputs identical full taint traces**.
 
-### 25.2. Ví dụ SARIF rút gọn
+### 25.2. Condensed SARIF Example
 
 ~~~json
 {
@@ -1718,48 +1719,48 @@ SARIF giúp tích hợp dashboard, IDE/PR review và lưu evidence. Tuy nhiên *
 }
 ~~~
 
-Đây là **report minh họa**, không được sinh bởi một công cụ đã chạy. Dữ liệu thực cần mã hóa đường file/line và trace chính xác; không tự tạo confidence hoặc exploit proof từ JSON.
+This is an **illustrative report**, not generated by an executed tool. Real data must encode exact file/line paths and traces; do not fabricate confidence or exploit proof from JSON.
 
-### 25.3. Evidence liên kết tới SARIF
+### 25.3. Evidence Linked to SARIF
 
-Cần record bổ sung:
+Record additionally:
 
 - Source commit.
-- Build mode và module selection.
+- Build mode and module selection.
 - Tool/rule pack/model versions.
-- CI run ID và environment.
-- Coverage/exclusions/timeout.
-- SARIF artifact digest hoặc protected reference.
-- Reviewer và triage decisions.
-- Related security requirements, findings và retest.
-- Production artifact/deployment identity nếu dùng để kết luận release.
+- CI run ID and environment.
+- Coverage/exclusions/timeouts.
+- SARIF artifact digest or protected reference.
+- Reviewer and triage decisions.
+- Related security requirements, findings, and retests.
+- Production artifact/deployment identity if used for release conclusions.
 
-Một SARIF file không chứa mọi thông tin cần cho assurance.
+A SARIF file alone does not contain all information required for assurance.
 
-## 26. CI/CD: khi nào scan và khi nào chặn release?
+## 26. CI/CD: When to Scan and When to Block Releases
 
-### 26.1. Các điểm quét
+### 26.1. Scan Trigger Points
 
-- Trong IDE/PR để phản hồi nhanh.
-- Khi merge hoặc build release.
-- Periodic full baseline scan.
-- Khi cập nhật SAST rules, source/sink models hoặc tool.
-- Khi thêm framework/library/entry point.
-- Khi tìm được class lỗi mới hoặc sau incident.
-- Trước release rủi ro cao và sau remediation đáng kể.
+- In IDE/PR for fast feedback.
+- On merge or release build.
+- Periodic full baseline scans.
+- When updating SAST rules, source/sink models, or tools.
+- When adding frameworks/libraries/entry points.
+- When discovering new flaw classes or post-incident.
+- Before high-risk releases and after significant remediation.
 
-### 26.2. Incremental scan và baseline scan
+### 26.2. Incremental Scans vs Baseline Scans
 
-**Incremental/PR scan** giảm thời gian phản hồi, nhưng có thể:
+**Incremental/PR scans** cut feedback latency, yet may:
 
-- Không phân tích đủ code xuyên module.
-- Bỏ long-standing findings không đổi trong PR.
-- Mất call graph nếu build không đầy đủ.
-- Không thấy rule mới phát hiện vấn đề trong code cũ.
+- Fail to analyze cross-module code adequately.
+- Miss long-standing findings untouched by the PR.
+- Lose call graphs if builds are incomplete.
+- Miss new rules catching issues in unchanged code.
 
-Cần kết hợp **regular full scans và coverage monitoring**, không dùng PR scan làm toàn bộ assurance program.
+Combine with **regular full scans and coverage monitoring** rather than making PR scans the entire assurance program.
 
-### 26.3. Một pipeline conceptual
+### 26.3. Conceptual Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -1778,168 +1779,168 @@ flowchart TD
     L --> M["Deploy / runtime validation / periodic reassessment"]
 ~~~
 
-### 26.4. Gate policy: những điều phải rõ
+### 26.4. Gate Policy: What Must Be Explicit
 
-- Rule families nào bắt buộc cho service/risk tier?
-- New findings so với baseline hay toàn bộ open findings?
-- Blocker severity/priority được xác định ra sao?
-- False-positive disposition có reviewer và evidence?
-- Scanner timeout, crash, partial index hoặc unsupported file xử lý thế nào?
-- Rule/model updates ảnh hưởng baseline ra sao?
-- Suppressions có expiration và review không?
-- Tool reports có integrity/access controls?
-- Có emergency exception process?
-- Patch verification đóng finding theo cách nào?
+- Which rule families are mandatory per service/risk tier?
+- New findings relative to baseline or all open findings?
+- How are blocker severities/priorities defined?
+- Do false-positive dispositions have reviewers and evidence?
+- How are scanner timeouts, crashes, partial indexes, or unsupported files handled?
+- How do rule/model updates affect the baseline?
+- Do suppressions have expirations and reviews?
+- Do tool reports have integrity/access controls?
+- Is there an emergency exception process?
+- How does patch verification close findings?
 
-**Scanner failure không được tự xem như không có findings.** Báo trạng thái **NOT_RUN/BLOCKED/PARTIAL_SCAN** thay vì PASS.
+**Scanner failures must never be treated as zero findings.** Report **NOT_RUN/BLOCKED/PARTIAL_SCAN** instead of PASS.
 
-### 26.5. Không biến CI thành bottleneck vô nghĩa
+### 26.5. Avoid Turning CI into a Pointless Bottleneck
 
-Cân bằng:
+Balance:
 
-- PR scans nhanh cho feedback.
-- Full/interprocedural scans ở build/release/periodic windows.
+- Fast PR scans for feedback.
+- Full/interprocedural scans in build/release/periodic windows.
 - Baseline/suppression governance.
-- Parallelize jobs và incremental index nếu supported.
-- Rule quality tests để giảm noise.
-- Human triage cho path phức tạp.
-- Tập trung theo threat model và asset criticality.
+- Parallelized jobs and incremental indexing where supported.
+- Rule quality tests to minimize noise.
+- Human triage for complex paths.
+- Focus aligned to threat model and asset criticality.
 
-Một policy quá nhiều false positives có thể bị developers bỏ qua hoặc suppress hàng loạt; cải thiện rule/model quan trọng ngang bắt buộc chạy tool.
+An overly noisy policy gets ignored or mass-suppressed by developers; improving rules/models matters as much as mandating tool execution.
 
-## 27. Data-flow models trong CI có thể bị lệch thế nào?
+## 27. How Data-Flow Models in CI Can Drift
 
-### 27.1. Framework upgrade
+### 27.1. Framework Upgrades
 
-Nâng Spring Boot, JDBC client, logging framework hoặc HTTP client có thể:
+Upgrading Spring Boot, JDBC clients, logging frameworks, or HTTP clients can:
 
-- Đổi method overload.
-- Đổi annotations/callbacks.
-- Thêm wrapper classes.
-- Thay bytecode structure.
-- Thêm API entry points không có models.
-- Thay dependency resolution.
-- Làm một sanitizer model cũ không còn chính xác.
+- Change method overloads.
+- Alter annotations/callbacks.
+- Introduce wrapper classes.
+- Change bytecode structure.
+- Add unmodeled API entry points.
+- Alter dependency resolution.
+- Render an old sanitizer model inaccurate.
 
-Sau upgrade, cần **rule regression fixtures** và coverage review, không chỉ chạy cùng scanner version rồi tin kết quả.
+After upgrades, run **rule regression fixtures** and coverage reviews rather than simply running the same scanner version and trusting outputs.
 
-### 27.2. New language/compiler feature
+### 27.2. New Language/Compiler Features
 
-Records, pattern matching, sealed types, lambdas hoặc code generation có thể làm parser/call graph thay đổi. Tool support và build mode phải tương thích.
+Records, pattern matching, sealed types, lambdas, or code generation can change parsers/call graphs. Tool support and build modes must stay compatible.
 
-### 27.3. Generated code và annotation processors
+### 27.3. Generated Code and Annotation Processors
 
-Nếu code generated quyết định authorization, deserialization hoặc SQL:
+If generated code governs authorization, deserialization, or SQL:
 
-- Analyzer có scan generated source/bytecode không?
-- Build có chạy processors trước scan?
-- Có hidden download/build-time risks?
-- Findings có mapping tới source ban đầu không?
-- Tests có chạy trên resulting artifact không?
+- Does the analyzer scan generated source/bytecode?
+- Does the build run processors before scanning?
+- Are there hidden download/build-time risks?
+- Do findings map back to original source?
+- Do tests run against the resulting artifact?
 
-Không bỏ qua generated code bằng mặc định “không do người viết”.
+Never exclude generated code by default on the premise “humans didn't write it.”
 
-### 27.4. Reflection và runtime configuration
+### 27.4. Reflection and Runtime Configuration
 
-Một path có thể được kích hoạt qua:
+Paths can be activated via:
 
 - Reflection.
 - Dependency injection.
-- Config profiles và feature flags.
-- Plugin registry.
+- Config profiles and feature flags.
+- Plugin registries.
 - Runtime class loading.
-- Expression language.
-- Rules từ database.
+- Expression languages.
+- Database-driven rules.
 
-Nếu SAST không model đầy đủ, phải ghi uncertainty và dùng tests/review tương ứng.
+If SAST models them incompletely, document uncertainty and compensate with appropriate tests/reviews.
 
-## 28. Security claims và giới hạn kết luận
+## 28. Security Claims and Conclusion Boundaries
 
-### 28.1. Cách viết claim phù hợp
+### 28.1. Writing Appropriate Claims
 
-Tốt:
+Good:
 
-> Với commit và modules được scan, rule SEC-SQL-001 không tìm thấy đường untrusted request input tới raw SQL execution thông qua các APIs được model trong scan này. Những dynamic native queries và worker ngoài scope chưa được xác minh.
+> For the scanned commit and modules, rule SEC-SQL-001 found no paths from untrusted request input to raw SQL execution through the APIs modeled in this scan. Dynamic native queries and out-of-scope workers were not verified.
 
-Chưa đủ chặt:
+Too loose:
 
-> Hệ thống không có SQL injection.
+> The system has no SQL injection.
 
-Tốt:
+Good:
 
-> Finding về secret-to-log đã được sửa tại code path được chỉ rõ và có unit/integration log tests, với build và environment liên kết trong evidence record.
+> The secret-to-log finding was fixed on the identified code path with unit/integration log tests, linked to the build and environment in the evidence record.
 
-Chưa đủ chặt:
+Too loose:
 
-> SAST đã xanh nên không thể lộ secret.
+> SAST is green so secrets cannot leak.
 
-### 28.2. Một finding được đóng khi nào?
+### 28.2. When Is a Finding Closed?
 
-Thông thường phải có:
+Typically requires:
 
-1. Finding và root cause được xác nhận.
+1. Finding and root cause confirmed.
 2. Patch/change reference.
-3. SAST re-scan với cùng hoặc rule/model mới có giá trị.
+3. SAST re-scan with the same or valid updated rules/models.
 4. Targeted security regression tests.
-5. Integration/runtime tests nếu vulnerability liên quan behavior.
+5. Integration/runtime tests if behavior-related.
 6. Artifact/deployment identity.
-7. Những alternate paths quan trọng được xem xét.
-8. Reviewer, residual risk và evidence refs.
+7. Important alternate paths reviewed.
+8. Reviewer, residual risk, and evidence refs.
 
-Một finding có thể **FALSE_POSITIVE hoặc NOT_APPLICABLE**, nhưng cũng cần bằng chứng xác nhận scope, không chỉ sửa rule để alert biến mất.
+A finding may be **FALSE_POSITIVE or NOT_APPLICABLE**, yet still requires evidence confirming scope rather than tweaking rules to silence the alert.
 
-### 28.3. Không có finding sau scan có nghĩa gì?
+### 28.3. What Does Zero Findings After a Scan Mean?
 
-Có thể kết luận:
+You may conclude:
 
-- Không thấy violation của những rules được chạy trong những modules được scan theo những assumptions/model/coverage đó.
+- No violations of the executed rules were observed in the scanned modules under those model/coverage assumptions.
 
-Không thể kết luận:
+You cannot conclude:
 
-- Không có exploit path nào.
-- Không có business logic bug.
-- Toàn bộ dependency graph an toàn.
-- Infrastructure/network policy đúng.
-- Production chạy đúng artifact.
-- Không có runtime misconfiguration.
-- Không có threat actor nào có thể khai thác.
+- No exploit paths exist.
+- No business logic bugs exist.
+- The entire dependency graph is safe.
+- Infrastructure/network policies are right.
+- Production runs the exact artifact.
+- No runtime misconfigurations exist.
+- No threat actor can exploit the system.
 
-## 29. Assurance: thiết kế, triển khai và vận hành
+## 29. Assurance: Design, Implementation, and Operating
 
-| Layer | Câu hỏi | Evidence |
+| Layer | Question | Evidence |
 | --- | --- | --- |
-| **Design effectiveness** | Source/sink models và rules có phản ánh threats, requirements? | Threat model, rule design, model review, test fixtures |
-| **Implementation effectiveness** | Analyzer chạy đúng trên code/build, findings được sửa? | Scan logs, SARIF, coverage, rule tests, code changes, negative tests |
-| **Operating effectiveness** | Quy trình scan/triage/exception/retest có duy trì hiệu quả theo kỳ? | CI history, unresolved findings, SLA reports, post-release incidents, audit |
+| **Design effectiveness** | Do source/sink models and rules reflect threats and requirements? | Threat model, rule design, model reviews, test fixtures |
+| **Implementation effectiveness** | Does the analyzer run properly on code/builds, and are findings fixed? | Scan logs, SARIF, coverage, rule tests, code changes, negative tests |
+| **Operating effectiveness** | Are scan/triage/exception/retest processes sustained effectively over periods? | CI history, unresolved findings, SLA reports, post-release incidents, audits |
 
-### 29.1. Quality của evidence
+### 29.1. Evidence Quality
 
-- **Relevance:** rule và trace gắn đúng security objective.
-- **Completeness:** biết languages/modules/paths đã scan.
-- **Correctness:** code location, source/sink semantics đáng tin.
-- **Freshness:** đúng commit, tool và rule pack.
+- **Relevance:** rules and traces map to the exact security objective.
+- **Completeness:** scanned languages/modules/paths are known.
+- **Correctness:** code locations and source/sink semantics are trustworthy.
+- **Freshness:** matches current commit, tool, and rule pack.
 - **Traceability:** finding → decision → fix → test → release.
-- **Integrity:** artifacts và logs được bảo vệ.
-- **Repeatability:** scan instructions/config được ghi.
-- **Independence:** reviewer có mức độc lập phù hợp.
-- **Confidentiality:** không lộ secrets/PII trong logs/report.
-- **Limitations:** unsupported framework, exclusions, timeouts được ghi.
+- **Integrity:** artifacts and logs are protected.
+- **Repeatability:** scan instructions/configs are recorded.
+- **Independence:** reviewers have appropriate independence.
+- **Confidentiality:** no secrets/PII leaked in logs/reports.
+- **Limitations:** unsupported frameworks, exclusions, timeouts are documented.
 
-### 29.2. Công cụ có thể tạo evidence mạnh nhưng vẫn cần người review
+### 29.2. Tools Produce Strong Evidence Yet Still Need Reviewers
 
-DFA thường rất mạnh với một số data-flow vulnerability classes, nhưng reviewer phải biết:
+DFA is often strong on certain data-flow vulnerability classes, yet reviewers must determine:
 
-- Model có phù hợp application architecture không?
-- Những paths nào không đi qua analyzer?
-- Finding là potential hay đã confirmed?
-- Security impact thực tế là gì?
-- Điều kiện để đóng finding có đủ không?
-- Có controls bù trừ nào verified?
-- Những gaps nào phải escalated cho architecture review hoặc testing?
+- Does the model fit the application architecture?
+- Which paths bypass the analyzer?
+- Is the finding potential or confirmed?
+- What is the actual security impact?
+- Are closure conditions met?
+- Which compensating controls are verified?
+- Which gaps must escalate to architecture review or testing?
 
-**Security assurance là đánh giá có căn cứ, không phải cộng số lượng cảnh báo hoặc dựa vào một nhãn PASS.**
+**Security assurance is substantiated evaluation, not summing alert counts or relying on a PASS label.**
 
-## 30. Finding lifecycle và remediation
+## 30. Finding Lifecycle and Remediation
 
 ~~~mermaid
 stateDiagram-v2
@@ -1962,98 +1963,98 @@ stateDiagram-v2
     FALSE_POSITIVE --> CLOSED
 ~~~
 
-### 30.1. Remediation patterns
+### 30.1. Remediation Patterns
 
 | Finding class | Preferred direction | Retest |
 | --- | --- | --- |
 | Raw SQL injection | Parameter binding; minimize DB privileges | Query/API negative tests + SAST |
-| Shell injection | Avoid shell; use typed args/allowlist | Command boundary tests |
+| Shell injection | Avoid shells; use typed args/allowlists | Command boundary tests |
 | SSRF | Fixed destinations, allowlist + egress | Redirect/DNS/internal-target negative tests |
-| Path traversal | Server-managed IDs, scoped storage API | Ownership/path/symlink tests |
+| Path traversal | Server-managed IDs, scoped storage APIs | Ownership/path/symlink tests |
 | XSS | Contextual output encoding/safe DOM APIs | Browser and context-specific tests |
-| Secret logging | Remove raw values, redaction and log policy | Canary log/trace scans |
+| Secret logging | Remove raw values, redaction and log policies | Canary log/trace scans |
 | Client tenant trust | Verified server-side principal/authorization | Cross-tenant API/cache/worker tests |
 | Unsafe deserialization | Safe formats/types, limits, no arbitrary object construction | Untrusted input parser tests |
-| Wrong secret destination | Egress allowlist, workload identity | Negative network/IAM tests |
-| Missing audit | Correct event schema and reliable collection | Event delivery and retention tests |
+| Wrong secret destination | Egress allowlists, workload identity | Negative network/IAM tests |
+| Missing audit | Proper event schema and reliable collection | Event delivery and retention tests |
 
-### 30.2. Review root cause
+### 30.2. Reviewing Root Causes
 
-Nếu một SQL injection pattern lặp ở nhiều services:
+If a SQL injection pattern repeats across services:
 
-- Có thiếu shared safe query APIs không?
-- SAST rule/model chưa phát hiện code path đó?
-- Code review guidelines có bị bỏ qua?
-- Build pipeline có scan đúng module?
-- Đội có hiểu data vs SQL syntax boundary?
-- Có unsafe helper được copy/paste?
-- Cần cập nhật architecture requirement hoặc service template?
-- Cần rule fixture cho library wrapper nội bộ?
+- Are shared safe query APIs missing?
+- Did SAST rules/models miss that code path?
+- Were code review guidelines skipped?
+- Does the build pipeline scan the right module?
+- Does the team understand the data vs SQL syntax boundary?
+- Was an unsafe helper copy/pasted?
+- Should architecture requirements or service templates be updated?
+- Are rule fixtures needed for internal library wrappers?
 
-Một remediation tốt có thể cần **systemic prevention**, không chỉ patch một dòng.
+Effective remediation may demand **systemic prevention**, not just patching a single line.
 
-## 31. KPI/KRI cho data-flow analysis program
+## 31. KPI/KRI for a Data-Flow Analysis Program
 
-| Metric | Hỗ trợ quyết định | Giới hạn |
+| Metric | Decision supported | Limitations |
 | --- | --- | --- |
-| **Eligible code coverage** | Phần source/modules thuộc scan | Coverage theo line không bảo đảm semantic coverage |
-| **Rule family coverage** | Threat classes có rules/models | Có rule không đảm bảo phát hiện mọi variant |
-| **Source/sink model completeness** | Framework APIs quan trọng được model | Catalog cần cập nhật khi dependencies đổi |
-| **New findings by risk tier** | New code tạo rủi ro | Tool severity có thể chưa phản ánh business impact |
-| **Confirmed finding rate** | Noise/quality của rule set | Dễ bị sai nếu triage không đầy đủ |
-| **False-positive rate** | Các rules cần cải thiện | Suppression thiếu căn cứ làm metric đẹp giả |
-| **Rule regression test pass rate** | Models còn phát hiện fixtures | Fixtures không đại diện mọi production paths |
-| **Scan completeness** | Tool chạy đủ modules, không timeout | Chạy đủ chưa chứng minh đúng |
-| **Time to triage** | Khả năng xác minh finding | Phụ thuộc mức rủi ro |
-| **Time to verified remediation** | Tốc độ giảm rủi ro có evidence | Khác time to merge |
-| **Recurring data-flow defects** | Shared root causes còn tồn | Cần grouping theo pattern |
-| **Open critical taint paths** | Tập trung rủi ro còn mở | Applicability phải được xác minh |
-| **Exception age/expiry** | Risk accepted còn theo dõi | Exception không tương đương fixed |
-| **Finding trace completeness** | Source/sink/call steps có đủ? | Trace có thể đúng model nhưng impossible path |
-| **SAST-to-security-test linkage** | Finding có integration/negative test? | Test tồn tại chưa chắc đã chạy |
-| **Post-release missed findings** | Những lỗ hổng có code path tool không báo | Phụ thuộc detection và incident visibility |
+| **Eligible code coverage** | Share of source/modules scanned | Line coverage does not guarantee semantic coverage |
+| **Rule family coverage** | Threat classes with rules/models | Having rules does not guarantee catching all variants |
+| **Source/sink model completeness** | Key framework APIs modeled | Catalog needs updates when dependencies change |
+| **New findings by risk tier** | New code introducing risk | Tool severity may not reflect business impact |
+| **Confirmed finding rate** | Ruleset noise/quality | Skewed if triage is incomplete |
+| **False-positive rate** | Rules needing improvement | Unjustified suppressions create artificially good numbers |
+| **Rule regression test pass rate** | Models still detect fixtures | Fixtures do not represent all production paths |
+| **Scan completeness** | Tool completes all modules without timeout | Completing does not prove accuracy |
+| **Time to triage** | Ability to verify findings | Varies by risk level |
+| **Time to verified remediation** | Speed of evidenced risk reduction | Differs from time to merge |
+| **Recurring data-flow defects** | Persistent shared root causes | Requires pattern-based grouping |
+| **Open critical taint paths** | Concentration of open risks | Applicability must be verified |
+| **Exception age/expiry** | Accepted risks still tracked | Exception ≠ fixed |
+| **Finding trace completeness** | Sufficient source/sink/call steps? | Trace may fit model yet be infeasible |
+| **SAST-to-security-test linkage** | Findings have integration/negative tests? | Existing test does not mean executed |
+| **Post-release missed findings** | Bugs on code paths missed by tool | Depends on detection and incident visibility |
 
-### 31.1. Ví dụ coverage
+### 31.1. Coverage Example
 
-Giả sử có 20 Java modules thuộc phạm vi sản phẩm, nhưng scanner chỉ lập index và xử lý thành công 16 modules.
+Suppose 20 Java modules fall in product scope, yet the scanner indexes and succeeds on only 16 modules.
 
-- **Module scan completion** = 16/20 = **80%** trên population đó.
-- Không có nghĩa hệ thống an toàn 80%.
-- Bốn modules chưa scan có thể chứa authorization hoặc signing service quan trọng.
-- Chỉ đếm số file đã parse không cho biết dynamic reflection, frameworks, call graph và sinks được model tới mức nào.
+- **Module scan completion** = 16/20 = **80%** on that population.
+- Does not mean the system is 80% secure.
+- The four unscanned modules might contain critical authorization or signing services.
+- Counting parsed files alone does not tell how well dynamic reflection, frameworks, call graphs, and sinks were modeled.
 
-### 31.2. Thận trọng với “zero findings”
+### 31.2. Caution with “Zero Findings”
 
-Số findings thấp có thể vì:
+Low finding counts can happen because:
 
-- Code thực sự tốt và controls mạnh.
-- Rules không phù hợp.
-- Scans bị skip/timeout.
-- Source/sinks không được nhận diện.
-- Baseline được suppress quá rộng.
-- Chỉ scan changed files.
-- Critical services không được include.
-- Không chạy tool sau dependency change.
+- Code is genuinely solid and controls are strong.
+- Rules are unsuitable.
+- Scans were skipped/timed out.
+- Sources/sinks went unrecognized.
+- Baselines were suppressed too broadly.
+- Only changed files were scanned.
+- Critical services were excluded.
+- Tools did not run after dependency changes.
 
-Cần **coverage và quality evidence** cùng số lượng findings.
+Require **coverage and quality evidence** alongside finding counts.
 
-## 32. Roles và RACI
+## 32. Roles and RACI
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **AppSec/Static Analysis Owner** | Rule model, scan policy, risk-based triage, tooling strategy |
+| **AppSec/Static Analysis Owner** | Rule models, scan policy, risk-based triage, tooling strategy |
 | **Developer/Application owner** | Fix code, test, explain business paths, maintain framework integrations |
-| **Security architect** | Threat model, trust boundaries và source/sink policy |
+| **Security architect** | Threat models, trust boundaries, and source/sink policies |
 | **Build/DevEx team** | CI integration, reliable scans, indexing, artifact linkage |
-| **Security QA/Tester** | Negative/security regression tests và runtime verification |
+| **Security QA/Tester** | Negative/security regression tests and runtime verification |
 | **Platform/SRE** | Deployment, network/IAM, telemetry, operations evidence |
-| **Data/privacy owner** | Data classifications và authorized disclosure contexts |
-| **Risk owner** | Residual risk/exception theo thẩm quyền |
-| **Assurance/Auditor** | Evidence quality, scope, effectiveness conclusion |
+| **Data/privacy owner** | Data classifications and authorized disclosure contexts |
+| **Risk owner** | Residual risk/exceptions within authority |
+| **Assurance/Auditor** | Evidence quality, scope, effectiveness conclusions |
 
-RACI minh họa:
+Illustrative RACI:
 
-| Hoạt động | AppSec | Dev Owner | Build/Platform | QA | Risk Owner | Assurance |
+| Activity | AppSec | Dev Owner | Build/Platform | QA | Risk Owner | Assurance |
 | --- | --- | --- | --- | --- | --- | --- |
 | Threat→rule requirements | **A/R** | C | C | C | I | C |
 | Source/sink model review | **A/R** | R | C | C | I | C |
@@ -2064,11 +2065,11 @@ RACI minh họa:
 | Risk exception | C | C | C | I | **A/R** | I |
 | Independent assurance conclusion | C | C | C | C | I | **A/R** |
 
-Tổ chức thực phải điều chỉnh quyền phê duyệt, nhất là đối với việc suppress finding risk cao hoặc bỏ qua scan trong release.
+Real organizations must tailor approval authorities, especially for suppressing high-risk findings or skipping scans in releases.
 
-## 33. Mẫu hồ sơ Data Flow Analysis Assurance
+## 33. Data Flow Analysis Assurance Record Template
 
-YAML sau là **mẫu minh họa**, chưa phải kết quả SAST thực tế:
+The YAML below is an **illustrative template**, not actual SAST results:
 
 ~~~yaml
 assessment_id: "STATIC-DFA-DEMO-005"
@@ -2145,11 +2146,11 @@ assurance_conclusion: "INSUFFICIENT_EVIDENCE"
 next_action: "Validate models and execute scan and security tests"
 ~~~
 
-Trước khi lưu một report thật, cần thay placeholders bằng source commit, tool/rule versions, scan coverage, actual results, finding IDs, protected evidence, reviewer và deployment identity.
+Before saving a real report, replace placeholders with source commit, tool/rule versions, scan coverage, actual results, finding IDs, protected evidence, reviewer, and deployment identity.
 
-### 33.1. Vì sao ghi NOT_RUN và INSUFFICIENT_EVIDENCE?
+### 33.1. Why Record NOT_RUN and INSUFFICIENT_EVIDENCE?
 
-Một test plan có expected result không chứng minh actual result. Một SARIF file do analyzer tạo cũng chưa nói full release đã kiểm tra. Báo cáo phải phân biệt:
+A test plan with expected results does not prove actual results. A SARIF file generated by an analyzer does not prove the full release was checked. Reports must distinguish:
 
 - Planned.
 - Executed PASS.
@@ -2159,53 +2160,53 @@ Một test plan có expected result không chứng minh actual result. Một SAR
 - Verified fixed.
 - Accepted residual risk.
 
-Không dùng kết luận **EFFECTIVE** khi chỉ mới có YAML design.
+Never report **EFFECTIVE** when only a YAML design exists.
 
-## 34. Checklist đánh giá Data flow analysis
+## 34. Data Flow Analysis Assessment Checklist
 
-- [ ] Có security objective, risk/threat và requirements tương ứng.
-- [ ] Phân biệt data-flow static analysis với DFD kiến trúc.
-- [ ] Có danh mục source kinds: untrusted, secret, PII, authorization context.
-- [ ] Có sink taxonomy: SQL, shell, HTTP, file, log, response, privileged action.
-- [ ] Đã ghi rõ propagation semantics qua assignment, method call, return.
-- [ ] Có framework models cho entry points và sinks quan trọng.
-- [ ] Sanitizers được đánh giá theo context, không theo tên hàm.
-- [ ] Model tenant/role không coi client-provided value là verified context.
-- [ ] Đã xét flow sensitivity và overwrites.
-- [ ] Đã xét path sensitivity hoặc giới hạn của analyzer.
-- [ ] Đã xét context sensitivity và method summaries.
-- [ ] Có heap/alias/field sensitivity phù hợp codebase.
-- [ ] Có cách xử lý reflection, generated code và native methods.
-- [ ] Có phân biệt explicit và implicit information flow khi threat yêu cầu.
-- [ ] Có test fixtures cho unsafe và safe patterns.
-- [ ] Có negative examples chống sanitizer model quá rộng.
-- [ ] Có tool/rule versions và scan configuration.
-- [ ] Có inventory languages/modules và coverage/exclusions.
-- [ ] Scan timeout/partial status không được báo PASS.
-- [ ] Có correlation giữa source commit và artifact được test/deploy.
-- [ ] Findings có source–sink trace và threat applicability review.
-- [ ] Không tự coi tainted-to-sink là exploitable nếu thiếu context.
-- [ ] Không tự xem absence-of-finding là absence-of-risk.
-- [ ] Có priority theo exploitability, impact và compensating controls.
-- [ ] Suppressions/false positives có owner, rationale và review trigger.
-- [ ] Mỗi confirmed finding có control owner, fix plan và tests.
-- [ ] Security regressions dùng cả positive và negative/bypass cases.
-- [ ] Distributed queue/cache/worker paths được kiểm tra bổ sung.
-- [ ] Những requirements không thể chứng minh bằng DFA được gắn test/review khác.
-- [ ] Evidence gồm SARIF/report, logs, test run, reviewer và policy version.
-- [ ] Evidence được redacted và lưu với access/integrity controls phù hợp.
-- [ ] CI gate có rule cho skipped scanners và incomplete evidence.
-- [ ] Có kế hoạch re-scan khi framework, source/sink model, tool hoặc code thay đổi.
-- [ ] Closure dựa trên build/deployment và retest đúng scope.
-- [ ] Kết luận có assumptions, exclusions, uncertainty và residual risk.
+- [ ] Corresponding security objectives, risks/threats, and requirements exist.
+- [ ] Static data-flow analysis is distinguished from architectural DFDs.
+- [ ] Source kinds are cataloged: untrusted, secret, PII, authorization context.
+- [ ] Sink taxonomy exists: SQL, shell, HTTP, file, log, response, privileged action.
+- [ ] Propagation semantics across assignments, method calls, and returns are documented.
+- [ ] Framework models cover critical entry points and sinks.
+- [ ] Sanitizers are evaluated by context, not function name.
+- [ ] Tenant/role models do not treat client-provided values as verified context.
+- [ ] Flow sensitivity and overwrites have been considered.
+- [ ] Path sensitivity or analyzer limitations have been considered.
+- [ ] Context sensitivity and method summaries have been considered.
+- [ ] Heap/alias/field sensitivity matches codebase needs.
+- [ ] Reflection, generated code, and native methods are addressed.
+- [ ] Explicit vs implicit information flow is distinguished where threats require.
+- [ ] Test fixtures cover unsafe and safe patterns.
+- [ ] Negative examples guard against overly broad sanitizer models.
+- [ ] Tool/rule versions and scan configuration are recorded.
+- [ ] Language/module inventory and coverage/exclusions are documented.
+- [ ] Scan timeouts/partial statuses are never reported PASS.
+- [ ] Correlation exists between source commits and tested/deployed artifacts.
+- [ ] Findings include source–sink traces and threat applicability reviews.
+- [ ] Tainted-to-sink is not automatically treated as exploitable without context.
+- [ ] Absence of findings is not treated as absence of risk.
+- [ ] Prioritization reflects exploitability, impact, and compensating controls.
+- [ ] Suppressions/false positives have owners, rationales, and review triggers.
+- [ ] Each confirmed finding has a control owner, fix plan, and tests.
+- [ ] Security regressions include positive and negative/bypass cases.
+- [ ] Distributed queue/cache/worker paths are checked separately.
+- [ ] Requirements unprovable by DFA are paired with other tests/reviews.
+- [ ] Evidence includes SARIF/reports, logs, test runs, reviewers, and policy versions.
+- [ ] Evidence is redacted and stored with appropriate access/integrity controls.
+- [ ] CI gates enforce rules for skipped scanners and incomplete evidence.
+- [ ] Re-scan plans exist when frameworks, source/sink models, tools, or code change.
+- [ ] Closure rests on matching build/deployment and scoped retesting.
+- [ ] Conclusions state assumptions, exclusions, uncertainty, and residual risk.
 
-Checklist tổ chức quá trình đánh giá; không tự tạo bằng chứng ứng dụng được bảo vệ.
+Checklists organize assessments; they do not by themselves prove an application is protected.
 
-## 35. Bài tập thực hành
+## 35. Practical Exercises
 
-### Bài tập 1 — Tính may-taint bằng tay
+### Exercise 1 — Computing May-Taint by Hand
 
-Cho code:
+Given code:
 
 ~~~java
 String a = request.getParameter("q");
@@ -2221,155 +2222,155 @@ if (featureEnabled) {
 send(c);
 ~~~
 
-Hãy xác định:
+Identify:
 
 1. Source.
-2. Taint facts của a, b.
-3. Taint ở từng nhánh của c.
-4. Join tại sink.
-5. Khi nào finding thật sự là vulnerability?
-6. Điều gì thay đổi nếu featureEnabled luôn false trong production?
+2. Taint facts of `a` and `b`.
+3. Taint on each branch of `c`.
+4. Join at the sink.
+5. When is the finding truly a vulnerability?
+6. What changes if `featureEnabled` is always false in production?
 
-### Bài tập 2 — Tìm sanitizer sai context
+### Exercise 2 — Finding Context-Mismatched Sanitizers
 
-Một developer dùng HTML escaping trước khi truyền query parameter tới SQL string concatenation.
+A developer applies HTML escaping before passing a query parameter to SQL string concatenation.
 
-Hãy giải thích:
+Explain:
 
-- Vì sao không tương đương parameter binding.
-- Một rule model “escape() loại mọi taint” nguy hiểm thế nào.
-- Refactor cần thiết.
-- Test fixture cho unsafe và safe cases.
-- Evidence nào cần trước khi đóng finding.
+- Why this is not equivalent to parameter binding.
+- How a rule model “escape() clears all taint” is dangerous.
+- Required refactoring.
+- Test fixtures for unsafe and safe cases.
+- Evidence required before closing the finding.
 
-### Bài tập 3 — Long interprocedural path
+### Exercise 3 — Long Interprocedural Path
 
-Tạo call chain:
+Construct the call chain:
 
 **Controller → Service → QueryBuilder → Repository → JDBC**.
 
-Một request parameter xuất hiện tại controller và được nối vào raw SQL ở QueryBuilder.
+A request parameter enters the controller and is concatenated into raw SQL in QueryBuilder.
 
-Hãy:
+Tasks:
 
-- Vẽ CFG/data-flow trace.
-- Xác định source/sink.
-- Viết rule requirement.
-- Xem engine cần interprocedural summaries gì.
-- Liệt kê false positives/false negatives có thể xảy ra.
-- Đề xuất unit/integration tests.
+- Draw the CFG/data-flow trace.
+- Identify source/sink.
+- Write the rule requirement.
+- State what interprocedural summaries the engine needs.
+- List possible false positives/false negatives.
+- Propose unit/integration tests.
 
-### Bài tập 4 — Tenant spoofing
+### Exercise 4 — Tenant Spoofing
 
-Orders API đọc tenant ID từ X-Tenant-Id do client gửi, sau đó truyền tenant ID làm query parameter.
+Orders API reads tenant ID from client-sent `X-Tenant-Id`, then passes it as a query parameter.
 
-Hãy phân tích:
+Analyze:
 
-- Vì sao parameterized SQL vẫn có thể vi phạm authorization.
-- DFA có thể phát hiện data origin như thế nào.
-- Requirement về trusted tenant context.
+- Why parameterized SQL can still violate authorization.
+- How DFA can detect data origin.
+- Requirements for trusted tenant context.
 - Unit/integration/cross-tenant negative tests.
 - Cache/worker alternate paths.
-- Evidence cho production deployment.
+- Evidence for production deployment.
 
-### Bài tập 5 — Secret leakage
+### Exercise 5 — Secret Leakage
 
-Một HTTP client interceptor bật debug logging và ghi tất cả request headers. Access token được thêm trong Authorization header trước khi gọi partner.
+An HTTP client interceptor enables debug logging and logs all request headers. An access token is added in the Authorization header before calling a partner.
 
-Hãy:
+Tasks:
 
-- Xác định sensitive source và log sink.
-- Mô hình propagation qua interceptor/framework API.
-- Xem static analyzer có thực sự model client interceptor không.
-- Chọn safe logging alternative.
-- Viết canary test và log scan.
-- Ghi giới hạn khi staging khác production logging config.
+- Identify sensitive source and log sink.
+- Model propagation through the interceptor/framework API.
+- Check whether the static analyzer actually models client interceptors.
+- Choose a safe logging alternative.
+- Write canary tests and log scans.
+- Document limitations when staging differs from production logging config.
 
-### Bài tập 6 — Triage finding không chắc chắn
+### Exercise 6 — Triaging an Uncertain Finding
 
-SAST báo tainted URL tới HTTP client. Business owner nói host luôn thuộc allowlist, nhưng code còn automatic redirect.
+SAST reports a tainted URL reaching an HTTP client. The business owner says hosts are always allowlisted, yet the code allows automatic redirects.
 
-Hãy quyết định:
+Decide:
 
-- Evidence nào cần để xác minh allowlist?
-- Redirect, DNS, IPv6 và egress ảnh hưởng thế nào?
-- Cần static và dynamic tests gì?
-- Khi nào chuyển CONFIRMED, FALSE_POSITIVE hoặc NEEDS_EVIDENCE?
-- Ai phê duyệt residual risk?
+- What evidence is needed to verify the allowlist?
+- How do redirects, DNS, IPv6, and egress affect risk?
+- What static and dynamic tests are needed?
+- When to set CONFIRMED, FALSE_POSITIVE, or NEEDS_EVIDENCE?
+- Who approves residual risk?
 
-### Bài tập 7 — Thiết kế dashboard
+### Exercise 7 — Dashboard Design
 
-20 modules thuộc scope nhưng scanner xử lý 16, 3 modules có timeout và 1 không được index. Có 12 findings mới, 7 confirmed, 3 cần evidence và 2 false positive đã review.
+20 modules are in scope, yet the scanner processed 16, timed out on 3, and failed to index 1. There are 12 new findings, 7 confirmed, 3 needing evidence, and 2 reviewed false positives.
 
-Hãy tạo metric cho:
+Build metrics for:
 
 - Scan completeness.
 - Confirmed findings.
-- Incomplete scans và action owners.
+- Incomplete scans and action owners.
 - Time to triage.
 - Rule quality.
 - Residual risk.
 - Verified closure.
 
-Không nói “80% modules scanned nghĩa hệ thống an toàn 80%”.
+Never say “80% modules scanned means the system is 80% safe.”
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-1. Data flow analysis trong static analysis khác DFD ở tầng kiến trúc thế nào?
-2. CFG và basic block giúp DFA xác định những gì?
-3. Program point là gì? Vì sao có IN và OUT facts?
-4. Reaching definitions khác taint analysis ở đâu?
-5. Def-use chain có vai trò gì khi điều tra unsafe dataflow?
-6. SSA và phi node giúp hợp nhất dữ liệu giữa branches thế nào?
-7. Trong may-taint set analysis, tại sao thường merge bằng union?
-8. Must analysis có thể dùng operator khác không? Vì sao?
-9. Transfer function và GEN/KILL có nghĩa gì?
-10. Vì sao một CFG có loop cần fixpoint iteration?
-11. Điều kiện nào giúp một worklist analysis hội tụ?
-12. Khi nào cần widening/narrowing?
-13. Forward và backward data flow khác nhau thế nào?
-14. Một giá trị untrusted có đồng nghĩa secret không?
-15. Nêu ba sources và ba sinks điển hình trong Spring Boot.
-16. Vì sao input validation và output encoding phải xét sink context?
-17. Tại sao parameter binding thường an toàn hơn SQL escaping thủ công?
-18. Flow-sensitive và flow-insensitive khác nhau ở ví dụ ghi đè?
-19. Path-sensitive có thể giảm false positive nào?
-20. Vì sao path sensitivity làm tăng chi phí tính toán?
-21. Context sensitivity cần thiết khi một method được gọi từ trusted và untrusted callers thế nào?
-22. Field-sensitive giúp gì với DTO chứa publicLabel và secretToken?
-23. Strong update có thể gây false negative khi aliasing ra sao?
-24. Reflection và Spring DI làm call graph phức tạp thế nào?
-25. Method summary phải mô tả những semantics nào?
-26. Vì sao one-repo static scan không chứng minh queue/worker flow toàn hệ thống?
-27. Thế nào là implicit flow? Taint explicit có thể bỏ sót nó không?
-28. DFA có chứng minh không có timing side channel không?
-29. Một sanitizer model quá rộng dẫn tới false negative gì?
-30. Vì sao hàm tên sanitize không đủ là bằng chứng an toàn?
-31. Những trường hợp nào tạo false positive do path merging?
-32. Scan không có finding nghĩa có thể kết luận điều gì?
-33. Tại sao raw SQL parameterization không giải quyết BOLA?
-34. Tenant ID trong client header có được tin như verified identity không?
-35. SSRF có thể xảy ra dù URL ban đầu qua allowlist vì sao?
-36. Vì sao path.normalize và startsWith chưa loại hết symlink race?
-37. SAST rule test khác API security regression test thế nào?
-38. SARIF có lưu được những loại thông tin nào?
-39. Vì sao cần lưu commit, rule pack và model version?
-40. PR incremental scan có thể bỏ lỡ lỗ hổng trong code không đổi thế nào?
-41. Vì sao scan tool timeout không được coi là PASS?
-42. CVSS/severity của tool có đủ làm organizational priority không?
-43. Khi nào một finding được gắn FALSE_POSITIVE?
-44. Cần những evidence nào để đóng một injection finding?
-45. Design, implementation và operating effectiveness khác nhau thế nào?
-46. Vì sao một static trace dài chưa chắc có exploit path thực?
-47. Nếu SAST không model custom repository wrapper, cần làm gì?
-48. KPI zero findings có thể bị sai lệch bởi yếu tố nào?
-49. Những security claims nào phải dùng runtime verification bổ sung?
-50. Khi module nâng framework/DI library, cần đánh giá lại rule models như thế nào?
+1. How does static data flow analysis differ from an architectural DFD?
+2. What do CFGs and basic blocks help DFA determine?
+3. What is a program point? Why are there IN and OUT facts?
+4. How do reaching definitions differ from taint analysis?
+5. What role do def-use chains play when investigating unsafe dataflows?
+6. How do SSA and phi nodes merge data across branches?
+7. In may-taint set analysis, why do we typically merge using set union?
+8. Can must analysis use a different operator? Why?
+9. What do transfer functions and GEN/KILL mean?
+10. Why does a CFG with loops require fixpoint iteration?
+11. What conditions help a worklist analysis converge?
+12. When are widening/narrowing needed?
+13. How do forward and backward data flow differ?
+14. Does an untrusted value mean a secret?
+15. Give three typical sources and three sinks in Spring Boot.
+16. Why must input validation and output encoding account for sink context?
+17. Why is parameter binding generally safer than manual SQL escaping?
+18. How do flow-sensitive and flow-insensitive differ in an overwrite example?
+19. Which false positives can path sensitivity reduce?
+20. Why does path sensitivity increase computational cost?
+21. How is context sensitivity needed when a method is called from trusted and untrusted callers?
+22. How does field sensitivity help with a DTO containing `publicLabel` and `secretToken`?
+23. How can strong updates cause false negatives under aliasing?
+24. How do reflection and Spring DI complicate call graphs?
+25. What semantics must method summaries describe?
+26. Why does a single-repo static scan not prove system-wide queue/worker flows?
+27. What is an implicit flow? Can explicit taint miss it?
+28. Does DFA prove the absence of timing side channels?
+29. What false negatives result from overly broad sanitizer models?
+30. Why is a function named `sanitize` insufficient proof of safety?
+31. Which situations cause false positives from path merging?
+32. What can be concluded from a scan with zero findings?
+33. Why does raw SQL parameterization not solve BOLA?
+34. Can a tenant ID in a client header be trusted as verified identity?
+35. Why can SSRF still happen even when the initial URL passes an allowlist?
+36. Why do `path.normalize` and `startsWith` not eliminate symlink races?
+37. How do SAST rule tests differ from API security regression tests?
+38. What kinds of information can SARIF store?
+39. Why must commit, rule pack, and model versions be recorded?
+40. How can PR incremental scans miss flaws in unchanged code?
+41. Why must a scan tool timeout never be treated as PASS?
+42. Are tool CVSS/severity scores enough for organizational priority?
+43. When is a finding marked `FALSE_POSITIVE`?
+44. What evidence is required to close an injection finding?
+45. How do design, implementation, and operating effectiveness differ?
+46. Why is a long static trace not necessarily a real exploit path?
+47. If SAST does not model a custom repository wrapper, what should you do?
+48. What factors can distort a “zero findings” KPI?
+49. Which security claims require supplemental runtime verification?
+50. When a module upgrades its framework/DI library, how should rule models be re-evaluated?
 
-## 37. Tổng kết
+## 37. Summary
 
-**Data flow analysis** là phương pháp phân tích tĩnh suy ra facts về nguồn, giá trị và cách dữ liệu lan truyền qua instructions, branches, function calls và memory state. Nền tảng của nó gồm **CFG, program points, definitions/uses, transfer functions, merge operators, lattice và fixpoint computation**. Trong bảo mật, **taint analysis** dùng DFA để mô hình hóa **sources, propagations, sinks, sanitizers và trust boundaries**, từ đó phát hiện ứng viên của SQL injection, SSRF, path traversal, unsafe output, lộ secrets/PII và một số vấn đề về nguồn dữ liệu dùng trong authorization.
+**Data flow analysis** is a static analysis method that infers facts about data origins, values, and propagation across instructions, branches, function calls, and memory state. Its foundations include **CFGs, program points, definitions/uses, transfer functions, merge operators, lattices, and fixpoint computation**. In security, **taint analysis** uses DFA to model **sources, propagations, sinks, sanitizers, and trust boundaries**, helping detect candidates for SQL injection, SSRF, path traversal, unsafe output, secrets/PII leaks, and certain data-origin issues in authorization.
 
-Chất lượng DFA phụ thuộc **flow/path/context/field sensitivity, interprocedural models, alias/heap analysis, framework coverage và giới hạn chi phí tính toán**. Một trace có thể chứa false positive; một scan không có findings vẫn có thể có false negative, đặc biệt với **reflection, distributed flows, business logic và runtime policies**. Các findings phải được triage bằng **attacker control, exploitability, data classification, asset exposure và security requirements**, rồi gắn **owner, remediation, targeted negative tests và retest**.
+DFA quality depends on **flow/path/context/field sensitivity, interprocedural models, alias/heap analysis, framework coverage, and computational budgets**. A trace may contain a false positive; a scan with zero findings may still suffer false negatives, especially with **reflection, distributed flows, business logic, and runtime policies**. Findings must be triaged by **attacker control, exploitability, data classification, asset exposure, and security requirements**, then tied to **owners, remediation, targeted negative tests, and retests**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, DFA có giá trị khi tạo được **evidence chain từ threat/requirement → static rule/model → scan version/result → finding/trace → fix → security test → deployed artifact → assurance conclusion**. Không đánh đồng scanner PASS với hệ thống an toàn, không xem approved exception là fix, và luôn ghi **phạm vi, exclusions, công cụ, cấu hình, độ tin cậy và residual risk**. Khi code, framework, trust boundary hoặc deployment thay đổi, mô hình và bằng chứng DFA cần được đánh giá lại.
+In the **SECURITY_SECURITY_ASSURANCE** module, DFA delivers value when establishing an **evidence chain from threat/requirement → static rule/model → scan version/result → finding/trace → fix → security test → deployed artifact → assurance conclusion**. Never equate scanner PASS with a secure system, never treat approved exceptions as fixes, and always record **scope, exclusions, tools, configurations, confidence, and residual risk**. When code, frameworks, trust boundaries, or deployments change, DFA models and evidence must be re-evaluated.

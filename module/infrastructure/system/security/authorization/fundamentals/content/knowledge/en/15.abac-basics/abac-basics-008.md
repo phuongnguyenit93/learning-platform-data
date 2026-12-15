@@ -1,72 +1,72 @@
-# Attribute freshness: độ mới của thuộc tính trong ABAC
+# Attribute freshness: attribute recency in ABAC
 
-Một nhân viên vẫn có token đăng nhập hợp lệ và role Approver, nhưng quản trị viên vừa thu hồi membership của họ khỏi tenant. Một tài liệu vừa được đổi từ draft sang confidential, nhưng cache thuộc tính ở Policy Information Point (PIP) vẫn giữ classification cũ. Một hóa đơn vừa được chuyển sang paid, trong khi PDP đang đánh giá trên bản ghi pending được đọc trước đó vài giây. Trong cả ba tình huống, policy có thể viết đúng nhưng quyết định vẫn sai vì **thuộc tính đầu vào không còn phản ánh trạng thái hiện hành**.
+An employee still holds a valid login token and the Approver role, yet an administrator has just revoked their tenant membership. A document was just moved from draft to confidential, yet the attribute cache at the Policy Information Point (PIP) still holds the old classification. An invoice was just marked paid, while the PDP is evaluating against a pending record read a few seconds earlier. In all three scenarios, the policy may be written correctly, yet the decision is still wrong because **input attributes no longer reflect current state**.
 
-Trong Attribute-Based Access Control (ABAC), quyết định phụ thuộc vào các thuộc tính của **subject, resource, action và environment/context**. Vì các thuộc tính thường đến từ nhiều nguồn dữ liệu và được cache hoặc truyền qua nhiều dịch vụ, chúng có thể thay đổi trước khi quyết định được sử dụng. **Attribute freshness (độ mới của thuộc tính)** mô tả mức độ dữ liệu thuộc tính phản ánh trạng thái có hiệu lực tại thời điểm policy cần đánh giá.
+In Attribute-Based Access Control (ABAC), decisions depend on attributes of the **subject, resource, action, and environment/context**. Because attributes often originate from multiple data sources and are cached or propagated across multiple services, they can change before a decision is used. **Attribute freshness** describes how closely an attribute value reflects the effective state at the moment the policy must evaluate it.
 
-Bài thuộc chương **ABAC nền tảng** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Trọng tâm là cách PIP cung cấp thuộc tính đáng tin, PDP đánh giá độ mới, PEP thực thi quyết định; cách đặt giới hạn tuổi dữ liệu, version, cache invalidation, thu hồi quyền và xử lý thay đổi đồng thời. Mục tiêu là bảo đảm quyết định authorization phù hợp với dữ liệu **đúng nguồn, đúng phạm vi và đủ mới**.
+This lesson belongs to the **ABAC Basics** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. It focuses on how the PIP supplies trustworthy attributes, how the PDP evaluates freshness, how the PEP enforces decisions, and how to set age bounds, versioning, cache invalidation, permission revocation, and concurrent state handling. The goal is to ensure authorization decisions align with data from the **right source, right scope, and sufficient freshness**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao thuộc tính ABAC có thể đúng về định dạng nhưng đã lỗi thời tại thời điểm quyết định.
-2. Phân biệt **freshness**, correctness, validity, consistency và availability của thuộc tính.
-3. Nhận diện nguồn dữ liệu, thời điểm hiệu lực, thời điểm quan sát, version và provenance của một attribute.
-4. Đặt yêu cầu freshness khác nhau cho role, tenant membership, owner, resource status, classification và context thời gian.
-5. Thiết kế TTL, cache key, invalidation, event-driven update và cơ chế bounded staleness.
-6. Xác định khi nào cần đọc dữ liệu nhất quán mạnh hoặc kiểm tra lại tại thời điểm ghi.
-7. Xử lý thuộc tính thiếu, quá cũ, không xác minh được hoặc mâu thuẫn theo hướng fail closed.
-8. Kiểm thử các tình huống revoke, TOCTOU, cache stale, clock skew, event trễ và PDP/PIP unavailable.
-9. Ghi audit đủ để giải thích quyết định được đưa ra dựa trên giá trị và phiên bản thuộc tính nào.
+1. Explain why ABAC attributes can be properly formatted yet stale at decision time.
+2. Distinguish **freshness**, correctness, validity, consistency, and availability of attributes.
+3. Identify an attribute's data source, effective time, observed time, version, and provenance.
+4. Define distinct freshness requirements for roles, tenant membership, owners, resource status, classification, and temporal context.
+5. Design TTLs, cache keys, invalidation, event-driven updates, and bounded staleness mechanisms.
+6. Determine when strongly consistent reads or write-time re-checks are needed.
+7. Handle missing, overly stale, unverifiable, or conflicting attributes in a fail-closed manner.
+8. Test revocation, TOCTOU, stale caches, clock skew, delayed events, and PDP/PIP unavailability.
+9. Record sufficient audit details to explain which attribute values and versions backed each decision.
 
-## 2. Attribute freshness là gì?
+## 2. What is attribute freshness?
 
-**Attribute freshness** là mức độ một giá trị thuộc tính phản ánh trạng thái có hiệu lực của thực thể tại thời điểm nó được dùng để quyết định quyền. Thuộc tính có thể được đọc từ database, identity provider, directory, service nghiệp vụ, cache, event stream hoặc token. Mỗi nguồn có độ trễ cập nhật và ngữ nghĩa thời gian khác nhau.
+**Attribute freshness** is the degree to which an attribute value reflects the effective state of an entity at the moment it is used for an authorization decision. Attributes may be read from databases, identity providers, directories, business services, caches, event streams, or tokens. Each source has different update latencies and temporal semantics.
 
-Ví dụ:
+Examples:
 
-- U-17 vừa bị thu hồi role Approver nhưng PIP vẫn trả role từ cache cách đây 10 phút.
-- Invoice I-500 vừa được thanh toán nhưng resource.status trong cache vẫn là pending.
-- Document D-101 vừa chuyển sang classification confidential nhưng search index vẫn trả internal.
-- U-29 vừa rời tenant T-BETA nhưng token cũ còn claim membership.
-- Một request chạy qua nhiều service, mỗi service dùng snapshot thuộc tính ở một thời điểm khác nhau.
+- U-17 just had their Approver role revoked, yet the PIP still returns the role cached 10 minutes ago.
+- Invoice I-500 was just paid, yet `resource.status` in cache is still pending.
+- Document D-101 just changed to confidential classification, yet the search index still returns internal.
+- U-29 just left tenant T-BETA, yet an old token still carries the membership claim.
+- A request traverses multiple services, each reading an attribute snapshot from a different point in time.
 
-Trong những trường hợp này, policy engine có thể tính toán chính xác trên dữ liệu nhận được, nhưng kết quả vẫn không phù hợp với trạng thái hiện tại. **Freshness là một phần của chất lượng đầu vào cho authorization**, không phải một thuộc tính trang trí của cache.
+In these cases, the policy engine may compute accurately over the received inputs and still produce an outcome incompatible with current reality. **Freshness is part of authorization input quality**, not a cosmetic cache property.
 
-### 2.1. Freshness không đồng nghĩa với correctness
+### 2.1. Freshness is not the same as correctness
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Correctness** | Giá trị có đúng với nguồn sự thật không? | ownerId có đúng người sở hữu tài liệu? |
-| **Freshness** | Giá trị có phản ánh trạng thái đủ mới không? | ownerId vừa chuyển giao có được cập nhật chưa? |
-| **Validity** | Giá trị có hợp lệ về kiểu, miền và thời hạn không? | classification thuộc một enum được hỗ trợ? |
-| **Consistency** | Các nguồn/replica có quan sát cùng trạng thái theo hợp đồng không? | PDP-A và PDP-B có cùng membership version? |
-| **Availability** | Có lấy được giá trị khi cần không? | PIP có trả lời trong deadline? |
-| **Provenance** | Biết giá trị đến từ đâu và được xác minh thế nào? | membership từ IAM chính thức, không từ request body |
+| **Correctness** | Does the value match the source of truth? | Is `ownerId` the actual document owner? |
+| **Freshness** | Does the value reflect a sufficiently recent state? | Has an ownership transfer just made been updated yet? |
+| **Validity** | Is the value valid in type, domain, and expiration? | Does classification belong to a supported enum? |
+| **Consistency** | Do sources/replicas observe the same state per contract? | Do PDP-A and PDP-B hold the same membership version? |
+| **Availability** | Can the value be fetched when needed? | Does the PIP respond within its deadline? |
+| **Provenance** | Is it known where the value came from and how it was verified? | Membership from official IAM, not from request body |
 
-Một giá trị có thể đúng nhưng cũ; mới nhưng đến từ nguồn không đáng tin; có chữ ký hợp lệ nhưng đã bị thu hồi; hoặc được đọc nhanh nhưng chưa đồng bộ với nguồn khác.
+A value can be accurate yet stale; fresh yet from an untrusted source; validly signed yet revoked; or fast to read yet unsynchronized with another source.
 
-### 2.2. Freshness luôn gắn với thời điểm và mục đích
+### 2.2. Freshness is always tied to timing and purpose
 
-Giá trị **department=Finance** có thể thay đổi ít khi; độ mới vài phút có thể chấp nhận trong một số ứng dụng. Ngược lại, **tenant membership**, **account disabled**, **admin permission**, **resource status** hoặc **classification** có thể cần hiệu lực gần như ngay lập tức.
+A value like **department=Finance** changes infrequently; a few minutes of staleness may be acceptable in some applications. Conversely, **tenant membership**, **account disabled**, **admin permissions**, **resource status**, or **classification** may need near-immediate effect.
 
-Không có một TTL chung an toàn cho mọi thuộc tính. Yêu cầu freshness phải xuất phát từ **hậu quả nếu policy dùng giá trị cũ**.
+There is no single safe TTL for every attribute. Freshness requirements must derive from **the consequence if policy acts on a stale value**.
 
-## 3. Freshness trong mô hình ABAC
+## 3. Freshness in the ABAC model
 
-Một quyết định ABAC thường đánh giá các nhóm thuộc tính:
+An ABAC decision typically evaluates these attribute groups:
 
-| Nhóm | Ví dụ thuộc tính | Nguồn thường gặp | Rủi ro nếu cũ |
+| Group | Example attributes | Common sources | Risk if stale |
 |---|---|---|---|
-| **Subject** | userId, enabled, department, clearance, role, tenant memberships | IAM, HR, directory, session | User đã bị khóa hoặc rời tenant vẫn được phép |
-| **Resource** | tenantId, ownerId, status, classification, projectId | Database nghiệp vụ, metadata service | Tài liệu chuyển owner hoặc đã khóa vẫn được truy cập |
-| **Action** | action name, sensitivity, destructive flag | API/action registry, policy metadata | Handler mới không được policy kiểm soát đúng |
-| **Environment/context** | current time, network zone, device assurance, risk score | PEP, device service, risk engine | Context bảo mật không còn đúng |
-| **Relationship** | membership, sharing, delegation, assignment | Relationship/ACL store | Quan hệ đã thu hồi vẫn được dùng |
-| **Policy metadata** | policy version, minimum version, effective time | PAP/policy store | PDP dùng policy cũ hoặc chưa có hiệu lực |
+| **Subject** | userId, enabled, department, clearance, role, tenant memberships | IAM, HR, directory, session | Disabled user or former tenant member still granted access |
+| **Resource** | tenantId, ownerId, status, classification, projectId | Business database, metadata service | Transferred or locked document still accessed |
+| **Action** | action name, sensitivity, destructive flag | API/action registry, policy metadata | New handler not properly governed by policy |
+| **Environment/context** | current time, network zone, device assurance, risk score | PEP, device service, risk engine | Security context no longer holds |
+| **Relationship** | membership, sharing, delegation, assignment | Relationship/ACL store | Revoked relationship still honored |
+| **Policy metadata** | policy version, minimum version, effective time | PAP/policy store | PDP uses outdated or not-yet-effective policy |
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 PERMIT document:read WHEN
@@ -78,34 +78,34 @@ PERMIT document:read WHEN
 ELSE DENY
 ~~~
 
-Nếu subject.enabled, membership, clearance hoặc classification không đủ mới, PDP không thể chắc chắn policy vẫn cho phép. Một policy đúng về logic nhưng đọc attribute stale vẫn có thể trả Permit sai.
+If `subject.enabled`, membership, clearance, or classification is not fresh enough, the PDP cannot be sure the policy still permits access. A logically sound policy reading stale attributes can still return an erroneous Permit.
 
-### 3.1. Thuộc tính nào cần freshness cao?
+### 3.1. Which attributes need high freshness?
 
-| Attribute | Mức rủi ro thường gặp | Cách tiếp cận |
+| Attribute | Typical risk level | Approach |
 |---|---|---|
-| Account disabled/suspended | Cao | Nguồn authoritative, revoke signal nhanh, hạn chế cache Permit |
-| Tenant membership | Cao | Version hoặc kiểm tra gần thời điểm truy cập |
-| Role admin/permission nhạy cảm | Cao | TTL ngắn hoặc lookup trực tiếp; thu hồi có ưu tiên |
-| Resource owner/ACL | Cao với dữ liệu riêng tư | Đọc hiện hành hoặc invalidation theo resource |
-| Resource status | Cao với write/approve/delete | Kiểm tra tại điểm ghi, transaction/conditional update |
-| Classification | Cao với dữ liệu mật | Versioned metadata, fail closed khi thiếu/cũ |
-| Department/job title | Tùy policy | Có thể cache lâu hơn nếu rủi ro cho phép |
-| Theme/language preference | Thường không ảnh hưởng quyền | Không cần freshness bảo mật cao |
+| Account disabled/suspended | High | Authoritative source, fast revoke signals, limit Permit caching |
+| Tenant membership | High | Versioning or checks close to access time |
+| Sensitive admin roles/permissions | High | Short TTL or direct lookup; prioritize revocations |
+| Resource owner/ACL | High for private data | Current reads or per-resource invalidation |
+| Resource status | High for write/approve/delete | Check at write point, transactions/conditional updates |
+| Classification | High for confidential data | Versioned metadata, fail closed when missing/stale |
+| Department/job title | Policy-dependent | Can cache longer if risk permits |
+| Theme/language preference | Typically does not affect access | High security freshness not needed |
 
-Đây là gợi ý phân loại, không phải bảng TTL mặc định. Mỗi hệ thống phải định nghĩa mục tiêu thu hồi quyền, nguồn dữ liệu và hậu quả nghiệp vụ.
+These are classification suggestions, not default TTL settings. Each system must define its revocation targets, data sources, and business consequences.
 
-## 4. Ba mốc thời gian của một attribute
+## 4. Three timestamps of an attribute
 
-Để đánh giá freshness chính xác, cần phân biệt ít nhất ba thời điểm:
+To evaluate freshness accurately, distinguish at least three timestamps:
 
-1. **Effective time (thời điểm có hiệu lực):** thời điểm thay đổi bắt đầu có ý nghĩa nghiệp vụ hoặc bảo mật.
-2. **Observed/updated time (thời điểm nguồn ghi nhận):** khi nguồn dữ liệu ghi nhận giá trị mới.
-3. **Fetched time (thời điểm PIP lấy được):** khi PIP hoặc cache đọc giá trị.
+1. **Effective time:** when the change takes business or security effect.
+2. **Observed/updated time:** when the data source records the new value.
+3. **Fetched time:** when the PIP or cache reads the value.
 
-Có thể thêm **event time** và **ingestion time** khi dữ liệu đến qua message broker hoặc pipeline.
+You may also add **event time** and **ingestion time** when data arrives via a message broker or pipeline.
 
-Ví dụ: nhân viên rời tenant có hiệu lực lúc 10:00:00; IAM ghi thay đổi lúc 10:00:02; event đến PIP lúc 10:00:04; PIP refresh cache lúc 10:00:05. Trong khoảng từ 10:00:00 đến khi cache được cập nhật, một request có thể thấy membership cũ.
+Example: an employee's departure from a tenant takes effect at 10:00:00; IAM writes the change at 10:00:02; the event reaches the PIP at 10:00:04; the PIP refreshes cache at 10:00:05. Between 10:00:00 and the cache update, a request might observe the old membership.
 
 ~~~mermaid
 sequenceDiagram
@@ -115,124 +115,124 @@ sequenceDiagram
     participant PDP as PDP
     participant PEP as PEP/API
 
-    Note over IAM: 10:00:00 membership có hiệu lực revoked
-    IAM->>IAM: Ghi version 42 lúc 10:00:02
-    IAM->>E: Phát MembershipRevoked
-    E->>PIP: Event đến lúc 10:00:04
-    PIP->>PIP: Invalidate cache / nạp version 42
+    Note over IAM: 10:00:00 membership effective revoked
+    IAM->>IAM: Write version 42 at 10:00:02
+    IAM->>E: Emit MembershipRevoked
+    E->>PIP: Event arrives at 10:00:04
+    PIP->>PIP: Invalidate cache / load version 42
     PEP->>PDP: Check request
-    PDP->>PIP: Lấy membership hiện hành
+    PDP->>PIP: Fetch current membership
     PIP-->>PDP: revoked, version 42
     PDP-->>PEP: Deny
 ~~~
 
-**FetchedAt mới không tự chứng minh giá trị mới.** PIP có thể vừa đọc một replica đang lag và nhận lại version cũ. Do đó, freshness nên dựa trên **version/sequence hoặc watermark của nguồn**, không chỉ timestamp lúc cache được đọc.
+**A recent `fetchedAt` does not prove a fresh value.** The PIP could have just queried a lagging replica and received an older version. Thus, freshness should rely on **source version/sequence or watermarks**, not merely the timestamp when the cache read occurred.
 
-### 4.1. Source timestamp và local timestamp
+### 4.1. Source timestamps vs. local timestamps
 
-Timestamp của các service có thể bị lệch đồng hồ. Nếu so sánh updatedAt từ hai hệ thống mà không xét clock skew, có thể kết luận nhầm giá trị nào mới hơn.
+Service clocks can suffer from clock skew. Comparing `updatedAt` across two systems without accounting for clock skew can misidentify which value is newer.
 
-Ưu tiên version tăng đơn điệu, transaction sequence, event offset hoặc watermark do nguồn authoritative phát hành. Timestamp vẫn hữu ích để đặt tuổi tối đa, nhưng cần biết nó được tạo ở đâu, có độ tin cậy nào và sai lệch tối đa ra sao.
+Prefer monotonically increasing versions, transaction sequences, event offsets, or watermarks issued by the authoritative source. Timestamps remain useful for setting maximum age limits, provided you know where they were generated, their trustworthiness, and maximum skew bounds.
 
-## 5. Định nghĩa freshness contract cho từng thuộc tính
+## 5. Defining a freshness contract for each attribute
 
-**Freshness contract** mô tả yêu cầu mà PIP/PDP phải đáp ứng trước khi sử dụng một attribute. Một contract tốt nêu:
+A **freshness contract** specifies the requirements the PIP/PDP must satisfy before using an attribute. A good contract states:
 
-- Tên thuộc tính và entity scope.
-- Nguồn sự thật có thẩm quyền (authoritative source).
-- Chủ sở hữu dữ liệu và quy trình cập nhật.
-- Thời điểm có hiệu lực và version.
-- Độ trễ tối đa chấp nhận được.
-- Cách phát hiện stale hoặc mâu thuẫn.
-- Hành vi khi không lấy được dữ liệu.
-- Cơ chế invalidate/refresh/revoke.
-- Các action được phép dùng cache và action phải đọc hiện hành.
+- Attribute name and entity scope.
+- Authoritative source of truth.
+- Data owner and update workflow.
+- Effective time and versioning.
+- Maximum acceptable staleness.
+- How staleness or conflicts are detected.
+- Behavior when data cannot be fetched.
+- Invalidation/refresh/revocation mechanisms.
+- Actions permitted to use caches vs. actions requiring current reads.
 
-Ví dụ:
+Example:
 
-| Attribute | Authoritative source | Freshness requirement minh họa | Hành vi khi stale |
+| Attribute | Authoritative source | Illustrative freshness requirement | Behavior when stale |
 |---|---|---|---|
-| subject.enabled | IAM | Revoke phải được truyền trong vài giây theo SLO | Deny hoặc unavailable, không dùng Permit cũ |
-| tenant membership | Membership service | Phải đạt minimum version sau khi revoke | Không cho truy cập nhạy cảm |
-| invoice.status | Billing DB | Kiểm tra tại thời điểm ghi | Conditional update thất bại thì không thực thi |
-| document.classification | Document metadata DB | Version mới phải có trước khi đọc nội dung mật | Không Permit nếu không xác minh |
-| department | HR directory | Có thể chấp nhận cache theo SLA đã thống nhất | Dùng giá trị còn trong contract |
-| current time | Trusted clock tại server | Lấy theo thời điểm đánh giá | Không dùng giờ do client tự khai |
+| subject.enabled | IAM | Revocations must propagate within seconds per SLO | Deny or unavailable; do not reuse old Permit |
+| tenant membership | Membership service | Must meet minimum version after revocation | Do not allow sensitive access |
+| invoice.status | Billing DB | Checked at write time | Conditional update fails; do not execute |
+| document.classification | Document metadata DB | New version required before opening confidential content | Do not Permit if unverifiable |
+| department | HR directory | May use cache per agreed SLA | Use value still within contract |
+| current time | Trusted server clock | Read at evaluation time | Never use client-declared time |
 
-Các con số cụ thể phải do hệ thống đặt theo threat model và SLA. Ví dụ “revoke trong vài giây” chỉ có ý nghĩa khi đo được từ thời điểm có hiệu lực đến lúc PEP/PDP ngừng chấp nhận quyền cũ.
+Specific numbers must be set per system based on its threat model and SLA. Saying “revoke within seconds” is meaningful only when measured from effective time until PEP/PDP stops honoring the old permission.
 
-### 5.1. Contract cần gắn với action
+### 5.1. Contracts must bind to actions
 
-Cùng một attribute có thể có yêu cầu freshness khác nhau theo hành động. Department có thể được cache vài phút cho màn hình danh bạ, nhưng quyền phê duyệt thanh toán lớn có thể yêu cầu membership và approval authority mới hơn.
+The same attribute can carry different freshness requirements depending on the action. Department may be cached for several minutes on a directory view, while approving large payments requires fresher membership and approval authority.
 
-Hãy mô tả freshness theo **attribute × action × resource sensitivity**, không chỉ attribute riêng lẻ.
+Specify freshness by **attribute × action × resource sensitivity**, not per attribute in isolation.
 
-## 6. TTL: cách dùng và giới hạn
+## 6. TTL: usage and limitations
 
-**Time To Live (TTL)** xác định khoảng thời gian một giá trị cache được phép tái sử dụng kể từ một mốc đã định. TTL đơn giản và hữu ích, nhưng không đảm bảo mọi thay đổi đều được phản ánh ngay.
+**Time To Live (TTL)** defines how long a cached value may be reused from a defined anchor point. TTL is simple and helpful, yet it cannot guarantee immediate reflection of every change.
 
-Ví dụ: PIP cache tenant membership trong 60 giây. Nếu user bị revoke ngay sau lần cache refresh, cache có thể vẫn trả membership active gần 60 giây tiếp theo. Đó là **bounded staleness** nếu hệ thống thực sự bảo đảm giới hạn này; không phải consistency tức thời.
+Example: the PIP caches tenant membership for 60 seconds. If a user is revoked right after a cache refresh, the cache may keep returning active membership for nearly 60 seconds. That is **bounded staleness** if the system truly enforces that bound—not immediate consistency.
 
-### 6.1. TTL theo rủi ro
+### 6.1. Risk-based TTLs
 
-| Dữ liệu | Ví dụ TTL minh họa | Ghi chú |
-|---|---:|---|
-| Permission admin nhạy cảm | 0–vài giây hoặc lookup hiện hành | Tùy khả năng revoke và yêu cầu rủi ro |
-| Tenant membership | Vài giây đến ngắn | Cần event invalidation và fallback rõ |
-| Resource status cho write | Không dựa vào cache để quyết định ghi cuối | Conditional update/transaction |
-| Resource metadata cho list | Ngắn, có version | Query phải áp dụng scope hiện hành |
-| Department ít nhạy cảm | Phút, theo SLA nguồn | Có thể chấp nhận trễ nếu policy cho phép |
-| UI capability hint | Ngắn, theo tenant/version | Chỉ hỗ trợ UX; API vẫn re-authorize |
+| Data | Illustrative TTL example | Notes |
+|---|---|---|
+| Sensitive admin permissions | 0–a few seconds or live lookup | Depends on revocation ability and risk tolerance |
+| Tenant membership | Few seconds to short | Needs event invalidation and clear fallback |
+| Resource status for writes | Never rely on cache for final write decision | Conditional updates / transactions |
+| Resource metadata for lists | Short, versioned | Query must apply current scope |
+| Low-sensitivity department | Minutes, per source SLA | Acceptable delay if policy permits |
+| UI capability hints | Short, per tenant/version | UX aid only; API still re-authorizes |
 
-Không sao chép các con số này làm cấu hình production. Chọn TTL cần xem **maximum tolerated revocation delay**, số request, tải nguồn dữ liệu và khả năng invalidate.
+Do not copy these numbers verbatim as production configuration. Selecting a TTL requires weighing **maximum tolerated revocation delay**, request volume, data-source load, and invalidation capability.
 
-### 6.2. TTL bắt đầu từ thời điểm nào?
+### 6.2. When does TTL start?
 
-Một cache entry có thể có:
+A cache entry may track:
 
-- sourceUpdatedAt: thời điểm nguồn thay đổi;
-- sourceVersion: version tại nguồn;
-- fetchedAt: thời điểm PIP đọc;
-- expiresAt: thời điểm cache không còn được dùng;
-- effectiveAt: thời điểm giá trị bắt đầu có hiệu lực.
+- `sourceUpdatedAt`: when the source changed;
+- `sourceVersion`: version at the source;
+- `fetchedAt`: when the PIP read it;
+- `expiresAt`: when the cache entry may no longer be used;
+- `effectiveAt`: when the value took effect.
 
-Không nên đặt TTL bằng cách đơn giản lấy **fetchedAt + 60s** nếu nguồn replica có thể lag không giới hạn. Cần bảo đảm nguồn đã đọc đạt freshness contract trước khi bắt đầu thời gian tái sử dụng.
+Avoid setting TTL simply as **fetchedAt + 60s** if replicas can lag indefinitely. Ensure the read source meets the freshness contract before starting the reuse window.
 
 ### 6.3. Negative caching
 
-Cache kết quả “không có membership” hoặc “không tìm thấy permission” cũng cần policy rõ. Negative cache quá lâu có thể giữ người dùng bị từ chối sau khi vừa được cấp quyền; ngược lại, cache một lỗi lookup như “không có dữ liệu” rồi diễn giải thành trạng thái mặc định có thể tạo quyết định sai.
+Caching “no membership” or “permission not found” also needs clear policy. An overly long negative cache can keep users locked out after being granted access; conversely, caching a lookup error as “no data” and interpreting it as a default state can produce wrong decisions.
 
-Phân biệt **attribute value = absent** với **fetch failed** và **unknown**. Không biến lỗi kết nối thành “không có Deny nên Permit”.
+Distinguish **attribute value = absent** from **fetch failed** and **unknown**. Never turn a connection error into “no Deny found, therefore Permit.”
 
-## 7. Cache invalidation và event-driven freshness
+## 7. Cache invalidation and event-driven freshness
 
-TTL chỉ giới hạn tuổi dữ liệu theo thời gian. Với thay đổi nhạy cảm, hệ thống thường cần **invalidation chủ động**.
+TTL alone only bounds data age by wall time. For sensitive changes, systems often need **active invalidation**.
 
 ### 7.1. Event-driven invalidation
 
-Khi membership bị thu hồi, nguồn IAM phát event **MembershipRevoked** kèm subjectId, tenantId và version. PIP dùng event để xóa cache hoặc đánh dấu version cũ không còn hợp lệ.
+When membership is revoked, the IAM source emits a **MembershipRevoked** event with `subjectId`, `tenantId`, and `version`. The PIP consumes the event to evict the cache or mark older versions invalid.
 
 ~~~mermaid
 flowchart LR
     A["IAM / Membership source"] --> B["Transaction + Outbox"]
     B --> C["Event bus"]
     C --> D["PIP cache invalidator"]
-    D --> E["Xóa entry / nâng minimum version"]
-    E --> F["PDP đọc attribute mới"]
-    F --> G["PEP thực thi quyết định mới"]
+    D --> E["Evict entry / raise minimum version"]
+    E --> F["PDP reads new attribute"]
+    F --> G["PEP enforces new decision"]
 ~~~
 
-Để tránh mất event, một thiết kế phổ biến là ghi thay đổi dữ liệu và outbox event trong cùng transaction; publisher gửi event có retry. Consumer cần idempotent, xử lý duplicate và theo dõi lag.
+To avoid losing events, a common pattern writes data changes and outbox events in the same transaction; a publisher sends events with retries. Consumers must be idempotent, handle duplicates, and monitor lag.
 
-### 7.2. Invalidation không đồng nghĩa mọi nơi đã cập nhật
+### 7.2. Invalidation does not mean every node is updated
 
-Event có thể bị trễ, mất, xử lý lặp hoặc đến sai thứ tự. Nếu event version 41 đến sau version 42, consumer không được ghi đè cache mới bằng dữ liệu cũ. Dùng **monotonic version check**: chỉ chấp nhận version mới hơn version đang giữ.
+Events can be delayed, lost, duplicated, or arrive out of order. If a version-41 event arrives after version 42, the consumer must not overwrite newer cached data with older data. Use a **monotonic version check**: accept only versions newer than the currently held version.
 
-Cũng cần một cơ chế reconciliation định kỳ để so sánh version/cache với authoritative source. Event-driven update giảm độ trễ nhưng không nên là bằng chứng duy nhất rằng mọi replica đều đồng bộ.
+Periodic reconciliation comparing caches against the authoritative source is also needed. Event-driven updates reduce latency, yet should not be the sole proof that all replicas are in sync.
 
 ### 7.3. Versioned attributes
 
-Một attribute có thể được biểu diễn cùng metadata:
+An attribute can be represented alongside metadata:
 
 ~~~json
 {
@@ -248,24 +248,24 @@ Một attribute có thể được biểu diễn cùng metadata:
 }
 ~~~
 
-Ví dụ JSON trên minh họa schema, timestamp không phải dữ liệu vận hành thật. Version 42 cho phép PDP/PIP so sánh trạng thái với version trước và phát hiện replica đang trả version 41.
+This JSON illustrates a schema; timestamps are not real operational data. Version 42 lets the PDP/PIP compare against prior versions and detect a replica returning version 41.
 
-## 8. Freshness của thuộc tính từ nhiều nguồn
+## 8. Freshness of attributes across multiple sources
 
-ABAC thường kết hợp nhiều hệ thống:
+ABAC frequently combines multiple systems:
 
-- IAM cấp identity, role, enabled, tenant membership.
-- HR cung cấp department, employment status, manager.
-- Billing DB cung cấp invoice status, amount, creator.
-- Document service cung cấp owner, classification, lifecycle status.
-- Device/risk service cung cấp assurance, device posture, risk score.
-- Policy store cung cấp policy version và thời điểm hiệu lực.
+- IAM provides identity, roles, enabled flag, tenant membership.
+- HR provides department, employment status, manager.
+- Billing DB provides invoice status, amount, creator.
+- Document service provides owner, classification, lifecycle status.
+- Device/risk service provides assurance, device posture, risk score.
+- Policy store provides policy version and effective time.
 
-Một quyết định có thể nhận subject.enabled ở version 42, tenant membership ở version 40 và invoice.status ở version 91. **Một attribute mới không làm toàn bộ snapshot mới**.
+One decision might receive `subject.enabled` at version 42, `tenantMembership` at version 40, and `invoice.status` at version 91. **One fresh attribute does not make the whole snapshot fresh.**
 
-### 8.1. Snapshot và consistency vector
+### 8.1. Snapshots and consistency vectors
 
-PIP có thể tạo một **attribute snapshot** gắn requestId và metadata của từng nguồn. Ví dụ:
+The PIP can construct an **attribute snapshot** carrying a `requestId` and per-source metadata. Example:
 
 ~~~json
 {
@@ -284,25 +284,25 @@ PIP có thể tạo một **attribute snapshot** gắn requestId và metadata c�
 }
 ~~~
 
-Snapshot giúp audit và PDP biết các giá trị nào được dùng. Tuy nhiên, version từ hai nguồn khác nhau **không thể so sánh trực tiếp** nếu không có quan hệ version chung. Version 42 của IAM không mới hơn hay cũ hơn version 91 của Billing DB chỉ vì số lớn hơn.
+Snapshots help audits and the PDP see which values were used. However, versions from two distinct sources **cannot be compared directly** without a shared versioning relationship. IAM version 42 is neither newer nor older than Billing DB version 91 just because the number is smaller.
 
-Khi policy cần đồng bộ nhiều nguồn tại một mốc nghiệp vụ, cần correlation ID, transaction boundary, causal token hoặc quy trình phát hành trạng thái rõ ràng. Nếu không có cơ chế đó, đừng giả vờ rằng một snapshot là transaction nhất quán toàn hệ thống.
+When policy requires multiple sources to align at a business milestone, use correlation IDs, transaction boundaries, causal tokens, or explicit state-publishing workflows. Without such mechanisms, never pretend a snapshot represents a globally consistent transaction.
 
-### 8.2. Bất đồng giữa các nguồn
+### 8.2. Disagreements between sources
 
-Ví dụ IAM cho membership active nhưng Tenant service báo suspended. Trước tiên phải xác định **nguồn nào có thẩm quyền** cho thuộc tính cụ thể. Policy không nên tùy tiện chọn giá trị thuận lợi nhất. Nếu không thể phân giải mâu thuẫn trong contract, trả trạng thái không xác định và không Permit hành động nhạy cảm.
+Suppose IAM reports membership active while the Tenant service reports suspended. First, determine **which source is authoritative** for the specific attribute. Policy must not arbitrarily choose whichever value is more permissive. If conflicts cannot be resolved within the contract, return an indeterminate state and do not Permit sensitive actions.
 
 ### 8.3. Derived attributes
 
-Một thuộc tính dẫn xuất như **isFinanceApprover** có thể được tính từ department, role và tenant membership. Nếu cache derived attribute lâu hơn các thành phần đầu vào, nó có thể tiếp tục true sau khi role hoặc membership bị thu hồi.
+A derived attribute such as **isFinanceApprover** may be computed from department, role, and tenant membership. If the derived attribute is cached longer than its inputs, it can stay true after the role or membership has been revoked.
 
-Derived attribute nên mang version/dependency metadata hoặc được tính lại khi đầu vào thay đổi. Khi invalidation, cần biết dependency graph để xóa cả những giá trị dẫn xuất bị ảnh hưởng.
+Derived attributes should carry dependency/version metadata or be recomputed when inputs change. During invalidation, track the dependency graph to evict affected derived values too.
 
-## 9. Độ mới của token và session claims
+## 9. Freshness of token and session claims
 
-JWT có thể chứa role, tenant hoặc clearance. Chữ ký hợp lệ chứng minh token được issuer phát hành và chưa bị sửa; **không chứng minh mọi claim vẫn phản ánh trạng thái hiện hành**.
+A JWT can carry role, tenant, or clearance claims. A valid signature proves the issuer minted the token and it has not been tampered with; **it does not prove every claim still reflects current state**.
 
-Ví dụ token chứa:
+Example token payload:
 
 ~~~json
 {
@@ -314,52 +314,52 @@ Ví dụ token chứa:
 }
 ~~~
 
-Nếu U-17 bị loại khỏi T-ALPHA sau khi token phát hành, claim tenant có thể đã lỗi thời. Hệ thống phải định nghĩa cách xử lý:
+If U-17 is removed from T-ALPHA after the token is issued, the tenant claim becomes stale. The system must define how to handle this:
 
-- Access token có lifetime ngắn phù hợp rủi ro.
-- Introspection hoặc role/membership lookup tại server cho action nhạy cảm.
-- Permission version hoặc security stamp để phát hiện token cũ.
-- Revocation list/event hoặc session invalidation.
-- Kiểm tra lại tenant membership trước khi dùng claim làm scope.
+- Access tokens with short, risk-appropriate lifetimes.
+- Token introspection or server-side role/membership lookups for sensitive actions.
+- Permission versions or security stamps to detect outdated tokens.
+- Revocation lists/events or session invalidation.
+- Re-checking tenant membership before using a claim as scope.
 
-**Token expiration không phải cơ chế revoke tức thời.** Nếu thời gian hiệu lực token là 60 phút, thay đổi membership có thể mất đến 60 phút mới phản ánh nếu không có cơ chế khác.
+**Token expiration is not an instant revocation mechanism.** With a 60-minute token lifetime, membership changes could take up to 60 minutes to take effect unless another mechanism exists.
 
-## 10. Freshness cho từng loại policy
+## 10. Freshness per policy category
 
 ### 10.1. Tenant membership
 
-Khi user rời tenant, request mới không nên tiếp tục được cho phép dựa trên membership cache cũ ngoài giới hạn đã công bố. Cần xác định authoritative source, revoke event, maximum propagation delay và fallback khi PIP không đọc được.
+When a user leaves a tenant, new requests should not keep getting allowed via stale membership caches past the published bound. Define the authoritative source, revocation events, maximum propagation delay, and fallback behavior when the PIP is unreachable.
 
-### 10.2. Ownership và sharing
+### 10.2. Ownership and sharing
 
-Khi Document D-101 chuyển owner từ U-17 sang U-29 hoặc chia sẻ bị thu hồi, PIP phải cập nhật relationship. Cached Permit của U-17 cần được invalidated hoặc giới hạn tuổi đủ ngắn theo sensitivity. Với file confidential, có thể cần đọc quan hệ hiện hành tại thời điểm tải nội dung.
+When Document D-101 transfers ownership from U-17 to U-29 or sharing is revoked, the PIP must update relationships. U-17's cached Permits must be invalidated or given a sufficiently short TTL per sensitivity. For confidential files, reading current relationships at content-download time may be necessary.
 
 ### 10.3. Resource status
 
-Đối với action write như approve/delete, không nên chỉ tin status từ cache. PDP có thể đánh giá invoice pending, nhưng invoice đã chuyển paid trước khi API ghi. Dùng transaction hoặc conditional update kiểm tra trạng thái tại database.
+For write actions like approve/delete, do not rely solely on cached status. The PDP might evaluate an invoice as pending, while it transitions to paid before the API writes. Use transactions or conditional updates checking status in the database.
 
-### 10.4. Classification và clearance
+### 10.4. Classification and clearance
 
-Classification tăng từ internal lên confidential phải được áp dụng theo yêu cầu hiệu lực bảo mật. Nếu PIP chưa nhận metadata mới, không dùng classification cũ để mở quyền. Clearance của subject cũng cần nguồn có thẩm quyền và cơ chế revoke phù hợp.
+Escalating classification from internal to confidential must take effect according to security requirements. If the PIP has not yet received the new metadata, do not use the old classification to grant access. Subject clearance also requires an authoritative source and suitable revocation mechanism.
 
 ### 10.5. Environment attributes
 
-Device posture, network zone hoặc risk score có thể biến đổi nhanh. Một đánh giá từ đầu session có thể không đủ cho hành động nhạy cảm vài giờ sau. Xác định attribute nào cần đánh giá lại theo request, session hoặc step-up action.
+Device posture, network zone, or risk score can fluctuate rapidly. An evaluation from session start may not suffice for a sensitive operation hours later. Specify which attributes must be re-evaluated per request, per session, or upon step-up actions.
 
-### 10.6. Time-based policy
+### 10.6. Time-based policies
 
-Policy có thể dùng giờ làm việc, ngày hết hạn hoặc thời gian embargo. Phải dùng đồng hồ server đáng tin cậy, quy định timezone và boundary rõ. Không dùng timestamp do client gửi để chứng minh request nằm trong khung thời gian cho phép.
+Policies may use business hours, expiration dates, or embargo times. Use a reliable server clock with clear timezone and boundary definitions. Never use client-supplied timestamps to prove a request falls within an allowed window.
 
-## 11. TOCTOU: thuộc tính có thể đổi sau khi PDP đánh giá
+## 11. TOCTOU: attributes can change after PDP evaluation
 
-**TOCTOU (Time Of Check to Time Of Use)** xảy ra khi trạng thái được kiểm tra khác với trạng thái tại lúc thực thi.
+**TOCTOU (Time Of Check to Time Of Use)** occurs when checked state differs from state at execution time.
 
-Ví dụ:
+Example:
 
-1. 10:00:00 PIP đọc Invoice I-500 có status=pending, version 91.
-2. 10:00:01 PDP Permit invoice:approve.
-3. 10:00:02 Một request khác thanh toán invoice, status thành paid, version 92.
-4. 10:00:03 API đầu tiên vẫn UPDATE invoice theo quyết định cũ nếu không kiểm tra lại.
+1. 10:00:00 PIP reads Invoice I-500 with `status=pending`, version 91.
+2. 10:00:01 PDP returns Permit for `invoice:approve`.
+3. 10:00:02 Another request pays the invoice; `status` becomes `paid`, version 92.
+4. 10:00:03 The first API still executes UPDATE based on the stale decision unless it re-checks.
 
 ~~~mermaid
 sequenceDiagram
@@ -377,7 +377,7 @@ sequenceDiagram
     DB-->>A: Conflict / no row updated
 ~~~
 
-Một thiết kế tốt dùng **optimistic concurrency** hoặc transaction để cập nhật chỉ khi version/status vẫn như lúc kiểm tra. Ví dụ:
+A sound design uses **optimistic concurrency** or transactions to update only if version/status match what was checked. Example:
 
 ~~~sql
 UPDATE invoices
@@ -389,64 +389,64 @@ WHERE id = :invoice_id
   AND version = :expected_version;
 ~~~
 
-Nếu số hàng được cập nhật bằng 0, request không thành công và cần xử lý conflict. Tuy nhiên, câu SQL này chỉ khóa trạng thái invoice; nếu policy còn phụ thuộc membership/clearance vừa bị thu hồi, cần một chiến lược nhất quán quyền tương ứng (ví dụ version/lease hoặc kiểm tra lại trong transaction phù hợp).
+If affected rows equal 0, the request fails and must handle the conflict. However, this SQL statement locks only invoice state; if the policy also depends on membership/clearance that may have just been revoked, you need a matching permission consistency strategy (such as versions/leases or re-checking within an appropriate transaction).
 
-### 11.1. Decision lease hoặc version fence
+### 11.1. Decision leases or version fences
 
-Với một số hệ thống, PDP có thể trả **decision metadata** gồm policyVersion, attribute versions và thời hạn hiệu lực. PEP chỉ thực thi nếu:
+In some architectures, the PDP returns **decision metadata** containing `policyVersion`, attribute versions, and a validity deadline. The PEP executes only if:
 
-- Policy version đáp ứng mức tối thiểu yêu cầu.
-- Các attribute quan trọng chưa vượt maximum age.
-- Resource version chưa thay đổi.
-- Decision chưa hết hạn và gắn đúng subject/action/resource/request.
+- Policy version meets the minimum required level.
+- Critical attributes have not exceeded their maximum age.
+- Resource version has not changed.
+- Decision has not expired and binds to the exact subject/action/resource/request.
 
-Đây là một dạng **version fence**. Nó giúp PEP phát hiện quyết định cũ, nhưng chỉ hiệu quả nếu PEP có cách kiểm tra version hiện hành và nguồn phát hành version đáng tin.
+This is a form of **version fence**. It helps the PEP catch stale decisions, though only if the PEP can inspect current versions and trust the version issuer.
 
-Không nên gọi một Permit có thời hạn là “ủy quyền vĩnh viễn”. Khi lease hết hạn, phải kiểm tra lại.
+Never treat a time-limited Permit as “permanent authorization.” Once the lease expires, re-evaluate.
 
-## 12. PIP: thiết kế cache và refresh
+## 12. PIP: cache and refresh design
 
-PIP nên phân biệt các trạng thái của dữ liệu:
+The PIP should distinguish data states:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| State | Meaning | Handling |
 |---|---|---|
-| **Fresh** | Đáp ứng freshness contract | Có thể cung cấp cho PDP |
-| **Stale but bounded** | Đã cũ nhưng vẫn trong giới hạn được policy cho phép | Chỉ dùng cho action/context được chấp thuận |
-| **Expired** | Vượt maximum age | Refresh hoặc không cung cấp |
-| **Unknown** | Chưa biết giá trị | Không suy đoán |
-| **Unavailable** | Nguồn không truy cập được | Indeterminate/error theo contract |
-| **Conflicting** | Nguồn có giá trị/version mâu thuẫn | Phân giải bằng source authority hoặc không Permit |
+| **Fresh** | Meets freshness contract | Can supply to PDP |
+| **Stale but bounded** | Aged, yet within policy-approved bounds | Use only for approved actions/contexts |
+| **Expired** | Exceeds maximum age | Refresh or refuse to supply |
+| **Unknown** | Value unknown | Do not guess |
+| **Unavailable** | Source unreachable | Indeterminate/error per contract |
+| **Conflicting** | Sources disagree on value/version | Resolve via source authority or do not Permit |
 
-### 12.1. Stale-while-revalidate không phải mặc định an toàn
+### 12.1. Stale-while-revalidate is not safe by default
 
-Cache có thể trả giá trị cũ ngay trong lúc làm mới nền để giảm latency. Cách này phù hợp với dữ liệu hiển thị ít nhạy cảm, nhưng nguy hiểm cho membership, permission admin, owner, classification hoặc resource status nếu policy yêu cầu giá trị hiện hành.
+A cache can serve an old value immediately while refreshing in the background to cut latency. This suits low-sensitivity display data, yet is dangerous for membership, admin permissions, owner, classification, or resource status when policy requires current values.
 
-Nếu sử dụng stale-while-revalidate, phải chỉ rõ **attribute nào**, **action nào** và **maximum stale age** được chấp nhận. Không áp dụng chung cho mọi attribute.
+If using stale-while-revalidate, specify **which attributes**, **which actions**, and **maximum stale age** are acceptable. Never apply it blanket-wide across all attributes.
 
-### 12.2. Cache theo entity và version
+### 12.2. Caching by entity and version
 
-Không cache một object permission tổng hợp thiếu metadata. Có thể cache:
+Do not cache a composite permission object stripped of metadata. You may cache:
 
-- subject membership theo (subjectId, tenantId);
-- resource metadata theo (resourceType, resourceId);
-- role/permission theo (roleId, policyVersion);
-- relationship theo (subjectId, resourceId, relation);
-- environment risk theo session/device và thời hạn.
+- subject membership by `(subjectId, tenantId)`;
+- resource metadata by `(resourceType, resourceId)`;
+- role/permission by `(roleId, policyVersion)`;
+- relationships by `(subjectId, resourceId, relation)`;
+- environment risk by session/device and expiration.
 
-Mỗi entry nên có sourceVersion, observedAt/fetchedAt và expiresAt. Cache key phải bao gồm tenant hoặc scope khi giá trị phụ thuộc tenant. Nếu thiếu scope, một giá trị của T-ALPHA có thể bị dùng cho T-BETA.
+Each entry should carry `sourceVersion`, `observedAt/fetchedAt`, and `expiresAt`. Cache keys must include tenant or scope whenever values are tenant-dependent. Without scope, a value from T-ALPHA could be served for T-BETA.
 
-### 12.3. Refresh on demand và prefetch
+### 12.3. Refresh on demand and prefetching
 
-- **Refresh on demand:** Khi cần quyết định, PIP lấy giá trị mới nếu entry stale. Đảm bảo request nằm trong deadline.
-- **Prefetch:** Nạp trước thuộc tính thường dùng để giảm latency. Cần quản lý version, invalidation và các subject/resource không còn hoạt động.
-- **Push update:** Nguồn gửi event khi thay đổi. Consumer cập nhật cache theo version.
-- **Periodic reconciliation:** Định kỳ so sánh cache với nguồn authoritative để phát hiện event bị mất.
+- **Refresh on demand:** When a decision is needed, the PIP fetches a fresh value if the entry is stale. Ensure requests finish within deadlines.
+- **Prefetching:** Preload frequently used attributes to reduce latency. Manage versions, invalidation, and inactive subjects/resources.
+- **Push updates:** Sources emit events on change; consumers update caches by version.
+- **Periodic reconciliation:** Periodically compare caches with authoritative sources to catch missed events.
 
-Kết hợp các phương pháp thường phù hợp hơn chỉ dựa vào TTL, nhưng tăng độ phức tạp. Cần đo lag và đặt hành vi khi event bus hoặc source unavailable.
+Combining these techniques usually works better than relying on TTL alone, though it adds complexity. Measure lag and define behavior when the event bus or source is unavailable.
 
-## 13. PDP: đánh giá freshness trước khi đánh giá policy
+## 13. PDP: evaluating freshness before evaluating policy
 
-PDP có thể nhận attribute envelope thay vì chỉ nhận giá trị thô:
+The PDP can receive attribute envelopes instead of raw values:
 
 ~~~json
 {
@@ -460,9 +460,9 @@ PDP có thể nhận attribute envelope thay vì chỉ nhận giá trị thô:
 }
 ~~~
 
-Ví dụ này chỉ minh họa cấu trúc. PDP cần xác minh metadata đến từ PIP đáng tin, version hợp lệ, thời gian trong giới hạn và attribute tương ứng đúng entity đang xét.
+This example only illustrates the structure. The PDP must verify metadata came from a trusted PIP, versions are valid, timestamps fall within bounds, and the attribute applies to the exact entity under evaluation.
 
-### 13.1. Pseudocode đánh giá freshness
+### 13.1. Freshness evaluation pseudocode
 
 ~~~ts
 type AttributeEnvelope<T> = {
@@ -512,100 +512,100 @@ function checkFreshness<T>(
 }
 ~~~
 
-Đây là mã giả TypeScript để giải thích contract. Trong hệ thống thật, không tin **source**, version hay timestamp chỉ vì JSON có trường đó; envelope cần được tạo bởi PIP tin cậy hoặc xác minh chữ ký/transport identity. Đồng hồ giữa source và PIP có thể lệch; cần giới hạn clock skew hoặc ưu tiên sequence/version do nguồn phát hành.
+This is TypeScript pseudocode to explain the contract. In a real system, never trust **source**, version, or timestamps just because the JSON contains those fields; envelopes must be produced by a trusted PIP or verified via signatures/transport identity. Clocks between source and PIP can skew; bound clock skew or prefer source-issued sequences/versions.
 
-### 13.2. Freshness check phải theo attribute và action
+### 13.2. Freshness checks must depend on attribute and action
 
-Một rule có thể yêu cầu:
+A rule might require:
 
-- tenant membership không quá 2 giây cũ cho invoice:approve;
-- department không quá 15 phút cũ cho dashboard:read;
-- resource.status phải được kiểm tra tại DB khi update;
-- classification phải đạt version tối thiểu khi mở nội dung confidential.
+- tenant membership no older than 2 seconds for `invoice:approve`;
+- department no older than 15 minutes for `dashboard:read`;
+- `resource.status` checked at the DB on updates;
+- classification meeting a minimum version when opening confidential content.
 
-Các con số trên là ví dụ minh họa. Khi attribute stale, PDP có thể yêu cầu PIP refresh; nếu không lấy được giá trị đủ mới trước deadline, PDP trả Indeterminate hoặc lỗi tương đương. **Không hạ tiêu chuẩn freshness âm thầm để giữ availability**.
+These numbers are illustrative examples. When an attribute is stale, the PDP can ask the PIP to refresh; if a sufficiently fresh value cannot be obtained before the deadline, the PDP returns `Indeterminate` or an equivalent error. **Never silently relax freshness standards to preserve availability.**
 
-## 14. Fail closed khi freshness không đáp ứng
+## 14. Fail closed when freshness is not met
 
-Khi thuộc tính bắt buộc quá cũ, thiếu hoặc không thể xác minh, hệ thống chưa có cơ sở để trả Permit. PEP cần chặn hành động nhạy cảm.
+When a required attribute is too old, missing, or unverifiable, the system lacks grounds to return Permit. The PEP must block sensitive actions.
 
-| Trạng thái attribute | Ví dụ | Kết quả phù hợp |
+| Attribute state | Example | Appropriate outcome |
 |---|---|---|
-| Fresh và hợp lệ | membership active version mới | PDP tiếp tục đánh giá |
-| Stale nhưng policy cho phép trong giới hạn | department cache còn trong SLA | Có thể tiếp tục |
-| Stale vượt giới hạn | admin membership cache quá tuổi | Refresh; nếu không được thì không Permit |
-| Unknown/missing | createdBy chưa có | Indeterminate/Deny theo policy; không giả định |
-| Unavailable | IAM timeout | Không dùng Permit cũ ngoài contract |
-| Conflicting | IAM active, tenant source suspended | Phân giải authority; nếu chưa rõ thì không Permit |
-| Revoked version mới hơn cache | sourceVersion 42 revoked, cache version 41 active | Version fence/invalidation chặn version cũ |
+| Fresh and valid | Active membership at new version | PDP proceeds with evaluation |
+| Stale within policy bounds | Department cache within SLA | May proceed |
+| Stale beyond bounds | Admin membership cache expired | Refresh; if unable, do not Permit |
+| Unknown/missing | `createdBy` absent | Indeterminate/Deny per policy; never assume |
+| Unavailable | IAM timeout | Do not reuse stale Permit outside contract |
+| Conflicting | IAM active, tenant source suspended | Resolve authority; if unclear, do not Permit |
+| Revoked version newer than cache | sourceVersion 42 revoked, cache version 41 active | Version fence/invalidation blocks old version |
 
-### 14.1. Deny và Indeterminate có ngữ nghĩa khác nhau
+### 14.1. Deny and Indeterminate carry distinct semantics
 
-- **Deny:** Policy có đủ dữ liệu và xác định chủ thể không được phép.
-- **Indeterminate:** Không thể đánh giá vì thiếu hoặc không tin cậy thuộc tính, lỗi nguồn, lỗi policy hay quá hạn freshness.
-- **NotApplicable:** Không có rule áp dụng; theo combining/default policy, không tự trở thành Permit.
-- **Unavailable:** Không lấy được quyết định từ PDP/PIP trong thời hạn.
+- **Deny:** Policy had sufficient data and determined the subject is not permitted.
+- **Indeterminate:** Could not evaluate due to missing or untrusted attributes, source errors, policy errors, or freshness violations.
+- **NotApplicable:** No matching rule; per combining/default policy, never becomes Permit automatically.
+- **Unavailable:** Decision could not be obtained from PDP/PIP within timeout.
 
-Tất cả trạng thái không tạo ra Permit hợp lệ đều phải ngăn thực thi, nhưng audit/HTTP response cần phân biệt. Deny có thể trả 403; lỗi phụ thuộc/freshness có thể trả 503 theo hợp đồng API. Không ghi lỗi nguồn thành “user không có quyền” nếu điều đó làm sai số liệu vận hành.
+All states other than a valid Permit must block execution, yet audits and HTTP responses should distinguish them. Deny may return 403; dependency/freshness failures may return 503 per API contract. Avoid recording source failures as “user lacks permission” if that distorts operational metrics.
 
-### 14.2. Không dùng stale value làm fallback tự động
+### 14.2. Never auto-fallback to stale values
 
-Nếu PIP không kết nối được, không có nghĩa có thể lấy bất kỳ cache nào rồi dùng. Chỉ được dùng **last-known-good attribute** khi freshness contract của attribute và action cụ thể cho phép, nguồn/version đã xác minh và chưa có revoke/invalidating event mới hơn.
+If the PIP cannot reach a source, that does not justify grabbing any cached value. A **last-known-good attribute** may be used only when the freshness contract for that specific attribute and action permits it, source/version is verified, and no newer revocation/invalidation event exists.
 
-Với quyền admin, tenant membership, classification cao hoặc hành động ghi nhạy cảm, lựa chọn an toàn thường là không Permit khi không xác minh được độ mới cần thiết.
+For admin privileges, tenant membership, high classifications, or sensitive write actions, the safe choice is usually to withhold Permit whenever required freshness cannot be verified.
 
-## 15. Freshness trong truy vấn collection và batch
+## 15. Freshness in collection queries and batch operations
 
-Một màn hình list có thể đánh giá quyền trên hàng nghìn tài liệu. Nếu PIP lấy từng attribute riêng lẻ, độ trễ và nguy cơ snapshot không nhất quán tăng lên.
+A list screen may evaluate access over thousands of documents. Fetching each attribute individually increases latency and the risk of inconsistent snapshots.
 
-### 15.1. Batch fetch có version
+### 15.1. Versioned batch fetches
 
-PIP có thể đọc theo batch các owner, classification và tenant membership cần thiết, nhưng phải trả metadata cho từng giá trị. Không dùng một timestamp chung để tuyên bố mọi attribute đều fresh nếu chúng đến từ replica/nguồn khác nhau.
+The PIP can batch-read required owners, classifications, and tenant memberships, provided it returns per-value metadata. Never apply a single shared timestamp to claim all attributes are fresh when they came from different replicas or sources.
 
-### 15.2. Lọc trước phân trang
+### 15.2. Filter before pagination
 
-Query phải lọc theo tenant/visibility trước khi tính total, facet hoặc trang kết quả. Nếu dữ liệu quyền thay đổi trong khi pagination, cursor nên gắn với scope/version thích hợp hoặc query phải re-evaluate. Không để total count tiết lộ các tài liệu đã bị thu hồi quyền.
+Queries must filter by tenant/visibility before computing totals, facets, or page slices. If permissions change during pagination, cursors should bind to appropriate scopes/versions or re-evaluate queries. Never let total counts reveal documents whose access was revoked.
 
-### 15.3. Bulk action
+### 15.3. Bulk actions
 
-Với bulk approve, mỗi invoice có thể có status/creator khác nhau. Một Permit ở cấp collection không đủ nếu policy phụ thuộc thuộc tính từng invoice. Có thể đánh giá từng item hoặc dùng batch decision có kết quả riêng và bảo đảm dữ liệu không đổi trước lúc ghi.
+For bulk approve, each invoice can have a different status or creator. A collection-level Permit is insufficient when policy depends on per-invoice attributes. Evaluate each item or use a batch decision with per-item results and ensure data does not change before writes.
 
-**Partial success** hay **all-or-nothing** phải được đặc tả. Nếu một phần item bị stale hoặc không đánh giá được, không âm thầm xử lý tất cả như được phép.
+**Partial success** vs. **all-or-nothing** must be specified. If some items are stale or cannot be evaluated, never silently process all items as allowed.
 
-## 16. Event ordering, clock skew và distributed systems
+## 16. Event ordering, clock skew, and distributed systems
 
-Freshness phức tạp hơn khi có event bất đồng bộ, replica và nhiều vùng.
+Freshness grows more complex with asynchronous events, replicas, and multiple regions.
 
-### 16.1. Event đến sai thứ tự
+### 16.1. Out-of-order events
 
-Giả sử membership version 42 là revoked, nhưng event version 41 active đến muộn. Consumer phải bỏ qua event cũ hơn current version. Dùng sequence/version tăng đơn điệu và xử lý idempotent.
+Suppose membership version 42 is revoked, yet an older version-41 active event arrives late. The consumer must discard events older than the current version. Use monotonically increasing sequences/versions and idempotent handling.
 
 ### 16.2. Clock skew
 
-Nếu source A ghi updatedAt 10:00:05 nhưng source B có đồng hồ nhanh hơn 4 giây, so timestamp trực tiếp có thể sai. Cần đồng bộ clock, chấp nhận clock-skew bound, hoặc dùng version/causal ordering thay vì chỉ timestamp.
+If source A records `updatedAt` 10:00:05 while source B's clock runs 4 seconds fast, direct timestamp comparison can fail. Synchronize clocks, enforce clock-skew bounds, or use versions/causal ordering instead of timestamps alone.
 
 ### 16.3. Replica lag
 
-PIP vừa refresh từ read replica nhưng replica chưa nhận transaction revoke. fetchedAt mới nhưng sourceVersion cũ. Contract có thể yêu cầu **minimum version** hoặc đọc từ primary/quorum cho action nhạy cảm.
+The PIP just refreshed from a read replica that has not yet received the revocation transaction. `fetchedAt` is fresh, yet `sourceVersion` is stale. Contracts may require a **minimum version** or primary/quorum reads for sensitive actions.
 
 ### 16.4. Multi-region
 
-Hai region có thể nhận event khác thời điểm. Một vùng đã revoke membership, vùng kia vẫn cache active. Nếu yêu cầu bảo mật đòi hiệu lực toàn cục nhanh, cần cơ chế revoke có ưu tiên, version fence toàn cục hoặc tạm chặn action nhạy cảm ở vùng chưa đồng bộ.
+Two regions can receive events at different times: one region revoked membership while another still caches active. If security requires rapid global effect, implement prioritized revocations, global version fences, or temporarily block sensitive actions in unsynchronized regions.
 
-### 16.5. Event bus mất hoặc chậm
+### 16.5. Lost or delayed event buses
 
-Event invalidation là tối ưu cập nhật, không nên là cơ chế duy nhất nếu mất event có thể mở quyền vô thời hạn. TTL tối đa, reconciliation và alert theo consumer lag giúp đặt giới hạn. Với revoke quan trọng, có thể cần synchronous path hoặc kill switch.
+Event invalidation optimizes updates, yet cannot be the sole mechanism if a lost event leaves access open indefinitely. Maximum TTLs, reconciliation, and consumer-lag alerts enforce bounds. Critical revocations may need synchronous paths or a kill switch.
 
-## 17. Ví dụ thực hành: kiểm tra freshness trước khi cho phép duyệt invoice
+## 17. Practical example: verifying freshness before allowing invoice approval
 
-Giả sử policy yêu cầu:
+Suppose the policy requires:
 
-- Subject đang enabled.
-- Subject có invoice:approve trong tenant của invoice.
-- Membership tenant phải còn hiệu lực và đủ mới.
-- Invoice ở trạng thái pending.
-- Người duyệt không phải creator.
-- Các thuộc tính bắt buộc phải đến từ nguồn tin cậy.
+- Subject is enabled.
+- Subject holds `invoice:approve` in the invoice's tenant.
+- Tenant membership is active and sufficiently fresh.
+- Invoice is in `pending` status.
+- Approver is not the creator.
+- Required attributes come from trusted sources.
 
 ~~~ts
 type AttrState<T> = {
@@ -685,11 +685,11 @@ function decideInvoiceApproval(
 }
 ~~~
 
-Đây là mã minh họa cho ý tưởng freshness contract, không phải policy engine hoàn chỉnh. Các giá trị TTL chỉ để diễn giải. Hệ thống thật phải xác minh **tenantId** của invoice trùng scope membership, source identity đáng tin, version có ý nghĩa và thuộc tính được ràng buộc với đúng user/resource. Mã trên không thể tự giải quyết race sau khi trả Permit; API vẫn cần cập nhật invoice có điều kiện và kiểm tra các version/điều kiện hiện hành ở thời điểm ghi.
+This is illustrative code demonstrating freshness contracts, not a complete policy engine. TTL values are purely explanatory. Real systems must verify the invoice's **tenantId** matches membership scope, trustworthy source identities, meaningful versions, and binding of attributes to the exact user/resource. This code alone does not prevent races after returning Permit; the API still needs conditional invoice updates and current-version/condition checks at write time.
 
-### 17.1. Kiểm tra version ở điểm thực thi
+### 17.1. Checking versions at the enforcement point
 
-PDP có thể trả metadata:
+The PDP can return metadata:
 
 ~~~json
 {
@@ -706,208 +706,208 @@ PDP có thể trả metadata:
 }
 ~~~
 
-PEP có thể dùng version/resource version để phát hiện quyết định cũ. Tuy nhiên, nếu membership source đã lên version 43 revoked mà PEP không có cách biết, chỉ so snapshot với chính nó không đủ. Cần version fence hoặc kiểm tra nguồn authoritative phù hợp.
+The PEP can use attribute/resource versions to detect stale decisions. However, if the membership source has already advanced to version 43 (revoked) and the PEP has no way to learn that, comparing a snapshot against itself is insufficient. A version fence or appropriate authoritative-source check is required.
 
-## 18. Kiểm thử attribute freshness
+## 18. Testing attribute freshness
 
-Test freshness cần chứng minh không chỉ rằng giá trị mới được đọc, mà cả **giá trị cũ không còn được dùng quá giới hạn**.
+Freshness tests must prove not only that new values are read, but also that **stale values stop being used beyond limits**.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Attribute mới, đúng source, version hợp lệ | PDP có thể tiếp tục đánh giá |
-| 2 | subject.enabled cache còn active sau revoke | Không Permit theo cache quá giới hạn |
-| 3 | Tenant membership stale vượt contract | Indeterminate/blocked |
-| 4 | Owner vừa chuyển từ U-17 sang U-29 | U-17 không tiếp tục được Permit ngoài giới hạn |
-| 5 | Invoice pending chuyển paid trước UPDATE | Conditional update thất bại |
-| 6 | Classification internal chuyển confidential | Không dùng metadata cũ để mở quyền |
-| 7 | Token còn hạn nhưng membership bị revoke | Membership hiện hành chi phối theo policy |
-| 8 | PIP timeout khi refresh attribute bắt buộc | Không dùng stale value ngoài contract |
-| 9 | Attribute thiếu hoặc null | Không tự gán giá trị thuận lợi |
-| 10 | Source không nằm trong allowlist | Không tin attribute |
-| 11 | FetchedAt mới nhưng sourceVersion cũ do replica lag | Phát hiện stale qua version/watermark |
-| 12 | Event revoke đến trước event active cũ | Bỏ qua event version thấp hơn |
-| 13 | Event invalidation được phát hai lần | Consumer idempotent |
-| 14 | Event bus mất kết nối | TTL/reconciliation vẫn giới hạn stale age |
-| 15 | Clock của PIP nhanh hơn source | Clock skew được xử lý; không kết luận sai |
-| 16 | Timestamp ở tương lai | Attribute bị coi là không hợp lệ |
-| 17 | Department cache còn trong freshness contract | Được dùng cho action đã cho phép |
-| 18 | Cùng department nhưng action nhạy cảm yêu cầu lookup mới | PDP yêu cầu refresh |
-| 19 | Snapshot có version từ nhiều source | Không so sánh version không cùng namespace |
-| 20 | Derived isApprover không invalidated sau revoke | Test phát hiện và chặn derived attribute stale |
-| 21 | Cached Permit chỉ khóa theo URL | Không dùng cho principal/resource khác |
-| 22 | Cached Deny sau khi role vừa được cấp | Làm mới theo TTL/invalidation, tránh từ chối vô hạn |
-| 23 | List query có một số item stale | Không lộ item ngoài scope |
-| 24 | Bulk approve có một invoice đã paid | Item đó không được xử lý |
-| 25 | PDP đánh giá trên resource version 91, DB đã lên 92 | PEP/DB từ chối do version mismatch |
-| 26 | Revoke event đến trễ hơn SLO | Cảnh báo propagation lag |
-| 27 | Hai region có membership version khác nhau | Phát hiện drift; action nhạy cảm tuân theo fallback an toàn |
-| 28 | Policy freshness threshold được thay đổi | Regression test xác minh action từng loại |
-| 29 | Attribute envelope bị sửa sourceVersion | Integrity/authentication check phát hiện |
-| 30 | Audit một quyết định Permit | Có attribute versions, source, policy version và evaluatedAt phù hợp |
+| 1 | Fresh attributes, right source, valid version | PDP can proceed with evaluation |
+| 2 | `subject.enabled` cache still active after revoke | No Permit from cache past allowed limit |
+| 3 | Tenant membership stale beyond contract | Indeterminate/blocked |
+| 4 | Owner just transferred from U-17 to U-29 | U-17 no longer gets Permit past limit |
+| 5 | Pending invoice becomes paid before UPDATE | Conditional update fails |
+| 6 | Classification changes from internal to confidential | Old metadata not used to grant access |
+| 7 | Valid token yet membership revoked | Current membership governs per policy |
+| 8 | PIP timeout when refreshing required attribute | Do not use stale value outside contract |
+| 9 | Attribute missing or null | Never assign favorable default |
+| 10 | Source not in allowlist | Do not trust attribute |
+| 11 | Recent `fetchedAt` yet old `sourceVersion` from replica lag | Staleness caught via version/watermark |
+| 12 | Revoke event arrives before older active event | Discard event with lower version |
+| 13 | Invalidation event delivered twice | Consumer is idempotent |
+| 14 | Event bus disconnected | TTL/reconciliation still bounds staleness |
+| 15 | PIP clock ahead of source | Clock skew handled; no wrong conclusion |
+| 16 | Timestamp in the future | Attribute treated as invalid |
+| 17 | Department cache still within freshness contract | Usable for allowed actions |
+| 18 | Same department, yet sensitive action requires fresh lookup | PDP requests refresh |
+| 19 | Snapshot holds versions from multiple sources | Never compare versions across distinct namespaces |
+| 20 | Derived `isApprover` not invalidated after revoke | Test catches and blocks stale derived attribute |
+| 21 | Cached Permit keyed only by URL | Never reused for different principal/resource |
+| 22 | Cached Deny after role was just granted | Refreshed per TTL/invalidation to avoid indefinite lockout |
+| 23 | List query has some stale items | Does not leak out-of-scope items |
+| 24 | Bulk approve includes an already-paid invoice | That item is not processed |
+| 25 | PDP evaluated on resource version 91, DB already at 92 | PEP/DB rejects due to version mismatch |
+| 26 | Revoke event arrives slower than SLO | Propagation lag alert fires |
+| 27 | Two regions hold different membership versions | Drift detected; sensitive actions follow safe fallback |
+| 28 | Policy freshness threshold modified | Regression tests verify each action category |
+| 29 | Attribute envelope `sourceVersion` tampered with | Integrity/authentication check catches it |
+| 30 | Audit of a Permit decision | Records appropriate attribute versions, source, policy version, and `evaluatedAt` |
 
 ### 18.1. Fault injection
 
-Trong môi trường test, mô phỏng:
+In a test environment, simulate:
 
-- PIP trả cache cũ;
-- read replica lag;
-- event revoke bị trì hoãn;
-- event đến sai thứ tự;
+- PIP returning stale caches;
+- read-replica lag;
+- delayed revocation events;
+- out-of-order events;
 - clock skew;
-- IAM timeout;
-- membership version tăng giữa check và use;
-- resource status đổi giữa PDP Permit và DB update.
+- IAM timeouts;
+- membership version incrementing between check and use;
+- resource status changing between PDP Permit and DB update.
 
-Với mọi trường hợp không có dữ liệu đủ mới theo contract, kiểm tra **số lần thực thi hành động nhạy cảm bằng 0**. Với TOCTOU, kiểm tra DB không bị cập nhật dựa trên version cũ.
+For every case lacking sufficiently fresh data per contract, assert that **sensitive action executions equal 0**. For TOCTOU, assert the DB is never updated based on an old version.
 
-## 19. Audit và vận hành freshness
+## 19. Auditing and operating freshness
 
-Một quyết định ABAC cần đủ dấu vết để trả lời: **PDP đã dùng giá trị nào, từ nguồn nào, version nào và ở thời điểm nào?**
+An ABAC decision needs sufficient audit trail to answer: **Which values did the PDP use, from which source, at which version, and at what time?**
 
-| Trường audit | Ý nghĩa |
+| Audit field | Meaning |
 |---|---|
-| principalId / action / resourceId / tenantId | Request cụ thể |
-| policyId / policyVersion | Quy tắc được đánh giá |
-| attributeName / source | Thuộc tính và nguồn |
-| sourceVersion | Version tại nguồn |
-| observedAt / fetchedAt | Mốc thời gian liên quan |
-| freshnessState / ageMs | Fresh, stale, unknown và tuổi |
-| decision / reasonCode | Permit, Deny hoặc Indeterminate |
-| snapshotId / requestId | Liên kết dữ liệu quyết định |
-| enforcementOutcome | PEP có thực thi hay chặn |
+| `principalId` / `action` / `resourceId` / `tenantId` | Specific request |
+| `policyId` / `policyVersion` | Evaluated rule |
+| `attributeName` / `source` | Attribute and source |
+| `sourceVersion` | Version at source |
+| `observedAt` / `fetchedAt` | Relevant timestamps |
+| `freshnessState` / `ageMs` | Fresh, stale, unknown, and age |
+| `decision` / `reasonCode` | Permit, Deny, or Indeterminate |
+| `snapshotId` / `requestId` | Links decision data |
+| `enforcementOutcome` | Whether PEP executed or blocked |
 
-Không nhất thiết log toàn bộ giá trị PII hoặc classification chi tiết nếu điều đó tạo rủi ro riêng. Có thể log hash, version hoặc reason code, và lưu dữ liệu chi tiết trong kho audit được kiểm soát truy cập.
+You do not necessarily have to log raw PII or detailed classifications if doing so creates separate risks. You can log hashes, versions, or reason codes while storing detailed data in an access-controlled audit store.
 
-### 19.1. Metric cần theo dõi
+### 19.1. Metrics to monitor
 
-- P50/P95/P99 attribute age theo từng nguồn và loại attribute.
-- PIP cache hit, miss, refresh failure và stale response rate.
-- Event propagation lag, consumer lag, invalidation failure.
-- Tỷ lệ PDP trả Indeterminate vì attribute freshness.
-- Số Permit bị từ chối tại PEP do version fence/decision expiry.
-- Thời gian từ revoke effectiveAt đến lúc không còn Permit cũ.
-- Version drift giữa cache, replica và authoritative source.
-- Tỷ lệ TOCTOU conflict khi resource đổi trạng thái.
+- P50/P95/P99 attribute age by source and attribute type.
+- PIP cache hit, miss, refresh failure, and stale response rates.
+- Event propagation lag, consumer lag, invalidation failures.
+- Rate of PDP returning Indeterminate due to attribute freshness.
+- Number of Permits rejected at the PEP due to version fences/decision expiry.
+- Time from revocation `effectiveAt` until stale Permits stop occurring.
+- Version drift across caches, replicas, and authoritative sources.
+- Rate of TOCTOU conflicts when resource status changes.
 
-**Revoke propagation latency** là metric bảo mật quan trọng: đo từ lúc thu hồi có hiệu lực đến khi các PEP/PDP ngừng chấp nhận quyền cũ. Trung bình thấp nhưng P99 cao vẫn có thể tạo cửa sổ rủi ro đáng kể.
+**Revoke propagation latency** is a key security metric: it measures from when revocation takes effect until PEPs/PDPs stop honoring the old permission. A low average with a high P99 can still leave a significant exposure window.
 
-### 19.2. Runbook khi freshness vi phạm
+### 19.2. Runbook when freshness is violated
 
-1. Xác định attribute và action bị ảnh hưởng.
-2. Xác định authoritative source, current version và cache/replica version.
-3. Kiểm tra event lag, lỗi consumer, read replica lag và clock.
-4. Xác nhận PEP đang chặn action khi vượt freshness contract.
-5. Invalidate hoặc refresh cache theo quy trình; không sửa tay dữ liệu quyền thiếu audit.
-6. Kiểm tra các quyết định Permit trong cửa sổ stale và đánh giá truy cập đã xảy ra.
-7. Khôi phục đồng bộ, chạy regression/fault-injection test và ghi post-incident review.
+1. Identify affected attributes and actions.
+2. Identify authoritative source, current version, and cache/replica versions.
+3. Check event lag, consumer failures, read-replica lag, and clocks.
+4. Confirm the PEP is blocking actions when freshness contracts are breached.
+5. Invalidate or refresh caches per procedure; never manually edit permission data without an audit trail.
+6. Inspect any Permit decisions issued during the stale window and assess actual access that occurred.
+7. Restore synchronization, run regression/fault-injection tests, and write a post-incident review.
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-### Lỗi 1: Cho rằng vừa fetch là fresh
+### Mistake 1: Assuming recently fetched means fresh
 
-PIP vừa đọc một replica đang lag và nhận lại giá trị cũ. **FetchedAt mới không thay thế sourceVersion/watermark**.
+The PIP may have just queried a lagging replica and received a stale value. **A recent `fetchedAt` does not replace `sourceVersion`/watermarks.**
 
-### Lỗi 2: Dùng cùng TTL cho mọi attribute
+### Mistake 2: Using the same TTL for every attribute
 
-Department và admin membership có rủi ro khác nhau. **TTL cần theo attribute × action × sensitivity**, không theo tiện lợi của cache.
+Department and admin membership carry different risks. **TTLs must match attribute × action × sensitivity**, not cache convenience.
 
-### Lỗi 3: Tin JWT còn hạn là role còn hiệu lực
+### Mistake 3: Trusting an unexpired JWT as proof of active roles
 
-JWT có thể vẫn hợp lệ sau khi user bị revoke. Cần token lifetime, lookup/version/revocation phù hợp.
+A JWT can remain valid after a user has been revoked. You need appropriate token lifetimes, lookups, versions, or revocation checks.
 
-### Lỗi 4: Dùng stale-while-revalidate cho mọi policy
+### Mistake 4: Using stale-while-revalidate for every policy
 
-Trả membership cũ để giảm latency có thể giữ quyền sau thu hồi. Chỉ dùng stale value khi contract cho phép cụ thể.
+Serving stale membership to cut latency can preserve access after revocation. Use stale values only when the contract explicitly allows it.
 
-### Lỗi 5: Chỉ dựa vào event invalidation
+### Mistake 5: Relying solely on event invalidation
 
-Event bus có thể mất hoặc trễ. Cần version, TTL tối đa, reconciliation và cảnh báo.
+Event buses can lose or delay messages. Versions, maximum TTLs, reconciliation, and alerts are needed.
 
-### Lỗi 6: Không xử lý event sai thứ tự
+### Mistake 6: Failing to handle out-of-order events
 
-Event active cũ đến sau revoke mới có thể làm sống lại quyền. Consumer phải kiểm tra monotonic version.
+An older active event arriving after a newer revoke can resurrect permissions. Consumers must enforce monotonic version checks.
 
-### Lỗi 7: Coi các timestamp từ nhiều service có thể so sánh trực tiếp
+### Mistake 7: Assuming timestamps from different services are directly comparable
 
-Clock skew và nguồn tạo timestamp khác nhau khiến kết luận freshness sai. Dùng version/sequence hoặc clock-skew bound.
+Clock skew and differing timestamp origins lead to wrong freshness conclusions. Use versions/sequences or clock-skew bounds.
 
-### Lỗi 8: Kiểm tra quyền một lần rồi ghi tùy ý
+### Mistake 8: Checking permissions once and writing unconditionally
 
-Resource status/owner có thể đổi sau Permit. Cần conditional update/transaction và kiểm tra lại thuộc tính quan trọng.
+Resource status/owner can change after Permit. Conditional updates/transactions and re-checks of critical attributes are required.
 
-### Lỗi 9: Gộp missing, false và unavailable
+### Mistake 9: Conflating missing, false, and unavailable
 
-Không có membership, membership=false và không đọc được membership là ba trạng thái khác nhau. Không diễn giải lỗi fetch thành một giá trị hợp lệ.
+Absent membership, `membership=false`, and inability to read membership are three distinct states. Never interpret a fetch error as a valid attribute value.
 
-### Lỗi 10: Audit chỉ lưu Permit/Deny
+### Mistake 10: Auditing only Permit/Deny
 
-Không có source/version/age thì khó giải thích vì sao PDP dùng dữ liệu cũ. Lưu metadata freshness phù hợp.
+Without source/version/age, it is hard to explain why the PDP used stale data. Record appropriate freshness metadata.
 
-### Lỗi 11: Derived attribute không có dependency tracking
+### Mistake 11: Derived attributes lacking dependency tracking
 
-isApprover có thể stale sau khi role thay đổi. Theo dõi nguồn đầu vào và invalidate các giá trị dẫn xuất.
+`isApprover` can go stale after a role changes. Track input sources and invalidate derived values.
 
-### Lỗi 12: Không đặt SLO thu hồi
+### Mistake 12: Having no revocation SLO
 
-“Eventual consistency” không có giới hạn đo được khiến quyền cũ có thể tồn tại quá lâu. Xác định maximum revocation delay và giám sát P99.
+“Eventual consistency” without a measurable bound leaves old permissions alive too long. Define maximum revocation delay and monitor P99.
 
-## 21. Bài tập tình huống
+## 21. Scenario exercise
 
-Một SaaS có policy:
+A SaaS product has a policy:
 
-> User được đọc tài liệu nếu đang là thành viên tenant, clearance của user đủ cao so với classification của tài liệu, và tài liệu chưa bị thu hồi.
+> Users may read a document if they are an active tenant member, their clearance is high enough for the document's classification, and the document has not been recalled.
 
-Các nguồn:
+Sources:
 
-- IAM cung cấp enabled, clearance và membership.
-- Document DB cung cấp classification và status.
-- PIP cache IAM 30 giây, Document metadata 10 giây.
-- Event bus phát MembershipRevoked và ClassificationChanged.
-- Hai PDP replica ở hai region.
+- IAM provides `enabled`, `clearance`, and `membership`.
+- Document DB provides `classification` and `status`.
+- PIP caches IAM for 30 seconds and Document metadata for 10 seconds.
+- Event bus emits `MembershipRevoked` and `ClassificationChanged`.
+- Two PDP replicas run in two regions.
 
-Một user bị xóa membership lúc 10:00:00. Event đến region A lúc 10:00:02, region B lúc 10:00:12. Trong khi đó user gọi API ở region B lúc 10:00:05. PIP region B còn membership active trong cache.
+A user's membership is removed at 10:00:00. The event reaches region A at 10:00:02 and region B at 10:00:12. Meanwhile, the user calls the API in region B at 10:00:05. Region B's PIP still has active membership in cache.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tại sao policy có thể đúng nhưng kết quả ở region B vẫn sai?
-2. Cache 30 giây có đáp ứng yêu cầu thu hồi không? Cần thông tin nào để kết luận?
-3. Làm sao phát hiện fetchedAt mới nhưng sourceVersion cũ?
-4. Nên xử lý request nhạy cảm ở region B thế nào khi chưa nhận revoke event?
-5. Nếu classification chuyển confidential mà event bị mất, hệ thống dự phòng nào phát hiện?
-6. Audit cần ghi gì để điều tra một Permit trong cửa sổ stale?
+1. Why can the policy be correct while region B still produces the wrong result?
+2. Does a 30-second cache satisfy the revocation requirement? What information is needed to decide?
+3. How can you detect a recent `fetchedAt` paired with an old `sourceVersion`?
+4. How should sensitive requests in region B be handled before the revoke event arrives?
+5. If classification changes to confidential and the event is lost, what backup mechanism catches it?
+6. What should audits record to investigate a Permit issued during a stale window?
 
-**Gợi ý lời giải:**
+**Suggested answers:**
 
-1. PDP region B đánh giá bằng membership cache cũ; dữ liệu không còn phản ánh trạng thái effectiveAt.
-2. Cần biết maximum tolerated revocation delay, nguồn cache, replica lag, event propagation và cách PEP kiểm tra version. TTL 30 giây có thể vượt SLO.
-3. So sourceVersion với minimum version/watermark của authoritative source, không chỉ timestamp fetch.
-4. Nếu action yêu cầu membership hiện hành và không thể xác minh, không Permit; refresh/đọc authoritative source hoặc trả lỗi tạm thời.
-5. TTL tối đa, reconciliation, version comparison, event lag alert và truy vấn kiểm tra định kỳ.
-6. Principal, action, resource, tenant, policy version, attribute value/state hoặc hash, source, sourceVersion, observedAt/fetchedAt, age, region, decision và requestId.
+1. Region B's PDP evaluated using a stale membership cache; the data no longer reflects the `effectiveAt` state.
+2. You need to know the maximum tolerated revocation delay, cache source, replica lag, event propagation, and how the PEP checks versions. A 30-second TTL may exceed the SLO.
+3. Compare `sourceVersion` against the authoritative source's minimum version/watermark, not just the fetch timestamp.
+4. If the action requires current membership and it cannot be verified, do not Permit; refresh/read the authoritative source or return a temporary error.
+5. Maximum TTL, reconciliation, version comparison, event-lag alerts, and periodic verification queries.
+6. Principal, action, resource, tenant, policy version, attribute value/state or hash, source, `sourceVersion`, `observedAt/fetchedAt`, age, region, decision, and `requestId`.
 
-## 22. Checklist triển khai Attribute freshness
+## 22. Attribute freshness implementation checklist
 
-- [ ] Liệt kê mọi attribute subject/resource/action/context mà policy sử dụng.
-- [ ] Xác định authoritative source và owner cho từng attribute.
-- [ ] Phân biệt effectiveAt, source updatedAt, observedAt và fetchedAt.
-- [ ] Gắn sourceVersion/sequence hoặc watermark có ý nghĩa.
-- [ ] Đặt freshness contract theo attribute × action × resource sensitivity.
-- [ ] TTL có giới hạn đo được và không vượt maximum revocation delay.
-- [ ] Cache key bao gồm subject/resource/tenant scope khi cần.
-- [ ] Event invalidation có outbox, retry, idempotency và monotonic version check.
-- [ ] Có reconciliation để phát hiện event bị mất hoặc replica lag.
-- [ ] Derived attributes có dependency tracking và invalidation.
-- [ ] JWT/session claims có cơ chế xử lý revoke và version.
-- [ ] PIP phân biệt fresh, stale, expired, unknown, unavailable và conflicting.
-- [ ] PDP không dùng attribute quá cũ cho action nhạy cảm.
-- [ ] PEP không thực thi khi thiếu Permit đáng tin cậy.
-- [ ] Write action kiểm tra trạng thái/version tại điểm ghi để chống TOCTOU.
-- [ ] Batch/list/export áp dụng freshness theo từng resource và không lộ count/facet.
-- [ ] Multi-region có SLO propagation và cách xử lý version drift.
-- [ ] Audit ghi policy version, attribute source/version/age và requestId phù hợp.
-- [ ] Metric theo dõi stale rate, event lag, revoke latency và Indeterminate.
-- [ ] Fault-injection test gồm cache stale, event mất/sai thứ tự, clock skew và replica lag.
+- [ ] List all subject/resource/action/context attributes used by policies.
+- [ ] Identify authoritative sources and owners for each attribute.
+- [ ] Distinguish `effectiveAt`, source `updatedAt`, `observedAt`, and `fetchedAt`.
+- [ ] Attach meaningful `sourceVersion`/sequences or watermarks.
+- [ ] Define freshness contracts by attribute × action × resource sensitivity.
+- [ ] Ensure TTLs have measurable bounds not exceeding maximum revocation delay.
+- [ ] Include subject/resource/tenant scope in cache keys where needed.
+- [ ] Implement event invalidation with outbox, retries, idempotency, and monotonic version checks.
+- [ ] Put reconciliation in place to catch lost events or replica lag.
+- [ ] Track dependencies and invalidate derived attributes.
+- [ ] Handle revocation and versioning for JWT/session claims.
+- [ ] Have PIP distinguish fresh, stale, expired, unknown, unavailable, and conflicting states.
+- [ ] Ensure PDP refuses overly stale attributes for sensitive actions.
+- [ ] Ensure PEP blocks execution whenever a trustworthy Permit is absent.
+- [ ] Verify status/version at write time for write actions to prevent TOCTOU.
+- [ ] Enforce per-resource freshness in batch/list/export without leaking counts/facets.
+- [ ] Define multi-region propagation SLOs and version-drift handling.
+- [ ] Record policy version, attribute source/version/age, and `requestId` appropriately in audits.
+- [ ] Monitor stale rates, event lag, revoke latency, and Indeterminate metrics.
+- [ ] Run fault-injection tests covering stale caches, lost/out-of-order events, clock skew, and replica lag.
 
-## Ghi nhớ
+## Key takeaways
 
-**Attribute freshness là yêu cầu bảo đảm thuộc tính ABAC vẫn phản ánh trạng thái có hiệu lực khi PDP dùng nó để quyết định.** Một giá trị vừa được fetch chưa chắc mới nếu replica còn lag; một JWT hợp lệ chưa chắc membership còn hiệu lực; một Permit vừa được trả chưa chắc resource vẫn ở trạng thái cũ khi PEP ghi dữ liệu. Hãy xác định authoritative source, version và freshness contract theo từng attribute/action; kết hợp TTL, event invalidation, reconciliation và version fence; phân biệt stale với missing/unavailable; kiểm tra lại tại điểm ghi để chống TOCTOU. Khi không thể xác minh thuộc tính bắt buộc đủ mới, **không cấp Permit dựa trên dữ liệu cũ ngoài contract**.
+**Attribute freshness is the requirement that ABAC attributes still reflect effective state when the PDP uses them to make a decision.** A freshly fetched value is not necessarily fresh if a replica lags; a valid JWT does not guarantee membership is still active; a just-returned Permit does not guarantee the resource remains unchanged when the PEP writes. Define authoritative sources, versions, and freshness contracts per attribute/action; combine TTLs, event invalidation, reconciliation, and version fences; distinguish stale from missing/unavailable; and re-check at write time to prevent TOCTOU. Whenever required attributes cannot be verified as sufficiently fresh, **never grant Permit from stale data outside the contract**.

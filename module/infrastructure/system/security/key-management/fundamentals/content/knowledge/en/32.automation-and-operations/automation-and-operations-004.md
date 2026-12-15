@@ -1,60 +1,60 @@
 # Key deployment pipeline
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của pipeline triển khai key trong vòng đời quản lý khóa mật mã.
-- Phân biệt triển khai key resource với triển khai ứng dụng có tham chiếu tới key.
-- Mô hình hóa key specification và desired state dưới dạng cấu hình có kiểm soát.
-- Xây dựng các bước validate, approve, provision, bind permission, deploy và verify.
-- Dùng workload identity và credential ngắn hạn cho CI/CD thay cho secret tĩnh.
-- Tích hợp KMS/HSM, IaC, Kubernetes và Java runtime mà không đưa raw key vào artifact hoặc configuration.
-- Thiết kế idempotency, retry, rollback, rotation và drift detection.
-- Bảo đảm audit, separation of duties, kiểm thử và runbook cho vận hành production.
+- Explain the role of a key deployment pipeline in the cryptographic key management lifecycle.
+- Distinguish deploying a key resource from deploying an application that references a key.
+- Model key specifications and desired state as controlled configuration.
+- Build the validate, approve, provision, bind permissions, deploy, and verify stages.
+- Use workload identity and short-lived credentials for CI/CD instead of static secrets.
+- Integrate KMS/HSM, IaC, Kubernetes, and Java runtimes without placing raw keys into artifacts or configurations.
+- Design idempotency, retries, rollback, rotation, and drift detection.
+- Ensure auditing, separation of duties, testing, and runbooks for production operations.
 
-## 1. Key deployment pipeline là gì?
+## 1. What is a key deployment pipeline?
 
-Key deployment pipeline là quy trình tự động, có kiểm soát để đưa một key resource vào trạng thái sẵn sàng phục vụ một workload. Quy trình có thể bao gồm kiểm tra yêu cầu, phê duyệt, tạo hoặc import key, áp dụng policy, cấp quyền cho workload, triển khai tham chiếu key và xác minh hoạt động.
+A key deployment pipeline is an automated, controlled workflow for bringing a key resource into a state ready to serve a workload. The workflow can include request validation, approval, key creation or import, policy enforcement, granting workload permissions, deploying key references, and verifying operation.
 
-Pipeline này thuộc phạm vi quản lý vòng đời khóa. Nó kết nối quy trình phát triển phần mềm với KMS/HSM, IAM, hệ thống cấu hình, audit và vận hành. Mục tiêu là tạo ra trạng thái nhất quán, có thể tái lập và truy vết được.
+This pipeline falls within key lifecycle management. It connects the software development lifecycle with the KMS/HSM, IAM, configuration management systems, auditing, and operations. The goal is to produce a consistent, reproducible, and traceable state.
 
-Triển khai key không có nghĩa chép raw key vào máy chủ ứng dụng. Trong nhiều kiến trúc, pipeline chỉ tạo key trong KMS/HSM, sau đó cấp cho ứng dụng một key ID, alias hoặc URI để yêu cầu phép toán được phép. Key material tiếp tục nằm trong cryptographic boundary.
+Deploying a key does not mean copying a raw key onto application servers. In many architectures, the pipeline simply creates the key in the KMS/HSM and then provides the application with a key ID, alias, or URI to request permitted operations. The key material stays inside the cryptographic boundary.
 
-## 2. Phân biệt triển khai key và triển khai ứng dụng
+## 2. Distinguishing key deployment from application deployment
 
-Hai pipeline có liên quan nhưng quản lý các tài sản khác nhau:
+The two pipelines are related but manage different assets:
 
-| Pipeline | Đầu vào chính | Kết quả |
+| Pipeline | Primary inputs | Outputs |
 |---|---|---|
 | Key deployment | Key specification, owner, purpose, policy, environment | Key resource, key reference, access policy, audit evidence |
-| Application deployment | Source code, build artifact, runtime configuration | Phiên bản ứng dụng được triển khai và workload identity |
+| Application deployment | Source code, build artifact, runtime configuration | Deployed application version and workload identity |
 
-Ứng dụng có thể được deploy nhiều lần mà không cần tạo key mới mỗi lần. Ngược lại, key có thể được provision hoặc rotate độc lập với release ứng dụng. Cần version hóa key reference và cấu hình để hai quy trình phối hợp mà không buộc key material đi theo artifact.
+An application can be deployed many times without needing a new key each time. Conversely, a key can be provisioned or rotated independently of application releases. Version key references and configurations so both workflows coordinate without forcing key material to travel alongside build artifacts.
 
-## 3. Desired state và actual state
+## 3. Desired state and actual state
 
-Pipeline thường bắt đầu từ một mô tả desired state: key nào cần tồn tại, thuộc owner nào, dùng thuật toán gì, purpose nào, được phép thực hiện operation nào và workload nào được sử dụng.
+The pipeline typically starts from a desired state description: which keys must exist, who owns them, which algorithm they use, their purpose, which operations are permitted, and which workloads may use them.
 
-Actual state là trạng thái thật của KMS/HSM và hệ thống IAM: key resource đã tồn tại chưa, version nào active, attributes ra sao, policy có đúng không và workload có quyền thực tế nào.
+Actual state is the real state in the KMS/HSM and IAM system: whether the key resource exists, which version is active, what its attributes are, whether policies match, and what effective permissions workloads hold.
 
-Automation so sánh hai trạng thái và thực hiện thay đổi cần thiết. Nếu key đã tồn tại với cấu hình đúng, pipeline nên nhận diện trạng thái đó thay vì tạo key thứ hai. Nếu actual state lệch policy, pipeline cần báo drift hoặc đưa resource về trạng thái an toàn theo quy trình được phê duyệt.
+Automation compares both states and applies necessary changes. If a key already exists with the right configuration, the pipeline should recognize that state rather than creating a second key. If actual state drifts from policy, the pipeline needs to report drift or return the resource to a safe state following an approved process.
 
-Không nên tự động sửa mọi khác biệt một cách mù quáng. Một key đang được dùng để giải mã dữ liệu cũ có thể không được phép destroy chỉ vì manifest mới không còn khai báo nó.
+Do not blindly auto-remediate every discrepancy. A key still used to decrypt legacy data may not be eligible for destruction simply because a new manifest no longer declares it.
 
-## 4. Các thành phần và ranh giới tin cậy
+## 4. Components and trust boundaries
 
-Một pipeline triển khai key có thể gồm:
+A key deployment pipeline may include:
 
-- Requester khai báo nhu cầu và owner.
-- Source repository lưu manifest/policy đã review.
-- CI runner kiểm tra cấu hình và build artifact.
-- Policy engine xác thực algorithm, key size, purpose và environment.
-- Approver xác nhận thao tác nhạy cảm.
-- Provisioning service gọi KMS/HSM để tạo hoặc import key.
-- IAM/policy service cấp quyền cho workload identity.
-- Deployment system đưa key reference vào runtime configuration.
-- Audit/monitoring lưu bằng chứng và phát hiện bất thường.
+- Requester declaring the requirement and owner.
+- Source repository storing reviewed manifests/policies.
+- CI runner checking configurations and building artifacts.
+- Policy engine validating algorithm, key size, purpose, and environment.
+- Approver confirming sensitive actions.
+- Provisioning service calling KMS/HSM to create or import keys.
+- IAM/policy service granting permissions to workload identities.
+- Deployment system delivering key references into runtime configurations.
+- Audit/monitoring storing evidence and detecting anomalies.
 
 ```mermaid
 flowchart TD
@@ -74,156 +74,156 @@ flowchart TD
     VER --> AUD
 ```
 
-CI runner không nên có quyền rộng để export mọi key. Provisioning identity, workload identity, policy administrator và auditor cần được tách theo nhiệm vụ.
+CI runners should not have broad privileges to export arbitrary keys. Provisioning identity, workload identity, policy administrator, and auditor must be separated by duty.
 
-## 5. Key specification và manifest
+## 5. Key specification and manifest
 
-Manifest mô tả yêu cầu tạo và vận hành key. Những trường thường cần có:
+The manifest describes requirements for creating and operating a key. Commonly needed fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `keyName` / `keyAlias` | Tên định danh dễ quản trị |
-| `environment` | Development, staging hoặc production |
-| `owner` | Team/service chịu trách nhiệm |
-| `purpose` | Mục đích nghiệp vụ và cryptographic purpose |
-| `keyType` | Symmetric, asymmetric, HMAC hoặc loại phù hợp |
-| `algorithm` / `keySize` | Thuật toán và strength được yêu cầu |
+| `keyName` / `keyAlias` | Management-friendly identifier name |
+| `environment` | Development, staging, or production |
+| `owner` | Accountable team/service |
+| `purpose` | Business purpose and cryptographic purpose |
+| `keyType` | Symmetric, asymmetric, HMAC, or appropriate type |
+| `algorithm` / `keySize` | Required algorithm and strength |
 | `allowedUsages` | Encrypt, decrypt, sign, verify, wrap, unwrap, derive |
-| `origin` | Generated, imported hoặc derived |
-| `exportable` | Có cho phép export theo policy hay không |
-| `rotationPolicy` | Chu kỳ hoặc điều kiện rotation |
-| `region` / `partition` | Vị trí KMS/HSM được phép |
-| `workloadIdentity` | Principal được phép sử dụng key |
-| `retention` | Quy tắc giữ, disable và destruction |
+| `origin` | Generated, imported, or derived |
+| `exportable` | Whether export is permitted per policy |
+| `rotationPolicy` | Rotation period or conditions |
+| `region` / `partition` | Permitted KMS/HSM location |
+| `workloadIdentity` | Principal permitted to use the key |
+| `retention` | Rules for retention, disabling, and destruction |
 
-Manifest không chứa password, PIN, raw key bytes, private key PEM, seed hoặc credential của KMS. Các giá trị secret đầu vào cho import phải đi qua quy trình riêng được bảo vệ, có wrapping và approval theo policy.
+The manifest must not contain passwords, PINs, raw key bytes, private key PEMs, seeds, or KMS credentials. Secret inputs for imports must go through a separate protected workflow with wrapping and policy approval.
 
-## 6. Version hóa manifest và thay đổi có review
+## 6. Manifest versioning and reviewed changes
 
-Manifest nên được lưu trong source control cùng lịch sử thay đổi. Pull request hoặc change request cần nêu:
+Manifests should be stored in source control with change history. Pull requests or change requests must state:
 
-- Lý do cần key mới hoặc thay đổi key hiện tại.
-- Owner, workload, tenant và data domain liên quan.
-- Thay đổi algorithm, size, usage hoặc exportability.
-- Tác động tới dữ liệu hiện hữu và khả năng tương thích.
-- Rotation, backup, recovery và retirement plan.
-- Approval của security/key owner nếu policy yêu cầu.
+- Reason for needing a new key or modifying an existing key.
+- Related owner, workload, tenant, and data domain.
+- Changes to algorithm, size, usage, or exportability.
+- Impact on existing data and compatibility.
+- Rotation, backup, recovery, and retirement plan.
+- Approval from security/key owner if required by policy.
 
-Không để CI tự suy ra purpose từ tên branch hoặc tên ứng dụng. Purpose và owner phải là dữ liệu được review và kiểm tra bằng policy.
+Do not let CI infer purpose from a branch name or application name. Purpose and owner must be explicitly reviewed and checked by policy.
 
-## 7. Policy as code và preflight validation
+## 7. Policy as code and preflight validation
 
-Trước khi gọi KMS/HSM, pipeline phải kiểm tra manifest với baseline bảo mật.
+Before calling the KMS/HSM, the pipeline must validate the manifest against security baselines.
 
-Ví dụ các rule:
+Example rules:
 
-- Chỉ cho phép algorithm và key size trong allowlist.
-- Key production phải có owner và purpose hợp lệ.
-- Signing key không được dùng cho data encryption.
-- Key nhạy cảm phải non-exportable nếu provider hỗ trợ và policy yêu cầu.
-- Workload identity phải thuộc đúng environment và tenant.
-- Region/partition phải nằm trong danh sách được phép.
-- Production key creation hoặc import có thể cần approval độc lập.
-- Rotation và retirement policy phải được khai báo.
+- Only allow algorithms and key sizes on the allowlist.
+- Production keys must have a valid owner and purpose.
+- Signing keys must not be used for data encryption.
+- Sensitive keys must be non-exportable if supported by the provider and required by policy.
+- Workload identity must belong to the proper environment and tenant.
+- Region/partition must be on the approved list.
+- Production key creation or import may require independent approval.
+- Rotation and retirement policies must be declared.
 
-Policy validation nên fail closed khi policy engine không sẵn sàng hoặc không thể xác định rule áp dụng. Không dùng cảnh báo dạng warning cho một vi phạm mà policy production yêu cầu từ chối.
+Policy validation should fail closed when the policy engine is unavailable or applicable rules cannot be determined. Do not use warnings for a violation that production policy requires rejecting.
 
-## 8. Workload identity cho CI/CD
+## 8. Workload identity for CI/CD
 
-CI runner cần xác thực với provisioning service hoặc KMS. Ưu tiên workload identity federation/OIDC hoặc cơ chế credential ngắn hạn được nền tảng hỗ trợ.
+The CI runner needs to authenticate to the provisioning service or KMS. Prefer platform-supported workload identity federation/OIDC or short-lived credential mechanisms.
 
-Lợi ích:
+Benefits:
 
-- Không phải lưu cloud access key dài hạn trong repository hoặc CI variable.
-- Credential gắn với repository, branch, environment hoặc runner identity.
-- Có thể giới hạn audience, thời hạn và permission.
-- Có thể thu hồi trust relationship mà không phải tìm mọi bản sao secret tĩnh.
+- Avoids storing long-lived cloud access keys in repositories or CI variables.
+- Credentials are bound to repository, branch, environment, or runner identity.
+- Audience, lifetime, and permissions can be restricted.
+- Trust relationships can be revoked without hunting down every copy of a static secret.
 
-Trust policy cần giới hạn chính xác issuer, subject, audience, repository/project và environment. Không chấp nhận mọi token từ một identity provider chỉ vì chữ ký token hợp lệ.
+The trust policy must strictly constrain issuer, subject, audience, repository/project, and environment. Do not accept any token from an identity provider solely because the token signature is valid.
 
-## 9. Tách provisioning identity và runtime identity
+## 9. Separating provisioning identity and runtime identity
 
-Provisioning identity tạo key resource và thay đổi policy. Runtime identity chỉ có quyền thực hiện operation cần thiết trên key cụ thể.
+The provisioning identity creates key resources and modifies policies. The runtime identity only has permissions to execute required operations on specific keys.
 
-Ví dụ:
+Example:
 
-| Identity | Quyền điển hình | Không nên có |
+| Identity | Typical permissions | Should not have |
 |---|---|---|
-| CI validation runner | Đọc manifest, chạy policy check | Export key hoặc decrypt dữ liệu production |
-| Key provisioning service | Create/import, set tags, cấu hình policy theo scope | Quyền quản trị toàn bộ cloud account |
-| Application workload | Encrypt/decrypt hoặc sign theo use case | Create, export, policy admin, destroy |
-| Key administrator | Quản lý policy và lifecycle theo approval | Tự ý sử dụng key nghiệp vụ |
-| Auditor | Đọc audit/inventory | Thay đổi key hoặc xóa evidence |
+| CI validation runner | Read manifest, run policy checks | Export keys or decrypt production data |
+| Key provisioning service | Create/import, set tags, configure scoped policies | Admin rights across the entire cloud account |
+| Application workload | Encrypt/decrypt or sign per use case | Create, export, policy admin, destroy |
+| Key administrator | Manage policies and lifecycle upon approval | Arbitrarily use business keys |
+| Auditor | Read audits/inventory | Modify keys or delete evidence |
 
-Không dùng một service account chung cho CI, runtime và quản trị. Nếu CI có quyền tạo key, quyền đó phải được giới hạn theo namespace, environment và action.
+Do not share one service account across CI, runtime, and administration. If CI has key creation privileges, those permissions must be scoped by namespace, environment, and action.
 
-## 10. Provision key trong KMS/HSM
+## 10. Provisioning keys in KMS/HSM
 
-Provisioning service gọi API hoặc provider phù hợp để tạo key. Các bước thường gồm:
+The provisioning service invokes the appropriate API or provider to create the key. Steps typically include:
 
-1. Xác thực provisioning identity.
-2. Kiểm tra policy và approval.
-3. Chọn KMS account/project, region hoặc HSM partition.
-4. Gọi create/generate với algorithm, size, purpose và attributes.
-5. Nhận key ID/reference và effective metadata.
-6. Kiểm tra trạng thái key, usage và extractability theo policy.
-7. Ghi inventory và audit event.
-8. Chỉ sau đó mới cấp quyền cho workload.
+1. Authenticate the provisioning identity.
+2. Evaluate policies and approvals.
+3. Select the KMS account/project, region, or HSM partition.
+4. Invoke create/generate with algorithm, size, purpose, and attributes.
+5. Receive the key ID/reference and effective metadata.
+6. Verify key state, usage, and extractability against policy.
+7. Write inventory and audit events.
+8. Only then grant permissions to the workload.
 
-Nếu yêu cầu key non-exportable, nên tạo key bên trong HSM/KMS và giữ raw key trong boundary. Với key import, phải có quy trình secure import riêng; không đưa private key hoặc symmetric key vào command line, build log hay manifest.
+If a non-exportable key is required, generate the key inside the HSM/KMS and keep the raw key inside the boundary. For key imports, follow a dedicated secure import procedure; never place private keys or symmetric keys into command lines, build logs, or manifests.
 
-## 11. Idempotency và tránh tạo key trùng
+## 11. Idempotency and avoiding duplicate keys
 
-CI/CD có thể retry do timeout hoặc runner bị gián đoạn. Nếu mỗi lần retry đều tạo key mới, inventory sẽ có nhiều key mồ côi và workload có thể dùng nhầm version.
+CI/CD may retry due to timeouts or interrupted runners. If every retry creates a new key, the inventory accumulates orphan keys and workloads might reference the wrong version.
 
-Thiết kế idempotent cần:
+Idempotent design requires:
 
-- Một logical key identifier ổn định theo application/environment/purpose.
-- Idempotency token hoặc request ID nếu KMS API hỗ trợ.
-- Tra cứu resource theo ID/alias trước khi tạo.
-- Kiểm tra metadata thực tế trước khi tái sử dụng key.
-- Xử lý trạng thái create pending và timeout không rõ kết quả.
-- Không tự động ghi đè hoặc destroy key hiện hữu khi spec khác.
+- A stable logical key identifier per application/environment/purpose.
+- Idempotency tokens or request IDs if supported by the KMS API.
+- Looking up resources by ID/alias before creation.
+- Checking actual metadata before reusing a key.
+- Handling pending creation states and ambiguous timeouts.
+- Never automatically overwriting or destroying an existing key when specs differ.
 
-Alias chỉ là tên tham chiếu; không phải lúc nào cũng là unique immutable ID. Lưu cả resource ID/version do KMS trả về và correlation ID của provisioning request.
+An alias is only a reference name; it is not always a unique immutable ID. Store both the resource ID/version returned by the KMS and the correlation ID of the provisioning request.
 
-## 12. Gắn tag, owner và inventory
+## 12. Tagging, ownership, and inventory
 
-Ngay khi key được tạo, pipeline nên gắn metadata quản trị:
+As soon as a key is created, the pipeline should attach governance metadata:
 
-- Owner/team và service.
-- Environment, region và tenant.
-- Purpose và data classification.
+- Owner/team and service.
+- Environment, region, and tenant.
+- Purpose and data classification.
 - Application/repository reference.
-- Change ticket hoặc approval ID.
+- Change ticket or approval ID.
 - Creation pipeline run ID.
-- Rotation schedule và lifecycle state.
+- Rotation schedule and lifecycle state.
 
-Tag hỗ trợ inventory, access review, cost allocation và incident response. Tuy nhiên, tag do caller tự khai không phải authorization boundary. Policy phải kiểm tra tag hoặc attribute từ nguồn tin cậy và ngăn principal tự sửa tag để mở rộng quyền.
+Tags support inventory, access reviews, cost allocation, and incident response. However, caller-supplied tags are not an authorization boundary. Policies must check tags or attributes from trusted sources and prevent principals from modifying tags to escalate privileges.
 
-## 13. Bind quyền cho workload
+## 13. Binding permissions to workloads
 
-Sau khi tạo key, pipeline cấp quyền sử dụng cho workload identity cụ thể. Cấp quyền theo key ID và action, ví dụ chỉ `Encrypt`/`Decrypt` hoặc chỉ `Sign`.
+After creating the key, the pipeline grants usage permissions to a specific workload identity. Grant permissions by key ID and action—for example, only `Encrypt`/`Decrypt` or only `Sign`.
 
-Với envelope encryption, workload có thể cần `GenerateDataKey` hoặc `Decrypt` trên KEK; không nhất thiết cần export KEK. Với token signing, chỉ signing service được phép gọi `Sign`, còn resource server chỉ cần public key để `Verify`.
+With envelope encryption, a workload may need `GenerateDataKey` or `Decrypt` on a KEK; it does not necessarily need to export the KEK. For token signing, only the signing service is permitted to call `Sign`, while resource servers only need the public key to `Verify`.
 
-Sau khi cấp quyền, pipeline nên kiểm tra effective policy hoặc gọi một operation kiểm thử an toàn trong sandbox. Không kiểm tra quyền bằng cách export raw key.
+After granting permissions, the pipeline should check effective policy or execute a safe test operation in a sandbox. Do not test permissions by exporting the raw key.
 
-## 14. Tách môi trường development, staging và production
+## 14. Separating development, staging, and production environments
 
-Không dùng chung key giữa các môi trường chỉ để tiện cấu hình. Mỗi environment nên có key resource, identity, policy và audit scope riêng.
+Do not share keys across environments merely for configuration convenience. Each environment must have separate key resources, identities, policies, and audit scopes.
 
-- Development dùng dữ liệu giả lập và quyền hạn giới hạn.
-- Staging xác minh pipeline, rotation và failover với cấu hình gần production.
-- Production dùng key riêng, approval chặt hơn, audit độc lập và quyền runtime tối thiểu.
+- Development uses synthetic data and limited privileges.
+- Staging validates pipelines, rotation, and failover with production-like configurations.
+- Production uses dedicated keys, stricter approvals, independent audits, and minimal runtime privileges.
 
-Không promote raw key material từ development sang production. Promote manifest, policy và application artifact; production key được provision theo pipeline và trust boundary của production.
+Do not promote raw key material from development to production. Promote manifests, policies, and application artifacts; production keys are provisioned under the production pipeline and trust boundary.
 
-## 15. Đưa key reference vào application deployment
+## 15. Delivering key references into application deployment
 
-Ứng dụng nên nhận key ID, alias, URI hoặc logical reference qua configuration. Reference không thay thế authorization; workload vẫn cần identity được cấp quyền tại KMS/HSM.
+Applications should receive key IDs, aliases, URIs, or logical references via configuration. A reference does not replace authorization; the workload still needs an authorized identity at the KMS/HSM.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 crypto:
@@ -234,24 +234,24 @@ crypto:
   data-transformation: AES/GCM/NoPadding
 ```
 
-Giá trị trên là reference minh họa. Không đưa raw AES key, HMAC secret, private key hoặc password vào file YAML, environment variable, image hay deployment artifact.
+The values above are illustrative references. Do not put raw AES keys, HMAC secrets, private keys, or passwords into YAML files, environment variables, images, or deployment artifacts.
 
-Ứng dụng phải xác minh key reference thuộc environment và purpose dự kiến. Không cho phép request tùy ý thay key ID để truy cập key của tenant hoặc service khác.
+The application must verify the key reference belongs to the expected environment and purpose. Do not allow arbitrary requests to swap key IDs to access another tenant's or service's keys.
 
 ## 16. CI/CD pipeline stages
 
-Một pipeline triển khai key có thể được chia thành các stage:
+A key deployment pipeline can be divided into stages:
 
-1. **Source review:** review manifest, owner và change request.
-2. **Static validation:** kiểm tra schema, algorithm, key size, usages và naming.
-3. **Policy evaluation:** kiểm tra rule bảo mật và environment.
-4. **Approval:** yêu cầu phê duyệt độc lập cho production hoặc action nhạy cảm.
-5. **Provision:** tạo/import key trong KMS/HSM theo idempotency token.
-6. **Verify metadata:** xác minh key ID, state, algorithm, attributes và origin.
-7. **Bind permissions:** cấp quyền cho workload identity.
-8. **Deploy reference:** phát hành cấu hình có key reference.
-9. **Runtime smoke test:** xác minh workload gọi đúng operation trên key đúng.
-10. **Audit and inventory:** lưu kết quả, correlation và trạng thái mong muốn.
+1. **Source review:** review manifest, owner, and change request.
+2. **Static validation:** check schema, algorithm, key size, usages, and naming.
+3. **Policy evaluation:** check security rules and environment constraints.
+4. **Approval:** require independent approval for production or sensitive actions.
+5. **Provision:** create/import the key in KMS/HSM using an idempotency token.
+6. **Verify metadata:** verify key ID, state, algorithm, attributes, and origin.
+7. **Bind permissions:** grant permissions to workload identity.
+8. **Deploy reference:** release configuration containing the key reference.
+9. **Runtime smoke test:** verify the workload invokes the right operation on the right key.
+10. **Audit and inventory:** store results, correlation IDs, and desired state.
 
 ```mermaid
 flowchart TD
@@ -270,42 +270,42 @@ flowchart TD
     K --> L[Audit, inventory and monitor]
 ```
 
-Mỗi stage cần có output có thể truy vết, nhưng không được đưa key material vào artifact truyền giữa stage.
+Each stage must produce traceable outputs, but key material must never be included in artifacts passed between stages.
 
-## 17. IaC và Terraform state
+## 17. IaC and Terraform state
 
-Infrastructure as Code giúp khai báo KMS key, alias, IAM policy và tags dưới dạng code. Tuy nhiên, state file có thể chứa thuộc tính nhạy cảm, secret hoặc imported key material tùy resource/provider.
+Infrastructure as Code enables declaring KMS keys, aliases, IAM policies, and tags as code. However, state files can contain sensitive attributes, secrets, or imported key material depending on the resource/provider.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên resource tạo key trong KMS/HSM thay vì truyền raw key vào IaC.
-- Không đưa private key PEM hoặc symmetric key bytes vào variable/plan.
-- Bảo vệ remote state bằng encryption, access control, versioning và audit.
-- Giới hạn ai được đọc state, plan artifact và debug output.
-- Không bật output chứa sensitive values chỉ để tiện kiểm tra.
-- Review provider behavior trước khi import key material hoặc dùng resource có sensitive attribute.
-- Không xem `sensitive = true` là biện pháp mã hóa state; nó chủ yếu kiểm soát hiển thị ở một số output.
+- Prefer resources that generate keys inside KMS/HSM rather than passing raw keys into IaC.
+- Never place private key PEMs or symmetric key bytes in variables/plans.
+- Protect remote state with encryption, access control, versioning, and auditing.
+- Restrict who can read state, plan artifacts, and debug outputs.
+- Do not enable outputs containing sensitive values solely for inspection convenience.
+- Review provider behavior before importing key material or using resources with sensitive attributes.
+- Do not treat `sensitive = true` as state encryption; it primarily controls visibility in certain outputs.
 
-Destroy/recreate trong IaC có thể làm mất khả năng giải mã dữ liệu. Trước khi áp dụng plan, cần phân tích dependency, retention, backup và deletion schedule của key.
+Destroy/recreate actions in IaC can break data decryption capability. Before applying a plan, analyze dependencies, retention, backups, and the key's deletion schedule.
 
-## 18. Kubernetes và workload runtime
+## 18. Kubernetes and workload runtime
 
-Trong Kubernetes, workload nên truy cập KMS/HSM qua workload identity, CSI integration hoặc provider/agent được quản trị. Tránh đưa raw key vào container image hoặc ConfigMap.
+In Kubernetes, workloads should access KMS/HSM via workload identity, CSI integration, or managed providers/agents. Avoid putting raw keys into container images or ConfigMaps.
 
-Nếu phải dùng Kubernetes Secret:
+If Kubernetes Secrets must be used:
 
-- Bật encryption at rest cho etcd theo cấu hình cluster.
-- Giới hạn RBAC đọc Secret theo namespace/service account.
-- Không coi Base64 encoding là encryption.
-- Tránh mount secret vào container không cần thiết.
-- Hạn chế environment variable vì có thể lộ qua process inspection, crash dump hoặc diagnostic.
-- Dùng external secret/CSI integration khi phù hợp và kiểm soát refresh/rotation.
+- Enable encryption at rest for `etcd` per cluster configuration.
+- Restrict RBAC permissions to read Secrets by namespace/service account.
+- Do not treat Base64 encoding as encryption.
+- Avoid mounting secrets into containers unnecessarily.
+- Restrict environment variables because they can leak through process inspection, crash dumps, or diagnostics.
+- Use external secrets/CSI integration when appropriate and control refresh/rotation.
 
-Với KMS key non-exportable, ứng dụng nên gọi operation qua SDK/agent hoặc provider phù hợp. Đừng copy key bytes từ KMS vào Kubernetes Secret chỉ để tránh tích hợp identity.
+For non-exportable KMS keys, applications should invoke operations via SDK/agent or appropriate provider. Do not copy key bytes out of KMS into Kubernetes Secrets just to avoid identity integration.
 
-## 19. Java runtime: dùng key reference thay raw key
+## 19. Java runtime: using key references instead of raw keys
 
-Java application có thể nhận key reference từ cấu hình và gọi KMS client hoặc JCA provider. API cụ thể phụ thuộc vendor; ví dụ sau mô hình hóa ranh giới này:
+Java applications can read key references from configuration and call a KMS client or JCA provider. Exact APIs depend on the vendor; the example below models this boundary:
 
 ```java
 import java.util.Objects;
@@ -366,280 +366,280 @@ final class InvoiceCryptoService {
 }
 ```
 
-Đây là interface minh họa, không phải SDK cụ thể. KMS unwrap DEK; ứng dụng dùng DEK trong memory để giải mã payload AES-GCM. Workload identity và KMS policy phải enforce quyền unwrap ở phía dịch vụ; kiểm tra metadata trong Java không thay thế authorization. Trong production, xác minh cả environment/tenant, giới hạn kích thước input, xử lý exception, timeout, retry và audit. `SecretKeySpec`/provider có thể giữ bản sao key trong memory; ghi đè `dekBytes` chỉ là best effort, không bảo đảm zeroization toàn bộ JVM. Raw KEK vẫn nằm trong KMS/HSM.
+This is an illustrative interface, not a specific SDK. The KMS unwraps the DEK; the application uses the DEK in memory to decrypt the AES-GCM payload. Workload identity and KMS policy must enforce unwrap permissions server-side; checking metadata in Java does not replace authorization. In production, verify environment/tenant, bound input sizes, and handle exceptions, timeouts, retries, and auditing. `SecretKeySpec`/providers may hold copies of the key in memory; zeroing `dekBytes` is only best effort and does not guarantee full JVM zeroization. The raw KEK remains inside the KMS/HSM.
 
-## 20. Runtime startup và health check
+## 20. Runtime startup and health checks
 
-Khi ứng dụng khởi động, có thể kiểm tra:
+At application startup, check:
 
-- Key reference được cấu hình và parse đúng.
-- KMS/HSM endpoint hoặc provider khả dụng.
-- Workload identity có quyền tối thiểu cần thiết.
-- Key đang enabled và algorithm/purpose khớp policy.
-- Phiên bản key hoặc alias resolution đúng với deployment manifest.
-- Audit/monitoring có thể ghi nhận operation.
+- The key reference is configured and parses correctly.
+- The KMS/HSM endpoint or provider is reachable.
+- The workload identity holds the minimum required permissions.
+- The key is enabled and algorithm/purpose match policy.
+- Key version or alias resolution matches the deployment manifest.
+- Auditing/monitoring can record operations.
 
-Health check không nên thực hiện decrypt dữ liệu thật hoặc log plaintext. Có thể dùng metadata check hoặc phép toán canary trên dữ liệu kiểm thử được quản lý riêng. Phân biệt liveness với readiness: KMS tạm thời lỗi có thể làm workload chưa sẵn sàng xử lý request, nhưng không nhất thiết cần restart liên tục.
+Health checks should not decrypt real data or log plaintext. Use metadata checks or canary operations on separately managed test data. Distinguish liveness from readiness: a temporary KMS outage may make a workload unready to serve requests, without necessarily requiring continuous restarts.
 
-## 21. Rollout khi đổi key version
+## 21. Rollout when changing key versions
 
-Rotation cần phối hợp writer và reader. Một mô hình phổ biến là single writer, dual reader:
+Rotation requires coordinating writers and readers. A common model is single writer, dual reader:
 
-- Writer bắt đầu dùng key version mới.
-- Reader vẫn chấp nhận version mới và version cũ trong thời gian migration.
-- Dữ liệu mới được mã hóa bằng key mới.
-- Dữ liệu cũ được đọc/rewrap theo kế hoạch.
-- Chỉ retire key cũ khi dependency, backup và retention đã được xử lý.
+- Writers start using the new key version.
+- Readers continue accepting both the new and old versions during migration.
+- New data is encrypted with the new key.
+- Old data is read/rewrapped as scheduled.
+- Retire the old key only after dependencies, backups, and retention are handled.
 
-Với signing key, publish public key mới cho verifier trước khi issuer bắt đầu ký bằng private key mới. Giữ public key cũ trong JWKS tới khi token cũ hết hạn hoặc cho tới khi emergency revocation yêu cầu reject ngay.
+For signing keys, publish the new public key to verifiers before the issuer starts signing with the new private key. Keep the old public key in JWKS until old tokens expire or until emergency revocation requires immediate rejection.
 
-Không chuyển tất cả workload sang key mới cùng lúc nếu chưa xác minh khả năng đọc dữ liệu cũ và compatibility giữa các phiên bản ứng dụng.
+Do not switch all workloads to the new key simultaneously without verifying readability of old data and compatibility across application versions.
 
-## 22. Tự động hóa rotation
+## 22. Automating rotation
 
-Rotation pipeline có thể chạy theo lịch hoặc theo sự kiện:
+A rotation pipeline can run on a schedule or upon an event:
 
-1. Kiểm tra rotation policy và dependency.
-2. Tạo key version mới bằng provisioning identity.
-3. Xác minh algorithm, attributes và policy.
-4. Cập nhật key alias/reference hoặc key version binding.
-5. Deploy cấu hình mới theo rollout strategy.
-6. Theo dõi lỗi decrypt/verify và usage của key cũ.
-7. Rewrap/re-encrypt nếu cần.
-8. Retire key cũ sau khi hết dependency và retention.
-9. Ghi audit, inventory và rotation report.
+1. Check rotation policy and dependencies.
+2. Create a new key version using the provisioning identity.
+3. Verify algorithm, attributes, and policy.
+4. Update the key alias/reference or key version binding.
+5. Deploy the new configuration following a rollout strategy.
+6. Monitor decrypt/verify errors and old-key usage.
+7. Rewrap/re-encrypt if needed.
+8. Retire the old key after dependencies and retention end.
+9. Record audit logs, inventory, and rotation report.
 
-Không tự động destroy key cũ chỉ vì đã tạo key mới. Retention và khả năng khôi phục dữ liệu phải là điều kiện rõ ràng trong pipeline.
+Do not automatically destroy the old key solely because a new key was created. Retention and data recoverability must be explicit conditions in the pipeline.
 
-## 23. Rollback và partial failure
+## 23. Rollback and partial failures
 
-Pipeline có thể dừng sau khi key đã được tạo nhưng trước khi cấp quyền hoặc deploy ứng dụng. Cần xác định trạng thái từng stage và hành động bù trừ.
+The pipeline may halt after creating a key but before granting permissions or deploying the application. Define stage states and compensating actions.
 
-| Điểm thất bại | Cách xử lý |
+| Failure point | Handling approach |
 |---|---|
-| Validate manifest | Dừng trước khi gọi KMS/HSM |
-| Approval bị từ chối | Không provision; ghi audit decision |
-| Create timeout, kết quả không rõ | Tra cứu bằng idempotency/request ID trước khi retry |
-| Key tạo thành công, IAM binding lỗi | Giữ key ở trạng thái chưa active cho workload; retry hoặc quarantine |
-| IAM thành công, app deploy lỗi | Không xóa key ngay; giữ trạng thái an toàn và reconcile |
-| Smoke test thất bại | Dừng rollout, điều tra identity/reference/provider |
-| Rotation rollout lỗi | Duy trì reader compatibility; chuyển writer theo runbook, không phá key cũ |
+| Manifest validation | Stop before calling KMS/HSM |
+| Approval rejected | Do not provision; log audit decision |
+| Create timeout, ambiguous result | Query by idempotency/request ID before retrying |
+| Key created, IAM binding failed | Keep key inactive for workloads; retry or quarantine |
+| IAM succeeded, app deploy failed | Do not delete key immediately; maintain safe state and reconcile |
+| Smoke test failed | Halt rollout, investigate identity/reference/provider |
+| Rotation rollout failed | Maintain reader compatibility; switch writer per runbook, do not destroy old key |
 
-Rollback ứng dụng không đồng nghĩa rollback key version. Việc đổi lại key có thể làm dữ liệu vừa ghi không đọc được. Thường cần roll forward hoặc giữ dual-read cho đến khi dữ liệu được xử lý an toàn.
+Application rollback is not equivalent to key-version rollback. Reverting the key can render newly written data unreadable. Often you must roll forward or keep dual-read active until the data is safely processed.
 
-## 24. Drift detection và reconciliation
+## 24. Drift detection and reconciliation
 
-Drift xảy ra khi actual state khác desired state hoặc baseline policy. Ví dụ:
+Drift occurs when actual state diverges from desired state or baseline policy. Examples:
 
-- Key bị đổi usage hoặc exportability ngoài pipeline.
-- Workload mới được cấp quyền decrypt.
-- Alias trỏ sang key version khác.
-- Key production xuất hiện ở region không được phép.
-- Rotation bị bỏ lỡ hoặc key cũ vẫn được sử dụng ngoài thời hạn.
-- Key inventory không có owner/purpose hoặc audit reference.
-- IaC state và KMS actual state không khớp.
+- Key usage or exportability was changed outside the pipeline.
+- A new workload was granted decrypt permission.
+- An alias points to a different key version.
+- A production key appears in a disallowed region.
+- Rotation was missed or an old key remains in use past its deadline.
+- Key inventory lacks an owner/purpose or audit reference.
+- IaC state and actual KMS state mismatch.
 
-Reconciliation nên so sánh manifest, KMS/HSM inventory, IAM effective policy, application config và audit event. Phân loại drift thành informational, remediation cần approval hoặc critical violation. Không tự động xóa key có dependency chưa được xác định.
+Reconciliation should compare manifests, KMS/HSM inventory, effective IAM policies, application configurations, and audit events. Classify drift as informational, remediation requiring approval, or critical violation. Do not automatically delete keys with unidentified dependencies.
 
-## 25. Audit và provenance của pipeline
+## 25. Pipeline auditing and provenance
 
-Mỗi lần chạy pipeline cần correlation ID nối các stage. Audit nên ghi:
+Each pipeline run requires a correlation ID linking stages. Audits should record:
 
-- Commit, manifest version và artifact digest.
-- Pipeline run ID, runner/workload identity và environment.
-- Policy version và approval reference.
-- Key ID/version, provider, region/partition và effective attributes.
-- IAM binding được tạo hoặc thay đổi.
-- Application deployment version và key reference đã phát hành.
-- Smoke test result, exception và remediation.
-- Rotation, disable, rollback, retire hoặc destroy decision.
+- Commit, manifest version, and artifact digest.
+- Pipeline run ID, runner/workload identity, and environment.
+- Policy version and approval reference.
+- Key ID/version, provider, region/partition, and effective attributes.
+- Created or modified IAM bindings.
+- Deployed application version and released key reference.
+- Smoke test results, exceptions, and remediation.
+- Rotation, disable, rollback, retire, or destroy decisions.
 
-Không ghi raw key, private key, plaintext DEK, password hoặc token xác thực vào pipeline log. Masking log là lớp bảo vệ bổ sung; cách an toàn nhất là không đưa secret vào command line hoặc output ngay từ đầu.
+Do not log raw keys, private keys, plaintext DEKs, passwords, or authentication tokens in pipeline logs. Log masking is an extra safeguard; the safest approach is never passing secrets into command lines or outputs in the first place.
 
-## 26. Monitoring và alerting
+## 26. Monitoring and alerting
 
-Monitoring pipeline cần quan sát cả trạng thái key và trạng thái automation:
+Pipeline monitoring must observe both key state and automation state:
 
-- Create/import thất bại hoặc timeout tăng bất thường.
-- Pipeline tạo quá nhiều key hoặc tạo ngoài change window.
-- Policy deny hoặc approval bị bỏ qua.
-- Key mới có attributes yếu hơn baseline.
-- Workload binding mở rộng ngoài dự kiến.
-- Rotation trễ, alias không cập nhật hoặc key cũ vẫn có usage.
-- KMS/HSM quota, latency, availability và throttling.
-- Audit event thiếu, duplicate hoặc đến trễ.
-- Drift giữa manifest, IAM, inventory và runtime config.
+- Increased creation/import failures or timeouts.
+- Pipeline creating too many keys or creating outside change windows.
+- Policy denials or bypassed approvals.
+- Newly created keys having weaker attributes than baseline.
+- Workload bindings expanding unexpectedly.
+- Delayed rotations, un-updated aliases, or continued usage of old keys.
+- KMS/HSM quotas, latency, availability, and throttling.
+- Missing, duplicate, or delayed audit events.
+- Drift between manifest, IAM, inventory, and runtime configuration.
 
-Alert nên kèm key ID, pipeline run ID, principal, policy rule và correlation ID. Không đưa key material vào alert payload. Đặt severity theo tác động và có runbook cụ thể cho từng loại.
+Alerts should include key ID, pipeline run ID, principal, policy rule, and correlation ID. Never include key material in alert payloads. Set severity by impact and attach a concrete runbook for each type.
 
-## 27. Kiểm thử pipeline
+## 27. Testing the pipeline
 
-Trước production, kiểm thử ít nhất:
+Before production, test at least:
 
-| Nhóm test | Nội dung |
+| Test category | Contents |
 |---|---|
-| Manifest validation | Thiếu owner/purpose, algorithm không allowlist, key size sai |
-| Authorization | CI identity, approver và workload chỉ có quyền cần thiết |
-| Idempotency | Retry sau timeout không tạo key trùng |
-| Provisioning | KMS/HSM tạo đúng type, attributes và region |
-| Policy binding | Workload A không truy cập key của workload/tenant B |
-| Deployment | App nhận đúng key reference và environment |
+| Manifest validation | Missing owner/purpose, non-allowlisted algorithm, wrong key size |
+| Authorization | CI identity, approver, and workload hold only required permissions |
+| Idempotency | Retries after timeouts do not create duplicate keys |
+| Provisioning | KMS/HSM creates the expected type, attributes, and region |
+| Policy binding | Workload A cannot access Workload/Tenant B's key |
+| Deployment | App receives the expected key reference and environment |
 | Rotation | Dual-read, new-write, old-key retirement |
 | Failure injection | KMS outage, IAM failure, audit sink failure, runner interruption |
-| Recovery | Backup/restore và key dependency được bảo toàn |
-| Audit | Có correlation đầy đủ, không log secret |
-| Drift | Phát hiện policy/key/IAM thay đổi ngoài pipeline |
+| Recovery | Backups/restores and key dependencies are preserved |
+| Audit | Complete correlation, no secret logging |
+| Drift | Detects policy/key/IAM changes made outside the pipeline |
 
-Dùng KMS/HSM sandbox hoặc test partition khi có thể. Không chạy test destructive trên key production. Test cần kiểm tra cả negative path và khả năng khôi phục sau partial failure.
+Use a KMS/HSM sandbox or test partition whenever possible. Never run destructive tests against production keys. Tests must verify both negative paths and recovery from partial failures.
 
-## 28. Runbook vận hành
+## 28. Operations runbook
 
-Runbook nên mô tả thao tác và người chịu trách nhiệm:
+Runbooks should describe actions and accountable owners:
 
-- Provision key mới và xác minh metadata.
-- Cấp hoặc thu hồi workload permission.
-- Xử lý key create timeout và request có kết quả không rõ.
-- Rotate key và kiểm tra reader compatibility.
-- Revoke/disable key khi nghi compromise.
-- Khôi phục KMS/HSM connection hoặc provider.
-- Xử lý quota/throttling và audit pipeline outage.
-- Reconcile key inventory và policy drift.
-- Backup/restore, retire và destroy theo approval.
+- Provision a new key and verify metadata.
+- Grant or revoke workload permissions.
+- Handle key creation timeouts and requests with unknown outcomes.
+- Rotate keys and verify reader compatibility.
+- Revoke/disable keys upon suspected compromise.
+- Recover KMS/HSM connections or providers.
+- Handle quota/throttling and audit pipeline outages.
+- Reconcile key inventory and policy drift.
+- Back up/restore, retire, and destroy upon approval.
 
-Mỗi runbook cần chỉ rõ điều kiện dừng, rollback/roll-forward, dependency, audit evidence và escalation path. Không yêu cầu operator copy raw key vào ticket hoặc chat để khắc phục.
+Each runbook must specify stop conditions, rollback/roll-forward steps, dependencies, audit evidence, and escalation paths. Never instruct operators to copy raw keys into tickets or chat to remediate issues.
 
-## 29. Case study: triển khai key mã hóa cho dịch vụ hóa đơn
+## 29. Case study: deploying an encryption key for an invoice service
 
-Một dịch vụ hóa đơn cần AES key để mã hóa dữ liệu theo tenant. Nhóm khai báo manifest với owner, purpose, environment, algorithm, usage và rotation policy. Pull request được policy engine kiểm tra; production yêu cầu security approver độc lập.
+An invoice service needs an AES key to encrypt data per tenant. The team declares a manifest with owner, purpose, environment, algorithm, usage, and rotation policy. The pull request is checked by the policy engine; production requires an independent security approver.
 
-Provisioning service dùng workload identity ngắn hạn để tạo KEK trong KMS. KMS trả key reference và metadata; pipeline xác minh key đang enabled, đúng algorithm, non-exportable và có policy phù hợp. Workload identity của invoice service được cấp quyền wrap/unwrap hoặc decrypt theo encryption context chứa tenant và purpose.
+The provisioning service uses a short-lived workload identity to create a KEK in the KMS. The KMS returns a key reference and metadata; the pipeline verifies the key is enabled, uses the right algorithm, is non-exportable, and has appropriate policies. The invoice service's workload identity is granted wrap/unwrap or decrypt permissions constrained by an encryption context containing tenant and purpose.
 
-Pipeline deploy cấu hình chỉ có key reference. Java service gọi KMS qua SDK, không nhận raw KEK. Smoke test dùng dữ liệu kiểm thử, audit nối request ID với pipeline run và KMS event. Khi rotation, key version mới được provision trước, workload chuyển sang version mới, reader giữ khả năng xử lý ciphertext cũ cho tới khi rewrap hoàn tất. Key cũ chỉ được retire sau khi inventory và dependency scan xác nhận không còn dữ liệu cần nó.
+The pipeline deploys configuration containing only the key reference. The Java service calls the KMS via SDK without receiving the raw KEK. Smoke tests run on test data, and audits link the request ID to the pipeline run and KMS events. Upon rotation, a new key version is provisioned first, the workload switches to the new version, and readers retain the ability to process old ciphertexts until rewrapping completes. The old key is retired only after inventory and dependency scans confirm no remaining data requires it.
 
-## 30. Anti-pattern cần tránh
+## 30. Anti-patterns to avoid
 
-1. **Đưa raw key vào repository hoặc CI variable.** Tạo bản sao khó kiểm soát và có thể bị lộ qua log/artifact.
-2. **Dùng credential cloud dài hạn trong runner.** Credential có thể tồn tại lâu hơn pipeline và khó thu hồi triệt để.
-3. **Một identity vừa provision vừa runtime.** Quyền tạo/quản trị lan sang workload.
-4. **Mỗi lần retry lại tạo key mới.** Tạo orphan key và sai binding.
-5. **Dùng chung key giữa dev và production.** Mở rộng blast radius và làm yếu isolation.
-6. **Đưa private key vào IaC state.** State có thể trở thành nơi lưu key material.
-7. **Coi Base64 Kubernetes Secret là encryption.** Encoding không bảo vệ confidentiality.
-8. **Cấp wildcard KMS permission.** Workload có thể truy cập key ngoài purpose.
-9. **Rollback bằng cách xóa key mới ngay.** Có thể làm mất dữ liệu vừa ghi hoặc phá recovery.
-10. **Destroy key cũ ngay sau rotation.** Dữ liệu backup hoặc ciphertext lịch sử có thể không giải mã được.
-11. **Không kiểm tra effective metadata.** Key thực tế có thể khác manifest.
-12. **Không có reconciliation.** Drift và orphan key tồn tại lâu mà không bị phát hiện.
-13. **Log toàn bộ API response.** Có thể vô tình ghi plaintext DEK hoặc credential.
-14. **Dùng smoke test trên dữ liệu production.** Test có thể tạo side effect hoặc lộ dữ liệu.
+1. **Putting raw keys into repositories or CI variables.** Creates hard-to-control copies and risks exposure via logs/artifacts.
+2. **Using long-lived cloud credentials in runners.** Credentials outlive the pipeline and are hard to revoke thoroughly.
+3. **One identity performing both provisioning and runtime.** Creation/admin privileges leak into the workload.
+4. **Creating a new key on every retry.** Produces orphan keys and mismatched bindings.
+5. **Sharing keys between dev and production.** Expands blast radius and weakens isolation.
+6. **Putting private keys into IaC state.** State becomes a storage location for key material.
+7. **Treating Base64 Kubernetes Secrets as encryption.** Encoding does not protect confidentiality.
+8. **Granting wildcard KMS permissions.** Workloads can access keys outside their purpose.
+9. **Rolling back by immediately deleting the new key.** Can lose newly written data or break recovery.
+10. **Destroying the old key right after rotation.** Backups or historical ciphertexts may become undecryptable.
+11. **Not verifying effective metadata.** The actual key may differ from the manifest.
+12. **Lacking reconciliation.** Drift and orphan keys persist undetected.
+13. **Logging full API responses.** Can accidentally record plaintext DEKs or credentials.
+14. **Running smoke tests on production data.** Tests can cause side effects or expose data.
 
-## 31. Checklist triển khai
+## 31. Implementation checklist
 
-- [ ] Manifest có owner, purpose, environment, algorithm, usage và lifecycle policy.
-- [ ] Manifest được version hóa và review qua change control.
-- [ ] Policy as code validate algorithm, key size, exportability và region.
-- [ ] CI dùng workload identity/credential ngắn hạn.
-- [ ] Provisioning identity tách khỏi runtime identity và administrator.
-- [ ] Production action có approval theo risk/policy.
-- [ ] KMS/HSM tạo key trong boundary phù hợp; không đưa raw key vào artifact.
-- [ ] Pipeline idempotent và xử lý timeout không rõ kết quả.
-- [ ] Key ID/version và effective metadata được lưu trong inventory.
-- [ ] IAM binding giới hạn theo workload, key, action, tenant và purpose.
-- [ ] Môi trường dev/staging/prod có key và identity tách biệt.
-- [ ] Application config chỉ chứa key reference.
-- [ ] IaC state, CI logs, plan artifacts và Kubernetes Secret được bảo vệ.
-- [ ] Runtime startup kiểm tra key state, algorithm và purpose.
-- [ ] Rotation hỗ trợ overlap, dual-read và old-key retention.
-- [ ] Rollback/partial failure có runbook và không destroy key mù quáng.
-- [ ] Drift detection đối chiếu manifest, IAM, KMS/HSM và runtime.
-- [ ] Audit có pipeline run ID, commit, approval, key reference và policy version.
-- [ ] Có alert cho create bất thường, permission drift, rotation trễ và audit gap.
-- [ ] Kiểm thử idempotency, negative policy, outage, recovery và secret leakage.
+- [ ] Manifest specifies owner, purpose, environment, algorithm, usage, and lifecycle policy.
+- [ ] Manifest is versioned and reviewed via change control.
+- [ ] Policy as code validates algorithm, key size, exportability, and region.
+- [ ] CI uses workload identity/short-lived credentials.
+- [ ] Provisioning identity is separated from runtime identity and administrators.
+- [ ] Production actions have risk/policy-based approvals.
+- [ ] KMS/HSM creates keys inside the proper boundary; no raw keys in artifacts.
+- [ ] Pipeline is idempotent and handles ambiguous timeout outcomes.
+- [ ] Key ID/version and effective metadata are stored in inventory.
+- [ ] IAM bindings are restricted by workload, key, action, tenant, and purpose.
+- [ ] Dev/staging/prod environments have isolated keys and identities.
+- [ ] Application configs contain only key references.
+- [ ] IaC state, CI logs, plan artifacts, and Kubernetes Secrets are protected.
+- [ ] Runtime startup checks key state, algorithm, and purpose.
+- [ ] Rotation supports overlap, dual-read, and old-key retention.
+- [ ] Rollback/partial failures have runbooks and avoid blind key destruction.
+- [ ] Drift detection reconciles manifest, IAM, KMS/HSM, and runtime.
+- [ ] Audits capture pipeline run ID, commit, approval, key reference, and policy version.
+- [ ] Alerts exist for unusual creations, permission drift, delayed rotation, and audit gaps.
+- [ ] Idempotency, negative policies, outages, recovery, and secret leakage are tested.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-check questions
 
-**1. Key deployment pipeline là gì?**
+**1. What is a key deployment pipeline?**
 
-Là quy trình tự động có kiểm soát để validate, provision, cấp quyền, triển khai tham chiếu và xác minh key resource.
+It is an automated, controlled workflow to validate, provision, grant permissions, deploy references, and verify a key resource.
 
-**2. Key deployment khác application deployment thế nào?**
+**2. How does key deployment differ from application deployment?**
 
-Key deployment quản lý key resource và policy; application deployment phát hành ứng dụng cùng key reference.
+Key deployment manages key resources and policies; application deployment releases the application along with key references.
 
-**3. Desired state và actual state là gì?**
+**3. What are desired state and actual state?**
 
-Desired state là cấu hình được phê duyệt; actual state là trạng thái thực tế của KMS/HSM, IAM và runtime.
+Desired state is the approved configuration; actual state is the real status in KMS/HSM, IAM, and runtime.
 
-**4. Vì sao manifest không nên chứa raw key?**
+**4. Why shouldn't manifests contain raw keys?**
 
-Manifest đi qua source control, CI và artifact; đưa key vào đó tạo nhiều bản sao và tăng nguy cơ lộ.
+Manifests pass through source control, CI, and artifacts; putting keys there creates multiple copies and increases exposure risk.
 
-**5. Vì sao CI nên dùng workload identity?**
+**5. Why should CI use workload identity?**
 
-Credential ngắn hạn giảm phụ thuộc secret tĩnh và có thể ràng buộc với repository, runner hoặc environment.
+Short-lived credentials reduce reliance on static secrets and can be bound to repositories, runners, or environments.
 
-**6. Provisioning identity khác runtime identity thế nào?**
+**6. How does provisioning identity differ from runtime identity?**
 
-Provisioning identity tạo/cấu hình key; runtime identity chỉ dùng operation được cấp trên key cụ thể.
+Provisioning identity creates/configures keys; runtime identity only executes granted operations on specific keys.
 
-**7. Idempotency giúp gì khi pipeline retry?**
+**7. How does idempotency help when the pipeline retries?**
 
-Nó ngăn retry tạo key trùng và giúp xác định kết quả của request đã timeout.
+It prevents retries from creating duplicate keys and helps determine the outcome of timed-out requests.
 
-**8. Vì sao phải kiểm tra effective metadata?**
+**8. Why must effective metadata be verified?**
 
-Để xác nhận provider thực sự tạo key đúng algorithm, usage, origin và attributes theo policy.
+To confirm the provider actually created the key with the policy-compliant algorithm, usage, origin, and attributes.
 
-**9. Alias có phải immutable key ID không?**
+**9. Is an alias an immutable key ID?**
 
-Không nhất thiết. Cần lưu resource ID/version do KMS/HSM trả về.
+Not necessarily. You must store the resource ID/version returned by the KMS/HSM.
 
-**10. Vì sao tách key giữa dev và production?**
+**10. Why separate keys between dev and production?**
 
-Để cô lập quyền, dữ liệu, audit và blast radius giữa các môi trường.
+To isolate permissions, data, audits, and blast radius across environments.
 
-**11. Application config nên chứa gì?**
+**11. What should application config contain?**
 
-Key ID, alias hoặc URI cùng purpose; raw key material phải ở trong boundary bảo vệ.
+Key ID, alias, or URI along with purpose; raw key material must remain inside the protection boundary.
 
-**12. `sensitive = true` có mã hóa Terraform state không?**
+**12. Does `sensitive = true` encrypt Terraform state?**
 
-Không. Nó chủ yếu kiểm soát hiển thị; state backend vẫn cần encryption và access control.
+No. It primarily controls display visibility; the state backend still requires encryption and access controls.
 
-**13. Base64 Kubernetes Secret có bảo vệ bí mật không?**
+**13. Do Base64 Kubernetes Secrets protect confidentiality?**
 
-Không. Base64 chỉ encoding; cần encryption at rest và RBAC phù hợp.
+No. Base64 is only encoding; encryption at rest and proper RBAC are needed.
 
-**14. Khi nào cấp workload permission?**
+**14. When should workload permissions be granted?**
 
-Sau khi key được provision và metadata được xác minh; quyền phải giới hạn theo key/action/purpose.
+After the key is provisioned and metadata is verified; permissions must be scoped by key/action/purpose.
 
-**15. Rotation nên triển khai theo nguyên tắc nào?**
+**15. What principles should rotation follow?**
 
-Tạo version mới, xác minh, chuyển writer, giữ dual-read cho dữ liệu cũ rồi retire sau khi hết dependency.
+Create a new version, verify it, switch writers, keep dual-read for old data, and retire once no dependencies remain.
 
-**16. Có nên rollback bằng cách xóa key mới không?**
+**16. Should rollback delete the new key?**
 
-Không tự động. Key mới có thể đã bảo vệ dữ liệu; cần đánh giá dependency và dùng roll-forward/rollback theo runbook.
+Not automatically. The new key may already protect data; assess dependencies and follow roll-forward/rollback per runbook.
 
-**17. Drift detection so sánh những gì?**
+**17. What does drift detection compare?**
 
-Manifest, KMS/HSM inventory, IAM policy, application config và audit evidence.
+Manifests, KMS/HSM inventory, IAM policies, application configurations, and audit evidence.
 
-**18. Vì sao audit cần pipeline run ID?**
+**18. Why do audits need the pipeline run ID?**
 
-Để nối key creation, IAM binding, application deployment và approval thành một chuỗi truy vết.
+To connect key creation, IAM bindings, application deployment, and approvals into one traceable chain.
 
-**19. Smoke test nên tránh điều gì?**
+**19. What should smoke tests avoid?**
 
-Không dùng dữ liệu production nhạy cảm hoặc log plaintext/key; dùng canary data và operation được kiểm soát.
+Never use sensitive production data or log plaintext/keys; use canary data and controlled operations.
 
-**20. Khi nào có thể destroy key cũ?**
+**20. When can an old key be destroyed?**
 
-Khi dependency, ciphertext, backup, retention và recovery đã được xử lý, có approval và audit phù hợp.
+When dependencies, ciphertexts, backups, retention, and recovery have been handled, with proper approval and auditing.
 
-## 33. Kết luận
+## 33. Conclusion
 
-Key deployment pipeline biến yêu cầu quản lý khóa thành một quy trình có thể review, thực thi, kiểm tra và truy vết. Một pipeline tốt validate manifest và policy trước khi provision, dùng workload identity ngắn hạn, tạo key trong KMS/HSM, cấp quyền tối thiểu, deploy key reference thay vì raw key và xác minh trạng thái runtime.
+A key deployment pipeline turns key management requirements into a reviewable, executable, verifiable, and traceable workflow. A good pipeline validates manifests and policies before provisioning, uses short-lived workload identities, creates keys inside the KMS/HSM, grants least-privilege permissions, deploys key references instead of raw keys, and verifies runtime state.
 
-Automation cần xử lý idempotency, partial failure, rotation, rollback và drift mà không phá dependency của dữ liệu đã mã hóa. IaC state, CI logs, Kubernetes configuration và application runtime đều nằm trong phạm vi bảo vệ. Khi audit, inventory, monitoring và runbook được nối với pipeline run ID, tổ chức có thể vận hành key nhất quán qua nhiều release và môi trường mà vẫn giữ được ranh giới bảo vệ key material.
+Automation must handle idempotency, partial failures, rotation, rollback, and drift without breaking encrypted data dependencies. IaC state, CI logs, Kubernetes configurations, and application runtimes all lie within the protection scope. When audits, inventory, monitoring, and runbooks are linked to the pipeline run ID, organizations can operate keys consistently across releases and environments while preserving the protection boundary of key material.

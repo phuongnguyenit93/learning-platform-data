@@ -1,148 +1,148 @@
-# Configuration update: Bảo đảm an toàn cho thay đổi cấu hình bằng kiểm chứng và bằng chứng
+# Configuration update: Assuring configuration change safety through verification and evidence
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **configuration update** trong **change assurance**, phân biệt thay đổi cấu hình với thay đổi mã nguồn, cấu hình chuẩn, thay đổi khẩn cấp, drift và remediation.
-2. Xác định **security impact** của một thay đổi cấu hình trên cloud, Kubernetes, IAM, mạng, ứng dụng, logging, secret, encryption, backup và các hệ thống phụ thuộc.
-3. Thiết kế luồng **request → impact assessment → approval → pre-change validation → rollout → runtime verification → monitoring → rollback/fix → evidence** có kiểm soát.
-4. Xây dựng security acceptance criteria và test cases cho cả tính đúng chức năng, **least privilege**, segmentation, telemetry, tính sẵn sàng và khả năng khôi phục.
-5. Sử dụng **Infrastructure as Code (IaC), GitOps, policy as code, signed artifacts, immutable versioning, progressive delivery và drift detection** đúng vai trò.
-6. Phân biệt **desired state, deployed state, effective/runtime state**; chọn evidence để chứng minh cấu hình đã thay đổi như mong muốn trên **đúng population**.
-7. Tổ chức rollback hoặc forward-fix có tính đến **stateful changes, dữ liệu, keys, certificates và dependency ordering**, thay vì giả định revert commit là đủ.
-8. Xây dựng assurance case và báo cáo findings/remediation có thể audit cho một đợt cập nhật cấu hình production.
+1. Explain **configuration update** within **change assurance**, distinguishing configuration changes from source code changes, configuration baselines, emergency changes, drift, and remediation.
+2. Identify the **security impact** of a configuration update across cloud, Kubernetes, IAM, networking, applications, logging, secrets, encryption, backups, and dependent systems.
+3. Design a controlled flow: **request → impact assessment → approval → pre-change validation → rollout → runtime verification → monitoring → rollback/fix → evidence**.
+4. Build security acceptance criteria and test cases covering functional correctness, **least privilege**, segmentation, telemetry, availability, and recoverability.
+5. Apply **Infrastructure as Code (IaC), GitOps, policy as code, signed artifacts, immutable versioning, progressive delivery, and drift detection** in their proper roles.
+6. Distinguish **desired state, deployed state, and effective/runtime state**; select evidence proving configuration changed as intended across the **right population**.
+7. Organize rollbacks or forward-fixes accounting for **stateful changes, data, keys, certificates, and dependency ordering**, rather than assuming a commit revert suffices.
+8. Build an auditable assurance case and findings/remediation report for a production configuration update.
 
-> **Bối cảnh:** Đây là bài học thuộc mô-đun **SECURITY_SECURITY_ASSURANCE**, hướng tới cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật từ phân tích rủi ro, security controls, kiểm thử, audit đến khắc phục và assurance liên tục. Các chính sách, thời gian, ngưỡng và hệ thống đặt tên trong ví dụ đều là **giả định đào tạo**, không tự động là tiêu chuẩn bắt buộc của một tổ chức.
+> **Context:** This lesson belongs to the **SECURITY_SECURITY_ASSURANCE** module, focusing on evidence-based evaluation that systems meet security objectives—from risk analysis, security controls, testing, and auditing to remediation and continuous assurance. Policies, timelines, thresholds, and naming conventions in examples are **hypothetical training illustrations**, not automatically mandatory standards for any organization.
 
-## 1. Configuration update là gì?
+## 1. What is a configuration update?
 
-**Configuration update** là việc thay đổi một hoặc nhiều tham số, quy tắc, mối liên kết hoặc trạng thái mong muốn quyết định **hệ thống hoạt động và thực thi controls như thế nào**. Thay đổi có thể được đưa qua file cấu hình, API, cloud console, IAM, Kubernetes manifest, secret manager, CI/CD pipeline hoặc các cơ chế điều khiển khác.
+A **configuration update** modifies one or more parameters, rules, bindings, or desired states that determine **how a system operates and enforces controls**. Updates may enter through config files, APIs, cloud consoles, IAM, Kubernetes manifests, secret managers, CI/CD pipelines, or other control mechanisms.
 
-Ví dụ:
+Examples:
 
-- Thêm hoặc loại bỏ một quyền trong IAM policy.
-- Đổi firewall/network security group, API gateway policy hoặc Kubernetes NetworkPolicy.
-- Bật/tắt audit source, sửa detection rule hoặc thay đường chuyển log.
-- Điều chỉnh TLS version, certificate chain, trusted issuer/audience hoặc cơ chế verify token.
-- Sửa retention của bucket hoặc backup vault; thay KMS key alias.
-- Thay admission policy, Pod Security settings hoặc securityContext.
-- Bật tính năng remote management, debug endpoint hoặc tracing có thể chứa dữ liệu nhạy cảm.
-- Thay cloud account/region được phép, endpoint SaaS hoặc egress route.
-- Cập nhật config application: rate limit, feature flag, retry, timeout, fail-open/fail-closed behavior.
-- Điều chỉnh recovery runbook, replication hoặc failover settings.
+- Adding or removing a permission in an IAM policy.
+- Modifying a firewall/network security group, API gateway policy, or Kubernetes NetworkPolicy.
+- Enabling/disabling an audit source, editing a detection rule, or changing log forwarding paths.
+- Adjusting TLS versions, certificate chains, trusted issuers/audiences, or token verification mechanisms.
+- Modifying bucket or backup vault retention; swapping a KMS key alias.
+- Modifying admission policies, Pod Security settings, or `securityContext`.
+- Enabling remote management, debug endpoints, or tracing that may carry sensitive data.
+- Changing allowed cloud accounts/regions, SaaS endpoints, or egress routes.
+- Updating application config: rate limits, feature flags, retries, timeouts, fail-open/fail-closed behavior.
+- Adjusting recovery runbooks, replication, or failover settings.
 
-**Configuration update có thể tạo thay đổi bảo mật mà không thay một dòng application source code.** Một quy tắc IAM mới hoặc cấu hình logging bị tắt có thể làm tăng attack surface ngay cả khi bản build ứng dụng không đổi.
+**A configuration update can alter security posture without changing a single line of application source code.** A new IAM rule or disabled logging setting can expand attack surface even when the application build stays identical.
 
-### 1.1. Phân biệt những khái niệm liên quan
+### 1.1. Distinguishing related concepts
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| **Configuration baseline** | Trạng thái hoặc tập yêu cầu cấu hình đã được duyệt làm mốc đánh giá. | Cloud admin phải chịu MFA; audit trọng yếu phải bật. |
-| **Configuration update** | Thực hiện một thay đổi cấu hình có ý định và phiên bản. | Thay đường forward cloud audit sang SIEM mới. |
-| **Configuration drift** | Trạng thái thực lệch khỏi baseline hoặc desired state ngoài thay đổi được quản lý. | Người quản trị sửa firewall qua console sau khi pipeline đã deploy. |
-| **Change request (CR)** | Hồ sơ lý do, phạm vi, rủi ro và quyết định cho thay đổi. | CR-2026-081 về chuyển log collector. |
-| **Change assurance** | Xác nhận thay đổi hợp lệ, có controls, được triển khai và hoạt động như đã phê duyệt. | Kết quả kiểm thử, evidence và reviewer signoff. |
-| **Incident response change** | Điều chỉnh khẩn cấp phục vụ cô lập/khôi phục sự cố, có governance riêng. | Chặn tạm một route trong containment. |
-| **Remediation** | Khắc phục một finding/vulnerability hoặc control gap. | Bổ sung logging sau audit phát hiện thiếu source. |
-| **Exception** | Quyết định có giới hạn cho trường hợp chưa đáp ứng baseline. | Legacy app tạm chưa hỗ trợ một chính sách TLS trong khi được giám sát. |
+| **Configuration baseline** | Approved configuration state or requirement set used as an evaluation reference. | Cloud admins require MFA; critical audits must stay enabled. |
+| **Configuration update** | Executing an intentional, versioned configuration change. | Routing cloud audits to a new SIEM collector. |
+| **Configuration drift** | Actual state diverges from baseline or desired state outside managed changes. | An admin edits a firewall via console after the pipeline deployed. |
+| **Change request (CR)** | Record of rationale, scope, risks, and decisions for a change. | CR-2026-081 for migrating the log collector. |
+| **Change assurance** | Confirming the change is authorized, controlled, deployed, and operates as approved. | Test results, evidence, and reviewer signoff. |
+| **Incident response change** | Urgent adjustment for incident containment/recovery under dedicated governance. | Temporarily blocking a route during containment. |
+| **Remediation** | Fixing a finding/vulnerability or control gap. | Adding logging after an audit uncovered a missing source. |
+| **Exception** | Bounded decision for cases not yet meeting baseline. | Legacy app temporarily exempted from a TLS rule while monitored. |
 
-Một **change ticket đã được duyệt** không tự chứng minh **runtime state an toàn**. Một **Git commit đã merge** cũng không chứng minh mọi workload đang dùng config mới.
+An **approved change ticket** does not automatically prove **safe runtime state**. A **merged Git commit** likewise does not prove every workload uses the new configuration.
 
-### 1.2. Vì sao thay đổi cấu hình dễ gây sự cố?
+### 1.2. Why do configuration updates easily cause outages or flaws?
 
-Cấu hình thường đi xuyên nhiều lớp, mỗi lớp có nguồn sự thật khác nhau:
+Configurations traverse multiple layers, each with its own source of truth:
 
-- IaC mô tả tài nguyên dự định.
-- Control plane nhận yêu cầu và ghi trạng thái.
-- Controller/reconciler cố đưa tài nguyên về desired state.
-- Data plane, process hoặc sidecar có thể chưa nạp lại config.
-- IAM evaluation và network route phụ thuộc policies kết hợp và thứ tự ưu tiên.
-- Audit/monitoring có thể chưa nhận sự kiện hoặc không nhìn thấy một region.
+- IaC declares intended resources.
+- Control planes receive requests and record state.
+- Controllers/reconcilers attempt to drive resources to desired state.
+- Data planes, processes, or sidecars might not yet have reloaded config.
+- IAM evaluation and network routing depend on combined policies and precedence rules.
+- Auditing/monitoring might miss events or lack visibility into a region.
 
-Vì vậy có ít nhất ba câu hỏi phải trả lời:
+Therefore, answer at least three questions:
 
-1. **Intent:** ta định thay đổi điều gì, và ai cho phép?
-2. **Effective state:** điều gì đang thật sự được thực thi?
-3. **Outcome:** thay đổi có tạo kết quả bảo mật và nghiệp vụ đúng như dự kiến, trong phạm vi thử hay không?
+1. **Intent:** what do we intend to change, and who authorized it?
+2. **Effective state:** what is actually being enforced?
+3. **Outcome:** did the change achieve expected security and business results within the tested scope?
 
-## 2. Các mục tiêu của configuration change assurance
+## 2. Objectives of configuration change assurance
 
-Một đợt cập nhật đáng tin không chỉ “thành công” theo trạng thái deployment job. Nó cần bảo vệ các mục tiêu sau:
+A credible update does more than "succeed" according to a deployment job's exit status. It must protect these objectives:
 
-| Mục tiêu | Security question | Evidence có thể cần |
+| Objective | Security question | Potentially required evidence |
 |---|---|---|
-| **Authorization** | Thay đổi được thực hiện bởi actor có quyền và được phê duyệt đúng cấp? | CR, approval, actor identity, deployment audit. |
-| **Integrity** | Nội dung áp dụng đúng artifact đã review, không bị sửa trái phép trên đường đi? | Commit/digest, pipeline provenance, signed artifact khi áp dụng, effective-state diff. |
-| **Least privilege** | Không cấp quyền IAM, network hoặc workload vượt mục đích? | Effective permissions, policy analysis, negative access tests. |
-| **Confidentiality/privacy** | Không mở đường truy cập/dump secret hoặc gửi dữ liệu ngoài phạm vi? | Data-flow diff, egress test, redaction, secret scan. |
-| **Availability** | Thay đổi không làm ngừng dịch vụ ngoài ngưỡng được duyệt? | Canary, SLI, error rate, rollback drill. |
-| **Observability** | Log/detection/alert vẫn hoạt động trong và sau rollout? | Canary events, collector health, event-to-alert trace. |
-| **Recoverability** | Có rollback/forward-fix khi thất bại và đủ dependencies để phục hồi? | Runbook, backup/config snapshot, restore test, readiness check. |
-| **Compliance** | Các control requirements và nghĩa vụ áp dụng vẫn được đáp ứng? | Criteria mapping, policy-as-code results, legal/compliance review khi cần. |
-| **Traceability** | Reviewer có thể nối requirement, change, artifact và kết quả? | Change ID, test IDs, evidence index, reviewer decision. |
+| **Authorization** | Was the change executed by an authorized actor with proper-level approval? | CR, approval, actor identity, deployment audit. |
+| **Integrity** | Did applied content match the reviewed artifact without unauthorized mid-path edits? | Commit/digest, pipeline provenance, signed artifacts where used, effective-state diff. |
+| **Least privilege** | Does it avoid granting excessive IAM, network, or workload permissions? | Effective permissions, policy analysis, negative access tests. |
+| **Confidentiality/privacy** | Does it avoid opening secret exposure/dump paths or out-of-scope data transfers? | Data-flow diff, egress tests, redaction, secret scans. |
+| **Availability** | Does the change avoid disrupting services beyond approved thresholds? | Canary, SLI, error rate, rollback drill. |
+| **Observability** | Do logging/detection/alerting keep working during and after rollout? | Canary events, collector health, event-to-alert trace. |
+| **Recoverability** | Are rollback/forward-fix and recovery dependencies ready on failure? | Runbooks, backup/config snapshots, restore tests, readiness checks. |
+| **Compliance** | Are control requirements and applicable obligations still met? | Criteria mapping, policy-as-code results, legal/compliance review when needed. |
+| **Traceability** | Can a reviewer connect requirements, changes, artifacts, and results? | Change ID, test IDs, evidence index, reviewer decision. |
 
-Security assurance phải kết nối **rủi ro, yêu cầu, control, test, evidence và remediation**, không xem deployment success là điểm kết thúc.
+Security assurance must link **risks, requirements, controls, tests, evidence, and remediation**, never treating deployment success as the finish line.
 
-## 3. Threat model cho thay đổi cấu hình
+## 3. Threat model for configuration updates
 
-### 3.1. Các kịch bản rủi ro thường gặp
+### 3.1. Common risk scenarios
 
-| Scenario | Ví dụ cụ thể | Hậu quả |
+| Scenario | Concrete example | Consequence |
 |---|---|---|
-| **Unauthorized change** | Một principal sửa IAM trust policy ngoài luồng approval. | Privilege escalation, mất kiểm soát. |
-| **Over-broad scope** | Network rule dự định cho một subnet nhưng áp dụng cho toàn VPC. | Exposed services, lateral movement. |
-| **Fail-open behavior** | Gateway lỗi khi kiểm tra token và cho request đi tiếp. | Bỏ qua authentication/authorization. |
-| **Telemetry loss** | Đổi log collector nhưng quên cấu hình audit ở một cluster. | Blind spot khi xảy ra sự cố. |
-| **Secrets exposure** | Đưa API key vào ConfigMap hoặc log debug. | Lộ credential, tăng khả năng truy cập trái phép. |
-| **Rollback mismatch** | Revert app config nhưng DB schema/keys đã đổi không tương thích. | Dữ liệu lỗi hoặc mất khả năng phục hồi. |
-| **Supply-chain compromise** | Pipeline áp một manifest khác với bản được review. | Backdoor hoặc disable security control. |
-| **Race/ordering** | Thu hồi credential cũ trước khi service được cấp credential mới. | Mất dịch vụ, lỗi authentication. |
-| **Partial rollout** | Chỉ 70% pods đã nạp config, policies không đồng nhất. | Kết quả bất định, bypass hoặc outage. |
-| **Unmanaged drift** | Admin hotfix trên console, Git không phản ánh state. | Tái triển khai xóa hotfix hoặc duy trì lỗ hổng. |
-| **Third-party dependency** | Vendor thay endpoint hoặc token scopes kéo theo config local. | Mất chức năng, lộ dữ liệu, thay đổi nghĩa vụ. |
+| **Unauthorized change** | A principal alters an IAM trust policy outside approval flows. | Privilege escalation, loss of control. |
+| **Over-broad scope** | A network rule intended for one subnet applies to the whole VPC. | Exposed services, lateral movement. |
+| **Fail-open behavior** | Gateway errors during token validation and lets requests pass. | Authentication/authorization bypass. |
+| **Telemetry loss** | Swapping log collectors yet forgetting audit config on one cluster. | Blind spots during incidents. |
+| **Secrets exposure** | Placing API keys into ConfigMaps or debug logs. | Credential leaks, elevated unauthorized access risk. |
+| **Rollback mismatch** | Reverting app config while DB schemas/keys changed incompatibly. | Corrupted data or lost recoverability. |
+| **Supply-chain compromise** | Pipeline applies a manifest different from the reviewed one. | Backdoors or disabled security controls. |
+| **Race/ordering** | Revoking old credentials before services receive new ones. | Outage, authentication failures. |
+| **Partial rollout** | Only 70% of pods loaded new config; policies diverge. | Indeterminate behavior, bypass, or outage. |
+| **Unmanaged drift** | Admin hotfixes via console; Git misses state. | Re-deployment wipes hotfix or preserves vulnerabilities. |
+| **Third-party dependency** | Vendor changes endpoints or token scopes affecting local config. | Broken functions, data leaks, shifted obligations. |
 
-Từng scenario phải nối tới một **control objective** và **acceptance criteria**. Với thay đổi high-risk, không đủ chỉ ghi “risk: low” mà không chỉ ra đường tấn công và kiểm thử tương ứng.
+Each scenario must link to a **control objective** and **acceptance criteria**. For high-risk changes, writing "risk: low" without specifying attack paths and matching tests is insufficient.
 
-### 3.2. Phân loại thay đổi theo rủi ro
+### 3.2. Risk-based change classification
 
-Một mô hình minh họa:
+An illustrative model:
 
-| Loại | Điều kiện thường gặp | Assurance tối thiểu |
+| Category | Typical conditions | Minimum assurance |
 |---|---|---|
-| **Standard / low-risk** | Lặp lại, có thủ tục đã duyệt, tác động hạn chế, có tự động kiểm tra. | Change trace, policy check, rollout health, sample audit. |
-| **Normal / medium-risk** | Thay config có tác động hạn chế đến dịch vụ/controls. | Risk assessment, approval phù hợp, test và rollback plan. |
-| **High-risk / sensitive** | Động đến IAM admin, encryption keys, network trust, log pipeline, production data hoặc Critical service. | SoD, threat/data-flow review, negative tests, staged rollout, independent verification. |
-| **Emergency** | Phải thay đổi ngay để containment hoặc phục hồi dịch vụ thiết yếu theo quy trình được phép. | Scope tối thiểu, logging, người có thẩm quyền, hậu kiểm và rollback/review. |
+| **Standard / low-risk** | Repeatable, pre-approved procedure, bounded impact, automated checks. | Change trace, policy checks, rollout health, sample audits. |
+| **Normal / medium-risk** | Config change with bounded impact on services/controls. | Risk assessment, appropriate approvals, tests, and rollback plan. |
+| **High-risk / sensitive** | Touches admin IAM, encryption keys, network trust, log pipelines, production data, or Critical services. | SoD, threat/data-flow review, negative tests, staged rollout, independent verification. |
+| **Emergency** | Must change immediately for containment or essential service recovery under permitted workflow. | Minimal scope, logging, authorized approver, post-review, and rollback/review. |
 
-Đây là **cách phân tầng chính sách ví dụ**. Rủi ro không được phân loại chỉ dựa vào “thay một dòng YAML” hoặc “không có code change”.
+This is an **example policy tiering**. Never classify risk solely because "only one line of YAML changed" or "zero code changed."
 
-## 4. Thiết lập change record có thể kiểm toán
+## 4. Establishing an auditable change record
 
-### 4.1. Các trường thông tin cần có
+### 4.1. Essential fields
 
-| Trường | Ý nghĩa | Câu hỏi |
+| Field | Meaning | Question |
 |---|---|---|
-| **Change ID** | Liên kết mọi artifact và approval. | CR-2026-081 có duy nhất? |
-| **Business/security reason** | Tại sao thay, giảm risk nào? | Có finding hoặc mục tiêu rõ? |
-| **System inventory & scope** | Accounts, clusters, tenants, workload, region, version. | Những gì phải thay và những gì không được thay? |
-| **Before/after state** | Khác biệt cấu hình dự kiến. | Có thay ngầm qua defaults, inheritance hoặc template không? |
-| **Source requirement/control** | Policy hoặc baseline nào liên quan? | Control ID, phiên bản, applicability? |
-| **Risk scenarios** | Threats, availability, privacy và dependencies. | Đường fail/bypass là gì? |
-| **Owner/approver** | Ai triển khai, ai review và ai phê duyệt? | Thẩm quyền và SoD đã kiểm tra? |
-| **Test plan** | Static, integration, negative, canary, runtime checks. | Expected vs actual, tiêu chí pass/fail? |
-| **Rollout strategy** | Batch, canary, maintenance, dependencies. | Tiêu chí dừng và thời gian quan sát? |
-| **Rollback/forward-fix** | Cách phục hồi với hệ thống có state. | Có đủ keys, version và permission? |
-| **Monitoring** | Chỉ số, rule, alert và owner trong kỳ rollout. | Khi log pipeline bị lỗi có phát hiện? |
-| **Evidence & findings** | Nguồn kiểm chứng, gap và retest. | Người khác tái hiện được kết luận? |
-| **Closure** | Quyết định post-change và risk còn lại. | Đã xác minh runtime, không chỉ ticket Done? |
+| **Change ID** | Links all artifacts and approvals. | Is CR-2026-081 unique? |
+| **Business/security reason** | Why change, and which risk is reduced? | Is there a clear finding or objective? |
+| **System inventory & scope** | Accounts, clusters, tenants, workloads, regions, versions. | What must change and what must stay untouched? |
+| **Before/after state** | Intended configuration delta. | Are there hidden changes via defaults, inheritance, or templates? |
+| **Source requirement/control** | Which policy or baseline applies? | Control ID, version, applicability? |
+| **Risk scenarios** | Threats, availability, privacy, and dependencies. | What are the fail/bypass paths? |
+| **Owner/approver** | Who implements, reviews, and approves? | Were authority and SoD checked? |
+| **Test plan** | Static, integration, negative, canary, runtime checks. | Expected vs. actual, pass/fail criteria? |
+| **Rollout strategy** | Batches, canary, maintenance, dependencies. | Stop criteria and observation window? |
+| **Rollback/forward-fix** | How to recover stateful systems. | Are keys, versions, and permissions ready? |
+| **Monitoring** | Metrics, rules, alerts, and owners during rollout. | Will log pipeline failures be detected? |
+| **Evidence & findings** | Verification sources, gaps, and retests. | Can someone else reproduce the conclusion? |
+| **Closure** | Post-change decision and remaining risk. | Was runtime verified, not just ticket Done? |
 
-### 4.2. Ví dụ manifest quản trị
+### 4.2. Governance manifest example
 
 ~~~yaml
 change:
   id: "CR-2026-081"
-  title: "Chuyển đường gửi Kubernetes audit events tới collector mới"
+  title: "Route Kubernetes audit events to new collector"
   type: normal-high-impact
   service: order-platform
   environment: production
@@ -153,7 +153,7 @@ change:
     audit_sources: ["kube-apiserver", "cloud-control-plane"]
   reason:
     finding_id: FIND-LOG-022
-    objective: "Đảm bảo audit events trọng yếu được thu và phát hiện"
+    objective: "Ensure critical audit events are collected and detected"
   before:
     collector_version: "collector-old"
     pipeline_ref: "pipeline-legacy"
@@ -166,17 +166,17 @@ change:
   risk:
     classification: high
     key_scenarios:
-      - "Mất audit event khi chuyển nguồn"
-      - "Parser đổi schema và bỏ mất actor identity"
-      - "Collector mới không có network permission"
+      - "Audit events dropped during source transition"
+      - "Parser schema change strips actor identity"
+      - "New collector lacks network permissions"
   rollout:
     strategy: canary-then-batch
     abort_on: ["critical-log-gap", "collector-unhealthy"]
   validation:
     required_tests: ["LOG-001", "LOG-002", "DET-003", "LOG-004"]
   fallback:
-    preferred: "Chuyển về pipeline legacy trong khi giữ event buffer"
-    constraints: "Bảo đảm không mất dữ liệu và xử lý sự kiện trùng"
+    preferred: "Revert to legacy pipeline while preserving event buffer"
+    constraints: "Ensure zero data loss and deduplicate events"
   governance:
     approval_required: true
     security_review_required: true
@@ -184,11 +184,11 @@ change:
     status: proposed
 ~~~
 
-Manifest là **ví dụ về cấu trúc thông tin**. Nó không tự bật log, không phải chuẩn công cụ, và các trường như fallback phải được gắn với runbook/test thực tế.
+The manifest is an **information structure example**. It does not enable logging by itself, is not a tool standard, and fields like fallback must tie to actual runbooks/tests.
 
-## 5. Phân biệt desired, deployed và effective state
+## 5. Distinguishing desired, deployed, and effective state
 
-### 5.1. Ba lớp trạng thái
+### 5.1. Three state layers
 
 ~~~mermaid
 flowchart LR
@@ -204,166 +204,166 @@ flowchart LR
     VAL --> E["Evidence & assurance decision"]
 ~~~
 
-**Desired state:** mô tả mong muốn trong IaC/GitOps/config repository.
+**Desired state:** intended configuration declared in IaC/GitOps/config repositories.
 
-**Deployed state:** control plane, release manager hoặc orchestration báo đã áp dụng một version/artifact.
+**Deployed state:** control plane, release manager, or orchestrator reports applying a version/artifact.
 
-**Effective state:** quyền, routing, process, pods, network/data-plane và ứng dụng **thực sự đang dùng** các điều kiện đó.
+**Effective state:** what permissions, routing, processes, pods, network/data-plane, and applications **actually enforce at runtime**.
 
-Ví dụ:
+Example:
 
-- Git khai báo NetworkPolicy chặn egress.
-- Pipeline đã apply thành công.
-- Một namespace/label selector sai khiến workload cần bảo vệ không được chọn; traffic vẫn ra ngoài.
-- Do đó **Git merged và kubectl apply success không chứng minh network segmentation đạt**.
+- Git declares a NetworkPolicy blocking egress.
+- Pipeline applies it successfully.
+- A wrong namespace/label selector misses the target workload; traffic keeps escaping.
+- Therefore, **Git merged and `kubectl apply` success do not prove network segmentation holds**.
 
-### 5.2. Runtime verification phải kiểm tra điều gì?
+### 5.2. What must runtime verification check?
 
-- Resource IDs/namespace/accounts/regions đúng danh sách.
-- Actual config/effective policy bằng expected sau giải quyết inheritance và priority.
-- Mọi replica/node liên quan đã nạp version mới.
-- Không còn đường bypass, endpoint cũ, webhook cũ hoặc service account quyền rộng.
-- Control đang hoạt động qua positive/negative tests phù hợp.
-- Log/alert đủ context và dẫn tới đúng đội xử lý.
-- Các điều kiện availability, latency, error budget và data integrity đáp ứng tiêu chí triển khai.
-- Những trường hợp không đủ visibility được ghi riêng **INCONCLUSIVE**, không tính PASS.
+- Resource IDs/namespaces/accounts/regions match the target list.
+- Actual config/effective policy matches expected after resolving inheritance and precedence.
+- All relevant replicas/nodes loaded the new version.
+- No leftover bypasses, legacy endpoints, old webhooks, or over-privileged service accounts remain.
+- Controls operate as intended across appropriate positive/negative tests.
+- Logs/alerts carry sufficient context and route to the right team.
+- Availability, latency, error budgets, and data integrity meet deployment criteria.
+- Items lacking visibility are marked **INCONCLUSIVE**, never PASS.
 
-### 5.3. Application configuration có nhiều nguồn
+### 5.3. Application configuration has multiple sources
 
-Ứng dụng có thể đọc giá trị từ:
+Applications may read values from:
 
-1. Defaults trong source.
-2. File config hoặc chart values.
+1. Source-code defaults.
+2. Config files or chart values.
 3. Environment variables.
-4. Secret manager/config service.
+4. Secret managers/config services.
 5. Command-line flags.
 6. Runtime feature flags.
-7. Dynamic configuration API.
+7. Dynamic configuration APIs.
 
-**Thứ tự ưu tiên phụ thuộc ứng dụng và framework**, không nên giả định chung. Test phải xác định nguồn thực sự có hiệu lực, tránh chỉ đọc một file nhưng process lại nhận giá trị từ environment.
+**Precedence depends on the application and framework**; never assume a universal rule. Tests must identify the actually effective source rather than reading a file while the process honors an environment variable.
 
-## 6. Pre-change assurance: kiểm chứng trước khi triển khai
+## 6. Pre-change assurance: verifying before deployment
 
-### 6.1. Baseline và inventory
+### 6.1. Baseline and inventory
 
-Trước update:
+Before updating:
 
-1. Chốt **baseline** có hiệu lực và version.
-2. Chốt authoritative inventory của assets, identities và config endpoints.
-3. Lấy snapshot/evidence của trạng thái hiện tại khi cần và được phép.
-4. Gắn control owners, risk owner và dependencies vào CR.
-5. Xác định **population** phải thay và population không được tác động.
-6. Liệt kê các exceptions hiện có và ngày hết hạn.
-7. Xác định telemetry tối thiểu để phân biệt success với blind spot.
+1. Lock the effective **baseline** and version.
+2. Lock authoritative inventories of assets, identities, and config endpoints.
+3. Capture current-state snapshots/evidence when needed and authorized.
+4. Bind control owners, risk owner, and dependencies to the CR.
+5. Define the **population** that must change and the population that must stay untouched.
+6. List active exceptions and expiration dates.
+7. Define minimum telemetry to distinguish success from blind spots.
 
-Nếu inventory không đầy đủ, một rollout “100%” có thể chỉ là 100% trong số tài nguyên công cụ nhìn thấy.
+If inventory is incomplete, a "100%" rollout may mean only 100% of resources visible to the tool.
 
-### 6.2. Impact analysis theo bảo mật
+### 6.2. Security impact analysis
 
-| Miền | Câu hỏi cần xem trước khi đổi |
+| Domain | Questions to examine before changing |
 |---|---|
-| **IAM / authentication** | Có tăng privileges, sửa trust, bỏ MFA, đổi issuer/audience, mở đường break-glass không? |
-| **Data flow / privacy** | Có chuyển dữ liệu nhạy cảm sang region/vendor/endpoint mới? Mục đích và retention còn hợp lệ? |
-| **Network** | CIDR, pod selector, service mesh policy, DNS, proxy và egress có mở rộng? |
-| **Cryptography** | Key/cert rotation có ảnh hưởng decrypt, recovery, pinned clients và backup? |
-| **Logging / detection** | Schema, parser, collector hoặc retention thay làm mất event/alert? |
-| **Availability** | Có thể gây thắt cổ chai, lỗi authentication, downtime, retry storm hoặc cascading failure? |
-| **Recovery** | Rollback có thật sự đảo được thay đổi? Có data migration hoặc key revocation không thể đảo ngược? |
-| **Third party** | Contract, subprocessor, new scopes, service status và migration phụ thuộc vendor? |
-| **Governance** | Có xung đột policy, exception đã hết hiệu lực, thẩm quyền approval hoặc yêu cầu thông báo? |
+| **IAM / authentication** | Does it elevate privileges, alter trust, drop MFA, change issuer/audience, or open break-glass paths? |
+| **Data flow / privacy** | Does sensitive data flow to new regions/vendors/endpoints? Are purpose and retention still valid? |
+| **Network** | Do CIDRs, pod selectors, service mesh policies, DNS, proxies, and egress widen? |
+| **Cryptography** | Could key/cert rotation break decryption, recovery, pinned clients, and backups? |
+| **Logging / detection** | Could schema, parser, collector, or retention changes drop events/alerts? |
+| **Availability** | Could it cause bottlenecks, auth failures, downtime, retry storms, or cascading failures? |
+| **Recovery** | Can rollback actually reverse the change? Are there irreversible data migrations or key revocations? |
+| **Third party** | Vendor-dependent contracts, subprocessors, new scopes, service status, and migrations? |
+| **Governance** | Policy conflicts, expired exceptions, approval authority, or notification requirements? |
 
-### 6.3. Risk analysis và lựa chọn đường triển khai
+### 6.3. Risk analysis and rollout path selection
 
-Không có một nhãn rủi ro chung cho mọi thay đổi kiểu “config-only”. Đánh giá theo:
+There is no uniform risk label for "config-only" changes. Evaluate:
 
-- **Severity nếu cấu hình sai** và phạm vi tác động.
-- **Likelihood** do độ phức tạp, thao tác thủ công, quyền và bề mặt tấn công.
-- **Reversibility** và thời gian phục hồi.
-- **Blast radius** của batch, region, account, tenant.
-- **Observability** và thời gian phát hiện.
-- **Change dependency** giữa IAM/KMS, network, app, data và log.
+- **Severity if misconfigured** and impact scope.
+- **Likelihood** driven by complexity, manual steps, privileges, and attack surface.
+- **Reversibility** and recovery time.
+- **Blast radius** across batches, regions, accounts, tenants.
+- **Observability** and time to detect.
+- **Change dependencies** across IAM/KMS, network, app, data, and logs.
 - **Data migration/compatibility**.
-- **Khả năng triển khai an toàn theo canary hoặc staged rollout**.
-- **Chất lượng test** ở các môi trường trước production.
+- **Feasibility of safe canary or staged rollout**.
+- **Test quality** in pre-production environments.
 
-Với một thay đổi không thể rollback an toàn, phải có **forward-fix, fallback service mode và kế hoạch xử lý dữ liệu** được xem trước khi bấm deploy.
+For changes that cannot safely roll back, prepare **forward-fix, fallback service modes, and data-handling plans** before clicking deploy.
 
-## 7. Phê duyệt và separation of duties
+## 7. Approval and separation of duties
 
-### 7.1. Mô hình trách nhiệm
+### 7.1. Responsibility model
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Requestor** | Đề nghị update và nêu business/security rationale. |
-| **Configuration/control owner** | Thiết kế desired state, thực hiện thay đổi và duy trì control. |
-| **Security reviewer** | Đánh giá threat/permission/data impact, test contract, evidence và các rủi ro chưa được che phủ. |
-| **Business/risk owner** | Xác định ưu tiên và chấp nhận residual risk **trong thẩm quyền**. |
-| **Change authority** | Phê duyệt triển khai theo phân quyền change management. |
-| **Legal/compliance** | Xử lý nghĩa vụ bên ngoài nếu config thay đổi dữ liệu, xử lý, thông báo hay SLA. |
-| **Incident/operations** | Thực hiện rollout, giám sát, containment hoặc rollback khi cần. |
-| **Independent assurance/audit** | Kiểm chứng quy trình và evidence, đánh giá findings không phụ thuộc người tạo config. |
+| **Requestor** | Proposes update and states business/security rationale. |
+| **Configuration/control owner** | Designs desired state, implements change, and maintains control. |
+| **Security reviewer** | Evaluates threat/permission/data impact, test contract, evidence, and uncovered risks. |
+| **Business/risk owner** | Sets priorities and accepts residual risk **within authority**. |
+| **Change authority** | Approves deployment per change management delegation. |
+| **Legal/compliance** | Handles external obligations if config changes data, processing, notifications, or SLAs. |
+| **Incident/operations** | Executes rollout, monitoring, containment, or rollback as needed. |
+| **Independent assurance/audit** | Verifies processes and evidence; assesses findings independently of the config author. |
 
-Một người có thể đảm nhiệm nhiều vai trong tổ chức nhỏ, nhưng phải kiểm soát **xung đột lợi ích** bằng peer review, bảo vệ audit trail và phân quyền phù hợp.
+One person may cover multiple roles in small organizations, yet **conflicts of interest** must be controlled via peer review, protected audit trails, and proper access separation.
 
-### 7.2. Các quyết định khác nhau
+### 7.2. Distinct decisions
 
-- **Approval thay đổi:** cho phép triển khai một kế hoạch trong phạm vi và điều kiện đã xác định.
-- **Approval ngoại lệ:** có thể cho phép lệch baseline tạm thời trong thẩm quyền, có expiry và controls bù trừ.
-- **Risk acceptance:** quyết định quản lý residual risk, không làm thay đổi thực trạng control.
-- **Post-change acceptance:** xác nhận evidence cho thấy rollout đạt acceptance criteria, không chỉ được phép triển khai.
+- **Change approval:** permits deploying a plan within defined scope and conditions.
+- **Exception approval:** permits temporary baseline deviation within authority, with expiry and compensating controls.
+- **Risk acceptance:** governance decision to manage residual risk; does not change actual control state.
+- **Post-change acceptance:** confirms evidence shows the rollout met acceptance criteria, not just deployment permission.
 
-Không dùng một chữ ký “Approved” để mặc định đã bao gồm bốn quyết định trên.
+Never assume a single "Approved" signature covers all four decisions.
 
-## 8. IaC, GitOps và configuration integrity
+## 8. IaC, GitOps, and configuration integrity
 
-### 8.1. Ưu điểm của khai báo cấu hình
+### 8.1. Benefits of declarative configuration
 
-Infrastructure as Code hoặc GitOps có thể giúp:
+Infrastructure as Code or GitOps can help:
 
-- Quản lý desired state theo version.
-- Review diff qua pull request.
-- Kết nối commit với change ID, reviewer và build artifact.
-- Chạy automated policy/security tests trước triển khai.
-- Thực hiện deployment nhất quán.
-- Phát hiện runtime drift với desired state.
-- Tạo audit trail và rollback/forward-fix có kiểm soát.
+- Version-control desired state.
+- Review diffs via pull requests.
+- Tie commits to change IDs, reviewers, and build artifacts.
+- Run automated policy/security tests pre-deployment.
+- Execute consistent deployments.
+- Detect runtime drift against desired state.
+- Maintain audit trails and controlled rollback/forward-fix.
 
-Nhưng **GitOps không thay thế security review và runtime verification**. Controller có thể áp nhầm account, manifest sai selector hoặc policy đúng cú pháp nhưng sai mục đích.
+However, **GitOps does not replace security review and runtime verification**. Controllers can target the wrong account, manifests can use wrong selectors, or syntactically valid policies can fail intended security goals.
 
-### 8.2. Review một cấu hình thay đổi
+### 8.2. Reviewing a configuration diff
 
-Đừng chỉ đọc các dòng thêm/xóa. Cần xem:
+Do not read only added/removed lines. Inspect:
 
-- Tác động semantic của thay đổi; inheritance/default có đổi?
-- Resource dependency và resource nào bị destroy/recreate?
-- Scope bị mở rộng do wildcard hoặc label selector?
-- Secret được tham chiếu hay bị nhúng trực tiếp?
-- ServiceAccount và IAM permissions có tăng?
-- Network egress/ingress policy có cho phép thêm endpoint?
-- Audit/retention có bị tắt hoặc giảm?
-- Có trường hợp drift đang tồn tại khiến apply kết quả khác dự kiến?
-- Có temporary exception hoặc resource được bảo vệ khỏi rollout không?
-- Thay đổi có phụ thuộc bản rollout trước chưa hoàn thành?
+- Semantic impact; did inheritance or defaults change?
+- Resource dependencies and which resources will be destroyed/recreated?
+- Did wildcards or label selectors expand scope?
+- Are secrets referenced securely or embedded directly?
+- Did ServiceAccount and IAM permissions expand?
+- Do network egress/ingress policies permit extra endpoints?
+- Was auditing/retention disabled or reduced?
+- Does existing drift cause `apply` to yield unexpected outcomes?
+- Are temporary exceptions or protected resources shielded from rollout?
+- Does the change depend on an unfinished prior rollout?
 
-Một diff nhỏ có thể có blast radius lớn khi sửa **policy shared** hoặc một default được kế thừa bởi nhiều workload.
+A small diff can carry a massive blast radius when modifying a **shared policy** or a default inherited by many workloads.
 
-### 8.3. Policy as Code: kiểm tra trước deploy
+### 8.3. Policy as Code: pre-deployment checks
 
-Những quy tắc thường được tự động hóa:
+Commonly automated rules:
 
-- Từ chối IAM wildcard grants ngoài ngoại lệ hợp lệ.
-- Không tạo storage public cho dữ liệu nhạy cảm.
-- Không cho privileged container/hostPath ngoài trường hợp được phê duyệt.
-- Yêu cầu encryption/key policy và logging phù hợp baseline.
-- Chặn insecure TLS options và không cho debug endpoint trên production.
-- Kiểm tra tag/owner/region cho các resource bắt buộc.
-- Chặn artifact không có nguồn gốc hoặc digest được phê duyệt.
+- Deny IAM wildcard grants outside valid exceptions.
+- Block public storage for sensitive data.
+- Block privileged containers/`hostPath` outside approved cases.
+- Enforce baseline-compliant encryption/key policies and logging.
+- Block insecure TLS options and production debug endpoints.
+- Enforce required tags/owners/regions on resources.
+- Block artifacts lacking approved provenance or digests.
 
-**Policy test là một tầng kiểm soát**, không đảm bảo không có resource được tạo qua đường ngoài pipeline.
+**Policy tests are one control layer**; they do not prevent resources from being created outside the pipeline.
 
-### 8.4. Supply-chain assurance cho config artifact
+### 8.4. Supply-chain assurance for config artifacts
 
-Một workflow mẫu:
+A sample workflow:
 
 ~~~text
 Change request CR-2026-081
@@ -379,46 +379,46 @@ Change request CR-2026-081
   -> Reviewer signoff or finding/remediation
 ~~~
 
-Nếu cần mức tin cậy cao, artifact có thể được ký, lưu provenance và áp dụng cơ chế verify trước deploy theo công nghệ phù hợp. Tuy nhiên, **hash/signature chỉ hỗ trợ integrity và nguồn gốc đã xác định**, không chứng minh nội dung config là an toàn hoặc có hiệu lực đúng.
+Where high trust is required, sign artifacts, store provenance, and verify prior to deployment using suitable tooling. Still, **hashes/signatures support integrity and origin only**—they do not prove config content is safe or effective.
 
-## 9. Những phép kiểm tra trước triển khai
+## 9. Pre-deployment verification checks
 
-### 9.1. Validation tầng tĩnh
+### 9.1. Static validation layer
 
-| Loại | Tình huống | Điều nó chứng minh và giới hạn |
+| Type | Scenario | What it proves and limitations |
 |---|---|---|
-| **Syntax/schema** | YAML/JSON parse, required fields, API version. | Artifact hợp lệ cấu trúc; chưa chứng minh policy đúng. |
-| **Policy as Code** | Không có public bucket/wildcard privilege ngoài exception. | Chặn một số trạng thái không cho phép trong input được test. |
-| **Secret scanning** | Không hard-code tokens, passwords hoặc private keys. | Phát hiện pattern trong files; không thấy gì không bảo đảm hết secret. |
-| **Dependency/plan diff** | IaC plan phát hiện resource destroy/replace. | Thấy thay đổi dự kiến theo state hiện tại; plan có thể stale. |
-| **Config unit tests** | Parser, schema mapping, default, precedence. | Logic config ở test fixture; chưa chứng minh runtime production. |
-| **Static cross-resource check** | Network rule, service selectors, IAM references. | Giảm lỗi tham chiếu; còn phụ thuộc thực tế controller/runtime. |
+| **Syntax/schema** | YAML/JSON parsing, required fields, API versions. | Structurally valid artifact; does not prove policy correctness. |
+| **Policy as Code** | No public buckets/wildcard rights outside exceptions. | Blocks prohibited states within tested inputs. |
+| **Secret scanning** | No hardcoded tokens, passwords, or private keys. | Matches patterns in files; zero hits does not guarantee zero secrets. |
+| **Dependency/plan diff** | IaC plan catches resource destroy/replace. | Shows planned delta against current state; plans can go stale. |
+| **Config unit tests** | Parsers, schema mappings, defaults, precedence. | Config logic in test fixtures; does not prove production runtime. |
+| **Static cross-resource checks** | Network rules, service selectors, IAM references. | Catches broken references; still depends on runtime controller behavior. |
 
-### 9.2. Validation hành vi và negative tests
+### 9.2. Behavioral validation and negative tests
 
-Các phép kiểm chứng hành vi nên gồm:
+Behavioral verification should cover:
 
-- **Positive:** luồng hợp lệ vẫn chạy.
-- **Negative:** luồng trái quyền, sai token hoặc network bị cấm thực sự bị từ chối.
-- **Boundary:** gần ngưỡng rate limit, timeout, retention hoặc credential expiry.
-- **Failure injection có kiểm soát:** collector fail, dependency timeout, feature flag lỗi, worker restart.
-- **Recovery:** rollback/forward-fix và kiểm tra dữ liệu không bị hỏng.
-- **Observability:** event sinh ra có thể truy tới alert/case và on-call.
-- **Compatibility:** clients cũ/mới, các replicas và version của dependencies.
+- **Positive:** legitimate flows keep working.
+- **Negative:** unauthorized flows, bad tokens, or prohibited networking are genuinely denied.
+- **Boundary:** near rate limits, timeouts, retention windows, or credential expiry.
+- **Controlled fault injection:** collector fails, dependency times out, flag errors, worker restarts.
+- **Recovery:** rollback/forward-fix and data integrity checks.
+- **Observability:** emitted events trace to alerts/cases and on-call.
+- **Compatibility:** old/new clients, replicas, and dependency versions.
 
-Chỉ test positive path có thể bỏ qua **security bypass**.
+Testing only positive paths can overlook **security bypasses**.
 
-### 9.3. Tiêu chí PASS rõ ràng
+### 9.3. Explicit PASS criteria
 
-Không dùng một câu “test pass” nếu chưa định nghĩa kiểm tra nào.
+Never write "tests pass" without defining what was verified.
 
-Một test case nên có:
+A test case should specify:
 
 ~~~yaml
 test_id: "SEC-IAM-NEG-001"
 change_id: "CR-2026-081"
 scope: "order-api production-like integration environment"
-objective: "Không cho non-admin gọi privileged endpoint"
+objective: "Prevent non-admins from calling privileged endpoints"
 preconditions:
   - "Auth policy v3 deployed"
   - "Test identity cannot hold admin permission"
@@ -434,135 +434,135 @@ evidence:
 result: "NOT_RUN"
 ~~~
 
-Đây là **test fixture minh họa**, không phải phương thức xâm nhập hệ thống thật. Test chỉ được thực hiện trên tài khoản, endpoint và dữ liệu được ủy quyền.
+This is an **illustrative test fixture**, not a method to probe live production unapproved. Execute tests only against authorized accounts, endpoints, and data.
 
-## 10. Progressive rollout, canary và blast radius
+## 10. Progressive rollout, canary, and blast radius
 
-### 10.1. Tại sao cần chia lô?
+### 10.1. Why phase rollouts in batches?
 
-Một cấu hình sai có thể ảnh hưởng mọi request trong vài giây. Rollout từng bước giúp phát hiện lỗi với phạm vi nhỏ, miễn là:
+A bad config can impact every request in seconds. Phased rollout limits fault scope, provided:
 
-- Canary thực sự đại diện cho các đường nghiệp vụ và security controls cần kiểm tra.
-- Được giám sát đủ lâu, kể cả những hành vi không xuất hiện ngay.
-- Tách biệt tài nguyên và phụ thuộc để lỗi không lan ra toàn bộ hệ thống.
-- Có điều kiện dừng và kênh rollback còn hoạt động.
+- Canary truly represents the business flows and security controls needing testing.
+- Observation lasts long enough, including delayed behaviors.
+- Resources and dependencies are isolated so faults do not spread system-wide.
+- Stop conditions and rollback paths remain functional.
 
-### 10.2. Chiến lược phổ biến
+### 10.2. Common strategies
 
-| Chiến lược | Mô tả | Rủi ro đặc biệt |
+| Strategy | Description | Specific risks |
 |---|---|---|
-| **All-at-once** | Đổi tất cả trong một đợt. | Blast radius lớn; phù hợp khi thay đổi đơn giản, có kiểm chứng và nguy cơ giới hạn. |
-| **Rolling update** | Thay dần từng replica/node. | Các version có thể đồng thời tồn tại, gây mismatch policy/schema. |
-| **Canary** | Áp trước một tập nhỏ, kiểm thử rồi mở rộng. | Canary không đại diện traffic/tenant/region nhạy cảm. |
-| **Blue/green** | Hai môi trường hoặc config sets, chuyển traffic khi đạt. | State/data hoặc shared IAM/KMS có thể không tách biệt. |
-| **Feature-flag rollout** | Bật điều kiện logic theo nhóm người dùng. | Flag service availability, authz precedence và user targeting có thể bị lỗi. |
-| **Region/account sequencing** | Thay từng fault domain. | Dependencies chung gây ảnh hưởng vượt region. |
-| **Shadow/dual-write (khi thích hợp)** | Gửi kết quả sang đường mới để kiểm chứng trước chuyển thật. | Có nguy cơ tạo dữ liệu trùng hoặc vi phạm purpose/retention; phải kiểm soát. |
+| **All-at-once** | Update everything in one wave. | Large blast radius; suits simple, well-verified, bounded-risk changes. |
+| **Rolling update** | Replace replicas/nodes gradually. | Old and new versions coexist, risking policy/schema mismatches. |
+| **Canary** | Apply to a small slice first, verify, then expand. | Canary fails to represent sensitive traffic/tenants/regions. |
+| **Blue/green** | Two environments or config sets; switch traffic once ready. | State/data or shared IAM/KMS may not isolate cleanly. |
+| **Feature-flag rollout** | Enable conditional logic per user cohort. | Flag service availability, authz precedence, and targeting bugs. |
+| **Region/account sequencing** | Update one fault domain at a time. | Shared dependencies propagate impact across regions. |
+| **Shadow/dual-write (where suitable)** | Send copies to new path to verify before switching. | Risks duplicate data or purpose/retention violations; must be controlled. |
 
-Không có chiến lược rollout nào bảo đảm an toàn nếu **validation và fallback không phù hợp kịch bản**.
+No rollout strategy guarantees safety if **validation and fallback fail to fit the scenario**.
 
-### 10.3. Gating và tiêu chí dừng
+### 10.3. Gating and stop criteria
 
-Ví dụ một rollout high-risk chỉ tiến sang batch tiếp theo nếu:
+Example: a high-risk rollout advances to the next batch only if:
 
-1. Desired digest xuất hiện trên đúng đối tượng, không có cấu hình bất ngờ.
-2. Functional SLIs nằm trong giới hạn được phê duyệt.
-3. Authentication và authorization negative tests đạt.
-4. Logging source health và critical detection use cases vẫn có evidence.
-5. Không có tăng bất thường về traffic outbound hoặc dữ liệu nhạy cảm.
-6. Không có finding Severity High chưa xử lý do thay đổi.
-7. On-call và rollback owner xác nhận sẵn sàng.
+1. Desired digest appears on exact targets with zero unexpected configs.
+2. Functional SLIs stay within approved bounds.
+3. Authentication and authorization negative tests pass.
+4. Logging source health and critical detection use cases still produce evidence.
+5. No abnormal spikes in outbound traffic or sensitive data egress.
+6. Zero unresolved change-induced High-severity findings.
+7. On-call and rollback owner confirm readiness.
 
-**Chỉ số không xấu đi trong vài phút không đủ chứng minh** hệ thống an toàn cho một mối đe dọa hiếm gặp hoặc cho tác động trễ. Cần thêm test cụ thể và thời gian quan sát phù hợp.
+**Metrics looking fine for a few minutes do not prove** safety against rare threats or delayed effects. Specific tests and an adequate observation window are needed.
 
-## 11. Rollback không phải lúc nào cũng là revert commit
+## 11. Rollback is not always a commit revert
 
-### 11.1. Reversible và non-reversible changes
+### 11.1. Reversible vs. non-reversible changes
 
-Một số config update dễ đảo:
+Easily reversed config updates:
 
-- Thay feature flag không ảnh hưởng dữ liệu.
-- Chuyển đường traffic giữa hai backend cùng giao thức và state tương thích.
-- Thay rate-limit threshold có kiểm tra rõ.
+- Feature flags affecting no persistent data.
+- Routing shifts between protocol- and state-compatible backends.
+- Well-tested rate-limit threshold adjustments.
 
-Một số thay đổi **không thể đảo bằng Git revert đơn thuần**:
+Changes **that cannot be reversed by a simple Git revert**:
 
-- Revoke hoặc rotate encryption key làm dữ liệu cũ không đọc được nếu không giữ cơ chế decrypt phù hợp.
-- Thay database schema hoặc dữ liệu đã migrate theo định dạng mới.
-- Chuyển DNS/issuer/audience khiến token clients cũ hết giá trị và cần truyền thông.
-- Xóa hoặc ghi đè log, object versions, snapshots, backups.
-- Thay retention khiến dữ liệu đã bị xóa không thể khôi phục.
-- Thay data residency/third-party endpoint đã chuyển dữ liệu ra ngoài.
+- Revoking or rotating encryption keys rendering old data unreadable unless decrypt paths remain.
+- Altering database schemas or migrating data into new formats.
+- Changing DNS/issuer/audience, invalidating old client tokens and requiring coordination.
+- Deleting or overwriting logs, object versions, snapshots, or backups.
+- Shortening retention, permanently purging data beyond recovery.
+- Shifting data residency/third-party endpoints after data has already moved externally.
 
-### 11.2. Runbook rollback tối thiểu
+### 11.2. Minimum rollback runbook
 
-- **Trigger:** ngưỡng nào bắt buộc dừng/cancel/revert?
-- **Decision owner:** ai có quyền quyết định và ai triển khai?
-- **Previous artifact:** digest/version của config và các dependencies trước đổi.
-- **Data compatibility:** app version cũ có đọc data/state hiện tại không?
-- **Credentials/keys:** còn khóa, certificates và quyền để quay lại không?
-- **Rollback ordering:** phải sửa network, IAM, service, schema, DNS theo thứ tự nào?
-- **Rollback time objective:** thời gian chấp nhận được theo business impact.
-- **Validation:** functional, security, data integrity, logging và traffic sau rollback.
-- **Evidence:** timestamps, commands/runbook steps, decisions, outcome và impact.
-- **Follow-up:** root cause, new change ID nếu cần và kiểm tra lại controls.
+- **Trigger:** which thresholds force stop/cancel/revert?
+- **Decision owner:** who holds decision authority and who executes?
+- **Previous artifact:** digest/version of prior config and dependencies.
+- **Data compatibility:** can the old app version read current data/state?
+- **Credentials/keys:** are keys, certificates, and permissions still valid to go back?
+- **Rollback ordering:** exact sequence across network, IAM, services, schemas, and DNS.
+- **Rollback time objective:** acceptable duration per business impact.
+- **Validation:** functional, security, data integrity, logging, and traffic post-rollback.
+- **Evidence:** timestamps, commands/runbook steps, decisions, outcomes, and impact.
+- **Follow-up:** root cause, new change ID if needed, and re-verification of controls.
 
-**Rollback thử ở staging** hữu ích nhưng cần ghi khác biệt với production. Với thay đổi High/Critical, nếu không thể rollback an toàn thì cần **forward-fix plan và điều kiện dừng** trước khi bắt đầu.
+**Staging rollback tests** help yet must note production differences. For High/Critical changes lacking safe rollback, prepare a **forward-fix plan and stop conditions** before starting.
 
-### 11.3. Rollback bảo mật không đồng nghĩa quay lại cấu hình lỗi
+### 11.3. Secure rollback does not mean restoring vulnerable config
 
-Nếu config cũ có lỗ hổng nghiêm trọng, rollback hoàn toàn có thể khôi phục vulnerability. Cần quyết định dựa trên **hai rủi ro đồng thời**:
+If the old config held a severe vulnerability, full rollback reopens the flaw. Decide by weighing **both risks simultaneously**:
 
-1. Rủi ro outage/data corruption do thay đổi mới.
-2. Rủi ro exploitation khi quay lại phiên bản cũ.
+1. Outage/data corruption risk from the new change.
+2. Exploitation risk from reverting to the old version.
 
-Có thể chọn degraded mode, isolation, emergency rule hoặc forward-fix được phê duyệt thay vì mặc định revert. Điều này phải được ghi trong change decision và post-change risk record.
+Select degraded mode, isolation, emergency rules, or approved forward-fix rather than defaulting to revert. Record this in the change decision and post-change risk record.
 
-## 12. Change assurance với IAM và permissions
+## 12. Change assurance for IAM and permissions
 
-### 12.1. IAM có tính kế thừa và hiệu lực thực
+### 12.1. IAM involves inheritance and effective permissions
 
-Một thay đổi IAM có thể biểu hiện rất khác file policy:
+An IAM edit can behave very differently from what the policy file suggests:
 
-- Quyền thông qua group và nested role.
-- Trust policies và delegated administration.
-- Service principals có khả năng assume role.
-- Organization policy/SCP hoặc permissions boundary.
-- Resource policy cộng với identity policy.
-- Session policies và token claims.
-- Kubernetes RBAC/cluster roles, admission and workload identity.
-- Caches hoặc sessions đã cấp trước thay đổi.
+- Permissions inherited via groups and nested roles.
+- Trust policies and delegated administration.
+- Service principals capable of assuming roles.
+- Organization policies/SCPs or permissions boundaries.
+- Resource policies combined with identity policies.
+- Session policies and token claims.
+- Kubernetes RBAC/cluster roles, admission, and workload identity.
+- Caches or sessions issued prior to the change.
 
-Để kết luận least privilege vẫn đạt, cần đánh giá **effective permissions**, không chỉ một JSON policy.
+To conclude least privilege still holds, evaluate **effective permissions**, not a single JSON policy.
 
-### 12.2. Các test quan trọng
+### 12.2. Critical tests
 
 | Test | Expected |
 |---|---|
-| Identity cần quyền mới có thể thực hiện đúng operation được cho phép. | Có thể làm trong đúng scope. |
-| Identity ngoài scope gọi cùng operation. | Bị từ chối, có audit phù hợp. |
-| Identity được phép nhưng nhắm resource ngoài scope. | Bị từ chối. |
-| Service principal cũ/role cũ sau thu hồi. | Không tiếp tục có quyền ngoài policy; lưu ý session/token hiệu lực còn lại. |
-| Người không được ủy quyền cố thay IAM policy. | Bị từ chối hoặc phát hiện và điều phối theo control objective. |
-| Đổi key/credential. | Quyền cũ được thu hồi theo lifecycle, app hợp lệ không ngừng do thứ tự sai. |
+| Identity needing new rights executes exact allowed operation. | Succeeds within exact scope. |
+| Out-of-scope identity calls the same operation. | Denied, with appropriate audit log. |
+| Authorized identity targets out-of-scope resource. | Denied. |
+| Revoked old service principal/role. | No longer holds out-of-policy access; watch active session/token lifetimes. |
+| Unauthorized actor attempts to edit IAM policy. | Denied or detected and handled per control objective. |
+| Key/credential rotation. | Old rights revoked per lifecycle; valid apps stay up without ordering outages. |
 
-Không tự cho test thành công chỉ vì API trả mã lỗi; cần xác nhận lỗi đúng do **authorization** và backend không có tác động ngoài mong muốn.
+Never count a test as passing solely because the API returned an error code; confirm rejection stems from **authorization** and zero unintended backend side effects occurred.
 
-## 13. Change assurance với Kubernetes
+## 13. Change assurance for Kubernetes
 
-### 13.1. Những cấu hình có tác động lớn
+### 13.1. High-impact configurations
 
 - Pod Security admission/namespace labels.
 - Security context: privileged, root user, Linux capabilities, seccomp, read-only filesystem.
-- ServiceAccount, RBAC, workload identity và token automount.
-- Admission webhooks và policies, bao gồm khả năng fail-open/fail-closed.
-- NetworkPolicy, service mesh policies, ingress, egress, DNS.
-- ConfigMaps/Secrets, image pull, digest và registry trust.
-- Resource limits, probe/readiness, rollout strategy.
-- Kubernetes API audit, node/container logging và telemetry.
-- Storage classes, backup và persistent volume snapshots.
+- ServiceAccount, RBAC, workload identity, and token automounting.
+- Admission webhooks and policies, including fail-open/fail-closed behavior.
+- NetworkPolicies, service mesh policies, ingress, egress, DNS.
+- ConfigMaps/Secrets, image pulls, digests, and registry trust.
+- Resource limits, readiness/liveness probes, rollout strategies.
+- Kubernetes API auditing, node/container logging, and telemetry.
+- Storage classes, backups, and persistent volume snapshots.
 
-### 13.2. Ví dụ một Kubernetes Deployment đổi securityContext
+### 13.2. Example Kubernetes Deployment updating securityContext
 
 ~~~yaml
 apiVersion: apps/v1
@@ -595,116 +595,116 @@ spec:
             - containerPort: 8080
 ~~~
 
-Đây là **bản minh họa, không phải manifest sẵn deploy**: cần image digest hợp lệ, xác nhận container image có thể chạy non-root, cấu hình ứng dụng/probes, tài nguyên, traffic, policies và secret theo môi trường. Cài đặt token automount=false có thể làm hỏng ứng dụng nếu nó cần Kubernetes API. Một update bảo mật đúng phải **đánh giá dependency này trước**, không bật tham số rồi xem pod chạy lỗi là thành công.
+This is an **illustrative snippet, not a deployment-ready manifest**: supply a valid image digest, confirm the image runs non-root, and configure app/probes, resources, traffic, policies, and secrets per environment. Setting `automountServiceAccountToken: false` breaks apps needing the Kubernetes API. A proper security update **evaluates these dependencies beforehand**, rather than flipping parameters and celebrating crashing pods.
 
-### 13.3. Test sau thay đổi
+### 13.3. Post-change checks
 
-1. PodSpec thực ở **mọi replica** thuộc Deployment mang các giá trị kỳ vọng.
-2. Workload hoạt động với user và quyền filesystem thực tế.
-3. Không còn privilege escalation hoặc Linux capabilities ngoài nhu cầu.
-4. Không có ServiceAccount token mounted ngoài điều kiện đã phê duyệt.
-5. Container mới/old replicas trong rolling update không tạo lỗ hổng tạm thời vượt ngưỡng.
-6. Readiness, latency, lỗi ứng dụng và error budget đạt tiêu chí.
-7. Audit/monitoring vẫn nhận security events.
-8. Có cách chuyển về phiên bản phù hợp nếu image cần quyền mới và không thể chạy.
+1. Actual `PodSpec` across **every replica** in the Deployment carries expected fields.
+2. Workload runs under expected user and filesystem permissions.
+3. No unintended privilege escalation or Linux capabilities remain.
+4. No ServiceAccount token is mounted outside approved conditions.
+5. Old/new replicas during rolling updates do not create temporary exposure beyond thresholds.
+6. Readiness, latency, app errors, and error budgets meet criteria.
+7. Auditing/monitoring still receive security events.
+8. Fallback to an appropriate version exists if the image requires new rights and fails to run.
 
-**Một manifest có field securityContext không chứng minh runtime được enforcement đầy đủ**, đặc biệt nếu workload có đường phụ thuộc đặc quyền ở nơi khác.
+**A manifest specifying `securityContext` does not prove full runtime enforcement**, especially if the workload accesses privileged dependencies elsewhere.
 
-## 14. Change assurance với logging và detection
+## 14. Change assurance for logging and detection
 
-### 14.1. Những thay đổi cần chú ý
+### 14.1. Changes requiring scrutiny
 
-- Thay source audit hoặc destination log.
-- Chỉnh parser, field schema và mapping actor/target.
-- Thay filter/sampling có nguy cơ bỏ event quan trọng.
-- Đổi retention, access control, encryption và log integrity.
-- Chỉnh detection rule, threshold, suppressions hoặc allowlists.
-- Thay alert routing/on-call schedules.
-- Di chuyển SIEM, region hoặc nhà cung cấp xử lý log.
+- Changing audit sources or log destinations.
+- Editing parsers, field schemas, and actor/target mappings.
+- Editing filters/sampling that risk dropping critical events.
+- Changing retention, access controls, encryption, and log integrity.
+- Editing detection rules, thresholds, suppressions, or allowlists.
+- Changing alert routing/on-call schedules.
+- Migrating SIEMs, regions, or log-processing vendors.
 
-### 14.2. Mẫu coverage argument
+### 14.2. Coverage argument pattern
 
-**Claim:** “Sau update, các audit sources Critical trong scope tiếp tục gửi những event bắt buộc và use case phát hiện tăng quyền còn hoạt động.”
+**Claim:** "Post-update, Critical audit sources in scope continue sending mandatory events and privilege-escalation detection use cases remain operational."
 
-Cần có:
+Requires:
 
-- Inventory nguồn Critical độc lập với connector đang báo healthy.
-- Diff before/after config và collector/parser version.
-- Evidence raw event nguồn, ingest, indexing và search khả dụng.
-- Test tạo sự kiện tăng quyền được ủy quyền hoặc synthetic fixture có fidelity phù hợp.
-- Event-to-alert-to-case timeline và đúng actor/target.
-- Negative tests chống báo sai cho hoạt động hợp lệ.
-- Source-health alert cho collector bị ngừng.
-- Đối chiếu missing event, duplicate, clock skew và backlog trong rollout.
-- Giới hạn: event types hoặc clusters chưa test.
+- Inventory of Critical sources independent of connectors self-reporting healthy.
+- Before/after config diffs and collector/parser versions.
+- Evidence of raw source events, ingestion, indexing, and searchability.
+- Authorized privilege-escalation test events or high-fidelity synthetic fixtures.
+- Event-to-alert-to-case timeline with accurate actor/target.
+- Negative tests preventing false alerts on legitimate operations.
+- Source-health alert for stopped collectors.
+- Reconciliation of missing events, duplicates, clock skew, and rollout backlogs.
+- Limitations: untested event types or clusters.
 
-### 14.3. Ví dụ mốc thời gian
+### 14.3. Timestamp example
 
-Một test gửi event lúc **10:00:00 UTC**, collector nhận lúc **10:00:12**, rule phát alert **10:00:25**, case tới on-call **10:00:40**. Nếu mục tiêu nội bộ là **60 giây từ event đến delivered**, test này đạt trong phạm vi fixture và đường pipeline đã kiểm chứng.
+A test emits an event at **10:00:00 UTC**, collector ingests at **10:00:12**, rule fires at **10:00:25**, and case reaches on-call at **10:00:40**. If internal objective is **60 seconds from event to delivered**, this test passes within tested fixtures and pipeline path.
 
-Nhưng nếu chỉ kiểm tra một cluster, không được suy ra **tất cả các cluster đều đạt**. Cần ghi **denominator**, source coverage và health monitoring trong suốt giai đoạn chuyển.
+However, testing one cluster does not prove **all clusters pass**. Record **denominators**, source coverage, and continuous health monitoring throughout transition.
 
-## 15. Change assurance với cryptography, secrets và dữ liệu
+## 15. Change assurance for cryptography, secrets, and data
 
-### 15.1. Cập nhật TLS/certificate
+### 15.1. TLS/certificate updates
 
-Kiểm tra:
+Verify:
 
-- Server-side protocol và cipher suites theo policy.
-- Certificate chain, SAN, expiry, revocation handling và trust anchors.
-- Clients cũ/mới có khả năng tương thích.
-- Không còn cổng/endpoint yếu được truy cập qua đường phụ.
-- Runtime handshake thực từ những đường client được phép.
-- Log lỗi TLS và khả năng khôi phục khi certificate mới lỗi.
+- Server-side protocols and cipher suites per policy.
+- Certificate chains, SANs, expiry, revocation handling, and trust anchors.
+- Compatibility with old/new clients.
+- No weak ports/endpoints left reachable via alternate paths.
+- Live runtime handshakes from authorized client paths.
+- TLS error logs and recovery capability if the new certificate fails.
 
-**Chứng chỉ mới đã được upload không có nghĩa mọi replica/proxy đang phục vụ chứng chỉ mới**.
+**Uploading a new certificate does not mean every replica/proxy is serving it.**
 
-### 15.2. Key và secret rotation
+### 15.2. Key and secret rotation
 
-Một rotation có thể gồm:
+A rotation may follow:
 
-1. Tạo hoặc chuẩn bị key/secret mới trong hệ quản lý đúng quyền.
-2. Cấp quyền decrypt/verify hoặc nhận token theo thứ tự bảo đảm hoạt động.
-3. Chuyển service sang credential mới, xác minh sử dụng thực.
-4. Giới hạn và thu hồi credential cũ có cân nhắc sessions, retries và offline jobs.
-5. Xác minh audit, secrets không xuất hiện trong logs/config artifacts.
-6. Bảo đảm backups, DR và dữ liệu cũ vẫn có thể truy xuất theo chính sách.
-7. Ghi evidence của rotation, revocation và những nơi chưa cập nhật.
+1. Generate or stage the new key/secret in an appropriately permissioned vault.
+2. Grant decrypt/verify or token-acceptance rights in safe operational order.
+3. Cut services over to the new credential and verify live usage.
+4. Restrict and revoke the old credential while accounting for active sessions, retries, and offline jobs.
+5. Verify auditing and ensure secrets never appear in logs/config artifacts.
+6. Ensure backups, DR, and historical data remain accessible per policy.
+7. Record evidence of rotation, revocation, and any un-updated consumers.
 
-Không nên “rotate” bằng cách **in secret mới vào CI log** hoặc xóa khóa cũ trước khi kiểm tra khả năng giải mã dữ liệu cần giữ.
+Never "rotate" by **printing the new secret into CI logs** or deleting old keys before verifying decryption of retained data.
 
-### 15.3. Cấu hình retention/data residency
+### 15.3. Retention/data residency configs
 
-Thay retention từ 180 ngày xuống 30 ngày có thể hợp lý hoặc không tùy nguồn yêu cầu. Trước khi áp:
+Shortening retention from 180 days to 30 days may or may not be acceptable depending on requirement sources. Prior to applying:
 
-- Legal/compliance xác định hợp đồng/quy định và legal hold.
-- Data owner xác định tập dữ liệu, bản sao, backup và subprocessors.
-- Security đánh giá audit/incident evidence cần bảo toàn.
-- Platform kiểm tra lifecycle policy và đối tượng được chọn.
-- Chạy simulation/dry-run nếu nền tảng hỗ trợ.
-- Xác nhận tác động **không thể đảo** khi dữ liệu bị xóa.
-- Đo/test trạng thái sau update và xử lý exceptions có căn cứ.
+- Legal/compliance identifies contracts/regulations and legal holds.
+- Data owner identifies datasets, copies, backups, and subprocessors.
+- Security assesses audit/incident evidence needing preservation.
+- Platform inspects lifecycle policies and targeted objects.
+- Run simulation/dry-run if supported by the platform.
+- Confirm **irreversible impact** once data is purged.
+- Measure/test post-update state and govern justified exceptions.
 
-Đây là ví dụ tại sao **configuration update có thể là một thay đổi nghiệp vụ và pháp lý quan trọng**, không chỉ thao tác hạ tầng.
+This shows why a **configuration update can be a major business and legal change**, not merely an infrastructure tweak.
 
-## 16. Assurance case: tại sao thay đổi này an toàn?
+## 16. Assurance case: why is this change safe?
 
 ### 16.1. Claim–Argument–Evidence
 
 ~~~mermaid
 flowchart TD
-    TOP["G0: Update C đáp ứng security objectives trong scope"]
-    S["S0: Lập luận theo authorization, correctness, operation, recovery"]
-    G1["G1: Thay đổi có phê duyệt đúng quyền và risk review"]
-    G2["G2: Artifact được review, kiểm tra và áp đúng targets"]
-    G3["G3: Effective configuration đáp ứng baseline và security tests"]
-    G4["G4: Monitoring và logging còn đủ coverage"]
-    G5["G5: Recovery/rollback hoặc forward-fix được chuẩn bị và kiểm chứng"]
+    TOP["G0: Update C meets security objectives in scope"]
+    S["S0: Argument across authorization, correctness, operation, recovery"]
+    G1["G1: Change has proper approval and risk review"]
+    G2["G2: Artifact reviewed, tested, and applied to exact targets"]
+    G3["G3: Effective configuration meets baseline and security tests"]
+    G4["G4: Monitoring and logging retain full coverage"]
+    G5["G5: Recovery/rollback or forward-fix prepared and verified"]
     E1["CR + DoA + review + policy mapping"]
     E2["Diff + digest + deployed/effective state"]
     E3["Negative tests + functional canary"]
     E4["Source health + event/alert/case trace"]
-    E5["Recovery plan + test + decision log"]
+    E5["Recovery plan + tests + decision log"]
     TOP --> S
     S --> G1
     S --> G2
@@ -718,197 +718,197 @@ flowchart TD
     G5 --> E5
 ~~~
 
-**Warrant:** nếu các đối tượng đã được xác định đầy đủ, update được cho phép, artifact và effective state đúng, security behavior đạt trong phạm vi test, observability và khả năng xử lý thất bại đủ, thì có cơ sở kết luận update đáp ứng các mục tiêu được đánh giá trong phạm vi. Không thể suy rằng toàn bộ hệ thống an toàn trước mọi threat scenario.
+**Warrant:** if targets are completely identified, the update is authorized, artifacts and effective states match, security behavior passes within test scope, and observability plus failure recovery are sufficient, there is grounds to conclude the update meets evaluated objectives in scope. It cannot be extrapolated that the entire system is immune to every threat scenario.
 
-### 16.2. Những defeaters quan trọng
+### 16.2. Critical defeaters
 
-- Một account/cluster không có trong deployment target inventory.
-- Một operator có quyền sửa trực tiếp config ngoài GitOps.
-- Policy có thứ tự ưu tiên khiến rule cũ ghi đè rule mới.
-- Một pod/node không load config mới dù controller báo success.
-- Negative access test chỉ dùng một role nhưng quyền admin khác bypass.
-- Monitoring dùng cùng pipeline với control được thay, nên khi hỏng không tự phát hiện.
-- Rollback artifact cần một KMS key đã bị xóa.
-- Contract/vendor change làm data flow ngoài scope đã phê duyệt.
-- Một exception hết hạn vẫn được áp vào release.
-- Unit tests chạy trên defaults khác production.
+- An account/cluster was missing from the deployment target inventory.
+- An operator holds direct config edit rights outside GitOps.
+- Policy precedence lets an older rule override the new rule.
+- A pod/node failed to reload config despite controller reporting success.
+- Negative access tests used one role while another admin role bypasses it.
+- Monitoring shares the exact pipeline being updated, blinding self-detection on failure.
+- Rollback artifact requires a KMS key that was deleted.
+- Contract/vendor changes push data flows beyond approved scope.
+- An expired exception was still applied to the release.
+- Unit tests ran against defaults differing from production.
 
-Khi một defeater trọng yếu chưa xử lý, kết luận có thể là **PARTIAL hoặc INCONCLUSIVE** thay vì PASS.
+When a material defeater remains unaddressed, conclude **PARTIAL or INCONCLUSIVE** instead of PASS.
 
-## 17. Case study: chuyển Kubernetes audit collector cho Order Platform
+## 17. Case study: migrating the Kubernetes audit collector for Order Platform
 
-### 17.1. Bối cảnh và mục tiêu
+### 17.1. Context and objectives
 
-Order Platform có hai production clusters:
+Order Platform runs two production clusters:
 
-- **order-prod-a**: vận hành checkout và order workers.
-- **order-prod-b**: vận hành batch, admin jobs và reporting.
+- **order-prod-a**: runs checkout and order workers.
+- **order-prod-b**: runs batch and admin jobs plus reporting.
 
-Tổ chức muốn chuyển từ collector cũ sang collector mới để cải thiện độ ổn định. Security requirement giả định: **mọi Kubernetes API audit event thuộc nhóm privileged changes phải được ghi và có detection/alert trong phạm vi các clusters production**.
+The organization wants to switch from an old collector to a new collector for better stability. Hypothetical security requirement: **all Kubernetes API audit events in the privileged-changes category must be recorded and generate detections/alerts across production clusters**.
 
-Một đợt update có thể gây lỗi: audit chỉ hoạt động ở cluster A, parser mới bỏ trường username, backlog khiến rule đến trễ, hoặc quyền network không cho collector gửi event.
+An update can fail in subtle ways: auditing works only on cluster A, the new parser drops the username field, backlogs delay alerts, or network rules block collector egress.
 
-### 17.2. Phân tích rủi ro
+### 17.2. Risk analysis
 
-| Risk ID | Kịch bản | Control/giải pháp | Test |
+| Risk ID | Scenario | Control/solution | Test |
 |---|---|---|---|
-| R-LOG-01 | Mất source audit ở một cluster. | Source inventory, coverage health, canary. | T01 inventory reconcile, T02 canary mỗi cluster. |
-| R-LOG-02 | Parser mới bỏ actor/target. | Schema contract, parser regression. | T03 field mapping và unknown-field tests. |
-| R-LOG-03 | Collector gửi được nhưng không tới detection. | Pipeline/lookup, correlation test. | T04 raw-to-alert-to-case. |
-| R-LOG-04 | Rollout gây duplicate hoặc mất event. | Bounded buffer, dedup, reconciliation. | T05 consistency và backlog test. |
-| R-LOG-05 | SIEM creds cấp rộng hoặc secret lộ. | Scoped identity, vault, rotation, log redaction. | T06 negative permissions/secret exposure. |
-| R-LOG-06 | Rollback mất quyền vào pipeline cũ. | Keep controlled fallback until validated. | T07 rollback drill. |
+| R-LOG-01 | Audit source lost on one cluster. | Source inventory, coverage health, canary. | T01 inventory reconcile, T02 per-cluster canary. |
+| R-LOG-02 | New parser drops actor/target. | Schema contract, parser regression. | T03 field mapping and unknown-field tests. |
+| R-LOG-03 | Collector delivers yet misses detection. | Pipeline/lookup, correlation tests. | T04 raw-to-alert-to-case. |
+| R-LOG-04 | Rollout causes duplicate or dropped events. | Bounded buffers, dedup, reconciliation. | T05 consistency and backlog tests. |
+| R-LOG-05 | Over-broad SIEM creds or leaked secrets. | Scoped identity, vault, rotation, log redaction. | T06 negative permission/secret exposure. |
+| R-LOG-06 | Rollback loses access to legacy pipeline. | Maintain controlled fallback until validated. | T07 rollback drill. |
 
-### 17.3. Phân rã rollout
+### 17.3. Rollout phases
 
-**Giai đoạn 0 — trước deploy**
+**Phase 0 — pre-deploy**
 
-- Chốt inventory hai clusters và audit source IDs, account và timezone.
-- Lưu baseline configs, parser, rules, source/target permissions và evidence source health.
-- Rà soát CR, approvals, threat scenarios, rollback/runbook.
-- Test với synthetic audit events ở lab hoặc môi trường tích hợp đại diện.
-- Xác định điều kiện abort trước khi canary.
+- Lock inventory of both clusters, audit source IDs, accounts, and timezones.
+- Save baseline configs, parsers, rules, source/target permissions, and evidence of source health.
+- Review CR, approvals, threat scenarios, rollback/runbook.
+- Test with synthetic audit events in a lab or representative integration environment.
+- Define abort conditions before canary.
 
-**Giai đoạn 1 — canary**
+**Phase 1 — canary**
 
-- Áp collector mới cho một source được chọn có kiểm soát.
-- Giữ đường quan sát độc lập phù hợp để phát hiện collector mới bị lỗi.
-- Phát fixtures event privileged change được ủy quyền.
-- Kiểm tra actor/target, event time, ingest, alert và case.
-- Đánh giá backlog, error rate, CPU/memory và quyền dữ liệu.
-- Nếu bất kỳ test trọng yếu fail, **không mở rộng rollout**.
+- Apply the new collector to one controlled source.
+- Keep an appropriate independent observation channel to catch collector failures.
+- Emit authorized privileged-change event fixtures.
+- Verify actor/target, event time, ingest, alert, and case.
+- Assess backlog, error rates, CPU/memory, and data permissions.
+- If any critical test fails, **halt rollout expansion**.
 
-**Giai đoạn 2 — mở rộng theo cluster**
+**Phase 2 — cluster-by-cluster expansion**
 
-- Triển khai order-prod-a, sau đó order-prod-b theo trình tự đã duyệt.
-- Mỗi cluster có evidence riêng, không dùng test cluster A làm kết luận cho B.
-- Xác minh 100% audit sources thuộc population Critical và event types bắt buộc.
-- Theo dõi ingress/egress, token scope, collector drift và lag.
-- Ghi lại thay đổi runtime và mọi deviations.
+- Roll out to `order-prod-a`, then `order-prod-b` in approved order.
+- Capture dedicated evidence per cluster; never extrapolate cluster A results to B.
+- Verify 100% of Critical audit sources and mandatory event classes.
+- Monitor ingress/egress, token scopes, collector drift, and lag.
+- Log runtime edits and any deviations.
 
-**Giai đoạn 3 — sau deploy**
+**Phase 3 — post-deploy**
 
-- Đối chiếu event counts và source coverage trong kỳ chuyển.
-- Thực hiện detection regression và alert delivery tests.
-- Xác minh không còn unauthorized permissions hoặc secrets ở đường cũ/mới.
-- Thực hiện fallback test nếu chưa có evidence thực tế đủ.
-- Review incident/ticket và quyết định đóng CR hoặc mở remediation.
+- Reconcile event counts and source coverage across the cutover period.
+- Execute detection regression and alert delivery tests.
+- Confirm no unauthorized permissions or secrets linger on old/new paths.
+- Run fallback test if practical evidence is insufficient.
+- Review incidents/tickets and decide whether to close CR or open remediation.
 
-### 17.4. Ma trận test và bằng chứng
+### 17.4. Test and evidence matrix
 
-| Test ID | Điều cần đạt | Phương pháp | Evidence |
+| Test ID | Target to meet | Method | Evidence |
 |---|---|---|---|
-| **T01 Population** | Cả hai clusters và mọi Critical audit sources đã được inventory/reconcile. | So API resources, logging baseline, source register. | Inventory snapshot, query/version, scope approval. |
-| **T02 Event generation** | Event mẫu từ mỗi cluster xuất hiện ở nguồn và pipeline. | Authorized canary hoặc audit test được phép. | Raw event ID, source timestamps, ingest refs. |
-| **T03 Schema** | Actor, verb, target, outcome không bị mất/đổi sai. | Parser regression fixtures và xem raw/normalized. | Before/after schema, fixture results. |
-| **T04 Detection** | Một security use case ưu tiên tạo alert đúng route. | Positive/negative rule tests, kiểm tra case. | Rule version, event-to-alert-to-case timeline. |
-| **T05 Consistency** | Không có missing critical event do rollout hoặc xử lý theo quy tắc đã duyệt. | Reconcile counts, duplicate, lag và buffer health. | Metrics, error log, reconciliation record. |
-| **T06 Least privilege** | Collector chỉ truy cập nguồn/destination cần thiết. | IAM effective permission review, denied access test. | IAM config, negative test, audit. |
-| **T07 Fallback** | Có thể quay lại đường cũ trong giới hạn và không mất dữ liệu vượt ngưỡng. | Authorized rollback rehearsal, queue consistency check. | Runbook, timestamps, event reconciliation. |
-| **T08 Post-change health** | Source coverage và collector health vẫn ổn định theo window. | Continuous monitoring và alert fail-source. | Health trends, alerts, owner acknowledgement. |
+| **T01 Population** | Both clusters and all Critical audit sources inventoried/reconciled. | Compare API resources, logging baseline, source register. | Inventory snapshot, query/version, scope approval. |
+| **T02 Event generation** | Sample events from each cluster appear at source and pipeline. | Authorized canary or permitted audit test. | Raw event IDs, source timestamps, ingest refs. |
+| **T03 Schema** | Actor, verb, target, outcome preserved accurately. | Parser regression fixtures and raw/normalized review. | Before/after schema, fixture outputs. |
+| **T04 Detection** | Priority security use case triggers alert on right route. | Positive/negative rule tests, case inspection. | Rule version, event-to-alert-to-case timeline. |
+| **T05 Consistency** | Zero missing critical events during rollout or handled per approved rules. | Reconcile counts, duplicates, lag, and buffer health. | Metrics, error logs, reconciliation record. |
+| **T06 Least privilege** | Collector accesses only needed sources/destinations. | Effective IAM review, denied access tests. | IAM config, negative tests, audits. |
+| **T07 Fallback** | Can revert to old path within bounds without exceeding loss limits. | Authorized rollback rehearsal, queue consistency checks. | Runbook, timestamps, event reconciliation. |
+| **T08 Post-change health** | Source coverage and collector health stay stable across window. | Continuous monitoring and fail-source alerts. | Health trends, alerts, owner acknowledgements. |
 
-### 17.5. Ví dụ kết quả
+### 17.5. Example outcome
 
-Giả sử:
+Suppose:
 
-- order-prod-a: T01–T08 đạt trong scope.
-- order-prod-b: collector đã triển khai nhưng parser bỏ mất trường **actor.id** của một loại audit event.
-- T04 cho một technique tại cluster B không tạo alert vì rule cần actor.id.
-- T05 phát hiện khoảng 12 phút ingestion không rõ độ đầy đủ.
+- `order-prod-a`: T01–T08 pass within scope.
+- `order-prod-b`: collector deployed yet parser dropped the **actor.id** field for one audit event class.
+- T04 for one technique on cluster B failed to fire an alert because the rule needed `actor.id`.
+- T05 revealed a 12-minute ingestion window with uncertain completeness.
 
-**Không được đóng CR là PASS chỉ vì cả hai deployment jobs succeeded.**
+**Do not close CR as PASS simply because both deployment jobs succeeded.**
 
-Cách xử lý:
+Handling:
 
-1. **Block rollout/closure**; cân nhắc quay về parser/collector đã biết tốt hoặc forward-fix có kiểm soát.
-2. Lưu raw evidence về actor.id missing, rule miss và 12 phút gap.
-3. Đánh giá ảnh hưởng tới phát hiện các hành vi xảy ra trong khoảng đó.
-4. Mở findings cho schema/detection, source completeness; xác định owner và severity.
-5. Sửa parser, chạy negative/positive tests, đối chiếu source/alert end-to-end.
-6. Quyết định cập nhật conclusion theo phạm vi và kỳ mới, không “tẩy” gap lịch sử.
+1. **Block rollout/closure**; evaluate reverting to known-good parser/collector or controlled forward-fix.
+2. Preserve raw evidence of missing `actor.id`, missed rule, and 12-minute gap.
+3. Assess detection impact for activity occurring during that window.
+4. Open findings for schema/detection and source completeness; assign owners and severity.
+5. Fix parser, run negative/positive tests, reconcile source-to-alert end-to-end.
+6. Update conclusion per scope and new period without erasing the historical gap.
 
-### 17.6. Claim sau khi retest
+### 17.6. Claim after retest
 
-> Trong phạm vi hai production clusters được ghi trong inventory và sau khi sửa parser, các event privileged audit được thử đã được sinh, ingest và tạo alert/case theo tiêu chí đã duyệt. Đánh giá tháng 11 có một khoảng mất visibility 12 phút cần ghi rõ, và kết luận không áp dụng cho các event types chưa được test.
+> Within the scope of the two inventoried production clusters and following the parser fix, tested privileged audit events were generated, ingested, and triggered alerts/cases per approved criteria. The November assessment has an explicit 12-minute visibility gap, and the conclusion does not generalize to untested event types.
 
-Câu này **thận trọng và audit được**, khác với “hệ thống logging đã an toàn 100%”.
+This statement is **measured and auditable**, unlike "logging is 100% secure."
 
-## 18. Ví dụ thứ hai: cập nhật IAM permissions phục vụ integration
+## 18. Second example: updating IAM permissions for an integration
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Một SaaS analytics cần nhận purchase events. Một requestor đề nghị mở IAM permissions từ chỉ gửi events sang **đọc tất cả customer records** để “đơn giản hóa tích hợp”. Điều này có thể vượt mục đích xử lý dữ liệu và tăng blast radius khi token lộ.
+An analytics SaaS needs purchase events. A requester asks to broaden IAM permissions from send-only events to **reading all customer records** to "simplify integration." This exceeds data-processing purpose and widens blast radius if tokens leak.
 
-**Risk:** excessive permissions, unauthorized data access, data leakage qua vendor, khó thu hồi khi offboarding.
+**Risk:** excessive permissions, unauthorized data access, vendor data leakage, difficult revocation at offboarding.
 
-### 18.2. Cách đánh giá và thiết kế lại
+### 18.2. Assessment and redesign
 
-- Xác định dữ liệu thực sự cần: event ID, timestamp, order status, data classification.
-- Phân biệt **send-only event** với **read-all customer data**.
-- Thiết kế proxy/schema allowlist để giảm dữ liệu, thay vì cấp quyền rộng.
-- Xác định principal, token lifetime, secret storage và region/tenant.
-- Xem contract/subprocessor và privacy implications.
-- Kiểm tra API requests ngoài scope bị từ chối và có audit.
-- Kiểm tra rotation/revocation và compatibility với event pipeline.
-- Có rollback/disable egress và alert bất thường.
+- Identify exact required fields: event ID, timestamp, order status, data classification.
+- Separate **send-only events** from **read-all customer data**.
+- Design a proxy/schema allowlist to minimize data instead of granting broad permissions.
+- Define principals, token lifetimes, secret storage, and regions/tenants.
+- Review contract/subprocessor and privacy implications.
+- Test that out-of-scope API calls are denied and logged.
+- Test rotation/revocation and event-pipeline compatibility.
+- Implement egress rollback/disablement and anomaly alerts.
 
 ### 18.3. Acceptance criteria
 
 | Claim | Expected | Evidence |
 |---|---|---|
-| API principal chỉ có scopes đúng mục đích. | Effective permissions không cho read-all customers. | IAM snapshot, policy evaluator và denied call. |
-| Payload chỉ gồm fields được phê duyệt. | Extra PII không ra khỏi proxy. | Schema allowlist, synthetic output, DLP review. |
-| Token không được log hoặc commit. | Không xuất hiện trong build/log artifacts. | Secret scan, config/review, access-limited evidence. |
-| Khi vendor lỗi, checkout không ngừng. | Queue/circuit breaker và test degrade hoạt động. | Functional failure injection, retry/backlog metrics. |
-| Offboarding có thể thực hiện. | Revocation và data-flow stop đã thử. | Revoke test, blocked requests, inventory. |
+| API principal holds only purpose-bound scopes. | Effective permissions deny read-all customer access. | IAM snapshot, policy evaluator, and denied call. |
+| Payload contains only approved fields. | Extra PII never leaves proxy. | Schema allowlist, synthetic output, DLP review. |
+| Tokens are never logged or committed. | Absent from build/log artifacts. | Secret scans, config reviews, restricted-access evidence. |
+| Checkout stays up when vendor fails. | Queues/circuit breakers and degradation tests work. | Functional fault injection, retry/backlog metrics. |
+| Clean offboarding works. | Revocation and data-flow cutoff tested. | Revoke tests, blocked requests, inventory. |
 
-**Risk owner** không nên phê duyệt tăng quyền vượt scope chỉ vì integration cần tiến độ nhanh, đặc biệt nếu nghĩa vụ hợp đồng hoặc privacy không cho phép.
+The **risk owner** must not approve out-of-scope privilege creep merely to hit an integration schedule, especially if contracts or privacy rules forbid it.
 
 ## 19. Emergency configuration updates
 
-Trong incident response, đôi khi không thể chờ quy trình normal change đầy đủ. Tuy nhiên cần **emergency governance được định nghĩa trước**.
+During incident response, full normal-change workflows may be too slow. Still, **pre-defined emergency governance** is essential.
 
-### 19.1. Những yêu cầu tối thiểu
+### 19.1. Minimum requirements
 
-1. Trigger thực sự khẩn cấp và có người quyết định theo thẩm quyền.
-2. Phạm vi hẹp nhất, thời hạn ngắn nhất, ghi rõ lệnh/config được áp.
-3. Nếu có thể, giữ reviewer thứ hai hoặc approval đồng thời có audit.
-4. Bảo vệ logs và evidence, đặc biệt khi thay đổi nguồn telemetry.
-5. Có plan revert/containment để không tạo backdoor lâu dài.
-6. Theo dõi security/availability trong lúc thay đổi.
-7. Hậu kiểm trong thời hạn policy với root cause, residual risk và findings.
-8. Chuyển về normal baseline hoặc tạo exception time-bound đúng quy trình.
-9. Không dùng nhãn “emergency” để hợp thức hóa việc bỏ nghĩa vụ pháp lý/hợp đồng.
+1. Genuine emergency trigger and authorized decision maker.
+2. Narrowest scope, shortest duration, exact commands/configs recorded.
+3. Second reviewer or audited concurrent approval where feasible.
+4. Protect logs and evidence, especially when modifying telemetry sources.
+5. Maintain revert/containment plans so no permanent backdoor remains.
+6. Monitor security/availability throughout the change.
+7. Post-review within policy timeframe covering root cause, residual risk, and findings.
+8. Return to normal baseline or establish a time-bound exception via proper workflow.
+9. Never use the "emergency" label to bypass legal/contractual obligations.
 
-### 19.2. Ví dụ
+### 19.2. Example
 
-Incident nghi lộ service credential. Đội vận hành phải thu hồi token và tạo credential mới:
+Incident with suspected exposure of a service credential. Operations must revoke the token and issue a new credential:
 
-- Ghi credential ID, actor, thời điểm và phương thức thu hồi.
-- Kiểm tra mọi consumer nhận credential mới trước/sau theo thứ tự phù hợp.
-- Chặn quyền cũ ở những đường cần được chặn ngay.
-- Đánh giá delayed jobs, active sessions và traffic dùng credential cũ.
-- Bảo vệ audit trail và truy vết những request trước/sau.
-- Hậu kiểm secret lifecycle và kiểm tra thêm xem pipeline có nguồn lộ hay không.
+- Record credential ID, actor, timestamp, and revocation method.
+- Verify every consumer receives the new credential in proper sequence.
+- Immediately block old credentials on critical paths.
+- Check delayed jobs, active sessions, and traffic using the old credential.
+- Protect the audit trail and trace requests before and after.
+- Post-review the secret lifecycle and verify whether the pipeline exposed it.
 
-**Không đưa giá trị secret vào evidence package hoặc ticket**. Chỉ dùng ID, metadata và proof of revocation dưới quyền truy cập phù hợp.
+**Never place secret values into evidence packages or tickets**. Record only IDs, metadata, and proof of revocation under appropriate access controls.
 
-## 20. Findings, exceptions và remediation sau thay đổi
+## 20. Post-change findings, exceptions, and remediation
 
-### 20.1. Các loại kết luận
+### 20.1. Result classifications
 
-| Kết quả | Ý nghĩa | Việc cần làm |
+| Result | Meaning | Required action |
 |---|---|---|
-| **PASS trong scope** | Control có evidence đủ theo acceptance criteria, đúng targets, đúng kỳ. | Lưu hồ sơ và monitoring. |
-| **FAIL** | Có bằng chứng hợp lệ về criterion không đạt. | Stop/escalate, finding, rollback/fix, retest. |
-| **PARTIAL** | Một số targets/case đạt, phần khác chưa đáp ứng. | Ghi phạm vi rõ, xử lý những phần còn lại. |
-| **INCONCLUSIVE** | Không đủ evidence về population, hiệu lực, nguồn hoặc test. | Thu thêm dữ liệu, không coi là PASS. |
-| **NOT_APPLICABLE** | Criterion không áp dụng có căn cứ và phê duyệt phù hợp. | Ghi rationale và trigger review. |
-| **APPROVED_EXCEPTION** | Gap được quản lý qua quyết định có hạn trong thẩm quyền. | Theo dõi conditions/expiry; **không tự đổi control FAIL thành PASS**. |
+| **PASS within scope** | Control has sufficient evidence per acceptance criteria, targets, and period. | Archive record and monitor. |
+| **FAIL** | Valid evidence shows criterion unmet. | Stop/escalate, finding, rollback/fix, retest. |
+| **PARTIAL** | Some targets/cases pass; others fall short. | State exact scope, address remaining items. |
+| **INCONCLUSIVE** | Insufficient evidence on population, effectiveness, sources, or tests. | Gather more data; never treat as PASS. |
+| **NOT_APPLICABLE** | Criterion justifiably inapplicable with proper approval. | Record rationale and review triggers. |
+| **APPROVED_EXCEPTION** | Gap governed via time-bound authorized decision. | Track conditions/expiry; **never flips control FAIL to PASS**. |
 
-Một thay đổi có thể **triển khai được nhưng assurance fail**. Hệ thống cần phản ánh cả technical deployment status và security verdict riêng.
+A change can **deploy successfully yet fail assurance**. Systems must track technical deployment status and security verdicts separately.
 
-### 20.2. Finding record mẫu
+### 20.2. Sample finding record
 
 ~~~yaml
 finding_id: CHG-2026-047
@@ -940,11 +940,11 @@ retest:
   reviewer: security-assurance
 ~~~
 
-Đây là **dữ liệu giả định**. Không đóng finding chỉ vì parser code đã merge; phải xác minh effective state, alert behavior và kiểm tra dữ liệu gap trong phạm vi có thể.
+This is **hypothetical data**. Never close a finding solely because parser code merged; verify effective state, alert behavior, and assess the data-gap window where feasible.
 
-## 21. Evidence package của configuration update
+## 21. Configuration update evidence package
 
-### 21.1. Cấu trúc gợi ý
+### 21.1. Suggested layout
 
 ~~~text
 security-assurance/change/CR-2026-081/
@@ -975,138 +975,138 @@ security-assurance/change/CR-2026-081/
     reviewer-verdict-and-limitations.md
 ~~~
 
-Bố cục minh họa; không bắt buộc tạo đúng các file này. Evidence có thể lưu trong GRC, CI/CD, SIEM và ticket system; cần **quyền truy cập và retention** phù hợp.
+Layout is illustrative; creating these exact files is not mandatory. Evidence may live across GRC, CI/CD, SIEM, and ticketing systems with proper **access controls and retention**.
 
-### 21.2. Metadata quan trọng
+### 21.2. Critical metadata
 
-Một evidence record nên có:
+An evidence record should capture:
 
-- Change ID, asset/control/test IDs và assessment run.
-- Source, collector, query/tool/parser và version.
-- Commit SHA/config digest hoặc artifact identity.
-- Mốc thời gian UTC, phạm vi, tenant/account/cluster/region.
-- Expected, actual, pass/fail/inconclusive và người đánh giá.
-- Raw-to-derived transformation, completeness, sampling và timezone.
-- Evidence classification, access control và provenance/integrity.
-- Link tới finding, exception, reviewer decision và retest.
+- Change ID, asset/control/test IDs, and assessment run.
+- Source, collector, query/tool/parser, and versions.
+- Commit SHA/config digest or artifact identity.
+- UTC timestamps, scope, tenant/account/cluster/region.
+- Expected, actual, pass/fail/inconclusive, and assessor.
+- Raw-to-derived transformations, completeness, sampling, and timezone.
+- Evidence classification, access control, and provenance/integrity.
+- Links to findings, exceptions, reviewer decisions, and retests.
 
-Một log có hash đúng **không chứng minh log source đã đầy đủ**. Một screenshot được lấy sau rollout **không chứng minh trạng thái liên tục trong toàn kỳ**. Bằng chứng phải khớp loại claim.
+A log file with a valid hash **does not prove log sources were complete**. A post-rollout screenshot **does not prove continuous compliance across the entire period**. Evidence must match the claim type.
 
-## 22. Metrics cho chương trình change assurance
+## 22. Metrics for the change assurance program
 
-| KPI | Định nghĩa minh họa | Điều cần tránh |
+| KPI | Illustrative definition | Pitfalls to avoid |
 |---|---|---|
-| **Changes with approved risk review** | Số thay đổi thuộc scope đã có risk review và approval hợp lệ / tổng thay đổi yêu cầu. | Đếm approval sai cấp là đạt. |
-| **Pre-change validation coverage** | Số changes có đủ test/policy results theo risk tier / tổng cần kiểm tra. | Tính pipeline success dù test bị skip. |
-| **Effective-state verification rate** | Số targets được xác minh đúng effective config / tổng targets áp dụng. | Dùng deployment success làm numerator. |
-| **Security regression rate** | Số changes gây security criterion failure / tổng changes có evaluation đủ. | Bỏ unknown khỏi mẫu số khiến rate thấp giả. |
-| **Drift detection latency** | Thời gian từ drift phát sinh tới khi được nhận diện. | Không xét source health và missing telemetry. |
-| **Rollback/forward-fix success** | Những change failures có phục hồi được kiểm chứng trong objective. | Chỉ đo revert commit, bỏ data integrity. |
-| **Critical change evidence completeness** | Tỷ lệ high-risk changes có approved diff, test, runtime evidence, verdict. | Nhiều file nhưng không phù hợp scope. |
-| **Change-induced incidents** | Incident liên quan change theo root cause/impact khi có thể xác minh. | Kết luận nhân quả chỉ dựa vào thời gian gần nhau. |
-| **Exception aging** | Ngoại lệ config lệch baseline quá hạn hoặc gia hạn nhiều lần. | Phê duyệt ngoại lệ được coi là control pass. |
-| **Mean time to remediate failed changes** | Thời gian từ confirmed failure đến retest closed. | Đóng ticket mà chưa test. |
-| **Out-of-band changes** | Changes ngoài đường approved workflow phát hiện trong kỳ. | Không thấy event do logging bị lỗi rồi ghi 0. |
-| **Source-health coverage** | Tỷ lệ nguồn monitoring đủ khả năng quan sát change/detection. | Coi “không có cảnh báo” là health pass. |
+| **Changes with approved risk review** | In-scope changes with valid risk review and approval / total required changes. | Counting under-authorized approvals as met. |
+| **Pre-change validation coverage** | Changes with complete test/policy results per risk tier / total needing checks. | Counting pipeline success despite skipped tests. |
+| **Effective-state verification rate** | Targets verified for accurate effective config / total applicable targets. | Using deployment success as numerator. |
+| **Security regression rate** | Changes causing security criterion failures / changes with complete evaluation. | Dropping unknowns from denominator to artificially lower rate. |
+| **Drift detection latency** | Time from drift onset to actionable detection. | Ignoring source health and missing telemetry. |
+| **Rollback/forward-fix success** | Change failures achieving verified recovery within objective. | Measuring only commit revert, ignoring data integrity. |
+| **Critical change evidence completeness** | Share of high-risk changes with approved diff, tests, runtime evidence, verdict. | Abundant files mismatched to scope. |
+| **Change-induced incidents** | Incidents causally linked to changes where verifiable. | Inferring causation from timestamp proximity alone. |
+| **Exception aging** | Baseline-deviating config exceptions overdue or repeatedly renewed. | Counting exception approval as control pass. |
+| **Mean time to remediate failed changes** | Time from confirmed failure to retest closure. | Closing tickets without testing. |
+| **Out-of-band changes** | Changes outside approved workflows detected in period. | Seeing 0 events due to broken logging and reporting zero. |
+| **Source-health coverage** | Share of monitoring sources adequately observing changes/detections. | Treating "no alerts" as healthy. |
 
-### 22.1. Không biến metric thành mục đích
+### 22.1. Do not turn metrics into targets
 
-Nếu nhóm bị đánh giá chỉ theo “change success 100%”, họ có thể:
+If teams are judged solely on "100% change success," they may:
 
-- Đánh dấu success dù post-change tests chưa chạy.
-- Không khai báo changes nguy hiểm để tránh phê duyệt.
-- Đưa assets khó sang “out of scope”.
-- Dùng exception không hết hạn.
-- Che rollback và deployment failures.
-- Giảm negative tests để tỷ lệ PASS cao.
+- Mark success before post-change tests run.
+- Hide risky changes to avoid approvals.
+- Label difficult assets "out of scope."
+- Use non-expiring exceptions.
+- Conceal rollbacks and deployment failures.
+- Cut negative tests to boost PASS rates.
 
-Một chương trình trưởng thành công bố **gaps, unknowns, rollback, findings và residual risk** cùng success rate.
+A mature program discloses **gaps, unknowns, rollbacks, findings, and residual risk** alongside success rates.
 
-## 23. Bài tập thực hành
+## 23. Practical exercise
 
-Một đội vận hành chuẩn bị thay API gateway configuration cho dịch vụ thanh toán Critical. Thay đổi gồm:
+An operations team plans to modify API gateway configuration for a Critical payment service:
 
-- Chuyển JWT issuer sang IdP mới.
-- Bật cache public key/JWKS theo cách mới.
-- Thay accepted audiences của token.
-- Giới hạn quyền truy cập admin APIs.
-- Tăng rate limit trong giai đoạn cao điểm.
-- Đổi log field mapping và alert rule.
-- Deployment rollout theo 3 regions.
+- Switch JWT issuer to a new IdP.
+- Enable new public key/JWKS caching behavior.
+- Update accepted token audiences.
+- Restrict access to admin APIs.
+- Raise rate limits for peak load.
+- Modify log field mappings and alert rules.
+- Roll out across 3 regions.
 
-Trong staging, functional tests đều pass. Trong canary region A, một service account cũ vẫn gọi được admin endpoint nhờ audience cũ; region B không nhận log của một loại token rejection; region C chưa deploy.
+In staging, all functional tests pass. In canary region A, an old service account still calls admin endpoints via the old audience; region B fails to ingest logs for one token rejection type; region C has not deployed yet.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết change request với mục tiêu, phạm vi, dependencies, approval và risk classification.
-2. Xác định ít nhất năm threat scenarios, gồm auth bypass, excessive privileges, token validation failure, log gap và rate-limit impact.
-3. Phân biệt desired, deployed và effective state cho ba regions.
-4. Đề xuất negative tests cho issuer, audience, expired token, signature/key rotation, admin authorization và direct bypass.
-5. Vì sao functional tests pass không cho phép kết luận security acceptance?
-6. Xây dựng bảng population gồm 3 regions và trạng thái PASS/FAIL/NOT_DEPLOYED theo từng criterion.
-7. Nêu vì sao log source missing ở B là INCONCLUSIVE hoặc FAIL tùy tiêu chí, không được coi là “không có token rejection”.
-8. Đề xuất abort criteria và phương án rollback/forward-fix khi IdP mới không tương thích.
-9. Liệt kê evidence cần lưu từ CI, deployment, runtime, IdP, API gateway và alert/case.
-10. Xác định ai có thẩm quyền phê duyệt thay đổi và chấp nhận residual risk đối với một dịch vụ Critical.
-11. Viết một finding cho audience cũ còn được chấp nhận, kèm root cause chưa xác minh, owner, deadline và retest.
-12. Sau khi sửa, thiết kế post-change assurance argument chứng minh các đường token validation đang được enforce trong scope.
+1. Write a change request with objective, scope, dependencies, approvals, and risk classification.
+2. Identify at least five threat scenarios covering auth bypass, excessive privileges, token validation failures, log gaps, and rate-limit impacts.
+3. Distinguish desired, deployed, and effective states across all three regions.
+4. Propose negative tests for issuer, audience, expired tokens, signature/key rotation, admin authorization, and direct bypasses.
+5. Why do passing functional tests not permit concluding security acceptance?
+6. Build a population table across the 3 regions showing PASS/FAIL/NOT_DEPLOYED per criterion.
+7. Explain why missing log sources in B are INCONCLUSIVE or FAIL depending on criteria, never "zero token rejections."
+8. Propose abort criteria and rollback/forward-fix options if the new IdP proves incompatible.
+9. List evidence to archive from CI, deployment, runtime, IdP, API gateway, and alerts/cases.
+10. Identify who holds authority to approve the change and accept residual risk for a Critical service.
+11. Write a finding for the still-accepted old audience, including unverified root cause, owner, deadline, and retest.
+12. Post-fix, design a post-change assurance argument proving token validation paths are enforced within scope.
 
-### 23.1. Gợi ý cách đánh giá
+### 23.1. Assessment hints
 
-- **Region A:** có bằng chứng một đường admin endpoint chấp nhận audience không còn được phép; đây là **FAIL** cho criterion tương ứng nếu policy thực sự cấm.
-- **Region B:** thiếu audit event bắt buộc; nếu đã chứng minh source mapping sai thì **FAIL**, còn nếu chưa đủ evidence để biết event được sinh/ingest thì **INCONCLUSIVE** cùng gap.
-- **Region C:** chưa deploy; không thể tính là post-change PASS.
-- **Top claim:** “Cấu hình mới đã được triển khai an toàn trên cả ba regions” **chưa được hỗ trợ**.
-- **Action:** dừng mở rộng, điều tra audience validation và logging pipeline, sửa và retest, rồi đánh giá lại decision theo scope.
+- **Region A:** evidence shows an admin endpoint path accepts a disallowed audience; this is **FAIL** for that criterion if policy forbids it.
+- **Region B:** mandatory audit events are missing; if faulty source mapping is proven, mark **FAIL**; if evidence cannot establish whether events were generated/ingested, mark **INCONCLUSIVE** with an explicit gap.
+- **Region C:** un-deployed; cannot count as post-change PASS.
+- **Top claim:** "The new configuration is safely deployed across all three regions" **is not supported**.
+- **Action:** halt expansion, investigate audience validation and logging pipelines, fix and retest, then reassess the decision within scope.
 
-## 24. Checklist Configuration update assurance
+## 24. Configuration update assurance checklist
 
-- [ ] Change có ID, owner, business/security rationale và nguồn requirements.
-- [ ] Đã chốt system boundary, asset inventory, population, environments, regions và kỳ.
-- [ ] Before/after config và dependencies được version, có digest/reference phù hợp.
-- [ ] Đánh giá threat/data-flow/IAM/network/crypto/logging/DR impact.
-- [ ] Risk tier, risk owner, approval authority và SoD được xác minh.
-- [ ] Legal/compliance/vendor obligations được xem khi phạm vi thay đổi liên quan.
-- [ ] Có acceptance criteria rõ cho security, functionality, availability, data integrity và observability.
-- [ ] Pre-change syntax/schema, static checks, secret scan, IaC plan và policy tests được dùng theo risk.
-- [ ] Test plan bao gồm positive, negative, boundary, failure và recovery scenarios thích hợp.
-- [ ] IaC/GitOps diff được review với chú ý semantic, defaults, selectors và inheritance.
-- [ ] Artifact provenance và deployment identity có thể truy vết về approval.
-- [ ] Rollout theo blast radius phù hợp; canary/stage có stop criteria.
-- [ ] Đã phân biệt desired, deployed và effective state trên mọi target.
-- [ ] Runtime verification kiểm tra effective permissions, routes, security controls và app behavior.
-- [ ] Monitoring/alert/source health có đủ coverage trước, trong và sau rollout.
-- [ ] Rollback/forward-fix plan xử lý keys, secrets, schema, dữ liệu và dependencies.
-- [ ] Không dùng Git revert như bảo đảm phục hồi cho change không thể đảo.
-- [ ] Không dùng approved exception làm bằng chứng control đã đạt.
-- [ ] Evidence có source, timestamp, version, target, result, provenance và limitations.
-- [ ] FAIL/PARTIAL/INCONCLUSIVE được giữ riêng, không gộp thành success.
-- [ ] Có finding/remediation owner và retest khi phát hiện lệch yêu cầu.
-- [ ] Change close chỉ sau post-change verification và reviewer decision.
-- [ ] Continuous drift detection và trigger đánh giá lại đã được thiết lập.
-- [ ] Metric/reporting công bố cả security coverage, data quality và remaining risk.
+- [ ] Change has ID, owner, business/security rationale, and requirement sources.
+- [ ] System boundary, asset inventory, population, environments, regions, and period locked.
+- [ ] Before/after configs and dependencies versioned with appropriate digests/references.
+- [ ] Threat/data-flow/IAM/network/crypto/logging/DR impacts assessed.
+- [ ] Risk tier, risk owner, approval authority, and SoD verified.
+- [ ] Legal/compliance/vendor obligations reviewed where scope touches them.
+- [ ] Clear acceptance criteria exist for security, functionality, availability, data integrity, and observability.
+- [ ] Pre-change syntax/schema, static checks, secret scans, IaC plans, and policy tests applied per risk.
+- [ ] Test plan covers positive, negative, boundary, failure, and recovery scenarios appropriately.
+- [ ] IaC/GitOps diffs reviewed for semantics, defaults, selectors, and inheritance.
+- [ ] Artifact provenance and deployment identities trace back to approvals.
+- [ ] Rollout scoped to blast radius; canary/stages have stop criteria.
+- [ ] Desired, deployed, and effective states distinguished across all targets.
+- [ ] Runtime verification checks effective permissions, routes, security controls, and app behavior.
+- [ ] Monitoring/alerting/source health maintain full coverage before, during, and after rollout.
+- [ ] Rollback/forward-fix plans address keys, secrets, schemas, data, and dependencies.
+- [ ] Git revert is not treated as sufficient recovery for irreversible changes.
+- [ ] Approved exceptions are never used as evidence of a passing control.
+- [ ] Evidence carries source, timestamp, version, target, result, provenance, and limitations.
+- [ ] FAIL/PARTIAL/INCONCLUSIVE kept separate rather than rolled into success.
+- [ ] Findings/remediation owners and retests assigned upon deviations.
+- [ ] Change closes only after post-change verification and reviewer decision.
+- [ ] Continuous drift detection and reassessment triggers established.
+- [ ] Metrics/reporting disclose security coverage, data quality, and remaining risk.
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-assessment questions
 
-1. Vì sao một thay đổi chỉ có một dòng YAML vẫn có thể được phân loại high-risk?
-2. Desired state, deployed state và effective state khác nhau ở đâu?
-3. Một CI job PASS có thể bỏ sót loại rủi ro configuration nào?
-4. Vì sao cần đối chiếu asset/cluster/account inventory độc lập với deployment targets?
-5. Khi nào negative authorization test có giá trị hơn một ảnh IAM policy?
-6. Một Kubernetes manifest đã cài securityContext có tự chứng minh workload đang chạy với privilege mong muốn không?
-7. Những giả định nào khiến revert Git không đủ để rollback key rotation hoặc database migration?
-8. Khi thay log collector, test nào chứng minh actor/target không bị mất qua parser?
-9. Vì sao rollout canary ở một tenant không chứng minh tất cả tenant có cùng config và data flow?
-10. Một exception đã phê duyệt có thể biến một control không đạt thành control PASS không?
-11. Khi external vendor đổi data processing region, change assurance cần review thêm những gì?
-12. Một thay đổi network rule có thể tăng blast radius qua label selector hoặc policy priority thế nào?
-13. Cần bằng chứng nào để chứng minh log pipeline healthy trong kỳ rollout, không chỉ sau rollout?
-14. Khi nào phải chọn forward-fix thay vì rollback?
-15. Risk owner, change authority, security reviewer và control owner có vai trò khác nhau như thế nào?
-16. Hãy thiết kế test để phát hiện IAM permissions tăng ngoài scope sau một update.
-17. Nếu ba cloud regions deploy không đồng đều, report nào là trung thực nhất?
-18. Hãy tạo một finding cho config drift ngoài GitOps và định nghĩa acceptance criteria để đóng.
-19. Viết một assurance claim có scope, 4–5 subclaims và evidence tương ứng cho một config change thực tế.
-20. Đề xuất dashboard gồm effective-state verification, security regression, unknowns, remediation và source health.
+1. Why can a one-line YAML change still be classified as high-risk?
+2. How do desired state, deployed state, and effective state differ?
+3. What configuration risk types can a passing CI job miss?
+4. Why reconcile asset/cluster/account inventories independently against deployment targets?
+5. When is a negative authorization test more valuable than an IAM policy screenshot?
+6. Does a Kubernetes manifest setting `securityContext` prove the workload runs with intended privileges?
+7. Which assumptions break when relying on Git revert to roll back key rotation or database migration?
+8. When swapping log collectors, which test proves actor/target fields survive parsing?
+9. Why does a passing canary in one tenant not prove every tenant shares identical configs and data flows?
+10. Can an approved exception flip a failing control to PASS?
+11. When an external vendor changes data processing regions, what extra items must change assurance review?
+12. How can a network rule edit inflate blast radius through label selectors or policy precedence?
+13. What evidence proves a log pipeline stayed healthy throughout rollout, not just afterward?
+14. When must forward-fix be chosen over rollback?
+15. How do risk owner, change authority, security reviewer, and control owner roles differ?
+16. Design a test catching out-of-scope IAM privilege expansion after an update.
+17. If three cloud regions deploy unevenly, what is the most honest reporting format?
+18. Draft a finding for config drift outside GitOps and define closure acceptance criteria.
+19. Write an assurance claim with scope, 4–5 subclaims, and matching evidence for a realistic config change.
+20. Propose a dashboard showing effective-state verification, security regressions, unknowns, remediation, and source health.
 
-**Điểm cốt lõi:** **Configuration update không an toàn chỉ vì đã được phê duyệt, merge hoặc deploy thành công.** Trong security assurance, phải chứng minh rằng cấu hình thay đổi **đúng nguồn yêu cầu, đúng đối tượng, đúng quyền, được kiểm thử trong các kịch bản rủi ro, có evidence về trạng thái thực, vẫn duy trì telemetry và có đường xử lý thất bại**. Việc ghi nhận mọi thay đổi, gap, exception, findings và retest tạo nên vòng **change assurance liên tục** giữa phát triển và vận hành.
+**Key takeaway:** **A configuration update is never safe merely because it was approved, merged, or deployed cleanly.** Security assurance must prove the configuration changed **from authorized requests, on the exact targets, with accurate privileges, tested under risk scenarios, evidenced at runtime, preserving telemetry, and backed by failure recovery**. Recording every change, gap, exception, finding, and retest builds **continuous change assurance** across development and operations.

@@ -1,213 +1,213 @@
 # Default label
 
-## 1. Default label là gì và vì sao quan trọng?
+## 1. What is a default label and why is it important?
 
-**Default label (nhãn mặc định)** là nhãn bảo vệ được hệ thống hoặc quy trình gán **theo chính sách đã định trước** khi một tài sản dữ liệu mới xuất hiện, chưa có kết quả phân loại cụ thể đáng tin cậy hoặc cần một mức bảo vệ khởi đầu nhất quán. Trong **phân loại thủ công**, default label giúp người tạo dữ liệu, data owner và người rà soát biết tài liệu phải được quản lý thế nào **trước khi có quyết định phân loại chính thức**.
+A **default label** is a protection label assigned by a system or workflow **according to a predefined policy** when a new data asset appears, lacks a reliable specific classification result, or requires a consistent starting level of protection. In **manual classification**, default labels help data creators, data owners, and reviewers know how a document must be managed **before a formal classification decision is made**.
 
-Ví dụ, nhân viên tải lên một PDF chưa được kiểm tra. Chính sách có thể gán nhãn mặc định **INTERNAL** hoặc **CONFIDENTIAL** tùy không gian lưu và loại tài liệu, đồng thời đặt trạng thái **REVIEW_REQUIRED** nếu PDF sẽ được chia sẻ ra ngoài. Khi chưa được xem xét, việc thiếu nhãn không được tự động diễn giải thành quyền công bố cho tất cả mọi người.
+For example, an employee uploads an uninspected PDF. Policy may assign a default label of **INTERNAL** or **CONFIDENTIAL** depending on the workspace and document type, while setting status **REVIEW_REQUIRED** if the PDF is going to be shared externally. While unreviewed, the absence of a label must never be automatically interpreted as permission to publish to everyone.
 
-Bài **“Default label”** thuộc chương **Phân loại thủ công** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích và phạm vi chia sẻ; người học thực hành masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. Vì vậy, bài này không chỉ trình bày cách chọn một tên nhãn: trọng tâm là **chọn mặc định phù hợp, xác minh, thực thi và thay đổi nhãn có kiểm soát**.
+The **"Default label"** lesson belongs to the **Manual classification** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing classification and data minimization policies from inventory and sensitivity labeling to defining purpose and sharing scope; learners practice masking, collection limits, retention, data deletion, and protecting logs, copies, and test data across the entire lifecycle. Consequently, this lesson covers more than picking a label name: the core focus is **choosing sensible defaults, verifying, enforcing, and changing labels under control**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **nhãn mặc định**, **nhãn được xác nhận**, **nhãn bảo vệ đang có hiệu lực** và **trạng thái chờ phân loại**.
-2. Đặt default label theo **nguồn, loại dữ liệu, môi trường, mục đích và mức tác động**, thay vì chọn một nhãn giống nhau cho mọi hệ thống.
-3. Thiết kế quy tắc **kế thừa, nâng mức, đề nghị hạ mức, ngoại lệ và phê duyệt thủ công**.
-4. Dùng nhãn mặc định để bảo vệ dữ liệu chưa được đánh giá nhưng không nhầm nó với căn cứ xử lý hoặc quyền truy cập.
-5. Đồng bộ nhãn tới tệp, database, API, message, index, log, bản sao, backup và môi trường kiểm thử.
-6. Thiết kế checklist, metadata, bài kiểm thử và chỉ số nhằm đo độ bao phủ và sai lệch nhãn.
+1. Distinguish **default label**, **confirmed label**, **effective protection label**, and **pending-classification status**.
+2. Set default labels by **source, data category, environment, purpose, and impact level**, rather than picking the same label for every system.
+3. Design rules for **inheritance, escalation, downgrade requests, exceptions, and manual approval**.
+4. Use default labels to protect unassessed data without mistaking them for processing grounds or access permissions.
+5. Synchronize labels across files, databases, APIs, messages, indexes, logs, copies, backups, and test environments.
+6. Design checklists, metadata, tests, and metrics to measure label coverage and drift.
 
-## 2. Bốn khái niệm phải tách riêng
+## 2. Four concepts that must be separated
 
-Không nên lưu duy nhất một trường `label: INTERNAL` rồi kết luận rằng tài sản đã được kiểm tra. Trong quản trị, cần biết **nhãn đó từ đâu đến** và **quyết định đã tới bước nào**.
+One should not store only a single field `label: INTERNAL` and conclude that the asset has been inspected. In governance, it is necessary to know **where that label came from** and **how far the decision has progressed**.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| **Default label** | Nếu chưa biết đủ về nội dung, chính sách yêu cầu bảo vệ khởi đầu thế nào? | CONFIDENTIAL mặc định cho hồ sơ khách hàng mới |
-| **Proposed label** | Người tạo, công cụ hay reviewer đề nghị nhãn nào? | INTERNAL do người tạo chọn |
-| **Approved/confirmed label** | Nhãn nào đã được người có thẩm quyền hoặc quy tắc được ủy quyền xác nhận? | RESTRICTED cho tệp chứa hồ sơ sức khỏe |
-| **Effective protection label** | Khi thực thi quyền lúc này, hệ thống phải dùng mức bảo vệ nào? | RESTRICTED khi chưa hoàn tất yêu cầu hạ mức |
-| **Classification status** | Quyết định phân loại đã hoàn tất hay đang chờ kiểm tra? | UNCLASSIFIED, DEFAULTED, REVIEW_REQUIRED, APPROVED |
+| **Default label** | When not enough is known about content yet, what starting protection does policy require? | CONFIDENTIAL by default for new customer records |
+| **Proposed label** | Which label did the creator, tool, or reviewer suggest? | INTERNAL selected by the creator |
+| **Approved/confirmed label** | Which label was confirmed by an authorized person or delegated rule? | RESTRICTED for files containing health records |
+| **Effective protection label** | When enforcing permissions right now, which protection level must the system apply? | RESTRICTED while a downgrade request is incomplete |
+| **Classification status** | Is the classification decision complete or awaiting inspection? | UNCLASSIFIED, DEFAULTED, REVIEW_REQUIRED, APPROVED |
 
-**Default label không đồng nghĩa approved label.** Một tài liệu mới mang nhãn mặc định CONFIDENTIAL có thể chưa được kiểm tra từng trường hoặc phụ lục. Nó đang được bảo vệ theo chính sách khởi đầu, chứ chưa chắc đã có kết luận cuối cùng về mọi loại thông tin chứa trong đó.
+**Default label is not synonymous with approved label.** A new document carrying the default label CONFIDENTIAL may not have had each field or appendix checked. It is protected under initial policy, not yet possessing a final conclusion about all information types inside.
 
-**Trạng thái “chưa phân loại” không phải là một mức bảo vệ thấp.** Tổ chức có thể lưu `classification_status=UNCLASSIFIED` nhưng vẫn áp dụng `effective_label=CONFIDENTIAL` và chặn xuất ra ngoài cho tới khi review. Nếu dùng nhãn UNKNOWN/REVIEW_REQUIRED trong UI, cần mô tả rõ đây là **trạng thái hoặc cờ bổ sung**, không nhất thiết nằm trên cùng thang PUBLIC–RESTRICTED.
+**An "unclassified" status is not a low protection level.** An organization may store `classification_status=UNCLASSIFIED` yet enforce `effective_label=CONFIDENTIAL` and block external exports until reviewed. If UNKNOWN/REVIEW_REQUIRED labels are shown in the UI, clarify that these are **workflow statuses or supplementary flags**, not necessarily positions on the PUBLIC–RESTRICTED scale.
 
-### 2.1. Nhãn không phải giấy phép xử lý dữ liệu
+### 2.1. Labels are not data-processing licenses
 
-Nhãn trả lời **“cần bảo vệ thông tin ở mức nào?”** chứ không tự trả lời **“được phép dùng dữ liệu cho mục đích này không?”**. Ví dụ, một dữ liệu cá nhân được gắn INTERNAL vẫn cần có mục đích, điều kiện xử lý thích hợp, giới hạn người nhận và thời hạn lưu phù hợp. Chữ ký của data owner trên một nhãn không thể thay thế nghĩa vụ pháp lý hoặc đồng ý của cá nhân khi những điều kiện đó được yêu cầu.
+A label answers **"at what level must the information be protected?"** rather than **"is using the data for this purpose permitted?"** For instance, personal data labeled INTERNAL still requires an appropriate purpose, processing conditions, recipient restrictions, and retention duration. A data owner's signature on a label cannot replace legal obligations or individual consent when those conditions are required.
 
-Tương tự, người dùng có quyền mở một tài liệu RESTRICTED cho nhiệm vụ hợp lệ không có nghĩa được sao chép tài liệu đó sang công cụ chat, BI hoặc AI tùy ý. **Phân loại, cho phép xử lý và xác thực/phân quyền tại thời điểm truy cập** là các quyết định liên quan nhưng độc lập.
+Similarly, a user permitted to open a RESTRICTED document for a valid task is not allowed to copy it into chat, BI, or AI tools at will. **Classification, processing authorization, and access-time authentication/authorization** are related yet independent decisions.
 
-## 3. Vì sao một mặc định hợp lý lại giảm rủi ro?
+## 3. Why does a sensible default reduce risk?
 
-Trong thực tế, nội dung mới xuất hiện nhanh hơn khả năng rà soát từng đối tượng. Nhãn mặc định tạo **mức bảo vệ ban đầu** để những tệp chưa được đặt nhãn không rơi vào khoảng trống:
+In practice, new content appears faster than humans can review every object. Default labels establish an **initial protection tier** so unlabeled files do not fall into a gap:
 
-- **Chống công khai ngoài ý muốn:** thư mục mới, attachment hoặc bản export không được tạo với quyền chia sẻ công khai chỉ vì chưa có nhãn.
-- **Tăng tính nhất quán:** tài liệu cùng nghiệp vụ nhận mức bảo vệ tạm giống nhau trước khi người phụ trách xác minh.
-- **Định hướng người tạo:** UI hiển thị nhãn khởi đầu và cảnh báo khi chọn chia sẻ ra ngoài hoặc thêm người nhận.
-- **Kích hoạt kiểm soát:** IAM, DLP, policy tải xuống, retention và quy trình review có thể áp dụng ngay từ lúc ingest.
-- **Tạo bằng chứng:** bản ghi cho thấy tài sản bắt đầu với chính sách nào, ai đổi nhãn, khi nào và tại sao.
-- **Giảm chi phí xử lý sự cố:** ít đối tượng bị xuất dưới trạng thái không rõ nhãn; dễ khoanh vùng các tài sản còn chờ review.
+- **Preventing unintended publication:** new folders, attachments, or exports are not created with public sharing permissions merely because they lack labels.
+- **Increasing consistency:** documents of the same business function receive the same temporary protection before accountable personnel verify them.
+- **Guiding creators:** UI displays the starting label and warns when selecting external sharing or adding recipients.
+- **Triggering controls:** IAM, DLP, download policies, retention, and review workflows can apply right from ingestion.
+- **Providing evidence:** records show which policy the asset started with, who changed the label, when, and why.
+- **Lowering incident cost:** fewer objects are exported in an unknown-label state; assets pending review are easier to isolate.
 
-Tuy vậy, một mặc định **quá thấp** có thể gây lộ dữ liệu trước khi phát hiện, trong khi một mặc định **quá cao** với mọi thứ có thể khiến người dùng liên tục xin hạ nhãn, tìm cách vượt kiểm soát hoặc bỏ qua quy trình. Mục tiêu là **mặc định bảo vệ thận trọng có căn cứ**, kết hợp khả năng kiểm tra và điều chỉnh theo bối cảnh.
+However, a default that is **too low** risks data exposure before detection, while a default that is **too high** for everything causes users to constantly request downgrades, look for workarounds, or bypass workflows. The goal is a **well-founded cautious protective default**, paired with inspection and context-based adjustment.
 
-### 3.1. Không có nhãn mặc định phổ quát
+### 3.1. No universal default label
 
-Không thể kết luận rằng mọi tổ chức đều phải chọn INTERNAL hoặc RESTRICTED làm mặc định. Tập nội dung chuẩn bị xuất bản, kho chăm sóc sức khỏe, log vận hành, file báo cáo tổng hợp và dữ liệu thử nghiệm có **nguy cơ và nghĩa vụ khác nhau**.
+One cannot conclude that every organization must pick INTERNAL or RESTRICTED as default. Content prepared for publication, healthcare repositories, operational logs, aggregate report files, and test data carry **different risks and obligations**.
 
-Chính sách phải quy định **đơn vị áp dụng**: toàn tổ chức, miền dữ liệu, ứng dụng, không gian làm việc, loại tệp, nguồn hoặc nhóm trường. Nếu có nhiều quy tắc, cần xác định **thứ tự ưu tiên và cách xử lý xung đột** để người dùng không lợi dụng kênh có mặc định yếu hơn.
+Policy must specify the **unit of application**: whole organization, data domain, application, workspace, file type, source, or field group. Where multiple rules exist, **precedence order and conflict resolution** must be defined so users cannot exploit channels with weaker defaults.
 
-## 4. Thang nhãn mẫu và vị trí của default label
+## 4. Sample label scale and the place of default labels
 
-Một tổ chức có thể chọn thang minh họa dưới đây. Tên và mức là **quy ước nội bộ để học**, không phải danh mục pháp lý mặc định.
+An organization may select the illustrative scale below. Names and tiers are **internal conventions for learning**, not default legal categories.
 
-| Mức | Nhãn | Mô tả ngắn | Ví dụ | Hành vi bảo vệ điển hình |
+| Tier | Label | Short description | Example | Typical protective behavior |
 | --- | --- | --- | --- | --- |
-| **L0** | PUBLIC | Nội dung đã được phép công bố | Bài hướng dẫn công khai đã duyệt | Kiểm soát quyền phát hành và tính toàn vẹn |
-| **L1** | INTERNAL | Chỉ dành hoạt động nội bộ, hậu quả tiết lộ có giới hạn | Tài liệu quy trình thông thường | Tài khoản tổ chức, phân quyền nội bộ |
-| **L2** | CONFIDENTIAL | Có thể gây thiệt hại đáng kể nếu lộ/sửa/dùng sai | Hợp đồng chưa công bố, dữ liệu liên hệ khách hàng | Quyền theo nhiệm vụ, hạn chế export và chia sẻ |
-| **L3** | RESTRICTED | Có khả năng gây hậu quả rất nghiêm trọng | Secret còn hiệu lực, nhiều hồ sơ đặc biệt nhạy cảm | Quyền tối thiểu nghiêm ngặt, kiểm soát sao chép |
+| **L0** | PUBLIC | Content approved for publication | Approved public user guide | Control publication permissions and integrity |
+| **L1** | INTERNAL | Internal operations only; limited disclosure impact | Ordinary procedure docs | Organization accounts, internal permissions |
+| **L2** | CONFIDENTIAL | Could cause significant harm if exposed/altered/misused | Unpublished contracts, customer contact data | Task-based permissions, export and sharing restrictions |
+| **L3** | RESTRICTED | Likely to cause very severe consequences | Active secrets, many especially sensitive records | Strict least privilege, copy controls |
 
-**PUBLIC không nên có nghĩa là “không cần bảo vệ”.** Một thông báo sản phẩm đã công khai vẫn cần chống sửa trái phép và quản lý quyền xuất bản. Còn INTERNAL không đồng nghĩa dữ liệu không phải dữ liệu cá nhân. Có thể cần nhãn loại dữ liệu bổ sung như `personal_data`, `secret`, `health_context` hoặc `financial` để xác định các kiểm soát không phụ thuộc riêng vào thang L0–L3.
+**PUBLIC should not mean "no protection needed."** An already public product announcement still needs protection against unauthorized edits and publication permission management. Meanwhile, INTERNAL does not imply data is not personal data. Supplementary data-category labels such as `personal_data`, `secret`, `health_context`, or `financial` may be needed to trigger controls independent of the L0–L3 scale.
 
-### 4.1. Ví dụ chính sách mặc định theo ngữ cảnh
+### 4.1. Context-based default policy examples
 
-| Nguồn/hoạt động | Default label minh họa | Trạng thái ban đầu | Điều kiện trước khi mở rộng chia sẻ |
+| Source/activity | Illustrative default label | Initial status | Conditions before expanding sharing |
 | --- | --- | --- | --- |
-| **Bản nháp tài liệu trong workspace nội bộ** | INTERNAL | DEFAULTED | Rà soát nội dung và metadata nếu đưa ra ngoài |
-| **Ticket hỗ trợ khách hàng** | CONFIDENTIAL | DEFAULTED hoặc REVIEW_REQUIRED | Kiểm tra dữ liệu cá nhân, attachment và đúng người nhận |
-| **Hồ sơ khám có liên kết cá nhân** | RESTRICTED | DEFAULTED | Đáp ứng điều kiện xử lý và quyền theo hồ sơ; review khi đổi mục đích |
-| **Kho dữ liệu giao dịch production** | CONFIDENTIAL, có thể nâng theo hậu quả toàn vẹn/sẵn sàng | DEFAULTED | Phân loại chi tiết trường, luồng truy cập và nhãn nguồn |
-| **Bản ghi secret hoặc kho credential** | RESTRICTED theo chính sách mẫu | DEFAULTED | Chỉ truy cập qua quy trình quản lý bí mật được duyệt |
-| **Tài liệu do bên ngoài upload chưa kiểm tra** | CONFIDENTIAL tạm thời, không chia sẻ công khai | REVIEW_REQUIRED nếu cần phát hành | Kiểm tra file, nội dung/metadata và thẩm quyền |
-| **Bản phát hành đã redaction và phê duyệt** | PUBLIC cho **bản dẫn xuất được duyệt** | APPROVED | Kiểm thử không còn thông tin nhạy cảm/metadata không cần |
-| **Dữ liệu test giả lập có nguồn gốc rõ** | INTERNAL hoặc mức thích hợp theo môi trường | DEFAULTED | Xác minh không có secret sống hay dữ liệu thật |
+| **Document draft in internal workspace** | INTERNAL | DEFAULTED | Review content and metadata if moving externally |
+| **Customer support ticket** | CONFIDENTIAL | DEFAULTED or REVIEW_REQUIRED | Inspect personal data, attachments, and exact recipients |
+| **Medical record linked to individual** | RESTRICTED | DEFAULTED | Meet processing conditions and per-record permissions; review on purpose change |
+| **Production transaction data store** | CONFIDENTIAL, upgradable by integrity/availability impact | DEFAULTED | Granular field classification, access flows, and source labels |
+| **Secret records or credential vault** | RESTRICTED per sample policy | DEFAULTED | Access only via approved secret-management workflows |
+| **Uninspected externally uploaded document** | Temporary CONFIDENTIAL, no public sharing | REVIEW_REQUIRED if release needed | Inspect file, content/metadata, and authority |
+| **Redacted and approved release copy** | PUBLIC for the **approved derived copy** | APPROVED | Test that no sensitive info/unneeded metadata remains |
+| **Synthetic test data with clear provenance** | INTERNAL or level appropriate to environment | DEFAULTED | Verify no live secrets or real data exist |
 
-Đây là các **ví dụ**, không tự định nghĩa mức sàn bắt buộc cho từng loại dữ liệu ở mọi công ty. Nếu hồ sơ có ràng buộc pháp lý/hợp đồng hoặc hậu quả lớn hơn, phải dùng chính sách được phê duyệt cho trường hợp đó. Cũng không nên tự coi dữ liệu có tên “synthetic” là an toàn nếu thực chất lấy từ bản ghi production.
+These are **examples**, not automatic mandatory floors for every data type at every company. If a record carries legal/contractual constraints or greater consequences, the policy approved for that case must apply. Nor should data labeled "synthetic" automatically be deemed safe if actually drawn from production records.
 
-### 4.2. Default label phải đi kèm hành động an toàn
+### 4.2. Default labels must accompany safe actions
 
-Nếu hệ thống không thể xác định nhãn do mất registry, thiếu policy hoặc nguồn không tin cậy, xử lý đúng không phải “cho qua vì chưa biết”. Có thể dùng **effective protection phù hợp với mức rủi ro tạm thời, chặn xuất ngoài, yêu cầu review và lưu lý do**. Nhưng cần đặt thời hạn xử lý để queue không trở thành kho dữ liệu nhạy cảm vô hạn.
+If the system cannot determine a label due to registry loss, missing policy, or untrusted source, proper handling is not "let it through because it's unknown." One can apply **effective protection matching temporary risk, block external exports, require review, and record rationale**. Yet a processing deadline is needed so queues do not become indefinite sensitive data stores.
 
-## 5. Nguồn nào có quyền quyết định nhãn mặc định?
+## 5. Which sources have authority to decide default labels?
 
-Nguồn nhãn có thể gồm chính sách tổ chức, chính sách miền nghiệp vụ, data catalog, nhãn của nguồn và lựa chọn của người tạo. Chúng có **độ tin cậy và thẩm quyền khác nhau**.
+Label sources can include organizational policy, business-domain policy, data catalogs, source labels, and creator selections. They hold **different levels of reliability and authority**.
 
-| Nguồn | Có thể dùng làm gì? | Điều không được tự suy ra |
+| Source | What can it be used for? | What must not be auto-inferred? |
 | --- | --- | --- |
-| **Policy registry có phê duyệt** | Xác định mức sàn, default label, hành động được phép | Một policy cũ còn áp dụng sau khi đổi dữ liệu/mục đích |
-| **Data owner của tài sản nguồn** | Phê duyệt nhãn và phạm vi theo quyền được giao | Owner tự miễn yêu cầu pháp lý hoặc chấp nhận mọi rủi ro |
-| **Nhãn nguồn đã xác minh** | Cấp nhãn khởi đầu cho bản sao/luồng kế thừa | Bản dẫn xuất tự được hạ nhãn vì đã đổi định dạng |
-| **Người tạo file hoặc message** | Khai báo mục đích, đề xuất nhãn, nhận biết nội dung | `public` do client gửi là quyền công bố có hiệu lực |
-| **Bộ phân loại tự động** | Đề xuất category, phát hiện tín hiệu cần nâng nhãn | Confidence cao là bằng chứng đủ để hạ nhãn hoặc xuất Public |
-| **Thư mục/bucket/topic** | Cung cấp bối cảnh và giới hạn lưu trữ | Tên kênh luôn phản ánh đúng nội dung bên trong |
-| **Reviewer được ủy quyền** | Xác nhận nhãn, xử lý ngoại lệ theo quy trình | Quyền hạ nhãn với mọi tài sản, mọi bên nhận, mọi mục đích |
+| **Approved policy registry** | Define floor tier, default label, permitted actions | That an old policy still applies after data/purpose changes |
+| **Data owner of source asset** | Approve labels and scope within delegated authority | That owner can waive legal obligations or accept all risks |
+| **Verified source label** | Supply starting label for copies/inherited flows | That derived copy auto-downgrades because format changed |
+| **File or message creator** | Declare purpose, propose label, recognize content | That client-sent `public` is an effective publication right |
+| **Automated classifier** | Propose categories, detect signals needing escalation | That high confidence is sufficient evidence to downgrade or publish Public |
+| **Folder/bucket/topic** | Provide context and storage boundaries | That channel name always reflects inner content |
+| **Authorized reviewer** | Confirm labels, handle exceptions per workflow | Authority to downgrade any asset, for any recipient, for any purpose |
 
-### 5.1. Tách nhãn gợi ý của giao diện khỏi quyết định thật
+### 5.1. Separating UI suggestions from real decisions
 
-Khi UI tạo tài liệu mới và điền sẵn `INTERNAL`, đó có thể chỉ là **gợi ý nhập liệu**. Trước khi ghi vào catalog và cấp quyền, hệ thống cần gắn nguồn `default_policy`, `user_proposed` hoặc `owner_approved`, ghi version của policy và áp dụng các kiểm soát tương ứng. Người dùng không được nhập chuỗi `RESTRICTED` vào metadata rồi tự chứng minh đã có quyền xem tài liệu cấp đó.
+When a UI creating a new document pre-fills `INTERNAL`, that may simply be an **input suggestion**. Before writing to the catalog and granting permissions, the system must attach source `default_policy`, `user_proposed`, or `owner_approved`, record policy version, and apply corresponding controls. Users must not type the string `RESTRICTED` into metadata to self-prove access to that tier.
 
-### 5.2. Xử lý xung đột giữa các mặc định
+### 5.2. Resolving conflicts between defaults
 
-Nếu workspace có default INTERNAL nhưng bản sao được tạo từ tài sản nguồn RESTRICTED, **không được để default của nơi nhận làm yếu nhãn nguồn**. Khi hệ thống nhận một file chưa rõ nguồn và UI đề nghị PUBLIC, chính sách nội dung không rõ vẫn phải được áp dụng cho tới khi có đánh giá hợp lệ.
+If a workspace defaults to INTERNAL while a copy is created from a RESTRICTED source asset, **never let the destination's default weaken the source label**. When the system receives a file of unknown origin and the UI suggests PUBLIC, the unknown-content policy must still apply until a valid assessment occurs.
 
-Không nên chỉ dùng độ ưu tiên số `max(label)` cho mọi trường hợp: một số **category tags** có thể bắt buộc biện pháp riêng (ví dụ secret không vào log) ngay cả khi nhãn tổng thể giống tài sản khác. Thêm vào đó, một bản đã biến đổi có thể được xem xét **hạ nhãn riêng** khi đủ bằng chứng và đúng thẩm quyền, không phải bị khóa vĩnh viễn ở mức của bản gốc.
+Numerical priority `max(label)` should not be used blindly in every case: certain **category tags** may mandate specific measures (e.g., secrets never enter logs) even when the overall label matches another asset. Furthermore, a transformed copy may be considered for **separate downgrading** when sufficient evidence and proper authority exist, rather than being locked forever at the original's tier.
 
-## 6. Kế thừa nhãn, nâng nhãn và hạ nhãn
+## 6. Label inheritance, escalation, and downgrading
 
-Để thiết kế quy tắc thống nhất, cần mô tả những sự kiện tạo đối tượng mới:
+To design consistent rules, events creating new objects must be described:
 
-| Tình huống | Hành vi mặc định | Điều kiện thay đổi nhãn |
+| Situation | Default behavior | Conditions to change label |
 | --- | --- | --- |
-| **Tạo file hoàn toàn mới** | Gán default theo không gian/loại nội dung | Review theo mục đích và nhóm dữ liệu thực |
-| **Sao chép nguyên tệp hoặc record** | Kế thừa nhãn nguồn ít nhất tới khi đánh giá | Không tự hạ vì đổi bucket/tên/định dạng |
-| **Đưa dữ liệu vào message/API** | Giữ nhãn tương ứng payload nguồn và field tags | Producer chọn DTO tối thiểu, consumer xác minh scope |
-| **Ghép nhiều nguồn** | Xét tác động nghiêm trọng nhất và khả năng suy luận mới | Data owner/reviewer đánh giá tài sản kết hợp |
-| **Tách tài liệu hoặc field** | Giữ nhãn thận trọng cho bản tách | Kiểm tra phần còn lại, metadata, lineage |
-| **Redaction hoặc tổng hợp** | Tạo tài sản dẫn xuất với nhãn kế thừa tạm | Chứng minh thông tin nhạy cảm đã loại phù hợp và duyệt nhãn mới |
-| **Thay nội dung/phiên bản** | Không mặc định quyết định cũ áp mọi phiên bản | Quét/đánh giá lại nếu thay đổi có ý nghĩa |
-| **Chuyển sang bên thứ ba** | Chặn khi thiếu điều kiện chia sẻ hoặc quyền | Review mục đích, bên nhận, thời hạn và nghĩa vụ áp dụng |
-| **Phát hiện secret hoặc dữ liệu đặc biệt** | Nâng bảo vệ tạm, hạn chế chia sẻ | Xác minh ảnh hưởng; xử lý sự cố/điều kiện theo chính sách |
+| **Create brand-new file** | Assign default per space/content type | Review per actual purpose and data categories |
+| **Exact copy of file or record** | Inherit source label at least until assessed | Do not auto-downgrade for changing bucket/name/format |
+| **Put data into message/API** | Retain label matching source payload and field tags | Producer picks minimal DTO; consumer verifies scope |
+| **Join multiple sources** | Consider most severe impact and new inference potential | Data owner/reviewer assesses combined asset |
+| **Split document or fields** | Keep cautious label for split copy | Inspect remainder, metadata, lineage |
+| **Redaction or aggregation** | Create derived asset with temporary inherited label | Prove sensitive info was appropriately removed and approve new label |
+| **Change content/version** | Do not assume old decision applies to all versions | Re-scan/reassess if change is meaningful |
+| **Transfer to third party** | Block if sharing conditions or permissions are missing | Review purpose, recipients, duration, and applicable obligations |
+| **Detect secret or special data** | Temporarily raise protection, limit sharing | Verify impact; handle incident/conditions per policy |
 
-### 6.1. Phân biệt “nâng mức bảo vệ tạm” và “nhãn cuối cùng”
+### 6.1. Distinguishing "temporary protection escalation" from "final label"
 
-Một công cụ phát hiện thông tin nhạy cảm có thể **chặn xuất và nâng effective label** ngay theo policy để giảm rủi ro. Nhưng nếu phát hiện sai, cần quy trình reviewer xác nhận rồi sửa lại. Không nên dùng kết quả detector tự động tạo quyết định pháp lý, cũng không dùng việc phản hồi “false positive” của một người không có thẩm quyền để mở quyền công khai.
+A sensitive-info detector can immediately **block exports and raise the effective label** per policy to reduce risk. Yet if the detection is wrong, a reviewer workflow is needed to confirm and adjust it. Automated detector outputs should not make legal decisions, nor should an unauthorized person's "false positive" feedback open public access.
 
-### 6.2. Hạ mức được duyệt phải có đơn vị và phạm vi chính xác
+### 6.2. Approved downgrades require exact unit and scope
 
-Giả sử một tài liệu RESTRICTED được tạo bản phát hành đã xóa phần thông tin khách hàng. Nếu kiểm tra bản phát hành cho thấy nó không còn tiết lộ thông tin cần bảo vệ và data owner hoặc người được ủy quyền cho phép chia sẻ, **chỉ bản dẫn xuất cụ thể ấy** có thể mang nhãn thấp hơn. Bản gốc và các bản sao khác vẫn giữ nhãn, quyền và retention tương ứng.
+Suppose a RESTRICTED document has a release copy produced with customer info deleted. If inspecting the release copy shows it no longer discloses protected information and the data owner or authorized person permits sharing, **only that specific derived copy** may carry a lower label. The original and other copies retain their respective labels, permissions, and retention.
 
-Điều kiện kiểm tra có thể bao gồm text layer, comment, thuộc tính ẩn, OCR, ảnh, tệp nhúng, nhóm thống kê nhỏ và khả năng ghép dữ liệu ngoài. **Masking giao diện hoặc pseudonymization không tự đủ để coi dữ liệu đã ẩn danh**.
+Verification conditions may cover text layers, comments, hidden properties, OCR, images, embedded files, small statistical groups, and external data linkage potential. **UI masking or pseudonymization alone is insufficient to deem data anonymous.**
 
-## 7. Quy trình phân loại thủ công bắt đầu từ default label
+## 7. Manual classification workflow starting from a default label
 
-Một luồng thực tế nên có điểm **nhận diện, gán nhãn tạm, xác minh, phê duyệt, thực thi và rà soát**.
+A practical flow requires points for **identification, temporary labeling, verification, approval, enforcement, and review**.
 
 ~~~mermaid
 flowchart TD
-    A[Tạo hoặc nhận tài sản dữ liệu] --> B[Nhận diện owner, nguồn, mục đích và loại tài sản]
-    B --> C[Áp default label từ policy đáng tin]
-    C --> D[Áp quyền bảo vệ tạm và ghi provenance]
-    D --> E{Nội dung/mục đích đã đủ căn cứ?}
-    E -->|Chưa| F[REVIEW_REQUIRED, giới hạn chia sẻ]
-    F --> G[Reviewer kiểm tra dữ liệu và metadata tối thiểu]
-    E -->|Đã rõ| H[Đối chiếu nhãn, tác động và phạm vi]
+    A[Create or receive data asset] --> B[Identify owner, source, purpose, and asset type]
+    B --> C[Apply default label from trusted policy]
+    C --> D[Apply temporary protection permissions and log provenance]
+    D --> E{Content/purpose basis sufficient?}
+    E -->|Not yet| F[REVIEW_REQUIRED, limit sharing]
+    F --> G[Reviewer inspects data and minimal metadata]
+    E -->|Clear| H[Reconcile label, impact, and scope]
     G --> H
-    H --> I{Giữ, nâng hay đề nghị hạ nhãn?}
-    I -->|Giữ hoặc nâng đúng policy| J[Xác nhận hoặc áp quy tắc được ủy quyền]
-    I -->|Hạ hoặc chia sẻ ngoài| K[Kiểm tra phép biến đổi và phê duyệt đúng thẩm quyền]
-    K --> L{Điều kiện bắt buộc đã đủ?}
-    L -->|Không| F
-    L -->|Có| J
-    J --> M[Ghi approved label, version và lý do]
-    M --> N[Đồng bộ IAM, API, index, message, retention]
-    N --> O[Kiểm chứng quyền, log và bản sao]
-    O --> P[Rà soát khi nội dung/mục đích/người nhận đổi]
+    H --> I{Keep, escalate, or request downgrade?}
+    I -->|Keep or escalate per policy| J[Confirm or apply delegated rule]
+    I -->|Downgrade or external share| K[Verify transformation and authorized approval]
+    K --> L{Mandatory conditions met?}
+    L -->|No| F
+    L -->|Yes| J
+    J --> M[Record approved label, version, and rationale]
+    M --> N[Sync IAM, API, index, message, retention]
+    N --> O[Verify permissions, logs, and copies]
+    O --> P[Reassess when content/purpose/recipients change]
 ~~~
 
-### Bước 1 – Nhận diện tài sản và gán mặc định
+### Step 1 – Identify asset and assign default
 
-Data steward hoặc hệ thống inventory nhận mã tài sản, loại dữ liệu, nguồn, môi trường, owner, người nhận dự kiến và mục đích. Policy có thể tự gán default label. Nếu thông tin còn thiếu hoặc nguồn chưa rõ, đặt cờ **cần xác minh** và không cấp quyền vượt phạm vi an toàn.
+The data steward or inventory system captures asset ID, data category, source, environment, owner, intended recipients, and purpose. Policy can auto-assign a default label. If info is missing or source is unclear, set a **verification needed** flag and do not grant permissions beyond safe bounds.
 
-### Bước 2 – Cho người tạo dữ liệu kiểm tra
+### Step 2 – Let data creator verify
 
-Giao diện nên hiển thị tên nhãn dễ hiểu, ví dụ “Mật: chỉ người được phân công được xem”, kèm **lý do gắn mặc định**. Người tạo có thể đề xuất nhãn nghiêm ngặt hơn hoặc báo rằng dữ liệu chứa thêm trường nhạy cảm. Nếu muốn hạ nhãn, UI yêu cầu mục đích, bên nhận và bằng chứng thích hợp; không đặt nút “Công khai” khiến người dùng bỏ qua quy trình.
+The UI should display readable label names, e.g., "Confidential: viewable only by assigned personnel," alongside the **reason for the default**. The creator can propose a stricter label or report that the data contains additional sensitive fields. To downgrade, the UI requires purpose, recipients, and appropriate evidence; never place a "Make Public" button that lets users skip the workflow.
 
-### Bước 3 – Review theo nhu cầu và rủi ro
+### Step 3 – Review by need and risk
 
-Không nhất thiết mở review thủ công cho từng bản ghi hàng ngày nếu policy được phê duyệt cho phép một luồng ổn định. Nhưng **mục đích mới, tệp không kiểm tra được, hạ nhãn, chia sẻ ngoài, dữ liệu nhạy cảm xuất hiện hoặc xung đột với nguồn** cần được rà soát theo quy định. Reviewer chỉ được xem phần dữ liệu cần cho quyết định trong phạm vi quyền.
+Daily manual review for every record is unnecessary if an approved policy permits a steady flow. Yet **new purposes, uncheckable files, downgrades, external sharing, emerging sensitive data, or source conflicts** require review per rules. Reviewers may only view data needed for the decision within permission bounds.
 
-### Bước 4 – Ghi nhận quyết định có thể truy vết
+### Step 4 – Record traceable decision
 
-Kết quả gồm **asset ID/version, nhãn trước/sau, nhãn mặc định và nguồn, người quyết định, vai trò, lý do, mục đích, phạm vi, thời điểm, điều kiện và tham chiếu bằng chứng**. Với thay đổi hạn chế chia sẻ, ghi lại kênh/bên nhận nào bị ảnh hưởng. Không sao chép thông tin nhạy cảm thô vào ticket để chứng minh.
+Outputs include **asset ID/version, before/after labels, default label and source, decision maker, role, rationale, purpose, scope, timestamp, conditions, and evidence references**. For changes restricting sharing, note which channels/recipients are affected. Never copy raw sensitive data into tickets as proof.
 
-### Bước 5 – Thực thi trước khi mở quyền
+### Step 5 – Enforce before opening permissions
 
-Khi người có thẩm quyền phê duyệt nhãn mới, kỹ thuật phải xác minh rằng ACL, field projection, search/index, file link, queue và consumer được đồng bộ. **Một bản ghi catalog ghi PUBLIC nhưng object storage vẫn công khai cả tệp gốc chứa dữ liệu nhạy cảm** là thất bại quản trị, dù nút Approve đã được bấm đúng.
+When an authorized party approves a new label, engineering must verify that ACLs, field projections, search/indexes, file links, queues, and consumers are synced. **A catalog record saying PUBLIC while object storage still publicly exposes the original file holding sensitive data** is a governance failure, even though Approve was clicked properly.
 
-### Bước 6 – Tái đánh giá khi có thay đổi
+### Step 6 – Reassess upon change
 
-Nhãn được xác nhận theo **phiên bản và phạm vi**. Khi tài liệu thay nội dung, bổ sung attachment, ghép nguồn, thêm bên nhận, chuyển SaaS hoặc đổi retention, cần xác định quyết định cũ còn áp dụng không. Không dựa vào thời điểm “đã review một lần” để bỏ qua dữ liệu mới.
+Labels are confirmed per **version and scope**. When documents alter content, add attachments, join sources, add recipients, move to SaaS, or change retention, one must check whether the old decision still applies. Do not rely on "already reviewed once" to skip new data.
 
-## 8. Ma trận quyết định cho người phân loại thủ công
+## 8. Decision matrix for manual classifiers
 
-| Tình huống | Nhãn đang có | Người dùng đề xuất | Quyết định an toàn |
+| Situation | Current label | User proposes | Safe decision |
 | --- | --- | --- | --- |
-| Tài liệu mới trong workspace nội bộ thông thường | Default INTERNAL | Giữ INTERNAL | Xác nhận khi đủ căn cứ, tiếp tục quyền nội bộ |
-| Ticket chứa số liên hệ khách hàng | Default CONFIDENTIAL | INTERNAL | Giữ bảo vệ, yêu cầu lý do và review nếu muốn hạ |
-| PDF không đọc được, chuẩn bị chia sẻ công khai | Default CONFIDENTIAL | PUBLIC | Chặn phát hành, yêu cầu kiểm tra bổ sung |
-| Ảnh chuẩn bị đăng nhưng còn GPS EXIF | Default INTERNAL | PUBLIC | Tạo bản phát hành đã loại GPS, kiểm tra và duyệt riêng |
-| Bảng tổng hợp từ hồ sơ nhạy cảm | Kế thừa RESTRICTED tạm | INTERNAL | Xác minh nhóm nhỏ, khả năng tái nhận dạng, phạm vi nhận |
-| Kho secret/tệp chứa API token hoạt động | Default RESTRICTED hoặc phát hiện nâng mức | INTERNAL | Không hạ theo đề nghị thông thường; xử lý secret và quyền |
-| Hướng dẫn đã qua quy trình công bố | Approved PUBLIC cho bản phát hành | Giữ PUBLIC | Duy trì tính toàn vẹn, đánh giá lại khi đổi phiên bản |
-| Event chuyển từ hệ thống dữ liệu Mật sang broker có default INTERNAL | Nguồn CONFIDENTIAL | INTERNAL của topic | Giữ mức bảo vệ theo nguồn/payload, xem schema và consumer |
+| New document in ordinary internal workspace | Default INTERNAL | Keep INTERNAL | Confirm once sufficient basis exists; continue internal permissions |
+| Ticket holding customer contact numbers | Default CONFIDENTIAL | INTERNAL | Keep protection; require rationale and review if wanting to downgrade |
+| Unreadable PDF prepared for public release | Default CONFIDENTIAL | PUBLIC | Block release; require additional inspection |
+| Photo prepared for posting yet still has GPS EXIF | Default INTERNAL | PUBLIC | Create release copy stripped of GPS; inspect and approve separately |
+| Aggregate table from sensitive records | Inherited temporary RESTRICTED | INTERNAL | Verify small groups, re-identifiability, recipient scope |
+| Secret store/file with active API token | Default RESTRICTED or detection-escalated | INTERNAL | Do not downgrade via normal proposal; handle secret and permissions |
+| Guide having passed publication workflow | Approved PUBLIC for release copy | Keep PUBLIC | Maintain integrity; reassess on version change |
+| Event from Confidential data system to default-INTERNAL broker | Source CONFIDENTIAL | Topic's INTERNAL | Keep protection per source/payload; inspect schema and consumers |
 
-**Nhãn mặc định là điểm xuất phát, không phải giới hạn tối đa.** Khi một loại dữ liệu có tính nhạy cảm cao hơn dự kiến, chính sách phải cho phép nâng bảo vệ kịp thời. Khi có bằng chứng dữ liệu thực sự ít nhạy cảm hơn, chính sách phải có đường hạ mức hợp lệ để không tạo rào cản vô lý.
+**A default label is a starting point, not a ceiling.** When a data type proves more sensitive than expected, policy must enable timely protection escalation. When evidence shows data is genuinely less sensitive, policy must provide a valid downgrade path so unreasonable barriers are avoided.
 
-## 9. Metadata record mô tả nhãn mặc định
+## 9. Metadata record describing a default label
 
-Một ví dụ YAML minh họa giúp tách **mặc định, đề xuất, xác nhận và quyền hiện hành**. Không nên lưu nội dung khách hàng thật trong metadata quản trị.
+An illustrative YAML example helps separate **default, proposed, confirmed, and effective permissions**. Real customer content should not be stored inside governance metadata.
 
 ~~~yaml
 asset_id: support.attachment-204
@@ -263,25 +263,25 @@ reassessment_triggers:
   - retention_policy_changed
 ~~~
 
-Các mã như `approved-support-retention` hay `support-attachment-scan-ref` chỉ là **tham chiếu giả định phục vụ học tập**. `approved_label: null` có nghĩa tài sản này **chưa có nhãn cụ thể được xác nhận** trong hồ sơ minh họa; không được biến `proposed_label: INTERNAL` thành quyền tải công khai. `effective_protection_label` thể hiện bảo vệ tạm, chứ không khẳng định mọi điều kiện xử lý hợp pháp đã được đáp ứng.
+Identifiers such as `approved-support-retention` or `support-attachment-scan-ref` are merely **hypothetical references for learning**. `approved_label: null` means this asset **does not yet have a specific confirmed label** in the illustrative record; `proposed_label: INTERNAL` must not become public download permission. `effective_protection_label` expresses temporary protection, not a claim that all lawful processing conditions have been satisfied.
 
-### 9.1. Trường tối thiểu cho audit
+### 9.1. Minimum fields for audit
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `asset_id` + `asset_version` | Không áp quyết định nhãn của file cũ lên nội dung phiên bản mới |
-| `default_label` + `default_source` | Biết nhãn khởi đầu do chính sách nào áp |
-| `proposed_label` + `proposed_by` | Phân biệt đề nghị của người dùng/model với quyết định |
-| `approved_label` + `approved_by_ref` | Truy vết người hoặc quy tắc có quyền xác nhận |
-| `classification_status` | Biết luồng đang chờ, được duyệt hay đã hết hiệu lực |
-| `effective_label` | Mức bảo vệ mà enforcement phải áp tại thời điểm đó |
-| `purpose_id` + `recipient_scope` | Không dùng nhãn thay cho giới hạn mục đích và bên nhận |
-| `retention_rule_ref` + `deletion_workflow_ref` | Gắn vòng đời ngay từ đầu |
-| `evidence_refs` + `review_triggers` | Xem được cơ sở và điều kiện đánh giá lại |
+| `asset_id` + `asset_version` | Prevent applying old file's label decision to new version content |
+| `default_label` + `default_source` | Know which policy applied the starting label |
+| `proposed_label` + `proposed_by` | Distinguish user/model proposal from decision |
+| `approved_label` + `approved_by_ref` | Trace person or rule authorized to confirm |
+| `classification_status` | Know whether flow is pending, approved, or expired |
+| `effective_label` | Protection level enforcement must apply at that point |
+| `purpose_id` + `recipient_scope` | Avoid using labels instead of purpose and recipient limits |
+| `retention_rule_ref` + `deletion_workflow_ref` | Bind lifecycle from the start |
+| `evidence_refs` + `review_triggers` | View basis and reassessment conditions |
 
-## 10. Mã giả: áp dụng mặc định và xử lý yêu cầu đổi nhãn
+## 10. Pseudocode: applying defaults and handling label-change requests
 
-Đoạn dưới đây minh họa **tách logic gán nhãn với quyền hạ nhãn**. Nó không phải bộ phân loại production hoặc một nguồn quyết định điều kiện pháp lý.
+The snippet below illustrates **separating labeling logic from downgrade authority**. It is not a production classifier or a source determining legal conditions.
 
 ~~~python
 ORDER = {"PUBLIC": 0, "INTERNAL": 1, "CONFIDENTIAL": 2, "RESTRICTED": 3}
@@ -319,11 +319,11 @@ def request_label_change(asset, proposed, actor, policy):
 
     current = asset.effective_label
     if ORDER[proposed] >= ORDER[current]:
-        # Bảo vệ có thể tăng ngay theo quy tắc đã duyệt;
-        # bước xác nhận cuối tùy policy và dữ liệu thực tế.
+        # Protection can tighten immediately per approved rules;
+        # final confirmation depends on policy and actual data.
         return policy.queue_or_apply_tightening(asset, proposed, actor)
 
-    # Đề nghị giảm mức bảo vệ không tự trở thành quyền.
+    # Proposal to reduce protection does not self-grant permission.
     return {
         "status": "REVIEW_REQUIRED",
         "effective_label": current,
@@ -346,219 +346,219 @@ def activate_approved_label(asset, decision, trusted_review_service):
     return trusted_review_service.publish_policy_update(decision)
 ~~~
 
-**Giới hạn của ví dụ:** hàm `start_classification` đặt `share_externally: False` như một **mặc định bảo vệ tạm của chính sách ví dụ**, không có nghĩa mọi môi trường đều phải cấm mọi loại dữ liệu phát hành. Với tài liệu PUBLIC đã được phê duyệt, quy trình phát hành có thể được tự động hóa theo policy. Việc xử lý mất registry, nhãn nguồn nhiều chiều, thay tenant, quyền trong broker và trạng thái propagation cần triển khai riêng.
+**Limitations of the example:** `start_classification` sets `share_externally: False` as a **temporary protective default of the example policy**, which does not mean every environment must forbid releasing every data type. For approved PUBLIC documents, publication flows can be automated per policy. Handling registry outages, multi-dimensional source labels, tenant changes, broker permissions, and propagation states must be implemented separately.
 
-Ngoài ra, **nhãn cao hơn không tự động cho phép người nhận xử lý dữ liệu**. Mọi quyết định truy cập vẫn phải xác thực danh tính, purpose, tenant, record scope và quyền được cấp. Không lấy giá trị `label` tự khai trong request làm căn cứ hạ nhãn hoặc cấp quyền.
+Moreover, **a higher label does not automatically allow recipients to process data**. Every access decision must still verify identity, purpose, tenant, record scope, and granted permissions. Never use a self-declared `label` value in a request as grounds to downgrade or grant access.
 
-## 11. Default label phải được thực thi ở đâu?
+## 11. Where must default labels be enforced?
 
-| Điểm xử lý | Điều có thể sai | Kiểm soát và kiểm chứng |
+| Processing point | What can go wrong | Controls and verification |
 | --- | --- | --- |
-| **Ứng dụng tạo tài liệu** | Người dùng lưu file không có nhãn, sau đó chia sẻ theo mặc định mở | Tự gắn default theo context; UI hiển thị trạng thái và hạn chia sẻ |
-| **Database/schema** | Cột mới chứa thông tin cá nhân nhưng catalog chưa có nhãn | Default theo miền, rà soát schema, quyền và truy vấn dữ liệu |
-| **Object storage** | Bucket mới có quyền public hoặc gắn label yếu hơn nội dung | Chính sách bucket, tag từ nguồn tin cậy, kiểm tra quyền tải |
-| **API/DTO** | Trả toàn bộ entity mặc dù consumer chỉ cần vài trường | Field scope, record scope, quyền tại server, contract test |
-| **Message/broker** | Header label bị mất; consumer tin nhãn từ client | Schema/policy reference đáng tin, ACL và test propagation |
-| **BI/warehouse** | Sao chép cột nhạy cảm vào báo cáo, quên nhãn nguồn | Tổng hợp tại nguồn, lineage, review trước khi hạ mức |
-| **Search/preview/OCR** | Index và thumbnail vẫn hiển thị theo nhãn cũ | Đồng bộ ACL/nhãn, test quyền sau đổi nhãn/xóa |
-| **Log/trace/error tracking** | Ghi nguyên payload, tên file, token hoặc thông tin nhạy cảm | Log sự kiện tối thiểu, masking/redaction đúng, kiểm tra đường lỗi |
-| **Cache/queue/DLQ** | Bản sao tạm vượt quyền hoặc tồn tại vô hạn | TTL/retention, hạn người đọc, redrive theo policy hiện hành |
-| **Backup/snapshot** | Restore dữ liệu với nhãn/quyền cũ hoặc dữ liệu đã xóa | Restore test, áp lại thay đổi quyền và yêu cầu xóa |
-| **Staging/test** | Copy production rồi gán nhãn INTERNAL vì “chỉ để test” | Synthetic data mặc định, ngoại lệ được phê duyệt và giới hạn thời hạn |
-| **SaaS/đối tác** | Không mang nhãn hoặc thời hạn giữ sang bên nhận | Hợp đồng dữ liệu, mục đích, trường, quyền, lịch giữ và bằng chứng |
+| **Document creation app** | User saves unlabeled file, later shares under open default | Auto-apply context default; UI displays status and share limits |
+| **Database/schema** | New column holds personal info yet catalog lacks label | Domain default, schema review, permissions, and data queries |
+| **Object storage** | New bucket has public permissions or weaker label than content | Bucket policies, trusted-source tags, download permission tests |
+| **API/DTO** | Returns whole entity even though consumer needs only a few fields | Field scope, record scope, server-side permissions, contract tests |
+| **Message/broker** | Label header dropped; consumer trusts client label | Trusted schema/policy references, ACLs, and propagation tests |
+| **BI/warehouse** | Copies sensitive columns into reports, forgets source label | Aggregate at source, lineage, review before downgrading |
+| **Search/preview/OCR** | Indexes and thumbnails still show under old labels | Sync ACL/labels, test permissions after label change/deletion |
+| **Logs/traces/error tracking** | Logs raw payloads, filenames, tokens, or sensitive info | Minimal event logging, proper masking/redaction, error-path checks |
+| **Cache/queue/DLQ** | Temporary copies exceed permissions or live indefinitely | TTL/retention, reader limits, redrive under current policy |
+| **Backup/snapshot** | Restores data with old labels/permissions or deleted data | Restore tests, re-apply permission changes and deletion requests |
+| **Staging/test** | Copies production then labels INTERNAL because "just for testing" | Synthetic data by default, approved exceptions with expiration |
+| **SaaS/partners** | Fails to carry labels or retention schedules to recipient | Data agreements, purpose, fields, permissions, retention schedules, and evidence |
 
-### 11.1. Nhãn không nhất thiết nằm trong cùng một trường ở mọi hệ thống
+### 11.1. Labels need not reside in the same field across all systems
 
-Một database có thể gắn nhãn ở catalog/schema, tệp có metadata/tag, message có header hoặc policy ID, còn API quyết định theo hợp đồng dữ liệu. Điều quan trọng là **có cơ chế liên kết đáng tin và thực thi cùng ý nghĩa**, chứ không phải ép mọi tài sản có thuộc tính kỹ thuật giống nhau.
+A database may tag at catalog/schema level, files hold metadata/tags, messages carry headers or policy IDs, and APIs decide via data contracts. What matters is **a trusted linking mechanism enforcing consistent semantics**, not forcing every asset into identical technical attributes.
 
-Nếu consumer không hỗ trợ nhãn, phải xác định **cách bảo vệ tương đương** (ví dụ phân vùng dữ liệu, ACL chặt và hợp đồng chia sẻ) hoặc không gửi dữ liệu nhạy cảm qua luồng ấy. Không coi việc mất header là một dấu hiệu cho phép xử lý tự do.
+If a consumer does not support labels, **equivalent protection** must be defined (e.g., data partitioning, strict ACLs, and sharing agreements) or sensitive data must not flow through that path. Never treat a dropped header as a signal permitting unrestricted processing.
 
-## 12. Default label và tối thiểu hóa dữ liệu
+## 12. Default labels and data minimization
 
-Một nhãn RESTRICTED không tự giải quyết việc thu thập hay sao chép quá mức. Default label phải đi cùng những câu hỏi thiết kế:
+A RESTRICTED label does not itself solve over-collection or over-copying. Default labels must accompany design questions:
 
-| Chiều | Câu hỏi | Hành động phù hợp |
+| Dimension | Question | Appropriate action |
 | --- | --- | --- |
-| **Thu thập** | Mục đích đã xác định chưa? Có cần toàn bộ nội dung? | Không thu trường không cần, chỉ nhận dữ liệu phục vụ chức năng |
-| **Chi tiết** | Chỉ cần kết quả/boolean hay giá trị gốc? | Trả thuộc tính tối thiểu, giảm độ chi tiết |
-| **Đối tượng** | Có cần toàn bộ khách hàng hay chỉ đơn đang xử lý? | Phân quyền bản ghi theo nhiệm vụ, tenant, thời gian |
-| **Người nhận** | BI, log, hỗ trợ, đối tác có cần dữ liệu gốc? | Tổng hợp, tham chiếu opaque, masking hoặc tách DTO |
-| **Bản sao** | Có cần thêm file export, search index, staging snapshot? | Chặn bản sao dư; gắn nhãn và kiểm soát bản cần thiết |
-| **Vòng đời** | Khi nào mục đích kết thúc và nghĩa vụ giữ hết? | Retention cụ thể, TTL, xóa/khử nhận dạng và bằng chứng |
+| **Collection** | Is purpose defined? Is full content needed? | Do not collect unneeded fields; accept only data serving the function |
+| **Detail** | Need only result/boolean or raw value? | Return minimal attributes, reduce granularity |
+| **Subjects** | Need all customers or only orders being handled? | Scope record permissions by task, tenant, time |
+| **Recipients** | Do BI, logs, support, partners need raw data? | Aggregate, opaque references, masking, or split DTOs |
+| **Copies** | Need extra file exports, search indexes, staging snapshots? | Block surplus copies; label and control necessary ones |
+| **Lifecycle** | When do purpose and retention obligations end? | Specific retention, TTL, deletion/de-identification, and evidence |
 
-### 12.1. Ví dụ: hệ thống hỗ trợ nhận ảnh giấy tờ
+### 12.1. Example: support system receiving ID document photos
 
-Khách hàng gửi ảnh giấy tờ để giải quyết một yêu cầu cụ thể. Workspace có default INTERNAL, nhưng nội dung ảnh có thể chứa thông tin định danh cần bảo vệ cao hơn. Một quy trình đúng:
+A customer sends an ID photo to resolve a specific request. The workspace defaults to INTERNAL, yet the photo content may hold identity data needing higher protection. A proper workflow:
 
-1. **Gắn mức bảo vệ tạm thận trọng** khi upload, không để file được chia sẻ theo mặc định của kênh chat chung.
-2. Kiểm tra **mục đích, quyền và mức dữ liệu thật sự cần**: có thể chỉ cần xác thực một thuộc tính mà không giữ cả ảnh sau đó.
-3. Review nâng nhãn khi xác định loại thông tin; chỉ nhân viên được giao mới xem được.
-4. Không gửi ảnh sang báo cáo BI hoặc log; dữ liệu test dùng file giả.
-5. Xác định lịch giữ/xóa, xử lý thumbnail, OCR, search, file tạm và backup theo chính sách.
+1. **Apply cautious temporary protection** upon upload; do not let the file share under general chat channel defaults.
+2. Check **purpose, permissions, and data level truly needed**: perhaps only verifying one attribute is needed without keeping the whole photo afterward.
+3. Review to upgrade label upon identifying info type; only assigned staff can view.
+4. Do not send photos to BI reports or logs; test data uses fake files.
+5. Define retention/deletion schedules; handle thumbnails, OCR, search, temp files, and backups per policy.
 
-**Kết luận của ví dụ:** default label của workspace chỉ là điểm khởi đầu, không phải lý do để bỏ qua loại nội dung thực tế và các điểm sao chép.
+**Example takeaway:** a workspace's default label is only a starting point, never an excuse to ignore actual content type and copy locations.
 
-### 12.2. Default label quá nghiêm chưa chắc làm giảm thu thập
+### 12.2. Overly strict defaults may not reduce collection
 
-Một ứng dụng gán RESTRICTED cho tất cả bản ghi nhưng vẫn thu địa chỉ, ngày sinh, nội dung chat và toàn bộ lịch sử giao dịch để “phòng khi cần” vẫn có rủi ro lớn. Phân loại giúp lựa chọn kiểm soát; **business necessity và data minimization** giúp quyết định dữ liệu nào **không nên tồn tại từ đầu**.
+An application assigning RESTRICTED to all records yet still collecting addresses, dates of birth, chat logs, and full transaction histories "just in case" still carries large risk. Classification guides control selection; **business necessity and data minimization** decide which data **should not exist from the start**.
 
-## 13. Retention và xóa khi nhãn thay đổi
+## 13. Retention and deletion when labels change
 
-Nhãn có thể ảnh hưởng yêu cầu quyền và mức bảo vệ, nhưng **không được dùng làm công thức duy nhất quyết định thời hạn giữ**. Dữ liệu CONFIDENTIAL không tự cần giữ lâu hơn INTERNAL; retention phải dựa trên mục đích, loại hồ sơ, nghĩa vụ áp dụng và mục tiêu vận hành/khôi phục được duyệt.
+Labels can influence permission and protection requirements, yet **must not be used as the sole formula deciding retention duration**. CONFIDENTIAL data does not inherently need to be kept longer than INTERNAL; retention must follow purpose, record category, applicable obligations, and approved operational/recovery objectives.
 
-| Vị trí/bản sao | Vấn đề khi thay nhãn | Cách kiểm soát |
+| Location/copy | Issue when changing label | Control measure |
 | --- | --- | --- |
-| **Tệp nguồn** | Nhãn đã tăng nhưng link cũ còn hiệu lực | Thu hồi/hạn link và cập nhật quyền thực |
-| **Search index/preview** | Snippet còn hiển thị cho người từng được xem | Đồng bộ ACL, xóa/invalidate cache |
-| **Analytics/AI/embedding** | Bản tóm tắt hoặc vector giữ thông tin từ nguồn | Đánh giá nhãn dẫn xuất, purpose, người nhận và vòng đời |
-| **File export đã tải** | File rời khỏi kiểm soát trung tâm | Ghi phạm vi bên nhận, áp chính sách và xử lý sự cố nếu cần |
-| **Queue/DLQ** | Message cũ giữ label/policy đã hết hiệu lực | Retention, redrive với kiểm tra policy hiện hành |
-| **Log** | Có giá trị nhạy cảm trong metadata lỗi | Ngừng ghi dư, xử lý bản đã phát sinh theo quy trình |
-| **Backup/version history** | Restore có thể phục hồi nhãn và quyền cũ | Kiểm tra/áp lại sự kiện đổi nhãn, xóa, thu hồi quyền |
-| **Staging/test** | Bản production cũ không được gắn nhãn đúng | Synthetic data, kiểm kê ngoại lệ và TTL |
+| **Source file** | Label increased yet old links remain valid | Revoke/expire links and update effective permissions |
+| **Search index/preview** | Snippets still visible to former viewers | Sync ACLs, delete/invalidate caches |
+| **Analytics/AI/embeddings** | Summaries or vectors retain source info | Assess derived label, purpose, recipients, and lifecycle |
+| **Downloaded export files** | Files left central control | Record recipient scope, apply policy, and handle incidents if needed |
+| **Queue/DLQ** | Old messages keep expired label/policy | Retention, redrive checking current policy |
+| **Logs** | Sensitive values inside error metadata | Stop surplus logging; handle emitted copies per workflow |
+| **Backup/version history** | Restore can resurrect old labels and permissions | Check/re-apply label changes, deletions, permission revocations |
+| **Staging/test** | Old production copies improperly labeled | Synthetic data, inventory exceptions, and TTL |
 
-### 13.1. Xóa dữ liệu không đồng nghĩa chỉ xóa nhãn
+### 13.1. Data deletion does not mean deleting only the label
 
-Khi một yêu cầu xóa hợp lệ hoặc kết thúc retention, việc đổi nhãn thành `DELETED` mà không xử lý bản ghi/tệp thực tế **không phải xóa dữ liệu**. Cần xác định nguồn, bản sao, cache, index, tệp dẫn xuất, queue, export và đối tác. Nếu backup bất biến chưa cho phép xóa riêng ngay, áp dụng chính sách hết hạn, giới hạn quyền khôi phục và quy trình không hồi sinh dữ liệu đã bị xóa sau restore.
+Upon a valid deletion request or retention expiration, changing a label to `DELETED` without processing actual records/files **is not data deletion**. Sources, copies, caches, indexes, derived files, queues, exports, and partners must be identified. Where immutable backups do not permit immediate individual deletion, apply expiration policies, restrict restore permissions, and run workflows preventing resurrection of deleted data post-restore.
 
-### 13.2. Không hạ nhãn chỉ vì tệp đã cũ
+### 13.2. Do not downgrade labels merely because files are old
 
-Việc một tài liệu đã tồn tại lâu không tự giảm rủi ro tiết lộ hoặc nghĩa vụ bảo vệ. Một tài liệu có thể được giải mật hoặc được phê duyệt phát hành theo quy trình, nhưng quyết định phải dựa vào **nội dung, tác động, bên nhận, thời điểm và nghĩa vụ đang áp dụng**, chứ không tự chuyển PUBLIC khi hết một năm.
+A document's age does not automatically reduce disclosure risk or protection obligations. A document may be declassified or approved for release per workflow, yet decisions must rely on **content, impact, recipients, timing, and applicable obligations**, rather than auto-switching to PUBLIC after one year.
 
-## 14. Thực thi và kiểm thử chính sách default label
+## 14. Enforcing and testing default label policies
 
-Để xác minh quy trình không chỉ tồn tại trên giấy, hãy xây dựng các bài kiểm thử **đường thành công và đường phủ định**:
+To verify the workflow does not exist only on paper, build **positive-path and negative-path test cases**:
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected outcome |
 | --- | --- |
-| Tài liệu mới không có nhãn trong workspace nội bộ | Nhận default từ policy, ghi nguồn và áp ACL phù hợp |
-| Người dùng sửa nhãn mặc định thành PUBLIC | Không tự mở quyền nếu chưa đủ phê duyệt |
-| Sao chép file RESTRICTED sang workspace mặc định INTERNAL | Nhãn nguồn và quyền không tự bị hạ |
-| Tài liệu có phần nhúng nhạy cảm/scan lỗi | Cần review, không coi là “không phát hiện” |
-| Công cụ phát hiện secret trong nội dung | Bảo vệ tạm ở mức phù hợp, chuyển xử lý bảo mật khi cần |
-| Data owner duyệt bản redaction riêng | Chỉ bản dẫn xuất đã kiểm tra nhận nhãn/phạm vi mới |
-| Policy registry không truy cập được | Không mặc nhiên cho xuất ngoài hoặc gán PUBLIC |
-| Message qua broker bị mất header nhãn | Consumer dùng policy đáng tin hoặc từ chối theo quy tắc |
-| API trả dữ liệu ngoài tenant dù đúng nhãn | Bị từ chối bởi kiểm tra bản ghi và tenant |
-| Nhãn nguồn nâng từ INTERNAL lên RESTRICTED | Search, preview, API, export và bên nhận được xử lý theo policy |
-| Hết retention hoặc yêu cầu xóa hợp lệ | Xử lý nguồn và bản dẫn xuất; ghi rõ ngoại lệ backup hợp lệ |
-| Khôi phục backup trước lần đổi nhãn | Áp lại nhãn mới, thu hồi quyền và yêu cầu xóa trước khi mở |
-| Dữ liệu staging mang nhãn “test” nhưng có secret sống | Bị nhận diện và xử lý, không coi test là miễn kiểm soát |
+| New unlabeled document in internal workspace | Receives policy default, records source, and applies appropriate ACL |
+| User edits default label to PUBLIC | Does not auto-open permissions without sufficient approval |
+| Copy RESTRICTED file to default-INTERNAL workspace | Source label and permissions are not auto-downgraded |
+| Document has sensitive embedded parts/scan error | Needs review; not treated as "nothing detected" |
+| Tool detects secret inside content | Temporary protection at appropriate tier; escalate for security handling as needed |
+| Data owner approves separate redacted copy | Only inspected derived copy receives new label/scope |
+| Policy registry unreachable | Does not default to external release or PUBLIC |
+| Message through broker loses label header | Consumer uses trusted policy or rejects per rules |
+| API returns cross-tenant data despite matching label | Denied by record- and tenant-level checks |
+| Source label upgraded from INTERNAL to RESTRICTED | Search, preview, API, exports, and recipients handled per policy |
+| Retention expires or valid deletion request arrives | Process source and derived copies; note valid backup exceptions explicitly |
+| Restore backup predating label change | Re-apply new label, revoke permissions, and re-apply deletion requests before opening |
+| Staging data labeled "test" yet holds live secrets | Identified and handled; test is not exempt from controls |
 
-### 14.1. Các chỉ số quản trị
+### 14.1. Governance metrics
 
-| Chỉ số | Cách đo | Cần tránh hiểu nhầm |
+| Metric | How to measure | Misinterpretation to avoid |
 | --- | --- | --- |
-| **Default coverage** | Tài sản mới đã có nhãn bảo vệ từ policy / tổng tài sản mới phát hiện | Không chứng minh nhãn đã đúng với nội dung |
-| **Tỷ lệ chờ phân loại** | Tài sản ở DEFAULTED/REVIEW_REQUIRED quá hạn / tổng đối tượng cần review | Cần tách mức rủi ro, không chỉ đếm số lượng |
-| **Sai lệch với nhãn nguồn** | Bản sao có nhãn yếu hơn nhãn nguồn nhưng chưa có bằng chứng | Phải xem bản dẫn xuất đã được duyệt riêng hay chưa |
-| **Unauthorized downgrade attempts** | Đề nghị hạ nhãn thiếu quyền hoặc không đủ điều kiện | Không coi mọi đề nghị là hành vi xấu; xem UX và chính sách |
-| **Propagation latency** | Từ khi quyết định đổi nhãn đến khi downstream thực thi | Độ trễ cao có thể tạo thời gian phơi lộ |
-| **Số xuất bản sai nhãn** | Tài sản được phát hành dù điều kiện nhãn/chia sẻ chưa đạt | Ưu tiên điều tra đường thất bại, không chỉ sửa metadata |
-| **Review override rate** | Tỷ lệ người có quyền sửa nhãn mặc định/đề xuất | Tỷ lệ cao có thể báo hiệu default không phù hợp |
-| **Tỷ lệ xóa có bằng chứng** | Yêu cầu được xác minh tại điểm hỗ trợ xóa / tổng yêu cầu hợp lệ | Phân biệt backup với lịch hết hạn hoặc nghĩa vụ giữ |
+| **Default coverage** | New assets with policy protective label / total newly discovered assets | Does not prove the label matches content |
+| **Pending classification rate** | Assets overdue in DEFAULTED/REVIEW_REQUIRED / total objects needing review | Must split by risk tier, not just count |
+| **Source label divergence** | Copies having weaker label than source without evidence | Must check whether derived copy was separately approved |
+| **Unauthorized downgrade attempts** | Downgrade proposals lacking authority or unmet conditions | Do not assume all proposals are malicious; inspect UX and policy |
+| **Propagation latency** | From label-change decision to downstream enforcement | High latency can create exposure windows |
+| **Mislabeled releases** | Assets published despite unmet label/sharing conditions | Prioritize investigating failure path, not just fixing metadata |
+| **Review override rate** | Rate of authorized personnel changing default/suggested labels | High rate may signal unsuitable defaults |
+| **Verified deletion rate** | Verified requests at deletion-supporting points / total valid requests | Distinguish backups with expiration schedules or hold obligations |
 
-Một default coverage 100% có thể **che giấu rủi ro** nếu mọi tệp đều bị gán INTERNAL bất kể nội dung, hoặc label được ghi nhưng không được thực thi tại object storage. Chỉ số nên đi kèm kiểm toán mẫu, test quyền phủ định và kiểm tra file/luồng ngoài danh mục.
+100% default coverage can **mask risk** if every file gets labeled INTERNAL regardless of content, or labels are recorded yet unenforced in object storage. Metrics should accompany sample audits, negative authorization tests, and checks for out-of-catalog files/flows.
 
-## 15. Vai trò và thẩm quyền trong phân loại thủ công
+## 15. Roles and authority in manual classification
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| **Data owner** | Xác nhận chính sách phân loại theo tài sản, phê duyệt hạ nhãn/chia sẻ đúng thẩm quyền |
-| **Data steward** | Quản lý inventory, taxonomy, default theo miền, bằng chứng và chất lượng nhãn |
-| **Người tạo dữ liệu** | Mô tả mục đích, nhận biết nội dung, đề xuất nâng hoặc sửa nhãn khi có căn cứ |
-| **Reviewer được ủy quyền** | Xác minh nhãn trong phạm vi tài sản, yêu cầu bổ sung và chuyển cấp khi cần |
-| **Security** | Đánh giá tác động, phát hiện secret, kiểm soát quyền và ngoại lệ rủi ro |
-| **Privacy/Legal** | Kiểm tra điều kiện xử lý, giới hạn mục đích/chia sẻ và nghĩa vụ liên quan |
-| **Engineering/Custodian** | Thực thi policy, cập nhật nhãn, ACL, log, backup, test và luồng xóa |
-| **Business/Product owner** | Xác định đầu ra cần thiết, dữ liệu tối thiểu và hậu quả nếu bảo vệ gây gián đoạn |
-| **Bên nhận/đối tác** | Tôn trọng phạm vi sử dụng, thời hạn giữ và yêu cầu xử lý bản sao |
+| **Data owner** | Confirm asset classification policy; approve downgrades/sharing within authority |
+| **Data steward** | Manage inventory, taxonomy, domain defaults, evidence, and label quality |
+| **Data creator** | Describe purpose, recognize content, propose label upgrades or fixes with basis |
+| **Authorized reviewer** | Verify labels within asset scope, request additions, and escalate when needed |
+| **Security** | Assess impact, detect secrets, control permissions, and risk exceptions |
+| **Privacy/Legal** | Check processing conditions, purpose/sharing limits, and related obligations |
+| **Engineering/Custodian** | Enforce policies, update labels, ACLs, logs, backups, tests, and deletion flows |
+| **Business/Product owner** | Define needed outputs, minimal data, and outage impacts of protection |
+| **Recipient/partner** | Respect usage scope, retention limits, and copy-handling requirements |
 
-### 15.1. Khi nào cần chuyển cấp?
+### 15.1. When is escalation required?
 
-- Người dùng muốn **hạ nhãn** để chia sẻ công khai hoặc gửi cho đối tác mới.
-- Tài sản có dấu hiệu dữ liệu cá nhân đặc biệt, secret, dữ liệu hợp nhất hoặc rủi ro suy luận.
-- Nhiều owner có yêu cầu khác nhau với dữ liệu nguồn/đầu ra dẫn xuất.
-- Chính sách hoặc phân loại nhãn đang mâu thuẫn; không rõ ai có quyền phê duyệt.
-- Luồng xử lý đã được dùng trong production nhưng **chưa biết nguồn nhãn**, hoặc nhãn đã được phát hiện sai.
-- Ngoại lệ yêu cầu giảm mức kiểm soát hoặc thay retention vượt phạm vi người tạo.
+- User wants to **downgrade a label** to share publicly or send to a new partner.
+- Asset shows signs of special personal data, secrets, merged datasets, or inference risk.
+- Multiple owners hold conflicting requirements for source data/derived outputs.
+- Policies or label classifications conflict; unclear who has approval authority.
+- Flow is already running in production yet **label source is unknown**, or label is discovered wrong.
+- Exception requires lowering control levels or changing retention beyond creator's scope.
 
-Không có phản hồi từ owner trong thời hạn xử lý **không phải sự đồng ý mặc định**. Hàng đợi cần chủ trách nhiệm, SLA và cơ chế leo thang, đồng thời giữ bảo vệ tạm trong khi chờ.
+No response from an owner within the SLA **is not implied consent**. Queues need accountable owners, SLAs, and escalation paths while keeping temporary protection while waiting.
 
-## 16. Những sai lầm phổ biến với default label
+## 16. Common mistakes with default labels
 
-| Sai lầm | Hậu quả | Phương án sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Không có nhãn nghĩa là Public” | Tệp nhạy cảm có thể bị công bố trước khi kiểm tra | Áp default an toàn và trạng thái cần review |
-| “Default INTERNAL là đủ cho mọi nguồn” | Bỏ sót secret, hồ sơ cá nhân hoặc dữ liệu nhạy cảm trong file tự do | Default theo domain/môi trường, kiểm tra nội dung |
-| “Mọi thứ phải RESTRICTED vĩnh viễn” | Quá tải phê duyệt, khó tìm thông tin hợp lệ và tạo đường vòng | Phân loại theo tác động; có quy trình hạ nhãn được kiểm chứng |
-| “Người tải tệp tự chọn nhãn là xong” | Người dùng có thể nhầm hoặc cố ý chọn mức thấp | Tách đề xuất và phê duyệt, xét nguồn/policy |
-| “Thư mục công khai thì file nào cũng Public” | Tệp được di chuyển hoặc dán nhầm có thể rò rỉ | Kiểm tra ở ranh giới chia sẻ và kế thừa nhãn |
-| “Bản OCR/tóm tắt luôn ít nhạy cảm hơn gốc” | Dữ liệu dẫn xuất vẫn tiết lộ thông tin | Giữ lineage, rà soát nhãn đầu ra |
-| “Masking màn hình đã hạ mức dữ liệu” | Bản gốc, index và log vẫn chứa giá trị | Tách bản dẫn xuất, kiểm chứng redaction và điểm lưu |
-| “Label là quyền” | Hệ thống không kiểm tra người nhận, tenant, purpose | IAM/ABAC theo bản ghi và mục đích |
-| “Có backup thì có thể giữ file vô thời hạn” | Bản sao tăng phơi lộ và khó xử lý xóa | RPO/RTO, retention và quyền restore theo policy |
-| “File test không cần nhãn” | Snapshot production có thể bị phát tán từ staging | Dữ liệu giả và xử lý ngoại lệ rõ ràng |
-| “Quyết định nhãn một lần áp mọi version” | Nội dung mới hoặc metadata nhúng bị bỏ sót | Rà soát khi thay version, nguồn, mục đích và bên nhận |
-| “Chỉ cần thấy nhãn trong catalog” | API, search hoặc link tải vẫn mở sai quyền | Kiểm thử thực thi và đồng bộ toàn tuyến |
+| "No label means Public" | Sensitive files can be published before inspection | Apply safe default and review-needed status |
+| "Default INTERNAL suffices for all sources" | Misses secrets, personal records, or sensitive data in free-form files | Domain/environment defaults, content inspection |
+| "Everything must stay RESTRICTED forever" | Approval overload, hard to find valid info, encourages workarounds | Classify by impact; provide verified downgrade workflow |
+| "Uploader choosing a label is enough" | Users may err or intentionally pick a low tier | Separate proposal and approval; weigh source/policy |
+| "Public folder means every file inside is Public" | Files moved or pasted by mistake can leak | Check at sharing boundaries and label inheritance |
+| "OCR/summaries are always less sensitive than originals" | Derived data still exposes info | Keep lineage; review output labels |
+| "Screen masking downgraded the data" | Originals, indexes, and logs still store values | Separate derived copies; verify redaction and storage points |
+| "Label is permission" | System skips checking recipient, tenant, purpose | IAM/ABAC per record and purpose |
+| "Having backups allows keeping files indefinitely" | Copies increase exposure and hinder deletion handling | RPO/RTO, retention, and restore permissions per policy |
+| "Test files need no labels" | Production snapshots can leak from staging | Synthetic data and explicit exception handling |
+| "One-time label decision applies to all versions" | New content or embedded metadata gets missed | Reassess on version, source, purpose, and recipient changes |
+| "Just showing the label in the catalog is enough" | APIs, search, or download links stay misconfigured | End-to-end enforcement testing and synchronization |
 
-## 17. Bài tập tình huống: thiết kế default label cho hệ thống tài liệu
+## 17. Case study exercise: designing default labels for a document system
 
-**Bối cảnh:** Một công ty dùng một dịch vụ lưu tài liệu chung cho nhóm Marketing, Support và Finance. Tất cả file mới mặc định INTERNAL. Dịch vụ cũng tự tạo thumbnail và OCR, đẩy nội dung vào search index và giữ backup. Người tạo có thể đổi nhãn thành PUBLIC ngay trước khi chia sẻ. Gần đây xảy ra các trường hợp:
+**Context:** A company uses a shared document storage service for Marketing, Support, and Finance. All new files default to INTERNAL. The service also auto-generates thumbnails and OCR, pushes content into a search index, and keeps backups. Creators can change the label to PUBLIC right before sharing. Recently, these incidents occurred:
 
-- **Tài liệu A:** ảnh sản phẩm chuẩn bị đăng, có GPS EXIF và tên nhân viên trong metadata.
-- **Tài liệu B:** PDF do khách hàng tải lên trong ticket hỗ trợ, chứa ảnh giấy tờ và thông tin liên hệ.
-- **Tài liệu C:** bản báo cáo tài chính chưa công bố, được chuyển từ workspace Finance sang Marketing.
-- **Tài liệu D:** tệp thống kê số đơn theo tháng đã tổng hợp từ dữ liệu khách hàng; nhóm BI muốn xuất sang SaaS.
-- **Tài liệu E:** bản phát hành đã được redaction và data owner duyệt; lần sau nhân viên thay phần phụ lục rồi tái sử dụng link công khai cũ.
+- **Document A:** product photo prepared for posting, containing GPS EXIF and employee name in metadata.
+- **Document B:** PDF uploaded by a customer in a support ticket, containing ID photos and contact info.
+- **Document C:** unpublished financial report moved from the Finance workspace to Marketing.
+- **Document D:** monthly order-count statistics file aggregated from customer data; BI team wants to export it to SaaS.
+- **Document E:** redacted release copy approved by the data owner; next time, staff replace the appendix and reuse the old public link.
 
-Ứng dụng chỉ lưu `label` và `updated_at`; chưa có thông tin người duyệt, mục đích, lineage hoặc lịch retention cho OCR/index.
+The application stores only `label` and `updated_at`; it lacks approver info, purpose, lineage, or retention schedules for OCR/indexes.
 
-### 17.1. Câu hỏi thực hành
+### 17.1. Practice questions
 
-1. Vì sao default INTERNAL cho toàn bộ dịch vụ không đủ? Có thể dùng chính sách khởi đầu theo từng không gian/nguồn thế nào?
-2. Tài liệu A–E cần được xử lý ở trạng thái mặc định, chờ review, giữ/nâng/hạ nhãn hoặc chặn phát hành ra sao?
-3. Thiết kế tối thiểu **một schema metadata** phân biệt default, đề nghị, phê duyệt và effective label.
-4. Những trường hợp nào cần data owner, security hoặc privacy/legal? Tại sao người tạo không được tự cấp quyền PUBLIC?
-5. Đề xuất cách giảm dữ liệu cho BI, search, thumbnail, OCR, log, staging và bản export.
-6. Khi đổi nhãn hoặc yêu cầu xóa, những hệ thống nào phải nhận cập nhật và xác minh?
-7. Nêu ít nhất năm bài kiểm thử phủ định và các bằng chứng cần có trước khi mở lại link phát hành.
+1. Why is a service-wide default of INTERNAL insufficient? How can starting policies be configured per space/source?
+2. How should Documents A–E be handled across default state, pending review, keep/upgrade/downgrade, or publication blocking?
+3. Design at minimum **one metadata schema** separating default, proposed, approved, and effective labels.
+4. Which cases require data owner, security, or privacy/legal? Why must creators not self-grant PUBLIC permissions?
+5. Propose data-reduction measures for BI, search, thumbnails, OCR, logs, staging, and exports.
+6. Upon label change or deletion request, which systems must receive updates and verify them?
+7. Name at least five negative test cases and required evidence before reopening release links.
 
-### 17.2. Đáp án định hướng
+### 17.2. Directional answers
 
-**Câu 1:** Default chung không phản ánh sự khác nhau giữa dữ liệu ảnh chuẩn bị công bố, hồ sơ hỗ trợ, báo cáo tài chính và thống kê. Có thể đặt default theo miền, chính sách nguồn và môi trường, kết hợp mức sàn và quy tắc kế thừa; không để workspace mới có nhãn thấp tự hạ nhãn tài sản đã được phê duyệt ở nguồn.
+**Question 1:** A generic default fails to reflect differences among photos slated for publication, support records, financial reports, and statistics. Defaults can be set by domain, source policy, and environment, combined with floor tiers and inheritance rules; never let a low-label destination workspace auto-downgrade an asset approved at the source.
 
-**Câu 2:** Tài liệu A cần xem EXIF và tạo bản phát hành đã loại metadata không cần; B phải được bảo vệ như dữ liệu có tính cá nhân nhạy cảm và review đúng quyền; C kế thừa mức bảo vệ tài chính từ nguồn, không phụ thuộc default Marketing; D cần kiểm tra nhóm nhỏ, phép ghép và mục đích/điều kiện chia sẻ trước khi hạ nhãn; E phải **đánh giá lại version** vì phụ lục thay đổi, không được coi link cũ là quyền công bố phiên bản mới.
+**Question 2:** Document A needs EXIF inspection and creation of a release copy stripped of unneeded metadata; B must be protected as sensitive personal-context data and reviewed under proper authority; C inherits financial protection level from source rather than Marketing's default; D needs small-group, joining, and sharing purpose/condition checks before downgrading; E must **reassess the version** because the appendix changed—never treat an old link as permission to publish a new version.
 
-**Câu 3:** Lưu asset/version, default label + policy source, proposed + proposer, approved + authority, effective protection, status, category, purpose, recipient, evidence, retention và downstream references. Nếu approved label chưa có, phải thấy rõ trạng thái chờ và bảo vệ tạm.
+**Question 3:** Store asset/version, default label + policy source, proposed + proposer, approved + authority, effective protection, status, category, purpose, recipient, evidence, retention, and downstream references. If approved label is absent, pending state and temporary protection must be visible.
 
-**Câu 4:** Data owner xác nhận nhãn/phạm vi; security xử lý rủi ro secret, chia sẻ hoặc sự cố; privacy/legal đánh giá điều kiện xử lý và nghĩa vụ áp dụng khi liên quan dữ liệu cá nhân. Người tạo có thể biết nhu cầu nghiệp vụ, nhưng không tự có thẩm quyền bỏ mọi điều kiện và quyền của các chủ thể liên quan.
+**Question 4:** Data owner confirms label/scope; security handles secret, sharing, or incident risks; privacy/legal assess processing conditions and applicable obligations when personal data is involved. Creators may know business needs, yet lack authority to waive all conditions and rights of affected subjects.
 
-**Câu 5:** BI chỉ nhận chỉ số tổng hợp đã xem xét; search đồng bộ ACL và không index những trường không cần; OCR/thumbnail chỉ phục vụ chức năng có căn cứ và có TTL/lifecycle; log không chứa payload nhạy cảm; test dùng dữ liệu giả; export giới hạn người nhận và thời gian.
+**Question 5:** BI receives only reviewed aggregate metrics; search syncs ACLs and excludes unneeded fields from indexing; OCR/thumbnails serve only justified functions and have TTL/lifecycle; logs exclude sensitive payloads; tests use synthetic data; exports limit recipients and duration.
 
-**Câu 6:** Kho nguồn, API, object store, link chia sẻ, search/preview, OCR, cache, BI, message, queue/DLQ, backup, đối tác và môi trường thử nghiệm phải được rà soát theo data map. Khi xóa hợp lệ, xử lý bản sao/khôi phục theo retention và nghĩa vụ áp dụng; không tuyên bố “đã xóa mọi nơi” nếu backup hợp lệ chưa đến hạn.
+**Question 6:** Source repositories, APIs, object stores, sharing links, search/previews, OCR, caches, BI, messages, queues/DLQs, backups, partners, and test environments must be reviewed via the data map. Upon valid deletion, handle copies/recovery per retention and applicable obligations; never claim "deleted everywhere" if valid backups have not expired.
 
-**Câu 7:** Thử người gửi tự đặt PUBLIC cho file nhạy cảm; copy file Finance sang Marketing; link tài liệu E trỏ phiên bản thay đổi; index vẫn thấy snippet sau nâng nhãn; API xem file khác tenant; parser thiếu attachment; restore backup làm hồi sinh quyền cũ. Bằng chứng gồm lịch sử nhãn/authority, test quyền, kết quả kiểm tra bản phát hành, data map, chính sách lifecycle và xác nhận từ owner.
+**Question 7:** Attempt sender self-setting PUBLIC on sensitive file; copy Finance file to Marketing; Document E link pointing to modified version; index still showing snippets after label upgrade; API viewing cross-tenant file; parser missing attachments; backup restore resurrecting old permissions. Evidence includes label/authority history, permission tests, release inspection results, data map, lifecycle policy, and owner confirmation.
 
-## 18. Checklist thiết kế Default label
+## 18. Default label design checklist
 
-- [ ] Có thang nhãn, mô tả hậu quả và category tags được phê duyệt.
-- [ ] Default được xác định theo **ngữ cảnh, nguồn, loại tài sản, môi trường và mục đích** khi phù hợp.
-- [ ] Không coi tài sản thiếu nhãn là PUBLIC; có trạng thái chờ và mức bảo vệ tạm.
-- [ ] Hệ thống lưu tách **default, proposed, approved, effective label và classification status**.
-- [ ] Có quy tắc kế thừa từ tài sản nguồn và bản sao, xử lý nhãn mâu thuẫn.
-- [ ] Phát hiện thông tin nhạy cảm mới có thể tăng mức bảo vệ kịp thời.
-- [ ] Hạ nhãn, chia sẻ ngoài và bản dẫn xuất có review/bằng chứng theo đúng thẩm quyền.
-- [ ] Người dùng không thể đổi header/tag hay nhãn UI để tự vượt policy.
-- [ ] Nhãn không thay mục đích, căn cứ/điều kiện xử lý hoặc quyền tại request.
-- [ ] Có data owner, steward, security/privacy và reviewer đúng vai trò.
-- [ ] API, database, object storage, message, search/index, BI và hệ thống bên nhận thực thi nhãn phù hợp.
-- [ ] Các bản tạm, cache, log, queue/DLQ, backup và test không mất ngữ cảnh phân loại.
-- [ ] Dữ liệu dùng cho báo cáo, AI và kiểm thử được tối thiểu hóa; không sao chép raw payload vô cớ.
-- [ ] Retention và xóa được xác định theo mục đích/nghĩa vụ, không chỉ theo tên nhãn.
-- [ ] Có test quyền phủ định, version mới, nhãn nguồn thay đổi, policy thiếu và restore từ backup.
-- [ ] Có audit trail, provenance, người phê duyệt, evidence refs và lịch rà soát.
-- [ ] Có chỉ số theo dõi độ bao phủ, sai lệch, yêu cầu hạ nhãn và chậm propagation.
-- [ ] Thay nguồn, nội dung, trường, bên nhận, mục đích hoặc nơi lưu sẽ kích hoạt đánh giá lại.
+- [ ] Approved label scale, impact descriptions, and category tags exist.
+- [ ] Defaults are defined by **context, source, asset type, environment, and purpose** as appropriate.
+- [ ] Unlabeled assets are not treated as PUBLIC; pending status and temporary protection exist.
+- [ ] System separately stores **default, proposed, approved, effective label, and classification status**.
+- [ ] Inheritance rules exist from source assets and copies, resolving conflicting labels.
+- [ ] Newly discovered sensitive information can escalate protection promptly.
+- [ ] Downgrades, external sharing, and derived copies have appropriately authorized review/evidence.
+- [ ] Users cannot alter headers/tags or UI labels to bypass policy.
+- [ ] Labels do not replace purpose, processing basis/conditions, or request-time permissions.
+- [ ] Data owners, stewards, security/privacy, and reviewers hold appropriate roles.
+- [ ] APIs, databases, object storage, messages, search/indexes, BI, and recipient systems enforce labels appropriately.
+- [ ] Temporary copies, caches, logs, queues/DLQs, backups, and tests do not lose classification context.
+- [ ] Data for reporting, AI, and testing is minimized; raw payloads are not copied gratuitously.
+- [ ] Retention and deletion are determined by purpose/obligations, not solely by label name.
+- [ ] Tests exist for negative authorization, new versions, changed source labels, missing policy, and backup restores.
+- [ ] Audit trail, provenance, approvers, evidence refs, and review schedules exist.
+- [ ] Metrics track coverage, drift, downgrade requests, and propagation latency.
+- [ ] Changing source, content, fields, recipients, purpose, or storage triggers reassessment.
 
-**Ghi nhớ:** default label là **mức bảo vệ khởi đầu có kiểm soát**, không phải khẳng định đã hiểu toàn bộ dữ liệu và cũng không phải quyền sử dụng dữ liệu. Thiết kế đúng phải chỉ rõ **default từ chính sách nào, nhãn nào đang có hiệu lực, ai được xác nhận hoặc thay đổi, thay đổi áp dụng tới phiên bản/bản sao nào**. Khi kết hợp quy trình phân loại thủ công với purpose, minimization, access control, retention và xóa dữ liệu, tổ chức vừa tránh lộ thông tin chưa kiểm tra vừa duy trì được các luồng nghiệp vụ hợp lệ.
+**Takeaway:** A default label is a **controlled starting level of protection**, neither an assertion that all data is understood nor a license to use data. Sound design must clearly indicate **which policy set the default, which label is currently effective, who may confirm or change it, and which versions/copies changes apply to**. When manual classification workflows are combined with purpose, minimization, access control, retention, and deletion, an organization both prevents exposing uninspected information and maintains legitimate business flows.

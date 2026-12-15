@@ -1,65 +1,65 @@
 # Tenant-scoped token
 
-## 1. Token có phạm vi tenant là gì?
+## 1. What is a tenant-scoped token?
 
-Trong hệ thống nhiều tenant, cùng một người có thể thuộc nhiều tổ chức và có quyền khác nhau ở mỗi tổ chức. Nếu API chỉ biết người gọi là ai mà không biết quyền đang áp dụng cho tenant nào, một vai trò như `ADMIN` rất dễ bị hiểu sai thành quyền quản trị trên toàn nền tảng.
+In a multi-tenant system, the same person can belong to multiple organizations and hold different permissions in each organization. If an API knows only who the caller is without knowing which tenant the permissions apply to, a role like `ADMIN` can easily be misinterpreted as platform-wide administrative power.
 
-**Tenant-scoped token** là token có hiệu lực trong phạm vi một tenant được xác định rõ. Trong bài này, thuật ngữ chủ yếu chỉ **access token** dùng để gọi API. API phải kiểm tra phạm vi tenant của token cùng danh tính, đối tượng nhận token, quyền hành động và tài nguyên được truy cập.
+A **tenant-scoped token** is a token valid within the scope of one clearly identified tenant. In this lesson, the term primarily refers to an **access token** used to call APIs. The API must verify the token's tenant scope alongside identity, token audience, action permissions, and the target resource.
 
-Ví dụ, Lan có hai membership:
+For example, Lan holds two memberships:
 
-| Tenant | Vai trò của Lan | Hành động điển hình được phép |
+| Tenant | Lan's role | Typical permitted actions |
 | --- | --- | --- |
-| Công ty Sao Mai, `tnt_sao_mai` | Quản trị dự án | Đọc, tạo và cập nhật dự án theo policy |
-| Công ty Đại Dương, `tnt_dai_duong` | Người xem | Đọc những dự án được cấp quyền |
+| Sao Mai Company, `tnt_sao_mai` | Project Administrator | Read, create, and update projects per policy |
+| Dai Duong Company, `tnt_dai_duong` | Viewer | Read granted projects |
 
-Khi Lan thao tác ở Sao Mai, hệ thống có thể cấp token chỉ dành cho `tnt_sao_mai`. Token đó không được dùng để thực hiện thao tác tại Đại Dương, kể cả Lan cũng là thành viên Đại Dương.
+When Lan operates in Sao Mai, the system may issue a token scoped solely to `tnt_sao_mai`. That token must not be used to perform operations at Dai Duong, even though Lan is also a member of Dai Duong.
 
-Điều này phân biệt hai câu hỏi:
+This separates two questions:
 
-- **Danh tính:** người hoặc workload nào đang gọi?
-- **Phạm vi ủy quyền:** bên gọi được làm gì, trên API nào, trong tenant nào?
+- **Identity:** which human or workload is calling?
+- **Authorization scope:** what is the caller permitted to do, on which API, and in which tenant?
 
-Tenant-scoped token giúp biểu đạt phạm vi thứ hai. Nó không làm biến mất trách nhiệm kiểm tra quyền tại API.
+A tenant-scoped token helps express the second scope. It does not remove the API's responsibility to check permissions.
 
-## 2. Tenant, audience và scope là ba chiều khác nhau
+## 2. Tenant, audience, and scope are three distinct dimensions
 
-Một access token có thể mang thông tin liên quan đến nhiều chiều ủy quyền:
+An access token can carry information spanning multiple authorization dimensions:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 | --- | --- | --- |
-| Issuer | Ai phát hành và chịu trách nhiệm về token? | `https://identity.example.com/` |
-| Subject hoặc principal | Danh tính nào được biểu diễn? | `user_lan` |
-| Audience | API hoặc resource server nào được nhận token? | `project-api` |
-| Tenant | Phạm vi tổ chức nào được phép thao tác? | `tnt_sao_mai` |
-| Scope hoặc permission | Nhóm hành động nào được cấp? | `projects:read` |
-| Thời hạn | Token được chấp nhận trong khoảng nào? | Thời điểm hết hạn |
-| Client hoặc bên được ủy quyền | Ứng dụng nào tham gia luồng cấp quyền? | Ứng dụng quản lý dự án |
+| Issuer | Who issued and takes responsibility for the token? | `https://identity.example.com/` |
+| Subject or principal | Which identity is represented? | `user_lan` |
+| Audience | Which API or resource server may accept the token? | `project-api` |
+| Tenant | Which organizational scope is permitted for operations? | `tnt_sao_mai` |
+| Scope or permission | Which set of actions is granted? | `projects:read` |
+| Expiration | Within what window is the token accepted? | Expiration timestamp |
+| Client or authorized party | Which application participated in the grant flow? | Project management app |
 
-Các trường cụ thể phụ thuộc loại token, bên phát hành và hợp đồng giữa các thành phần. Không phải mọi access token đều có đầy đủ thông tin ở cùng một định dạng.
+Exact fields depend on the token type, issuer, and contract among components. Not every access token carries all information in the same format.
 
-Một token dành cho đúng tenant nhưng sai audience vẫn phải bị từ chối. Một token dành cho đúng API và tenant nhưng chỉ có quyền đọc không được dùng để xóa dữ liệu.
+A token for the right tenant but wrong audience must still be rejected. A token for the right API and tenant carrying only read permissions must not be allowed to delete data.
 
-Có thể diễn đạt quyết định truy cập bằng mô hình:
+The access decision can be expressed with this model:
 
 ```text
-Cho phép khi:
-  token được xác thực và còn hiệu lực
-  AND issuer được tin cậy cho phạm vi đang xét
-  AND audience phù hợp API hiện tại
-  AND tenant token khớp tenant đích
-  AND trạng thái tenant và quan hệ truy cập cho phép
-  AND quyền token cùng policy cho phép hành động
-  AND tài nguyên thuộc đúng tenant và thỏa điều kiện truy cập
+Allow when:
+  token is authenticated and valid
+  AND issuer is trusted for the scope under evaluation
+  AND audience matches current API
+  AND token tenant matches target tenant
+  AND tenant state and access relationship permit access
+  AND token permissions and policy allow the action
+  AND resource belongs to the right tenant and satisfies access conditions
 ```
 
-Đây là mô hình tư duy, không phải một biểu thức thay thế toàn bộ thiết kế policy. Một số hệ thống kiểm tra thêm độ mạnh xác thực, điều kiện thiết bị, chủ sở hữu tài nguyên hoặc yêu cầu phê duyệt.
+This is a mental model, not an expression replacing full policy design. Some systems also check authentication strength, device conditions, resource ownership, or approval requirements.
 
-## 3. Biểu diễn tenant trong token
+## 3. Representing the tenant in a token
 
-### 3.1. Ví dụ access token dạng JWT
+### 3.1. JWT access token example
 
-Payload minh họa:
+Illustrative payload:
 
 ```json
 {
@@ -75,133 +75,133 @@ Payload minh họa:
 }
 ```
 
-`tenant_id` và `tenant_roles` trong ví dụ là các claim theo hợp đồng của ứng dụng. Không được giả định mọi nhà cung cấp danh tính đều dùng chúng, hoặc một claim tên tương tự luôn có cùng ý nghĩa.
+`tenant_id` and `tenant_roles` in this example are application-contract claims. Never assume all identity providers use them or that similarly named claims always carry the same meaning.
 
-Ví dụ dùng thời hạn mười phút chỉ để minh họa. Thời hạn thực tế phải dựa trên rủi ro, yêu cầu thu hồi quyền và cách hệ thống kiểm tra trạng thái.
+The ten-minute lifetime in the example is purely illustrative. Production lifetimes must be based on risk, revocation requirements, and how the system checks state.
 
-Ý nghĩa của role ở đây phải rõ ràng:
-
-```text
-PROJECT_ADMIN trong tnt_sao_mai
-```
-
-Không được diễn giải thành:
+The meaning of the role here must be unambiguous:
 
 ```text
-PROJECT_ADMIN trong mọi tenant mà user_lan biết mã
+PROJECT_ADMIN in tnt_sao_mai
 ```
 
-Claim `jti` có thể giúp nhận diện một token để theo dõi hoặc xây dựng cơ chế chặn, nhưng việc có claim này không tự tạo ra khả năng thu hồi token. Các dịch vụ cần thực sự kiểm tra nguồn trạng thái tương ứng nếu thiết kế dựa vào nó.
+Never interpret it as:
 
-JWT có chữ ký thường chỉ bảo vệ tính toàn vẹn và nguồn phát hành; phần payload không mặc nhiên được mã hóa. Không đặt secret, mật khẩu hoặc dữ liệu nhạy cảm không cần thiết vào token.
+```text
+PROJECT_ADMIN in any tenant whose ID user_lan knows
+```
 
-### 3.2. Tenant-scoped không đồng nghĩa với JWT
+The `jti` claim helps identify a token for tracking or building a blocklist, yet having this claim does not create token revocation by itself. Services must actually consult the corresponding state source if the design relies on it.
 
-Một opaque access token cũng có thể được ràng buộc với tenant. Khi đó, tenant và quyền được lưu ở phía máy chủ hoặc được API lấy qua một cơ chế xác minh trạng thái token, chẳng hạn introspection khi hệ thống hỗ trợ.
+Signed JWTs typically protect only integrity and issuer provenance; the payload is not encrypted by default. Never place secrets, passwords, or unnecessary sensitive data inside tokens.
+
+### 3.2. Tenant-scoped does not mean JWT
+
+An opaque access token can also be bound to a tenant. In that case, the tenant and permissions are stored server-side or retrieved by the API via a token-state verification mechanism, such as introspection when supported by the system.
 
 ```text
 Opaque token
-   → xác minh hoặc tra trạng thái đáng tin cậy
-   → principal + tenant + audience + permissions + hiệu lực
+   → verify or look up trusted state
+   → principal + tenant + audience + permissions + validity
 ```
 
-Thuộc tính quan trọng là **phạm vi ủy quyền được xác lập và được thực thi**, không phải client có đọc được tenant trong chuỗi token hay không.
+The essential property is that **authorization scope is established and enforced**, not whether the client can read the tenant inside the token string.
 
-Client không cần tự phân tích access token để quyết định quyền thực sự. Giao diện có thể hiển thị tenant đang chọn, nhưng API vẫn là nơi thực thi kiểm soát truy cập.
+Clients do not need to parse access tokens themselves to determine actual privileges. The UI may display the currently selected tenant, while the API remains where access control is enforced.
 
-## 4. Cấp token cho đúng tenant
+## 4. Issuing tokens for the right tenant
 
-### 4.1. Tenant đầu vào là một yêu cầu lựa chọn
+### 4.1. Input tenant is a selection request
 
-Khi Lan chọn Sao Mai, giá trị `tnt_sao_mai` từ giao diện hoặc URL chỉ thể hiện ý định. Bên cấp token cần kiểm tra:
+When Lan selects Sao Mai, the `tnt_sao_mai` value from the UI or URL expresses only intent. The token issuer must check:
 
-1. Danh tính hoặc phiên đăng nhập đã được xác thực.
-2. Tenant đích tồn tại và ở trạng thái cho phép cấp quyền.
-3. Người dùng có membership hoặc quan hệ truy cập phù hợp với tenant.
-4. Client được phép tham gia luồng cấp quyền này.
-5. API đích và quyền được yêu cầu nằm trong các giới hạn được cấp.
-6. Các điều kiện bổ sung như MFA hoặc chính sách phiên đã được đáp ứng nếu hành động yêu cầu.
+1. Identity or login session is authenticated.
+2. Target tenant exists and is in a state permitting authorization grants.
+3. User has a membership or appropriate access relationship with the tenant.
+4. Client is authorized to participate in this grant flow.
+5. Target API and requested permissions fall within granted bounds.
+6. Additional conditions such as MFA or session policies are satisfied if required by the action.
 
-Bên cấp token không được chép tenant từ tham số client vào token rồi ký mà bỏ qua các kiểm tra trên.
+The token issuer must never copy the tenant from a client parameter into a token and sign it while skipping these checks.
 
-Ví dụ một luồng ở mức khái niệm:
+Example conceptual flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Ứng dụng
-    participant A as Dịch vụ cấp quyền
-    participant M as Nguồn membership
+    participant U as User
+    participant C as Application
+    participant A as Authorization Service
+    participant M as Membership Store
     participant R as Project API
 
-    U->>C: Chọn tenant Sao Mai
-    C->>A: Yêu cầu quyền cho tenant và API đích
-    A->>A: Xác thực phiên, client và yêu cầu
-    A->>M: Kiểm tra quyền trong tenant Sao Mai
-    M-->>A: Membership và giới hạn quyền hiện hành
-    A-->>C: Access token giới hạn ở Sao Mai
-    C->>R: Gọi API với token
-    R->>R: Kiểm tra token, tenant và quyền tài nguyên
-    R-->>C: Kết quả trong phạm vi Sao Mai
+    U->>C: Select Sao Mai tenant
+    C->>A: Request authorization for target tenant and API
+    A->>A: Authenticate session, client, and request
+    A->>M: Check permissions in Sao Mai tenant
+    M-->>A: Active membership and permission bounds
+    A-->>C: Access token scoped to Sao Mai
+    C->>R: Call API with token
+    R->>R: Verify token, tenant, and resource permissions
+    R-->>C: Result within Sao Mai scope
 ```
 
-Sơ đồ không quy định một endpoint hay tham số OAuth tiêu chuẩn để chuyển tenant. Cơ chế cụ thể phụ thuộc hệ thống cấp quyền và giao thức được hỗ trợ.
+The diagram does not prescribe a standard OAuth endpoint or parameter for tenant switching. Exact mechanisms depend on the authorization server and supported protocols.
 
-### 4.2. Quyền cấp ra phải nằm trong giao của các giới hạn
+### 4.2. Issued permissions must stay within the intersection of bounds
 
-Không phải mọi scope mà client yêu cầu đều được cấp.
+Not every scope requested by a client is granted.
 
 ```text
-Quyền được cấp
-  nằm trong quyền hiện hành của principal tại tenant
-  và quyền client được phép yêu cầu
-  và quyền API đích hỗ trợ
-  và các giới hạn của policy cấp token.
+Granted permissions
+  lie within principal's active permissions in the tenant
+  AND permissions the client is allowed to request
+  AND permissions supported by the target API
+  AND constraints of the token-issuance policy.
 ```
 
-Nếu Lan chỉ có quyền đọc ở Đại Dương, việc gửi `projects:write` trong yêu cầu không được tạo ra token ghi dữ liệu ở Đại Dương.
+If Lan has only read permissions at Dai Duong, sending `projects:write` in the request must not produce a token that writes data at Dai Duong.
 
-Nếu tenant sử dụng IdP riêng, bên cấp quyền phải xác định chính xác kết nối hoặc issuer nào có thẩm quyền cho tenant ấy. Không chỉ dựa vào email người dùng hoặc tên domain do client gửi để xác lập membership và vai trò.
+If a tenant uses its own IdP, the authorization server must verify exactly which connection or issuer holds authority for that tenant. Never rely solely on user email or client-supplied domain names to establish memberships and roles.
 
-Một chữ ký hợp lệ từ một IdP đã biết chưa đủ để tin rằng IdP đó được phép khẳng định quyền quản trị cho mọi tenant trong nền tảng.
+A valid signature from a known IdP is insufficient to trust that IdP to assert admin rights for every tenant on the platform.
 
-## 5. Kiểm tra token tại resource server
+## 5. Verifying tokens at the resource server
 
-### 5.1. Xác thực token trước khi tin claim
+### 5.1. Validate the token before trusting claims
 
-Với JWT, resource server cần thực hiện validation theo hợp đồng token của mình, bao gồm các điều kiện phù hợp như:
+For JWTs, the resource server must perform validation per its token contract, including appropriate checks such as:
 
-- Đúng loại token mà API chấp nhận.
-- Chữ ký hợp lệ với thuật toán và khóa được cho phép.
-- Issuer khớp nguồn tin cậy đã cấu hình.
-- Audience dành cho API hiện tại.
-- Token còn hạn và thỏa các điều kiện thời gian liên quan.
-- Các claim bắt buộc có mặt, đúng kiểu dữ liệu và đúng ý nghĩa.
+- Correct token type accepted by the API.
+- Valid signature using an allowed algorithm and key.
+- Issuer matching the configured trusted source.
+- Audience intended for the current API.
+- Token unexpired and meeting relevant time constraints.
+- Required claims present, properly typed, and semantically valid.
 
-Không coi việc decode payload thành công là xác thực. Cũng không dùng ID token của luồng đăng nhập để thay cho access token của API.
+Never equate successfully decoding the payload with validation. Also never substitute a login ID token for an API access token.
 
-Đối với opaque token, API cần dùng kết quả xác minh từ nguồn tin cậy theo hợp đồng của hệ thống; không suy ra tenant từ các ký tự trong chuỗi token.
+For opaque tokens, the API must rely on verification results from a trusted source per system contract; never infer a tenant from characters inside the token string.
 
-Khóa hoặc địa chỉ xác minh phải được lấy theo cấu hình tin cậy. Không tùy ý truy cập một URL do token chưa được xác thực cung cấp rồi coi kết quả đó là bằng chứng tin cậy.
+Verification keys or endpoints must be obtained from trusted configuration. Never fetch a URL supplied inside an unverified token and treat the result as trusted proof.
 
-### 5.2. Kiểm tra tenant token với tenant đích
+### 5.2. Cross-checking the token tenant against the target tenant
 
-Giả sử request là:
+Suppose the request is:
 
 ```http
 GET /tenants/tnt_dai_duong/projects/project_42
 Authorization: Bearer <access-token-for-sao-mai>
 ```
 
-Token hợp lệ cho Sao Mai không được dùng cho request này. API phải từ chối do tenant đích khác tenant token.
+A valid token for Sao Mai must not work for this request. The API must reject it because the target tenant differs from the token tenant.
 
-Không âm thầm sửa request thành Sao Mai để tiếp tục xử lý, vì các thành phần có thể đã dùng tenant trong URL để tạo cache key, chọn kho dữ liệu hoặc ghi audit. Sự không nhất quán này có thể dẫn đến đọc hoặc ghi sai phạm vi.
+Do not silently rewrite the request to Sao Mai just to continue processing, because other components may already have used the URL tenant to build cache keys, select data stores, or write audit logs. Such inconsistency can lead to reading or writing across the wrong boundary.
 
-Tenant từ header hoặc body cũng phải chịu cùng quy tắc. Việc một claim tenant đã được xác thực không biến mọi tenant khác xuất hiện trong request thành dữ liệu đáng tin cậy.
+Tenants supplied in headers or bodies must obey the same rule. Having one verified tenant claim does not make other tenant values appearing elsewhere in the request trustworthy.
 
-### 5.3. Gắn tài nguyên với tenant đã xác lập
+### 5.3. Binding resources to the established tenant
 
-Sau khi xác định tenant hợp lệ, truy vấn tài nguyên phải giữ ràng buộc tenant:
+Once a valid tenant is established, resource queries must preserve the tenant constraint:
 
 ```sql
 SELECT id, name, owner_id
@@ -210,11 +210,11 @@ WHERE tenant_id = :verified_tenant_id
   AND id = :project_id;
 ```
 
-`:verified_tenant_id` đến từ ngữ cảnh đã được máy chủ xác minh. Không lấy nguyên giá trị trong body làm phạm vi truy vấn.
+`:verified_tenant_id` comes from the server-verified context. Never take raw values from the body as the query scope.
 
-Việc tìm đúng tài nguyên trong tenant vẫn chưa thay thế policy theo hành động. Người có quyền xem một dự án không mặc nhiên có quyền sửa, xóa hoặc cấp quyền cho người khác.
+Finding the right resource inside the tenant still does not replace action-level policy. Someone permitted to view a project is not automatically allowed to edit, delete, or grant access to others.
 
-Một pseudocode theo phong cách Java:
+Java-style pseudocode:
 
 ```java
 ProjectView readProject(
@@ -248,167 +248,167 @@ ProjectView readProject(
 }
 ```
 
-Ví dụ trên là mã minh họa kiến trúc, không phải chương trình hoàn chỉnh. `requireCurrentAccess` thể hiện yêu cầu kiểm tra trạng thái theo mô hình mà hệ thống đã chọn; không nhất thiết mọi API đều truy vấn trực tiếp cơ sở dữ liệu membership ở mỗi request.
+The code above is architectural illustration, not a complete program. `requireCurrentAccess` represents state checking per the system's chosen model; not every API must query the membership database directly on every request.
 
-API có thể sử dụng cache hoặc trạng thái ủy quyền trong token, nhưng phải xác định rõ độ trễ thu hồi quyền, cơ chế vô hiệu hóa và hành vi khi không xác minh được điều kiện bắt buộc.
+APIs may use caches or authorization state inside tokens, provided revocation latency, invalidation mechanisms, and failure behavior when mandatory conditions cannot be verified are clearly specified.
 
-## 6. Chuyển tenant là thay đổi phạm vi ủy quyền
+## 6. Switching tenants means changing authorization scope
 
-### 6.1. Không sửa claim ở client
+### 6.1. Never alter claims on the client
 
-Token Sao Mai đã được phát hành cho một phạm vi cụ thể. Client không được sửa `tenant_id` thành Đại Dương rồi tiếp tục dùng token. Với JWT có chữ ký, việc sửa payload sẽ làm token không còn vượt qua kiểm tra chữ ký.
+The Sao Mai token was issued for a specific scope. Clients cannot rewrite `tenant_id` to Dai Duong and continue using the token. With signed JWTs, modifying the payload breaks signature verification.
 
-Cách chuyển tenant phù hợp là đi qua luồng cấp quyền mà hệ thống hỗ trợ:
+The proper way to switch tenants is via an authorization flow supported by the system:
 
 ```text
-Phiên hoặc danh tính hiện tại
-  → yêu cầu chuyển sang tenant đích
-  → kiểm tra quyền tại tenant đích
-  → cấp ngữ cảnh hoặc token mới với phạm vi phù hợp.
+Current session or identity
+  → request switch to target tenant
+  → verify permissions in target tenant
+  → issue new context or token with matching scope.
 ```
 
-Nếu dùng token exchange, hệ thống phải hỗ trợ và kiểm soát luồng đó một cách rõ ràng. Không giả định mọi authorization server đều cho phép đổi token sang tenant khác.
+If token exchange is used, the system must explicitly support and govern that flow. Never assume every authorization server permits exchanging a token for another tenant.
 
-Token cũ vẫn mang ý nghĩa cũ cho đến khi hết hạn hoặc bị vô hiệu hóa theo thiết kế. Việc đổi tenant trên giao diện không tự đổi nội dung hoặc hiệu lực của token đã phát hành.
+Old tokens continue carrying their old meaning until they expire or are invalidated by design. Changing tenants in the UI does not alter the content or validity of already-issued tokens.
 
-### 6.2. Nhiều tab và request đang chạy
+### 6.2. Multiple tabs and in-flight requests
 
-Giả sử tab A mở Sao Mai và tab B mở Đại Dương. Nếu ứng dụng lưu một biến `currentToken` chung mà không quản lý phạm vi, tab B có thể thay token trong khi tab A vẫn hiển thị dữ liệu và URL của Sao Mai.
+Suppose Tab A has Sao Mai open and Tab B has Dai Duong open. If the app stores a single shared `currentToken` variable without scope management, Tab B can swap the token while Tab A is still displaying Sao Mai data and URLs.
 
-Cần giữ sự nhất quán giữa:
+Consistency must be maintained across:
 
-- Tenant hiển thị trên giao diện.
-- Tenant đích trong request.
-- Tenant của access token dùng cho request đó.
-- Cache dữ liệu ở client.
-- Các request đang chạy và kết quả trả về.
+- The tenant displayed in the UI.
+- The target tenant in the request.
+- The tenant of the access token used for that request.
+- Client-side data caches.
+- In-flight requests and returned responses.
 
-Khi chuyển tenant, ứng dụng cần ngăn kết quả của request tenant cũ bị hiển thị dưới tenant mới. Có thể hủy request cũ hoặc bỏ qua kết quả nếu ngữ cảnh đã thay đổi.
+When switching tenants, the application must prevent responses from old-tenant requests from rendering under the new tenant. In-flight requests can be canceled or stale responses discarded if context has changed.
 
-Resource server vẫn phải kiểm tra tenant token với tenant đích, vì sự nhất quán ở client chỉ hỗ trợ trải nghiệm và giảm lỗi; nó không phải ranh giới bảo mật.
+The resource server must still cross-check token tenant against target tenant, because client consistency improves UX and reduces errors; it is not a security boundary.
 
-### 6.3. Refresh token không phải quyền chọn mọi tenant
+### 6.3. Refresh tokens are not tickets to select any tenant
 
-Một refresh token đại diện cho quan hệ cấp quyền được authorization server quản lý. Việc nó có thể cấp access token cho một hay nhiều tenant phụ thuộc hợp đồng và policy của hệ thống.
+A refresh token represents an authorization grant managed by the authorization server. Whether it can mint access tokens for one or multiple tenants depends on the system's contract and policy.
 
-Không mặc định chấp nhận yêu cầu:
+Never blindly accept requests like:
 
 ```text
-refresh token của grant tenant A
+refresh token for tenant A grant
   + tenant_id=B
-  → access token tenant B
+  → tenant B access token
 ```
 
-Trước khi cấp token mới, bên cấp quyền phải kiểm tra tenant đích có nằm trong phạm vi grant hay không và quyền hiện hành còn cho phép hay không. Nếu cần một luồng chuyển tenant riêng, client phải dùng đúng luồng đó.
+Before issuing a new token, the authorization server must verify that the target tenant falls within the grant scope and current permissions still allow it. If a separate tenant-switch flow is required, clients must use that flow.
 
-Nếu refresh token được lưu trong trình duyệt hoặc phiên web, endpoint sử dụng nó cần được bảo vệ theo cách lưu credential và cơ chế phiên thực tế, bao gồm chống yêu cầu giả mạo khi cookie tự động được gửi.
+If refresh tokens are stored in browser or web sessions, endpoints consuming them must be protected according to credential storage and session mechanics, including defenses against forged requests when cookies are sent automatically.
 
-## 7. Quyền thay đổi trong khi token còn hạn
+## 7. Permission changes while a token remains unexpired
 
-### 7.1. Access token có thể mang ảnh chụp quyền cũ
+### 7.1. Access tokens can carry a stale snapshot of permissions
 
-Tình huống:
+Scenario:
 
 ```text
-09:00  Lan nhận token có quyền ghi tại Sao Mai.
-09:02  Quản trị viên thu hồi quyền ghi.
-09:03  Lan gửi request bằng token cũ.
-09:10  Token đến thời điểm hết hạn.
+09:00  Lan receives a token with write permission at Sao Mai.
+09:02  Administrator revokes write permission.
+09:03  Lan sends a request using the old token.
+09:10  Token reaches expiration.
 ```
 
-Nếu API chỉ xác minh chữ ký, thời hạn và quyền đã ghi trong token, quyền cũ có thể tiếp tục được chấp nhận đến khi token hết hạn. Đây là đặc tính cần được thiết kế và công bố, không thể khắc phục chỉ bằng việc đặt tên token là tenant-scoped.
+If the API validates only signature, expiration, and permissions embedded in the token, stale permissions may continue being accepted until expiration. This is a property that must be designed and documented—never fixed merely by naming the token "tenant-scoped."
 
-Các lựa chọn có thể phối hợp:
+Options that can be combined:
 
-| Cơ chế | Tác dụng | Điều cần cân nhắc |
+| Mechanism | Effect | Trade-offs |
 | --- | --- | --- |
-| Access token có thời hạn ngắn | Giới hạn khoảng thời gian dùng ảnh chụp quyền cũ | Không bảo đảm thu hồi ngay lập tức |
-| Kiểm tra trạng thái token từ máy chủ | Có thể phản ánh việc token hoặc grant bị vô hiệu hóa | Phụ thuộc độ sẵn sàng và cache trạng thái |
-| Kiểm tra membership hoặc policy hiện hành | Đánh giá quyền dựa trên nguồn mới hơn token | Chi phí truy cập và nhất quán dữ liệu |
-| Kiểm tra phiên bản quyền | Phát hiện token thuộc phiên bản quyền cũ nếu triển khai đầy đủ | Phải có nguồn phiên bản hiện hành đáng tin cậy |
-| Danh sách token hoặc phiên bị thu hồi | Chặn các định danh đã bị vô hiệu hóa | Cần phân phối trạng thái và quản lý vòng đời |
+| Short-lived access tokens | Limits the window for using stale permission snapshots | Does not guarantee immediate revocation |
+| Server-side token status checks | Reflects revoked tokens or grants | Depends on availability and status-cache TTL |
+| Live membership or policy checks | Evaluates permissions against fresher state than the token | Lookup cost and data consistency |
+| Authorization version checks | Detects tokens carrying older permission versions if fully implemented | Requires a trustworthy source of current version |
+| Revoked token or session lists | Blocks specific invalidated identifiers | Requires state distribution and lifecycle management |
 
-Một claim tùy biến như `authorization_version` không có tác dụng thu hồi nếu API không đối chiếu với phiên bản hiện hành.
+A custom claim like `authorization_version` has zero revocation effect unless the API actually compares it against the current version.
 
-Cache membership, introspection hoặc phiên bản quyền cũng tạo ra độ trễ. Thời gian sống của cache phải nằm trong mục tiêu thu hồi quyền của hệ thống.
+Membership caches, introspection caches, and version caches also introduce lag. Cache lifetimes must fit within the system's permission-revocation targets.
 
-### 7.2. Thu hồi membership khác với vô hiệu hóa danh tính toàn cục
+### 7.2. Revoking membership vs. disabling global identity
 
-Lan có thể bị gỡ khỏi Sao Mai nhưng vẫn là thành viên hợp lệ của Đại Dương. Quy trình thu hồi phải xác định đúng phạm vi:
+Lan can be removed from Sao Mai while remaining a valid member of Dai Duong. Revocation workflows must match the exact scope:
 
-- Chặn cấp mới token cho Sao Mai.
-- Xử lý token, refresh grant hoặc phiên liên quan đến Sao Mai theo thiết kế.
-- Cập nhật hoặc vô hiệu hóa cache quyền Sao Mai.
-- Giữ hay thu hồi quyền ở tenant khác theo đúng sự kiện nghiệp vụ.
+- Block minting new tokens for Sao Mai.
+- Handle tokens, refresh grants, or sessions associated with Sao Mai per design.
+- Update or invalidate Sao Mai permission caches.
+- Preserve or revoke permissions in other tenants strictly according to the business event.
 
-Không mặc định xóa danh tính toàn cục khi chỉ một membership bị thu hồi. Ngược lại, khi danh tính bị vô hiệu hóa toàn cục, chỉ chặn một tenant có thể là chưa đủ.
+Do not delete the global identity by default when only one membership is revoked. Conversely, when a global identity is disabled, blocking only one tenant is insufficient.
 
-Tenant bị tạm khóa cũng cần một quy tắc thực thi rõ ràng đối với token còn hạn. Logout ở client không tự bảo đảm mọi access token đã phát hành đều bị thu hồi trên mọi dịch vụ.
+Suspended tenants also require explicit enforcement rules for unexpired tokens. Client-side logout does not guarantee every issued access token is revoked across every service.
 
-## 8. Workload token và quyền hỗ trợ đặc biệt
+## 8. Workload tokens and special support privileges
 
-### 8.1. Workload cũng cần phạm vi tenant
+### 8.1. Workloads also need tenant scope
 
-Một dịch vụ đồng bộ dữ liệu hoặc tác vụ xuất báo cáo có thể không có người dùng tương tác. Khi dùng workload identity, hệ thống vẫn cần xác định:
+A data-sync service or report-export job may operate without an interactive user. When using workload identities, the system still needs to determine:
 
 ```text
-Workload nào?
-Được truy cập tenant nào?
-Gọi API nào?
-Thực hiện những hành động nào?
-Trong khoảng thời gian nào?
+Which workload?
+Which tenants may it access?
+Which APIs may it call?
+Which actions may it perform?
+During what time window?
 ```
 
-Không suy ra rằng client đã xác thực thành công thì được chọn bất kỳ `tenant_id` nào.
+Never conclude that an authenticated client may pick any arbitrary `tenant_id`.
 
-Ví dụ, dịch vụ `billing-exporter` có grant đọc hóa đơn cho Sao Mai. Nếu nó gửi yêu cầu cấp token cho Đại Dương, bên cấp quyền phải kiểm tra một grant độc lập hoặc policy cho phép tương ứng.
+For example, the `billing-exporter` service holds a grant to read invoices for Sao Mai. If it requests a token for Dai Duong, the authorization server must verify an independent grant or matching policy.
 
-Đối với job nền, access token của người dùng có thể hết hạn trước khi job chạy. Không giải quyết bằng cách sao chép token người dùng vào hàng đợi rồi tùy ý kéo dài hiệu lực. Hãy xác định job chạy thay mặt người dùng, bằng workload identity, hay theo một cơ chế ủy quyền có giới hạn.
+For background jobs, a user's access token may expire before the job runs. Do not solve this by copying the user's token into a queue and arbitrarily extending its validity. Explicitly define whether the job runs on behalf of the user, under a workload identity, or via a bounded delegation mechanism.
 
-### 8.2. Quyền xuyên tenant cần được mô hình hóa riêng
+### 8.2. Cross-tenant privileges must be modeled separately
 
-Nhân viên hỗ trợ hoặc dịch vụ vận hành có thể cần thao tác trên nhiều tenant. Trường hợp này nên có cơ chế cấp quyền đặc biệt được quản trị, thay vì biến token tenant thông thường thành quyền toàn cục.
+Support staff or operations services may need to operate across multiple tenants. That case warrants a governed special-grant mechanism rather than turning normal tenant tokens into global powers.
 
-Cần ghi rõ danh tính thực hiện, tenant bị tác động, hành động được phép, thời hạn và căn cứ cấp quyền. Nếu token vẫn đại diện cho một người khác, phải giữ khả năng phân biệt người được đại diện và người thực sự khởi tạo thao tác.
+Record the acting identity, affected tenant, allowed actions, time limit, and authorization basis. If a token still acts on behalf of someone else, preserve the distinction between the impersonated user and the actor who actually initiated the operation.
 
-Một giá trị như `tenant_id="*"` không tự có ý nghĩa chuẩn. Nếu sản phẩm có token quản trị xuyên tenant, API phải có hợp đồng và policy riêng để kiểm soát nó; không để các endpoint tenant thông thường tự diễn giải wildcard thành bỏ qua tenant isolation.
+A value like `tenant_id="*"` has no standard meaning on its own. If a product has cross-tenant admin tokens, APIs must govern them with an explicit contract and policy; never let regular tenant endpoints treat wildcards as skipping tenant isolation.
 
-## 9. Truyền token và ngữ cảnh qua nhiều dịch vụ
+## 9. Propagating tokens and context across services
 
-Giả sử API A nhận token dành cho A, sau đó gọi API B. Token đó không mặc nhiên hợp lệ tại B, dù hai API cùng phục vụ một tenant.
+Suppose API A receives a token intended for A, then calls API B. That token is not automatically valid at B, even when both APIs serve the same tenant.
 
-Có thể dùng cơ chế cấp hoặc trao đổi token được hệ thống hỗ trợ để có credential phù hợp với B. Quyền downstream phải được giới hạn theo tenant, hành động và quan hệ ủy quyền được phép.
+Use a system-supported token issuance or exchange mechanism to obtain a credential suitable for B. Downstream permissions must remain bounded by tenant, action, and allowed delegation relationships.
 
 ```text
 Client
-  → token dành cho API A, tenant Sao Mai
-  → API A xác minh request
-  → credential phù hợp cho API B theo cơ chế được hỗ trợ
-  → API B tự xác minh caller, tenant và quyền.
+  → token for API A, Sao Mai tenant
+  → API A verifies request
+  → appropriate credential for API B via supported mechanism
+  → API B independently verifies caller, tenant, and permissions.
 ```
 
-Tránh để API A có credential rất rộng rồi thực hiện mọi tenant mà client yêu cầu. Dịch vụ có quyền cao có thể trở thành trung gian thực hiện hành động vượt quyền của caller.
+Avoid giving API A an overly broad credential and letting it act on whatever tenant the client asks for. Over-privileged services become intermediaries executing actions beyond the caller's rights.
 
-Nếu gateway chuyển tenant bằng header nội bộ, cần xác thực nguồn header và ngăn client giả mạo hoặc đi đường tắt tới backend. Tên header không đủ để biến dữ liệu thành đáng tin cậy.
+If a gateway forwards the tenant via an internal header, authenticate the header source and prevent clients from spoofing it or bypassing the gateway directly to backends. A header name alone never makes data trustworthy.
 
-Cache, audit và truy vấn dữ liệu downstream cũng cần dùng cùng tenant context đã xác lập. Không để một tầng dùng tenant trong token trong khi tầng khác dùng tenant không được kiểm tra trong body.
+Downstream caches, audits, and data queries must also use the same established tenant context. Never let one layer use the token's tenant while another layer trusts an unverified tenant in the body.
 
-## 10. Kiểm tra các ranh giới của tenant-scoped token
+## 10. Testing the boundaries of tenant-scoped tokens
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected outcome |
 | --- | --- |
-| Token tenant A được gửi tới đường dẫn tenant B | Bị từ chối vì phạm vi tenant không khớp |
-| Token tenant A đúng chữ ký nhưng sai audience | Bị từ chối tại API không phải đối tượng nhận |
-| Token có claim tenant nhưng chữ ký không hợp lệ | Không tin bất kỳ claim nào để cấp quyền |
-| Token chỉ có quyền đọc được dùng để cập nhật | Bị từ chối bởi kiểm tra quyền hành động |
-| Issuer của tenant A khẳng định quyền cho tenant B ngoài thẩm quyền | Bị từ chối theo ánh xạ tin cậy issuer và tenant |
-| Token hợp lệ nhưng project thuộc tenant khác | Không đọc hoặc sửa được project đó |
-| Người dùng sửa tenant trong yêu cầu cấp token | Chỉ được cấp nếu quyền tenant đích được xác minh |
-| Refresh token được dùng để chuyển tenant ngoài grant | Không được mở rộng phạm vi tùy ý |
-| Membership bị gỡ trong khi token còn hạn | Hành vi đáp ứng mục tiêu thu hồi đã thiết kế |
-| Hai tab chuyển tenant độc lập | Token, URL và dữ liệu hiển thị không bị trộn phạm vi |
-| Workload yêu cầu tenant chưa được cấp quyền | Không được cấp hoặc sử dụng quyền tenant đó |
-| Token của API A được chuyển nguyên sang API B | B không chấp nhận nếu audience và hợp đồng không phù hợp |
-| Nguồn xác minh trạng thái bắt buộc không truy cập được | Không mặc định bỏ qua điều kiện cấp quyền chưa xác minh |
+| Tenant A token sent to tenant B path | Rejected due to tenant scope mismatch |
+| Validly signed tenant A token with wrong audience | Rejected by the unintended API |
+| Token with tenant claim but invalid signature | Never trust any claim to grant access |
+| Read-only token used for an update | Rejected by action permission checks |
+| Tenant A's issuer asserts permissions for tenant B outside authority | Rejected per issuer-to-tenant trust mapping |
+| Valid token, yet target project belongs to another tenant | Cannot read or modify that project |
+| User modifies tenant in token-issuance request | Issued only if target tenant access is verified |
+| Refresh token used to switch tenants outside grant | Cannot arbitrarily expand scope |
+| Membership removed while token remains unexpired | Behavior meets designed revocation targets |
+| Two tabs switch tenants independently | Tokens, URLs, and displayed data do not mix scopes |
+| Workload requests an ungranted tenant | Cannot obtain or exercise that tenant's permissions |
+| API A's token forwarded verbatim to API B | B rejects if audience and contract do not match |
+| Required status-verification source is unreachable | Never fail open on unverified authorization conditions |
 
-Tenant-scoped token phát huy tác dụng khi phạm vi được bảo toàn từ lúc cấp token đến lúc truy cập tài nguyên. Token phải được cấp sau khi kiểm tra quyền tenant, được API xác minh theo đúng hợp đồng, và được kết hợp với trạng thái quyền, policy cùng ràng buộc dữ liệu. Chỉ thêm một claim tenant vào payload mà không thực thi các điều kiện này sẽ không tạo ra sự cô lập giữa các tenant.
+Tenant-scoped tokens work when scope is preserved from token issuance all the way to resource access. Tokens must be issued only after checking tenant permissions, verified by APIs per explicit contracts, and combined with permission state, policies, and data constraints. Simply adding a tenant claim to a payload without enforcing these conditions does not create tenant isolation.

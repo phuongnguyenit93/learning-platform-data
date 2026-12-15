@@ -1,128 +1,128 @@
-# mTLS authentication — Xác thực TLS hai chiều
+# mTLS Authentication — Mutual TLS Authentication
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong HTTPS thông thường, máy khách xác minh chứng chỉ máy chủ để biết mình đang kết nối tới đúng website hoặc API. Với **mutual TLS (mTLS)**, máy chủ cũng yêu cầu và xác minh chứng chỉ của máy khách. Hai đầu kết nối chứng minh quyền kiểm soát khóa riêng tương ứng với chứng chỉ được chấp nhận trong phiên TLS.
+In standard HTTPS, the client verifies the server's certificate to know it is connecting to the right website or API. With **mutual TLS (mTLS)**, the server also requests and verifies the client's certificate. Both ends of the connection prove control of the private key corresponding to their accepted certificate within the TLS session.
 
-mTLS thường được dùng để xác thực service-to-service, workload trong hạ tầng nội bộ, API đối tác, thiết bị và một số ứng dụng doanh nghiệp dùng chứng chỉ người dùng. Tuy nhiên, **chứng chỉ hợp lệ chỉ xác minh danh tính ở một ranh giới giao thức**. Nó không tự quyết định principal được phép gọi endpoint nào, đọc dữ liệu tenant nào hoặc thay mặt người dùng cuối thực hiện hành động gì.
+mTLS is commonly used to authenticate service-to-service traffic, workloads in internal infrastructure, partner APIs, devices, and certain enterprise applications using user certificates. However, **a valid certificate only verifies identity at a protocol boundary**. It does not by itself decide which endpoints a principal may call, which tenant's data it may read, or what actions it may perform on behalf of an end user.
 
-Bài học thuộc chương **Certificate authentication** của mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Mô-đun khảo sát credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản.
+This lesson belongs to the **Certificate authentication** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module examines credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách TLS xác thực máy chủ và máy khách trong mTLS.
-- Phân biệt chứng chỉ, khóa riêng, CA, trust store, certificate chain và danh tính workload.
-- Mô tả cách verifier kiểm tra đường dẫn chứng chỉ, mục đích sử dụng, SAN, thời hạn và trạng thái thu hồi.
-- Thiết kế ánh xạ danh tính từ chứng chỉ sang principal ổn định mà không nhầm xác thực với phân quyền.
-- Phân tích rủi ro khi TLS kết thúc ở proxy, service mesh hoặc gateway và cách bảo vệ context chuyển tiếp.
-- Quản lý vòng đời chứng chỉ: cấp phát, phân phối, xoay vòng, thu hồi và xử lý khóa riêng bị lộ.
-- Kết hợp mTLS với access token, scope, audience và kiểm tra quyền ở dịch vụ đích.
-- Kiểm thử chứng chỉ giả, sai CA, sai SAN/EKU, hết hạn, bị thu hồi và truy cập vượt quyền.
+- Explain how TLS authenticates both server and client in mTLS.
+- Distinguish certificates, private keys, CAs, trust stores, certificate chains, and workload identities.
+- Describe how verifiers check certificate paths, intended usage, SAN, validity periods, and revocation status.
+- Design identity mapping from certificates to stable principals without confusing authentication with authorization.
+- Analyze risks when TLS terminates at proxies, service meshes, or gateways and how to protect forwarded context.
+- Manage certificate lifecycles: issuance, distribution, rotation, revocation, and handling compromised private keys.
+- Combine mTLS with access tokens, scopes, audiences, and permission checks at the target service.
+- Test forged certificates, wrong CAs, wrong SAN/EKU, expired certificates, revoked certificates, and unauthorized access.
 
-## 1. mTLS là gì và bảo vệ điều gì?
+## 1. What is mTLS and what does it protect?
 
-**TLS (Transport Layer Security)** tạo kênh liên lạc được bảo vệ giữa hai đầu: xác thực đầu kia theo cấu hình, thỏa thuận khóa phiên và bảo vệ tính bí mật/toàn vẹn dữ liệu truyền qua kết nối.
+**TLS (Transport Layer Security)** establishes a protected communication channel between two endpoints: authenticating peers per configuration, negotiating session keys, and protecting confidentiality/integrity of data in transit.
 
-Trong HTTPS phổ biến, xác thực chứng chỉ chủ yếu diễn ra ở phía client: trình duyệt kiểm tra chứng chỉ server và tên host. Server thường không yêu cầu chứng chỉ client. Với **mTLS**, hai đầu cùng tham gia xác thực bằng chứng chỉ:
+In everyday HTTPS, certificate authentication occurs primarily on the client side: the browser verifies the server certificate and hostname. The server typically does not require a client certificate. With **mTLS**, both ends participate in certificate-based authentication:
 
-- Client xác minh chứng chỉ server, chuỗi tin cậy và tên máy chủ.
-- Server yêu cầu client trình chứng chỉ, kiểm tra chuỗi tin cậy và mục đích, rồi xác minh client chứng minh được quyền kiểm soát private key.
-- Sau handshake thành công, hai bên dùng khóa phiên để bảo vệ dữ liệu trên kết nối.
+- The client verifies the server certificate, trust chain, and hostname.
+- The server asks the client to present a certificate, checks the trust chain and purpose, and verifies the client proves control of the private key.
+- After a successful handshake, both sides use session keys to protect data on the connection.
 
-mTLS phù hợp khi các bên cần xác thực máy hoặc workload ở tầng kết nối. Ví dụ, service xử lý đơn hàng chỉ chấp nhận kết nối TLS từ workload thanh toán có danh tính được CA dành riêng cho môi trường production cấp.
+mTLS fits when parties need to authenticate machines or workloads at the connection layer. For example, an order-processing service accepts TLS connections only from a payment workload whose identity was issued by a CA dedicated to the production environment.
 
-### HTTPS một chiều và mTLS
+### One-way HTTPS and mTLS
 
-| Thuộc tính | TLS server authentication thông thường | mTLS |
+| Attribute | Standard TLS server authentication | mTLS |
 | --- | --- | --- |
-| Client xác minh server certificate | Có | Có |
-| Server yêu cầu client certificate | Thường không | Có |
-| Client chứng minh kiểm soát private key của chứng chỉ client | Không bắt buộc | Có |
-| Mã hóa/toàn vẹn dữ liệu trong TLS | Có | Có |
-| Tự cấp quyền gọi API | Không | Không |
-| Tự xác định người dùng cuối phía sau service | Không | Không |
+| Client verifies server certificate | Yes | Yes |
+| Server requests client certificate | Usually no | Yes |
+| Client proves control of client certificate's private key | Not required | Yes |
+| Encryption/integrity of data in TLS | Yes | Yes |
+| Automatically grants API permissions | No | No |
+| Automatically identifies end user behind service | No | No |
 
-mTLS không phải một thuật toán mã hóa riêng và cũng không phải “mật khẩu được gửi dưới dạng chứng chỉ”. Nó là cách sử dụng TLS với **xác thực chứng chỉ ở cả hai phía**.
+mTLS is neither a separate encryption algorithm nor "a password sent as a certificate." It is a way of using TLS with **certificate authentication on both sides**.
 
-### mTLS không thay thế các lớp bảo vệ khác
+### mTLS does not replace other security layers
 
-Một kết nối mTLS thành công cho biết peer trình chứng chỉ phù hợp và chứng minh quyền kiểm soát khóa riêng theo handshake. Nó không tự chứng minh:
+A successful mTLS connection indicates that the peer presented a suitable certificate and proved control of the private key during the handshake. It does not by itself prove:
 
-- Người dùng cuối là ai nếu kết nối được thực hiện bởi một service trung gian.
-- Service được phép gọi mọi API hoặc mọi tenant.
-- Tài khoản người dùng còn ACTIVE.
-- Request hiện tại không phải hành động lạm dụng.
-- Token trong HTTP request đúng audience/scope hoặc chưa bị thu hồi.
-- Chứng chỉ không bị sao chép cùng private key sang nơi khác, nếu khóa không được bảo vệ chống trích xuất.
+- Who the end user is if the connection is made by an intermediate service.
+- That the service is allowed to call every API or every tenant.
+- That the user account is still ACTIVE.
+- That the current request is not abusive.
+- That a token in the HTTP request has the right audience/scope or has not been revoked.
+- That the certificate was not copied along with its private key elsewhere, if the key lacks extraction protection.
 
-Vì vậy, mTLS thường là **một lớp xác thực peer** trong kiến trúc, kết hợp với authorization, token hoặc identity delegation khi cần.
+Thus, mTLS is usually **one peer authentication layer** in an architecture, combined with authorization, tokens, or identity delegation when needed.
 
-## 2. Thành phần của PKI và chứng chỉ X.509
+## 2. Components of PKI and X.509 certificates
 
-mTLS dựa trên hạ tầng khóa công khai (PKI) và chứng chỉ số, thường theo định dạng X.509.
+mTLS relies on public key infrastructure (PKI) and digital certificates, typically in X.509 format.
 
-### Những thành phần cơ bản
+### Core components
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Private key** | Bí mật dùng để ký/chứng minh quyền kiểm soát; phải được bảo vệ, không gửi cho peer |
-| **Public key** | Khóa công khai tương ứng, có thể được phân phối qua chứng chỉ |
-| **Certificate** | Liên kết public key với danh tính/thuộc tính được CA xác nhận, có thời hạn và mục đích sử dụng |
-| **Subject** | Trường định danh trong chứng chỉ; không nên mặc định CN luôn là khóa danh tính duy nhất |
-| **SAN (Subject Alternative Name)** | Nơi chứa DNS name, URI, IP hoặc danh tính thay thế theo loại SAN |
-| **CA (Certificate Authority)** | Tổ chức/dịch vụ ký chứng chỉ và quản lý chính sách cấp phát |
-| **Root CA** | Trust anchor được cấu hình tin cậy trực tiếp |
-| **Intermediate CA** | CA trung gian ký chứng chỉ cuối hoặc CA khác |
-| **Certificate chain** | Đường dẫn chữ ký từ chứng chỉ cuối qua CA trung gian tới trust anchor |
-| **Trust store** | Tập trust anchor/chứng chỉ được cấu hình cho verifier |
-| **CRL/OCSP** | Cơ chế phân phối/truy vấn thông tin thu hồi chứng chỉ, tùy PKI và chính sách |
+| **Private key** | Secret used to sign/prove control; must be protected and never sent to peers |
+| **Public key** | Corresponding public key, distributable via the certificate |
+| **Certificate** | Binds a public key to a CA-verified identity/attributes, with validity period and intended usage |
+| **Subject** | Identifying field inside the certificate; CN should not be assumed to always be a unique identity key |
+| **SAN (Subject Alternative Name)** | Holds DNS names, URIs, IPs, or alternative identities by SAN type |
+| **CA (Certificate Authority)** | Organization/service signing certificates and governing issuance policies |
+| **Root CA** | Trust anchor configured as directly trusted |
+| **Intermediate CA** | Intermediate CA signing end-entity or subordinate CA certificates |
+| **Certificate chain** | Signature path from leaf certificate through intermediate CAs to a trust anchor |
+| **Trust store** | Set of trust anchors/certificates configured for a verifier |
+| **CRL/OCSP** | Mechanisms for distributing/querying certificate revocation status, depending on PKI and policy |
 
-Chứng chỉ không chứa private key. Khi cấp chứng chỉ, chủ thể thường tạo cặp khóa và gửi Certificate Signing Request (CSR) chứa public key cùng thông tin cần xác nhận. CA kiểm tra danh tính/ủy quyền theo chính sách rồi ký chứng chỉ. Private key phải ở lại nơi được bảo vệ.
+A certificate does not contain the private key. When issuing a certificate, the subject typically generates a key pair and submits a Certificate Signing Request (CSR) containing the public key and attributes to attest. The CA verifies identity/delegation per policy and signs the certificate. The private key must stay in a protected location.
 
-### Các trường và extension quan trọng
+### Key fields and extensions
 
-- **Subject:** thông tin chủ thể, có thể có Common Name (CN).
-- **Subject Alternative Name (SAN):** DNS, URI, IP hoặc các loại tên khác.
-- **Issuer:** CA đã ký chứng chỉ.
-- **Validity:** Not Before và Not After.
-- **Subject Public Key Info:** thuật toán và public key.
-- **Basic Constraints:** chứng chỉ có phải CA hay không; giới hạn path length nếu có.
-- **Key Usage:** mục đích mật mã như digitalSignature, keyCertSign, keyEncipherment theo thuật toán/profile.
-- **Extended Key Usage (EKU):** mục đích như clientAuth hoặc serverAuth.
-- **Serial Number:** số sê-ri duy nhất trong phạm vi CA.
-- **Signature Algorithm:** thuật toán CA dùng để ký chứng chỉ.
-- **Policy, Name Constraints, CRL Distribution Points, AIA:** các extension khác theo chính sách PKI.
+- **Subject:** subject details, possibly including Common Name (CN).
+- **Subject Alternative Name (SAN):** DNS, URI, IP, or other name types.
+- **Issuer:** the CA that signed the certificate.
+- **Validity:** Not Before and Not After.
+- **Subject Public Key Info:** algorithm and public key.
+- **Basic Constraints:** whether the certificate is a CA; path length limits if any.
+- **Key Usage:** cryptographic purposes such as digitalSignature, keyCertSign, keyEncipherment per algorithm/profile.
+- **Extended Key Usage (EKU):** purposes such as clientAuth or serverAuth.
+- **Serial Number:** unique serial number scoped to the CA.
+- **Signature Algorithm:** algorithm used by the CA to sign the certificate.
+- **Policy, Name Constraints, CRL Distribution Points, AIA:** additional extensions per PKI policy.
 
-Một chứng chỉ có chữ ký CA hợp lệ vẫn có thể bị từ chối nếu hết hạn, sai EKU, sai tên, sai trust anchor, sai policy hoặc không đáp ứng trạng thái thu hồi theo yêu cầu.
+A certificate with a valid CA signature can still be rejected if expired, wrong EKU, wrong name, wrong trust anchor, wrong policy, or failing required revocation checks.
 
 ### Certificate chain
 
 ```mermaid
 flowchart TD
-    R["Root CA — trust anchor cấu hình tại verifier"] --> I["Intermediate CA"]
-    I --> L["Client certificate — public key và danh tính workload"]
-    L --> P["TLS peer chứng minh private key trong handshake"]
-    P --> V["Verifier kiểm tra chain, purpose, SAN, validity và policy"]
-    V --> A["Principal được ánh xạ theo chính sách"]
+    R["Root CA — trust anchor configured on verifier"] --> I["Intermediate CA"]
+    I --> L["Client certificate — public key and workload identity"]
+    L --> P["TLS peer proves private key in handshake"]
+    P --> V["Verifier validates chain, purpose, SAN, validity, and policy"]
+    V --> A["Principal mapped per policy"]
 ```
 
-Verifier không nên tin một chứng chỉ chỉ vì client tự gửi kèm. Nó cần xây dựng và xác minh đường dẫn tới trust anchor đã được cấu hình. Intermediate certificate có thể được peer gửi trong handshake, nhưng root trust anchor thường được lấy từ trust store của verifier.
+The verifier must not trust a certificate merely because the client sent it along. It must build and validate the path to a configured trust anchor. Intermediate certificates can be sent by the peer during the handshake, while root trust anchors are normally sourced from the verifier's trust store.
 
-## 3. mTLS handshake diễn ra như thế nào?
+## 3. How does an mTLS handshake work?
 
-Chi tiết handshake phụ thuộc phiên bản TLS, cipher suite và cấu hình. Với TLS 1.3, luồng điển hình khi server yêu cầu xác thực client có thể khái quát như sau:
+Handshake details depend on TLS version, cipher suite, and configuration. With TLS 1.3, a typical flow when the server requests client authentication can be summarized as:
 
-1. Client gửi ClientHello, gồm tham số phiên bản, cipher suites và key share.
-2. Server phản hồi ServerHello, chọn tham số và key share.
-3. Server gửi EncryptedExtensions; nếu yêu cầu xác thực client, server gửi CertificateRequest ở giai đoạn này.
-4. Server gửi Certificate, CertificateVerify và Finished để client xác minh danh tính server và khóa phiên.
-5. Client kiểm tra chain, mục đích và tên server theo policy.
-6. Client gửi Certificate chứa chain phù hợp, rồi gửi CertificateVerify để chứng minh quyền kiểm soát private key bằng chữ ký trên transcript handshake.
-7. Client gửi Finished; server xác minh client và hoàn tất handshake.
+1. Client sends ClientHello, including version parameters, cipher suites, and key share.
+2. Server replies with ServerHello, selecting parameters and key share.
+3. Server sends EncryptedExtensions; if client authentication is required, the server sends CertificateRequest at this stage.
+4. Server sends Certificate, CertificateVerify, and Finished so the client verifies server identity and session keys.
+5. Client checks server chain, purpose, and name per policy.
+6. Client sends Certificate containing the appropriate chain, then sends CertificateVerify to prove control of the private key via a signature over the handshake transcript.
+7. Client sends Finished; server verifies the client and completes the handshake.
 
-Luồng trên lược giản các chi tiết như extension và thông điệp tùy chọn, nhưng giữ thứ tự chính của TLS 1.3 khi server yêu cầu client authentication. Trong TLS 1.2, thông điệp và cơ chế handshake có khác biệt.
+The flow above omits details such as extensions and optional messages, while preserving the main TLS 1.3 order when the server requires client authentication. In TLS 1.2, messages and handshake mechanics differ.
 
-### Sơ đồ mTLS TLS 1.3 giản lược
+### Simplified TLS 1.3 mTLS diagram
 
 ```mermaid
 sequenceDiagram
@@ -134,275 +134,275 @@ sequenceDiagram
     S-->>C: CertificateRequest
     S-->>C: Server Certificate chain
     S-->>C: CertificateVerify + Finished
-    C->>C: Xác minh server chain và server name
+    C->>C: Verify server chain and server name
     C->>S: Client Certificate chain
-    C->>S: CertificateVerify (chữ ký transcript)
+    C->>S: CertificateVerify (transcript signature)
     C->>S: Finished
-    S->>S: Xác minh client chain và chữ ký
-    S-->>C: Handshake hoàn tất
+    S->>S: Verify client chain and signature
+    S-->>C: Handshake complete
 ```
 
-Điểm quan trọng: gửi certificate chỉ cung cấp public key và thông tin danh tính. **CertificateVerify** chứng minh peer đang kiểm soát private key tương ứng trong handshake. Kẻ tấn công chỉ sao chép file chứng chỉ mà không có private key sẽ không thể hoàn tất bằng chứng chữ ký hợp lệ.
+Key point: sending a certificate only supplies the public key and identity metadata. **CertificateVerify** proves the peer controls the corresponding private key during the handshake. An attacker who merely copies a certificate file without the private key cannot complete a valid signature proof.
 
 ### TLS session resumption
 
-TLS session resumption có thể sử dụng PSK/session ticket để giảm chi phí handshake. Trong một số cấu hình, client không gửi lại chứng chỉ ở mọi lần nối lại; bảo đảm xác thực client dựa trên ngữ cảnh phiên đã xác thực trước đó và cách ticket được quản lý.
+TLS session resumption can use PSKs/session tickets to reduce handshake overhead. In some configurations, the client does not re-send its certificate on every resumption; client authentication assurance rests on the previously authenticated session context and how tickets are managed.
 
-Do đó cần xem xét:
+Therefore consider:
 
-- Ticket/session có được ràng buộc với danh tính client ban đầu không?
-- Ticket có thời hạn và có thể thu hồi khi chứng chỉ/khóa bị xâm phạm không?
-- Khi policy thay đổi hoặc certificate bị thu hồi, có cần vô hiệu hóa ticket hoặc giới hạn resumption không?
-- Có phân biệt session resumption hợp lệ với một kết nối mới chưa xác thực client không?
+- Are tickets/sessions bound to the original client identity?
+- Do tickets have lifetimes and can they be revoked if a certificate/key is compromised?
+- When policies change or a certificate is revoked, must tickets be invalidated or resumption restricted?
+- Is a valid resumed session clearly distinguished from a new unauthenticated connection?
 
-Không nên giả định mọi handshake/resumption đều thực hiện lại đầy đủ client certificate validation giống một kết nối mới. Cần kiểm tra hành vi của TLS stack, proxy và service mesh đang triển khai.
+Never assume every handshake/resumption re-runs full client certificate validation like a brand-new connection. Verify the behavior of your deployed TLS stack, proxy, and service mesh.
 
-## 4. Xác minh chứng chỉ client đúng cách
+## 4. Validating client certificates properly
 
-Khi server nhận client certificate, việc kiểm tra không dừng ở “chữ ký certificate đúng”. Verifier cần áp dụng một policy xác minh đầy đủ.
+When a server receives a client certificate, verification does not stop at "the certificate signature is valid." The verifier must enforce a complete validation policy.
 
-### 4.1. Xác minh đường dẫn chứng chỉ (path validation)
+### 4.1. Certificate path validation
 
-Các bước thường gồm:
+Steps typically include:
 
-1. Xây dựng chain từ chứng chỉ cuối tới trust anchor được cấu hình.
-2. Kiểm tra chữ ký từng chứng chỉ và ràng buộc CA.
-3. Kiểm tra Basic Constraints, Key Usage, path length và policy liên quan.
-4. Kiểm tra thời gian hiệu lực của toàn chain.
-5. Kiểm tra EKU phù hợp với mục đích client authentication.
-6. Kiểm tra name constraints và policy nếu profile PKI yêu cầu.
-7. Xử lý trạng thái thu hồi qua CRL/OCSP hoặc cơ chế quản lý khác theo policy.
-8. Áp dụng quy tắc danh tính: SAN/URI/DNS hoặc subject phải khớp với workload/client dự kiến.
+1. Build the chain from the leaf certificate to a configured trust anchor.
+2. Verify each certificate's signature and CA constraints.
+3. Check Basic Constraints, Key Usage, path length, and relevant policies.
+4. Check validity period across the entire chain.
+5. Verify EKU matches client authentication purpose.
+6. Check name constraints and policies if required by the PKI profile.
+7. Handle revocation status via CRL/OCSP or other managed mechanisms per policy.
+8. Apply identity rules: SAN/URI/DNS or subject must match the expected workload/client.
 
-### 4.2. EKU và Key Usage
+### 4.2. EKU and Key Usage
 
-Một chứng chỉ được cấp cho server TLS không nên tự động được chấp nhận làm client certificate. EKU giúp giới hạn mục đích:
+A certificate issued for a TLS server must not automatically be accepted as a client certificate. EKU restricts intended usage:
 
 - clientAuth: TLS Web Client Authentication.
 - serverAuth: TLS Web Server Authentication.
 
-Key Usage phải phù hợp với thuật toán và profile chứng chỉ. Ví dụ, chữ ký trong handshake cần khả năng ký phù hợp; không nên tự suy luận rằng một chứng chỉ có public key là có thể dùng cho mọi mục đích.
+Key Usage must align with the certificate's algorithm and profile. For example, handshake signatures require appropriate signing capability; never infer that any certificate with a public key can be used for every purpose.
 
-Verifier phải áp dụng đúng policy của PKI. Nếu trust store chấp nhận CA dùng chung cho nhiều loại chứng chỉ, cần giới hạn thêm EKU, name constraints hoặc CA chuyên biệt để tránh chứng chỉ từ mục đích khác được dùng làm client identity.
+The verifier must enforce exact PKI policies. If a trust store accepts a shared CA for multiple certificate types, additionally restrict EKU, name constraints, or use specialized CAs so certificates from other purposes cannot be used as client identities.
 
-### 4.3. Kiểm tra danh tính bằng SAN
+### 4.3. Identity verification with SAN
 
-Đối với server, client phải xác minh tên server (thường theo SAN DNS/IP) khớp hostname mà nó định kết nối.
+For servers, the client must verify that the server name (typically via SAN DNS/IP) matches the hostname it intends to connect to.
 
-Đối với client, server cần ánh xạ danh tính theo quy ước rõ ràng, chẳng hạn SAN URI chứa workload identity. Không nên chỉ dùng CN như một chuỗi tùy ý hoặc dùng email làm định danh ổn định nếu email có thể thay đổi/tái sử dụng.
+For clients, the server must map identity under an explicit convention, such as a SAN URI containing a workload identity. Do not use CN solely as an arbitrary string or email as a stable identifier if emails can change or be recycled.
 
-Ví dụ SAN URI theo mô hình workload:
+Example SAN URI in a workload model:
 
 ```text
 URI:spiffe://prod.example/ns/payments/sa/ledger
 ```
 
-Verifier có thể ánh xạ URI này thành principal payments-ledger sau khi chain được xác minh và CA trust domain được cấu hình. URI không tự có ý nghĩa nếu issuer không được tin hoặc nếu policy cho phép bất kỳ ai tự khai SAN đó.
+The verifier can map this URI to principal payments-ledger after the chain is validated and the CA trust domain is configured. A URI has no meaning on its own if the issuer is untrusted or policy lets anyone self-assert that SAN.
 
-### 4.4. Thời hạn và thu hồi
+### 4.4. Validity period and revocation
 
-Chứng chỉ có Not After không phải vô thời hạn. Verifier phải kiểm tra hiệu lực tại thời điểm handshake, có clock đồng bộ và chính sách clock skew phù hợp.
+Certificates with Not After are not eternal. Verifiers must check validity at handshake time with synchronized clocks and appropriate clock-skew policies.
 
-Chứng chỉ bị thu hồi có thể không được phát hiện tức thời nếu verifier không kiểm tra CRL/OCSP, dùng cache cũ hoặc fail-open khi dịch vụ trạng thái không sẵn sàng. Cần quyết định rõ:
+Revoked certificates may not be detected instantaneously if verifiers skip CRL/OCSP checks, use stale caches, or fail-open when status services are unavailable. Explicitly decide:
 
-- Dùng CRL, OCSP, OCSP stapling hay registry nội bộ?
-- Cache thông tin thu hồi bao lâu?
-- Khi không truy vấn được trạng thái, có fail closed cho workload nhạy cảm không?
-- Làm sao truyền sự kiện thu hồi tới gateway, service mesh và connection pool?
-- Kết nối TLS đang mở có bị ngắt khi chứng chỉ bị thu hồi không?
+- Use CRL, OCSP, OCSP stapling, or an internal registry?
+- How long to cache revocation information?
+- When status cannot be queried, fail closed for sensitive workloads?
+- How to propagate revocation events to gateways, service meshes, and connection pools?
+- Are open TLS connections terminated when a certificate is revoked?
 
-Thu hồi certificate không nhất thiết tự đóng mọi kết nối đã thiết lập. Nếu cần chặn tức thời, hệ thống cần cơ chế đóng connection/session, cập nhật policy và vô hiệu hóa ticket/token liên quan.
+Revoking a certificate does not necessarily close all established connections automatically. If immediate blocking is needed, the system requires mechanisms to close connections/sessions, update policies, and invalidate related tickets/tokens.
 
-## 5. Ánh xạ certificate identity thành principal
+## 5. Mapping certificate identity to a principal
 
-Sau khi xác minh certificate, ứng dụng cần biến danh tính được chứng minh thành một principal nội bộ. Đây là bước **identity mapping**.
+After validating the certificate, the application must convert the proven identity into an internal principal. This is the **identity mapping** step.
 
-Một mapping tốt cần:
+Good mapping needs:
 
-- Dùng định danh ổn định, duy nhất trong trust domain, ví dụ SAN URI hoặc một subject identifier được CA quản lý.
-- Gắn danh tính với issuer/trust domain và môi trường (dev, staging, production).
-- Không dựa vào display name, CN không duy nhất hoặc địa chỉ IP làm khóa principal.
-- Có quy trình khi service đổi tên, namespace hoặc owner.
-- Không cho cùng một danh tính certificate ánh xạ sang nhiều principal có quyền không tương thích.
-- Audit được certificate serial, issuer, SAN identity và kết quả mapping mà không ghi private key hoặc secret.
+- Stable, unique identifiers within a trust domain, such as SAN URI or a CA-managed subject identifier.
+- Binding the identity to issuer/trust domain and environment (dev, staging, production).
+- Never relying on display names, non-unique CNs, or IP addresses as principal keys.
+- Procedures when a service changes name, namespace, or owner.
+- Preventing the same certificate identity from mapping to multiple principals with incompatible permissions.
+- Auditing certificate serial, issuer, SAN identity, and mapping results without logging private keys or secrets.
 
-### Certificate authentication không phải authorization
+### Certificate authentication is not authorization
 
-Ví dụ, mTLS xác minh kết nối đến từ workload có SAN URI đại diện cho payments/ledger. Điều đó không tự có nghĩa workload này được phép:
+For example, mTLS verifies a connection originates from a workload with a SAN URI representing payments/ledger. That does not automatically mean this workload is permitted to:
 
-- Đọc mọi dữ liệu ngân hàng.
-- Gọi endpoint quản trị.
-- Thay mặt một người dùng bất kỳ.
-- Truy cập tenant khác.
-- Gọi mọi dịch vụ trong cluster.
+- Read all banking data.
+- Call admin endpoints.
+- Act on behalf of any arbitrary user.
+- Access another tenant.
+- Call every service in the cluster.
 
-Authorization phải được kiểm tra riêng theo principal, action, resource, tenant và policy.
+Authorization must be checked separately by principal, action, resource, tenant, and policy.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| TLS peer authentication | Peer kiểm soát private key của certificate được chấp nhận không? | Certificate chain hợp lệ và CertificateVerify đúng |
-| Identity mapping | Certificate đại diện principal nào? | SAN URI ánh xạ thành payments-ledger |
-| Service authorization | Principal được gọi service/action nào? | payments-ledger được gọi ledger:post |
-| End-user authorization | Người dùng cuối được thao tác trên tài nguyên nào? | User có quyền chuyển tiền trong tài khoản của mình |
-| Tenant isolation | Principal/user có membership và quyền trong tenant nào? | Chỉ truy cập tenant đã được cấp quyền |
+| TLS peer authentication | Does the peer control the accepted certificate's private key? | Valid certificate chain and valid CertificateVerify |
+| Identity mapping | Which principal does the certificate represent? | SAN URI maps to payments-ledger |
+| Service authorization | Which services/actions may the principal call? | payments-ledger may call ledger:post |
+| End-user authorization | Which resources may the end user act on? | User has permission to transfer funds in their own account |
+| Tenant isolation | In which tenants does the principal/user hold membership and rights? | Access only granted tenants |
 
-### Service identity và end-user identity
+### Service identity and end-user identity
 
-Trong kiến trúc nhiều tầng, một service có thể gọi service khác thay mặt người dùng. mTLS chứng minh **service gọi** là workload nào; nó không tự chứng minh **người dùng cuối** là ai.
+In multi-tier architectures, one service may call another on behalf of a user. mTLS proves which workload is the **calling service**; it does not prove who the **end user** is.
 
-Nếu cần delegation, request phải mang một token hoặc context được phát hành/ủy quyền có kiểm soát, với subject người dùng, actor/service, audience, scope và thời hạn rõ. Service đích cần kiểm tra cả workload identity từ mTLS lẫn delegated user context. Không tin header X-User-Id do service trung gian tự đặt nếu không có kênh và hợp đồng bảo vệ tính toàn vẹn.
+If delegation is needed, requests must carry a controlled, issued/delegated token or context with explicit user subject, actor/service, audience, scope, and lifetime. The target service must check both the workload identity from mTLS and the delegated user context. Never trust an X-User-Id header set arbitrarily by an intermediate service without integrity-protected channels and contracts.
 
-## 6. TLS termination ở proxy và service mesh
+## 6. TLS termination at proxies and service meshes
 
-mTLS chỉ xác thực hai đầu của **một kết nối TLS cụ thể**. Trong kiến trúc có load balancer, API gateway hoặc service mesh, cần biết chính xác TLS kết thúc ở đâu.
+mTLS only authenticates the two ends of a **specific TLS connection**. In architectures with load balancers, API gateways, or service meshes, you must know exactly where TLS terminates.
 
-### Trường hợp A: TLS passthrough
+### Case A: TLS passthrough
 
-Proxy chuyển tiếp luồng TLS mà không giải mã. Client và backend là hai đầu TLS; backend có thể trực tiếp yêu cầu và xác minh client certificate. Proxy không tự nhìn thấy HTTP payload.
+The proxy forwards the TLS stream without decrypting it. Client and backend are the two TLS endpoints; the backend can directly request and verify the client certificate. The proxy itself does not see the HTTP payload.
 
-### Trường hợp B: TLS terminate tại proxy
+### Case B: TLS termination at proxy
 
-Client thiết lập mTLS với proxy. Proxy xác minh client certificate rồi tạo kết nối mới đến backend. Backend chỉ nhìn thấy proxy là peer TLS của kết nối thứ hai, không trực tiếp xác minh certificate client ban đầu.
+The client establishes mTLS with the proxy. The proxy verifies the client certificate and opens a new connection to the backend. The backend only sees the proxy as the TLS peer of the second connection, rather than directly verifying the original client certificate.
 
-Nếu proxy chuyển thông tin client identity qua header, backend chỉ được tin header đó khi:
+If the proxy forwards client identity via headers, the backend may trust those headers only when:
 
-- Backend chỉ nhận kết nối từ proxy đã xác thực, tốt nhất có mTLS riêng proxy–backend.
-- Proxy xóa header identity do client gửi và chỉ tự tạo header sau xác minh.
-- Context được bảo vệ toàn vẹn, không thể bị một service khác giả mạo.
-- Có hợp đồng rõ về certificate fields, trust domain, thời điểm xác minh và trạng thái thu hồi.
-- Backend vẫn thực hiện authorization theo resource/action và không coi certificate mapping là quyền toàn cục.
+- The backend accepts connections only from authenticated proxies, ideally with dedicated proxy–backend mTLS.
+- The proxy strips client-sent identity headers and generates the header itself only after verification.
+- Context is integrity-protected and cannot be forged by another service.
+- An explicit contract defines certificate fields, trust domains, verification timing, and revocation status.
+- The backend still enforces authorization by resource/action and never treats certificate mapping as global privileges.
 
-### Trường hợp C: mTLS giữa các workload trong service mesh
+### Case C: mTLS between workloads in a service mesh
 
-Sidecar/proxy có thể tự động cấp chứng chỉ workload, xác thực peer và mã hóa kết nối. Điều này giảm gánh nặng triển khai TLS trong từng ứng dụng, nhưng không loại bỏ trách nhiệm:
+Sidecars/proxies can automatically issue workload certificates, authenticate peers, and encrypt connections. This reduces the burden of implementing TLS in each application, yet does not remove responsibilities:
 
-- Quản lý CA và trust domain.
-- Phân quyền workload-to-workload.
-- Phân tách môi trường và namespace.
-- Xử lý certificate rotation/revocation.
-- Bảo vệ control plane cấp chứng chỉ.
-- Không tin workload chỉ vì nó nằm trong cùng cluster.
-- Kiểm tra end-user identity và authorization ở ứng dụng.
+- Managing CAs and trust domains.
+- Workload-to-workload authorization.
+- Separating environments and namespaces.
+- Handling certificate rotation/revocation.
+- Protecting the certificate-issuing control plane.
+- Never trusting a workload solely because it resides in the same cluster.
+- Checking end-user identity and authorization in the application.
 
-### Sơ đồ proxy termination
+### Proxy termination diagram
 
 ```mermaid
 flowchart LR
-    C["Client workload"] -->|"mTLS: client certificate được xác minh"| P["Gateway / reverse proxy"]
-    P -->|"mTLS riêng: gateway identity"| B["Backend API"]
-    P -.->|"Principal context được bảo vệ, nếu có"| B
-    B --> A["Authorization theo principal, action, resource"]
+    C["Client workload"] -->|"mTLS: client certificate verified"| P["Gateway / reverse proxy"]
+    P -->|"Dedicated mTLS: gateway identity"| B["Backend API"]
+    P -.->|"Protected principal context, if any"| B
+    B --> A["Authorization by principal, action, resource"]
 ```
 
-Ở sơ đồ này, backend xác thực gateway qua kết nối thứ hai. Nếu backend cần tin danh tính client ban đầu, phải có cơ chế truyền context được bảo vệ và kiểm soát gateway. Không thể suy ra certificate của client ban đầu chỉ từ việc kết nối TLS backend–gateway hợp lệ.
+In this diagram, the backend authenticates the gateway over the second connection. If the backend must trust the original client identity, a protected context-forwarding mechanism and gateway controls are required. You cannot infer the original client certificate solely from a valid backend–gateway TLS connection.
 
-## 7. Quản lý vòng đời certificate và private key
+## 7. Managing certificate and private key lifecycles
 
-mTLS chỉ an toàn khi private key và certificate được quản lý xuyên suốt vòng đời. Một chứng chỉ hợp lệ nhưng private key bị sao chép có thể cho phép kẻ tấn công giả danh workload cho tới khi bị thu hồi hoặc các policy khác chặn.
+mTLS is only secure when private keys and certificates are managed throughout their lifecycle. A valid certificate with a copied private key lets an attacker impersonate the workload until revoked or blocked by other policies.
 
-### 7.1. Cấp phát
+### 7.1. Provisioning
 
-Quy trình cấp phát thường gồm:
+Provisioning typically includes:
 
-1. Workload hoặc hệ thống quản lý danh tính tạo cặp khóa.
-2. Private key được tạo tại nơi an toàn; với workload nhạy cảm có thể dùng HSM, TPM hoặc cơ chế bảo vệ khóa của nền tảng.
-3. Tạo Certificate Signing Request (CSR) chứa public key và danh tính được yêu cầu.
-4. CA/issuer xác minh workload có quyền xin danh tính đó.
-5. CA phát hành certificate với SAN, EKU, Key Usage và thời hạn theo policy.
-6. Certificate được phân phối tới đúng workload; private key không đi cùng certificate qua kênh phân phối không an toàn.
-7. Ghi nhận owner, serial, issuer, thời hạn, môi trường và trạng thái trong inventory.
+1. The workload or identity management system generates a key pair.
+2. The private key is generated in a secure place; sensitive workloads can use HSMs, TPMs, or platform key-protection mechanisms.
+3. Generate a Certificate Signing Request (CSR) containing the public key and requested identity.
+4. The CA/issuer verifies the workload has authority to request that identity.
+5. The CA issues the certificate with SAN, EKU, Key Usage, and validity period per policy.
+6. The certificate is distributed to the right workload; the private key does not travel alongside the certificate over insecure channels.
+7. Record owner, serial, issuer, expiration, environment, and status in inventory.
 
-Không để client tự chọn một SAN bất kỳ rồi CA ký mà không xác minh quyền sở hữu danh tính đó. Nếu workload trong namespace payments có thể xin certificate cho admin hoặc identity-service, trust boundary của CA đã bị phá vỡ.
+Never allow a client to pick an arbitrary SAN and have the CA sign it without verifying ownership of that identity. If a workload in the payments namespace can obtain a certificate for admin or identity-service, the CA's trust boundary is broken.
 
-### 7.2. Phân phối và lưu trữ khóa
+### 7.2. Key distribution and storage
 
-- Hạn chế quyền đọc private key theo process/identity cần thiết.
-- Không đưa private key vào source code, container image, Git, log hoặc artifact build.
-- Dùng secret manager, HSM/TPM hoặc workload identity integration phù hợp.
-- Mã hóa khi lưu trữ và bảo vệ kênh phân phối.
-- Có inventory để biết key nào thuộc workload nào, môi trường nào và ai chịu trách nhiệm.
-- Tách khóa production khỏi dev/test; không tái sử dụng cùng key giữa nhiều service nếu không cần.
-- Giới hạn khả năng export private key nếu nền tảng hỗ trợ non-exportable key.
+- Restrict private key read permissions to only the necessary processes/identities.
+- Never put private keys in source code, container images, Git, logs, or build artifacts.
+- Use secret managers, HSM/TPM, or suitable workload identity integrations.
+- Encrypt at rest and protect distribution channels.
+- Maintain an inventory tracking which key belongs to which workload, environment, and owner.
+- Separate production keys from dev/test; avoid reusing the same key across multiple services unnecessarily.
+- Restrict private key exportability if the platform supports non-exportable keys.
 
 ### 7.3. Rotation
 
-Xoay vòng chứng chỉ trước khi hết hạn giúp giảm outage. Một quy trình an toàn:
+Rotating certificates before expiration reduces outages. A safe workflow:
 
-1. Cấp certificate mới và triển khai song song với certificate cũ.
-2. Đảm bảo verifier tin CA/chain mới trong giai đoạn chuyển tiếp có kiểm soát.
-3. Cập nhật workload để sử dụng certificate/key mới.
-4. Kiểm tra handshake, identity mapping, authorization và telemetry.
-5. Xác nhận không còn kết nối phụ thuộc certificate cũ.
-6. Thu hồi hoặc loại bỏ certificate cũ theo policy.
-7. Gỡ trust anchor cũ khi không còn workload nào cần dùng.
+1. Issue the new certificate and deploy alongside the old certificate.
+2. Ensure verifiers trust the new CA/chain during a controlled transition window.
+3. Update workloads to use the new certificate/key.
+4. Check handshakes, identity mapping, authorization, and telemetry.
+5. Confirm no active connections still depend on the old certificate.
+6. Revoke or remove the old certificate per policy.
+7. Remove the old trust anchor when no workload needs it anymore.
 
-Rotation cần tránh cả hai cực: trust overlap quá rộng kéo dài làm tăng bề mặt tấn công; loại bỏ CA cũ quá sớm gây gián đoạn hàng loạt.
+Rotation must avoid both extremes: an overly long broad trust overlap widens the attack surface; dropping the old CA too early causes widespread outages.
 
-### 7.4. Khi private key bị lộ
+### 7.4. When a private key is compromised
 
-Nếu nghi ngờ private key bị sao chép:
+If private key copying is suspected:
 
-- Thu hồi certificate tương ứng và đánh dấu workload identity có nguy cơ.
-- Ngừng hoặc cách ly workload bị ảnh hưởng.
-- Phát hành cặp khóa/chứng chỉ mới qua quy trình xác minh danh tính workload.
-- Đóng kết nối, xóa session/ticket liên quan nếu policy yêu cầu.
-- Kiểm tra log kết nối và hành động của principal trong thời gian phơi bày.
-- Xem xét liệu CA hoặc hệ thống cấp phát có bị lạm dụng không; nếu có, có thể cần xoay CA/intermediate và trust store.
-- Cập nhật downstream authorization hoặc deny policy trong thời gian điều tra.
+- Revoke the corresponding certificate and flag the workload identity as at-risk.
+- Stop or isolate the affected workload.
+- Issue a new key pair/certificate through a workload identity verification process.
+- Close connections and purge related sessions/tickets if policy requires.
+- Inspect connection logs and principal actions during the exposure window.
+- Assess whether the CA or issuance system was abused; if so, rotating CAs/intermediates and trust stores may be needed.
+- Update downstream authorization or deny policies during investigation.
 
-Chỉ thay file certificate mà giữ nguyên private key đã lộ không khắc phục được sự cố. Cần tạo **key pair mới** và thu hồi danh tính cũ.
+Swapping only the certificate file while keeping a compromised private key does not remediate the incident. You must generate a **new key pair** and revoke the old identity.
 
-## 8. Kết hợp mTLS với OAuth access token
+## 8. Combining mTLS with OAuth access tokens
 
-mTLS và OAuth access token giải quyết các câu hỏi khác nhau:
+mTLS and OAuth access tokens answer different questions:
 
-- mTLS xác thực peer ở tầng kết nối và có thể cung cấp workload identity.
-- Access token thể hiện quyền truy cập được authorization server cấp cho client/principal theo audience và scope.
-- Resource server kiểm tra cả hai khi policy yêu cầu: kết nối đến từ workload nào và token cho phép hành động nào.
+- mTLS authenticates the peer at the connection layer and can supply workload identity.
+- Access tokens represent access rights issued by an authorization server to a client/principal by audience and scope.
+- Resource servers check both when policy requires: which workload the connection originates from and which actions the token permits.
 
-### Certificate-bound access token
+### Certificate-bound access tokens
 
-Một số profile OAuth cho phép ràng buộc access token với chứng chỉ client, ví dụ cơ chế certificate-bound access token theo RFC 8705. Resource server kiểm tra token và đối chiếu dấu vân tay chứng chỉ trong token với certificate được dùng ở kết nối TLS.
+Some OAuth profiles allow binding access tokens to client certificates, such as the certificate-bound access token mechanism in RFC 8705. The resource server validates the token and matches the certificate thumbprint inside the token against the certificate used on the TLS connection.
 
-Điều này làm token khó bị sử dụng từ client khác chỉ bằng cách đánh cắp chuỗi token, vì client sử dụng cần chứng minh kiểm soát khóa riêng tương ứng certificate đã ràng buộc.
+This makes stolen token strings harder to reuse from another client, because the calling client must prove control of the private key corresponding to the bound certificate.
 
-Tuy nhiên:
+However:
 
-- Phải triển khai đúng profile và issuer/resource server hỗ trợ.
-- Không chỉ decode claim certificate thumbprint mà bỏ xác minh chữ ký token.
-- Proxy termination phải bảo đảm certificate binding được kiểm tra ở đúng ranh giới.
-- Token vẫn cần đúng issuer, audience, scope, expiry và trạng thái thu hồi.
-- Certificate-bound token không tự thay thế kiểm tra quyền tài nguyên.
+- Implement the exact profile with issuer and resource server support.
+- Never merely decode the certificate thumbprint claim while skipping token signature verification.
+- Proxy termination must ensure certificate binding is verified at the right boundary.
+- Tokens still require valid issuer, audience, scope, expiry, and revocation checks.
+- Certificate-bound tokens do not replace resource-level permission checks.
 
-### Phân biệt mTLS, bearer token và certificate-bound token
+### Distinguishing mTLS, bearer tokens, and certificate-bound tokens
 
-| Cơ chế | Bằng chứng | Rủi ro chính |
+| Mechanism | Proof | Primary risk |
 | --- | --- | --- |
-| Bearer access token | Ai có token có thể trình token | Token bị đánh cắp có thể bị dùng lại nếu chưa hết hạn/thu hồi |
-| mTLS client certificate | Peer chứng minh kiểm soát private key của certificate | Private key bị lộ, CA cấp sai danh tính, authorization quá rộng |
-| Certificate-bound access token | Token hợp lệ và kết nối TLS dùng đúng certificate được ràng buộc | Lỗi mapping/proxy hoặc token/certificate lifecycle không được đồng bộ |
+| Bearer access token | Anyone holding the token can present it | Stolen tokens can be replayed if unexpired/unrevoked |
+| mTLS client certificate | Peer proves control of the certificate's private key | Private key exposure, CA mis-issuance, overly broad authorization |
+| Certificate-bound access token | Valid token and TLS connection uses the exact bound certificate | Mapping/proxy errors or out-of-sync token/certificate lifecycles |
 
-## 9. mTLS cho người dùng cuối và workload
+## 9. mTLS for end users and workloads
 
 ### Workload-to-workload
 
-Đây là trường hợp phổ biến: service, agent, gateway, thiết bị hoặc workload cần xác thực với nhau. Có thể dùng SPIFFE/SPIRE hoặc nền tảng PKI nội bộ để cấp danh tính workload ngắn hạn. Dù dùng nền tảng tự động, vẫn phải kiểm tra trust domain, SAN, CA, authorization và lifecycle.
+This is the common case: services, agents, gateways, devices, or workloads need to authenticate each other. SPIFFE/SPIRE or internal PKI platforms can issue short-lived workload identities. Even with automated platforms, trust domains, SANs, CAs, authorization, and lifecycles must still be checked.
 
-### Client certificate cho người dùng
+### Client certificates for users
 
-Một số tổ chức cấp chứng chỉ cho nhân viên, smart card hoặc thiết bị quản lý. Người dùng có thể cần PIN để mở khóa private key trên smart card. Khi đó cần phân biệt:
+Some organizations issue certificates to employees, smart cards, or managed devices. Users may need a PIN to unlock the private key on a smart card. Here you must distinguish:
 
-- Certificate xác định public key và danh tính được CA xác nhận.
-- Chữ ký trong handshake chứng minh kiểm soát private key.
-- PIN có thể là biện pháp mở khóa key tại thiết bị, nhưng verifier từ xa không tự biết PIN đã được nhập trừ khi giao thức/authenticator cung cấp bằng chứng phù hợp.
-- Việc người dùng có certificate không đồng nghĩa họ được quyền truy cập mọi ứng dụng.
-- Mất smart card hoặc nghi ngờ PIN/key bị lộ cần quy trình thu hồi, cấp lại và khôi phục.
+- The certificate identifies the public key and CA-attested identity.
+- The handshake signature proves control of the private key.
+- A PIN may unlock the key locally on the device, yet the remote verifier does not automatically know a PIN was entered unless the protocol/authenticator provides suitable evidence.
+- A user holding a certificate does not mean they may access every application.
+- Lost smart cards or suspected PIN/key compromise require revocation, reissuance, and recovery processes.
 
-Với trình duyệt, client certificate prompt có thể gây ma sát, khó lựa chọn giữa nhiều chứng chỉ và khó hỗ trợ thiết bị cá nhân. Cần thiết kế enrollment, UX, dự phòng và hỗ trợ tiếp cận; không ép client certificate vào mọi sản phẩm nếu passkey/OIDC đáp ứng nhu cầu tốt hơn.
+In browsers, client certificate prompts can cause friction, confuse selection among multiple certificates, and complicate personal device support. Design enrollment, UX, fallbacks, and accessibility; do not force client certificates onto every product if passkeys/OIDC serve the need better.
 
-## 10. Ví dụ cấu hình mTLS trong ứng dụng Java
+## 10. Example mTLS configuration in a Java application
 
-Cấu hình cụ thể tùy framework và phiên bản. Ví dụ dưới đây minh họa Spring Boot dùng HTTPS listener và trust store chứa CA được phép phát hành client certificate.
+Exact configuration depends on framework and version. The example below illustrates Spring Boot using an HTTPS listener and a trust store containing CAs permitted to issue client certificates.
 
 ```yaml
 server:
@@ -418,19 +418,19 @@ server:
     client-auth: need
 ```
 
-client-auth: need yêu cầu client cung cấp chứng chỉ trong handshake. want thường yêu cầu nhưng có thể cho phép client không có certificate tiếp tục; nếu dùng want, ứng dụng phải phân biệt rõ endpoint nào được phép anonymous và không vô tình coi kết nối không có certificate là đã xác thực.
+client-auth: need requires the client to supply a certificate during the handshake. want requests it but can allow clients without certificates to proceed; if using want, the application must clearly separate endpoints allowing anonymous access and avoid treating connections without certificates as authenticated.
 
-Các lưu ý:
+Notes:
 
-- Trust store cần chứa trust anchor/CA phù hợp cho client certificates, không phải tùy tiện import mọi CA hệ thống.
-- Server key store chứa private key và certificate chain của server.
-- Password trong ví dụ lấy từ secret manager hoặc môi trường triển khai; không commit giá trị thật vào cấu hình.
-- Cấu hình TLS không tự ánh xạ SAN thành principal nghiệp vụ; cần mapping và authorization ở ứng dụng.
-- Khi triển khai sau proxy, cấu hình listener và trust boundary khác với trường hợp ứng dụng trực tiếp kết thúc TLS.
+- The trust store must contain appropriate trust anchors/CAs for client certificates, not arbitrarily imported system CAs.
+- The server key store contains the server's private key and certificate chain.
+- Passwords in the example come from a secret manager or deployment environment; never commit real values into configuration.
+- TLS configuration does not automatically map SANs to business principals; mapping and authorization are required in the application.
+- When deployed behind a proxy, listener configuration and trust boundaries differ from when the application terminates TLS directly.
 
-### Ví dụ Java: policy sau khi TLS xác minh peer
+### Java example: policy after TLS verifies the peer
 
-Ứng dụng nên nhận principal đã được TLS stack/framework xác minh. Không tự đọc certificate từ header do client gửi. Ví dụ dưới đây mô hình hóa authorization của workload sau identity mapping:
+Applications should receive principals verified by the TLS stack/framework. Never manually read certificates from client-sent headers. The example below models workload authorization after identity mapping:
 
 ```java
 import java.util.Set;
@@ -469,12 +469,12 @@ class WorkloadPolicy {
 }
 ```
 
-WorkloadPrincipal trong ví dụ phải được tạo từ certificate đã qua path validation và mapping SAN theo policy. Không được khởi tạo từ request JSON. Danh sách operation chỉ minh họa; hệ thống thực tế cần kiểm tra resource, tenant, delegation và trạng thái workload.
+WorkloadPrincipal in the example must be constructed from a certificate that passed path validation and policy-compliant SAN mapping. Never construct it from request JSON. The operations list is illustrative; real systems must check resources, tenants, delegation, and workload status.
 
-### Pseudocode kiểm tra peer certificate
+### Pseudocode checking a peer certificate
 
 ```java
-// PSEUDOCODE: API cụ thể tùy TLS framework.
+// PSEUDOCODE: exact API depends on TLS framework.
 X509Certificate[] peerChain = tlsSession.getPeerCertificates();
 
 VerifiedCertificateIdentity identity =
@@ -495,86 +495,86 @@ authorizationService.requireAllowed(
 );
 ```
 
-Đây là pseudocode để mô tả các bước. Trong ứng dụng Java, TLS stack thường đã thực hiện phần xác minh certificate chain khi handshake; không nên tự triển khai path validation bằng vài lệnh kiểm tra ngày hết hạn. Ứng dụng lấy peer principal/certificate từ API bảo mật của framework, sau đó áp dụng mapping và authorization theo policy. Nếu framework chạy sau proxy, cần xác định rõ principal đến từ TLS peer hiện tại hay context được gateway bảo vệ.
+This is pseudocode illustrating the steps. In Java applications, the TLS stack typically already executes certificate chain verification during the handshake; do not implement path validation yourself with a few expiration checks. The application retrieves the peer principal/certificate from the framework's security API, then applies mapping and authorization per policy. If the framework runs behind a proxy, clarify whether the principal comes from the current TLS peer or a gateway-protected context.
 
-## 11. Lỗi triển khai thường gặp
+## 11. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Tin mọi certificate do client gửi | Certificate tự ký hoặc từ CA không tin cậy được chấp nhận | Xác minh chain tới trust anchor được cấu hình |
-| Trust store chứa quá nhiều CA | CA không liên quan có thể phát hành danh tính ngoài dự kiến | Dùng CA chuyên biệt, giới hạn EKU/SAN/policy |
-| Chỉ kiểm tra certificate còn hạn | Bỏ qua issuer, chain, EKU, SAN, revocation | Dùng TLS path validation và identity policy đầy đủ |
-| Dùng CN làm định danh duy nhất | CN có thể trùng, thay đổi hoặc không được chuẩn hóa | Dùng SAN/URI ổn định và mapping theo issuer/trust domain |
-| Chấp nhận serverAuth certificate làm client | Chứng chỉ sai mục đích được dùng để xác thực client | Kiểm tra EKU và Key Usage |
-| Không bảo vệ private key | Kẻ tấn công sao chép key có thể giả danh workload | HSM/TPM/secret manager, quyền tối thiểu và rotation |
-| TLS terminate ở proxy rồi tin header tùy ý | Client giả mạo principal hoặc certificate identity | Bảo vệ proxy–backend, strip header client, context toàn vẹn |
-| mTLS thành công được coi là admin | Workload hợp lệ có quyền quá rộng | Authorization theo action/resource/tenant |
-| Không đồng bộ thu hồi | Certificate bị thu hồi nhưng kết nối/ticket/cache cũ còn hoạt động | Revocation policy, đóng connection, invalidate session/ticket |
-| Chỉ thay certificate khi key lộ | Private key cũ vẫn dùng được | Tạo key pair mới, thu hồi cert cũ, điều tra |
-| Dùng certificate của dev ở production | Môi trường yếu có thể trở thành đường vào production | Tách CA, trust store, namespace và policy theo môi trường |
-| Không xử lý TLS resumption | Phiên nối lại có thể giữ ngữ cảnh cũ sau thay đổi policy | Quản lý ticket lifetime, rotation và invalidation |
-| Certificate identity thay cho user identity | Service bị coi là người dùng cuối | Tách workload principal và delegated user context |
-| Không kiểm tra hostname server | Client kết nối nhầm server dù chain hợp lệ | Xác minh SAN hostname theo endpoint dự kiến |
+| Trusting any certificate sent by client | Self-signed or untrusted-CA certificates accepted | Validate chain to a configured trust anchor |
+| Trust store contains too many CAs | Unrelated CAs can issue unexpected identities | Use dedicated CAs and restrict EKU/SAN/policy |
+| Checking only that certificate is unexpired | Ignores issuer, chain, EKU, SAN, revocation | Use full TLS path validation and identity policy |
+| Using CN as unique identifier | CN can collide, change, or be unnormalized | Use stable SAN/URI and mapping by issuer/trust domain |
+| Accepting serverAuth certificate as client | Wrong-purpose certificate used to authenticate client | Check EKU and Key Usage |
+| Failing to protect private key | Attackers copying key can impersonate workload | HSM/TPM/secret manager, least privilege, and rotation |
+| Terminating TLS at proxy then trusting arbitrary headers | Client spoofs principal or certificate identity | Protect proxy–backend, strip client headers, ensure context integrity |
+| Treating successful mTLS as admin | Valid workload holds overly broad permissions | Authorization by action/resource/tenant |
+| Not synchronizing revocation | Revoked certificates still work via existing connections/tickets/caches | Revocation policy, close connections, invalidate sessions/tickets |
+| Replacing only the certificate on key compromise | Old private key remains usable | Generate new key pair, revoke old cert, investigate |
+| Using dev certificates in production | Weak environment becomes an entry point to production | Separate CAs, trust stores, namespaces, and policies per environment |
+| Ignoring TLS resumption | Resumed sessions retain stale context after policy changes | Manage ticket lifetimes, rotation, and invalidation |
+| Substituting certificate identity for user identity | Service treated as the end user | Separate workload principal and delegated user context |
+| Skipping server hostname verification | Client connects to wrong server despite valid chain | Verify SAN hostname per expected endpoint |
 
-## 12. Bảng kiểm thử mTLS
+## 12. mTLS test matrix
 
-| Trường hợp | Đầu vào/thao tác | Kết quả mong đợi |
+| Case | Input/action | Expected result |
 | --- | --- | --- |
-| Client certificate hợp lệ | Chain tin cậy, đúng EKU/SAN, còn hạn, proof-of-possession hợp lệ | Handshake thành công; principal được mapping |
-| Không có client certificate khi client-auth là need | Client không gửi certificate | Handshake thất bại |
-| Certificate tự ký không được tin | Chain không tới trust anchor | Từ chối handshake |
-| Sai CA/trust domain | Certificate từ CA dev gửi vào production | Từ chối |
-| Hết hạn | Not After đã qua | Từ chối |
-| Chưa có hiệu lực | Not Before ở tương lai | Từ chối |
-| Sai EKU | Chỉ có serverAuth, thiếu mục đích client phù hợp | Từ chối theo policy |
-| Sai SAN | URI/DNS không thuộc workload được phép | Không mapping principal; từ chối |
-| Chứng chỉ bị thu hồi | CRL/OCSP/registry cho biết revoked | Từ chối theo revocation policy |
-| Private key không khớp | Certificate gửi nhưng không chứng minh được private key tương ứng | Handshake thất bại |
-| Certificate hợp lệ nhưng không có quyền API | Peer xác thực thành công nhưng gọi operation ngoài policy | 403 / deny |
-| Service tenant A gọi tài nguyên tenant B | Workload identity hợp lệ nhưng không có delegation/membership | Từ chối |
-| Proxy chuyển header do client đặt | Client gửi header X-Client-Cert giả | Header bị strip/không được tin |
-| Backend nhận request trực tiếp ngoài gateway | Không có service identity hợp lệ | Từ chối kết nối |
-| Certificate mới trong rotation | Trust overlap đúng policy | Kết nối mới thành công với identity mới |
-| Certificate cũ sau khi hết overlap | CA/cert cũ đã bị loại bỏ hoặc thu hồi | Từ chối |
-| Key bị lộ | Cert cũ bị thu hồi, key mới được cấp | Cert cũ bị từ chối; cert mới hoạt động |
-| TLS session resumption | Ticket được tạo trước khi policy thay đổi | Hành vi theo ticket lifetime/revocation policy đã định nghĩa |
-| Client xác minh server sai hostname | Chain hợp lệ nhưng SAN không khớp host | Client từ chối kết nối |
-| Chứng chỉ người dùng hợp lệ nhưng account bị đình chỉ | TLS handshake xác thực certificate thành công | Ứng dụng từ chối truy cập theo account status |
+| Valid client certificate | Trusted chain, right EKU/SAN, unexpired, valid proof-of-possession | Handshake succeeds; principal mapped |
+| Missing client certificate when client-auth is need | Client sends no certificate | Handshake fails |
+| Untrusted self-signed certificate | Chain does not reach trust anchor | Handshake rejected |
+| Wrong CA/trust domain | Certificate from dev CA sent to production | Rejected |
+| Expired | Not After has passed | Rejected |
+| Not yet valid | Not Before is in the future | Rejected |
+| Wrong EKU | Only serverAuth present, lacking appropriate client purpose | Rejected per policy |
+| Wrong SAN | URI/DNS does not belong to an authorized workload | Principal not mapped; rejected |
+| Revoked certificate | CRL/OCSP/registry reports revoked | Rejected per revocation policy |
+| Mismatched private key | Certificate sent without proving corresponding private key | Handshake fails |
+| Valid certificate without API permission | Peer authenticates successfully yet calls out-of-policy operation | 403 / deny |
+| Tenant A service calls tenant B resource | Valid workload identity but lacks delegation/membership | Rejected |
+| Proxy forwards client-set header | Client sends spoofed X-Client-Cert header | Header stripped/untrusted |
+| Backend receives direct request bypassing gateway | Lacks valid service identity | Connection rejected |
+| New certificate during rotation | Trust overlap matches policy | New connection succeeds with new identity |
+| Old certificate after overlap ends | Old CA/cert removed or revoked | Rejected |
+| Key compromised | Old cert revoked, new key issued | Old cert rejected; new cert works |
+| TLS session resumption | Ticket created before policy change | Behaves per defined ticket lifetime/revocation policy |
+| Client verifies server with wrong hostname | Valid chain, but SAN does not match host | Client rejects connection |
+| Valid user certificate while account suspended | TLS handshake authenticates certificate successfully | Application denies access per account status |
 
-Ngoài unit/integration test, nên kiểm thử rotation CA, mất kết nối OCSP/CRL, clock skew, key compromise, nhiều certificate trong trust store, kết nối keep-alive lâu, proxy failover và session resumption. Ghi nhận lý do từ chối ở mức an toàn, không ghi private key, token hoặc bí mật.
+Beyond unit/integration tests, test CA rotation, OCSP/CRL outages, clock skew, key compromise, multiple certificates in trust stores, long-lived keep-alive connections, proxy failover, and session resumption. Log rejection reasons safely without logging private keys, tokens, or secrets.
 
-## 13. Checklist thiết kế mTLS
+## 13. mTLS design checklist
 
-Trước khi triển khai, hãy trả lời:
+Before deployment, answer:
 
-1. **Peer:** Client/server nào phải chứng minh danh tính? Có cần mTLS cho mọi kết nối hay chỉ workload/API cụ thể?
-2. **Trust anchor:** CA nào được tin ở môi trường này? Trust store có bị mở rộng quá mức không?
-3. **Path validation:** Có kiểm tra chain, Basic Constraints, Key Usage, EKU, validity, policy và revocation theo yêu cầu không?
-4. **Identity mapping:** Dùng SAN DNS/URI hay định danh nào? Có duy nhất, ổn định và ràng buộc với issuer/trust domain không?
-5. **Private key:** Key được tạo, lưu, truy cập và xoay vòng ra sao? Có thể export hay bị sao chép không?
-6. **Authorization:** Sau mTLS, principal được gọi operation/resource/tenant nào? Có phân biệt workload và end-user không?
-7. **Proxy:** TLS kết thúc ở đâu? Backend xác minh trực tiếp client hay tin context được proxy bảo vệ?
-8. **Lifecycle:** Có inventory, expiry alert, rotation overlap, revocation và quy trình key compromise không?
-9. **Resumption:** Ticket/session có giữ identity cũ quá lâu sau thu hồi hoặc thay policy không?
-10. **Token binding:** Có cần ràng buộc OAuth access token với certificate không? Resource server xác minh thumbprint và token đúng profile chưa?
-11. **Failure mode:** CA/OCSP/CRL/control plane không sẵn sàng thì hành vi từ chối có phù hợp rủi ro không?
-12. **Observability:** Có audit được issuer, serial, SAN identity, principal, operation và kết quả mà không lộ secret không?
+1. **Peer:** Which clients/servers must prove identity? Is mTLS needed for all connections or specific workloads/APIs?
+2. **Trust anchor:** Which CAs are trusted in this environment? Is the trust store overly broad?
+3. **Path validation:** Are chain, Basic Constraints, Key Usage, EKU, validity, policy, and revocation checked as required?
+4. **Identity mapping:** Using SAN DNS/URI or another identifier? Is it unique, stable, and bound to issuer/trust domain?
+5. **Private key:** How is the key generated, stored, accessed, and rotated? Can it be exported or copied?
+6. **Authorization:** After mTLS, which operations/resources/tenants can the principal call? Are workloads and end users separated?
+7. **Proxy:** Where does TLS terminate? Does the backend verify the client directly or trust gateway-protected context?
+8. **Lifecycle:** Are inventory, expiry alerts, rotation overlaps, revocation, and key compromise procedures in place?
+9. **Resumption:** Do tickets/sessions retain stale identities too long after revocation or policy changes?
+10. **Token binding:** Should OAuth access tokens be bound to certificates? Does the resource server validate thumbprints and tokens per profile?
+11. **Failure modes:** When CA/OCSP/CRL/control plane is unavailable, does denial behavior match risk?
+12. **Observability:** Can issuer, serial, SAN identity, principal, operation, and outcome be audited without exposing secrets?
 
-## 14. Bài tập vận dụng
+## 14. Practice exercise
 
-Một công ty có ba service: web-api, payment-service và ledger-service. Hiện tại mọi service giao tiếp qua mạng nội bộ và dùng HTTP. Đội vận hành dự định bật mTLS tại API gateway, sau đó gateway gửi header X-Client-Cert-CN cho các service. Trust store của gateway chứa cả CA development lẫn production. payment-service được phép gọi mọi endpoint của ledger-service. Certificate được cấp một lần và không có quy trình rotation; khi key bị lộ, nhóm chỉ xóa file certificate khỏi máy.
+A company has three services: web-api, payment-service, and ledger-service. Currently all services communicate over an internal network using HTTP. Operations plans to enable mTLS at the API gateway, after which the gateway sends an X-Client-Cert-CN header to the services. The gateway's trust store contains both development and production CAs. payment-service is permitted to call every endpoint on ledger-service. Certificates are issued once with no rotation process; when a key is compromised, the team only deletes the certificate file from the machine.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Vẽ trust boundary trước và sau khi bật mTLS; xác định kết nối nào thực sự được xác thực hai chiều.
-2. Phân tích vì sao header CN sau TLS termination chưa đủ làm principal tin cậy.
-3. Thiết kế CA/trust store tách môi trường, SAN identity, EKU và mapping principal.
-4. Đề xuất authorization giữa payment và ledger theo operation/resource, cùng cách chuyển end-user context nếu cần.
-5. Thiết kế cấp phát, bảo vệ private key, rotation, thu hồi và xử lý session/ticket/connection cũ.
-6. Viết test cho certificate sai CA, sai SAN/EKU, hết hạn, bị thu hồi, proxy giả header, service vượt quyền và key compromise.
+1. Draw trust boundaries before and after enabling mTLS; identify which connections are genuinely mutually authenticated.
+2. Analyze why a CN header after TLS termination is insufficient as a trusted principal.
+3. Design environment-separated CAs/trust stores, SAN identities, EKU, and principal mapping.
+4. Propose operation/resource-scoped authorization between payment and ledger, plus how to pass end-user context if needed.
+5. Design provisioning, private key protection, rotation, revocation, and handling of old sessions/tickets/connections.
+6. Write tests for wrong-CA certificates, wrong SAN/EKU, expired, revoked, spoofed proxy headers, over-privileged services, and key compromise.
 
-**Gợi ý tự đánh giá:** mTLS xác thực peer và bảo vệ kênh; CA/trust store quyết định ai có thể trình danh tính được chấp nhận; SAN mapping quyết định principal; authorization quyết định principal làm gì; vòng đời khóa/chứng chỉ quyết định danh tính đó còn được tin hay không. Không lớp nào thay thế hoàn toàn lớp còn lại.
+**Self-assessment hints:** mTLS authenticates peers and protects the channel; CA/trust stores govern who can present accepted identities; SAN mapping determines the principal; authorization governs what the principal does; key/certificate lifecycle governs whether that identity remains trusted. No single layer completely replaces the others.
 
 ---
 
-**Điểm cần nhớ:** mTLS chỉ có giá trị khi **certificate chain, private-key proof, mục đích sử dụng, danh tính và policy** đều được xác minh tại đúng ranh giới. Sau handshake, ứng dụng vẫn phải ánh xạ principal, kiểm tra authorization, tách workload khỏi end-user identity và quản lý thu hồi/rotation. Chứng chỉ hợp lệ chứng minh peer kiểm soát một khóa được tin cậy; nó không tự cấp quyền truy cập nghiệp vụ.
+**Key takeaway:** mTLS is only valuable when **certificate chain, private-key proof, intended usage, identity, and policy** are all verified at the proper boundary. After the handshake, the application must still map the principal, enforce authorization, separate workload from end-user identity, and manage revocation/rotation. A valid certificate proves the peer controls a trusted key; it does not grant business access permissions on its own.

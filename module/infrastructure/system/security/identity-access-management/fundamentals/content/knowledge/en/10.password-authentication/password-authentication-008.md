@@ -1,149 +1,149 @@
-# Password reset — Đặt lại mật khẩu trong hệ thống IAM
+# Password reset — Password Reset in IAM Systems
 
-## 1. Password reset là cấp lại một thông tin xác thực
+## 1. Password Reset Is Re-issuing a Credential
 
-Password reset là quá trình cho phép chủ tài khoản tạo mật khẩu mới khi không thể sử dụng mật khẩu hiện tại. Hệ thống không tìm lại mật khẩu cũ: một kho mật khẩu được thiết kế đúng chỉ giữ verifier đã băm, không giữ bản rõ để gửi lại.
+Password reset is the process that allows an account owner to create a new password when they cannot use their current password. The system does not look up the old password: a properly designed password store holds only a hashed verifier, never plaintext to send back.
 
-Trong nền tảng IAM, reset là một thao tác thay đổi credential. Người có khả năng hoàn tất nó có thể tạo mật khẩu mà họ biết, nên đường reset cần được bảo vệ tương xứng với quyền truy cập tài khoản. Chỉ biết email hoặc username chưa chứng minh quyền kiểm soát danh tính.
+In an IAM platform, reset is a credential-changing operation. Whoever can complete it can create a password they know, so the reset path must be protected commensurately with account access. Knowing only an email address or username does not prove control of the identity.
 
-Sau bài học, người học có thể thiết kế vòng đời reset token, phân biệt reset với recovery MFA, xử lý hai yêu cầu đổi mật khẩu đồng thời và xác định phiên nào phải mất hiệu lực sau khi reset.
+After this lesson, learners will be able to design a reset token lifecycle, distinguish reset from MFA recovery, handle two concurrent password-change requests, and determine which sessions must be invalidated after a reset.
 
-| Tình huống | Bằng chứng có thể sử dụng | Phạm vi thao tác |
+| Scenario | Evidence That Can Be Used | Operation Scope |
 | --- | --- | --- |
-| Đổi mật khẩu khi còn đăng nhập | Xác thực lại theo chính sách, có thể cần MFA | Thay credential hiện tại |
-| Quên mật khẩu nhưng còn phương thức xác minh đã đăng ký | Token qua kênh đã xác minh hoặc authenticator còn dùng được | Cấp lại mật khẩu theo chính sách |
-| Mất cả mật khẩu và các yếu tố cần thiết | Quy trình account recovery đã được thiết kế | Khôi phục quyền kiểm soát tài khoản |
-| Quản trị viên hỗ trợ người dùng | Thẩm quyền hỗ trợ và bằng chứng phục hồi được phê duyệt | Khởi tạo quy trình hỗ trợ có kiểm toán |
+| Changing password while still signed in | Re-authentication per policy, possibly requiring MFA | Replace current credential |
+| Forgot password but still have a registered verification method | Token via verified channel or still-usable authenticator | Re-issue password per policy |
+| Lost both password and required factors | Designed account recovery process | Recover account control |
+| Administrator assisting user | Support authority and approved recovery evidence | Initiate an audited support process |
 
-NIST phân biệt việc thay mật khẩu đã quên khi người dùng còn có thể xác thực bằng authenticator khác với việc khôi phục tài khoản do mất khả năng xác thực cần thiết. Cách phân loại này ảnh hưởng đến bằng chứng và mức bảo đảm phải yêu cầu. Xem [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+NIST distinguishes replacing a forgotten password when the user can still authenticate with another authenticator from account recovery when the user has lost required authentication capability. This classification affects the evidence and assurance level required. See [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-## 2. Mô hình đe dọa và các ranh giới tin cậy
+## 2. Threat Model and Trust Boundaries
 
-Giả sử cổng học tập cho phép nhập email tại trang “Quên mật khẩu”. Một đối thủ biết địa chỉ của giảng viên có thể gửi yêu cầu thay họ. Điều này không được phép làm thay đổi mật khẩu, khóa tài khoản hoặc tắt MFA của giảng viên.
+Suppose a learning portal lets users enter an email on the "Forgot Password" page. An adversary who knows an instructor's address can submit requests on their behalf. This must not be allowed to change the instructor's password, lock the account, or disable MFA.
 
-Những tình huống cần xem xét gồm:
+Scenarios to consider include:
 
-- Đối thủ dùng phản hồi để kiểm tra email nào có tài khoản.
-- Bot gửi nhiều yêu cầu làm đầy hộp thư hoặc tiêu tốn dịch vụ gửi mail.
-- Reset token lọt vào log, công cụ phân tích, lịch sử trình duyệt hoặc một URL chuyển hướng.
-- Hai request cùng dùng một token để đặt hai mật khẩu khác nhau.
-- Token cũ vẫn còn tác dụng sau khi chủ tài khoản đã đổi mật khẩu hoặc đổi địa chỉ khôi phục.
-- Người chiếm hộp thư sử dụng đường reset để vượt luôn MFA.
-- Nhân viên hỗ trợ có quá nhiều quyền, tự đổi email khôi phục rồi chiếm tài khoản.
+- An adversary using responses to probe which emails have accounts.
+- Bots sending many requests to flood mailboxes or exhaust the mail-sending service.
+- Reset tokens leaking into logs, analytics tools, browser history, or a redirect URL.
+- Two requests using the same token to set two different passwords.
+- An old token remaining valid after the account owner has already changed their password or recovery address.
+- Someone who hijacked a mailbox using the reset path to bypass MFA as well.
+- Support staff having excessive privileges, changing recovery emails themselves, and taking over accounts.
 
-Một reset token thường là **bearer secret**: người có token có thể thực hiện quyền mà token đại diện, trong các điều kiện còn lại của quy trình. Nó phải có phạm vi hẹp, ví dụ chỉ được đặt lại mật khẩu của một tài khoản tại một tenant, không được gọi API nghiệp vụ hoặc sửa role.
+A reset token is typically a **bearer secret**: whoever holds the token can exercise the permission the token represents, within the remaining conditions of the workflow. It must have a narrow scope—for example, only resetting the password of one account in one tenant—never calling business APIs or modifying roles.
 
-Gắn token với IP một cách tuyệt đối không phải giải pháp mặc định. Người dùng có thể mở email trên điện thoại và hoàn tất bằng máy tính; mạng cũng có thể đổi giữa chừng. IP và thiết bị hữu ích cho đánh giá rủi ro, nhưng không thay thế việc xác minh token và bằng chứng bắt buộc.
+Strictly binding a token to an IP address is not a default solution. Users may open the email on a phone and complete it on a computer; networks can also change mid-flow. IP and device signals are useful for risk evaluation, yet do not replace verifying the token and mandatory evidence.
 
-## 3. Luồng tổng thể: yêu cầu, chứng minh, thay đổi, đăng nhập lại
+## 3. Overall Flow: Request, Prove, Change, Re-Login
 
-Ví dụ dưới đây dùng liên kết gửi đến email khôi phục đã được xác minh. Đây là một thiết kế minh họa cho hệ thống có mật khẩu cục bộ; tài khoản đặc quyền hoặc có yêu cầu bảo đảm cao có thể cần thêm bằng chứng trước khi được thay credential.
+The example below uses a link sent to a verified recovery email. This is an illustrative design for a system with local passwords; privileged accounts or accounts with high assurance requirements may need additional evidence before changing credentials.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant I as Dịch vụ IAM
-    participant D as Kho credential
-    participant M as Kênh email
-    U->>I: Gửi yêu cầu quên mật khẩu
-    I-->>U: Phản hồi chung
-    I->>D: Kiểm tra điều kiện, lưu digest token
-    I->>M: Gửi liên kết tới địa chỉ đã xác minh
-    M-->>U: Email hướng dẫn đặt lại
-    U->>I: Mở trang và nhập mật khẩu mới
-    I->>D: Kiểm tra token, phiên bản và thời hạn
-    I->>D: Giao dịch thay verifier và tiêu thụ token
-    I->>D: Vô hiệu hóa credential/phiên theo chính sách
-    I-->>U: Xác nhận, yêu cầu đăng nhập bình thường
-    I->>M: Thông báo mật khẩu đã được đặt lại
+    participant U as User
+    participant I as IAM Service
+    participant D as Credential Store
+    participant M as Email Channel
+    U->>I: Submit forgot-password request
+    I-->>U: Generic response
+    I->>D: Check conditions, store token digest
+    I->>M: Send link to verified address
+    M-->>U: Password reset instruction email
+    U->>I: Open page and enter new password
+    I->>D: Check token, versions, and expiration
+    I->>D: Transaction to replace verifier and consume token
+    I->>D: Invalidate credentials/sessions per policy
+    I-->>U: Confirmation, require normal sign-in
+    I->>M: Notify that password has been reset
 ```
 
-### 3.1. Tiếp nhận yêu cầu
+### 3.1. Receiving the Request
 
-Sau khi kiểm tra định dạng và giới hạn lưu lượng, trả thông báo như:
+After checking format and rate limits, return a message such as:
 
-> Nếu thông tin phù hợp với một tài khoản có thể khôi phục, chúng tôi sẽ gửi hướng dẫn đến kênh đã đăng ký.
+> If the information matches a recoverable account, we will send instructions to the registered channel.
 
-Thông báo này áp dụng cho cả email có và không có tài khoản. Không trả riêng “email chưa đăng ký”, “tài khoản đã khóa” hoặc “người dùng thuộc tenant khác”. Thời gian phản hồi và hành vi của hàng đợi cũng cần được thiết kế để hạn chế lộ thông tin, không chỉ thay nội dung văn bản.
+This message applies to both emails with and without accounts. Do not return distinct messages like "email not registered," "account locked," or "user belongs to another tenant." Response timing and queue behavior must also be designed to limit information leakage, not merely changing the text wording.
 
-### 3.2. Xác định đúng tài khoản và kênh
+### 3.2. Identifying the Right Account and Channel
 
-Tra cứu trong đúng tenant hoặc miền danh tính. Chỉ gửi đến địa chỉ đã được đăng ký và xác minh theo quy trình của hệ thống. Không nhận thêm một trường `sendResetTo` tùy ý rồi dùng nó thay cho địa chỉ trong hồ sơ.
+Look up within the exact tenant or identity domain. Send only to an address already registered and verified according to the system's process. Do not accept an arbitrary `sendResetTo` field and use it instead of the address on file.
 
-Việc phát hành token cần gắn với trạng thái hiện tại của credential và cấu hình khôi phục. Nếu người dùng đổi địa chỉ khôi phục sau đó, token phát hành cho cấu hình cũ phải được đánh giá lại hoặc vô hiệu hóa theo chính sách.
+Token issuance must bind to the current state of the credential and recovery configuration. If the user later changes their recovery address, tokens issued for the old configuration must be re-evaluated or invalidated per policy.
 
-### 3.3. Hoàn tất thay đổi
+### 3.3. Completing the Change
 
-Chỉ khi bằng chứng hợp lệ và các điều kiện tài khoản được thỏa mãn, hệ thống mới tạo verifier mật khẩu mới, tiêu thụ token và cập nhật trạng thái phiên. Sau đó người dùng đăng nhập bằng luồng thông thường, bao gồm MFA nếu tài khoản yêu cầu.
+Only when proof is valid and account conditions are satisfied does the system create the new password verifier, consume the token, and update session state. Afterward, the user signs in via the normal flow, including MFA if the account requires it.
 
-OWASP khuyến nghị token có thời hạn, dùng một lần, phản hồi yêu cầu nhất quán và đăng nhập lại theo luồng thường sau reset. Xem [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends time-limited, single-use tokens, consistent request responses, and normal re-login after reset. See [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-## 4. Thiết kế reset token
+## 4. Reset Token Design
 
-### 4.1. Độ ngẫu nhiên và thời hạn
+### 4.1. Randomness and Lifetime
 
-Một lựa chọn minh họa là sinh 32 byte bằng nguồn ngẫu nhiên mật mã rồi mã hóa Base64 URL-safe không padding. Token này có 256 bit ngẫu nhiên nếu nguồn sinh và cách xử lý đúng. Không tạo token từ timestamp, account ID, bộ đếm hoặc một chuỗi có thể đoán trước.
+An illustrative choice is generating 32 bytes from a cryptographic random source and encoding with URL-safe Base64 without padding. This token has 256 bits of randomness if the generation source and handling are proper. Never generate tokens from timestamps, account IDs, counters, or predictable strings.
 
-Có thể chọn thời hạn 15 phút cho một sản phẩm cụ thể sau khi cân nhắc độ trễ email và rủi ro. Đây là ví dụ chính sách, không phải thời hạn bắt buộc cho mọi hệ thống. Máy chủ quyết định thời điểm hết hạn; đồng hồ trên trình duyệt chỉ phục vụ hiển thị.
+A 15-minute lifetime may be chosen for a specific product after weighing email latency and risk. This is a policy example, not a mandatory lifetime for every system. The server decides expiration time; browser clocks are only for display.
 
-Điều kiện hợp lệ có thể diễn đạt như sau:
+Validity conditions can be expressed as follows:
 
 ```text
 purpose == PASSWORD_RESET
-AND token thuộc đúng account và tenant
+AND token belongs to the right account and tenant
 AND consumed_at IS NULL
 AND revoked_at IS NULL
-AND thời_gian_máy_chủ < expires_at
+AND server_time < expires_at
 AND issued_credential_version == account.credential_version
 AND issued_recovery_version == account.recovery_version
-AND các bằng chứng bổ sung đã được đáp ứng
+AND additional proofs have been satisfied
 ```
 
-Không sử dụng token xác minh email hoặc token đăng nhập như reset token chỉ vì chúng cùng có dạng chuỗi ngẫu nhiên. Mục đích sử dụng là một phần của việc cấp quyền.
+Do not use an email verification token or login token as a reset token merely because they share a random-string shape. Intended purpose is part of authorization.
 
-### 4.2. Lưu digest thay vì token bản rõ
+### 4.2. Storing Digests Instead of Plaintext Tokens
 
-Đối với token dài, ngẫu nhiên và khó đoán, có thể lưu digest SHA-256 của token thay vì bản rõ. Khi người dùng gửi token, máy chủ tính lại digest để tra bản ghi.
+For long, random, hard-to-guess tokens, a SHA-256 digest of the token can be stored instead of plaintext. When the user submits the token, the server recomputes the digest to look up the record.
 
-Điều này khác với băm mật khẩu: mật khẩu do con người chọn thường có entropy thấp và cần password KDF có chi phí phù hợp. Token 256 bit ngẫu nhiên không có cùng không gian đoán nhỏ, nên một digest nhanh có thể phù hợp để nhận diện token mà không giữ bearer secret trong bảng reset.
+This differs from password hashing: human-chosen passwords typically have low entropy and need a password KDF with appropriate cost. A random 256-bit token does not have the same small guessing space, so a fast digest can be suitable for identifying the token without retaining a bearer secret in the reset table.
 
-Không áp dụng lập luận này cho mã OTP sáu chữ số. Sáu chữ số chỉ có một triệu khả năng; nếu chỉ lưu SHA-256, người có database có thể thử hết không gian nhỏ đó. Mã ngắn cần mô hình bảo vệ lưu trữ, hạn dùng và giới hạn số lần thử phù hợp, có thể sử dụng phép kiểm tra có khóa do máy chủ quản lý.
+Do not apply this argument to a six-digit OTP code. Six digits have only one million possibilities; if only SHA-256 is stored, anyone with the database can exhaust that small space. Short codes require an appropriate storage protection model, expiry, and attempt limits, potentially using a keyed check managed by the server.
 
-### 4.3. Dữ liệu tối thiểu
+### 4.3. Minimal Data
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `id` | Định danh nội bộ để kiểm toán, không thay token |
-| `token_digest` | Digest có unique index để tra cứu |
-| `tenant_id`, `account_id` | Chủ thể duy nhất được phép thay mật khẩu |
-| `purpose` | Phân biệt reset với các hành động khác |
-| `issued_at`, `expires_at` | Vòng đời theo thời gian máy chủ |
-| `issued_credential_version` | Ràng buộc với phiên bản credential lúc phát hành |
-| `issued_recovery_version` | Ràng buộc với cấu hình kênh/bằng chứng khôi phục |
-| `consumed_at`, `revoked_at` | Trạng thái đã dùng hoặc đã thu hồi |
+| `id` | Internal identifier for auditing, does not replace token |
+| `token_digest` | Digest with unique index for lookup |
+| `tenant_id`, `account_id` | The sole subject allowed to change the password |
+| `purpose` | Distinguishes reset from other actions |
+| `issued_at`, `expires_at` | Lifecycle according to server time |
+| `issued_credential_version` | Binding to credential version at issuance |
+| `issued_recovery_version` | Binding to recovery channel/proof configuration |
+| `consumed_at`, `revoked_at` | Used or revoked state |
 
-Nếu cho phép nhiều liên kết chưa hết hạn cùng tồn tại, giới hạn số lượng và quy định rõ liên kết nào được dùng. Khi một lần reset thành công, vô hiệu hóa các yêu cầu còn lại cho cùng mục đích. Không cần đổi mật khẩu hoặc thu hồi phiên chỉ vì một người bất kỳ gửi yêu cầu reset.
+If multiple unexpired links are allowed to coexist, cap the count and specify clearly which link may be used. When a reset succeeds, invalidate remaining requests for the same purpose. There is no need to change the password or revoke sessions merely because someone submitted a reset request.
 
-### 4.4. Trạng thái vòng đời
+### 4.4. Lifecycle States
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Issued: Phát hành
-    Issued --> Consumed: Reset hoàn tất trong giao dịch
-    Issued --> Expired: Quá thời hạn
-    Issued --> Revoked: Credential hoặc điều kiện bị thu hồi
+    [*] --> Issued: Issued
+    Issued --> Consumed: Reset completed in transaction
+    Issued --> Expired: Past expiration
+    Issued --> Revoked: Credential or condition revoked
     Consumed --> [*]
     Expired --> [*]
     Revoked --> [*]
 ```
 
-`Expired` có thể là trạng thái suy ra từ thời gian, không bắt buộc có một job chuyển cờ đúng từng giây. Việc kiểm tra hạn dùng phải diễn ra ở endpoint hoàn tất, kể cả khi tác vụ dọn bản ghi chưa chạy.
+`Expired` can be a time-derived state without requiring a job flipping flags to the exact second. Expiration checks must occur at the completion endpoint even if cleanup tasks have not yet run.
 
-JWT có chữ ký không tự giải quyết yêu cầu dùng một lần. Nếu cần ngăn replay trước thời điểm hết hạn, vẫn cần trạng thái như token ID đã dùng hoặc phiên bản credential có thể thay đổi trên máy chủ. Với luồng đơn giản, token opaque và bản ghi server thường dễ kiểm soát hơn.
+Signed JWTs do not by themselves solve the single-use requirement. If replay before expiration must be prevented, server-side state such as used token IDs or mutable credential versions is still needed. For straightforward flows, opaque tokens and server records are often easier to control.
 
-## 5. Ví dụ Java: sinh token và tính digest
+## 5. Java Example: Generating Tokens and Computing Digests
 
-Đoạn mã sau minh họa riêng phần token. Nó không gửi email, không xác minh quyền recovery và không thay mật khẩu. Base64 chỉ là cách biểu diễn byte, không phải mã hóa bí mật.
+The following snippet illustrates only the token portion. It does not send email, verify recovery authority, or change passwords. Base64 is merely a byte representation, not secret encryption.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -198,37 +198,37 @@ public final class PasswordResetToken {
 }
 ```
 
-`SecureRandom` cung cấp nguồn sinh số ngẫu nhiên mật mã, còn `Base64.getUrlEncoder()` dùng bảng ký tự thích hợp cho URL. Tham khảo [Java SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html) và [Java Base64](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.html).
+`SecureRandom` provides a cryptographic random generator, while `Base64.getUrlEncoder()` uses a URL-safe alphabet. See [Java SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html) and [Java Base64](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.html).
 
-Việc mã hóa lại để kiểm tra tính canonical giúp cùng một dãy byte không được chấp nhận dưới nhiều cách viết khác nhau. Prefix `password-reset:v1:` phân biệt miền sử dụng của digest; nó không phải pepper hoặc secret. Tầng dữ liệu vẫn phải kiểm tra trường `purpose` và chủ thể liên quan.
+Re-encoding to check canonical form ensures the same byte sequence is not accepted under multiple spellings. The prefix `password-reset:v1:` separates the digest's usage domain; it is not a pepper or secret. The data layer must still verify the `purpose` field and related subject.
 
-Khi phát hành, ứng dụng tạo token, lưu digest và metadata rồi gửi bản rõ cho đúng kênh nhận. Không ghi token vào log hoặc `toString()` của đối tượng dùng chung. Nếu hệ thống gửi email qua hàng đợi cần giữ token trong payload, payload đó là dữ liệu bí mật: cần giới hạn người đọc, bảo vệ lưu trữ và giữ trong thời gian ngắn. Không coi mọi hàng đợi hoặc dead-letter queue là vùng log an toàn.
+When issuing, the application generates the token, saves the digest and metadata, and sends the plaintext to the proper receiving channel. Never log the token or include it in a shared object's `toString()`. If the email-sending system uses a queue requiring the token in the payload, that payload is secret data: restrict readers, protect storage, and retain briefly. Do not treat arbitrary queues or dead-letter queues as safe logging zones.
 
-Giới hạn chuỗi trước khi decode giúp tránh cấp phát theo một đầu vào tùy ý. Lỗi định dạng được chuyển thành phản hồi reset không hợp lệ tại tầng dịch vụ, không trả stack trace cho client.
+Checking string bounds before decoding avoids allocating for arbitrary input. Format errors are translated into an invalid-reset response at the service layer without returning stack traces to the client.
 
-## 6. Token dùng một lần phải được thực thi bằng giao dịch
+## 6. Single-Use Tokens Must Be Enforced Transactionally
 
-### 6.1. Vì sao kiểm tra rồi mới cập nhật có thể sai?
+### 6.1. Why Check-Then-Update Can Fail
 
-Giả sử request A và B cùng mang token T:
+Suppose requests A and B both carry token T:
 
 ```text
-A: đọc T → chưa dùng
-B: đọc T → chưa dùng
-A: ghi mật khẩu P1
-B: ghi mật khẩu P2
-A và B: đều đánh dấu T đã dùng, đều trả thành công
+A: reads T → unused
+B: reads T → unused
+A: writes password P1
+B: writes password P2
+A and B: both mark T used, both return success
 ```
 
-Mỗi request đều “đã kiểm tra token”, nhưng tính dùng một lần bị phá vỡ do khoảng trống giữa đọc và ghi. Cần làm cho việc tiêu thụ token và thay credential cùng thành công hoặc cùng thất bại.
+Both requests "checked the token," yet single-use is broken by the gap between reading and writing. Token consumption and credential replacement must succeed together or fail together.
 
-### 6.2. Một trình tự xử lý có kiểm soát
+### 6.2. A Controlled Processing Sequence
 
-Trước giao dịch ghi, kiểm tra kích thước đầu vào, định dạng token, giới hạn lưu lượng và chính sách mật khẩu mới. Có thể tra token sơ bộ để loại yêu cầu không hợp lệ trước khi chạy password KDF tốn tài nguyên. Tạo verifier mới ngoài vùng khóa dài, rồi **kiểm tra lại toàn bộ điều kiện** trong giao dịch trước khi cập nhật.
+Before the write transaction, check input size, token format, rate limits, and new-password policy. A preliminary token lookup can reject invalid requests before running the costly password KDF. Create the new verifier outside long lock scopes, then **re-check all conditions** inside the transaction before updating.
 
-Trong giao dịch, một thiết kế có thể khóa hàng credential của tài khoản trước, sau đó tiêu thụ token có điều kiện. Mọi đường đổi mật khẩu và cập nhật cấu hình recovery phải dùng quy tắc khóa/phiên bản tương thích. Điều này còn ngăn hai token khác nhau cùng thay mật khẩu một cách không kiểm soát.
+Inside the transaction, one design may lock the account's credential row first, then conditionally consume the token. Every password-change path and recovery-configuration update must use compatible locking/versioning rules. This also prevents two different tokens from changing the password simultaneously in an uncontrolled way.
 
-SQL dưới đây minh họa ý tưởng với PostgreSQL. Các tham số đến từ dịch vụ đã định vị chủ thể bằng token; không lấy `account_id` từ một trường client rồi tin vô điều kiện.
+The SQL below illustrates the idea with PostgreSQL. Parameters come from the service having located the subject via the token; never take `account_id` from a client field and trust it unconditionally.
 
 ```sql
 BEGIN;
@@ -238,7 +238,7 @@ FROM account_credentials
 WHERE tenant_id = :tenant_id AND account_id = :account_id
 FOR UPDATE;
 
--- Dịch vụ kiểm tra account còn đủ điều kiện và lấy hai phiên bản đã khóa.
+-- Service checks account eligibility and reads both locked versions.
 UPDATE password_reset_requests
 SET consumed_at = clock_timestamp()
 WHERE token_digest = :token_digest
@@ -252,7 +252,7 @@ WHERE token_digest = :token_digest
   AND issued_recovery_version = :locked_recovery_version
 RETURNING id;
 
--- Bắt buộc nhận đúng một hàng; nếu không, ROLLBACK và từ chối.
+-- Must return exactly one row; otherwise ROLLBACK and reject.
 UPDATE account_credentials
 SET password_verifier = :new_password_verifier,
     credential_version = credential_version + 1,
@@ -261,7 +261,7 @@ SET password_verifier = :new_password_verifier,
 WHERE tenant_id = :tenant_id AND account_id = :account_id
   AND credential_version = :locked_credential_version;
 
--- Bắt buộc cập nhật đúng một hàng; lỗi ở bất kỳ bước nào phải ROLLBACK.
+-- Must update exactly one row; failure at any step must ROLLBACK.
 UPDATE password_reset_requests
 SET revoked_at = clock_timestamp()
 WHERE tenant_id = :tenant_id AND account_id = :account_id
@@ -274,23 +274,23 @@ VALUES (:tenant_id, :account_id, 'PASSWORD_RESET_COMPLETED');
 COMMIT;
 ```
 
-Đây là đoạn minh họa có các kiểm tra do tầng dịch vụ thực hiện, không phải script độc lập có thể chạy nguyên vẹn để có một reset endpoint. Những bằng chứng bổ sung, điều kiện trạng thái tài khoản và ràng buộc dữ liệu phải được kiểm tra trong triển khai thật.
+This is an illustrative snippet assuming checks performed by the service layer, not a standalone script runnable verbatim to yield a reset endpoint. Additional evidence, account status conditions, and data constraints must be verified in real implementations.
 
-`FOR UPDATE` giữ khóa hàng đến khi giao dịch kết thúc, giúp tuần tự hóa các thao tác cập nhật theo cùng quy ước. Tính đúng còn phụ thuộc vào isolation level, cách xử lý lỗi và thứ tự khóa; xem [PostgreSQL — Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
+`FOR UPDATE` holds row locks until the transaction ends, serializing updates under the same convention. Correctness also depends on isolation level, error handling, and lock ordering; see [PostgreSQL — Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
 
-Ví dụ sử dụng `clock_timestamp()` để kiểm tra thời gian thực tế tại thời điểm thực thi sau khi chờ khóa. Không vô tình dùng thời điểm bắt đầu một giao dịch kéo dài rồi chấp nhận token đã hết hạn trong lúc chờ.
+The example uses `clock_timestamp()` to check actual time at execution after waiting for locks. Avoid accidentally using the start time of a long-running transaction and accepting a token that expired while waiting.
 
-Nếu ghi verifier thất bại, việc đánh dấu token đã dùng cũng phải rollback. Chỉ trả thành công sau commit. Email thông báo có thể được gửi từ outbox sau commit, giúp lỗi gửi mail không làm rơi mất sự kiện đã thay đổi credential.
+If writing the verifier fails, marking the token used must also roll back. Return success only after commit. Notification emails can be sent from the outbox after commit, ensuring mail-sending errors do not drop the credential-change event.
 
-### 6.3. Khi client không biết giao dịch đã thành công hay chưa
+### 6.3. When the Client Does Not Know Whether the Transaction Succeeded
 
-Nếu mạng đứt sau commit, người dùng có thể nhấn gửi lại. Request lặp phải thất bại theo trạng thái token đã dùng và không được đổi mật khẩu lần thứ hai. Giao diện có thể hướng dẫn đăng nhập bằng mật khẩu vừa chọn hoặc xin liên kết mới, thay vì khuyến khích tiếp tục gửi token cũ.
+If the network drops after commit, the user may hit submit again. The repeated request must fail per the used-token state and must not change the password a second time. The UI can guide signing in with the newly chosen password or requesting a new link, rather than encouraging continued submission of the old token.
 
-Nếu cần trải nghiệm idempotent chi tiết hơn, phải thiết kế định danh thao tác và phản hồi phù hợp. Không giải quyết bằng cách cho phép token đã tiêu thụ được sử dụng lại.
+If a more granular idempotent experience is needed, design an appropriate operation identifier and response. Never solve it by allowing a consumed token to be reused.
 
-## 7. Thiết kế HTTP và bảo vệ liên kết reset
+## 7. HTTP Design and Protecting Reset Links
 
-Một API minh họa có thể gồm:
+An illustrative API may include:
 
 ```http
 POST /auth/password-reset/requests
@@ -303,123 +303,123 @@ Content-Type: application/json
 HTTP/1.1 202 Accepted
 Cache-Control: no-store
 
-{"message":"Nếu thông tin phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký."}
+{"message":"If the information matches, instructions will be sent via the registered channel."}
 ```
 
 ```http
 POST /auth/password-reset/complete
 Content-Type: application/json
 
-{"token":"<reset-token>","newPassword":"<mật-khẩu-mới>"}
+{"token":"<reset-token>","newPassword":"<new-password>"}
 ```
 
-Mã `202` ở ví dụ thể hiện việc tiếp nhận yêu cầu, không chứng minh có tài khoản hoặc email đã được gửi thành công. Lỗi hạ tầng gửi mail cần được theo dõi nội bộ mà không biến thành kênh dò tài khoản.
+Code `202` in the example indicates accepting the request, not proving an account exists or that email was sent successfully. Mail-infrastructure failures must be monitored internally without turning into an account-enumeration channel.
 
-### 7.1. Tạo đúng URL
+### 7.1. Constructing the Right URL
 
-Dùng origin HTTPS từ cấu hình tin cậy hoặc miền tenant đã được xác minh. Không ghép link từ `Host`, `Forwarded` hoặc `X-Forwarded-Host` do request cung cấp mà chưa có kiểm soát tin cậy. Một link hợp lệ gửi đến email thật vẫn nguy hiểm nếu nó dẫn đến máy chủ của đối thủ.
+Use an HTTPS origin from trusted configuration or verified tenant domains. Never assemble links from request-supplied `Host`, `Forwarded`, or `X-Forwarded-Host` headers without trust controls. A valid link sent to a real email is still dangerous if it points to an adversary's server.
 
 ```text
 https://identity.example.test/password-reset?token=<token>
 ```
 
-Không nhận `returnUrl` tùy ý để chuyển tiếp người dùng và token đến một origin khác. Nếu cần quay về ứng dụng, dùng danh sách đích được phép và không đính kèm reset token vào URL đích. OWASP nêu rõ rủi ro tạo link từ Host header trong [hướng dẫn URL token](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#url-tokens).
+Do not accept an arbitrary `returnUrl` to forward the user and token to another origin. If returning to the app is needed, use an allowlist of destinations and do not append the reset token to the destination URL. OWASP highlights the risk of constructing links from Host headers in [URL token guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#url-tokens).
 
-### 7.2. Mở liên kết không đồng nghĩa thay mật khẩu
+### 7.2. Opening a Link Does Not Mean Changing the Password
 
-Email gateway có thể tự mở liên kết để quét. Vì vậy, `GET` hiển thị trang không được đổi mật khẩu hoặc tiêu thụ quyền reset cuối cùng chỉ vì URL được truy cập. Bước thay đổi phải yêu cầu một thao tác chủ động như gửi biểu mẫu bằng `POST` và thỏa mãn các kiểm tra liên quan.
+Email gateways may automatically open links for scanning. Therefore, a `GET` displaying the page must not change the password or consume the final reset right merely because the URL was visited. The change step must require an intentional action such as a `POST` form submission and satisfy related checks.
 
-Có thể đổi token trong link thành một phiên recovery ngắn hạn, có phạm vi chỉ đặt lại mật khẩu. Khi đó việc đổi token và tạo phiên phải được thiết kế tránh replay; phiên recovery không phải phiên đăng nhập thông thường. Nếu trang dùng cookie, cần kiểm soát CSRF, thuộc tính cookie và session fixation theo mô hình triển khai.
+The link token may be exchanged for a short-lived recovery session scoped solely to password reset. In that case, token exchange and session creation must be designed against replay; a recovery session is not a regular login session. If the page uses cookies, CSRF, cookie attributes, and session fixation controls per deployment model are required.
 
-### 7.3. Hạn chế token rời khỏi trang
+### 7.3. Limiting Token Leakage Off the Page
 
-Trang reset nên trả các header phù hợp, ví dụ:
+The reset page should return appropriate headers, for example:
 
 ```http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ```
 
-Không tải công cụ phân tích, quảng cáo hoặc nội dung bên thứ ba không cần thiết trên trang chứa token. Rà soát việc ghi URL tại reverse proxy, CDN, APM và công cụ ghi lại phiên trình duyệt; chuyển token sang POST không tự xóa bản sao trong log URL ban đầu.
+Do not load analytics, ads, or unnecessary third-party content on pages containing the token. Audit URL logging across reverse proxies, CDNs, APM, and browser session-replay tools; moving the token into POST does not automatically erase copies in initial URL logs.
 
-Frontend có thể bỏ token khỏi thanh địa chỉ sau khi tiếp nhận an toàn bằng cơ chế lịch sử trình duyệt. Thao tác này giảm một số dấu vết về sau nhưng không thu hồi token đã bị một thành phần khác ghi lại. Thiết kế vẫn cần hạn dùng, dùng một lần và kiểm soát truy cập.
+The frontend may remove the token from the address bar after safe ingestion using browser history APIs. This reduces some downstream traces yet does not revoke a token already logged by another component. Designs still need expiration, single use, and access controls.
 
-## 8. Chống dò tài khoản và lạm dụng dịch vụ
+## 8. Anti-Enumeration and Service Abuse Prevention
 
-Phản hồi chung chỉ giải quyết một phần account enumeration. Sự khác nhau về status code, thời gian, kích thước phản hồi hoặc cách áp dụng quota cũng có thể tiết lộ tài khoản.
+Generic responses solve only part of account enumeration. Differences in status codes, timing, response sizes, or quota application can also reveal accounts.
 
-Ví dụ, endpoint trả sau 10 ms cho email không tồn tại nhưng chờ dịch vụ mail 800 ms cho email có tài khoản vẫn lộ tín hiệu dù văn bản giống nhau. Một thiết kế có thể tách xử lý email khỏi phản hồi HTTP bằng hàng đợi có giới hạn. Không coi việc thêm một khoảng sleep cố định là bằng chứng đã loại bỏ mọi kênh thời gian.
+For example, an endpoint returning in 10 ms for non-existent emails while waiting 800 ms on the mail service for existing emails still leaks a signal despite identical text. One design decouples email processing from the HTTP response via a bounded queue. Do not treat adding a fixed sleep as proof that all timing channels have been eliminated.
 
-Giới hạn lưu lượng cần xét nhiều chiều:
+Rate limiting must consider multiple dimensions:
 
-- Theo nguồn truy cập và dấu hiệu tự động hóa để hạn chế bot.
-- Theo định danh được yêu cầu và kênh nhận để tránh gửi mail dồn dập.
-- Theo toàn hệ thống hoặc tenant để bảo vệ dung lượng dịch vụ gửi mail.
-- Theo thử token hoặc recovery code để giảm đoán trực tuyến.
+- By traffic source and automation signals to curb bots.
+- By requested identifier and receiving channel to avoid mail flooding.
+- System-wide or per tenant to protect mail-service capacity.
+- By token or recovery-code attempts to curb online guessing.
 
-Đừng khóa tài khoản chỉ vì nhiều yêu cầu “quên mật khẩu”: đối thủ có thể gây từ chối dịch vụ cho người dùng. Tương tự, việc luôn hủy mọi link trước đó mỗi khi nhận yêu cầu mới có thể khiến chủ tài khoản không bao giờ kịp dùng email của mình. Cần một chính sách giới hạn/cooldown và vòng đời link rõ ràng.
+Never lock an account merely due to many "forgot password" requests: adversaries can cause denial of service for users. Likewise, always canceling all prior links upon every new request can prevent the account owner from ever using their email in time. Clear rate-limit/cooldown policies and link lifecycles are needed.
 
-Không chạy password KDF cho mọi chuỗi token rác. Kiểm tra định dạng, giới hạn lưu lượng và tra trạng thái token trước, rồi mới thực hiện phần tốn tài nguyên. Sau khi tính verifier mới, vẫn phải kiểm tra lại token trong giao dịch để xử lý hết hạn hoặc cập nhật đồng thời.
+Do not run the password KDF for every junk token string. Validate format, rate limits, and token state first, then execute resource-heavy work. After computing the new verifier, still re-verify the token inside the transaction to handle expiration or concurrent updates.
 
-CAPTCHA hoặc thử thách bổ sung có thể phục vụ chống lạm dụng theo rủi ro, nhưng không phải bằng chứng sở hữu tài khoản. Người vượt CAPTCHA vẫn phải cung cấp bằng chứng reset hợp lệ.
+CAPTCHA or additional challenges can serve risk-based anti-abuse, yet are not proof of account ownership. Anyone passing CAPTCHA must still provide valid reset proof.
 
-## 9. Chính sách mật khẩu mới và điều kiện hoàn tất
+## 9. New Password Policy and Completion Conditions
 
-Mật khẩu mới đi qua cùng chính sách và encoder như khi tạo/đổi mật khẩu thông thường. Không xây một bộ kiểm tra yếu hơn chỉ dành cho reset. Giới hạn đầu vào phải nhất quán, không cắt im lặng, và cần hỗ trợ cách nhập/mã hóa ký tự đã chọn của hệ thống.
+The new password passes through the same policy and encoder as during normal account creation or password change. Do not build a weaker validator solely for resets. Input limits must be consistent, without silent truncation, and support the system's chosen character input/encoding rules.
 
-Mỗi lần tạo verifier mới phải dùng salt mới và cấu hình hashing hiện hành. Không lưu mật khẩu tạm trong database hoặc gửi mật khẩu mới qua email để người dùng “xác nhận lại”. Việc nhập hai lần ở UI giúp giảm lỗi gõ, không thay thế bằng chứng khôi phục.
+Every new verifier creation must use a fresh salt and current hashing configuration. Never store temporary passwords in the database or send new passwords via email for the user to "confirm again." Typing twice in the UI reduces typos and does not replace recovery proof.
 
-Nếu phải xác minh thêm MFA hoặc có thời gian chờ với tài khoản nhạy cảm, token email hợp lệ chỉ mở bước tiếp theo. Quyền thay đổi credential chỉ được thực hiện khi toàn bộ bằng chứng bắt buộc đã đạt và được ràng buộc với cùng tài khoản, mục đích và thao tác.
+If additional MFA verification or a waiting period is required for sensitive accounts, a valid email token only unlocks the next step. Authority to change the credential is exercised only when all mandatory proof is satisfied and bound to the same account, purpose, and operation.
 
-Tài khoản bị đình chỉ, bị xóa hoặc đã chuyển sang chỉ dùng SSO không được tự phục hồi quyền hoạt động chỉ vì reset token còn đúng. Đặt lại mật khẩu và mở khóa tài khoản là các quyền khác nhau.
+Suspended accounts, deleted accounts, or accounts switched to SSO-only must not regain active status simply because a reset token is valid. Resetting a password and unlocking an account are distinct permissions.
 
-## 10. Phiên, refresh token và MFA sau reset
+## 10. Sessions, Refresh Tokens, and MFA After Reset
 
-### 10.1. Đổi mật khẩu không tự thu hồi mọi phiên
+### 10.1. Changing a Password Does Not Automatically Revoke Every Session
 
-Một session cookie có thể vẫn trỏ đến phiên hợp lệ sau khi verifier được thay. Access token JWT đã ký cũng không tự mất chữ ký chỉ vì password hash thay đổi. Hệ thống cần quyết định và thực thi chính sách thu hồi.
+A session cookie can still point to a valid session after the verifier is replaced. Signed JWT access tokens also do not lose their signature merely because a password hash changed. The system must decide and enforce a revocation policy.
 
-Trong ví dụ giao dịch, `session_version` được tăng. Cơ chế này chỉ có tác dụng nếu nơi kiểm tra phiên/token đối chiếu phiên bản đó hoặc một trạng thái thu hồi tương đương. Nếu resource server chỉ kiểm chữ ký JWT và không đọc trạng thái, việc tăng version trong database không thu hồi ngay access token đang có.
+In the transaction example, `session_version` is incremented. This mechanism only works if session/token verifiers actually check that version or an equivalent revocation state. If a resource server only verifies JWT signatures and does not read state, incrementing a version in the database does not immediately revoke existing access tokens.
 
-Một phương án có thể kết hợp hủy phiên phía server, thu hồi refresh token và giới hạn thời gian sống của access token. Nếu yêu cầu vô hiệu hóa ngay, cần cơ chế kiểm tra trạng thái phù hợp trên đường truy cập. Khi dùng cache, phải xác định độ trễ lan truyền và cửa sổ token cũ còn được chấp nhận.
+One approach combines canceling server-side sessions, revoking refresh tokens, and bounding access token lifetimes. If immediate invalidation is required, appropriate state checks on the access path are needed. When caching is used, propagation delay and the acceptance window for stale tokens must be determined.
 
-### 10.2. Không biến reset thành bỏ qua MFA
+### 10.2. Do Not Turn Reset into an MFA Bypass
 
-Sau reset, người dùng đăng nhập theo quy trình thông thường. Không tự tắt TOTP, gỡ passkey hoặc phát một phiên có quyền đầy đủ chỉ vì người dùng nhấp link email.
+After reset, the user signs in through the normal process. Never automatically disable TOTP, remove passkeys, or issue a full-privilege session simply because the user clicked an email link.
 
-Nếu người dùng đồng thời mất yếu tố thứ hai, chuyển sang luồng recovery dành cho authenticator đó với bằng chứng thích hợp. Một lần reset mật khẩu không mặc nhiên có thẩm quyền đăng ký lại mọi yếu tố.
+If the user also lost their second factor, route them to the recovery flow for that authenticator with appropriate proof. A single password reset does not implicitly carry authority to re-enroll every factor.
 
-Tài khoản đặc quyền có thể cần bằng chứng mạnh hơn, xác nhận độc lập hoặc thời gian chờ theo phân tích rủi ro. Email reset đơn lẻ không phải căn cứ để tuyên bố đã đáp ứng mọi mức bảo đảm xác thực; các yêu cầu recovery phụ thuộc vào bối cảnh danh tính và AAL áp dụng.
+Privileged accounts may need stronger proof, independent approval, or waiting periods per risk analysis. A single reset email is not grounds to claim all authentication assurance levels are satisfied; recovery requirements depend on the identity context and applicable AAL.
 
-### 10.3. Không sửa quyền nghiệp vụ
+### 10.3. Do Not Alter Business Permissions
 
-Reset thành công thay credential, không tự cấp thêm role RBAC, sửa policy ABAC hoặc kích hoạt lại quyền quản trị đã bị thu hồi. Đường hỗ trợ cũng phải tuân thủ nguyên tắc ít quyền nhất: nhân viên được hỗ trợ recovery không mặc nhiên được xem verifier hay đổi quyền của người dùng.
+A successful reset changes the credential; it does not automatically grant extra RBAC roles, alter ABAC policies, or reactivate revoked administrative rights. Support paths must also obey least privilege: staff assisting recovery do not implicitly get to view verifiers or alter user permissions.
 
-## 11. Tài khoản SSO, email khôi phục và hỗ trợ thủ công
+## 11. SSO Accounts, Recovery Emails, and Manual Support
 
-### Tài khoản xác thực tại IdP
+### Accounts Authenticated at an IdP
 
-Nếu ứng dụng chỉ là relying party của OIDC/SSO và không quản lý mật khẩu cục bộ, việc reset thường thuộc IdP. Không tự tạo một mật khẩu local chỉ vì email OIDC trùng với email người đang yêu cầu recovery; điều đó có thể mở một đường đăng nhập ngoài chính sách tổ chức.
+If the application is only an OIDC/SSO relying party and does not manage local passwords, resets typically belong to the IdP. Never create a local password automatically merely because an OIDC email matches the email requesting recovery; doing so can open a login path outside organizational policy.
 
-Trong môi trường nhiều tenant, ánh xạ email, issuer và subject cần được xử lý đúng. Email là thuộc tính liên hệ, không phải lúc nào cũng là định danh bất biến hoặc duy nhất trên mọi nhà cung cấp.
+In multi-tenant environments, mapping email, issuer, and subject must be handled carefully. Email is a contact attribute, not always an immutable or globally unique identifier across providers.
 
-### Thay đổi kênh khôi phục
+### Changing Recovery Channels
 
-Cho phép thay email khôi phục ngay trên trang “Quên mật khẩu”, rồi gửi token đến email mới, sẽ đảo ngược quan hệ tin cậy. Kênh mới phải được thiết lập bằng luồng thay đổi thông tin có xác thực phù hợp, kèm xác minh và thông báo.
+Allowing a recovery email change right on the "Forgot Password" page and then sending the token to the new email inverts the trust relationship. A new channel must be established through an appropriately authenticated info-change flow with verification and notification.
 
-Một thiết kế dùng `recovery_version` tăng phiên bản khi thay cấu hình recovery nhạy cảm. Token phát hành dưới phiên bản cũ sẽ không còn thỏa điều kiện. Chính sách này cần được áp dụng nhất quán cho cả phát hành, hoàn tất và các thao tác hỗ trợ.
+One design uses `recovery_version` incremented when sensitive recovery configuration changes. Tokens issued under the old version no longer satisfy validity conditions. This policy must apply consistently to issuance, completion, and support actions.
 
-### Help desk và danh tính workload
+### Help Desk and Workload Identities
 
-Nhân viên hỗ trợ nên khởi tạo một quy trình có kiểm toán thay vì chọn mật khẩu mà họ biết rồi gửi qua chat. Các câu hỏi như ngày sinh, tên trường hoặc thông tin công khai không phải bằng chứng mạnh chỉ vì chúng được gọi là “câu hỏi bảo mật”.
+Support staff should initiate an audited process rather than picking a password they know and sending it over chat. Questions like date of birth, school name, or public information are not strong proof merely because they are called "security questions."
 
-Danh tính workload cần cơ chế cấp lại credential, xoay khóa hoặc tái liên kết riêng. Không dùng hộp thư cá nhân của một nhân viên làm đường reset mặc định cho mọi service account có đặc quyền.
+Workload identities need separate credential re-issuance, key rotation, or re-federation mechanisms. Never use an employee's personal mailbox as the default reset path for privileged service accounts.
 
-## 12. Thông báo, kiểm toán và vận hành
+## 12. Notifications, Auditing, and Operations
 
-Sau khi reset hoàn tất, gửi thông báo đến kênh đã được tin cậy, có thời gian sự kiện và cách báo cáo nếu người dùng không thực hiện. Không đính kèm mật khẩu mới, verifier hoặc một liên kết “hoàn tác” có thể tự khôi phục credential cũ chỉ bằng một lần nhấp.
+After reset completes, send a notification to a trusted channel with the event timestamp and how to report if the user did not perform it. Never attach the new password, verifier, or an "undo" link that automatically restores the old credential with a single click.
 
-Log kiểm toán có thể chứa:
+Audit logs may contain:
 
 ```text
 event_type=PASSWORD_RESET_COMPLETED
@@ -430,30 +430,30 @@ credential_version=18
 result=SUCCESS
 ```
 
-Không đưa token, digest token, mật khẩu hoặc toàn bộ request body vào log. Dùng ID nội bộ riêng để liên kết sự kiện. Audit log cần quyền truy cập và thời gian lưu phù hợp vì vẫn chứa dữ liệu danh tính và dấu vết hoạt động.
+Never put tokens, token digests, passwords, or full request bodies into logs. Use separate internal IDs to correlate events. Audit logs require appropriate access permissions and retention periods because they still contain identity data and activity trails.
 
-Các chỉ số vận hành hữu ích gồm số yêu cầu, số email gửi thành công, số lần hoàn tất, số token hết hạn, tỷ lệ bị giới hạn và độ trễ gửi mail. Những thay đổi bất thường có thể chỉ ra bot, lỗi đường gửi thư hoặc việc người dùng gặp khó khăn trong quy trình.
+Useful operational metrics include request volume, email delivery success rate, completion count, expired token count, rate-limited ratio, and mail latency. Unusual shifts can indicate bots, mail-delivery failures, or users struggling in the flow.
 
-Outbox của sự kiện hoàn tất giúp tách việc commit credential khỏi việc gửi thông báo. Worker gửi thông báo cần xử lý lặp theo event ID để retry không tạo một loạt email trùng. Tuy nhiên, việc retry thông báo không được lặp lại thao tác thay mật khẩu.
+An outbox for completion events decouples credential commit from sending notifications. Notification workers must deduplicate by event ID so retries do not generate floods of duplicate emails. However, notification retries must never repeat the password-change operation.
 
-Job dọn dữ liệu có thể xóa bản ghi token hết hạn sau thời gian lưu đã chọn. Việc dọn không thay thế kiểm tra hạn dùng tại endpoint. Nếu có sự cố lộ token, cần có đường thu hồi các token liên quan mà không chờ chúng tự hết hạn.
+Cleanup jobs may delete expired token records after a chosen retention window. Cleanup does not replace expiration checks at the endpoint. If a token-exposure incident occurs, there must be a way to revoke affected tokens without waiting for them to expire naturally.
 
-## 13. Phân tích tình huống và lỗi thiết kế
+## 13. Scenario Analysis and Design Pitfalls
 
-| Tình huống | Kết quả cần có |
+| Scenario | Required Outcome |
 | --- | --- |
-| Một email không có tài khoản yêu cầu reset | Phản hồi chung, không tiết lộ danh tính |
-| Người dùng chỉ mở link do email gateway quét trước | Không tự thay mật khẩu hoặc hoàn tất reset |
-| Token hết hạn trong lúc tính password hash | Kiểm tra cuối giao dịch từ chối và không thay credential |
-| Hai request cùng sử dụng token hợp lệ | Tối đa một giao dịch thay credential thành công |
-| Hai token khác nhau cùng reset một tài khoản | Quy tắc phiên bản/khóa ngăn cập nhật không kiểm soát |
-| Chủ tài khoản đổi mật khẩu trước khi link cũ được dùng | Link cũ bị từ chối theo phiên bản hoặc thu hồi |
-| Database lỗi sau khi đánh dấu token đã dùng | Rollback cả token và thay đổi credential |
-| Email thông báo lỗi sau commit | Credential giữ trạng thái đã đổi, thông báo được retry riêng |
-| Token email hợp lệ nhưng thiếu MFA bắt buộc | Không bỏ qua bằng chứng còn thiếu |
-| Ứng dụng chỉ dùng SSO nhận yêu cầu reset | Theo chính sách IdP, không tự tạo đường mật khẩu local |
-| Token bị gửi đến endpoint thay role | Bị từ chối vì sai mục đích và phạm vi quyền |
+| An email with no account requests a reset | Generic response, no identity disclosure |
+| Only an email gateway scanner opens the link first | Does not automatically change password or complete reset |
+| Token expires while computing the password hash | Final transaction check rejects and does not change credential |
+| Two requests concurrently use the same valid token | At most one credential-change transaction commits |
+| Two different tokens concurrently reset one account | Versioning/locking rules prevent uncontrolled updates |
+| Account owner changes password before old link is used | Old link is rejected by version check or revocation |
+| Database errors after marking token used | Both token and credential changes roll back |
+| Notification email fails after commit | Credential remains in changed state; notification retries separately |
+| Valid email token yet missing required MFA | Do not skip missing proof |
+| SSO-only application receives reset request | Follows IdP policy, does not create a local password path |
+| Token sent to a role-change endpoint | Rejected for wrong purpose and permission scope |
 
-Ví dụ thực hành: một nền tảng đang cho phép link reset có hạn 15 phút, nhưng chỉ đánh dấu token đã dùng sau khi cập nhật mật khẩu bằng một transaction khác. Hệ thống cũng giữ refresh token cũ và tự đăng nhập sau reset.
+Practical exercise: a platform currently allows 15-minute reset links, yet only marks the token used after updating the password in a separate transaction. The system also keeps old refresh tokens and automatically signs users in after reset.
 
-Hãy đề xuất thiết kế thay thế, nêu rõ nơi đặt ranh giới giao dịch, cách chống replay, cách xử lý request đồng thời và chính sách phiên/MFA. Phương án cần giải thích được vì sao người chỉ biết email không gây đổi credential, và vì sao một token đã hoàn tất không thể dùng lại để thay mật khẩu lần nữa.
+Propose an alternative design specifying transaction boundaries, replay prevention, concurrent request handling, and session/MFA policy. The proposal must explain why someone knowing only the email cannot alter the credential, and why a completed token cannot be reused to change the password a second time.

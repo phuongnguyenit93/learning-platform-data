@@ -1,351 +1,351 @@
-# Privacy owner và data owner
+# Privacy owner and data owner
 
-> **Chương:** Vai trò và trách nhiệm  
-> **Phạm vi:** Thiết lập trách nhiệm quản trị quyền riêng tư và dữ liệu trong toàn bộ vòng đời thông tin cá nhân: xác định mục đích, giảm thu thập, minh bạch, căn cứ xử lý, quản lý đồng ý và lựa chọn, phân quyền, chia sẻ, lưu giữ, xóa dữ liệu, giải quyết quyền của chủ thể và đánh giá tác động quyền riêng tư.
+> **Chapter:** Roles and responsibilities  
+> **Scope:** Establishing privacy and data governance accountability across the entire personal data lifecycle: purpose specification, collection minimization, transparency, basis for processing, consent and choice management, access control, sharing, retention, data deletion, fulfilling data subject rights, and privacy impact assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **Privacy Owner** và **Data Owner** là những vai trò quản trị nội bộ gì, có trách nhiệm ra sao và tại sao không nên gộp chúng vào một chức danh mơ hồ.
-2. Phân biệt vai trò quản trị nội bộ với **controller/processor**, người phụ trách bảo vệ dữ liệu (**DPO**, nếu có) và các vai trò Data Steward, Data Custodian, Product Owner, Security, Legal và Vendor Owner.
-3. Thiết kế một **RACI** rõ ràng từ việc tạo mục đích xử lý đến xóa dữ liệu, không để một quyết định nhạy cảm “không ai sở hữu”.
-4. Phân công **quyền quyết định, quyền yêu cầu giải trình, nghĩa vụ tư vấn và cơ chế escalation**, đặc biệt khi Privacy Owner và Data Owner bất đồng.
-5. Kết nối trách nhiệm với **data catalog, processing register, purpose-to-field mapping, retention policy, sharing register, consent notice, DSAR và PIA/DPIA**.
-6. Tạo metadata, workflow và kiểm soát kỹ thuật để không triển khai một hoạt động mới khi thiếu owner, mục đích hoặc đánh giá bắt buộc.
-7. Đánh giá chất lượng quản trị bằng bằng chứng về **quyết định và hành vi hệ thống thật**, không chỉ dựa vào việc một cột `owner` có giá trị.
-8. Xử lý các tình huống thực tế như thay vendor, thay mục đích, yêu cầu xóa, dữ liệu bị lộ, thay nhân sự hoặc tổ chức có quy mô nhỏ.
+1. Explain what internal governance roles **Privacy Owner** and **Data Owner** are, what responsibilities they carry, and why they should not be collapsed into a vague single title.
+2. Distinguish internal governance roles from **controller/processor**, the Data Protection Officer (**DPO**, where applicable), and the roles of Data Steward, Data Custodian, Product Owner, Security, Legal, and Vendor Owner.
+3. Design a clear **RACI** from creating a processing purpose to data deletion, leaving no sensitive decision “unowned”.
+4. Assign **decision rights, accountability, consultation duties, and escalation mechanisms**, especially when the Privacy Owner and Data Owner disagree.
+5. Connect responsibilities to the **data catalog, processing register, purpose-to-field mapping, retention policy, sharing register, consent notice, DSAR, and PIA/DPIA**.
+6. Create metadata, workflows, and technical controls so that a new activity is not deployed when an owner, purpose, or mandatory assessment is missing.
+7. Evaluate governance quality using evidence of **decisions and actual system behavior**, not merely whether an `owner` column has a value.
+8. Handle practical scenarios such as changing a vendor, changing a purpose, deletion requests, data exposure, staff turnover, or small-scale organizations.
 
-## 1. Câu hỏi khởi đầu: “Ai chịu trách nhiệm cho dữ liệu này?”
+## 1. Opening Question: “Who is responsible for this data?”
 
-Một nhóm phát triển ứng dụng đặt vé có email người mua, lịch sử đăng ký, số điện thoại tùy chọn, log đăng nhập và các sự kiện phân tích. Product muốn thêm SDK quảng cáo, Engineering muốn gửi toàn bộ JSON vì triển khai nhanh, Marketing muốn giữ dữ liệu vô thời hạn, còn Security hỏi quyền truy cập đã đủ chặt chưa.
+A team developing a ticketing application holds buyer emails, registration history, optional phone numbers, login logs, and analytics events. Product wants to add an advertising SDK, Engineering wants to send the entire JSON payload for fast delivery, Marketing wants to retain data indefinitely, while Security asks whether access controls are tight enough.
 
-Từng nhóm đều có lý do và chuyên môn riêng. Nhưng ai sẽ trả lời:
+Each group has its own rationale and expertise. Yet who will answer:
 
-- **Vì sao** hoạt động mới cần sử dụng dữ liệu?
-- **Trường nào** thật sự cần, loại nào phải bỏ?
-- **Điều kiện pháp lý và yêu cầu minh bạch** đã được đánh giá chưa?
-- **Ai được phê duyệt** việc chia sẻ cho đối tác mới?
-- **Bao lâu** dữ liệu được lưu, ai kiểm tra xóa đúng hạn?
-- Nếu cá nhân yêu cầu truy cập, sửa, xóa hoặc rút đồng ý, **ai điều phối**?
-- Nếu Privacy và Business bất đồng, **ai có quyền quyết định và giới hạn gì**?
+- **Why** does the new activity need to use the data?
+- **Which fields** are genuinely needed, and which types must be dropped?
+- Have **legal conditions and transparency requirements** been assessed?
+- **Who is authorized to approve** sharing with a new partner?
+- **How long** is data retained, and who verifies timely deletion?
+- If an individual requests access, rectification, deletion, or withdrawal of consent, **who coordinates**?
+- If Privacy and Business disagree, **who holds decision authority and what are the limits**?
 
-Nếu câu trả lời là “của cả công ty”, “của team kỹ thuật” hoặc “DPO lo hết” thì trên thực tế rất dễ xảy ra **khoảng trống trách nhiệm**.
+If the answer is “the whole company,” “the engineering team,” or “the DPO handles everything,” then in practice **accountability gaps** very easily emerge.
 
-Hai vai trò quản trị thường dùng để thu hẹp khoảng trống này là **Privacy Owner** và **Data Owner**. Chúng hợp tác nhưng không đồng nhất.
+Two governance roles commonly used to close this gap are **Privacy Owner** and **Data Owner**. They collaborate, yet they are not identical.
 
-### 1.1. Định nghĩa làm việc
+### 1.1. Working Definitions
 
-**Privacy Owner** là người hoặc nhóm được tổ chức giao trách nhiệm điều phối, thiết lập hoặc vận hành những yêu cầu, chính sách và biện pháp kiểm soát quyền riêng tư trong phạm vi được phân công. Vai trò có thể quản lý chương trình privacy, hỗ trợ đánh giá rủi ro, theo dõi nghĩa vụ minh bạch và quyền chủ thể, yêu cầu chứng cứ kiểm soát và báo cáo vấn đề.
+**Privacy Owner** is the person or group assigned organizational responsibility for coordinating, establishing, or operating privacy requirements, policies, and controls within an assigned scope. The role may manage the privacy program, support risk assessments, track transparency and data subject rights obligations, require control evidence, and report issues.
 
-**Data Owner** là người chịu trách nhiệm nghiệp vụ đối với một **tập dữ liệu, miền dữ liệu hoặc hoạt động dữ liệu xác định**: dữ liệu được tạo và sử dụng để làm gì, yêu cầu chất lượng, ai có nhu cầu hợp lệ, thời hạn, mức độ nhạy cảm và việc sử dụng đúng mục đích trong phạm vi thẩm quyền được giao.
+**Data Owner** is the person holding business accountability for a **defined dataset, data domain, or data activity**: what the data is created and used for, quality requirements, who has a legitimate need, retention duration, sensitivity level, and proper use within delegated authority.
 
-**Quan trọng:** Đây là **cách định nghĩa vận hành để học thiết kế governance**, không phải hai chức danh pháp lý có nghĩa giống nhau ở mọi quốc gia hoặc tổ chức. Tên gọi có thể khác: Privacy Lead, Head of Privacy, Data Domain Owner, Business Data Owner, Information Asset Owner, Processing Owner. Phải gắn mỗi tên với **phạm vi, quyền quyết định và trách nhiệm cụ thể**, không suy rằng danh xưng tự tạo thẩm quyền pháp lý.
+**Important:** These are **operational definitions for learning governance design**, not two legal titles carrying identical meaning in every country or organization. Titles may differ: Privacy Lead, Head of Privacy, Data Domain Owner, Business Data Owner, Information Asset Owner, Processing Owner. Each title must be bound to **specific scope, decision rights, and responsibilities**, without assuming that a title by itself creates legal authority.
 
-### 1.2. Ví dụ ngắn
+### 1.2. Short Example
 
-Với dữ liệu **đăng ký và giao vé sự kiện**:
+For **event registration and ticket delivery** data:
 
-- Data Owner của miền `event_registration` chịu trách nhiệm nghiệp vụ rằng email cần cho việc giao vé, không tự đòi GPS, xác định kênh sử dụng hợp lệ, yêu cầu giữ chất lượng hồ sơ và có phương án disposition.
-- Privacy Owner kiểm tra hoạt động có mục đích/căn cứ xử lý được đánh giá, thông báo đúng, chia sẻ với bên gửi vé có giới hạn, lựa chọn bản tin được tách, quyền chủ thể có đường xử lý và những rủi ro còn lại được báo cáo.
-- Engineering thiết kế DTO tối thiểu, quyền theo đăng ký, cấu hình sender và job xóa; họ **không tự quyết định** một mục đích tiếp thị mới chỉ vì viết được API.
-- Legal/DPO hoặc đầu mối tương ứng thực hiện chức năng pháp lý/tư vấn/giám sát theo vai trò thực tế và luật áp dụng.
+- The Data Owner of the `event_registration` domain is business-accountable that email is needed for ticket delivery, does not arbitrarily demand GPS, defines valid usage channels, requires maintaining record quality, and has a disposition plan.
+- The Privacy Owner checks that the activity has an assessed purpose/processing basis, accurate notice, bounded sharing with the ticket sender, separated newsletter choices, a handling path for data subject rights, and reporting of residual risks.
+- Engineering designs minimal DTOs, per-registration authorization, sender configuration, and deletion jobs; they **do not unilaterally decide** a new marketing purpose simply because they can write an API.
+- Legal/DPO or the corresponding focal point performs legal/advisory/oversight functions according to actual roles and applicable law.
 
-Không ai trong các nhóm trên được dùng chức danh của mình để **bỏ qua điều kiện pháp luật bắt buộc**.
+No one among these groups may use their title to **bypass mandatory legal conditions**.
 
-## 2. Bản đồ các vai trò: ai khác ai?
+## 2. Role Map: Who Differs from Whom?
 
-| Vai trò | Trọng tâm thường gặp | Câu hỏi vai trò phải trả lời |
+| Role | Typical Focus | Question the Role Must Answer |
 | --- | --- | --- |
-| **Privacy Owner** | Chương trình privacy, yêu cầu, risk/impact, minh bạch, quyền, kiểm soát, theo dõi và escalation | Hoạt động xử lý đã được đánh giá và có biện pháp phù hợp chưa? |
-| **Data Owner** | Mục đích và giá trị nghiệp vụ của một miền/tập dữ liệu, chất lượng, phạm vi sử dụng, retention và nhu cầu truy cập | Dữ liệu này phục vụ nhiệm vụ nào, ai thực sự cần và khi nào hết cần? |
-| **Processing Activity Owner** | Một quy trình xử lý cụ thể như gửi bản tin hoặc đánh giá hồ sơ | Tại sao quy trình cần chạy, phạm vi, đầu vào và đầu ra là gì? |
-| **Product Owner** | Chức năng sản phẩm, hành trình người dùng, ưu tiên và lợi ích nghiệp vụ | Tính năng có đạt mục tiêu với dữ liệu ít hơn không? |
-| **Data Steward** | Metadata, data dictionary, chất lượng dữ liệu, lineage và quy tắc thực hành | Trường này nghĩa là gì, đến từ đâu, ai duy trì? |
-| **Data Custodian/Engineering** | Hệ thống lưu và truyền dữ liệu, quyền, bảo mật, triển khai, backup, xóa | Làm sao thi hành và kiểm chứng chính sách? |
-| **Security Owner/CISO** | Bảo mật, toàn vẹn, khả dụng, threat/vulnerability, incident security | Ai có thể truy cập trái phép và biện pháp ngăn là gì? |
-| **Legal/Compliance** | Xác minh quy định, hợp đồng, nghĩa vụ và giới hạn pháp lý | Điều kiện nào áp dụng tại địa bàn, ngành và thời điểm này? |
-| **DPO, nếu có** | Chức năng tư vấn, giám sát và đầu mối theo luật áp dụng | Nghĩa vụ liên quan DPO là gì, sự độc lập và xung đột lợi ích được bảo vệ ra sao? |
-| **Vendor/Third-party Owner** | Quan hệ, hợp đồng, xử lý tiếp, địa bàn và kết thúc với bên nhận | Bên ngoài được nhận gì, dùng thế nào và phải xóa khi nào? |
-| **DSAR/Privacy Operations** | Tiếp nhận, phân loại, theo dõi và phối hợp yêu cầu quyền | Yêu cầu đã được xử lý đúng phạm vi và hạn chưa? |
+| **Privacy Owner** | Privacy program, requirements, risk/impact, transparency, rights, controls, monitoring, and escalation | Has the processing activity been assessed and equipped with appropriate measures? |
+| **Data Owner** | Business purpose and value of a data domain/dataset, quality, scope of use, retention, and access needs | Which task does this data serve, who genuinely needs it, and when is it no longer needed? |
+| **Processing Activity Owner** | A specific processing operation such as sending newsletters or evaluating applications | Why must the process run, and what are its scope, inputs, and outputs? |
+| **Product Owner** | Product functionality, user journey, priorities, and business value | Can the feature achieve its goal with less data? |
+| **Data Steward** | Metadata, data dictionary, data quality, lineage, and operational rules | What does this field mean, where does it come from, and who maintains it? |
+| **Data Custodian/Engineering** | Systems storing and transmitting data, permissions, security, implementation, backups, deletion | How are policies enforced and verified? |
+| **Security Owner/CISO** | Confidentiality, integrity, availability, threats/vulnerabilities, security incidents | Who could gain unauthorized access and what controls prevent it? |
+| **Legal/Compliance** | Verifying regulations, contracts, obligations, and legal boundaries | Which conditions apply in this jurisdiction, sector, and timeframe? |
+| **DPO, if applicable** | Advisory, monitoring, and contact-point functions under applicable law | What are the DPO-related obligations, and how are independence and conflicts of interest protected? |
+| **Vendor/Third-party Owner** | Relationship, contract, onward processing, jurisdiction, and offboarding with recipients | What may the external party receive, how may it use it, and when must it delete it? |
+| **DSAR/Privacy Operations** | Intake, triage, tracking, and coordination of rights requests | Has the request been handled within proper scope and deadlines? |
 
-Một người có thể giữ nhiều vai trò trong tổ chức nhỏ, nhưng **vai trò vẫn cần tách trên hồ sơ quyết định**. Nếu không, các lợi ích có thể xung đột: người muốn thu nhiều dữ liệu cũng là người tự xác nhận không có privacy risk mà không qua rà soát.
+One person may hold multiple roles in a small organization, yet **roles must still be separated on decision records**. Otherwise, interests can conflict: the person wanting to collect more data is also the person self-certifying that no privacy risk exists without review.
 
-### 2.1. Data Owner không phải người “sở hữu” dữ liệu cá nhân theo nghĩa được làm bất cứ điều gì
+### 2.1. A Data Owner does not “own” personal data in the sense of doing anything with it
 
-Tên gọi *Owner* là cách chỉ định **trách nhiệm quản trị nội bộ**, không phải quyền tài sản tuyệt đối trên thông tin của cá nhân.
+The label *Owner* is a way of designating **internal governance accountability**, not absolute property rights over an individual’s information.
 
-Một Data Owner:
+A Data Owner:
 
-- Không được tùy ý bán hoặc chia sẻ dữ liệu ngoài mục đích.
-- Không được tự tạo căn cứ xử lý bằng tuyên bố “dữ liệu do nhóm tôi tạo”.
-- Không được sử dụng trách nhiệm chất lượng dữ liệu để giữ dữ liệu vô thời hạn.
-- Không được từ chối mọi yêu cầu quyền chỉ vì “data thuộc phòng ban”.
-- Không được tự phê duyệt một hoạt động mà pháp luật yêu cầu điều kiện hoặc cấp quyết định khác.
+- May not arbitrarily sell or share data beyond its purpose.
+- May not manufacture a processing basis by declaring “my team created this data.”
+- May not use data quality responsibility to retain data indefinitely.
+- May not reject all rights requests simply because “the data belongs to our department.”
+- May not self-approve an activity for which law requires another condition or decision-making authority.
 
-**Quyền của chủ thể dữ liệu và trách nhiệm pháp lý của tổ chức vẫn tồn tại**, dù dữ liệu có gắn owner nội bộ nào.
+**Data subject rights and the organization’s legal responsibilities still exist**, regardless of which internal owner is attached to the data.
 
-### 2.2. Privacy Owner không mặc nhiên có quyền phủ quyết hoặc ký thay mọi bộ phận
+### 2.2. A Privacy Owner does not automatically hold veto power or signing authority for every department
 
-Trong một tổ chức, privacy owner có thể được giao quyền yêu cầu dừng mở luồng chưa đạt điều kiện, escalations hoặc quyết định một số kiểm soát. Nhưng quyền đó phải đến từ **quy chế quản trị đã được phê duyệt**, không tự phát sinh từ tên “Privacy Owner”.
+Within an organization, a privacy owner may be delegated authority to hold back launching a flow that fails conditions, escalate, or decide certain controls. However, that authority must come from an **approved governance charter**, not arise automatically from the title “Privacy Owner.”
 
-Nếu Privacy Owner đồng thời là **DPO theo luật có yêu cầu độc lập**, cần bảo đảm vai trò tư vấn/giám sát, không bị chỉ đạo trái quy định và tránh xung đột lợi ích. Không tự đẩy DPO thành người quyết định mục đích và phương tiện xử lý nếu việc đó tạo xung đột với chức năng DPO. Người quản lý được ủy quyền của tổ chức vẫn phải có trách nhiệm giải trình.
+If the Privacy Owner is simultaneously a **DPO under laws requiring independence**, advisory/oversight functions must be safeguarded, ensuring they are not instructed contrary to regulations and avoiding conflicts of interest. Do not push a DPO into deciding the purposes and means of processing if doing so creates a conflict with the DPO function. Authorized management of the organization must still retain accountability.
 
-## 3. Phân biệt vai trò nội bộ với các vai trò pháp lý
+## 3. Distinguishing Internal Roles from Legal Roles
 
-Đây là điểm dễ nhầm nhất khi học trách nhiệm trong hệ thống dữ liệu cá nhân.
+This is the easiest point to confuse when learning accountability in personal data systems.
 
-### 3.1. Controller, processor và joint controller là gì?
+### 3.1. What are controller, processor, and joint controller?
 
-Trong các khuôn khổ như GDPR:
+In frameworks such as the GDPR:
 
-- **Controller (bên kiểm soát)** là chủ thể quyết định mục đích và phương tiện xử lý theo định nghĩa luật áp dụng.
-- **Processor (bên xử lý)** xử lý dữ liệu thay mặt controller trong phạm vi vai trò và chỉ dẫn tương ứng.
-- **Joint controllers (đồng kiểm soát)** có thể tồn tại khi nhiều bên cùng quyết định những yếu tố liên quan theo điều kiện luật.
-- **DPO** có vai trò được quy định riêng khi tổ chức thuộc trường hợp phải chỉ định hoặc tự chỉ định theo cấu trúc luật liên quan.
+- **Controller** is the entity that determines the purposes and means of processing as defined by applicable law.
+- **Processor** processes data on behalf of the controller within the corresponding scope of roles and instructions.
+- **Joint controllers** may exist when multiple parties jointly determine relevant elements under statutory conditions.
+- **DPO** has a separately regulated role when an organization falls under mandatory designation or voluntarily designates one under the relevant legal structure.
 
-Các khái niệm pháp lý tại Việt Nam hoặc khu vực khác có thể khác về định nghĩa, nghĩa vụ, phạm vi và hiệu lực. **Không mặc định thuật ngữ GDPR áp dụng trực tiếp** cho mọi tổ chức Việt Nam; phải xác định luật và vai trò theo hoạt động thực tế.
+Legal concepts in Vietnam or other regions may differ in definitions, obligations, scope, and effective dates. **Do not assume GDPR terminology applies directly** to every Vietnamese organization; applicable law and roles must be determined based on actual operations.
 
-### 3.2. Bảng tránh nhầm lẫn
+### 3.2. Table to Avoid Confusion
 
-| Trường hợp | Phân loại hợp lý |
+| Scenario | Appropriate Classification |
 | --- | --- |
-| Một công ty giao chị A làm Data Owner của miền khách hàng | **Phân công nội bộ**; không biến chị A thành controller riêng |
-| Công ty thuê nhà cung cấp gửi email theo phạm vi dịch vụ | Phải đánh giá **vai trò pháp lý của các tổ chức** dựa trên thực tế; không suy chỉ từ chữ vendor |
-| Công ty có một Privacy Owner | Không tự động chứng minh đã có **DPO hợp lệ** hoặc đáp ứng yêu cầu pháp luật |
-| Một DPO giám sát chương trình privacy | Không có nghĩa DPO tự chịu thay mọi nghĩa vụ pháp lý của controller |
-| Hai doanh nghiệp cùng thiết kế cách sử dụng dữ liệu | Cần phân tích vai trò và thỏa thuận; không vì hai Data Owners mà tự kết luận joint controller |
-| Nhân viên vận hành có quyền sửa một bảng | **Quyền kỹ thuật** không tự trao thẩm quyền ra quyết định về mục đích |
+| A company assigns Ms. A as Data Owner of the customer domain | **Internal assignment**; does not turn Ms. A into a separate controller |
+| A company hires a vendor to send emails within service scope | Must assess **the legal roles of the organizations** based on facts; do not infer solely from the word vendor |
+| A company has a Privacy Owner | Does not automatically prove a **valid DPO** exists or that statutory requirements are met |
+| A DPO monitors the privacy program | Does not mean the DPO personally bears all legal obligations of the controller |
+| Two enterprises jointly design how data is used | Must analyze roles and agreements; two Data Owners do not automatically establish joint controllers |
+| An operations staff member has permission to edit a table | **Technical permission** does not confer legal decision-making authority over purposes |
 
-Điều cần ghi nhớ: **vai trò pháp lý gắn với hoạt động xử lý và thực tế ra quyết định**, trong khi Privacy/Data Owner là cơ chế giúp tổ chức phân công nghĩa vụ, thực thi kiểm soát và giải trình.
+Key takeaway: **legal roles attach to processing activities and actual decision-making**, whereas Privacy/Data Owner is a mechanism helping the organization allocate duties, enforce controls, and demonstrate accountability.
 
-## 4. Trách nhiệm cốt lõi của Privacy Owner
+## 4. Core Responsibilities of the Privacy Owner
 
-Tùy cấu trúc tổ chức, Privacy Owner thường là đầu mối kết nối Product, Data, Engineering, Security, Legal và nhóm thực hiện quyền.
+Depending on organizational structure, the Privacy Owner is often the focal point connecting Product, Data, Engineering, Security, Legal, and rights-fulfillment teams.
 
-### 4.1. Quản trị mục đích và điều kiện xử lý
+### 4.1. Governing Purposes and Processing Conditions
 
-Privacy Owner phối hợp:
+The Privacy Owner coordinates:
 
-- Duy trì danh mục hoạt động xử lý, mục đích và tham chiếu căn cứ/điều kiện pháp lý đã rà soát.
-- Kiểm tra hoạt động mới có được mô tả đủ cụ thể, đúng phạm vi và minh bạch không.
-- Đưa tiêu chí data minimization, purpose limitation, privacy by default vào change review.
-- Hỗ trợ nhận diện hoạt động tùy chọn cần lựa chọn hoặc đồng ý theo luật áp dụng.
-- Theo dõi thay đổi quan trọng: thêm bên nhận, tăng thời gian lưu, tạo dữ liệu suy luận, chuyển địa bàn xử lý.
+- Maintaining the register of processing activities, purposes, and references to reviewed legal bases/conditions.
+- Checking whether new activities are described specifically enough, within proper scope, and transparently.
+- Embedding data minimization, purpose limitation, and privacy by default criteria into change reviews.
+- Supporting identification of optional activities requiring choice or consent under applicable law.
+- Monitoring material changes: adding recipients, extending retention, generating inferred data, or shifting processing jurisdictions.
 
-Privacy Owner **không nên tự suy căn cứ pháp lý** từ một ô checkbox hoặc một mã purpose trong code; kết luận pháp lý cần đúng thẩm quyền và điều kiện.
+The Privacy Owner **should not infer a legal basis** from a checkbox or a purpose code in code; legal conclusions require proper authority and conditions.
 
-### 4.2. Quản trị thông báo và quyền
+### 4.2. Governing Notices and Rights
 
-- Thiết kế tiêu chí minh bạch: ai xử lý, vì sao, loại dữ liệu, bên nhận, lưu giữ, quyền và liên hệ.
-- Theo dõi phiên bản privacy notice, lớp đầu và thông báo đúng ngữ cảnh.
-- Định nghĩa workflow quản lý lựa chọn/đồng ý khi cần, bao gồm rút lại và đồng bộ tới bên nhận.
-- Điều phối DSAR/DSR: truy cập, sửa, xóa, hạn chế, phản đối, di chuyển và các quyền khác nếu áp dụng.
-- Kiểm tra việc phản hồi đúng người, đúng hạn, không tiết lộ dữ liệu người khác.
+- Designing transparency criteria: who processes, why, data categories, recipients, retention, rights, and contact details.
+- Tracking privacy notice versions, layered notices, and just-in-time contextual notices.
+- Defining choice/consent management workflows when required, including withdrawal and synchronization to recipients.
+- Coordinating DSAR/DSR: access, rectification, erasure, restriction, objection, portability, and other rights where applicable.
+- Verifying responses go to the right person, on time, without disclosing another person’s data.
 
-Các yêu cầu quyền có ngoại lệ cần được đánh giá **theo từng quyền và từng tập dữ liệu**, không có một công tắc “deny all”.
+Rights requests involving exceptions must be evaluated **per right and per dataset**; there is no single “deny all” switch.
 
-### 4.3. Quản trị privacy risk và PIA/DPIA
+### 4.3. Governing Privacy Risk and PIA/DPIA
 
-Privacy Owner có thể:
+The Privacy Owner can:
 
-1. Đặt tiêu chí screening và trigger đánh giá tác động.
-2. Hướng dẫn nhóm mô tả **hậu quả đối với cá nhân**, không chỉ rủi ro bị phạt của tổ chức.
-3. Yêu cầu data flow và các bên nhận thực tế.
-4. Theo dõi inherent/residual risk, owner, mitigation và bằng chứng kiểm thử.
-5. Escalate rủi ro chưa kiểm soát hoặc nghĩa vụ chưa đáp ứng.
-6. Đề xuất dừng, đổi hoặc giới hạn tính năng theo quyền hạn đã được giao.
-7. Lưu kết luận, phạm vi và lịch đánh giá lại.
+1. Set screening criteria and impact assessment triggers.
+2. Guide teams to describe **consequences to individuals**, not just organizational regulatory fines.
+3. Require actual data flows and recipients.
+4. Track inherent/residual risk, owners, mitigations, and testing evidence.
+5. Escalate uncontrolled risks or unmet obligations.
+6. Propose halting, modifying, or restricting features within delegated authority.
+7. Record conclusions, scope, and reassessment schedules.
 
-Không dùng một điểm số `LOW` làm giấy phép bỏ qua nghĩa vụ bắt buộc hay DPIA khi luật yêu cầu.
+Do not use a `LOW` score as a license to skip mandatory obligations or a DPIA when required by law.
 
-### 4.4. Theo dõi hiệu quả thay vì chỉ phát hành chính sách
+### 4.4. Monitoring Effectiveness Rather Than Merely Publishing Policies
 
-Một quy chế privacy đẹp nhưng SDK vẫn truyền dữ liệu không phù hợp là thất bại vận hành. Privacy Owner cần phối hợp kiểm chứng:
+A polished privacy policy while an SDK continues transmitting improper data is an operational failure. The Privacy Owner must coordinate verification that:
 
-- Trạng thái chưa đồng ý không làm SDK tùy chọn gửi thông tin khi hoạt động cần consent.
-- Mục đích chia sẻ khớp payload thật.
-- Đối tác nhận yêu cầu xóa/sửa đúng phạm vi.
-- Retention job và backup restore không hồi sinh dữ liệu đã được xử lý quyền hợp lệ.
-- Bản dịch notice, phiên bản app và dữ liệu mới không mâu thuẫn.
+- Unconsented states do not allow optional SDKs to send information when the activity requires consent.
+- Sharing purposes match actual payloads.
+- Partners receive deletion/rectification requests within proper scope.
+- Retention jobs and backup restores do not resurrect data that was validly processed under a rights request.
+- Notice translations, app versions, and new data do not contradict one another.
 
-Privacy Owner không phải tự chạy mọi test; họ phải giúp tổ chức **biết cần bằng chứng gì, từ ai và ai chịu trách nhiệm khi có sai lệch**.
+The Privacy Owner does not run every test personally; they must help the organization **know what evidence is needed, from whom, and who is accountable when discrepancies occur**.
 
-## 5. Trách nhiệm cốt lõi của Data Owner
+## 5. Core Responsibilities of the Data Owner
 
-Data Owner được giao cho một **miền hoặc tập dữ liệu**, không phải chỉ là người đặt tên cột database.
+A Data Owner is assigned to a **data domain or dataset**, not merely as the person naming database columns.
 
-### 5.1. Nhu cầu nghiệp vụ và tính cần thiết
+### 5.1. Business Need and Necessity
 
-Data Owner giải thích:
+The Data Owner explains:
 
-- Dữ liệu này phục vụ **mục đích nào** và kết quả nghiệp vụ nào?
-- Có thể đạt mục tiêu bằng ít trường hơn, độ chính xác thấp hơn hoặc dữ liệu tổng hợp không?
-- Những hệ thống nào đang tạo, sửa, sao chép hoặc dùng dữ liệu?
-- Có bên nhận nào thật sự cần trường cụ thể không?
-- Khi hoạt động kết thúc, dữ liệu nào phải được xóa, hạn chế hoặc bảo toàn theo nghĩa vụ?
+- **Which purpose** and which business outcome does this data serve?
+- Can the goal be achieved with fewer fields, lower precision, or aggregated data?
+- Which systems are creating, modifying, copying, or using the data?
+- Does any recipient genuinely need a specific field?
+- When the activity ends, which data must be deleted, restricted, or preserved under obligations?
 
-Ví dụ miền dữ liệu vé sự kiện có thể cần `event_id`, `email`, `registration_id`; nhưng Data Owner phải có cơ sở rõ nếu muốn thu `date_of_birth`, GPS hoặc danh bạ. Việc Marketing nói “sau này có thể cần” không đủ để chứng minh dữ liệu cần thu bây giờ.
+For example, the event ticket domain may need `event_id`, `email`, and `registration_id`; however, the Data Owner must provide clear justification if seeking to collect `date_of_birth`, GPS, or contacts. Marketing saying “we might need it later” is insufficient to justify collecting data now.
 
-### 5.2. Chất lượng, ngữ nghĩa và nguồn gốc dữ liệu
+### 5.2. Data Quality, Semantics, and Provenance
 
-- Định nghĩa các trường và mục đích, ví dụ `contact_phone` là số liên hệ để giao hàng, không phải mã chung cho mọi chiến dịch.
-- Xác nhận trường nào là dữ liệu cá nhân, dữ liệu suy luận hoặc dữ liệu có thể liên kết về cá nhân.
-- Ghi nguồn dữ liệu và mức tin cậy.
-- Xác định ai được sửa, làm thế nào xử lý dữ liệu sai và bản ghi lịch sử.
-- Phối hợp Steward/Custodian để theo dõi lineage, schema và thay đổi dữ liệu.
+- Define fields and purposes—for instance, `contact_phone` is a contact number for delivery, not a general identifier for every campaign.
+- Confirm which fields are personal data, inferred data, or data linkable to an individual.
+- Record data sources and confidence levels.
+- Determine who may edit data and how erroneous data and historical records are handled.
+- Coordinate with Stewards/Custodians to track lineage, schemas, and data changes.
 
-Data Owner không phải người duy nhất thao tác database, nhưng phải **chịu trách nhiệm nghiệp vụ cho cách dữ liệu được định nghĩa và dùng** trong phạm vi phân công.
+The Data Owner is not the only person touching the database, yet must be **business-accountable for how data is defined and used** within assigned scope.
 
-### 5.3. Phân quyền và chia sẻ theo mục đích
+### 5.3. Access Control and Purpose-Bound Sharing
 
-Data Owner đề xuất/phê duyệt theo thẩm quyền:
+The Data Owner proposes/approves within authority:
 
-- Những nhóm vai trò, dịch vụ hoặc đối tác nào cần truy cập.
-- Phạm vi trường, số bản ghi, mục đích, thời gian và điều kiện.
-- Cách tách dữ liệu cho từng consumer: API DTO, projection, báo cáo tổng hợp.
-- Quy tắc chia sẻ liên tổ chức theo quyết định và đánh giá liên quan.
-- Cách ngừng quyền khi người dùng, đối tác hoặc nhân viên không còn nhiệm vụ.
+- Which role groups, services, or partners need access.
+- Field scope, record volume, purpose, duration, and conditions.
+- How data is segregated per consumer: API DTOs, projections, aggregated reports.
+- Cross-organizational sharing rules aligned with relevant decisions and assessments.
+- How access is revoked when users, partners, or staff no longer have that duty.
 
-**Không nên phê duyệt truy cập chỉ theo tên phòng ban**. “Nhân viên Support” là điều kiện yếu nếu họ không được phân công vụ việc của người cần xem; cần object-level authorization và trường dữ liệu tối thiểu.
+**Access should not be approved solely by department name**. “Support staff” is a weak condition if they are not assigned the case of the person being viewed; object-level authorization and minimal data fields are required.
 
-### 5.4. Retention và disposition
+### 5.4. Retention and Disposition
 
-Data Owner giúp chỉ rõ **khi nào dữ liệu hết giá trị cho mục đích**, còn bộ phận Records/Legal kiểm tra nghĩa vụ giữ theo luật, hợp đồng hoặc legal hold khi áp dụng. Engineering vận hành xóa/archive, Privacy theo dõi mức phù hợp và quyền chủ thể.
+The Data Owner helps specify **when data loses value for its purpose**, while Records/Legal checks retention obligations under law, contract, or legal hold where applicable. Engineering operates deletion/archiving, and Privacy tracks adequacy and data subject rights.
 
-Không nên tự đặt `retain_forever=true` vì Data Owner không biết thời hạn. Ngược lại cũng không tự xóa chứng từ mà chưa rà soát nghĩa vụ đang có.
+Do not set `retain_forever=true` simply because the Data Owner does not know the duration. Conversely, do not delete accounting/transaction records without reviewing existing obligations.
 
-### 5.5. Không được dùng tên miền dữ liệu để bỏ qua tác động privacy
+### 5.5. Do Not Use Data Domain Names to Ignore Privacy Impact
 
-Một Data Owner của `student_progress` không chỉ được hỏi “dashboard cần bao nhiêu bản ghi” mà còn cần cùng Privacy Owner xem **việc công khai thứ hạng có làm học sinh bị so sánh, kỳ thị hoặc bị theo dõi** hay không. Kết quả học tập có thể cần cho chức năng học, nhưng không tự mặc định được chia sẻ công khai.
+A Data Owner for `student_progress` must not only be asked “how many records does the dashboard need,” but also work with the Privacy Owner to examine **whether publishing rankings exposes students to comparison, stigma, or tracking**. Academic results may be needed for learning features, yet are not automatically eligible for public sharing.
 
-## 6. Ranh giới trách nhiệm: Privacy Owner và Data Owner cùng quyết định điều gì?
+## 6. Boundary of Responsibilities: What Do the Privacy Owner and Data Owner Decide Together?
 
-| Chủ đề | Data Owner tập trung | Privacy Owner tập trung | Điểm cần phối hợp |
+| Topic | Data Owner Focus | Privacy Owner Focus | Coordination Point |
 | --- | --- | --- | --- |
-| Mục đích xử lý | Nhu cầu nghiệp vụ và dữ liệu thật sự cần | Giới hạn mục đích, minh bạch và điều kiện pháp lý được review | Không mở rộng purpose chỉ vì có sẵn dữ liệu |
-| Thu thập | Field, nguồn và độ chính xác cần cho chức năng | Tối thiểu hóa, privacy by default và lựa chọn phù hợp | Chỉ thu khi nhu cầu/căn cứ được xác định |
-| Chất lượng | Ngữ nghĩa, tính chính xác, người sửa, lineage | Rủi ro khi dữ liệu sai ảnh hưởng quyền hoặc quyết định | Có đường correction/rectification |
-| Quyền truy cập | Vai trò/nhóm cần dữ liệu cho nhiệm vụ | Nguyên tắc truy cập tối thiểu và quyền cá nhân | Engineering triển khai và test object-level auth |
-| Chia sẻ | Bên nhận, trường cần, contract nghiệp vụ | Điều kiện, vai trò pháp lý, minh bạch, rủi ro và quyền | Vendor/Legal/Security tham gia |
-| Lưu giữ | Lý do lưu và thời điểm hết nhu cầu | Retention/privacy obligations và quyền xóa | Records/Legal xác minh ngoại lệ |
-| Đồng ý/lựa chọn | Mục đích tùy chọn và hành trình kinh doanh | Điều kiện hợp lệ, bằng chứng và cơ chế rút | Không coi `consent=true` chung là đủ |
-| Privacy notice | Mô tả xử lý thực tế, người nhận, thời hạn | Yêu cầu minh bạch, phiên bản, khả năng tiếp cận | Văn bản phải khớp data flow |
-| DSAR/DSR | Tìm bản ghi, chứng minh mục đích và phối hợp sửa/xóa | Phân loại quyền, ngoại lệ, thời hạn và phản hồi | Legal xác minh khi có hạn chế |
-| PIA/DPIA | Mô tả nghiệp vụ, hệ thống, dữ liệu và phương án thay thế | Rủi ro tới con người, biện pháp, workflow | Chủ thể pháp lý có trách nhiệm cuối theo luật |
-| Incident | Xác định dữ liệu và người bị ảnh hưởng | Đánh giá tác động privacy và nghĩa vụ liên quan | Security vận hành ứng phó kỹ thuật |
+| Processing purpose | Business need and genuinely needed data | Purpose limitation, transparency, and reviewed legal conditions | Do not expand purpose merely because data already exists |
+| Collection | Fields, sources, and precision required for functionality | Minimization, privacy by default, and appropriate choice | Collect only once need/basis is established |
+| Quality | Semantics, accuracy, editors, lineage | Risk when inaccurate data affects rights or decisions | Provide a correction/rectification path |
+| Access control | Roles/groups needing data for tasks | Least-access principles and individual rights | Engineering implements and tests object-level auth |
+| Sharing | Recipients, needed fields, business contract | Conditions, legal roles, transparency, risk, and rights | Vendor/Legal/Security participate |
+| Retention | Reason to retain and when need ends | Retention/privacy obligations and erasure rights | Records/Legal verify exceptions |
+| Consent/choice | Optional purposes and business journey | Validity conditions, evidence, and withdrawal mechanism | Do not treat a blanket `consent=true` as sufficient |
+| Privacy notice | Description of actual processing, recipients, duration | Transparency requirements, versioning, accessibility | Text must match data flows |
+| DSAR/DSR | Locating records, proving purpose, coordinating edit/deletion | Triaging rights, exceptions, deadlines, and responses | Legal verifies when restrictions apply |
+| PIA/DPIA | Business, system, data, and alternative options description | Risks to individuals, safeguards, workflow | Legal entity holds final accountability under law |
+| Incident | Identifying affected data and individuals | Assessing privacy impact and related obligations | Security operates technical response |
 
-**Kết luận:** Data Owner giúp trả lời **“Dữ liệu này phục vụ hoạt động gì và cần bao nhiêu?”**; Privacy Owner giúp trả lời **“Hoạt động đó giới hạn và bảo vệ quyền riêng tư ra sao, có thể giải trình bằng chứng gì?”**.
+**Conclusion:** The Data Owner helps answer **“What activity does this data serve and how much is needed?”**; the Privacy Owner helps answer **“How is that activity bounded and how is privacy protected, and what evidence demonstrates accountability?”**.
 
-Hai câu hỏi đều cần thiết. Data Owner chỉ nghĩ tới KPI có thể thu quá mức; Privacy Owner chỉ viết policy mà không hiểu schema và quy trình thực có thể đánh giá thiếu hoặc sai.
+Both questions are essential. A Data Owner focused only on KPIs may over-collect; a Privacy Owner who only writes policy without understanding actual schemas and processes may under-assess or misjudge.
 
-## 7. RACI: đừng để “mọi người cùng chịu trách nhiệm” biến thành không ai làm
+## 7. RACI: Do Not Let “Everyone Is Responsible” Turn Into Nobody Doing It
 
-**RACI** là bảng phân vai cho một nhiệm vụ:
+**RACI** is a responsibility assignment table for a task:
 
-- **R – Responsible:** người thực hiện công việc.
-- **A – Accountable:** người chịu trách nhiệm về kết quả/quyết định trong phạm vi governance nội bộ.
-- **C – Consulted:** người được tham vấn trước hoặc trong quá trình ra quyết định.
-- **I – Informed:** người cần được cập nhật.
+- **R – Responsible:** the person doing the work.
+- **A – Accountable:** the person accountable for the outcome/decision within internal governance.
+- **C – Consulted:** the person consulted before or during decision-making.
+- **I – Informed:** the person who needs to be updated.
 
-Một RACI tốt thường chỉ định **một A rõ ràng cho mỗi hoạt động nội bộ**, nhưng không suy rằng chỉ có một cá nhân duy nhất chịu nghĩa vụ pháp lý của tổ chức. DPO hoặc bộ phận tư vấn có thể là **C** trong nhiều quyết định để bảo đảm chức năng độc lập theo pháp luật, không mặc nhiên là A cho quyết định mục đích và phương tiện xử lý.
+A sound RACI typically designates **one clear A per internal activity**, without inferring that only a single individual bears the organization’s legal obligations. The DPO or advisory function may be **C** on many decisions to preserve statutory independence, rather than defaulting to A for deciding purposes and means of processing.
 
-### 7.1. Ma trận RACI minh họa
+### 7.1. Illustrative RACI Matrix
 
-Bảng là **mẫu học tập**, cần điều chỉnh theo cơ cấu, pháp luật và phân quyền từng doanh nghiệp.
+This table is a **learning template** and must be adapted to each enterprise’s structure, laws, and delegation of authority.
 
-| Công việc | Product/Processing Owner | Data Owner | Privacy Owner | Engineering/Custodian | Security | Legal/DPO theo vai trò |
+| Task | Product/Processing Owner | Data Owner | Privacy Owner | Engineering/Custodian | Security | Legal/DPO by Role |
 | --- | --- | --- | --- | --- | --- | --- |
-| Đề xuất mục đích/tính năng mới | **A/R** | C | C | C | C | C |
-| Xác định dữ liệu cần và mapping trường | C | **A** | C | **R** | C | C |
-| Rà soát privacy controls và phương án giảm dữ liệu | C | C | **A/R** | R | C | C |
-| Xác định căn cứ và điều kiện pháp lý | A đối với quyết định nghiệp vụ trong phạm vi được giao | C | R điều phối | I | C | **C/chuyên môn** theo cấu trúc luật và thẩm quyền |
-| Triển khai API/DB/SDK/retention controls | C | C | C | **A/R** | C | I |
-| Định nghĩa dữ liệu cho đối tác mới | **A** | R | C | R | C | C |
-| Kiểm tra điều kiện chia sẻ/notice/rủi ro | C | C | **A/R** về quy trình kiểm soát | R kiểm tra luồng | C | C |
-| Đáp ứng DSAR – tìm và xử lý bản ghi | I | **A** cho tập dữ liệu được giao | R điều phối | **R** | C | C khi có ngoại lệ |
-| Trả lời yêu cầu quyền đúng quy trình | I | C | **A/R** về vận hành phản hồi | R cung cấp bằng chứng | C | C |
-| Kiểm thử quyền truy cập và cấu hình lưu | I | C | C | **R** | **A** về security verification | I |
-| Duy trì catalog/lineage của miền dữ liệu | I | **A** | C | R | C | I |
-| Điều tra sự cố bảo mật | I | C | C tác động privacy | R | **A/R** | C khi cần |
-| Theo dõi privacy risk register | C | R cho dữ liệu của mình | **A/R** về quy trình register | R evidence | C | C |
-| Quyết định triển khai thay đổi có rủi ro | **A** trong thẩm quyền phê duyệt được giao | R/C | C hoặc quyền chặn/escalate đã quy định | R | C | C |
+| Propose new purpose/feature | **A/R** | C | C | C | C | C |
+| Define required data and field mapping | C | **A** | C | **R** | C | C |
+| Review privacy controls and data reduction options | C | C | **A/R** | R | C | C |
+| Determine legal basis and conditions | A for business decision within delegated scope | C | R coordination | I | C | **C/specialist** per legal structure and authority |
+| Implement API/DB/SDK/retention controls | C | C | C | **A/R** | C | I |
+| Define data for a new partner | **A** | R | C | R | C | C |
+| Check sharing/notice/risk conditions | C | C | **A/R** for control workflow | R flow verification | C | C |
+| Fulfill DSAR – locate and process records | I | **A** for assigned dataset | R coordination | **R** | C | C when exceptions exist |
+| Respond to rights request per procedure | I | C | **A/R** for response operations | R providing evidence | C | C |
+| Test access controls and storage configs | I | C | C | **R** | **A** for security verification | I |
+| Maintain domain catalog/lineage | I | **A** | C | R | C | I |
+| Investigate security incident | I | C | C privacy impact | R | **A/R** | C as needed |
+| Maintain privacy risk register | C | R for own data | **A/R** for register process | R evidence | C | C |
+| Decide deployment of risky change | **A** within delegated approval authority | R/C | C or designated block/escalate right | R | C | C |
 
-**Đọc bảng cẩn thận:** Hàng “căn cứ pháp lý” không có ý nghĩa Product Owner có quyền tự diễn giải luật; nó thể hiện **người quản lý chịu trách nhiệm nghiệp vụ cho quyết định đưa sản phẩm vào vận hành**, còn kết luận pháp lý phải được đánh giá với các vai trò có thẩm quyền theo governance. Ở tổ chức cụ thể, A của quyết định này có thể là quản lý cao hơn, Compliance hoặc một hội đồng phê duyệt. Phải điều chỉnh cho chính xác.
+**Read the table carefully:** The “legal basis” row does not mean the Product Owner has authority to interpret the law independently; it represents **the manager business-accountable for the decision to put the product into operation**, while legal conclusions must be assessed with authorized roles under governance. In a specific organization, A for this decision may be senior management, Compliance, or an approval board. Adjust accurately.
 
-### 7.2. Các lỗi RACI thường thấy
+### 7.2. Common RACI Mistakes
 
-- Một hàng có **bốn A** nhưng không ai đứng ra kết luận.
-- A chỉ là người xây dựng feature, tự xét mọi ngoại lệ mà không có tư vấn.
-- DPO bị đặt làm A cho **mọi mục đích xử lý**, tạo nguy cơ xung đột vai trò giám sát.
-- Privacy Owner là R cho việc xóa nhưng không có quyền kỹ thuật và không có Custodian R.
-- Data Owner là một mailbox chung không có cá nhân hoặc chức danh trực tiếp chịu trách nhiệm.
-- Mọi người là **C**, không ai là R cho kiểm thử và bằng chứng.
-- RACI không cập nhật khi hệ thống chuyển đội hoặc Data Owner nghỉ việc.
+- One row has **four A’s** and nobody steps up to conclude.
+- A is simply the person building the feature, self-evaluating every exception without consultation.
+- The DPO is placed as A for **every processing purpose**, creating a risk of oversight role conflict.
+- Privacy Owner is R for deletion without technical permissions and without a Custodian R.
+- Data Owner is a shared mailbox with no directly accountable individual or title.
+- Everyone is **C**, nobody is R for testing and evidence.
+- RACI is not updated when a system changes teams or a Data Owner leaves the company.
 
-### 7.3. Một A không có nghĩa quyết định vượt luật được chấp nhận
+### 7.3. One A Does Not Mean Decisions Overriding Law Are Acceptable
 
-RACI là **công cụ phân công**, không phải giấy ủy quyền bỏ qua yêu cầu bắt buộc. Nếu người A muốn bật luồng chia sẻ nhưng chưa có căn cứ hoặc đánh giá cần thiết, quy trình phải dừng/escalate theo quy định thay vì “A đã đồng ý nên hợp lệ”.
+RACI is an **assignment tool**, not a delegation license to bypass mandatory requirements. If the A wants to enable a sharing flow without the necessary basis or assessment, the workflow must halt/escalate according to policy rather than assuming “A agreed so it is valid.”
 
-## 8. Thiết lập phạm vi sở hữu: Data Owner cho dữ liệu nào?
+## 8. Scoping Ownership: Which Data Does a Data Owner Own?
 
-Một công ty có thể có miền `customer`, `orders`, `payment`, `support`, `analytics`, `security_events`. Không nên chỉ ghi một người “owner toàn bộ dữ liệu” rồi không thể xác định trách nhiệm cho từng trường.
+A company may have `customer`, `orders`, `payment`, `support`, `analytics`, and `security_events` domains. Do not simply record one person as “owner of all data” and then fail to pinpoint field-level accountability.
 
-### 8.1. Bảng catalog ví dụ
+### 8.1. Example Catalog Table
 
-| Data domain | Owner nghiệp vụ | Các loại dữ liệu | Custodian | Cần kết nối privacy |
+| Data domain | Business Owner | Data Types | Custodian | Privacy Connection Needed |
 | --- | --- | --- | --- | --- |
-| `event_registration` | Event Operations Lead | Email, mã đăng ký, trạng thái vé | Event Platform Team | Gửi vé, bản tin tùy chọn, lưu/xóa |
-| `customer_contact` | Customer Operations Lead | Email và số liên hệ đã được cung cấp | CRM Team | Mục đích liên lạc, sửa/xóa, sharing |
-| `payment_records` | Finance Operations Lead | Chứng từ và giao dịch thuộc phạm vi | Payment Platform Team | Nghĩa vụ lưu, bên nhận, dữ liệu nhạy cảm |
-| `learning_progress` | Learning Product Lead | Tiến độ, bài học, điểm và suy luận | Learning Engineering | Quyền của học viên, công khai, độ chính xác |
-| `security_events` | Security Operations Lead | IP, device/session metadata, event | SRE/Security Platform | Hạn log, quyền xem, điều tra, disclosure |
-| `analytics_optional` | Analytics Product Lead | Event/ID theo mục đích được duyệt | Data Platform Team | Giới hạn mục đích, lựa chọn, liên kết, retention |
+| `event_registration` | Event Operations Lead | Email, registration ID, ticket status | Event Platform Team | Ticket delivery, optional newsletter, retention/deletion |
+| `customer_contact` | Customer Operations Lead | User-provided email and contact number | CRM Team | Contact purpose, edit/delete, sharing |
+| `payment_records` | Finance Operations Lead | In-scope vouchers and transactions | Payment Platform Team | Retention obligations, recipients, sensitive data |
+| `learning_progress` | Learning Product Lead | Progress, lessons, scores, and inferences | Learning Engineering | Learner rights, public visibility, accuracy |
+| `security_events` | Security Operations Lead | IP, device/session metadata, events | SRE/Security Platform | Log limits, view permissions, investigation, disclosure |
+| `analytics_optional` | Analytics Product Lead | Events/IDs per approved purpose | Data Platform Team | Purpose limitation, choice, linking, retention |
 
-Đây là **vai trò giả định**. Người thật và cấu trúc thực tế cần được Prime/đơn vị tổ chức xác định theo hoạt động; không lấy tên trong bảng như bằng chứng phân công đã được phê duyệt.
+These are **hypothetical roles**. Real individuals and actual structures must be defined by the organization/unit according to operations; do not treat names in the table as proof of approved assignment.
 
-### 8.2. Vùng chồng lấn: ai sở hữu `email`?
+### 8.2. Overlapping Zones: Who Owns `email`?
 
-Một email có thể xuất hiện trong CRM, vé sự kiện, support và billing. **“Một trường” không nhất thiết có một chủ sở hữu duy nhất cho mọi bản sao và mục đích**.
+An email address may appear in CRM, event tickets, support, and billing. **“One field” does not necessarily have a single owner across all copies and purposes**.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Data domain owner:** trách nhiệm với định nghĩa, chất lượng và quản trị miền `customer_contact`.
-2. **Processing owner:** mục đích gửi vé, bản tin hoặc giao dịch riêng.
-3. **Custodian:** nơi lưu/sử dụng ở từng hệ thống.
-4. **Privacy governance:** điều kiện và giới hạn xử lý theo từng mục đích/bên nhận.
+1. **Data domain owner:** accountable for the definition, quality, and governance of the `customer_contact` domain.
+2. **Processing owner:** separate purposes such as ticket delivery, newsletters, or transactions.
+3. **Custodian:** where data is stored/used in each system.
+4. **Privacy governance:** conditions and limits of processing per purpose/recipient.
 
-Nếu chỉ gắn một Data Owner cho toàn bộ `email` nhưng không mapping từng cách dùng, hệ thống có thể dùng email giao dịch để quảng cáo ngoài phạm vi.
+Assigning one Data Owner to all `email` instances without mapping each use allows the system to reuse transactional emails for out-of-scope advertising.
 
-## 9. Dùng metadata để phân công trách nhiệm có thể kiểm tra
+## 9. Using Metadata to Assign Auditable Accountability
 
-Metadata giúp liên kết lời hứa “đã có owner” với data flow và bằng chứng.
+Metadata connects the promise “an owner exists” with data flows and evidence.
 
-### 9.1. Trường khuyến nghị cho processing register
+### 9.1. Recommended Fields for a Processing Register
 
-| Trường | Tác dụng |
+| Field | Purpose |
 | --- | --- |
-| `processing_activity_id` | Mã ổn định cho một hoạt động xử lý |
-| `business_purpose` | Mục đích cụ thể, không chỉ “improve service” |
-| `data_domain_id` | Miền dữ liệu liên quan |
-| `data_owner_id` | Owner có thẩm quyền cho miền/tập dữ liệu |
-| `processing_owner_id` | Người chịu trách nhiệm hoạt động nghiệp vụ |
-| `privacy_owner_id` | Người quản trị yêu cầu/đánh giá privacy cho hoạt động |
-| `technical_custodian` | Đội chịu trách nhiệm implementation/evidence |
-| `data_subject_groups` | Nhóm chủ thể và bối cảnh |
-| `data_categories` | Trường/nhóm dữ liệu, kể cả dữ liệu suy luận khi cần |
-| `lawful_basis_review_ref` | Tham chiếu đánh giá điều kiện xử lý đã được xác minh |
-| `notice_id` và `version` | Thông báo liên quan, nếu cần theo dõi phiên bản |
-| `recipients` | Hệ thống, đối tác, nhà thầu phụ được phê duyệt |
-| `retention_policy_ref` | Lịch lưu/tiêu chí disposition được rà soát |
-| `rights_workflow_ref` | Cách thực thi quyền qua các bản sao |
-| `pia_dpia_ref` | Kết quả screening/đánh giá tác động nếu liên quan |
+| `processing_activity_id` | Stable identifier for a processing activity |
+| `business_purpose` | Specific purpose, not merely “improve service” |
+| `data_domain_id` | Relevant data domain |
+| `data_owner_id` | Authorized owner for the domain/dataset |
+| `processing_owner_id` | Person accountable for the business activity |
+| `privacy_owner_id` | Person governing privacy requirements/assessments for the activity |
+| `technical_custodian` | Team responsible for implementation/evidence |
+| `data_subject_groups` | Subject groups and context |
+| `data_categories` | Data fields/categories, including inferred data where relevant |
+| `lawful_basis_review_ref` | Reference to verified processing condition assessment |
+| `notice_id` and `version` | Related notice, if version tracking is needed |
+| `recipients` | Approved systems, partners, subcontractors |
+| `retention_policy_ref` | Reviewed retention schedule/disposition criteria |
+| `rights_workflow_ref` | How rights are executed across copies |
+| `pia_dpia_ref` | Screening/impact assessment outcome where relevant |
 | `approval_state` | DRAFT, UNDER_REVIEW, APPROVED, SUSPENDED, RETIRED |
-| `next_review_at` | Trigger hoặc thời điểm phải rà soát lại |
+| `next_review_at` | Trigger or time when reassessment is required |
 
-**Một hàng metadata không tự chứng minh hoạt động hợp pháp.** Ví dụ `lawful_basis_review_ref: reviewed` là nhãn không đủ nếu không có hồ sơ đánh giá đúng luật, mục đích và thời điểm.
+**A metadata row does not by itself prove an activity is lawful.** For example, `lawful_basis_review_ref: reviewed` is an insufficient label without an assessment record matching the law, purpose, and timeframe.
 
-### 9.2. Ví dụ YAML quản trị chưa phê duyệt
+### 9.2. Unapproved Governance YAML Example
 
 ```yaml
 processing_activity_id: ticket-delivery
@@ -373,126 +373,126 @@ approval_state: DRAFT
 next_review_at: null
 ```
 
-Những giá trị `PENDING` và `DRAFT` là **cảnh báo cố ý**: không được lấy ví dụ rồi triển khai thật như thể đã phê duyệt. Schema có thể được lưu trong CMS, database hoặc registry; YAML chỉ là một biểu diễn.
+These `PENDING` and `DRAFT` values are **deliberate warnings**: do not take the example and deploy it to production as though approved. The schema may live in a CMS, database, or registry; YAML is only one representation.
 
-### 9.3. Khi Data Owner hoặc Privacy Owner thay đổi
+### 9.3. When the Data Owner or Privacy Owner Changes
 
-Không nên sửa tên owner mới trong một bảng rồi xóa dấu vết owner cũ mà không có biên bản chuyển giao. Có thể cần:
+Do not simply overwrite the new owner’s name in a table and erase traces of the previous owner without a handover record. You may need:
 
-- Ngày hiệu lực và người phê duyệt chuyển giao.
-- Danh mục hoạt động, hệ thống, rủi ro, request đang mở và ngoại lệ chưa đóng.
-- Những policy/notice/retention đang chờ rà soát.
-- Quyền truy cập được chuyển đúng phạm vi; thu hồi quyền cũ kịp thời.
-- Người thay thế xác nhận nhận trách nhiệm.
+- Effective date and handover approver.
+- Inventory of activities, systems, risks, open requests, and unclosed exceptions.
+- Policies/notices/retentions awaiting review.
+- Access permissions transferred within proper scope; old permissions revoked promptly.
+- Incoming owner confirming acceptance of responsibilities.
 
-**Không để hệ thống tiếp tục mở chia sẻ mới vì `owner_id` của người đã nghỉ vẫn tồn tại trên database.**
+**Do not let the system keep opening new shares because a departed employee’s `owner_id` still sits in the database.**
 
-## 10. Phân công trách nhiệm trong toàn bộ vòng đời dữ liệu
+## 10. Assigning Responsibilities Across the Entire Data Lifecycle
 
 ```mermaid
 flowchart TD
-    START[Đề xuất tính năng / mục đích] --> PO[Product / Processing Owner xác định nhu cầu]
-    PO --> DO[Data Owner xác định trường, nguồn, chất lượng và mục đích]
-    DO --> PR[Privacy Owner điều phối đánh giá quyền, rủi ro và minh bạch]
-    PR --> LEG[Legal / DPO theo vai trò tư vấn và rà soát]
-    LEG --> DEC{Đã đáp ứng điều kiện và cấp phê duyệt?}
-    DEC -->|Chưa| HOLD[Tạm dừng hoặc điều chỉnh thiết kế]
+    START[Feature / purpose proposal] --> PO[Product / Processing Owner defines need]
+    PO --> DO[Data Owner defines fields, source, quality, and purpose]
+    DO --> PR[Privacy Owner coordinates rights, risk, and transparency review]
+    PR --> LEG[Legal / DPO in advisory and review role]
+    LEG --> DEC{Conditions and approval authority met?}
+    DEC -->|No| HOLD[Pause or adjust design]
     HOLD --> DO
-    DEC -->|Rồi| ENG[Engineering thực thi DTO, quyền, retention và logs]
-    ENG --> TEST[Security, QA và Privacy kiểm chứng]
-    TEST --> RELEASE[Owner có thẩm quyền quyết định phát hành]
-    RELEASE --> MONITOR[Đối soát dữ liệu thật, vendor, quyền và rủi ro]
-    MONITOR --> CHANGE{Mục đích / dữ liệu / bên nhận thay đổi?}
-    CHANGE -->|Có| DO
-    CHANGE -->|Không| RET[Retention, quyền, xóa và review định kỳ]
+    DEC -->|Yes| ENG[Engineering implements DTOs, access, retention, and logs]
+    ENG --> TEST[Security, QA, and Privacy verify]
+    TEST --> RELEASE[Authorized owner decides release]
+    RELEASE --> MONITOR[Reconcile actual data, vendors, rights, and risks]
+    MONITOR --> CHANGE{Purpose / data / recipients changed?}
+    CHANGE -->|Yes| DO
+    CHANGE -->|No| RET[Retention, rights, deletion, and periodic review]
 ```
 
-Sơ đồ nhấn mạnh:
+The diagram emphasizes:
 
-- **Data Owner biết dữ liệu và giới hạn nghiệp vụ**.
-- **Privacy Owner biết các yêu cầu và rủi ro cần đánh giá**.
-- **Legal/DPO giúp xác định nghĩa vụ theo vai trò**.
-- **Engineering thực thi**, không tự thay thế quyết định governance.
-- **Người phê duyệt được ủy quyền** quyết định phát hành dựa trên điều kiện thực tế, không chỉ một lời nói “OK”.
+- **The Data Owner knows the data and business limits**.
+- **The Privacy Owner knows the requirements and risks to assess**.
+- **Legal/DPO helps determine obligations by role**.
+- **Engineering implements**, without unilaterally substituting for governance decisions.
+- **The delegated approver** decides release based on actual conditions, not merely a verbal “OK.”
 
-Một số tổ chức đặt Privacy Review trước/đồng thời với bước xác định trường; thứ tự công việc có thể thay đổi, nhưng các điều kiện kiểm soát bắt buộc phải được đáp ứng **trước khi mở xử lý cần chúng**.
+Some organizations place Privacy Review before or concurrently with field definition; task order can vary, yet mandatory control conditions must be met **before enabling processing that requires them**.
 
-## 11. Ví dụ: thêm tính năng bản tin cho ứng dụng sự kiện
+## 11. Example: Adding a Newsletter Feature to an Event App
 
-**Bối cảnh:** Công ty đã có email người mua để gửi vé; Product muốn gửi bản tin về các sự kiện khác.
+**Context:** The company already has buyer emails to deliver tickets; Product wants to send newsletters about other events.
 
-### 11.1. Quyết định nào thuộc ai?
+### 11.1. Which Decision Belongs to Whom?
 
 **Data Owner:**
 
-- Xác định mục đích `event_newsletter_email` độc lập với `ticket_delivery`.
-- Xem nguồn email, tính chính xác, cách cập nhật, bên gửi thư và hạn lưu cho mục đích mới.
-- Đánh giá có cần thêm trường mới hay không, ví dụ không tự lấy ngày sinh để phân nhóm.
+- Defines the `event_newsletter_email` purpose independently from `ticket_delivery`.
+- Reviews email source, accuracy, update method, mail sender, and retention limit for the new purpose.
+- Assesses whether new fields are needed—for example, not pulling date of birth for segmentation.
 
 **Privacy Owner:**
 
-- Yêu cầu xác định căn cứ xử lý và thông báo cho mục đích bản tin theo luật áp dụng.
-- Nếu hoạt động dựa vào đồng ý, kiểm tra giao diện lựa chọn và quy trình rút lại.
-- Theo dõi dữ liệu đã đi sang nhà cung cấp nào và kiểm tra phạm vi dùng tiếp.
-- Bảo đảm bản tin không tự bật với người chỉ đăng ký vé.
-- Đánh giá các rủi ro liên kết, profiling và chia sẻ.
+- Requires identifying the processing basis and notice for the newsletter purpose under applicable law.
+- If the activity relies on consent, checks the choice UI and withdrawal workflow.
+- Tracks which provider data flows to and checks onward use scope.
+- Ensures newsletters are not turned on automatically for people who only registered for tickets.
+- Assesses linking, profiling, and sharing risks.
 
 **Engineering/Custodian:**
 
-- Lưu consent state theo `subject + purpose + context` khi phù hợp, bằng chứng và phiên bản.
-- Tách sender giao dịch và sender bản tin.
-- Kiểm tra trạng thái hiệu lực trước khi gửi, không dùng cache quá cũ.
-- Dùng DTO chỉ chứa email/dữ liệu cần cho bản tin và không log PII thừa.
-- Đồng bộ rút lại đến queue và vendor.
+- Stores consent state by `subject + purpose + context` where appropriate, with evidence and version.
+- Separates the transactional sender and newsletter sender.
+- Checks active status before sending, avoiding stale caches.
+- Uses a DTO containing only email/fields needed for the newsletter and avoids logging excess PII.
+- Syncs withdrawals to queues and vendors.
 
-**Legal/DPO theo vai trò:** rà soát căn cứ, nghĩa vụ thông báo, quyền và các điều kiện có liên quan; không suy rằng checkbox tự hợp pháp hóa toàn bộ mục đích.
+**Legal/DPO by role:** reviews basis, notice duties, rights, and relevant conditions; does not assume a checkbox automatically legitimizes the entire purpose.
 
-### 11.2. Những quyết định sai thường gặp
+### 11.2. Common Wrong Decisions
 
-- Product nói “email đã có trong database nên cứ dùng”.
-- Data Owner đồng ý vì chỉ cần trường hiện có, bỏ qua mục đích mới.
-- Privacy Owner cập nhật notice nhưng không kiểm tra worker gửi bản tin.
-- Engineering dùng cùng cờ `consent=true` cho mọi mục đích.
-- Vendor được phép lưu/tiếp thị riêng vì hợp đồng chung không ghi giới hạn.
-- Người dùng rút đồng ý nhưng chiến dịch cũ vẫn gửi.
+- Product says “the email is already in the database so just use it.”
+- Data Owner agrees because only an existing field is needed, ignoring the new purpose.
+- Privacy Owner updates the notice without checking the newsletter worker.
+- Engineering uses the same `consent=true` flag for all purposes.
+- Vendor is allowed to store/market independently because the general contract states no limits.
+- User withdraws consent yet old campaigns keep sending.
 
-Cần một **quy trình chung**, không chỉ trao đổi qua chat rồi coi là phê duyệt.
+A **shared workflow** is needed, not treating chat messages as approval.
 
-## 12. Ví dụ: dữ liệu học tập và bảng xếp hạng công khai
+## 12. Example: Learning Data and Public Leaderboards
 
-Một nền tảng học tập muốn công khai tiến độ và thứ hạng của học viên. Có thể có trẻ em trong nhóm người dùng.
+A learning platform wants to make learner progress and rankings public. Children may be among the user group.
 
-| Câu hỏi | Data Owner trả lời | Privacy Owner và vai trò liên quan xem xét |
+| Question | Data Owner Answers | Privacy Owner and Related Roles Review |
 | --- | --- | --- |
-| Tiến độ để làm gì? | Cho học viên tự theo dõi và giáo viên hỗ trợ | Công khai cho người khác có thật sự cần cho mục đích đó không? |
-| Field nào cần? | Điểm, số bài học, khóa học | Có thể hiển thị tên giả hoặc số liệu tổng hợp mà không nhận diện không? |
-| Ai có quyền xem? | Học viên, giáo viên đúng lớp | Mặc định riêng tư, quyền theo đối tượng; rủi ro lộ thông tin trẻ em |
-| Bao lâu? | Theo kỳ học và nhu cầu giáo dục | Retention, archive, quyền sửa/xóa và ngoại lệ áp dụng |
-| Có bên nhận không? | Nhà cung cấp hosting và phân tích | Vai trò, data contract, nguồn quốc gia, sử dụng tiếp |
-| Có đánh giá tác động không? | Mô tả nghiệp vụ và lựa chọn thay thế | Screening PIA/DPIA theo luật/mức rủi ro, đặc biệt nhóm dễ bị tổn thương |
+| What is progress for? | Self-tracking for learners and teacher support | Is making it public to others genuinely necessary for that purpose? |
+| Which fields are needed? | Scores, lesson counts, courses | Can pseudonyms or aggregated figures be displayed without identification? |
+| Who may view? | Learners, teachers of that exact class | Private by default, object-level access; risk of exposing children’s info |
+| How long? | Per school term and educational need | Retention, archive, edit/delete rights, and applicable exceptions |
+| Are there recipients? | Hosting and analytics providers | Roles, data contracts, jurisdiction, onward use |
+| Is an impact assessment needed? | Business description and alternatives | PIA/DPIA screening per law/risk level, especially for vulnerable groups |
 
-**Mẫu risk statement:** “Nếu tiến độ học được công khai theo mặc định, người không có nhu cầu chính đáng có thể liên kết học viên với kết quả cá nhân, gây kỳ thị, áp lực hoặc mất kiểm soát thông tin.”
+**Sample risk statement:** “If learning progress is public by default, individuals without legitimate need may link learners to personal performance, causing stigma, pressure, or loss of information control.”
 
-Data Owner có thể đề xuất bảng xếp hạng chỉ dùng số liệu tổng hợp, trong khi Privacy Owner yêu cầu kiểm thử trạng thái private và quyền truy cập trước phát hành. Điều quan trọng là **người ra quyết định có đầy đủ thông tin và kiểm soát được thi hành**.
+The Data Owner may propose a leaderboard using aggregated numbers only, while the Privacy Owner requires testing private defaults and access controls before release. What matters is that **decision-makers have full information and controls are enforced**.
 
-## 13. Xử lý bất đồng giữa Privacy Owner và Data Owner
+## 13. Handling Disagreements Between Privacy Owner and Data Owner
 
-Bất đồng không nhất thiết là một bên “cản trở doanh thu”. Nó thường phản ánh câu hỏi chưa được trả lời.
+Disagreement does not necessarily mean one side is “blocking revenue.” It usually reflects unanswered questions.
 
-**Ví dụ:** Data Owner cho rằng lưu dữ liệu định danh ba năm giúp phân tích tốt hơn; Privacy Owner cho rằng mục đích hiện tại chỉ cần báo cáo tổng hợp ngắn hạn.
+**Example:** The Data Owner argues that retaining identified data for three years improves analytics; the Privacy Owner argues the current purpose only requires short-term aggregated reporting.
 
-### 13.1. Quy trình escalation thực tế
+### 13.1. Practical Escalation Process
 
-1. **Định nghĩa vấn đề:** hoạt động nào, loại dữ liệu nào, những mục đích và thời hạn nào đang tranh luận?
-2. **Thu thập bằng chứng:** nhu cầu nghiệp vụ, phân tích khả thi, data flow, điều kiện pháp luật, rủi ro cá nhân và phương án ít xâm lấn.
-3. **Thử phương án thay thế:** thống kê tổng hợp, giảm độ chi tiết, thời hạn ngắn hơn, tính toán tại nguồn.
-4. **Ghi nhận ý kiến của các bên:** kết luận chuyên môn, phần còn bất định và tác động.
-5. **Escalate đúng cấp:** người quản lý/hội đồng rủi ro được ủy quyền; tôn trọng vai trò tư vấn, giám sát và độc lập của DPO nếu có.
-6. **Không mở luồng trước điều kiện bắt buộc**; nếu chưa đáp ứng luật hoặc review cần thiết, phải dừng/thay đổi.
-7. **Quyết định có phạm vi và điều kiện:** chấp thuận trong giới hạn nào, control, owner, deadline, cách kiểm tra.
-8. **Rà soát lại** khi điều kiện, quy mô, nguồn dữ liệu hoặc luật thay đổi.
+1. **Define the issue:** which activity, data types, purposes, and durations are under dispute?
+2. **Gather evidence:** business need, feasibility analysis, data flows, legal conditions, individual risk, and less intrusive options.
+3. **Test alternatives:** aggregated statistics, lower granularity, shorter retention, computation at source.
+4. **Record stakeholder positions:** specialist conclusions, remaining uncertainties, and impact.
+5. **Escalate to the proper level:** authorized manager/risk committee; respect the advisory, oversight, and independence role of the DPO where present.
+6. **Do not open the flow before mandatory conditions**; if law or required review is unmet, must pause/modify.
+7. **Scoped and conditional decision:** approved within what limits, controls, owner, deadline, verification method.
+8. **Reassess** when conditions, scale, data sources, or laws change.
 
-### 13.2. Mẫu decision record
+### 13.2. Decision Record Template
 
 ```yaml
 decision_id: DEC-PRIV-EXAMPLE-001
@@ -517,163 +517,163 @@ conditions_to_reconsider:
 next_review_at: null
 ```
 
-Đây là **biểu mẫu mô phỏng chưa được phê duyệt**. Không coi một dòng `decision_authority` là bằng chứng người được nêu có đúng quyền trong tổ chức.
+This is an **unapproved simulated template**. Do not treat a `decision_authority` line as proof that the named party holds proper authority in the organization.
 
-### 13.3. Rủi ro “chấp nhận thay luật”
+### 13.3. Risk of “Accepting Instead of Law”
 
-Hội đồng rủi ro có thể quyết định mức đầu tư, phạm vi thử nghiệm và việc chấp nhận **rủi ro còn lại trong giới hạn cho phép**. Nhưng không thể ký một biên bản “đồng ý bỏ qua quyền xóa” nếu luật yêu cầu thực hiện, hoặc tự tạo điều kiện xử lý vì mục tiêu kinh doanh.
+A risk board may decide investment levels, pilot scope, and acceptance of **residual risk within permissible bounds**. Yet it cannot sign a minute “agreeing to waive erasure rights” if law requires fulfillment, or invent a processing condition for business goals.
 
-## 14. Khi người dùng thực hiện quyền: trách nhiệm không dừng ở Privacy Team
+## 14. When Users Exercise Rights: Responsibility Does Not Stop at the Privacy Team
 
-**Tình huống:** Một người yêu cầu xóa dữ liệu không còn cần, nhưng email của họ có ở CRM, đơn hàng, hệ thống gửi bản tin, log, analytics và nhà cung cấp.
+**Scenario:** An individual requests deletion of data no longer needed, yet their email exists in CRM, orders, the newsletter system, logs, analytics, and vendors.
 
-### 14.1. Phân công theo workflow
+### 14.1. Workflow Assignment
 
 ```mermaid
 sequenceDiagram
-    participant User as Chủ thể
+    participant User as Data Subject
     participant Privacy as Privacy/DSAR Owner
     participant Data as Data Owner
-    participant Legal as Legal/Privacy review
+    participant Legal as Legal/Privacy Review
     participant Eng as Custodian/Engineering
-    participant Vendor as Bên nhận
-    User->>Privacy: Gửi yêu cầu xóa/sửa/truy cập
-    Privacy->>Privacy: Xác minh phù hợp và xác định luật, thời hạn
-    Privacy->>Data: Yêu cầu xác định mục đích, tập dữ liệu và các bản sao
-    Data-->>Privacy: Data inventory, retention, danh sách hệ thống
-    Privacy->>Legal: Rà soát ngoại lệ khi có
-    Legal-->>Privacy: Kết luận/phạm vi được phê duyệt
-    Privacy->>Eng: Giao hành động đúng tập dữ liệu
-    Eng->>Vendor: Chuyển yêu cầu phù hợp tới bên nhận
-    Vendor-->>Eng: Xác nhận theo nghĩa vụ và khả năng kiểm chứng
-    Eng-->>Privacy: Kết quả kỹ thuật và phần chưa hoàn thành
-    Privacy-->>User: Phản hồi đúng phạm vi, hạn và trạng thái
+    participant Vendor as Recipient
+    User->>Privacy: Submit delete/rectify/access request
+    Privacy->>Privacy: Verify appropriately and determine law, deadline
+    Privacy->>Data: Request identification of purpose, datasets, and copies
+    Data-->>Privacy: Data inventory, retention, system list
+    Privacy->>Legal: Review exceptions where applicable
+    Legal-->>Privacy: Approved conclusion/scope
+    Privacy->>Eng: Assign actions for exact datasets
+    Eng->>Vendor: Forward appropriate request to recipient
+    Vendor-->>Eng: Confirm per obligation and verifiability
+    Eng-->>Privacy: Technical results and incomplete items
+    Privacy-->>User: Respond accurately on scope, deadline, and status
 ```
 
-Trong một hệ thống có nhiều Data Owner, Privacy có thể điều phối **nhiều miền dữ liệu**. Bên không tham gia kênh nhận yêu cầu vẫn phải cung cấp dữ liệu, giải trình và thực hiện nhiệm vụ được giao đúng phạm vi.
+In a system with multiple Data Owners, Privacy may coordinate **multiple data domains**. Parties not involved in the intake channel must still provide data, account for it, and execute assigned tasks within scope.
 
-### 14.2. Bốn trạng thái không được nhầm
+### 14.2. Four Statuses Not to Confuse
 
-- `REQUEST_RECEIVED`: đã nhận, **chưa xác minh hoặc thực hiện**.
-- `ACTION_QUEUED`: đã xếp hàng xử lý, **chưa hoàn thành**.
-- `VENDOR_REQUEST_SENT`: đã gửi tới bên nhận, **chưa đồng nghĩa bên đó đã xử lý**.
-- `CONFIRMED_COMPLETE`: có bằng chứng hành động đã hoàn thành trong phạm vi công việc cụ thể.
+- `REQUEST_RECEIVED`: received, **not yet verified or executed**.
+- `ACTION_QUEUED`: queued for processing, **not yet completed**.
+- `VENDOR_REQUEST_SENT`: sent to recipient, **does not mean the recipient has processed it**.
+- `CONFIRMED_COMPLETE`: evidence exists that the action completed within the specific task scope.
 
-Privacy Owner chịu trách nhiệm điều phối và **phản hồi trung thực**; Data Owner xác minh các tập dữ liệu và lý do lưu; Custodian thực thi; Legal xem ngoại lệ; Vendor chịu nghĩa vụ tương ứng.
+The Privacy Owner is responsible for coordination and **honest responses**; the Data Owner verifies datasets and retention reasons; the Custodian executes; Legal reviews exceptions; the Vendor bears corresponding obligations.
 
-### 14.3. Ngoại lệ không cho phép giữ cả tài khoản
+### 14.3. Exceptions Do Not Permit Keeping the Whole Account
 
-Nếu một chứng từ cần giữ theo nghĩa vụ hợp lệ, Data Owner của chứng từ và bộ phận Records/Legal phải xác minh **tập trường, thời hạn và giới hạn truy cập**. Data Owner bản tin không được tiếp tục giữ toàn bộ danh sách tiếp thị chỉ vì người dùng từng có đơn hàng.
+If a voucher must be retained under a valid obligation, the voucher Data Owner and Records/Legal must verify the **field set, duration, and access limits**. The newsletter Data Owner may not keep the entire marketing list simply because the user once placed an order.
 
-Không biến sự khó khăn với backup, archive hoặc một đối tác thành lý do mặc định từ chối mọi quyền. Cần kế hoạch xử lý và trạng thái minh bạch theo luật áp dụng.
+Do not turn difficulties with backups, archives, or a partner into a default excuse to deny all rights. A handling plan and transparent status under applicable law are required.
 
-## 15. Khi dữ liệu được chia sẻ: ai chịu trách nhiệm trước và sau API call?
+## 15. When Data Is Shared: Who Is Accountable Before and After the API Call?
 
-Một API trả `200 OK` chỉ chứng minh request kỹ thuật đã được xử lý theo ý nghĩa của endpoint. Nó không chứng minh việc chia sẻ **đúng mục đích, hợp pháp, tối thiểu, đã được thông báo và được lưu/xóa đúng hạn**.
+An API returning `200 OK` only proves the technical request was handled according to endpoint semantics. It does not prove sharing was **purpose-bound, lawful, minimal, notified, and retained/deleted on schedule**.
 
-### 15.1. RACI rút gọn cho sharing
+### 15.1. Condensed RACI for Sharing
 
-| Bước | Data Owner | Privacy Owner | Engineering | Vendor Owner |
+| Step | Data Owner | Privacy Owner | Engineering | Vendor Owner |
 | --- | --- | --- | --- | --- |
-| Xác định purpose và field cần | **A/R** trong phạm vi dữ liệu | C | C | C |
-| Rà soát privacy/notice/choice | C | **A/R** về quy trình kiểm soát | C | C |
-| Đánh giá hợp đồng, nơi xử lý và onward transfer | C | C | C | **A/R** cùng Legal/Security |
-| Thiết kế DTO/endpoint/scope | C | C | **A/R** | C |
-| Kiểm thử chỉ truyền trường được duyệt | R xác nhận mapping | C | **A/R** | C |
-| Kiểm tra retention và sử dụng tiếp | **A** về nhu cầu nghiệp vụ | C về quyền/giới hạn | R dữ liệu nội bộ | R phối hợp bên nhận |
-| Dừng chia sẻ và đóng hợp đồng | **A** về mục đích chấm dứt | C | R | **R** |
+| Define purpose and needed fields | **A/R** within data scope | C | C | C |
+| Review privacy/notice/choice | C | **A/R** for control process | C | C |
+| Assess contract, processing location, and onward transfer | C | C | C | **A/R** with Legal/Security |
+| Design DTO/endpoint/scope | C | C | **A/R** | C |
+| Test transmitting only approved fields | R confirm mapping | C | **A/R** | C |
+| Verify retention and onward use | **A** on business need | C on rights/limits | R internal data | R coordinate recipient |
+| Stop sharing and close contract | **A** on ending purpose | C | R | **R** |
 
-Quy trình thực tế có thể cần người phê duyệt độc lập hoặc Legal xác nhận một số nội dung. RACI không tự quyết định vai trò controller/processor hoặc nghĩa vụ thông báo theo pháp luật.
+Real processes may require independent approvers or Legal confirmation of certain items. RACI does not automatically determine controller/processor roles or statutory notification duties.
 
-### 15.2. Câu hỏi bắt buộc trước khi thêm một đối tác
+### 15.2. Mandatory Questions Before Adding a Partner
 
-- Ai là **bên nhận thực tế**, bao gồm SDK chạy ở trình duyệt?
-- Bên đó xử lý theo chỉ dẫn hay có mục đích riêng?
-- Data Owner có chứng minh cần các trường `email`, `phone`, `address`, `location` riêng lẻ không?
-- Privacy Owner đã đối soát notice, lựa chọn, quyền và rủi ro chưa?
-- Legal/Vendor đã xem hợp đồng, nhà thầu phụ, địa bàn và nghĩa vụ liên quan chưa?
-- Engineering đã chặn bulk export, URL chứa PII, token trong log và field ngoài DTO chưa?
-- Ai kiểm tra xóa/trả lại dữ liệu khi hợp đồng kết thúc?
+- Who is the **actual recipient**, including SDKs running in the browser?
+- Does that party process on instructions or have its own purpose?
+- Has the Data Owner justified needing individual `email`, `phone`, `address`, or `location` fields?
+- Has the Privacy Owner reconciled notice, choice, rights, and risks?
+- Have Legal/Vendor reviewed contracts, subcontractors, jurisdictions, and related duties?
+- Has Engineering blocked bulk exports, PII in URLs, tokens in logs, and out-of-DTO fields?
+- Who verifies data deletion/return when the contract ends?
 
-Nếu không biết ai có trách nhiệm với một câu hỏi, **đó chính là lỗ hổng governance cần sửa trước khi mở rộng luồng**.
+If you do not know who is accountable for one of these questions, **that itself is a governance gap to fix before expanding the flow**.
 
-## 16. DPO có phải là Privacy Owner không?
+## 16. Is the DPO the Privacy Owner?
 
-Không nhất thiết. **DPO là một vai trò có nội dung và yêu cầu riêng theo luật áp dụng**, trong khi Privacy Owner là nhãn quản trị nội bộ.
+Not necessarily. **DPO is a role with specific content and requirements under applicable law**, whereas Privacy Owner is an internal governance label.
 
-Có thể xảy ra các mô hình:
+Possible models include:
 
-- Privacy Owner là lãnh đạo chương trình privacy, **DPO là người/đầu mối khác** có chức năng pháp lý và giám sát.
-- Một cá nhân kiêm hai chức danh trong phạm vi hợp lệ, nhưng phải **kiểm tra xung đột lợi ích và điều kiện độc lập** theo luật áp dụng.
-- Tổ chức không thuộc trường hợp phải có DPO theo luật liên quan nhưng vẫn có Privacy Owner để quản trị dữ liệu.
-- Một tổ chức có nhiều Privacy Owners theo miền sản phẩm, còn DPO được chỉ định theo cấu trúc rộng hơn.
+- Privacy Owner leads the privacy program, while **DPO is another person/focal point** holding statutory and oversight functions.
+- One individual holds both titles within permissible limits, yet must **check conflicts of interest and independence conditions** under applicable law.
+- The organization is not required to have a DPO under relevant law, yet maintains a Privacy Owner for data governance.
+- An organization has multiple Privacy Owners by product domain, while a DPO is designated across a broader structure.
 
-Trong GDPR, các Điều 37–39 mô tả trường hợp chỉ định và nhiệm vụ DPO, cùng các bảo đảm liên quan. Không suy rằng mọi công ty ở mọi nước phải có DPO theo chính xác cơ chế này. Khi luật yêu cầu DPO không được có xung đột lợi ích, tránh giao họ quyết định mục đích và phương tiện xử lý rồi tự giám sát quyết định đó.
+In the GDPR, Articles 37–39 describe DPO designation cases, tasks, and related safeguards. Do not assume every company in every country must have a DPO under this exact mechanism. When law requires the DPO to have no conflict of interest, avoid assigning them to determine purposes and means of processing and then oversee those same decisions.
 
-**Thông điệp quan trọng:** Không đổ toàn bộ nghĩa vụ bảo vệ dữ liệu lên một DPO hoặc Privacy Owner đơn lẻ. Trách nhiệm của tổ chức/bên có vai trò pháp lý vẫn tồn tại và đòi sự tham gia của người quản lý, Data Owner, Product, Engineering và đối tác.
+**Key message:** Do not dump all data protection obligations onto a single DPO or Privacy Owner. Responsibilities of the organization/legally obligated entity remain and require participation from management, Data Owners, Product, Engineering, and partners.
 
-## 17. Privacy Owner, Data Owner và Security Owner: cộng tác nhưng không thay nhau
+## 17. Privacy Owner, Data Owner, and Security Owner: Collaborating Without Replacing Each Other
 
-Một sự cố có thể có cả tác động security lẫn privacy, nhưng **đánh giá hậu quả cần hai góc nhìn**.
+An incident may have both security and privacy impacts, yet **consequence assessment requires two perspectives**.
 
-**Ví dụ:** Kho dữ liệu hỗ trợ bị cấu hình để người ngoài xem được tài liệu có thông tin sức khỏe.
+**Example:** A support datastore is misconfigured so outsiders can view documents containing health information.
 
-- **Security Owner:** dừng public access, kiểm tra log truy cập, xác định lỗ hổng, khôi phục cấu hình, bảo toàn bằng chứng kỹ thuật.
-- **Data Owner:** xác định hồ sơ nào, dữ liệu nào, nhóm người nào, nguồn/đối tác nào liên quan, độ chính xác của tập người bị ảnh hưởng.
-- **Privacy Owner:** đánh giá tác động lên cá nhân, phối hợp nghĩa vụ thông báo/ứng phó privacy theo luật, quyền và kênh hỗ trợ.
-- **Legal/DPO theo vai trò:** rà soát nghĩa vụ báo cáo/thông báo và điều kiện áp dụng.
-- **Engineering:** sửa lỗi cấu hình, kiểm tra các bản sao, triển khai control và kiểm thử regression.
-- **Management:** quyết định xử lý, nguồn lực và escalation theo phân quyền.
+- **Security Owner:** stop public access, inspect access logs, identify vulnerability, restore configuration, preserve technical evidence.
+- **Data Owner:** identify which records, which fields, which user groups, which sources/partners are involved, and the accuracy of the affected population.
+- **Privacy Owner:** assess impact on individuals, coordinate privacy notification/response duties under law, rights, and support channels.
+- **Legal/DPO by role:** review reporting/notification duties and applicable conditions.
+- **Engineering:** fix configuration bug, check copies, deploy controls, and run regression tests.
+- **Management:** decide remediation, resources, and escalation per authority delegation.
 
-Chỉ sửa IAM rồi đóng incident có thể bỏ qua tác động lên cá nhân và nghĩa vụ thông tin. Chỉ gửi privacy notice mà không khắc phục truy cập công khai cũng không đủ.
+Fixing IAM and closing the incident alone may miss individual impact and information duties. Sending a privacy notice without remediating public access is also insufficient.
 
-### 17.1. Không nhầm privacy risk với business risk
+### 17.1. Do Not Confuse Privacy Risk with Business Risk
 
-Một Privacy Owner cần quan tâm tới **khả năng và mức độ tổn hại đối với cá nhân** từ theo dõi quá mức, sử dụng sai mục đích, dữ liệu không chính xác, phân biệt đối xử, thiếu minh bạch hoặc khó thực hiện quyền. Rủi ro phạt và mất uy tín công ty có thể được đánh giá bổ sung nhưng không thay cho tác động lên chủ thể.
+A Privacy Owner must focus on the **likelihood and severity of harm to individuals** from excessive tracking, misuse, inaccurate data, discrimination, lack of transparency, or difficulty exercising rights. Regulatory fines and reputational damage to the company may be assessed additionally, yet do not replace impact on data subjects.
 
-Data Owner là người cung cấp bối cảnh nghiệp vụ để đánh giá hậu quả cụ thể; nếu chỉ ghi “risk cao vì công ty có thể bị phạt”, đánh giá quyền riêng tư chưa đầy đủ.
+The Data Owner provides business context to evaluate concrete consequences; writing only “high risk because the company could be fined” leaves the privacy assessment incomplete.
 
-## 18. Tạo workflow phê duyệt thay đổi theo vai trò
+## 18. Building a Role-Based Change Approval Workflow
 
-Một release có thể thêm trường, thay SDK, sửa scope API, thay vendor hoặc kéo dài thời gian lưu. Những thay đổi này cần trigger review tương xứng.
+A release may add fields, change SDKs, modify API scopes, switch vendors, or extend retention. These changes must trigger proportional reviews.
 
-### 18.1. Phân loại thay đổi
+### 18.1. Change Classification
 
-| Thay đổi | Data Owner cần làm | Privacy Owner cần làm | Điều kiện mở luồng |
+| Change | Data Owner Must Do | Privacy Owner Must Do | Gate to Open Flow |
 | --- | --- | --- | --- |
-| Thêm trường bắt buộc | Giải trình vì sao không có trường đó thì không hoàn thành chức năng | Kiểm tra mục đích, tối thiểu hóa, thông báo và quyền | Chỉ thu sau khi điều kiện được đáp ứng |
-| Đổi trường từ private sang public | Xác định nhu cầu công khai và nhóm xem | Phân tích tác động, privacy by default và nghĩa vụ | Không tự bật cho người chưa có phạm vi phù hợp |
-| Bật SDK analytics | Xác định event và kết quả nghiệp vụ cần | Xem bên nhận, điều kiện xử lý/consent và network | SDK chỉ truyền khi đủ điều kiện |
-| Đổi nhà cung cấp email | Giải thích field, phạm vi công việc | Rà soát chia sẻ, địa bàn, notice, rủi ro | Vendor/Legal/Security kiểm tra điều kiện liên quan |
-| Kéo dài retention | Chứng minh nhu cầu, loại dữ liệu | Xem quyền, rủi ro và nghĩa vụ theo luật | Phê duyệt policy và chỉnh job |
-| Thêm scoring AI | Xác định mục tiêu, đầu vào, cách dùng kết quả | Đánh giá profiling, giải thích và PIA/DPIA khi cần | Review kỹ thuật/pháp lý/biện pháp theo rủi ro |
-| Xuất dữ liệu cho bên thứ ba | Chốt data contract và field | Rà soát mục đích, quyền, notice và bên nhận | Policy gate và thử request thật |
-| Dừng sản phẩm | Liệt kê bản ghi và nhu cầu lưu còn lại | Xem quyền, retention, thông báo và đối tác | Disposition theo từng nhóm dữ liệu |
+| Add mandatory field | Justify why functionality fails without that field | Check purpose, minimization, notice, and rights | Collect only after conditions are met |
+| Change field from private to public | Define public need and viewer group | Analyze impact, privacy by default, and duties | Do not enable for unauthorized scopes |
+| Enable analytics SDK | Define events and needed business outcomes | Review recipients, processing/consent conditions, and network | SDK transmits only when conditions are met |
+| Switch email provider | Explain fields and work scope | Review sharing, jurisdiction, notice, risk | Vendor/Legal/Security verify relevant conditions |
+| Extend retention | Prove need and data types | Review rights, risk, and statutory duties | Approve policy and update job |
+| Add AI scoring | Define goal, inputs, use of outputs | Assess profiling, explainability, and PIA/DPIA if needed | Technical/legal/safeguard review per risk |
+| Export data to third party | Finalize data contract and fields | Review purpose, rights, notice, and recipient | Policy gate and real request testing |
+| Retire product | List records and remaining retention needs | Review rights, retention, notices, and partners | Disposition per data category |
 
-**Thay đổi nhỏ về code có thể lớn về privacy.** Một dòng thêm `@JsonProperty` vào DTO, một flag bật SDK hoặc một quyền export mới có thể mở lượng dữ liệu lớn mà không thay đổi mục đích được mô tả trong ticket kỹ thuật.
+**Small code changes can have big privacy impact.** One line adding `@JsonProperty` to a DTO, a flag enabling an SDK, or a new export permission can expose large volumes of data without changing the purpose written in the engineering ticket.
 
-### 18.2. Quy trình release gate
+### 18.2. Release Gate Workflow
 
 ```mermaid
 flowchart TD
-    C[Pull request / proposal xử lý mới] --> DATA[Data Owner xác nhận purpose và field]
-    DATA --> PRIV[Privacy Owner xem mức ảnh hưởng và kiểm soát]
-    PRIV --> LEGAL{Cần review pháp lý / DPO / PIA-DPIA?}
-    LEGAL -->|Có| REVIEW[Tham vấn đúng vai trò, ghi kết luận]
-    LEGAL -->|Không| TECH[Engineering triển khai quy tắc]
+    C[Pull request / new processing proposal] --> DATA[Data Owner confirms purpose and fields]
+    DATA --> PRIV[Privacy Owner reviews impact and controls]
+    PRIV --> LEGAL{Legal / DPO / PIA-DPIA review needed?}
+    LEGAL -->|Yes| REVIEW[Consult proper roles, record conclusion]
+    LEGAL -->|No| TECH[Engineering implements rules]
     REVIEW --> TECH
-    TECH --> QA[Kiểm thử field, quyền, notice, vendor, retention]
-    QA --> GATE{Điều kiện bắt buộc và evidence đầy đủ?}
-    GATE -->|Không| BLOCK[Không bật tính năng, lập remediation]
-    GATE -->|Có| APPROVAL[Người có thẩm quyền phê duyệt phát hành]
-    APPROVAL --> RUN[Giám sát và review khi thay đổi]
+    TECH --> QA[Test fields, rights, notice, vendor, retention]
+    QA --> GATE{Mandatory conditions and evidence complete?}
+    GATE -->|No| BLOCK[Do not enable feature, create remediation]
+    GATE -->|Yes| APPROVAL[Authorized person approves release]
+    APPROVAL --> RUN[Monitor and review on change]
 ```
 
-**Không gán mọi quyết định Legal/DPO vào một bước checkbox “approved”** nếu vai trò pháp lý thực tế chỉ tư vấn/giám sát. Cần lưu rõ ai đánh giá nội dung gì và ai quyết định theo thẩm quyền.
+**Do not collapse every Legal/DPO action into a single “approved” checkbox** if the legal role is actually advisory/oversight. Record clearly who assessed what and who decided within delegated authority.
 
-## 19. Quản lý metadata trên hệ thống: ví dụ PostgreSQL
+## 19. Managing Governance Metadata in Systems: PostgreSQL Example
 
-Một database quản trị có thể lưu **ai được phân công**, cho miền dữ liệu và hoạt động nào, cùng trạng thái đánh giá. Mục tiêu là **hỗ trợ quản trị**, không tự hợp pháp hóa xử lý.
+A governance database can store **who is assigned**, to which data domains and activities, along with review states. The goal is **supporting governance**, not self-legitimizing processing.
 
 ```sql
 CREATE TABLE governance_role_assignment (
@@ -720,20 +720,20 @@ CREATE TABLE governance_decision (
 );
 ```
 
-Trong thực tế cần bổ sung:
+In production, add:
 
-- Ràng buộc owner hiện hành theo scope/role, ngăn hai assignment đang hiệu lực chồng chéo khi governance không cho phép; có thể dùng exclusion constraint hoặc logic giao dịch phù hợp.
-- Xác minh `principal_reference` là người/nhóm còn hoạt động và được phân quyền, không chỉ một chuỗi tùy ý.
-- Danh mục domain/processing ID, kiểm tra liên kết hợp lệ và lịch sử version.
-- Quyền truy cập database, audit, phân tách quyền sửa và duyệt.
-- Data retention cho hồ sơ governance; không sao chép PII người dùng vào rationale.
-- Cơ chế đảm bảo decision và assignment được chuyển giao khi nhân sự rời vai trò.
+- Constraints for active owners per scope/role, preventing two overlapping active assignments when governance disallows it; use exclusion constraints or appropriate transactional logic.
+- Validation that `principal_reference` is an active, authorized person/group, not an arbitrary string.
+- Catalog of domain/processing IDs, referential integrity checks, and version history.
+- Database access permissions, auditing, separation between edit and approval rights.
+- Data retention for governance records; do not copy user PII into rationale fields.
+- Mechanisms ensuring decisions and assignments are handed over when staff leave a role.
 
-### 19.1. Truy vấn phát hiện hoạt động không có Data Owner hoặc Privacy Owner
+### 19.1. Query to Detect Activities Missing a Data Owner or Privacy Owner
 
 ```sql
--- Minh họa PostgreSQL, bỏ qua những scope nhiều cấp
--- mà tổ chức đã định nghĩa inheritance riêng.
+-- PostgreSQL illustration, omitting multi-level scopes
+-- where an organization defines explicit inheritance.
 SELECT p.processing_activity_id, p.status
 FROM governance_processing_activity p
 WHERE p.status = 'APPROVED'
@@ -761,13 +761,13 @@ WHERE p.status = 'APPROVED'
   );
 ```
 
-Truy vấn là **bài thực hành quản trị**, không kết luận hoạt động trái pháp luật. Nếu tổ chức phân vai ở cấp data domain và kế thừa xuống activity, query phải kết hợp quy tắc kế thừa được phê duyệt. Không có row cũng chưa chứng minh người thực tế đang không chịu trách nhiệm; điều nó phát hiện là **khoảng trống hoặc không nhất quán của metadata**.
+This query is a **governance exercise**, not a conclusion that an activity is unlawful. If an organization assigns roles at the data domain level and inherits down to activities, the query must incorporate approved inheritance rules. Returning zero rows also does not prove real individuals are acting accountably; what it detects is **metadata gaps or inconsistencies**.
 
-## 20. Java 17/Spring Boot: kiểm tra owner trước khi mở hoạt động mới
+## 20. Java 17/Spring Boot: Checking Owners Before Enabling New Activities
 
-Các đoạn mã dưới đây là **lát cắt kiến trúc minh họa**, không phải ứng dụng biên dịch độc lập. Các repository và policy catalog được mô tả như thành phần cần tự xây.
+The snippets below are **illustrative architectural slices**, not a standalone compilable application. Repositories and policy catalogs are depicted as components you must build.
 
-### 20.1. Vai trò và trạng thái quản trị
+### 20.1. Governance Roles and Approval Status
 
 ```java
 public enum GovernanceRole {
@@ -786,7 +786,7 @@ public enum ProcessingApprovalStatus {
 }
 ```
 
-### 20.2. Record có owner, mục đích và tham chiếu đánh giá
+### 20.2. Record Containing Owners, Purpose, and Review References
 
 ```java
 import java.time.Instant;
@@ -806,9 +806,9 @@ public record ProcessingActivityGovernance(
 ) {}
 ```
 
-Dữ liệu này giúp phát hiện **thiếu thông tin quản trị**; một tên người hoặc `lawfulBasisReviewReference` không tự chứng minh sự đồng ý, tính cần thiết hay kết luận pháp lý.
+This record helps detect **missing governance info**; a person’s name or `lawfulBasisReviewReference` does not prove consent, necessity, or a legal conclusion.
 
-### 20.3. Guard kiểm tra metadata trước khi kích hoạt
+### 20.3. Guard Checking Metadata Before Activation
 
 ```java
 public final class GovernanceApprovalGuard {
@@ -840,15 +840,15 @@ public final class GovernanceApprovalGuard {
 }
 ```
 
-**Giới hạn của guard:**
+**Limits of the guard:**
 
-- Đây chỉ là **kiểm tra cấu trúc metadata**; các tham chiếu cần được validate với registry tin cậy, phiên bản hiện hành, thẩm quyền và phạm vi.
-- Không phải mọi hoạt động đều có cùng yêu cầu notice/retention; cấu trúc minh họa đặt tham chiếu cho mục đích dạy governance. Quy tắc sản xuất nên dựa trên phân loại hoạt động và nghĩa vụ thật.
-- Trạng thái `APPROVED` không thay object authorization, hạn chế trường, consent khi cần hay các biện pháp tại thời điểm xử lý.
-- Không để frontend tự gửi `status=APPROVED` hoặc `privacyOwnerReference` rồi được coi là kiểm soát hợp lệ.
-- Phải có quyền phê duyệt độc lập khỏi tác nhân đề xuất khi cần để giảm xung đột lợi ích.
+- This is only a **structural metadata check**; references must be validated against trusted registries, current versions, authority, and scope.
+- Not every activity has identical notice/retention requirements; the illustrative structure includes references for teaching governance. Production rules should rely on activity classification and real obligations.
+- `APPROVED` status does not replace object authorization, field restrictions, consent when required, or runtime safeguards.
+- Do not let the frontend send `status=APPROVED` or `privacyOwnerReference` and treat that as a valid control.
+- Approval rights must be independent from the proposing actor when required to reduce conflicts of interest.
 
-### 20.4. Dùng DTO theo mục đích thay vì serialize entity
+### 20.4. Using Purpose-Scoped DTOs Instead of Serializing Entities
 
 ```java
 import java.util.UUID;
@@ -860,13 +860,13 @@ public record TicketDeliveryPayload(
 ) {}
 ```
 
-Ví dụ DTO chỉ chứa trường phù hợp với mục đích gửi vé khi đã được đánh giá. Không dùng `UserEntity` chứa số điện thoại, điểm rủi ro, lựa chọn tiếp thị và ghi chú hỗ trợ làm payload mặc định.
+Example DTO containing only fields suitable for the evaluated ticket delivery purpose. Do not use `UserEntity` containing phone number, risk score, marketing choices, and support notes as a default payload.
 
-Data Owner chịu trách nhiệm **đánh giá field nào cần**, Privacy Owner tham gia rà soát mục đích và nguy cơ, Engineering chịu trách nhiệm **hiện thực hóa danh sách được phép bằng DTO/projection, object authorization và kiểm thử**.
+The Data Owner is accountable for **assessing which fields are needed**, the Privacy Owner participates in reviewing purpose and risks, and Engineering is accountable for **implementing the allowlist via DTOs/projections, object authorization, and testing**.
 
-## 21. Kiểm thử quyền quyết định, không chỉ kiểm thử endpoint
+## 21. Testing Decision Authority, Not Only Endpoints
 
-### 21.1. Unit test cho metadata gate
+### 21.1. Unit Tests for the Metadata Gate
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -920,264 +920,264 @@ class GovernanceApprovalGuardTest {
 }
 ```
 
-Unit test chỉ chứng minh **các field tối thiểu có/không có**, không xác nhận chủ sở hữu có tồn tại, có chấp nhận trách nhiệm hoặc mục đích hợp pháp. Cần integration test với quản trị IAM, policy registry, quyền duyệt và dữ liệu hệ thống.
+Unit tests only prove **the presence/absence of minimal fields**, not that owners exist, accepted accountability, or that the purpose is lawful. Integration tests with IAM governance, policy registries, approval permissions, and system data are required.
 
-### 21.2. Kiểm thử hành vi tổ chức
+### 21.2. Testing Organizational Behavior
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Không có Data Owner cho activity mới | Không tự chuyển trạng thái sẵn sàng mà thiếu cơ chế phân công |
-| Data Owner nghỉ việc | Có quy trình bàn giao, owner thay thế, thu hồi quyền và review dữ liệu |
-| Privacy Owner không thuộc nhóm dự án | Có kênh review/escalation và deadline; không bỏ bước đánh giá bắt buộc |
-| Người đề xuất tự gắn `APPROVED` | Bị từ chối bởi phân quyền workflow |
-| Thêm field nhạy cảm vào entity | Response/API/đối tác không tự lộ field mới |
-| Vendor mới tham gia | Có review hợp đồng, vai trò, nơi xử lý, notice và dữ liệu |
-| Người dùng rút đồng ý | Đồng bộ tới sender/queue/vendor; không tiếp tục hoạt động dựa vào lựa chọn đã rút |
-| Yêu cầu xóa đang chờ nhà cung cấp | Không báo hoàn tất khi bên nhận chưa xử lý phần nghĩa vụ liên quan |
-| Retention policy hết hạn | Data Owner/Records/Privacy review và Engineering xử lý đúng |
-| DPO có nguy cơ xung đột vai trò | Có kiểm tra tổ chức và phương án bảo đảm độc lập theo luật áp dụng |
-| Incident có nhiều bản sao | Data Owner truy vết và Security/Privacy phối hợp tác động |
-| Đánh giá tác động chưa hoàn thành khi phải có | Không mở luồng chỉ vì Product đã quyết định tiến độ |
-| Risk register có planned control | Không coi residual risk đã giảm khi chưa có evidence |
-| Nhiều tenant dùng chung nền tảng | Owner và quyền theo tenant/phạm vi; không mở truy cập chéo |
-| Tính năng đang chạy không còn owner | Cảnh báo, chỉ định tạm thời và kế hoạch bàn giao; review rủi ro tương xứng |
+| No Data Owner for new activity | Cannot auto-transition to ready without an assignment mechanism |
+| Data Owner leaves | Handover process, replacement owner, permission revocation, and data review exist |
+| Privacy Owner is outside the project team | Review/escalation channel and deadlines exist; mandatory assessments are not skipped |
+| Proposer self-sets `APPROVED` | Rejected by workflow authorization |
+| Sensitive field added to entity | Responses/APIs/partners do not automatically expose the new field |
+| New vendor engaged | Review of contract, role, processing location, notice, and data occurs |
+| User withdraws consent | Synced to sender/queue/vendor; activity relying on withdrawn choice stops |
+| Deletion request awaiting vendor | Do not report complete until recipient processes relevant obligations |
+| Retention policy expires | Data Owner/Records/Privacy review and Engineering executes properly |
+| DPO has role-conflict risk | Organizational check and safeguards for independence under applicable law |
+| Incident involves multiple copies | Data Owner traces and Security/Privacy coordinate impact assessment |
+| Impact assessment incomplete when required | Do not open flow simply because Product set a schedule |
+| Risk register lists planned control | Do not treat residual risk as reduced without evidence |
+| Multiple tenants share platform | Owners and permissions scoped per tenant; no cross-tenant access |
+| Running feature loses owner | Alert, interim assignment, and handover plan; proportional risk review |
 
-## 22. Chỉ số quản trị để phát hiện khoảng trống trách nhiệm
+## 22. Governance Metrics to Detect Accountability Gaps
 
-Một dashboard tốt không dừng ở “98% bảng có owner”. Cần đo cả **tính hiệu quả của kiểm soát**.
+A good dashboard does not stop at “98% of tables have an owner.” It also measures **control effectiveness**.
 
-| Chỉ số | Câu hỏi cần trả lời | Giới hạn |
+| Metric | Question to Answer | Limitation |
 | --- | --- | --- |
-| Tỷ lệ processing activity có Data Owner hiện hành | Ai giải thích nhu cầu của tập dữ liệu? | Một tên người trong DB có thể đã nghỉ hoặc không biết hệ thống |
-| Tỷ lệ activity có Privacy Owner hoặc kênh review rõ | Ai điều phối nghĩa vụ privacy? | Có owner không chứng minh hoạt động đã review |
-| Số purpose-to-field mapping được xác nhận | Field có mục đích thực tế không? | Mapping cần khớp code/data flow |
-| Số luồng chia sẻ chưa có vendor/recipient review | Có đối tác nào nhận dữ liệu ngoài sổ? | SDK và subprocessor có thể bị bỏ sót |
-| Số retention exception quá hạn rà soát | Có nguy cơ lưu không giới hạn không? | Cần kết quả thực thi sau review |
-| Tỷ lệ DSAR có người phụ trách theo từng data domain | Có thể phối hợp tìm/sửa/xóa không? | ACK message không bằng hoàn thành |
-| Số thay đổi purpose chưa rà soát notice/PIA | Có mục đích mới bị bỏ qua không? | Không mặc định mọi thay đổi đều cần cùng đánh giá |
-| Tỷ lệ policy controls có bằng chứng test mới | Default và quyền có được thực thi không? | Test cần bao phủ luồng thực tế |
-| Số hoạt động không có owner sau thay nhân sự | Bàn giao có hoạt động không? | Chỉ số phải có SLA giải quyết |
-| Tỷ lệ incident có Data Owner + Privacy tham gia khi liên quan | Đánh giá đúng dữ liệu và tác động cá nhân? | Tên tham gia không bảo đảm phân tích chất lượng |
-| Số quyết định có ngoại lệ thiếu approver/rationale | Quyền quyết định có bị lạm dụng? | Có metadata không bảo đảm căn cứ đúng |
+| Percentage of processing activities with active Data Owner | Who explains the dataset’s need? | A name in DB may have left or not know the system |
+| Percentage of activities with Privacy Owner or clear review channel | Who coordinates privacy obligations? | Having an owner does not prove review occurred |
+| Number of confirmed purpose-to-field mappings | Do fields serve real purposes? | Mapping must match code/data flows |
+| Number of sharing flows lacking vendor/recipient review | Are partners receiving unrecorded data? | SDKs and subprocessors can be missed |
+| Number of retention exceptions overdue for review | Is there indefinite retention risk? | Requires execution outcome after review |
+| Percentage of DSARs with domain-level owner assigned | Can locate/edit/delete be coordinated? | ACK message does not equal completion |
+| Number of purpose changes without notice/PIA review | Were new purposes overlooked? | Not every change requires the same assessment |
+| Percentage of policy controls with fresh test evidence | Are defaults and permissions enforced? | Tests must cover real flows |
+| Number of activities unowned after staff turnover | Does handover work? | Metric needs resolution SLA |
+| Percentage of relevant incidents with Data Owner + Privacy participation | Were data and individual impact assessed properly? | Attendance does not guarantee quality analysis |
+| Number of exception decisions lacking approver/rationale | Is decision authority abused? | Metadata alone does not prove valid basis |
 
-**Không lấy số lượng phê duyệt hoặc tốc độ đóng ticket làm thước đo duy nhất.** Một workflow nhanh nhưng cấp quyền quá rộng hoặc giữ dữ liệu vô thời hạn vẫn có governance kém.
+**Do not use approval counts or ticket closure speed as the sole metric.** A fast workflow that grants overly broad access or retains data forever still reflects poor governance.
 
-## 23. Privacy by Design: trách nhiệm phải xuất hiện ở từng sprint
+## 23. Privacy by Design: Accountability Must Appear in Every Sprint
 
-Vai trò không chỉ họp một lần trước khi launch. Privacy by Design đưa trách nhiệm vào **user story, code review, test, deploy, vận hành, hỗ trợ và retirement**.
+Roles do not just meet once before launch. Privacy by Design embeds accountability into **user stories, code reviews, testing, deployment, operations, support, and retirement**.
 
-### 23.1. Ví dụ acceptance criteria cho một user story
+### 23.1. Example Acceptance Criteria for a User Story
 
-**User story:** “Là người tham dự, tôi muốn nhận vé qua email sau khi đăng ký.”
+**User story:** “As an attendee, I want to receive my ticket by email after registering.”
 
-Các tiêu chí nên có:
+Criteria should include:
 
-- Data Owner xác nhận trường cần cho gửi vé và không bắt số điện thoại nếu không cần.
-- Processing Owner mô tả mục đích giao vé và luồng gửi.
-- Privacy Owner xác nhận nghĩa vụ minh bạch/căn cứ đã được đánh giá theo quy trình áp dụng.
-- DTO chỉ đưa email và dữ liệu vé cần cho provider đã phê duyệt.
-- Người gọi API chỉ xem được vé của mình hoặc tài nguyên có quyền.
-- Log không chứa nguyên request hoặc token.
-- Retention cho đăng ký và file vé được nối với policy có owner.
-- Có kênh xử lý quyền và người chịu trách nhiệm đối với dữ liệu ở vendor.
-- Các tiêu chí được test, có review và bằng chứng trước khi bật.
+- Data Owner confirms fields required for ticket delivery and does not require phone number if unneeded.
+- Processing Owner describes ticket delivery purpose and sending flow.
+- Privacy Owner confirms transparency/basis duties have been assessed under applicable workflow.
+- DTO sends only email and ticket data needed for the approved provider.
+- API callers can view only their own ticket or authorized resources.
+- Logs do not contain raw requests or tokens.
+- Retention for registrations and ticket files links to an owned policy.
+- A rights handling channel and accountability for vendor-held data exist.
+- Criteria are tested, reviewed, and evidenced before enabling.
 
-Đây là **điểm giao giữa governance và code**: role names không chỉ để viết trên slide mà phải tạo hành động kiểm chứng được.
+This is the **intersection of governance and code**: role names are not just for slides, they must drive verifiable actions.
 
-### 23.2. Definition of Done rút gọn
+### 23.2. Condensed Definition of Done
 
 ```text
-[ ] Purpose được xác định và có owner
-[ ] Data Owner xác nhận fields / source / retention need
-[ ] Privacy review và legal obligations được xử lý theo phạm vi
-[ ] Recipients / transfers / notice / choice được cập nhật khi cần
-[ ] DTO / authorization / minimization đã được test
-[ ] Rights workflow và lifecycle đã được xác định
-[ ] Residual privacy risk có owner và bằng chứng
-[ ] Release được phê duyệt theo governance
+[ ] Purpose defined and has an owner
+[ ] Data Owner confirms fields / source / retention need
+[ ] Privacy review and legal obligations addressed within scope
+[ ] Recipients / transfers / notice / choice updated as needed
+[ ] DTO / authorization / minimization tested
+[ ] Rights workflow and lifecycle defined
+[ ] Residual privacy risk has an owner and evidence
+[ ] Release approved per governance
 ```
 
-**Không dùng checkbox để thay thế việc review nội dung**. Nếu một ô thiếu nhưng nghĩa vụ vẫn cần, phải có action và người chịu trách nhiệm; nếu một nghĩa vụ không áp dụng, ghi lý do thay vì đánh dấu giả.
+**Do not use checkboxes to replace substantive review**. If an item is missing yet still required, assign an action and accountable person; if an obligation does not apply, record the rationale instead of fake checkmarks.
 
-## 24. Khi một người kiêm Privacy Owner và Data Owner
+## 24. When One Person Serves as Both Privacy Owner and Data Owner
 
-Ở startup hoặc nhóm nhỏ, đôi khi một người vừa quản lý sản phẩm vừa quản lý dữ liệu và quyền riêng tư. Điều đó không mặc nhiên bị cấm trong mọi bối cảnh, nhưng có những rủi ro cần kiểm soát.
+In startups or small teams, sometimes one person manages product, data, and privacy. This is not automatically prohibited in all contexts, yet carries risks requiring control.
 
-### 24.1. Vấn đề cần đánh giá
+### 24.1. Issues to Assess
 
-- Người đó tự đề xuất mở rộng thu thập và tự quyết rằng không có rủi ro?
-- Có đủ năng lực chuyên môn về quyền riêng tư và luật liên quan không?
-- Có đầu mối tư vấn pháp lý khi cần không?
-- Ai kiểm tra quyết định có tác động cao hoặc ngoại lệ quyền?
-- Ai thay thế khi họ nghỉ hoặc không có mặt?
-- Nếu họ đồng thời giữ vai trò DPO theo luật, có yêu cầu độc lập hoặc xung đột lợi ích nào phải tránh?
+- Does that person propose expanding collection and self-decide there is no risk?
+- Do they have sufficient expertise in privacy and relevant law?
+- Is there a legal advisory point when needed?
+- Who reviews high-impact decisions or rights exceptions?
+- Who backs them up when on leave or unavailable?
+- If they also hold a statutory DPO role, are there independence requirements or conflicts of interest to avoid?
 
-### 24.2. Cách tổ chức tối thiểu
+### 24.2. Minimum Organizational Setup
 
-- **Ghi hai vai trò và phạm vi riêng** trong assignment register.
-- Sử dụng **template đánh giá với căn cứ và bằng chứng**, không chỉ nhận định chủ quan.
-- Dùng reviewer độc lập hoặc cấp phê duyệt khác cho quyết định rủi ro cao, theo governance.
-- Tách quyền sửa nội dung đánh giá khỏi quyền ký phê duyệt khi cần.
-- Thuê hoặc tham vấn chuyên môn theo điều kiện thực tế, nhất là với dữ liệu nhạy cảm.
-- Xác định người thay thế và cách bảo toàn continuity.
+- **Record the two roles and scopes separately** in the assignment register.
+- Use **assessment templates with rationale and evidence**, not just subjective judgment.
+- Use an independent reviewer or another approval tier for high-risk decisions, per governance.
+- Separate permission to edit assessment content from permission to sign off when needed.
+- Engage or consult specialist expertise practically, especially for sensitive data.
+- Designate a backup and continuity plan.
 
-Không nên dựng một bộ máy phức tạp vượt quá nhu cầu, nhưng **không được bỏ nguyên tắc trách nhiệm rõ và kiểm soát xung đột** chỉ vì doanh nghiệp nhỏ.
+Do not build heavy bureaucracy beyond what is needed, yet **never abandon clear accountability and conflict controls** merely because the company is small.
 
-## 25. Quy trình thay owner và chuyển giao trách nhiệm
+## 25. Owner Change and Responsibility Handover Process
 
-Thay đổi nhân sự là một trong những nguyên nhân khiến retention, DSAR và sharing risk bị bỏ quên.
+Staff turnover is a primary cause of forgotten retention, DSARs, and sharing risks.
 
-### 25.1. Handover checklist
+### 25.1. Handover Checklist
 
-1. Liệt kê các data domain và processing activity mà người cũ sở hữu.
-2. Gắn người/nhóm thay thế, phạm vi thẩm quyền và ngày hiệu lực.
-3. Xác định những PIA/DPIA, rủi ro và ngoại lệ chưa hoàn thành.
-4. Xác định DSAR đang mở, deadline, vendor responses còn chờ.
-5. Bàn giao notice/version, retention schedule, data sharing register, incident follow-up.
-6. Cập nhật quyền trên registry, issue tracker, hệ thống phê duyệt và kho dữ liệu.
-7. Thu hồi quyền cũ sau thời điểm phù hợp, tránh mất continuity hoặc để quyền dư.
-8. Người mới xác nhận đã đọc và chấp nhận các trách nhiệm, biết kênh escalation.
-9. Cập nhật RACI và thử một luồng quan trọng: yêu cầu xóa, đổi vendor hoặc mở purpose.
-10. Lưu lịch sử bàn giao đủ cần, không lưu vô hạn dữ liệu định danh chỉ vì audit.
+1. List all data domains and processing activities owned by the departing person.
+2. Assign the replacement person/group, authority scope, and effective date.
+3. Identify unfinished PIAs/DPIAs, risks, and exceptions.
+4. Identify open DSARs, deadlines, and pending vendor responses.
+5. Hand over notices/versions, retention schedules, data sharing registers, and incident follow-ups.
+6. Update permissions in registries, issue trackers, approval systems, and datastores.
+7. Revoke old permissions at the right time, avoiding continuity gaps or lingering access.
+8. Incoming owner confirms reading and accepting responsibilities and knows escalation channels.
+9. Update RACI and test a critical flow: deletion request, vendor change, or new purpose.
+10. Keep handover history as needed without retaining identified data indefinitely solely for audit.
 
-### 25.2. Khi không tìm được người thay thế
+### 25.2. When No Replacement Is Found
 
-Một hoạt động có dữ liệu cá nhân quan trọng nhưng owner vắng mặt cần được **escalate** tới cấp quản lý được chỉ định để phân công tạm thời. Không tự động coi “không còn owner” là lý do xóa mọi chứng từ hoặc bỏ qua yêu cầu quyền; cũng không tiếp tục triển khai mục đích mới như không có chuyện gì.
+An activity involving significant personal data whose owner is absent must be **escalated** to designated management for interim assignment. Do not automatically treat “no owner” as justification to delete all records or ignore rights requests; nor continue launching new purposes as if nothing happened.
 
-Quy tắc hợp lý là **ngừng mở rộng xử lý chưa được review**, bảo toàn những điều kiện vận hành và nghĩa vụ hiện có trong phạm vi được phép, giải quyết khoảng trống owner có người chịu trách nhiệm và mốc xử lý.
+A sound rule is to **halt expansion of unreviewed processing**, preserve existing operating conditions and obligations within permissible bounds, and resolve the owner gap with an assigned accountable person and target date.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Privacy Owner chịu hết mọi trách nhiệm privacy” | Product/Data/Engineering không thực thi phần của mình | RACI theo hoạt động và bằng chứng |
-| “Data Owner là chủ sở hữu pháp lý của dữ liệu cá nhân” | Lạm quyền dùng/chia sẻ ngoài mục đích | Phân biệt phân công nội bộ với vai trò pháp lý |
-| “Data Owner = database admin” | Chỉ quản lý kỹ thuật, không xác định mục đích | Giao người có thẩm quyền nghiệp vụ; Custodian riêng |
-| “Có DPO là công ty đã tuân thủ” | Trách nhiệm tổ chức không được thực thi | Cơ chế owner, quyết định, điều kiện, kiểm thử |
-| DPO phê duyệt mọi mục đích do chính họ quyết định | Có thể xung đột với chức năng độc lập | Rà soát luật, phân quyền và vai trò tư vấn/giám sát |
-| Một hàng RACI có nhiều A không phân định | Không có người chịu trách nhiệm kết quả | Chỉ định A cho quyết định trong phạm vi rõ |
-| Không có R thực thi biện pháp | Control tồn tại trên giấy | Custodian/Engineering được giao và kiểm thử |
-| Owner là nhóm chung không có đầu mối | Không ai nhận việc khi khẩn cấp | Principal/role đang hoạt động và escalation |
-| Chỉ một owner cho trường email ở mọi mục đích | Dùng chéo cho tiếp thị/giao dịch | Mapping data domain + processing purpose |
-| Owner tự viết `APPROVED` trong YAML | Vượt kiểm soát thẩm quyền | Approval workflow có xác thực/quyền |
-| Căn cứ pháp lý là chuỗi `LEGAL_OK` | Không thể chứng minh điều kiện | Tham chiếu review, thời điểm và phạm vi |
-| Data Owner muốn giữ vô thời hạn cho analytics | Tăng rủi ro, thiếu giới hạn thời gian | Retention theo mục đích và nhu cầu được xác minh |
-| Privacy chỉ sửa policy không xem hệ thống | Notice không khớp SDK/queue/vendor | Network, integration và data flow tests |
-| Xóa trên DB chính rồi báo DSAR hoàn thành | Bản sao/bên nhận vẫn còn xử lý | Tracking kết quả theo từng kho và ACK |
-| Đổi vendor không cập nhật owner/risk | Thiếu đánh giá địa bàn, phạm vi, nhà thầu phụ | Change review có trách nhiệm |
-| Mất owner khi nhân sự nghỉ | Privacy risk, DSAR và retention bị treo | Handover và cảnh báo owner gap |
-| Chấp nhận rủi ro để bỏ qua quy định bắt buộc | Nghĩa vụ không được đáp ứng | Dừng/khắc phục, review pháp lý |
-| Dùng KPI số phiếu ký làm thước đo chính | Đẹp dashboard nhưng control không chạy | Bằng chứng test và kết quả quyền thực tế |
+| “Privacy Owner bears all privacy responsibility” | Product/Data/Engineering fail to execute their parts | Activity-based RACI and evidence |
+| “Data Owner is the legal owner of personal data” | Abuse via out-of-purpose use/sharing | Distinguish internal assignment from legal role |
+| “Data Owner = database admin” | Technical management only, no purpose definition | Assign to business-authorized person; Custodian separate |
+| “Having a DPO means the company is compliant” | Organizational obligations go unexecuted | Owner mechanisms, decisions, conditions, testing |
+| DPO approves every purpose they themselves decided | Potential conflict with independent function | Review law, separation of powers, and advisory/oversight role |
+| One RACI row has multiple un-scoped A’s | Nobody accountable for the outcome | Assign A for decisions within clear scope |
+| No R to implement safeguards | Controls exist only on paper | Assign Custodian/Engineering and test |
+| Owner is a generic group with no focal point | Nobody picks up emergencies | Active principal/role and escalation |
+| One owner for the email field across all purposes | Cross-used for marketing/transactional | Map data domain + processing purpose |
+| Owner manually sets `APPROVED` in YAML | Bypasses authority controls | Authenticated/authorized approval workflow |
+| Legal basis is the string `LEGAL_OK` | Cannot prove conditions | Reference review, timestamp, and scope |
+| Data Owner wants indefinite retention for analytics | Increased risk, lack of time limits | Retention per verified purpose and need |
+| Privacy only edits policy without inspecting systems | Notice mismatches SDK/queue/vendor | Network, integration, and data flow tests |
+| Delete in primary DB then close DSAR as complete | Copies/recipients still processing | Track per-store status and ACKs |
+| Change vendor without updating owner/risk | Missing jurisdiction, scope, subprocessor review | Accountable change review |
+| Owner lost upon resignation | Privacy risk, DSARs, and retention stall | Handover and owner-gap alerts |
+| Risk acceptance used to skip mandatory law | Obligations go unmet | Stop/remediate, legal review |
+| Counting signed tickets as primary KPI | Pretty dashboard while controls do not run | Test evidence and real rights outcomes |
 
-## 27. Bài tập tình huống
+## 27. Case Exercises
 
-### Bài tập 1 — Tranh chấp trường dữ liệu bắt buộc
+### Exercise 1 — Mandatory Field Dispute
 
-**Bối cảnh:** Nhóm Product yêu cầu `dateOfBirth`, `address`, `phone` để đăng ký nhận vé điện tử, dù chỉ cần email và mã đăng ký cho chức năng cơ bản.
+**Context:** Product requests `dateOfBirth`, `address`, and `phone` for e-ticket registration, even though only email and registration ID are needed for core functionality.
 
-**Yêu cầu:** Phân vai Data Owner, Privacy Owner, Product Owner và Engineering. Viết câu hỏi đánh giá tính cần cho từng trường; mô tả ai đề xuất, ai review và ai triển khai quyết định.
+**Task:** Assign roles for Data Owner, Privacy Owner, Product Owner, and Engineering. Write necessity evaluation questions for each field; describe who proposes, who reviews, and who implements the decision.
 
-*Gợi ý:* Tách chức năng bắt buộc và tùy chọn; không suy trường có sẵn là cần. Nếu có yêu cầu tuổi thực sự, cân nhắc xác minh điều kiện thay vì thu ngày sinh đầy đủ.
+*Hint:* Separate mandatory and optional functions; do not assume available fields are necessary. If a real age requirement exists, consider eligibility verification instead of collecting full date of birth.
 
-### Bài tập 2 — Dùng email giao dịch cho bản tin
+### Exercise 2 — Using Transactional Email for Newsletters
 
-**Bối cảnh:** Marketing muốn gửi quảng cáo cho tất cả người từng nhận vé; Data Owner nói “email là dữ liệu của phòng tôi”.
+**Context:** Marketing wants to send promotions to everyone who ever received a ticket; the Data Owner says “email belongs to my department.”
 
-**Yêu cầu:** Chỉ ra giới hạn của tuyên bố đó. Thiết kế quá trình đánh giá mục đích, thông báo, lựa chọn nếu cần, data contract và owner cho sender.
+**Task:** Identify the limits of that statement. Design an assessment flow for purpose, notice, choice if needed, data contract, and sender owner.
 
-*Gợi ý:* Phân biệt giao vé và bản tin; rà soát căn cứ theo luật áp dụng, consent state theo purpose nếu dựa vào đồng ý, kiểm tra tại thời điểm gửi và quyền rút.
+*Hint:* Separate ticket delivery and newsletters; review basis under applicable law, consent state per purpose if consent-based, send-time checks, and withdrawal rights.
 
-### Bài tập 3 — Chia sẻ với đối tác AI
+### Exercise 3 — Sharing with an AI Partner
 
-**Bối cảnh:** Một hệ thống hỗ trợ muốn chuyển toàn bộ ticket chứa email, địa chỉ, lịch sử thanh toán và ghi chú sức khỏe cho đối tác AI để tóm tắt.
+**Context:** A support system wants to send entire tickets containing emails, addresses, payment history, and health notes to an AI partner for summarization.
 
-**Yêu cầu:** Lập RACI tối thiểu, nêu dữ liệu nào có thể bỏ hoặc giảm, ai đánh giá vai trò bên nhận và các điều kiện nào phải hoàn tất trước khi bật.
+**Task:** Draft a minimal RACI, list which data can be dropped or reduced, who assesses the recipient’s role, and which conditions must finish before enabling.
 
-*Gợi ý:* Không dùng trực tiếp `SupportTicketEntity`; xem khả năng xử lý nội bộ hoặc loại trường nhạy cảm; rà soát bên nhận, hợp đồng, địa bàn, retention và PIA/DPIA khi cần.
+*Hint:* Do not pass `SupportTicketEntity` directly; consider internal processing or stripping sensitive fields; review recipient, contract, jurisdiction, retention, and PIA/DPIA where needed.
 
-### Bài tập 4 — DSAR có ngoại lệ retention
+### Exercise 4 — DSAR with a Retention Exception
 
-**Bối cảnh:** Khách yêu cầu xóa tài khoản, một chứng từ phải giữ theo nghĩa vụ đã được xác minh nhưng dữ liệu bản tin không còn cần. Vendor gửi mail chưa xác nhận xóa.
+**Context:** A customer requests account deletion; one invoice must be kept under a verified obligation, while newsletter data is no longer needed. The email vendor has not confirmed deletion.
 
-**Yêu cầu:** Phân vai xử lý từng tập dữ liệu, giải thích tại sao không thể gắn `COMPLETED` ngay khi job gửi vendor được tạo.
+**Task:** Assign responsibilities per dataset, and explain why `COMPLETED` cannot be marked as soon as the job sending to the vendor is created.
 
-*Gợi ý:* Data Owner biết mục đích/chứng từ; Privacy điều phối, Legal xem ngoại lệ, Engineering xử lý, Vendor theo dõi ACK, phản hồi trung thực.
+*Hint:* Data Owner knows purposes/records; Privacy coordinates, Legal reviews exceptions, Engineering executes, Vendor tracks ACK, honest response.
 
-### Bài tập 5 — DPO và xung đột lợi ích
+### Exercise 5 — DPO and Conflict of Interest
 
-**Bối cảnh:** Một công ty định giao người phụ trách quyết định tất cả mục đích marketing đồng thời giữ vị trí DPO, và yêu cầu họ tự ký xác nhận việc thu thập của mình hoàn toàn phù hợp.
+**Context:** A company plans to appoint the person deciding all marketing purposes to also hold the DPO role, and asks them to sign off that their own collection is fully compliant.
 
-**Yêu cầu:** Giải thích điểm có thể tạo xung đột, phân biệt DPO với Privacy Owner, đề xuất cơ chế quyết định và giám sát.
+**Task:** Explain potential conflicts, distinguish DPO from Privacy Owner, and propose a decision and oversight structure.
 
-*Gợi ý:* Vai trò và yêu cầu độc lập phụ thuộc luật áp dụng; không tự giả định cấm mọi kiêm nhiệm, cũng không cho một người tự giám sát quyết định có xung đột theo điều kiện luật.
+*Hint:* Roles and independence rules depend on applicable law; do not assume all dual-hatting is banned, nor allow one person to self-oversee conflicted decisions under statutory conditions.
 
-### Bài tập 6 — Owner nghỉ việc và vendor đổi địa bàn
+### Exercise 6 — Departing Owner and Vendor Jurisdiction Shift
 
-**Bối cảnh:** Data Owner của `customer_contact` nghỉ việc đúng lúc nhà cung cấp CRM chuyển nơi lưu dữ liệu và thêm subprocessor.
+**Context:** The Data Owner of `customer_contact` resigns just as the CRM vendor moves storage locations and adds a subprocessor.
 
-**Yêu cầu:** Đề xuất handover plan, chủ thể chịu trách nhiệm tạm, checklist thay đổi và trigger rà soát privacy.
+**Task:** Propose a handover plan, interim accountable party, change checklist, and privacy review triggers.
 
-*Gợi ý:* Assignment register, ngày hiệu lực, quyền truy cập, người duyệt, nơi nhận, điều kiện chuyển dữ liệu, notice, retention và kế hoạch nếu thiếu owner.
+*Hint:* Assignment register, effective date, access permissions, approver, recipient location, transfer conditions, notice, retention, and fallback if owner is missing.
 
-### Bài tập 7 — Leaderboard cho học viên nhỏ tuổi
+### Exercise 7 — Leaderboard for Young Learners
 
-**Bối cảnh:** Nền tảng học tập mặc định công khai điểm, nickname và lớp. Product muốn tăng tương tác, Data Owner muốn dễ so sánh kết quả, Privacy Owner lo tổn hại với học viên.
+**Context:** A learning platform makes scores, nicknames, and classes public by default. Product wants engagement, Data Owner wants easy score comparison, Privacy Owner worries about harm to students.
 
-**Yêu cầu:** Viết risk statement, một phương án ít xâm lấn hơn, RACI và ít nhất năm tiêu chí test.
+**Task:** Write a risk statement, a less intrusive alternative, a RACI, and at least five test criteria.
 
-*Gợi ý:* Public-by-default, liên kết nickname với người thật, người xem theo lớp, tuổi, API/search, cache, quyền và khả năng rút chia sẻ.
+*Hint:* Public-by-default, linking nicknames to real people, class-scoped viewers, age, API/search, cache, rights, and opt-out of sharing.
 
-### Bài tập 8 — Chứng minh governance hoạt động
+### Exercise 8 — Proving Governance Works
 
-**Bối cảnh:** Dashboard báo tất cả dataset đều có Data Owner, nhưng log API cho thấy dữ liệu không có trong notice đã được gửi qua một SDK; một số DSAR chờ vendor nhiều tuần.
+**Context:** A dashboard reports every dataset has a Data Owner, yet API logs show data absent from the notice being sent via an SDK; several DSARs have waited weeks for a vendor.
 
-**Yêu cầu:** Nêu vì sao chỉ số owner coverage không đủ; đề xuất các chỉ số bổ sung, bằng chứng cần thu và người chịu trách nhiệm khắc phục.
+**Task:** Explain why owner coverage metrics are insufficient; propose additional metrics, evidence to collect, and who is accountable for remediation.
 
-*Gợi ý:* Đối soát network với processing/sharing register, kiểm tra owner thực, notice, data minimization, SDK gate, trạng thái DSAR và control evidence.
+*Hint:* Reconcile network traffic against processing/sharing registers, verify active owners, notices, data minimization, SDK gates, DSAR statuses, and control evidence.
 
-### Bài tập 9 — Thiết kế mô hình cho startup nhỏ
+### Exercise 9 — Designing a Model for a Small Startup
 
-**Bối cảnh:** Nhóm có một Product Lead, hai kỹ sư, một người phụ trách vận hành, không có phòng Privacy chuyên trách. Sản phẩm xử lý email, tiến độ học và log thiết bị.
+**Context:** A team has one Product Lead, two engineers, one operations person, and no dedicated Privacy department. The product processes emails, learning progress, and device logs.
 
-**Yêu cầu:** Thiết kế mô hình phân vai tối thiểu nhưng không bỏ kiểm soát, nêu các quyết định cần reviewer ngoài nhóm hoặc escalation khi có rủi ro cao.
+**Task:** Design a minimal role model without dropping controls; identify decisions requiring external reviewers or escalation when risk is high.
 
-*Gợi ý:* Một người có thể nhiều nhiệm vụ nhưng vẫn giữ các vai trò riêng trên hồ sơ; kiểm tra xung đột và điều kiện DPO theo luật áp dụng, sử dụng template review và điểm kiểm soát bắt buộc.
+*Hint:* One person can hold multiple duties while keeping roles distinct on records; check conflicts and DPO requirements under applicable law, use review templates and mandatory checkpoints.
 
-## 28. Checklist triển khai Privacy Owner và Data Owner
+## 28. Privacy Owner and Data Owner Implementation Checklist
 
-- [ ] Mỗi miền/tập dữ liệu cá nhân có **Data Owner được chỉ định, còn hiệu lực và hiểu trách nhiệm**.
-- [ ] Mỗi hoạt động xử lý có **Processing Owner** và đầu mối Privacy review rõ ràng.
-- [ ] Có định nghĩa nội bộ cho Privacy Owner/Data Owner, quyền quyết định, phạm vi và kênh escalation.
-- [ ] Phân biệt rõ owner nội bộ với controller/processor/DPO theo luật thực sự áp dụng.
-- [ ] Không giao DPO tự quyết và tự giám sát mục đích khi điều đó gây xung đột theo luật.
-- [ ] RACI chỉ rõ A/R/C/I cho mục đích, field, notice, sharing, retention, rights, incident và risk.
-- [ ] Có data inventory/catalog theo domain, field, data subject groups và bản sao.
-- [ ] Mỗi processing activity có purpose, căn cứ/điều kiện được review và owner chịu trách nhiệm.
-- [ ] Có purpose-to-field mapping để không tự thu dữ liệu thừa hoặc sử dụng chéo mục đích.
-- [ ] Privacy Owner và Data Owner cùng review thay đổi mục đích, field, SDK, bên nhận và retention.
-- [ ] Privacy notice/lựa chọn được cập nhật khi cần và khớp luồng xử lý thật.
-- [ ] Quyền truy cập theo nhiệm vụ, đối tượng, tenant, field và thời gian được Engineering/Security kiểm chứng.
-- [ ] API/DTO, queue, log, analytics, SDK, archive, backup và nhà cung cấp có owner và giới hạn cụ thể.
-- [ ] Retention schedule có Data Owner cho nhu cầu nghiệp vụ, Records/Legal xác minh ngoại lệ và Custodian thực thi.
-- [ ] DSAR có đầu mối tiếp nhận, data owner cho từng tập, workflow xử lý tại bên nhận và trạng thái trung thực.
-- [ ] Privacy risk register có owner, control owner, evidence, rủi ro còn lại và trigger rà soát.
-- [ ] Có screening PIA/DPIA hoặc đánh giá tương ứng theo luật/mức rủi ro khi áp dụng.
-- [ ] Vendor sharing có người chịu trách nhiệm hợp đồng, onward transfer, lưu/xóa và quyền.
-- [ ] Không cho người đề xuất tự gắn `APPROVED` ngoài quy trình và thẩm quyền.
-- [ ] Nếu bất đồng, có quyết định được giải thích; nghĩa vụ bắt buộc không bị ghi đè bởi risk acceptance.
-- [ ] Có quy trình bàn giao khi owner thay đổi, thu hồi quyền cũ và giữ continuity.
-- [ ] Có kiểm thử thực tế: exact-field response, object authorization, SDK network, consent, retention, DSAR, restore.
-- [ ] KPI phản ánh **kết quả vận hành**, không chỉ tỷ lệ bảng có gắn tên owner.
-- [ ] Hồ sơ governance cũng được phân quyền, tối thiểu hóa và lưu theo thời hạn phù hợp.
+- [ ] Every personal data domain/dataset has an **assigned, active Data Owner who understands their responsibilities**.
+- [ ] Every processing activity has a clear **Processing Owner** and Privacy review focal point.
+- [ ] Internal definitions exist for Privacy Owner/Data Owner, decision rights, scope, and escalation paths.
+- [ ] Internal owners are clearly distinguished from controller/processor/DPO under actually applicable law.
+- [ ] A DPO is not tasked with self-deciding and self-overseeing purposes when that creates a statutory conflict.
+- [ ] RACI specifies A/R/C/I for purpose, fields, notice, sharing, retention, rights, incidents, and risk.
+- [ ] A data inventory/catalog exists by domain, field, data subject groups, and copies.
+- [ ] Every processing activity has a purpose, reviewed basis/conditions, and accountable owner.
+- [ ] Purpose-to-field mapping exists to prevent excess collection or cross-purpose reuse.
+- [ ] Privacy Owner and Data Owner jointly review changes to purpose, fields, SDKs, recipients, and retention.
+- [ ] Privacy notices/choices are updated when needed and match real processing flows.
+- [ ] Access permissions by duty, object, tenant, field, and duration are verified by Engineering/Security.
+- [ ] APIs/DTOs, queues, logs, analytics, SDKs, archives, backups, and vendors have specific owners and limits.
+- [ ] Retention schedules have Data Owners for business need, Records/Legal verifying exceptions, and Custodians executing.
+- [ ] DSARs have an intake point, data owners per dataset, recipient workflows, and honest statuses.
+- [ ] Privacy risk register has risk owners, control owners, evidence, residual risks, and review triggers.
+- [ ] PIA/DPIA screening or equivalent assessment exists per law/risk level where applicable.
+- [ ] Vendor sharing has accountable persons for contracts, onward transfers, retention/deletion, and rights.
+- [ ] Requesters cannot self-mark `APPROVED` outside workflow and authority.
+- [ ] On disagreement, decisions are documented; mandatory obligations are not overridden by risk acceptance.
+- [ ] Handover processes exist when owners change, revoking old access and preserving continuity.
+- [ ] Practical tests exist: exact-field responses, object authorization, SDK network, consent, retention, DSAR, restore.
+- [ ] KPIs reflect **operational outcomes**, not merely the percentage of tables with an owner name.
+- [ ] Governance records themselves are access-controlled, minimized, and retained for appropriate periods.
 
-## 29. Tổng kết
+## 29. Summary
 
-1. **Data Owner** chịu trách nhiệm nghiệp vụ đối với một tập/miền dữ liệu: mục đích, sự cần thiết, chất lượng, người cần truy cập, bên nhận và vòng đời theo phạm vi được giao.
-2. **Privacy Owner** chịu trách nhiệm chương trình/kiểm soát privacy: nguyên tắc, rủi ro, minh bạch, quyền và phối hợp đánh giá; không tự thay thế Data Owner hay Engineering.
-3. **Owner nội bộ không đồng nghĩa controller/processor/DPO theo pháp luật.** Nghĩa vụ của tổ chức có vai trò pháp lý không biến mất khi đã bổ nhiệm một cá nhân.
-4. **Quyết định phải có thẩm quyền và bằng chứng.** Một tên người, một YAML `APPROVED` hoặc một checklist đã tick không chứng minh căn cứ và kiểm soát hợp lệ.
-5. **RACI gắn trách nhiệm với người thực thi và người quyết định**, có cơ chế tham vấn và escalation khi gặp bất đồng.
-6. **Privacy by Design đòi cả hai vai trò phối hợp xuyên vòng đời**: ít thu, đúng mục đích, chia sẻ hạn chế, lưu/xóa đúng, và thực hiện quyền của chủ thể.
-7. **Governance tốt phải hoạt động khi hệ thống thay đổi**: thêm SDK/vendor, đổi mục đích, thay nhân sự, incident hoặc yêu cầu quyền; không phải chỉ phân công một lần.
+1. **Data Owner** holds business accountability for a dataset/domain: purpose, necessity, quality, access needs, recipients, and lifecycle within assigned scope.
+2. **Privacy Owner** is accountable for the privacy program/controls: principles, risk, transparency, rights, and coordinating reviews; does not replace Data Owners or Engineering.
+3. **Internal owners do not equal statutory controller/processor/DPO.** Obligations of the organization holding legal roles do not vanish upon appointing an individual.
+4. **Decisions require authority and evidence.** A person’s name, a YAML `APPROVED` flag, or a ticked checklist does not prove valid basis and controls.
+5. **RACI binds accountability to executors and decision-makers**, with consultation and escalation mechanisms when disagreements arise.
+6. **Privacy by Design requires both roles collaborating across the lifecycle**: minimal collection, proper purpose, bounded sharing, proper retention/deletion, and executing subject rights.
+7. **Good governance must function when systems change**: adding SDKs/vendors, changing purposes, staff turnover, incidents, or rights requests; not just one-time assignment.
 
-> **Câu hỏi code review và design review quan trọng nhất:** “Đối với *trường dữ liệu này* và *mục đích này*, ai có thể giải thích tại sao cần xử lý, ai xác nhận giới hạn quyền riêng tư, ai có quyền phê duyệt, ai thực thi trong code, ai kiểm chứng kết quả — và khi một trong những người đó không còn giữ vai trò, hệ thống vẫn bảo đảm trách nhiệm ra sao?”
+> **Most important code review and design review question:** “For *this data field* and *this purpose*, who can explain why processing is needed, who confirms privacy limits, who holds approval authority, who enforces it in code, who verifies the outcome — and when any of those people leaves their role, how does the system still preserve accountability?”

@@ -1,113 +1,113 @@
 # Device client without browser
 
-**Device client without browser** là mô hình OAuth 2.0 dành cho thiết bị **không có trình duyệt phù hợp** hoặc **khó nhập văn bản**, chẳng hạn smart TV, máy chơi game, máy in, đầu phát đa phương tiện, màn hình thông minh hoặc một số ứng dụng terminal. Thiết bị vẫn có thể kết nối mạng và gọi HTTPS, nhưng không bắt người dùng nhập mật khẩu trên màn hình nhỏ hay điều khiển từ xa.
+**Device client without browser** is an OAuth 2.0 pattern for devices **lacking a suitable browser** or **difficult to type text on**, such as smart TVs, game consoles, printers, media players, smart displays, or certain terminal apps. The device still has network access and can make HTTPS calls, yet does not force users to type passwords on a tiny screen or remote control.
 
-Giải pháp chuẩn là **OAuth 2.0 Device Authorization Grant (RFC 8628)**. Thiết bị hiển thị **địa chỉ xác minh** và **mã ngắn dành cho người dùng**; người dùng mở trình duyệt trên **điện thoại hoặc máy tính khác**, đăng nhập vào Authorization Server (AS), kiểm tra yêu cầu rồi quyết định **Allow/Deny**. Trong khi đó, thiết bị ban đầu **poll token endpoint** để biết yêu cầu đã được chấp thuận chưa. Chỉ khi AS xác nhận grant hợp lệ, thiết bị mới nhận access token.
+The standard solution is the **OAuth 2.0 Device Authorization Grant (RFC 8628)**. The device displays a **verification address** and a **short user-facing code**; the user opens a browser on **another phone or computer**, signs in to the Authorization Server (AS), reviews the request, and decides **Allow/Deny**. Meanwhile, the original device **polls the token endpoint** to learn whether the request was approved. Only when the AS confirms a valid grant does the device receive an access token.
 
-Bài học thuộc chương **Device authorization** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nó gắn với mô hình tin cậy, vòng đời token, JWT và opaque token, access/refresh token, xác thực và phân quyền OAuth 2.0/OIDC, scope/audience/claims, lưu trữ, thu hồi và phòng chống credential bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Device authorization** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It connects to trust models, token lifecycles, JWT and opaque tokens, access/refresh tokens, OAuth 2.0/OIDC authentication and authorization, scope/audience/claims, storage, revocation, and preventing credential theft or replay.
 
-> **Điểm quan trọng:** “Device client without browser” nghĩa là **thiết bị muốn truy cập API không cần tự mở browser**. Nó **không** có nghĩa toàn bộ quy trình không cần trình duyệt: **người dùng vẫn phải có thiết bị khác** để xác thực và chấp thuận. Không biến device flow thành cách xin token không cần người dùng hoặc cách lấy mật khẩu trực tiếp trên TV.
+> **Key point:** "Device client without browser" means **the device needing API access does not need to open a browser itself**. It does **not** mean the whole process needs no browser: **the user still needs another device** to authenticate and approve. Never turn the device flow into a way to get tokens without a user or a way to capture passwords directly on the TV.
 
-## 1. Khi nào thực sự dùng Device Authorization Grant?
+## 1. When should you really use the Device Authorization Grant?
 
-RFC 8628 phù hợp khi hội đủ các điều kiện:
+RFC 8628 fits when all of these conditions hold:
 
-1. Thiết bị **đang có kết nối Internet** và thực hiện được **HTTPS outbound** tới các endpoint của AS.
-2. Thiết bị có cách **hiển thị hoặc truyền một chiều** `verification_uri` và `user_code` tới người dùng — có thể là màn hình, máy in, âm thanh hoặc cách tương đương.
-3. Người dùng có **điện thoại/máy tính khác có user agent** (thường là browser) để mở trang xác minh.
-4. AS đã **hỗ trợ và cho phép** client sử dụng device authorization grant.
-5. Có mục đích ủy quyền cho **một user cụ thể**, thay vì chỉ kết nối giữa hai service không có user.
+1. The device **has Internet connectivity** and can make **outbound HTTPS** calls to the AS endpoints.
+2. The device has a way to **display or deliver one-way** `verification_uri` and `user_code` to the user — via screen, printer, audio, or equivalent.
+3. The user has **another phone/computer with a user agent** (typically a browser) to open the verification page.
+4. The AS **supports and permits** the client to use the device authorization grant.
+5. The goal is authorizing on behalf of **a specific user**, rather than connecting two services with no user involved.
 
-| Bối cảnh | Device flow có phù hợp? | Vì sao? |
+| Context | Is device flow suitable? | Why? |
 |---|---|---|
-| Smart TV hiển thị mã trên màn hình | **Có** | Không phải gõ tài khoản/mật khẩu bằng remote |
-| CLI chạy trên máy không có GUI nhưng có HTTPS | **Có thể** | In URI và code; user mở browser trên thiết bị khác |
-| Máy in hoặc màn hình có bàn phím rất hạn chế | **Có thể** | Người dùng phê duyệt qua điện thoại |
-| Ứng dụng native mobile có browser hệ thống đầy đủ | **Thông thường không ưu tiên** | Dùng Authorization Code + PKCE với external browser theo RFC 8252 |
-| SPA web bình thường | **Không phải lựa chọn mặc định** | Browser đã có, phù hợp Authorization Code + PKCE |
-| Cron job hoàn toàn không có người dùng | **Không phù hợp** | Xem xét `client_credentials` hoặc cơ chế workload identity được quản lý |
-| Cảm biến không kết nối Internet và không có kênh hướng dẫn user | **Không đáp ứng điều kiện** | Cần đổi kiến trúc, gateway hoặc provisioning khác |
-| Đăng nhập quản trị từ xa cho nhiều kiosk | **Cần đánh giá kỹ** | Phải xác minh đúng thiết bị đang sở hữu; dễ có remote phishing |
+| Smart TV displaying a code on screen | **Yes** | Avoids typing accounts/passwords with a remote |
+| CLI running on a headless machine with HTTPS | **Possible** | Prints URI and code; user opens browser on another machine |
+| Printer or display with very limited keypad | **Possible** | User approves via phone |
+| Native mobile app with full system browser | **Usually not preferred** | Use Authorization Code + PKCE with external browser per RFC 8252 |
+| Normal web SPA | **Not the default choice** | Browser is already present, suited to Authorization Code + PKCE |
+| Cron job with no user at all | **Unsuitable** | Consider `client_credentials` or managed workload identity |
+| Sensor without Internet and no channel to instruct user | **Does not meet prerequisites** | Needs different architecture, gateway, or provisioning |
+| Remote admin login across many kiosks | **Needs careful evaluation** | Must verify exact physical device ownership; high remote phishing risk |
 
-**Thiết bị thiếu browser không nhất thiết là confidential client.** TV/console có firmware hoặc binary phân phối rộng thường khó giữ client secret thực sự bí mật. Theo RFC 8628, loại này thường nên được xem là **public client** trừ khi có biện pháp bảo vệ credential đáng tin cậy bổ sung.
+**A browserless device is not automatically a confidential client.** TVs/consoles with widely distributed firmware or binaries can rarely keep a client secret truly confidential. Per RFC 8628, these should normally be treated as **public clients** unless additional trustworthy credential protections exist.
 
-## 2. Mô hình tin cậy có hai thiết bị và ba dịch vụ
+## 2. Trust model with two devices and three services
 
-Các vai trò cần phân biệt:
+Roles to keep distinct:
 
-- **Device Client:** ứng dụng chạy trên TV/CLI/máy in muốn xin quyền; nó **không điều khiển browser đăng nhập trên điện thoại**.
-- **Secondary Device / User Agent:** điện thoại hoặc PC của user, mở HTTPS verification page của AS.
-- **Authorization Server:** tạo mã, giữ trạng thái authorization, xác thực user, nhận consent, cấp token khi đủ điều kiện.
-- **Resource Server:** API sử dụng access token, kiểm tra issuer, audience, scope và quyền trên tài nguyên.
-- **User/Resource Owner:** người thật quyết định có cho thiết bị dùng quyền của mình không.
+- **Device Client:** app running on TV/CLI/printer requesting access; it **does not control the login browser on the phone**.
+- **Secondary Device / User Agent:** user's phone or PC, opening the AS's HTTPS verification page.
+- **Authorization Server:** issues codes, maintains authorization state, authenticates user, collects consent, issues tokens when eligible.
+- **Resource Server:** API consuming access tokens, validating issuer, audience, scope, and resource permissions.
+- **User/Resource Owner:** human deciding whether to grant the device access under their privileges.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant TV as TV/CLI không có browser
+    actor U as User
+    participant TV as Browserless TV/CLI
     participant AS as Authorization Server
-    participant PHONE as Browser trên điện thoại
+    participant PHONE as Phone Browser
     participant API as Resource Server
 
-    U->>TV: Chọn Kết nối tài khoản
+    U->>TV: Select Connect account
     TV->>AS: POST device_authorization (client_id, scope)
     AS-->>TV: device_code, user_code, verification_uri, expires_in, interval
-    TV-->>U: Hiển thị URI + user_code (+ QR nếu hỗ trợ)
+    TV-->>U: Display URI + user_code (+ QR if supported)
     par Device polling
-        TV->>AS: POST /token với device_code
+        TV->>AS: POST /token with device_code
         AS-->>TV: authorization_pending
-        TV->>TV: Chờ đúng interval trước request sau
+        TV->>TV: Wait full interval before next request
     and User authentication on secondary device
-        U->>PHONE: Mở verification_uri
-        PHONE->>AS: Nhập user_code / xác thực tài khoản
-        AS->>U: Xác nhận thiết bị và scope, Allow/Deny
-        U->>AS: Chấp thuận
-        AS->>AS: Gắn grant vào đúng device_code/client
+        U->>PHONE: Open verification_uri
+        PHONE->>AS: Enter user_code / authenticate account
+        AS->>U: Confirm device and scope, Allow/Deny
+        U->>AS: Approve
+        AS->>AS: Bind grant to exact device_code/client
     end
-    TV->>AS: Poll tiếp sau thời gian chờ
-    AS-->>TV: Access token (+ refresh/ID token nếu được cấp)
+    TV->>AS: Poll next after wait duration
+    AS-->>TV: Access token (+ refresh/ID token if issued)
     TV->>API: Authorization: Bearer access_token
     API->>API: Verify token, audience, scope, object-level ACL
-    API-->>TV: Dữ liệu được phép
+    API-->>TV: Permitted data
 ~~~
 
-**Không có browser redirect trở về TV theo mô hình chuẩn.** Điện thoại giao tiếp với AS; TV giao tiếp với AS và API bằng các kết nối riêng. TV biết kết quả qua **polling**, không phải do điện thoại gửi access token cho TV.
+**There is no browser redirect back to the TV in the standard model.** The phone communicates with the AS; the TV communicates with the AS and API over separate connections. The TV learns the result via **polling**, not by the phone sending an access token to the TV.
 
-### Phân tách ranh giới tin cậy
+### Separating trust boundaries
 
-Điện thoại có thể xác thực user bằng MFA và xác nhận scope; điều đó **không tự tin cậy firmware/ứng dụng trên TV**. TV có thể bị đánh cắp hoặc bị cài phần mềm độc hại. Ngược lại, TV có `device_code` hợp lệ chưa chứng minh user đã cho phép; AS phải gắn **quyết định approve/deny thực sự** vào đúng transaction.
+The phone may authenticate the user with MFA and confirm scopes; that **does not automatically make the TV's firmware/app trustworthy**. The TV could be stolen or running malware. Conversely, a TV holding a valid `device_code` does not prove the user consented; the AS must bind an **explicit approve/deny decision** to that exact transaction.
 
-## 3. Hai mã khác mục đích: device_code và user_code
+## 3. Two codes with different purposes: device_code and user_code
 
-RFC 8628 trả về **hai giá trị khác nhau**:
+RFC 8628 returns **two distinct values**:
 
-| Giá trị | Ai nhận? | Mục đích | Có hiển thị cho user? |
+| Value | Who receives it? | Purpose | Shown to user? |
 |---|---|---|---|
-| **`device_code`** | Device Client | Credential độ ngẫu nhiên cao dùng ở **token endpoint khi polling** | **Không**, giữ riêng trên thiết bị |
-| **`user_code`** | User trên secondary device | Mã dễ đọc/nhập, giúp AS ghép phiên ủy quyền với thiết bị | **Có**, hiển thị rõ |
-| **`verification_uri`** | User | Trang HTTPS của AS nơi user nhập mã và approve/deny | **Có** |
-| **`verification_uri_complete`** (tùy chọn) | Browser khác qua QR/NFC | URI đầy đủ tối ưu hóa mở trang/điền mã | Có thể đưa vào QR/NFC, **không thay yêu cầu hiển thị user_code** |
-| **`expires_in`** | Device Client | Số giây hiệu lực **của device_code và user_code** | Có thể hiển thị đồng hồ đếm |
-| **`interval`** (tùy chọn) | Device Client | Khoảng cách tối thiểu/khuyến nghị khi polling | Dùng để lập lịch, không phải thời hạn token |
+| **`device_code`** | Device Client | High-randomness credential used at **token endpoint when polling** | **No**, kept private on device |
+| **`user_code`** | User on secondary device | Legible/typable code helping AS pair verification session with device | **Yes**, displayed clearly |
+| **`verification_uri`** | User | AS HTTPS page where user enters code and approves/denies | **Yes** |
+| **`verification_uri_complete`** (optional) | Other browser via QR/NFC | Full URI optimized for opening page/pre-filling code | Can put in QR/NFC, **does not replace displaying user_code** |
+| **`expires_in`** | Device Client | Validity seconds **for `device_code` and `user_code`** | Can display countdown timer |
+| **`interval`** (optional) | Device Client | Minimum/recommended spacing when polling | Used for scheduling, not token lifetime |
 
-**Không được đảo vai trò mã**: không gửi `user_code` tới token endpoint như `device_code`, và không đưa `device_code` lên màn hình/QR/clipboard để user nhập. `user_code` được thiết kế ngắn, entropy thấp hơn; nó cần rate limiting và thời hạn ngắn tại AS. `device_code` cần entropy đủ cao để attacker không thể đoán khi polling.
+**Never swap code roles**: never send `user_code` to the token endpoint as `device_code`, and never put `device_code` on screen/QR/clipboard for the user to type. `user_code` is intentionally short with lower entropy; it requires rate limiting and short lifetimes at the AS. `device_code` needs high enough entropy that attackers cannot guess it during polling.
 
-### Device flow không sử dụng authorization code
+### Device flow does not use authorization codes
 
-Đừng nhầm:
+Do not confuse:
 
-- **Authorization Code + PKCE:** browser redirect về client với `code`; client gửi `code_verifier`.
-- **Device Authorization Grant:** AS trả `device_code` trực tiếp cho device client; user xác minh trên thiết bị khác; device poll token endpoint.
-- **User code:** là mã xác nhận liên kết thiết bị, **không phải `code_verifier` PKCE** và không phải token gọi API.
+- **Authorization Code + PKCE:** browser redirects back to client with `code`; client sends `code_verifier`.
+- **Device Authorization Grant:** AS returns `device_code` directly to device client; user verifies on another device; device polls token endpoint.
+- **User code:** a confirmation code linking the device, **not a PKCE `code_verifier`** and not a token for calling APIs.
 
-RFC 8628 **không định nghĩa PKCE như một bước bắt buộc trong device grant**. Nếu AS/provider có phần mở rộng riêng, chỉ sử dụng theo hợp đồng đã tài liệu hóa, không tự gắn code_challenge vào flow rồi giả định chuẩn hỗ trợ.
+RFC 8628 **does not define PKCE as a required step in the device grant**. If an AS/provider offers a custom extension, use it strictly per documented contract rather than attaching `code_challenge` and assuming standard support.
 
-## 4. Tìm và đăng ký đúng endpoint ở Authorization Server
+## 4. Discovering and registering the right endpoints at the Authorization Server
 
-Device client **không** gửi request khởi tạo tới authorization endpoint `/authorize` của Authorization Code flow. RFC 8628 định nghĩa thêm **device authorization endpoint**.
+The device client **does not** send the initiation request to the Authorization Code flow's `/authorize` endpoint. RFC 8628 defines an additional **device authorization endpoint**.
 
-Ví dụ metadata AS minh họa, theo RFC 8414:
+Illustrative AS metadata per RFC 8414:
 
 ~~~json
 {
@@ -124,25 +124,25 @@ Ví dụ metadata AS minh họa, theo RFC 8414:
 }
 ~~~
 
-Đây là **minh họa**; không phải AS nào cũng công bố đủ các trường hoặc hỗ trợ tất cả grant. Các URL cần lấy từ **metadata/cấu hình issuer đáng tin cậy**, kiểm tra HTTPS và đối chiếu issuer, không lấy endpoint từ QR hoặc tham số do attacker truyền vào.
+This is **illustrative**; not every AS publishes all fields or supports all grants. URLs must come from **trusted issuer metadata/configuration**, checking HTTPS and matching the issuer, never from a QR code or attacker-supplied parameters.
 
-### Cấu hình client
+### Client configuration
 
-| Cấu hình | Cần hiểu |
+| Setting | What to understand |
 |---|---|
-| `client_id` | Định danh client do AS đăng ký; **không phải secret** |
-| `grant_type` | AS phải cho phép `urn:ietf:params:oauth:grant-type:device_code` |
-| `scope` | Quyền xin cấp, AS xác định scope thực tế được chấp thuận |
-| `resource`/audience nếu AS hỗ trợ | Yêu cầu tài nguyên mục tiêu theo extension như RFC 8707; không tự quyết định token audience |
-| Client authentication method | Public client thường dùng `none`; confidential client dùng phương thức đã đăng ký |
-| Access token profile | Bearer, DPoP hoặc profile khác tùy AS/RS; không suy từ việc client là TV |
-| Refresh token policy | Có thể cấp hoặc không; với public client cần bảo vệ replay và thu hồi thích hợp |
+| `client_id` | Registered AS client identifier; **not a secret** |
+| `grant_type` | AS must permit `urn:ietf:params:oauth:grant-type:device_code` |
+| `scope` | Requested permissions; AS determines actually granted scopes |
+| `resource`/audience if AS supports | Requests target resource via extensions like RFC 8707; does not unilaterally set token audience |
+| Client authentication method | Public clients typically use `none`; confidential clients use registered method |
+| Access token profile | Bearer, DPoP, or other profile per AS/RS; never inferred merely from client being a TV |
+| Refresh token policy | May or may not be issued; public clients need proper replay protection and revocation |
 
-Một client secret hardcoded trong firmware/binary có thể bị trích xuất. **Không dựa vào secret phát cùng mọi thiết bị như bằng chứng phần cứng là đáng tin**. Trường hợp cần device attestation/certificate, phải thiết kế cơ chế riêng, không giả định RFC 8628 đã xác thực thiết bị vật lý.
+A client secret hardcoded in firmware/binary can be extracted. **Never rely on a secret shipped across every device as proof the hardware is trustworthy.** If device attestation/certificates are required, design a dedicated mechanism rather than assuming RFC 8628 authenticates physical hardware.
 
-## 5. Bước 1 — Device gửi device authorization request
+## 5. Step 1 — Device sends the device authorization request
 
-Giả sử `orders-tv` cần đọc danh sách đơn hàng đã được user cho phép. Khi user bấm **“Kết nối tài khoản”**, thiết bị gửi request **POST qua HTTPS**:
+Suppose `orders-tv` needs to read the user's authorized order list. When the user clicks **"Connect account"**, the device sends a **POST over HTTPS**:
 
 ~~~http
 POST /oauth2/device_authorization HTTP/1.1
@@ -153,20 +153,20 @@ Accept: application/json
 client_id=orders-tv&scope=orders%3Aread
 ~~~
 
-Ở đây:
+Here:
 
-- `client_id` **bắt buộc nếu client không tự xác thực** với AS (mô hình public client).
-- `scope` là tùy chọn theo RFC 8628; AS áp dụng registration, consent và least privilege.
-- Confidential client, nếu được cấp credential, **phải xác thực** tại device authorization endpoint theo quy tắc áp dụng cho token endpoint.
-- Request dùng `application/x-www-form-urlencoded` trong body, không tự ý biến thành GET query hay JSON khi AS chỉ hỗ trợ chuẩn.
-- AS phải nhận biết client, validate grant, scope/policy và **rate-limit việc tạo device sessions** để tránh flood.
-- Client **chỉ nên khởi tạo khi user chủ động yêu cầu**, không tự gửi request/poll khi vừa mở TV hoặc tự động lặp flow mới mỗi khi code hết hạn.
+- `client_id` is **required if the client does not authenticate itself** to the AS (public client model).
+- `scope` is optional per RFC 8628; the AS applies registration, consent, and least privilege.
+- Confidential clients, if issued credentials, **must authenticate** at the device authorization endpoint under the same rules as the token endpoint.
+- The request uses `application/x-www-form-urlencoded` in the body; do not turn it into a GET query or JSON when the AS supports only the standard form.
+- The AS must identify the client, validate grant and scope/policy, and **rate-limit device session creation** to stop floods.
+- The client **should initiate only upon active user request**, never automatically on TV boot or auto-looping fresh flows every time a code expires.
 
-**Device chưa có quyền gọi API sau bước này.** Request thành công chỉ tạo một **pending authorization transaction**, không phải access token.
+**The device still cannot call APIs after this step.** A successful request only creates a **pending authorization transaction**, not an access token.
 
-## 6. Bước 2 — AS trả mã và thông tin xác minh
+## 6. Step 2 — AS returns codes and verification details
 
-Response thành công có HTTP 200 với JSON:
+Successful response is HTTP 200 with JSON:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -186,96 +186,96 @@ Pragma: no-cache
 }
 ~~~
 
-**Các mã trong ví dụ đều giả**, không dùng làm dữ liệu xác thực thật. `expires_in=600` nghĩa là **hai mã sống 600 giây tính từ lúc AS cấp**, không phải thời hạn của access token sẽ được cấp sau này. `interval=5` yêu cầu device tôn trọng khoảng polling từ server.
+**All codes in the example are fake**, unusable as real credentials. `expires_in=600` means **both codes live 600 seconds from AS issuance**, not the lifetime of the access token issued later. `interval=5` tells the device to obey the server's polling cadence.
 
-### Trường nào bắt buộc?
+### Which fields are required?
 
 - **REQUIRED:** `device_code`, `user_code`, `verification_uri`, `expires_in`.
 - **OPTIONAL:** `verification_uri_complete`, `interval`.
-- Khi không có `interval`, client **MUST dùng giá trị mặc định 5 giây** theo RFC 8628.
+- When `interval` is absent, the client **MUST use the default of 5 seconds** per RFC 8628.
 
-**Không đặt mặc định `interval=0`** để poll lập tức trong vòng lặp. Nếu server trả khoảng thời gian có giá trị bất thường, client cần validate hoặc dừng theo policy, không đẩy tải bất thường tới token endpoint.
+**Never default to `interval=0`** to poll immediately in a tight loop. If the server returns an abnormal interval value, the client must validate or stop per policy rather than driving abusive traffic to the token endpoint.
 
-### Đừng log raw response
+### Never log raw responses
 
-`device_code` là bí mật đang sống trong pending transaction. Không ghi toàn bộ JSON vào console, error report, telemetry hoặc log CDN/proxy. Dùng **device authorization session reference giả danh**, client ID đã xác minh, timestamps, trạng thái, không lưu secret như một event ID.
+`device_code` is a live secret in a pending transaction. Never dump the full JSON into console logs, error reports, telemetry, or CDN/proxy logs. Use a **pseudonymous device authorization session reference**, verified client ID, timestamps, and state — never store the secret as an event ID.
 
-## 7. Bước 3 — Device hiển thị hướng dẫn dễ hiểu
+## 7. Step 3 — Device displays clear instructions
 
-TV nên hiển thị rõ **dịch vụ/issuer** và hai thông tin user cần:
+The TV should clearly present **the service/issuer** and the two pieces of information the user needs:
 
 ~~~text
-Kết nối tài khoản Orders trên TV
+Connect Orders Account on TV
 
-1. Dùng điện thoại hoặc máy tính của BẠN.
-2. Mở trình duyệt và truy cập:
+1. Use YOUR phone or computer.
+2. Open a browser and visit:
        https://auth.example.test/device
-3. Nhập mã:
+3. Enter code:
        QKJM-PNRT
-4. Kiểm tra thiết bị và quyền yêu cầu trên trang chính thức.
-5. Chỉ chấp thuận nếu chính bạn đang kết nối chiếc TV này.
+4. Check the device and requested permissions on the official page.
+5. Only approve if you are connecting this TV yourself.
 
-Mã hết hạn sau khoảng 10 phút.
-[Hủy]   [Thử lại (chỉ khi mã cũ hết hạn)]
+Code expires in about 10 minutes.
+[Cancel]   [Retry (only when old code expires)]
 ~~~
 
-Lưu ý:
+Notes:
 
-- **Hiển thị `verification_uri` và `user_code`**. QR chỉ là tối ưu, không loại bỏ đường nhập thủ công.
-- Không hiển thị `device_code`, access token, refresh token, client secret hay dữ liệu xác thực người dùng.
-- Có thể nhóm mã bằng dấu gạch ngang, phông chữ dễ phân biệt `O/0`, `I/1` và hỗ trợ đọc bằng âm thanh khi cần.
-- Thông báo rõ user đang **ủy quyền một thiết bị**, không phải nhập mã OTP/MFA để hoàn tất đăng nhập trên điện thoại.
-- Khi user hủy, TV dừng poll và loại bỏ pending transaction; AS cũng nên có khả năng expire/revoke trạng thái theo chính sách.
-- Không tự tái tạo mã mới liên tục khi user chưa yêu cầu — ngoài rủi ro UX, việc này tạo tải cho AS.
+- **Display `verification_uri` and `user_code`.** QR is only an optimization, never removing manual entry.
+- Never display `device_code`, access tokens, refresh tokens, client secrets, or user credentials.
+- Group the code with hyphens, use fonts distinguishing `O/0` and `I/1`, and support audio readout if needed.
+- Clarify the user is **authorizing a device**, not entering an OTP/MFA code to complete login on their phone.
+- When the user cancels, the TV stops polling and discards the pending transaction; the AS should also expire/revoke state per policy.
+- Never auto-regenerate fresh codes continuously without user request — beyond UX issues, that loads the AS.
 
-### Thiết bị không có màn hình thì sao?
+### What about devices with no screen at all?
 
-RFC 8628 cho phép cách **truyền một chiều khác**, như đọc URI/code qua âm thanh hoặc giao tiếp gần được thiết kế thích hợp. Nhưng phải bảo vệ **sự hiện diện vật lý**: nếu bất kỳ người ở xa nào nhận được code và có thể thao tác, rủi ro chiếm phiên/phishing tăng.
+RFC 8628 permits **other one-way transfer methods**, such as speaking the URI/code via audio or properly designed proximity communication. Yet **physical presence** must be protected: if any remote party can obtain the code and act on it, session hijacking/phishing risks rise.
 
-Nếu thiết bị **không có màn hình, loa, bản in hoặc kênh truyền mã đáng tin**, hoặc không thể gọi HTTPS outbound, không thể áp dụng flow này theo các điều kiện cơ bản; cần cơ chế provisioning/gateway phù hợp khác.
+If a device has **no screen, speaker, printout, or reliable code-delivery channel**, or cannot make outbound HTTPS calls, it cannot use this flow under its base prerequisites; another provisioning/gateway mechanism is required.
 
-## 8. verification_uri_complete, QR và rủi ro nhầm thiết bị
+## 8. `verification_uri_complete`, QR codes, and wrong-device risks
 
-AS có thể trả `verification_uri_complete` chứa sẵn `user_code` để TV tạo QR hoặc NFC:
+The AS may return `verification_uri_complete` pre-populated with `user_code` so the TV can render a QR code or NFC tag:
 
 ~~~text
 https://auth.example.test/device?user_code=QKJM-PNRT
 ~~~
 
-User quét QR trên TV và mở trang xác minh ở **browser của điện thoại**. Khi làm vậy:
+The user scans the QR on the TV and opens the verification page in **their phone's browser**. When doing so:
 
-1. TV **vẫn phải hiển thị `user_code`** ở dạng văn bản theo RFC 8628.
-2. AS **nên hiển thị lại user_code và yêu cầu user kiểm tra khớp mã trên TV**.
-3. AS vẫn yêu cầu **authentication, đánh giá consent và lựa chọn Allow/Deny**, không tự phê duyệt chỉ vì QR có user_code.
-4. UI nên hiển thị thông tin client/thiết bị/scope có thể xác minh. Không tự giả định chuỗi “TV phòng khách” do một public client tự khai đã xác thực được phần cứng.
-5. QR có thể bị dán đè/thay bằng mã độc. User cần xem **tên miền HTTPS AS chính thức** trên trình duyệt trước khi nhập mật khẩu.
+1. The TV **must still display `user_code`** in text per RFC 8628.
+2. The AS **should re-display `user_code` and ask the user to verify it matches the TV**.
+3. The AS still requires **authentication, consent review, and Allow/Deny choice**, never auto-approving solely because the QR carried `user_code`.
+4. The UI should show verifiable client/device/scope info. Never assume a self-declared "Living Room TV" string from a public client proves hardware identity.
+5. QR stickers can be pasted over/replaced with malicious ones. Users must check the **official AS HTTPS domain** in their browser before entering a password.
 
-**`verification_uri_complete` không được chứa `device_code` hoặc access/refresh token.** URL đã chứa user_code vẫn là thông tin nhạy cảm có thời hạn; tránh log full URL, analytics và Referrer đến bên ngoài khi chưa xác minh, đồng thời bảo vệ user code khỏi brute force.
+**`verification_uri_complete` must never contain `device_code` or access/refresh tokens.** A URL containing `user_code` remains time-limited sensitive data; avoid logging full URLs, analytics, and outbound `Referer` leaks, while protecting user codes against brute force.
 
-## 9. Bước 4 — User xác minh trên một browser khác
+## 9. Step 4 — User verifies on another browser
 
-Trên điện thoại/PC, user:
+On a phone/PC, the user:
 
-1. Mở **`verification_uri` chính thức của AS** (hoặc quét QR nếu hỗ trợ).
-2. Nhập **`user_code`** hiển thị trên TV hoặc xác nhận mã đã điền.
-3. **Đăng nhập và thực hiện MFA** nếu AS yêu cầu. TV không nhận mật khẩu, OTP hoặc cookie phiên của browser.
-4. Xem AS đang xin cấp quyền cho **client/thiết bị nào** và với **scope nào**.
-5. Kiểm tra mã trên điện thoại **đúng mã trên thiết bị mà mình đang sở hữu**.
-6. Chọn **Approve/Allow** hoặc **Deny**.
+1. Opens the **AS's official `verification_uri`** (or scans the QR if supported).
+2. Enters **`user_code`** shown on the TV or confirms the pre-filled code.
+3. **Signs in and completes MFA** if required by the AS. The TV never receives the password, OTP, or browser session cookie.
+4. Reviews which **client/device** and **scopes** the AS says are being requested.
+5. Confirms the code on the phone **matches the code on the device they actually own**.
+6. Chooses **Approve/Allow** or **Deny**.
 
-AS nên bảo đảm user code:
+The AS should guarantee the user code:
 
-- Chưa hết hạn, chưa được dùng/ghép sai hoặc bị hủy.
-- Thuộc pending device session do chính AS phát hành và client được phép.
-- Chỉ được xác minh với **rate limiting và giới hạn thử sai**; mã ngắn không chịu được brute force không giới hạn.
-- Không bị dùng để tự động cấp token trước khi user xác nhận thiết bị và quyền.
-- Được xử lý bằng HTTPS và giao diện chống phishing; không tiết lộ trạng thái user/code quá chi tiết cho bên không có quyền.
+- Is unexpired, not already used/mispaired, and not cancelled.
+- Belongs to a pending device session issued by this AS for an allowed client.
+- Is verified only under **rate limiting and wrong-attempt caps**; short codes cannot survive unlimited brute force.
+- Is never used to auto-issue tokens before the user confirms the device and permissions.
+- Is handled over HTTPS with anti-phishing UI, without leaking detailed user/code state to unauthorized callers.
 
-**Đăng nhập vào AS không bằng việc chấp thuận TV.** User có thể đăng nhập trên điện thoại nhưng bấm Deny. Device phải tiếp tục chờ theo interval cho đến khi nhận lỗi kết thúc hoặc trạng thái hết hạn, không coi việc browser đã mở verification page là consent.
+**Signing in to the AS does not equal approving the TV.** A user can log in on their phone and click Deny. The device must wait at the interval until receiving a terminal error or expiry, never treating browser page loads as consent.
 
-## 10. Bước 5 — Device polling token endpoint
+## 10. Step 5 — Device polls the token endpoint
 
-Sau khi hiển thị mã, TV gửi POST tới **token endpoint** đã cấu hình, sử dụng grant type đặc thù:
+After showing the code, the TV sends POSTs to the configured **token endpoint**, using the dedicated grant type:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -286,22 +286,22 @@ Accept: application/json
 grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=device-code-secret-demo-not-real&client_id=orders-tv
 ~~~
 
-Đây là dạng URL-encoded body cho **public client**. Với confidential client, áp dụng client authentication được đăng ký khi AS yêu cầu. `client_id` chỉ là **định danh**, không phải bí mật.
+This is a URL-encoded body for a **public client**. For confidential clients, apply registered client authentication when required by the AS. `client_id` is merely an **identifier**, not a secret.
 
-**Các ràng buộc bắt buộc trên AS:**
+**Mandatory AS checks:**
 
-- `device_code` tồn tại, còn hạn, **gắn đúng client** đang gửi và grant/device session.
-- Chưa được consume; không phát lại một token response mới nếu poll thứ hai dùng cùng code đã hoàn tất.
-- User đã **chấp thuận đúng yêu cầu** (nếu chưa, trả `authorization_pending`).
-- Scope và audience/token purpose chỉ thuộc phần AS cho phép.
-- Client không vượt rate limit/polling policy; response lỗi không tiết lộ metadata của session khác.
-- Token chỉ được phát hành tại thời điểm authorization hợp lệ, không phải ngay sau khi có user_code.
+- `device_code` exists, is unexpired, and **binds to the exact submitting client** and grant/device session.
+- Not yet consumed; never re-issue a fresh token response if a second poll presents an already-completed code.
+- User **explicitly approved the exact request** (otherwise return `authorization_pending`).
+- Scopes and audience/token purpose fall strictly within AS-permitted bounds.
+- Client stays within rate limit/polling policy; error responses never leak another session's metadata.
+- Tokens are issued only upon valid authorization, never immediately after `user_code` entry alone.
 
-Nếu TV nhầm gửi `user_code` vào `device_code`, AS phải từ chối. Nếu TV bỏ `client_id` trong mô hình public client, request không đúng quy tắc RFC 8628. Nếu client gửi device_code tới **Resource Server**, API phải từ chối vì đây không phải access token.
+If the TV mistakenly sends `user_code` in `device_code`, the AS must reject. If the TV omits `client_id` in the public client model, the request violates RFC 8628. If the client sends `device_code` to the **Resource Server**, the API must reject because it is not an access token.
 
-## 11. Các response khi polling và điều kiện dừng
+## 11. Polling responses and stop conditions
 
-Trước khi user chấp thuận:
+Before the user approves:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -315,23 +315,23 @@ Cache-Control: no-store
 }
 ~~~
 
-Một số lỗi đặc thù RFC 8628:
+Key RFC 8628 errors:
 
-| `error` | Ý nghĩa | Hành vi của device client |
+| `error` | Meaning | Device client behavior |
 |---|---|---|
-| **`authorization_pending`** | User chưa hoàn tất approve/deny | **Tiếp tục poll**, nhưng phải chờ ít nhất interval trước lần tiếp |
-| **`slow_down`** | Vẫn pending, client đang poll quá nhanh hoặc AS muốn giảm tải | **Tăng interval thêm ít nhất 5 giây** cho các lần polling tiếp theo |
-| **`access_denied`** | User từ chối authorization | **Dừng polling**, báo từ chối, không xin token |
-| **`expired_token`** | `device_code` hết hạn và phiên kết thúc | **Dừng polling**, chỉ tạo flow mới khi có tương tác user phù hợp |
-| `invalid_client` | Client authentication/configuration thất bại | Dừng, xử lý lỗi cấu hình; không tự bỏ auth |
-| `invalid_grant` hoặc lỗi OAuth khác | Grant/device_code sai, không hợp lệ hoặc bị revoke tùy AS | **Dừng polling**, không cố vá bằng mã khác |
-| Network/connection timeout | Không biết chắc AS đã trả gì | **Giảm tần suất polling**, áp dụng backoff và deadline; không spam |
+| **`authorization_pending`** | User has not finished approving/denying | **Continue polling**, waiting at least `interval` before next attempt |
+| **`slow_down`** | Still pending, client polling too fast or AS shedding load | **Increase interval by at least 5 seconds** for subsequent polls |
+| **`access_denied`** | User denied authorization | **Stop polling**, report denial, request no tokens |
+| **`expired_token`** | `device_code` expired and session ended | **Stop polling**, start new flow only upon proper user interaction |
+| `invalid_client` | Client authentication/configuration failed | Stop, fix config error; never drop auth silently |
+| `invalid_grant` or other OAuth error | Invalid/revoked grant/`device_code` per AS | **Stop polling**, never patch with another code |
+| Network/connection timeout | Unclear what AS returned | **Reduce polling frequency**, apply backoff and deadline; never spam |
 
-**Quy tắc chuẩn rất quan trọng:** RFC 8628 yêu cầu client **dừng polling khi nhận mã lỗi khác `authorization_pending` và `slow_down`**. Đừng viết loop kiểu “bất kỳ HTTP 400 nào cũng sleep rồi thử lại”.
+**Crucial standard rule:** RFC 8628 requires the client to **stop polling upon receiving any error code other than `authorization_pending` and `slow_down`**. Never write a loop saying "any HTTP 400 sleeps and retries".
 
-### Thành công
+### Success
 
-Sau khi user đã approve, AS có thể trả một OAuth token response:
+Once the user approves, the AS can return an OAuth token response:
 
 ~~~json
 {
@@ -343,142 +343,142 @@ Sau khi user đã approve, AS có thể trả một OAuth token response:
 }
 ~~~
 
-`expires_in` ở token response trên là **thời gian access token**, không phải `expires_in` của device authorization response. **Refresh token không phải lúc nào cũng được cấp**. Nếu OIDC được yêu cầu với `openid` và provider hỗ trợ profile tương ứng, response có thể bao gồm **`id_token`** theo OIDC; client phải xác minh ID token đúng chuẩn, không dùng nó làm token gọi API.
+`expires_in` in this token response is the **access token lifetime**, not the `expires_in` from the device authorization response. **A refresh token is not always issued.** If OIDC was requested with `openid` and the provider supports the profile, the response may include an **`id_token`** per OIDC; the client must validate the ID token properly and never use it as an API-calling token.
 
-## 12. Polling interval: 5 giây mặc định và slow_down cộng 5 giây
+## 12. Polling interval: 5-second default and `slow_down` +5 seconds
 
-Quy tắc RFC 8628 cần hiện thực chính xác:
+RFC 8628 rules to implement faithfully:
 
-1. Nếu device authorization response có `interval` hợp lệ, dùng **số giây đó** làm nhịp tối thiểu khi polling.
-2. Nếu **không có `interval`**, client **MUST dùng 5 giây**.
-3. Trước **mỗi request polling tiếp theo**, đợi đủ interval tối thiểu; đừng lập tức thử lại.
-4. Khi nhận `slow_down`, client **MUST tăng interval thêm 5 giây** cho **lần tiếp theo và mọi lần sau**. Nếu nhận thêm `slow_down`, tiếp tục tăng.
-5. Khi **connection timeout**, client **MUST giảm tần suất polling**; **exponential backoff** (ví dụ gấp đôi interval mỗi lần timeout) được khuyến nghị.
-6. Dừng khi `expires_in` hết hạn, user bấm Cancel, nhận lỗi kết thúc hoặc token response hợp lệ.
+1. If the device authorization response includes a valid `interval`, use **that many seconds** as the minimum polling cadence.
+2. If **`interval` is absent**, the client **MUST use 5 seconds**.
+3. Before **each subsequent polling request**, wait the full minimum interval; never retry immediately.
+4. Upon receiving `slow_down`, the client **MUST increase the interval by 5 seconds** for **the next poll and all following polls**. If `slow_down` repeats, keep adding.
+5. On a **connection timeout**, the client **MUST reduce its polling frequency**; **exponential backoff** (e.g., doubling the interval per timeout) is recommended.
+6. Stop when `expires_in` elapses, the user clicks Cancel, a terminal error arrives, or a valid token response succeeds.
 
-Ví dụ với interval ban đầu 5 giây:
+Example with initial 5-second interval:
 
-| Thời điểm minh họa | Sự kiện | Interval áp dụng cho lần tới |
+| Illustrative time | Event | Interval applied for next attempt |
 |---|---|---|
-| `t=0` | Nhận device_code và hiển thị mã | **5 giây** |
-| `t≈5s` | Poll #1 → `authorization_pending` | 5 giây |
-| `t≈10s` | Poll #2 → `slow_down` | **10 giây** |
-| `t≈20s` | Poll #3 → `authorization_pending` | **10 giây**, không trở về 5 |
-| `t≈30s` | Poll #4 → connection timeout | Giảm tần suất, ví dụ thành **20 giây** |
-| `t≈50s` | Poll #5 → success hoặc pending | Còn thời hạn thì xử lý theo response |
+| `t=0` | Receive `device_code` and display code | **5 seconds** |
+| `t≈5s` | Poll #1 → `authorization_pending` | 5 seconds |
+| `t≈10s` | Poll #2 → `slow_down` | **10 seconds** |
+| `t≈20s` | Poll #3 → `authorization_pending` | **10 seconds**, never reverts to 5 |
+| `t≈30s` | Poll #4 → connection timeout | Reduce frequency, e.g., **20 seconds** |
+| `t≈50s` | Poll #5 → success or pending | While unexpired, handle per response |
 
-Các mốc là ví dụ **bỏ qua network latency** để dễ hiểu; triển khai phải bảo đảm khoảng cách thực tế **không nhỏ hơn interval yêu cầu**. Không có một “mỗi 1 giây thử cho nhanh” theo chuẩn. Với nhiều thiết bị cùng polling, vi phạm nhịp này có thể trở thành **tải lớn/DoS ở token endpoint**.
+Timestamps above **ignore network latency** for clarity; implementations must ensure actual spacing **is never less than the required interval**. There is no "poll every 1 second for responsiveness" exception in the standard. Across many polling devices, violating this pace causes **heavy load/DoS at the token endpoint**.
 
-### Deadline nên đo bằng thời gian đơn điệu
+### Deadlines should use monotonic time
 
-- `expires_in` đến từ AS, tính **deadline cục bộ khi nhận response**. Trong runtime có hỗ trợ, dùng monotonic clock (ví dụ `System.nanoTime`) để tránh thay đổi đồng hồ hệ thống giữa chừng.
-- Không coi user đã approve là lý do tiếp tục poll **sau hạn device_code**.
-- Không reset deadline khi gặp `authorization_pending`, `slow_down` hoặc timeout.
-- Sau hủy/hết hạn, giải phóng timer, network call pending và secret trong memory theo khả năng.
-- Polling ban đầu nên chờ interval như trong sơ đồ; dù implementation có chiến lược khác phù hợp chuẩn, **không được gây request liên tục**.
+- `expires_in` comes from the AS; compute **local deadline on response arrival**. Where supported by the runtime, use a monotonic clock (e.g., `System.nanoTime`) so mid-flight wall-clock adjustments do not skew timers.
+- Never treat user approval as a reason to keep polling **past `device_code` expiry**.
+- Never reset the deadline on `authorization_pending`, `slow_down`, or timeouts.
+- After cancellation/expiry, release timers, pending network calls, and in-memory secrets where possible.
+- Initial polling should wait `interval` as diagrammed; even if an implementation uses another spec-compliant first-poll strategy, it **must not burst requests**.
 
-## 13. State machine và concurrency trên device/AS
+## 13. State machine and concurrency across device/AS
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> REQUESTED: User chọn Kết nối
-    REQUESTED --> PENDING: Nhận device_code/user_code
-    PENDING --> PENDING: authorization_pending + chờ interval
+    [*] --> REQUESTED: User selects Connect
+    REQUESTED --> PENDING: Receive device_code/user_code
+    PENDING --> PENDING: authorization_pending + wait interval
     PENDING --> SLOWER: slow_down
-    SLOWER --> PENDING: Tăng interval thêm 5 giây
-    PENDING --> APPROVED: User approve trên browser khác
-    PENDING --> DENIED: User deny
-    PENDING --> EXPIRED: Chạm expires_at
-    PENDING --> CANCELLED: User hủy trên TV
-    APPROVED --> CONSUMED: Device poll thành công, AS cấp token
+    SLOWER --> PENDING: Increase interval by 5 seconds
+    PENDING --> APPROVED: User approves in other browser
+    PENDING --> DENIED: User denies
+    PENDING --> EXPIRED: Reached expires_at
+    PENDING --> CANCELLED: User cancels on TV
+    APPROVED --> CONSUMED: Device poll succeeds, AS issues token
     DENIED --> [*]: access_denied
     EXPIRED --> [*]: expired_token
-    CANCELLED --> [*]: Dừng polling và dọn
-    CONSUMED --> [*]: Lưu token theo policy
+    CANCELLED --> [*]: Stop polling and clean up
+    CONSUMED --> [*]: Store token per policy
 ~~~
 
-Đây là **mô hình học tập**, không phải enum được RFC bắt buộc. Khi user approve, trạng thái AS có thể chuyển từ pending sang approved, nhưng TV chỉ biết qua **lần poll hợp lệ tiếp theo**.
+This is a **study model**, not an RFC-mandated enum. When the user approves, AS state transitions from pending to approved, yet the TV learns this only via **the next valid poll**.
 
-### Mỗi lần kết nối là một transaction riêng
+### Each connection attempt is a separate transaction
 
-- TV bấm Connect lần hai phải tạo **device session mới**, không dùng lại `device_code` cũ với `user_code` mới.
-- Nếu app có nhiều account/tenant, giữ context/issuer/client/scope riêng cho từng session.
-- Một thiết bị không nên khởi tạo hàng trăm pending sessions vì auto-retry; giới hạn số flow đồng thời.
-- AS phải **gắn user_code với đúng device_code và client**, tránh ghép chéo.
-- Khi đã cấp token thành công, AS phải **consume device grant atomically** để hai poll đồng thời không cấp token ngoài ý muốn.
-- Lỗi mạng sau khi AS đã commit token có thể khiến TV không nhận được response; không làm device_code thành credential dùng lại vô hạn để “lấy token vừa cấp”.
+- Clicking Connect a second time on the TV must start a **new device session**, never reusing an old `device_code` with a new `user_code`.
+- If the app supports multiple accounts/tenants, isolate context/issuer/client/scope per session.
+- A device must not spawn hundreds of pending sessions via auto-retry; cap concurrent flows.
+- The AS must **bind `user_code` to the exact `device_code` and client**, preventing cross-pairing.
+- Once tokens are issued, the AS must **atomically consume the device grant** so two concurrent polls never double-issue tokens.
+- A network drop after the AS committed tokens can leave the TV without the response; never turn `device_code` into an endlessly reusable credential to "fetch the just-issued token".
 
-## 14. Mã ngắn, brute force và session spying
+## 14. Short codes, brute force, and session spying
 
-`user_code` được người dùng nhập nên thường **ngắn hơn và dễ đọc hơn device_code**. Điều này tạo bề mặt brute force nếu AS không giới hạn số lần thử.
+`user_code` is typed by humans, so it is typically **shorter and easier to read than `device_code`**. That creates a brute-force surface unless the AS limits attempts.
 
-### Các biện pháp ở AS
+### AS mitigations
 
-- Sinh `user_code` đủ entropy **khi kết hợp TTL hữu hạn, rate limiting và những kiểm soát khác**.
-- Giới hạn tốc độ theo IP/account/session/device code và tổng lượng thử; xử lý abuse phân tán.
-- Không trả thông tin giúp attacker liệt kê user/thiết bị khi code sai.
-- Định dạng code thân thiện, hạn chế ký tự dễ nhầm, có cơ chế kiểm lỗi nhập nếu phù hợp.
-- Chỉ link code với client được phép, trạng thái PENDING và deadline chính xác.
-- Khi user đã approve/deny, không để user_code cũ tiếp tục ghép sang session khác.
+- Generate `user_code` with sufficient entropy **combined with finite TTL, rate limiting, and other controls**.
+- Rate-limit by IP/account/session/device code and global attempts; address distributed abuse.
+- Never return details letting attackers enumerate users/devices on wrong code entry.
+- Use user-friendly formatting avoiding look-alike characters, with typo checking if appropriate.
+- Link codes only to permitted clients, PENDING state, and exact deadlines.
+- Once a user approves/denies, never let the old `user_code` re-attach to another session.
 
-### Session spying: nhìn trộm mã trên TV
+### Session spying: shoulder-surfing codes on a TV
 
-Ví dụ trong phòng chờ hoặc khách sạn, một người đứng gần nhìn thấy `user_code`. Nếu kẻ đó nhập mã và chấp thuận bằng tài khoản của mình **nhanh hơn chủ thiết bị**, họ có thể làm TV liên kết với tài khoản không mong muốn. AS cần bảo vệ bằng **xác nhận thiết bị/quyền rõ ràng**, và device UI cần cân nhắc môi trường công cộng khi hiển thị mã.
+In a waiting room or hotel lobby, a bystander sees `user_code`. If they enter the code and approve with their own account **faster than the device owner**, they can link the TV to an unintended account. The AS must guard via **clear device/permission confirmation**, and the device UI must consider public environments when displaying codes.
 
-**Không có nghĩa user_code là OTP/MFA** để người xem cung cấp cho bất kỳ website nào. Nó chỉ ghép một **pending device authorization session**. Một mã 8 ký tự chỉ an toàn khi AS có đủ entropy, TTL và rate limiting, **không phải vì số ký tự tự nó bảo đảm bảo mật**.
+**`user_code` is not an OTP/MFA** for viewers to hand to any website. It solely pairs a **pending device authorization session**. An 8-character code is safe only when the AS enforces adequate entropy, TTL, and rate limiting — **never because the character count alone guarantees security**.
 
-## 15. Remote phishing: dụ user phê duyệt thiết bị của kẻ khác
+## 15. Remote phishing: tricking a user into approving someone else's device
 
-Đây là rủi ro đặc thù nhất của device flow.
+This is the most distinctive risk of the device flow.
 
-### Kịch bản tấn công
+### Attack scenario
 
-1. Attacker khởi động Device Authorization Grant trên **thiết bị hoặc ứng dụng họ kiểm soát**, nhận `user_code=A123-B456`.
-2. Attacker nhắn tin cho nạn nhân: “Để xác minh tài khoản, mở trang đăng nhập chính thức rồi nhập mã A123-B456.”
-3. Nạn nhân mở **đúng trang AS thật**, đăng nhập và bấm Approve, nhưng **đang cấp quyền cho thiết bị của attacker**.
-4. Attacker tiếp tục poll bằng `device_code` của họ và nhận access token được cấp theo grant của nạn nhân.
+1. Attacker starts a Device Authorization Grant on a **device or app they control**, receiving `user_code=A123-B456`.
+2. Attacker messages the victim: "To verify your account, open the official login page and enter code A123-B456."
+3. The victim opens **the real official AS page**, signs in, and clicks Approve — **granting access to the attacker's device**.
+4. The attacker continues polling with their `device_code` and receives access tokens issued under the victim's grant.
 
-Điểm tinh vi: **trang xác minh có thể là website chính thức 100%**. Kiểm tra HTTPS/domain cần thiết nhưng **chưa đủ**, vì attacker lợi dụng chính luồng cấp quyền hợp lệ.
+Subtle catch: **the verification page can be 100% the official website**. HTTPS/domain checks are necessary yet **insufficient**, because the attacker abuses the legitimate authorization flow itself.
 
-### Cách phòng ngừa
+### Defenses
 
 **Authorization Server:**
 
-- Nói rõ “Bạn đang cấp quyền cho một thiết bị khác”, không mô tả như OTP/MFA thông thường.
-- Hiển thị client name, thông tin thiết bị có thể xác thực, scope/resource và tài khoản đang cấp quyền.
-- Bắt user xác nhận **mã trên trang trùng mã đang hiện trên thiết bị họ sở hữu**; với QR/`verification_uri_complete`, bước này đặc biệt quan trọng.
-- Cung cấp nút Deny rõ ràng, không tự approve khi chỉ đăng nhập/nhập mã.
-- Cảnh báo hành vi bất thường, giới hạn thử mã và giám sát các grant nhạy cảm.
+- Explicitly say "You are authorizing another device", never framing it like a routine OTP/MFA check.
+- Show registered client name, verifiable device details, scopes/resources, and authorizing account.
+- Require the user to confirm **the code on the page matches the code on a device they own**; with QR/`verification_uri_complete`, this step is especially vital.
+- Provide a clear Deny button; never auto-approve on login/code entry alone.
+- Alert on anomalous patterns, cap code attempts, and monitor sensitive grants.
 
 **Device Client/UI:**
 
-- Hiển thị domain chính thức, code, thời hạn và thông điệp “Chỉ nhập mã này nếu bạn đang tự kết nối thiết bị”.
-- Không yêu cầu gửi code qua điện thoại/chat/email cho người hỗ trợ.
-- Không che dấu scope hoặc chuyển hướng sang trang đăng nhập giả.
+- Display official domain, code, lifetime, and message "Enter this code only if you are connecting a device yourself".
+- Never ask users to send codes over phone/chat/email to support agents.
+- Never obscure scopes or redirect to fake login pages.
 
-**Người dùng:** Không nhập mã do người lạ gửi để “xác minh tài khoản”. Chỉ nhập mã đang hiển thị trên **thiết bị của chính mình mà mình đang trực tiếp thiết lập**.
+**User:** Never enter a code sent by a stranger to "verify your account". Only enter codes displayed on **your own device that you are actively setting up**.
 
-## 16. Public client, client authentication và thiết bị bị chiếm quyền
+## 16. Public clients, client authentication, and compromised devices
 
-TV, máy in, CLI được phân phối tới người dùng thường là **public client**, dù có `client_id`. Kẻ có thiết bị có thể giải nén binary, đọc firmware hoặc hook network/API; không mặc định một client secret hardcoded là bí mật.
+TVs, printers, and CLIs distributed to users are usually **public clients**, even though they have a `client_id`. Anyone possessing the device can unpack binaries, read firmware, or hook network/API calls; never assume a hardcoded client secret remains secret.
 
-| Kiểu client | Điểm cần làm |
+| Client type | Required practices |
 |---|---|
-| **Public device client** | Gửi `client_id` ở device authorization và token request; dùng TLS, bảo vệ device_code, không đưa secret dùng chung vào firmware |
-| **Confidential client thực sự** | Xác thực client tại **cả device authorization endpoint và token endpoint** theo phương thức đã đăng ký |
-| **Thiết bị có khóa hardware-backed/attestation** | Có thể áp dụng thêm bằng chứng thiết bị nếu AS hỗ trợ; không tự suy từ RFC 8628 |
-| **Thiết bị bị malware/root** | Mã và token có thể bị lấy khi đang dùng; secure storage chỉ giảm một phần rủi ro |
-| **Shared/public TV** | Không nên lưu refresh token vô hạn; cần logout, gỡ thiết bị và quản lý user/guest context |
+| **Public device client** | Send `client_id` in device authorization and token requests; use TLS, protect `device_code`, never embed shared secrets in firmware |
+| **True confidential client** | Authenticate client at **both device authorization endpoint and token endpoint** per registered method |
+| **Device with hardware-backed keys/attestation** | Can layer device proof if supported by AS; never assume it comes built into RFC 8628 |
+| **Device with malware/root** | Codes and tokens can be stolen during use; secure storage only partially mitigates risk |
+| **Shared/public TV** | Avoid storing endless refresh tokens; support logout, unlinking, and user/guest context separation |
 
-**Không đưa password của user vào TV** để thay cho browser thứ hai. Device grant được thiết kế để **tách user authentication khỏi thiết bị hạn chế input**.
+**Never enter the user's password on the TV** as a substitute for a second browser. The device grant exists to **keep user authentication off input-constrained devices**.
 
-### Client ID có bảo vệ gì?
+### What does Client ID protect?
 
-`client_id` giúp AS xác định registration/grant policy và bind device_code. Nó **không chứng minh** firmware hay phần cứng là hàng thật. Đối với threat model yêu cầu chống thiết bị giả, cần policy và cơ chế attest/binding riêng.
+`client_id` lets the AS identify registration/grant policies and bind `device_code`. It **does not prove** firmware or hardware is authentic. Threat models demanding anti-cloning need separate attestation/binding policies and mechanisms.
 
-## 17. Java 17: quản lý polling đúng theo RFC 8628
+## 17. Java 17: RFC 8628-compliant polling management
 
-Ví dụ Java 17 dưới đây mô phỏng **state machine polling** độc lập với thư viện OAuth cụ thể. `TokenEndpoint` là interface: implementation thật phải gửi **HTTPS POST form-urlencoded** tới đúng AS token endpoint, **không log raw device_code/token**, parse JSON có kiểm soát và chỉ trả kết quả đã phân loại.
+The Java 17 example below models a **polling state machine** independent of any specific OAuth library. `TokenEndpoint` is an interface: real implementations must send **form-urlencoded HTTPS POST** to the exact AS token endpoint, **never log raw `device_code`/tokens**, parse JSON safely, and return classified statuses.
 
 ~~~java
 import java.time.Clock;
@@ -524,8 +524,8 @@ public final class DeviceGrantPolling {
     }
 
     public interface TokenEndpoint {
-        // Chỉ trao đổi device_code tại đúng AS qua HTTPS.
-        // Nếu success, phần token phải xử lý riêng, không log/print.
+        // Exchange device_code only at the exact AS over HTTPS.
+        // On success, handle tokens separately; never log/print them.
         Status attempt(String deviceCode);
     }
 
@@ -561,7 +561,7 @@ public final class DeviceGrantPolling {
                 return Outcome.EXPIRED;
             }
 
-            // Chờ trước lần poll đầu và giữa các lần poll.
+            // Wait before the first poll and between polls.
             waiter.sleep(Duration.ofSeconds(interval));
 
             if (cancellation.cancelled()) {
@@ -579,17 +579,17 @@ public final class DeviceGrantPolling {
                 case SUCCESS:
                     return Outcome.APPROVED;
                 case AUTHORIZATION_PENDING:
-                    break; // tiếp tục, giữ nguyên interval
+                    break; // continue, keep interval unchanged
                 case SLOW_DOWN:
                     if (interval > Integer.MAX_VALUE - 5) {
-                        return Outcome.FAILED; // Không overflow.
+                        return Outcome.FAILED; // Avoid overflow.
                     }
                     interval += 5;
                     break;
                 case NETWORK_TIMEOUT:
-                    // Timeout => giảm tần suất polling. 2x là ví dụ.
+                    // Timeout => reduce polling frequency. 2x is illustrative.
                     if (interval > Integer.MAX_VALUE / 2) {
-                        return Outcome.FAILED; // Không overflow.
+                        return Outcome.FAILED; // Avoid overflow.
                     }
                     interval *= 2;
                     break;
@@ -607,18 +607,18 @@ public final class DeviceGrantPolling {
 }
 ~~~
 
-**Đây là mã minh họa, không phải client OAuth production:**
+**This is illustrative code, not a production OAuth client:**
 
-1. `Clock` ở đây đơn giản hóa kiểm thử. Production nên dùng **monotonic deadline** và cơ chế lịch hẹn **không chặn luồng UI**; `Waiter` chỉ là abstraction cho phần chờ.
-2. `NETWORK_TIMEOUT` là kết quả giả định do adapter HTTPS phát hiện. **Connection timeout phải làm giảm tần suất**; thuật toán nhân đôi trong ví dụ là lựa chọn minh họa.
-3. Hàm chỉ trả `APPROVED`, **không giữ access/refresh token**. Implementation thực tế của `TokenEndpoint` cần chuyển token response tới lớp lưu trữ an toàn sau khi AS cấp.
-4. Chỉ polling ở đúng **token endpoint của issuer tin cậy** và theo đúng grant type. Không để `deviceCode` vào URL, log, error message hoặc HTTP GET.
-5. Với `slow_down`, interval tăng thêm **5 giây từ giá trị hiện tại** và không được giảm xuống trước lần poll tiếp theo.
-6. Khi user hủy/hết hạn, app cần hủy cả request/timer đang chờ, dọn pending session và UI; interface `Cancellation` không tự abort một socket đang blocked.
-7. Không retry vô hạn khi AS trả lỗi khác pending/slow_down. Mỗi poll phải qua rate limit và deadline.
-8. Nếu dùng nhiều client flows, không dùng cùng `deviceCode` ở nhiều timer; mỗi session chỉ có một poller chủ sở hữu.
+1. `Clock` here simplifies testing. Production should use a **monotonic deadline** and **non-blocking scheduling** off the UI thread; `Waiter` is just an abstraction for waiting.
+2. `NETWORK_TIMEOUT` is an assumed result detected by the HTTPS adapter. **Connection timeouts must reduce polling frequency**; doubling in the example is an illustrative choice.
+3. The function only returns `APPROVED`, **not holding access/refresh tokens**. Real `TokenEndpoint` implementations must forward token responses to secure storage once issued by the AS.
+4. Poll only at the **trusted issuer's token endpoint** with the exact grant type. Never expose `deviceCode` in URLs, logs, error messages, or HTTP GETs.
+5. On `slow_down`, add **5 seconds to the current value** and never decrease it before subsequent polls.
+6. When the user cancels or it expires, the app must also cancel pending requests/timers and clear pending sessions and UI; `Cancellation` does not automatically abort a blocked socket.
+7. Never retry endlessly when the AS returns errors other than pending/slow_down. Every poll must obey rate limits and deadlines.
+8. If using multiple client flows, never share `deviceCode` across multiple timers; each session has one owning poller.
 
-### Pseudocode thiết lập request thực tế
+### Pseudocode for setting up real requests
 
 ~~~text
 startDeviceFlow(client):
@@ -660,11 +660,11 @@ startDeviceFlow(client):
     discard_device_code_and_ui_when_terminated()
 ~~~
 
-Không chạy mã ví dụ trên như một cách đăng nhập bảo mật hoàn chỉnh: còn phải kiểm tra metadata/issuer, TLS, timeout, AS consent, API authorization và refresh token lifecycle.
+Do not deploy the snippet above as a complete secure login flow: you must also verify metadata/issuer, TLS, timeouts, AS consent, API authorization, and the refresh token lifecycle.
 
-## 18. Authorization Server phải lưu và tiêu thụ transaction thế nào?
+## 18. How must the Authorization Server store and consume transactions?
 
-Device grant không đơn thuần là một mã ngắn được người dùng nhập. AS cần ánh xạ **hai code tới cùng một authorization transaction** với trạng thái nhất quán:
+A device grant is not merely a short code typed by a user. The AS must map **both codes to the same authorization transaction** with consistent state:
 
 ~~~json
 {
@@ -682,26 +682,26 @@ Device grant không đơn thuần là một mã ngắn được người dùng n
 }
 ~~~
 
-**Đây là schema logic, không phải wire format của RFC**. Không lưu raw `device_code` như log hoặc primary key có thể bị xem rộng rãi; dùng reference/digest/HMAC theo threat model và kiểm soát quyền đọc. `user_code` tuy ngắn có thể cần tra cứu, nhưng kho tra cứu phải chịu rate limiting/TTL và kiểm toán.
+**This is a logical schema, not an RFC wire format.** Never store raw `device_code` in logs or broadly readable primary keys; use references/digests/HMACs per threat model and restrict read permissions. Although `user_code` is short and may require lookup, the lookup store must enforce rate limiting/TTL and auditing.
 
-### Các chuyển trạng thái tối thiểu
+### Minimum state transitions
 
-| Trạng thái | Ai gây ra? | Polling token endpoint |
+| State | Triggered by | Token endpoint polling |
 |---|---|---|
-| **PENDING** | AS tạo session | Trả `authorization_pending` |
-| **APPROVED** | User xác thực và chấp thuận | Có thể cấp token khi code/client/binding hợp lệ |
-| **DENIED** | User từ chối | Trả `access_denied` |
-| **EXPIRED** | Deadline của mã | Trả `expired_token` |
-| **CONSUMED** | AS cấp token và consume grant thành công | Không cấp token lần thứ hai |
-| **CANCELLED/REVOKED** | Hủy/thu hồi theo policy | Từ chối theo lỗi phù hợp |
+| **PENDING** | AS creates session | Returns `authorization_pending` |
+| **APPROVED** | User authenticates and approves | Can issue tokens when code/client/binding valid |
+| **DENIED** | User denies | Returns `access_denied` |
+| **EXPIRED** | Code deadline reached | Returns `expired_token` |
+| **CONSUMED** | AS issues tokens and consumes grant | Never issues tokens a second time |
+| **CANCELLED/REVOKED** | Cancelled/revoked per policy | Rejects with appropriate error |
 
-Với hệ thống nhiều AS instances/regions, **chấp thuận user** và **poll token** có thể tới hai node khác nhau; trạng thái phải đồng bộ đủ để không có double issue hoặc grant confusion. Trạng thái consume/issuance cần **atomic transaction** hoặc cơ chế tương đương. Không dựa vào biến memory của một node hay thời gian Redis key tự hết hạn để thay validation ở token endpoint.
+Across multiple AS instances/regions, **user approval** and **token polling** can hit different nodes; state must stay synchronized enough to prevent double issuance or grant confusion. Consumption/issuance needs an **atomic transaction** or equivalent mechanism. Never rely on a single node's RAM or Redis key TTL expiration alone in place of validation at the token endpoint.
 
-### SQL minh họa atomic claim sau approve
+### Illustrative SQL for atomic claim after approval
 
 ~~~sql
--- Pseudocode PostgreSQL: tham số, token creation/transaction
--- và kiểm tra binding do ứng dụng/AS triển khai riêng.
+-- PostgreSQL pseudocode: parameters, token creation/transaction,
+-- and binding checks are implemented separately by the application/AS.
 
 UPDATE device_authorizations
 SET status = 'CONSUMED',
@@ -712,25 +712,25 @@ WHERE device_code_ref = :trusted_device_code_ref
   AND expires_at > CURRENT_TIMESTAMP
 RETURNING device_session_ref, grant_ref;
 
--- Chỉ khi đúng 1 row thắng, transaction mới được cấp token.
--- Token issuance metadata và consume cần commit nhất quán.
--- Không có kết quả => Không được cấp token.
+-- Only when exactly 1 row wins may the transaction issue tokens.
+-- Token issuance metadata and consumption must commit consistently.
+-- No row returned => No tokens may be issued.
 ~~~
 
-Không lấy `device_code_ref` do client tự khai; AS phải tính từ `device_code` được gửi tới endpoint. Đoạn SQL trên chưa phải toàn bộ server implementation, không giải quyết việc revoke/cancel hoặc signing token.
+Never accept `device_code_ref` asserted by the client; the AS must derive it from the `device_code` sent to the endpoint. This SQL snippet is not a complete server implementation and does not address revocation/cancellation or token signing.
 
-## 19. Token được cấp: JWT/opaque, audience, scope và refresh token
+## 19. Issued tokens: JWT/opaque, audience, scope, and refresh tokens
 
-Device flow chỉ quyết định **cách người dùng ủy quyền**. Access token sau đó vẫn tuân các nguyên tắc bảo mật OAuth thông thường:
+The device flow only determines **how the user authorizes**. Access tokens afterward still follow standard OAuth security principles:
 
-- **JWT access token:** Resource Server phải xác minh chữ ký, thuật toán được phép, issuer, audience, time claims, token purpose và scope; không chỉ Base64url decode claims.
-- **Opaque access token:** Resource Server introspect/tra trạng thái từ AS đáng tin cậy (RFC 7662) và kiểm tra `active`/audience/scope/permissions.
-- **`token_type=Bearer`** mô tả cách sử dụng token, **không nói token là JWT**. Sender-constrained token như DPoP/mTLS có ràng buộc chứng minh khóa riêng nếu profile và thiết bị hỗ trợ.
-- **ID token (OIDC)** phục vụ client xác minh authentication, không dùng thay access token tại API.
-- **Refresh token:** chỉ dùng tại AS token endpoint theo grant; không dùng `user_code` hoặc `device_code` để refresh. AS có thể không cấp refresh token và có thể yêu cầu reauthorization sau phiên hiện tại.
-- **Scope/audience:** requested `orders:read` không đồng nghĩa user được đọc mọi order; Resource Server vẫn kiểm tra tenant/object authorization.
+- **JWT access token:** Resource Server must verify signature, allowed algorithms, issuer, audience, time claims, token purpose, and scope — never merely Base64url-decode claims.
+- **Opaque access token:** Resource Server introspects/looks up status from a trusted AS (RFC 7662) and checks `active`/audience/scope/permissions.
+- **`token_type=Bearer`** describes token usage, **not that the token is a JWT**. Sender-constrained tokens like DPoP/mTLS add private-key proof binding if the profile and device support it.
+- **ID token (OIDC)** serves client authentication verification, never replacing an access token at an API.
+- **Refresh token:** used only at the AS token endpoint per grant; never use `user_code` or `device_code` to refresh. The AS may omit refresh tokens and require reauthorization after the current session.
+- **Scope/audience:** requesting `orders:read` does not let the user read every order; the Resource Server still enforces tenant/object authorization.
 
-Ví dụ API đúng:
+Proper API call:
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -739,151 +739,151 @@ Authorization: Bearer <ACCESS_TOKEN>
 Accept: application/json
 ~~~
 
-TV không gửi `device_code`, `user_code`, ID token hoặc refresh token trong header trên. Nếu user từ chối trên điện thoại, TV **không nhận access token mới**.
+The TV never sends `device_code`, `user_code`, ID token, or refresh token in this header. If the user denies on their phone, the TV **receives no new access token**.
 
-### Public device client và refresh-token replay
+### Public device clients and refresh-token replay
 
-Theo OAuth Security BCP (RFC 9700), refresh token cho public client cần biện pháp phát hiện/restrict replay như **rotation hoặc sender constraint** phù hợp. TV cần bảo vệ RT ở OS secure storage/hardware-backed key khi khả dụng, xóa khi logout/thiết bị bị gỡ quyền và xử lý refresh reuse.
+Per OAuth Security BCP (RFC 9700), refresh tokens for public clients need replay detection/restriction such as **rotation or appropriate sender constraints**. The TV must protect RTs in OS secure storage/hardware-backed keys where available, delete them on logout/unlinking, and handle refresh reuse.
 
-## 20. Logout, thu hồi và thiết bị dùng chung
+## 20. Logout, revocation, and shared devices
 
-Sau khi TV đã được cấp token, pending `device_code` nên được consume; việc user đóng browser trên điện thoại **không tự đăng xuất TV**.
+Once the TV receives tokens, the pending `device_code` should be consumed; the user closing the browser on their phone **does not automatically log out the TV**.
 
-### Vòng đời vận hành sau authorization
+### Post-authorization operational lifecycle
 
-| Hành động | Kết quả cần xử lý |
+| Action | Required handling |
 |---|---|
-| User chọn **Hủy** khi TV còn đang chờ | Dừng polling, xóa `device_code`/mã khỏi UI, AS session hết hạn/revoke theo policy |
-| User chọn **Deny** trên điện thoại | AS ghi denied, TV nhận `access_denied` và ngừng |
-| User **Approve** | TV nhận token qua poll hợp lệ; lưu token theo security policy |
-| Access token hết hạn | Refresh qua AS nếu có RT hợp lệ, hoặc xin grant mới qua device flow |
-| User logout TV | Xóa local AT/RT/session, yêu cầu AS revoke refresh/grant theo khả năng và policy |
-| TV bị mất/bán/chuyển chủ | User/admin có cơ chế **remove/revoke linked device** từ account portal đáng tin cậy |
-| RT bị nghi lộ | Revoke RT family/grant, rà AT đã cấp; không chỉ xóa màn hình user_code |
-| Access JWT đã phát hành bị nghi lộ | API cần revocation state/denylist/introspection hoặc giới hạn bằng TTL; logout không tự chặn JWT offline |
+| User selects **Cancel** while TV is waiting | Stop polling, remove `device_code`/code from UI, expire/revoke AS session per policy |
+| User selects **Deny** on phone | AS records denied, TV receives `access_denied` and stops |
+| User **Approves** | TV receives tokens on valid poll; store tokens per security policy |
+| Access token expires | Refresh via AS if valid RT exists, or request new grant via device flow |
+| User logs out of TV | Delete local AT/RT/session, ask AS to revoke refresh/grant per capability and policy |
+| TV is lost/sold/transferred | User/admin has a mechanism to **remove/revoke linked device** from a trusted account portal |
+| Suspected RT exposure | Revoke RT family/grant, assess issued ATs; do not merely clear the `user_code` screen |
+| Suspected exposure of issued access JWT | API needs revocation state/denylist/introspection or short TTL; logout does not automatically block offline JWTs |
 
-**Device code không phải refresh token.** Không dùng lại nó sau success hoặc expiration để xin access token mới. Việc cấp/thu hồi access token và refresh token xảy ra ở vòng đời **sau** authorization.
+**Device code is not a refresh token.** Never reuse it after success or expiration to obtain new access tokens. Access token and refresh token issuance/revocation happen in the lifecycle **after** authorization.
 
-### Thiết bị dùng chung có rủi ro riêng
+### Shared devices carry distinct risks
 
-Với TV trong khách sạn, phòng họp hoặc khu vực công cộng, app phải làm rõ **user hiện tại**, cơ chế guest mode, tự logout, xóa token khi reset, xóa tài khoản đã liên kết và khả năng revoke từ xa. **Có secure storage không nghĩa thiết bị công cộng tự được phép giữ tài khoản mãi mãi**.
+For TVs in hotels, meeting rooms, or public areas, the app must clarify **the current user**, guest mode, auto-logout, token wipe on reset, removing linked accounts, and remote revocation. **Having secure storage does not mean a public device should retain accounts indefinitely.**
 
-## 21. Case study: TV chưa có browser nhưng có API access
+## 21. Case study: TV without a browser yet with API access
 
-Giả sử user dùng TV `orders-tv` trong phòng khách. AS `https://auth.example.test`, Orders API `https://orders-api.example.test`, scope yêu cầu `orders:read`. AS phát device/user code có lifetime **10 phút** và polling interval **5 giây** — các con số **chỉ là cấu hình ví dụ**, không phải default bắt buộc.
+Suppose a user uses TV `orders-tv` in the living room. AS `https://auth.example.test`, Orders API `https://orders-api.example.test`, requested scope `orders:read`. AS issues device/user codes with a **10-minute** lifetime and **5-second** polling interval — numbers **strictly as example config**, not mandatory defaults.
 
-| Thời điểm UTC | TV | Điện thoại/AS | Kết quả |
+| UTC Time | TV | Phone/AS | Outcome |
 |---|---|---|---|
-| **10:00:00** | User chọn Connect; TV POST `/device_authorization` | AS tạo device session D1 | D1 đang PENDING |
-| **10:00:01** | TV hiển thị `https://auth.example.test/device` và `QKJM-PNRT` | — | Chưa có access token |
-| **10:00:06** | Poll #1 với D1 | AS trả `authorization_pending` | TV tiếp tục, đợi ≥5s |
-| **10:00:12** | Poll #2 với D1 | AS trả `slow_down` | TV tăng interval từ 5 lên **10s** |
-| **10:00:16** | TV chờ | User nhập user_code trên điện thoại, đăng nhập MFA | AS vẫn chưa tự approve |
-| **10:00:19** | TV chờ | User xác minh mã/thiết bị/scope rồi bấm Approve | AS chuyển D1 sang APPROVED |
-| **10:00:22** | Poll tiếp đúng nhịp | AS xác minh D1/client và cấp token | D1 CONSUMED |
-| **10:00:23** | TV lưu token và gọi Orders API | API check audience/scope/ACL | Dữ liệu đúng quyền |
+| **10:00:00** | User clicks Connect; TV POSTs `/device_authorization` | AS creates device session D1 | D1 is PENDING |
+| **10:00:01** | TV shows `https://auth.example.test/device` and `QKJM-PNRT` | — | No access token yet |
+| **10:00:06** | Poll #1 with D1 | AS returns `authorization_pending` | TV continues, waits ≥5s |
+| **10:00:12** | Poll #2 with D1 | AS returns `slow_down` | TV raises interval from 5 to **10s** |
+| **10:00:16** | TV waits | User enters `user_code` on phone, signs in with MFA | AS does not auto-approve yet |
+| **10:00:19** | TV waits | User verifies code/device/scope and clicks Approve | AS transitions D1 to APPROVED |
+| **10:00:22** | Next poll on schedule | AS validates D1/client and issues tokens | D1 CONSUMED |
+| **10:00:23** | TV saves tokens and calls Orders API | API checks audience/scope/ACL | Authorized data |
 
-### Ba biến thể cần xử lý khác nhau
+### Three variants requiring different handling
 
-**A. User bấm Deny:** AS trả `access_denied`; TV dừng polling, thông báo không kết nối, không xin token.
+**A. User clicks Deny:** AS returns `access_denied`; TV stops polling, reports connection cancelled, requests no tokens.
 
-**B. User không hoàn tất trong 10 phút:** hết hạn `device_code`/`user_code`; TV dừng polling. Không tự động tạo mã mới mỗi giây; chỉ bắt đầu flow mới khi user yêu cầu.
+**B. User does not finish within 10 minutes:** `device_code`/`user_code` expire; TV stops polling. Never auto-generate new codes every second; start a new flow only on user request.
 
-**C. Attacker gửi user_code của TV thuộc attacker:** nạn nhân có thể thấy **đúng trang AS thật**, nhưng khi approve lại cấp quyền cho thiết bị của attacker. Cơ chế kiểm tra **đang sở hữu thiết bị nào và mã nào** là bắt buộc về mặt threat model, không được bỏ qua vì có HTTPS.
+**C. Attacker sends `user_code` of an attacker-owned TV:** Victim may see **the real AS page**, yet approving grants access to the attacker's device. Checking **which device and code are actually yours** is mandatory in the threat model, never bypassed because HTTPS is green.
 
-## 22. Ma trận kiểm thử Device client without browser
+## 22. Test matrix for browserless device clients
 
-| Test | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected result |
 |---|---|---|
-| **T1 — User initiation** | App mở TV nhưng user chưa bấm Connect | Không tạo device authorization sessions/poll tự động |
-| **T2 — Public client** | POST device auth có `client_id`, không secret | AS nhận diện đúng client và chính sách |
-| **T3 — Confidential client** | Client đăng ký auth nhưng không gửi credential | AS từ chối khi thiếu client authentication |
-| **T4 — Required response** | AS trả JSON thiếu `device_code`/`user_code`/URI/expiry | Client từ chối response không hợp lệ |
-| **T5 — Interval omitted** | AS không trả `interval` | Client dùng **5 giây mặc định** |
-| **T6 — Pending** | User chưa approve; poll token endpoint | `authorization_pending`, tiếp tục chờ đúng interval |
-| **T7 — Slow down** | AS trả `slow_down` một lần | Tăng interval **ít nhất 5s** cho các lần tiếp |
-| **T8 — Repeated slow down** | AS trả `slow_down` hai lần | Tăng tổng **ít nhất 10s**, không reset |
-| **T9 — Timeout** | Token endpoint connection timeout | Giảm frequency, exponential backoff và deadline |
-| **T10 — Denied** | User bấm Deny trên browser khác | AS trả `access_denied`, client ngừng poll |
-| **T11 — Expired** | `expires_in` hết mà chưa approve | Không cấp token; client dừng |
-| **T12 — Cancel** | User chọn Hủy trên TV | Dừng timer/poll, cleanup mã |
-| **T13 — Wrong code type** | Dùng `user_code` ở token endpoint | Bị từ chối; không coi user code là device code |
-| **T14 — Wrong client** | Client B poll `device_code` của A | AS từ chối, không lộ trạng thái grant A |
-| **T15 — Double poll** | Hai request đồng thời sau approval | AS consume một lần, không double issue |
-| **T16 — QR code** | Quét `verification_uri_complete` | AS vẫn hiển thị code và yêu cầu so khớp trước approve |
-| **T17 — Remote phishing** | User nhập code của thiết bị không thuộc họ | UI hiển thị cảnh báo/thiết bị, có lựa chọn Deny rõ |
-| **T18 — User-code guessing** | Nhiều mã đoán sai từ các nguồn | Rate limit/anti-abuse, không lộ session |
-| **T19 — Session spying** | Mã hiển thị trên TV công cộng | Giảm quan sát mã và xác nhận device ownership |
-| **T20 — Log privacy** | Canary device_code/RT trong staging | Không lộ trong URL, logs, analytics, crash/HAR |
-| **T21 — JWT validation** | TV gọi API với AT sai `aud`/scope | Resource Server từ chối |
-| **T22 — Wrong purpose** | Dùng device_code/ID token/RT gọi API | Resource Server từ chối |
-| **T23 — RT rotation** | Refresh thành công rồi reuse RT cũ | AS phát hiện và xử lý theo policy |
-| **T24 — Offline/clock change** | TV đổi wall clock, chập chờn Internet | Không poll quá hạn hoặc vượt interval, dùng deadline ổn định |
-| **T25 — Lost device** | Revoke linked TV từ account portal | AS ngăn refresh, API tuân revocation policy |
-| **T26 — Multi-user TV** | User A logout, user B connect | Không dùng token/cached data của A trong phiên B |
+| **T1 — User initiation** | App opens on TV before user clicks Connect | No device authorization sessions or polling started automatically |
+| **T2 — Public client** | Device auth POST with `client_id`, no secret | AS identifies exact client and policy |
+| **T3 — Confidential client** | Client registered with auth omits credentials | AS rejects missing client authentication |
+| **T4 — Required response** | AS returns JSON missing `device_code`/`user_code`/URI/expiry | Client rejects invalid response |
+| **T5 — Interval omitted** | AS omits `interval` | Client defaults to **5 seconds** |
+| **T6 — Pending** | User hasn't approved; poll token endpoint | `authorization_pending`, keeps waiting at proper interval |
+| **T7 — Slow down** | AS returns `slow_down` once | Increases interval by **at least 5s** for future polls |
+| **T8 — Repeated slow down** | AS returns `slow_down` twice | Increases by **at least 10s total**, no reset |
+| **T9 — Timeout** | Token endpoint connection timeout | Reduces frequency, exponential backoff and deadline |
+| **T10 — Denied** | User clicks Deny on other browser | AS returns `access_denied`, client stops polling |
+| **T11 — Expired** | `expires_in` elapses without approval | Issues no tokens; client stops |
+| **T12 — Cancel** | User selects Cancel on TV | Stops timers/polling, cleans up codes |
+| **T13 — Wrong code type** | Sends `user_code` at token endpoint | Rejected; never treats user code as device code |
+| **T14 — Wrong client** | Client B polls Client A's `device_code` | AS rejects, leaks no grant state for A |
+| **T15 — Double poll** | Two concurrent requests after approval | AS consumes once, no double issuance |
+| **T16 — QR code** | Scans `verification_uri_complete` | AS still displays code and requires cross-check before approve |
+| **T17 — Remote phishing** | User enters code of a device they do not own | UI shows warning/device info, clear Deny option |
+| **T18 — User-code guessing** | Many wrong guesses across sources | Rate limit/anti-abuse, leaks no sessions |
+| **T19 — Session spying** | Code displayed on public TV | Limits code exposure and verifies device ownership |
+| **T20 — Log privacy** | Canary `device_code`/RT in staging | Never leaked in URLs, logs, analytics, crash/HAR |
+| **T21 — JWT validation** | TV calls API with AT having wrong `aud`/scope | Resource Server rejects |
+| **T22 — Wrong purpose** | Uses `device_code`/ID token/RT to call API | Resource Server rejects |
+| **T23 — RT rotation** | Refresh succeeds then old RT reused | AS detects and handles per policy |
+| **T24 — Offline/clock change** | TV shifts wall clock, intermittent Internet | Never polls past deadline or under interval, uses stable deadline |
+| **T25 — Lost device** | Revoke linked TV from account portal | AS blocks refresh, API honors revocation policy |
+| **T26 — Multi-user TV** | User A logs out, User B connects | Never uses User A's tokens/cached data in User B's session |
 
-Kiểm thử với credential **staging/canary giả**, không in raw token/device_code production ra log hoặc report. Với polling concurrency, cần test nhiều TV và nhiều AS nodes để phát hiện rate limit, clock drift và double issuance.
+Test using **fake staging/canary credentials**, never printing production tokens/`device_code`s to logs or reports. For polling concurrency, test across multiple TVs and multiple AS nodes to expose rate limits, clock drift, and double issuance.
 
-## 23. Những nhầm lẫn phổ biến
+## 23. Common misconceptions
 
-**“Không có browser nghĩa là không cần user đăng nhập.”** Sai. User đăng nhập/approve **trên browser của thiết bị khác**.
+**"No browser means no user login is needed."** Wrong. The user logs in/approves **in another device's browser**.
 
-**“`user_code` là OTP/MFA để nhập vào bất kỳ tin nhắn hỗ trợ nào.”** Sai. Nó là mã ghép pending authorization với thiết bị đang kết nối; nhập mã của attacker có thể cấp quyền cho attacker.
+**"`user_code` is an OTP/MFA to enter into any support message."** Wrong. It pairs a pending authorization with the connecting device; entering an attacker's code can grant access to the attacker.
 
-**“`device_code` và `user_code` là hai tên cho cùng một giá trị.”** Sai. Một mã dùng để poll tại token endpoint, một mã dùng để user xác minh.
+**"`device_code` and `user_code` are two names for the same value."** Wrong. One polls at the token endpoint; the other is verified by the user.
 
-**“Client ID được gửi tức là đã xác thực thiết bị.”** Sai. Với public client, client ID là định danh, không phải secret, không chứng minh hardware possession.
+**"Sending Client ID proves the device is authenticated."** Wrong. For public clients, Client ID is an identifier, not a secret, and does not prove hardware possession.
 
-**“Dùng PKCE verifier thay `device_code` cho bảo mật hơn.”** Sai theo flow chuẩn. PKCE là extension cho authorization code exchange; RFC 8628 định nghĩa grant/token request riêng.
+**"Using a PKCE verifier instead of `device_code` is more secure."** Wrong per standard flow. PKCE is an extension for authorization code exchange; RFC 8628 defines a dedicated grant/token request.
 
-**“QR có mã rồi thì AS có thể tự approve.”** Sai. QR chỉ giảm việc nhập code, không thay bước xác nhận user/thiết bị/scope.
+**"Once QR supplies the code, the AS can auto-approve."** Wrong. QR only saves typing the code; it never replaces confirming user/device/scope.
 
-**“Poll càng nhanh càng tiện.”** Sai. Phải tôn trọng `interval`, `slow_down` và backoff khi timeout.
+**"Faster polling is more convenient."** Wrong. You must honor `interval`, `slow_down`, and timeout backoff.
 
-**“AS trả `authorization_pending` là lỗi nên bỏ luôn flow.”** Sai. Đây là trạng thái chưa xong, cho phép poll tiếp theo quy tắc. Ngược lại, với **`access_denied`/`expired_token`/lỗi khác**, phải dừng.
+**"AS returning `authorization_pending` is an error so abort the flow."** Wrong. It is an incomplete state allowing continued polling per rules. By contrast, on **`access_denied`/`expired_token`/other errors**, stop.
 
-**“TV nhận token thì user code trở thành refresh token.”** Sai. Device grant/code đã được consume; refresh flow (nếu có RT) là luồng khác.
+**"Once the TV gets tokens, the user code becomes a refresh token."** Wrong. The device grant/code is consumed; refreshing (if RT exists) is a separate flow.
 
-**“Token trên TV là JWT nên API chỉ cần decode payload.”** Sai. API phải xác minh JWT chữ ký/issuer/audience/thời gian/scope hoặc introspect opaque token và kiểm tra quyền trên tài nguyên.
+**"The token on the TV is a JWT so the API only needs to decode the payload."** Wrong. The API must validate JWT signature/issuer/audience/time/scope or introspect opaque tokens and verify resource permissions.
 
-## 24. Checklist triển khai và tài liệu tham khảo
+## 24. Implementation checklist and references
 
 ### Checklist
 
-1. **Dùng Device Authorization Grant (RFC 8628)** đúng mục đích: client không có browser phù hợp hoặc input bị hạn chế, có HTTPS và kênh chỉ dẫn user.
-2. **Đảm bảo có browser trên thiết bị thứ hai**; nếu không có user/secondary device thì chọn kiến trúc khác.
-3. **Đăng ký client với device grant và issuer đúng**; lấy device authorization/token endpoints từ metadata/cấu hình tin cậy.
-4. **Không hardcode client secret trong firmware public client** rồi coi TV đã được xác thực.
-5. **Khởi tạo khi user yêu cầu**, POST form-urlencoded qua TLS tới device authorization endpoint.
-6. **Phân biệt và bảo vệ hai mã:** `device_code` chỉ ở device/token endpoint, `user_code` hiển thị cho user, mã đều có deadline.
-7. **Hiển thị `verification_uri`/`user_code`**, có thể QR `verification_uri_complete` nhưng vẫn hiển thị code để user so khớp.
-8. **AS yêu cầu user authentication + confirmation + consent**, nêu rõ thiết bị và scope; không approve chỉ vì user quét QR.
-9. **Chống remote phishing:** không nhận mã gửi qua tin nhắn lạ; xác minh user đang sở hữu chính thiết bị đó.
-10. **Chống brute force/spy:** user-code entropy + rate limit + TTL, bảo vệ màn hình/kênh truyền mã theo môi trường.
-11. **Poll đúng grant type** `urn:ietf:params:oauth:grant-type:device_code`, không gửi mã tới API.
-12. **Tôn trọng interval:** mặc định 5s khi thiếu, `slow_down` tăng thêm 5s cho mọi lần sau, timeout giảm frequency.
-13. **Dừng đúng lúc:** approval thành công, Deny, expired, Cancel hoặc lỗi ngoài pending/slow_down; không tự loop mã mới.
-14. **AS bind device_code với client/grant** và consume atomically; nhiều node/regions không được double issue.
-15. **Dùng monotonic deadline** hoặc cơ chế tương đương để giới hạn polling trong `expires_in`.
-16. **Không log raw codes/token/headers**, dùng reference pseudonym cho audit và không đưa device_code vào QR/URL.
-17. **Sau khi có token:** lưu AT/RT an toàn theo thiết bị, API xác minh audience/issuer/scope/permissions, không dùng ID token hoặc device_code thay access token.
-18. **Refresh, logout và device removal:** rotation/revocation theo policy, có phương án gỡ liên kết khi TV mất/bán/chuyển người dùng.
-19. **Kiểm thử âm tính**: polling backoff, brute force, phishing, callback/AS confusion, wrong client, double polling, expiry và token misuse.
-20. **Đánh giá lại thiết kế** nếu thiết bị có browser đầy đủ: Authorization Code + PKCE thường phù hợp hơn cho native app thông thường.
+1. **Use Device Authorization Grant (RFC 8628)** for the right purpose: client lacks a suitable browser or has constrained input, has HTTPS, and has a channel to instruct the user.
+2. **Ensure a browser exists on a second device**; without a user/secondary device, choose another architecture.
+3. **Register client with device grant and exact issuer**; pull device authorization/token endpoints from trusted metadata/configuration.
+4. **Never hardcode a client secret in public client firmware** and claim the TV is authenticated.
+5. **Initiate on user request**, form-urlencoded POST over TLS to the device authorization endpoint.
+6. **Separate and protect the two codes:** `device_code` stays at device/token endpoint, `user_code` shown to user, both have deadlines.
+7. **Display `verification_uri`/`user_code`**, optionally QR `verification_uri_complete`, while still displaying the code for user cross-check.
+8. **AS enforces user authentication + confirmation + consent**, clearly naming device and scope; never approve just because user scanned QR.
+9. **Prevent remote phishing:** reject codes sent in strange messages; verify the user holds that exact device.
+10. **Prevent brute force/spying:** user-code entropy + rate limit + TTL, protect screen/delivery channel per environment.
+11. **Poll with exact grant type** `urn:ietf:params:oauth:grant-type:device_code`, never sending codes to APIs.
+12. **Honor interval:** default 5s when omitted, `slow_down` adds 5s to all later polls, timeout reduces frequency.
+13. **Stop on time:** successful approval, Deny, expired, Cancel, or errors outside pending/slow_down; never auto-loop new codes.
+14. **AS binds `device_code` to client/grant** and consumes atomically; multiple nodes/regions must never double-issue.
+15. **Use a monotonic deadline** or equivalent mechanism to cap polling within `expires_in`.
+16. **Never log raw codes/tokens/headers**, use pseudonymous references for audits, and never put `device_code` in QR/URLs.
+17. **After obtaining tokens:** store AT/RT safely per device, API verifies audience/issuer/scope/permissions, never substitute ID token or `device_code` for access token.
+18. **Refresh, logout, and device removal:** rotation/revocation per policy, provide unlinking if the TV is lost/sold/reassigned.
+19. **Negative tests**: polling backoff, brute force, phishing, callback/AS confusion, wrong client, double polling, expiry, and token misuse.
+20. **Re-evaluate design** if the device has a full browser: Authorization Code + PKCE usually fits regular native apps better.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): toàn bộ flow, hai mã, polling, xử lý lỗi, bảo mật và UX.
-- [RFC 8628, Section 3.1–3.5](https://www.rfc-editor.org/rfc/rfc8628#section-3): device authorization request/response, user interaction và token polling.
-- [RFC 8628, Section 5](https://www.rfc-editor.org/rfc/rfc8628#section-5): user-code brute force, device trust, remote phishing và session spying.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): client types, token endpoint và access token response.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): `device_authorization_endpoint` và `grant_types_supported` discovery.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): token security, client/grant protection và refresh token replay.
-- [RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252): khi nào native app có browser nên dùng Authorization Code + PKCE.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer token và transport an toàn.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): xác minh opaque access token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token/grant khi logout hoặc mất thiết bị.
-- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained access token khi môi trường hỗ trợ proof key.
-- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): rủi ro và phòng vệ OAuth trong thực tế.
+- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): complete flow, two codes, polling, error handling, security, and UX.
+- [RFC 8628, Section 3.1–3.5](https://www.rfc-editor.org/rfc/rfc8628#section-3): device authorization request/response, user interaction, and token polling.
+- [RFC 8628, Section 5](https://www.rfc-editor.org/rfc/rfc8628#section-5): user-code brute force, device trust, remote phishing, and session spying.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): client types, token endpoint, and access token response.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): `device_authorization_endpoint` and `grant_types_supported` discovery.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): token security, client/grant protection, and refresh token replay.
+- [RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252): when native apps with browsers should use Authorization Code + PKCE.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer tokens and secure transport.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque access tokens.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking tokens/grants on logout or lost device.
+- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained access tokens when environment supports proof keys.
+- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): practical OAuth risks and defenses.
 
-**Kết luận:** một **device client không có browser** vẫn có thể được user ủy quyền an toàn bằng cách **khởi tạo device grant qua HTTPS, hiển thị `user_code`, để user approve trên browser khác và polling đúng nhịp với `device_code` bí mật**. Điểm khó nhất không phải in mã lên TV mà là **ngăn kẻ khác dụ user approve sai thiết bị, bảo vệ trạng thái trên AS và ngừng polling/thu hồi token đúng vòng đời**. Sau khi cấp token, API vẫn phải xác minh JWT/opaque access token, audience, scope, hạn sử dụng và quyền dữ liệu; device flow không tạo ngoại lệ cho các quy tắc này.
+**Conclusion:** a **browserless device client** can still be safely authorized by a user by **initiating a device grant over HTTPS, displaying `user_code`, having the user approve in another browser, and polling at proper intervals with a secret `device_code`**. The hardest part is not printing a code on a TV, but **stopping attackers from tricking users into approving the wrong device, protecting state on the AS, and stopping polling/revoking tokens across the full lifecycle**. After tokens are issued, APIs still must validate JWT/opaque access tokens, audience, scope, lifetime, and data permissions; the device flow creates no exception to these rules.

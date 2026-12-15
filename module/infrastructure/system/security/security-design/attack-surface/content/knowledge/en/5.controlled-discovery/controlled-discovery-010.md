@@ -1,209 +1,209 @@
 # JavaScript asset review
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể khám phá và kiểm kê các tài sản JavaScript được ứng dụng web phân phối, xác định mã first-party và third-party, rà soát bundle và source map, nhận diện endpoint, cấu hình và luồng dữ liệu nhạy cảm, đồng thời đánh giá những rủi ro phát sinh từ logic chạy phía trình duyệt. Bạn cũng sẽ biết cách thực hiện review trong phạm vi được phê duyệt, xác minh phát hiện an toàn, ghi nhận bằng chứng và chuyển kết quả cho chủ sở hữu xử lý.
+After this lesson, you can discover and inventory JavaScript assets delivered by web applications, distinguish first-party and third-party code, review bundles and source maps, identify endpoints, configurations, and sensitive data flows, and evaluate risks arising from browser-side logic. You will also learn how to perform reviews within approved scope, verify findings safely, document evidence, and route results to owners for remediation.
 
-## 1. JavaScript asset là gì?
+## 1. What is a JavaScript asset?
 
-**JavaScript asset** là tệp hoặc thành phần JavaScript được tải, thực thi hoặc sử dụng bởi ứng dụng. Tài sản có thể được lưu trên máy chủ của tổ chức, CDN, kho lưu trữ tĩnh hoặc nền tảng của nhà cung cấp bên thứ ba.
+A **JavaScript asset** is a JavaScript file or component loaded, executed, or used by an application. Assets may be hosted on the organization's servers, CDNs, static storage, or third-party vendor platforms.
 
-Một ứng dụng web có thể phân phối nhiều loại JavaScript asset:
+A web application can deliver many types of JavaScript assets:
 
-- **Entry bundle:** bundle chính được trang tải để khởi tạo ứng dụng.
-- **Lazy-loaded chunk:** các bundle chỉ được tải khi người dùng mở một trang hoặc chức năng cụ thể.
-- **Vendor bundle:** mã của framework, thư viện và dependency bên thứ ba.
-- **Third-party script:** script phân tích, hỗ trợ khách hàng, quảng cáo, thanh toán, quản lý consent hoặc tích hợp khác.
-- **Worker script:** service worker, web worker và shared worker.
-- **Module và package nội bộ:** các module được phân phối riêng hoặc dùng chung giữa nhiều ứng dụng.
-- **Source map:** tệp ánh xạ mã đã bundle hoặc minify về nguồn gốc và vị trí trong mã ban đầu.
-- **Runtime configuration:** tệp JavaScript hoặc JSON chứa cấu hình môi trường được tải khi ứng dụng khởi động.
+- **Entry bundle:** the main bundle loaded by the page to initialize the application.
+- **Lazy-loaded chunk:** bundles loaded only when the user opens a specific page or feature.
+- **Vendor bundle:** code for frameworks, libraries, and third-party dependencies.
+- **Third-party script:** analytics, customer support, advertising, payment, consent management, or other integration scripts.
+- **Worker script:** service workers, web workers, and shared workers.
+- **Internal modules and packages:** modules distributed separately or shared across multiple applications.
+- **Source map:** files mapping bundled or minified code back to original sources and positions.
+- **Runtime configuration:** JavaScript or JSON files containing environment configurations loaded at application startup.
 
-Các tệp này có thể nằm ở nhiều hostname và được tải theo nhiều luồng khác nhau. Chỉ xem HTML ban đầu thường không đủ để tìm toàn bộ tài sản: ứng dụng có thể tải thêm chunk sau thao tác điều hướng, tải script theo điều kiện, hoặc đăng ký service worker để kiểm soát tài nguyên ở những lần truy cập sau.
+These files may reside on multiple hostnames and load through various flows. Viewing only the initial HTML is usually insufficient to find all assets: applications may load additional chunks upon navigation, load scripts conditionally, or register service workers to control resources on subsequent visits.
 
-JavaScript phía trình duyệt thường có thể được người dùng tải xuống và kiểm tra. Vì vậy, mọi dữ liệu được đóng gói vào mã client phải được xem là có thể quan sát bởi người dùng. Obfuscation, minification hoặc việc ẩn một giá trị trong bundle không biến giá trị đó thành bí mật.
+Browser-side JavaScript can generally be downloaded and inspected by users. Therefore, any data packaged into client code must be treated as observable by users. Obfuscation, minification, or hiding a value inside a bundle does not make that value a secret.
 
-## 2. Vì sao cần review JavaScript asset?
+## 2. Why review JavaScript assets?
 
-JavaScript thể hiện một phần đáng kể logic và luồng tương tác của ứng dụng. Review có thể giúp phát hiện tài sản chưa được kiểm kê, chức năng cũ vẫn được phân phối, endpoint không còn cần thiết, cấu hình không phù hợp hoặc giả định bảo mật sai ở phía client.
+JavaScript represents a significant share of an application's logic and interaction flows. Reviews help uncover uninventoried assets, legacy features still delivered, unneeded endpoints, improper configurations, or flawed client-side security assumptions.
 
-Các nhóm rủi ro thường gặp:
+Common risk categories include:
 
-- **Lộ thông tin nhạy cảm:** API key có quyền truy cập, token, thông tin xác thực, private endpoint hoặc dữ liệu nội bộ bị đóng gói vào bundle.
-- **Lộ cấu trúc hệ thống:** hostname, route, tên dịch vụ, đường dẫn quản trị, feature flag hoặc thông tin môi trường giúp hiểu kiến trúc và phạm vi chức năng.
-- **Kiểm soát quyền chỉ ở client:** nút hoặc route bị ẩn theo vai trò nhưng API phía máy chủ không kiểm tra quyền tương ứng.
-- **Xử lý DOM không an toàn:** dữ liệu không tin cậy được đưa vào HTML hoặc API thực thi mã, có thể tạo nguy cơ DOM-based XSS.
-- **Giao tiếp giữa cửa sổ không an toàn:** thông điệp `postMessage` không kiểm tra origin hoặc cấu trúc dữ liệu đúng cách.
-- **Quản lý phiên và token chưa phù hợp:** token nhạy cảm được lưu trong nơi JavaScript có thể đọc, hoặc thông tin phiên được gửi đến script bên thứ ba.
-- **Dependency có rủi ro:** thư viện lỗi thời, package không rõ nguồn, phiên bản bị xâm nhập hoặc dependency không còn được duy trì.
-- **Source map công khai ngoài dự kiến:** làm lộ tên file, cấu trúc module, comment, đường dẫn nội bộ và đôi khi cả mã nguồn được nhúng.
-- **Tích hợp bên thứ ba quá rộng:** script ngoài có thể chạy trong ngữ cảnh trang và tiếp cận nội dung mà trang cho phép.
-- **Cấu hình bảo vệ yếu:** thiếu Content Security Policy (CSP), dùng SRI không đúng hoặc cho phép nguồn script rộng hơn nhu cầu.
+- **Sensitive information exposure:** privileged API keys, tokens, credentials, private endpoints, or internal data accidentally bundled.
+- **System structure exposure:** hostnames, routes, service names, admin paths, feature flags, or environment details revealing architecture and functional scope.
+- **Client-only authorization controls:** buttons or routes hidden by role while server-side APIs fail to enforce matching permissions.
+- **Unsafe DOM handling:** untrusted data inserted into HTML or code-execution APIs, potentially creating DOM-based XSS risks.
+- **Unsafe cross-window communication:** `postMessage` handlers failing to properly validate origin or message structure.
+- **Improper session and token handling:** sensitive tokens stored where JavaScript can read them, or session info sent to third-party scripts.
+- **Risky dependencies:** outdated libraries, packages of unclear origin, compromised versions, or unmaintained dependencies.
+- **Unintended public source maps:** exposing filenames, module structures, comments, internal paths, and sometimes embedded source code.
+- **Overly broad third-party integrations:** external scripts running in page context and accessing whatever content the page permits.
+- **Weak protective configuration:** missing Content Security Policy (CSP), improper SRI usage, or permitting script sources more broadly than needed.
 
-Review JavaScript không thay thế kiểm thử API, kiểm tra cấu hình máy chủ hay threat modeling. Nó cung cấp bằng chứng về những gì trình duyệt nhận được và cách client tương tác với hệ thống, từ đó giúp xác định các điểm cần xác minh ở phía máy chủ.
+JavaScript review does not replace API testing, server configuration inspection, or threat modeling. It provides evidence of what the browser receives and how the client interacts with the system, helping identify items requiring server-side verification.
 
-## 3. Phân biệt mã first-party và third-party
+## 3. Distinguishing first-party and third-party code
 
-**First-party JavaScript** là mã do tổ chức hoặc nhóm sản phẩm sở hữu và kiểm soát. Mã có thể được phục vụ từ domain của ứng dụng hoặc từ CDN riêng. **Third-party JavaScript** là mã do nhà cung cấp bên ngoài phát triển hoặc phân phối, chẳng hạn công cụ phân tích, chat, video, thanh toán hoặc quản lý tag.
+**First-party JavaScript** is code owned and controlled by the organization or product team. It may be served from the application's domain or a dedicated CDN. **Third-party JavaScript** is code developed or distributed by external vendors, such as analytics, chat, video, payment, or tag management tools.
 
-| Loại | Ví dụ | Trách nhiệm cần xác định |
+| Type | Example | Accountability to determine |
 |---|---|---|
-| First-party bundle | `app.js`, `main.[hash].js` | Nhóm ứng dụng sở hữu mã, build và phát hành |
-| First-party chunk | `admin.[hash].js`, `checkout.[hash].js` | Nhóm chức năng sở hữu route và quyền liên quan |
-| Vendor bundle | Bundle framework hoặc thư viện dùng chung | Nhóm build/platform quản lý dependency và phiên bản |
-| Third-party script | Analytics, chat, payment widget | Owner tích hợp, nhà cung cấp và phạm vi dữ liệu được chia sẻ |
-| Service worker | `service-worker.js` hoặc worker theo ứng dụng | Nhóm ứng dụng/platform quản lý vòng đời và cache |
-| Runtime config | `config.js`, `runtime-config.json` | Nhóm vận hành xác nhận giá trị được phép công khai |
+| First-party bundle | `app.js`, `main.[hash].js` | Application team owning code, build, and release |
+| First-party chunk | `admin.[hash].js`, `checkout.[hash].js` | Feature team owning routes and associated permissions |
+| Vendor bundle | Shared framework or library bundle | Build/platform team managing dependencies and versions |
+| Third-party script | Analytics, chat, payment widget | Integration owner, vendor, and shared data scope |
+| Service worker | `service-worker.js` or per-app worker | App/platform team managing lifecycle and caching |
+| Runtime config | `config.js`, `runtime-config.json` | Operations team confirming values safe for publication |
 
-Phân biệt theo hostname là điểm bắt đầu, không phải bằng chứng đầy đủ về quyền sở hữu. Một CDN có thể phục vụ mã first-party; một domain con của tổ chức có thể do nhà cung cấp quản lý. Hãy kết hợp hostname với repository, pipeline, hợp đồng tích hợp, service catalog và nhóm chịu trách nhiệm.
+Distinguishing by hostname is a starting point, not complete proof of ownership. A CDN may serve first-party code; an organizational subdomain may be vendor-managed. Combine hostnames with repositories, pipelines, integration contracts, service catalogs, and accountable teams.
 
-Third-party script cần được xem xét riêng vì khi chạy trong trang, nó thường có quyền truy cập DOM và một phần dữ liệu mà trang đang xử lý. Việc nhà cung cấp có uy tín không loại bỏ nhu cầu giới hạn dữ liệu, kiểm soát phiên bản, theo dõi thay đổi và có phương án ngừng tải script.
+Third-party scripts warrant separate examination because, when executing in the page, they often have access to the DOM and part of the data the page handles. Vendor reputation does not eliminate the need to restrict data, control versions, monitor changes, and maintain a plan to disable the script.
 
-## 4. Xác định phạm vi review có kiểm soát
+## 4. Defining controlled review scope
 
-Trước khi thu thập hoặc phân tích, cần xác định rõ hệ thống được phép kiểm tra. Phạm vi nên bao gồm:
+Before collecting or analyzing, clearly define systems authorized for inspection. Scope should cover:
 
-- Domain, subdomain, hostname, ứng dụng và môi trường được phê duyệt.
-- Các route hoặc chức năng cần quan sát, ví dụ trang đăng nhập, dashboard, checkout và khu vực quản trị.
-- Các hostname CDN hoặc nhà cung cấp script được phép xem xét như một phần của ứng dụng.
-- Loại thao tác được phép: quan sát tải tài nguyên, tải tệp công khai, phân tích tĩnh và kiểm tra cấu hình ở chế độ chỉ đọc.
-- Giới hạn tốc độ, thời gian, tài khoản thử nghiệm và cách xử lý dữ liệu có thể nhạy cảm.
-- Những hệ thống hoặc domain bên thứ ba không thuộc phạm vi kiểm thử chủ động.
+- Approved domains, subdomains, hostnames, applications, and environments.
+- Routes or features to observe, e.g., login page, dashboard, checkout, and admin areas.
+- CDN hostnames or script providers permitted to be inspected as part of the application.
+- Permitted operation types: observing resource loads, fetching public files, static analysis, and read-only configuration checks.
+- Rate limits, timeframes, test accounts, and handling of potentially sensitive data.
+- Third-party systems or domains outside active testing scope.
 
-Không mở rộng quét sang domain bên ngoài chỉ vì JavaScript tham chiếu đến domain đó. Với tài sản do nhà cung cấp sở hữu, có thể ghi nhận URL, vai trò tích hợp và dữ liệu được gửi đến; việc kiểm thử chủ động cần có phạm vi và sự cho phép riêng.
+Do not expand scanning to external domains merely because JavaScript references them. For vendor-owned assets, record the URL, integration role, and data sent to them; active testing requires separate scope and authorization.
 
-Một allowlist rõ ràng giúp tránh nhầm lẫn giữa tài sản của ứng dụng và tài sản bên ngoài. Nếu phát hiện hostname hoặc script chưa biết, ghi nhận nguồn tham chiếu và chuyển cho owner xác minh trước khi thực hiện thêm thao tác.
+A clear allowlist prevents confusion between application assets and external assets. If an unknown hostname or script is discovered, record the referring source and escalate to the owner for verification before taking further actions.
 
-## 5. Khám phá JavaScript asset
+## 5. Discovering JavaScript assets
 
-### 5.1. Bắt đầu từ HTML và trình duyệt
+### 5.1. Starting from HTML and the browser
 
-Quan sát các trang trong phạm vi để ghi nhận thẻ `script`, module preload, preload, import map và tài nguyên được tải sau khi ứng dụng khởi chạy. Công cụ Developer Tools của trình duyệt có thể cho biết request, URL, loại tài nguyên, initiator, status, kích thước và thời gian tải.
+Observe in-scope pages to record `script` tags, module preloads, preloads, import maps, and resources loaded after app startup. Browser Developer Tools reveal requests, URLs, resource types, initiators, statuses, sizes, and load timings.
 
-Nên kiểm tra nhiều trạng thái của ứng dụng, không chỉ trang đầu tiên:
+Inspect multiple application states, not just the landing page:
 
-- Trang đăng nhập và trang công khai.
-- Các route chính sau khi đăng nhập bằng tài khoản thử nghiệm được cấp.
-- Chức năng tải module theo thao tác, chẳng hạn mở dashboard hoặc biểu mẫu.
-- Service worker được đăng ký và các worker được khởi tạo.
-- Trạng thái feature flag hoặc cấu hình môi trường nếu được tải riêng.
+- Login page and public pages.
+- Primary routes after logging in with provisioned test accounts.
+- Features loading modules on user interaction, such as opening dashboards or forms.
+- Registered service workers and initialized workers.
+- Feature flag states or environment configs if loaded separately.
 
-Không cần gửi dữ liệu thật hoặc thực hiện hành động nghiệp vụ có tác động để khám phá bundle. Ưu tiên tài khoản và dữ liệu thử nghiệm; tránh thao tác thanh toán, xóa dữ liệu hoặc thay đổi cấu hình thật nếu không nằm trong kế hoạch kiểm thử.
+Do not submit real data or perform impactful business actions just to discover bundles. Prefer test accounts and synthetic data; avoid payment operations, data deletion, or live configuration changes unless part of the testing plan.
 
-### 5.2. Các nguồn khám phá bổ sung
+### 5.2. Supplementary discovery sources
 
-| Nguồn | Thông tin có thể thu thập | Giới hạn |
+| Source | Collectible information | Limitations |
 |---|---|---|
-| HTML và response headers | Script URL, preload, CSP, cache policy | Chỉ phản ánh response và route đã quan sát |
-| Browser Network panel | Bundle, chunk, worker, initiator, request headers | Cần đi qua các luồng chức năng để tải chunk động |
-| Build manifest | Tên bundle, hash, entry point và quan hệ chunk | Có thể chỉ có quyền truy cập nội bộ |
-| Source map | Tên nguồn, module và ánh xạ mã | Có thể không được phát hành hoặc không khớp bản đang chạy |
-| CDN/static hosting inventory | Tệp được lưu trữ và cấu hình phân phối | Có thể chứa bản cũ không còn được tham chiếu |
-| Repository và pipeline | Nguồn tạo bundle, dependency và cấu hình build | Cần đối chiếu với artifact thực tế đang được phục vụ |
-| Service worker cache | Tài nguyên được cache và quy tắc cập nhật | Nội dung cache có thể khác tài nguyên hiện tại trên server |
-| Tag manager hoặc danh mục tích hợp | Script của nhà cung cấp được tải theo cấu hình | Cấu hình có thể thay đổi theo consent hoặc điều kiện runtime |
+| HTML and response headers | Script URLs, preloads, CSP, cache policies | Reflects only observed responses and routes |
+| Browser Network panel | Bundles, chunks, workers, initiators, request headers | Must exercise functional flows to load dynamic chunks |
+| Build manifests | Bundle names, hashes, entry points, and chunk relationships | May require internal-only access |
+| Source maps | Source names, modules, and code mappings | May be unpublished or mismatch the running version |
+| CDN/static hosting inventory | Stored files and distribution configs | May contain stale files no longer referenced |
+| Repositories and pipelines | Bundle sources, dependencies, and build configs | Must reconcile against actual served artifacts |
+| Service worker caches | Cached resources and update rules | Cached content may differ from current server resources |
+| Tag managers or integration catalogs | Vendor scripts loaded by configuration | Configuration may vary by consent or runtime conditions |
 
-Kết hợp quan sát trình duyệt với manifest và repository giúp phân biệt tệp đang được phục vụ với tệp chỉ còn trong kho hoặc build cũ. Không coi một tệp tồn tại trên CDN là bằng chứng rằng nó đang được sử dụng; hãy ghi lại cách phát hiện và trạng thái xác minh.
+Combining browser observations with manifests and repositories helps distinguish files actively served from files lingering only in repos or old builds. Do not treat a file's presence on a CDN as proof it is in use; record discovery method and verification status.
 
-### 5.3. Chuẩn hóa và định danh asset
+### 5.3. Normalizing and identifying assets
 
-Với mỗi JavaScript asset, nên ghi nhận:
+For each JavaScript asset, record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Asset ID | Định danh nội bộ ổn định |
-| URL và hostname | Vị trí tài nguyên được tải |
-| Loại | Entry bundle, chunk, worker, vendor, third-party hoặc runtime config |
-| First/third-party | Quyền sở hữu và trách nhiệm quản lý |
-| Ứng dụng, route và môi trường | Ngữ cảnh sử dụng |
-| Initiator | HTML, module, script khác hoặc worker đã khởi tạo request |
-| Content hash | Nhận diện nội dung đã thu thập tại thời điểm kiểm tra |
-| Kích thước và thời điểm | Hỗ trợ so sánh và xác định thay đổi |
-| Source map | Có/không, URL và trạng thái truy cập |
-| Owner | Nhóm chịu trách nhiệm mã hoặc tích hợp |
-| Dependency/version | Thành phần và phiên bản có thể nhận diện |
-| Dữ liệu hoặc quyền liên quan | Token, dữ liệu người dùng, API hoặc chức năng được sử dụng |
-| Evidence/source | Request, manifest, repository hoặc nguồn xác minh |
+| Asset ID | Stable internal identifier |
+| URL and hostname | Location from which the resource loads |
+| Type | Entry bundle, chunk, worker, vendor, third-party, or runtime config |
+| First/third-party | Ownership and management accountability |
+| App, route, and environment | Usage context |
+| Initiator | HTML, module, another script, or worker that initiated the request |
+| Content hash | Identifies content collected at inspection time |
+| Size and timestamp | Supports comparison and change detection |
+| Source map | Present/absent, URL, and access status |
+| Owner | Team accountable for code or integration |
+| Dependency/version | Identifiable components and versions |
+| Related data or privileges | Tokens, user data, APIs, or functions used |
+| Evidence/source | Request, manifest, repository, or verification source |
 
-Hash nội dung giúp nhận ra bundle đã thay đổi dù URL có thể giữ nguyên. Với URL chứa content hash trong tên tệp, vẫn nên ghi hash nội dung thực tế nếu có thể, vì quy ước đặt tên không tự bảo đảm nội dung không bị thay thế.
+Content hashes detect when bundles change even if URLs remain identical. Even when URLs embed content hashes in filenames, record actual content hashes where possible, as naming conventions do not guarantee content wasn't replaced.
 
-## 6. Rà soát source map và mã đã bundle
+## 6. Reviewing source maps and bundled code
 
-Source map giúp công cụ phát triển ánh xạ mã đã minify hoặc bundle về tên tệp và vị trí trong mã nguồn. Nó hữu ích cho debug, nhưng nếu phát hành công khai ngoài chủ đích có thể làm lộ cấu trúc module, tên biến, comment, đường dẫn build và mã nguồn mà tổ chức không định công bố.
+Source maps help developer tools map minified or bundled code back to source filenames and locations. They are useful for debugging, yet unintended public release can expose module structures, variable names, comments, build paths, and source code the organization did not intend to publish.
 
-Khi review source map:
+When reviewing source maps:
 
-- Xác định bundle có tham chiếu source map qua comment `sourceMappingURL` hay không.
-- Kiểm tra response header hoặc cấu hình hosting có công khai tệp map không.
-- Xác định map có chứa `sourcesContent` hay chỉ có thông tin vị trí và tên file.
-- Tìm đường dẫn tuyệt đối, tên project nội bộ, comment hoặc metadata build không cần thiết.
-- Đối chiếu map với đúng bundle và phiên bản đang được phục vụ.
-- Xác định owner quyết định có nên công khai map, giới hạn truy cập hoặc lưu map riêng cho hệ thống quan sát lỗi.
+- Determine whether bundles reference source maps via `sourceMappingURL` comments.
+- Check response headers or hosting configs to see if map files are publicly accessible.
+- Check whether maps contain `sourcesContent` or only position and filename metadata.
+- Look for absolute paths, internal project names, comments, or unnecessary build metadata.
+- Reconcile maps with the exact served bundle and version.
+- Have the owner decide whether to publish maps, restrict access, or store maps privately in an error-monitoring system.
 
-Source map không mặc nhiên là lỗ hổng. Một số tổ chức chủ động công khai source map để hỗ trợ debug hoặc minh bạch mã client. Vấn đề cần đánh giá là nội dung có vượt quá mức công bố dự kiến, chứa bí mật hoặc tạo điều kiện tiếp cận chức năng không được bảo vệ đúng hay không.
+Source maps are not inherently vulnerabilities. Some organizations intentionally publish source maps for debugging or client code transparency. The question to evaluate is whether contents exceed intended disclosure, contain secrets, or facilitate reaching improperly protected functions.
 
-Nếu không cần công khai, có thể lưu source map trong hệ thống theo dõi lỗi riêng và cấu hình build để không phát hành map ra CDN công khai. Dù source map bị ẩn, mã JavaScript đã phân phối vẫn có thể được tải và phân tích; vì vậy không dùng việc ẩn map làm biện pháp bảo vệ bí mật.
+If public access is unneeded, store source maps in private error-tracking systems and configure builds not to publish maps to public CDNs. Even when source maps are hidden, delivered JavaScript can still be downloaded and analyzed; therefore, do not rely on hiding maps as a secret-protection measure.
 
-## 7. Tìm cấu hình, endpoint và dữ liệu nhạy cảm
+## 7. Finding configurations, endpoints, and sensitive data
 
-Bundle thường chứa các URL API, hostname, route, feature flag và cấu hình client. Một phần thông tin là công khai và cần thiết để ứng dụng hoạt động; một số giá trị khác có thể làm lộ cấu hình nội bộ hoặc quyền truy cập ngoài dự kiến.
+Bundles often contain API URLs, hostnames, routes, feature flags, and client configs. Some information is public and necessary for app operation; other values may expose internal configurations or unintended access.
 
-Các mục cần rà soát:
+Items to review:
 
-- API base URL, hostname và endpoint được tham chiếu.
-- Route quản trị, route thử nghiệm và chức năng cũ.
-- Feature flag, debug mode, verbose logging và cấu hình môi trường.
-- Tên bucket, storage path, tenant identifier hoặc dịch vụ nội bộ.
-- Token, API key, client secret, private key hoặc credential được đóng gói nhầm.
-- Dữ liệu mẫu, tài khoản thử nghiệm hoặc thông tin cá nhân bị giữ trong bundle.
-- Cấu hình analytics, tag manager và danh sách bên nhận dữ liệu.
+- Referenced API base URLs, hostnames, and endpoints.
+- Admin routes, test routes, and legacy functions.
+- Feature flags, debug modes, verbose logging, and environment settings.
+- Bucket names, storage paths, tenant identifiers, or internal services.
+- Accidentally bundled tokens, API keys, client secrets, private keys, or credentials.
+- Sample data, test accounts, or personal information left in bundles.
+- Analytics configs, tag managers, and lists of data recipients.
 
-**Không phải mọi chuỗi trông giống API key đều là secret.** Một public client identifier hoặc khóa chỉ dùng để nhận diện ứng dụng có thể được thiết kế để công khai. Cần kiểm tra tài liệu và quyền thực tế của giá trị đó với owner. Nếu phát hiện một giá trị có vẻ nhạy cảm, ghi nhận vị trí và bằng chứng tối thiểu; không dùng nó để gọi API, thử truy cập dữ liệu hoặc kiểm tra quyền nếu chưa có ủy quyền riêng.
+**Not every string resembling an API key is a secret.** A public client identifier or key used solely to identify an application may be designed to be public. Verify documentation and actual permissions of the value with the owner. If an apparently sensitive value is found, record its location and minimal evidence; do not use it to call APIs, attempt data access, or probe permissions without separate authorization.
 
-Không sao chép token, private key hay dữ liệu cá nhân nguyên dạng vào báo cáo. Có thể che phần lớn giá trị, ghi loại credential, file, vị trí, hash hoặc tham chiếu evidence được kiểm soát. Nếu xác nhận secret đã bị phát hành, phối hợp owner thu hồi/rotate và xác định phạm vi sử dụng.
+Do not copy raw tokens, private keys, or personal data into reports. Mask most of the value, and record credential type, file, location, hash, or controlled evidence reference. If a secret is confirmed exposed, coordinate with the owner to revoke/rotate it and determine usage scope.
 
-## 8. Review logic bảo mật phía client
+## 8. Reviewing client-side security logic
 
-JavaScript phía trình duyệt có thể cải thiện trải nghiệm và giảm thao tác không cần thiết, nhưng client nằm trong môi trường do người dùng kiểm soát. Người dùng có thể sửa state, thay đổi request hoặc gọi endpoint trực tiếp. Do đó, quyết định bảo mật quan trọng phải được thực thi ở phía server.
+Browser-side JavaScript can improve UX and reduce unnecessary trips, yet the client runs in a user-controlled environment. Users can modify state, tamper with requests, or call endpoints directly. Consequently, critical security decisions must be enforced on the server side.
 
-### 8.1. Xác thực và phân quyền
+### 8.1. Authentication and authorization
 
-Kiểm tra cách ứng dụng xác định trạng thái đăng nhập, xử lý hết hạn phiên, đăng xuất và chuyển hướng. Xem client có ẩn chức năng theo role hay không, nhưng xác minh rằng API phía server cũng kiểm tra quyền trên từng hành động và tài nguyên.
+Check how the application determines login state, handles session expiration, logs out, and redirects. Observe whether the client hides features by role, and verify that server-side APIs also check permissions on every action and resource.
 
-Các dấu hiệu cần rà soát:
+Signals to review:
 
-- Logic như `isAdmin` hoặc `canEdit` chỉ tồn tại trong bundle và được dùng như cơ chế bảo vệ duy nhất.
-- Client gửi `userId`, `tenantId`, `role` hoặc `ownerId` do người dùng kiểm soát mà server không ràng buộc với danh tính đã xác thực.
-- Endpoint nhạy cảm chỉ bị ẩn khỏi menu hoặc route phía client.
-- Token có scope rộng hơn chức năng cần thiết hoặc tồn tại lâu hơn chính sách.
-- Thông tin phiên được ghi vào log, analytics hoặc thông điệp gửi sang script ngoài.
+- Logic like `isAdmin` or `canEdit` existing solely in the bundle and acting as the only protection mechanism.
+- Client sending user-controlled `userId`, `tenantId`, `role`, or `ownerId` without server binding to authenticated identity.
+- Sensitive endpoints hidden only from client menus or routes.
+- Tokens carrying broader scopes than required or lifetimes exceeding policy.
+- Session details written to logs, analytics, or messages sent to external scripts.
 
-Khi thấy một dấu hiệu, ghi nhận request và endpoint liên quan để owner kiểm tra phía server. Không tự kết luận có lỗi phân quyền chỉ từ tên biến hoặc điều kiện giao diện.
+When encountering a signal, record the related request and endpoint so the owner can inspect server-side enforcement. Do not conclude an authorization flaw solely from variable names or UI conditions.
 
-### 8.2. Lưu trữ và truyền token
+### 8.2. Token storage and transmission
 
-Review nơi client lưu access token, refresh token và thông tin phiên. `localStorage` và `sessionStorage` có thể được JavaScript trên cùng origin đọc; do đó, nếu có XSS, dữ liệu lưu ở đó có thể bị truy cập. Cookie có cờ `HttpOnly` không thể được JavaScript đọc trực tiếp, nhưng vẫn cần `Secure`, `SameSite`, thiết kế CSRF phù hợp và kiểm soát phiên ở server.
+Review where the client stores access tokens, refresh tokens, and session info. `localStorage` and `sessionStorage` are readable by JavaScript on the same origin; thus, if XSS occurs, data stored there can be accessed. Cookies with `HttpOnly` cannot be read directly by JavaScript, yet still require `Secure`, `SameSite`, proper CSRF design, and server-side session controls.
 
-Không có một lựa chọn lưu trữ phù hợp cho mọi kiến trúc. Cần đánh giá threat model, cách refresh, thời hạn token, scope, cơ chế thu hồi, XSS/CSRF và yêu cầu của ứng dụng. Tránh ghi token vào console, analytics, URL, query string hoặc dữ liệu lỗi gửi ra ngoài.
+No single storage choice fits all architectures. Evaluate the threat model, refresh mechanics, token lifetimes, scopes, revocation, XSS/CSRF risks, and application requirements. Avoid logging tokens to the console, analytics, URLs, query strings, or outbound error telemetry.
 
-### 8.3. DOM và xử lý nội dung không tin cậy
+### 8.3. DOM and untrusted content handling
 
-Các API như `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` hoặc các hàm tạo mã động cần được review khi dữ liệu có thể chịu ảnh hưởng từ người dùng, URL, API hoặc nguồn bên ngoài. Nếu dữ liệu chỉ cần hiển thị dạng văn bản, ưu tiên `textContent` hoặc cơ chế render có escaping phù hợp.
+APIs such as `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, or dynamic code-generation functions need review when data can be influenced by users, URLs, APIs, or external sources. If data only needs plain-text display, prefer `textContent` or rendering mechanisms with proper escaping.
 
-Ví dụ hiển thị dữ liệu không tin cậy dưới dạng văn bản:
+Example rendering untrusted data as plain text:
 
 ```javascript
 const message = response.message;
 document.querySelector("#status").textContent = message;
 ```
 
-Nếu ứng dụng cần render HTML có định dạng, hãy dùng thư viện sanitization được duy trì, cấu hình allowlist rõ ràng và kiểm thử theo ngữ cảnh. Sanitization cần phù hợp với vị trí sử dụng; một chuỗi an toàn trong nội dung HTML chưa chắc an toàn khi đưa vào thuộc tính, URL, CSS hoặc JavaScript.
+If the application must render formatted HTML, use a maintained sanitization library, configure an explicit allowlist, and test by context. Sanitization must match insertion context; a string safe inside HTML body text is not necessarily safe inside attributes, URLs, CSS, or JavaScript.
 
-### 8.4. `postMessage` và giao tiếp giữa cửa sổ
+### 8.4. `postMessage` and cross-window communication
 
-Khi dùng `window.postMessage`, bên nhận cần kiểm tra `event.origin` theo danh sách origin được phép, kiểm tra cấu trúc và loại dữ liệu, rồi mới thực hiện hành động. Không nên chấp nhận mọi origin hoặc dùng dữ liệu thông điệp trực tiếp để thay đổi trạng thái nhạy cảm.
+When using `window.postMessage`, the receiver must validate `event.origin` against an allowlist of permitted origins, validate structure and data types, and only then act. Do not accept any origin or use message data directly to alter sensitive state.
 
-Ví dụ kiểm tra origin và kiểu dữ liệu trước khi xử lý:
+Example validating origin and data types before processing:
 
 ```javascript
 const allowedOrigin = "https://portal.example.com";
@@ -217,186 +217,186 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Đây là ví dụ minh họa. Ứng dụng cần xác định đúng origin dự kiến, giới hạn schema và kiểm tra quyền của hành động; không dùng wildcard nếu thông điệp có thể kích hoạt thao tác nhạy cảm.
+This is an illustrative example. Applications must identify exact expected origins, restrict schemas, and verify action permissions; do not use wildcards if messages can trigger sensitive actions.
 
-### 8.5. Điều hướng, URL và chuyển hướng
+### 8.5. Navigation, URLs, and redirects
 
-Rà soát cách client xử lý `location`, query parameter, redirect URL và liên kết được nhận từ API. Chuyển hướng đến URL do người dùng kiểm soát có thể tạo rủi ro open redirect hoặc đưa người dùng đến trang giả mạo. Nếu cần redirect, hãy xác minh destination theo allowlist hoặc dùng định danh route nội bộ thay vì tin URL tùy ý.
+Review how the client handles `location`, query parameters, redirect URLs, and API-supplied links. Redirecting to user-controlled URLs can introduce open redirect risks or send users to spoofing pages. When redirects are necessary, validate destinations against an allowlist or use internal route identifiers instead of trusting arbitrary URLs.
 
-## 9. Review dependency và script bên thứ ba
+## 9. Reviewing dependencies and third-party scripts
 
-Dependency JavaScript có thể được đưa vào qua package manager, bundle build hoặc script tải trực tiếp từ nhà cung cấp. Cần đối chiếu bundle với lockfile, manifest và SBOM nếu có để xác định package, phiên bản và nguồn phân phối.
+JavaScript dependencies may enter via package managers, bundle builds, or scripts loaded directly from vendors. Reconcile bundles against lockfiles, manifests, and SBOMs where available to identify packages, versions, and distribution sources.
 
-Các câu hỏi cần đặt ra:
+Questions to ask:
 
-- Dependency có được duy trì và còn nhận bản vá không?
-- Phiên bản có được pin hoặc khóa bằng lockfile không?
-- Package có đến từ registry và namespace đúng không?
-- Có dependency trùng lặp, không còn sử dụng hoặc chỉ phục vụ thử nghiệm không?
-- Script bên thứ ba có được tải từ nguồn và phiên bản dự kiến không?
-- Có dùng Subresource Integrity (SRI) khi phù hợp cho script hoặc stylesheet bên ngoài không?
-- CSP có giới hạn nguồn script theo nhu cầu thực tế không?
-- Nhà cung cấp có được phép tiếp cận loại dữ liệu nào và mục đích đó đã được phê duyệt chưa?
+- Is the dependency maintained and still receiving patches?
+- Are versions pinned or locked via a lockfile?
+- Do packages originate from the proper registry and namespace?
+- Are there duplicate, unused, or test-only dependencies?
+- Are third-party scripts loaded from expected sources and versions?
+- Is Subresource Integrity (SRI) used where appropriate for external scripts or stylesheets?
+- Does CSP restrict script sources to actual operational needs?
+- What data types is the vendor permitted to access, and has that purpose been approved?
 
-SRI giúp trình duyệt kiểm tra nội dung tài nguyên ngoài có khớp hash được khai báo hay không. Nó phù hợp với tài nguyên có nội dung ổn định; với script thay đổi thường xuyên, cần quy trình cập nhật hash và phát hành có kiểm soát. SRI không thay thế đánh giá nhà cung cấp hoặc kiểm soát dữ liệu mà script có thể truy cập.
+SRI helps browsers verify external resource contents match declared hashes. It suits resources with stable contents; for frequently changing scripts, a controlled hash-update and release workflow is required. SRI does not replace vendor assessments or control over data accessible to the script.
 
-CSP là một lớp giảm thiểu, giúp giới hạn nguồn script và một số hành vi thực thi. CSP cần được thiết kế, kiểm thử và theo dõi report; chính sách quá rộng hoặc dùng `unsafe-inline`/`unsafe-eval` không cần thiết có thể làm giảm hiệu quả. CSP cũng không sửa lỗi logic phân quyền ở server.
+CSP is a mitigation layer that restricts script sources and certain execution behaviors. CSP must be designed, tested, and monitored via reports; overly broad policies or unnecessary `unsafe-inline`/`unsafe-eval` reduce effectiveness. CSP also does not fix server-side authorization flaws.
 
-## 10. Service worker và cache
+## 10. Service workers and caching
 
-Service worker có thể can thiệp vào request, cache tài nguyên và xử lý sự kiện khi trang không mở. Nó có thể giữ phiên bản JavaScript cũ hoặc tiếp tục phân phối tài nguyên đã cache sau khi server phát hành bản mới.
+Service workers can intercept requests, cache resources, and process events while the page is closed. They can retain old JavaScript versions or keep serving cached assets after the server releases updates.
 
-Khi review, xác định:
+During review, determine:
 
-- Service worker được đăng ký từ path và scope nào.
-- Tài nguyên nào được cache và theo chiến lược nào.
-- Cách phát hiện phiên bản mới, kích hoạt worker mới và loại bỏ cache cũ.
-- Có cache dữ liệu nhạy cảm hoặc response dành riêng cho người dùng không.
-- Cách ứng dụng xử lý đăng xuất, thu hồi phiên và thay đổi quyền khi nội dung còn trong cache.
-- Có đường cập nhật khẩn cấp nếu worker hoặc bundle bị phát hành sai không.
+- From which path and scope the service worker is registered.
+- Which resources are cached and under what strategy.
+- How new versions are detected, new workers activated, and old caches purged.
+- Whether sensitive data or user-specific responses are cached.
+- How the application handles logout, session revocation, and permission changes while content remains cached.
+- Whether an emergency update path exists if a worker or bundle is misreleased.
 
-Cache không nên làm lộ dữ liệu cá nhân hoặc response được phân quyền cho người dùng khác. Cần xem header cache, logic cache trong worker và cách server phân loại response. Khi thay đổi service worker, cần kiểm thử quá trình chuyển phiên bản để tránh một nhóm người dùng tiếp tục chạy mã cũ ngoài dự kiến.
+Caches must not expose personal data or authorized responses to other users. Inspect cache headers, worker caching logic, and how the server classifies responses. When updating service workers, test version transitions so subsets of users do not unexpectedly keep running stale code.
 
-## 11. Quy trình review có kiểm soát
+## 11. Controlled review workflow
 
-Một quy trình thực tế có thể thực hiện theo các bước sau:
+A practical workflow can proceed through these steps:
 
-### Bước 1: Xác nhận scope và quy tắc thao tác
+### Step 1: Confirm scope and rules of engagement
 
-Ghi rõ domain, route, môi trường, tài khoản thử nghiệm, hostname bên thứ ba được phép quan sát, giới hạn request và loại dữ liệu được xử lý. Xác định đầu mối liên hệ khi phát hiện tài sản hoặc nội dung nhạy cảm.
+Document domains, routes, environments, test accounts, third-party hostnames permitted for observation, request limits, and handled data types. Identify contacts when sensitive assets or content are discovered.
 
-### Bước 2: Khám phá và lập inventory
+### Step 2: Discover and build inventory
 
-Quan sát HTML, Network panel, manifest, service worker và tài nguyên tải theo route. Ghi URL, loại asset, hostname, initiator, hash, owner dự kiến và thời điểm quan sát. Đánh dấu tài sản chưa rõ nguồn để xác minh.
+Observe HTML, Network panel, manifests, service workers, and route-loaded resources. Record URL, asset type, hostname, initiator, hash, expected owner, and observation timestamp. Mark unattributed assets for verification.
 
-### Bước 3: Thu thập bản sao trong phạm vi
+### Step 3: Collect in-scope copies
 
-Tải các bundle và source map công khai cần thiết theo giới hạn đã phê duyệt. Lưu hash, URL và thời điểm thu thập. Không đăng lại bundle có dữ liệu nhạy cảm vào kho công khai hoặc công cụ phân tích bên ngoài chưa được phê duyệt.
+Download necessary public bundles and source maps within approved limits. Store hashes, URLs, and collection timestamps. Do not upload bundles containing sensitive data to public repositories or unapproved external analysis tools.
 
-### Bước 4: Phân tích tĩnh
+### Step 4: Static analysis
 
-Đọc mã đã minify hoặc định dạng lại để tìm cấu hình, endpoint, dependency, xử lý token, DOM sink, `postMessage`, redirect, debug code và source map. Dùng kết quả tìm kiếm như gợi ý để xem ngữ cảnh; tên hàm hoặc chuỗi khớp không tự chứng minh lỗ hổng.
+Read minified or beautified code to locate configs, endpoints, dependencies, token handling, DOM sinks, `postMessage`, redirects, debug code, and source maps. Use search hits as leads to inspect context; matching function names or strings do not by themselves prove vulnerabilities.
 
-### Bước 5: Đối chiếu với cấu hình và nguồn gốc
+### Step 5: Reconcile with configs and origins
 
-So sánh bundle với repository, lockfile, manifest, build output và cấu hình CSP/SRI. Xác định khác biệt giữa bản đang phục vụ và bản dự kiến phát hành. Gắn từng phát hiện với asset, owner, môi trường và chức năng.
+Compare bundles against repositories, lockfiles, manifests, build outputs, and CSP/SRI configs. Identify differences between currently served artifacts and intended releases. Tie each finding to its asset, owner, environment, and function.
 
-### Bước 6: Xác minh an toàn
+### Step 6: Safe verification
 
-Ưu tiên xác minh bằng cấu hình, mã nguồn, tài khoản thử nghiệm và dữ liệu giả. Với vấn đề cần kiểm tra runtime, dùng thao tác chỉ đọc và trường hợp kiểm thử đã thống nhất. Không khai thác endpoint, sử dụng secret tìm thấy, truy cập dữ liệu của người khác hoặc làm thay đổi trạng thái thật nếu chưa có phê duyệt cụ thể.
+Prioritize verification via configs, source code, test accounts, and synthetic data. For issues requiring runtime checks, use read-only operations and agreed test cases. Do not exploit endpoints, use discovered secrets, access others' data, or alter live state without explicit approval.
 
-### Bước 7: Báo cáo và theo dõi
+### Step 7: Report and track
 
-Ghi rõ bằng chứng, tác động, mức độ chắc chắn, phạm vi, owner, khuyến nghị và cách kiểm tra lại. Chuyển phát hiện cho nhóm chịu trách nhiệm, theo dõi đến khi sửa và xác minh bundle mới đã được phát hành đến các điểm phân phối.
+Record evidence, impact, certainty, scope, owner, recommendations, and retest steps. Route findings to accountable teams, track until fixed, and verify new bundles have propagated to distribution points.
 
 ```mermaid
 flowchart TD
-    A[Phê duyệt scope] --> B[Khám phá JS assets]
-    B --> C[Inventory và hash]
-    C --> D[Review bundle / source map / dependency]
-    D --> E[Đối chiếu server và cấu hình]
-    E --> F[Xác minh an toàn]
-    F --> G[Evidence và owner]
-    G --> H[Khắc phục và phát hành]
-    H --> I[Kiểm tra lại asset đã phân phối]
+    A[Approve scope] --> B[Discover JS assets]
+    B --> C[Inventory and hashes]
+    C --> D[Review bundles / source maps / dependencies]
+    D --> E[Reconcile server and configs]
+    E --> F[Safe verification]
+    F --> G[Evidence and owner]
+    G --> H[Remediate and release]
+    H --> I[Retest distributed assets]
 ```
 
-## 12. Đánh giá và ghi nhận phát hiện
+## 12. Assessing and documenting findings
 
-Một phát hiện tốt cần đủ thông tin để nhóm phát triển tái hiện và sửa mà không phải suy đoán. Có thể dùng cấu trúc:
+A good finding needs sufficient detail for developers to reproduce and fix without guessing. This structure can be used:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Finding ID | Mã định danh phát hiện |
-| Asset | URL, hash, loại bundle và môi trường |
-| Location | File, module, function hoặc vị trí trong source map |
-| Observation | Điều đã quan sát được, mô tả trung lập |
-| Security impact | Dữ liệu, quyền hoặc chức năng có thể bị ảnh hưởng |
-| Validation | Cách xác minh, tài khoản thử nghiệm và giới hạn đã dùng |
-| Confidence | Đã xác nhận, có dấu hiệu hoặc cần owner xác minh |
-| Owner | Nhóm chịu trách nhiệm mã hoặc tích hợp |
-| Recommendation | Thay đổi cần thực hiện và vị trí kiểm soát phù hợp |
-| Retest | Bundle/hash mới và bước xác minh sau khắc phục |
+| Finding ID | Finding identifier |
+| Asset | URL, hash, bundle type, and environment |
+| Location | File, module, function, or source map position |
+| Observation | What was observed, neutrally described |
+| Security impact | Data, privileges, or functions potentially affected |
+| Validation | Verification method, test accounts, and limits used |
+| Confidence | Confirmed, indicative, or needs owner verification |
+| Owner | Team accountable for code or integration |
+| Recommendation | Required change and proper control placement |
+| Retest | New bundle/hash and post-remediation check |
 
-Phân biệt rõ quan sát và kết luận. Ví dụ, “bundle chứa URL `/admin/reports`” là quan sát; “người dùng thường có thể truy cập báo cáo quản trị” chỉ là kết luận khi đã xác minh quyền phía server. Tương tự, một chuỗi giống API key cần được owner xác minh trước khi phân loại là credential bị lộ.
+Clearly separate observations from conclusions. For example, "the bundle contains URL `/admin/reports`" is an observation; "regular users can access admin reports" is a conclusion only after verifying server-side permissions. Likewise, an API-key-like string requires owner verification before classifying as an exposed credential.
 
-Mức độ ưu tiên nên xét khả năng tiếp cận, dữ liệu, quyền, tác động, khả năng khai thác và phạm vi phân phối bundle. Một lỗi trong bundle dùng chung cho mọi trang có thể có phạm vi ảnh hưởng rộng hơn lỗi chỉ xuất hiện trong một route giới hạn.
+Prioritization should consider reachability, data, privileges, impact, exploitability, and bundle distribution scope. A flaw in a shared bundle loaded across all pages may carry broader impact than one in a narrowly scoped route.
 
-## 13. Ví dụ tổng hợp: review JavaScript của cổng khách hàng
+## 13. Comprehensive example: reviewing customer portal JavaScript
 
-Giả sử cổng khách hàng có bundle chính, chunk quản trị, script analytics, widget hỗ trợ, service worker và API backend.
+Suppose a customer portal has a main bundle, an admin chunk, an analytics script, a support widget, a service worker, and backend APIs.
 
-Trong quá trình review có kiểm soát, nhóm ghi nhận:
+During a controlled review, the team records:
 
-| Quan sát | Câu hỏi cần xác minh | Hướng xử lý |
+| Observation | Question to verify | Handling direction |
 |---|---|---|
-| Source map của bundle công khai truy cập được | Có chứa `sourcesContent`, comment hoặc đường dẫn nội bộ ngoài chủ đích không? | Xác nhận chính sách công bố; chuyển map sang kho debug riêng nếu cần |
-| Bundle có route `/admin/reports` | Server có kiểm tra role và quyền trên từng báo cáo không? | Kiểm tra authorization phía server và kiểm thử bằng tài khoản thử nghiệm |
-| Runtime config có API base URL | Hostname có đúng môi trường và có lộ endpoint nội bộ không? | Chuẩn hóa cấu hình và loại bỏ giá trị không cần công khai |
-| Script analytics bên thứ ba | Dữ liệu nào được gửi và có chứa thông tin phiên hoặc dữ liệu cá nhân không? | Giới hạn trường dữ liệu, consent và nguồn script |
-| Dữ liệu API được đưa vào `innerHTML` | Dữ liệu có được sanitize theo ngữ cảnh trước khi render không? | Dùng text rendering hoặc sanitizer được duy trì |
-| Service worker cache response | Có cache response cá nhân hoặc dữ liệu sau đăng xuất không? | Rà soát cache policy, xóa cache và xử lý phiên |
+| Public bundle source map is accessible | Does it contain `sourcesContent`, comments, or unintended internal paths? | Confirm publication policy; move maps to private debug store if needed |
+| Bundle contains `/admin/reports` route | Does the server enforce roles and permissions on each report? | Inspect server authorization and test with test accounts |
+| Runtime config contains API base URL | Does the hostname match environment and expose internal endpoints? | Normalize config and remove values unneeded publicly |
+| Third-party analytics script | What data is sent and does it contain session info or personal data? | Restrict data fields, consent, and script sources |
+| API data inserted into `innerHTML` | Is data contextually sanitized before rendering? | Use text rendering or a maintained sanitizer |
+| Service worker caches responses | Are personal responses or post-logout data cached? | Review cache policy, purge caches, and handle sessions |
 
-Nhóm không kết luận lỗ hổng chỉ từ sự hiện diện của route, source map hoặc thư viện. Mỗi mục được gắn với asset, bằng chứng và owner; các kiểm tra runtime dùng tài khoản thử nghiệm, dữ liệu giả và thao tác chỉ đọc. Sau khắc phục, nhóm xác minh lại hash bundle, cấu hình phân phối và hành vi trên môi trường đã được phê duyệt.
+The team does not conclude vulnerabilities solely from the presence of routes, source maps, or libraries. Each item is tied to an asset, evidence, and owner; runtime checks use test accounts, synthetic data, and read-only operations. Post-remediation, the team re-verifies bundle hashes, distribution configs, and behavior in the approved environment.
 
-## 14. Theo dõi thay đổi JavaScript asset
+## 14. Monitoring JavaScript asset changes
 
-JavaScript asset thay đổi thường xuyên theo mỗi lần phát hành, cập nhật dependency, cấu hình tag manager hoặc thay đổi nhà cung cấp. Inventory cần được cập nhật để phát hiện thay đổi ngoài dự kiến.
+JavaScript assets change frequently with every release, dependency update, tag manager change, or vendor swap. Maintain inventory updates to spot unexpected changes.
 
-Các sự kiện nên theo dõi:
+Events to monitor:
 
-- Bundle hoặc chunk mới được thêm, xóa hoặc đổi hash.
-- Script mới được tải từ hostname chưa có trong danh mục.
-- Source map được công khai hoặc thay đổi trạng thái truy cập.
-- Dependency hoặc phiên bản thư viện thay đổi.
-- CSP, SRI, import map hoặc runtime config thay đổi.
-- Third-party script được thêm hoặc đổi nhà cung cấp.
-- Service worker, cache scope hoặc quy tắc cập nhật thay đổi.
-- Endpoint, hostname hoặc dữ liệu gửi đến bên thứ ba thay đổi.
-- Debug mode hoặc feature flag nhạy cảm xuất hiện trong production.
+- New bundles or chunks added, removed, or changing hashes.
+- New scripts loaded from uncataloged hostnames.
+- Source maps becoming public or changing access status.
+- Changing dependencies or library versions.
+- Changes to CSP, SRI, import maps, or runtime configs.
+- Third-party scripts added or vendors switched.
+- Changes to service workers, cache scopes, or update rules.
+- Changes to endpoints, hostnames, or data sent to third parties.
+- Debug modes or sensitive feature flags appearing in production.
 
-Có thể tự động so sánh manifest, hash bundle, danh sách script và CSP giữa các bản phát hành. Cảnh báo nên phân biệt thay đổi đã được phê duyệt với thay đổi không có ticket hoặc không có owner. Hash thay đổi không tự chứng minh bị xâm nhập; nó là tín hiệu để đối chiếu với release và nguồn build.
+Manifests, bundle hashes, script lists, and CSPs can be automatically compared across releases. Alerts should separate approved changes from un-ticketed or unowned changes. A changed hash does not by itself prove compromise; it is a signal to reconcile against releases and build sources.
 
-Một số chỉ số có thể theo dõi:
+Trackable metrics include:
 
-- Số JavaScript asset đang hoạt động chưa có owner.
-- Số hostname script mới chưa được phê duyệt.
-- Tỷ lệ bundle production có hash và nguồn build truy vết được.
-- Số source map công khai ngoài chính sách.
-- Số dependency lỗi thời hoặc có cảnh báo bảo mật chưa xử lý.
-- Số phát hiện secret hoặc dữ liệu nhạy cảm đã được xác nhận trong bundle.
-- Tỷ lệ third-party script có mục đích, owner và phạm vi dữ liệu được ghi nhận.
-- Thời gian từ khi bundle thay đổi bất thường đến khi được xác minh.
+- Number of active JavaScript assets without an owner.
+- Number of unapproved new script hostnames.
+- Percentage of production bundles with traceable hashes and build sources.
+- Number of source maps public outside policy.
+- Number of outdated dependencies or unresolved security advisories.
+- Number of confirmed secret or sensitive data findings in bundles.
+- Percentage of third-party scripts with documented purpose, owner, and data scope.
+- Time from anomalous bundle change to verification.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common misconceptions
 
-- **“JavaScript đã minify nên không thể đọc.”** Minification làm mã khó đọc hơn nhưng không bảo vệ bí mật; bundle vẫn có thể được tải và phân tích.
-- **“Không có source map nghĩa là không thể review.”** Mã đã bundle vẫn có thể được kiểm tra, dù việc truy vết về nguồn khó hơn.
-- **“Route bị ẩn thì người dùng không thể gọi.”** Client không phải ranh giới phân quyền. Server cần kiểm tra quyền trên từng request.
-- **“Mọi API key trong bundle đều là secret.”** Cần phân biệt public identifier với credential có quyền; owner phải xác minh quyền thực tế.
-- **“Script của nhà cung cấp uy tín thì không cần review.”** Script bên thứ ba chạy trong trang có thể tiếp cận DOM và dữ liệu mà trang xử lý.
-- **“CSP giải quyết mọi rủi ro JavaScript.”** CSP là lớp giảm thiểu; nó không thay thế xử lý DOM an toàn, kiểm soát quyền server hoặc quản lý dependency.
-- **“Hash URL chứng minh nội dung an toàn.”** Hash giúp nhận diện nội dung, không chứng minh nội dung không có lỗi hoặc mã độc.
-- **“Một lần crawl là đủ.”** Chunk động, route khác nhau, consent và service worker có thể làm thay đổi tập asset được tải.
-- **“Tìm thấy endpoint là đã chứng minh có lỗ hổng.”** Cần xác minh quyền, dữ liệu và hành vi phía server trước khi kết luận.
+- **"Minified JavaScript is unreadable."** Minification obscures readability yet does not protect secrets; bundles can still be downloaded and analyzed.
+- **"No source map means it cannot be reviewed."** Bundled code can still be inspected, though tracing back to source is harder.
+- **"Hidden routes cannot be called by users."** The client is not an authorization boundary. Servers must enforce permissions on every request.
+- **"Every API key in a bundle is a secret."** Distinguish public identifiers from privileged credentials; owners must verify actual permissions.
+- **"Scripts from reputable vendors need no review."** Third-party scripts running in-page can access the DOM and data the page handles.
+- **"CSP solves all JavaScript risks."** CSP is a mitigation layer; it does not replace safe DOM handling, server authorization controls, or dependency management.
+- **"A hashed URL proves content is safe."** Hashes identify content; they do not prove content is bug-free or benign.
+- **"One crawl is enough."** Dynamic chunks, varied routes, consent states, and service workers change the loaded asset set.
+- **"Finding an endpoint proves a vulnerability."** Server-side permissions, data, and behavior must be verified before concluding.
 
-## 16. Checklist JavaScript asset review
+## 16. JavaScript asset review checklist
 
-- [ ] Phạm vi domain, route, môi trường và giới hạn thao tác đã được phê duyệt chưa?
-- [ ] Đã khám phá entry bundle, chunk động, vendor bundle, worker và runtime config chưa?
-- [ ] Mỗi asset có URL, hostname, loại, hash, initiator, môi trường và owner chưa?
-- [ ] Đã phân biệt first-party và third-party bằng nguồn sở hữu có thể xác minh chưa?
-- [ ] Source map có được đánh giá theo chính sách công bố và nội dung thực tế không?
-- [ ] Đã rà soát endpoint, hostname, debug config, feature flag và dữ liệu nhạy cảm chưa?
-- [ ] Đã xác minh mọi quyết định phân quyền quan trọng được thực thi ở server chưa?
-- [ ] Đã review token storage, logging, analytics và dữ liệu gửi đến script bên ngoài chưa?
-- [ ] Đã kiểm tra DOM sink, `postMessage`, redirect và xử lý URL chưa?
-- [ ] Dependency, phiên bản, lockfile, SRI và CSP đã được đối chiếu chưa?
-- [ ] Service worker và cache có thể giữ dữ liệu cá nhân hoặc mã cũ ngoài dự kiến không?
-- [ ] Phát hiện có bằng chứng, mức độ chắc chắn, owner và khuyến nghị rõ ràng chưa?
-- [ ] Việc xác minh đã dùng tài khoản/dữ liệu thử nghiệm và tuân thủ giới hạn scope chưa?
-- [ ] Sau khắc phục đã kiểm tra lại bundle, hash và các điểm phân phối liên quan chưa?
+- [ ] Scope of domains, routes, environments, and operational limits is approved?
+- [ ] Entry bundles, dynamic chunks, vendor bundles, workers, and runtime configs are discovered?
+- [ ] Each asset has URL, hostname, type, hash, initiator, environment, and owner?
+- [ ] First-party and third-party code are distinguished using verifiable ownership sources?
+- [ ] Source maps are evaluated against publication policy and actual contents?
+- [ ] Endpoints, hostnames, debug configs, feature flags, and sensitive data are reviewed?
+- [ ] All critical authorization decisions are verified to be enforced server-side?
+- [ ] Token storage, logging, analytics, and data sent to external scripts are reviewed?
+- [ ] DOM sinks, `postMessage`, redirects, and URL handling are checked?
+- [ ] Dependencies, versions, lockfiles, SRI, and CSP are reconciled?
+- [ ] Service workers and caches cannot retain unexpected personal data or stale code?
+- [ ] Findings have clear evidence, certainty level, owner, and recommendations?
+- [ ] Verification used test accounts/data and respected scope limits?
+- [ ] Post-remediation bundles, hashes, and relevant distribution points were re-checked?
 
-## Kết luận
+## Conclusion
 
-JavaScript asset review giúp làm rõ những gì ứng dụng gửi đến trình duyệt, những dịch vụ mà mã client kết nối và cách dữ liệu, phiên và quyền được xử lý trong giao diện. Khi khám phá có kiểm soát, lập inventory theo URL và hash, rà soát bundle, source map, dependency, script bên thứ ba và logic DOM, rồi xác minh các quyết định bảo mật ở phía server, đội ngũ có thể phát hiện tài sản bị bỏ sót, giảm nguy cơ lộ dữ liệu và theo dõi thay đổi trong bề mặt tấn công của ứng dụng web.
+JavaScript asset review clarifies what an application delivers to the browser, which services client code connects to, and how data, sessions, and permissions are handled in the interface. Through controlled discovery, inventorying by URL and hash, reviewing bundles, source maps, dependencies, third-party scripts, and DOM logic, and verifying security decisions server-side, teams can uncover missed assets, reduce data exposure risks, and track changes across the web application's attack surface.

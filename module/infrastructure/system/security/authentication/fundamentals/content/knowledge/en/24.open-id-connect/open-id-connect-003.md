@@ -1,98 +1,98 @@
-# UserInfo endpoint
+# The UserInfo Endpoint
 
-> **Chương:** OpenID Connect  
+> **Chapter:** OpenID Connect  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Cách ứng dụng lấy các claim về người dùng từ UserInfo endpoint trong OpenID Connect, sử dụng access token đúng mục đích, kiểm tra subject, quản lý scope và bảo vệ dữ liệu danh tính.
+> **Focus:** How applications retrieve user claims from the UserInfo endpoint in OpenID Connect, use access tokens for their intended purpose, validate subjects, manage scopes, and protect identity data.
 
-## 1. UserInfo endpoint là gì?
+## 1. What Is the UserInfo Endpoint?
 
-**UserInfo endpoint** là một protected resource được định nghĩa trong OpenID Connect (OIDC). Ứng dụng (Relying Party — RP/client) gọi endpoint này bằng **access token** để lấy các claim về End-User đã xác thực, chẳng hạn tên hiển thị, email hoặc số điện thoại nếu nhà cung cấp danh tính cho phép chia sẻ.
+The **UserInfo endpoint** is a protected resource defined in OpenID Connect (OIDC). An application (Relying Party — RP/client) calls this endpoint using an **access token** to retrieve claims about the authenticated End-User, such as display name, email, or phone number, if the identity provider permits sharing them.
 
-UserInfo thường được dùng sau khi client hoàn tất luồng OIDC và nhận được ID token cùng access token. ID token cung cấp thông tin xác thực cần thiết để client thiết lập phiên đăng nhập; UserInfo có thể cung cấp thêm thuộc tính hồ sơ hoặc dữ liệu cập nhật hơn theo scope, consent và chính sách của OpenID Provider (OP).
+UserInfo is typically used after the client completes the OIDC flow and receives both an ID token and an access token. The ID token provides the authentication information needed for the client to establish a login session; UserInfo can provide additional profile attributes or fresher data according to scope, consent, and OpenID Provider (OP) policy.
 
-Ví dụ: nhân viên đăng nhập vào ứng dụng quản lý dự án thông qua IdP công ty. Ứng dụng xác minh ID token, sau đó dùng access token gọi UserInfo endpoint để lấy tên, email và ảnh đại diện. Ứng dụng dùng subject ổn định để liên kết tài khoản, còn email/tên hiển thị chỉ phục vụ liên hệ và giao diện theo chính sách.
+For example: an employee signs in to a project management application via the corporate IdP. The application verifies the ID token, then uses the access token to call the UserInfo endpoint to fetch name, email, and profile picture. The application uses the stable subject to link the account, while email and display name serve contact and UI purposes per policy.
 
-UserInfo endpoint **không phải endpoint đăng nhập**, không nhận mật khẩu và không thay thế authorization endpoint hoặc token endpoint. Nó là một tài nguyên được bảo vệ, trả về các claim mà client được phép nhận.
+The UserInfo endpoint **is not a login endpoint**, does not accept passwords, and does not replace the authorization endpoint or token endpoint. It is a protected resource that returns the claims the client is permitted to receive.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vai trò của UserInfo endpoint trong OIDC và phân biệt nó với authorization, token và discovery endpoint.
-- Tìm UserInfo endpoint từ metadata của issuer tin cậy.
-- Gọi endpoint bằng access token qua HTTPS.
-- Hiểu quan hệ giữa scope, consent và các claim được trả về.
-- Kiểm tra subject trong UserInfo khớp với subject của ID token.
-- Xử lý response JSON hoặc JWT, lỗi token, cache và dữ liệu cá nhân an toàn.
+- Explain the role of the UserInfo endpoint in OIDC and distinguish it from the authorization, token, and discovery endpoints.
+- Locate the UserInfo endpoint from trusted issuer metadata.
+- Call the endpoint with an access token over HTTPS.
+- Understand the relationship between scopes, consent, and returned claims.
+- Verify that the subject in UserInfo matches the subject in the ID token.
+- Safely handle JSON or JWT responses, token errors, caching, and personal data.
 
-## 2. UserInfo nằm ở đâu trong OIDC?
+## 2. Where Does UserInfo Fit in OIDC?
 
-OIDC bổ sung lớp xác thực người dùng trên OAuth 2.0. Một client thường tương tác với các endpoint sau:
+OIDC adds a user authentication layer on top of OAuth 2.0. A client typically interacts with the following endpoints:
 
-| Endpoint | Vai trò |
+| Endpoint | Role |
 |---|---|
-| **Authorization endpoint** | Bắt đầu luồng đăng nhập/ủy quyền, điều phối xác thực người dùng và consent |
-| **Token endpoint** | Đổi authorization code hoặc thực hiện grant phù hợp để nhận token |
-| **UserInfo endpoint** | Trả về các claim về End-User khi client trình access token hợp lệ |
-| **Discovery endpoint** | Công bố metadata của OpenID Provider, bao gồm các endpoint và khả năng hỗ trợ |
-| **JWKS URI** | Cung cấp tập khóa công khai để client xác minh chữ ký token do OP phát hành |
-| **Revocation endpoint** | Thu hồi token nếu OP hỗ trợ theo giao thức/cấu hình |
+| **Authorization endpoint** | Starts the login/authorization flow, orchestrates user authentication and consent |
+| **Token endpoint** | Exchanges an authorization code or executes an appropriate grant to obtain tokens |
+| **UserInfo endpoint** | Returns End-User claims when the client presents a valid access token |
+| **Discovery endpoint** | Publishes OpenID Provider metadata, including endpoints and supported capabilities |
+| **JWKS URI** | Provides the public key set for clients to verify signatures on tokens issued by the OP |
+| **Revocation endpoint** | Revokes tokens if supported by the OP per protocol/configuration |
 
-### Luồng tổng quát
+### Overall Flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as OIDC Client / RP
     participant OP as OpenID Provider
     participant UI as UserInfo endpoint
-    U->>C: Bắt đầu đăng nhập
+    U->>C: Initiate login
     C->>OP: Authorization request
-    OP->>U: Xác thực / MFA / consent
-    U-->>OP: Hoàn tất xác thực
-    OP-->>C: Authorization code qua redirect
+    OP->>U: Authentication / MFA / consent
+    U-->>OP: Complete authentication
+    OP-->>C: Authorization code via redirect
     C->>OP: Token request + PKCE verifier
     OP-->>C: ID token + access token
-    C->>C: Xác minh ID token
+    C->>C: Verify ID token
     C->>UI: GET UserInfo + access token
-    UI->>UI: Xác minh access token và scope
-    UI-->>C: Claims về End-User
-    C->>C: So sánh sub với ID token sub
-    C-->>U: Thiết lập trải nghiệm đăng nhập
+    UI->>UI: Verify access token and scope
+    UI-->>C: Claims about End-User
+    C->>C: Compare sub with ID token sub
+    C-->>U: Establish logged-in experience
 ~~~
 
-Sơ đồ mô tả một luồng phổ biến dùng Authorization Code Flow với PKCE. Chi tiết grant, loại client và việc cấp refresh token phụ thuộc cấu hình OP. UserInfo là bước tùy chọn khi ứng dụng cần thêm claims; client không cần gọi nó nếu các claim cần thiết đã có trong ID token và chính sách cho phép.
+The diagram illustrates a common flow using Authorization Code Flow with PKCE. Details of the grant, client type, and refresh token issuance depend on OP configuration. UserInfo is an optional step when the application needs additional claims; the client does not need to call it if the required claims are already present in the ID token and policy permits.
 
-## 3. Tìm endpoint từ OpenID Provider metadata
+## 3. Locating the Endpoint from OpenID Provider Metadata
 
-Client không nên tự đoán URL UserInfo hoặc ghép endpoint từ tên miền người dùng nhập. OIDC Discovery cung cấp metadata của issuer, thường được công bố tại:
+Clients should not guess the UserInfo URL or construct the endpoint from a user-entered domain name. OIDC Discovery provides issuer metadata, typically published at:
 
 ~~~text
 https://id.example.com/.well-known/openid-configuration
 ~~~
 
-Metadata có thể chứa các trường:
+Metadata may include the following fields:
 
-- **issuer:** định danh chính xác của OpenID Provider.
-- **authorization_endpoint:** endpoint bắt đầu đăng nhập.
-- **token_endpoint:** endpoint cấp token.
-- **userinfo_endpoint:** endpoint lấy UserInfo.
-- **jwks_uri:** endpoint chứa khóa công khai.
-- **end_session_endpoint:** endpoint logout nếu được công bố.
-- Các danh sách thuật toán, grant type, response type và khả năng khác.
+- **issuer:** exact identifier of the OpenID Provider.
+- **authorization_endpoint:** endpoint to start login.
+- **token_endpoint:** endpoint to issue tokens.
+- **userinfo_endpoint:** endpoint to fetch UserInfo.
+- **jwks_uri:** endpoint hosting public keys.
+- **end_session_endpoint:** logout endpoint if published.
+- Lists of algorithms, grant types, response types, and other capabilities.
 
-### Quy trình lấy metadata an toàn
+### Safe Metadata Retrieval Procedure
 
-1. Bắt đầu từ issuer đã được tổ chức cấu hình hoặc đăng ký trước.
-2. Lấy discovery document qua HTTPS và xác minh chứng thư TLS.
-3. Kiểm tra trường issuer trong metadata khớp chính xác issuer đã tin cậy.
-4. Kiểm tra userinfo_endpoint được công bố và sử dụng HTTPS.
-5. Lưu metadata theo chính sách cache và cập nhật của nhà cung cấp.
-6. Khi khóa hoặc endpoint thay đổi, cập nhật từ nguồn issuer tin cậy và ghi nhận thay đổi.
+1. Start from an issuer preconfigured or registered by the organization.
+2. Fetch the discovery document over HTTPS and verify the TLS certificate.
+3. Verify the `issuer` field in the metadata matches the trusted issuer exactly.
+4. Verify `userinfo_endpoint` is published and uses HTTPS.
+5. Store metadata according to caching and provider update policies.
+6. When keys or endpoints change, update from the trusted issuer source and record the change.
 
-Không lấy issuer tùy ý từ query string, token chưa xác minh hoặc dữ liệu do người dùng kiểm soát rồi tải discovery document. Cách làm đó có thể tạo SSRF hoặc cho phép client tin một OP giả. Với hệ thống multi-tenant, mỗi issuer cần được đăng ký, kiểm tra và liên kết với tenant/client theo chính sách rõ ràng.
+Never take an arbitrary issuer from a query string, unverified token, or user-controlled data and fetch its discovery document. That practice can create SSRF or allow the client to trust a rogue OP. In multi-tenant systems, each issuer must be registered, validated, and associated with a tenant/client under explicit policy.
 
-### Ví dụ metadata rút gọn
+### Abbreviated Metadata Example
 
 ~~~json
 {
@@ -104,11 +104,11 @@ Không lấy issuer tùy ý từ query string, token chưa xác minh hoặc dữ
 }
 ~~~
 
-Đây là dữ liệu minh họa, không phải metadata của một nhà cung cấp thực. Ứng dụng phải dùng giá trị từ metadata đã xác minh, không hardcode các URL ví dụ này.
+This is illustrative data, not metadata from a real provider. Applications must use values from verified metadata and must not hardcode these example URLs.
 
-## 4. Gọi UserInfo endpoint bằng access token
+## 4. Calling the UserInfo Endpoint with an Access Token
 
-Client gọi UserInfo bằng access token được cấp trong OIDC flow. Cách truyền bearer token thông dụng là HTTP Authorization header:
+The client calls UserInfo using the access token issued during the OIDC flow. The standard way to pass a bearer token is the HTTP `Authorization` header:
 
 ~~~http
 GET /userinfo HTTP/1.1
@@ -117,9 +117,9 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-OIDC UserInfo endpoint hỗ trợ request bằng HTTP GET và POST. Dù dùng phương thức nào, access token phải được gửi theo cơ chế Bearer token được giao thức quy định và toàn bộ kết nối phải dùng TLS.
+The OIDC UserInfo endpoint supports HTTP GET and POST requests. Regardless of the method used, the access token must be transmitted via the protocol-specified Bearer token mechanism and the entire connection must use TLS.
 
-### Ví dụ response JSON
+### Example JSON Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -137,162 +137,162 @@ Pragma: no-cache
 }
 ~~~
 
-Response minh họa. Nhà cung cấp chỉ trả về các claim được phép theo scope, consent, dữ liệu sẵn có và chính sách của họ. Client không được giả định mọi claim đã yêu cầu chắc chắn sẽ xuất hiện.
+Illustrative response. The provider returns only claims permitted by scope, consent, available data, and its policy. The client must not assume every requested claim will always appear.
 
-### Dùng đúng loại token
+### Use the Right Token Type
 
-- **Access token:** dùng để gọi UserInfo endpoint.
-- **ID token:** dùng để client xác minh kết quả xác thực; không gửi thay access token.
-- **Refresh token:** chỉ gửi đến token endpoint theo grant phù hợp; không gửi đến UserInfo.
-- **Authorization code:** chỉ đổi tại token endpoint; không dùng như bearer credential.
+- **Access token:** used to call the UserInfo endpoint.
+- **ID token:** used by the client to verify the authentication result; never send it in place of an access token.
+- **Refresh token:** sent only to the token endpoint per the appropriate grant; never send it to UserInfo.
+- **Authorization code:** exchanged only at the token endpoint; never used as a bearer credential.
 
-ID token có thể là JWT đã ký, nhưng điều đó không làm nó trở thành access token. Hai token có audience và mục đích khác nhau.
+An ID token may be a signed JWT, but that does not make it an access token. The two tokens have different audiences and purposes.
 
-## 5. Access token được xác minh như thế nào?
+## 5. How Is the Access Token Verified?
 
-UserInfo endpoint là protected resource. OpenID Provider phải xác minh access token trước khi trả claim. Cách xác minh phụ thuộc loại token và kiến trúc của OP:
+The UserInfo endpoint is a protected resource. The OpenID Provider must verify the access token before returning claims. Verification depends on the token type and OP architecture:
 
-- Với opaque access token, endpoint có thể tra cứu trạng thái trong kho token hoặc dùng cơ chế introspection nội bộ.
-- Với JWT access token, OP/resource component xác minh chữ ký hoặc MAC, issuer, audience theo profile phát hành, thời hạn, scope và trạng thái cần thiết.
-- Nếu token bị thu hồi, hết hạn, sai issuer/audience hoặc không có quyền truy cập UserInfo, request phải bị từ chối.
+- For opaque access tokens, the endpoint may look up state in a token store or use internal introspection mechanisms.
+- For JWT access tokens, the OP/resource component verifies the signature or MAC, issuer, audience per issuance profile, expiration, scope, and required state.
+- If the token is revoked, expired, has the wrong issuer/audience, or lacks permission to access UserInfo, the request must be rejected.
 
-Không được chỉ decode JWT payload rồi tin các claim. Không dùng thuật toán hoặc khóa do token tự chọn; verifier phải dựa trên cấu hình và khóa tin cậy của OP.
+Never simply decode the JWT payload and trust its claims. Never use an algorithm or key chosen by the token itself; the verifier must rely on the OP's configuration and trusted keys.
 
-### Client cần làm gì với access token?
+### What Should the Client Do with the Access Token?
 
-Client nhận access token từ token endpoint và dùng nó đúng resource. Client không nhất thiết phải đọc hoặc giải mã access token; access token có thể opaque. Client nên:
+The client receives the access token from the token endpoint and uses it on the intended resource. The client does not necessarily need to read or decode the access token; the access token may be opaque. The client should:
 
-1. Lưu token trong vùng bảo vệ phù hợp với loại ứng dụng.
-2. Gửi token chỉ đến UserInfo endpoint đã xác minh.
-3. Không đưa token vào URL, log, analytics hoặc error report.
-4. Xử lý lỗi hết hạn/thu hồi theo flow token, không lặp vô hạn.
-5. Không dùng cùng token cho API khác nếu audience/scope không cho phép.
+1. Store the token in a protected location appropriate for the application type.
+2. Send the token only to the verified UserInfo endpoint.
+3. Never place the token in URLs, logs, analytics, or error reports.
+4. Handle expiration/revocation errors according to the token flow without infinite retries.
+5. Never reuse the same token for other APIs unless audience/scope permits.
 
-### Audience và mục đích
+### Audience and Purpose
 
-Không có quy tắc rằng mọi access token phải có cùng một audience hoặc định dạng. OP có thể cấp token được chấp nhận tại UserInfo theo hợp đồng của nó. Resource server phải kiểm tra đúng profile và chính sách phát hành, không áp dụng một giả định chung từ một nhà cung cấp khác.
+There is no rule that all access tokens share a single audience or format. An OP may issue tokens accepted at UserInfo according to its own contract. Resource servers must validate against the right profile and issuance policy rather than applying a generic assumption from another provider.
 
-## 6. Claim sub: ràng buộc danh tính bắt buộc
+## 6. The `sub` Claim: Mandatory Identity Binding
 
-Claim **sub (subject)** là định danh chủ thể trong phạm vi issuer. UserInfo response phải chứa sub. Client phải kiểm tra giá trị sub trong UserInfo **khớp chính xác** với sub trong ID token đã được xác minh cho cùng một luồng xác thực.
+The **sub (subject)** claim is the subject identifier scoped to the issuer. The UserInfo response must contain `sub`. The client must verify that the `sub` value in UserInfo **matches exactly** the `sub` in the verified ID token from the same authentication flow.
 
-Đây là kiểm tra bảo mật cốt lõi. Nếu hai giá trị không khớp, client phải coi UserInfo response không hợp lệ và không sử dụng các claim trong response để cập nhật hồ sơ hoặc liên kết tài khoản.
+This is a core security check. If the two values do not match, the client must treat the UserInfo response as invalid and must not use claims from the response to update profiles or link accounts.
 
-### Vì sao cần so sánh?
+### Why Compare?
 
-Giả sử ID token đã xác minh đại diện cho user-824, nhưng UserInfo response lại trả sub=user-991. Nếu client bỏ qua khác biệt, dữ liệu hồ sơ của một người khác có thể bị gắn vào phiên hiện tại. Đây là lỗi liên kết danh tính nghiêm trọng.
+Suppose the verified ID token represents `user-824`, but the UserInfo response returns `sub=user-991`. If the client ignores the discrepancy, another person's profile data could be attached to the current session. This is a severe identity-binding flaw.
 
-### Không dùng email thay cho sub
+### Do Not Use Email Instead of `sub`
 
-Email có thể thay đổi, được tái cấp, chưa xác minh hoặc trùng trong các hệ thống khác nhau. Subject phải được hiểu trong phạm vi issuer:
+Email addresses can change, be reassigned, be unverified, or collide across different systems. A subject must be interpreted within the scope of its issuer:
 
 ~~~text
 identity_key = (issuer, subject)
            = (iss, sub)
 ~~~
 
-Nếu cùng một sub được phát hành bởi hai issuer khác nhau, không được mặc nhiên xem là cùng người. Tương tự, email trùng nhau không phải bằng chứng đủ để tự động ghép hai tài khoản.
+If the same `sub` is issued by two different issuers, do not assume by default that it is the same person. Likewise, matching email addresses are not sufficient proof to automatically merge two accounts.
 
-### Public và pairwise subject
+### Public and Pairwise Subjects
 
-OP có thể sử dụng subject identifier kiểu public hoặc pairwise. Với pairwise subject, cùng một người có thể nhận giá trị sub khác nhau ở các client/sector khác nhau để giảm khả năng các RP liên kết hoạt động của người dùng với nhau.
+An OP can use either `public` or `pairwise` subject identifiers. With pairwise subjects, the same person can receive different `sub` values across different clients/sectors to reduce the ability of RPs to correlate user activity with one another.
 
-Vì vậy:
+Therefore:
 
-- Không giả định sub giống nhau trên mọi ứng dụng.
-- Không tự suy ra danh tính toàn cục từ một subject pairwise.
-- Dùng mapping do tổ chức quản lý nếu cần liên kết nhiều ứng dụng, với cơ sở pháp lý và kiểm soát phù hợp.
+- Do not assume `sub` is identical across all applications.
+- Do not infer a global identity from a pairwise subject.
+- Use organization-managed mappings if cross-application correlation is required, with appropriate legal basis and controls.
 
-## 7. Scope và các claim UserInfo
+## 7. Scopes and UserInfo Claims
 
-Scope OIDC xác định nhóm thông tin mà client yêu cầu. Việc cấp scope không có nghĩa mọi thuộc tính đều chắc chắn được trả về; OP có thể áp dụng consent, chính sách riêng tư, mức xác minh và khả năng dữ liệu.
+OIDC scopes specify the categories of information the client requests. Granting a scope does not guarantee that every attribute will be returned; the OP may enforce consent, privacy policies, verification levels, and data availability.
 
-| Scope | Nhóm claim thường liên quan | Ví dụ |
+| Scope | Commonly Associated Claims | Examples |
 |---|---|---|
-| **openid** | Subject | sub |
-| **profile** | Thông tin hồ sơ | name, given_name, family_name, nickname, preferred_username, picture, locale, zoneinfo |
-| **email** | Email | email, email_verified |
-| **address** | Địa chỉ | address |
-| **phone** | Số điện thoại | phone_number, phone_number_verified |
+| **openid** | Subject | `sub` |
+| **profile** | Profile information | `name`, `given_name`, `family_name`, `nickname`, `preferred_username`, `picture`, `locale`, `zoneinfo` |
+| **email** | Email | `email`, `email_verified` |
+| **address** | Address | `address` |
+| **phone** | Phone number | `phone_number`, `phone_number_verified` |
 
-### Scope không phải quyền API tùy ý
+### Scopes Are Not Arbitrary API Permissions
 
-Các scope OIDC này mô tả nhóm claim về người dùng, không phải quyền truy cập nghiệp vụ như payments:write hoặc admin. Không dùng profile làm bằng chứng người dùng có quyền xem hồ sơ nhạy cảm trong ứng dụng.
+These OIDC scopes describe user claim groups, not business permissions such as `payments:write` or `admin`. Do not treat `profile` as proof that the user is authorized to view sensitive profiles inside the application.
 
-### Ví dụ yêu cầu scope
+### Scope Request Example
 
 ~~~text
 scope=openid profile email
 ~~~
 
-Yêu cầu trên thể hiện client muốn xác thực OIDC và nhận các claim hồ sơ/email được OP cho phép. OP có thể yêu cầu consent hoặc chỉ trả một phần thuộc tính. Ứng dụng cần hoạt động đúng khi một claim tùy chọn vắng mặt.
+This request indicates the client wants OIDC authentication and the profile/email claims allowed by the OP. The OP may ask for consent or return only a subset of attributes. Applications must operate correctly when an optional claim is absent.
 
-### Claims request parameter
+### Claims Request Parameter
 
-OIDC hỗ trợ claims request parameter để client diễn đạt các claim cụ thể cần trong ID token hoặc UserInfo, cùng một số yêu cầu như essential theo đặc tả. Đây là cơ chế yêu cầu chi tiết hơn scope; OP vẫn quyết định dựa trên khả năng, consent và chính sách.
+OIDC supports the `claims` request parameter so clients can express specific claims needed in the ID token or UserInfo, along with requirements such as `essential` per the specification. This provides finer-grained requests than scopes; the OP still decides based on capability, consent, and policy.
 
-Không yêu cầu dữ liệu nhạy cảm chỉ vì API cho phép. Client cần giải thích mục đích, tối thiểu hóa thuộc tính và không biến việc thiếu một claim tùy chọn thành lỗi xác thực nếu chính sách không yêu cầu.
+Do not request sensitive data merely because the API allows it. Clients must justify purpose, minimize attributes, and avoid turning the absence of an optional claim into an authentication failure unless policy requires it.
 
-## 8. Những claim phổ biến
+## 8. Common Claims
 
-UserInfo có thể trả nhiều claim chuẩn. Ví dụ:
+UserInfo can return many standard claims. Examples:
 
-| Claim | Ý nghĩa | Cách dùng thận trọng |
+| Claim | Meaning | Cautious Usage |
 |---|---|---|
-| **sub** | Định danh subject | Dùng làm khóa liên kết cùng issuer |
-| **name** | Tên đầy đủ | Hiển thị; không dùng làm định danh |
-| **given_name, family_name** | Tên và họ | Có thể thay đổi hoặc thiếu |
-| **preferred_username** | Tên đăng nhập ưu tiên | Không mặc định duy nhất/toàn cục |
-| **picture** | URL ảnh đại diện | Không tải hoặc hiển thị như nguồn tin cậy tuyệt đối |
-| **locale, zoneinfo** | Ngôn ngữ/khu vực thời gian | Dùng cho trải nghiệm, không dùng phân quyền |
-| **email** | Địa chỉ email | Có thể thay đổi |
-| **email_verified** | OP xác nhận email theo chính sách của họ | Không thay thế kiểm soát sở hữu mailbox trong mọi quy trình |
-| **phone_number** | Số điện thoại | Dữ liệu cá nhân; hạn chế lưu và hiển thị |
-| **phone_number_verified** | Trạng thái xác minh số điện thoại | Hiểu theo phương thức và thời điểm OP xác minh |
-| **address** | Đối tượng địa chỉ | Có thể chứa dữ liệu cá nhân nhạy cảm |
+| **sub** | Subject identifier | Use as linking key alongside issuer |
+| **name** | Full name | Display only; do not use as identifier |
+| **given_name, family_name** | Given and family name | May change or be absent |
+| **preferred_username** | Preferred login username | Do not assume global uniqueness |
+| **picture** | Avatar image URL | Do not fetch or render as an unconditionally trusted source |
+| **locale, zoneinfo** | Language/time zone | Use for UX, not authorization |
+| **email** | Email address | May change |
+| **email_verified** | OP confirms email per its policy | Does not replace mailbox ownership checks in every workflow |
+| **phone_number** | Phone number | Personal data; limit storage and display |
+| **phone_number_verified** | Phone verification status | Interpret according to OP's verification method and time |
+| **address** | Structured address object | May contain sensitive personal data |
 
-### Claim có thể thay đổi
+### Claims Can Change
 
-Tên, email, ảnh đại diện, số điện thoại và địa chỉ có thể thay đổi theo thời gian. ID token thường phản ánh trạng thái tại thời điểm xác thực; UserInfo có thể trả dữ liệu mới hơn khi được gọi. Ứng dụng cần xác định thuộc tính nào được đồng bộ, thuộc tính nào do người dùng tự quản lý và thuộc tính nào cần nguồn dữ liệu nội bộ có thẩm quyền.
+Names, emails, avatars, phone numbers, and addresses can change over time. An ID token usually reflects state at authentication time; UserInfo can return fresher data when called. Applications must define which attributes are synchronized, which are user-managed, and which require an authoritative internal data source.
 
-Không ghi đè dữ liệu hồ sơ cục bộ một cách mù quáng mỗi lần gọi UserInfo. Ví dụ, ứng dụng có thể cho người dùng tự chọn tên hiển thị riêng; nếu UserInfo trả name mới, cần chính sách đồng bộ rõ ràng.
+Do not blindly overwrite local profile data on every UserInfo call. For instance, an application might let users choose their own display name; if UserInfo returns a new `name`, an explicit sync policy is needed.
 
-## 9. Response format và xác minh
+## 9. Response Formats and Verification
 
-UserInfo response thường là JSON. Tùy đăng ký client và khả năng OP, response cũng có thể được ký hoặc mã hóa theo cấu hình giao thức.
+A UserInfo response is typically JSON. Depending on client registration and OP capabilities, the response may also be signed or encrypted per protocol configuration.
 
-### JSON response
+### JSON Response
 
-Khi response là JSON, client nhận các claim qua TLS và phải:
+When the response is JSON, the client receives claims over TLS and must:
 
-- Đảm bảo request đến đúng UserInfo endpoint từ metadata tin cậy.
-- Gửi access token đúng issuer/resource.
-- Xử lý status code và Content-Type đúng.
-- Kiểm tra sub bắt buộc và khớp ID token.
-- Kiểm tra kiểu dữ liệu claim trước khi sử dụng.
-- Không tin claim để cấp quyền vượt quá mapping đã định.
+- Ensure the request goes to the exact UserInfo endpoint from trusted metadata.
+- Send the access token to the right issuer/resource.
+- Validate status codes and `Content-Type` properly.
+- Verify `sub` is present and matches the ID token.
+- Validate claim data types before using them.
+- Never trust claims to grant permissions beyond defined mappings.
 
-JSON response không có chữ ký độc lập theo mặc định. Tính tin cậy dựa trên TLS, endpoint đã cấu hình và việc OP xác minh access token. Nếu threat model yêu cầu response được ký, dùng chế độ ký theo OIDC registration/configuration thay vì tự thêm một trường signature tùy biến.
+A JSON response does not carry an independent signature by default. Trust relies on TLS, the configured endpoint, and the OP validating the access token. If the threat model requires signed responses, use OIDC-configured signing modes via registration/configuration rather than inventing a custom signature field.
 
-### Signed hoặc encrypted UserInfo response
+### Signed or Encrypted UserInfo Response
 
-Nếu OP trả UserInfo dưới dạng JWT đã ký:
+If the OP returns UserInfo as a signed JWT:
 
-1. Xác minh chữ ký bằng khóa tin cậy của OP.
-2. Kiểm tra iss và aud theo cấu hình OIDC/client.
-3. Kiểm tra thời hạn và các điều kiện token response liên quan.
-4. Kiểm tra sub khớp ID token đã xác minh.
-5. Chỉ sau đó mới sử dụng các claim.
+1. Verify the signature using the OP's trusted keys.
+2. Check `iss` and `aud` per OIDC/client configuration.
+3. Check expiration and relevant token response conditions.
+4. Check `sub` matches the verified ID token.
+5. Only then consume the claims.
 
-Nếu response được mã hóa, client phải giải mã theo khóa và thuật toán đã đăng ký; nếu response vừa ký vừa mã hóa, thực hiện đúng thứ tự xử lý theo cấu hình và đặc tả. Không coi việc giải mã thành công là bằng chứng chữ ký hợp lệ.
+If the response is encrypted, the client must decrypt it using the registered key and algorithm; if both signed and encrypted, execute processing in the proper order per configuration and specification. Do not treat successful decryption as proof of a valid signature.
 
-### Kiểu dữ liệu
+### Data Types
 
-Một số claim là string, boolean hoặc object lồng nhau. Ví dụ email_verified là boolean; address là object với các trường như street_address, locality, region, postal_code và country. Client cần xác thực schema, xử lý trường thiếu và không giả định mọi giá trị luôn có.
+Some claims are strings, booleans, or nested objects. For example, `email_verified` is a boolean; `address` is an object with fields such as `street_address`, `locality`, `region`, `postal_code`, and `country`. Clients must validate schemas, handle missing fields, and never assume every value is always present.
 
-## 10. Ví dụ tích hợp phía client
+## 10. Client-Side Integration Example
 
-Ví dụ sau mô tả một backend RP đã có ID token và access token từ OIDC flow:
+The following example illustrates a backend RP that already has an ID token and access token from an OIDC flow:
 
 ~~~typescript
 async function loadUserInfo(accessToken, idTokenClaims, providerMetadata) {
@@ -337,152 +337,152 @@ async function loadUserInfo(accessToken, idTokenClaims, providerMetadata) {
 }
 ~~~
 
-Đây là pseudocode minh họa. Trong triển khai thực tế, providerMetadata phải đến từ issuer đã đăng ký và được xác minh; cần kiểm tra URL đầy đủ bằng thư viện URL, không chỉ dựa vào startsWith. Xử lý response JWT nếu OP cấu hình dạng đó. Không ghi access token hoặc toàn bộ response có dữ liệu cá nhân vào log.
+This is illustrative pseudocode. In a real implementation, `providerMetadata` must come from a registered and verified issuer; the full URL must be validated using a URL library rather than relying solely on `startsWith`. Handle JWT responses if the OP is configured for that format. Never log the access token or full responses containing personal data.
 
-### Nếu gọi từ browser SPA
+### Calling from a Browser SPA
 
-SPA có thể gọi UserInfo trực tiếp nếu OP cho phép CORS từ origin đã đăng ký. Cần:
+An SPA can call UserInfo directly if the OP allows CORS from a registered origin. Ensure:
 
-- Allowlist chính xác origin của client; không bật wildcard một cách tùy tiện.
-- Không lưu refresh token hoặc access token dài hạn trong nơi JavaScript dễ bị XSS đọc.
-- Cân nhắc Backend-for-Frontend (BFF) để backend giữ token và browser chỉ dùng cookie session an toàn.
-- Không coi CORS là cơ chế xác thực hoặc authorization; client ngoài browser vẫn có thể gọi endpoint.
+- Exact allowlisting of the client origin; do not enable wildcards indiscriminately.
+- Do not store refresh tokens or long-lived access tokens where JavaScript can easily read them via XSS.
+- Consider a Backend-for-Frontend (BFF) so the backend holds tokens and the browser uses only a secure session cookie.
+- Do not treat CORS as an authentication or authorization mechanism; non-browser clients can still call the endpoint.
 
-## 11. Xử lý lỗi
+## 11. Error Handling
 
-UserInfo endpoint có thể từ chối request vì token sai, hết hạn, bị thu hồi hoặc không có scope cần thiết.
+The UserInfo endpoint may reject requests due to invalid, expired, or revoked tokens, or missing required scopes.
 
-| HTTP status | Ý nghĩa thường gặp | Hành động của client |
+| HTTP Status | Common Meaning | Client Action |
 |---|---|---|
-| **200 OK** | Request hợp lệ, trả claims | Kiểm tra format và sub, sau đó dùng claim theo chính sách |
-| **400 Bad Request** | Request sai định dạng hoặc tham số không hợp lệ | Kiểm tra cách gọi và cấu hình client |
-| **401 Unauthorized** | Access token thiếu, sai, hết hạn hoặc không hợp lệ | Thực hiện refresh/re-auth theo flow; không lặp vô hạn |
-| **403 Forbidden** | Token hợp lệ nhưng thiếu quyền/scope theo chính sách | Yêu cầu scope/consent phù hợp nếu cần |
-| **429 Too Many Requests** | Bị giới hạn tần suất nếu OP áp dụng | Backoff và tuân thủ Retry-After |
-| **5xx** | Lỗi phía OP hoặc hạ tầng | Retry có giới hạn, exponential backoff và quan sát trạng thái |
+| **200 OK** | Valid request, returns claims | Verify format and `sub`, then use claims per policy |
+| **400 Bad Request** | Malformed request or invalid parameters | Check invocation logic and client configuration |
+| **401 Unauthorized** | Missing, invalid, expired, or bad access token | Refresh/re-authenticate per flow; do not loop infinitely |
+| **403 Forbidden** | Valid token but lacks scope/permission per policy | Request appropriate scope/consent if needed |
+| **429 Too Many Requests** | Rate-limited if enforced by OP | Back off and respect `Retry-After` |
+| **5xx** | OP or infrastructure error | Bounded retries with exponential backoff and status monitoring |
 
-### Bearer error
+### Bearer Errors
 
-Với OAuth Bearer token, response 401 có thể kèm WWW-Authenticate để mô tả lỗi như invalid_token; 403 có thể biểu thị insufficient_scope. Client không nên dựa vào chuỗi lỗi chi tiết để suy luận tài khoản có tồn tại hay không.
+With OAuth Bearer tokens, a `401` response may include `WWW-Authenticate` describing errors such as `invalid_token`; `403` may indicate `insufficient_scope`. Clients should not rely on detailed error strings to infer whether an account exists.
 
-### Không refresh vô hạn
+### Do Not Refresh Infinitely
 
-Nếu UserInfo trả 401, client có thể dùng refresh token để xin access token mới khi grant còn hợp lệ. Nếu refresh thất bại hoặc token family đã bị thu hồi, yêu cầu người dùng xác thực lại. Không lặp request UserInfo vô hạn bằng cùng access token đã bị từ chối.
+If UserInfo returns `401`, the client may use a refresh token to obtain a new access token while the grant remains valid. If refresh fails or the token family has been revoked, prompt the user to re-authenticate. Never infinitely retry UserInfo with the same rejected access token.
 
-## 12. Cache, tính mới và quyền riêng tư
+## 12. Caching, Freshness, and Privacy
 
-UserInfo có thể chứa dữ liệu cá nhân. Response nên được bảo vệ khỏi cache ngoài ý muốn; OP thường dùng các chỉ thị như Cache-Control: no-store và Pragma: no-cache theo khuyến nghị OIDC.
+UserInfo can contain personal data. Responses should be protected from unintended caching; OPs typically set directives such as `Cache-Control: no-store` and `Pragma: no-cache` per OIDC recommendations.
 
-Client cần xem xét:
+Clients should consider:
 
-- Không cache response chứa thông tin nhạy cảm vào shared proxy hoặc CDN.
-- Nếu cần cache nội bộ, giới hạn thời gian, phạm vi người dùng và quyền truy cập.
-- Xóa cache khi logout, unlink account hoặc nhận thông báo thay đổi theo chính sách.
-- Không lưu dữ liệu nhiều hơn mục đích nghiệp vụ.
-- Giới hạn quyền truy cập log, audit và backup có chứa claims.
+- Never cache responses containing sensitive data in shared proxies or CDNs.
+- If internal caching is needed, restrict lifetime, user scope, and access permissions.
+- Purge caches on logout, account unlinking, or change notifications per policy.
+- Never retain data beyond business purpose.
+- Restrict access to logs, audits, and backups containing claims.
 
-### Tối thiểu hóa dữ liệu
+### Data Minimization
 
-Chỉ yêu cầu scope cần thiết. Một ứng dụng hiển thị lịch có thể chỉ cần sub, name hoặc preferred_username; không cần địa chỉ nhà hay số điện thoại. Việc yêu cầu email, phone hoặc address cần mục đích rõ ràng và tuân thủ chính sách riêng tư áp dụng.
+Request only required scopes. A calendar display application might only need `sub`, `name`, or `preferred_username`; it does not need a home address or phone number. Requesting email, phone, or address requires an explicit purpose and compliance with applicable privacy policies.
 
-### UserInfo không phải nguồn dữ liệu bất biến
+### UserInfo Is Not an Immutable Data Source
 
-Claim có thể thay đổi hoặc bị OP ngừng cung cấp. Ứng dụng nên phân loại:
+Claims can change or be withheld by the OP. Applications should classify attributes:
 
-- **Định danh liên kết:** issuer + subject; không thay đổi chỉ vì email đổi.
-- **Thuộc tính hiển thị:** tên, ảnh, locale; có thể đồng bộ theo chính sách.
-- **Thuộc tính liên hệ:** email, phone; cần quy trình xác minh và cập nhật.
-- **Thuộc tính phân quyền:** group, department hoặc role; chỉ tin khi có hợp đồng nguồn dữ liệu và mapping rõ ràng.
+- **Linking identifier:** `issuer + subject`; never changes simply because email changes.
+- **Display attributes:** name, picture, locale; can be synced per policy.
+- **Contact attributes:** email, phone; require verification and update workflows.
+- **Authorization attributes:** group, department, or role; trust only when governed by an authoritative source contract and explicit mapping.
 
-Không dùng một claim hồ sơ đơn lẻ làm bằng chứng đủ để cấp quyền đặc quyền.
+Never treat a single profile claim as sufficient proof to grant privileged access.
 
-## 13. Các lỗi bảo mật thường gặp
+## 13. Common Security Pitfalls
 
-| Lỗi | Vì sao nguy hiểm | Cách khắc phục |
+| Pitfall | Why It Is Dangerous | Remediation |
 |---|---|---|
-| Gửi ID token thay access token | Sai mục đích và audience; vi phạm mô hình OIDC | Chỉ dùng access token gọi UserInfo |
-| Không kiểm tra sub | Có thể gắn claim của người khác vào phiên hiện tại | So sánh chính xác với ID token đã xác minh |
-| Ghép tài khoản bằng email | Email thay đổi, tái cấp hoặc chưa xác minh | Dùng issuer + sub và quy trình liên kết có kiểm soát |
-| Tin endpoint từ input người dùng | SSRF hoặc OP giả | Discovery từ issuer allowlist và xác minh metadata |
-| Không xác minh TLS | Có thể bị nghe lén hoặc giả mạo endpoint | HTTPS và xác minh certificate |
-| Log Authorization header | Access token có thể bị đánh cắp | Redact header ở app, proxy, tracing và APM |
-| Giả định mọi claim đều có | Gây lỗi hoặc quyết định sai khi claim vắng mặt | Xử lý trường tùy chọn và chính sách fallback |
-| Tin claim email_verified như bằng chứng vĩnh viễn | Trạng thái có thể cũ hoặc không đủ cho nghiệp vụ | Xác minh lại khi hành động yêu cầu kiểm soát mailbox |
-| Dùng profile claim để phân quyền | Thuộc tính hồ sơ không tự tạo quyền | Authorization server-side theo resource/action |
-| Cache response quá lâu | Dữ liệu cũ hoặc lộ qua shared cache | Cache có giới hạn và chỉ thị no-store phù hợp |
-| Không xử lý response JWT theo cấu hình | Có thể bỏ qua chữ ký/mã hóa bắt buộc | Tuân thủ client registration và xác minh JWT |
-| Gọi UserInfo sau logout bằng token cũ | Token có thể vẫn còn hiệu lực | Thu hồi/expiry token và xóa session theo chính sách |
+| Sending ID token instead of access token | Wrong purpose and audience; violates OIDC model | Call UserInfo only with an access token |
+| Skipping `sub` check | Could attach another user's claims to the current session | Exact match against verified ID token |
+| Merging accounts by email | Email can change, be reassigned, or be unverified | Use `issuer + sub` and controlled linking flow |
+| Trusting endpoint from user input | SSRF or rogue OP | Discovery from issuer allowlist and metadata validation |
+| Skipping TLS verification | Susceptible to eavesdropping or endpoint spoofing | Enforce HTTPS and certificate verification |
+| Logging Authorization header | Access token can be stolen | Redact headers across apps, proxies, tracing, and APM |
+| Assuming every claim is present | Causes failures or bad decisions when claims are absent | Handle optional fields and fallback policies |
+| Treating `email_verified` as permanent proof | Status can be stale or insufficient for business workflows | Re-verify when actions require mailbox control |
+| Using profile claims for authorization | Profile attributes do not confer permissions | Server-side authorization per resource/action |
+| Caching responses too long | Stale data or exposure via shared caches | Bounded caching and appropriate `no-store` directives |
+| Ignoring configured JWT response handling | Could bypass mandatory signature/encryption checks | Follow client registration and validate JWTs |
+| Calling UserInfo after logout with old token | Token might remain valid | Revoke/expire tokens and clear sessions per policy |
 
-## 14. Tình huống thực hành: ứng dụng quản lý dự án
+## 14. Practical Scenario: Project Management App
 
-**Bối cảnh:** Công ty dùng OIDC để nhân viên đăng nhập vào ứng dụng quản lý dự án. Ứng dụng cần subject, tên hiển thị và email công việc. OP hỗ trợ các scope openid, profile và email.
+**Context:** A company uses OIDC for employees to sign in to a project management application. The app needs the subject, display name, and work email. The OP supports `openid`, `profile`, and `email` scopes.
 
-### Thiết kế luồng
+### Flow Design
 
-1. RP khởi tạo Authorization Code Flow với PKCE, state và nonce.
-2. Người dùng xác thực tại OP bằng passkey hoặc MFA theo chính sách.
-3. RP đổi authorization code và nhận ID token cùng access token.
-4. RP xác minh ID token: chữ ký, issuer, audience, thời hạn và nonce.
-5. RP lấy userinfo_endpoint từ discovery metadata đã xác minh.
-6. RP gửi access token qua Authorization header đến UserInfo.
-7. RP xác minh response có sub và sub khớp ID token.
-8. RP liên kết tài khoản theo (iss, sub).
-9. RP cập nhật tên/email theo chính sách hồ sơ; không dùng email làm khóa chính.
-10. RP kiểm tra quyền dự án ở dữ liệu nội bộ trước khi hiển thị hoặc thay đổi tài nguyên.
+1. The RP initiates Authorization Code Flow with PKCE, `state`, and `nonce`.
+2. The user authenticates at the OP with a passkey or MFA per policy.
+3. The RP exchanges the authorization code and receives an ID token and an access token.
+4. The RP verifies the ID token: signature, issuer, audience, expiration, and nonce.
+5. The RP retrieves `userinfo_endpoint` from verified discovery metadata.
+6. The RP sends the access token in the `Authorization` header to UserInfo.
+7. The RP verifies the response includes `sub` and `sub` matches the ID token.
+8. The RP links the account via `(iss, sub)`.
+9. The RP updates name/email per profile policy; never uses email as the primary key.
+10. The RP checks project permissions in internal data before displaying or modifying resources.
 
-### Nếu UserInfo trả sub khác ID token
+### If UserInfo Returns a Different `sub` Than the ID Token
 
-RP phải từ chối toàn bộ response và ghi nhận sự kiện bảo mật ở mức không chứa token. Không cập nhật tên, email hoặc mapping tài khoản. Điều tra issuer, token, cache và thư viện OIDC; không cố “sửa” bằng cách tìm tài khoản có email trùng.
+The RP must reject the entire response and record a token-free security event. Do not update name, email, or account mappings. Investigate issuer, tokens, caches, and the OIDC library; never attempt to “fix” it by looking up an account with a matching email.
 
-### Nếu email không có trong response
+### If Email Is Absent from the Response
 
-Nếu email không phải claim bắt buộc cho việc đăng nhập, RP vẫn có thể tạo phiên dựa trên danh tính đã xác minh và yêu cầu người dùng cung cấp/xác minh email theo quy trình riêng khi tính năng cần. Không từ chối xác thực chỉ vì một claim tùy chọn vắng mặt.
+If email is not mandatory for login, the RP can still establish the session based on the verified identity and prompt the user to provide/verify an email via a separate workflow when a feature requires it. Do not fail authentication solely because an optional claim is missing.
 
-## 15. Kiểm thử UserInfo endpoint
+## 15. Testing the UserInfo Endpoint
 
-Kiểm thử trong môi trường được phép với issuer và tài khoản thử nghiệm:
+Test in an authorized environment with test issuers and test accounts:
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Access token hợp lệ, đúng quyền | Trả claims theo scope/consent |
-| Không có Authorization header | Từ chối request |
-| Token sai hoặc hết hạn | 401, không trả claims |
-| Token bị thu hồi | Từ chối theo trạng thái token |
-| Token không được phép gọi UserInfo | Từ chối theo chính sách |
-| Gửi ID token thay access token | Không được chấp nhận như access token |
-| sub UserInfo khác ID token | Client từ chối response và không cập nhật mapping |
-| Claim email vắng mặt | Client xử lý theo chính sách, không lỗi xác thực ngoài ý muốn |
-| email_verified là false | Không coi email đã xác minh |
-| Discovery issuer không khớp cấu hình | Client từ chối metadata |
-| UserInfo endpoint dùng HTTP không mã hóa | Client từ chối |
-| Redirect sang endpoint khác | Client không gửi bearer token ngoài endpoint tin cậy |
-| Response có Content-Type ngoài cấu hình | Client từ chối hoặc xử lý theo format đã đăng ký |
-| Signed UserInfo JWT có chữ ký sai | Client từ chối |
-| Signed UserInfo JWT có audience sai | Client từ chối |
-| Response chứa claim lạ hoặc kiểu dữ liệu sai | Client xử lý an toàn, không dùng để cấp quyền |
-| UserInfo response bị cache ngoài ý muốn | Kiểm tra và sửa cache policy |
-| Token xuất hiện trong log | Redaction phải ngăn lộ secret |
+| Valid access token with proper permissions | Returns claims per scope/consent |
+| Missing `Authorization` header | Request rejected |
+| Invalid or expired token | `401`, no claims returned |
+| Revoked token | Rejected according to token state |
+| Token not authorized to call UserInfo | Rejected per policy |
+| ID token sent in place of access token | Not accepted as an access token |
+| UserInfo `sub` differs from ID token | Client rejects response and does not update mapping |
+| Missing `email` claim | Client handles per policy without unintended auth failure |
+| `email_verified` is `false` | Do not treat email as verified |
+| Discovery issuer mismatches configuration | Client rejects metadata |
+| UserInfo endpoint uses unencrypted HTTP | Client rejects |
+| Redirect to another endpoint | Client does not send bearer token outside trusted endpoint |
+| Response has unconfigured `Content-Type` | Client rejects or handles per registered format |
+| Signed UserInfo JWT has invalid signature | Client rejects |
+| Signed UserInfo JWT has wrong audience | Client rejects |
+| Response contains unknown claims or wrong data types | Client handles safely, does not grant permissions |
+| UserInfo response cached unintentionally | Audit and fix cache policy |
+| Token appears in logs | Redaction must prevent secret exposure |
 
-## 16. Checklist thiết kế UserInfo endpoint
+## 16. UserInfo Endpoint Design Checklist
 
-- [ ] UserInfo được hiểu là protected resource, không phải endpoint đăng nhập.
-- [ ] Endpoint được lấy từ discovery metadata của issuer đã tin cậy.
-- [ ] Metadata issuer khớp chính xác cấu hình; UserInfo endpoint dùng HTTPS.
-- [ ] Client gọi bằng access token, không dùng ID token hoặc refresh token.
-- [ ] Bearer token chỉ được gửi trong Authorization header qua TLS.
-- [ ] Access token được OP xác minh theo đúng issuer, audience, thời hạn và scope.
-- [ ] Client kiểm tra sub trong UserInfo khớp chính xác với ID token đã xác minh.
-- [ ] Identity mapping dùng (iss, sub), không tự động ghép tài khoản bằng email.
-- [ ] Scope/claims được tối thiểu hóa; xử lý claim tùy chọn vắng mặt.
-- [ ] Claim hồ sơ không tự động trở thành quyền truy cập nghiệp vụ.
-- [ ] JSON/JWT response được xử lý theo format đã đăng ký và xác minh đúng.
-- [ ] Không log token, không đặt token trong URL và không cache dữ liệu cá nhân ngoài ý muốn.
-- [ ] Xử lý 401/403, refresh, retry và rate limit có giới hạn.
-- [ ] Browser SPA dùng CORS allowlist; cân nhắc BFF và bảo vệ token khỏi XSS.
-- [ ] Kiểm thử mismatch sub, issuer sai, endpoint giả, token hết hạn và response sai định dạng.
+- [ ] UserInfo is treated as a protected resource, not a login endpoint.
+- [ ] Endpoint is retrieved from discovery metadata of a trusted issuer.
+- [ ] Metadata issuer matches configuration exactly; UserInfo endpoint uses HTTPS.
+- [ ] Client calls with an access token, never an ID token or refresh token.
+- [ ] Bearer token is sent only in the `Authorization` header over TLS.
+- [ ] Access token is verified by the OP for issuer, audience, expiration, and scope.
+- [ ] Client checks that `sub` in UserInfo matches the verified ID token exactly.
+- [ ] Identity mapping uses `(iss, sub)`; accounts are never auto-merged by email.
+- [ ] Scopes/claims are minimized; missing optional claims are handled gracefully.
+- [ ] Profile claims do not automatically grant business access permissions.
+- [ ] JSON/JWT responses are handled according to registered format and properly verified.
+- [ ] No token logging, no tokens in URLs, and no unintended caching of personal data.
+- [ ] Bounded handling of `401`/`403`, refresh, retries, and rate limits.
+- [ ] Browser SPAs use CORS allowlists; consider BFF and XSS token protection.
+- [ ] Tested for `sub` mismatch, wrong issuer, rogue endpoint, expired token, and malformed response.
 
-## Ghi nhớ
+## Key Takeaways
 
-UserInfo endpoint là protected resource của OIDC, cho phép client lấy các claim về End-User bằng **access token**. Client tìm endpoint từ metadata của issuer tin cậy, gọi qua HTTPS và chỉ yêu cầu các scope/claim cần thiết.
+The UserInfo endpoint is an OIDC protected resource that lets a client retrieve End-User claims using an **access token**. The client locates the endpoint from trusted issuer metadata, calls it over HTTPS, and requests only necessary scopes/claims.
 
-Kiểm tra quan trọng nhất ở phía client là sub trong UserInfo phải khớp chính xác sub của ID token đã xác minh. Dùng cặp (iss, sub) để liên kết danh tính; không dùng email làm khóa mặc định. Bảo vệ access token, xử lý claim như dữ liệu có thể thay đổi, giới hạn cache và tiếp tục kiểm tra authorization ở ứng dụng.
+The most critical client-side check is that `sub` in UserInfo must match `sub` in the verified ID token exactly. Use `(iss, sub)` to link identities; never use email as the default key. Protect access tokens, treat claims as mutable data, restrict caching, and continue enforcing authorization within the application.

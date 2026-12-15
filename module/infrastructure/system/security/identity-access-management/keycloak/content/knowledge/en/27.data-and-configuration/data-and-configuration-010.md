@@ -1,71 +1,71 @@
-# Không lưu bí mật trong kho cấu hình hoặc output CI/CD
+# Do Not Store Secrets in Configuration Repositories or CI/CD Output
 
-Một deployment Keycloak có thể dùng mật khẩu database, client secret, credential LDAP/SMTP, token quản trị và khóa riêng. Repository cần mô tả deployment, còn pipeline cần đủ quyền để build hoặc triển khai. Hai nhu cầu đó không đòi hỏi giá trị bí mật xuất hiện trong file cấu hình được commit, log job, artifact hay container image.
+A Keycloak deployment may use database passwords, client secrets, LDAP/SMTP credentials, administrative tokens, and private keys. The repository must describe the deployment, and the pipeline needs sufficient permissions to build or deploy. Neither requirement demands that secret values appear in committed configuration files, job logs, artifacts, or container images.
 
-Trong chương **Dữ liệu và cấu hình**, bài này trình bày cách giữ giá trị bí mật ngoài kho cấu hình và output CI/CD, đồng thời vẫn cho phép tự động hóa Keycloak. Nội dung tập trung vào ranh giới dữ liệu và vận hành đa môi trường; không phụ thuộc vào Java hay Spring.
+In the **Data and Configuration** chapter, this lesson shows how to keep secret values out of configuration repositories and CI/CD output while still enabling Keycloak automation. The content focuses on data boundaries and multi-environment operations; it does not depend on Java or Spring.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt giá trị secret với tham chiếu, public key và dữ liệu cấu hình thông thường.
-- Nhận diện các bản sao có thể sinh ra trong quá trình build, render, apply và debug.
-- Cấp secret đúng thời điểm và đúng phạm vi cần sử dụng.
-- Hiểu giới hạn của masking, biến môi trường và nhãn sensitive.
-- Thiết kế log, artifact và bằng chứng triển khai không chứa giá trị bí mật.
-- Kiểm thử pipeline và xử lý khi secret đã bị lộ.
+- Distinguish secret values from references, public keys, and ordinary configuration data.
+- Identify copies that can be created during build, render, apply, and debug steps.
+- Supply secrets at the right time and within the required scope of use.
+- Understand limitations of masking, environment variables, and sensitive labels.
+- Design logs, artifacts, and deployment evidence free of secret values.
+- Test pipelines and respond when a secret has been exposed.
 
-Các ví dụ chỉ dùng tên biến, tham chiếu và dữ liệu giả. Tên chức năng, phạm vi secret và khả năng của công cụ phải được kiểm tra trên đúng phiên bản Keycloak và nền tảng CI/CD đang dùng.
+Examples use only dummy variable names, references, and fake data. Feature names, secret scopes, and tool capabilities must be verified against the exact Keycloak version and CI/CD platform in use.
 
-## 2. Những dữ liệu nào cần được bảo vệ?
+## 2. Which Data Needs Protection?
 
-| Dữ liệu | Ví dụ trong hệ thống Keycloak | Cách nhìn nhận |
+| Data | Examples in a Keycloak System | How to Treat It |
 |---|---|---|
-| Mật khẩu kết nối | Database, LDAP bind, SMTP | Secret của tài khoản dịch vụ tương ứng |
-| Client secret | Ứng dụng confidential hoặc IdP broker | Dùng xác thực client trong những luồng liên quan |
-| Token | Access/refresh token, registration access token, token automation | Có thể trao quyền hoặc chứa dữ liệu nhạy cảm |
-| Khóa riêng và mật khẩu mở kho | Khóa ký, TLS private key, credential mở keystore | Có thể ảnh hưởng niềm tin và khả năng mạo danh |
-| Credential bootstrap/admin | Tài khoản tạm hoặc service account quản trị | Có tác động lớn, cần giới hạn thời gian và quyền |
-| Credential người dùng | Hash mật khẩu, OTP shared secret nếu nằm trong dữ liệu xử lý | Không đưa vào kho cấu hình hoặc log |
-| Public key/certificate công khai | Khóa công khai trong JWKS | Không phải secret, nhưng cần bảo vệ tính toàn vẹn và nguồn gốc |
-| Secret reference | Tên Secret, key hoặc đường truy cập trong secret manager | Không phải giá trị secret, song vẫn có thể là metadata nội bộ |
+| Connection passwords | Database, LDAP bind, SMTP | Secret of the corresponding service account |
+| Client secrets | Confidential apps or IdP brokers | Used for client authentication in relevant flows |
+| Tokens | Access/refresh tokens, registration access tokens, automation tokens | Can grant permissions or contain sensitive data |
+| Private keys and keystore passwords | Signing keys, TLS private keys, keystore unlock credentials | Can compromise trust and enable impersonation |
+| Bootstrap/admin credentials | Temporary accounts or admin service accounts | High impact; restrict lifetime and permissions |
+| User credentials | Password hashes, OTP shared secrets if present in processed data | Never place in config repos or logs |
+| Public keys/certificates | Public keys in JWKS | Not secret, yet require integrity and provenance protection |
+| Secret references | Secret name, key, or path in a secret manager | Not the secret value, though still potentially internal metadata |
 
-Không phải mọi chuỗi có tên `key` đều là bí mật. Ngược lại, một field có tên chung như `value` có thể chứa secret. Phân loại theo ý nghĩa và tác dụng, không chỉ theo tên field.
+Not every string named `key` is a secret. Conversely, a generically named field like `value` may contain a secret. Classify by meaning and effect, not just field name.
 
-Một access token đã được Base64url encode vẫn là token. Mật khẩu được Base64 encode vẫn là mật khẩu có thể khôi phục. Encoding không cung cấp tính bí mật.
+A Base64url-encoded access token is still a token. A Base64-encoded password is still a recoverable password. Encoding does not provide confidentiality.
 
-## 3. Theo dõi toàn bộ đường đi của secret
+## 3. Trace the Entire Path of a Secret
 
-Một đường cấp dữ liệu có thể là:
-
-```text
-Kho secret có thẩm quyền
-    → danh tính job được phép lấy giá trị
-    → bộ nhớ hoặc vùng tạm của job/runtime
-    → công cụ triển khai hoặc tiến trình Keycloak
-    → secret được sử dụng
-```
-
-Những nhánh không mong muốn cần kiểm soát:
+A delivery path might look like:
 
 ```text
-Giá trị secret
-    ├─ lệnh shell bị trace
-    ├─ response API bị in nguyên văn
-    ├─ file cấu hình sau render
-    ├─ artifact/cache của job
-    ├─ image layer hoặc build metadata
-    ├─ state/plan của công cụ IaC
-    └─ debug dump, support bundle hoặc thông báo lỗi
+Authoritative secret store
+    → job identity permitted to fetch value
+    → memory or restricted temporary space of job/runtime
+    → deployment tool or Keycloak process
+    → secret consumed
 ```
 
-Chuyển secret ra khỏi Git mới xử lý một nguồn bản sao. Nếu pipeline lấy secret rồi ghi nguyên giá trị vào `deployment-rendered.yaml` và tải file đó làm artifact có quyền đọc rộng, ranh giới bảo vệ vẫn bị phá vỡ.
+Unwanted branches to control:
 
-Với mỗi secret, cần biết nguồn có thẩm quyền, ai đọc được, nơi giá trị được materialize, thời gian tồn tại và cách thu hồi. Không nên có nhiều bản sao dài hạn mà không có chủ sở hữu.
+```text
+Secret value
+    ├─ traced shell commands
+    ├─ verbatim-printed API responses
+    ├─ post-render configuration files
+    ├─ job artifacts/caches
+    ├─ image layers or build metadata
+    ├─ IaC tool state/plan files
+    └─ debug dumps, support bundles, or error messages
+```
 
-## 4. Repository lưu tham chiếu và cấu trúc
+Moving secrets out of Git addresses only one source of copies. If the pipeline fetches a secret, writes the raw value into `deployment-rendered.yaml`, and uploads that file as a broadly readable artifact, the protection boundary is still broken.
 
-Repository có thể lưu cấu hình không nhạy cảm, tên tham chiếu và schema cần thiết. Ví dụ một mảnh `keycloak.conf`:
+For every secret, know the authoritative source, who can read it, where values materialize, lifetime, and revocation method. Long-lived unmanaged copies without owners should not exist.
+
+## 4. Repositories Store References and Structure
+
+Repositories may store non-sensitive configurations, reference names, and required schemas. Example `keycloak.conf` snippet:
 
 ```properties
 hostname=https://sso.example.net
@@ -74,9 +74,9 @@ db-username=keycloak_service
 db-password=${DEPLOY_KEYCLOAK_DB_PASSWORD}
 ```
 
-Giá trị `DEPLOY_KEYCLOAK_DB_PASSWORD` phải được runtime cấp từ nguồn quản trị. Không thay placeholder bằng password thật trước khi commit. Không dùng fallback chứa credential dùng chung để che lỗi thiếu secret.
+`DEPLOY_KEYCLOAK_DB_PASSWORD` must be supplied at runtime from a managed source. Never replace placeholders with real passwords before committing. Never use fallbacks containing shared credentials to mask missing-secret errors.
 
-Ví dụ Kubernetes chỉ tham chiếu Secret đã tồn tại:
+Kubernetes example referencing only an existing Secret:
 
 ```yaml
 env:
@@ -87,68 +87,68 @@ env:
         key: password
 ```
 
-Manifest trên không có giá trị password. Tuy nhiên, quyền đọc Secret và quyền chạy workload có thể truy cập Secret vẫn phải được quản trị. Một object Kubernetes Secret có `data` Base64 không tự trở thành tài liệu an toàn để commit công khai.
+The manifest above contains no password value. However, permissions to read Secrets and run workloads accessing Secrets must still be governed. A Kubernetes Secret object with Base64 `data` is not safe to commit publicly either.
 
-### File mẫu và ignore rule
+### Sample Files and Ignore Rules
 
-File `.env.example` nên có tên biến cùng giá trị giả hoặc để trống có chú thích. File `.env` thực chứa secret cần nằm ngoài đường commit, có quyền phù hợp và được xử lý như dữ liệu nhạy cảm.
+`.env.example` files should have variable names with dummy values or commented blanks. Real `.env` files containing secrets must stay outside commit paths, have tight permissions, and be handled as sensitive data.
 
-Ignore rule giúp giảm commit nhầm nhưng không xóa file đã được Git theo dõi, không ngăn mọi cách ép add và không thu hồi dữ liệu trong lịch sử. Kết hợp kiểm tra trước commit/push với quét repository và quy trình review.
+Ignore rules reduce accidental commits, yet do not remove files already tracked by Git, do not stop every forced `add`, and do not purge data from history. Combine pre-commit/pre-push checks with repository scanning and review workflows.
 
-### Nếu tổ chức dùng cấu hình được mã hóa
+### If the Organization Uses Encrypted Configuration
 
-Có thể quản lý ciphertext trong repository theo một quy trình đã thiết kế, nhưng khóa giải mã và quyền giải mã phải được tách và kiểm soát. Cần biết ai có thể lấy cả ciphertext lẫn khóa, nơi pipeline tạo plaintext và các artifact sau giải mã.
+Ciphertext may be managed in a repository under a designed workflow, provided decryption keys and decryption permissions are separated and controlled. Know who can obtain both ciphertext and keys, where pipelines produce plaintext, and post-decryption artifacts.
 
-Một file đã mã hóa không làm những bản plaintext trước đây hoặc output sau giải mã biến mất. Không commit khóa giải mã cạnh file rồi coi secret đã được bảo vệ.
+An encrypted file does not erase earlier plaintext copies or post-decryption outputs. Never commit the decryption key beside the file and consider the secret protected.
 
-## 5. Tách build khỏi runtime secret của Keycloak
+## 5. Separate Build from Keycloak Runtime Secrets
 
-Build artifact nên chứa chương trình, provider/theme và những tùy chọn build không nhạy cảm. Mật khẩu database hoặc credential môi trường được cấp khi chạy, theo nguồn cấu hình được hỗ trợ.
+Build artifacts should contain the application, providers/themes, and non-sensitive build options. Database passwords or environment credentials are supplied at runtime via supported configuration sources.
 
-Keycloak lưu build options dưới dạng văn bản rõ và hướng dẫn không đưa dữ liệu nhạy cảm vào build options, kể cả khi giá trị đầu vào đến từ keystore. [Keycloak — Optimized build configuration](https://www.keycloak.org/server/configuration#_creating_an_optimized_keycloak_build).
+Keycloak stores build options in plaintext and advises against placing sensitive data into build options, even when input comes from a keystore. [Keycloak — Optimized build configuration](https://www.keycloak.org/server/configuration#_creating_an_optimized_keycloak_build).
 
-Một pipeline build Keycloak không cần quyền đọc mọi secret production chỉ vì artifact sau này sẽ chạy ở production. Tách quyền build, quyền lấy secret triển khai và quyền thay đổi realm giúp thu hẹp tác động nếu một job bị xâm phạm.
+A Keycloak build pipeline does not need permission to read all production secrets merely because the artifact will later run in production. Separating build permissions, deployment secret-fetch permissions, and realm modification permissions narrows impact if one job is compromised.
 
-### Container image và build cache
+### Container Images and Build Cache
 
-Không đặt secret bằng `ARG`/`ENV` trong Dockerfile hoặc chép credential vào layer rồi xóa ở layer sau. Giá trị có thể còn trong metadata, layer hoặc cache. Docker cung cấp secret mount/SSH mount cho những credential thực sự cần trong một build instruction. [Docker — Build secrets](https://docs.docker.com/build/building/secrets).
+Never pass secrets via `ARG`/`ENV` in a Dockerfile or copy credentials into a layer and delete them in a later layer. Values can linger in metadata, layers, or caches. Docker provides secret mounts/SSH mounts for credentials genuinely needed in a single build instruction. [Docker — Build secrets](https://docs.docker.com/build/building/secrets).
 
-Secret mount không ngăn một lệnh trong build tự in hoặc chép nội dung secret vào đầu ra. Phải kiểm tra lệnh tiêu thụ secret và các file được copy sang final image.
+Secret mounts do not stop a build command from printing or copying secret contents into output. Inspect commands consuming secrets and files copied into the final image.
 
-Nếu build chỉ cần đọc một kho artifact riêng, cấp credential đọc kho đó với phạm vi hẹp. Không cấp credential quản trị Keycloak thay cho credential tải dependency.
+If a build only needs to read a private artifact registry, grant narrowly scoped read credentials for that registry. Never grant Keycloak admin credentials in place of dependency-download credentials.
 
-## 6. Cấp secret đúng phạm vi và đúng thời điểm
+## 6. Supply Secrets with Least Scope and Just-in-Time
 
-Một mô hình tốt tách các nhóm công việc:
+A sound model separates job groups:
 
-| Nhóm công việc | Quyền secret phù hợp |
+| Job Group | Suitable Secret Permissions |
 |---|---|
-| Kiểm tra schema/lint cấu hình | Thường không cần secret thật |
-| Build/test không tích hợp production | Credential thử hoặc quyền đọc artifact cần thiết |
-| Kiểm thử tích hợp staging | Secret staging với phạm vi tương ứng |
-| Triển khai production | Chỉ secret production và quyền triển khai cần thiết |
-| Quản trị realm tự động | Danh tính riêng, quyền tài nguyên đủ cho tác vụ |
-| Bootstrap hoặc recovery | Credential tạm theo quy trình riêng |
+| Config schema/lint checks | Usually needs no real secrets |
+| Build/test without production integration | Test credentials or required artifact read access |
+| Staging integration testing | Scoped staging secrets |
+| Production deployment | Only production secrets and required deploy permissions |
+| Automated realm administration | Dedicated identity with resource permissions sufficient for task |
+| Bootstrap or recovery | Temporary credentials under dedicated workflow |
 
-Cấp secret ở mức job/step hoặc workload nhỏ nhất nền tảng hỗ trợ. Không khai báo toàn bộ secret production ở phạm vi mọi job trong workflow nếu chỉ một bước cần dùng.
+Scope secrets to the smallest job/step or workload supported by the platform. Never expose all production secrets to every job in a workflow if only one step needs them.
 
-Sau khi secret được cấp vào một tiến trình, mọi mã chạy trong phạm vi có thể đọc nó đều trở thành một phần ranh giới tin cậy. Masking không ngăn mã độc gửi secret đến một endpoint ngoài.
+Once a secret enters a process, all code running within readable reach becomes part of the trust boundary. Masking does not stop malicious code from exfiltrating the secret to an external endpoint.
 
-### Danh tính workload và token ngắn hạn
+### Workload Identities and Short-Lived Tokens
 
-Nếu secret manager hoặc hệ thống triển khai hỗ trợ federation với CI, có thể dùng danh tính job để lấy quyền ngắn hạn thay vì lưu một credential dài hạn dùng chung. Trust policy cần ràng buộc đúng issuer, audience, repository/workflow/environment và những claim phù hợp.
+If the secret manager or deployment system supports CI federation, use job identities to obtain short-lived access instead of storing a shared long-lived credential. Trust policies must bind the exact issuer, audience, repository/workflow/environment, and appropriate claims.
 
-GitHub Actions là một ví dụ có hỗ trợ OIDC để workflow trao đổi danh tính với hệ thống đích đã thiết lập trust. Khả năng và claim phải được đối chiếu với cấu hình thực tế. [GitHub Actions — OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect).
+GitHub Actions is one example supporting OIDC for workflows to exchange identities with trust-configured targets. Capabilities and claims must match actual configuration. [GitHub Actions — OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect).
 
-Token OIDC của CI không tự trở thành token quản trị Keycloak. Nếu muốn tích hợp, cần cấu hình xác thực và phân quyền được hỗ trợ ở từng bên; không chỉ bật một quyền workflow rồi mặc định có quyền admin.
+A CI OIDC token does not automatically become a Keycloak admin token. Integration requires configuring supported authentication and authorization on each side; do not just enable a workflow permission and assume admin rights.
 
-## 7. Không để command line và shell tracing làm lộ giá trị
+## 7. Do Not Let Command Lines and Shell Tracing Leak Values
 
-Secret có thể xuất hiện trong log khi shell chạy tracing, công cụ in lệnh hoặc tham số được ghi nhận bởi hệ thống quản lý tiến trình. Quote đúng giúp bảo toàn giá trị nhưng không tự giữ bí mật một tham số đã đưa lên command line.
+Secrets can appear in logs when shells run with tracing enabled, tools echo commands, or arguments are recorded by process managers. Proper quoting preserves values but does not keep an argument secret once placed on the command line.
 
-Ưu tiên cơ chế công cụ hỗ trợ như environment có phạm vi hẹp, stdin, file tạm được bảo vệ hoặc SDK đọc trực tiếp trong bộ nhớ. Mỗi cơ chế vẫn có rủi ro riêng; cần kiểm tra hành vi log và lỗi.
+Prefer tool-supported mechanisms such as narrowly scoped environment variables, stdin, protected temporary files, or in-memory SDK reads. Each mechanism still carries risks; inspect logging and error behaviors.
 
-Ví dụ wrapper runtime Bash chỉ kiểm tra sự tồn tại của secret rồi khởi chạy Keycloak:
+Example Bash runtime wrapper that only verifies secret presence before launching Keycloak:
 
 ```bash
 set +x
@@ -161,152 +161,152 @@ fi
 exec /opt/keycloak/bin/kc.sh start --optimized
 ```
 
-Ví dụ giả định runtime đã cấp `KC_DB_PASSWORD`, artifact và cấu hình khác đã chuẩn bị. Nó không ghi giá trị ra output và không truyền password bằng tham số. Tuy vậy, environment và bộ nhớ tiến trình vẫn cần bảo vệ; `set +x` không kiểm soát được mọi log do công cụ con tạo ra.
+The example assumes runtime supplied `KC_DB_PASSWORD`, and artifacts and other configs are prepared. It prints no values and passes no password via arguments. Still, process environments and memory require protection; `set +x` does not control every log emitted by child tools.
 
-Không dùng các lệnh dump toàn bộ environment, trace HTTP có Authorization header hoặc in command đầy đủ như cách debug mặc định. Khi điều tra, chỉ xuất tập trường không nhạy cảm đã được phép.
+Never run commands dumping the entire environment, HTTP traces with `Authorization` headers, or full commands as default debugging. During investigations, emit only permitted non-sensitive fields.
 
-## 8. API response, output và token phát sinh cũng là secret
+## 8. API Responses, Outputs, and Generated Tokens Are Also Secrets
 
-Một tác vụ tạo client hoặc đổi credential có thể nhận response chứa secret mới. Một tác vụ lấy access token nhận JSON có token. Nếu bước tiếp theo chỉ cần một giá trị, không cần in toàn bộ response lên log để truyền dữ liệu giữa các bước.
+A job creating a client or rotating credentials may receive a response carrying a new secret. A job obtaining an access token receives JSON containing the token. If the next step needs only one value, do not print the entire response to logs to pass data between steps.
 
-Nguyên tắc xử lý:
+Handling principles:
 
-- Parse response trong bộ nhớ hoặc vùng tạm có quyền hẹp.
-- Chuyển giá trị đến kho hoặc tiến trình đích theo cơ chế có kiểm soát.
-- Chỉ log client ID, change ID hoặc kết quả không nhạy cảm cần thiết.
-- Xử lý lỗi mà không đính kèm nguyên request/response có credential.
-- Cấp vòng đời và chính sách thu hồi cho token/secret mới sinh.
+- Parse responses in memory or tightly scoped temporary storage.
+- Transfer values to the target store or process via controlled mechanisms.
+- Log only client IDs, change IDs, or necessary non-sensitive results.
+- Handle errors without attaching raw requests/responses containing credentials.
+- Assign lifecycles and revocation policies to newly generated tokens/secrets.
 
-Các hệ thống output, summary, annotation hoặc thông báo trạng thái của CI không mặc định là secret store. Không đưa token vào output để người vận hành copy, hoặc lưu client secret trong một job summary như kết quả triển khai.
+CI output systems, job summaries, annotations, or status notifications are not secret stores by default. Never print tokens to output for operators to copy, or save client secrets in a job summary as a deployment result.
 
-### Bí mật mới sinh phải được bảo vệ ngay
+### Newly Generated Secrets Must Be Protected Immediately
 
-Một token do job tạo chưa chắc nằm trong danh sách masking của runner. Giá trị Base64, URL-encoded hoặc JWT được ký từ secret cũng có thể là dữ liệu nhạy cảm mới.
+A token created by a job may not be registered in the runner's masking list. Base64, URL-encoded values, or JWTs signed by a secret can also constitute new sensitive data.
 
-Nếu dùng cơ chế đăng ký mask động, thực hiện trước mọi khả năng ghi log và kiểm tra hành vi của nền tảng. Đây là lớp phòng ngừa bổ sung; thiết kế chính vẫn là không in giá trị.
+If using dynamic mask registration, register before any logging is possible and verify platform behavior. This is a defense-in-depth layer; primary design remains never printing values.
 
-## 9. Masking không phải ranh giới bảo mật đầy đủ
+## 9. Masking Is Not a Complete Security Boundary
 
-Masking thường dựa vào nhận dạng giá trị đã đăng ký. Nó có thể không che được một biến đổi, một phần chuỗi, một giá trị mới sinh hoặc một secret nằm trong dữ liệu có cấu trúc theo cách khác.
+Masking typically relies on recognizing registered values. It can miss transformations, substrings, newly generated values, or secrets embedded differently in structured data.
 
-GitHub lưu ý redaction tự động không được bảo đảm khi secret bị biến đổi; JSON/XML/YAML chứa nhiều secret có thể làm giảm hiệu quả khớp giá trị. Tài liệu cũng khuyến nghị kiểm tra cả log thành công và lỗi. [GitHub Actions — Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use).
+GitHub notes that automatic redaction is not guaranteed when secrets are transformed; JSON/XML/YAML holding multiple secrets can degrade matching. The docs also recommend checking both success and failure logs. [GitHub Actions — Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use).
 
-| Biện pháp | Tác dụng | Giới hạn |
+| Control | Effect | Limitation |
 |---|---|---|
-| Mask giá trị đã biết | Giảm khả năng hiện nguyên chuỗi trên log | Không chặn mã đọc hoặc gửi secret ra ngoài |
-| `set +x` | Tắt shell xtrace ở phạm vi shell đó | Công cụ con vẫn có thể tự log |
-| Log field được phép | Giảm dữ liệu đưa ra ngay từ đầu | Cần duy trì schema và kiểm tra nhánh lỗi |
-| Job secret store | Bảo vệ nguồn cấp và quyền truy cập theo nền tảng | Secret đã inject vẫn tồn tại tại runner |
-| Token ngắn hạn | Giảm thời gian sử dụng credential bị sao chép | Vẫn có thể bị lạm dụng trong thời gian còn hiệu lực |
+| Mask known values | Reduces chance of literal string appearing in logs | Does not block code from reading or exfiltrating secrets |
+| `set +x` | Disables shell xtrace within that shell | Child tools can still log independently |
+| Log allowlisted fields | Reduces emitted data from the start | Requires maintaining schemas and checking error branches |
+| Job secret store | Protects source delivery and platform access control | Injected secrets still exist on the runner |
+| Short-lived tokens | Limits usable window of copied credentials | Still abusable while valid |
 
-Không thử khả năng mask bằng cách in secret production. Dùng một giá trị thử không cấp quyền thật trong môi trường kiểm thử để xác minh cơ chế log.
+Never test masking by printing a production secret. Use a non-privileged test string in a test environment to verify logging behavior.
 
-## 10. Artifact, cache và IaC state cần chính sách riêng
+## 10. Artifacts, Caches, and IaC State Need Dedicated Policies
 
-### Artifact và cache
+### Artifacts and Caches
 
-Những file có thể chứa secret gồm cấu hình sau render, realm export, response API, file credential, support bundle, kubeconfig hoặc file kết nối. Không dùng wildcard tải toàn bộ workspace lên artifact vì dễ mang theo các file này.
+Files that can contain secrets include rendered configurations, realm exports, API responses, credential files, support bundles, kubeconfigs, or connection files. Never use wildcards uploading the entire workspace as artifacts, as they easily sweep in such files.
 
-Artifact hợp lệ cần có danh sách file được phép, phân loại dữ liệu, quyền đọc và retention. Cache phục vụ tăng tốc build không phải chỗ giữ credential qua nhiều job hoặc nhiều nhánh.
+Valid artifacts need an explicit allowlist, data classification, read permissions, and retention. Caches meant to speed up builds are not a place to persist credentials across jobs or branches.
 
-Một bước cleanup cuối job không bảo đảm đã xóa bản trong cache, snapshot runner hoặc artifact từng được tải lên. Cần phòng ngừa tạo bản sao và quản trị từng nơi lưu.
+A cleanup step at the end of a job does not guarantee deletion of copies in caches, runner snapshots, or already-uploaded artifacts. Prevent creating unnecessary copies and govern every storage location.
 
-### State và plan của công cụ hạ tầng
+### Infrastructure Tool State and Plans
 
-Một provider quản lý Keycloak có thể nhận hoặc giữ client secret trong state/plan tùy schema và tính năng công cụ. Nhãn `sensitive` có thể che UI/CLI nhưng không tự bảo đảm giá trị không được lưu.
+A provider managing Keycloak may accept or retain client secrets in state/plan files depending on schema and tool capabilities. A `sensitive` label may mask UI/CLI output without preventing the value from being persisted.
 
-Terraform mô tả state và plan có thể chứa dữ liệu nhạy cảm; cần bảo vệ backend, quyền truy cập và dữ liệu trên đĩa. Một số khả năng ephemeral hoặc write-only còn phụ thuộc phiên bản và provider. [Terraform — Manage sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
+Terraform notes that state and plans can contain sensitive data; protect backends, access controls, and data on disk. Some ephemeral or write-only capabilities also depend on versions and providers. [Terraform — Manage sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
 
-Không cam kết “secret không được persist” chỉ từ một flag ở template. Phải kiểm tra file/state thực tế trong môi trường thử và khả năng của provider đang dùng.
+Never promise "secrets are not persisted" based solely on a template flag. Inspect actual state/files in a test environment and verify capabilities of the provider in use.
 
-### Bằng chứng triển khai không cần chứa secret
+### Deployment Evidence Does Not Need Secrets
 
-Có thể lưu artifact digest, revision cấu hình, tên tham chiếu secret, ID phiên bản được phép hiển thị, mã thay đổi và kết quả kiểm thử. Không cần lưu giá trị credential hoặc toàn bộ response token để chứng minh triển khai thành công.
+You can store artifact digests, config revisions, secret reference names, displayable version IDs, change IDs, and test results. Never store credential values or full token responses to prove a deployment succeeded.
 
-## 11. Bảo vệ runner và mã có quyền dùng secret
+## 11. Protect Runners and Code Authorized to Use Secrets
 
-Khi một job có quyền đọc secret, script, action, plugin, dependency hook và runner chạy trong phạm vi đó đều cần được xem xét. Một action in log sạch vẫn có thể gửi secret ra ngoài qua mạng.
+When a job has permission to read secrets, all scripts, actions, plugins, dependency hooks, and runners executing in that scope must be scrutinized. An action that prints clean logs can still send secrets out over the network.
 
-Thiết kế cần:
+Design requires:
 
-- Tách job xử lý mã không tin cậy khỏi job có credential production.
-- Review thay đổi workflow và script triển khai như thay đổi có quyền cao.
-- Khóa phiên bản dependency/action theo định danh phù hợp, kiểm tra nguồn và phạm vi quyền.
-- Giới hạn repository/environment có thể yêu cầu secret.
-- Hạn chế egress của runner theo nhu cầu triển khai nếu hạ tầng hỗ trợ.
-- Kiểm soát runner tự quản, workspace và credential còn sót giữa các job.
+- Separating jobs running untrusted code from jobs holding production credentials.
+- Reviewing workflow and deployment script changes as high-privilege changes.
+- Pinning dependencies/actions by suitable identifiers, verifying provenance and permission scope.
+- Restricting repositories/environments allowed to request secrets.
+- Restricting runner egress to deployment needs if infrastructure supports it.
+- Controlling self-hosted runners, workspaces, and leftover credentials between jobs.
 
-Không chạy mã từ pull request chưa được tin cậy trong một context có secret production chỉ để thuận tiện kiểm thử. Việc một event chạy theo quyền cao hoặc một job được phép checkout mã không tự chứng minh mã đó an toàn.
+Never run code from untrusted pull requests inside a context carrying production secrets merely for testing convenience. An event running with elevated rights or a job permitted to check out code does not prove the code is safe.
 
-### Credential quản trị riêng cho automation
+### Dedicated Admin Credentials for Automation
 
-Automation cần một danh tính riêng với quyền đủ cho nhiệm vụ, tách theo môi trường. Không dùng tài khoản quản trị cá nhân hoặc một credential master realm toàn quyền cho mọi pipeline.
+Automation needs a dedicated identity with permissions scoped to its task, separated per environment. Never use personal admin accounts or a single full-privilege master-realm credential across every pipeline.
 
-Với mỗi credential, ghi chủ sở hữu, mục đích, tài nguyên được quản lý, thời hạn và quy trình thu hồi. Nếu một job chỉ cập nhật client thử ở staging, quyền đó không nên đồng thời cho phép thay authentication flow production.
+For each credential, record owner, purpose, managed resources, expiration, and revocation workflow. If a job only updates a test client in staging, those permissions must never also allow altering production authentication flows.
 
-## 12. Credential bootstrap và recovery phải có vòng đời ngắn
+## 12. Bootstrap and Recovery Credentials Must Have Short Lifecycles
 
-Keycloak có các phương thức tạo tài khoản admin tạm để bootstrap hoặc recovery. Tài liệu xác định các tài khoản này chỉ cần tồn tại trong thời gian cần thiết và phải được xóa thủ công sau khi có quyền quản trị an toàn hơn. Các biến bootstrap lúc startup không phải cơ chế đổi lại password của tài khoản đã có trên mọi lần restart. [Keycloak — Bootstrapping and recovering admin access](https://www.keycloak.org/server/bootstrap-admin-recovery).
+Keycloak provides methods to create temporary admin accounts for bootstrapping or recovery. Documentation states these accounts should exist only as long as needed and be deleted manually once safer administrative access is established. Startup bootstrap variables are not a mechanism to reset existing account passwords on every restart. [Keycloak — Bootstrapping and recovering admin access](https://www.keycloak.org/server/bootstrap-admin-recovery).
 
-Với pipeline bootstrap:
+For bootstrap pipelines:
 
-1. Tạo/cấp credential tạm qua nguồn được quản trị.
-2. Chỉ cho job đúng mục đích lấy giá trị.
-3. Thiết lập quyền quản trị lâu dài theo quy trình đã chọn.
-4. Xác minh truy cập quản trị mới.
-5. Xóa tài khoản tạm và thu hồi nguồn cấp không còn cần.
-6. Giữ audit không chứa credential.
+1. Create/supply temporary credentials via a managed source.
+2. Allow only the designated job to fetch the value.
+3. Establish long-term admin permissions per chosen workflow.
+4. Verify new administrative access.
+5. Delete the temporary account and revoke the unneeded provisioning source.
+6. Keep credential-free audit logs.
 
-Không để password bootstrap trong manifest vì “chỉ dùng một lần”. Giá trị và tài khoản có thể còn tồn tại lâu hơn dự kiến nếu bước cuối chưa được thực hiện hoặc job bị lỗi giữa chừng.
+Never leave bootstrap passwords in manifests because they are "one-time only." Values and accounts can persist far longer than expected if the final step is skipped or the job fails midway.
 
-## 13. Kiểm thử để tìm rò rỉ ở cả nhánh thành công và lỗi
+## 13. Test for Leaks on Both Success and Failure Paths
 
-Dùng secret thử không truy cập dữ liệu thật, có định dạng đủ giống cách pipeline xử lý. Sau mỗi tình huống, kiểm tra nơi lưu dữ liệu bằng công cụ chạy trong vùng có quyền phù hợp; kết quả báo cáo không được in lại giá trị phát hiện.
+Use dummy test secrets without real data access, formatted realistically enough to exercise pipeline handling. After each scenario, inspect storage locations using tools running in an appropriately privileged scope; reports must not reprint discovered values.
 
-| Tình huống thử | Nơi cần kiểm tra |
+| Test Scenario | Where to Inspect |
 |---|---|
-| Job thành công | Log, summary, artifact, file render và cache |
-| Secret bị thiếu | Thông báo lỗi chỉ nêu thiếu trường, không dump môi trường |
-| API trả lỗi | Request/response debug không chứa token, password hoặc header Authorization |
-| Response sai định dạng | Parser không in nguyên body nhạy cảm khi lỗi |
-| Công cụ bị timeout | File tạm, crash dump và output vẫn được bảo vệ |
-| Secret có ký tự đặc biệt | Không bị biến đổi, cắt dòng hoặc xuất hiện qua shell expansion |
-| Credential mới được tạo | Không lọt qua output giữa các step hoặc artifact |
-| Cleanup không chạy vì job bị kill | Runner/workspace còn lại không để lộ dữ liệu ngoài phạm vi |
+| Successful job | Logs, summaries, artifacts, rendered files, and caches |
+| Missing secret | Error message only states missing field, without dumping environment |
+| API returns error | Debug requests/responses contain no tokens, passwords, or Authorization headers |
+| Malformed response | Parser does not print raw sensitive body on failure |
+| Tool times out | Temporary files, crash dumps, and outputs remain protected |
+| Secret with special characters | Not mutated, truncated on newlines, or exposed via shell expansion |
+| Newly created credential | Does not leak through inter-step outputs or artifacts |
+| Cleanup skipped due to killed job | Leftover runner/workspace exposes no out-of-scope data |
 
-Quét repository cần bao phủ lịch sử theo mục đích kiểm tra; quét artifact cần nhìn artifact cuối được chia sẻ. Không chỉ quét template chưa được render.
+Repository scanning must cover history per audit objectives; artifact scanning must inspect final shared artifacts. Do not scan only unrendered templates.
 
-Secret scanner có thể không nhận ra một client secret dạng ngẫu nhiên hoặc dữ liệu có tên field tùy chỉnh. Kết hợp kiểm tra schema, policy và rà soát đường dữ liệu. Bản thân scanner cũng phải được cấu hình để không đưa secret tìm thấy lên log/report không được bảo vệ.
+Secret scanners may miss randomized client secrets or fields with custom names. Combine schema checks, policies, and data-path reviews. Scanners themselves must be configured not to emit discovered secrets into unprotected logs/reports.
 
-## 14. Nếu secret đã xuất hiện trong repository hoặc output
+## 14. If a Secret Appeared in Repositories or Outputs
 
-Hạn chế tiếp tục truy cập và phát tán, đồng thời xác định credential đã lộ để thu hồi hoặc xoay. Không coi xóa một dòng log hoặc tạo commit xóa file là đã làm giá trị cũ mất tác dụng.
+Limit ongoing access and spread, while identifying the exposed credential to revoke or rotate it. Never treat deleting a log line or committing a file deletion as invalidating the old value.
 
-Các bước ứng phó cần xem xét:
+Response steps to consider:
 
-1. Xác định secret, môi trường, phạm vi quyền và thời gian còn hiệu lực.
-2. Thu hồi hoặc cấp lại credential theo thứ tự bảo đảm kiểm soát và phục hồi dịch vụ.
-3. Cập nhật nơi tiêu thụ, xác nhận giá trị cũ không còn dùng được theo cơ chế liên quan.
-4. Tìm bản sao trong history, artifact, cache, registry, runner và hệ thống hỗ trợ.
-5. Giới hạn hoặc xóa dữ liệu lộ tại các nơi có quyền quản lý, bảo quản bằng chứng theo phạm vi cần thiết.
-6. Kiểm tra log truy cập và thay đổi trái phép có thể xảy ra.
-7. Sửa đường phát tán và kiểm thử lại trước khi dùng credential mới.
+1. Identify the secret, environment, permission scope, and remaining validity window.
+2. Revoke or reissue credentials in an order ensuring control and service recovery.
+3. Update consumers, confirming the old value is rejected by the relevant mechanism.
+4. Locate copies in history, artifacts, caches, registries, runners, and support systems.
+5. Restrict or purge exposed data where manageable, preserving needed evidence within scope.
+6. Inspect access logs and possible unauthorized changes.
+7. Fix the leakage vector and re-test before using the new credential.
 
-Token đã cấp, phiên đã tồn tại và private key bị lộ có thể cần biện pháp riêng. Đổi client secret không tự thu hồi mọi access token trước đó; cập nhật URL hoặc xóa log cũng không lấy lại dữ liệu đã bị sao chép.
+Issued tokens, existing sessions, and leaked private keys may require separate remedies. Rotating a client secret does not automatically revoke all prior access tokens; updating URLs or deleting logs does not recall already-copied data.
 
-Nếu phải làm sạch lịch sử Git, cần phối hợp các clone, branch, tag và dịch vụ lưu trữ. GitHub hướng dẫn ưu tiên thu hồi/xoay secret trước; xóa lịch sử không thể thu hồi bản sao mà bên khác đã lấy. [GitHub Docs — Removing sensitive data](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
+If Git history must be cleaned, coordinate across clones, branches, tags, and hosting services. GitHub advises revoking/rotating secrets first; rewriting history cannot revoke copies others already fetched. [GitHub Docs — Removing sensitive data](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
 
-## 15. Tiêu chí chấp nhận một đường triển khai
+## 15. Acceptance Criteria for a Deployment Path
 
-Một pipeline quản trị hoặc triển khai Keycloak cần chứng minh:
+A Keycloak administration or deployment pipeline must prove:
 
-- Repository chỉ có cấu trúc, giá trị không nhạy cảm và tham chiếu được phép.
-- Build không cần hoặc không nhận secret production ngoài nhu cầu có chủ đích.
-- Secret được cấp đúng môi trường, đúng job và đúng danh tính có quyền hẹp.
-- Command line, shell trace, HTTP debug và lỗi không phát giá trị ra output.
-- Secret mới sinh được xử lý với cùng mức bảo vệ như secret đầu vào.
-- Artifact/cache/image/state có quyền, retention và phạm vi dữ liệu rõ ràng.
-- Mã và runner có quyền đọc secret được bảo vệ trước mã không tin cậy.
-- Có kiểm thử nhánh lỗi và quy trình thu hồi đã được kiểm chứng.
+- The repository contains only structure, non-sensitive values, and permitted references.
+- Builds do not require or receive production secrets unnecessarily.
+- Secrets are supplied to the right environment, right job, and narrowly scoped identity.
+- Command lines, shell traces, HTTP debug, and errors emit no values to output.
+- Newly generated secrets receive the same protection level as input secrets.
+- Artifacts/caches/images/state have clear permissions, retention, and data scope.
+- Code and runners authorized to read secrets are isolated from untrusted code.
+- Failure-path tests and verified revocation procedures are in place.
 
-Giữ bí mật ngoài kho cấu hình và output CI/CD là kiểm soát toàn bộ đường dữ liệu, từ nguồn cấp đến nơi sử dụng và các bản sao trung gian. Khi pipeline chỉ xuất bằng chứng cần thiết và giá trị secret chỉ đến đúng tiến trình cần nó, tự động hóa Keycloak vẫn có thể tái lập, kiểm tra và vận hành mà không biến log hay artifact thành kho credential ngoài ý muốn.
+Keeping secrets out of configuration repositories and CI/CD outputs means controlling the entire data path, from provisioning source to point of consumption and intermediate copies. When pipelines emit only necessary evidence and secret values reach only the processes that need them, Keycloak automation remains reproducible, auditable, and operable without turning logs or artifacts into unintended credential stores.

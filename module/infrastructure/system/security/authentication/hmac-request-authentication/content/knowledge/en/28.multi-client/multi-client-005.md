@@ -1,8 +1,8 @@
-# Rate limit theo client trong hệ thống xác thực HTTP request bằng HMAC
+# Per-Client Rate Limiting in HMAC HTTP Request Authentication
 
-## 1. Bối cảnh: nhiều client cùng sử dụng một API HMAC
+## 1. Context: multiple clients sharing one HMAC API
 
-Giả sử API nhận lệnh tạo đơn hàng từ ba đối tác:
+Suppose an API accepts order-creation commands from three partners:
 
 ```text
 Client A (merchant-a) -- K1 / Key ID A1 --+
@@ -15,44 +15,44 @@ Client C (merchant-c) -- K4 / Key ID C1 --+    HMAC Verifier
                                                Business API
 ```
 
-Client A có thể có **hai credential đang được chấp nhận** trong đợt xoay khóa. B và C là hai client độc lập. Nếu A gửi hàng nghìn request/giây, hệ thống cần bảo vệ tài nguyên mà **không vô tình lấy hết ngân sách của B và C**. Đồng thời, attacker có thể gửi hàng triệu request chứa Key ID hợp lệ nhưng **HMAC sai** để tiêu tốn CPU trước khi hệ thống biết caller thực sự là ai.
+Client A may hold **two simultaneously accepted credentials** during a key rotation. B and C are independent clients. If A sends thousands of requests per second, the system must protect resources **without accidentally draining B's and C's budgets**. At the same time, an attacker could send millions of requests carrying a valid Key ID with a **bad HMAC** to burn CPU before the system even knows who the real caller is.
 
-**Rate limit theo client** là cơ chế giới hạn tần suất hoặc chi phí request dựa trên **danh tính client đã được server xác minh**, theo một quota và khoảng thời gian/cơ chế tích lũy được công bố. Trong mô hình HMAC, điều quan trọng không chỉ là chọn token bucket hay sliding window, mà còn là chọn **đúng thời điểm nhận dạng client**, **đúng khóa phân vùng quota** và **đúng phạm vi nhiều server/region**.
+**Per-client rate limiting** is the mechanism for limiting request frequency or cost based on the **server-verified client identity**, according to a published quota and time window or accumulation mechanism. In an HMAC model, what matters is not merely picking token bucket vs. sliding window, but choosing the **right moment to identify the client**, the **right quota partition key**, and the **right scope across servers/regions**.
 
-Bài **Rate limit theo client** thuộc chương **Multi-client** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Phạm vi module là thiết kế xác thực HTTP request bằng **HMAC với shared secret**, ký canonical request gồm phương thức, URI, signed headers và/hoặc body; thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**. Bài này kết nối rate limiting với chuỗi kiểm tra đó, thay vì coi rate limit là một bộ đếm độc lập.
+The lesson **Per-client rate limiting** belongs to the **Multi-client** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module's scope is designing HTTP request authentication using **HMAC with a shared secret**, signing a canonical request consisting of method, URI, signed headers, and/or body; practicing signature verification, replay protection with timestamps/nonces, key rotation management, proxy/gateway testing, and distinguishing **authentication** from **authorization**. This lesson connects rate limiting into that verification pipeline rather than treating rate limiting as an isolated counter.
 
-### Mục tiêu học tập
+### Learning objectives
 
-- Phân biệt **rate limit**, **quota dài hạn**, **concurrency limit**, **replay protection** và **idempotency**.
-- Chỉ định quota bằng **verified client/principal ID từ server-side credential registry**, không tin Key ID hoặc `X-Client-Id` chưa được xác thực.
-- Thiết kế **hai tầng bảo vệ**: chống flood trước authentication và rate limit theo identity **sau HMAC verification**.
-- Hiểu token bucket, refill, burst, cửa sổ thời gian, request cost, key rotation, phân cấp quota và công bằng giữa các client.
-- Thiết kế atomic/shared limiter ở nhiều JVM, nhiều region; xử lý sự cố, TTL, eviction và traffic vượt ngân sách.
-- Xác định semantics của HTTP `429`, `Retry-After`, retry với timestamp/nonce/chữ ký HMAC mới và idempotency key ổn định.
-- Thực hành ví dụ Java 17 và ma trận kiểm thử tích hợp gateway, timeout, concurrency, rotation và authorization.
+- Distinguish **rate limits**, **long-term quotas**, **concurrency limits**, **replay protection**, and **idempotency**.
+- Assign quotas using the **verified client/principal ID from the server-side credential registry**, never trusting an unverified Key ID or `X-Client-Id`.
+- Design a **two-tier defense**: pre-authentication flood protection and **post-HMAC-verification** identity-based rate limiting.
+- Understand token buckets, refills, bursts, time windows, request costs, key rotation, quota hierarchies, and cross-client fairness.
+- Design atomic/shared limiters across multiple JVMs and regions; handle outages, TTLs, evictions, and over-budget traffic.
+- Define semantics for HTTP `429`, `Retry-After`, retries with fresh timestamp/nonce/HMAC signature, and a stable idempotency key.
+- Practice a Java 17 example and an integration test matrix covering gateways, timeouts, concurrency, rotation, and authorization.
 
-## 2. Rate limit không phải authentication, authorization hay anti-replay
+## 2. Rate limiting is not authentication, authorization, or anti-replay
 
-| Cơ chế | Câu hỏi nó giải quyết | Đơn vị/cơ sở |
+| Mechanism | Question it answers | Unit / basis |
 | --- | --- | --- |
-| **HMAC authentication** | Caller có biết shared secret tương ứng với credential hợp lệ, và signed request có còn nguyên vẹn không? | Exact Key ID → secret + canonical bytes + MAC. |
-| **Credential lifecycle** | Credential có ACTIVE, đúng audience/route/version, chưa revoke/suspend/expire không? | Credential registry phía server. |
-| **Timestamp + nonce** | Signed HTTP attempt có còn mới và chưa được chấp nhận trước đó không? | Cửa sổ thời gian và replay cache nguyên tử theo credential/nonce. |
-| **Authorization** | Verified principal có quyền làm thao tác trên tài nguyên cụ thể không? | Principal, role/scope, resource ownership và policy hiện hành. |
-| **Rate limit theo client** | Client đã xác minh được phép tiêu thụ bao nhiêu tài nguyên trong một khoảng thời gian? | Verified client ID, operation/cost và quota policy. |
-| **Idempotency** | Nhiều HTTP attempts cùng một ý định nghiệp vụ có tạo side effect lặp không? | Verified principal + logical operation + idempotency key/fingerprint. |
-| **Concurrency limit** | Một client được có bao nhiêu request hoặc job **đồng thời đang xử lý**? | Số slot/lease active, có giải phóng khi hoàn tất. |
-| **Quota dài hạn** | Một client được gọi tối đa bao nhiêu lần/ngày hoặc sử dụng bao nhiêu đơn vị/tháng? | Billing/usage period, ledger hoặc counter bền vững. |
+| **HMAC authentication** | Does the caller know the shared secret matching a valid credential, and is the signed request intact? | Exact Key ID → secret + canonical bytes + MAC. |
+| **Credential lifecycle** | Is the credential ACTIVE, valid for audience/route/version, and neither revoked/suspended/expired? | Server-side credential registry. |
+| **Timestamp + nonce** | Is the signed HTTP attempt still fresh and not previously admitted? | Time window and atomic replay cache per credential/nonce. |
+| **Authorization** | Does the verified principal have permission for the operation on the specific resource? | Principal, role/scope, resource ownership, and active policy. |
+| **Per-client rate limit** | How many resources may a verified client consume within a time interval? | Verified client ID, operation/cost, and quota policy. |
+| **Idempotency** | Do multiple HTTP attempts for the same business intent produce duplicate side effects? | Verified principal + logical operation + idempotency key/fingerprint. |
+| **Concurrency limit** | How many requests or jobs may a client have **in flight simultaneously**? | Active slots/leases, released upon completion. |
+| **Long-term quota** | How many calls per day or units per month may a client consume? | Billing/usage period, durable ledger or counter. |
 
-Một request có thể có HMAC **đúng**, timestamp **mới**, nonce **chưa dùng**, quyền **đầy đủ**, nhưng vẫn bị từ chối **`429 Too Many Requests`** vì client đã dùng hết rate budget. Ngược lại, request HMAC **sai** không trở thành authenticated chỉ vì token bucket còn đầy.
+A request can have a **valid HMAC**, **fresh timestamp**, **unused nonce**, and **full permissions**, yet still be rejected with **`429 Too Many Requests`** because the client exhausted its rate budget. Conversely, a request with a **bad HMAC** does not become authenticated merely because the token bucket still has capacity.
 
-**Không dùng rate limiter để thay replay cache.** Giả sử client bị giới hạn 100 request/giây. Kẻ tấn công phát lại một request thanh toán hợp lệ một lần vẫn có thể gây trùng nghiệp vụ nếu nonce/idempotency bị bỏ qua. Rate limiter đếm tốc độ, **không xác nhận nonce chưa từng sử dụng**.
+**Never use a rate limiter to replace a replay cache.** Suppose a client is limited to 100 requests/second. An attacker replaying a valid payment request once can still cause duplicate business effects if nonces/idempotency are skipped. A rate limiter counts rate; it **does not verify a nonce has never been used**.
 
-## 3. “Client” là danh tính nào khi có nhiều khóa?
+## 3. Which identity is “Client” when there are multiple keys?
 
-Trong mô hình HMAC, `X-Key-Id` là **lookup hint công khai**; nó giúp server tìm đúng shared secret. Một `clientId` dùng làm khóa quota phải được xác định **sau khi** server kiểm tra credential, chữ ký và policy.
+In HMAC, `X-Key-Id` is a **public lookup hint**; it helps the server locate the right shared secret. The `clientId` used as the quota key must be determined **only after** the server verifies the credential, signature, and policy.
 
-Ví dụ registry:
+Example registry:
 
 ```text
 Credential A1:
@@ -65,7 +65,7 @@ Credential A2:
   keyId: kid_a2
   principalId: merchant-a
   verifiedClientId: integration-merchant-a
-  state: ACTIVE  # đang rotation
+  state: ACTIVE  # rotating
 
 Credential B1:
   keyId: kid_b1
@@ -74,113 +74,113 @@ Credential B1:
   state: ACTIVE
 ```
 
-Các chuỗi `kid_a1` ở đây là **nhãn sơ đồ**, không phải chuỗi đúng grammar Key ID của ví dụ Java ở phần dưới.
+The strings `kid_a1` here are **diagram labels**, not strings conforming to the Key ID grammar of the Java example below.
 
-Nếu mục tiêu là quota **theo logical client**, hai Key IDs A1/A2 phải dùng **cùng bucket**:
+If the goal is a quota **per logical client**, Key IDs A1 and A2 must share **the same bucket**:
 
 ```text
 rate:v1:integration-merchant-a:POST:/v1/orders
 ```
 
-Nếu dùng `rate:v1:<X-Key-Id>`, A có thể **nhân đôi ngân sách** khi rotate sang A2 hoặc phát hành thêm credential. Việc dùng Key ID làm quota namespace đôi khi là chủ ý (quota riêng từng API key), nhưng phải nêu rõ đó là **per-credential limit**, không phải **per-client limit**.
+If using `rate:v1:<X-Key-Id>`, A could **double its budget** by rotating to A2 or provisioning extra credentials. Keying a quota namespace by Key ID is sometimes intentional (a per-API-key limit), yet must be explicitly documented as a **per-credential limit**, not a **per-client limit**.
 
-### Phân biệt principal, client, tenant và credential
+### Distinguishing principal, client, tenant, and credential
 
-| Định danh | Nguồn đáng tin | Khi nào đưa vào rate key? |
+| Identifier | Trusted source | When to include in rate key? |
 | --- | --- | --- |
-| **Key ID** | Header chưa xác thực; chỉ trở thành exact credential sau lookup/MAC. | Khi API contract chủ ý giới hạn **theo từng credential**. |
-| **Verified client ID** | Metadata server gắn với credential sau khi HMAC hợp lệ. | Mặc định phù hợp cho **rate limit theo client**. |
-| **Verified principal ID** | Principal/identity được credential store xác nhận. | Khi nhiều integrations cùng thuộc một caller và cần chung ngân sách. |
-| **Verified tenant/account ID** | Server-side tenant mapping và policy; không tin chuỗi tự khai. | Cho quota phân cấp toàn tenant, song song quota từng integration. |
-| **Source IP** | Remote peer hoặc forwarding chain chỉ từ trusted ingress. | Thích hợp **tầng pre-auth**/network abuse; không thay thế client identity. |
-| **Route/operation** | Route do ingress/backend xác định đáng tin. | Dùng cho ngân sách riêng theo endpoint hoặc weighted cost. |
+| **Key ID** | Unverified header; becomes an exact credential only after lookup/MAC. | When the API contract intentionally limits **per credential**. |
+| **Verified client ID** | Server metadata bound to the credential after valid HMAC. | Default choice for **per-client rate limiting**. |
+| **Verified principal ID** | Principal/identity confirmed by the credential store. | When multiple integrations belong to one caller and must share a budget. |
+| **Verified tenant/account ID** | Server-side tenant mapping and policy; never trust self-asserted strings. | For tenant-wide hierarchical quotas alongside per-integration quotas. |
+| **Source IP** | Remote peer or forwarding chain strictly from trusted ingress. | Suitable for **pre-auth**/network abuse tier; never replaces client identity. |
+| **Route/operation** | Route reliably resolved by ingress/backend. | Used for per-endpoint budgets or weighted costs. |
 
-**Không tự dùng** `X-Client-Id: merchant-b`, `X-Tenant: premium` hay `X-Rate-Plan: unlimited` từ request để cấp quota: attacker có thể sửa chúng. Kể cả khi field được HMAC ký, giá trị do client khai **chỉ đáng tin nếu chính sách server ràng buộc nó với credential đã xác minh**.
+**Never directly trust** `X-Client-Id: merchant-b`, `X-Tenant: premium`, or `X-Rate-Plan: unlimited` from the request to assign quotas: attackers can alter them. Even when a field is HMAC-signed, a client-supplied value is **only trusted if server policy binds it to the verified credential**.
 
-## 4. Hai tầng rate limiting: trước và sau xác thực
+## 4. Two tiers of rate limiting: pre-auth and post-auth
 
-Nếu đợi đến lúc hoàn tất HMAC mới kiểm soát mọi lưu lượng, attacker có thể khai hàng triệu Key IDs ngẫu nhiên để gây quá tải parser, credential store, SHA-256 body hashing, HMAC và replay cache. Nhưng nếu đếm ngay theo Key ID **trước khi MAC khớp**, attacker có thể gửi request sai HMAC dùng Key ID của merchant B để **chiếm quota của B**.
+If traffic is controlled only after completing HMAC verification, an attacker can claim millions of random Key IDs to overload parsers, the credential store, SHA-256 body hashing, HMAC computation, and the replay cache. Yet if counting by Key ID **before the MAC matches**, an attacker can send bad-HMAC requests with merchant B's Key ID to **drain B's quota**.
 
-Giải pháp là **hai tầng với hai nguồn identity khác nhau**:
+The solution is **two tiers using two distinct identity sources**:
 
 ```mermaid
 flowchart TD
     A["Network / HTTP ingress"] --> B["Cheap pre-auth admission: IP, connection, global caps"]
     B --> C{"Pre-auth capacity available?"}
-    C -->|Không| R0["Drop / overload policy; KHÔNG gọi HMAC"]
-    C -->|Có| D["Bounded parse + credential lookup + status"]
+    C -->|No| R0["Drop / overload policy; DO NOT invoke HMAC"]
+    C -->|Yes| D["Bounded parse + credential lookup + status"]
     D --> E["Verify HMAC, timestamp, nonce atomically"]
     E --> F{"Authentication passed?"}
-    F -->|Không| R1["401 / 400 / 503 theo nguyên nhân"]
-    F -->|Có| G["Verified clientId + principalId"]
+    F -->|No| R1["401 / 400 / 503 depending on cause"]
+    F -->|Yes| G["Verified clientId + principalId"]
     G --> H["Authorization / scope policy"]
     H --> I{"Authorized?"}
-    I -->|Không| R2["403 / policy denial"]
-    I -->|Có| J["Atomic per-client rate limit admission"]
+    I -->|No| R2["403 / policy denial"]
+    I -->|Yes| J["Atomic per-client rate limit admission"]
     J --> K{"Budget available?"}
-    K -->|Không| R3["429 + Retry-After; no business effect"]
-    K -->|Có| L["Idempotency + business transaction"]
+    K -->|No| R3["429 + Retry-After; no business effect"]
+    K -->|Yes| L["Idempotency + business transaction"]
 ```
 
-### Tầng 1: pre-auth protection
+### Tier 1: pre-auth protection
 
-Đặt **giới hạn sơ bộ** theo những tín hiệu sẵn có trước khi xác minh caller: số kết nối/IP, tốc độ request/IP, kích thước headers/body, global CPU budget, lookup/timeouts, body streaming limits và edge DoS protection. Dùng IP đúng trust boundary: `X-Forwarded-For` do Internet tự khai có thể bị spoof nếu gateway không strip và xác lập chain tin cậy.
+Place **coarse limits** on signals available before verifying the caller: connections per IP, request rate per IP, header/body sizes, global CPU budget, lookup timeouts, body streaming limits, and edge DoS protection. Use IP across the proper trust boundary: Internet-supplied `X-Forwarded-For` can be spoofed unless the gateway strips it and establishes a trusted chain.
 
-**Lưu ý công bằng:** nhiều client hợp pháp có thể nằm sau **cùng NAT, proxy hoặc mobile network**. IP limit quá chặt có thể khóa cả nhóm; pre-auth policy phải là lớp chống abuse có capacity hợp lý, không thay thế identity-aware quota.
+**Fairness note:** multiple legitimate clients may sit behind the **same NAT, proxy, or mobile network**. Overly tight IP limits can lock out the whole group; pre-auth policy should act as an anti-abuse layer with reasonable capacity, not a replacement for identity-aware quotas.
 
-### Tầng 2: post-auth per-client budget
+### Tier 2: post-auth per-client budget
 
-Chỉ sau khi credential/MAC/freshness/nonce đạt, verifier mới trả **`VerifiedClient`** chứa `clientId`, `principalId` và scope do registry xác định. Rate limiter tiêu thụ budget theo identity đó và operation, độc lập với Key ID hiện tại. Request MAC sai **không được trừ token ngân sách của merchant có Key ID bị giả mạo**.
+Only after credential/MAC/freshness/nonce pass does the verifier emit **`VerifiedClient`** containing registry-verified `clientId`, `principalId`, and scopes. The rate limiter deducts budget by that identity and operation, independent of the current Key ID. Bad-MAC requests **must never deduct tokens from the budget of a merchant whose Key ID was spoofed**.
 
-Ở một số hệ thống, **authorization và rate limiting có thể đổi thứ tự** theo threat model. Ví dụ đếm mọi authenticated requests (kể cả unauthorized) vào budget riêng để chống brute-force business IDs. Bài chọn **authorization trước per-client business budget**, nhưng vẫn có pre-auth protection và có thể có **authenticated-abuse limiter** riêng cho request thiếu quyền. Quan trọng là mô tả rõ loại request nào được tính vào budget nào.
+In some systems, **authorization and rate limiting may swap order** based on the threat model—for instance, counting all authenticated requests (including unauthorized ones) in a separate budget to curb brute-forcing business IDs. This lesson places **authorization before per-client business budgets**, while keeping pre-auth protection and optionally a separate **authenticated-abuse limiter** for unauthorized requests. What matters is stating clearly which request types charge which budget.
 
-## 5. Rate limiting theo client và key rotation
+## 5. Per-client rate limiting and key rotation
 
-Trong thời gian xoay secret, `merchant-a` có credential ID1/K1 và ID2/K2 cùng được phép. Client có thể đổi key giữa hai HTTP attempts:
+During secret rotation, `merchant-a` has both credentials ID1/K1 and ID2/K2 allowed. The client may switch keys between two HTTP attempts:
 
 ```text
 Attempt #1: X-Key-Id=ID1, HMAC(K1, ...), verifiedClient=merchant-a
 Attempt #2: X-Key-Id=ID2, HMAC(K2, ...), verifiedClient=merchant-a
 ```
 
-Nếu bucket key theo **`verifiedClient=merchant-a`**, cả hai request tiêu thụ **cùng budget**. Nếu bucket theo Key ID thì có hai ngân sách, và merchant có thể vượt rate limit đã công bố chỉ bằng cách tạo nhiều API keys.
+If the bucket keys on **`verifiedClient=merchant-a`**, both requests consume from **the same budget**. If keyed by Key ID, there are two budgets, letting a merchant exceed its published rate limit simply by creating multiple API keys.
 
-API có thể cố ý cấp quota per-credential để cách ly workloads độc lập. Khi đó nên có **hai giới hạn**: bucket riêng cho credential và bucket tổng cho verified client/tenant. Không để vòng rotation vô tình tăng quota chung của khách hàng.
+An API may deliberately assign per-credential quotas to isolate independent workloads. In that case, enforce **two limits**: a per-credential bucket and an overall verified client/tenant bucket. Never let key rotation accidentally expand a customer's total quota.
 
-### Suspension/revocation và quota
+### Suspension/revocation and quotas
 
-- Credential **SUSPENDED/REVOKED** phải bị authentication reject, **không** được qua rate limiter chỉ vì quota còn token.
-- Resume credential **không tự tạo lại một bucket client mới** nếu client identity không đổi.
-- Rotation sang ID2 **không reset client quota** hoặc business idempotency state.
-- Nếu account-level suspension được áp dụng, phải có **policy gate của principal/tenant**; rate limiter không thay việc chặn access.
-- Đổi plan/quota phải đến từ **server-side configuration được phê duyệt**, có version và audit, không từ header client.
+- **SUSPENDED/REVOKED** credentials must be rejected at authentication, **never** allowed past the rate limiter just because quota tokens remain.
+- Resuming a credential **does not automatically grant a fresh client bucket** if the client identity is unchanged.
+- Rotating to ID2 **does not reset client quotas** or business idempotency state.
+- When account-level suspension applies, enforce a **principal/tenant policy gate**; rate limiters do not replace access revocation.
+- Plan/quota changes must come from **approved server-side configuration**, versioned and audited, never from client headers.
 
-## 6. Chính sách quota: scope, rate, burst và cost
+## 6. Quota policy: scope, rate, burst, and cost
 
-Một quota cần được mô tả bằng ít nhất năm thuộc tính: **subject (ai)**, **operation (làm gì)**, **rate (tốc độ bền vững)**, **burst capacity (đột biến ngắn hạn)** và **cost (mức tiêu thụ của mỗi attempt)**. Ngoài ra còn có **thời hạn hiệu lực, version chính sách và vùng áp dụng**.
+A quota needs at least five attributes: **subject (who)**, **operation (what)**, **rate (sustained pace)**, **burst capacity (short-term spikes)**, and **cost (consumption per attempt)**. It also has **effective validity, policy version, and enforcement scope**.
 
-Ví dụ chính sách của API:
+Example API policy:
 
-| Scope kiểm tra | Rate | Burst | Ý nghĩa |
+| Check scope | Rate | Burst | Meaning |
 | --- | ---: | ---: | --- |
-| Toàn hệ thống | 2.000 request/s | 4.000 | Bảo vệ năng lực chung, không thay per-client fairness. |
-| Tenant merchant-a | 100 tokens/s | 200 | Tất cả integrations thuộc tenant dùng chung ngân sách. |
-| Client integration-a | 10 tokens/s | 20 | Một client không chiếm hết tài nguyên của tenant. |
-| Client integration-b | 5 tokens/s | 10 | Integration khác trong tenant có chính sách riêng. |
-| Client integration-a, `POST /v1/payments` | 2 tokens/s | 3 | Lệnh tài chính bị giới hạn riêng. |
-| Pre-auth ingress theo nguồn | Chính sách chống lạm dụng riêng | Tùy IP/NAT | Không dựa vào Key ID chưa verify. |
+| System-wide | 2,000 req/s | 4,000 | Protects overall capacity; does not replace per-client fairness. |
+| Tenant merchant-a | 100 tokens/s | 200 | All integrations under the tenant share an overall budget. |
+| Client integration-a | 10 tokens/s | 20 | One client cannot starve the tenant's resources. |
+| Client integration-b | 5 tokens/s | 10 | Another integration in the tenant has its own policy. |
+| Client integration-a, `POST /v1/payments` | 2 tokens/s | 3 | Financial commands are capped separately. |
+| Pre-auth ingress by source | Custom anti-abuse policy | IP/NAT dependent | Never keyed on unverified Key IDs. |
 
-**Những con số chỉ là minh họa**, không phải khuyến nghị capacity chung. Giá trị thực cần dựa trên SLO, chi phí business, hành vi traffic, số client hợp lệ và khả năng hạ tầng.
+**These numbers are illustrative only**, not universal capacity recommendations. Real values depend on SLOs, business costs, traffic shapes, valid client counts, and infrastructure capacity.
 
-### Xác định rate-limit key
+### Defining the rate-limit key
 
 ```text
 rate:<policyVersion>:<verifiedTenantId>:<verifiedClientId>:<operationId>
 ```
 
-Key ở trên chỉ mô tả **logic phân vùng**, không phải lời khuyên ghép chuỗi tùy ý. Trong production, các thành phần có thể chứa dấu `:`, Unicode hoặc ký tự do client kiểm soát. Dùng **structured tuple/binary encoding, prefix length** hoặc quy tắc escape không nhập nhằng, và chỉ nhận **verified IDs từ server metadata**.
+The key above illustrates **partitioning logic**, not advice to concatenate strings arbitrarily. In production, components can contain `:`, Unicode, or client-influenced characters. Use **structured tuples/binary encoding, length prefixes**, or unambiguous escaping, and accept only **verified IDs from server metadata**.
 
-Một chính sách nhiều tầng có thể cần tất cả `tenantBucket`, `clientBucket`, `operationBucket` cùng được kiểm tra. Nếu yêu cầu **một admission tiêu thụ token ở tất cả bucket hoặc không bucket nào**, phải có atomic multi-key transaction/script hoặc một decision service bảo đảm nhất quán. Không thực hiện:
+A multi-tier policy may check `tenantBucket`, `clientBucket`, and `operationBucket` together. If the contract requires **one admission to deduct tokens from all buckets or none**, use an atomic multi-key transaction/script or a decision service guaranteeing consistency. Never do:
 
 ```text
 consume tenant token -> SUCCESS
@@ -188,11 +188,11 @@ consume client token -> SUCCESS
 consume route token  -> DENIED
 ```
 
-rồi coi ba bước là “atomic”. Nó khiến tenant/client bị trừ token dù operation bị từ chối. Một số API **cố ý thu phí attempts trước khi xét các giới hạn khác**; khi đó đây là semantics được công bố, không phải tính nguyên tử ngẫu nhiên.
+and treat the three steps as “atomic”. That drains tenant/client tokens even though the operation was denied. Some APIs **intentionally charge attempts before checking downstream limits**; when so, that is an explicitly published semantic, not accidental non-atomicity.
 
 ### Weighted request cost
 
-Không phải request nào cũng cùng giá:
+Not every request costs the same:
 
 ```text
 GET /v1/orders/{id}         cost = 1
@@ -200,38 +200,38 @@ POST /v1/orders/search      cost = 2
 POST /v1/reports/export     cost = 10
 ```
 
-**Cost phải do server xác định** từ route/policy đáng tin. Nếu nhận `X-Request-Cost: 0` của client làm giá trị tính quota thì attacker có thể gọi request tốn tài nguyên miễn phí. Nếu cost phụ thuộc body size/số dòng, phải giới hạn đầu vào, xác minh request snapshot và kiểm soát worst-case cost, không tin body đã parse bởi một thành phần khác với phần đã ký.
+**Cost must be determined by the server** from trusted route/policy metadata. Accepting a client's `X-Request-Cost: 0` lets an attacker invoke expensive requests for free. If cost depends on body size/row count, cap the input, validate the request snapshot, and bound worst-case cost, never trusting a body parsed differently from the signed bytes.
 
-Phải nói rõ các budget tính bằng **request count** hay **weighted tokens**. Một rate `10 tokens/s` với request cost 5 không có nghĩa được gọi 10 requests/s.
+Explicitly specify whether budgets count **request count** or **weighted tokens**. A rate of `10 tokens/s` with request cost 5 does not allow 10 requests/s.
 
-### Fairness và nhiều client “nóng”
+### Fairness and “hot” clients
 
-Một global limit chung có thể bảo vệ CPU, nhưng không bảo đảm công bằng. Nếu merchant-a dùng hết global 2.000 request/s thì merchant-b vẫn có thể bị 429 dù quota riêng còn dư. Có thể kết hợp **per-client rate limit**, **weighted fair queueing**, priority tiers, concurrency caps và global overload control. Không hứa “mỗi client luôn được đúng quota riêng” khi tài nguyên chung đã cạn.
+One global limit protects CPU, yet does not ensure fairness. If `merchant-a` saturates the 2,000 req/s global limit, `merchant-b` can still get 429s despite spare individual quota. Combine **per-client rate limits**, **weighted fair queueing**, priority tiers, concurrency caps, and global overload control. Never promise “every client is always guaranteed its full quota” when shared infrastructure is exhausted.
 
-## 7. Thuật toán: fixed window, sliding window, token bucket và GCRA
+## 7. Algorithms: fixed window, sliding window, token bucket, and GCRA
 
-| Thuật toán | Nguyên lý | Ưu điểm | Hạn chế cần nhớ |
+| Algorithm | Principle | Pros | Caveats to remember |
 | --- | --- | --- | --- |
-| **Fixed window counter** | Đếm số request trong cửa sổ, ví dụ từ 10:00:00 tới 10:01:00. | Triển khai đơn giản, storage rẻ, TTL dễ hiểu. | Có thể nhận gần 2 lần quota ở ranh giới hai cửa sổ liền kề. |
-| **Sliding window log** | Lưu timestamp từng request trong cửa sổ trượt. | Đếm khá chính xác, giải thích dễ. | Chi phí lưu trữ/cleanup cao khi QPS lớn. |
-| **Sliding window counter** | Kết hợp cửa sổ hiện tại và trước đó với trọng số. | Ít storage hơn log, mượt hơn fixed window. | Có sai số do approximation và biên cửa sổ. |
-| **Token bucket** | Tích lũy token với tốc độ `r` tới tối đa `B`; request dùng `cost`. | Hỗ trợ burst nhưng giữ average rate dài hạn. | Cần cập nhật nguyên tử và xử lý time/refill chính xác. |
-| **Leaky bucket / GCRA** | Theo dõi lịch thời gian lý thuyết của lần được phép tiếp theo. | Phù hợp để làm mượt traffic, lưu ít state. | Cần hiểu tolerance, clock và retry wait semantics. |
-| **Concurrency semaphore** | Giới hạn số lệnh đang chạy, cấp và trả slot/lease. | Giới hạn tải của downstream chậm hoặc job dài. | Không trực tiếp giới hạn requests/s; cần timeout/fencing để tránh mất slot. |
+| **Fixed window counter** | Counts requests in a window, e.g., 10:00:00 to 10:01:00. | Simple to implement, cheap storage, easy TTL. | Can admit nearly 2× quota across the boundary of two adjacent windows. |
+| **Sliding window log** | Stores each request timestamp within a rolling window. | Fairly accurate counting, easy to explain. | High storage/cleanup cost at high QPS. |
+| **Sliding window counter** | Blends current and previous windows with weights. | Less storage than log, smoother than fixed window. | Approximation error and boundary effects. |
+| **Token bucket** | Accumulates tokens at rate `r` up to max `B`; requests consume `cost`. | Supports bursts while enforcing long-term average rate. | Needs atomic updates and accurate time/refill handling. |
+| **Leaky bucket / GCRA** | Tracks theoretical next-allowed timestamp. | Smooths traffic well with minimal state. | Requires understanding tolerance, clock, and retry-wait semantics. |
+| **Concurrency semaphore** | Caps active in-flight commands; acquires and releases slots/leases. | Protects against slow downstream dependencies or long jobs. | Does not directly limit req/s; needs timeouts/fencing to avoid leaked slots. |
 
-Bài chọn **token bucket** để minh họa rate limit theo verified client vì thể hiện trực quan **sustained rate** và **burst**.
+This lesson chooses **token bucket** to illustrate rate limiting per verified client because it expresses **sustained rate** and **burst** intuitively.
 
-### Công thức token bucket
+### Token bucket formula
 
-Ký hiệu:
+Notation:
 
-- `B`: sức chứa tối đa (burst capacity), tính bằng tokens.
-- `r`: tốc độ nạp lại, tính bằng tokens/giây.
-- `t_last`: mốc thời gian của lần cập nhật trước.
-- `tokens_old`: số token còn lại ở `t_last`.
-- `c`: request cost, số token cần tiêu thụ.
+- `B`: maximum capacity (burst capacity), in tokens.
+- `r`: refill rate, in tokens/second.
+- `t_last`: timestamp of the previous update.
+- `tokens_old`: tokens remaining at `t_last`.
+- `c`: request cost, tokens required.
 
-Khi request đến tại `t_now`, tính:
+When a request arrives at `t_now`, compute:
 
 ```text
 elapsedSeconds = max(0, t_now - t_last)
@@ -245,88 +245,88 @@ else:
     tokens_new = refilled
 ```
 
-Nếu `r > 0`, khoảng thời gian sớm nhất để đủ token là:
+If `r > 0`, the earliest time until sufficient tokens accumulate is:
 
 ```text
 waitSeconds = max(0, (c - refilled) / r)
 ```
 
-Nếu `c > B`, request **không thể** được nhận theo bucket đó; phải từ chối theo policy thay vì báo `Retry-After` vô hạn. Khi dùng multiple buckets hoặc quota hết ngày, thời gian retry thực tế là kết quả từ **tất cả các constraint liên quan**, không chỉ phép chia của một bucket.
+If `c > B`, the request **can never** be admitted by that bucket; reject per policy rather than advising an infinite `Retry-After`. When multiple buckets or daily quotas apply, the real retry wait comes from **all relevant constraints**, not dividing one bucket alone.
 
-### Ví dụ tính bằng tay
+### Hand-worked example
 
-Chọn `B=3` tokens, `r=1` token/s, mỗi request cost `c=1`; bucket bắt đầu đầy lúc 10:00:00:
+Take `B=3` tokens, `r=1` token/s, each request cost `c=1`; bucket starts full at 10:00:00:
 
-| Thời điểm | Tokens ngay trước quyết định | Quyết định | Tokens sau |
+| Timestamp | Tokens before decision | Decision | Tokens after |
 | --- | ---: | --- | ---: |
-| 10:00:00.000, request A | 3,0 | Accept | 2,0 |
-| 10:00:00.000, request B | 2,0 | Accept | 1,0 |
-| 10:00:00.000, request C | 1,0 | Accept | 0,0 |
-| 10:00:00.000, request D | 0,0 | **429** | 0,0 |
-| 10:00:00.500, request E | 0,5 | **429**; thiếu 0,5 token | 0,5 |
-| 10:00:01.000, request F | 1,0 | Accept | 0,0 |
-| 10:00:03.000, request G | 2,0 | Accept | 1,0 |
+| 10:00:00.000, request A | 3.0 | Accept | 2.0 |
+| 10:00:00.000, request B | 2.0 | Accept | 1.0 |
+| 10:00:00.000, request C | 1.0 | Accept | 0.0 |
+| 10:00:00.000, request D | 0.0 | **429** | 0.0 |
+| 10:00:00.500, request E | 0.5 | **429**; short 0.5 token | 0.5 |
+| 10:00:01.000, request F | 1.0 | Accept | 0.0 |
+| 10:00:03.000, request G | 2.0 | Accept | 1.0 |
 
-Bucket cho phép tối đa **3 request ngay lập tức** sau thời gian idle, rồi về trung bình **1 request/giây** nếu traffic tiếp diễn. Không nhầm `B=3` với `3 request/s`: tốc độ ổn định thực sự là `r=1`.
+The bucket allows up to **3 immediate requests** after being idle, then settles to an average of **1 request/second** under sustained traffic. Do not confuse `B=3` with `3 requests/s`: the sustained rate is `r=1`.
 
-### Đồng hồ và sai số tính toán
+### Clocks and rounding precision
 
-Trong một JVM, dùng **monotonic elapsed time** (ví dụ `System.nanoTime()` cho deltas) để tránh NTP làm lùi wall clock. Khi nhiều server chia sẻ limiter, không thể so sánh trực tiếp các giá trị `nanoTime()` từ JVM khác nhau. Redis/script hoặc decision service nên lấy thời gian từ **một nguồn clock thống nhất trong storage/authority**, hoặc có quy tắc kiểm soát clock skew được kiểm thử.
+Inside one JVM, use **monotonic elapsed time** (e.g., `System.nanoTime()` for deltas) so NTP backward steps do not break math. Across multiple servers sharing a limiter, `nanoTime()` values from different JVMs cannot be compared directly. Redis/scripts or a decision service should read time from **one unified clock inside the storage/authority**, or apply tested clock-skew rules.
 
-Với quota chính xác, tránh dùng floating point tùy tiện nếu sai số có ý nghĩa; production có thể dùng **fixed-point integer units**, `elapsed` đã được giới hạn, saturating arithmetic và atomic state transition. Demo Java phía dưới dùng `double` cho dễ học, có nêu giới hạn rõ.
+For exact quotas, avoid arbitrary floating point when rounding matters; production can use **fixed-point integer units**, bounded `elapsed`, saturating arithmetic, and atomic state transitions. The Java demo below uses `double` for readability, with its limits explicitly noted.
 
-## 8. Xếp thứ tự HMAC, replay, authorization, quota và idempotency
+## 8. Ordering HMAC, replay, authorization, quota, and idempotency
 
-Không có một thứ tự xử lý duy nhất phù hợp với mọi API; tuy nhiên hệ thống phải bảo đảm **không có side effect nghiệp vụ xảy ra trước khi các lớp bảo vệ bắt buộc đạt**. Bài sử dụng **thứ tự minh họa**:
+No single processing order fits every API; however, the system must ensure **no business side effects occur before required protections pass**. This lesson uses an **illustrative order**:
 
 ```text
-1) Ingress: giới hạn kích thước/connection/IP, parse HTTP an toàn
-2) Tra credential theo Key ID, kiểm tra status/scope/profile
-3) HMAC-SHA256 trên đúng canonical request bytes
-4) Kiểm tra timestamp freshness; atomic claim nonce
-5) Tạo verified principal/client/tenant từ registry
-6) Authorization theo action/resource
-7) Atomic rate-limit admission theo verified client + route
-8) Business idempotency lookup/reserve
-9) Execute business transaction hoặc trả stored result
+1) Ingress: size/connection/IP limits, safe HTTP parsing
+2) Look up credential by Key ID, verify status/scope/profile
+3) HMAC-SHA256 over exact canonical request bytes
+4) Check timestamp freshness; atomically claim nonce
+5) Build verified principal/client/tenant from registry
+6) Authorization per action/resource
+7) Atomic rate-limit admission by verified client + route
+8) Business idempotency lookup/reservation
+9) Execute business transaction or return stored result
 ```
 
-### Request nhận 429 có “tiêu” nonce không?
+### Does a request receiving 429 “burn” its nonce?
 
-**Có, trong profile này.** Bước claim nonce diễn ra **trước** rate-limit decision. Request HMAC hợp lệ nhưng bị 429 vẫn đã dùng nonce cho attempt đó; gửi lại nguyên request sẽ bị replay cache chặn, **không tự được phép chỉ vì bucket đã refill**.
+**Yes, in this profile.** The nonce-claim step runs **before** the rate-limit decision. A request with a valid HMAC that gets a 429 has already used the nonce for that attempt; replaying the exact same request will be blocked by the replay cache, **not automatically permitted once the bucket refills**.
 
 ```text
 Attempt #1:
   idemKey=I1, timestamp=T1, nonce=N1, signature=S1
   HMAC/freshness/nonce=PASS; per-client rate limit=429
 
-Attempt #2 (sau Retry-After/backoff):
+Attempt #2 (after Retry-After/backoff):
   idemKey=I1, timestamp=T2, nonce=N2, signature=S2
   HMAC/freshness/nonce=PASS; per-client rate limit=ALLOW
   business layer handles I1 once
 ```
 
-Không cố “trả lại nonce” khi 429 vì nó sẽ tạo khả năng phát lại request đã được nhận qua authentication. Nếu thiết kế muốn kiểm tra rate budget **trước nonce claim**, phải giải quyết attribution, race, retries và replay semantics một cách nhất quán; không được dùng `X-Key-Id` chưa xác thực để trừ quota theo khách hàng.
+Never try to “refund a nonce” on 429, as that opens replay of a request already admitted past authentication. If a design checks rate budgets **before claiming the nonce**, it must resolve attribution, races, retries, and replay semantics consistently; never use an unverified `X-Key-Id` to charge a customer's quota.
 
-**Trade-off về bộ nhớ replay cache:** khi nonce được claim **trước** business rate limit, một client biết secret hợp lệ có thể liên tục gửi requests với **nonce mới** dù đã hết quota; các requests 429 vẫn tạo replay entries. Vì vậy, hệ thống phải capacity-plan nonce store theo **authenticated attempt rate**, không chỉ theo số request business được admit. Cần pre-auth/global admission cap, per-credential authenticated-abuse protection, quota chống flood và giới hạn tài nguyên replay store; nếu kho nonce không thể bảo đảm bảo vệ, endpoint nhạy cảm phải **fail closed**. Một profile khác có thể dùng **MAC + freshness → verified identity → authenticated rate limit → nonce claim → business** để giảm nonce-cache writes, nhưng phải công bố rằng một attempt bị 429 **chưa được claim nonce**, xác định lại replay/retry semantics và kiểm thử race. Không hoán đổi thứ tự chỉ để tối ưu latency mà không cập nhật contract.
+**Replay-cache memory trade-off:** when nonces are claimed **before** business rate limits, a client holding a valid secret can keep sending requests with **fresh nonces** even after exhausting its quota; those 429 requests still insert replay entries. Capacity-plan the nonce store for **authenticated attempt rate**, not just admitted business requests. Maintain pre-auth/global admission caps, per-credential authenticated-abuse protection, anti-flood quotas, and replay-store resource limits; if the nonce store cannot guarantee protection, sensitive endpoints must **fail closed**. An alternative profile might use **MAC + freshness → verified identity → authenticated rate limit → nonce claim → business** to cut replay-cache writes, yet must document that a 429 attempt **did not claim its nonce**, redefine replay/retry semantics, and test races. Never reorder steps just for latency without updating the contract.
 
-### Có tính request 429 vào rate budget?
+### Should 429 requests consume rate budget?
 
-Trong **token bucket minh họa**, request thiếu token bị từ chối **không tiêu thêm token**, nhưng vẫn được đếm trong metrics `rate_limit_denied_total` và có thể tiêu pre-auth network budget. Một số sản phẩm muốn đếm **mọi attempt**, kể cả 4xx/5xx, hoặc áp dụng cost tối thiểu cho invalid/expensive requests để chống abuse. Phải công bố rõ quyết định đó.
+In the **illustrative token bucket**, requests rejected for lacking tokens **do not consume additional tokens**, yet still increment `rate_limit_denied_total` metrics and may consume pre-auth network budget. Some products count **every attempt**, including 4xx/5xx, or charge a minimum cost for invalid/expensive requests to deter abuse. Publish that decision explicitly.
 
-### Retry và idempotency
+### Retries and idempotency
 
-Khi HTTP POST đã xử lý payment nhưng response bị mất, client retry hợp lệ sẽ dùng **idempotency key cũ**, nonce/timestamp/HMAC mới. Nếu limiter đặt **trước** idempotency lookup, retry này cũng tiêu budget và có thể nhận 429 **trước khi đọc stored outcome**. Đây là hành vi nhất quán với policy “mọi authenticated/authorized attempt tốn token”, nhưng có thể khiến client chậm nhận trạng thái đã hoàn tất.
+When an HTTP POST succeeds in processing a payment yet the response is lost, a valid client retry uses the **old idempotency key** with a new nonce/timestamp/HMAC. If the limiter sits **before** the idempotency lookup, this retry also consumes budget and may get 429 **before reading the stored outcome**. This matches the “every authenticated/authorized attempt costs a token” policy, though it can delay the client learning the completed state.
 
-Một API có thể dành **status lookup endpoint** chi phí thấp hoặc thiết kế reduced-cost idempotency-result lookup **sau authentication và authorization**, nhưng cần bảo vệ endpoint đó khỏi request flood và cache enumeration; không bỏ qua quota vì caller tự khai cùng `Idempotency-Key`.
+An API can offer a low-cost **status lookup endpoint** or a reduced-cost idempotency-result lookup **after authentication and authorization**, while protecting that endpoint against request floods and cache enumeration; never bypass quotas merely because a caller sent an `Idempotency-Key`.
 
-### Authentication đúng nhưng authorization sai
+### Valid authentication, failed authorization
 
-Nếu merchant-a có credential ACTIVE và HMAC đúng, nhưng cố lấy order của merchant-b, **authorization phải từ chối**. Trong profile này, request đó không tiêu **business quota của route hợp lệ** nhưng vẫn tiêu nonce, pre-auth/network resources và có thể tiêu một authenticated-abuse quota riêng. Đừng để rate limiter trả 429 làm che đi policy sai hoặc cho phép đọc dữ liệu trái quyền.
+If `merchant-a` has an ACTIVE credential and valid HMAC yet tries to fetch `merchant-b`'s order, **authorization must deny**. In this profile, that request does not consume the **valid route's business quota**, yet still consumes its nonce, pre-auth/network resources, and optionally a separate authenticated-abuse quota. Never let a rate limiter return 429 to mask a policy violation or allow unauthorized data reads.
 
-## 9. Phản hồi HTTP khi vượt giới hạn
+## 9. HTTP responses when limits are exceeded
 
-Sau authentication/authorization thành công, nếu per-client bucket không đủ token, API có thể trả:
+After successful authentication and authorization, if the per-client bucket lacks tokens, the API can return:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -337,46 +337,46 @@ Retry-After: 2
 {"type":"about:blank","title":"Rate limit exceeded","status":429}
 ```
 
-`Retry-After: 2` ở đây nghĩa là **chờ khoảng 2 giây** tính từ khi nhận phản hồi trước khi thử lại, theo hợp đồng/policy của API; đây chỉ là **giá trị minh họa**. Header `Retry-After` trong HTTP cũng có thể dùng dạng **HTTP-date**, nhưng với ví dụ client dễ diễn giải bằng delta-seconds. Không lấy `Retry-After` làm bằng chứng đến lúc đó chắc chắn được nhận: nhiều requests khác của cùng client có thể tiêu token trước.
+`Retry-After: 2` here means **wait roughly 2 seconds** from receiving the response before retrying, per API contract/policy; this is an **illustrative value** only. HTTP `Retry-After` can also use an **HTTP-date**, though delta-seconds is easier for clients in examples. Do not treat `Retry-After` as a guarantee of acceptance at that time: concurrent requests from the same client may consume tokens first.
 
-### Những điều không nên trả ra ngoài
+### What should not be exposed externally
 
-- Không trả Key ID/secret, expected MAC, full canonical message, nội dung credential registry hay trạng thái secret store.
-- Không lộ quá nhiều chi tiết ngân sách của client khác, tenant khác hoặc global overload policy.
-- Không cung cấp header `RateLimit-Remaining` dựa trên **Key ID tự khai chưa xác thực**; thông tin rate policy có thể bị dùng để enumerate credentials.
-- Không cache response `429` của client A rồi trả cho client B vì URL giống nhau. Có thể dùng `Cache-Control: no-store` khi phù hợp và bảo đảm CDN không bỏ qua authentication.
+- Never return Key IDs/secrets, expected MACs, full canonical messages, credential registry contents, or secret store states.
+- Never leak details about other clients' budgets, other tenants, or global overload policies.
+- Never emit `RateLimit-Remaining` headers driven by an **unverified claimed Key ID**; rate-policy details can be abused to enumerate credentials.
+- Never cache a `429` response for client A and serve it to client B because the URL matches. Use `Cache-Control: no-store` where appropriate and ensure CDNs never bypass authentication.
 
-Các header thông tin quota (nếu API dùng) cần có **định nghĩa version và scope** rõ: đó là quota per-client, per-route hay global? Nếu có nhiều limit cùng áp dụng, số remaining của bucket nào được chọn? **Không tự coi mọi bộ header `X-RateLimit-*` là chuẩn bắt buộc** hoặc tự hứa rằng client sẽ nhận các header này khi request chưa được xác thực.
+Quota informational headers (if used by the API) need clear **version and scope definitions**: is the quota per-client, per-route, or global? When multiple limits apply, which bucket's remaining count is reported? **Never treat `X-RateLimit-*` headers as a universal mandatory standard** or promise clients will receive them on unauthenticated requests.
 
-### Hướng dẫn retry của client
+### Client retry guidance
 
-Client nên có:
+Clients should implement:
 
-- **Retry deadline tổng** và số attempts tối đa; không vòng lặp vô hạn khi 429.
-- **Exponential backoff + jitter**, tôn trọng `Retry-After` trong giới hạn policy.
-- **Nonce mới, timestamp UTC mới và HMAC mới** cho mỗi attempt; giữ nguyên business payload và **idempotency key** nếu cùng operation.
-- Cơ chế chống **retry storm** khi một nhóm workers cùng thấy 429; có thể dùng client-side queue/budget hoặc adaptive concurrency.
-- Giám sát clock skew, expiration, credential suspension và signature profile. Một `401` do invalid HMAC **không được sửa bằng cách retry 429 logic**.
-- Với các payment có outcome không rõ, tra cứu kết quả nghiệp vụ theo operation ID/idempotency contract thay vì tự tạo payment mới.
+- **Overall retry deadline** and maximum attempt count; never loop endlessly on 429.
+- **Exponential backoff + jitter**, honoring `Retry-After` within policy bounds.
+- **Fresh nonce, fresh UTC timestamp, and fresh HMAC** on every attempt; keep the same business payload and **idempotency key** for the same operation.
+- Protections against **retry storms** when a pool of workers simultaneously receives 429s, such as client-side queues/budgets or adaptive concurrency.
+- Monitoring for clock skew, expiration, credential suspension, and signature profiles. A `401` due to an invalid HMAC **cannot be fixed by 429 retry logic**.
+- For payments with unknown outcomes, query the business outcome via operation ID/idempotency contract rather than creating a new payment.
 
-Đối với request phát sinh từ nhiều process cùng một client, **retry coordinator** hoặc client-side token bucket giúp giảm tải và trải đều traffic. Nhưng limiter phía client là **tối ưu hiệu năng/UX**, không phải enforcement: server vẫn phải kiểm tra authenticated quota.
+When requests originate from multiple processes of one client, a **retry coordinator** or client-side token bucket reduces load and smooths traffic. Yet client-side limiters are **performance/UX optimizations**, not enforcement: the server must always enforce authenticated quotas.
 
-## 10. Distributed rate limiter: vì sao in-memory bucket là chưa đủ?
+## 10. Distributed rate limiters: why in-memory buckets are not enough
 
-Giả sử API có ba server replicas; mỗi replica tự cho client A bucket `B=20, r=10/s`:
+Suppose an API runs three server replicas, each independently giving client A bucket `B=20, r=10/s`:
 
 ```text
 Replica 1: accepts 20 burst requests for client A
 Replica 2: accepts 20 burst requests for client A
 Replica 3: accepts 20 burst requests for client A
-TOTAL:    accepts 60 burst requests, dù contract B=20 global
+TOTAL:     accepts 60 burst requests, despite global contract B=20
 ```
 
-Đây là **nhân quota theo số replica**, giống vấn đề replay cache cục bộ. Sticky session không giải quyết failover, autoscaling, regional load balancing hoặc attacker chủ động thay đổi route.
+This **multiplies quota by the replica count**, the same pitfall as local replay caches. Sticky sessions do not solve failover, autoscaling, regional load balancing, or an attacker actively rotating routes.
 
-### Atomic admission bằng shared store
+### Atomic admission via a shared store
 
-Một cách triển khai là dùng **Redis cùng Lua script/function nguyên tử** để cập nhật token bucket của một client:
+One implementation uses **Redis with an atomic Lua script/function** to update a client's token bucket:
 
 ```text
 KEY = structuredKey(policyScope, verifiedClientId, operation)
@@ -393,52 +393,52 @@ atomic check-and-update:
       return DENIED + retryAfter
 ```
 
-Đây là **pseudocode về ý nghĩa**, không phải một script Redis chạy trực tiếp. Trong production cần kiểm tra cơ chế đồng hồ, integer precision, TTL, Redis Cluster key slots, replication/failover và atomicity thực của hệ thống đã chọn.
+This is **conceptual pseudocode**, not a ready-to-run Redis script. Production requires verifying clock mechanisms, integer precision, TTLs, Redis Cluster key slots, replication/failover, and the real atomicity guarantees of the chosen system.
 
-**Quan trọng:** atomicity **trên một Redis primary** không tự động tương đương **strictly global consistency qua nhiều region** với replication bất đồng bộ. Một client gửi đồng thời vào region A/B có thể được cả hai chấp nhận trước khi dữ liệu đồng bộ. Nếu contract đòi `10/s` **toàn cầu nghiêm ngặt**, phải dùng một authority/partition nhất quán, routing theo verified client hoặc storage hỗ trợ conditional writes với consistency đủ mạnh.
+**Important:** atomicity **on a single Redis primary** does not automatically equal **strict global consistency across multiple regions** using asynchronous replication. A client sending concurrently to regions A and B can be admitted by both before state replicates. If the contract demands **strict global `10/s`**, use a consistent authority/partition, route by verified client, or use storage supporting strongly consistent conditional writes.
 
-### Chiến lược đa region và trade-off
+### Multi-region strategies and trade-offs
 
-| Chiến lược | Lợi ích | Rủi ro và điều kiện |
+| Strategy | Benefit | Risk and requirements |
 | --- | --- | --- |
-| **Một shared authority** cho mỗi client/budget | Global admission dễ xác định. | Latency cross-region, availability và capacity của authority. |
-| **Shard theo verified client ID**; một home region | Local traffic hiệu quả, state gắn theo owner. | Routing/failover phải chuyển ownership an toàn, không reset bucket khi đổi vùng. |
-| **Regional quota budgets** (ví dụ tổng 10/s chia 5+5) | Giảm phụ thuộc cross-region. | Có thể không sử dụng hết capacity khi tải lệch; tổng quota chỉ nghiêm ngặt khi partitions không cấp vượt phần. |
-| **Eventually consistent local buckets** | Low latency và tolerant partition. | Cho phép vượt quota trong cửa sổ đồng bộ; chỉ dùng khi product chấp nhận approximate limit. |
-| **Durable conditional-write DB** | Có thể giữ policy/usage chính xác hơn với uniqueness/transaction. | Cần thiết kế performance, contention, clock semantics và hot-key; không mặc nhiên tối ưu cho QPS lớn. |
+| **Single shared authority** per client/budget | Clear global admission. | Cross-region latency, availability, and authority capacity. |
+| **Shard by verified client ID**; one home region | Efficient local traffic, owner-pinned state. | Routing/failover must transfer ownership safely without resetting buckets on region moves. |
+| **Regional quota budgets** (e.g., 10/s split 5+5) | Reduces cross-region coupling. | Under-utilizes capacity under skewed load; total quota stays strict only if partitions never over-issue. |
+| **Eventually consistent local buckets** | Low latency and partition tolerance. | Allows overshoot during replication lag; use only when product accepts approximate limits. |
+| **Durable conditional-write DB** | Can keep policy/usage stricter with uniqueness/transactions. | Must design for performance, contention, clock semantics, and hot keys; not automatically suited for high QPS. |
 
-**Không mô tả approximate limiter là “không bao giờ vượt quá N requests”**. Mức guarantee và allowed overshoot phải được công bố: per-node, per-region hay global; strict hay eventual; xử lý outage là fail closed, fail open hay degraded.
+**Never describe an approximate limiter as “never exceeds N requests”**. The guarantee level and allowed overshoot must be stated explicitly: per-node, per-region, or global; strict or eventual; outage behavior as fail closed, fail open, or degraded.
 
-### Fail-open hay fail-closed?
+### Fail-open or fail-closed?
 
-Nếu limiter store không khả dụng, hai lựa chọn thường gặp:
+When the limiter store is unavailable, two common options are:
 
-- **Fail closed:** từ chối hoặc trả `503`/lỗi dịch vụ cho operation nhạy cảm, tránh bỏ toàn bộ giới hạn do outage. Phù hợp khi quota là một phần kiểm soát an ninh/rủi ro.
-- **Degraded/fail open có kiểm soát:** tạm nhận traffic ở mức được giới hạn bằng **emergency capacity guard** khác, được phê duyệt trong risk policy, có metrics/alert và expiry. Có thể phù hợp với endpoint đọc ít nhạy cảm mà availability là ưu tiên, **không được âm thầm chuyển sang local full bucket rồi gọi đó là quota cũ**.
+- **Fail closed:** reject or return `503`/service error on sensitive operations, preventing outages from stripping all limits. Suitable when quotas serve security/risk controls.
+- **Controlled degraded/fail-open:** temporarily accept traffic capped by a separate **emergency capacity guard**, approved in risk policy, with metrics/alerts and an expiry. May fit low-sensitivity read endpoints prioritizing availability; **never silently fall back to a full local bucket and call it the original quota**.
 
-Việc chọn cần dựa trên endpoint, overload risk, business impact và khả năng phục hồi. Demo Java chọn **fail closed** nếu shared quota decision không biết rõ kết quả.
+The choice depends on the endpoint, overload risk, business impact, and recovery capability. The Java demo chooses **fail closed** when a shared quota decision cannot be determined.
 
-### TTL, eviction và memory amplification
+### TTL, eviction, and memory amplification
 
-Nếu bucket không nhận traffic trong thời gian dài, có thể xóa state sau một idle TTL **đủ để bucket đã refill về đầy**; một bucket đầy mới sau thời gian idle là hợp lệ theo token-bucket semantics. Nhưng nếu xóa state **sớm hơn thời gian refill**, client có thể reset quota bằng cách tạo nhiều keys hoặc gây memory eviction.
+If a bucket sees no traffic for a long period, state can be evicted after an idle TTL **long enough for the bucket to refill to full**; a fresh full bucket after idle time matches token-bucket semantics. However, evicting state **sooner than refill time** lets clients reset quotas or trigger memory evictions.
 
-Với bucket đang rỗng, thời gian nạp đầy là `B / r` giây. TTL idle nên ít nhất bao phủ thời gian cần refill về full, có margin/clock policy. Quota **dài hạn theo ngày/tháng** không thể dựa trên TTL idle của token bucket; cần ledger/counter bền vững riêng.
+For an empty bucket, time to refill is `B / r` seconds. Idle TTL should at least cover full refill time plus a margin/clock policy. **Long-term daily/monthly quotas** cannot rely on token-bucket idle TTLs; they need a separate durable ledger/counter.
 
-Một verified client ID là do registry cấp, nhưng nếu key có thêm **route/raw query/idempotency key** do client làm thay đổi tùy ý, mỗi request có thể tạo state mới và làm tràn limiter. Không dùng full URL với query ngẫu nhiên làm bucket key; chỉ dùng **operation ID đã normalize theo router tin cậy**.
+A verified client ID is issued by the registry, yet if the key incorporates **client-varied routes/raw queries/idempotency keys**, each request can allocate new state and overflow the limiter. Never use full URLs with arbitrary query strings as bucket keys; use only **normalized trusted-router operation IDs**.
 
-## 11. Java 17: HMAC authentication rồi mới dùng quota theo verified client
+## 11. Java 17: HMAC authentication before verified-client quotas
 
-Ví dụ Java 17 dưới đây là một chương trình **tự chứa** có thể lưu thành `PerClientRateLimitDemo.java`. Nó cho thấy:
+The Java 17 example below is a **self-contained** program that can be saved as `PerClientRateLimitDemo.java`. It demonstrates:
 
-1. **Provisioning giả lập** tạo Key ID/secret riêng cho từng credential. Client A có hai credentials khác nhau nhưng cùng một `verifiedClientId`; client B dùng bucket độc lập.
-2. Client signer tạo **timestamp và nonce mới**, ký HMAC-SHA256 trên canonical request chứa method, target, audience, signed headers và SHA-256 body.
-3. Verifier tra **đúng Key ID** trong registry, kiểm tra state/scope, MAC 32 bytes, time window và replay nonce trước khi xuất `VerifiedClient` đáng tin.
-4. API handler kiểm tra **authorization**, rồi mới gọi `PerClientTokenBucket` dùng **`ConcurrentHashMap.compute`** để quyết định nguyên tử **trong một JVM**.
-5. Các ca demo chứng minh **A1/A2 dùng chung bucket**, **B có bucket riêng**, request giả mạo Key ID nhưng MAC sai không lấy quota của A, replay bị chặn, retry sau refill và store lỗi phải fail closed.
+1. **Simulated provisioning** generating separate Key ID/secrets per credential. Client A holds two distinct credentials sharing the same `verifiedClientId`; client B uses an independent bucket.
+2. Client signer generates **fresh timestamp and nonce**, signing HMAC-SHA256 over a canonical request containing method, target, audience, signed headers, and SHA-256 of body.
+3. Verifier looks up the **exact Key ID** in the registry, validates state/scope, full 32-byte MAC, time window, and replay nonce before emitting a trusted `VerifiedClient`.
+4. API handler checks **authorization**, then calls `PerClientTokenBucket` using **`ConcurrentHashMap.compute`** for atomic decisions **within one JVM**.
+5. Demo cases prove **A1/A2 share a bucket**, **B has an isolated bucket**, forged Key IDs with bad MACs do not consume A's quota, replays are blocked, retries work after refill, and store errors fail closed.
 
-**Không phải production template:** registry và replay/rate stores trong demo **chỉ là in-memory trong một JVM**, không có shared atomic state, retention cleanup, durable key lifecycle, failover hoặc điều phối đa region. `RequestSnapshot` là dữ liệu do HTTP ingress tin cậy trích từ HTTP field lines, raw target và body bytes; ứng dụng thật còn phải kiểm tra request smuggling, header folding, duplicate field lines trước merge, `Content-Encoding`, request body limits, TLS và signed payload consistency.
+**Not a production template:** the demo's registry and replay/rate stores are **in-memory within one JVM only**, lacking shared atomic state, retention cleanup, durable key lifecycles, failover, or multi-region coordination. `RequestSnapshot` models data extracted by trusted HTTP ingress from HTTP field lines, raw target, and body bytes; real applications must also handle request smuggling, header folding, duplicate field lines prior to merging, `Content-Encoding`, request body limits, TLS, and signed payload consistency.
 
-### Profile ký minh họa: HMAC-MULTICLIENT-V1
+### Illustrative signing profile: HMAC-MULTICLIENT-V1
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -454,9 +454,9 @@ X-Signature: <64 lowercase hex chars>
 {"orderId":"O-42","amount":90000}
 ```
 
-`kid_A...` và nonce toàn chữ A là **placeholder đúng hình thức nhưng không đủ entropy**; code sẽ sinh các giá trị ngẫu nhiên thật.
+`kid_A...` and the all-A nonce are **syntactically valid placeholders with insufficient entropy**; the code generates real random values.
 
-Canonical bytes được dựng từ các dòng UTF-8 nối bằng **LF (0A)**, không có LF cuối:
+Canonical bytes are constructed from UTF-8 lines joined by **LF (0A)**, with no trailing LF:
 
 ```text
 HMAC-MULTICLIENT-V1
@@ -472,7 +472,7 @@ x-nonce:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 <lowercaseHex(SHA-256(bodyBytes))>
 ```
 
-Dòng cuối phải **thay bằng body digest thực**, không ký dấu `<`/`>`. Hợp đồng chỉ hỗ trợ `POST /v1/orders`, audience tin cậy `https://api.example.test`, `Content-Type: application/json`, body UTF-8 JSON tối đa 1 MiB và **không hỗ trợ Content-Encoding**. Tất cả signed headers phải xuất hiện **đúng một field line**, Key ID opaque là `kid_` + canonical Base64URL no-padding của 16 random bytes, nonce là 24 byte CSPRNG encoded Base64URL no-padding (32 chars), timestamp UTC chính xác tới giây. `X-Signature` là HMAC-SHA256 đầy đủ dưới dạng **64 lowercase hex**, không ký chính field signature.
+The final line must be **replaced by the actual body digest**, without signing `<`/`>`. The contract supports only `POST /v1/orders`, trusted audience `https://api.example.test`, `Content-Type: application/json`, UTF-8 JSON body up to 1 MiB, and **no `Content-Encoding`**. Every signed header must appear on **exactly one field line**, opaque Key ID is `kid_` + canonical unpadded Base64URL of 16 random bytes, nonce is 24 CSPRNG bytes in unpadded Base64URL (32 chars), and timestamp is UTC to second precision. `X-Signature` is full HMAC-SHA256 in **64 lowercase hex**, excluding the signature field itself.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -536,7 +536,7 @@ public final class PerClientRateLimitDemo {
         @Override public byte[] secret() { return secret.clone(); }
     }
 
-    // Verified identity lấy từ server metadata, KHÔNG từ HTTP caller.
+    // Verified identity comes from server metadata, NOT HTTP caller.
     public record CredentialRecord(
             String keyId, String credentialId, String clientId,
             String principalId, byte[] secret, boolean active,
@@ -554,7 +554,7 @@ public final class PerClientRateLimitDemo {
             String clientId, String principalId, String credentialId,
             String operation, String idempotencyKey) {}
 
-    // Khi rotation: cấp credential mới nhưng GIỮ clientId ổn định.
+    // On rotation: issue new credential while KEEPING clientId stable.
     public static final class Registry {
         private final ConcurrentHashMap<String, CredentialRecord> keys =
                 new ConcurrentHashMap<>();
@@ -646,7 +646,7 @@ public final class PerClientRateLimitDemo {
         return value.substring(start, end);
     }
 
-    // HTTP adapter phải giữ field lines trước khi merge duplicate.
+    // HTTP adapter must preserve field lines before merging duplicates.
     private static Map<String, String> parseSignedHeaders(
             List<FieldLine> rawLines) {
         Map<String, String> result = new HashMap<>();
@@ -656,7 +656,7 @@ public final class PerClientRateLimitDemo {
                 throw new IllegalArgumentException("Bad header");
             }
             String name = h.name().toLowerCase(Locale.ROOT);
-            // Demo chỉ nhận những signed headers + Host.
+            // Demo only accepts these signed headers + Host.
             if (!SIGNED_NAMES.contains(name) && !"host".equals(name)) {
                 throw new IllegalArgumentException("Unknown header");
             }
@@ -720,7 +720,7 @@ public final class PerClientRateLimitDemo {
         return mac.doFinal(canonical);
     }
 
-    // Signer: một request attempt mới có nonce và timestamp mới.
+    // Signer: a new request attempt has a new nonce and timestamp.
     public static RequestSnapshot sign(
             ClientCredential client, byte[] body,
             String idempotencyKey, Instant time, SecureRandom random)
@@ -780,7 +780,7 @@ public final class PerClientRateLimitDemo {
                 Duration ttl) throws ReplayStoreUnavailable;
     }
 
-    // Demo atomic replay store TRONG MỘT JVM, không distributed.
+    // Demo atomic replay store WITHIN ONE JVM, not distributed.
     public static final class LocalReplayStore implements ReplayStore {
         private final ConcurrentHashMap<ReplayKey, Instant> used =
                 new ConcurrentHashMap<>();
@@ -802,7 +802,7 @@ public final class PerClientRateLimitDemo {
         }
     }
 
-    // Trả danh tính CHỈ SAU key policy, MAC, freshness và replay.
+    // Return identity ONLY AFTER key policy, MAC, freshness, and replay.
     public static final class HmacVerifier {
         public static java.util.Optional<VerifiedClient> verify(
                 RequestSnapshot r, Registry registry,
@@ -864,7 +864,7 @@ public final class PerClientRateLimitDemo {
                     || timestamp.isAfter(now.plus(MAX_FUTURE))) {
                 return java.util.Optional.empty();
             }
-            // Claim ở đây trước business quota; request 429 vẫn dùng nonce.
+            // Claim here before business quota; 429 requests still burn nonce.
             if (!replay.claim(credential.credentialId(),
                     fields.get("x-nonce"), now, NONCE_TTL)) {
                 return java.util.Optional.empty();
@@ -892,8 +892,8 @@ public final class PerClientRateLimitDemo {
     private record BucketKey(String clientId, String operation) {}
     private record BucketState(double tokens, long lastMillis) {}
 
-    // Token bucket demo: B=3 tokens, r=1 token/s, shared theo
-    // verified clientId + operation, KHÔNG theo keyId.
+    // Token bucket demo: B=3 tokens, r=1 token/s, shared by
+    // verified clientId + operation, NOT by keyId.
     public static final class PerClientTokenBucket implements RateBudget {
         private final double capacity;
         private final double refillPerSecond;
@@ -954,7 +954,7 @@ public final class PerClientRateLimitDemo {
     public record ApiResult(
             int httpStatus, String outcome, long retryAfterSeconds) {}
 
-    // Demo application pipeline. Authorization là một policy riêng.
+    // Demo application pipeline. Authorization is a separate policy.
     public static ApiResult handle(
             RequestSnapshot request, Registry registry,
             ReplayStore replay, RateBudget budget, Clock clock) {
@@ -970,8 +970,8 @@ public final class PerClientRateLimitDemo {
         }
         VerifiedClient verified = auth.get();
 
-        // Chỉ ví dụ: policy về quyền nằm phía server.
-        // Production phải kiểm tra cả resource ownership, scopes, plan...
+        // Example only: permission policy lives on the server.
+        // Production must also check resource ownership, scopes, plan...
         if (!Set.of("merchant-a", "merchant-b")
                 .contains(verified.principalId())) {
             return new ApiResult(403, "AUTHORIZATION_DENIED", 0L);
@@ -984,20 +984,20 @@ public final class PerClientRateLimitDemo {
             return new ApiResult(503, "RATE_STORE_UNAVAILABLE", 0L);
         }
         if (!decision.allowed()) {
-            // HTTP adapter sẽ phát sinh Retry-After bằng seconds.
+            // HTTP adapter will emit Retry-After in seconds.
             return new ApiResult(
                     429, "RATE_LIMIT_EXCEEDED",
                     decision.retryAfterSeconds());
         }
 
-        // Đây chỉ là admission: KHÔNG charge thẻ/tạo đơn trong demo.
-        // Ở production tiếp tục business idempotency + transaction.
+        // Admission only: DO NOT charge card/create order in demo.
+        // Production proceeds to business idempotency + transaction.
         return new ApiResult(200, "ADMITTED_TO_BUSINESS", 0L);
     }
 
     private static RequestSnapshot tamperBody(RequestSnapshot source) {
         byte[] body = source.body();
-        body[body.length - 1] ^= 1; // bytes khác với signature đã ký
+        body[body.length - 1] ^= 1; // bytes differ from signed signature
         return new RequestSnapshot(
                 source.method(), source.rawTarget(),
                 source.trustedAudience(), source.headers(), body);
@@ -1057,14 +1057,14 @@ public final class PerClientRateLimitDemo {
                 "{\"orderId\":\"O-42\",\"amount\":90000}")
                 .getBytes(StandardCharsets.UTF_8);
 
-        // Hai Key IDs A1/A2 cùng verifiedClientId=integration-a.
+        // Two Key IDs A1/A2 share verifiedClientId=integration-a.
         RequestSnapshot ar1 = sign(
                 a1, body, UUID.randomUUID().toString(), t0, random);
         RequestSnapshot ar2 = sign(
                 a2, body, UUID.randomUUID().toString(), t0, random);
         RequestSnapshot ar3 = sign(
                 a1, body, UUID.randomUUID().toString(), t0, random);
-        // Đây là operation sẽ bị 429 rồi retry sau 1 giây.
+        // This operation will hit 429 and retry after 1 second.
         String retryOperationKey = UUID.randomUUID().toString();
         RequestSnapshot ar4 = sign(
                 a2, body, retryOperationKey, t0, random);
@@ -1073,12 +1073,12 @@ public final class PerClientRateLimitDemo {
                 handle(ar1, registry, replay, limiter, clock0), 200);
         expect("Client A credential #2 (rotation)",
                 handle(ar2, registry, replay, limiter, clock0), 200);
-        // Kẻ tấn công biết Key ID A1 nhưng không biết secret,
-        // sửa body của signed request: authentication phải fail.
+        // Attacker knows Key ID A1 without secret, alters body of
+        // signed request: authentication must fail.
         expect("Spoofed A with invalid HMAC",
                 handle(tamperBody(ar3), registry,
                         replay, limiter, clock0), 401);
-        // Request MAC sai không dùng token business budget của A.
+        // Bad MAC request does not spend A's business budget token.
         expect("Third valid A admission",
                 handle(ar3, registry, replay, limiter, clock0), 200);
         ApiResult denied = handle(
@@ -1087,19 +1087,19 @@ public final class PerClientRateLimitDemo {
         require(denied.retryAfterSeconds() == 1L,
                 "A must wait one second for a token");
 
-        // Replay của một request đã accepted bị chặn ở nonce store,
-        // kể cả nếu rate limiter sau này có token.
+        // Replay of an accepted request is blocked at nonce store,
+        // even if rate limiter later has tokens.
         expect("Replay old A attempt",
                 handle(ar1, registry, replay, limiter, clock0), 401);
 
-        // B có verifiedClientId khác, không dùng token của A.
+        // B has a different verifiedClientId, does not spend A's tokens.
         RequestSnapshot br1 = sign(
                 b1, body, UUID.randomUUID().toString(), t0, random);
         expect("Independent client B",
                 handle(br1, registry, replay, limiter, clock0), 200);
 
-        // Một giây sau, A nạp được một token, nhưng phải
-        // tạo timestamp/nonce/HMAC mới cho retry cùng operation.
+        // One second later, A refills one token, but must create a
+        // fresh timestamp/nonce/HMAC to retry the same operation.
         Instant t1 = t0.plusSeconds(1);
         RequestSnapshot arRetry = sign(
                 a2, body, retryOperationKey, t1, random);
@@ -1107,7 +1107,7 @@ public final class PerClientRateLimitDemo {
                 handle(arRetry, registry, replay, limiter,
                         Clock.fixed(t1, ZoneOffset.UTC)), 200);
 
-        // HMAC đúng nhưng quota store không khả dụng -> fail closed.
+        // Valid HMAC yet quota store unavailable -> fail closed.
         RateBudget quotaUnavailable = (client, cost, now) -> {
             throw new RateStoreUnavailable("Shared quota DB unavailable");
         };
@@ -1124,8 +1124,8 @@ public final class PerClientRateLimitDemo {
                 handle(duplicateKeyId(duplicate), registry, replay,
                         limiter, Clock.fixed(t1, ZoneOffset.UTC)), 401);
 
-        // Concurrency unit test: 12 requests vào một bucket mới,
-        // cùng thời điểm; chỉ đúng 3 token được tiêu.
+        // Concurrency unit test: 12 requests to a fresh bucket
+        // at the same instant; exactly 3 tokens consumed.
         PerClientTokenBucket concurrent =
                 new PerClientTokenBucket(3.0, 1.0);
         VerifiedClient v = new VerifiedClient(
@@ -1168,31 +1168,31 @@ public final class PerClientRateLimitDemo {
 }
 ```
 
-### Giải thích kết quả của demo
+### Interpreting the demo output
 
-| Tình huống | Kết quả mong đợi | Điều được chứng minh |
+| Scenario | Expected result | What is proved |
 | --- | --- | --- |
-| A dùng credential A1, request đầu | `200 ADMITTED_TO_BUSINESS` | Identity A đã được xác minh và còn quota. |
-| A dùng credential A2 trong rotation | `200` | A1/A2 cùng dùng bucket `integration-a`. |
-| Request khai A1 nhưng body bị sửa, HMAC không khớp | `401 AUTHENTICATION_FAILED` | Key ID tự khai không làm tiêu quota của A. |
-| Request thứ ba của A | `200` | Request HMAC sai trước đó không trừ token business của A. |
-| Request thứ tư của A cùng thời điểm | `429`, `Retry-After=1` | Burst capacity 3 đã hết qua hai Key IDs. |
-| Gửi lại request A1 cũ | `401` | Nonce đã claim → replay bị chặn trước rate limiter. |
-| Client B có credential khác, cùng lúc | `200` | B có verified client bucket độc lập. |
-| A ký attempt mới sau 1 giây | `200` | Token bucket đã refill 1 token. |
-| Quota store không khả dụng | `503` | Demo fail closed trước business. |
-| Hai `X-Key-Id` khác case | `401` ở adapter minh họa | Không chọn ngầm một field line; sản phẩm có thể map malformed header sang 400. |
-| 12 callers cạnh tranh một bucket mới (ban đầu đầy 3 token) | Chính xác 3 admissions | `compute` nguyên tử **trong một JVM**, không chứng minh distributed atomicity. |
+| A uses credential A1, first request | `200 ADMITTED_TO_BUSINESS` | Identity A verified and has quota. |
+| A uses credential A2 during rotation | `200` | A1/A2 share bucket `integration-a`. |
+| Request claims A1 yet body altered, HMAC mismatches | `401 AUTHENTICATION_FAILED` | Self-asserted Key ID does not spend A's quota. |
+| A's third valid request | `200` | Earlier bad-HMAC request did not deduct A's business token. |
+| A's fourth request at the same instant | `429`, `Retry-After=1` | Burst capacity of 3 exhausted across two Key IDs. |
+| Resend old request A1 | `401` | Nonce already claimed → replay blocked before rate limiter. |
+| Client B with different credential, concurrently | `200` | B has an independent verified-client bucket. |
+| A signs a new attempt after 1 second | `200` | Token bucket refilled 1 token. |
+| Quota store unavailable | `503` | Demo fails closed before business logic. |
+| Two `X-Key-Id` headers with different case | `401` in illustrative adapter | Never silently pick one field line; products may map malformed headers to 400. |
+| 12 callers race for a fresh bucket (initially full at 3 tokens) | Exactly 3 admissions | `compute` is atomic **within one JVM**, does not prove distributed atomicity. |
 
-**Cách đọc status:** Demo trả `200 ADMITTED_TO_BUSINESS` chỉ có nghĩa đã vượt qua lớp admission minh họa, **không phải đã tạo đơn hàng**. Trong ứng dụng thật, sau rate admission còn phải xử lý idempotency, transaction, side effects và phản hồi kết quả nghiệp vụ phù hợp.
+**How to read statuses:** The demo returning `200 ADMITTED_TO_BUSINESS` means only that it passed the illustrative admission layer, **not that an order was created**. In a real application, rate admission is followed by idempotency, transactions, side effects, and the proper business response.
 
-**Giới hạn mã mẫu:** `PerClientTokenBucket` dùng wall-clock `Instant`, millisecond và `double`, không có idle eviction, policy version hay capacity protection; chỉ dùng để dạy thuật toán. Production cần monotonic timing hoặc time authority chung, fixed-point arithmetic, shared atomic store/failover và đo thực tế. `HmacVerifier` dùng local replay store không phù hợp đa node. Không suy ra `401` cho mọi loại authentication error; 400/401/503 cần mapping cẩn thận ở HTTP adapter.
+**Sample code limitations:** `PerClientTokenBucket` uses wall-clock `Instant`, milliseconds, and `double`, with no idle eviction, policy versioning, or capacity protection; it is strictly for teaching the algorithm. Production needs monotonic timing or a shared time authority, fixed-point arithmetic, a shared atomic store/failover, and real benchmarking. `HmacVerifier` uses a local replay store unsuitable for multi-node deployments. Do not infer `401` for every authentication error; 400/401/503 need careful mapping in the HTTP adapter.
 
-## 12. Chống abuse và giới hạn ở từng tầng hạ tầng
+## 12. Defending against abuse and limiting at each infrastructure layer
 
-Ngay cả limiter theo client được thiết kế đúng vẫn có thể bị tấn công bằng lưu lượng **trước authentication** hoặc các công việc **sau khi token được cấp**. Thiết kế an toàn cần defense in depth.
+Even a properly designed per-client limiter can be attacked with **pre-authentication** traffic or work **after tokens are granted**. Secure design requires defense in depth.
 
-### Tình huống 1: attacker giả Key ID của client hợp lệ
+### Scenario 1: attacker spoofs a valid client's Key ID
 
 ```text
 Attacker:
@@ -1200,7 +1200,7 @@ Attacker:
   X-Signature: <invalid MAC>
 
 Incorrect design:
-  bucket[Key ID merchant-a] -= 1   <- merchant-a bị hết quota
+  bucket[Key ID merchant-a] -= 1   <- merchant-a runs out of quota
   then verify HMAC -> reject
 
 Correct design:
@@ -1209,67 +1209,67 @@ Correct design:
   NEVER deduct authenticated merchant-a business budget
 ```
 
-**Không để pre-auth limit keyed by unverified Key ID** trở thành một cơ chế “client lockout” mà attacker điều khiển. Có thể dùng Key ID như một **tín hiệu telemetry đã kiểm soát** khi cần điều tra, nhưng không coi nó là identity có thể trừ quota của khách hàng trong trường hợp MAC sai.
+**Do not let a pre-auth limit keyed by unverified Key ID** become a “client lockout” mechanism under an attacker's control. Key ID can serve as a **controlled telemetry signal** during investigations, never as an identity whose customer quota gets deducted on a bad MAC.
 
-### Tình huống 2: valid client tạo rất nhiều Key IDs
+### Scenario 2: valid client mints many Key IDs
 
-Nếu server cấp 20 API keys cho cùng principal và mỗi Key ID có bucket độc lập, client có thể nhận **20 lần burst/rate** so với quota “theo client” đã quảng bá. Hạn chế tại provisioning (số keys/tenant) có ích, nhưng enforcement cốt lõi vẫn là **bucket theo stable verified client ID**. Đối với client nhiều integrations thật sự, cần khai báo rõ các subject/scopes khác nhau và ngân sách tenant tổng.
+If the server issues 20 API keys to the same principal and each Key ID gets its own bucket, the client gains **20× burst/rate** over the advertised “per-client” quota. Provisioning caps (keys per tenant) help, yet the core enforcement remains **bucketing by stable verified client ID**. For clients genuinely running multiple integrations, explicitly separate subjects/scopes and an overall tenant budget.
 
-### Tình huống 3: cost asymmetry
+### Scenario 3: cost asymmetry
 
-Một request tạo báo cáo phức tạp có chi phí CPU lớn hơn một GET nhỏ. Chỉ giới hạn requests/s có thể khiến một client tiêu hết CPU bằng số request ít. Có thể dùng **weighted tokens theo operation**, concurrency cap và hàng đợi công việc. Nếu request có khối lượng thay đổi theo body, hãy kiểm tra **max cost trước khi bắt đầu side effect**, chống oversized payload và không cho client tự định cost.
+A complex report-generation request consumes far more CPU than a small GET. Capping requests/s alone lets a client saturate CPU with few requests. Use **weighted tokens per operation**, concurrency caps, and job queues. If cost varies with body size, check **max cost before starting side effects**, block oversized payloads, and never let clients self-declare cost.
 
-### Tình huống 4: burst và connection pool
+### Scenario 4: bursts and connection pools
 
-Token bucket cho phép burst B nhưng downstream DB/PSP chỉ chịu được **K công việc đồng thời**. Nếu B lớn, một client vẫn có thể tạo spike nhiều truy vấn đắt tiền trong 1 ms. Kết hợp rate bucket với **concurrency semaphore/worker queue**, timeout và circuit breaker; cần giải phóng slot ngay cả khi request fail/cancel để tránh deadlocks/leaks.
+A token bucket allows burst B, yet downstream DB/PSP infrastructure may sustain only **K concurrent tasks**. If B is large, one client can fire a spike of expensive queries within 1 ms. Pair rate buckets with **concurrency semaphores/worker queues**, timeouts, and circuit breakers; release slots even when requests fail or cancel to prevent deadlocks/leaks.
 
-### Tình huống 5: timeout của limiter store
+### Scenario 5: limiter store timeout
 
-Quyết định `ALLOW` có thể đã được atomic store ghi nhưng API node **chưa nhận phản hồi** vì timeout:
+An `ALLOW` decision may commit in the atomic store while the API node **never receives the reply** due to a timeout:
 
 ```text
 T0: client HMAC request accepted; nonce claim succeeded
 T1: RATE_STORE check + deduct token sent
 T2: network timeout; result UNKNOWN
-T3: API fail closed, không gọi business handler
+T3: API fails closed, does not call business handler
 ```
 
-Không giả định token đã hay chưa bị trừ. Retry với **nonce/timestamp/HMAC mới** có thể tiêu thêm token, tùy store đã commit lần trước. Đây là trade-off availability/cost attribution cần được policy chấp nhận và quan sát. Không biến timeout thành `ALLOW` chỉ để tránh mất token khi operation nhạy cảm.
+Never assume whether the token was deducted. Retrying with a **fresh nonce/timestamp/HMAC** may consume another token if the prior write committed. This is an availability/cost-attribution trade-off that policy must accept and monitor. Never turn timeouts into `ALLOW` merely to avoid losing a token on sensitive operations.
 
-## 13. Gateway và parser: tránh attribution sai client
+## 13. Gateways and parsers: avoiding misattribution across clients
 
-Trong mô hình HMAC multi-client, proxy thường là nơi nhận request đầu tiên, rate limiting có thể nằm ngay edge hoặc tại backend. Mỗi điểm đặt có ưu và nhược:
+In a multi-client HMAC architecture, a proxy typically receives requests first, and rate limiting can sit at the edge or at the backend. Each placement has pros and cons:
 
-| Nơi quyết định | Ưu điểm | Điều kiện để an toàn |
+| Decision point | Pros | Requirements to stay safe |
 | --- | --- | --- |
-| **CDN / L4 / WAF trước authentication** | Chặn flood, connection exhaustion, IP abuse sớm. | Không coi Key ID hoặc `X-Client-Id` chưa được verify là client quota identity; forwarded IP phải đáng tin. |
-| **API gateway thực hiện HMAC** | Biết verified client sớm, dễ gắn shared limiter và chính sách theo route. | Gateway phải có registry/key status, canonical bytes, timestamp/nonce shared store và enforcement identity đáng tin. |
-| **Backend thực hiện HMAC** | Logic gần business policy, có thể dùng verified context trực tiếp. | Gateway phải giữ signed target/headers/body, không biến đổi nội dung hoặc làm mất duplicate field lines. |
-| **Service mesh / sidecar** | Áp dụng distributed budget chung cho nhiều services. | Identity từ verified client phải được truyền qua authenticated channel; sidecar không tin metadata tự khai. |
+| **CDN / L4 / WAF pre-authentication** | Stops floods, connection exhaustion, and IP abuse early. | Never treat unverified Key ID or `X-Client-Id` as client quota identity; forwarded IPs must be trusted. |
+| **API gateway performing HMAC** | Knows verified client early, easily applies shared limiters and per-route policies. | Gateway must hold registry/key status, canonical bytes, shared timestamp/nonce stores, and trusted identity enforcement. |
+| **Backend performing HMAC** | Logic sits close to business policy and uses verified context directly. | Gateway must preserve signed target/headers/body without mutating content or dropping duplicate field lines. |
+| **Service mesh / sidecar** | Enforces shared distributed budgets across multiple services. | Verified client identity must cross an authenticated channel; sidecar must distrust self-asserted metadata. |
 
-### Những khác biệt có thể phá signed request hoặc quota
+### Differences that can break signed requests or quotas
 
-| Tình huống qua proxy | Rủi ro | Cách kiểm thử và bảo vệ |
+| Proxy scenario | Risk | Testing and protection |
 | --- | --- | --- |
-| HTTP/1.1 → HTTP/2 đổi `Host` thành `:authority`. | Audience/target canonical không nhất quán, lookup/route scope sai. | Dùng trusted logical audience/route, golden fixtures qua từng hop. |
-| Hai field lines `X-Key-Id` / `x-key-id`. | Gateway dùng first, backend dùng last; quota gán sai client. | Reject duplicate trước merge, tên HTTP header case-insensitive. |
-| Proxy lowercase **value** của Key ID. | Lookup credential khác hoặc HMAC mismatch. | Bảo toàn Key ID case-sensitive, không normalize opaque ID. |
-| Gateway rewrite URL/query hoặc auto-decode path. | Client ký URI A, verifier tính URI B; rate key theo raw path biến thiên. | Ký canonical target nhất quán, còn limiter dùng **trusted route ID**. |
-| Client gắn `X-Client-Id: merchant-b`. | Nếu quota key lấy trực tiếp header, client A có thể đổi budget. | Bỏ qua tự khai, verified identity từ registry đã match HMAC. |
-| Client gửi `X-Forwarded-For` giả. | Pre-auth IP limit bị né hoặc NAT user bị khóa nhầm. | Ingress strip forwarded headers không tin cậy và xác định trusted proxy chain. |
-| Proxy decompress hoặc parse/serialize JSON lại. | Body digest khác hoặc handler thấy bytes khác MAC đã verify. | Verify trên body snapshot đúng contract, không âm thầm mutate. |
-| Gateway xác thực HMAC rồi backend nhận `X-Verified-Client` qua Internet trực tiếp. | Client có thể spoof identity để nhận plan quota cao/đọc dữ liệu. | Chặn direct backend, strip identity headers, mTLS hoặc verified internal context. |
-| Edge ở region A và B dùng limiter khác nhau. | Quota toàn cục bị nhân đôi. | Global authority/routing/partition budgets hoặc mô tả limit chỉ per-region. |
-| CDN cache `429`/private response theo URL cho nhiều clients. | Client B bị trả trạng thái của A; có thể lộ dữ liệu. | Vary/cache policy đúng hoặc `Cache-Control: no-store` cho responses nhạy cảm. |
-| Key rotation làm thay ID1→ID2. | Bucket reset nếu quota theo Key ID. | Limit theo verified client/tenant ID ổn định, integration test qua rotation. |
+| HTTP/1.1 → HTTP/2 converts `Host` to `:authority`. | Canonical audience/target inconsistent; wrong lookup/route scope. | Use trusted logical audience/route and golden fixtures across hops. |
+| Two field lines `X-Key-Id` / `x-key-id`. | Gateway uses first, backend uses last; quota charged to wrong client. | Reject duplicates before merging; HTTP header names are case-insensitive. |
+| Proxy lowercases Key ID **value**. | Different credential lookup or HMAC mismatch. | Preserve case-sensitive Key IDs; never normalize opaque IDs. |
+| Gateway rewrites URL/query or auto-decodes paths. | Client signs URI A, verifier computes URI B; rate key varies on raw path. | Sign consistent canonical targets, while limiters key on **trusted route IDs**. |
+| Client sends `X-Client-Id: merchant-b`. | If quota keys directly on the header, client A shifts budgets. | Ignore self-claims; use verified identity from the HMAC-matched registry. |
+| Client sends spoofed `X-Forwarded-For`. | Pre-auth IP limits bypassed or NAT users wrongly blocked. | Ingress strips untrusted forwarded headers and pins a trusted proxy chain. |
+| Proxy decompresses or re-serializes JSON. | Body digest differs or handler sees different bytes than MAC verified. | Verify over exact contracted body snapshot; never silently mutate. |
+| Gateway verifies HMAC while backend accepts `X-Verified-Client` directly from Internet. | Client spoofs identity to get higher quota plan or read data. | Block direct backend access, strip identity headers, use mTLS or verified internal context. |
+| Edges in regions A and B use separate limiters. | Global quota doubles. | Use global authority/routing/partition budgets or state limits as per-region only. |
+| CDN caches `429`/private responses by URL across clients. | Client B receives A's status; potential data leak. | Proper Vary/cache policy or `Cache-Control: no-store` on sensitive responses. |
+| Key rotation changes ID1→ID2. | Bucket resets if quota keyed on Key ID. | Limit by stable verified client/tenant ID; integration-test across rotation. |
 
-Nếu gateway là nơi verify HMAC, backend phải sử dụng **verified context đáng tin** và vẫn kiểm tra authorization theo tài nguyên. Nếu backend verify, limiter theo client nên chạy **sau** backend authentication. Dù điểm đặt nào, không để một hop tự chọn danh tính/plan khác hop còn lại từ metadata client chưa được xác thực.
+If the gateway verifies HMAC, the backend must consume a **trusted verified context** and still enforce resource-level authorization. If the backend verifies, per-client limiters must run **after** backend authentication. Regardless of placement, never let one hop pick a different identity/plan than another from unverified client metadata.
 
-## 14. Quản trị quota, quyền thay đổi policy và capacity planning
+## 14. Quota governance, policy-change permissions, and capacity planning
 
-### Quota là server-side policy có vòng đời
+### Quotas are server-side policies with a lifecycle
 
-Không lưu `rate=100/s` theo `X-Rate-Limit: 100` do client gửi. Chính sách quota nên đến từ **configuration/control plane đáng tin**, với thông tin:
+Never accept `rate=100/s` from a client-sent `X-Rate-Limit: 100`. Quota policies should come from a **trusted configuration/control plane** holding:
 
 ```text
 quotaPolicy:
@@ -1287,81 +1287,81 @@ quotaPolicy:
   approvalReference: "<change ticket>"
 ```
 
-Đây là **cấu trúc minh họa**, không phải config schema bắt buộc. Quota thay đổi khi nâng plan, gặp sự cố, chuyển vùng hoặc tăng capacity; cần audit, canary và thống nhất version giữa các node. Client không tự nâng plan bằng signed header: **quyền thương mại và quota vẫn do server quyết định**.
+This is an **illustrative structure**, not a mandatory config schema. Quotas change on plan upgrades, incidents, region moves, or capacity scaling; they require auditing, canaries, and version convergence across nodes. Clients cannot self-upgrade plans via signed headers: **commercial entitlements and quotas remain server-controlled**.
 
-### Thay đổi quota giữa lúc bucket chưa đầy
+### Changing quotas while buckets are partially full
 
-Giả sử client đang có `B=20`, `r=10/s`, operator giảm xuống `B=3`, `r=1/s`. Nếu node A giữ policy cũ còn node B nhận policy mới, quota sẽ không nhất quán. Có thể version hóa bucket state hoặc **cap tokens hiện có xuống capacity mới**, công bố reset/migration semantics và không cho stale caches dùng quota cũ quá lâu.
+Suppose a client has `B=20`, `r=10/s`, and an operator lowers it to `B=3`, `r=1/s`. If node A holds the old policy while node B gets the new policy, quotas diverge. Version bucket state or **cap existing tokens down to the new capacity**, publish reset/migration semantics, and avoid letting stale caches honor old quotas for too long.
 
-Ngược lại, tăng plan/rate **không nhất thiết** có nghĩa fill bucket ngay lập tức nếu hợp đồng quy định nạp dần. Cần đưa vào runbook điều kiện áp dụng chính sách, hiệu lực và rollback.
+Conversely, upgrading a plan/rate **does not necessarily** refill the bucket immediately if the contract specifies gradual refill. Document transition triggers, effective times, and rollback steps in runbooks.
 
-### Ước lượng memory và độ lớn bộ đếm
+### Estimating memory and counter volume
 
-Giả sử có `N` verified clients đang hoạt động, mỗi client có `R` operation buckets:
+Suppose there are `N` active verified clients, each with `R` operation buckets:
 
 ```text
 activeBucketCount ≈ N * R
 ```
 
-Đây là ước lượng **số state records**, không phải byte memory chính xác. Cần đo key metadata, allocator/hash table overhead, network, replication, Redis memory fragmentation, peak concurrency, policy versions và TTL. Nếu chỉ vài client gọi 100.000 query values khác nhau, không để mỗi query value trở thành một bucket riêng.
+This estimates **state record count**, not exact byte memory. Measure key metadata, allocator/hash-table overhead, networking, replication, Redis memory fragmentation, peak concurrency, policy versions, and TTLs. If a few clients call 100,000 distinct query values, never allocate a separate bucket per query value.
 
-Cleanup phải tương thích thuật toán: với token bucket, nếu bucket đã idle đủ lâu để chắc chắn refill đầy, xóa state có thể tương đương khởi tạo full; nếu cleanup sớm có thể cho nhận thêm burst trước thời hạn. Với daily quota, không được xóa counter giữa ngày chỉ vì không có traffic.
+Cleanup must match the algorithm: for token buckets, if a bucket has been idle long enough to guarantee a full refill, deleting state matches initializing full; premature cleanup lets clients regain bursts early. For daily quotas, never delete counters mid-day merely due to idle periods.
 
-### SLO và kiểm thử hiệu năng
+### SLOs and performance testing
 
-Rate limiter chạy trên **critical path**. Cần đo p50/p95/p99 decision latency, store timeout, hot-key contention, failover nếu có, global overshoot, quota fairness và effect của failed requests. Bảo vệ limiter store bằng connection pool, deadlines và circuit breaker **không đồng nghĩa được bỏ qua limiter** khi quá tải.
+Rate limiters sit on the **critical path**. Measure p50/p95/p99 decision latency, store timeouts, hot-key contention, failover behavior, global overshoot, quota fairness, and failed-request impact. Protecting the limiter store with connection pools, deadlines, and circuit breakers **does not mean skipping the limiter** under overload.
 
-## 15. Metrics, quan sát và phản ứng khi vận hành
+## 15. Metrics, observability, and operational response
 
-| Chỉ số / tín hiệu | Ý nghĩa | Lưu ý bảo mật/vận hành |
+| Signal / metric | Meaning | Security/operational note |
 | --- | --- | --- |
-| `rate_limit_admitted_total` | Số requests đã đạt authenticated rate admission. | Theo client tier/route với label cardinality kiểm soát. |
-| `rate_limit_denied_total` | Số decisions 429, phân theo policy ID và operation. | Phân biệt burst bình thường và retry storm. |
-| `rate_limit_remaining_tokens` | Tình trạng budget của các bucket được lấy mẫu. | Không xuất toàn bộ ID ra public metrics; tránh quá nhiều labels. |
-| `rate_limit_decision_latency` | p50/p95/p99 latency và queue time của store. | Hot keys và backend unavailable có thể làm tăng latency. |
-| `rate_limit_store_errors_total` | Timeout, unavailable, unknown commit result. | Cảnh báo và kiểm tra fail-closed/degraded policy. |
-| `preauth_dropped_total` | Traffic bị chặn trước HMAC theo IP/global cap. | Không gán danh tính khách hàng chỉ từ Key ID tự khai. |
-| `hmac_bad_mac_total` | MAC sai; không được trừ authenticated client budget. | Giám sát brute-force/key spoofing, hạn chế detail ra ngoài. |
-| `hmac_replay_rejected_total` | Nonce đã dùng bị chặn trước quota. | SDK retry sai hoặc tấn công replay. |
-| `verified_requests_by_client_tier` | Lưu lượng hợp lệ theo policy tier. | Dùng server metadata, không lấy header `X-Rate-Plan`. |
-| `quota_policy_version_skew` | Nodes còn áp dụng policy version cũ. | Cần canary và propagation SLO. |
-| `global_rate_overshoot` | Mức vượt ngân sách toàn cục so với contract. | Không gọi eventual consistency là strict global limit. |
-| `idempotency_retry_after_429` | Tần suất retry cùng logical operation sau 429. | Kiểm tra client có giữ key cũ/nonce mới và không tạo side effects lặp. |
+| `rate_limit_admitted_total` | Requests admitted past authenticated rate limit. | By client tier/route with controlled label cardinality. |
+| `rate_limit_denied_total` | 429 decisions, split by policy ID and operation. | Distinguish normal bursts from retry storms. |
+| `rate_limit_remaining_tokens` | Budget state of sampled buckets. | Never expose all IDs in public metrics; avoid label explosion. |
+| `rate_limit_decision_latency` | p50/p95/p99 store latency and queueing time. | Hot keys and unavailable backends spike latency. |
+| `rate_limit_store_errors_total` | Timeouts, unavailability, unknown commit outcomes. | Alert and verify fail-closed/degraded policy. |
+| `preauth_dropped_total` | Traffic dropped before HMAC by IP/global cap. | Never attribute customer identity from claimed Key ID alone. |
+| `hmac_bad_mac_total` | Bad MAC; must not deduct authenticated client budget. | Monitor brute-force/key spoofing; restrict external details. |
+| `hmac_replay_rejected_total` | Reused nonce blocked before quota. | Misbehaving SDK retries or replay attacks. |
+| `verified_requests_by_client_tier` | Valid traffic by policy tier. | Use server metadata, never `X-Rate-Plan` headers. |
+| `quota_policy_version_skew` | Nodes still enforcing older policy versions. | Requires canaries and propagation SLOs. |
+| `global_rate_overshoot` | Global budget overshoot relative to contract. | Never label eventual consistency a strict global limit. |
+| `idempotency_retry_after_429` | Frequency of retries for the same logical operation after 429. | Verify clients reuse old key/fresh nonce without duplicate side effects. |
 
-Metrics nên có **internal identifiers đã được ẩn danh**, route ID đã normalize và tenant tier với cardinality hữu hạn. Không log **raw HMAC secret, expected MAC, toàn bộ signature, body thanh toán** hoặc Key IDs/PII không cần thiết. Key ID là public identifier nhưng vẫn có thể tiết lộ khách hàng/luồng rotation.
+Metrics should use **anonymized internal identifiers**, normalized route IDs, and bounded-cardinality tenant tiers. Never log **raw HMAC secrets, expected MACs, full signatures, payment bodies**, or unnecessary Key IDs/PII. Key IDs are public identifiers yet still disclose customers/rotation flows.
 
-### Phân biệt nguyên nhân của response
+### Distinguishing response causes
 
-| Kết quả kiểm tra | Phản hồi thường gặp | Có phải rate-limit theo client? |
+| Check outcome | Typical response | Is it per-client rate limiting? |
 | --- | --- | --- |
-| HTTP malformed, duplicate signed headers, body quá lớn. | `400` hoặc `413` theo API contract. | Không. |
-| Credential unknown/revoked, MAC sai, timestamp sai, replay. | Authentication failure, thường `401`; store lỗi có thể `503`. | Không. |
-| Authenticated principal thiếu quyền trên resource. | `403` hoặc policy-specific denial. | Không; có thể tính vào authenticated-abuse budget riêng. |
-| Authenticated/authorized client hết bucket. | **`429`**, có thể kèm `Retry-After`. | **Có**. |
-| Shared rate store unavailable, quyết định không chắc chắn. | `503`/lỗi dịch vụ theo fail-closed policy. | Không được “giả” thành token còn đủ. |
-| Global overload hoặc edge pre-auth cap. | Có thể drop/429/503 theo tầng vận hành. | Không nhất thiết là **per-client** quota. |
+| Malformed HTTP, duplicate signed headers, oversized body. | `400` or `413` per API contract. | No. |
+| Unknown/revoked credential, bad MAC, bad timestamp, replay. | Authentication failure, usually `401`; store errors may be `503`. | No. |
+| Authenticated principal lacks resource permission. | `403` or policy-specific denial. | No; may charge a separate authenticated-abuse budget. |
+| Authenticated/authorized client exhausted bucket. | **`429`**, optionally with `Retry-After`. | **Yes**. |
+| Shared rate store unavailable, uncertain decision. | `503`/service error per fail-closed policy. | Never “pretend” tokens remain. |
+| Global overload or edge pre-auth cap. | May drop/429/503 per operating layer. | Not necessarily a **per-client** quota. |
 
-Không tuyên bố “`429` luôn do client riêng” nếu API cũng có global overload/edge rate limiter. Dùng các trường mã lỗi nội bộ, dashboard được ủy quyền và logging an toàn để điều tra.
+Never state “`429` is always per-client” if the API also has global overload or edge rate limiters. Use internal reason codes, authorized dashboards, and safe logging for investigations.
 
-## 16. Ma trận kiểm thử per-client rate limiting với HMAC
+## 16. Test matrix for per-client rate limiting with HMAC
 
-Một test tích hợp hữu ích cần có **ít nhất hai verified clients**, **hai Key IDs cho một client** và một request signature sai. Chỉ test `GET` với `X-Client-Id` tùy ý mà không có HMAC không chứng minh được attribution đúng.
+A meaningful integration test needs **at least two verified clients**, **two Key IDs for one client**, and a bad-signature request. Testing `GET` with arbitrary `X-Client-Id` without HMAC proves nothing about proper attribution.
 
-### Golden fixture cho từng attempt
+### Golden fixture per attempt
 
 ```text
 testClient:
   verifiedClientId
   verifiedTenantId
   verifiedPrincipalId
-  credentialId / KeyId / secretBytes   # secret TEST, không phải production
+  credentialId / KeyId / secretBytes   # TEST secret, never production
   credentialState + route/audience policy
 
 signedAttempt:
   rawMethod, rawRequestTarget
   trustedAudience
-  signedHeaderFieldLines              # giữ duplicates/case
-  bodyBytesHex                        # đúng snapshot bytes, không chỉ JSON object
+  signedHeaderFieldLines              # preserve duplicates/case
+  bodyBytesHex                        # exact snapshot bytes, not just JSON object
   canonicalBytesHex
   expectedHmacHex
   issuedAtUtc
@@ -1376,61 +1376,61 @@ rateState:
   expectedAuthVerdict, expectedRateVerdict, expectedHttpStatus
 ```
 
-Với integration test, cố định server `Clock`, đưa hai requests cùng thời điểm vào **shared limiter** và đọc trạng thái sau decision. Các fixtures dùng test credentials riêng; không chép secret/tokens production vào tài liệu hoặc log.
+For integration tests, pin the server `Clock`, send two concurrent requests into the **shared limiter**, and inspect state post-decision. Fixtures use dedicated test credentials; never copy production secrets/tokens into docs or logs.
 
-| Ca kiểm thử | Kết quả kỳ vọng |
+| Test case | Expected result |
 | --- | --- |
-| Client A ký đúng HMAC, ACTIVE, timestamp fresh, nonce mới. | Có verifiedClient A; quota chỉ được tính sau authentication. |
-| Client B độc lập, HMAC đúng, cùng route. | Có verifiedClient B và bucket riêng. |
-| A dùng ID1/K1, rồi ID2/K2 trong rotation. | **Cùng bucket verifiedClient A**; ID2 không reset burst. |
-| A có 3 tokens, gửi 3 attempts cost 1 cùng timestamp server. | Cả 3 accept, remaining=0. |
-| A gửi attempt thứ 4 cùng thời điểm, nonce mới. | **429**, remaining=0; không có business side effect. |
-| B gửi khi A đang 429. | B vẫn có thể accept nếu bucket B còn token và global capacity cho phép. |
-| A chờ đúng 1 giây với r=1/s, ký attempt mới. | Refill thêm 1 token; attempt cost1 có thể accept. |
-| A gửi lại **nguyên HTTP attempt bị 429**. | Theo profile, nonce đã claim → replay reject **trước rate check**. |
-| A retry cùng logical operation với nonce/time/HMAC mới và idempotency key cũ. | HMAC/replay có thể PASS; rate bucket quyết định; idempotency ngăn duplicate effect. |
-| A gửi MAC sai nhưng khai Key ID của B. | Không trừ authenticated bucket B; request bị auth reject. |
-| A gửi `X-Client-Id: B` nhưng ký bằng secret của A. | Limiter vẫn gắn **A** hoặc reject unsigned/unrecognized field theo contract, không chuyển quota sang B. |
-| Attacker gửi 10.000 Key IDs ngẫu nhiên và MAC sai. | Pre-auth capacity protection/rate limiting có hiệu lực; không tạo per-client business buckets vô hạn. |
-| Credential bị SUSPENDED, secret còn tính MAC đúng. | Authentication reject; không được tiêu business quota hay gọi handler. |
-| Credential K1 bị revoke trong rotation. | K1 không được vượt qua vì có quota; K2 áp dụng policy riêng nhưng chung verified client nếu cùng principal. |
-| Client authenticated nhưng cố đọc dữ liệu tenant khác. | Authorization reject, không lấy dữ liệu; chỉ vào authenticated-abuse quota nếu policy chọn. |
-| Raw target bị thay nhưng HMAC không được ký lại. | HMAC mismatch; không được gán quota bằng URL không tin cậy. |
-| Signed `X-Key-Id` bị sửa sang key khác, giữ MAC. | Exact lookup/HMAC phải reject. |
-| Hai `X-Key-Id` khác case trong một HTTP request. | Reject duplicate trước merge, không tự chọn first/last. |
-| Header `X-Signature` sai hex/length. | Reject format; không claim nonce và không trừ authenticated client quota. |
-| Timestamp quá 300s hoặc tương lai trên 30s. | Reject freshness; không tính business quota. |
-| Cùng request hợp lệ được phát lại nguyên vẹn. | Atomic replay cache reject nonce trước per-client rate admission. |
-| Replay cache unavailable hoặc claim outcome unknown. | **Fail closed**; không gọi limiter/business như thể authenticated. |
-| Rate store unavailable trong lúc HMAC/freshness/nonce hợp lệ. | Theo demo, **503 fail closed** và không gọi business handler. |
-| Rate store đã trừ token nhưng API timeout trước nhận decision. | Xử lý outcome unknown, không tự assume allow; metrics cho cost ambiguity. |
-| Client authenticated đã hết quota nhưng tạo hàng triệu nonce mới. | Với profile claim-before-rate, replay cache tăng entries; kiểm tra memory/capacity guards, fail-closed và authenticated-abuse limits. |
-| Hai threads trong cùng JVM tranh một bucket 3 tokens cùng thời điểm. | Exactly 3 `ALLOW`, còn lại `DENY` với atomic compute. |
-| Hai JVM dùng hai `ConcurrentHashMap` độc lập. | Test phải phát hiện **quota nhân theo số JVM**, không tuyên bố global strict. |
-| Hai JVM dùng shared atomic Redis decision. | Cùng client/bucket không có double spend trong phạm vi consistency đã kiểm chứng. |
-| Hai regions replication bất đồng bộ cùng nhận request. | Test đo overshoot; không công bố strict global limit nếu cả hai cùng nhận vượt quota. |
-| Rolling deploy thay `policyVersion` hoặc `routeId`. | Không reset bucket/namespace bất ngờ; migration policy phải được kiểm chứng. |
-| Client dùng nhiều route, mỗi route có bucket riêng. | Cost được tính theo trusted route ID; không tạo bucket mới theo raw query mỗi lần. |
-| Một request cost=2 với 1 token còn lại. | Deny, tính retry wait phù hợp; không đưa tokens xuống âm trong profile. |
-| Một request có cost lớn hơn burst capacity. | Không thể được admit bằng bucket đó; policy xử lý rõ, không hướng dẫn retry vô hạn. |
-| 100 requests rất gần biên hai fixed windows. | Với fixed window có thể vượt mục tiêu rate trong một khoảng trượt; test xác nhận giới hạn thuật toán. |
-| Token bucket nhận 3 requests tức thì rồi thêm request ngay. | Burst=3 cho 3 accept, tiếp theo 429 cho đến khi refill đủ. |
-| Clock JVM nhảy lùi do NTP. | Limiter không tự tăng token âm; dùng monotonic elapsed time/authority phù hợp. |
-| Key rate state bị evict sau 50ms khi chưa refill đầy. | Test phát hiện bucket reset sớm và cho phép vượt burst. |
-| Client idle lâu hơn `B/r`, state hết TTL và khởi tạo full. | Theo token-bucket semantics có thể tương đương refill về full. |
-| Daily usage quota bị xóa vì idle bucket TTL. | Test phát hiện lỗi: daily quota cần ledger/counter riêng. |
-| Global limit 1.000/s đã hết nhưng client B bucket còn. | Có thể vẫn bị overload deny; per-client budget không bảo đảm năng lực chung. |
-| Client A và B cùng sau một NAT. | Không gộp authenticated buckets theo IP; pre-auth policy cần ngưỡng tránh khóa nhầm. |
-| `X-Forwarded-For` client tự khai IP khác. | Ingress không dùng như nguồn tin cậy; pre-auth rules không bị bypass. |
-| Proxy đổi `Host`/`:authority` khi HTTP/1.1→2. | Trusted audience/canonical target nhất quán hoặc request bị reject an toàn. |
-| Gateway verify rồi backend nhận header identity giả từ Internet. | Test phát hiện spoofing; chặn direct backend và strip untrusted headers. |
-| CDN cache 429 theo URL cho các clients khác nhau. | Test phát hiện false 429/data leakage; no-store/cache scope đúng. |
-| Client bị 429 và cùng lúc 100 workers retry. | Backoff+jitter/queue tránh synchronized retry storm; không dựa vào retry policy như security guarantee. |
-| Kết quả payment commit nhưng response mất, retry bị 429. | Không tạo payment mới; idempotency/status lookup xử lý uncertain outcome. |
+| Client A signs valid HMAC, ACTIVE, fresh timestamp, new nonce. | Yields verifiedClient A; quota charged only after authentication. |
+| Independent client B, valid HMAC, same route. | Yields verifiedClient B with a separate bucket. |
+| A uses ID1/K1, then ID2/K2 during rotation. | **Same verifiedClient A bucket**; ID2 does not reset burst. |
+| A has 3 tokens, sends 3 attempts of cost 1 at same server timestamp. | All 3 accepted, remaining=0. |
+| A sends 4th attempt at same timestamp with fresh nonce. | **429**, remaining=0; zero business side effects. |
+| B sends while A is receiving 429s. | B is still accepted if B's bucket has tokens and global capacity permits. |
+| A waits exactly 1 second with r=1/s, signs fresh attempt. | Refills 1 token; cost-1 attempt accepted. |
+| A resends the **exact HTTP attempt that got 429**. | Per profile, nonce already claimed → replay rejected **before rate check**. |
+| A retries same logical operation with fresh nonce/time/HMAC and old idempotency key. | HMAC/replay pass; rate bucket decides; idempotency blocks duplicate effects. |
+| A sends bad MAC while claiming B's Key ID. | Never deducts B's authenticated bucket; auth rejects. |
+| A sends `X-Client-Id: B` signed with A's secret. | Limiter still binds **A** or rejects unrecognized/unsigned field per contract; never shifts quota to B. |
+| Attacker sends 10,000 random Key IDs with bad MACs. | Pre-auth capacity protection/rate limiting applies; never allocates unbounded per-client business buckets. |
+| Credential is SUSPENDED, secret still yields valid MAC. | Authentication rejects; never spends business quota or calls handler. |
+| Credential K1 revoked during rotation. | K1 cannot bypass via remaining quota; K2 uses its own policy while sharing verified client if same principal. |
+| Authenticated client tries to read another tenant's data. | Authorization rejects without returning data; charges only authenticated-abuse quota if policy configures it. |
+| Raw target altered without re-signing HMAC. | HMAC mismatch; never assigns quota using untrusted URL. |
+| Signed `X-Key-Id` altered to another key keeping MAC. | Exact lookup/HMAC rejects. |
+| Two `X-Key-Id` headers with different case in one HTTP request. | Rejects duplicate prior to merge, never picks first/last. |
+| `X-Signature` header has invalid hex/length. | Format reject; neither claims nonce nor deducts authenticated client quota. |
+| Timestamp older than 300s or >30s in future. | Freshness reject; does not charge business quota. |
+| Same valid request replayed verbatim. | Atomic replay cache rejects nonce before per-client rate admission. |
+| Replay cache unavailable or claim outcome unknown. | **Fail closed**; never calls limiter/business as if authenticated. |
+| Rate store unavailable while HMAC/freshness/nonce pass. | Per demo, **503 fail closed** without calling business handler. |
+| Rate store deducted token yet API timed out before receiving decision. | Handle unknown outcome without assuming allow; emit metrics for cost ambiguity. |
+| Authenticated client out of quota generates millions of fresh nonces. | Under claim-before-rate profile, replay cache grows; verify memory/capacity guards, fail-closed, and authenticated-abuse limits. |
+| Two threads in one JVM race for a 3-token bucket at the same instant. | Exactly 3 `ALLOW`, rest `DENY` via atomic compute. |
+| Two JVMs use two separate `ConcurrentHashMap`s. | Test catches **quota multiplying by JVM count**, never claiming strict global limit. |
+| Two JVMs use shared atomic Redis decision. | Same client/bucket has no double-spend within tested consistency scope. |
+| Two async-replicated regions receive concurrent requests. | Test measures overshoot; never claim strict global limit when both admit past quota. |
+| Rolling deploy changes `policyVersion` or `routeId`. | No unexpected bucket/namespace reset; policy migration tested. |
+| Client calls multiple routes, each with a separate bucket. | Cost comes from trusted route ID; never allocates a new bucket per raw query string. |
+| Cost=2 request arrives with 1 token left. | Deny, compute appropriate retry wait; tokens never go negative in this profile. |
+| Request cost exceeds burst capacity. | Never admittable by that bucket; clear policy error without infinite retry advice. |
+| 100 requests cluster right across a fixed-window boundary. | Fixed window can admit double rate across a sliding interval; test confirms algorithm limit. |
+| Token bucket receives 3 instant requests then one more immediately. | Burst=3 admits 3, then 429 until enough refill accrues. |
+| JVM clock jumps backward due to NTP. | Limiter never adds negative tokens; uses monotonic elapsed time/appropriate authority. |
+| Rate state key evicted after 50ms before full refill. | Test detects premature bucket reset allowing burst overshoot. |
+| Client idle longer than `B/r`, state expires TTL and re-initializes full. | Equivalent to refilling to full under token-bucket semantics. |
+| Daily usage quota wiped by idle bucket TTL. | Test catches bug: daily quotas need a separate durable ledger/counter. |
+| Global limit 1,000/s exhausted while client B still has bucket tokens. | May still get overload denial; per-client budget does not guarantee shared capacity. |
+| Clients A and B sit behind one NAT. | Never merge authenticated buckets by IP; tune pre-auth thresholds to avoid false lockouts. |
+| Client spoofs another IP in `X-Forwarded-For`. | Ingress distrusts it; pre-auth rules cannot be bypassed. |
+| Proxy swaps `Host`/`:authority` on HTTP/1.1→2. | Consistent trusted audience/canonical target or safe rejection. |
+| Gateway verifies then backend accepts forged identity header from Internet. | Test catches spoofing; block direct backend and strip untrusted headers. |
+| CDN caches 429 by URL across different clients. | Test catches false 429/data leakage; set proper no-store/cache scope. |
+| Client gets 429 and 100 workers retry simultaneously. | Backoff+jitter/queue prevents synchronized retry storms; never rely on retry behavior as a security control. |
+| Payment commits yet response is lost, retry hits 429. | No duplicate payment created; idempotency/status lookup resolves uncertain outcome. |
 
-### Một bộ test nhỏ với shared limiter giả lập
+### Minimal test harness with a simulated shared limiter
 
-Ngoài `main` của Java demo, integration test tối thiểu cần đưa **cùng clientId** tới **hai instance thực**:
+Beyond `main` in the Java demo, a minimal integration test sends **the same `clientId`** to **two real instances**:
 
 ```text
 Instance A -> rateStore.claim(client="integration-a", cost=1)
@@ -1439,24 +1439,24 @@ At the same logical time:
     total successful deductions <= available tokens
 ```
 
-Kiểm tra **state cuối** ở authority; không chỉ đếm HTTP 429, bởi một số request có thể bị 400/401 trước limiter hoặc rớt mạng sau khi token bị trừ. Nếu muốn chứng minh global limit đa region, test phải phát sinh concurrency/partition ngay giữa region, không chỉ gọi hai replicas trong một region.
+Inspect **final state** at the authority; do not merely count HTTP 429s, since some requests may fail 400/401 before the limiter or drop on the network after token deduction. To prove a multi-region global limit, the test must inject concurrency/partitions across regions, not just hit two replicas inside one region.
 
-### Bảng verdict theo thứ tự quyết định trong bài
+### Verdict table following the lesson's decision order
 
-| HMAC + credential | Freshness + nonce | Authorization | Rate bucket | Kết quả |
+| HMAC + credential | Freshness + nonce | Authorization | Rate bucket | Outcome |
 | --- | --- | --- | --- | --- |
-| Fail | Không xét | Không xét | **Không tiêu budget theo client** | Authentication reject. |
-| Pass | Fail | Không xét | **Không tiêu budget theo client** | Stale/replay reject. |
-| Pass | Pass | Fail | Không tiêu business budget (có thể có abuse budget riêng) | Authorization reject. |
-| Pass | Pass | Pass | Thiếu token | **429**, nonce đã claim. |
-| Pass | Pass | Pass | Đủ token | Admission thành công, tiếp tục idempotency/transaction. |
-| Pass | Pass | Pass | Store timeout/unknown | **Fail closed**, không thực thi side effect. |
+| Fail | Not evaluated | Not evaluated | **Does not charge client budget** | Authentication reject. |
+| Pass | Fail | Not evaluated | **Does not charge client budget** | Stale/replay reject. |
+| Pass | Pass | Fail | Does not charge business budget (may charge separate abuse budget) | Authorization reject. |
+| Pass | Pass | Pass | Insufficient tokens | **429**, nonce already claimed. |
+| Pass | Pass | Pass | Sufficient tokens | Admission succeeds, proceed to idempotency/transaction. |
+| Pass | Pass | Pass | Store timeout/unknown | **Fail closed**, no side effects executed. |
 
-## 17. Bài tập thực hành theo tình huống
+## 17. Scenario-based hands-on exercises
 
-### Bài tập A — Chọn đúng identity để rate-limit
+### Exercise A — Choosing the right identity for rate limiting
 
-Một merchant được cấp hai credentials:
+A merchant is issued two credentials:
 
 ```text
 ID1 -> clientId="integration-a", principal="merchant-a"
@@ -1464,18 +1464,18 @@ ID2 -> clientId="integration-a", principal="merchant-a"
 ID3 -> clientId="integration-b", principal="merchant-a"
 ```
 
-Yêu cầu sản phẩm: **mỗi integration** được 10 requests/s, và **toàn merchant** tối đa 15 requests/s. Hãy:
+Product requirement: **each integration** gets 10 requests/s, and the **entire merchant** gets at most 15 requests/s. Do the following:
 
-1. Định nghĩa key của **client bucket** và **principal bucket**.
-2. Giải thích vì sao ID1/ID2 phải dùng chung budget integration-a.
-3. Thiết kế cách check atomic cả hai budgets hoặc nêu rõ charge-on-attempt semantics.
-4. Nếu merchant rotate ID1 sang ID4, trạng thái budget nào phải được giữ?
+1. Define the keys for the **client bucket** and **principal bucket**.
+2. Explain why ID1 and ID2 must share `integration-a`'s budget.
+3. Design an atomic check across both budgets or specify charge-on-attempt semantics.
+4. If the merchant rotates ID1 to ID4, which budget states must be preserved?
 
-**Đáp án định hướng:** dùng verified `clientId` cho integration bucket và verified `principalId` cho principal budget; không chia theo raw Key ID và không lấy client ID từ header.
+**Guided answer:** use verified `clientId` for the integration bucket and verified `principalId` for the principal budget; never split by raw Key ID and never take client ID from headers.
 
-### Bài tập B — Tính token bucket bằng tay
+### Exercise B — Hand-calculating a token bucket
 
-Bucket B=5, refill r=2 tokens/s. Ban đầu đầy. Các request:
+Bucket B=5, refill r=2 tokens/s, initially full. Requests:
 
 ```text
 T=0.000s: cost 3
@@ -1485,117 +1485,117 @@ T=0.500s: cost 1
 T=1.000s: cost 2
 ```
 
-Hãy tính **remaining tokens** sau từng request và thời gian phải chờ cho request bị deny. Phân biệt rate `2 tokens/s` với burst `5 tokens` và cost `2`. Nếu request có cost=6, vì sao không thể chấp nhận với B=5 dù chờ rất lâu?
+Compute **remaining tokens** after each request and the wait time for any denied request. Distinguish rate `2 tokens/s` from burst `5 tokens` and cost `2`. If a request has cost=6, why can it never be admitted with B=5 regardless of how long it waits?
 
-### Bài tập C — Key-ID spoofing làm hết quota client khác
+### Exercise C — Key-ID spoofing draining another client's quota
 
-Attacker không biết secret của merchant-b nhưng biết public Key ID B1. Họ gửi 1.000 request có `X-Key-Id: B1` và MAC sai. Hãy vẽ luồng xử lý **sai** (trừ business quota B trước HMAC) và **đúng** (pre-auth protection rồi HMAC, chỉ sau đó mới per-client rate admission). Hãy mô tả test xác nhận **remaining tokens của merchant-b không bị giảm** bởi flood giả mạo.
+An attacker lacks merchant-b's secret yet knows public Key ID B1. They send 1,000 requests with `X-Key-Id: B1` and bad MACs. Diagram the **wrong** flow (deducting B's business quota before HMAC) and the **right** flow (pre-auth protection then HMAC, only afterward per-client rate admission). Describe a test proving **merchant-b's remaining tokens do not drop** during the forged flood.
 
-### Bài tập D — Retry sau 429 và chống replay
+### Exercise D — Retry after 429 and anti-replay
 
-Client tạo logical payment I1:
+A client initiates logical payment I1:
 
 ```text
 Attempt 1: idem=I1, timestamp=T1, nonce=N1, signature=S1
   -> authenticated, nonce claimed, rate=429
 ```
 
-Sau `Retry-After`, client nên gửi attempt nào?
+After `Retry-After`, which attempt should the client send?
 
-- **A:** gửi lại nguyên request `(I1,T1,N1,S1)`.
-- **B:** giữ I1/body, tạo `T2,N2,S2` mới.
-- **C:** sinh idempotency key I2 mới cho cùng payment.
+- **A:** resend the exact request `(I1,T1,N1,S1)`.
+- **B:** keep I1/body, generate new `T2,N2,S2`.
+- **C:** generate a new idempotency key I2 for the same payment.
 
-Giải thích vì sao **B** phù hợp profile bài, còn A bị replay cache chặn và C có thể gây trùng tác động nghiệp vụ nếu request đầu đã được xử lý theo một flow khác.
+Explain why **B** matches the lesson profile, whereas A is blocked by the replay cache and C risks duplicate business effects if the first request had already processed along another path.
 
-### Bài tập E — Hai instance và race condition
+### Exercise E — Two instances and race conditions
 
-Một limiter yêu cầu B=3 tokens/s, nhưng hai API nodes mỗi node tạo `new ConcurrentHashMap<>()` và bucket riêng. Gửi sáu requests đồng thời tới hai node. Hãy chỉ ra vì sao tất cả sáu request có thể được accept dù contract muốn **global burst 3**. Thiết kế test và hướng khắc phục bằng shared atomic store/routing, đồng thời ghi nhận failover và multi-region consistency.
+A limiter requires B=3 tokens/s, yet two API nodes each instantiate `new ConcurrentHashMap<>()` and separate buckets. Send six concurrent requests across both nodes. Show why all six can be admitted despite the **global burst 3** contract. Design a test and fix using a shared atomic store/routing, noting failover and multi-region consistency.
 
-### Bài tập F — Client A và B chia sẻ NAT
+### Exercise F — Clients A and B behind a shared NAT
 
-Hai doanh nghiệp độc lập đi qua cùng một IP public. Gateway pre-auth IP limiter bắt đầu trả 429 cho cả hai, trong khi client B có HMAC hợp lệ và chưa dùng business quota. Hãy giải thích tại sao pre-auth rate cap vẫn cần để chống abuse nhưng phải chọn **ngưỡng/điều kiện theo network risk**, không đồng nhất IP với identity. Đề xuất chỉ số giám sát false positives.
+Two independent companies exit through the same public IP. The gateway pre-auth IP limiter starts returning 429 to both, while client B has a valid HMAC and unused business quota. Explain why pre-auth rate caps are still needed against abuse yet must pick **thresholds/conditions based on network risk**, never equating IP with identity. Propose metrics to monitor false positives.
 
-### Bài tập G — Multi-region và quota nghiêm ngặt
+### Exercise G — Multi-region and strict global quotas
 
-Hợp đồng quy định client A tối đa **100 requests/s toàn cầu**. Region APAC và EU có Redis replica **eventually consistent**, mỗi region tự kiểm tra token bucket. Attacker gửi đồng thời 100 requests vào mỗi vùng.
+A contract specifies client A gets at most **100 requests/s globally**. Regions APAC and EU run **eventually consistent** Redis replicas, each checking token buckets locally. An attacker sends 100 requests concurrently to each region.
 
-Hãy nêu:
+Identify:
 
-1. Rủi ro khi cả hai region thấy bucket còn đầy.
-2. Sự khác nhau giữa **strict global** và **approximate per-region** guarantees.
-3. Hai phương án: shard client vào home region hoặc phân chia ngân sách theo region.
-4. Hành vi khi home region không khả dụng: fail closed hay có degraded capacity guard, theo risk policy nào?
+1. The risk when both regions see a full bucket.
+2. The difference between **strict global** and **approximate per-region** guarantees.
+3. Two approaches: sharding the client to a home region or partitioning budgets per region.
+4. Behavior when the home region is unavailable: fail closed or use a degraded capacity guard, under what risk policy?
 
-### Bài tập H — Weighted cost và concurrent jobs
+### Exercise H — Weighted cost and concurrent jobs
 
-Một endpoint export báo cáo có `cost=10` tokens, `B=20`, `r=2 tokens/s`, nhưng downstream chỉ chịu được **1 export job chạy cùng lúc**. Hãy phân tích vì sao token bucket một mình cho phép burst **hai jobs cùng lúc**; bổ sung concurrency limit/queue và cơ chế lease cleanup khi worker crash.
+A report-export endpoint has `cost=10` tokens, `B=20`, `r=2 tokens/s`, yet downstream supports only **1 running export job at a time**. Analyze why a token bucket alone allows a burst of **two simultaneous jobs**; add a concurrency limit/queue and lease cleanup on worker crashes.
 
-### Bài tập I — Gateway với signed target và trusted route
+### Exercise I — Gateway with signed target and trusted route
 
-Client ký `POST /v1/orders?trace=xyz`. Gateway normalize query rồi chuyển sang backend. Rate limiter lại dùng **full raw query string** làm bucket key. Hãy phân tích hai lỗi: canonical MAC mismatch và quota cardinality explosion. Đề xuất raw target contract cho HMAC và **trusted operation ID** ổn định cho quota.
+A client signs `POST /v1/orders?trace=xyz`. The gateway normalizes the query and forwards to the backend. Meanwhile, the rate limiter uses the **full raw query string** as its bucket key. Analyze two bugs: canonical MAC mismatch and quota cardinality explosion. Propose a raw target contract for HMAC and a stable **trusted operation ID** for quotas.
 
-### Bài tập J — Quota store timeout sau khi token đã trừ
+### Exercise J — Quota store timeout after token deduction
 
-Rate store đã xử lý `ALLOW`, nhưng response về API gateway bị mất. Hãy quyết định:
+The rate store processed `ALLOW`, yet the response to the API gateway was lost. Decide:
 
-- Gateway có được tự cho operation đi tiếp không?
-- Có nên “refund token” không nếu không biết token đã ghi hay chưa?
-- Lần retry cần dùng nonce/signature nào?
-- Các metrics/audit nào phát hiện chi phí token không trùng với số business operations đã thực thi?
+- May the gateway let the operation proceed anyway?
+- Should it “refund the token” when it does not know whether the deduction committed?
+- Which nonce/signature must the retry use?
+- What metrics/audits detect token charges diverging from executed business operations?
 
-## 18. Checklist triển khai Rate limit theo client
+## 18. Per-client rate limiting implementation checklist
 
-### Nhận dạng và authentication
+### Identification and authentication
 
-- [ ] Rate-limit identity được chọn **sau HMAC verification**, từ `verifiedClientId` hoặc `principalId` do registry cung cấp, không từ header chưa xác thực.
-- [ ] Định nghĩa rõ **per-credential, per-integration, per-principal, per-tenant, per-operation** quota; chọn đúng scope cho sản phẩm.
-- [ ] Key rotation ID1→ID2 cho cùng verified client **không reset bucket hay nhân đôi quota**.
-- [ ] Không cho client nâng quota bằng `X-Rate-Plan`, `X-Client-Id` hay tenant tự khai, kể cả khi trường được signed nhưng chưa server-authorized.
-- [ ] Ingress có pre-auth IP/connection/global protection, nhưng đánh giá ảnh hưởng NAT và chỉ tin forwarded IP do trusted proxy thiết lập.
-- [ ] Key ID chỉ là public lookup hint; verifier tra exact credential/secret, ACTIVE/notBefore/expiry, route/audience/version và HMAC.
-- [ ] Canonical request nhất quán gồm method, URI, signed headers, Key ID, timestamp, nonce và body digest; so HMAC-SHA256 byte dài cố định.
-- [ ] Signed headers không thiếu/trùng; kiểm tra HTTP framing, body size/encoding và raw target trước khi route tới business handler.
-- [ ] Timestamp nằm trong cửa sổ và nonce được **claim nguyên tử** trên replay cache shared với TTL đủ; rate limiter không thay anti-replay.
-- [ ] Client retry sau 429 phải dùng **timestamp/nonce/HMAC mới**, cùng idempotency key/payload cho cùng logical operation.
+- [ ] Rate-limit identity is chosen **after HMAC verification**, from registry-supplied `verifiedClientId` or `principalId`, never from unverified headers.
+- [ ] Clearly define **per-credential, per-integration, per-principal, per-tenant, and per-operation** quotas; pick the right scope for the product.
+- [ ] Key rotation ID1→ID2 for the same verified client **neither resets the bucket nor doubles quota**.
+- [ ] Never let clients raise quotas via self-asserted `X-Rate-Plan`, `X-Client-Id`, or tenant, even when signed if not server-authorized.
+- [ ] Ingress enforces pre-auth IP/connection/global protection, evaluates NAT impact, and trusts forwarded IPs only from trusted proxies.
+- [ ] Key ID is only a public lookup hint; verifier checks exact credential/secret, ACTIVE/notBefore/expiry, route/audience/version, and HMAC.
+- [ ] Consistent canonical request covers method, URI, signed headers, Key ID, timestamp, nonce, and body digest; compare fixed-length HMAC-SHA256 bytes.
+- [ ] Signed headers are neither missing nor duplicated; verify HTTP framing, body size/encoding, and raw target before routing to business handlers.
+- [ ] Timestamp lies in window and nonce is **atomically claimed** in a shared replay cache with sufficient TTL; rate limiters do not replace anti-replay.
+- [ ] Client retries after 429 use a **fresh timestamp/nonce/HMAC**, keeping idempotency key/payload for the same logical operation.
 
-### Quota policy và thuật toán
+### Quota policy and algorithms
 
-- [ ] Hợp đồng quota chỉ rõ **sustained rate, burst, request cost, subject, operation và phạm vi vùng**.
-- [ ] Weighted cost lấy từ **trusted route/policy**, không nhận số token client tự khai.
-- [ ] Lựa chọn fixed/sliding/token bucket/GCRA theo đặc tính traffic; hiểu boundary burst, accuracy và memory trade-offs.
-- [ ] Token bucket cập nhật **nguyên tử per bucket**, bảo đảm không đồng thời tiêu quá số token sẵn có.
-- [ ] Nếu áp dụng nhiều cấp quota, có chính sách atomic multi-bucket admission hoặc charge semantics được công bố và kiểm thử.
-- [ ] Có concurrency cap/queue/circuit breaker riêng cho jobs chậm hoặc expensive endpoints.
-- [ ] Clock/refill dùng monotonic deltas hoặc time authority phù hợp; tránh wall-clock rollback và numeric overflow/precision errors.
-- [ ] TTL/eviction không reset token bucket **trước thời gian đủ refill**, và không thay thế daily/monthly durable usage quotas.
-- [ ] Policy update/plan change có version, audit, canary và migration bucket state; không chấp nhận stale policy quá SLO.
+- [ ] Quota contract specifies **sustained rate, burst, request cost, subject, operation, and regional scope**.
+- [ ] Weighted cost comes from **trusted route/policy**, never client-asserted token counts.
+- [ ] Select fixed/sliding/token bucket/GCRA based on traffic profile; understand boundary bursts, accuracy, and memory trade-offs.
+- [ ] Token buckets update **atomically per bucket**, ensuring concurrent calls cannot overspend available tokens.
+- [ ] When multiple quota tiers apply, document and test atomic multi-bucket admission or charge-on-attempt semantics.
+- [ ] Dedicated concurrency caps/queues/circuit breakers protect slow jobs or expensive endpoints.
+- [ ] Clocks/refills use monotonic deltas or a unified time authority; guard against wall-clock rollbacks and numeric overflow/precision bugs.
+- [ ] TTL/eviction never resets token buckets **earlier than full refill time**, and never replaces durable daily/monthly usage quotas.
+- [ ] Policy updates/plan changes are versioned, audited, canaried, and migrate bucket state; stale policies never persist past SLO.
 
-### Distributed runtime và lỗi hạ tầng
+### Distributed runtime and infrastructure failures
 
-- [ ] Định nghĩa limiter là **per-node, per-region hay global** và strict/approximate; không hứa no-overshoot nếu dùng eventual replication.
-- [ ] Multi-instance dùng shared atomic store hoặc partition/routing được chứng minh; không mặc định local `ConcurrentHashMap` là global.
-- [ ] Multi-region có chiến lược home-region, partition budget hoặc consistent authority theo business risk.
-- [ ] Hành vi khi rate store timeout/unavailable rõ ràng: fail closed cho sensitive operations hoặc degraded policy được phê duyệt; không silent fallback.
-- [ ] Redis/DB failover, replication lag, hot client IDs và store eviction được kiểm thử; không dùng TTL tùy tiện.
-- [ ] Không tạo rate keys theo raw query/random nonce/idempotency key để tránh state explosion.
-- [ ] Gateway/backend dùng verified identity metadata qua authenticated internal channel, chặn direct backend bypass và spoofed forwarded headers.
-- [ ] CDN/gateway không trả 429/private cached response của client này cho client khác; thiết lập cache policy thích hợp.
+- [ ] Define the limiter as **per-node, per-region, or global** and strict/approximate; never promise zero overshoot with eventual replication.
+- [ ] Multi-instance deployments use a shared atomic store or proven partitioning/routing; never assume a local `ConcurrentHashMap` is global.
+- [ ] Multi-region deployments define home-region, partitioned-budget, or consistent-authority strategies matching business risk.
+- [ ] Behavior on rate-store timeout/unavailability is explicit: fail closed for sensitive operations or an approved degraded policy; never silent fallback.
+- [ ] Redis/DB failovers, replication lag, hot client IDs, and store evictions are tested; avoid arbitrary TTLs.
+- [ ] Never include raw queries, random nonces, or idempotency keys in rate keys to prevent state explosion.
+- [ ] Gateway/backend pass verified identity metadata over an authenticated internal channel, blocking direct backend bypass and spoofed forwarded headers.
+- [ ] CDNs/gateways never serve one client's cached 429/private response to another client; configure cache policies properly.
 
-### HTTP contract và vận hành
+### HTTP contract and operations
 
-- [ ] Response đúng lớp lỗi: malformed, invalid HMAC, insufficient rights, `429` authenticated rate limit, `503` dependency unavailable; không trộn lẫn.
-- [ ] Nếu trả `Retry-After`, công bố delta-seconds/HTTP-date và hướng dẫn backoff+jitter; không hứa chắc chắn được nhận sau thời hạn.
-- [ ] Client có retry deadline, request signing mới, circuit breaker/queue và idempotency/status lookup khi business outcome không chắc chắn.
-- [ ] Metrics ghi admissions, denials, latency, store failure, pre-auth drops, key rotation, policy version skew và quota overshoot với label cardinality phù hợp.
-- [ ] Logs không chứa secret, expected MAC, full signature, dữ liệu thanh toán hoặc các identity mappings không được phép.
-- [ ] Tests bao gồm **MAC sai spoof Key ID**, 2 keys/1 client, 2 clients độc lập, burst/refill, concurrent race, distributed multi-region, gateway parsing, cache loss, quota store outage và idempotency retry.
-- [ ] Authentication, authorization, replay protection, idempotency, rate limit và global resource protection được kiểm thử **như các lớp khác nhau nhưng phối hợp**, không thay thế lẫn nhau.
+- [ ] Responses match the exact error class: malformed, invalid HMAC, insufficient rights, `429` authenticated rate limit, `503` dependency unavailable; never conflate them.
+- [ ] When returning `Retry-After`, document delta-seconds/HTTP-date and backoff+jitter guidance; never promise admission after the wait.
+- [ ] Clients implement retry deadlines, fresh request signing, circuit breakers/queues, and idempotency/status lookups when business outcomes are uncertain.
+- [ ] Metrics track admissions, denials, latency, store errors, pre-auth drops, key rotation, policy version skew, and quota overshoot with controlled label cardinality.
+- [ ] Logs never contain secrets, expected MACs, full signatures, payment data, or unauthorized identity mappings.
+- [ ] Tests cover **bad MAC spoofing Key ID**, 2 keys/1 client, 2 independent clients, burst/refill, concurrent races, distributed multi-region, gateway parsing, cache loss, quota store outages, and idempotency retries.
+- [ ] Authentication, authorization, replay protection, idempotency, rate limiting, and global resource protection are tested **as distinct yet cooperating layers**, never substituting for one another.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Rate limit theo client** trong hệ thống HMAC nhiều khách hàng không thể chỉ là một `Map<KeyId, Counter>`. Key ID do caller gửi là **chưa được xác thực**; một client có thể có nhiều keys trong giai đoạn rotation. Vì thế, quota per-client phải được gắn với **verified client/principal identity** mà server lấy từ credential registry **sau khi đã xác minh HMAC, timestamp và nonce**.
+**Per-client rate limiting** in a multi-tenant HMAC system cannot simply be a `Map<KeyId, Counter>`. A caller-sent Key ID is **unverified**, and a client may hold multiple keys during rotation. Per-client quotas must therefore bind to the **verified client/principal identity** retrieved from the credential registry **after verifying HMAC, timestamp, and nonce**.
 
-Mô hình an toàn gồm **pre-auth protection** cho tài nguyên network/crypto, **post-auth quota theo client/tenant/operation**, chính sách token bucket với rate và burst rõ ràng, atomic admission trên phạm vi triển khai, HTTP `429` và retry có `Retry-After` phù hợp. Mọi retry cùng logical business operation cần **nonce/timestamp/chữ ký HMAC mới** nhưng **idempotency key giữ nguyên**.
+A sound design combines **pre-auth protection** for network/crypto resources, **post-auth per-client/tenant/operation quotas**, token-bucket policies with explicit rates and bursts, atomic admission across the deployment scope, and appropriate HTTP `429` + `Retry-After` retries. Every retry of the same logical business operation requires a **fresh nonce, timestamp, and HMAC signature** while keeping the **same idempotency key**.
 
-**Điểm cần nhớ:** **Không trừ quota của khách hàng bằng một Key ID tự khai khi MAC chưa khớp.** Giới hạn theo **client đã được xác thực**, giữ quota ổn định qua key rotation và định nghĩa chính xác guarantee của limiter trong hệ thống phân tán. Rate limit chống lạm dụng tài nguyên; **HMAC xác thực request, nonce chống replay, authorization kiểm tra quyền và idempotency chống thực thi trùng nghiệp vụ**.
+**Key takeaway:** **Never deduct a customer's quota using a self-asserted Key ID before the MAC matches.** Limit by the **verified client**, keep quotas stable across key rotation, and state your limiter's exact guarantee in distributed deployments. Rate limits curb resource abuse; **HMAC authenticates requests, nonces stop replays, authorization checks permissions, and idempotency prevents duplicate business execution**.

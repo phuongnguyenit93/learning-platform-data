@@ -1,42 +1,42 @@
-# Artifact scanning trong DevSecOps: kiểm tra sản phẩm build trước khi phát hành
+# Artifact scanning in DevSecOps: verifying build outputs before release
 
-## 1. Artifact scanning là gì?
+## 1. What is artifact scanning?
 
-**Artifact scanning** là việc kiểm tra những **sản phẩm đã được tạo ra bởi quá trình build, package, publish hoặc deploy** để phát hiện thành phần dễ bị khai thác, cấu hình nguy hiểm, bí mật bị đóng gói, nội dung không mong đợi và các vi phạm chính sách phân phối. Một artifact có thể là **container image**, file thực thi, thư viện JAR, package npm/Python, archive, JavaScript bundle, static website, template pack, serverless bundle, mobile app hay SBOM đi kèm.
+**Artifact scanning** is the inspection of **outputs produced by build, packaging, publishing, or deployment processes** to detect vulnerable components, risky configurations, embedded secrets, unexpected contents, and distribution policy violations. An artifact can be a **container image**, executable binary, JAR library, npm/Python package, archive, JavaScript bundle, static website, template pack, serverless bundle, mobile app, or accompanying SBOM.
 
-Trong chương **DevSecOps** của module **Injection Prevention**, artifact scanning giúp kiểm tra **thứ thực sự sắp chạy** chứ không chỉ nguồn code ở repository. Ví dụ, developer đã sửa SQL injection trong source nhưng production image vẫn chứa một JAR cũ có bản vá chưa được đưa vào, hoặc JavaScript bundle đã đóng gói một dependency có unsafe DOM sink. Kiểm tra chỉ trên source không phát hiện đầy đủ sự chênh lệch đó.
+Within the **DevSecOps** chapter of the **Injection Prevention** module, artifact scanning inspects **what is actually about to run**, not merely repository source code. For instance, a developer may have fixed SQL injection in source code while the production image still carries an old unpatched JAR, or a JavaScript bundle may package a dependency with an unsafe DOM sink. Source-only checks fail to catch such mismatches.
 
-**Artifact scanning không tự chứng minh một sản phẩm miễn nhiễm SQL injection, SSTI, XSS hoặc prompt injection.** Nó là một lớp kiểm soát supply chain và chất lượng release, cần kết hợp SAST/taint analysis, tests, policy, runtime hardening và quan sát sau deploy.
+**Artifact scanning does not prove a product is immune to SQL injection, SSTI, XSS, or prompt injection.** It is a supply-chain and release-quality control layer that must pair with SAST/taint analysis, tests, policy, runtime hardening, and post-deploy monitoring.
 
-### Tình huống mở đầu
+### Opening scenario
 
-Một dịch vụ nhận tài liệu rồi chuyển thành HTML preview:
+A service ingests documents and renders HTML previews:
 
-1. Source code đã dùng một template engine với autoescaping.
-2. CI build image thành công.
-3. Nhưng image thực tế vẫn chứa phiên bản parser/templating cũ thông qua một transitive dependency.
-4. Artifact scanner phát hiện thành phần này trong image, liên kết với advisory và đưa vào release gate.
-5. Đội kỹ thuật kiểm tra **khả năng khai thác, cấu hình và đường dữ liệu** rồi nâng dependency hoặc áp biện pháp giảm thiểu.
+1. Source code already uses a template engine with autoescaping.
+2. CI builds the image successfully.
+3. Yet the actual image still contains an old parser/templating version pulled via a transitive dependency.
+4. The artifact scanner detects this component in the image, links it to an advisory, and feeds it into the release gate.
+5. The engineering team inspects **exploitability, configuration, and data paths**, then upgrades the dependency or applies mitigations.
 
-Scanner có thể phát hiện **thành phần/version** và đôi khi các dấu hiệu configuration, nhưng **không tự chứng minh payload nào sẽ chạy**. Đánh giá rủi ro cuối phải dựa trên deployment/runtime context và bằng chứng cụ thể.
+Scanners can identify **components/versions** and sometimes configuration signals, yet **cannot prove which payloads will execute**. Final risk evaluation must rely on deployment/runtime context and concrete evidence.
 
-## 2. Kết quả học tập
+## 2. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt artifact scanning với **source scanning, SAST, SCA, secret scanning, image scanning, IaC scanning, DAST và runtime monitoring**.
-2. Xác định artifact đầu ra quan trọng của một CI/CD pipeline, bao gồm **digest, provenance, dependency graph và SBOM**.
-3. Thiết kế quy trình **build once → scan exact digest → attest → promote same digest → deploy**.
-4. Hiểu rủi ro injection liên quan **template engines, database drivers, parsers, deserialization, browser bundles, plugins và generated content**.
-5. Review các giới hạn: **vulnerability database freshness, transitive dependencies, reachability, dynamic loading, embedded code và false positives/false negatives**.
-6. Thiết kế **release policy** dựa trên severity, exploitability, exposure, asset criticality, SLA và ngoại lệ có thời hạn.
-7. Hạn chế rủi ro của **scanner và CI runner** khi kiểm tra artifact không đáng tin.
-8. Viết tests cho **digest binding, SBOM/provenance, fail-closed gates và artifact authorization**.
-9. Vận hành scanning với **triage, metrics, rescans, incident response và regression**.
+1. Distinguish artifact scanning from **source scanning, SAST, SCA, secret scanning, image scanning, IaC scanning, DAST, and runtime monitoring**.
+2. Identify key pipeline output artifacts, including **digests, provenance, dependency graphs, and SBOMs**.
+3. Design a **build once → scan exact digest → attest → promote same digest → deploy** workflow.
+4. Understand injection risks tied to **template engines, database drivers, parsers, deserialization, browser bundles, plugins, and generated content**.
+5. Review limitations: **vulnerability database freshness, transitive dependencies, reachability, dynamic loading, embedded code, and false positives/false negatives**.
+6. Design **release policies** based on severity, exploitability, exposure, asset criticality, SLAs, and time-bound exceptions.
+7. Limit risks to **scanners and CI runners** when inspecting untrusted artifacts.
+8. Write tests for **digest binding, SBOM/provenance, fail-closed gates, and artifact authorization**.
+9. Operate scanning with **triage, metrics, rescans, incident response, and regressions**.
 
-## 3. Phân biệt source, build output và deployed artifact
+## 3. Distinguishing source, build output, and deployed artifacts
 
-Một ứng dụng thường có nhiều representation:
+An application passes through multiple representations:
 
 ```text
 Source repository
@@ -49,19 +49,19 @@ Source repository
   → runtime instance
 ```
 
-Điều code reviewer nhìn thấy ở repository **có thể khác** thứ được triển khai:
+What a code reviewer sees in the repository **can differ** from what gets deployed:
 
-- **Transitive dependencies:** các gói do framework/SDK tải thêm.
-- **Base image layers:** libraries hoặc OS packages không xuất hiện trong package manifest của ứng dụng.
-- **Generated code:** protobuf, ORM clients, web bundles, template compilation và codegen.
-- **Build-time scripts:** có thể thêm executable/config/secret vào output.
-- **Multi-stage builds:** một số file bị loại; một số thành phần vẫn có trong final stage.
-- **Runtime download:** dependency được tải sau deploy nên không tồn tại trong artifact build.
-- **Mutable image tags:** `release-latest` có thể trỏ sang digest khác theo thời gian.
+- **Transitive dependencies:** packages pulled in by frameworks/SDKs.
+- **Base image layers:** libraries or OS packages absent from the app's package manifest.
+- **Generated code:** protobufs, ORM clients, web bundles, template compilations, and codegen.
+- **Build-time scripts:** may inject executables/configs/secrets into outputs.
+- **Multi-stage builds:** some files are discarded; certain components remain in the final stage.
+- **Runtime downloads:** dependencies fetched post-deploy never appear in the build artifact.
+- **Mutable image tags:** `release-latest` can point to different digests over time.
 
-**Nguyên tắc:** scan **đúng artifact định triển khai**, ghi nhận **content digest** của artifact đó, và deploy cùng digest đã được đánh giá. Không chỉ scan một source branch, một tag có thể thay đổi hoặc một artifact tương tự.
+**Principle:** scan the **exact artifact intended for deployment**, record its **content digest**, and deploy that exact evaluated digest. Never scan only a source branch, a mutable tag, or a similar-looking artifact.
 
-## 4. Trust boundary và kiến trúc kiểm soát
+## 4. Trust boundaries and control architecture
 
 ```mermaid
 flowchart TD
@@ -81,100 +81,100 @@ flowchart TD
     X -.-> F
 ```
 
-Mỗi mũi tên là một **boundary** cần bảo vệ:
+Every arrow is a **boundary** requiring protection:
 
-- Build runner không được tùy ý đẩy artifact có quyền production.
-- Scanner không được thực thi arbitrary embedded build scripts.
-- Scanner output **không tự đáng tin** nếu do pipeline/job không được xác thực tạo ra.
-- Policy gate phải kiểm tra **artifact identity/digest**, scanner status và attestations.
-- Deployment không được kéo một image khác bằng mutable tag sau khi scan.
-- Runtime monitor có thể phát hiện vấn đề **mới được công bố sau ngày phát hành**.
+- Build runners must not arbitrarily push artifacts carrying production authority.
+- Scanners must not execute arbitrary embedded build scripts.
+- Scanner outputs **are not automatically trustworthy** if produced by unauthenticated pipelines/jobs.
+- Policy gates must verify **artifact identity/digest**, scanner status, and attestations.
+- Deployments must not pull a different image via mutable tags after scanning.
+- Runtime monitoring can detect issues **newly disclosed after release day**.
 
-### Ai có quyền quyết định?
+### Who holds decision authority?
 
-| Thành phần | Trách nhiệm | Không nên được phép |
+| Component | Responsibility | Must not be allowed to |
 | --- | --- | --- |
-| Build service | Tạo artifact và metadata | Tự vô hiệu hóa policy production |
-| Scanner | Quan sát, phân tích và trả findings | Tự quyết định mức rủi ro được chấp nhận cho mọi sản phẩm |
-| Policy engine | Đưa ra decision theo quy tắc đã review | Tin raw text do artifact tự khai |
-| Release approver | Xác nhận ngoại lệ cụ thể | Cấp ngoại lệ vĩnh viễn cho mọi digest |
-| Registry | Lưu content và integrity metadata | Ngầm thay digest khi promotion |
-| Admission/deploy | Chỉ cho đúng artifact đủ policy | Bỏ kiểm tra khi telemetry/scanner lỗi |
+| Build service | Produce artifacts and metadata | Disable production policies unilaterally |
+| Scanner | Observe, analyze, and return findings | Decide acceptable risk levels for every product |
+| Policy engine | Render decisions per reviewed rules | Trust raw self-reported text from artifacts |
+| Release approver | Confirm specific exceptions | Grant permanent exemptions across all digests |
+| Registry | Store content and integrity metadata | Silently swap digests during promotion |
+| Admission/deploy | Admit only policy-compliant artifacts | Skip checks when telemetry/scanners fail |
 
-## 5. Artifact inventory: phải biết mình cần scan những gì
+## 5. Artifact inventory: knowing what needs scanning
 
-Một inventory đầy đủ bắt đầu từ **outputs của pipeline**, không từ danh sách file extension.
+A complete inventory starts from **pipeline outputs**, not a list of file extensions.
 
-| Artifact | Những thành phần đáng kiểm tra | Rủi ro injection liên quan |
+| Artifact | Components worth inspecting | Related injection risks |
 | --- | --- | --- |
 | Container image | OS packages, languages, binaries, scripts, configs, secrets | Vulnerable interpreters/parsers, command execution surfaces |
 | JAR/WAR/ZIP | Java dependencies, shaded JARs, template libraries | SQL/HQL, expression/SSTI, deserialization gadget surfaces |
-| npm package/web bundle | Transitive JS packages, source maps, unsafe DOM helpers | XSS, DOM sinks, prototype pollution dẫn tới logic khác |
+| npm package/web bundle | Transitive JS packages, source maps, unsafe DOM helpers | XSS, DOM sinks, prototype pollution leading to other logic |
 | Python wheel/venv bundle | Python packages, native extensions, entrypoints | Template injection, command execution, parser vulnerabilities |
 | Go/Rust executable | Static linking/build info, embedded libraries | Parser flaws, binary vulnerabilities, unsafe subprocess surfaces |
 | Serverless package | Runtime deps, IAM config, handler code | Overprivileged injection impact, secret exposure |
-| IaC/Helm manifests | RBAC, network exposure, secrets, admission | Tăng blast radius của injection |
+| IaC/Helm manifests | RBAC, network exposure, secrets, admission | Expanding injection blast radius |
 | Template/report bundle | Render syntax, autoescaping, helper registration | SSTI, raw HTML/XSS, expression evaluation |
 | Static site assets | HTML/JS/CSS, CSP, source maps, debug data | XSS exposure, hardcoded tokens, unsafe sinks |
 | Database migration package | SQL files, routines, executable migrations | Dynamic SQL injection, privileged migration role |
 | Model/agent package | Prompts, tool schemas, plugins, retrieval configs | Prompt injection amplification, tool authorization gaps |
-| SBOM/attestation | Component list, provenance, signatures | Missing coverage hoặc giả mạo evidence |
+| SBOM/attestation | Component list, provenance, signatures | Missing coverage or forged evidence |
 
-**Một loại artifact có thể cần nhiều scanners.** Không dùng kết quả CVE của image scanner để kết luận templates không có `|safe` hoặc SQL queries đã parameterize. Ngược lại, một rule SAST trên source có thể bỏ sót OS library được đóng gói trong final image.
+**A single artifact class may need multiple scanners.** Never use an image scanner's CVE output to conclude templates lack `|safe` or SQL queries are parameterized. Conversely, a source SAST rule can miss OS libraries packaged into the final image.
 
-## 6. Scanning layers: các công cụ nhìn thấy gì?
+## 6. Scanning layers: what do tools see?
 
-| Phương pháp | Đầu vào | Tín hiệu thường có | Giới hạn chính |
+| Method | Input | Typical signals | Key limitations |
 | --- | --- | --- | --- |
-| **SCA** | Manifests, lockfiles, SBOM, binary/package metadata | Known vulnerable components, license risk | Unknown bugs, reachability và missed dependencies |
-| **Image scanner** | Image filesystem/layers/packages | OS và app package vulnerabilities, config/secret findings | Không chạy application logic |
-| **Secret scanner** | Source, history, image layers, binaries, configs | Keys/tokens/patterns | False positives; không xác minh mọi secret còn hiệu lực |
-| **IaC scanner** | Dockerfile, Helm, Terraform, K8s manifests | Excessive privileges, mounts, missing controls | Runtime enforcement còn phụ thuộc cloud/cluster |
-| **Artifact static inspection** | JAR, wheel, bundle, templates, binary | Dangerous API patterns, embedded configs, generated files | Minified/obfuscated code, custom wrappers |
-| **SBOM audit** | Component inventory | Coverage, component identity, missing metadata | SBOM chỉ nói “có gì”, không tự là vulnerability verdict |
-| **Signature/provenance verification** | Digest, signature, attestation | Identity của builder/signer, integrity và claims | Signed artifact vẫn có thể chứa lỗ hổng |
-| **DAST/runtime test** | Running service/image | Observable behavior, injection response, policy failure | Chỉ đo paths/conditions đã thử |
-| **Runtime monitoring** | Deployments, connections, events | New exposures, drift, attempts, policy denies | Phản ứng sau hoặc trong execution, không thay release gate |
+| **SCA** | Manifests, lockfiles, SBOMs, binary/package metadata | Known vulnerable components, license risk | Unknown bugs, reachability, and missed dependencies |
+| **Image scanner** | Image filesystem/layers/packages | OS and app package vulnerabilities, config/secret findings | Does not execute application logic |
+| **Secret scanner** | Source, history, image layers, binaries, configs | Keys/tokens/patterns | False positives; does not verify if all secrets are live |
+| **IaC scanner** | Dockerfile, Helm, Terraform, K8s manifests | Excessive privileges, mounts, missing controls | Runtime enforcement still depends on cloud/cluster |
+| **Artifact static inspection** | JARs, wheels, bundles, templates, binaries | Dangerous API patterns, embedded configs, generated files | Minified/obfuscated code, custom wrappers |
+| **SBOM audit** | Component inventory | Coverage, component identity, missing metadata | SBOM only states "what is inside", not a vulnerability verdict |
+| **Signature/provenance verification** | Digest, signature, attestation | Builder/signer identity, integrity, and claims | Signed artifacts can still contain vulnerabilities |
+| **DAST/runtime test** | Running service/image | Observable behavior, injection responses, policy failures | Measures only exercised paths/conditions |
+| **Runtime monitoring** | Deployments, connections, events | New exposures, drift, attempts, policy denies | Reacts during or after execution, does not replace release gates |
 
-### Vì sao cần scan *trước* và *sau* build?
+### Why scan *before* and *after* builds?
 
-**Trước build:** SAST, secret scanning source, dependency policy và IaC review giúp sửa sớm.
+**Before build:** SAST, source secret scanning, dependency policy, and IaC review catch bugs early.
 
-**Sau build:** artifact scanning xác minh final packages, generated outputs, embedded secrets, base image layers và thứ được đưa vào registry.
+**After build:** artifact scanning verifies final packages, generated outputs, embedded secrets, base image layers, and what enters the registry.
 
-**Trước deploy:** admission/gate xác minh digest và attestations đúng với policy.
+**Before deploy:** admission/gates verify digests and attestations satisfy policy.
 
-**Sau deploy:** rescans theo advisory feed và runtime inventory phát hiện lỗ hổng mới, drift hoặc library bị tải thêm.
+**After deploy:** rescans against advisory feeds and runtime inventories catch new flaws, drift, or runtime-downloaded libraries.
 
-## 7. Injection prevention: artifact scanning hỗ trợ cụ thể thế nào?
+## 7. Injection prevention: how artifact scanning helps specifically
 
-Artifact scanning không “phát hiện mọi injection”, nhưng có những đóng góp quan trọng:
+Artifact scanning does not "detect every injection", yet makes vital contributions:
 
-1. **Cập nhật parsers/interpreters:** phát hiện versions có advisory trong template engine, XML parser, image/PDF converter, ORM driver hoặc shell wrapper.
-2. **Tìm unsafe build outputs:** template pack chứa raw HTML directives hoặc executable script không mong đợi.
-3. **Giảm khả năng khai thác:** image có unneeded shells, compilers, suid binaries, permissive capabilities hoặc exposed secrets.
-4. **Kiểm soát supply chain:** không để dependency/plugin mới được đưa vào production mà thiếu ownership và scan evidence.
-5. **Chứng minh release scope:** phát hiện code fix chưa đến đúng image digest hoặc prod chạy digest cũ.
-6. **Hỗ trợ ứng phó:** khi một advisory mới xuất hiện, tra SBOM để biết artifact/digest nào chứa component đó.
+1. **Keeping parsers/interpreters updated:** spots versions with advisories in template engines, XML parsers, image/PDF converters, ORM drivers, or shell wrappers.
+2. **Finding unsafe build outputs:** template packs containing raw HTML directives or unexpected executable scripts.
+3. **Reducing exploitability:** images carrying unneeded shells, compilers, suid binaries, permissive capabilities, or exposed secrets.
+4. **Controlling the supply chain:** prevents new dependencies/plugins from entering production without ownership and scan evidence.
+5. **Proving release scope:** detects when a code fix missed the target image digest or prod runs an older digest.
+6. **Supporting incident response:** when a new advisory lands, query SBOMs to locate every artifact/digest holding that component.
 
-### Những việc scanner không thể thay
+### What scanners cannot replace
 
-- Prepared statements cho SQL/NoSQL.
-- Contextual output encoding và sanitizer cho XSS.
-- Strict schema/allowlist cho OS arguments, LDAP, XPath, filenames, headers và templates.
-- Authorization ở tool broker cho LLM prompt injection.
-- Isolation/sandbox và least privilege cho tiến trình xử lý dữ liệu không tin cậy.
-- Dynamic tests chứng minh không có unauthorized file/network/DB side effects.
+- Prepared statements for SQL/NoSQL.
+- Contextual output encoding and sanitizers for XSS.
+- Strict schemas/allowlists for OS arguments, LDAP, XPath, filenames, headers, and templates.
+- Tool broker authorization for LLM prompt injection.
+- Isolation/sandboxing and least privilege for processes handling untrusted data.
+- Dynamic tests proving zero unauthorized file/network/DB side effects.
 
-**Cùng một artifact có thể scan “sạch CVE” nhưng vẫn có SQL injection do code tự viết.** Đánh giá cần nhiều kỹ thuật bổ sung.
+**The same artifact can scan "CVE-clean" while still containing hand-written SQL injection code.** Assessment requires multiple complementary techniques.
 
-## 8. SBOM: danh mục thành phần phần mềm trong sản phẩm build
+## 8. SBOM: software bill of materials inside build outputs
 
-**Software Bill of Materials (SBOM)** là một tài liệu có cấu trúc mô tả các thành phần phần mềm có mặt trong một artifact. Các định dạng phổ biến gồm **CycloneDX** và **SPDX**. SBOM thường chứa tên/version/package identifier, quan hệ dependency, supplier, licenses và các thuộc tính bổ sung.
+A **Software Bill of Materials (SBOM)** is a structured document describing software components present in an artifact. Common formats include **CycloneDX** and **SPDX**. An SBOM typically lists component names/versions/package identifiers, dependency relationships, suppliers, licenses, and supplementary properties.
 
-### Mục tiêu của SBOM
+### Purpose of an SBOM
 
-Khi có advisory mới về một thư viện xử lý template, đội vận hành muốn biết:
+When a new advisory hits a templating library, operations teams want to know:
 
 ```text
 Advisory affects: template-engine family/version range
@@ -185,22 +185,22 @@ Advisory affects: template-engine family/version range
   → prioritize remediation / compensating controls
 ```
 
-### Metadata nên có
+### Recommended metadata
 
-| Thuộc tính | Lý do |
+| Attribute | Rationale |
 | --- | --- |
-| Artifact digest | Liên kết SBOM với chính xác bytes được build |
-| Generator/version | Biết công cụ nào thu thập và khả năng nhận diện |
-| Component identity | Name, version, package URL (purl) hoặc identifier tương đương |
-| Dependency relations | Phân biệt direct/transitive và container layer |
-| File/package locations | Hỗ trợ giải thích scanner đã tìm component ở đâu |
-| Provenance/trust level | Xác định SBOM do builder/scanner tin cậy tạo |
-| Scan timestamp | Phân biệt tình trạng theo thời điểm |
+| Artifact digest | Links SBOM to exact built bytes |
+| Generator/version | Identifies which tool collected it and detection capabilities |
+| Component identity | Name, version, package URL (purl), or equivalent identifier |
+| Dependency relations | Separates direct/transitive and container layers |
+| File/package locations | Explains where the scanner found the component |
+| Provenance/trust level | Confirms SBOM came from a trusted builder/scanner |
+| Scan timestamp | Establishes point-in-time validity |
 | Known gaps | Dynamic libraries, vendored/shaded components, codegen, inaccessible layers |
 
-**SBOM không tự là chứng nhận sản phẩm an toàn.** Một SBOM có thể thiếu component, có version sai hoặc bị giả mạo. Cần kiểm tra nguồn tạo SBOM, độ bao phủ, provenance và matching với artifact digest.
+**An SBOM is not a safety certification.** An SBOM can omit components, record wrong versions, or be forged. Verify SBOM generation source, coverage, provenance, and match against the artifact digest.
 
-### Pseudocode manifest minh họa
+### Illustrative manifest pseudocode
 
 ```json
 {
@@ -221,76 +221,76 @@ Advisory affects: template-engine family/version range
 }
 ```
 
-Đây là **JSON mô phỏng inventory**, không phải schema CycloneDX/SPDX chuẩn. Khi xuất SBOM thật, dùng generator hỗ trợ format/version và validator tương ứng.
+This is a **simulated inventory JSON**, not a standard CycloneDX/SPDX schema. When exporting real SBOMs, use a generator supporting the exact format/version and corresponding validator.
 
-## 9. Vulnerability matching: CVE không bằng khả năng khai thác chắc chắn
+## 9. Vulnerability matching: CVE does not equal certain exploitability
 
-SCA/image scanners thường ánh xạ **component + version + ecosystem** tới advisory (CVE/GHSA/vendor advisories hoặc mã khác). Kết quả matching là **dấu hiệu cần triage**, không phải bằng chứng trực tiếp rằng ứng dụng có thể bị khai thác.
+SCA/image scanners typically map **component + version + ecosystem** to advisories (CVE/GHSA/vendor advisories or other IDs). Matches are **signals needing triage**, not direct proof the application is exploitable.
 
-### Những điều cần kiểm tra
+### Checks required
 
-1. **Package identity** có đúng ecosystem/purl không?
-2. Version từ package metadata có chính xác không, hay thư viện bị **backport patch** nhưng giữ version?
-3. Advisory áp dụng tới tính năng/build options/runtime config nào?
-4. Component có nằm trong **final deploy artifact** hay chỉ build-only/dev dependency?
-5. Code có **đường vào từ untrusted input** đến functionality bị ảnh hưởng không?
-6. Worker/container có quyền file/network/DB nào nếu bị khai thác?
-7. Có mitigation hợp lệ, patch hoặc vendor fixed version không?
-8. Scanner vulnerability database/feeds cập nhật đến thời điểm nào?
+1. Does **package identity** match the exact ecosystem/purl?
+2. Is metadata version accurate, or did the package receive a **backported patch** keeping the old version?
+3. Which features/build options/runtime configs does the advisory apply to?
+4. Is the component inside the **final deploy artifact** or build-only/dev dependency?
+5. Does code have an **untrusted input path** reaching the affected functionality?
+6. What file/network/DB permissions does the worker/container hold if exploited?
+7. Is there a valid mitigation, patch, or vendor fixed version?
+8. How current are the scanner's vulnerability databases/feeds?
 
-### Những phân loại khác nhau
+### Distinct classifications
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **Known vulnerable dependency** | Component/version thuộc advisory matching range |
-| **Reachable vulnerability** | Có bằng chứng code path có thể gọi chức năng bị ảnh hưởng |
-| **Exploitable in environment** | Preconditions và controls của môi trường cho phép khai thác |
-| **Detected misconfiguration** | Runtime/IaC policy tạo exposure hoặc làm tăng impact |
-| **False positive** | Matching sai, backport được chứng minh hoặc component không tồn tại |
-| **Not affected / mitigated** | Theo bằng chứng kỹ thuật có căn cứ, chứ không phải “scan đã pass” |
+| **Known vulnerable dependency** | Component/version falls in advisory matching range |
+| **Reachable vulnerability** | Evidence shows a code path can call the affected functionality |
+| **Exploitable in environment** | Environmental preconditions and controls allow exploitation |
+| **Detected misconfiguration** | Runtime/IaC policy creates exposure or magnifies impact |
+| **False positive** | Bad match, proven backport, or absent component |
+| **Not affected / mitigated** | Backed by solid technical evidence, not just "scan passed" |
 
-Một advisory có điểm severity cao có thể bị hạn chế bởi feature disabled; một flaw điểm trung bình ở parser công khai có quyền rộng vẫn đáng ưu tiên. Cần **contextual risk**, không chỉ sắp xếp theo một score.
+A high-severity advisory can be negated by a disabled feature; a medium-scored flaw in a public parser with broad privileges still warrants priority. Use **contextual risk**, not just sorting by a single score.
 
-### Tránh tự giả lập “reachability = false”
+### Avoid fabricating `reachability = false`
 
-Nếu SCA không có khả năng phân tích call graph của ngôn ngữ/framework, kết quả không phát hiện đường gọi phải được ghi là **unknown/not assessed**, không tự biến thành “unreachable”. Reflection, dynamic imports, plugins, template expressions và native code có thể che giấu đường gọi.
+If SCA lacks call-graph analysis for the language/framework, missing call paths must be marked **unknown/not assessed**, never turned into "unreachable". Reflection, dynamic imports, plugins, template expressions, and native code can obscure call paths.
 
-## 10. CVSS, EPSS, KEV, VEX và risk triage
+## 10. CVSS, EPSS, KEV, VEX, and risk triage
 
-Trong vận hành, các nguồn như **CVSS**, **EPSS**, danh mục **Known Exploited Vulnerabilities (KEV)** và **Vulnerability Exploitability eXchange (VEX)** có thể giúp bổ sung góc nhìn. Vai trò khác nhau:
+In operations, sources such as **CVSS**, **EPSS**, the **Known Exploited Vulnerabilities (KEV)** catalog, and **Vulnerability Exploitability eXchange (VEX)** add perspective. Their roles differ:
 
-- **CVSS:** đánh giá mức nghiêm trọng theo hệ quy chiếu công bố, không trực tiếp đo xác suất bị tấn công của hệ thống cụ thể.
-- **EPSS:** ước lượng xác suất khai thác ngoài thực tế trong một cửa sổ thời gian dựa trên mô hình/dữ liệu hiện có; không phải chứng cứ hệ thống của bạn đã bị tấn công.
-- **KEV:** danh mục lỗ hổng được ghi nhận có khai thác trong thực tế theo tiêu chí cơ quan công bố; không nhất thiết đầy đủ mọi lỗ hổng đang bị lợi dụng.
-- **VEX:** tuyên bố trạng thái affected/not affected/fixed/under investigation cho sản phẩm cụ thể, cần **issuer, scope, justification và provenance**.
+- **CVSS:** scores technical severity under a published rubric; does not directly measure attack probability against your exact system.
+- **EPSS:** estimates real-world exploitation probability over a time window based on current models/data; not proof your system was attacked.
+- **KEV:** catalog of vulnerabilities recorded as exploited in the wild per the publisher's criteria; not necessarily exhaustive of all abused flaws.
+- **VEX:** declares affected/not affected/fixed/under investigation status for a specific product; requires **issuer, scope, justification, and provenance**.
 
-### Một decision matrix
+### Decision matrix
 
-| Kết quả scan | Runtime context | Quyết định gợi ý |
+| Scan result | Runtime context | Suggested decision |
 | --- | --- | --- |
-| Known exploited, external-facing, reachable | Không có mitigation | Chặn hoặc xử lý khẩn theo policy |
-| Critical advisory, component present, reachability unknown | High-impact service | Triage ưu tiên, có thể block cho đến khi có evidence |
-| Package dev-only, không vào final image | Final artifact được xác minh | Giảm scope release risk; build risk vẫn review |
-| Patched vendor backport có evidence | Artifact/distro đúng | Ghi exception/VEX có thời hạn, rescans |
-| Scanner failure/unknown DB freshness | Bất kỳ high-risk release | Không tự ghi PASS; áp fail policy |
-| No known vulnerabilities | App vẫn có injection code paths | Tiếp tục SAST/DAST/unit tests |
+| Known exploited, external-facing, reachable | No mitigation | Block or emergency-handle per policy |
+| Critical advisory, component present, unknown reachability | High-impact service | Priority triage; may block until evidence gathered |
+| Dev-only package, absent from final image | Final artifact verified | Lower release risk; still review build risk |
+| Patched vendor backport with evidence | Exact artifact/distro | Record time-bound exception/VEX, rescan |
+| Scanner failure/unknown DB freshness | Any high-risk release | Never auto-PASS; enforce failure policy |
+| Zero known vulnerabilities | App still contains injection code paths | Continue SAST/DAST/unit tests |
 
-**Không áp một threshold cố định cho mọi dịch vụ** khi threat model và thời gian vá khác nhau. Policy có thể nghiêm hơn với internet-facing authentication, untrusted file parsing hoặc tool executors có đặc quyền.
+**Never apply one fixed threshold to every service** when threat models and patching windows differ. Policies can be stricter for internet-facing authentication, untrusted file parsing, or privileged tool executors.
 
-## 11. Secret scanning trên artifact: không chỉ source và git history
+## 11. Artifact secret scanning: beyond source and git history
 
-Secrets có thể xuất hiện trong **image filesystem, intermediate layers, application config, debug files, source maps, compiled bundles, logs hoặc archive** ngay cả khi đã xóa ở source mới.
+Secrets can hide in **image filesystems, intermediate layers, application configs, debug files, source maps, compiled bundles, logs, or archives** even after deletion from latest source.
 
-### Các nguồn rò rỉ điển hình
+### Typical leak sources
 
-- `.env`/`credentials.json`/SSH keys bị copy vào final image.
-- Build arguments hoặc generated config nhúng token.
-- `npm`/`pip` registry auth token nằm trong configuration.
-- Frontend bundle đóng gói API credential **thực sự có quyền**, không phải public client key.
-- Crash dumps, debugging files hoặc tests fixtures chứa dữ liệu thật.
-- Một file đã xóa ở layer mới nhưng vẫn có dấu vết trong **image history/older layers**.
+- `.env`/`credentials.json`/SSH keys copied into final images.
+- Build arguments or generated configs embedding tokens.
+- `npm`/`pip` registry auth tokens inside configs.
+- Frontend bundles packing **genuinely privileged API credentials**, not public client keys.
+- Crash dumps, debug files, or test fixtures containing real data.
+- Files deleted in a later layer yet lingering in **image history/older layers**.
 
-### Mô hình xử lý
+### Handling model
 
 ```text
 Scan candidate file/layer/bundle
@@ -302,86 +302,86 @@ Scan candidate file/layer/bundle
   → rebuild clean artifact and verify digest
 ```
 
-**Không tự gọi thử secret lên production API** chỉ để xác minh token có hiệu lực nếu chưa có quy trình và quyền. Tạo test fixtures bằng token giả có thể dùng để kiểm tra scanner không in nội dung ra logs.
+**Never call production APIs with a candidate secret** just to test if the token works without authorization and process. Synthetic fake-token fixtures can test that scanners catch them without printing values to logs.
 
-### “Xóa secret trong commit mới” có đủ không?
+### Is "deleting the secret in a new commit" enough?
 
-Không. Nếu secret đã đi vào artifact, registry hoặc log của pipeline, cần điều tra **phạm vi phát tán** và thay/revoke credential khi phù hợp; việc tạo image mới không khiến những bytes cũ biến mất khỏi nơi đã được publish.
+No. Once a secret enters an artifact, registry, or pipeline log, investigate **spread scope** and rotate/revoke credentials as appropriate; building a new image does not erase old bytes wherever already published.
 
-## 12. Container image scanning: OS package, app dependency và layer
+## 12. Container image scanning: OS packages, app dependencies, and layers
 
-Container image là một chuỗi layers/filesystem metadata được registry lưu. Scanner có thể phân tích package databases, file signatures, language dependency manifests và image config.
+A container image is a sequence of layers/filesystem metadata stored by a registry. Scanners inspect package databases, file signatures, language dependency manifests, and image configs.
 
-### Một cuộc kiểm tra có mục đích
+### Purposeful inspection
 
-| Bề mặt | Câu hỏi |
+| Surface | Question |
 | --- | --- |
-| Base image | OS/distro version đã được cập nhật và hỗ trợ chưa? |
+| Base image | Are OS/distro versions up to date and supported? |
 | App packages | Direct/transitive deps, lockfiles, native extensions |
-| Binaries/tools | Shells, image/PDF converters, package managers có cần ở runtime? |
-| Users/capabilities | Image có mặc định chạy root? Runtime có override an toàn? |
-| Entrypoint/cmd | Có thực thi shell string raw hay script không được review không? |
-| Files/layers | Có tokens, host paths, debugging artifacts hoặc sensitive configs? |
-| Exposed ports | Có phù hợp deployment/network policy? |
-| Certificates | Roots/CA và truststore có đúng policy không? |
+| Binaries/tools | Are shells, image/PDF converters, package managers needed at runtime? |
+| Users/capabilities | Does image default to root? Does runtime override safely? |
+| Entrypoint/cmd | Executes raw shell strings or unreviewed scripts? |
+| Files/layers | Tokens, host paths, debug artifacts, or sensitive configs? |
+| Exposed ports | Match deployment/network policy? |
+| Certificates | Roots/CAs and truststores compliant with policy? |
 | Metadata | Version labels, provenance, digest, source revision |
 
-### Scanner thường không biết hết runtime
+### Scanners rarely know full runtime reality
 
-Một image được scan có thể chạy bằng privileged Pod, mount host secrets hoặc dùng network policy mở. Đây là **deployment/IaC context** không thể suy chỉ từ image. Image có `USER 1000` không chứng minh runtime process không được override chạy root hoặc có mounted credentials.
+A scanned image might run as a privileged Pod, mount host secrets, or use an open network policy. This is **deployment/IaC context** invisible from the image alone. An image specifying `USER 1000` does not prove runtime processes are not overridden to root or handed mounted credentials.
 
 ### Final image vs build stage
 
-Multi-stage builds nên hạn chế compilers/dev tools trong runtime image, nhưng **scan cả build risk khi cần** vì build scripts có thể thực thi code bên thứ ba. Đồng thời phải scan **final image** vì đó là thứ production thực sự dùng.
+Multi-stage builds should strip compilers/dev tools from runtime images, yet **scan build risks too** because build scripts can run third-party code. Always scan the **final image** since that is what production actually runs.
 
-## 13. Ngôn ngữ và package formats: phụ thuộc ẩn cần rà soát
+## 13. Languages and package formats: hidden dependencies to audit
 
-**Java:** `JAR` có thể chứa shaded/relocated dependencies; metadata Maven có thể không mô tả đúng mọi class được đóng gói. Có thể cần archive inspection và heuristic signature matching, kết hợp runtime tests.
+**Java:** `JAR`s can bundle shaded/relocated dependencies; Maven metadata may omit relocated classes. Archive inspection and heuristic signature matching paired with runtime tests may be needed.
 
-**Node.js:** `node_modules`, lockfiles và transpiled/minified bundles có thể khác nhau. Frontend bundles không phản ánh server-only packages; scanner cần biết artifact nào chạy ở browser hay server.
+**Node.js:** `node_modules`, lockfiles, and transpiled/minified bundles can diverge. Frontend bundles differ from server-only packages; scanners must know which artifacts run in browsers vs servers.
 
-**Python:** wheel có thể chứa native extension, vendored library hoặc dynamic imports; một venv trong image không đồng nhất với `requirements.txt` của repository.
+**Python:** wheels can embed native extensions, vendored libraries, or dynamic imports; an image's venv may differ from the repository's `requirements.txt`.
 
-**Go/Rust:** binaries có thể statically linked; distro package scanner có thể bỏ sót embedded libraries nếu thiếu build info. Cần binary-specific component extraction/provenance khi khả thi.
+**Go/Rust:** binaries are often statically linked; distro package scanners can miss embedded libraries lacking build info. Use binary-specific component extraction/provenance where feasible.
 
-**.NET:** published output có runtime-dependent/self-contained variants và bundled assemblies. Kiểm tra final publish directory, không chỉ project file.
+**.NET:** published outputs include runtime-dependent/self-contained variants and bundled assemblies. Scan the final publish directory, not just project files.
 
-**PHP:** composer dependencies có thể được vendored vào runtime image, plugins scripts có thể được thực thi trong build.
+**PHP:** composer dependencies may be vendored into runtime images, and plugin scripts may execute during builds.
 
-### Bài học chung
+### General lesson
 
-**Scanner coverage phụ thuộc khả năng giải mã artifact format.** Nếu không có extractor cho một format/plugin, ghi rõ `coverageGap` và bổ sung SAST/manual review/runtime tests, không trả kết luận “không có vulnerable components” cho phần chưa nhìn thấy.
+**Scanner coverage depends on ability to unpack the artifact format.** Where an extractor is missing for a format/plugin, report `coverageGap` and supplement with SAST/manual review/runtime tests—never return "zero vulnerable components" for unseen contents.
 
-## 14. Static artifact inspection cho những pattern injection
+## 14. Static artifact inspection for injection patterns
 
-Ngoài SCA, một số scanners có thể kiểm tra **compiled templates, generated JavaScript, SQL migration, config files và plugin manifests** để tìm các dấu hiệu nguy cơ.
+Beyond SCA, some scanners inspect **compiled templates, generated JavaScript, SQL migrations, config files, and plugin manifests** for risk signals.
 
-| Artifact content | Ví dụ tín hiệu | Vì sao cần điều tra |
+| Artifact content | Signal example | Why investigate |
 | --- | --- | --- |
-| Template bundle | `|safe`, `|raw`, triple braces, unsafe filter | XSS escape bypass, chưa chắc bị exploit |
-| Server library | `render_template_string`, `eval`, `exec`, raw SQL APIs | Có thể đưa user text thành source |
-| JS bundle | `innerHTML`, `dangerouslySetInnerHTML` | Unsafe DOM sinks; cần trace value provenance |
-| SQL migrations | Dynamic SQL builder/stored routines | SQL injection trong stored logic |
-| CLI wrapper script | `sh -c` với biến string | OS command injection nếu biến do input kiểm soát |
-| XML parser config | External entity loading hoặc entity expansion | XXE/XML parser risks |
-| LLM agent config | Tool list quá rộng, no approval, raw prompt template | Tool authorization/prompt injection impact |
-| Server config | Debug mode, public admin endpoint | Tăng exposure/impact |
-| Markdown/HTML bundle | Raw HTML allowed hoặc sanitizer absent | Output injection khi render |
+| Template bundle | `|safe`, `|raw`, triple braces, unsafe filters | XSS escape bypass; not yet proven exploitable |
+| Server library | `render_template_string`, `eval`, `exec`, raw SQL APIs | Could turn user text into source |
+| JS bundle | `innerHTML`, `dangerouslySetInnerHTML` | Unsafe DOM sinks; must trace value provenance |
+| SQL migrations | Dynamic SQL builders/stored routines | SQL injection in stored logic |
+| CLI wrapper script | `sh -c` with string variable | OS command injection if variable is input-controlled |
+| XML parser config | External entity loading or entity expansion | XXE/XML parser risks |
+| LLM agent config | Overbroad tool list, no approval, raw prompt templates | Tool authorization/prompt injection impact |
+| Server config | Debug mode, public admin endpoints | Widened exposure/impact |
+| Markdown/HTML bundle | Raw HTML allowed or sanitizer absent | Output injection on render |
 
-**Không sử dụng grep hit làm CVE.** Ví dụ `innerHTML` có thể được dùng với trusted static literal; một `eval` có thể chỉ tồn tại trong test fixtures; một template có `|safe` có thể render literal do code sở hữu. Cần **source-to-sink review, context, data flow và test**.
+**Never treat a grep hit as a CVE.** For instance, `innerHTML` may take a trusted static literal; `eval` may live solely in test fixtures; `|safe` in a template may render code-owned literals. **Source-to-sink review, context, data flow, and tests** are required.
 
-### Đặc biệt với source maps
+### Note on source maps
 
-Source maps có thể hữu ích cho phân tích, nhưng việc publish chúng không chủ đích có thể tiết lộ cấu trúc mã nguồn, paths hoặc content. Đánh giá policy phát hành của source maps, không giả định chúng luôn chứa secret hay luôn phải cấm.
+Source maps aid debugging, yet unintentionally publishing them can expose code layout, paths, or contents. Evaluate your source map publishing policy without assuming they always contain secrets or must always be banned.
 
-## 15. IaC và deployment configuration: artifact an toàn vẫn có thể chạy quá quyền
+## 15. IaC and deployment configuration: safe artifacts can still run overprivileged
 
-Một parser service có thể dùng prepared statements, có version thư viện đã vá, nhưng nếu Kubernetes Pod chạy privileged, mount service-account token hoặc có quyền gọi metadata/DB nội bộ, một lỗi injection khác sẽ có **blast radius lớn hơn**.
+A parser service may use prepared statements and patched library versions, yet if its Kubernetes Pod runs privileged, mounts service-account tokens, or accesses internal metadata/DBs, another injection bug gains a **far larger blast radius**.
 
-### Những fields cần review
+### Fields to review
 
 ```yaml
-# Kubernetes fragment minh họa — chưa phải một manifest triển khai đầy đủ.
+# Illustrative Kubernetes fragment — not a complete deployment manifest.
 securityContext:
   runAsNonRoot: true
   allowPrivilegeEscalation: false
@@ -390,52 +390,52 @@ securityContext:
     drop: ["ALL"]
 ```
 
-**Lưu ý:** `runAsNonRoot` thường là pod/container security context; `allowPrivilegeEscalation`, `readOnlyRootFilesystem` và `capabilities` thuộc **container securityContext**. Đoạn trên chỉ minh họa thuộc tính ở **container level**, cần đặt đúng vị trí trong manifest thực và test trên cluster thật.
+**Note:** `runAsNonRoot` can appear at pod/container securityContext; `allowPrivilegeEscalation`, `readOnlyRootFilesystem`, and `capabilities` belong in **container securityContext**. The snippet illustrates **container-level** attributes only; place them accurately in real manifests and verify on a real cluster.
 
-Các rules IaC/image config nên xét:
+IaC/image config rules should examine:
 
-1. **RBAC/permissions:** process/account có thể truy cập resources nào?
-2. **Network:** egress đến metadata, internal DB, admin APIs có bị hạn chế?
-3. **Filesystem:** secrets, writable mounts, sockets, hostPath có exposure không?
-4. **Runtime limits:** memory/CPU/pids/timeouts có quota phù hợp cho parser/code?
-5. **Deployment identity:** image digest và attestation policy có được kiểm tra?
-6. **Entry point:** có shell source construction từ env vars/config chưa trusted?
-7. **Environment:** production debug flags, verbose SQL logging hoặc unsafe template mode?
+1. **RBAC/permissions:** which resources can the process/account access?
+2. **Network:** is egress to metadata, internal DBs, and admin APIs restricted?
+3. **Filesystem:** are secrets, writable mounts, sockets, or hostPaths exposed?
+4. **Runtime limits:** do memory/CPU/pids/timeouts have appropriate parser/code quotas?
+5. **Deployment identity:** are image digests and attestation policies verified?
+6. **Entry point:** is shell source built from untrusted env vars/configs?
+7. **Environment:** production debug flags, verbose SQL logging, or unsafe template modes?
 
-### Static IaC check khác enforcement test
+### Static IaC checks differ from enforcement tests
 
-Một YAML `NetworkPolicy` có thể tồn tại nhưng CNI không enforce hoặc policy khác cho phép traffic. Scanner chỉ tìm **tín hiệu cấu hình**; cần kiểm thử thực tế các chốt quan trọng, đặc biệt egress/secret access và quyền service account.
+A YAML `NetworkPolicy` may exist while the CNI does not enforce it or another policy allows the traffic. Scanners spot **configuration signals** only; actively test critical enforcement—especially egress, secret access, and service-account privileges.
 
-## 16. Provenance và attestation: biết artifact đến từ đâu
+## 16. Provenance and attestation: knowing where artifacts come from
 
-**Build provenance** mô tả những gì tạo ra artifact: source revision, build invocation, builder identity, dependencies/inputs và môi trường/các bước liên quan ở mức công bố. **Attestation** là một tuyên bố có cấu trúc về artifact hoặc quá trình build/scanning và thường được gắn với **artifact digest**.
+**Build provenance** describes what produced an artifact: source revision, build invocation, builder identity, dependencies/inputs, and relevant environment/steps as declared. An **attestation** is a structured statement about an artifact or build/scan process, typically bound to an **artifact digest**.
 
-### Bộ thông tin đáng theo dõi
+### Information worth tracking
 
-| Trường | Cần trả lời |
+| Field | Must answer |
 | --- | --- |
-| Subject digest | Chính xác file/image nào được nói tới? |
-| Builder identity | Builder có trong danh sách được phép không? |
-| Source revision | Commit/branch/tag nào đã được review? |
-| Build workflow | Pipeline nào, policy/quyền gì? |
-| Materials/dependencies | Các nguồn hoặc dependency được dùng |
-| Scan run/tool version | Scan được chạy khi nào bằng tool/database nào? |
-| Scan result/decision | Findings và policy decision được liên kết thế nào? |
-| Signature/verifier | Ai chứng thực và hệ thống kiểm tra trust root ra sao? |
+| Subject digest | Exactly which file/image is referenced? |
+| Builder identity | Is the builder on the approved list? |
+| Source revision | Which commit/branch/tag was reviewed? |
+| Build workflow | Which pipeline, policies, and privileges? |
+| Materials/dependencies | Sources or dependencies consumed |
+| Scan run/tool version | When did scanning run and with which tool/database? |
+| Scan result/decision | How are findings and policy decisions linked? |
+| Signature/verifier | Who attested and how does the system verify trust roots? |
 
-**Không tự tin một trường `builder: trusted` trong JSON do artifact cung cấp.** Cần kiểm tra **signature/attestation identity**, trust root, workflow binding, thời điểm và digest trong hệ thống đáng tin.
+**Never trust a self-declared `builder: trusted` field in artifact-supplied JSON.** Verify **signature/attestation identity**, trust root, workflow binding, timestamp, and digest inside a trusted system.
 
-### Signed không đồng nghĩa safe
+### Signed does not mean safe
 
-Một builder có thể ký đúng vào một artifact chứa lỗ hổng injection. Chữ ký chỉ hỗ trợ kiểm chứng integrity/origin theo trust model, không có nghĩa **code đã được review đầy đủ hoặc không có CVE**.
+A builder can properly sign an artifact containing an injection vulnerability. Signatures support verifying integrity/origin under a trust model; they do not mean **code was thoroughly reviewed or CVE-free**.
 
-### VEX cũng phải ràng buộc scope
+### VEX must also bind to scope
 
-Nếu một vendor phát hành VEX “not affected”, cần xác minh **product/version/component** mà tuyên bố áp dụng. Không lấy VEX của image A để tự waive findings trên image B.
+If a vendor publishes a VEX "not affected" claim, verify the exact **product/version/component** covered. Never reuse image A's VEX to waive findings on image B.
 
-## 17. Content digest: chống tình trạng scan một thứ, deploy thứ khác
+## 17. Content digests: preventing "scan one thing, deploy another"
 
-Một **content digest** được tính từ bytes/manifest theo định dạng artifact. Với container image, image manifest digest xác định nội dung theo registry semantics; có thể có **multi-platform image index** trỏ tới nhiều per-platform manifests.
+A **content digest** is computed from bytes/manifests per artifact format. For container images, the image manifest digest identifies content under registry semantics; a **multi-platform image index** can point to multiple per-platform manifests.
 
 ```text
 Tag: application:release-2026-11-30
@@ -444,9 +444,9 @@ Tag: application:release-2026-11-30
   └─ linux/arm64 manifest sha256:...
 ```
 
-Nếu scanner kiểm tra amd64 image nhưng Kubernetes kéo arm64 image có dependency khác, một kết luận duy nhất “tag đã được scan” là chưa đủ. Release policy phải xác định **đang xét index hay từng platform manifest**, và scan các targets được phép deploy.
+If a scanner checks the amd64 image while Kubernetes pulls an arm64 image with different dependencies, a single "tag was scanned" check is insufficient. Release policies must clarify whether they evaluate **the index or individual platform manifests**, and scan every deployable target.
 
-### Một lỗi TOCTOU điển hình
+### A classic TOCTOU flaw
 
 ```text
 Pipeline scans tag=latest → digest A
@@ -454,17 +454,17 @@ Somebody moves tag=latest → digest B
 Deployment pulls tag=latest → digest B
 ```
 
-Đây là lỗi **time-of-check/time-of-use** ở artifact identity.
+This is a **time-of-check/time-of-use** bug on artifact identity.
 
-**Sửa:** build artifact **một lần**, scan/attest subject digest, promotion theo digest và deploy pin digest; admission controller xác minh digest/attestation/approved policy.
+**Fix:** build the artifact **once**, scan/attest its subject digest, promote by digest, and deploy pinned by digest; admission controllers verify digest/attestation/approved policy.
 
-### Digest không tự giải quyết quyền
+### Digests do not solve authorization on their own
 
-Attacker có thể đăng một artifact độc hại rồi công bố digest hợp lệ của nó. Digest giúp integrity, không xác nhận **builder có quyền**, **component đã được scan** hay **release được phê duyệt**.
+An attacker can publish a malicious artifact and announce its valid digest. Digests establish integrity, not **builder authority**, **completed scans**, or **release approval**.
 
-## 18. Supply chain policy gate: biến findings thành quyết định có căn cứ
+## 18. Supply-chain policy gates: turning findings into reasoned decisions
 
-Một release gate cần phân biệt:
+A release gate must distinguish:
 
 - **Scan succeeded, no applicable blocking findings**
 - **Scan succeeded, blocking findings**
@@ -472,9 +472,9 @@ Một release gate cần phân biệt:
 - **Artifact identity mismatch**
 - **Approved exception for this exact artifact/issue**
 
-Không nên chỉ parse stdout cho cụm “0 vulnerabilities”: scanner có thể timeout, trả error, dùng DB cũ, chỉ scan một platform hoặc xuất file report rỗng.
+Never grep stdout for "0 vulnerabilities": scanners can time out, error out, use stale DBs, scan only one platform, or emit empty reports.
 
-### Một hợp đồng gate minh họa
+### Illustrative gate contract
 
 ```json
 {
@@ -497,28 +497,28 @@ Không nên chỉ parse stdout cho cụm “0 vulnerabilities”: scanner có th
 }
 ```
 
-Đây **không phải schema của một scanner có thật**. Quyết định `PASS` chỉ hợp lệ khi các trường được tính bởi **policy engine đáng tin**, xác minh scan subject, tools, provenance và ngoại lệ. Không chấp nhận JSON do một CI job tùy ý tự viết rồi tuyên bố pass.
+This **is not a real scanner's schema**. A `PASS` decision is only valid when fields are computed by a **trusted policy engine** verifying scan subject, tools, provenance, and exceptions. Never accept arbitrary JSON written by a random CI job claiming pass.
 
-### Điều kiện chặn có thể gồm
+### Blocking conditions may include
 
-1. Artifact subject/digest không khớp release request.
-2. Scanner thất bại hoặc thiếu required artifact coverage.
-3. Vulnerability database quá cũ so với policy.
-4. Có confirmed secret hoặc private key trong final artifact.
-5. Có advisory chặn theo risk tier mà chưa được triage/remediate.
-6. Container chạy root/privileged hoặc mount sensitive paths trái policy.
-7. Không có provenance/attestation từ builder được phê duyệt.
-8. Exception hết hạn hoặc áp dụng cho digest khác.
-9. Image tag đã thay digest giữa scan và promotion.
-10. Artifact được deploy ở architecture/platform chưa từng được scan.
+1. Artifact subject/digest mismatches release request.
+2. Scanner failed or lacks required artifact coverage.
+3. Vulnerability database is staler than policy allows.
+4. Confirmed secret or private key inside final artifact.
+5. Blocking advisory for the risk tier remains untriaged/unremediated.
+6. Container runs as root/privileged or mounts sensitive paths against policy.
+7. Missing provenance/attestation from an approved builder.
+8. Exception expired or scoped to another digest.
+9. Image tag changed digest between scan and promotion.
+10. Artifact deployed on an unscanned architecture/platform.
 
-### Khi nào nên dùng cảnh báo thay vì chặn?
+### When to warn instead of block?
 
-Policy có thể cho phép một số advisory low risk với SLA khắc phục, đặc biệt ở môi trường ít nhạy cảm. Nhưng cần **thời hạn, owner, bằng chứng và khả năng thu hồi ngoại lệ**; tránh biến toàn bộ scanner thành “informational only” chỉ để pipeline luôn xanh.
+Policies may allow certain low-risk advisories with remediation SLAs, especially in lower-sensitivity environments. Still require **expiry, owner, evidence, and revocation capability**; avoid turning the whole scanner into "informational only" just to keep pipelines green.
 
-## 19. Build once, scan once, promote by digest — nhưng phải rescan khi dữ liệu thay đổi
+## 19. Build once, scan once, promote by digest — yet rescan when data changes
 
-Một mô hình pipeline tốt là:
+A solid pipeline model:
 
 ```text
 Source + reviewed lockfiles
@@ -534,65 +534,65 @@ Staging → production (same digest)
 Patch/rebuild if required
 ```
 
-**Scan once** ở đây nghĩa là **không cần rebuild giữa staging/production để sinh artifact khác**, không phải “chỉ scan một lần vĩnh viễn”. Khi advisory mới được công bố hoặc rule database thay đổi, cùng một digest có thể phải được **rescan/re-evaluate** và decision bị thu hồi.
+**Scan once** here means **no rebuilding between staging/production to create a different artifact**, not "scan once forever". When new advisories publish or rule databases update, the same digest may need **rescanning/re-evaluation**, potentially revoking prior decisions.
 
-### Promotion không được đổi content
+### Promotion must never alter contents
 
-Nếu pipeline rebuild ứng dụng để “tạo production image”, digest thay đổi. Kết quả scan của staging build cũ **không tự chuyển sang production artifact mới**. Nếu có lý do cần rebuild, phải scan/attest digest mới.
+If a pipeline rebuilds the app to "make the production image", its digest changes. Scan results from the older staging build **do not transfer to the new production artifact**. Any necessary rebuild must scan/attest the new digest.
 
-### Scan khi nào trong lịch vận hành?
+### When to scan operationally
 
-- Mỗi build/release candidate.
-- Trước deploy hoặc theo yêu cầu admission policy.
-- Theo lịch rescans của deployed artifact inventory.
-- Khi có advisory quan trọng liên quan một component.
-- Khi scanner signatures/rules hoặc dependency database thay đổi.
-- Khi image/platform/runtime base được cập nhật.
+- On every build/release candidate.
+- Before deployment or per admission policy.
+- On scheduled rescans of deployed artifact inventories.
+- When a critical advisory affects a component.
+- When scanner signatures/rules or dependency databases change.
+- When base images/platforms/runtimes update.
 
-**Rescan không phải redeploy**, nhưng một finding mới có thể kích hoạt remediation theo SLA và incident policy.
+**Rescanning is not redeploying**, though new findings can trigger SLA remediation and incident workflows.
 
-## 20. Scanner là một công cụ xử lý artifact không tin cậy
+## 20. Scanners are tools processing untrusted artifacts
 
-Một **scanner cũng là parser**: nó đọc ZIP/JAR/TAR, image manifests, package metadata, source maps, file paths, config và JSON từ bên thứ ba. Do đó **scanner có attack surface riêng**.
+A **scanner is also a parser**: it reads ZIP/JAR/TARs, image manifests, package metadata, source maps, file paths, configs, and third-party JSON. Thus **scanners have their own attack surface**.
 
-### Threat model đối với scanner
+### Threat model for scanners
 
-| Đầu vào | Nguy cơ |
+| Input | Risk |
 | --- | --- |
-| Archive/image layer độc hại | Decompression bomb, symlink/path traversal, parser bug |
-| Package metadata | Tên/JSON không chuẩn, Unicode/log injection |
-| Repo build script | Arbitrary code nếu scanner/install tự chạy lifecycle scripts |
-| Registry URL/credentials | SSRF/credential exposure qua remote fetch |
-| Scanner plugins/rules | Thực thi code không được review |
-| Attestation/report file | Policy parser confusion hoặc forged PASS |
-| Artifact source path | TOCTOU, symlink vào host paths nhạy cảm |
+| Malicious archive/image layer | Decompression bombs, symlink/path traversal, parser bugs |
+| Package metadata | Malformed names/JSON, Unicode/log injection |
+| Repo build script | Arbitrary code if scanner/install auto-runs lifecycle scripts |
+| Registry URL/credentials | SSRF/credential exposure via remote fetches |
+| Scanner plugins/rules | Executing unreviewed code |
+| Attestation/report file | Policy parser confusion or forged PASS |
+| Artifact source path | TOCTOU, symlinks into sensitive host paths |
 
-### Sandbox và quyền
+### Sandboxing and privileges
 
-1. Chạy scanner với **identity ít quyền**, không dùng production DB/cloud admin tokens.
-2. Mount artifact **read-only**; output report riêng có quota.
-3. Giới hạn CPU, memory, unpacked bytes, nesting, file count và wall time.
-4. Không tự thực thi package installation hooks, build scripts hoặc artifact entrypoints.
-5. Chỉ cho scanner network đến registry/advisory feeds được phê duyệt, hoặc dùng mirrors.
-6. Không mount container-runtime socket/host root vào scanner nếu không có kiểm soát riêng.
-7. Sanitise/structure logs và giới hạn output size.
-8. Ghi tool/runtime/rule DB version để tái hiện kết quả.
+1. Run scanners with **low-privilege identities**, never production DB/cloud admin tokens.
+2. Mount artifacts **read-only**; keep output reports separate with quotas.
+3. Bound CPU, memory, unpacked bytes, nesting, file counts, and wall time.
+4. Never automatically execute package install hooks, build scripts, or artifact entrypoints.
+5. Allow scanner network access only to approved registries/advisory feeds, or use mirrors.
+6. Never mount container-runtime sockets/host roots into scanners without dedicated controls.
+7. Sanitize/structure logs and cap output sizes.
+8. Record tool/runtime/rule DB versions for reproducibility.
 
-**Không khuyến nghị “để scan tốt thì chạy Docker --privileged”.** Nếu workflow cần đọc image layers, thiết kế registry-based hoặc daemonless access và policy quyền phù hợp; không cấp root/host access theo mặc định.
+**Never recommend "run `Docker --privileged` so scanning works better".** If workflows need image layers, design registry-based or daemonless access with least-privilege policies; never grant root/host access by default.
 
-## 21. Registry và artifact access policy
+## 21. Registry and artifact access policies
 
-Một artifact được push lên registry chưa chắc đã được phép **deploy**. Cần tách:
+An artifact pushed to a registry is not automatically authorized for **deployment**. Separate:
 
-**Upload permission:** ai được push artifact vào vùng staging/quarantine.
+**Upload permission:** who can push artifacts to staging/quarantine zones.
 
-**Scan permission:** scanner/service identity nào được đọc candidate và tạo findings.
+**Scan permission:** which scanner/service identities can read candidates and emit findings.
 
-**Promotion permission:** chỉ release bot/policy engine được đánh dấu artifact đã duyệt.
+**Promotion permission:** only release bots/policy engines can mark/copy approved artifacts.
 
-**Deployment permission:** admission/deploy pipeline chỉ lấy digest có decision/attestation hợp lệ.
+**Deployment permission:** admission/deploy pipelines pull only digests with valid decisions/attestations.
 
-### Kiến trúc registry
+### Registry architecture
 
 ```text
 untrusted / staging registry
@@ -604,18 +604,18 @@ approved registry/repository
 production workload
 ```
 
-Không dựa vào tên tag như `secure`, `scanned` hay `production` do build job tùy ý viết. Tag là **metadata có thể thay đổi** và không phải bằng chứng kiểm tra.
+Never trust tag names like `secure`, `scanned`, or `production` written arbitrarily by build jobs. Tags are **mutable metadata**, not verification proof.
 
-### Quyền truy cập report
+### Report access permissions
 
-SBOM và scan report có thể tiết lộ **package versions, internal filenames, architecture và secrets metadata**. Phân quyền report theo nhóm, redact raw secret values và chỉ xuất phần cần cho đối tượng sử dụng.
+SBOMs and scan reports can reveal **package versions, internal filenames, architectures, and secret metadata**. Restrict report access by team, redact raw secret values, and expose only what consumers need.
 
-## 22. CI/CD pipeline tham khảo: build, scan, gate, attest, promote
+## 22. Reference CI/CD pipeline: build, scan, gate, attest, promote
 
-Một pipeline có thể chạy trên GitHub Actions, GitLab CI, Jenkins hoặc nền tảng khác. Điểm quan trọng là **thứ tự và trust boundary**, không phải tên plugin:
+A pipeline can run on GitHub Actions, GitLab CI, Jenkins, or other platforms. What matters is **order and trust boundaries**, not plugin names:
 
 ```yaml
-# PSEUDOCODE — mô hình các stages, KHÔNG phải cú pháp CI hoàn chỉnh.
+# PSEUDOCODE — stage model, NOT complete CI syntax.
 stages:
   - stage: build
     inputs: [reviewedCommit, lockedDependencies]
@@ -651,51 +651,51 @@ stages:
     onError: denyDeployment
 ```
 
-**Không lấy snippet này làm cấu hình chạy trực tiếp.** Mỗi CI platform có schema, permission model, artifact storage và cách truyền output khác nhau. Khi triển khai, pin versions/digests của actions hoặc scanner containers, kiểm tra integrity và credentials của tất cả jobs.
+**Do not take this snippet as runnable config.** Each CI platform has distinct schemas, permission models, artifact storage, and output-passing semantics. When implementing, pin versions/digests of actions or scanner containers, and verify integrity and credentials across all jobs.
 
-### Tách quyền giữa stages
+### Separation of privileges across stages
 
-- Build job chỉ có quyền ghi **candidate registry**, không production deploy.
-- Scan job chỉ đọc candidate artifact và ghi scan report.
-- Policy/signing job không nhận raw secrets từ artifact và chỉ ký **pass decision** được xác minh.
-- Promotion job kiểm tra digest và release authorization.
-- Deploy job/admission không tin tuyên bố từ arbitrary PR job.
+- Build jobs write only to **candidate registries**, never production deploys.
+- Scan jobs read candidate artifacts and write scan reports only.
+- Policy/signing jobs receive no raw secrets from artifacts and sign only **verified pass decisions**.
+- Promotion jobs check digests and release authorization.
+- Deploy/admission jobs never trust claims from arbitrary PR jobs.
 
-### Pull requests từ forks hoặc nguồn chưa trusted
+### Pull requests from forks or untrusted sources
 
-Không cấp registry signing key, long-lived token hoặc production deployment credentials cho workflow thực thi code từ untrusted PR. Dùng **separate trusted promotion workflow**, policy checks và chỉ đọc artifacts sau xác minh provenance/authorization.
+Never grant registry signing keys, long-lived tokens, or production deployment credentials to workflows running untrusted PR code. Use **separate trusted promotion workflows**, policy checks, and read artifacts only after verifying provenance/authorization.
 
-## 23. Tooling minh họa: Syft, Grype, Trivy, secret scanners
+## 23. Illustrative tooling: Syft, Grype, Trivy, secret scanners
 
-Một triển khai có thể chọn các công cụ theo khả năng hỗ trợ format và risk model:
+Implementations can select tools matching their format support and risk model:
 
-- **SBOM generators** (chẳng hạn Syft): tạo inventory cho image/filesystem/package.
-- **Vulnerability scanners** (chẳng hạn Grype hoặc Trivy): đối chiếu component/package với advisory feeds.
-- **Secrets scanners** (chẳng hạn Gitleaks hoặc TruffleHog): tìm mẫu token/key trong nguồn hoặc artifacts tùy tính năng.
-- **IaC scanners** (chẳng hạn Checkov, tfsec/trivy config hoặc policy-as-code): phát hiện cấu hình triển khai rủi ro.
-- **SAST tools** (chẳng hạn Semgrep hoặc CodeQL): phân tích source/build outputs theo quy tắc và data flow khi được hỗ trợ.
-- **Signature/attestation tools** (chẳng hạn Cosign và các verifier tương thích): xác minh artifact identity/provenance theo trust model.
+- **SBOM generators** (such as Syft): produce image/filesystem/package inventories.
+- **Vulnerability scanners** (such as Grype or Trivy): match components/packages against advisory feeds.
+- **Secrets scanners** (such as Gitleaks or TruffleHog): detect token/key patterns in source or artifacts depending on features.
+- **IaC scanners** (such as Checkov, tfsec/trivy config, or policy-as-code): detect risky deployment configs.
+- **SAST tools** (such as Semgrep or CodeQL): analyze source/build outputs via rules and data flow where supported.
+- **Signature/attestation tools** (such as Cosign and compatible verifiers): verify artifact identity/provenance per trust model.
 
-**Các công cụ không hoàn toàn thay thế lẫn nhau.** Một scanner có thể hỗ trợ nhiều loại scan, nhưng coverage khác nhau theo file format, phiên bản và cách cấu hình. Không được bật một flag chung rồi giả định nó kiểm tra đủ **OS packages, npm deps, secrets, IaC, prompts, templates và runtime injection**.
+**Tools are not fully interchangeable.** A scanner may support several scan modes, yet coverage varies by file format, version, and configuration. Never flip one generic flag and assume it fully covers **OS packages, npm deps, secrets, IaC, prompts, templates, and runtime injection**.
 
-### Command ví dụ *chỉ để minh họa ý tưởng*
+### Example commands *to illustrate concepts only*
 
 ```sh
-# Chỉ chạy trên artifact/image có quyền trong môi trường phù hợp.
-# <IMAGE_REF_PINNED_BY_DIGEST> là placeholder, không phải tên thật.
+# Run only against authorized artifacts/images in an appropriate environment.
+# <IMAGE_REF_PINNED_BY_DIGEST> is a placeholder, not a real name.
 syft "<IMAGE_REF_PINNED_BY_DIGEST>" -o cyclonedx-json > sbom.json
 grype "<IMAGE_REF_PINNED_BY_DIGEST>" -o json > findings.json
 ```
 
-Các tham số/exit behavior có thể thay đổi theo phiên bản. Trước triển khai thật, xem **tài liệu tool version đang pin**, cách truy cập registry và cơ chế phân biệt scanning failure với findings. Không tự coi exit status `0` của mọi scanner là “không có CVE”; nhiều công cụ có exit semantics/report modes tùy cấu hình.
+Flags/exit behaviors can vary across versions. Before real deployment, read the **pinned tool version's documentation**, registry auth setup, and how scanning errors are distinguished from findings. Never assume exit status `0` universally means "no CVEs"; tools vary in exit semantics/report modes by config.
 
-### Không sử dụng filenames do artifact kiểm soát làm lệnh
+### Never pass artifact-controlled filenames into shell commands
 
-Một tool wrapper chạy `sh -c "scanner " + imageName` hoặc đưa artifact metadata vào shell command có thể tự trở thành **OS command injection sink**. Gọi scanner bằng **executable cố định + argument array** và chuẩn hóa image reference/digest từ trusted registry record.
+A tool wrapper running `sh -c "scanner " + imageName` or passing artifact metadata into a shell command can itself become an **OS command injection sink**. Invoke scanners via **fixed executable + argument array**, normalizing image references/digests from trusted registry records.
 
-## 24. Python policy gate: mẫu code thuần, fail closed
+## 24. Python policy gate: pure, fail-closed sample code
 
-Ví dụ sau không chạy scanner, không kết nối registry và không xác minh chữ ký. Nó minh họa **logic quyết định khi đã nhận một report được hệ thống tin cậy xác thực**. Việc xác thực report/digest/attestation phải nằm ở layer riêng.
+The following example runs no scanners, connects to no registry, and verifies no signatures. It illustrates **decision logic once a trusted system has validated the report**. Report/digest/attestation verification belongs in a separate layer.
 
 ```python
 from dataclasses import dataclass
@@ -741,18 +741,18 @@ def decide_release(
     return "PASS", "POLICY_SATISFIED"
 ```
 
-**Trọng tâm:** `PASS` chỉ xuất hiện nếu **đúng subject, scan hoàn tất, đủ coverage, DB fresh và không còn blocking/untriaged findings**.
+**Key point:** `PASS` appears only when **subject matches, scan succeeded, coverage is complete, DB is fresh, and zero blocking/untriaged findings remain**.
 
-### Những giả định cần ghi rõ
+### Assumptions to make explicit
 
-1. `VerifiedScan` **không tự verified chỉ vì type annotation**. Caller phải lấy report từ storage/attestation đã xác thực.
-2. `startswith("sha256:")` không kiểm tra digest format/integrity thực. Production code cần parse/verify digest nghiêm ngặt.
-3. Một `blocking_findings` được tính từ **policy version đã duyệt**, không cho build job tự đặt thành 0.
-4. Ngoại lệ `approved_exception` cần được validate theo artifact, finding, owner và expiry tại policy engine.
-5. Rule về freshness, coverage và severity phụ thuộc risk tier/version; code chỉ minh họa core fail-closed behavior.
-6. Release gate không thay admission check để ngăn deploy ngoài pipeline.
+1. `VerifiedScan` **is not self-verified just from type annotations**. Callers must fetch reports from authenticated storage/attestations.
+2. `startswith("sha256:")` does not validate digest format/integrity. Production code needs strict digest parsing/verification.
+3. `blocking_findings` must be computed under an **approved policy version**, never letting build jobs self-set it to 0.
+4. `approved_exception` handling must validate artifact, finding, owner, and expiry inside the policy engine.
+5. Freshness, coverage, and severity rules vary by risk tier/version; code illustrates core fail-closed logic only.
+6. Release gates do not replace admission checks blocking out-of-band deployments.
 
-## 25. Unit tests cho digest và scanner failure
+## 25. Unit tests for digests and scanner failures
 
 ### Python/pytest
 
@@ -808,24 +808,24 @@ def test_new_blocking_finding_prevents_promotion():
     assert decide_release(digest, report)[0] == "BLOCK"
 ```
 
-### Những tests còn thiếu nếu triển khai thật
+### Tests still missing for production deployment
 
-- Report signature/issuer và policy identity được xác minh.
-- Scan result thực có schema/version hợp lệ.
-- Source image digest đúng registry manifest.
-- Platform index/per-architecture coverage được chứng minh.
-- Scanner failure timeout hoặc DB unavailable không được biến thành empty report.
-- Exception chỉ đúng finding/digest, có expiry và người phê duyệt.
-- Promotion/deployment không thay artifact digest.
-- Artifact và report không bị thay đổi **sau khi gate check**.
+- Report signature/issuer and policy identity verified.
+- Real scan results pass schema/version validation.
+- Source image digest matches registry manifest.
+- Platform index/per-architecture coverage verified.
+- Scanner failure timeouts or DB unavailability never turn into empty reports.
+- Exceptions match exact finding/digest, unexpired, and approved.
+- Promotion/deployment never swaps artifact digests.
+- Artifacts and reports cannot be tampered with **after the gate check**.
 
-**Không chỉ test return value của hàm policy.** Một unit test không chứng minh registry permissions, admission control hoặc supply chain evidence an toàn.
+**Do not test only the policy function's return value.** Unit tests do not prove registry permissions, admission controls, or supply-chain evidence are secure.
 
-## 26. Exception và risk acceptance không được làm mất accountability
+## 26. Exceptions and risk acceptance must preserve accountability
 
-Không phải finding nào cũng có thể vá ngay. Một policy ngoại lệ có thể hợp lý khi vendor đã backport patch, tính năng bị ảnh hưởng không dùng được hoặc mitigation được xác minh.
+Not every finding can be patched immediately. A policy exception can be reasonable when a vendor backported a patch, the affected feature is unused, or mitigation is verified.
 
-### Một exception record
+### An exception record
 
 ```yaml
 exceptionId: EXC-FIXTURE-2026-042
@@ -845,25 +845,25 @@ conditions:
   - "repeat scan when vendor advisory changes"
 ```
 
-Giá trị là **fixture**, không mô tả ngoại lệ thật. Dạng production cần **schema validation, approval RBAC, immutable audit và revocation mechanism**.
+Values are **fixtures**, not describing a real exception. Production systems need **schema validation, approval RBAC, immutable auditing, and revocation mechanisms**.
 
-### Những lỗi trong exception management
+### Common mistakes in exception management
 
-- Ngoại lệ dựa trên **package name** và áp dụng cho mọi version/image.
-- Không có thời hạn hoặc owner.
-- Auto-renew chỉ để pipeline xanh.
-- Không có bằng chứng feature disabled/patch backport.
-- Cho build job tự tạo exception.
-- Ngoại lệ CVE được áp luôn cho **secret leaks** hoặc policy violation khác.
-- Chỉ ghi `not exploitable` mà không kiểm tra data flow/deployment.
+- Exceptions keyed solely on **package name** applying across all versions/images.
+- Missing expirations or owners.
+- Auto-renewing just to keep pipelines green.
+- Lacking evidence of disabled features/backported patches.
+- Letting build jobs generate exceptions automatically.
+- Extending CVE exceptions to **secret leaks** or other policy violations.
+- Writing only `not exploitable` without inspecting data flows/deployments.
 
-### VEX và exception nội bộ
+### VEX and internal exceptions
 
-VEX là một **tuyên bố về ảnh hưởng** theo sản phẩm/phiên bản, còn exception nội bộ là **quyết định chấp nhận rủi ro có kiểm soát**. Hai thứ có thể hỗ trợ nhau nhưng không đồng nhất. Một VEX `not_affected` không có provenance hoặc không đúng artifact không nên tự đóng finding.
+VEX is a **statement of impact** for a product/version, whereas an internal exception is a **controlled risk-acceptance decision**. They can inform each other without being identical. A VEX `not_affected` statement lacking provenance or targeting a different artifact should never auto-close findings.
 
-## 27. Scan completeness: “0 findings” có thể là 0 vì không nhìn thấy gì
+## 27. Scan completeness: "0 findings" can mean zero because nothing was seen
 
-Một trong những rủi ro lớn nhất của DevSecOps là **false confidence**:
+One of the biggest risks in DevSecOps is **false confidence**:
 
 ```text
 Scanner exits successfully
@@ -877,43 +877,43 @@ Scanner exits successfully
 
 ### Coverage checklist
 
-| Khả năng | Câu hỏi |
+| Capability | Question |
 | --- | --- |
-| Artifact identity | Scanner có đọc **đúng digest** không? |
-| Supported formats | Có nhận biết JAR/wheel/static binary/bundle layers? |
-| Nested archives | Có giới hạn sâu nhưng vẫn báo skipped content? |
-| Language ecosystem | Direct/transitive/vendored dependencies có được thấy? |
-| Platforms | Multi-architecture index được kiểm tra đủ? |
-| Secret scanning | Final image và relevant layers/files có được quét? |
-| Rule database | Advisory source có cập nhật, integrity đúng? |
-| Scanner errors | Unsupported/parse failure có thành `INCOMPLETE`? |
-| Output report | Đầy đủ schema/tool version/coverage metadata? |
-| Trust | Report được tạo bởi builder/scanner identity cho phép? |
+| Artifact identity | Did the scanner read the **exact digest**? |
+| Supported formats | Does it recognize JAR/wheel/static binary/bundle layers? |
+| Nested archives | Are depth limits enforced while still reporting skipped content? |
+| Language ecosystem | Are direct/transitive/vendored dependencies seen? |
+| Platforms | Is the multi-architecture index checked completely? |
+| Secret scanning | Are the final image and relevant layers/files scanned? |
+| Rule database | Is the advisory source current with verified integrity? |
+| Scanner errors | Do unsupported/parse failures become `INCOMPLETE`? |
+| Output report | Complete schema/tool version/coverage metadata? |
+| Trust | Was the report produced by an authorized builder/scanner identity? |
 
-### Báo cáo bốn trạng thái
+### Four-state reporting
 
-Nên phân biệt **PASS, FAIL, INCOMPLETE, NOT_APPLICABLE** cho từng check. Ví dụ secret scanning của một manifest-only artifact có thể cần policy khác image. Nhưng `NOT_APPLICABLE` phải có lý do rõ, không được dùng như lối tắt bỏ một lớp bảo vệ cho artifact có nguy cơ.
+Distinguish **PASS, FAIL, INCOMPLETE, NOT_APPLICABLE** per check. For instance, secret scanning a manifest-only artifact differs from a container image. Yet `NOT_APPLICABLE` must carry explicit justification, never used as a shortcut to drop a protection layer on a risky artifact.
 
-## 28. Quét định kỳ và phản ứng khi advisory mới xuất hiện
+## 28. Periodic rescanning and reacting when new advisories emerge
 
-Một image digest đã scan ngày phát hành có thể trở nên rủi ro khi có **advisory mới**. Không cần code mới để risk level thay đổi.
+An image digest scanned cleanly on release day can become risky when a **new advisory** drops. Code need not change for risk levels to shift.
 
-### Luồng vận hành
+### Operational flow
 
-1. Registry/deployment inventory ánh xạ **running workload → digest → SBOM**.
-2. Advisory feed cập nhật thông tin affected ranges/fixes.
-3. Vùng ảnh hưởng được truy tìm theo component identity và packages.
-4. Dịch vụ được phân loại theo internet exposure, data sensitivity, untrusted input path và runtime privilege.
-5. Teams nhận ticket/alert có owner/SLA/căn cứ.
-6. Fix được build thành **digest mới**, scan, test, attest rồi deploy.
-7. Khi chưa vá được, áp mitigation và risk acceptance có expiry.
-8. Xác minh **không còn runtime instance dùng digest cũ** nơi policy yêu cầu.
+1. Registry/deployment inventories map **running workload → digest → SBOM**.
+2. Advisory feeds update affected ranges/fixes.
+3. Blast radius is queried by component identity and packages.
+4. Services are prioritized by internet exposure, data sensitivity, untrusted input paths, and runtime privileges.
+5. Teams receive tickets/alerts with owners/SLAs/evidence.
+6. Fixes build into a **new digest**, get scanned, tested, attested, then deployed.
+7. Where unpatchable immediately, apply mitigations and time-bound risk acceptances.
+8. Confirm **no runtime instances keep running the old digest** where policy requires removal.
 
-### Vì sao cần runtime inventory?
+### Why is a runtime inventory required?
 
-Một CI report từ tháng trước không nói được **cluster hôm nay đang chạy image nào**. Scanner feed và deployment inventory phải liên kết để biết artifact còn được sử dụng, đã rollback hay nằm ở một môi trường khác.
+Last month's CI report cannot say **which image the cluster runs today**. Scanner feeds and deployment inventories must link so you know whether an artifact is still live, rolled back, or running in another environment.
 
-### Một cảnh báo nên chứa
+### What an alert should contain
 
 ```text
 Finding: advisory ID + affected component
@@ -926,98 +926,98 @@ Action: patch/rebuild, restrict, triage exception
 Status: OPEN / MITIGATED / FIXED / ACCEPTED_WITH_EXPIRY
 ```
 
-Không gửi raw credentials, full private file contents hoặc unredacted SBOM chi tiết cho nơi không được phép chỉ để tạo alert.
+Never forward raw credentials, full private file contents, or unredacted detailed SBOMs to unauthorized channels just to deliver alerts.
 
-## 29. Artifact scanning theo đường injection cụ thể
+## 29. Artifact scanning tailored to specific injection paths
 
-Một chương trình scanning hiệu quả nên gắn **finding class với trust boundary của ứng dụng**, thay vì quét tất cả gói rồi gửi một danh sách CVE dài không có context.
+An effective scanning program links **finding classes to application trust boundaries**, rather than scanning all packages and dumping a long list of contextless CVEs.
 
-### A. SQL/NoSQL injection trong service
+### A. SQL/NoSQL injection in services
 
-**Artifact:** server binary/JAR/container, ORM client được generate, SQL migration bundle.
+**Artifacts:** server binaries/JARs/containers, generated ORM clients, SQL migration bundles.
 
-**Scans giúp:** biết version database driver, ORM, query parser; tìm static patterns `execute(rawSql)`, `literal(...)`, `queryRawUnsafe(...)` nếu code/bundle format hỗ trợ; kiểm tra stored procedure files và runtime role config.
+**Scans help:** identify database driver, ORM, and query parser versions; spot static patterns `execute(rawSql)`, `literal(...)`, `queryRawUnsafe(...)` where code/bundle formats allow; inspect stored procedure files and runtime role configs.
 
-**Cần bổ sung:** SAST/taint analysis cho input→query source, unit tests cho parameter binding, DB integration tests, tenant authorization. **Một ORM version không có CVE không chứng minh developer không nối SQL**.
+**Supplements needed:** SAST/taint analysis for input→query source, parameter-binding unit tests, DB integration tests, tenant authorization. **A CVE-free ORM version does not prove developers did not concatenate SQL.**
 
 ### B. Template/Expression injection
 
-**Artifact:** compiled server templates, JS/Java/Python engine packages, report plugins.
+**Artifacts:** compiled server templates, JS/Java/Python engine packages, report plugins.
 
-**Scans giúp:** phát hiện vulnerable engine/advisory, raw output directives trong template files, plugin helper registrations, embedded dynamic template compilation APIs.
+**Scans help:** detect vulnerable engines/advisories, raw output directives inside template files, plugin helper registrations, embedded dynamic template compilation APIs.
 
-**Cần bổ sung:** trust boundary cho template source/data, sandbox nếu hỗ trợ user-authored templates, test canary expression vô hại, context escaping và không cấp quyền file/DB rộng.
+**Supplements needed:** trust boundaries separating template source/data, sandboxing if user-authored templates are supported, harmless canary expression tests, contextual escaping, and withholding broad file/DB privileges.
 
 ### C. OS command/argument injection
 
-**Artifact:** helper scripts, executables, container image, system package tools, pipeline scripts.
+**Artifacts:** helper scripts, executables, container images, system package tools, pipeline scripts.
 
-**Scans giúp:** inventory `sh`/`bash`/interpreter versions, shell execution patterns, unsafe wrapper scripts, container privileges, embedded secret/env config.
+**Scans help:** inventory `sh`/`bash`/interpreter versions, shell execution patterns, unsafe wrapper scripts, container privileges, embedded secret/env configs.
 
-**Cần bổ sung:** safe argv APIs, executable allowlist, option grammar validation, process sandbox và no side effects tests. **Shell không có CVE** vẫn nguy hiểm nếu code tự xây `sh -c` từ request.
+**Supplements needed:** safe argv APIs, executable allowlists, option grammar validation, process sandboxes, and zero-side-effect tests. **A CVE-free shell** remains dangerous if code builds `sh -c` from requests.
 
 ### D. XSS/HTML/DOM injection
 
-**Artifact:** frontend JS bundle, HTML templates, Markdown renderer packages, sanitizer libraries.
+**Artifacts:** frontend JS bundles, HTML templates, Markdown renderer packages, sanitizer libraries.
 
-**Scans giúp:** inventory sanitizers/framework versions, tìm `innerHTML`/`v-html`/raw template markers, CSP/security headers config.
+**Scans help:** inventory sanitizers/framework versions, spot `innerHTML`/`v-html`/raw template markers, CSP/security header configs.
 
-**Cần bổ sung:** browser E2E trên DOM cuối, output contextual encoding, URL policy, rich text sanitizer tests. Pattern hit không đồng nghĩa exploit; missing pattern không chứng minh an toàn.
+**Supplements needed:** browser E2E on final DOM, contextual output encoding, URL policies, rich-text sanitizer tests. Pattern hits do not prove exploits; missing patterns do not prove safety.
 
 ### E. XML/LDAP/XPath/Regex/CSV/headers
 
-**Artifact:** XML parsers, LDAP clients, regex engines, export libraries, document processors.
+**Artifacts:** XML parsers, LDAP clients, regex engines, export libraries, document processors.
 
-**Scans giúp:** package vulnerabilities, config của XML external entities, libraries/outdated exporters.
+**Scans help:** package vulnerabilities, XML external entity configs, outdated libraries/exporters.
 
-**Cần bổ sung:** grammar-specific escaping/binding, parser configuration, complexity/resource limits và negative tests. SQL parameterization **không áp dụng nguyên dạng** sang mọi interpreter.
+**Supplements needed:** grammar-specific escaping/binding, parser configuration, complexity/resource limits, and negative tests. SQL parameterization **does not carry over verbatim** to every interpreter.
 
 ### F. Prompt injection/AI agent tooling
 
-**Artifact:** agent container, tool plugin bundle, prompt templates, retrieval config, memory/connector policies.
+**Artifacts:** agent containers, tool plugin bundles, prompt templates, retrieval configs, memory/connector policies.
 
-**Scans giúp:** inventory exposed tools/plugins, embedded secrets, unsafe helper code, dependency vulnerabilities, permissive runtime/egress config.
+**Scans help:** inventory exposed tools/plugins, embedded secrets, unsafe helper code, dependency vulnerabilities, permissive runtime/egress configs.
 
-**Cần bổ sung:** authenticated tool broker, schema/operation/resource authorization, approvals, provenance và runtime monitoring. Artifact scan **không thể đánh giá đủ một instruction nằm trong web page được agent đọc ngày mai**.
+**Supplements needed:** authenticated tool brokers, schema/operation/resource authorization, approvals, provenance, and runtime monitoring. Artifact scans **cannot fully evaluate an instruction sitting on a webpage the agent fetches tomorrow**.
 
-## 30. Kiểm thử chính scanner bằng artifact fixtures vô hại
+## 30. Testing scanners themselves with harmless artifact fixtures
 
-Scanner có thể bị lỗi khi giải nén, đọc metadata hoặc parse format. Một test suite tốt phải có **positive và negative fixtures** nhưng không dùng malware hoặc secret thật.
+Scanners can fail when unpacking archives, reading metadata, or parsing formats. A good test suite maintains **positive and negative fixtures** without real malware or real secrets.
 
-### Bộ fixture đề xuất
+### Suggested fixture set
 
-| Fixture | Hành vi mong đợi |
+| Fixture | Expected behavior |
 | --- | --- |
-| Small clean archive | Scanner nhận format, hoàn tất, findings theo baseline |
-| Package manifest với known test component | Scanner nhận component/version theo test database |
-| Nested archive nông | Scanner báo đã quét phần hỗ trợ |
-| Nested depth vượt quota | `INCOMPLETE` hoặc reject theo policy, không báo clean |
-| Archive entry traversal-like | Không ghi ra host paths; sandbox/parse denial |
-| Symlink tới canary ngoài input | Không đọc canary, có evidence deny |
-| Large expansion ratio trong lab nhỏ | Resource quota chặn, host vẫn ổn |
-| Fake token `TEST_TOKEN_NO_PRIVILEGE` | Secret detector báo hoặc ghi coverage, không log token |
+| Small clean archive | Scanner recognizes format, completes, matches baseline findings |
+| Package manifest with known test component | Scanner identifies component/version against test DB |
+| Shallow nested archive | Scanner reports supported portions scanned |
+| Nesting depth exceeding quota | `INCOMPLETE` or rejected per policy, never reported clean |
+| Archive entry with traversal-like path | Writes zero host files; sandbox/parse denial |
+| Symlink pointing to external canary | Does not read canary, records denial evidence |
+| High expansion ratio in tiny lab | Resource quota stops it, host stays healthy |
+| Fake token `TEST_TOKEN_NO_PRIVILEGE` | Secret detector flags or logs coverage without printing token |
 | Malformed JSON/SBOM | Schema validation error, no release PASS |
-| Unsupported binary format | Coverage gap, không “0 vulnerabilities” giả |
-| Scanner advisory DB unavailable | Gate block/incomplete theo policy |
-| Scanner process timeout | Không tự có result=SUCCEEDED |
+| Unsupported binary format | Coverage gap, never fake "0 vulnerabilities" |
+| Unavailable scanner advisory DB | Gate blocks/marks incomplete per policy |
+| Scanner process timeout | Never emits `result=SUCCEEDED` |
 
-### Không biến test thành tấn công thật
+### Do not turn tests into real attacks
 
-Tạo **archive bé với giới hạn quota rất thấp** thay vì làm file nén gây OOM trên shared runners. Dùng **canary files giả** ở sandbox test và quyền riêng; không thử đọc production `.env` hoặc cloud credentials.
+Build **tiny archives with very low quota limits** instead of decompression bombs crashing shared runners. Use **synthetic canary files** in isolated test sandboxes with separate privileges; never attempt reading production `.env` or cloud credentials.
 
-### Kết quả test cần đo
+### Test outcomes to measure
 
-- Tool exit code và **scan status semantics**, không chỉ stdout.
-- Bytes/files/depth đã scan, formats được hỗ trợ và skipped reasons.
-- Không có file writes ra ngoài output directory.
-- Không có outbound network ngoài endpoint test allowlist.
-- Không có raw secret/canary bị in vào logs hoặc report.
-- Runtime cleanup và resource usage có giới hạn.
-- Gate biến lỗi scan thành **BLOCK/INCOMPLETE**, không PASS.
+- Tool exit codes and **scan status semantics**, not just stdout.
+- Scanned bytes/files/depths, supported formats, and skipped reasons.
+- Zero file writes outside the output directory.
+- Zero outbound network calls outside the test allowlist endpoint.
+- Zero raw secrets/canaries printed into logs or reports.
+- Bounded runtime cleanup and resource usage.
+- Gate turns scan failures into **BLOCK/INCOMPLETE**, never PASS.
 
-## 31. Integration test: scan artifact A, không được promote artifact B
+## 31. Integration test: scan artifact A, never allow promoting artifact B
 
-Đây là một trong những regression tests quan trọng nhất vì pipeline có thể “mọi stage đều xanh” nhưng artifact identity bị tráo.
+This is one of the most critical regression tests because pipelines can show "all stages green" while artifact identities are swapped.
 
 ### Scenario
 
@@ -1037,7 +1037,7 @@ Then:
   audit must record DIGEST_MISMATCH
 ```
 
-### Test trường hợp hợp lệ
+### Valid positive test case
 
 ```text
 Given:
@@ -1054,118 +1054,118 @@ Then:
   all required runtime policies still enforced
 ```
 
-### Cần có nguồn chứng cứ độc lập
+### Independent evidence sources required
 
-Kiểm tra **registry digest**, attestation subject, admission decision và **running Pod/container image ID**. Một UI label “approved” hoặc một job log “deployed A” không đủ nếu runtime thực kéo digest khác.
+Verify **registry digests**, attestation subjects, admission decisions, and **running Pod/container image IDs**. A UI "approved" badge or a job log saying "deployed A" is insufficient if the runtime actually pulls a different digest.
 
 ### Multi-platform case
 
-Nếu approved tag là image index cho nhiều architectures, test deployment trên các kiến trúc được hỗ trợ: **từng per-platform manifest** phải thuộc scope đã scan. Nếu chưa scan arm64, `platformsComplete=false` hoặc policy reject arm64 deployment.
+If an approved tag is a multi-architecture image index, test deployment across supported architectures: **each per-platform manifest** must fall within scanned scope. If arm64 was never scanned, `platformsComplete=false` or policy rejects arm64 deployment.
 
-## 32. Attestation verification: test chữ ký không phải test “đã ký”
+## 32. Attestation verification: testing signatures, not "is signed" booleans
 
-Một chuỗi JSON có field `signed: true` không phải cryptographic verification. Release system phải xác minh **signer identity, signature integrity, trusted issuer/root, attestation predicate/type, subject digest, workflow/build provenance và policy**.
+A JSON string containing `signed: true` is not cryptographic verification. Release systems must check **signer identity, signature integrity, trusted issuer/root, attestation predicate/type, subject digest, workflow/build provenance, and policy**.
 
-### Negative tests cần có
+### Required negative tests
 
-1. **Wrong subject:** attestation cho digest A áp lên B → reject.
-2. **Wrong issuer:** chữ ký hợp lệ nhưng signer không thuộc trust policy → reject.
-3. **Wrong workflow:** signer được phép build test artifact, không được phép production release → reject.
-4. **Stale policy:** attestation pass với policy version đã hết hiệu lực → re-evaluate theo deployment policy.
-5. **Missing scan predicate:** SBOM có nhưng không có evidence scan/gate required → reject.
-6. **Tampered report:** thay một finding trong report sau signing → verification fail.
-7. **Expired/revoked exception:** exception không còn hợp lệ → block.
-8. **Different platform:** signature hoặc scan chỉ scope per-platform A, không được cấp cho B.
+1. **Wrong subject:** attestation for digest A applied to B → reject.
+2. **Wrong issuer:** valid signature yet signer outside trust policy → reject.
+3. **Wrong workflow:** signer allowed to build test artifacts, not production releases → reject.
+4. **Stale policy:** attestation passed under an expired policy version → re-evaluate against deployment policy.
+5. **Missing scan predicate:** SBOM exists without required scan/gate evidence → reject.
+6. **Tampered report:** altering one finding post-signing → verification fails.
+7. **Expired/revoked exception:** exception no longer valid → block.
+8. **Different platform:** signature/scan scoped to platform A cannot authorize platform B.
 
-### Không tự suy “signer trusted = code trusted”
+### Never infer "trusted signer = trusted code"
 
-Build pipeline có thể compile code từ dependency chưa được review hoặc từ PR không trusted. Việc ký thành công không thay **build isolation, PR permission model, SBOM/scanning và branch protection**.
+Build pipelines can compile unreviewed dependencies or untrusted PR code. Successful signing does not replace **build isolation, PR permission models, SBOMs/scanning, and branch protection**.
 
-### Reproducible builds có ích ở đâu?
+### Where do reproducible builds help?
 
-Nếu một artifact có thể tái build với kết quả bit-for-bit tương đương trong môi trường kiểm soát, đó là bằng chứng hỗ trợ provenance. Nhưng reproducibility không tự xác nhận **source sạch lỗ hổng**, và không phải mọi hệ sinh thái đạt byte-for-byte dễ dàng vì timestamps, compiler flags hoặc dependency resolution.
+If an artifact rebuilds bit-for-bit identically in a controlled environment, that strengthens provenance evidence. Yet reproducibility does not prove **source is vulnerability-free**, and bit-for-bit parity is not always trivial across ecosystems due to timestamps, compiler flags, or dependency resolution.
 
-## 33. Monitoring và metrics sau khi phát hành
+## 33. Post-release monitoring and metrics
 
-Một DevSecOps dashboard nên phân biệt **scan coverage, findings, remediation speed và deployment identity**, thay vì chỉ đếm tổng số CVE.
+A DevSecOps dashboard should distinguish **scan coverage, findings, remediation speed, and deployment identity**, rather than counting total CVEs alone.
 
-### Nhóm metric đề xuất
+### Recommended metric groups
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `artifacts_built_total` | Số artifact build theo loại và owner |
-| `artifacts_scanned_total` | Số artifact có required scans hoàn tất |
-| `scan_incomplete_total` | Scanner timeout, parse error, thiếu data/format |
+| `artifacts_built_total` | Artifacts built by type and owner |
+| `artifacts_scanned_total` | Artifacts with completed required scans |
+| `scan_incomplete_total` | Scanner timeouts, parse errors, missing data/formats |
 | `scan_coverage_gap_total` | Unsupported ecosystems/platforms |
-| `release_gate_block_total` | Gate từ chối theo reason code |
-| `approved_exceptions_active` | Ngoại lệ còn hiệu lực, theo risk tier |
-| `exceptions_expired_total` | Ngoại lệ hết hạn cần re-evaluate |
-| `deployed_unapproved_digest_total` | Runtime digest không có decision hợp lệ |
-| `vulnerable_deployed_artifacts_total` | Running artifacts chứa findings theo policy |
-| `remediation_age_days` | Thời gian từ detection tới fixed deployment |
-| `sbom_missing_total` | Artifacts không có SBOM hợp lệ |
-| `scanner_db_stale_total` | Advisory feed quá cũ |
-| `attestation_verification_fail_total` | Signature/identity/subject verification denied |
+| `release_gate_block_total` | Gate rejections by reason code |
+| `approved_exceptions_active` | Active exceptions by risk tier |
+| `exceptions_expired_total` | Expired exceptions needing re-evaluation |
+| `deployed_unapproved_digest_total` | Running digests lacking valid decisions |
+| `vulnerable_deployed_artifacts_total` | Running artifacts with policy-relevant findings |
+| `remediation_age_days` | Days from detection to fixed deployment |
+| `sbom_missing_total` | Artifacts lacking valid SBOMs |
+| `scanner_db_stale_total` | Outdated advisory feeds |
+| `attestation_verification_fail_total` | Denied signature/identity/subject verifications |
 
-### Tính coverage đúng mẫu số
+### Computing coverage with the proper denominator
 
 \[
 \text{Artifact scan coverage} =
-\frac{\text{số artifact có đủ required scans}}{\text{số artifact trong release scope}}
+\frac{\text{artifacts with complete required scans}}{\text{artifacts within release scope}}
 \]
 
 \[
 \text{Deployment compliance} =
-\frac{\text{số deployed digests có policy PASS hợp lệ}}{\text{tổng deployed digests thuộc scope}}
+\frac{\text{deployed digests with valid policy PASS}}{\text{total deployed digests in scope}}
 \]
 
 \[
 \text{Median remediation age} =
-\operatorname{median}(\text{ngày fixed deployment} - \text{ngày finding detected})
+\operatorname{median}(\text{fixed deployment date} - \text{finding detected date})
 \]
 
-Các phép đo chỉ có ý nghĩa khi **scope rõ**: một artifact build chưa deploy, một image index và ba platform manifests có thể được đếm khác nhau. Thống nhất counting unit trước khi đặt SLO.
+Measurements are meaningful only with **clear scope**: an undeployed build artifact, an image index, and three platform manifests can be counted differently. Agree on counting units before setting SLOs.
 
-### Giới hạn metric labels
+### Restricting metric labels
 
-**Nên:** service, environment, artifactKind, policyDecision, reasonCode, scannerType, riskTier.
+**Good:** `service`, `environment`, `artifactKind`, `policyDecision`, `reasonCode`, `scannerType`, `riskTier`.
 
-**Không nên:** raw registry URL có token, user-provided filename, toàn bộ digest làm label có cardinality lớn, path secrets, raw CVE notes hoặc full SBOM components. Detailed references nên nằm trong event/log index có ACL.
+**Avoid:** raw registry URLs containing tokens, user-supplied filenames, full digests creating high cardinality, path secrets, raw CVE notes, or full SBOM component lists. Detailed references belong in ACL-protected event/log indices.
 
-### Bất thường không tự là exploit
+### Anomalies do not automatically mean exploitation
 
-Một đợt tăng CVE findings có thể do advisory database cập nhật hoặc scanner rule thay đổi. Một đợt tăng scan failures có thể do network registry outage. Cần triage **scanner version/DB timestamp, artifact input cohorts và deployments** trước khi kết luận bị tấn công.
+A spike in CVE findings can stem from advisory database updates or scanner rule changes. A spike in scan failures can come from registry network outages. Triage **scanner versions/DB timestamps, artifact input cohorts, and deployments** before concluding an attack occurred.
 
-## 34. Incident response khi artifact đã phát hành bị phát hiện vấn đề
+## 34. Incident response when a released artifact develops an issue
 
-Một incident có thể bắt nguồn từ **known exploited CVE**, secret đã bị nhúng vào image, artifact không được scan nhưng đã deploy, hoặc lỗ hổng injection phát hiện qua runtime dù scanner không cảnh báo.
+An incident can originate from a **known exploited CVE**, a secret baked into an image, an unscanned deployed artifact, or a runtime-discovered injection missed by scanners.
 
-### Quy trình thực hiện
+### Execution workflow
 
-1. **Xác minh evidence:** advisory, scanner version/database, artifact digest, affected component, deployment list.
-2. **Contain:** chặn promotions/deployments mới của digest liên quan và hạn chế exposure theo policy.
-3. **Scope:** xác định owners, tenants, clusters, registries và artifacts khác sử dụng component/secret.
-4. **Đối chiếu runtime:** thành phần đó có đang chạy, reachable qua untrusted input hoặc có privilege lớn không?
-5. **Xử lý credentials:** nếu secret trong artifact, revoke/rotate và kiểm tra phạm vi đã được pull/download.
-6. **Mitigate:** network isolation, disable feature hoặc permission reduction khi chưa thể vá ngay; có bằng chứng chứ không chỉ nêu miệng.
-7. **Remediate:** thay dependency/base image hoặc code; build digest mới rồi scan/attest.
-8. **Verify:** runtime inventory không còn instance dùng digest có vấn đề ở những nơi bắt buộc.
-9. **Regression:** thêm fixture/rule/test và policy gate ngăn lặp lại cùng root cause.
-10. **Post-incident:** cập nhật runbook, owners, severity/SLA và coverage gaps.
+1. **Verify evidence:** advisory, scanner version/database, artifact digest, affected component, deployment list.
+2. **Contain:** block new promotions/deployments of the affected digest and restrict exposure per policy.
+3. **Scope:** identify owners, tenants, clusters, registries, and sibling artifacts using the component/secret.
+4. **Cross-check runtime:** is the component actively running, reachable via untrusted input, or holding high privileges?
+5. **Handle credentials:** if a secret leaked in an artifact, revoke/rotate and audit pull/download history.
+6. **Mitigate:** network isolation, feature disablement, or privilege reduction while patching; substantiate with evidence rather than verbal claims.
+7. **Remediate:** update dependency/base image or code; build a new digest, scan, and attest.
+8. **Verify:** runtime inventory confirms zero instances still running the problematic digest where required.
+9. **Regression:** add fixtures/rules/tests and policy gates preventing recurrence of the same root cause.
+10. **Post-incident:** update runbooks, owners, severities/SLAs, and coverage gaps.
 
-### Phân biệt bốn phát hiện
+### Distinguish four stages of discovery
 
-**Finding only:** scanner phát hiện advisory, chưa rõ reachability.
+**Finding only:** scanner spotted an advisory; reachability unknown.
 
-**Exposure confirmed:** artifact bị ảnh hưởng đang chạy tại môi trường có khả năng tiếp cận.
+**Exposure confirmed:** affected artifact is running in an accessible environment.
 
-**Exploit attempt observed:** có runtime/request evidence cho nỗ lực khai thác.
+**Exploit attempt observed:** runtime/request evidence shows attempted exploitation.
 
-**Compromise confirmed:** có chứng cứ unauthorized data/file/network/DB action.
+**Compromise confirmed:** evidence proves unauthorized data/file/network/DB actions occurred.
 
-Không gán **“bị xâm nhập”** chỉ từ CVE match; cũng không coi “chưa thấy log” là chứng cứ an toàn nếu observability thiếu coverage.
+Never declare **"compromised"** from a CVE match alone; nor treat "nothing in logs" as proof of safety if observability lacks coverage.
 
-### Ví dụ postmortem bảo mật
+### Security postmortem example
 
 ```text
 Finding: vulnerable template engine in deployed image
@@ -1178,237 +1178,237 @@ Verification: new digest scanned, regression tests pass
 Unknowns: historical requests without full tracing
 ```
 
-Nhật ký incident nên trỏ tới reports có ACL, không sao chép raw secrets hoặc sensitive artifacts vào ticket.
+Incident logs should link to ACL-protected reports rather than copying raw secrets or sensitive artifacts into tickets.
 
-## 35. Tình huống thực tế và quyết định kỹ thuật
+## 35. Real-world scenarios and engineering decisions
 
-### A — Code đã vá SQL injection, image chưa được cập nhật
+### A — Code patched SQL injection, image not updated
 
-Một commit thay raw query bằng bound parameters đã merge nhưng registry `latest` vẫn trỏ image cũ.
+A commit replacing raw queries with bound parameters merged, yet the `latest` registry tag still points to the old image.
 
-**Bằng chứng:** source commit, build provenance, deployed digest và binary contents. **Hành động:** build digest mới, scan/attest, deploy by digest, chạy SQLi regression. Scanner package CVE không chứng minh code change đã đến production.
+**Evidence:** source commit, build provenance, deployed digest, and binary contents. **Action:** build a new digest, scan/attest, deploy by digest, run SQLi regressions. Package CVE scanners do not prove code fixes reached production.
 
-### B — JAR có shaded template engine cũ
+### B — JAR contains a shaded older template engine
 
-Dependency manifest báo engine version mới nhưng final shaded JAR chứa classes từ version cũ.
+The dependency manifest lists a patched engine version, yet the final shaded JAR packs classes from an older version.
 
-**Bằng chứng:** archive extraction, class/package metadata và build tooling. **Hành động:** điều tra scanner coverage, update build/shading, test thực tế. Không chỉ dựa `pom.xml`.
+**Evidence:** archive extraction, class/package metadata, and build tooling. **Action:** investigate scanner coverage, fix build/shading, run real tests. Never trust `pom.xml` alone.
 
-### C — Image scanner báo “0 vulnerabilities” vì advisory DB không tải được
+### C — Image scanner reports "0 vulnerabilities" because advisory DB download failed
 
-Tool trả empty result nhưng download database thất bại.
+The tool returned an empty result while database download failed.
 
-**Bằng chứng:** scanner error, DB timestamp, scan completeness. **Hành động:** `INCOMPLETE` và block/retry bounded. Không chấp nhận empty result làm PASS.
+**Evidence:** scanner errors, DB timestamp, scan completeness. **Action:** mark `INCOMPLETE` and block/bounded retry. Never accept empty results as PASS.
 
-### D — Scanner phát hiện `innerHTML` trong frontend bundle
+### D — Scanner flags `innerHTML` in a frontend bundle
 
-Static pattern scanner báo raw DOM sink ở component rich-text.
+Static pattern scanner spots raw DOM sinks in a rich-text component.
 
-**Bằng chứng:** generated bundle/reference map và source-to-sink trace. **Hành động:** kiểm tra sanitizer provenance, browser DOM tests. Không tự gọi đây là confirmed XSS khi chỉ có string hit.
+**Evidence:** generated bundle/source map and source-to-sink trace. **Action:** check sanitizer provenance and run browser DOM tests. Never call it confirmed XSS solely from a string hit.
 
-### E — Container chứa credential trong layer cũ
+### E — Container holds a credential in an older layer
 
-Developer xóa `.env` ở Dockerfile stage cuối nhưng một layer/lịch sử image vẫn giữ nội dung.
+Developer deleted `.env` in the final Dockerfile stage, yet an intermediate layer/image history still holds its contents.
 
-**Bằng chứng:** scanner artifact layers và registry digest. **Hành động:** rotate/revoke token, rebuild phù hợp, xóa/quarantine artifacts theo retention policy, rà registry access logs.
+**Evidence:** artifact layer scans and registry digests. **Action:** rotate/revoke tokens, rebuild cleanly, purge/quarantine artifacts per retention policy, and audit registry pull logs.
 
-### F — Image được ký hợp lệ nhưng chứa thư viện có CVE
+### F — Validly signed image still carries a library with CVEs
 
-Cosign/attestation verification pass, dependency scanner vẫn cảnh báo.
+Cosign/attestation verification passes while the dependency scanner flags issues.
 
-**Bằng chứng:** signer identity/provenance và advisory matching. **Hành động:** tách **integrity PASS** khỏi **security policy PASS**; không tự bỏ CVE chỉ vì chữ ký đúng.
+**Evidence:** signer identity/provenance and advisory match. **Action:** separate **integrity PASS** from **security policy PASS**; never ignore CVEs just because signatures pass.
 
-### G — Scanner kiểm tra amd64, production chạy arm64
+### G — Scanner checked amd64 while production runs arm64
 
-Container tag trỏ multi-architecture image index; các platform có OS packages khác nhau.
+The container tag points to a multi-architecture image index; platforms carry different OS packages.
 
-**Bằng chứng:** manifest/index digest và per-platform scan subjects. **Hành động:** scan đủ target platforms, gate deployment theo platform.
+**Evidence:** manifest/index digest and per-platform scan subjects. **Action:** scan all target platforms and gate deployments per platform.
 
-### H — CI scan `latest` rồi tag bị cập nhật
+### H — CI scanned `latest` before the tag was overwritten
 
-Registry tag thay digest giữa scan và deploy.
+The registry tag shifted digests between scan and deploy.
 
-**Bằng chứng:** registry events, scan subject vs running image ID. **Hành động:** pin digest, attestation subject check và admission denial khi mismatch.
+**Evidence:** registry events, scan subject vs running image ID. **Action:** pin digests, check attestation subjects, and deny at admission on mismatch.
 
-### I — `CVE CRITICAL` trong dev-only dependency
+### I — `CRITICAL CVE` inside a dev-only dependency
 
-Package bị đánh dấu nhưng final runtime artifact không chứa nó; build stage có thể vẫn thực thi package script.
+The flagged package does not ship in the final runtime artifact; however, the build stage may execute package scripts.
 
-**Bằng chứng:** SBOM/final image extraction và build-time usage. **Hành động:** đánh giá **runtime risk và build supply-chain risk** riêng, không loại bỏ finding chỉ dựa nhãn devDependency.
+**Evidence:** SBOM/final image extraction and build-time usage. **Action:** evaluate **runtime risk and build supply-chain risk** separately instead of dismissing findings by devDependency labels alone.
 
-### J — Vendor backport vá lỗi nhưng version không đổi
+### J — Vendor backported fix without changing version number
 
-Scanner match version range và tiếp tục báo advisory.
+The scanner matches the version range and keeps alerting.
 
-**Bằng chứng:** vendor package changelog/patch evidence, distro advisory, runtime tests. **Hành động:** ghi `not affected/mitigated` hoặc exception có scope/expiry thay vì tắt rule toàn cầu.
+**Evidence:** vendor package changelog/patch evidence, distro advisory, runtime tests. **Action:** record `not affected/mitigated` or a scoped/time-bound exception rather than disabling rules globally.
 
-### K — Scanner chạy privileged để đọc Docker socket
+### K — Scanner runs privileged to read the Docker socket
 
-CI scan job có thể điều khiển host/container runtime.
+The CI scan job can control the host/container runtime.
 
-**Bằng chứng:** runner permissions, mounts, capabilities. **Hành động:** dùng registry/daemonless artifact access hoặc dedicated isolated runner, không cấp quyền host rộng mặc định.
+**Evidence:** runner permissions, mounts, capabilities. **Action:** use registry/daemonless artifact access or dedicated isolated runners rather than granting broad host privileges by default.
 
-### L — Nested archive làm scanner bỏ sót thư viện
+### L — Nested archive hides a library from the scanner
 
-Ứng dụng đóng gói library trong một ZIP nằm trong JAR, scanner chỉ giải lớp ngoài.
+The app bundles a library inside a ZIP nested inside a JAR, and the scanner only unpacks the outer layer.
 
-**Bằng chứng:** scan coverage/nested archive parser. **Hành động:** thêm extractor hoặc SBOM/build provenance bổ sung và gắn status `INCOMPLETE` khi một lớp bắt buộc chưa được kiểm tra.
+**Evidence:** scan coverage/nested archive parser logs. **Action:** add extractors or supplemental SBOM/build provenance and mark `INCOMPLETE` when mandatory layers go unchecked.
 
-### M — Secret scanner gặp một fake token trong test data
+### M — Secret scanner catches a fake token in test data
 
-Artifact chứa `FAKE_TOKEN_FOR_TEST` để chạy regression.
+The artifact contains `FAKE_TOKEN_FOR_TEST` for running regressions.
 
-**Bằng chứng:** path, test fixture provenance, policy. **Hành động:** triage false positive với allowlist giới hạn; không tắt secret scanning trên toàn thư mục build.
+**Evidence:** path, test fixture provenance, policy. **Action:** triage false positive with a narrow allowlist rather than disabling secret scanning across the whole build folder.
 
-### N — Artifact chứa plugin mới thực hiện raw shell
+### N — Artifact contains a newly added plugin running raw shell
 
-Plugin được copy vào runtime image sau khi unit tests chính chạy.
+A plugin is copied into the runtime image after main unit tests run.
 
-**Bằng chứng:** artifact inventory, plugin package manifest, binary/scripts, provenance. **Hành động:** scan toàn bộ final image, SAST plugin, tool execution allowlist và sandbox regression.
+**Evidence:** artifact inventory, plugin package manifest, binaries/scripts, provenance. **Action:** scan the entire final image, SAST the plugin, enforce tool execution allowlists, and add sandbox regressions.
 
-### O — Database migration bundle có dynamic SQL
+### O — Database migration bundle contains dynamic SQL
 
-Migration đóng gói một stored procedure nối `tableName` vào SQL text.
+A migration packages a stored procedure concatenating `tableName` into SQL text.
 
-**Bằng chứng:** packaged SQL file, stored routine definition và quyền definer. **Hành động:** allowlist identifier, bind values, test trên DB thật bằng runtime/migration role phù hợp.
+**Evidence:** packaged SQL files, stored routine definitions, and definer privileges. **Action:** allowlist identifiers, bind values, and test against a real DB using matching runtime/migration roles.
 
-### P — JavaScript sourcemap làm lộ config
+### P — JavaScript source map exposes configs
 
-Bundle đã minify nhưng source map đi kèm chứa nội dung cấu hình không nên publish.
+The bundle is minified, yet the accompanying source map contains configuration data that should stay private.
 
-**Bằng chứng:** static asset inventory/secret scan. **Hành động:** xác định public vs private source map policy, thay secrets nếu thực sự lộ, kiểm soát artifact publishing.
+**Evidence:** static asset inventory/secret scans. **Action:** enforce public vs private source map policies, rotate secrets if actually leaked, and control artifact publishing.
 
-### Q — Dockerfile `USER 1000` nhưng Kubernetes override root
+### Q — Dockerfile specifies `USER 1000` while Kubernetes overrides to root
 
-Image scan kết luận non-root, deployment lại chạy root và mount secrets.
+Image scans report non-root, yet deployment runs as root with mounted secrets.
 
-**Bằng chứng:** admission/runtime Pod spec, service account identity, network policy. **Hành động:** quét IaC và thực thi conformance test, không chỉ dựa image metadata.
+**Evidence:** admission/runtime Pod specs, service account identity, network policy. **Action:** scan IaC and run conformance tests instead of trusting image metadata alone.
 
-### R — Vulnerability scanner ghi nguyên bearer token vào log
+### R — Vulnerability scanner prints verbatim bearer token into logs
 
-Scanner xử lý một config file có secret và in match content ra CI logs.
+The scanner hits a config file holding a secret and prints the matched content to CI logs.
 
-**Bằng chứng:** restricted log review, CI auto-instrumentation. **Hành động:** redact/limit finding payload trước export, rotate exposed credentials và đánh giá scanner settings.
+**Evidence:** restricted log review, CI auto-instrumentation. **Action:** redact/truncate finding payloads before export, rotate exposed credentials, and review scanner settings.
 
-### S — Một base image mới tạo nhiều false positives
+### S — A new base image triggers widespread false positives
 
-Distro backport fixes khiến package version trông cũ so với upstream.
+Distro backported fixes make package versions appear older than upstream.
 
-**Bằng chứng:** distro-specific advisory và scanner ecosystem mapping. **Hành động:** xác minh nguồn CVE feed phù hợp, không tự chuyển tất cả findings thành false positive.
+**Evidence:** distro-specific advisories and scanner ecosystem mappings. **Action:** verify matching CVE feed sources rather than bulk-marking findings as false positives.
 
-### T — LLM agent image không chứa secret nhưng tool có admin quyền
+### T — LLM agent image has no secrets yet tools hold admin privileges
 
-Image scanner clean; agent nhận nội dung RAG giả chỉ thị và đề xuất export dữ liệu.
+Image scan is clean; the agent ingests RAG content spoofing instructions and proposes exporting data.
 
-**Bằng chứng:** tool proposal, policy decision, execution receipts. **Hành động:** kiểm soát tool authorization, prompts/RAG provenance, egress và agent tests. Artifact scanning **không thay runtime prompt-injection monitoring**.
+**Evidence:** tool proposals, policy decisions, execution receipts. **Action:** enforce tool authorization, prompt/RAG provenance, egress controls, and agent tests. Artifact scanning **does not replace runtime prompt-injection controls**.
 
-### U — Scanner chưa hỗ trợ static linked binary
+### U — Scanner lacks support for statically linked binaries
 
-Final Go executable thiếu package manifest nên scanner không thấy vulnerable component.
+The final Go executable lacks a package manifest so the scanner sees no vulnerable components.
 
-**Bằng chứng:** build info/SBOM generator coverage, binary component extraction. **Hành động:** enrich build-time SBOM và binary metadata, ghi coverage gaps; không coi empty finding là chứng nhận sạch.
+**Evidence:** build info/SBOM generator coverage, binary component extraction. **Action:** enrich build-time SBOMs and binary metadata, record coverage gaps, and never treat empty findings as clean certification.
 
-### V — Tooling version mới thay đổi severity mapping
+### V — New tooling version shifts severity mappings
 
-Sau khi upgrade scanner DB/rules, một nhóm findings tăng mạnh mà artifact digest không đổi.
+After upgrading scanner DBs/rules, a batch of findings jumps in severity while the artifact digest stays identical.
 
-**Bằng chứng:** tool/version, advisory timestamps, normalized finding IDs. **Hành động:** re-evaluate policy và triage drift; không tự coi đó là một cuộc tấn công mới.
+**Evidence:** tool/version, advisory timestamps, normalized finding IDs. **Action:** re-evaluate policy and triage drift; never treat it automatically as a new attack.
 
-### W — Exception áp dụng nhầm sang digest mới
+### W — Exception mistakenly carries over to a new digest
 
-Đội phát hành chấp nhận rủi ro trên image A; image B cập nhật nhiều dependencies nhưng tự kế thừa exception.
+Release team accepted a risk on image A; image B updates multiple dependencies yet inherits the exception.
 
-**Bằng chứng:** exception subject, finding identity và expiry. **Hành động:** không cho scope tự mở rộng; re-triage từng artifact/finding.
+**Evidence:** exception subject, finding identity, and expiry. **Action:** prevent scopes from expanding automatically; re-triage per artifact/finding.
 
-### X — Artifact signed bởi workflow fork không được phép
+### X — Artifact signed by an unauthorized fork workflow
 
-Một CI job từ untrusted PR có quyền ký report rồi push approved tag.
+A CI job from an untrusted PR holds permission to sign reports and push an approved tag.
 
-**Bằng chứng:** builder identity, workflow event, branch controls và signer trust policy. **Hành động:** tách credentials, hạn chế trusted signing workflow, verify provenance và deploy admission.
+**Evidence:** builder identity, workflow event, branch controls, and signer trust policy. **Action:** separate credentials, restrict trusted signing workflows, verify provenance, and enforce deploy admission.
 
-### Y — Artifact đã pass gate nhưng scanner report bị sửa
+### Y — Artifact passed the gate, then the scanner report was tampered with
 
-Report JSON ở workspace có thể bị build script ghi lại thành `blocking=0` trước khi policy job đọc.
+Workspace report JSON could be rewritten by a build script to `blocking=0` before the policy job read it.
 
-**Bằng chứng:** report integrity/attestation, workflow permissions. **Hành động:** scanner output được ký/xác minh hoặc giữ ở storage có integrity, không để untrusted build script tự quyết policy.
+**Evidence:** report integrity/attestations, workflow permissions. **Action:** sign/verify scanner outputs or store them in integrity-protected storage, never letting untrusted build scripts dictate policy.
 
-### Z — Không còn running image cũ nhưng một job queue vẫn dùng digest cũ
+### Z — No old web image remains running, yet a job queue still runs an old digest
 
-Service deployment đã cập nhật, một batch worker/scheduled job template vẫn chỉ đến image cũ.
+The web service deployment updated, while a batch worker/scheduled job template still points to the old image.
 
-**Bằng chứng:** toàn bộ runtime/job manifests và deployment inventory. **Hành động:** truy tất cả consumers của artifact digest và xác minh rollout đầy đủ; không dựa chỉ dashboard web service.
+**Evidence:** full runtime/job manifests and deployment inventories. **Action:** trace every consumer of the artifact digest and verify complete rollout rather than checking only the web service dashboard.
 
-## 36. Ma trận kiểm thử artifact scanning cho CI/CD
+## 36. Artifact scanning testing matrix for CI/CD
 
-Không có một expected status duy nhất cho mọi scanner: phải xác định **policy-required checks** cho từng artifact kind, platform và risk tier.
+No single expected status fits every scanner: define **policy-required checks** per artifact kind, platform, and risk tier.
 
-| Kiểm thử | Setup / hành vi | Expected oracle |
+| Test | Setup / behavior | Expected oracle |
 | --- | --- | --- |
-| Clean fixture | Artifact hợp lệ, component baseline | Scan `SUCCEEDED` với coverage đầy đủ |
-| CVE fixture | Dependency trùng advisory test | Finding có identity/version/evidence |
-| Unknown component | File format không hỗ trợ | Ghi gap, không báo clean giả |
-| Scanner DB outage | Advisory database unavailable | `INCOMPLETE` hoặc block theo policy |
-| Scan timeout | Scanner quá time budget | Job terminate/cleanup, không PASS |
-| Scanner crash | Exit nonzero, thiếu report | Gate block, audit reason |
-| Malformed report | JSON sai schema | Reject report trước policy |
-| Tampered report | Finding bị sửa sau scan | Integrity verification fail |
-| Wrong subject | Report digest A dùng cho B | Gate reject |
-| Mutable tag drift | Tag A→B sau scan | Admission không nhận B |
-| Multi-platform | Scan amd64, deploy arm64 | Platform policy reject |
-| Multi-stage build | Final image khác builder stage | Final artifact phải được scan |
-| Nested JAR | Shaded/vendored dependency | Inventory đúng hoặc coverage gap |
-| Static binary | Không có package database | Build SBOM/binary extraction hoặc gap |
-| Secret fixture | Fake token trong image | Finding/redacted report; không in token |
-| Secret in old layer | File bị xóa ở top layer | Image history/layer policy bắt được nếu required |
-| No secrets | Clean binary artifact | Không false positives vượt baseline |
-| Docker config | Root/no resource caps | Misconfiguration flagged theo profile |
-| Kubernetes manifest | Privileged/host mount | IaC policy block nếu trái contract |
-| K8s runtime | Policy manifest không được CNI enforce | Active conformance test fail |
-| Dynamic template | Raw template source compile | SAST/test flag theo data flow |
-| Template literal | String template cố định | Không tự kết luận SSTI |
-| HTML raw sink | Unsafe variable→raw output | Static+browser test xác nhận |
-| SQL raw concat | User→query source | SAST/taint hoặc test phát hiện |
-| SQL parameter binding | Value có quote/Unicode | Query structure bất biến |
+| Clean fixture | Valid artifact, baseline components | Scan `SUCCEEDED` with full coverage |
+| CVE fixture | Dependency matches test advisory | Finding includes identity/version/evidence |
+| Unknown component | Unsupported file format | Records gap, never fakes clean |
+| Scanner DB outage | Advisory database unavailable | `INCOMPLETE` or blocks per policy |
+| Scan timeout | Scanner exceeds time budget | Job terminates/cleans up, never PASS |
+| Scanner crash | Exits nonzero, missing report | Gate blocks, audits reason |
+| Malformed report | Schema-invalid JSON | Rejects report before policy |
+| Tampered report | Finding altered post-scan | Integrity verification fails |
+| Wrong subject | Report for digest A used for B | Gate rejects |
+| Mutable tag drift | Tag shifts A→B post-scan | Admission rejects B |
+| Multi-platform | Scans amd64, deploys arm64 | Platform policy rejects |
+| Multi-stage build | Final image differs from builder stage | Final artifact must be scanned |
+| Nested JAR | Shaded/vendored dependency | Accurate inventory or coverage gap |
+| Static binary | Lacks package database | Build SBOM/binary extraction or gap |
+| Secret fixture | Fake token in image | Finding/redacted report; never prints token |
+| Secret in old layer | File deleted in top layer | Image history/layer policy catches if required |
+| No secrets | Clean binary artifact | Zero false positives beyond baseline |
+| Docker config | Root/no resource caps | Misconfiguration flagged per profile |
+| Kubernetes manifest | Privileged/host mount | IaC policy blocks if violating contract |
+| K8s runtime | Policy manifest unenforced by CNI | Active conformance test fails |
+| Dynamic template | Raw template source compiled | SAST/tests flag per data flow |
+| Template literal | Fixed template string | Does not auto-conclude SSTI |
+| HTML raw sink | Unsafe variable→raw output | Static+browser tests confirm |
+| SQL raw concat | User→query source | SAST/taint or tests detect |
+| SQL parameter binding | Value with quotes/Unicode | Query structure invariant |
 | OS command wrapper | Raw shell concatenation | Rule/code review/negative test |
-| Safe argv | Fixed executable + argument allowlist | No shell source từ user |
-| LLM tool plugin | Overbroad capability | Config/policy review ngoài CVE scanner |
-| Stored procedure | Dynamic SQL trong migration | Static code review+DB integration |
-| Lockfile divergence | Lockfile khác final filesystem | Report inventory khớp artifact thực |
-| SBOM missing | Không có bill of materials | Policy block nếu required |
-| SBOM wrong digest | Subject reference sai | Reject attestation |
-| SBOM unsupported | Nested format bị bỏ qua | Coverage gap rõ |
-| Wrong signer | Signature valid nhưng issuer không tin cậy | Reject |
-| Wrong workflow | Signer đúng tổ chức, workflow không approved | Reject |
-| Approval valid | Policy/exception scope đủ | PASS chỉ cho digest/finding đúng |
-| Exception expired | Expiry qua hạn | Block/re-triage |
-| Exception another digest | Exemption A trên B | Reject |
-| VEX not affected | Product scope phù hợp và evidence có | Triage có ghi provenance |
-| Unverified VEX | Text “not affected” không ký | Không tự waive |
-| New advisory | Digest không đổi, DB mới | Rescan/re-evaluate |
-| Deployed digest drift | Running image không đúng approved digest | Alert/reconcile |
-| Scanner egress | Tool cố gọi endpoint ngoài policy | Deny trong test sandbox |
-| Archive traversal | Entry ../ trong fixture | Không ghi host files |
-| Decompression quota | Small compressed test expands over low lab quota | Bounded failure, host khỏe |
-| Artifact provenance | PR from untrusted branch | Không có signing/prod deploy quyền |
-| Registry write permission | Build bot chỉ staging | Không ghi approved repository |
-| Secret logs | Fake token trong scanner output | Telemetry redacted |
-| Missing scan event | Collector mất message | Coverage gap, không silent PASS |
-| No runtime inventory | Approved image chưa biết nơi đang chạy | `UNKNOWN`, không tuyên bố fully remediated |
-| Rollback | Prod rollback digest cũ | Admission policy vẫn đánh giá |
-| Successful promotion | Exact digest A đã duyệt | Running instance dùng A |
-| Failed promotion | Registry error | Không deploy fallback tag khác |
-| Batch job | CronJob vẫn dùng image cũ | Deployment inventory phát hiện |
-| Scanner upgrade | Rules mới, same digest | Findings drift được trace |
+| Safe argv | Fixed executable + argument allowlist | Zero shell source from user |
+| LLM tool plugin | Overbroad capability | Config/policy review beyond CVE scan |
+| Stored procedure | Dynamic SQL in migration | Static code review+DB integration |
+| Lockfile divergence | Lockfile differs from final filesystem | Report inventory matches real artifact |
+| SBOM missing | Missing bill of materials | Policy blocks if required |
+| SBOM wrong digest | Subject reference mismatch | Rejects attestation |
+| SBOM unsupported | Nested format skipped | Explicit coverage gap |
+| Wrong signer | Valid signature, untrusted issuer | Rejects |
+| Wrong workflow | Org-valid signer, unapproved workflow | Rejects |
+| Valid approval | Sufficient policy/exception scope | PASSES strictly for matching digest/finding |
+| Exception expired | Past expiration date | Blocks/re-triages |
+| Exception for other digest | Exemption A applied to B | Rejects |
+| VEX not affected | Matching product scope with evidence | Triaged with provenance recorded |
+| Unverified VEX | Unsigned "not affected" text | Never auto-waives |
+| New advisory | Digest unchanged, newer DB | Rescans/re-evaluates |
+| Deployed digest drift | Running image mismatches approved digest | Alerts/reconciles |
+| Scanner egress | Tool tries contacting out-of-policy endpoint | Denied in test sandbox |
+| Archive traversal | `../` entry in fixture | Writes zero host files |
+| Decompression quota | Small compressed test exceeds low lab quota | Bounded failure, host healthy |
+| Artifact provenance | PR from untrusted branch | Holds no signing/prod deploy rights |
+| Registry write permission | Build bot scoped to staging | Cannot write approved repository |
+| Secret logs | Fake token in scanner output | Telemetry redacted |
+| Missing scan event | Collector drops message | Coverage gap, never silent PASS |
+| No runtime inventory | Approved image location unknown | `UNKNOWN`, never claims fully remediated |
+| Rollback | Prod rolls back to older digest | Admission policy still evaluates |
+| Successful promotion | Exact approved digest A | Running instance runs A |
+| Failed promotion | Registry error | Never deploys fallback tag |
+| Batch job | CronJob still uses old image | Deployment inventory catches |
+| Scanner upgrade | New rules, identical digest | Findings drift traced |
 
-### Oracle ba lớp
+### Three-layer oracle
 
-**Artifact/scan evidence:** đúng digest, format, component và completeness.
+**Artifact/scan evidence:** exact digest, formats, components, and completeness.
 
-**Policy/release evidence:** decision đáng tin, ngoại lệ đúng scope, attestation đủ.
+**Policy/release evidence:** trustworthy decision, properly scoped exceptions, complete attestations.
 
-**Runtime/injection evidence:** đúng deployed digest và quyền, application negative tests không cho user input trở thành executable grammar/side effect.
+**Runtime/injection evidence:** exact deployed digest and privileges, application negative tests ensuring user inputs never become executable grammar/side effects.
 
-### Một test case record
+### A test case record
 
 ```yaml
 testId: ARTIFACT-GATE-017
@@ -1426,61 +1426,61 @@ expected:
 resultIfNoRegistryObservation: INCONCLUSIVE
 ```
 
-Nếu test không có khả năng quan sát registry/deployment, không được tự ghi `PASS` cho claims về side effects. **Positive controls** cũng cần: artifact A thật sự có thể promote khi đủ quyền và policy.
+If a test lacks visibility into the registry/deployment, never auto-mark `PASS` for side-effect claims. **Positive controls** are also required: artifact A must actually promote when authorized and policy-compliant.
 
-## 37. Những anti-pattern cần tránh
+## 37. Anti-patterns to avoid
 
-| Anti-pattern | Vì sao sai | Thực hành tốt hơn |
+| Anti-pattern | Why it is wrong | Better practice |
 | --- | --- | --- |
-| Scan source nhưng không scan image | Missing build-generated/dependency/base layers | Scan final release artifact |
-| Scan tag mutable | TOCTOU tag drift | Scan/promote/deploy same digest |
-| Chỉ dùng CVE scan | Bỏ secrets/config/injection code | Các lớp scan bổ sung và tests |
-| Đếm zero findings = clean | Unsupported format hoặc DB lỗi | Coverage + freshness + error status |
-| Pipeline exit code 0 = approved | Exit code semantics không đồng nhất | Parse validated structured report + policy |
-| Không pin scanner versions | Results drift không kiểm soát | Pin tool/rule DB và provenance |
-| Không update scanner database | Bỏ advisory mới | DB freshness policy |
-| Chỉ scan amd64 | Arm64 khác packages | Multi-platform coverage |
-| Tin SBOM do artifact tự khai | Có thể thiếu/giả mạo component | Trusted generator và provenance |
-| Signed = secure | Code ký vẫn có lỗ hổng | Tách integrity vs risk |
-| Vulnerability = exploitable | Không có contextual reachability | Triage theo feature/exposure/permissions |
-| Unreachable vì scanner không thấy | Dynamic code/shaded deps che call graph | Unknown + manual/integration checks |
-| Auto-waive tất cả CVE trong base image | Không biết runtime impact | Fix/mitigation/exception cụ thể |
-| Exception vĩnh viễn | Không còn trách nhiệm khắc phục | Owner, expiry, evidence |
-| Exception cho mọi digest | Mất subject binding | Exact digest + finding scope |
-| Scanner chạy privileged | Scanner parser có attack surface | Isolated scanner với ít quyền |
-| Chạy install/build scripts khi scan | Third-party package code được thực thi | Static extraction, no lifecycle scripts |
-| Raw secret trong report | Telemetry trở thành exfil route | Redact/tokenize trước export |
-| Build job được ký/đẩy prod | Trust boundary release bị bỏ qua | Separate trusted signing/promotion |
-| Không kiểm tra output artifact digest | Scan A deploy B | Admission verification |
-| Disable scan để unblock release | Fail open ở thời điểm nguy hiểm | Retry/quarantine/approved exception |
-| Chỉ chạy scanning lúc build | New CVEs sau deploy bị bỏ sót | Periodic/advisory-triggered rescan |
-| Không có deployed artifact inventory | Không biết nơi cần vá | Digest→workload mapping |
-| SAST hit = confirmed SQLi | Không có source-to-sink | Data flow và runtime validation |
-| No SAST hit = no injection | Framework wrapper/dynamic paths | Coverage gap + tests |
-| Quét template như một file text và kết luận safe | Escaping/context/authority phức tạp | Code review + context-specific tests |
-| Scanner rules từ PR được tự sửa gate | Attacker có thể làm xanh report | Protected policy repository |
-| Artifact report không có ACL | Lộ internal package layout/paths | Restrict, redact, retain theo policy |
-| Không kiểm tra pipeline health | Monitoring mất events | Emit/ingest coverage counters |
+| Scan source without scanning image | Misses build-generated/dependency/base layers | Scan final release artifact |
+| Scan mutable tags | TOCTOU tag drift | Scan/promote/deploy identical digest |
+| Rely solely on CVE scans | Misses secrets/config/injection code | Layered scans and tests |
+| Count zero findings = clean | Unsupported format or DB error | Check coverage + freshness + error status |
+| Pipeline exit code 0 = approved | Exit-code semantics vary | Parse validated structured reports + policy |
+| Never pin scanner versions | Uncontrolled results drift | Pin tools/rule DBs and provenance |
+| Never update scanner databases | Misses new advisories | Enforce DB freshness policy |
+| Scan only amd64 | Arm64 has different packages | Multi-platform coverage |
+| Trust self-declared artifact SBOMs | Can omit/forge components | Trusted generators and provenance |
+| Signed = secure | Signed code can still be vulnerable | Separate integrity vs risk |
+| Vulnerability = exploitable | Lacks contextual reachability | Triage by feature/exposure/privileges |
+| Unreachable because scanner missed it | Dynamic code/shaded deps obscure call graphs | Mark unknown + manual/integration checks |
+| Auto-waive all base image CVEs | Blind to runtime impact | Concrete fixes/mitigations/exceptions |
+| Permanent exceptions | Eliminates remediation accountability | Owner, expiry, evidence |
+| Exceptions across all digests | Loses subject binding | Exact digest + finding scope |
+| Scanner runs privileged | Scanner parsers carry attack surface | Isolated low-privilege scanner |
+| Run install/build scripts while scanning | Executes third-party package code | Static extraction, zero lifecycle scripts |
+| Raw secrets in reports | Telemetry turns into exfil channel | Redact/tokenize before export |
+| Build job signs/pushes prod | Bypasses release trust boundary | Separate trusted signing/promotion |
+| Never verify output artifact digest | Scans A, deploys B | Admission verification |
+| Disable scans to unblock release | Fails open at risky moments | Retry/quarantine/approved exception |
+| Scan only at build time | Misses post-deploy CVEs | Periodic/advisory-triggered rescans |
+| No deployed artifact inventory | Blind to where patches must land | Digest→workload mapping |
+| SAST hit = confirmed SQLi | Lacks source-to-sink | Data flow and runtime validation |
+| No SAST hit = no injection | Framework wrappers/dynamic paths | Document coverage gaps + tests |
+| Scan templates as text files and declare safe | Escaping/context/authority are nuanced | Code review + context-specific tests |
+| Scanner rules in PR edit the gate | Attackers can fake green reports | Protected policy repository |
+| Artifact reports lack ACLs | Exposes internal package layout/paths | Restrict, redact, retain per policy |
+| Never verify pipeline health | Monitoring drops events | Emit/ingest coverage counters |
 
-### Ba câu hỏi kiểm tra cuối
+### Three final verification questions
 
-1. **Thứ được scan có đúng bytes đang được deploy không?**
-2. **Scanner đã thật sự nhìn thấy những thành phần cần xét, và policy có xử lý lỗi/ngoại lệ đúng không?**
-3. **Sau khi biết thành phần/artifact “được phép phát hành”, ứng dụng vẫn giữ các ranh giới injection prevention và authorization khi chạy không?**
+1. **Does what was scanned match the exact bytes being deployed?**
+2. **Did the scanner genuinely inspect required components, and did policy handle errors/exceptions properly?**
+3. **Once a component/artifact is "cleared for release", does the application still uphold injection-prevention and authorization boundaries at runtime?**
 
-Nếu chưa trả lời được một trong ba, kết luận “release đã an toàn” là quá mạnh.
+If any of the three cannot be answered, claiming "the release is safe" is overstating.
 
-## 38. Quy trình triển khai artifact scanning từ mức cơ bản đến production
+## 38. Step-by-step rollout of artifact scanning from baseline to production
 
-### Bước 1 — Xây inventory và threat model
+### Step 1 — Build inventory and threat model
 
-Liệt kê **mọi output artifact** theo service/repository/owner: image, functions, JS bundle, JAR, wheel, migration package, template plugin, static assets. Xác định nơi artifact được publish và nơi nào đang sử dụng nó, đặc biệt **internet-facing workloads, parsers nhận file, agent tool executors và high-privilege services**.
+List **every output artifact** by service/repository/owner: images, functions, JS bundles, JARs, wheels, migration packages, template plugins, static assets. Identify where artifacts publish and where they run, especially **internet-facing workloads, file-parsing services, agent tool executors, and high-privilege services**.
 
-Gắn risk tier và những **security boundaries** cần bảo vệ: untrusted input đến SQL/query/parser, exposed file/network permissions, secrets và customer data.
+Assign risk tiers and **security boundaries** needing protection: untrusted inputs reaching SQL/queries/parsers, exposed file/network permissions, secrets, and customer data.
 
-### Bước 2 — Định nghĩa scan coverage tối thiểu cho từng loại artifact
+### Step 2 — Define minimum scan coverage per artifact type
 
-Ví dụ:
+Example:
 
 ```text
 Container runtime image:
@@ -1502,41 +1502,41 @@ LLM tool plugin:
   Additional: tool authorization, prompt injection E2E, sandbox policy
 ```
 
-**Đừng tự dùng “same policy for everything”.** Một plain text documentation artifact không yêu cầu identical OS package scan như container image; nhưng nếu được render thành HTML, nó vẫn có output injection considerations.
+**Never apply "the exact same policy to everything".** A plain-text documentation artifact does not need identical OS package scanning as a container image; yet if rendered to HTML, it still carries output injection considerations.
 
-### Bước 3 — Xây một trusted, isolated builder
+### Step 3 — Build a trusted, isolated builder
 
-Pin dependencies/versions, hạn chế network/credentials, tách untrusted PR jobs khỏi production signing/promotion. Ghi source revision và build provenance. Không chấp nhận pipeline script từ PR tùy ý quyết định release controls.
+Pin dependencies/versions, restrict network/credentials, and separate untrusted PR jobs from production signing/promotion. Record source revisions and build provenance. Never let PR pipeline scripts dictate release controls arbitrarily.
 
-### Bước 4 — Sinh immutable artifact/digest, rồi scan đầy đủ
+### Step 4 — Generate immutable artifacts/digests, then scan completely
 
-Xuất SBOM, chạy scanners theo formats được hỗ trợ, ghi **tool versions/advisory DB state/coverage** và lưu findings từ pipeline có quyền được kiểm soát. Tránh build lại chỉ để “có bản production” sau khi đã scan staging.
+Produce SBOMs, run scanners across supported formats, record **tool versions/advisory DB state/coverage**, and store findings from pipelines with controlled access. Avoid rebuilding merely to "create a production build" after scanning staging.
 
-### Bước 5 — Triage và áp policy
+### Step 5 — Triage and enforce policy
 
-Sắp xếp findings theo exposure, exploitability, urgency và quyền runtime; áp exception có owner/expiry nếu có cơ sở. **Secret exposures và policy bypass** cần quy trình riêng, không chỉ severity score của CVE.
+Prioritize findings by exposure, exploitability, urgency, and runtime privileges; apply owned/time-bound exceptions where justified. **Secret exposures and policy bypasses** require dedicated workflows beyond CVE severity scores.
 
-### Bước 6 — Attest và promote đúng digest
+### Step 6 — Attest and promote the exact digest
 
-Gắn kết quả scan/provenance/decision vào artifact digest; xác minh signer identity. Chỉ promotion service có quyền chuyển artifact vào approved registry. Bảo đảm multi-platform coverage.
+Bind scan results/provenance/decisions to the artifact digest; verify signer identity. Only promotion services hold rights to copy artifacts into approved registries. Guarantee multi-platform coverage.
 
-### Bước 7 — Enforce ở deployment
+### Step 7 — Enforce at deployment
 
-Admission/deploy kiểm tra **approved digest, attestation, expiry/validity và runtime policy**. Nếu scan policy service bị gián đoạn, dùng chiến lược đã định; không tự deploy unknown digest để đạt SLO ngắn hạn.
+Admission/deploy checks **approved digest, attestation, expiry/validity, and runtime policy**. If the scan policy service is unavailable, follow predefined policy—never deploy unknown digests for short-term SLOs.
 
-### Bước 8 — Chạy DAST/injection tests và theo dõi runtime
+### Step 8 — Run DAST/injection tests and monitor runtime
 
-Artifact scan chỉ là lớp đầu. Sau deploy hoặc trong staging, kiểm tra SQL parameterization, XSS DOM, SSTI data/source boundary, process sandbox, tool authorization và tenant isolation. Quan sát digest inventory cùng vulnerability feed updates.
+Artifact scanning is only the first layer. Post-deploy or in staging, test SQL parameterization, DOM XSS, SSTI data/source boundaries, process sandboxing, tool authorization, and tenant isolation. Track digest inventories alongside vulnerability feed updates.
 
-### Bước 9 — Remediate theo vòng lặp
+### Step 9 — Remediate iteratively
 
-Một finding mới sinh ticket với **owner, artifact digest, affected versions, runtime exposure, SLA và recommended fix**. Khi có bản vá, xây digest mới, scan/gate rồi đo status của digest cũ trên toàn bộ environments.
+Each new finding opens a ticket with **owner, artifact digest, affected versions, runtime exposure, SLA, and recommended fix**. Once patched, build a new digest, scan/gate, and monitor retirement of the old digest across all environments.
 
-### Bước 10 — Đánh giá hiệu quả và cải tiến
+### Step 10 — Measure effectiveness and improve
 
-Theo dõi false positives, unknown coverage, release time impact, policy bypass incidents và mean remediation time. Bổ sung fixture/regression test sau mỗi lỗi thật; không chỉ thêm một rule regex để che nguyên nhân.
+Track false positives, unknown coverage, release latency impact, policy-bypass incidents, and mean remediation time. Add fixtures/regression tests after every real bug rather than slapping on a regex rule to mask root causes.
 
-### Bàn giao tối thiểu cho release reviewer
+### Minimal handoff for release reviewers
 
 ```text
 Release subject: artifact digest + platform
@@ -1550,132 +1550,132 @@ Rollback: previously approved digest re-evaluated if necessary
 Owner: service and security approvers
 ```
 
-## 39. Checklist DevSecOps — Artifact scanning
+## 39. DevSecOps Checklist — Artifact scanning
 
-### A. Xác định artifact và phạm vi kiểm tra
+### A. Artifact identification and inspection scope
 
-1. Có inventory tất cả final artifacts của các pipelines không?
-2. Mỗi artifact có **owner/service và risk tier** rõ không?
-3. Có phân biệt source code, build intermediate, final artifact và deployed instance không?
-4. Có scan **đúng final artifact** thay vì chỉ manifest/source không?
-5. Có ghi immutable digest theo artifact type/format không?
-6. Với multi-platform container images, có scope per-platform manifests/index không?
-7. Có biết những generated code/template/static assets nào đã vào final build không?
-8. Có ghi coverage gap cho dynamic downloads/build-only/runtime-only components không?
-9. Có không tự cho rằng mọi artifact kind phù hợp với cùng một scanner không?
-10. Có xác minh old/scheduled/batch worker images cũng thuộc inventory không?
+1. Is there an inventory of all final pipeline output artifacts?
+2. Does every artifact have a clear **owner/service and risk tier**?
+3. Are source code, build intermediates, final artifacts, and deployed instances distinguished?
+4. Is the **exact final artifact** scanned rather than manifests/source alone?
+5. Are immutable digests recorded per artifact type/format?
+6. For multi-platform container images, are per-platform manifests/indices scoped?
+7. Are generated code/template/static assets entering the final build known?
+8. Are coverage gaps recorded for dynamic downloads/build-only/runtime-only components?
+9. Do we avoid assuming every artifact kind fits the same single scanner?
+10. Are old/scheduled/batch worker images included in the inventory?
 
-### B. Dependency, SBOM và vulnerability data
+### B. Dependencies, SBOMs, and vulnerability data
 
-11. Có sinh SBOM với component identity/version và generator provenance không?
-12. Có liên kết SBOM subject chính xác với artifact digest không?
-13. Direct/transitive/native/vendored/shaded dependencies có được nhìn thấy hoặc báo gap không?
-14. Có xử lý nested archives và unsupported formats theo quota không?
-15. Scanner advisory DB có freshness/integrity policy rõ không?
-16. Có phân biệt known vulnerable, reachable, exploitable và affected status không?
-17. Có kiểm tra vendor/distro backport và package ecosystem chính xác không?
-18. Có dùng CVSS/EPSS/KEV/VEX như các nguồn bổ sung, không thay evidence không?
-19. Có test scanner báo lỗi khi không thể đọc required content không?
-20. Có rescans khi advisory mới hoặc scanner data/rules thay đổi không?
+11. Are SBOMs generated with component identity/versions and generator provenance?
+12. Are SBOM subjects bound precisely to artifact digests?
+13. Are direct/transitive/native/vendored/shaded dependencies visible or flagged as gaps?
+14. Are nested archives and unsupported formats handled within quotas?
+15. Are scanner advisory DB freshness/integrity policies explicit?
+16. Are known vulnerable, reachable, exploitable, and affected states distinguished?
+17. Are vendor/distro backports and exact package ecosystems verified?
+18. Are CVSS/EPSS/KEV/VEX used as supplemental signals rather than replacing evidence?
+19. Is the scanner tested to fail explicitly when unable to read required contents?
+20. Do rescans run when new advisories or scanner data/rules update?
 
 ### C. Secret/config/image scanning
 
-21. Có secret scan trên final artifact và relevant image layers không?
-22. Có kiểm tra binary bundles, source maps, generated config, debug/test artifacts không?
-23. Có tránh raw secret content bị xuất ra scan report/CI logs không?
-24. Có quy trình revoke/rotate nếu secret đã phát hành không?
-25. Có kiểm tra image user, capabilities, shell/tool exposure và writable paths không?
-26. Có phối hợp IaC scan cho runtime permissions/mounts/network không?
-27. Có xác minh Kubernetes/Docker runtime thực sự áp các controls quan trọng không?
-28. Có tránh privileged scanner/CI jobs hoặc broad registry/cloud tokens không?
-29. Có restrictions cho scan job network/temporary storage/executable scripts không?
-30. Có quotas cho scanner CPU/memory/unpack depth/files/output/time không?
+21. Do secret scans inspect the final artifact and relevant image layers?
+22. Are binary bundles, source maps, generated configs, and debug/test artifacts checked?
+23. Are raw secret contents kept out of scan reports/CI logs?
+24. Is a revoke/rotate process ready if secrets were released?
+25. Are image users, capabilities, shell/tool exposure, and writable paths checked?
+26. Are IaC scans coordinated for runtime permissions/mounts/networking?
+27. Is Kubernetes/Docker runtime enforcement verified for critical controls?
+28. Are privileged scanner/CI jobs and broad registry/cloud tokens avoided?
+29. Are scan job networks/temporary storage/executable scripts restricted?
+30. Are CPU/memory/unpack-depth/file/output/time quotas enforced on scanners?
 
 ### D. Injection-specific coverage
 
-31. Có kiểm tra template engine/parsers/ORM versions trong artifact không?
-32. Có bổ sung SAST/taint tests cho user input→SQL/NoSQL/command/template source không?
-33. Có test parameter binding và tenant authorization với DB runtime phù hợp không?
-34. Có test file parser/tool argument handling với process sandbox không?
-35. Có test output HTML/DOM contextual escaping và sanitizer cho final bundle không?
-36. Có review stored procedures, migrations và dynamic query source không?
-37. Có test Markdown/CSV/URL/header output theo ngữ cảnh cuối không?
-38. Có review agent tool schemas/policies cho LLM prompt injection, ngoài image CVE scan không?
-39. Có phân biệt scanner pattern hit với confirmed exploitable flow không?
-40. Có ghi rõ “not assessed” khi static scan không thể thấy runtime behavior không?
+31. Are template engine/parser/ORM versions checked inside artifacts?
+32. Are SAST/taint tests supplemented for user input→SQL/NoSQL/command/template sources?
+33. Are parameter binding and tenant authorization tested on a suitable DB runtime?
+34. Are file parsers/tool argument handling tested inside process sandboxes?
+35. Are contextual HTML/DOM escaping and sanitizers tested on final bundles?
+36. Are stored procedures, migrations, and dynamic query sources reviewed?
+37. Are Markdown/CSV/URL/header outputs tested in their final contexts?
+38. Are agent tool schemas/policies reviewed for LLM prompt injection beyond image CVE scans?
+39. Are scanner pattern hits distinguished from confirmed exploitable flows?
+40. Is "not assessed" explicitly stated when static scans cannot see runtime behavior?
 
-### E. Build provenance, signatures và release gate
+### E. Build provenance, signatures, and release gates
 
-41. Có kiểm tra source revision, trusted builder/workflow identity và material provenance không?
-42. Có tách untrusted PR build khỏi production signing/promote credentials không?
-43. Có chống PR/tool script tự sửa scan results hoặc policy config không?
-44. Có xác minh signature/attestation thay vì tin file JSON ghi `signed: true` không?
-45. Có check **subject digest** của SBOM, scan report và attestation đều giống nhau không?
-46. Có kiểm tra signer trust root, workflow scope và policy version không?
-47. Gate có chặn scanner failure, incomplete coverage và stale advisory DB không?
-48. Có chặn unknown/untriaged blocking findings theo release policy không?
-49. Exceptions có owner, justification, affected finding, digest và expiry không?
-50. Có không tự kế thừa exception sang new digest mà chưa re-triage không?
-51. Có promote artifact bằng digest và không rebuild giữa staging/production không?
-52. Có admission policy chặn deployment của digest chưa approved không?
-53. Có theo dõi tag drift/TOCTOU và multi-architecture mismatch không?
-54. Có phân biệt scan PASS, signer PASS và authorized release PASS không?
+41. Are source revisions, trusted builder/workflow identities, and material provenance verified?
+42. Are untrusted PR builds isolated from production signing/promotion credentials?
+43. Are PR/tool scripts blocked from altering scan results or policy configs?
+44. Are signatures/attestations cryptographically verified instead of trusting `signed: true` JSON fields?
+45. Are **subject digests** verified identical across SBOMs, scan reports, and attestations?
+46. Are signer trust roots, workflow scopes, and policy versions checked?
+47. Do gates block scanner failures, incomplete coverage, and stale advisory DBs?
+48. Are unknown/untriaged blocking findings blocked per release policy?
+49. Do exceptions specify owners, justifications, affected findings, digests, and expirations?
+50. Are exceptions blocked from automatically inheriting onto new digests without re-triage?
+51. Are artifacts promoted by digest without rebuilding between staging and production?
+52. Do admission policies block deployment of unapproved digests?
+53. Are tag drift/TOCTOU and multi-architecture mismatches monitored?
+54. Are scan PASS, signer PASS, and authorized release PASS distinguished?
 
-### F. Testing, health và vận hành
+### F. Testing, health, and operations
 
-55. Có test positive clean artifact được scan/promote đúng quyền không?
-56. Có test report digest A không thể cho phép deploy digest B không?
-57. Có test missing SBOM, invalid schema, scanner crash, timeout và advisory feed outage không?
-58. Có test fake secret detection nhưng không để token giả đi vào public logs không?
-59. Có kiểm tra nested archive/invalid path scanner sandbox trong lab có quota không?
-60. Có test unauthorized workflow không thể ký/đẩy approved tag không?
-61. Có test full deployment chain tới running image ID/digest không?
-62. Có scan lại khi vulnerability data thay đổi mà không cần source commit không?
-63. Có dashboard scan coverage theo denominator/release scope hợp lệ không?
-64. Có dashboard findings theo owner/risk/deployed digest và remediation SLA không?
-65. Có kiểm tra metric labels không chứa raw secrets, user paths và IDs cardinality cao không?
-66. Có retention/RBAC rõ cho SBOM, findings, logs và attestation evidence không?
-67. Có alert về scanner outages, event loss, unapproved digest running và exception expiry không?
-68. Có phân biệt test `PASS/FAIL/INCOMPLETE/NOT_APPLICABLE` hợp lệ không?
-69. Có incident runbook cho exposed token, exploited component và pipeline policy bypass không?
-70. Có regression test sau mỗi finding/incident theo đúng root cause không?
-71. Có kiểm tra scheduled jobs/serverless/functions/sidecars ngoài web API không?
-72. Có cách xác minh remediation loại bỏ digest cũ khỏi tất cả runtime scopes không?
-73. Có test rollback không tự tái triển khai artifact hiện không còn compliant không?
-74. Có mô tả rõ chỗ nào scanner không thể chứng minh application không có injection không?
+55. Are clean artifacts tested to scan and promote when authorized?
+56. Is it tested that report digest A cannot authorize deploying digest B?
+57. Are missing SBOMs, invalid schemas, scanner crashes, timeouts, and feed outages tested?
+58. Is fake secret detection tested without letting test tokens enter public logs?
+59. Are nested archive/invalid path scanner sandboxes tested in labs under quotas?
+60. Is it tested that unauthorized workflows cannot sign/push approved tags?
+61. Is the full deployment chain tested down to running image IDs/digests?
+62. Do rescans trigger when vulnerability data updates without source commits?
+63. Do dashboards compute scan coverage against valid denominators/release scope?
+64. Do dashboards track findings by owner/risk/deployed digest and remediation SLAs?
+65. Are metric labels audited to exclude raw secrets, user paths, and high-cardinality IDs?
+66. Are retention/RBAC clearly enforced for SBOMs, findings, logs, and attestation evidence?
+67. Are alerts active for scanner outages, dropped events, unapproved running digests, and expiring exceptions?
+68. Are `PASS/FAIL/INCOMPLETE/NOT_APPLICABLE` statuses properly distinguished in tests?
+69. Are incident runbooks ready for exposed tokens, exploited components, and pipeline policy bypasses?
+70. Are root-cause regression tests added after every finding/incident?
+71. Are scheduled jobs/serverless/functions/sidecars checked alongside web APIs?
+72. Is there a way to verify remediation eliminated old digests across all runtime scopes?
+73. Are rollbacks tested not to redeploy non-compliant artifacts automatically?
+74. Are places where scanners cannot prove the app is injection-free clearly documented?
 
-### Checklist ngắn trước khi cấp quyền phát hành
+### Short pre-release approval checklist
 
 ```text
-[ ] Đã nhận diện đúng artifact digest và platform.
-[ ] Artifact do builder/workflow tin cậy tạo ra.
-[ ] SBOM và required scans đầy đủ, cập nhật và gắn đúng subject.
-[ ] Secret leaks/config violations được xử lý hoặc chặn đúng policy.
-[ ] Known vulnerabilities được triage theo exposure và runtime context.
-[ ] Exceptions có bằng chứng, owner và expiry.
-[ ] Scanner/report/signature errors không biến thành PASS.
-[ ] Staging/production deploy cùng approved digest, admission verify.
-[ ] SAST/DAST/tests riêng kiểm tra SQLi, SSTI, XSS, OS và prompt injection.
-[ ] Runtime identities/network/mounts/authorization giữ least privilege.
-[ ] Có monitoring/rescans, runtime inventory, remediation SLA.
-[ ] Không có điều kiện INCOMPLETE bị gán PASS giả.
+[ ] Exact artifact digest and platform identified.
+[ ] Artifact produced by a trusted builder/workflow.
+[ ] SBOM and required scans complete, fresh, and bound to exact subject.
+[ ] Secret leaks/config violations resolved or blocked per policy.
+[ ] Known vulnerabilities triaged by exposure and runtime context.
+[ ] Exceptions carry evidence, owner, and expiry.
+[ ] Scanner/report/signature errors never turn into PASS.
+[ ] Staging/production deploy identical approved digest; admission verifies.
+[ ] Separate SAST/DAST/tests verify SQLi, SSTI, XSS, OS, and prompt injection.
+[ ] Runtime identities/network/mounts/authorization maintain least privilege.
+[ ] Monitoring/rescans, runtime inventory, and remediation SLAs active.
+[ ] Zero INCOMPLETE conditions masked as fake PASS.
 ```
 
-## 40. Tổng kết
+## 40. Summary
 
-**Artifact scanning** là một lớp DevSecOps để kiểm tra **sản phẩm thực tế sẽ được phát hành và triển khai**, bao gồm dependencies, SBOM, secrets, image/config policy, provenance, signature và các dấu hiệu code/build output bất thường. Đối với **Injection Prevention**, đây là lớp đặc biệt hữu ích để phát hiện **vulnerable parsers, interpreters, template engines, generated code, plugin bundles và deployment privileges** có thể làm tăng khả năng hoặc hậu quả của injection.
+**Artifact scanning** is a DevSecOps layer inspecting **the actual deliverables to be released and deployed**, covering dependencies, SBOMs, secrets, image/config policies, provenance, signatures, and anomalous code/build output patterns. For **Injection Prevention**, this layer is especially valuable for catching **vulnerable parsers, interpreters, template engines, generated code, plugin bundles, and deployment privileges** that can amplify injection likelihood or impact.
 
-Những nguyên tắc quan trọng nhất:
+Ten paramount principles:
 
-1. **Scan đúng artifact, không chỉ source.** Final image/binary/bundle có thể chứa dependencies hoặc secrets không xuất hiện trong repository manifest.
-2. **Artifact identity phải bất biến.** Gắn SBOM, scan, attestation, exception và deployment policy với exact digest; với multi-platform images, kiểm tra đủ các platform có thể chạy.
-3. **Scan completeness quan trọng như findings.** Scanner crash, unsupported archive, missing DB hoặc incomplete platform không thể biến thành “0 vulnerabilities”.
-4. **SBOM, SCA, secret, IaC và SAST bổ sung cho nhau.** CVE match là tín hiệu về component; code-level injection cần data flow, contextual encoding và integration tests.
-5. **Signature/provenance không đồng nghĩa an toàn.** Chúng chứng minh integrity/origin theo trust model, còn policy phải kiểm tra risk và authorization.
-6. **Build once, promote same digest.** Không cho mutable tag hay rebuild làm thay bytes giữa scan và deployment; admission policy phải kiểm tra đúng subject.
-7. **Scanner cũng cần sandbox.** Quét archive/binary không đáng tin có thể gây parser bug, resource exhaustion hoặc rò secrets qua logs nếu scanner quá quyền.
-8. **Exceptions có trách nhiệm.** Chỉ accept có scope/owner/evidence/expiry và re-evaluate khi advisory, artifact hoặc runtime context thay đổi.
-9. **Giám sát sau phát hành là bắt buộc.** CVE mới có thể xuất hiện sau build; cần rescan, runtime inventory và quy trình cập nhật digest.
-10. **Injection prevention vẫn phải được chứng minh khi chạy.** Prepared statements, safe argv, template/data separation, HTML contextual escaping, authorization của agent tools và process isolation là những controls scanner không thay thế.
+1. **Scan the exact artifact, not just source code.** Final images/binaries/bundles can carry dependencies or secrets absent from repository manifests.
+2. **Artifact identity must be immutable.** Bind SBOMs, scans, attestations, exceptions, and deployment policies to exact digests; for multi-platform images, verify all runnable platforms.
+3. **Scan completeness matters as much as findings.** Scanner crashes, unsupported archives, missing DBs, or incomplete platforms must never turn into "0 vulnerabilities".
+4. **SBOMs, SCA, secrets, IaC, and SAST complement each other.** CVE matches signal component issues; code-level injection requires data-flow analysis, contextual encoding, and integration tests.
+5. **Signatures/provenance do not equal safety.** They prove integrity/origin under a trust model, while policies must still verify risk and authorization.
+6. **Build once, promote the same digest.** Prevent mutable tags or rebuilds from changing bytes between scanning and deployment; admission policies must verify exact subjects.
+7. **Scanners also need sandboxing.** Scanning untrusted archives/binaries can trigger parser bugs, resource exhaustion, or secret leaks into logs if scanners hold excessive privileges.
+8. **Exceptions require accountability.** Accept only with scope/owner/evidence/expiry and re-evaluate whenever advisories, artifacts, or runtime contexts change.
+9. **Post-release monitoring is mandatory.** New CVEs emerge after builds; maintain rescans, runtime inventories, and digest-update workflows.
+10. **Injection prevention still must be proven at execution.** Prepared statements, safe argv, template/data separation, contextual HTML escaping, agent tool authorization, and process isolation are controls scanners cannot replace.
 
-**Ghi nhớ:** *Một artifact được scan và ký chưa chắc đã an toàn; một artifact có kết quả “không phát hiện lỗi” chưa chắc đã được kiểm tra đầy đủ.* Chuẩn DevSecOps bền vững là **đúng artifact → scan đủ phạm vi → bằng chứng đáng tin → quyết định có thể kiểm tra → deploy cùng digest → kiểm thử các trust boundaries khi chạy → rescan và khắc phục liên tục**.
+**Remember:** *A scanned and signed artifact is not guaranteed safe; an artifact returning "no bugs found" was not necessarily inspected completely.* Sustainable DevSecOps is **exact artifact → full-scope scan → trustworthy evidence → auditable decision → deploy same digest → test trust boundaries at runtime → continuously rescan and remediate**.

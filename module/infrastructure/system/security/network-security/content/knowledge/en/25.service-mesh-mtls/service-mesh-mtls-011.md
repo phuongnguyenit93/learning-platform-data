@@ -1,37 +1,37 @@
-# Quan sát request qua telemetry trong service mesh và mTLS
+# Request Observability via Telemetry in a Service Mesh and mTLS
 
-**Quan sát request qua telemetry** là quá trình thu thập, liên kết và giải thích các tín hiệu phát sinh khi một yêu cầu đi qua **client, ingress gateway, workload proxy, service-to-service hop, ứng dụng, egress gateway** và các phụ thuộc bên ngoài. Trong service mesh, telemetry giúp trả lời: request bắt đầu ở đâu, đi qua những dịch vụ nào, mất thời gian ở chặng nào, kết thúc bằng lỗi gì, có xác thực mTLS và phân quyền đúng không, lỗi do network, proxy hay mã ứng dụng, và cơ chế phòng vệ có hoạt động đúng trên mọi đường đi không?
+**Request observability via telemetry** is the process of collecting, correlating, and interpreting signals emitted as a request traverses the **client, ingress gateway, workload proxy, service-to-service hops, application, egress gateway**, and external dependencies. In a service mesh, telemetry answers key questions: where did a request originate, which services did it traverse, where did it spend time, how did it fail, were mTLS authentication and authorization enforced properly, did the error come from the network, proxy, or application code, and are security controls functioning across every path?
 
-Bài **Quan sát request qua telemetry** thuộc chương **Service mesh và mTLS**, học phần **SECURITY_NETWORK_SECURITY**. Đây là chủ đề gắn với phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, cloud networking và kiến trúc mạng an toàn. Telemetry là **cơ chế quan sát và thu thập bằng chứng**, không tự là firewall hoặc authorization. Một dashboard xanh không chứng minh hệ thống an toàn; một trace thành công cũng không chứng minh mọi request được xử lý đúng.
+This lesson, **Request Observability via Telemetry**, belongs to the **Service Mesh and mTLS** chapter in the **SECURITY_NETWORK_SECURITY** module. It connects closely with segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, cloud networking, and secure network architecture. Telemetry is an **observation and evidence-collection mechanism**, not a firewall or authorization engine on its own. A green dashboard does not prove a system is secure, and a successful trace does not prove every request was handled properly.
 
-Trọng tâm của bài là **vòng đời của một request** và ba loại tín hiệu bổ sung nhau: **metrics** (đếm, tỷ lệ lỗi, phân phối độ trễ), **logs** (sự kiện, quyết định và ngữ cảnh), **distributed traces** (chuỗi span xử lý request). Ví dụ dùng Istio/Envoy, OpenTelemetry, Prometheus và các backend quan sát. **Tên metric, field, cấu hình và khả năng L7 phụ thuộc mesh version, datapath, protocol và exporter**, nên không mặc định mọi ví dụ là cấu hình production có thể dùng nguyên xi. Tên miền .example và các định danh minh họa không phải tài sản thực.
+This lesson centers on the **lifecycle of a request** and three complementary signal types: **metrics** (counts, error rates, latency distributions), **logs** (events, decisions, and context), and **distributed traces** (span chains across request processing). Examples draw on Istio/Envoy, OpenTelemetry, Prometheus, and observability backends. **Metric names, fields, configuration syntax, and L7 capabilities depend on mesh version, datapath, protocol, and exporter**, so do not assume every example is a drop-in production configuration. `.example` domains and sample identifiers are illustrative only and not real assets.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **metrics, access logs, application logs, distributed traces, network flow logs và control-plane audit**.
-2. Vẽ đường đi request qua **ingress, sidecar hoặc ambient datapath, application, gateway và dependency**.
-3. Tính các tín hiệu **Rate, Errors, Duration (RED)**, đọc latency histogram và phân biệt HTTP, gRPC, TCP/TLS errors.
-4. Giải thích **trace ID, span ID, traceparent, tracestate, baggage, sampling và W3C Trace Context**.
-5. Correlate telemetry theo **service, namespace, workload, revision, trace ID, request ID và thời gian**.
-6. Phân biệt **network reachability, mTLS peer authentication, mesh authorization và application authorization**.
-7. Phân tích **retry amplification, timeout, circuit breaking, connection reset, TLS handshake failures** và policy denies.
-8. Thiết kế pipeline **proxy/SDK → OpenTelemetry Collector → metrics/logs/traces backends**.
-9. Giảm **high cardinality, sampling bias, telemetry loss, lộ dữ liệu nhạy cảm** và sai lệch khi đếm nhiều proxies.
-10. Lập **SLI/SLO, dashboard, alerts, ma trận kiểm thử và incident runbook** cho request telemetry.
+1. Distinguish **metrics, access logs, application logs, distributed traces, network flow logs, and control-plane audit logs**.
+2. Map a request path through **ingress, sidecar or ambient datapath, application, gateways, and dependencies**.
+3. Compute **Rate, Errors, Duration (RED)** signals, read latency histograms, and distinguish HTTP, gRPC, and TCP/TLS errors.
+4. Explain **trace ID, span ID, `traceparent`, `tracestate`, baggage, sampling, and W3C Trace Context**.
+5. Correlate telemetry by **service, namespace, workload, revision, trace ID, request ID, and timestamp**.
+6. Distinguish **network reachability, mTLS peer authentication, mesh authorization, and application authorization**.
+7. Analyze **retry amplification, timeouts, circuit breaking, connection resets, TLS handshake failures**, and policy denies.
+8. Design a **proxy/SDK → OpenTelemetry Collector → metrics/logs/traces backends** pipeline.
+9. Mitigate **high cardinality, sampling bias, telemetry loss, sensitive data leakage**, and double-counting across multiple proxies.
+10. Build **SLIs/SLOs, dashboards, alerts, test matrices, and incident runbooks** for request telemetry.
 
-## 2. Quan sát request nghĩa là quan sát ở đâu?
+## 2. What Does Request Observability Mean in Practice?
 
-Một request có thể phát sinh telemetry ở nhiều hop:
+A single request can generate telemetry across multiple hops:
 
-- **Client / edge / ingress gateway:** request đến, TLS termination, route và response trả client.
-- **Source proxy:** outbound HTTP/TCP request từ workload nguồn nếu traffic đi qua mesh datapath.
-- **Destination proxy:** inbound request, upstream handling, TLS peer metadata, authorization decision khi được cung cấp bởi engine đáng tin.
-- **Application SDK:** logic nghiệp vụ, database calls, queues, authorization theo user/tenant và domain errors.
-- **Egress gateway:** luồng rời mesh ra mạng khác qua đường được kiểm soát.
-- **CNI/node/cloud firewall:** flow metadata L3/L4, packet drops hoặc routing information ở scope tương ứng.
-- **Control plane / CA:** cấu hình, cấp/đổi certificates, proxy readiness, policy changes, không nhất thiết là per-request data.
+- **Client / edge / ingress gateway:** incoming request, TLS termination, routing, and response returned to client.
+- **Source proxy:** outbound HTTP/TCP request from the calling workload when traffic passes through the mesh datapath.
+- **Destination proxy:** inbound request, upstream handling, TLS peer metadata, and authorization decisions where emitted by a trusted engine.
+- **Application SDK:** business logic, database calls, queues, user/tenant authorization, and domain errors.
+- **Egress gateway:** traffic leaving the mesh toward external networks through a controlled boundary.
+- **CNI/node/cloud firewall:** L3/L4 flow metadata, packet drops, or routing telemetry at their respective scopes.
+- **Control plane / CA:** configuration pushes, certificate issuance/rotation, proxy readiness, and policy changes—generally not per-request data.
 
 ~~~mermaid
 flowchart LR
@@ -51,66 +51,66 @@ flowchart LR
     COL --> T[Trace backend]
 ~~~
 
-Các đường telemetry là **logic**: Prometheus có thể *scrape* metrics còn traces/logs được *push* tới collector. Mỗi thành phần có thể dùng agent, collector tập trung hoặc backend khác.
+Telemetry paths above are **logical**: Prometheus may *scrape* metrics while traces/logs are *pushed* to collectors. Components may use local agents, centralized collectors, or separate backends.
 
-### 2.1. Một request không phải một bản ghi
+### 2.1. One Request Is Not One Record
 
-Một user request có thể tạo 1 gateway access log, 2 outbound logs, 2 inbound logs, vài application logs và nhiều spans. Nếu cộng mọi bản ghi thành số **user requests**, sẽ bị double counting. Chọn **điểm đo canonical** cho SLI rồi dùng trace/log correlation để hiểu những hop còn lại.
+A single user request can emit 1 gateway access log, 2 outbound proxy logs, 2 inbound proxy logs, several application logs, and multiple spans. Summing all records to count **user requests** causes double counting. Choose a **canonical measurement point** for SLIs and use trace/log correlation to inspect the remaining hops.
 
-### 2.2. Coverage giới hạn theo đường đi
+### 2.2. Path-Dependent Coverage Limits
 
-Service mesh thường không tự nhìn thấy mọi traffic:
-- Workload không tham gia mesh, sidecar injection lỗi, waypoint không nằm trên route.
-- hostNetwork/node-level traffic hoặc bypass qua gateway khác.
-- TLS passthrough/opaque TCP làm mất L7 visibility.
-- Database query, background job hoặc queue message không được app instrument.
-- Connection trực tiếp tới private endpoint, VPC peering hoặc network path không qua proxy.
-- Các request bị drop trước điểm thu telemetry.
+A service mesh does not automatically see all traffic:
+- Workloads outside the mesh, failed sidecar injection, or routes bypassing a waypoint.
+- `hostNetwork`/node-level traffic or bypass via alternate gateways.
+- TLS passthrough or opaque TCP suppressing L7 visibility.
+- Uninstrumented database queries, background jobs, or message queues.
+- Direct connections to private endpoints, VPC peering, or network paths skipping proxies.
+- Requests dropped before reaching the telemetry collection point.
 
-**Không có trace không chứng minh request không xảy ra.** Phải đối chiếu proxy config, CNI/cloud flow logs, application logs và telemetry pipeline health.
+**Absence of a trace does not prove a request never occurred.** Cross-check proxy config, CNI/cloud flow logs, application logs, and telemetry pipeline health.
 
-## 3. Các loại telemetry hỗ trợ nhau
+## 3. How Telemetry Types Complement One Another
 
-| Tín hiệu | Giải đáp tốt | Hạn chế |
+| Signal | Best At Answering | Limitations |
 |---|---|---|
-| **Metrics** | Throughput, error rate, latency distribution, saturation | Không cho toàn bộ lịch sử một request |
-| **Proxy access logs** | Request/connection, proxy route, status, duration, response flags | Không hiểu business logic nếu thiếu application logs |
-| **Application logs** | Business action, domain validation, authorization decision | Có nguy cơ secret/PII, phụ thuộc instrumentation |
-| **Distributed traces** | Chuỗi spans và thời gian mỗi chặng | Sampling, propagation và missing spans |
-| **Network flow logs** | IP/port, allow/deny, bytes theo scope | Không tự hiểu HTTP body, user hay TLS payload |
-| **Control-plane audit** | Ai đổi mesh policy, cert hoặc datapath config | Không chứng minh traffic đã đi qua policy |
+| **Metrics** | Throughput, error rate, latency distribution, saturation | Lacks full per-request history |
+| **Proxy access logs** | Request/connection metadata, proxy route, status, duration, response flags | Lacks business logic without application logs |
+| **Application logs** | Business actions, domain validation, authorization decisions | Secret/PII exposure risk; relies on instrumentation |
+| **Distributed traces** | Span chains and per-hop timing | Subject to sampling, propagation gaps, and missing spans |
+| **Network flow logs** | IP/port, allow/deny, byte counts within scope | Does not interpret HTTP bodies, users, or TLS payloads |
+| **Control-plane audit** | Who changed mesh policies, certs, or datapath config | Does not prove runtime traffic hit the policy |
 
-**Metrics để phát hiện xu hướng; traces để khoanh vùng; logs/audit để xác minh quyết định; flow data để đối chiếu network path.**
+**Metrics spot trends; traces isolate bottlenecks and hop failures; logs/audit confirm decisions; flow data reconciles network paths.**
 
-### 3.1. Structured attributes
+### 3.1. Structured Attributes
 
-Các trường như service.name, k8s.namespace.name, deployment.environment.name, http.request.method và http.response.status_code hỗ trợ truy vấn nhất quán. Tên và semantics có thể đổi theo **OpenTelemetry Semantic Conventions version**, vì thế pipeline nên ghi schema/version và có kế hoạch migration.
+Fields such as `service.name`, `k8s.namespace.name`, `deployment.environment.name`, `http.request.method`, and `http.response.status_code` enable consistent queries. Attribute names and semantics evolve across **OpenTelemetry Semantic Conventions versions**, so pipelines should track schema versions and maintain migration plans.
 
-Không đưa user email, bearer token, session cookie hoặc full query string vào mọi metric vì dễ tạo **rò dữ liệu và cardinality explosion**.
+Never place user emails, bearer tokens, session cookies, or full query strings in metric labels because they create **data leaks and cardinality explosions**.
 
-## 4. Service mesh tự thu những gì?
+## 4. What Does a Service Mesh Collect Automatically?
 
-Một mesh proxy **có thể** tạo request metrics, access logs và tracing spans khi được bật. Nhưng:
+A mesh proxy **can** emit request metrics, access logs, and tracing spans when enabled. However:
 
-1. Không phải mọi môi trường tự bật đủ ba loại tín hiệu.
-2. Proxy chỉ giải mã L7 khi có protocol-aware processing và traffic phù hợp.
-3. Opaque TCP, UDP hoặc TLS passthrough giảm khả năng nhìn HTTP route/status.
-4. Proxy không tự biết database transaction hay business rule.
-5. Proxy không tự propagate trace context xuyên mọi async job/queue.
-6. Trong ambient architecture, **L4 component** có tín hiệu connection/workload identity; **L7 waypoint** chỉ có HTTP telemetry với traffic thật sự đi qua nó.
-7. Control-plane cert renewal, config changes và proxy reconnect là những telemetry khác per-request data.
+1. Not every environment enables all three signal types by default.
+2. Proxies only inspect L7 when protocol-aware handling is configured for compatible traffic.
+3. Opaque TCP, UDP, or TLS passthrough removes HTTP route/status visibility.
+4. Proxies have no native visibility into database transactions or business rules.
+5. Proxies do not automatically propagate trace context across async jobs or queues.
+6. In ambient architectures, the **L4 component** captures connection/workload identity signals, whereas an **L7 waypoint** emits HTTP telemetry only for traffic actually routed through it.
+7. Control-plane certificate renewals, config updates, and proxy reconnects belong to infrastructure telemetry rather than per-request signals.
 
-| Thành phần | Điểm quan sát | Không được suy diễn |
+| Component | Observation Point | What Not to Infer |
 |---|---|---|
-| **Sidecar proxy** | Lưu lượng inbound/outbound đi qua sidecar | Mọi traffic trong Pod chắc chắn qua sidecar |
-| **Ambient L4 datapath** | Connection metadata và secure transport theo khả năng | Tự có HTTP paths hoặc L7 spans |
-| **Waypoint/L7 proxy** | L7 routing, authz và request telemetry khi traffic đi qua | Mọi service đều có waypoint |
-| **Ingress/egress gateway** | Traffic ở boundary tương ứng | Biết business spans bên trong ứng dụng |
-| **OTel application SDK** | Methods, DB, queue, custom business spans | Thấy mọi hop mạng nếu không instrument proxy |
+| **Sidecar proxy** | Inbound/outbound traffic traversing the sidecar | That every Pod connection necessarily traversed the sidecar |
+| **Ambient L4 datapath** | Connection metadata and secure transport where supported | That HTTP paths or L7 spans are automatically available |
+| **Waypoint/L7 proxy** | L7 routing, authz, and request telemetry for routed traffic | That every service has a waypoint on path |
+| **Ingress/egress gateway** | Traffic crossing that boundary | That internal application spans are known |
+| **OTel application SDK** | Methods, DB calls, queues, custom business spans | Network-hop visibility without proxy instrumentation |
 
-## 5. Một HTTP request đi qua những hop nào?
+## 5. Which Hops Does an HTTP Request Traverse?
 
-Giả sử Client gọi Orders API, Orders gọi Inventory API và database.
+Suppose a Client calls the Orders API, and Orders calls the Inventory API and a database.
 
 ~~~mermaid
 sequenceDiagram
@@ -127,37 +127,37 @@ sequenceDiagram
     I-->>O: HTTP 200
     O-->>G: HTTP 201
     G-->>C: HTTP 201
-    Note over G,I: Metrics, logs và spans tại những hop được cấu hình
+    Note over G,I: Metrics, logs, and spans emitted at configured hops
 ~~~
 
-### 5.1. Góc nhìn từng thành phần
+### 5.1. Per-Component Perspective
 
-- Gateway đo 201 và latency tới client.
-- Orders inbound proxy đo response application và peer connection.
-- Orders outbound proxy đo request tới Inventory, kể cả retries nếu có.
-- Inventory inbound đo requests thật sự tới Inventory.
-- App SDK đo business spans, cache/DB, domain errors.
-- DB có thể có logs/metrics riêng nhưng **không tự phát spans do mesh được bật**.
+- Gateway measures HTTP 201 and client-facing latency.
+- Orders inbound proxy measures the application response and peer connection.
+- Orders outbound proxy measures requests toward Inventory, including retries if any.
+- Inventory inbound proxy measures actual requests arriving at Inventory.
+- Application SDK measures business spans, cache/DB calls, and domain errors.
+- The database may keep its own logs/metrics, but **does not emit mesh spans automatically**.
 
-Nếu Orders retry gọi Inventory ba lần, **một user request** có thể tương ứng **ba upstream attempts**. Vì vậy rate tại gateway và rate tại downstream không nhất thiết bằng nhau.
+If Orders retries Inventory twice, **one user request** can produce **three upstream attempts** (or two retries added). Consequently, request rates at the gateway and downstream services do not necessarily match.
 
-### 5.2. Thành công theo góc nhìn
+### 5.2. Success Depends on Perspective
 
-Gateway 201 chưa chứng minh async event xử lý xong; proxy 200 không đủ chứng minh gRPC status OK; application ghi “created” không chứng minh client đã nhận response. Hãy định nghĩa **SLI theo user intent** và tách nó khỏi chỉ số từng hop.
+A gateway HTTP 201 does not prove an async event finished processing; a proxy HTTP 200 does not prove a gRPC `OK` status; an app log stating "created" does not prove the client received the response. Define **SLIs around user intent** and keep them separate from hop-local counters.
 
-## 6. RED và các tín hiệu vàng
+## 6. RED and the Golden Signals
 
-**RED (Rate, Errors, Duration)** hỗ trợ quan sát request workloads:
+**RED (Rate, Errors, Duration)** structures request-workload observability:
 
-- **Rate:** requests/second hoặc upstream attempts/second trong khoảng đo.
-- **Errors:** tỷ lệ request không đạt contract, có thể khác HTTP 5xx.
-- **Duration:** latency distribution, thường có p50/p95/p99.
+- **Rate:** requests per second or upstream attempts per second over the measurement window.
+- **Errors:** fraction of requests failing contract criteria (not necessarily identical to HTTP 5xx).
+- **Duration:** latency distribution, commonly tracked via p50/p95/p99.
 
-Bốn tín hiệu vàng còn gồm **saturation**, chẳng hạn active connections, request queues, CPU, worker threads, connection pool hoặc Envoy pending requests.
+The Four Golden Signals also add **saturation**, such as active connections, request queues, CPU, worker threads, connection pools, or Envoy pending requests.
 
-### 6.1. Ví dụ số học
+### 6.1. Numerical Example
 
-Giả sử gateway ghi nhận 15.000 user-facing requests trong 5 phút; 120 thuộc lớp lỗi đã định nghĩa:
+Suppose the gateway records 15,000 user-facing requests in 5 minutes, with 120 matching the defined failure class:
 
 \[
 R=\frac{15000}{300}=50\ \text{request/s}
@@ -167,35 +167,35 @@ R=\frac{15000}{300}=50\ \text{request/s}
 \text{Error rate}=\frac{120}{15000}\times100\%=0.8\%
 \]
 
-Đây là phép tính minh họa. Khi làm SLO phải quy định cụ thể **numerator/denominator, loại trừ health checks, 4xx/429, gRPC và client cancellation**.
+This calculation is illustrative. Formal SLO definitions must specify **exact numerators/denominators and rules for health checks, 4xx/429, gRPC statuses, and client cancellations**.
 
-### 6.2. Source và destination reporters
+### 6.2. Source vs. Destination Reporters
 
-Một số Istio standard metrics có nhãn **reporter** thể hiện góc nhìn source/destination. Nếu cộng cả hai, có thể đếm đôi cùng một request. Chọn reporter đúng SLI và so sánh với gateway/application counters.
+Many standard Istio metrics include a **reporter** label distinguishing `source` vs. `destination` perspectives. Summing both double-counts the same request. Select the canonical reporter for your SLI and reconcile against gateway and application counters.
 
-## 7. Request metrics: tên và labels
+## 7. Request Metrics: Names and Labels
 
-Những họ metric thường gặp ở các triển khai Istio gồm:
-- **istio_requests_total**: số request.
-- **istio_request_duration_milliseconds** và histogram buckets (khi cấu hình/exporter hỗ trợ).
-- **istio_request_bytes**, **istio_response_bytes**: phân phối bytes.
-- **istio_tcp_sent_bytes_total**, **istio_tcp_received_bytes_total**: TCP throughput trong những datapaths hỗ trợ.
+Common metric families in Istio deployments include:
+- **`istio_requests_total`**: request counter.
+- **`istio_request_duration_milliseconds`** and histogram buckets (where supported by config/exporter).
+- **`istio_request_bytes`**, **`istio_response_bytes`**: payload size distributions.
+- **`istio_tcp_sent_bytes_total`**, **`istio_tcp_received_bytes_total`**: TCP byte throughput on supported datapaths.
 
-**Tên, đơn vị, labels, histogram type và sự xuất hiện của metrics thay đổi theo phiên bản và chế độ sidecar/ambient**, nên phải kiểm tra target scrape output thực tế.
+**Metric names, units, labels, histogram types, and availability vary by version and sidecar/ambient mode**, so always inspect actual scrape target output.
 
-| Label/attribute | Ý nghĩa | Lưu ý |
+| Label / Attribute | Meaning | Notes |
 |---|---|---|
-| source_workload / source_workload_namespace | Caller workload | Không phải end-user identity |
-| destination_workload / destination_service | Service/upstream | Cần phân biệt app instance và service |
-| response_code | HTTP status | Không đủ cho gRPC app status |
-| response_flags | Proxy-local outcome | Phải đối chiếu Envoy semantics |
-| request_protocol | HTTP/gRPC/TCP theo schema | Opaque TCP không có HTTP route |
-| connection_security_policy | Loại transport security theo schema | Không tự chứng minh policy end-to-end |
-| reporter | Source/destination | Tránh double counting |
-| canonical_service / canonical_revision | Service và rollout version | Bảo đảm thống nhất label |
-| request_operation | Normalized route nếu được hỗ trợ | Không dùng raw URL chứa object ID |
+| `source_workload` / `source_workload_namespace` | Caller workload | Not the end-user identity |
+| `destination_workload` / `destination_service` | Target service/upstream | Distinguish Pod instance from logical service |
+| `response_code` | HTTP status code | Insufficient for gRPC application status |
+| `response_flags` | Proxy-local outcome details | Interpret against Envoy flag semantics |
+| `request_protocol` | HTTP/gRPC/TCP per schema | Opaque TCP lacks HTTP route attributes |
+| `connection_security_policy` | Transport security type per schema | Does not prove end-to-end policy |
+| `reporter` | `source` or `destination` | Prevent double counting |
+| `canonical_service` / `canonical_revision` | Service and rollout revision | Keep label conventions consistent |
+| `request_operation` | Normalized route if supported | Never use raw URLs containing object IDs |
 
-### 7.1. PromQL minh họa: destination rate
+### 7.1. Sample PromQL: Destination Rate
 
 ~~~promql
 sum by (destination_service) (
@@ -203,7 +203,7 @@ sum by (destination_service) (
 )
 ~~~
 
-### 7.2. PromQL minh họa: HTTP 5xx ratio
+### 7.2. Sample PromQL: HTTP 5xx Ratio
 
 ~~~promql
 sum(rate(istio_requests_total{
@@ -217,9 +217,9 @@ clamp_min(
 )
 ~~~
 
-Đây là **HTTP 5xx ratio**, chưa chắc là business failure rate hoặc gRPC failure rate. Muốn dùng cho SLO, lọc đúng environment/service, tính requests attempts vs user requests và kiểm tra timeseries có tồn tại.
+This computes an **HTTP 5xx ratio**, not necessarily the business failure rate or gRPC error rate. For SLO tracking, filter by environment/service, separate attempts from user requests, and verify series presence.
 
-### 7.3. PromQL minh họa: p95
+### 7.3. Sample PromQL: p95 Latency
 
 ~~~promql
 histogram_quantile(
@@ -232,53 +232,53 @@ histogram_quantile(
 )
 ~~~
 
-Đây là ví dụ với **classic histogram theo milliseconds** và metric name tương ứng. Nếu exporter dùng **native histogram** hoặc metric OTel theo seconds, query/đơn vị khác. Không tính p95 dịch vụ bằng **trung bình p95 của từng Pod**.
+This example assumes a **classic millisecond histogram** and matching metric name. If your exporter emits **native histograms** or OTel seconds-based metrics, adjust the query and units accordingly. Never compute service p95 by **averaging per-Pod p95 values**.
 
-## 8. Histograms và SLI/SLO
+## 8. Histograms and SLIs/SLOs
 
-**Counter** tích lũy request count, **gauge** thể hiện active connections/queue depth, còn **histogram** phân bố latency theo buckets. Với classic histograms, mỗi tổ hợp labels tạo nhiều series (buckets, count, sum).
+A **counter** accumulates request totals, a **gauge** tracks point-in-time values like active connections/queue depth, and a **histogram** groups latency samples into buckets. With classic histograms, every label combination generates multiple underlying time series (`_bucket`, `_count`, `_sum`).
 
-### 8.1. Tail latency quan trọng
+### 8.1. Tail Latency Matters
 
-Nếu đa số requests mất 50–100 ms nhưng một nhóm nhỏ kéo dài 3 giây, latency trung bình có thể che hiện tượng. **p95/p99** cho biết hành vi phần đuôi nhưng vẫn cần sample count và confidence trong cửa sổ ít traffic.
+If most requests finish in 50–100 ms while a small subset takes 3 seconds, mean latency hides the degradation. **p95/p99** expose tail behavior, though sample counts and statistical confidence still matter during low-traffic windows.
 
-### 8.2. Định nghĩa SLI cụ thể
+### 8.2. Concrete SLI Definitions
 
-Một ví dụ:
-- **Availability SLI:** tỷ lệ user requests hợp lệ tới Orders API có outcome đúng hợp đồng, đo tại ingress.
-- **Latency SLI:** tỷ lệ requests hoàn thành dưới 800 ms tại điểm ingress, sau khi đã quy định excluded classes.
-- **Security signal:** tỷ lệ requests bị mTLS handshake reject/authorization deny, quan sát riêng thay vì nhập mọi 403 vào application availability errors.
+Example definitions:
+- **Availability SLI:** share of valid user requests to Orders API returning contract-compliant outcomes, measured at ingress.
+- **Latency SLI:** share of requests completing under 800 ms at ingress after applying excluded-request rules.
+- **Security signal:** rate of requests rejected by mTLS handshakes or authorization denies, tracked separately instead of folding all 403s into application availability failures.
 
-Nếu SLO request success là **99,9%**, error budget tương ứng là **0,1% user requests hợp lệ** trong cửa sổ. Đây không mặc định là số phút downtime.
+For a **99.9%** success SLO, the error budget is **0.1% of valid user requests** over the compliance window—not automatically a fixed number of downtime minutes.
 
-### 8.3. Histogram aggregation
+### 8.3. Histogram Aggregation
 
-Bỏ các nhãn làm rò thông tin và xem việc giữ **le** khi tổng hợp classic histogram. Những histogram tạo ở từng Pod có thể được aggregate theo buckets, nhưng **quantiles tính riêng tại từng Pod không thể trung bình để suy ra quantile toàn dịch vụ**.
+Drop privacy-sensitive labels while preserving the `le` bucket label when aggregating classic histograms. Per-Pod bucket counts can be summed before computing quantiles, whereas **pre-computed per-Pod quantiles cannot be averaged to produce a valid service quantile**.
 
-## 9. High cardinality: telemetry trở thành nguồn quá tải
+## 9. High Cardinality: When Telemetry Overloads Systems
 
-Cardinality là số lượng time series do các tổ hợp labels tạo ra. Ví dụ 40 services × 6 status classes × 8 revisions × 10 routes cho ra **19.200 tổ hợp** trước khi tính region, source workload, Pod, histogram buckets.
+Cardinality is the number of unique time series formed by label combinations. For instance, 40 services × 6 status classes × 8 revisions × 10 routes yields **19,200 combinations** before adding region, source workload, Pod, or histogram buckets.
 
-Không đặt những giá trị không giới hạn vào metrics labels:
-- Raw URL với user IDs, order IDs và query strings.
-- Trace ID, request ID, session ID, JWT token.
-- Email, IP của từng end user hoặc device fingerprint.
-- Exception message hoặc full stack trace.
-- Tên miền do user cung cấp, nếu cardinality không kiểm soát.
+Never place unbounded values into metric labels:
+- Raw URLs containing user IDs, order IDs, or query strings.
+- Trace IDs, request IDs, session IDs, or JWT tokens.
+- User email addresses, individual client IPs, or device fingerprints.
+- Exception messages or full stack traces.
+- Unbounded user-supplied hostnames.
 
-Ưu tiên **route template, canonical service, bounded operation, response class, environment**. Trace/request ID nên được đặt trong **logs/traces có retention/permission**, không phải Prometheus label per request.
+Prefer **route templates, canonical service names, bounded operation names, response classes, and environments**. Keep trace/request IDs in **access logs and traces governed by retention and RBAC**, not as per-request Prometheus labels.
 
-### 9.1. Histogram nhân số series
+### 9.1. Histograms Multiply Series Counts
 
-Nếu mỗi metric latency có nhiều buckets, một tổ hợp 8 nhãn có thể tạo lượng time series rất lớn. Chỉ bật chiều dữ liệu cần dùng, đặt **cardinality budget**, theo dõi scrape/storage costs và review Telemetry API custom dimensions.
+When each latency metric uses numerous buckets, adding 8 dimensions multiplies total time series dramatically. Enable only necessary dimensions, enforce a **cardinality budget**, monitor scrape/storage costs, and review custom dimensions in Telemetry API configs.
 
-### 9.2. Không đổi khả năng điều tra lấy dữ liệu quá rộng
+### 9.2. Do Not Trade Safety for Ad-Hoc Visibility
 
-Dùng metric để aggregate theo service và logs/traces có privacy controls để phân tích request cụ thể. Nếu cần thêm field tạm thời cho điều tra, áp **time-bound, approved instrumentation** và xóa sau khi hoàn tất.
+Use metrics to aggregate by service and privacy-controlled logs/traces for single-request debugging. If a temporary attribute is needed during an investigation, apply **time-bounded, approved instrumentation** and revert it afterward.
 
-## 10. Proxy access logs và structured events
+## 10. Proxy Access Logs and Structured Events
 
-Một access log hữu ích có thể chứa **timestamp, source/destination workload, route template, method, status, duration, upstream host, response flags, request ID, trace ID** và identity khi được xác minh bởi mTLS/proxy.
+A useful access log may capture **timestamp, source/destination workload, route template, method, status, duration, upstream host, response flags, request ID, trace ID**, plus peer identity when verified by mTLS/proxy state.
 
 ~~~json
 {
@@ -299,27 +299,27 @@ Một access log hữu ích có thể chứa **timestamp, source/destination wor
 }
 ~~~
 
-**Đây là schema minh họa, không phải Envoy/Istio default log.** Peer identity/decision chỉ được xuất từ **verified proxy metadata/policy engine**, không từ header do client gửi. Nếu không có dữ liệu đáng tin, đánh dấu unknown/omit, không tự gán true.
+**This is an illustrative schema, not Envoy/Istio's default log format.** Peer identity and decision fields must come only from **verified proxy metadata or policy engines**, never client-supplied headers. If verified metadata is unavailable, mark unknown or omit rather than setting `true`.
 
-### 10.1. Phân biệt lớp lỗi
+### 10.1. Separating Failure Layers
 
-HTTP 503 có thể do:
-- Ứng dụng thật sự trả 503.
-- Proxy không tìm thấy healthy upstream.
-- Upstream connection reset/refused.
-- TLS handshake hoặc certificate validation fail.
-- Gateway route sai.
-- Proxy timeout/circuit breaking/overload.
+An HTTP 503 may originate from:
+- the application genuinely returning 503;
+- the proxy finding no healthy upstream endpoints;
+- an upstream connection reset or refusal;
+- a TLS handshake or certificate validation failure;
+- a misconfigured gateway route;
+- proxy timeout, circuit breaking, or overload.
 
-Cần xem **response_flags, transport_failure_reason, upstream cluster, logs và app telemetry**. Các mã Envoy flags và tên fields phải đối chiếu version thực tế.
+Inspect **`response_flags`, `transport_failure_reason`, upstream cluster, proxy logs, and app telemetry**. Always map Envoy flags and field names against your running version.
 
-### 10.2. Bảo vệ log
+### 10.2. Protecting Log Contents
 
-Không log mặc định Authorization/Cookie/Set-Cookie headers, access tokens, private keys, raw bodies, signed URLs, full query strings hoặc PII. Dùng **allowlist fields, redaction, encryption, role-based access và retention**. Một số headers/metadata cần được loại bỏ ngay từ nguồn, không chỉ dựa vào dashboard masking.
+Do not log `Authorization`, `Cookie`, `Set-Cookie` headers, access tokens, private keys, raw request bodies, signed URLs, full query strings, or PII by default. Enforce **field allowlists, redaction, encryption, RBAC, and retention limits**. Strip sensitive headers/metadata at the source rather than relying purely on dashboard masking.
 
-## 11. Distributed traces: trace, span, links và thời gian
+## 11. Distributed Traces: Traces, Spans, Links, and Timing
 
-**Trace** gồm các spans liên quan tới một request hoặc transaction. Một span có **trace ID, span ID, parent ID, name/kind, start, duration, attributes, events, status**, và có thể liên kết qua **links** trong trường hợp async/message workflows.
+A **trace** groups spans belonging to one request or transaction. Each span carries **trace ID, span ID, parent ID, name/kind, start time, duration, attributes, events, and status**, and can reference other traces via **span links** in async or messaging workflows.
 
 ~~~text
 Trace POST /v1/orders                        240 ms
@@ -330,143 +330,143 @@ Trace POST /v1/orders                        240 ms
       |-- publish order event                  12 ms
 ~~~
 
-Trace trên **chỉ là minh họa**. Spans có thể chồng lấp hoặc thiếu do async execution, sampling, context loss hoặc collector outages. **Không cộng mọi span durations** để tính end-to-end latency.
+This trace layout is **illustrative**. Spans can overlap in parallel or go missing due to async execution, sampling, lost context headers, or collector outages. **Never sum all span durations** to calculate end-to-end latency.
 
-### 11.1. Trace gãy không luôn là network bypass
+### 11.1. A Broken Trace Is Not Always a Network Bypass
 
-Một span thiếu có thể do:
-- Proxy/app không instrument.
-- Client không forward trace context.
-- Queue không propagate.
-- Sampling ở một hop.
-- Exporter/Collector drops.
-- TLS passthrough/opaque TCP.
-- Khác propagation format.
-- App tạo request mới với trace ID khác.
+Missing spans can result from:
+- an uninstrumented proxy or application;
+- a client or service failing to forward trace context headers;
+- a message queue dropping context metadata;
+- sampling decisions differing at one hop;
+- exporter or Collector drops;
+- TLS passthrough or opaque TCP transport;
+- mismatched propagation header formats;
+- an application initiating a fresh request with a new trace ID.
 
-Cần kiểm tra headers, sampling và pipeline trước khi suy rằng request không qua mesh.
+Inspect headers, sampling rules, and pipeline metrics before assuming traffic bypassed the mesh.
 
-## 12. W3C Trace Context và propagation
+## 12. W3C Trace Context and Propagation
 
-W3C định nghĩa **traceparent** và **tracestate** headers:
+W3C Trace Context defines the **`traceparent`** and **`tracestate`** HTTP headers:
 
 ~~~http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 tracestate: vendor=opaque-state
 ~~~
 
-Trace ID thường là 16 bytes / 32 ký tự hex; parent span ID 8 bytes / 16 ký tự hex. Sampled flag là **gợi ý propagation**, không bảo đảm trace đã được lưu. Dạng header phải tuân chuẩn về độ dài và giá trị hợp lệ.
+The trace ID is 16 bytes (32 hex characters); the parent span ID is 8 bytes (16 hex characters). The sampled flag is a **propagation hint**, not a guarantee that the trace was stored. Headers must conform to valid formatting and length constraints.
 
-### 12.1. Chuỗi propagation
+### 12.1. Propagation Chain
 
-1. Edge nhận hoặc tạo trace context theo trust policy.
-2. Gateway/proxy tạo span khi tracing được bật.
-3. App server SDK extract context, tạo server/application span.
-4. App HTTP client inject context khi gọi downstream.
-5. Destination SDK/proxy nhận context và liên kết child spans.
-6. Spans được export tới Collector theo sampling và retention.
+1. The edge gateway accepts or generates trace context per trust policy.
+2. Gateways/proxies create spans when tracing is enabled.
+3. The application server SDK extracts context and starts a server/application span.
+4. The application HTTP client injects context into outbound downstream calls.
+5. Destination proxies/SDKs receive context and attach child spans.
+6. Spans are exported to the Collector subject to sampling and retention rules.
 
-**Sidecar không tự nối mọi span qua application không propagate context.** Nếu app không giữ header khi gọi downstream, mối quan hệ parent–child có thể đứt.
+**Sidecars cannot automatically stitch spans across an application that drops trace context.** If the app omits incoming trace headers when calling downstream dependencies, parent–child linkage breaks.
 
-### 12.2. Formats và trust
+### 12.2. Formats and Trust Boundaries
 
-Một số tổ chức dùng **B3/Jaeger proprietary propagation** bên cạnh W3C. Migration phải có chiến lược tránh trace fragmentation. **Traceparent không phải xác thực danh tính**: client bên ngoài có thể tự gửi nó. Edge cần kiểm soát correlation identifiers, giới hạn kích thước và tránh **trace poisoning**.
+Some organizations run **B3 or Jaeger propagation** alongside W3C. Migrations require a clear strategy to avoid fragmented traces. **`traceparent` is not authentication**: external clients can craft arbitrary values. Edge proxies must sanitize correlation headers, cap lengths, and prevent **trace poisoning**.
 
 ### 12.3. Baggage
 
-Baggage có thể được truyền xuyên nhiều service và vùng, nên **không đặt JWT, user email, account secret hoặc raw PII** vào đó. Chỉ sử dụng approved bounded attributes và chính sách retention/privacy.
+Baggage propagates across multiple services and regions, so **never place JWTs, user emails, account secrets, or raw PII** inside baggage. Restrict it to approved, bounded attributes governed by privacy and retention policies.
 
-## 13. Sampling: sự đánh đổi giữa chi phí và độ phủ
+## 13. Sampling: Cost vs. Coverage Trade-Offs
 
-Một hệ thống xử lý nhiều request không phải lúc nào cũng lưu được mọi span. **Sampling** giúp giảm chi phí collector/storage nhưng tạo **selection bias**: trace backend không còn là nguồn đếm số request chính xác.
+High-throughput systems cannot always afford storing 100% of spans. **Sampling** reduces collector and storage costs, at the price of **selection bias**: the trace store can no longer serve as an exact request counter.
 
-### 13.1. Head sampling
+### 13.1. Head Sampling
 
-Quyết định lấy mẫu khi request bắt đầu, có thể theo xác suất hoặc incoming sampled flag. Ưu điểm: giảm chi phí ngay từ nguồn. Hạn chế: không biết request sẽ lỗi hoặc chậm khi quyết định.
+Makes the sampling decision at request start, via probability or an incoming sampled flag. Advantage: reduces resource consumption immediately at the source. Limitation: at decision time, the system does not yet know whether the request will fail or become slow.
 
-### 13.2. Tail sampling
+### 13.2. Tail Sampling
 
-Đợi thu thập spans trong một khoảng thời gian, sau đó ưu tiên traces có **error, high latency hoặc operation quan trọng**. Ưu điểm: dễ giữ failure traces. Hạn chế:
-- Tốn memory/CPU/buffer và cần giới hạn thời gian quyết định.
-- Collector phân tán cần cách route tất cả spans thuộc một trace tới cùng decision context.
-- Một trace đến trễ hoặc thiếu spans có thể bị quyết định sai.
-- Không nên đánh đồng tỷ lệ errors trong tail-sampled traces với tỷ lệ errors của toàn bộ requests.
+Buffers spans briefly until a request finishes or times out, keeping traces exhibiting **errors, high latency, or critical operations**. Advantage: captures rare failures effectively. Limitations:
+- Consumes significant memory/CPU/buffers and requires strict decision timeouts.
+- Distributed collectors must route all spans for a trace ID to the same collector instance.
+- Late-arriving or missing spans can distort decisions.
+- Never equate the error proportion inside tail-sampled traces with the overall traffic error rate.
 
-### 13.3. Ví dụ
+### 13.3. Numerical Example
 
-Giả sử 100.000 user requests/phút được head-sample **1%**, số traces kỳ vọng khoảng **1.000/phút** theo xác suất. Không đảm bảo luôn đúng 1.000; đặc biệt không đảm bảo giữ đúng 1% lỗi hiếm.
+Suppose 100,000 user requests/minute undergo **1% head sampling**; the expected trace count is roughly **1,000 traces/minute**. Actual volume fluctuates statistically, and rare failures are not guaranteed to appear at 1%.
 
-Khi cần tính SLO, sử dụng **counter/histogram đo toàn traffic trong phạm vi đã định**, không tính bằng cách đếm sampled traces. Nếu metrics cũng sampled hoặc mất scrape, ghi rõ sai lệch và theo dõi data completeness.
+When computing SLOs, use **full-traffic counters and histograms**, never sampled trace counts. If metrics themselves undergo sampling or scrape loss, document the gap and monitor data completeness.
 
-### 13.4. Quy tắc triển khai
+### 13.4. Implementation Rules
 
-1. Định nghĩa ngân sách spans/second, bytes/second và lưu trữ theo service.
-2. Giữ cấu hình sampling của source SDK, gateway, sidecar và Collector nhất quán.
-3. Theo dõi queue occupancy, exporter failures và spans dropped.
-4. Ưu tiên slow/error traces trong điều kiện chi phí cho phép.
-5. Ghi nhận sampling policy version và thời gian áp dụng.
-6. Kiểm thử trace continuity khi workload scale hoặc collector failover.
-7. Tránh dùng PII/secret làm điều kiện sampling.
-8. Có emergency sampling increase **theo scope và thời hạn**, không bật 100% trên toàn mesh mặc định.
+1. Define spans/second, bytes/second, and storage budgets per service.
+2. Align sampling configurations across SDKs, gateways, sidecars, and Collectors.
+3. Monitor queue occupancy, exporter errors, and dropped spans.
+4. Favor error/slow traces within cost limits.
+5. Record sampling policy version and effective timestamps.
+6. Test trace continuity across workload autoscaling and collector failovers.
+7. Never drive sampling rules directly off PII or secrets.
+8. Keep emergency sampling boosts **scoped and time-bounded**, never enabling 100% mesh-wide tracing indiscriminately.
 
-## 14. Quan sát mTLS: xác thực kết nối không đồng nghĩa quyền nghiệp vụ
+## 14. Observing mTLS: Connection Auth ≠ Business Authorization
 
-**mTLS** xác thực cả hai đầu một kết nối TLS khi cấu hình đúng. Trong mesh, proxy thường dùng workload identity/chứng chỉ ngắn hạn; peer identity có thể dựa trên SPIFFE-format principal hoặc cách định danh tương đương do control plane cấp.
+**mTLS** authenticates both endpoints of a TLS connection when properly configured. Inside a mesh, proxies use short-lived workload certificates; peer identities often use SPIFFE principals or control-plane-issued equivalents.
 
-### 14.1. Mục tiêu quan sát
+### 14.1. Observation Goals
 
-- Request đã dùng **plaintext, TLS một chiều hay mTLS** ở hop đang đo?
-- Peer identity thật sự **được TLS stack xác minh** là gì?
-- Chứng chỉ còn hạn, phù hợp trust bundle, SAN và security domain không?
-- Có handshake failures hoặc identity mismatch tăng sau deploy không?
-- Policy áp **STRICT/PERMISSIVE/DISABLE** hay chế độ tương đương theo mesh version/scope?
-- Traffic có bị bypass qua một đường không tham gia mTLS không?
-- Proxy destination nào đang dùng trust bundle/cert cũ?
+- Did the hop use **plaintext, one-way TLS, or mTLS**?
+- Which peer identity was **actually verified by the TLS stack**?
+- Are certificates valid against the trust bundle, expiration window, SAN, and security domain?
+- Did handshake failures or identity mismatches rise after a deployment?
+- Is policy enforcing **STRICT, PERMISSIVE, or DISABLE** (or the mesh's equivalent mode per scope)?
+- Is any traffic bypassing mTLS over unintercepted paths?
+- Are any destination proxies still holding stale trust bundles or certs?
 
-### 14.2. Bốn câu hỏi khác nhau
+### 14.2. Four Distinct Questions
 
-| Câu hỏi | Tín hiệu | Điều chưa thể kết luận |
+| Question | Signal | What Cannot Yet Be Concluded |
 |---|---|---|
-| Có kết nối TCP? | Flow logs, TCP connection counters | Có TLS, đúng peer |
-| TLS handshake thành công? | Proxy TLS/transport logs và connection stats | Client có quyền gọi API |
-| Peer mTLS identity được xác minh? | Verified peer principal/cert metadata | Được phép đọc object cụ thể |
-| Request được authorization cho phép? | Mesh authz decision, app authz audit | Không có lỗ hổng logic sâu trong app |
+| Is there TCP connectivity? | Flow logs, TCP connection counters | Whether TLS is used or which peer connected |
+| Did the TLS handshake succeed? | Proxy TLS/transport logs and connection stats | Whether the client is authorized for the API |
+| Was peer mTLS identity verified? | Verified peer principal / cert metadata | Whether the caller can read a specific resource |
+| Was the request authorized? | Mesh authz decision, app authz audit | Absence of deeper application logic flaws |
 
-**mTLS success không tự cấp quyền**. Peer identity có thể hợp lệ mà không có quyền gọi một route hoặc dữ liệu tenant khác. Đây là lý do phải kết hợp mesh AuthorizationPolicy và application-level authorization.
+**mTLS success does not grant API authorization.** A cryptographically valid peer may still lack permission for a given route or tenant's records. That is why mesh `AuthorizationPolicy` and application authorization must work together.
 
-### 14.3. Nguồn telemetry đáng tin
+### 14.3. Trusted Telemetry Sources
 
-Chỉ đánh dấu mTLS verified khi thông tin đến từ **TLS peer state/proxy metadata** hoặc telemetry đã được engine tạo sau xác minh. **Không** đọc header tùy ý như X-Peer-Identity từ request bên ngoài rồi coi là danh tính đã kiểm chứng.
+Only treat mTLS as verified when reported by **TLS peer state / proxy metadata** or post-verification policy engine telemetry. **Never** trust arbitrary incoming headers like `X-Peer-Identity` from external callers as verified identity.
 
-Một số metric có nhãn loại transport security, nhưng:
-- Nhãn có thể không tồn tại hoặc đổi theo version.
-- Nhãn theo hop không nói gì về hop khác.
-- Có thể chỉ phản ánh requests proxy thấy, không toàn traffic.
-- Một kết nối inbound tới gateway và outbound từ gateway có các TLS contexts khác nhau.
+Some metrics include a transport-security label, but note:
+- Labels may be absent or change across versions.
+- One hop's label says nothing about other hops.
+- Metrics cover only proxy-observed paths, not bypasses.
+- Gateway inbound TLS and gateway outbound mTLS operate in separate TLS contexts.
 
-## 15. Identity và policy: nhận diện nguồn/đích theo workload
+## 15. Identity and Policy: Attributing Workloads
 
-Service mesh có thể gắn request với **service account, namespace, workload, principal/trust domain**, trong khi người dùng cuối thường được xác thực qua ứng dụng/API gateway.
+A service mesh binds requests to **service accounts, namespaces, workloads, and principals/trust domains**, whereas end users are typically authenticated by an application or API gateway.
 
-### 15.1. Tách bốn danh tính
+### 15.1. Separating Four Identities
 
-- **Network identity:** source IP/port, chịu NAT/overlay và IP reuse.
-- **Transport identity:** mTLS certificate identity do peer verification xác nhận.
-- **Workload identity:** Kubernetes service account/SPIFFE principal hoặc provider identity.
-- **End-user identity:** user subject, session, organization/tenant, xác thực bằng IdP/JWT/cookie ở lớp phù hợp.
+- **Network identity:** source IP/port, subject to NAT, overlays, and IP reuse.
+- **Transport identity:** mTLS certificate identity proven during peer handshake.
+- **Workload identity:** Kubernetes ServiceAccount / SPIFFE principal or cloud IAM identity.
+- **End-user identity:** user subject, session, organization/tenant authenticated via IdP/JWT/cookies at the proper layer.
 
-Một Pod có identity hợp lệ nhưng bị chiếm vẫn có thể gửi requests dưới identity đó. Identity cho phép **attribution và policy** nhưng không bảo đảm workload luôn lành mạnh; cần runtime/supply chain controls và least privilege.
+A compromised Pod with a valid workload certificate can still emit requests under that identity. Identity supports **attribution and policy enforcement**, not proof of workload integrity—runtime and supply-chain controls plus least privilege remain essential.
 
-### 15.2. Quan sát policy decision
+### 15.2. Observing Policy Decisions
 
-Một policy engine có thể quyết định:
-- **ALLOW:** peer phù hợp role/namespace/path/method.
-- **DENY:** sai peer, thiếu quyền, explicit deny hoặc default deny.
-- **UNKNOWN/NOT_EVALUATED:** traffic không đi qua điểm enforce hoặc telemetry không ghi được outcome.
+A policy engine typically emits outcomes such as:
+- **ALLOW:** peer matches allowed role/namespace/path/method.
+- **DENY:** disallowed peer, missing privilege, explicit deny, or default deny.
+- **UNKNOWN/NOT_EVALUATED:** traffic bypassed the enforcement point or audit telemetry failed to record.
 
-Cần phân biệt **mesh L4/L7 deny** với **gateway 401/403** và **application 403**. Mỗi lớp quyết định dựa trên dữ liệu và trust boundary khác nhau.
+Distinguish **mesh L4/L7 denies** from **gateway 401/403** and **application 403** responses—each enforces against different evidence and trust boundaries.
 
-### 15.3. Mẫu event quyết định an ninh
+### 15.3. Sample Security Decision Event
 
 ~~~json
 {
@@ -483,109 +483,109 @@ Cần phân biệt **mesh L4/L7 deny** với **gateway 401/403** và **applicati
 }
 ~~~
 
-Đây là **schema khái niệm do nhóm vận hành tự thiết kế**; không phải JSON native mặc định của Istio AuthorizationPolicy/Envoy. Chỉ tạo fields có evidence từ engine. Không tự suy policy quyết định DENY vì thấy HTTP 403 trong app log.
+This is an **illustrative operational schema**, not Istio AuthorizationPolicy/Envoy's native default JSON. Populate fields strictly from verified engine telemetry; never assume HTTP 403 in an app log means the mesh policy engine denied the call.
 
-## 16. TLS lỗi ở đâu: handshake, identity và proxy route?
+## 16. Where Did TLS Fail: Handshake, Identity, or Proxy Route?
 
-Có những trường hợp request **không có HTTP span/status** vì kết nối thất bại trước L7. Tín hiệu cần thiết có thể nằm ở **proxy transport logs, TLS counters, SDS/cert state và network flow logs**.
+Requests failing prior to L7 produce **no HTTP spans or HTTP status codes**. Clues reside in **proxy transport logs, TLS counters, SDS/cert metrics, and network flow logs**.
 
-| Dấu hiệu | Nguyên nhân có thể | Cần đối chiếu |
+| Symptom | Possible Cause | Where to Cross-Check |
 |---|---|---|
-| TCP connection refused | Upstream listener/endpoint không mở | Route, Service endpoints, container port |
-| TLS handshake failure | Cert/trust/ALPN/SNI/mTLS policy sai | Proxy TLS errors, cert validity, SAN |
-| Peer cert expired | Rotation/clock/cert distribution lỗi | CA/SDS and node clock metrics |
-| Certificate unknown CA | Trust bundle không đồng bộ | Control-plane rollout, roots |
-| Identity mismatch | Client và server kỳ vọng principal khác | Verified SAN, trust domain, policy |
-| Plaintext tới STRICT mTLS endpoint | Caller không có mesh mTLS phù hợp | PeerAuthentication/security config |
-| 503 từ proxy | No healthy upstream, TLS/route/connect failure | Response flags + upstream failure reason |
-| HTTP 403 sau TLS OK | Mesh/gateway/app authz | Policy/audit logs theo từng layer |
+| TCP connection refused | Upstream listener/endpoint closed | Routes, Service endpoints, container ports |
+| TLS handshake failure | Bad cert/trust/ALPN/SNI/mTLS mode | Proxy TLS errors, cert validity, SANs |
+| Peer cert expired | Broken rotation, clock skew, or secret sync | CA/SDS and node clock metrics |
+| Certificate unknown CA | Out-of-sync trust bundle | Control-plane rollout, root anchors |
+| Identity mismatch | Client/server principal expectations diverge | Verified SAN, trust domain, policy |
+| Plaintext sent to STRICT mTLS endpoint | Caller lacks mesh mTLS sidecar/config | PeerAuthentication / security policies |
+| 503 from proxy | No healthy upstream, TLS/route/connect error | Response flags + transport failure reason |
+| HTTP 403 after valid TLS | Mesh/gateway/app authorization deny | Layer-specific policy/audit logs |
 
-**Tránh chữa mTLS handshake fail bằng cách tắt certificate verification hoặc chuyển mesh thành PERMISSIVE toàn cụm**. Tìm đúng phiên bản cấu hình, issuer, trust roots, thời gian và identity mismatch.
+**Never resolve mTLS handshake failures by disabling certificate verification or switching the whole cluster to PERMISSIVE mode.** Inspect config revisions, issuers, trust roots, system clocks, and identity expectations.
 
-### 16.1. Chứng chỉ và control plane
+### 16.1. Certificates and Control Plane Signals
 
-Theo dõi:
-- Expiration window của workload certificates.
-- Rotation successes/failures và SDS secret delivery.
-- Control-plane xDS/SDS connection health.
-- Trust bundle version đồng nhất giữa regions/clusters.
-- Proxy version skew trong rollout.
-- CA availability và renewal policy.
+Track:
+- remaining validity windows of workload certificates;
+- rotation success/failure rates and SDS secret delivery;
+- control-plane xDS/SDS stream health;
+- trust bundle version consistency across regions/clusters;
+- proxy version skew during upgrades;
+- CA availability and renewal policies.
 
-Không đưa **private keys hoặc nội dung certificates có dữ liệu nhạy cảm** lên dashboard công khai. Có thể hiển thị ngày hết hạn, issuer/trust domain đã tổng hợp và trạng thái rotation.
+Never display **private keys or sensitive raw certificate contents** on shared dashboards. Display expiration timestamps, aggregated issuer/trust domain metadata, and rotation status.
 
-## 17. HTTP, HTTP/2, gRPC và opaque TCP
+## 17. HTTP, HTTP/2, gRPC, and Opaque TCP
 
-Mục tiêu quan sát khác nhau theo giao thức.
+Observability needs vary across protocols.
 
 ### 17.1. HTTP
 
-HTTP proxy thường thấy method, normalized route, status code, bytes và duration nếu traffic được giải mã ở đúng hop. Tuy nhiên:
-- POST không mặc định là mutation nguy hiểm, GET cũng có thể vi phạm semantics.
-- HTTP 200 không chứng minh transaction business thành công.
-- 4xx có thể là client lỗi hoặc authorization deny có chủ đích.
-- HTTP 499 hoặc mã vendor-specific cho client disconnect phải được hiểu theo sản phẩm.
+L7 proxies normally see method, normalized route, status code, byte counts, and duration when traffic is terminated/inspected at that hop. Keep in mind:
+- `POST` is not automatically destructive, and `GET` is not guaranteed safe if misused.
+- HTTP 200 does not guarantee business transaction completion.
+- 4xx can represent client mistakes or deliberate authorization denials.
+- HTTP 499 or vendor-specific client-disconnect codes must be interpreted per proxy implementation.
 
 ### 17.2. gRPC
 
-Một gRPC request có thể dùng HTTP/2 và nhận **HTTP status 200** trong khi **grpc-status** biểu thị application error. Ví dụ:
-- grpc-status=0: OK.
-- grpc-status=14: UNAVAILABLE.
-- grpc-status=4: DEADLINE_EXCEEDED.
-- grpc-status=7: PERMISSION_DENIED.
+A gRPC call runs over HTTP/2 and can return **HTTP status 200** even while **`grpc-status`** signals an application failure, such as:
+- `grpc-status=0`: `OK`.
+- `grpc-status=14`: `UNAVAILABLE`.
+- `grpc-status=4`: `DEADLINE_EXCEEDED`.
+- `grpc-status=7`: `PERMISSION_DENIED`.
 
-Không định nghĩa gRPC error ratio bằng cách chỉ nhìn **HTTP 5xx**. Cần metric/trailer hoặc instrumentation ghi gRPC method/status trong phạm vi mà proxy/backend hỗ trợ.
+Never measure gRPC error ratios solely via **HTTP 5xx**. Use gRPC metrics, trailer telemetry, or SDK instrumentation where supported by your proxy/backend.
 
-### 17.3. TCP và TLS passthrough
+### 17.3. TCP and TLS Passthrough
 
-Với opaque TCP hoặc TLS passthrough, proxy có thể chỉ thấy:
-- Source/destination, connect attempts.
-- Bytes, TCP resets, connection durations.
-- Peer TLS metadata nếu proxy thực sự là endpoint của kết nối TLS tương ứng.
-- Một số protocol stats nếu có filter cụ thể.
+With opaque TCP or TLS passthrough, proxies typically observe only:
+- source/destination endpoints and connection attempts;
+- bytes transferred, TCP resets, and connection durations;
+- peer TLS metadata only when the proxy actually terminates/initiates that TLS hop;
+- limited protocol stats if protocol-specific filters exist.
 
-Không tự có **HTTP route, header, gRPC code hoặc request count L7** khi payload không được giải mã. Cần instrumentation của application, database hoặc một L7 gateway được phê duyệt.
+You do not automatically get **HTTP routes, headers, gRPC codes, or L7 request counts** when payloads remain encrypted end-to-end. Rely on application/database instrumentation or an approved L7 gateway.
 
-### 17.4. HTTP/3, QUIC và UDP
+### 17.4. HTTP/3, QUIC, and UDP
 
-Một số đường HTTP/3/QUIC dùng UDP và có telemetry khác HTTP/2/TCP sidecar. Nếu mesh/CNI/egress policy chỉ quan sát TCP, có nguy cơ điểm mù. Đối chiếu **protocol negotiation, gateway configuration và network path** trước khi kết luận coverage tương đương.
+HTTP/3/QUIC uses UDP and differs telemetrically from HTTP/2/TCP sidecars. If mesh/CNI/egress observability monitors only TCP, blind spots arise. Inspect **protocol negotiation, gateway listeners, and network paths** before claiming equivalent coverage.
 
-## 18. Retries, timeouts và circuit breaking gây sai lệch số liệu
+## 18. How Retries, Timeouts, and Circuit Breaking Distort Metrics
 
-Một user request thường không tương đương một upstream attempt.
+A single user request does not always correspond to one upstream attempt.
 
-### 18.1. Retry amplification
+### 18.1. Retry Amplification
 
-Giả định một gateway nhận 100 user requests tới Orders; mỗi request Orders gọi Inventory. Nếu 20 request cần retry hai lần trước khi hoàn tất, Inventory có thể nhận **140 attempts** dù gateway chỉ thấy 100 user requests (nếu "retry hai lần" nghĩa tối đa hai attempts bổ sung).
+Suppose a gateway handles 100 user requests to Orders, and each Orders request calls Inventory. If 20 calls trigger two extra retry attempts before succeeding, Inventory observes **140 attempts** while the gateway records 100 user requests:
 
 \[
 100 + 20 \times 2 = 140 \text{ attempts}
 \]
 
-Điểm đo **gateway success** và **destination inbound attempts** phản ánh hai sự thật khác nhau. Có thể thấy Inventory 5xx tăng trong khi gateway vẫn trả 200 sau retry. Nếu chỉ nhìn gateway, rủi ro upstream overload bị che.
+**Gateway success** and **destination inbound attempts** measure two distinct realities. Inventory 5xx rates can climb sharply while the gateway still returns 200 after retries—hiding downstream overload if you only watch ingress metrics.
 
-### 18.2. Các tín hiệu cần correlate
+### 18.2. Signals to Correlate
 
-- **Retry count** và retry reasons theo source upstream cluster.
-- **Per-attempt latency** và total request duration.
-- **Connect timeout, per-try timeout và overall deadline**.
-- **Circuit breaker overflow** và pending request queue.
-- **Upstream reset/rejected connections**.
-- **Outlier detection/ejection**, healthy endpoint count.
-- **Client cancellation** sau khi upstream vẫn đang xử lý.
-- **Idempotency**: một POST không idempotent có thể gây tác dụng lặp khi retry sai.
+- **Retry counts** and retry triggers per upstream cluster.
+- **Per-attempt latency** vs. total request duration.
+- **Connect timeouts, per-try timeouts, and overall deadlines**.
+- **Circuit breaker overflows** and pending request queues.
+- **Upstream connection resets and rejections**.
+- **Outlier detection/ejections** and healthy endpoint counts.
+- **Client cancellations** occurring while upstream continues executing.
+- **Idempotency:** retrying a non-idempotent `POST` carelessly can duplicate state mutations.
 
-### 18.3. Hedging và race requests
+### 18.3. Hedging and Race Requests
 
-Một số hệ thống gửi nhiều attempts song song để giảm latency; các spans có thể **overlap**. Không tổng các span durations để kết luận số giây user chờ. Theo dõi extra traffic/cost và bảo đảm nghiệp vụ idempotent hoặc có deduplication.
+Some architectures fire parallel speculative requests to reduce tail latency; their spans **overlap** in time. Never sum span durations to report user-perceived wait time. Track extra load/cost and guarantee idempotency or deduplication.
 
-### 18.4. Timeouts không có HTTP response
+### 18.4. Timeouts Without an HTTP Response
 
-Nếu kết nối bị reset trước khi có response, application metrics chỉ đếm completed requests có thể bỏ sót. Proxy transport telemetry và client-side failures cần được xem để có error SLI đúng.
+If a connection resets before an HTTP response starts, app metrics counting only completed responses may miss the outage. Correlate proxy transport telemetry and client-side error signals for an accurate error SLI.
 
-## 19. Ingress, egress và ranh giới giữa các mesh
+## 19. Ingress, Egress, and Cross-Mesh Boundaries
 
-Một service mesh có thể gồm nhiều cluster, VM workloads và egress gateways. Cùng một request có thể đổi identity/route và đi qua TLS termination ở các boundaries.
+A service mesh deployment may span clusters, VM workloads, and egress gateways, shifting identities, routes, and TLS termination points along a single request path.
 
 ~~~mermaid
 flowchart LR
@@ -597,62 +597,62 @@ flowchart LR
     G -.Edge telemetry.-> OBS[Observability]
     S -.Mesh telemetry.-> OBS
     E -.Egress decision.-> OBS
-    P -.Không mặc định instrument.-> OBS
+    P -.Not instrumented by default.-> OBS
 ~~~
 
-### 19.1. Identity và trace tại ingress
+### 19.1. Identity and Traces at Ingress
 
-Client public có thể gửi traceparent/request ID do họ chọn. Ingress nên:
-- Áp trust/validation rules để không nhầm externally supplied IDs với authenticated identity.
-- Ghi trace ID được chuẩn hóa, correlation ID nội bộ.
-- Không chấp nhận X-Forwarded-For/X-User do client tự gửi khi không có trusted proxy chain.
-- Ghi TLS termination hop và upstream mTLS hop riêng.
-- Giới hạn trace headers/baggage để tránh abuse.
+External clients can submit arbitrary `traceparent` or request ID headers. Ingress gateways should:
+- apply validation/trust rules so externally supplied IDs are never confused with authenticated identities;
+- record normalized trace IDs and internal correlation IDs;
+- reject untrusted `X-Forwarded-For` / `X-User` headers unless traversing a verified trusted proxy chain;
+- separate edge TLS termination telemetry from upstream mTLS telemetry;
+- cap trace header/baggage sizes to mitigate abuse.
 
-### 19.2. Egress gateway
+### 19.2. Egress Gateways
 
-Egress telemetry hữu ích cho:
-- Xác định service nào gọi đối tác nào.
-- Phân tích HTTP/CONNECT/TLS outcomes.
-- Nhận diện denied outbound attempts và destination drift.
-- Quan sát latency và rate limits từ provider.
-- Kiểm tra direct-egress bypass bằng flow logs ngoài gateway.
+Egress telemetry helps:
+- identify which internal services call which external partners;
+- inspect HTTP/CONNECT/TLS outcomes;
+- spot denied outbound attempts and destination drift;
+- observe external provider latency and rate limits;
+- detect direct-egress bypasses by cross-checking flow logs outside the gateway.
 
-**Ghi traffic tại gateway không chứng minh mọi egress buộc phải đi gateway**. Cần NetworkPolicy/CNI/cloud firewall và negative tests.
+**Seeing traffic at an egress gateway does not prove all egress uses the gateway.** Enforce NetworkPolicy, CNI/cloud firewalls, and run negative tests.
 
-### 19.3. Multi-cluster và trust domain
+### 19.3. Multi-Cluster and Trust Domains
 
-Trace có thể trải qua nhiều clusters với **service identities/trust domains, certificates và sampling policies** khác nhau. Theo dõi trace continuity, policy parity và cross-region data movement; không gửi PII xuyên vùng chỉ vì trace context tự propagate.
+Traces can cross clusters running distinct **workload identities/trust domains, certificates, and sampling policies**. Verify trace continuity, policy parity, and cross-region data transfers; avoid leaking PII across regions simply because trace context propagates automatically.
 
-## 20. Ambient datapath: tránh suy diễn L7 từ L4
+## 20. Ambient Datapath: Never Infer L7 Signals from L4
 
-Một số kiến trúc mesh hỗ trợ **ambient** để giảm số sidecars. Các thành phần L4 và L7 có mục đích khác:
+Ambient mesh architectures decouple L4 and L7 layers for different purposes:
 
-- **L4 secure datapath** có thể ghi connection/bytes, workload identity và transport-level outcomes theo feature.
-- **Waypoint/L7 proxy** có thể ghi HTTP/gRPC request metrics, authz decisions và spans cho traffic thực sự đi qua.
-- **Ingress/egress gateway** có telemetry riêng theo request/connection.
+- **L4 secure datapath** records connection/byte metrics, workload identity, and transport outcomes where supported.
+- **Waypoint/L7 proxies** emit HTTP/gRPC metrics, authorization decisions, and L7 spans strictly for traffic passing through them.
+- **Ingress/egress gateways** emit boundary-specific request/connection telemetry.
 
-### 20.1. Lỗi phổ biến
+### 20.1. Common Misconfiguration
 
-Nếu một namespace chỉ dùng L4 datapath mà dashboard lại kỳ vọng **HTTP p95 latency theo route**, timeseries có thể vắng mặt. Không suy là lỗi exporter nếu kiến trúc **không có L7 processing point**.
+If a namespace runs only the L4 datapath while a dashboard queries **HTTP p95 latency per route**, those series will simply be empty. Do not assume an exporter failed when **no L7 proxy sits in the path**.
 
-### 20.2. Một policy L7 không đi qua waypoint
+### 20.2. L7 Policies Bypassing the Waypoint
 
-Trong những hệ thống dùng waypoint cho L7 authorization, phải xác minh traffic scope/routing thực sự đi qua waypoint. Một request đi một đường khác có thể không được L7 decision đó quan sát hay thực thi. **Telemetry coverage và policy enforcement placement cần được review cùng nhau.**
+In waypoint-based L7 authorization, confirm traffic scopes actually traverse the waypoint. Flows taking another path escape both L7 enforcement and L7 telemetry. **Telemetry coverage and enforcement placement must be audited together.**
 
-### 20.3. Sidecar vs ambient reporting khác nhau
+### 20.3. Sidecar vs. Ambient Reporting Differences
 
-Một dashboard được xây cho sidecar metrics có thể không tương thích ambient L4 metrics hoặc nhãn workloads mới. Khi chuyển chế độ:
-1. Xác định canonical SLI point trước/sau.
-2. So sánh request counts, HTTP vs TCP signals.
-3. Tạo test set với trace/log expectations riêng.
-4. Kiểm tra waypoint enrollment và service routing.
-5. Chuẩn hóa labels/identity migration.
-6. Theo dõi false telemetry gaps khi rollout từng namespace.
+Dashboards built for sidecar metrics may break against ambient L4 metrics or changed workload labels. During transitions:
+1. Redefine canonical SLI measurement points before and after migration.
+2. Reconcile request counts and HTTP vs. TCP signals.
+3. Build test cases checking expected trace/log outputs per mode.
+4. Verify waypoint enrollment and service routing.
+5. Standardize label and identity migrations.
+6. Monitor for false telemetry gaps while migrating namespace by namespace.
 
-## 21. Kiến trúc OpenTelemetry pipeline
+## 21. OpenTelemetry Pipeline Architecture
 
-**OpenTelemetry (OTel)** cung cấp API/SDK, Collector và conventions giúp xử lý signals từ applications và một số proxy/exporter. Một pipeline thường có **receivers → processors → exporters**, có thể có agent Collector gần source và gateway Collector để tập trung governance.
+**OpenTelemetry (OTel)** provides SDKs, Collectors, and semantic conventions to process signals from applications and compatible proxies/exporters. Pipelines typically flow **receivers → processors → exporters**, combining local agent Collectors near sources with gateway Collectors for centralized governance.
 
 ~~~mermaid
 flowchart LR
@@ -665,23 +665,23 @@ flowchart LR
     GC -.Self metrics and alerts.-> SOC[Telemetry operations]
 ~~~
 
-Đối với **metrics từ Envoy/Istio**, Prometheus có thể scrape trực tiếp targets thay vì OTel receive push. Vì vậy sơ đồ mô tả kiến trúc tùy chọn, không có một chuẩn routing áp cho tất cả deployments.
+For **Envoy/Istio metrics**, Prometheus often scrapes endpoints directly rather than pushing through OTel receivers. Thus the diagram depicts an optional architecture rather than a mandatory topology for every deployment.
 
-### 21.1. Những chức năng pipeline
+### 21.1. Pipeline Roles
 
-| Thành phần | Nhiệm vụ | Rủi ro |
+| Component | Responsibility | Risk |
 |---|---|---|
-| **Receiver** | Nhận OTLP/Prometheus/log sources | Endpoint public/tráo danh nếu không auth |
-| **Processor** | Batch, memory limit, filter, transform, sampling | Drop data hoặc làm sai semantic labels |
-| **Exporter** | Gửi tới backend | Queue backlog, network/TLS failure |
-| **Collector agent** | Thu cục bộ theo node/Pod | Node resource usage, privilege |
-| **Collector gateway** | Central policy/cross-cluster ingest | Single bottleneck/failure domain |
-| **Storage/query backend** | Lưu/truy vấn telemetry | Chi phí, retention và access control |
+| **Receiver** | Ingests OTLP, Prometheus, or log streams | Exposed/spoofed endpoints if unauthenticated |
+| **Processor** | Batching, memory limits, filtering, redaction, sampling | Dropping data or corrupting semantic labels |
+| **Exporter** | Forwards data to backends | Queue backlogs, network/TLS errors |
+| **Collector agent** | Local per-node/Pod collection | Node CPU/memory consumption, host privilege |
+| **Collector gateway** | Central policy/cross-cluster ingestion | Single bottleneck or failure domain |
+| **Storage/query backend** | Long-term persistence and querying | Cost, retention compliance, access control |
 
-### 21.2. Một bản pseudopolicy cho pipeline
+### 21.2. Pipeline Pseudopolicy Example
 
 ~~~yaml
-# Pseudopolicy; KHÔNG phải cấu hình OpenTelemetry Collector hoàn chỉnh.
+# Pseudopolicy; NOT a runnable OpenTelemetry Collector configuration.
 telemetry_pipeline:
   source: approved-mesh-proxies-and-application-sdks
   transport: authenticated-otlp-with-tls
@@ -704,37 +704,37 @@ telemetry_pipeline:
     alert_on: [received-vs-exported-gap, dropped-data, queue-overflow, auth-failure]
 ~~~
 
-Một **Collector production config** phải tuân schema receivers/processors/exporters chính xác theo release và các components đã được build vào distribution. Không paste pseudopolicy để vận hành trực tiếp.
+A **production Collector config** must match the exact receiver/processor/exporter schemas supported by your Collector distribution and release. Never deploy pseudopolicy directly.
 
-### 21.3. Không cho telemetry pipeline quyền quá rộng
+### 21.3. Restrict Privileges on the Telemetry Pipeline
 
-Collector có thể nhận/request metadata và đôi khi thấy dữ liệu nhạy cảm. Bảo vệ:
-- TLS/mTLS hoặc machine auth giữa agents/collectors/backends.
-- NetworkPolicy chỉ cho đúng source/destination ports.
-- Workload identities và read-only RBAC khi phù hợp.
-- Không mount cluster-wide secrets nếu không cần.
-- Encrypt in transit/at rest, audit access và retention.
-- Hạn chế user truy vấn cross-tenant logs/traces.
-- Giảm hoặc xóa dữ liệu nhạy cảm **trước khi export** nếu có thể.
+Collectors process request metadata and occasionally encounter sensitive payloads. Harden them with:
+- TLS/mTLS or machine authentication across agents, collectors, and backends;
+- NetworkPolicy limiting traffic strictly to required ports and peers;
+- dedicated workload identities and read-only RBAC where applicable;
+- no cluster-wide secret mounts unless strictly needed;
+- encryption in transit and at rest, access auditing, and enforced retention;
+- tenant isolation preventing cross-tenant log/trace queries;
+- **pre-export redaction** or stripping of sensitive attributes whenever possible.
 
-## 22. Istio/Envoy Telemetry: cách cấu hình về mặt ý tưởng
+## 22. Istio/Envoy Telemetry: Conceptual Configuration
 
-Một mesh deployment có thể bật/tùy chỉnh **metrics, access logging, tracing** thông qua Istio Telemetry API, mesh config hoặc thành phần tương đương. Tùy version, cấu hình có selectors, provider, sampling, dimensions và inheritance.
+Meshes typically configure **metrics, access logging, and tracing** via APIs such as Istio's Telemetry API, mesh config, or vendor equivalents—supporting selectors, providers, sampling percentages, custom dimensions, and hierarchical inheritance depending on version.
 
-### 22.1. Vì sao không dùng một setting toàn mesh tùy tiện?
+### 22.1. Why Avoid Arbitrary Mesh-Wide Settings?
 
-Một thay đổi mesh-wide có thể:
-- Bật access logs cho hàng triệu requests và gây cost spike.
-- Ghi raw paths có PII nếu format chưa redacted.
-- Tạo metric labels unbounded.
-- Tăng CPU/latency proxy và collector.
-- Thay sampling làm mất trace continuity.
-- Tạo log volume bất ngờ khi service mesh retry nhiều lần.
+A hasty mesh-wide change can:
+- turn on access logging across millions of requests and trigger massive cost spikes;
+- record raw URLs containing PII if log formatting lacks redaction;
+- spawn unbounded metric labels;
+- consume excessive CPU/latency across every proxy and collector;
+- change sampling behavior and fracture traces;
+- multiply log volume during retry storms.
 
-### 22.2. Mẫu logic áp dụng theo scope
+### 22.2. Scoped Logical Example
 
 ~~~yaml
-# Pseudopolicy; chỉ mô tả ý định, không phải Istio Telemetry CRD hợp lệ.
+# Pseudopolicy; illustrates intent only, NOT a valid Istio Telemetry CRD.
 telemetry_policy:
   namespace: orders-prod
   workload_selector:
@@ -756,206 +756,206 @@ telemetry_policy:
     rollback: previous-tested-config
 ~~~
 
-Phải chuyển schema ý tưởng thành **Istio Telemetry API hoặc Envoy config thật đúng version**, có canary và verify metrics/logs/traces output; không tự thêm labels hay bật mọi request headers.
+Translate conceptual schemas into **version-accurate Istio Telemetry API or Envoy configuration**, validate in canary, and inspect actual outputs rather than adding unbounded labels or dumping all request headers.
 
-### 22.3. Telemetry provider health
+### 22.3. Telemetry Provider Health
 
-Cần theo dõi:
-- Proxy config sync và telemetry provider resolution.
-- Tracing exporter health và access log sink errors.
-- Prometheus targets/up, sample age, scrape duration.
-- Collector received/exported/dropped counts.
-- Backend ingestion errors và storage/query availability.
+Monitor:
+- proxy config sync and telemetry provider resolution;
+- tracing exporter health and access-log sink errors;
+- Prometheus target `up` states, sample age, and scrape durations;
+- Collector received, exported, and dropped counts;
+- backend ingestion errors and storage/query availability.
 
-Một dashboard thiếu metrics có thể do **scrape/collector/config vấn đề**, không chứng minh service không còn request.
+An empty dashboard may reflect a **scrape, collector, or configuration failure** rather than idle applications.
 
-## 23. Correlation: ghép metrics, logs, traces theo sự kiện
+## 23. Correlation: Combining Metrics, Logs, and Traces During Incidents
 
-Ví dụ một cảnh báo p99 tăng ở Orders API:
+Consider a p99 latency spike alert on Orders API:
 
-1. **Metrics:** chọn window, service, revision và route template có latency tăng.
-2. **Exemplars/trace links** nếu có: mở trace đại diện có thời gian đúng.
-3. **Distributed trace:** xác định chặng Inventory hay DB lâu nhất.
-4. **Proxy logs:** xác nhận retry, upstream reset, 503 local reply, mTLS/authz outcome.
-5. **Application logs:** liên kết trace ID để tìm business error và DB query class.
-6. **CNI/cloud flow logs:** kiểm tra network path/NAT/packet loss khi cần.
-7. **Control-plane audit:** kiểm tra gần đó có deploy/policy/cert/route changes hay không.
-8. **SLO:** xem ảnh hưởng tới user-facing request success/latency, không chỉ internal metric.
+1. **Metrics:** isolate the time window, service, revision, and route template showing elevated latency.
+2. **Exemplars/trace links** (if enabled): jump to representative traces inside that latency bucket and timeframe.
+3. **Distributed trace:** identify whether Inventory or Database accounted for the slowdown.
+4. **Proxy logs:** check retries, upstream resets, 503 local replies, and mTLS/authz outcomes.
+5. **Application logs:** query by trace ID to inspect business errors or DB query classes.
+6. **CNI/cloud flow logs:** inspect network path anomalies, NAT behavior, or packet drops if needed.
+7. **Control-plane audit:** check for recent deployments, policy edits, cert rotations, or route updates.
+8. **SLO:** verify impact on user-facing availability and latency rather than internal metrics alone.
 
-### 23.1. Timestamp và clock skew
+### 23.1. Timestamps and Clock Skew
 
-- Dùng timestamp UTC, giữ event time và ingest time riêng.
-- Đồng bộ clocks trên nodes/collectors.
-- Một span có thời gian “âm” hoặc child bắt đầu trước parent có thể do clock skew/instrumentation.
-- Khi SIEM ingest chậm, dùng time window phù hợp và cảnh báo telemetry lag.
-- Không sửa timestamp bằng cách trừ một độ lệch tùy ý cho toàn cluster mà không xác minh.
+- Standardize on UTC timestamps and preserve event time alongside ingest time.
+- Synchronize system clocks across nodes and collectors.
+- Negative span durations or child spans starting before parents often indicate clock skew or instrumentation bugs.
+- Account for SIEM ingestion lag with appropriate time windows and pipeline-lag alerts.
+- Never apply arbitrary cluster-wide clock offsets in queries without investigating root cause.
 
-### 23.2. Correlation ID không phải security identity
+### 23.2. Correlation IDs Are Not Security Identities
 
-Request ID có thể do client, gateway hoặc SDK tạo; cần biết **bên nào tin được**. Không dùng một X-Request-ID/traceparent do client tự gửi để cấp quyền truy cập hoặc quy kết hành động nhạy cảm. Authentication identity phải đến từ verified token/TLS/app session và ghi provenance.
+Request IDs may originate from clients, gateways, or SDKs; identify **which origin is trusted**. Never rely on client-supplied `X-Request-ID` or `traceparent` headers to grant access or attribute sensitive actions. Security identity must originate from verified tokens, mTLS state, or authenticated sessions with clear provenance.
 
-### 23.3. Exemplar
+### 23.3. Exemplars
 
-Exemplar có thể liên kết một histogram observation với trace ID, hỗ trợ đi từ biểu đồ latency tới trace cụ thể. Không đưa trace ID thành Prometheus label, và không suy exemplar bao phủ mọi request. Kiểm tra feature support/backend và privacy policy.
+Exemplars attach trace IDs to histogram buckets so operators can jump from latency spikes straight to real traces. Never turn trace IDs into Prometheus labels, and never assume exemplars cover 100% of requests. Check feature support and privacy policies before enabling.
 
-## 24. Đo độ phủ và chất lượng telemetry
+## 24. Measuring Telemetry Coverage and Quality
 
-Có telemetry **không đồng nghĩa telemetry đầy đủ hoặc chính xác**.
+Emitting telemetry **does not guarantee completeness or accuracy**.
 
-### 24.1. Những chỉ số độ phủ
+### 24.1. Coverage Indicators
 
-| Chỉ số | Cách hiểu | Sai lệch thường gặp |
+| Metric | Interpretation | Common Pitfall |
 |---|---|---|
-| Mesh enrollment | Workloads thực sự đi qua mesh datapath | Pod chưa inject/waypoint chưa gắn |
-| Proxy metrics coverage | Service có metrics trong window | Scrape target missing, label drift |
-| Request log coverage | Các hop được ghi access logs theo policy | Sampling, log sink outages |
-| Trace continuity | Trace có spans qua những service kỳ vọng | App không propagate, sampling |
-| Collector delivery | Spans/logs nhận so với export thành công | Queue drop, exporter timeout |
-| Identity coverage | Bao nhiêu flows có verified peer identity | Opaque/external traffic, metadata thiếu |
-| Policy audit coverage | Quyết định allow/deny có được ghi hay không | Engine chưa bật audit, log loss |
-| Time freshness | Độ trễ từ event tới query available | Buffer, SIEM backlog, clock skew |
+| Mesh enrollment | Share of workloads actually traversing the mesh datapath | Uninjected Pods or missing waypoints |
+| Proxy metrics coverage | Services actively scraped inside the window | Missing targets or label drift |
+| Request log coverage | Hops emitting access logs per policy | Sampling or log sink outages |
+| Trace continuity | Traces retaining expected spans across services | Missing app propagation or mismatched sampling |
+| Collector delivery | Exported vs. received spans/logs | Queue drops or exporter timeouts |
+| Identity coverage | Share of flows with verified peer identity | Opaque/external traffic or missing metadata |
+| Policy audit coverage | Whether allow/deny verdicts are logged | Audit disabled or log drops |
+| Time freshness | Delay between event emission and query availability | Buffering, SIEM backlog, or clock skew |
 
-### 24.2. Tỷ lệ minh họa
+### 24.2. Illustrative Coverage Formula
 
-Giả sử có 80 workloads trong scope, trong đó 72 workloads đã được xác nhận đi qua datapath cần thiết:
+Suppose 80 workloads are in scope, and 72 are verified to traverse the mesh datapath:
 
 \[
 \text{Enrollment coverage}=\frac{72}{80}\times100\%=90\%
 \]
 
-Đây **không phải 90% request coverage** nếu 8 workloads bị thiếu xử lý phần lớn traffic. Khi cần, đo coverage theo **request volume, criticality và enforcement path**, không chỉ số workload.
+This is **not 90% request coverage** if the missing 8 workloads process most of the cluster's traffic. Measure coverage by **request volume, criticality, and enforcement paths** when assessing security posture.
 
-### 24.3. Freshness và lag
+### 24.3. Freshness and Lag
 
-Một Collector có thể vẫn up nhưng exporter đang queue dữ liệu hàng chục phút. Dashboard nhìn một window gần hiện tại sẽ thấy “không có traffic”. Theo dõi **last event timestamp**, received/exported/dropped rates và ingestion lag; cần alert riêng cho telemetry loss để tránh đưa ra quyết định sai.
+A Collector process can stay up while its exporter lags 20 minutes behind. Dashboards querying "last 5 minutes" falsely show zero traffic. Track **latest event timestamps**, received/exported/dropped counters, and ingestion lag; alert explicitly on telemetry loss to avoid flawed incident calls.
 
-### 24.4. Thu đủ mà không làm mesh nghẽn
+### 24.4. Collecting Enough Without Bottlenecking the Mesh
 
-Telemetry không được biến thành nút cổ chai request path. Với phần lớn thiết kế, proxy cần có queue/backpressure và error-handling cho log/tracing exporters; cần kiểm tra mặc định của provider và quyết định **availability vs audit completeness** theo mức quan trọng dữ liệu. Không chấp nhận silent loss nếu dữ liệu bắt buộc cho pháp lý/bảo mật mà không có cơ chế thay thế và cảnh báo.
+Telemetry must never block request forwarding. Most designs configure non-blocking queues, backpressure, and failure handling for log/trace exporters; verify vendor defaults and explicitly weigh **availability vs. audit completeness** per data criticality. Never tolerate silent drops for mandatory compliance or security logs without compensating alerts.
 
-## 25. Security monitoring từ request telemetry
+## 25. Security Monitoring from Request Telemetry
 
-Quan sát request trong service mesh có thể cung cấp tín hiệu hỗ trợ phát hiện tấn công và lỗi policy, nhưng **không thay thế IDS/IPS, WAF, API authorization hay endpoint security**. Một kỹ thuật tấn công có thể xảy ra hoàn toàn trong business logic dù mọi kết nối mTLS hợp lệ.
+Mesh request observability yields signals supporting attack detection and policy diagnostics, yet it **does not replace IDS/IPS, WAFs, API authorization, or endpoint security**. Sophisticated attacks can abuse valid business logic entirely over valid mTLS channels.
 
-### 25.1. Các nhóm tín hiệu đáng theo dõi
+### 25.1. Key Signal Categories
 
-| Nhóm | Tín hiệu gợi ý | Cần phân biệt |
+| Category | Example Signals | What to Distinguish |
 |---|---|---|
-| **mTLS/identity** | Handshake fail, peer cert invalid, trust-domain mismatch, cert gần hết hạn | Config rollout với hành vi bất thường |
-| **Authorization** | Tăng deny decisions, 401/403, caller/route ngoài baseline | Deny hợp lệ so với tấn công |
-| **Egress bất thường** | Workload gọi hostname/IP mới, byte outbound tăng | New partner integration so với data exfil |
-| **Lateral movement** | Dev→Prod attempts, Pod gọi management endpoint lạ | Positive security control chặn thành công |
-| **Application-layer DoS** | RPS, concurrent requests, 429, pending requests, CPU/proxy overload | Legitimate campaign/flash sale |
-| **Retry amplification** | Upstream attempts nhiều hơn user requests, queue tăng | Failover/temporary dependency outage |
-| **Telemetry evasion** | Mất source/destination report, missing spans/logs | Exporter failure, route bypass, intentional tampering |
-| **TLS downgrade** | Tăng plaintext connections trong boundary yêu cầu mTLS | Migration window hoặc cấu hình sai |
-| **Policy drift** | Policy revision/sidecar version/route đổi không đúng change window | Platform rollout được phê duyệt |
-| **Sensitive data exposure** | Raw tokens/PII xuất hiện trong logs/labels | Redaction regression, debug mode mở sai |
+| **mTLS/identity** | Handshake failures, invalid peer certs, trust-domain mismatches, expiring certs | Planned rollout vs. unexpected behavior |
+| **Authorization** | Surge in deny decisions, 401/403s, anomalous caller/route pairs | Intended enforcement vs. active probing/attack |
+| **Anomalous egress** | Workloads contacting new hostnames/IPs, spikes in outbound bytes | Legitimate integration vs. data exfiltration |
+| **Lateral movement** | Dev→Prod attempts, Pods hitting unusual admin endpoints | Blocked attempts proving controls work |
+| **Application-layer DoS** | High RPS, concurrent streams, 429s, pending queues, proxy CPU saturation | Planned marketing/flash sale traffic |
+| **Retry amplification** | Upstream attempts far exceeding user requests, queue growth | Failover or transient dependency outage |
+| **Telemetry evasion** | Missing source/destination reporting, sudden span/log gaps | Exporter failure, bypass route, or deliberate tampering |
+| **TLS downgrade** | Plaintext traffic inside mTLS-required boundaries | Migration window vs. misconfiguration |
+| **Policy drift** | Unscheduled changes to policy revisions, sidecars, or routes | Approved platform deployment |
+| **Sensitive data exposure** | Raw tokens or PII showing up in logs/labels | Redaction regression or misenabled debug mode |
 
-### 25.2. Không đồng nhất deny với sự cố
+### 25.2. Do Not Equate Denies with Outages
 
-Một request **bị AuthorizationPolicy từ chối đúng** là dấu hiệu kiểm soát hoạt động. Alert nên tính **tần suất, nguồn, loại route, độ nhạy tài sản và thay đổi so baseline**, thay vì đánh dấu mọi HTTP 403 là outage.
+A request **correctly rejected by `AuthorizationPolicy`** proves controls are working. Alerts should weigh **rate, caller, route sensitivity, asset criticality, and baseline deviation**, rather than paging on every HTTP 403 as downtime.
 
-Ngược lại, nếu policy dự định deny Dev→Prod nhưng telemetry thấy 200 từ Prod cho source Dev, đây có thể là **policy bypass hoặc alternate application path** và cần điều tra. Phải xác minh identity từ peer/auth token đáng tin, không quy kết từ một header dễ giả mạo.
+Conversely, if policy intends to block Dev→Prod while telemetry reveals HTTP 200 responses from Prod to Dev sources, suspect a **policy bypass or alternate app path** and investigate immediately. Attribute callers via verified TLS/auth metadata rather than forgeable headers.
 
-### 25.3. Triangulation security events
+### 25.3. Triangulating Security Events
 
-Một cuộc gọi trái quyền tới production admin API có thể để lại:
-- Gateway log: route request đến từ một client.
-- Destination proxy: verified peer workload identity hoặc deny.
-- Application audit: end-user/session authorization fail.
-- CNI/cloud flows: source/destination IP/port và policy.
-- Kubernetes/cloud audit: thay đổi policy/deployment gần thời điểm đó.
+An unauthorized call to a production admin API may leave tracks across multiple layers:
+- Gateway log: incoming route and client metadata.
+- Destination proxy: verified peer workload identity or deny verdict.
+- Application audit: end-user/session authorization failure.
+- CNI/cloud flow logs: L3/L4 IPs/ports and network policy verdict.
+- Kubernetes/cloud audit: recent policy or deployment edits.
 
-**Một event đơn lẻ không đủ** để suy actor, mức ảnh hưởng và quyền thực tế. Ghép theo **timestamp, trace/correlation ID, workload UID, verified identity và policy version**.
+**No single event proves actor, blast radius, and effective privileges.** Correlate across **timestamp, trace/correlation ID, workload UID, verified identity, and policy revision**.
 
-## 26. Threat model của chính telemetry
+## 26. Threat Model of the Telemetry System Itself
 
-Telemetry là một hệ thống dữ liệu và quyền hạn. Nó có thể bị thao túng, lạm dụng, mất khả dụng hoặc tạo ra dữ liệu nhạy cảm ngoài dự kiến.
+Telemetry is both a high-value dataset and a privileged subsystem—capable of being poisoned, abused, blinded, or leaking sensitive data.
 
-### 26.1. Tài sản cần bảo vệ
+### 26.1. Assets to Protect
 
-- Traces/metrics/logs chứa network topology, service URLs, endpoint mappings và workload identities.
-- Application logs có user actions/tenant identifiers.
-- Collector service accounts, exporter tokens, dashboard credentials.
-- TLS credentials giữa proxies, collectors và backends.
-- Storage, query API, alerting channels và incident tickets.
-- Sampling/retention/redaction configurations và audit trail.
-- Telemetry pipeline availability để SOC/SRE còn nhìn được sự cố.
+- Traces, metrics, and logs revealing internal topology, URLs, endpoints, and workload identities.
+- Application logs containing user activity or tenant IDs.
+- Collector service accounts, exporter tokens, and dashboard credentials.
+- TLS credentials securing proxy–collector–backend links.
+- Storage clusters, query APIs, alerting webhooks, and incident tickets.
+- Sampling, retention, and redaction configurations plus audit logs.
+- Telemetry pipeline availability so SOC/SRE teams remain blind-free during incidents.
 
-### 26.2. Kịch bản đe dọa
+### 26.2. Threat Scenarios
 
-| Rủi ro | Điều có thể xảy ra | Phòng vệ |
+| Risk | What Can Happen | Defenses |
 |---|---|---|
-| **Trace context spoofing** | Client gắn traceparent có chủ đích để gây correlation sai | Validate/trust boundary, edge regeneration theo policy |
-| **Log injection** | Input user chứa newline/format làm sai event parsing | Structured logging, escaping, input bounds |
-| **High-cardinality attack** | URL/header tạo hàng triệu nhãn | Route templates, allowlist dimensions, quotas |
-| **Telemetry exfiltration** | Logs/traces gửi tới backend không được cấp phép | Egress controls, TLS, IAM và approved destinations |
-| **PII/token leakage** | Proxy log raw headers/URLs hoặc spans body | Redaction trước export, retention và data classification |
-| **Misleading sampled traces** | Tail sampler chỉ giữ errors làm tỷ lệ lỗi tưởng rất cao | Metrics SLI toàn traffic, sampling metadata |
-| **Audit gap** | Collector queue overflow, backend ingest lỗi | Alerts on drop/lag/absence, buffer/HA |
-| **Credential compromise** | Người lạ truy vấn log của mọi tenant | RBAC/ABAC, scoped tokens, query audit |
-| **Tampering/disabled telemetry** | Đổi Telemetry config để giảm logs | GitOps, cloud/K8s audit, independent monitoring |
-| **Untrusted metadata** | Tin X-User, X-Peer-Identity từ request như verified data | Xây danh tính từ auth engine/proxy TLS state |
+| **Trace context spoofing** | Clients craft `traceparent` headers to pollute correlation | Trust-boundary validation, edge header regeneration per policy |
+| **Log injection** | User inputs containing newlines/escapes corrupt log parsing | Structured logging, escaping, input bounds |
+| **High-cardinality attack** | Adversarial URLs/headers generate millions of label values | Route templates, dimension allowlists, cardinality quotas |
+| **Telemetry exfiltration** | Logs/traces routed to unauthorized external backends | Egress controls, TLS, IAM, approved endpoints |
+| **PII/token leakage** | Proxies log raw headers/URLs or full bodies inside spans | Pre-export redaction, strict retention, data classification |
+| **Misleading sampled traces** | Tail samplers retaining errors exaggerate perceived failure rate | Full-traffic metric SLIs, explicit sampling metadata |
+| **Audit gap** | Collector queue overflows or backend ingestion drops | Alerts on drops/lag/absence, buffering, HA |
+| **Credential/query abuse** | Unauthorized users read cross-tenant logs/traces | RBAC/ABAC, scoped credentials, query auditing |
+| **Telemetry tampering** | Attackers alter Telemetry config to suppress audit trails | GitOps, K8s/cloud audit, out-of-band monitoring |
+| **Untrusted metadata** | Systems trust incoming `X-User` or `X-Peer-Identity` headers | Derive identity strictly from auth engines / TLS peer state |
 
-### 26.3. Tại sao trace ID không là bí mật?
+### 26.3. Why Trace IDs Are Not Secrets
 
-Trace ID chủ yếu dùng để **tương quan**, không phải credential. Nó có thể được chia sẻ trong response headers/tickets nếu policy cho phép, nhưng không được dùng làm token để truy vấn logs/traces không có authorization. API tìm trace phải kiểm tra **RBAC, tenant scope và audit**, dù requester biết ID hợp lệ.
+A trace ID exists for **correlation**, not authorization. It may be returned in response headers or tickets where policy permits, but must never act as a bearer credential granting access to logs or traces. Trace-lookup APIs must enforce **RBAC, tenant scoping, and audit logging**, even when a caller submits a valid trace ID.
 
-### 26.4. Telemetry tampering và independent monitoring
+### 26.4. Telemetry Tampering and Independent Monitoring
 
-Nếu một attacker chiếm app có thể sửa application logs, proxy/collector logs tại điểm thực thi độc lập có thể hỗ trợ phát hiện; nhưng nếu attacker chiếm node/CNI hoặc control plane, cần thêm cloud flow logs, immutable/audit sinks hoặc nguồn khác. **“Có log” không tự đồng nghĩa tamper-proof**.
+An attacker compromising an application container might alter application logs, whereas independent proxy or collector telemetry at separate enforcement layers still exposes anomalies. However, if a node, CNI, or control plane is compromised, rely on cloud flow logs, immutable audit sinks, or external network telemetry. **"Having logs" does not imply tamper-resistance.**
 
-## 27. Privacy, retention và quyền truy cập dữ liệu telemetry
+## 27. Privacy, Retention, and Telemetry Access Controls
 
-Telemetry phục vụ điều hành nhưng có thể tiết lộ:
-- IP/hostnames private, cấu trúc service/namespace.
-- Thời gian người dùng giao dịch, route nhạy cảm.
-- Tên đối tác và kết nối nội bộ.
-- User IDs, JWT claims, tài liệu nghiệp vụ nếu app instrument sai.
-- Source principal và security policy decisions.
-- Secrets trong URLs/headers hoặc exception messages.
+Operational telemetry can inadvertently expose:
+- private IPs/hostnames and internal namespace topology;
+- user transaction timing and sensitive endpoints;
+- external partner domains and internal service dependencies;
+- user IDs, JWT claims, or business payloads via careless instrumentation;
+- source principals and security policy verdicts;
+- secrets leaked inside URLs, headers, or stack traces.
 
-### 27.1. Data minimization
+### 27.1. Data Minimization
 
-1. **Metrics:** chỉ nhãn bounded, không chứa user IDs hay secrets.
-2. **Access logs:** route template, status, duration, approved identity fields; không raw header/body.
-3. **Traces:** span name và attributes đã sanitize; không đưa payment details hoặc object content.
-4. **Security audit:** giữ verified identity/policy outcome nhưng giới hạn quyền xem và retention theo yêu cầu.
-5. **Payload captures:** chỉ khi cần, được phê duyệt, phân vùng truy cập và xóa theo hạn.
+1. **Metrics:** strictly bounded labels; zero user IDs or secrets.
+2. **Access logs:** route template, status, duration, and verified identity fields; never raw headers or bodies.
+3. **Traces:** sanitized span names and attributes; omit payment details or full payloads.
+4. **Security audit:** preserve verified identities and policy outcomes under tight RBAC and compliant retention.
+5. **Packet/payload captures:** strictly exception-based, pre-approved, access-isolated, and purged on schedule.
 
-### 27.2. Phân loại quyền
+### 27.2. Role-Based Access Separation
 
-| Role | Quyền hợp lý | Không mặc định |
+| Role | Appropriate Access | Not Granted by Default |
 |---|---|---|
-| Developer dịch vụ | Metrics/traces của service sở hữu, logs đã redacted | Traces/PII mọi tenant |
-| SRE/on-call | Cross-service debugging trong phạm vi incident | Secret/raw body không giới hạn |
-| SOC | Security alerts, policy decisions và correlation theo scope | Quyền mutate toàn mesh |
-| Privacy/compliance reviewer | Audit metadata/retention theo nhu cầu | Root access vào production nodes |
-| Telemetry operator | Pipeline health, aggregation, storage config | Business user identity tự do |
-| Break-glass | Truy cập khẩn cấp có ticket/time limit/audit | Quyền thường trực cho mọi người |
+| Service developer | Metrics/traces for owned services, redacted logs | Cross-tenant traces or raw PII |
+| SRE / on-call | Cross-service debugging scoped to active incidents | Unrestricted secrets or raw payloads |
+| SOC | Security alerts, policy verdicts, scoped correlation | Mesh-wide policy mutation rights |
+| Privacy / compliance reviewer | Audit metadata and retention compliance | Root shell access on production nodes |
+| Telemetry operator | Pipeline health, aggregation, storage tuning | Arbitrary access to end-user business identities |
+| Break-glass | Time-limited, ticket-backed emergency access with audit | Standing access for all engineers |
 
-### 27.3. Retention theo rủi ro, không chỉ chi phí
+### 27.3. Risk-Based Retention, Not Cost Alone
 
-Không nên tuyên bố một con số ngày lưu giữ áp dụng cho mọi tổ chức. Hãy xác định retention dựa trên **phân loại dữ liệu, mục đích, pháp lý, điều tra, chi phí, vùng địa lý và khả năng xóa**. Nếu bắt buộc lưu lâu cho audit, tách và kiểm soát dữ liệu khác với debug traces chứa metadata phong phú.
+No universal retention period fits all organizations. Set retention based on **data classification, purpose, legal/regulatory mandates, forensics needs, cost, residency, and deletion guarantees**. If long-term audit storage is mandatory, isolate compact audit records from verbose debug traces.
 
-### 27.4. Xử lý sự cố lộ token qua logs
+### 27.4. Responding to Token Leakage in Logs
 
-Một quy trình an toàn:
-- Chặn phát sinh log mới tại nguồn; chỉnh redaction hoặc rollback cấu hình.
-- Giới hạn truy cập, xác định nơi đã replicate/index/cache.
-- Đánh giá thời gian token còn hiệu lực và truy cập khả nghi.
-- Thu hồi/rotate credentials khi cần.
-- Xử lý xóa/hạn chế bản sao theo quy trình data incident.
-- Test hồi quy ingestion/exports sau thay đổi.
+Follow a disciplined response:
+- Stop new leaks at the source via immediate redaction rules or config rollback.
+- Restrict log query access and map every replica, index, and cache holding affected records.
+- Assess token remaining lifetime and check for suspicious access.
+- Revoke/rotate exposed credentials as warranted.
+- Purge or isolate leaked copies per data-incident procedures.
+- Regression-test log ingestion/export after remediation.
 
-**Không chỉ xóa một dòng dashboard** rồi cho rằng token đã không còn ở storage, SIEM hoặc backup.
+**Deleting a widget from a dashboard does not purge leaked tokens from underlying storage, SIEMs, or backups.**
 
-## 28. Thiết kế observability cho môi trường nhiều cluster/region
+## 28. Designing Observability for Multi-Cluster / Multi-Region Deployments
 
-Telemetry cần nhận diện chính xác **cluster, region, environment, mesh trust domain và service revision**. Nếu tất cả đều dùng service.name=orders, một dashboard có thể gộp traffic production với staging hoặc region khác.
+Telemetry must clearly tag **cluster, region, environment, mesh trust domain, and service revision**. If everything reports `service.name=orders`, dashboards conflate production with staging or mix distinct regions.
 
-### 28.1. Topology thường gặp
+### 28.1. Common Topology
 
 ~~~mermaid
 flowchart TB
@@ -972,571 +972,571 @@ flowchart TB
     CTRL -.Applies.-> CB
 ~~~
 
-### 28.2. Những quyết định cần rõ
+### 28.2. Key Architectural Decisions
 
-- Telemetry có phải **ở lại region** theo data residency requirement?
-- Backends có được cross-account/tenant visibility không?
-- Trace IDs được propagate giữa regions qua trust boundary nào?
-- Collector failover có thay exporter identity/cert và mất spans không?
-- Metrics schema có đồng nhất giữa sidecar/ambient hoặc versions không?
-- Có liên kết time series theo cluster/namespace để tránh gộp sai không?
-- Nếu một region down, có còn **independent telemetry** để xác nhận DR hoạt động không?
-- Có network egress restrictions cho telemetry exporters và private endpoints?
+- Must telemetry **remain within a geographic region** for data residency?
+- Should backends isolate visibility across cloud accounts or tenants?
+- How do trace IDs cross trust boundaries between regions?
+- Could collector failovers switch exporter certificates/identities and drop spans?
+- Are metric schemas aligned across sidecar/ambient deployments and mesh versions?
+- Are time series uniquely keyed by cluster/namespace to avoid collisions?
+- If one region goes down, does **independent regional telemetry** remain available to verify DR failover?
+- Are telemetry exporters constrained by egress firewalls and private endpoints?
 
-### 28.3. Không bắt mọi proxy gửi xuyên region nếu không cần
+### 28.3. Avoid Unnecessary Cross-Region Forwarding
 
-Tập trung tất cả logs/traces qua một Collector ở vùng xa có thể làm tăng latency, transfer costs, outage blast radius và nghĩa vụ privacy. Có thể dùng **regional collectors, local buffering và federated queries** theo nhu cầu.
+Shipping every log and span to a remote central collector increases latency, egress transfer bills, blast radius, and privacy exposure. Prefer **regional collectors, local buffering, and federated queries** where appropriate.
 
-### 28.4. Disaster recovery phải có observability parity
+### 28.4. Disaster Recovery Requires Observability Parity
 
-Failover thành công không chỉ là API HTTP 200; phải kiểm tra **mTLS peer identity, authorization denies, metrics/traces, log access, alerts và ingest freshness** ở region dự phòng.
+A valid failover requires more than HTTP 200 health checks—confirm **mTLS peer identities, authorization denies, metrics/traces, audit log access, alert delivery, and ingest freshness** in the standby region.
 
-## 29. Quy trình triển khai telemetry an toàn theo giai đoạn
+## 29. Phased Rollout Process for Safe Telemetry
 
-### Giai đoạn 1 — Inventory và SLI
+### Phase 1 — Inventory and SLIs
 
-1. Xác định services, owners, trust boundaries, critical routes và data classification.
-2. Vẽ flow chính: client→gateway→service→dependency.
-3. Quy định **canonical reporter** cho user request rate/error/latency.
-4. Xác định cần metrics, access logs, traces, app spans hay flow logs ở từng hop.
-5. Kiểm tra sidecar/ambient/waypoint enrollment và protocol visibility.
-6. Ghi số liệu traffic, SLO và cost/retention budgets trước thay đổi.
+1. Catalog services, owners, trust boundaries, critical paths, and data classifications.
+2. Map primary flows: client → gateway → service → dependency.
+3. Designate the **canonical reporter** for user request rate, errors, and latency.
+4. Decide where metrics, access logs, traces, app spans, or flow logs are needed.
+5. Verify sidecar/ambient/waypoint enrollment and protocol inspection coverage.
+6. Baseline current traffic volume, SLOs, and cost/retention budgets before changing configuration.
 
-### Giai đoạn 2 — Thiết kế schema và privacy
+### Phase 2 — Schema and Privacy Design
 
-1. Chọn semantic conventions/naming rules có version.
-2. Chuẩn hóa service.name, namespace, cluster, environment, revision, route template.
-3. Chỉ dùng bounded labels cho metrics.
-4. Chọn trace propagation W3C/B3 migration policy.
-5. Redact secrets ở source/collector, tránh raw payload.
-6. Xác định role của SRE, SOC, developer và tenant separation.
-7. Định nghĩa sampling, telemetry freshness và drop-rate SLO.
-8. Quy định TLS/mTLS và IAM cho exporter/collector/backend.
+1. Pick versioned semantic conventions and naming rules.
+2. Standardize `service.name`, `namespace`, `cluster`, `environment`, `revision`, and `route_template`.
+3. Enforce strictly bounded metric labels.
+4. Establish W3C/B3 trace propagation migration standards.
+5. Configure secret redaction at source/collector and prohibit raw payloads.
+6. Define access boundaries for SRE, SOC, developers, and tenants.
+7. Set sampling rates, freshness expectations, and drop-rate SLOs.
+8. Require TLS/mTLS and least-privilege IAM across exporters, collectors, and backends.
 
-### Giai đoạn 3 — Pilot trong lab/staging
+### Phase 3 — Lab / Staging Pilot
 
-1. Bật metrics trước và xác nhận Rate/Errors/Duration theo reporter.
-2. Bật structured access logs với sampling/retention phù hợp.
-3. Instrument application spans và verify trace propagation qua 2–3 services.
-4. Kiểm tra HTTP/gRPC/TCP behavior, retry và timeout outcomes.
-5. Kiểm tra mTLS identity và AuthorizationPolicy denies bằng test đã duyệt.
-6. Kiểm tra logs không chứa Authorization/PII.
-7. Đo overhead CPU/memory, collector traffic và storage cost.
-8. Thử collector restart/exporter failures, xác nhận alerts on loss.
-9. Tạo test evidence về config version và route/service map.
+1. Enable metrics first and confirm RED metrics against the intended reporter.
+2. Enable structured access logs with appropriate sampling and retention.
+3. Instrument app spans and verify trace propagation across 2–3 chained services.
+4. Test HTTP, gRPC, TCP, retry, and timeout handling.
+5. Run approved tests verifying mTLS identities and `AuthorizationPolicy` denies.
+6. Audit logs to verify zero `Authorization` headers or PII leakage.
+7. Measure proxy/app CPU/memory overhead, collector bandwidth, and storage cost.
+8. Simulate collector restarts and exporter failures to validate data-loss alerting.
+9. Record evidence capturing config versions and observed service topology.
 
-### Giai đoạn 4 — Rollout production có kiểm soát
+### Phase 4 — Controlled Production Rollout
 
-1. Canary theo namespace/workload/region.
-2. Theo dõi SLO của ứng dụng và sức khỏe proxy/collector.
-3. So request counts với baseline gateway/app, giải thích chênh lệch.
-4. Kiểm soát cardinality và sampling ratio.
-5. Theo dõi exporter queue, dropped spans/logs và ingestion lag.
-6. Kiểm thử data-access scopes trước khi mở dashboard cho nhiều đội.
-7. Duy trì cấu hình rollback, không tắt mTLS hoặc authorization để giúp metrics xuất hiện.
-8. Ghi lại quyết định và owner cho mọi ngoại lệ có thời hạn.
+1. Roll out canary changes per namespace, workload, or region.
+2. Watch application SLOs alongside proxy and collector health.
+3. Reconcile request counts against gateway/app baselines and explain discrepancies.
+4. Monitor cardinality growth and actual sampling ratios.
+5. Track exporter queues, dropped spans/logs, and ingestion latency.
+6. Verify tenant RBAC scopes before opening dashboards broadly.
+7. Keep rollback configs ready; never weaken mTLS or authorization simply to make telemetry show up.
+8. Document owners and expiry dates for any temporary exceptions.
 
-### Giai đoạn 5 — Vận hành liên tục
+### Phase 5 — Continuous Operations
 
-- Review critical service coverage và missing telemetry.
-- Kiểm tra CNI/mesh/gateway/OTel upgrades làm đổi metric names/labels không.
-- Diễn tập cert rotation, policy deny, upstream timeout, retry storm và collector failure.
-- Tối ưu sampling/car​dinality dựa trên dữ liệu thực (không bỏ các tín hiệu bắt buộc).
-- Lập báo cáo định kỳ **SLI, policy changes, telemetry quality và data retention**.
+- Audit critical-service telemetry coverage and blind spots regularly.
+- Check whether CNI, mesh, gateway, or OTel upgrades rename metrics or labels.
+- Rehearse cert rotations, policy denies, upstream timeouts, retry storms, and collector outages.
+- Tune sampling and cardinality from empirical usage without discarding mandatory security signals.
+- Report periodically on **SLIs, policy drift, telemetry completeness, and retention compliance**.
 
-## 30. Thực hành đọc-only trong một Kubernetes lab được cấp quyền
+## 30. Read-Only Practice in an Authorized Kubernetes Lab
 
-Các lệnh sau chủ yếu là **đọc cấu hình, trạng thái và logs**. Không chạy trên cluster ngoài quyền; mọi output có thể chứa private topology, identifiers hoặc dữ liệu nhạy cảm nên phải redaction trước khi chia sẻ.
+The commands below focus strictly on **inspecting configuration, status, and logs**. Never run them against unauthorized clusters; outputs can disclose internal topology, identifiers, or sensitive context requiring redaction prior to sharing.
 
-### 30.1. Xem workload và proxy enrollment
+### 30.1. Inspecting Workload and Proxy Enrollment
 
 ~~~bash
-# Đọc Pod labels và containers của namespace lab
+# Read Pod labels and containers in an authorized lab namespace
 kubectl get pods -n orders-prod -o wide --show-labels
 
-# Xem chi tiết một Pod bạn có quyền
+# Inspect details of a Pod you are authorized to view
 kubectl describe pod orders-api-lab-0 -n orders-prod
 ~~~
 
-Nếu dùng Istio sidecar, có thể quan sát container **istio-proxy** trong danh sách Pod; nếu dùng ambient, không thấy sidecar **không đồng nghĩa Pod không thuộc mesh**. Cần kiểm tra ambient enrollment và waypoint routing bằng công cụ đúng version.
+Under Istio sidecar mode, an **`istio-proxy`** container appears in the Pod spec; under ambient mode, the absence of a sidecar **does not mean the Pod is outside the mesh**. Inspect ambient enrollment and waypoint routing with version-appropriate tooling.
 
-### 30.2. Xem trạng thái mesh proxy khi có istioctl
+### 30.2. Checking Mesh Proxy Sync State with `istioctl`
 
 ~~~bash
-# Chỉ đọc control-plane/proxy synchronization status
+# Read-only check of control-plane/proxy synchronization status
 istioctl proxy-status
 
-# Với đúng Pod lab thuộc quyền, xem routes được proxy biết
+# For an authorized lab Pod, inspect routes known to the proxy
 istioctl proxy-config routes orders-api-lab-0 -n orders-prod
 ~~~
 
-Không mặc định hai lệnh hoạt động trong mọi mesh hoặc ambient-only deployment. Proxy-config output có thể bộc lộ internal hostnames/routes, nên chỉ sử dụng với RBAC/authorization phù hợp.
+Do not assume both commands apply to every mesh or ambient-only deployment. `proxy-config` output can reveal internal hostnames and routes, so restrict use via RBAC/authorization.
 
-### 30.3. Xem cấu hình Telemetry và policy
+### 30.3. Inspecting Telemetry and Security Policies
 
 ~~~bash
-# Chỉ đọc CRDs khi cluster đã cài Istio API tương ứng
+# Read CRDs where Istio APIs are installed
 kubectl get telemetry -A
 kubectl get peerauthentications -A
 kubectl get authorizationpolicies -A
 
-# Xem service và deployments trong một namespace do bạn quản trị
+# List services and deployments in an authorized namespace
 kubectl get svc,deploy -n orders-prod
 ~~~
 
-Nếu CRD không có hoặc người dùng không được phép xem, **không nâng quyền trái phép**. Một object Telemetry/AuthorizationPolicy hiện diện không tự chứng minh proxy đã nhận cấu hình hay traffic đang đi qua datapath.
+If a CRD is absent or permission is denied, **never escalate privileges without authorization**. Seeing a `Telemetry` or `AuthorizationPolicy` object in etcd does not prove proxies synced it or that live traffic actually traverses the enforcement path.
 
-### 30.4. Đọc logs trong một cửa sổ nhỏ
+### 30.4. Reading Logs over a Narrow Time Window
 
 ~~~bash
-# Chỉ nếu có container proxy và bạn được phép xem logs
+# Only where a proxy container exists and log access is authorized
 kubectl logs -n orders-prod orders-api-lab-0 \
   -c istio-proxy --since=10m --tail=100
 
-# Application logs để đối chiếu trace/request ID
+# Application logs for trace/request ID correlation
 kubectl logs -n orders-prod orders-api-lab-0 \
   -c app --since=10m --tail=100
 ~~~
 
-**Access logging có thể chưa bật**, Pod/container names chỉ là placeholder. Không copy logs chứa token/PII lên ticket công khai. Một log không có nghĩa proxy đã bỏ qua request nếu policy logging, sampling hoặc exporter không được bật.
+**Access logging may be disabled**, and Pod/container names above are placeholders. Never paste logs containing tokens or PII into public tickets. A missing log line does not prove traffic bypassed the proxy if logging, sampling, or exporters are disabled.
 
-### 30.5. Một phép thử HTTPS nhỏ trên tài sản lab
+### 30.5. Targeted HTTPS Probe Against an Authorized Lab Asset
 
 ~~~bash
-# Một request có giới hạn thời gian tới endpoint lab đã được cấp quyền
+# Single time-bounded request against an authorized lab endpoint
 curl --silent --show-error --max-time 5 \
   -i https://api.lab.example/health
 ~~~
 
-Lệnh chỉ cho thấy **một kết quả tại thời điểm gọi**. Không dùng --insecure để tắt TLS verification, không yêu cầu bắt packet người khác và không gọi hàng loạt endpoints không thuộc quyền.
+This tests **one point-in-time request**. Never pass `--insecure` to bypass TLS verification, never capture traffic belonging to others, and never run bulk probes against unauthorized endpoints.
 
-### 30.6. Phân tích khi metrics rỗng
+### 30.6. Diagnosing Empty Metrics Dashboards
 
-1. Workload có traffic trong window thật không?
-2. Mesh enrollment/proxy config đã đồng bộ chưa?
-3. Telemetry provider/exporter có bật loại tín hiệu tương ứng không?
-4. HTTP có đi qua một L7 datapath hay chỉ L4/TLS passthrough?
-5. Scrape target up và labels đúng không?
-6. Collector receiving/exporting hoặc storage ingest có lỗi không?
-7. Query có dùng metric tên/đơn vị/labels theo version hiện tại không?
-8. Dashboard có lọc sai environment/cluster/namespace không?
-9. Có sampling/logging policy khiến dữ liệu không được xuất không?
-10. Có direct bypass traffic không, theo network flow evidence?
+1. Did the workload actually receive traffic inside the time window?
+2. Is mesh enrollment and proxy config synchronized?
+3. Does the configured telemetry provider/exporter emit that signal type?
+4. Did HTTP traffic cross an L7 datapath, or only L4/TLS passthrough?
+5. Are scrape targets `up` with expected labels?
+6. Are Collector receivers, exporters, or backend ingestion experiencing errors?
+7. Does the PromQL query use metric names, units, and labels matching the active version?
+8. Are dashboard variables filtering the wrong environment, cluster, or namespace?
+9. Is a sampling or logging policy dropping records?
+10. Do network flow logs reveal traffic taking a direct bypass path?
 
-**Đừng mở toàn bộ access logging/100% tracing trên production để tìm lỗi query**; cần xác định nguồn thiếu và tác động tài nguyên trước.
+**Never enable 100% access logging and 100% tracing across production merely to debug a broken dashboard query**; isolate the missing link and capacity impact first.
 
-## 31. Ma trận kiểm thử request telemetry và mTLS
+## 31. Verification Matrix for Request Telemetry and mTLS
 
-Ma trận dưới đây là **kế hoạch nghiệm thu**, không phải tuyên bố các phép thử đã được chạy. Với mỗi case cần **owner, environment, cluster/version, source/destination workload, sampling policy, timestamp, expected result, actual result, trace/log/metric evidence và trạng thái PASS/FAIL/BLOCKED/NOT_RUN**. Những trường hợp có khả năng gây lỗi hoặc tải lớn chỉ chạy trong lab/staging hoặc change window đã được phê duyệt.
+The matrix below serves as an **acceptance test plan**, not a claim that every case has executed. Each run must capture **owner, environment, cluster/version, source/destination workloads, sampling policy, timestamp, expected outcome, actual outcome, trace/log/metric evidence, and status (`PASS`/`FAIL`/`BLOCKED`/`NOT_RUN`)**. Disruptive or high-load cases belong strictly in lab/staging or approved maintenance windows.
 
-| ID | Tình huống | Kỳ vọng | Bằng chứng |
+| ID | Scenario | Expected Result | Evidence |
 |---|---|---|---|
-| T01 | Một request qua ingress gateway | Có gateway request metric/log đúng scope | Gateway access log + counter |
-| T02 | Một request Orders → Inventory qua sidecars | Ghi tín hiệu ở source và destination | Proxy logs, workload IDs |
-| T03 | Reporter source/destination cùng tồn tại | Dashboard không cộng đôi user requests | Metrics labels + query review |
-| T04 | HTTP 201 tại gateway | User-facing success theo API contract | Gateway status + app audit |
-| T05 | HTTP 503 do app tự trả | Phân biệt app error với proxy local reply | Proxy flags + app logs |
-| T06 | Không có healthy upstream | Có proxy-local error evidence | Upstream stats/flags |
-| T07 | TLS handshake fail trong lab | Có transport errors dù không có HTTP span | TLS/proxy error counters |
-| T08 | mTLS peer identity hợp lệ | Verified principal được ghi từ TLS state | Proxy trust metadata |
-| T09 | Peer cert invalid | Bị từ chối và có TLS failure evidence | CA/cert/proxy logs |
-| T10 | Request plaintext tới STRICT boundary | Không được chấp nhận theo policy | Mesh policy + handshake metrics |
-| T11 | Peer mTLS hợp lệ nhưng app authZ sai | App từ chối đúng dù transport OK | TLS success + app 403 |
-| T12 | Mesh AuthorizationPolicy deny | Từ chối và ghi decision khi cấu hình audit | Authz/proxy evidence |
-| T13 | 401 từ gateway do thiếu token | Không nhầm với mesh mTLS deny | Gateway auth logs |
-| T14 | Traceparent W3C hợp lệ qua 3 hops | Trace ID nhất quán, parent-child hợp lệ | Trace graph |
-| T15 | Service không propagate trace context | Phát hiện disconnected trace, không suy mất request | Headers + app SDK logs |
-| T16 | Client tự gửi traceparent giả | Trust policy không dùng trace ID làm identity | Edge validation/audit |
-| T17 | Baggage chứa dữ liệu không được phép trong lab | Field bị loại theo privacy policy | Collector sanitization test |
-| T18 | Head sampling 1% | Trace volume theo budget, metrics vẫn đo toàn traffic | Sampler + counters |
-| T19 | Tail sampling ưu tiên errors | Không dùng sampled errors làm SLO numerator | Sampler config + SLI query |
-| T20 | Collector exporter down | Có alert drops/queue/lag | Collector self metrics |
-| T21 | Collector restart | Ứng dụng vẫn theo availability design; mất dữ liệu được giám sát | App SLO + telemetry health |
-| T22 | Metric label là raw URL | Policy phát hiện cardinality/PII risk | Config review |
-| T23 | Route template thay raw path | Nhãn bounded, không có user ID | Scrape labels |
-| T24 | Traces trong hai regions | Có region/cluster scoping và retention đúng | Trace attributes + backend RBAC |
-| T25 | gRPC trả HTTP 200 nhưng grpc-status=14 | Ghi RPC error đúng contract | gRPC telemetry |
-| T26 | Opaque TCP traffic | Chỉ kỳ vọng L4/TCP stats, không giả L7 spans | Proxy capabilities + flows |
-| T27 | TLS passthrough | Không giả định proxy thấy plaintext HTTP | Gateway route + logs |
-| T28 | QUIC/UDP egress ở scope được phép | Đo/chặn theo datapath thật | CNI/firewall telemetry |
-| T29 | Orders gọi Inventory retry hai lần | Upstream attempts tăng hơn user requests | Retry counters + traces |
-| T30 | Per-try timeout trong lab | Chẩn đoán timeout đúng hop | Proxy flags/trace timestamps |
-| T31 | Circuit breaker overflow | Có saturation/errors và upstream queue evidence | Envoy stats |
-| T32 | User hủy request sớm | Không tự coi là application 5xx | Client/proxy disconnect logs |
-| T33 | Proxy metrics endpoint mất scrape | Alert telemetry absence | Prometheus target health |
-| T34 | Metric name đổi khi upgrade | Dashboards phát hiện schema regression | Before/after schema diff |
-| T35 | Ambient L4-only workload | Không kỳ vọng HTTP route metrics | Enrollment + L4 signals |
-| T36 | Request qua waypoint | Có L7 request telemetry đúng waypoint | Waypoint logs/metrics |
-| T37 | Direct bypass không qua egress gateway | Đường ngoài policy được CNI/firewall kiểm soát | Gateway vs flow evidence |
-| T38 | IP được SNAT ở gateway | Attribution theo Pod UID/identity được giữ | NAT mapping + proxy logs |
-| T39 | Logs chứa Authorization trong lab | Redaction chặn trước export | Ingestion test, không dùng secret thật |
-| T40 | Trace lookup từ user không cùng tenant | Backend RBAC từ chối | Query audit |
-| T41 | Policy change bị sửa trái phép | Cloud/K8s audit + alert | Control-plane events |
-| T42 | Certificate rotation giữa nhiều clusters | Không gây mTLS failures kéo dài | SDS/CA health + app SLI |
-| T43 | Failover region | SLI/identity/authz/telemetry parity | DR checklist + traces |
-| T44 | Sampling bị tắt trong một workload | Có cảnh báo coverage/trace continuity | Config drift + telemetry tests |
-| T45 | Hệ thống logging nghẽn | Không mất tín hiệu bắt buộc âm thầm | Queue/dropped logs alerts |
-| T46 | HTTP errors tăng nhưng app logs không có | Phân biệt proxy-generated errors | Flags + app log correlation |
-| T47 | Requests qua queue async | Dùng links/propagation phù hợp | Producer/consumer spans |
-| T48 | Dashboard p95 lấy nhầm đơn vị | Dashboard cảnh báo/test ms vs s | Query/unit review |
+| T01 | Request traverses ingress gateway | Gateway emits scoped request metric/log | Gateway access log + counter |
+| T02 | Request Orders → Inventory via sidecars | Signals emitted at both source and destination | Proxy logs, workload IDs |
+| T03 | Both source and destination reporters active | Dashboard avoids double-counting user requests | Metric labels + PromQL review |
+| T04 | HTTP 201 returned at gateway | Matches user-facing API success contract | Gateway status + app audit |
+| T05 | App returns HTTP 503 | Distinguishable from proxy local replies | Proxy flags + app logs |
+| T06 | No healthy upstream available | Proxy-local failure reason captured | Upstream stats / flags |
+| T07 | Lab TLS handshake failure | Transport errors captured despite zero HTTP spans | TLS / proxy error counters |
+| T08 | Valid mTLS peer identity | Verified principal recorded from TLS state | Proxy trust metadata |
+| T09 | Invalid peer certificate | Rejected with verifiable TLS failure evidence | CA/cert/proxy logs |
+| T10 | Plaintext request hits STRICT boundary | Rejected per policy without fallback | Mesh policy + handshake metrics |
+| T11 | Valid mTLS peer fails app authZ | Application denies cleanly despite valid transport | TLS success + app HTTP 403 |
+| T12 | Mesh `AuthorizationPolicy` deny | Rejected and logged where audit enabled | Authz / proxy evidence |
+| T13 | Gateway HTTP 401 on missing token | Distinct from mesh mTLS denial | Gateway auth logs |
+| T14 | Valid W3C `traceparent` across 3 hops | Consistent trace ID and intact parent–child tree | Trace graph |
+| T15 | Service drops trace propagation | Disconnected trace identified without misreporting lost traffic | Headers + app SDK logs |
+| T16 | Client injects spoofed `traceparent` | Trust policy never treats trace ID as identity | Edge validation / audit |
+| T17 | Lab baggage holds disallowed field | Field stripped before export per privacy policy | Collector sanitization test |
+| T18 | 1% head sampling | Trace volume meets budget; metrics still cover full traffic | Sampler + counters |
+| T19 | Tail sampling prioritizes errors | Sampled error count never used as SLO numerator | Sampler config + SLI query |
+| T20 | Collector exporter down | Alerts trigger on drops, queue growth, and lag | Collector self-metrics |
+| T21 | Collector restart | App availability unaffected; data loss monitored | App SLO + telemetry health |
+| T22 | Raw URL placed in metric label | Policy flags cardinality and PII risk | Config review |
+| T23 | Route template replaces raw path | Bounded labels with zero user IDs | Scrape output labels |
+| T24 | Multi-region traces | Proper region/cluster tags and access isolation | Trace attributes + backend RBAC |
+| T25 | gRPC returns HTTP 200 with `grpc-status=14` | Recorded as RPC failure per contract | gRPC telemetry |
+| T26 | Opaque TCP traffic | Expects L4/TCP stats only; no fabricated L7 spans | Proxy capabilities + flow logs |
+| T27 | TLS passthrough | Proxies do not falsely claim plaintext HTTP visibility | Gateway route + logs |
+| T28 | QUIC/UDP egress in allowed scope | Measured or restricted along actual datapath | CNI / firewall telemetry |
+| T29 | Orders retries Inventory twice | Upstream attempts exceed user request count | Retry counters + traces |
+| T30 | Lab per-try timeout | Exact failing hop and timeout class isolated | Proxy flags / trace timestamps |
+| T31 | Circuit breaker overflow | Saturation, failures, and pending queue counters visible | Envoy stats |
+| T32 | Client disconnects early | Distinct from application HTTP 5xx | Client / proxy disconnect logs |
+| T33 | Proxy metrics scrape fails | Telemetry absence alert fires | Prometheus target health |
+| T34 | Upgrade renames metric | Dashboard schema check flags regression | Before/after schema diff |
+| T35 | Ambient L4-only workload | HTTP route metrics absent as expected | Enrollment + L4 signals |
+| T36 | Traffic routed via waypoint | Accurate L7 telemetry emitted at waypoint | Waypoint logs / metrics |
+| T37 | Direct egress bypasses gateway | Unapproved path caught by CNI/firewall telemetry | Gateway vs. flow evidence |
+| T38 | Gateway applies SNAT | Pod UID/identity attribution preserved | NAT mapping + proxy logs |
+| T39 | Lab logs contain `Authorization` header | Redacted before export | Ingestion test with dummy token |
+| T40 | Cross-tenant trace lookup attempted | Backend RBAC denies access | Query audit |
+| T41 | Unauthorized policy edit | Cloud/K8s audit log and alert emitted | Control-plane events |
+| T42 | Cross-cluster cert rotation | Zero sustained mTLS disruption | SDS/CA health + app SLI |
+| T43 | Region failover | Parity of SLIs, identity, authz, and telemetry verified | DR checklist + traces |
+| T44 | Sampling disabled on one workload | Coverage/continuity drift alert fires | Config drift + telemetry checks |
+| T45 | Logging sink backpressured | Mandatory signals never silently discarded | Queue / dropped-log alerts |
+| T46 | HTTP errors spike with empty app logs | Isolated to proxy-generated errors | Flags + app log correlation |
+| T47 | Async queue messaging | Producer/consumer spans linked appropriately | Span links / propagation |
+| T48 | Dashboard p95 mixes ms vs. s units | Unit mismatch detected by review/alerts | Query / unit audit |
 
-Không chạy các test **mTLS downgrade, privileged debug, load/DoS hoặc policy deny cố ý** trên production ngoài quy trình change được phê duyệt. Positive tests **và negative tests** đều cần bằng chứng từ ít nhất hai lớp nếu đang kiểm tra security controls.
+Never run **mTLS downgrades, privileged debug pods, load/DoS tests, or deliberate policy breaks** in production outside approved change procedures. Both positive and negative security tests require corroborating evidence from at least two independent layers.
 
-## 32. Chẩn đoán theo triệu chứng
+## 32. Symptom-Driven Troubleshooting
 
-### 32.1. Gateway trả 503 nhưng app không có log
+### 32.1. Gateway Returns 503 While App Logs Show Nothing
 
-**Khả năng:** proxy tự tạo local reply vì no healthy upstream, connect failure, upstream TLS error, circuit breaker hoặc timeout trước khi đến app.
+**Likely causes:** proxy emitted a local reply due to no healthy upstream, connection failure, upstream TLS failure, circuit breaker trip, or timeout before reaching the app container.
 
-**Kiểm tra:** gateway response flags, upstream cluster, endpoint health, mTLS handshake, route, proxy config sync và CNI/flow logs. Đừng mặc định ứng dụng đã trả 503.
+**Check:** gateway response flags, upstream cluster health, endpoint list, mTLS handshake state, route tables, xDS sync, and CNI/flow logs. Do not assume the application returned 503.
 
-### 32.2. Metrics bình thường nhưng người dùng báo lỗi
+### 32.2. Metrics Look Normal While Users Report Failures
 
-**Khả năng:** metric đo sai hop/reporter, excludes request class quan trọng, client cancellation không tính, gRPC status khác HTTP hoặc telemetry chỉ thấy healthy subset.
+**Likely causes:** metrics measure the wrong hop/reporter, filter out key request classes, ignore client cancellations, look only at HTTP status for gRPC calls, or observe only healthy shards.
 
-**Kiểm tra:** canonical SLI tại user-facing boundary, access logs, gRPC status, gateway vs destination counts, regions/versions và synthetic transaction. HTTP 200 không tự là business success.
+**Check:** canonical user-facing SLI at ingress, access logs, gRPC status codes, gateway vs. destination counts, regional slices, and synthetic transactions. HTTP 200 alone never proves business success.
 
-### 32.3. Traces gãy sau Orders API
+### 32.3. Traces Break After Orders API
 
-**Khả năng:** SDK không inject context, B3/W3C mismatch, message broker mất context, sampling khác nhau hoặc Collector không nhận spans.
+**Likely causes:** app SDK fails to inject trace headers, B3/W3C format mismatch, message broker strips context, inconsistent sampling rates, or Collector span drops.
 
-**Kiểm tra:** trace headers ở boundary được phép, app instrumentation, exporter queue/drop, sampling policies và hop visibility. Không tăng sampling 100% trước khi hiểu lỗi propagation.
+**Check:** trace headers at authorized boundaries, app instrumentation, exporter queue/drop counters, sampling policies, and L7 hop visibility. Diagnose propagation before bumping sampling to 100%.
 
-### 32.4. Dashboard RPS tăng gấp đôi sau bật mesh
+### 32.4. Dashboard RPS Doubles After Enabling Mesh
 
-**Khả năng:** cộng source và destination reporters hoặc cộng ingress gateway + destination services; upstream retries tạo nhiều attempts.
+**Likely causes:** query sums both `source` and `destination` reporters, adds ingress gateway plus backend counts, or downstream retries inflate upstream attempt totals.
 
-**Kiểm tra:** query labels, canonical reporter, request counts ở edge, service call graph và retry counters. Không dùng tổng mọi proxy inbound/outbound làm user RPS.
+**Check:** query grouping/filters, canonical reporter selection, edge request totals, service call graph, and retry metrics. Never sum every proxy inbound/outbound counter as user RPS.
 
-### 32.5. p95 latency tăng sau bật tracing
+### 32.5. p95 Latency Increases After Enabling Tracing
 
-**Khả năng:** sampling 100%, synchronous exporters, CPU/IO overhead, trace attributes lớn hoặc Collector backpressure. Nhưng cũng có thể là vấn đề app độc lập.
+**Likely causes:** 100% sampling, synchronous exporters, serialization CPU/IO overhead, oversized span attributes, Collector backpressure—or an unrelated app slowdown.
 
-**Kiểm tra:** before/after canary, app SLI, proxy CPU, queue sizes, bytes exported, dropped spans và load pattern. Tối ưu sampling/batching đúng scope; không bỏ các security audit events cần thiết.
+**Check:** before/after canary comparison, app SLIs, proxy CPU, exporter queues, exported bytes, dropped spans, and traffic shape. Tune sampling and batching safely without stripping mandatory security audit signals.
 
-### 32.6. mTLS handshake failures sau cert rotation
+### 32.6. mTLS Handshake Failures After Certificate Rotation
 
-**Khả năng:** trust bundle lệch, clock skew, SDS stale, cert expired, peer identity thay đổi hoặc version skew.
+**Likely causes:** mismatched trust bundles, clock skew, stale SDS state, expired certificates, altered peer identities, or version skew.
 
-**Kiểm tra:** CA/SDS metrics, cert expiration, trust domains, proxy xDS sync, service principal expectations và network TLS logs. Không chuyển toàn mesh về permissive chỉ để khôi phục nhanh.
+**Check:** CA/SDS metrics, cert expiry timestamps, trust domains, proxy xDS sync, principal rules, and TLS transport logs. Never flip the entire mesh to `PERMISSIVE` merely to restore traffic quickly.
 
-### 32.7. Access log ghi 403 nhưng mesh AuthorizationPolicy không deny
+### 32.7. Access Logs Show 403 Without Any Mesh AuthorizationPolicy Deny
 
-**Khả năng:** gateway JWT auth, application authorization, WAF/filter, upstream service trả 403 hoặc policy engine khác.
+**Likely causes:** gateway JWT validation, application authorization, WAF rules, upstream partner 403, or a separate policy layer.
 
-**Kiểm tra:** enforcement point, response flags, verified peer, authz decision logs và app route audit. HTTP 403 không tự bằng mesh deny.
+**Check:** enforcement point identity, response flags, verified peer metadata, authz audit logs, and app route logs. An HTTP 403 does not automatically implicate mesh `AuthorizationPolicy`.
 
-### 32.8. Có TCP metrics nhưng không có HTTP latency
+### 32.8. TCP Metrics Present, Zero HTTP Latency Series
 
-**Khả năng:** ambient L4-only, TCP opaque, TLS passthrough, wrong protocol detection hoặc traffic không đi waypoint.
+**Likely causes:** ambient L4-only mode, opaque TCP service port naming, TLS passthrough, misdetected protocol, or traffic bypassing waypoints.
 
-**Kiểm tra:** service port/protocol, L7 gateway/waypoint enrollment, datapath routing và exporter capability. Không tự thêm HTTP metrics ở nơi không xử lý HTTP.
+**Check:** service port/protocol declarations, L7 gateway/waypoint enrollment, datapath routing, and exporter capabilities. Never expect HTTP metrics on hops that do not parse HTTP.
 
-### 32.9. Trace chứa user email trong span attribute
+### 32.9. Traces Contain User Emails in Span Attributes
 
-**Nguyên nhân:** SDK/automatic instrumentation hoặc custom span attributes ghi PII. Xử lý như rủi ro data leakage: dừng ghi mới, redaction trước export, xem dữ liệu đã lưu, quyền truy cập và retention, phối hợp privacy/incident owner.
+**Cause:** SDK auto-instrumentation or custom span attributes captured PII. Treat as a **data exposure incident**: stop emitting the attribute, redact prior to export, audit stored indices, restrict query access and retention, and notify privacy/incident owners.
 
-### 32.10. Prometheus thấy target up nhưng metric trống
+### 32.10. Prometheus Shows Targets `up` but Queries Return Empty
 
-**Khả năng:** proxy không phát metric, telemetry disabled, metric name đổi, wrong scrape path, wrong labels, filter/drop trong Collector hoặc traffic L4 không khớp HTTP counter.
+**Likely causes:** proxies emit no metrics, telemetry disabled, renamed metric/labels, wrong scrape path, Collector drop filters, or L4-only traffic not incrementing HTTP counters.
 
-**Kiểm tra:** scrape payload trong môi trường được cấp quyền, proxy config, target labels, query và metric type. Target up không chứng minh schema telemetry đủ.
+**Check:** authorized scrape output directly, proxy telemetry config, target labels, PromQL filters, and metric types. Target `up` confirms scraping reachability, not schema match.
 
-### 32.11. Trace latency không khớp gateway latency
+### 32.11. Trace Duration Disagrees with Gateway Latency
 
-**Khả năng:** sampling, missing spans, client/edge waiting time, network queue, connection setup, parallel work, clock skew hoặc khác SLI boundary.
+**Likely causes:** sampling bias, missing spans, edge/client queueing time, TCP/TLS handshake setup, parallel child spans, clock skew, or differing SLI boundaries.
 
-**Kiểm tra:** start/end timestamps, span kind, trace completeness, ingress duration và retry attempts. Không cộng mọi span durations trực tiếp.
+**Check:** span start/end timestamps, span kinds, trace completeness, gateway request duration, and retry loops. Never add span durations linearly.
 
-### 32.12. Sau failover chỉ một cluster không có telemetry
+### 32.12. Post-Failover Missing Telemetry in One Cluster Only
 
-**Khả năng:** collector exporter TLS/IAM, network egress, mesh Telemetry config, policy/schema drift hoặc backend residency rule.
+**Likely causes:** broken collector exporter TLS/IAM credentials, blocked network egress, drifted Telemetry configs, schema mismatch, or data residency blocks.
 
-**Kiểm tra:** collector self metrics, regional endpoints/certs, data pipeline alert, service SLI độc lập và DR configuration diff. Không kết luận region down chỉ vì dashboard không có chuỗi.
+**Check:** collector self-metrics, regional exporter endpoints/certs, pipeline drop alerts, independent app SLIs, and DR configuration diffs. Never assume a region is down solely because telemetry stopped arriving.
 
-## 33. Tình huống phân tích và đáp án gợi ý
+## 33. Scenario Analysis and Suggested Answers
 
-### Tình huống A — Một user request, bốn access logs
+### Scenario A — One User Request, Four Access Logs
 
-Gateway, Orders source, Inventory destination và Inventory application đều ghi request; team cộng logs để ra traffic người dùng.
+Gateway, Orders source proxy, Inventory destination proxy, and Inventory app all log the request; the team sums all log counts to estimate user traffic.
 
-**Gợi ý:** log events là nhiều góc nhìn cùng một request. Chọn canonical SLI source, ví dụ ingress gateway; dùng trace ID để correlate, không cộng mọi logs làm user request count.
+**Guidance:** those log events represent multiple perspectives of the same user request. Pick a canonical SLI measurement point (such as the ingress gateway), correlate hops using trace IDs, and never sum across layers to count user requests.
 
-### Tình huống B — mTLS success nhưng truy cập tenant khác vẫn được
+### Scenario B — mTLS Succeeds, Yet Cross-Tenant Access Still Works
 
-Orders API có peer identity hợp lệ và mTLS thành công nhưng cho phép đọc đơn hàng của tenant khác.
+Orders API carries a valid peer identity and completes mTLS, yet returns another tenant's orders.
 
-**Gợi ý:** mTLS xác thực workload/peer, không thay business object authorization. Cần app authZ theo tenant/resource, ghi audit outcome và kiểm thử negative cases.
+**Guidance:** mTLS authenticates workloads/peers, not business object authorization. Enforce tenant/resource authorization in the application, emit audit outcomes, and run negative tests.
 
-### Tình huống C — Một service chỉ có TCP metrics
+### Scenario C — Service Emits Only TCP Metrics
 
-Một workload ambient chỉ đi qua L4 datapath, dashboard không tìm thấy HTTP response_code/p95.
+An ambient workload traverses only the L4 datapath; dashboards show zero HTTP `response_code` or p95 latency.
 
-**Gợi ý:** không mặc định có L7 proxy. Xác minh waypoint/L7 enrollment hoặc application instrumentation; dùng TCP metrics đúng khả năng khi không có HTTP visibility.
+**Guidance:** do not assume an L7 proxy sits in path. Verify waypoint/L7 enrollment or application instrumentation, and rely on L4 TCP metrics accurately where L7 parsing does not occur.
 
-### Tình huống D — Gateway báo 503 nhưng backend khỏe
+### Scenario D — Gateway Returns 503 While Backends Are Healthy
 
-Tất cả Pods Ready; gateway logs có upstream connect failure và TLS transport reason.
+All Pods report Ready; gateway logs record upstream connect failures and TLS transport errors.
 
-**Gợi ý:** tập trung TLS/route/cert/proxy, không chỉ readiness. Phân biệt local reply, mTLS handshake, trust bundle và app-generated 503.
+**Guidance:** investigate TLS, routes, certificates, and proxy sync rather than Pod readiness alone. Separate local replies, mTLS handshakes, trust bundle mismatches, and app-originated 503s.
 
-### Tình huống E — gRPC HTTP 200 nhưng giao dịch lỗi
+### Scenario E — gRPC Returns HTTP 200 on Business Failure
 
-Một RPC có HTTP 200 và grpc-status=14, dashboard chỉ đếm HTTP 5xx.
+An RPC finishes with HTTP 200 and `grpc-status=14`, while dashboards count only HTTP 5xx.
 
-**Gợi ý:** gRPC application status khác HTTP transport status. Instrument gRPC status; xây SLI theo RPC contract.
+**Guidance:** gRPC application status diverges from HTTP transport status. Instrument `grpc-status` telemetry and align SLIs with RPC contracts.
 
-### Tình huống F — Traces đứt tại message queue
+### Scenario F — Traces Break Across a Message Queue
 
-Orders gửi message rồi worker xử lý sau, trace không có child span của worker.
+Orders enqueues a message processed later by a worker; the worker span lacks the parent trace.
 
-**Gợi ý:** propagation qua message headers và producer/consumer spans hoặc span links, theo async semantics. Queue không tự propagate W3C context nếu app không cấu hình.
+**Guidance:** propagate trace context inside message headers and connect producer/consumer spans or span links per async semantics. Queues do not preserve W3C context unless applications propagate it.
 
-### Tình huống G — Trace ID trong metrics labels
+### Scenario G — Trace IDs Added as Metric Labels
 
-Team đưa mỗi trace ID vào nhãn latency histogram để tiện click.
+A team attaches every trace ID as a label on latency histograms for clickable graphs.
 
-**Gợi ý:** cardinality rất cao. Dùng exemplars/trace links, giữ trace IDs trong logs/traces có controls, không dùng làm Prometheus labels.
+**Guidance:** causes extreme cardinality explosion. Use exemplars/trace links and keep trace IDs in RBAC-protected logs/traces instead of Prometheus labels.
 
-### Tình huống H — Tracing tăng từ 1% lên 100%
+### Scenario H — Tracing Increased from 1% to 100%
 
-Một incident được xử lý bằng cách bật 100% traces trên toàn cluster; proxies/Collector quá tải.
+During an outage, responders switch cluster-wide tracing to 100%, overloading proxies and Collectors.
 
-**Gợi ý:** sampling increase phải có scope, thời hạn, capacity/retention budget; ưu tiên tail/error sampling hoặc targeted services. Theo dõi drop rates và app SLO.
+**Guidance:** sampling increases must be scoped, time-bounded, and sized against capacity/retention budgets; favor tail/error sampling or targeted services. Monitor drop rates and app SLOs.
 
-### Tình huống I — 403 tăng sau bật AuthorizationPolicy
+### Scenario I — 403 Surge After Enabling `AuthorizationPolicy`
 
-Policy mới deny Dev→Prod đúng thiết kế, dashboard coi tất cả 403 là outage.
+A new policy blocks Dev→Prod as designed, and dashboards page on all 403s as an outage.
 
-**Gợi ý:** tách security denies khỏi application availability errors; đánh giá xu hướng và xác minh caller/route/policy revision. Deny hợp lệ có thể là bằng chứng bảo vệ.
+**Guidance:** separate security policy denials from application availability failures; evaluate rates, callers, routes, and policy revisions. Expected denials confirm protective enforcement.
 
-### Tình huống J — Access log chứa Authorization
+### Scenario J — Access Logs Capture `Authorization` Headers
 
-Proxy dùng log format ghi toàn bộ headers để debug, khiến JWT xuất hiện ở backend chung.
+A proxy log format records all request headers for debugging, leaking JWTs into shared log storage.
 
-**Gợi ý:** ngừng capture nhạy cảm, redact tại nguồn, đánh giá storage/replicas, quyền xem và rotate/revoke token theo sự cố. Không chỉ ẩn dữ liệu ở UI.
+**Guidance:** immediately disable sensitive header capture, redact at the source, audit log replicas and access scopes, and rotate/revoke exposed tokens per incident process. Never rely purely on hiding fields in UI queries.
 
-### Tình huống K — Đổi service revision làm dashboard mất data
+### Scenario K — Service Revision Rollout Breaks Dashboards
 
-Sau rollout, label canonical_service hoặc revision đổi, query chỉ lọc tên cũ.
+Following a rollout, `canonical_service` or `revision` changes while dashboard queries hardcode the previous name.
 
-**Gợi ý:** telemetry schema/version migration và config diff; kiểm tra scrape output, query filters và region/namespace, không suy service ngừng phục vụ.
+**Guidance:** check telemetry schema migrations and config diffs, inspect live scrape output, update query filters and region/namespace tags rather than assuming service outage.
 
-### Tình huống L — Source reporter gấp đôi destination
+### Scenario L — Source Reporter Shows Twice the Destination Count
 
-Orders outbound gọi Inventory hai retries; Inventory logs có những attempts khác gateway requests.
+Orders outbound executes two retries toward Inventory; Inventory logs diverge from gateway counts.
 
-**Gợi ý:** phân biệt user request count, upstream attempt count, retry count và logging coverage. Không ép mọi điểm quan sát phải có cùng số lượng.
+**Guidance:** distinguish user request counts, upstream attempt counts, retry counts, and logging coverage. Do not expect identical numbers at every hop.
 
-### Tình huống M — Client giả traceparent hợp lệ
+### Scenario M — Client Forges a Valid `traceparent`
 
-Một client public gửi traceparent với ID đã xuất hiện trong logs nội bộ.
+An external caller sends a `traceparent` matching an ID seen in internal logs.
 
-**Gợi ý:** trace context không là identity hoặc authorization. Trusted edge phải áp validation/restart trace policy, query backend vẫn kiểm tra RBAC/tenant scope.
+**Guidance:** trace context is neither identity nor authorization. Trusted edge proxies must enforce validation/trace regeneration policies, while trace backends enforce RBAC and tenant isolation.
 
-### Tình huống N — Root cert thay nhưng region dự phòng vẫn dùng bản cũ
+### Scenario N — Root Cert Rotated, Standby Region Still Uses Old Bundle
 
-Primary mTLS OK, DR region có nhiều handshake failures.
+Primary mTLS works cleanly, while the DR region suffers widespread handshake failures.
 
-**Gợi ý:** kiểm tra trust bundle, SDS, CA rotation, proxy sync và time skew; DR phải có security/telemetry parity. Không tắt TLS verification.
+**Guidance:** verify trust bundles, SDS sync, CA rotation state, proxy config sync, and clock drift; DR regions must maintain full security and telemetry parity. Never disable TLS verification.
 
-### Tình huống O — NetworkPolicy deny mà access logs của mesh không thấy
+### Scenario O — `NetworkPolicy` Drops Traffic with Zero Proxy Access Logs
 
-CNI chặn packet trước proxy; logs proxy im lặng.
+The CNI drops packets before reaching the proxy; proxy logs stay silent.
 
-**Gợi ý:** điểm chặn nằm trước mesh. Dùng CNI/cloud flow logs/NetworkPolicy verdict; thiếu proxy access log không chứng minh không có attempted connection.
+**Guidance:** enforcement occurred prior to the mesh proxy. Inspect CNI/cloud flow logs and `NetworkPolicy` verdicts; absence of proxy logs does not mean no connection was attempted.
 
-### Tình huống P — Egress gateway logs không thấy traffic tới SaaS
+### Scenario P — Egress Gateway Logs Show Zero SaaS Traffic
 
-Ứng dụng vẫn gọi SaaS thành công, nhưng gateway logs không có event.
+The application still reaches external SaaS cleanly, yet egress gateway logs show nothing.
 
-**Gợi ý:** có thể direct-egress bypass, PrivateLink/path khác, telemetry disabled hoặc log loss. Cần traffic path, CNI/firewall evidence và enforcement tests.
+**Guidance:** suspect direct-egress bypass, alternate PrivateLink/routing paths, disabled telemetry, or log drops. Correlate traffic paths, CNI/firewall logs, and enforcement checks.
 
-### Tình huống Q — p95 của ba Pods được tính trung bình
+### Scenario Q — Averaging p95 Across Three Pods
 
-Một dashboard lấy p95 Pod A, B, C rồi tính trung bình thành service p95.
+A dashboard averages Pod A, B, and C p95 values to report service p95.
 
-**Gợi ý:** percentiles không aggregate bằng trung bình. Dùng histogram buckets/appropriate backend aggregation và đúng units.
+**Guidance:** percentiles cannot be averaged across instances. Aggregate underlying histogram buckets properly and verify consistent units.
 
-### Tình huống R — SIEM chậm ingest nhưng dashboard hiển thị traffic thấp
+### Scenario R — SIEM Ingest Lag Creates False Traffic Drop
 
-Exporter queue tăng, logs đến muộn 20 phút, SOC nghĩ traffic đã dừng.
+Exporter queues back up, delaying logs by 20 minutes and making SOC dashboards look flat.
 
-**Gợi ý:** phân biệt event time/ingest time, scrape/collector freshness và log loss; alert telemetry lag. SLI application độc lập giúp kiểm chứng traffic còn chạy.
+**Guidance:** distinguish event time from ingest time, monitor scrape/collector freshness and log loss, and alert on telemetry lag. Rely on independent application SLIs to confirm live traffic.
 
-## 34. Runbook khi telemetry hoặc request security signal bất thường
+## 34. Runbook for Anomalous Telemetry or Request Security Signals
 
-### Giai đoạn A — Xác minh sự kiện và phạm vi
+### Phase A — Verify the Event and Scope
 
-1. Xác định **incident time**, cluster/region, service, namespace, version và route.
-2. Ghi triệu chứng: latency/error spike, policy deny, handshake fail, retry storm, missing traces hoặc data leakage.
-3. Đọc metrics tại **canonical reporter**, không cộng chéo proxies.
-4. Kiểm tra Collector/Prometheus ingestion health để tránh kết luận từ dữ liệu thiếu.
-5. Tìm proxy access logs, tracing spans và app logs theo correlation ID.
-6. Đối chiếu CNI/cloud flow logs khi nghi bypass hoặc L4 failure.
-7. Kiểm tra mesh policy, cert, routing, Telemetry config và rollout gần đây.
-8. Đánh giá verified peer identity và quyền thật của end-user, không dùng header tự khai.
+1. Record **incident timestamp**, cluster/region, service, namespace, revision, and route.
+2. Classify symptoms: latency/error spike, policy deny, handshake failure, retry storm, missing traces, or data leak.
+3. Read metrics from the **canonical reporter** without summing across proxies.
+4. Check Collector/Prometheus ingestion health before drawing conclusions from sparse data.
+5. Retrieve proxy access logs, traces, and app logs using correlation IDs.
+6. Cross-check CNI/cloud flow logs if bypasses or L4 failures are suspected.
+7. Audit recent mesh policy, certificate, route, Telemetry config, and workload rollouts.
+8. Verify peer identities and end-user entitlements from trusted sources, never self-asserted headers.
 
-### Giai đoạn B — Khoanh vùng
+### Phase B — Contain and Isolate
 
-- **mTLS failure:** kiểm tra CA/trust bundle/SDS, cert expiry, peer principal, ALPN/SNI theo service; không chuyển toàn cluster thành plaintext.
-- **Authorization deny bất thường:** xác định policy owner, caller, scope, timestamp, app route; giữ denial policy khi nó đúng.
-- **Retry storm:** xem per-try timeout, retry budget, upstream health, circuit breakers; không mở retry vô hạn.
-- **Metrics/traces missing:** kiểm tra exporter queue, sampling, L7 coverage, receiver auth, backend ingest.
-- **Data leakage:** chặn log fields nhạy cảm, hạn chế truy vấn, xử lý retention/credentials/incident theo quy trình.
-- **Egress bypass:** kiểm tra direct routes, CNI/SG, gateway logs, source workload và alternate endpoints.
+- **mTLS failure:** check CA/trust bundles/SDS, cert expiry, peer principals, and ALPN/SNI per service; never drop the cluster to plaintext.
+- **Unexpected authorization deny:** identify policy owner, caller, scope, timestamp, and app route; keep valid deny policies active.
+- **Retry storm:** inspect per-try timeouts, retry budgets, upstream health, and circuit breakers; never allow unbounded retries.
+- **Missing metrics/traces:** inspect exporter queues, sampling, L7 coverage, receiver auth, and backend ingestion.
+- **Data leakage:** halt capture of sensitive fields, restrict queries, and follow retention/credential incident procedures.
+- **Egress bypass:** audit direct routes, CNI/security groups, gateway logs, source workloads, and alternate endpoints.
 
-### Giai đoạn C — Khôi phục có kiểm soát
+### Phase C — Controlled Recovery
 
-1. Rollback cấu hình Telemetry/mesh gây sự cố nếu có baseline an toàn và approval.
-2. Giữ mTLS và AuthorizationPolicy theo yêu cầu, chỉ mở ngoại lệ được phê duyệt, có hạn.
-3. Đảm bảo application SLO không bị ảnh hưởng bởi collector overload hoặc tracing changes.
-4. Kiểm tra metrics, access logs và traces xuất hiện đúng điểm quan sát.
-5. Xác nhận pipeline self-metrics và telemetry freshness.
-6. Chạy positive/negative tests cho mTLS, authorization và egress routes trong scope.
-7. Đo lại sampling/cardinality, cost, dropped signals.
-8. Kiểm tra DR/backup region và policy parity nếu sự cố liên vùng.
+1. Roll back faulty Telemetry/mesh edits using an approved, tested baseline.
+2. Preserve required mTLS and `AuthorizationPolicy` controls; grant only time-bounded, approved exceptions.
+3. Ensure application SLOs are protected from collector overload or tracing overhead.
+4. Confirm metrics, access logs, and traces reappear at expected observation points.
+5. Verify pipeline self-metrics and telemetry freshness return to healthy targets.
+6. Run scoped positive and negative tests for mTLS, authorization, and egress paths.
+7. Re-verify sampling ratios, cardinality, costs, and drop rates.
+8. Validate DR/standby region policy and telemetry parity if cross-region.
 
-### Giai đoạn D — Hậu kiểm
+### Phase D — Post-Incident Review
 
-Tài liệu hóa:
-- Root cause, thời điểm phát hiện và ảnh hưởng tới end users/security.
-- Sai lệch ở source telemetry, sampling hoặc schema.
-- Trust boundary hoặc enforcement point bị hiểu sai.
-- Quyền/hành động nào có thể làm tắt hoặc làm sai telemetry.
-- Tác động PII/credential và cách khắc phục nếu có.
-- Test coverage còn thiếu và owner/hạn hoàn thành.
-- Các thay đổi dashboard, SLI, runbook và policy-as-code.
+Document:
+- root cause, detection timestamp, and customer/security impact;
+- gaps in source telemetry, sampling, or schema definitions;
+- misunderstood trust boundaries or enforcement points;
+- permissions/actions capable of silencing or altering telemetry;
+- PII/credential exposure scope and remediation actions;
+- missing test cases with assigned owners and deadlines;
+- updates to dashboards, SLIs, runbooks, and policy-as-code.
 
-**Một dashboard xanh trở lại chưa đủ để đóng incident** nếu access logs/traces vẫn rò dữ liệu, SLO bị tính sai hoặc egress security boundary còn bypass.
+**A green operational dashboard is never enough to close an incident** if logs/traces still leak sensitive data, SLIs remain miscalculated, or egress security boundaries remain bypassed.
 
-## 35. Những sai lầm thường gặp
+## 35. Common Mistakes
 
-1. **Coi service mesh tự hiểu mọi business operation.** Proxy không tự biết DB/domain logic.
-2. **Coi mọi request có một log.** Nhiều hops tạo nhiều events.
-3. **Cộng source và destination request metrics.** Double counting.
-4. **Lấy upstream attempts làm user requests.** Retries làm số liệu lệch.
-5. **Chỉ xem HTTP 5xx cho gRPC.** grpc-status có thể lỗi dù HTTP 200.
-6. **Coi HTTP 200 là transaction thành công.** Domain failure vẫn có thể tồn tại.
-7. **Coi 403 đồng nghĩa outage.** Mesh deny đúng có thể là security success.
-8. **Coi mTLS verified đồng nghĩa được quyền mọi API.** Còn AuthorizationPolicy/app authZ.
-9. **Tin X-Peer-Identity do client gửi.** Không phải verified TLS metadata.
-10. **Coi traceparent là credential.** Trace ID chỉ để correlation.
-11. **Bỏ qua application propagation.** Traces có thể đứt qua client calls/queues.
-12. **Dùng sampled traces để tính error SLO.** Sampling bias gây sai.
-13. **Coi bật 100% tracing là không tốn tài nguyên.** Proxy/collector/storage có giới hạn.
-14. **Coi không có trace là không có request.** Có sampling/exporter loss.
-15. **Đặt user ID, URL đầy đủ hoặc trace ID trong metrics labels.** Cardinality/PII.
-16. **Tính trung bình p95 của Pods.** Không tương đương service p95.
-17. **Quên đơn vị histogram ms so với seconds.** Dashboard latency sai.
-18. **Không tính client cancellations/transport resets.** Error SLI thiếu.
-19. **Coi 503 luôn do app trả.** Proxy có thể tạo local reply.
-20. **Không xem response_flags/TLS errors.** Bỏ qua lớp network/proxy.
-21. **Chỉ instrument ingress rồi khẳng định thấy mọi internal requests.** Thiếu hop telemetry.
-22. **Coi ambient L4 có đầy đủ HTTP telemetry.** Waypoint/L7 cần đi đúng path.
-23. **Coi TLS passthrough giúp proxy đọc HTTP headers.** Không có plaintext L7 visibility.
-24. **Tin egress gateway logs chứng minh không có bypass.** Cần CNI/firewall.
-25. **Bỏ qua DNS, IPv6, QUIC và direct cloud endpoints.** Có thể có đường không được đo.
-26. **Không đo Collector received/exported/dropped.** Im lặng mất tín hiệu.
-27. **Không alert telemetry absence/freshness.** Dashboard rỗng bị hiểu nhầm.
-28. **Không kiểm soát log retention và tenant access.** Rò dữ liệu gián tiếp.
-29. **Ghi Authorization header vào proxy logs.** Lộ token.
-30. **Dùng raw path/query làm span name.** Rò PII và tăng cardinality.
-31. **Cho rằng TLS mTLS trên một hop bảo đảm toàn bộ path.** Mỗi boundary có policy riêng.
-32. **Không tương quan policy revision với request outcome.** Khó điều tra change regressions.
-33. **Không kiểm tra cert rotation và SDS health.** Handshake fail bất ngờ.
-34. **Không phân biệt user identity với workload identity.** Audit attribution sai.
-35. **Xem application logs thay thế network flow logs.** Lỗi trước app có thể không hiện.
-36. **Dựa vào một client IP sau NAT để quy kết user.** Cần workload/time/identity.
-37. **Mở cross-tenant trace lookup không authZ.** Trace ID bị biết không là permission.
-38. **Bật debug/tracing toàn mesh để sửa lỗi một service.** Gây overhead và data risk.
-39. **Không kiểm tra dashboard schema sau upgrade.** Metrics names/labels thay.
-40. **Coi health của backend telemetry là health của app.** Hai hệ thống khác nhau.
-41. **Không thử security parity khi failover.** Region dự phòng có thể thiếu audit.
-42. **Chỉ thực hiện positive tests.** Không biết denied requests có bị chặn đúng.
-43. **Đưa log chứa dữ liệu thật vào ticket công khai.** Mất kiểm soát bản sao.
-44. **Không ghi uncertainty của sampling/coverage.** Kết luận dựa trên dữ liệu thiếu.
-45. **Không có owner cho dashboards/alerts và policy.** Config drift tồn tại lâu.
+1. **Assuming the service mesh understands every business operation.** Proxies have no native awareness of DB transactions or domain logic.
+2. **Assuming every request produces one log.** Multi-hop paths produce multiple records.
+3. **Summing source and destination request metrics.** Causes double counting.
+4. **Treating upstream attempts as user requests.** Retries distort counts.
+5. **Checking only HTTP 5xx for gRPC.** `grpc-status` can signal failures inside HTTP 200 responses.
+6. **Equating HTTP 200 with business transaction success.** Domain failures can still occur.
+7. **Treating HTTP 403 as an outage.** Valid mesh denies indicate working security enforcement.
+8. **Assuming verified mTLS grants API access.** `AuthorizationPolicy` and app authZ remain essential.
+9. **Trusting client-supplied `X-Peer-Identity`.** It is not verified TLS state.
+10. **Treating `traceparent` as a credential.** Trace IDs exist purely for correlation.
+11. **Neglecting application context propagation.** Traces break across outbound clients and queues.
+12. **Calculating error SLOs from sampled traces.** Sampling bias corrupts percentages.
+13. **Assuming 100% tracing is free.** Proxies, collectors, and storage have finite limits.
+14. **Assuming no trace means no request occurred.** Sampling or exporter drops may explain the gap.
+15. **Putting user IDs, full URLs, or trace IDs in metric labels.** Causes cardinality spikes and PII exposure.
+16. **Averaging per-Pod p95 latencies.** Never equals true service p95.
+17. **Confusing histogram millisecond vs. second units.** Breaks latency dashboards.
+18. **Ignoring client cancellations and transport resets.** Understates real error SLIs.
+19. **Assuming every 503 came from the app.** Proxies emit local 503 replies too.
+20. **Ignoring `response_flags` and TLS transport errors.** Misses network/proxy root causes.
+21. **Instrumenting only ingress and claiming full internal visibility.** Leaves internal hops dark.
+22. **Expecting full HTTP telemetry from ambient L4.** Waypoint/L7 must actually be on path.
+23. **Expecting proxies to read HTTP headers inside TLS passthrough.** No L7 plaintext visibility exists.
+24. **Relying solely on egress gateway logs to prove zero bypass.** CNI/firewall telemetry is required.
+25. **Ignoring DNS, IPv6, QUIC, and direct cloud endpoints.** Leaves unmonitored channels open.
+26. **Failing to track Collector received/exported/dropped metrics.** Permits silent signal loss.
+27. **Omission of telemetry-absence and freshness alerts.** Empty graphs are misread as zero traffic.
+28. **Neglecting log retention and tenant access controls.** Creates indirect data leaks.
+29. **Logging `Authorization` headers in proxy access logs.** Exposes bearer tokens.
+30. **Using raw paths/query strings as span names.** Leaks PII and explodes cardinality.
+31. **Assuming mTLS on one hop protects the whole path.** Every boundary enforces its own policy.
+32. **Failing to correlate policy revisions with request outcomes.** Slows regression triage.
+33. **Ignoring certificate rotation and SDS sync health.** Causes sudden handshake outages.
+34. **Conflating end-user identity with workload identity.** Breaks audit attribution.
+35. **Replacing network flow logs with application logs.** Pre-app drops never reach app code.
+36. **Attributing users strictly by post-NAT client IP.** Requires workload, timestamp, and verified identity context.
+37. **Allowing unauthenticated cross-tenant trace lookup by trace ID.** Knowing an ID is not authorization.
+38. **Enabling mesh-wide debug tracing to troubleshoot one service.** Wastes resources and raises exposure risk.
+39. **Skipping dashboard schema validation after mesh upgrades.** Metric/label renames break alerts silently.
+40. **Equating telemetry backend health with application health.** They are separate systems.
+41. **Skipping security/telemetry parity tests during DR drills.** Standby regions often miss audit sinks.
+42. **Running only positive tests.** Fails to verify denied requests are actually blocked.
+43. **Pasting unredacted production logs into public tickets.** Loses control of sensitive copies.
+44. **Omitting sampling/coverage uncertainty from reports.** Decisions rely on incomplete data.
+45. **Leaving dashboards, alerts, and telemetry policies ownerless.** Encourages long-term config drift.
 
-## 36. Checklist triển khai telemetry cho service mesh
+## 36. Checklist for Service Mesh Telemetry Deployment
 
-- [ ] Đã có sơ đồ request path: client, gateway, source/destination proxy, app, dependencies.
-- [ ] Có inventory mesh enrollment, sidecar/ambient/waypoint và traffic ngoài mesh.
-- [ ] Xác định canonical SLI reporter cho user-facing requests.
-- [ ] Đã phân biệt user requests và upstream attempts/retries.
-- [ ] Có RED metrics (rate/errors/duration) và saturation signals.
-- [ ] Có thống nhất metric units, histogram types và label schema theo version.
-- [ ] Có PromQL/dashboard được review tránh cộng source/destination.
-- [ ] Có gRPC status telemetry và handling của HTTP/2/TCP opaque.
-- [ ] Có access log fields tối thiểu, không raw Authorization/cookies/PII.
-- [ ] Có traceparent propagation và application instrumentation khi cần.
-- [ ] Có phương án cho queue/async spans/links.
-- [ ] Có sampling strategy, budgets và alerts dropped spans.
-- [ ] Có monitoring về high cardinality, scrape size và telemetry cost.
-- [ ] Có mTLS identity được đọc từ verified TLS state.
-- [ ] Có alerts cert expiration, SDS/CA health và handshake errors.
-- [ ] Có mesh AuthorizationPolicy events/deny visibility theo scope phù hợp.
-- [ ] Không dùng request ID/trace ID làm identity hoặc authorization.
-- [ ] Phân biệt gateway, mesh và application authz outcomes.
-- [ ] Có network flow evidence khi proxy không nhìn thấy packet.
-- [ ] Có kiểm soát direct egress bypass và private endpoints.
-- [ ] Có CNI/NetworkPolicy/SG và identity controls cho telemetry pipeline.
-- [ ] Exporter/Collector/backend giao tiếp TLS và credential scope tối thiểu.
-- [ ] Có receiver/processor/exporter health, buffer/queue/drop metrics.
-- [ ] Có alert telemetry loss, ingestion lag và missing scrape targets.
-- [ ] Có redaction trước export, privacy classification và retention.
-- [ ] Quyền tìm kiếm logs/traces theo role/tenant có audit.
-- [ ] Có schema version, config owner và rollback cho Telemetry API.
-- [ ] Đã test sidecar/ambient/waypoint migration và L7 coverage.
-- [ ] Đã test multi-cluster/multi-region tags và trust domain boundaries.
-- [ ] Đã thử mTLS success/failure, authorization allow/deny trong lab.
-- [ ] Đã thử retry/timeouts/connection reset và proxy-local 503 outcomes.
-- [ ] Đã test trace continuity với application HTTP/async calls.
-- [ ] Đã test gateway SLI với gRPC and HTTP errors.
-- [ ] Đã test log sanitization bằng dữ liệu giả, không dùng credential thật.
-- [ ] Có negative tests cho egress bypass và caller trái quyền.
-- [ ] Có đảm bảo app không bị Collector/trace exporter overload.
-- [ ] Có runbook khi metrics rỗng hoặc trace bị gãy.
-- [ ] Có quy trình tăng sampling tạm thời được phê duyệt.
-- [ ] Có DR/failover parity cho security telemetry và backend access.
-- [ ] Không coi một biểu đồ xanh là bằng chứng đủ cho quyền mạng và dữ liệu.
+- [ ] Request path diagrammed across clients, gateways, source/destination proxies, apps, and dependencies.
+- [ ] Mesh enrollment, sidecar/ambient/waypoint usage, and non-mesh traffic inventoried.
+- [ ] Canonical SLI reporter designated for user-facing requests.
+- [ ] User requests clearly separated from upstream retry attempts.
+- [ ] RED metrics (rate, errors, duration) plus saturation signals enabled.
+- [ ] Metric units, histogram types, and label schemas standardized by version.
+- [ ] PromQL queries and dashboards reviewed against double counting source/destination.
+- [ ] gRPC status telemetry and HTTP/2/opaque TCP handling configured.
+- [ ] Minimal access log fields defined without raw `Authorization`, cookies, or PII.
+- [ ] `traceparent` propagation and required application SDK instrumentation verified.
+- [ ] Async queue/message spans and span links designed.
+- [ ] Sampling strategies, volume budgets, and dropped-span alerts configured.
+- [ ] High cardinality, scrape payload sizes, and telemetry costs monitored.
+- [ ] mTLS peer identities read exclusively from verified TLS state.
+- [ ] Alerts configured for certificate expiration, SDS/CA health, and handshake errors.
+- [ ] Mesh `AuthorizationPolicy` decision/deny events captured within appropriate scopes.
+- [ ] Request IDs and trace IDs never treated as identity or authorization proofs.
+- [ ] Gateway, mesh, and application authorization verdicts clearly distinguished.
+- [ ] Network flow telemetry available when proxies miss or drop packets prior to L7.
+- [ ] Direct egress bypasses and private endpoints controlled and audited.
+- [ ] CNI/NetworkPolicy/security groups and workload identities applied to the telemetry pipeline.
+- [ ] TLS/mTLS and least-privilege credentials enforced across exporters, collectors, and backends.
+- [ ] Receiver, processor, exporter health, queues, and drops tracked.
+- [ ] Alerts active for telemetry loss, ingestion lag, and missing scrape targets.
+- [ ] Pre-export redaction, data classification, and retention enforced.
+- [ ] Role- and tenant-scoped log/trace query access audited.
+- [ ] Schema versioning, config ownership, and rollbacks established for Telemetry API rules.
+- [ ] Sidecar/ambient/waypoint migrations and L7 coverage tested.
+- [ ] Multi-cluster/multi-region resource tags and trust-domain boundaries validated.
+- [ ] Positive and negative lab tests run for mTLS and authorization policies.
+- [ ] Retries, timeouts, resets, and proxy-local 503 replies verified.
+- [ ] Trace continuity verified across app HTTP and async workflows.
+- [ ] Gateway SLIs tested against both gRPC and HTTP error responses.
+- [ ] Log sanitization tested using synthetic dummy values, never real credentials.
+- [ ] Negative tests run for egress bypasses and unauthorized callers.
+- [ ] Confirmed applications are protected from Collector/trace exporter backpressure.
+- [ ] Runbooks maintained for empty dashboards and broken traces.
+- [ ] Approved process documented for temporary, scoped sampling increases.
+- [ ] DR/failover parity verified for security telemetry and backend access.
+- [ ] Teams agree a green chart alone never proves network or data authorization.
 
-## 37. Bảng thuật ngữ nhanh
+## 37. Quick Glossary
 
-| Thuật ngữ | Giải thích |
+| Term | Definition |
 |---|---|
-| **Telemetry** | Tín hiệu đo/ghi nhận để quan sát hệ thống |
+| **Telemetry** | Measured/recorded signals used to observe system behavior |
 | **RED** | Rate, Errors, Duration |
 | **Four Golden Signals** | Latency, Traffic, Errors, Saturation |
-| **Metric counter** | Số đo tích lũy, thường dùng rate/increase |
-| **Histogram** | Phân phối mẫu theo buckets hoặc native representation |
-| **Cardinality** | Số time series do các tổ hợp nhãn tạo ra |
-| **Access log** | Event ghi tại proxy/application boundary |
-| **Distributed trace** | Tập spans liên quan một transaction |
-| **Span** | Một đơn vị xử lý trong trace |
-| **Trace ID / Span ID** | Định danh tương quan trace/operation, không phải credential |
-| **Trace Context** | Chuẩn truyền context qua HTTP, điển hình W3C traceparent |
-| **Baggage** | Thuộc tính truyền qua nhiều hops, cần giới hạn dữ liệu |
-| **Head sampling** | Chọn trace khi bắt đầu |
-| **Tail sampling** | Chọn trace sau khi xem outcome/spans |
-| **Exemplar** | Liên kết quan sát metric với trace/sample metadata |
-| **mTLS** | TLS xác thực cả client và server |
-| **Peer identity** | Danh tính đối tác kết nối do TLS/mesh xác minh theo cấu hình |
-| **SDS / xDS** | Các cơ chế cung cấp secrets/cấu hình tới proxy trong nhiều mesh/Envoy deployments |
-| **Sidecar** | Proxy chạy cùng Pod/app theo mô hình phù hợp |
-| **Ambient / waypoint** | Datapath L4 và thành phần L7 của kiến trúc mesh phù hợp |
-| **Collector** | Thành phần tiếp nhận, xử lý và export telemetry |
-| **OTLP** | Giao thức truyền tín hiệu OpenTelemetry |
-| **Reporter** | Góc nhìn source/destination của metric trong một số mesh |
-| **SLI/SLO** | Chỉ số và mục tiêu về chất lượng dịch vụ |
-| **Policy deny** | Quyết định từ chối tại enforcement point, không nhất thiết là app error |
-| **Response flags** | Dấu hiệu nguyên nhân transport/proxy theo sản phẩm |
-| **Telemetry freshness** | Độ mới dữ liệu so với thời điểm event |
+| **Metric counter** | Cumulative monotonic metric typically queried with `rate` or `increase` |
+| **Histogram** | Sample distribution grouped into buckets or native representations |
+| **Cardinality** | Total unique time series created by metric label combinations |
+| **Access log** | Per-request or connection event recorded at a proxy or application boundary |
+| **Distributed trace** | Collection of spans tracing one end-to-end transaction |
+| **Span** | Single timed unit of work within a trace |
+| **Trace ID / Span ID** | Correlation identifiers for traces/operations, not credentials |
+| **Trace Context** | Standard HTTP context propagation format, typically W3C `traceparent` |
+| **Baggage** | Key-value attributes propagated across hops; must remain strictly bounded |
+| **Head sampling** | Sampling decision made at request initiation |
+| **Tail sampling** | Sampling decision made after observing request outcomes/spans |
+| **Exemplar** | Link attaching a sample trace reference to a histogram observation |
+| **mTLS** | Mutual TLS authenticating both client and server |
+| **Peer identity** | Partner identity verified by TLS/mesh config |
+| **SDS / xDS** | Mechanisms delivering secrets/configurations dynamically to proxies in Envoy-based meshes |
+| **Sidecar** | Co-located proxy running alongside a Pod/application |
+| **Ambient / waypoint** | Split L4 datapath and L7 proxy architecture used in ambient service meshes |
+| **Collector** | Service receiving, processing, and exporting telemetry signals |
+| **OTLP** | OpenTelemetry Protocol for transporting signals |
+| **Reporter** | Source vs. destination vantage point label in mesh metrics |
+| **SLI / SLO** | Service Level Indicator and Service Level Objective |
+| **Policy deny** | Rejection issued by a policy enforcement point, distinct from application crashes |
+| **Response flags** | Product-specific proxy transport/outcome diagnostic codes |
+| **Telemetry freshness** | Recency of available telemetry relative to event occurrence time |
 
-## 38. Tổng kết
+## 38. Summary
 
-**Quan sát request qua telemetry** biến các cuộc gọi service-to-service thành dữ liệu có thể phân tích về **đường đi, độ trễ, lỗi, identity, policy decision và tác động của thay đổi mạng**. Trong service mesh, **metrics** cho thấy xu hướng và SLO, **logs** cung cấp bằng chứng per-hop hoặc quyết định an ninh, còn **distributed traces** liên kết các chặng được instrument/sampled. Cả ba đều có giới hạn về coverage, độ tin cậy, dữ liệu nhạy cảm và chi phí.
+**Request observability via telemetry** turns service-to-service calls into actionable evidence covering **routing, latency, failures, identity, policy decisions, and change impact**. Inside a service mesh, **metrics** reveal trends and SLO burn, **logs** capture per-hop events and security verdicts, and **distributed traces** stitch instrumented and sampled hops together—yet all three carry constraints around coverage, trustworthiness, sensitive data, and cost.
 
-Để quan sát đúng trong **SECURITY_NETWORK_SECURITY**, cần tách **HTTP/gRPC/TCP outcomes**, **mTLS peer verification**, **mesh/application authorization**, **proxy-local errors**, **retry amplification**, **sidecar/ambient visibility** và **control-plane events**. Một hệ thống tốt không chỉ có dashboard đẹp mà còn biết **nó nhìn thấy gì, không nhìn thấy gì, dữ liệu có đến đúng thời điểm không, ai được quyền truy vấn và có bằng chứng nào cho luồng bị chặn**.
+Effective security observability in **SECURITY_NETWORK_SECURITY** requires separating **HTTP/gRPC/TCP outcomes**, **mTLS peer verification**, **mesh vs. application authorization**, **proxy-local errors**, **retry amplification**, **sidecar vs. ambient visibility**, and **control-plane audit events**. Mature systems do more than display clean charts—they prove **what telemetry sees, what sits in blind spots, whether signals arrive on time, who is permitted to query them, and what evidence proves blocked traffic stays blocked**.
 
-Điểm mấu chốt khi vận hành là **chọn một canonical SLI boundary, liên kết request bằng trace/log correlation đáng tin, bảo vệ privacy, kiểm soát cardinality/sampling, giám sát sức khỏe pipeline và chạy cả positive lẫn negative tests**. Khi đó, telemetry mới đủ hữu ích để phát hiện và khoanh vùng sự cố, điều tra hành vi mạng đáng ngờ, xác minh mTLS và phục hồi hệ thống mà không hy sinh ranh giới bảo mật.
+Operationally, the core practice is to **establish a canonical SLI boundary, stitch paths with trustworthy trace/log correlation, protect privacy, control cardinality and sampling, monitor telemetry pipeline health, and run both positive and negative validation tests**. Only then can telemetry reliably detect incidents, localize failures, investigate suspicious network activity, verify mTLS, and support recovery without eroding security boundaries.

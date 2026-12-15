@@ -1,37 +1,37 @@
 # Explicit identity context
 
-## 1. Explicit identity context là gì?
+## 1. What is explicit identity context?
 
-**Explicit identity context** là ngữ cảnh danh tính được biểu diễn rõ ràng để một thành phần biết ai đang yêu cầu hành động, bằng chứng xác thực đến từ đâu, phạm vi nào đang được sử dụng và thông tin nào còn đủ tin cậy cho quyết định hiện tại.
+**Explicit identity context** is an explicitly represented identity context so that a component knows who is requesting an action, where authentication evidence came from, what scope is being used, and which information remains trustworthy enough for the current decision.
 
-Trong IAM theo hướng Zero Trust, việc request đến từ mạng nội bộ, một VPN hoặc một máy chủ quen thuộc không tự tạo ra quyền truy cập. Thành phần thực thi cần có căn cứ cụ thể về danh tính và quyền đối với tài nguyên đang xét.
+In Zero Trust-oriented IAM, a request coming from the internal network, a VPN, or a familiar host does not by itself create access rights. Enforcement components need a concrete basis regarding identity and permissions for the resource under consideration.
 
-Ví dụ, dịch vụ báo cáo nhận yêu cầu “xuất dữ liệu của tenant An”. Chỉ biết request đến từ API Gateway chưa trả lời được:
+For example, the reporting service receives a request to "export tenant An's data." Knowing only that the request came from the API Gateway does not answer:
 
-- Người dùng nào khởi tạo yêu cầu?
-- Dịch vụ nào đang trực tiếp gọi?
-- Tenant An có phải phạm vi người dùng được phép hoạt động không?
-- Danh tính đã được xác thực bằng cách nào và vào thời điểm nào?
-- Quyền xuất dữ liệu còn hiệu lực không?
-- Dịch vụ nhận có phải đích được phép nhận bằng chứng hoặc ủy quyền này không?
+- Which user initiated the request?
+- Which service is directly calling?
+- Is tenant An within the scope the user is permitted to operate in?
+- How was the identity authenticated and at what time?
+- Is the data export permission still in effect?
+- Is the receiving service an authorized target for receiving this evidence or delegation?
 
-Explicit identity context làm rõ những câu hỏi đó. Nó không phải một loại token duy nhất, một chuẩn JSON bắt buộc hay một quyết định ALLOW được mang đi khắp hệ thống. Nó là cách tổ chức và sử dụng bằng chứng danh tính sao cho mỗi nơi ra quyết định hiểu được ý nghĩa, nguồn và giới hạn của bằng chứng.
+Explicit identity context makes those questions explicit. It is not a single token type, a mandatory JSON standard, or an ALLOW decision carried across the entire system. It is a way of organizing and using identity evidence so every decision point understands the meaning, provenance, and limits of the evidence.
 
-## 2. Tách xác thực, ngữ cảnh và phân quyền
+## 2. Separating authentication, context, and authorization
 
-Ba lớp sau có liên hệ nhưng có nhiệm vụ khác nhau:
+The following three layers are related yet serve distinct responsibilities:
 
-| Lớp | Câu hỏi chính | Kết quả minh họa |
+| Layer | Core question | Illustrative result |
 |---|---|---|
-| Xác thực | Credential hoặc phiên này chứng minh danh tính nào? | Subject nội bộ `u-174` đã được xác thực qua nguồn được chấp nhận |
-| Ngữ cảnh danh tính | Danh tính đó đang tham gia request với vai trò gì, phạm vi nào và bằng chứng nào? | Người dùng `u-174`, caller `svc-reports`, tenant `tenant-an` |
-| Phân quyền | Với tài nguyên và hành động cụ thể, có cho phép không? | Cho phép `document.read` đối với tài liệu thuộc tenant An |
+| Authentication | Which identity does this credential or session prove? | Internal subject `u-174` authenticated via an accepted source |
+| Identity context | In what role, scope, and with what evidence is that identity participating in the request? | User `u-174`, caller `svc-reports`, tenant `tenant-an` |
+| Authorization | For the specific resource and action, is it permitted? | Allow `document.read` for documents belonging to tenant An |
 
-Một context hợp lệ không đồng nghĩa mọi hành động đều được phép. Người dùng có thể đã được xác thực mạnh nhưng không có quyền xuất dữ liệu; một workload có credential hợp lệ nhưng không được thao tác trong tenant đang yêu cầu.
+A valid context does not mean every action is permitted. A user may have authenticated strongly yet lack data export permissions; a workload may hold valid credentials yet not be permitted to operate in the requested tenant.
 
-Ngược lại, role được gán trong cơ sở dữ liệu cũng không thay thế xác thực. Máy chủ phải biết role thuộc về subject nào và subject đó có thực sự là bên đang thực hiện request hay không.
+Conversely, a role assigned in a database does not replace authentication. The server must know which subject the role belongs to and whether that subject is genuinely the party making the request.
 
-Một quyết định có thể được biểu diễn ở mức khái niệm:
+A decision can be represented conceptually:
 
 ```text
 decision = policy(
@@ -42,117 +42,117 @@ decision = policy(
 )
 ```
 
-`identity_context` cung cấp bằng chứng về chủ thể và cách chủ thể tham gia. `resource_context` mô tả tài nguyên thật mà máy chủ đã phân giải. `current_authorization_state` gồm những trạng thái cần kiểm tra như membership, quyền đã bị thu hồi hoặc tenant bị khóa. Không lấy tất cả các đầu vào này từ một JSON do client tự gửi.
+`identity_context` supplies evidence about the principal and how the principal participates. `resource_context` describes the actual resource resolved by the server. `current_authorization_state` includes states that must be checked, such as membership, revoked permissions, or a locked tenant. Do not take all of these inputs from a JSON payload self-supplied by the client.
 
-## 3. Những thành phần cần làm rõ
+## 3. Components that need to be made explicit
 
-Không có danh sách field áp dụng cho mọi ứng dụng. Một context nên đủ cho chính sách của hệ thống, có nguồn rõ ràng và tránh thu thập dữ liệu không cần thiết.
+There is no single list of fields applicable to every application. A context should be sufficient for the system's policy, have clear provenance, and avoid collecting unnecessary data.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Subject | Chủ thể mà quyền đang được đánh giá | Người dùng `u-174` hoặc workload `svc-importer` |
-| Caller trực tiếp | Bên đã xác thực ở kết nối hoặc request hiện tại | Dịch vụ `svc-reports` |
-| Loại chủ thể | Giúp tránh trộn người dùng, workload và anonymous | USER, WORKLOAD |
-| Nguồn danh tính | Miền xác thực hoặc nguồn phát hành được tin cậy | Kết nối danh tính đã cấu hình |
-| Tenant hoặc tổ chức | Phạm vi tổ chức đang được yêu cầu và đã được kiểm tra đến mức nào | `tenant-an` |
-| Bằng chứng xác thực | Cách, thời điểm và mức xác thực có ý nghĩa trong hệ thống | Xác thực gần đây bằng phương thức được chấp nhận |
-| Đích sử dụng | Thành phần nào được phép tiếp nhận credential hoặc ủy quyền | `documents-api` |
-| Ủy quyền | Caller được hành động thay mặt ai và trong giới hạn nào | Đọc báo cáo của người dùng trong một tenant |
-| Thuộc tính có liên quan | Đầu vào chính sách từ nguồn được chấp nhận | Membership version, trạng thái thiết bị |
-| Thông tin truy vết | Liên kết request và quyết định để điều tra | Request ID, decision ID |
+| Subject | The principal whose permissions are being evaluated | User `u-174` or workload `svc-importer` |
+| Immediate caller | The party authenticated on the current connection or request | Service `svc-reports` |
+| Principal type | Helps avoid mixing users, workloads, and anonymous callers | USER, WORKLOAD |
+| Identity source | Trusted authentication domain or issuer | Configured identity connection |
+| Tenant or organization | Organizational scope being requested and how thoroughly it has been verified | `tenant-an` |
+| Authentication evidence | Method, timestamp, and authentication level meaningful within the system | Recent authentication via an accepted method |
+| Target audience | Which component is permitted to accept the credential or delegation | `documents-api` |
+| Delegation | On whose behalf the caller may act and within what limits | Reading the user's reports within one tenant |
+| Relevant attributes | Policy inputs from accepted sources | Membership version, device state |
+| Traceability info | Links requests and decisions for investigation | Request ID, decision ID |
 
-Request ID giúp truy vết nhưng không phải bằng chứng xác thực. Tenant ID giúp chỉ ra phạm vi nhưng không chứng minh membership. Một field mang tên `verified` cũng không có giá trị nếu người gọi tự đặt nó.
+A Request ID helps traceability, not authentication proof. A Tenant ID indicates scope, not membership proof. A field named `verified` also carries no value if the caller sets it themselves.
 
-Đối với đăng nhập liên kết, định danh bên ngoài cần được hiểu trong phạm vi nguồn phát hành. Không mặc định hai giá trị subject giống nhau từ hai nguồn là cùng một người. Email và tên hiển thị phù hợp cho nhiều nhu cầu giao diện, nhưng không nên được dùng thay khóa danh tính ổn định.
+For federated logins, external identifiers must be understood within the scope of their issuer. Do not assume two identical subject values from two different sources refer to the same person. Email and display name suit many UI needs, yet they should not replace a stable identity key.
 
-## 4. Subject, caller và actor không phải lúc nào cũng là một
+## 4. Subject, caller, and actor are not always the same
 
-### 4.1. Người dùng gọi trực tiếp
+### 4.1. User calling directly
 
-Trong một request đơn giản, client gửi access token đại diện cho người dùng và API xác thực token đó. Subject của quyết định là người dùng. Danh tính phần mềm client, nếu được cung cấp và kiểm chứng, là một thành phần khác.
+In a straightforward request, the client sends an access token representing the user and the API validates that token. The subject of the decision is the user. The client software identity, if provided and verified, is a separate component.
 
-Không suy ra danh tính ứng dụng client từ `User-Agent` hoặc một header tự khai. Chúng có thể phục vụ chẩn đoán nhưng không đủ làm căn cứ cấp quyền.
+Do not infer the client application's identity from `User-Agent` or a self-declared header. They can aid diagnostics, yet they are insufficient as an authorization basis.
 
-### 4.2. Dịch vụ hành động thay người dùng
+### 4.2. Service acting on behalf of a user
 
-Giả sử:
+Suppose:
 
 ```text
 Lan -> Reports API -> Documents API
 ```
 
-Ở Documents API:
+At Documents API:
 
-- Lan có thể là subject mà quyền truy cập tài liệu cần được đánh giá.
-- Reports API là caller trực tiếp.
-- Quan hệ ủy quyền phải giải thích vì sao Reports API được phép thực hiện hành động thay Lan.
-- Tài nguyên và tenant đích vẫn cần được kiểm tra tại Documents API.
+- Lan may be the subject whose document access permissions must be evaluated.
+- Reports API is the immediate caller.
+- The delegation relationship must explain why Reports API is allowed to perform actions on Lan's behalf.
+- Target resource and tenant still need to be checked at Documents API.
 
-Nếu Documents API chỉ biết “caller là Reports API” rồi sử dụng toàn bộ quyền quản trị của Reports API để đáp ứng mọi yêu cầu từ người dùng, dịch vụ có thể bị biến thành một bên trung gian sử dụng quyền rộng hơn quyền mà người dùng thực sự có. Đây là vấn đề thường được mô tả bằng khái niệm confused deputy.
+If Documents API only knows "caller is Reports API" and then uses Reports API's full administrative permissions to fulfill every user request, the service can turn into an intermediary exercising broader permissions than the user actually holds. This problem is commonly described by the confused deputy concept.
 
-Cách xử lý không phải chỉ thêm `X-User-Id`. Dịch vụ nhận cần có bằng chứng hoặc cơ chế ủy quyền mà nó thực sự tin cậy, ràng buộc với subject, caller, đích sử dụng và phạm vi thích hợp.
+The solution is not merely adding `X-User-Id`. The receiving service needs evidence or a delegation mechanism it genuinely trusts, bound to the subject, caller, intended recipient, and appropriate scope.
 
-### 4.3. Workload tự hoạt động
+### 4.3. Autonomous workload
 
-Một job đồng bộ định kỳ có thể không có người dùng hiện diện. Subject lúc này là workload với grant của chính nó. Không cần tạo một người dùng giả hoặc gán `user_id=admin` để đi qua luồng kiểm tra.
+A periodic sync job may have no user present. The subject here is the workload with its own grants. There is no need to create a fake user or assign `user_id=admin` to pass through the verification flow.
 
-Nếu job được tạo từ một yêu cầu của Lan, thông tin “Lan đã khởi tạo” có thể cần cho audit, nhưng nó không tự trở thành quyền vĩnh viễn cho job. Thiết kế phải xác định job chạy theo ủy quyền của Lan, theo grant riêng của workload hay theo một mô hình được phê duyệt khác.
+If the job was created from a request by Lan, the fact that "Lan initiated it" may be needed for auditing, yet it does not automatically become permanent permissions for the job. The design must determine whether the job runs under Lan's delegation, the workload's own grant, or another approved model.
 
-Các tên gọi subject, actor và caller cần được định nghĩa trong hệ thống. Nếu một dịch vụ dùng `actor` để chỉ người khởi tạo còn dịch vụ khác hiểu là workload hiện tại, audit và phân quyền có thể trở nên mâu thuẫn dù cùng dùng một tên field.
+The terms subject, actor, and caller must be defined across the system. If one service uses `actor` to mean the initiator while another interprets it as the current workload, auditing and authorization can conflict despite using the same field name.
 
-## 5. Tạo context ở một ranh giới tin cậy rõ ràng
+## 5. Establishing context at a clear trust boundary
 
-Một luồng xử lý điển hình:
+A typical processing flow:
 
 ```text
-Request và credential
+Request and credentials
         |
         v
-Xác minh credential/phiên và nguồn phát hành
+Verify credential/session and issuer
         |
         v
-Ánh xạ thành danh tính nội bộ
+Map to internal identity
         |
         v
-Phân giải tenant, caller và ủy quyền
+Resolve tenant, caller, and delegation
         |
         v
-Bổ sung thuộc tính từ nguồn có thẩm quyền
+Enrich attributes from authoritative sources
         |
         v
-Tạo identity context nội bộ
+Build internal identity context
         |
         v
-Đánh giá chính sách đối với hành động và tài nguyên
+Evaluate policy for action and resource
 ```
 
-### 5.1. Xác minh bằng chứng trước khi sử dụng claim
+### 5.1. Verify evidence before using claims
 
-Giải mã payload của token chỉ giúp đọc dữ liệu. Nó không tự xác minh nguồn phát hành, tính toàn vẹn, thời hạn hoặc đích sử dụng.
+Decoding a token's payload only reads its data. It does not verify the issuer, integrity, expiration, or intended recipient.
 
-Cơ chế xác thực cần thực hiện các kiểm tra phù hợp với loại credential: ví dụ nguồn được chấp nhận, chữ ký theo cấu hình tin cậy, thời hạn, đích nhận và trạng thái phiên khi hệ thống yêu cầu. Không chọn thuật toán hoặc nguồn khóa tùy ý theo dữ liệu chưa tin cậy từ token.
+The authentication mechanism must perform checks appropriate to the credential type: for example, accepted issuer, signature against trusted configuration, expiration, target audience, and session state when required by the system. Do not pick algorithms or key sources arbitrarily from untrusted token data.
 
-Với phiên phía máy chủ, ứng dụng cần kiểm tra session còn hợp lệ rồi tra cứu subject tương ứng. Không coi một cookie chứa user ID là bằng chứng nếu không có cơ chế bảo vệ và xác thực phù hợp.
+For server-side sessions, the application must verify the session is still valid before looking up the corresponding subject. Do not treat a cookie containing a user ID as evidence without proper protection and validation mechanisms.
 
-Credential đăng nhập và credential gọi API có mục đích khác nhau. Không mặc định một token dùng để chứng minh kết quả đăng nhập cũng có thể được dùng như access token của mọi API.
+Login credentials and API-calling credentials serve different purposes. Do not assume a token proving a login result can also be used as an access token for every API.
 
-### 5.2. Phân giải tenant từ yêu cầu
+### 5.2. Resolving tenant from the request
 
-Tenant ID trong URL hoặc header là yêu cầu chọn phạm vi. Máy chủ cần kết hợp nó với danh tính đã xác thực và chính sách, thay vì coi việc client khai tenant là bằng chứng người dùng thuộc tenant.
+A Tenant ID in a URL or header is a scope-selection request. The server must combine it with the verified identity and policy, rather than treating the client's declared tenant as proof the user belongs to that tenant.
 
-Nếu credential đã bị ràng buộc vào tenant A mà request nhắm tenant B, phải xử lý theo hợp đồng đã xác định, thường là từ chối khi không có cơ chế hợp lệ cho việc đổi phạm vi. Không âm thầm thay tenant trong context mà bỏ qua ràng buộc của credential.
+If a credential is already bound to tenant A while the request targets tenant B, handle it per the defined contract—typically denying when no valid scope-switching mechanism exists. Do not silently swap the tenant in context and bypass the credential's binding.
 
-### 5.3. Bổ sung thuộc tính có nguồn gốc
+### 5.3. Enriching attributes with provenance
 
-Membership có thể đến từ kho quyền; trạng thái thiết bị có thể đến từ dịch vụ đánh giá thiết bị; trạng thái tài khoản có thể đến từ hệ thống danh tính.
+Membership may come from an authorization store; device status may come from a device evaluation service; account state may come from an identity system.
 
-Mỗi thuộc tính cần có ý nghĩa, nguồn và thời điểm đánh giá phù hợp. Hai nguồn báo cùng tên role không có nghĩa chúng có cùng thẩm quyền cấp role đó.
+Each attribute needs clear semantics, provenance, and an appropriate evaluation timestamp. Two sources reporting the same role name do not mean they share the same authority to grant that role.
 
-Không đưa tất cả dữ liệu hồ sơ vào context chỉ vì có thể đọc được. Context lớn làm tăng dữ liệu nhạy cảm lan truyền, chi phí xử lý và nguy cơ các dịch vụ hiểu sai thuộc tính.
+Do not stuff all profile data into the context simply because it is readable. Large contexts increase sensitive data propagation, processing overhead, and the risk of services misinterpreting attributes.
 
-## 6. Ví dụ context nội bộ
+## 6. Example of an internal context
 
-Đây là một schema minh họa do ứng dụng tự định nghĩa, không phải mẫu access token hoặc một chuẩn claim bắt buộc.
+This is an illustrative application-defined schema, not an access token template or a mandatory claim standard.
 
 ```json
 {
@@ -184,24 +184,24 @@ Không đưa tất cả dữ liệu hồ sơ vào context chỉ vì có thể đ
 }
 ```
 
-Các thời điểm và tên profile chỉ là dữ liệu ví dụ. Hệ thống phải có quy tắc ánh xạ nguồn bằng chứng sang các giá trị này, không cho client tự chọn `strong-user-auth`.
+The timestamps and profile names are example data only. The system must have rules mapping evidence sources to these values, rather than letting clients pick `strong-user-auth` themselves.
 
-Cần hiểu các giới hạn của context:
+Understand the context's limits:
 
-- `subject.id` chỉ có ý nghĩa nếu được tạo sau khi xác minh và ánh xạ danh tính.
-- `caller.id` cần được lấy từ cơ chế xác thực workload, không phải tên service do caller tự khai.
-- `tenant_id` cần khớp phạm vi được phép và tài nguyên.
-- `permitted_actions` là giới hạn của ủy quyền trong ví dụ, không bỏ qua các điều kiện phân quyền khác.
-- `membership_version` là thông tin phục vụ đối chiếu; nó không chứng minh membership chưa bị thu hồi nếu không được kiểm tra.
-- `request_id` chỉ phục vụ liên kết quan sát.
+- `subject.id` is meaningful only if produced after identity verification and mapping.
+- `caller.id` must come from workload authentication mechanisms, not a service name self-declared by the caller.
+- `tenant_id` must match permitted scope and resource.
+- `permitted_actions` is the delegation boundary in the example; it does not bypass other authorization conditions.
+- `membership_version` is reconciliation information; it does not prove membership has not been revoked unless checked.
+- `request_id` serves only for observability correlation.
 
-Nếu context này được truyền qua mạng như dữ liệu, tính toàn vẹn, nguồn gửi, người nhận và hiệu lực của nó phải được bảo vệ bởi hợp đồng giao tiếp. Không gửi JSON trên rồi coi mọi service trong mạng nội bộ đều có quyền tạo bản tương đương.
+If this context is transmitted across the network as data, its integrity, sender, recipient, and validity must be protected by the communication contract. Do not send the JSON above and treat every service on the internal network as authorized to mint an equivalent copy.
 
-## 7. Truyền context qua nhiều dịch vụ
+## 7. Propagating context across multiple services
 
-### 7.1. Không tin header chỉ vì nằm trong mạng nội bộ
+### 7.1. Do not trust headers simply for being inside the internal network
 
-Một thiết kế dễ sai:
+An error-prone design:
 
 ```http
 X-User-Id: u-174
@@ -209,81 +209,81 @@ X-Tenant-Id: tenant-an
 X-Role: ADMIN
 ```
 
-Nếu service chỉ đọc ba header này và cấp quyền, bất kỳ bên nào có thể gửi request tới service đều có thể tự khai danh tính hoặc đặc quyền.
+If a service merely reads these three headers and grants permissions, any party able to send requests to the service can self-declare an identity or privileges.
 
-Một gateway đáng tin cậy có thể là nơi xác thực ban đầu, nhưng các điều kiện cần được thực thi gồm:
+A trusted gateway can serve as the initial authentication point, provided these conditions are enforced:
 
-- Xóa hoặc ghi đè những header danh tính không đáng tin cậy từ client.
-- Xác thực bên gửi tại kết nối tới dịch vụ đích.
-- Bảo đảm không có đường gọi tắt làm bỏ qua cơ chế bảo vệ.
-- Có hợp đồng về nguồn, ý nghĩa và phạm vi context.
-- Ngăn một service không được phép tự tạo context của người khác.
-- Kiểm tra phân quyền tại nơi thực thi hành động hoặc tại điểm thực thi không thể bị bỏ qua.
+- Strip or overwrite untrusted identity headers from clients.
+- Authenticate the sender on connections to target services.
+- Ensure no shortcut paths bypass protection mechanisms.
+- Maintain a contract on context provenance, semantics, and scope.
+- Prevent an unauthorized service from minting contexts for others.
+- Check authorization where actions execute or at an unbypassable enforcement point.
 
-Không thể chỉ cấu hình gateway thêm header rồi kết luận toàn bộ hệ thống đã có context đáng tin cậy.
+You cannot simply configure a gateway to inject headers and conclude the entire system has a trustworthy context.
 
-### 7.2. Chọn cơ chế phù hợp với ranh giới
+### 7.2. Choosing mechanisms suited to the boundary
 
-Một số cách truyền có thể được áp dụng tùy kiến trúc:
+Several propagation approaches can be applied depending on architecture:
 
-| Cách truyền | Điều cần bảo đảm |
+| Propagation approach | What must be guaranteed |
 |---|---|
-| Service đích tự xác minh credential hợp lệ cho nó | Credential đúng đích, phạm vi và loại sử dụng |
-| Context được bảo vệ bởi bên trung gian có thẩm quyền | Nguồn ký hoặc nguồn gửi được chấp nhận, người nhận, hiệu lực và quyền tạo context |
-| Credential ủy quyền dành cho service kế tiếp | Subject, caller, tenant và phạm vi không bị mở rộng ngoài phép |
-| Tham chiếu tới trạng thái phía máy chủ | Người gọi được xác thực và không thể dùng tham chiếu để đọc context của request khác |
+| Target service verifies a credential valid for it | Credential matches target, scope, and usage type |
+| Context protected by an authoritative intermediary | Accepted signing key or sender, recipient, validity, and authority to mint context |
+| Delegation credential aimed at the next service | Subject, caller, tenant, and scope are not expanded beyond permission |
+| Reference to server-side state | Caller is authenticated and cannot use references to read another request's context |
 
-Một kết nối mTLS có thể xác thực workload trình bày credential tại kết nối đó theo cấu hình tin cậy. Nó không tự chứng minh danh tính người dùng gốc hoặc cho caller quyền hành động thay mọi người dùng.
+An mTLS connection can authenticate the workload presenting a credential on that connection per trust configuration. It does not by itself prove the original user's identity or grant the caller authority to act on behalf of every user.
 
-Tương tự, context có chữ ký không tự bảo đảm dữ liệu còn mới hoặc hành động được phép. Service nhận vẫn phải hiểu bên ký được quyền khẳng định những thuộc tính nào và kiểm tra các ràng buộc cần thiết.
+Similarly, a signed context does not automatically guarantee the data is still fresh or the action is permitted. The receiving service must still understand which attributes the signer is authorized to assert and verify required constraints.
 
-### 7.3. Thu hẹp khi đi qua một ranh giới mới
+### 7.3. Narrowing when crossing a new boundary
 
-Credential có hiệu lực cho Reports API không nên mặc nhiên được chuyển tiếp đến Documents API. Đích nhận cần được cấp bằng chứng hoặc ủy quyền phù hợp với chính nó.
+A credential valid for Reports API should not by default be forwarded to Documents API. The recipient should receive evidence or delegation tailored to itself.
 
-Khi có nhiều tầng dịch vụ, không tự mở rộng quyền:
+Across multiple service tiers, do not automatically expand permissions:
 
 ```text
-Người dùng được đọc tài liệu trong tenant An
+User is allowed to read documents in tenant An
         |
         v
-Reports API được yêu cầu đọc để tạo báo cáo
+Reports API is asked to read to generate a report
         |
         v
-Documents API chỉ nhận quyền đọc cần thiết trong tenant An
+Documents API receives only the read scope needed within tenant An
 ```
 
-Không biến yêu cầu đọc thành quyền xóa tài liệu, không đổi tenant và không dùng danh tính vận hành toàn nền tảng để thay thế một ủy quyền thiếu điều kiện.
+Do not turn a read request into delete permissions, do not switch tenants, and do not use a platform-wide operational identity to substitute for a delegation lacking conditions.
 
-## 8. Độ mới, thu hồi và xác thực bổ sung
+## 8. Freshness, revocation, and step-up authentication
 
-Context là ảnh chụp của một số bằng chứng ở một thời điểm, không phải sự thật bất biến.
+Context is a snapshot of certain evidence at a point in time, not an immutable truth.
 
-Các thay đổi có thể xảy ra sau khi context được tạo:
+Changes that can occur after context is created:
 
-- Người dùng bị khóa hoặc rời tenant.
-- Role được gỡ.
-- Thiết bị không còn đạt điều kiện.
-- Phiên bị thu hồi.
-- Tenant ngừng hoạt động.
-- Credential workload hết hiệu lực.
-- Chính sách của hành động được cập nhật.
+- User is locked or leaves the tenant.
+- Role is removed.
+- Device no longer meets conditions.
+- Session is revoked.
+- Tenant becomes inactive.
+- Workload credential expires.
+- Action policy is updated.
 
-Thiết kế cần chọn dữ liệu nào có thể dùng từ snapshot, dữ liệu nào phải tra cứu lại và độ trễ tối đa được chấp nhận. Access token còn hạn không tự bảo đảm các quyền hiện tại không thay đổi.
+The design must choose which data can come from a snapshot, which must be looked up again, and the maximum acceptable latency. An unexpired access token does not guarantee current permissions have not changed.
 
-Đối với hành động nhạy cảm, một chính sách có thể yêu cầu xác thực gần đây hoặc một mức bảo đảm phù hợp. Cần phân biệt thời điểm phát hành token với thời điểm người dùng thực sự xác thực. Việc làm mới token không tự chứng minh người dùng vừa xác thực lại.
+For sensitive actions, a policy may require recent authentication or an appropriate assurance level. Distinguish token issuance time from when the user actually authenticated. Refreshing a token does not prove the user just re-authenticated.
 
-Các nhãn phương thức hoặc mức xác thực phải được diễn giải theo nguồn và cấu hình được chấp nhận. Không suy ra “đủ mạnh” chỉ từ một chuỗi ký tự do client cung cấp.
+Method labels or authentication levels must be interpreted according to accepted sources and configurations. Do not infer "strong enough" solely from a client-supplied string.
 
-Xác thực bổ sung chỉ giải quyết những điều kiện mà nó có thể chứng minh. Một người không còn membership không thể lấy lại quyền bằng cách thực hiện MFA. Chính sách có thể yêu cầu step-up cho một người đã đủ điều kiện cơ bản; nó không dùng step-up để bỏ qua quyền bị thu hồi.
+Additional authentication only satisfies conditions it can prove. Someone who no longer has membership cannot regain access by completing MFA. Policy can require step-up for someone already meeting baseline conditions; it does not use step-up to bypass revoked permissions.
 
-Với stream hoặc tác vụ kéo dài, cần xác định điểm đánh giá lại thay vì giả định kết quả ở đầu phiên còn đúng đến cuối. Mức nhất quán cần tương xứng với hành động và tác động của dữ liệu.
+For streams or long-running tasks, define re-evaluation points rather than assuming start-of-session results stay true until the end. Consistency levels must match the action and data impact.
 
-## 9. Thực thi context trong ứng dụng
+## 9. Enforcing context in the application
 
-Một cách tổ chức là tạo context nội bộ sau xác thực, đưa nó rõ ràng vào luồng phân quyền và không cho tầng nghiệp vụ tự đọc danh tính từ header.
+One way to structure this is to build an internal context after authentication, pass it explicitly into the authorization flow, and forbid business layers from reading identities directly from headers.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
 handleReadDocument(request):
@@ -315,92 +315,92 @@ handleReadDocument(request):
     return renderPermittedFields(resource, decision)
 ```
 
-Đây là pseudocode về trách nhiệm, không quy định mọi ứng dụng đều phải xác thực người dùng và workload bằng hai credential giống nhau. Đối với luồng người dùng trực tiếp, caller có thể được biểu diễn khác; đối với job không có người dùng, subject là workload và không giả lập một phiên người dùng.
+This is pseudocode about responsibilities; it does not dictate that every application authenticate users and workloads with two identical credentials. For direct user flows, caller can be represented differently; for userless jobs, subject is the workload without faking a user session.
 
-Một số nguyên tắc triển khai:
+Implementation principles:
 
-**Dùng context bất biến trong một lần đánh giá.** Không để một đoạn code thay `tenant_id` hoặc `subject_id` rồi tái sử dụng kết quả ALLOW cũ. Nếu thay đổi phạm vi, cần tạo yêu cầu đánh giá mới.
+**Use an immutable context per evaluation.** Do not let code mutate `tenant_id` or `subject_id` and reuse an old ALLOW result. If scope changes, create a new evaluation request.
 
-**Giới hạn quyền tạo context.** Chỉ thành phần xác thực hoặc adapter tin cậy tạo đối tượng đã được xác minh. Một hàm nhận DTO từ client không được chuyển thẳng DTO đó thành security context.
+**Restrict context creation rights.** Only the authentication component or a trusted adapter constructs verified objects. A function receiving a client DTO must never cast that DTO directly into a security context.
 
-**Bảo toàn khi thực thi bất đồng bộ.** Không dựa vào biến toàn cục dùng chung giữa request. Nếu sử dụng ngữ cảnh gắn với luồng thực thi, phải quản lý truyền và dọn đúng vòng đời; pool thread hoặc task bất đồng bộ có thể gây lẫn danh tính nếu dùng sai.
+**Preserve integrity during asynchronous execution.** Do not rely on global variables shared across requests. If using thread-bound context, carefully manage propagation and cleanup lifecycles; thread pools or async tasks can leak identities if misused.
 
-**Xử lý trường hợp thiếu bằng chứng theo chính sách.** Thiếu thuộc tính bắt buộc không được chuyển thành đặc quyền mặc định. Tuy nhiên, không cần bắt mọi endpoint công khai có cùng dữ liệu thiết bị như một endpoint quản trị; yêu cầu phụ thuộc hành động đã định nghĩa.
+**Handle missing evidence per policy.** Missing mandatory attributes must not turn into default privilege. Still, not every public endpoint needs the same device data as an admin endpoint; requirements depend on defined actions.
 
-**Ràng buộc truy vấn với phạm vi đã kiểm tra.** Context đúng vẫn không cứu được truy vấn bỏ tenant scope hoặc dùng một ID tài nguyên khác sau khi đã phân quyền.
+**Bind queries to the verified scope.** A correct context still cannot rescue a query that omits tenant scope or swaps in another resource ID after authorization.
 
-## 10. Context trong cache, queue và audit
+## 10. Context in caches, queues, and audits
 
-### 10.1. Cache quyết định truy cập
+### 10.1. Access decision caches
 
-Cache chỉ theo user ID có thể làm một kết quả cho tenant A bị dùng cho tenant B hoặc cho hành động khác.
+Caching solely by user ID can cause a result for tenant A to be used for tenant B or another action.
 
-Khóa cache cần phản ánh những đầu vào có ảnh hưởng tới quyết định, chẳng hạn:
+Cache keys must reflect inputs that affect the decision, such as:
 
 ```text
 subject
-caller hoặc ủy quyền nếu chính sách sử dụng
+caller or delegation if used by policy
 tenant
 action
-resource hoặc phạm vi tài nguyên
-phiên bản quyền/chính sách liên quan
+resource or resource scope
+relevant permission/policy version
 ```
 
-Không nhất thiết phải nhồi mọi thuộc tính vào một chuỗi khóa. Có thể sử dụng phiên bản hoặc cơ chế vô hiệu hóa phù hợp, nhưng kết quả được dùng lại phải còn đúng với các đầu vào hiện tại và thời hạn đã quy định.
+It is not mandatory to pack every attribute into one key string. Versioning or appropriate invalidation mechanisms can be used, yet reused results must remain valid for current inputs and defined lifetimes.
 
-### 10.2. Queue và job
+### 10.2. Queues and jobs
 
-Thông điệp trong queue có thể chứa subject, tenant và request ID để tiếp tục công việc. Những trường đó cần được bảo vệ theo hợp đồng producer–consumer và kiểm tra quyền lúc thực thi theo mô hình đã chọn.
+Messages in a queue may carry subject, tenant, and request ID to continue work. Those fields must be protected under the producer–consumer contract and permissions checked at execution time per the chosen model.
 
-Không coi việc một message từng được xếp hàng là quyền thực hiện vô thời hạn. Cần phân biệt dữ liệu truy vết người khởi tạo với grant hiện hành của job.
+Do not treat the fact that a message was once queued as indefinite execution permission. Distinguish initiator trace data from the job's current grants.
 
-Nếu dùng ủy quyền có thời hạn, job hết thời hạn phải được xử lý theo chính sách: dừng, xin một lần ủy quyền mới hoặc chuyển sang một luồng có thẩm quyền riêng. Không tự gia hạn quyền bằng cách sửa thời gian trong payload.
+If using time-bound delegation, expired jobs must be handled per policy: stop, request fresh delegation, or route to a separately authorized flow. Do not auto-extend permissions by modifying timestamps in the payload.
 
-### 10.3. Audit và tối thiểu hóa dữ liệu
+### 10.3. Audit and data minimization
 
-Audit hữu ích khi thể hiện được:
+Audits are useful when they capture:
 
-- Subject và caller đã được xác minh.
-- Tenant, hành động và tài nguyên.
-- Nguồn hoặc loại bằng chứng cần thiết cho việc giải thích.
-- Quyết định, lý do và phiên bản chính sách.
-- Mã liên kết request và thời điểm đánh giá.
+- Verified subject and caller.
+- Tenant, action, and resource.
+- Evidence source or type needed for explanation.
+- Decision, reason, and policy version.
+- Request correlation ID and evaluation timestamp.
 
-Không ghi access token, cookie phiên, mật khẩu hoặc toàn bộ hồ sơ người dùng vào log. Nhiều context chứa dữ liệu có thể liên kết hoạt động của một người; việc lan truyền và lưu giữ cần giới hạn theo mục đích và quyền truy cập đã xác định.
+Do not log access tokens, session cookies, passwords, or full user profiles. Many contexts contain data capable of linking an individual's activities; propagation and retention must be restricted by purpose and defined access controls.
 
-Audit là bằng chứng về quyết định đã diễn ra. Việc có một dòng log “user=admin” không làm cho quyết định đó đúng nếu danh tính đầu vào chưa được xác minh.
+An audit is evidence of the decision that occurred. Having a log line reading "user=admin" does not make that decision correct if the input identity was never verified.
 
-## 11. Ví dụ quyết định với cùng một người dùng
+## 11. Decision examples with the same user
 
-Giả sử Lan thuộc tenant An, có quyền đọc tài liệu và dùng Reports API để tạo báo cáo.
+Suppose Lan belongs to tenant An, has document read permission, and uses Reports API to generate reports.
 
-| Tình huống | Quyết định phù hợp |
+| Scenario | Appropriate decision |
 |---|---|
-| Context hợp lệ, caller được ủy quyền, tài liệu thuộc tenant An | Có thể ALLOW nếu các điều kiện chính sách khác đạt |
-| Client tự gửi `X-Role: ADMIN` | Không sử dụng giá trị tự khai để cấp quyền |
-| Credential dành cho Reports API được đưa tới API khác không chấp nhận đích đó | Từ chối credential cho luồng này |
-| Caller được xác thực nhưng không có ủy quyền đọc thay Lan | Từ chối luồng thay mặt người dùng |
-| Tenant trong request không khớp phạm vi credential | Từ chối hoặc yêu cầu luồng chọn phạm vi hợp lệ theo hợp đồng |
-| Lan bị gỡ membership sau khi token được phát hành | Áp dụng cơ chế kiểm tra và thu hồi hiện hành; không tin snapshot vô hạn |
-| Lan có quyền nhưng hành động xuất yêu cầu xác thực mới hơn | Yêu cầu xác thực bổ sung theo chính sách |
-| Thiếu thuộc tính bắt buộc để đánh giá hành động nhạy cảm | Không mặc định cho phép |
-| Job không có người dùng, dùng grant hợp lệ của workload | Đánh giá workload như chủ thể của chính nó |
+| Valid context, authorized caller, document belongs to tenant An | May ALLOW if other policy conditions pass |
+| Client sends `X-Role: ADMIN` on its own | Do not use self-asserted values to grant permissions |
+| Credential for Reports API presented to another API not accepting that target | Reject credential for this flow |
+| Authenticated caller lacks delegation to read on Lan's behalf | Reject on-behalf-of-user flow |
+| Tenant in request mismatches credential scope | Reject or require valid scope selection per contract |
+| Lan loses membership after token issuance | Apply current verification and revocation mechanisms; do not trust snapshots forever |
+| Lan has permission, but export requires fresher authentication | Require additional authentication per policy |
+| Missing mandatory attribute for evaluating a sensitive action | Do not allow by default |
+| Userless job uses valid workload grant | Evaluate workload as its own principal |
 
-Điểm cốt lõi là mọi bằng chứng chỉ có tác dụng trong ý nghĩa và phạm vi mà hệ thống chấp nhận. Cùng tên người dùng không làm hai request có cùng mức tin cậy, cùng tenant hoặc cùng quyền.
+The key point is that every piece of evidence only applies within the semantics and scope the system accepts. Having the same username does not give two requests the same trust level, tenant, or permissions.
 
-## 12. Những lỗi cần tránh
+## 12. Mistakes to avoid
 
-| Lỗi | Hệ quả | Hướng thiết kế |
+| Mistake | Consequence | Design direction |
 |---|---|---|
-| Tin caller vì IP nội bộ | Một workload bị chiếm quyền có thể giả danh bên khác | Xác thực caller và áp dụng quyền theo yêu cầu |
-| Dùng email làm danh tính duy nhất trên mọi nguồn | Nhầm hoặc gộp chủ thể sai | Dùng định danh ổn định có phạm vi nguồn |
-| Giải mã token rồi tin claim | Dữ liệu chưa được kiểm chứng trở thành quyền | Xác minh credential trước khi dựng context |
-| Chỉ có user ID, không có tenant | Lẫn quyền giữa tổ chức | Biểu diễn và kiểm tra phạm vi tenant |
-| Chỉ có service ID trong luồng thay người dùng | Quyền workload có thể che quyền người dùng | Tách subject, caller và ủy quyền |
-| Chuyển tiếp một credential đến mọi service | Credential bị dùng sai đích và lan truyền quá rộng | Dùng bằng chứng đúng người nhận và phạm vi |
-| Tin role snapshot mãi mãi | Quyền bị thu hồi vẫn tiếp tục được dùng | Có độ mới, hiệu lực và cơ chế vô hiệu hóa |
-| Cho phép client ghi đè context nội bộ | Giả danh hoặc đổi tenant | Chỉ dựng context từ các nguồn đã được kiểm chứng |
-| Dùng chung biến danh tính giữa request | Rò rỉ context và hành động sai chủ thể | Quản lý vòng đời context theo request/task |
-| Ghi toàn bộ context kèm secret vào log | Mở thêm đường lộ credential và dữ liệu cá nhân | Ghi bằng chứng tối thiểu, có kiểm soát |
+| Trusting callers due to internal IP | A compromised workload can impersonate another party | Authenticate callers and apply permissions per request |
+| Using email as a unique identity across all sources | Mistaking or wrongly merging principals | Use stable identifiers scoped to their source |
+| Decoding a token and trusting claims | Unverified data becomes permissions | Verify credentials before building context |
+| Having only user ID without tenant | Cross-organization permission bleed | Represent and verify tenant scope |
+| Having only service ID in user-delegated flows | Workload permissions can mask user permissions | Separate subject, caller, and delegation |
+| Forwarding one credential to every service | Credential misused across audiences and over-exposed | Use evidence with right recipient and scope |
+| Trusting role snapshots forever | Revoked permissions stay usable | Enforce freshness, validity, and invalidation |
+| Allowing clients to override internal context | Impersonation or tenant switching | Build context solely from verified sources |
+| Sharing identity variables across requests | Context leaks and actions under wrong principal | Manage context lifecycle per request/task |
+| Logging full context with secrets | Opens extra leaks of credentials and PII | Log minimal, controlled evidence |
 
-Explicit identity context giúp IAM biến các giả định mơ hồ thành đầu vào có thể đánh giá: chủ thể nào, caller nào, tenant nào, bằng chứng nào và hiệu lực đến đâu. Giá trị của nó đến từ nguồn đáng tin cậy, cách ràng buộc context với hành động và tài nguyên, cùng việc thực thi nhất quán tại những nơi dữ liệu thực sự được truy cập.
+Explicit identity context helps IAM turn vague assumptions into evaluable inputs: which principal, which caller, which tenant, which evidence, and up to what validity. Its value comes from trusted sources, binding context to actions and resources, and consistent enforcement wherever data is actually accessed.

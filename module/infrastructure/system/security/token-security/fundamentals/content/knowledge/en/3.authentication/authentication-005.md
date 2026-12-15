@@ -1,119 +1,119 @@
-# Multi-factor authentication và token assurance
+# Multi-Factor Authentication and Token Assurance
 
-Một người dùng đăng nhập thành công bằng mật khẩu và mã OTP, sau đó nhận access token để gọi API chuyển tiền. Câu hỏi quan trọng là: **API có thể kết luận token này đủ an toàn để chuyển tiền chỉ vì tài khoản đã từng dùng MFA không?** Không nhất thiết. API cần biết lần xác thực diễn ra như thế nào, từ bao giờ, có đáp ứng chính sách cho hành động hiện tại không; đồng thời token phải hợp lệ, dành cho đúng API và được bảo vệ khỏi đánh cắp hoặc phát lại.
+A user successfully logs in with a password and an OTP code, then receives an access token to call a money transfer API. The critical question is: **can the API conclude this token is safe enough to transfer money simply because the account has used MFA before?** Not necessarily. The API needs to know how the authentication occurred, since when, and whether it meets policy for the current action; at the same time, the token must be valid, intended for the right API, and protected against theft or replay.
 
-**Multi-factor authentication (MFA)** tăng độ tin cậy rằng người đang xác thực kiểm soát các yếu tố cần thiết. **Token assurance** trong bài này là cách đánh giá **mức độ đáng tin của bằng chứng xác thực và token được dùng trong một quyết định truy cập**: nguồn phát hành, tính toàn vẹn, tính đúng mục đích, thời điểm xác thực, phương thức xác thực và những rủi ro sau khi cấp token. “Token assurance” không phải tên của một claim JWT chuẩn hoặc một cấp độ bảo đảm thống nhất được mọi hệ thống tự động hiểu giống nhau.
+**Multi-factor authentication (MFA)** increases confidence that the authenticating user controls the required factors. **Token assurance** in this lesson refers to how we evaluate **the trustworthiness of authentication evidence and tokens used in an access decision**: issuer, integrity, purpose alignment, authentication timestamp, authentication method, and post-issuance risks. "Token assurance" is not the name of a standard JWT claim or a single uniform assurance level automatically understood identically by every system.
 
-Bài thuộc phần **Authentication** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**: tập trung vào MFA, cách thể hiện mức bảo đảm xác thực trong OAuth 2.0/OpenID Connect (OIDC), liên hệ access/refresh token dạng JWT hoặc opaque, và điều kiện để API tin và cấp quyền cho một request cụ thể.
+This lesson belongs to the **Authentication** section of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module: focusing on MFA, how authentication assurance is expressed in OAuth 2.0/OpenID Connect (OIDC), its relationship to JWT or opaque access/refresh tokens, and the conditions under which an API trusts and authorizes a specific request.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt các yếu tố xác thực và nhận biết trường hợp có hai bước nhưng chưa phải MFA.
-- So sánh mật khẩu + TOTP, SMS OTP, push MFA và passkey/WebAuthn theo khả năng chống phishing và giới hạn của từng phương thức.
-- Giải thích sự khác biệt giữa **mức bảo đảm xác thực của phiên đăng nhập**, **tính hợp lệ của token** và **quyền sử dụng tài nguyên**.
-- Hiểu vai trò của các claim OIDC `acr`, `amr`, `auth_time`; phân biệt với `iat`, `iss`, `aud`, `exp`, `scope`.
-- Xây dựng luồng **step-up authentication** khi thao tác nhạy cảm yêu cầu MFA mạnh hoặc lần xác thực mới hơn.
-- Tránh nhầm lẫn “đã bật MFA” với “token không thể bị đánh cắp hoặc phát lại”.
+- Distinguish authentication factor categories and recognize cases that have two steps yet are not MFA.
+- Compare password + TOTP, SMS OTP, push MFA, and passkeys/WebAuthn by phishing resistance and method limitations.
+- Explain the difference between **login session authentication assurance**, **token validity**, and **resource authorization**.
+- Understand the role of OIDC claims `acr`, `amr`, and `auth_time`; distinguish them from `iat`, `iss`, `aud`, `exp`, and `scope`.
+- Build a **step-up authentication** flow when sensitive operations require strong MFA or a fresher authentication event.
+- Avoid confusing "MFA enabled" with "tokens cannot be stolen or replayed."
 
-## 2. MFA là gì và tại sao cần nhiều yếu tố?
+## 2. What Is MFA and Why Are Multiple Factors Needed?
 
-Xác thực nhằm trả lời câu hỏi “bên yêu cầu đang chứng minh quyền kiểm soát danh tính nào?”. MFA kết hợp **ít nhất hai yếu tố thuộc các nhóm độc lập**.
+Authentication answers "which identity is the requester proving control over?". MFA combines **at least two factors from independent categories**.
 
-| Nhóm yếu tố | Ý nghĩa | Ví dụ |
+| Factor category | Meaning | Examples |
 |---|---|---|
-| **Something you know** — điều bạn biết | Bí mật mà người dùng ghi nhớ | Mật khẩu, mã PIN do người dùng biết |
-| **Something you have** — thứ bạn sở hữu/kiểm soát | Thiết bị hoặc bộ xác thực chứng minh quyền sở hữu | Khóa bảo mật FIDO2, thiết bị sinh mã OTP, khóa riêng trong authenticator |
-| **Something you are** — đặc điểm sinh trắc | Đặc điểm cơ thể dùng trong quy trình xác thực | Vân tay, khuôn mặt, khi được ràng buộc với authenticator phù hợp |
+| **Something you know** | A secret the user memorizes | Password, user-memorized PIN |
+| **Something you have** | A device or authenticator proving possession | FIDO2 security key, OTP generator device, private key inside an authenticator |
+| **Something you are** | Physical characteristics used in the authentication workflow | Fingerprint, face, when bound to a suitable authenticator |
 
-Ví dụ **mật khẩu + TOTP từ ứng dụng xác thực** có thể cung cấp hai yếu tố: kiến thức mật khẩu và quyền kiểm soát thiết bị/secret TOTP đã đăng ký. Nhưng **mật khẩu + câu hỏi bảo mật** chủ yếu vẫn là hai bằng chứng cùng nhóm “điều biết”; có hai màn hình nhập không làm thành MFA.
+For example, **password + TOTP from an authenticator app** can provide two factors: password knowledge and control of the enrolled TOTP device/secret. However, **password + security questions** are essentially two pieces of evidence from the same "knowledge" category; two input screens do not make MFA.
 
-**Không phải mọi mã gửi qua email hoặc SMS đều cho cùng mức bảo đảm.** Email có thể được truy cập ngay trong cùng phiên trên thiết bị đã bị chiếm quyền; SMS có thể bị chuyển SIM (SIM swap), can thiệp hạ tầng hoặc lừa người dùng cung cấp mã. Độ độc lập của yếu tố, cách đăng ký thiết bị, xác thực giao dịch và khả năng khôi phục tài khoản đều ảnh hưởng đến mức bảo đảm thực tế.
+**Not every code sent via email or SMS provides the same assurance level.** Email may be accessible right inside the same session on a compromised device; SMS is vulnerable to SIM swapping, infrastructure interception, or tricking users into sharing codes. Factor independence, device enrollment, transaction confirmation, and account recovery paths all affect real-world assurance.
 
-### 2.1. 2FA, MFA và xác thực nhiều bước
+### 2.1. 2FA, MFA, and multi-step verification
 
-- **2FA (two-factor authentication)**: đúng hai nhóm yếu tố độc lập.
-- **MFA**: từ hai nhóm yếu tố trở lên; trong nhiều sản phẩm, “2FA” và “MFA” được dùng gần nghĩa nhưng cần kiểm xem có thực sự độc lập không.
-- **Two-step verification**: hai bước xác minh; không bảo đảm hai nhóm yếu tố khác nhau.
-- **Passwordless authentication**: không dùng mật khẩu truyền thống; **có thể** đạt mức bảo đảm đa yếu tố khi authenticator mật mã kết hợp sở hữu khóa với **user verification** bằng PIN hoặc sinh trắc, nhưng không phải mọi lần đăng nhập passwordless đều mặc nhiên tương đương MFA.
+- **2FA (two-factor authentication)**: strictly two independent factor categories.
+- **MFA**: two or more factor categories; in many products, "2FA" and "MFA" are used almost interchangeably, yet one must verify true independence.
+- **Two-step verification**: two verification steps; does not guarantee two distinct factor categories.
+- **Passwordless authentication**: does not use traditional passwords; **can** achieve multi-factor assurance when a cryptographic authenticator combines key possession with **user verification** via PIN or biometrics, though not every passwordless login automatically equals MFA.
 
-Một vân tay được dùng **để mở khóa cục bộ** trên điện thoại chưa có nghĩa sinh trắc học được gửi tới Authorization Server. Chẳng hạn, WebAuthn thường dùng dấu hiệu xác minh người dùng trên thiết bị để cho phép ký thử thách bằng khóa riêng; phía máy chủ kiểm bằng khóa công khai, không cần nhận dữ liệu vân tay.
+A fingerprint used **for local unlocking** on a phone does not mean biometric data is sent to the Authorization Server. For instance, WebAuthn typically uses a user-verification signal on the device to authorize signing a challenge with the private key; the server verifies using the public key without ever receiving fingerprint data.
 
-### 2.2. Mục tiêu an ninh của MFA
+### 2.2. Security goals of MFA
 
-Khi mật khẩu bị lộ từ phishing hoặc rò rỉ cơ sở dữ liệu, kẻ tấn công vẫn phải vượt qua yếu tố còn lại. Tuy nhiên, MFA không tự ngăn mọi nguy cơ:
+When a password is leaked through phishing or a database breach, an attacker still has to defeat the remaining factor. However, MFA does not automatically prevent every threat:
 
-- OTP nhập vào website giả có thể được chuyển tiếp ngay sang website thật.
-- Người dùng có thể bấm chấp thuận nhầm các yêu cầu push liên tiếp (*MFA fatigue*).
-- Phiên đăng nhập hoặc bearer token bị đánh cắp **sau khi MFA hoàn tất** có thể bị tái sử dụng.
-- Khôi phục tài khoản yếu có thể cho phép kẻ tấn công vô hiệu hóa hoặc thay đổi MFA.
+- An OTP entered on a fake website can be relayed immediately to the real website.
+- Users may accidentally approve repeated push prompts (*MFA fatigue*).
+- A login session or bearer token stolen **after MFA completes** can be reused.
+- Weak account recovery can allow an attacker to disable or replace MFA.
 
-Vì vậy, mức assurance phải tính cả **sức mạnh phương thức xác thực và cách bảo vệ phiên/token sau đó**.
+Therefore, assurance must consider both **authentication method strength and subsequent session/token protection**.
 
-## 3. Độ mạnh của các phương thức MFA
+## 3. Strength of MFA Methods
 
-| Phương thức | Đặc điểm | Rủi ro đáng chú ý | Hướng dùng phù hợp |
+| Method | Characteristics | Notable risks | Suitable usage guidance |
 |---|---|---|---|
-| **Mật khẩu + SMS OTP** | Dễ triển khai, có thể dùng trên nhiều loại điện thoại | SIM swap, chuyển tiếp mã/phishing, phụ thuộc kênh viễn thông | Phương án dự phòng hoặc khi chính sách chấp nhận mức bảo vệ này |
-| **Mật khẩu + TOTP** | Mã sinh từ secret, thay đổi theo thời gian; không cần sóng di động | Có thể bị phishing chuyển tiếp theo thời gian thực; secret bị sao chép hoặc lưu không an toàn | Phổ biến cho ứng dụng thông thường nếu được triển khai đúng |
-| **Mật khẩu + push MFA** | Người dùng xác nhận yêu cầu trên ứng dụng/thiết bị đã đăng ký | Push fatigue, nhấn chấp thuận nhầm; kiểu push không ràng buộc đúng ngữ cảnh | Nên có number matching, chi tiết yêu cầu và giới hạn tần suất |
-| **FIDO2/WebAuthn với xác minh người dùng** | Authenticator dùng khóa mật mã và ràng buộc với nguồn gốc website (origin) | Thiết bị, đồng bộ và quy trình khôi phục cần chính sách chặt chẽ | Ưu tiên cho truy cập nhạy cảm, nhu cầu chống phishing |
-| **Khóa bảo mật chuyên dụng** | Có thể bảo vệ khóa bằng phần cứng và thực hiện xác minh người dùng theo năng lực thiết bị | Mất khóa, cơ chế dự phòng kém, cấu hình yêu cầu UV không đúng | Phù hợp tài khoản đặc quyền và yêu cầu assurance cao |
+| **Password + SMS OTP** | Easy to deploy, works on many phone types | SIM swap, code relay/phishing, telecom dependency | Fallback option or when policy accepts this protection level |
+| **Password + TOTP** | Codes derived from a secret, rotating over time; needs no cellular signal | Susceptible to real-time phishing relay; secret can be copied or stored insecurely | Common for general applications if implemented properly |
+| **Password + push MFA** | User confirms request on a registered app/device | Push fatigue, accidental approval; push designs lacking proper context binding | Should include number matching, request details, and rate limits |
+| **FIDO2/WebAuthn with user verification** | Authenticator uses cryptographic keys bound to website origin | Device handling, syncing, and recovery workflows need strict policies | Preferred for sensitive access and phishing-resistance needs |
+| **Dedicated security key** | Can protect keys in hardware and perform user verification per device capability | Key loss, weak fallback mechanisms, misconfigured UV requirements | Suitable for privileged accounts and high-assurance requirements |
 
-**Phishing-resistant MFA** là thuộc tính cần kiểm tra dựa trên **giao thức và cách triển khai**, không dựa vào nhãn “MFA”. FIDO2/WebAuthn có cơ chế ràng buộc xác thực với origin của dịch vụ; mã TOTP hay SMS thường không có ràng buộc tương đương nên vẫn có thể bị chuyển tiếp.
+**Phishing-resistant MFA** is a property that must be verified from the **protocol and implementation**, not from an "MFA" label. FIDO2/WebAuthn binds authentication to the service's origin; TOTP or SMS codes typically lack equivalent binding and can still be relayed.
 
-WebAuthn có hai khái niệm dễ nhầm:
+WebAuthn has two easily confused concepts:
 
-- **User presence (UP)**: có tương tác của người dùng, ví dụ chạm khóa bảo mật.
-- **User verification (UV)**: authenticator xác minh người dùng bằng PIN, sinh trắc hoặc cơ chế tương ứng.
+- **User presence (UP)**: user interaction occurred, e.g., touching a security key.
+- **User verification (UV)**: the authenticator verified the user via PIN, biometrics, or equivalent mechanism.
 
-Nếu chính sách yêu cầu sự kết hợp yếu tố sở hữu và yếu tố thứ hai, máy chủ phải kiểm **đúng thuộc tính UV** và chính sách loại authenticator. Chỉ nhìn thấy thao tác “chạm khóa” không đủ để suy ra đã có xác minh đa yếu tố.
+If policy requires combining possession with a second factor, the server must verify the **exact UV property** and authenticator type policy. Simply seeing a "key touch" is insufficient to infer multi-factor verification.
 
-## 4. Ba mức tin cậy cần tách riêng
+## 4. Three Trust Layers to Keep Separate
 
-Giả sử AS vừa phát hành một JWT access token hợp lệ. Có ba câu hỏi riêng biệt:
+Suppose the AS has just issued a valid JWT access token. There are three distinct questions:
 
-| Tầng | Câu hỏi | Ví dụ điều kiện |
+| Layer | Question | Example conditions |
 |---|---|---|
-| **Authentication assurance** | Người dùng/chủ thể được xác thực bằng cơ chế nào, ở mức bảo đảm nào, lúc nào? | MFA đã hoàn thành? Phương thức có chống phishing? Lần xác thực gần nhất cách đây bao lâu? |
-| **Token validity / trust** | Token có đúng do issuer tin cậy cấp, dành cho API này, còn hiệu lực và chưa bị sửa không? | Chữ ký hoặc introspection, `iss`, `aud`, `exp`, loại token, trạng thái thu hồi |
-| **Authorization** | Với chủ thể và bằng chứng đang có, request này có được thực hiện trên tài nguyên cụ thể không? | Scope, role, tenant, quyền sở hữu, mức rủi ro nghiệp vụ |
+| **Authentication assurance** | By what mechanism, at what assurance level, and when was the user/subject authenticated? | Was MFA completed? Is the method phishing-resistant? How long ago was the last authentication? |
+| **Token validity / trust** | Was the token issued by a trusted issuer, intended for this API, unexpired, and untampered? | Signature or introspection, `iss`, `aud`, `exp`, token type, revocation status |
+| **Authorization** | Given the subject and evidence presented, is this request allowed on the specific resource? | Scope, role, tenant, ownership, business risk level |
 
-**Một tầng đạt không suy ra hai tầng còn lại cũng đạt.**
+**Satisfying one layer does not imply the other two are satisfied.**
 
-- Người dùng đăng nhập bằng FIDO2 rất mạnh nhưng access token có `aud` dành cho `payments-api` không hợp lệ để dùng tại `orders-api`.
-- Access token đúng chữ ký và `scope: transfer:write` vẫn có thể thiếu mức xác thực hoặc độ mới mà API chuyển tiền yêu cầu.
-- Người dùng có MFA đúng chính sách nhưng không có quyền xem tài khoản của người khác thì vẫn phải bị từ chối.
+- A user logs in with strong FIDO2, yet an access token whose `aud` is `payments-api` is invalid for use at `orders-api`.
+- An access token with a valid signature and `scope: transfer:write` may still lack the authentication level or freshness required by the money transfer API.
+- A user with policy-compliant MFA who lacks permission to view another person's account must still be denied.
 
-Bên **Authorization Server / OpenID Provider (AS/OP)** quyết định cấp token theo kết quả xác thực và chính sách của mình. **Resource Server (API)** xác minh token và áp dụng điều kiện truy cập của API. **OIDC Client** xác minh ID token được OP cấp cho chính client. Không được lấy “đăng nhập bằng MFA” làm cớ để bỏ kiểm token hoặc kiểm quyền.
+The **Authorization Server / OpenID Provider (AS/OP)** decides token issuance based on authentication results and its policy. The **Resource Server (API)** validates tokens and enforces API access conditions. The **OIDC Client** validates ID tokens issued by the OP for that client itself. Never use "logged in with MFA" as an excuse to skip token validation or authorization checks.
 
-### 4.1. Không tồn tại claim JWT chuẩn tên là “mfa=true” áp dụng chung
+### 4.1. There is no universal standard JWT claim named “mfa=true”
 
-Hệ thống có thể tự thiết kế một claim tùy biến, nhưng ứng dụng phải thống nhất **ai đặt giá trị, ý nghĩa của giá trị, thời hạn có hiệu lực và điều kiện chấp nhận**. Tránh diễn giải tùy tiện các claim:
+Systems may define custom claims, but applications must agree on **who sets the value, what it means, how long it remains valid, and acceptance rules**. Avoid arbitrary interpretations of claims:
 
-- `mfa_enabled: true` có thể chỉ nói **tài khoản đã đăng ký MFA**, không nói lần đăng nhập hiện tại đã qua MFA.
-- `mfa_verified: true` không cho biết phương thức nào, từ lúc nào, hay có chống phishing không nếu thiếu hợp đồng dữ liệu.
-- `iat` cho biết **token được phát hành khi nào**, không chứng minh người dùng vừa thực hiện MFA lúc đó.
-- `scope` cho biết phạm vi ủy quyền, **không phải** mức bảo đảm danh tính.
-- `jti` giúp định danh token; riêng việc có `jti` **không chống phát lại**.
+- `mfa_enabled: true` may only indicate **the account has MFA enrolled**, not that the current login passed MFA.
+- `mfa_verified: true` does not tell which method, since when, or whether it is phishing-resistant without a data contract.
+- `iat` indicates **when the token was issued**, not that the user just performed MFA at that moment.
+- `scope` indicates granted authorization scope, **not** identity assurance level.
+- `jti` identifies a token; having `jti` alone **does not prevent replay**.
 
-Trong OAuth 2.0, access token có thể là JWT tự chứa hoặc opaque token phải introspect. Cả hai đều có thể biểu đạt **ngữ cảnh assurance** nếu AS và API có hợp đồng rõ ràng; không thể đo mức bảo đảm chỉ bằng định dạng token.
+In OAuth 2.0, access tokens may be self-contained JWTs or opaque tokens requiring introspection. Both can convey **assurance context** if the AS and API have a clear contract; assurance cannot be judged merely from the token format.
 
-## 5. Biểu diễn assurance trong OpenID Connect
+## 5. Representing Assurance in OpenID Connect
 
-OIDC định nghĩa một số claim dùng để diễn đạt ngữ cảnh xác thực trong **ID token**. Đây là bằng chứng dành cho **OIDC Client**, chứ ID token không thay thế access token của API.
+OIDC defines several claims to express authentication context in an **ID token**. This is evidence intended for the **OIDC Client**; ID tokens never replace API access tokens.
 
-| Claim | Diễn giải | Điều không thể tự suy ra |
+| Claim | Interpretation | What cannot be inferred automatically |
 |---|---|---|
-| `acr` — Authentication Context Class Reference | Định danh **lớp/ngữ cảnh xác thực** theo chính sách issuer và hệ thống liên quan | Không tự có thứ tự “cao/thấp”; giá trị chỉ có ý nghĩa theo hợp đồng |
-| `amr` — Authentication Methods References | Danh sách tham chiếu các phương thức đã tham gia xác thực | Không tự chứng minh đã chống phishing hoặc đúng mức AAL |
-| `auth_time` | Mốc thời gian người dùng được xác thực ở OP (NumericDate, giây từ Unix epoch) | Không tương đương `iat`; không bảo đảm mọi lần phát hành token đều có xác thực lại |
-| `iat` | Thời gian phát hành token | Không phải thời gian MFA |
-| `iss` | Nguồn phát hành token | Không phải danh tính người dùng |
-| `aud` | Bên nhận token được chỉ định | ID token thường dành cho client; access token cần audience của API |
+| `acr` — Authentication Context Class Reference | Identifies the **authentication class/context** per issuer and relying system policy | Has no inherent "high/low" ordering; values are meaningful only by contract |
+| `amr` — Authentication Methods References | List of references to methods involved in authentication | Does not by itself prove phishing resistance or a given AAL |
+| `auth_time` | Timestamp when the user was authenticated at the OP (NumericDate, seconds since Unix epoch) | Not equivalent to `iat`; does not guarantee every token issuance involved re-authentication |
+| `iat` | Token issuance time | Not MFA time |
+| `iss` | Token issuing source | Not user identity |
+| `aud` | Designated token recipient | ID tokens usually target the client; access tokens need the API's audience |
 
-Ví dụ **payload ID token minh họa** được OP cấp cho OIDC client `bank-web`:
+Example **illustrative ID token payload** issued by the OP for OIDC client `bank-web`:
 
 ~~~json
 {
@@ -128,68 +128,68 @@ Ví dụ **payload ID token minh họa** được OP cấp cho OIDC client `bank
 }
 ~~~
 
-Giá trị `urn:example:authn:strong` do hệ thống ví dụ định nghĩa; nó **không phải** tên cấp bảo đảm được toàn bộ nhà cung cấp danh tính hiểu như nhau. `amr` gồm `pwd` và `otp` có thể phản ánh mật khẩu cộng phương thức OTP, nhưng chưa đủ để khẳng định xác thực chống phishing. Cần xem chính sách của issuer, phương thức thực tế và ngữ nghĩa đã ký kết.
+The value `urn:example:authn:strong` is defined by the example system; it is **not** a standard assurance level name understood identically by all identity providers. `amr` containing `pwd` and `otp` may reflect password plus an OTP method, yet is insufficient to assert phishing-resistant authentication. Examine the issuer's policy, actual methods, and agreed semantics.
 
-### 5.1. `acr`, `amr` và `auth_time` bổ trợ cho nhau
+### 5.1. `acr`, `amr`, and `auth_time` complement each other
 
-- `acr` diễn đạt **ngữ cảnh/mức bảo đảm đã đạt theo chính sách OP**.
-- `amr` giúp giải thích **các phương thức được sử dụng**; một phương thức có thể có nhiều yếu tố bên trong.
-- `auth_time` giúp kiểm **độ mới (freshness)** của sự kiện xác thực.
+- `acr` expresses **the assurance context/level achieved under OP policy**.
+- `amr` helps explain **which methods were used**; a single method may incorporate multiple internal factors.
+- `auth_time` helps verify **freshness** of the authentication event.
 
-Ví dụ API yêu cầu “phương thức được issuer đánh giá là mạnh **và** xác thực cách đây không quá 5 phút”. Một token có `acr` phù hợp nhưng `auth_time` quá cũ vẫn không đủ. Một token có `auth_time` mới nhưng chỉ dùng phương thức yếu cũng không đủ.
+For example, an API requires "a method evaluated as strong by the issuer **and** authenticated no more than 5 minutes ago." A token with a qualifying `acr` whose `auth_time` is stale is still insufficient. A token with a fresh `auth_time` using only a weak method is also insufficient.
 
-Cần lưu ý ba claim này là thông tin về một **sự kiện xác thực**; chúng không thay thế kiểm trạng thái phiên, phát hiện nguy cơ, kiểm quyền và bảo vệ bearer token.
+Note that these three claims describe an **authentication event**; they do not replace session status checks, risk detection, authorization checks, or bearer token protection.
 
-### 5.2. AAL theo NIST và `acr` là hai khái niệm khác nhau
+### 5.2. NIST AAL and `acr` are two different concepts
 
-Khung **Authenticator Assurance Level (AAL)** của NIST SP 800-63B là tập mức yêu cầu về quy trình và authenticator. Các mức AAL có yêu cầu về bằng chứng xác thực, sức mạnh cơ chế, khả năng chống tấn công và vận hành. **Không thể biến token thành “AAL cao” chỉ bằng cách thêm claim**.
+The **Authenticator Assurance Level (AAL)** framework of NIST SP 800-63B defines sets of requirements on processes and authenticators. AAL levels specify requirements on authentication evidence, mechanism strength, attack resistance, and operations. **You cannot turn a token into "high AAL" simply by adding a claim.**
 
-`acr` trong OIDC là **một giá trị ngữ cảnh**. Chỉ khi OP có tài liệu/cam kết ánh xạ giá trị `acr` sang chính sách xác thực cụ thể thì client hoặc Resource Server mới có thể dùng mapping đó để yêu cầu mức bảo đảm phù hợp. Không nên tự suy ra `acr = "2"` tức AAL2, hoặc `acr = "3"` tức AAL3 trong mọi hệ thống.
+`acr` in OIDC is **a context value**. Only when the OP documents/commits to mapping an `acr` value to a specific authentication policy can the client or Resource Server use that mapping to request the appropriate assurance level. Never assume `acr = "2"` means AAL2, or `acr = "3"` means AAL3 across all systems.
 
-## 6. Luồng đăng nhập MFA, phát hành token và kiểm tra API
+## 6. MFA Login Flow, Token Issuance, and API Validation
 
-Sơ đồ dùng ứng dụng ngân hàng với Authorization Code + PKCE, OP kiêm AS và Resource Server là API ngân hàng.
+Diagram depicting a banking app with Authorization Code + PKCE, OP also acting as AS, and Resource Server as the banking API.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as OIDC Client (bank-web)
     participant AS as OP / Authorization Server
     participant API as Banking Resource Server
-    U->>C: Bắt đầu đăng nhập
-    C->>AS: Authorization Code + PKCE (state, nonce nếu cần)
-    AS->>U: Xác thực bằng yếu tố thứ nhất
-    AS->>U: Thực hiện MFA theo chính sách
-    U-->>AS: Hoàn tất thử thách MFA
-    AS->>AS: Ghi ngữ cảnh phương thức và auth_time
+    U->>C: Start login
+    C->>AS: Authorization Code + PKCE (state, nonce if needed)
+    AS->>U: Authenticate with first factor
+    AS->>U: Perform MFA per policy
+    U-->>AS: Complete MFA challenge
+    AS->>AS: Record method context and auth_time
     AS-->>C: Authorization code
-    C->>AS: Đổi code với code_verifier
-    AS-->>C: Access token + ID token (+ refresh token nếu cấp)
-    C->>C: Xác minh ID token theo OIDC
+    C->>AS: Exchange code with code_verifier
+    AS-->>C: Access token + ID token (+ refresh token if issued)
+    C->>C: Validate ID token per OIDC
     C->>API: Bearer access token
-    API->>API: Xác minh token, audience, scope và chính sách assurance
-    API-->>C: Kết quả cấp quyền hoặc từ chối
+    API->>API: Validate token, audience, scope, and assurance policy
+    API-->>C: Authorize or deny result
 ~~~
 
-Các bước đáng chú ý:
+Notable steps:
 
-1. AS/OP là nơi **thực thi và đánh giá MFA**, theo phương pháp xác thực và chính sách của mình; client không được tùy ý tự tuyên bố người dùng đã đạt MFA.
-2. Trong OIDC, client nhận **ID token dành cho mình** và kiểm các điều kiện của ID token (issuer, audience, chữ ký, thời gian, nonce/azp khi áp dụng).
-3. API nhận **access token dành cho API** và xác minh độc lập: issuer, audience, chữ ký nếu JWT hoặc introspection nếu opaque, thời hạn, scope và quyền.
-4. Nếu API cần thông tin assurance, AS phải cung cấp **thông tin được xác thực và định nghĩa ngữ nghĩa rõ ràng cho Resource Server**; không chuyển nguyên ID token sang API rồi dùng như access token.
+1. The AS/OP **enforces and evaluates MFA** according to its authentication methods and policy; the client must never arbitrarily self-assert that the user satisfied MFA.
+2. In OIDC, the client receives an **ID token intended for itself** and validates ID token conditions (issuer, audience, signature, timestamps, nonce/azp when applicable).
+3. The API receives an **access token intended for the API** and verifies independently: issuer, audience, signature if JWT or introspection if opaque, expiration, scope, and permissions.
+4. If the API needs assurance information, the AS must supply **verified information with clearly defined semantics to the Resource Server**; never forward the raw ID token to the API and treat it as an access token.
 
-### 6.1. Mang thông tin assurance đến API bằng cách nào?
+### 6.1. How to convey assurance information to the API?
 
-Có nhiều mô hình hợp lệ, tùy kiến trúc:
+Several valid patterns exist, depending on architecture:
 
-| Mô hình | Cách Resource Server nhận thông tin | Điều kiện tin cậy |
+| Pattern | How the Resource Server receives the info | Trust conditions |
 |---|---|---|
-| **JWT access token có claim assurance** | AS đưa các claim đã thỏa thuận vào access JWT | API kiểm chữ ký, issuer, audience, token profile rồi mới dùng claim |
-| **Opaque access token + introspection** | AS trả thông tin assurance qua endpoint introspection | API xác thực đúng AS, dùng kênh bảo mật, kiểm `active` và ngữ nghĩa metadata |
-| **Gateway / session service đáng tin cậy** | Thành phần kiểm chứng upstream truyền ngữ cảnh xuống service | Kết nối nội bộ được xác thực; header do client ngoài không thể giả mạo; service còn kiểm quyền nghiệp vụ |
+| **JWT access token with assurance claims** | AS embeds agreed claims into the access JWT | API validates signature, issuer, audience, and token profile before reading claims |
+| **Opaque access token + introspection** | AS returns assurance info via the introspection endpoint | API authenticates the right AS, uses a secure channel, checks `active` and metadata semantics |
+| **Trusted gateway / session service** | Upstream verifying component forwards context downstream | Internal connection is authenticated; external client headers cannot spoof it; service still checks business permissions |
 
-Ví dụ **payload access token** được AS và API thống nhất sử dụng:
+Example **access token payload** agreed upon between AS and API:
 
 ~~~json
 {
@@ -206,45 +206,45 @@ Ví dụ **payload access token** được AS và API thống nhất sử dụng
 }
 ~~~
 
-Đây là **ví dụ về hợp đồng claim của hệ thống**, không có nghĩa mọi JWT OAuth access token bắt buộc chứa `acr`, `amr`, `auth_time`. Cũng không có nghĩa access token đã biết là JWT sẽ an toàn để lộ cho JavaScript hoặc client không tin cậy.
+This is an **example of a system claim contract**; it does not mean every OAuth JWT access token necessarily contains `acr`, `amr`, and `auth_time`. Nor does knowing an access token is a JWT make it safe to expose to JavaScript or untrusted clients.
 
-Nếu API không có bằng chứng assurance tin cậy, nó nên coi yêu cầu **chưa thỏa điều kiện bảo đảm**, thay vì suy đoán từ `iat`, `scope` hoặc việc tài khoản bật MFA.
+If an API has no trusted assurance evidence, it should treat the request as **not satisfying the assurance requirement**, rather than guessing from `iat`, `scope`, or the fact that MFA is enabled on the account.
 
-## 7. Step-up authentication: yêu cầu xác thực mạnh hơn khi cần
+## 7. Step-Up Authentication: Requiring Stronger Auth When Needed
 
-Không phải mọi hành động đều cần cùng mức xác thực. Ví dụ:
+Not every action needs the same authentication level. For example:
 
-- Xem danh sách giao dịch: access token hợp lệ, scope đọc phù hợp.
-- Chuyển một khoản tiền lớn: yêu cầu lớp xác thực mạnh và **sự kiện xác thực gần đây**, ngoài scope chuyển tiền và quyền với tài khoản nguồn.
-- Thay đổi phương thức MFA, reset mật khẩu hoặc xuất khóa API: yêu cầu chính sách xác minh bổ sung, có thể cần xác thực lại bằng phương thức chống phishing.
-- Đăng nhập từ bối cảnh rủi ro cao: yêu cầu điều kiện mạnh hơn theo đánh giá rủi ro.
+- Viewing a transaction list: valid access token, appropriate read scope.
+- Transferring a large sum: requires a strong authentication class and **recent authentication event**, in addition to transfer scope and source-account permissions.
+- Changing MFA methods, resetting passwords, or exporting API keys: requires additional verification policy, potentially re-authentication with a phishing-resistant method.
+- Logging in from a high-risk context: requires stricter conditions per risk evaluation.
 
-**Step-up** là quá trình yêu cầu xác thực thêm hoặc xác thực lại để đáp ứng chính sách của một hành động cụ thể.
+**Step-up** is the process of requesting additional or fresh authentication to meet a specific action's policy.
 
-### 7.1. Luồng step-up cho thao tác chuyển tiền
+### 7.1. Step-up flow for a money transfer operation
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as Client
     participant API as Transfer API
     participant AS as Authorization Server / OP
-    C->>API: POST /transfers + access token hiện tại
-    API->>API: Kiểm token và quyền; assurance chưa đủ
-    API-->>C: 401: insufficient_user_authentication (yêu cầu ACR/freshness)
-    C->>AS: Bắt đầu authorization request với acr_values/max_age phù hợp
-    AS->>U: Xác thực thêm hoặc xác thực lại theo chính sách
-    U-->>AS: Hoàn tất thử thách
-    AS-->>C: Authorization code qua redirect
-    C->>AS: Đổi code (PKCE, xác thực client nếu cần)
-    AS-->>C: Access token mới với ngữ cảnh assurance phù hợp
-    C->>API: Gửi lại POST /transfers với token mới
-    API->>API: Kiểm token, assurance, scope, ownership và giao dịch
-    API-->>C: Thành công hoặc từ chối theo chính sách
+    C->>API: POST /transfers + current access token
+    API->>API: Check token and permissions; assurance insufficient
+    API-->>C: 401: insufficient_user_authentication (require ACR/freshness)
+    C->>AS: Initiate authorization request with suitable acr_values/max_age
+    AS->>U: Additional authentication or re-auth per policy
+    U-->>AS: Complete challenge
+    AS-->>C: Authorization code via redirect
+    C->>AS: Exchange code (PKCE, client auth if required)
+    AS-->>C: New access token with matching assurance context
+    C->>API: Retry POST /transfers with new token
+    API->>API: Validate token, assurance, scope, ownership, and transaction
+    API-->>C: Succeed or deny per policy
 ~~~
 
-Theo **RFC 9470** (OAuth 2.0 Step Up Authentication Challenge Protocol), Resource Server có thể dùng HTTP `401` cùng `WWW-Authenticate` Bearer challenge để nêu yêu cầu xác thực người dùng chưa đủ. Ví dụ minh họa:
+Per **RFC 9470** (OAuth 2.0 Step Up Authentication Challenge Protocol), a Resource Server may use HTTP `401` with a `WWW-Authenticate` Bearer challenge to state that user authentication is insufficient. Illustrative example:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -252,7 +252,7 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication", acr_values="u
 Cache-Control: no-store
 ~~~
 
-Client sau đó có thể yêu cầu xác thực tại AS/OP qua authorization endpoint:
+The client can then request authentication at the AS/OP via the authorization endpoint:
 
 ~~~http
 GET /authorize?
@@ -267,13 +267,13 @@ GET /authorize?
   max_age=300
 ~~~
 
-Đây là **đoạn minh họa đã xuống dòng cho dễ đọc**, không phải URL dùng trực tiếp. Client phải tạo và xác minh `state`/PKCE đúng chuẩn; `nonce` cần thiết tùy kiểu luồng và chính sách OIDC. `acr_values` là **yêu cầu/ưu tiên về ngữ cảnh xác thực**; không bảo đảm OP nhất định đã thỏa. Client và API cần **kiểm kết quả thực tế** trong bằng chứng nhận được. `max_age=300` biểu thị giới hạn độ tuổi xác thực theo OIDC; API cũng phải kiểm độ mới theo nguồn dữ liệu đã tin cậy.
+This is an **illustrative snippet wrapped across lines for readability**, not a directly usable URL. The client must generate and validate `state`/PKCE per standard; `nonce` is required depending on flow type and OIDC policy. `acr_values` is a **request/preference for authentication context**; it does not guarantee the OP satisfied it. Both client and API must **verify the actual result** in the returned evidence. `max_age=300` expresses the authentication age limit per OIDC; the API must also check freshness using trusted data.
 
-**Phân biệt mã lỗi:** token thiếu/hỏng thường dẫn tới `401` (ví dụ `invalid_token`); khi cần step-up theo RFC 9470, dùng `401` với `insufficient_user_authentication`; nếu token hợp lệ nhưng thiếu quyền/scope, Resource Server có thể dùng `403` với `insufficient_scope` theo OAuth Bearer. Triển khai cần thống nhất hành vi với client để tránh vòng lặp xác thực vô hạn.
+**Distinguishing error codes:** missing/broken tokens usually yield `401` (e.g., `invalid_token`); when step-up is needed per RFC 9470, use `401` with `insufficient_user_authentication`; if the token is valid yet lacks permission/scope, the Resource Server may return `403` with `insufficient_scope` per OAuth Bearer. Implementations must align client behavior to avoid infinite authentication loops.
 
-### 7.2. Cách kiểm tra độ mới
+### 7.2. How to check freshness
 
-Giả sử chính sách yêu cầu xác thực mạnh trong vòng 5 phút. Khi đó:
+Suppose policy requires strong authentication within 5 minutes. Then:
 
 ~~~text
 request_time = trusted_server_clock.now()
@@ -303,100 +303,100 @@ if not riskPolicy.allowsTransfer(request, access):
 return executeTransferIdempotently(request)
 ~~~
 
-Đây là **pseudocode**, không phải thư viện bảo mật dùng trực tiếp. Trong hệ thống thật còn cần xử lý `auth_time` tương lai bất thường, sai lệch đồng hồ hợp lý, chống phát lại giao dịch, hạn mức, kiểm tình trạng tài khoản và các điều kiện dành riêng cho giao dịch.
+This is **pseudocode**, not a directly runnable security library. Production systems must also handle anomalous future `auth_time`, reasonable clock skew, transaction replay defense, limits, account status checks, and transaction-specific conditions.
 
-**Sai lầm phổ biến:** token vừa được refresh có `iat` cách đây 5 giây, nhưng `auth_time` của lần đăng nhập là 8 giờ trước. Nếu chỉ so thời gian `iat`, API sẽ kết luận sai rằng vừa có MFA. **Refresh token grant không tự chứng minh người dùng vừa xác thực lại.** AS phải thể hiện đúng thời điểm xác thực trong ngữ cảnh cấp token.
+**Common mistake:** a newly refreshed token has an `iat` of 5 seconds ago, while the login's `auth_time` was 8 hours ago. Comparing only `iat` leads the API to falsely conclude MFA just occurred. **The refresh token grant does not by itself prove the user just re-authenticated.** The AS must accurately reflect the authentication timestamp in the token issuance context.
 
-### 7.3. Khi nào cần gắn bảo đảm với giao dịch?
+### 7.3. When must assurance be bound to the transaction?
 
-“Vừa qua MFA” có thể chưa đủ cho lệnh chuyển tiền lớn hoặc thay đổi người thụ hưởng. Một hệ thống có thể yêu cầu người dùng xem và xác nhận **đích nhận, số tiền hoặc hành động cụ thể**, và ràng buộc bằng chứng xác nhận với chính giao dịch đó. Đây là **transaction authorization/confirmation**, không tự phát sinh từ claim `acr` chung của phiên.
+"Just passed MFA" may still be insufficient for large transfers or changing a beneficiary. A system may require the user to review and confirm the **destination, amount, or specific action**, binding confirmation evidence to that exact transaction. This is **transaction authorization/confirmation**, which does not automatically arise from a general session `acr` claim.
 
-Nếu giao dịch được gửi lại sau step-up, API phải tránh thực thi trùng. Có thể dùng idempotency key, trạng thái giao dịch một lần và kiểm tra dữ liệu được ký/xác nhận khi kiến trúc yêu cầu. Không được coi `jti` của access token là khóa chống trùng cho từng lệnh chuyển tiền.
+If a transaction is retried after step-up, the API must prevent duplicate execution. Use idempotency keys, single-use transaction states, and signed/confirmed data checks where architecture requires. Never treat an access token's `jti` as a deduplication key for individual transfer orders.
 
-## 8. Token vẫn có thể bị đánh cắp sau MFA
+## 8. Tokens Can Still Be Stolen After MFA
 
-MFA làm khó việc **đăng nhập trái phép**, nhưng token đã phát hành có vòng đời riêng. Sơ đồ rủi ro:
+MFA makes **unauthorized login** harder, yet issued tokens have their own lifecycle. Risk diagram:
 
 ~~~mermaid
 flowchart LR
-    A[Người dùng xác thực bằng MFA] --> B[Authorization Server cấp access token]
-    B --> C[Client giữ access token]
-    C --> D[Client gửi token đến API]
-    C -. XSS hoặc lộ log .-> E[Kẻ tấn công lấy bearer token]
-    E --> F[Kẻ tấn công phát lại token]
+    A[User authenticates with MFA] --> B[Authorization Server issues access token]
+    B --> C[Client holds access token]
+    C --> D[Client sends token to API]
+    C -. XSS or log leak .-> E[Attacker obtains bearer token]
+    E --> F[Attacker replays token]
     F --> D
-    D --> G{Token hợp lệ và đủ quyền?}
-    G -->|Có, không ràng buộc người gửi| H[Request có thể được chấp nhận]
-    G -->|Không| I[Từ chối]
+    D --> G{Token valid and sufficient permissions?}
+    G -->|Yes, no sender constraint| H[Request may be accepted]
+    G -->|No| I[Rejected]
 ~~~
 
-Điều này xảy ra vì **bearer token** về cơ bản được sử dụng bởi bên nào đang cầm token. Chữ ký JWT xác nhận nội dung token không bị sửa và nguồn phát hành đã được tin; chữ ký **không chứng minh người gửi request hiện tại chính là người vừa hoàn tất MFA**.
+This happens because a **bearer token** can essentially be used by whoever holds it. A JWT signature confirms token contents have not been altered and came from a trusted issuer; the signature **does not prove the current request sender is the person who just completed MFA**.
 
-Các biện pháp có quan hệ bổ trợ:
+Complementary controls:
 
-| Biện pháp | Giảm rủi ro gì? | Giới hạn |
+| Control | What risk does it reduce? | Limitations |
 |---|---|---|
-| **Access token TTL ngắn** | Giảm thời gian token rò rỉ còn dùng được | Vẫn có cửa sổ bị lạm dụng trước `exp` |
-| **Audience và scope tối thiểu** | Giới hạn API và thao tác token được dùng | Không thay kiểm quyền tài nguyên cụ thể |
-| **Refresh token rotation** | Phát hiện/hạn chế việc tái dùng refresh token bị đánh cắp | Không chặn được access token bị dùng trước khi hết hạn |
-| **Thu hồi/introspection/denylist** | Có thể vô hiệu hóa sớm token hoặc phiên | JWT tự xác minh không tự biết thu hồi; cache có thể làm trễ |
-| **DPoP hoặc mTLS sender-constrained token** | Ràng buộc token với bằng chứng sở hữu khóa của bên gửi | Cần kiểm proof/khóa, hạn chế replay và bảo vệ khóa theo đúng giao thức |
-| **Phương thức MFA chống phishing** | Giảm việc đánh cắp bằng chứng đăng nhập | Không bảo đảm token/phiên sau đăng nhập không bị lấy cắp |
-| **Chính sách step-up / giao dịch** | Hạn chế thực hiện thao tác nhạy cảm từ phiên cũ hoặc yếu | Cần cơ chế gắn assurance với sự kiện và ngữ cảnh đang xét |
-| **TLS, lưu trữ an toàn, CSP và chống XSS** | Giảm khả năng lộ token qua mạng/trình duyệt | Cần cấu hình và kiểm soát xuyên suốt đường đi |
+| **Short access token TTL** | Limits how long a leaked token remains usable | Still leaves an abuse window before `exp` |
+| **Minimal audience and scope** | Limits which APIs and operations the token can invoke | Does not replace object-level permission checks |
+| **Refresh token rotation** | Detects/limits reuse of stolen refresh tokens | Does not stop an access token from being used before expiry |
+| **Revocation/introspection/denylist** | Can invalidate tokens or sessions early | Self-verified JWTs do not automatically know revocation; caches introduce lag |
+| **DPoP or mTLS sender-constrained tokens** | Binds tokens to proof of possession of the sender's key | Requires verifying proofs/keys, limiting replay, and protecting keys per protocol |
+| **Phishing-resistant MFA methods** | Reduces theft of login credentials | Does not guarantee post-login tokens/sessions will not be stolen |
+| **Step-up / transaction policies** | Restricts sensitive actions from stale or weak sessions | Requires binding assurance to the specific event and evaluated context |
+| **TLS, secure storage, CSP, and XSS defense** | Reduces token leaks over network/browser | Requires consistent configuration and end-to-end enforcement |
 
-Với DPoP, client tạo proof mật mã gắn với request; Resource Server kiểm chữ ký proof, ràng buộc khóa, phương thức/URL request, thời gian, `jti` và các điều kiện liên quan như nonce khi áp dụng. Chỉ thêm `cnf` vào token nhưng API không kiểm bằng chứng sở hữu khóa sẽ không tạo ra ràng buộc thực sự.
+With DPoP, the client generates a cryptographic proof tied to the request; the Resource Server validates the proof signature, key binding, HTTP method/URL, timestamp, `jti`, and conditions like nonce where applicable. Merely adding `cnf` to a token without the API verifying proof-of-possession provides no real binding.
 
-Với mTLS, Resource Server kiểm chứng liên kết token với chứng chỉ client theo profile tương ứng. Không nên coi hai cơ chế trên là kết quả tự động của MFA: **chúng giải quyết rủi ro ở giai đoạn sử dụng token**, khác với giai đoạn xác thực người dùng.
+With mTLS, the Resource Server verifies the token's binding to the client certificate per the corresponding profile. Neither mechanism should be seen as an automatic result of MFA: **they address risks during token usage**, distinct from user authentication.
 
-## 9. Thiết kế vòng đời assurance: phát hành, refresh, thu hồi và phục hồi
+## 9. Designing the Assurance Lifecycle: Issuance, Refresh, Revocation, and Recovery
 
-### 9.1. Lúc phát hành token
+### 9.1. At token issuance
 
-Authorization Server nên có nguồn dữ liệu đáng tin cậy về:
+The Authorization Server should have a trustworthy source for:
 
-1. Người dùng hoặc client nào đã xác thực, thông qua grant nào.
-2. Phương thức xác thực thực tế và bằng chứng đi kèm, cùng chính sách ánh xạ thành assurance class.
-3. Thời điểm xác thực đủ yêu cầu và thời gian còn được coi là mới.
-4. Audience, scope được cấp, TTL, trạng thái phiên và các ràng buộc token nếu có.
+1. Which user or client authenticated, and via which grant.
+2. Actual authentication methods and accompanying evidence, plus policy mapping to an assurance class.
+3. Timestamp of qualifying authentication and how long it counts as fresh.
+4. Audience, granted scopes, TTL, session state, and token bindings if any.
 
-Resource Server không nên tự dựng assurance từ thông tin do client đưa trong body/header request (ví dụ `mfa=true` hoặc `x-auth-level: strong`).
+The Resource Server must never construct assurance from client-supplied request body/headers (such as `mfa=true` or `x-auth-level: strong`).
 
-### 9.2. Lúc refresh token
+### 9.2. At token refresh
 
-Một refresh token có thể tồn tại lâu hơn access token. Lúc đổi refresh token, AS cần kiểm token còn hợp lệ, được dùng bởi client phù hợp, chưa bị thu hồi và tuân thủ rotation/sender binding. **Không nâng mức assurance chỉ vì refresh thành công**; chỉ cấp hoặc duy trì assurance dựa trên chính sách và sự kiện xác thực đã kiểm chứng.
+A refresh token can live longer than an access token. When exchanging a refresh token, the AS must verify the token is valid, presented by the right client, unrevoked, and compliant with rotation/sender binding. **Never upgrade assurance solely because refresh succeeded**; only grant or preserve assurance based on policy and verified authentication events.
 
-Ví dụ nếu yêu cầu của API là “MFA trong 5 phút gần đây”, thì sau 30 phút kể từ lần MFA, client phải **step-up** cho thao tác đó dù vừa nhận access token mới từ refresh grant.
+For instance, if an API requires "MFA within the last 5 minutes," then 30 minutes after MFA, the client must **step up** for that operation even if it just received a fresh access token from a refresh grant.
 
-### 9.3. Lúc thu hồi, đăng xuất và khóa tài khoản
+### 9.3. At revocation, logout, and account lock
 
-- **Logout** kết thúc phiên ứng dụng hoặc phiên tại OP theo cơ chế được hỗ trợ; không được mặc định mọi JWT đã cấp đều bị vô hiệu hóa ngay.
-- **Thu hồi refresh token** hạn chế việc xin access token tiếp theo, nhưng không bảo đảm access token trước đó bị từ chối ngay.
-- **Trạng thái quyền và rủi ro thay đổi** (khóa người dùng, mất thiết bị MFA, nâng/hạ quyền, nghi ngờ account takeover) có thể đòi hỏi introspection, danh sách thu hồi, TTL ngắn hoặc các kiểm tra trạng thái bổ sung.
-- **Thay đổi yếu tố MFA** phải có xác minh đủ mạnh, thông báo bảo mật và cơ chế giám sát; không được cho người nắm phiên yếu có thể lặng lẽ xóa yếu tố mạnh.
+- **Logout** terminates the application session or OP session via supported mechanisms; never assume every issued JWT is immediately invalidated.
+- **Revoking a refresh token** stops obtaining subsequent access tokens, yet does not guarantee previously issued access tokens are rejected immediately.
+- **Permission and risk state changes** (user lock, lost MFA device, privilege elevation/demotion, suspected account takeover) may require introspection, revocation lists, short TTLs, or additional state checks.
+- **Changing MFA factors** must require sufficiently strong verification, security notifications, and monitoring; never let someone holding a weak session silently remove a strong factor.
 
-### 9.4. Quy trình mất thiết bị và khôi phục tài khoản
+### 9.4. Lost-device and account recovery workflows
 
-Một kẻ tấn công có thể không phá được WebAuthn nhưng chiếm tài khoản bằng đường “Tôi mất thiết bị”. Bởi vậy, assurance toàn hệ thống phụ thuộc quy trình **đăng ký authenticator mới, reset MFA, recovery codes và hỗ trợ người dùng**:
+An attacker may not break WebAuthn yet take over an account via the "I lost my device" flow. Thus, overall system assurance depends on **new authenticator enrollment, MFA reset, recovery codes, and user support workflows**:
 
-- Recovery codes nên là mã một lần, sinh đủ ngẫu nhiên, được bảo vệ và có cơ chế vô hiệu hóa sau sử dụng.
-- Đăng ký khóa/thiết bị mới nên yêu cầu bước xác minh đủ mạnh và tạo audit event rõ ràng.
-- Với tài khoản đặc quyền hoặc hành động nhạy cảm, nên đánh giá rủi ro kỹ hơn và cân nhắc trì hoãn/kiểm duyệt khi đổi MFA.
-- Không để đường khôi phục yếu làm mất ý nghĩa của yêu cầu MFA mạnh tại đăng nhập.
+- Recovery codes should be single-use, generated with sufficient randomness, stored securely, and invalidated after use.
+- Registering a new key/device should require sufficiently strong verification and emit clear audit events.
+- For privileged accounts or sensitive actions, perform stricter risk evaluation and consider delays/manual review when changing MFA.
+- Never allow weak recovery paths to undermine strong MFA requirements at login.
 
-## 10. Ví dụ chính sách cho hệ thống ngân hàng
+## 10. Policy Example for a Banking System
 
-Bảng quyết định minh họa. Mức `normal`, `strong` và `phishing-resistant` là **nhãn chính sách nội bộ**, phải được ánh xạ tới sự kiện xác thực và authenticator cụ thể tại AS; không phải chuẩn chung.
+Illustrative decision matrix. Labels `normal`, `strong`, and `phishing-resistant` are **internal policy labels** that must be mapped to concrete authentication events and authenticators at the AS; they are not universal standards.
 
-| Hành động | Token và quyền | Assurance yêu cầu | Điều kiện bổ sung |
+| Action | Token and permissions | Required assurance | Additional conditions |
 |---|---|---|---|
-| `GET /accounts` | Access token đúng `aud=banking-api`, `accounts:read` | `normal` | Chỉ xem tài khoản có quyền |
-| `POST /transfers` số tiền thấp | Access token `transfer:create` | `strong` | `auth_time` trong 10 phút, hạn mức, kiểm chủ tài khoản |
-| `POST /transfers` số tiền cao | Access token `transfer:create` | `phishing-resistant` | Xác thực mới và xác nhận giao dịch theo chính sách |
-| `POST /mfa/reset` | Access token đúng đối tượng API và scope | `phishing-resistant` hoặc quy trình recovery riêng | Kiểm tra rủi ro và bảo vệ thay đổi yếu tố |
-| `GET /admin/audit` | Access token `audit:read` | `strong` | Role admin, tenant và nguồn truy cập phù hợp |
+| `GET /accounts` | Access token with `aud=banking-api`, `accounts:read` | `normal` | View only authorized accounts |
+| `POST /transfers` low amount | Access token `transfer:create` | `strong` | `auth_time` within 10 minutes, limits, account ownership check |
+| `POST /transfers` high amount | Access token `transfer:create` | `phishing-resistant` | Fresh auth and transaction confirmation per policy |
+| `POST /mfa/reset` | Access token for right API and scope | `phishing-resistant` or dedicated recovery flow | Risk check and factor-change protections |
+| `GET /admin/audit` | Access token `audit:read` | `strong` | Admin role, tenant, and appropriate access source |
 
-Để thực hiện, API cần được cung cấp **ngữ cảnh assurance có nguồn gốc từ AS**. Ví dụ cấu hình chính sách *minh họa*, không phải cú pháp của một framework cụ thể:
+To enforce this, the API needs **AS-originated assurance context**. *Illustrative* policy config, not the syntax of a specific framework:
 
 ~~~yaml
 resourceServer:
@@ -423,68 +423,68 @@ routes:
     additionalChecks: [accountOwnership, transactionRisk, idempotency]
 ~~~
 
-**Cảnh báo khi diễn giải mapping:** Đừng dùng so sánh chuỗi để suy ra `phishing-resistant > strong > normal`. Phải có chính sách do AS và API cùng hiểu, với quy tắc rõ về quan hệ giữa các lớp xác thực. Hệ thống có thể có các lớp **không so sánh trực tiếp được**: ví dụ phương thức chống phishing nhưng quá cũ vẫn không đáp ứng chính sách “xác thực gần đây”.
+**Warning when interpreting mappings:** Do not use string comparison to infer `phishing-resistant > strong > normal`. There must be a policy understood by both AS and API with explicit rules about relationships between authentication classes. Systems may have **incomparable classes**: for example, a phishing-resistant method that is too old still fails a "recent authentication" policy.
 
-## 11. Các tình huống đánh giá đúng/sai
+## 11. True/False Assessment Scenarios
 
-Giả sử API `banking-api` yêu cầu issuer `https://login.example.com`. Endpoint chuyển tiền cần `transfer:create`, lớp `strong` và `auth_time` không quá 5 phút.
+Assume `banking-api` requires issuer `https://login.example.com`. The transfer endpoint requires `transfer:create`, class `strong`, and `auth_time` within 5 minutes.
 
-| Tình huống | API nên xử lý | Lý do |
+| Scenario | How the API should handle it | Reason |
 |---|---|---|
-| JWT đúng issuer, audience, chữ ký; có scope; `acr=strong` và `auth_time` cách đây 2 phút | **Có thể tiếp tục kiểm quyền và giao dịch** | Đạt điều kiện token và assurance sơ bộ; vẫn phải kiểm quyền trên tài khoản nguồn |
-| JWT cùng issuer nhưng `aud=orders-api` | **Từ chối** | Token không được cấp cho API ngân hàng |
-| Chỉ gửi ID token có `amr=["pwd","otp"]` | **Từ chối** | ID token dành cho OIDC Client; API cần access token |
-| Access token đúng scope nhưng thiếu bằng chứng assurance tin cậy | **Yêu cầu step-up/từ chối** | Không thể tự suy diễn MFA từ scope |
-| `acr=strong`, `auth_time` cách đây 2 giờ; `iat` cách đây 30 giây do refresh | **Yêu cầu step-up** | Thời gian phát hành token không phải thời gian xác thực |
-| `amr=["pwd","otp"]`, nhưng API yêu cầu xác thực chống phishing | **Không tự coi là đạt** | OTP có thể bị phishing; cần mapping chính sách phương thức thực tế |
-| Tài khoản đã đăng ký MFA nhưng chỉ đăng nhập bằng mật khẩu | **Không coi là đạt MFA** | Đăng ký yếu tố không chứng minh đã sử dụng trong sự kiện xác thực |
-| Token hợp lệ và MFA mới, nhưng không có quyền với tài khoản nguồn | **Từ chối** | Authorization/ownership là kiểm tra riêng |
-| Access token bị đánh cắp ngay sau khi MFA | **Có thể bị phát lại nếu là bearer token** | MFA không tự ràng buộc token với người đang gửi request |
-| DPoP-bound token nhưng API bỏ kiểm DPoP proof | **Triển khai sai chính sách** | Thiếu kiểm proof làm vô hiệu mục tiêu ràng buộc người gửi |
+| JWT has valid issuer, audience, signature; has scope; `acr=strong` and `auth_time` 2 minutes ago | **May proceed to permission and transaction checks** | Meets preliminary token and assurance conditions; must still check source account permissions |
+| JWT from same issuer but `aud=orders-api` | **Reject** | Token was not issued for the banking API |
+| Only an ID token with `amr=["pwd","otp"]` is sent | **Reject** | ID tokens are for OIDC Clients; the API requires an access token |
+| Access token has valid scope but lacks trusted assurance evidence | **Require step-up/reject** | Cannot infer MFA from scope |
+| `acr=strong`, `auth_time` 2 hours ago; `iat` 30 seconds ago due to refresh | **Require step-up** | Token issuance time is not authentication time |
+| `amr=["pwd","otp"]`, yet API requires phishing-resistant authentication | **Do not assume satisfied** | OTP can be phished; requires policy mapping of actual methods |
+| Account has MFA enrolled, yet logged in with password only | **Do not treat as MFA satisfied** | Enrolling a factor does not prove it was used in this authentication event |
+| Token valid and MFA fresh, yet lacks permission on source account | **Reject** | Authorization/ownership is a separate check |
+| Access token stolen immediately after MFA | **Can be replayed if bearer token** | MFA does not bind the token to the request sender |
+| DPoP-bound token yet API skips checking DPoP proof | **Broken policy enforcement** | Skipping proof verification defeats sender binding |
 
-### Bài tập 1 — Phân loại yếu tố
+### Exercise 1 — Factor classification
 
-Cho các cặp dưới đây, hãy đánh giá có thể coi là MFA đúng nghĩa không:
+For each pair below, evaluate whether it qualifies as true MFA:
 
-1. Mật khẩu + câu hỏi “Tên thú cưng đầu tiên?”.
-2. Mật khẩu + ứng dụng TOTP đã đăng ký trên thiết bị độc lập.
-3. Đăng nhập bằng passkey có user verification, khóa riêng trong authenticator.
-4. Nhấn “Approve” khi điện thoại nhận hàng chục yêu cầu push lạ.
+1. Password + security question "First pet's name?".
+2. Password + TOTP app enrolled on an independent device.
+3. Passkey login with user verification, private key inside an authenticator.
+4. Tapping "Approve" when the phone receives dozens of unexpected push prompts.
 
-**Gợi ý:** (1) không đủ hai nhóm yếu tố; (2) thường đạt hai nhóm yếu tố nếu triển khai và đăng ký đúng; (3) có thể đạt xác thực mật mã đa yếu tố tùy cơ chế và chính sách, cần kiểm UV; (4) có nguy cơ MFA fatigue và chấp thuận nhầm, không thể lấy thao tác bấm làm bằng chứng assurance đáng tin trong mọi bối cảnh.
+**Hints:** (1) insufficient two factor categories; (2) typically satisfies two factor categories if properly implemented and enrolled; (3) can achieve multi-factor cryptographic authentication depending on mechanism and policy—verify UV; (4) risks MFA fatigue and accidental approval, so tapping cannot be treated as trustworthy assurance in all contexts.
 
-### Bài tập 2 — Thiết kế thử nghiệm âm tính
+### Exercise 2 — Designing negative tests
 
-Viết các trường hợp kiểm thử API chuyển tiền:
+Write test cases for the money transfer API:
 
-- Sai chữ ký, sai issuer, sai audience, hết hạn, token sai mục đích.
-- Có scope nhưng không có quyền với tài khoản nguồn.
-- `acr` thiếu, `acr` không được công nhận, `auth_time` thiếu/quá cũ.
-- Refresh access token mới nhưng không thực hiện lại MFA.
-- Hết hạn phiên/thu hồi; token vừa bị lộ; yêu cầu chuyển tiền được gửi lại sau step-up.
-- Thay yếu tố MFA bằng quy trình recovery yếu.
+- Wrong signature, wrong issuer, wrong audience, expired, wrong token purpose.
+- Has scope yet lacks permission on source account.
+- Missing `acr`, unrecognized `acr`, missing/stale `auth_time`.
+- Newly refreshed access token without re-performing MFA.
+- Expired/revoked session; freshly leaked token; transfer request retried after step-up.
+- Replacing MFA factor via weak recovery workflow.
 
-Ở mỗi trường hợp, phân biệt **token invalid**, **insufficient scope**, **insufficient user authentication** và **business authorization denied**, rồi kiểm xem client có thể xử lý thông báo đúng hay không.
+For each case, distinguish **token invalid**, **insufficient scope**, **insufficient user authentication**, and **business authorization denied**, then check whether the client handles the response properly.
 
-## 12. Checklist triển khai an toàn
+## 12. Secure Implementation Checklist
 
-- [ ] Đã xác định nguồn phát hành token và nơi thực thi MFA; không tin cờ MFA do client tự gửi.
-- [ ] Có chính sách chọn authenticator, mức chống phishing, yêu cầu UV và trường hợp khôi phục tài khoản.
-- [ ] Đã định nghĩa chính xác giá trị `acr`/`amr`, đơn vị và nguồn `auth_time`, mapping giữa issuer và API.
-- [ ] API kiểm access token đúng `iss`, `aud`, `exp`, chữ ký/JWKS hoặc introspection, trạng thái và loại token.
-- [ ] Không dùng ID token thay access token; không nhầm `iat` của token refresh với thời điểm MFA.
-- [ ] Có quy tắc yêu cầu step-up cho thao tác nhạy cảm, độ mới của xác thực và điều kiện chống lặp vòng chuyển hướng.
-- [ ] Scope, role, tenant, quyền sở hữu tài nguyên và risk check vẫn được thực hiện sau khi assurance đạt.
-- [ ] Token được lưu và truyền an toàn; bảo vệ chống XSS, log leak, phishing và token replay.
-- [ ] Refresh token rotation/sender binding, TTL, revoke và cơ chế logout đã được thiết kế theo rủi ro.
-- [ ] Đã kiểm thử request token thiếu/không hợp lệ, assurance thiếu/quá cũ, recovery yếu và token bị phát lại.
-- [ ] Log sự kiện xác thực/step-up đủ để điều tra nhưng không ghi mật khẩu, OTP, access/refresh token hoặc dữ liệu nhạy cảm.
+- [ ] Identified token issuer and where MFA is enforced; never trust client-supplied MFA flags.
+- [ ] Policy covers authenticator selection, phishing resistance, UV requirements, and account recovery cases.
+- [ ] Precisely defined `acr`/`amr` values, `auth_time` units and source, and mappings between issuer and API.
+- [ ] API validates access tokens for `iss`, `aud`, `exp`, signature/JWKS or introspection, status, and token type.
+- [ ] Never substitute ID tokens for access tokens; never confuse refreshed token `iat` with MFA time.
+- [ ] Rules exist for step-up on sensitive operations, authentication freshness, and redirect-loop prevention.
+- [ ] Scope, role, tenant, resource ownership, and risk checks still run after assurance passes.
+- [ ] Tokens are stored and transmitted securely; defended against XSS, log leaks, phishing, and token replay.
+- [ ] Refresh token rotation/sender binding, TTL, revocation, and logout mechanisms are designed according to risk.
+- [ ] Tested missing/invalid tokens, missing/stale assurance, weak recovery, and replayed tokens.
+- [ ] Authentication/step-up event logs suffice for investigation without logging passwords, OTPs, access/refresh tokens, or sensitive data.
 
-**Ghi nhớ:** MFA tăng độ tin cậy đối với **sự kiện xác thực**; token assurance giúp API đánh giá **bằng chứng đã được issuer xác nhận và còn phù hợp với request hiện tại hay không**. Một access token vẫn phải được kiểm đúng issuer, audience, thời hạn, phạm vi và quyền; với thao tác nhạy cảm, API cần assurance và freshness phù hợp. **MFA mạnh không tự biến bearer token thành token chống đánh cắp hoặc chống phát lại.**
+**Remember:** MFA increases confidence in the **authentication event**; token assurance helps the API judge **whether issuer-confirmed evidence remains appropriate for the current request**. An access token must still be checked for issuer, audience, expiration, scope, and permissions; for sensitive actions, the API needs appropriate assurance and freshness. **Strong MFA does not automatically make a bearer token immune to theft or replay.**
 
-### Tài liệu chuẩn để đọc sâu
+### Standards for Deeper Reading
 
-- **OpenID Connect Core 1.0** — `acr`, `amr`, `auth_time`, `max_age` và xác minh ID token.
+- **OpenID Connect Core 1.0** — `acr`, `amr`, `auth_time`, `max_age`, and ID token verification.
 - **RFC 8176** — Authentication Method Reference Values (`amr`).
 - **RFC 9470** — OAuth 2.0 Step Up Authentication Challenge Protocol.
 - **RFC 6749** — The OAuth 2.0 Authorization Framework.
@@ -494,4 +494,4 @@ Viết các trường hợp kiểm thử API chuyển tiền:
 - **RFC 9449** — OAuth 2.0 Demonstrating Proof of Possession (DPoP).
 - **RFC 9700** — Best Current Practice for OAuth 2.0 Security.
 - **NIST SP 800-63B** — Digital Identity Guidelines: Authentication and Authenticator Management.
-- **W3C Web Authentication (WebAuthn)** — xác thực khóa công khai, origin binding, user presence và user verification.
+- **W3C Web Authentication (WebAuthn)** — public-key credential authentication, origin binding, user presence, and user verification.

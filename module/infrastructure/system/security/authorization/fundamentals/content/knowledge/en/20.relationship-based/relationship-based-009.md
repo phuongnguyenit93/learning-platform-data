@@ -1,37 +1,37 @@
-# Relationship change — Thay đổi quan hệ trong phân quyền dựa trên quan hệ
+# Relationship change — Changing relationships in relationship-based access control
 
-> **Chương:** Relationship-based  
+> **Chapter:** Relationship-based  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Chủ đề:** Quản lý an toàn việc **tạo, sửa, thu hồi và hết hạn các quan hệ quyền** trong ReBAC, từ chính sách quyết định ai được thay đổi một cạnh cho đến tính nhất quán sau khi thay đổi.
+> **Topic:** Safely managing **creating, updating, revoking, and expiring permission relationships** in ReBAC, from policies deciding who may modify an edge to post-change consistency.
 
-Trong hệ thống cộng tác, `u17` sở hữu tài liệu `doc42` và chia sẻ tài liệu đó cho `u18`. Hệ thống tạo một quan hệ:
+In a collaboration system, `u17` owns document `doc42` and shares it with `u18`. The system creates a relationship:
 
 ~~~text
 document:doc42#viewer@user:u18
 ~~~
 
-Nhờ quan hệ đó, bộ máy **Relationship-Based Access Control (ReBAC)** có thể quyết định `u18` được đọc tài liệu. Nhưng nếu một API cho phép người gọi tự gửi và lưu bất kỳ quan hệ nào, `u18` có thể tự tạo:
+Using that relationship, the **Relationship-Based Access Control (ReBAC)** engine can decide that `u18` may read the document. However, if an API allows callers to submit and store arbitrary relationships, `u18` could create:
 
 ~~~text
 document:doc42#owner@user:u18
 ~~~
 
-Khi ấy một cơ chế kiểm tra quyền đọc có thể vẫn hoạt động **đúng theo dữ liệu**, trong khi dữ liệu quyền đã bị **thay đổi trái phép**. Vì thế, bảo vệ ReBAC không chỉ là hỏi “ai đang có quan hệ gì?” mà còn là hỏi **“ai được phép tạo, xóa hoặc thay thế quan hệ nào, trên đối tượng nào, trong tenant nào?”**
+At that point, a read permission check may still behave **correctly against the stored data**, while the permission data itself was **altered without authorization**. Protecting ReBAC therefore requires asking not only "who currently has what relationship?" but also **"who is allowed to create, delete, or replace which relationship, on which object, in which tenant?"**
 
-**Relationship change** là việc thay đổi các cạnh trong đồ thị quan hệ mà PDP dùng để suy quyền. Những thao tác này là **sensitive operations** và phải qua xác thực chủ thể, xác định action, resolve resource, áp policy, thực thi tại server, kiểm soát tính nhất quán và ghi audit. Bài học kết nối mô hình **subject – action – resource – context**, RBAC, ABAC, quyền cấp đối tượng, tenant isolation và các lỗi BFLA/BOLA.
+**Relationship change** means modifying edges in the relationship graph used by the PDP to derive permissions. These operations are **sensitive operations** and must go through subject authentication, action resolution, resource resolution, policy evaluation, server-side enforcement, consistency controls, and auditing. This lesson connects the **subject – action – resource – context** model, RBAC, ABAC, object-level permissions, tenant isolation, and BFLA/BOLA flaws.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **permission check** với **relationship mutation**.
-- Mô hình hóa quan hệ user, group, project, document bằng tuple/graph.
-- Thiết kế chính sách **ai được add/revoke relation nào** và chống self-grant.
-- Xử lý quyền kế thừa, group membership, parent change, ownership transfer và cross-tenant sharing.
-- Thiết kế transaction, revision, consistency, cache invalidation, idempotency và audit.
-- Viết ví dụ TypeScript, SQL và kiểm thử tình huống grant/revoke thực tế.
+- Distinguish a **permission check** from a **relationship mutation**.
+- Model user, group, project, and document relationships using tuples/graphs.
+- Design policies for **who may add/revoke which relation** and prevent self-granting.
+- Handle inherited permissions, group memberships, parent changes, ownership transfers, and cross-tenant sharing.
+- Design transactions, revisions, consistency, cache invalidation, idempotency, and auditing.
+- Write TypeScript, SQL examples, and tests for realistic grant/revoke scenarios.
 
-## 1. Relation và relationship change là gì?
+## 1. What are relations and relationship changes?
 
-Một *relation* mô tả mối liên hệ giữa các thực thể:
+A *relation* describes a link between entities:
 
 ~~~text
 document:doc42#owner@user:u17
@@ -41,40 +41,40 @@ project:p1#viewer@group:g7#member
 document:doc42#parent@project:p1
 ~~~
 
-Đây là cú pháp tuple **minh họa**: loại/ID tài nguyên, tên relation, loại/ID chủ thể. Các engine như Zanzibar-like, graph-policy service hoặc ứng dụng tự triển khai có schema và semantics riêng.
+This is an **illustrative tuple syntax**: resource type/ID, relation name, subject type/ID. Zanzibar-like engines, graph-policy services, or custom implementations each have their own schemas and semantics.
 
-Trong một policy cụ thể, quyền có thể được suy từ các quan hệ:
+In a specific policy, permissions can be derived from relationships:
 
 ~~~text
 document.readContent =
   owner
   OR direct viewer
-  OR viewer của parent project
+  OR viewer of parent project
 
 document.updateContent =
   owner OR editor
-  VÀ document.status = draft
-  VÀ document.locked = false
+  AND document.status = draft
+  AND document.locked = false
 ~~~
 
-Một **relationship change** có thể làm tập quyền hiệu lực đổi ngay cả khi không sửa role hoặc permission code:
+A **relationship change** can alter effective permissions immediately without changing role or permission code:
 
-| Loại thay đổi | Ví dụ | Hệ quả |
+| Change type | Example | Effect |
 |---|---|---|
-| Add/grant | Thêm viewer@u20 cho doc42 | Mở đường đọc |
-| Remove/revoke | Xóa viewer@u18 khỏi doc42 | Thu hồi một đường quyền |
-| Promote/demote | Viewer thành editor | Thay mức quyền |
-| Group membership | Thêm u20 vào g7 | Kế thừa quyền của cả nhóm |
-| Parent change | Di chuyển doc42 từ p1 sang p2 | Đổi tập quyền thừa kế |
-| Ownership transfer | Chuyển owner từ u17 sang u20 | Chuyển quyền quản trị |
-| Expiration | Share viewer hết hạn | Không còn quyền theo thời gian |
-| Delegation | Ủy quyền share có giới hạn | Mở khả năng cấp quyền cho người khác |
+| Add/grant | Add viewer@u20 to doc42 | Opens a read path |
+| Remove/revoke | Remove viewer@u18 from doc42 | Revokes one permission path |
+| Promote/demote | Viewer to editor | Changes permission level |
+| Group membership | Add u20 to g7 | Inherits permissions of the whole group |
+| Parent change | Move doc42 from p1 to p2 | Switches inherited permission set |
+| Ownership transfer | Transfer owner from u17 to u20 | Transfers administrative rights |
+| Expiration | Viewer share expires | Access lapses over time |
+| Delegation | Limited share delegation | Enables granting access to others |
 
-**Relation là một dữ kiện chính sách**, không phải giấy phép tuyệt đối. `viewer` có thể đóng góp quyền đọc, nhưng tenant, tình trạng tài khoản, classification và các điều kiện khác vẫn được đánh giá khi request thật đến.
+**A relation is a policy fact**, not an unconditional permit. `viewer` may contribute to read access, yet tenant, account status, classification, and other conditions are still evaluated when an actual request arrives.
 
-## 2. Check permission và mutate relation là hai action khác nhau
+## 2. Checking permissions and mutating relations are two distinct actions
 
-Đọc tài liệu:
+Reading a document:
 
 ~~~text
 CHECK:
@@ -82,10 +82,10 @@ CHECK:
   action = document.readContent
   resource = doc42
 
-PDP dùng graph quan hệ hiện hành để PERMIT/DENY.
+PDP uses the current relationship graph to PERMIT/DENY.
 ~~~
 
-Chia sẻ tài liệu:
+Sharing a document:
 
 ~~~text
 MUTATE:
@@ -96,10 +96,10 @@ MUTATE:
   relation = viewer
   target = u20
 
-PDP kiểm actor có quyền tạo cạnh; PEP chỉ ghi nếu PERMIT.
+PDP checks whether actor may create the edge; PEP writes only on PERMIT.
 ~~~
 
-Cần **permission riêng**:
+**Dedicated permissions** are required:
 
 ~~~text
 document.readContent
@@ -111,46 +111,46 @@ group.manageMembers
 project.manageRelations
 ~~~
 
-Người có `document.readContent` **không tự có** `document.shareViewer`. Người có `document.shareViewer` **không tự được thêm owner**. Người có quyền xóa một direct share cũng **không tự được sửa membership của group**.
+A holder of `document.readContent` **does not inherently hold** `document.shareViewer`. A holder of `document.shareViewer` **cannot automatically add an owner**. Someone allowed to delete a direct share also **cannot automatically edit group membership**.
 
-Nếu API chỉ kiểm đăng nhập rồi cho thêm relation, đây là lỗi **Broken Function Level Authorization (BFLA)**. Nếu mutation nhắm tài liệu khác không thuộc quyền quản lý, nó còn có thể là **Broken Object Level Authorization (BOLA/IDOR)**.
+If an API checks only login status before adding a relation, that is **Broken Function Level Authorization (BFLA)**. If the mutation targets another document outside management authority, it can also be **Broken Object Level Authorization (BOLA/IDOR)**.
 
-## 3. Relation tuple gồm những thành phần nào?
+## 3. What components make up a relation tuple?
 
-Một tuple điển hình:
+A typical tuple:
 
 ~~~text
 <objectType>:<objectId>#<relation>@<subjectType>:<subjectId>
 ~~~
 
-Một số hệ thống hỗ trợ subject tập hợp, như `group:g7#member`, và điều kiện theo thời gian. Lưu metadata tùy mô hình:
+Some systems support set subjects, such as `group:g7#member`, and time-based conditions. Store metadata depending on the model:
 
-| Thuộc tính | Ví dụ | Bảo vệ |
+| Attribute | Example | Protection |
 |---|---|---|
-| Object type/ID | document/doc42 | Phải resolve resource thật |
-| Relation | viewer/editor/owner | Allowlist theo action |
-| Subject type/ID | user/u20 hoặc group/g7 | Validate đúng loại và định danh |
-| Tenant/scope | t1, p1 | Không tự lấy làm bằng chứng từ client |
-| Condition | expiresAt, caveat | Dữ liệu tin cậy và semantics rõ |
-| Policy schema version | document-policy-v4 | Check tương thích khi thay policy |
-| Writer/creator | actor u17 | Audit, quản trị grant |
-| Relation revision | 12 | Consistency và concurrency |
+| Object type/ID | document/doc42 | Must resolve the real resource |
+| Relation | viewer/editor/owner | Allowlist per action |
+| Subject type/ID | user/u20 or group/g7 | Validate exact type and identifier |
+| Tenant/scope | t1, p1 | Never accept as self-evident from client |
+| Condition | expiresAt, caveat | Trusted data and clear semantics |
+| Policy schema version | document-policy-v4 | Check compatibility on policy changes |
+| Writer/creator | actor u17 | Auditing, grant governance |
+| Relation revision | 12 | Consistency and concurrency |
 
-**Không tin một chuỗi tuple do client tạo ra đã hợp lệ chỉ vì parse được.** Schema phải kiểm object type, relation, target type và ranh giới tenant. Ví dụ relation `parent` có thể chỉ nhận subject là project; `owner` có thể chỉ nhận user, và việc thay chúng phải qua action riêng.
+**Do not trust a client-constructed tuple string as valid merely because it parses.** Schema checks must verify object type, relation, target type, and tenant boundaries. For example, `parent` may accept only projects as subjects; `owner` may accept only users, and changing them must go through dedicated actions.
 
-## 4. Tình huống xuyên suốt: hai tenant và một tài liệu
+## 4. Running scenario: two tenants and one document
 
-Giả sử:
+Suppose:
 
 ~~~text
 Tenant t1 / Project p1:
-  u17: thành viên dự án, owner doc42
-  u18: thành viên dự án, viewer trực tiếp doc42
+  u17: project member, owner of doc42
+  u18: project member, direct viewer of doc42
   u19: project manager
-  u20: thành viên dự án, chưa được share
+  u20: project member, not yet shared
 
 Tenant t2 / Project p1:
-  u17: viewer, không phải manager
+  u17: viewer, not a manager
   u30: project manager
 
 Documents:
@@ -163,34 +163,34 @@ Direct tuple:
   doc42#viewer@u18
 ~~~
 
-**Policy quản trị share minh họa:**
+**Illustrative share-management policy:**
 
-- Actor phải được xác thực, còn hoạt động và là thành viên tenant thật của resource.
-- Owner được thêm hoặc thu hồi **viewer** trên tài liệu của mình khi tài liệu chưa bị khóa/archived.
-- Project manager được thêm hoặc thu hồi **viewer/editor** trên tài liệu thuộc đúng project mà mình quản lý.
-- Target khi được cấp mới phải là user active của **cùng tenant**.
-- Không cho tạo/xóa `owner` qua API share.
-- Các quan hệ group, project parent và cross-tenant share có các action riêng.
-- Không có PERMIT đáng tin thì **không ghi**.
+- The actor must be authenticated, active, and a member of the resource's real tenant.
+- Owners may add or revoke **viewer** on their own documents when not locked/archived.
+- Project managers may add or revoke **viewer/editor** on documents in the exact project they manage.
+- When newly granted, the target must be an active user in the **same tenant**.
+- Creating/deleting `owner` via the share API is forbidden.
+- Group, project parent, and cross-tenant share relationships have dedicated actions.
+- Without a trusted PERMIT, **do not write**.
 
-| Yêu cầu | Kết quả | Giải thích |
+| Request | Result | Explanation |
 |---|---|---|
-| u17 thêm viewer@u20 trên doc42 | PERMIT | Owner, đúng tenant |
-| u17 thêm editor@u20 trên doc42 | DENY | Owner chỉ quản lý viewer |
-| u19 thêm editor@u20 trên doc42 | PERMIT | Manager tại t1/p1 |
-| u17 thêm viewer@u20 trên doc43 | DENY | Không phải owner/manager doc43 |
-| u18 thêm viewer@u20 trên doc42 | DENY | Được đọc không đồng nghĩa được share |
-| u17 thêm owner@u20 trên doc42 | DENY | Owner transfer phải qua action riêng |
-| u17 thêm viewer@u20 trên doc44 | DENY | Resource thuộc t2 |
-| u17 thêm viewer@u30 trên doc42 | DENY | Target không thuộc t1 |
-| u19 thêm viewer@u20 trên doc45 | DENY | Tài liệu archived/locked |
-| u19 revoke viewer@u18 khỏi doc42 | PERMIT | Manager đúng project có quyền revoke |
+| u17 adds viewer@u20 on doc42 | PERMIT | Owner, matching tenant |
+| u17 adds editor@u20 on doc42 | DENY | Owner manages only viewer |
+| u19 adds editor@u20 on doc42 | PERMIT | Manager at t1/p1 |
+| u17 adds viewer@u20 on doc43 | DENY | Not owner/manager of doc43 |
+| u18 adds viewer@u20 on doc42 | DENY | Read access does not equal share permission |
+| u17 adds owner@u20 on doc42 | DENY | Owner transfer must use a separate action |
+| u17 adds viewer@u20 on doc44 | DENY | Resource belongs to t2 |
+| u17 adds viewer@u30 on doc42 | DENY | Target does not belong to t1 |
+| u19 adds viewer@u20 on doc45 | DENY | Document archived/locked |
+| u19 revokes viewer@u18 from doc42 | PERMIT | Manager of exact project has revoke right |
 
-Khi target sử dụng quyền sau đó, PDP vẫn phải check action, object và context. Một relation mới không tự cấp quyền với tài liệu khác hoặc tenant khác.
+When the target exercises the permission afterward, the PDP must still check action, object, and context. A new relation does not grant access to other documents or other tenants.
 
-## 5. Quan hệ có thể cấp quyền gián tiếp
+## 5. Relationships can grant permissions indirectly
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -201,22 +201,22 @@ flowchart TD
   U20["user:u20"] -->|"direct viewer"| D42
 ~~~
 
-Nếu policy cho người thuộc nhóm viewer của project đọc tài liệu con, **một thao tác thêm `u21` vào g7 có thể mở quyền trên hàng trăm tài liệu**.
+If policy lets members of a project's viewer group read child documents, **a single operation adding `u21` to g7 can grant access to hundreds of documents**.
 
-Vì vậy, người thiết kế phải kiểm cả:
+Therefore, designers must inspect all of:
 
-- **Cạnh trực tiếp** nào được tạo/xóa?
-- **Đường suy quyền** nào sẽ xuất hiện hoặc biến mất?
-- **Fan-out**: thay đổi ảnh hưởng bao nhiêu resource?
-- Có quyền kế thừa qua nhiều group/parent không?
-- Có chu trình hoặc graph quá sâu không?
-- Có vượt tenant hoặc classification không?
+- Which **direct edge** is created/deleted?
+- Which **permission derivation paths** will appear or vanish?
+- **Fan-out:** how many resources does the change affect?
+- Does inheritance traverse multiple groups/parents?
+- Are there cycles or overly deep graphs?
+- Does it cross tenants or classifications?
 
-Trước các thay đổi lớn, công cụ quản trị có thể hiển thị **dự kiến tăng/giảm quyền hiệu lực**. Đây là bước review hữu ích, nhưng không thay quyết định policy khi commit.
+Before large changes, admin tools can display **projected effective-access gains/losses**. This is a useful review step, though it does not replace commit-time policy evaluation.
 
-## 6. Actor có được thay đổi quan hệ đó không?
+## 6. Is the actor allowed to change that relationship?
 
-Một API không nên nhận tùy ý:
+An API must never blindly accept:
 
 ~~~http
 POST /relations
@@ -229,14 +229,14 @@ Content-Type: application/json
 }
 ~~~
 
-mà không kiểm actor/action.
+without checking actor/action.
 
-Policy tổng quát:
+General policy:
 
 ~~~text
 authorizeRelationChange(
   actor,
-  operation,        // add hoặc remove
+  operation,        // add or remove
   resource,
   relation,
   target,
@@ -244,53 +244,53 @@ authorizeRelationChange(
 )
 ~~~
 
-Cần xác minh:
+Must verify:
 
-1. Actor xác thực hợp lệ và không bị đình chỉ.
-2. Operation và relation **được registry hỗ trợ**.
-3. Resource được resolve ở server theo đúng tenant/project/parent.
-4. Actor có quyền **quản lý chính relation đó** trên resource.
-5. Target type/ID và membership đủ điều kiện.
-6. Tài nguyên/status/classification cho phép thay đổi.
-7. Điều kiện tenant, SoD, approval, MFA nếu policy yêu cầu.
-8. Không có rule chặn; PIP/PDP lỗi không fail-open.
-9. Ghi graph qua PEP và transaction bảo vệ trạng thái lúc commit.
+1. Actor is validly authenticated and not suspended.
+2. Operation and relation **are supported by the registry**.
+3. Resource is resolved server-side within the exact tenant/project/parent.
+4. Actor has permission to **manage that specific relation** on the resource.
+5. Target type/ID and membership qualify.
+6. Resource/status/classification permits the modification.
+7. Tenant, SoD, approval, and MFA conditions pass if required by policy.
+8. No blocking rule applies; PIP/PDP failures do not fail-open.
+9. Write to the graph through the PEP and a transaction protecting commit-time state.
 
-**Grant và revoke không nhất thiết cùng quyền.** Owner có thể cấp viewer nhưng không được xóa quyền truy cập bắt buộc của auditor; project manager có thể revoke editor nhưng không được chuyển owner. Các loại relation cần được mô hình hóa rõ.
+**Grant and revoke do not necessarily carry the same permissions.** An owner might grant viewer yet not remove mandatory auditor access; a project manager might revoke editor yet not transfer ownership. Each relation type must be modeled explicitly.
 
-## 7. Self-grant và đường nâng quyền gián tiếp
+## 7. Self-grant and indirect privilege escalation paths
 
-Một user có viewer có thể thử:
+A user with viewer might try:
 
 ~~~text
 u18 -> add(doc42#owner@u18)
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 u18 -> add(group:g7#member@u18)
-g7 có viewer ở project p1
-=> u18 được đọc mọi document p1
+g7 has viewer on project p1
+=> u18 can read every document in p1
 ~~~
 
-Nếu chỉ bảo vệ API share tài liệu mà bỏ API quản lý group, user có thể vượt quyền **qua một quan hệ khác**.
+Protecting the document share API while leaving the group management API unprotected allows users to escalate **through another relationship**.
 
-Phòng vệ:
+Defenses:
 
-- Mọi mutation trên **quan hệ ảnh hưởng authorization** đều cần action/policy riêng.
-- Không dùng quyền đọc để cấp quyền quản trị grant.
-- Relation type được giới hạn; không cho chọn `owner` hoặc `admin` bất kỳ.
-- Target tenant/group và project được resolve độc lập.
-- Delegation có giới hạn hành động, thời hạn, scope và mức quyền có thể cấp.
-- Kiểm SoD/approval khi cấp role mạnh hoặc thay chính sách.
-- Audit các mutation tự cấp hoặc phát sinh từ nhiều đường gián tiếp.
+- Every mutation on **authorization-relevant relationships** requires its own action/policy.
+- Never use read access to grant grant-management rights.
+- Restrict relation types; disallow arbitrary `owner` or `admin` selection.
+- Resolve target tenant/group and project independently.
+- Bound delegations by action, duration, scope, and grantable permission level.
+- Enforce SoD/approvals when granting strong roles or changing policies.
+- Audit self-grants or mutations arising from multi-hop indirect paths.
 
-**Quy tắc nền:** Một người chỉ có thể ủy quyền **đúng phạm vi được policy cho phép**, không phải toàn bộ quyền họ đang có.
+**Foundational rule:** A person may delegate **only within the scope allowed by policy**, not everything they currently hold.
 
-## 8. Ranh giới tenant, project và object
+## 8. Tenant, project, and object boundaries
 
-Một mutation có thể khai:
+A mutation might declare:
 
 ~~~text
 tenantId=t1
@@ -299,25 +299,25 @@ targetUserId=u30
 relation=viewer
 ~~~
 
-Nhưng server phải tự xác định:
+Yet the server must determine independently:
 
 ~~~text
 doc42.tenantId = t1
 u30.membership(t1) = none
-=> DENY theo chính sách chia sẻ nội tenant
+=> DENY per intra-tenant sharing policy
 ~~~
 
-Tương tự, `projectId=p1` có thể trùng giữa t1 và t2; không chỉ tra project ID mà quên tenant. Actor `manager@t1/p1` không trở thành manager ở `t2/p1`.
+Similarly, `projectId=p1` may collide between t1 and t2; never look up project ID alone while forgetting tenant. Actor `manager@t1/p1` does not become manager in `t2/p1`.
 
-Đối với **cross-tenant collaboration**, nên có chức năng rõ như `document.inviteExternalViewer` với xác minh danh tính khách mời, hạn dùng, scope, approval và khả năng thu hồi. Không “tạm bỏ kiểm tenant” trong API share chung.
+For **cross-tenant collaboration**, provide an explicit feature such as `document.inviteExternalViewer` with invitee identity verification, expiration, scope, approval, and revocation. Never "temporarily skip tenant checks" in the generic share API.
 
-### Quan hệ cha–con
+### Parent-child relationships
 
-Tài liệu có thể thừa kế quyền từ project/folder. Đổi `document#parent` từ `p1` sang `p2` là **một thay đổi quyền**, không chỉ sửa metadata. Server cần kiểm cả **quyền rời nguồn**, **quyền vào đích**, tenant, classification, hiện trạng resource, các quyền kế thừa và việc chuyển có nguyên tử hay không.
+Documents can inherit permissions from projects/folders. Changing `document#parent` from `p1` to `p2` is **a permission change**, not just metadata editing. The server must verify **permission to leave source**, **permission to enter destination**, tenant, classification, current resource state, inherited rights, and whether the move is atomic.
 
-## 9. Chu trình và giới hạn đồ thị quan hệ
+## 9. Cycles and limits in the relationship graph
 
-Các group có thể lồng nhau:
+Groups can nest:
 
 ~~~text
 group:g1#member@group:g2
@@ -325,52 +325,52 @@ group:g2#member@group:g3
 group:g3#member@group:g1
 ~~~
 
-Một cấu hình có chu trình có thể khiến bộ resolver tự viết chạy đệ quy vô hạn. Một số engine có semantics và thuật toán riêng để xử lý graph; ứng dụng **không được tự suy rằng cấu hình sai sẽ luôn được xử lý an toàn**.
+A cyclic configuration can send a custom resolver into infinite recursion. Some engines have dedicated semantics and algorithms for handling graphs; applications **must never assume invalid configurations will always be handled safely**.
 
-Khi nhận relationship mutation:
+When receiving a relationship mutation:
 
-- Validate subject/object/relation type theo schema.
-- Kiểm cycle đối với **quan hệ được yêu cầu là DAG hoặc cây**.
-- Hạn chế depth, fan-out và tổng số cạnh nếu phù hợp.
-- Tránh quan hệ đến resource đã xóa hoặc tenant khác.
-- Dùng visited set và giới hạn chi phí cho graph traversal tự viết.
-- Kiểm closure/cache được cập nhật theo version khi graph đổi.
-- Test group tự chứa nó, nhiều đường dẫn trùng và chu trình gián tiếp.
+- Validate subject/object/relation types against the schema.
+- Check for cycles on **relationships required to be a DAG or tree**.
+- Limit depth, fan-out, and total edge counts where appropriate.
+- Reject relationships to deleted resources or other tenants.
+- Use visited sets and cost bounds in custom graph traversals.
+- Ensure closures/caches update with versions when the graph changes.
+- Test self-containing groups, duplicate paths, and indirect cycles.
 
-Cycle detection bảo vệ tính đúng đắn và khả dụng, nhưng **không thay authorization**.
+Cycle detection protects correctness and availability, yet **does not replace authorization**.
 
-## 10. PEP – PDP – PIP – PAP cho thao tác thay quan hệ
+## 10. PEP – PDP – PIP – PAP for relationship-change operations
 
 ~~~mermaid
 flowchart TD
-  A[Client yêu cầu add hoặc revoke] --> B[Authentication lấy actor]
-  B --> C[PEP xác định action relation target]
-  C --> D[PIP lấy resource tenant membership owner]
-  E[PAP cung cấp schema policy version] --> F[PDP đánh giá mutation]
+  A[Client requests add or revoke] --> B[Authentication identifies actor]
+  B --> C[PEP determines action, relation, target]
+  C --> D[PIP loads resource, tenant, membership, owner]
+  E[PAP supplies schema and policy version] --> F[PDP evaluates mutation]
   D --> F
-  F --> G{PERMIT cuối?}
-  G -- Không --> H[Không ghi graph]
-  G -- Có --> I[Transaction cập nhật relation và revision]
-  I --> J[Outbox và cache invalidation]
-  H --> K[Audit decision và outcome]
+  F --> G{Final PERMIT?}
+  G -- No --> H[Do not write graph]
+  G -- Yes --> I[Transaction updates relation and revision]
+  I --> J[Outbox and cache invalidation]
+  H --> K[Audit decision and outcome]
   J --> K
 ~~~
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| PEP | Chặn ở REST, GraphQL, gRPC, worker, admin API |
-| PDP | Quyết định ai được thay cạnh nào trên object nào |
-| PIP | Tải relation hiện hành, owner, role, group, project, tenant |
-| PAP | Quản lý schema, policy phiên bản, review thay đổi |
-| Relation store | Lưu cạnh và revision với transaction/integrity |
-| Audit/outbox | Ghi actor, thay đổi, hiệu lực, outcome |
-| Graph evaluator/cache | Đọc đúng phiên bản và invalidation |
+| PEP | Enforces across REST, GraphQL, gRPC, workers, admin APIs |
+| PDP | Decides who may modify which edge on which object |
+| PIP | Loads current relations, owner, roles, groups, projects, tenant |
+| PAP | Manages schemas, policy versions, change reviews |
+| Relation store | Persists edges and revisions with transaction/integrity |
+| Audit/outbox | Records actor, change, validity, outcome |
+| Graph evaluator/cache | Reads exact version and handles invalidation |
 
-Các vai trò có thể cùng nằm trong một backend. Quan trọng là **không có đường ghi tuple bỏ qua PEP/PDP**.
+Roles may coexist within one backend. What matters is **no tuple write path bypasses the PEP/PDP**.
 
-## 11. TypeScript: mô hình dữ kiện cho mutation
+## 11. TypeScript: fact model for mutations
 
-Đoạn mã dưới áp policy mục 4 và **chỉ hỗ trợ direct share tới user cùng tenant**. Các quan hệ group, parent và transfer owner là nghiệp vụ riêng.
+The code below applies the section 4 policy and **supports only direct shares to same-tenant users**. Group, parent, and owner-transfer relationships are separate operations.
 
 ~~~ts
 type Relation = "viewer" | "editor";
@@ -435,9 +435,9 @@ const permit = (code: string) => decision("PERMIT", code);
 const deny = (code: string) => decision("DENY", code);
 ~~~
 
-**Trust boundary:** `Subject` phải lấy từ authentication; `Document` và membership phải từ server/PIP có thẩm quyền. `ShareChange` là **yêu cầu** của client, không phải quyền đã cấp. Runtime vẫn cần parse và kiểm enum/ID; TypeScript type không tự ngăn dữ liệu JSON bất kỳ.
+**Trust boundary:** `Subject` must come from authentication; `Document` and memberships must come from authoritative server/PIP sources. `ShareChange` is a client **request**, not a granted right. Runtime still requires parsing and validating enums/IDs; TypeScript types alone cannot stop arbitrary JSON.
 
-## 12. TypeScript: đánh giá add/revoke share
+## 12. TypeScript: evaluating add/revoke share
 
 ~~~ts
 function decideShareChange(
@@ -480,12 +480,12 @@ function decideShareChange(
     return deny("SHARE_MANAGEMENT_NOT_GRANTED");
   }
 
-  // Owner chỉ quản lý viewer; editor cần manager.
+  // Owner manages only viewer; editor requires manager.
   if (change.relation === "editor" && !isManager) {
     return deny("EDITOR_REQUIRES_MANAGER");
   }
 
-  // Add yêu cầu target là thành viên đang active cùng tenant.
+  // Add requires target to be an active member in the same tenant.
   if (change.operation === "add") {
     const target = ctx.targetTenant;
     if (
@@ -495,25 +495,25 @@ function decideShareChange(
     ) return deny("TARGET_NOT_ELIGIBLE");
   }
 
-  // Revoke không đòi target còn active: vẫn cần dọn grant cũ.
+  // Revoke does not require target to remain active: old grants still need cleanup.
   return permit(change.operation === "add"
     ? "SHARE_ADD_ALLOWED" : "SHARE_REMOVE_ALLOWED");
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Actor và resource phải thuộc tenant đang yêu cầu.
-2. Owner và project manager có mức thẩm quyền khác nhau.
-3. Không cho relation `owner` hay `parent` qua API này.
-4. Không cho mutation tài liệu locked/archived theo policy minh họa.
-5. Target khi grant mới phải active cùng tenant.
-6. Revoke vẫn có thể xóa grant cũ khi target đã rời tenant.
-7. Đầu vào lỗi và relation lạ luôn DENY.
+1. Actor and resource must belong to the requested tenant.
+2. Owner and project manager have distinct levels of authority.
+3. Disallow `owner` or `parent` relations via this API.
+4. Disallow mutations on locked/archived documents per illustrative policy.
+5. Target on new grants must be active in the same tenant.
+6. Revoke can still delete old grants after the target leaves the tenant.
+7. Invalid inputs and unknown relations always DENY.
 
-**Hạn chế:** Đây là hàm PDP học tập, không tự giải quyết sự thay đổi đồng thời của owner/membership, cũng không xử lý group share hoặc kiểm toán. Repository/transaction cần bảo vệ các điều kiện tại thời điểm commit.
+**Limitations:** This is an educational PDP function; it does not handle concurrent changes to owner/membership, nor group shares or auditing. The repository/transaction must guard commit-time conditions.
 
-### Unit test
+### Unit tests
 
 ~~~ts
 const owner: Subject = { id: "u17", suspended: false };
@@ -555,11 +555,11 @@ expect(decideShareChange(
 ).effect).toBe("DENY");
 ~~~
 
-Đây là unit test của chính sách, chưa chứng minh API hay relation store thực sự thực thi đúng.
+These are policy unit tests and do not prove the API or relation store enforces everything accurately.
 
-## 13. Endpoint mutation: dùng command rõ, không nhận tuple tự do
+## 13. Mutation endpoints: use explicit commands, never free-form tuples
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /tenants/t1/documents/doc42/shares
@@ -568,13 +568,13 @@ Content-Type: application/json
 {"relation":"viewer","targetUserId":"u20"}
 ~~~
 
-Revoke có thể dùng:
+Revoke can use:
 
 ~~~http
 DELETE /tenants/t1/documents/doc42/shares/u20/viewer
 ~~~
 
-Server tự xác định actor và action. Không nhận `actorId`, `isManager` hoặc `ownerId` do client khai làm bằng chứng.
+The server determines actor and action itself. Never accept client-claimed `actorId`, `isManager`, or `ownerId` as proof.
 
 ~~~ts
 async function addShare(request: Request) {
@@ -608,7 +608,7 @@ async function addShare(request: Request) {
 
   if (result.effect !== "PERMIT") return http(403);
 
-  // Recheck quyền/revision và ghi atomically trong repository.
+  // Recheck permissions/revision and write atomically in repository.
   const outcome = await relationStore.addIfAuthorized({
     actorId: actor.id,
     tenantId,
@@ -622,11 +622,11 @@ async function addShare(request: Request) {
 }
 ~~~
 
-Đây là **pseudocode kiến trúc**: `http`, `parse...`, repository và PIP adapter cần triển khai theo framework. Một PEP có quyết định PERMIT **không thể** tự bảo đảm mutation sau đó vẫn hợp lệ nếu dữ kiện đã đổi.
+This is **architectural pseudocode**: `http`, `parse...`, repository, and PIP adapters depend on the framework. A PEP receiving a PERMIT decision **cannot** guarantee the subsequent mutation remains valid if underlying facts changed.
 
-## 14. SQL: lưu direct shares và bảo vệ tính toàn vẹn
+## 14. SQL: storing direct shares and protecting integrity
 
-Một lược đồ minh họa:
+An illustrative schema:
 
 ~~~sql
 CREATE TABLE document_shares (
@@ -651,13 +651,13 @@ CREATE TABLE document_acl_state (
 );
 ~~~
 
-Production cần **foreign keys/composite tenant constraints**, indexing, quyền DB, history/audit, chính sách xóa target và cách kiểm expiry. Đây là bảng direct shares; không chứa relation `owner` để tránh đổi ownership qua API thường.
+Production requires **foreign keys/composite tenant constraints**, indexing, DB permissions, history/audit, target-deletion policies, and expiration checks. This table stores direct shares; omit `owner` to prevent altering ownership via regular APIs.
 
-### Guarded INSERT cho viewer
+### Guarded INSERT for viewer
 
 ~~~sql
 -- $1 documentId, $2 tenantId
--- $3 targetUserId, $4 actorId đã xác thực
+-- $3 targetUserId, $4 authenticated actorId
 INSERT INTO document_shares (
   tenant_id, document_id, target_user_id, relation, created_by
 )
@@ -694,13 +694,13 @@ ON CONFLICT DO NOTHING
 RETURNING tenant_id, document_id, target_user_id, relation;
 ~~~
 
-**Không** thay literal `'viewer'` bằng chuỗi relation bất kỳ để tạo một API cho mọi cấp quyền. Grant editor cần guard chỉ dành manager. `ON CONFLICT DO NOTHING` ngăn duplicate row chứ không thay authorization hoặc quy tắc retry.
+**Never** replace the `'viewer'` literal with an arbitrary relation string to create a single API for all privilege levels. Granting `editor` requires a manager-only guard. `ON CONFLICT DO NOTHING` prevents duplicate rows without replacing authorization or retry rules.
 
 ### Guarded DELETE
 
 ~~~sql
 -- $1 documentId, $2 tenantId, $3 targetUserId
--- $4 actorId xác thực, $5 relation đã allowlist
+-- $4 authenticated actorId, $5 allowlisted relation
 DELETE FROM document_shares AS s
 USING documents AS d,
       tenant_memberships AS m,
@@ -733,13 +733,13 @@ WHERE s.document_id = $1
 RETURNING s.document_id, s.target_user_id, s.relation;
 ~~~
 
-Query minh họa cho **revoke direct viewer/editor**, không cho xóa owner. `$5` phải qua runtime validation `viewer|editor`. Khi target đã rời tenant, revoke vẫn có thể dọn direct share; không đòi target còn active.
+This query illustrates **revoking direct viewer/editor**, disallowing removal of `owner`. `$5` must pass runtime validation for `viewer|editor`. When the target has left the tenant, revoke can still clean up direct shares; do not require the target to remain active.
 
-**Cần transaction hoặc locking thích hợp** nếu bảo đảm thu hồi quyền/chuyển owner phải có hiệu lực đồng thời; một query conditional trong isolation không phù hợp có thể chưa đủ chống mọi race với bảng khác.
+**Appropriate transactions or locking are required** if concurrent revocations/owner transfers must take effect atomically; a single conditional query under an inadequate isolation level may not suffice against races across tables.
 
-## 15. Revoke một tuple không nhất thiết mất effective permission
+## 15. Revoking one tuple does not necessarily remove effective permission
 
-Giả sử:
+Suppose:
 
 ~~~text
 doc42#viewer@user:u18
@@ -748,28 +748,28 @@ project:p1#viewer@group:g7#member
 doc42#parent@project:p1
 ~~~
 
-Xóa direct relation `doc42#viewer@u18` không tự xóa đường viewer qua group `g7` và parent project `p1`.
+Deleting the direct relation `doc42#viewer@u18` does not remove the viewer path through group `g7` and parent project `p1`.
 
-Cần phân biệt:
+Distinguish:
 
-- **Revoke direct grant**: bỏ một tuple.
-- **Revoke toàn quyền truy cập**: cần đánh giá *tất cả* đường grant và có thẩm quyền thay các quan hệ liên quan.
+- **Revoking a direct grant**: removing one tuple.
+- **Revoking all access**: requires evaluating *all* grant paths and holding authority to change the relevant relationships.
 
-Không cho actor có quyền revoke direct share tự động xóa group membership hoặc project role của người khác để đạt mục tiêu “không còn access”; đó là action quản trị khác.
+Never let an actor with direct-share-revoke rights automatically delete someone else's group membership or project role to achieve "no access remaining"; those are separate administrative actions.
 
-Một công cụ explain có thể trả grant path:
+An explain tool may return grant paths:
 
 ~~~text
-u18 có read doc42 qua:
-  A. doc42 direct viewer từ u17
-  B. member group g7 -> project p1 viewer -> doc42
+u18 has read on doc42 via:
+  A. doc42 direct viewer from u17
+  B. member of group g7 -> project p1 viewer -> doc42
 ~~~
 
-Sau khi thu hồi A, B vẫn còn. Công cụ explain cũng cần phân quyền để không lộ cấu trúc tenant/nhóm nhạy cảm.
+After revoking A, B remains. Explain tools also need authorization so they do not disclose sensitive tenant/group structures.
 
-## 16. Transfer ownership: không dùng generic share mutation
+## 16. Transferring ownership: do not use generic share mutations
 
-Chuyển owner từ u17 sang u20 là thao tác đặc biệt:
+Transferring owner from u17 to u20 is a special operation:
 
 ~~~text
 document.transferOwnership(
@@ -779,86 +779,86 @@ document.transferOwnership(
 )
 ~~~
 
-Nếu dùng hai thao tác rời rạc `remove owner u17` rồi `add owner u20`, có thể có lúc **không còn owner**. Đảo thứ tự có thể tạo **hai owner** tạm thời trong hệ thống chỉ cho một owner.
+Using two separate steps `remove owner u17` then `add owner u20` risks an interval with **no owner**. Reversing the order can temporarily create **two owners** in a single-owner system.
 
-Một command transfer hợp lệ cần:
+A valid transfer command requires:
 
-1. Permission chuyển ownership, actor/target đủ điều kiện.
-2. Kiểm tenant/project, document state, classification, SoD.
-3. MFA/acceptance/approval nếu policy yêu cầu.
-4. Thay owner và các quan hệ liên quan **nguyên tử**.
-5. Không vi phạm **last-owner invariant** nếu thiết kế cần đúng một owner.
-6. Cập nhật revision, audit và cache.
-7. Không để PATCH thường sửa `ownerId`.
+1. Ownership-transfer permission, eligible actor and target.
+2. Tenant/project, document state, classification, and SoD checks.
+3. MFA/acceptance/approval if required by policy.
+4. **Atomic** replacement of owner and related relationships.
+5. Preserving the **last-owner invariant** if design requires exactly one owner.
+6. Updating revisions, audits, and caches.
+7. Disallowing regular PATCH calls from modifying `ownerId`.
 
-Nếu hệ thống cho nhiều co-owner, định nghĩa bất biến tương ứng; không áp máy móc chính sách “đúng một owner” cho mọi sản phẩm.
+If the system allows multiple co-owners, define the corresponding invariants rather than mechanically forcing a "single-owner" rule on every product.
 
-## 17. TOCTOU và transaction khi quan hệ thay đổi
+## 17. TOCTOU and transactions when relationships change
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: u17 là owner doc42, PDP -> PERMIT share.
-T1: admin chuyển owner sang u20.
-T2: u17 gửi INSERT dựa trên kết quả cũ.
-T3: u18 có quyền mới dù u17 đã mất thẩm quyền.
+T0: u17 is owner of doc42, PDP -> PERMIT share.
+T1: admin transfers owner to u20.
+T2: u17 sends INSERT based on the stale decision.
+T3: u18 gains new access even though u17 lost authority.
 ~~~
 
-Đây là **time-of-check to time-of-use (TOCTOU)**. Một transaction an toàn cần cân nhắc:
+This is **time-of-check to time-of-use (TOCTOU)**. A safe transaction should consider:
 
-- Khóa/đọc lại document, membership, current relation theo isolation phù hợp.
-- Dùng revision/expected revision để phát hiện thay đổi cạnh tranh.
-- Recheck điều kiện actor, tenant, owner, status trước commit.
-- Ghi relation + revision + audit/outbox trong transaction nhất quán.
-- Trả conflict khi trạng thái đã đổi, không báo mutation thành công giả.
-- Trong hệ thống phân tán, xác định sự nhất quán giữa authorization service và nguồn resource.
+- Locking/re-reading document, memberships, and current relations under appropriate isolation.
+- Using revisions/`expectedRevision` to detect concurrent modifications.
+- Re-checking actor, tenant, owner, and status conditions before commit.
+- Writing relation + revision + audit/outbox inside a consistent transaction.
+- Returning conflict when state changed, never falsely reporting a successful mutation.
+- In distributed systems, defining consistency between the authorization service and resource store.
 
-Một PERMIT tính trước **không phải token được quyền mutate vĩnh viễn**. Retry từ client phải chịu cùng chính sách và quy tắc concurrency.
+A pre-computed PERMIT **is not a permanent mutation token**. Client retries must undergo the same policy and concurrency rules.
 
 ### Idempotency
 
-Unique constraint có thể ngăn add trùng. Revoke một tuple không tồn tại có thể là idempotent no-op theo API contract, nhưng cần phân biệt `APPLIED` với `ALREADY_ABSENT`. Idempotency không biến một request sai quyền thành hợp lệ.
+Unique constraints prevent duplicate adds. Revoking a non-existent tuple can be an idempotent no-op per API contract, yet distinguish `APPLIED` from `ALREADY_ABSENT`. Idempotency never makes an unauthorized request valid.
 
-## 18. Consistency sau grant và revoke
+## 18. Consistency after grant and revoke
 
-Trong hệ thống dùng nhiều replica/cache:
+In systems with multiple replicas/caches:
 
 ~~~text
-T0: u17 revoke viewer@u18 trên doc42, transaction commit.
-T1: u18 gọi GET doc42.
-T2: PDP đọc snapshot cũ -> PERMIT sai mức bảo đảm.
+T0: u17 revokes viewer@u18 on doc42; transaction commits.
+T1: u18 calls GET doc42.
+T2: PDP reads an old snapshot -> PERMIT violates guarantees.
 ~~~
 
-Mức nhất quán cần được xác định theo yêu cầu bảo mật:
+Consistency levels must be specified according to security requirements:
 
-| Biện pháp | Lợi ích | Giới hạn |
+| Measure | Benefit | Limitation |
 |---|---|---|
-| Revision-aware check | Check dựa trên phiên bản tối thiểu thích hợp | Engine phải thực sự hỗ trợ |
-| Stronger consistency read | Giảm việc dùng graph cũ | Có thể tăng độ trễ |
-| Cache invalidation | Loại quyết định cũ | Không phải lúc nào phát tán tức thì |
-| Short TTL | Giới hạn thời gian stale | Không đảm bảo revoke ngay |
-| Session/role revalidation | Phản ánh membership mới | Chưa đủ cho mọi relation path |
-| Transaction/locking | Bảo vệ đồng thời khi ghi | Không tự xử lý replica lag |
+| Revision-aware check | Evaluates at an appropriate minimum version | Engine must genuinely support it |
+| Stronger consistency read | Reduces reading stale graphs | May increase latency |
+| Cache invalidation | Removes stale decisions | Not always propagated instantaneously |
+| Short TTL | Bounds staleness window | Does not guarantee immediate revocation |
+| Session/role revalidation | Reflects new memberships | Insufficient for all relationship paths |
+| Transaction/locking | Protects concurrency at write time | Does not eliminate replica lag by itself |
 
-Một số policy engine kiểu Zanzibar cung cấp **consistency token/revision**; tên gọi và đảm bảo phụ thuộc sản phẩm. Token này **không phải permission** và chỉ có ý nghĩa khi đường ghi/check thực sự tuân thủ semantics của nó.
+Some Zanzibar-style policy engines provide a **consistency token/revision**; naming and guarantees vary by product. This token **is not a permission** and is meaningful only when write and check paths actually honor its semantics.
 
-Đối với yêu cầu “thu hồi có hiệu lực ngay với truy cập mới”, phải chọn cơ chế kiểm tra đáp ứng mục tiêu đó, không chỉ dùng cache TTL tùy ý rồi coi là an toàn.
+For requirements like "revocation takes effect immediately on new accesses", choose checks meeting that goal rather than picking an arbitrary cache TTL and assuming safety.
 
-### Grant lag khác revoke lag
+### Grant lag differs from revoke lag
 
-Grant mới chưa được replica nhìn thấy có thể khiến user bị **DENY tạm thời**. Revoke cũ chưa cập nhật có thể khiến user tiếp tục **PERMIT trái ý định**, là rủi ro bảo mật lớn hơn. Chính sách cần định nghĩa rõ điều kiện fail-closed và khả năng đợi revision.
+A newly created grant not yet visible on a replica can cause a temporary **DENY**. A stale un-updated revoke can cause an unintended **PERMIT**, which is a larger security risk. Policies should clearly specify fail-closed rules and revision-waiting behavior.
 
-## 19. Cache quyền khi graph thay đổi
+## 19. Permission caching when the graph changes
 
-Một cache sai:
+A flawed cache:
 
 ~~~text
 permissionCache[userId + ":document.readContent"] = PERMIT
 ~~~
 
-không phân biệt object và tenant. Một ALLOW trên doc42 có thể bị dùng cho doc43.
+fails to separate object and tenant. An ALLOW on doc42 could be reused for doc43.
 
-Cache decision cần xét:
+Decision caches must account for:
 
 ~~~text
 subject
@@ -867,45 +867,45 @@ resourceType/resourceId
 tenantId
 policyVersion
 relevant relationship revision
-relevant context và expiry
+relevant context and expiry
 ~~~
 
-Nhưng cache key đúng chưa giải quyết **invalidation gián tiếp**:
+Yet proper cache keys alone do not solve **indirect invalidation**:
 
-- Thêm user vào group có thể ảnh hưởng mọi resource mà group được cấp quyền.
-- Parent move thay tập người thừa kế quyền.
-- Owner transfer thay thẩm quyền grant/revoke.
-- Relation hết hạn khiến ALLOW cũ không còn hợp lệ.
-- Policy change đổi nghĩa của viewer/editor dù tuple không đổi.
+- Adding a user to a group can affect every resource granted to that group.
+- Parent moves alter the inherited permission set.
+- Owner transfers alter grant/revoke authority.
+- Expiring relations invalidate prior ALLOWs.
+- Policy changes alter the meaning of viewer/editor even when tuples stay unchanged.
 
-Với action nhạy cảm, có thể cần bypass cached final decision hoặc ép đọc snapshot có bảo đảm mạnh hơn.
+For sensitive actions, bypass cached final decisions or force stronger-consistency snapshot reads.
 
-## 20. Share có hạn, invitation và link chia sẻ
+## 20. Expiring shares, invitations, and share links
 
-### Direct share hết hạn
+### Expiring direct shares
 
 ~~~text
 document:doc42#viewer@user:u18
 expiresAt = 2026-12-01T00:00:00Z
 ~~~
 
-PDP phải kiểm hạn bằng thời gian có thẩm quyền. **Cleanup job chạy trễ không thể là lý do vẫn PERMIT** sau expiry.
+The PDP must enforce expiration using an authoritative clock. **Delayed cleanup jobs must never justify continuing to PERMIT** past expiry.
 
-### Invitation
+### Invitations
 
-Một invitation `pending` chưa nhất thiết tạo grant. Khi target chấp nhận và danh tính/scope được xác minh, server mới tạo relation. Invitation cần hạn dùng, khả năng revoke và ràng buộc target đúng người/tenant.
+A `pending` invitation does not necessarily create a grant. Once the target accepts and identity/scope are verified, the server creates the relation. Invitations require expirations, revocability, and binding to the exact target person/tenant.
 
-### Share link
+### Share links
 
-Một signed share link có thể là **bearer capability**. Ai giữ link có thể truy cập theo điều kiện của nó; vì vậy cần permission tạo link riêng, giới hạn object, TTL, classification, phương pháp thu hồi và kiểm soát lộ token. Không đồng nhất link công khai với direct user share.
+A signed share link can act as a **bearer capability**. Anyone holding the link can access under its conditions; therefore require a dedicated link-creation permission, object binding, TTL, classification rules, revocation methods, and token-exposure controls. Never equate public links with direct user shares.
 
 ### Delegation
 
-Nếu người dùng được ủy quyền chia sẻ trong thời hạn, policy cần giới hạn họ chỉ cấp được relation/scope không vượt ủy quyền. Không để một người có thể **ủy quyền tiếp vô hạn** nếu chưa được cho phép.
+If users are delegated sharing rights for a period, policy must restrict them to granting relations/scopes no broader than their delegation. Never allow someone to **re-delegate unboundedly** unless explicitly permitted.
 
-## 21. Bulk mutation, worker và service account
+## 21. Bulk mutations, workers, and service accounts
 
-Ví dụ API bulk:
+Example bulk API:
 
 ~~~json
 {
@@ -915,18 +915,18 @@ Ví dụ API bulk:
 }
 ~~~
 
-Không thể check tài liệu đầu rồi cấp share cho cả batch. Mỗi cặp **(resource, relation, target)** cần được đánh giá hoặc có truy vấn lọc tương đương. Hai hợp đồng:
+You cannot check the first document and grant shares for the whole batch. Each **(resource, relation, target)** tuple must be evaluated or filtered by an equivalent predicate. Two contracts:
 
-- **All-or-nothing:** Một tuple không hợp lệ thì không commit batch.
-- **Per-item:** Xử lý từng phần hợp lệ, công bố kết quả theo cách không tiết lộ tài liệu ngoài scope.
+- **All-or-nothing:** if one tuple is invalid, commit none of the batch.
+- **Per-item:** process valid items and report results without disclosing out-of-scope documents.
 
-Một worker có service account đủ quyền ghi relation không được dùng đặc quyền đó để xử lý mọi message do user ít quyền gửi. Cần xác thực service identity, actor gốc, operation đã được phép, tenant, resource, target, hạn hiệu lực và thời điểm tái kiểm tra.
+A worker holding a service account privileged to write relations must not use that privilege to process messages submitted by low-privilege users blindly. Authenticate service identity, original actor, permitted operation, tenant, resource, target, validity window, and re-check timing.
 
-Đây là nguy cơ **confused deputy**: service có đặc quyền bị điều khiển tạo quyền trái phép cho người khác.
+This is a **confused deputy** risk: a privileged service is tricked into granting unauthorized permissions for someone else.
 
-## 22. Audit decision và mutation outcome
+## 22. Auditing decisions and mutation outcomes
 
-Một event điển hình:
+A typical event:
 
 ~~~json
 {
@@ -951,77 +951,77 @@ Một event điển hình:
 }
 ~~~
 
-Nếu PDP PERMIT nhưng DB transaction conflict hoặc tuple đã tồn tại, outcome phải phản ánh `CONFLICT`/`ALREADY_PRESENT`, không ghi `APPLIED` giả.
+If the PDP returns PERMIT yet the DB transaction conflicts or the tuple already exists, the outcome must reflect `CONFLICT`/`ALREADY_PRESENT`, never a false `APPLIED`.
 
-Audit cần trả lời:
+Audits should answer:
 
-- Ai yêu cầu thay quan hệ nào trên object/tenant nào?
-- Actor được quyền quản lý quan hệ vì owner, manager hay delegation nào?
-- Tuple nào đã thực sự thay đổi?
-- Policy version, graph revision và consistency context nào được sử dụng?
-- Sau revoke, còn những grant paths nào?
-- Có dấu hiệu self-grant, cấp owner/editor bất thường hoặc mass changes không?
-- Cache/replica đã thỏa yêu cầu nhất quán chưa?
+- Who requested changing which relationship on which object/tenant?
+- Why did the actor hold relationship-management authority (owner, manager, or delegation)?
+- Which tuple actually changed?
+- Which policy version, graph revision, and consistency context were used?
+- After revocation, which grant paths remain?
+- Are there signs of self-grants, anomalous owner/editor grants, or mass changes?
+- Have caches/replicas met consistency requirements?
 
-Không log token, cookie, secret link hay nội dung tài liệu. Quan hệ user-group cũng có thể là dữ liệu nhạy cảm, cần phân quyền audit và retention phù hợp.
+Never log tokens, cookies, secret links, or document contents. User–group relationships can also be sensitive data requiring appropriate audit access control and retention.
 
-## 23. Những lỗi thường gặp
+## 23. Common mistakes
 
-| Lỗi | Tác động | Phòng vệ |
+| Mistake | Impact | Defense |
 |---|---|---|
-| API ghi tuple tự do | Self-grant owner/editor | Action/relation allowlist và PDP |
-| Dùng quyền đọc để cấp share | Viewer tự cấp quyền | Permission share riêng |
-| Tin actorId từ body | Giả owner/manager | Authentication |
-| Tin tenant từ URL | Cross-tenant grant | Resolve object và target |
-| Không kiểm target eligibility | Share tới user/group không hợp lệ | Membership/scope |
-| Owner relation trong API viewer | Leo thang đặc quyền | Ownership transfer riêng |
-| Group membership không bảo vệ | Bypass qua quyền kế thừa | group.manageMembers |
-| Parent move như metadata thường | Đổi tập quyền kế thừa | Permission move/parent riêng |
-| Không xử lý chu trình | Resolver lỗi/DoS | Graph schema và cycle limits |
-| Revoke một tuple coi mất hết quyền | Quyền còn từ đường khác | Effective access explain |
-| Cache dùng snapshot cũ | Revoke vẫn có PERMIT | Consistency/invalidation |
-| Không recheck khi commit | TOCTOU | Transaction và revision |
-| Retry tạo duplicate side effect | Audit/quyền không nhất quán | Unique/idempotency |
-| Hết hạn phụ thuộc cleanup | Grant sống quá hạn | PDP kiểm expiry |
-| Invite pending được coi là grant | Đối tượng chưa xác minh có quyền | Accept workflow |
-| Bulk kiểm một resource | Grant ngoài scope | Check từng tuple |
-| Worker tin queue message | Confused deputy | Verify authority/delegation |
-| Audit chỉ ghi PERMIT | Không biết mutation thực tế | Decision và outcome tách biệt |
+| Arbitrary tuple-writing API | Self-grant of owner/editor | Action/relation allowlists and PDP |
+| Using read permission to grant share | Viewer grants permissions | Separate share permission |
+| Trusting `actorId` from body | Spoofs owner/manager | Authentication |
+| Trusting tenant from URL | Cross-tenant grant | Resolve object and target |
+| Skipping target eligibility checks | Shares with invalid user/group | Membership/scope |
+| Owner relation in viewer API | Privilege escalation | Dedicated ownership transfer |
+| Unprotected group membership | Bypass via inherited permissions | `group.manageMembers` |
+| Treating parent move as plain metadata | Alters inherited permission set | Dedicated move/parent permission |
+| Unhandled cycles | Resolver failure/DoS | Graph schemas and cycle limits |
+| Assuming revoking one tuple removes all access | Access remains via other paths | Effective-access explanation |
+| Cache reads stale snapshots | Revoked access still PERMITs | Consistency/invalidation |
+| No commit-time recheck | TOCTOU | Transactions and revisions |
+| Retries create duplicate side effects | Inconsistent audits/permissions | Uniqueness/idempotency |
+| Expiration depends on cleanup jobs | Grants outlive expiry | PDP checks `expiresAt` |
+| Pending invite treated as grant | Unverified subject gets access | Acceptance workflow |
+| Bulk checks only one resource | Out-of-scope grants | Per-tuple checks |
+| Worker trusts queue message | Confused deputy | Verify authority/delegation |
+| Audit records only PERMIT | Actual mutation outcome unknown | Separate decision and outcome |
 
-## 24. Ma trận kiểm thử
+## 24. Test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Owner t1 add viewer@u20 trên doc42 | PERMIT, tuple được ghi |
-| Owner t1 add editor@u20 | DENY |
-| Manager t1/p1 add editor@u20 | PERMIT nếu scope hợp lệ |
-| Viewer u18 tự add viewer@u20 | DENY |
-| u17 grant trên doc43 không sở hữu | DENY |
-| Actor giả danh u19 trong body | Không tăng quyền |
-| Relation owner qua share API | Reject/DENY |
-| Object t2 với route t1 | DENY |
-| Target không là thành viên t1 | DENY |
-| Document locked/archived | DENY theo policy |
-| Add tuple trùng | Không ghi trùng; outcome rõ |
-| Revoke tuple không tồn tại | Idempotent/no-op theo contract |
-| Revoke direct viewer nhưng còn group path | User có thể vẫn đọc |
-| Group membership tạo quyền gián tiếp | Chỉ qua group policy hợp lệ |
-| Parent move khác project | Kiểm nguồn/đích và thừa kế quyền |
-| Chu trình graph không hợp lệ | Reject |
-| Ownership transfer lỗi giữa chừng | Không mất last-owner invariant |
-| Owner thay đổi trước commit add | Không ghi theo authority cũ |
-| Actor membership bị thu hồi | Không mutate |
-| Target rời tenant trước add | Không add |
-| Target rời tenant trước revoke | Có thể cleanup theo policy |
-| Revoke rồi PDP đọc replica cũ | Đáp ứng yêu cầu consistency |
-| Share đã hết hạn | Không PERMIT dù chưa cleanup |
-| Bulk có object t2 | Không mutate trái scope |
-| Worker chạy sau khi quyền đổi | Tái xét theo hợp đồng |
-| PIP/PDP lỗi | Không PERMIT |
-| Audit PERMIT nhưng transaction conflict | Outcome CONFLICT, không APPLIED giả |
-| GraphQL/admin API thay tuple | Cùng policy PEP |
+| t1 owner adds viewer@u20 on doc42 | PERMIT, tuple written |
+| t1 owner adds editor@u20 | DENY |
+| t1/p1 manager adds editor@u20 | PERMIT if scope valid |
+| Viewer u18 tries adding viewer@u20 | DENY |
+| u17 grants on unowned doc43 | DENY |
+| Actor spoofs u19 in body | No privilege escalation |
+| Owner relation via share API | Reject/DENY |
+| t2 object on t1 route | DENY |
+| Target not a member of t1 | DENY |
+| Locked/archived document | DENY per policy |
+| Add duplicate tuple | No duplicate write; clear outcome |
+| Revoke non-existent tuple | Idempotent/no-op per contract |
+| Revoke direct viewer while group path remains | User may still read |
+| Group membership creates indirect permission | Only via valid group policy |
+| Parent moved to another project | Check source/dest and inherited rights |
+| Invalid graph cycle | Reject |
+| Ownership transfer fails mid-way | Preserves last-owner invariant |
+| Owner changes before add commit | Does not write under stale authority |
+| Actor membership revoked | No mutation |
+| Target leaves tenant before add | Do not add |
+| Target leaves tenant before revoke | Can clean up per policy |
+| Revoke followed by PDP reading stale replica | Satisfies consistency requirements |
+| Expired share | No PERMIT despite pending cleanup |
+| Bulk includes t2 object | No out-of-scope mutation |
+| Worker runs after permissions change | Re-evaluates per contract |
+| PIP/PDP error | No PERMIT |
+| Audit PERMIT yet transaction conflicts | Outcome CONFLICT, no false APPLIED |
+| GraphQL/admin API mutates tuple | Same PEP policy |
 
-### Unit test TypeScript
+### TypeScript unit tests
 
 ~~~ts
 const subject: Subject = { id: "u17", suspended: false };
@@ -1060,11 +1060,11 @@ expect(decideShareChange(
 ).effect).toBe("DENY");
 ~~~
 
-Unit test không đủ; integration test phải kiểm **relation store, revision, audit, cache và kết quả CHECK thực sau mutation**, nhất là sau revoke.
+Unit tests are not enough; integration tests must verify the **relation store, revisions, audits, caches, and actual post-mutation CHECK results**, especially after revocation.
 
-## 25. Bài tập thực hành
+## 25. Practical exercise
 
-Dữ liệu:
+Data:
 
 ~~~text
 Tenant t1 / Project p1:
@@ -1075,7 +1075,7 @@ Tenant t1 / Project p1:
   group g7: viewer project p1
 
 Tenant t2:
-  u30: không có membership t1
+  u30: no membership in t1
 
 Documents:
   doc42: t1/p1, draft, unlocked
@@ -1083,66 +1083,66 @@ Documents:
   doc44: t2/p1, owner=u30
 ~~~
 
-**Hãy trả lời:**
+**Answer:**
 
-1. u17 có được grant viewer@u20 cho doc42 không?
-2. u17 có được grant editor@u20 cho doc42 không?
-3. u19 có được grant editor@u20 cho doc42 không?
-4. u18 đã được đọc doc42, có tự share cho u20 không?
-5. u17 có grant trên doc43 hoặc doc44 không?
-6. Vì sao target u30 không đủ điều kiện direct share vào doc42 theo policy?
-7. Client gửi relation=owner qua endpoint share, phải làm gì?
-8. Khi revoke direct viewer@u18, u18 có chắc mất quyền đọc không?
-9. Thêm u21 vào g7 có thể ảnh hưởng bao nhiêu tài liệu?
-10. Vì sao di chuyển parent của doc42 có thể là thao tác nhạy cảm?
-11. Vì sao ownership transfer cần transaction riêng?
-12. Nếu owner đổi trước commit, hệ thống xử lý ra sao?
-13. Cache cũ sau revoke có rủi ro gì?
-14. Grant hết hạn nhưng cleanup chưa chạy: có còn quyền không?
-15. Idempotency có thể thay authorization không?
-16. Batch chứa doc42 và doc44 khác tenant, nên kiểm thế nào?
-17. Worker có quyền ghi tuple nhưng nhận message từ user ít quyền, rủi ro gì?
-18. Audit khi PDP PERMIT nhưng DB conflict phải ghi thế nào?
+1. Can u17 grant viewer@u20 on doc42?
+2. Can u17 grant editor@u20 on doc42?
+3. Can u19 grant editor@u20 on doc42?
+4. u18 can already read doc42; can u18 share it with u20?
+5. Does u17 have grant rights on doc43 or doc44?
+6. Why is target u30 ineligible for direct share on doc42 under the policy?
+7. Client sends `relation=owner` to the share endpoint; what must happen?
+8. When revoking direct viewer@u18, is u18 guaranteed to lose read access?
+9. Adding u21 to g7 can affect how many documents?
+10. Why can moving the parent of doc42 be a sensitive operation?
+11. Why does ownership transfer require a dedicated transaction?
+12. If owner changes before commit, how does the system handle it?
+13. What risk does a stale cache after revocation pose?
+14. Grant expired yet cleanup has not run: does access remain?
+15. Can idempotency replace authorization?
+16. A batch contains doc42 and cross-tenant doc44; how should it be checked?
+17. A worker has permission to write tuples yet receives messages from low-privilege users; what is the risk?
+18. When PDP returns PERMIT yet the DB conflicts, what must the audit record?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. **Có**, nếu account, resource và target còn hợp lệ.
-2. **Không**, owner chỉ quản lý viewer trong policy ví dụ.
-3. **Có** nếu manager role đúng scope và không có điều kiện chặn.
-4. **Không**, quyền đọc không cho quyền share.
-5. **Không**, một tài liệu không sở hữu và một tài liệu tenant khác.
-6. Không có membership t1; policy chỉ cho direct share nội tenant.
-7. **Reject/DENY**; chuyển owner cần action riêng.
-8. **Không chắc**, vì còn đường group g7 → project p1.
-9. Có thể ảnh hưởng mọi document con của p1 theo quan hệ kế thừa.
-10. Vì đổi tập user được hưởng quyền từ project cha.
-11. Để tránh trạng thái không có owner hoặc nhiều owner trái invariant.
-12. Recheck, locking/revision và từ chối transaction stale.
-13. Quyền đã revoke có thể tiếp tục PERMIT ngoài SLA.
-14. **Không**, PDP phải kiểm expiresAt.
-15. **Không**, idempotency chỉ ngăn lặp side effect.
-16. Kiểm từng object/target, hoặc từ chối cả batch.
-17. **Confused deputy**, service có thể cấp quyền trái phép nếu không kiểm actor/ủy quyền.
-18. Decision PERMIT, outcome CONFLICT/NOT_APPLIED, không ghi APPLIED giả.
+1. **Yes**, if account, resource, and target remain valid.
+2. **No**, owner manages only viewer under the example policy.
+3. **Yes**, if manager role matches scope and no blocking rule applies.
+4. **No**, read permission does not grant share permission.
+5. **No**, one is unowned and the other belongs to a different tenant.
+6. Lacks membership in t1; policy permits intra-tenant direct shares only.
+7. **Reject/DENY**; changing owner requires a dedicated action.
+8. **Not necessarily**, because the `group g7 → project p1` path remains.
+9. Potentially every child document of p1 under inheritance rules.
+10. Because it alters the set of users inheriting permissions from the parent project.
+11. To avoid states with zero owners or multiple owners violating invariants.
+12. Re-check, lock/verify revision, and reject stale transactions.
+13. Revoked permissions could continue yielding PERMIT outside SLA.
+14. **No**, the PDP must check `expiresAt`.
+15. **No**, idempotency only prevents duplicate side effects.
+16. Check every object/target, or reject the entire batch.
+17. **Confused deputy**: the service could grant unauthorized access if it skips verifying actor/delegation.
+18. Decision PERMIT, outcome CONFLICT/NOT_APPLIED, never a false APPLIED.
 
-## 26. Checklist Relationship change
+## 26. Relationship change checklist
 
-- [ ] Phân biệt CHECK quyền với MUTATE relation; permission add/revoke/transfer/move riêng.
-- [ ] Actor lấy từ authentication; owner/tenant/project/target membership từ server tin cậy.
-- [ ] Relation/action/target types chỉ được nhận theo registry/schema.
-- [ ] Chống self-grant, nâng role qua group, delegated grant và parent change.
-- [ ] Tenant object và target phải được kiểm độc lập; cross-tenant chỉ qua policy riêng.
-- [ ] Owner transfer có command/transaction và invariant phù hợp.
-- [ ] Các quan hệ group/parent được kiểm chu trình, depth và fan-out.
-- [ ] Share có hạn/expiry được PDP đánh giá, không phụ thuộc cleanup.
-- [ ] PEP/PDP áp dụng cho REST, GraphQL, worker, admin API và batch.
-- [ ] Transaction recheck owner/role/status/revision trước khi ghi.
-- [ ] Relation, revision, audit/outbox nhất quán theo hợp đồng.
-- [ ] Cache/replica/consistency đáp ứng mục tiêu thu hồi quyền.
-- [ ] Sau revoke, phân tích mọi đường grant; không suy quyền mất chỉ từ một tuple.
-- [ ] Idempotency và conflict outcomes rõ ràng, không tạo tuple/event trùng.
-- [ ] Audit actor, target, relation, scope, policyVersion, decision và outcome.
-- [ ] Test self-grant, cross-tenant, grant owner, group fan-out, cycles, stale cache, concurrency và API phụ.
-- [ ] Thay relation schema/permission inheritance cần review impact và test hồi quy.
+- [ ] Distinguish permission CHECK from relation MUTATE; separate add/revoke/transfer/move permissions.
+- [ ] Derive actor from authentication; owner/tenant/project/target membership from trusted server sources.
+- [ ] Accept relation/action/target types strictly per registry/schema.
+- [ ] Prevent self-grants, role escalation via groups, delegated grants, and parent changes.
+- [ ] Check object tenant and target tenant independently; cross-tenant only via dedicated policy.
+- [ ] Ownership transfer uses dedicated command/transaction and preserves invariants.
+- [ ] Group/parent relationships check cycles, depth, and fan-out.
+- [ ] Expiring shares are evaluated by PDP without relying on cleanup jobs.
+- [ ] PEP/PDP cover REST, GraphQL, workers, admin APIs, and batch endpoints.
+- [ ] Transactions re-check owner/role/status/revision before writing.
+- [ ] Relations, revisions, and audit/outbox remain consistent per contract.
+- [ ] Caches/replicas/consistency meet revocation objectives.
+- [ ] After revocation, analyze all grant paths; never assume access vanished from deleting one tuple.
+- [ ] Clear idempotency and conflict outcomes without duplicate tuples/events.
+- [ ] Audit actor, target, relation, scope, `policyVersion`, decision, and outcome.
+- [ ] Test self-grant, cross-tenant, granting owner, group fan-out, cycles, stale cache, concurrency, and secondary APIs.
+- [ ] Changes to relation schemas/permission inheritance require impact review and regression testing.
 
-**Điểm ghi nhớ:** **Thay đổi quan hệ là thay đổi dữ liệu nền tảng của chính sách phân quyền.** ReBAC an toàn phải kiểm **ai được tạo, xóa, chuyển hoặc ủy quyền cạnh nào, trên resource và tenant nào**, thực thi tại server với **deny by default**, đồng thời quản lý nhất quán sau grant/revoke và audit đường quyền hiệu lực.
+**Key takeaway:** **Changing relationships modifies the foundational data of authorization policies.** Safe ReBAC must verify **who may create, delete, transfer, or delegate which edge, on which resource and tenant**, enforce server-side with **deny by default**, maintain consistency after grant/revoke, and audit effective permission paths.

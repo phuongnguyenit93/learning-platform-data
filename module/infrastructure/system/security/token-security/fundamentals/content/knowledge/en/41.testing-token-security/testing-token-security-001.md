@@ -1,189 +1,189 @@
-# Test token hợp lệ và không hợp lệ
+# Testing Valid and Invalid Tokens
 
-## 1. Mục tiêu của việc kiểm thử token
+## 1. Objectives of Token Testing
 
-Một hệ thống xác thực và phân quyền an toàn phải nhận đúng token được phát hành cho nó, từ chối token sai hoặc đã mất hiệu lực, đồng thời chỉ cho phép người dùng và dịch vụ thực hiện hành động nằm trong quyền được cấp. Vì vậy, kiểm thử token cần bao phủ cả **tính hợp lệ của token** lẫn **quyền mà token thể hiện**.
+A secure authentication and authorization system must accept valid tokens issued for it, reject invalid or invalidated tokens, and only allow users and services to perform actions within their granted permissions. Therefore, token testing must cover both **token validity** and **the permissions the token represents**.
 
-Một JWT có thể giải mã được nhưng chữ ký sai. Một JWT có chữ ký đúng vẫn có thể được phát hành cho API khác, đã hết hạn hoặc đến từ issuer không được tin cậy. Một opaque token không thể được xác minh bằng cách đọc payload; resource server phải kiểm tra trạng thái qua cơ chế introspection hoặc kho token đáng tin cậy. Một access token hợp lệ cũng không đảm bảo chủ thể có quyền xóa mọi tài nguyên.
+A JWT can be decoded yet have an invalid signature. A JWT with a valid signature can still be issued for a different API, be expired, or come from an untrusted issuer. An opaque token cannot be verified by reading its payload; the resource server must check its status via an introspection mechanism or a trusted token store. A valid access token also does not guarantee that the subject has permission to delete every resource.
 
-Bài học này hướng dẫn xây dựng bộ kiểm thử cho JWT và opaque token trong OAuth 2.0/OIDC, từ kiểm thử đơn vị đến kiểm thử tích hợp và kiểm thử bảo mật. Sau bài học, người học có thể:
+This lesson guides you through building a test suite for JWTs and opaque tokens in OAuth 2.0/OIDC, from unit tests to integration and security tests. After this lesson, learners will be able to:
 
-- Phân loại token hợp lệ, không hợp lệ, hết hạn, bị thu hồi và không phù hợp với API.
-- Kiểm tra chữ ký, thuật toán, issuer, audience, thời hạn và các claim theo profile của hệ thống.
-- Kiểm tra opaque token qua introspection, bao gồm trạng thái active, scope, audience và lỗi kết nối.
-- Phân biệt lỗi xác thực token với lỗi thiếu quyền để kiểm tra phản hồi HTTP chính xác.
-- Kiểm thử refresh token, thu hồi, rotation, replay và các tình huống sử dụng sai loại token.
-- Thiết kế dữ liệu kiểm thử tái lập được mà không dùng token, khóa bí mật hay dữ liệu người dùng thật.
+- Classify valid, invalid, expired, revoked, and API-mismatched tokens.
+- Verify signatures, algorithms, issuer, audience, expiration, and claims according to the system's profile.
+- Validate opaque tokens via introspection, including active status, scope, audience, and connection errors.
+- Distinguish token authentication errors from insufficient permission errors to verify exact HTTP responses.
+- Test refresh tokens, revocation, rotation, replay, and wrong-token-type scenarios.
+- Design reproducible test data without using real tokens, secret keys, or real user data.
 
-## 2. Xác định hợp đồng bảo mật trước khi viết test
+## 2. Define the Security Contract Before Writing Tests
 
-Trước khi tạo test case, cần xác định API đang chấp nhận loại token nào và điều kiện nào làm token hợp lệ. Những điều kiện này phải lấy từ cấu hình và security profile của hệ thống. Không nên suy ra toàn bộ chính sách chỉ từ một ví dụ JWT.
+Before creating test cases, determine which token types the API accepts and what conditions make a token valid. These conditions must be taken from the system's configuration and security profile. You should not infer the entire policy from a single example JWT.
 
-Một hợp đồng kiểm tra thường có các nội dung:
+A verification contract typically includes the following areas:
 
-| Nhóm | Câu hỏi cần xác định |
+| Category | Questions to Define |
 | --- | --- |
-| Token type | API nhận access token JWT, opaque token hay cả hai? Có từ chối ID token và refresh token không? |
-| Issuer | Những issuer nào được tin cậy? So khớp `iss` chính xác ra sao? |
-| Audience | Token phải được cấp cho API hoặc resource nào? |
-| Signature | Thuật toán nào được cho phép? Khóa lấy từ nguồn JWKS nào? |
-| Time | `exp`, `nbf`, `iat` được kiểm tra thế nào? Clock skew tối đa bao nhiêu? |
-| Claims | Claim nào bắt buộc, kiểu dữ liệu và giá trị hợp lệ là gì? |
-| Authorization | Scope, role, tenant và quyền trên từng tài nguyên được ánh xạ thế nào? |
-| Revocation | Hệ thống kiểm tra thu hồi bằng introspection, denylist, session hay cơ chế khác? |
-| Sender constraint | Token có ràng buộc với certificate hoặc DPoP key không? |
-| Error contract | Trường hợp nào trả `401`, trường hợp nào trả `403`, có Bearer challenge ra sao? |
+| Token type | Does the API accept JWT access tokens, opaque tokens, or both? Does it reject ID tokens and refresh tokens? |
+| Issuer | Which issuers are trusted? How is `iss` matched exactly? |
+| Audience | Which API or resource must the token be issued for? |
+| Signature | Which algorithms are allowed? Which JWKS source provides the keys? |
+| Time | How are `exp`, `nbf`, and `iat` validated? What is the maximum clock skew? |
+| Claims | Which claims are required, and what are their valid types and values? |
+| Authorization | How are scopes, roles, tenants, and per-resource permissions mapped? |
+| Revocation | Does the system check revocation via introspection, denylist, session, or another mechanism? |
+| Sender constraint | Is the token bound to a certificate or DPoP key? |
+| Error contract | Which cases return `401`, which return `403`, and what is the Bearer challenge format? |
 
-Ví dụ, một API đơn hàng có thể quy định access token phải có issuer `https://identity.example.test`, audience `orders-api`, scope `orders.read` hoặc `orders.write`, và thời gian hiệu lực hợp lệ. Đây chỉ là ví dụ về hợp đồng; tên issuer, audience và scope thực tế phải lấy từ cấu hình của ứng dụng.
+For example, an orders API may require an access token to have issuer `https://identity.example.test`, audience `orders-api`, scope `orders.read` or `orders.write`, and a valid lifetime. This is only an example of a contract; actual issuer names, audiences, and scopes must come from the application's configuration.
 
-**Phải tách hai quyết định:**
+**Two decisions must be separated:**
 
-1. **Authentication:** token có được tin cậy và đại diện cho một chủ thể hợp lệ trong ngữ cảnh API này không?
-2. **Authorization:** chủ thể đó có được phép gọi endpoint và thao tác trên tài nguyên cụ thể không?
+1. **Authentication:** is the token trusted and does it represent a valid principal in this API's context?
+2. **Authorization:** is that principal allowed to call the endpoint and operate on the specific resource?
 
-Một token hợp lệ nhưng thiếu scope thường là lỗi phân quyền. Token sai chữ ký hoặc hết hạn là lỗi xác thực. Test phải phân biệt hai nhóm này để phát hiện trường hợp hệ thống vô tình cấp quyền hoặc trả mã lỗi sai.
+A valid token that lacks the required scope is typically an authorization error. A token with an invalid signature or that is expired is an authentication error. Tests must distinguish these two groups to catch cases where the system unintentionally grants access or returns the wrong error code.
 
-## 3. Phân biệt các loại token cần kiểm thử
+## 3. Distinguish Token Types to Test
 
-| Loại token | Mục đích | Cách kiểm tra tại API |
+| Token Type | Purpose | How to Validate at the API |
 | --- | --- | --- |
-| JWT access token | Mang các claim phục vụ xác thực/phân quyền | Xác minh chữ ký, profile, issuer, audience, thời hạn, trạng thái và quyền |
-| Opaque access token | Chuỗi tham chiếu đến trạng thái token do AS quản lý | Introspection hoặc tra cứu kho token tin cậy; không tự giải mã chuỗi |
-| Refresh token | Dùng tại authorization server để xin access token mới theo refresh grant | Kiểm tra tại token endpoint; resource API thông thường phải từ chối |
-| OIDC ID token | Chứng thực kết quả đăng nhập cho OIDC client | Kiểm tra theo OIDC client và audience của client; không dùng thay access token để gọi API |
-| Token đã exchange | Access token mới cho resource/actor/ngữ cảnh đích | Kiểm tra như access token theo issuer, audience, scope, actor và ràng buộc của profile |
+| JWT access token | Carries claims for authentication/authorization | Verify signature, profile, issuer, audience, lifetime, status, and permissions |
+| Opaque access token | Reference string pointing to token state managed by the AS | Introspection or lookup in a trusted token store; do not decode the string directly |
+| Refresh token | Used at the authorization server to obtain a new access token via the refresh grant | Validate at the token endpoint; standard resource APIs must reject it |
+| OIDC ID token | Attests authentication results to an OIDC client | Validate against the OIDC client and client audience; do not use instead of an access token to call APIs |
+| Exchanged token | New access token for a target resource/actor/context | Validate like an access token against issuer, audience, scope, actor, and profile constraints |
 
-Không được mặc định token là JWT chỉ vì nó có ba phần phân tách bằng dấu chấm. Không được mặc định token là access token chỉ vì nó có thể giải mã. `token_type=Bearer` mô tả cách trình bày token trong giao thức OAuth; nó không nói token bắt buộc là JWT hay opaque.
+Do not assume a token is a JWT just because it has three dot-separated parts. Do not assume a token is an access token just because it can be decoded. `token_type=Bearer` describes how a token is presented in the OAuth protocol; it does not mean the token must be a JWT or opaque.
 
-## 4. Chuẩn bị dữ liệu kiểm thử an toàn và có thể tái lập
+## 4. Prepare Safe and Reproducible Test Data
 
-### 4.1. Tạo token test bằng khóa riêng cho môi trường test
+### 4.1. Generate Test Tokens with Test-Only Keys
 
-Đối với JWT, hãy dùng thư viện JWT/JWS đáng tin cậy để ký token bằng **khóa test riêng**, không tự viết thuật toán mã hóa và không sao chép private key production vào test. Có thể tạo cặp khóa tạm cho từng test suite hoặc dùng fixture khóa test được quản lý trong môi trường CI.
+For JWTs, use a trusted JWT/JWS library to sign tokens with a **dedicated test key**; do not implement cryptographic algorithms yourself and do not copy production private keys into tests. You can generate an ephemeral key pair per test suite or use managed test key fixtures in the CI environment.
 
-Một test token factory nên cho phép thay đổi có chủ đích từng thuộc tính:
+A test token factory should allow intentionally varying individual attributes:
 
-- `iss`: issuer được tin cậy hoặc issuer giả.
-- `sub`: subject hợp lệ hoặc subject không tồn tại theo fixture.
-- `aud`: đúng API hoặc một API khác.
-- `exp`, `nbf`, `iat`: thời điểm trước, tại và sau mốc kiểm thử.
-- `scope` / `roles`: đủ quyền, thiếu quyền hoặc có quyền không được hỗ trợ.
-- `kid` và khóa ký: khóa hiện hành, khóa cũ còn được chấp nhận, khóa không biết.
-- `typ`: loại token theo profile mà API yêu cầu.
-- Claim tenant, client hoặc actor theo mô hình của ứng dụng.
+- `iss`: trusted issuer or fake issuer.
+- `sub`: valid subject or nonexistent subject per fixture.
+- `aud`: the target API or a different API.
+- `exp`, `nbf`, `iat`: timestamps before, at, and after the test reference time.
+- `scope` / `roles`: sufficient permissions, missing permissions, or unsupported permissions.
+- `kid` and signing key: current key, older key still within acceptance window, or unknown key.
+- `typ`: token type per the profile required by the API.
+- Tenant, client, or actor claims according to the application's model.
 
-Chỉ thay đổi một yếu tố trong từng test âm cơ bản. Ví dụ, khi kiểm tra audience sai, chữ ký, issuer và thời gian vẫn phải hợp lệ. Nhờ vậy, test chứng minh đúng nguyên nhân bị từ chối, tránh trường hợp token bị loại bởi một lỗi khác trước khi tới nhánh cần kiểm tra.
+Change only one factor in each basic negative test. For example, when testing a wrong audience, the signature, issuer, and timestamps must still be valid. This ensures the test proves the exact reason for rejection, avoiding cases where the token is rejected by another error before reaching the branch under test.
 
-### 4.2. Dùng thời gian cố định
+### 4.2. Use a Fixed Clock
 
-Không phụ thuộc đồng hồ thật trong test. Inject `Clock` hoặc cơ chế thời gian tương đương vào thành phần xác minh để có thể kiểm tra chính xác:
+Do not depend on the real wall clock in tests. Inject `Clock` or an equivalent time mechanism into the verification component so you can test accurately:
 
-- Token hết hạn một giây trước thời điểm hiện tại.
-- Token còn hiệu lực đúng tại ranh giới `exp`, theo quy tắc so sánh của thư viện/profile.
-- Token có `nbf` ở tương lai.
-- Token có `iat` trong tương lai khi profile của ứng dụng cấm trường hợp đó.
-- Clock skew nằm trong giới hạn và vượt giới hạn.
+- A token expired one second before the current time.
+- A token valid right at the `exp` boundary, according to the library/profile comparison rules.
+- A token with `nbf` in the future.
+- A token with `iat` in the future when the application's profile forbids it.
+- Clock skew within the allowed limit and exceeding the limit.
 
-Theo JWT, `exp` là thời điểm sau đó token không được chấp nhận; `nbf` là thời điểm trước đó token chưa được chấp nhận. `iat` cho biết thời điểm phát hành, nhưng việc bắt buộc có mặt và giới hạn tuổi token thường thuộc profile hoặc chính sách ứng dụng. Nếu cho phép clock skew, cần kiểm tra cả trong và ngoài ngưỡng đã công bố.
+Under JWT, `exp` is the time on or after which the token must not be accepted; `nbf` is the time before which the token must not be accepted. `iat` indicates when the token was issued, though requiring its presence and limiting token age are typically defined by the profile or application policy. If clock skew is allowed, test both inside and outside the declared threshold.
 
-### 4.3. Fixture cho opaque token
+### 4.3. Fixtures for Opaque Tokens
 
-Opaque token test nên được tạo trong authorization server giả lập hoặc kho token test. Chuẩn bị các bản ghi có trạng thái:
+Opaque test tokens should be created in a mock authorization server or test token store. Prepare records with the following states:
 
-- `active=true`, đúng subject, audience và scope.
-- `active=false` do hết hạn hoặc bị thu hồi.
-- Token không tồn tại.
-- Token thuộc client hoặc resource khác.
-- Introspection timeout, lỗi xác thực client hoặc trả phản hồi sai schema.
+- `active=true`, matching subject, audience, and scope.
+- `active=false` due to expiration or revocation.
+- Nonexistent token.
+- Token belonging to a different client or resource.
+- Introspection timeout, client authentication error, or malformed response schema.
 
-Không cố decode opaque token để lấy claim. API phải dựa vào kết quả introspection đã xác thực và xử lý lỗi theo chính sách fail-closed khi không thể xác minh token.
+Do not attempt to decode an opaque token to extract claims. The API must rely on the authenticated introspection result and handle errors according to a fail-closed policy when the token cannot be verified.
 
-### 4.4. Không để lộ bí mật trong test
+### 4.4. Do Not Expose Secrets in Tests
 
-Không dùng access token, refresh token, cookie phiên hoặc private key thật trong mã nguồn, log CI, ảnh chụp màn hình hay báo cáo lỗi. Token test vẫn là dữ liệu nhạy cảm trong phạm vi test: nên dùng giá trị giả, giới hạn quyền truy cập artifact, rút ngắn thời gian lưu và che token trong log. Không ghi toàn bộ `Authorization` header khi test thất bại.
+Do not use real access tokens, refresh tokens, session cookies, or private keys in source code, CI logs, screenshots, or bug reports. Test tokens are still sensitive data within the test scope: use synthetic values, restrict artifact access, shorten retention periods, and redact tokens in logs. Do not log the entire `Authorization` header when a test fails.
 
-## 5. Bộ test JWT: chữ ký và claim
+## 5. JWT Test Suite: Signatures and Claims
 
-### 5.1. Chữ ký và thuật toán
+### 5.1. Signatures and Algorithms
 
-| Test case | Dữ liệu tạo ra | Kết quả mong đợi |
+| Test Case | Constructed Input | Expected Result |
 | --- | --- | --- |
-| Chữ ký hợp lệ | JWT được ký bằng private key tương ứng với public key tin cậy | Chấp nhận nếu mọi điều kiện khác đạt |
-| Sai chữ ký | Thay payload hoặc ký bằng khóa khác | Từ chối |
-| Chữ ký bị cắt/malformed | Segment hoặc encoding không hợp lệ | Từ chối an toàn |
-| Thuật toán không được cho phép | Header khai thuật toán ngoài allowlist | Từ chối |
-| `alg=none` | Token không có chữ ký nhưng khai báo không dùng thuật toán | Từ chối với access token yêu cầu chữ ký |
-| Sai loại khóa | Dùng khóa đối xứng trong khi profile chỉ cho phép khóa bất đối xứng, hoặc ngược lại | Từ chối |
-| `kid` không tồn tại | Header trỏ đến key ID không có trong JWKS tin cậy | Từ chối |
-| Key rotation | Token ký bằng khóa cũ trong thời gian overlap được cấu hình | Chấp nhận trong thời gian cho phép; từ chối sau khi khóa bị loại theo policy |
+| Valid signature | JWT signed with the private key corresponding to a trusted public key | Accept if all other conditions pass |
+| Invalid signature | Modify payload or sign with a different key | Reject |
+| Truncated/malformed signature | Invalid segments or encoding | Reject safely |
+| Disallowed algorithm | Header declares an algorithm outside the allowlist | Reject |
+| `alg=none` | Unsigned token declaring no algorithm | Reject for access tokens requiring a signature |
+| Wrong key type | Use a symmetric key when the profile only allows asymmetric keys, or vice versa | Reject |
+| Unknown `kid` | Header points to a key ID absent from the trusted JWKS | Reject |
+| Key rotation | Token signed with an old key within the configured overlap window | Accept during the allowed window; reject after the key is retired per policy |
 
-Verifier phải có **allowlist thuật toán** do cấu hình tin cậy quyết định; không để header `alg` của token tự chọn thuật toán. Tránh lỗi algorithm confusion, ví dụ nhầm public key RSA thành secret HMAC. Không tin URL `jku` hoặc `x5u` tùy ý do token cung cấp để tải khóa. Chỉ lấy khóa từ JWKS endpoint hoặc trust configuration đã đăng ký.
+The verifier must have an **algorithm allowlist** dictated by trusted configuration; never let the token's `alg` header choose the algorithm on its own. Prevent algorithm confusion vulnerabilities, such as treating an RSA public key as an HMAC secret. Do not trust arbitrary `jku` or `x5u` URLs supplied by a token to fetch keys. Only load keys from registered JWKS endpoints or trust configurations.
 
-Khi kiểm thử rotation, cần kiểm tra cả cache JWKS: khóa mới được nhận sau refresh, khóa cũ chỉ được giữ trong khoảng overlap cần thiết, và lỗi tải JWKS không khiến hệ thống chấp nhận token không xác minh được. Cần có test cho `kid` trùng hoặc cấu hình khóa mơ hồ nếu hệ thống có khả năng gặp trường hợp đó.
+When testing rotation, also test JWKS caching: new keys are picked up after refresh, old keys are retained only for the required overlap period, and JWKS fetch failures do not cause the system to accept unverified tokens. Include tests for duplicate `kid` values or ambiguous key configurations if the system could encounter them.
 
-### 5.2. Issuer, audience và thời gian
+### 5.2. Issuer, Audience, and Time
 
-| Test case | Thay đổi so với token chuẩn | Kết quả mong đợi |
+| Test Case | Change from Baseline Valid Token | Expected Result |
 | --- | --- | --- |
-| Issuer đúng | `iss` khớp chính xác issuer tin cậy | Qua bước issuer |
-| Issuer giả | `iss` là domain hoặc tenant khác | Từ chối |
-| Audience đúng | `aud` chứa đúng API hiện tại theo profile | Qua bước audience |
-| Audience sai | `aud` chỉ tới API khác | Từ chối |
-| Audience có nhiều giá trị | Có API hiện tại và một audience khác | Chấp nhận hoặc từ chối theo profile; không bỏ qua chính sách nhiều audience |
-| Hết hạn | `exp` ở quá khứ | Từ chối |
-| Chưa tới thời điểm sử dụng | `nbf` ở tương lai vượt clock skew | Từ chối |
-| Phát hành trong tương lai | `iat` ở tương lai | Từ chối nếu profile/policy yêu cầu |
-| Token quá cũ | `iat` quá xa hoặc tuổi token vượt giới hạn ứng dụng | Từ chối nếu có chính sách tuổi tối đa |
+| Valid issuer | `iss` matches the trusted issuer exactly | Pass issuer check |
+| Spoofed issuer | `iss` is another domain or tenant | Reject |
+| Valid audience | `aud` contains the current API per profile | Pass audience check |
+| Wrong audience | `aud` points to a different API | Reject |
+| Multi-valued audience | Contains the current API and another audience | Accept or reject per profile; do not ignore multi-audience policy |
+| Expired | `exp` is in the past | Reject |
+| Not yet valid | `nbf` is in the future beyond clock skew | Reject |
+| Issued in the future | `iat` is in the future | Reject if required by profile/policy |
+| Token too old | `iat` is too far in the past or token age exceeds application limit | Reject if a max-age policy exists |
 
-`iss` phải được so khớp theo định danh issuer đã cấu hình, không chỉ so hostname gần giống. `aud` có thể là chuỗi hoặc mảng theo JWT; verifier cần xử lý đúng kiểu dữ liệu và xác nhận API hiện tại nằm trong audience được chấp nhận. Không được coi token phát hành cho API A là hợp lệ tại API B chỉ vì cả hai cùng tin issuer.
+`iss` must be matched against the configured issuer identifier, not merely a similar-looking hostname. `aud` can be a string or an array under JWT; the verifier needs to handle the data type properly and verify that the current API is among the accepted audiences. A token issued for API A must not be treated as valid at API B just because both trust the same issuer.
 
-### 5.3. Kiểu dữ liệu và claim bắt buộc
+### 5.3. Data Types and Required Claims
 
-Bên cạnh giá trị, test cần kiểm tra cấu trúc claim:
+Besides values, tests must check claim structure:
 
-- Thiếu `sub`, `iss`, `aud` hoặc claim bắt buộc theo access token profile.
-- `exp`, `nbf`, `iat` có kiểu dữ liệu sai hoặc định dạng không hợp lệ.
-- `scope` là chuỗi theo profile nhưng token lại chứa object/array không được hỗ trợ.
-- Claim tenant, client hoặc actor bị thiếu, sai định dạng hoặc mâu thuẫn.
-- JSON có claim trùng tên hoặc cấu trúc bất thường; parser phải có hành vi xác định, an toàn và nhất quán.
-- Header `typ` không đúng nếu profile yêu cầu loại token cụ thể.
+- Missing `sub`, `iss`, `aud`, or other claims required by the access token profile.
+- `exp`, `nbf`, or `iat` having the wrong data type or invalid format.
+- `scope` expected as a string by the profile, but the token contains an unsupported object/array.
+- Tenant, client, or actor claims missing, malformed, or conflicting.
+- JSON containing duplicate claim names or abnormal structure; the parser must behave deterministically, safely, and consistently.
+- Incorrect `typ` header if the profile requires a specific token type.
 
-Không phải mọi claim đều bắt buộc trong mọi JWT. Ví dụ, `iat` có thể không bắt buộc theo JWT tổng quát, nhưng ứng dụng có thể yêu cầu nó theo profile. Test phải bám theo hợp đồng đã công bố. Nếu hệ thống dùng JWT access token theo RFC 9068, cần kiểm tra các yêu cầu của profile đó, bao gồm loại token và claim bắt buộc tương ứng.
+Not every claim is mandatory in every JWT. For instance, `iat` may be optional in general JWTs, but an application may require it per its profile. Tests must follow the declared contract. If the system uses JWT access tokens per RFC 9068, test that profile's requirements, including the corresponding token type and required claims.
 
-## 6. Bộ test opaque token và introspection
+## 6. Opaque Token and Introspection Test Suite
 
-Với opaque token, API thường gửi token tới introspection endpoint của authorization server theo RFC 7662. Kết quả có thể chứa `active`, `scope`, `client_id`, `username`, `sub`, `aud`, `iss`, `exp`, `iat` hoặc các thuộc tính mở rộng. Chỉ dùng những trường mà AS thực sự hỗ trợ và đã được xác minh theo hợp đồng tích hợp.
+For opaque tokens, the API typically sends the token to the authorization server's introspection endpoint per RFC 7662. The response may contain `active`, `scope`, `client_id`, `username`, `sub`, `aud`, `iss`, `exp`, `iat`, or extension attributes. Only rely on fields that the AS actually supports and that are verified by the integration contract.
 
-| Test case | Phản hồi introspection / tình huống | Kết quả mong đợi tại API |
+| Test Case | Introspection Response / Scenario | Expected Result at the API |
 | --- | --- | --- |
-| Token active | `active=true`, issuer/audience/scope đúng | Chấp nhận nếu quyền endpoint đạt |
-| Token inactive | `active=false` | Từ chối xác thực |
-| Token không tồn tại | AS trả `active=false` | Từ chối |
-| Sai audience | Active nhưng audience không dành cho API | Từ chối |
-| Thiếu scope | Active, đúng audience nhưng scope không đủ | Từ chối thao tác theo authorization contract |
-| Token hết hạn | Inactive hoặc `exp` không còn hợp lệ theo contract | Từ chối |
-| Introspection timeout | Không nhận được kết quả xác minh | Fail closed; không cho phép truy cập |
-| AS trả lỗi 5xx | Không thể xác minh trạng thái | Fail closed; trả lỗi hệ thống phù hợp, không coi token là active |
-| Sai thông tin xác thực introspection client | AS từ chối client | Không truy cập; cảnh báo cấu hình |
-| Cache kết quả cũ | Token vừa bị thu hồi nhưng cache còn active | Thu hồi có hiệu lực trong giới hạn SLA/cache policy đã thiết kế |
+| Active token | `active=true`, matching issuer/audience/scope | Accept if endpoint permissions pass |
+| Inactive token | `active=false` | Reject authentication |
+| Nonexistent token | AS returns `active=false` | Reject |
+| Wrong audience | Active, but audience is not intended for this API | Reject |
+| Insufficient scope | Active, valid audience, but insufficient scope | Reject operation per authorization contract |
+| Expired token | Inactive or `exp` no longer valid per contract | Reject |
+| Introspection timeout | Verification result not received | Fail closed; deny access |
+| AS returns 5xx | Unable to verify token status | Fail closed; return appropriate system error, do not treat token as active |
+| Invalid introspection client credentials | AS rejects the client | Deny access; alert on misconfiguration |
+| Stale cached result | Token was just revoked, but cache still holds active | Revocation takes effect within designed SLA/cache policy bounds |
 
-Một số API có thể cache kết quả introspection để giảm độ trễ. Test cần đo thời gian token bị thu hồi có hiệu lực, không chỉ kiểm tra một lần gọi. TTL cache phải tương thích với yêu cầu bảo mật; không dùng cache active lâu hơn mức rủi ro hệ thống chấp nhận. Nếu AS không truy cập được, không được mặc định token hợp lệ dựa trên lần kiểm tra thất bại.
+Some APIs cache introspection results to reduce latency. Tests must measure the time it takes for a token revocation to take effect, not just check a single call. Cache TTL must align with security requirements; do not cache active states longer than the risk tolerance allows. If the AS is unreachable, never default to treating a token as valid based on a failed check.
 
-## 7. Test authorization và phản hồi HTTP
+## 7. Authorization and HTTP Response Testing
 
-Một bộ test tốt phân biệt rõ lỗi token với lỗi quyền. Với Bearer token theo RFC 6750, các tình huống thường gặp:
+A strong test suite clearly separates token errors from permission errors. For Bearer tokens per RFC 6750, common scenarios include:
 
-| Tình huống | Phản hồi thường dùng | Ý nghĩa |
+| Scenario | Typical Response | Meaning |
 | --- | --- | --- |
-| Không gửi credential | `401 Unauthorized` cùng `WWW-Authenticate: Bearer` | Chưa có thông tin xác thực |
-| Token sai, hết hạn, bị thu hồi hoặc không hợp lệ | `401 Unauthorized`, `error="invalid_token"` | Không thể xác thực bằng token |
-| Token hợp lệ nhưng thiếu scope cần thiết | `403 Forbidden`, `error="insufficient_scope"` khi phù hợp | Đã xác thực nhưng không đủ quyền |
-| Token hợp lệ, đủ scope và resource policy cho phép | `2xx` theo endpoint | Được thực hiện thao tác |
-| Token đủ scope nhưng truy cập bản ghi thuộc user/tenant khác | Từ chối theo chính sách dữ liệu, thường `403` hoặc `404` có chủ đích | Scope không thay thế kiểm tra quyền trên từng tài nguyên |
+| No credentials sent | `401 Unauthorized` with `WWW-Authenticate: Bearer` | Missing authentication credentials |
+| Invalid, expired, revoked, or malformed token | `401 Unauthorized`, `error="invalid_token"` | Cannot authenticate with the token |
+| Valid token lacking required scope | `403 Forbidden`, `error="insufficient_scope"` when applicable | Authenticated, but insufficient permissions |
+| Valid token, sufficient scope, allowed by resource policy | `2xx` per endpoint | Operation permitted |
+| Token has sufficient scope, but accesses a record of another user/tenant | Reject per data policy, typically `403` or intentional `404` | Scope does not replace per-resource permission checks |
 
-Cách trả lỗi cụ thể cần thống nhất với API contract và tránh tiết lộ thông tin nhạy cảm. Không nên trả `403` cho token sai chữ ký nếu hệ thống phân biệt xác thực và phân quyền theo chuẩn Bearer. Cũng không nên trả `200` với dữ liệu rỗng để che một lỗi xác thực mà client không thể phân biệt.
+Exact error responses must conform to the API contract and avoid leaking sensitive information. Do not return `403` for a bad-signature token if the system separates authentication and authorization per the Bearer standard. Likewise, do not return `200` with empty data to mask an authentication failure that the client cannot distinguish.
 
-Ví dụ gọi API với token test:
+Example API call with a test token:
 
 ```http
 GET /api/orders HTTP/1.1
@@ -192,68 +192,68 @@ Authorization: Bearer <TEST_ACCESS_TOKEN>
 Accept: application/json
 ```
 
-Các test nên kiểm tra đồng thời status code, `WWW-Authenticate`, response body theo schema, không có dữ liệu nhạy cảm và không có side effect. Với request bị từ chối, xác nhận thao tác ghi dữ liệu không xảy ra.
+Tests should simultaneously assert the status code, `WWW-Authenticate`, response body schema, absence of sensitive data, and absence of side effects. For rejected requests, confirm no data writes occurred.
 
-**Kiểm thử scope và quyền tài nguyên:**
+**Testing scopes and resource permissions:**
 
-1. Token có `orders.read` gọi endpoint đọc đơn hàng → cho phép nếu subject có quyền trên đơn hàng đó.
-2. Token chỉ có `orders.read` gọi endpoint xóa đơn → từ chối.
-3. Token có `orders.write` nhưng truy cập đơn hàng thuộc tenant khác → từ chối.
-4. Token có role quản trị ở tenant A nhưng request chọn tenant B → từ chối nếu không có quyền cross-tenant.
-5. Token hợp lệ nhưng account/session đã bị khóa theo policy → từ chối nếu hệ thống yêu cầu kiểm tra trạng thái đó.
-6. Token exchange có `act` hợp lệ nhưng actor không được phép thao tác trên resource cụ thể → từ chối.
+1. Token with `orders.read` calls the read-order endpoint → allowed if the subject has permission on that order.
+2. Token with only `orders.read` calls the delete-order endpoint → rejected.
+3. Token with `orders.write` accesses an order belonging to another tenant → rejected.
+4. Token with an admin role in tenant A submits a request selecting tenant B → rejected if lacking cross-tenant permission.
+5. Valid token, but the account/session has been locked per policy → rejected if the system requires checking that status.
+6. Exchanged token has a valid `act` claim, but the actor is not permitted to operate on the specific resource → rejected.
 
-## 8. Kiểm thử refresh token, thu hồi và replay
+## 8. Testing Refresh Tokens, Revocation, and Replay
 
-### 8.1. Refresh token
+### 8.1. Refresh Tokens
 
-Refresh token phải được gửi tới token endpoint theo refresh grant và được xác minh theo chính sách của authorization server. Resource API thông thường không được nhận refresh token như access token.
+Refresh tokens must be sent to the token endpoint under the refresh grant and verified according to the authorization server's policy. Standard resource APIs must not accept refresh tokens as access tokens.
 
-Các ca kiểm thử cần có:
+Required test cases:
 
-- Refresh token hợp lệ, chưa hết hạn, đúng client và phiên → cấp access token mới theo policy.
-- Refresh token sai, hết hạn hoặc đã thu hồi → từ chối.
-- Refresh token bị dùng bởi client khác → từ chối nếu token được ràng buộc client.
-- Refresh token rotation: lần refresh đầu trả token mới và vô hiệu hóa token cũ theo policy.
-- Reuse token cũ sau rotation: phát hiện và xử lý theo chính sách reuse detection, có thể thu hồi token family/phiên.
-- Logout hoặc thu hồi consent/session: refresh token không tiếp tục cấp access token ngoài chính sách.
-- API nhận refresh token trong `Authorization: Bearer` → từ chối vì sai token type/purpose.
+- Valid, unexpired refresh token matching client and session → issues a new access token per policy.
+- Invalid, expired, or revoked refresh token → rejected.
+- Refresh token used by another client → rejected if the token is client-bound.
+- Refresh token rotation: the first refresh returns a new token and invalidates the old token per policy.
+- Reuse of an old token after rotation: detected and handled per reuse-detection policy, potentially revoking the token family/session.
+- Logout or consent/session revocation: refresh token can no longer mint access tokens beyond policy.
+- API receives a refresh token in `Authorization: Bearer` → rejected for wrong token type/purpose.
 
-Không phải hệ thống nào cũng dùng rotation hoặc reuse detection giống nhau. Test phải xác nhận hành vi đúng với thiết kế thực tế, bao gồm phản hồi lỗi và trạng thái phiên sau khi phát hiện reuse.
+Not all systems implement rotation or reuse detection identically. Tests must verify behavior matching the actual design, including error responses and session state after reuse is detected.
 
-### 8.2. Revocation và thời gian lan truyền
+### 8.2. Revocation and Propagation Time
 
-Với opaque token, introspection thường là điểm kiểm tra trạng thái active. Với JWT tự xác minh tại resource server, việc thu hồi tức thời cần thêm cơ chế như denylist, session/version check hoặc chuyển sang introspection; chữ ký hợp lệ tự nó không cho biết token vừa bị thu hồi.
+For opaque tokens, introspection is typically the active-status check point. For JWTs self-verified at the resource server, immediate revocation requires additional mechanisms such as a denylist, session/version check, or falling back to introspection; a valid signature alone does not indicate whether a token was just revoked.
 
-Test thu hồi cần xác định:
+Revocation tests must verify:
 
-- Thời điểm AS nhận yêu cầu revoke.
-- Resource server nhận biết trạng thái mới qua introspection/cache/denylist lúc nào.
-- Access token và refresh token có hành vi thu hồi khác nhau ra sao.
-- Khi cache hoặc kho thu hồi không sẵn sàng, hệ thống xử lý theo fail-closed policy nào.
-- Token đã exchange có bị ảnh hưởng theo chính sách liên kết với phiên/subject nguồn không.
+- When the AS receives the revoke request.
+- When the resource server observes the new state via introspection/cache/denylist.
+- How access tokens and refresh tokens differ in revocation behavior.
+- Which fail-closed policy the system applies when the cache or revocation store is unavailable.
+- Whether exchanged tokens are affected per linkage policy with the source session/subject.
 
-Không giả định revoke refresh token tự động làm mọi JWT access token đang phát hành mất hiệu lực ngay lập tức. Đây là hành vi cần được thiết kế và xác minh bằng test.
+Do not assume that revoking a refresh token automatically invalidates all already-issued JWT access tokens immediately. This behavior must be explicitly designed and verified with tests.
 
-### 8.3. Replay và sender constraint
+### 8.3. Replay and Sender Constraints
 
-Với bearer token, bất kỳ bên nào có bản sao token đều có thể thử sử dụng token trong thời hạn hiệu lực. Test nên bao gồm việc gửi lại cùng token ở nhiều request, nhiều client và nhiều thiết bị để xác nhận hệ thống có kiểm soát phù hợp.
+With bearer tokens, any party holding a copy of the token can attempt to use it during its lifetime. Tests should include re-sending the same token across multiple requests, clients, and devices to verify the system enforces appropriate controls.
 
-Nếu dùng DPoP hoặc mTLS sender-constrained token, kiểm tra:
+If using DPoP or mTLS sender-constrained tokens, test:
 
-- Thiếu proof hoặc certificate → từ chối.
-- Proof ký bằng key/certificate khác → từ chối.
-- Proof hết hạn hoặc sai method/URL theo cơ chế tương ứng → từ chối.
-- Proof bị replay khi hệ thống có cơ chế phát hiện replay → từ chối.
-- Token binding không khớp với proof/certificate → từ chối.
+- Missing proof or certificate → reject.
+- Proof signed with a different key/certificate → reject.
+- Expired proof or mismatched method/URL per the respective mechanism → reject.
+- Replayed proof when the system has replay detection → reject.
+- Token binding mismatch against proof/certificate → reject.
 
-Không mặc định mọi access token đều one-time-use. Replay defense phụ thuộc loại token, cơ chế ràng buộc và thiết kế endpoint.
+Do not assume every access token is one-time-use. Replay defense depends on the token type, binding mechanism, and endpoint design.
 
-## 9. Ví dụ tổ chức test tự động
+## 9. Examples of Organizing Automated Tests
 
-### 9.1. Ma trận test theo một biến thay đổi
+### 9.1. Single-Variable Mutation Test Matrix
 
-Có thể định nghĩa một token chuẩn hợp lệ, sau đó tạo từng biến thể:
+You can define a valid baseline token and then create individual variants:
 
 ```text
 validToken:
@@ -279,11 +279,11 @@ invalidVariants:
   - wrong-token-type
 ```
 
-Mỗi biến thể nên có một test riêng với kỳ vọng cụ thể. Có thể dùng parameterized test để giảm lặp, nhưng tên test phải cho biết lý do từ chối. Đừng gom tất cả trường hợp vào một test duy nhất chỉ kiểm tra rằng “token sai thì bị từ chối”.
+Each variant should have its own test with a specific expectation. You can use parameterized tests to reduce duplication, but test names must state the reason for rejection. Do not lump all cases into a single test that only checks "invalid tokens are rejected".
 
-### 9.2. Pseudocode Java với JUnit
+### 9.2. Java Pseudocode with JUnit
 
-Đoạn mã dưới đây minh họa cách tổ chức test. `TestTokenFactory`, `TokenVerifier` và các assertion là giao diện giả định của dự án; thay bằng thư viện và abstraction hiện có. Test factory phải ký JWT bằng khóa test và dùng clock cố định.
+The snippet below illustrates how to structure tests. `TestTokenFactory`, `TokenVerifier`, and the assertions represent hypothetical project interfaces; replace them with your existing library and abstractions. The test factory must sign JWTs with test keys and use a fixed clock.
 
 ```java
 class AccessTokenVerifierTest {
@@ -337,91 +337,90 @@ class AccessTokenVerifierTest {
 }
 ```
 
-Ví dụ nhấn mạnh ba nguyên tắc: dùng thời gian cố định, dùng khóa test và giữ các điều kiện khác hợp lệ khi kiểm tra một lỗi cụ thể. Không nên mock chính hàm xác minh chữ ký trong test tích hợp nhằm chứng minh verifier hoạt động; unit test có thể mock dependency bên ngoài, nhưng cần ít nhất một nhóm test thực sự xác minh JWT bằng khóa test.
+The example highlights three principles: using a fixed clock, using test keys, and keeping all other conditions valid when testing a specific failure. Do not mock the signature-verification function itself in integration tests to prove the verifier works; unit tests may mock external dependencies, but at least one test group must actually verify JWTs using test keys.
 
-### 9.3. Test tích hợp với resource server
+### 9.3. Resource Server Integration Tests
 
-Một test tích hợp có thể khởi động API với cấu hình security gần production nhưng dùng issuer/JWKS hoặc authorization server test. Gửi request HTTP và xác minh:
+An integration test can start the API with a security configuration close to production while using a test issuer/JWKS or test authorization server. Send HTTP requests and verify:
 
-- Token hợp lệ, đủ scope → endpoint trả kết quả mong đợi.
-- Token sai chữ ký, issuer hoặc audience → `401`.
-- Token hết hạn hoặc bị thu hồi → bị từ chối theo contract.
-- Token hợp lệ nhưng thiếu scope → `403` khi phù hợp.
-- Request truy cập sai tenant/resource → bị chặn dù token có scope.
-- Không có request bị từ chối nào làm thay đổi dữ liệu.
-- Header và body lỗi không chứa token, secret, stack trace hay claim nhạy cảm.
+- Valid token with sufficient scope → endpoint returns expected result.
+- Invalid signature, issuer, or audience → `401`.
+- Expired or revoked token → rejected per contract.
+- Valid token lacking scope → `403` when applicable.
+- Request accessing wrong tenant/resource → blocked even when token has scope.
+- No rejected request mutates data.
+- Error headers and bodies contain no tokens, secrets, stack traces, or sensitive claims.
 
-Nếu dùng opaque token, test tích hợp cần có introspection server test hoặc mock HTTP server trả phản hồi theo kịch bản. Đồng thời kiểm tra xác thực client tới introspection endpoint và timeout, retry, cache theo cấu hình.
+If using opaque tokens, integration tests need a test introspection server or mock HTTP server returning scenario-based responses. Also verify client authentication to the introspection endpoint as well as configured timeouts, retries, and caching.
 
-## 10. Các lỗi thiết kế mà test cần phát hiện
+## 10. Design Flaws That Tests Must Catch
 
-**Chỉ decode JWT mà không verify chữ ký.** Kẻ tấn công có thể sửa `sub`, `scope` hoặc `role`. Test sửa payload nhưng giữ chữ ký cũ phải bị từ chối.
+**Decoding JWTs without verifying the signature.** Attackers can modify `sub`, `scope`, or `role`. A test modifying the payload while keeping the old signature must be rejected.
 
-**Chấp nhận `alg=none` hoặc thuật toán do token tự chọn.** Test header không chữ ký và thuật toán ngoài allowlist phải bị từ chối.
+**Accepting `alg=none` or token-chosen algorithms.** Tests with unsigned headers or algorithms outside the allowlist must be rejected.
 
-**Không kiểm tra audience.** Token của API khác bị dùng tại API hiện tại. Test audience sai phải thất bại dù chữ ký và issuer đúng.
+**Skipping audience validation.** A token from another API is accepted at the current API. A wrong-audience test must fail even when signature and issuer are valid.
 
-**Chỉ kiểm tra scope ở gateway.** Service phía sau hoặc endpoint khác có thể bị gọi trực tiếp. Kiểm thử từng ranh giới tin cậy và xác nhận resource server tự thực thi policy cần thiết.
+**Checking scopes only at the gateway.** Downstream services or other endpoints might be called directly. Test every trust boundary and confirm the resource server enforces the necessary policies itself.
 
-**Coi role/scope là quyền truy cập mọi bản ghi.** Người dùng có scope đọc đơn hàng vẫn có thể không được đọc đơn hàng của tenant khác. Test object-level authorization và tenant isolation.
+**Treating roles/scopes as access to every record.** A user with the read-orders scope may still not be allowed to read orders belonging to another tenant. Test object-level authorization and tenant isolation.
 
-**Fail-open khi introspection lỗi.** Không xác minh được trạng thái nhưng API vẫn trả dữ liệu. Test timeout/5xx phải chứng minh không truy cập được.
+**Failing open when introspection fails.** Status cannot be verified, yet the API still returns data. Timeout/5xx tests must prove access is denied.
 
-**Dùng ID token hoặc refresh token như access token.** Test sai token type tại resource API phải bị từ chối.
+**Using an ID token or refresh token as an access token.** Tests sending the wrong token type to a resource API must be rejected.
 
-**Log token khi xác minh thất bại.** Test log capture để bảo đảm `Authorization` header và token không xuất hiện trong log, trace hoặc exception.
+**Logging tokens on verification failure.** Test log capture to ensure `Authorization` headers and tokens do not appear in logs, traces, or exceptions.
 
-**Chỉ kiểm thử đường thành công.** Test âm, ranh giới thời gian, rotation, thu hồi và replay là phần bắt buộc của kiểm thử bảo mật token.
+**Testing only the happy path.** Negative tests, time boundaries, rotation, revocation, and replay are mandatory parts of token security testing.
 
-## 11. Checklist nghiệm thu bộ test
+## 11. Test Suite Acceptance Checklist
 
-- [ ] Có token test chuẩn được ký bằng khóa riêng của môi trường test.
-- [ ] Có test chữ ký sai, khóa không biết, thuật toán không được phép và key rotation.
-- [ ] Có test issuer, audience, `exp`, `nbf`, `iat` và claim bắt buộc theo profile.
-- [ ] Có test opaque token active/inactive, introspection timeout, 5xx và cache thu hồi.
-- [ ] Có test phân biệt `401 invalid_token` với `403 insufficient_scope`.
-- [ ] Có test scope, role, tenant và quyền truy cập từng resource.
-- [ ] Có test từ chối ID token/refresh token tại resource API.
-- [ ] Có test refresh rotation, reuse detection và revocation theo chính sách triển khai.
-- [ ] Có test replay hoặc sender constraint nếu hệ thống hỗ trợ DPoP/mTLS.
-- [ ] Có kiểm tra không phát sinh side effect khi request bị từ chối.
-- [ ] Có kiểm tra log, trace và response không làm lộ token hoặc secret.
-- [ ] Test có thể chạy lặp lại với clock và dữ liệu xác định, không phụ thuộc dịch vụ production.
+- [ ] Standard test tokens are signed with keys dedicated to the test environment.
+- [ ] Tests cover invalid signatures, unknown keys, disallowed algorithms, and key rotation.
+- [ ] Tests cover issuer, audience, `exp`, `nbf`, `iat`, and profile-required claims.
+- [ ] Tests cover opaque token active/inactive states, introspection timeouts, 5xx responses, and revocation caching.
+- [ ] Tests distinguish `401 invalid_token` from `403 insufficient_scope`.
+- [ ] Tests cover scope, role, tenant, and per-resource access permissions.
+- [ ] Tests verify rejection of ID tokens and refresh tokens at resource APIs.
+- [ ] Tests cover refresh rotation, reuse detection, and revocation per deployment policy.
+- [ ] Tests cover replay or sender constraints if the system supports DPoP/mTLS.
+- [ ] Checks verify no side effects occur when a request is rejected.
+- [ ] Checks verify logs, traces, and responses do not leak tokens or secrets.
+- [ ] Tests run deterministically with a fixed clock and deterministic data without depending on production services.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. JWT có thể decode thành công nhưng vẫn phải bị từ chối trong trường hợp nào?**
+**1. Under what circumstances can a JWT decode successfully yet still have to be rejected?**
 
-Khi chữ ký sai, thuật toán không được phép, issuer không tin cậy, audience không dành cho API, token hết hạn/chưa tới thời điểm hiệu lực hoặc claim không đáp ứng profile.
+When the signature is invalid, the algorithm is disallowed, the issuer is untrusted, the audience is not meant for the API, the token is expired or not yet valid, or claims do not satisfy the profile.
 
-**2. Token có chữ ký hợp lệ và audience đúng nhưng thiếu scope thì nên kiểm tra ở lớp nào?**
+**2. If a token has a valid signature and matching audience but lacks scope, at which layer should it be rejected?**
 
-Xác thực token có thể thành công, sau đó authorization phải từ chối thao tác. Với Bearer token, trường hợp thiếu scope thường trả `403` và `insufficient_scope` theo contract phù hợp.
+Token authentication may succeed, after which authorization must reject the operation. With Bearer tokens, insufficient scope typically returns `403` and `insufficient_scope` per the appropriate contract.
 
-**3. Vì sao opaque token không thể kiểm thử bằng cách decode payload?**
+**3. Why can't opaque tokens be tested by decoding their payload?**
 
-Opaque token là định danh tham chiếu; nội dung và trạng thái được quản lý phía authorization server. Resource server cần introspection hoặc kho dữ liệu tin cậy để xác minh.
+An opaque token is a reference identifier; its contents and state are managed on the authorization server side. The resource server needs introspection or a trusted data store to verify it.
 
-**4. API có nên chấp nhận refresh token trong Authorization header không?**
+**4. Should an API accept a refresh token in the Authorization header?**
 
-Thông thường không. Refresh token được dùng tại token endpoint theo refresh grant; resource API yêu cầu access token đúng audience và token type.
+Generally no. Refresh tokens are used at the token endpoint under the refresh grant; resource APIs require an access token with the proper audience and token type.
 
-**5. Thu hồi refresh token có chắc chắn làm JWT access token đã phát hành mất hiệu lực ngay không?**
+**5. Does revoking a refresh token guarantee that already-issued JWT access tokens are invalidated immediately?**
 
-Không. JWT có thể tiếp tục được xác minh cục bộ đến khi hết hạn nếu không có cơ chế kiểm tra thu hồi/session bổ sung. Hành vi phải được xác định bằng thiết kế và test.
+No. JWTs may continue to be verified locally until expiration unless an additional revocation/session check mechanism is in place. This behavior must be defined by design and verified by tests.
 
-**6. Tại sao cần test token hợp lệ nhưng truy cập tài nguyên của tenant khác?**
+**6. Why is it necessary to test a valid token accessing another tenant's resource?**
 
-Vì token hợp lệ và scope phù hợp không chứng minh chủ thể được phép truy cập mọi bản ghi. API vẫn phải kiểm tra quyền trên resource và ranh giới tenant.
+Because a valid token and matching scope do not prove the subject is permitted to access every record. The API must still enforce resource-level permissions and tenant boundaries.
 
-## Tài liệu chuẩn tham khảo
+## Reference Standards
 
-- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và các claim registered như `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`.
-- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh thuật toán, issuer, audience và các rủi ro triển khai JWT.
-- [RFC 9068 – JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT dành cho OAuth access token.
-- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách gửi bearer token và lỗi `invalid_token`, `insufficient_scope`.
-- [RFC 7662 – OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái opaque/reference token.
-- [RFC 7009 – OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): endpoint và ngữ nghĩa thu hồi token.
-- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0 hiện đại.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ngữ nghĩa ID token và xác thực OIDC.
-
+- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and registered claims such as `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`.
+- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verifying algorithms, issuer, audience, and JWT implementation risks.
+- [RFC 9068 – JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT profile for OAuth access tokens.
+- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): how bearer tokens are sent and `invalid_token`, `insufficient_scope` errors.
+- [RFC 7662 – OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking status of opaque/reference tokens.
+- [RFC 7009 – OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation endpoint and semantics.
+- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): modern OAuth 2.0 security recommendations.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token semantics and OIDC authentication.

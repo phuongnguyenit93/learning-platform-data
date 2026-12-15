@@ -1,21 +1,21 @@
-# Truyền định danh sang nhà cung cấp analytics
+# Passing identifiers to analytics vendors
 
-> **Chương:** Cookie, tracking và analytics  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích và giảm thu thập đến minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Cookies, tracking, and analytics  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle, from purpose specification and collection minimization to transparency, data subject rights, Privacy by Design, sharing controls, retention, deletion, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định những mã định danh và tín hiệu có thể được truyền cho nhà cung cấp analytics qua SDK, pixel, cookie, request trình duyệt hoặc tích hợp từ máy chủ.
-2. Phân biệt dữ liệu sự kiện tổng hợp, dữ liệu bút danh và dữ liệu có khả năng nhận diện người dùng; hiểu vì sao hash hoặc token không tự biến dữ liệu cá nhân thành vô danh.
-3. Đánh giá mục đích xử lý, cơ sở xử lý phù hợp, thông báo minh bạch và sự lựa chọn của người dùng **trước khi** gửi định danh.
-4. Thiết kế danh sách trường được phép gửi, giới hạn khả năng theo dõi chéo bối cảnh, quản lý quyền truy cập, thời hạn giữ và xóa dữ liệu ở cả hai phía.
-5. Thực hiện kiểm thử thực tế để phát hiện định danh rò rỉ qua URL, header, metadata, SDK tự động thu thập, tag và server-side tracking.
+1. Identify which identifiers and signals can be passed to analytics vendors via SDKs, pixels, cookies, browser requests, or server-side integrations.
+2. Distinguish aggregate event data, pseudonymous data, and user-identifiable data; understand why hashes or tokens do not automatically turn personal data into anonymous data.
+3. Evaluate processing purpose, appropriate legal basis, transparent notice, and user choice **before** transmitting identifiers.
+4. Design field allowlists, restrict cross-context tracking, manage access rights, retention periods, and data deletion on both sides.
+5. Perform practical tests to detect identifier leakage via URLs, headers, metadata, SDK auto-collection, tags, and server-side tracking.
 
-## 1. Truyền định danh sang analytics là gì và vì sao cần kiểm soát?
+## 1. What is passing identifiers to analytics and why must it be controlled?
 
-Analytics giúp đo số lượt truy cập, hành trình sử dụng, tỷ lệ chuyển đổi hoặc hiệu quả tính năng. Nhà cung cấp analytics có thể nhận sự kiện theo mẫu:
+Analytics helps measure visits, user journeys, conversion rates, or feature effectiveness. An analytics vendor might receive an event shaped like:
 
 ~~~json
 {
@@ -29,146 +29,146 @@ Analytics giúp đo số lượt truy cập, hành trình sử dụng, tỷ lệ
 }
 ~~~
 
-Phần đầu mô tả **sự kiện**; `client_id` và `user_id` là thông tin giúp liên kết các sự kiện với cùng trình duyệt hoặc tài khoản. Khi gửi đến dịch vụ bên ngoài, tổ chức đã tạo một luồng chia sẻ dữ liệu cần được xem xét về mục đích, quyền truy cập, thời gian lưu, khả năng nhận diện và trách nhiệm của các bên.
+The first part describes the **event**; `client_id` and `user_id` enable linking events to the same browser or account. Sending these to an external service creates a data-sharing flow that must be evaluated for purpose, access rights, retention duration, identifiability, and party responsibilities.
 
-Ngay cả khi không có tên hoặc email, mã thiết bị, cookie, địa chỉ IP, thời gian chính xác và tập hợp các hành động vẫn có thể giúp nhận ra hoặc phân biệt một cá nhân. Vì vậy, “không gửi tên thật” **không đồng nghĩa** “không gửi dữ liệu cá nhân”.
+Even without a name or email, device IDs, cookies, IP addresses, exact timestamps, and action sequences can still recognize or distinguish an individual. Therefore, "not sending real names" **does not mean** "not sending personal data."
 
-Nguyên tắc **Privacy by Design**: trước khi chọn SDK hoặc copy đoạn tracking script, hãy hỏi **cần ra quyết định kinh doanh nào, cần phép đo nào, và cần gửi trường nào để đo được điều đó?** Nếu chỉ cần biết tổng số lượt hoàn tất mua hàng theo ngày, không nên mặc định gửi mã khách hàng lâu dài.
+**Privacy by Design principle:** before choosing an SDK or pasting a tracking script, ask **which business decision needs to be made, which metric is needed, and which fields must be sent to compute it?** If you only need total daily completed purchases, do not send long-lived customer IDs by default.
 
-## 2. Những định danh có thể đi ra ngoài
+## 2. Identifiers that can leave the system
 
-### 2.1. Phân loại theo khả năng nhận diện và liên kết
+### 2.1. Classification by identifiability and linkability
 
-| Dữ liệu | Ví dụ minh họa | Khả năng liên kết/rủi ro | Quyết định cần cân nhắc |
+| Data | Illustrative example | Linkability/risk | Decision to consider |
 | --- | --- | --- | --- |
-| Định danh trực tiếp | Email, điện thoại, họ tên, số giấy tờ | Có thể trực tiếp nhận diện cá nhân | Mặc định **không đưa vào analytics**; xem xét ngoại lệ theo mục đích được phê duyệt |
-| Mã người dùng nội bộ | `user_id`, `customer_id`, mã nhân viên | Liên kết chặt với hồ sơ ở hệ thống của tổ chức | Chỉ chuyển khi thật cần; tách khỏi ID nghiệp vụ; giới hạn phạm vi và thời gian |
-| Cookie hoặc client ID | Cookie bền vững, ID do SDK sinh | Theo dõi các lượt truy cập qua nhiều phiên | Xem xét yêu cầu lựa chọn/đồng ý, thời hạn tồn tại và quyền của người dùng |
-| Mobile advertising ID | AAID/IDFA hoặc định danh quảng cáo tương đương | Dùng để nhận diện thiết bị, đôi khi kết nối nhiều ứng dụng | Tuân thủ quy định nền tảng, lựa chọn người dùng và quy tắc quyền riêng tư áp dụng |
-| IP, user-agent, thiết bị | Địa chỉ IP, phiên bản trình duyệt, thông số thiết bị | Có thể giúp phân biệt hoặc suy ra vị trí gần đúng; kết hợp thành fingerprint | Giảm độ chi tiết, tắt thu tự động khi không cần; không coi là vô danh |
-| URL, referrer, query string | `/checkout?email=...`, mã reset trong liên kết | Vô tình lộ định danh, token hoặc nội dung cá nhân | Dùng route template, loại tham số nhạy cảm ở nguồn |
-| ID giao dịch/đơn hàng | `order_id`, `payment_reference` | Có thể tra ngược ra khách hàng, phát sinh liên kết nhiều hệ thống | Chỉ gửi trường phục vụ phép đo; nếu cần đối soát dùng mã chuyên dụng và kiểm soát ánh xạ |
-| ID đã hash/HMAC/token | `SHA256(email)`, `sub_hmac_v2_...` | Có thể liên kết sự kiện, có thể khôi phục gián tiếp hoặc đối chiếu | Vẫn đánh giá như dữ liệu có khả năng nhận diện; quản lý khóa, phạm vi và mục đích |
-| ID phiên ngắn hạn | Random session reference chỉ dùng trong một phiên | Giảm theo dõi qua thời gian nhưng vẫn phân biệt một phiên/người dùng | Chỉ dùng nếu mục đích cần; giới hạn thời hạn và điểm chia sẻ |
-| Sự kiện tổng hợp | `daily_purchases=142` | Có thể có rủi ro nếu nhóm quá nhỏ hoặc nhiều chiều | Ưu tiên khi đo lường không cần cấp cá nhân; kiểm tra ngưỡng nhóm |
+| Direct identifiers | Email, phone number, full name, national ID | Can directly identify an individual | **Exclude from analytics by default**; review exceptions only for approved purposes |
+| Internal user ID | `user_id`, `customer_id`, employee ID | Tightly linked to records in organizational systems | Transfer only when genuinely needed; decouple from business IDs; limit scope and duration |
+| Cookie or client ID | Persistent cookie, SDK-generated ID | Tracks visits across multiple sessions | Evaluate choice/consent requirements, lifetime, and user rights |
+| Mobile advertising ID | AAID/IDFA or equivalent ad ID | Identifies device, sometimes linking across apps | Comply with platform rules, user choices, and applicable privacy rules |
+| IP, user-agent, device | IP address, browser version, device parameters | Can distinguish or infer approximate location; combines into fingerprint | Reduce granularity, disable auto-collection when unneeded; never treat as anonymous |
+| URL, referrer, query string | `/checkout?email=...`, reset token in link | Accidentally exposes identifiers, tokens, or personal content | Use route templates; strip sensitive parameters at source |
+| Transaction/order ID | `order_id`, `payment_reference` | Can trace back to customer, creating cross-system linkage | Send only fields serving measurement; if reconciliation is needed, use dedicated IDs and control mapping |
+| Hashed/HMAC/tokenized ID | `SHA256(email)`, `sub_hmac_v2_...` | Can link events, potentially reversed indirectly or matched | Still evaluate as identifiable data; manage keys, scope, and purpose |
+| Short-lived session ID | Random session reference used within one session | Reduces tracking over time while still distinguishing one session/user | Use only if purpose requires; limit lifetime and sharing points |
+| Aggregate events | `daily_purchases=142` | May still carry risk if groups are too small or high-dimensional | Prefer when measurement needs no individual level; enforce group thresholds |
 
-**Định danh trực tiếp**, **định danh bền vững** và **định danh gián tiếp** đều cần đánh giá. Tùy ngữ cảnh và khả năng ghép dữ liệu của các bên, một ID tưởng chừng ngẫu nhiên có thể là dữ liệu cá nhân.
+**Direct identifiers**, **persistent identifiers**, and **indirect identifiers** all require assessment. Depending on context and parties' data-joining capabilities, a seemingly random ID can constitute personal data.
 
-### 2.2. “Hash email rồi gửi” chưa giải quyết bài toán
+### 2.2. "Hashing email before sending" does not solve the problem
 
-Ví dụ: ứng dụng gửi `SHA-256("mai.nguyen@example.test")` thay cho email nguyên văn. Nếu nhà cung cấp hoặc người có dữ liệu đối chiếu tính hash cho danh sách email dự đoán, họ có thể tìm ra các giá trị khớp. Không gian email/điện thoại có thể đoán được; việc hash không có khóa còn tạo cùng kết quả giữa các ứng dụng, hỗ trợ liên kết danh tính.
+For example: an app sends `SHA-256("mai.nguyen@example.test")` instead of plaintext email. If the vendor or anyone with reference data computes hashes over a candidate email list, they can find exact matches. Email/phone spaces are guessable; unsalted hashing also yields identical outputs across apps, facilitating cross-service identity linkage.
 
-`HMAC` dùng khóa bí mật tách riêng theo mục đích có thể giảm khả năng dò đoán đối với bên không giữ khóa, nhưng một giá trị HMAC ổn định vẫn nối được sự kiện với nhau. Nếu gửi cùng bút danh cho một nhà cung cấp trong thời gian dài, bên nhận vẫn có thể xây dựng lịch sử hoạt động theo bút danh. Cần làm rõ mục tiêu nối phiên, thời hạn, phạm vi và điều kiện nhận diện lại trước khi chọn kỹ thuật này.
+`HMAC` using a secret key isolated per purpose can hinder guessing by parties lacking the key, yet a stable HMAC value still joins events together. Sending the same pseudonym to a vendor over a long period still allows the recipient to build a behavioral history under that pseudonym. Clarify session-linking goals, retention, scope, and re-identification conditions before adopting this technique.
 
-**Mã hóa khi truyền** bảo vệ đường truyền khỏi nghe lén; **hash, HMAC, token hóa hoặc mã hóa** không tự tạo cơ sở pháp lý để chia sẻ và không thay thế yêu cầu thông báo, giới hạn mục đích hay thực hiện quyền dữ liệu.
+**Encryption in transit** protects the wire from eavesdropping; **hashing, HMAC, tokenization, or encryption** do not create a legal basis for sharing and do not replace notice, purpose limitation, or data subject rights.
 
-## 3. Dữ liệu thực sự được gửi qua những đường nào?
+## 3. Through which paths is data actually sent?
 
-Một website có thể truyền định danh mà không có lệnh `send("email")` trong mã ứng dụng. SDK, trình duyệt, server-side collector và công cụ giám sát có thể tự thêm metadata.
+A website can transmit identifiers without any explicit `send("email")` call in application code. SDKs, browsers, server-side collectors, and monitoring tools can automatically append metadata.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> B["Website / App"]
-    B -->|"SDK, pixel, HTTP request"| V["Nhà cung cấp analytics"]
-    B -->|"Sự kiện nghiệp vụ"| S["Backend"]
+    U["User"] --> B["Website / App"]
+    B -->|"SDK, pixel, HTTP request"| V["Analytics vendor"]
+    B -->|"Business events"| S["Backend"]
     S -->|"Batch / API / server-side tagging"| V
-    V --> D[("Lưu trữ, báo cáo,<br/>xuất và chia sẻ tiếp")]
-    C["Quản lý lựa chọn<br/>và chính sách"] -.->|"Kiểm soát điểm gửi"| B
-    C -.->|"Kiểm soát điểm gửi"| S
+    V --> D[("Storage, reporting,<br/>exports, and onward sharing")]
+    C["Choice management<br/>and policy"] -.->|"Controls emission points"| B
+    C -.->|"Controls emission points"| S
 ~~~
 
-| Đường truyền | Dữ liệu có thể bị lộ | Vấn đề dễ bỏ sót |
+| Transmission path | Potentially exposed data | Easily overlooked issues |
 | --- | --- | --- |
-| Script, pixel của bên thứ ba | Cookie ID, địa chỉ IP, user-agent, URL, referrer, event parameters | Bên thứ ba có thể nhận request ngay khi script/pixel được tải, trước khi ứng dụng gọi API sự kiện |
-| SDK mobile/web | Advertising ID, installation ID, device model, screen name, auto-collected events | Mặc định SDK có thể bật tính năng thu thập hoặc phát sinh định danh |
-| Tag manager | Các biến trong data layer, URL, thông tin form, event | Nhiều thẻ cùng đọc một biến; quyền thay đổi tag làm thay đổi dữ liệu chia sẻ |
-| Server-side analytics | ID tài khoản, IP từ proxy, log sự kiện, thông tin đơn hàng | “Server-side” không đồng nghĩa không thu thập và không cần lựa chọn/căn cứ xử lý |
-| Đối tác qua API/batch | Tệp CSV với email, mã đơn hàng, trạng thái mua | Dữ liệu có thể được giữ lâu, sao chép và dùng cho mục đích khác |
-| Deep link và URL | Email trong query string, token khôi phục, mã quảng cáo | Browser history, referer, logs và request gửi tới SDK có thể sao chép URL |
-| Session replay/heatmap/analytics nâng cao | Thao tác, nội dung biểu mẫu, ô nhập dữ liệu, sự kiện tương tác | Cần cấu hình loại trường nhạy cảm; “masking” trên giao diện chưa chắc ngăn bộ thu thập |
+| Third-party scripts, pixels | Cookie ID, IP address, user-agent, URL, referrer, event parameters | Third party may receive requests as soon as script/pixel loads, before app calls event API |
+| Mobile/web SDKs | Advertising ID, installation ID, device model, screen name, auto-collected events | SDKs may enable collection features or generate IDs by default |
+| Tag managers | Data layer variables, URLs, form info, events | Multiple tags read the same variable; tag-edit rights alter shared data |
+| Server-side analytics | Account IDs, proxy-forwarded IP, event logs, order details | "Server-side" does not mean zero collection or no need for choice/legal basis |
+| API/batch partner feeds | CSV files with email, order ID, purchase status | Data can be retained long-term, copied, and reused for other purposes |
+| Deep links and URLs | Email in query string, recovery tokens, ad codes | Browser history, referrers, logs, and SDK requests can copy URLs |
+| Session replay/heatmaps/advanced analytics | Actions, form contents, input fields, interaction events | Must configure sensitive field exclusions; UI "masking" may not stop the collector |
 
-### 3.1. Đường rò rỉ không rõ ràng: trang lỗi
+### 3.1. A subtle leak path: error pages
 
-Giả sử URL trang lỗi là:
+Suppose an error page URL is:
 
 ~~~text
 https://app.example.test/checkout?email=mai.nguyen%40example.test&order=938127
 ~~~
 
-Nếu SDK gửi `page_location` nguyên vẹn, email và mã đơn hàng có thể xuất hiện trong dữ liệu của nhà cung cấp dù ứng dụng chỉ muốn đo số lần xảy ra lỗi. Cần thay bằng đường dẫn đã chuẩn hóa, ví dụ `/checkout`, và loại tham số nhận diện trước khi gửi. Tốt hơn là không đặt thông tin nhạy cảm vào URL ngay từ thiết kế.
+If the SDK sends `page_location` verbatim, the email and order ID can appear in the vendor's data even though the app only meant to count errors. Replace with a normalized path such as `/checkout` and strip identifying parameters before sending. Better yet, avoid placing sensitive information in URLs by design.
 
-### 3.2. Cookie bên thứ nhất và bên thứ ba
+### 3.2. First-party and third-party cookies
 
-**Cookie bên thứ nhất (first-party)** gắn với miền mà người dùng đang truy cập; **cookie bên thứ ba (third-party)** gắn với miền khác trong ngữ cảnh tải nội dung. Phân biệt này mô tả **ngữ cảnh trình duyệt**, không xác định ai kiểm soát dữ liệu hoặc việc theo dõi có hợp lệ hay không.
+**First-party cookies** belong to the domain the user is visiting; **third-party cookies** belong to another domain in embedded content contexts. This distinction describes **browser context**, not who controls the data or whether tracking is lawful.
 
-Một cookie first-party chứa ID được gửi qua API đến bên analytics vẫn có thể cho phép bên đó liên kết các sự kiện. Việc browser hạn chế third-party cookie cũng không tự chặn tracking dựa trên ID người dùng, server-side event hoặc các tín hiệu khác.
+A first-party cookie holding an ID sent via API to an analytics party still lets that party link events. Browser restrictions on third-party cookies also do not automatically stop tracking based on user IDs, server-side events, or other signals.
 
-## 4. Kiểm tra mục đích, cơ sở xử lý và lựa chọn người dùng
+## 4. Reviewing purpose, processing basis, and user choice
 
-Các yêu cầu cụ thể phụ thuộc pháp luật áp dụng, loại cookie/SDK, mục đích, khu vực và vai trò các bên. Không nên áp dụng một kết luận “mọi analytics đều phải consent” hoặc “analytics chỉ cần lợi ích hợp pháp” cho mọi tình huống. Việc lựa chọn cơ sở xử lý và cơ chế đồng ý cần được tổ chức đánh giá theo quy định liên quan.
+Exact requirements depend on applicable law, cookie/SDK type, purpose, region, and party roles. Do not apply a blanket conclusion such as "every analytics tool requires consent" or "analytics only needs legitimate interest" to every situation. Selection of legal basis and consent mechanisms must be evaluated under relevant regulations.
 
-### 4.1. Cần xác định trước khi tích hợp
+### 4.1. Define before integrating
 
-1. **Mục đích:** đo hiệu năng chức năng, thống kê sử dụng, phân tích hành vi, quảng cáo cá nhân hóa, đối soát chuyển đổi hay nhận diện người dùng đa thiết bị?
-2. **Dữ liệu:** từng trường, nguồn thu, dữ liệu SDK tự thu, dữ liệu nhà cung cấp suy ra hoặc kết hợp.
-3. **Pháp lý và minh bạch:** cơ sở xử lý phù hợp, nội dung thông báo, trường hợp cần đồng ý, cách từ chối/rút lại và chứng minh lựa chọn.
-4. **Vai trò và luồng chia sẻ:** nhà cung cấp xử lý theo chỉ dẫn hay tự xác định một số mục đích? Có đối tác phụ hoặc chuyển dữ liệu ra nước ngoài không?
-5. **Giới hạn:** thời hạn lưu, mục đích sử dụng lại, ghép định danh giữa các dịch vụ, xuất dữ liệu, xóa và trách nhiệm khi xảy ra sự cố.
+1. **Purpose:** feature performance measurement, usage statistics, behavioral analysis, personalized ads, conversion reconciliation, or cross-device recognition?
+2. **Data:** each field, collection source, SDK auto-collected data, vendor-inferred or combined data.
+3. **Legal and transparency:** appropriate processing basis, notice text, cases requiring consent, rejection/withdrawal methods, and choice evidence.
+4. **Roles and sharing flows:** does the vendor process on instructions or determine certain purposes independently? Are there sub-processors or cross-border transfers?
+5. **Limits:** retention periods, secondary uses, cross-service ID joining, data exports, deletion, and incident responsibilities.
 
-**Đồng ý (consent) chỉ có giá trị nếu đáp ứng yêu cầu của quy định áp dụng.** Với trường hợp cần đồng ý trước khi đặt định danh/thu thập sự kiện, không khởi tạo tag/SDK gửi dữ liệu cho đến khi có lựa chọn phù hợp; từ chối phải có tác dụng thực tế, và rút lại phải ngăn các lần gửi tiếp theo. Không tự coi việc đóng banner hoặc tiếp tục cuộn trang là một sự đồng ý hợp lệ trong mọi trường hợp.
+**Consent is valid only if it meets applicable regulatory criteria.** Where prior consent is required before setting identifiers/collecting events, do not initialize data-sending tags/SDKs until a valid choice exists; rejection must have real effect, and withdrawal must block subsequent transmissions. Do not assume closing a banner or scrolling constitutes valid consent in all jurisdictions.
 
-Một số phép đo kỹ thuật tối thiểu có thể thuộc nhóm cần thiết trong bối cảnh và pháp luật nhất định; điều đó không đồng nghĩa mọi tính năng analytics, quảng cáo hay theo dõi hành vi đều được phép bật mặc định. Khi không chắc, áp dụng trạng thái an toàn hạn chế thu thập và để bộ phận phụ trách quyền riêng tư/pháp chế xác định cách xử lý thích hợp.
+Some minimal technical measurements may fall under essential categories in specific contexts and laws; that does not mean all analytics, advertising, or behavioral tracking features may be enabled by default. When uncertain, apply a conservative default limiting collection and let privacy/legal teams determine appropriate handling.
 
-### 4.2. Không trộn mục đích trong một lựa chọn
+### 4.2. Do not mix purposes into one choice
 
-Đo lỗi kỹ thuật, thống kê lượng truy cập, lập hồ sơ người dùng, cá nhân hóa quảng cáo và chia sẻ dữ liệu cho bên thứ ba **không phải một mục đích duy nhất**. Nếu người dùng có quyền lựa chọn theo từng nhóm mục đích, hệ thống phải bảo đảm tắt analytics marketing không vô tình vô hiệu hóa chức năng thiết yếu, và từ chối quảng cáo không bị lờ đi vì người dùng vẫn đồng ý đo hiệu năng cơ bản.
+Technical error measurement, traffic statistics, user profiling, ad personalization, and third-party data sharing **are not a single purpose**. If users have granular choices per purpose category, the system must ensure disabling marketing analytics does not inadvertently break essential features, and rejecting advertising is not ignored because the user consented to basic performance measurement.
 
-Thông báo cho người dùng cần giải thích dễ hiểu về loại dữ liệu, mục đích, đối tác tiếp nhận, thời hạn hoặc tiêu chí lưu giữ, quyền và cách thực hiện quyền. Một thông điệp chung như “dùng cookie để cải thiện trải nghiệm” có thể quá mơ hồ nếu hệ thống thực tế gửi email đã băm để đối tác ghép với danh tính bên ngoài.
+User notices should explain in plain language the data types, purposes, receiving partners, retention periods or criteria, rights, and how to exercise them. A vague statement like "we use cookies to improve your experience" can be too unclear if the system actually sends hashed emails to partners for external identity matching.
 
-## 5. Thiết kế truyền định danh theo Privacy by Design
+## 5. Designing identifier transmission under Privacy by Design
 
-### 5.1. Quy trình quyết định cho một trường gửi đi
+### 5.1. Decision flow for an outbound field
 
 ~~~mermaid
 flowchart TD
-    A["Muốn gửi một trường sang analytics"] --> B{"Có phục vụ mục đích cụ thể?"}
-    B -->|"Không"| X["Không gửi trường"]
-    B -->|"Có"| C{"Có đo được bằng số liệu tổng hợp<br/>hoặc dữ liệu ít chi tiết hơn?"}
-    C -->|"Có"| D["Chọn phương án ít dữ liệu hơn"]
-    C -->|"Không"| E{"Cơ sở xử lý, thông báo,<br/>lựa chọn đã đáp ứng?"}
+    A["Want to send a field to analytics"] --> B{"Does it serve a specific purpose?"}
+    B -->|"No"| X["Do not send field"]
+    B -->|"Yes"| C{"Can it be measured via aggregates<br/>or less granular data?"}
+    C -->|"Yes"| D["Choose lower-data option"]
+    C -->|"No"| E{"Legal basis, notice,<br/>and choice satisfied?"}
     D --> E
-    E -->|"Chưa"| X
-    E -->|"Đã đáp ứng"| F["Kiểm soát phạm vi ID,<br/>retention, quyền và điểm gửi"]
-    F --> G["Test request thực tế,<br/>theo dõi và rà soát định kỳ"]
+    E -->|"Not yet"| X
+    E -->|"Satisfied"| F["Control ID scope,<br/>retention, rights, and emission points"]
+    F --> G["Test live requests,<br/>monitor, and review periodically"]
 ~~~
 
-Ví dụ, để biết tỷ lệ lỗi checkout theo phiên bản ứng dụng, có thể chỉ gửi `eventName`, `appVersion` và `status`. Chỉ khi cần phân tích hành trình trong một phiên và có điều kiện xử lý phù hợp mới cân nhắc ID phiên ngắn hạn. Không mặc định thêm email, số điện thoại, mã tài khoản hoặc advertising ID.
+For example, to know checkout error rates by app version, sending only `eventName`, `appVersion`, and `status` may suffice. Only when in-session journey analysis is required and processing conditions are met should a short-lived session ID be considered. Never include email, phone number, account ID, or advertising ID by default.
 
-### 5.2. So sánh các lựa chọn định danh
+### 5.2. Comparing identifier options
 
-| Cách đo lường | Khả năng phân tích | Nguy cơ quyền riêng tư | Điều kiện bảo vệ |
+| Measurement method | Analytical capability | Privacy risk | Safeguards required |
 | --- | --- | --- | --- |
-| Số liệu tổng hợp theo ngày/trang/nhóm đủ lớn | Xu hướng và tỷ lệ tổng | Thấp hơn nếu không có khả năng nhận diện từ nhóm nhỏ | Ngưỡng nhóm, tránh lát cắt làm lộ cá nhân, giới hạn mục đích |
-| Sự kiện không có ID bền vững | Đếm sự kiện, phân đoạn theo thuộc tính ít nhạy cảm | Có thể vẫn nhận diện qua IP và metadata | Giảm metadata, cấu hình SDK, thời hạn lưu, kiểm thử đường truyền |
-| ID phiên ngẫu nhiên, hết hạn nhanh | Phân tích chuỗi thao tác trong một phiên | Liên kết trong phiên; có thể bị ghép ngược từ tín hiệu khác | Không dùng chung giữa mục đích, làm mới/hủy đúng lúc |
-| ID khách hàng bút danh ổn định | Nối hành vi nhiều phiên/thiết bị | Tạo lịch sử hành vi dài hạn và có thể nhận diện lại | Mục đích rõ, cơ sở xử lý, quyền hạn, giới hạn lưu/chia sẻ |
-| Email/điện thoại hash để đối chiếu | Ghép tập người dùng, đo chuyển đổi định danh | Khả năng đối chiếu danh tính cao, nhất là với dữ liệu đối tác | Đánh giá riêng mục đích, thông báo/đồng ý nếu áp dụng; tối thiểu hóa và hợp đồng rõ |
+| Aggregate counts by day/page/large-enough group | Trends and overall rates | Lower if individuals cannot be singled out from small groups | Group thresholds, avoid slicing that exposes individuals, purpose limits |
+| Events without persistent IDs | Event counts, breakdown by low-sensitivity attributes | May still identify via IP and metadata | Minimize metadata, configure SDK, retention limits, test transmission |
+| Random, fast-expiring session ID | Analyze action sequence within one session | Within-session linkage; can still be correlated via other signals | Never share across purposes, rotate/expire promptly |
+| Stable pseudonymous customer ID | Link behavior across sessions/devices | Builds long-term behavioral history and re-identification potential | Clear purpose, legal basis, rights, retention/sharing limits |
+| Hashed email/phone for matching | Join user sets, measure attributed conversions | High identity-matching capability, especially with partner datasets | Separate purpose review, notice/consent if applicable; minimization and clear contracts |
 
-**Bút danh hóa** làm giảm mức phơi lộ của tên thật nhưng không tự xóa nghĩa vụ bảo vệ dữ liệu cá nhân. Một ID ổn định gửi cho nhiều đối tác có thể tạo liên kết không mong muốn; khi cần, tách không gian định danh theo đối tác và mục đích, với quyền tra cứu chặt chẽ.
+**Pseudonymization** reduces exposure of real names but does not remove personal data protection obligations. A stable ID sent to multiple partners can enable unwanted linkage; where needed, isolate identifier spaces per partner and purpose with strict lookup controls.
 
-### 5.3. Giới hạn tại điểm phát sinh, trước khi xuất dữ liệu
+### 5.3. Limit at the source, before exporting data
 
-- Dùng **allowlist cho event và thuộc tính**; từ chối thuộc tính lạ thay vì tự serialize toàn bộ object người dùng hoặc đơn hàng.
-- Không đưa email, số điện thoại, tên, địa chỉ giao hàng, số giấy tờ, token hoặc mã khôi phục vào data layer dùng chung cho tag manager.
-- Dùng route template như `/products/{productId}` hoặc `/checkout` thay cho URL chứa tham số cá nhân.
-- Tắt những tính năng SDK không cần như thu thập quảng cáo, fingerprint, tự ghi màn hình/form hoặc cross-device linking nếu chúng vượt mục đích đã phê duyệt.
-- Dùng API/proxy phía máy chủ khi có ích để kiểm soát dữ liệu xuất ra, nhưng vẫn áp dụng đầy đủ cơ sở xử lý, lựa chọn, kiểm soát IP/header và lưu giữ.
-- Xem xét tách analytics vận hành, analytics sản phẩm và marketing thành các luồng có quyền, mục đích và thời hạn riêng.
-- Mã hóa khi truyền, xác thực hệ thống gửi, giữ bí mật API key và giới hạn quyền xuất dữ liệu; mã hóa chỉ bảo vệ một phần rủi ro sau khi dữ liệu được chia sẻ.
+- Use an **allowlist for events and attributes**; reject unknown attributes rather than serializing entire user or order objects.
+- Keep email, phone number, name, shipping address, ID numbers, tokens, and recovery codes out of shared tag-manager data layers.
+- Use route templates like `/products/{productId}` or `/checkout` instead of URLs with personal parameters.
+- Disable unneeded SDK features such as ad collection, fingerprinting, auto-capture of screens/forms, or cross-device linking if they exceed approved purposes.
+- Use server-side APIs/proxies where helpful to control outbound fields, while still enforcing full processing bases, choices, IP/header controls, and retention.
+- Consider separating operational analytics, product analytics, and marketing into distinct streams with separate permissions, purposes, and lifetimes.
+- Encrypt in transit, authenticate sending systems, protect API keys, and restrict data exports; encryption only mitigates part of the risk after data is shared.
 
-## 6. Ví dụ triển khai: chỉ gửi sự kiện được phép
+## 6. Implementation example: sending only permitted events
 
-Ví dụ TypeScript minh họa **bộ lọc phía ứng dụng** trước khi tạo request tới nhà cung cấp. Đây là logic mẫu; tích hợp thực tế phải gắn với hệ thống quản lý lựa chọn, xử lý thay đổi trạng thái và cấu hình SDK cụ thể.
+The TypeScript example illustrates an **application-side filter** before constructing a vendor request. This is sample logic; real integrations must connect to a choice management system, handle state changes, and align with specific SDK configurations.
 
 ~~~typescript
 type AnalyticsEventName = "page_view" | "checkout_completed";
@@ -188,8 +188,8 @@ type AnalyticsPayload = AllowedEvent & {
   purpose: AnalyticsPurpose;
 };
 
-// API trả về chính sách và trạng thái lựa chọn phù hợp quy định áp dụng.
-// Khi cần sự đồng ý trước, trạng thái chưa rõ phải được xử lý như chưa cấp.
+// API returns policy and choice state matching applicable rules.
+// When prior consent is required, unknown state must be treated as ungranted.
 function buildAnalyticsPayload(
   choices: AnalyticsChoices | null,
   event: AllowedEvent
@@ -203,7 +203,7 @@ function buildAnalyticsPayload(
     return null;
   }
 
-  // Cấp phát object mới, chỉ sao chép các trường trong danh sách cho phép.
+  // Allocate a new object, copying only allowlisted fields.
   const payload: AnalyticsPayload = {
     purpose: "product_analytics",
     event: event.event,
@@ -215,156 +215,156 @@ function buildAnalyticsPayload(
   return payload;
 }
 
-// Ví dụ:
+// Example:
 const payload = buildAnalyticsPayload(
   { product_analytics: true },
   { event: "checkout_completed", route: "/checkout", result: "success" }
 );
-// Chỉ gọi sender sau khi đã kiểm tra chính sách, trạng thái và payload.
-// Không truyền toàn bộ user object, order object, URL hoặc browser headers.
+// Invoke sender only after checking policy, state, and payload.
+// Never pass full user objects, order objects, URLs, or browser headers.
 ~~~
 
-Điểm chính của ví dụ là **không tồn tại tham số `userId`, `email` hay `orderId` để vô tình serialize**. Nếu nghiệp vụ cần ghép sự kiện theo ID, hãy lập yêu cầu riêng, xác định cơ sở xử lý, quyền, thời hạn, thuật toán/tạo ID và rà soát bổ sung trước khi thêm.
+The key point is that **no `userId`, `email`, or `orderId` parameter exists to be accidentally serialized**. If business needs require joining events by ID, submit a separate request, determine the legal basis, permissions, retention, ID generation/algorithm, and conduct additional review before adding it.
 
-**Giới hạn cần xử lý khi đưa vào production:**
+**Limitations to address for production:**
 
-1. Chỉ gọi hàm lọc ở ứng dụng **không ngăn SDK tự gửi request** lúc khởi tạo. Hãy kiểm soát thời điểm tải tag/pixel/SDK hoặc cấu hình SDK để thật sự không phát dữ liệu trước khi đủ điều kiện.
-2. **Trạng thái lựa chọn thay đổi được**: nếu người dùng rút lại, hủy luồng gửi tiếp theo, dừng các bộ thu thập liên quan và xử lý định danh/cookie theo chính sách. Việc dữ liệu đã chia sẻ trước đó được xóa hay giữ phụ thuộc quy định, mục đích và quy trình ở nhà cung cấp.
-3. Trên máy chủ, vẫn kiểm tra cơ sở xử lý/lựa chọn theo thiết kế; không dựa mù quáng vào cờ boolean mà client tự gửi, vì cờ có thể bị sửa.
-4. Nếu có nhiều mục đích như analytics và quảng cáo, quản lý trạng thái **tách biệt**, không dùng một cờ đồng ý chung.
-5. Kiểm tra request thật qua proxy, trình duyệt, SDK và phía nhận: một payload không có ID vẫn có thể đi kèm IP, cookie, referrer hoặc metadata do tầng vận chuyển bổ sung.
-6. Thông tin về consent/lựa chọn cần được lưu, thay đổi và chứng minh trong phạm vi hợp lệ; không ghi các bí mật hoặc dữ liệu cá nhân không cần thiết vào nhật ký phục vụ chứng minh.
+1. Calling an app-level filter alone **does not stop an SDK from sending requests** at startup. Control when tags/pixels/SDKs load or configure SDKs so zero data leaves before conditions are met.
+2. **Choice states can change**: if a user withdraws, cancel subsequent flows, stop related collectors, and handle IDs/cookies per policy. Whether previously shared data is deleted or retained depends on regulations, purpose, and vendor workflows.
+3. On the server, still verify legal basis/choices per design; never blindly trust a boolean flag sent by the client, as flags can be tampered with.
+4. When multiple purposes like analytics and advertising exist, manage state **separately** rather than using one shared consent flag.
+5. Inspect live requests across proxies, browsers, SDKs, and recipients: an ID-free payload may still carry IPs, cookies, referrers, or transport-added metadata.
+6. Consent/choice records must be stored, updated, and evidenced within valid bounds; avoid logging secrets or unnecessary personal data in proof logs.
 
-### 6.1. Trường hợp cần liên kết nhiều phiên
+### 6.1. Cases requiring cross-session linkage
 
-Một nhà quản lý sản phẩm muốn đo thời gian quay lại của người dùng đã đăng nhập. Nhóm kỹ thuật đề xuất gửi `customerId` cho nhà cung cấp. Trước khi làm vậy, nên so sánh các cách sau:
+A product manager wants to measure return time of logged-in users. Engineering proposes sending `customerId` to the vendor. Before doing so, compare:
 
-1. **Tổng hợp nội bộ** bằng dữ liệu hành vi có phạm vi truy cập hạn chế và chỉ xuất số liệu thống kê.
-2. **Phân tích phiên ngắn hạn** nếu bài toán chỉ cần chuỗi thao tác trong một phiên.
-3. **Mã bút danh riêng cho mục đích/phía nhận** nếu thực sự cần liên kết các phiên và cơ sở xử lý cho phép. Tránh sử dụng định danh gốc hoặc cùng mã ID cho mọi nhà cung cấp.
+1. **Internal aggregation** using behavioral data with restricted access, exporting only statistical metrics.
+2. **Short-lived session analysis** if the problem only needs action sequences within a single session.
+3. **Dedicated pseudonymous ID per purpose/recipient** if cross-session linkage is truly required and permitted by the legal basis. Avoid original identifiers or sharing the same ID across vendors.
 
-Nếu dùng HMAC để tạo bút danh, cần khóa bảo vệ riêng, chuẩn hóa đầu vào, giới hạn phạm vi, cân nhắc luân chuyển và thời hạn lưu. Không xem HMAC là kỹ thuật ẩn danh hóa tuyệt đối; phía nhận vẫn thấy những hoạt động của cùng bút danh, còn bên giữ khóa có thể tính lại từ các giá trị ứng viên.
+If using HMAC for pseudonyms, protect dedicated keys, normalize inputs, limit scope, and consider key rotation and retention limits. Do not treat HMAC as absolute anonymization; the recipient still sees activities under the same pseudonym, and key holders can recompute hashes from candidate values.
 
-## 7. Quản lý nhà cung cấp và các bên tiếp nhận
+## 7. Managing vendors and receiving parties
 
-Việc lựa chọn một sản phẩm analytics phải dựa trên **dữ liệu thực tế và quyền sử dụng**, không chỉ chức năng dashboard hay tuyên bố “privacy friendly”.
+Choosing an analytics product must be based on **actual data and usage rights**, not merely dashboard features or "privacy-friendly" marketing claims.
 
-| Nội dung thẩm định | Câu hỏi tối thiểu |
+| Due diligence area | Minimum questions |
 | --- | --- |
-| **Vai trò pháp lý** | Nhà cung cấp xử lý theo chỉ dẫn hay tự quyết định một số mục đích? Tổ chức có vai trò gì đối với từng luồng? |
-| **Mục đích được phép** | Nhà cung cấp có thể kết hợp dữ liệu với sản phẩm khác, dùng cho quảng cáo, huấn luyện mô hình hoặc profiling không? Có cách tắt không? |
-| **Dữ liệu thu thực tế** | SDK tự lấy IP, user-agent, device ID, URL, GPS, referrer, session replay hoặc metadata nào? |
-| **Đối tác phụ và địa điểm xử lý** | Những bên nào còn nhận dữ liệu? Có chuyển dữ liệu ra khu vực/quốc gia khác và cần cơ chế bảo đảm nào theo pháp luật áp dụng? |
-| **Bảo mật** | Mã hóa khi truyền/lưu, giới hạn quyền truy cập, nhật ký truy cập, chứng thực danh tính và phản ứng sự cố ra sao? |
-| **Lưu giữ và xóa** | Cho phép cấu hình retention, xóa ID, xóa event, xóa batch, ngừng xử lý sau khi rút lại lựa chọn và xóa khi chấm dứt hợp đồng thế nào? |
-| **Quyền chủ thể dữ liệu** | Có hỗ trợ tra cứu, truy cập, sửa, xóa, phản đối hoặc các quyền phù hợp quy định qua API/quy trình không? |
-| **Kiểm chứng** | Có tài liệu cấu hình, log thay đổi, thử nghiệm deletion, điều khoản xử lý dữ liệu và báo cáo kiểm toán phù hợp không? |
+| **Legal role** | Does the vendor process on instructions or independently determine some purposes? What role does the organization hold for each flow? |
+| **Permitted purposes** | Can the vendor combine data with other products, use it for ads, train models, or profile? Can these be turned off? |
+| **Actual data collected** | Does the SDK auto-collect IP, user-agent, device ID, URL, GPS, referrer, session replay, or metadata? |
+| **Sub-processors and locations** | Which other parties receive data? Is data transferred to other jurisdictions requiring specific safeguards under applicable law? |
+| **Security** | Encryption in transit/at rest, access limits, access logging, identity authentication, and incident response? |
+| **Retention and deletion** | Configurable retention, ID deletion, event deletion, batch deletion, stopping processing after withdrawal, and deletion upon contract termination? |
+| **Data subject rights** | Support for lookup, access, correction, deletion, objection, or applicable rights via API/workflow? |
+| **Verification** | Configuration docs, change logs, deletion tests, data processing terms, and relevant audit reports available? |
 
-Cần có thỏa thuận xử lý/chia sẻ dữ liệu và cơ chế chuyển dữ liệu quốc tế khi pháp luật áp dụng yêu cầu; nêu rõ trách nhiệm, giới hạn sử dụng, quyền của chủ thể và xử lý sự cố. **Hợp đồng không thay thế kiểm chứng kỹ thuật**: nếu SDK đang gửi email qua URL, cần sửa từ nguồn ngay cả khi hợp đồng nói không gửi dữ liệu cá nhân.
+Establish data processing/sharing agreements and international transfer mechanisms where required by applicable law; specify responsibilities, usage limits, subject rights, and incident handling. **Contracts do not replace technical verification**: if an SDK is sending emails via URLs, fix it at the source even if the contract says no personal data is sent.
 
-Nếu phía nhận dùng dữ liệu cho mục đích riêng, đánh giá riêng việc chuyển giao hoặc chia sẻ theo cơ sở xử lý phù hợp, thông báo minh bạch và trách nhiệm của từng bên. Không mặc định mọi “nhà cung cấp” đều có cùng vai trò pháp lý.
+If the recipient uses data for its own purposes, separately evaluate that transfer or sharing for appropriate legal basis, transparent notice, and each party's obligations. Do not assume every "vendor" holds the same legal role.
 
-## 8. Quyền của chủ thể dữ liệu và quản lý vòng đời
+## 8. Data subject rights and lifecycle management
 
-Một định danh gửi sang analytics có thể tồn tại trong raw event, index, dữ liệu tổng hợp, export, dashboard, alert, backup và hệ thống của đối tác phụ. Vì vậy, quy trình thực hiện quyền cần có **bản đồ dữ liệu**, trách nhiệm và cơ chế tương tác với nhà cung cấp.
+An identifier sent to analytics may reside in raw events, indexes, aggregates, exports, dashboards, alerts, backups, and sub-processor systems. Fulfilling rights therefore requires a **data map**, accountability, and vendor coordination mechanisms.
 
-### 8.1. Luồng từ thu thập đến xóa
+### 8.1. Flow from collection to deletion
 
-| Giai đoạn | Việc cần làm |
+| Stage | Required actions |
 | --- | --- |
-| **Trước thu thập** | Xác định mục đích, cơ sở xử lý, mức cần thiết, thông báo và lựa chọn; cấu hình SDK/tag theo chế độ phù hợp |
-| **Trong thu thập** | Chỉ gửi event, ID và metadata trong allowlist; bảo vệ transport, ngăn payload nhạy cảm và phân tách mục đích |
-| **Khi phân tích** | Phân quyền dashboard, giới hạn lọc theo ID, export, ghép dữ liệu và chia sẻ ngoài; tránh phân tích nhóm quá nhỏ |
-| **Khi người dùng thay đổi lựa chọn** | Cập nhật trạng thái tại các điểm gửi, dừng hoạt động không còn được phép; xem xét yêu cầu đối với dữ liệu đã nhận |
-| **Khi có yêu cầu quyền dữ liệu** | Xác minh và chuyển yêu cầu theo quy trình; dùng cách tra cứu ID có kiểm soát, phối hợp nhà cung cấp |
-| **Khi hết thời hạn** | Xóa hoặc tổng hợp phù hợp chính sách tại nguồn và phía nhận; đánh giá dữ liệu lưu ở backup, export, công cụ khác |
-| **Khi chấm dứt dịch vụ** | Thu hồi khóa/API, ngừng gửi event, xác nhận cách xử lý dữ liệu còn lại và dữ liệu của đối tác phụ |
+| **Before collection** | Define purpose, legal basis, necessity, notice, and choice; configure SDK/tags appropriately |
+| **During collection** | Send only allowlisted events, IDs, and metadata; protect transport, block sensitive payloads, separate purposes |
+| **During analysis** | Restrict dashboard access, limit ID filtering, exports, joins, and external sharing; avoid overly small groups |
+| **When user changes choice** | Update state at emission points, stop disallowed activities; review requirements for already received data |
+| **On data rights request** | Verify and route request per workflow; use controlled ID lookup, coordinate with vendor |
+| **At retention expiry** | Delete or aggregate per policy at source and recipient; assess data in backups, exports, and other tools |
+| **At service termination** | Revoke keys/APIs, stop sending events, confirm handling of remaining data and sub-processor data |
 
-### 8.2. Điều gì xảy ra khi rút lại lựa chọn?
+### 8.2. What happens when a user withdraws a choice?
 
-Giả sử người dùng đã bật analytics một tháng rồi chọn từ chối. Hệ thống cần **ngừng việc thu thập/chia sẻ tiếp theo thuộc phạm vi bị rút lại**, cập nhật trạng thái tại client lẫn server và xử lý định danh lưu trên thiết bị theo chính sách tương ứng. Không thể suy luận rằng rút lại là yêu cầu xóa vô điều kiện mọi dữ liệu lịch sử trong mọi hệ thống; nghĩa vụ xóa hoặc tiếp tục lưu một số dữ liệu phải được quyết định theo căn cứ pháp lý, quyền và nghĩa vụ áp dụng.
+Suppose a user had analytics enabled for a month and then opts out. The system must **stop further collection/sharing within the withdrawn scope**, update state on both client and server, and handle device-stored identifiers per policy. One cannot assume withdrawal unconditionally erases all historical data across every system; whether to delete or retain certain data must be decided by applicable legal basis, rights, and obligations.
 
-Nếu dữ liệu lịch sử phải được xóa, tổ chức cần biết định danh nào đã gửi và có thể tra cứu dữ liệu liên quan tại phía nhận mà không mở rộng thu thập quá mức. Đối với kết quả đã được tổng hợp thực sự không thể nhận diện, yêu cầu xóa cá nhân có thể có cách xử lý khác với raw event còn mang định danh.
+If historical data must be deleted, the organization needs to know which identifier was sent and be able to locate related data at the recipient without over-collecting. For truly non-identifiable aggregated results, individual deletion requests may be handled differently from raw events carrying identifiers.
 
-### 8.3. Vấn đề chuyển dữ liệu ra nước ngoài
+### 8.3. Cross-border data transfer considerations
 
-Analytics SaaS có thể xử lý dữ liệu tại trung tâm dữ liệu, bộ phận hỗ trợ hoặc đối tác phụ ở nhiều quốc gia. Vị trí đặt máy chủ hiển thị trong dashboard chưa chắc phản ánh toàn bộ luồng truy cập, sao lưu và hỗ trợ kỹ thuật. Cần rà soát nơi lưu, nơi truy cập, chuyển tiếp cho bên phụ, điều kiện bảo đảm và tài liệu đánh giá tác động/chuyển dữ liệu theo quy định áp dụng.
+SaaS analytics may process data across data centers, support teams, or sub-processors in multiple countries. The server location shown in a dashboard may not reflect all access paths, backups, and technical support flows. Review storage locations, access locations, onward sub-processor transfers, safeguards, and impact/transfer assessment documentation under applicable regulations.
 
-## 9. Kiểm thử và giám sát luồng gửi định danh
+## 9. Testing and monitoring identifier flows
 
-Không chỉ kiểm thử đoạn `trackEvent()`: hãy quan sát **request thực tế** trên trình duyệt, thiết bị và máy chủ ở những trạng thái lựa chọn khác nhau. Thử cả tải trang đầu tiên, đăng nhập, đăng xuất, chuyển trang, khôi phục phiên, lỗi thanh toán, từ chối và rút lại đồng ý.
+Do not test only `trackEvent()`: inspect **live requests** on browsers, devices, and servers across different choice states. Test initial page load, login, logout, navigation, session restore, checkout errors, rejection, and consent withdrawal.
 
-### 9.1. Ma trận kiểm thử
+### 9.1. Test matrix
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to confirm |
 | --- | --- |
-| Trước khi người dùng chọn, trong trường hợp cần đồng ý trước | Không phát sinh request hoặc định danh thuộc loại cần đồng ý; không tải pixel/SDK gây gửi dữ liệu ngoài dự kiến |
-| Người dùng từ chối analytics | Event không được gửi đến nhà cung cấp của mục đích bị từ chối; việc từ chối được tôn trọng qua các bước liên quan |
-| Người dùng đồng ý đúng một mục đích | Chỉ nhóm event/nhà cung cấp thuộc mục đích đó hoạt động; các nhóm khác vẫn tắt |
-| Người dùng rút lại | Ngừng các request tiếp theo thuộc phạm vi; cập nhật cookie/ID và trạng thái phía máy chủ theo thiết kế |
-| Trang có URL, query hoặc fragment nhạy cảm | Dữ liệu định danh và token không xuất hiện trong event, page location, referrer hay header gửi ngoài |
-| Đăng nhập và đăng xuất | Không tự gửi email, ID gốc, profile object, tên hoặc thuộc tính nhạy cảm; danh tính liên kết đổi đúng phạm vi |
-| Sử dụng nhiều thiết bị/trình duyệt | Không vô tình tạo liên kết ngoài mục đích đã phê duyệt |
-| SDK/tag manager được cập nhật | Không tự bật thu quảng cáo, session replay, auto events hoặc các metadata mới |
-| Server-side event, webhook và batch | Không vượt qua cơ chế lựa chọn; dữ liệu được lọc theo cùng chính sách, không chứa IP/header không cần thiết |
-| Người dùng yêu cầu xóa hoặc hết thời hạn | Có cơ chế chứng minh xóa hoặc xử lý dữ liệu tương ứng, kể cả phần lưu tại nhà cung cấp |
+| Before user chooses, where prior consent is required | No requests or identifiers of the consent-requiring type; no pixel/SDK loads causing unexpected transmissions |
+| User rejects analytics | Events are not sent to vendors of the rejected purpose; refusal holds across relevant steps |
+| User consents to one purpose only | Only events/vendors for that purpose operate; other categories stay off |
+| User withdraws | Stops subsequent in-scope requests; updates cookies/IDs and server state per design |
+| Page with sensitive URL, query, or fragment | Identifiers and tokens do not appear in events, page location, referrer, or outbound headers |
+| Login and logout | Does not auto-send email, original ID, profile object, name, or sensitive attributes; linked identity updates in right scope |
+| Multi-device/multi-browser use | Does not inadvertently create linkage outside approved purposes |
+| SDK/tag manager updated | Does not auto-enable ad collection, session replay, auto-events, or new metadata |
+| Server-side events, webhooks, and batches | Do not bypass choice mechanism; data filtered by same policy without unneeded IPs/headers |
+| User requests deletion or retention expires | Mechanisms exist to verify deletion or appropriate handling, including vendor-held copies |
 
-### 9.2. Các bước kiểm thử thực tế
+### 9.2. Practical testing steps
 
-1. Tạo dữ liệu giả có dấu hiệu dễ nhận ra, ví dụ `privacy-canary@example.test`, `CANARY_ORDER_001` và một mã thiết bị giả; không sử dụng dữ liệu cá nhân hoặc token thật.
-2. Mở công cụ Network của trình duyệt, kiểm tra mọi request tới domain bên analytics: URL, query string, request body, cookies, referrer, headers và thời điểm gửi.
-3. Kiểm tra SDK mobile qua công cụ quan sát mạng phù hợp môi trường test; kiểm tra cả telemetry tự sinh và background task.
-4. So sánh các trạng thái trước lựa chọn, từ chối, chấp thuận từng mục đích và rút lại. Đừng chỉ nhìn UI banner; phải xác nhận hành vi truyền thực tế.
-5. Kiểm tra đầu ra của server-side gateway, log tích hợp, batch export và dashboard ở phía nhận. Nếu request sạch nhưng export lại có trường bí mật, luồng kiểm soát chưa hoàn chỉnh.
-6. Lưu bằng chứng kiểm thử và danh sách trường được gửi; kiểm thử lại sau khi đổi SDK, vendor, config consent, tag, route hoặc mô hình sự kiện.
+1. Create easily recognizable dummy canary data, e.g., `privacy-canary@example.test`, `CANARY_ORDER_001`, and a fake device ID; never use real personal data or live tokens.
+2. Open the browser's Network panel and inspect every request to analytics domains: URL, query string, request body, cookies, referrer, headers, and timing.
+3. Test mobile SDKs using an environment-appropriate network inspector; check auto-generated telemetry and background tasks.
+4. Compare states before choice, rejection, per-purpose acceptance, and withdrawal. Do not look only at the banner UI; confirm actual transmission behavior.
+5. Inspect output of server-side gateways, integration logs, batch exports, and vendor dashboards. If requests look clean yet exports contain secret fields, controls are incomplete.
+6. Save test evidence and sent-field lists; retest after changing SDKs, vendors, consent configs, tags, routes, or event models.
 
-Nếu thấy dữ liệu cá nhân bị truyền trái với thiết kế, trước tiên chặn điểm phát sinh và ngừng dòng dữ liệu không phù hợp; sau đó xác định phạm vi dữ liệu đã được bên nhận lưu, phối hợp xử lý/xóa, đánh giá ảnh hưởng và thực hiện quy trình ứng phó sự cố. **Sửa SDK chỉ bảo vệ request mới, không tự xóa được bản sao đã gửi.**
+If personal data is found transmitting contrary to design, first block the emission point and stop the improper flow; then determine the scope stored by recipients, coordinate handling/deletion, assess impact, and execute incident response procedures. **Fixing the SDK only protects future requests; it does not erase copies already sent.**
 
-## 10. Tình huống thực tế: đo chuyển đổi không cần gửi mã khách hàng
+## 10. Real-world scenario: measuring conversion without sending customer IDs
 
-Một nền tảng thương mại điện tử muốn biết “tỷ lệ chuyển đổi mua hàng theo nhóm sản phẩm và phiên bản ứng dụng”. Nhà cung cấp analytics đề xuất gửi `user_id`, email đã hash, IP và danh sách sản phẩm mỗi lần mua.
+An e-commerce platform wants to know "purchase conversion rate by product category and app version." The analytics vendor proposes sending `user_id`, hashed email, IP, and product list on every purchase.
 
-**Phân tích:** để tính tỷ lệ chuyển đổi theo nhóm sản phẩm và phiên bản, một hệ thống có thể đo tổng số phiên/sự kiện hợp lệ và số giao dịch thành công theo các chiều không nhận diện. Gửi email hash hoặc ID tài khoản tạo khả năng liên kết người mua nhiều phiên, có thể vượt mục tiêu ban đầu. IP và metadata do SDK tự thu cũng phải được xem xét.
+**Analysis:** to compute conversion rate by product category and version, a system can count valid sessions/events and successful transactions across non-identifying dimensions. Sending hashed email or account ID enables linking buyers across sessions, potentially exceeding the original objective. IP and SDK auto-collected metadata must also be reviewed.
 
-**Giải pháp đề xuất:**
+**Proposed solution:**
 
-1. Ghi rõ công thức phép đo và các trường thực sự cần: `eventName`, `productCategory`, `appVersion`, `result`, thời gian được làm tròn nếu phù hợp; dùng thống kê tổng hợp hoặc session ID ngắn hạn chỉ khi cần cho mẫu số.
-2. Loại email, số điện thoại, tên, ID tài khoản gốc, danh sách sản phẩm có thể nhạy cảm và query string khỏi luồng analytics phổ thông.
-3. Kiểm soát SDK/tag và thời điểm gửi theo mục đích, cơ sở xử lý và lựa chọn của người dùng. Các event quảng cáo/cá nhân hóa có mục đích và lựa chọn riêng.
-4. Rà soát hợp đồng với nhà cung cấp về giữ dữ liệu, kết hợp dữ liệu, đối tác phụ, vị trí xử lý và quyền xóa.
-5. Kiểm thử request thực tế và chỉ số báo cáo: phép đo phải còn đáp ứng quyết định kinh doanh mà không mở rộng phạm vi nhận diện.
+1. Specify the metric formula and genuinely required fields: `eventName`, `productCategory`, `appVersion`, `result`, rounded time if appropriate; use aggregate stats or a short-lived session ID only if needed for the denominator.
+2. Remove email, phone number, name, original account ID, potentially sensitive product lists, and query strings from general analytics flows.
+3. Gate SDKs/tags and dispatch timing by purpose, legal basis, and user choice. Advertising/personalization events have separate purposes and choices.
+4. Review vendor contracts on data retention, data joining, sub-processors, processing locations, and deletion rights.
+5. Test live requests and report metrics: the measurement must still support business decisions without expanding identifiability.
 
-Nếu nhóm marketing sau đó muốn triển khai **đối chiếu chuyển đổi theo email**, đó là **mục đích và luồng dữ liệu mới**, cần đánh giá riêng trước khi dùng dữ liệu đã thu cho mục đích khác. Hash email không đủ để bỏ qua việc xem xét.
+If marketing later wants **email-based conversion matching**, that is a **new purpose and data flow**, requiring separate evaluation before repurposing previously collected data. Hashing email is not enough to skip review.
 
-## 11. Những nhận định sai thường gặp
+## 11. Common misconceptions
 
-| Nhận định | Vì sao chưa đúng | Cách làm phù hợp |
+| Claim | Why it is inaccurate | Appropriate practice |
 | --- | --- | --- |
-| “Nhà cung cấp chỉ nhận hash nên không có dữ liệu cá nhân” | Hash có thể bị dò đoán hoặc dùng để nối sự kiện | Đánh giá khả năng nhận diện/liên kết và mục đích, không dựa vào tên kỹ thuật |
-| “Đặt cookie first-party thì không chia sẻ dữ liệu ra ngoài” | ID cookie có thể được chuyển đến nhà cung cấp qua API | Kiểm tra các request và bên nhận thực tế |
-| “Không gọi event trước consent là đủ” | Script/SDK có thể tự gửi request lúc tải | Kiểm soát cả tải SDK, auto collect, cookie và mọi điểm gửi |
-| “Server-side tracking không cần kiểm soát quyền riêng tư” | Vẫn truyền dữ liệu cho một bên nhận khác và có thể chứa ID | Áp dụng cùng đánh giá mục đích, cơ sở xử lý, lựa chọn và data minimization |
-| “Dùng HTTPS là bảo đảm dữ liệu chia sẻ đúng mục đích” | HTTPS bảo vệ đường truyền, không giới hạn việc xử lý sau đó | Kết hợp bảo mật kỹ thuật, hợp đồng, phân quyền và giới hạn sử dụng |
-| “Người dùng tắt tracking thì dữ liệu cũ tự biến mất” | Event, index, backup và export đã tồn tại ở phía nhận | Thiết kế quy trình xử lý dữ liệu lịch sử và quyền dữ liệu phù hợp |
-| “Privacy policy đã có một dòng nhắc tới analytics là đủ” | Có thể chưa phản ánh rõ ID, mục đích, nhà cung cấp hoặc lựa chọn | Minh bạch về luồng dữ liệu thực tế và cập nhật khi thay đổi |
+| "The vendor only receives hashes, so there's no personal data" | Hashes can be guessed or used to link events | Assess identifiability/linkability and purpose, not technical naming |
+| "Setting first-party cookies keeps data internal" | Cookie IDs can still be forwarded to vendors via API | Inspect actual requests and recipients |
+| "Not calling `track` before consent is enough" | Scripts/SDKs can auto-send requests upon loading | Control SDK loading, auto-collect, cookies, and all emission points |
+| "Server-side tracking needs no privacy controls" | Still transfers data to another recipient and can carry IDs | Apply the same purpose, legal basis, choice, and data minimization checks |
+| "Using HTTPS ensures shared data stays within purpose" | HTTPS protects transit, not downstream processing | Combine technical security, contracts, authorization, and usage limits |
+| "When users turn off tracking, old data disappears" | Events, indexes, backups, and exports already exist at recipients | Design historical data handling and data rights workflows |
+| "One line in the privacy policy mentioning analytics is enough" | May fail to clearly reflect IDs, purposes, vendors, or choices | Be transparent about actual flows and update upon changes |
 
-## 12. Checklist trước khi phát hành tích hợp analytics
+## 12. Pre-release checklist for analytics integrations
 
-- [ ] Mục đích đo lường, công thức KPI và trường dữ liệu cần thiết được xác định rõ.
-- [ ] Có sơ đồ luồng truyền dữ liệu từ website/app/backend đến vendor, đối tác phụ, lưu trữ và xuất dữ liệu.
-- [ ] Có danh sách đầy đủ ID, cookie, IP, URL, referrer, device ID, auto events và các trường SDK có thể tự thu.
-- [ ] Đã chọn phương án ít khả năng nhận diện nhất đáp ứng mục đích; không gửi trường ngoài allowlist.
-- [ ] Cơ sở xử lý, thông báo, yêu cầu đồng ý hoặc các cơ chế lựa chọn khác được xác định theo quy định áp dụng.
-- [ ] Khi cần đồng ý trước, tag/SDK/pixel không phát dữ liệu thuộc phạm vi đó trước khi có lựa chọn hợp lệ.
-- [ ] Từ chối và rút lại có hiệu lực ở cả client, server và các luồng batch.
-- [ ] Mỗi mục đích analytics, quảng cáo, cá nhân hóa có điều khiển và phạm vi riêng khi cần.
-- [ ] Thỏa thuận nhà cung cấp quy định trách nhiệm, mục đích, lưu giữ, bên phụ, xóa dữ liệu, bảo mật và chuyển quốc tế khi áp dụng.
-- [ ] Có kiểm soát retention, dashboard, phân quyền export, truy xuất/xóa theo quyền chủ thể và dừng chia sẻ sau chấm dứt.
-- [ ] Test network request thực tế ở tất cả trạng thái lựa chọn; có dữ liệu canary và kiểm thử lại khi thay SDK/tag.
-- [ ] Rủi ro còn lại và đánh giá tác động quyền riêng tư đã được ghi nhận theo mức độ và nghĩa vụ áp dụng.
+- [ ] Measurement purpose, KPI formulas, and necessary data fields are clearly defined.
+- [ ] Data flow diagram exists from website/app/backend to vendor, sub-processors, storage, and exports.
+- [ ] Complete list of IDs, cookies, IPs, URLs, referrers, device IDs, auto-events, and SDK auto-collected fields exists.
+- [ ] Selected the least identifiable approach meeting the goal; no fields sent outside allowlist.
+- [ ] Legal basis, notice, consent requirements, or other choice mechanisms are defined under applicable rules.
+- [ ] When prior consent is required, tags/SDKs/pixels emit no in-scope data before a valid choice exists.
+- [ ] Rejection and withdrawal take effect across client, server, and batch flows.
+- [ ] Analytics, advertising, and personalization purposes have separate controls and scopes where needed.
+- [ ] Vendor agreements cover accountability, purposes, retention, sub-processors, deletion, security, and cross-border transfers where applicable.
+- [ ] Controls exist for retention, dashboards, export permissions, subject access/deletion, and stopping sharing upon termination.
+- [ ] Tested live network requests across all choice states; used canary data and retested on SDK/tag changes.
+- [ ] Residual risks and privacy impact assessments are documented per risk level and applicable obligations.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-**Truyền định danh sang nhà cung cấp analytics là một quyết định xử lý và chia sẻ dữ liệu, không chỉ là cấu hình kỹ thuật.** Cookie ID, device ID, mã tài khoản, email đã hash hoặc bút danh ổn định có thể giúp liên kết hành vi và vẫn cần bảo vệ như dữ liệu có khả năng nhận diện.
+**Passing identifiers to an analytics vendor is a data processing and sharing decision, not merely a technical configuration.** Cookie IDs, device IDs, account IDs, hashed emails, or stable pseudonyms can link behavior and still require protection as identifiable data.
 
-Hãy bắt đầu từ mục đích đo lường, chọn dữ liệu tối thiểu, xác định cơ sở xử lý và lựa chọn của người dùng, kiểm soát SDK/server-side trước khi gửi, rồi quản trị hợp đồng, quyền truy cập, thời hạn lưu và xóa ở nơi nhận. Đó là cách áp dụng Privacy by Design vào cookies, tracking và analytics, đồng thời bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân.
+Start from measurement purpose, select minimal data, determine legal basis and user choice, gate SDK/server-side flows before sending, and govern contracts, access permissions, retention, and deletion at the destination. That is how Privacy by Design is applied to cookies, tracking, and analytics while protecting privacy across the personal data lifecycle.

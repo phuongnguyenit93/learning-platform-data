@@ -1,24 +1,24 @@
-# GraphQL Query Complexity: đo và giới hạn chi phí thực thi truy vấn
+# GraphQL Query Complexity: Measuring and Bounding Query Execution Cost
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, the learner will be able to:
 
-1. Giải thích **GraphQL query complexity** là gì và vì sao một operation hợp lệ theo schema vẫn có thể gây **denial of service (DoS)**.
-2. Phân biệt **query depth**, **breadth**, **field count**, **aliases**, **fragments**, **pagination**, **list cardinality**, **resolver fan-out** và **actual resource cost**.
-3. Thiết kế mô hình tính chi phí theo **field weights + list multipliers**, thay vì chỉ đếm số ký tự hoặc số field trong tài liệu.
-4. Hiểu cách dùng **AST, schema, variables đã được coercion, fragments, directives và operation selection** để ước lượng chi phí trước khi thực thi.
-5. Đặt giới hạn tại nhiều lớp: HTTP body, parse/validate, complexity score, pagination, database, resolver, time, memory, concurrency, kết quả trả về.
-6. Vận dụng DataLoader, batching, projection, authorization và tenant-scoped query để giảm N+1 mà không gây rò dữ liệu.
-7. Đánh giá persisted operations, federated GraphQL, subscriptions và incremental delivery theo threat model thực tế.
-8. Xây dựng test matrix, telemetry và quy trình xử lý khi có truy vấn quá phức tạp, không để lỗi hoặc timeout biến thành **fail-open**.
-9. Phân biệt **resource-exhaustion**, **GraphQL input abuse** và **injection ở sink tiếp theo**: query complexity guard không thay SQL parameterization, object authorization hoặc output encoding.
+1. Explain what **GraphQL query complexity** is and why a schema-valid operation can still cause **denial of service (DoS)**.
+2. Distinguish **query depth**, **breadth**, **field count**, **aliases**, **fragments**, **pagination**, **list cardinality**, **resolver fan-out**, and **actual resource cost**.
+3. Design a cost model using **field weights + list multipliers**, instead of merely counting characters or fields in the document.
+4. Understand how to use the **AST, schema, coerced variables, fragments, directives, and operation selection** to estimate cost before execution.
+5. Enforce limits across multiple layers: HTTP body, parse/validate, complexity score, pagination, database, resolvers, time, memory, concurrency, and returned results.
+6. Apply DataLoader, batching, projection, authorization, and tenant-scoped queries to reduce N+1 without leaking data.
+7. Evaluate persisted operations, federated GraphQL, subscriptions, and incremental delivery under real threat models.
+8. Build a test matrix, telemetry, and handling procedures for overly complex queries without turning errors or timeouts into **fail-open** paths.
+9. Distinguish **resource exhaustion**, **GraphQL input abuse**, and **injection at downstream sinks**: query complexity guards do not replace SQL parameterization, object authorization, or output encoding.
 
-## 1. GraphQL query complexity là gì?
+## 1. What Is GraphQL Query Complexity?
 
-GraphQL cho phép client chọn các field và quan hệ cần lấy thông qua một **operation**. Đây là sức mạnh của API: client không phải gọi một endpoint riêng cho mỗi dạng response.
+GraphQL lets clients select the fields and relationships they need in a single **operation**. This is the strength of the API: clients do not need a separate endpoint for every response shape.
 
-Ví dụ:
+Example:
 
 ```graphql
 query MyProfile {
@@ -35,17 +35,17 @@ query MyProfile {
 }
 ```
 
-Truy vấn này có thể hợp lệ và có chi phí nhỏ. Nhưng nếu schema cho phép lồng nhiều quan hệ danh sách, một truy vấn vẫn **hợp lệ về cú pháp, đúng type và được xác thực** có thể tạo số lượng bản ghi, truy vấn database hoặc lời gọi upstream rất lớn.
+This query may be valid and cheap. Yet if the schema allows nesting multiple list relationships, a query that is **syntactically valid, type-correct, and authenticated** can trigger huge numbers of records, database queries, or upstream calls.
 
-**Query complexity** là cách mô hình hóa/ước lượng công việc mà một GraphQL operation có thể gây ra trước hoặc trong khi thực thi. Thông thường, server gán chi phí cho field, nhân theo số lượng phần tử của list và cộng chi phí của các selection con.
+**Query complexity** is a way to model and estimate the work a GraphQL operation may cause before or during execution. Typically, the server assigns weights to fields, multiplies by list element counts, and sums the cost of child selections.
 
-Một **complexity score** chỉ là *ước lượng theo mô hình của ứng dụng*. Nó không đồng nhất với milliseconds CPU, số database queries hay tiền hạ tầng thực tế. Vì vậy, giới hạn query complexity cần đi cùng **runtime quotas và telemetry**.
+A **complexity score** is only an *estimate under the application's model*. It does not equate directly to CPU milliseconds, database query counts, or real infrastructure spend. Therefore, query complexity limits must pair with **runtime quotas and telemetry**.
 
-**Trong phạm vi module phòng chống injection:** đây là một bề mặt mà dữ liệu client — cụ thể là **GraphQL operation document và variables** — được parser/engine diễn giải thành kế hoạch thực thi. Việc cho client điều khiển hình dạng và độ lớn của kế hoạch cần bị giới hạn. Tuy nhiên, **query complexity attack không nhất thiết là injection theo nghĩa chèn cú pháp vào SQL/shell**; nó thường thuộc nhóm **algorithmic complexity/resource exhaustion**.
+**Within the injection prevention module:** this is a surface where client data—specifically the **GraphQL operation document and variables**—is interpreted by the parser/engine into an execution plan. Client control over the shape and size of that execution plan must be bounded. However, **query complexity attacks are not necessarily injection in the sense of inserting syntax into SQL/shell**; they typically fall under **algorithmic complexity/resource exhaustion**.
 
-## 2. Vị trí của complexity guard trong request lifecycle
+## 2. Where the Complexity Guard Sits in the Request Lifecycle
 
-Một GraphQL HTTP request có thể gồm:
+A GraphQL HTTP request may contain:
 
 ```json
 {
@@ -57,68 +57,68 @@ Một GraphQL HTTP request có thể gồm:
 }
 ```
 
-Một pipeline kiểm soát hợp lý:
+A sound control pipeline:
 
 ```mermaid
 flowchart TD
     A["HTTP request / persisted operation ID"] --> B["Body/query-size & authn/rate limits"]
-    B --> C["Parse GraphQL document thành AST"]
+    B --> C["Parse GraphQL document into AST"]
     C --> D["GraphQL schema validation"]
-    D --> E["Chọn operation và coerce variables"]
+    D --> E["Select operation and coerce variables"]
     E --> F["Depth / aliases / list / complexity analysis"]
-    F --> G{"Trong policy budget?"}
-    G -- "Không" --> X["Reject có mã lỗi ổn định"]
-    G -- "Có" --> H["Authorize operation/object/field"]
-    H --> I["Execute resolvers với DB/CPU/time quotas"]
+    F --> G{"Within policy budget?"}
+    G -- "No" --> X["Reject with stable error code"]
+    G -- "Yes" --> H["Authorize operation/object/field"]
+    H --> I["Execute resolvers with DB/CPU/time quotas"]
     I --> J["Limit result + serialize output"]
     J --> K["Telemetry + audit"]
 ```
 
-Đường triển khai thực tế có thể thực hiện một số bước validation/authorization song song hoặc vào thời điểm khác. Nhưng cần bảo đảm:
+Real implementations may execute some validation or authorization steps in parallel or at different stages. Still, ensure:
 
-- **Không chạy resolver có side effect** trước khi quyết định operation có được phép thực thi hay không.
-- Complexity calculation dùng **schema + AST + giá trị arguments/variables đã được chuẩn hóa đúng GraphQL semantics**.
-- HTTP body limit và parser/validation safeguards xuất hiện **trước bước analysis có thể tốn tài nguyên**.
-- Query complexity guard **không thay** resolver-level authorization và kiểm soát chi phí trong database/upstream.
+- **No side-effecting resolver runs** before deciding whether the operation is allowed to execute.
+- Complexity calculation uses **schema + AST + argument/variable values normalized per GraphQL semantics**.
+- HTTP body limits and parser/validation safeguards run **before resource-intensive analysis**.
+- Query complexity guards **never replace** resolver-level authorization and database/upstream cost controls.
 
-Không cho client tự cung cấp `estimatedCost` rồi tin giá trị đó. Score do **server** tính bằng policy có quyền kiểm soát.
+Never let the client supply `estimatedCost` and trust it. Scores are computed by the **server** under authoritative policy.
 
-## 3. Threat model: ai điều khiển chi phí?
+## 3. Threat Model: Who Controls Cost?
 
-Một client thông thường có thể chọn:
+A normal client can choose:
 
-- **Fields:** tên các field được schema công khai.
-- **Selection nesting:** quan hệ lồng nhau.
-- **Aliases:** gọi field dưới nhiều response keys.
-- **Fragments:** tái sử dụng tập selections; có thể được spread nhiều lần.
-- **Arguments/variables:** pagination limits, sort, filters, search terms.
-- **Operation choice:** operation name khi document chứa nhiều operations.
-- **Transport behavior:** số request đồng thời, retry, HTTP batching nếu server hỗ trợ.
-- **Subscriptions:** số active subscriptions, event frequency, fan-out.
+- **Fields:** names of fields exposed by the schema.
+- **Selection nesting:** nested relationships.
+- **Aliases:** invoking a field under multiple response keys.
+- **Fragments:** reusing selection sets, potentially spread many times.
+- **Arguments/variables:** pagination limits, sorts, filters, search terms.
+- **Operation choice:** `operationName` when the document defines multiple operations.
+- **Transport behavior:** concurrent requests, retries, HTTP batching if supported.
+- **Subscriptions:** active subscription count, event frequency, fan-out.
 
-Kẻ tấn công không cần truy cập field “bị cấm” để làm tăng tải; họ có thể chỉ chọn các field công khai nhưng **đắt tiền**. Một query có ít field mà resolver gọi service phân tích dữ liệu trên toàn tổ chức có thể đắt hơn query nhiều scalar fields đơn giản.
+Attackers do not need to access "forbidden" fields to spike load; they can simply pick public yet **expensive** fields. A query with just a few fields whose resolver triggers an org-wide analytics service can cost far more than one with many simple scalar fields.
 
-Nguồn không tin cậy còn có thể là **query template lưu trong database**, dashboard do tenant admin cấu hình, API gateway, automation, test runner hoặc một service downstream. Việc một operation được lưu thành persisted query không tự chứng minh nó còn phù hợp chi phí trong schema/deployment hiện tại.
+Untrusted sources can also include **query templates saved in a database**, dashboards configured by a tenant admin, API gateways, automations, test runners, or downstream services. The fact that an operation was saved as a persisted query does not prove its cost still fits the current schema and deployment.
 
-### Tác động thường gặp
+### Common impacts
 
-| Tác động | Biểu hiện |
+| Impact | Manifestation |
 | --- | --- |
-| CPU exhaustion | Parse/validate/query planning hoặc resolver xử lý quá nhiều |
-| Database overload | N+1 queries, scan, join, count/sort nặng |
-| Memory exhaustion | Materialize lists/large object graphs, buffer response |
-| Network amplification | Resolver gọi nhiều upstream services |
-| Cache stampede | Một query ép cache miss hàng loạt |
-| Latency tăng | Các request hợp lệ bị nghẽn |
-| Cross-tenant resource abuse | Một tenant chiếm quota shared service |
-| Cost explosion | Chi phí DB, search, third-party APIs, egress |
-| Partial-result risk | Timeout/error khiến client hoặc retry tiếp tục gây tải |
+| CPU exhaustion | Parsing, validating, query planning, or heavy resolver processing |
+| Database overload | N+1 queries, full scans, heavy joins, counts/sorts |
+| Memory exhaustion | Materializing large lists/object graphs, response buffering |
+| Network amplification | Resolvers fanning out to many upstream services |
+| Cache stampede | One query forcing mass cache misses |
+| Increased latency | Legitimate requests stalled |
+| Cross-tenant resource abuse | One tenant exhausting shared service quotas |
+| Cost explosion | DB, search, third-party API, and egress bills |
+| Partial-result risk | Timeouts/errors causing clients or retries to amplify load |
 
-**Không đoán rằng query sâu nhất là nguy hiểm nhất**. Điều quan trọng là công việc thực tế do schema và resolvers tạo ra.
+**Never assume the deepest query is the riskiest.** What matters is the actual work generated by the schema and resolvers.
 
-## 4. Depth: độ sâu lựa chọn quan hệ
+## 4. Depth: Relationship Selection Nesting
 
-Một GraphQL schema có thể cho phép điều hướng quan hệ ngược:
+A GraphQL schema can allow bidirectional relationship traversal:
 
 ```graphql
 type User {
@@ -132,7 +132,7 @@ type UserConnection {
 }
 ```
 
-Truy vấn lồng:
+Nested query:
 
 ```graphql
 query NestedFriends {
@@ -154,18 +154,18 @@ query NestedFriends {
 }
 ```
 
-Dù chỉ vài cấp, số bản ghi tiềm năng trong mô hình fan-out có thể là 10 × 10 × 10 = **1.000 user node visits**, chưa tính trùng lặp, DB caching và field weights. Nếu tăng một cấp, tiềm năng thành 10.000.
+Even across just a few levels, potential records in a fan-out model reach 10 × 10 × 10 = **1,000 user node visits**, before counting duplicates, DB caching, and field weights. Adding one more level raises the potential to 10,000.
 
-**Depth limit** là phòng vệ hữu ích: không cho operation vượt số cấp selection được phép. Nhưng có hai lưu ý:
+A **depth limit** is a useful defense: preventing operations from exceeding an allowed selection depth. Keep two caveats in mind:
 
-1. Depth thấp không bảo đảm **breadth** nhỏ. Một query sâu một cấp với hàng nghìn aliases cũng có thể tốn tài nguyên.
-2. Không nên áp số depth cứng mà bỏ qua schema semantics: wrapper như `edges`, `node`, `pageInfo` có thể làm tăng độ sâu cấu trúc nhưng chi phí thực khác nhau.
+1. Low depth does not guarantee small **breadth**. A one-level query with thousands of aliases can still exhaust resources.
+2. Never apply a rigid depth number while ignoring schema semantics: wrappers like `edges`, `node`, and `pageInfo` increase structural depth while actual cost differs.
 
-Một cách là định nghĩa **selection depth** và **entity relationship depth** riêng. Đừng dùng cùng một số cho tất cả schema nếu các wrappers có nhiều tầng.
+One approach is defining **selection depth** and **entity relationship depth** separately. Avoid reusing one number across all schemas if wrappers add multiple structural layers.
 
-## 5. Breadth và aliases: độ rộng gây khuếch đại chi phí
+## 5. Breadth and Aliases: Width Amplifies Cost
 
-Aliases cho client chọn **response key** tùy ý:
+Aliases let clients choose arbitrary **response keys**:
 
 ```graphql
 query ManyVariants {
@@ -175,20 +175,20 @@ query ManyVariants {
 }
 ```
 
-Đây là cú pháp hợp lệ. Nếu client tạo hàng trăm hoặc hàng nghìn aliases trên một resolver đắt tiền, query chỉ sâu hai cấp nhưng có thể kích hoạt rất nhiều field resolutions.
+This is valid syntax. If a client generates hundreds or thousands of aliases on an expensive resolver, a two-level query can trigger vast numbers of field resolutions.
 
-Một phép đếm complexity cần:
+A complexity counter must:
 
-- Xét **field occurrences được thực thi** sau khi xử lý fragments và directives.
-- Phân biệt các aliases có **response keys/arguments khác nhau**; đừng giả định chỉ cần đếm tên field duy nhất.
-- Không nhân vô hạn cùng một field chỉ vì nó xuất hiện qua nhiều fragment paths nếu GraphQL execution sẽ **merge fields** theo response key; cần mô hình khớp actual execution semantics.
-- Áp **max aliases**, max selected fields, max AST nodes và max complexity để chống abuse ở cả validation lẫn execution.
+- Account for **executed field occurrences** after resolving fragments and directives.
+- Distinguish aliases with **different response keys/arguments**; never assume counting unique field names suffices.
+- Avoid infinitely multiplying the same field merely because it appears via multiple fragment paths if GraphQL execution will **merge fields** by response key; match actual execution semantics.
+- Enforce **max aliases**, max selected fields, max AST nodes, and max complexity to block abuse at both validation and execution.
 
-**Lưu ý:** GraphQL spec có quy tắc field collection/merging. Một complexity estimator chỉ làm `sum(raw AST field nodes)` có thể overcount, và một estimator chỉ làm `count(uniqueFieldNames)` có thể undercount nghiêm trọng.
+**Note:** The GraphQL spec defines field collection/merging rules. A naive estimator computing `sum(raw AST field nodes)` can overcount, while one computing `count(uniqueFieldNames)` can severely undercount.
 
-## 6. Fragments: tái sử dụng selection không tự tạo chi phí bằng không
+## 6. Fragments: Reusing Selections Is Not Free
 
-GraphQL cho phép định nghĩa fragment:
+GraphQL allows fragment definitions:
 
 ```graphql
 fragment ProductCore on Product {
@@ -206,23 +206,23 @@ query ListProducts {
 }
 ```
 
-Fragment giúp viết query gọn, nhưng complexity estimator phải **mở rộng/đánh giá spreads** theo schema và context.
+Fragments keep queries concise, yet a complexity estimator must **expand/evaluate spreads** according to schema and context.
 
-Các tình huống cần tính đến:
+Cases to handle:
 
-- Fragment được spread ở nhiều nhánh hoặc dưới nhiều field khác nhau.
-- Inline fragments theo interfaces/unions.
-- Alias nằm trong fragment.
-- Fragment spread có thể được bỏ qua bởi directives.
-- Fragment definitions không được sử dụng **không** được coi là chi phí thực thi.
-- Recursive fragment cycles phải bị **schema validation** từ chối theo quy tắc GraphQL; complexity analyzer vẫn cần traversal bounds để không tự lặp vô hạn nếu implementation bỏ qua validation.
-- Một fragment dùng lại ở nhiều **execution contexts khác nhau** có thể làm tăng cost; deduplicate toàn cục chỉ theo fragment name là sai.
+- Fragments spread across multiple branches or under different parent fields.
+- Inline fragments for interfaces and unions.
+- Aliases inside fragments.
+- Fragment spreads potentially skipped by directives.
+- Unused fragment definitions **do not** add execution cost.
+- Recursive fragment cycles must be rejected by **schema validation** per GraphQL rules; complexity analyzers still need traversal bounds to avoid infinite loops if invoked without validation.
+- A fragment reused across **different execution contexts** increases cost; globally deduplicating by fragment name alone is wrong.
 
-Đừng xem chi phí bằng số dòng: một fragment ngắn dưới một list multiplier 1.000 có thể nặng hơn nhiều field scalar ở root.
+Do not judge cost by line count: a short fragment under a 1,000× list multiplier costs far more than many root scalar fields.
 
-## 7. GraphQL validation, operation selection và limits
+## 7. GraphQL Validation, Operation Selection, and Limits
 
-Một GraphQL document có thể chứa nhiều operation definitions:
+A GraphQL document can contain multiple operation definitions:
 
 ```graphql
 query Small {
@@ -236,20 +236,20 @@ query Large {
 }
 ```
 
-Nếu document chứa nhiều operations, client thường phải chọn một operation bằng `operationName`. **Không có nghĩa GraphQL execution tự động chạy tất cả operations trong document đó.**
+When a document contains multiple operations, the client usually picks one via `operationName`. **GraphQL execution does not automatically run every operation in the document.**
 
-Complexity policy cần có hai lớp:
+Complexity policy needs two layers:
 
-1. **Parse/validation workload budget** cho **toàn bộ document**: max document bytes, AST nodes, definition/fragment count, aliases, parse/validate time. Một document chứa rất nhiều definitions chưa được chọn vẫn tiêu tốn tài nguyên khi parse/validate.
-2. **Execution complexity budget** cho **operation được chọn**, có xét các fragment/variables liên quan.
+1. **Parse/validation workload budget** for the **entire document**: max document bytes, AST nodes, definition/fragment counts, aliases, and parse/validate time. A document packed with unselected definitions still consumes CPU/memory during parsing and validation.
+2. **Execution complexity budget** for the **selected operation**, accounting for relevant fragments and variables.
 
-Không đánh đồng **một GraphQL document chứa nhiều operations** với **HTTP batching**. Một số framework có extension cho phép HTTP body là mảng GraphQL requests; đó là transport feature riêng, có thể làm tổng chi phí tăng theo số operations được gửi trong cùng HTTP request.
+Do not conflate **a GraphQL document containing multiple operations** with **HTTP batching**. Some frameworks support an extension where the HTTP body is an array of GraphQL requests; that is a separate transport feature that multiplies total cost by the number of operations packed into one HTTP request.
 
-Nếu dùng batching, áp cả **max operations per batch** và **sum of complexity scores**, không cho mỗi operation riêng lẻ dưới ngưỡng nhưng batch chứa hàng trăm operations.
+When batching is enabled, enforce both **max operations per batch** and **sum of complexity scores**, rather than letting every individual operation sit below the threshold while a single batch submits hundreds of operations.
 
-## 8. Pagination: ranh giới quan trọng nhất của list cardinality
+## 8. Pagination: The Most Critical Boundary of List Cardinality
 
-Schema có danh sách không giới hạn rất khó kiểm soát:
+Schemas with unbounded lists are very hard to control:
 
 ```graphql
 type Query {
@@ -257,9 +257,9 @@ type Query {
 }
 ```
 
-Nếu `users` trả tất cả người dùng trong database, client chỉ cần một field để tạo response khổng lồ.
+If `users` returns every user in the database, a single field creates an enormous response.
 
-Cải thiện contract bằng pagination:
+Improve the contract with pagination:
 
 ```graphql
 type Query {
@@ -277,20 +277,20 @@ type PageInfo {
 }
 ```
 
-Server-side policy ví dụ:
+Example server-side policy:
 
-- `first` chỉ được phép từ 1 đến 100; default 20.
-- Không tin client gửi `first: 1000000`.
-- Không cho client dùng `first: null` để bỏ giới hạn nếu field chấp nhận nullable.
-- Ràng buộc cursor, sort, filters, index và authorized scope.
-- Nếu dùng offset pagination, giới hạn **offset** hoặc chuyển sang cursor/keyset khi cần.
-- Định nghĩa chi phí riêng cho `totalCount` nếu cần scan/count đắt.
+- `first` allowed only from 1 to 100; default 20.
+- Never trust clients sending `first: 1000000`.
+- Do not let clients pass `first: null` to bypass limits when the field is nullable.
+- Constrain cursors, sorts, filters, indexes, and authorized scope.
+- When using offset pagination, cap **offset** or migrate to cursor/keyset pagination when needed.
+- Assign a dedicated cost to `totalCount` if counting requires expensive scans.
 
-Một list không có `first` vẫn cần **server-defined cardinality bound** rõ ràng. Không tự giả định giá trị mặc định của GraphQL argument luôn bảo đảm resolver thực sự áp giới hạn đó.
+Even a list without `first` needs an explicit **server-defined cardinality bound**. Never assume a GraphQL argument default alone guarantees the resolver actually enforces that limit.
 
-## 9. Scalar fields và expensive resolvers không có cùng chi phí
+## 9. Scalar Fields and Expensive Resolvers Do Not Cost the Same
 
-Hai field cùng là `String` có thể có chi phí rất khác:
+Two `String` fields can have vastly different costs:
 
 ```graphql
 type Report {
@@ -301,29 +301,29 @@ type Report {
 }
 ```
 
-- `id` có thể chỉ đọc thuộc tính từ object đã tải.
-- `title` có thể đọc một cột trong database.
-- `calculatedForecast` có thể gọi pipeline tính toán nặng.
-- `auditSummary` có thể chạy truy vấn tổng hợp, search service hoặc nhiều HTTP calls.
+- `id` may simply read a property from an already-loaded object.
+- `title` may read a single database column.
+- `calculatedForecast` may invoke a heavy compute pipeline.
+- `auditSummary` may run aggregation queries, search services, or multiple HTTP calls.
 
-Một complexity estimator **đếm mỗi field = 1** chỉ là điểm xuất phát. Với schema lớn, cần **field weights** phản ánh công việc dự kiến:
+A complexity estimator **counting every field = 1** is only a starting point. Large schemas need **field weights** reflecting expected work:
 
-| Field ví dụ | Cost weight minh họa | Vì sao? |
+| Example field | Illustrative weight | Why? |
 | --- | ---: | --- |
-| `User.id` | 1 | Đã nằm trong object |
-| `User.name` | 1 | Thuộc tính đơn giản |
-| `Query.users` | 2 + list multiplier | Truy vấn DB/pagination |
-| `User.orders` | 4 + list multiplier | Query danh sách có scope |
-| `Report.calculatedForecast` | 50 | Tính toán nặng |
-| `Report.auditSummary` | 100 | Aggregation/upstream calls |
+| `User.id` | 1 | Already in loaded object |
+| `User.name` | 1 | Simple attribute |
+| `Query.users` | 2 + list multiplier | DB query/pagination |
+| `User.orders` | 4 + list multiplier | Scoped list query |
+| `Report.calculatedForecast` | 50 | Heavy computation |
+| `Report.auditSummary` | 100 | Aggregations/upstream calls |
 
-Các số trên **chỉ minh họa**, không phải chuẩn phổ quát. Phải calibrate bằng instrumentation, DB query plans, latency và payload sizes.
+These numbers are **illustrative only**, not universal standards. Calibrate via instrumentation, DB query plans, latency, and payload sizes.
 
-Không để client sửa `@cost` metadata, plugin configuration hoặc weight map để tự hạ score. **Complexity policy thuộc quyền server.**
+Never let clients tamper with `@cost` metadata, plugin configs, or weight maps to lower their score. **Complexity policy is server-owned.**
 
-## 10. List multiplier: tại sao một field ngắn có thể có chi phí lớn?
+## 10. List Multipliers: Why a Short Query Can Have Huge Cost
 
-Xét một operation với ba danh sách lồng nhau:
+Consider an operation with three nested lists:
 
 ```graphql
 query ActivityFeed(
@@ -349,39 +349,39 @@ query ActivityFeed(
 }
 ```
 
-Nếu `u = 20`, `p = 10` và `c = 5`, giới hạn lý thuyết gồm:
+With `u = 20`, `p = 10`, and `c = 5`, theoretical bounds include:
 
-- Tối đa **20 users**.
-- Tối đa **20 × 10 = 200 posts**.
-- Tối đa **20 × 10 × 5 = 1.000 comments**.
+- Up to **20 users**.
+- Up to **20 × 10 = 200 posts**.
+- Up to **20 × 10 × 5 = 1,000 comments**.
 
-Ngay cả khi chỉ tính ba loại node được trả, tổng tối đa là **20 + 200 + 1.000 = 1.220 node instances**. Chưa tính connection wrappers, scalar resolutions, DB queries hoặc các field khác.
+Even counting only the three returned node types, the maximum total is **20 + 200 + 1,000 = 1,220 node instances**—before connection wrappers, scalar resolutions, DB queries, or other fields.
 
-Một phép đếm **ba list fields** hoặc **một query 15 dòng** không thể mô tả fan-out này.
+Counting **"three list fields"** or **"a 15-line query"** cannot capture this fan-out.
 
-**Nhưng con số tối đa không phải workload thực tế chắc chắn.** Dữ liệu có thể ít hơn; một DB join tốt có thể lấy nhiều dòng với ít round trips; một resolver viết kém có thể gọi DB 1.000 lần. Để admission control, **conservative upper bounds** thường hữu ích hơn ước tính trung bình, nhưng cũng cần điều chỉnh để không chặn quá nhiều truy vấn hợp lệ.
+**However, the theoretical maximum is not guaranteed real workload.** Actual data may be sparse; a good DB join can fetch rows in few round trips; a poorly written resolver can hit the DB 1,000 times. For admission control, **conservative upper bounds** are generally safer than average estimates, while still tuned to avoid blocking too many legitimate queries.
 
-## 11. Mô hình complexity với weights và multipliers
+## 11. Complexity Model with Weights and Multipliers
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 C(\mathrm{selection}, M) = \sum_{\mathrm{field}\ f}
 M \cdot w(f) + C(\mathrm{children}(f), M \cdot m(f))
 \]
 
-Trong đó:
+Where:
 
-- \(M\) là **số parent instances ước lượng** tại selection hiện tại.
-- \(w(f)\) là **cost weight** cho resolve field \(f\).
-- \(m(f)\) là **list multiplier**, bằng 1 cho non-list và bằng **max item count theo policy** cho list.
-- `children` là selections con với multipliers đã truyền tiếp.
+- \(M\) is the **estimated number of parent instances** at the current selection.
+- \(w(f)\) is the **cost weight** for resolving field \(f\).
+- \(m(f)\) is the **list multiplier**, equal to 1 for non-lists and the **policy max item count** for lists.
+- `children` are child selections with propagated multipliers.
 
-Đây là một **khung mô hình**, không phải thuật toán GraphQL spec. Một triển khai thực tế phải xử lý field merging, fragments, conditional type selections, variables, directives, aliases, nullability và runtime resolver contracts.
+This is a **conceptual framework**, not a GraphQL spec algorithm. A real implementation must handle field merging, fragments, conditional type selections, variables, directives, aliases, nullability, and runtime resolver contracts.
 
-### Một ví dụ có số rõ ràng
+### Concrete numeric example
 
-Dùng các weight minh họa:
+Using illustrative weights:
 
 ```text
 Query.users             = 2
@@ -396,7 +396,7 @@ max posts/user = 10
 max comments/post = 5
 ```
 
-Một **ước lượng đơn giản** (chưa cộng wrapper nodes) cho query ở mục 10:
+A **simplified estimate** (excluding wrapper nodes) for the query in Section 10:
 
 ```text
 users field:       2                    =     2
@@ -409,17 +409,17 @@ Comment.id:       20 × 10 × 5 × 1       = 1,000
 Total estimated cost                        2,082
 ```
 
-Nếu policy budget là 1.000, operation bị từ chối **trước resolver execution**, hoặc client phải giảm `first` ở một/tất cả các cấp.
+If the policy budget is 1,000, the operation is rejected **before resolver execution**, or the client must reduce `first` at one or more levels.
 
-Điểm quan trọng không phải số 2.082, mà là cơ chế **nhân fan-out của mỗi list với số parent hiện tại**. Một field mới dưới `comments` có thể tăng chi phí thêm **1.000 × weight**.
+The key takeaway is not the number 2,082, but the mechanism of **multiplying each list's fan-out by its current parent count**. One new field under `comments` can add **1,000 × weight** to the cost.
 
-### Bẫy phép tính
+### Calculation pitfalls
 
-Không chỉ cộng cost field đơn thuần mà bỏ nhân list. Cũng không luôn nhân mọi field con với max toàn cục nếu schema sử dụng **một batch resolver** có chi phí cố định hay conditional union. Model nên có khả năng khai báo **list size estimates và resolver-specific weights**, kiểm thử dựa trên actual work.
+Never sum flat field costs while ignoring list multiplication. Conversely, do not blindly multiply every child field by a global maximum if the schema uses a **batched resolver** with fixed overhead or conditional unions. The model should support **list size estimates and resolver-specific weights**, validated against actual work.
 
-## 12. Variables: không thể tính đúng chỉ nhìn text của query
+## 12. Variables: You Cannot Compute Cost Correctly from Query Text Alone
 
-Hai HTTP requests có thể gửi cùng một query document:
+Two HTTP requests can submit the exact same query document:
 
 ```graphql
 query ListUsers($first: Int = 20) {
@@ -429,34 +429,34 @@ query ListUsers($first: Int = 20) {
 }
 ```
 
-Nhưng khác `variables`:
+Yet carry different `variables`:
 
 ```json
 { "first": 5 }
 ```
 
-và:
+and:
 
 ```json
 { "first": 100 }
 ```
 
-Cost phải tính theo **giá trị có hiệu lực** của argument, có xét:
+Cost must be computed from the **effective argument value**, accounting for:
 
-- Variable definition và default value.
-- Explicit null so với missing variable.
-- Argument default trên field definition khi có.
-- Type coercion của GraphQL (ví dụ Int không chấp nhận chuỗi tùy ý).
-- Server-enforced max page size, không chỉ client `first`.
-- Variables được dùng trong fragments/directives.
+- Variable definitions and default values.
+- Explicit `null` versus missing variables.
+- Field argument defaults when present.
+- GraphQL type coercion (e.g., `Int` rejects arbitrary strings).
+- Server-enforced max page sizes, not just client `first`.
+- Variables referenced in fragments and directives.
 
-**Không tin số `first` trong raw JSON mà chưa qua GraphQL coercion và policy.** Nếu value ngoài phạm vi, từ chối; không “bỏ qua cost của nhánh đó” vì parse lỗi.
+**Never trust `first` directly from raw JSON prior to GraphQL coercion and policy checks.** If a value is out of range, reject the request rather than "skipping that branch's cost" on parse failure.
 
-Nếu estimator chưa biết chính xác list length do phép lọc runtime, dùng **upper bound bảo thủ** được xác định bởi resolver contract. Không cho empty/undefined/default argument làm list multiplier bằng 0 trừ khi resolver chắc chắn không trả phần tử nào.
+If an estimator cannot know exact list length due to runtime filtering, use a **conservative upper bound** defined by the resolver contract. Never let empty, undefined, or default arguments set a list multiplier to 0 unless the resolver guarantees zero returned items.
 
-## 13. Fragments, interfaces, unions và type conditions
+## 13. Fragments, Interfaces, Unions, and Type Conditions
 
-GraphQL cho phép truy vấn các type trừu tượng:
+GraphQL supports querying abstract types:
 
 ```graphql
 query Search {
@@ -474,20 +474,20 @@ query Search {
 }
 ```
 
-Một runtime object chỉ thuộc một concrete type. Nếu estimator **cộng hết tất cả inline fragments** như thể cùng chạy trên từng object, có thể overcount. Nếu estimator **bỏ qua fragments**, có thể undercount.
+A runtime object belongs to only one concrete type. If an estimator **sums all inline fragments** as if every object ran all of them, it may overcount. If it **ignores fragments**, it undercounts.
 
-Một số chiến lược:
+Common strategies:
 
-1. **Conservative max** theo concrete type: chọn nhánh có chi phí lớn nhất có thể xảy ra.
-2. **Type-aware complexity**: tính theo possible types và số lượng phần tử tối đa từng loại khi business có ràng buộc.
-3. **Weighted estimate**: trung bình theo distribution đã đo, nhưng luôn kết hợp hard runtime budget nếu dùng để admission.
-4. **Custom resolver cost model** cho các field trả union có các đường xử lý khác nhau.
+1. **Conservative max** over concrete types: pick the costliest possible branch.
+2. **Type-aware complexity**: compute across possible types and per-type maximum counts when business constraints exist.
+3. **Weighted estimate**: average by measured distributions, always backed by hard runtime budgets for admission.
+4. **Custom resolver cost models** for union-returning fields with diverging execution paths.
 
-Không được coi type condition tùy ý như một phương pháp bypass cost. Fragment spread và inline fragment phải được xử lý theo **GraphQL validation semantics**, kiểm tra fragment cycles và field merging.
+Arbitrary type conditions must never bypass cost checks. Fragment spreads and inline fragments must follow **GraphQL validation semantics**, checking fragment cycles and field merging.
 
-## 14. Directives: @skip, @include và các trường hợp mở rộng
+## 14. Directives: `@skip`, `@include`, and Extended Cases
 
-GraphQL có directives chuẩn như `@skip(if: Boolean!)` và `@include(if: Boolean!)`:
+GraphQL has standard directives `@skip(if: Boolean!)` and `@include(if: Boolean!)`:
 
 ```graphql
 query UserDetails($includeOrders: Boolean!) {
@@ -500,20 +500,20 @@ query UserDetails($includeOrders: Boolean!) {
 }
 ```
 
-Một estimator có thể loại bỏ chi phí `orders` **chỉ khi biết chắc directive có hiệu lực false theo variables đã coercion**. Nếu không chắc, dùng ước lượng **worst-case**.
+An estimator may omit the cost of `orders` **only when it knows with certainty the directive evaluates to false from coerced variables**. Otherwise, use the **worst-case** estimate.
 
-Những trường hợp thêm:
+Additional cases:
 
-- Custom directives có thể tạo I/O/caching/transformations khác.
-- `@defer` hoặc `@stream` nếu server/runtime hỗ trợ incremental delivery có thể **phân phối công việc theo nhiều phần**, nhưng không tự giảm tổng số entities được resolve.
-- Subscription directives và plugin behavior có thể tác động tổng chi phí theo thời gian.
-- Directive definitions riêng của server có thể thay meaning của field; cost analyzer phải biết chúng.
+- Custom directives may introduce extra I/O, caching, or transformations.
+- `@defer` or `@stream`, if supported by the server/runtime for incremental delivery, **split work across chunks**, without automatically reducing total resolved entities.
+- Subscription directives and plugin behaviors can affect cumulative cost over time.
+- Server-specific directive definitions can alter field semantics; the cost analyzer must understand them.
 
-**Không mặc định mọi GraphQL server đều hỗ trợ `@defer`/`@stream` hoặc giống nhau về semantics**; đây là tính năng phụ thuộc phiên bản/triển khai và policy.
+**Never assume every GraphQL server supports `@defer`/`@stream` or shares identical semantics**; this depends on implementation, version, and policy.
 
-## 15. Aliases, field merging và anti-under-count
+## 15. Aliases, Field Merging, and Anti-Undercounting
 
-Xét:
+Consider:
 
 ```graphql
 query DuplicateLookups {
@@ -523,18 +523,18 @@ query DuplicateLookups {
 }
 ```
 
-Mỗi alias là một **response key** khác; resolver có thể chạy riêng cho mỗi lookup.
+Each alias is a distinct **response key**; the resolver can execute separately for each lookup.
 
-Estimator sai:
+Wrong estimator:
 
 ```text
 Unique root field names = { product }
 => cost = 1
 ```
 
-Estimator đúng hơn: cần tính **ba field executions** (hoặc mô hình batching tương ứng) cùng các selection children.
+More accurate estimator: must count **three field executions** (or matching batching behavior) along with their child selections.
 
-Ngược lại:
+Conversely:
 
 ```graphql
 query MergeSameField {
@@ -543,45 +543,45 @@ query MergeSameField {
 }
 ```
 
-GraphQL có quy tắc field collection/merging theo response key, arguments và type compatibility. Một estimator xử lý field nodes sau hợp nhất có thể tránh double-count resolver `product` trong một trường hợp tương đương, dù cả hai AST selections cùng xuất hiện. **Không tự viết một AST walker bỏ qua merging rồi gọi nó là cost model chính xác.**
+GraphQL defines field collection/merging rules based on response keys, arguments, and type compatibility. An estimator inspecting merged field nodes can avoid double-counting the `product` resolver in equivalent cases even though two AST selections appear. **Never write a custom AST walker that ignores merging and treat it as an exact cost model.**
 
-Với hệ thống production, ưu tiên công cụ cost analysis hiểu schema, fragments, response keys, variables và executable selections; bổ sung **regression tests đối chiếu actual resolver calls**.
+For production systems, prefer cost-analysis tooling that understands schema, fragments, response keys, variables, and executable selections; add **regression tests comparing against actual resolver calls**.
 
-## 16. Introspection có phải nguồn complexity duy nhất?
+## 16. Is Introspection the Only Source of Complexity?
 
-GraphQL introspection cho phép client khám phá schema nếu server bật chức năng đó. Schema lớn có thể khiến introspection query tạo response đáng kể.
+GraphQL introspection lets clients explore the schema when enabled by the server. Large schemas can cause introspection queries to return sizable responses.
 
-Tuy vậy:
+Even so:
 
-- **Tắt introspection không tự ngăn** nested lists, aliases, expensive resolvers hay N+1.
-- Một client có schema từ tài liệu, source map hoặc công cụ đã được cấp quyền vẫn có thể gửi query phức tạp.
-- Introspection có thể cần cho developer tooling và hệ sinh thái API.
-- Query complexity policy nên áp cả introspection operations theo use case; có thể có giới hạn hoặc allowance riêng cho tooling đã xác thực.
+- **Disabling introspection does not prevent** nested lists, aliases, expensive resolvers, or N+1 queries.
+- Clients who obtained the schema from docs, source maps, or authorized tools can still craft complex queries.
+- Introspection may be needed for developer tooling and API ecosystems.
+- Query complexity policies should cover introspection operations per use case, optionally with dedicated limits or allowances for authenticated tooling.
 
-Phân biệt **schema discoverability** với **query cost admission**. Không xem việc “ẩn schema” là thay cho giới hạn nguồn lực và authorization.
+Distinguish **schema discoverability** from **query cost admission**. Never treat "hiding the schema" as a replacement for resource limits and authorization.
 
-## 17. GraphQL document size, validation cost và parsing DoS
+## 17. GraphQL Document Size, Validation Cost, and Parsing DoS
 
-Một query ngắn với chi phí execution lớn là một rủi ro; một **document cực dài/nhân bản nhiều definitions** gây chi phí ở parser/validator lại là rủi ro khác.
+A short query with high execution cost is one risk; an **enormous document or one duplicating many definitions** that exhausts the parser/validator is another risk.
 
-Áp các hard limits **trước execution**:
+Enforce hard limits **before execution**:
 
-- HTTP body size và Content-Type contract.
+- HTTP body size and Content-Type contract.
 - Max source document bytes.
-- Max AST nodes, definitions, fragment spreads, alias count.
-- Max operation count theo policy.
-- Parse/validation CPU/time budget.
-- Max variable payload bytes, input object nesting/array sizes.
-- Rate/concurrency budgets cho parse/validate.
-- Cache/compiled query plan có giới hạn.
+- Max AST nodes, definitions, fragment spreads, and alias counts.
+- Max operation count per policy.
+- Parse/validation CPU and time budgets.
+- Max variable payload bytes, input object nesting depth, and array lengths.
+- Parse/validate rate and concurrency budgets.
+- Bounded compiled-query-plan caches.
 
-**Không đưa source document khổng lồ vào parser rồi mới kiểm tra raw length** nếu framework chưa giới hạn body ở tầng HTTP. Các gateway/proxy khác nhau có thể buffer body trước khi app đọc, nên quotas cần áp tại trusted ingress.
+**Never pass a massive document into the parser before checking raw length** if the framework lacks HTTP-layer body limits. Different gateways/proxies may buffer bodies before the app reads them, so enforce quotas at trusted ingress.
 
-Một syntax validation pass không chứng minh operation rẻ hoặc hợp quyền. Nó chỉ trả lời operation có hợp lệ theo schema/spec ở tầng đó hay không.
+Passing syntax validation does not prove an operation is cheap or authorized. It only confirms the operation obeys the schema/spec at that layer.
 
-## 18. Chặn trước khi chạy: ví dụ GraphQL.js pipeline ở mức ứng dụng
+## 18. Blocking Before Running: Application-Level GraphQL.js Pipeline Example
 
-Pseudocode TypeScript dưới đây mô tả **vị trí và thứ tự** của kiểm tra. Các hàm `coerceOperationVariables`, `estimateGraphQLCost`, `authorizeOperation` và `enforceRequestBudget` là **hàm cần triển khai/tích hợp với thư viện policy thực tế**, không phải APIs có sẵn của GraphQL.js.
+The TypeScript pseudocode below shows **placement and order** of checks. `coerceOperationVariables`, `estimateGraphQLCost`, `authorizeOperation`, and `enforceRequestBudget` are **functions to implement or integrate with a real policy library**, not built-in GraphQL.js APIs.
 
 ```typescript
 import {
@@ -593,10 +593,10 @@ async function handleGraphQL(body: {
   variables?: Record<string, unknown>;
   operationName?: string;
 }, context: RequestContext) {
-  // HTTP ingress đã phải giới hạn request bytes/concurrency.
+  // HTTP ingress must already bound request bytes and concurrency.
   if (typeof body.query !== "string" ||
       body.query.length > MAX_QUERY_CHARS) {
-    throw new GraphQLError("Query ngoài hạn mức");
+    throw new GraphQLError("Query exceeds size limit");
   }
 
   const document = parse(body.query, { maxTokens: MAX_TOKENS });
@@ -607,18 +607,18 @@ async function handleGraphQL(body: {
     document,
     body.operationName ?? undefined
   );
-  if (!operation) throw new GraphQLError("Operation không xác định");
+  if (!operation) throw new GraphQLError("Unknown operation");
 
   const variables = coerceOperationVariables(
     schema, operation, body.variables ?? {}
   );
-  // Phải reject invalid/missing variables trước cost estimate.
+  // Reject invalid/missing variables before cost estimation.
 
   const cost = estimateGraphQLCost({
     schema, document, operation, variables, fieldWeights, listPolicy,
   });
   if (cost > requestBudgetFor(context.principal)) {
-    throw new GraphQLError("Query vượt giới hạn complexity");
+    throw new GraphQLError("Query exceeds complexity limit");
   }
 
   authorizeOperation(context.principal, operation);
@@ -633,18 +633,18 @@ async function handleGraphQL(body: {
 }
 ```
 
-**Những điều không nên sao chép máy móc:**
+**Things not to copy mechanically:**
 
-1. `parse(..., { maxTokens })` chỉ có ý nghĩa nếu đang dùng phiên bản GraphQL.js hỗ trợ đúng tùy chọn đó; vẫn cần HTTP body/AST/CPU controls.
-2. `validate` và `getOperationAST` được minh họa ở các vị trí logic; integration thực tế có thể xử lý errors theo protocol khác.
-3. `authorizeOperation` trước execution **không thay** field/object authorization trong từng resolver, nhất là với dữ liệu động.
-4. `execute` không tự đảm bảo DB query timeout, HTTP upstream cancellation hay result-size cap.
-5. Một cost estimator do developer viết mà không xử lý fragment spreads, field merging, aliases, conditional types và variables có thể bị undercount.
-6. Nếu một framework tự chạy validation/execution, cần cài guard ở **hook phù hợp trước resolver**, không gọi hai execution pipelines và làm side effect lặp.
+1. `parse(..., { maxTokens })` only applies if your GraphQL.js version supports that option; HTTP body, AST, and CPU controls are still needed.
+2. `validate` and `getOperationAST` illustrate logical stages; real integrations may format errors per protocol rules.
+3. Pre-execution `authorizeOperation` **does not replace** per-resolver field/object authorization, especially for dynamic data.
+4. `execute` does not automatically guarantee DB query timeouts, upstream HTTP cancellation, or result-size caps.
+5. A hand-rolled cost estimator that misses fragment spreads, field merging, aliases, conditional types, and variables can undercount.
+6. If a framework runs validation and execution itself, install guards in the **appropriate pre-resolver hook**, rather than running two execution pipelines and duplicating side effects.
 
-## 19. Tính complexity theo contract resolver, không theo lời khai client
+## 19. Compute Complexity from Resolver Contracts, Not Client Claims
 
-Một field trả list có thể khai báo:
+A list-returning field may declare:
 
 ```graphql
 type Query {
@@ -656,15 +656,15 @@ type Query {
 }
 ```
 
-Giả sử client truyền `first: 50`. Một estimator nên dựa trên:
+Suppose the client passes `first: 50`. An estimator should rely on:
 
-- **Giá trị argument đã coercion:** `50`.
-- **Hard maximum của resolver:** ví dụ `100`, không phải giá trị client được phép tự tăng vô hạn.
-- **Policy với omitted/null/invalid:** mặc định 20, null bị từ chối nếu không được phép.
-- **Chi phí filter/sort:** count, full-text search, aggregation và join có thể là trọng số riêng.
-- **Per-parent multipliers:** một `orders` nằm dưới `users` phải được nhân với số user đã chọn.
+- **Coerced argument value:** `50`.
+- **Resolver hard maximum:** e.g., `100`, never letting clients raise bounds endlessly.
+- **Policy for omitted/null/invalid:** default 20, rejecting null if disallowed.
+- **Filter/sort cost:** counts, full-text search, aggregations, and joins may carry dedicated weights.
+- **Per-parent multipliers:** `orders` under `users` must multiply by the selected user count.
 
-Có thể định nghĩa một policy dạng dữ liệu, do server quản lý:
+You can define a server-managed data policy:
 
 ```yaml
 fields:
@@ -688,19 +688,19 @@ limits:
   maxComplexity: 1500
 ```
 
-Đây chỉ là **định dạng policy minh họa**, không phải syntax cấu hình chuẩn của GraphQL hay một thư viện cụ thể.
+This is purely an **illustrative policy format**, not standard GraphQL or library-specific config syntax.
 
-**Không để client gửi file YAML policy này**. Nếu tenant admin có quyền cấu hình một số limits, quyền đó phải được giới hạn theo phạm vi không thể tăng vượt capacity policy của nền tảng.
+**Never accept this YAML policy from clients.** If tenant admins can configure certain limits, bound those limits strictly below platform capacity policies.
 
-### Phân biệt schema annotations với security boundary
+### Distinguishing schema annotations from security boundaries
 
-Một số framework hỗ trợ custom directives/metadata để định nghĩa complexity weight. Một directive tên `@cost`, `@complexity` hoặc `@listSize` có thể là **extension riêng của framework**, không phải directive chuẩn của GraphQL specification.
+Some frameworks support custom directives/metadata to define complexity weights. Directives named `@cost`, `@complexity`, or `@listSize` are **framework-specific extensions**, not standard GraphQL spec directives.
 
-Hãy xác minh **framework có thực sự sử dụng metadata để chặn operation**, không chỉ ghi chú vào schema. Một annotation bị bỏ qua trong gateway hoặc subgraph không tạo được budget bảo vệ.
+Verify that **the framework actually enforces that metadata to block operations**, rather than treating it as passive schema comments. An ignored annotation in a gateway or subgraph provides no budget protection.
 
-## 20. Resolver fan-out và N+1: công việc thực tế có thể vượt score
+## 20. Resolver Fan-Out and N+1: Actual Work Can Exceed the Score
 
-Query complexity score 500 không đồng nghĩa đúng 500 DB queries. Một resolver kiểu:
+A query complexity score of 500 does not equal 500 DB queries. A resolver like:
 
 ```typescript
 const resolvers = {
@@ -715,36 +715,36 @@ const resolvers = {
 };
 ```
 
-khi được gọi cho 100 user có thể thực hiện **100 database queries riêng biệt**, ngay cả khi field `orders` là hợp lệ và có pagination.
+invoked for 100 users runs **100 separate database queries**, even though `orders` is valid and paginated.
 
-Đây là **N+1 query problem**: một root query tải N objects, rồi child resolvers gọi data source riêng cho từng object.
+This is the **N+1 query problem**: a root query loads N objects, and child resolvers query the data source separately for each object.
 
-Biện pháp:
+Mitigations:
 
-1. Dùng **DataLoader/batching** để gộp các keys theo request.
-2. Chỉ select những cột/field cần thiết; tránh materialize toàn bộ entity.
-3. Có pagination ở root và các nested lists.
-4. Dùng tenant-scoped predicate và authorization ở data access layer.
-5. Có indexes và query timeout.
-6. Theo dõi DB query count/latency theo GraphQL operation.
-7. Không cache loader xuyên request nếu dữ liệu và quyền có thể khác nhau.
+1. Use **DataLoader/batching** to coalesce keys per request.
+2. Select only needed columns/fields; avoid materializing full entities.
+3. Paginate at both root and nested lists.
+4. Enforce tenant-scoped predicates and authorization in the data-access layer.
+5. Maintain proper indexes and query timeouts.
+6. Monitor DB query count and latency per GraphQL operation.
+7. Never share loader caches across requests when data or permissions can differ.
 
-**DataLoader không giải quyết query complexity một mình.** Một query 10.000 nested entities vẫn có thể trả hàng chục MB dữ liệu dù DB queries đã được batch.
+**DataLoader alone does not solve query complexity.** A query over 10,000 nested entities can still return tens of megabytes of data even when DB queries are batched.
 
-## 21. DataLoader: giảm round trips nhưng giữ ranh giới tenant
+## 21. DataLoader: Reducing Round Trips While Preserving Tenant Boundaries
 
-Ví dụ một DataLoader **được tạo mỗi request**:
+Example of a **per-request DataLoader**:
 
 ```typescript
 import DataLoader from "dataloader";
 
 function createUserLoader(principal: Principal, repo: UserRepository) {
   return new DataLoader<string, User | null>(async (ids) => {
-    // repo này phải áp tenant/ACL scope theo principal.
+    // This repo must enforce tenant/ACL scope for the principal.
     const rows = await repo.findUsersAuthorized(principal, [...ids]);
     const byId = new Map(rows.map((row) => [row.id, row]));
 
-    // Kết quả phải đúng thứ tự từng key do DataLoader yêu cầu.
+    // Results must match the exact key order required by DataLoader.
     return ids.map((id) => byId.get(id) ?? null);
   }, { maxBatchSize: 100 });
 }
@@ -757,20 +757,20 @@ function createGraphQLContext(principal: Principal, repo: UserRepository) {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `findUsersAuthorized` là **hàm nghiệp vụ cần triển khai**, không phải API có sẵn; nó phải truy vấn theo quyền đã xác minh.
-- Loader được tạo **theo request/principal**, không để cache của tenant A dùng cho tenant B.
-- `maxBatchSize` giới hạn keys mỗi batch, **không phải tổng số keys mỗi request**; vẫn cần tổng resolver calls/quota.
-- Batching có thể giảm round trips nhưng không giảm số rows cần đọc khi query chọn quá nhiều dữ liệu.
-- Loader dùng key `id` mà không scoping trong repository có thể gây IDOR/BOLA.
-- Không để lỗi của một batch khiến backend **fallback sang truy vấn từng key không giới hạn**.
+- `findUsersAuthorized` is a **business method you must implement**, not a built-in API; it must query strictly within verified permissions.
+- Loaders are created **per request/principal** so tenant A's cache never serves tenant B.
+- `maxBatchSize` caps keys per batch, **not total keys per request**; you still need total resolver call quotas.
+- Batching reduces round trips, not the number of rows read when queries request excessive data.
+- Loaders keyed by `id` without repository scoping can introduce IDOR/BOLA.
+- Never let a batch failure **fall back to unbounded per-key queries**.
 
-Một hệ thống có thể tính chi phí **logical data operations** trước execution và đo **actual database calls/rows** sau execution, từ đó điều chỉnh weights.
+A system can estimate **logical data operations** before execution and measure **actual database calls/rows** afterward to calibrate weights.
 
-## 22. Database execution cost: field ít nhưng query vẫn đắt
+## 22. Database Execution Cost: Few Fields Can Still Be Expensive
 
-Ví dụ:
+Example:
 
 ```graphql
 query ExpensiveSearch {
@@ -787,27 +787,27 @@ query ExpensiveSearch {
 }
 ```
 
-Query nhìn khá ngắn, nhưng có thể dẫn tới:
+This query looks brief, yet can trigger:
 
-- Full-text search trên index lớn.
-- Sorting hoặc ranking.
-- `totalCount` cần đếm nhiều rows.
-- Join theo permission, organization và trạng thái.
-- Aggregate nhiều bảng.
+- Full-text search across a large index.
+- Sorting or relevance ranking.
+- `totalCount` scanning many rows.
+- Joins across permissions, organizations, and statuses.
+- Multi-table aggregations.
 - Remote search/upstream API calls.
 
-Một cost model có thể gán **weight theo field + filter complexity** hoặc tách các loại search thành endpoints/fields có budgets riêng. Tuy nhiên, **không cho input tự định nghĩa SQL fragment hay ORDER BY expression**; resolver vẫn phải dùng query builder/parameterization và allowlist fields.
+A cost model can assign **weights by field + filter complexity** or isolate heavy searches into fields/endpoints with dedicated budgets. Never let input specify raw SQL fragments or `ORDER BY` expressions; resolvers must still use parameterized query builders and allowlisted fields.
 
-Nếu backend dịch một GraphQL filter thành SQL, hai lớp kiểm soát độc lập:
+If the backend translates a GraphQL filter into SQL, two controls remain independent:
 
-- **GraphQL complexity controls** ngăn kích thước/fan-out quá lớn.
-- **SQL injection controls** ngăn user values trở thành cú pháp SQL.
+- **GraphQL complexity controls** bound size and fan-out.
+- **SQL injection controls** stop user values from becoming SQL syntax.
 
-Một query có score thấp vẫn có thể chứa SQL injection nếu resolver nối chuỗi query không an toàn. Ngược lại, SQL đã parameterize đúng vẫn có thể quá đắt vì lack of index/range policy.
+A low-score query can still have SQL injection if a resolver builds unsafe concatenated SQL. Conversely, properly parameterized SQL can still be overly expensive without indexes or range policies.
 
-## 23. Authorization, field-level access và multi-tenancy
+## 23. Authorization, Field-Level Access, and Multi-Tenancy
 
-Một client có thể gửi query:
+A client can send:
 
 ```graphql
 query OtherOrder {
@@ -821,23 +821,23 @@ query OtherOrder {
 }
 ```
 
-Query này có thể có complexity thấp và hợp schema. Nếu principal của tenant A đọc được order tenant B, đó là **Broken Object Level Authorization**, không phải vấn đề query complexity.
+This query has low complexity and matches the schema. If a principal from tenant A reads tenant B's order, that is **Broken Object Level Authorization**, not a query complexity issue.
 
-Cần phân quyền theo:
+Enforce authorization across:
 
-1. **Principal:** user/service đã xác thực, roles/scopes phù hợp.
-2. **Tenant:** scope lấy từ authentication/authorization context, không từ `X-Tenant-Id` do client tự gửi làm bằng chứng.
-3. **Object:** order/customer/report thực sự thuộc phạm vi có quyền.
-4. **Field:** một user có thể xem `id` nhưng không xem `customer.email`.
-5. **Action:** mutation cần quyền độc lập với query.
-6. **Search result:** mỗi record/snippet trả về phải thỏa quyền.
-7. **Cache/DataLoader:** không reuse data ngoài scope.
+1. **Principal:** authenticated user/service with appropriate roles/scopes.
+2. **Tenant:** scope derived from authentication/authorization context, never trusting self-declared client `X-Tenant-Id` headers.
+3. **Object:** verifying the order/customer/report actually falls within authorized scope.
+4. **Field:** a user may view `id` but not `customer.email`.
+5. **Action:** mutations need permissions independent of queries.
+6. **Search results:** every returned record/snippet must satisfy permissions.
+7. **Caches/DataLoaders:** never reuse out-of-scope data.
 
-**Một budget cao hơn cho user trả phí không cấp quyền xem dữ liệu của người khác.** Quota và authorization là hai quyết định tách biệt.
+**A higher complexity budget for a paid tier does not grant access to someone else's data.** Quotas and authorization are separate decisions.
 
-## 24. Federation và gateway: complexity đi qua nhiều dịch vụ
+## 24. Federation and Gateways: Complexity Across Services
 
-Trong kiến trúc GraphQL federation, một operation có thể được router/gateway chia thành nhiều subgraph requests:
+In GraphQL federation, a router/gateway splits an operation into multiple subgraph requests:
 
 ```text
 Client GraphQL operation
@@ -849,28 +849,28 @@ Client GraphQL operation
   -> composition of results
 ```
 
-Một operation có vẻ chỉ chọn ít field nhưng có thể gây:
+An operation selecting seemingly few fields can trigger:
 
-- Nhiều remote calls nối tiếp.
-- Entity reference fan-out theo danh sách.
-- Nested joins giữa subgraphs.
-- Retry và circuit breaker behavior không đồng nhất.
-- Truy vấn lại cùng entity ở nhiều subgraphs.
-- Payload trung gian lớn hơn response cuối.
-- Chi phí được nhân qua federation query plan.
+- Many sequential remote calls.
+- Entity reference fan-out across lists.
+- Cross-subgraph nested joins.
+- Divergent retry and circuit-breaker behaviors.
+- Re-fetching the same entity across multiple subgraphs.
+- Intermediate payloads far larger than the final response.
+- Cost multiplied through the federation query plan.
 
-Vì vậy cần **budget ở hai lớp**:
+Therefore enforce **two-layer budgets**:
 
-- **Gateway/router:** operation depth, alias/breadth, static/estimated complexity và overall request deadline.
-- **Mỗi subgraph:** input/response limits, authorization, local resolver/DB budgets, outbound call count và cancellation.
+- **Gateway/router:** operation depth, alias/breadth, static/estimated complexity, and overall request deadline.
+- **Each subgraph:** input/response limits, authorization, local resolver/DB budgets, outbound call limits, and cancellation.
 
-Không giả định gateway từ chối operation có cost cao thì subgraph không cần limits: subgraphs có thể nhận calls từ internal services, jobs hoặc paths khác. Cũng không giả định tổng cost = tổng fields client chọn; federation planning cần model riêng cho remote edges/fan-out.
+Do not assume that because the gateway blocks high-cost operations, subgraphs need no limits: subgraphs may receive calls from internal services, jobs, or other paths. Likewise, do not assume total cost equals the sum of client-selected fields; federation planning needs models for remote edges and fan-out.
 
-**Metadata về cost giữa subgraphs phải được quản lý tập trung**, versioned và không do client tùy tiện cung cấp. Khi deployment thay schema hoặc resolver, phải chạy lại calibration/regression.
+**Cross-subgraph cost metadata must be centrally managed**, versioned, and never client-supplied. Re-run calibration and regression tests whenever deployments modify schemas or resolvers.
 
-## 25. Persisted operations và safelisting: giảm bề mặt truy vấn tùy ý
+## 25. Persisted Operations and Safelisting: Shrinking the Arbitrary Query Surface
 
-Một số hệ thống chỉ cho client gửi **operation ID/hash** đã được đăng ký thay vì document tùy ý:
+Some systems only accept registered **operation IDs/hashes** instead of arbitrary documents:
 
 ```json
 {
@@ -881,23 +881,23 @@ Một số hệ thống chỉ cho client gửi **operation ID/hash** đã đư�
 }
 ```
 
-Server tìm operation text đã review rồi thực hiện với variables đã kiểm tra. Đây là một cách hạn chế client tự tạo cấu trúc GraphQL mới.
+The server retrieves the reviewed operation text and executes it with validated variables. This prevents clients from inventing new GraphQL query shapes.
 
-Phải phân biệt:
+Distinguish clearly:
 
-| Cơ chế | Tính chất | Giới hạn |
+| Mechanism | Nature | Limitation |
 | --- | --- | --- |
-| **Persisted query cache** | Lưu query text theo hash để gửi ít bytes hơn | Nếu client được đăng ký arbitrary query, cache **không phải allowlist bảo mật** |
-| **Automatic persisted queries (APQ)** | Cơ chế hash lookup/registration theo framework | Có thể vẫn cho client gửi query tùy ý lúc cache miss |
-| **Operation safelist/registry** | Chỉ cho operation đã review/đăng ký theo quyền | Vẫn phải kiểm soát variables, list args và resolver work |
+| **Persisted query cache** | Stores query text by hash to save bandwidth | If clients can register arbitrary queries, the cache is **not a security allowlist** |
+| **Automatic persisted queries (APQ)** | Framework hash-lookup/registration flow | May allow clients to send arbitrary queries on cache miss |
+| **Operation safelist/registry** | Permits only pre-reviewed/registered operations per permissions | Still must validate variables, list args, and resolver work |
 
-Một safelisted operation với `first: $first` vẫn có thể rất đắt nếu client gửi `first=1000000`. Vì vậy **query safelisting bổ sung**, không thay pagination caps và runtime budgets.
+A safelisted operation with `first: $first` can still be hugely expensive if the client sends `first=1000000`. Thus **query safelisting complements**, rather than replaces, pagination caps and runtime budgets.
 
-Với các operation có quyền cao như export/report, có thể áp **role-specific registry**, không chỉ cho mọi authenticated user gọi bất kỳ operation ID đã đăng ký.
+For high-privilege operations like exports/reports, enforce **role-specific registries**, rather than letting every authenticated user invoke every registered operation ID.
 
-## 26. Subscriptions và incremental delivery: complexity theo thời gian
+## 26. Subscriptions and Incremental Delivery: Complexity Over Time
 
-Một GraphQL subscription có thể sống lâu và nhận nhiều sự kiện:
+A GraphQL subscription can remain open for long periods and process many events:
 
 ```graphql
 subscription WatchOrder($id: ID!) {
@@ -909,27 +909,27 @@ subscription WatchOrder($id: ID!) {
 }
 ```
 
-Một subscription đơn có thể có complexity theo event thấp, nhưng nếu có **10.000 kết nối**, event frequency cao hoặc một user subscribe hàng nghìn times, tổng công việc vẫn lớn.
+A single subscription may have low per-event complexity, yet with **10,000 connections**, high event rates, or one user subscribing thousands of times, aggregate load becomes massive.
 
-Cần kiểm soát:
+Enforce controls on:
 
 - Max active subscriptions per principal/tenant.
-- Authorization khi mở subscription và kiểm tra quyền khi event phát sinh nếu cần.
-- Event rate, fan-out, payload bytes và buffering.
-- Connection lifetime, heartbeat, idle timeout và cancellation.
-- Reconnect/backoff tránh stampede.
-- Per-event resolver cost, total cost per minute và shared infrastructure capacity.
-- Không stream dữ liệu của tenant khác qua topic/key không scoped.
+- Authorization on subscription open and per-event permission checks when needed.
+- Event rate, fan-out, payload bytes, and buffering.
+- Connection lifetime, heartbeats, idle timeouts, and cancellation.
+- Reconnect/backoff logic to avoid thundering herds.
+- Per-event resolver cost, total cost per minute, and shared infrastructure capacity.
+- Never stream another tenant's data through unscoped topics/keys.
 
-Với `@defer` hoặc `@stream` nếu triển khai hỗ trợ, tải có thể được chia thành nhiều **incremental result patches**. Nhưng nếu request được phép stream 100.000 list elements thì **tổng cost vẫn có thể lớn**; cần cap số patches, tổng bytes, thời lượng và quyền của từng phần dữ liệu.
+With `@defer` or `@stream`, if supported by your implementation, load splits into **incremental result patches**. Yet streaming 100,000 list items still incurs **large total cost**; bound patch counts, total bytes, duration, and per-chunk permissions.
 
-**Static query complexity score của một event không đủ** để đánh giá subscription lifetime cost. Phải cộng thêm khái niệm **work per unit time** và connection budgets.
+**A static complexity score for one event is insufficient** to evaluate subscription lifetime cost. Factor in **work per unit time** and connection budgets.
 
-## 27. Operation budgets, rate limiting và công bằng tài nguyên
+## 27. Operation Budgets, Rate Limiting, and Resource Fairness
 
-Một chính sách có thể phân biệt **độ phức tạp một operation** với **tổng khối lượng theo thời gian**.
+Policies can separate **single-operation complexity** from **cumulative volume over time**.
 
-Ví dụ minh họa cho một deployment:
+Illustrative deployment config:
 
 ```yaml
 request_limits:
@@ -948,45 +948,45 @@ runtime_limits:
   max_upstream_calls: 200
 ```
 
-Các con số **không phải khuyến nghị chung cho mọi API**; cần dựa trên capacity tests, workload, SLO, data volume và quyền từng loại người dùng.
+These numbers **are not universal recommendations for every API**; base yours on capacity tests, workloads, SLOs, data volumes, and user tiers.
 
-Một request complexity 1.200 dưới threshold 1.500 vẫn có thể bị từ chối nếu tenant đã sử dụng hết quota phút hoặc service đang quá tải. Ngược lại, một batch gồm 100 requests complexity 100 không thể được xem tương đương một request 100.
+A request with complexity 1,200—below a 1,500 limit—may still be rejected if the tenant exhausted its per-minute quota or the service is overloaded. Conversely, a batch of 100 complexity-100 requests cannot be treated as equivalent to a single 100-cost request.
 
-Quản lý công bằng tài nguyên:
+Fair resource management:
 
-1. Per-principal/per-tenant token bucket hoặc cost-based rate limiter.
-2. Admission control trước execution.
-3. Concurrency quotas cho operations nặng.
-4. Queue và backpressure thay vì mở vô hạn workers.
-5. Server-defined caps cho pagination/filter/search/export.
-6. Circuit breaker và timeout cho DB/upstream.
-7. Metrics về actual work để hiệu chỉnh weights.
-8. Chính sách riêng cho trusted internal jobs — nhưng vẫn có hard process budgets.
+1. Per-principal/per-tenant token buckets or cost-based rate limiters.
+2. Pre-execution admission control.
+3. Concurrency quotas for heavy operations.
+4. Bounded queues and backpressure instead of spawning unlimited workers.
+5. Server-defined caps for pagination, filtering, searching, and exports.
+6. Circuit breakers and timeouts for DB and upstreams.
+7. Actual-work metrics to refine weights.
+8. Dedicated policies for trusted internal jobs—still keeping hard process budgets.
 
-Không cho client tự khai `tenantTier`, `budget` hoặc `userRole` làm lý do tăng hạn mức.
+Never let clients self-declare `tenantTier`, `budget`, or `userRole` to raise quotas.
 
-## 28. Timeout, cancellation và bounded execution
+## 28. Timeouts, Cancellation, and Bounded Execution
 
-Complexity admission chỉ ước lượng trước khi chạy. Một query có score thấp có thể bất ngờ chậm do data skew, lock contention, upstream outage hoặc resolver bug.
+Complexity admission only estimates cost before running. A low-score query can still stall unexpectedly due to data skew, lock contention, upstream outages, or resolver bugs.
 
-Do đó cần:
+Therefore enforce:
 
-- Request deadline được truyền từ gateway qua resolvers.
-- Database statement/query timeouts phù hợp.
-- Upstream HTTP timeouts, retry budgets và circuit breakers.
-- Cancellation propagation khi client ngắt kết nối hoặc vượt deadline.
-- Bounded worker queues và concurrency.
-- Result byte limits và safe streaming/backpressure.
-- Memory quotas cho materialization, sorting và caching.
-- Limits riêng cho **mutation side effects**, không dùng retry vô hạn.
+- Request deadlines propagated from gateway through resolvers.
+- Appropriate database statement/query timeouts.
+- Upstream HTTP timeouts, retry budgets, and circuit breakers.
+- Cancellation propagation when clients disconnect or exceed deadlines.
+- Bounded worker queues and concurrency.
+- Result byte limits and safe streaming/backpressure.
+- Memory quotas for materialization, sorting, and caching.
+- Dedicated limits for **mutation side effects**, avoiding unbounded retries.
 
-**HTTP timeout không nhất thiết dừng DB query hoặc background task đang chạy.** Nếu GraphQL handler ngừng chờ nhưng DB vẫn scan, hệ thống vẫn có thể chịu tải sau khi response đã lỗi.
+**An HTTP timeout does not automatically stop an in-flight DB query or background task.** If the GraphQL handler stops waiting while the DB keeps scanning, load persists after the response errored out.
 
-**Không fail open** khi complexity analyzer gặp exception. Một fallback kiểu “không tính được chi phí → cho chạy” là nguy hiểm đối với truy vấn từ client không tin cậy; nên trả lỗi ổn định, hoặc đi qua đường hạn chế an toàn đã được thiết kế sẵn.
+**Never fail open** when the complexity analyzer throws an exception. Falling back to "could not calculate cost → allow execution" is dangerous for untrusted clients; return a stable error or route through a pre-designed strictly bounded fallback.
 
-## 29. Error handling và telemetry khi từ chối query phức tạp
+## 29. Error Handling and Telemetry When Rejecting Complex Queries
 
-Một response lỗi có thể có GraphQL `errors` theo format framework:
+An error response may contain GraphQL `errors` in the framework's format:
 
 ```json
 {
@@ -1001,9 +1001,9 @@ Một response lỗi có thể có GraphQL `errors` theo format framework:
 }
 ```
 
-HTTP status code và envelope có thể khác nhau theo GraphQL-over-HTTP implementation; điều quan trọng là client nhận một **lỗi ổn định, không tiết lộ schema internals hay dữ liệu nhạy cảm**.
+HTTP status codes and envelopes vary by GraphQL-over-HTTP implementation; what matters is returning a **stable error that leaks neither schema internals nor sensitive data**.
 
-Log/audit nên ghi:
+Audit logs should record:
 
 ```json
 {
@@ -1019,86 +1019,86 @@ Log/audit nên ghi:
 }
 ```
 
-`tenantId`, policy budget và outcome phải do server xác định. Khi không có operation ID an toàn, dùng **hash của normalized operation** hoặc approved identifier để phân nhóm; không log raw variables, tokens, PII, headers hoặc toàn bộ query text vào logging hệ thống chung.
+`tenantId`, policy budget, and outcome must be determined by the server. When no safe operation ID exists, use a **hash of the normalized operation** or an approved identifier for grouping; avoid logging raw variables, tokens, PII, headers, or full query text to general logging systems.
 
-Các metrics hữu ích:
+Useful metrics:
 
-- Requests rejected bởi body size, parser, validation, complexity.
-- Complexity score distribution theo operation/schema version/tenant tier.
-- Estimated cost so với actual DB rows/queries, CPU time, upstream calls.
-- Response bytes và serialization time.
-- N+1 hotspots theo resolver.
-- Rate of timeouts, cancellations, retries và partial results.
-- Cache hit/miss/eviction và query plan behavior.
-- Federation subgraph call count và critical path latency.
+- Requests rejected by body size, parser, validation, and complexity.
+- Complexity score distributions by operation, schema version, and tenant tier.
+- Estimated cost vs. actual DB rows/queries, CPU time, and upstream calls.
+- Response bytes and serialization duration.
+- N+1 hotspots by resolver.
+- Rates of timeouts, cancellations, retries, and partial results.
+- Cache hit/miss/eviction rates and query plan behavior.
+- Federation subgraph call counts and critical-path latency.
 
-**Một rejected query chưa chứng minh hành vi tấn công**: có thể client bug hoặc schema change. Telemetry nên hỗ trợ điều tra, không tự động suy diễn intent.
+**A rejected query is not proof of malicious intent**: it can be a client bug or schema change. Telemetry should aid investigation without blindly inferring intent.
 
-## 30. Ma trận kiểm thử query complexity
+## 30. Query Complexity Test Matrix
 
-Dùng schema/fixtures giả và service được cấp phép. Test nên kiểm tra **đã bị chặn trước khi side-effect resolvers chạy**.
+Use fixture schemas/data and authorized test services. Tests should verify **rejection occurs before side-effecting resolvers run**.
 
-| Ca kiểm thử | Input/điều kiện | Kết quả mong đợi |
+| Test case | Input/condition | Expected result |
 | --- | --- | --- |
-| Query nhỏ hợp lệ | `me { id }` | Được chạy, score thấp |
-| Depth vừa đủ | N cấp đúng limit | Được nhận theo policy |
-| Depth vượt limit | N+1 cấp | Từ chối trước execute |
-| Breadth nhiều fields | Nhiều scalar fields | Được tính đúng score |
-| Nhiều aliases | 1000 aliases tới field tốn DB | Alias/complexity limit từ chối |
-| Aliases khác args | Same field, different IDs | Không bị deduplicate sai |
-| Fields merge | Same response key/args, selection split | Model theo GraphQL field merging |
-| Fragment spread | Selection qua fragment | Cost không bị bỏ qua |
-| Fragment được dùng nhiều nơi | Spread dưới các parent lists khác nhau | Multiplier theo từng context |
-| Fragment không dùng | Fragment definition unused | Execution score không tự cộng, parser budget vẫn có |
-| Fragment cycle | Cyclic fragment references | GraphQL validation từ chối |
-| Inline fragment union | Type conditions | Cost upper bound đúng |
-| `@include` false | Variable đã coercion | Bỏ branch khi chắc chắn không chạy |
-| `@include` true | Branch được chọn | Tính đầy đủ |
-| Variable default | Thiếu `first`, schema/query default | Dùng effective value |
-| Null argument | `first: null` ngoài contract | Reject, không xem multiplier 0 |
-| Huge `first` | Giá trị vượt max | Reject trước resolver |
-| Nested list product | 20 users ×10 posts ×5 comments | Score tăng theo fan-out |
-| Missing list cap | Field trả list không giới hạn | Policy từ chối/cấp bound bảo thủ |
-| Expensive scalar | Field gọi aggregation | Weight phản ánh workload |
-| `totalCount` | Scan/count đắt | Score riêng và DB quota |
-| Query nhiều definitions | Chọn một operation | Execution cost chỉ operation chọn; parse budget cả document |
-| HTTP batching | Mảng nhiều requests nếu hỗ trợ | Max batch operations và tổng cost |
-| Large document | Nhiều bytes/tokens/AST nodes | Chặn trước execute |
-| Large variable input | Deep nested input/list | Variable depth/size policy |
-| Unknown operation | Không xác định operationName | Validation/selection error |
-| Introspection | Schema discovery | Theo policy riêng và size cap |
-| N+1 resolver | List nhiều parents | DB call count được đo và giới hạn |
-| DataLoader scope | A/B cùng ID khác tenant | Không cache cross-tenant |
-| Federation | Query kéo nhiều subgraphs | Gateway + subgraph budgets |
+| Small valid query | `me { id }` | Runs, low score |
+| Depth at boundary | N levels equal to limit | Accepted per policy |
+| Depth over limit | N+1 levels | Rejected before execute |
+| Wide breadth | Many scalar fields | Scored accurately |
+| Many aliases | 1000 aliases to DB-heavy field | Rejected by alias/complexity limit |
+| Aliases with different args | Same field, different IDs | Not improperly deduplicated |
+| Merged fields | Same response key/args, split selections | Modeled per GraphQL field merging |
+| Fragment spread | Selection via fragment | Cost not skipped |
+| Fragment reused widely | Spread under different parent lists | Multiplied per context |
+| Unused fragment | Unused fragment definition | No execution cost added; parser budget still applies |
+| Fragment cycle | Cyclic fragment references | Rejected by GraphQL validation |
+| Inline fragment union | Type conditions | Accurate upper-bound cost |
+| `@include` false | Coerced variable | Branch skipped only when guaranteed not to run |
+| `@include` true | Branch active | Fully counted |
+| Variable default | Missing `first`, schema/query default | Uses effective value |
+| Null argument | `first: null` outside contract | Rejected, not treated as multiplier 0 |
+| Huge `first` | Value over max | Rejected before resolver |
+| Nested list product | 20 users × 10 posts × 5 comments | Score scales with fan-out |
+| Missing list cap | Unbounded list field | Rejected or conservatively bounded by policy |
+| Expensive scalar | Aggregation-calling field | Weight reflects workload |
+| `totalCount` | Expensive scan/count | Dedicated score and DB quota |
+| Multi-definition query | Selects one operation | Execution cost for selected op; parse budget for whole doc |
+| HTTP batching | Array of requests if supported | Max batch size and aggregate cost enforced |
+| Large document | Many bytes/tokens/AST nodes | Blocked before execution |
+| Large variable input | Deeply nested input/lists | Variable depth/size policy enforced |
+| Unknown operation | Missing/invalid `operationName` | Validation/selection error |
+| Introspection | Schema discovery | Dedicated policy and size cap |
+| N+1 resolver | Many parent items | DB call count measured and bounded |
+| DataLoader scope | A/B same ID, different tenants | No cross-tenant caching |
+| Federation | Query spanning subgraphs | Gateway + subgraph budgets |
 | Subscription load | N connections/events | Per-tenant/event/time limits |
-| Incremental stream | Nhiều patches | Tổng patch/bytes/time bị giới hạn |
-| Client disconnect | Deadline/cancel | Resolver/upstream/DB work được dừng phù hợp |
-| Analysis exception | Cost estimator bị lỗi | Fail closed, không execute |
-| DB outage | Resolver chậm | Statement/upstream timeout |
-| Result amplification | Query trả rất nhiều bytes | Result size cap/streaming policy |
-| Unauthorized object | Tenant A xin object B | Object authorization từ chối |
-| Unauthorized field | Scalar field nhạy cảm | Field authorization từ chối |
-| SQL injection downstream | Search filter có SQL-like text | SQL parameterization riêng |
-| GraphQL upgrade | Schema/framework đổi | Complexity regression PASS |
-| Persisted operation | Allowed operation + huge variables | Vẫn áp list budget |
-| Query cost quota | Nhiều queries dưới per-request limit | Tổng quota phút/concurrency hoạt động |
+| Incremental stream | Many patches | Total patches/bytes/time bounded |
+| Client disconnect | Deadline/cancel | Resolver/upstream/DB work cancelled properly |
+| Analysis exception | Cost estimator errors | Fail closed, do not execute |
+| DB outage | Slow resolver | Statement/upstream timeout triggers |
+| Result amplification | Huge response payload | Result size cap/streaming policy |
+| Unauthorized object | Tenant A requests object B | Denied by object authorization |
+| Unauthorized field | Sensitive scalar field | Denied by field authorization |
+| Downstream SQL injection | Filter with SQL-like text | Separate SQL parameterization |
+| GraphQL upgrade | Schema/framework changed | Complexity regressions pass |
+| Persisted operation | Allowed operation + huge variables | List budgets still enforced |
+| Query cost quota | Many queries below per-request cap | Cumulative per-minute/concurrency quota enforces |
 
-### Các test quan trọng hơn “API trả lỗi”
+### Tests stronger than "the API returned an error"
 
-Một test chỉ assert HTTP 400/GraphQL error có thể bỏ sót rằng resolver đã chạy trước khi lỗi được trả. Cần quan sát:
+A test asserting only HTTP 400 or a GraphQL error can miss that resolvers already ran before the error returned. Observe:
 
-1. Không có DB query/remote call/side effect ngoài ý định nếu admission từ chối.
-2. Không có background job tiếp tục tiêu CPU sau khi request bị cancel.
-3. Không có cache/result leakage giữa tenants.
-4. Complexity score phù hợp theo variables/fragments/aliases.
-5. Response không chứa secrets hoặc stack trace khi lỗi.
-6. Runtime quota vẫn hoạt động nếu cost estimator ước lượng thấp.
+1. Zero unintended DB queries, remote calls, or side effects when admission rejects.
+2. Zero background jobs continuing to burn CPU after request cancellation.
+3. Zero cross-tenant cache or result leakage.
+4. Complexity scores match variables, fragments, and aliases.
+5. Responses contain no secrets or stack traces on error.
+6. Runtime quotas still catch cases where the cost estimator underestimates.
 
-## 31. Unit test cho estimator: ví dụ bảng trường hợp
+## 31. Unit Tests for the Estimator: Example Case Table
 
-Nếu có hàm `estimateCost(document, variables, schema)` do ứng dụng hoặc thư viện cung cấp, test nên cố định **model weight** và **expected score**.
+With an `estimateCost(document, variables, schema)` function provided by your app or library, tests should pin **model weights** and **expected scores**.
 
-Ví dụ pseudocode, không phụ thuộc framework:
+Framework-agnostic pseudocode example:
 
 ```text
 Policy:
@@ -1128,8 +1128,8 @@ Test 3:
 Test 4:
   query uses alias twice for users(first: 20)
   expected score:
-    model cost for two independent response keys;
-    NOT deduplicate solely by field name
+    models cost for two independent response keys;
+    does NOT deduplicate solely by field name
 
 Test 5:
   query has fragment with comments under posts
@@ -1137,74 +1137,74 @@ Test 5:
     same cost as equivalent inline selection
 ```
 
-Các con số minh họa chỉ đúng với mô hình chi phí đã nêu; một thư viện production có thể tính wrapper/object/edge costs khác. Điều cần đảm bảo là **các tính chất bất biến**: tăng list bound không được làm score giảm, thêm expensive branch không được bị bỏ qua, dùng fragment không làm trốn cost, alias khác không bị đếm thiếu.
+These illustrative numbers apply only to the stated cost model; production libraries may score wrappers, objects, and edges differently. Ensure **invariants hold**: raising list bounds never decreases score, adding expensive branches is never ignored, using fragments never evades cost, and distinct aliases are never undercounted.
 
 ### Property-based / fuzz testing
 
-Tạo các GraphQL documents hợp lệ nhỏ từ schema test, biến đổi bằng:
+Generate small valid GraphQL documents from a test schema and mutate them by:
 
-- Thêm một alias của expensive field.
-- Chuyển selection vào fragment.
-- Tăng `first` trong giới hạn.
-- Đổi `@include` từ false sang true.
-- Lồng một quan hệ list.
-- Tăng số fragment spreads.
-- Đổi concrete type branch trong union.
+- Adding an alias of an expensive field.
+- Moving selections into fragments.
+- Increasing `first` within bounds.
+- Flipping `@include` from false to true.
+- Nesting another list relationship.
+- Increasing fragment spreads.
+- Switching concrete type branches in unions.
 
-Kiểm tra score/side effects thay đổi theo mô hình đã định. Fuzzers phải chạy trong **isolated test environment** với AST size/time caps, không dùng production API.
+Verify scores and side effects change per the defined model. Run fuzzers in an **isolated test environment** with AST size/time caps, never against production APIs.
 
-## 32. Integration test: so estimated cost với actual work
+## 32. Integration Tests: Comparing Estimated Cost with Actual Work
 
-Để hiệu chỉnh complexity score, thiết lập test resolvers/fake data sources có counters:
+To calibrate complexity scores, instrument test resolvers and mock data sources with counters:
 
 ```text
 Query.users called:       1 time
 User.posts called:       20 times
 Post.comments called:   200 times
-DB batch fetch:            3 round trips
-Materialized users:       20
-Materialized posts:      200
-Materialized comments:  1000
-Response bytes:       measured
+DB batch fetches:         3 round trips
+Materialized users:      20
+Materialized posts:     200
+Materialized comments: 1000
+Response bytes:        measured
 ```
 
-Đây chỉ là **fixture được kiểm soát**, không phải hành vi mặc định của mọi GraphQL server. Với DataLoader, số DB calls có thể ít hơn resolver calls nhưng số entities/bytes vẫn cao.
+This is a **controlled fixture**, not universal behavior across all GraphQL servers. With DataLoader, DB calls can be far fewer than resolver calls while materialized entities and bytes remain high.
 
-Một integration test tốt quan sát:
+Good integration tests observe:
 
-- Admission có xảy ra **trước** resolver execution không?
-- Chi phí của aliases, fragments, variables có khớp model không?
-- Khi cost thấp nhưng result quá lớn, runtime output limit có cắt an toàn không?
-- Deadline được truyền tới DB/HTTP upstream không?
-- Resolver field/object auth có chặn sai tenant không?
-- Job bị cancel có ngừng truy cập backend không?
-- Một persisted operation có variables vượt bound có bị từ chối không?
-- Schema upgrade có khiến field weights quá thấp hoặc nested relation mới bị bỏ sót không?
+- Does admission occur **before** resolver execution?
+- Do costs of aliases, fragments, and variables match the model?
+- When estimated cost is low yet the result is huge, does the runtime output limit cap it safely?
+- Do deadlines propagate to DB and HTTP upstreams?
+- Does resolver field/object auth block cross-tenant access?
+- Do cancelled jobs stop backend work?
+- Are persisted operations with out-of-policy variables rejected?
+- Do schema upgrades leave any field weights too low or miss new nested relations?
 
-**Không chỉ benchmark happy path**. Dùng dữ liệu lệch phân phối, list gần max, cache cold, upstream chậm và người dùng đồng thời trong môi trường test có giới hạn.
+**Do not benchmark only the happy path.** Test skewed data distributions, near-max lists, cold caches, slow upstreams, and concurrent users in bounded test environments.
 
-## 33. Hiệu chỉnh weights và rollout an toàn
+## 33. Calibrating Weights and Safe Rollout
 
-Static cost weights dễ bị **lạc hậu** khi business/data volume thay đổi. Một field lúc đầu chỉ đọc bảng nhỏ, về sau có thể trở thành aggregate đắt trên hàng triệu rows.
+Static cost weights quickly go **stale** as business logic and data volumes evolve. A field initially reading a small table can become an expensive aggregation over millions of rows.
 
-Quy trình cải tiến:
+Improvement workflow:
 
-1. **Inventory GraphQL fields/resolvers** có database, HTTP, search, CPU hoặc I/O đáng kể.
-2. Chỉ định **owner** và base weights/list multipliers.
-3. Dùng profiler/telemetry đo actual CPU, DB queries, rows, memory, response bytes theo operation.
-4. So sánh estimated cost với actual work, tìm các field bị underweighted.
-5. Viết regression tests cho high-cost operations.
-6. Triển khai quan sát trước (shadow scoring) nếu có thể, nhưng hard runtime quotas vẫn phải có.
-7. Chuyển sang enforcement với error codes/documentation rõ.
-8. Thông báo client hợp lệ cần giảm `first`, bỏ field hoặc dùng report job async.
-9. Phân loại trusted internal operations theo quyền và quotas riêng, không cấp bypass vô hạn.
-10. Theo dõi false positives, availability và abuse signals sau rollout.
+1. **Inventory GraphQL fields/resolvers** with notable database, HTTP, search, CPU, or I/O cost.
+2. Assign **owners**, base weights, and list multipliers.
+3. Use profilers/telemetry to measure real CPU, DB queries, rows, memory, and response bytes per operation.
+4. Compare estimated cost against actual work to spot underweighted fields.
+5. Add regression tests for high-cost operations.
+6. Run in **shadow scoring** mode first where feasible, while keeping hard runtime quotas active.
+7. Switch to enforcement with clear error codes and documentation.
+8. Guide legitimate clients to lower `first`, drop unused fields, or use async report jobs.
+9. Assign dedicated permissions and quotas to trusted internal operations rather than unlimited bypasses.
+10. Monitor false positives, availability, and abuse signals post-rollout.
 
-**Không cho schema registry hoặc tenant config tùy ý tự hạ weights** mà không có review/approval. Cập nhật schema/resolver phải bao gồm review complexity policy tương ứng.
+**Never allow schema registries or tenant configs to lower weights** without review and approval. Schema and resolver updates must include a corresponding complexity policy review.
 
-## 34. Case study: dashboard SaaS nhiều tenant với truy vấn báo cáo
+## 34. Case Study: Multi-Tenant SaaS Dashboard with Reporting Queries
 
-Một API GraphQL phục vụ dashboard bán hàng:
+A GraphQL API serves a sales dashboard:
 
 ```graphql
 type Query {
@@ -1232,9 +1232,9 @@ type SalesReport {
 }
 ```
 
-Backend ban đầu không đặt pagination caps ở nested fields. Resolver `salesReport` chạy nhiều aggregations; nested `orders` gọi DB cho từng user. API chỉ kiểm tra request đã đăng nhập.
+Initially the backend enforced no pagination caps on nested fields. The `salesReport` resolver ran heavy aggregations; nested `orders` queried the DB per user. The API checked only whether the request was logged in.
 
-### 34.1. Query gây tải mà vẫn hợp lệ
+### 34.1. Valid query causing overload
 
 ```graphql
 query HeavyDashboard {
@@ -1258,7 +1258,7 @@ query HeavyDashboard {
 }
 ```
 
-Về mô hình fan-out thuần số học:
+Pure arithmetic fan-out model:
 
 ```text
 organizations:           50
@@ -1267,40 +1267,40 @@ members:       50 × 40 × 100 = 200,000
 orders:  50 × 40 × 100 × 100 = 20,000,000
 ```
 
-**Đây là upper bound giả định mỗi cấp thực sự có đủ dữ liệu**, không phải khẳng định query nhất định trả 20 triệu orders. Nhưng nó cho thấy một client có thể đặt ra yêu cầu cực lớn thông qua nested list multipliers.
+**This upper bound assumes sufficient records exist at each level**, not a claim that the query necessarily returns 20 million orders. It demonstrates how clients can request colossal workloads via nested list multipliers.
 
-Kể cả database chỉ có vài nghìn orders, lối viết resolver N+1 có thể làm nhiều round trips. Và nếu `organizations` trả org ngoài tenant, lỗi authorization còn xảy ra độc lập.
+Even if the database holds only a few thousand orders, N+1 resolvers cause huge numbers of round trips. And if `organizations` returns orgs outside the tenant, an authorization flaw exists independently.
 
-### 34.2. Những lỗ hổng cần phân biệt
+### 34.2. Vulnerabilities to distinguish
 
-1. **Depth/fan-out:** nhiều nested lists nhân cardinality.
-2. **Page sizes không có hard caps:** client có thể tăng arbitrarily.
-3. **N+1:** resolver mỗi user tải orders riêng.
-4. **Cost weighting thiếu:** `salesReport` aggregate không được tính đúng.
-5. **Object authorization:** organizations/teams/orders cần tenant scope.
-6. **Response amplification:** output có thể vượt memory/bandwidth.
-7. **No per-tenant fairness:** một principal chiếm toàn bộ DB pool.
-8. **Insufficient cancellation:** timeout ở HTTP nhưng DB vẫn chạy.
-9. **Persisted query loophole:** một dashboard query được cache theo hash vẫn nhận variables làm cost tăng mạnh.
-10. **Schema evolution:** thêm nested field mới có thể mở một fan-out mới.
-11. **Logging/privacy:** raw query variables có thể chứa ID và thông tin riêng.
-12. **Mutations/report jobs:** không nên cho một query trigger side effects ẩn hoặc job nặng không quota.
+1. **Depth/fan-out:** nested lists multiply cardinality.
+2. **Uncapped page sizes:** clients can raise limits arbitrarily.
+3. **N+1:** per-user resolver loads orders individually.
+4. **Missing cost weights:** `salesReport` aggregations are under-accounted.
+5. **Object authorization:** organizations/teams/orders require tenant scope.
+6. **Response amplification:** output can exhaust memory and bandwidth.
+7. **No per-tenant fairness:** one principal saturates the shared DB pool.
+8. **Insufficient cancellation:** HTTP times out while the DB keeps running.
+9. **Persisted query loophole:** hash-cached dashboard queries still accept variables that spike cost.
+10. **Schema evolution:** adding a new nested field can open a new fan-out path.
+11. **Logging/privacy:** raw query variables may hold IDs and private info.
+12. **Mutations/report jobs:** queries must not trigger hidden side effects or unquotaed heavy jobs.
 
-### 34.3. Thiết kế sửa
+### 34.3. Fixed design
 
-- Server định nghĩa max page size cho **mọi nested list**, chẳng hạn organizations ≤20, teams ≤10, members ≤30, orders ≤20 theo capacity đã đo.
-- Đặt max depth và alias count.
-- Ước lượng cost bằng weights/multipliers trên AST, variables và schema.
-- Đặt per-operation và per-tenant budgets trước execution.
-- Sử dụng DataLoader/batched database queries, projection và indexes.
-- Đặt DB/time/output/concurrency hard limits.
-- Áp tenant/object/field authorization ở data access layer.
-- Với `salesReport` nặng, cân nhắc background report job có quotas, thay vì resolver blocking request.
-- Gắn metrics estimated/actual cost theo operation ID/schema version.
-- Không fail open nếu cost calculation lỗi.
-- Test federation/subgraph budgets nếu dashboard hợp nhất nhiều services.
+- Server defines max page sizes for **every nested list**, e.g., organizations ≤20, teams ≤10, members ≤30, orders ≤20 based on measured capacity.
+- Enforce max depth and alias count.
+- Estimate cost with weights/multipliers across AST, variables, and schema.
+- Enforce per-operation and per-tenant budgets before execution.
+- Use DataLoader/batched database queries, column projections, and indexes.
+- Enforce hard DB, time, output, and concurrency limits.
+- Enforce tenant/object/field authorization in the data-access layer.
+- For heavy `salesReport` workloads, consider quotaed background report jobs instead of synchronous blocking resolvers.
+- Emit estimated vs. actual cost metrics by operation ID and schema version.
+- Never fail open if cost calculation errors out.
+- Test federation/subgraph budgets if the dashboard aggregates multiple services.
 
-### 34.4. Luồng đề xuất
+### 34.4. Recommended flow
 
 ```text
 Client dashboard request
@@ -1314,89 +1314,86 @@ Client dashboard request
   -> audit operation ID / estimated and actual work
 ```
 
-### 34.5. Ca kiểm thử quyết định
+### 34.5. Decisive test cases
 
-- Operation `HeavyDashboard` vượt score bị **chặn trước mọi resolver**.
-- `first` vượt bound bị từ chối, kể cả khi nằm trong variable.
-- Alias nhiều lần không bypass cost.
-- Fragments không làm estimator bỏ chi phí.
-- Organizations/teams/orders tenant B không truy xuất được bởi user A.
-- DataLoader không cache cross-tenant.
-- `salesReport` có weight tương ứng aggregate thực tế.
-- DB query count/latency nằm trong quota dưới tải được thiết kế.
-- Client disconnect/deadline dừng các hoạt động backend có thể cancel.
-- Response size và mutation/report operations có hạn mức riêng.
-- Persisted operation không nhận arguments ngoài policy.
+- Over-budget `HeavyDashboard` operation is **blocked before any resolver runs**.
+- Out-of-bounds `first` is rejected, even when passed in a variable.
+- Repeated aliases cannot bypass cost limits.
+- Fragments cannot hide cost from the estimator.
+- Tenant B's organizations/teams/orders cannot be retrieved by User A.
+- DataLoader does not cache cross-tenant.
+- `salesReport` weight reflects actual aggregation cost.
+- DB query count and latency stay within quota under load.
+- Client disconnect/deadline cancels cancellable backend work.
+- Response size and mutation/report operations have dedicated limits.
+- Persisted operations reject out-of-policy arguments.
 
-## 35. Những ngộ nhận phổ biến
+## 35. Common Misconceptions
 
-| Ngộ nhận | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “GraphQL schema validation chặn mọi query nặng” | Validation chỉ xác nhận cú pháp/type rules, không đo workload thực tế |
-| “Chỉ cần giới hạn depth” | Query nông có thể có rất nhiều aliases/expensive fields |
-| “Chỉ cần giới hạn số ký tự query” | Một query ngắn có thể có list fan-out lớn |
-| “Một field là một đơn vị CPU” | Resolver có thể gọi DB/HTTP/aggregate nặng |
-| “Fragments giúp query gọn nên nhẹ hơn” | Fragments vẫn mở rộng selections khi thực thi |
-| “Nhiều operations trong document sẽ cùng execute” | Chỉ operation được chọn sẽ execute; parse/validate vẫn xử lý document |
-| “HTTP batching là một GraphQL spec operation” | Batching thường là transport/framework extension riêng |
-| “Đã có pagination ở root thì nested lists an toàn” | Mỗi nested list cần bound riêng |
-| “Variables không ảnh hưởng complexity” | `first`/filters/directives có thể đổi fan-out/chi phí |
-| “Persisted query luôn là operation allowlist” | APQ/cache có thể đăng ký arbitrary query |
-| “DataLoader làm query nào cũng rẻ” | Giảm round trips nhưng không tự giảm entity count/output |
-| “Tắt introspection ngăn GraphQL DoS” | Nested lists/aliases vẫn có thể gửi |
-| “GraphQL cost score thay DB timeout” | Actual workload có thể lệch estimation |
-| “Timeout ở HTTP chắc chắn dừng DB” | Backend work có thể tiếp tục nếu cancellation không propagate |
-| “Chỉ cần chặn ở gateway federation” | Subgraphs vẫn cần local resource/authorization limits |
-| “Complexity guard ngăn SQL injection” | Resolver vẫn phải parameterize queries |
-| “Query complexity score thấp thì có quyền truy cập” | Authorization hoàn toàn độc lập |
-| “User trả phí có thể dùng unlimited budget” | Cần platform hard caps và fairness |
-| “Một lỗi analysis nên cho chạy để giữ availability” | Fail-open làm mất admission control |
-| “Test API trả error chứng minh không có DoS” | Phải quan sát side effects và resource consumption |
+| "GraphQL schema validation blocks heavy queries" | Validation checks syntax/type rules, not actual workload |
+| "Limiting depth alone is enough" | Shallow queries can pack many aliases and expensive fields |
+| "Limiting query character length is enough" | A short query can trigger massive list fan-out |
+| "One field equals one CPU unit" | Resolvers may run heavy DB/HTTP/aggregation work |
+| "Fragments make queries shorter so they are lighter" | Fragments still expand selections at execution time |
+| "Multiple operations in one document all execute" | Only the selected operation runs; parsing/validation still processes the whole document |
+| "HTTP batching is a standard GraphQL spec operation" | Batching is typically a separate transport/framework extension |
+| "Root pagination makes nested lists safe" | Every nested list needs its own bounds |
+| "Variables do not affect complexity" | `first`, filters, and directives can change fan-out and cost |
+| "Persisted queries are always an operation allowlist" | APQ/caches may allow registering arbitrary queries |
+| "DataLoader makes every query cheap" | Cuts round trips, not total returned entities or output bytes |
+| "Disabling introspection stops GraphQL DoS" | Nested lists and aliases can still be sent |
+| "GraphQL cost scores replace DB timeouts" | Actual workload can diverge from estimates |
+| "An HTTP timeout definitely stops the DB" | Backend work continues unless cancellation propagates |
+| "Checking at the federation gateway suffices" | Subgraphs still need local resource and authz limits |
+| "Complexity guards prevent SQL injection" | Resolvers must still parameterize queries |
+| "Low complexity score grants access" | Authorization is completely independent |
+| "Paid users can get unlimited budgets" | Hard platform caps and fairness remain necessary |
+| "On analysis error, allow execution for availability" | Fail-open destroys admission control |
+| "Testing that the API returns an error proves no DoS" | Must observe side effects and actual resource usage |
 
-## 36. Checklist code review GraphQL Query Complexity
+## 36. GraphQL Query Complexity Code Review Checklist
 
-Trước khi merge một thay đổi GraphQL:
+Before merging a GraphQL change:
 
-1. Endpoint có giới hạn HTTP body bytes, document bytes và variable payload bytes **trước parse** chưa?
-2. Có hạn chế AST nodes/definitions/fragments/aliases và parse/validation work không?
-3. Complexity analyzer có chạy **trước resolvers** không?
-4. Nó tính đúng **operation được chọn**, không thực thi/đếm nhầm nhiều operations không?
-5. Nó có xử lý fragments, inline fragments, field merging, aliases và directives đúng semantics không?
-6. Variables có được GraphQL coercion trước cost calculation không?
-7. Có xử lý omitted/null/default list arguments theo resolver contract không?
-8. Mỗi nested list có max item count từ **server policy**, không tin raw client không?
-9. Cost weights có phân biệt cheap scalar với expensive DB/remote/aggregate resolver không?
-10. List multipliers có truyền qua từng cấp parent và các nhánh không?
-11. Có max query depth, max aliases/breadth và max complexity score không?
-12. Có per-principal/tenant cost rate limit, concurrency và job quota không?
-13. Nếu hỗ trợ batching, có max batch size và total summed cost không?
-14. Nếu hỗ trợ subscriptions/incremental delivery, có time/event/patch budgets không?
-15. Nếu dùng federation, gateway và từng subgraph đều có limits không?
-16. Persisted query có phải safelist thực sự, hay chỉ cache APQ đăng ký arbitrary source?
-17. Variables của persisted operations vẫn bị áp pagination/cost policy chứ?
-18. Resolvers có SQL parameterization, indexes, scoped filters và query timeouts không?
-19. N+1 có được giảm bằng DataLoader/batching và loader cache có scoped theo request không?
-20. Có authentication/object/field/tenant authorization độc lập không?
-21. Có giới hạn result rows, captures, response bytes và serialization memory không?
-22. Deadline/cancellation có propagate tới DB/upstreams không?
-23. Khi complexity analyzer lỗi, code **fail closed** chứ?
-24. Có metrics estimated vs actual work, errors, timeouts, DB calls và response bytes không?
-25. Có test worst-case nested lists, aliases, fragments, variable limits, unauthorized tenant và output encoding không?
-26. Cost weights được review khi schema/dependency/resolver behavior thay đổi không?
-27. Có giảm thiểu cache stampede, retry storms và report jobs ngoài request path không?
-28. Client errors và logs có tránh lộ raw query variables, secrets và stack traces không?
-29. Operation đã được safelist có bị cấp quyền riêng theo role nếu cần không?
-30. Tính năng này có thể chuyển sang **report/export job** với quotas riêng nếu chi phí quá lớn cho synchronous query không?
+1. Does the endpoint cap HTTP body bytes, document bytes, and variable payload bytes **before parsing**?
+2. Are AST nodes, definitions, fragments, aliases, and parse/validation work bounded?
+3. Does the complexity analyzer run **before resolvers**?
+4. Does it measure the exact **selected operation** without executing or miscounting multiple operations?
+5. Does it handle fragments, inline fragments, field merging, aliases, and directives per GraphQL semantics?
+6. Are variables coerced by GraphQL before cost calculation?
+7. Are omitted, null, and default list arguments handled per resolver contract?
+8. Does every nested list enforce a max item count from **server policy**, rather than trusting raw client inputs?
+9. Do cost weights distinguish cheap scalars from expensive DB, remote, and aggregation resolvers?
+10. Do list multipliers propagate across parent levels and branches?
+11. Are max query depth, max aliases/breadth, and max complexity score enforced?
+12. Are per-principal/tenant cost rate limits, concurrency limits, and job quotas in place?
+13. If batching is supported, are max batch size and summed total cost enforced?
+14. If subscriptions or incremental delivery are supported, are time/event/patch budgets enforced?
+15. In federation, do both the gateway and every subgraph enforce limits?
+16. Are persisted queries a true safelist, or merely an APQ cache accepting arbitrary source?
+17. Are variables to persisted operations still subject to pagination and cost policies?
+18. Do resolvers enforce SQL parameterization, indexes, scoped filters, and query timeouts?
+19. Are N+1 queries mitigated via DataLoader/batching with request-scoped caches?
+20. Is authentication and object/field/tenant authorization enforced independently?
+21. Are result rows, captures, response bytes, and serialization memory bounded?
+22. Do deadlines and cancellations propagate to databases and upstreams?
+23. When the complexity analyzer errors out, does the code **fail closed**?
+24. Are metrics emitted for estimated vs. actual work, errors, timeouts, DB calls, and response bytes?
+25. Do tests cover worst-case nested lists, aliases, fragments, variable limits, unauthorized tenants, and output encoding?
+26. Are cost weights reviewed whenever schemas, dependencies, or resolver behavior change?
+27. Are cache stampedes, retry storms, and out-of-band report jobs mitigated?
+28. Do client errors and logs avoid leaking raw query variables, secrets, and stack traces?
+29. Are safelisted operations restricted by role where needed?
+30. Can overly heavy synchronous queries be moved to **report/export jobs** with dedicated quotas?
 
-## 37. Ghi nhớ
+## 37. Key Takeaways
 
-**GraphQL Query Complexity** là cơ chế ước lượng và giới hạn **công việc mà một operation có thể gây ra**, không chỉ đếm số ký tự hay depth. Một query có thể hợp schema nhưng bị khuếch đại qua **nested lists, aliases, fragments, expensive resolvers, variables và remote federation calls**.
+**GraphQL Query Complexity** estimates and bounds **the work an operation can trigger**, rather than merely counting characters or depth. A schema-valid query can still amplify work via **nested lists, aliases, fragments, expensive resolvers, variables, and remote federation calls**.
 
-Phòng vệ cần nhiều lớp: **HTTP/AST limits → schema validation và variable coercion → complexity weights + list multipliers + depth/alias caps → per-tenant admission/rate/concurrency budget → resolver/DB/upstream timeouts và resource limits → bounded output/telemetry**. Persisted operation safelisting, DataLoader và schema design tốt giúp giảm bề mặt, nhưng không thay cơ chế chặn workload đắt.
+Defense requires multiple layers: **HTTP/AST limits → schema validation and variable coercion → complexity weights + list multipliers + depth/alias caps → per-tenant admission/rate/concurrency budgets → resolver/DB/upstream timeouts and resource limits → bounded output and telemetry**. Persisted operation safelisting, DataLoader, and sound schema design shrink the surface, but do not replace controls against expensive workloads.
 
-Đừng đánh đồng query complexity với SQL injection hoặc authorization. Dù score thấp, resolver phải **parameterize SQL/NoSQL**, kiểm tra **tenant/object/field authorization**, dùng đúng output encoding ở sink và tránh rò dữ liệu qua cache. Dù query đã được cho phép, runtime vẫn cần **cancellation và hard limits** vì estimated cost có thể lệch actual work.
+Never equate query complexity with SQL injection or authorization. Even with a low score, resolvers must **parameterize SQL/NoSQL**, enforce **tenant/object/field authorization**, apply sink-appropriate output encoding, and prevent cache leakage. Even when a query is admitted, runtime execution still requires **cancellation and hard limits** because estimated cost can diverge from actual work.
 
-Mục tiêu cuối cùng là để client chọn **hình dạng dữ liệu hợp lý trong giới hạn được cấp quyền**, nhưng không được phép biến sự linh hoạt của GraphQL thành **khả năng tiêu thụ CPU, RAM, DB, network hoặc dữ liệu của tenant khác ngoài chính sách**.
-
-
-
+The ultimate goal is letting clients choose **reasonable data shapes within authorized boundaries**, without turning GraphQL's flexibility into **unbounded consumption of CPU, RAM, DB, network, or another tenant's data**.

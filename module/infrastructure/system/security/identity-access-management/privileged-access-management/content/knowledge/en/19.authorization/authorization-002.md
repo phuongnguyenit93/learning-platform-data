@@ -1,88 +1,88 @@
-# ABAC cho PAM
+# ABAC for PAM
 
-## 1. ABAC giải quyết bài toán gì?
+## 1. What Problem Does ABAC Solve?
 
-Attribute-Based Access Control (ABAC) là cách ra quyết định cấp quyền dựa trên thuộc tính của chủ thể, tài nguyên, hành động và ngữ cảnh liên quan. Thay vì chỉ hỏi người dùng có một role hay không, hệ thống đánh giá liệu những thuộc tính hiện tại có đáp ứng chính sách cho một thao tác cụ thể hay không. Cách hiểu này phù hợp với định nghĩa ABAC trong NIST SP 800-162. [Hướng dẫn ABAC của NIST](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+Attribute-Based Access Control (ABAC) is an approach to making authorization decisions based on attributes of the subject, resource, action, and relevant context. Rather than only asking whether a user holds a role, the system evaluates whether current attributes satisfy the policy for a specific operation. This understanding aligns with the definition of ABAC in NIST SP 800-162. [NIST ABAC Guide](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), ABAC có thể hỗ trợ các câu hỏi như:
+In Privileged Access Management (PAM), ABAC can support questions such as:
 
-- Người trực ca có được khởi động lại đúng dịch vụ mình phụ trách không?
-- Quyền production có được kích hoạt trong cửa sổ change đã được phê duyệt không?
-- Thiết bị và mức xác thực hiện tại có phù hợp với thao tác nhạy cảm không?
-- Tài khoản nào được sử dụng, trên tài nguyên nào và trong bao lâu?
+- Is the on-call engineer allowed to restart the exact service they are responsible for?
+- Is production access being activated within an approved change window?
+- Are the current device and authentication assurance level suitable for the sensitive operation?
+- Which account is used, on which resource, and for how long?
 
-Sau bài học, người học có thể xây dựng tập thuộc tính có nguồn gốc rõ, mô tả policy theo công việc PAM, xác định nơi ra quyết định và nơi thực thi, đồng thời kiểm thử trường hợp thiếu dữ liệu, thay đổi thuộc tính và thu hồi quyền.
+After this lesson, learners can construct an attribute set with clear provenance, express policies around PAM tasks, identify decision and enforcement points, and test missing data, attribute changes, and privilege revocation.
 
-ABAC là mô hình cấp quyền. Nó không tự cung cấp MFA, vault, proxy phiên, phê duyệt công việc hoặc cơ chế thu hồi. Những thành phần đó cung cấp dữ liệu và thực thi các điều kiện mà policy cần.
+ABAC is an authorization model. It does not by itself provide MFA, a vault, a session proxy, workflow approvals, or revocation mechanisms. Those components supply data and enforce the conditions that the policy requires.
 
-## 2. Tình huống: role quá rộng cho một công việc ngắn
+## 2. Scenario: Roles Too Broad for a Short Task
 
-An thuộc đội vận hành payment và đang trực ca. Một change cho phép khởi động lại riêng dịch vụ payment-worker trên app-pay-01 trong cửa sổ bảo trì.
+An belongs to the payment operations team and is currently on call. A change permits restarting only the `payment-worker` service on `app-pay-01` during a maintenance window.
 
-Nếu An có role quản trị toàn bộ production thường trực, quyền vượt xa nhu cầu của công việc. Nếu tổ chức tạo một role mới cho mọi tổ hợp người, máy, cửa sổ và loại tác vụ, danh mục role có thể trở nên khó quản lý.
+If An holds a standing production-wide administrative role, the privilege far exceeds the task's needs. If the organization creates a new role for every combination of person, host, window, and task type, the role catalog can become unmanageable.
 
-Một thiết kế kết hợp có thể dùng role để xác định An được yêu cầu nhóm tác vụ vận hành, rồi dùng ABAC để kiểm tra phần việc cụ thể: đúng dịch vụ, đúng tài nguyên, đúng change, đúng thời gian, đúng thiết bị và đúng mức xác thực. Khi các điều kiện thỏa mãn, PAM cấp khả năng khởi động lại được giới hạn trong thời gian cần thiết.
+A hybrid design can use a role to establish that An may request the operations task group, and then use ABAC to check the specific work details: exact service, exact resource, exact change, exact time, exact device, and exact authentication level. When conditions are satisfied, PAM grants the restart capability bounded to the needed duration.
 
-Kết quả mong muốn là quyền đủ cho công việc đã được cho phép, không phải một phiên quản trị tổng quát chỉ kèm lời hứa rằng người dùng sẽ tự giữ giới hạn.
+The desired outcome is sufficient privilege for the authorized task, not a general administrative session accompanied only by a promise that the user will stay within bounds.
 
-## 3. Bốn nhóm thuộc tính trong ngữ cảnh PAM
+## 3. Four Attribute Categories in a PAM Context
 
-| Nhóm | Ví dụ thuộc tính | Nguồn có thể quản lý |
+| Category | Example Attributes | Governable Sources |
 |---|---|---|
-| Chủ thể, subject | Định danh, loại tài khoản, đội phụ trách, phân công trực ca | IdP, hệ thống nhân sự, lịch trực, danh mục workload |
-| Tài nguyên, resource/object | Tenant, dịch vụ, môi trường, chủ sở hữu, mức nhạy cảm | Danh mục tài sản, cloud inventory, hệ thống quản lý dịch vụ |
-| Hành động, action | Xem trạng thái, mở phiên, restart dịch vụ, lấy credential | API hoặc danh mục capability của PAM |
-| Ngữ cảnh | Thời gian, yêu cầu công việc, thiết bị, mức xác thực, phê duyệt | Đồng hồ server, ITSM, dịch vụ thiết bị, IdP, workflow PAM |
+| Subject | Identity, account type, responsible team, on-call assignment | IdP, HR system, on-call schedule, workload catalog |
+| Resource / object | Tenant, service, environment, owner, sensitivity level | Asset inventory, cloud inventory, service management system |
+| Action | Read status, open session, restart service, retrieve credential | PAM API or capability catalog |
+| Context | Time, work request, device, authentication assurance, approval | Server clock, ITSM, device service, IdP, PAM workflow |
 
-Việc phân nhóm phục vụ mô hình hóa; schema thực tế có thể tổ chức khác. Điều quan trọng là xác định đúng ý nghĩa, nguồn và cách sử dụng từng thuộc tính.
+Categorization serves modeling; actual schemas may be organized differently. What matters is accurately defining the meaning, source, and usage of each attribute.
 
-Không đặt tên hành động quá chung như `admin` nếu cần phân biệt đọc trạng thái với thay đổi cấu hình. Hành động phải có cách ánh xạ tới khả năng thực tế tại đích; nếu tất cả đều dẫn tới cùng tài khoản `root` không giới hạn, độ chi tiết trong policy chưa trở thành độ chi tiết của quyền.
+Do not name actions too broadly, such as `admin`, when status reading must be distinguished from configuration changes. Actions must map to actual capabilities on the target; if everything routes to the same unrestricted `root` account, granularity in the policy has not become granularity of privilege.
 
-Với yêu cầu nhiều tài nguyên, mọi tài nguyên phải được đánh giá. Việc một máy thuộc đúng đội không chứng minh toàn bộ danh sách máy được gửi lên đều thuộc phạm vi cho phép.
+For multi-resource requests, every resource must be evaluated. One host belonging to the right team does not prove that the entire submitted list of hosts falls within the allowed scope.
 
-## 4. ABAC và RBAC có thể phối hợp
+## 4. ABAC and RBAC Can Work Together
 
-RBAC xác định quyền theo vai trò; ABAC sử dụng thuộc tính và điều kiện để quyết định một yêu cầu cụ thể. Hai mô hình không nhất thiết loại trừ nhau.
+RBAC determines privileges by role; ABAC uses attributes and conditions to decide a specific request. The two models are not mutually exclusive.
 
-Ví dụ:
+For example:
 
 ```text
 RBAC:
-  Người có vai trò payment-operator được yêu cầu tác vụ vận hành payment.
+  A user with the payment-operator role may request payment operations tasks.
 
 ABAC:
-  Chỉ cho phép service.restart khi người dùng đang được phân công,
-  tài nguyên thuộc đúng dịch vụ và tenant, change hợp lệ,
-  thời gian nằm trong cửa sổ được duyệt và các điều kiện bảo mật đạt yêu cầu.
+  Only allow service.restart when the user is currently assigned,
+  the resource belongs to the right service and tenant, the change is valid,
+  the time falls within the approved window, and security conditions are met.
 ```
 
-Role cũng có thể là một thuộc tính trong policy. Tuy nhiên, nếu rule chỉ kiểm tra `role == admin` rồi cho phép mọi thứ, việc gọi nó là ABAC không tạo thêm giới hạn.
+A role can also be an attribute in a policy. However, if a rule only checks `role == admin` and allows everything, calling it ABAC adds no restriction.
 
-Trong triển khai AWS IAM, một cách áp dụng ABAC là đối chiếu tag của principal với tag của tài nguyên. Đây là ví dụ về sử dụng thuộc tính trong một nền tảng cụ thể, không có nghĩa mọi dịch vụ hoặc mọi sản phẩm PAM hỗ trợ cùng tập điều kiện. [Tài liệu AWS về ABAC](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html).
+In AWS IAM implementations, one way to apply ABAC is matching principal tags against resource tags. This is an example of using attributes on a specific platform and does not mean every service or every PAM product supports the same set of conditions. [AWS ABAC Documentation](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html).
 
-Khi chuyển từ RBAC sang mô hình kết hợp, nên giữ rõ mục đích của từng lớp: role xác định khả năng yêu cầu, ABAC thu hẹp lần sử dụng và cơ chế đích thực thi quyền cụ thể. Tránh tạo nhiều lớp cho phép độc lập mà một lớp có thể mở lại quyền lớp khác đang muốn giới hạn.
+When moving from RBAC to a hybrid model, keep the purpose of each layer clear: roles define requestability, ABAC narrows each use, and target mechanisms enforce concrete privileges. Avoid creating multiple independent permitting layers where one layer can reopen privileges another layer aims to restrict.
 
-## 5. Chất lượng thuộc tính là một phần của ranh giới bảo mật
+## 5. Attribute Quality Is Part of the Security Boundary
 
-Một rule viết đúng vẫn có thể cấp sai quyền nếu thuộc tính sai, quá hạn hoặc do chính người yêu cầu tự điều khiển. Cần thiết kế việc quản trị thuộc tính cùng với thiết kế policy, không xem đó là công việc phụ sau khi viết rule.
+A properly written rule can still grant wrong access if attributes are inaccurate, stale, or controlled by the requester themselves. Attribute governance must be designed alongside policy design, rather than treated as an afterthought after rules are written.
 
-NIST SP 800-205 tập trung vào các yếu tố cần xem xét khi triển khai thuộc tính trong hệ thống kiểm soát truy cập. Bài học áp dụng hướng tiếp cận đó bằng cách yêu cầu mỗi thuộc tính dùng trong PAM có định nghĩa, nguồn có thẩm quyền và cách xử lý khi không xác minh được. [Hướng dẫn NIST về thuộc tính cho kiểm soát truy cập](https://csrc.nist.gov/pubs/sp/800/205/final).
+NIST SP 800-205 focuses on considerations when implementing attributes in access control systems. This lesson applies that approach by requiring every attribute used in PAM to have a definition, an authoritative source, and handling behavior when it cannot be verified. [NIST Guidance on Attributes for Access Control](https://csrc.nist.gov/pubs/sp/800/205/final).
 
-Một hợp đồng thuộc tính nên nêu:
+An attribute contract should state:
 
-- Tên và ý nghĩa: `resource.environment` có nghĩa gì trong tổ chức?
-- Kiểu và miền giá trị: chỉ nhận `lab`, `staging`, `production` hay giá trị khác?
-- Nguồn quản lý và ai có quyền sửa.
-- Thời điểm quan sát, phiên bản và giới hạn độ mới.
-- Hành vi khi thiếu, không hợp lệ, không thống nhất hoặc quá hạn.
+- Name and meaning: what does `resource.environment` mean in the organization?
+- Type and value domain: does it accept only `lab`, `staging`, `production`, or other values?
+- Authoritative source and who has permission to modify it.
+- Observation time, version, and freshness limits.
+- Behavior when missing, invalid, inconsistent, or expired.
 
-Ví dụ, `on_call` không nên là cờ do người dùng chọn trên biểu mẫu. Nó cần đến từ lịch trực hoặc phân công được quản lý. `device_compliant` cũng phải có nguồn đáng tin và thời hạn, không phải header tự khai.
+For example, `on_call` should not be a checkbox selected by the user on a form. It must come from a governed on-call schedule or assignment. `device_compliant` must also have a trusted source and expiration, not a self-asserted header.
 
-Phân biệt dữ liệu do người dùng cung cấp với dữ liệu đã được xác minh. Một mã ticket người dùng nhập là đầu vào để tra cứu; nó chưa phải kết quả rằng ticket đó đang cho phép công việc.
+Distinguish user-supplied data from verified data. A ticket ID entered by a user is an input for lookup; it is not yet proof that the ticket authorizes the work.
 
-## 6. Ví dụ schema đầu vào đã được chuẩn hóa
+## 6. Example Normalized Input Schema
 
-Dữ liệu sau minh họa ngữ cảnh do phía hệ thống xây dựng sau khi xác thực và đối chiếu nguồn. Đây không phải payload mà client được phép tự quyết định toàn bộ giá trị:
+The following data illustrates server-constructed context after authentication and source reconciliation. This is not a payload whose values the client is allowed to decide in full:
 
 ```json
 {
@@ -119,64 +119,64 @@ Dữ liệu sau minh họa ngữ cảnh do phía hệ thống xây dựng sau kh
 }
 ```
 
-Các tham chiếu trong `context` phải được giải quyết thành dữ liệu có thể kiểm tra theo policy. Một chuỗi có tên `approval_reference` không chứng minh phê duyệt tồn tại, còn hiệu lực hoặc đúng revision yêu cầu.
+References in `context` must resolve to data verifiable against the policy. A string named `approval_reference` does not prove an approval exists, remains valid, or matches the required revision.
 
-Tenant, service và environment phải được tra từ danh mục tài nguyên bằng định danh đã chuẩn hóa. Không tin thuộc tính tài nguyên do client gửi khi client có thể sửa nó để làm điều kiện khớp.
+Tenant, service, and environment must be looked up from the resource catalog by normalized identifier. Do not trust client-sent resource attributes when the client could alter them to make conditions match.
 
-Với schema này, còn cần thời gian server, phạm vi change và các kết quả xác minh. Chúng được lược bỏ để giữ ví dụ dễ đọc, không có nghĩa có thể bỏ khỏi quyết định khi policy cần chúng.
+With this schema, server time, change scope, and verification results are also needed. They are omitted to keep the example readable, not because they can be omitted from decisions when policies require them.
 
-## 7. Các thành phần ra quyết định và thực thi
+## 7. Decision and Enforcement Components
 
-Một kiến trúc có thể tách các trách nhiệm:
+An architecture can separate responsibilities:
 
-| Thành phần | Trách nhiệm trong thiết kế PAM |
+| Component | Responsibility in PAM Design |
 |---|---|
-| Policy Administration Point, PAP | Quản trị, kiểm thử và phát hành policy |
-| Policy Information Point, PIP | Cung cấp thuộc tính từ nguồn được quản lý |
-| Policy Decision Point, PDP | Đánh giá yêu cầu và thuộc tính theo policy |
-| Policy Enforcement Point, PEP | Chặn hoặc thực hiện thao tác theo kết quả và điều kiện bắt buộc |
+| Policy Administration Point, PAP | Author, test, and publish policies |
+| Policy Information Point, PIP | Supply attributes from governed sources |
+| Policy Decision Point, PDP | Evaluate requests and attributes against policies |
+| Policy Enforcement Point, PEP | Block or execute operations per results and mandatory obligations |
 
-PDP trả kết quả không đồng nghĩa đã cấp quyền ở đích. PEP phải kiểm tra kết quả thuộc đúng yêu cầu, còn hiệu lực và các nghĩa vụ kèm theo có thể thực hiện được.
+The PDP returning a result does not equal granting privileges at the target. The PEP must verify that the result belongs to the exact request, remains valid, and that accompanying obligations can be fulfilled.
 
 ```mermaid
 flowchart LR
-    U[Người hoặc workload] --> E[PEP tại API hoặc gateway PAM]
+    U[Person or workload] --> E[PEP at PAM API or gateway]
     E --> D[PDP]
-    I[PIP và nguồn thuộc tính] --> D
-    A[PAP và policy có phiên bản] --> D
-    D -->|Quyết định và giới hạn| E
-    E -->|Quyền đúng phạm vi| T[Vault, proxy hoặc hệ thống đích]
-    E --> L[Bằng chứng cấp và sử dụng quyền]
+    I[PIP and attribute sources] --> D
+    A[PAP and versioned policies] --> D
+    D -->|Decision and limits| E
+    E -->|Scoped privilege| T[Vault, proxy, or target system]
+    E --> L[Grant and usage evidence]
 ```
 
-Có thể triển khai các trách nhiệm trong cùng sản phẩm hoặc nhiều dịch vụ. Điều quan trọng là mọi đường truy cập cần kiểm soát đều có điểm thực thi. Một UI ẩn nút restart không phải ranh giới nếu API restart vẫn cho phép gọi trực tiếp.
+These responsibilities can be implemented within the same product or across multiple services. What matters is that every controlled access path has an enforcement point. A UI hiding a restart button is not a boundary if the restart API still allows direct calls.
 
-## 8. Xây dựng policy theo một công việc cụ thể
+## 8. Building a Policy for a Specific Task
 
-Với ví dụ restart payment-worker, ý định chính sách có thể là:
+For the `payment-worker` restart example, policy intent could be:
 
 ```text
-Cho phép yêu cầu service.restart khi:
-  - chủ thể là người dùng active và có khả năng yêu cầu vận hành payment;
-  - chủ thể đang được phân công cho dịch vụ payment;
-  - mọi tài nguyên thuộc tenant được phép và dịch vụ payment;
-  - change cho phép đúng tài nguyên, dịch vụ và hành động;
-  - thời gian hiện tại nằm trong cửa sổ change;
-  - phê duyệt đúng yêu cầu và revision, đáp ứng phân tách trách nhiệm;
-  - thiết bị và bằng chứng xác thực đáp ứng điều kiện của thao tác;
-  - thời lượng yêu cầu không vượt giới hạn cho phép;
-  - lớp thực thi có thể giới hạn tác vụ và lưu bằng chứng bắt buộc.
+Allow service.restart request when:
+  - subject is an active user and eligible to request payment operations;
+  - subject is currently assigned to the payment service;
+  - every resource belongs to an allowed tenant and the payment service;
+  - change authorizes the exact resource, service, and action;
+  - current time is within the change window;
+  - approval matches the exact request and revision, satisfying separation of duties;
+  - device and authentication evidence meet operation conditions;
+  - requested duration does not exceed the allowed limit;
+  - enforcement layer can bound the task and store mandatory evidence.
 ```
 
-Ví dụ quy định tối đa 10 phút là lựa chọn của lab, không phải chuẩn áp dụng chung. Nếu người dùng yêu cầu 30 phút, hệ thống cần từ chối, yêu cầu điều chỉnh hoặc đề xuất phạm vi mới theo workflow; không âm thầm thay đổi rồi giả định mọi bên đã chấp thuận.
+The 10-minute maximum in the example is a lab choice, not a universal standard. If a user requests 30 minutes, the system must deny, request adjustment, or propose a new scope per workflow; do not silently alter it and assume all parties agreed.
 
-Các điều kiện phải khớp cùng một yêu cầu. Không ghép một change hợp lệ của tài nguyên A với phê duyệt khác của tài nguyên B để cho phép tài nguyên C.
+Conditions must match the same request. Do not combine a valid change for resource A with another approval for resource B to permit resource C.
 
-Cũng cần xác định những điều kiện cấm độc lập: tài khoản bị vô hiệu hóa, tài nguyên ngoài tenant hoặc chủ thể tự phê duyệt cho yêu cầu của chính mình khi policy cấm điều đó. Một rule cho phép tác vụ không nên vô tình ghi đè các ràng buộc này.
+Independent prohibitive conditions must also be defined: disabled account, out-of-tenant resource, or subject self-approving their own request when policy forbids it. An action-permitting rule must not accidentally override these constraints.
 
-## 9. Mã giả đánh giá cho ví dụ PAM
+## 9. Evaluation Pseudocode for the PAM Example
 
-Mã dưới đây biểu diễn logic nghiệp vụ, không phải cú pháp của một policy engine:
+The code below expresses business logic, not the syntax of a policy engine:
 
 ```text
 function evaluateRestart(input, verifiedFacts):
@@ -225,117 +225,117 @@ function evaluateRestart(input, verifiedFacts):
     )
 ```
 
-`verifiedFacts` phải được tạo từ nguồn được tin cậy. Tên hàm không thay thế cách kiểm tra thực tế. Ví dụ, xác minh change cần đối chiếu phạm vi, trạng thái, cửa sổ và quan hệ với công việc; chỉ thấy mã change tồn tại là chưa đủ.
+`verifiedFacts` must be constructed from trusted sources. Function names do not substitute for actual checks. For example, verifying a change requires checking scope, status, window, and relationship to the work; merely seeing that a change ID exists is not enough.
 
-Kiểm tra danh sách rỗng là có ý nghĩa: một biểu thức “mọi phần tử đều hợp lệ” có thể trả đúng cho tập rỗng trong một số cách triển khai, nhưng điều đó không được biến thành quyền trên mọi tài nguyên.
+The empty-list check is meaningful: an "every element is valid" expression can evaluate to true for an empty set in some implementations, but that must not turn into permission across all resources.
 
-Mã giả chưa định nghĩa cơ chế kết hợp với policy khác. Phần đó cần được thiết kế riêng, nhất là khi có policy theo tenant, tài nguyên, hành động và ngoại lệ.
+The pseudocode does not yet define how it combines with other policies. That part must be designed separately, especially when there are tenant, resource, action, and exception policies.
 
-## 10. Kết quả PDP, lỗi dữ liệu và kết hợp policy
+## 10. PDP Outcomes, Data Errors, and Policy Combining
 
-Một hệ thống có thể phân biệt các kết quả sau:
+A system can distinguish the following outcomes:
 
-| Kết quả | Ý nghĩa trong mô hình của bài | Cách PEP xử lý |
+| Outcome | Meaning in This Lesson's Model | How the PEP Handles It |
 |---|---|---|
-| `Permit` | Policy cho phép với phạm vi và điều kiện xác định | Chỉ thực hiện khi ràng buộc và nghĩa vụ bắt buộc được đáp ứng |
-| `Deny` | Có điều kiện không cho phép | Không cấp quyền |
-| `NotApplicable` | Policy này không áp dụng cho yêu cầu | Không tự suy ra đã được cho phép |
-| `Indeterminate` | Không thể đánh giá đáng tin do lỗi hoặc thiếu dữ liệu | Không cấp quyền trong khi chưa xử lý |
+| `Permit` | Policy permits with defined scope and conditions | Execute only when mandatory constraints and obligations are met |
+| `Deny` | A condition does not permit | Do not grant access |
+| `NotApplicable` | This policy does not apply to the request | Do not infer that access was permitted |
+| `Indeterminate` | Cannot evaluate reliably due to error or missing data | Do not grant access until resolved |
 
-Đây là mô hình kết quả phục vụ thiết kế; engine cụ thể có thể biểu diễn khác. Workflow PAM còn có thể có trạng thái chờ phê duyệt hoặc yêu cầu xác thực bổ sung. Những trạng thái đó không phải giấy phép tạm thời để thực hiện tác vụ.
+This is a result model for design; concrete engines may represent it differently. PAM workflows may also have states awaiting approval or requiring additional authentication. Those states are not temporary permits to execute the task.
 
-Phải chọn cách kết hợp policy. Trong ví dụ của bài, điều kiện cấm bắt buộc có ưu tiên cao hơn rule cho phép; chỉ cấp khi có kết quả cho phép phù hợp và không vi phạm ràng buộc bắt buộc. Không mặc định rằng mọi engine hoặc mọi rule set đều có ngữ nghĩa này.
+A policy-combining approach must be chosen. In this lesson's example, mandatory prohibitive conditions take precedence over permitting rules; grant only when an appropriate permitting result exists and no mandatory constraint is violated. Do not assume every engine or every rule set has this semantics.
 
-Thiếu thuộc tính không được tự đổi thành giá trị ít hạn chế nhất. Nếu `environment` bị thiếu, không mặc định là `lab`; nếu trạng thái tài khoản không xác minh được, không mặc định active. Kiểu dữ liệu sai cũng phải được xử lý: chuỗi `"false"` không nên được diễn giải như boolean hợp lệ theo một phép chuyển đổi dễ dãi.
+Missing attributes must not default to the least restrictive value. If `environment` is missing, do not default to `lab`; if account status cannot be verified, do not default to active. Type errors must also be handled: the string `"false"` should not be interpreted as a valid boolean through permissive type coercion.
 
-## 11. Nghĩa vụ thực thi: kết quả cho phép chưa phải quyền thực tế
+## 11. Enforcement Obligations: A Permit Decision Is Not Yet Effective Access
 
-Một quyết định có thể yêu cầu các điều kiện như ghi nhật ký bền vững, giới hạn thời lượng, chỉ cho phép một tác vụ hoặc sử dụng đúng tài khoản đích. Nếu PEP không thực thi được điều kiện bắt buộc, không được coi quyết định là một lệnh cho phép vô điều kiện.
+A decision may require conditions such as durable logging, duration limits, allowing only one task, or using a specific target account. If the PEP cannot enforce mandatory conditions, the decision must not be treated as an unconditional permit.
 
-Với restart payment-worker, lớp thực thi có thể cung cấp tác vụ đã được giới hạn thay cho shell quản trị tổng quát. Cần kiểm tra đối số, đích và quyền của cơ chế thực hiện để tác vụ không biến thành cách chạy lệnh tùy ý.
+For restarting `payment-worker`, the execution layer can provide a constrained task instead of a general administrative shell. Arguments, targets, and privileges of the execution mechanism must be checked so the task cannot become a way to run arbitrary commands.
 
-Nếu PAM cấp credential của tài khoản có quyền rất rộng, nhưng policy chỉ cho phép restart một dịch vụ, cần chứng minh cơ chế nào ngăn sử dụng quyền rộng hơn. Văn bản policy không tự giảm quyền của tài khoản hệ điều hành.
+If PAM issues credentials for an account with very broad privileges, while the policy only allows restarting one service, it must be proven which mechanism prevents using the broader privileges. Policy text does not automatically reduce the privileges of an operating system account.
 
-Phạm vi ở các lớp cũng phải nhất quán. Quyền mở phiên tới app-pay-01, quyền đăng nhập tài khoản đích và quyền nâng quyền trong phiên là những kiểm tra khác nhau. ABAC tại cổng PAM không tự cấu hình chính sách tại máy đích nếu không có tích hợp thực thi tương ứng.
+Scope across layers must also remain consistent. Permission to open a session to `app-pay-01`, permission to log into the target account, and permission to elevate privileges within the session are different checks. ABAC at the PAM gateway does not automatically configure policy on the target host without corresponding enforcement integration.
 
-Đối với bằng chứng, xác định điều gì phải xảy ra trước cấp quyền và điều gì được hoàn tất sau đó. Nếu bắt buộc lưu bền vững mà thao tác ghi thất bại, không chỉ bỏ qua lỗi rồi vẫn thực hiện tác vụ.
+For evidence, define what must happen before granting access and what is finalized afterward. If durable storage is mandatory and the write operation fails, do not simply ignore the error and proceed with the task.
 
-## 12. Thuộc tính thay đổi giữa lúc quyết định và sử dụng
+## 12. Attributes Changing Between Decision and Use
 
-ABAC thường sử dụng dữ liệu động. Trong khoảng từ quyết định đến thực thi, người dùng có thể rời ca trực, tài nguyên đổi môi trường hoặc change bị hủy.
+ABAC often uses dynamic data. Between decision and execution, a user may go off-call, a resource may change environment, or a change may be canceled.
 
-Cần liên kết quyết định với đúng chủ thể, yêu cầu và revision, tập tài nguyên đã giải quyết, hành động, phiên bản policy và thời hạn quyết định. Có thể lưu phiên bản thuộc tính hoặc tham chiếu snapshot để giải thích căn cứ; đồng thời kiểm tra lại những điều kiện cần còn đúng khi kích hoạt.
+The decision must be bound to the exact subject, request and revision, resolved resource set, action, policy version, and decision expiration. Attribute versions or snapshot references can be stored to explain the basis, while re-checking conditions that must still hold true at activation.
 
-Không cho phép một quyết định dành cho một máy trở thành quyền trên một nhóm máy có thành viên thay đổi mà không đánh giá lại. Tương tự, nếu tên capability giữ nguyên nhưng nội dung quyền thay đổi, kết quả cũ không tự chứng minh phạm vi mới đã được cho phép.
+Do not allow a decision intended for one host to become permission on a group of hosts whose membership changes without re-evaluation. Similarly, if a capability name stays the same while its underlying permissions change, an old result does not prove the new scope was permitted.
 
-Với phiên đang chạy, cần định nghĩa sự kiện nào sẽ dẫn đến thu hồi và thành phần nào thực hiện. Kết thúc ca trực không tự đóng mọi phiên trừ khi có cơ chế được triển khai cho mục tiêu đó.
+For running sessions, define which events trigger revocation and which component enforces it. Ending an on-call shift does not automatically close all sessions unless a mechanism is implemented for that goal.
 
-Phân biệt thời hạn quyết định, thời hạn lease và vòng đời tiến trình ở đích. Một tác vụ nền có thể tiếp tục sau khi phiên đóng; nếu công việc yêu cầu xử lý cả tác vụ đó, cần chính sách và cơ chế tương ứng.
+Distinguish decision lifetime, lease lifetime, and target process lifecycle. A background task can continue after a session closes; if the work requires handling that task too, appropriate policies and mechanisms are needed.
 
-## 13. Cache và tính sẵn sàng của PDP
+## 13. Caching and PDP Availability
 
-Cache có thể giảm độ trễ, nhưng kết quả cấp quyền chỉ có thể tái sử dụng trong phạm vi điều kiện đã được thiết kế. Cache theo một mình username là không đủ khi quyết định còn phụ thuộc tài nguyên, hành động, thiết bị, thời gian và policy.
+Caching can reduce latency, but authorization results can only be reused within designed conditions. Caching by username alone is insufficient when decisions also depend on resource, action, device, time, and policy.
 
-Khóa cache và thời hạn cần xét các yếu tố có thể làm thay đổi kết quả: chủ thể, phạm vi, phiên bản policy, phiên bản quyền, ngữ cảnh xác thực và dữ liệu điều kiện liên quan. Không giữ một kết quả cho phép lâu hơn các giới hạn bắt buộc mà nó dựa vào.
+Cache keys and TTLs must account for factors that can alter outcomes: subject, scope, policy version, permission version, authentication context, and relevant conditional data. Do not retain a permit result longer than the mandatory bounds it depends on.
 
-Khi có thay đổi quan trọng, như vô hiệu hóa tài khoản hoặc thu hồi grant, cần biết hệ thống nào làm mất hiệu lực kết quả đã cache và độ trễ thực tế là bao lâu. Không tuyên bố thu hồi tức thì nếu node thực thi còn dùng bản cache cũ.
+Upon critical changes, such as disabling an account or revoking a grant, it must be known which system invalidates cached results and what the actual latency is. Do not claim immediate revocation if enforcement nodes still use stale caches.
 
-Nếu PDP hoặc nguồn thuộc tính lỗi, không tự chuyển sang cho phép mọi truy cập. Có thể có nhánh chờ, từ chối, quyết định cache còn hợp lệ trong phạm vi đã cho phép hoặc quy trình khẩn cấp riêng. Mỗi nhánh cần điều kiện và bằng chứng rõ ràng.
+If the PDP or an attribute source fails, do not fall back to permitting all access. There can be waiting branches, denials, still-valid cached decisions within permitted bounds, or a separate emergency procedure. Each branch needs clear conditions and evidence.
 
-Với nhiều node, phải kiểm tra tính nhất quán của policy và dữ liệu. Hai node chạy hai phiên bản khác nhau có thể trả kết quả khác nhau cho cùng yêu cầu; đây là vấn đề vận hành cần quan sát và đối soát.
+Across multiple nodes, policy and data consistency must be checked. Two nodes running two different versions may return different outcomes for the same request; this is an operational issue requiring observation and reconciliation.
 
-## 14. Quản trị quyền sửa thuộc tính và policy
+## 14. Governing Permissions to Modify Attributes and Policies
 
-Quyền sửa một thuộc tính dùng để cấp quyền có thể có tác động tương tự quyền sửa policy. Ví dụ, nếu người dùng tự đổi `resource.environment` từ production sang staging, các rule ít hạn chế cho staging có thể áp dụng sai.
+Permission to modify an attribute used in authorization can have an impact similar to permission to modify policies. For example, if a user can change `resource.environment` from `production` to `staging`, less restrictive rules for `staging` may be applied wrongly.
 
-Cần kiểm soát ai được sửa tenant, chủ sở hữu dịch vụ, phân loại dữ liệu, nhóm đủ điều kiện và trạng thái ngoại lệ. Ghi nhận thay đổi và đánh giá các grant bị ảnh hưởng, thay vì chỉ bảo vệ file policy.
+Control who can modify tenants, service owners, data classifications, eligible groups, and exception states. Record changes and evaluate affected grants rather than only protecting policy files.
 
-Một quy trình phát hành policy có thể gồm chủ sở hữu, review, kiểm thử tập tình huống, phiên bản, thí điểm và phương án khôi phục. Người sửa policy không nên tự tạo ngoại lệ cho chính mình mà bỏ qua kiểm soát trách nhiệm được tổ chức yêu cầu.
+A policy release process may include owners, reviews, scenario test suites, versioning, canary rollouts, and rollback plans. Policy editors should not create exceptions for themselves bypassing organizational accountability controls.
 
-Có thể chạy đánh giá shadow để so sánh quyết định dự kiến với luồng hiện tại trước khi bật thực thi. Tuy nhiên, shadow không chứng minh lớp đích đã giới hạn tác vụ hoặc thu hồi đúng; các phần này vẫn cần kiểm thử trong môi trường được cho phép.
+Shadow evaluation can be run to compare expected decisions against live traffic before enabling enforcement. However, shadow mode does not prove the target layer restricts tasks or revokes properly; those parts still require testing in an authorized environment.
 
-Policy và thuộc tính cần tài liệu đủ để người khác hiểu vì sao một yêu cầu được phép. Quá nhiều rule chồng chéo với tên khó hiểu có thể khiến ABAC giảm khả năng giải thích thay vì tăng độ chính xác.
+Policies and attributes need sufficient documentation so others understand why a request is permitted. Too many overlapping rules with obscure names can make ABAC less explainable rather than more accurate.
 
-## 15. Bằng chứng phục vụ kiểm toán và điều tra
+## 15. Evidence for Audit and Investigation
 
-Một sự kiện quyết định nên liên kết được tới chủ thể, tài nguyên, hành động, thời điểm, phiên bản policy, các rule liên quan và mã lý do. Với thuộc tính quan trọng, lưu nguồn hoặc tham chiếu bằng chứng cần thiết để giải thích quyết định tại thời điểm đó.
+A decision event should link to subject, resource, action, timestamp, policy version, involved rules, and reason code. For critical attributes, store source or evidence references needed to explain the decision at that time.
 
-Sau quyết định, cần nối được đến grant, tài khoản đích, phiên hoặc tác vụ thực tế và kết quả thu hồi. Ghi `Permit` trong PDP chưa chứng minh tác vụ đã chạy; ghi tác vụ thành công ở đích cũng cần đối chiếu xem đó có phải hành động đã được cho phép không.
+After the decision, it should link to the grant, target account, actual session or task, and revocation result. Logging `Permit` in the PDP does not prove the task ran; logging task success at the target must also be reconciled to confirm it was the authorized action.
 
-Không lưu password, token đầy đủ hoặc private key vào nhật ký policy. Thuộc tính nhân sự, thiết bị và công việc cũng cần giới hạn quyền đọc và thời hạn lưu theo mục đích.
+Do not store passwords, full tokens, or private keys in policy logs. HR, device, and work attributes also need read access limits and retention periods aligned with purpose.
 
-Các tín hiệu cần theo dõi gồm tăng lỗi thiếu thuộc tính, từ chối bất thường sau phát hành policy, quyền vẫn tồn tại sau thu hồi và sửa nhãn ngay trước khi kích hoạt quyền. Cũng cần theo dõi lỗi thu thập: không có log quyết định không tự đồng nghĩa không có hoạt động đặc quyền.
+Signals to monitor include spikes in missing-attribute errors, unusual denials after policy releases, privileges persisting after revocation, and label edits immediately prior to privilege activation. Also monitor collection failures: missing decision logs do not automatically mean no privileged activity occurred.
 
-## 16. Bộ kiểm thử chấp nhận trong lab
+## 16. Acceptance Test Suite in the Lab
 
-Chuẩn bị tài khoản, tài nguyên và change giả lập được phép. Kiểm thử cả quyết định PDP và quyền thực tế tại PEP/đích.
+Prepare authorized mock accounts, resources, and changes. Test both PDP decisions and actual privileges at the PEP/target.
 
-| Tình huống | Kết quả mong đợi trong mô hình của bài |
+| Scenario | Expected Outcome in This Lesson's Model |
 |---|---|
-| Đúng người trực ca, đúng change, đích và cửa sổ | Cho phép đúng tác vụ trong thời hạn |
-| Role phù hợp nhưng tài nguyên thuộc tenant khác | Từ chối theo ranh giới tenant |
-| Một máy đúng dịch vụ, một máy ngoài phạm vi | Không cho phép toàn bộ yêu cầu chỉ vì có một máy hợp lệ |
-| Danh sách tài nguyên rỗng | Không biến thành wildcard hoặc phạm vi không giới hạn |
-| Environment thiếu hoặc giá trị không hợp lệ | Không mặc định thành môi trường ít hạn chế |
-| Client tự gửi cờ on-call hoặc compliant | Không coi đó là thuộc tính đã xác minh |
-| Change tồn tại nhưng không cho phép restart | Không cấp quyền dựa riêng vào sự tồn tại của ticket |
-| Người yêu cầu tự phê duyệt khi policy cấm | Từ chối theo phân tách trách nhiệm |
-| Thêm tài nguyên sau khi đã có quyết định | Đánh giá lại revision mới |
-| Capability đổi nội dung quyền sau quyết định | Không dùng quyết định cũ cho phạm vi mới ngoài kiểm soát |
-| PEP không thực hiện được nghĩa vụ bắt buộc | Không cấp quyền vô điều kiện |
-| Tài khoản bị vô hiệu hóa khi còn kết quả cache | Xử lý theo cam kết thu hồi đã kiểm chứng |
-| PDP hoặc nguồn thuộc tính không phản hồi | Không tự động cấp quyền rộng hơn |
-| Gọi API trực tiếp ngoài UI | Vẫn có kiểm tra cấp quyền tương ứng |
-| Lease hết hạn khi phiên còn chạy | Hành vi thực tế khớp thiết kế vòng đời |
+| Right on-call person, right change, target, and window | Allow exact task within duration |
+| Appropriate role but resource belongs to another tenant | Deny by tenant boundary |
+| One host matches service, another host is out of scope | Do not permit entire request just because one host is valid |
+| Empty resource list | Do not turn into wildcard or unrestricted scope |
+| Missing or invalid environment value | Do not default to a less restrictive environment |
+| Client self-sends on-call or compliant flag | Do not treat as verified attribute |
+| Change exists but does not authorize restart | Do not grant access solely on ticket existence |
+| Requester self-approves when policy forbids | Deny per separation of duties |
+| Resource added after decision was made | Re-evaluate new revision |
+| Capability changes permission content after decision | Do not use old decision for uncontrolled new scope |
+| PEP cannot fulfill mandatory obligation | Do not grant unconditional access |
+| Account disabled while cached result remains | Handle per verified revocation commitment |
+| PDP or attribute source unresponsive | Do not automatically grant broader access |
+| Direct API call bypassing UI | Equivalent authorization checks still apply |
+| Lease expires while session is running | Actual behavior matches lifecycle design |
 
-Kiểm tra ranh giới thời gian và thời lượng: ngay trước, đúng lúc và sau cửa sổ cho phép. Thống nhất cách xử lý mốc kết thúc và múi giờ trong hệ thống; không để client quyết định giờ hiện tại cho policy.
+Test time and duration boundaries: just before, right at, and after allowed windows. Standardize handling of end boundaries and time zones across the system; do not let clients determine current time for policies.
 
-Mỗi ca cần lưu input đã chuẩn hóa, dữ liệu nguồn liên quan, quyết định, quyền thực tế và kết quả cuối. Các lần thử thiếu dữ liệu cũng cần có kỳ vọng rõ, không chỉ viết bộ thử cho các yêu cầu thuận lợi.
+Each test case should store normalized input, relevant source data, decision, actual privileges, and final outcome. Missing-data tests also need clear expectations rather than only writing tests for favorable requests.
 
-## 17. Bài thực hành thiết kế ABAC cho một tác vụ PAM
+## 17. Lab Exercise: Designing ABAC for a PAM Task
 
-Chọn một tác vụ lab, chẳng hạn đọc trạng thái hoặc restart một dịch vụ. Xác định hành động và cơ chế thực thi đủ hẹp trước, sau đó chọn những thuộc tính thực sự cần để cấp quyền cho tác vụ đó.
+Select a lab task, such as reading status or restarting a service. Define a sufficiently narrow action and enforcement mechanism first, then select the attributes actually needed to authorize that task.
 
-Lập hợp đồng cho từng thuộc tính, viết policy có ranh giới tenant và phạm vi tài nguyên rõ ràng, rồi mô tả kết quả khi thiếu dữ liệu hoặc không khớp rule. Xác định cách kết hợp policy, nghĩa vụ thực thi, thời hạn và các điều kiện phải kiểm tra lại.
+Write contracts for each attribute, author a policy with clear tenant boundaries and resource scope, and describe outcomes when data is missing or rules do not match. Define policy combining, enforcement obligations, duration, and re-check conditions.
 
-Cuối cùng, thực hiện các ca thử hợp lệ, vượt phạm vi, sửa thuộc tính và lỗi nguồn. Bản thiết kế đạt yêu cầu khi người đủ điều kiện chỉ nhận đúng quyền cần thiết, các thuộc tính được xác minh từ nguồn thích hợp và quyết định có thể nối đến hoạt động thực tế cùng việc thu hồi sau đó.
+Finally, execute test cases for valid requests, out-of-scope attempts, attribute tampering, and source failures. A satisfactory design ensures eligible users receive only required privileges, attributes are verified from appropriate sources, and decisions link to actual activity and subsequent revocation.

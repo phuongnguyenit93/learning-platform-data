@@ -1,35 +1,35 @@
-# OpaqueTokenAuthentication: xác thực opaque access token và ánh xạ authorities trong Spring Security
+# OpaqueTokenAuthentication: Validating Opaque Access Tokens and Mapping Authorities in Spring Security
 
-## 1. OpaqueTokenAuthentication là gì?
+## 1. What Is OpaqueTokenAuthentication?
 
-Một OAuth 2.0 **Resource Server** nhận access token để xác thực request và quyết định một client/người dùng có được truy cập API hay không. Với **opaque token**, chuỗi token không cho Resource Server đủ thông tin tin cậy để tự giải mã claims và kiểm tra quyền. Cách triển khai phổ biến là gọi **Token Introspection Endpoint** của Authorization Server theo RFC 7662, nhận trạng thái `active` cùng thuộc tính đã được server xác minh, rồi chuyển chúng thành `Authentication` và các `GrantedAuthority`.
+An OAuth 2.0 **Resource Server** receives an access token to authenticate a request and decide whether a client/user is allowed to access an API. With an **opaque token**, the token string does not give the Resource Server enough trustworthy information to decode claims and check permissions locally. The standard implementation is to call the Authorization Server's **Token Introspection Endpoint** per RFC 7662, receive the `active` status along with server-verified attributes, and convert them into an `Authentication` and `GrantedAuthority` instances.
 
-Trong module **`SECURITY_TOKEN_SECURITY_FUNDAMENTALS`**, cơ chế này liên hệ trực tiếp với mô hình tin cậy và vòng đời token: **cấp access token → kiểm tra trạng thái/claims/scope/audience → phân quyền API → hết hạn/thu hồi → ngăn token bị đánh cắp hoặc phát lại**. Đây là cách Resource Server dùng quyết định của Authorization Server để bảo vệ tài nguyên.
+In the **`SECURITY_TOKEN_SECURITY_FUNDAMENTALS`** module, this mechanism connects directly to the trust model and token lifecycle: **issue access token → check state/claims/scope/audience → authorize API → expire/revoke → prevent stolen or replayed tokens**. This is how a Resource Server uses the Authorization Server's decisions to protect resources.
 
-**Lưu ý tên gọi:** `OpaqueTokenAuthentication` trong tiêu đề là tên **cơ chế xác thực**, không phải lớp kết quả `Authentication` mặc định trong Spring Security Servlet. Các lớp thực tế thường gặp là:
+**Naming note:** `OpaqueTokenAuthentication` in the title is the name of the **authentication mechanism**, not the default `Authentication` result class in Spring Security Servlet. The actual classes commonly encountered are:
 
-- `BearerTokenAuthenticationToken`: yêu cầu xác thực **chưa được kiểm chứng**, chứa bearer token.
-- `OpaqueTokenAuthenticationProvider`: provider thực hiện xác thực bằng cách gọi `OpaqueTokenIntrospector`.
-- `OpaqueTokenIntrospector`: interface kiểm tra access token thông qua introspection và trả `OAuth2AuthenticatedPrincipal`.
-- `BearerTokenAuthentication`: kết quả `Authentication` **đã xác thực** thường được đặt trong `SecurityContext` của Servlet Resource Server.
-- `GrantedAuthority`: quyền mà Spring Security đánh giá qua `hasAuthority`, `hasRole` và method security.
+- `BearerTokenAuthenticationToken`: an **unverified** authentication request holding the bearer token.
+- `OpaqueTokenAuthenticationProvider`: the provider that performs authentication by calling `OpaqueTokenIntrospector`.
+- `OpaqueTokenIntrospector`: the interface that validates an access token via introspection and returns an `OAuth2AuthenticatedPrincipal`.
+- `BearerTokenAuthentication`: the **authenticated** `Authentication` result typically placed in the Servlet Resource Server's `SecurityContext`.
+- `GrantedAuthority`: a permission evaluated by Spring Security via `hasAuthority`, `hasRole`, and method security.
 
-Không nên giả định có thể dùng `new OpaqueTokenAuthentication(...)` để lấy người dùng hiện tại. Bài tập trung vào Spring Security **Servlet** (Spring MVC, Spring Boot/Spring Security phiên bản tương thích); Reactive WebFlux có những lớp triển khai khác.
+Do not assume you can use `new OpaqueTokenAuthentication(...)` to obtain the current user. This lesson focuses on Spring Security **Servlet** (Spring MVC, compatible Spring Boot/Spring Security versions); Reactive WebFlux uses different implementation classes.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ lại luồng `Authorization: Bearer ...` đến introspection và `SecurityContext`.
-2. Phân biệt access token, refresh token, JWT, opaque token, ID token và các đối tượng authentication trong Spring.
-3. Cấu hình Resource Server sử dụng `OpaqueTokenIntrospector`.
-4. Hiểu quy tắc ánh xạ `scope` → `SCOPE_*` và cách tùy biến authorities an toàn.
-5. Kiểm tra `aud`, issuer/client, hạn token, thu hồi và object-level authorization.
-6. Chẩn đoán lỗi 401/403 và kiểm thử introspection, scope, tenant, cache, replay.
+1. Trace the flow from `Authorization: Bearer ...` to introspection and `SecurityContext`.
+2. Distinguish access tokens, refresh tokens, JWTs, opaque tokens, ID tokens, and authentication objects in Spring.
+3. Configure a Resource Server using `OpaqueTokenIntrospector`.
+4. Understand the `scope` → `SCOPE_*` mapping rule and how to customize authorities safely.
+5. Enforce `aud`, issuer/client, token expiration, revocation, and object-level authorization.
+6. Diagnose 401/403 errors and test introspection, scopes, tenants, caching, and replay.
 
-## 2. Kiến trúc: từ Bearer token đến Authentication
+## 2. Architecture: From Bearer Token to Authentication
 
-Client gọi:
+A client sends:
 
 ```http
 GET /api/orders/42 HTTP/1.1
@@ -37,7 +37,7 @@ Host: api.example.com
 Authorization: Bearer 6f1d3c9e-opaque-demo-token
 ```
 
-Resource Server không đọc được `sub`, `aud` hay `scope` chỉ từ chuỗi token. Nó dùng filter và provider:
+The Resource Server cannot read `sub`, `aud`, or `scope` from the token string alone. It uses a filter and provider:
 
 ```mermaid
 sequenceDiagram
@@ -50,38 +50,38 @@ sequenceDiagram
     participant AS as Authorization Server
     participant A as Authorization
     C->>F: Authorization: Bearer opaque_token
-    F->>F: BearerTokenResolver đọc token
+    F->>F: BearerTokenResolver extracts token
     F->>M: authenticate(BearerTokenAuthenticationToken)
-    M->>P: Chuyển yêu cầu tới provider
+    M->>P: Delegates request to provider
     P->>I: introspect(token)
     I->>AS: POST /introspect (token + client auth)
     AS-->>I: active, scope, sub, aud, exp...
     I-->>P: OAuth2AuthenticatedPrincipal
     P-->>M: BearerTokenAuthentication
-    M-->>F: Authentication đã xác thực
-    F->>F: Đưa vào SecurityContext
-    F->>A: Kiểm tra GrantedAuthority và policy
-    A-->>C: Cho phép hoặc từ chối truy cập
+    M-->>F: Authenticated Authentication
+    F->>F: Stores in SecurityContext
+    F->>A: Checks GrantedAuthority and policy
+    A-->>C: Allows or denies access
 ```
 
-| Thành phần | Công việc | Khi nào dữ liệu được tin cậy? |
+| Component | Job | When is the data trusted? |
 | --- | --- | --- |
-| `BearerTokenResolver` | Đọc token, mặc định qua `Authorization` header. | Token vừa đọc **chưa đáng tin**. |
-| `BearerTokenAuthenticationFilter` | Tạo request token, giao cho manager, lưu kết quả thành công. | Sau khi manager trả về authentication hợp lệ. |
-| `ProviderManager` / `AuthenticationManager` | Điều phối provider xử lý loại authentication phù hợp. | Phụ thuộc kết quả provider. |
-| `OpaqueTokenAuthenticationProvider` | Dùng introspector để xác nhận token và dựng đối tượng authentication. | Phải dựa vào introspector tin cậy. |
-| `OpaqueTokenIntrospector` | Gọi AS hoặc thành phần kiểm chứng được ủy quyền và nhận principal. | Sau khi trạng thái token được xác minh. |
-| `OAuth2AuthenticatedPrincipal` | Chứa attributes, principal name, authorities. | Thuộc tính từ AS đáng tin, vẫn cần kiểm tra policy bổ sung. |
-| `BearerTokenAuthentication` | Đối tượng kết quả trong `SecurityContextHolder`. | Đại diện cho lần xác thực thành công. |
-| `AuthorizationManager` / method security | Kiểm tra scope, role, rule endpoint hoặc quyền dữ liệu. | Chỉ trên dữ liệu đã xác thực. |
+| `BearerTokenResolver` | Extracts the token, defaulting to the `Authorization` header. | A newly extracted token is **not yet trusted**. |
+| `BearerTokenAuthenticationFilter` | Creates the request token, delegates to the manager, stores the successful result. | After the manager returns a valid authentication. |
+| `ProviderManager` / `AuthenticationManager` | Dispatches to a provider that handles the matching authentication type. | Depends on the provider result. |
+| `OpaqueTokenAuthenticationProvider` | Uses the introspector to validate the token and build the authentication object. | Must rely on a trusted introspector. |
+| `OpaqueTokenIntrospector` | Calls the AS or authorized verification component and receives the principal. | After the token state is verified. |
+| `OAuth2AuthenticatedPrincipal` | Holds attributes, principal name, and authorities. | Attributes come from a trusted AS, still requiring additional policy checks. |
+| `BearerTokenAuthentication` | Result object stored in `SecurityContextHolder`. | Represents a successful authentication. |
+| `AuthorizationManager` / method security | Checks scope, role, endpoint rules, or data permissions. | Operates only on authenticated data. |
 
-**Authentication khác authorization.** Token `active=true` chứng minh một trạng thái hợp lệ theo Authorization Server; nó chưa tự chứng minh chủ thể có quyền xem order 42. Spring Security có thể kiểm tra `SCOPE_orders.read`, còn service phải kiểm tra order thuộc đúng user/tenant.
+**Authentication differs from authorization.** A token with `active=true` proves valid status according to the Authorization Server; it does not prove the subject is permitted to view order 42. Spring Security can check `SCOPE_orders.read`, while the service must verify the order belongs to the right user/tenant.
 
-## 3. Introspection Endpoint theo RFC 7662
+## 3. Introspection Endpoint per RFC 7662
 
 ### 3.1. Request
 
-Authorization Server có thể phát access token:
+An Authorization Server can issue an access token:
 
 ```json
 {
@@ -92,7 +92,7 @@ Authorization Server có thể phát access token:
 }
 ```
 
-Resource Server gọi introspection bằng POST qua HTTPS, thường xác thực riêng với AS:
+The Resource Server calls introspection via HTTPS POST, typically authenticating separately with the AS:
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -103,9 +103,9 @@ Content-Type: application/x-www-form-urlencoded
 token=opaque_example_value&token_type_hint=access_token
 ```
 
-`token` là tham số bắt buộc; `token_type_hint` **chỉ là gợi ý**, không phải kiểm tra token type cuối cùng. Token và credential của Resource Server **không** được đưa vào frontend, log, URL query hoặc source repository.
+`token` is a required parameter; `token_type_hint` **is only a hint**, not a final token-type check. Tokens and Resource Server credentials must **never** be placed in frontends, logs, URL queries, or source repositories.
 
-### 3.2. Response còn hiệu lực
+### 3.2. Active Response
 
 ```http
 HTTP/1.1 200 OK
@@ -125,19 +125,19 @@ Cache-Control: no-store
 }
 ```
 
-Đây là response giả lập. RFC 7662 không bắt buộc tất cả các trường trên đều hiện diện; AS có thể trả ít thuộc tính hơn. Nếu API yêu cầu `aud` hoặc `iss` để phân định trust domain, **thiếu claim phải có cách xử lý rõ**, không nên mặc định cho phép.
+This is a mock response. RFC 7662 does not require all of these fields to be present; the AS may return fewer attributes. If the API requires `aud` or `iss` to establish the trust domain, **missing claims must be handled explicitly**, not allowed by default.
 
-| Trường | Ý nghĩa | Điều Resource Server cần quan tâm |
+| Field | Meaning | What the Resource Server Must Care About |
 | --- | --- | --- |
-| `active` | Trạng thái token theo AS. | `false` nghĩa là không được xác thực. |
-| `scope` | Danh sách scope thực tế được cấp. | Ánh xạ thành authorities theo chính sách. |
-| `client_id` | Client được cấp token. | Ràng buộc loại client/luồng nghiệp vụ nếu cần. |
-| `sub` | Chủ thể, có thể là user hoặc service. | Không tự suy ra đây luôn là người dùng cuối. |
-| `aud` | Resource Server/API đích. | Ngăn token substitution sang API khác. |
-| `iss` | Bên phát hành token. | Xác nhận trust domain đã được cấu hình. |
-| `exp`, `iat`, `nbf` | Thông tin thời gian token. | Xác định TTL và chính sách thời gian. |
+| `active` | Token status according to the AS. | `false` means unauthenticated. |
+| `scope` | Actual list of granted scopes. | Map to authorities per policy. |
+| `client_id` | Client issued the token. | Restrict client type/business flow if needed. |
+| `sub` | Subject, which may be a user or service. | Do not automatically assume this is always an end user. |
+| `aud` | Target Resource Server/API. | Prevents token substitution against another API. |
+| `iss` | Token issuer. | Confirms the configured trust domain. |
+| `exp`, `iat`, `nbf` | Token timing metadata. | Determines TTL and time policies. |
 
-### 3.3. Response không còn hiệu lực
+### 3.3. Inactive Response
 
 ```http
 HTTP/1.1 200 OK
@@ -146,25 +146,25 @@ Content-Type: application/json
 {"active": false}
 ```
 
-HTTP 200 chỉ có nghĩa **request introspection được xử lý thành công**, không có nghĩa token hợp lệ. AS có thể trả `active=false` cho token không tồn tại, đã hết hạn, bị thu hồi, hoặc token bên yêu cầu không được phép xem chi tiết. Nếu client credential để gọi introspection sai, AS có thể trả HTTP 401 — đó là lỗi của **Resource Server đối với AS**, khác với 401 mà API trả về cho người gọi.
+HTTP 200 only means **the introspection request was processed successfully**, not that the token is valid. The AS may return `active=false` for tokens that do not exist, are expired, were revoked, or which the requester is not allowed to inspect. If client credentials used to call introspection are wrong, the AS may return HTTP 401 — that is an error of the **Resource Server against the AS**, distinct from the 401 the API returns to the caller.
 
-### 3.4. Ranh giới tin cậy
+### 3.4. Trust Boundaries
 
-Để API `orders-api` tin vào kết quả introspection, cần:
+For `orders-api` to trust introspection results, it must:
 
-1. Gọi **endpoint introspection được cấu hình sẵn** bằng HTTPS và thông tin xác thực đúng.
-2. Chỉ chấp nhận token được AS xác nhận hoạt động và cho phép Resource Server này kiểm tra.
-3. Kiểm tra `audience` hoặc cơ chế ràng buộc resource tương đương. Một `active=true` của token dành cho `billing-api` không đủ cho `orders-api`.
-4. Chỉ ánh xạ role/scope từ phản hồi tin cậy, không lấy từ `X-Role`, query hoặc body do client tự gửi.
-5. Kiểm tra quyền trên bản ghi/tenant ở tầng nghiệp vụ sau khi xác thực.
+1. Call the **pre-configured introspection endpoint** over HTTPS with proper authentication credentials.
+2. Accept only tokens confirmed active by the AS and authorized for this Resource Server to inspect.
+3. Verify `audience` or an equivalent resource-binding mechanism. `active=true` for a token intended for `billing-api` is not valid for `orders-api`.
+4. Map roles/scopes solely from trusted responses, never from `X-Role`, query parameters, or client-supplied bodies.
+5. Enforce record/tenant permissions in the business layer after authentication.
 
-**Định dạng opaque không tự chống việc sao chép token**. Nếu token là bearer credential, ai nắm chuỗi token còn hợp lệ vẫn có thể phát lại, trừ khi có sender constraint được thực thi.
+**The opaque format does not automatically prevent token copying.** Because the token is a bearer credential, anyone possessing a valid token string can replay it unless sender constraints are enforced.
 
-## 4. Scope, GrantedAuthority và role
+## 4. Scope, GrantedAuthority, and Role
 
-### 4.1. Mapping mặc định
+### 4.1. Default Mapping
 
-Spring Security Resource Server hỗ trợ introspection thường chuyển từng scope thành một `GrantedAuthority` với tiền tố **`SCOPE_`**:
+Spring Security Resource Servers supporting introspection typically convert each scope into a `GrantedAuthority` with the **`SCOPE_`** prefix:
 
 ```json
 {
@@ -173,41 +173,41 @@ Spring Security Resource Server hỗ trợ introspection thường chuyển từ
 }
 ```
 
-Suy ra những authority phục vụ phân quyền:
+This yields the authorities used for authorization:
 
 ```text
 SCOPE_orders.read
 SCOPE_orders.write
 ```
 
-Các phiên bản Spring Security mới còn có thể thêm authority đánh dấu phương thức xác thực, ví dụ `FACTOR_BEARER`; không nên giả định collection chỉ có đúng hai phần tử. Đánh giá quyền phải so sánh authority cần thiết theo cấu hình.
+Recent Spring Security versions may also add authorities indicating authentication factors, such as `FACTOR_BEARER`; do not assume the collection contains strictly two elements. Authorization evaluation must match the required authority as configured.
 
-### 4.2. Phân biệt scope và role
+### 4.2. Distinguishing Scope and Role
 
-| Khái niệm | Ví dụ | Cách sử dụng |
+| Concept | Example | Usage |
 | --- | --- | --- |
-| Scope do OAuth AS cấp | `orders.read` | Trong introspection response. |
+| Scope granted by OAuth AS | `orders.read` | In the introspection response. |
 | Granted authority | `SCOPE_orders.read` | `hasAuthority("SCOPE_orders.read")`. |
-| Role ở domain ứng dụng | `ADMIN` | Có thể map sang `ROLE_ADMIN` nếu policy cho phép. |
-| Authority theo quy ước role | `ROLE_ADMIN` | `hasRole("ADMIN")` thường kiểm tra authority này. |
-| Quyền theo đối tượng | Order 42 thuộc tenant A | Được kiểm tra ở service/domain layer. |
+| Role in application domain | `ADMIN` | Can be mapped to `ROLE_ADMIN` if policy permits. |
+| Role-convention authority | `ROLE_ADMIN` | `hasRole("ADMIN")` typically checks this authority. |
+| Object-level permission | Order 42 belongs to tenant A | Checked at the service/domain layer. |
 
-Không được tự động coi `scope=admin` tương đương `ROLE_ADMIN`. Nếu AS cung cấp claim `roles`, mapping sang `ROLE_*` phải được khai báo rõ và kiểm soát nguồn. Tên scope có dấu `.` hoặc `:` được so sánh theo tên authority; không tự thay đổi thành dấu khác.
+Never automatically treat `scope=admin` as equivalent to `ROLE_ADMIN`. If the AS provides a `roles` claim, mapping to `ROLE_*` must be explicitly declared and source-controlled. Scope names containing `.` or `:` are matched by exact authority name; do not arbitrarily transform them into other characters.
 
-### 4.3. Quy tắc endpoint và object-level authorization
+### 4.3. Endpoint Rules and Object-Level Authorization
 
 ```java
 .requestMatchers("/api/orders/**")
     .hasAuthority("SCOPE_orders.read")
 ```
 
-Rule trên giới hạn loại thao tác API được gọi, **không xác định** user có quyền đối với mọi order. Ví dụ, user-42 được cấp `orders.read` nhưng không được xem order của tenant B. Tầng nghiệp vụ phải xác minh owner/tenant/resource ID sau authentication.
+The rule above restricts the type of API operation invoked, **not** whether the user has rights to every order. For instance, user-42 may be granted `orders.read` yet must not view tenant B's orders. The business layer must verify owner/tenant/resource ID after authentication.
 
-## 5. Cấu hình Spring Boot Resource Server
+## 5. Configuring Spring Boot Resource Server
 
 ### 5.1. Dependency
 
-Ví dụ Maven với Spring Boot:
+Maven example with Spring Boot:
 
 ```xml
 <dependency>
@@ -216,7 +216,7 @@ Ví dụ Maven với Spring Boot:
 </dependency>
 ```
 
-### 5.2. Cấu hình introspection
+### 5.2. Introspection Configuration
 
 ```yaml
 spring:
@@ -229,11 +229,11 @@ spring:
           client-secret: SECRET_FROM_SECURE_CONFIGURATION
 ```
 
-`SECRET_FROM_SECURE_CONFIGURATION` là placeholder, không phải giá trị production. Ứng dụng thật cần lấy secret từ secret manager hoặc môi trường triển khai được bảo vệ, tránh hard-code vào tài liệu/repository. Đây là **introspection endpoint**, khác token endpoint phát access token.
+`SECRET_FROM_SECURE_CONFIGURATION` is a placeholder, not a production value. Real applications must obtain the secret from a secret manager or protected deployment environment, avoiding hard-coding in docs/repositories. This is the **introspection endpoint**, distinct from the token endpoint that issues access tokens.
 
-Khi Spring Boot thấy dependency và cấu hình phù hợp, nó có thể tự tạo `OpaqueTokenIntrospector` và tích hợp với filter chain. Tuy nhiên, vẫn cần khai báo quyền của các tuyến API.
+When Spring Boot detects the dependency and matching configuration, it can auto-configure `OpaqueTokenIntrospector` and wire it into the filter chain. However, you still need to declare permissions for API routes.
 
-### 5.3. SecurityFilterChain và authorities
+### 5.3. SecurityFilterChain and Authorities
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -263,18 +263,18 @@ public class ApiSecurityConfig {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `opaqueToken(...)` kích hoạt đường xác thực bearer token qua introspection.
-- `hasAuthority(...)` so sánh đúng authority được sinh từ scope.
-- `anyRequest().denyAll()` chặn tuyến mới chưa được phân quyền.
-- `permitAll()` không buộc có token cho `/public/**`, nhưng nếu gửi một bearer token không hợp lệ, filter vẫn có thể thử xác thực và từ chối theo cấu hình.
+- `opaqueToken(...)` enables bearer token authentication via introspection.
+- `hasAuthority(...)` matches the exact authority derived from the scope.
+- `anyRequest().denyAll()` blocks new routes not yet authorized.
+- `permitAll()` does not require a token for `/public/**`, though if an invalid bearer token is sent, the filter may still attempt authentication and reject it per configuration.
 
-Ví dụ minh họa cơ chế, chưa thay thế thiết kế đầy đủ cho HTTP method, CSRF khi có session cookie, CORS, exception handling và quyền truy cập từng bản ghi. Không mặc định tắt CSRF cho mọi website chỉ vì API có bearer token.
+This example illustrates the mechanism and does not replace a full design for HTTP methods, CSRF when session cookies exist, CORS, exception handling, and per-record access permissions. Do not disable CSRF globally across a website simply because an API uses bearer tokens.
 
-### 5.4. Đọc principal sau xác thực
+### 5.4. Reading the Principal After Authentication
 
-Spring Security Servlet thường lưu `BearerTokenAuthentication` trong `SecurityContext`. Controller có thể lấy tên và authority:
+Spring Security Servlet typically stores `BearerTokenAuthentication` in `SecurityContext`. Controllers can inspect the name and authorities:
 
 ```java
 import java.util.Map;
@@ -295,9 +295,9 @@ class WhoAmIController {
 }
 ```
 
-Đây chỉ là endpoint học tập. Không đưa raw access token, credential, thông tin định danh nhạy cảm hoặc toàn bộ claims vào response công khai.
+This is a learning endpoint only. Never expose raw access tokens, credentials, sensitive identifiers, or all claims in public responses.
 
-Hoặc truy cập `OAuth2AuthenticatedPrincipal`:
+Or access `OAuth2AuthenticatedPrincipal`:
 
 ```java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -311,9 +311,9 @@ String subject(@AuthenticationPrincipal OAuth2AuthenticatedPrincipal principal) 
 }
 ```
 
-Đoạn code thứ hai là **phương thức ví dụ** phải đặt trong controller với cấu hình route phù hợp. `getName()` có thể lấy từ `sub` tùy response; với client credentials, principal có thể đại diện cho service thay vì user. Cần xác minh tenant/owner độc lập.
+The second snippet is an **example method** that must be placed inside a controller with proper route configuration. `getName()` may derive from `sub` depending on the response; with client credentials, the principal may represent a service rather than a user. Verify tenant/owner independently.
 
-### 5.5. Method security
+### 5.5. Method Security
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -333,19 +333,19 @@ import org.springframework.stereotype.Service;
 class OrderQueryService {
     @PreAuthorize("hasAuthority('SCOPE_orders.read')")
     public String getOrder(String id) {
-        // Trong ứng dụng thật, kiểm tra thêm quyền trên order này.
+        // In a real application, also check permissions for this specific order.
         return "order:" + id;
     }
 }
 ```
 
-Trong Spring AOP proxy mode, self-invocation bằng `this.getOrder(...)` có thể không đi qua proxy áp dụng method security. Cần tổ chức lời gọi bean phù hợp để rule thực sự chạy.
+In Spring AOP proxy mode, self-invocation via `this.getOrder(...)` may bypass the proxy enforcing method security. Structure bean calls properly so the rule actually executes.
 
-## 6. Tùy biến authorities bằng OpaqueTokenIntrospector
+## 6. Customizing Authorities with OpaqueTokenIntrospector
 
-### 6.1. Bài toán
+### 6.1. Problem
 
-Giả sử introspection trả:
+Suppose introspection returns:
 
 ```json
 {
@@ -358,9 +358,9 @@ Giả sử introspection trả:
 }
 ```
 
-Ứng dụng muốn giữ `SCOPE_orders.read`, từ chối token sai audience và bổ sung `ROLE_ORDERS_AUDITOR` khi claim roles từ **Authorization Server tin cậy** thực sự chứa `orders_auditor`.
+The application wants to keep `SCOPE_orders.read`, reject tokens with the wrong audience, and add `ROLE_ORDERS_AUDITOR` when the `roles` claim from the **trusted Authorization Server** actually contains `orders_auditor`.
 
-### 6.2. Ví dụ Java
+### 6.2. Java Example
 
 ```java
 import java.util.ArrayList;
@@ -425,19 +425,19 @@ public class OpaqueAuthoritiesConfig {
 }
 ```
 
-Ba tham số `@Value(...)` lấy giá trị từ cấu hình `application.yml` ở phần 5.2; khi triển khai, secret cần được quản lý qua môi trường hoặc secret manager. Có thể thay `@Value` bằng `@ConfigurationProperties` nếu muốn gom cấu hình thành một đối tượng typed. Không hard-code client secret trong mã Java.
+The three `@Value(...)` parameters pull values from the `application.yml` configuration in Section 5.2; in deployment, the secret must be managed via environment variables or a secret manager. `@Value` can be replaced with `@ConfigurationProperties` to group configuration into a typed object. Never hard-code client secrets in Java code.
 
-**Giải thích:**
+**Explanation:**
 
-1. `delegate.introspect(token)` phải hoàn tất xác thực qua AS trước khi dùng claims làm policy.
-2. `aud` được kiểm tra theo dạng chuỗi hoặc tập hợp. Nếu không có `aud`, ví dụ cố ý **fail closed**; phải thống nhất hợp đồng introspection với AS để áp dụng chính sách mong muốn.
-3. Giữ authority mặc định từ scope, chỉ bổ sung một role được **allowlist**.
-4. `getAttributes()` được giữ nguyên; principal mới mang authority đã cập nhật.
-5. Nếu có nhiều tenant/issuer, cần ràng buộc thêm nguồn issuer và chính sách từng API, không map roles chung cho nguồn token tùy ý.
+1. `delegate.introspect(token)` must complete authentication with the AS before claims are used for policy.
+2. `aud` is checked as either a string or a collection. If `aud` is missing, the example intentionally **fails closed**; align the introspection contract with the AS to apply the desired policy.
+3. Retains default authorities from scopes, adding only an **allowlisted** role.
+4. `getAttributes()` is preserved; the new principal carries the updated authorities.
+5. With multiple tenants/issuers, also bind the issuer source and per-API policies, never mapping generic roles for arbitrary token sources.
 
-Đăng ký `OpaqueTokenIntrospector` bean thường thay cơ chế auto-config mặc định khi không có cấu hình DSL explicit ưu tiên khác. Kiểm tra cấu hình cuối cùng vì nhiều bean/filter chain có thể khiến ứng dụng dùng introspector không như mong đợi.
+Registering an `OpaqueTokenIntrospector` bean typically replaces the default auto-configuration when no explicit DSL configuration takes precedence. Verify the final configuration, as multiple beans/filter chains can cause the application to use an unexpected introspector.
 
-### 6.3. Dùng role đã ánh xạ
+### 6.3. Using the Mapped Role
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -447,125 +447,125 @@ http.authorizeHttpRequests(auth -> auth
 );
 ```
 
-Đây là trích đoạn DSL đặt bên trong `SecurityFilterChain` đang bật OAuth2 opaque token. `hasRole("ORDERS_AUDITOR")` theo convention mặc định yêu cầu authority `ROLE_ORDERS_AUDITOR`. Nếu dự án đã đổi role prefix, cần dùng giá trị tương ứng.
+This is a DSL excerpt placed inside a `SecurityFilterChain` with OAuth2 opaque token enabled. `hasRole("ORDERS_AUDITOR")` requires the `ROLE_ORDERS_AUDITOR` authority under default conventions. If the project changed the role prefix, use the corresponding value.
 
-### 6.4. Khi dữ liệu scope/roles khác chuẩn
+### 6.4. When Scope/Roles Data Deviates from the Standard
 
-`scope` theo RFC 7662 thường là một chuỗi phân tách bởi dấu cách. Một số AS có thể trả thêm claim đặc thù như `scp` hoặc danh sách roles. Không giả định kiểu dữ liệu tùy ý; hãy viết adapter đúng hợp đồng API và fail closed khi thiếu dữ liệu bắt buộc. Không map mọi tên role không qua kiểm soát thành `ROLE_*`.
+`scope` per RFC 7662 is normally a space-separated string. Some ASes may return proprietary claims such as `scp` or role lists. Do not assume arbitrary data types; write an adapter matching the API contract and fail closed when required data is missing. Never map arbitrary unvetted role names to `ROLE_*`.
 
-## 7. JWT và opaque token khác nhau ở đâu?
+## 7. How Do JWT and Opaque Tokens Differ?
 
-| Khía cạnh | JWT access token xác thực cục bộ | Access token được introspect |
+| Aspect | Locally Verified JWT Access Token | Introspected Access Token |
 | --- | --- | --- |
-| Cách kiểm tra | `JwtDecoder` xác minh chữ ký, thuật toán, issuer, audience và thời gian. | `OpaqueTokenIntrospector` gọi AS để lấy `active` và attributes. |
-| Phụ thuộc mạng | Thường không cần mỗi request khi JWK đã cache. | Thường có network call mỗi request, trừ cache có kiểm soát. |
-| Thu hồi | Cần cơ chế denylist/check bổ sung hoặc chờ hết hạn nếu chỉ validate offline. | Có thể phản ánh `active=false` ở request sau, tùy replication/cache. |
-| Principal Spring Servlet | Thường là `Jwt` trong `JwtAuthenticationToken`. | Thường là `OAuth2AuthenticatedPrincipal` trong `BearerTokenAuthentication`. |
-| Mapping authority | `JwtGrantedAuthoritiesConverter` hoặc converter tùy chỉnh. | Scope/attributes từ introspection qua introspector. |
+| Validation method | `JwtDecoder` verifies signature, algorithm, issuer, audience, and timestamps. | `OpaqueTokenIntrospector` calls the AS to obtain `active` and attributes. |
+| Network dependency | Usually not needed per request once JWKs are cached. | Usually a network call per request, unless controlled caching is used. |
+| Revocation | Requires an extra denylist/check or waiting for expiry if validated strictly offline. | Can reflect `active=false` on the next request, depending on replication/caching. |
+| Spring Servlet principal | Typically `Jwt` inside `JwtAuthenticationToken`. | Typically `OAuth2AuthenticatedPrincipal` inside `BearerTokenAuthentication`. |
+| Authority mapping | `JwtGrantedAuthoritiesConverter` or custom converter. | Scopes/attributes from introspection via introspector. |
 
-**Có thể introspect JWT** nếu AS hỗ trợ: tên tính năng “opaque token” trong Spring chủ yếu mô tả **cách xác thực bằng introspection**, không bắt buộc token luôn là chuỗi không có cấu trúc. Trường hợp đó vẫn phải kiểm tra audience/scope/issuer theo chính sách AS và Resource Server.
+**JWTs can also be introspected** if supported by the AS: the "opaque token" feature name in Spring primarily describes **validation via introspection**, without forcing the token to always be an unstructured string. Even then, audience/scope/issuer must be validated according to AS and Resource Server policy.
 
-### Phân biệt access token, refresh token, ID token
+### Distinguishing Access Tokens, Refresh Tokens, and ID Tokens
 
-| Credential | Mục đích đúng |
+| Credential | Correct Purpose |
 | --- | --- |
-| Access token (JWT hoặc opaque) | Gửi Resource Server đúng audience để truy cập API. |
-| Refresh token | Gửi token endpoint của Authorization Server để xin access token mới. |
-| ID token OIDC | OIDC client dùng để xác minh sự kiện đăng nhập, không thay access token. |
-| Authorization code | Credential một lần để client đổi token theo authorization code flow và PKCE. |
+| Access token (JWT or opaque) | Sent to a Resource Server with matching audience to access APIs. |
+| Refresh token | Sent to the Authorization Server's token endpoint to obtain a new access token. |
+| OIDC ID token | Used by an OIDC client to verify login events, not as a substitute for an access token. |
+| Authorization code | Single-use credential exchanged by a client for tokens under authorization code flow and PKCE. |
 
-Một refresh token có thể còn active trong hệ thống AS nhưng **không được dùng làm access token** ở API nghiệp vụ. AS/introspection policy và Resource Server phải ràng buộc loại token và audience đúng mục đích. `token_type_hint=access_token` đơn thuần không phải kiểm soát bảo mật đủ mạnh.
+A refresh token may still be active inside the AS yet **must never be used as an access token** on a business API. AS/introspection policies and Resource Servers must enforce token type and audience for the intended purpose. `token_type_hint=access_token` alone is not a strong enough security control.
 
-## 8. Thu hồi, cache và chống token replay
+## 8. Revocation, Caching, and Token Replay Resistance
 
-### 8.1. Khi access token bị thu hồi
+### 8.1. When an Access Token Is Revoked
 
 ```mermaid
 flowchart TD
-    A["Nhận bearer token"] --> B["Gọi introspection"]
+    A["Receive bearer token"] --> B["Call introspection"]
     B --> C{"active=true?"}
-    C -->|Không| D["Từ chối xác thực"]
-    C -->|Có| E{"Đúng audience, issuer, token type?"}
-    E -->|Không| D
-    E -->|Có| F["Tạo principal và GrantedAuthority"]
-    F --> G{"Đủ scope/role và quyền trên object?"}
-    G -->|Không| H["Từ chối phân quyền"]
-    G -->|Có| I["Cho phép API"]
+    C -->|No| D["Reject authentication"]
+    C -->|Yes| E{"Valid audience, issuer, token type?"}
+    E -->|No| D
+    E -->|Yes| F["Create principal and GrantedAuthority"]
+    F --> G{"Sufficient scope/role and object permission?"}
+    G -->|No| H["Reject authorization"]
+    G -->|Yes| I["Allow API"]
 ```
 
-Introspection có thể giúp phản ánh việc thu hồi token sớm hơn chờ access token hết hạn, **nếu AS trả trạng thái mới và Resource Server không dùng cache cũ**. Khả năng thu hồi thực tế còn tùy backend AS, độ trễ đồng bộ và TTL cache.
+Introspection can reflect token revocation sooner than waiting for an access token to expire, **provided the AS returns fresh state and the Resource Server does not serve stale cache entries**. Actual revocation speed still depends on the AS backend, replication lag, and cache TTL.
 
-### 8.2. Cache và trade-off
+### 8.2. Caching and Trade-offs
 
-| Cách làm | Ưu điểm | Rủi ro |
+| Approach | Advantage | Risk |
 | --- | --- | --- |
-| Không cache introspection | Lấy trạng thái gần hiện tại nhất từ AS cho mỗi request. | Network latency, số request cao và phụ thuộc AS. |
-| Cache ngắn | Giảm tải, latency thấp hơn. | Thu hồi có thể chậm trong cửa sổ TTL. |
-| Cache dài | Tăng hiệu suất. | Cửa sổ chấp nhận token đã revoke hoặc quyền đã đổi lớn hơn. |
-| JWT local verification | Ít gọi AS ở mỗi request. | Cần cơ chế thu hồi bổ sung hoặc TTL ngắn. |
+| No introspection caching | Gets the freshest status from the AS on each request. | Network latency, high request volume, and AS dependency. |
+| Short cache | Reduces load and lowers latency. | Revocation may lag within the TTL window. |
+| Long cache | Increases throughput. | Larger window where revoked tokens or changed permissions remain accepted. |
+| Local JWT verification | Fewer calls to the AS per request. | Requires extra revocation mechanisms or short TTLs. |
 
-Nếu cache, TTL không được vượt quá thời gian còn lại của token khi có `exp`, cũng không vượt chính sách thu hồi tối đa. Không cache raw token ở log hoặc cơ chế dễ bị lộ; key cache cũng là dữ liệu nhạy cảm cần bảo vệ.
+If caching, the TTL must not exceed the token's remaining lifetime when `exp` is present, nor exceed the maximum revocation policy window. Do not cache raw tokens in logs or exposed mechanisms; cache keys are also sensitive data that must be protected.
 
-### 8.3. Khi introspection endpoint bị lỗi
+### 8.3. When the Introspection Endpoint Fails
 
-AS có thể timeout, trả 5xx, lỗi TLS hoặc đổi credential. Không được **fail open** bằng cách cho phép mọi token khi không xác minh được. Cần giới hạn thời gian chờ, theo dõi latency và lỗi, kiểm soát retry/circuit breaker, đồng thời trả lỗi an toàn theo cấu hình Spring Security.
+The AS may time out, return 5xx, suffer TLS errors, or rotate credentials. Never **fail open** by allowing arbitrary tokens when verification cannot complete. Bound timeouts, monitor latency and errors, control retries/circuit breakers, and return safe failures per Spring Security configuration.
 
-Chẩn đoán nên ghi `requestId`, loại lỗi, client ID đã định danh, latency và endpoint; **không ghi** bearer token, refresh token, client secret hoặc toàn bộ Authorization header.
+Diagnostics should log `requestId`, error category, identified client ID, latency, and endpoint; **never log** bearer tokens, refresh tokens, client secrets, or full `Authorization` headers.
 
-### 8.4. Token bị đánh cắp/phát lại
+### 8.4. Stolen/Replayed Tokens
 
-Opaque token vẫn có thể là bearer credential: kẻ tấn công có chuỗi token có thể phát lại tới khi hết hạn/thu hồi. Các lớp bảo vệ cần phối hợp:
+Opaque tokens can still be bearer credentials: an attacker holding the token string can replay it until expiration or revocation. Layered protections must work together:
 
-- Access token TTL ngắn, scope nhỏ, audience hẹp và kiểm tra quyền object.
-- Bảo vệ lưu trữ access/refresh token; dùng HTTPS và chặn token trong URL/query, logs hoặc analytics.
-- Refresh-token rotation hoặc sender constraint theo chính sách, phát hiện reuse khi có thiết kế.
-- Giám sát truy cập bất thường, hỗ trợ thu hồi và chính sách rate limit.
-- mTLS/DPoP khi hệ sinh thái hỗ trợ; Resource Server phải kiểm chứng **binding/proof**, không chỉ dựa vào `active=true`.
+- Short access token TTLs, narrow scopes, tight audiences, and object-level permission checks.
+- Protect access/refresh token storage; enforce HTTPS and keep tokens out of URLs/queries, logs, or analytics.
+- Refresh-token rotation or sender constraints per policy, with reuse detection where designed.
+- Monitor anomalous access, support revocation, and enforce rate-limiting policies.
+- mTLS/DPoP when supported by the ecosystem; the Resource Server must verify **binding/proof**, not rely solely on `active=true`.
 
-Không phải mọi access token được introspect đều mặc nhiên chống replay. Bảo mật token phụ thuộc cấu hình xuyên suốt AS, client và Resource Server.
+Not every introspected access token inherently prevents replay. Token security depends on consistent configuration across the AS, client, and Resource Server.
 
-## 9. Chẩn đoán 401, 403 và lỗi thường gặp
+## 9. Diagnosing 401, 403, and Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| 401 khi thiếu bearer | Endpoint cần authentication. | Kiểm tra client gửi header và rule filter chain. |
-| 401 cho token đã thu hồi | Introspection `active=false`. | Kiểm tra trạng thái AS, không tiết lộ raw token. |
-| 401 dù token “mới cấp” | Sai audience, introspection credential, token type hoặc endpoint. | Tách lỗi xác thực AS và policy Resource Server. |
-| 403 với `active=true` | Thiếu authority như `SCOPE_orders.read`. | Xem scopes trả về, cách map authorities và route rule. |
-| 403 dù có scope đúng | Object-level/tenant policy từ chối. | Kiểm tra chủ sở hữu tài nguyên. |
-| `hasRole("ADMIN")` luôn fail | Chỉ có `SCOPE_admin`, không có `ROLE_ADMIN`. | Mapping riêng từ claim tin cậy hoặc chỉnh rule theo authority đúng. |
-| API tăng latency | Introspection mỗi request, AS chậm, connection pool. | Đo SLA, timeout, cache theo độ trễ revoke chấp nhận được. |
-| Một số node chấp nhận token đã revoke | Cache/replication chưa đồng bộ. | Theo dõi độ trễ nhất quán và TTL. |
+| 401 when bearer token is missing | Endpoint requires authentication. | Check client header transmission and filter chain rules. |
+| 401 for a revoked token | Introspection returned `active=false`. | Check AS status without exposing raw tokens. |
+| 401 even for a "freshly issued" token | Wrong audience, introspection credentials, token type, or endpoint. | Separate AS authentication errors from Resource Server policies. |
+| 403 despite `active=true` | Missing authority such as `SCOPE_orders.read`. | Inspect returned scopes, authority mapping, and route rules. |
+| 403 despite correct scope | Object-level/tenant policy denied access. | Check resource ownership. |
+| `hasRole("ADMIN")` always fails | Only `SCOPE_admin` exists, not `ROLE_ADMIN`. | Add explicit mapping from a trusted claim or fix the rule to match the right authority. |
+| API latency spikes | Introspection on every request, slow AS, connection pool issues. | Measure SLA, configure timeouts, and cache within acceptable revocation lag. |
+| Some nodes accept revoked tokens | Desynchronized caches or replication. | Monitor consistency lag and TTLs. |
 
-Những kết quả 401/403 là **điển hình**; mã HTTP cụ thể còn phụ thuộc `AuthenticationEntryPoint`, `AccessDeniedHandler` và ngoại lệ. Không biến lỗi mạng thành authentication thành công để “khắc phục” outage.
+These 401/403 outcomes are **typical**; exact HTTP status codes also depend on `AuthenticationEntryPoint`, `AccessDeniedHandler`, and exceptions. Never turn network failures into successful authentication to "work around" an outage.
 
-### Những sai lầm cần tránh
+### Pitfalls to Avoid
 
-1. **Nhầm cơ chế `OpaqueTokenAuthentication` với một class kết quả.** Trong Servlet, đối tượng kết quả thường là `BearerTokenAuthentication`.
-2. **Cho rằng introspection HTTP 200 là đủ.** Phải xác nhận `active=true` và policy phù hợp.
-3. **Dùng `active=true` như quyền truy cập toàn cục.** Audience, scope, issuer/client, token type và quyền đối tượng đều có vai trò.
-4. **Nhầm scope với role.** `orders.read` thường thành `SCOPE_orders.read`, không tự thành `ROLE_ADMIN`.
-5. **Map role từ input chưa xác thực.** Chỉ tin claims do nguồn introspection được phép trả về.
-6. **Cho rằng opaque token không thể bị đánh cắp.** Bearer token bị sao chép vẫn có thể bị dùng lại.
-7. **Cache introspection vô hạn.** Token đã thu hồi có thể tiếp tục được chấp nhận.
-8. **Bỏ qua object-level authorization.** Endpoint có scope đúng không đủ để xem tài nguyên của người khác.
+1. **Confusing the `OpaqueTokenAuthentication` mechanism with a result class.** In Servlet, the result object is typically `BearerTokenAuthentication`.
+2. **Assuming introspection HTTP 200 is enough.** You must confirm `active=true` and matching policies.
+3. **Treating `active=true` as global access.** Audience, scope, issuer/client, token type, and object permissions all matter.
+4. **Confusing scope with role.** `orders.read` normally becomes `SCOPE_orders.read`, not `ROLE_ADMIN`.
+5. **Mapping roles from unverified input.** Trust only claims returned by an authorized introspection source.
+6. **Assuming opaque tokens cannot be stolen.** Copied bearer tokens can still be reused.
+7. **Caching introspection infinitely.** Revoked tokens could continue to be accepted.
+8. **Skipping object-level authorization.** Having the right endpoint scope does not authorize viewing someone else's resources.
 
-## 10. Kiểm thử thực hành
+## 10. Practical Testing
 
-### 10.1. Gửi token thử nghiệm tới Resource Server
+### 10.1. Sending Test Tokens to the Resource Server
 
 ```bash
-# Không gửi token: endpoint yêu cầu xác thực thường trả 401
+# Without a token: a protected endpoint typically returns 401
 curl -i https://api.example.com/api/orders/42
 
-# Chỉ dùng access token thử nghiệm do Authorization Server test cấp
+# Use only a test access token issued by a test Authorization Server
 curl -i https://api.example.com/api/orders/42 \
   -H "Authorization: Bearer OPAQUE_TEST_ACCESS_TOKEN"
 ```
 
-`OPAQUE_TEST_ACCESS_TOKEN` chỉ là placeholder, không phải credential thật. Tránh để access token/secret trong terminal history và log.
+`OPAQUE_TEST_ACCESS_TOKEN` is only a placeholder, not a real credential. Avoid leaving access tokens or secrets in terminal history and logs.
 
-### 10.2. Gọi introspection bằng tài khoản Resource Server test
+### 10.2. Calling Introspection with a Test Resource Server Account
 
 ```bash
 curl -i https://auth.example.com/oauth2/introspect \
@@ -575,11 +575,11 @@ curl -i https://auth.example.com/oauth2/introspect \
   --data-urlencode "token_type_hint=access_token"
 ```
 
-Chỉ chạy với môi trường và credential thử nghiệm được cấp phép. Xác minh `active=true` khi token hợp lệ, `active=false` sau revoke, audience/scope đúng và không log response/token. Credential introspection phải nằm ở backend, không đưa vào frontend.
+Run only against authorized test environments and credentials. Verify `active=true` when valid, `active=false` after revocation, proper audience/scope, and avoid logging responses/tokens. Introspection credentials belong strictly on the backend, never in the frontend.
 
 ### 10.3. MockMvc `opaqueToken()`
 
-Spring Security Test cung cấp `opaqueToken()` để dựng authentication giả, phù hợp kiểm thử **authorization** mà không cần gọi introspection thật:
+Spring Security Test provides `opaqueToken()` to construct mock authentication, suitable for testing **authorization** without making live introspection calls:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.opaqueToken;
@@ -614,73 +614,73 @@ class OrdersSecurityTest {
 }
 ```
 
-Đoạn test giả định endpoint `GET /api/orders/42` tồn tại, trả 200 khi user có quyền và không bị owner/tenant rule từ chối. Dự án thực cần fixture phù hợp. Test này **không kiểm chứng** request introspection hoặc việc thu hồi thật; cần integration test với fake/stub introspection server để kiểm tra `active=false`, audience sai, timeout, secret sai và response lỗi.
+This test assumes endpoint `GET /api/orders/42` exists, returns 200 when authorized, and is not denied by owner/tenant rules. Real projects need appropriate fixtures. This test **does not verify** actual introspection requests or real revocation; write integration tests against a fake/stub introspection server to verify `active=false`, wrong audience, timeouts, wrong secrets, and error responses.
 
-### 10.4. Ma trận kiểm thử
+### 10.4. Testing Matrix
 
-| Trường hợp | Response/thuộc tính | Kỳ vọng |
+| Case | Response/Attributes | Expectation |
 | --- | --- | --- |
-| Token hợp lệ | `active=true`, `aud=orders-api`, `orders.read` | Qua authentication, được quyền khi object policy cho phép. |
-| Token không tồn tại hoặc đã revoke | `active=false` | Từ chối authentication. |
-| Token dành cho API khác | `active=true`, `aud=billing-api` | Từ chối theo audience policy. |
-| Scope thiếu | `active=true` nhưng không có `orders.read` | Thường 403 ở tuyến đọc. |
-| Scope đủ, owner sai | `orders.read` nhưng dữ liệu của tenant khác | Từ chối ở service/method security. |
-| Role hợp lệ | `roles=["orders_auditor"]` từ AS tin cậy | Có `ROLE_ORDERS_AUDITOR` khi map đúng. |
-| Header role giả | `X-Role: admin` từ client | Không cấp role nếu introspection không xác nhận. |
-| Refresh token dùng như access token | Token sai type/audience/AS policy | Bị từ chối. |
-| AS introspection timeout | Không có kết quả xác minh | Không cho request đi qua. |
-| Token vừa revoke nhưng còn trong cache | Cache chứa `active=true` cũ | Kiểm tra cửa sổ stale và TTL theo SLA. |
+| Valid token | `active=true`, `aud=orders-api`, `orders.read` | Passes authentication; granted access when object policy permits. |
+| Non-existent or revoked token | `active=false` | Authentication rejected. |
+| Token for another API | `active=true`, `aud=billing-api` | Rejected by audience policy. |
+| Missing scope | `active=true` without `orders.read` | Typically 403 on read routes. |
+| Sufficient scope, wrong owner | `orders.read` yet data belongs to another tenant | Denied at service/method security. |
+| Valid role | `roles=["orders_auditor"]` from trusted AS | Has `ROLE_ORDERS_AUDITOR` when mapped properly. |
+| Forged role header | `X-Role: admin` from client | Role not granted unless confirmed by introspection. |
+| Refresh token used as access token | Wrong token type/audience/AS policy | Rejected. |
+| AS introspection timeout | No verification result | Request not allowed through. |
+| Newly revoked token still cached | Cache holds stale `active=true` | Check staleness window and TTL against SLA. |
 
-## 11. Tình huống vận dụng
+## 11. Applied Scenarios
 
-### Tình huống A: token còn hiệu lực nhưng thiếu quyền
+### Scenario A: Valid Token Yet Insufficient Permissions
 
-Introspection trả `{"active":true,"scope":"orders.write"}`. Endpoint `GET /api/orders` yêu cầu `hasAuthority("SCOPE_orders.read")`.
+Introspection returns `{"active":true,"scope":"orders.write"}`. Endpoint `GET /api/orders` requires `hasAuthority("SCOPE_orders.read")`.
 
-**Phân tích:** Xác thực có thể thành công, nhưng authorization không có scope đọc. Thường trả 403. Không tự nâng quyền từ `orders.write` lên `orders.read` nếu policy không cho phép.
+**Analysis:** Authentication may succeed, but authorization lacks the read scope. Typically returns 403. Never automatically elevate `orders.write` to `orders.read` unless policy explicitly permits it.
 
-### Tình huống B: JWT introspection
+### Scenario B: JWT Introspection
 
-Một access token có ba phần như JWT, nhưng API dùng `opaqueToken()` và introspection trả `active=true`. Đây có phải cấu hình sai?
+A three-part JWT-like access token is received, yet the API uses `opaqueToken()` and introspection returns `active=true`. Is this a misconfiguration?
 
-**Phân tích:** Chưa chắc. Spring có thể introspect JWT khi AS hỗ trợ. “Opaque” ở đây mô tả chiến lược introspection. Resource Server vẫn phải kiểm tra audience, issuer/client và scope phù hợp.
+**Analysis:** Not necessarily. Spring can introspect JWTs when supported by the AS. "Opaque" here describes the introspection strategy. The Resource Server must still validate audience, issuer/client, and appropriate scopes.
 
-### Tình huống C: role lấy từ header
+### Scenario C: Role Taken from a Header
 
-Frontend gửi `X-Role: ADMIN` cùng access token chỉ có scope `orders.read`. Developer muốn map header thành `ROLE_ADMIN`.
+A frontend sends `X-Role: ADMIN` alongside an access token carrying only `orders.read`. A developer wants to map that header to `ROLE_ADMIN`.
 
-**Phân tích:** Không được. Header do client kiểm soát không phải bằng chứng phân quyền. Chỉ map từ claims/phân quyền do AS hoặc nguồn nghiệp vụ đã xác minh cung cấp và phải áp dụng allowlist.
+**Analysis:** Prohibited. Client-controlled headers are not authorization evidence. Map only from claims/permissions supplied by the AS or verified business sources, applying an allowlist.
 
-### Tình huống D: thu hồi token nhưng API còn chấp nhận
+### Scenario D: Token Revoked Yet API Still Accepts It
 
-AS thu hồi token lúc 10:00; Resource Server cache kết quả introspection `active=true` đến 10:05.
+The AS revokes a token at 10:00; the Resource Server cached the `active=true` introspection result until 10:05.
 
-**Phân tích:** Cache tạo cửa sổ chấp nhận token đã revoke tối đa theo TTL/cơ chế đồng bộ. Nếu yêu cầu thu hồi trong dưới một phút, cache 5 phút không phù hợp; cần điều chỉnh thiết kế.
+**Analysis:** Caching creates a window accepting revoked tokens up to the TTL/synchronization limit. If revocation must take effect within one minute, a 5-minute cache is inappropriate; adjust the design.
 
-### Tình huống E: không thể gọi introspection
+### Scenario E: Introspection Endpoint Unreachable
 
-Endpoint introspection bị lỗi 503; nhóm vận hành đề xuất cho request dùng “token nhìn có vẻ hợp lệ” tiếp tục đi qua.
+The introspection endpoint returns 503; operations proposes letting requests with "plausible-looking tokens" continue through.
 
-**Phân tích:** Không được fail open. Cần xử lý outage có kiểm soát, cấu hình timeout, giám sát, cache ngắn theo chính sách được duyệt trước hoặc kiến trúc kiểm chứng thay thế đáng tin cậy.
+**Analysis:** Never fail open. Handle outages gracefully via bounded timeouts, monitoring, pre-approved short caching policies, or an alternative trusted verification architecture.
 
-## 12. Checklist ghi nhớ
+## 12. Summary Checklist
 
-1. `OpaqueTokenAuthentication` là **cơ chế introspection**, còn `BearerTokenAuthentication` là kết quả authentication thường gặp trong Spring Security Servlet.
-2. `OpaqueTokenAuthenticationProvider` dùng `OpaqueTokenIntrospector`, trả principal có attributes và authorities từ nguồn tin cậy.
-3. `active=false` nghĩa là token không hợp lệ, dù introspection HTTP trả 200.
-4. Scope thường thành `SCOPE_<scope>`; role phải được map rõ ràng nếu muốn dùng `hasRole(...)`.
-5. `active=true` chưa đủ: kiểm tra audience/issuer/client/token type, scope và quyền đối với từng tài nguyên.
-6. Opaque token có thể bị thu hồi qua AS nhanh hơn JWT chỉ xác minh offline, nhưng kết quả phụ thuộc cache và trạng thái đồng bộ.
-7. Opaque bearer token vẫn có thể bị sao chép/replay. Bảo vệ TTL, scope, audience, lưu trữ, thu hồi và sender constraint khi cần.
-8. Test riêng introspection và phân quyền: `opaqueToken()` trong MockMvc giúp test rule, còn integration test mới kiểm tra liên kết thật với AS.
+1. `OpaqueTokenAuthentication` is the **introspection mechanism**, whereas `BearerTokenAuthentication` is the typical authentication result in Spring Security Servlet.
+2. `OpaqueTokenAuthenticationProvider` uses `OpaqueTokenIntrospector`, returning a principal with attributes and authorities from a trusted source.
+3. `active=false` means the token is invalid, even though introspection returned HTTP 200.
+4. Scopes typically become `SCOPE_<scope>`; roles must be mapped explicitly if using `hasRole(...)`.
+5. `active=true` is not enough: enforce audience/issuer/client/token type, scope, and per-resource permissions.
+6. Opaque tokens can be revoked at the AS faster than offline-verified JWTs, though behavior depends on caching and synchronization state.
+7. Opaque bearer tokens can still be copied/replayed. Protect TTL, scope, audience, storage, revocation, and sender constraints as needed.
+8. Test introspection and authorization separately: MockMvc's `opaqueToken()` tests rules, while integration tests verify actual AS interaction.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): cấu hình, provider, introspection, scope và authorities.
-- [Spring Security API — BearerTokenAuthentication](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/server/resource/authentication/BearerTokenAuthentication.html): kết quả authentication từ bearer token.
-- [Spring Security API — DefaultOAuth2AuthenticatedPrincipal](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/core/DefaultOAuth2AuthenticatedPrincipal.html): principal attributes và authorities.
+- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): configuration, provider, introspection, scopes, and authorities.
+- [Spring Security API — BearerTokenAuthentication](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/server/resource/authentication/BearerTokenAuthentication.html): authentication result from bearer tokens.
+- [Spring Security API — DefaultOAuth2AuthenticatedPrincipal](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/core/DefaultOAuth2AuthenticatedPrincipal.html): principal attributes and authorities.
 - [Spring Security — Testing OAuth 2.0](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): MockMvc `opaqueToken()`.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): định dạng request, `active` response và bảo vệ endpoint.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): truyền bearer token, lỗi và yêu cầu bảo vệ.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html): thu hồi token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): vòng đời token, ngăn đánh cắp và phát lại.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): request format, `active` response, and endpoint protection.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): bearer token transport, errors, and protection requirements.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html): token revocation.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): token lifecycle, preventing theft and replay.

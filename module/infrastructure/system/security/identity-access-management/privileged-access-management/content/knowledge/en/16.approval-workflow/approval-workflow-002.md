@@ -1,110 +1,110 @@
 # Business justification
 
-## 1. Business justification trong yêu cầu truy cập đặc quyền
+## 1. Business Justification in Privileged Access Requests
 
-Business justification là phần giải thích vì sao một công việc cần đến quyền truy cập đặc quyền, kết quả nào cần đạt và giới hạn nào khiến việc cấp quyền phù hợp với nhu cầu đó. Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), đây là đầu vào để người có trách nhiệm đánh giá tính cần thiết của quyền được yêu cầu.
+Business justification is the explanation of why a task requires privileged access, what outcome must be achieved, and what boundaries make granting access appropriate for that need. In Privileged Access Management (PAM), this serves as input for responsible parties to evaluate the necessity of the requested privilege.
 
-Một lý do tốt giúp nối ba yếu tố: **công việc được giao → thao tác cần thực hiện → quyền tối thiểu cần cấp**. Nếu thiếu mối nối này, người duyệt chỉ thấy một tên role và một câu đề nghị, khó đánh giá liệu quyền đó có hợp lý hay không.
+A strong justification connects three elements: **assigned work → required actions → minimum privilege to grant**. Without this link, approvers only see a role name and a request statement, making it difficult to assess whether the privilege is reasonable.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Viết lý do truy cập đủ cụ thể để người khác kiểm chứng.
-- Phân biệt lý do, bằng chứng công việc, quyết định phê duyệt và cơ chế cấp quyền.
-- Đánh giá sự phù hợp giữa mục đích, tài nguyên, tài khoản, tác vụ và thời hạn.
-- Thiết kế trường thông tin và quy tắc kiểm tra cho yêu cầu PAM.
-- Liên kết lý do được duyệt với phiên sử dụng quyền và kết quả công việc.
+- Write access justifications specific enough for others to verify.
+- Distinguish justification, work evidence, approval decision, and provisioning mechanism.
+- Evaluate alignment among purpose, resources, accounts, actions, and duration.
+- Design form fields and validation rules for PAM requests.
+- Link an approved justification to privilege-use sessions and work outcomes.
 
-Các biểu mẫu, thời lượng, mã ticket và quy tắc trong bài là ví dụ thiết kế. Chúng không phải yêu cầu mặc định cho mọi tổ chức hay mọi sản phẩm PAM.
+Forms, durations, ticket IDs, and rules in this lesson are design examples. They are not default requirements for every organization or every PAM product.
 
-## 2. Tình huống: một câu “xử lý sự cố” chưa đủ
+## 2. Scenario: A Single "Troubleshooting" Line Is Not Enough
 
-Nhân viên trực ca An yêu cầu quyền quản trị toàn bộ cụm ứng dụng production trong tám giờ. Trường lý do ghi:
+On-call engineer An requests administrative access to the entire production application cluster for eight hours. The reason field states:
 
-> Xử lý sự cố gấp, cần quyền admin.
+> Urgent incident handling, need admin access.
 
-Người duyệt chưa biết dịch vụ nào gặp sự cố, An có được phân công hay không, cần đọc log hay thay cấu hình, tại sao cần toàn bộ cụm và tại sao cần tám giờ. Từ “gấp” mô tả mức độ ưu tiên, nhưng không xác định phạm vi quyền.
+The approver does not yet know which service has an incident, whether An is assigned, whether reading logs or changing configuration is needed, why the entire cluster is required, or why eight hours are needed. The word "urgent" describes priority, not privilege scope.
 
-Sau khi làm rõ, nhu cầu thực tế là đọc log của hai instance thuộc dịch vụ thanh toán trong 20 phút để xác định nguyên nhân lỗi. Nếu tổ chức đã có quyền đọc log được giới hạn theo dịch vụ, việc cấp quyền admin toàn cụm sẽ vượt nhu cầu.
+Upon clarification, the actual need is to read logs of two instances belonging to the payment service for 20 minutes to identify the root cause of an error. If the organization already has service-scoped log-read access, granting cluster-wide admin access exceeds the need.
 
-Business justification có giá trị khi nó giúp thay đổi quyết định như vậy: thu hẹp quyền, làm rõ thời gian hoặc chuyển yêu cầu sang một cách thực hiện phù hợp hơn. Một ô bắt buộc nhập văn bản chỉ bảo đảm rằng có ký tự được gửi lên; nó không tự bảo đảm chất lượng của lý do.
+Business justification is valuable when it changes decisions like this: narrowing privileges, clarifying time bounds, or routing the request to a more appropriate execution method. A required text box only guarantees that characters were submitted; it does not guarantee justification quality.
 
-## 3. Bốn khái niệm không được đánh đồng
+## 3. Four Concepts That Must Not Be Conflated
 
-| Thành phần | Câu hỏi trả lời | Ví dụ |
+| Component | Question answered | Example |
 |---|---|---|
-| Lý do công việc | Tại sao cần làm và tại sao cần quyền này? | Chẩn đoán lỗi thanh toán bằng cách đọc log hai instance |
-| Bằng chứng tham chiếu | Có căn cứ nào kiểm chứng công việc? | Incident còn hiệu lực, người được phân công, runbook liên quan |
-| Quyết định phê duyệt | Ai hoặc chính sách nào cho phép phạm vi nào? | Chủ dịch vụ duyệt quyền đọc log trong 20 phút |
-| Cơ chế thực thi | Hệ thống cấp và giới hạn quyền ra sao? | PAM cấp quyền JIT và thu hồi theo cấu hình |
+| Business justification | Why must this work be done and why is this privilege needed? | Diagnose payment errors by reading logs on two instances |
+| Reference evidence | What verifiable basis supports the work? | Active incident, assigned owner, relevant runbook |
+| Approval decision | Who or which policy authorizes which scope? | Service owner approves log-read access for 20 minutes |
+| Enforcement mechanism | How does the system grant and constrain the privilege? | PAM issues a JIT grant and revokes per configuration |
 
-Một ticket tồn tại không chứng minh rằng mọi quyền ghi trong yêu cầu đều đã được duyệt. Ngược lại, một lý do được viết mạch lạc không chứng minh người yêu cầu có nhiệm vụ hợp lệ. Cần đánh giá cả nội dung giải thích lẫn căn cứ độc lập.
+The existence of a ticket does not prove every privilege listed in the request has been approved. Conversely, a coherently written justification does not prove the requester holds a valid assignment. Both the explanation content and independent evidence must be evaluated.
 
-Sự tách biệt này cũng xuất hiện trong sản phẩm thực tế. Microsoft Entra PIM có các thiết lập riêng cho yêu cầu nhập business justification, thông tin ticket và phê duyệt khi kích hoạt. Tài liệu cũng nêu trường ticket là thông tin tham chiếu, không tự cưỡng chế việc đối chiếu với hệ thống ticket. Vì vậy, không nên suy ra rằng đã bật trường ticket thì ticket đã được xác minh. [Tài liệu Microsoft về cấu hình role trong PIM](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings#require-justification-on-activation).
+This separation also appears in real-world products. Microsoft Entra PIM has separate settings for requiring business justification, ticket information, and approval upon activation. Its documentation also notes that the ticket field is reference information and does not automatically enforce verification against a ticketing system. Therefore, enabling the ticket field must not be mistaken for ticket verification. [Microsoft documentation on PIM role settings](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings#require-justification-on-activation).
 
-## 4. Cấu trúc của một lý do có thể đánh giá
+## 4. Structure of an Evaluable Justification
 
-Một yêu cầu không nhất thiết phải dài. Nó cần đủ thông tin để người duyệt kiểm tra quan hệ giữa nhu cầu và quyền. Có thể dùng cấu trúc sau:
+A request does not need to be long. It needs sufficient detail for an approver to verify the relationship between need and privilege. The following structure can be used:
 
-| Nội dung | Điều cần làm rõ | Dấu hiệu chưa đủ |
+| Element | What must be clarified | Sign of insufficiency |
 |---|---|---|
-| Mục tiêu và kết quả | Công việc nào cần hoàn thành, dấu hiệu hoàn thành là gì? | “Hỗ trợ hệ thống” |
-| Căn cứ công việc | Ticket, lịch bảo trì, yêu cầu dịch vụ hoặc phân công liên quan | Chỉ ghi mã mà không có quan hệ với yêu cầu |
-| Chủ thể thực hiện | Người hoặc workload nào làm, thuộc trách nhiệm của ai? | “Đội vận hành” nhưng không xác định người sử dụng |
-| Tài nguyên và môi trường | Máy, dịch vụ, tenant, database hoặc tài khoản nào? | “Production” nói chung |
-| Thao tác và quyền | Đọc, thay đổi, khởi động lại hay lấy credential nào? | “Cần admin để tiện làm” |
-| Thời gian | Khi nào bắt đầu, cần bao lâu, vì sao đủ? | Xin thời gian tối đa theo thói quen |
-| Rủi ro và điều kiện | Ảnh hưởng dự kiến, điều kiện dừng, cách khôi phục nếu cần | Không nêu tác động của thao tác ghi |
-| Cách xác minh | Bằng chứng nào cho thấy đã hoàn thành trong phạm vi? | Chỉ ghi “xong việc sẽ báo” |
+| Objective and outcome | What work must be completed, and what indicates completion? | "System support" |
+| Work basis | Ticket, maintenance schedule, service request, or relevant assignment | Writing only an ID without relation to the request |
+| Acting subject | Which person or workload performs it, under whose accountability? | "Operations team" without identifying the user |
+| Resources and environment | Which host, service, tenant, database, or account? | Generic "Production" |
+| Actions and privileges | Read, modify, restart, or which credential retrieval? | "Need admin for convenience" |
+| Time | When does it start, how long is needed, why is that sufficient? | Requesting maximum duration out of habit |
+| Risk and conditions | Expected impact, stop conditions, recovery plan if needed | Omitting impact of write operations |
+| Verification method | What evidence shows completion within scope? | Writing only "will report when done" |
 
-Mức chi tiết cần tương xứng với rủi ro. Một lần đọc trạng thái trên máy lab không cần cùng hồ sơ với thay đổi cấu hình production có thể ảnh hưởng nhiều dịch vụ. Tuy nhiên, ngay cả yêu cầu ít rủi ro vẫn cần xác định rõ phạm vi và thời hạn.
+The level of detail should be proportional to risk. A status read on a lab host does not require the same dossier as a production configuration change affecting multiple services. However, even low-risk requests must clearly specify scope and duration.
 
-Không cần biến business justification thành bản sao của toàn bộ runbook. Có thể dẫn đến phiên bản runbook và chỉ giải thích phần quyền cần thiết, các bước khác thường và điều kiện có liên quan đến quyết định cấp quyền.
+Do not turn business justification into a copy of an entire runbook. You can reference the runbook version and explain only the required privileges, unusual steps, and conditions relevant to the grant decision.
 
-## 5. Mẫu viết ngắn gọn nhưng đủ nghĩa
+## 5. Concise Yet Meaningful Writing Template
 
-Một mẫu câu có thể dùng trong biểu mẫu:
+A sentence template usable in forms:
 
 ```text
-Tôi được phân công thực hiện [công việc] theo [tham chiếu].
-Cần [thao tác] trên [tài nguyên/môi trường] để đạt [kết quả].
-Yêu cầu [quyền hoặc tác vụ được giới hạn] trong [cửa sổ/thời lượng].
-Quyền hiện có không đủ vì [khoảng thiếu cụ thể].
-Điều kiện thực hiện và xác minh: [điều kiện, bằng chứng, cách kết thúc].
+I am assigned to perform [task] under [reference].
+Need to [action] on [resource/environment] to achieve [outcome].
+Requesting [scoped privilege or task] within [window/duration].
+Current permissions are insufficient because [specific gap].
+Execution and verification conditions: [conditions, evidence, termination method].
 ```
 
-Không phải mọi dòng đều cần người dùng gõ lại. Nếu hệ thống đã biết danh tính và tài nguyên từ các trường có cấu trúc, phần văn bản nên tập trung giải thích quan hệ nhân quả và những điều chưa thể suy ra từ dữ liệu đó.
+Not every line needs to be manually retyped by the user. If the system already knows identity and resources from structured fields, free-text should focus on causal reasoning and anything not inferable from that structured data.
 
-### Ví dụ: đọc log để chẩn đoán sự cố
+### Example: Reading Logs to Diagnose an Incident
 
-> Tôi được phân công chẩn đoán lỗi giao dịch của dịch vụ payment theo incident INC-LAB-214. Cần đọc log ứng dụng của app-pay-01 và app-pay-02 trong production để đối chiếu lỗi theo khoảng thời gian của incident. Yêu cầu quyền đọc log theo dịch vụ trong 20 phút; quyền quan sát hiện tại chỉ có số liệu tổng hợp, không có chi tiết lỗi. Không yêu cầu sửa file, khởi động lại dịch vụ hoặc đọc credential. Kết quả là bản tổng hợp nguyên nhân khả dĩ và tham chiếu đến bằng chứng đã được xử lý theo quy định dữ liệu của tổ chức.
+> I am assigned to diagnose transaction errors in the payment service under incident INC-LAB-214. Need to read application logs on app-pay-01 and app-pay-02 in production to correlate errors within the incident timeframe. Requesting service-scoped log-read access for 20 minutes; current observability access only shows aggregated metrics without error details. No file modification, service restart, or credential retrieval is requested. Outcome is a summary of probable causes and references to evidence handled according to organizational data rules.
 
-Ví dụ này chỉ hợp lý nếu có cơ chế thực thi quyền đọc log đủ hẹp và incident thực sự phù hợp. Nếu role được chọn vẫn có quyền sửa cấu hình toàn hệ thống, nội dung lý do không tự loại bỏ các quyền thừa của role đó.
+This example is only valid if an enforcement mechanism exists for sufficiently narrow log-read access and the incident genuinely applies. If the selected role still carries system-wide configuration edit rights, the justification text does not strip away those excess permissions.
 
-### Ví dụ: khởi động lại một dịch vụ sau thay đổi
+### Example: Restarting a Service After a Change
 
-> Thực hiện bước xác nhận sau triển khai theo CHG-LAB-082 và runbook RB-PAY-07 phiên bản được phê duyệt. Cần khởi động lại riêng dịch vụ payment-worker trên app-pay-01 trong cửa sổ bảo trì 14:00–14:30, múi giờ Asia/Ho_Chi_Minh. Yêu cầu tác vụ khởi động lại được giới hạn trong 10 phút và quyền đọc trạng thái để kiểm tra hàng đợi hoạt động trở lại. Nếu kiểm tra sức khỏe thất bại, dừng việc và áp dụng phương án rollback trong change; không tự mở rộng sang các instance khác.
+> Performing post-deployment verification under CHG-LAB-082 and the approved version of runbook RB-PAY-07. Need to restart only the payment-worker service on app-pay-01 during the 14:00–14:30 maintenance window, Asia/Ho_Chi_Minh timezone. Requesting a restart task scoped to 10 minutes and status-read access to verify queue recovery. If health checks fail, stop work and execute the change rollback plan; do not expand to other instances.
 
-Biểu mẫu thật cần ngày cụ thể, không chỉ giờ trong ngày. Nếu chưa biết chính xác tác vụ cần thực hiện, nên chia chẩn đoán và thay đổi thành các bước xin quyền riêng thay vì xin trước mọi quyền có thể dùng đến.
+Real forms require a specific date, not just time of day. If the exact action needed is not yet known, separate diagnosis and remediation into distinct privilege requests rather than requesting every potentially useful privilege upfront.
 
-## 6. Từ nhu cầu công việc đến least privilege, JIT và JEA
+## 6. From Work Need to Least Privilege, JIT, and JEA
 
-Business justification giúp người duyệt đặt câu hỏi về quyền được chọn, nhưng giới hạn cuối cùng phải được chuyển thành điều kiện có thể thực thi.
+Business justification helps approvers question the selected privileges, but final boundaries must be translated into enforceable conditions.
 
-Ví dụ, câu “chỉ cần xem cấu hình” có thể dẫn đến quyền đọc cấu hình cụ thể, không phải một phiên `root` với cam kết không sửa gì. Câu “chỉ cần restart một dịch vụ” có thể phù hợp với tác vụ quản trị được giới hạn, thay vì shell quản trị tổng quát.
+For example, "just need to view configuration" should lead to specific configuration-read access, not a `root` session accompanied by a promise not to modify anything. "Just need to restart a service" aligns with a scoped administrative task rather than a general-purpose administrative shell.
 
-Ba chiều thu hẹp thường dùng là:
+Three common narrowing dimensions are:
 
-- **Least privilege:** giảm tài nguyên, hành động và dữ liệu trong phạm vi quyền.
-- **Just-in-Time (JIT):** cấp quyền trong thời gian cần thiết thay cho quyền thường trực.
-- **Just Enough Administration (JEA):** cung cấp tác vụ hoặc khả năng quản trị vừa đủ, nếu nền tảng hỗ trợ.
+- **Least privilege:** reduce resources, actions, and data within the privilege scope.
+- **Just-in-Time (JIT):** grant access only for the needed duration instead of standing privileges.
+- **Just Enough Administration (JEA):** provide just-enough tasks or administrative capabilities, where supported by the platform.
 
-Cần phân biệt phạm vi mô tả và phạm vi thực tế. Nếu lý do nói một máy nhưng role có hiệu lực trên cả nhóm máy, người duyệt phải nhận biết chênh lệch đó. Các lựa chọn có thể là dùng role khác, tách tài nguyên, bổ sung cơ chế giới hạn hoặc xử lý một ngoại lệ được đánh giá rõ ràng. Không coi câu văn trong yêu cầu là bộ lọc quyền kỹ thuật.
+Described scope must be distinguished from effective scope. If the justification names one host while the role applies to an entire host group, the approver must recognize that gap. Options include using another role, splitting resources, adding enforcement restrictions, or handling an explicitly evaluated exception. Do not treat prose in the request as a technical permission filter.
 
-Nếu không có phương án hẹp hơn trong thời điểm sự cố, lý do cần nêu quyền thừa, nguyên nhân và các điều kiện bù đắp đã được chấp nhận. Đây là dữ liệu để đánh giá ngoại lệ và cải tiến role, không phải cách làm cho quyền rộng trở thành quyền tối thiểu.
+If no narrower option exists during an incident, the justification must state the excess privileges, why they are unavoidable, and accepted compensating controls. This provides data for exception review and role improvement, rather than turning broad access into "least privilege".
 
-## 7. Dữ liệu có cấu trúc và phần giải thích tự do
+## 7. Structured Data and Free-Text Explanation
 
-Một thiết kế biểu mẫu nên tách thông tin máy có thể kiểm tra khỏi phần diễn giải. Ví dụ bên dưới là mô hình dữ liệu minh họa, không phải payload của một sản phẩm cụ thể:
+Form design should separate machine-verifiable data from explanatory prose. The example below is an illustrative data model, not a specific product's payload:
 
 ```json
 {
@@ -127,176 +127,176 @@ Một thiết kế biểu mẫu nên tách thông tin máy có thể kiểm tra 
 }
 ```
 
-Danh tính người gửi phải lấy từ ngữ cảnh đã xác thực ở server. Không tin trường `requester_subject` do client gửi như một bằng chứng về người yêu cầu. Tương tự, tài nguyên và capability cần được đối chiếu với danh mục và chính sách, không chỉ là chuỗi tùy ý.
+The requester's identity must come from the server-verified authentication context. Do not trust a client-sent `requester_subject` field as proof of who is requesting. Similarly, resources and capabilities must be resolved against catalogs and policies, not treated as arbitrary strings.
 
-Các kết quả như “ticket đã được xác minh”, “người dùng đủ điều kiện”, người duyệt và phiên bản chính sách là dữ liệu do các thành phần có trách nhiệm tạo ra. Không nhận một cờ `approved: true` hoặc `ticket_verified: true` từ biểu mẫu người dùng rồi xem đó là kết quả kiểm tra.
+Outcomes such as "ticket verified", "user eligible", approver, and policy version are generated by authoritative components. Do not accept an `approved: true` or `ticket_verified: true` flag from a user form and treat it as a check result.
 
-Với yêu cầu lấy credential từ vault, nên tham chiếu định danh tài khoản hoặc đối tượng credential được quản lý. Không đưa mật khẩu, private key hay giá trị bí mật vào lý do để chứng minh rằng người yêu cầu biết mình cần gì.
+For vault credential requests, reference a managed account identifier or credential object. Do not enter passwords, private keys, or secret values into the justification to prove the requester knows what they need.
 
-## 8. Kiểm tra lý do theo nhiều lớp
+## 8. Multi-Layer Justification Validation
 
-### 8.1. Kiểm tra tính đầy đủ
+### 8.1. Completeness Checks
 
-Hệ thống có thể kiểm tra các trường bắt buộc, định dạng, danh mục mục đích, phạm vi tài nguyên và thời lượng. Có thể nhắc người dùng bổ sung khi lý do chỉ có “công việc”, “test” hoặc “theo yêu cầu”.
+The system can check required fields, formats, purpose categories, resource scopes, and durations. It can prompt users for more detail when the justification only reads "work", "test", or "as requested".
 
-Độ dài tối thiểu chỉ là một tín hiệu sơ bộ. Một đoạn dài lặp lại câu chung chung vẫn không giải thích nhu cầu; một câu ngắn kèm tham chiếu đầy đủ có thể đủ cho tác vụ chuẩn hóa. Không thiết kế tiêu chí chất lượng chỉ bằng số ký tự.
+Minimum character length is only a crude signal. A long paragraph repeating vague phrases still fails to explain the need; a short sentence with complete references may suffice for a standardized task. Do not design quality criteria solely around character count.
 
-### 8.2. Kiểm tra bằng chứng công việc
+### 8.2. Work-Evidence Verification
 
-Nếu có tích hợp hệ thống ticket, kiểm tra theo quy tắc đã định: ticket có tồn tại không, thuộc hệ thống nào, còn phù hợp trạng thái không, tài nguyên có liên quan không và người yêu cầu có được phân công hoặc cho phép thực hiện không.
+If integrated with a ticketing system, validate against defined rules: does the ticket exist, which system is it in, is its status still valid, are the resources related, and is the requester assigned or authorized to execute it?
 
-Việc ticket tồn tại và việc ticket phê duyệt một thay đổi là hai điều khác nhau. Incident có thể cho phép chẩn đoán nhưng chưa cho phép thao tác phá hủy dữ liệu. Một change được duyệt cũng không mặc nhiên cho phép mọi nhân viên dùng mọi tài khoản đặc quyền.
+Ticket existence and ticket approval of a change are two different things. An incident may permit diagnosis without permitting destructive data operations. An approved change likewise does not implicitly allow every employee to use any privileged account.
 
-Khi không thể xác minh nguồn tham chiếu, hệ thống phải thể hiện rõ “chưa xác minh” và xử lý theo chính sách. Lỗi kết nối đến ITSM không được âm thầm đổi thành “ticket hợp lệ”. Trong trường hợp khẩn cấp, chỉ đi theo quy trình ngoại lệ đã được thiết kế cho tình huống đó.
+When a reference source cannot be verified, the system must explicitly show "unverified" and handle it per policy. An ITSM connection failure must not silently convert into "valid ticket". In emergencies, follow only the exception workflow designed for that situation.
 
-### 8.3. Kiểm tra sự phù hợp của quyền
+### 8.3. Privilege-Alignment Checks
 
-Người duyệt hoặc thành phần chính sách đối chiếu mục tiêu với quyền được chọn. Các điểm cần xem gồm: chỉ cần đọc hay cần ghi, tài nguyên nào thực sự liên quan, có cần tài khoản dùng chung không, thời lượng có hợp lý không và có tác vụ chuẩn hóa hẹp hơn không.
+The approver or policy component compares the objective against the selected privileges. Points to examine include: is only read or also write needed, which resources are actually relevant, is a shared account necessary, is the duration reasonable, and does a narrower standardized task exist?
 
-Không dùng từ khóa “sự cố”, “khẩn cấp” hoặc “khách hàng” làm điều kiện đủ để tự duyệt. Nếu có tự động hóa, quyết định phải dựa trên điều kiện đáng tin như danh tính, phân công, trạng thái công việc, capability chuẩn hóa, phạm vi và chính sách đã được phê duyệt.
+Do not use keywords like "incident", "emergency", or "customer" as sufficient conditions for auto-approval. If automation is used, decisions must rely on trustworthy conditions such as identity, assignment, work status, standardized capability, scope, and approved policy.
 
-Công cụ phân tích ngôn ngữ có thể hỗ trợ tìm phần còn thiếu hoặc tóm tắt lý do. Văn bản do người yêu cầu nhập vẫn là dữ liệu không đáng tin, không được biến thành chỉ thị cho công cụ bỏ kiểm tra hay tự cấp quyền.
+Language analysis tools may assist in spotting missing elements or summarizing justifications. User-entered text remains untrusted input and must never become directives for tools to bypass checks or self-grant privileges.
 
-## 9. Người duyệt cần đánh giá điều gì?
+## 9. What Must Approvers Evaluate?
 
-Người duyệt cần đủ thông tin và trách nhiệm đối với phạm vi mình chấp thuận. Quy trình nên giúp họ nhìn thấy đồng thời lý do, phạm vi quyền thực tế và căn cứ công việc; chỉ hiển thị một nút “Approve” cùng tên người gửi sẽ làm giảm chất lượng quyết định.
+Approvers need sufficient information and accountability for the scope they approve. The workflow should present justification, effective privilege scope, and work basis side by side; showing only an "Approve" button next to a requester's name degrades decision quality.
 
-Có thể tổ chức việc đánh giá thành bốn câu hỏi:
+Evaluation can be structured into four questions:
 
-1. **Cần thiết:** công việc có hợp lệ và cần đến quyền đặc biệt không?
-2. **Phù hợp:** quyền, tài nguyên và thời lượng có khớp với thao tác được giải thích không?
-3. **Đủ điều kiện:** người thực hiện, người duyệt và các điều kiện thực hiện có đáp ứng chính sách không?
-4. **Có thể đối chiếu:** sau phiên có thể biết công việc đã được thực hiện trong phạm vi nào không?
+1. **Necessity:** Is the work valid and does it require special privileges?
+2. **Appropriateness:** Do the privileges, resources, and duration match the explained actions?
+3. **Eligibility:** Do the actor, approver, and execution conditions satisfy policy?
+4. **Reconcilability:** After the session, can we verify the work stayed within scope?
 
-Kết quả xử lý không chỉ có duyệt hoặc từ chối. Có thể trả yêu cầu để bổ sung thông tin, yêu cầu phạm vi hẹp hơn hoặc chuyển đến người có thẩm quyền phù hợp. Nếu phạm vi được thay đổi, phần người dùng chấp nhận và phần người duyệt chấp thuận phải nhất quán với quyền thực tế sẽ cấp.
+Processing outcomes are not limited to approve or reject. Requests can be returned for clarification, narrowed in scope, or routed to an appropriate authority. If scope changes, what the user accepts and what the approver approves must match the actual privileges to be granted.
 
-Phản hồi nên chỉ ra thiếu sót cụ thể. Ví dụ: “Nêu hai tài nguyên cần đọc log và thời lượng dự kiến; role admin-cluster đang rộng hơn thao tác chẩn đoán” hữu ích hơn “Lý do chưa đạt”. Ngược lại, không hướng dẫn người dùng chỉ thêm từ khóa để qua bộ lọc.
+Feedback should pinpoint specific gaps. For example, "Specify the two resources needing log reads and expected duration; role admin-cluster is broader than diagnostic actions" is more helpful than "Insufficient justification". Conversely, do not coach users to just add keywords to pass filters.
 
-## 10. Gắn phê duyệt với đúng phiên bản yêu cầu
+## 10. Binding Approval to the Exact Request Revision
 
-Một lý do được duyệt có thể mất ý nghĩa nếu nội dung hoặc phạm vi bị thay sau đó. Quy trình nên ràng buộc quyết định với một phiên bản yêu cầu cụ thể, gồm phần giải thích và các field có ảnh hưởng đến quyền.
+An approved justification loses meaning if the content or scope changes afterward. The workflow should bind decisions to a specific request revision, encompassing both the explanation and fields that affect privileges.
 
 ```mermaid
 flowchart TD
-    A[Soạn yêu cầu và lý do] --> B[Kiểm tra dữ liệu và căn cứ]
-    B --> C{Đủ để đánh giá?}
-    C -->|Chưa đủ| D[Bổ sung hoặc chỉnh phạm vi]
+    A[Draft request and justification] --> B[Validate data and basis]
+    B --> C{Sufficient to evaluate?}
+    C -->|Insufficient| D[Supplement or adjust scope]
     D --> B
-    C -->|Đủ| E[Đánh giá phiên bản yêu cầu]
-    E --> F{Được chấp thuận?}
-    F -->|Có| G[Kiểm tra lại điều kiện trước cấp quyền]
-    F -->|Không| H[Đóng hoặc trả yêu cầu]
-    G --> I[Cấp quyền có hạn và liên kết phiên]
-    I --> J[Đối chiếu kết quả với mục đích]
+    C -->|Sufficient| E[Evaluate request revision]
+    E --> F{Approved?}
+    F -->|Yes| G[Re-verify conditions before grant]
+    F -->|No| H[Close or return request]
+    G --> I[Issue bounded grant and link session]
+    I --> J[Reconcile outcome with purpose]
 ```
 
-Các thay đổi như thêm tài nguyên, tăng thời lượng, chuyển từ đọc sang ghi hoặc đổi tài khoản có thể làm thay đổi rủi ro. Với những thay đổi đó, không tái sử dụng quyết định cũ một cách im lặng; cần đánh giá lại theo chính sách.
+Changes such as adding resources, increasing duration, switching from read to write, or changing accounts can alter risk. For such changes, do not silently reuse old decisions; re-evaluate according to policy.
 
-Sửa lỗi chính tả có thể được xử lý khác với mở rộng quyền, nhưng vẫn cần lưu lịch sử phù hợp. Người kiểm tra sau này phải biết người duyệt đã nhìn thấy nội dung nào tại thời điểm quyết định, không chỉ thấy bản mới nhất.
+Typo corrections may be handled differently from scope expansion, yet still require proper history tracking. Later auditors must see what the approver saw at decision time, not only the latest revision.
 
-Giữa lúc duyệt và lúc cấp quyền, ticket có thể bị hủy, phân công thay đổi hoặc người dùng mất điều kiện truy cập. Cần xác định điều kiện nào phải kiểm tra lại khi kích hoạt. Việc duyệt hôm trước không phải cam kết rằng mọi điều kiện vẫn đúng vào hôm sau.
+Between approval and grant issuance, a ticket may be cancelled, assignments may change, or a user may lose eligibility. Conditions that must be re-checked at activation should be defined. Approval yesterday is not a guarantee that all conditions remain valid tomorrow.
 
-## 11. Những lý do thường gặp và cách làm rõ
+## 11. Common Weak Justifications and How to Clarify Them
 
-| Lý do ban đầu | Điều chưa rõ | Cách bổ sung hữu ích |
+| Initial justification | What is unclear | Useful addition |
 |---|---|---|
-| “Bảo trì định kỳ” | Bảo trì gì, ở đâu, lúc nào? | Tham chiếu lịch, tài nguyên, runbook và tác vụ cần quyền |
-| “Cần root để debug” | Debug bằng thao tác nào, tại sao quyền hiện có chưa đủ? | Nêu dữ liệu cần đọc, thao tác cần chạy và phương án hẹp hơn |
-| “Sếp yêu cầu” | Ai giao việc, mục đích và phạm vi nào? | Dẫn căn cứ được kiểm chứng; vẫn đánh giá quyền theo chính sách |
-| “INC-LAB-214” | Ticket liên quan thế nào đến role? | Giải thích phần việc và quyền cần cho phần việc đó |
-| “Cấp cả ngày để đỡ xin lại” | Thời gian có dựa trên nhu cầu thực tế không? | Chia cửa sổ theo công việc và mô tả nhu cầu gia hạn nếu phát sinh |
-| “Giống lần trước” | Công việc, phạm vi và điều kiện có còn giống không? | Dùng mẫu tham khảo nhưng cập nhật căn cứ và phạm vi hiện tại |
+| "Routine maintenance" | What maintenance, where, when? | Reference schedule, resources, runbook, and tasks requiring privilege |
+| "Need root to debug" | Debug via what actions, why are current rights insufficient? | State data to read, commands to run, and narrower options |
+| "Manager requested" | Who assigned it, for what purpose and scope? | Cite verifiable basis; still evaluate privileges per policy |
+| "INC-LAB-214" | How does the ticket relate to the role? | Explain the specific task and privilege needed for that task |
+| "Grant all day to avoid re-requesting" | Is duration based on actual need? | Break into work windows and describe extension needs if they arise |
+| "Same as last time" | Are work, scope, and conditions still identical? | Use a template reference but update current basis and scope |
 
-Người dùng nên được hỗ trợ bằng gợi ý đúng ngữ cảnh. Chọn mục đích “khởi động lại dịch vụ” có thể làm biểu mẫu hỏi tên dịch vụ và điều kiện kiểm tra sức khỏe; chọn “đọc log” có thể hỏi phạm vi dữ liệu và đầu ra dự kiến. Tránh bắt mọi loại yêu cầu điền một biểu mẫu dài giống nhau.
+Users should be assisted with contextual prompts. Selecting purpose "restart service" can prompt for service name and health-check conditions; selecting "read logs" can ask for data scope and expected output. Avoid forcing every request type through the same long generic form.
 
-## 12. Yêu cầu khẩn cấp, công việc lặp lại và workload
+## 12. Emergency Requests, Recurring Work, and Workloads
 
-### 12.1. Tình huống khẩn cấp
+### 12.1. Emergency Situations
 
-Trong sự cố nghiêm trọng, yêu cầu có thể cần nội dung ngắn hơn để không cản trở phản ứng. Một thiết kế tối thiểu có thể yêu cầu định danh incident, dịch vụ bị ảnh hưởng, tác vụ dự kiến, phạm vi quyền và người chịu trách nhiệm điều phối.
+During severe incidents, requests may require shorter content so response is not impeded. A minimal design may require incident identifier, affected service, intended action, privilege scope, and coordinating accountable owner.
 
-Nếu sử dụng break-glass, phải ghi đúng đây là truy cập khẩn cấp theo quy trình tương ứng. Bổ sung hồ sơ sau sự kiện giúp giải trình và điều tra, nhưng không biến việc cấp quyền trước đó thành một lần phê duyệt trước theo quy trình thông thường.
+If break-glass is used, it must be recorded accurately as emergency access under the corresponding procedure. Supplementing records after the event aids accountability and investigation, but does not convert prior provisioning into a standard pre-approval.
 
-Sau sự kiện, bổ sung diễn biến và giải thích những thao tác vượt dự kiến. Giữ cả nội dung ban đầu lẫn phần bổ sung để người xem hiểu điều gì đã biết khi quyết định được đưa ra. Không viết lại lý do ban đầu để làm nó trùng hoàn hảo với mọi hành động đã xảy ra.
+After the event, append the timeline and explain actions exceeding initial expectations. Preserve both original content and post-event additions so reviewers understand what was known when the decision was made. Do not rewrite the original justification to make it match every action that occurred afterward.
 
-### 12.2. Công việc lặp lại
+### 12.2. Recurring Work
 
-Với công việc chuẩn hóa, có thể dùng mục đích và capability được định nghĩa sẵn, gắn với runbook, chủ sở hữu và điều kiện sử dụng. Người dùng chỉ bổ sung phần biến đổi như mã công việc, tài nguyên và cửa sổ cụ thể.
+For standardized tasks, predefined purposes and capabilities tied to runbooks, owners, and usage conditions can be used. Users only supply variable parts such as work ID, resources, and specific window.
 
-Điều này giúp giảm sao chép văn bản và tăng tính nhất quán. Tuy nhiên, một mục đích chuẩn không nên trở thành quyền mở tùy ý. Cần xem lại khi runbook, phạm vi dịch vụ hoặc nội dung capability thay đổi.
+This reduces copy-pasting and increases consistency. However, a standard purpose should not become an open-ended blank check. Review is needed whenever the runbook, service scope, or capability content changes.
 
-### 12.3. Tài khoản dịch vụ và tự động hóa
+### 12.3. Service Accounts and Automation
 
-Workload không có lý do theo cách một người gõ vào biểu mẫu. Căn cứ công việc có thể là deployment đã được duyệt, định danh pipeline, phiên bản artifact và chủ sở hữu dịch vụ. Quyền nên được cấp cho đúng danh tính workload với phạm vi và thời hạn phù hợp.
+Workloads do not have justifications the way a person types into a form. Work basis may be an approved deployment, pipeline identity, artifact version, and service owner. Privileges should be granted to the right workload identity with appropriate scope and duration.
 
-Không dùng một câu cố định như “automation” để thay thế việc ràng buộc lần chạy với công việc hợp lệ. Tương tự, không giả danh người duyệt bằng cách ghi tên họ vào phần văn bản của yêu cầu do máy gửi.
+Do not use a static string like "automation" instead of binding each run to valid work. Likewise, do not spoof an approver by placing their name in the text field of a machine-submitted request.
 
-## 13. Bảo vệ nội dung lý do và bằng chứng
+## 13. Protecting Justification Content and Evidence
 
-Business justification có thể chứa tên hệ thống nội bộ, mô tả lỗ hổng hoặc dữ liệu sự cố. Chỉ thu thập thông tin cần cho quyết định và truy vết; dẫn đến bằng chứng được quản lý thay vì sao chép toàn bộ dữ liệu nhạy cảm vào ô lý do.
+Business justifications may contain internal host names, vulnerability descriptions, or incident details. Collect only information necessary for the decision and traceability; link to managed evidence rather than copying sensitive data wholesale into the reason box.
 
-Không đưa mật khẩu, token, private key, thông tin cá nhân không cần thiết hoặc log thô chứa dữ liệu khách hàng vào biểu mẫu. Nếu cần mẫu bằng chứng, dùng bản đã xử lý theo quy định nội bộ và giữ tham chiếu đến nguồn có kiểm soát truy cập.
+Do not place passwords, tokens, private keys, unnecessary personal data, or raw logs containing customer data into forms. If sample evidence is needed, use a sanitized version per internal rules and maintain a reference to the access-controlled source.
 
-Về xử lý kỹ thuật, coi lý do là đầu vào không đáng tin. Hiển thị an toàn, không thực thi nội dung, không ghép trực tiếp vào câu lệnh và không tự truy cập mọi URL do người dùng cung cấp. Khi tích hợp ticket, dùng hệ thống và định danh đã được cấu hình, kiểm tra quyền đọc của tài khoản tích hợp và xử lý lỗi rõ ràng.
+Technically, treat justification text as untrusted input. Render safely, never execute content, never concatenate directly into commands, and never automatically fetch arbitrary user-provided URLs. When integrating with ticketing systems, use configured systems and identifiers, check read permissions of the integration account, and handle errors explicitly.
 
-Thông báo gửi người duyệt cũng cần giới hạn dữ liệu. Một thông báo có thể chứa mã yêu cầu và đường dẫn đến hồ sơ có kiểm soát thay vì phát tán toàn bộ mô tả sự cố. Quyền xem lý do, quyền sửa yêu cầu và quyền phê duyệt cần được thiết kế riêng theo trách nhiệm.
+Notifications sent to approvers also need data minimization. A notification can carry the request ID and a link to the access-controlled record rather than broadcasting the entire incident description. Permission to view justifications, edit requests, and approve should be designed separately by role responsibility.
 
-## 14. Liên kết lý do với việc sử dụng quyền
+## 14. Linking Justification to Privilege Usage
 
-Lý do chỉ trở thành bằng chứng hữu ích khi có thể nối đến quyền thực tế và hoạt động sau khi cấp. Một chuỗi đối chiếu cần xác định được:
-
-```text
-Công việc tham chiếu
-  → yêu cầu và phiên bản lý do
-  → quyết định cùng phiên bản chính sách
-  → quyền hoặc credential lease đã cấp
-  → phiên truy cập / lần chạy tác vụ
-  → kết quả và sự kiện thu hồi
-```
-
-Nếu dùng tài khoản đặc quyền dùng chung, cần giữ mối liên hệ đến danh tính người thực hiện. Chỉ có username của tài khoản dùng chung trong log không đủ để giải thích ai đã sử dụng quyền theo yêu cầu nào.
-
-Sau phiên, có thể đối chiếu tài nguyên thực tế, loại thao tác, thời lượng và kết quả với mục đích được duyệt. Đừng kết luận hành vi phù hợp chỉ từ câu lý do ban đầu; ngược lại, một khác biệt quan sát được cần được xem xét theo ngữ cảnh, không tự đồng nghĩa hành vi sai phạm.
-
-Khi công việc phát sinh nhu cầu mới, người vận hành cần xin mở rộng hoặc tạo yêu cầu mới theo chính sách, thay vì coi lý do “xử lý sự cố” là giấy phép cho mọi hành động liên quan. Với credential được lấy từ vault, kết thúc yêu cầu còn cần liên kết đến việc xử lý lease, luân chuyển hoặc thu hồi theo cơ chế đang dùng.
-
-Hồ sơ lưu trữ nên cho biết ai đã sửa, sửa lúc nào và thay đổi những gì. Cách bảo vệ tính toàn vẹn, thời hạn giữ và quyền đọc bằng chứng phải theo thiết kế của tổ chức; không đặt một con số chung cho mọi loại dữ liệu.
-
-## 15. Đánh giá chất lượng mà không tạo hành vi đối phó
-
-Một quy trình có thể theo dõi các chỉ số như tỷ lệ yêu cầu cần bổ sung lý do, tỷ lệ quyền bị thu hẹp sau đánh giá, tỷ lệ tham chiếu không xác minh được và tỷ lệ phiên thiếu liên kết đến yêu cầu. Nên xem theo loại công việc và nhóm tài nguyên để tìm vấn đề thiết kế.
-
-Ví dụ, nhiều yêu cầu ghi “cần admin” có thể phản ánh người dùng chưa biết capability hẹp hơn, danh mục role khó hiểu hoặc hệ thống chưa cung cấp tác vụ phù hợp. Cải tiến biểu mẫu hoặc role có thể hiệu quả hơn việc tăng độ dài tối thiểu của ô văn bản.
-
-Không dùng tỷ lệ phê duyệt cao hay thời gian duyệt ngắn làm bằng chứng duy nhất cho chất lượng. Những con số đó có thể tăng khi người duyệt bỏ qua kiểm tra. Ngược lại, lý do dài hơn không tự làm quyết định tốt hơn.
-
-Cần xem xét mẫu hồ sơ và đối chiếu với quyền thực tế, phản hồi của người dùng và kết quả sau phiên. Mục tiêu là quyết định đúng với ít ma sát cần thiết, không tạo văn bản đẹp nhưng không ai kiểm chứng.
-
-## 16. Thực hành: hoàn thiện một yêu cầu
-
-Đầu vào giả định:
+Justification only becomes useful evidence when connected to actual granted privileges and post-grant activity. A reconciliation chain should identify:
 
 ```text
-Người yêu cầu: An, trực ca dịch vụ payment
-Tham chiếu: INC-LAB-214
-Lý do hiện tại: Cần admin để xử lý sự cố
-Phạm vi chọn: toàn cụm production
-Thời lượng chọn: 8 giờ
-Nhu cầu đã xác định: đọc log hai instance trong 20 phút
+Work reference
+  → request and justification revision
+  → decision with policy version
+  → granted privilege or credential lease
+  → access session / task run
+  → outcome and revocation event
 ```
 
-Hoàn thiện hồ sơ bằng cách xác định đúng tài nguyên, capability đọc log, khoảng thời gian cụ thể, căn cứ phân công và đầu ra dự kiến. Ghi vì sao công cụ quan sát hiện tại chưa đáp ứng. Nếu chưa có quyền đọc log được giới hạn, mô tả rõ khoảng thiếu này để người có trách nhiệm đánh giá thay vì giả định role admin đã được chấp thuận.
+If a shared privileged account is used, maintain linkage to the individual performer's identity. Having only the shared account username in logs is insufficient to explain who used the privilege under which request.
 
-Sau đó kiểm tra các tình huống sau:
+After the session, actual resources, action types, duration, and outcomes can be compared against the approved purpose. Do not conclude behavior was compliant solely from the initial justification sentence; conversely, an observed deviation warrants contextual review rather than automatically equating to misconduct.
 
-| Tình huống | Hành vi cần thiết trong thiết kế |
+When new needs arise during work, operators must request an expansion or create a new request per policy, rather than treating "incident handling" as a license for any related action. For vault-retrieved credentials, request closure must also link to lease handling, rotation, or revocation per the active mechanism.
+
+Archived records should indicate who edited what and when. Integrity protection, retention periods, and read permissions for evidence must follow organizational design; do not apply one universal number to all data types.
+
+## 15. Measuring Quality Without Incentivizing Gaming
+
+A workflow can track metrics such as rate of requests returned for justification clarification, rate of privilege narrowing after review, rate of unverifiable references, and rate of sessions lacking request linkage. Break metrics down by task type and resource group to spot design issues.
+
+For instance, many requests saying "need admin" may reflect that users are unaware of narrower capabilities, role catalogs are confusing, or the system lacks suitable tasks. Improving forms or roles can be more effective than raising minimum character-length requirements.
+
+Do not use high approval rates or short approval times as sole proof of quality. Those numbers can rise when approvers rubber-stamp requests. Conversely, longer justifications do not automatically produce better decisions.
+
+Sample records should be reviewed and compared against actual privileges, user feedback, and post-session outcomes. The goal is accurate decisions with necessary minimal friction, not pretty prose that nobody verifies.
+
+## 16. Practice: Completing a Request
+
+Hypothetical input:
+
+```text
+Requester: An, payment service on-call
+Reference: INC-LAB-214
+Current justification: Need admin to handle incident
+Selected scope: entire production cluster
+Selected duration: 8 hours
+Identified need: read logs of two instances for 20 minutes
+```
+
+Complete the dossier by specifying the exact resources, log-read capability, concrete timeframe, assignment basis, and expected output. Document why existing observability tools are insufficient. If scoped log-read access does not yet exist, explicitly document this gap for responsible parties to evaluate rather than assuming an admin role is approved.
+
+Then test the following scenarios:
+
+| Scenario | Required behavior in design |
 |---|---|
-| Ticket có tồn tại nhưng thuộc dịch vụ khác | Không xem đây là căn cứ phù hợp nếu chưa làm rõ |
-| Lý do nói đọc log nhưng role cho phép sửa cả cụm | Làm rõ và xử lý phần quyền vượt nhu cầu |
-| Người yêu cầu thêm máy sau khi được duyệt | Đánh giá lại phiên bản thay đổi theo chính sách |
-| ITSM không phản hồi | Thể hiện chưa xác minh và xử lý đúng nhánh lỗi |
-| Ticket bị hủy trước khi kích hoạt | Kiểm tra lại điều kiện còn hiệu lực |
-| Người dùng dán token vào lý do | Xử lý bí mật bị lộ theo quy trình, không phát tán tiếp qua thông báo |
-| Phiên truy cập không có mã yêu cầu liên kết | Ghi nhận khoảng thiếu bằng chứng và khắc phục cơ chế liên kết |
+| Ticket exists but belongs to another service | Do not treat as valid basis without clarification |
+| Justification states log-read but role allows cluster modification | Clarify and address privileges exceeding the need |
+| Requester adds hosts after approval | Re-evaluate the modified revision per policy |
+| ITSM does not respond | Indicate unverified and follow proper error branch |
+| Ticket cancelled prior to activation | Re-verify whether eligibility conditions still hold |
+| User pastes token into justification | Handle exposed secret per procedure; stop propagating via notifications |
+| Access session lacks linked request ID | Record evidence gap and remediate linkage mechanism |
 
-Đầu ra thực hành cần có một lý do ngắn nhưng kiểm chứng được, các field phạm vi nhất quán với lý do, căn cứ được đánh giá đúng mức và cách liên kết đến phiên sử dụng. Hồ sơ đạt yêu cầu khi người duyệt hiểu vì sao cần quyền, hệ thống biết chính xác quyền nào được cấp và người kiểm tra sau này biết quyết định dựa trên thông tin nào.
+The practice output should contain a concise yet verifiable justification, scope fields consistent with the justification, properly evaluated work basis, and linkage to the usage session. A record meets requirements when the approver understands why the privilege is needed, the system knows exactly which privileges are granted, and future reviewers know what information the decision relied upon.

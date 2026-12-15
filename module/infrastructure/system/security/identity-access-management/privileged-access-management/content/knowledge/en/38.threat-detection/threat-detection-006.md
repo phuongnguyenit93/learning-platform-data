@@ -1,144 +1,144 @@
-# Lateral movement: phát hiện di chuyển ngang trong môi trường PAM
+# Lateral movement: detecting lateral movement in PAM environments
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Lateral movement, hay di chuyển ngang, là việc một tác nhân mở rộng khả năng truy cập từ điểm đã kiểm soát sang hệ thống, tài khoản hoặc miền tin cậy khác. Trong môi trường quản trị đặc quyền, điều đáng lo không chỉ là một lần đăng nhập bất thường: một danh tính hợp lệ, credential được lấy đúng quy trình hoặc phiên quản trị đang hoạt động cũng có thể trở thành mắt xích của chuỗi xâm nhập.
+Lateral movement is when an actor expands access from a controlled point to other systems, accounts, or trust domains. In privileged administration environments, the concern is not merely an unusual login: a legitimate identity, a credential obtained via the proper workflow, or an active administrative session can also become a link in an intrusion chain.
 
-Bài học thuộc chương Threat detection của module Privileged Access Management (PAM). Trọng tâm là nhận diện và điều tra sự dịch chuyển quyền truy cập giữa các tài sản nhạy cảm, đồng thời kết hợp kiểm kê đặc quyền, least privilege, JIT/JEA, vault và giám sát phiên để giảm phạm vi ảnh hưởng.
+This lesson belongs to the Threat detection chapter of the Privileged Access Management (PAM) module. The focus is on detecting and investigating access movement across sensitive assets while combining privilege inventory, least privilege, JIT/JEA, vaulting, and session monitoring to shrink blast radius.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt di chuyển ngang với nâng quyền, đăng nhập từ xa và quản trị nhiều máy hợp lệ.
-- Mô hình hóa quan hệ giữa người yêu cầu, tài khoản thực thi, nguồn truy cập, phiên PAM và tài sản đích.
-- Xây dựng tín hiệu phát hiện có xét phê duyệt, hành vi nền và chất lượng bằng chứng.
-- Lập trình tự điều tra, cô lập và thu hồi quyền phù hợp với loại danh tính.
-- Thiết kế bài kiểm tra bằng dữ liệu mô phỏng, bao gồm cả truy cập hợp lệ và tình huống thiếu log.
+- Distinguish lateral movement from privilege escalation, remote login, and legitimate multi-host administration.
+- Model relationships among requester, execution account, access source, PAM session, and target asset.
+- Build detection signals accounting for approvals, baseline behavior, and evidence quality.
+- Establish investigation, isolation, and privilege-revocation sequences suited to each identity type.
+- Design validation tests using synthetic data, including legitimate access and missing-log scenarios.
 
-Các ví dụ dưới đây dùng tên tài sản, danh tính và dữ liệu giả lập. Mã giả mô tả logic phòng thủ, không phải cú pháp triển khai sẵn của một SIEM hay sản phẩm PAM cụ thể.
+Examples below use synthetic asset names, identities, and data. Pseudocode describes defensive logic, not ready-to-run syntax for any specific SIEM or PAM product.
 
-## 2. Hiểu đúng di chuyển ngang
+## 2. Understanding lateral movement accurately
 
-### 2.1. Những khái niệm dễ nhầm
+### 2.1. Easily confused concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ trong môi trường quản trị |
-| --- | --- | --- |
-| Initial access | Tác nhân vào môi trường bằng cách nào? | Một máy quản trị bị chiếm quyền điều khiển |
-| Privilege escalation | Quyền trên một phạm vi đã có tăng lên ra sao? | Một tài khoản thường có thêm quyền quản trị trên cùng máy |
-| Lateral movement | Khả năng truy cập lan sang đâu? | Từ máy quản trị sang máy ứng dụng rồi tới máy cơ sở dữ liệu |
-| Remote administration | Có hoạt động quản trị từ xa nào? | Kỹ sư dùng SSH tới một máy đã được cấp quyền |
-| Persistence | Khả năng quay lại được duy trì thế nào? | Xuất hiện phương thức truy cập mới ngoài vòng đời được duyệt |
+| Concept | Primary question | Example in an administrative environment |
+|---|---|---|
+| Initial access | How did the actor enter the environment? | An admin workstation is compromised |
+| Privilege escalation | How did privileges increase within an existing scope? | A regular account gains administrative privileges on the same host |
+| Lateral movement | Where did access spread? | From an admin workstation to an app server and then to a database server |
+| Remote administration | What remote administrative activity occurred? | An engineer uses SSH to reach an authorized machine |
+| Persistence | How is the ability to return maintained? | A new access method appears outside the approved lifecycle |
 
-Một hành động có thể thuộc nhiều nhóm. Việc sử dụng một tài khoản mạnh hơn trên máy đích khác vừa mở rộng phạm vi tài sản vừa thay đổi mức đặc quyền. Ngược lại, đăng nhập SSH hoặc RDP thành công đơn lẻ chưa đủ để kết luận có di chuyển ngang độc hại.
+One action can belong to multiple categories. Using a stronger account on another target host both expands asset scope and changes privilege level. Conversely, a single successful SSH or RDP login is insufficient to conclude malicious lateral movement.
 
-Điểm phân biệt nằm ở ngữ cảnh: nguồn truy cập có phù hợp không, người hoặc workload nào thực sự khởi tạo, quyền được cấp tới đâu, chuỗi hoạt động có vượt mục đích đã duyệt hay không.
+The distinction lies in context: whether the access source is appropriate, which person or workload actually initiated it, how far granted privileges reach, and whether the activity chain exceeds the approved purpose.
 
-### 2.2. Đặc quyền làm thay đổi phạm vi ảnh hưởng
+### 2.2. Privileges alter blast radius
 
-Một credential quản trị được dùng lại trên nhiều máy tạo ra quan hệ phụ thuộc nguy hiểm: sự cố ở một đầu có thể mở đường tới nhiều đầu khác. Tương tự, tài khoản dịch vụ có quyền vượt nhu cầu của ứng dụng có thể trở thành cầu nối giữa các vùng vốn được tách biệt về nghiệp vụ.
+An administrative credential reused across many hosts creates a dangerous dependency: a compromise at one end can open paths to many others. Similarly, a service account with permissions beyond application needs can become a bridge between functionally isolated zones.
 
-Tuy nhiên, không nên chỉ đếm số máy mà một tài khoản truy cập. Một hệ thống quản lý cấu hình có thể được phép làm việc trên hàng trăm máy; một tài khoản chỉ xuất hiện trên hai máy lại có thể vượt từ môi trường kiểm thử sang hạ tầng sản xuất trọng yếu.
+However, do not merely count how many hosts an account accesses. A configuration management system may legitimately touch hundreds of machines; an account appearing on only two machines might cross from a test environment into critical production infrastructure.
 
-Vì vậy, phạm vi ảnh hưởng cần xét đồng thời:
+Therefore, blast radius must evaluate simultaneously:
 
-1. Số tài sản và chức năng nghiệp vụ có thể tiếp cận.
-2. Mức quyền trên từng tài sản.
-3. Ranh giới tin cậy bị vượt qua.
-4. Thời hạn và khả năng tái sử dụng của quyền hoặc credential.
-5. Khả năng truy nguyên hành động về người hay workload chịu trách nhiệm.
+1. Number of reachable assets and business functions.
+2. Privilege level on each asset.
+3. Trust boundaries crossed.
+4. Lifetime and reusability of the privilege or credential.
+5. Ability to trace actions back to the accountable person or workload.
 
-## 3. Mô hình một đường di chuyển ngang
+## 3. Modeling a lateral movement path
 
-### 3.1. Tách người yêu cầu khỏi tài khoản thực thi
+### 3.1. Separating requester from execution account
 
-Trong PAM, tên người đăng nhập cổng quản trị thường khác tài khoản xuất hiện ở hệ điều hành đích:
-
-```text
-Người yêu cầu:          user:linh.ops
-Thiết bị khởi tạo:      asset:admin-ws-07
-Yêu cầu được duyệt:     grant:G-417
-Phiên PAM:             session:P-208
-Tài khoản thực thi:     account:prod-admin-23
-Đích được duyệt:        asset:app-prod-02
-Hành động được duyệt:   restart_application
-Thời hạn:               09:00–09:20 UTC
-```
-
-Nếu chỉ nhóm log theo `prod-admin-23`, hai người dùng độc lập có thể bị gộp thành một chuỗi. Nếu chỉ nhóm theo `linh.ops`, những bước thực thi dưới tài khoản dịch vụ hoặc danh tính được ủy quyền lại có thể bị bỏ sót.
-
-Hồ sơ điều tra nên giữ cả danh tính nguồn và danh tính thực thi, cùng loại quan hệ giữa chúng. Quan hệ này có thể là sử dụng tài khoản qua broker, lấy secret từ vault, ủy quyền hoặc chuyển sang một danh tính workload. Mỗi loại cần bằng chứng riêng; trùng tên hoặc gần nhau về thời gian không đủ chứng minh quan hệ.
-
-### 3.2. Mô hình đồ thị
-
-Có thể biểu diễn một lần truy cập thành cạnh có thuộc tính:
+In PAM, the username logging into the admin portal often differs from the account appearing on the target OS:
 
 ```text
-Nguồn S
-  --[danh tính P, giao thức R, thời điểm T,
-     phiên X, quyền G, kết quả O, bằng chứng E]-->
-Đích D
+Requester:              user:linh.ops
+Initiating device:      asset:admin-ws-07
+Approved request:       grant:G-417
+PAM session:            session:P-208
+Execution account:      account:prod-admin-23
+Approved target:        asset:app-prod-02
+Approved action:        restart_application
+Timeframe:              09:00–09:20 UTC
 ```
 
-Một chuỗi đáng điều tra:
+Grouping logs solely by `prod-admin-23` can merge two independent users into one chain. Grouping solely by `linh.ops` can miss execution steps performed under service accounts or delegated identities.
+
+Investigation records should preserve both source identity and execution identity, along with the relationship type between them. This relationship may be brokered account use, vault secret checkout, delegation, or transitioning to a workload identity. Each type requires its own evidence; matching names or temporal proximity is not enough to prove linkage.
+
+### 3.2. Graph model
+
+An access event can be represented as an attributed edge:
+
+```text
+Source S
+  --[identity P, protocol R, timestamp T,
+     session X, grant G, outcome O, evidence E]-->
+Target D
+```
+
+A sequence worth investigating:
 
 ```text
 admin-ws-07
-  └─[PAM P-208, được duyệt]─> app-prod-02
-                                └─[nguồn phía đích ghi nhận]─> db-prod-01
-                                                                  └─> backup-core-01
+  └─[PAM P-208, approved]─> app-prod-02
+                              └─[target-observed source]─> db-prod-01
+                                                              └─> backup-core-01
 ```
 
-Cạnh đầu hợp lệ không làm các cạnh tiếp theo tự động hợp lệ. Quyền tới `app-prod-02` không đồng nghĩa được phép dùng chính máy này làm nguồn tới `db-prod-01`.
+A valid first edge does not automatically legitimize subsequent edges. Permission to `app-prod-02` does not mean using that machine itself as a source to reach `db-prod-01` is allowed.
 
-Tuy nhiên, một đồ thị vẽ được chưa chắc là chuỗi xâm nhập đã được chứng minh. Cần phân biệt:
+However, a drawable graph is not necessarily a proven intrusion chain. Distinguish:
 
-- **Đường truy cập có thể xảy ra:** suy từ cấu hình quyền và khả năng kết nối.
-- **Đường hoạt động đã quan sát:** có log cho thấy từng cạnh đã diễn ra.
-- **Đường hoạt động được liên kết chắc chắn:** ngoài từng cạnh, có bằng chứng nối các cạnh về đúng phiên, tiến trình hoặc danh tính.
+- **Potential access path:** inferred from permission configurations and connectivity.
+- **Observed activity path:** logs show each edge occurred.
+- **Firmly linked activity path:** beyond individual edges, evidence ties edges to the right session, process, or identity.
 
-Khoảng cách giữa ba mức này phải được thể hiện trong báo cáo. Không biến một đường tiềm năng trong dữ liệu kiểm kê thành kết luận đã có truy cập thực tế.
+Gaps between these three levels must be stated in reports. Never turn a potential path from inventory data into a conclusion that actual access occurred.
 
-### 3.3. Không suy đường đi chỉ từ địa chỉ IP
+### 3.3. Do not infer paths solely from IP addresses
 
-PAM broker, bastion, NAT và proxy có thể khiến nhiều người dùng xuất hiện với cùng IP. Một phiên hợp lệ qua broker cũng có thể làm IP tại máy đích khác IP thiết bị người dùng.
+PAM brokers, bastions, NAT, and proxies can make multiple users appear under the same IP. A legitimate brokered session can also make the IP seen at the target differ from the user's device IP.
 
-Nên ưu tiên định danh ổn định của tài sản và phiên, kết hợp log kết nối của broker với log phía đích. Khi chỉ có IP, cần xét khoảng thời gian ánh xạ, nguồn cấp địa chỉ và mức tin cậy. Không nên kết luận rằng mọi truy cập qua cùng bastion đều do cùng người hoặc rằng một IP luôn đại diện cho một máy cố định.
+Prefer stable asset and session identifiers, combining broker connection logs with target-side logs. When only IP is available, evaluate mapping timeframes, address-allocation sources, and confidence. Do not conclude every access through the same bastion belongs to the same person or that one IP always represents one fixed machine.
 
-## 4. Những dạng hoạt động cần quan sát
+## 4. Activity patterns to monitor
 
-| Dạng hoạt động | Biểu hiện có thể thấy | Ngữ cảnh cần kiểm tra |
-| --- | --- | --- |
-| Truy cập quản trị giữa các máy | Phiên SSH, RDP hoặc kênh quản trị từ xa tới đích mới | Có đúng thiết bị nguồn, đích và cửa sổ thay đổi không? |
-| Dùng credential trên nhiều tài sản | Một tài khoản xuất hiện ở các đích ngoài tập thường dùng | Credential có dùng chung, bị lấy ngoài broker hay thuộc job quản lý tập trung không? |
-| Vượt tầng quản trị | Nguồn ở tầng ứng dụng truy cập hệ thống quản trị danh tính hoặc sao lưu | Có chính sách cho phép đúng hướng và đúng chức năng không? |
-| Tài khoản dịch vụ có hành vi tương tác | Danh tính workload xuất hiện trong loại phiên thường dành cho người | Có cơ chế bảo trì được duyệt và ánh xạ người chịu trách nhiệm không? |
-| Hoạt động sau phiên PAM | Máy đã được quản trị tiếp tục tạo kết nối đặc quyền mới | Phiên cũ đã kết thúc chưa; tác vụ nền nào vẫn được phép chạy? |
-| Thực thi trên máy đích | Sau xác thực có bằng chứng hoạt động quản trị hoặc tiến trình liên quan | Có khớp mục đích, quyền hạn và phiên không? |
-| Chuỗi đa môi trường | Từ workload nội bộ chuyển sang control plane hoặc tài khoản cloud khác | Quyền ủy quyền và ranh giới tài nguyên được giới hạn thế nào? |
+| Activity pattern | Observable manifestations | Context to check |
+|---|---|---|
+| Inter-host admin access | SSH, RDP, or remote admin sessions to new targets | Do source device, target, and change window match? |
+| Multi-asset credential use | One account appears on targets outside its usual set | Is the credential shared, extracted outside the broker, or part of centralized management? |
+| Tier crossing | Source in app tier accesses identity management or backup systems | Does a policy permit that direction and function? |
+| Interactive behavior on service account | Workload identity appears in human-style interactive sessions | Is there an approved maintenance mechanism and accountable owner? |
+| Post-PAM-session activity | A previously administered host initiates new privileged connections | Did the old session close; which background tasks remain permitted? |
+| Execution on target host | Post-authentication evidence of admin actions or related processes | Does it match purpose, privileges, and session? |
+| Cross-environment chaining | Moving from internal workloads to control planes or another cloud account | How are delegation permissions and resource boundaries constrained? |
 
-Các giao thức hoặc công cụ quản trị không tự mang tính độc hại. Cùng một kênh có thể phục vụ bảo trì, tự động hóa hoặc hành vi xâm nhập. Tín hiệu có giá trị khi giải thích được hành vi nào vượt quan hệ truy cập mong đợi.
+Administrative protocols or tools are not inherently malicious. The same channel can serve maintenance, automation, or intrusion. A signal is valuable when it explains which behavior stepped outside expected access relationships.
 
-Một lượt xác thực thất bại chỉ chứng minh có nỗ lực xác thực. Một lượt thành công thường chứng minh đạt một bước truy cập, nhưng chưa mặc nhiên chứng minh đã chạy lệnh, truy cập dữ liệu hay điều khiển toàn bộ máy. Những kết luận đó cần bằng chứng tương ứng.
+A failed authentication attempt only proves an authentication attempt occurred. A successful one typically proves one access step was reached, not by default that commands ran, data was read, or full host control was gained. Those conclusions require matching evidence.
 
-## 5. Thu thập dữ liệu đủ để nối chuỗi
+## 5. Collecting sufficient data to stitch chains
 
-### 5.1. Các lớp bằng chứng
+### 5.1. Evidence layers
 
-| Nguồn dữ liệu | Giá trị chính | Giới hạn cần nhớ |
-| --- | --- | --- |
-| PAM request và approval | Ai xin quyền, lý do, tập đích, quyền và thời hạn | Quyền được duyệt không chứng minh mọi hoạt động sau đó hợp lệ |
-| PAM session và broker | Ánh xạ người dùng, tài khoản đích, phiên và đường kết nối | Có thể không thấy truy cập đi thẳng hoặc hoạt động bên trong một kênh mã hóa |
-| Vault audit | Ai hoặc workload nào lấy credential, phiên bản và thời điểm | Secret đã được lấy không chứng minh nó đã được dùng trên máy nào |
-| Xác thực phía đích và nhà cung cấp danh tính | Danh tính, nguồn, đích, kết quả xác thực | Một sự kiện chưa chắc mô tả đầy đủ chuỗi ủy quyền hay hoạt động tiếp theo |
-| Telemetry máy chủ hoặc endpoint | Tiến trình, phiên đăng nhập, kết nối và tác vụ quản trị | Độ đầy đủ phụ thuộc cấu hình thu thập và sức khỏe agent |
-| Network flow hoặc firewall | Quan hệ nguồn–đích, thời điểm và kết quả kết nối quan sát được | Kết nối mạng không tự xác định người hay chứng minh xác thực thành công |
-| Audit của nền tảng và control plane | Hành động API, danh tính thực thi, tài nguyên và kết quả | Cần nối chuỗi ủy quyền và danh tính workload |
-| Kiểm kê tài sản và chính sách | Vai trò máy, mức quan trọng, tầng tin cậy, đường truy cập cho phép | Dữ liệu cũ có thể làm sai đánh giá rủi ro |
+| Data source | Primary value | Limitations to remember |
+|---|---|---|
+| PAM requests and approvals | Who requested access, reason, target set, privileges, and timeframe | Approved privileges do not prove all subsequent actions are valid |
+| PAM sessions and broker | Maps user, target account, session, and connection path | May miss direct access or activity inside encrypted channels |
+| Vault audit | Who or which workload checked out a credential, version, and time | Secret retrieval does not prove on which host it was used |
+| Target auth and identity provider | Identity, source, target, authentication outcome | A single event rarely describes full delegation chains or follow-on actions |
+| Host or endpoint telemetry | Processes, logon sessions, connections, and admin tasks | Completeness depends on collection config and agent health |
+| Network flows or firewalls | Source-target relationships, timestamps, and observed connection outcomes | Network connections alone do not identify humans or prove auth succeeded |
+| Platform and control-plane audits | API actions, execution identity, resources, and outcomes | Needs correlation across delegation chains and workload identities |
+| Asset and policy inventory | Host role, criticality, trust tier, allowed access paths | Stale data skews risk assessment |
 
-Đối với tài sản trọng yếu, nên có tối thiểu hai góc nhìn độc lập cho những bước quan trọng, chẳng hạn log PAM và log phía đích. Hai bản sao cùng một sự kiện đi qua hai pipeline không phải hai bằng chứng độc lập.
+For critical assets, aim for at least two independent perspectives on key steps—such as PAM logs and target-side logs. Two copies of the same event passing through two pipelines are not two independent pieces of evidence.
 
-### 5.2. Hợp đồng dữ liệu chuẩn hóa
+### 5.2. Normalized data contract
 
-Một bản ghi chuẩn hóa nên đủ để trả lời “ai, từ đâu, tới đâu, dùng quyền gì, khi nào, làm gì, biết từ nguồn nào”. Ví dụ mô phỏng:
+A normalized record should be able to answer "who, from where, to where, using what privilege, when, doing what, known from which source." Simulated example:
 
 ```json
 {
@@ -160,171 +160,171 @@ Một bản ghi chuẩn hóa nên đủ để trả lời “ai, từ đâu, t�
 }
 ```
 
-Trong bản ghi này, tên người khởi tạo, phiên PAM và grant chưa được xác định. Giá trị `null` thể hiện thiếu ánh xạ, không có nghĩa chắc chắn truy cập không được cấp phép. Một bước tương quan có thể bổ sung liên kết sau đó, kèm bằng chứng và mức tin cậy, nhưng phải giữ được dữ liệu gốc.
+In this record, the initiator, PAM session, and grant are undetermined. A `null` value indicates missing mapping, not certainty that access was unauthorized. A correlation step can enrich links later with evidence and confidence, while retaining the original record.
 
-Các trường mở rộng hữu ích gồm định danh tenant hoặc realm, định danh thiết bị, loại tài khoản, phương thức xác thực, phiên đăng nhập trên đích, tham chiếu tiến trình, tầng tài sản, hành động và phiên bản chính sách.
+Useful extended fields include tenant or realm ID, device ID, account type, auth method, target logon session, process reference, asset tier, action, and policy version.
 
-Không lưu mật khẩu, private key, token hay nội dung secret vào sự kiện tương quan. Khi cần nối lần lấy credential với lần sử dụng, dùng định danh đối tượng credential hoặc phiên bản từ hệ thống quản lý, không sao chép giá trị bí mật.
+Never store passwords, private keys, tokens, or secret contents in correlation events. When linking credential retrieval to usage, use the credential object ID or version from the management system without copying secret values.
 
-### 5.3. Danh tính và thời gian là điều kiện nền
+### 5.3. Identity and time as baseline conditions
 
-Một tên như `administrator` có thể tồn tại độc lập trên nhiều máy. Định danh nên chứa phạm vi tài khoản: local account của máy nào, tài khoản domain nào, workload thuộc tenant nào. Tên hiển thị thay đổi không được làm mất liên kết lịch sử.
+A name like `administrator` can exist independently across many hosts. Identifiers must carry account scope: which host's local account, which domain's account, or which tenant's workload. Display name changes must not break historical linkage.
 
-Nên giữ cả thời gian xảy ra và thời gian nhận sự kiện. Đồng hồ lệch, log đến muộn và pipeline mất dữ liệu có thể tạo ra thứ tự giả. Quy tắc tương quan cần khoảng dung sai, cơ chế tiếp nhận sự kiện đến trễ và khả năng cập nhật kết luận.
+Keep both occurrence time and ingestion time. Clock skew, late-arriving logs, and pipeline drops can create false orderings. Correlation rules need tolerance windows, late-event ingestion handling, and the ability to update conclusions.
 
-Nếu log đích chỉ ghi nhận sau vài phút, cảnh báo ban đầu có thể mang trạng thái “cần xác minh”. Không nên tự động nâng mức chắc chắn chỉ vì hết thời gian chờ; hết thời gian chỉ là điều kiện xử lý dữ liệu, không tạo ra bằng chứng mới.
+If target logs take several minutes to arrive, an initial alert can carry a "needs verification" state. Never automatically raise certainty simply because a wait timer expired; a timeout is a data-processing condition, not new evidence.
 
-## 6. Phân biệt quyền được duyệt với hoạt động hợp lệ
+## 6. Distinguishing approved privileges from legitimate activity
 
-Một grant nên được đánh giá theo một tập điều kiện cụ thể:
+A grant should be evaluated against a specific set of conditions:
 
 ```text
-Grant hợp lệ cho một sự kiện khi:
-  đúng chủ thể được cấp quyền hoặc đúng chuỗi ủy quyền
-  AND đúng tài khoản hoặc vai trò thực thi
-  AND đúng tài sản đích
-  AND đúng nguồn hoặc đường kết nối nếu chính sách yêu cầu
-  AND đúng loại hành động
-  AND nằm trong khoảng hiệu lực
-  AND chưa bị thu hồi theo chính sách áp dụng
+A grant is valid for an event when:
+  right granted principal or valid delegation chain
+  AND right execution account or role
+  AND right target asset
+  AND right source or connection path if required by policy
+  AND right action type
+  AND within validity timeframe
+  AND not revoked under applicable policy
 ```
 
-Đây là mô hình khái niệm. Mỗi nền tảng có thể thực thi các điều kiện ở những điểm khác nhau; dữ liệu phát hiện phải biết điều kiện nào thực sự được kiểm soát và điều kiện nào chỉ được kiểm tra sau sự kiện.
+This is a conceptual model. Different platforms enforce conditions at different points; detection data must know which conditions are actively enforced and which are checked only post-event.
 
-Phép đối chiếu cần trả ít nhất ba kết quả:
+Comparison should return at least three outcomes:
 
-| Kết quả | Ý nghĩa | Hướng xử lý |
-| --- | --- | --- |
-| MATCH | Bằng chứng hiện có khớp phạm vi được duyệt | Tiếp tục xét hành vi; không tự đóng mọi cảnh báo |
-| MISMATCH | Có dữ kiện cụ thể trái phạm vi được duyệt | Nêu rõ điều kiện lệch và bằng chứng |
-| UNKNOWN | Thiếu dữ liệu để xác định | Tìm bổ sung nguồn, không đổi thành MISMATCH |
+| Outcome | Meaning | Handling direction |
+|---|---|---|
+| `MATCH` | Available evidence matches approved scope | Continue evaluating behavior; do not auto-close all alerts |
+| `MISMATCH` | Concrete facts contradict approved scope | Specify deviating conditions and evidence |
+| `UNKNOWN` | Data insufficient to determine | Seek missing sources; do not convert to `MISMATCH` |
 
-Ví dụ, một grant chỉ cho `app-prod-02` trong 20 phút không bao phủ truy cập tới `db-prod-01`, dù cùng tài khoản và cùng khoảng thời gian. Ngược lại, nếu hệ thống chưa nhận log grant thì chưa đủ cơ sở nói rằng “không có phê duyệt”.
+For example, a grant solely for `app-prod-02` for 20 minutes does not cover accessing `db-prod-01`, even with the same account and timeframe. Conversely, if the system has not yet received grant logs, there is insufficient basis to say "no approval exists."
 
-TTL của quyền JIT cũng cần được hiểu chính xác. Hết thời hạn cấp quyền có thể chặn lần cấp quyền mới nhưng không nhất thiết hủy mọi phiên đang mở, token đã phát hành hoặc tác vụ đã bắt đầu. Cần biết cơ chế thực tế để đánh giá truy cập sau thời hạn và để thu hồi đúng đối tượng.
+JIT privilege TTL must also be understood precisely. Expiration of grant issuance may block new grants without necessarily tearing down open sessions, already-issued tokens, or started tasks. Understand the actual mechanism to evaluate post-expiration access and revoke the right objects.
 
-Một grant khớp hoàn toàn vẫn có thể được sử dụng trong phiên đã bị chiếm quyền. Do đó, đối chiếu grant là một lớp bằng chứng; nguồn thiết bị, chuỗi hành động và hành vi trên đích vẫn phải được quan sát.
+A fully matching grant can still be used inside a hijacked session. Therefore, grant matching is one evidence layer; source device, action sequence, and target behavior must still be observed.
 
-## 7. Các tín hiệu phát hiện quan trọng
+## 7. Key detection signals
 
-### 7.1. Một nguồn truy cập nhiều đích mới
+### 7.1. One source accessing multiple new targets
 
-Phát hiện sự tăng đột biến số đích quản trị từ một nguồn hoặc một phiên có thể giúp nhận ra hành vi mở rộng phạm vi. Tuy nhiên, cần so với chức năng của nguồn: máy quản trị cá nhân khác hệ thống triển khai tập trung.
+Detecting a spike in administrative targets from one source or session can help spot scope expansion. Compare against the source's function: an individual admin workstation differs from a central deployment platform.
 
-Đơn vị phân tích nên là danh tính–nguồn–vai trò công việc, không chỉ danh tính. Một tài khoản xuất hiện trên mười máy qua hệ thống điều phối đã biết có ý nghĩa khác khi nó xuất hiện từ một máy ứng dụng vốn không được làm nguồn quản trị.
+The unit of analysis should be identity-source-job-role, not identity alone. An account appearing on ten hosts through a known orchestrator means something different from appearing from an app server never meant to act as an admin source.
 
-Cảnh báo nên giữ danh sách đích, tập đích mới, mức quan trọng và các ranh giới bị vượt qua. Một số đếm tổng hợp không đủ để điều tra.
+Alerts should retain the target list, newly seen targets, criticality, and boundaries crossed. An aggregate count alone is insufficient for investigation.
 
-### 7.2. Truy cập nối tiếp qua máy trung gian
+### 7.2. Chained access through an intermediary host
 
-Chuỗi A → B rồi B → C đáng chú ý nếu B không được phép làm nguồn quản trị hoặc C nằm ngoài phạm vi cấp quyền. Sự gần nhau về thời gian chỉ là tín hiệu ban đầu.
+A chain A → B then B → C is notable if B is not authorized as an admin source or C falls outside grant scope. Temporal proximity is only an initial signal.
 
-Để tăng độ tin cậy, tìm liên kết giữa phiên trên B và kết nối từ B tới C, chẳng hạn định danh phiên đăng nhập, quan hệ tiến trình hoặc bằng chứng broker. Nếu không có liên kết, báo cáo “hai cạnh gần nhau cần xác minh”, thay vì khẳng định người ở A đã khởi tạo cạnh B → C.
+To raise confidence, look for linkage between the session on B and the connection from B to C—such as logon session IDs, process relationships, or broker evidence. Without linkage, report "two temporally close edges requiring verification" rather than asserting the user at A initiated edge B → C.
 
-### 7.3. Vượt ranh giới tin cậy hoặc tầng quản trị
+### 7.3. Crossing trust boundaries or administrative tiers
 
-Một chuyển tiếp tới hệ thống danh tính, backup, điều phối hạ tầng hoặc control plane có thể cần ưu tiên hơn nhiều kết nối trong cùng nhóm máy ứng dụng.
+A pivot into identity systems, backups, infrastructure orchestration, or control planes may deserve higher priority than connections within the same app server group.
 
-Ranh giới không chỉ là subnet. Nó có thể là production với non-production, tenant khác nhau, phạm vi khách hàng khác nhau hoặc tài sản thuộc nhóm quản trị khác. Chính sách và kiểm kê phải mô tả ranh giới có ý nghĩa đối với tổ chức.
+Boundaries are not only subnets. They can be production versus non-production, different tenants, different customer scopes, or assets owned by different admin groups. Policies and inventories must represent boundaries meaningful to the organization.
 
-### 7.4. Tài khoản dịch vụ được dùng sai kiểu
+### 7.4. Service accounts used improperly
 
-Tài khoản dịch vụ thường có tập nguồn, đích và loại hành động tương đối xác định. Các thay đổi cần chú ý gồm xuất hiện trên nguồn mới, sử dụng trong phiên tương tác hoặc truy cập tài sản ngoài chức năng của workload.
+Service accounts typically have relatively well-defined sources, targets, and action types. Changes to watch include appearing from a new source, use in interactive sessions, or touching assets outside the workload's function.
 
-Trước khi kết luận, kiểm tra cơ chế bảo trì, thay đổi kiến trúc và quan hệ ủy quyền hợp lệ. Ngoại lệ cần giới hạn theo nguồn, đích, hành động và thời hạn; không miễn toàn bộ cảnh báo chỉ vì tài khoản thuộc nhóm “service account”.
+Before concluding, check maintenance mechanisms, architectural changes, and valid delegation relationships. Exceptions must be scoped by source, target, action, and expiration; do not exempt all alerts merely because an account belongs to the "service account" group.
 
-### 7.5. Truy cập đặc quyền không ánh xạ được với PAM
+### 7.5. Privileged access unmappable to PAM
 
-Một lần xác thực thành công không có phiên PAM tương ứng có thể cho thấy đi vòng broker, credential được sử dụng trực tiếp hoặc dữ liệu PAM chưa được nối đầy đủ.
+A successful authentication without a corresponding PAM session can indicate bypassing the broker, direct credential use, or incomplete PAM data linkage.
 
-Cảnh báo cần phân biệt “đã xác minh đường truy cập đi thẳng” với “chưa tìm thấy ánh xạ”. Kiểm tra cả đường truy cập khẩn cấp, cơ chế tự động hóa được duyệt và sức khỏe pipeline trước khi chọn hành động ứng phó.
+Alerts must distinguish "verified direct access path" from "mapping not found yet." Check emergency access paths, approved automation, and pipeline health before picking response actions.
 
-### 7.6. Hành vi tiếp diễn sau thu hồi
+### 7.6. Activity continuing after revocation
 
-Nếu một danh tính tiếp tục tạo phiên hoặc thực hiện hành động sau khi quyền đã bị thu hồi, cần xác định chính xác đối tượng nào vẫn còn hiệu lực: phiên hiện hữu, credential tĩnh, token, chứng thư hay quyền trong hệ thống đích.
+If an identity continues creating sessions or executing actions after privileges were revoked, pinpoint exactly which object remains valid: existing session, static credential, token, certificate, or target-side permission.
 
-Đổi mật khẩu không tự bảo đảm đóng mọi phiên và thu hồi mọi token. Việc kiểm tra hậu thu hồi phải quan sát hoạt động thực tế từ các nguồn phù hợp, thay vì chỉ dựa vào phản hồi thành công của API quản trị.
+Changing a password does not guarantee closing all sessions and revoking all tokens. Post-revocation verification must observe real activity from appropriate sources rather than relying solely on a "success" response from a management API.
 
-## 8. Xây dựng quy tắc tương quan có thể giải thích
+## 8. Building explainable correlation rules
 
-### 8.1. Tách phát hiện cạnh khỏi liên kết chuỗi
+### 8.1. Separating edge detection from chain stitching
 
-Một thiết kế thuận tiện cho vận hành gồm hai lớp:
+An operationally convenient design has two layers:
 
-1. **Lớp sự kiện truy cập:** tạo bản ghi chuẩn cho từng nỗ lực, lần truy cập thành công hoặc hành động quản trị.
-2. **Lớp tương quan:** liên kết các bản ghi thành chuỗi có bằng chứng, đánh giá phạm vi quyền và tạo hồ sơ điều tra.
+1. **Access-event layer:** produces normalized records for each attempt, successful access, or administrative action.
+2. **Correlation layer:** links records into evidence-backed chains, evaluates authorization scope, and creates investigation cases.
 
-Việc tách lớp giúp tránh coi một kết nối mạng là một phiên xác thực thành công. Nó cũng cho phép cập nhật chuỗi khi log đến muộn, trong khi vẫn giữ được sự kiện ban đầu.
+Layer separation avoids treating a network connection as a successful authenticated session. It also allows updating chains when late logs arrive while preserving original events.
 
-Mã giả sau minh họa quy tắc cho truy cập nối tiếp:
+The pseudocode below illustrates a rule for chained access:
 
 ```text
-FOR mỗi sự kiện truy cập thành công e2:
-    kiểm tra schema, phạm vi tenant và định danh tài sản
-    loại bản sao dựa trên nguồn và định danh sự kiện gốc
+FOR each successful access event e2:
+    validate schema, tenant scope, and asset identifiers
+    deduplicate based on source and raw event identifier
 
-    tìm các sự kiện e1 sao cho:
+    find events e1 such that:
         e1.target_asset_id = e2.source_asset_id
-        thời điểm phù hợp cửa sổ tương quan và dung sai đồng hồ
+        timestamps fit correlation window and clock skew tolerance
 
-    FOR mỗi cặp ứng viên (e1, e2):
-        link = tìm_bằng_chứng_liên_kết(e1, e2)
-        authorization = đối_chiếu_quyền_cho_e2()
-        boundary = đánh_giá_ranh_giới(e2.source, e2.target)
-        baseline = so_với_hành_vi_đã_xác_minh()
-        quality = đánh_giá_độ_đầy_đủ_telemetry()
+    FOR each candidate pair (e1, e2):
+        link = find_linking_evidence(e1, e2)
+        authorization = evaluate_authorization_for(e2)
+        boundary = evaluate_boundary(e2.source, e2.target)
+        baseline = compare_against_verified_behavior()
+        quality = assess_telemetry_completeness()
 
-        IF chỉ trùng thời gian hoặc tài khoản dùng chung:
-            lưu giả thuyết, không khẳng định cùng tác nhân
+        IF only time proximity or shared account exists:
+            record hypothesis, do not assert same actor
 
-        IF có điều kiện đáng điều tra:
-            tạo hoặc cập nhật hồ sơ gồm:
-                sự kiện và tham chiếu gốc
-                các liên kết đã chứng minh
-                các liên kết còn giả thuyết
+        IF investigative conditions are met:
+            create or update case containing:
+                events and raw references
+                proven links
+                hypothesized links
                 authorization MATCH / MISMATCH / UNKNOWN
-                ranh giới, tài sản trọng yếu và mức ảnh hưởng
-                độ tin cậy, dữ liệu còn thiếu và lý do cảnh báo
+                boundaries, critical assets, and impact level
+                confidence, missing data, and alert rationale
 ```
 
-Một cửa sổ 15 phút có thể dùng để minh họa trong bài kiểm tra, nhưng không phải ngưỡng mặc định cho mọi môi trường. Cửa sổ quá ngắn bỏ sót hoạt động chậm; cửa sổ quá dài làm tăng các liên kết trùng hợp. Có thể dùng nhiều cửa sổ phù hợp từng loại công việc và cập nhật hồ sơ theo sự kiện mới.
+A 15-minute window can illustrate the concept in tests, but is not a universal default for every environment. Too short misses slow activity; too long increases coincidental links. Use multiple windows tailored to job types and update cases as new events arrive.
 
-Không nên nối chuỗi xuyên tenant, realm hoặc phạm vi tài khoản chỉ vì chuỗi tên giống nhau. Những quan hệ xuyên phạm vi phải có ánh xạ hoặc bằng chứng ủy quyền rõ ràng.
+Never stitch chains across tenants, realms, or account scopes simply because name strings match. Cross-scope relationships require explicit mappings or delegation evidence.
 
-### 8.2. Hành vi nền phải có nguồn gốc
+### 8.2. Baselines must have provenance
 
-Hành vi thường gặp không tự đồng nghĩa hành vi hợp lệ. Nếu lấy mọi truy cập quá khứ làm dữ liệu “bình thường”, một hoạt động xâm nhập kéo dài có thể dần trở thành baseline.
+Common behavior does not automatically mean valid behavior. If all historical access is treated as "normal," an ongoing intrusion could gradually become the baseline.
 
-Nên xây dựng baseline từ công việc đã được xác minh, có chủ sở hữu và phạm vi cụ thể:
+Build baselines from verified work with accountable owners and defined scopes:
 
-- Tập nguồn và đích theo vai trò quản trị hoặc workload.
-- Loại giao thức, hành động và quyền cần dùng.
-- Cửa sổ vận hành, chu kỳ công việc và lượng thay đổi dự kiến.
-- Những ranh giới luôn cần phê duyệt bổ sung.
-- Ngày rà soát, nguồn dữ liệu và thời hạn của ngoại lệ.
+- Source and target sets by admin role or workload.
+- Protocols, actions, and privileges needed.
+- Operating windows, job cycles, and expected change volume.
+- Boundaries that always require extra approval.
+- Review dates, data provenance, and exception expirations.
 
-Với danh tính mới hoặc tài sản mới, đánh dấu thiếu lịch sử. Không đánh giá “không có bất thường” chỉ vì chưa đủ dữ liệu để so sánh.
+For new identities or assets, mark lack of history. Do not report "no anomaly" simply because there is not enough data to compare.
 
-Các thay đổi hợp lệ nên cập nhật baseline sau xác minh, không để một ngoại lệ tạm thời âm thầm trở thành quyền truy cập lâu dài.
+Verified valid changes should update the baseline rather than letting temporary exceptions silently become permanent access.
 
-### 8.3. Tách mức ảnh hưởng khỏi độ tin cậy
+### 8.3. Separating impact from confidence
 
-Một cảnh báo tới hệ thống rất quan trọng có thể có mức ảnh hưởng tiềm năng lớn nhưng độ tin cậy thấp vì thiếu log nguồn. Ngược lại, một truy cập ngoài phạm vi đã được chứng minh tới máy thử nghiệm có thể có độ tin cậy cao nhưng mức ảnh hưởng thấp hơn.
+An alert on a critical system may carry high potential impact yet low confidence due to missing source logs. Conversely, a proven out-of-scope access to a test host may have high confidence yet lower impact.
 
-Có thể dùng hai trục độc lập:
+Use two independent axes:
 
-| Trục | Căn cứ minh họa |
-| --- | --- |
-| Ảnh hưởng | Mức quan trọng của đích, loại quyền, ranh giới bị vượt và số hệ thống liên quan |
-| Độ tin cậy | Chất lượng định danh, bằng chứng nối phiên, mức đầy đủ của log và kết quả đối chiếu quyền |
+| Axis | Illustrative basis |
+|---|---|
+| Impact | Target criticality, privilege type, boundaries crossed, and number of systems involved |
+| Confidence | Identifier quality, session-linking evidence, log completeness, and authorization check outcome |
 
-Điểm số, nếu sử dụng, phải là công cụ sắp xếp ưu tiên được hiệu chỉnh bằng dữ liệu thực tế. Một tổng điểm cao không thay thế việc nêu rõ hành vi và bằng chứng.
+Scores, if used, must be prioritization tools calibrated against real operational data. A high total score does not replace stating the specific behavior and evidence.
 
-Tổ chức có thể ưu tiên điều tra ngay cảnh báo “ảnh hưởng cao, độ tin cậy thấp” để bổ sung dữ liệu. Điều đó không có nghĩa đủ căn cứ thực hiện mọi hành động cô lập tự động.
+An organization may prioritize investigating a "high impact, low confidence" alert immediately to gather missing data. That does not mean there are grounds to trigger every automated containment action.
 
-### 8.4. Hồ sơ cảnh báo nên chứa gì?
+### 8.4. What should an alert record contain?
 
-Một cảnh báo hữu ích phải giúp người trực ca tiếp tục điều tra mà không phải dựng lại toàn bộ ngữ cảnh:
+A useful alert lets the on-call analyst continue investigating without rebuilding full context:
 
 ```yaml
 alert_type: suspected_lateral_movement
@@ -350,184 +350,184 @@ missing_evidence:
 recommended_next_step: "Validate target activity and contain the linked access path"
 ```
 
-Đây là schema minh họa cho cảnh báo, không phải nội dung cấu hình bắt buộc của sản phẩm. Trong tình huống này, mức tin cậy cao xuất phát từ bằng chứng liên kết cụ thể đã nêu; nếu chỉ có hai log xác thực rời rạc thì phải hạ mức quy kết.
+This is an illustrative alert schema, not mandatory product configuration. Here, high confidence comes from the specific linking evidence cited; if only two disconnected authentication logs exist, lower the attribution level.
 
-Nên giữ phiên bản quy tắc, phiên bản chính sách, các giả định và những lần cập nhật kết luận. Khi dữ liệu mới làm một cảnh báo chuyển từ UNKNOWN sang MATCH, lịch sử ban đầu vẫn cần được lưu để giải thích quyết định vận hành.
+Preserve rule versions, policy versions, assumptions, and conclusion updates. When new data shifts an alert from `UNKNOWN` to `MATCH`, keep the initial history to explain operational decisions.
 
-## 9. Tình huống điều tra xuyên một phiên PAM
+## 9. Investigation scenario across a PAM session
 
-### 9.1. Bối cảnh và dữ liệu ban đầu
+### 9.1. Context and initial data
 
-Đội vận hành duyệt cho Linh khởi động lại ứng dụng trên `app-prod-02`. Tài khoản `prod-admin-23` là tài khoản quản trị tập trung đã được kiểm kê; trong ví dụ này, nó không phải hai local account trùng tên trên hai máy khác nhau.
+Operations approved Linh to restart an application on `app-prod-02`. Account `prod-admin-23` is an inventoried centralized admin account; in this example, it is not two same-named local accounts on different machines.
 
-Grant G-417 chỉ cho phép đích `app-prod-02`, nguồn quản trị đã đăng ký và hành động `restart_application` từ 09:00 tới 09:20 UTC. `app-prod-02` không được phép làm máy trung gian quản trị tới `db-prod-01`.
+Grant `G-417` permits only target `app-prod-02`, registered admin sources, and action `restart_application` from 09:00 to 09:20 UTC. `app-prod-02` is not permitted as an admin jump host to `db-prod-01`.
 
-| Thời điểm UTC | Quan sát | Ý nghĩa trực tiếp |
-| --- | --- | --- |
-| 09:01:00 | PAM tạo phiên P-208 từ admin-ws-07 tới app-prod-02 | Có một phiên tới đích được duyệt |
-| 09:04:00 | Telemetry ghi nhận tác vụ khởi động lại ứng dụng | Hành động này phù hợp mục đích grant |
-| 09:08:00 | db-prod-01 ghi xác thực thành công của prod-admin-23 từ app-prod-02 | Có một cạnh truy cập mới ngoài đích được duyệt |
-| 09:08:02 | Telemetry trên app-prod-02 liên kết kết nối đi ra với phiên đăng nhập đã ánh xạ P-208 | Tăng độ tin cậy liên kết cạnh mới với phiên PAM |
-| 09:08:03 | Audit phía db-prod-01 ghi hoạt động quản trị tiếp theo | Có bằng chứng vượt bước xác thực |
-| 09:09:00 | Hệ thống tương quan phát cảnh báo | Cần xác minh hành động và ngăn phạm vi ảnh hưởng tiếp tục mở rộng |
+| Time UTC | Observation | Direct meaning |
+|---|---|---|
+| 09:01:00 | PAM creates session P-208 from `admin-ws-07` to `app-prod-02` | A session to the approved target exists |
+| 09:04:00 | Telemetry logs application restart task | Action matches grant purpose |
+| 09:08:00 | `db-prod-01` logs successful auth of `prod-admin-23` from `app-prod-02` | A new access edge exists outside the approved target |
+| 09:08:02 | Telemetry on `app-prod-02` links outbound connection to the logon session mapped to P-208 | Raises confidence linking the new edge to the PAM session |
+| 09:08:03 | Audit on `db-prod-01` logs subsequent admin activity | Evidence extends beyond authentication |
+| 09:09:00 | Correlator emits alert | Verify actions and prevent further scope expansion |
 
-### 9.2. Kết luận được phép rút ra
+### 9.2. Permitted conclusions
 
-Có đủ căn cứ nói rằng đã xuất hiện hoạt động quản trị từ `app-prod-02` tới `db-prod-01` ngoài phạm vi grant G-417, và bằng chứng hiện có liên kết hoạt động này với phiên P-208.
+There is sufficient basis to state that administrative activity occurred from `app-prod-02` to `db-prod-01` outside grant `G-417`, and available evidence links this activity to session `P-208`.
 
-Chưa đủ căn cứ nói Linh cố ý thực hiện hành vi xấu. Phiên hoặc thiết bị của người dùng có thể bị chiếm quyền, có thể có thay đổi không được ghi nhận, hoặc có vấn đề khác cần kiểm tra. Danh tính gắn với phiên là đầu mối điều tra, không tự chứng minh động cơ của một cá nhân.
+There is insufficient basis to claim Linh intentionally acted maliciously. The user's session or device could be hijacked, an unrecorded change could exist, or another issue may need review. Identity linked to a session is an investigative lead, not proof of an individual's intent.
 
-Cũng chưa thể kết luận dữ liệu đã bị lấy, mọi quyền trên database đã bị kiểm soát hoặc các tài sản khác đã bị truy cập. Mỗi kết luận đó cần nguồn bằng chứng bổ sung.
+Nor can we yet conclude data was exfiltrated, all database privileges were compromised, or other assets were accessed. Each of those conclusions requires additional evidence sources.
 
-### 9.3. Những bước xác minh tiếp theo
+### 9.3. Next verification steps
 
-Người điều tra cần đối chiếu approval gốc và lịch sử thay đổi grant, kiểm tra độ tin cậy của ánh xạ phiên trên `app-prod-02`, lấy hoạt động phía database và xác định có phiên hoặc credential nào tiếp tục sử dụng được.
+Investigators must verify the original approval and grant modification history, validate session mapping reliability on `app-prod-02`, pull database-side activity, and determine whether any sessions or credentials remain usable.
 
-Đồng thời, rà soát hoạt động lân cận của cùng tài khoản, thiết bị nguồn và tài sản trung gian. Mở rộng phạm vi theo bằng chứng mới, không mặc định mọi truy cập của tài khoản trong nhiều ngày đều thuộc cùng sự cố.
+Simultaneously, check adjacent activity for the same account, source device, and intermediary asset. Expand scope based on new evidence rather than assuming every access by that account over several days belongs to the same incident.
 
-Nếu telemetry chỉ cho thấy A → B và B → C nhưng không liên kết được phiên, kết luận phải thu hẹp thành “đã quan sát hai cạnh phù hợp một giả thuyết di chuyển ngang”. Việc thiếu bằng chứng liên kết ảnh hưởng mức quy kết, nhưng không xóa đi vi phạm chính sách nguồn–đích đã được chứng minh độc lập.
+If telemetry only shows A → B and B → C without session linkage, narrow the conclusion to "observed two edges consistent with a lateral movement hypothesis." Lacking linking evidence affects attribution confidence, but does not erase independently proven source-target policy violations.
 
-## 10. Giảm cảnh báo sai mà vẫn giữ khả năng phát hiện
+## 10. Reducing false positives while preserving detection
 
-### 10.1. Quản trị hàng loạt và triển khai tự động
+### 10.1. Bulk administration and automated deployment
 
-Một nền tảng triển khai có thể truy cập nhiều máy trong một khoảng ngắn. Xác minh định danh workload, nguồn điều phối, tập đích, lịch triển khai và loại tác vụ trước khi coi số lượng đích lớn là bất thường.
+A deployment platform may touch many hosts in a short period. Verify workload identity, orchestrating source, target set, deployment schedule, and task type before treating high target counts as anomalous.
 
-Ngoại lệ phù hợp có thể là “workload triển khai X, từ nguồn Y, tới nhóm máy Z, cho hành động R, trong cửa sổ T”. Ngoại lệ “tài khoản X luôn được miễn” sẽ làm mất khả năng phát hiện khi cùng tài khoản được dùng từ nguồn khác.
+A proper exception might be "deployment workload X, from source Y, to host group Z, for action R, within window T." An exception saying "account X is always exempt" blinds detection if the same account is used from another source.
 
-### 10.2. Bảo trì qua bastion dùng chung
+### 10.2. Maintenance through a shared bastion
 
-Nhiều người quản trị có thể cùng xuất hiện dưới IP của bastion. Cần dùng mapping của broker hoặc phiên đăng nhập trên bastion để phân biệt. Nếu không có dữ liệu này, giữ hạn chế quy kết trong cảnh báo; không chọn người dùng đầu tiên thấy trong log rồi gán mọi hoạt động cho họ.
+Multiple admins may appear under the same bastion IP. Use broker mappings or bastion logon sessions to separate them. When that data is unavailable, keep attribution bounded in alerts; do not pick the first user seen in logs and blame all activity on them.
 
-### 10.3. Truy cập khẩn cấp
+### 10.3. Emergency access
 
-Break-glass có thể tạo ra đường truy cập khác luồng thông thường. Tuy vậy, cần có định danh cơ chế khẩn cấp, sự kiện kích hoạt, người chịu trách nhiệm, phạm vi, thời hạn và hậu kiểm.
+Break-glass workflows can produce non-standard paths. Still, require emergency mechanism IDs, activation events, accountable owners, scope, expiration, and post-use review.
 
-Một trường nhãn “emergency” do bên gọi tự gửi không đủ để xác nhận ngoại lệ. Phải đối chiếu nguồn có thẩm quyền của quy trình khẩn cấp.
+A self-reported "emergency" label field from the caller is insufficient to validate an exception. Cross-check the authoritative source for emergency workflows.
 
-### 10.4. Thiếu log và thay đổi địa chỉ
+### 10.4. Missing logs and address changes
 
-Mất collector, ánh xạ tài sản lỗi hoặc log tới muộn có thể tạo ra tín hiệu “ngoài PAM”. Trạng thái sức khỏe telemetry nên được đưa vào cảnh báo như một thành phần chất lượng dữ liệu.
+Lost collectors, faulty asset mappings, or late logs can create "outside PAM" signals. Telemetry health status should be surfaced inside alerts as a data-quality component.
 
-Không nên tắt toàn bộ phát hiện khi một nguồn log mất. Có thể tiếp tục cảnh báo về những cạnh đã được chứng minh, đồng thời nêu rõ phần xác minh quyền hoặc danh tính đang UNKNOWN.
+Do not disable all detection when one log source drops. Continue alerting on proven edges while clearly stating that privilege or identity verification is `UNKNOWN`.
 
-## 11. PAM ngăn chặn và hỗ trợ phát hiện như thế nào?
+## 11. How does PAM prevent and aid detection?
 
-| Kiểm soát | Tác dụng với di chuyển ngang | Giới hạn cần thiết kế bổ sung |
-| --- | --- | --- |
-| Kiểm kê và chủ sở hữu tài khoản | Làm rõ nơi một danh tính được phép hoạt động | Kiểm kê cũ hoặc tài khoản không quản lý tạo điểm mù |
-| Least privilege | Giảm quyền và tập tài sản có thể tiếp cận | Quyền nhỏ nhưng kết hợp nhiều quan hệ vẫn có thể mở đường |
-| Phân tầng quản trị | Giới hạn đường truy cập giữa các mức tin cậy | Cần kiểm soát nguồn, đích và danh tính thực tế |
-| JIT | Giảm thời gian quyền cao được duy trì | Cần xử lý phiên, token và quyền đã phát sinh khi hết hạn |
-| JEA | Giới hạn hoạt động quản trị cần thiết | Tập hành động phải được thiết kế và kiểm chứng theo nghiệp vụ |
-| Vault và credential rotation | Quản lý việc cấp secret và giảm thời gian sử dụng lại | Secret đã lấy ra, phiên còn mở và cơ chế xác thực khác vẫn cần xem xét |
-| Broker và session recording | Cung cấp điểm kiểm soát và bằng chứng truy nguyên | Truy cập đi vòng, kênh không quan sát được và phiên bị chiếm quyền vẫn có thể tồn tại |
-| Segmentation và đường quản trị riêng | Thu hẹp khả năng kết nối từ tài sản bị xâm nhập | Kết nối được phép vẫn cần kiểm soát danh tính và hành động |
+| Control | Effect on lateral movement | Limitations requiring extra design |
+|---|---|---|
+| Account inventory and ownership | Clarifies where an identity is permitted to operate | Stale inventory or unmanaged accounts create blind spots |
+| Least privilege | Shrinks privileges and reachable asset sets | Small permissions combined across relationships can still open paths |
+| Administrative tiering | Limits access paths between trust levels | Must enforce source, target, and actual identity |
+| JIT | Reduces duration high privileges remain active | Must handle open sessions, tokens, and derived rights upon expiry |
+| JEA | Restricts administrative actions to those needed | Action sets must be designed and validated against business needs |
+| Vault and credential rotation | Governs secret issuance and shrinks reuse windows | Extracted secrets, open sessions, and alternate auth mechanisms still need attention |
+| Broker and session recording | Provides control points and traceable evidence | Bypass paths, unobserved channels, and hijacked sessions can still occur |
+| Segmentation and dedicated admin paths | Narrows connectivity from compromised assets | Allowed connections still need identity and action controls |
 
-Một thiết kế tốt giảm cả khả năng xảy ra lẫn chi phí điều tra. Ví dụ, credential riêng theo tài sản và quyền theo phiên giúp thu hẹp phạm vi ảnh hưởng, trong khi mapping ổn định giữa người dùng và tài khoản thực thi giúp xác định chuỗi hoạt động nhanh hơn.
+Good design lowers both likelihood and investigation cost. For instance, per-asset credentials and per-session grants narrow blast radius, while stable mappings between humans and execution accounts speed up tracing activity chains.
 
-Không nên xem việc “đã có PAM” là bằng chứng mọi đường quản trị đều đi qua PAM. Phải xác minh đường đi thẳng, tài khoản cục bộ, tự động hóa và cơ chế khẩn cấp có nằm trong phạm vi kiểm soát hay không.
+Never treat "PAM deployed" as proof every admin path traverses PAM. Verify whether direct paths, local accounts, automation, and emergency mechanisms are inside control scope.
 
-## 12. Ứng phó khi nghi có di chuyển ngang
+## 12. Responding to suspected lateral movement
 
-### 12.1. Ưu tiên chặn sự lan rộng và giữ bằng chứng
+### 12.1. Prioritize stopping spread and preserving evidence
 
-Trình tự thực tế phụ thuộc mức khẩn cấp. Nếu hoạt động đang tiếp diễn tới tài sản trọng yếu, việc cô lập có thể phải thực hiện ngay theo playbook đã phê duyệt, đồng thời thu thập bằng chứng trong khả năng cho phép.
+Actual order depends on urgency. If activity is actively hitting critical assets, isolation may have to execute immediately per approved playbook while collecting evidence as feasible.
 
-Các đầu việc cần được phân công rõ:
+Tasks to assign clearly:
 
-1. Xác minh cảnh báo, thời gian, tài sản và những liên kết đã chứng minh.
-2. Bảo toàn log gốc, audit grant, mapping phiên và tham chiếu sự kiện.
-3. Chặn đường truy cập hoặc phiên liên quan theo phạm vi đã xác định.
-4. Thu hồi quyền và phương tiện xác thực có khả năng tiếp tục bị sử dụng.
-5. Mở rộng điều tra tới các cạnh hoặc danh tính có bằng chứng liên quan.
-6. Xác minh hành động ứng phó thực sự có hiệu lực.
+1. Verify the alert, timestamps, assets, and proven links.
+2. Preserve raw logs, grant audits, session mappings, and event references.
+3. Block related access paths or sessions across the identified scope.
+4. Revoke privileges and authentication material still capable of use.
+5. Expand investigation to edges or identities with supporting evidence.
+6. Verify response actions actually took effect.
 
-Thông tin bằng chứng nên gồm nguồn thu thập, người hoặc hệ thống thu thập, thời điểm, khoảng thời gian dữ liệu, giá trị kiểm tra toàn vẹn và quyền truy cập hồ sơ. Không đưa secret vào ticket điều tra.
+Evidence records should include collection source, collecting person or system, timestamp, data timeframe, integrity checksums, and case access controls. Never put secrets into investigation tickets.
 
-### 12.2. Chọn đúng đối tượng thu hồi
+### 12.2. Selecting the right revocation targets
 
-| Đối tượng | Câu hỏi cần trả lời |
-| --- | --- |
-| Phiên PAM | Đã kết thúc được phiên hiện hữu hay chỉ chặn tạo phiên mới? |
-| Tài khoản người dùng | Có cần chặn tạm, yêu cầu xác thực lại hoặc xử lý thiết bị nguồn không? |
-| Credential tĩnh | Những hệ thống nào đang dùng và có thể cập nhật an toàn theo thứ tự nào? |
-| Token hoặc chứng thư | Có cơ chế thu hồi hay phải chờ hết hạn; phiên nào vẫn còn hiệu lực? |
-| Quyền JIT hoặc vai trò tạm thời | Quyền trên hệ thống đích đã được gỡ và xác minh chưa? |
-| Tài khoản dịch vụ | Tác động tới workload nào; có cơ chế thay credential và kiểm tra phục hồi không? |
-| Tài sản trung gian | Cần cô lập đường quản trị, máy hoặc phân đoạn nào để chặn cạnh tiếp theo? |
+| Target | Questions to answer |
+|---|---|
+| PAM session | Were existing sessions terminated, or were only new sessions blocked? |
+| User account | Is temporary suspension, reauthentication, or source-device remediation needed? |
+| Static credentials | Which systems use them and in what safe sequence can they be updated? |
+| Tokens or certificates | Is revocation supported or must expiration be waited out; which sessions remain live? |
+| JIT privileges or temporary roles | Have target-system permissions actually been removed and verified? |
+| Service accounts | Which workloads are impacted; is there a safe credential swap and recovery check? |
+| Intermediary assets | Which admin paths, hosts, or segments must be isolated to block the next edge? |
 
-Đặc biệt với tài khoản dịch vụ, đổi credential hàng loạt khi chưa biết phụ thuộc có thể gây gián đoạn và che khuất hoạt động cần điều tra. Phạm vi thu hồi phải dựa trên bằng chứng và kế hoạch khôi phục của workload; điều này không loại trừ hành động khẩn cấp khi playbook yêu cầu ngăn thiệt hại đang xảy ra.
+Especially for service accounts, rotating credentials blindly without knowing dependencies can cause outages and obscure investigative trails. Revocation scope must rest on evidence and workload recovery plans; this does not preclude emergency action when playbooks demand stopping active harm.
 
-### 12.3. Kiểm tra hậu ứng phó
+### 12.3. Post-response verification
 
-Một phản hồi “success” từ hệ thống quản trị chỉ chứng minh lệnh điều khiển được xử lý ở một mức nào đó. Cần kiểm tra thêm trạng thái phiên, quyền phía đích và những lần xác thực hoặc hành động phát sinh sau đó.
+A "success" response from a management system only proves the control command was processed at some level. Also inspect session state, target-side privileges, and subsequent authentications or actions.
 
-Xác minh cả truy cập hợp lệ của dịch vụ sau thay đổi, theo dõi các đường thay thế và ghi lại khoảng thời gian còn tồn tại rủi ro. Không đóng sự cố chỉ vì credential đã được xoay vòng.
+Verify legitimate service access post-change, monitor alternate paths, and document any remaining exposure windows. Never close an incident solely because a credential was rotated.
 
-## 13. Bài thực hành bằng dữ liệu mô phỏng
+## 13. Practice exercise with synthetic data
 
-Bài thực hành chỉ cần các bản ghi giả lập trong bảng hoặc môi trường phân tích thử nghiệm. Không cần thực hiện hành vi di chuyển ngang trên hệ thống thật.
+This exercise requires only synthetic records in tables or an analytics sandbox. Do not perform lateral movement on live systems.
 
-### 13.1. Chuẩn bị mô hình
+### 13.1. Preparing the model
 
-Tạo mô hình bốn nhóm tài sản: máy quản trị, máy ứng dụng, máy dữ liệu và hệ thống sao lưu. Mỗi tài sản có định danh, tầng tin cậy và chủ sở hữu. Mỗi danh tính có loại tài khoản, nguồn hợp lệ, tập đích và quyền cần dùng.
+Model four asset groups: admin workstations, application servers, database servers, and backup systems. Each asset has an identifier, trust tier, and owner. Each identity has an account type, valid sources, target set, and needed privileges.
 
-Định nghĩa các sự kiện truy cập với thời gian, nguồn, đích, tài khoản thực thi, kết quả, phiên và tham chiếu bằng chứng. Tách dữ liệu approval khỏi dữ liệu hoạt động để kiểm tra được ba trạng thái MATCH, MISMATCH và UNKNOWN.
+Define access events with timestamp, source, target, execution account, outcome, session, and evidence reference. Keep approval data separate from activity data to test all three states: `MATCH`, `MISMATCH`, and `UNKNOWN`.
 
-### 13.2. Bộ tình huống tối thiểu
+### 13.2. Minimum scenario set
 
-| Tình huống | Dữ kiện mô phỏng | Kết quả mong đợi |
-| --- | --- | --- |
-| Quản trị hợp lệ | Nguồn, đích, tài khoản, hành động và thời gian đều khớp grant | MATCH; không gán kết luận xâm nhập chỉ vì dùng giao thức quản trị |
-| Vượt đích được duyệt | Phiên tới máy ứng dụng tạo cạnh mới tới máy dữ liệu ngoài grant | MISMATCH cho cạnh mới; độ quy kết dựa trên bằng chứng liên kết |
-| Hai phiên qua cùng bastion | Hai người dùng có cùng IP broker nhưng phiên khác nhau | Không gộp thành một tác nhân chỉ từ IP |
-| Log approval tới muộn | Có truy cập thành công, grant chỉ xuất hiện ở pipeline sau đó | Ban đầu UNKNOWN, cập nhật MATCH khi đủ căn cứ; giữ lịch sử |
-| Tài khoản dịch vụ đúng chức năng | Workload sao lưu truy cập nhiều đích trong phạm vi đã duyệt | Không coi fan-out đơn thuần là xâm nhập |
-| Tài khoản dịch vụ sai nguồn | Cùng danh tính xuất hiện từ máy người dùng ngoài nguồn cho phép | Nêu rõ vi phạm nguồn và tìm bằng chứng hành động |
-| Phiên khớp grant nhưng bị nghi chiếm quyền | Grant hợp lệ, có tín hiệu thiết bị hoặc hành động bất thường | Không đóng cảnh báo chỉ vì MATCH |
-| Sau thu hồi còn hoạt động | Quyền bị gỡ nhưng phiên hiện hữu tiếp tục hành động | Xác định đối tượng còn hiệu lực và yêu cầu kiểm tra hậu thu hồi |
-| Sai thứ tự nhận log | Sự kiện B → C đến trước A → B | Tương quan theo thời gian sự kiện và cập nhật khi đủ dữ liệu |
-| Hai local account trùng tên | Tên tài khoản giống nhau nhưng thuộc hai máy độc lập | Không tự coi là một credential hoặc một danh tính duy nhất |
+| Scenario | Synthetic facts | Expected result |
+|---|---|---|
+| Legitimate admin | Source, target, account, action, and time all match grant | `MATCH`; do not label intrusion solely for using admin protocol |
+| Exceeding approved target | Session to app server spawns new edge to database server outside grant | `MISMATCH` on new edge; attribution reflects linking evidence |
+| Two sessions via same bastion | Two users share one broker IP but have separate sessions | Do not merge into one actor based on IP alone |
+| Late approval log | Access succeeds; grant appears in pipeline later | Initially `UNKNOWN`, updates to `MATCH` when evidence arrives; retain history |
+| Service account within role | Backup workload accesses multiple targets within approved scope | Do not treat fan-out alone as intrusion |
+| Service account from wrong source | Same identity appears from user workstation outside allowed sources | Clearly flag source violation and check action evidence |
+| Session matches grant but suspected hijacked | Valid grant, anomalous device signal or actions | Do not close alert simply because `MATCH` |
+| Activity after revocation | Privilege removed yet existing session continues acting | Identify object still active and require post-revocation check |
+| Out-of-order log ingestion | Event B → C arrives before A → B | Correlate by event time and update once data completes |
+| Two local accounts with same name | Identical account names on two independent hosts | Never assume one shared credential or single identity |
 
-### 13.3. Sản phẩm người học cần hoàn thành
+### 13.3. Deliverables to complete
 
-Người học xây dựng một hồ sơ cảnh báo cho từng tình huống đáng điều tra. Hồ sơ phải chỉ ra cạnh nào đã được quan sát, liên kết nào đã chứng minh, điều kiện quyền nào lệch, thông tin nào còn thiếu và bước xác minh kế tiếp.
+Build an alert record for each investigative scenario. The record must show which edges were observed, which links are proven, which privilege condition deviated, what information is missing, and the next verification step.
 
-Với tình huống hợp lệ, giải thích cụ thể vì sao dữ liệu khớp phạm vi. Với tình huống thiếu log, giữ UNKNOWN thay vì tạo một kết luận chắc chắn giả.
+For legitimate cases, explain specifically why the data matches scope. For missing-log cases, keep `UNKNOWN` instead of inventing false certainty.
 
-Cuối bài, thử phát lại cùng một sự kiện nhiều lần và đưa log đến trễ. Kết quả mong muốn là hồ sơ được cập nhật có lịch sử, không tạo hàng loạt sự cố trùng nhau hoặc thay đổi danh tính tác nhân một cách tùy tiện.
+Finally, replay the same event multiple times and feed late logs. The desired outcome is a case updated with preserved history—not flooded duplicate incidents or arbitrary actor reassignments.
 
-## 14. Đánh giá hiệu quả phát hiện
+## 14. Evaluating detection effectiveness
 
-Nên đo hiệu quả theo khả năng quan sát và xử lý, thay vì chỉ đếm số cảnh báo:
+Measure effectiveness by visibility and handling quality rather than alert counts alone:
 
-- **Bao phủ telemetry:** tỷ lệ tài sản hoặc đường quản trị trong phạm vi có đủ nguồn log cần thiết; mẫu số phải dựa trên kiểm kê đã xác định.
-- **Khả năng quy kết phiên:** tỷ lệ truy cập đặc quyền có thể nối tới đúng người hoặc workload bằng bằng chứng phù hợp.
-- **Độ trễ phát hiện:** thời gian từ sự kiện đầu tiên đủ điều kiện quan sát tới cảnh báo; theo dõi riêng độ trễ thu thập log.
-- **Chất lượng cảnh báo đã phân xử:** tỷ lệ cảnh báo hữu ích trong tập đã được điều tra, cùng các nguyên nhân gây nhiễu phổ biến.
-- **Hiệu lực thu hồi:** thời gian từ quyết định ứng phó tới khi quyền, phiên và phương tiện xác thực liên quan được xác minh không còn dùng được theo mục tiêu ứng phó.
-- **Tính đầy đủ của hồ sơ:** tỷ lệ vụ việc có bằng chứng gốc, lý do kết luận và lịch sử thay đổi trạng thái.
+- **Telemetry coverage:** percentage of in-scope assets or admin paths with required log sources; denominator must rest on a defined inventory.
+- **Session attribution rate:** percentage of privileged access events linkable to the right human or workload with proper evidence.
+- **Detection latency:** time from first observable qualifying event to alert; track log ingestion delay separately.
+- **Triaged alert quality:** ratio of actionable alerts among investigated cases, plus common noise drivers.
+- **Revocation effectiveness:** time from response decision to verified invalidation of related privileges, sessions, and credentials per response goals.
+- **Case completeness:** percentage of cases with raw evidence, conclusion rationale, and status-change history.
 
-Tỷ lệ chính xác trên tập cảnh báo đã phân xử không cho biết hệ thống bỏ sót bao nhiêu hành vi. Để tìm điểm mù, cần các tình huống kiểm tra được phê duyệt, phát lại dữ liệu đã gắn nhãn và rà soát những đường truy cập chưa có telemetry.
+Precision on triaged alerts does not tell you how much activity the system missed. To uncover blind spots, run approved test scenarios, replay labeled datasets, and audit paths lacking telemetry.
 
-Khi không biết thời điểm xâm nhập thực tế, không nên gán thời điểm log đầu tiên thành thời điểm bắt đầu sự cố. Ghi rõ mốc đo là “lần đầu quan sát” hay “lần đầu đủ bằng chứng phát hiện”.
+When actual compromise time is unknown, do not label the first log timestamp as incident start time. State clearly whether the metric measures "first observed" or "first sufficient detection evidence."
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao một lần SSH thành công chưa đủ chứng minh có di chuyển ngang độc hại?
-2. Một grant cho máy ứng dụng còn hiệu lực có bao phủ lần truy cập tiếp theo tới máy dữ liệu không?
-3. Hai truy cập qua cùng IP bastion cần thêm bằng chứng gì trước khi quy về cùng người dùng?
-4. Điểm khác nhau giữa MISMATCH và UNKNOWN trong đối chiếu quyền là gì?
-5. Vì sao xoay credential chưa bảo đảm mọi phiên đang hoạt động đã bị thu hồi?
-6. Làm sao tránh để baseline học cả hoạt động xâm nhập kéo dài?
-7. Khi nào có thể nói đã quan sát đường A → B → C, và khi nào chỉ có hai cạnh chưa liên kết chắc chắn?
-8. Ngoại lệ cho workload quản trị hàng loạt nên giới hạn theo những chiều nào?
+1. Why is a single successful SSH login insufficient to prove malicious lateral movement?
+2. Does a valid grant for an application server cover a follow-on access to a database server?
+3. What extra evidence is needed before attributing two accesses through the same bastion IP to the same user?
+4. What is the difference between `MISMATCH` and `UNKNOWN` during authorization checks?
+5. Why does rotating credentials not guarantee all active sessions were revoked?
+6. How do you prevent baselines from learning ongoing intrusion activity?
+7. When can you state path A → B → C was observed versus having two unlinked edges?
+8. Along which dimensions should exceptions for bulk-management workloads be constrained?
 
-Các điểm cần nêu trong câu trả lời: kết quả xác thực khác mục đích và hành động; quyền phải đối chiếu đúng phạm vi; IP không phải danh tính; thiếu dữ liệu không phải bằng chứng vi phạm; phiên, token và credential có vòng đời khác nhau; baseline phải có nguồn đã xác minh; quy kết chuỗi cần bằng chứng liên kết; ngoại lệ cần giới hạn nguồn, đích, hành động, thời gian và chủ sở hữu.
+Points to cover in answers: authentication outcomes differ from intent and actions; privileges must match exact scope; IP is not identity; missing data is not proof of violation; sessions, tokens, and credentials have separate lifecycles; baselines need verified sources; chain attribution requires linking evidence; exceptions must constrain source, target, action, timeframe, and owner.
 
-## 16. Ghi nhớ khi áp dụng
+## 16. Takeaways for application
 
-Phát hiện di chuyển ngang trong PAM bắt đầu từ quan hệ truy cập mong đợi và các cạnh hoạt động đã được quan sát. Giá trị của cảnh báo nằm ở khả năng chỉ ra sự lệch phạm vi, truy nguyên danh tính và giải thích giới hạn bằng chứng.
+Detecting lateral movement in PAM starts with expected access relationships and observed activity edges. An alert's value lies in pinpointing scope deviations, attributing identities, and explaining evidence boundaries.
 
-Kiểm kê tốt, quyền tối thiểu, cấp quyền theo nhu cầu, kiểm soát đường quản trị và vòng đời credential giúp giảm số đường có thể bị sử dụng. Telemetry có định danh ổn định, đối chiếu grant ba trạng thái và xác minh hậu thu hồi giúp đội vận hành nhận ra, điều tra và chặn những đường vẫn phát sinh.
+Strong inventory, least privilege, just-in-time grants, controlled admin paths, and credential lifecycle management shrink usable pathways. Telemetry with stable identifiers, three-state grant matching, and post-revocation verification enable operations teams to spot, investigate, and block paths that still emerge.

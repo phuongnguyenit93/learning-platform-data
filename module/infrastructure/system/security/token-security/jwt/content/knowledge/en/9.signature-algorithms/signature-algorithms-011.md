@@ -1,10 +1,10 @@
-# `alg=none` và chính sách từ chối token không được bảo vệ trong luồng xác thực
+# `alg=none` and the Policy to Reject Unprotected Tokens in Authentication Flows
 
-## 1. `alg=none` là gì?
+## 1. What Is `alg=none`?
 
-Trong JSON Web Signature (JWS), JOSE Header Parameter `alg` xác định thuật toán dùng để tạo và kiểm tra chữ ký. Giá trị **`none`** là một thuật toán JWS được tiêu chuẩn định nghĩa cho trường hợp **không có chữ ký số hoặc MAC**. JWS dùng `alg: "none"` được gọi là *Unsecured JWS*.
+In JSON Web Signature (JWS), the JOSE Header Parameter `alg` identifies the algorithm used to create and verify a signature. The value **`none`** is a standard-defined JWS algorithm indicating **no digital signature or MAC is present**. A JWS using `alg: "none"` is called an *Unsecured JWS*.
 
-Ví dụ header:
+Example header:
 
 ~~~json
 {
@@ -13,33 +13,33 @@ Ví dụ header:
 }
 ~~~
 
-Payload vẫn được Base64URL encode trong JWS Compact thông thường, nhưng phần signature là chuỗi rỗng:
+The payload is still Base64URL-encoded in standard JWS Compact format, while the signature segment is an empty string:
 
 ~~~text
 BASE64URL(protected-header).BASE64URL(payload).
 ~~~
 
-Ví dụ, một JWT không được bảo vệ có thể có dạng:
+For example, an unprotected JWT may look like:
 
 ~~~text
 eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhbGljZSIsImFkbWluIjp0cnVlfQ.
 ~~~
 
-Việc header và payload được Base64URL encode **không tạo ra chữ ký, không mã hóa nội dung và không ngăn người khác sửa đổi token**. Bất kỳ ai có thể tạo request đều có thể tự tạo header, payload và một phần signature rỗng theo cấu trúc này.
+Base64URL encoding the header and payload **creates no signature, does not encrypt contents, and does not prevent anyone from modifying the token**. Anyone capable of sending requests can construct a header, payload, and empty signature segment matching this structure.
 
-RFC 7519 cho phép biểu diễn Unsecured JWT trong các trường hợp mà JWT được bảo vệ bằng một cơ chế khác. Tuy nhiên, với JWT được dùng như credential để xác thực danh tính hoặc cấp quyền qua một ranh giới không tin cậy, ứng dụng cần cơ chế bảo vệ mật mã phù hợp và phải từ chối token `alg=none`.
+RFC 7519 permits representing an Unsecured JWT in scenarios where the JWT is protected by an alternative mechanism. However, when a JWT acts as a credential authenticating identity or granting authorization across an untrusted boundary, the application requires proper cryptographic protection and must reject `alg=none` tokens.
 
-## 2. Vì sao `alg=none` nguy hiểm trong luồng xác thực?
+## 2. Why Is `alg=none` Dangerous in Authentication Flows?
 
-JWT thường chứa các claim có ảnh hưởng trực tiếp tới danh tính và quyền:
+JWTs commonly carry claims that directly impact identity and authorization:
 
-- `sub`: chủ thể mà token đại diện.
-- `iss`: issuer được khai báo.
-- `aud`: đối tượng nhận dự kiến.
-- `exp`, `nbf`, `iat`: các mốc thời gian.
-- `scope`, `roles`, `groups` hoặc claim riêng của ứng dụng: quyền và ngữ cảnh truy cập.
+- `sub`: the subject represented by the token.
+- `iss`: the declared issuer.
+- `aud`: the intended audience.
+- `exp`, `nbf`, `iat`: timestamp bounds.
+- `scope`, `roles`, `groups`, or application-specific claims: permissions and access context.
 
-Nếu ứng dụng chấp nhận một JWT không có chữ ký, người gửi có thể tự tạo hoặc thay đổi các claim này. Ví dụ, kẻ tấn công có thể tạo payload:
+If an application accepts an unsigned JWT, the sender can fabricate or alter these claims. For example, an attacker can craft a payload:
 
 ~~~json
 {
@@ -52,29 +52,29 @@ Nếu ứng dụng chấp nhận một JWT không có chữ ký, người gửi 
 }
 ~~~
 
-Khi không có chữ ký được xác minh, các giá trị trên chỉ là lời khai của người gửi. Kẻ tấn công có thể đổi `sub`, thêm quyền quản trị, kéo dài `exp` hoặc đặt `iss` và `aud` theo ý muốn. Kiểm tra cú pháp JSON hay decode được payload không chứng minh bất kỳ claim nào là thật.
+Without a verified signature, these values are merely assertions from the sender. An attacker can swap `sub`, add administrative roles, extend `exp`, or set `iss` and `aud` arbitrarily. Checking JSON syntax or decoding the payload proves none of the claims are authentic.
 
-### Những thuộc tính bảo mật bị mất
+### Lost Security Properties
 
-| Thuộc tính | Khi JWS dùng chữ ký hợp lệ | Khi JWS dùng `alg=none` |
+| Property | When JWS Uses a Valid Signature | When JWS Uses `alg=none` |
 | --- | --- | --- |
-| Toàn vẹn (integrity) | Có thể phát hiện nội dung bị sửa sau khi ký | Không có bảo vệ chữ ký/MAC; nội dung có thể bị sửa |
-| Xác thực nguồn (authenticity) | Có thể liên kết chữ ký với khóa/issuer tin cậy | Không chứng minh ai đã tạo token |
-| Chống giả mạo claim | Dựa vào chữ ký và chính sách khóa/issuer | Người gửi có thể tự khai claim |
-| Tính bí mật | JWS không cung cấp mã hóa; cần cơ chế riêng nếu cần | Cũng không có mã hóa; payload có thể đọc được |
+| Integrity | Post-signing modifications can be detected | No signature/MAC protection; contents can be altered |
+| Source authenticity | Signature can be tied to a trusted key/issuer | No proof of who created the token |
+| Claim anti-forgery | Relies on signature and key/issuer policy | Sender can self-assert claims |
+| Confidentiality | JWS provides no encryption; separate mechanism required if needed | Also no encryption; payload is readable |
 
-Ngay cả khi ứng dụng kiểm tra `iss`, `aud`, `exp` hoặc `roles`, các kiểm tra đó không khôi phục được tính toàn vẹn đã mất. Kẻ tấn công có thể tự tạo lại những claim phù hợp với điều kiện kiểm tra.
+Even if the application checks `iss`, `aud`, `exp`, or `roles`, those checks cannot restore missing integrity. An attacker can simply craft claims matching all validation conditions.
 
-## 3. Ví dụ tấn công bằng Unsecured JWT
+## 3. Attack Example Using an Unsecured JWT
 
-Giả sử một API chấp nhận access token và có logic:
+Suppose an API accepts access tokens with the following logic:
 
-1. Parse JWT.
-2. Đọc `alg` từ header.
-3. Nếu `alg=none`, bỏ qua bước xác minh chữ ký.
-4. Đọc claim `sub` và `roles` để tạo danh tính và quyền.
+1. Parse the JWT.
+2. Read `alg` from the header.
+3. If `alg=none`, skip signature verification.
+4. Read `sub` and `roles` claims to build identity and permissions.
 
-Kẻ tấn công không cần khóa bí mật hay khóa riêng của issuer. Họ có thể tự tạo:
+An attacker needs neither a secret key nor the issuer's private key. They can construct:
 
 ~~~json
 {
@@ -92,50 +92,50 @@ Kẻ tấn công không cần khóa bí mật hay khóa riêng của issuer. H�
 }
 ~~~
 
-Sau đó ghép ba phần Compact với phần cuối rỗng. Nếu API chấp nhận token, nó có thể tạo authenticated context cho chủ thể và quyền do kẻ tấn công tự khai.
+They then join the three Compact segments with an empty trailing segment. If the API accepts the token, it establishes an authenticated context for the subject and roles self-declared by the attacker.
 
-### Luồng tấn công
+### Attack Flow
 
 ~~~mermaid
 flowchart TD
-    A["Kẻ tấn công tạo header alg=none"] --> B["Tự tạo payload với sub/roles/aud/exp"]
-    B --> C["Tạo JWS có signature rỗng"]
-    C --> D["Gửi token tới API"]
-    D --> E["API bỏ qua xác minh chữ ký"]
-    E --> F["API tin claims do người gửi tự khai"]
-    F --> G["Truy cập trái phép"]
+    A["Attacker crafts alg=none header"] --> B["Crafts payload with sub/roles/aud/exp"]
+    B --> C["Creates JWS with empty signature"]
+    C --> D["Sends token to API"]
+    D --> E["API skips signature verification"]
+    E --> F["API trusts sender-declared claims"]
+    F --> G["Unauthorized access"]
 ~~~
 
-Vấn đề nằm ở chính sách chấp nhận token: một luồng xác thực đã dùng dữ liệu không được xác minh làm căn cứ xác lập danh tính và quyền.
+The flaw lies in token acceptance policy: an authentication flow relied on unverified data to establish identity and permissions.
 
-## 4. `none` là lựa chọn được tiêu chuẩn định nghĩa, không phải chữ ký yếu
+## 4. `none` Is a Standard-Defined Option, Not a Weak Signature
 
-Không nên hiểu `none` là một thuật toán chữ ký có độ mạnh thấp. Nó biểu thị rằng JWS **không được ký và không có MAC**. Vì vậy, không có phép toán mật mã nào để xác minh chữ ký của token.
+`none` must not be viewed as a low-strength signature algorithm. It denotes that the JWS **has no signature and no MAC**. Consequently, there is no cryptographic operation to verify the token's signature.
 
-Một số điểm cần phân biệt:
+Key distinctions to maintain:
 
-- `alg: "none"`: Unsecured JWS, signature rỗng.
-- Thiếu `alg`: header không đáp ứng yêu cầu của JWS; không được tự suy ra `none`.
-- `alg: ""`, `alg: null` hoặc `alg` sai kiểu: header không hợp lệ.
-- `alg` chứa giá trị không nằm trong allowlist: thuật toán không được hỗ trợ/cho phép và phải bị từ chối.
-- Signature rỗng khi chính sách yêu cầu JWS có chữ ký: token không đáp ứng chính sách, kể cả khi header khai một thuật toán khác.
+- `alg: "none"`: Unsecured JWS, empty signature.
+- Missing `alg`: header fails JWS requirements; never implicitly infer `none`.
+- `alg: ""`, `alg: null`, or wrong type for `alg`: invalid header.
+- `alg` containing a value outside the allowlist: unsupported/disallowed algorithm that must be rejected.
+- Empty signature when policy requires a signed JWS: token violates policy even if the header declares another algorithm.
 
-Tên thuật toán là giá trị phân biệt chữ hoa/chữ thường. Không tự chuyển đổi `None`, `NONE` hoặc biến thể khác thành `none`; các giá trị không được định nghĩa/cho phép phải bị từ chối như thuật toán không hỗ trợ.
+Algorithm names are case-sensitive. Never normalize `None`, `NONE`, or variants into `none`; undefined/unpermitted values must be rejected as unsupported algorithms.
 
-### `none` chỉ áp dụng cho JWS
+### `none` Applies Only to JWS
 
-`none` là định danh thuật toán trong JWS. Không dùng nó như giá trị `alg` hợp lệ của JWE. JWE có hai lựa chọn riêng:
+`none` is an algorithm identifier in JWS. Never treat it as a valid JWE `alg` value. JWE has two distinct choices:
 
-- `alg`: thuật toán quản lý hoặc thỏa thuận khóa.
-- `enc`: thuật toán mã hóa nội dung.
+- `alg`: key management or key agreement algorithm.
+- `enc`: content encryption algorithm.
 
-Nếu endpoint chỉ chấp nhận JWE mà nhận một JWS `alg=none`, phải từ chối do sai định dạng/profile. Không cố gắng diễn giải token theo một loại JOSE khác để tìm cách chấp nhận.
+If an endpoint expects JWE and receives a JWS with `alg=none`, reject it for wrong format/profile. Never attempt to re-interpret a token as another JOSE type just to accept it.
 
-## 5. Chính sách bắt buộc: allowlist thuật toán độc lập
+## 5. Mandatory Policy: Independent Algorithm Allowlist
 
-Bên xác minh phải xác định trước những thuật toán mà endpoint chấp nhận. Không để header của token tự quyết định thuật toán được phép.
+The verifier must predefine which algorithms an endpoint accepts. Never let the token's header dictate permitted algorithms.
 
-Ví dụ một profile access token:
+Example access token profile:
 
 ~~~yaml
 accessTokenVerification:
@@ -147,64 +147,64 @@ accessTokenVerification:
   expectedAudience: "payments-api"
 ~~~
 
-Đây là cấu hình khái niệm, không phải schema bắt buộc của một thư viện. Trong ví dụ này:
+This is a conceptual configuration, not a mandated schema of a specific library. In this example:
 
-- Chỉ `PS256` được phép.
-- `none` nằm ngoài allowlist và bị từ chối.
-- Thuật toán được cấu hình tại phía xác minh, độc lập với token.
-- Khóa xác minh phải lấy từ nguồn tin cậy và được ràng buộc với issuer.
+- Only `PS256` is permitted.
+- `none` is outside the allowlist and rejected.
+- The algorithm is configured on the verifier side, independent of the token.
+- Verification keys must come from a trusted source and be bound to the issuer.
 
-Một hệ thống có thể cho phép nhiều thuật toán đã được đánh giá, nhưng mỗi khóa cần được ràng buộc với đúng thuật toán và mục đích sử dụng. Không sử dụng cùng một khóa với nhiều thuật toán theo cách làm phát sinh algorithm confusion.
+A system may permit multiple vetted algorithms, yet each key must remain bound to its exact algorithm and intended use. Never use one key across multiple algorithms in ways that invite algorithm confusion.
 
-### Không fallback sang `none`
+### No Fallback to `none`
 
-Không được:
+Never:
 
-- Thử xác minh bằng thuật toán được cấu hình, thất bại rồi chuyển sang `none`.
-- Bỏ qua chữ ký khi không tìm thấy `kid` hoặc không tải được JWKS.
-- Chấp nhận signature rỗng để tránh lỗi tương thích.
-- Chọn thuật toán theo header mà không đối chiếu allowlist.
-- Dùng chế độ decode-only của thư viện như thể đó là xác minh token.
+- Try verifying with the configured algorithm, fail, and fall back to `none`.
+- Skip signature verification when `kid` is not found or JWKS cannot be fetched.
+- Accept an empty signature to avoid compatibility errors.
+- Select an algorithm from the header without checking an allowlist.
+- Use a library's decode-only mode as if it were token verification.
 
-Nếu không thể xác minh bằng thuật toán và khóa đã được cấu hình, token phải bị từ chối.
+If a token cannot be verified with a configured algorithm and key, it must be rejected.
 
-## 6. Quy trình từ chối Unsecured JWT trong authentication flow
+## 6. Workflow for Rejecting Unsecured JWTs in Authentication Flows
 
-Một endpoint xác thực access token nên áp dụng quy trình:
+An endpoint authenticating access tokens should follow this pipeline:
 
-1. Chọn profile và issuer từ cấu hình tin cậy của endpoint.
-2. Giới hạn kích thước token và parse đúng loại serialization.
-3. Parse protected header nghiêm ngặt; từ chối JSON sai định dạng hoặc tham số trùng lặp.
-4. Yêu cầu `alg` là string và thuộc allowlist.
-5. Từ chối rõ ràng `alg=none` và mọi trường hợp signature rỗng khi profile yêu cầu chữ ký.
-6. Chọn khóa xác minh từ JWKS/trust store đã cấu hình; kiểm tra `kid`, loại khóa, thuật toán và mục đích.
-7. Xác minh chữ ký JWS bằng đúng thuật toán đã cho phép.
-8. Chỉ sau khi chữ ký hợp lệ mới tin claim và kiểm tra `iss`, `aud`, `exp`, `nbf`, `typ` cùng quy tắc quyền.
-9. Chỉ tạo authenticated context hoặc cấp quyền nếu tất cả điều kiện đều đạt.
+1. Select profile and issuer from trusted endpoint configuration.
+2. Enforce token size limits and parse the exact serialization type.
+3. Strictly parse the protected header; reject malformed JSON or duplicate parameters.
+4. Require `alg` to be a string and belong to the allowlist.
+5. Explicitly reject `alg=none` and all empty-signature cases when the profile requires a signature.
+6. Select the verification key from the configured JWKS/trust store; verify `kid`, key type, algorithm, and purpose.
+7. Verify the JWS signature using the exact permitted algorithm.
+8. Only after signature verification succeeds should claims be trusted and `iss`, `aud`, `exp`, `nbf`, `typ`, and authorization rules checked.
+9. Establish an authenticated context or grant permissions only if all conditions pass.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWT từ request"] --> B["Chọn profile tin cậy"]
-    B --> C["Parse JWS header nghiêm ngặt"]
-    C --> D{"alg là string hợp lệ?"}
-    D -- Không --> X["Từ chối"]
-    D -- Có --> E{"alg=none?"}
-    E -- Có --> X
-    E -- Không --> F{"alg thuộc allowlist?"}
-    F -- Không --> X
-    F -- Có --> G{"Signature có mặt và đúng cấu trúc?"}
-    G -- Không --> X
-    G -- Có --> H["Chọn khóa tin cậy theo policy"]
-    H --> I["Xác minh chữ ký"]
-    I --> J{"Chữ ký hợp lệ?"}
-    J -- Không --> X
-    J -- Có --> K["Kiểm tra issuer, audience, thời gian và claims"]
-    K --> L{"Claims hợp lệ?"}
-    L -- Không --> X
-    L -- Có --> M["Tạo authenticated context"]
+    A["Receive JWT from request"] --> B["Select trusted profile"]
+    B --> C["Strictly parse JWS header"]
+    C --> D{"Is alg a valid string?"}
+    D -- No --> X["Reject"]
+    D -- Yes --> E{"alg=none?"}
+    E -- Yes --> X
+    E -- No --> F{"alg in allowlist?"}
+    F -- No --> X
+    F -- Yes --> G{"Signature present and well-formed?"}
+    G -- No --> X
+    G -- Yes --> H["Select trusted key per policy"]
+    H --> I["Verify signature"]
+    I --> J{"Signature valid?"}
+    J -- No --> X
+    J -- Yes --> K["Validate issuer, audience, time, and claims"]
+    K --> L{"Claims valid?"}
+    L -- No --> X
+    L -- Yes --> M["Create authenticated context"]
 ~~~
 
-### Mã giả độc lập nền tảng
+### Platform-Independent Pseudocode
 
 ~~~text
 function authenticateAccessToken(token, endpoint):
@@ -239,116 +239,116 @@ function authenticateAccessToken(token, endpoint):
     return authenticatedContext(claims)
 ~~~
 
-Đây là mã giả mô tả chính sách. Tên hàm và cấu trúc lỗi tùy thư viện; điều kiện cốt lõi là không cấp danh tính hoặc quyền trước khi xác minh chữ ký và claims thành công.
+This pseudocode illustrates policy. Function names and error structures vary by library; the core requirement is never granting identity or permissions until signature and claims verification both succeed.
 
-## 7. Kiểm tra chữ ký rỗng và cách parse Compact Serialization
+## 7. Validating Empty Signatures and Parsing Compact Serialization
 
-JWS Compact luôn có ba segment được ngăn cách bởi hai dấu chấm. Với Unsecured JWS, segment signature là chuỗi rỗng, vì vậy token kết thúc bằng dấu chấm:
+JWS Compact always has three segments separated by two dots. With Unsecured JWS, the signature segment is empty, so the token ends with a trailing dot:
 
 ~~~text
 protected.payload.
 ~~~
 
-Parser cần phân biệt:
+The parser must distinguish:
 
-- Token có đúng ba segment, nhưng signature rỗng.
-- Token chỉ có hai segment do bị cắt cụt hoặc parser làm mất segment cuối.
-- Token có nhiều dấu chấm hoặc segment sai cấu trúc.
-- Token có signature không rỗng nhưng không hợp lệ theo thuật toán.
+- A token with exactly three segments, yet an empty signature.
+- A token with only two segments due to truncation or a parser dropping the final segment.
+- A token with extra dots or malformed segments.
+- A token with a non-empty signature that is invalid for the algorithm.
 
-Với profile yêu cầu JWS có chữ ký, các trường hợp trên đều không được chấp nhận nếu không thể xác minh một chữ ký hợp lệ. Không tự động bỏ qua segment rỗng cuối hoặc biến token hai segment thành một JWS hợp lệ.
+For profiles requiring signed JWS, all of the above are unacceptable when a valid signature cannot be verified. Never silently ignore an empty trailing segment or coerce a two-segment token into a valid JWS.
 
-Trong JWS JSON Serialization, Unsecured JWS được biểu diễn với trường `signature` là chuỗi rỗng. Profile xác thực thông thường cũng phải từ chối trường hợp này.
+In JWS JSON Serialization, an Unsecured JWS is represented with an empty string in the `signature` field. Standard authentication profiles must reject that case as well.
 
-## 8. Khi nào Unsecured JWT có thể được dùng?
+## 8. When Can an Unsecured JWT Be Used?
 
-RFC 7519 định nghĩa Unsecured JWT, nhưng việc tồn tại trong tiêu chuẩn không có nghĩa mọi ứng dụng nên chấp nhận nó. Chỉ xem xét trường hợp này khi:
+RFC 7519 defines Unsecured JWTs, yet existing in the specification does not mean every application should accept them. Consider them only when:
 
-- Giao thức có một cơ chế bảo vệ độc lập được đặc tả rõ ràng.
-- Cơ chế ngoài token cung cấp đầy đủ tính toàn vẹn và xác thực nguồn phù hợp với rủi ro.
-- Token không được chấp nhận như bearer credential độc lập trong một ranh giới không tin cậy.
-- Bên nhận xác minh cơ chế bảo vệ ngoài token trước khi tin payload.
-- Profile, endpoint, loại token và đối tượng nhận được tách biệt rõ khỏi luồng JWT đã ký.
+- The protocol specifies an independent, clearly defined protection mechanism.
+- The external mechanism provides full integrity and source authenticity commensurate with the risk.
+- The token is never accepted as a standalone bearer credential across an untrusted boundary.
+- The recipient verifies the external protection mechanism before trusting the payload.
+- Profile, endpoint, token type, and target audience are cleanly isolated from signed JWT flows.
 
-Ví dụ có thể là dữ liệu JWT được đóng gói trong một kênh hoặc container đã xác thực và ràng buộc mật mã bởi giao thức khác. Khi đó, chính container/giao thức ngoài phải cung cấp các thuộc tính bảo mật cần thiết; không được giả định rằng `alg=none` tự cung cấp chúng.
+An example might be JWT data encapsulated inside a channel or container cryptographically authenticated and bound by another protocol. In that case, the outer container/protocol must deliver the required security properties; never assume `alg=none` supplies them itself.
 
-### Những lý do không đủ để chấp nhận `none`
+### Insufficient Reasons to Accept `none`
 
-- Token chỉ được gửi qua HTTPS: TLS bảo vệ một kết nối, không tự tạo chữ ký gắn với token khi token được lưu, chuyển tiếp hoặc dùng ở nhiều dịch vụ.
-- Token được tạo bởi frontend đáng tin: mã chạy phía client có thể bị kiểm soát bởi người dùng hoặc môi trường của họ.
-- Token có `iss` đúng: issuer là claim trong payload chưa được xác minh.
-- Token có `exp` chưa hết hạn: người gửi có thể tự đặt `exp`.
-- Token có `typ` là access token: `typ` cũng là header do bên gửi cung cấp.
-- Token được mã hóa Base64URL: encoding không phải mã hóa hay xác thực.
+- The token is sent over HTTPS: TLS protects one transport hop, not the token itself when stored, forwarded, or consumed across multiple services.
+- The token was created by a trusted frontend: client-side code can be controlled by users or their environment.
+- The token has a matching `iss`: issuer is merely an unverified payload claim.
+- The token has an unexpired `exp`: senders can set `exp` themselves.
+- The token has `typ` set to access token: `typ` is also a sender-supplied header.
+- The token is Base64URL-encoded: encoding is neither encryption nor authentication.
 
-Nếu hệ thống cần một token chỉ chứa dữ liệu không nhạy cảm, không dùng nó để xác thực hoặc cấp quyền. Nếu cần truyền claim có ý nghĩa bảo mật, hãy dùng cơ chế bảo vệ đã được profile xác định.
+If a system needs a token carrying only non-sensitive metadata, do not use it for authentication or authorization. If security-significant claims must be conveyed, use a protection mechanism defined by the profile.
 
-## 9. Phân tách profile để tránh nhầm lẫn token
+## 9. Separating Profiles to Prevent Token Confusion
 
-Nếu một hệ thống thật sự cần xử lý Unsecured JWT cho một mục đích đặc biệt, phải tách profile và luồng xử lý khỏi endpoint xác thực thông thường.
+If a system genuinely needs to process Unsecured JWTs for a specialized purpose, isolate its profile and processing path from regular authentication endpoints.
 
-Các ràng buộc nên có:
+Recommended constraints:
 
-1. Endpoint riêng, không dùng chung parser/chính sách chấp nhận với access token đã ký.
-2. Loại token và audience riêng; không cho token không ký được dùng tại API cần xác thực.
-3. Kiểm tra cơ chế bảo vệ ngoài token trước khi diễn giải payload.
-4. Không tạo authenticated principal chỉ dựa trên claim của Unsecured JWT.
-5. Không cho phép token không ký đi vào luồng refresh, session, delegation hoặc authorization.
-6. Không cho phép token không ký thay thế token đã ký trong quá trình fallback.
-7. Có test chứng minh token từ profile đặc biệt không thể được chấp nhận bởi endpoint xác thực thông thường.
+1. Dedicated endpoint, sharing neither parser nor acceptance policy with signed access tokens.
+2. Separate token type and audience; never allow unsigned tokens at endpoints requiring authentication.
+3. Verify the external protection mechanism before interpreting the payload.
+4. Never construct an authenticated principal solely from claims in an Unsecured JWT.
+5. Never allow unsigned tokens into refresh, session, delegation, or authorization flows.
+6. Never allow unsigned tokens to substitute for signed tokens during fallback.
+7. Maintain tests proving tokens from the special profile are rejected by regular authentication endpoints.
 
-Một hệ thống không có yêu cầu và đặc tả cụ thể cho trường hợp này nên cấm `none` ở mọi luồng JWT dùng để xác thực hoặc cấp quyền.
+Any system without an explicit requirement and specification for this case should ban `none` across all JWT flows used for authentication or authorization.
 
-## 10. Những lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Cho phép `alg=none` trong access token | Người gửi tự tạo claim và quyền | Từ chối Unsecured JWS trong authentication flow |
-| Tin claim sau khi chỉ decode JWT | Payload giả được dùng làm danh tính | Chỉ đọc claim như dữ liệu tin cậy sau khi xác minh chữ ký |
-| Cho phép thư viện tự chọn thuật toán theo header | Token điều khiển thuật toán xác minh | Cấu hình allowlist ở phía xác minh |
-| Fallback sang none khi chữ ký lỗi | Kẻ tấn công có thể bỏ qua cơ chế chữ ký | Fail closed; lỗi xác minh luôn dẫn tới từ chối |
-| Bỏ qua signature rỗng hoặc segment cuối | Unsecured JWS bị xem như token hợp lệ | Kiểm tra cấu trúc và yêu cầu chữ ký không rỗng |
-| Chỉ kiểm tra `iss`, `aud`, `exp` của token không ký | Attacker tự khai mọi claim | Xác minh chữ ký trước rồi mới kiểm tra claims |
-| Cho rằng HTTPS thay thế chữ ký token | Token có thể bị sửa khi lưu/chuyển tiếp hoặc ngoài kênh TLS | Dùng chữ ký hoặc cơ chế bảo vệ ngoài token được đặc tả |
-| Dùng cùng một endpoint cho token đã ký và không ký | Confusion giữa các profile và quyền | Tách endpoint/profile, audience và loại token |
-| Coi `none` là thuật toán JWE | Nhầm ngữ nghĩa JWS và JWE | Chỉ áp dụng `none` cho Unsecured JWS; JWE có alg/enc riêng |
+| Permitting `alg=none` in access tokens | Senders fabricate claims and permissions | Reject Unsecured JWS in authentication flows |
+| Trusting claims after merely decoding the JWT | Forged payloads become identity | Read claims as trusted data only after signature verification |
+| Letting a library pick algorithms from headers | Tokens control verification algorithm | Configure a verifier-side allowlist |
+| Falling back to `none` on signature error | Attackers can bypass signature checks | Fail closed; verification errors always reject |
+| Ignoring empty signatures or trailing segments | Unsecured JWS treated as valid | Validate structure and require non-empty signatures |
+| Checking only `iss`, `aud`, `exp` on unsigned tokens | Attackers self-assert every claim | Verify signature first, then validate claims |
+| Assuming HTTPS replaces token signatures | Tokens can be altered in storage/forwarding or outside TLS | Use signatures or a specified external protection mechanism |
+| Sharing one endpoint for signed and unsigned tokens | Confusion across profiles and privileges | Segregate endpoints/profiles, audiences, and token types |
+| Treating `none` as a JWE algorithm | Confusing JWS and JWE semantics | Apply `none` only to Unsecured JWS; JWE has its own alg/enc |
 
-## 11. Bộ ca kiểm thử cho chính sách từ chối `alg=none`
+## 11. Test Suite for the `alg=none` Rejection Policy
 
-Giả sử API chỉ chấp nhận access token JWS Compact, thuật toán cho phép là PS256 và khóa ký phải thuộc issuer đã cấu hình.
+Suppose an API accepts only JWS Compact access tokens, permitting only PS256 with keys belonging to the configured issuer.
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| JWS PS256 có chữ ký hợp lệ, issuer/audience/thời hạn đúng | **Chấp nhận** |
-| JWS có `alg: "none"` và signature rỗng | **Từ chối** |
-| JWS có `alg: "none"` nhưng signature không rỗng | **Từ chối** vì thuật toán ngoài allowlist/cấu trúc không phù hợp |
-| Header thiếu alg | **Từ chối** |
-| alg là null, number, object hoặc string rỗng | **Từ chối** |
-| alg là `NONE` hoặc `None` | **Từ chối** vì không phải giá trị thuật toán được cho phép |
-| alg là HS256 hoặc RS256 khi profile chỉ cho PS256 | **Từ chối** |
-| alg là PS256 nhưng signature rỗng | **Từ chối** |
-| Token chỉ có hai segment | **Từ chối** vì không đúng cấu trúc JWS Compact |
-| Token có segment thừa hoặc dấu phân cách sai | **Từ chối** |
-| Chữ ký PS256 sai hoặc được xác minh bằng khóa không tin cậy | **Từ chối** |
-| Chữ ký hợp lệ nhưng sai issuer/audience hoặc hết hạn | **Từ chối** |
-| Token không ký được gửi tới endpoint profile đặc biệt | **Từ chối** tại endpoint xác thực thông thường |
-| Unsecured JWT được bảo vệ ngoài token theo một profile chuyên biệt | Chỉ xử lý tại endpoint riêng sau khi xác minh cơ chế bảo vệ ngoài; không cấp quyền theo claim đơn lẻ |
+| PS256 JWS with valid signature, matching issuer/audience/timestamps | **Accept** |
+| JWS with `alg: "none"` and empty signature | **Reject** |
+| JWS with `alg: "none"` yet non-empty signature | **Reject** due to out-of-allowlist algorithm / malformed structure |
+| Header missing `alg` | **Reject** |
+| `alg` is null, number, object, or empty string | **Reject** |
+| `alg` is `NONE` or `None` | **Reject** as not a permitted algorithm value |
+| `alg` is HS256 or RS256 when profile allows only PS256 | **Reject** |
+| `alg` is PS256 yet signature is empty | **Reject** |
+| Token has only two segments | **Reject** for invalid JWS Compact structure |
+| Token has extra segments or malformed delimiters | **Reject** |
+| Invalid PS256 signature or verified with untrusted key | **Reject** |
+| Valid signature yet wrong issuer/audience or expired | **Reject** |
+| Unsigned token sent to a regular endpoint from a special profile | **Reject** at regular authentication endpoint |
+| Unsecured JWT protected externally per a dedicated profile | Process only at dedicated endpoint after verifying external protection; never grant access by claim alone |
 
-Nên có kiểm thử hồi quy để bảo đảm thay đổi cấu hình thư viện hoặc nâng cấp phiên bản không vô tình bật lại khả năng chấp nhận `none`.
+Include regression tests ensuring library config changes or version upgrades never accidentally re-enable accepting `none`.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `alg=none` là Unsecured JWS: không có chữ ký hoặc MAC; signature segment rỗng.
-- Base64URL chỉ là encoding, không cung cấp tính toàn vẹn, xác thực nguồn hay tính bí mật.
-- Không chấp nhận Unsecured JWT làm bearer credential trong luồng xác thực hoặc cấp quyền thông thường.
-- Bên xác minh phải cấu hình allowlist thuật toán độc lập; không để token tự chọn thuật toán.
-- Không fallback sang `none` khi chữ ký lỗi, thiếu khóa hoặc không tải được JWKS.
-- Chỉ tin claim sau khi chữ ký được xác minh bằng khóa thuộc nguồn tin cậy và sau khi kiểm tra issuer, audience, thời gian, loại token.
-- Trường hợp dùng Unsecured JWT chỉ có thể được cân nhắc khi một giao thức riêng cung cấp cơ chế bảo vệ ngoài token và endpoint được tách biệt rõ.
+- `alg=none` denotes Unsecured JWS: no signature or MAC; empty signature segment.
+- Base64URL is purely an encoding and provides no integrity, source authenticity, or confidentiality.
+- Never accept Unsecured JWTs as bearer credentials in standard authentication or authorization flows.
+- Verifiers must configure an independent algorithm allowlist; never let tokens pick the algorithm.
+- Never fall back to `none` on signature failure, missing keys, or JWKS fetch errors.
+- Trust claims only after verifying the signature with a key from a trusted source and validating issuer, audience, timestamps, and token type.
+- Using Unsecured JWTs may be considered only when a dedicated protocol supplies external protection and endpoints are strictly isolated.
 
-### Tài liệu chuẩn tham khảo
+### Reference Standards
 
-- [RFC 7515 — JSON Web Signature (JWS), mục 3.6 và Appendix A.5](https://www.rfc-editor.org/rfc/rfc7515): Unsecured JWS và ví dụ thuật toán none.
-- [RFC 7519 — JSON Web Token (JWT), mục 6](https://www.rfc-editor.org/rfc/rfc7519): Unsecured JWT và điều kiện sử dụng.
-- [RFC 8725 — JSON Web Token Best Current Practices, mục 3.2](https://www.rfc-editor.org/rfc/rfc8725): yêu cầu ứng dụng chỉ định thuật toán được phép và tránh phụ thuộc vào lựa chọn từ token.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): registry thuật toán JOSE và định danh thuật toán.
+- [RFC 7515 — JSON Web Signature (JWS), Section 3.6 and Appendix A.5](https://www.rfc-editor.org/rfc/rfc7515): Unsecured JWS and `none` algorithm example.
+- [RFC 7519 — JSON Web Token (JWT), Section 6](https://www.rfc-editor.org/rfc/rfc7519): Unsecured JWTs and usage conditions.
+- [RFC 8725 — JSON Web Token Best Current Practices, Section 3.2](https://www.rfc-editor.org/rfc/rfc8725): requiring applications to specify permitted algorithms and avoid trusting token-supplied choices.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithm registry and identifiers.

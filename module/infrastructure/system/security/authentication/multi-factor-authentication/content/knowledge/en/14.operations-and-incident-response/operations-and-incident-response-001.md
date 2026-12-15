@@ -1,348 +1,348 @@
-# Chỉ số đăng ký, thành công, thất bại và khôi phục MFA
+# MFA Enrollment, Success, Failure, and Recovery Metrics
 
-**Vận hành xác thực đa yếu tố (Multi-Factor Authentication – MFA)** không chỉ là bật tính năng và kiểm tra người dùng có đăng nhập được hay không. Một hệ thống MFA tốt phải trả lời được bốn câu hỏi:
+**Operating Multi-Factor Authentication (MFA)** is not merely turning on a feature and checking whether users can sign in. A solid MFA system must answer four questions:
 
-1. **Đăng ký:** Bao nhiêu tài khoản thuộc diện áp dụng đã có authenticator phù hợp và có thể sử dụng?
-2. **Thành công:** Bao nhiêu giao dịch thật sự hoàn tất MFA và được cấp kết quả xác thực đúng chính sách?
-3. **Thất bại:** Người dùng gặp lỗi gì, hệ thống bị tấn công thế nào, có đường nào bỏ qua MFA hay không?
-4. **Khôi phục:** Khi mất phương tiện xác thực, người dùng có lấy lại quyền truy cập an toàn mà không tạo lối đi cho kẻ mạo danh không?
+1. **Enrollment:** How many in-scope accounts have an appropriate, usable authenticator?
+2. **Success:** How many transactions actually complete MFA and receive an authentication outcome compliant with policy?
+3. **Failure:** What errors do users encounter, how is the system being attacked, and are there any paths bypassing MFA?
+4. **Recovery:** When an authentication factor is lost, can users regain access safely without creating an avenue for impersonation?
 
-Các câu hỏi liên quan nhưng **không thể gộp thành một “tỷ lệ MFA thành công”**. Ví dụ, số lượt mã OTP đúng không cho biết có bao nhiêu **phiên đăng nhập** thành công; số authenticator đã đăng ký không cho biết có bao nhiêu **tài khoản** được bảo vệ; số lượt khôi phục thành công không chứng minh quy trình recovery an toàn.
+These questions are related, yet **they cannot be collapsed into a single "MFA success rate."** For example, the count of valid OTP codes does not tell you how many **login sessions** succeeded; the count of registered authenticators does not tell you how many **accounts** are protected; and the count of successful recoveries does not prove the recovery workflow is secure.
 
-Bài thuộc chương **Vận hành và ứng phó sự cố** của mô-đun bảo mật **xác thực đa yếu tố**. Kiến thức áp dụng chung cho IdP, ứng dụng, dịch vụ và tổ chức, **không phụ thuộc ngôn ngữ lập trình hoặc nhà cung cấp MFA**.
+This lesson belongs to the **Operations and Incident Response** chapter of the **Multi-Factor Authentication** security module. The knowledge applies broadly across IdPs, applications, services, and organizations, **independent of programming language or MFA vendor**.
 
-Mục tiêu là biết xây **từ điển chỉ số**, thu thập các sự kiện có ý nghĩa, chọn mẫu số đúng, tách lỗi kỹ thuật khỏi dấu hiệu tấn công, thiết lập cảnh báo và điều tra sự cố mà **không làm lộ bí mật xác thực**.
+The goal is to build a **metrics dictionary**, collect meaningful events, select the right denominators, separate technical errors from attack indicators, configure alerts, and investigate incidents **without exposing authentication secrets**.
 
-## 1. Đo cái gì: mức bao phủ, luồng xác thực và mức an toàn
+## 1. What to Measure: Coverage, Authentication Flow, and Security Posture
 
-Bốn nhóm chỉ số phục vụ những quyết định khác nhau:
+Four metric groups serve different decisions:
 
-| Nhóm | Câu hỏi quản trị | Chỉ số tiêu biểu |
+| Group | Governance Question | Representative Metrics |
 | --- | --- | --- |
-| **Bao phủ/đăng ký** | Ai đáng lẽ phải dùng MFA và ai đã có phương thức hợp lệ? | Enrollment coverage, phương thức được phép, backup coverage, activation rate. |
-| **Sử dụng/xác thực** | Giao dịch yêu cầu MFA có kết thúc đúng chính sách không? | Transaction success rate, challenge acceptance rate, abandon/timeout rate, p95 latency. |
-| **Lỗi và tấn công** | Những thất bại nào là lỗi người dùng, lỗi hệ thống hay dấu hiệu xâm nhập? | Invalid proof, replay, push fatigue, policy denial, verifier errors, bypass attempts. |
-| **Khôi phục và sự cố** | Recovery có đủ an toàn, khả dụng và được xử lý khi có gian lận không? | Recovery completion, contested recovery, time to resolve, unauthorized authenticator activation. |
+| **Coverage / Enrollment** | Who is supposed to use MFA, and who already has a valid method? | Enrollment coverage, permitted methods, backup coverage, activation rate. |
+| **Usage / Authentication** | Do transactions requiring MFA finish according to policy? | Transaction success rate, challenge acceptance rate, abandon/timeout rate, p95 latency. |
+| **Errors and Attacks** | Which failures are user mistakes, system errors, or intrusion indicators? | Invalid proof, replay, push fatigue, policy denial, verifier errors, bypass attempts. |
+| **Recovery and Incidents** | Is recovery sufficiently secure, available, and handled when fraud occurs? | Recovery completion, contested recovery, time to resolve, unauthorized authenticator activation. |
 
-**Không tối ưu một chỉ số bằng cách làm xấu chỉ số khác.** Ví dụ:
+**Do not optimize one metric by degrading another.** For example:
 
-- Để tăng tỷ lệ đăng nhập, cho phép bỏ MFA khi push không đến sẽ tạo **đường đi vòng**.
-- Để giảm thất bại, mở rộng vô hạn cửa sổ TOTP/HOTP sẽ làm tăng nguy cơ đoán mã.
-- Để tăng “khôi phục thành công”, cho phép reset MFA chỉ bằng một email dễ bị chiếm sẽ làm giảm bảo mật.
-- Để giảm số sự kiện bị từ chối, không ghi nhận các yêu cầu bị chặn sẽ làm báo cáo **mất khả năng phát hiện tấn công**.
+- Allowing MFA bypass when push notifications fail to arrive in order to raise login rates creates a **bypass path**.
+- Infinitely widening TOTP/HOTP acceptance windows to reduce failures increases code-guessing risk.
+- Allowing MFA resets via an easily compromised email to increase "successful recoveries" weakens security.
+- Suppressing blocked requests from logs to reduce rejection counts blinds reporting to **attack detection**.
 
-Chất lượng vận hành là sự cân bằng giữa **độ bao phủ, hiệu quả xác thực, khả năng phục hồi, chống lạm dụng và trải nghiệm của người dùng hợp lệ**.
+Operational quality is a balance among **coverage, authentication effectiveness, resilience, abuse resistance, and legitimate user experience**.
 
-## 2. Chọn đúng đơn vị đo: tài khoản, credential, challenge hay phiên?
+## 2. Choosing the Right Unit of Measurement: Account, Credential, Challenge, or Session?
 
-Một tài khoản có thể có nhiều authenticator; một lần đăng nhập có thể tạo nhiều challenge; một challenge có thể được thử nhiều lần; một lần hoàn tất MFA có thể chưa dẫn đến phiên ứng dụng.
+One account may have multiple authenticators; one sign-in may generate multiple challenges; one challenge may receive multiple attempts; one MFA completion might not yet establish an application session.
 
-| Đơn vị | Định nghĩa | Không được dùng thay cho |
+| Unit | Definition | Must Not Substitute For |
 | --- | --- | --- |
-| **Account** | Tài khoản người dùng thuộc phạm vi chính sách, được xác định ở phía tin cậy. | Số thiết bị hoặc số challenge. |
-| **Authenticator/Credential** | Một phương tiện/credential đã đăng ký, có trạng thái active/revoked. | Số người dùng được bảo vệ. |
-| **Enrollment transaction** | Một quy trình thêm, thay hoặc đăng ký credential cụ thể. | Số credential đã kích hoạt. |
-| **Authentication transaction** | Một giao dịch đăng nhập/reauthentication/step-up, gắn tài khoản và ngữ cảnh. | Số lần nhập OTP. |
-| **MFA challenge** | Yêu cầu chứng minh một yếu tố cụ thể theo giao dịch. | Toàn bộ luồng đăng nhập hoặc một phiên. |
-| **Proof attempt** | Một lần nộp mã/chữ ký/phản hồi push tới verifier. | Một challenge duy nhất. |
-| **Session established** | Phiên được tạo/nâng mức sau khi đủ authentication và policy. | Chỉ việc verifier chấp nhận một proof. |
-| **Recovery case** | Một hồ sơ yêu cầu khôi phục quyền truy cập, có trạng thái và chính sách. | Số email hoặc mã recovery đã gửi. |
+| **Account** | A user account within policy scope, identified on the trusted side. | Number of devices or challenges. |
+| **Authenticator / Credential** | A registered factor/credential with an active/revoked status. | Number of protected users. |
+| **Enrollment transaction** | A workflow to add, replace, or register a specific credential. | Number of activated credentials. |
+| **Authentication transaction** | A sign-in, reauthentication, or step-up transaction bound to an account and context. | Number of OTP submissions. |
+| **MFA challenge** | A request to prove a specific factor within a transaction. | The entire sign-in flow or a session. |
+| **Proof attempt** | A single submission of a code, signature, or push response to the verifier. | A single challenge. |
+| **Session established** | A session created or elevated after satisfying authentication and policy. | The verifier merely accepting a proof. |
+| **Recovery case** | An access recovery request record with status and policy. | Number of recovery emails or codes sent. |
 
-### Ví dụ về việc đếm sai
+### Example of Miscounting
 
-Một người dùng thử nhập TOTP **ba lần** trong cùng challenge, lần thứ ba đúng, sau đó phiên được cấp.
+A user tries entering TOTP **three times** within the same challenge; the third attempt succeeds, and a session is then issued.
 
-- **3 proof attempts**: hai lần không khớp, một lần hợp lệ.
-- **1 challenge**: được hoàn tất thành công.
-- **1 authentication transaction**: thành công nếu mọi yếu tố/chính sách đạt.
-- **1 session**: được cấp đúng giao dịch.
+- **3 proof attempts**: two mismatched, one valid.
+- **1 challenge**: completed successfully.
+- **1 authentication transaction**: succeeded if all factors and policies are met.
+- **1 session**: issued for that transaction.
 
-Nếu báo cáo “tỷ lệ MFA thành công” là `1/3` dựa trên số lần nhập mã, người quản lý có thể hiểu nhầm hai phần ba người dùng không đăng nhập được. Nếu chỉ đếm challenge mà bỏ qua các lần nhập sai, đội bảo mật lại có thể mất dấu hiệu dò mã.
+If "MFA success rate" is reported as `1/3` based on code-entry attempts, leadership may mistakenly conclude two-thirds of users cannot sign in. Conversely, counting only challenges while ignoring failed attempts can cause the security team to miss code-guessing activity.
 
-**Quy tắc:** mỗi chỉ số phải chỉ rõ **đơn vị quan sát, tử số, mẫu số, cửa sổ thời gian và trạng thái kết thúc**.
+**Rule:** every metric must specify its **unit of observation, numerator, denominator, time window, and terminal states**.
 
-## 3. Từ điển chỉ số phải được định nghĩa trước dashboard
+## 3. The Metrics Dictionary Must Be Defined Before the Dashboard
 
-Một chỉ số đủ rõ nên có các thuộc tính sau:
+A sufficiently clear metric should include these attributes:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to Answer |
 | --- | --- |
-| **Metric name và mục tiêu** | Đo hiện tượng nào, dùng để quyết định điều gì? |
-| **Đơn vị** | Đếm account, credential, transaction, attempt hay case? |
-| **Tử số/mẫu số** | Những trạng thái nào được tính, những gì bị loại? |
-| **Cửa sổ thời gian** | Theo ngày, tuần, tháng, thời điểm chụp hay cohort phát sinh? |
-| **Nguồn có thẩm quyền** | Registry, IdP, verifier, RP hay recovery service? |
-| **Chiều phân tích** | Phương thức, ứng dụng, policy, vai trò, thiết bị, client và nhóm rủi ro. |
-| **Xử lý trùng/lỗi** | Có gộp retry, event gửi lại và transaction chưa kết thúc không? |
-| **Chủ sở hữu chỉ số** | Ai xử lý khi số liệu thay đổi hoặc nguồn dữ liệu thiếu? |
-| **Độ tin cậy số liệu** | Độ trễ ingest, dữ liệu mất, clock skew, định nghĩa thay đổi. |
+| **Metric name and objective** | What phenomenon does it measure, and what decision does it inform? |
+| **Unit** | Are we counting accounts, credentials, transactions, attempts, or cases? |
+| **Numerator / Denominator** | Which states are included, and what is excluded? |
+| **Time window** | Daily, weekly, monthly, point-in-time snapshot, or creation cohort? |
+| **Authoritative source** | Registry, IdP, verifier, RP, or recovery service? |
+| **Dimensions** | Method, application, policy, role, device, client, and risk tier. |
+| **Duplicate / Error handling** | Are retries, re-delivered events, and incomplete transactions deduplicated or separated? |
+| **Metric owner** | Who investigates when numbers shift or data sources go missing? |
+| **Data reliability** | Ingestion lag, data loss, clock skew, definition changes. |
 
-### Tỷ lệ theo snapshot và theo cohort khác nhau
+### Snapshot Rates vs. Cohort Rates Differ
 
-- **Snapshot coverage:** tại cuối ngày, bao nhiêu tài khoản đang active **có ít nhất một phương thức đạt chính sách**.
-- **Cohort conversion:** trong những yêu cầu enrollment **bắt đầu trong một khoảng thời gian**, bao nhiêu yêu cầu đã hoàn tất sau thời gian quan sát đầy đủ.
+- **Snapshot coverage:** at the end of the day, how many active accounts **have at least one policy-compliant method**.
+- **Cohort conversion:** among enrollment requests **started within a given period**, how many completed after an adequate observation window.
 
-Một cohort mới tạo chiều hôm qua vẫn có nhiều request `PENDING`. Nếu so với cohort tháng trước đã hoàn tất toàn bộ, tỷ lệ hoàn thành có vẻ giảm dù hệ thống không hỏng. Cần hiển thị **pending** hoặc dùng một cohort đã đủ thời gian kết thúc.
+A cohort created yesterday afternoon will still have many `PENDING` requests. Comparing it against last month's fully settled cohort makes completion appear to drop even though nothing is broken. Display **pending** counts or use a cohort that has had enough time to settle.
 
-### Một bản ghi trùng không phải một sự kiện mới
+### A Duplicate Record Is Not a New Event
 
-Hệ thống logging/queue có thể gửi lại event sau lỗi mạng. Khi tổng hợp, dùng **event ID** và **transaction ID** để loại trùng phù hợp. Không cho mỗi lần retry ghi thành một lần enrollment mới hoặc nhiều lần xác thực thành công.
+Logging/queuing systems may retransmit events after network errors. During aggregation, use **event ID** and **transaction ID** to deduplicate appropriately. Never let a retry be counted as a new enrollment or multiple successful authentications.
 
-## 4. Chỉ số đăng ký MFA: từ khả năng đáp ứng đến sẵn sàng sử dụng
+## 4. MFA Enrollment Metrics: From Eligibility to Operational Readiness
 
-### 4.1. Mức bao phủ của tài khoản
+### 4.1. Account Coverage
 
 \[
 \text{Enrollment coverage} =
-\frac{\text{Số tài khoản đủ điều kiện có ≥1 authenticator active và được policy chấp nhận}}
-{\text{Tổng số tài khoản active thuộc phạm vi policy}} \times 100\%
+\frac{\text{Eligible accounts with ≥1 active, policy-accepted authenticator}}
+{\text{Total active accounts within policy scope}} \times 100\%
 \]
 
-**Ví dụ:** tổ chức có 1.000 tài khoản active thuộc diện bắt buộc MFA; 820 tài khoản có ít nhất một authenticator active **được phép** theo chính sách. Coverage là **82%**.
+**Example:** an organization has 1,000 active accounts subject to mandatory MFA; 820 accounts have at least one active authenticator **permitted** by policy. Coverage is **82%**.
 
-Những lưu ý quan trọng:
+Important caveats:
 
-- Đếm **tài khoản duy nhất**, không đếm tổng số passkey/token.
-- Credential bị revoke, suspended hoặc chưa verify **không được coi là đã đăng ký hoàn tất**.
-- Tài khoản quản trị buộc dùng **phishing-resistant MFA** không được tính đạt chỉ vì đã bật SMS OTP.
-- Phải ghi rõ có đưa **tài khoản dịch vụ, tài khoản khẩn cấp, người dùng ngừng hoạt động hoặc khách bên ngoài** vào mẫu số hay không.
-- Nếu nhiều ứng dụng có policy khác nhau, có thể cần **coverage theo policy/tài nguyên**, không chỉ toàn tổ chức.
+- Count **unique accounts**, not total passkeys/tokens.
+- Revoked, suspended, or unverified credentials **must not be counted as completely enrolled**.
+- Admin accounts required to use **phishing-resistant MFA** must not count as compliant merely because SMS OTP is enabled.
+- Explicitly document whether **service accounts, emergency accounts, inactive users, or external guests** are included in the denominator.
+- If different applications have different policies, you may need **per-policy / per-resource coverage**, not just an organization-wide figure.
 
-### 4.2. Coverage đáp ứng chính sách khác “đã bật MFA”
+### 4.2. Policy-Compliant Coverage Differs from "MFA Enabled"
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Registered coverage** | Bao nhiêu tài khoản có ít nhất một credential MFA active. |
-| **Policy-compliant coverage** | Bao nhiêu tài khoản có phương thức **được phép** cho phạm vi chính sách cần đo. |
-| **Phishing-resistant coverage** | Bao nhiêu tài khoản có authenticator WebAuthn/FIDO2 hoặc phương thức tương đương phù hợp. |
-| **Enforced coverage** | Bao nhiêu đường truy cập/tài khoản **thực sự bị cưỡng chế** dùng phương thức bắt buộc. |
-| **Backup readiness** | Bao nhiêu tài khoản có một phương án dự phòng/khôi phục đạt chính sách. |
+| **Registered coverage** | How many accounts have at least one active MFA credential. |
+| **Policy-compliant coverage** | How many accounts have a method **permitted** for the measured policy scope. |
+| **Phishing-resistant coverage** | How many accounts have a WebAuthn/FIDO2 authenticator or appropriate equivalent. |
+| **Enforced coverage** | How many access paths/accounts are **actually enforced** to use the required method. |
+| **Backup readiness** | How many accounts have a policy-compliant backup/recovery option. |
 
-**Đã đăng ký nhưng không bị cưỡng chế** vẫn có thể là tình trạng dễ bị tấn công. Người dùng có passkey nhưng API cũ cho đăng nhập bằng mật khẩu sẽ không được bảo vệ tương xứng ở đường API đó.
+**Enrolled but unenforced** can still leave an account vulnerable. A user with a passkey remains inadequately protected on a legacy API path that still permits password-only sign-in.
 
-### 4.3. Phễu đăng ký
+### 4.3. Enrollment Funnel
 
 ```mermaid
 flowchart TD
-    A["Tài khoản thuộc phạm vi yêu cầu MFA"] --> B["Bắt đầu enrollment transaction"]
-    B --> C["Provision/khởi tạo authenticator"]
-    C --> D["Nộp bằng chứng sở hữu"]
-    D --> E{"Verifier chấp nhận?"}
-    E -->|Có| F["Credential được active"]
-    E -->|Không| G["Thất bại / retry / hết hạn"]
-    F --> H["Có phương thức dự phòng theo policy"]
+    A["Account within MFA policy scope"] --> B["Start enrollment transaction"]
+    B --> C["Provision / initialize authenticator"]
+    C --> D["Submit proof of possession"]
+    D --> E{"Verifier accepts?"}
+    E -->|Yes| F["Credential activated"]
+    E -->|No| G["Failed / retry / expired"]
+    F --> H["Policy-compliant backup method exists"]
 ```
 
-Những chỉ số nên có:
+Recommended metrics:
 
-- **Enrollment started:** số transaction hợp lệ được khởi tạo.
-- **Enrollment activation rate:** số transaction kích hoạt credential thành công chia tổng transaction khởi tạo trong **cùng cohort**, kèm trạng thái chưa hoàn tất.
-- **Method-specific completion:** tỷ lệ thành công theo TOTP, WebAuthn/passkey, security key, push; phân biệt enrollment lỗi ở bước nào.
-- **Time to activate:** từ thời điểm bắt đầu đến khi credential active, đo p50/p95/p99 và phân phối theo phương thức.
-- **Enrollment error rate:** lỗi provisioning, sai challenge, timeout, credential không tương thích, user cancel, lỗi hệ thống.
-- **Duplicate/multi-credential distribution:** số lượng tài khoản có 0, 1, 2 hoặc nhiều authenticator phù hợp, thay vì chỉ báo trung bình.
-- **Backup readiness:** có phương thức dự phòng hợp lệ, quy trình recovery và thông tin liên hệ đã được kiểm tra thích hợp.
+- **Enrollment started:** count of valid initiated transactions.
+- **Enrollment activation rate:** transactions activating a credential divided by total initiated transactions in the **same cohort**, alongside incomplete states.
+- **Method-specific completion:** success rate across TOTP, WebAuthn/passkey, security key, and push; distinguish which step fails during enrollment.
+- **Time to activate:** elapsed time from start to active credential, measured at p50/p95/p99 and segmented by method.
+- **Enrollment error rate:** provisioning errors, invalid challenge, timeouts, incompatible credentials, user cancellations, system errors.
+- **Duplicate / multi-credential distribution:** counts of accounts with 0, 1, 2, or more compliant authenticators, instead of reporting only an average.
+- **Backup readiness:** valid backup method, recovery workflow, and verified contact channels as appropriate.
 
-**Không đánh giá chỉ bằng số credential mới tạo.** Một tài khoản có thể đăng ký ba phương thức trong khi 100 tài khoản khác vẫn không có MFA.
+**Do not evaluate using only newly created credential counts.** One account could register three methods while 100 other accounts still lack MFA.
 
-## 5. Chỉ số xác thực thành công: đếm ở đúng ranh giới
+## 5. Authentication Success Metrics: Counting at the Right Boundaries
 
-Một luồng MFA có thể được chia thành:
+An MFA flow can be broken down into:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant RP as Ứng dụng / RP
+    actor U as User
+    participant RP as Application / RP
     participant I as IdP / Authentication Service
     participant V as MFA Verifier
-    U->>RP: Yêu cầu đăng nhập
-    RP->>I: Bắt đầu authentication transaction
-    I->>V: Tạo challenge MFA
-    V-->>U: Yêu cầu bằng chứng
-    U->>V: Nộp OTP / assertion / approval
-    V->>V: Kiểm proof + challenge + replay + policy
+    U->>RP: Sign-in request
+    RP->>I: Start authentication transaction
+    I->>V: Issue MFA challenge
+    V-->>U: Request proof
+    U->>V: Submit OTP / assertion / approval
+    V->>V: Check proof + challenge + replay + policy
     V-->>I: Accepted / Rejected / Error
-    I->>I: Kiểm đủ các yếu tố và assurance
-    I-->>RP: Kết quả liên kết đáng tin cậy
-    RP->>RP: Xác minh assertion và authorization
-    RP-->>U: Tạo phiên hoặc từ chối
+    I->>I: Verify required factors and assurance
+    I-->>RP: Trusted federation result
+    RP->>RP: Validate assertion and authorization
+    RP-->>U: Establish session or deny
 ```
 
-### Ba tỷ lệ có mẫu số khác nhau
+### Three Rates with Different Denominators
 
-**1. Tỷ lệ chấp nhận challenge**
+**1. Challenge acceptance rate**
 
 \[
 \text{Challenge acceptance rate} =
-\frac{\text{Challenge kết thúc ở trạng thái accepted/verified}}
-{\text{Challenge đã kết thúc trong phạm vi đo}} \times 100\%
+\frac{\text{Challenges ending in accepted/verified state}}
+{\text{Concluded challenges within measurement scope}} \times 100\%
 \]
 
-Cần công bố mẫu số bao gồm `REJECTED`, `EXPIRED`, `CANCELLED` và lỗi hệ thống hay không. Nếu muốn **tỷ lệ chấp nhận khi verifier thực sự nhận proof**, hãy dùng một tên khác và ghi rõ chỉ tính challenge có bằng chứng được gửi.
+Explicitly state whether the denominator includes `REJECTED`, `EXPIRED`, `CANCELLED`, and system errors. If you want the **acceptance rate when the verifier actually received a proof**, use a distinct name and state that only challenges with submitted proof are counted.
 
-**2. Tỷ lệ hoàn tất MFA của giao dịch xác thực**
+**2. Authentication transaction MFA completion rate**
 
 \[
 \text{MFA transaction completion rate} =
-\frac{\text{Authentication transactions đạt đủ MFA policy}}
-{\text{Authentication transactions cần MFA đã bắt đầu}} \times 100\%
+\frac{\text{Authentication transactions satisfying MFA policy}}
+{\text{Started authentication transactions requiring MFA}} \times 100\%
 \]
 
-Đây là chỉ số thường hữu ích hơn cho trải nghiệm người dùng. Nhưng phải phân biệt **đủ MFA** với **tài khoản có đủ quyền truy cập**; một giao dịch có thể MFA đạt nhưng RP từ chối do thiếu authorization.
+This metric is usually more useful for user experience. However, distinguish **satisfying MFA** from **having authorization to access the resource**; a transaction may pass MFA yet be rejected by the RP for lacking authorization.
 
-**3. Tỷ lệ phiên ứng dụng được cấp sau MFA**
+**3. Post-MFA application session establishment rate**
 
 \[
 \text{Session establishment rate} =
-\frac{\text{Giao dịch đủ MFA và tạo phiên RP thành công}}
-{\text{Giao dịch đăng nhập RP có yêu cầu MFA}} \times 100\%
+\frac{\text{Transactions satisfying MFA and establishing an RP session}}
+{\text{RP sign-in transactions requiring MFA}} \times 100\%
 \]
 
-Nếu IdP hoàn tất MFA nhưng callback OIDC hoặc kiểm audience ở RP thất bại, challenge rate có thể cao nhưng session establishment rate thấp. So sánh theo **transaction/correlation ID** sẽ chỉ ra lỗi tích hợp thay vì kết luận authenticator hỏng.
+If the IdP completes MFA but the OIDC callback or audience check at the RP fails, the challenge rate may be high while the session establishment rate is low. Comparing by **transaction/correlation ID** pinpoints integration bugs instead of blaming broken authenticators.
 
-### Định nghĩa trạng thái kết thúc
+### Terminal State Definitions
 
-| Trạng thái | Ý nghĩa | Nhóm báo cáo |
+| State | Meaning | Reporting Category |
 | --- | --- | --- |
-| **VERIFIED/ACCEPTED** | Proof hợp lệ, challenge được tiêu thụ đúng một lần. | Thành công ở mức challenge. |
-| **MFA_COMPLETED** | Mọi yêu cầu MFA của authentication transaction đã đạt. | Thành công ở mức transaction. |
-| **REJECTED** | Proof hoặc policy không được chấp nhận. | Thất bại xác minh/chính sách. |
-| **DENIED_BY_USER** | Người dùng từ chối yêu cầu push hoặc tương đương. | Có thể là bảo vệ thành công; cần theo dõi riêng. |
-| **EXPIRED** | Challenge/giao dịch hết hạn. | Phân biệt lỗi trải nghiệm, push delay và abuse. |
-| **CANCELLED/ABANDONED** | Người dùng/ngữ cảnh hủy hoặc bỏ dở. | Không mặc định là lỗi verifier. |
-| **SYSTEM_ERROR** | Verifier, IdP, dependency hoặc dữ liệu bị lỗi. | Độ tin cậy hệ thống. |
-| **POLICY_BLOCKED** | Thiếu assurance, sai phương thức hoặc bị chống lạm dụng chặn. | Có thể là hệ thống thực thi bảo mật đúng. |
+| **VERIFIED/ACCEPTED** | Proof is valid; challenge consumed exactly once. | Challenge-level success. |
+| **MFA_COMPLETED** | All MFA requirements of the authentication transaction succeeded. | Transaction-level success. |
+| **REJECTED** | Proof or policy was not accepted. | Verification/policy failure. |
+| **DENIED_BY_USER** | User rejected a push request or equivalent. | Potentially successful defense; track separately. |
+| **EXPIRED** | Challenge/transaction timed out. | Distinguish UX issues, push delays, and abuse. |
+| **CANCELLED/ABANDONED** | User or context cancelled or abandoned the flow. | Do not default to blaming verifier failure. |
+| **SYSTEM_ERROR** | Verifier, IdP, dependency, or data store failed. | System reliability. |
+| **POLICY_BLOCKED** | Insufficient assurance, disallowed method, or blocked by anti-abuse. | May represent correct security enforcement. |
 
-**Không coi “từ chối một đăng nhập trái phép” là thất bại về bảo mật.** Chỉ số chất lượng cần tách trải nghiệm người dùng hợp lệ khỏi khả năng **phát hiện/chặn tấn công**.
+**Do not treat "denying an unauthorized login" as a security failure.** Quality metrics must separate legitimate user experience from **attack detection/blocking**.
 
-## 6. Phân loại thất bại để không xử lý sai nguyên nhân
+## 6. Classifying Failures to Avoid Fixing the Wrong Root Cause
 
-| Nhóm nguyên nhân | Ví dụ | Hành động điều tra |
+| Failure Category | Examples | Investigative Action |
 | --- | --- | --- |
-| **Sai bằng chứng** | Sai TOTP/HOTP, WebAuthn assertion không hợp lệ. | Kiểm rate limit, drift/counter, luồng UI và dấu hiệu đoán mã. |
-| **Thời hạn/replay** | Challenge hết hạn, mã đã dùng, phản hồi đến muộn. | Kiểm TTL, hàng đợi, đồng hồ verifier, concurrency và trạng thái credential. |
-| **Không có quyền hoặc sai policy** | IdP trả phương thức yếu, `acr` không đạt, credential revoked. | Kiểm cấu hình IdP–RP và enforcement; không tự hạ mức. |
-| **Từ chối có chủ đích** | Người dùng bấm “Không phải tôi”, push không được nhận diện. | Xác định có đăng nhập bất thường hoặc push bombing. |
-| **Lỗi thiết bị/khả năng tiếp cận** | Thiết bị hỏng, không có NFC, lỗi khóa màn hình, UX không rõ. | Hỗ trợ authenticator được phép khác; không tự bỏ MFA. |
-| **Lỗi kênh** | SMS/email trễ, push không đến, timeout nhà cung cấp. | Đo delivery/latency theo channel, thiết kế retry giới hạn. |
-| **Lỗi hệ thống** | Verifier 5xx, khóa dữ liệu lỗi, IdP callback sai, timeouts. | Theo dõi availability, dependencies, phát hiện fail-open. |
-| **Lạm dụng** | Dò OTP, tạo push hàng loạt, yêu cầu recovery bất thường. | Điều tra theo account/credential/context và bảo vệ nạn nhân. |
+| **Invalid proof** | Wrong TOTP/HOTP, invalid WebAuthn assertion. | Check rate limits, drift/counter, UI flow, and guessing indicators. |
+| **Expiry / replay** | Expired challenge, reused code, late response. | Check TTL, queues, verifier clocks, concurrency, and credential state. |
+| **Unauthorized or policy mismatch** | IdP returned weak method, `acr` unmet, credential revoked. | Check IdP–RP configuration and enforcement; do not lower requirements. |
+| **Intentional denial** | User clicked "Not me," unrecognized push. | Determine whether anomalous sign-in or push bombing occurred. |
+| **Device / accessibility failure** | Broken device, missing NFC, screen-lock issue, unclear UX. | Support another permitted authenticator; do not silently bypass MFA. |
+| **Channel failure** | Delayed SMS/email, undelivered push, provider timeout. | Measure delivery/latency by channel; design bounded retries. |
+| **System error** | Verifier 5xx, state-store locking failure, broken IdP callback, timeouts. | Monitor availability and dependencies; detect fail-open behavior. |
+| **Abuse** | OTP guessing, bulk push generation, anomalous recovery requests. | Investigate by account/credential/context and protect the victim. |
 
-### Những điều dễ gây hiểu sai
+### Common Misinterpretations
 
-- **Nhiều TOTP sai** không tự chứng minh đang bị brute force: có thể thiết bị lệch giờ, người dùng nhập mã cũ hoặc một kẻ đang dò mã. Cần ngữ cảnh và mẫu hành vi.
-- **Push bị Deny** có thể là **người dùng ngăn chiếm đoạt**, không phải trải nghiệm xấu.
-- **WebAuthn fail** có thể do origin/RP ID không đúng; không sửa lỗi bằng cách bỏ kiểm tra bảo mật.
-- **Tỷ lệ login tăng đột ngột** sau một thay đổi cấu hình cần kiểm tra có đường nào bị **bỏ MFA** hay không.
-- **Không có log từ verifier** không có nghĩa không có truy cập trái phép; có thể nguồn telemetry bị mất hoặc đường đăng nhập đi vòng.
+- **Many wrong TOTPs** do not automatically prove brute force: devices may have clock drift, users may enter an old code, or an attacker may be guessing. Context and behavior patterns are needed.
+- **Push Denied** may mean **a user prevented a takeover**, not a bad UX.
+- **WebAuthn failure** may result from an incorrect origin/RP ID; never "fix" it by disabling security checks.
+- **A sudden spike in login rate** after a configuration change warrants checking whether a path **bypassed MFA**.
+- **No logs from the verifier** does not mean no unauthorized access occurred; telemetry may be lost or sign-ins may be bypassing the verifier.
 
-Vì vậy dashboard nên hiển thị **tổng số, tỷ lệ, mẫu số, loại lỗi và thay đổi theo thời gian**, không chỉ một đường phần trăm duy nhất.
+Dashboards should therefore show **totals, rates, denominators, error types, and changes over time**, rather than a single percentage line.
 
-## 7. Chỉ số chống lạm dụng và chất lượng thực thi chính sách
+## 7. Anti-Abuse and Policy Enforcement Quality Metrics
 
-Chỉ số bảo mật cần phản ánh cả các yêu cầu bị chặn **trước khi cấp phiên**.
+Security metrics must capture requests blocked **before session issuance**.
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi |
+| Metric | Meaning | Alert When |
 | --- | --- | --- |
-| **Invalid proof rate** | Số proof không hợp lệ / tổng proof được nộp. | Tăng đột ngột theo account, method hoặc nguồn. |
-| **Replay/duplicate attempts** | Mã/challenge đã tiêu thụ được nộp lại. | Tăng bất thường, nhất là đồng thời nhiều node. |
-| **Push requests per account/window** | Số challenge push cho một tài khoản trong khoảng thời gian. | Có mẫu push fatigue hoặc quấy rối. |
-| **User-reported suspicious prompts** | Số lần người dùng báo “Không phải tôi”. | Có nhiều báo cáo gắn với cùng account/nguồn. |
-| **Rate-limit activations** | Số lần verifier chặn do vượt ngưỡng. | Vừa tăng lạm dụng vừa có thể tăng false positive. |
-| **Policy downgrade attempts** | Yêu cầu dùng OTP hoặc fallback yếu khi tài nguyên cần phishing-resistant MFA. | Có đường đi vòng hoặc lỗi cấu hình IdP–RP. |
-| **MFA bypass exposure** | Đường cấp phiên/tài nguyên không cưỡng chế policy dự kiến. | Bất kỳ đường đặc quyền nào thiếu bảo vệ cần được xử lý ưu tiên. |
-| **Credential changes during suspicious sessions** | Thêm/xóa yếu tố sau đăng nhập hoặc recovery bất thường. | Có dấu hiệu tài khoản bị chiếm/duy trì truy cập. |
-| **Authentication context mismatch** | `acr`/`amr`/`auth_time` không đạt yêu cầu RP. | IdP/RP có khả năng cấu hình sai hoặc bị downgrade. |
+| **Invalid proof rate** | Invalid proofs / total submitted proofs. | Spikes abruptly by account, method, or source. |
+| **Replay / duplicate attempts** | Already-consumed codes/challenges resubmitted. | Rises anomalously, especially concurrently across nodes. |
+| **Push requests per account/window** | Push challenges issued to an account within a window. | Patterns indicate push fatigue or harassment. |
+| **User-reported suspicious prompts** | Count of user "Not me" reports. | Multiple reports tied to the same account/source. |
+| **Rate-limit activations** | Verifier blocks due to exceeded thresholds. | Abuse spikes or false positives rise. |
+| **Policy downgrade attempts** | Requests for OTP or weak fallback when resource requires phishing-resistant MFA. | Bypass paths or IdP–RP misconfigurations exist. |
+| **MFA bypass exposure** | Session/resource issuance paths not enforcing expected policy. | Any unprotected privileged path requires top priority. |
+| **Credential changes during suspicious sessions** | Adding/removing factors after anomalous login or recovery. | Indicators of account takeover / persistence. |
+| **Authentication context mismatch** | `acr`/`amr`/`auth_time` fails RP requirements. | Potential IdP/RP misconfiguration or downgrade. |
 
-**Tỷ lệ bị chặn tăng không nhất thiết hệ thống kém hơn.** Nếu trước đây đường truy cập yếu không được kiểm soát và nay được chặn đúng, chỉ số `POLICY_BLOCKED` có thể tăng cùng lúc bảo mật được cải thiện. Cần phân tích nguyên nhân, không tối ưu để giảm số lần chặn bằng mọi giá.
+**A higher block rate does not necessarily mean a worse system.** If a previously unmonitored weak access path is now properly blocked, `POLICY_BLOCKED` may rise at the same time security improves. Analyze the root cause rather than optimizing to minimize blocks at all costs.
 
-## 8. Chỉ số khôi phục MFA: đo cả tính khả dụng lẫn gian lận
+## 8. MFA Recovery Metrics: Measuring Both Availability and Fraud
 
-Recovery là một luồng **có mức rủi ro khác đăng nhập**. Một hồ sơ recovery cần được theo dõi từ lúc khởi tạo đến khi hoàn tất, bị từ chối hoặc còn chờ.
+Recovery is a flow with a **different risk profile than sign-in**. Each recovery case must be tracked from initiation until completion, rejection, or pending status.
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> PROOF_VERIFIED: Đủ bằng chứng khôi phục
-    REQUESTED --> REJECTED: Không đủ bằng chứng / abuse
-    PROOF_VERIFIED --> WAITING: Theo hold/notification policy
-    PROOF_VERIFIED --> READY: Chính sách không yêu cầu hold
-    WAITING --> DISPUTED: Chủ tài khoản báo bất thường
-    WAITING --> READY: Hết hold và còn đủ điều kiện
-    DISPUTED --> CANCELLED: Xác minh gian lận
-    DISPUTED --> PROOF_VERIFIED: Giải quyết tranh chấp hợp lệ
-    READY --> COMPLETED: Kích hoạt credential đúng quyền
-    READY --> REJECTED: Kiểm cuối không đạt
-    REQUESTED --> EXPIRED: Hết hạn
-    WAITING --> EXPIRED: Hết hạn
+    REQUESTED --> PROOF_VERIFIED: Sufficient recovery proof
+    REQUESTED --> REJECTED: Insufficient proof / abuse
+    PROOF_VERIFIED --> WAITING: Per hold/notification policy
+    PROOF_VERIFIED --> READY: Policy requires no hold
+    WAITING --> DISPUTED: Account owner reports anomaly
+    WAITING --> READY: Hold elapsed and still eligible
+    DISPUTED --> CANCELLED: Fraud confirmed
+    DISPUTED --> PROOF_VERIFIED: Dispute legitimately resolved
+    READY --> COMPLETED: Credential activated with proper authorization
+    READY --> REJECTED: Final check failed
+    REQUESTED --> EXPIRED: Expired
+    WAITING --> EXPIRED: Expired
     COMPLETED --> [*]
     CANCELLED --> [*]
     REJECTED --> [*]
     EXPIRED --> [*]
 ```
 
-Các trạng thái là **mô hình tham khảo**. Thực tế có thể khác, nhưng phải phân biệt hồ sơ đang chờ, đã hoàn tất và bị ngăn chặn.
+These states are a **reference model**. Real implementations may differ, but they must distinguish pending, completed, and blocked cases.
 
-### Những chỉ số cần có
+### Essential Metrics
 
-- **Recovery started:** số hồ sơ khôi phục được khởi tạo hợp lệ, không đếm mỗi lần gửi email.
-- **Proof verification pass rate:** số hồ sơ đạt yêu cầu xác minh danh tính/quyền khôi phục trên số hồ sơ đã đi qua bước kiểm.
-- **Recovery completion rate:** số hồ sơ hoàn tất đủ điều kiện trên tổng cohort khởi tạo, **tách pending** và thời hạn quan sát.
-- **Median/p95 time to recovery:** khoảng thời gian từ khởi tạo đến khi credential mới active; phân biệt **hold theo policy**, thời gian xử lý thủ công và chậm trễ lỗi hệ thống.
-- **Recovery abandonment/expiry:** số hồ sơ bỏ dở, hết hạn; có thể phản ánh trải nghiệm khó hoặc tấn công bị chặn.
-- **Unauthorized/suspicious recovery reports:** số yêu cầu bị người dùng phản đối hoặc được điều tra; **không đồng nghĩa tất cả là tấn công đã xác nhận**.
-- **Confirmed fraudulent recovery attempts:** số hồ sơ được điều tra và có bằng chứng gian lận theo tiêu chuẩn phân loại.
-- **Unauthorized credential activations:** số sự kiện xác nhận credential được kích hoạt trái phép; đây là chỉ số sự cố nghiêm trọng, cần điều tra dù số lượng thấp.
-- **Recovery-related account takeover:** số vụ chiếm tài khoản được xác nhận có đường vào qua quy trình recovery.
-- **Time to detect/contain/restore:** thời gian phát hiện, chặn, khôi phục quyền truy cập hợp pháp sau sự cố.
+- **Recovery started:** count of validly initiated recovery cases, not counting each email sent.
+- **Proof verification pass rate:** cases passing identity/recovery authorization verification divided by cases reaching the check step.
+- **Recovery completion rate:** eligible completed cases divided by the initiated cohort, **separating pending cases** and observation windows.
+- **Median / p95 time to recovery:** time from initiation to active new credential; distinguish **policy hold**, manual processing time, and system-error delays.
+- **Recovery abandonment / expiry:** abandoned or expired cases; may reflect UX friction or blocked attacks.
+- **Unauthorized / suspicious recovery reports:** requests disputed by users or under investigation; **not synonymous with confirmed attacks**.
+- **Confirmed fraudulent recovery attempts:** investigated cases with fraud evidence per classification criteria.
+- **Unauthorized credential activations:** confirmed events where a credential was activated without authorization; a severe incident metric requiring investigation even at low counts.
+- **Recovery-related account takeover:** confirmed takeovers whose entry vector was the recovery workflow.
+- **Time to detect / contain / restore:** time to detect, block, and restore legitimate access after an incident.
 
-### Không chỉ hỏi “bao nhiêu phần trăm phục hồi thành công?”
+### Do Not Ask Only "What Percentage of Recoveries Succeeded?"
 
-Giả sử 100 hồ sơ recovery, 95 được hoàn tất ngay bằng cách gửi mã qua email đang bị chiếm. **95% completion** có vẻ tốt về trải nghiệm nhưng có thể là một thảm họa bảo mật.
+Suppose out of 100 recovery cases, 95 complete immediately by sending a code to a compromised email address. **95% completion** looks great for UX but can be a security disaster.
 
-Ngược lại, từ chối một hồ sơ do kẻ mạo danh tạo là **kết quả bảo vệ thành công**. Vì vậy luôn đi kèm completion rate với **độ mạnh của recovery proof, fraud signals, thời gian hỗ trợ và các trường hợp người dùng hợp lệ bị chặn**.
+Conversely, rejecting an impersonator's case is a **successful protective outcome**. Always pair completion rates with **recovery proof strength, fraud signals, support turnaround time, and legitimate users falsely blocked**.
 
-### Các tín hiệu recovery phải quan sát chung
+### Recovery Signals to Monitor Together
 
-- Yêu cầu thêm credential mới sau khi đổi contact email/số điện thoại.
-- Mất toàn bộ yếu tố nhưng đòi cấp quyền quản trị ngay.
-- Helpdesk thao tác vượt quy trình, duyệt hồ sơ không có bằng chứng thích hợp.
-- Nhiều yêu cầu recovery từ cùng tài khoản hoặc nhiều tài khoản trong thời gian ngắn.
-- Chủ tài khoản chọn “Không phải tôi” nhưng hệ thống vẫn kích hoạt authenticator.
-- Thu hồi yếu tố cũ nhưng session/token đáng ngờ vẫn hoạt động.
+- Requests to add a new credential right after changing contact email/phone number.
+- Claiming loss of all factors while demanding immediate admin privileges.
+- Helpdesk bypassing procedure or approving cases without adequate evidence.
+- Multiple recovery requests for the same account or across multiple accounts in a short span.
+- Account owner selecting "Not me," yet the system still activates an authenticator.
+- Old factor revoked while suspicious sessions/tokens remain active.
 
-**Đăng ký authenticator mới thông qua recovery phải được xem là một sự kiện bảo mật có vòng đời riêng**, không tự gộp vào “enrollment thành công” mà không lưu nguồn gốc và chính sách.
+**Registering a new authenticator via recovery must be treated as a security event with its own lifecycle**, not silently merged into "successful enrollment" without retaining origin and policy context.
 
-## 9. Tỷ lệ cần được phân tầng theo phương thức, chính sách và rủi ro
+## 9. Rates Must Be Stratified by Method, Policy, and Risk
 
-Không trộn mọi phương thức MFA vào một đường dữ liệu nếu trải nghiệm và bảo đảm khác nhau.
+Do not mix all MFA methods into one data series if their user experience and assurance differ.
 
-| Chiều phân tích | Giá trị điển hình | Ý nghĩa |
+| Dimension | Typical Values | Significance |
 | --- | --- | --- |
-| **Method family** | TOTP, HOTP, push, WebAuthn/passkey, security key. | Xác định lỗi liên quan phương thức. |
-| **Assurance/policy** | MFA cơ sở, phishing-resistant bắt buộc, step-up đặc quyền. | Đo đúng tiêu chuẩn của tài nguyên. |
-| **Client/application** | Website A, ứng dụng B, API, SSO client. | Phát hiện đường đi vòng hoặc lỗi tích hợp. |
-| **Authentication stage** | Enrollment, challenge, verifier, federation callback, session. | Phân biệt hỏng MFA với hỏng RP. |
-| **Risk group** | Tài khoản phổ thông, có quyền nhạy cảm, đặc quyền. | Ưu tiên xử lý theo thiệt hại tiềm tàng. |
-| **Authenticator state** | Active, revoked, pending, lost, backup-eligible. | Không đếm credential sai trạng thái. |
-| **Client environment** | Trình duyệt, hệ điều hành, thiết bị được quản lý/không quản lý. | Phát hiện vấn đề tương thích. |
-| **Event time/cohort** | Giờ/ngày/tuần, thời điểm bắt đầu transaction. | Phân biệt xu hướng với tác động rollout. |
+| **Method family** | TOTP, HOTP, push, WebAuthn/passkey, security key. | Isolate method-specific errors. |
+| **Assurance / policy** | Baseline MFA, mandatory phishing-resistant, privileged step-up. | Measure against the resource's actual standard. |
+| **Client / application** | Website A, App B, API, SSO client. | Detect bypass paths or integration errors. |
+| **Authentication stage** | Enrollment, challenge, verifier, federation callback, session. | Separate MFA failure from RP failure. |
+| **Risk group** | Standard accounts, sensitive-access accounts, privileged accounts. | Prioritize based on potential impact. |
+| **Authenticator state** | Active, revoked, pending, lost, backup-eligible. | Avoid miscounting credentials in the wrong state. |
+| **Client environment** | Browser, OS, managed/unmanaged device. | Spot compatibility issues. |
+| **Event time / cohort** | Hour/day/week, transaction start time. | Separate trends from rollout effects. |
 
-Cần đủ dữ liệu để **so sánh tỷ lệ** nhưng không lạm dụng việc thu thập thông tin cá nhân. Dữ liệu về khuyết tật, sinh trắc, vị trí chính xác hoặc nội dung giao dịch không nên được thu chỉ để phân tích MFA nếu không thật sự cần và không có cơ sở phù hợp.
+Collect enough data to **compare rates** without over-collecting personal information. Disability status, biometrics, precise geolocation, or transaction contents should not be collected solely for MFA analytics unless genuinely necessary and grounded in an appropriate basis.
 
-### Các bẫy khi so sánh
+### Comparison Pitfalls
 
-- **Simpson's paradox:** tỷ lệ thành công chung có thể tăng dù từng nhóm rủi ro cao giảm, nếu lượng traffic chuyển sang nhóm dễ hơn.
-- **Mẫu số quá nhỏ:** 1 lỗi trên 2 login là 50% nhưng chưa đủ chứng minh hệ thống suy giảm. Hiển thị số lượng và độ bất định tương ứng.
-- **Tài khoản có nhiều login hơn:** đếm theo transaction có thể bị một số người dùng hoạt động nhiều chi phối; nên bổ sung chỉ số **tỷ lệ người dùng bị ảnh hưởng**.
-- **Thay đổi policy:** bật FIDO2 bắt buộc có thể tạm làm completion thấp hơn vì nhiều tài khoản chưa enroll; cần báo rõ mốc thay đổi.
-- **Mất telemetry:** nguồn IdP hoặc RP thiếu log có thể làm tỷ lệ “đẹp” giả tạo.
+- **Simpson's paradox:** overall success may rise even while every high-risk group declines if traffic shifts toward an easier group.
+- **Tiny denominators:** 1 failure out of 2 logins is 50%, which is insufficient to prove system degradation. Display counts and corresponding uncertainty.
+- **High-frequency accounts:** transaction-based counts can be skewed by a few heavy users; supplement with **percentage of affected users**.
+- **Policy changes:** enforcing mandatory FIDO2 may temporarily lower completion because many accounts have not enrolled; annotate policy change dates clearly.
+- **Telemetry loss:** missing IdP or RP logs can make rates look artificially "clean."
 
-Đối với các nhóm tài khoản đặc quyền ít hoạt động, ngoài tỷ lệ nên quan sát **số sự kiện nghiêm trọng tuyệt đối** và mức bao phủ đường truy cập.
+For low-volume privileged account groups, monitor **absolute counts of severe events** and access-path coverage alongside percentages.
 
-## 10. Thiết kế sự kiện và thu thập dữ liệu đáng tin cậy
+## 10. Event Design and Reliable Data Collection
 
-Một pipeline phân tích nên kết nối **enrollment service, MFA verifier, IdP, RP và recovery service** bằng các định danh giao dịch được quản lý đúng quyền.
+An analytics pipeline should connect the **enrollment service, MFA verifier, IdP, RP, and recovery service** using properly governed transaction identifiers.
 
 ```mermaid
 flowchart LR
@@ -351,263 +351,263 @@ flowchart LR
     I["IdP / Authentication service"] --> L
     R["RP / Application"] --> L
     C["Recovery service"] --> L
-    L --> D["Kiểm schema, deduplicate,<br/>gắn correlation, loại secrets"]
+    L --> D["Schema check, deduplicate,<br/>correlate, strip secrets"]
     D --> M["Metric definitions / aggregation"]
     M --> S["Dashboard & SLO"]
-    M --> A["Cảnh báo / điều tra"]
+    M --> A["Alerts / investigation"]
 ```
 
-### Các loại event tham khảo
+### Reference Event Types
 
-| Event name | Phát khi nào? | Đơn vị liên kết |
+| Event Name | Emitted When? | Linked Units |
 | --- | --- | --- |
-| `mfa.enrollment.started` | Bắt đầu enrollment transaction hợp lệ. | Enrollment ID và account reference. |
-| `mfa.enrollment.activated` | Credential mới được verify và active. | Enrollment ID, credential ID. |
-| `mfa.challenge.issued` | Verifier tạo challenge. | Challenge ID, authentication transaction. |
-| `mfa.proof.rejected` | Một proof bị từ chối. | Attempt ID, challenge/credential. |
-| `mfa.challenge.verified` | Proof được chấp nhận và challenge tiêu thụ. | Challenge ID, credential. |
-| `auth.transaction.completed` | Giao dịch xác thực đã đáp ứng policy. | Authentication transaction. |
-| `auth.session.established` | RP tạo hoặc nâng mức phiên. | RP session reference. |
-| `mfa.recovery.requested` | Hồ sơ recovery được khởi tạo. | Recovery case ID. |
-| `mfa.recovery.disputed` | Có báo cáo nghi vấn/“Không phải tôi”. | Recovery case ID. |
-| `mfa.recovery.completed` | Recovery hoàn tất, credential mới active. | Recovery case ID và credential. |
-| `mfa.policy.blocked` | Một đường truy cập bị chặn do thiếu assurance. | Authentication transaction/policy. |
+| `mfa.enrollment.started` | A valid enrollment transaction starts. | Enrollment ID and account reference. |
+| `mfa.enrollment.activated` | New credential is verified and active. | Enrollment ID, credential ID. |
+| `mfa.challenge.issued` | Verifier creates a challenge. | Challenge ID, authentication transaction. |
+| `mfa.proof.rejected` | A submitted proof is rejected. | Attempt ID, challenge/credential. |
+| `mfa.challenge.verified` | Proof accepted and challenge consumed. | Challenge ID, credential. |
+| `auth.transaction.completed` | Authentication transaction satisfies policy. | Authentication transaction. |
+| `auth.session.established` | RP creates or elevates a session. | RP session reference. |
+| `mfa.recovery.requested` | Recovery case is initiated. | Recovery case ID. |
+| `mfa.recovery.disputed` | Suspicious / "Not me" report received. | Recovery case ID. |
+| `mfa.recovery.completed` | Recovery completes; new credential active. | Recovery case ID and credential. |
+| `mfa.policy.blocked` | An access path is blocked due to insufficient assurance. | Authentication transaction/policy. |
 
-Tên event chỉ là **quy ước thiết kế minh họa**, không phải thuật ngữ bắt buộc của một giao thức.
+Event names are **illustrative design conventions**, not mandatory protocol terms.
 
-### Schema event tối thiểu
+### Minimum Event Schema
 
 ```text
 SecurityEvent:
-  event_id             # ID duy nhất để deduplicate
-  event_type           # tên event theo từ điển chung
-  occurred_at          # thời điểm phát sinh ở nguồn tin cậy
-  observed_at          # thời điểm hệ thống telemetry nhận
+  event_id             # Unique ID for deduplication
+  event_type           # Event name from shared dictionary
+  occurred_at          # Timestamp generated at authoritative source
+  observed_at          # Timestamp received by telemetry pipeline
   source_service       # IdP / verifier / RP / recovery
-  account_ref          # ID nội bộ hoặc mã giả danh phù hợp
-  transaction_ref      # định danh giao dịch, không chứa bí mật
-  challenge_ref        # khi liên quan; không phải raw challenge
-  credential_ref       # khi liên quan; không chứa key/seed
+  account_ref          # Internal ID or appropriate pseudonym
+  transaction_ref      # Transaction identifier, no secrets
+  challenge_ref        # When relevant; not the raw challenge
+  credential_ref       # When relevant; contains no key/seed
   method_family        # WebAuthn / TOTP / push / ...
-  policy_id            # chính sách áp dụng
+  policy_id            # Applicable policy
   result               # accepted / denied / expired / error / ...
-  reason_class         # nhóm nguyên nhân có kiểm soát
-  event_version        # phiên bản schema
-  duration_ms          # khi nguồn có thể tính đáng tin cậy
+  reason_class         # Controlled reason category
+  event_version        # Schema version
+  duration_ms          # When reliably measurable by the source
 
-KHÔNG ghi: mật khẩu, OTP, seed, private key, cookie,
-refresh/access token, recovery code, raw biometric.
+NEVER log: passwords, OTPs, seeds, private keys, cookies,
+refresh/access tokens, recovery codes, raw biometrics.
 ```
 
-**Các ID tham chiếu không tự động vô hại.** Chúng có thể liên kết các hoạt động của một người dùng. Cần kiểm soát truy cập, giữ dữ liệu tối thiểu, pseudonymization khi phù hợp và chính sách lưu/xóa.
+**Reference IDs are not automatically harmless.** They can link a user's activities together. Enforce access controls, data minimization, pseudonymization where appropriate, and retention/deletion policies.
 
-### Quy tắc chất lượng telemetry
+### Telemetry Quality Rules
 
-1. Event `verified` chỉ được phát **sau khi verifier commit trạng thái thành công**, không ngay khi thấy mã khớp trước cập nhật chống replay.
-2. Event `session.established` phải xuất phát từ RP/nguồn cấp phiên, không suy ra từ `challenge.verified`.
-3. Event `enrollment.activated` chỉ được phát sau khi credential **active**, không phải lúc QR được hiển thị.
-4. Dùng `event_id` để **deduplicate** khi pipeline gửi lại event.
-5. Dùng `transaction_ref` để nối các bước nhưng **không gộp các request khác nhau** cùng tài khoản thành một.
-6. Phân biệt **event time** và **ingestion time** để xử lý sự kiện đến muộn/ngoài thứ tự.
-7. Gắn **schema version** khi định nghĩa event thay đổi; tránh làm đứt chuỗi dữ liệu mà không thông báo.
-8. Giám sát **số lượng/độ trễ event theo nguồn**; dashboard phải báo rõ khi một nguồn không còn gửi telemetry.
+1. Emit `verified` events **only after the verifier commits the success state**, not immediately upon seeing a code match before anti-replay updates.
+2. `session.established` events must come from the RP/session issuer, never inferred from `challenge.verified`.
+3. Emit `enrollment.activated` only after the credential is **active**, not when the QR code is displayed.
+4. Use `event_id` to **deduplicate** when pipelines redeliver events.
+5. Use `transaction_ref` to link steps, but **do not merge distinct requests** from the same account into one.
+6. Distinguish **event time** from **ingestion time** to handle late or out-of-order events.
+7. Include a **schema version** when event definitions change; avoid silently breaking historical series.
+8. Monitor **event volume and latency per source**; dashboards must clearly indicate when a source stops sending telemetry.
 
-## 11. Ví dụ lập báo cáo tháng với dữ liệu giả định
+## 11. Monthly Reporting Example with Hypothetical Data
 
-Giả sử một tổ chức có số liệu **minh họa**, không đại diện cho mức chuẩn ngành:
+Assume an organization has the following **illustrative** figures, not representing industry benchmarks:
 
-### Snapshot tài khoản cuối kỳ
+### End-of-Period Account Snapshot
 
-| Chỉ số | Số liệu | Diễn giải |
+| Metric | Value | Interpretation |
 | --- | ---: | --- |
-| Tài khoản active thuộc diện bắt buộc MFA | 1.000 | Mẫu số coverage. |
-| Tài khoản có ≥1 authenticator active phù hợp policy | 820 | **82% coverage**. |
-| Trong 820 tài khoản trên, có phương thức dự phòng đủ điều kiện | 620 | **75,6% backup readiness trong nhóm đã enroll**. |
-| Tài khoản chưa có authenticator đạt chính sách | 180 | Cần phân tích enrollment, ngoại lệ và đường bị chặn. |
+| Active accounts subject to mandatory MFA | 1,000 | Coverage denominator. |
+| Accounts with ≥1 active policy-compliant authenticator | 820 | **82% coverage**. |
+| Of those 820 accounts, accounts with an eligible backup method | 620 | **75.6% backup readiness among enrolled accounts**. |
+| Accounts without a policy-compliant authenticator | 180 | Requires analysis of enrollment, exceptions, and blocked paths. |
 
-### Giao dịch enrollment bắt đầu trong kỳ
+### Enrollment Transactions Started During the Period
 
-| Trạng thái đến thời điểm chốt báo cáo | Số lượng |
+| Status at Report Cutoff | Count |
 | --- | ---: |
-| Đã active credential | 240 |
-| Kết thúc không thành công / hủy / hết hạn | 40 |
-| Còn pending | 20 |
-| **Tổng khởi tạo** | **300** |
+| Credential activated | 240 |
+| Ended unsuccessfully / cancelled / expired | 40 |
+| Still pending | 20 |
+| **Total initiated** | **300** |
 
-- Tỷ lệ hoàn tất **tính trên toàn cohort ở thời điểm chốt**: `240/300 = 80%`.
-- Tỷ lệ hoàn tất **trong các transaction đã kết thúc**: `240/280 ≈ 85,7%`.
-- Hai tỷ lệ **không thay thế nhau**. Nếu 20 transaction pending vừa mới được tạo, phải theo dõi đến khi kết thúc để đánh giá conversion cuối cùng.
+- Completion rate **across the entire cohort at cutoff**: `240/300 = 80%`.
+- Completion rate **among concluded transactions**: `240/280 ≈ 85.7%`.
+- These two rates **do not replace each other**. If the 20 pending transactions were created recently, track them through completion to measure final conversion.
 
-### 2.000 authentication transactions có yêu cầu MFA
+### 2,000 Authentication Transactions Requiring MFA
 
-| Kết quả cuối | Số lượng | Tỷ lệ trên tổng khởi tạo |
+| Final Outcome | Count | Share of Initiated Total |
 | --- | ---: | ---: |
-| Đạt MFA policy | 1.720 | 86% |
-| Bị từ chối do proof/policy | 120 | 6% |
-| Người dùng hủy/bỏ dở | 80 | 4% |
-| Hết hạn | 50 | 2,5% |
-| Lỗi hệ thống | 30 | 1,5% |
-| **Tổng** | **2.000** | **100%** |
+| Satisfied MFA policy | 1,720 | 86% |
+| Rejected due to proof/policy | 120 | 6% |
+| User cancelled / abandoned | 80 | 4% |
+| Expired | 50 | 2.5% |
+| System error | 30 | 1.5% |
+| **Total** | **2,000** | **100%** |
 
-**86% chỉ là completion rate ở mức authentication transaction.** Nó **không phải** tỷ lệ đăng nhập của người dùng hợp lệ và không cho biết 120 giao dịch bị từ chối có bao nhiêu là tấn công bị chặn. Muốn biết bao nhiêu phiên được cấp, cần **số liệu RP session establishment** riêng.
+**86% is only the completion rate at the authentication-transaction level.** It is **not** the legitimate user sign-in rate and does not tell you how many of the 120 rejected transactions were blocked attacks. To know how many sessions were issued, separate **RP session establishment metrics** are required.
 
-### 80 hồ sơ recovery tạo trong kỳ
+### 80 Recovery Cases Created During the Period
 
-| Kết quả | Số lượng |
+| Outcome | Count |
 | --- | ---: |
-| Hoàn tất sau khi đạt chính sách | 50 |
-| Từ chối do thiếu bằng chứng hoặc bất thường | 10 |
-| Người dùng/chính sách hủy hoặc hết hạn | 10 |
-| Còn xử lý | 10 |
-| **Tổng** | **80** |
+| Completed after meeting policy | 50 |
+| Rejected due to insufficient proof or anomaly | 10 |
+| Cancelled or expired by user/policy | 10 |
+| Still in progress | 10 |
+| **Total** | **80** |
 
-Tỷ lệ hoàn tất theo cohort tại thời điểm chốt là `50/80 = 62,5%`. Nhưng điều cần bổ sung là **10 hồ sơ bị từ chối/hủy có bao nhiêu gian lận xác nhận**, chủ tài khoản hợp lệ có bị từ chối oan không, thời gian xử lý và có sự kiện kích hoạt credential trái phép nào không.
+The cohort completion rate at cutoff is `50/80 = 62.5%`. What must be added, however, is **how many of the 10 rejected/cancelled cases were confirmed fraud**, whether legitimate owners were wrongly denied, processing times, and whether any unauthorized credential activations occurred.
 
-**Một báo cáo vận hành có giá trị phải kết hợp tỷ lệ với diễn giải, phạm vi quan sát, nguồn dữ liệu và mức độ tin cậy.**
+**A valuable operational report pairs rates with interpretation, observation scope, data sources, and confidence levels.**
 
-## 12. Đặt ngưỡng cảnh báo và SLO đúng mục tiêu
+## 12. Setting Alert Thresholds and Targeted SLOs
 
-**Service Level Objective (SLO)** là mục tiêu vận hành được tổ chức lựa chọn, không phải một con số chuẩn áp dụng cho mọi MFA.
+A **Service Level Objective (SLO)** is an operational target chosen by the organization, not a universal standard number applicable to every MFA deployment.
 
-Nên tách ít nhất ba loại:
+At least three types should be separated:
 
-- **Availability/reliability SLO:** tỷ lệ verifier/IdP xử lý đúng yêu cầu hợp lệ, lỗi hệ thống và độ trễ.
-- **Security control SLO:** chính sách bắt buộc luôn được thực thi tại đường cấp quyền quan trọng.
-- **Recovery/support SLO:** yêu cầu hợp pháp được giải quyết với thời gian và mức kiểm tra chấp nhận được, không đổi an toàn lấy tốc độ.
+- **Availability / reliability SLO:** rate at which the verifier/IdP correctly processes valid requests, system errors, and latency.
+- **Security control SLO:** mandatory policies are consistently enforced on critical authorization paths.
+- **Recovery / support SLO:** legitimate requests are resolved within acceptable turnaround and verification rigor, without trading security for speed.
 
-### Bảng cảnh báo gợi ý
+### Suggested Alert Table
 
-| Tín hiệu | Cách kích hoạt đáng cân nhắc | Phản ứng đầu tiên |
+| Signal | Trigger Worth Considering | First Response |
 | --- | --- | --- |
-| **Verifier errors tăng** | Tỷ lệ lỗi `SYSTEM_ERROR` tăng so với baseline trong nhiều cửa sổ đo, đủ sample. | Kiểm dịch vụ, upstream, clock/state store; bảo đảm không fail-open. |
-| **TOTP invalid tăng** | Tập trung vào một nhóm hoặc sau rollout. | Tách lệch giờ/UX khỏi brute force, kiểm rate limiting. |
-| **Push deny/prompt tăng** | Nhiều challenge không do người dùng chủ động khởi tạo. | Điều tra push fatigue/credential đầu tiên bị lộ; hạn chế spam. |
-| **Phishing-resistant coverage giảm** | Tài khoản đặc quyền mất phương thức được phép hoặc policy thay đổi. | Kiểm enrollment, revoke, thay thiết bị và đường fallback. |
-| **Policy-blocked giảm bất thường** | Có thay đổi config hoặc traffic chuyển đường. | Kiểm có phải guardrail bị tắt, không coi đây mặc định là tin tốt. |
-| **Recovery tranh chấp tăng** | Số `DISPUTED`/“Không phải tôi” tăng so với baseline. | Giữ yêu cầu liên quan, xác minh và điều tra. |
-| **Unauthorized activation** | Có bằng chứng credential mới được gắn trái phép. | Kích hoạt ứng phó sự cố ưu tiên cao. |
-| **Telemetry mất nguồn** | Không nhận event IdP/verifier trong khi RP vẫn có login. | Điều tra mất log hoặc đường xác thực đi vòng. |
+| **Rising verifier errors** | `SYSTEM_ERROR` rate spikes above baseline across multiple windows with sufficient sample size. | Check service, upstreams, clocks/state store; verify no fail-open. |
+| **Rising invalid TOTPs** | Concentrated in one cohort or following a rollout. | Separate clock drift/UX from brute force; verify rate limiting. |
+| **Rising push denials / prompts** | Multiple challenges not initiated by the user. | Investigate push fatigue / primary credential compromise; throttle spam. |
+| **Falling phishing-resistant coverage** | Privileged accounts lose permitted methods or policy changes. | Check enrollments, revocations, device replacements, and fallback paths. |
+| **Unusual drop in policy-blocked** | Follows a config change or traffic shift. | Check whether guardrails were disabled; do not assume this is good news. |
+| **Rising disputed recoveries** | `DISPUTED` / "Not me" reports rise above baseline. | Hold related requests, verify, and investigate. |
+| **Unauthorized activation** | Evidence of an unauthorized credential bound. | Trigger high-priority incident response. |
+| **Telemetry source loss** | IdP/verifier events stop arriving while RP logins continue. | Investigate log pipeline loss or authentication bypass paths. |
 
-**Không đặt ngưỡng bằng trực giác mà không xem lưu lượng.** Với hệ thống nhỏ, một sự kiện có thể đáng điều tra; với hệ thống lớn, cần kết hợp baseline, tốc độ tăng, loại tài khoản, giá trị tài nguyên và các dấu hiệu độc lập. Những ngưỡng cụ thể phải được kiểm chứng qua dữ liệu tổ chức và mô hình đe dọa.
+**Do not set thresholds by intuition without examining traffic volume.** In a small system, one event may warrant investigation; in a large system, combine baselines, rate of change, account tier, resource value, and independent signals. Specific thresholds must be validated against organizational data and threat models.
 
-## 13. Từ chỉ số sang quy trình ứng phó sự cố
+## 13. From Metrics to Incident Response Runbooks
 
-Chỉ số là **tín hiệu**, không tự là kết luận pháp chứng. Khi có bất thường, hãy đặt câu hỏi: *đây là lỗi trải nghiệm, lỗi hệ thống, thay đổi chính sách hay một cuộc tấn công đang diễn ra?*
+Metrics are **signals**, not automatic forensic conclusions. When an anomaly appears, ask: *is this a UX issue, a system outage, a policy change, or an active attack?*
 
-### Runbook A — Tỷ lệ xác thực thành công giảm sau thay đổi
+### Runbook A — Authentication Success Rate Drops After a Change
 
-1. Xác nhận **nguồn dữ liệu còn đầy đủ**, không phải dashboard mất event.
-2. So sánh trước/sau theo `method`, `client`, `policy`, thiết bị và thời điểm rollout.
-3. Tách `REJECTED`, `EXPIRED`, `SYSTEM_ERROR` và `POLICY_BLOCKED`.
-4. Kiểm thay đổi WebAuthn RP ID/origin, IdP configuration, TOTP clock drift, push provider hoặc callback RP.
-5. Kiểm **các đường bảo vệ bắt buộc không bị bỏ qua** trong quá trình khắc phục.
-6. Khôi phục dịch vụ hoặc rollback có kiểm soát mà **không tự hạ assurance** của tài khoản rủi ro cao.
-7. Ghi ảnh hưởng tới người dùng, nguyên nhân và hành động phòng ngừa.
+1. Confirm **data sources are complete**, not a dashboard missing events.
+2. Compare before/after by `method`, `client`, `policy`, device, and rollout timestamp.
+3. Separate `REJECTED`, `EXPIRED`, `SYSTEM_ERROR`, and `POLICY_BLOCKED`.
+4. Check changes to WebAuthn RP ID/origin, IdP configuration, TOTP clock drift, push provider, or RP callbacks.
+5. Verify **mandatory protective controls are not bypassed** during remediation.
+6. Restore service or perform controlled rollback **without lowering assurance** on high-risk accounts.
+7. Document user impact, root cause, and preventive actions.
 
-### Runbook B — Có dấu hiệu push bombing/credential stuffing
+### Runbook B — Indicators of Push Bombing / Credential Stuffing
 
-1. Xác định chuỗi request theo account, credential, thời điểm và nguồn ở mức cần thiết.
-2. Phân biệt người dùng đang đăng nhập thật với yêu cầu bất ngờ; đối chiếu báo cáo “Không phải tôi”.
-3. Áp rate limit và cơ chế chống spam, tránh gây khóa oan hàng loạt.
-4. Kiểm có dấu hiệu mật khẩu/yếu tố đầu tiên bị lộ hay không; xem xét thu hồi phiên đáng ngờ.
-5. Hướng dẫn người dùng **không phê duyệt prompt không do mình tạo**, không tiết lộ mã cho người gọi tự xưng hỗ trợ.
-6. Đánh giá chuyển nhóm nhạy cảm sang **phishing-resistant MFA**.
-7. Theo dõi liệu số challenge bất thường giảm mà login hợp lệ vẫn hoạt động.
+1. Identify the request sequence by account, credential, timestamps, and source at the necessary granularity.
+2. Distinguish legitimate user logins from unexpected prompts; cross-check "Not me" reports.
+3. Apply rate limits and anti-spam controls while avoiding mass false lockouts.
+4. Check for indicators that passwords/first factors were compromised; consider revoking suspicious sessions.
+5. Instruct users **never to approve prompts they did not initiate** and never to disclose codes to callers claiming to be support.
+6. Evaluate migrating sensitive cohorts to **phishing-resistant MFA**.
+7. Monitor that anomalous challenges drop while legitimate logins continue working.
 
-### Runbook C — Nghi recovery hoặc thêm authenticator trái phép
+### Runbook C — Suspected Unauthorized Recovery or Authenticator Addition
 
-1. Xác định **recovery case ID**, account, credential được thêm, trạng thái và thời điểm.
-2. Tạm giữ/cancel các yêu cầu còn pending khi có căn cứ; ngăn activation trái phép.
-3. Xác minh báo cáo từ **kênh đáng tin cậy**, không tin contact mới do kẻ yêu cầu nhập.
-4. Kiểm lịch sử thêm/xóa credential, thay contact, helpdesk approvals, phiên và token còn sống.
-5. **Thu hồi credential/session nghi bị chiếm** theo chính sách, bảo vệ tài khoản trước khi cấp lại.
-6. Khôi phục quyền cho chủ tài khoản qua quy trình identity verification/recovery phù hợp.
-7. Lưu bằng chứng, thông báo cần thiết, phân loại mức độ sự cố và đánh giá nguyên nhân gốc.
+1. Identify the **recovery case ID**, account, added credential, status, and timestamps.
+2. Hold/cancel pending requests when warranted; prevent unauthorized activation.
+3. Verify reports via a **trusted channel**; do not trust new contact details entered by the requester.
+4. Audit credential addition/removal history, contact changes, helpdesk approvals, and active sessions/tokens.
+5. **Revoke suspected compromised credentials/sessions** per policy, securing the account before re-issuing.
+6. Restore access to the rightful owner via an appropriate identity verification/recovery process.
+7. Preserve evidence, issue required notifications, classify incident severity, and conduct root-cause analysis.
 
-### Runbook D — Lỗi hạ tầng làm MFA không khả dụng
+### Runbook D — Infrastructure Failure Making MFA Unavailable
 
-1. Khoanh vùng IdP/verifier/state store/push gateway, kiểm tính toàn vẹn của trạng thái challenge.
-2. Nếu không thể kiểm proof hoặc replay, **không fail-open** cho tài nguyên rủi ro cao.
-3. Dùng phương thức dự phòng **đã phê duyệt** có bảo đảm tương xứng, không mặc định chuyển sang SMS/email.
-4. Bảo đảm trạng thái HOTP/TOTP/WebAuthn không bị rollback sau failover.
-5. Khôi phục dịch vụ, kiểm lại token/session đã phát hành trong thời gian sự cố.
-6. Ghi post-incident review, SLO impact và bài kiểm thử phòng ngừa.
+1. Isolate the IdP/verifier/state store/push gateway and check challenge state integrity.
+2. If proofs or replay cannot be verified, **do not fail-open** for high-risk resources.
+3. Use an **approved** backup method with commensurate assurance; do not default to SMS/email.
+4. Ensure HOTP/TOTP/WebAuthn state is not rolled back after failover.
+5. Restore service and audit tokens/sessions issued during the incident.
+6. Record the post-incident review, SLO impact, and preventive test cases.
 
-## 14. Đánh giá an ninh không được bỏ qua yếu tố con người
+## 14. Security Assessments Must Not Ignore Human Factors
 
-Chỉ số kỹ thuật có thể không phản ánh đầy đủ trải nghiệm:
+Technical metrics may fail to capture the full user experience:
 
-- Người dùng không có smartphone phù hợp vẫn cần **authenticator thay thế** như khóa bảo mật được tổ chức hỗ trợ.
-- Sinh trắc học cục bộ là một lựa chọn UX, không nên là con đường duy nhất nếu người dùng không thể sử dụng.
-- Một số thiết bị cũ hoặc trình duyệt có tương thích WebAuthn khác nhau; theo dõi lỗi **theo environment** thay vì suy diễn người dùng “không biết thao tác”.
-- Recovery bị kéo dài do quy trình hỗ trợ có thể làm nhân viên mất khả năng làm việc; cần giám sát **thời gian giải quyết và tỷ lệ khóa oan**.
-- Các chiến dịch bắt buộc MFA có thể khiến người dùng có xu hướng nhấn Approve theo thói quen; nên đo **prompt frequency** và cảnh báo fatigue.
+- Users without an appropriate smartphone still need **alternative authenticators** such as organization-supported security keys.
+- Local biometrics are a UX option, not the sole path if a user cannot use them.
+- Older devices or browsers vary in WebAuthn compatibility; track errors **by environment** rather than assuming users "don't know how to operate it."
+- Prolonged recovery caused by support bottlenecks can block employees from working; monitor **time to resolve and false-lockout rates**.
+- Mandatory MFA campaigns can condition users to tap Approve out of habit; measure **prompt frequency** and alert on fatigue.
 
-Có thể thu thập phản hồi người dùng qua các kênh hỗ trợ mà không cần lưu dữ liệu nhạy cảm không liên quan. **Không tối ưu trải nghiệm bằng cách loại bỏ các bước bảo vệ bắt buộc**.
+User feedback can be gathered via support channels without storing unrelated sensitive data. **Do not optimize UX by removing mandatory protective steps.**
 
-## 15. Ma trận kiểm thử chỉ số và telemetry
+## 15. Metrics and Telemetry Test Matrix
 
-| Tình huống thử | Kỳ vọng |
+| Test Scenario | Expected Outcome |
 | --- | --- |
-| Một tài khoản đăng ký ba authenticator | Coverage tài khoản chỉ tăng tối đa **một**. |
-| Credential pending chưa được chứng minh sở hữu | Không được tính active enrollment. |
-| Credential revoked nhưng còn trong registry | Không được tính coverage đạt chính sách. |
-| Quản trị viên chỉ có TOTP trong chính sách yêu cầu FIDO2 | Không được tính policy-compliant coverage. |
-| Người dùng mở QR rồi bỏ dở | Có enrollment started, không có activated. |
-| Một enrollment request được retry qua mạng | Không đếm thành hai lần khởi tạo hợp lệ nếu cùng transaction. |
-| Một challenge có ba proof attempts, lần cuối hợp lệ | Ba attempts, một challenge accepted, một transaction theo kết quả thực. |
-| Challenge accepted nhưng callback RP lỗi | Không được suy ra session established. |
-| RP tạo session nhưng không có event MFA khi policy yêu cầu | Phát hiện telemetry gap/bypass, không tự gọi là xác thực đạt. |
-| OTP đúng nhưng challenge đã hết hạn | Không đếm accepted; ghi trạng thái/nhóm lý do phù hợp. |
-| Push gateway trả delivered nhưng người dùng chưa approve | Không ghi verified/accepted. |
-| WebAuthn assertion sai origin/RP ID | Bị từ chối; không bỏ kiểm origin để tăng success. |
-| Mã TOTP bị nộp lại sau khi đã tiêu thụ | Ghi replay/duplicate phù hợp, không tính thêm một thành công. |
-| Hai verifier cùng xử lý một challenge | Tối đa một event verified sau commit. |
-| Một transaction bị hủy bởi người dùng | Phân loại cancel, không tự gộp system failure. |
-| User bấm “Không phải tôi” trên push | Ghi deny/suspicious prompt, không coi mặc định UX failure. |
-| IdP yêu cầu phishing-resistant nhưng RP nhận kết quả yếu | Ghi policy blocked, không tạo session đặc quyền. |
-| Bật legacy API bypass policy | Được phát hiện bởi kiểm thử enforcement và đối chiếu RP–IdP. |
-| Recovery case còn pending cuối tháng | Hiện pending; không mặc định thành công hoặc thất bại cuối cùng. |
-| Recovery bị từ chối do nghi mạo danh | Có trạng thái rejected và phân loại điều tra, không tự gọi là lỗi hệ thống. |
-| Recovery hoàn tất nhưng credential chưa active | Không ghi recovery completed. |
-| Có credential được thêm trái phép | Cảnh báo sự cố, lưu được correlation để điều tra. |
-| Event pipeline gửi lặp event verified | Tổng hợp loại trùng bằng event ID/transaction. |
-| Sự kiện đến trễ sau thời điểm chốt | Dashboard điều chỉnh/đánh dấu late data theo quy tắc đã công bố. |
-| Một nguồn verifier ngừng gửi log | Cảnh báo thiếu telemetry, không kết luận không có attack. |
-| Metric được thay định nghĩa | Có version/changelog, không so sánh trực tiếp hai định nghĩa khác nhau. |
+| One account registers three authenticators | Account coverage increases by at most **one**. |
+| Pending credential without proven possession | Not counted as an active enrollment. |
+| Revoked credential still in registry | Not counted toward policy-compliant coverage. |
+| Admin has only TOTP under a FIDO2-required policy | Not counted toward policy-compliant coverage. |
+| User opens QR code and abandons | `enrollment started` recorded, no `activated`. |
+| Enrollment request retried over network | Not double-counted as two valid initiations for the same transaction. |
+| One challenge has three proof attempts, last succeeds | Three attempts, one challenge accepted, one transaction per actual outcome. |
+| Challenge accepted but RP callback fails | Must not infer `session established`. |
+| RP creates session with no MFA event when policy requires it | Telemetry gap/bypass detected; not marked as valid authentication. |
+| Valid OTP submitted after challenge expired | Not counted as accepted; appropriate state/reason group recorded. |
+| Push gateway returns delivered, user has not approved | Do not emit `verified`/`accepted`. |
+| WebAuthn assertion with wrong origin/RP ID | Rejected; do not skip origin checks to boost success. |
+| TOTP code resubmitted after consumption | Recorded as replay/duplicate; does not count as another success. |
+| Two verifiers process the same challenge concurrently | At most one `verified` event after commit. |
+| User cancels a transaction | Classified as cancelled; not lumped into system failure. |
+| User clicks "Not me" on push | Recorded as deny/suspicious prompt; not defaulted to UX failure. |
+| IdP requires phishing-resistant but RP receives weak result | Recorded as policy blocked; no privileged session created. |
+| Legacy API bypasses policy when enabled | Detected by enforcement tests and RP–IdP reconciliation. |
+| Recovery case still pending at month end | Shown as pending; not defaulted to final success or failure. |
+| Recovery rejected due to suspected impersonation | Recorded as rejected with investigation category; not classified as system error. |
+| Recovery completes but credential not yet active | Do not emit `recovery completed`. |
+| Unauthorized credential added | Incident alert triggered with correlation preserved for investigation. |
+| Event pipeline delivers duplicate `verified` event | Aggregation deduplicates by event ID/transaction. |
+| Event arrives late after cutoff | Dashboard adjusts/flags late data per published rule. |
+| A verifier source stops sending logs | Missing-telemetry alert fires; do not conclude no attacks occurred. |
+| Metric definition changes | Versioned/changelogged; two different definitions are not directly compared. |
 
-Các bài thử cần thực hiện bằng **tài khoản và môi trường được cấp quyền**, không gửi OTP thật của người khác hoặc tạo push spam lên tài khoản sản xuất ngoài phạm vi cho phép.
+Execute tests using **authorized accounts and environments**; never send real OTPs belonging to others or generate push spam against unauthorized production accounts.
 
-## 16. Checklist xây dashboard MFA phục vụ ứng phó sự cố
+## 16. Checklist for Building an Incident-Response MFA Dashboard
 
-- [ ] Mỗi chỉ số có **tên, đơn vị, tử số, mẫu số, cửa sổ thời gian và owner**.
-- [ ] Phân biệt account, credential, enrollment transaction, authentication transaction, challenge, attempt, session và recovery case.
-- [ ] Coverage tính theo **tài khoản active có authenticator được policy cho phép**, không đếm thiết bị thay tài khoản.
-- [ ] Có tỷ lệ **phishing-resistant và enforced coverage** cho nhóm rủi ro cao.
-- [ ] Enrollment funnel tách `started`, `activated`, `failed`, `cancelled` và `pending`.
-- [ ] MFA challenge acceptance khác MFA transaction completion và RP session establishment.
-- [ ] Kết quả thất bại được phân loại rõ: proof sai, timeout, user deny/cancel, policy block và system error.
-- [ ] Có giám sát brute force, replay, push fatigue, fallback yếu và thay đổi credential bất thường.
-- [ ] Recovery đo completion **kèm xác minh danh tính, fraud, thời gian xử lý và khóa oan**.
-- [ ] Có chỉ số phê duyệt/thu hồi authenticator và response khi có báo cáo “Không phải tôi”.
-- [ ] Dữ liệu được phân tầng theo method, policy, ứng dụng, vai trò/rủi ro và thời gian.
-- [ ] Mỗi tỷ lệ hiển thị **mẫu số/số lượng**, không chỉ phần trăm.
-- [ ] Cohort pending được xử lý rõ; không so sánh cohort chưa trưởng thành với cohort đã kết thúc.
-- [ ] Có event/transaction IDs để loại trùng và tương quan IdP–verifier–RP–recovery.
-- [ ] Event `verified` chỉ được phát **sau commit**, không ngay khi proof trông hợp lệ.
-- [ ] Theo dõi mất telemetry, event delay, clock skew, schema version và thay đổi policy.
-- [ ] Log không chứa OTP, seed, private key, cookie/token, recovery code hoặc dữ liệu sinh trắc thô.
-- [ ] Có phân quyền truy cập dashboard/log, thời hạn lưu và biện pháp bảo vệ dữ liệu cá nhân.
-- [ ] SLO/alert được chọn từ baseline, rủi ro và lưu lượng thực, không mặc định một ngưỡng cho mọi hệ thống.
-- [ ] Có runbook cho giảm success, verifier outage, push bombing và recovery gian lận.
-- [ ] Không “sửa” chỉ số bằng cách tắt MFA, tăng cửa sổ OTP vô hạn hoặc bật fallback yếu.
-- [ ] Có thể chứng minh **đường login/API thực sự cưỡng chế MFA** cho tài nguyên được bảo vệ.
-- [ ] Đã thử dữ liệu trùng, thiếu, đến muộn, retry, nhiều instance và callback RP lỗi.
-- [ ] Có báo cáo cho lãnh đạo về **rủi ro tồn đọng và hành động xử lý**, không chỉ số lượt đăng nhập.
+- [ ] Every metric has a **name, unit, numerator, denominator, time window, and owner**.
+- [ ] Accounts, credentials, enrollment transactions, authentication transactions, challenges, attempts, sessions, and recovery cases are distinguished.
+- [ ] Coverage is calculated by **active accounts with policy-permitted authenticators**, not counting devices as accounts.
+- [ ] **Phishing-resistant and enforced coverage** rates exist for high-risk cohorts.
+- [ ] Enrollment funnel separates `started`, `activated`, `failed`, `cancelled`, and `pending`.
+- [ ] MFA challenge acceptance is separated from MFA transaction completion and RP session establishment.
+- [ ] Failure outcomes are clearly categorized: invalid proof, timeout, user deny/cancel, policy block, and system error.
+- [ ] Monitoring covers brute force, replay, push fatigue, weak fallbacks, and anomalous credential changes.
+- [ ] Recovery measures completion **alongside identity verification, fraud, turnaround time, and false lockouts**.
+- [ ] Metrics exist for authenticator approvals/revocations and responses to "Not me" reports.
+- [ ] Data is stratified by method, policy, application, role/risk, and time.
+- [ ] Every percentage displays its **denominator/counts**, not just a percentage.
+- [ ] Pending cohorts are handled explicitly; immature cohorts are not compared against settled cohorts.
+- [ ] Event/transaction IDs exist for deduplication and IdP–verifier–RP–recovery correlation.
+- [ ] `verified` events emit **only after commit**, not merely when a proof looks valid.
+- [ ] Telemetry loss, event lag, clock skew, schema versions, and policy changes are tracked.
+- [ ] Logs contain no OTPs, seeds, private keys, cookies/tokens, recovery codes, or raw biometrics.
+- [ ] Dashboard/log access controls, retention periods, and personal data protections are in place.
+- [ ] SLOs/alerts are derived from baselines, risk, and real traffic rather than one default threshold for all systems.
+- [ ] Runbooks exist for success drops, verifier outages, push bombing, and fraudulent recovery.
+- [ ] Metrics are never "fixed" by disabling MFA, infinitely extending OTP windows, or enabling weak fallbacks.
+- [ ] You can prove **login/API paths actually enforce MFA** for protected resources.
+- [ ] Duplicate, missing, late, retried, multi-instance, and failed RP callback scenarios are tested.
+- [ ] Executive reporting covers **residual risk and remediation actions**, not just login counts.
 
-**Kết luận:** Một dashboard MFA có giá trị phải nói được **ai đã được bảo vệ, quá trình xác thực có hoàn tất đúng chính sách, lỗi nào cản trở người dùng hợp lệ và đường nào đang bị lợi dụng**. Hãy đo đăng ký theo **tài khoản và credential active**, đo thành công theo **challenge – transaction – phiên** riêng biệt, phân loại thất bại theo **nguyên nhân bảo mật/kỹ thuật/trải nghiệm**, và đo khôi phục theo cả **khả năng lấy lại quyền truy cập lẫn nguy cơ mạo danh**. Khi số liệu có định nghĩa rõ, được tương quan giữa IdP, verifier và RP, được bảo vệ khỏi lộ bí mật và gắn với runbook, chúng trở thành công cụ vận hành và ứng phó sự cố thực chất — không chỉ là những biểu đồ đẹp.
+**Conclusion:** a valuable MFA dashboard must tell you **who is protected, whether authentication completes in compliance with policy, which errors hinder legitimate users, and which paths are being abused**. Measure enrollment by **active accounts and credentials**, measure success separately across **challenges, transactions, and sessions**, categorize failures by **security, technical, and UX causes**, and measure recovery by both **access restoration and impersonation risk**. When metrics have clear definitions, are correlated across IdP, verifier, and RP, are protected from secret leakage, and are tied to runbooks, they become genuine operational and incident-response instruments—not just pretty charts.
 
-### Tài liệu tham khảo
+### References
 
 - [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html)
 - [NIST SP 800-63C-4 – Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html)

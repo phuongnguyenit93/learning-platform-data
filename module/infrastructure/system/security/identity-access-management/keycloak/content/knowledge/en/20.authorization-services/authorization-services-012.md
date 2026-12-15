@@ -1,48 +1,48 @@
-# Quản lý cache cùng độ mới của quyết định phân quyền
+# Managing Caches and Freshness of Authorization Decisions
 
-Cache giúp giảm độ trễ và tải cho hệ thống phân quyền, nhưng cũng giữ lại kết quả của một thời điểm trước đó. Khi role bị thu hồi, owner thay đổi hoặc policy được siết lại, một quyết định đã cache có thể tiếp tục cho phép thao tác nếu hệ thống chưa thiết kế giới hạn sử dụng và cơ chế cập nhật phù hợp.
+Caching reduces latency and load on the authorization system, yet it also preserves an outcome from an earlier point in time. When a role is revoked, an owner changes, or a policy is tightened, a cached decision can continue allowing operations if the system lacks appropriate usage limits and refresh mechanisms.
 
-Trong Keycloak Authorization Services, cần xem cả quyền được mang trong token, việc đánh giá tại Keycloak và cách ứng dụng thực thi kết quả. Xóa một cache ở một lớp không tự làm mới mọi lớp còn lại.
+In Keycloak Authorization Services, you must examine permissions carried inside tokens, evaluation inside Keycloak, and how the application enforces results. Clearing a cache in one layer does not automatically refresh every remaining layer.
 
-Bài học dùng ví dụ `invoice-api`: người dùng được xem hoặc duyệt hóa đơn theo quyền hiện có. Nội dung tập trung vào kiến trúc bảo mật và vận hành chung, không phụ thuộc Java hay Spring.
+This lesson uses `invoice-api` as an example: users view or approve invoices per current permissions. Content focuses on general security architecture and operations, independent of Java or Spring.
 
-## 1. Token hợp lệ và quyết định mới là hai thuộc tính khác nhau
+## 1. Valid Token and Fresh Decision Are Two Different Properties
 
-Giả sử lúc 09:00, một người được cấp quyền `approve` trên hóa đơn `1042`. Lúc 09:01, quyền duyệt bị thu hồi. Nếu người đó tiếp tục sử dụng token đã có hoặc API tiếp tục dùng một kết quả cho phép trong cache, request lúc 09:02 có thể vẫn được xử lý theo trạng thái cũ.
+Suppose at 09:00, a user is granted `approve` permission on invoice `1042`. At 09:01, approval permission is revoked. If that person continues using an existing token or the API keeps using a cached permit result, a request at 09:02 can still be processed under the old state.
 
-Cần phân biệt:
+Distinguish:
 
-- **Tính hợp lệ của token:** token có nguồn phát hành đúng, được bảo vệ đúng, có audience phù hợp và còn đáp ứng các điều kiện kiểm tra hay không.
-- **Độ mới của dữ liệu đầu vào:** role, tenant, owner, trạng thái tài nguyên hoặc ngữ cảnh có phản ánh thay đổi gần đây không.
-- **Độ mới của quyết định:** kết quả phân quyền được đánh giá từ lúc nào và đã có thay đổi nào khiến kết quả không còn dùng được.
+- **Token validity:** whether the token comes from the right issuer, is properly protected, has a matching audience, and satisfies validation checks.
+- **Input data freshness:** whether roles, tenant, owner, resource state, or context reflect recent changes.
+- **Decision freshness:** when the authorization result was evaluated and whether any change has made that result unusable.
 
-Một token có chữ ký hợp lệ không chứng minh các role hoặc permission bên trong vẫn giống trạng thái quản trị hiện tại. Một lời gọi trực tuyến tới PDP cũng chưa bảo đảm quyết định dùng dữ liệu mới nếu policy đang đánh giá những claim cũ từ token hoặc nguồn thuộc tính chưa được cập nhật.
+A token with a valid signature does not prove the roles or permissions inside still match current administrative state. An online call to the PDP does not guarantee fresh-data decisions either if policies evaluate stale claims from a token or unrefreshed attribute sources.
 
-Không dùng từ “real time” như một bảo đảm chung. Hãy mô tả cụ thể khoảng trễ được chấp nhận và những đường cập nhật đã được kiểm chứng.
+Do not use the phrase "real time" as a blanket guarantee. Describe specifically the acceptable lag and the verified update paths.
 
-## 2. Nhận diện các lớp giữ trạng thái
+## 2. Identifying State-Holding Layers
 
-| Lớp | Thông tin được giữ | Khi thay đổi có thể chưa được thấy |
+| Layer | Information held | When changes may not yet be visible |
 |---|---|---|
-| Access token hoặc RPT ở client | Claim và permission đã cấp | Policy, role hoặc quyền mới không tự viết lại token đang có |
-| Cache kết quả introspection | Trạng thái và metadata token nhận ở lần hỏi trước | Kết quả có thể cũ trước lần introspection tiếp theo |
-| Cache quyết định tại PEP | Cho phép/từ chối cho một câu hỏi quyền | Thay đổi policy hoặc ngữ cảnh chưa làm mất entry |
-| Cache metadata tài nguyên | Mapping URI/ID, scope, owner hoặc thuộc tính theo thiết kế | PEP có thể hỏi sai resource hoặc dùng owner cũ |
-| Cache dữ liệu đầu vào policy | Thuộc tính danh tính, quan hệ, dữ liệu nghiệp vụ | PDP đánh giá lại nhưng vẫn dựa trên dữ liệu cũ |
-| Cache nội bộ Keycloak | Dữ liệu phục vụ hoạt động của cụm theo cấu hình | Phải xem cơ chế đồng bộ và invalidation của phiên bản triển khai |
-| Cache khóa xác minh token | Khóa công khai và metadata xác minh | Đây là vấn đề xác minh chữ ký, không phải cache quyết định quyền |
+| Access token or RPT at client | Issued claims and permissions | New policies, roles, or permissions do not rewrite existing tokens |
+| Introspection result cache | Token status and metadata from prior query | Results can be stale until the next introspection |
+| Decision cache at PEP | Allow/deny for a permission query | Policy or context changes have not evicted the entry |
+| Resource metadata cache | URI/ID mappings, scopes, owners, or attributes per design | PEP may query the wrong resource or use a stale owner |
+| Policy input data cache | Identity attributes, relationships, business data | PDP re-evaluates but still relies on stale data |
+| Keycloak internal caches | Data serving cluster operations per configuration | Must review sync and invalidation mechanisms of the deployed version |
+| Token verification key cache | Public keys and verification metadata | This is a signature verification concern, not a permission decision cache |
 
-Các lớp trên không đồng nghĩa cùng một cấu hình TTL. Một cache đường dẫn trong thư viện tích hợp có thể chỉ lưu thông tin resource mapping; không nên gọi nó là cache quyết định nếu nó không lưu kết quả cho phép/từ chối.
+These layers do not share a single TTL setting. A path cache in an integration library may only store resource mapping data; do not call it a decision cache if it does not store allow/deny outcomes.
 
-Keycloak có các cache nội bộ và cơ chế invalidation phục vụ cụm. Chúng không tự quản lý cache quyết định do gateway hoặc API của ứng dụng tạo ra. Cấu hình cụ thể phải theo [hướng dẫn cache của Keycloak](https://www.keycloak.org/server/caching) và đúng phiên bản đang vận hành.
+Keycloak has internal caches and cluster invalidation mechanisms. They do not automatically manage decision caches created by your gateway or application API. Specific settings must follow [Keycloak's caching guide](https://www.keycloak.org/server/caching) for your exact running version.
 
-Không giả định mọi cách tích hợp Authorization Services đều cung cấp sẵn cùng một cache, cùng key và cùng mặc định. Những ví dụ TTL hoặc schema trong bài là thiết kế ứng dụng minh họa, không phải tên option mặc định của Keycloak.
+Do not assume every Authorization Services integration provides the same cache, keys, and defaults out of the box. TTL or schema examples in this lesson are illustrative application designs, not Keycloak default option names.
 
-## 3. RPT lưu kết quả cấp quyền tại một thời điểm
+## 3. RPTs Store Grant Outcomes at a Point in Time
 
-Keycloak có thể cấp **Requesting Party Token — RPT**, token mang các permission được cấp. Resource server có thể xác minh JWT và kiểm tra quyền trong token mà không gọi lại máy chủ định danh cho từng request. Cần xác minh token đầy đủ, không chỉ giải mã payload. [Tài liệu RPT của Keycloak](https://www.keycloak.org/docs/26.2.5/authorization_services/index.html#_service_rpt) mô tả khả năng này.
+Keycloak can issue a **Requesting Party Token — RPT**, a token carrying granted permissions. Resource servers can verify the JWT and inspect permissions in the token without calling the identity server on every request. Full token verification is required, not merely decoding the payload. [Keycloak's RPT documentation](https://www.keycloak.org/docs/26.2.5/authorization_services/index.html#_service_rpt) describes this capability.
 
-Ví dụ phần quyền trong token:
+Example permission section in a token:
 
 ```json
 {
@@ -57,54 +57,54 @@ Ví dụ phần quyền trong token:
 }
 ```
 
-Đây là phần payload minh họa. Quyền trong đó không tự thay đổi khi người quản trị sửa permission trên máy chủ. Nếu API đang chấp nhận token theo xác minh cục bộ, thời gian token còn có thể được dùng là một phần của cửa sổ ảnh hưởng cần quản lý.
+This is an illustrative payload excerpt. Permissions inside it do not automatically change when an administrator edits permissions on the server. If the API accepts tokens via local verification, the remaining usable lifetime of the token is part of the exposure window to manage.
 
-### 3.1. Introspection không đồng nghĩa đánh giá lại mọi policy
+### 3.1. Introspection Does Not Mean Re-Evaluating Every Policy
 
-Introspection giúp hỏi trạng thái và metadata của token theo hợp đồng máy chủ. Nó không nên được mặc định hiểu là chạy lại mọi policy Authorization Services cho mọi resource dựa trên toàn bộ dữ liệu nghiệp vụ hiện tại.
+Introspection queries token status and metadata per the server contract. It should not be assumed to re-run all Authorization Services policies for every resource against all current business data.
 
-Nếu cần một quyết định mới cho `invoice-1042#approve`, phải xác định rõ cơ chế đánh giá quyền và dữ liệu đầu vào được dùng. `active=true` của một token không tự trả lời mọi câu hỏi phân quyền đối tượng.
+If a fresh decision is needed for `invoice-1042#approve`, specify clearly the evaluation mechanism and input data used. A token's `active=true` does not answer every object-level authorization question.
 
-Nếu cache kết quả introspection, resource server lại tạo thêm khoảng trễ trước khi biết trạng thái thay đổi. RFC 7662 nêu sự đánh đổi giữa cache, hiệu năng và độ mới; khi phản hồi có `exp`, kết quả không được cache vượt quá thời điểm đó. Xem [RFC 7662, Security Considerations](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
+If caching introspection results, the resource server introduces further delay before seeing status changes. RFC 7662 notes the trade-off between caching, performance, and freshness; when a response contains `exp`, results must not be cached beyond that timestamp. See [RFC 7662, Security Considerations](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
 
-### 3.2. Cấp token mới cũng cần đúng dữ liệu đầu vào
+### 3.2. Issuing a Fresh Token Also Needs Fresh Input Data
 
-Lấy lại token hoặc xin lại quyền là cơ hội đánh giá mới, nhưng không tự bảo đảm mọi nguồn dữ liệu đã cập nhật. Nếu nguồn thuộc tính hoặc pipeline đồng bộ còn chậm, quyết định mới vẫn có thể dựa trên trạng thái cũ.
+Re-fetching a token or re-requesting permissions is an opportunity for fresh evaluation, yet does not guarantee every data source is up to date. If an attribute source or sync pipeline lags, the new decision can still rest on stale state.
 
-Vì vậy cần điều tra cả thời điểm thay đổi tại nguồn, thời điểm Keycloak nhìn thấy thay đổi, thời điểm đánh giá và thời điểm PEP thực thi.
+Therefore, investigate change time at the source, the time Keycloak sees the change, evaluation time, and PEP enforcement time.
 
-## 4. Đặt yêu cầu về độ mới trước khi chọn TTL
+## 4. Set Freshness Requirements Before Choosing TTLs
 
-Yêu cầu hữu ích là: “Sau khi thu hồi quyền, mọi request duyệt mới phải bị chặn trong tối đa bao lâu?” Câu trả lời cần gắn với loại thao tác và mức ảnh hưởng.
+A useful question is: "After a permission is revoked, within what maximum time must every new approval request be blocked?" The answer should tie to operation type and impact level.
 
-| Loại thao tác minh họa | Cách suy nghĩ về độ mới |
+| Illustrative operation type | How to reason about freshness |
 |---|---|
-| Xem tài liệu ít nhạy cảm | Có thể chấp nhận một khoảng trễ được thống nhất |
-| Xem hồ sơ nhạy cảm | Cần giới hạn chặt hơn về token, quyết định và dữ liệu nguồn |
-| Duyệt khoản chi lớn | Có thể yêu cầu đánh giá mới hoặc kiểm tra trạng thái hiện hành bổ sung |
-| Khóa khẩn cấp một danh tính | Cần biết cơ chế nào thật sự chặn được trên mọi đường thực thi |
+| Viewing low-sensitivity documents | May tolerate an agreed lag window |
+| Viewing sensitive records | Needs tighter bounds on tokens, decisions, and source data |
+| Approving large disbursements | May require fresh evaluation or additional live state checks |
+| Emergency identity lockout | Must know which mechanism actually blocks across every enforcement path |
 
-Không có một TTL an toàn cho mọi tài nguyên. TTL 30 giây trong ví dụ học tập là một giá trị giả định, không phải khuyến nghị mặc định cho production.
+No single TTL is safe for every resource. A 30-second TTL in an educational example is a hypothetical value, not a default production recommendation.
 
-Một thiết kế cần ghi rõ:
+A design should specify clearly:
 
 ```text
-Loại thao tác: duyệt hóa đơn
-Độ trễ thu hồi chấp nhận: theo yêu cầu nghiệp vụ đã thống nhất
-Nguồn quyền: policy Keycloak + dữ liệu đầu vào đã xác định
-Điểm thực thi: invoice-api trên mọi replica
-Lớp cache: token, metadata, quyết định
-Cơ chế cập nhật: TTL, invalidation hoặc kiểm tra bổ sung
-Giới hạn khi mất kết nối: được mô tả và kiểm chứng
+Operation type: invoice approval
+Acceptable revocation lag: per agreed business requirement
+Permission source: Keycloak policies + defined input data
+Enforcement point: invoice-api across all replicas
+Cache layers: tokens, metadata, decisions
+Update mechanism: TTL, invalidation, or supplementary checks
+Outage bounds: documented and verified
 ```
 
-Nếu phải chặn gần như ngay lập tức, chỉ giảm TTL của một cache trong khi token cũ vẫn được chấp nhận lâu hơn thường chưa giải quyết được yêu cầu.
+If blocking must take effect nearly immediately, merely lowering one cache's TTL while old tokens remain accepted longer usually fails to meet the requirement.
 
-## 5. Thiết kế cache key đúng với câu hỏi phân quyền
+## 5. Designing Cache Keys Matching the Authorization Question
 
-Một quyết định thường phụ thuộc vào nhiều hơn subject. Cache theo `userId` có thể tái sử dụng nhầm quyền của một hóa đơn cho hóa đơn khác hoặc nhầm quyền xem thành quyền duyệt.
+A decision usually depends on more than the subject. Caching by `userId` can wrongly reuse one invoice's permissions for another invoice or confuse view permission with approve permission.
 
-Một cache key khái niệm có thể gồm:
+A conceptual cache key might include:
 
 ```text
 issuer
@@ -118,32 +118,32 @@ issuer
 + policy-generation-if-managed
 ```
 
-Chỉ đưa vào key những giá trị có ý nghĩa đã xác định; đồng thời phải bao phủ mọi yếu tố có thể làm thay đổi kết quả.
+Include only values with defined semantics, while covering every factor capable of altering the outcome.
 
-### 5.1. Những chiều dễ bị thiếu
+### 5.1. Dimensions Easily Missed
 
-- **Issuer hoặc realm:** cùng giá trị subject ở hai không gian danh tính không được mặc định là cùng người.
-- **Resource:** có quyền trên hóa đơn `1042` không đồng nghĩa có quyền trên `2048`.
-- **Scope:** `view` khác `approve`; tập quyền bắt buộc của một thao tác cũng cần được biểu diễn chính xác.
-- **Tenant:** không lấy tenant header chưa xác minh làm căn cứ cô lập.
-- **Ngữ cảnh token:** cùng subject có thể xuất hiện trong các token có client, quyền, mức xác thực hoặc bối cảnh ủy quyền khác nhau.
-- **Phiên bản dữ liệu liên quan:** owner, số tiền, trạng thái tài nguyên hoặc quan hệ nghiệp vụ có thể thay đổi.
+- **Issuer or realm:** identical subject values across two identity spaces must not be assumed to be the same person.
+- **Resource:** permission on invoice `1042` does not mean permission on `2048`.
+- **Scope:** `view` differs from `approve`; the exact set of scopes required by an operation must be represented accurately.
+- **Tenant:** never use an unverified tenant header as an isolation key.
+- **Token context:** the same subject can appear in tokens with different clients, scopes, authentication levels, or delegation contexts.
+- **Relevant data version:** owner, amount, resource status, or business relationships can change.
 
-Nếu policy phụ thuộc thiết bị, địa chỉ nguồn, thời gian hoặc thuộc tính rủi ro, cache key và thời hạn cũng cần phản ánh những yếu tố đó. Nếu không thể biểu diễn an toàn, hãy giảm phạm vi cache hoặc không cache kết quả cho trường hợp này.
+If a policy depends on device, source address, time, or risk attributes, the cache key and lifetime must reflect those factors too. If they cannot be safely represented, narrow cache scope or skip caching for that case.
 
-### 5.2. Chuẩn hóa có kiểm soát
+### 5.2. Controlled Normalization
 
-Chuẩn hóa tập scope bằng quy tắc rõ ràng, chẳng hạn loại trùng và sắp xếp trước khi tạo key. Không để hai thứ tự của cùng một tập tạo hai entry không cần thiết, nhưng cũng không gom những tập quyền khác nhau thành một key chung.
+Normalize scope sets with explicit rules, such as deduplicating and sorting before building keys. Avoid letting two orderings of the same set create unnecessary duplicate entries, while never collapsing distinct permission sets into one shared key.
 
-Resource nên là định danh đã được máy chủ giải từ route và đối tượng thực tế. Dùng nguyên URL do caller cung cấp có thể bị ảnh hưởng bởi alias, URL encoding hoặc tham số không liên quan. Ngược lại, bỏ quá nhiều thông tin khi chuẩn hóa có thể ghép nhầm hai tài nguyên.
+Resource should be the identifier resolved server-side from the route and real object. Using a raw caller-provided URL can suffer from aliases, URL encoding, or irrelevant parameters. Conversely, stripping too much detail during normalization can conflate two resources.
 
-Không dùng raw bearer token làm dữ liệu log hoặc key hiển thị. Nếu cần phân biệt ngữ cảnh theo từng token, có thể dùng định danh hoặc fingerprint được thiết kế phù hợp, rồi quản lý quyền truy cập và thời gian lưu của chính dữ liệu đó.
+Never use raw bearer tokens as log fields or visible keys. If distinguishing per-token context is needed, use a suitably designed identifier or fingerprint and govern access and retention of that data.
 
-## 6. Entry cache phải có hạn sử dụng tuyệt đối
+## 6. Cache Entries Must Have Absolute Expiration
 
-Một entry tối thiểu cần biết nó trả lời câu hỏi nào, kết quả là gì, lúc nào được đánh giá và đến khi nào còn được dùng.
+At minimum, an entry needs to know which question it answers, what the result is, when it was evaluated, and until when it remains usable.
 
-Ví dụ schema do ứng dụng thiết kế:
+Illustrative application-designed schema:
 
 ```json
 {
@@ -157,11 +157,11 @@ Ví dụ schema do ứng dụng thiết kế:
 }
 ```
 
-Các trường `context_version` hoặc `policy_generation` là ví dụ tích hợp do hệ thống quản lý. Không giả định mọi phản hồi Keycloak đều có sẵn một policy version hoặc một trường thời hạn quyết định như trên.
+Fields such as `context_version` or `policy_generation` are integration examples managed by the system. Do not assume every Keycloak response includes such a policy version or decision expiration field out of the box.
 
-### 6.1. Giới hạn TTL bằng những bằng chứng còn hiệu lực
+### 6.1. Bound TTL by Supporting Evidence Validity
 
-Có thể tính một mốc dùng lại theo nguyên tắc:
+A reuse boundary can be calculated on the principle:
 
 ```text
 usable_until = min(
@@ -172,153 +172,153 @@ usable_until = min(
 )
 ```
 
-Chỉ dùng các mốc thực sự xác định được. Nếu policy phụ thuộc một điều kiện thời gian mà PEP không biết khi nào đổi, không được tự điền một mốc xa trong tương lai để tăng cache hit.
+Use only timestamps that can actually be determined. If a policy depends on a time condition whose change time the PEP does not know, never fill in a far-future timestamp to boost cache hits.
 
-Token vẫn phải được kiểm tra theo hợp đồng bảo mật ở request hiện tại. Một quyết định còn trong TTL không cho phép bỏ qua token hết hạn hoặc không hợp lệ. Ngữ nghĩa `exp` của JWT được quy định trong [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4); đồng hồ và khoảng dung sai có kiểm soát cần được xử lý nhất quán.
+Tokens still must be validated against the security contract on the current request. A decision still within its TTL never permits ignoring an expired or invalid token. JWT `exp` semantics are specified in [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4); clocks and controlled skew tolerances must be handled consistently.
 
-Ví dụ, TTL cấu hình là 60 giây nhưng token chỉ còn 12 giây trước mốc hết hiệu lực áp dụng. Cache không được biến 12 giây đó thành 60 giây sử dụng quyền.
+For instance, if the configured TTL is 60 seconds but the token has only 12 seconds left before its applicable expiration boundary, the cache must not turn those 12 seconds into 60 seconds of permission use.
 
-### 6.2. Cache hit không phải lần đánh giá mới
+### 6.2. A Cache Hit Is Not a Fresh Evaluation
 
-Không kéo dài thời hạn của một kết quả cho phép chỉ vì nó đang được sử dụng thường xuyên. Với sliding expiration, một người liên tục gọi API có thể giữ một kết quả cũ lâu hơn dự định nếu không có giới hạn tuyệt đối.
+Never extend the lifetime of a permit result just because it is being used frequently. With sliding expiration, someone calling the API continuously could keep a stale result alive longer than intended unless an absolute cap exists.
 
-Có thể dùng cơ chế đẩy entry ít dùng ra khỏi bộ nhớ, nhưng phải tách quản lý dung lượng khỏi thời hạn an toàn. Eviction vì thiếu bộ nhớ làm giảm hit rate; nó không thay thế một chính sách freshness.
+Least-recently-used eviction can manage memory capacity, but capacity management must remain separate from safety expiration. Eviction due to memory pressure lowers hit rates; it does not replace a freshness policy.
 
-### 6.3. Cache kết quả từ chối khác với cache lỗi
+### 6.3. Caching Denials Differs from Caching Errors
 
-Kết quả từ chối có thể được cache theo chính sách riêng để giảm lặp lại đánh giá. Tuy nhiên nó cũng có thể làm người dùng vừa được cấp quyền tiếp tục bị từ chối đến khi entry hết hạn hoặc bị invalidation.
+Deny outcomes can be cached under their own policy to reduce repeated evaluations. However, doing so can also keep a newly granted user denied until the entry expires or is invalidated.
 
-Không biến timeout, lỗi TLS, lỗi parse hoặc HTTP lỗi của phụ thuộc thành một kết quả policy `deny` bền vững. Các lỗi này cần được phân loại riêng. Request có thể phải dừng an toàn, nhưng chẩn đoán vận hành phải biết đó là lỗi phụ thuộc thay vì chủ thể thực sự không đủ quyền.
+Never turn dependency timeouts, TLS errors, parse errors, or HTTP errors into a persistent policy `deny` entry. These errors must be classified separately. Requests may need to halt safely, yet operational diagnostics must recognize a dependency failure rather than a subject truly lacking permissions.
 
-## 7. Invalidation phải bao phủ mọi nơi thực thi
+## 7. Invalidation Must Reach Every Enforcement Point
 
-TTL tạo giới hạn thời gian sử dụng; invalidation giúp phản ứng sớm hơn với thay đổi đã biết. Hai cơ chế thường bổ sung cho nhau.
+TTLs cap usage duration; invalidation helps react sooner to known changes. The two mechanisms typically complement each other.
 
-Các thay đổi có thể cần làm mất entry liên quan:
+Changes that may require invalidating related entries:
 
-| Thay đổi | Entry có thể bị ảnh hưởng |
+| Change | Potentially affected entries |
 |---|---|
-| Thu hồi role hoặc membership | Quyết định dùng role hoặc membership của chủ thể |
-| Sửa policy hoặc permission | Quyết định trong phạm vi policy/permission đó |
-| Đổi owner hoặc tenant của tài nguyên | Quyết định trên tài nguyên hoặc quan hệ liên quan |
-| Thêm scope nhạy cảm hoặc đổi mapping route | Entry theo scope, resource hoặc cách ánh xạ request |
-| Khóa danh tính hoặc thay đổi trạng thái token | Entry dựa trên danh tính/token đó theo cơ chế áp dụng |
+| Role or membership revocation | Decisions using the subject's roles or memberships |
+| Editing policies or permissions | Decisions within that policy/permission's scope |
+| Changing resource owner or tenant | Decisions on the resource or related relationships |
+| Adding sensitive scopes or changing route mappings | Entries keyed by scope, resource, or request mapping |
+| Locking an identity or changing token status | Entries tied to that identity/token per applied mechanism |
 
-Nếu có 20 replica API với cache cục bộ, xóa cache ở một replica không bảo đảm 19 replica còn lại đã cập nhật. Cần cơ chế phân phối invalidation, thời hạn dự phòng và quan sát replica bị chậm hoặc mất kết nối.
+If 20 API replicas run local caches, clearing cache on one replica does not update the other 19. You need invalidation distribution, fallback expiration bounds, and observability for lagging or disconnected replicas.
 
-Một event bus trong thiết kế ứng dụng có thể phát thông báo thay đổi, nhưng phải biết event đến từ đâu, có bao phủ mọi đường sửa cấu hình hay không và độ trễ là bao nhiêu. Không mặc định Keycloak tự gửi sự kiện invalidation đúng schema đến mọi cache PEP tự xây.
+An event bus in your application architecture can broadcast change notifications, yet you must know where events originate, whether they cover every configuration-edit path, and what their latency is. Do not assume Keycloak automatically emits invalidation events matching every custom PEP cache schema.
 
-### 7.1. Cache được xóa rồi quyết định cũ quay lại
+### 7.1. Cache Cleared and Then Stale Decisions Return
 
-Một cuộc đua thường gặp:
+A common race condition:
 
 ```text
-T1: Request A bắt đầu đánh giá theo trạng thái cũ.
-T2: Policy thay đổi; hệ thống xóa cache.
-T3: Request A hoàn thành muộn và ghi lại kết quả cũ vào cache.
-T4: Request B dùng entry vừa được ghi lại.
+T1: Request A starts evaluating against old state.
+T2: Policy changes; system clears cache.
+T3: Request A finishes late and writes the old result back into cache.
+T4: Request B consumes the newly written stale entry.
 ```
 
-Chỉ gọi lệnh xóa cache ở T2 chưa xử lý được cuộc đua này. Có thể cần generation/epoch, phiên bản snapshot hoặc cơ chế phối hợp tương đương để không ghi lại một kết quả đã bị vượt qua bởi thay đổi.
+Merely issuing a cache-delete command at T2 does not solve this race. Generation/epoch counters, snapshot versions, or equivalent coordination may be needed to avoid writing back results already superseded by changes.
 
-Một kiểm tra generation trước và sau lời gọi có thể chặn một số trường hợp kết quả đang bay quay lại sau invalidation. Tuy nhiên generation do ứng dụng tự đặt không tự chứng minh Keycloak hoặc nguồn thuộc tính đã đọc đúng phiên bản mới. Muốn dùng nó như bảo đảm mạnh, quy trình cập nhật và đánh giá phải có hợp đồng nhất quán tương ứng.
+A generation check before and after the call can prevent some in-flight results from being written back after invalidation. However, an application-assigned generation does not by itself prove Keycloak or attribute sources read the new version. To rely on it as a strong guarantee, update and evaluation workflows must share a corresponding consistency contract.
 
-### 7.2. Invalidation là tối ưu nếu không có bảo đảm giao nhận
+### 7.2. Invalidation Is Best-Effort Without Delivery Guarantees
 
-Nếu thông báo có thể trễ hoặc mất, TTL vẫn phải đáp ứng mức rủi ro khi không nhận được thông báo. Không cấu hình TTL vô hạn rồi dựa vào một kênh invalidation chưa có cơ chế phục hồi để tuyên bố quyền luôn mới.
+If notifications can be delayed or lost, the TTL must still satisfy the risk bound even if no notification arrives. Never configure an infinite TTL and rely on an unresilient invalidation channel to claim permissions are always fresh.
 
-Khi replica khởi động lại hoặc kết nối lại sau gián đoạn, nó cần tránh tiếp tục dùng snapshot cũ không rõ nguồn gốc. Có thể xóa cache, đồng bộ generation hoặc thực hiện đối soát theo thiết kế.
+When a replica restarts or reconnects after an outage, avoid resuming with a stale snapshot of uncertain origin. Clear caches, synchronize generations, or reconcile per design.
 
-## 8. Phân tích cửa sổ quyền cũ bằng dòng thời gian
+## 8. Analyzing Stale-Permission Windows with Timelines
 
-### 8.1. Cache quyết định ngắn vẫn có thể dùng token cũ
+### 8.1. Short Decision Caches Can Still Use Old Tokens
 
-Giả sử các giá trị sau chỉ dùng để minh họa:
+Assume the values below are for illustration only:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 |---|---|
-| 09:00:00 | Token chứa role duyệt được cấp, hết hạn lúc 09:05:00 |
-| 09:01:00 | Role duyệt bị thu hồi tại nguồn quản trị |
-| 09:01:20 | PEP hỏi PDP; policy trong trường hợp này dựa vào role còn trong token |
-| 09:01:20–09:01:40 | PEP cache kết quả cho phép trong 20 giây |
-| 09:01:41 | Cache hết hạn, nhưng một lần đánh giá mới vẫn dùng token cũ nếu dữ liệu đầu vào không đổi |
+| 09:00:00 | Token containing approver role is issued, expiring at 09:05:00 |
+| 09:01:00 | Approver role is revoked at the governance source |
+| 09:01:20 | PEP queries PDP; policy in this case relies on the role still in the token |
+| 09:01:20–09:01:40 | PEP caches permit result for 20 seconds |
+| 09:01:41 | Cache expires, yet a fresh evaluation still uses the old token if inputs are unchanged |
 
-TTL 20 giây không tự tạo ra bảo đảm thu hồi trong 20 giây. Mỗi lần đánh giá mới có thể tái tạo một quyết định cho phép từ dữ liệu cũ. Muốn thu hẹp cửa sổ này, phải thay đổi cách kiểm tra hoặc cách làm mới bằng chứng, không chỉ giảm TTL quyết định.
+A 20-second TTL does not create a 20-second revocation guarantee. Each fresh evaluation can regenerate a permit decision from stale inputs. To narrow this window, you must change how checks work or how evidence is refreshed, not just lower decision TTLs.
 
-### 8.2. Nhiều lớp trễ có thể nối tiếp nhau
+### 8.2. Multiple Delay Layers Can Chain Together
 
-Giả sử nguồn thuộc tính còn cũ tối đa 40 giây và ngay cuối khoảng đó có một quyết định được cấp rồi cache thêm 15 giây. Nếu không có giới hạn khác, cửa sổ quyền cũ có thể dài hơn riêng từng TTL.
+Suppose an attribute source can lag up to 40 seconds, and right at the end of that period a decision is issued and cached for another 15 seconds. Without other caps, the stale-permission window can exceed any single TTL alone.
 
-Ngược lại, không cộng máy móc mọi TTL. Nếu cache bị chặn bởi token expiry sớm hơn, mốc hết token có thể giới hạn thời gian dùng lại. Nếu một lớp được invalidation hiệu quả, nó có thể không góp toàn bộ thời hạn cấu hình vào một trường hợp cụ thể.
+Conversely, do not sum every TTL mechanically. If caching is capped by an earlier token expiry, the token expiration boundary limits reuse time. If a layer is invalidated effectively, it may not contribute its full configured lifetime in a specific case.
 
-Cách phân tích đúng là dựng đường đi của dữ liệu và quyết định: thay đổi xảy ra lúc nào, mỗi lớp biết thay đổi lúc nào, và lớp nào còn có thể tạo hoặc dùng kết quả cũ. Phân biệt giới hạn được chứng minh với độ trễ chỉ quan sát trong một lần thử.
+The right analysis builds the data and decision path: when a change occurs, when each layer learns of it, and which layers can still produce or reuse old results. Distinguish proven bounds from latencies observed in a single test run.
 
-## 9. Độ mới không giải quyết toàn bộ tính nhất quán nghiệp vụ
+## 9. Freshness Does Not Solve All Business Consistency
 
-Ngay cả khi hỏi PDP cho từng request, khoảng thời gian giữa kiểm tra quyền và cập nhật dữ liệu vẫn có thể tạo vấn đề.
+Even when querying the PDP on every request, the gap between checking permission and updating data can still cause issues.
 
-Ví dụ PEP kiểm tra quyền duyệt hóa đơn phiên bản 18, nhưng trước khi cập nhật, một tiến trình khác đổi owner hoặc số tiền và tạo phiên bản 19. Quyết định cho snapshot cũ có thể không phù hợp với đối tượng mới.
+For instance, the PEP checks approval permission for invoice version 18, yet before the update runs, another process changes owner or amount and creates version 19. A decision for the old snapshot may no longer fit the updated object.
 
-Resource server cần cơ chế nghiệp vụ như cập nhật có điều kiện theo version, transaction hoặc kiểm tra lại những bất biến quan trọng. Cache key có `context_version` chỉ hữu ích khi phiên bản đó được đối chiếu với đối tượng thực sự bị tác động; ghi version vào log mà không kiểm tra khi commit không tạo ra bảo đảm.
+The resource server needs business mechanisms such as version-conditional updates, transactions, or re-checking critical invariants. A cache key with `context_version` helps only when that version is verified against the actual mutated object; logging a version without checking it at commit time offers no guarantee.
 
-Các luồng kéo dài như batch job, tải dữ liệu qua nhiều trang hoặc kết nối streaming cũng cần xác định thời điểm đánh giá lại. Quyền được kiểm tra khi mở luồng không tự là quyền vô thời hạn cho mọi hành động phát sinh sau đó.
+Long-running flows such as batch jobs, multi-page data fetches, or streaming connections also need explicit re-evaluation points. Permission checked when opening a stream is not an indefinite grant for every subsequent action.
 
-## 10. Xử lý khi Keycloak hoặc đường cập nhật gặp sự cố
+## 10. Handling Keycloak or Update-Path Outages
 
-Cache thường được dùng để cải thiện khả năng phục vụ khi phụ thuộc chậm. Tuy nhiên cần quyết định trước điều gì được chấp nhận khi không thể có kết quả mới.
+Caching is often used to improve availability when dependencies slow down. Decide beforehand what is acceptable when fresh results cannot be obtained.
 
-Với một kết quả cho phép còn trong thời hạn sử dụng đã được thiết kế, PEP có thể tiếp tục dùng nếu các điều kiện kiểm tra hiện tại vẫn đạt. Khi entry đã hết hạn hoặc không còn chứng minh được ngữ cảnh phù hợp, tự kéo dài nó là thay đổi chính sách bảo mật.
+For a permit result still within its designed usable lifetime, the PEP can continue using it provided current validation checks still pass. Once an entry has expired or no longer proves the right context, extending it automatically is a security policy change.
 
-Không dùng `stale-while-revalidate` một cách mặc định cho thao tác nhạy cảm. Kỹ thuật cho phép dữ liệu cũ trong lúc làm mới nền có thể hữu ích cho nội dung thông thường, nhưng với quyền truy cập nó có thể tiếp tục cho phép sau thời hạn dự kiến.
+Never use `stale-while-revalidate` by default for sensitive operations. Allowing stale data while refreshing in the background works for ordinary content, yet for access rights it can keep allowing actions past their intended cutoff.
 
-Một mô hình rõ ràng cần xác định:
+A clear model must specify:
 
-- Loại thao tác nào có thể dùng cache và mức cũ tối đa.
-- Khi nào phải đánh giá mới, không được dùng entry cũ.
-- Khi không xác định được quyền thì thao tác có dừng hay không và trả lỗi gì.
-- Cách tránh retry dồn dập làm Keycloak quá tải.
+- Which operation types may use cached results and maximum allowed staleness.
+- When fresh evaluation is mandatory and stale entries are forbidden.
+- When permission cannot be determined, whether operations halt and which error is returned.
+- How to prevent retry storms from overloading Keycloak.
 
-Có thể dùng single-flight để nhiều request cùng key chờ một lần đánh giá, giới hạn concurrency và backoff cho lỗi kỹ thuật. Nếu thêm jitter vào TTL để tránh hết hạn đồng loạt, không được vượt quá các mốc hiệu lực an toàn đã tính.
+Use single-flight deduplication so concurrent requests with the same key await one evaluation, concurrency caps, and backoff for technical errors. If adding jitter to TTLs to prevent synchronized expiration, never exceed calculated safe validity bounds.
 
-Một lỗi phụ thuộc có thể được trả như lỗi dịch vụ phù hợp, thay vì khẳng định người dùng không đủ quyền. Dù vậy, tác động được bảo vệ không được thực hiện khi không có bằng chứng cho phép còn dùng được theo chính sách.
+A dependency error can be returned as an appropriate service error rather than asserting the user lacks permissions. Even so, protected side effects must never execute without policy-compliant permit evidence.
 
-## 11. Quan sát cache theo cả hiệu năng và bảo mật
+## 11. Observing Caching for Both Performance and Security
 
-Cache hit rate cao chưa chứng minh thiết kế tốt. Nó có thể đạt được bằng cách giữ quyết định quá lâu hoặc ghép quá nhiều ngữ cảnh vào một key.
+A high cache hit rate does not prove a good design. It can be achieved by holding decisions too long or collapsing too many contexts into one key.
 
-Các chỉ số và dữ liệu nên quan sát:
+Metrics and data worth observing:
 
-| Nhóm | Dữ liệu hữu ích |
+| Group | Useful data |
 |---|---|
-| Hiệu năng | Hit/miss, số lần gọi PDP, latency, timeout, concurrency |
-| Độ mới | Tuổi của quyết định khi dùng, thời gian invalidation, thời điểm thay đổi quyền |
-| Tính đúng | Resource/scope thực sự kiểm tra, nguồn token hay quyết định trực tuyến, context version nếu có |
-| Sức khỏe cập nhật | Replica chưa nhận thay đổi, lỗi consumer, event trễ, số lần bỏ kết quả đang bay |
-| Kết quả nghiệp vụ | Cho phép/từ chối tại PEP và hành động thực tế có hoàn tất hay không |
+| Performance | Hit/miss, PDP call counts, latency, timeouts, concurrency |
+| Freshness | Decision age when used, invalidation duration, permission change timestamps |
+| Correctness | Exact resource/scope checked, token vs. online source, context version if present |
+| Update health | Replicas lagging behind changes, consumer errors, delayed events, dropped in-flight writes |
+| Business outcomes | Permit/deny at PEP and whether the actual action completed |
 
-Không đưa subject, token ID hoặc resource ID có số lượng lớn vào nhãn metrics một cách tùy ý. Có thể lưu chúng trong log/trace phù hợp với phân quyền và chính sách dữ liệu; dùng metrics tổng hợp cho quan sát xu hướng.
+Avoid placing high-cardinality subjects, token IDs, or resource IDs into metric labels arbitrarily. Record them in logs/traces subject to access controls and data policies; use aggregated metrics for trends.
 
-Không ghi bearer token hoặc toàn bộ claim nhạy cảm để tìm cache miss. Nếu cần liên kết token, dùng cách định danh phù hợp và giới hạn truy cập. Các trường policy generation hoặc decision ID chỉ được ghi như thông tin thực nếu hệ thống thật sự quản lý hoặc nhận được chúng.
+Never log bearer tokens or sensitive claims to debug cache misses. If correlating tokens, use an appropriate identifier and restrict access. Fields like policy generation or decision ID should be logged as factual data only if the system genuinely manages or receives them.
 
-## 12. Kế hoạch kiểm chứng freshness khi triển khai
+## 12. Freshness Verification Plan at Deployment
 
-Để đánh giá một tích hợp, cần quan sát cả token cũ, token mới, cache nóng và cache lạnh. Một vài trường hợp quan trọng:
+To evaluate an integration, observe old tokens, new tokens, warm caches, and cold caches. Key scenarios include:
 
-1. Cấp quyền, làm nóng cache rồi thu hồi quyền; thử trên từng replica và các route tương đương.
-2. Giữ token cũ sau khi đổi role; so sánh với token được cấp mới theo quy trình phù hợp.
-3. Đổi scope từ `view` sang `approve` hoặc đổi resource trong request để phát hiện key thiếu chiều.
-4. Đổi tenant, owner hoặc version tài nguyên và kiểm tra quyết định cũ không bị dùng sai phạm vi.
-5. Cho quyết định đang đánh giá hoàn thành sau một sự kiện invalidation để kiểm tra cuộc đua ghi lại.
-6. Làm trễ hoặc ngắt kênh invalidation; kiểm tra TTL dự phòng và cách replica phục hồi.
-7. Để token hết hạn khi cache quyết định vẫn còn dữ liệu; bảo đảm request không vượt qua bằng entry đó.
-8. Giả lập timeout PDP; phân biệt lỗi phụ thuộc với kết quả policy từ chối và kiểm tra hành vi không kéo dài quyền ngoài hợp đồng.
+1. Grant permission, warm the cache, then revoke permission; test across every replica and equivalent route.
+2. Keep an old token after changing roles; compare with a freshly issued token per proper flow.
+3. Switch scope from `view` to `approve` or change resource in the request to detect keys missing dimensions.
+4. Change tenant, owner, or resource version and verify stale decisions are not reused out of scope.
+5. Let an in-flight evaluation complete after an invalidation event to test write-back races.
+6. Delay or sever the invalidation channel; verify fallback TTLs and replica recovery.
+7. Let the token expire while the decision cache still holds an entry; ensure requests do not pass using that entry.
+8. Simulate PDP timeouts; distinguish dependency errors from policy denials and verify permissions are not extended out of contract.
 
-Đo thời điểm thay đổi được chấp nhận tại nguồn, thời điểm từng PEP bắt đầu chặn và lần cuối còn thấy kết quả cũ. Báo cáo cần nêu đường xử lý, phiên bản, cấu hình và điều kiện thử. Một kết quả thử tốt không tự trở thành bảo đảm cho mọi topology nếu chưa phân tích các lớp trễ còn lại.
+Measure when a change is committed at the source, when each PEP begins blocking, and the last time a stale result is observed. Reports must note processing paths, versions, configuration, and test conditions. A good test result does not guarantee behavior across other topologies unless remaining delay layers are analyzed.
 
-Đây là kế hoạch kiểm chứng cho triển khai thực tế, không phải yêu cầu viết các test chỉ lặp lại logic cache trong một hàm.
+This is a verification plan for real deployments, not a mandate to write tests merely echoing cache logic inside a single function.
 
-## 13. Nguyên tắc thiết kế cần giữ
+## 13. Design Principles to Preserve
 
-Cache phân quyền chỉ được dùng lại khi câu hỏi, ngữ cảnh và bằng chứng vẫn phù hợp. TTL phải giới hạn thời gian chấp nhận kết quả cũ; invalidation phải có phạm vi, độ trễ và cơ chế phục hồi rõ ràng; token phải được kiểm tra độc lập với việc cache còn entry.
+Authorization caches may only be reused while the question, context, and evidence remain valid. TTLs must bound how long stale results are tolerated; invalidation must have clear scope, latency, and recovery mechanisms; tokens must be validated independently of whether a cache still holds an entry.
 
-Với Keycloak, cần đánh giá cả quyền đã cấp trong token, dữ liệu dùng khi policy chạy và cache ở nơi thực thi. Khi mô tả được toàn bộ đường đi này, đội vận hành mới có thể đưa ra một cam kết có cơ sở về độ mới của quyết định và thời gian thu hồi quyền.
+With Keycloak, evaluate permissions granted in tokens, data used during policy execution, and caches at enforcement points together. Only when that entire path is mapped can operations make a grounded commitment on decision freshness and permission revocation timelines.

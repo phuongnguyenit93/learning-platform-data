@@ -1,28 +1,28 @@
-# Query depth limit trong GraphQL: giới hạn độ sâu truy vấn để bảo vệ tài nguyên và ranh giới thực thi
+# Query Depth Limits in GraphQL: Bounding Query Depth to Protect Resources and Execution Boundaries
 
-> **Chương:** GraphQL  
+> **Chapter:** GraphQL  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Chủ đề trực tiếp:** Query depth limit — định nghĩa, đo và cưỡng chế độ sâu của GraphQL operation trước khi thực thi; kết hợp với giới hạn độ phức tạp, kích thước danh sách, phân quyền và chống injection tại resolver.
+> **Direct Topic:** Query depth limit — defining, measuring, and enforcing GraphQL operation depth before execution; combined with complexity limits, list bounds, authorization, and injection prevention in resolvers.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vì sao một GraphQL schema có quan hệ đệ quy hoặc nhiều tầng quan hệ có thể khiến client gửi truy vấn gây tiêu tốn tài nguyên dù truy vấn **đúng cú pháp và hợp lệ theo schema**.
-2. Định nghĩa rõ **query depth** theo đường đi của các field trong AST, kể cả selection set lồng nhau, fragment spread, inline fragment, alias và directive.
-3. Phân biệt **độ sâu**, **độ rộng**, **số alias**, **số field được mở rộng**, **list cardinality**, **query complexity**, **DB cost**, **thời gian chạy** và **quyền truy cập**.
-4. Đặt depth validation ở **trước bước execute/resolver**, sau khi parse và validate tài liệu GraphQL bằng các quy tắc chuẩn.
-5. Hiểu nguy cơ khi bỏ qua fragment spreads, chỉ đo braces bằng regex, tính mỗi fragment một lần hoặc chỉ kiểm tra query từ HTTP GET mà quên batch/worker.
-6. Triển khai một ví dụ TypeScript với `graphql-js` dùng GraphQL AST, giới hạn depth và số field sau mở rộng fragment, báo lỗi có kiểm soát.
-7. Đặt giới hạn bổ sung cho list args, aliases, pagination, batch, rate, timeout, database queries và authorization tại từng resolver.
-8. Xây bộ kiểm thử gồm truy vấn hợp lệ, quá sâu, fragment cycle, alias breadth, directives, introspection, variable list bounds và nhiều operation.
-9. Đánh giá cách chọn threshold theo dữ liệu đo thực tế mà không biến một con số “max depth = N” thành lời bảo đảm an toàn tuyệt đối.
+1. Explain why a GraphQL schema with recursive or multi-level relationships allows clients to send resource-exhausting queries even when the query is **syntactically valid and schema-valid**.
+2. Define **query depth** cleanly along field paths in the AST, accounting for nested selection sets, fragment spreads, inline fragments, aliases, and directives.
+3. Distinguish **depth**, **breadth**, **alias count**, **expanded field count**, **list cardinality**, **query complexity**, **DB cost**, **execution time**, and **access permissions**.
+4. Place depth validation **before execute/resolvers**, after parsing and validating the GraphQL document with standard rules.
+5. Understand the risks of ignoring fragment spreads, measuring braces with regexes, counting each fragment only once, or checking only HTTP GET queries while missing batches/workers.
+6. Implement a TypeScript example with `graphql-js` using the GraphQL AST to cap depth and post-expansion field count, failing with controlled errors.
+7. Configure complementary limits for list args, aliases, pagination, batches, rates, timeouts, database queries, and per-resolver authorization.
+8. Build a test suite covering valid queries, overly deep queries, fragment cycles, alias breadth, directives, introspection, variable list bounds, and multiple operations.
+9. Evaluate how to choose thresholds from measured telemetry without treating a number like "`max depth = N`" as an absolute security guarantee.
 
-## 1. Query depth limit là gì?
+## 1. What Is a Query Depth Limit?
 
-**GraphQL** là ngôn ngữ truy vấn API cho phép client mô tả cấu trúc dữ liệu muốn nhận. Server cung cấp schema với các type và relationship fields; client chọn một **selection tree** gồm các field và nested selection sets.
+**GraphQL** is an API query language that lets clients describe the structure of data they want to receive. The server exposes a schema with types and relationship fields; the client selects a **selection tree** of fields and nested selection sets.
 
-Ví dụ:
+Example:
 
 ```graphql
 query GetTeam {
@@ -40,23 +40,23 @@ query GetTeam {
 }
 ```
 
-Một truy vấn như vậy có thể hợp lệ về mặt GraphQL, nhưng mỗi field lồng có thể kích hoạt resolver, truy vấn database, gọi service hoặc tải thêm dữ liệu.
+Such a query can be valid GraphQL, yet every nested field can trigger a resolver, query a database, call a service, or load additional data.
 
-**Query depth limit** là chính sách **giới hạn số tầng field selection tối đa** mà một operation được phép yêu cầu. Thay vì để client tạo đường đi quan hệ dài tùy ý, server tính độ sâu trên **document đã parse** và **từ chối operation vượt ngưỡng trước khi thực thi**.
+A **query depth limit** is a policy **capping the maximum number of nested field selection levels** an operation may request. Instead of letting clients construct arbitrarily long relationship paths, the server measures depth on the **parsed document** and **rejects operations exceeding the threshold before execution**.
 
-### 1.1. Vì sao phù hợp với module Injection Prevention?
+### 1.1. Why does this fit the Injection Prevention module?
 
-Điểm giao với injection không phải “GraphQL depth tự thân là SQL injection”. Vấn đề chung là **dữ liệu từ client quyết định cấu trúc xử lý mà server thực hiện**:
+The overlap with injection is not that "GraphQL depth itself is SQL injection." The shared theme is **client-supplied data dictating the processing structure the server executes**:
 
-- Với SQL injection, dữ liệu làm thay đổi cú pháp SQL.
-- Với command/template injection, dữ liệu bị diễn giải như lệnh hoặc biểu thức.
-- Với GraphQL, client vốn được phép chọn selection tree **theo schema**, nhưng nếu không có **giới hạn cấu trúc và tài nguyên**, selection tree có thể buộc server làm công việc quá lớn.
+- In SQL injection, data alters SQL syntax.
+- In command/template injection, data is interpreted as commands or expressions.
+- In GraphQL, clients are intentionally allowed to choose a selection tree **within the schema**, yet without **structural and resource limits**, the selection tree can force the server to do excessive work.
 
-Đây chủ yếu là rủi ro **resource exhaustion/denial of service (DoS)** và đôi khi khuếch đại lỗi authorization hoặc downstream injection ở resolver. **Depth limit là cơ chế giảm chi phí thực thi**, không phải bộ encode cho SQL, không thay authentication và không khắc phục XSS.
+This is primarily a **resource exhaustion/denial of service (DoS)** risk, and sometimes amplifies authorization flaws or downstream resolver injection. **A depth limit is an execution-cost control**, not an encoder for SQL, not an authentication replacement, and not an XSS fix.
 
-### 1.2. Khi schema có quan hệ đệ quy
+### 1.2. When a schema contains recursive relationships
 
-Giả sử schema:
+Suppose a schema:
 
 ```graphql
 type User {
@@ -71,9 +71,9 @@ type Query {
 }
 ```
 
-Một type `User` có thể dẫn tới `User` khác qua `manager` và `reports`. Schema đệ quy **không tự gây lỗi**; đây là mô hình phổ biến của tổ chức, cây bình luận, thư mục, danh mục sản phẩm hoặc mạng xã hội.
+A `User` type can lead to another `User` via `manager` and `reports`. Recursive schemas are **not bugs themselves**; this pattern is common in org charts, comment trees, folders, product categories, and social graphs.
 
-Nhưng client có thể gửi:
+However, a client can send:
 
 ```graphql
 query NestedManagers {
@@ -91,21 +91,21 @@ query NestedManagers {
 }
 ```
 
-Nếu mỗi tầng làm một resolver call tốn kém, số tầng tăng sẽ tăng độ trễ, truy vấn backend hoặc số lần truy cập remote service. Nếu các field trả danh sách thay vì một object, số phần tử ở mỗi tầng còn có thể **nhân lên**.
+If each level performs an expensive resolver call, increasing depth increases latency, backend queries, or remote service calls. If fields return lists instead of single objects, item counts at each level can **multiply**.
 
-### 1.3. GraphQL validation chuẩn chưa đủ để bảo vệ chi phí
+### 1.3. Standard GraphQL validation is insufficient to protect cost
 
-Một GraphQL document có thể vượt qua kiểm tra cú pháp và validation theo schema mà vẫn gây công việc quá lớn. Những validation rules chuẩn đảm bảo nhiều tính chất về cấu trúc/type, nhưng **không tự áp một ngân sách tài nguyên phù hợp với ứng dụng**.
+A GraphQL document can pass syntax checks and schema validation while still causing excessive work. Standard validation rules enforce structural and type properties, yet **do not impose an application-appropriate resource budget**.
 
-Cần bổ sung **query depth limit** và các resource policies khác phù hợp GraphQL server thực tế.
+You need **query depth limits** and other resource policies suited to your actual GraphQL server.
 
-## 2. Định nghĩa chính xác độ sâu: đếm field trên đường dài nhất
+## 2. Exact Definition of Depth: Counting Fields Along the Longest Path
 
-Không có một con số chuẩn bắt buộc cho mọi framework về cách đếm depth. Trong bài này ta **định nghĩa minh bạch**:
+Frameworks have no single mandatory convention for counting depth. In this lesson we **define it explicitly**:
 
-> **Độ sâu của operation = số `Field` nodes lớn nhất trên một đường đi từ field gốc đến field lá. Root field được tính là 1; alias không làm tăng số tầng; fragment và inline fragment chỉ nối selection, không tự cộng một tầng.**
+> **Operation depth = the maximum number of `Field` nodes along any path from a root field to a leaf field. A root field counts as 1; aliases do not add levels; fragments and inline fragments only splice selections without adding a level themselves.**
 
-Ví dụ:
+Example:
 
 ```graphql
 query Example {
@@ -121,35 +121,35 @@ query Example {
 }
 ```
 
-Các đường đi:
+Paths:
 
-| Đường field | Depth |
+| Field path | Depth |
 |---|---:|
 | `viewer → id` | 2 |
 | `viewer → team → name` | 3 |
 | `viewer → team → owner → id` | **4** |
 
-Vậy theo quy ước trên, `Example` có **max depth = 4**.
+Under this convention, `Example` has **max depth = 4**.
 
-### 2.1. Vì sao phải nêu rõ root = 1?
+### 2.1. Why specify root = 1 explicitly?
 
-Một số thư viện hoặc bài viết có thể đếm **nested selection levels** khác, ví dụ coi root = 0. Khi chuyển công cụ/phiên bản, ngưỡng `maxDepth = 8` không có ý nghĩa nếu không biết cách đếm.
+Some libraries or articles count **nested selection levels** differently, such as treating root = 0. When switching tools or versions, a threshold like `maxDepth = 8` is meaningless without knowing how it counts.
 
-Khi triển khai, hãy lưu:
+When implementing, document:
 
-- Thuật toán và cách đếm root/leaf.
-- Có hay không tính introspection fields.
-- Cách xử lý fragments, aliases và directives.
-- Phiên bản thư viện và cấu hình plugin/rule.
-- Test mẫu xác định số đếm mong đợi.
+- The algorithm and how root/leaf fields are counted.
+- Whether introspection fields are counted.
+- How fragments, aliases, and directives are handled.
+- Library version and plugin/rule configuration.
+- Sample tests pinning down expected counts.
 
-### 2.2. Leaf fields vẫn được tính
+### 2.2. Leaf fields are still counted
 
-Trong ví dụ `viewer { id }`, `viewer` là tầng 1 và `id` là tầng 2. Một field scalar lá vẫn là `Field` node; theo định nghĩa bài này, ta tính nó.
+In `viewer { id }`, `viewer` is level 1 and `id` is level 2. A leaf scalar field is still a `Field` node; by this lesson's definition, we count it.
 
-Không được lẫn với **số dấu ngoặc nhọn `{`**. Ngoặc dùng để nhóm selection set; field lá không tự có một dấu `{` mở riêng. Đếm ngoặc sẽ dễ lệch một tầng và hoàn toàn bỏ qua logic fragment.
+Do not confuse this with **counting `{` curly braces**. Braces group selection sets; a leaf field has no opening `{` of its own. Counting braces easily drifts by one level and misses fragment logic entirely.
 
-### 2.3. Sibling fields không cộng dồn thành depth
+### 2.3. Sibling fields do not stack into depth
 
 ```graphql
 query WideButShallow {
@@ -163,9 +163,9 @@ query WideButShallow {
 }
 ```
 
-Các field `id`, `name`, `email`, `locale`, `avatarUrl` là **siblings**. Mọi đường đều dài 2, nên max depth = 2, **không phải 6**. Tuy nhiên, năm field vẫn có thể tạo chi phí khác nhau; depth không đo số field/độ rộng.
+`id`, `name`, `email`, `locale`, and `avatarUrl` are **siblings**. Every path has length 2, so max depth = 2, **not 6**. Still, five fields can incur different costs; depth does not measure field count or breadth.
 
-### 2.4. Alias đổi tên response key, không tạo tầng
+### 2.4. Aliases rename response keys, not levels
 
 ```graphql
 query Aliases {
@@ -175,13 +175,13 @@ query Aliases {
 }
 ```
 
-Depth = 2, bất kể có ba alias. Nhưng server có thể phải chạy resolver `user` nhiều lần. Vì vậy **alias count/field breadth** cần giới hạn riêng, không thể đặt depth limit rồi coi như xong.
+Depth = 2, regardless of having three aliases. Yet the server may have to run the `user` resolver multiple times. Therefore **alias count/field breadth** must be bounded separately; never set a depth limit and consider the job finished.
 
-## 3. Fragment spreads và inline fragments phải được mở rộng khi đo
+## 3. Fragment Spreads and Inline Fragments Must Be Expanded When Measuring
 
-GraphQL cho phép tái sử dụng selection sets qua fragment.
+GraphQL allows reusing selection sets via fragments.
 
-### 3.1. Named fragment
+### 3.1. Named fragments
 
 ```graphql
 query UserOverview {
@@ -199,7 +199,7 @@ fragment UserDetails on User {
 }
 ```
 
-Nếu chỉ đi qua AST nodes nằm trực tiếp trong `query UserOverview`, ta có thể tưởng depth chỉ là 1. Nhưng khi mở rộng `UserDetails`, đường đi là:
+If you inspect only AST nodes directly inside `query UserOverview`, depth might look like 1. Once `UserDetails` is expanded, the path is:
 
 ```text
 viewer (1)
@@ -208,9 +208,9 @@ viewer (1)
       → id (4)
 ```
 
-**Depth = 4**. Chính sách chỉ đếm selection sets trong operation mà bỏ qua `FragmentSpread` sẽ đo thiếu.
+**Depth = 4**. A policy counting selection sets only inside the operation while ignoring `FragmentSpread` undercounts.
 
-### 3.2. Inline fragment
+### 3.2. Inline fragments
 
 ```graphql
 query SearchResult {
@@ -226,9 +226,9 @@ query SearchResult {
 }
 ```
 
-`... on User` là điều kiện type/nhánh selection, **không phải field**. Depth vẫn tính `node → team → owner → id` = 4 theo quy ước này.
+`... on User` is a type condition/selection branch, **not a field**. Depth still counts `node → team → owner → id` = 4 under this convention.
 
-### 3.3. Fragment được dùng nhiều lần
+### 3.3. Fragments used multiple times
 
 ```graphql
 query Twice {
@@ -242,13 +242,13 @@ fragment UserName on User {
 }
 ```
 
-`UserName` được dùng dưới hai root fields. Depth = 2, nhưng số field **sau mở rộng** nhiều hơn một lần xuất hiện của fragment.
+`UserName` is used under two root fields. Depth = 2, yet **post-expansion** field count is larger than a single occurrence of the fragment.
 
-Nếu muốn đếm field executions/expanded field occurrences để có thêm budget, không được chỉ duyệt mỗi **fragment definition đúng một lần trên toàn document**. Fragment cần được xét theo **mỗi vị trí spread**; mặt khác có thể dùng cache/memoization để tránh thuật toán quá tốn CPU, miễn không đếm thiếu context.
+If you count field executions or expanded field occurrences for an additional budget, do not visit each **fragment definition only once per document**. Fragments must be accounted for at **each spread location**; meanwhile, memoization/caching can avoid excessive CPU work as long as context is not undercounted.
 
-### 3.4. Fragment cycle không phải điều kiện hợp lệ để đo sâu vô hạn
+### 3.4. Fragment cycles are not valid queries with infinite depth
 
-Ví dụ mô tả một cycle:
+Example illustrating a cycle:
 
 ```graphql
 fragment A on User {
@@ -259,16 +259,16 @@ fragment B on User {
 }
 ```
 
-GraphQL document có **fragment cycle như vậy không hợp lệ** theo các quy tắc validation chuẩn. Pipeline an toàn nên:
+A GraphQL document with such a **fragment cycle is invalid** per standard validation rules. A safe pipeline should:
 
-1. Giới hạn kích thước/tokens trước parsing.
-2. Parse và chạy **GraphQL validation rules**, bao gồm quy tắc không cho fragment cycle.
-3. Chỉ chạy depth analysis sau validation.
-4. Trong depth walker vẫn có guard/defensive limit để tránh treo nếu được gọi không đúng điều kiện.
+1. Cap document size and tokens before parsing.
+2. Parse and run **GraphQL validation rules**, including the no-fragment-cycles rule.
+3. Run depth analysis only after validation.
+4. Keep defensive guards/limits inside the depth walker to avoid hangs if invoked improperly.
 
-Không nên xử lý một fragment cycle bằng việc “dừng duyệt và trả depth thấp” rồi tiếp tục execute.
+Never handle a fragment cycle by "stopping traversal and returning a low depth" and then proceeding to execute.
 
-### 3.5. Directive và runtime type condition
+### 3.5. Directives and runtime type conditions
 
 ```graphql
 query Conditional($includeManager: Boolean!) {
@@ -281,16 +281,16 @@ query Conditional($includeManager: Boolean!) {
 }
 ```
 
-Một **static depth policy** an toàn thường tính nhánh `manager` dù variable hiện tại là `false`. Bởi vì chính operation text có thể được gọi lại với variable khác và vì phụ thuộc vào variables trong depth analysis làm cache/policy khó nhất quán.
+A safe **static depth policy** usually counts the `manager` branch even when the current variable is `false`, because the same operation text can be invoked with another variable and variable-dependent depth complicates caching and policy consistency.
 
-Tương tự, nếu inline fragment có type condition mà runtime object không khớp, static checker vẫn có thể tính nhánh đó như worst case. Đây là **bảo thủ có chủ đích**: một số query thực tế nhẹ vẫn có thể bị từ chối. Nếu muốn depth analysis nhạy với runtime types/variables, phải thiết kế mô hình và cache key riêng, không vô tình nới quyền.
+Similarly, if an inline fragment has a type condition that does not match the runtime object, a static checker still counts that branch as worst-case. This is **intentional conservatism**: some lightweight queries may be rejected. If variable- or runtime-type-sensitive depth analysis is desired, design dedicated models and cache keys without accidentally loosening controls.
 
 
-## 4. Vì sao một truy vấn GraphQL sâu có thể gây quá tải?
+## 4. Why Can a Deep GraphQL Query Cause Overload?
 
-### 4.1. Resolver chaining và N+1
+### 4.1. Resolver chaining and N+1
 
-Một truy vấn:
+A query:
 
 ```graphql
 query OrgGraph {
@@ -308,7 +308,7 @@ query OrgGraph {
 }
 ```
 
-Theo quy ước đếm field:
+Under the field-counting convention:
 
 ```text
 organization (1)
@@ -319,127 +319,127 @@ organization (1)
           → name (6)
 ```
 
-Depth = 6. Nhưng chi phí không chỉ là số 6. Nếu một organization có 30 teams và mỗi team có 30 members, chỉ riêng hai tầng list có thể tạo tới **900 member objects** trước khi chạm đến manager/team resolver. Nếu từng resolver tự query database, N+1 có thể khuếch đại tổng truy vấn.
+Depth = 6. Yet cost is not merely the number 6. If an organization has 30 teams and each team has 30 members, just two list levels can produce up to **900 member objects** before reaching the manager/team resolvers. If each resolver queries the database individually, N+1 amplifies total queries.
 
-**Chú ý:** `30 × 30 = 900` là **ví dụ minh họa upper-bound của list cardinalities**, không phải chi phí được đảm bảo. Dữ liệu thực tế, pagination, caching, DataLoader và cách resolver batch ảnh hưởng mạnh.
+**Note:** `30 × 30 = 900` is an **illustrative upper bound of list cardinalities**, not a guaranteed cost. Actual data, pagination, caching, DataLoader, and resolver batching strongly affect real cost.
 
 ### 4.2. Nested list branching
 
-Mỗi lần đi qua một list field có thể nhân số object được xử lý với kích thước danh sách.
+Each traversal through a list field can multiply processed objects by the list size.
 
-Giả sử mỗi tầng list có tối đa `b` phần tử và lồng `d` tầng, upper-bound theo mô hình đơn giản có thể tăng cỡ `b^d`. Tại `b = 20`, `d = 4`, số leaf object trong trường hợp đầy đủ là `20^4 = 160.000`.
+Suppose each list level holds at most `b` items and nests `d` levels deep; under a simple model the upper bound grows around `b^d`. At `b = 20`, `d = 4`, full leaf objects reach `20^4 = 160,000`.
 
-Đây là **mô hình rủi ro**, không phải công thức chi phí chính xác cho một GraphQL server. Query depth limit giúp ngăn một trục phát triển, nhưng vẫn cần **pagination, list length bounds, query complexity và execution quotas**.
+This is a **risk model**, not an exact cost formula for a GraphQL server. Query depth limits bound one growth axis, yet you still need **pagination, list length bounds, query complexity, and execution quotas**.
 
-### 4.3. Không phải field nào cũng có giá như nhau
+### 4.3. Not all fields cost the same
 
-`id` lấy từ object đang có thường rẻ; `relatedDocuments` có thể gọi storage hoặc external API; `computeStatistics` có thể chạy aggregation nặng; `search` có thể quét nhiều record.
+Reading `id` from an already-loaded object is cheap; `relatedDocuments` may call object storage or an external API; `computeStatistics` may run heavy aggregations; `search` may scan many records.
 
-Vì vậy một query depth 3 vẫn có thể gây tốn tài nguyên nếu một field ở depth 2 kích hoạt tác vụ nặng. Không nên dùng “depth ≤ 8” như lời bảo đảm CPU/DB safe.
+Thus a depth-3 query can still exhaust resources if a field at depth 2 triggers an expensive task. Never treat "`depth ≤ 8`" as a CPU/DB safety guarantee.
 
-### 4.4. DoS khác dữ liệu nhạy cảm và injection ở resolver
+### 4.4. DoS differs from sensitive data leaks and resolver injection
 
-Một query sâu có thể góp phần làm lộ nhiều quan hệ nếu resolver bỏ qua **field/object-level authorization**. Nhưng **depth limit không thay phân quyền**: ở depth 2 vẫn có thể truy cập dữ liệu tenant khác nếu resolver sai quyền.
+A deep query can expose more relationships if resolvers skip **field/object-level authorization**. Yet **depth limits do not replace authorization**: a depth-2 query can still read another tenant's data if resolver permissions are broken.
 
-Tương tự, một resolver có thể lấy `search(text: "...")` rồi ghép trực tiếp thành SQL/LDAP/regex/shell query. Đó là downstream injection; phải xử lý bằng **parameterization, allowlist structure hoặc API an toàn theo sink**.
+Likewise, a resolver can take `search(text: "...")` and concatenate it straight into SQL, LDAP, regex, or a shell command. That is downstream injection; fix it with **parameterization, allowlisted structures, or sink-safe APIs**.
 
-## 5. Threat model: client kiểm soát điều gì?
+## 5. Threat Model: What Does the Client Control?
 
-Một GraphQL endpoint thông thường nhận:
+A typical GraphQL endpoint receives:
 
-- **Document source:** tên field, lựa chọn quan hệ, fragment, aliases, directives, operation names.
-- **Variables:** giá trị arguments được khai báo type trong GraphQL document.
-- **Operation name:** chọn operation sẽ execute nếu tài liệu chứa nhiều operations.
-- **Extensions:** ví dụ persisted-query hash, metadata hoặc custom protocol theo server.
-- **Transport:** HTTP GET/POST, WebSocket, multipart upload hoặc gateway/batch request nếu được bật.
+- **Document source:** field names, relationship selections, fragments, aliases, directives, operation names.
+- **Variables:** argument values whose types are declared in the GraphQL document.
+- **Operation name:** selects which operation to execute if the document defines multiple operations.
+- **Extensions:** e.g., persisted-query hashes, metadata, or server-specific protocol fields.
+- **Transport:** HTTP GET/POST, WebSocket, multipart upload, or gateway/batch requests if enabled.
 
-GraphQL schema hạn chế loại field có thể yêu cầu, nhưng **không tự áp resource budget** thích hợp cho tất cả các cách ghép field.
+The GraphQL schema restricts which fields can be requested, yet **does not automatically enforce resource budgets** across all ways fields can be combined.
 
-### 5.1. Các lối lách khi chỉ kiểm tra request.query
+### 5.1. Bypass vectors when inspecting only `request.query`
 
-| Điểm dễ bỏ qua | Vì sao quan trọng |
+| Easily missed vector | Why it matters |
 |---|---|
-| Fragments | Nested fields có thể nằm trong fragment definition. |
-| Inline fragments | Không tăng depth nhưng có selection sâu bên trong. |
-| Aliases | Nhiều root fields cùng depth thấp vẫn có thể tốn kém. |
-| Field arguments | `first: 100000`/`limit` có thể làm mỗi tầng list nặng. |
-| Variables | `first: $n` có thể lớn dù source string bất biến. |
-| Multiple operations | Operation được chọn theo `operationName`; phải validate đúng operation thực thi. |
-| HTTP batching | Mỗi operation nhỏ nhưng tổng cả batch vượt ngân sách. |
-| Persisted queries | Document được lấy từ hash/cache; vẫn phải có policy và version. |
-| WebSocket/subscriptions | Mỗi subscription và mỗi event có thể có cost liên tục. |
-| Introspection | Tooling có nhu cầu query riêng; không được mặc định bypass vô hạn. |
-| Federation/gateway | Gateway depth không tự đo chi phí các downstream subgraphs. |
-| Nhiều endpoint/worker | Chỉ harden HTTP router không tự bảo vệ các điểm gọi `execute` khác. |
+| Fragments | Nested fields can reside inside fragment definitions. |
+| Inline fragments | Do not add depth themselves, yet contain deep selections. |
+| Aliases | Many shallow root fields can still be expensive. |
+| Field arguments | `first: 100000`/`limit` can make each list level heavy. |
+| Variables | `first: $n` can be huge while query source stays unchanged. |
+| Multiple operations | Executed operation is chosen by `operationName`; validate the one actually executed. |
+| HTTP batching | Each operation looks small, yet the batch total exceeds budget. |
+| Persisted queries | Documents are fetched by hash/cache; policies and versions still apply. |
+| WebSocket/subscriptions | Each subscription and each event incurs ongoing cost. |
+| Introspection | Tooling has specific query needs; do not grant unlimited bypasses. |
+| Federation/gateway | Gateway depth does not automatically measure downstream subgraph cost. |
+| Multiple endpoints/workers | Hardening only the HTTP router does not protect other `execute` call sites. |
 
-### 5.2. Depth là tính chất cấu trúc, không phải giá trị JSON
+### 5.2. Depth is a structural property, not a JSON value
 
-Một operation với variable `$max: Int!` không thay depth khi client đổi `max`. Nhưng variable này có thể thay **số object** mà resolver trả về, nên hệ thống cần hai lớp:
+An operation with variable `$max: Int!` does not change depth when the client changes `max`. Yet that variable can change the **number of objects** a resolver returns, so the system needs two layers:
 
-1. **Static structural depth** trên GraphQL document.
-2. **Argument/list/complexity quota** có thể tính hoặc kiểm tra theo variable values và policy của user.
+1. **Static structural depth** on the GraphQL document.
+2. **Argument/list/complexity quotas** evaluated or enforced against variable values and user policies.
 
-Không trộn hai thành một “số depth” khó giải thích.
+Do not merge both into one hard-to-explain "depth number."
 
-### 5.3. Query, mutation và subscription
+### 5.3. Queries, mutations, and subscriptions
 
-Depth policy có thể áp cho **mọi operation type**, nhưng tác động và threshold có thể khác nhau:
+Depth policies can apply to **all operation types**, though impacts and thresholds may differ:
 
-- **Query:** rủi ro tải nhiều object và relation traversal.
-- **Mutation:** selection set của response có thể rất sâu; mutation input còn có thể tạo side effect và cần quota riêng.
-- **Subscription:** selection của event có thể lặp lại theo nhiều thông điệp; depth thấp chưa đủ nếu số connections/events không giới hạn.
+- **Query:** risk of loading many objects and traversing relations.
+- **Mutation:** the response selection set can be deeply nested; mutation inputs can also cause side effects and need separate quotas.
+- **Subscription:** the event selection set repeats across many messages; low depth is insufficient if active connections and event rates are unbounded.
 
-Không được để mutation/subscription bypass toàn bộ depth check chỉ vì chúng không bắt đầu bằng keyword `query`.
+Never let mutations or subscriptions bypass depth checks solely because they do not start with the `query` keyword.
 
-## 6. Thiết kế pipeline GraphQL: chặn trước khi resolver chạy
+## 6. GraphQL Pipeline Design: Blocking Before Resolvers Run
 
-Luồng lý tưởng:
+Ideal flow:
 
 ```mermaid
 flowchart TD
     A["HTTP/WS request"] --> B["Authentication, body bytes, rate limit"]
-    B --> C["Parse GraphQL source với token limit"]
-    C --> D["GraphQL standard validation theo schema"]
-    D --> E["Chọn operation/operationName"]
-    E --> F["Static depth check trên AST"]
+    B --> C["Parse GraphQL source with token limit"]
+    C --> D["GraphQL standard validation against schema"]
+    D --> E["Select operation/operationName"]
+    E --> F["Static depth check on AST"]
     F --> G["Alias/field count, complexity, list bounds"]
     G --> H["Variable coercion + argument validation"]
     H --> I["Context, object-level authorization"]
-    I --> J["Execute resolvers với timeout/DB quotas"]
-    D --> X["Lỗi syntax/schema"]
+    I --> J["Execute resolvers with timeout/DB quotas"]
+    D --> X["Syntax/schema error"]
     F --> X
     G --> X
     H --> X
-    J --> K["Response và audit/observability an toàn"]
+    J --> K["Response and safe audit/observability"]
 ```
 
-**Đây là mô hình thứ tự về nguyên tắc**, không phải API cố định của mọi framework. Một GraphQL server có thể coerce variables hoặc tạo context ở thời điểm khác; bất biến quan trọng là **không execute resolver khi depth/cost/authorization policy cần thiết chưa được chấp nhận**.
+**This is a conceptual ordering model**, not a fixed API mandated across all frameworks. A GraphQL server may coerce variables or construct context at a different point; the essential invariant is **never execute resolvers unless required depth, cost, and authorization policies have passed**.
 
-### 6.1. Phải validate GraphQL document chuẩn trước depth traversal
+### 6.1. Run standard GraphQL document validation before depth traversal
 
-GraphQL validation phát hiện nhiều lỗi, gồm:
+GraphQL validation catches many errors, including:
 
-- Field không tồn tại hoặc không hợp lệ với type.
-- Fragment type condition không tương thích.
-- Fragment spread không xác định.
+- Nonexistent fields or fields invalid for a type.
+- Incompatible fragment type conditions.
+- Undefined fragment spreads.
 - Fragment cycles.
-- Operation name/variable usage không hợp lệ.
+- Invalid operation names or variable usages.
 
-Nếu chạy depth walker **trên AST chưa validate**, code phải tự bảo vệ khỏi cycle, missing fragment, unusual nodes và số lần mở rộng quá lớn. Cách an toàn là **standard validation trước, defensive checks trong walker**.
+If a depth walker runs **on an unvalidated AST**, the code must guard itself against cycles, missing fragments, unusual nodes, and excessive expansions. The safe pattern is **standard validation first, defensive checks inside the walker**.
 
-### 6.2. Kích thước và số token trước parse
+### 6.2. Size and token caps before parsing
 
-Ngay cả khi depth limit được tính trước resolver, GraphQL source rất lớn vẫn có thể tốn CPU/RAM khi tokenize/parse/validate. Do đó:
+Even when depth limits run before resolvers, an enormous GraphQL source can exhaust CPU/RAM during tokenizing, parsing, and validating. Therefore:
 
-- Giới hạn HTTP body/`query` source bytes ở gateway/framework.
-- Cân nhắc parser token cap nếu thư viện/version hỗ trợ.
-- Giới hạn số operation/fragments/AST nodes, aliases và kích thước variables.
-- Có time/memory/concurrency limits cho request handling.
-- Không đo depth bằng regex trên raw source vì source có comments, strings, fragments và GraphQL grammar riêng.
+- Bound HTTP body and `query` source bytes at the gateway/framework.
+- Consider a parser token cap if supported by your library/version.
+- Bound operation count, fragment count, AST nodes, aliases, and variables size.
+- Enforce request-handling time, memory, and concurrency limits.
+- Never measure depth with regexes on raw source, because source contains comments, strings, fragments, and GraphQL-specific grammar.
 
-### 6.3. Chọn đúng operation
+### 6.3. Selecting the right operation
 
-Một document có thể chứa nhiều named operations:
+A document can contain multiple named operations:
 
 ```graphql
 query Summary {
@@ -457,56 +457,56 @@ query Detailed {
 }
 ```
 
-Nếu request có `operationName: "Detailed"`, depth checker phải đo operation **Detailed** trước execution. Nếu không chỉ định operation trong document có nhiều operations, server phải tuân semantics GraphQL và từ chối request mơ hồ.
+If the request specifies `operationName: "Detailed"`, the depth checker must measure **Detailed** before execution. If no operation is specified in a multi-operation document, the server must follow GraphQL semantics and reject the ambiguous request.
 
-Một chính sách khác có thể chọn **đo tất cả operations trong document**, dù chỉ một operation được thực thi. Cả hai có thể hợp lý, nhưng phải thống nhất với cách server chọn operation; đừng đo nhầm operation đầu tiên rồi execute operation thứ hai.
+Another policy option is **measuring every operation in the document**, even though only one executes. Either approach can be reasonable, provided it matches how the server selects the operation; never accidentally measure the first operation and execute the second.
 
-### 6.4. Fail closed nếu validation không chạy được
+### 6.4. Fail closed if validation fails to run
 
-Nếu validation plugin bị lỗi, depth analyzer ném exception, operation document không được resolve hoặc framework nâng version làm hook không còn chạy, ứng dụng không nên tự chuyển sang `execute` không giới hạn để “giữ availability”. Cần **fail closed**, có alert/correlation ID và test đường lỗi.
+If a validation plugin errors out, the depth analyzer throws an exception, the operation document fails to resolve, or a framework upgrade stops invoking a hook, the application must not fall back to unguarded `execute` to "preserve availability." Always **fail closed**, emit alerts/correlation IDs, and test failure paths.
 
-## 7. Thuật toán depth analysis theo GraphQL AST
+## 7. Depth Analysis Algorithm on the GraphQL AST
 
-Một thuật toán cơ bản cho một operation:
+A baseline algorithm for one operation:
 
-1. Xây map từ tên named fragment sang `FragmentDefinitionNode`.
-2. Bắt đầu từ `operation.selectionSet` với `currentDepth = 0`.
-3. Với mỗi `Field`: tăng depth lên 1, cập nhật maximum, rồi duyệt `selectionSet` của field ở depth mới.
-4. Với mỗi `InlineFragment`: duyệt `selectionSet` **không tăng depth**.
-5. Với mỗi `FragmentSpread`: tìm definition; duyệt selection của fragment **không tăng depth**.
-6. Nếu gặp fragment cycle/missing definition hoặc vượt budget mở rộng, **từ chối**.
-7. Trả về maximum trên **mọi đường field** của operation đã chọn.
+1. Build a map from named fragment names to `FragmentDefinitionNode`.
+2. Start at `operation.selectionSet` with `currentDepth = 0`.
+3. For each `Field`: increment depth by 1, update maximum, and traverse the field's `selectionSet` at the new depth.
+4. For each `InlineFragment`: traverse `selectionSet` **without incrementing depth**.
+5. For each `FragmentSpread`: look up its definition; traverse the fragment's selection **without incrementing depth**.
+6. If a fragment cycle/missing definition occurs or the expansion budget is exceeded, **reject**.
+7. Return the maximum across **all field paths** of the selected operation.
 
-### 7.1. Tại sao không tăng depth cho named fragment?
+### 7.1. Why not increment depth for named fragments?
 
-Fragment là cơ chế reuse syntax, không phải resolver field. Nó chỉ chèn selection của mình vào cây query, nên cộng một tầng cho fragment sẽ làm méo số đo so với query viết inline.
+Fragments are a syntax-reuse mechanism, not resolver fields. They simply inline their selections into the query tree, so adding a level for a fragment would skew measurements compared to an inline query.
 
-### 7.2. Tại sao alias không tăng thêm tầng?
+### 7.2. Why don't aliases add levels?
 
-Alias đổi **response name** của field; underlying field vẫn ở cùng tầng. `first: user { id }` vẫn có hai field trên đường đi: `user → id`.
+Aliases rename a field's **response name**; the underlying field stays at the same level. `first: user { id }` still has two fields along the path: `user → id`.
 
-### 7.3. Tại sao phải có guard đối với fragment cycles?
+### 7.3. Why keep a guard against fragment cycles?
 
-GraphQL standard validation đã từ chối cycles, nhưng một tiện ích depth được gọi tách khỏi validation hoặc một upstream thay behavior vẫn có thể bị treo nếu code duyệt đệ quy vô hạn. Guard là **defense in depth**, và cycle phải gây reject, không trả depth thấp giả.
+Standard GraphQL validation already rejects cycles, yet a depth helper called outside validation or after an upstream behavior change could hang in infinite recursion. The guard provides **defense in depth**, and any cycle must trigger rejection rather than returning a fake low depth.
 
-### 7.4. Nếu mở rộng fragment quá nhiều?
+### 7.4. What about excessive fragment expansion?
 
-Một document nhỏ có thể reuse fragments nhiều lần; số field được duyệt sau mở rộng có thể lớn hơn số AST nodes gốc. Vì vậy walker nên:
+A small document can reuse fragments many times; the expanded field count can far exceed the original AST node count. Therefore the walker should enforce:
 
-- Có **expanded-field/visit budget**.
-- Có giới hạn depth được kiểm tra ngay khi đi xuống.
-- Có cap parser tokens/AST nodes trước đó.
-- Có runtime timeout/resource caps.
-- Trong hệ thống throughput lớn, cân nhắc memoization theo (fragment, depth context) hoặc analysis DAG mà **không đếm thiếu** số field executions/aliases.
+- An **expanded-field/visit budget**.
+- A depth check enforced immediately upon descending.
+- Prior caps on parser tokens and AST nodes.
+- Runtime timeouts and resource caps.
+- In high-throughput systems, consider memoizing by `(fragment, depth context)` or DAG analysis **without undercounting** field executions or aliases.
 
-**Depth limit không đồng nghĩa expanded field count limit.** Hai chỉ số có thể được đo cùng lúc nhưng mục đích khác nhau.
+**Depth limits do not equal expanded field count limits.** Both metrics can be measured together, but they serve different purposes.
 
 
-## 8. TypeScript với graphql-js: đo depth và expanded-field budget
+## 8. TypeScript with `graphql-js`: Measuring Depth and Expanded-Field Budget
 
-Ví dụ dùng package `graphql` (GraphQL.js). Đây là **mẫu triển khai mang tính học tập**, cần kiểm tra phiên bản thư viện và tích hợp đúng lifecycle của GraphQL server đang dùng. Nó không tự thay thế rate limit, complexity analysis hoặc authorization.
+Example using the `graphql` (GraphQL.js) package. This is an **educational reference implementation**; verify library versions and integrate cleanly into your GraphQL server's lifecycle. It does not replace rate limits, complexity analysis, or authorization.
 
-### 8.1. Kiểu lỗi và bộ duyệt AST
+### 8.1. Error types and AST walker
 
 ```ts
 import {
@@ -575,7 +575,7 @@ export function measureOperationDepth(
 
           deepest = Math.max(deepest, nextDepth);
 
-          // Field không có selectionSet là scalar/leaf.
+          // Fields without selectionSet are scalar/leaf fields.
           if (selection.selectionSet) {
             walk(selection.selectionSet, nextDepth);
           }
@@ -583,7 +583,7 @@ export function measureOperationDepth(
         }
 
         case Kind.INLINE_FRAGMENT:
-          // Inline fragment không phải Field, không cộng depth.
+          // Inline fragments are not Fields and do not add depth.
           walk(selection.selectionSet, parentDepth);
           break;
 
@@ -591,15 +591,15 @@ export function measureOperationDepth(
           const name = selection.name.value;
           const fragment = fragments.get(name);
 
-          // Standard GraphQL validation phải chạy trước;
-          // đây là guard khi helper bị gọi sai.
+          // Standard GraphQL validation must run first;
+          // this guards against misusing the helper.
           if (!fragment || activeFragments.has(name)) {
             throw new QueryBudgetError("QUERY_FRAGMENT_INVALID");
           }
 
           activeFragments.add(name);
           try {
-            // Spread tái sử dụng selections tại context depth hiện tại.
+            // Spread reuses selections at the current depth context.
             walk(fragment.selectionSet, parentDepth);
           } finally {
             activeFragments.delete(name);
@@ -610,7 +610,7 @@ export function measureOperationDepth(
     }
   }
 
-  // Quy ước: root Field = depth 1.
+  // Convention: root Field = depth 1.
   walk(operation.selectionSet, 0);
 
   return {
@@ -620,36 +620,36 @@ export function measureOperationDepth(
 }
 ```
 
-### 8.2. Những điều thuật toán làm đúng
+### 8.2. What the algorithm gets right
 
-- Với `Field`, depth được tăng **đúng một**. Field scalar lá cũng tính.
-- Với `InlineFragment`, type condition không thêm tầng.
-- Với `FragmentSpread`, thuật toán duyệt definition được tham chiếu **ở depth hiện tại**.
-- Một fragment được spread hai lần sẽ được duyệt hai lần; metric `expandedFields` phản ánh số **field occurrences trong cây sau mở rộng**, không phải số tên field duy nhất.
-- `activeFragments` chỉ theo dõi **nhánh đệ quy hiện tại**, do đó dùng lại một fragment ở hai siblings hợp lệ không bị nhầm với cycle.
-- Nếu depth hoặc số field vượt budget thì **throw trước execution**.
-- Alias không được tính là thêm tầng. Một alias vẫn là một `Field` và góp vào expanded-field count.
+- For `Field`, depth increases by **exactly one**. Leaf scalar fields are counted.
+- For `InlineFragment`, type conditions add no level.
+- For `FragmentSpread`, the referenced definition is traversed **at the current depth**.
+- A fragment spread twice is visited twice; `expandedFields` reflects **field occurrences in the expanded tree**, not unique field names.
+- `activeFragments` tracks only the **current recursion branch**, so valid sibling reuse of a fragment is never mistaken for a cycle.
+- Exceeding depth or field count **throws before execution**.
+- Aliases do not add levels. An alias is still one `Field` and contributes to the expanded-field count.
 
-### 8.3. Giới hạn chính xác của `expandedFields`
+### 8.3. Exact limitations of `expandedFields`
 
-Metric trong hàm này **không phải một cost estimator đầy đủ**. Nó đếm field nodes sau mở rộng fragment theo đường duyệt tĩnh:
+This metric is **not a complete cost estimator**. It counts field nodes after static fragment expansion:
 
-- Không nhân với số object trong list.
-- Không biết field nào truy vấn database hoặc có cached resolver.
-- Không cộng một chi phí khác nhau cho `id` và `exportStatistics`.
-- Không loại nhánh bị skip bởi `@skip`/`@include` hoặc không phù hợp runtime type condition.
-- Không tự mô phỏng field merging/duplicate selection behavior của execution engine.
-- Không tính chi phí variable coercion, parsing, validation hoặc remote subgraph work.
+- Does not multiply by list object counts.
+- Does not know which fields query a database or have cached resolvers.
+- Does not assign different weights to `id` versus `exportStatistics`.
+- Does not exclude branches skipped by `@skip`/`@include` or unmatched runtime type conditions.
+- Does not model execution-engine field merging/duplicate selection behavior.
+- Does not measure variable coercion, parsing, validation, or remote subgraph work.
 
-Nó hữu ích như **một bộ hạn chế cấu trúc bổ sung**; trong production cần thuật toán complexity/cost theo schema và đo thực tế.
+It is useful as an **additional structural limiter**; production requires schema-aware complexity/cost algorithms and real telemetry.
 
-### 8.4. Vì sao cần validate document trước khi gọi helper?
+### 8.4. Why validate the document before calling the helper?
 
-Hàm `measureOperationDepth` giả định AST operation phù hợp GraphQL document/schema. Khi chưa validate, một AST có fragment cycle hoặc spread không tồn tại có thể khiến bộ phân tích bị lỗi hoặc lãng phí thời gian. Ở đây cycle/missing fragment được từ chối bằng guard, nhưng **không thay** các GraphQL validation rules chuẩn (type condition, fields, arguments, variable types, operation semantics...).
+`measureOperationDepth` assumes the operation AST conforms to a valid GraphQL document/schema. Without prior validation, an AST with fragment cycles or missing spreads could fail or waste work. Here cycles and missing fragments are rejected by the guard, yet **this does not replace** standard GraphQL validation rules (type conditions, fields, arguments, variable types, operation semantics, etc.).
 
-## 9. GraphQL request preflight: syntax → schema → budget
+## 9. GraphQL Request Preflight: Syntax → Schema → Budget
 
-Một ví dụ preflight kết hợp `parse`, `validate`, `getOperationAST` và hàm đo ở mục trước:
+A preflight example combining `parse`, `validate`, `getOperationAST`, and the measurement function above:
 
 ```ts
 import {
@@ -663,7 +663,7 @@ import {
 const MAX_QUERY_BYTES = 16_384;
 const MAX_PARSE_TOKENS = 5_000;
 
-// Chỉ là ví dụ minh họa; số thực phải theo đo đạc của ứng dụng.
+// Illustrative only; real limits must come from application measurements.
 const LIMITS = {
   maxDepth: 8,
   maxExpandedFields: 300,
@@ -698,18 +698,18 @@ export function preflightGraphQL(
 
   let document: DocumentNode;
   try {
-    // maxTokens có trên các GraphQL.js versions hỗ trợ
-    // ParseOptions.maxTokens; hãy verify version thực tế.
+    // maxTokens is available on GraphQL.js versions supporting
+    // ParseOptions.maxTokens; verify your exact version.
     document = parse(querySource, {
       maxTokens: MAX_PARSE_TOKENS,
     });
   } catch {
-    // Không phản chiếu raw parser exception cho client.
+    // Never reflect raw parser exceptions to clients.
     throw new PublicQueryError("GRAPHQL_SYNTAX_INVALID");
   }
 
-  // Chạy đầy đủ validation rules theo GraphQL schema.
-  // Invalid fragments/fields/types không được execute.
+  // Run full validation rules against the GraphQL schema.
+  // Invalid fragments/fields/types must never execute.
   const errors = validate(schema, document);
 
   if (errors.length > 0) {
@@ -721,7 +721,7 @@ export function preflightGraphQL(
     operationName
   );
   if (!operation) {
-    // Nhiều operations không có tên được chọn, hoặc tên sai.
+    // Multiple operations with none selected, or wrong name.
     throw new PublicQueryError("GRAPHQL_OPERATION_INVALID");
   }
 
@@ -735,18 +735,18 @@ export function preflightGraphQL(
 }
 ```
 
-Đây là **preflight, không phải một GraphQL HTTP server đầy đủ**. Cần tích hợp ở thời điểm trước khi GraphQL engine gọi `execute`; nếu GraphQL framework tự `parse/validate/execute` ngay trong một hàm không cho chèn bước policy, phải dùng plugin/validation rule/lifecycle hook được framework đó hỗ trợ.
+This is a **preflight check, not a complete GraphQL HTTP server**. Integrate it before the GraphQL engine calls `execute`; if a GraphQL framework runs `parse/validate/execute` inside a single opaque function, use the plugin, validation rule, or lifecycle hook supported by that framework.
 
-### 9.1. Những giả định trong code
+### 9.1. Assumptions in this code
 
-- `Buffer.byteLength` phù hợp với môi trường Node.js. HTTP gateway/framework phải còn giới hạn **toàn bộ body JSON/variables** trước khi cấp phát chúng, không chỉ `querySource`.
-- `parse` có thể ném cả lỗi cú pháp và token limit. Ví dụ gộp chúng vào public `GRAPHQL_SYNTAX_INVALID`; production có thể phân loại `QUERY_TOO_LARGE` riêng theo policy.
-- `validate(schema, document)` chạy standard rules; nếu dùng `rules` tùy chỉnh, không được vô tình **bỏ hết `specifiedRules`**.
-- `getOperationAST` chọn operation theo tên; cần dùng **chính operationName đó** trong bước execute.
-- `LIMITS.maxDepth = 8` và `maxExpandedFields = 300` **không phải giá trị chuẩn hoặc đủ cho mọi dịch vụ**. Phải đo từ workload/field costs, tránh sao chép không suy xét.
-- Mặc dù preflight ở đây nhận `operationName?`, nếu GraphQL transport cho phép body chứa nhiều operations hoặc batching, phải bảo vệ **từng operation được execute** và ngân sách tổng của một HTTP request.
+- `Buffer.byteLength` fits Node.js environments. HTTP gateways/frameworks must also bound **the entire JSON body and `variables`** before allocation, not just `querySource`.
+- `parse` can throw both syntax errors and token-limit errors. This example maps both to public `GRAPHQL_SYNTAX_INVALID`; production may classify `QUERY_TOO_LARGE` separately per policy.
+- `validate(schema, document)` runs standard rules; if supplying custom `rules`, never accidentally **omit `specifiedRules`**.
+- `getOperationAST` selects the operation by name; pass **that exact `operationName`** into `execute`.
+- `LIMITS.maxDepth = 8` and `maxExpandedFields = 300` **are neither standard values nor sufficient for every service**. Measure from workloads and field costs instead of copying blindly.
+- Although preflight here takes `operationName?`, if your GraphQL transport supports multi-operation bodies or batching, guard **every executed operation** and the aggregate budget of the HTTP request.
 
-### 9.2. Tích hợp `execute` theo mô hình an toàn
+### 9.2. Safe `execute` integration pattern
 
 ```ts
 import { execute, type GraphQLSchema } from "graphql";
@@ -762,8 +762,8 @@ async function executeApprovedRequest(
     schema, query, operationName
   );
 
-  // Trước khi execute cần thêm limits theo variables/list args,
-  // rate/complexity budgets và authentication/authorization context.
+  // Before execute, also enforce variable/list-arg limits,
+  // rate/complexity budgets, and authentication/authorization context.
   return await execute({
     schema,
     document,
@@ -774,46 +774,46 @@ async function executeApprovedRequest(
 }
 ```
 
-**Điểm thiết kế:** `trustedContext` nên được dựng từ identity/session được server xác minh, không copy raw `tenantId` từ variables. `execute` vẫn cần resolvers kiểm tra quyền riêng đối với từng object và field.
+**Design note:** `trustedContext` should be constructed from a server-verified identity/session, never by copying raw `tenantId` from variables. `execute` still relies on resolvers checking permissions per object and field.
 
-Đoạn ví dụ cố ý không thay thế toàn bộ business middleware; `preflightGraphQL` chỉ đảm bảo **đã kiểm tra syntax/schema và depth/expanded-field budget theo mô hình đã định nghĩa**.
+This snippet intentionally does not replace full business middleware; `preflightGraphQL` guarantees only that **syntax/schema validation and the defined depth/expanded-field budget have been checked**.
 
-### 9.3. Tránh check–execute mismatch
+### 9.3. Avoiding check–execute mismatches
 
-Những lỗi tích hợp nguy hiểm:
+Dangerous integration bugs:
 
 ```text
 Preflight query A → execute query B
 Preflight operation "Summary" → execute operation "Detailed"
-Preflight persisted hash h1 → resolve lại thành document khác lúc execute
-Preflight schema version v1 → execute theo schema v2 không được kiểm tra
-Preflight chỉ HTTP GET → POST/WebSocket bypass
+Preflight persisted hash h1 → resolve a different document at execute time
+Preflight schema version v1 → execute against unchecked schema version v2
+Preflight only HTTP GET → bypassed via POST/WebSocket
 ```
 
-Muốn đảm bảo, dùng **cùng parsed DocumentNode, operationName, schema/policy context** giữa preflight và execute, hoặc cache analysis bằng key gồm đầy đủ các thông tin cần thiết. Nếu thay source hay schema sau check, phải kiểm tra lại.
+To guarantee consistency, pass the **exact same parsed `DocumentNode`, `operationName`, and schema/policy context** between preflight and `execute`, or key analysis caches on all relevant components. If source or schema changes after checking, re-check.
 
-## 10. Chọn cách tích hợp: validation rule, plugin hay gateway
+## 10. Choosing Integration Point: Validation Rule, Plugin, or Gateway
 
-### 10.1. Validation rule trong GraphQL.js
+### 10.1. Validation rules in GraphQL.js
 
-GraphQL.js có extension point cho `ValidationRule` để duyệt AST và thêm lỗi trước execution. Nhiều ứng dụng/framework cũng cung cấp plugin hoặc thư viện depth-limit. Khi dùng chúng, phải xác minh:
+GraphQL.js provides a `ValidationRule` extension point to walk the AST and report errors before execution. Many apps/frameworks also offer depth-limit plugins or libraries. When using them, verify:
 
-- Rule được đăng ký cho **mọi operation type** mà service hỗ trợ?
-- Có duyệt named fragments và inline fragments đúng hay không?
-- Cách đếm root/leaf/introspection khác quy ước bài này không?
-- Missing fragment/cycle được standard validation từ chối không?
-- Rule chạy trên selected operation hay toàn document?
-- Rule có được gọi trên persisted queries, request batching, WebSocket và federation không?
-- Thư viện xử lý resolver field cost/complexity hay chỉ đo depth?
-- Khi rule lỗi, framework có **fail closed** không?
+- Is the rule registered for **every operation type** supported by the service?
+- Does it traverse named fragments and inline fragments properly?
+- Does its root/leaf/introspection counting differ from this lesson's convention?
+- Are missing fragments and cycles rejected by standard validation?
+- Does the rule run on the selected operation or the entire document?
+- Is the rule invoked for persisted queries, request batching, WebSockets, and federation?
+- Does the library evaluate resolver field cost/complexity or only depth?
+- When the rule errors out, does the framework **fail closed**?
 
-Có thể chọn custom AST walker như trên để minh họa algorithm, nhưng trong sản phẩm phải bảo trì nó qua test và version upgrades. Sử dụng thư viện chuyên dụng được duy trì cũng cần audit semantics thay vì chỉ đọc tên “depthLimit”.
+Writing a custom AST walker as above illustrates the algorithm, yet in production it must be maintained across tests and version upgrades. Even when adopting a maintained third-party library, audit its semantics rather than trusting a name like "`depthLimit`".
 
 ### 10.2. GraphQL server plugins
 
-Những framework như Apollo Server, Yoga hoặc server có plugin/hooks có thể cho phép thực hiện request policy trước execution. **Tên hook/cấu hình cụ thể phụ thuộc phiên bản**, nên không giả định một đoạn sample plugin sẽ hoạt động trên mọi phiên bản.
+Frameworks such as Apollo Server, Yoga, or servers with plugins/hooks let you enforce request policies prior to execution. **Hook names and configurations vary by version**, so never assume a sample plugin works unchanged across versions.
 
-Bất biến cần giữ:
+Invariant to uphold:
 
 ```text
 on incoming request:
@@ -825,24 +825,24 @@ on incoming request:
   enforce per-resolver authz and DB quotas
 ```
 
-Đừng đặt depth check trong resolver `Query.viewer`. Khi resolver đó được gọi, server đã bắt đầu execute; một số field/resolver khác có thể đã chạy trước khi check hoàn tất.
+Never place depth checks inside a resolver like `Query.viewer`. By the time that resolver runs, execution has already begun; sibling or prior fields/resolvers may already have executed.
 
 ### 10.3. API gateway/federation
 
-GraphQL gateway có thể bảo vệ document trước khi phân phối tới subgraphs, nhưng:
+A GraphQL gateway can guard documents before planning/dispatching to subgraphs, yet:
 
-- Subgraph có thể bị gọi trực tiếp nếu không bị hạn chế network/authn.
-- Gateway query plan có thể chuyển một field thành nhiều remote requests.
-- Depth ở public schema không tự phản ánh cost tại subgraph database.
-- Một subgraph schema update có thể tăng cost của field không làm thay đổi public depth.
-- Gateway phải hiểu aliases, fragments và operation semantics chính xác.
+- Subgraphs might be reachable directly if not protected by network/authn controls.
+- A gateway query plan can turn one field into many remote requests.
+- Depth on the public schema does not reflect database cost inside a subgraph.
+- A subgraph schema update can raise a field's cost without changing public depth.
+- The gateway must interpret aliases, fragments, and operation semantics accurately.
 
-Nên có **budget ở edge** và **quota/authorization tại resolver/subgraph/backend** theo nhu cầu, không dựa một lớp đơn độc.
+Combine **edge budgets** with **resolver/subgraph/backend quotas and authorization** as needed, rather than relying on a single layer.
 
 
-## 11. Độ sâu không thay giới hạn độ rộng, alias và chi phí resolver
+## 11. Depth Does Not Replace Breadth, Alias, or Resolver Cost Limits
 
-### 11.1. Một query nông vẫn có thể rất rộng
+### 11.1. A shallow query can still be very wide
 
 ```graphql
 query ManyAliases {
@@ -854,18 +854,18 @@ query ManyAliases {
 }
 ```
 
-Depth chỉ bằng **2**, nhưng số lần resolver `user` cần làm việc có thể tăng với số alias và cách GraphQL executor group field response keys.
+Depth is only **2**, yet the work done by the `user` resolver scales with the number of aliases and how the GraphQL executor groups response keys.
 
-Vì vậy cần một hoặc nhiều quota:
+Therefore enforce one or more quotas:
 
-- Số aliases tối đa.
-- Số root fields/field nodes sau fragment expansion.
-- Tổng query complexity points.
-- Số database calls/backend requests.
-- Tổng bytes response hoặc số objects trả về.
-- Request rate/concurrency theo actor/tenant.
+- Maximum aliases.
+- Maximum root fields / field nodes after fragment expansion.
+- Total query complexity points.
+- Maximum database calls / backend requests.
+- Total response bytes or returned object count.
+- Request rate / concurrency per actor/tenant.
 
-### 11.2. Fragment repetition làm AST source trông nhỏ hơn execution tree
+### 11.2. Fragment repetition makes AST source look smaller than the execution tree
 
 ```graphql
 query MultipleUsers {
@@ -884,11 +884,11 @@ fragment UserProfile on User {
 }
 ```
 
-`UserProfile` xuất hiện một lần ở phần definitions, nhưng được dùng ba lần. Nếu cost analyzer chỉ cộng chi phí fragment definition một lần, nó có thể **đếm thiếu**.
+`UserProfile` appears once in definitions, yet is spread three times. If a cost analyzer counts a fragment definition's cost only once, it **undercounts**.
 
-Metric `expandedFields` trong ví dụ AST walker tăng cho mỗi spread. Tuy nhiên, nếu client sử dụng aliases, các field khác nhau với cùng arguments, GraphQL execution có thể thực hiện công việc khác với cách đơn giản đếm field; **query complexity nên phản ánh behavior của resolver**.
+The `expandedFields` metric in our AST walker increments per spread. Still, when clients use aliases or repeated fields with identical arguments, GraphQL execution may behave differently from naive field counting; **query complexity should reflect real resolver behavior**.
 
-### 11.3. Một field list lớn ở depth thấp
+### 11.3. A single large list field at low depth
 
 ```graphql
 query ShallowButLarge {
@@ -898,15 +898,15 @@ query ShallowButLarge {
 }
 ```
 
-Depth = 2, nhưng `first: 100000` có thể làm database hoặc response lớn. **Depth limit không bảo vệ** trường hợp này.
+Depth = 2, yet `first: 100000` can overwhelm the database or produce huge responses. **Depth limits do not prevent this.**
 
-Ngay cả khi query chỉ có `users { id }`, nếu `users` trả toàn bộ database vì không có pagination/limit, chi phí vẫn có thể rất lớn. Server phải **giới hạn từ schema + resolver**, không chỉ hy vọng client chọn giá trị hợp lý.
+Even `users { id }` without arguments can be huge if `users` returns the entire database lacking default pagination/limits. The server must **enforce bounds in schema + resolvers**, rather than hoping clients choose modest values.
 
-## 12. Giới hạn list arguments, variables và pagination
+## 12. Bounding List Arguments, Variables, and Pagination
 
-### 12.1. Cho client chọn trong miền hợp lệ
+### 12.1. Letting clients pick within a valid range
 
-Một field GraphQL:
+A GraphQL field:
 
 ```graphql
 type Query {
@@ -929,17 +929,17 @@ type PageInfo {
 }
 ```
 
-GraphQL `Int` đảm bảo dữ liệu input có kiểu integer hợp lệ theo hệ GraphQL, nhưng **không tự biết** `first=100000` là quá lớn cho server. Cần policy:
+GraphQL `Int` ensures the input is a valid integer in GraphQL's type system, yet **does not know** `first=100000` is too large for the server. Enforce a policy:
 
 ```text
 first omitted -> default 20
-first >= 1 and <= 50 -> chấp nhận
-first <= 0 or first > 50 -> reject với code phù hợp
+first >= 1 and <= 50 -> accepted
+first <= 0 or first > 50 -> rejected with appropriate code
 ```
 
-**Giá trị 50 chỉ minh họa**. Threshold phải dựa trên field cost, workload, quyền người gọi và khả năng database.
+**50 is illustrative only**. Thresholds must reflect field cost, workload, caller permissions, and database capacity.
 
-### 12.2. TypeScript resolver áp bounds
+### 12.2. TypeScript resolver enforcing bounds
 
 ```ts
 type PageArgs = {
@@ -967,8 +967,8 @@ const resolvers = {
     ) => {
       const limit = requirePageSize(args.first);
 
-      // Hàm DB phải áp tenant scope và cursor validation;
-      // không tin raw tenant ID từ GraphQL variables.
+      // DB method must enforce tenant scope and cursor validation;
+      // never trust raw tenant IDs from GraphQL variables.
       return context.repositories.users.findPage({
         tenantId: context.identity.tenantId,
         limit,
@@ -979,9 +979,9 @@ const resolvers = {
 };
 ```
 
-`TrustedContext`, database repository và cursor contract là abstractions minh họa. Resolver cần thực sự áp `LIMIT`/pagination ở storage layer, không fetch hàng triệu bản ghi rồi `slice(0, limit)` trong memory.
+`TrustedContext`, the database repository, and the cursor contract are illustrative abstractions. The resolver must push `LIMIT`/pagination down to the storage layer, rather than fetching millions of rows and calling `slice(0, limit)` in memory.
 
-### 12.3. Variables không thay depth nhưng thay cost
+### 12.3. Variables do not change depth, yet change cost
 
 ```graphql
 query Users($n: Int!) {
@@ -996,11 +996,11 @@ query Users($n: Int!) {
 }
 ```
 
-Depth của document không đổi khi `$n` là 5 hay 50000, nhưng cost thay đổi mạnh. Vì vậy một complexity estimator có thể cần **variableValues đã được coerce/validate**, còn depth rule tĩnh đo từ operation.
+Document depth stays identical whether `$n` is 5 or 50000, yet cost changes dramatically. Consequently, a complexity estimator may need **coerced/validated `variableValues`**, while the static depth rule measures the operation itself.
 
-Không nên coi client đã khai báo `$n: Int!` là đủ; type check chỉ biết `Int`, không biết miền giá trị business.
+Do not assume declaring `$n: Int!` suffices; type checks know `Int`, not business value bounds.
 
-### 12.4. Các list nested có thể nhân nhau
+### 12.4. Nested lists multiply together
 
 ```graphql
 query TeamMembers($teams: Int!, $members: Int!) {
@@ -1014,13 +1014,13 @@ query TeamMembers($teams: Int!, $members: Int!) {
 }
 ```
 
-Nếu cho `teams <= 50` và `members <= 50` thì tối đa lý thuyết `50 × 50 = 2500` members được chọn, trước khi tính thêm field cost. Một query có depth 4 vẫn có thể nặng.
+If `teams <= 50` and `members <= 50`, up to a theoretical `50 × 50 = 2500` members can be selected before counting additional fields. Even a depth-4 query can be heavy.
 
-Thực hành tốt: complexity analyzer **nhân chi phí subtree theo estimated/max list cardinality**, thay vì chỉ cộng một điểm cho list field; có thể chọn cost cap thấp hơn khi lồng nhiều collection.
+Best practice: complexity analyzers should **multiply subtree cost by estimated/max list cardinality**, rather than adding 1 point per list field; apply tighter cost caps when multiple collections nest.
 
-### 12.5. Hạn chế input list và filter complexity
+### 12.5. Bounding input lists and filter complexity
 
-Ngoài output lists, GraphQL arguments cũng có thể là list hoặc nested input object:
+Beyond output lists, GraphQL arguments can be lists or nested input objects:
 
 ```graphql
 query ManyIds($ids: [ID!]!) {
@@ -1028,72 +1028,72 @@ query ManyIds($ids: [ID!]!) {
 }
 ```
 
-Kiểu `[ID!]!` không tự giới hạn `ids.length`. Resolver cần max items, dedup, total byte limits, validation từng ID và tenant authorization. Những filter có nhiều `or`/`and` cũng cần giới hạn số clauses và tránh nối input thành SQL query string.
+Type `[ID!]!` does not cap `ids.length`. Resolvers need max item counts, deduplication, total byte limits, per-ID validation, and tenant authorization. Filters supporting `or`/`and` combinators must also cap clause counts and never concatenate inputs into SQL query strings.
 
-## 13. Query complexity: mô hình chi phí thay cho một con số depth
+## 13. Query Complexity: A Cost Model Instead of a Single Depth Number
 
-### 13.1. Complexity budget theo schema
+### 13.1. Schema-based complexity budget
 
-Ví dụ mô hình **khái niệm**:
+**Conceptual** model example:
 
 ```text
 cost(scalar field) = 1
 cost(object field) = base weight + cost(child selections)
 cost(list field) = base weight + maxListSize * cost(children)
-total operation cost = tổng cost root selections
+total operation cost = sum of root selection costs
 ```
 
-Đây chỉ là mô hình minh họa. Một schema thực tế có thể dùng:
+This is purely illustrative. Real schemas may factor in:
 
-- Trọng số khác nhau theo field.
-- Maximum number of items theo argument và server policy.
-- Một số resolver có cache hoặc DataLoader.
-- Operation type/role-specific budgets.
+- Per-field weights.
+- Maximum item counts from arguments and server policies.
+- Cached resolvers or DataLoaders.
+- Operation-type or role-specific budgets.
 - Estimated database/cross-service fan-out.
-- Actual execution time và dữ liệu đo vận hành.
+- Actual execution time and operational telemetry.
 
-Cần kiểm tra complexity implementation với **fragments, aliases, directives, variables, repeated nested lists, field merging** và runtime schema.
+Test complexity implementations against **fragments, aliases, directives, variables, repeated nested lists, field merging**, and the runtime schema.
 
-### 13.2. Static estimate và actual cost có thể khác nhau
+### 13.2. Static estimates and actual runtime cost can diverge
 
-Một static query with `users(first: 50)` có thể trả 0 user khi filter không match, hoặc 50 user khi nhiều dữ liệu. Cost estimate thường chọn **upper-bound hoặc một trọng số bảo thủ** vì không biết kết quả trước khi chạy.
+A static query with `users(first: 50)` might return 0 users when filters match nothing, or 50 users in dense data. Cost estimates typically use **upper bounds or conservative weights** since results are unknown beforehand.
 
-Nếu dùng actual runtime cost để cắt giữa chừng, cần lưu ý **một phần resolver có thể đã có side effects**. Với query read-only, runtime budgets vẫn hữu ích, nhưng static validation trước execution mới chặn được những operation vượt giới hạn rõ ràng.
+When enforcing runtime cost mid-execution, note that **some resolvers may already have caused side effects**. For read-only queries, runtime budgets remain valuable, yet static pre-execution validation is what blocks obviously over-budget operations upfront.
 
-### 13.3. DataLoader và caching không thay quota
+### 13.3. DataLoader and caching do not replace quotas
 
-DataLoader/batched fetching giảm N+1 và DB roundtrips, nhưng không tự hạn chế **tổng số object** hoặc số lần client gửi query. Đừng bỏ depth/complexity/list caps chỉ vì các resolver đã dùng DataLoader.
+DataLoader/batched fetching cuts N+1 queries and DB roundtrips, yet does not limit **total objects** or query frequency. Never drop depth, complexity, or list caps merely because resolvers use DataLoader.
 
-### 13.4. Query complexity cũng chưa phải bảo đảm tuyệt đối
+### 13.4. Query complexity is not an absolute guarantee either
 
-Một field được gán weight 10 có thể tốn gấp 100 lần sau khi data distribution thay đổi. Do đó cần kết hợp:
+A field weighted at 10 can become 100× slower after data distributions shift. Combine:
 
-- Query/argument validation trước execution.
-- Database statement timeout, connection pool limits và index.
-- Backend request timeouts/circuit breakers.
-- Rate/concurrency limit theo user/tenant/IP tùy threat model.
+- Pre-execution query/argument validation.
+- Database statement timeouts, connection pool limits, and indexes.
+- Backend request timeouts and circuit breakers.
+- Rate/concurrency limits per user/tenant/IP per threat model.
 - Response payload/streaming limits.
-- Telemetry p95/p99, slow fields và query shape.
-- Access controls trên expensive operations.
+- Telemetry for p95/p99, slow fields, and query shapes.
+- Access controls on expensive operations.
 
-## 14. Request batching, aliases và persisted queries
+## 14. Request Batching, Aliases, and Persisted Queries
 
 ### 14.1. HTTP batching
 
-Một số GraphQL server/gateway hỗ trợ một HTTP request chứa **mảng nhiều operations**. Tùy implementation, batching có thể là extension chứ không phải mọi GraphQL endpoint đều hỗ trợ giống nhau.
+Some GraphQL servers/gateways accept an HTTP request carrying an **array of multiple operations**. Depending on implementation, batching is an extension and not uniformly supported across GraphQL endpoints.
 
-Nếu bật batching, áp:
+If batching is enabled, enforce:
 
 1. **Per-operation depth/cost checks**.
 2. Maximum operations per batch.
-3. **Aggregate cost budget** cho toàn batch.
-4. Tổng request bytes/variables/response bytes.
-5. Cùng authentication/tenant scope cho mỗi operation.
-6. Concurrency/rate quotas theo actor.
+3. **Aggregate cost budget** for the entire batch.
+4. Total request bytes, variables size, and response bytes.
+5. Identical authentication/tenant scope per operation.
+6. Concurrency/rate quotas per actor.
 
-Nếu không có nhu cầu batching, **tắt** tính năng này tại transport thay vì để client đóng gói vô số query nhỏ.
+If batching is not needed, **disable** it at the transport layer rather than letting clients pack unlimited small queries into one request.
 
-### 14.2. Alias quota
+### 14.2. Alias quotas
 
 ```graphql
 query AliasFanout {
@@ -1103,42 +1103,42 @@ query AliasFanout {
 }
 ```
 
-Aliases hợp lệ trong GraphQL và hữu ích cho client, nhưng có thể tăng số resolver branches. Limit alias count/breadth riêng, không đếm alias thành depth giả.
+Aliases are valid GraphQL and helpful to clients, yet multiply resolver branches. Cap alias count/breadth separately rather than treating aliases as artificial depth.
 
-### 14.3. Persisted queries và allowlisted operations
+### 14.3. Persisted queries and allowlisted operations
 
-**Persisted queries** cho phép client gửi hash/ID thay vì toàn bộ document; server tìm lại document đã đăng ký hoặc cache (semantics tùy implementation).
+**Persisted queries** allow clients to send a hash/ID instead of the full document; the server retrieves the registered or cached document (semantics depend on implementation).
 
-Ưu điểm bảo mật:
+Security advantages:
 
-- Có thể **chỉ cho phép những operation đã được review** với chi phí biết trước.
-- Giảm việc nhận arbitrary query text khi dùng **persisted operation allowlist** ở production.
-- Cache preflight metrics theo document/schema/policy version.
+- Allows **only reviewed operations** with known costs.
+- Eliminates arbitrary query text in production when paired with a **persisted operation allowlist**.
+- Enables caching preflight metrics per document/schema/policy version.
 
-Nhưng cần phân biệt:
+Distinctions to keep clear:
 
-- **APQ (automatic persisted queries)** thường cho phép client upload/register query khi cache miss; nó không mặc nhiên là một **security allowlist**.
-- Một hash khớp document vẫn không bảo vệ variable `first=100000` hoặc user thiếu authorization.
-- Cần chống hash/key mismatch, cache poisoning và chính sách cập nhật schema/query version.
-- Khi cache kết quả depth/cost phải gắn key với **document content, schema version, analyzer version và policy**; khi variables ảnh hưởng cost, phải kiểm tra phần variable-dependent tương ứng.
-- Persisted IDs không có nghĩa là quyền truy cập; per-field/per-object authorization vẫn cần.
+- **APQ (automatic persisted queries)** typically lets clients upload/register queries on cache miss; it is not by default a **security allowlist**.
+- A matching document hash does not protect against `first=100000` in variables or missing user authorization.
+- Prevent hash/key mismatches, cache poisoning, and stale schema/query versions.
+- When caching depth/cost results, include **document content, schema version, analyzer version, and policy** in the cache key; when variables affect cost, evaluate the variable-dependent portion separately.
+- Persisted IDs do not confer access rights; per-field/per-object authorization remains mandatory.
 
-### 14.4. Introspection và tooling
+### 14.4. Introspection and tooling
 
-GraphQL introspection cần cho IDE/schema explorer/code generation, có thể có nested `ofType`. Một depth limit quá thấp có thể làm hỏng tooling hợp lệ.
+GraphQL introspection supports IDEs, schema explorers, and code generation, often involving nested `ofType` selections. Too low a depth limit can break legitimate tooling.
 
-Các lựa chọn có thể gồm:
+Options include:
 
-- Chọn một threshold chung đủ cho tooling đã kiểm thử.
-- Dùng persisted/allowlisted introspection operation được review với identity/role riêng.
-- Cung cấp schema registry/documentation qua kênh chuyên dụng.
-- Hạn chế introspection ở môi trường production nếu sản phẩm thực sự không cần nó, đồng thời biết đây **không phải** biện pháp chính chống depth/authorization flaws.
+- Choosing a threshold high enough for tested tooling needs.
+- Using a reviewed, persisted/allowlisted introspection operation restricted to specific identities/roles.
+- Serving schema registries/documentation via a dedicated channel.
+- Restricting introspection in production if unneeded, while remembering it is **not** a primary fix for depth or authorization flaws.
 
-Không bật “unlimited depth cho mọi query có `__schema` hoặc `__type`” như một bypass thô; người gửi có thể kết hợp các field hoặc alias khác trong cùng operation. Ngoại lệ phải gắn với **operation đã được định danh/chấp thuận**, không chỉ một substring.
+Never enable "unlimited depth for any query containing `__schema` or `__type`" as a crude bypass; callers can mix other fields or aliases into the same operation. Exceptions must bind to **an identified/approved operation**, never a substring match.
 
-### 14.5. Subscriptions và chi phí lâu dài
+### 14.5. Subscriptions and long-lived cost
 
-Subscriptions có thể có selection set depth thấp nhưng chạy lại theo nhiều sự kiện:
+Subscriptions can have shallow selection depth yet run repeatedly across many events:
 
 ```graphql
 subscription LatestEvents {
@@ -1149,23 +1149,23 @@ subscription LatestEvents {
 }
 ```
 
-Cần giới hạn:
+Bound:
 
-- Số active subscriptions per identity/tenant.
-- Event rate/backpressure.
-- Chi phí xử lý mỗi event.
-- Duration/lifecycle cleanup.
-- Depth/complexity của selection set.
-- Quyền đọc event và field cho từng recipient.
+- Active subscriptions per identity/tenant.
+- Event rate and backpressure.
+- Cost of processing each event.
+- Duration and lifecycle cleanup.
+- Depth/complexity of the selection set.
+- Read permissions for each event and field per recipient.
 
-Đừng chỉ validate một lần lúc kết nối rồi quên resource budgets cho sự kiện phát sinh sau đó.
+Do not validate only once at connect time and neglect budgets for subsequent events.
 
 
-## 15. Bảo vệ resolver: depth limit không thay parameterization và authorization
+## 15. Protecting Resolvers: Depth Limits Do Not Replace Parameterization and Authorization
 
-### 15.1. GraphQL variables không tự parameterize SQL
+### 15.1. GraphQL variables do not automatically parameterize SQL
 
-Ví dụ GraphQL operation:
+GraphQL operation example:
 
 ```graphql
 query SearchUsers($name: String!) {
@@ -1176,10 +1176,10 @@ query SearchUsers($name: String!) {
 }
 ```
 
-Việc dùng GraphQL variable `$name` giúp truyền giá trị qua GraphQL protocol đúng kiểu, nhưng **không tự parameterize SQL ở database**. Resolver sau vẫn nguy hiểm:
+Passing `$name` as a GraphQL variable conveys it safely as typed data over the GraphQL protocol, yet **does not parameterize SQL at the database**. This resolver remains vulnerable:
 
 ```ts
-// KHÔNG NÊN: raw GraphQL argument bị ghép vào SQL.
+// DO NOT DO THIS: raw GraphQL argument concatenated into SQL.
 async function usersByName(
   _parent: unknown,
   args: { name: string },
@@ -1191,7 +1191,7 @@ async function usersByName(
 }
 ```
 
-Thay bằng prepared/parameterized query và tenant filter:
+Replace with prepared/parameterized queries and a tenant filter:
 
 ```ts
 async function usersByName(
@@ -1210,9 +1210,9 @@ async function usersByName(
 }
 ```
 
-`ctx.db.query` trong ví dụ giả định dùng driver có syntax placeholders `$1`/`$2` (ví dụ một driver PostgreSQL). Cần kiểm tra API/placeholder syntax của driver thật; không chuyển nguyên ví dụ sang một backend khác.
+`ctx.db.query` here assumes a driver using `$1`/`$2` placeholder syntax (e.g., a PostgreSQL driver). Verify your real driver's API and placeholder syntax rather than copying blindly across backends.
 
-### 15.2. Depth không bảo vệ field-level permissions
+### 15.2. Depth does not protect field-level permissions
 
 ```graphql
 query SmallButUnauthorized {
@@ -1222,27 +1222,27 @@ query SmallButUnauthorized {
 }
 ```
 
-Depth = 2, nhưng nếu caller không có quyền đọc email của user đó thì truy vấn vẫn phải bị **từ chối hoặc không trả dữ liệu trái quyền**. Không áp authz chỉ ở root rồi cho nested resolvers tự truy cập arbitrary object IDs.
+Depth = 2, yet if the caller lacks permission to view that user's email, the query must be **denied or withhold unauthorized data**. Never enforce authz only at the root while letting nested resolvers fetch arbitrary object IDs.
 
-Các quyền cần xem:
+Permissions to verify:
 
-- Authentication: caller là ai?
-- Tenant scope: dữ liệu thuộc tenant nào?
-- Object-level authorization: có được đọc ID này không?
-- Field-level authorization: có quyền đọc `email`, `salary`, `privateNote` không?
-- Action-level authorization: mutation nào được phép?
-- Data minimization: resolver có trả thêm field so với selection và quyền không?
-- Rate/cost per role: field nặng có cần role riêng không?
+- Authentication: who is the caller?
+- Tenant scope: which tenant owns the data?
+- Object-level authorization: permitted to read this ID?
+- Field-level authorization: permitted to read `email`, `salary`, or `privateNote`?
+- Action-level authorization: which mutations are allowed?
+- Data minimization: does the resolver return extra fields beyond selection and permissions?
+- Rate/cost per role: do expensive fields require dedicated roles?
 
-### 15.3. Alias và introspection không được bypass authz
+### 15.3. Aliases and introspection cannot bypass authz
 
-Một field dù được gọi dưới alias khác vẫn chạy cùng authorization policy. Không phân quyền theo **response key** như `a: salary` vì alias có thể do client đổi tên; phải gắn policy với **field definition và object**.
+A field invoked under an alias runs the same authorization policy. Never authorize by **response key** such as `a: salary` because clients choose alias names; bind policies to **field definitions and objects**.
 
-Introspection có thể giúp client biết schema, nhưng ngay cả khi tắt introspection, caller vẫn có thể gọi các field có sẵn nếu biết tên; **không dùng introspection disable như biện pháp thay authz**.
+Introspection helps clients discover schemas, yet even with introspection disabled, callers who know field names can query them; **never treat disabling introspection as a substitute for authz**.
 
-### 15.4. Mutation cần kiểm tra side effects độc lập
+### 15.4. Mutations need independent side-effect checks
 
-Một mutation depth 1 hoặc 2 vẫn có thể gây thay đổi quan trọng:
+A depth-1 or depth-2 mutation can cause major state changes:
 
 ```graphql
 mutation DeleteFile($id: ID!) {
@@ -1252,28 +1252,28 @@ mutation DeleteFile($id: ID!) {
 }
 ```
 
-Depth = 2. Vấn đề an ninh chính là quyền xóa, ID ownership, idempotency/transaction và tác dụng phụ. Depth budget có ích cho response selection, nhưng không đủ để quyết định có được thực hiện mutation.
+Depth = 2. The core security concerns are delete permissions, ID ownership, idempotency/transactions, and side effects. Depth budgets protect the response selection, not whether the mutation is authorized.
 
-### 15.5. Resolver có thể chứa các injection sink khác
+### 15.5. Resolvers can contain other injection sinks
 
-| Resolver xử lý | Rủi ro độc lập | Biện pháp |
+| Resolver task | Independent risk | Control |
 |---|---|---|
-| Tìm kiếm database | SQL/NoSQL injection | Bind values, type/schema, allowlist operators. |
-| Lọc directory | LDAP injection | Context-safe encoding/binding theo LDAP API. |
-| Tìm node trong XML | XPath/XQuery injection | Parameter binding, static XPath. |
-| Tạo report shell | OS command/argument injection | Executable cố định, argv tách biệt, option allowlist. |
-| Render mô tả | XSS/template injection | Output encoding, template source cố định. |
-| Tải URL | SSRF | URL scheme/host/redirect/egress policy. |
-| Lấy file | Path traversal | Opaque ID, root confinement và quyền file. |
-| Gọi AI/tool | Prompt/tool injection | Tách dữ liệu/chỉ thị, công cụ giới hạn và authz. |
+| Database search | SQL/NoSQL injection | Bound values, types/schemas, allowlisted operators. |
+| Directory filtering | LDAP injection | Context-safe encoding/binding via LDAP API. |
+| XML node lookup | XPath/XQuery injection | Parameter binding, static XPath. |
+| Shell report generation | OS command/argument injection | Fixed executable, separated argv, option allowlist. |
+| Rendering descriptions | XSS/template injection | Output encoding, fixed template sources. |
+| Fetching URLs | SSRF | URL scheme/host/redirect/egress policy. |
+| Reading files | Path traversal | Opaque IDs, root confinement, file permissions. |
+| Calling AI/tools | Prompt/tool injection | Data/instruction separation, scoped tools, authz. |
 
-**Query depth limit là một rào chắn chống lạm dụng tài nguyên, không phải một “injection sanitizer” tổng quát.**
+**A query depth limit is a resource-abuse guardrail, not a universal "injection sanitizer."**
 
-## 16. Thiết kế schema để giảm đường đi chi phí cao
+## 16. Designing Schemas to Reduce High-Cost Paths
 
-### 16.1. Relationship fields đệ quy cần mục tiêu rõ
+### 16.1. Recursive relationship fields need clear goals
 
-Với một type có thể trỏ lại chính nó:
+For a type pointing back to itself:
 
 ```graphql
 type Category {
@@ -1284,70 +1284,70 @@ type Category {
 }
 ```
 
-Schema không sai; cần:
+The schema is valid; pair it with:
 
-- Query depth cap và list cap.
-- Complexity weight cho `children`.
-- Giới hạn pagination và stable sort/cursor.
-- Resolver batching/caching khi phù hợp.
-- Phân quyền từng node/danh mục.
-- Database index/statement timeout.
+- Query depth caps and list caps.
+- Complexity weight on `children`.
+- Pagination limits and stable sorts/cursors.
+- Resolver batching/caching where appropriate.
+- Authorization per node/category.
+- Database indexes and statement timeouts.
 
-Đối với business use case chỉ cần 1–2 level, có thể thiết kế **endpoint/field chuyên dụng** thay vì mở một graph traversal chung có chi phí khó đoán.
+For business workflows needing only 1–2 levels, consider **dedicated endpoints/fields** rather than exposing open-ended graph traversal with unpredictable cost.
 
-### 16.2. Bounded connection thay vì unbounded arrays
+### 16.2. Bounded connections instead of unbounded arrays
 
-Một field:
+A field:
 
 ```graphql
 users: [User!]!
 ```
 
-nếu trả tất cả users trong database có thể tốn kém ngay ở depth 1. Phương án:
+returning every user in the database can be expensive right at depth 1. Alternative:
 
 ```graphql
 users(first: Int = 20, after: String): UserConnection!
 ```
 
-với resolver luôn áp **max page size**, ngay cả khi client không gửi `first`. Nhưng pagination vẫn có thể bị gọi nhiều lần; cần rate/concurrency limits.
+with the resolver enforcing a **max page size** even when `first` is omitted. Pagination can still be called repeatedly, so pair with rate and concurrency limits.
 
-### 16.3. Không expose expensive actions như generic fields
+### 16.3. Do not expose expensive actions as generic fields
 
-Các field như `calculateGlobalStats`, `exportAllRecords`, `deepSearch` hoặc `generateLargeReport` cần resource-specific budgets/authorization. Không dựa vào depth limit để bảo vệ vì một field ở depth 1 vẫn có thể kích hoạt tác vụ nặng.
+Fields like `calculateGlobalStats`, `exportAllRecords`, `deepSearch`, or `generateLargeReport` need resource-specific budgets and authorization. Do not rely on depth limits because a depth-1 field can still trigger heavy work.
 
-Có thể tách expensive operations thành mutation/job endpoint với queue, quota, audit, timeout và download authorization thay vì thực thi đồng bộ trong resolver.
+Consider moving expensive operations to mutations/job endpoints with queues, quotas, audits, timeouts, and download authorization rather than executing synchronously inside a resolver.
 
-### 16.4. Schema changes phải đi kèm budget review
+### 16.4. Schema changes require budget review
 
-Khi thêm một relationship field mới tạo đường đi ngược, ví dụ `Project → Owner → Projects`, client có thêm khả năng xây nested graph. Cần:
+Adding a new back-reference field such as `Project → Owner → Projects` lets clients construct deeper nested graphs. You should:
 
-- Review khả năng recursion mới.
-- Test depth/complexity threshold hiện tại.
-- Cập nhật field weights và list bounds.
-- Kiểm thử authorization trên đường mới.
-- Đo độ trễ/DB calls bằng queries tiêu biểu.
-- Xác nhận persisted-operation allowlists/versioning nếu có.
+- Review new recursion possibilities.
+- Test existing depth and complexity thresholds.
+- Update field weights and list bounds.
+- Test authorization along the new path.
+- Measure latency and DB calls with representative queries.
+- Update persisted-operation allowlists/versioning if used.
 
-## 17. Chọn ngưỡng depth: dựa workload, không sao chép số
+## 17. Choosing Depth Thresholds: Measure Workloads, Do Not Copy Numbers
 
-Ví dụ `maxDepth = 8` trong code là **giá trị để minh họa**, không phải “giới hạn chuẩn GraphQL” hoặc con số OWASP bắt buộc cho mọi API.
+`maxDepth = 8` in our snippet is an **illustrative value**, not a "GraphQL standard limit" or an OWASP mandate for every API.
 
-### 17.1. Đo workload hợp lệ
+### 17.1. Measuring legitimate workloads
 
-Một quy trình triển khai:
+Implementation workflow:
 
-1. Ghi nhận các operation thực sự được client chính thức sử dụng, có quyền và không chứa PII trong telemetry.
-2. Tính depth theo **cùng thuật toán** sẽ chạy production.
-3. Phân tích phân phối depth theo operation kind, role, client/app version, use case.
-4. Đo đồng thời số aliases/expanded fields, list arguments, complexity score, p95/p99 duration, DB calls.
-5. Chọn threshold đủ cho workflows hợp lệ, từ chối truy vấn bất thường và có cơ chế review exception được kiểm soát.
-6. Chạy thử ở chế độ **observe-only** trong môi trường an toàn nếu muốn phát hiện false positives, rồi mới bật enforcement.
-7. Test edge cases/persisted queries/introspection/batch qua framework thật.
-8. Theo dõi policy sau deploy và khi thêm schema fields.
+1. Record real operations used by official, authorized clients without storing PII in telemetry.
+2. Measure depth with the **exact same algorithm** planned for production.
+3. Analyze depth distributions by operation kind, role, client/app version, and use case.
+4. Simultaneously measure aliases/expanded fields, list arguments, complexity scores, p95/p99 latency, and DB calls.
+5. Pick a threshold covering legitimate workflows while blocking anomalous queries, with a controlled exception-review process.
+6. Test in **observe-only** mode in a safe environment to spot false positives before enforcing.
+7. Test edge cases, persisted queries, introspection, and batching through the real framework.
+8. Monitor policy impact post-deploy and whenever schema fields are added.
 
-### 17.2. Không ngoại lệ theo raw operationName
+### 17.2. Never exempt by raw `operationName`
 
-Tên operation trong GraphQL do client gửi:
+GraphQL operation names are client-supplied:
 
 ```graphql
 query AdminApprovedQuery {
@@ -1355,46 +1355,46 @@ query AdminApprovedQuery {
 }
 ```
 
-Caller có thể tự đổi tên một query bất kỳ thành `AdminApprovedQuery`. Vì vậy không nên cho unlimited depth chỉ vì `operationName` khớp một string.
+Any caller can rename an arbitrary query to `AdminApprovedQuery`. Never grant unlimited depth just because `operationName` matches a string.
 
-Ngoại lệ cần dựa trên **document hash/allowlisted operation được review**, identity/role đáng tin và policy version, không phải một label do client tự chọn. Cần kiểm tra variables/cost authorization riêng.
+Exceptions must rely on **reviewed document hashes/allowlisted operations**, trusted identity/role, and policy versions—never a client-chosen label. Validate variables, cost, and authorization separately.
 
-### 17.3. Có thể đặt nhiều lớp limit theo vai trò
+### 17.3. Tiered limits by role
 
-Ví dụ chính sách minh họa:
+Illustrative policy table:
 
-| Caller | Depth | Complexity | Ghi chú |
+| Caller | Depth | Complexity | Notes |
 |---|---:|---:|---|
-| Public/anonymous | 5 | Ngân sách thấp | Chỉ dữ liệu công khai, rate limit chặt. |
-| Authenticated user | 8 | Ngân sách theo quota | Tenant/field authz bắt buộc. |
-| Internal report worker | 10 | Ngân sách riêng | Chỉ persisted operations được phê duyệt, job quotas. |
-| Admin tooling | Theo allowlist | Theo operation đã duyệt | Không cho mọi raw query từ admin bypass. |
+| Public/anonymous | 5 | Low budget | Public data only, tight rate limits. |
+| Authenticated user | 8 | Quota-based budget | Mandatory tenant/field authz. |
+| Internal report worker | 10 | Dedicated budget | Approved persisted operations only, job quotas. |
+| Admin tooling | Per allowlist | Per approved operation | Never exempt all raw admin queries. |
 
-Các số trong bảng là **giả định minh họa**, không phải đề xuất copy nguyên. Một depth 5 có thể đủ cho API đơn giản, nhưng một schema connection-based có `edges → node` cần thêm tầng. Một depth 10 có thể vẫn quá cao nếu list fanout lớn.
+Numbers in this table are **hypothetical examples**, not recommendations to copy verbatim. Depth 5 may fit simple APIs, while Relay connection schemas (`edges → node`) require extra levels. Depth 10 can still be too high if list fan-out is large.
 
-### 17.4. Không đánh đổi an toàn bằng unlimited fallback
+### 17.4. Never trade safety for an unlimited fallback
 
-Nếu client hợp lệ bị reject vì query quá sâu, những hướng xử lý tốt hơn:
+When legitimate clients get rejected for overly deep queries, better fixes are:
 
-- Thay nested traversal bằng pagination và các truy vấn phẳng.
-- Thêm field chuyên dụng tối ưu cho use case.
-- Dùng server-owned aggregation/report endpoint.
-- Đăng ký persisted operation đã kiểm thử với policy scoped.
-- Điều chỉnh threshold dựa trên metrics và quyền thực tế.
+- Replace deep traversal with pagination and flatter queries.
+- Add purpose-built fields optimized for the use case.
+- Use server-owned aggregation/reporting endpoints.
+- Register tested persisted operations with scoped policies.
+- Adjust thresholds based on real metrics and permissions.
 
-Không tự tắt limit cho mọi request khi một client gặp lỗi; đây là **downgrade do vận hành**.
+Never disable limits globally whenever one client fails; that is an **operational security downgrade**.
 
-## 18. Phản hồi lỗi, logging và telemetry
+## 18. Error Responses, Logging, and Telemetry
 
-### 18.1. Public error ổn định
+### 18.1. Stable public errors
 
-GraphQL error response có thể bao gồm `errors` và `extensions.code`. Ví dụ minh họa:
+GraphQL error responses can include `errors` and `extensions.code`. Illustrative example:
 
 ```json
 {
   "errors": [
     {
-      "message": "Truy vấn vượt giới hạn độ sâu được hỗ trợ.",
+      "message": "Query exceeds the maximum supported depth.",
       "extensions": {
         "code": "QUERY_DEPTH_LIMIT_EXCEEDED",
         "requestId": "req-demo-001"
@@ -1404,23 +1404,23 @@ GraphQL error response có thể bao gồm `errors` và `extensions.code`. Ví d
 }
 ```
 
-GraphQL over HTTP có quy tắc khác nhau về **HTTP status** tùy media type, lỗi xảy ra ở parse/validation/execute và phiên bản/framework. Một số trường hợp bị từ chối trước execution dùng 4xx; các API GraphQL cũ có thể trả HTTP 200 với `errors`. Hãy tuân theo **hợp đồng GraphQL over HTTP/framework thực tế** và kiểm thử, thay vì khẳng định mọi depth violation phải có cùng HTTP status.
+GraphQL over HTTP varies in **HTTP status** depending on media type, whether failure happens at parse/validation/execute, and framework version. Some pre-execution rejections use 4xx; older GraphQL APIs may return HTTP 200 with `errors`. Follow your **real GraphQL-over-HTTP/framework contract** and test it, rather than asserting every depth violation returns one fixed HTTP code.
 
-### 18.2. Không phản chiếu thông tin nội bộ
+### 18.2. Do not reflect internal details
 
-Không đưa vào public response:
+Never include in public responses:
 
-- Full GraphQL document chứa variables/PII.
-- Stack trace, schema internals không công khai, database SQL hoặc query plan.
-- Tên field nội bộ/permissions nhạy cảm không thuộc public contract.
-- Tenant ID hoặc dữ liệu object ngoài quyền.
-- Chi tiết implementation/caching policy có thể hỗ trợ abuse.
+- Full GraphQL documents containing variables or PII.
+- Stack traces, non-public schema internals, database SQL, or query plans.
+- Internal field names or sensitive permissions outside the public contract.
+- Tenant IDs or unauthorized object data.
+- Implementation or caching policy details that aid abuse.
 
-Một `maxDepth` và `actualDepth` có thể được công bố cho client trong những API có contract rõ; nhưng cần xem threat model. Nếu không cần thông tin chi tiết, trả code và message ổn định.
+`maxDepth` and `actualDepth` can be returned to clients in APIs with explicit contracts, depending on your threat model. When detail is unnecessary, return a stable code and message.
 
-### 18.3. Structured audit/metrics
+### 18.3. Structured audit and metrics
 
-Ví dụ sự kiện log giảm dữ liệu:
+Minimized log event example:
 
 ```json
 {
@@ -1435,34 +1435,34 @@ Ví dụ sự kiện log giảm dữ liệu:
 }
 ```
 
-Chỉ ghi `measuredDepth`/`expandedFieldCount` nếu analyzer thật sự tính được. Không đặt giá trị giả trong production; không log nguyên query chứa dữ liệu nhạy cảm để “làm phong phú” metric.
+Log `measuredDepth`/`expandedFieldCount` only if the analyzer actually computed them. Never emit placeholder values in production, and never log full queries containing sensitive data just to "enrich" metrics.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `graphql_request_total{result}` | Tỉ lệ thành công/từ chối. |
-| `graphql_rejected_total{code}` | Lý do bị chặn: depth, size, cost, authz. |
-| `graphql_depth_observed` | Phân phối depth của operation đã phân tích. |
-| `graphql_complexity_estimate` | Phân phối cost estimate theo schema policy. |
-| `graphql_expanded_fields` | Số field occurrences sau fragment expansion. |
-| `graphql_operation_duration_ms` | Thời gian thực thi p95/p99. |
-| `graphql_db_queries_per_operation` | Chỉ báo N+1/DB fanout. |
-| `graphql_active_subscriptions` | Số subscription đang hoạt động. |
+| `graphql_request_total{result}` | Success vs. rejection rates. |
+| `graphql_rejected_total{code}` | Rejection reason: depth, size, cost, authz. |
+| `graphql_depth_observed` | Depth distribution of analyzed operations. |
+| `graphql_complexity_estimate` | Cost estimate distribution per schema policy. |
+| `graphql_expanded_fields` | Field occurrences after fragment expansion. |
+| `graphql_operation_duration_ms` | p95/p99 execution latency. |
+| `graphql_db_queries_per_operation` | N+1 / DB fan-out indicator. |
+| `graphql_active_subscriptions` | Count of active subscriptions. |
 
-Không dùng raw query text, variables, user-supplied operationName hoặc arbitrary field strings làm **metric labels** không kiểm soát vì high cardinality và rủi ro PII. Dùng enum/error code/operation ID tin cậy đã được chuẩn hóa.
+Never use raw query text, variables, user-supplied `operationName`, or arbitrary field strings as **metric labels**, due to high cardinality and PII exposure. Use normalized enums, error codes, and trusted operation IDs.
 
-### 18.4. Cảnh báo có ý nghĩa
+### 18.4. Meaningful alerts
 
-- Depth rejection tăng đột ngột: có thể là abuse hoặc client mới vừa deploy query không phù hợp.
-- Complexity tăng nhưng depth ổn định: kiểm tra aliases, lists, heavy resolvers.
-- p99 latency cao: kiểm tra N+1, backend hotspots và query shape.
-- Validation errors nhiều: có thể do client không tương thích schema hoặc probing.
-- Rule/plugin không chạy sau upgrade: **fail closed** hoặc health check báo lỗi, không silently allow requests.
+- Sudden spike in depth rejections: possible abuse or a newly deployed inefficient client query.
+- Rising complexity while depth stays flat: inspect aliases, lists, and heavy resolvers.
+- High p99 latency: check N+1 queries, backend hotspots, and query shapes.
+- High validation error rate: incompatible clients or schema probing.
+- Rule/plugin failing to execute after an upgrade: **fail closed** or fail health checks rather than silently allowing requests.
 
-## 19. Case study: GraphQL cho sơ đồ tổ chức
+## 19. Case Study: GraphQL for an Org Chart
 
-Giả sử một nền tảng quản lý nhân sự cung cấp các field:
+Suppose an HR platform exposes:
 
 ```graphql
 type Query {
@@ -1491,9 +1491,9 @@ type User {
 }
 ```
 
-User muốn hiển thị sơ đồ tổ chức; nhiều quan hệ dẫn từ `User` tới `User`, hoặc từ `User → Department → members → User`.
+Users want to display an org chart; multiple relationships link `User` to `User`, or `User → Department → members → User`.
 
-### 19.1. Truy vấn hợp lệ nhưng có thể quá sâu
+### 19.1. Valid query that can grow too deep
 
 ```graphql
 query OrganizationPeople {
@@ -1515,7 +1515,7 @@ query OrganizationPeople {
 }
 ```
 
-Theo quy ước root = 1, đường đi dài nhất:
+Under root = 1, the longest path is:
 
 ```text
 organization (1)
@@ -1528,22 +1528,22 @@ organization (1)
               → id (8)
 ```
 
-Depth = 8. Nếu policy cho depth 8 thì operation **không bị chặn bởi depth**. Nhưng các list `departments`, `members` và `members` tiếp theo có thể nhân cost rất cao.
+Depth = 8. If policy allows depth 8, this operation **is not blocked by depth**. Yet the nested `departments`, `members`, and `members` lists can multiply cost dramatically.
 
-### 19.2. Chỉ tăng depth limit không giải quyết được vấn đề
+### 19.2. Raising the depth limit alone does not solve the problem
 
-Nếu client yêu cầu depth 9 để thêm `manager.name`, tăng limit từ 8 lên 9 có thể hợp lý cho use case nhưng phải đánh giá:
+If a client asks for depth 9 to add `manager.name`, raising the limit from 8 to 9 might fit the use case, provided you verify:
 
-- `departments(first)` và `members(first)` tối đa bao nhiêu?
-- GraphQL complexity score có nhân list cardinality không?
-- DataLoader có giảm DB roundtrips?
-- Dữ liệu user/manager có thuộc cùng tenant/quyền caller không?
-- Số aliases/operations trong cùng request có bị giới hạn không?
-- Quá trình render UI có cần tải tất cả quan hệ trong một operation không?
+- Maximum values allowed for `departments(first)` and `members(first)`.
+- Whether GraphQL complexity scoring multiplies by list cardinality.
+- Whether DataLoader cuts DB roundtrips.
+- Whether user/manager records belong to the same tenant and caller permissions.
+- Whether aliases and operations per request are bounded.
+- Whether the UI really needs all relationships loaded in one operation.
 
-### 19.3. Thiết kế lại theo dữ liệu UI thực sự cần
+### 19.3. Redesigning around what the UI actually needs
 
-Thay vì một query rất sâu, UI có thể gọi:
+Instead of one deep query, the UI can fetch:
 
 ```graphql
 query DepartmentOverview($orgId: ID!) {
@@ -1558,7 +1558,7 @@ query DepartmentOverview($orgId: ID!) {
 }
 ```
 
-Khi người dùng chọn một department, client gọi operation khác:
+When the user selects a department, the client runs another operation:
 
 ```graphql
 query DepartmentMembers($id: ID!) {
@@ -1574,62 +1574,62 @@ query DepartmentMembers($id: ID!) {
 }
 ```
 
-Để dùng ví dụ thứ hai, schema thực tế cần có `Query.department(id: ID!)`; đây là **thay đổi thiết kế API có chủ đích**, không mặc định field ấy có sẵn trong schema ban đầu.
+To use the second query, the actual schema needs `Query.department(id: ID!)`; that is an **intentional API design change**, not assumed to exist in the initial schema.
 
-Lợi ích: UI tải dữ liệu theo tương tác, dễ áp pagination/caching, giảm một truy vấn lồng sâu gây fanout và giúp đo chi phí theo operation.
+Benefits: the UI loads data incrementally on interaction, pagination and caching become straightforward, deep fan-out vanishes, and cost is easy to measure per operation.
 
-### 19.4. Kiểm soát quyền dữ liệu nhân sự
+### 19.4. Controlling HR data access
 
-Ngay cả một operation depth 2 có `user { salary }` cũng có thể là vi phạm nếu user không có quyền xem lương. Depth chỉ giới hạn **cấu trúc request**, không thay tenant/role/field-level authorization. Ở case study này, quyền đọc `manager`/`directReports` và một số thông tin nhân sự phải được áp tại resolver hoặc data-access layer.
+Even a depth-2 operation `user { salary }` is a violation if the caller is unauthorized to view salaries. Depth constrains only **request structure**, not tenant, role, or field-level authorization. In this case study, read permissions for `manager`, `directReports`, and sensitive HR attributes must be enforced in resolvers or the data-access layer.
 
 
-## 20. Ma trận kiểm thử query depth limit
+## 20. Query Depth Limit Test Matrix
 
-Kiểm thử nên xác nhận đồng thời **cách đếm cấu trúc**, **thời điểm từ chối trước resolver** và tính nhất quán giữa các đường vận chuyển.
+Tests should verify **structural counting**, **pre-resolver rejection timing**, and consistency across all transports.
 
-| Nhóm | Input/tình huống | Kỳ vọng |
+| Group | Input/scenario | Expectation |
 |---|---|---|
-| Root scalar | `query { health }` | Depth 1 theo quy ước root = 1. |
+| Root scalar | `query { health }` | Depth 1 under root = 1 convention. |
 | Root object + scalar | `viewer { id }` | Depth 2. |
 | Nested object | `viewer { team { owner { id } } }` | Depth 4. |
-| Sibling fields | `viewer { id name }` | Depth 2, không cộng siblings. |
-| Aliases | `a: user { id }`, `b: user { id }` | Depth 2; field occurrences tăng. |
-| Named fragment | Fragment có nested selection | Đếm field đầy đủ qua spread. |
-| Fragment reuse | Một fragment được dùng nhiều lần | Không chỉ cộng một lần cho mọi occurrence. |
-| Inline fragment | `... on User` chứa selection | Không tính fragment như Field. |
-| Nested fragment spreads | Fragment A spread B | Mở rộng selection đúng context depth. |
-| Fragment cycle | A spread B, B spread A | GraphQL validation từ chối; không treo. |
-| Missing fragment | Spread fragment không tồn tại | Standard validation từ chối. |
-| Unknown field | Schema không có field | Standard validation từ chối. |
-| Missing argument | Field thiếu required arg | Standard validation từ chối. |
-| Invalid selection | Scalar field có subselection | Standard validation từ chối. |
-| `@include` | Biến tắt nhánh sâu | Static depth vẫn tính worst-case. |
-| `@skip` | Biến bỏ nhánh sâu | Static depth vẫn tính worst-case. |
-| Type condition | Inline fragment có runtime type khác | Chính sách tĩnh có thể tính nhánh. |
-| Boundary | Depth bằng `maxDepth` | Cho phép nếu các budget khác đạt. |
-| Vượt giới hạn | Depth = `maxDepth+1` | Reject trước execute. |
-| Alias fanout | Hàng trăm aliases nông | Alias/expanded-field/cost limit từ chối. |
-| List quá lớn | `first: 100000` | Argument quota từ chối dù depth thấp. |
-| Variables lớn | `first: $n` và n quá cao | Variable-dependent limit từ chối. |
-| Nested lists | `teams → members` | Complexity tính fanout. |
-| Multi-operation | Document có 2 named operations | Check đúng operationName được execute. |
-| Missing operationName | Document có nhiều operations | Reject vì lựa chọn không xác định. |
-| Persisted query | Đọc document theo hash | Cùng depth/cost policy và cache version. |
-| HTTP batch | Nhiều operations trong request | Per-operation + aggregate budget. |
-| Introspection | `__schema`/`ofType` nhiều tầng | Policy/tooling allowlist rõ, không bypass tràn lan. |
-| Mutation | Query depth thấp nhưng action nặng | Authz/quota/transaction riêng. |
-| Subscription | Đăng ký/event streaming | Depth + active-connection/event budget. |
-| Federation | Gateway và subgraph | Edge check + downstream budgets. |
-| Oversized source | Document nhiều bytes/tokens | Cap trước parse/validate tốn CPU. |
-| Excessive spreads | Fragment reuse lớn | Expanded-field/time budget. |
-| Analyzer failure | Hook/plugin throw hoặc bị bỏ qua | Fail closed, cảnh báo, không execute. |
-| Cross-tenant ID | Depth 2 yêu cầu tài nguyên người khác | Field/object authorization từ chối. |
-| SQL sink | GraphQL string được đưa vào DB | Parameterization độc lập với depth. |
-| Errors/logs | Query chứa input nhạy cảm | Không lộ raw query/variables/stack trace. |
+| Sibling fields | `viewer { id name }` | Depth 2, siblings do not stack. |
+| Aliases | `a: user { id }`, `b: user { id }` | Depth 2; field occurrences increase. |
+| Named fragment | Fragment with nested selection | Full field depth counted through spread. |
+| Fragment reuse | One fragment spread multiple times | Not counted only once across all occurrences. |
+| Inline fragment | `... on User` containing selection | Fragment not counted as a Field. |
+| Nested fragment spreads | Fragment A spreads B | Selections expanded at proper depth context. |
+| Fragment cycle | A spreads B, B spreads A | GraphQL validation rejects; never hangs. |
+| Missing fragment | Spread references undefined fragment | Standard validation rejects. |
+| Unknown field | Field absent from schema | Standard validation rejects. |
+| Missing argument | Field missing required arg | Standard validation rejects. |
+| Invalid selection | Scalar field has subselection | Standard validation rejects. |
+| `@include` | Variable disables deep branch | Static depth still counts worst-case. |
+| `@skip` | Variable skips deep branch | Static depth still counts worst-case. |
+| Type condition | Inline fragment for another runtime type | Static policy still counts branch. |
+| Boundary | Depth equals `maxDepth` | Allowed if other budgets pass. |
+| Over limit | Depth = `maxDepth+1` | Rejected before execute. |
+| Alias fanout | Hundreds of shallow aliases | Rejected by alias/expanded-field/cost limit. |
+| Oversized list | `first: 100000` | Argument quota rejects despite low depth. |
+| Large variables | `first: $n` with huge n | Variable-dependent limit rejects. |
+| Nested lists | `teams → members` | Complexity accounts for fanout. |
+| Multi-operation | Document has 2 named operations | Checks the exact `operationName` executed. |
+| Missing operationName | Multi-operation document | Rejected for ambiguity. |
+| Persisted query | Document loaded by hash | Same depth/cost policy and cache version. |
+| HTTP batch | Multiple operations in one request | Per-operation + aggregate budgets. |
+| Introspection | Multi-level `__schema`/`ofType` | Explicit policy/tooling allowlist, no broad bypass. |
+| Mutation | Low depth but heavy action | Separate authz/quota/transactions. |
+| Subscription | Event streaming subscription | Depth + active-connection/event budgets. |
+| Federation | Gateway and subgraph | Edge checks + downstream budgets. |
+| Oversized source | Many bytes/tokens in document | Capped before expensive parse/validate. |
+| Excessive spreads | Heavy fragment reuse | Expanded-field/time budgets. |
+| Analyzer failure | Hook/plugin throws or is skipped | Fail closed, alert, do not execute. |
+| Cross-tenant ID | Depth-2 request for another's resource | Field/object authorization denies. |
+| SQL sink | GraphQL string passed into DB | Parameterization independent of depth. |
+| Errors/logs | Query contains sensitive input | No raw query/variables/stack trace leaked. |
 
-### 20.1. Unit test GraphQL.js: field depth
+### 20.1. GraphQL.js unit test: field depth
 
-Ví dụ dùng hàm `measureOperationDepth` và `QueryBudgetError` đã định nghĩa ở mục 8.
+Example using `measureOperationDepth` and `QueryBudgetError` defined in Section 8.
 
 ```ts
 import assert from "node:assert/strict";
@@ -1731,9 +1731,9 @@ assert.throws(
 );
 ```
 
-`expandedFields = 6` vì hai root alias `user` mỗi cái có `id` và `name` qua spread: `2 + 2×2 = 6`. Đây là field occurrences sau fragment expansion, **không phải số DB calls**.
+`expandedFields = 6` because two root `user` aliases each include `id` and `name` via the spread: `2 + 2×2 = 6`. This counts field occurrences after fragment expansion, **not DB call count**.
 
-### 20.2. Fragment cycle và unknown field phải bị validation từ chối
+### 20.2. Fragment cycles and unknown fields must be rejected by validation
 
 ```ts
 const cyclic = parse(`
@@ -1759,9 +1759,9 @@ const unknown = parse(`
 assert.ok(validate(schema, unknown).length > 0);
 ```
 
-Không gọi depth walker để “chữa” một document sai GraphQL. Mọi lỗi syntax/schema/fragment cycle phải được chặn **trước execution**.
+Never invoke a depth walker to "patch up" an invalid GraphQL document. Every syntax, schema, and fragment-cycle error must be blocked **before execution**.
 
-### 20.3. Static depth với directives
+### 20.3. Static depth with directives
 
 ```ts
 const conditional = checkedDepth(`
@@ -1779,9 +1779,9 @@ const conditional = checkedDepth(`
 assert.equal(conditional.maxDepth, 5);
 ```
 
-Bộ đo tĩnh vẫn tính nhánh `manager` ngay cả khi runtime variable là `false`. Nếu sản phẩm chọn logic khác, phải công bố rõ cách cache/version/test để một lần preflight không đo thiếu ở lần execute khác.
+The static analyzer still counts `manager` even when the runtime variable is `false`. If a product chooses different logic, document caching, versioning, and tests clearly so one preflight check cannot under-measure another execution.
 
-### 20.4. Kiểm tra đúng operationName
+### 20.4. Checking the right `operationName`
 
 ```ts
 const multi = parse(`
@@ -1817,9 +1817,9 @@ assert.equal(
 assert.equal(getOperationAST(multi), null);
 ```
 
-Điểm quan trọng là **cùng operationName** được dùng cho preflight và execute. Không đo operation đầu tiên rồi chạy operation thứ hai.
+The critical point is using **the same `operationName`** for both preflight and execute. Never measure the first operation and run the second.
 
-### 20.5. Expanded-field budget phát hiện query nông mà rộng
+### 20.5. Expanded-field budget catches shallow-but-wide queries
 
 ```ts
 const manyAliases = parse(`
@@ -1845,16 +1845,16 @@ assert.throws(
 );
 ```
 
-Query này depth 2, nhưng `expandedFields = 6` vượt budget 5. Đó là minh họa vì sao không nên chỉ có depth limit.
+This query has depth 2, yet `expandedFields = 6` exceeds the budget of 5. This illustrates why depth limits alone are not enough.
 
-### 20.6. Test không có resolver call khi reject
+### 20.6. Testing zero resolver calls on rejection
 
-Một integration test cần đặt counter vào resolver, gửi **query quá sâu qua endpoint thật**, rồi xác minh:
+An integration test should put a counter in a resolver, send an **overly deep query through the real endpoint**, and verify:
 
 ```ts
 let resolverCalls = 0;
 
-// Pseudocode test harness, không phải server chạy được ngay.
+// Pseudocode test harness, not a runnable standalone server.
 const resolvers = {
   Query: {
     viewer: () => {
@@ -1864,29 +1864,29 @@ const resolvers = {
   }
 };
 
-// Gửi request vượt depth qua HTTP adapter/framework.
-// Sau khi nhận QUERY_DEPTH_LIMIT_EXCEEDED:
+// Send depth-exceeding request through the HTTP adapter/framework.
+// After receiving QUERY_DEPTH_LIMIT_EXCEEDED:
 assert.equal(resolverCalls, 0);
 ```
 
-Đoạn này là **pseudocode** và không chạy độc lập. Test end-to-end nên kiểm tra cả DB queries, HTTP outbound calls, log/response và fail-closed behavior khi plugin bị lỗi. Một status 400 chưa chứng minh resolver chưa chạy.
+This is **pseudocode** and does not run standalone. End-to-end tests should also verify DB queries, outbound HTTP calls, logs/responses, and fail-closed behavior when plugins error out. An HTTP 400 status alone does not prove resolvers never ran.
 
-### 20.7. Test mọi transport server hỗ trợ
+### 20.7. Test every transport supported by the server
 
-- HTTP POST body gồm query, variables và operationName.
-- HTTP GET nếu được bật.
-- Persisted query/APQ lookup và registration.
-- HTTP batch nếu server cho phép.
-- WebSocket subscriptions nếu bật.
+- HTTP POST body carrying query, variables, and operationName.
+- HTTP GET if enabled.
+- Persisted query/APQ lookup and registration.
+- HTTP batching if enabled.
+- WebSocket subscriptions if enabled.
 - Gateway/federation/subgraph routes.
-- Internal jobs gọi GraphQL execution trực tiếp.
+- Internal jobs invoking GraphQL execution directly.
 
-Mọi đường execute phải đi qua **cùng loại kiểm soát** phù hợp quyền và ngân sách tài nguyên. Không mặc định một cổng “internal” là trusted nếu vẫn có producer có thể kiểm soát document.
+Every execution path must enforce **equivalent controls** matching permissions and resource budgets. Never assume an "internal" entrypoint is trusted if producers can control documents.
 
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Assessment Exercises
 
-### Bài A — Đếm độ sâu theo đúng quy ước
+### Exercise A — Counting depth per convention
 
 ```graphql
 query Account {
@@ -1903,11 +1903,11 @@ query Account {
 }
 ```
 
-**Câu hỏi:** Theo quy ước root field = 1, depth tối đa là bao nhiêu?
+**Question:** Under the root field = 1 convention, what is the max depth?
 
-**Đáp án:** Đường dài nhất `viewer → team → owner → manager → name` có **5 field**, nên depth = 5. `id` là sibling lá ở depth 2; không cộng depth của mọi branch.
+**Answer:** The longest path `viewer → team → owner → manager → name` has **5 fields**, so depth = 5. `id` is a sibling leaf at depth 2; depths across branches are not summed.
 
-### Bài B — Fragment có làm tăng depth không?
+### Exercise B — Do fragments increase depth?
 
 ```graphql
 query UserWithTeam {
@@ -1925,11 +1925,11 @@ fragment Details on User {
 }
 ```
 
-**Câu hỏi:** Depth bằng mấy? Vì sao không thể chỉ đếm braces của operation?
+**Question:** What is the depth? Why can't we just count braces in the operation?
 
-**Đáp án:** `viewer → team → owner → id` có depth = **4**. Named fragment chỉ chứa selection được trải vào operation, không tạo tầng. Một checker chỉ xem operation và không mở `Details` sẽ đo thiếu.
+**Answer:** `viewer → team → owner → id` gives depth = **4**. Named fragments merely hold selections expanded into the operation without creating an extra level. A checker inspecting only the operation without expanding `Details` would undercount.
 
-### Bài C — Tại sao query nông vẫn gây quá tải?
+### Exercise C — Why do shallow queries still overload servers?
 
 ```graphql
 query TooMany {
@@ -1939,9 +1939,9 @@ query TooMany {
 }
 ```
 
-**Đáp án:** Depth chỉ 2, nhưng list argument có thể yêu cầu rất nhiều records. Cần pagination `first` max, complexity/cost budget, DB limits và authentication/rate quotas.
+**Answer:** Depth is only 2, yet the list argument can request huge numbers of records. Enforce a `first` maximum, complexity/cost budgets, DB limits, and auth/rate quotas.
 
-### Bài D — Alias fanout
+### Exercise D — Alias fanout
 
 ```graphql
 query AliasFanout {
@@ -1951,11 +1951,11 @@ query AliasFanout {
 }
 ```
 
-**Câu hỏi:** Nếu `maxDepth = 2`, query này có thể được chấp nhận theo depth không? Còn rủi ro gì?
+**Question:** If `maxDepth = 2`, would this query pass the depth check? What risk remains?
 
-**Đáp án:** Có, depth = 2 theo quy ước. Nhưng aliases có thể kích hoạt nhiều resolver/DB reads. Cần alias/expanded-field/cost limit riêng.
+**Answer:** Yes, depth = 2 under the convention. However, aliases can trigger multiple resolver/DB reads. Enforce separate alias/expanded-field/cost limits.
 
-### Bài E — Bỏ qua nhánh `@include`?
+### Exercise E — Skip `@include` branches?
 
 ```graphql
 query MaybeDeep($show: Boolean!) {
@@ -1969,130 +1969,118 @@ query MaybeDeep($show: Boolean!) {
 }
 ```
 
-**Câu hỏi:** Với `$show=false`, static depth checker nên tính nhánh không?
+**Question:** With `$show=false`, should a static depth checker count the branch?
 
-**Đáp án:** Trong policy bài này, **có**. Static worst-case tính depth từ AST độc lập với biến, giúp cache/analyzer nhất quán. Một bộ đo variable-aware khác cũng có thể được thiết kế, nhưng phải tính đúng từng lần execute và tránh cache mismatch.
+**Answer:** Under this lesson's policy, **yes**. Static worst-case measures depth from the AST independently of variables, keeping caches and analyzers consistent. A variable-aware analyzer can also be designed, provided it measures accurately per execution and avoids cache mismatches.
 
-### Bài F — GraphQL variable có chống SQL injection không?
+### Exercise F — Do GraphQL variables prevent SQL injection?
 
-Resolver nhận `$name` kiểu `String!` rồi ghép `args.name` vào chuỗi SQL.
+A resolver receives `$name` typed as `String!` and concatenates `args.name` into a SQL string.
 
-**Đáp án:** Không. GraphQL variable parsing/typing không thay **SQL prepared statements** trong resolver. Dùng bind parameters, validate field constraints và áp tenant scope.
+**Answer:** No. GraphQL variable parsing/typing does not replace **SQL prepared statements** in resolvers. Use bind parameters, validate field constraints, and enforce tenant scope.
 
-### Bài G — Hai operations, chỉ đo một
+### Exercise G — Two operations, only one measured
 
-Một request chứa `Summary` depth 2 và `Detailed` depth 9. Framework execute `Detailed` nhưng custom middleware đo `Summary`.
+A request contains `Summary` (depth 2) and `Detailed` (depth 9). The framework executes `Detailed` while custom middleware measures `Summary`.
 
-**Đáp án:** Đây là check–execute mismatch. Phải chọn đúng operation bằng `operationName` và sử dụng cùng document/schema/op trong preflight và execute; reject nếu operation bị chọn vượt ngưỡng.
+**Answer:** This is a check–execute mismatch. Select the exact operation via `operationName` and share the same document/schema/operation between preflight and execute; reject if the selected operation exceeds the threshold.
 
-### Bài H — Persisted query có tự an toàn không?
+### Exercise H — Are persisted queries inherently safe?
 
-Server cache document theo hash nhưng cho client gửi `first` bất kỳ.
+The server caches documents by hash yet lets clients pass arbitrary `first` values.
 
-**Đáp án:** Không. Persisted document có thể đã được review về cấu trúc, nhưng variables vẫn có thể làm list/cost tăng. APQ thường không phải allowlist bảo mật; cần phân biệt mode và tiếp tục authz/list quotas.
+**Answer:** No. A persisted document may have reviewed structure, yet variables can still drive up list sizes and cost. APQ is usually not a security allowlist; distinguish modes and keep enforcing authz and list quotas.
 
-### Bài I — Mutation có depth nhỏ
+### Exercise I — Low-depth mutation
 
-Một mutation xóa tài nguyên có response field `success`, depth 2.
+A resource-deletion mutation has response field `success`, depth 2.
 
-**Đáp án:** Depth không quyết định user có quyền xóa. Cần object-level authorization, tenant scope, concurrency/transaction và idempotency phù hợp.
+**Answer:** Depth does not determine whether the user is allowed to delete. Enforce object-level authorization, tenant scope, concurrency/transactions, and idempotency as needed.
 
-### Bài J — Tác động của `maxDepth = 8` trong production
+### Exercise J — Impact of `maxDepth = 8` in production
 
-Một đội ngũ đề xuất đặt max depth 8 cho mọi GraphQL API mà chưa đo workload.
+A team proposes `maxDepth = 8` for every GraphQL API without measuring workloads.
 
-**Đáp án:** Không có ngưỡng phổ quát. Phải xác định quy ước đếm, phân phối depth truy vấn hợp lệ, schema connection patterns, list/alias complexity, introspection/tooling, operation types và budgets theo quyền; sau đó chọn threshold và kiểm thử.
+**Answer:** There is no universal threshold. Define the counting convention, measure legitimate query depth distributions, connection patterns, list/alias complexity, introspection/tooling needs, operation types, and role-based budgets; then pick and test thresholds.
 
-### Bài K — GraphQL fragment cycle
+### Exercise K — GraphQL fragment cycle
 
-Một AST helper tính depth được gọi trước standard validation trên document có fragment A spread B và B spread A.
+A depth-calculating AST helper is called before standard validation on a document where fragment A spreads B and B spreads A.
 
-**Đáp án:** Có nguy cơ đệ quy vô hạn hoặc tính sai. Chạy **GraphQL standard validation** trước, đồng thời giữ defensive fragment cycle guard trong helper; gặp cycle thì reject, không trả depth giả.
+**Answer:** Risk of infinite recursion or wrong depth. Run **GraphQL standard validation** first while keeping a defensive fragment-cycle guard in the helper; reject on cycle instead of returning a fake depth.
 
-### Bài L — Federation
+### Exercise L — Federation
 
-Gateway áp max depth nhưng subgraph của đội khác expose một field `recommendations` chạy truy vấn DB nặng.
+The gateway enforces max depth, yet another team's subgraph exposes a `recommendations` field running heavy DB queries.
 
-**Đáp án:** Public depth limit không phản ánh hoàn toàn backend cost. Cần gateway complexity budget, subgraph resolver quotas, backend timeout, role/field authorization, monitoring theo field và schema-change review.
+**Answer:** Public depth limits do not fully capture backend cost. Enforce gateway complexity budgets, subgraph resolver quotas, backend timeouts, role/field authorization, per-field monitoring, and schema-change reviews.
 
-## 22. Checklist code review: Query depth limit
+## 22. Code Review Checklist: Query Depth Limits
 
-### Xác định ngữ cảnh và cách đếm
+### Context and counting definition
 
-- [ ] Đã ghi rõ **root Field = depth 1** hay quy ước tương đương; định nghĩa leaf/field/fragment/alias.
-- [ ] Đã xác định schema có quan hệ đệ quy, cyclic object relationships hoặc nested lists nào.
-- [ ] Đã liệt kê mọi điểm thực thi GraphQL: HTTP GET/POST, batch, persisted, WebSocket, gateway, worker.
-- [ ] Chọn max depth dựa trên workload hợp lệ, không copy một số chung từ ví dụ.
-- [ ] Đã test named fragments, inline fragments và fragment reuse trong depth analyzer.
-- [ ] Đã xử lý fragment cycles/missing spreads qua standard validation và defensive guard.
-- [ ] Đo đúng **operationName được execute**; không lấy operation đầu tiên một cách mù quáng.
-- [ ] Depth limit được kiểm tra **trước khi execute bất kỳ resolver nào** trong operation cần bảo vệ.
-- [ ] Các directives/type conditions được đo theo policy tĩnh/động rõ ràng và có regression tests.
+- [ ] Documented explicitly whether **root `Field` = depth 1** (or equivalent), defining leaf/field/fragment/alias rules.
+- [ ] Identified all recursive relations, cyclic object relationships, or nested lists in the schema.
+- [ ] Inventoried all GraphQL execution entrypoints: HTTP GET/POST, batch, persisted, WebSocket, gateway, workers.
+- [ ] Selected `maxDepth` from legitimate workloads rather than copying a generic sample number.
+- [ ] Tested named fragments, inline fragments, and fragment reuse in the depth analyzer.
+- [ ] Handled fragment cycles and missing spreads via standard validation plus defensive guards.
+- [ ] Measured the exact **executed `operationName`**, not blindly taking the first operation.
+- [ ] Depth limit enforced **before executing any resolver** in the protected operation.
+- [ ] Directives and type conditions evaluated under clear static/dynamic policies with regression tests.
 
-### Giới hạn tài nguyên bổ sung
+### Complementary resource limits
 
-- [ ] Query source/body bytes, variables bytes, parser tokens/AST nodes, fragment count và runtime memory/CPU có quotas.
-- [ ] Số aliases, root fields và expanded field occurrences có giới hạn độc lập khi cần.
-- [ ] Query complexity model có field weights, list fanout, arguments/variables và threshold phù hợp.
-- [ ] List args như `first`/`limit` được validate thành miền giá trị và áp thật ở database.
-- [ ] Các input list, filter AST, sorting và search arguments có giới hạn chiều dài/complexity.
-- [ ] DataLoader/batching/caching được dùng đúng nhưng không thay rate, page hoặc cost budgets.
-- [ ] Database statement timeout/connection pool, external API timeouts, response size quotas và concurrency controls hoạt động.
-- [ ] HTTP batch có limit cho từng operation và tổng batch hoặc được tắt nếu không cần.
-- [ ] Subscription có limits cho selection depth, số subscription, event rate/backpressure/lifetime.
-- [ ] Expensive fields hoặc report operations có quyền và job quotas riêng.
+- [ ] Quotas set for query source/body bytes, variables bytes, parser tokens/AST nodes, fragment count, and runtime memory/CPU.
+- [ ] Independent caps on aliases, root fields, and expanded field occurrences where needed.
+- [ ] Query complexity model incorporates field weights, list fanout, arguments/variables, and an appropriate threshold.
+- [ ] List arguments like `first`/`limit` validated within bounds and enforced at the database.
+- [ ] Input lists, filter ASTs, sorts, and search arguments have length and complexity caps.
+- [ ] DataLoader/batching/caching used properly without replacing rate, page, or cost budgets.
+- [ ] Database statement timeouts/connection pools, external API timeouts, response size quotas, and concurrency controls active.
+- [ ] HTTP batches enforce per-operation and aggregate limits, or batching is disabled if unneeded.
+- [ ] Subscriptions cap selection depth, active subscription count, event rate, backpressure, and lifetime.
+- [ ] Expensive fields or report operations have dedicated permissions and job quotas.
 
-### Bảo vệ các trust boundaries khác
+### Protecting other trust boundaries
 
-- [ ] Authentication/tenant identity được dựng từ nguồn đã xác minh, không lấy từ raw variables.
-- [ ] Resolvers kiểm tra object-level và field-level authorization, kể cả field được truy cập qua alias.
-- [ ] Mutation actions có action-level permission, transaction và idempotency khi cần.
-- [ ] GraphQL variables **không được coi là SQL parameterization**; các DB/LDAP/XPath/shell/template sinks được bảo vệ theo ngữ cảnh.
-- [ ] Introspection/tooling không được dùng làm bypass unlimited depth theo substring hoặc raw operationName.
-- [ ] Persisted query cache có schema/policy/analyzer version, không cho hash bị dùng để bypass validation.
-- [ ] APQ registration và arbitrary source documents vẫn qua cùng limit khi được phép.
-- [ ] Gateway/subgraph/backend đều có resource quota và authz phù hợp, không giả định gateway đủ bảo vệ mọi thứ.
-- [ ] Chính sách đặc biệt theo role/allowlisted operation dựa trên identity và document được duyệt, không dựa vào tên operation do user tự chọn.
+- [ ] Authentication and tenant identity constructed from verified sources, never raw variables.
+- [ ] Resolvers enforce object-level and field-level authorization, even when accessed via aliases.
+- [ ] Mutation actions enforce action-level permissions, transactions, and idempotency as needed.
+- [ ] GraphQL variables are **never treated as SQL parameterization**; DB/LDAP/XPath/shell/template sinks are protected per context.
+- [ ] Introspection/tooling cannot grant unlimited-depth bypasses via substrings or raw `operationName`.
+- [ ] Persisted query caches key on schema/policy/analyzer versions so hashes cannot bypass validation.
+- [ ] APQ registration and arbitrary source documents still pass through the same limits when permitted.
+- [ ] Gateway, subgraphs, and backends enforce appropriate resource quotas and authz, never assuming the gateway alone protects everything.
+- [ ] Role-based or allowlisted-operation exceptions rely on verified identity and approved documents, never client-chosen operation names.
 
-### Lỗi, kiểm thử và bảo trì
+### Errors, testing, and maintenance
 
-- [ ] Lỗi depth/cost trả code ổn định; không phản chiếu raw variables, SQL, stack trace hoặc schema details không công khai.
-- [ ] Metric dùng mã đã chuẩn hóa, không lấy raw query/operationName làm high-cardinality labels.
-- [ ] Có unit test cho depth boundary, siblings, aliases, named/inline fragments, reuse, cycles và directives.
-- [ ] Có integration test chứng minh **resolverCalls = 0** khi operation bị từ chối ở preflight.
-- [ ] Có test variable/list bounds, nested list fanout và query cost dù depth thấp.
-- [ ] Có test request batching, persisted/HTTP/WebSocket paths thực tế nếu sản phẩm hỗ trợ.
-- [ ] Có regression test khi thêm schema relationship, plugin/subgraph hoặc nâng GraphQL library.
-- [ ] Khi depth analyzer/plugin lỗi hoặc không đăng ký được, **fail closed** và cảnh báo vận hành.
-- [ ] Theo dõi p95/p99, DB calls, depth/cost rejection rate và false-positive reports.
-- [ ] Không đánh dấu Step 4 viết xong là đã chạy kiểm thử hay QA học thuật; các vòng kiểm tra chuyên môn phải được thực hiện sau theo quy trình.
+- [ ] Depth/cost errors return stable codes without reflecting raw variables, SQL, stack traces, or non-public schema details.
+- [ ] Metrics use normalized codes rather than high-cardinality labels like raw queries or `operationName`.
+- [ ] Unit tests cover depth boundaries, siblings, aliases, named/inline fragments, reuse, cycles, and directives.
+- [ ] Integration tests verify **`resolverCalls = 0`** when operations are rejected in preflight.
+- [ ] Tests cover variable/list bounds, nested list fanout, and query cost at low depth.
+- [ ] Tests cover actual request batching, persisted/HTTP/WebSocket paths if supported.
+- [ ] Regression tests run when adding schema relationships, plugins/subgraphs, or upgrading GraphQL libraries.
+- [ ] When depth analyzers/plugins fail or fail to register, **fail closed** and alert operations.
+- [ ] Monitor p95/p99 latency, DB calls, depth/cost rejection rates, and false-positive reports.
+- [ ] Never mark writing Step 4 as having run tests or academic QA; subsequent specialist verification rounds must follow the process.
 
-## 23. Tóm tắt: ba bất biến cần giữ
+## 23. Summary: Three Invariants to Uphold
 
-1. **Độ sâu phải được tính trên GraphQL AST đúng nghĩa.** Đếm số `Field` trên đường dài nhất, qua named/inline fragments; aliases không tạo tầng; standard GraphQL validation loại cycles trước khi đo. Threshold và cách đếm phải được ghi rõ.
+1. **Depth must be measured accurately on the GraphQL AST.** Count `Field` nodes along the longest path across named and inline fragments; aliases do not add levels; standard GraphQL validation eliminates cycles beforehand. Document both threshold and counting rules.
 
-2. **Không cho operation vượt ngân sách được thực thi resolver.** Đặt depth/cost checks sau parse/validation nhưng trước execute; xử lý đúng operationName, persisted documents, batches và các transports khác. Khi policy/hook hỏng, fail closed thay vì hạ bảo vệ.
+2. **Never let an over-budget operation reach resolver execution.** Place depth/cost checks after parse/validation and before `execute`; handle `operationName`, persisted documents, batches, and all transports consistently. Fail closed rather than relaxing protections if a policy or hook fails.
 
-3. **Depth chỉ là một trục của ngân sách an toàn.** Danh sách lớn, aliases, field cost, N+1, mutation side effects, backend load và quyền dữ liệu không được giải quyết bằng một con số depth. Cần list/complexity/rate/time/DB budgets cùng object/field authorization và parameterization ở mọi downstream sink.
+3. **Depth is only one axis of a safety budget.** Large lists, aliases, expensive fields, N+1 queries, mutation side effects, backend load, and data permissions are not solved by a depth number alone. Combine list/complexity/rate/time/DB budgets with object/field authorization and parameterization at every downstream sink.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Query depth limit là cơ chế giới hạn cấu trúc truy vấn GraphQL, giúp từ chối những đường field lồng quá sâu trước khi server thực thi.** Nó có ý nghĩa đặc biệt với schema có quan hệ đệ quy như `User.manager`, `Category.children` hoặc nested organization/member relationships. Một document đúng cú pháp và hợp lệ theo schema vẫn có thể làm resolver/DB quá tải.
+**A query depth limit bounds GraphQL query structure, rejecting overly deep nested field paths before the server executes them.** It is especially valuable for schemas with recursive relationships such as `User.manager`, `Category.children`, or nested organization/member graphs. Even a syntactically valid, schema-valid document can overload resolvers and databases.
 
-Một implementation đáng tin phải đo đúng operation được execute, mở named fragments và inline fragments, xử lý alias theo field và không tự đo bằng regex/ngoặc nhọn. Nhưng **depth thấp không đồng nghĩa chi phí thấp**: một list `first: 100000` hoặc hàng trăm alias vẫn có thể gây tốn kém. Bởi vậy cần kết hợp query complexity, list quotas, rate/concurrency/timeouts, authorization và monitoring.
+A reliable implementation measures the exact operation being executed, expands named and inline fragments, counts aliases as fields rather than levels, and never relies on regexes or brace counting. Yet **low depth does not imply low cost**: a `first: 100000` list or hundreds of aliases can still be expensive. Pair depth limits with query complexity, list quotas, rate/concurrency/timeouts, authorization, and monitoring.
 
-Trong phạm vi **Injection Prevention**, hãy giữ nguyên tắc: **client được chọn dữ liệu trong khuôn khổ schema nhưng không được vô hạn hóa lượng công việc hoặc điều khiển các sink thực thi trái quyền**. Depth limit không tự làm SQL/NoSQL/LDAP/XPath/shell/template an toàn; các resolver vẫn phải dùng API/encoding/parameterization và kiểm tra quyền theo ngữ cảnh.
+Within **Injection Prevention**, keep the principle clear: **clients may select data within schema bounds, but must never create unbounded work or drive execution sinks without authorization**. Depth limits do not make SQL/NoSQL/LDAP/XPath/shell/templates safe; resolvers must still use sink-appropriate APIs, encoding, parameterization, and permission checks.
 
-**Bất biến cuối cùng:** một operation GraphQL vượt chính sách cấu trúc/tài nguyên **không được đi đến resolver**, và một operation được chấp nhận về depth vẫn phải tuân thủ mọi giới hạn chi phí, quyền dữ liệu và phòng vệ injection ở từng bước xử lý.
-
-
-
-
-
-
-
-
-
-
-
-
+**Final invariant:** a GraphQL operation violating structural or resource policies **must never reach resolvers**, and an operation accepted for depth must still obey all cost limits, data permissions, and injection defenses at every processing step.

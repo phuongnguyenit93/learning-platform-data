@@ -1,314 +1,314 @@
-# Host firewall: Kiểm soát truy cập mạng tại máy chủ và thiết bị đầu cuối
+# Host Firewall: Controlling Network Access at Servers and Endpoints
 
-## 1. Host firewall là gì?
+## 1. What Is a Host Firewall?
 
-**Host firewall** (tường lửa trên máy, hay *host-based firewall*) là cơ chế lọc kết nối mạng được triển khai ngay trên máy chủ, máy trạm, máy ảo hoặc thiết bị đầu cuối. Nó áp dụng chính sách lên lưu lượng **đi vào**, **đi ra**, và trong một số vai trò đặc biệt là **đi xuyên qua** máy đó. Các điều kiện thường gồm địa chỉ IP, giao thức, cổng, giao diện mạng, trạng thái kết nối hoặc danh tính ứng dụng nếu nền tảng hỗ trợ.
+A **host firewall** (*host-based firewall*) is a network connection filtering mechanism deployed directly on a server, workstation, virtual machine, or endpoint device. It enforces policy on **inbound**, **outbound**, and in certain specialized roles **forwarded** traffic crossing that machine. Conditions typically include IP address, protocol, port, network interface, connection state, or application identity if supported by the platform.
 
-Đây là bài **Host firewall** thuộc chương **Network access control**, trong học phần **SECURITY_NETWORK_SECURITY**. Chủ đề liên kết trực tiếp với phân đoạn mạng, firewall biên, VPN, xác thực kết nối, IDS/IPS, giám sát lưu lượng và thiết kế kiến trúc phòng vệ nhiều lớp. Một hệ thống có thể được bảo vệ bởi firewall mạng nhưng vẫn cần host firewall để hạn chế các kết nối không mong muốn từ mạng nội bộ hoặc từ đường truy cập ít được kiểm soát.
+This is the **Host firewall** lesson in the **Network access control** chapter of the **SECURITY_NETWORK_SECURITY** module. The topic connects directly to network segmentation, perimeter firewalls, VPNs, connection authentication, IDS/IPS, traffic monitoring, and defense-in-depth architectural design. A system protected by a network firewall still needs a host firewall to restrict unwanted connections from internal networks or less-controlled access paths.
 
-**Tình huống điển hình:** một máy chủ web cần nhận HTTPS từ reverse proxy và SSH từ mạng quản trị. Nếu máy chủ vô tình lắng nghe một cổng cơ sở dữ liệu trên tất cả interface, host firewall có thể giúp ngăn truy cập không được phê duyệt đến cổng đó, ngay cả khi cấu hình ứng dụng chưa kịp sửa.
+**Typical scenario:** a web server needs to accept HTTPS from a reverse proxy and SSH from the management network. If the server accidentally binds a database port on all interfaces, a host firewall can help block unapproved access to that port even before the application configuration is fixed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt host firewall, network firewall, cấu hình socket lắng nghe và xác thực ứng dụng.
-- Giải thích inbound, outbound, forwarded traffic, stateful filtering và default deny.
-- Thiết kế rule theo nhu cầu nghiệp vụ và kiểm tra hiệu lực từ đúng vị trí nguồn.
-- Đọc cấu hình cơ bản trên Linux và Windows mà không làm gián đoạn dịch vụ.
-- Liên hệ host firewall với VM, container, cloud, VPN, logging và xử lý sự cố mạng.
+- Distinguish host firewalls, network firewalls, listening socket configurations, and application authentication.
+- Explain inbound, outbound, forwarded traffic, stateful filtering, and default deny.
+- Design rules around business needs and verify effectiveness from the right source locations.
+- Read basic configurations on Linux and Windows without disrupting services.
+- Relate host firewalls to VMs, containers, cloud, VPNs, logging, and network troubleshooting.
 
-## 2. Vị trí trong mô hình phòng vệ nhiều lớp
+## 2. Position in the Defense-in-Depth Model
 
 ~~~mermaid
 flowchart LR
     Client[Client] --> NetFW[Network firewall / ACL]
-    NetFW --> HostFW[Host firewall trên máy đích]
-    HostFW --> Socket[Socket TCP hoặc UDP]
-    Socket --> App[Ứng dụng]
-    App -. Phản hồi .-> HostFW
+    NetFW --> HostFW[Host firewall on target machine]
+    HostFW --> Socket[TCP or UDP socket]
+    Socket --> App[Application]
+    App -. Response .-> HostFW
 ~~~
 
-Một kết nối đi đến máy chủ thường phải đáp ứng **đồng thời** các điều kiện định tuyến, quy tắc mạng, quy tắc trên host, trạng thái dịch vụ và quyền truy cập của ứng dụng. Cho phép một cổng trên host firewall không làm dịch vụ tự động lắng nghe. Ngược lại, dịch vụ đã lắng nghe trên địa chỉ công cộng cũng không nhất thiết truy cập được nếu một lớp kiểm soát chặn gói.
+A connection reaching a server must **simultaneously** satisfy routing conditions, network rules, host rules, service state, and application permissions. Opening a port on a host firewall does not automatically make a service listen. Conversely, a service listening on a public address is not necessarily reachable if an upstream or local control blocks packets.
 
-| Cơ chế | Vị trí phổ biến | Chức năng | Điều không thể kết luận từ cơ chế đó |
+| Mechanism | Typical Location | Function | What Cannot Be Concluded From It Alone |
 | --- | --- | --- | --- |
-| Route table | Router, host, VPC/VNet | Chọn next hop/đường đi | Có route chưa chắc được truy cập |
-| Network firewall/ACL | Biên hoặc giữa vùng mạng | Cho phép/chặn luồng qua điểm kiểm soát | Không bảo đảm mọi luồng nội bộ đều đi qua nó |
-| **Host firewall** | Máy nhận hoặc gửi kết nối | Lọc trực tiếp các luồng của máy | Không thay thế xác thực, vá lỗi và kiểm soát nghiệp vụ |
-| Socket bind | Tiến trình ứng dụng | Chọn IP và cổng lắng nghe | Không áp dụng được mọi chính sách về mạng nguồn |
-| Xác thực/ủy quyền | Ứng dụng, proxy, danh tính | Quyết định ai được dùng chức năng | Không thay thế kiểm soát kết nối ở L3/L4 |
+| Route table | Router, host, VPC/VNet | Chooses next hop/path | Having a route does not guarantee reachability |
+| Network firewall/ACL | Perimeter or between zones | Permits/blocks flows across a control point | Does not ensure all internal traffic passes through it |
+| **Host firewall** | Receiving or sending machine | Directly filters the machine's flows | Does not replace authentication, patching, or business-logic controls |
+| Socket bind | Application process | Selects listening IP and port | Cannot enforce all source-network policies |
+| AuthN/AuthZ | Application, proxy, identity | Decides who may use functions | Does not replace L3/L4 connection controls |
 
-### 2.1. Hướng của luồng mạng
+### 2.1. Traffic Flow Directions
 
-- **Inbound:** kết nối từ mạng đến một socket/dịch vụ **trên chính host**. Ví dụ TCP/443 từ reverse proxy đến web server.
-- **Outbound:** lưu lượng **do host khởi tạo** ra mạng. Ví dụ máy chủ gọi một API qua TCP/443 hoặc truy vấn DNS.
-- **Forwarded:** lưu lượng **được host chuyển tiếp** giữa giao diện/mạng; thường gặp khi máy làm router, gateway, VPN server, host container hoặc bridge.
-- **Loopback:** lưu lượng nội bộ giữa các tiến trình trên cùng máy, thường qua 127.0.0.1 hoặc ::1. Nếu chặn sai có thể làm ứng dụng nội bộ hỏng.
+- **Inbound:** connections from the network to a socket/service **on the host itself**, e.g., TCP/443 from a reverse proxy to a web server.
+- **Outbound:** traffic **initiated by the host** onto the network, e.g., the server calling an API over TCP/443 or querying DNS.
+- **Forwarded:** traffic **forwarded by the host** across interfaces/networks; common when a host acts as a router, gateway, VPN server, container host, or bridge.
+- **Loopback:** internal traffic between processes on the same host, typically via `127.0.0.1` or `::1`. Misblocking loopback can break local applications.
 
-Trên Linux, các đường input, output và forward được xử lý ở những hook/chain khác nhau. Lưu lượng đến container đã công bố cổng qua NAT đôi khi đi theo đường forwarding, nên không thể suy luận rằng mọi traffic tới container đều bị điều khiển bởi một input rule thông thường.
+On Linux, input, output, and forward paths are processed at different hooks/chains. Traffic destined for a container with NAT-published ports sometimes traverses the forwarding path, so you cannot assume every packet heading to a container is governed by a standard input rule.
 
-### 2.2. Liên hệ với OSI
+### 2.2. Relation to the OSI Model
 
-Host firewall truyền thống thường xét IP nguồn/đích ở **Layer 3**, TCP/UDP và cổng ở **Layer 4**, cùng interface và trạng thái luồng. Một số sản phẩm bổ sung rule theo tiến trình, người dùng, profile mạng hoặc danh tính. Việc phát hiện tấn công ứng dụng, lọc nội dung HTTP hoặc xác thực tài khoản không phải khả năng tự động có trong mọi host firewall.
+Traditional host firewalls typically inspect source/destination IPs at **Layer 3**, TCP/UDP and ports at **Layer 4**, plus interfaces and flow state. Some products add rules by process, user, network profile, or identity. Detecting application attacks, filtering HTTP content, or authenticating accounts is not built into every host firewall by default.
 
-## 3. Rule của host firewall gồm những gì?
+## 3. What Makes Up a Host Firewall Rule?
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| Direction | Inbound / Outbound | Chiều lưu lượng xét từ host |
-| Source IP/prefix | 192.0.2.0/24 | Nguồn được phép, có thể thay đổi sau NAT |
-| Destination IP | Địa chỉ máy chủ | Địa chỉ nhận hoặc gửi gói |
-| Protocol | TCP, UDP, ICMP, ICMPv6 | Giao thức được xét |
-| Port | TCP/22, TCP/443, UDP/53 | Cổng dịch vụ, không áp dụng giống nhau cho mọi giao thức |
-| Interface/zone/profile | NIC quản trị, Domain, Public | Phạm vi mà chính sách có hiệu lực |
-| Connection state | new, established, related, invalid | Trạng thái kết nối được theo dõi |
-| Action | Allow, Drop, Reject | Cho phép hoặc từ chối gói |
-| Logging | Log deny | Ghi bằng chứng phục vụ giám sát và chẩn đoán |
+| Direction | Inbound / Outbound | Traffic direction relative to the host |
+| Source IP/prefix | `192.0.2.0/24` | Permitted source; may change after NAT |
+| Destination IP | Server address | Receiving or target address |
+| Protocol | TCP, UDP, ICMP, ICMPv6 | Protocol evaluated |
+| Port | TCP/22, TCP/443, UDP/53 | Service port; does not apply identically across all protocols |
+| Interface/zone/profile | Management NIC, Domain, Public | Scope where policy takes effect |
+| Connection state | `new`, `established`, `related`, `invalid` | Tracked connection state |
+| Action | Allow, Drop, Reject | Permits or denies packets |
+| Logging | Log deny | Records evidence for monitoring and diagnostics |
 
-Các địa chỉ **192.0.2.0/24**, **198.51.100.0/24** và **203.0.113.0/24** trong bài thuộc dải dành cho tài liệu theo RFC 5737. Chúng chỉ là dữ liệu minh họa; khi thực hành phải thay bằng địa chỉ lab thuộc quyền quản trị.
+The ranges **192.0.2.0/24**, **198.51.100.0/24**, and **203.0.113.0/24** in this lesson belong to documentation-reserved blocks per RFC 5737. They are illustrative only; in hands-on practice, replace them with lab addresses under your administration.
 
-### 3.1. Allow, drop và reject
+### 3.1. Allow, Drop, and Reject
 
-**Allow/Accept** cho phép gói qua một điểm kiểm tra; **Drop** loại bỏ gói mà thường không phản hồi; **Reject** từ chối có phản hồi lỗi thích hợp khi nền tảng hỗ trợ. **Log** có thể là hành động riêng biệt, không mặc định thay thế quyết định cho phép hay chặn.
+**Allow/Accept** lets a packet pass an inspection point; **Drop** discards the packet usually without reply; **Reject** denies with an appropriate error response when supported by the platform. **Log** may be a separate action and does not inherently replace an allow or block decision.
 
-Không tồn tại quy tắc tổng quát rằng một lệnh allow sẽ luôn thắng một lệnh deny trên mọi hệ điều hành. Quyết định cuối phụ thuộc vào **thứ tự đánh giá, hook, priority, chain, profile và chính sách quản trị tập trung**. Khi có nhiều bộ quản lý firewall cùng chạy, cần kiểm tra đường đi gói thực tế.
+There is no universal rule that an allow command always overrides a deny command across all operating systems. The final outcome depends on **evaluation order, hooks, priorities, chains, profiles, and centralized management policies**. When multiple firewall managers run concurrently, inspect the actual packet processing path.
 
-### 3.2. Stateful và stateless filtering
+### 3.2. Stateful and Stateless Filtering
 
-**Stateless firewall** xét từng gói dựa vào trường IP, giao thức và cổng mà không nhất thiết lưu trạng thái của phiên. **Stateful firewall** theo dõi các luồng và có thể nhận diện gói phản hồi của kết nối đã được cho phép. Linux thường sử dụng **conntrack** cho việc này.
+A **stateless firewall** evaluates each packet by IP, protocol, and port fields without necessarily tracking session state. A **stateful firewall** tracks flows and can recognize return packets belonging to an already-allowed connection. Linux commonly uses **conntrack** for this.
 
-Ví dụ: client mở kết nối TCP đến cổng 443 của server. Gói mở đầu được xét như yêu cầu mới; nếu được chấp nhận, gói của luồng tiếp theo được nhận diện nhờ bảng trạng thái. Server không cần mở toàn bộ dải cổng động của client cho mọi nguồn chỉ để gửi phản hồi.
+For example, a client opens a TCP connection to server port 443. The initial packet is evaluated as a new request; if accepted, subsequent packets in that flow are recognized via the state table. The server does not need to open the entire dynamic client port range to every source just to send replies.
 
-| Trạng thái thông dụng | Diễn giải |
+| Common State | Interpretation |
 | --- | --- |
-| new | Luồng mới được quan sát, chưa đồng nghĩa ứng dụng đã xác thực |
-| established | Gói thuộc một luồng đã có trạng thái theo dõi |
-| related | Gói có quan hệ với một luồng khác, ví dụ một số ICMP lỗi hợp lệ |
-| invalid | Không thể gắn hợp lệ với trạng thái đang theo dõi; thường bị từ chối |
+| `new` | Newly observed flow; does not imply the application has authenticated |
+| `established` | Packet belongs to a flow with existing tracked state |
+| `related` | Packet associated with another flow, such as certain valid ICMP errors |
+| `invalid` | Cannot be validly matched to tracked state; usually dropped |
 
-UDP không có quá trình bắt tay như TCP. Với UDP, trạng thái được suy ra từ gói và timeout, không phải “kết nối UDP” giống TCP. Dù là stateful, firewall vẫn không biết người dùng đã đăng nhập ứng dụng hay chưa.
+UDP has no handshake like TCP. For UDP, state is inferred from packets and timeouts rather than a TCP-like “UDP connection.” Even when stateful, a firewall still does not know whether a user has logged into the application.
 
-## 4. Chính sách default deny và least privilege
+## 4. Default Deny and Least-Privilege Policies
 
-**Default deny** nghĩa là lưu lượng không khớp quy tắc cho phép cần thiết sẽ bị từ chối. Với máy chủ, chặn inbound mặc định rồi mở đúng dịch vụ cần thiết thường là cách thiết kế tốt. Outbound cần phân tích theo nghiệp vụ: host có thể cần DNS, đồng bộ thời gian, cập nhật gói, dịch vụ giám sát và API được phê duyệt.
+**Default deny** means traffic not matching an explicit required allow rule is rejected. For servers, denying inbound by default and opening only needed services is generally good practice. Outbound requires business-need analysis: a host may need DNS, time sync, package updates, monitoring services, and approved APIs.
 
-Một baseline minh họa cho web server:
+An illustrative baseline for a web server:
 
-| Hướng | Nguồn → Đích | Giao thức | Quyết định | Mục đích |
+| Direction | Source → Destination | Protocol | Decision | Purpose |
 | --- | --- | --- | --- | --- |
-| Inbound | Proxy subnet → Web host | TCP/443 | Allow | Nhận HTTPS từ proxy |
-| Inbound | Management subnet → Web host | TCP/22 | Allow | Quản trị SSH |
-| Inbound | Các nguồn còn lại → SSH | TCP/22 | Deny | Hạn chế cổng quản trị |
-| Inbound | Nguồn khác → DB port trên Web host | TCP/5432 | Deny | Ngăn lộ DB không dự kiến |
-| Outbound | Web host → Resolver nội bộ | UDP/TCP 53 | Allow khi cần | Phân giải tên |
-| Outbound | Web host → API được phép | TCP/443 | Allow | Kết nối phụ thuộc |
-| Hai chiều | Lưu lượng chưa được phê duyệt | Theo phạm vi | Deny | Giảm bề mặt kết nối |
+| Inbound | Proxy subnet → Web host | TCP/443 | Allow | Receive HTTPS from proxy |
+| Inbound | Management subnet → Web host | TCP/22 | Allow | SSH administration |
+| Inbound | Other sources → SSH | TCP/22 | Deny | Restrict management port |
+| Inbound | Other sources → DB port on Web host | TCP/5432 | Deny | Prevent unintended DB exposure |
+| Outbound | Web host → Internal resolver | UDP/TCP 53 | Allow as needed | Name resolution |
+| Outbound | Web host → Approved API | TCP/443 | Allow | Dependent service calls |
+| Bidirectional | Unapproved traffic | Per scope | Deny | Shrink connection surface |
 
-Để hiện thực chính sách:
+To implement the policy:
 
-1. **Kiểm kê dịch vụ và owner.** Xác định ứng dụng lắng nghe trên interface nào, port gì, từ mạng nào cần truy cập.
-2. **Lập danh sách luồng hai chiều.** Đặc biệt với DNS, NTP, telemetry, VPN, cập nhật và kết nối cơ sở dữ liệu.
-3. **Phân vùng nguồn/đích.** Chỉ cho phép subnet quản trị đến cổng quản trị, proxy đến ứng dụng, ứng dụng đến DB phù hợp.
-4. **Giữ đường quản trị an toàn.** Có console dự phòng và phương án rollback trước khi áp dụng chặn mặc định lên server từ xa.
-5. **Xét IPv4 và IPv6.** Một rule chỉ khớp IPv4 không tự động hạn chế IPv6 theo cùng cách.
-6. **Giữ ICMP/ICMPv6 thiết yếu.** Cấm tất cả thông báo điều khiển có thể gây lỗi Path MTU Discovery và Neighbor Discovery ở IPv6.
-7. **Kiểm tra rồi giám sát.** Xác minh nguồn được phép truy cập và nguồn không được phép bị chặn, theo dõi thay đổi qua thời gian.
+1. **Inventory services and owners.** Identify which interfaces and ports applications listen on, and which networks need access.
+2. **List bidirectional flows.** Pay special attention to DNS, NTP, telemetry, VPN, updates, and database connections.
+3. **Segment sources/destinations.** Allow only management subnets to admin ports, proxies to apps, and apps to appropriate DBs.
+4. **Preserve safe management access.** Ensure fallback console access and a rollback plan before applying default-drop to remote servers.
+5. **Cover IPv4 and IPv6.** A rule matching IPv4 does not automatically restrict IPv6 equivalently.
+6. **Keep essential ICMP/ICMPv6.** Blocking all control messages can break Path MTU Discovery and IPv6 Neighbor Discovery.
+7. **Test, then monitor.** Verify authorized sources succeed, unauthorized sources are blocked, and track changes over time.
 
-Không có một bộ rule cố định phù hợp mọi máy. Một máy trạm, VM công cộng, server nội bộ và VPN gateway có mục tiêu truy cập rất khác nhau.
+No fixed rule set fits every host. A workstation, public VM, internal server, and VPN gateway have very different access profiles.
 
-## 5. Host firewall trên Linux
+## 5. Host Firewalls on Linux
 
-Linux thường sử dụng **Netfilter** trong kernel. Các công cụ quản lý phổ biến:
+Linux commonly uses **Netfilter** in the kernel. Common management tools:
 
-| Công cụ | Chức năng |
+| Tool | Function |
 | --- | --- |
-| nftables / nft | Tạo bảng, chain, rule và xử lý theo hook Netfilter |
-| iptables | Giao diện truyền thống, có thể chạy trên backend tương thích nftables |
-| UFW | Giao diện đơn giản để quản lý firewall trên một số bản phân phối |
-| firewalld | Quản lý firewall theo zone và service |
-| conntrack | Theo dõi trạng thái luồng khi được hỗ trợ/cài đặt |
+| `nftables` / `nft` | Creates tables, chains, rules, and processes via Netfilter hooks |
+| `iptables` | Traditional interface, which may run on an nftables compatibility backend |
+| `UFW` | Simplified interface for managing firewalls on several distributions |
+| `firewalld` | Manages firewalls using zones and services |
+| `conntrack` | Tracks flow state when supported/installed |
 
-Nhiều công cụ có thể tương tác với cùng cơ chế kernel. Tránh cấu hình chồng chéo nhiều hệ thống quản trị rule mà không biết nơi nào có hiệu lực. Không nên kết luận “firewall tắt” chỉ vì một tiện ích báo inactive.
+Multiple tools can interact with the same kernel mechanism. Avoid running overlapping rule managers without knowing which one is authoritative. Do not conclude “the firewall is off” just because one utility reports inactive.
 
-### 5.1. Lệnh kiểm tra chỉ đọc
+### 5.1. Read-Only Inspection Commands
 
 ~~~bash
-# Xem địa chỉ IP và tuyến trên host
+# View IP addresses and routes on the host
 ip -br address
 ip route
 ip -6 route
 
-# Xem socket lắng nghe cùng tiến trình nếu đủ quyền
+# View listening sockets and processes with sufficient privileges
 ss -lntup
 
-# Quan sát toàn bộ ruleset nftables (nếu dùng)
+# Inspect the full nftables ruleset (if used)
 sudo nft list ruleset
 
-# Quan sát UFW (nếu dùng)
+# Inspect UFW (if used)
 sudo ufw status verbose
 
-# Quan sát firewalld (nếu dùng)
+# Inspect firewalld (if used)
 sudo firewall-cmd --state
 sudo firewall-cmd --get-active-zones
 sudo firewall-cmd --list-all
 ~~~
 
-**Đối chiếu cần thiết:** thấy cổng 443 trong danh sách socket không bảo đảm gói từ xa vào được. Ngược lại, thấy rule allow TCP/443 không chứng minh có tiến trình nào đang nghe cổng đó.
+**Required correlation:** seeing port 443 in the socket list does not guarantee remote packets can enter. Conversely, seeing an allow rule for TCP/443 does not prove a process is listening on that port.
 
-### 5.2. Ví dụ chính sách nftables trong lab
+### 5.2. Lab `nftables` Policy Example
 
-Đoạn bên dưới để **đọc và thử trên máy ảo có console**, không áp dụng nguyên văn cho production. Nó đặt **policy drop cho inbound**; nếu máy đang được quản trị từ xa mà thiếu rule đúng nguồn, kết nối SSH có thể bị mất. Các IP chỉ là địa chỉ tài liệu.
+The snippet below is for **reading and testing on a VM with console access**, not for verbatim production deployment. It sets a **drop policy on inbound**; if the machine is managed remotely without a rule for your source, your SSH session can be locked out. The IPs are documentation addresses.
 
 ~~~nft
 table inet host_example {
     chain input {
         type filter hook input priority 0; policy drop;
 
-        # Giao tiếp nội bộ host
+        # Host-internal communication
         iifname "lo" accept
 
-        # Dữ liệu của luồng đã có trạng thái
+        # Data for tracked flows
         ct state established,related accept
         ct state invalid drop
 
-        # ICMP/ICMPv6 cần thiết: ví dụ cho phép rộng để dễ quan sát ở lab
+        # Essential ICMP/ICMPv6: broadly allowed here for lab visibility
         ip protocol icmp accept
         meta l4proto ipv6-icmp accept
 
-        # SSH từ subnet quản trị
+        # SSH from management subnet
         ip saddr 192.0.2.0/24 tcp dport 22 accept
 
-        # HTTPS từ subnet reverse proxy
+        # HTTPS from reverse proxy subnet
         ip saddr 198.51.100.0/24 tcp dport 443 accept
     }
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- **inet** giúp dùng chung bảng cho IPv4/IPv6; rule có điều kiện **ip saddr** ở đây chỉ khớp IPv4.
-- **input** là nơi xét gói đến socket của chính máy; **forward** và **output** chưa được mô tả trong ví dụ.
-- **policy drop** loại những gói còn lại tại chain này.
-- **ct state established,related** cho phép luồng phản hồi hoặc liên quan được theo dõi.
-- Rule ICMP/ICMPv6 ở đây ưu tiên tính minh họa; production cần xem chính sách giám sát và rate limit mà vẫn giữ các thông điệp thiết yếu.
+- **inet** allows a shared table for IPv4/IPv6; rules with **`ip saddr`** here match only IPv4.
+- **input** evaluates packets destined for local sockets on the host; **forward** and **output** are not defined in this example.
+- **policy drop** discards remaining packets in this chain.
+- **ct state established,related** permits tracked return or related flows.
+- The ICMP/ICMPv6 rules here favor illustration; production requires monitoring and rate-limiting policies while retaining essential messages.
 
-Ví dụ chưa xét DHCP, IPv6 Router Advertisement theo đặc thù host, container, DNS, log, rate limit hoặc VPN. Một verdict accept ở một chain **không nhất thiết vượt qua** mọi chain/hook khác đang hoạt động. Khi triển khai phải đọc toàn bộ ruleset và kiểm tra lưu lượng thật.
+This example does not yet account for DHCP, host-specific IPv6 Router Advertisements, containers, DNS, logging, rate limiting, or VPNs. An `accept` verdict in one chain **does not necessarily bypass** other active chains/hooks. When deploying, inspect the complete ruleset and test with live traffic.
 
-### 5.3. Minh họa UFW
+### 5.3. UFW Illustration
 
-Trên máy lab đang quản lý bằng UFW, rule giới hạn SSH theo nguồn có thể là:
+On a lab host managed with UFW, a rule restricting SSH by source might look like:
 
 ~~~bash
-# Chỉ trên lab và sau khi xác định đúng subnet quản trị
+# Lab only, after confirming the exact management subnet
 sudo ufw allow from 192.0.2.0/24 to any port 22 proto tcp
 
-# Kiểm tra rule đã có và thứ tự hiển thị
+# Check existing rules and display order
 sudo ufw status numbered
 ~~~
 
-Trước khi bật UFW, thay default policy hoặc xóa rule, cần phương án console/rollback và xác định IPv6 có được quản lý hay không. Việc thêm một allow rule **không tự chứng minh** các nguồn khác đã bị chặn, vì còn phụ thuộc những rule hiện có.
+Before enabling UFW, changing default policies, or deleting rules, have console/rollback ready and verify whether IPv6 is managed. Adding an allow rule **does not prove** other sources are blocked, as behavior still depends on existing rules.
 
-## 6. Host firewall trên Windows
+## 6. Host Firewalls on Windows
 
-**Microsoft Defender Firewall** sử dụng nền tảng lọc của Windows và thường phân loại profile **Domain**, **Private**, **Public**. Chính sách có thể được tổ chức triển khai qua Group Policy hoặc hệ thống quản lý endpoint; cấu hình trên máy không phải lúc nào cũng là quyết định cuối cùng.
+**Microsoft Defender Firewall** uses the Windows Filtering Platform and typically separates **Domain**, **Private**, and **Public** profiles. Policies may be pushed via Group Policy or endpoint management; local settings are not always the final authority.
 
-Lệnh PowerShell chỉ đọc:
+Read-only PowerShell commands:
 
 ~~~powershell
-# Xem trạng thái và action mặc định của từng profile
+# View status and default actions of each profile
 Get-NetFirewallProfile |
     Select-Object Name, Enabled, DefaultInboundAction, DefaultOutboundAction
 
-# Xem các quy tắc inbound đang bật
+# View enabled inbound rules
 Get-NetFirewallRule -Direction Inbound -Enabled True |
     Select-Object DisplayName, Action, Profile
 
-# Cổng TCP đang lắng nghe
+# Listening TCP ports
 Get-NetTCPConnection -State Listen |
     Select-Object LocalAddress, LocalPort, OwningProcess
 ~~~
 
-Ví dụ **trong máy lab do bạn quản lý** cho phép ứng dụng thử nghiệm TCP/8443 từ subnet quản trị qua profile Domain:
+Example **on a lab machine you administer** allowing a test app on TCP/8443 from the management subnet under the Domain profile:
 
 ~~~powershell
 New-NetFirewallRule -DisplayName "Lab Web from management" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -RemoteAddress 192.0.2.0/24 -Profile Domain
 ~~~
 
-Rule này chỉ có ý nghĩa nếu máy đang dùng profile phù hợp và không bị chính sách khác ưu tiên chặn. Windows cũng hỗ trợ ràng buộc một số quy tắc vào đường dẫn chương trình hoặc dịch vụ. Muốn xác minh phải thử từ một client hợp lệ **và** một client ngoài phạm vi.
+This rule only applies if the machine is currently on the matching profile and is not overridden by a higher-priority block policy. Windows also supports binding certain rules to a program path or service. To verify, test from an authorized client **and** an out-of-scope client.
 
-## 7. VM, cloud, container và VPN
+## 7. VMs, Cloud, Containers, and VPNs
 
-### 7.1. Cloud security group không thay thế host firewall
+### 7.1. Cloud Security Groups Do Not Replace Host Firewalls
 
-Cloud thường có route table, security group, network ACL, firewall quản lý và chính sách gắn vào tài nguyên mạng. Chúng có semantics khác nhau theo nhà cung cấp, đặc biệt về statefulness, thứ tự ưu tiên và vị trí áp dụng. Host firewall vẫn chạy bên trong hệ điều hành của VM.
+Clouds typically have route tables, security groups, network ACLs, managed firewalls, and policies attached to network resources. Their semantics differ by provider, especially regarding statefulness, precedence, and attachment points. The host firewall still runs inside the VM's operating system.
 
 ~~~text
-Nguồn truy cập
+Access source
   |
-  +--> Route và cloud firewall/security group
+  +--> Routes and cloud firewall / security group
           |
-          +--> Subnet ACL / Network firewall (nếu có)
+          +--> Subnet ACL / Network firewall (if present)
                   |
-                  +--> Host firewall trong VM
+                  +--> Host firewall inside VM
                           |
-                          +--> Dịch vụ đang listen
+                          +--> Listening service
                                   |
-                                  +--> Xác thực/ủy quyền ứng dụng
+                                  +--> Application authN/authZ
 ~~~
 
-Khi truy cập thất bại, xác định đúng lớp chặn thay vì mở đồng loạt nhiều lớp để “thử cho nhanh”. Lưu ý NAT hoặc reverse proxy có thể làm địa chỉ nguồn hiển thị tại host khác nguồn ban đầu; rule phải dùng nguồn thực tế ở điểm kiểm tra.
+When access fails, identify the exact blocking layer instead of opening all layers simultaneously “just to test quickly.” Note that NAT or reverse proxies can make the source IP seen by the host differ from the original client; rules must match the real source visible at the inspection point.
 
-### 7.2. Container và Kubernetes
+### 7.2. Containers and Kubernetes
 
-Docker thường triển khai port publishing, NAT và forwarding bằng cơ chế mạng host. Kết nối đến một cổng publish có thể không đi qua input chain thông thường như kết nối đến tiến trình host. Đặc biệt với một số cấu hình Docker/UFW, policy UFW có thể không kiểm soát luồng publish theo cách người quản trị dự kiến.
+Docker typically implements port publishing, NAT, and forwarding via host networking mechanisms. Connections to a published port may not traverse the normal `input` chain the way connections to a host process do. In particular, with certain Docker/UFW setups, UFW policies may not govern published ports the way an administrator expects.
 
-Kubernetes **NetworkPolicy** chủ yếu áp dụng cho kết nối pod khi plugin CNI hỗ trợ; nó không tự thay thế host firewall của node. Với hostNetwork pod, ingress, service, overlay network và VPN, cần xác định đường gói cụ thể, nơi NAT xảy ra và hook nào xử lý.
+Kubernetes **NetworkPolicy** primarily governs pod connections when supported by the CNI plugin; it does not replace node host firewalls. With `hostNetwork` pods, ingress, services, overlay networks, and VPNs, trace the exact packet path, where NAT occurs, and which hooks process the traffic.
 
-### 7.3. VPN và kiểm soát quản trị
+### 7.3. VPNs and Administrative Control
 
-VPN tạo đường kết nối và có thể bảo vệ lưu lượng trên đường truyền, nhưng **VPN không tự cấp quyền** vào tất cả dịch vụ nội bộ. Sau khi người dùng hoặc thiết bị kết nối VPN, host firewall vẫn có thể giới hạn IP nguồn của tunnel và các cổng được dùng.
+A VPN establishes a connection path and can protect traffic in transit, yet **a VPN does not automatically grant access** to every internal service. Once a user or device connects to the VPN, host firewalls can still restrict tunnel source IPs and allowed ports.
 
-Ví dụ: quản trị viên phải xác thực VPN, chỉ được cấp IP trong subnet quản trị, sau đó mới được truy cập SSH/RDP tới những máy được phân quyền. Quyền truy cập ứng dụng vẫn cần xác thực riêng và được ghi log.
+For example, administrators must authenticate to the VPN, receive an IP only in the management subnet, and only then connect via SSH/RDP to authorized hosts. Application access still requires separate authentication and logging.
 
-## 8. Quy trình triển khai host firewall an toàn
+## 8. Safe Host Firewall Deployment Process
 
-Giả sử hệ thống có web server, reverse proxy và database ở ba vùng khác nhau. Dùng quy trình sau:
+Suppose a system has a web server, reverse proxy, and database across three zones. Follow this process:
 
-1. **Xác định tài sản và dịch vụ.** Kiểm kê IP IPv4/IPv6, interface, các cổng lắng nghe, người chịu trách nhiệm và luồng cần thiết.
-2. **Xác định đường đi.** Vẽ tuyến hai chiều, VPN, NAT, proxy, cloud rule và mọi nơi có thể lọc gói.
-3. **Định nghĩa baseline.** Viết bảng nguồn, đích, giao thức/cổng, chiều, nhóm được phép và thời gian tồn tại rule.
-4. **Chọn default policy.** Với inbound, ưu tiên từ chối ngoài whitelist; với outbound, chọn mức hạn chế phù hợp nghiệp vụ.
-5. **Giữ kênh cứu hộ.** Thử trên staging/lab, chuẩn bị console quản trị và rollback trước khi áp dụng trên máy từ xa.
-6. **Kiểm tra cả allow lẫn deny.** Thực hiện từ nguồn được phép và nguồn bị từ chối, với TCP/UDP, IPv4/IPv6 khi liên quan.
-7. **Giám sát và quản lý thay đổi.** Ghi thời điểm đổi rule, lý do, owner, log deny và kỳ hạn rà soát.
+1. **Identify assets and services.** Inventory IPv4/IPv6 addresses, interfaces, listening ports, owners, and required flows.
+2. **Trace packet paths.** Map bidirectional routes, VPN, NAT, proxies, cloud rules, and every packet-filtering point.
+3. **Define a baseline.** Write a table of source, destination, protocol/port, direction, permitted groups, and rule lifetimes.
+4. **Choose default policies.** For inbound, prefer denying outside an allowlist; for outbound, choose restriction levels fitting business needs.
+5. **Keep a recovery channel.** Test on staging/lab, prepare out-of-band console and rollback before applying to remote machines.
+6. **Test both allow and deny.** Run tests from allowed and denied sources, covering TCP/UDP and IPv4/IPv6 where relevant.
+7. **Monitor and manage changes.** Record change timestamps, rationale, owner, deny logs, and review periods.
 
-### 8.1. Ma trận kiểm thử
+### 8.1. Test Matrix
 
-| Thử nghiệm | Nguồn | Đích | Kết quả mong đợi |
+| Test | Source | Destination | Expected Result |
 | --- | --- | --- | --- |
-| SSH hợp lệ | Máy quản trị | Server TCP/22 | Được phép |
-| SSH ngoài phạm vi | Client khác được cho phép kiểm thử | Server TCP/22 | Bị chặn |
-| HTTPS hợp lệ | Reverse proxy | Server TCP/443 | Được phép |
-| HTTPS ngoài phạm vi | Client mạng khác | Server TCP/443 | Bị chặn nếu chỉ cho proxy |
-| DNS của host | Server | Resolver UDP/TCP 53 | Hoạt động khi được cấp quyền |
-| Kết nối database | Web server | DB đúng IP:port | Hoạt động nếu DB cũng cho phép |
-| IPv6 quản trị | Client IPv6 | Server TCP/22 | Bị chặn nếu không có nhu cầu IPv6 |
+| Valid SSH | Admin workstation | Server TCP/22 | Allowed |
+| Out-of-scope SSH | Another client authorized for testing | Server TCP/22 | Blocked |
+| Valid HTTPS | Reverse proxy | Server TCP/443 | Allowed |
+| Out-of-scope HTTPS | Client on different network | Server TCP/443 | Blocked if proxy-only |
+| Host DNS | Server | Resolver UDP/TCP 53 | Works when permitted |
+| Database connection | Web server | DB exact IP:port | Works if DB also permits |
+| Admin IPv6 | IPv6 client | Server TCP/22 | Blocked if IPv6 is not required |
 
-Ví dụ kiểm tra **từ máy thử được phép**, sau khi thay địa chỉ tài liệu bằng IP lab thực:
+Example checks **from an authorized test machine**, after replacing documentation addresses with real lab IPs:
 
 ~~~bash
-# Kiểm tra chỉ việc thiết lập kết nối TCP
+# Test TCP connection establishment only
 nc -vz -w 3 192.0.2.10 22
 nc -vz -w 3 192.0.2.10 443
 
-# Chẩn đoán đường đi, nếu công cụ có sẵn
+# Path diagnostics, if the tool is available
 traceroute -n 192.0.2.10
 ~~~
 
-Kết quả kết nối TCP thành công không chứng minh TLS, SSH hoặc ứng dụng đã bảo mật. Kết quả từ một nguồn cũng không chứng minh trạng thái truy cập từ mọi nguồn: rule có thể ràng buộc subnet, interface, profile hoặc thời gian.
+A successful TCP connection does not prove TLS, SSH, or the application is secure. Testing from one source also does not prove access behavior from every source: rules may be scoped by subnet, interface, profile, or schedule.
 
-## 9. Ghi log, giám sát và phát hiện bất thường
+## 9. Logging, Monitoring, and Anomaly Detection
 
-Log firewall có thể cung cấp thời điểm, IP nguồn/đích, protocol, cổng, hành động allow/deny, interface và rule liên quan. Khả năng ghi chi tiết tùy nền tảng và cấu hình.
+Firewall logs can provide timestamp, source/destination IP, protocol, port, allow/deny action, interface, and rule reference. Granularity depends on platform and configuration.
 
 ~~~text
 time=2026-11-28T09:10:00Z host=web-lab
@@ -316,81 +316,81 @@ direction=inbound src=203.0.113.25 dst=192.0.2.10
 proto=tcp dport=22 action=DROP rule=ssh-management-only
 ~~~
 
-Ví dụ trên cho thấy host chặn một lần truy cập SSH ngoài subnet quản trị. Đây là dấu hiệu **policy đang thực thi**; không thể kết luận có tấn công chỉ dựa vào một bản ghi. Để xác định sự kiện đáng ngờ, cần kết hợp tốc độ lặp lại, nguồn, lịch kiểm thử hợp lệ, log VPN, log đăng nhập, IDS/IPS và hành vi dịch vụ.
+The example shows the host blocking an SSH attempt from outside the management subnet. This signals that **the policy is enforcing**; a single log entry alone cannot establish an attack. To identify suspicious events, correlate repetition rate, source, authorized test schedules, VPN logs, login logs, IDS/IPS, and service behavior.
 
-Nên cấu hình log các sự kiện deny quan trọng, giới hạn tốc độ ghi để tránh tràn đĩa, đồng bộ thời gian và thu thập log tập trung. Không cần ghi mọi gói cho mọi rule. Việc không thấy log DROP cũng **không chứng minh** không có gói bị chặn: nhiều rule không bật logging.
+Enable logging on critical deny events, rate-limit log writes to prevent disk exhaustion, synchronize clocks, and collect logs centrally. You do not need to log every packet on every rule. Absence of `DROP` logs **does not prove** no packets were blocked: many rules do not have logging enabled.
 
-## 10. Chẩn đoán khi kết nối không hoạt động
+## 10. Diagnosing Non-Working Connections
 
 ~~~mermaid
 flowchart TD
-    A[Kết nối thất bại] --> B{Dịch vụ có listen đúng IP và port?}
-    B -->|Không| C[Kiểm tra process, bind, service health]
-    B -->|Có| D{DNS, route và đường mạng hợp lệ?}
-    D -->|Không| E[Kiểm tra DNS, subnet, route, VPN]
-    D -->|Có| F{Gói có đến host?}
-    F -->|Không| G[Kiểm tra cloud rule, network firewall, ACL]
-    F -->|Có| H{Host firewall chặn?}
-    H -->|Có| I[Kiểm tra nguồn, chiều, profile, state, IPv4/IPv6]
-    H -->|Không| J[Kiểm tra TLS, xác thực, ứng dụng và chiều phản hồi]
+    A[Connection fails] --> B{Service listening on right IP and port?}
+    B -->|No| C[Check process, bind address, service health]
+    B -->|Yes| D{DNS, routes, and network path valid?}
+    D -->|No| E[Check DNS, subnet, route, VPN]
+    D -->|Yes| F{Packets reach the host?}
+    F -->|No| G[Check cloud rules, network firewall, ACLs]
+    F -->|Yes| H{Host firewall blocking?}
+    H -->|Yes| I[Check source, direction, profile, state, IPv4/IPv6]
+    H -->|No| J[Check TLS, auth, application, and return path]
 ~~~
 
-**Một số lỗi thường gặp:**
+**Common failure patterns:**
 
-- **Kết nối được từ mạng A nhưng không từ B:** khác biệt rule theo source, NAT, profile/zone, route hoặc network firewall.
-- **Dịch vụ chỉ listen 127.0.0.1 hoặc ::1:** socket chỉ nhận loopback, dù firewall inbound cho phép vẫn không truy cập từ mạng.
-- **IPv4 chạy, IPv6 thất bại:** thiếu rule IPv6, route, bind, DNS AAAA hoặc các thông điệp ICMPv6 cần thiết.
-- **Gói nhỏ đi được, gói lớn bị treo:** xem MTU và Path MTU Discovery; lọc ICMP quá mức có thể gây lỗi.
-- **Kết nối TCP được nhưng ứng dụng lỗi:** kiểm tra TLS handshake, chứng chỉ, authentication, proxy và đường phản hồi.
-- **Docker publish port nhưng không chịu input rule:** xác minh NAT/forward hooks và quy tắc do container runtime cài.
-- **Bị khóa SSH/RDP sau khi đổi policy:** sử dụng kênh console/rollback đã chuẩn bị, không tắt bừa các lớp bảo vệ khác.
+- **Works from network A but not B:** differences in source rules, NAT, profile/zone, routes, or network firewalls.
+- **Service listens only on `127.0.0.1` or `::1`:** socket accepts only loopback; even if host firewall inbound permits traffic, remote access fails.
+- **IPv4 works, IPv6 fails:** missing IPv6 rules, routes, binds, AAAA DNS records, or essential ICMPv6 messages.
+- **Small packets pass, large packets hang:** check MTU and Path MTU Discovery; over-filtering ICMP can break it.
+- **TCP connects, application fails:** inspect TLS handshake, certificates, authentication, proxies, and return paths.
+- **Docker publishes a port yet bypasses input rules:** check NAT/forward hooks and rules installed by the container runtime.
+- **Locked out of SSH/RDP after policy change:** use the prepared console/rollback channel rather than blindly disabling other defense layers.
 
-## 11. Những hiểu lầm phổ biến
+## 11. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Có firewall biên thì không cần host firewall.” | Host firewall kiểm soát trực tiếp máy, kể cả khi traffic nội bộ không đi qua firewall biên. |
-| “Mở TCP/443 nghĩa là HTTPS đã hoạt động.” | Phải có dịch vụ listen, TLS phù hợp, route và kiểm soát ứng dụng. |
-| “Chỉ chặn inbound là đủ cho mọi máy.” | Outbound cũng quan trọng với DNS, API, cập nhật và ngăn kết nối ngoài dự kiến. |
-| “Default deny luôn an toàn nếu bật ngay.” | Có thể cắt mất đường quản trị, dịch vụ phụ thuộc hoặc các thông điệp mạng thiết yếu. |
-| “Stateful firewall biết ai đã đăng nhập.” | Trạng thái mạng khác với xác thực và quyền ứng dụng. |
-| “Chặn toàn bộ ICMP sẽ an toàn hơn.” | Có thể phá PMTUD, chẩn đoán mạng và chức năng IPv6. |
-| “Rule allow luôn thắng rule deny.” | Hiệu lực phụ thuộc nền tảng, thứ tự và chính sách hiệu lực. |
-| “Container tuân theo input rule giống ứng dụng host.” | NAT/forwarding có thể đi qua hook khác. |
-| “Không có log deny nghĩa là không có chặn.” | Logging có thể bị tắt, giới hạn hoặc gửi sang nguồn khác. |
+| “With a perimeter firewall, no host firewall is needed.” | A host firewall protects the machine directly, even for internal traffic that bypasses the perimeter firewall. |
+| “Opening TCP/443 means HTTPS is working.” | Must have a listening service, valid TLS, routes, and application controls. |
+| “Blocking inbound is enough for every host.” | Outbound matters too for DNS, APIs, updates, and stopping unwanted external connections. |
+| “Default deny is always safe if turned on immediately.” | Can cut off management paths, dependent services, or essential network control messages. |
+| “A stateful firewall knows who is logged in.” | Network connection state differs from application authentication and authorization. |
+| “Blocking all ICMP is more secure.” | Can break PMTUD, network diagnostics, and IPv6 operation. |
+| “Allow rules always beat deny rules.” | Precedence depends on platform, order, and effective policy. |
+| “Containers obey host input rules like host apps.” | NAT/forwarding may traverse different hooks. |
+| “No deny logs means nothing was blocked.” | Logging may be disabled, rate-limited, or sent elsewhere. |
 
-## 12. Bài tập suy luận tình huống
+## 12. Scenario Reasoning Exercises
 
-**Giả định:** Máy chủ 192.0.2.10 có input policy mặc định drop; cho phép loopback, established/related, ICMP cần thiết, TCP/22 từ subnet 192.0.2.0/24 và TCP/443 từ subnet 198.51.100.0/24. Hãy xét các gói kết nối **mới** sau, chỉ theo chính sách firewall được mô tả:
+**Assumption:** Server `192.0.2.10` has a default-drop input policy; it allows loopback, established/related, required ICMP, TCP/22 from `192.0.2.0/24`, and TCP/443 from `198.51.100.0/24`. Evaluate the following **new** connection packets based strictly on the described firewall policy:
 
-| Kết nối | Quyết định kỳ vọng |
+| Connection | Expected Decision |
 | --- | --- |
-| 192.0.2.50 → 192.0.2.10:22 | Allow |
-| 203.0.113.20 → 192.0.2.10:22 | Drop |
-| 198.51.100.5 → 192.0.2.10:443 | Allow |
-| 192.0.2.50 → 192.0.2.10:443 | Drop |
-| Gói phản hồi thuộc một luồng đã được cho phép | Allow nếu conntrack xác định established/related |
-| Kết nối SSH mới qua IPv6 mà không có IPv6 allow tương ứng | Drop |
+| `192.0.2.50` → `192.0.2.10:22` | Allow |
+| `203.0.113.20` → `192.0.2.10:22` | Drop |
+| `198.51.100.5` → `192.0.2.10:443` | Allow |
+| `192.0.2.50` → `192.0.2.10:443` | Drop |
+| Return packet belonging to an already-allowed flow | Allow if conntrack matches `established`/`related` |
+| New SSH connection over IPv6 without a matching IPv6 allow | Drop |
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao rule từ subnet quản trị phải xét địa chỉ nguồn nhìn thấy tại host sau NAT hoặc proxy?
-2. Vì sao kiểm tra truy cập từ localhost không xác minh được chính sách inbound từ proxy?
-3. Khi ứng dụng gọi API ngoài Internet, những điểm lọc và luồng outbound nào cần kiểm tra?
-4. Vì sao một firewall cho phép TCP session nhưng yêu cầu HTTP vẫn có thể thất bại?
-5. Khi dùng VPN, tại sao vẫn cần kiểm soát IP nguồn, interface và quyền vào dịch vụ nội bộ?
+1. Why must a rule for the management subnet evaluate the source IP visible at the host after NAT or proxies?
+2. Why doesn't testing access from `localhost` verify inbound policy from a proxy?
+3. When an application calls an external Internet API, which filtering points and outbound flows must be checked?
+4. Why can an HTTP request still fail even when a firewall allows the TCP session?
+5. When using a VPN, why must you still control source IP, interface, and access rights to internal services?
 
-**Gợi ý:** (1) Firewall áp dụng lên gói ở vị trí đang lọc. (2) Loopback và truy cập từ xa có thể đi qua đường xử lý khác nhau. (3) Output host, route, VPN/NAT, firewall mạng và chính sách phía đích. (4) TLS, chứng chỉ, xác thực và logic ứng dụng là lớp khác. (5) VPN tạo đường truyền, không tự giới hạn mọi quyền truy cập.
+**Hints:** (1) Firewalls evaluate packets as seen at the filtering point. (2) Loopback and remote access may traverse different processing paths. (3) Host output, routes, VPN/NAT, network firewalls, and destination policies. (4) TLS, certificates, authentication, and application logic sit at higher layers. (5) A VPN creates a transport tunnel; it does not restrict every access permission on its own.
 
-## 13. Tổng kết
+## 13. Summary
 
-Host firewall đưa cơ chế **network access control** tới từng điểm cuối. Thiết kế hiệu quả cần một danh mục luồng rõ ràng, default policy hợp lý, rule theo nguyên tắc quyền tối thiểu, stateful filtering, bao phủ IPv4/IPv6, kiểm thử allow/deny và log phục vụ giám sát. Trong **SECURITY_NETWORK_SECURITY**, nó hoạt động cùng phân đoạn, firewall mạng, VPN, xác thực, IDS/IPS và các biện pháp bảo vệ DNS, cloud và container nhằm hình thành kiến trúc mạng an toàn hơn.
+A host firewall brings **network access control** right to each endpoint. Effective design requires a clear flow inventory, sensible default policies, least-privilege rules, stateful filtering, IPv4/IPv6 coverage, allow/deny testing, and monitoring logs. Within **SECURITY_NETWORK_SECURITY**, it works alongside segmentation, network firewalls, VPNs, authentication, IDS/IPS, and DNS, cloud, and container protections to build a more secure network architecture.
 
-### Tài liệu tra cứu
+### Reference Documentation
 
-- **NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy**: nguyên tắc và mô hình chính sách firewall.
-- **nftables Wiki / Netfilter Project**: bảng, chain, hook, stateful packet filtering.
-- **Ubuntu UFW Documentation**: cách quản trị và quan sát rule UFW.
-- **firewalld Documentation**: zone, service và cấu hình firewall trên Linux.
-- **Microsoft Learn — Windows Defender Firewall with Advanced Security**: profile, inbound/outbound rule và PowerShell.
-- **RFC 4890 — Recommendations for Filtering ICMPv6 Messages in Firewalls**: cân nhắc khi lọc ICMPv6.
+- **NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy**: firewall policy principles and models.
+- **nftables Wiki / Netfilter Project**: tables, chains, hooks, stateful packet filtering.
+- **Ubuntu UFW Documentation**: managing and inspecting UFW rules.
+- **firewalld Documentation**: zones, services, and firewall configuration on Linux.
+- **Microsoft Learn — Windows Defender Firewall with Advanced Security**: profiles, inbound/outbound rules, and PowerShell.
+- **RFC 4890 — Recommendations for Filtering ICMPv6 Messages in Firewalls**: considerations when filtering ICMPv6.

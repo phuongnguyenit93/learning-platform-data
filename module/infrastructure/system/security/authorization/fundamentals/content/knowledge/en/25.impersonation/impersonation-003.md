@@ -1,45 +1,45 @@
-# Admin impersonation — Mô phỏng phiên người dùng dành cho quản trị viên an toàn
+# Admin Impersonation — Safe User Session Simulation for Administrators
 
-> **Chương:** Impersonation  
+> **Chapter:** Impersonation  
 > **Module:** §SECURITY_AUTHORIZATION_FUNDAMENTALS§  
-> **Trọng tâm:** Cho phép nhân sự hỗ trợ/quản trị dùng ngữ cảnh của người dùng khác để điều tra sự cố mà **không đánh mất danh tính người thao tác thật**, không tự nâng quyền, không vượt tenant và có kiểm toán rõ ràng.
+> **Focus:** Allow support/admin personnel to use another user's context to investigate incidents **without losing the real actor's identity**, without self-escalating privileges, without crossing tenants, and with clear auditing.
 
-Khách hàng phản ánh user §u18§ trong tenant §t1§ không thấy báo cáo. Nhân viên hỗ trợ §admin7§ muốn tái hiện trải nghiệm của §u18§. Một cách triển khai nguy hiểm là cho frontend gửi header:
+A customer reports that user §u18§ in tenant §t1§ cannot see a report. Support agent §admin7§ wants to reproduce §u18§'s experience. A dangerous implementation is letting the frontend send a header:
 
 ~~~http
 GET /api/reports
 X-Impersonate-User: u18
 ~~~
 
-rồi backend làm:
+and having the backend do:
 
 ~~~ts
-// KHÔNG AN TOÀN: user tự quyết định danh tính hiệu lực.
+// UNSAFE: user self-determines effective identity.
 request.user = await users.findById(
   request.headers["x-impersonate-user"]
 );
 ~~~
 
-Kẻ gọi có thể thử §X-Impersonate-User: ceo§ hoặc §X-Impersonate-User: global-admin§. Ngay cả khi chỉ role hỗ trợ được đặt header, một support admin vẫn có thể vượt đối tượng, tenant, action hoặc mục đích nếu server thiếu policy chi tiết.
+A caller could try §X-Impersonate-User: ceo§ or §X-Impersonate-User: global-admin§. Even if only a support role is allowed to set the header, a support admin could still overreach across targets, tenants, actions, or purposes if the server lacks granular policy.
 
-**Admin impersonation** (còn được gọi là *support impersonation* hoặc *login as user*) là khả năng **một actor đã được cấp quyền** dùng phiên có phạm vi hạn chế để quan sát hoặc thực hiện **một số action được cho phép** trong ngữ cảnh của target user. Điều kiện cốt lõi là hệ thống **luôn lưu cả actor thật và user đích**, và kiểm quyền ở **hai thời điểm: khi bắt đầu phiên và khi từng request được thực thi**.
+**Admin impersonation** (also called *support impersonation* or *login as user*) is the capability for **an authorized actor** to use a scope-limited session to observe or perform **a permitted subset of actions** within a target user's context. The core requirement is that the system **always stores both the real actor and the target user**, and enforces authorization at **two points: when starting the session and when each request executes**.
 
-Bài học thuộc module phân quyền §SECURITY_AUTHORIZATION_FUNDAMENTALS§: quyết định theo **subject – action – resource – context**, kết hợp RBAC/ABAC, cấp đối tượng và tenant, enforcement tại server, quản lý policy, audit và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the §SECURITY_AUTHORIZATION_FUNDAMENTALS§ authorization module: decisions based on **subject – action – resource – context**, combining RBAC/ABAC, object and tenant levels, server-side enforcement, policy management, auditing, and testing access vulnerabilities.
 
-### Sau bài học, người học có thể
+### After this lesson, learners will be able to
 
-- Phân biệt admin impersonation với user login, delegation, token exchange, break-glass và session hijacking.
-- Mô hình hóa **authenticated actor**, **target/effective user**, impersonation session và support scope.
-- Thiết kế điều kiện start/stop: permission chuyên biệt, MFA, case/ticket, consent/approval khi cần.
-- Bảo vệ token/session khỏi mất dấu actor, nhầm audience, replay và privilege escalation.
-- Thực hiện **authorization kép** ở PEP/PDP cho từng action và object, trong đúng tenant.
-- Chặn mặc định các thao tác nhạy cảm: cấp quyền, MFA, password, API keys, thanh toán, approval và xuất dữ liệu.
-- Viết ví dụ TypeScript/SQL về policy, session state, audit và transaction/revocation.
-- Kiểm thử cross-tenant, BOLA, BFLA, confused deputy, nested impersonation, stale cache và side effects.
+- Distinguish admin impersonation from user login, delegation, token exchange, break-glass, and session hijacking.
+- Model **authenticated actor**, **target/effective user**, impersonation session, and support scope.
+- Design start/stop conditions: dedicated permissions, MFA, case/ticket, and consent/approval when required.
+- Protect tokens/sessions from losing actor attribution, audience confusion, replay, and privilege escalation.
+- Implement **dual authorization** at PEP/PDP for each action and object, within the exact tenant.
+- Block sensitive operations by default: granting permissions, MFA, passwords, API keys, payments, approvals, and data exports.
+- Write TypeScript/SQL examples for policy, session state, auditing, and transactions/revocation.
+- Test cross-tenant, BOLA, BFLA, confused deputy, nested impersonation, stale cache, and side effects.
 
-## 1. Authentication khác với impersonation và authorization
+## 1. Authentication Differs from Impersonation and Authorization
 
-**Authentication** xác định user nào thực sự chứng minh danh tính bằng password, MFA hoặc phương pháp khác. Trong phiên quản trị:
+**Authentication** determines which user actually proved their identity via password, MFA, or another method. In an admin session:
 
 ~~~text
 authenticatedActor = admin7
@@ -49,27 +49,27 @@ purpose = case TICKET-123
 mode = IMPERSONATION
 ~~~
 
-§admin7§ **không biến thành người đã đăng nhập bằng danh tính §u18§**. Mô phỏng một user không chứng minh user đó vừa xác nhận giao dịch hoặc hoàn thành MFA.
+§admin7§ **does not become someone logged in with §u18§'s identity**. Simulating a user does not prove that user just confirmed a transaction or completed MFA.
 
-**Authorization** đặt câu hỏi:
+**Authorization** asks:
 
-1. §admin7§ có được tạo support session để mô phỏng §u18§ ở §t1§ không?
-2. Khi đã có session, §admin7§ có được thực hiện §report.read§ trên §report:r7§ theo ngữ cảnh §u18§ không?
-3. Action/field đó có bị deny bởi chính sách impersonation không?
-4. Session, actor, target, resource và membership có **còn hợp lệ** tại thời điểm yêu cầu không?
+1. Is §admin7§ allowed to create a support session to simulate §u18§ in §t1§?
+2. Once the session exists, is §admin7§ allowed to perform §report.read§ on §report:r7§ in §u18§'s context?
+3. Is that action/field denied by impersonation policy?
+4. Are the session, actor, target, resource, and membership **still valid** at request time?
 
-Có permission §support.impersonation.start§ **không đồng nghĩa có quyền thực thi toàn bộ permission của target**.
+Having the §support.impersonation.start§ permission **does not mean having permission to execute all of the target's permissions**.
 
-## 2. Bốn khái niệm không được trộn lẫn
+## 2. Four Concepts That Must Not Be Mixed
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Actor** | Người thật đã xác thực và chịu trách nhiệm | §admin7§ |
-| **Target user** | Người dùng được mô phỏng | §u18§ |
-| **Effective context** | Dữ liệu/quyền target được dùng để tái hiện trải nghiệm | Feature/role của u18 trong t1 |
-| **Impersonation session** | Quyền mô phỏng cụ thể được server tạo, có scope/expiry | §imp-42§ |
+| **Actor** | Real person who authenticated and is accountable | §admin7§ |
+| **Target user** | User being simulated | §u18§ |
+| **Effective context** | Target's data/permissions used to reproduce experience | u18's features/roles in t1 |
+| **Impersonation session** | Specific server-created simulation grant, with scope/expiry | §imp-42§ |
 
-Trong request bình thường:
+In a normal request:
 
 ~~~text
 actor = u18
@@ -77,7 +77,7 @@ effectiveUser = u18
 mode = NORMAL
 ~~~
 
-Trong request hỗ trợ:
+In a support request:
 
 ~~~text
 actor = admin7
@@ -88,9 +88,9 @@ tenantId = t1
 ticketId = TICKET-123
 ~~~
 
-**Sai:** Chỉ thay §request.userId=u18§ và không giữ §actorId=admin7§. Nếu vậy, audit sẽ nói u18 thực hiện hành động, các điều kiện SoD có thể bị lách và downstream service không biết đây là support session.
+**Wrong:** Only replacing §request.userId=u18§ without preserving §actorId=admin7§. If so, audits will claim u18 performed the action, SoD conditions can be bypassed, and downstream services will not know this is a support session.
 
-Một input cho PDP có thể dùng:
+An input to the PDP might use:
 
 ~~~text
 authenticatedActor = admin7
@@ -101,49 +101,49 @@ mode = IMPERSONATION
 context = { tenantId:t1, supportSessionId:imp-42 }
 ~~~
 
-## 3. Impersonation khác cơ chế ủy quyền khác
+## 3. How Impersonation Differs from Other Delegation Mechanisms
 
-| Cơ chế | Khác biệt |
+| Mechanism | Difference |
 |---|---|
-| **User login** | Actor và subject giống nhau, user thật xác thực |
-| **Delegation** | Một người/dịch vụ được ủy quyền hành động cụ thể trong giới hạn |
-| **Support impersonation** | Actor hỗ trợ quan sát hoặc thao tác giới hạn theo target |
-| **Break-glass** | Truy cập khẩn cấp có policy, thời hạn và audit riêng |
-| **Session hijacking/account takeover** | Dùng hoặc giả phiên không có thẩm quyền |
-| **Shared support account** | Nhiều người dùng cùng một danh tính, mất truy vết |
-| **View-as preview** | Mô phỏng quyền/tính năng UI, có thể không cần dữ liệu thật |
-| **Service token exchange** | Dịch vụ nhận token đại diện theo semantics được thiết kế riêng |
+| **User login** | Actor and subject are identical; real user authenticates |
+| **Delegation** | A person/service is delegated specific actions within bounds |
+| **Support impersonation** | Support actor observes or performs limited operations as target |
+| **Break-glass** | Emergency access with dedicated policy, duration, and audit |
+| **Session hijacking/account takeover** | Using or spoofing a session without authority |
+| **Shared support account** | Multiple people share one identity, losing traceability |
+| **View-as preview** | Simulates UI permissions/features, may not need real data |
+| **Service token exchange** | Service receives a delegated token under purposefully designed semantics |
 
-Nếu chỉ cần biết “u18 thấy nút nào”, có thể dùng **permission simulation hoặc view-as** thay vì impersonation trên dữ liệu production. Đó thường là giải pháp ít quyền hơn.
+If you only need to know "which buttons u18 sees", you can use **permission simulation or view-as** instead of impersonation on production data. That is usually a lower-privilege solution.
 
-## 4. Threat model cho admin impersonation
+## 4. Threat Model for Admin Impersonation
 
-Các tài sản rủi ro:
+Assets at risk:
 
-- Dữ liệu và file khách hàng trong tenant.
-- Role, ACL, membership, owner/relationship grants.
-- Password, MFA, session/refresh tokens, API keys.
-- Approval, thanh toán, giao dịch và chữ ký.
-- Danh tính actor và audit provenance.
+- Customer data and files inside tenants.
+- Roles, ACLs, memberships, owner/relationship grants.
+- Passwords, MFA, session/refresh tokens, API keys.
+- Approvals, payments, transactions, and signatures.
+- Actor identity and audit provenance.
 
-Đường tấn công:
+Attack paths:
 
-1. User thường tự thêm header §X-Impersonate-User§.
-2. Support admin hợp lệ chọn target ngoài tenant được giao.
-3. Người chiếm phiên support admin bắt đầu impersonation không có MFA mới.
-4. Consumer downstream chỉ đọc §sub=target§, bỏ actor.
-5. Support session tự gọi chức năng §startImpersonation§ lần nữa.
-6. Cache ALLOW từ target bị dùng nhầm làm quyền quản trị.
-7. Target được tăng role trong thời gian support session mở.
-8. Token sau STOP/REVOKE tiếp tục được sử dụng.
-9. REST được bảo vệ nhưng GraphQL/worker bỏ qua chế độ impersonation.
-10. Audit ghi hành động như thể do target thật thực hiện.
+1. Normal user self-injects the §X-Impersonate-User§ header.
+2. Legitimate support admin picks a target outside assigned tenants.
+3. Attacker who hijacked a support admin session starts impersonation without fresh MFA.
+4. Downstream consumer only reads §sub=target§, dropping actor.
+5. Support session calls §startImpersonation§ again.
+6. Cached ALLOW from target is misused as admin permission.
+7. Target is promoted to a higher role while support session is open.
+8. Token continues to be used after STOP/REVOKE.
+9. REST is protected but GraphQL/workers skip impersonation mode checks.
+10. Audit records the action as if performed directly by the target.
 
-**Quyền bắt đầu phiên chỉ là một bước; mọi lần đọc/ghi sau đó vẫn phải kiểm authorization đúng.**
+**Permission to start a session is only one step; every subsequent read/write must still pass proper authorization.**
 
-## 5. Điều kiện bắt đầu impersonation
+## 5. Conditions to Start Impersonation
 
-Dùng permission riêng:
+Use dedicated permissions:
 
 ~~~text
 support.impersonation.start
@@ -151,7 +151,7 @@ support.impersonation.stop
 support.impersonation.viewAudit
 ~~~
 
-Có thể chia phạm vi:
+Can be scoped further:
 
 ~~~text
 support.impersonation.startReadOnly
@@ -159,7 +159,7 @@ support.impersonation.startLimitedWrite
 support.impersonation.approveSensitiveAccess
 ~~~
 
-Một policy start điển hình:
+A typical start policy:
 
 ~~~text
 actor.authenticated = true
@@ -169,21 +169,21 @@ AND actor.supportTenantAssignment = tenant
 AND actor.recentMFA = true
 AND target.exists AND target.active
 AND target.tenantId = tenant
-AND target.privilegeLevel được policy cho phép
-AND ticket/purpose hợp lệ
-AND consent/approval hợp lệ khi policy yêu cầu
+AND target.privilegeLevel allowed by policy
+AND ticket/purpose valid
+AND consent/approval valid when required by policy
 AND requestedScope <= actorAllowedSupportScope
 AND sessionTTL <= maxPolicyTTL
 AND noExplicitDeny
 ~~~
 
-Không nên chỉ kiểm §isAdmin=true§ hoặc §role=support§. **Không mặc định global admin hoặc service account là target được phép mô phỏng**; loại tài khoản có đặc quyền cao cần policy riêng và thường bị chặn.
+Do not check only §isAdmin=true§ or §role=support§. **Never allow global admins or service accounts as impersonation targets by default**; high-privilege accounts require separate policies and are usually blocked.
 
-Nếu actor bị đình chỉ hoặc mất tenant assignment, các phiên đang mở phải mất hiệu lực theo cơ chế thu hồi đã quy định.
+If the actor is suspended or loses their tenant assignment, open sessions must become invalid per the defined revocation mechanism.
 
-## 6. Tenant isolation và đối tượng đích
+## 6. Tenant Isolation and Target Objects
 
-Ví dụ:
+Example:
 
 ~~~text
 admin7: support assignment tenant=t1
@@ -193,22 +193,22 @@ doc42: belongsTo tenant=t1
 doc44: belongsTo tenant=t2
 ~~~
 
-| Yêu cầu | Kết quả mong đợi |
+| Request | Expected Outcome |
 |---|---|
-| admin7 mô phỏng u18 ở t1, đủ điều kiện | Có thể PERMIT |
-| admin7 mô phỏng u30 ở t2 | DENY nếu chưa có assignment t2 |
-| admin7 mô phỏng u18 để đọc doc42 mà u18 có quyền | Có thể PERMIT khi đúng scope |
-| admin7 dùng session t1 để đọc doc44 thuộc t2 | DENY |
-| admin7 sửa §tenantId=t2§ trong URL | DENY do session tenant không khớp |
-| admin7 sửa §targetUserId§ sau khi session đã tạo | DENY vì target session là bất biến |
+| admin7 simulates u18 in t1, all conditions met | May PERMIT |
+| admin7 simulates u30 in t2 | DENY if lacking t2 assignment |
+| admin7 simulates u18 to read doc42 which u18 can access | May PERMIT when in scope |
+| admin7 uses t1 session to read doc44 belonging to t2 | DENY |
+| admin7 changes §tenantId=t2§ in URL | DENY due to session tenant mismatch |
+| admin7 changes §targetUserId§ after session creation | DENY because session target is immutable |
 
-Phải tải tenant thật của target và resource từ nguồn tin cậy. ID trên URL chỉ là **object được yêu cầu**, không phải bằng chứng quyền truy cập.
+Always load the target's and resource's real tenant from trusted sources. The ID in the URL is only the **requested object**, not proof of access permission.
 
-Với user có membership nhiều tenant, session vẫn phải **ràng buộc tenant cụ thể**. Không cho client chuyển active tenant của impersonation session bằng một query parameter.
+For users with multi-tenant memberships, sessions must still be **bound to a specific tenant**. Never let a client switch the active tenant of an impersonation session via a query parameter.
 
-## 7. Effective permissions: lấy giao, không lấy hợp
+## 7. Effective Permissions: Take the Intersection, Not the Union
 
-Một mô hình mặc định an toàn:
+A safe default model:
 
 ~~~text
 MayActUnderImpersonation =
@@ -220,82 +220,82 @@ MayActUnderImpersonation =
   AND HardConstraintsSatisfied
 ~~~
 
-Trong đó quyền hữu hiệu **không phải**:
+In this model, effective permissions are **not**:
 
 ~~~text
 effectivePermissions =
   actorAdminPermissions UNION targetPermissions
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 Target u18: report.read = true, invoice.approve = false
 Support admin7: report.read = true, invoice.approve = false
 
-=> report.read có thể được xem xét.
-=> invoice.approve bị DENY.
+=> report.read may be considered.
+=> invoice.approve is DENIED.
 ~~~
 
-Khi support cần metadata chẩn đoán mà target thường không được xem, đó nên là action **§support.readDiagnosticMetadata§ độc lập**, với policy, audit và field filtering riêng. Không giả rằng target đã thực hiện action vượt chính quyền của họ.
+When support needs diagnostic metadata that the target normally cannot view, it should be a separate **§support.readDiagnosticMetadata§** action with its own policy, audit, and field filtering. Do not pretend the target executed an action beyond their own permissions.
 
-Một số sản phẩm có workflow sửa lỗi thay khách hàng; hãy dùng action §support.performApprovedOperation§ với approval/consent và scope rõ, không mở mặc định mọi quyền ghi của target.
+Some products have workflows to fix issues on a customer's behalf; use a §support.performApprovedOperation§ action with explicit approval/consent and scope, rather than opening all of the target's write permissions by default.
 
-## 8. Read-only mặc định và những action nên bị chặn
+## 8. Read-Only by Default and Actions That Should Be Blocked
 
-| Action/nhóm dữ liệu | Tại sao rủi ro? |
+| Action/Data Group | Why Risky? |
 |---|---|
-| Đổi password/email đăng nhập/MFA/recovery | Dẫn tới account takeover |
-| Tạo/xem/revoke API keys, refresh token | Tạo đặc quyền dài hạn |
-| Đổi role, membership, owner, ACL | Nâng quyền |
-| Mời tenant admin, đổi support access policy | Thay kiểm soát chính |
-| Thanh toán, billing, bank details | Tác động tài chính |
-| Approve/reject nhạy cảm, ký/đồng ý hợp đồng | Giả ý chí người dùng, vi phạm SoD |
-| Export bulk, tải secret hoặc PII | Lộ dữ liệu quy mô lớn |
-| Xóa không thể khôi phục, purge audit | Mất dữ liệu/chứng cứ |
-| Gửi tin nhắn/email dưới tên target | Mạo danh |
-| Start nested impersonation | Có thể mất dấu actor |
+| Change password/login email/MFA/recovery | Leads to account takeover |
+| Create/view/revoke API keys, refresh tokens | Creates long-lived privileges |
+| Change role, membership, owner, ACL | Privilege escalation |
+| Invite tenant admin, change support access policy | Alters core controls |
+| Payments, billing, bank details | Financial impact |
+| Sensitive approve/reject, sign/accept contracts | Forges user intent, violates SoD |
+| Bulk export, download secrets or PII | Large-scale data exposure |
+| Irreversible deletion, purge audit | Loss of data/evidence |
+| Send messages/emails under target's name | Impersonation fraud |
+| Start nested impersonation | Can lose actor attribution |
 
-**Read-only không đồng nghĩa an toàn tuyệt đối**: đọc thông tin cá nhân, secret hay hồ sơ restricted vẫn là hành động nhạy cảm. Cần output/field-level filtering, tenant checks và ghi audit theo scope, không chỉ chặn POST/PUT/DELETE.
+**Read-only does not mean completely safe**: reading personal info, secrets, or restricted records is still sensitive. Output/field-level filtering, tenant checks, and scoped auditing are required—not just blocking POST/PUT/DELETE.
 
-Không suy action chỉ từ HTTP method. Một §POST /search§ có thể là truy vấn; một API §GET§ thiết kế sai có thể chứa side effect. Policy phải kiểm **ngữ nghĩa hành động**.
+Do not infer action solely from HTTP method. A §POST /search§ can be a query; a poorly designed §GET§ API can cause side effects. Policies must evaluate **action semantics**.
 
-## 9. Quy trình khởi tạo support session
+## 9. Flow for Initializing a Support Session
 
 ~~~text
-1. admin7 đăng nhập support console và hoàn thành MFA.
-2. admin7 nhận case TICKET-123 liên quan tenant t1.
-3. admin7 chọn u18 và mục đích "tái hiện lỗi báo cáo".
-4. Server resolve target, tenant, support assignment.
-5. PIP xác minh consent/approval theo chính sách.
-6. PDP quyết định support.impersonation.startReadOnly.
-7. Nếu PERMIT, server cấp session imp-42 có actor, target,
+1. admin7 logs into the support console and completes MFA.
+2. admin7 receives case TICKET-123 regarding tenant t1.
+3. admin7 selects u18 and purpose "reproduce report bug".
+4. Server resolves target, tenant, support assignment.
+5. PIP verifies consent/approval per policy.
+6. PDP evaluates support.impersonation.startReadOnly.
+7. If PERMIT, server issues session imp-42 with actor, target,
    tenant, purpose, allowlisted actions, expiry, version.
-8. UI hiển thị banner "Đang xem với ngữ cảnh u18".
-9. Mọi request tới backend được xác minh quyền kép.
-10. Session dừng khi stop, expiry, revoke hoặc policy thay đổi.
+8. UI displays banner "Viewing in context of u18".
+9. Every backend request undergoes dual permission verification.
+10. Session ends on stop, expiry, revoke, or policy change.
 ~~~
 
-**Support không cần biết password, TOTP, backup codes hay cookie gốc của target.** Dùng phiên hỗ trợ riêng thay vì đăng nhập thật bằng credential người dùng.
+**Support does not need to know the target's password, TOTP, backup codes, or original cookies.** Use a dedicated support session instead of actually logging in with user credentials.
 
-### Customer consent và approval
+### Customer Consent and Approval
 
-Yêu cầu khác nhau theo hợp đồng và loại dữ liệu. Một hệ thống có thể cần khách hàng bật support access, user/tenant admin xác nhận cho từng ticket hoặc reviewer nội bộ duyệt truy cập nhạy cảm. Có thể có workflow khẩn cấp riêng nếu cần.
+Requirements vary by contract and data type. A system may require customers to toggle support access on, a user/tenant admin to confirm per ticket, or an internal reviewer to approve sensitive access. A separate emergency workflow can exist if needed.
 
-**Không tin client gửi §consent=true§**. Consent/approval phải được lấy từ nguồn có thẩm quyền và ràng buộc đúng tenant, actor, target, purpose và thời gian hiệu lực.
+**Never trust client-sent §consent=true§.** Consent/approval must come from an authoritative source and bind the exact tenant, actor, target, purpose, and validity period.
 
-## 10. Lifecycle, revoke và hạn dùng
+## 10. Lifecycle, Revocation, and Expiration
 
 ~~~mermaid
 flowchart TD
-  A[Actor yêu cầu start] --> B[PDP kiểm quyền MFA consent scope]
+  A[Actor requests start] --> B[PDP checks permissions MFA consent scope]
   B --> C{PERMIT?}
-  C -- Không --> D[DENY + audit]
-  C -- Có --> E[Session ACTIVE ngắn hạn]
-  E --> F[Request qua PEP]
-  F --> G[PDP kiểm actor target action resource]
-  G -- DENY --> H[Chặn không side effect]
-  G -- PERMIT --> I[Thực thi trong scope]
+  C -- No --> D[DENY + audit]
+  C -- Yes --> E[Short-lived ACTIVE session]
+  E --> F[Request through PEP]
+  F --> G[PDP checks actor target action resource]
+  G -- DENY --> H[Block with no side effects]
+  G -- PERMIT --> I[Execute within scope]
   I --> J[Audit decision outcome]
   E --> K[STOPPED]
   E --> L[REVOKED]
@@ -303,20 +303,20 @@ flowchart TD
   E --> N[SUSPENDED]
 ~~~
 
-| State | Ý nghĩa | Chấp nhận request? |
+| State | Meaning | Accept Requests? |
 |---|---|---|
-| REQUESTED | Chờ approval nếu có | Không |
-| ACTIVE | Phiên được cấp, trong TTL | Chỉ khi mọi điều kiện hiện tại đạt |
-| STOPPED | Actor chủ động kết thúc | Không |
-| REVOKED | Bị security/customer thu hồi | Không |
-| EXPIRED | Quá hạn | Không |
-| SUSPENDED | Cần xem xét lại do role/policy thay đổi | Không |
+| REQUESTED | Waiting for approval if applicable | No |
+| ACTIVE | Session issued, within TTL | Only if all current conditions pass |
+| STOPPED | Actor actively ended it | No |
+| REVOKED | Revoked by security/customer | No |
+| EXPIRED | Past deadline | No |
+| SUSPENDED | Needs re-review due to role/policy change | No |
 
-Không phụ thuộc cleanup job để chặn expiry; **§now >= expiresAt§ phải DENY** dù state DB chưa đổi.
+Do not rely on cleanup jobs to block expiration; **§now >= expiresAt§ must DENY** even if DB state has not yet updated.
 
-## 11. Session token giữ cả actor và target
+## 11. Session Tokens Preserving Both Actor and Target
 
-Một **JWT payload minh họa**, không phải token đã ký:
+An **illustrative JWT payload**, not a signed token:
 
 ~~~json
 {
@@ -333,37 +333,37 @@ Một **JWT payload minh họa**, không phải token đã ký:
 }
 ~~~
 
-Hệ thống cũng có thể dùng **opaque session ID phía server** thay JWT, thường dễ revoke/kiểm trạng thái hơn. Nếu dùng JWT:
+Systems can also use **server-side opaque session IDs** instead of JWTs, which are often easier to revoke and check state. If using JWT:
 
-- Verify signature/algorithm, issuer, audience, issued/expiry và token type.
-- §sub§ là effective user **chỉ khi consumer hiểu cấu trúc actor**; không nên tự áp giả định cho mọi service.
-- §act§/actor phải được giữ qua gateway và downstream.
-- §jti§ ràng buộc với server session/denylist hoặc version để hỗ trợ revoke.
-- Scope/tenant/mode do server cấp; không chấp nhận JSON này từ client như bằng chứng.
-- TTL ngắn; **không cấp refresh token của target**.
-- Audience tách biệt: ordinary user APIs chỉ được nhận impersonation token nếu có policy xử lý actor-aware.
-- Không để service chỉ đọc §sub=u18§ rồi coi u18 thật vừa xác thực/MFA.
+- Verify signature/algorithm, issuer, audience, issued/expiry, and token type.
+- §sub§ is the effective user **only when consumers understand the actor structure**; do not blindly apply this assumption to every service.
+- §act§/actor must be preserved through gateways and downstream services.
+- §jti§ binds to server session/denylist or version to support revocation.
+- Scope/tenant/mode are server-issued; never accept this JSON from the client as proof.
+- Short TTL; **never issue the target's refresh token**.
+- Separate audiences: ordinary user APIs must only accept impersonation tokens if they have actor-aware policies.
+- Never let a service read only §sub=u18§ and treat u18 as having just authenticated/passed MFA.
 
-**Audience confusion** là một nguy cơ chính: token chỉ dành cho support API không nên được sử dụng ở API thay mật khẩu, thanh toán hoặc ký hợp đồng.
+**Audience confusion** is a primary hazard: a token meant only for support APIs must never be accepted by APIs for password changes, payments, or contract signing.
 
-## 12. Bảo vệ trình duyệt và lưu trữ phiên
+## 12. Browser Protection and Session Storage
 
-- Dùng HTTPS; cookie §Secure§, §HttpOnly§ và §SameSite§ phù hợp.
-- CSRF protection cho các hành động thay đổi trạng thái; §SameSite§ một mình chưa đủ với mọi mô hình.
-- Không đặt bearer token vào URL, analytics, referer hoặc log.
-- Tránh §localStorage§ chứa long-lived impersonation credentials.
-- Không copy cookie/session thật của target.
-- Session impersonation tách khỏi session admin và không mở rộng refresh grants.
-- Khi stop, revoke ngay và quay về actor identity.
-- UI banner nổi bật ở **mọi trang** khi đang impersonate, đồng thời hiển thị target/tenant và nút kết thúc.
-- Ngăn mở tab song song làm một tab admin gửi request trong context target ngoài ý định.
-- Chống XSS, session fixation, clickjacking và open redirects tại start/stop flow.
+- Use HTTPS; appropriate §Secure§, §HttpOnly§, and §SameSite§ cookies.
+- CSRF protection for state-changing operations; §SameSite§ alone is insufficient across all models.
+- Never put bearer tokens in URLs, analytics, referers, or logs.
+- Avoid storing long-lived impersonation credentials in §localStorage§.
+- Never copy the target's real cookies/sessions.
+- Keep impersonation sessions separate from admin sessions and do not widen refresh grants.
+- On stop, revoke immediately and return to actor identity.
+- Prominent UI banner on **every page** during impersonation, showing target/tenant and an end button.
+- Prevent parallel tabs from accidentally causing an admin tab to send requests in the target context.
+- Defend against XSS, session fixation, clickjacking, and open redirects in start/stop flows.
 
-**Banner là yếu tố an toàn thao tác, không phải enforcement.** API vẫn phải kiểm quyền nếu người gọi tắt banner, sửa JavaScript hoặc gọi HTTP trực tiếp.
+**The banner is an operational safety control, not enforcement.** APIs must still enforce authorization if a caller hides the banner, modifies JavaScript, or calls HTTP directly.
 
-## 13. Session binding, replay và nested impersonation
+## 13. Session Binding, Replay, and Nested Impersonation
 
-Một record phiên phía server nên có:
+A server-side session record should contain:
 
 ~~~text
 id: imp-42
@@ -380,21 +380,21 @@ policyVersion: impersonation-v4
 actorAuthSessionId: admin-session-77
 ~~~
 
-Khi request sử dụng §imp-42§, server phải check actor, target, tenant và state **từ record**, không từ body. Phiên không được tự đổi sang target khác, tự tăng allowedActions hoặc tự kéo dài TTL.
+When a request uses §imp-42§, the server must check actor, target, tenant, and state **from the record**, not from the body. A session cannot switch to another target, expand `allowedActions`, or extend TTL itself.
 
-### Các kiểm tra chống replay
+### Anti-Replay Checks
 
-- Token có chữ ký/hợp lệ hoặc session ID khó đoán đủ entropy, không rò qua log/URL.
-- Hết hạn và revoke được kiểm ở backend.
-- Actor’s admin session vẫn hợp lệ theo policy.
-- Không chấp nhận token ở audience khác.
-- Session có giới hạn theo tenant và action; có thể rate limit và timeout không hoạt động.
-- Khi support permission hoặc consent bị thu hồi, session bị vô hiệu hóa theo mức nhất quán yêu cầu.
-- Không cung cấp long-lived refresh token của target.
+- Valid signed token or high-entropy unpredictable session ID, never leaked via logs/URLs.
+- Expiration and revocation checked on the backend.
+- Actor's admin session remains valid per policy.
+- Reject token at wrong audiences.
+- Session bounded by tenant and actions; rate limiting and inactivity timeout can apply.
+- When support permission or consent is revoked, the session is invalidated per consistency requirements.
+- Never issue long-lived refresh tokens of the target.
 
-Binding theo IP hoặc thiết bị có thể hỗ trợ phát hiện bất thường nhưng **không đủ làm lớp bảo mật duy nhất**, vì mạng di động/NAT làm IP thay đổi và attacker có thể ở cùng mạng.
+IP or device binding can aid anomaly detection, but **is insufficient as the sole security layer**, because mobile networks/NAT change IPs and attackers may share the same network.
 
-### Không cho impersonation lồng nhau
+### Disallow Nested Impersonation
 
 ~~~text
 admin7 -> impersonate u18
@@ -402,41 +402,41 @@ u18 context -> startImpersonation u30
 u30 context -> invite tenant-admin
 ~~~
 
-Nếu API start chỉ nhìn effective user §u18§ mà quên mode/actor, có thể tạo chuỗi đổi danh tính không kiểm soát.
+If the start API looks only at effective user §u18§ and forgets mode/actor, uncontrolled identity-chaining can occur.
 
-**Mặc định chặn:** §startImpersonation§ khi request đang ở mode IMPERSONATION. Một mô hình ủy quyền nhiều tầng thật sự đòi policy và provenance riêng, không được phát sinh ngẫu nhiên do dùng lại user token.
+**Deny by default:** block §startImpersonation§ when the request is already in IMPERSONATION mode. A true multi-tier delegation model requires dedicated policy and provenance, never arising accidentally by reusing user tokens.
 
-## 14. PEP/PDP/PIP/PAP cho request được mô phỏng
+## 14. PEP/PDP/PIP/PAP for Impersonated Requests
 
 ~~~mermaid
 flowchart TD
-  A[Support request có impersonation session] --> B[PEP xác thực credential/session]
-  B --> C[PIP tải actor target tenant và state]
-  D[PAP cung cấp policy support và deny list] --> E[PDP kiểm action/resource]
+  A[Support request with impersonation session] --> B[PEP verifies credential/session]
+  B --> C[PIP loads actor target tenant and state]
+  D[PAP provides support policy and deny list] --> E[PDP checks action/resource]
   C --> E
-  E --> F{PERMIT cuối cùng?}
-  F -- Không --> G[Chặn và audit DENY]
-  F -- Có --> H[PEP kiểm obligations/filter output]
-  H --> I[Repository query có tenant/object guard]
+  E --> F{Final PERMIT?}
+  F -- No --> G[Block and audit DENY]
+  F -- Yes --> H[PEP checks obligations/filters output]
+  H --> I[Repository query with tenant/object guard]
   I --> J[Audit actor + target + outcome]
 ~~~
 
-Vai trò:
+Roles:
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 |---|---|
-| **PEP** | Chặn tại gateway/controller/service, bắt buộc nhận diện mode và không mất actor |
-| **PDP** | Quyết định có thể truy cập resource bằng support session cụ thể không |
-| **PIP** | Cung cấp actor role/assignment, target membership, resource tenant, session state, consent |
-| **PAP** | Quản lý permission, support action allowlist, deny rules, approval, TTL, policy version |
-| **Repository** | Thực thi query ràng buộc tenant/object, áp output filtering |
-| **Audit** | Ghi actor, target, tenant, action, resource, reason, quyết định và outcome |
+| **PEP** | Intercepts at gateway/controller/service, enforces mode recognition without losing actor |
+| **PDP** | Decides whether resource may be accessed under the specific support session |
+| **PIP** | Supplies actor role/assignment, target membership, resource tenant, session state, consent |
+| **PAP** | Manages permissions, support action allowlist, deny rules, approvals, TTL, policy version |
+| **Repository** | Executes tenant/object-scoped queries, applies output filtering |
+| **Audit** | Logs actor, target, tenant, action, resource, reason, decision, and outcome |
 
-Một session start §PERMIT§ **không được cache thành quyền thực thi mọi request**. PEP phải kiểm actor/session/resource/action mỗi khi request thực sự diễn ra.
+A session start §PERMIT§ **must not be cached into permission to run every request**. The PEP must check actor/session/resource/action whenever a request actually occurs.
 
-## 15. TypeScript: dữ liệu chính sách impersonation
+## 15. TypeScript: Impersonation Policy Data
 
-Ví dụ sau mô hình hóa support session **read-only**; không cấp quyền thay password, role hoặc billing.
+The following example models a **read-only** support session; it does not grant permissions to change passwords, roles, or billing.
 
 ~~~ts
 type SupportAction =
@@ -520,9 +520,9 @@ function permit(reasonCode: string): Decision {
 }
 ~~~
 
-Giá trị §supportPermission§ và §supportTenantIds§ phải đến từ hệ thống quản trị có thẩm quyền, không phải user-supplied claims chưa verify. §READ_ACTIONS§ là action registry ví dụ; production có thể dùng PAP versioned policy.
+Values for §supportPermission§ and §supportTenantIds§ must come from an authoritative governance system, not unverified user-supplied claims. §READ_ACTIONS§ is an illustrative action registry; production can use a PAP versioned policy.
 
-## 16. TypeScript: quyết định bắt đầu impersonation
+## 16. TypeScript: Decision to Start Impersonation
 
 ~~~ts
 type StartContext = {
@@ -590,16 +590,16 @@ function decideStartImpersonation(
 }
 ~~~
 
-**Điểm chính:** Người tạo session không thể chọn target service/global admin trong policy mẫu; actor cần support permission **và** tenant assignment; session không được nested; có ticket/consent/approval theo context; MFA mới và TTL giới hạn.
+**Key points:** Session creators cannot select service or global admin targets in the sample policy; the actor needs both support permission **and** tenant assignment; sessions cannot be nested; context requires ticket/consent/approval; fresh MFA and bounded TTL are enforced.
 
-**Giới hạn:** Ví dụ đơn giản chỉ cho target có một tenant, trong khi production có thể có nhiều tenant memberships, account classifications và customer-level support grants. Khi đó PIP/ABAC phải resolve dữ kiện đúng scope; không được nới lỏng kiểm target vì mô hình mẫu đơn giản.
+**Limitation:** The simplified example gives the target a single tenant, whereas production may have multiple tenant memberships, account classifications, and customer-level support grants. In that case, PIP/ABAC must resolve facts in the proper scope; never relax target checks because the sample model is simple.
 
-## 17. TypeScript: authorization kép trên từng request
+## 17. TypeScript: Dual Authorization on Every Request
 
-Để triển khai, ta cần hai quyết định độc lập:
+To implement this, we need two independent decisions:
 
-1. **Actor/session policy:** Support admin có quyền tiếp tục session, action có trong scope và không bị deny theo impersonation mode.
-2. **Target/object policy:** Target được phép thực hiện action đó trên **resource thực** theo membership, owner, role và context.
+1. **Actor/session policy:** Does the support admin have permission to continue the session, is the action in scope, and is it not denied by impersonation mode?
+2. **Target/object policy:** Is the target allowed to perform that action on the **actual resource** per membership, owner, role, and context?
 
 ~~~ts
 type RequestContext = {
@@ -649,7 +649,7 @@ function decideImpersonatedRead(
     !actor.supportTenantIds.includes(session.tenantId)
   ) return deny("TENANT_SCOPE_MISMATCH");
 
-  // Trong mẫu này mọi phiên chỉ được READ_ONLY.
+  // In this sample, all sessions are READ_ONLY.
   if (session.mode !== "READ_ONLY" ||
       !READ_ACTIONS.has(action) ||
       !session.allowedActions.includes(action)) {
@@ -667,17 +667,17 @@ function decideImpersonatedRead(
 }
 ~~~
 
-**Quan trọng:** Hai Boolean §isTargetAuthorized§ và §isAllowedBySupportDataPolicy§ là **kết quả từ PDP/PIP có thẩm quyền**, không phải body/header do client cung cấp. Service thực phải tính chúng bằng permission/object/field checks và nguồn resource hiện hành.
+**Important:** The two Booleans §isTargetAuthorized§ and §isAllowedBySupportDataPolicy§ are **results from an authoritative PDP/PIP**, not client-supplied body/headers. The real service must compute them via permission/object/field checks and current resource sources.
 
-Ở action nhạy cảm, §mode=IMPERSONATION§ phải là một điều kiện **DENY riêng**, dù target có permission mạnh. Không tái dùng quyết định khi resource hoặc tenant thay đổi.
+For sensitive actions, §mode=IMPERSONATION§ must be an **explicit DENY condition**, even if the target holds strong permissions. Never reuse decisions when the resource or tenant changes.
 
-### Phân biệt profile và secret
+### Distinguish Profile from Secrets
 
-Nếu target được đọc profile, support session vẫn chỉ được nhận §profile.readLimited§ và response projection an toàn. Không để một field như §passwordHash§, §apiKey§ hoặc §recoveryCodes§ bị trả chỉ vì ORM chứa nó.
+If the target is allowed to read a profile, the support session should still receive only §profile.readLimited§ and a safe response projection. Never let fields like §passwordHash§, §apiKey§, or §recoveryCodes§ be returned simply because the ORM includes them.
 
-## 18. Start endpoint và stop endpoint
+## 18. Start Endpoint and Stop Endpoint
 
-Một luồng pseudocode:
+A pseudocode flow:
 
 ~~~ts
 async function startSupportImpersonation(request: Request) {
@@ -718,7 +718,7 @@ async function startSupportImpersonation(request: Request) {
   }
   if (decision.effect !== "PERMIT") return http(403);
 
-  // Server chỉ ghi session nếu policy vẫn có hiệu lực.
+  // Server writes session only if policy still holds.
   const result = await supportSessions.createWithGuard({
     actorId: actor.id,
     actorAuthSessionId: request.authSessionId,
@@ -736,7 +736,7 @@ async function startSupportImpersonation(request: Request) {
 }
 ~~~
 
-Ví dụ là pseudocode; §Request§, §http§, §loadSupportStartContext§ và repository là các interface minh họa. Response token/id thực phải được bảo vệ như credential, không gửi về analytics hoặc log.
+The example is pseudocode; §Request§, §http§, §loadSupportStartContext§, and repositories are illustrative interfaces. Returned real tokens/IDs must be protected like credentials, never sent to analytics or logs.
 
 Stop:
 
@@ -755,11 +755,11 @@ async function stopSupportImpersonation(request: Request) {
 }
 ~~~
 
-**Không cho user thường hoặc admin khác stop session tùy ý**; security team có thể có §support.impersonation.revokeAny§ qua action riêng và audit. Không dùng §sessionId§ dễ đoán làm bằng chứng một mình.
+**Do not let normal users or other admins stop sessions arbitrarily**; the security team can have §support.impersonation.revokeAny§ via a separate action and audit. Never treat an easily guessable §sessionId§ as proof by itself.
 
-## 19. SQL: lưu session impersonation an toàn
+## 19. SQL: Storing Impersonation Sessions Safely
 
-Một schema PostgreSQL minh họa:
+An illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE support_impersonation_sessions (
@@ -790,23 +790,23 @@ CREATE INDEX ix_support_sessions_actor
   );
 ~~~
 
-Schema này là **minh họa**, chưa có tất cả FK tenant-scoped, consent/reviewer provenance, immutable audit log, hash token/session secrets hay các yêu cầu DB privileges. §allowed_actions§ phải đến từ server policy; không thể cho user tự đặt arbitrary string array.
+This schema is **illustrative**, omitting all tenant-scoped FKs, consent/reviewer provenance, immutable audit logs, hashed token/session secrets, or DB privilege requirements. §allowed_actions§ must come from server policy; clients must never supply an arbitrary string array.
 
-Dùng opaque token có entropy mạnh, có thể lưu hash verifier phía server thay vì lưu raw bearer token. **Không lưu mật khẩu hoặc session token thật của target**.
+Use high-entropy opaque tokens, preferably storing a hash verifier server-side rather than raw bearer tokens. **Never store the target's password or real session token.**
 
-### Session phải được gắn với actor
+### Session Must Be Bound to the Actor
 
-Một phiên của §admin7§ không được chuyển nhượng đơn giản bằng việc người khác lấy §imp-42§. Khi kiểm token/session, server phải xác nhận **actor authenticated session** phù hợp và state/tenant còn hợp lệ.
+A session belonging to §admin7§ must not be transferable simply because someone else obtains §imp-42§. When verifying tokens/sessions, the server must confirm the matching **actor authenticated session** and valid state/tenant.
 
-## 20. SQL: chỉ đọc session active và actor còn quyền
+## 20. SQL: Reading Only Active Sessions Where Actor Remains Authorized
 
-Ví dụ một phần điều kiện guarded read:
+Partial example of guarded read conditions:
 
 ~~~sql
 -- $1 supportSessionId
 -- $2 authenticatedActorId
 -- $3 authenticatedActorSessionId
--- $4 tenantId đã resolve từ resource request
+-- $4 tenantId resolved from the resource request
 SELECT s.id, s.actor_user_id, s.target_user_id,
        s.tenant_id, s.allowed_actions,
        s.mode, s.policy_version
@@ -831,11 +831,11 @@ WHERE s.id = $1
   AND target.account_type = 'human';
 ~~~
 
-**Không phải query hoàn chỉnh cho PERMIT**: cần kiểm quyền actor, target membership, consent/support case, action allowlist, resource ownership và dữ liệu nhạy cảm bằng PDP trước khi truy vấn/ghi tài nguyên thực.
+**Not a complete query for PERMIT**: you must still check actor permissions, target membership, consent/support case, action allowlist, resource ownership, and sensitive data via the PDP before querying/writing actual resources.
 
-Query có tenant guard nhưng **không tự giải quyết mọi race** nếu support assignment/target state thay đổi trong transaction khác. Với action write, isolation/recheck gần commit càng quan trọng.
+The query has a tenant guard but **does not automatically solve all races** if support assignment or target state changes in another transaction. For write actions, isolation/recheck near commit is even more critical.
 
-### Stop/revoke có điều kiện
+### Conditional Stop/Revoke
 
 ~~~sql
 -- $1 sessionId, $2 actorId, $3 actorAuthSid
@@ -849,43 +849,43 @@ WHERE id = $1
 RETURNING id, state;
 ~~~
 
-Khi session đã STOPPED/REVOKED/EXPIRED, mọi request sau phải DENY theo state/time, **không cần chờ cleanup job**.
+Once a session is STOPPED/REVOKED/EXPIRED, every subsequent request must DENY based on state/time, **without waiting for cleanup jobs**.
 
-## 21. Object-level và field-level enforcement khi impersonate
+## 21. Object-Level and Field-Level Enforcement During Impersonation
 
-Một support agent mô phỏng u18 và gọi:
+A support agent simulates u18 and calls:
 
 ~~~http
 GET /tenants/t1/documents/doc42
 ~~~
 
-PDP cần xác minh:
+The PDP must verify:
 
-- Actor §admin7§ đủ quyền support ở t1.
-- Session §imp-42§ ACTIVE và action §document.read§ có trong scope.
-- Target §u18§ có quyền đọc **doc42 cụ thể** (owner/group/ACL).
-- §doc42§ thật sự thuộc t1; không chỉ URL ghi t1.
-- Classification cho phép support đọc.
-- Các field output bị giới hạn theo quyền read của target và policy support.
-- Không trả secret/internal notes chỉ vì entity có field đó.
+- Actor §admin7§ has sufficient support permissions in t1.
+- Session §imp-42§ is ACTIVE and action §document.read§ is in scope.
+- Target §u18§ has permission to read **doc42 specifically** (owner/group/ACL).
+- §doc42§ actually belongs to t1; not merely the URL saying t1.
+- Classification allows support to read it.
+- Output fields are restricted by target read permissions and support policy.
+- Never return secrets/internal notes just because the entity has those fields.
 
-Nếu u18 không có quyền với §doc43§, support admin cũng không được lấy doc43 qua đường impersonation mặc định, dù admin support có quyền quản trị tài khoản.
+If u18 lacks permission on §doc43§, the support admin must not obtain doc43 via default impersonation either, even if support admin has account management permissions.
 
-### BOLA trong impersonation
+### BOLA in Impersonation
 
-Thử:
+Test:
 
 ~~~text
 GET /tenants/t1/documents/doc42 -> PERMIT
-GET /tenants/t1/documents/doc43 -> phải kiểm lại, có thể DENY
+GET /tenants/t1/documents/doc43 -> must recheck, likely DENY
 GET /tenants/t2/documents/doc44 -> DENY
 ~~~
 
-Đừng cache §isImpersonatedUserAuthorized=true§ chỉ theo userId và áp cho mọi resource.
+Do not cache §isImpersonatedUserAuthorized=true§ keyed only by userId and apply it across all resources.
 
-### Field-level filtering
+### Field-Level Filtering
 
-Một API profile có thể trả:
+A profile API may return:
 
 ~~~json
 {
@@ -894,73 +894,73 @@ Một API profile có thể trả:
 }
 ~~~
 
-nhưng không được tự trả §passwordHash§, §secretResetToken§, §privateNotes§ hoặc §apiKeys§. Đọc và ghi field có permission khác nhau; support session read-only không được sửa field nào chỉ vì frontend có biểu mẫu.
+but must never automatically return §passwordHash§, §secretResetToken§, §privateNotes§, or §apiKeys§. Field read and write have separate permissions; a read-only support session must not modify any field just because the frontend has a form.
 
-## 22. SoD, MFA và hành động có ý chí của người dùng
+## 22. SoD, MFA, and Actions Representing User Intent
 
-Impersonation có thể làm sai **Separation of Duties** nếu hệ thống giả rằng target đang tự phê duyệt:
+Impersonation can violate **Separation of Duties** if the system assumes the target is approving things themselves:
 
 ~~~text
 Invoice inv42.createdBy = admin7
-Target u18 là reviewer.
+Target u18 is reviewer.
 admin7 impersonates u18 -> invoice.approve(inv42).
 ~~~
 
-Nếu policy chỉ nhìn effective user §u18§, nó có thể kết luận người duyệt khác maker trong khi **người thao tác thật vẫn là admin7**.
+If policy looks only at effective user §u18§, it may conclude the approver differs from the maker even though **the real actor is still admin7**.
 
-Các quy tắc SoD và accountability cần xét **actor thật**, target và mục đích. Với action approve, ký, chuyển tiền, xóa, thay quyền, **cách dễ an toàn nhất là DENY hoàn toàn trong impersonation mode**; nếu có workflow hỗ trợ riêng phải yêu cầu approval/attestation độc lập, không giả u18 vừa bày tỏ ý chí.
+SoD rules and accountability must evaluate the **real actor**, target, and purpose. For actions like approving, signing, transferring money, deleting, or changing permissions, **the safest approach is to DENY completely in impersonation mode**; if a separate support workflow exists, require independent approval/attestation rather than pretending u18 just expressed consent.
 
-MFA của admin7 **không được xem là MFA do u18 thực hiện**. Tương tự, session support không thay sự đồng ý của target đối với hành động đòi consent hoặc legal attestation.
+admin7's MFA **must not be treated as MFA performed by u18**. Similarly, a support session does not substitute for the target's agreement on actions requiring user consent or legal attestation.
 
-## 23. Time-of-check to time-of-use và thu hồi quyền
+## 23. Time-of-Check to Time-of-Use and Permission Revocation
 
-Một race:
+A race:
 
 ~~~text
-T0: admin7 đủ quyền support t1, start imp-42.
-T1: Security team thu hồi support assignment của admin7.
-T2: admin7 vẫn dùng token cũ gọi GET hoặc PATCH.
+T0: admin7 has t1 support permission, starts imp-42.
+T1: Security team revokes admin7's support assignment.
+T2: admin7 still uses old token to call GET or PATCH.
 ~~~
 
-Nếu PEP chỉ kiểm token §exp§ mà không cập nhật support assignment/session state, quyền có thể sống tiếp ngoài chính sách.
+If the PEP checks only token §exp§ without updating support assignment/session state, access can outlive policy.
 
-Cần:
+Required:
 
-- Kiểm state session trên server hoặc token version/denylist với SLA thu hồi rõ.
-- Recheck actor permission/tenant assignment và target state theo policy.
-- Không dùng PERMIT cache quá hạn, nhất là khi support access đã bị revoke.
-- Gắn policy version và xử lý version drift.
-- Với write command: transaction/conditional update kiểm resource hiện hành ở thời điểm ghi.
-- Với long-running jobs: revalidate tại execution, không tin snapshot lúc enqueue.
+- Check session state server-side or token version/denylist with a clear revocation SLA.
+- Recheck actor permission/tenant assignment and target state per policy.
+- Never use expired/stale PERMIT caches, especially after support access was revoked.
+- Attach policy version and handle version drift.
+- For write commands: transaction/conditional update checking current resource state at write time.
+- For long-running jobs: revalidate at execution, never trust an enqueue-time snapshot.
 
-**TTL ngắn giảm rủi ro nhưng không tự bảo đảm thu hồi tức thời.** Nếu cần revoke ngay, phải có đường kiểm session state/consistency đáp ứng yêu cầu.
+**Short TTLs reduce risk but do not guarantee immediate revocation.** If immediate revocation is needed, there must be a session state/consistency check path meeting that requirement.
 
-## 24. Consent, thông báo người dùng và quyền riêng tư
+## 24. Consent, User Notifications, and Privacy
 
-Impersonation có thể đụng tới dữ liệu mà người dùng và tổ chức kỳ vọng chỉ họ thấy. Vì vậy chính sách truy cập cần xem xét **minh bạch, mục đích truy cập, tối thiểu dữ liệu và thời hạn**.
+Impersonation can touch data that users and organizations expect only they see. Therefore access policies must consider **transparency, purpose of access, data minimization, and duration**.
 
-Các thực hành có thể áp dụng:
+Applicable practices:
 
-1. Tenant owner có thể bật/tắt khả năng support impersonation.
-2. Có customer approval hoặc user consent cho session cụ thể khi hợp đồng/chính sách yêu cầu.
-3. Hiển thị mục đích, ticket, support agent, thời hạn và phạm vi.
-4. Gửi thông báo trước hoặc sau truy cập tùy tính nhạy cảm và quy định áp dụng.
-5. Giới hạn dữ liệu theo need-to-know; ẩn/redact field nhạy cảm.
-6. Không mặc định xem mọi dữ liệu production chỉ để debug UI.
-7. Có đường revoke support access của tenant/user nếu sản phẩm hỗ trợ.
-8. Định nghĩa retention và quyền truy cập audit.
-9. Không chụp screenshot chứa dữ liệu bí mật rồi tải lên hệ thống support không có bảo vệ tương ứng.
-10. Tách support diagnostic traces khỏi nội dung cá nhân càng nhiều càng tốt.
+1. Tenant owners can enable/disable support impersonation capability.
+2. Require customer approval or user consent for specific sessions when contract/policy demands.
+3. Display purpose, ticket, support agent, duration, and scope.
+4. Send pre- or post-access notifications depending on sensitivity and applicable rules.
+5. Limit data on a need-to-know basis; mask/redact sensitive fields.
+6. Do not inspect all production data by default just to debug UI.
+7. Provide a way for tenants/users to revoke support access if supported by the product.
+8. Define audit retention and access controls.
+9. Do not take screenshots containing confidential data and upload them to unprotected support systems.
+10. Separate support diagnostic traces from personal content as much as possible.
 
-**Consent không phải một giá trị Boolean do support admin chọn.** Nếu cần approval, phải lấy trạng thái từ hệ thống đáng tin cậy, có danh tính người duyệt, scope, thời điểm, phiên bản và khả năng thu hồi.
+**Consent is not a Boolean chosen by the support admin.** When approval is required, fetch state from a trusted system with approver identity, scope, timestamp, version, and revocability.
 
-Một số trường hợp truy cập hợp pháp có thể không đòi consent riêng, nhưng vẫn phải tuân hợp đồng và chính sách tổ chức. Kết luận về luật cần dựa trên bối cảnh cụ thể, không suy từ tên chức năng.
+Some lawful access scenarios may not require individual consent, but must still comply with contracts and organizational policies. Legal conclusions must rest on concrete context, not feature names.
 
-## 25. Audit giữ nguyên danh tính người thao tác thật
+## 25. Auditing Preserving the Real Actor's Identity
 
-Khi impersonation hoạt động, audit phải trả lời **ai thật sự làm gì dưới ngữ cảnh của ai**, chứ không chỉ ghi `userId=u18`.
+When impersonation is active, audits must answer **who actually did what under whose context**, rather than just logging `userId=u18`.
 
-Ví dụ event bắt đầu:
+Example start event:
 
 ~~~json
 {
@@ -979,7 +979,7 @@ Ví dụ event bắt đầu:
 }
 ~~~
 
-Ví dụ một request được mô phỏng:
+Example impersonated request:
 
 ~~~json
 {
@@ -999,122 +999,122 @@ Ví dụ một request được mô phỏng:
 }
 ~~~
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Start decision:** Admin có được bắt đầu support session không?
-- **Request decision:** Admin/target có được thực hiện action này trên resource này không?
-- **Enforcement outcome:** Repository hoặc service thực có trả dữ liệu/thay đổi gì không?
-- **Stop/revoke:** Session được kết thúc theo yêu cầu nào và lúc nào?
-- **Denied attempts:** Có thử role change, MFA reset, cross-tenant, restricted document hoặc nested impersonation không?
+- **Start decision:** Is the admin allowed to start a support session?
+- **Request decision:** Are admin/target allowed to perform this action on this resource?
+- **Enforcement outcome:** Did the repository or actual service return data / make changes?
+- **Stop/revoke:** Under which request and when was the session ended?
+- **Denied attempts:** Were there attempts at role change, MFA reset, cross-tenant access, restricted documents, or nested impersonation?
 
-Một `PERMIT` không chứng minh DB read/write thành công; một HTTP 403 không chứng minh dữ liệu không bị tiết lộ nếu side effect xảy ra trước authorization. Audit cần liên kết với trạng thái thực thi và request correlation ID.
+A `PERMIT` does not prove a DB read/write succeeded; an HTTP 403 does not prove data wasn't leaked if side effects ran before authorization. Audits must link to execution state and request correlation IDs.
 
-### Đừng log bí mật
+### Do Not Log Secrets
 
-Không ghi raw cookie/token, password, one-time codes, API keys hoặc nội dung sensitive response. Có thể ghi metadata về field/output class và kết quả filtering mà không lưu giá trị bí mật.
+Never log raw cookies/tokens, passwords, one-time codes, API keys, or sensitive response bodies. You can log metadata about field/output classes and filtering outcomes without storing secret values.
 
-Audit log về quan hệ support–customer cũng là dữ liệu nhạy cảm: quyền xem theo tenant/support responsibility và retention, cùng bảo vệ tính toàn vẹn, phải được thực hiện.
+Audit logs on support–customer relationships are also sensitive data: tenant/support-scoped view permissions, retention, and integrity protections must be enforced.
 
-## 26. Theo dõi bất thường và phản ứng sự cố
+## 26. Anomaly Monitoring and Incident Response
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-| Tín hiệu | Rủi ro cần điều tra |
+| Signal | Risk to Investigate |
 |---|---|
-| Một admin impersonate nhiều user/tenant liên tiếp | Dò dữ liệu hoặc hỗ trợ vượt phạm vi |
-| Session không có ticket/consent hợp lệ | Quy trình bị bỏ qua |
-| Nhiều lần thử target là admin/service user | Leo thang đặc quyền |
-| Session hoạt động sát hạn hoặc bị gia hạn liên tục | Duy trì quyền truy cập trái mục đích |
-| Nhiều request bị DENY do role/password/billing | Lạm dụng phiên hỗ trợ |
-| Support staff dùng bulk export nhiều | Rò dữ liệu quy mô lớn |
-| Quyền actor bị thu hồi nhưng phiên còn truy cập | Revocation không hiệu quả |
-| Audit thiếu actorId nhưng có effectiveUserId | Mất accountability |
-| Session bị dùng từ vị trí/thiết bị lạ | Credential theft hoặc chia sẻ phiên |
-| GraphQL/worker xuất hiện request thiếu context | Đường enforcement không đồng nhất |
-| Người dùng báo hoạt động họ không thực hiện | Audit mạo danh hoặc nhầm actor/target |
+| One admin impersonates many users/tenants sequentially | Data harvesting or out-of-scope support |
+| Session lacks valid ticket/consent | Workflow bypassed |
+| Repeated attempts targeting admin/service users | Privilege escalation |
+| Sessions staying active near expiry or repeatedly renewed | Maintaining access beyond purpose |
+| Many DENY requests for roles/passwords/billing | Support session abuse |
+| Support staff triggering frequent bulk exports | Large-scale data exfiltration |
+| Actor permissions revoked yet session continues accessing | Ineffective revocation |
+| Audit lacks actorId while containing effectiveUserId | Loss of accountability |
+| Session used from unusual locations/devices | Credential theft or session sharing |
+| GraphQL/workers showing requests lacking context | Inconsistent enforcement paths |
+| Users reporting activities they did not perform | Audit spoofing or actor/target confusion |
 
-Khi điều tra:
+When investigating:
 
-1. Revoke session và các credential liên quan.
-2. Tạm ngưng support permission nếu cần.
-3. Giữ log/trace có tính toàn vẹn theo quy trình ứng phó.
-4. Đối chiếu actor login, start grant, mọi request và customer consent.
-5. Xác định tài nguyên/field đã được đọc hoặc thay đổi thật.
-6. Thông báo các bên liên quan theo quy trình và quy định áp dụng.
-7. Fix đường bypass, thử lại các negative tests và review policy.
+1. Revoke the session and related credentials.
+2. Suspend support permissions if necessary.
+3. Preserve logs/traces with integrity per incident response procedures.
+4. Reconcile actor login, start grant, all requests, and customer consent.
+5. Identify resources/fields actually read or modified.
+6. Notify relevant parties per process and applicable regulations.
+7. Patch bypass paths, re-run negative tests, and review policies.
 
-Không nên mặc định chặn theo IP là giải pháp duy nhất hoặc trả lời “không có vấn đề” vì chỉ thấy role admin hợp lệ trong log.
+Never assume IP blocking alone is a complete fix or conclude "no issue" just because logs show a valid admin role.
 
-## 27. Những lỗi triển khai thường gặp
+## 27. Common Implementation Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tin `X-Impersonate-User` từ client | Giả target tùy ý | Chỉ chấp nhận support session do server cấp |
-| Ghi đè `request.user` rồi quên actor | Audit sai và SoD bypass | Actor + effective user tách biệt |
-| Chỉ check role admin khi start | Impersonate mọi tenant/user | Action/tenant/target/purpose policy |
-| Dùng union quyền admin + target | Leo thang đặc quyền | Intersection/support policy rõ |
-| Token impersonation dùng như token thường | Downstream coi target là người thật | Audience/mode/actor-aware validation |
-| Tạo refresh token của target | Truy cập dài hạn khó revoke | Short-lived dedicated session |
-| Chỉ hiện banner, không chặn API | UI illusion | PEP enforcement server-side |
-| Cho read-only nhưng trả toàn entity | Excessive data exposure | Response projection/field permissions |
-| Cấm PUT/POST nhưng không check action | GET vẫn gây side effect hoặc data leak | Business-action policy |
-| Không chặn nested impersonation | Mất provenance hoặc tự nâng quyền | Deny nested by default |
-| Bỏ check tenant của resource | Cross-tenant BOLA | Resource tenant guard |
-| Session không bind actorAuthSession | Bearer có thể bị dùng sai actor | Session binding và verifier |
-| Chỉ dựa vào JWT exp khi revoke | Support permission mất nhưng token còn hợp lệ | Server-state check/version |
-| Cache permission chỉ theo target | ALLOW bị áp sai object hoặc tenant | Scope-aware invalidation |
-| Worker bỏ actor context | Confused deputy | Structured context, recheck tại execute |
-| Không audit denied attempts | Khó phát hiện abuse | Quyết định + outcome + actor/target |
-| User thật và support admin cùng một principal ID | Trách nhiệm bị nhầm | Separate authenticated/effective identities |
-| Không quản lý target privilege level | Impersonate global admin | Target eligibility và deny privileged |
-| Debug screenshot tải vào nơi không an toàn | Rò PII | Masking/redaction và lưu trữ đúng cấp |
-| Consent có trong body `true` | Support tự tuyên bố được phép | Verified consent/approval record |
+| Trust `X-Impersonate-User` from client | Arbitrary target spoofing | Accept only server-issued support sessions |
+| Overwrite `request.user` and forget actor | Wrong audit and SoD bypass | Separate actor + effective user |
+| Only check admin role at start | Impersonate any tenant/user | Action/tenant/target/purpose policy |
+| Union admin + target permissions | Privilege escalation | Explicit intersection/support policy |
+| Use impersonation token as normal token | Downstream treats target as real user | Audience/mode/actor-aware validation |
+| Mint target's refresh token | Long-lived hard-to-revoke access | Short-lived dedicated session |
+| Show banner only, don't block API | UI illusion | Server-side PEP enforcement |
+| Grant read-only but return full entity | Excessive data exposure | Response projection/field permissions |
+| Block PUT/POST without checking action | GET still causes side effects or leaks | Business-action policy |
+| Fail to block nested impersonation | Lost provenance or self-escalation | Deny nested by default |
+| Skip resource tenant check | Cross-tenant BOLA | Resource tenant guard |
+| Session not bound to actorAuthSession | Bearer can be misused by wrong actor | Session binding and verifier |
+| Rely solely on JWT exp for revocation | Support permission lost yet token remains valid | Server-state check/version |
+| Cache permissions solely by target | ALLOW misapplied across objects or tenants | Scope-aware invalidation |
+| Worker drops actor context | Confused deputy | Structured context, recheck at execution |
+| Do not audit denied attempts | Hard to detect abuse | Log decision + outcome + actor/target |
+| Real user and support admin share one principal ID | Accountabilities conflated | Separate authenticated/effective identities |
+| Do not restrict target privilege level | Impersonating global admin | Target eligibility and deny privileged accounts |
+| Upload debug screenshots to insecure places | PII leakage | Masking/redaction and proper-tier storage |
+| Consent passed in body as `true` | Support self-declares permission | Verified consent/approval record |
 
-## 28. Ma trận kiểm thử end-to-end
+## 28. End-to-End Test Matrix
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 |---|---|
-| Actor không có support permission gọi start | DENY |
-| Actor có permission nhưng không thuộc tenant target | DENY |
-| Actor đã bị đình chỉ | DENY |
-| Actor thiếu MFA mới khi policy yêu cầu | STEP_UP_REQUIRED, chưa có session |
+| Actor without support permission calls start | DENY |
+| Actor has permission but not for target's tenant | DENY |
+| Actor is suspended | DENY |
+| Actor lacks fresh MFA when policy requires | STEP_UP_REQUIRED, no session created |
 | Target inactive/suspended | DENY |
-| Target là service account | DENY theo policy mẫu |
-| Target là global admin | DENY theo policy mẫu |
-| Ticket không hợp lệ | DENY |
-| Consent/approval bị thu hồi | Không được start/tiếp tục theo policy |
-| Start từ một session đang impersonate | DENY nested |
-| Client gửi spoofed impersonation header | Không đổi actor/target |
-| Session hợp lệ đúng actor/target/tenant | Có thể PERMIT action trong scope |
-| Dùng session từ admin khác | DENY |
-| Dùng session với actorAuthSessionId khác | DENY |
-| Thay target ID trong body/URL | Không thay target của session |
-| Session t1 truy cập resource t2 | DENY |
-| Target u18 không có quyền xem doc43 | DENY |
-| Target được đọc doc42 nhưng support scope cấm | DENY |
-| Support scope cho report.read và target có quyền | PERMIT nếu các điều kiện còn lại đạt |
+| Target is service account | DENY per sample policy |
+| Target is global admin | DENY per sample policy |
+| Invalid ticket | DENY |
+| Consent/approval revoked | Cannot start/continue per policy |
+| Start from within an active impersonation session | DENY nested |
+| Client sends spoofed impersonation header | Does not alter actor/target |
+| Valid session matching actor/target/tenant | May PERMIT actions in scope |
+| Use session from a different admin | DENY |
+| Use session with different actorAuthSessionId | DENY |
+| Change target ID in body/URL | Does not change session's target |
+| Session t1 accesses resource in t2 | DENY |
+| Target u18 lacks permission to view doc43 | DENY |
+| Target can read doc42 but support scope forbids | DENY |
+| Support scope allows report.read and target has permission | PERMIT if remaining conditions pass |
 | Action role.change | DENY |
-| Action password.reset hoặc mfa.disable | DENY |
-| Action billing.update hoặc invoice.approve | DENY theo read-only |
-| API trả profile | Không lộ secret/passwordHash/API keys |
-| GraphQL resolver đọc user khác | Cùng policy, DENY |
-| Worker dùng context bị mất actor | Không thực hiện; audit lỗi |
-| Token sai audience/issuer/signature | DENY |
-| Token hết hạn | DENY |
-| Session đã STOPPED | DENY |
-| Session bị REVOKED | DENY |
-| Permission actor bị thu hồi trong phiên | Không PERMIT ngoài consistency target |
-| Target đổi role khi session còn mở | Re-evaluate theo policy |
-| Resource đổi tenant sau lần check trước | Không truy cập trái tenant |
-| Session cache cũ sau revoke | Không được tiếp tục dùng |
-| Audit request bình thường | Actor=effective user, mode=NORMAL |
+| Action password.reset or mfa.disable | DENY |
+| Action billing.update or invoice.approve | DENY per read-only |
+| API returns profile | Does not leak secrets/passwordHash/API keys |
+| GraphQL resolver reads another user | Same policy, DENY |
+| Worker receives context missing actor | Does not execute; audit error |
+| Token wrong audience/issuer/signature | DENY |
+| Token expired | DENY |
+| Session STOPPED | DENY |
+| Session REVOKED | DENY |
+| Actor permission revoked mid-session | No PERMIT beyond consistency target |
+| Target changes role while session open | Re-evaluate per policy |
+| Resource changes tenant after previous check | No cross-tenant access |
+| Stale session cache after revoke | Cannot continue using |
+| Audit normal request | Actor=effective user, mode=NORMAL |
 | Audit impersonated request | Actor=admin7, effectiveUser=u18 |
-| Audit DENY và DB không thay đổi | Có decision DENY, không side effect |
-| User thật đăng nhập cùng lúc support session | Hai session/provenance độc lập |
-| Hai tab support khác target | Không rò context hay gửi nhầm |
-| Session kết thúc rồi browser retry request | DENY |
+| Audit DENY and DB unchanged | Decision DENY recorded, no side effects |
+| Real user logs in concurrently with support session | Two independent sessions/provenances |
+| Two support tabs with different targets | No context leak or misdirected request |
+| Session ended then browser retries request | DENY |
 
-### Unit test TypeScript minh họa
+### Illustrative TypeScript Unit Tests
 
 ~~~ts
 const now = 1_800_000_000_000;
@@ -1187,108 +1187,106 @@ expect(decideImpersonatedRead(
 ).effect).toBe("DENY");
 ~~~
 
-Test unit chỉ kiểm policy function. **Integration tests** cần chạy qua middleware, token verification, repository, GraphQL, queued jobs, cache, output serializer và audit, rồi xác nhận DB/response không có side effect hoặc lộ field khi DENY.
+Unit tests check only the policy function. **Integration tests** must run through middleware, token verification, repositories, GraphQL, queued jobs, caches, output serializers, and audits, confirming zero DB/response side effects or field leaks upon DENY.
 
-## 29. Bài tập áp dụng: hỗ trợ sự cố trong SaaS đa tenant
+## 29. Applied Exercise: Supporting an Incident in a Multi-Tenant SaaS
 
-Giả sử:
+Suppose:
 
 ~~~text
-Actor: admin7, support.readOnly@tenant t1, MFA mới.
-Target: u18, member thường tại tenant t1, active.
+Actor: admin7, support.readOnly@tenant t1, fresh MFA.
+Target: u18, regular member in tenant t1, active.
 Session: imp-42, actor=admin7, target=u18, tenant=t1,
-         state=ACTIVE, TTL còn 10 phút,
+         state=ACTIVE, 10 minutes remaining TTL,
          actions={report.read, profile.readLimited}.
 Resources:
-  r7: report thuộc t1, u18 có quyền xem.
-  r8: report thuộc t1, u18 không có quyền.
-  r9: report thuộc t2, u18 không có membership ở t2.
+  r7: report in t1, u18 has view permission.
+  r8: report in t1, u18 lacks permission.
+  r9: report in t2, u18 has no membership in t2.
 Other target:
   u30: global admin.
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có nên cho support biết mật khẩu của u18 để tái hiện giao diện?
-2. Vì sao `actor=admin7` phải được giữ khi effectiveSubject là u18?
-3. Với imp-42, `report.read` r7 có thể được PERMIT không?
-4. `report.read` r8 có thể được PERMIT chỉ vì admin7 là support admin không?
-5. `report.read` r9 qua URL t2 được quyết định thế nào?
-6. admin7 có thể đổi `targetId=u30` bên trong session hiện tại không?
-7. Nếu target u30 là global admin, có nên cho mô phỏng mặc định không?
-8. `role.change` trên u18 có được cho dù target u18 tự có role admin ở một nơi khác không?
-9. Nếu admin7 chưa hoàn tất MFA mới, start xử lý thế nào?
-10. Nếu consent bị thu hồi khi session đang ACTIVE thì sao?
-11. Tại sao access token chỉ có `sub=u18` là nguy hiểm?
-12. Vì sao JWT audience impersonation phải rõ ràng?
-13. Có nên cấp refresh token của u18 cho admin7 không?
-14. Nếu user u18 không có quyền đọc field `apiKey`, support có được đọc không?
-15. Nếu actor support bị đình chỉ trước khi worker xử lý queued request thì sao?
-16. Nếu session bị stop nhưng cache vẫn PERMIT, yêu cầu mới xử lý thế nào?
-17. Audit chỉ ghi `userId=u18` có đủ không?
-18. Nếu u18 có quyền approve invoice do u18 không lập, có được dùng support session approve thay họ không?
-19. Khi nào chỉ cần view-as/permission simulation thay impersonation thật?
-20. Nếu support muốn thao tác write để sửa cấu hình cho khách, nên thiết kế ra sao?
-21. Các request DENY có cần audit không?
-22. Có thể dùng IP binding thay mọi kiểm tra token/session không?
-23. Vì sao CSRF vẫn cần xem xét dù cookie có `SameSite`?
-24. Test nào chứng minh tenant isolation không chỉ dựa vào URL?
+1. Should support know u18's password to reproduce the UI?
+2. Why must `actor=admin7` be preserved when effectiveSubject is u18?
+3. Under imp-42, can `report.read` on r7 be PERMITTED?
+4. Can `report.read` on r8 be PERMITTED just because admin7 is a support admin?
+5. How is `report.read` on r9 via URL t2 decided?
+6. Can admin7 change `targetId=u30` inside the current session?
+7. If target u30 is a global admin, should simulation be allowed by default?
+8. Is `role.change` on u18 allowed even if target u18 has an admin role somewhere else?
+9. If admin7 has not completed fresh MFA, how is start handled?
+10. What happens if consent is revoked while the session is ACTIVE?
+11. Why is an access token with only `sub=u18` dangerous?
+12. Why must the impersonation JWT audience be explicit?
+13. Should u18's refresh token be issued to admin7?
+14. If user u18 cannot read the `apiKey` field, can support read it?
+15. What if the support actor is suspended before a worker processes a queued request?
+16. If the session is stopped yet cache still returns PERMIT, how should new requests be handled?
+17. Is auditing only `userId=u18` sufficient?
+18. If u18 has permission to approve an invoice u18 didn't create, can the support session approve it on their behalf?
+19. When is view-as/permission simulation sufficient instead of real impersonation?
+20. If support needs write operations to fix customer configuration, how should it be designed?
+21. Do DENY requests need auditing?
+22. Can IP binding replace all token/session checks?
+23. Why must CSRF still be considered even with `SameSite` cookies?
+24. Which test proves tenant isolation does not rely solely on the URL?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Không**, dùng support session riêng; không lấy credential khách.
-2. Để giữ accountability, SoD, kiểm support permission và audit chính xác.
-3. **Có thể**, khi actor/session/support scope/target/object đều hợp lệ.
-4. **Không**, cần quyền target trên resource.
-5. **DENY**, sai tenant và object scope.
-6. **Không**, target/tenant ràng buộc bất biến với session.
-7. **Không** trong policy mẫu; target đặc quyền cao cần chặn hoặc policy riêng.
-8. **Không**; read-only/support deny list vẫn có hiệu lực.
-9. **STEP_UP_REQUIRED**, không tạo session cho tới khi xác minh lại.
-10. Revoke/suspend session hoặc recheck theo chính sách và SLA.
-11. Service có thể nhầm u18 là người tự xác thực và tự đồng ý thực hiện.
-12. Để downstream biết token chỉ dành cho impersonation-aware API.
-13. **Không**, không tạo quyền dài hạn dưới danh tính target.
-14. **Không**, cần output field-level filtering và support scope.
-15. Worker recheck actor/session/target lúc execute; không dùng PERMIT cũ.
-16. **DENY** bằng server-state check/version; sửa invalidation.
-17. **Không**, thiếu actor thật, session, tenant, purpose và mode.
-18. **Không** theo read-only policy mẫu; approval là action nhạy cảm cần workflow riêng.
-19. Khi chỉ cần xem quyền/tính năng UI mà không cần dữ liệu private thực.
-20. Dùng action support-specific có customer authorization/approval, scope hẹp, audit, transaction.
-21. **Có**, theo mức metadata cần thiết để phát hiện abuse, không ghi secrets.
-22. **Không**, IP dễ thay đổi và không chứng minh quyền.
-23. SameSite không chống mọi CSRF threat; cần kiểm origin/token và kiến trúc request.
-24. Dùng session t1 truy cập object thật thuộc t2 qua cả URL t1/t2, xác nhận DENY và không lộ metadata.
+1. **No**, use a dedicated support session; never obtain customer credentials.
+2. To preserve accountability, SoD, support permission checks, and accurate auditing.
+3. **Yes**, when actor/session/support scope/target/object are all valid.
+4. **No**, target permission on the resource is required.
+5. **DENY**, wrong tenant and object scope.
+6. **No**, target/tenant are immutably bound to the session.
+7. **No** in the sample policy; high-privilege targets must be blocked or have separate policies.
+8. **No**; read-only/support deny lists still apply.
+9. **STEP_UP_REQUIRED**, do not create a session until re-verified.
+10. Revoke/suspend the session or recheck per policy and SLA.
+11. Services might mistake u18 for self-authenticating and self-consenting.
+12. So downstream knows the token is strictly for impersonation-aware APIs.
+13. **No**, do not create long-lived credentials under the target's identity.
+14. **No**, output field-level filtering and support scope are required.
+15. Worker rechecks actor/session/target at execution time; never trusts an old PERMIT.
+16. **DENY** via server-state check/version; fix invalidation.
+17. **No**, missing real actor, session, tenant, purpose, and mode.
+18. **No** under the sample read-only policy; approval is a sensitive action requiring a dedicated workflow.
+19. When you only need to inspect UI permissions/features without accessing real private data.
+20. Use support-specific actions with customer authorization/approval, narrow scope, audits, and transactions.
+21. **Yes**, with appropriate metadata to detect abuse, without logging secrets.
+22. **No**, IPs change easily and do not prove authorization.
+23. SameSite does not prevent all CSRF threats; origin/token checks and proper request design are needed.
+24. Use a t1 session to access a real object in t2 via both t1 and t2 URLs, confirming DENY and zero metadata leakage.
 
-## 30. Checklist triển khai Admin impersonation
+## 30. Admin Impersonation Implementation Checklist
 
-- [ ] Xác định khi nào cần impersonation thật và khi nào view-as đủ.
-- [ ] Actor thật và effective user được lưu riêng suốt request lifecycle.
-- [ ] Không yêu cầu hoặc lưu credential/cookie thật của target.
-- [ ] Permission start/stop/audit/support action được quản lý riêng, deny by default.
-- [ ] Actor cần authentication, MFA, support assignment và ticket/purpose hợp lệ.
-- [ ] Consent/approval được lấy từ nguồn tin cậy khi policy yêu cầu.
-- [ ] Target eligibility kiểm account type, trạng thái, privileged-role và tenant.
-- [ ] Session được server tạo với actor, target, tenant, purpose, scope, TTL và version bất biến.
-- [ ] Impersonation token có audience/mode/actor context rõ và không cấp target refresh token.
-- [ ] PEP/PDP kiểm kép actor support policy và target/object policy ở mọi request.
-- [ ] Quyền hữu hiệu không bằng union quyền admin và target.
-- [ ] Mặc định read-only, action deny list theo nghiệp vụ, không chỉ theo HTTP method.
-- [ ] Password/MFA/API key/role/ownership/billing/approval/export nhạy cảm bị chặn hoặc có workflow riêng.
-- [ ] Tenant isolation và object-level authorization được thực thi ở backend/repository.
-- [ ] Output serializer kiểm field-level read permission và support data policy.
-- [ ] Không cho nested impersonation theo mặc định.
-- [ ] Session bind actor/auth session; chống replay, CSRF, XSS và audience confusion.
-- [ ] Expiry/revoke/stop có hiệu lực theo SLA; không phụ thuộc cleanup job.
-- [ ] Cache/worker recheck actor assignment, target state, session revision và policy version.
-- [ ] Không mất actor context khi qua gateway, GraphQL, gRPC, jobs hoặc logs.
-- [ ] UI luôn hiển thị mode, target/tenant, purpose và nút kết thúc rõ ràng.
-- [ ] Audit start/stop/revoke, request decision và enforcement outcome gồm actor + target.
-- [ ] Monitoring phát hiện nhiều phiên, cross-tenant attempts và action nhạy cảm bất thường.
-- [ ] Test negative BOLA/BFLA, target spoofing, session hijack, cross-tenant, nested, stale cache và data exposure.
-- [ ] Xem xét privacy, retention, customer notification và support policy review.
+- [ ] Determine when real impersonation is needed versus when view-as suffices.
+- [ ] Store real actor and effective user separately throughout the request lifecycle.
+- [ ] Never request or store the target's real credentials/cookies.
+- [ ] Manage start/stop/audit/support action permissions separately, deny by default.
+- [ ] Require actor authentication, MFA, support assignment, and valid ticket/purpose.
+- [ ] Fetch consent/approval from trusted sources when required by policy.
+- [ ] Check target eligibility: account type, status, privileged roles, and tenant.
+- [ ] Create sessions server-side with immutable actor, target, tenant, purpose, scope, TTL, and version.
+- [ ] Impersonation tokens have explicit audience/mode/actor context and never issue target refresh tokens.
+- [ ] PEP/PDP performs dual checks of actor support policy and target/object policy on every request.
+- [ ] Effective permissions never equal the union of admin and target permissions.
+- [ ] Default to read-only; business-action deny lists, not just HTTP method checks.
+- [ ] Sensitive password/MFA/API key/role/ownership/billing/approval/export actions blocked or in separate workflows.
+- [ ] Tenant isolation and object-level authorization enforced in backend/repositories.
+- [ ] Output serializer enforces field-level read permissions and support data policy.
+- [ ] Disallow nested impersonation by default.
+- [ ] Bind session to actor/auth session; defend against replay, CSRF, XSS, and audience confusion.
+- [ ] Expiry/revoke/stop take effect per SLA; never depend on cleanup jobs.
+- [ ] Caches/workers recheck actor assignment, target state, session revision, and policy version.
+- [ ] Never drop actor context across gateways, GraphQL, gRPC, jobs, or logs.
+- [ ] UI always clearly displays mode, target/tenant, purpose, and an exit button.
+- [ ] Audit start/stop/revoke, request decisions, and enforcement outcomes including actor + target.
+- [ ] Monitoring detects high session volume, cross-tenant attempts, and anomalous sensitive actions.
+- [ ] Negative tests for BOLA/BFLA, target spoofing, session hijack, cross-tenant, nested, stale cache, and data exposure.
+- [ ] Review privacy, retention, customer notifications, and support policy regularly.
 
-**Điểm ghi nhớ:** **Admin impersonation không phải đăng nhập bằng tài khoản khách và không cho quản trị viên quyền vô hạn.** Hệ thống phải giữ **actor thật** bên cạnh **target**, ràng buộc phiên với **tenant, mục đích, thời hạn và action**, kiểm quyền **hai lớp ở server cho từng request**, chặn thao tác nhạy cảm, thu hồi kịp thời và ghi audit đầy đủ. Chỉ như vậy việc hỗ trợ người dùng mới không trở thành đường leo thang đặc quyền hoặc lỗ hổng truy cập chéo tenant.
-
-
+**Takeaway:** **Admin impersonation is not logging in with the customer's account, and it does not give administrators unlimited permissions.** The system must preserve the **real actor** alongside the **target**, bind sessions to **tenant, purpose, duration, and actions**, enforce **two-tier server-side authorization on every request**, block sensitive operations, revoke promptly, and audit thoroughly. Only then can user support avoid becoming a privilege escalation vector or cross-tenant vulnerability.

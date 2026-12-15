@@ -1,330 +1,330 @@
-# Rotate sau sử dụng
+# Post-use rotation
 
-## 1. Vì sao kết thúc phiên break-glass chưa phải là kết thúc công việc?
+## 1. Why is ending a break-glass session not the end of the job?
 
-Break-glass là cơ chế truy cập đặc quyền khẩn cấp khi đường truy cập thông thường không đáp ứng được nhu cầu khôi phục hệ thống. Người vận hành có thể mở một phong bì chứa mật khẩu dự phòng, lấy credential từ vault, kích hoạt một tài khoản khẩn cấp hoặc sử dụng phương thức xác thực dự phòng đã được phê duyệt.
+Break-glass is an emergency privileged access mechanism when normal paths fail to meet system recovery needs. Operators may open an envelope holding a backup password, retrieve credentials from a vault, activate an emergency account, or use an approved backup authentication method.
 
-Một khi credential được lấy ra sử dụng, phạm vi những nơi có thể biết hoặc giữ credential đó đã thay đổi. Nó có thể đã xuất hiện trong bộ nhớ của máy quản trị, công cụ kết nối, clipboard, bản ghi phiên hoặc kho lưu trữ tạm. Điều này không khẳng định credential chắc chắn bị lộ, nhưng có nghĩa không nên tiếp tục coi nó là một bí mật chưa từng được sử dụng.
+Once a credential is retrieved for use, the set of places that may know or retain that credential changes. It may have appeared in the admin workstation's memory, connection tools, clipboard, session recordings, or temporary stores. This does not prove the credential was definitely compromised, yet it means it should no longer be treated as a never-used secret.
 
-**Rotate sau sử dụng** là quy trình thay credential hoặc vật liệu xác thực có liên quan, xử lý những quyền truy cập còn tồn tại và cập nhật lại khả năng phục hồi sau một lần dùng break-glass.
+**Post-use rotation** is the process of replacing relevant credentials or authentication materials, handling persistent access, and updating recovery readiness after a break-glass use.
 
-Trong quản lý truy cập đặc quyền, mục tiêu không chỉ là “đổi được mật khẩu”. Kết quả cần đạt gồm:
+In privileged access management, the goal is not simply “password changed.” Required outcomes include:
 
-- Credential cũ không còn được chấp nhận tại các nơi thuộc phạm vi xử lý.
-- Phiên đăng nhập, token hoặc lease được tạo ra từ lần sử dụng đó đã được xử lý theo chính sách.
-- Credential mới được bảo quản đúng nơi, không phát sinh một vòng lộ bí mật mới.
-- Đường truy cập khẩn cấp vẫn hoạt động khi cần.
-- Có bằng chứng đủ để xác nhận ai đã thực hiện, thay đổi gì và còn ngoại lệ nào.
+- The old credential is no longer accepted anywhere within the handling scope.
+- Sign-in sessions, tokens, or leases spawned from that use are handled per policy.
+- New credentials are stored in the right place without creating a new exposure loop.
+- The emergency access path still works when needed.
+- Sufficient evidence exists to confirm who acted, what changed, and any remaining exceptions.
 
-Ví dụ, một quản trị viên dùng tài khoản khẩn cấp để sửa cấu hình mạng của vault. Sau khi kết nối được phục hồi, việc đóng cửa sổ SSH chưa làm mật khẩu cũ hết hiệu lực. Ngay cả khi mật khẩu đã được đổi, một phiên SSH còn mở cũng có thể tiếp tục hoạt động. Hai vấn đề này cần được kiểm tra riêng.
+For example, an administrator uses an emergency account to fix the vault's network configuration. Once connectivity recovers, closing the SSH window does not invalidate the old password. Even after the password changes, an open SSH session may continue running. Both issues require separate verification.
 
-## 2. Phân biệt những đối tượng cần xử lý
+## 2. Distinguishing the objects that need handling
 
-### 2.1. Identity, credential và session là ba lớp khác nhau
+### 2.1. Identity, credential, and session are three distinct layers
 
-Một tài khoản khẩn cấp là một **identity**. Mật khẩu, khóa riêng hoặc thiết bị xác thực là **credential** dùng để chứng minh quyền sử dụng identity đó. Sau khi xác thực thành công, hệ thống có thể tạo **session**, token hoặc một dạng quyền truy cập tạm thời.
+An emergency account is an **identity**. A password, private key, or authenticator device is a **credential** proving the right to use that identity. After successful authentication, the system may create a **session**, token, or temporary access form.
 
-Thay đổi ở một lớp không tự động bảo đảm mọi lớp khác thay đổi theo.
+Changes at one layer do not automatically guarantee every other layer changes along with it.
 
-| Đối tượng | Ví dụ | Việc cần xem xét sau sử dụng |
+| Object | Example | What to examine post-use |
 |---|---|---|
-| Identity | Tài khoản quản trị khẩn cấp | Trạng thái tài khoản, nhóm quyền, cơ chế kích hoạt và chủ sở hữu |
-| Credential | Mật khẩu, SSH key, client secret | Thay thế, vô hiệu hóa hoặc hủy theo loại credential |
-| Phương thức phục hồi | Recovery code, mã mở khóa dự phòng | Đánh dấu mã đã dùng, cấp lại bộ mã khi cần, cập nhật cách bảo quản |
-| Session | SSH, RDP, phiên web quản trị | Kết thúc hoặc vô hiệu hóa qua cơ chế của nền tảng |
-| Token và lease | Access token, refresh token, credential tạm thời | Thu hồi nếu hỗ trợ, chặn sử dụng hoặc theo dõi đến hết hạn |
-| Quyền được cấp thêm | Membership tạm thời, role assignment | Gỡ bỏ theo phạm vi đã phê duyệt |
+| Identity | Emergency admin account | Account status, role groups, activation mechanism, and owner |
+| Credential | Password, SSH key, client secret | Replace, invalidate, or destroy per credential type |
+| Recovery method | Recovery code, backup unlock code | Mark code consumed, reissue set if needed, update custody |
+| Session | SSH, RDP, web admin session | Terminate or invalidate via platform mechanisms |
+| Token and lease | Access token, refresh token, dynamic secret | Revoke if supported, block use, or monitor until expiry |
+| Added privileges | Temporary memberships, role assignments | Remove per approved scope |
 
-Không được suy luận “đổi mật khẩu thành công” đồng nghĩa “mọi token cũ đã chết”. Cách xử lý session và token phụ thuộc nền tảng, loại token và cách dịch vụ đích kiểm tra quyền.
+Never infer “password change succeeded” means “all old tokens are dead.” Session and token handling depend on platform, token type, and how target services verify privileges.
 
-### 2.2. Rotate, revoke và disable không đồng nghĩa
+### 2.2. Rotate, revoke, and disable are not synonymous
 
-- **Rotate**: tạo hoặc đặt credential thay thế và chuyển sang sử dụng credential mới.
-- **Revoke**: làm credential, token, phiên hoặc quyền đã cấp không còn được chấp nhận bằng cơ chế thu hồi phù hợp.
-- **Disable**: ngăn identity hoặc một phương thức truy cập tiếp tục được dùng.
-- **Expire**: để hiệu lực kết thúc theo thời hạn đã được cấu hình.
+- **Rotate**: generate or set a replacement credential and transition to using the new credential.
+- **Revoke**: render an issued credential, token, session, or privilege unaccepted via an appropriate revocation mechanism.
+- **Disable**: prevent an identity or access method from continuing to be used.
+- **Expire**: let validity end according to a configured deadline.
 
-Ví dụ, thêm một SSH public key mới không phải là thu hồi SSH key cũ. Nếu khóa cũ vẫn còn trong danh sách được phép trên một máy chủ, người giữ private key cũ vẫn có thể đăng nhập vào máy đó.
+For instance, adding a new SSH public key does not revoke the old SSH key. If the old key remains authorized on a server, anyone holding the old private key can still sign in to that host.
 
-Tương tự, một credential tạm thời có thể không có thao tác “đổi giá trị”. Công việc sau sử dụng khi đó là ngừng cấp mới, xử lý quyền và phiên liên quan, thu hồi theo khả năng của nền tảng hoặc kiểm soát khoảng thời gian còn lại đến khi hết hạn.
+Similarly, an ephemeral credential might have no “change value” action. Post-use work then involves stopping new issuance, handling active permissions and sessions, revoking per platform support, or controlling the remaining window until expiry.
 
-### 2.3. Phạm vi rotation phải được xác định rõ
+### 2.3. Rotation scope must be clearly defined
 
-Phạm vi không chỉ là tên tài khoản. Cần xác định:
+Scope goes beyond an account name. Determine:
 
-1. Identity nào đã được sử dụng.
-2. Credential hoặc phương thức xác thực nào đã được mở, lấy ra hoặc nhập vào hệ thống.
-3. Những đích nào chấp nhận credential đó.
-4. Phiên, token, quyền tạm thời và tác vụ nền nào có thể còn tồn tại.
-5. Những bản sao phục hồi, tài liệu niêm phong hoặc phiên bản trong vault nào phải cập nhật.
+1. Which identity was used.
+2. Which credentials or authentication methods were opened, retrieved, or entered into systems.
+3. Which targets accept that credential.
+4. Which sessions, tokens, temporary privileges, and background jobs may still exist.
+5. Which recovery copies, sealed documents, or vault versions must update.
 
-Nếu một mật khẩu quản trị bị dùng chung trên nhiều thiết bị, đổi mật khẩu ở một thiết bị chưa hoàn tất phạm vi xử lý. Thiết kế dài hạn nên hướng đến credential riêng theo identity hoặc tài sản và quản lý tập trung, thay vì duy trì một bí mật chung cho cả hạ tầng.
+If an administrative password is shared across multiple devices, changing it on one device leaves handling incomplete. Long-term design should favor per-identity or per-asset credentials managed centrally rather than maintaining one secret across the infrastructure.
 
-## 3. Sự kiện nào kích hoạt rotation?
+## 3. Which events trigger rotation?
 
-Một chính sách khả thi cần nêu rõ sự kiện bắt đầu quy trình, người chịu trách nhiệm và tiêu chí đóng.
+A workable policy must state the workflow trigger, accountable owner, and closure criteria.
 
-| Sự kiện | Hướng xử lý |
+| Event | Handling direction |
 |---|---|
-| Credential tĩnh đã được dùng để đăng nhập | Thực hiện quy trình thay credential và xử lý quyền còn lại |
-| Bí mật đã được mở hoặc xem nhưng đăng nhập thất bại | Xem như bí mật đã được truy xuất; áp dụng chính sách xử lý tương ứng |
-| Credential được cấp nhưng hệ thống chứng minh chưa bao giờ hiển thị hoặc sử dụng | Xác định theo bằng chứng và chính sách, không chỉ dựa vào lời xác nhận |
-| Recovery code đã được sử dụng | Không tiếp tục dựa vào mã đã dùng; kiểm tra việc cấp lại và bảo quản bộ mã |
-| Có dấu hiệu lộ credential hoặc máy quản trị bị xâm nhập | Chuyển sang quy trình ứng phó sự cố, xử lý phạm vi có thể rộng hơn lần sử dụng được ghi nhận |
-| Credential động đã hết hạn | Xác nhận hiệu lực kết thúc, phiên và quyền liên quan được xử lý; không tạo thao tác đổi mật khẩu không cần thiết |
+| Static credential used to sign in | Execute credential replacement and handle remaining access |
+| Secret opened or viewed yet sign-in failed | Treat secret as accessed; apply corresponding handling policy |
+| Credential issued yet system proves never shown or used | Determine by evidence and policy, not self-attestation alone |
+| Recovery code used | Do not keep relying on used code; check set regeneration and custody |
+| Signs of credential compromise or compromised admin host | Switch to incident response; scope may exceed recorded use |
+| Dynamic credential expired | Verify end of validity, handle sessions/privileges; skip unnecessary password resets |
 
-“Không đăng nhập thành công” không có nghĩa “credential chưa bị lộ”. Nếu mật khẩu đã được dán vào một máy trung gian không đáng tin cậy, việc xác thực thất bại không khôi phục lại tính bí mật của nó.
+“No successful sign-in” does not mean “credential was not exposed.” If a password was pasted into an untrusted jump host, authentication failing does not restore confidentiality.
 
-Thời hạn rotation cần xuất phát từ rủi ro, khả năng kỹ thuật và quy trình của tổ chức. Không có một con số phút áp dụng đúng cho mọi hệ thống. Tuy nhiên, việc trì hoãn cần có lý do, chủ sở hữu và thời điểm xem xét lại cụ thể; không để công việc biến thành một nhắc nhở không có hạn kết thúc.
+Rotation deadlines should reflect risk, technical capability, and organizational workflow. No single minute count fits every system. Still, delays require a reason, owner, and specific review checkpoint; never let work turn into an open-ended reminder.
 
-## 4. Điều kiện chuẩn bị trước khi thay credential
+## 4. Preconditions before replacing credentials
 
-### 4.1. Xác nhận quyền thực hiện và người chịu trách nhiệm
+### 4.1. Confirm execution authority and ownership
 
-Một lần dùng break-glass nên gắn với mã sự cố hoặc yêu cầu được phê duyệt. Rotation sau đó tiếp tục thuộc phạm vi kiểm soát của yêu cầu này.
+A break-glass use should tie to an incident ID or approved request. Subsequent rotation stays under that request's control scope.
 
-Các vai trò thường gặp:
+Common roles:
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 |---|---|
-| Người điều phối sự cố | Quyết định thời điểm chuyển từ khôi phục sang thu dọn, theo dõi rủi ro còn lại |
-| Người vận hành PAM | Thực hiện thay credential và cập nhật nơi bảo quản |
-| Chủ hệ thống đích | Xác nhận ảnh hưởng đến dịch vụ, phiên và phụ thuộc |
-| Người kiểm chứng | Đối chiếu kết quả với tiêu chí chấp nhận |
-| Nhóm ứng phó sự cố | Xử lý dấu hiệu xâm nhập, lưu bằng chứng và xác định phạm vi bổ sung |
+| Incident coordinator | Decides when to shift from recovery to cleanup; tracks residual risk |
+| PAM operator | Replaces credentials and updates custody stores |
+| Target system owner | Confirms impact on services, sessions, and dependencies |
+| Verifier | Reconciles outcomes against acceptance criteria |
+| Incident response team | Handles compromise indicators, preserves evidence, expands scope |
 
-Cơ chế hai người kiểm soát có thể được áp dụng theo chính sách. Mục đích là giảm khả năng một người tự mở, sử dụng, thay và xác nhận toàn bộ vòng đời mà không có kiểm tra độc lập.
+Dual control can be applied per policy. The goal is reducing the chance one person opens, uses, replaces, and verifies the whole lifecycle without independent checks.
 
-### 4.2. Chuẩn bị đường phục hồi đã được kiểm chứng
+### 4.2. Prepare a verified recovery path
 
-Thay credential trong lúc đang xử lý sự cố có thể làm mất đường truy cập cuối cùng. Trước khi vô hiệu hóa credential đang dùng, cần biết sẽ khôi phục thế nào nếu thao tác thất bại.
+Changing credentials mid-incident can break the last remaining access path. Before invalidating the active credential, know how to recover if the update fails.
 
-Đường phục hồi có thể là một tài khoản khẩn cấp khác, console ngoài băng hoặc phương thức phục hồi do nền tảng hỗ trợ. Nó cần:
+Recovery paths may be another emergency account, out-of-band console, or platform-supported recovery method. They must:
 
-- Phù hợp với quyền hạn được phê duyệt.
-- Không phụ thuộc hoàn toàn vào thành phần vừa gặp lỗi.
-- Có người và công cụ đủ khả năng sử dụng trong tình huống hiện tại.
-- Được kiểm tra theo cách không tạo thêm rủi ro không kiểm soát.
+- Match approved authority.
+- Not depend entirely on the just-failed component.
+- Have people and tools able to operate them in current conditions.
+- Be testable without introducing uncontrolled risk.
 
-Không được “bảo đảm an toàn” bằng cách cố tình để credential cũ hoạt động vô thời hạn. Nếu cần giữ tạm một đường truy cập trong quá trình chuyển đổi, phải quản lý nó như một ngoại lệ có phạm vi và thời hạn rõ ràng.
+Never “ensure safety” by deliberately leaving old credentials valid indefinitely. If an access path must temporarily persist during transition, manage it as a scoped, time-bound exception.
 
-Khi nghi ngờ đang có kẻ tấn công sử dụng credential, yêu cầu chặn truy cập có thể cần được ưu tiên hơn một phép thử thuận tiện. Người điều phối phải cân nhắc nguy cơ tiếp tục bị chiếm quyền và nguy cơ mất khả năng khôi phục, thay vì áp dụng máy móc một thứ tự duy nhất.
+When an attacker is suspected of actively using a credential, blocking access may need priority over convenient pre-checks. Coordinators must weigh continued hijacking risk against recovery lockout risk rather than mechanically applying one fixed order.
 
-### 4.3. Kiểm tra môi trường quản trị và phụ thuộc
+### 4.3. Check the administrative environment and dependencies
 
-Không tạo credential mới trên một máy quản trị vẫn bị nghi ngờ xâm nhập. Nếu private key mới được sinh hoặc mật khẩu mới được nhập trên máy đó, rotation có thể chỉ thay một bí mật đã lộ bằng một bí mật khác cũng bị lộ.
+Do not generate new credentials on an admin workstation suspected of compromise. Generating a new private key or typing a new password on that machine may merely trade one exposed secret for another exposed secret.
 
-Trước khi thực hiện, cần xác định:
+Before proceeding, determine:
 
-- Có máy hoặc kênh quản trị đáng tin cậy để thao tác hay chưa.
-- Vault và kết nối đến hệ thống đích có hoạt động ổn định không.
-- Tài khoản dùng cho rotation có đủ quyền và có phụ thuộc vào credential sắp thay không.
-- Có tác vụ tự động, dịch vụ hoặc thiết bị nào đang dùng credential này không.
-- Có worker khác đang thực hiện rotation cùng identity không.
-- Những log cần giữ đã được bảo vệ, và thao tác thu hồi có ảnh hưởng tới việc thu thập bằng chứng không.
+- Whether a trusted admin machine or channel is available.
+- Whether the vault and target connections are stable.
+- Whether the rotation account has sufficient rights and depends on the credential being replaced.
+- Whether automated jobs, services, or devices use this credential.
+- Whether another worker is rotating the same identity concurrently.
+- Whether needed logs are protected and whether revocation affects evidence capture.
 
-Nếu một dịch vụ nền đang chạy bằng tài khoản khẩn cấp, đó là một phụ thuộc cần được xử lý cẩn thận. Không đổi mật khẩu rồi giả định dịch vụ sẽ tự cập nhật. Sau sự cố, nên tách danh tính dịch vụ khỏi tài khoản break-glass để tránh lặp lại tình huống.
+If a background service runs under an emergency account, handle that dependency carefully. Never change the password assuming the service auto-updates. Post-incident, separate service identities from break-glass accounts to prevent recurrence.
 
-## 5. Quy trình rotation sau sử dụng
+## 5. Post-use rotation workflow
 
-Một quy trình có thể được biểu diễn bằng các trạng thái sau:
+A workflow can be expressed through these states:
 
 ```mermaid
 flowchart TD
-    A["Ghi nhận lần sử dụng và phạm vi"] --> B["Chỉ định người xử lý, khóa điều phối"]
-    B --> C["Đánh giá xâm nhập và đường phục hồi"]
-    C --> D["Chọn thứ tự containment và chuyển đổi"]
-    D --> E["Thay hoặc thu hồi credential"]
-    E --> F["Xử lý phiên, token và quyền tạm thời"]
-    F --> G["Kiểm chứng tại các đích trong phạm vi"]
-    G --> H["Cập nhật vault và gói phục hồi"]
-    H --> I{"Đạt tiêu chí đóng?"}
-    I -->|Có| J["Đóng với bằng chứng"]
-    I -->|Chưa| K["Theo dõi ngoại lệ hoặc xử lý lỗi"]
+    A["Record usage and scope"] --> B["Assign handler and coordination lock"]
+    B --> C["Assess compromise and recovery path"]
+    C --> D["Choose containment and transition order"]
+    D --> E["Replace or revoke credential"]
+    E --> F["Handle sessions, tokens, and temporary privileges"]
+    F --> G["Verify across in-scope targets"]
+    G --> H["Update vault and recovery packages"]
+    H --> I{"Closure criteria met?"}
+    I -->|Yes| J["Close with evidence"]
+    I -->|No| K["Track exceptions or resolve errors"]
     K --> C
 ```
 
-Sơ đồ thể hiện những công việc phải được bao quát, không áp đặt rằng luôn phải đổi credential trước khi thu hồi phiên. Khi có truy cập trái phép đang diễn ra, thu hồi hoặc cô lập có thể phải thực hiện ngay từ bước containment.
+The diagram shows required work; it does not mandate always rotating credentials before revoking sessions. During active unauthorized access, revocation or isolation may be needed right at the containment step.
 
-### Bước 1: Ghi nhận lần sử dụng
+### Step 1: Record the usage
 
-Gắn yêu cầu rotation với lần dùng break-glass cụ thể. Tối thiểu ghi nhận:
+Tie the rotation request to the specific break-glass use. Record at minimum:
 
-- Mã sự cố và mã lần sử dụng.
-- Identity và tài sản đích.
-- Người đã truy xuất và sử dụng.
-- Thời điểm truy xuất, bắt đầu phiên và kết thúc thao tác.
-- Loại credential, phiên bản tham chiếu trong vault và phạm vi quyền.
-- Có dấu hiệu lộ bí mật hoặc xâm nhập hay không.
+- Incident ID and usage ID.
+- Identity and target assets.
+- Who retrieved and used it.
+- Retrieval, session start, and operation end timestamps.
+- Credential type, vault version reference, and privilege scope.
+- Whether exposure or compromise indicators exist.
 
-Không ghi mật khẩu, private key, recovery code hoặc token vào ticket. Dùng mã tham chiếu bí mật, mã phiên bản và mã sự kiện để đối chiếu.
+Do not place passwords, private keys, recovery codes, or tokens into tickets. Use secret reference IDs, version IDs, and event IDs for reconciliation.
 
-### Bước 2: Ngừng phát sinh sử dụng mới trong phạm vi đang xử lý
+### Step 2: Halt new uses within handling scope
 
-Khi phù hợp với sự cố, ngăn checkout mới hoặc việc tiếp tục dùng đường break-glass vừa sử dụng. Cần tránh hai nhóm cùng thay credential hoặc một người lại lấy phiên bản cũ ngay giữa quá trình chuyển đổi.
+When suited to the incident, block new checkouts or continued use of the just-used break-glass path. Prevent two teams from rotating simultaneously or someone fetching an old version mid-transition.
 
-Cơ chế điều phối có thể là khóa theo identity, trạng thái maintenance trong hệ thống PAM hoặc một thay đổi được kiểm soát. Không tự vô hiệu hóa mọi tài khoản khẩn cấp trong cùng một lúc nếu điều đó làm mất toàn bộ khả năng phục hồi.
+Coordination locks may use per-identity locks, PAM maintenance states, or controlled changes. Never disable all emergency accounts at once if that removes total recovery capability.
 
-Nếu khóa có thời hạn, worker mất khóa không được tiếp tục ghi thay đổi như thể vẫn sở hữu công việc. Hệ thống tự động nên có cơ chế phát hiện quyền sở hữu đã hết hiệu lực để giảm nguy cơ hai lượt chạy ghi đè kết quả của nhau.
+If locks have leases, a worker losing its lease must not keep writing changes as if still owning the job. Automation should detect stale ownership to minimize concurrent runs overwriting each other.
 
-### Bước 3: Lập kế hoạch thay theo loại credential
+### Step 3: Plan replacement by credential type
 
-Xác định rõ thao tác thực tế:
+Specify the actual operations:
 
-- Đặt mật khẩu mới tại hệ thống đích.
-- Tạo cặp SSH key mới và loại public key cũ khỏi các đích.
-- Cấp client secret mới, chuyển các bên sử dụng và thu hồi secret cũ.
-- Thay certificate cùng private key khi private key có nguy cơ bị lộ.
-- Cấp lại phương thức phục hồi hoặc cập nhật gói niêm phong.
-- Thu hồi lease hoặc ngừng quyền của credential động theo cơ chế được hỗ trợ.
+- Set a new password at the target system.
+- Generate a new SSH keypair and remove the old public key from targets.
+- Issue a new client secret, migrate consumers, and revoke the old secret.
+- Replace certificate and private key when the private key risks exposure.
+- Reissue recovery methods or update sealed packages.
+- Revoke leases or terminate dynamic credential privileges per supported mechanism.
 
-Với hệ thống cho phép hai credential cùng hiệu lực, cần quyết định có dùng giai đoạn chuyển tiếp hay không. Giai đoạn này có thể giúp giảm gián đoạn khi cần cập nhật phụ thuộc, nhưng cũng kéo dài thời gian credential cũ còn dùng được. Chỉ dùng trong phạm vi được chấp nhận và phải có điểm kết thúc.
+For systems allowing two concurrent credentials, decide whether to use an overlap transition window. This cuts disruption when updating dependencies, yet extends how long the old credential remains valid. Use only within accepted scope and enforce an endpoint.
 
-Với hệ thống chỉ có một mật khẩu hợp lệ, không được giả định có thể cập nhật vault và hệ thống đích trong một giao dịch nguyên tử. Cần thiết kế trước cách nhận diện và phục hồi trạng thái cập nhật dở dang.
+For systems allowing only one valid password, never assume vault and target updates happen in one atomic transaction. Design detection and recovery for partial updates upfront.
 
-### Bước 4: Sinh và áp dụng credential mới
+### Step 4: Generate and apply the new credential
 
-Credential mới phải được tạo bằng cơ chế phù hợp và bảo vệ trong toàn bộ quá trình chuyển giao.
+New credentials must be generated via proper mechanisms and protected throughout transfer.
 
-Một số nguyên tắc thực hành:
+Practical rules:
 
-- Dùng chức năng tạo credential của vault hoặc công cụ được phê duyệt.
-- Không tái sử dụng mật khẩu cũ, mật khẩu của tài khoản khác hoặc quy tắc sửa vài ký tự.
-- Không đưa bí mật vào tham số dòng lệnh có thể bị ghi lại, biến môi trường được thu thập rộng rãi hoặc log chẩn đoán.
-- Hạn chế việc con người xem trực tiếp credential khi có thể chuyển giao qua kênh bảo vệ.
-- Tránh ghi bí mật vào bản ghi màn hình, transcript hoặc nội dung lệnh.
-- Áp dụng tại đúng hệ thống đích và đúng identity đã được xác định.
+- Use vault generation or approved tools.
+- Never reuse old passwords, other accounts' passwords, or tweak-a-few-characters rules.
+- Keep secrets out of recordable CLI arguments, widely collected env vars, or diagnostic logs.
+- Minimize human viewing of credentials when delivery over protected channels is possible.
+- Avoid capturing secrets in screen recordings, transcripts, or command text.
+- Apply to the exact target system and identified identity.
 
-Thứ tự cập nhật nơi lưu và đích xác thực tùy khả năng nền tảng. Có thể lưu một phiên bản mới ở trạng thái chờ, đặt credential ở đích, kiểm chứng rồi chuyển phiên bản đó thành phiên bản đang dùng. Nếu đích đã đổi nhưng vault chưa cập nhật, cần đưa công việc vào trạng thái cần đối soát, không giả vờ mọi thứ đã hoàn tất.
+The order of updating storage vs. auth targets depends on platform capability. A pending version can be staged, set on the target, verified, and promoted to active. If the target updated while the vault did not, put the job in reconciliation-needed state rather than pretending everything completed.
 
-### Bước 5: Xử lý các quyền truy cập còn tồn tại
+### Step 5: Handle residual access
 
-Kiểm tra riêng từng loại:
+Check each category separately:
 
-1. Phiên SSH, RDP, web hoặc console còn mở.
-2. Refresh token có thể cấp thêm access token.
-3. Access token còn hiệu lực.
-4. Lease hoặc credential tạm thời đã cấp.
-5. Role assignment, membership hoặc quyền nâng cao tạm thời.
-6. Tác vụ nền được khởi tạo bằng phiên đặc quyền.
+1. Open SSH, RDP, web, or console sessions.
+2. Refresh tokens capable of minting more access tokens.
+3. Still-valid access tokens.
+4. Issued leases or temporary credentials.
+5. Role assignments, memberships, or temporary elevations.
+6. Background jobs started from the privileged session.
 
-Việc đổi mật khẩu có thể không chấm dứt những quyền này. Nếu nền tảng hỗ trợ “revoke sessions”, cần kiểm chứng phạm vi của thao tác: thu hồi mọi phiên hay chỉ một nhóm phiên, có độ trễ hay không, có tác dụng với token đang lưu ở dịch vụ đích hay không.
+Changing a password might not terminate these accesses. If the platform offers “revoke sessions,” verify its actual scope: all sessions or a subset, any propagation delay, and whether it affects tokens cached at target services.
 
-Với token tự chứa mà dịch vụ chấp nhận đến hết hạn, thao tác thu hồi tại hệ thống danh tính có thể chưa đủ. Có thể cần cơ chế chặn ở dịch vụ đích, thay đổi chính sách quyền, cô lập đường truy cập hoặc giám sát khoảng thời gian còn lại, tùy thiết kế và yêu cầu sự cố.
+For self-contained tokens accepted by services until expiry, revoking at the identity system may be insufficient. Target-side blocking, policy edits, route isolation, or monitoring through the remaining validity window may be needed depending on design and incident demands.
 
-Không kết thúc một tiến trình hệ thống chỉ vì nó xuất hiện trong phiên khẩn cấp mà chưa hiểu tác động. Cần xác định tiến trình nào là công việc khôi phục hợp lệ, tiến trình nào không còn cần thiết và ai chịu trách nhiệm tiếp nhận.
+Never kill a system process just because it appeared during an emergency session without understanding its impact. Identify valid recovery jobs, unneeded processes, and takeover owners.
 
-### Bước 6: Kiểm chứng credential mới và việc loại bỏ credential cũ
+### Step 6: Verify the new credential and removal of the old one
 
-Có hai câu hỏi riêng biệt:
+There are two separate questions:
 
-- **Positive verification**: credential mới có dùng được đúng như thiết kế không?
-- **Negative verification**: credential cũ đã bị loại khỏi các đích hoặc không còn được chấp nhận chưa?
+- **Positive verification**: does the new credential work as designed?
+- **Negative verification**: is the old credential removed from targets or no longer accepted?
 
-Kiểm chứng dương không chứng minh kiểm chứng âm. Việc đăng nhập bằng mật khẩu mới thành công không loại trừ một SSH key cũ vẫn còn được phép.
+Positive verification does not prove negative verification. Signing in with a new password does not rule out an old SSH key remaining authorized.
 
-Ưu tiên kiểm tra cấu hình có thẩm quyền, trạng thái API và log xác thực để xác nhận loại bỏ credential cũ. Chỉ thử xác thực bằng credential cũ khi cần, được phép và có kiểm soát. Không thử lặp lại đến mức gây khóa tài khoản, phát tán bí mật hoặc kích hoạt sự cố mới.
+Prefer checking authoritative configurations, API states, and auth logs to confirm old credential removal. Only test authenticating with the old credential when necessary, authorized, and controlled. Do not retry repeatedly enough to lock accounts, scatter secrets, or trigger new incidents.
 
-Phải kiểm chứng đúng phạm vi: các node, thiết bị, identity provider hoặc vùng cấu hình thực sự chấp nhận credential. Khi có đồng bộ hoặc cache, cần xác định trạng thái hoàn tất theo cơ chế của hệ thống, không lấy kết quả của một máy làm đại diện cho toàn bộ hạ tầng.
+Verify across the exact scope: nodes, devices, identity providers, or config zones actually accepting the credential. Where replication or caching exists, determine completion per system mechanics rather than treating one host as representative of the whole infrastructure.
 
-### Bước 7: Cập nhật vault và gói phục hồi
+### Step 7: Update the vault and recovery packages
 
-Sau khi đối soát đích và nơi lưu:
+After reconciling targets and stores:
 
-- Chỉ định đúng phiên bản credential đang hoạt động trong vault.
-- Chặn việc checkout phiên bản cũ theo chính sách.
-- Gỡ bản sao tạm thời khỏi nơi vận hành có thể kiểm soát.
-- Cập nhật phong bì hoặc kho phục hồi ngoài băng nếu chúng chứa vật liệu đã thay.
-- Ghi nhận người bảo quản, vị trí, mã niêm phong và thời điểm cập nhật.
-- Kiểm tra đường truy cập khẩn cấp bằng phương thức được phê duyệt.
+- Designate the exact active credential version in the vault.
+- Block checking out old versions per policy.
+- Remove temporary copies from controllable operational spots.
+- Update out-of-band envelopes or recovery stores if they hold replaced material.
+- Record custodian, location, seal ID, and update timestamp.
+- Test the emergency access path using an approved method.
 
-Giữ lịch sử phiên bản trong vault để phục vụ quản trị không có nghĩa cho phép sử dụng credential cũ. Quyền truy xuất lịch sử và thời hạn lưu cần được kiểm soát.
+Keeping version history in a vault for governance does not mean permitting old credentials to be used. Control history read permissions and retention.
 
-Không nên xóa chứng cứ liên quan đến sự cố chỉ để tuyên bố “đã xóa mọi bản sao”. Phân biệt bản sao bí mật không cần thiết với bằng chứng phải bảo quản; bằng chứng có chứa bí mật phải được hạn chế truy cập và xử lý theo quy trình phù hợp.
+Never delete incident evidence just to claim “all copies erased.” Distinguish unneeded secret copies from evidence requiring preservation; evidence holding secrets must have restricted access and proper handling.
 
-### Bước 8: Đóng hoặc bàn giao ngoại lệ
+### Step 8: Close or hand off exceptions
 
-Chỉ đóng khi đạt tiêu chí đã thống nhất. Nếu còn một thiết bị chưa cập nhật hoặc một token chưa thể thu hồi, ghi nhận đó là công việc chưa hoàn tất hoặc ngoại lệ được chấp thuận, cùng biện pháp giảm rủi ro.
+Close only when agreed criteria are met. If one device remains un-updated or a token cannot be revoked, log it as incomplete work or an approved exception with risk mitigations.
 
-Một thông báo “rotation completed” từ công cụ chỉ chứng minh công cụ đã hoàn thành phần thao tác mà nó được lập trình. Người vận hành vẫn cần xác định kết quả đó bao phủ credential, phiên và đích nào.
+A tool reporting “rotation completed” only proves the tool finished its programmed steps. Operators still need to determine which credentials, sessions, and targets that covered.
 
-## 6. Khác biệt theo loại credential
+## 6. Differences by credential type
 
-### 6.1. Mật khẩu quản trị
+### 6.1. Administrative passwords
 
-Đổi mật khẩu ở nguồn xác thực có thẩm quyền, sau đó kiểm tra tác động của bản sao, cache và các tài khoản cục bộ liên quan.
+Change passwords at the authoritative auth source, then check effects of replicas, caches, and related local accounts.
 
-Nếu có cả tài khoản miền và tài khoản cục bộ cùng tên, không được coi chúng là một identity duy nhất. Mật khẩu được thay ở một nơi có thể không ảnh hưởng đến nơi còn lại.
+If identically named domain and local accounts exist, never treat them as one single identity. Changing the password in one place may leave the other untouched.
 
-Những phiên đã xác thực có thể tồn tại sau khi đổi mật khẩu. Cần sử dụng cơ chế quản lý phiên hoặc thu hồi phù hợp, thay vì chỉ đóng ứng dụng ở máy của người dùng.
+Authenticated sessions can survive password changes. Use proper session management or revocation mechanisms instead of just closing client apps on a user's machine.
 
-### 6.2. SSH key
+### 6.2. SSH keys
 
-Một quy trình thay SSH key cần bao gồm cả sinh khóa mới và loại khóa cũ:
+An SSH key replacement flow must cover both generating the new key and removing the old one:
 
-1. Tạo cặp khóa mới trong môi trường đáng tin cậy.
-2. Phân phối public key mới tới đúng các đích.
-3. Kiểm tra đăng nhập mới theo quyền được phê duyệt.
-4. Loại public key cũ khỏi các nguồn cấp quyền liên quan.
-5. Xử lý phiên SSH và kết nối ghép kênh còn tồn tại nếu thuộc phạm vi thu hồi.
-6. Kiểm chứng không còn đích bỏ sót.
+1. Generate the new keypair in a trusted environment.
+2. Distribute the new public key to the exact targets.
+3. Verify new sign-in per approved privileges.
+4. Remove the old public key from relevant authorization sources.
+5. Handle remaining SSH sessions and multiplexed connections if within revocation scope.
+6. Verify no target was missed.
 
-Không sao chép private key cũ sang một tệp có tên mới rồi gọi đó là rotation. Nếu dùng SSH certificate, cần phân biệt certificate ngắn hạn với private key nền và cơ chế thu hồi mà máy chủ thực sự thực thi.
+Never copy an old private key to a newly named file and call it rotation. With SSH certificates, distinguish short-lived certificates from the underlying private key and the revocation checks hosts actually enforce.
 
-### 6.3. API key, client secret và credential dịch vụ
+### 6.3. API keys, client secrets, and service credentials
 
-Một số hệ thống cho phép nhiều secret hoạt động đồng thời. Khi đó, việc tạo secret mới chỉ là bước đầu.
+Some systems allow multiple simultaneously active secrets. Creating a new secret is then only the first step.
 
-Cần xác định những bên sử dụng, triển khai tham chiếu mới, quan sát hoạt động và vô hiệu hóa secret cũ. Nếu credential được dùng trong đường break-glass, phải giới hạn phạm vi phân phối; tránh biến một tài khoản khẩn cấp thành tài khoản dùng thường xuyên cho nhiều dịch vụ.
+Identify consumers, roll out the new reference, monitor traffic, and disable the old secret. If a credential is used on a break-glass path, restrict distribution scope; avoid turning an emergency account into a daily multi-service account.
 
-Với access token đã được cấp từ một client secret, việc thay client secret không nhất thiết thu hồi những token đó. Cần xem xét riêng quyền và thời hạn hiệu lực của token.
+For access tokens issued from a client secret, rotating the client secret does not necessarily revoke those tokens. Examine token privileges and lifespans separately.
 
-### 6.4. Certificate và private key
+### 6.4. Certificates and private keys
 
-Nếu mục tiêu là xử lý nguy cơ private key đã lộ, chỉ cấp lại certificate trên cùng private key chưa loại bỏ nguy cơ đó. Cần một cặp khóa mới cùng kế hoạch thay trust hoặc mapping cần thiết.
+If addressing potential private key exposure, reissuing a certificate over the same private key fails to remove the risk. A fresh keypair plus plans for updating trust or mappings are required.
 
-Việc thu hồi certificate cũng phụ thuộc cơ chế kiểm tra của bên chấp nhận. CRL hoặc OCSP không bảo đảm mọi client ngừng chấp nhận ngay lập tức; có thể có cache, độ trễ hoặc client không thực hiện kiểm tra theo cách mong muốn.
+Certificate revocation also depends on relying-party checks. CRL or OCSP does not ensure every client stops accepting immediately; caches, latency, or clients skipping checks can occur.
 
-Bằng chứng hoàn tất cần phản ánh cách hệ thống thực sự kiểm tra credential, không chỉ phản ánh trạng thái tại nơi cấp certificate.
+Completion evidence must reflect how systems actually check credentials, not merely CA issuance status.
 
-### 6.5. Recovery code và yếu tố xác thực dự phòng
+### 6.5. Recovery codes and backup authentication factors
 
-Recovery code có thể là mã dùng một lần hoặc thuộc một bộ mã, tùy nền tảng. Sau sử dụng:
+Recovery codes may be single-use or part of a batch, depending on platform. After use:
 
-- Xác nhận mã đã dùng không còn hợp lệ theo cơ chế của nền tảng.
-- Xác định có cần tái tạo toàn bộ bộ mã hay không.
-- Cập nhật gói phục hồi và thu hồi bản sao cũ thuộc phạm vi quản lý.
-- Kiểm tra người bảo quản và cách truy xuất trong lần khẩn cấp tiếp theo.
+- Confirm the consumed code is invalidated per platform mechanics.
+- Determine if regenerating the entire batch is required.
+- Update recovery packages and retire managed old copies.
+- Verify custodians and retrieval for the next emergency.
 
-Nếu nghi ngờ thiết bị xác thực dự phòng hoặc hạt giống xác thực đã bị lộ, cần xử lý phương thức xác thực đó, không chỉ đổi mật khẩu. Việc gỡ và đăng ký lại yếu tố xác thực phải có đường phục hồi phù hợp để tránh khóa tài khoản khẩn cấp.
+If backup authentication hardware or authenticator seeds are suspected exposed, handle that auth factor rather than only changing passwords. Unenrolling and re-enrolling factors requires an appropriate recovery path to avoid locking out the emergency account.
 
-### 6.6. Credential động và quyền JIT
+### 6.6. Dynamic credentials and JIT privileges
 
-Credential động ngắn hạn giúp giảm nhu cầu duy trì bí mật tĩnh lâu dài, nhưng không loại bỏ công việc sau sử dụng.
+Short-lived dynamic credentials reduce the need to maintain static long-lived secrets, yet they do not eliminate post-use work.
 
-Cần xác nhận lease, thời hạn và quyền được cấp đã kết thúc. Một phiên hoặc tài nguyên được tạo trong khoảng thời gian đặc quyền còn hiệu lực có thể tồn tại lâu hơn chính credential. Kiểm tra những thay đổi đó theo phạm vi của lần sử dụng.
+Verify leases, expirations, and granted privileges ended. Sessions or resources created while privileges were active can outlive the credential itself. Check those changes within usage scope.
 
-Không kéo dài TTL chỉ để trì hoãn việc thu dọn. Khi công việc khẩn cấp tiếp tục, cần một quyết định gia hạn rõ ràng và được ghi nhận.
+Never extend TTLs just to delay cleanup. When emergency work continues, require an explicit, logged extension decision.
 
-## 7. Tự động hóa mà không bỏ qua kiểm chứng
+## 7. Automating without skipping verification
 
-Một hệ thống PAM có thể kích hoạt rotation khi kết thúc checkout hoặc phiên. Tự động hóa hữu ích khi nó có trạng thái rõ ràng, xử lý lỗi và bằng chứng thực tế.
+A PAM system can trigger rotation upon checkout or session end. Automation helps when it maintains explicit state, error handling, and real evidence.
 
-### 7.1. Những thuộc tính cần có
+### 7.1. Required properties
 
-- Mỗi lần rotation có mã thao tác và tham chiếu tới lần dùng break-glass.
-- Có điều phối theo identity để tránh hai lượt chạy xung đột.
-- Các bước có thể tiếp tục sau lỗi mà không sinh thêm credential không kiểm soát.
-- Không ghi secret vào log, exception hoặc thông báo.
-- Không thử lại thao tác thay credential một cách mù quáng khi chưa biết lần trước thành công hay chưa.
-- Tách trạng thái “đã áp dụng ở đích” khỏi “đã đối soát với vault”.
-- Có cảnh báo và chủ sở hữu khi quá hạn hoặc cần thao tác thủ công.
+- Each rotation carries an operation ID and links to the break-glass use.
+- Per-identity coordination prevents conflicting parallel runs.
+- Steps can resume after failure without spawning uncontrolled extra credentials.
+- Secrets never appear in logs, exceptions, or notifications.
+- Never blindly retry credential replacement when prior success is unknown.
+- Separate “applied at target” from “reconciled with vault.”
+- Alert and assign owners when overdue or needing manual intervention.
 
-“Idempotent” ở đây không có nghĩa luôn sinh một mật khẩu mới mỗi lần chạy lại. Nó có nghĩa cùng một yêu cầu được xử lý nhất quán, biết bước nào đã hoàn tất và tránh làm mất dấu phiên bản đang hợp lệ.
+“Idempotent” here does not mean generating a brand-new password on every retry. It means the same request processes consistently, tracking finished steps without losing track of the active valid version.
 
-### 7.2. Mã giả cho một lượt xử lý
+### 7.2. Pseudocode for a single processing run
 
-Đoạn dưới đây minh họa điều phối, không phải lệnh thực thi hay API của một sản phẩm cụ thể. Các hàm cần được ánh xạ sang khả năng thật của nền tảng.
+The snippet below illustrates orchestration, not executable commands or a specific product's API. Functions must map to real platform capabilities.
 
 ```text
 function close_break_glass_use(use_id):
@@ -369,111 +369,111 @@ function close_break_glass_use(use_id):
         release_identity_ownership(ownership)
 ```
 
-Bí mật trong mã giả được đại diện bằng một tham chiếu bảo vệ. Không được biến mã tham chiếu đó thành một lý do để in giá trị thật ra log khi xử lý lỗi.
+Secrets in pseudocode are represented by protected references. Never turn reference IDs into an excuse to print actual values to logs during error handling.
 
-### 7.3. Xử lý sự kiện trùng và thông báo thất lạc
+### 7.3. Handling duplicate events and lost messages
 
-Một sự kiện kết thúc phiên có thể được gửi nhiều lần hoặc bị mất. Vì vậy, chỉ dựa vào một callback là chưa đủ.
+A session-end event may be sent multiple times or dropped. Relying on a single callback is therefore insufficient.
 
-Có thể kết hợp:
+Combine:
 
-- Mã lần sử dụng để nhận biết sự kiện trùng.
-- Hàng đợi có xác nhận và thử lại theo chính sách.
-- Tác vụ đối soát tìm những lần dùng chưa đóng.
-- Cảnh báo nếu credential được checkout quá thời gian cho phép.
-- Kiểm tra chênh lệch giữa trạng thái PAM và hệ thống đích.
+- Usage IDs to deduplicate events.
+- Queues with acknowledgments and policy-based retries.
+- Reconciliation jobs spotting unclosed uses.
+- Alerts when credentials stay checked out past allowed durations.
+- Drift checks between PAM state and target systems.
 
-Nếu ứng dụng không nhận được phản hồi sau lệnh đổi mật khẩu, trạng thái hợp lý là “chưa xác định kết quả”. Không suy ra rằng đích chưa đổi và lập tức phát sinh một secret khác.
+If an application receives no reply after a password-change call, the logical state is “outcome unknown.” Never infer the target stayed unchanged and immediately generate another secret.
 
-## 8. Kịch bản thực tế: khôi phục vault sau lỗi mạng
+## 8. Real-world scenario: recovering the vault after a network outage
 
-### 8.1. Tình huống
+### 8.1. Situation
 
-Một lỗi định tuyến khiến nhóm vận hành không truy cập được vault. Một quản trị viên được phê duyệt sử dụng tài khoản cục bộ khẩn cấp trên máy quản trị mạng để sửa cấu hình.
+A routing error cuts operations off from the vault. An approved administrator uses a local emergency account on a network management host to fix configuration.
 
-Mật khẩu được lấy từ gói phục hồi ngoài băng. Trong quá trình sửa, một phiên quản trị được mở trên console và một phiên SSH được tạo tới thiết bị liên quan.
+The password came from an out-of-band recovery package. During fixes, a console admin session opened and an SSH session connected to the relevant device.
 
-Sau khi định tuyến hoạt động lại, nhóm cần hoàn tất vòng đời của lần dùng break-glass.
+Once routing works again, the team must finish the break-glass lifecycle.
 
-### 8.2. Xác định phạm vi
+### 8.2. Defining scope
 
-Đội vận hành ghi nhận:
+Operations records:
 
-- Tài khoản khẩn cấp cục bộ đã được dùng trên một máy quản trị mạng.
-- Gói phục hồi đã được mở.
-- Có một phiên console và một phiên SSH liên quan.
-- Không phát hiện dấu hiệu xâm nhập tại thời điểm đánh giá.
-- Một đường console ngoài băng độc lập có thể được sử dụng nếu việc thay mật khẩu gặp lỗi.
-- Credential không được phép dùng cho dịch vụ nền.
+- Local emergency account used on one network management host.
+- Recovery package opened.
+- One console session and one SSH session involved.
+- No compromise indicators found at assessment time.
+- An independent out-of-band console path is usable if password update fails.
+- Credential not permitted for background services.
 
-Nếu điều tra cho thấy mật khẩu còn được sao chép sang thiết bị khác, phạm vi phải được mở rộng trước khi kết luận hoàn tất.
+If investigation shows the password was also copied to another device, expand scope before concluding completion.
 
-### 8.3. Trình tự xử lý minh họa
+### 8.3. Illustrative handling sequence
 
-| Mốc | Hành động | Điều kiện cần quan sát |
+| Milestone | Action | Condition to observe |
 |---|---|---|
-| Kết thúc sửa mạng | Đối chiếu tài sản và phiên đã mở | Không bỏ sót đích hoặc phiên liên quan |
-| Chuẩn bị rotation | Chỉ định người thực hiện, xác nhận console phục hồi | Có thể xử lý nếu cập nhật thất bại |
-| Chuyển credential | Tạo bí mật mới và cập nhật đích qua kênh quản trị tin cậy | Đích xác nhận thao tác và có tham chiếu phiên bản |
-| Thu dọn quyền | Kết thúc các phiên không còn cần thiết | Không chỉ đóng cửa sổ ở máy người dùng |
-| Kiểm chứng | Thử đường truy cập mới và xác minh credential cũ bị loại | Bao phủ đúng nguồn xác thực và đích |
-| Cập nhật phục hồi | Thay gói niêm phong, đối chiếu vault | Mã gói, người giữ và phiên bản khớp nhau |
-| Đóng yêu cầu | Đính kèm bằng chứng đã che bí mật | Các tiêu chí đóng đều có kết quả |
+| Network fix ends | Reconcile assets and opened sessions | Miss no related target or session |
+| Rotation prep | Assign operator, confirm recovery console | Able to recover if update fails |
+| Credential swap | Generate new secret and update target via trusted admin channel | Target confirms action with version reference |
+| Access cleanup | End unneeded sessions | Do not merely close client windows |
+| Verification | Test new access path and verify old credential removed | Covers exact auth sources and targets |
+| Recovery update | Replace sealed package, reconcile vault | Package ID, custodian, and version match |
+| Close request | Attach secret-redacted evidence | All closure criteria show results |
 
-Các mốc không quy định số phút cố định. Đội vận hành phải gắn thời hạn theo mức rủi ro của sự cố và khả năng kỹ thuật thực tế.
+Milestones do not mandate fixed minute counts. Operations must attach deadlines based on incident risk and real technical capability.
 
-### 8.4. Dấu hiệu chưa thể đóng
+### 8.4. Indicators that closure cannot occur yet
 
-Không thể kết luận hoàn tất nếu:
+Completion cannot be declared if:
 
-- Mật khẩu mới hoạt động nhưng chưa xác nhận trạng thái của bản sao cũ.
-- Phiên SSH cũ vẫn đang chạy mà chưa có quyết định xử lý.
-- Vault đang cung cấp credential khác với credential được đích chấp nhận.
-- Gói phục hồi niêm phong vẫn chứa thông tin cũ.
-- Nhóm không thể giải thích vì sao còn một lượt sử dụng identity sau thời điểm đáng lẽ đã thu hồi.
+- The new password works yet old-copy status is unconfirmed.
+- Old SSH sessions still run without a handling decision.
+- The vault serves a different credential than what the target accepts.
+- The sealed recovery package still holds old info.
+- The team cannot explain an identity authentication occurring after expected revocation time.
 
-Nếu phát hiện hoạt động không được phép, rotation trở thành một phần của ứng phó sự cố. Cần tìm các quyền, tài khoản, khóa hoặc cơ chế duy trì truy cập mà kẻ tấn công có thể đã tạo; đổi credential ban đầu không tự loại bỏ chúng.
+If unauthorized activity is found, rotation becomes part of incident response. Hunt for privileges, accounts, keys, or persistence mechanisms an attacker may have created; rotating the initial credential alone will not remove them.
 
-## 9. Lỗi thường gặp và cách phục hồi
+## 9. Common errors and recovery
 
-| Lỗi | Nguy cơ | Cách xử lý |
+| Error | Risk | Handling |
 |---|---|---|
-| Đích đã đổi, vault chưa cập nhật | Không biết credential nào đang hợp lệ | Giữ trạng thái cần đối soát; dùng tham chiếu được bảo vệ hoặc đường phục hồi để xác định và đồng bộ |
-| Vault đã kích hoạt phiên bản mới, đích chưa đổi | Checkout trả về credential không dùng được | Không đóng yêu cầu; đối soát lại trạng thái đích và phiên bản đang cung cấp |
-| Một số đích cập nhật, một số thất bại | Credential cũ còn hiệu lực ở nơi bị bỏ sót | Ghi kết quả theo từng đích, cô lập khi cần và tiếp tục xử lý có chủ sở hữu |
-| Mất phản hồi sau lệnh thay | Không biết lệnh đã thành công chưa | Kiểm tra trạng thái trước khi thử lại; không phát sinh secret liên tiếp |
-| Credential mới bị ghi vào log | Bí mật thay thế cũng có thể đã lộ | Hạn chế truy cập bằng chứng, xử lý lộ bí mật và thay lại qua môi trường tin cậy |
-| Còn token không thể thu hồi trực tiếp | Quyền có thể tồn tại đến hết hạn | Dùng biện pháp nền tảng hỗ trợ, theo dõi khoảng hiệu lực còn lại và giữ việc xử lý ở trạng thái mở |
-| Hai người cùng rotate | Phiên bản đích và vault lệch nhau | Dừng ghi xung đột, xác định chủ sở hữu và đối soát kết quả thật |
-| Đường khẩn cấp mới không hoạt động | Không thể phục hồi trong sự cố sau | Xử lý trước khi đóng; không coi việc lưu thành công trong vault là đủ |
+| Target changed, vault un-updated | Unknown which credential is valid | Hold in reconciliation-needed state; use protected refs or recovery path to identify and sync |
+| Vault activated new version, target un-updated | Checkouts return unusable credentials | Keep request open; reconcile target state and served version |
+| Some targets updated, others failed | Old credential remains valid on missed hosts | Log per-target outcomes, isolate if needed, continue owned handling |
+| Lost response after change command | Unknown whether command succeeded | Check state before retrying; do not spawn consecutive secrets |
+| New credential written to logs | Replacement secret may also be exposed | Restrict evidence access, run secret-exposure workflow, rotate again cleanly |
+| Unrevocable tokens remain | Privileges can persist until expiry | Apply platform-supported controls, watch remaining window, keep open |
+| Two people rotate concurrently | Target and vault versions diverge | Halt conflicting writes, assign owner, reconcile real outcome |
+| New emergency path does not work | Cannot recover in next incident | Fix before closing; storing in vault alone is insufficient |
 
-### Không phục hồi bằng cách đưa bí mật nghi lộ trở lại hoạt động
+### Do not recover by reinstating a suspected exposed secret
 
-Khi rotation làm gián đoạn truy cập, phản ứng dễ gặp là đặt lại mật khẩu cũ. Nếu mật khẩu đó đã được xem là có nguy cơ lộ, thao tác này đưa rủi ro trở lại.
+When rotation breaks access, a common reflex is resetting back to the old password. If that password was treated as potentially exposed, resetting it reintroduces risk.
 
-Phương án phù hợp hơn là dùng đường phục hồi đã chuẩn bị để đặt một credential mới khác và đối soát lại vault. Nếu buộc phải có ngoại lệ đặc biệt, nó cần một quyết định ứng phó sự cố rõ ràng; không che giấu ngoại lệ dưới nhãn “rollback thành công”.
+A better approach uses the prepared recovery path to set a different new credential and reconcile the vault. If an extreme exception is forced, it requires an explicit incident response decision—never hide exceptions under a “rollback succeeded” label.
 
-Bản sao lưu cấu hình cũng cần được chú ý. Khôi phục một snapshot hoặc cấu hình cũ có thể đưa credential, public key hoặc trạng thái tài khoản cũ trở lại. Sau phục hồi, phải đối soát các kiểm soát truy cập với trạng thái hiện hành.
+Configuration backups also merit care. Restoring an old snapshot or config can resurrect old credentials, public keys, or account states. Post-restore, reconcile access controls against current state.
 
-## 10. Bằng chứng và tiêu chí hoàn tất
+## 10. Evidence and completion criteria
 
-### 10.1. Bằng chứng cần giữ
+### 10.1. Evidence to retain
 
-Một hồ sơ đủ dùng thường có:
+An adequate record typically includes:
 
-- Mã sự cố, mã lần dùng và mã lượt rotation.
-- Identity, phạm vi đích và loại credential.
-- Người thực hiện, người kiểm chứng và thời điểm có múi giờ rõ ràng.
-- Tham chiếu phiên bản trước và sau trong hệ thống bảo quản.
-- Kết quả áp dụng tại từng đích.
-- Kết quả xử lý phiên, token, lease và quyền tạm thời.
-- Kết quả kiểm chứng đường truy cập mới và việc loại bỏ đường cũ.
-- Tham chiếu tới gói phục hồi cập nhật.
-- Ngoại lệ, chủ sở hữu, thời hạn và biện pháp giảm rủi ro.
+- Incident ID, usage ID, and rotation operation ID.
+- Identity, target scope, and credential type.
+- Operator, verifier, and timestamps with clear timezones.
+- Before/after version references in the custody store.
+- Application results per target.
+- Handling results for sessions, tokens, leases, and temporary privileges.
+- Verification results for new access and old path removal.
+- Reference to the updated recovery package.
+- Exceptions, owners, deadlines, and risk mitigations.
 
-Không lưu hash của một mật khẩu yếu vào ticket để thay cho việc lưu mật khẩu. Một giá trị băm công khai vẫn có thể hỗ trợ đoán mật khẩu ngoại tuyến. Bằng chứng phù hợp là mã sự kiện và tham chiếu do hệ thống bảo quản cung cấp, không phải dữ liệu giúp khôi phục bí mật.
+Do not put the hash of a weak password into a ticket as a substitute for storing the password. Exposed hashes still aid offline password guessing. Proper evidence uses event IDs and custody-system references, not data aiding secret recovery.
 
-Một ví dụ hồ sơ đã loại bỏ bí mật:
+Example of a secret-scrubbed record:
 
 ```yaml
 incident_id: INC-DEMO-042
@@ -494,65 +494,65 @@ remaining_exceptions: []
 closure_state: closed
 ```
 
-Ví dụ chỉ minh họa cấu trúc. Trong hệ thống thật, mỗi kết quả “verified” cần liên kết được với bằng chứng và người hoặc thành phần đã kiểm chứng.
+This example only illustrates structure. In real systems, each “verified” outcome must link to evidence and the verifying human or component.
 
-### 10.2. Danh sách điều kiện đóng
+### 10.2. Closure checklist
 
-- [ ] Phạm vi identity, credential và tài sản đích được xác định.
-- [ ] Credential đã được thay hoặc xử lý phù hợp với loại của nó.
-- [ ] Nguồn cấp credential và đích xác thực đã được đối soát.
-- [ ] Credential cũ đã bị loại trong phạm vi cần xử lý.
-- [ ] Phiên, token, lease và quyền tạm thời đã có kết quả xử lý.
-- [ ] Không còn bản sao vận hành chưa được quản lý trong phạm vi có thể kiểm soát.
-- [ ] Gói phục hồi và đường khẩn cấp được cập nhật, kiểm chứng.
-- [ ] Bằng chứng không chứa bí mật được lưu sai nơi.
-- [ ] Ngoại lệ được xử lý hoặc chấp thuận theo chính sách với chủ sở hữu và thời hạn.
-- [ ] Người có trách nhiệm xác nhận việc đóng.
+- [ ] Identity, credential, and target asset scope defined.
+- [ ] Credential replaced or handled appropriately for its type.
+- [ ] Credential store and auth targets reconciled.
+- [ ] Old credential removed across handling scope.
+- [ ] Sessions, tokens, leases, and temporary privileges resolved.
+- [ ] No unmanaged operational copies remain within controllable scope.
+- [ ] Recovery packages and emergency paths updated and verified.
+- [ ] Evidence contains no misplaced secrets.
+- [ ] Exceptions resolved or policy-accepted with owners and deadlines.
+- [ ] Accountable person confirmed closure.
 
-Một ngoại lệ được chấp thuận không nên bị xóa khỏi số liệu. Cần phân biệt “đóng theo chính sách với ngoại lệ” và “đã hoàn tất toàn bộ kiểm chứng” để người xem hiểu rủi ro còn lại.
+Approved exceptions must not be scrubbed from metrics. Distinguish “closed per policy with exceptions” from “all verifications complete” so readers grasp residual risk.
 
-## 11. Theo dõi hiệu quả vận hành
+## 11. Tracking operational effectiveness
 
-Chỉ đếm số lần đổi mật khẩu thành công dễ tạo cảm giác an toàn sai. Nên theo dõi các chỉ số phản ánh vòng đời:
+Counting successful password resets easily creates false confidence. Track lifecycle metrics instead:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Thời gian từ kết thúc sử dụng đến loại bỏ credential cũ | Khoảng rủi ro sau sử dụng |
-| Tỷ lệ lần sử dụng đã được đối soát đầy đủ | Khả năng bao phủ quy trình |
-| Số lượt rotation cần đối soát thủ công | Mức độ bất định giữa PAM và đích |
-| Số phiên hoặc token còn hiệu lực sau thời điểm dự kiến | Chất lượng xử lý truy cập còn tồn tại |
-| Số gói phục hồi chưa cập nhật | Nguy cơ không thể dùng break-glass lần tới |
-| Số ngoại lệ quá hạn | Khả năng theo dõi công việc chưa hoàn tất |
-| Số lượt xác thực đáng ngờ sau thời điểm thu hồi | Tín hiệu có thể bỏ sót credential hoặc cơ chế duy trì truy cập |
+| Time from usage end to old credential removal | Post-use exposure window |
+| Percentage of uses fully reconciled | Process coverage |
+| Rotations needing manual reconciliation | Drift/uncertainty between PAM and targets |
+| Sessions or tokens valid past expected cutoff | Quality of residual access handling |
+| Un-updated recovery packages | Risk of failing break-glass next time |
+| Overdue exceptions | Tracking of incomplete work |
+| Suspicious authentications post-revocation | Potential missed credentials or persistence mechanisms |
 
-Cần định nghĩa điểm bắt đầu và kết thúc của từng chỉ số. “Thời gian rotation” có thể chỉ đo thời gian gọi API đổi mật khẩu, trong khi khoảng rủi ro thực tế kéo dài đến lúc credential cũ và quyền liên quan không còn dùng được.
+Define start and end points for each metric. “Rotation time” might measure only the password-reset API call, while real risk persists until old credentials and related privileges stop working.
 
-Log xác thực sau rotation cần được diễn giải theo loại sự kiện. Một lần đăng nhập thành công bằng identity không tự chứng minh credential cũ vẫn hoạt động nếu hệ thống không ghi rõ phương thức hoặc phiên bản credential. Phải đối chiếu nguồn sự kiện, session và thay đổi cấu hình trước khi kết luận.
+Post-rotation auth logs must be interpreted by event type. A successful sign-in under the identity does not prove the old credential still works unless logs specify credential method or version. Reconcile event sources, sessions, and config changes before concluding.
 
-## 12. Thực hành tư duy
+## 12. Thought exercise
 
-Xét một tài khoản khẩn cấp có mật khẩu tĩnh. Quản trị viên đã dùng nó để mở một phiên quản trị web và tạo một access token phục vụ sửa cấu hình. Mật khẩu được đổi thành công, vault đã cập nhật, nhưng token còn hiệu lực hai giờ và gói phục hồi ngoài băng chưa thay.
+Consider an emergency account with a static password. An administrator used it to open a web admin session and create an access token for config fixes. The password rotated cleanly and the vault updated, yet the token stays valid for two hours and the out-of-band recovery package has not changed.
 
-Hãy xác định:
+Determine:
 
-1. Phần nào của quy trình đã hoàn tất?
-2. Vì sao chưa thể coi toàn bộ lần dùng đã được xử lý?
-3. Những bằng chứng nào cần lấy trước khi chọn biện pháp với token?
-4. Nếu thu hồi token có thể làm dừng một tác vụ khôi phục đang chạy, ai cần quyết định và ghi nhận điều gì?
-5. Làm thế nào cập nhật gói phục hồi mà không để bí mật mới lan ra ngoài kênh bảo vệ?
+1. Which parts of the workflow are complete?
+2. Why can the overall usage not yet be considered handled?
+3. What evidence must be gathered before picking an action for the token?
+4. If revoking the token stops an active recovery job, who decides and what gets recorded?
+5. How should the recovery package be updated without leaking the new secret outside protected channels?
 
-Hướng phân tích:
+Analysis guide:
 
-- Credential mật khẩu và nơi lưu đã được cập nhật, nhưng vẫn cần chứng minh mật khẩu cũ không còn được chấp nhận trong phạm vi.
-- Token và phiên web là các đối tượng riêng; đổi mật khẩu chưa chứng minh chúng đã hết hiệu lực.
-- Cần biết loại token, phạm vi quyền, khả năng thu hồi và cách dịch vụ đích thực thi thời hạn hoặc chính sách.
-- Người điều phối cùng chủ hệ thống cần cân nhắc tác động và rủi ro, đặt giới hạn thời gian nếu phải giữ lại một phần quyền.
-- Gói phục hồi phải được cập nhật qua quy trình bảo quản được phê duyệt và có kiểm chứng, không gửi bí mật mới vào ticket.
+- The password credential and store updated, yet proof that the old password is rejected across scope is still needed.
+- The token and web session are separate objects; password rotation does not prove they expired.
+- Know the token type, privilege scope, revocability, and how target services enforce expiry or policy.
+- Coordinator and system owner must weigh impact vs. risk, setting time limits if part of the access must stay briefly.
+- Recovery packages must update via approved custody procedures with verification, without sending new secrets into tickets.
 
-## 13. Những điểm cần nhớ
+## 13. Key takeaways
 
-Rotate sau sử dụng là khâu khôi phục trạng thái kiểm soát của đường break-glass. Nó bao gồm thay credential khi cần, thu hồi hoặc xử lý quyền còn tồn tại, đối soát nơi lưu với hệ thống đích và bảo đảm khả năng truy cập khẩn cấp cho lần sau.
+Post-use rotation is the stage that restores the control state of the break-glass path. It covers replacing credentials when needed, revoking or handling remaining access, reconciling stores with targets, and ensuring emergency access works next time.
 
-Ba câu hỏi thực tế quyết định chất lượng của quy trình là: **credential cũ còn dùng được ở đâu, những quyền nào còn tồn tại từ lần sử dụng đó, và đường phục hồi mới đã được kiểm chứng chưa?**
+Three practical questions determine process quality: **where does the old credential still work, what privileges remain from that use, and has the new recovery path been verified?**
 
-Chỉ khi các câu hỏi này có câu trả lời cùng bằng chứng phù hợp, nhóm vận hành mới có cơ sở đóng công việc sau sử dụng.
+Only when these questions have answers backed by proper evidence do operations have grounds to close post-use tasks.

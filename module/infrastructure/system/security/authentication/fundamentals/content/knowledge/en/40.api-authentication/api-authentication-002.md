@@ -1,14 +1,14 @@
 # Header credential
 
-> **Chương:** Authentication trong API  
+> **Chapter:** API Authentication  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Truyền credential trong HTTP request header đúng chuẩn, bảo vệ bí mật trên đường truyền và tại proxy, phân biệt token với API key, đồng thời tránh giả mạo header và lỗi diễn giải giữa các thành phần.
+> **Focus:** Transmitting credentials in HTTP request headers per standards, protecting secrets in transit and at proxies, distinguishing tokens from API keys, and preventing header spoofing and interpretation mismatches across components.
 
-## 1. Header credential là gì?
+## 1. What is a header credential?
 
-**Header credential** là thông tin xác thực được client gửi trong header của HTTP request để server hoặc gateway kiểm tra quyền truy cập. Credential có thể là access token trong header Authorization, API key trong một header được quy định, thông tin Basic authentication hoặc chữ ký request theo một giao thức đã thống nhất.
+A **header credential** is authentication material sent by a client in an HTTP request header so a server or gateway can verify access. The credential may be an access token in the `Authorization` header, an API key in a designated header, Basic authentication credentials, or a request signature following an agreed protocol.
 
-Ví dụ, một ứng dụng gọi API đơn hàng bằng access token:
+For example, an application calls an orders API with an access token:
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -17,107 +17,107 @@ Authorization: Bearer <ACCESS_TOKEN>
 Accept: application/json
 ~~~
 
-Server đọc Authorization, xác minh token theo issuer, chữ ký hoặc introspection, audience, thời hạn và quyền. Nếu token hợp lệ, server tiếp tục kiểm tra principal có quyền xem các đơn hàng cụ thể hay không.
+The server reads `Authorization`, verifies the token by issuer, signature or introspection, audience, lifetime, and permissions. If the token is valid, the server proceeds to check whether the principal is allowed to view those specific orders.
 
-Header chỉ là vị trí truyền dữ liệu trong HTTP. Việc đặt một chuỗi vào header không làm nó trở thành credential đáng tin cậy. Server phải biết scheme nào được hỗ trợ, ai phát hành credential, credential đại diện cho chủ thể nào và request được phép làm gì.
+A header is merely a transport location in HTTP. Putting a string into a header does not make it a trustworthy credential. The server must know which schemes are supported, who issued the credential, which principal it represents, and what the request is authorized to do.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vai trò của HTTP Authorization và các loại credential thường gặp.
-- Phân biệt Bearer token, API key, Basic authentication, request signature và mTLS.
-- Chọn header phù hợp theo giao thức và threat model.
-- Xác minh token và quyền thay vì chỉ kiểm tra header có tồn tại.
-- Bảo vệ credential khỏi log, proxy, browser, cache và lỗi cấu hình.
-- Nhận diện header spoofing, duplicate header, parser disagreement và request smuggling.
-- Thiết kế rotation, thu hồi, kiểm thử và quan sát an toàn cho API authentication.
+- Explain the role of HTTP `Authorization` and common credential types.
+- Distinguish Bearer tokens, API keys, Basic authentication, request signatures, and mTLS.
+- Choose appropriate headers according to protocol and threat model.
+- Verify tokens and permissions rather than merely checking whether a header exists.
+- Protect credentials from logs, proxies, browsers, caches, and misconfiguration.
+- Recognize header spoofing, duplicate headers, parser disagreement, and request smuggling.
+- Design rotation, revocation, testing, and safe observability for API authentication.
 
-## 2. Header không đồng nghĩa với authentication
+## 2. A header does not equal authentication
 
-HTTP request có nhiều header mô tả nội dung, ngữ cảnh và cách xử lý. Một số header mang dữ liệu nhạy cảm, nhưng không phải header nào cũng xác thực người gửi.
+An HTTP request carries many headers describing content, context, and processing instructions. Some headers carry sensitive data, but not every header authenticates the sender.
 
-| Header | Mục đích | Có phải credential không? |
+| Header | Purpose | Is it a credential? |
 |---|---|---|
-| Authorization | Mang credential theo authentication scheme | Có, tùy scheme và cách server xác minh |
-| Proxy-Authorization | Xác thực với proxy | Có, dành cho proxy hop |
-| Cookie | Gửi cookie, có thể chứa session identifier | Có thể mang bearer session credential |
-| X-API-Key hoặc header API key được tài liệu hóa | Mang API key theo hợp đồng API | Có, nếu server xác minh key |
-| Content-Type | Mô tả định dạng body | Không |
-| Accept | Mô tả định dạng response client chấp nhận | Không |
-| User-Agent | Mô tả client tự khai | Không |
-| Origin | Nêu origin của request trong một số ngữ cảnh | Không phải bằng chứng danh tính |
-| Forwarded / X-Forwarded-For | Thông tin proxy về đường đi hoặc địa chỉ client | Không tự xác thực client |
-| X-Authenticated-User | Identity context nội bộ do proxy tạo | Chỉ đáng tin nếu có ranh giới và xác thực nguồn rõ ràng |
+| Authorization | Carries credentials under an authentication scheme | Yes, depending on scheme and server verification |
+| Proxy-Authorization | Authenticates to a proxy | Yes, for the proxy hop |
+| Cookie | Sends cookies, which may contain a session identifier | Can carry a bearer session credential |
+| X-API-Key or documented API key header | Carries an API key per API contract | Yes, if verified by the server |
+| Content-Type | Describes the body format | No |
+| Accept | Describes response formats the client accepts | No |
+| User-Agent | Client-supplied client description | No |
+| Origin | States the request origin in certain contexts | Not proof of identity |
+| Forwarded / X-Forwarded-For | Proxy metadata about routing or client IP | Does not authenticate the client |
+| X-Authenticated-User | Internal identity context created by a proxy | Trustworthy only with clear boundaries and source authentication |
 
-Server không được suy ra danh tính từ User-Agent, Origin, Referer hoặc X-Forwarded-For. Các giá trị này có thể bị client tự đặt hoặc bị thay đổi trên đường đi.
+Servers must never infer identity from `User-Agent`, `Origin`, `Referer`, or `X-Forwarded-For`. These values can be set by the client or modified in transit.
 
-### Authentication và authorization là hai bước
+### Authentication and authorization are two steps
 
-Authentication trả lời: credential có hợp lệ và đại diện cho principal nào?
+Authentication answers: is the credential valid and which principal does it represent?
 
-Authorization trả lời: principal đó có được phép thực hiện action trên resource cụ thể không?
+Authorization answers: is that principal permitted to perform the action on the specific resource?
 
-Một API key hợp lệ có thể nhận diện ứng dụng tích hợp nhưng không tự chứng minh người dùng cuối là ai. Một access token hợp lệ có thể xác định subject và scope, nhưng API vẫn phải kiểm tra quyền truy cập bản ghi hoặc tenant cụ thể.
+A valid API key may identify an integrating application without proving who the end user is. A valid access token may identify a subject and scopes, yet the API must still verify access to the specific record or tenant.
 
-## 3. Authorization header và authentication scheme
+## 3. The Authorization header and authentication schemes
 
-HTTP dùng header Authorization để mang credential theo scheme. Cú pháp tổng quát:
+HTTP uses the `Authorization` header to carry credentials under a scheme. General syntax:
 
 ~~~http
 Authorization: <scheme> <credentials>
 ~~~
 
-Scheme xác định cách diễn giải credentials. Server chỉ nên chấp nhận các scheme đã cấu hình và xử lý theo đúng chuẩn tương ứng.
+The scheme specifies how the credentials are interpreted. Servers should accept only configured schemes and process them according to the corresponding specification.
 
 ### Bearer
 
-Bearer token cho phép bên đang sở hữu token sử dụng nó. Với OAuth 2.0, cách gửi phổ biến là:
+A bearer token allows whoever possesses the token to use it. In OAuth 2.0, the common format is:
 
 ~~~http
 Authorization: Bearer <ACCESS_TOKEN>
 ~~~
 
-Ưu điểm:
+Strengths:
 
-- Được hỗ trợ rộng trong hệ sinh thái HTTP/OAuth.
-- Có thể giới hạn theo issuer, audience, scope và thời hạn.
-- Phù hợp với API access token và token ngắn hạn.
+- Widely supported across the HTTP/OAuth ecosystem.
+- Can be scoped by issuer, audience, scope, and lifetime.
+- Well suited for API access tokens and short-lived tokens.
 
-Rủi ro:
+Risks:
 
-- Ai lấy được bearer token có thể dùng token trong phạm vi và thời hạn của nó.
-- Token có thể bị lộ qua log, trace, crash dump, browser extension hoặc proxy.
-- Nếu token có audience/scope rộng, một lần lộ có thể ảnh hưởng nhiều API.
+- Anyone who obtains a bearer token can use it within its scope and lifetime.
+- Tokens can leak via logs, traces, crash dumps, browser extensions, or proxies.
+- If a token has a broad audience/scope, a single leak can impact many APIs.
 
-Biện pháp:
+Mitigations:
 
-- Chỉ truyền qua HTTPS.
-- Không đưa token vào URL, query string hoặc tên file.
-- Dùng audience và scope tối thiểu.
-- Đặt lifetime phù hợp và có cơ chế thu hồi/introspection khi cần.
-- Không ghi giá trị token vào log hoặc telemetry.
-- Với rủi ro replay cao, cân nhắc sender-constrained token như mTLS-bound access token hoặc DPoP theo profile hỗ trợ.
+- Transmit only over HTTPS.
+- Never place tokens in URLs, query strings, or filenames.
+- Use minimal audience and scope.
+- Set appropriate lifetimes and support revocation/introspection when needed.
+- Never log raw token values or emit them in telemetry.
+- Where replay risk is high, consider sender-constrained tokens such as mTLS-bound access tokens or DPoP under supported profiles.
 
 ### Basic
 
-Basic authentication gửi username và password được mã hóa Base64:
+Basic authentication sends Base64-encoded username and password:
 
 ~~~http
 Authorization: Basic <BASE64_USER_COLON_PASSWORD>
 ~~~
 
-Base64 chỉ là encoding, không phải encryption. Bất kỳ ai đọc được request đều có thể khôi phục username và password. Basic chỉ được dùng qua TLS và trong trường hợp có lý do tương thích rõ ràng; không dùng nó để gửi mật khẩu qua HTTP thuần.
+Base64 is encoding, not encryption. Anyone able to read the request can recover the username and password. Basic must be used only over TLS and only when clear compatibility reasons require it; never send passwords over plain HTTP.
 
-Với API hiện đại, thường nên ưu tiên cơ chế token hoặc phương thức xác thực mạnh phù hợp thay vì gửi password ở mọi request.
+For modern APIs, token mechanisms or stronger authentication methods should generally be preferred over sending passwords on every request.
 
-### Custom authentication scheme
+### Custom authentication schemes
 
-Một API có thể định nghĩa scheme riêng, nhưng phải có tài liệu chính xác về định dạng, cách xác minh, lỗi, lifetime, rotation và tương thích proxy. Không tự tạo scheme sơ sài nếu OAuth, HTTP authentication hoặc một chuẩn chữ ký request đã đáp ứng nhu cầu.
+An API may define a custom scheme, but it must precisely document the format, verification rules, error handling, lifetime, rotation, and proxy compatibility. Do not invent an ad-hoc scheme if OAuth, standard HTTP authentication, or an established request-signing standard already meets the need.
 
-## 4. API key trong header
+## 4. API keys in headers
 
-API key là credential thường dùng để nhận diện ứng dụng, tích hợp hoặc consumer của một API. API key có thể được gửi trong header riêng theo hợp đồng của API:
+An API key is a credential commonly used to identify an application, integration, or API consumer. An API key may be passed in a dedicated header per the API contract:
 
 ~~~http
 GET /v1/reports HTTP/1.1
@@ -126,41 +126,41 @@ X-API-Key: <API_KEY>
 Accept: application/json
 ~~~
 
-Tên header có thể khác nhau giữa các API. Điều quan trọng là client và server phải thống nhất một vị trí duy nhất, không cho phép nhiều nguồn credential gây mơ hồ.
+Header names vary across APIs. What matters is that client and server agree on a single canonical location rather than allowing multiple credential sources that create ambiguity.
 
-### API key thường chứng minh điều gì?
+### What does an API key usually prove?
 
-API key thường chứng minh request có một secret được cấp cho ứng dụng hoặc integration. Nó không mặc nhiên xác thực một con người. Nếu nhiều người cùng dùng một key, server chỉ có thể quy request cho key hoặc integration đó, không thể khẳng định chính xác người đã bấm nút.
+An API key usually proves the request holds a secret issued to an application or integration. It does not inherently authenticate a human user. If multiple people share one key, the server can only attribute requests to that key or integration, not determine which specific person triggered an action.
 
-### API key và access token
+### API key vs. access token
 
-| Đặc điểm | API key | OAuth access token |
+| Characteristic | API key | OAuth access token |
 |---|---|---|
-| Chủ thể thường đại diện | Ứng dụng/integration | User, client hoặc workload theo grant |
-| Quyền | Thường gắn với key/config phía server | Có thể biểu diễn scope/claims hoặc quyền qua introspection |
-| Thời hạn | Có thể dài hoặc không có expiry tùy thiết kế | Thường có lifetime được xác định |
-| Audience | Có thể giới hạn bằng cấu hình API | Có thể được ràng buộc rõ qua aud/resource |
-| Thu hồi | Thường qua key registry | Qua expiry, revocation, introspection hoặc grant management |
-| Phân quyền người dùng | Không tự cung cấp | Có thể mang delegated user context |
+| Typical principal represented | Application/integration | User, client, or workload per grant |
+| Permissions | Usually bound to server-side key/config | Expresses scopes/claims or permissions via introspection |
+| Lifetime | May be long-lived or non-expiring depending on design | Typically has a defined lifetime |
+| Audience | Can be restricted via API configuration | Explicitly bound via `aud`/resource |
+| Revocation | Typically via a key registry | Via expiry, revocation, introspection, or grant management |
+| User delegation | Not inherently provided | Can carry delegated user context |
 
-Không chọn API key chỉ vì dễ triển khai. Nếu cần quyền thay mặt user, scope theo resource hoặc delegation, access token phù hợp thường rõ ràng hơn.
+Do not choose an API key simply because it seems easy to implement. If you need to act on behalf of users, enforce resource-level scopes, or handle delegation, a proper access token is generally much clearer.
 
-### API key không nên là secret phía browser
+### API keys should not be browser-side secrets
 
-Nếu nhúng API key bí mật vào JavaScript, mobile bundle hoặc ứng dụng desktop phân phối cho người dùng, attacker có thể trích xuất key. CORS không che giấu API key và không biến client public thành môi trường giữ secret.
+If you embed a secret API key in JavaScript, a mobile bundle, or a desktop app distributed to users, attackers can extract the key. CORS does not hide API keys and does not turn a public client into a confidential environment.
 
-Với browser/mobile public client, dùng backend-for-frontend hoặc flow OAuth phù hợp, public-client security và token có scope/audience giới hạn. Nếu API key chỉ là public identifier có quota thấp, phải thiết kế và công bố rõ rằng nó không phải bí mật xác thực.
+For browser/mobile public clients, use a backend-for-frontend or an appropriate OAuth flow, public-client security, and tokens with restricted scopes/audiences. If an API key is merely a low-quota public identifier, design and document clearly that it is not an authentication secret.
 
-## 5. Proxy-Authorization và các hop HTTP
+## 5. Proxy-Authorization and HTTP hops
 
-Authorization và Proxy-Authorization có mục đích khác nhau:
+`Authorization` and `Proxy-Authorization` serve different purposes:
 
-- Authorization gửi credential tới origin server hoặc API.
-- Proxy-Authorization gửi credential để xác thực với proxy.
+- `Authorization` sends credentials to the origin server or API.
+- `Proxy-Authorization` sends credentials to authenticate to a proxy.
 
-Proxy-Authorization thuộc một hop proxy và không nên bị chuyển tiếp như credential của origin server. Proxy có thể xóa header này sau khi xác thực với chính nó.
+`Proxy-Authorization` belongs to a proxy hop and must not be forwarded as an origin server credential. The proxy can strip this header after authenticating the client to itself.
 
-### Ranh giới proxy
+### Proxy boundary
 
 ~~~mermaid
 sequenceDiagram
@@ -169,38 +169,38 @@ sequenceDiagram
     participant G as API Gateway
     participant A as API Service
     C->>P: Request + Proxy-Authorization
-    P->>P: Xác thực client với proxy
-    P->>G: Request qua TLS, bỏ credential proxy
-    G->>G: Xác minh Authorization của API
-    G->>A: Request + context đã xác minh
-    A->>A: Authorization cho resource
+    P->>P: Authenticate client to proxy
+    P->>G: Request over TLS, strip proxy credential
+    G->>G: Verify API Authorization
+    G->>A: Request + verified context
+    A->>A: Resource authorization
 ~~~
 
-Không để proxy ghi log toàn bộ header nhạy cảm. Không giả định TLS từ client tới proxy bảo vệ tiếp đoạn proxy tới gateway; cần xác định rõ từng TLS hop và trust boundary.
+Do not let proxies log sensitive headers in full. Do not assume TLS from client to proxy protects the proxy-to-gateway leg; each TLS hop and trust boundary must be explicitly defined.
 
 ## 6. HMAC request signing
 
-Một số API dùng chữ ký request thay cho hoặc bổ sung API key bearer. Client và server chia sẻ secret hoặc dùng cơ chế khóa công khai để xác minh chữ ký. Chữ ký ràng buộc request với một số thành phần như method, path, timestamp, nonce và digest body.
+Some APIs use request signatures instead of, or in addition to, bearer API keys. Client and server share a secret or use asymmetric keys to verify the signature. The signature binds request elements such as method, path, timestamp, nonce, and body digest.
 
-### Mục đích
+### Purpose
 
-- Phát hiện request bị sửa đổi sau khi ký.
-- Gắn proof với nội dung và ngữ cảnh request.
-- Hạn chế replay khi có timestamp/nonce và server theo dõi việc sử dụng.
-- Có thể xác minh caller sở hữu key đã đăng ký.
+- Detect tampering with the request after signing.
+- Bind proof to the request content and context.
+- Limit replay when timestamps/nonces are tracked by the server.
+- Verify the caller possesses a registered key.
 
-### Thành phần thường cần ràng buộc
+### Elements typically bound
 
 - HTTP method.
-- Canonical request target/path và query theo quy tắc đã chuẩn hóa.
-- Host hoặc authority nếu profile yêu cầu.
-- Một tập header được ký rõ ràng.
-- Digest của body.
-- Timestamp có giới hạn tuổi.
-- Nonce hoặc request identifier dùng một lần.
-- Key ID để chọn public key/secret tương ứng.
+- Canonical request target/path and query under normalized rules.
+- Host or authority if required by the profile.
+- An explicit set of signed headers.
+- Body digest.
+- Timestamp with bounded age.
+- One-time nonce or request identifier.
+- Key ID to select the corresponding public key or secret.
 
-### Ví dụ header minh họa
+### Illustrative header example
 
 ~~~http
 POST /v1/transfers HTTP/1.1
@@ -213,102 +213,102 @@ Authorization: Signature <REQUEST_SIGNATURE>
 Content-Type: application/json
 ~~~
 
-Đây chỉ là ví dụ cấu trúc, không phải một chuẩn chữ ký hoàn chỉnh. Triển khai thật cần dùng một profile đã được chuẩn hóa hoặc tài liệu giao thức thống nhất; không tự ký một chuỗi tùy ý rồi giả định mọi proxy và server tạo ra cùng canonical representation.
+This is only a structural illustration, not a complete signature standard. Production implementations should use a standardized profile or agreed protocol specification; never sign an ad-hoc string assuming every proxy and server will produce the same canonical representation.
 
-### Canonicalization là phần khó
+### Canonicalization is the hard part
 
-Hai thành phần có thể diễn giải khác nhau về:
+Two components may interpret the following differently:
 
-- Thứ tự hoặc cách viết header.
-- Header lặp và dấu phẩy trong giá trị.
-- Percent-encoding của path/query.
-- Dấu gạch chéo, dấu chấm và path normalization.
-- Khoảng trắng và line ending.
-- Body đã được giải nén hay còn ở dạng wire.
-- Host/authority khi qua proxy.
+- Header ordering or casing.
+- Duplicate headers and comma folding in values.
+- Percent-encoding of path/query.
+- Slashes, dot segments, and path normalization.
+- Whitespace and line endings.
+- Whether the body is decompressed or in wire form.
+- Host/authority behind proxies.
 
-Nếu client ký một representation nhưng server xác minh representation khác, request hợp lệ có thể bị từ chối. Nguy hiểm hơn, nếu gateway và backend chuẩn hóa khác nhau, attacker có thể khai thác parser differential.
+If the client signs one representation and the server verifies another, valid requests may fail. Worse, if the gateway and backend canonicalize differently, attackers can exploit parser differentials.
 
-### Chống replay
+### Replay protection
 
-Chữ ký hợp lệ không tự chống replay. Một request đã ký có thể bị gửi lại nếu server không kiểm tra freshness và tính duy nhất.
+A valid signature does not inherently prevent replay. A signed request can be re-sent unless the server checks freshness and uniqueness.
 
-- Timestamp phải nằm trong cửa sổ cho phép.
-- Nonce/request ID phải được ghi nhận trong thời gian phù hợp.
-- Request nhạy cảm cần idempotency key hoặc transaction identifier.
-- Server cần xử lý race condition khi cùng nonce đến đồng thời.
-- Đồng hồ giữa các bên phải được đồng bộ trong giới hạn.
+- Timestamps must fall within the allowed window.
+- Nonces/request IDs must be recorded for an appropriate retention window.
+- Sensitive requests require an idempotency key or transaction identifier.
+- The server must handle race conditions when identical nonces arrive concurrently.
+- Clocks between parties must stay synchronized within bounds.
 
-Không tự thiết kế thuật toán mật mã hoặc cách ghép chuỗi nếu có chuẩn phù hợp. Quản lý secret/key, rotation và compromise response cũng quan trọng như việc tính chữ ký.
+Do not design custom cryptographic algorithms or string concatenation schemes when suitable standards exist. Secret/key management, rotation, and compromise response are just as critical as computing the signature.
 
-## 7. mTLS và credential ở tầng kết nối
+## 7. mTLS and connection-layer credentials
 
-Mutual TLS (mTLS) xác thực cả server lẫn client trong TLS handshake bằng chứng chỉ. Danh tính client được suy ra từ chứng chỉ và trust policy của server.
+Mutual TLS (mTLS) authenticates both server and client during the TLS handshake using certificates. Client identity is derived from the certificate and the server's trust policy.
 
-mTLS khác với Authorization header:
+mTLS differs from the `Authorization` header:
 
-- Chứng chỉ client được trình ở tầng TLS, trước khi HTTP request được xử lý.
-- Authorization header là dữ liệu thuộc HTTP request.
-- mTLS có thể xác thực workload/service hoặc client được cấp certificate.
-- Access token vẫn có thể cần để biểu diễn user, scope hoặc delegation.
+- The client certificate is presented at the TLS layer before the HTTP request is processed.
+- The `Authorization` header belongs to the HTTP request.
+- mTLS can authenticate workloads/services or certificate-issued clients.
+- Access tokens may still be needed to represent users, scopes, or delegation.
 
-Một API nội bộ có thể dùng mTLS để xác thực service identity và access token để biểu diễn user context. Hai lớp này bổ sung cho nhau.
+An internal API may use mTLS to authenticate service identity and an access token to convey user context. The two layers complement each other.
 
-### TLS termination tại gateway
+### TLS termination at the gateway
 
-Nếu TLS kết thúc ở gateway, backend không tự nhìn thấy TLS client certificate gốc trừ khi gateway chuyển thông tin đã xác minh qua một kênh tin cậy và có cơ chế bảo vệ. Backend không được tin header chứa subject của certificate nếu client Internet có thể gửi header đó trực tiếp.
+If TLS terminates at the gateway, the backend does not directly see the original TLS client certificate unless the gateway forwards verified information over a trusted, protected channel. The backend must never trust headers containing certificate subjects if Internet clients can send those headers directly.
 
-Thiết kế cần:
+The design requires:
 
-- Chỉ gateway được phép kết nối backend theo network policy/mTLS.
-- Gateway xóa header certificate identity do client tự gửi.
-- Gateway xác minh certificate chain, validity, EKU và identity mapping.
-- Backend chỉ tin context do gateway phát hành theo cơ chế đã thống nhất.
-- Có rotation và thu hồi certificate ở cả gateway lẫn backend.
+- Only the gateway is permitted to connect to the backend via network policy/mTLS.
+- The gateway strips client-sent certificate identity headers.
+- The gateway verifies the certificate chain, validity, EKU, and identity mapping.
+- The backend trusts only context emitted by the gateway under an agreed mechanism.
+- Certificate rotation and revocation exist at both gateway and backend.
 
-## 8. Xác minh credential ở API server
+## 8. Credential verification at the API server
 
-Một quy trình xác minh cần tách kiểm tra định dạng khỏi kiểm tra tính hợp lệ và authorization.
+Verification workflows must separate format parsing from validity checks and authorization.
 
-### Với Bearer access token
+### For Bearer access tokens
 
-1. Đọc đúng Authorization scheme; từ chối scheme không hỗ trợ.
-2. Xác minh chữ ký theo issuer, key và thuật toán được cho phép, hoặc gọi introspection cho opaque token.
-3. Kiểm tra issuer và audience.
-4. Kiểm tra thời hạn và các claim thời gian được profile sử dụng.
-5. Kiểm tra scope/permission và client/actor context nếu có.
-6. Xác định principal theo issuer và subject ổn định.
-7. Kiểm tra authorization trên resource, tenant và action cụ thể.
-8. Ghi audit tối thiểu, không ghi token.
+1. Read the proper `Authorization` scheme; reject unsupported schemes.
+2. Verify the signature against allowed issuers, keys, and algorithms, or call introspection for opaque tokens.
+3. Check issuer and audience.
+4. Check expiration and time-based claims used by the profile.
+5. Check scopes/permissions and client/actor context if present.
+6. Resolve the principal by stable issuer and subject.
+7. Check authorization on the specific resource, tenant, and action.
+8. Record minimal audit data without logging the token.
 
-Không chỉ decode JWT rồi tin nội dung. Decode không phải verify. Không chấp nhận thuật toán tùy ý do token tự khai; thuật toán phải đến từ cấu hình tin cậy.
+Do not merely decode a JWT and trust its contents. Decoding is not verification. Never accept arbitrary algorithms declared by the token; allowed algorithms must come from trusted configuration.
 
-### Với API key
+### For API keys
 
-1. Kiểm tra header đúng tên và chỉ có một giá trị theo quy ước.
-2. Tra key ID hoặc verifier trong registry.
-3. So sánh secret theo cách an toàn, tránh timing leak nếu tự xác minh.
-4. Kiểm tra trạng thái active, expiry và revocation.
-5. Xác định owner, application và scope.
-6. Kiểm tra quota, rate limit và resource authorization.
-7. Ghi key ID đã che/mã hóa một chiều phù hợp, không ghi key thô.
+1. Check the exact header name and enforce a single value per contract.
+2. Look up the key ID or verifier in the registry.
+3. Compare secrets safely, avoiding timing leaks when verifying directly.
+4. Check active status, expiry, and revocation.
+5. Identify owner, application, and scope.
+6. Enforce quotas, rate limits, and resource authorization.
+7. Log a suitably masked or one-way hashed key ID, never the raw key.
 
-Nếu key là giá trị ngẫu nhiên dài, server có thể lưu verifier/HMAC thay vì secret thô. Cần bảo vệ pepper/HMAC key trong secret manager và có kế hoạch xoay vòng.
+If a key is a long random value, the server can store a verifier/HMAC instead of the raw secret. Protect the pepper/HMAC key in a secret manager and maintain a rotation plan.
 
-### Trả lỗi đúng nghĩa
+### Returning meaningful errors
 
-| Tình huống | Phản hồi thường dùng |
+| Scenario | Typical response |
 |---|---|
-| Thiếu hoặc credential không hợp lệ | 401 Unauthorized, kèm challenge phù hợp khi cần |
-| Credential hợp lệ nhưng không đủ quyền | 403 Forbidden |
-| Request sai cú pháp/thiếu header bắt buộc theo hợp đồng | 400 Bad Request hoặc lỗi xác thực theo profile |
-| Quá giới hạn request | 429 Too Many Requests |
+| Missing or invalid credential | 401 Unauthorized, with appropriate challenge when needed |
+| Valid credential but insufficient permissions | 403 Forbidden |
+| Malformed syntax/missing required contract header | 400 Bad Request or profile-specific validation error |
+| Request limit exceeded | 429 Too Many Requests |
 
-Không trả thông tin chi tiết giúp attacker biết key ID nào tồn tại, token sai ở claim nào hoặc principal nào có quyền. Log nội bộ có thể lưu reason code an toàn hơn để vận hành.
+Do not return details that help attackers tell which key IDs exist, which claim failed, or which principal holds privileges. Internal logs can retain safer reason codes for operations.
 
-## 9. Header spoofing và trust boundary
+## 9. Header spoofing and trust boundaries
 
-Header là input từ bên gửi. Một client có thể tự thêm các header như:
+Headers are sender-controlled input. A client can inject headers such as:
 
 ~~~http
 X-Authenticated-User: admin
@@ -317,139 +317,139 @@ X-Tenant-ID: tenant-other
 X-Forwarded-For: 10.0.0.5
 ~~~
 
-Nếu gateway chuyển nguyên các header này tới backend và backend tin chúng, attacker có thể giả mạo danh tính, role, tenant hoặc địa chỉ nguồn.
+If the gateway forwards these headers untouched to the backend and the backend trusts them, an attacker can spoof identities, roles, tenants, or source IP addresses.
 
-### Quy tắc xử lý
+### Handling rules
 
-1. Ở edge, xóa các header identity/trust do client gửi.
-2. Chỉ tạo header nội bộ sau khi xác thực request.
-3. Chặn truy cập trực tiếp vào backend từ Internet nếu backend chỉ tin gateway.
-4. Xác thực gateway bằng mTLS, network policy hoặc cơ chế workload identity.
-5. Backend xác minh token/assertion hoặc nguồn context theo hợp đồng.
-6. Không dùng X-Forwarded-For làm credential hoặc bằng chứng user identity.
-7. Xác định chính xác proxy nào được phép thêm Forwarded/X-Forwarded-*.
+1. At the edge, strip client-supplied identity/trust headers.
+2. Generate internal headers only after authenticating the request.
+3. Block direct Internet access to the backend if the backend trusts only the gateway.
+4. Authenticate the gateway using mTLS, network policy, or workload identity.
+5. Backend verifies tokens/assertions or context provenance per contract.
+6. Never treat `X-Forwarded-For` as a credential or proof of user identity.
+7. Explicitly define which proxies are permitted to append `Forwarded`/`X-Forwarded-*`.
 
-### Header forwarding phải có allowlist
+### Header forwarding must use an allowlist
 
-Không chuyển tiếp mọi header không phân biệt. Chỉ forward những header cần thiết cho downstream, loại bỏ credential dành cho hop trước và các header không tin cậy. Tài liệu hóa header nào do client, gateway hay service tạo.
+Do not forward all headers indiscriminately. Forward only headers needed downstream, removing hop-specific credentials and untrusted headers. Document which headers originate from the client, gateway, or services.
 
-## 10. Duplicate headers và parser disagreement
+## 10. Duplicate headers and parser disagreement
 
-HTTP có thể cho phép một số header xuất hiện nhiều lần hoặc gộp giá trị theo quy tắc riêng. Với credential header, nhiều giá trị có thể tạo ra cách hiểu khác nhau giữa CDN, load balancer, proxy, framework và ứng dụng.
+HTTP may allow certain headers to appear multiple times or fold values under specific rules. For credential headers, multiple values can produce differing interpretations across CDNs, load balancers, proxies, frameworks, and applications.
 
-Ví dụ:
+Example:
 
 ~~~http
 Authorization: Bearer <TOKEN_A>
 Authorization: Bearer <TOKEN_B>
 ~~~
 
-Một thành phần có thể chọn giá trị đầu, thành phần khác chọn giá trị cuối hoặc gộp thành một chuỗi. Nếu các tầng không thống nhất, request có thể vượt qua một lớp kiểm tra rồi được xử lý khác ở lớp sau.
+One component may pick the first value, another may pick the last, or a third may concatenate them. If layers disagree, a request can pass validation at one layer and be interpreted differently downstream.
 
-### Biện pháp
+### Mitigations
 
-- Quy định một Authorization header duy nhất.
-- Từ chối request có credential header trùng hoặc mơ hồ.
-- Chuẩn hóa và kiểm tra tại edge trước khi chuyển tiếp.
-- Đảm bảo proxy và backend dùng cùng quy tắc parsing.
-- Kiểm thử header casing, whitespace, comma folding và HTTP/2-to-HTTP/1 translation.
-- Cập nhật parser/proxy để xử lý theo chuẩn HTTP hiện hành.
+- Mandate a single `Authorization` header.
+- Reject requests with duplicate or ambiguous credential headers.
+- Normalize and validate at the edge before forwarding.
+- Ensure proxies and backends share identical parsing rules.
+- Test header casing, whitespace, comma folding, and HTTP/2-to-HTTP/1 translation.
+- Keep parsers/proxies updated to comply with current HTTP standards.
 
-### Liên hệ với request smuggling
+### Connection to request smuggling
 
-Request smuggling thường xuất phát từ việc các thành phần diễn giải framing hoặc header khác nhau, chẳng hạn Content-Length và Transfer-Encoding. Credential header không phải nguyên nhân duy nhất, nhưng parser disagreement có thể làm request được xác thực ở một thành phần và diễn giải khác ở thành phần kế tiếp. Cần giữ parser nhất quán, cập nhật proxy và kiểm thử các ranh giới HTTP version.
+Request smuggling typically stems from components disagreeing on framing or headers such as `Content-Length` and `Transfer-Encoding`. Credential headers are not the sole cause, yet parser disagreement can allow a request to be authenticated by one component and interpreted differently by the next. Keep parsers consistent, keep proxies patched, and test HTTP version boundaries.
 
-## 11. Bảo vệ credential trên đường truyền và trong hệ thống
+## 11. Protecting credentials in transit and across the system
 
-### TLS bắt buộc
+### Mandatory TLS
 
-- Chỉ gửi credential qua HTTPS/TLS.
-- Dùng cấu hình TLS hiện đại và chứng chỉ server hợp lệ.
-- Không cho phép downgrade sang HTTP cho endpoint xác thực.
-- Với service-to-service, xác minh hostname/certificate và cân nhắc mTLS.
-- Xác định rõ TLS termination và bảo vệ mọi hop phía sau.
+- Send credentials only over HTTPS/TLS.
+- Use modern TLS configurations and valid server certificates.
+- Never allow downgrade to HTTP for authentication endpoints.
+- For service-to-service traffic, verify hostnames/certificates and consider mTLS.
+- Explicitly define TLS termination and protect every downstream hop.
 
-### Không đưa credential vào URL
+### Never put credentials in URLs
 
-Query string có thể xuất hiện trong browser history, proxy log, analytics, referrer, monitoring và screenshot. Không dùng dạng:
+Query strings can appear in browser history, proxy logs, analytics, `Referer` headers, monitoring, and screenshots. Avoid forms such as:
 
 ~~~http
 GET /v1/orders?api_key=<SECRET>
 ~~~
 
-Đặt credential trong header theo giao thức đã thống nhất. Với form đăng nhập, gửi password qua body trên HTTPS và xử lý như secret; không đưa password vào URL.
+Place credentials in headers per the agreed protocol. For login forms, transmit passwords in the request body over HTTPS and handle them as secrets; never place passwords in URLs.
 
-### Redaction trong log và tracing
+### Redaction in logs and tracing
 
-Các header cần được che hoặc loại bỏ khỏi log mặc định:
+Headers that must be masked or stripped from default logs:
 
-- Authorization.
-- Proxy-Authorization.
-- Cookie và Set-Cookie.
-- X-API-Key hoặc header secret tương đương.
-- Signature, nonce hoặc dữ liệu xác thực nhạy cảm theo profile.
+- `Authorization`.
+- `Proxy-Authorization`.
+- `Cookie` and `Set-Cookie`.
+- `X-API-Key` or equivalent secret headers.
+- Signatures, nonces, or sensitive authentication metadata per profile.
 
-Chỉ ghi key ID, scheme, kết quả và reason code an toàn khi cần. Không ghi token thô để tiện debug.
+Log only key IDs, schemes, outcomes, and safe reason codes as needed. Never log raw tokens for debugging convenience.
 
-### Cache và response
+### Caching and responses
 
-Không để response chứa dữ liệu nhạy cảm được cache dùng chung ngoài ý muốn. Dùng Cache-Control phù hợp, phân vùng cache theo principal khi có lý do và không đưa credential vào cache key hoặc log. CDN/gateway phải được cấu hình rõ header nào được forward, cache hay loại bỏ.
+Ensure responses containing sensitive data are never unintentionally cached in shared caches. Use appropriate `Cache-Control`, partition caches by principal when justified, and never put credentials into cache keys or logs. CDNs and gateways must explicitly specify which headers are forwarded, cached, or stripped.
 
-## 12. CORS và browser client
+## 12. CORS and browser clients
 
-CORS kiểm soát việc browser cho phép JavaScript ở origin nào đọc response cross-origin. CORS không phải authentication và không bảo vệ API key bí mật đã nhúng trong JavaScript.
+CORS controls which JavaScript origins a browser allows to read cross-origin responses. CORS is not authentication and does not protect secret API keys embedded in JavaScript.
 
-### Authorization header và preflight
+### Authorization header and preflight
 
-Khi browser gửi Authorization hoặc custom header không thuộc nhóm simple request, nó thường thực hiện CORS preflight bằng OPTIONS. Server cần cấu hình:
+When a browser sends `Authorization` or custom non-simple headers, it typically triggers a CORS preflight `OPTIONS` request. The server must configure:
 
-- Allow-Origin chỉ cho origin được phép.
-- Allow-Methods chỉ cho method cần thiết.
-- Allow-Headers bao gồm Authorization hoặc header tùy chỉnh cần thiết.
-- Allow-Credentials chỉ bật khi thật sự cần cookie credential.
-- Không dùng wildcard origin cùng credentialed request.
+- `Allow-Origin` restricted to permitted origins.
+- `Allow-Methods` restricted to required methods.
+- `Allow-Headers` including `Authorization` or required custom headers.
+- `Allow-Credentials` enabled only when cookie credentials are truly needed.
+- Never combine wildcard origin with credentialed requests.
 
-### Đừng nhầm CORS với quyền truy cập
+### Do not confuse CORS with access control
 
-Một client ngoài browser có thể gọi API mà không bị CORS chặn. CORS không ngăn curl, script server-side hoặc malware. API vẫn phải xác thực credential và authorization cho từng request.
+Non-browser clients can call APIs without being blocked by CORS. CORS does not stop `curl`, server-side scripts, or malware. APIs must still enforce credential verification and authorization on every request.
 
-### Tránh lưu secret trong frontend
+### Avoid storing secrets in frontends
 
-Không nhúng API key dùng chung trong bundle JavaScript, source map, mobile package hoặc cấu hình tải công khai. Mọi secret phía client có thể bị trích xuất. Dùng backend giữ secret hoặc flow public client được thiết kế đúng.
+Do not embed shared API keys in JavaScript bundles, source maps, mobile packages, or publicly downloaded configs. Any client-side secret can be extracted. Keep secrets on a backend or use properly designed public-client flows.
 
-## 13. Rotation và thu hồi header credential
+## 13. Rotation and revocation of header credentials
 
-Header chỉ là cách vận chuyển. Credential bên trong vẫn cần vòng đời riêng.
+Headers are only the transport mechanism. The credentials inside still require their own lifecycle.
 
 ### API key rotation
 
-1. Xác định key ID, owner, consumer và quyền hiện tại.
-2. Tạo key mới với scope tối thiểu.
-3. Đăng ký key mới ở server và phân phối qua secret manager.
-4. Cập nhật consumer theo từng đợt.
-5. Theo dõi traffic theo key ID để xác nhận migration.
-6. Thu hồi key cũ sau cửa sổ overlap có deadline.
-7. Kiểm thử key cũ bị từ chối.
+1. Identify the key ID, owner, consumer, and current permissions.
+2. Create a new key with minimal scope.
+3. Register the new key on the server and distribute it via a secret manager.
+4. Roll out updates across consumers in stages.
+5. Monitor traffic by key ID to confirm migration.
+6. Revoke the old key after a bounded overlap window.
+7. Verify the old key is rejected.
 
-Nếu key cũ bị lộ, ưu tiên revoke khẩn cấp; không chờ overlap bình thường chỉ để tránh downtime.
+If an old key is compromised, prioritize emergency revocation; do not wait through a normal overlap window just to avoid downtime.
 
-### Access token
+### Access tokens
 
-Access token thường được thay mới qua authorization server. Khi token bị lộ, cần đánh giá lifetime, refresh token/grant, introspection, denylist và session liên quan. Thu hồi refresh token không nhất thiết vô hiệu hóa ngay một JWT access token đã phát hành nếu resource server không kiểm tra trạng thái.
+Access tokens are usually rotated through the authorization server. When a token is leaked, assess its lifetime, refresh token/grant, introspection, denylist, and associated sessions. Revoking a refresh token does not necessarily invalidate an already issued JWT access token immediately if the resource server performs no state checks.
 
-### Request-signing key
+### Request-signing keys
 
-Với HMAC hoặc asymmetric signing key, cần:
+For HMAC or asymmetric signing keys:
 
-- Key ID/version rõ ràng.
-- Hỗ trợ key mới trước khi dừng key cũ trong overlap.
-- Giới hạn thời gian chấp nhận key cũ.
-- Xoay key xác minh và signing theo quy trình được kiểm thử.
-- Thu hồi khẩn cấp và điều tra request đã ký nếu nghi compromise.
+- Maintain clear key IDs/versions.
+- Support the new key before retiring the old key during overlap.
+- Bound the acceptance window for the old key.
+- Rotate verification and signing keys via tested procedures.
+- Perform emergency revocation and investigate signed requests if compromise is suspected.
 
-## 14. Ví dụ gọi API an toàn
+## 14. Examples of secure API calls
 
-Ví dụ client dùng access token đã nhận qua OAuth flow phù hợp:
+Example client using an access token obtained through a proper OAuth flow:
 
 ~~~bash
 curl --fail-with-body \
@@ -458,9 +458,9 @@ curl --fail-with-body \
   https://api.example.test/v1/orders
 ~~~
 
-ACCESS_TOKEN ở đây là placeholder lấy từ cơ chế cấp token được bảo vệ; không hardcode token vào source code hoặc shell history. Trong CI/CD, lấy secret từ secret manager hoặc workload identity.
+`ACCESS_TOKEN` here is a placeholder obtained from a protected token-issuance mechanism; never hardcode tokens in source code or shell history. In CI/CD, retrieve secrets from a secret manager or workload identity.
 
-Ví dụ API key theo hợp đồng API:
+Example API key per API contract:
 
 ~~~bash
 curl --fail-with-body \
@@ -469,121 +469,121 @@ curl --fail-with-body \
   https://api.example.test/v1/reports
 ~~~
 
-Không dùng API key trong frontend public. Nếu chạy lệnh trên máy dùng chung, shell history hoặc process inspection có thể làm lộ giá trị tùy môi trường; dùng cơ chế secret injection phù hợp.
+Do not use API keys in public frontends. When running commands on shared machines, shell history or process inspection can expose values depending on the environment; use appropriate secret injection mechanisms.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Hậu quả | Cách phòng vệ |
+| Mistake | Consequence | Defense |
 |---|---|---|
-| API key trong query string | Lộ qua URL, history, log và referrer | Dùng header theo hợp đồng |
-| Basic auth qua HTTP | Lộ username/password | Chỉ qua TLS; ưu tiên cơ chế token phù hợp |
-| Tin header X-User từ client | Giả mạo principal | Strip header tại edge và xác minh nguồn |
-| Chỉ kiểm tra Authorization có tồn tại | Credential giả hoặc hết hạn vẫn qua | Xác minh scheme, issuer, chữ ký, audience, expiry |
-| Dùng ID token gọi API | Nhầm mục đích token | Dùng access token đúng audience |
-| API key dùng chung cho người dùng | Không quy được trách nhiệm, khó thu hồi riêng | Key riêng theo app/workload; delegated token cho user |
-| API key nhúng trong JavaScript | Người dùng/attacker trích xuất được | Backend giữ secret hoặc public-client flow |
-| Log toàn bộ header | Lộ bearer token, cookie và key | Redaction và allowlist |
-| Tin X-Forwarded-For | Giả mạo nguồn hoặc bypass policy | Chỉ tin proxy đã cấu hình |
-| Chấp nhận duplicate Authorization | Parser disagreement | Từ chối header trùng |
-| Chữ ký không có nonce/timestamp | Replay request | Freshness, nonce store và idempotency |
-| HMAC canonicalization tùy tiện | Proxy/client/server diễn giải khác | Dùng profile chuẩn và test interoperability |
-| CORS được xem là authentication | API vẫn bị gọi từ client khác | Xác thực/authorization server-side |
-| Thu hồi key nhưng cache vẫn chấp nhận | Credential cũ tiếp tục hoạt động | Kiểm tra propagation, cache và mọi consumer |
+| API key in query string | Leaked via URLs, history, logs, and Referer | Use headers per API contract |
+| Basic auth over HTTP | Username/password exposed | TLS only; prefer token-based mechanisms |
+| Trusting client X-User headers | Principal spoofing | Strip headers at edge and verify provenance |
+| Checking only that Authorization exists | Forged or expired credentials pass | Verify scheme, issuer, signature, audience, expiry |
+| Using ID token to call API | Token purpose confusion | Use access token with matching audience |
+| Shared API key for users | No accountability, hard to revoke individually | Per-app/workload keys; delegated tokens for users |
+| API key embedded in JavaScript | Users/attackers extract the key | Backend-held secrets or public-client flows |
+| Logging all headers | Bearer tokens, cookies, and keys leaked | Redaction and allowlisting |
+| Trusting X-Forwarded-For | Source spoofing or policy bypass | Trust only configured proxies |
+| Accepting duplicate Authorization | Parser disagreement | Reject duplicate headers |
+| Signatures without nonce/timestamp | Request replay | Freshness, nonce store, and idempotency |
+| Ad-hoc HMAC canonicalization | Proxy/client/server interpret differently | Standard profile and interoperability tests |
+| Treating CORS as authentication | Non-browser clients still call API | Server-side authentication/authorization |
+| Key revoked but caches still accept | Old credentials keep working | Verify propagation, caches, and all consumers |
 
-## 16. Tình huống thực hành: API gateway và backend
+## 16. Practical scenario: API gateway and backend
 
-**Bối cảnh:** Một ứng dụng đối tác gọi Public API qua API Gateway. Gateway xác minh API key của đối tác và chuyển request tới Report Service. Report Service cần biết ứng dụng nào gọi, tenant nào được phép truy cập và người dùng cuối có được phép xem báo cáo hay không.
+**Context:** A partner application calls a Public API through an API Gateway. The gateway verifies the partner's API key and forwards requests to the Report Service. The Report Service needs to know which application is calling, which tenant is authorized, and whether the end user is permitted to view the report.
 
-### Thiết kế
+### Design
 
-1. Gateway nhận đúng một header API key theo hợp đồng.
-2. Gateway tra key registry, kiểm tra trạng thái, owner, expiry, scope và quota.
-3. Gateway xóa các header identity/tenant do đối tác tự gửi.
-4. Gateway xác thực với Report Service bằng service identity riêng.
-5. Gateway tạo context tin cậy có partner principal và tenant được tra từ registry.
-6. Report Service xác minh nguồn gateway/context và kiểm tra quyền trên resource.
-7. Nếu cần user context, đối tác phải dùng flow delegated identity được hỗ trợ; API key không giả làm user.
-8. Audit ghi partner/client, service actor, tenant, report resource và kết quả.
+1. The gateway accepts exactly one API key header per contract.
+2. The gateway looks up the key registry, checking status, owner, expiry, scope, and quota.
+3. The gateway strips partner-supplied identity/tenant headers.
+4. The gateway authenticates to the Report Service using its own service identity.
+5. The gateway constructs trusted context with the partner principal and tenant retrieved from the registry.
+6. The Report Service verifies gateway/context provenance and checks resource permissions.
+7. If user context is required, the partner must use a supported delegated-identity flow; an API key must never impersonate a user.
+8. Audit logs record partner/client, service actor, tenant, report resource, and outcome.
 
-### Nếu đối tác gửi X-Tenant-ID của tenant khác?
+### What if the partner sends `X-Tenant-ID` for another tenant?
 
-Gateway không tin giá trị đó. Tenant được lấy từ mapping đã xác minh của key hoặc grant; nếu đối tác có nhiều tenant, request phải dùng cơ chế chọn tenant có kiểm tra membership và policy.
+The gateway ignores that value. The tenant is resolved from the verified mapping of the key or grant; if a partner spans multiple tenants, requests must use a tenant-selection mechanism validated against membership and policy.
 
-### Nếu API key bị lộ?
+### What if the API key is leaked?
 
-- Thu hồi key trong registry.
-- Kiểm tra request theo key ID và thời điểm lộ.
-- Cấp key mới cho đối tác qua kênh bảo vệ.
-- Kiểm tra cache và mọi gateway/region đã nhận trạng thái revoke.
-- Đánh giá dữ liệu đã truy cập và thông báo theo incident policy.
+- Revoke the key in the registry.
+- Inspect requests by key ID and compromise window.
+- Issue a new key to the partner via a protected channel.
+- Verify caches and every gateway/region have received the revocation state.
+- Assess accessed data and notify per incident policy.
 
-## 17. Kiểm thử header credential
+## 17. Testing header credentials
 
-Kiểm thử trong môi trường được phép với key/token giả lập:
+Test in authorized environments using synthetic keys/tokens:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 |---|---|
-| Request thiếu Authorization | 401 hoặc challenge theo API contract |
-| Bearer token sai chữ ký | Bị từ chối |
-| Token có issuer không được tin cậy | Bị từ chối |
-| Token có audience khác API | Bị từ chối |
-| Token hết hạn | Bị từ chối |
-| Token hợp lệ nhưng thiếu scope | 403 hoặc lỗi policy tương ứng |
-| ID token được gửi tới resource API | Bị từ chối theo profile |
-| API key không tồn tại | Bị từ chối, không tiết lộ key nào hợp lệ |
-| API key đã revoked/expired | Bị từ chối ở mọi gateway/region |
-| API key gửi qua query string | Không được chấp nhận |
-| Duplicate Authorization header | Request bị từ chối nhất quán ở mọi hop |
-| Header casing/whitespace bất thường | Parser xử lý nhất quán hoặc từ chối |
-| Client tự gửi X-Authenticated-User: admin | Gateway strip/overwrite; backend không nâng quyền |
-| Client tự gửi X-Tenant-ID khác | Không thể truy cập tenant khác |
-| X-Forwarded-For giả | Không được dùng như bằng chứng identity |
-| Proxy-Authorization tới origin | Không bị forward như API credential |
-| Credential qua HTTP | Redirect/chặn theo policy; không xử lý secret trên plaintext |
-| Token xuất hiện trong access log | Redaction ngăn lưu giá trị |
-| HMAC request bị sửa body/path | Chữ ký không hợp lệ |
-| HMAC request replay cùng nonce | Request lặp bị từ chối hoặc idempotent theo policy |
-| Clock lệch ngoài cửa sổ | Chữ ký bị từ chối và có reason code an toàn |
-| CORS preflight không được phép | Browser không được phép đọc response; server vẫn xác thực độc lập |
-| Secret trong frontend bundle | Secret scanning/build review phát hiện |
-| Credential cũ sau rotation | Bị từ chối sau deadline revoke |
+| Request missing Authorization | 401 or challenge per API contract |
+| Bearer token with invalid signature | Rejected |
+| Token from untrusted issuer | Rejected |
+| Token audience for another API | Rejected |
+| Expired token | Rejected |
+| Valid token missing scope | 403 or corresponding policy error |
+| ID token sent to resource API | Rejected per profile |
+| Nonexistent API key | Rejected without revealing which keys are valid |
+| Revoked/expired API key | Rejected across all gateways/regions |
+| API key sent in query string | Not accepted |
+| Duplicate Authorization header | Consistently rejected at every hop |
+| Unusual header casing/whitespace | Handled consistently by parser or rejected |
+| Client sends `X-Authenticated-User: admin` | Stripped/overwritten by gateway; backend does not elevate privilege |
+| Client sends another `X-Tenant-ID` | Cannot access other tenant |
+| Spoofed `X-Forwarded-For` | Not accepted as identity proof |
+| `Proxy-Authorization` sent toward origin | Not forwarded as API credential |
+| Credential over HTTP | Redirected/blocked per policy; secrets not processed in plaintext |
+| Token appearing in access logs | Redaction prevents value storage |
+| HMAC request with modified body/path | Invalid signature |
+| HMAC request replayed with same nonce | Duplicate rejected or idempotent per policy |
+| Clock skew outside window | Signature rejected with safe reason code |
+| Disallowed CORS preflight | Browser blocked from reading response; server still authenticates independently |
+| Secret in frontend bundle | Caught by secret scanning/build review |
+| Old credential after rotation | Rejected after revocation deadline |
 
-### Chỉ số vận hành
+### Operational metrics
 
-- Tỷ lệ request theo authentication scheme.
-- Tỷ lệ 401/403 theo reason code an toàn.
-- Số API key active không có owner hoặc scope rõ.
-- Thời gian từ revoke đến khi mọi region từ chối credential.
-- Số lần header spoofing/duplicate bị chặn.
-- Số secret bị phát hiện trong log, trace hoặc frontend artifact.
-- Tỷ lệ token exchange/introspection lỗi và độ trễ.
-- Số request ký số bị từ chối do replay hoặc canonicalization.
+- Request distribution by authentication scheme.
+- 401/403 rates by safe reason code.
+- Count of active API keys without clear owner or scope.
+- Time from revocation until all regions reject the credential.
+- Count of blocked header spoofing/duplicate header attempts.
+- Count of secrets detected in logs, traces, or frontend artifacts.
+- Token exchange/introspection error rates and latency.
+- Count of signed requests rejected due to replay or canonicalization mismatches.
 
-## 18. Checklist thiết kế header credential
+## 18. Header credential design checklist
 
-- [ ] Chọn một authentication scheme được tài liệu hóa cho API.
-- [ ] Dùng Authorization cho Bearer token theo chuẩn.
-- [ ] Phân biệt API key của application với access token đại diện user/delegation.
-- [ ] Không dùng Basic nếu không có lý do; nếu dùng phải bắt buộc TLS.
-- [ ] Không gửi credential trong URL/query string.
-- [ ] Xác minh issuer, audience, signature/introspection, expiry và scope.
-- [ ] API key có owner, key ID, scope, expiry/rotation policy và revocation.
-- [ ] Không nhúng secret vào JavaScript hoặc public client bundle.
-- [ ] Dùng HMAC/request signing theo profile chuẩn; có nonce, timestamp và body/path binding.
-- [ ] Xử lý Proxy-Authorization đúng phạm vi proxy hop.
-- [ ] TLS bảo vệ mọi hop và trust boundary được tài liệu hóa.
-- [ ] Gateway xóa identity header do client tự gửi.
-- [ ] Chỉ tin Forwarded/X-Forwarded-* từ proxy đã xác thực.
-- [ ] Từ chối duplicate hoặc credential header mơ hồ.
-- [ ] Proxy, gateway và backend thống nhất parsing/canonicalization.
-- [ ] Redact Authorization, Cookie, API key và signature khỏi log/trace.
-- [ ] CORS không được xem là authentication hoặc giữ bí mật client-side.
-- [ ] Rotation có overlap giới hạn và xác minh key cũ bị từ chối.
-- [ ] Kiểm thử spoofing, replay, parser disagreement, expiry và revocation.
-- [ ] Authorization luôn được kiểm tra trên action, resource và tenant.
+- [ ] Select a documented authentication scheme for the API.
+- [ ] Use `Authorization` for Bearer tokens per standard.
+- [ ] Distinguish application API keys from access tokens representing users/delegation.
+- [ ] Avoid Basic unless justified; enforce TLS if used.
+- [ ] Never send credentials in URLs/query strings.
+- [ ] Verify issuer, audience, signature/introspection, expiry, and scope.
+- [ ] Give API keys an owner, key ID, scope, expiry/rotation policy, and revocation.
+- [ ] Never embed secrets in JavaScript or public client bundles.
+- [ ] Use HMAC/request signing per standard profile with nonce, timestamp, and body/path binding.
+- [ ] Scope `Proxy-Authorization` strictly to the proxy hop.
+- [ ] Protect all hops with TLS and document trust boundaries.
+- [ ] Strip client-sent identity headers at the gateway.
+- [ ] Trust `Forwarded`/`X-Forwarded-*` only from authenticated proxies.
+- [ ] Reject duplicate or ambiguous credential headers.
+- [ ] Align parsing/canonicalization across proxy, gateway, and backend.
+- [ ] Redact `Authorization`, `Cookie`, API keys, and signatures from logs/traces.
+- [ ] Do not treat CORS as authentication or client-side secret protection.
+- [ ] Enforce bounded overlap during rotation and verify old keys are rejected.
+- [ ] Test spoofing, replay, parser disagreement, expiry, and revocation.
+- [ ] Always enforce authorization on action, resource, and tenant.
 
-## Ghi nhớ
+## Key takeaways
 
-Header credential là cách vận chuyển credential trong HTTP, không phải bằng chứng tin cậy tự thân. Authorization Bearer thường mang access token; API key thường nhận diện application/integration; Basic mang username/password được Base64 encoding; HMAC signing ràng buộc request; mTLS xác thực client ở tầng TLS. Mỗi cơ chế có semantics và giới hạn riêng.
+Header credentials are HTTP transport mechanisms for credentials, not self-proving trust. `Authorization: Bearer` typically carries an access token; an API key typically identifies an application/integration; `Basic` carries Base64-encoded username/password; HMAC signing binds request elements; mTLS authenticates clients at the TLS layer. Each mechanism has distinct semantics and limitations.
 
-Chỉ chấp nhận scheme được tài liệu hóa, xác minh credential và authorization ở server, bảo vệ TLS trên mọi hop, loại bỏ identity header do client tự khai, từ chối header trùng/mơ hồ và redaction secret khỏi log. Credential phải có owner, scope, thời hạn, rotation và thu hồi; không để gateway hoặc CORS thay thế việc kiểm tra quyền tại API.
+Accept only documented schemes, verify credentials and authorization server-side, protect every hop with TLS, strip self-asserted client identity headers, reject duplicate/ambiguous headers, and redact secrets from logs. Credentials must have owners, scopes, lifetimes, rotation, and revocation; never let gateways or CORS replace API-level authorization checks.

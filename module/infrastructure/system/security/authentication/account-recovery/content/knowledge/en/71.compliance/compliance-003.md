@@ -1,29 +1,29 @@
-# User consent requirements — Yêu cầu đồng ý của người dùng trong khôi phục tài khoản
+# User consent requirements
 
-## 1. Vì sao consent cần được thiết kế riêng cho account recovery?
+## 1. Why does consent need dedicated design for account recovery?
 
-Một người dùng bị mất điện thoại nên không thể dùng ứng dụng MFA hoặc passkey trên thiết bị cũ. Hệ thống đề nghị xác minh qua phương thức khôi phục đã đăng ký, có thể chuyển sang kiểm tra danh tính khi chính sách yêu cầu. Trên màn hình xuất hiện nút “Tôi đồng ý”.
+A user loses their phone and cannot use the MFA app or passkey on the old device. The system proposes verifying via a registered recovery method, potentially escalating to identity verification when policy requires. An "I agree" button appears on screen.
 
-Nếu chỉ lưu `consent = true`, đội vận hành không thể biết người đó đã đồng ý điều gì: gửi mã, dùng ảnh giấy tờ, ghi âm cuộc gọi, thay MFA, hay nhận quảng cáo. Cũng chưa thể kết luận người bấm nút là chủ tài khoản.
+If the system only stores `consent = true`, operations cannot tell what the person agreed to: sending a code, using ID document photos, recording a call, replacing MFA, or receiving marketing. Nor does it prove the person clicking the button is the account owner.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, consent phải được đặt cạnh kiểm chứng danh tính, chống lạm dụng, token dùng một lần và kiểm soát session. Đó là các điều kiện độc lập của một luồng khôi phục an toàn. Một bản ghi đồng ý không tự tạo ra quyền đổi mật khẩu, gỡ MFA hoặc gắn passkey mới.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, consent must sit alongside identity verification, anti-abuse, single-use tokens, and session control. These are independent conditions of a secure recovery flow. A consent record does not itself create permission to change a password, remove MFA, or bind a new passkey.
 
-Bài thuộc chương Compliance, tập trung vào cách biến yêu cầu đồng ý thành hành vi có thể thực thi và giải thích được. Sau khi học, người đọc cần phân loại được các hành động trên giao diện, xây dựng mô hình lưu bằng chứng, và nhận diện lỗi khi việc rút lại đồng ý chạy đồng thời với tác vụ nền.
+This lesson belongs to the Compliance chapter and focuses on turning consent requirements into enforceable, explainable behavior. After studying it, readers should be able to classify UI actions, build an evidence storage model, and recognize bugs when consent withdrawal runs concurrently with background jobs.
 
-Các mô hình, tên chính sách và giao diện bên dưới là thiết kế minh họa. Những nhận định pháp lý được gắn với nguồn và phạm vi cụ thể; ngôn ngữ tiếng Việt của bài không xác định quốc gia áp dụng cho dịch vụ.
+The models, policy names, and interfaces below are illustrative designs. Legal statements are tied to specific sources and scopes; the Vietnamese language of the original lesson does not determine the applicable jurisdiction for a service.
 
-## 2. Tách bốn khái niệm thường bị gộp thành một checkbox
+## 2. Separating four concepts often collapsed into one checkbox
 
-| Khái niệm | Câu hỏi thực sự | Ví dụ trong recovery | Không chứng minh được điều gì? |
+| Concept | Actual question | Example in recovery | What does it fail to prove? |
 | --- | --- | --- | --- |
-| Thông báo xử lý dữ liệu | Hệ thống đã giải thích hoạt động nào? | Hiển thị mục đích dùng số liên hệ và nhật ký bảo mật | Người đọc đã đồng ý với mọi hoạt động |
-| Consent cho một mục đích | Cá nhân cho phép hoạt động cụ thể nào dựa trên lựa chọn của họ? | Chấp thuận gửi lời mời phỏng vấn trải nghiệm sau recovery | Người đó sở hữu tài khoản đang được nhập |
-| Xác nhận giao dịch | Người thao tác yêu cầu thay đổi cụ thể nào? | Xác nhận thay phương thức MFA bằng phương thức mới đang hiển thị | Mọi xử lý dữ liệu liên quan đều có cơ sở hợp lệ |
-| Bằng chứng xác minh | Chính sách đã đạt mức tin cậy nào về người yêu cầu? | Kiểm tra mã khôi phục và yếu tố còn sử dụng được | Người đó đồng ý với mục đích nghiên cứu riêng biệt |
+| Data processing notice | What activity has the system explained? | Displaying the purpose of using contact numbers and security logs | That the reader consented to all activities |
+| Consent for a purpose | Which specific activity does the individual allow by their choice? | Agreeing to receive a post-recovery experience interview invitation | That the person owns the entered account |
+| Transaction confirmation | Which specific change is the actor requesting? | Confirming replacement of the MFA method with the newly displayed one | That all related data processing has a valid legal basis |
+| Verification evidence | What confidence level has policy reached about the requester? | Checking recovery codes and remaining usable factors | That the person consents to a separate research purpose |
 
-Một nút “Tiếp tục xác minh” có thể khởi tạo bước nghiệp vụ. Muốn dùng thao tác đó làm bằng chứng consent cho một mục đích, thiết kế phải mô tả rõ mục đích và lựa chọn tương ứng. Không tự chuyển sự kiện mở trang hoặc nhấn “Tiếp tục” thành quyền sử dụng ảnh giấy tờ cho mục đích khác.
+A "Continue verification" button can initiate a business step. To use that action as consent evidence for a purpose, the design must clearly describe the purpose and corresponding choice. Do not automatically turn opening a page or clicking "Continue" into permission to use ID photos for another purpose.
 
-Ví dụ hai dữ kiện sau phải được lưu độc lập:
+For example, the following two facts must be stored independently:
 
 ```text
 recovery_action = REPLACE_MFA
@@ -33,52 +33,52 @@ optional_purpose = RECOVERY_EXPERIENCE_INTERVIEW
 consent_state = DECLINED
 ```
 
-Kết quả hợp lý của ví dụ là người dùng vẫn được xét khôi phục theo chính sách bảo mật, còn tác vụ mời phỏng vấn bị chặn.
+The logical outcome in this example is that the user is still evaluated for recovery per security policy, while the interview invitation job is blocked.
 
-Một lỗi khác là ghi `privacyPolicyAccepted = true` rồi dùng cho mọi API. Thông báo quyền riêng tư có thể bao trùm nhiều hoạt động; một cờ như vậy không cho biết mục đích, phiên bản nội dung, người thao tác hoặc thời điểm rút lại.
+Another mistake is recording `privacyPolicyAccepted = true` and using it across all APIs. A privacy notice may cover many activities; a single flag does not reveal purpose, content version, actor, or withdrawal time.
 
-## 3. Xác định cơ sở xử lý trước khi thiết kế cách xin đồng ý
+## 3. Determine processing basis before designing consent collection
 
-### 3.1. Ví dụ pháp lý có phạm vi rõ ràng
+### 3.1. Scoped legal examples
 
-Trong phạm vi GDPR, consent là một cơ sở theo Điều 6, bên cạnh các cơ sở khác. Điều 7 quy định việc chứng minh và rút lại đồng ý. Với sinh trắc học nhằm định danh duy nhất, cần xem thêm Điều 9; explicit consent chỉ là một điều kiện ngoại lệ có thể áp dụng. Không thể suy ra mọi ảnh selfie đều thuộc cùng một loại xử lý. [Nguồn: GDPR, Điều 6–9](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
+Within GDPR scope, consent is one basis under Article 6 alongside other bases. Article 7 governs demonstrating and withdrawing consent. For biometrics aimed at unique identification, Article 9 must also be examined; explicit consent is only one potentially applicable condition. One cannot infer that every selfie belongs to the same processing category. [Source: GDPR, Articles 6–9](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
 
-Ủy ban châu Âu mô tả consent hợp lệ bằng các yếu tố: tự nguyện, có thông tin, cụ thể, rõ ràng và có hành động khẳng định; đồng thời phải thông báo khả năng rút lại. [Nguồn: European Commission — Legal grounds for processing data](https://commission.europa.eu/law/law-topic/data-protection/information-business-and-organisations/legal-grounds-processing-data_en).
+The European Commission describes valid consent as having these elements: freely given, informed, specific, unambiguous, and via an affirmative action; withdrawal capability must also be informed. [Source: European Commission — Legal grounds for processing data](https://commission.europa.eu/law/law-topic/data-protection/information-business-and-organisations/legal-grounds-processing-data_en).
 
-EDPB phân tích rủi ro khi buộc chấp thuận xử lý không cần thiết để được cung cấp dịch vụ, hoặc khi tồn tại chênh lệch quyền lực. Vì vậy, câu chữ “đồng ý” không tự chứng minh người dùng có lựa chọn thực tế. [Nguồn: EDPB Guidelines 05/2020, mục 3](https://www.edpb.europa.eu/system/files/documents/files/file1/edpb_guidelines_202005_consent_en.pdf).
+EDPB analyzes risks when forcing acceptance of unnecessary processing to obtain a service, or when power imbalances exist. Thus, the wording "agree" does not itself prove the user had a genuine choice. [Source: EDPB Guidelines 05/2020, Section 3](https://www.edpb.europa.eu/system/files/documents/files/file1/edpb_guidelines_202005_consent_en.pdf).
 
-Phần triển khai dưới đây là cách chuyển các vấn đề đó thành mô hình kỹ thuật. Cơ sở cụ thể của từng hoạt động phải được xác định trong chính sách đã đánh giá cho dịch vụ và thị trường tương ứng.
+The implementation sections below show how to translate those concerns into a technical model. The exact legal basis for each activity must be established in an assessed policy for the corresponding service and market.
 
-### 3.2. Không để client hoặc tên mục đích tự quyết định cơ sở pháp lý
+### 3.2. Do not let clients or purpose names decide legal basis
 
-Không viết quy tắc tổng quát như:
+Do not write broad rules such as:
 
 ```text
-Nếu purpose có chữ SECURITY thì được phép xử lý mọi dữ liệu.
-Nếu người dùng tick checkbox thì được phép chuyển dữ liệu cho mọi vendor.
+If purpose contains SECURITY, allow processing any data.
+If user ticks checkbox, allow transferring data to any vendor.
 ```
 
-Tên “bảo mật” không giải thích được vì sao một trường dữ liệu cần thiết. Checkbox cũng không sửa được một hoạt động vượt phạm vi thiết kế.
+The label "security" does not explain why a data field is necessary. Nor does a checkbox fix an activity that exceeds the designed scope.
 
-Thay vào đó, đội sản phẩm, bảo mật và phụ trách dữ liệu xác định từng hoạt động. Backend nhận một cấu hình đã được duyệt, chẳng hạn:
+Instead, product, security, and data governance teams define each activity. The backend receives an approved configuration, for example:
 
-| Hoạt động | Câu hỏi cần giải quyết trong chính sách | Quyết định kỹ thuật tương ứng |
+| Activity | Policy question to resolve | Corresponding technical decision |
 | --- | --- | --- |
-| Gửi thông điệp recovery | Dùng dữ liệu liên hệ nào, cho mục đích nào? | Giới hạn nội dung và người nhận |
-| Xác minh giấy tờ qua nhà cung cấp | Cần trường nào, nhà cung cấp làm gì? | Chỉ xuất dữ liệu nằm trong hợp đồng xử lý |
-| Ghi sự kiện chống lạm dụng | Sự kiện nào giúp điều tra hành vi giả mạo? | Ghi thông tin tối thiểu theo schema |
-| Mời phỏng vấn trải nghiệm | Đây có phải mục đích tùy chọn riêng biệt? | Kiểm tra consent cho đúng mục đích |
-| Thay phương thức xác thực | Người dùng đã xác nhận thay đổi nào? | Kiểm tra quyền và bằng chứng recovery |
+| Sending recovery messages | Which contact data is used, for what purpose? | Bound message content and recipients |
+| Document verification via provider | Which fields are needed, what does the provider do? | Export only data covered by the processing contract |
+| Logging anti-abuse events | Which events help investigate impersonation? | Log minimal information per schema |
+| Inviting to experience interviews | Is this a separate optional purpose? | Check consent for that exact purpose |
+| Replacing authentication method | Which change did the user confirm? | Verify authorization and recovery evidence |
 
-Bảng này không ấn định sẵn cơ sở pháp lý cho từng hàng. Nó chỉ ra quyết định nào phải có trước khi lập trình.
+This table does not pre-assign a legal basis to each row. It identifies which decisions must exist before coding.
 
-Nếu cấu hình của hoạt động chưa được duyệt, trạng thái đúng là `POLICY_REVIEW_REQUIRED`. Không tự chọn `CONSENT` để hoàn thành biểu mẫu, cũng không tự đổi thành một cơ sở khác khi người dùng từ chối.
+If an activity's configuration is not yet approved, the right state is `POLICY_REVIEW_REQUIRED`. Do not pick `CONSENT` just to finish a form, nor switch automatically to another basis when a user declines.
 
-### 3.3. Tách mục đích khỏi phương tiện
+### 3.3. Separate purpose from means
 
-“Dùng vendor X” là mô tả phương tiện hoặc bên tham gia, chưa phải mục đích hoàn chỉnh. “Xác minh người yêu cầu để quyết định có cho thay MFA hay không” mô tả rõ hơn hoạt động đang phục vụ điều gì.
+"Using vendor X" describes a means or participant, not a complete purpose. "Verifying the requester to decide whether to allow MFA replacement" better describes what the activity serves.
 
-Ngược lại, “cải thiện dịch vụ” quá rộng để backend xác định những job nào được chạy. Trong ví dụ bài này, dùng mã mục đích cụ thể:
+Conversely, "improve the service" is too broad for the backend to determine which jobs may run. In this lesson's examples, use specific purpose codes:
 
 ```text
 RECOVERY_IDENTITY_CHECK
@@ -86,66 +86,66 @@ RECOVERY_SECURITY_AUDIT
 RECOVERY_EXPERIENCE_INTERVIEW
 ```
 
-Cùng một tệp ảnh có thể bị yêu cầu dùng bởi hai hoạt động khác nhau. Hệ thống phải xét từng hoạt động; không truyền quyền sử dụng ảnh từ bước xác minh sang tác vụ nghiên cứu chỉ vì dữ liệu đã có sẵn.
+The same image file might be requested by two different activities. The system must evaluate each activity separately; do not propagate permission to use an image from the verification step to a research job merely because the data is already present.
 
-## 4. Thiết kế giao diện để người dùng hiểu được lựa chọn
+## 4. Designing interfaces so users understand their choices
 
-### 4.1. Trình bày theo từng quyết định
+### 4.1. Present decisions individually
 
-Một màn hình minh họa có thể chia thành ba khối:
+An illustrative screen can be divided into three blocks:
 
 ```text
-KHÔI PHỤC PHƯƠNG THỨC MFA
+RECOVER MFA METHOD
 
-Thông tin về bước xác minh
-Chúng tôi sẽ kiểm tra bằng chứng bạn cung cấp để đánh giá yêu cầu.
-Xem dữ liệu cần dùng, bên xử lý và thời hạn lưu tại “Chi tiết”.
+Information about the verification step
+We will check the evidence you provide to evaluate your request.
+See required data, processors, and retention period under "Details".
 
-Thay đổi bạn đang yêu cầu
-Phương thức MFA mới: khóa bảo mật vừa đăng ký trong phiên này.
-Sau khi hoàn tất, các phiên thuộc phạm vi chính sách sẽ bị thu hồi.
+Change you are requesting
+New MFA method: security key just registered in this session.
+After completion, sessions within policy scope will be revoked.
 
-[ Xác nhận yêu cầu thay MFA ]    [ Hủy yêu cầu ]
+[ Confirm MFA replacement ]    [ Cancel request ]
 
-Lựa chọn riêng sau khôi phục
-[ ] Tôi muốn được liên hệ qua email để phỏng vấn về trải nghiệm này.
-    Bạn có thể thay đổi lựa chọn tại “Tùy chọn liên hệ”.
+Separate post-recovery option
+[ ] I want to be contacted via email for an interview about this experience.
+    You can change this choice in "Contact preferences".
 ```
 
-Đây là bố cục minh họa, không phải nội dung thông báo đầy đủ. Khi triển khai, “Chi tiết” phải mở được trước khi quyết định và phải có nội dung thật cho đúng phương thức đang sử dụng.
+This is an illustrative layout, not complete notice text. When implementing, "Details" must open prior to deciding and contain accurate content for the exact method being used.
 
-Nút xác nhận thay MFA không đồng thời bật lựa chọn phỏng vấn. Việc không chọn phỏng vấn không làm đổi ngưỡng kiểm chứng danh tính.
+The Confirm MFA replacement button does not simultaneously enable the interview option. Not selecting the interview option does not alter identity verification thresholds.
 
-Trong thiết kế này, mục tùy chọn bắt đầu ở trạng thái chưa chọn. Backend cũng bắt đầu ở trạng thái `NOT_GRANTED`; không suy ra đồng ý từ việc field bị thiếu trong request.
+In this design, the optional item starts unchecked. The backend also starts in `NOT_GRANTED`; do not infer consent from a missing field in a request.
 
-### 4.2. Đưa thông tin quan trọng ra trước thời điểm thu thập
+### 4.2. Surface key information before collection
 
-Nếu hệ thống xin ảnh giấy tờ rồi mới giải thích ảnh được chuyển đi đâu, người dùng đã không có thông tin đó lúc cung cấp dữ liệu.
+If the system requests ID document images and only afterward explains where the images are sent, the user lacked that information when providing the data.
 
-Một luồng dễ kiểm soát hơn là:
+A more controllable flow is:
 
-1. Backend xác định phương thức và nội dung thông báo tương ứng.
-2. Giao diện hiển thị những dữ liệu sắp được yêu cầu.
-3. Người dùng chọn hoặc xác nhận theo yêu cầu của hoạt động.
-4. Backend kiểm tra điều kiện trước khi phát hành quyền upload hoặc chuyển dữ liệu.
+1. Backend determines the method and corresponding notice content.
+2. Interface displays which data will be requested.
+3. User chooses or confirms per the activity's requirements.
+4. Backend checks conditions before issuing upload or data-transfer authorization.
 
-Việc kiểm tra ở bước 4 quan trọng vì người dùng có thể gọi API trực tiếp, dùng tab cũ hoặc sửa payload. Một checkbox chỉ tồn tại trong trình duyệt không bảo vệ được API.
+The check at step 4 matters because a user can call APIs directly, use an old tab, or alter payloads. A checkbox existing only in the browser does not protect an API.
 
-### 4.3. Duy trì lựa chọn khi đổi ngôn ngữ và công nghệ hỗ trợ
+### 4.3. Preserve choices across language changes and assistive technologies
 
-Mỗi bản dịch của nội dung hiển thị cần ánh xạ đến một phiên bản được quản lý. Không giả định bản tiếng Việt và tiếng Anh diễn đạt cùng phạm vi chỉ vì dùng chung một khóa.
+Each translation of displayed content must map to a managed version. Do not assume Vietnamese and English versions express the same scope merely because they share a key.
 
-Thiết kế nên lưu cả locale và định danh nội dung đã hiển thị. Nhãn điều khiển cần đọc được bằng trình đọc màn hình; nút từ chối và đường dẫn rút lại phải sử dụng được bằng bàn phím.
+The design should store both the locale and the identifier of the displayed content. Control labels must be readable by screen readers; decline buttons and withdrawal paths must be keyboard-accessible.
 
-Không dùng bộ đếm thời gian ngắn để ép người dùng quyết định về mục đích tùy chọn. Nếu token recovery sắp hết hạn, thông báo rõ tình trạng token và cung cấp cách tiếp tục phù hợp, thay vì biến thời hạn kỹ thuật thành sức ép phải chấp thuận thêm dữ liệu.
+Do not use short countdown timers to pressure users into deciding on optional purposes. If a recovery token is about to expire, clearly inform users of token status and provide an appropriate way to continue rather than turning a technical timeout into pressure to accept additional data use.
 
-## 5. Consent không thay thế quyền khôi phục tài khoản
+## 5. Consent does not replace account recovery authorization
 
-### 5.1. Người yêu cầu chưa chắc là chủ tài khoản
+### 5.1. The requester is not necessarily the account owner
 
-Trước khi xác minh, `claimant` chỉ là người đang đưa ra yêu cầu. Kẻ tấn công có thể nhập email của nạn nhân rồi tự tick mọi checkbox.
+Prior to verification, the `claimant` is only someone making a request. An attacker can enter a victim's email and tick every checkbox themselves.
 
-Vì vậy, bản ghi trước xác minh nên thể hiện rõ:
+Therefore, pre-verification records should clearly express:
 
 ```text
 actor_type = UNVERIFIED_CLAIMANT
@@ -154,37 +154,37 @@ claimed_account_reference = internal_target_reference
 ownership_verified = false
 ```
 
-Không đặt `actor_type = ACCOUNT_OWNER` chỉ vì request chứa email trùng với tài khoản. Cũng không cập nhật ngay tùy chọn liên hệ lâu dài của tài khoản từ một người chưa được xác minh.
+Do not set `actor_type = ACCOUNT_OWNER` merely because the request contains an email matching an account. Nor immediately update an account's long-term contact preferences based on an unverified actor.
 
-Trong thiết kế của bài, mục đích phỏng vấn chỉ được đề nghị sau khi recovery hoàn tất và người dùng có phiên đăng nhập phù hợp. Cách bố trí này giảm việc phải gán lựa chọn của claimant cho một chủ thể chưa xác định.
+In this lesson's design, the interview purpose is offered only after recovery completes and the user holds an appropriate authenticated session. This layout reduces assigning a claimant's choice to an unconfirmed subject.
 
-Nếu nghiệp vụ cần quyết định trước xác minh cho một hoạt động cụ thể, bằng chứng phải gắn với claimant và lần thử đó. Việc liên kết nó với tài khoản sau này cần sự kiện xác minh rõ ràng; không sửa lịch sử để làm như danh tính đã được biết từ đầu.
+If business logic needs a pre-verification decision for a specific activity, the evidence must bind to the claimant and that attempt. Linking it to the account later requires an explicit verification event; do not rewrite history to make it look like identity was known from the start.
 
-### 5.2. Cổng thay authenticator độc lập với consent
+### 5.2. Authenticator replacement gate is independent of consent
 
-Đối với thay MFA, backend phải có quyết định riêng về:
+For MFA replacement, the backend must make an independent decision regarding:
 
-- Lần thử recovery còn hiệu lực và chưa bị hủy.
-- Bằng chứng đạt chính sách của phương thức đang dùng.
-- Thay đổi được xác nhận đúng với dữ liệu backend đang giữ.
-- Quyền thực thi dùng một lần còn hiệu lực.
-- Các điều kiện rủi ro, thời gian chờ và kiểm soát session đã được xét.
+- Recovery attempt still valid and not canceled.
+- Evidence meets policy for the method in use.
+- Confirmed change matches data held by the backend.
+- Single-use execution permission remains valid.
+- Risk conditions, cooldowns, and session controls evaluated.
 
-Không thêm điều kiện “đồng ý phỏng vấn” vào danh sách này. Nó không làm mạnh hơn bằng chứng sở hữu tài khoản.
+Do not add "consented to interview" to this list. It does not strengthen proof of account ownership.
 
-Một trạng thái kỹ thuật hữu ích là:
+A useful technical invariant is:
 
 ```text
 processing_permission != recovery_authorization
 ```
 
-Vế trái trả lời hoạt động xử lý dữ liệu có được thực hiện hay không. Vế phải trả lời hành động khôi phục cụ thể có được phép hay không. Chúng có thể cùng cần cho một bước, nhưng không thể thay thế cho nhau.
+The left side answers whether a data processing activity may run. The right side answers whether a specific recovery action is permitted. Both may be needed for a step, but they cannot substitute for one another.
 
-## 6. Mô hình bằng chứng theo mục đích, phiên bản và actor
+## 6. Evidence model by purpose, version, and actor
 
-Hướng dẫn ICO cho UK GDPR đề cập việc lưu ai đã đồng ý, khi nào, bằng cách nào và nội dung họ được cung cấp. Phiên bản tài liệu giúp liên hệ bằng chứng với thông tin tại thời điểm đó. [Nguồn: ICO — Obtain, record and manage consent](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/lawful-basis/consent/how-should-we-obtain-record-and-manage-consent/).
+ICO guidance for UK GDPR mentions recording who consented, when, how, and what information they were given. Document versioning links evidence to the information provided at that time. [Source: ICO — Obtain, record and manage consent](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/lawful-basis/consent/how-should-we-obtain-record-and-manage-consent/).
 
-Với hệ thống minh họa, một sự kiện có thể có dạng:
+In the illustrative system, an event may look like:
 
 ```json
 {
@@ -205,52 +205,52 @@ Với hệ thống minh họa, một sự kiện có thể có dạng:
 }
 ```
 
-Các giá trị chỉ dùng để minh họa schema.
+Values are purely to illustrate the schema.
 
-### 6.1. Những trường cần có ý nghĩa rõ ràng
+### 6.1. Fields requiring clear semantics
 
-`purposeId` xác định mục đích. `purposeVersion` phân biệt các phạm vi của mục đích đó. `noticeArtifactId` trỏ đến nội dung thực tế được hiển thị, còn digest hỗ trợ phát hiện thay đổi.
+`purposeId` identifies the purpose. `purposeVersion` distinguishes scopes of that purpose. `noticeArtifactId` points to the actual displayed content, while the digest helps detect tampering.
 
-Hash không cho phép tái tạo nội dung gốc. Nếu chỉ giữ digest nhưng xóa mọi bản nội dung thông báo, hệ thống không thể trình bày người dùng đã được đọc gì. Thiết kế cần quản lý bản nội dung được tham chiếu với kiểm soát truy cập và vòng đời phù hợp.
+A hash cannot reconstruct original content. If only digests are kept while all copies of the notice content are deleted, the system cannot show what the user read. The design must manage referenced content artifacts with appropriate access controls and lifecycles.
 
-`actorRef` là định danh nội bộ. Nó không tự chứng minh một mức xác minh; mức đó cần được thể hiện bằng `actorAssurance` và bằng chứng liên quan.
+`actorRef` is an internal identifier. It does not itself prove a verification level; that level must be expressed via `actorAssurance` and related evidence.
 
-`recordedAt` lấy từ đồng hồ server. Thời gian client có thể được giữ như dữ kiện phụ nếu có nhu cầu, nhưng không được dùng làm mốc duy nhất để quyết định thứ tự các thay đổi.
+`recordedAt` comes from the server clock. Client time may be stored as auxiliary data if needed, but must not serve as the sole marker deciding change ordering.
 
-`effectiveRevision` hỗ trợ phân biệt một lựa chọn cũ với trạng thái hiện hành. Đừng dùng thời gian gần đúng của hai hệ thống phân tán để quyết định sự kiện nào thắng khi đã có revision do hệ thống sở hữu.
+`effectiveRevision` helps distinguish an old choice from current state. Do not use approximate timestamps from two distributed systems to decide which event wins when a system-owned revision is available.
 
-### 6.2. Tách lịch sử khỏi trạng thái hiện hành
+### 6.2. Separate history from current state
 
-Có thể dùng hai cấu trúc:
+Two structures can be used:
 
 ```text
 consent_event
-  Lịch sử GRANTED / WITHDRAWN / RECONFIRMED với phạm vi cụ thể.
+  History of GRANTED / WITHDRAWN / RECONFIRMED with specific scope.
 
 consent_current
-  Trạng thái đang có hiệu lực cho tenant + subject + purpose,
-  kèm purposeVersion và revision.
+  Currently effective state for tenant + subject + purpose,
+  along with purposeVersion and revision.
 ```
 
-Lịch sử phục vụ giải thích quyết định; trạng thái hiện hành phục vụ kiểm tra trước khi xử lý. Nếu hai cấu trúc được cập nhật riêng rẽ và có thể lệch nhau, tác vụ nền có thể chạy với quyền cũ.
+History serves to explain decisions; current state serves pre-processing checks. If the two structures update separately and can drift apart, background jobs may run with stale permissions.
 
-Trong ví dụ này, cập nhật lịch sử, trạng thái hiện hành và outbox trong cùng giao dịch. Idempotency key cần ràng buộc với tenant, actor, mục đích và thao tác; không nhận một khóa trùng của tenant khác rồi trả về bằng chứng không thuộc người gọi.
+In this example, update history, current state, and outbox within the same transaction. Idempotency keys must bind to tenant, actor, purpose, and operation; do not accept a colliding key from another tenant and return evidence belonging to someone else.
 
-“Lịch sử không sửa tùy tiện” cũng không có nghĩa lưu dữ liệu cá nhân vĩnh viễn. Vòng đời của bằng chứng phải được thiết kế cùng cơ chế hạn chế truy cập và xóa phù hợp.
+"Non-arbitrary history" also does not mean retaining personal data forever. Evidence lifecycles must be designed alongside access restriction and appropriate deletion mechanisms.
 
-### 6.3. Không nhét bí mật vào bằng chứng
+### 6.3. Do not pack secrets into evidence
 
-Không đưa mật khẩu, OTP, recovery code, reset URL đầy đủ hoặc token bearer vào sự kiện consent. Ảnh giấy tờ và nội dung sinh trắc học cũng không cần bị nhân bản vào log để chứng minh một nút đã được chọn.
+Do not put passwords, OTPs, recovery codes, full reset URLs, or bearer tokens into consent events. Document photos and biometric contents also should not be duplicated into logs just to prove a button was clicked.
 
-Nếu cần liên kết với hồ sơ xác minh, dùng tham chiếu có kiểm soát thay vì sao chép dữ liệu nhạy cảm. Các dashboard không nên hiển thị token hoặc toàn bộ định danh liên hệ.
+If linkage to verification records is needed, use controlled references instead of copying sensitive data. Dashboards should not display tokens or full contact identifiers.
 
-Một actor nội bộ có quyền đọc nhật ký consent không vì thế được quyền đọc mọi bằng chứng danh tính. Đây là hai nhu cầu truy cập khác nhau.
+An internal actor permitted to read consent logs does not thereby gain permission to read all identity evidence. These are two distinct access needs.
 
-## 7. Mô hình Java: kiểm tra quyền xử lý cho một mục đích tùy chọn
+## 7. Java model: checking processing permission for an optional purpose
 
-Ví dụ sau chỉ mô hình hóa quyết định cho tác vụ phỏng vấn sau recovery. Nó không chọn cơ sở pháp lý, không cấp quyền thay MFA và không phải endpoint hoàn chỉnh.
+The following example models only the decision for a post-recovery interview job. It does not choose a legal basis, does not authorize MFA replacement, and is not a complete endpoint.
 
-Cấu hình `PurposePolicy` phải được nạp từ chính sách backend đã duyệt. `ConsentSnapshot` phải lấy từ kho trạng thái theo đúng tenant và subject mà server đã xác định.
+`PurposePolicy` configuration must be loaded from approved backend policy. `ConsentSnapshot` must be fetched from the state store for the exact tenant and subject established by the server.
 
 ```java
 import java.util.Objects;
@@ -330,191 +330,191 @@ final class OptionalProcessingGate {
 }
 ```
 
-### 7.1. Vì sao job mang revision nhưng vẫn phải đọc trạng thái hiện hành?
+### 7.1. Why does the job carry a revision yet still read current state?
 
-Giả sử job được tạo lúc revision 12 và consent đang `GRANTED`. Sau đó người dùng rút lại, trạng thái chuyển sang revision 13.
+Suppose the job was created at revision 12 while consent was `GRANTED`. Then the user withdraws, advancing the state to revision 13.
 
-Nếu job chỉ kiểm tra dữ liệu được sao chép lúc enqueue, nó sẽ tiếp tục gửi lời mời. Ở mô hình trên, job phải tải trạng thái mới; trạng thái `WITHDRAWN` làm nó bị bỏ qua.
+If the job only checks data copied at enqueue time, it will proceed to send the invitation. In the model above, the job must load current state; the `WITHDRAWN` state causes it to be skipped.
 
-Nếu người dùng lại cấp consent ở revision 14, job cũ vẫn không được tự sống lại. Việc cấp mới có thể thuộc một tương tác khác; hệ thống có thể tạo job mới nếu chính sách cho phép.
+If the user grants consent again at revision 14, the old job still must not revive automatically. The new grant may belong to a separate interaction; the system can enqueue a new job if policy allows.
 
-### 7.2. Kiểm tra thuần túy chưa giải quyết hết cạnh tranh dữ liệu
+### 7.2. Pure checks do not solve all data races
 
-`decide()` chỉ đánh giá snapshot đầu vào. Sau khi hàm trả `ALLOW`, withdrawal vẫn có thể đến trước lúc gửi yêu cầu ra ngoài.
+`decide()` only evaluates input snapshots. After it returns `ALLOW`, a withdrawal may still arrive before dispatching an external request.
 
-Thiết kế thực tế cần xác định một điểm cam kết rõ ràng giữa thu hồi và bắt đầu tác vụ. Ví dụ, dispatcher và thao tác withdrawal cùng dùng cơ chế tuần tự theo tenant + subject + purpose để ghi nhận job đã được nhận thực thi hay đã bị hủy. Không chỉ đọc cache rồi gửi.
+Real designs need an explicit commit point between revocation and job execution start. For example, the dispatcher and withdrawal operation share a serialization mechanism per tenant + subject + purpose to record whether the job was claimed for execution or canceled. Do not merely read a cache and send.
 
-Không nên tuyên bố rằng một giao dịch database có thể rollback email đã gửi hoặc dữ liệu đã được vendor nhận. Với tác vụ bên ngoài, cần mô tả ranh giới đã gửi, đang chờ và có thể hủy; đồng thời có cơ chế yêu cầu dừng hoặc xử lý dữ liệu ở phía nhận khi phù hợp.
+Do not claim a database transaction can roll back an already-sent email or data already received by a vendor. For external tasks, define boundaries for sent, pending, and cancelable, and maintain mechanisms to request stops or data handling at the recipient when appropriate.
 
-Khi triển khai, service còn phải kiểm tra quyền người gọi, chống CSRF theo cơ chế xác thực đang sử dụng, giới hạn lưu lượng, xác thực đầu vào và ghi nhận idempotency. Chúng nằm ngoài hàm minh họa này.
+In production, the service must also enforce caller authorization, CSRF protection matching the authentication mechanism, rate limiting, input validation, and idempotency recording. These sit outside this illustrative function.
 
-## 8. Withdrawal là một sự kiện nghiệp vụ cần được thực thi
+## 8. Withdrawal is an enforceable business event
 
-### 8.1. Phân biệt ba yêu cầu khác nhau
+### 8.1. Distinguish three different requests
 
-| Yêu cầu | Đối tượng bị tác động | Hành vi trong thiết kế minh họa |
+| Request | Target affected | Behavior in illustrative design |
 | --- | --- | --- |
-| Hủy recovery | Một lần thử khôi phục | Ngừng lần thử, vô hiệu quyền thực thi còn chờ |
-| Rút lại consent phỏng vấn | Một mục đích tùy chọn | Cập nhật trạng thái và chặn job của mục đích đó |
-| Báo “tôi không yêu cầu thay MFA” | Một sự kiện an ninh | Mở xử lý nghi ngờ chiếm đoạt theo quy trình |
+| Cancel recovery | One recovery attempt | Stop the attempt, invalidate pending execution permissions |
+| Withdraw interview consent | One optional purpose | Update state and block jobs for that purpose |
+| Report "I didn't request MFA replacement" | A security event | Open suspected-compromise handling per workflow |
 
-Người dùng có thể muốn giữ tài khoản đã khôi phục nhưng không tham gia phỏng vấn nữa. Hệ thống không được hiểu thao tác đó thành “hủy tài khoản” hoặc “khôi phục lại mật khẩu cũ”.
+A user may want to keep their recovered account while no longer participating in interviews. The system must not interpret that action as "cancel account" or "revert to old password".
 
-Tương tự, một yêu cầu dừng xác minh đang chờ không tương đương với việc xóa ngay mọi nhật ký an ninh. Hệ thống cần trả lời hoạt động nào đã dừng và dữ liệu nào được xử lý tiếp theo chính sách của hoạt động đó.
+Similarly, a request to stop pending verification does not equal immediate deletion of all security logs. The system must answer which activities stopped and how data is handled next per those activities' policies.
 
-Trong ví dụ GDPR, Điều 7 cho phép rút lại bất kỳ lúc nào và việc rút lại không làm mất tính hợp pháp của xử lý đã dựa trên consent trước đó. Đây không phải cơ chế đảo ngược mọi giao dịch đã hoàn tất. [Nguồn: GDPR, Điều 7(3)](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
+In the GDPR example, Article 7 allows withdrawal at any time, and withdrawal does not affect the lawfulness of processing based on consent before withdrawal. It is not a mechanism to undo every already-completed transaction. [Source: GDPR, Article 7(3)](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
 
-### 8.2. Luồng rút lại minh họa
+### 8.2. Illustrative withdrawal flow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant API as API tùy chọn
+    actor U as User
+    participant API as Optional API
     participant DB as Consent store
-    participant Q as Outbox và hàng đợi
-    participant W as Worker xử lý
+    participant Q as Outbox and queue
+    participant W as Processing worker
 
-    U->>API: Rút lại mục đích phỏng vấn
-    API->>API: Xác minh actor và phạm vi yêu cầu
-    API->>DB: Ghi WITHDRAWN và tăng revision
-    Note over DB,Q: Trạng thái và outbox cùng giao dịch
-    API->>Q: Ghi sự kiện thay đổi có thể phát lại
-    API-->>U: Xác nhận đã nhận thay đổi
-    Q-->>W: Phát sự kiện
-    W->>DB: Đọc trạng thái trước khi nhận job
-    DB-->>W: WITHDRAWN, revision mới
-    W->>W: Bỏ qua job đang chờ
+    U->>API: Withdraw interview purpose
+    API->>API: Verify actor and request scope
+    API->>DB: Write WITHDRAWN and increment revision
+    Note over DB,Q: State and outbox in same transaction
+    API->>Q: Write replayable change event
+    API-->>U: Confirm change received
+    Q-->>W: Deliver event
+    W->>DB: Read state before claiming job
+    DB-->>W: WITHDRAWN, new revision
+    W->>W: Skip pending job
 ```
 
-Sự kiện từ outbox giúp truyền thay đổi, nhưng không phải nguồn quyền duy nhất. Nếu worker chưa nhận được sự kiện, kiểm tra trạng thái trước khi nhận job vẫn cần hoạt động.
+Outbox events help propagate changes, but are not the sole source of authority. If a worker has not yet received the event, checking state before claiming the job must still catch it.
 
-Trạng thái giao diện cũng cần phân biệt “đã ghi nhận withdrawal” với “đã hoàn thành mọi tác vụ xóa tại nhà cung cấp”. Nếu thao tác thứ hai cần thời gian, trả tiến độ riêng; không báo xong toàn bộ chỉ vì database nội bộ đã đổi một cờ.
+UI states must also distinguish "withdrawal recorded" from "all vendor deletion tasks completed". If the second step takes time, report separate progress rather than declaring everything done simply because an internal database flipped a flag.
 
-### 8.3. Cho phép thao tác khi người dùng đang mất quyền đăng nhập
+### 8.3. Allowing operations while the user lacks login access
 
-Một người bị mất thiết bị không thể luôn dùng phiên đăng nhập bình thường. Thiết kế cần có kênh xử lý phù hợp cho việc hủy lần thử hoặc quản lý yêu cầu đang diễn ra.
+Someone who lost a device cannot always use a normal logged-in session. The design needs an appropriate channel to cancel an attempt or manage ongoing requests.
 
-Tuy nhiên, một liên kết hủy lần thử không nên có quyền chỉnh mọi tùy chọn của tài khoản. Capability phải giới hạn vào hành động được cấp, lần thử tương ứng và thời hạn của nó.
+However, an attempt-cancellation link should not carry permission to edit all account preferences. The capability must be restricted to the granted action, the corresponding attempt, and its expiration window.
 
-Nếu dùng token cho hành động đó, áp dụng thiết kế token ngẫu nhiên, dùng một lần và hết hạn phù hợp; không tự đăng nhập người dùng chỉ vì họ vừa đặt lại mật khẩu. Đây là các khuyến nghị của OWASP cho luồng quên mật khẩu. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+If using a token for that action, apply random, single-use, appropriately expiring token design; do not automatically log the user in simply because they just reset their password. These are OWASP recommendations for forgot-password flows. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Không dùng đường dẫn công khai chỉ chứa email để thay đổi consent của tài khoản: bất kỳ ai biết email đều có thể gây thay đổi hoặc làm lộ trạng thái.
+Do not use a public URL containing only an email address to modify an account's consent: anyone knowing the email could cause modifications or leak status.
 
-## 9. Thông báo bảo mật và thông điệp tùy chọn cần có tuyến xử lý riêng
+## 9. Security notifications and optional messages need separate pipelines
 
-NIST SP 800-63B-4 yêu cầu thông báo khi recovery trong phạm vi hệ thống áp dụng hướng dẫn này. Mục tiêu là giúp phát hiện hành vi khôi phục giả mạo. Đây là yêu cầu của một khung kỹ thuật cụ thể, không phải kết luận rằng mọi dịch vụ trên thế giới cùng chịu một nghĩa vụ pháp lý. [Nguồn: NIST SP 800-63B-4, mục 4.2.3 và 4.6](https://pages.nist.gov/800-63-4/sp800-63b.html).
+NIST SP 800-63B-4 requires notifications upon recovery within systems applying that guidance. The goal is to help detect fraudulent recovery activity. This is a requirement of a specific technical framework, not a conclusion that every service worldwide carries the same legal obligation. [Source: NIST SP 800-63B-4, Sections 4.2.3 and 4.6](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Trong kiến trúc minh họa, tách:
+In the illustrative architecture, separate:
 
 ```text
 Security notification pipeline
-  Nhận sự kiện recovery và chính sách thông báo đã duyệt.
+  Receives recovery events and approved notification policy.
 
 Optional interview pipeline
-  Nhận yêu cầu phỏng vấn và kiểm tra consent đang có hiệu lực.
+  Receives interview requests and checks currently active consent.
 ```
 
-Nếu hệ thống dùng chung một cờ `emailOptIn`, việc từ chối phỏng vấn có thể vô tình làm mất cảnh báo thay MFA. Ngược lại, việc cho phép nhận cảnh báo không nên tự bật phỏng vấn.
+If a system shares a single `emailOptIn` flag, declining interviews could accidentally suppress MFA-change alerts. Conversely, allowing security alerts should not automatically opt into interviews.
 
-Thông báo security cần giải thích sự kiện và cách phản hồi khi người nhận không yêu cầu thay đổi. Không nhét nội dung quảng bá vào cùng template rồi gọi toàn bộ là cảnh báo an ninh.
+Security notifications must explain the event and how to respond if the recipient did not request the change. Do not mix promotional content into the same template and label the whole thing a security alert.
 
-Bên cạnh địa chỉ nhận, hãy kiểm soát dữ liệu trong thông điệp. Một email báo recovery không cần chứa mã khôi phục đã dùng, ảnh giấy tờ hoặc toàn bộ số điện thoại.
+Besides recipient addresses, control the data inside the message. A recovery alert email does not need to include the used recovery code, ID photos, or the full phone number.
 
-## 10. Khi có giấy tờ, sinh trắc học hoặc recovery contact
+## 10. When ID documents, biometrics, or recovery contacts are involved
 
-### 10.1. Xác minh danh tính qua nhà cung cấp
+### 10.1. Identity verification via provider
 
-Trước khi bắt đầu upload, hệ thống phải biết nhà cung cấp thực hiện hoạt động nào trong cấu hình đã duyệt. Nếu chưa xác định được phạm vi, không gửi dữ liệu trước rồi tìm cách xin đồng ý bổ sung.
+Before starting upload, the system must know which activities the provider performs under the approved configuration. If scope is not yet determined, do not send data first and try to obtain supplementary consent afterward.
 
-Thiết kế nên tách quyền bắt đầu upload khỏi quyền chuyển hồ sơ sang bước phân tích. Người dùng có thể hủy khi hồ sơ mới được lưu tạm; service cần biết chính xác trạng thái đó.
+The design should separate permission to start upload from permission to move the record to analysis. A user might cancel while the file is only temporarily staged; the service must know that exact state.
 
-Không cho phép một trường `consent = true` mở rộng quyền của nhà cung cấp sang lưu ảnh lâu dài, huấn luyện mô hình hoặc chia sẻ tiếp. Mỗi hoạt động phải đi qua quyết định phạm vi của nó.
+Do not let a `consent = true` field expand a provider's rights to long-term image retention, model training, or onward sharing. Each activity must go through its own scope decision.
 
-Tương tự, tên bước “selfie” không nói rõ hệ thống đang chụp ảnh để nhân viên xem hay tạo mẫu sinh trắc học để đối sánh. Inventory kỹ thuật cần mô tả xử lý thực tế.
+Similarly, naming a step "selfie" does not clarify whether the system is capturing a photo for human review or generating a biometric template for matching. The technical inventory must describe actual processing.
 
-### 10.2. Phương án khác phải được mô tả bằng quy trình thật
+### 10.2. Alternative options must be backed by real workflows
 
-Nếu sản phẩm cung cấp lựa chọn xác minh thủ công thay vì một phương thức dùng consent, lựa chọn đó cần có đường dẫn hoạt động, nhân sự tiếp nhận và điều kiện rõ ràng. Không ghi “liên hệ hỗ trợ” nếu hỗ trợ chỉ chuyển người dùng về cùng màn hình.
+If a product offers manual verification instead of a consent-based method, that option needs an operational path, intake staff, and clear criteria. Do not write "contact support" if support merely sends users back to the same screen.
 
-Phương án thay thế vẫn phải đạt chính sách bảo mật phù hợp. “Không muốn cung cấp ảnh” không phải lý do để hệ thống tự bỏ mọi kiểm chứng rồi cho gắn MFA mới.
+Alternative options must still satisfy appropriate security policy. "Not wanting to provide a photo" is not a reason for the system to drop all verification and allow binding new MFA.
 
-Nếu chính sách không có phương án đủ an toàn cho một trường hợp, luồng cần thể hiện kết quả không thể hoàn tất và quy trình xử lý tiếp theo, thay vì dùng câu chữ gây hiểu rằng chỉ cần thêm một checkbox sẽ giải quyết được.
+If policy has no sufficiently secure alternative for a case, the flow should present an inability-to-complete outcome and follow-up process rather than wording that implies adding one checkbox would solve it.
 
-### 10.3. Recovery contact là chủ thể khác
+### 10.3. Recovery contact as a third-party subject
 
-Khi người dùng chỉ định một người liên hệ khôi phục, dữ liệu của người liên hệ không trở thành dữ liệu có thể dùng cho mọi mục đích của chủ tài khoản.
+When a user designates a recovery contact, the contact's data does not become data usable for all purposes of the account owner.
 
-Trong mô hình nên tách chủ tài khoản, người được liên hệ, trạng thái chấp nhận vai trò và phạm vi hỗ trợ. Việc người liên hệ chấp nhận vai trò cũng không chứng minh mọi yêu cầu khôi phục gửi về sau là hợp lệ.
+The model should separate the account owner, the designated contact, role acceptance state, and assistance scope. The contact accepting the role also does not prove every future recovery request sent is legitimate.
 
-Thông điệp mời hoặc xác nhận cần hạn chế lộ dữ liệu tài khoản. Không đưa chi tiết nhạy cảm vào lời mời gửi đến một địa chỉ chưa được kiểm soát đầy đủ.
+Invitation or confirmation messages should minimize account data exposure. Do not put sensitive details into invitations sent to an incompletely controlled address.
 
-## 11. Thay đổi phiên bản, tenant và vai trò đại diện
+## 11. Version changes, tenants, and representative roles
 
-### 11.1. Không dùng mỗi phiên bản giao diện làm phạm vi consent
+### 11.1. Do not use every UI version as consent scope
 
-Thay màu nút không đồng nghĩa với việc đổi mục đích xử lý. Ngược lại, thêm một hoạt động sử dụng dữ liệu quan trọng không nên bị che bằng việc giữ nguyên `purposeVersion`.
+Changing a button color does not equate to changing the processing purpose. Conversely, adding a significant data use activity should not be masked by keeping `purposeVersion` unchanged.
 
-Trong thiết kế này, mỗi lần sửa được phân loại thành:
+In this design, each revision is classified as:
 
-- Chỉnh cách trình bày, giữ nguyên phạm vi.
-- Làm rõ nội dung nhưng cần đánh giá tính tương thích.
-- Thay đổi phạm vi, dữ liệu, bên tham gia hoặc cách sử dụng.
+- Presentation edit preserving scope.
+- Content clarification requiring compatibility assessment.
+- Change in scope, data, participants, or usage.
 
-Kết quả đánh giá quyết định có thể tiếp tục dựa vào bằng chứng cũ hay phải có lựa chọn mới. Backend không tự đoán từ số phiên bản hoặc coi mọi bản dịch đều có thể thay thế lẫn nhau.
+The assessment outcome determines whether old evidence can continue to be relied upon or a new choice is needed. The backend must not guess from version numbers or treat all translations as mutually interchangeable.
 
-Nếu phiên bản mới yêu cầu lựa chọn mới cho một mục đích tùy chọn, luồng recovery chính vẫn được đánh giá theo điều kiện bảo mật riêng của nó.
+If a new version requires a new choice for an optional purpose, the main recovery flow is still evaluated under its own security conditions.
 
-### 11.2. Consent không tự đi xuyên tenant
+### 11.2. Consent does not automatically cross tenants
 
-Một người dùng có cùng email trong hai tổ chức vẫn có thể tương tác với hai bộ chính sách và hai bên chịu trách nhiệm khác nhau.
+A user sharing the same email across two organizations may interact with two policy sets and two different responsible entities.
 
-Mọi truy vấn trạng thái và xử lý job phải bao gồm tenant. Không tải consent bằng `email + purpose` rồi dùng cho toàn hệ thống.
+Every state query and job execution must include tenant. Do not load consent by `email + purpose` and apply it system-wide.
 
-Khi chuyển tài khoản giữa các tenant, cần quyết định rõ lịch sử nào được chuyển, bằng chứng có còn phù hợp và người dùng được thông báo thế nào. Không mặc định rằng chuyển dữ liệu đăng nhập cũng chuyển mọi quyền xử lý.
+When migrating accounts across tenants, explicitly decide which history transfers, whether evidence remains valid, and how users are notified. Do not assume migrating login data also migrates all processing permissions.
 
-### 11.3. Tài khoản tổ chức và người đại diện
+### 11.3. Organizational accounts and representatives
 
-Một quản trị viên có quyền hỗ trợ reset MFA cho nhân viên không vì thế được quyền đồng ý mọi xử lý dữ liệu cá nhân thay nhân viên.
+An administrator authorized to help reset employee MFA does not thereby gain authority to consent to all personal data processing on the employee's behalf.
 
-Nếu có cơ chế đại diện, hệ thống cần ghi actor thực, tư cách đại diện, phạm vi và cách kiểm tra thẩm quyền. Không dùng chung `subjectId` cho cả người thao tác lẫn người có dữ liệu.
+If a delegation mechanism exists, the system must record the actual actor, representative capacity, scope, and authority check method. Do not share the same `subjectId` for both the operator and the data subject.
 
-Với trẻ em hoặc người giám hộ, cần cấu hình theo thị trường, loại dịch vụ và quy tắc đã đánh giá. Không hardcode một độ tuổi từ một ví dụ pháp lý thành quy tắc toàn cầu; cũng không cho quyền đại diện tồn tại vô thời hạn mà không có cơ chế xem xét.
+For children or guardians, configure according to markets, service types, and assessed rules. Do not hardcode an age from one legal example into a global rule; nor let representative permissions persist indefinitely without a review mechanism.
 
-## 12. Vòng đời dữ liệu và khả năng giải thích
+## 12. Data lifecycle and explainability
 
-Một kiến trúc có thể tách ba loại dữ liệu:
+An architecture can separate three data categories:
 
-| Loại dữ liệu | Ví dụ | Hướng thiết kế vòng đời |
+| Data category | Example | Lifecycle design direction |
 | --- | --- | --- |
-| Dữ liệu tác nghiệp recovery | Hồ sơ đang chờ xác minh | Theo vòng đời lần thử và quy trình xử lý hồ sơ |
-| Bằng chứng lựa chọn | Mục đích, phiên bản, actor, sự kiện rút lại | Theo chính sách bằng chứng có kiểm soát |
-| Nhật ký an ninh | Quyết định rủi ro, mã sự kiện, kết quả kiểm chứng | Theo nhu cầu bảo mật đã được xác định |
+| Recovery operational data | Record awaiting verification | Per attempt lifecycle and case handling workflow |
+| Choice evidence | Purpose, version, actor, withdrawal events | Per controlled evidence policy |
+| Security logs | Risk decisions, event codes, verification results | Per defined security needs |
 
-Không dùng một thời hạn tùy ý cho tất cả các loại rồi gọi đó là yêu cầu pháp luật. Bài này không đặt con số ngày lưu chung, vì con số đó phụ thuộc hoạt động và chính sách áp dụng.
+Do not pick an arbitrary duration for all categories and call it a legal requirement. This lesson does not set a universal retention day count, because that figure depends on activities and applicable policy.
 
-Quy trình xóa nên biết dữ liệu nào nằm trong database chính, object storage, hàng đợi, hệ thống hỗ trợ và nhà cung cấp. Việc xóa một hàng trong `consent_current` không bảo đảm các bản sao của dữ liệu tác nghiệp đã được xử lý.
+Deletion workflows must know which data resides in primary databases, object storage, queues, support systems, and providers. Deleting a row in `consent_current` does not guarantee operational data copies have been handled.
 
-Đồng thời, không xóa trạng thái withdrawal theo cách khiến job cũ hiểu nhầm là “chưa từng có lựa chọn nên được phép chạy”. Trạng thái không tồn tại phải có ngữ nghĩa an toàn cho mục đích tùy chọn: không có active grant.
+At the same time, do not delete withdrawal state in a way that causes old jobs to misread it as "never had a choice, so allowed to run". Absent state must have safe semantics for optional purposes: no active grant.
 
-Khi người dùng yêu cầu giải thích, hệ thống cần trả lời được bằng dữ liệu có cấu trúc: hoạt động nào được thực hiện, mục đích nào, dựa vào phiên bản nào, và trạng thái nào có hiệu lực tại thời điểm nhận thực thi.
+When a user requests an explanation, the system should answer with structured data: which activity ran, for which purpose, under which version, and which state was in effect at execution claim time.
 
-## 13. Những lỗi triển khai điển hình và cách nhận diện
+## 13. Typical implementation mistakes and how to detect them
 
-| Lỗi | Tình huống làm lộ lỗi | Thiết kế khắc phục |
+| Mistake | Scenario exposing the bug | Remediation design |
 | --- | --- | --- |
-| Một cờ cho mọi mục đích | Từ chối phỏng vấn làm mất cảnh báo MFA | Tách policy và pipeline theo mục đích |
-| Client quyết định cơ sở xử lý | Request tự gửi `basis = APPROVED` | Chỉ backend nạp policy đã duyệt |
-| Claimant bị coi là chủ tài khoản | Nhập email người khác rồi sửa tùy chọn | Ghi assurance và kiểm tra actor |
-| Chỉ kiểm tra consent lúc enqueue | Rút lại khi job đang nằm trong hàng đợi | Kiểm tra lại ở thời điểm nhận thực thi |
-| Grant mới làm sống job cũ | Consent revision 12 bị rút rồi cấp lại ở 14 | Ràng buộc job với revision phù hợp |
-| Chỉ lưu hash thông báo | Không thể trình bày nội dung đã hiển thị | Quản lý artifact được tham chiếu |
-| Nhầm hủy recovery với withdrawal | Rút phỏng vấn làm hủy quyền đăng nhập mới | Tách hành động và phạm vi ảnh hưởng |
-| Consent vượt tenant | Email giống nhau dùng chung lựa chọn | Kiểm tra tenant ở mọi lớp |
-| Ghi quá nhiều vào audit | Log consent chứa reset URL và giấy tờ | Dùng tham chiếu, loại bỏ secret |
-| Đánh giá xong rồi gửi từ cache cũ | Withdrawal chen giữa hai thao tác | Thiết kế điểm cam kết và điều phối cạnh tranh |
+| Single flag for all purposes | Declining interview drops MFA alerts | Separate policies and pipelines by purpose |
+| Client decides processing basis | Request sends `basis = APPROVED` | Backend alone loads approved policy |
+| Claimant treated as account owner | Entering someone else's email modifies preferences | Record assurance and verify actor |
+| Checking consent only at enqueue | Withdrawal occurs while job sits in queue | Re-check at execution claim time |
+| New grant revives old job | Consent rev 12 withdrawn then re-granted at 14 | Bind jobs to appropriate revision |
+| Storing only notice hashes | Cannot show what text was displayed | Manage referenced notice artifacts |
+| Confusing recovery cancel with withdrawal | Withdrawing interview cancels new login access | Separate actions and impact scopes |
+| Cross-tenant consent | Identical emails share choices | Enforce tenant checks at every layer |
+| Logging too much in audit | Consent logs contain reset URLs and IDs | Use references, exclude secrets |
+| Evaluating then sending from stale cache | Withdrawal slips between the two operations | Design commit points and concurrency control |
 
-Các tình huống này là tiêu chí thiết kế và kiểm chứng cho hệ thống sẽ được triển khai, không phải cam kết rằng ví dụ Java đã xử lý toàn bộ chúng.
+These scenarios are design and verification criteria for a system to be implemented, not a guarantee that the Java example handles all of them.
 
-Khi kiểm tra một luồng cụ thể, hãy lần theo một lần thử recovery từ màn hình đến API, kho trạng thái, hàng đợi và vendor. Ở mỗi điểm, xác định actor, mục đích, phiên bản và quyền thực thi đang được dùng.
+When inspecting a concrete flow, trace a recovery attempt from the UI through APIs, state stores, queues, and vendors. At each point, identify the actor, purpose, version, and execution authority being used.
 
-Một quyết định có thể giải thích được không chỉ cần bản ghi “đã đồng ý”. Nó cần liên kết được lựa chọn cụ thể với đúng người thao tác, đúng hoạt động và đúng trạng thái tại thời điểm xử lý, đồng thời giữ các điều kiện chống chiếm đoạt tài khoản hoạt động độc lập.
+An explainable decision needs more than a record saying "agreed". It must link a specific choice to the right operator, right activity, and right state at processing time while keeping anti-takeover controls operating independently.

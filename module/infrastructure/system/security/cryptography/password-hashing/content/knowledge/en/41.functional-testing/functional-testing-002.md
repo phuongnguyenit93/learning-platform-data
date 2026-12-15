@@ -1,21 +1,21 @@
-# Test verify đúng mật khẩu
+# Testing Correct Password Verification
 
-**Test verify đúng mật khẩu** kiểm tra rằng password người dùng nhập chính xác được hệ thống xác minh thành công bằng **password hash đã lưu**, đúng thuật toán, salt, tham số và quy tắc chuyển đổi chuỗi thành byte đã dùng khi tạo credential. Đây là phép kiểm tra cốt lõi của luồng đăng nhập: người dùng hợp lệ phải đăng nhập được sau khi đăng ký, sau khi đổi mật khẩu và sau khi dữ liệu credential được đọc lại từ kho lưu trữ.
+**Testing correct password verification** verifies that a password accurately entered by a user is successfully verified by the system against the **stored password hash**, using the exact algorithm, salt, parameters, and string-to-byte conversion rules used when the credential was created. This is the core check of the login flow: legitimate users must be able to log in after registration, after changing their password, and after credential data is read back from storage.
 
-Một test chỉ gọi hàm hash rồi so sánh hai chuỗi kết quả là sai cách. Password KDF thường sinh **salt ngẫu nhiên**, vì vậy hai lần hash cùng một password có thể tạo encoded hash khác nhau. Muốn kiểm tra password đúng, test phải **verify candidate password với encoded hash đã lưu** bằng API của thư viện KDF.
+A test that merely calls the hash function and compares two resulting strings is wrong. Password KDFs typically generate a **random salt**, so hashing the same password twice can produce different encoded hashes. To test a correct password, tests must **verify the candidate password against the stored encoded hash** using the KDF library's API.
 
-Bài thuộc chương **Kiểm thử chức năng** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module hướng dẫn cách lưu và xác minh mật khẩu trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing một chiều với mã hóa thông thường, so sánh Argon2id/bcrypt/scrypt/PBKDF2, dùng salt, điều chỉnh work factor, nâng cấp hash và bảo vệ luồng đăng nhập. Bài này tập trung vào **hành vi xác minh thành công khi người dùng nhập đúng mật khẩu** và những điều kiện cần đúng để kết quả ấy đáng tin cậy.
+This lesson belongs to the **Functional Testing** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module covers storing and verifying passwords safely against offline guessing attacks, distinguishing one-way password hashing from general encryption, comparing Argon2id/bcrypt/scrypt/PBKDF2, using salts, tuning work factors, upgrading hashes, and protecting the login flow. This lesson focuses on **successful verification behavior when the user enters the correct password** and the conditions that must hold for that result to be trustworthy.
 
-**Kết quả mong đợi:** với một credential hợp lệ, password đúng phải được verify thành công trên record đã lưu; password sai, record hỏng hoặc trạng thái tài khoản không cho phép phải không được cấp quyền. Test cũng phải xác nhận ứng dụng không lưu plaintext, không tự thay salt/cost lúc verify và không nhầm “password đúng” với “đã được phép cấp full session”.
+**Expected outcome:** Given a valid credential, the correct password must verify successfully against the stored record; wrong passwords, corrupted records, or disallowed account states must not grant access. Tests must also confirm that the application does not store plaintext, does not alter salt/cost during verification, and does not confuse "password correct" with "authorized for a full session".
 
-## 1. Hợp đồng của phép verify
+## 1. The Verification Contract
 
-Một phép verify nhận hai thành phần chính:
+A verification operation takes two main inputs:
 
-1. **Candidate password:** chuỗi người dùng vừa nhập.
-2. **Stored credential:** encoded hash hoặc record chứa thuật toán, version, salt, cost, digest và metadata liên quan.
+1. **Candidate password:** the string just entered by the user.
+2. **Stored credential:** the encoded hash or record containing algorithm, version, salt, cost, digest, and related metadata.
 
-Verifier chuẩn bị candidate thành byte theo encoding policy của record, sau đó gọi đúng implementation KDF để xác minh. Về mặt khái niệm:
+The verifier prepares the candidate into bytes according to the record's encoding policy, then calls the matching KDF implementation to verify. Conceptually:
 
 ~~~text
 candidateBytes = prepare(candidatePassword, stored.encodingPolicy)
@@ -28,69 +28,69 @@ valid = KDF_Verify(
 )
 ~~~
 
-Với password đúng, kết quả verify phải là true. Với password khác, kết quả phải là false hoặc một mismatch exception theo API thư viện. **Không tự tính một hash mới bằng salt mới rồi so sánh chuỗi**, vì kết quả sẽ khác ngay cả khi password đúng.
+For the correct password, the verification result must be `true`. For any other password, the result must be `false` or a mismatch exception per the library API. **Do not compute a new hash with a fresh salt and compare strings**, because the outputs will differ even when the password is right.
 
-### Phân biệt ba kết quả
+### Distinguishing Three Outcomes
 
-| Kết quả | Ý nghĩa | Có được cấp full session? |
+| Outcome | Meaning | Should a Full Session Be Issued? |
 |---|---|---|
-| Password verify thành công | Candidate khớp với credential record | Chỉ khi các kiểm tra account/MFA khác cũng đạt |
-| Password mismatch | Candidate không khớp | Không |
-| Verify không thể thực hiện | DB, KMS, KDF capacity hoặc record format gặp lỗi | Không được giả định password sai hay tự bypass |
+| Password verify succeeded | Candidate matches credential record | Only if all other account/MFA checks also pass |
+| Password mismatch | Candidate does not match | No |
+| Verification could not execute | DB, KMS, KDF capacity, or record format failed | Must not assume wrong password or bypass |
 
-**Verify đúng là điều kiện cần, không phải điều kiện đủ cho đăng nhập thành công.** Account có thể bị disable, yêu cầu reset, cần MFA hoặc bị security hold dù password khớp.
+**Correct verification is a necessary condition, not a sufficient condition for successful login.** An account may be disabled, require a reset, require MFA, or be under a security hold even when the password matches.
 
-## 2. Luồng cần được kiểm thử
+## 2. Flow to Be Tested
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant API as Login API
     participant DB as Credential store
     participant P as Encoding policy
     participant KDF as Password KDF
     participant S as Account / session policy
 
-    U->>API: Gửi identifier và password
-    API->>DB: Đọc credential record
+    U->>API: Submit identifier and password
+    API->>DB: Read credential record
     DB-->>API: Encoded hash + metadata
-    API->>P: Chuẩn bị password theo policy của record
+    API->>P: Prepare password per record policy
     P-->>API: Candidate bytes
-    API->>KDF: Verify candidate với encoded hash
+    API->>KDF: Verify candidate against encoded hash
     KDF-->>API: Match / mismatch
     alt Password mismatch
-        API-->>U: Phản hồi đăng nhập chung
+        API-->>U: Generic login failure response
     else Password match
-        API->>S: Kiểm tra account, MFA và security state
+        API->>S: Check account, MFA, and security state
         S-->>API: Full auth / step-up / deny
-        API-->>U: Session hoặc challenge có scope phù hợp
+        API-->>U: Appropriately scoped session or challenge
     end
 ~~~
 
-Test nên theo dõi được các ranh giới:
+Tests should observe these boundaries:
 
-- API nhận đúng candidate password.
-- Credential được đọc từ nguồn lưu trữ.
-- Verifier dùng metadata đã lưu.
-- Kết quả match được truyền đúng tới bước kiểm tra account.
-- Không có session đầy đủ nếu MFA hoặc account policy chưa đạt.
-- Không ghi password vào log, trace, event hoặc database.
+- The API receives the candidate password accurately.
+- The credential is read from the storage source.
+- The verifier uses stored metadata.
+- Match results are passed accurately to account checks.
+- No full session is issued if MFA or account policy is not satisfied.
+- Passwords are never written to logs, traces, events, or the database.
 
-## 3. Test đúng tầng
+## 3. Testing at the Right Layer
 
-| Tầng test | Điều cần xác minh | Ví dụ |
+| Test Layer | What to Verify | Example |
 |---|---|---|
-| **Unit test** | KDF adapter xác minh đúng candidate với encoded hash | Hash fixture rồi verify cùng password |
-| **Repository integration** | Hash và metadata được lưu/đọc nguyên vẹn | Tạo credential, đọc lại từ database, verify |
-| **Service integration** | Login service gọi đúng verifier và xử lý kết quả | Password đúng tạo authenticated result |
-| **API end-to-end** | Người dùng đăng nhập qua HTTP thành công | Đăng ký, đăng xuất, login lại |
-| **Cross-node test** | Node khác có thể verify record đã tạo | Node A hash, node B verify |
+| **Unit test** | KDF adapter verifies candidate against encoded hash | Hash fixture then verify same password |
+| **Repository integration** | Hash and metadata are stored/read intact | Create credential, read back from database, verify |
+| **Service integration** | Login service calls verifier properly and handles result | Correct password produces authenticated result |
+| **API end-to-end** | User logs in via HTTP successfully | Register, log out, log back in |
+| **Cross-node test** | Another node can verify created record | Node A hashes, Node B verifies |
 
-Một unit test gọi trực tiếp thư viện KDF không chứng minh API login đang đọc đúng cột database. Một API test chỉ mock verifier trả true cũng không chứng minh thư viện KDF được gọi đúng. Nên có ít nhất **unit test cho adapter và integration test đi qua credential store**.
+A unit test calling the KDF library directly does not prove the login API reads the right database column. An API test that mocks the verifier to return `true` also does not prove the KDF library is invoked properly. Have at least **unit tests for the adapter and integration tests going through the credential store**.
 
-## 4. Chuẩn bị fixture an toàn
+## 4. Preparing Safe Fixtures
 
-Sử dụng account và password giả dành riêng cho test:
+Use dedicated synthetic accounts and passwords for testing:
 
 ~~~json
 {
@@ -103,24 +103,24 @@ Sử dụng account và password giả dành riêng cho test:
 }
 ~~~
 
-Fixture này chỉ dùng trong môi trường test. Trường test_password là input của test runner, **không phải cột được lưu vào bảng credential**.
+This fixture is strictly for test environments. The `test_password` field is an input to the test runner, **not a column persisted in the credential table**.
 
-### Fixture nên có
+### Recommended Fixtures
 
-- Một password ASCII hợp lệ.
-- Một password Unicode có dấu.
-- Một password có khoảng trắng đầu/cuối để xác nhận không tự trim.
-- Một password sai khác một ký tự.
-- Một encoded hash hợp lệ cho từng thuật toán được hỗ trợ.
-- Một record legacy có cost/encoding policy cũ.
-- Một record hỏng hoặc metadata không hợp lệ.
-- Account active, disabled, reset-required và MFA-required.
+- A valid ASCII password.
+- A Unicode password with diacritics.
+- A password with leading/trailing whitespace to confirm no automatic trimming.
+- A wrong password differing by one character.
+- A valid encoded hash for each supported algorithm.
+- A legacy record with an older cost/encoding policy.
+- A corrupted record or invalid metadata.
+- Active, disabled, reset-required, and MFA-required accounts.
 
-Không dùng password thật của khách hàng/nhân viên, hash production, pepper production hoặc KMS key thật trong CI. Nếu cần kiểm thử KMS, dùng sandbox key riêng theo quyền đã phê duyệt.
+Do not use real customer/employee passwords, production hashes, production peppers, or real KMS keys in CI. If KMS testing is needed, use an isolated sandbox key with approved permissions.
 
-## 5. Test positive path: password đúng phải verify thành công
+## 5. Positive-Path Testing: Correct Passwords Must Verify
 
-Đây là test cơ bản nhất:
+This is the most fundamental test:
 
 ~~~text
 Given:
@@ -134,52 +134,52 @@ Then:
   result == true
 ~~~
 
-Trong hệ thống thật, cần thêm bước lưu và đọc lại:
+In a real system, include storage and retrieval steps:
 
 ~~~text
-1. Gửi password giả vào registration service.
-2. Service tạo encoded hash với salt mới.
-3. Database commit encoded hash và metadata.
-4. Test đọc lại credential bằng repository.
-5. Test gọi login service với chính password ban đầu.
-6. Login service verify thành công.
-7. Account active và không yêu cầu MFA thì nhận session theo policy.
+1. Submit synthetic password to registration service.
+2. Service creates encoded hash with fresh salt.
+3. Database commits encoded hash and metadata.
+4. Test reads back credential via repository.
+5. Test calls login service with the original password.
+6. Login service verifies successfully.
+7. Account is active and does not require MFA, so it receives a session per policy.
 ~~~
 
-**Điểm quan trọng:** test phải dùng record đọc lại từ storage, không dùng biến hash còn nằm trong memory của registration function. Như vậy mới phát hiện lỗi serialize, truncate, mapping cột, encoding hoặc transaction.
+**Key point:** Tests must use the record read back from storage, not the hash variable still sitting in memory from the registration call. This catches serialization, truncation, column mapping, encoding, and transaction bugs.
 
-## 6. Không so sánh hai lần hash
+## 6. Do Not Compare Two Hash Calls
 
-Với salt ngẫu nhiên:
+With random salts:
 
 ~~~text
 encoded_1 = Hash(password, salt_1, policy)
 encoded_2 = Hash(password, salt_2, policy)
 
 salt_1 != salt_2
-encoded_1 != encoded_2       # Hành vi bình thường
+encoded_1 != encoded_2       # Normal behavior
 
 Verify(password, encoded_1) == true
 Verify(password, encoded_2) == true
 ~~~
 
-Không viết assertion:
+Do not write the assertion:
 
 ~~~text
 Hash(password) == storedHash
 ~~~
 
-vì lần gọi Hash mới thường tự sinh salt mới. Assertion đúng là:
+because a new `Hash` call normally generates a fresh salt. The correct assertion is:
 
 ~~~text
 Verify(password, storedHash) == true
 ~~~
 
-Test salt riêng có thể kiểm tra hai lần hash sinh salt khác nhau, nhưng **test verify phải dùng đúng encoded hash đã tạo**. Không cố định salt production chỉ để hai output giống nhau.
+Separate salt tests can check that two hash calls produce distinct salts, but **verification tests must use the exact encoded hash that was created**. Do not fix production salts just to make two outputs identical.
 
-## 7. Test password sai để chứng minh ranh giới
+## 7. Testing Wrong Passwords to Prove the Boundary
 
-Một test chỉ chứng minh password đúng được chấp nhận là chưa đủ. Cần kiểm tra một candidate sai bị từ chối:
+A test that only shows the right password is accepted is insufficient. Verify that a wrong candidate is rejected:
 
 ~~~text
 storedHash = Hash("Synthetic-Password-42!", freshSalt, policy)
@@ -188,84 +188,84 @@ Verify("Synthetic-Password-42!", storedHash) == true
 Verify("Synthetic-Password-43!", storedHash) == false
 ~~~
 
-Các biến thể hữu ích:
+Useful variations:
 
-- Sai một ký tự ở đầu, giữa hoặc cuối.
-- Sai chữ hoa/chữ thường.
-- Thiếu hoặc thừa khoảng trắng.
-- Chuỗi rỗng.
-- Password Unicode có byte khác.
-- Password gần giới hạn byte của ứng dụng/KDF.
+- Off by one character at the start, middle, or end.
+- Wrong uppercase/lowercase.
+- Missing or extra whitespace.
+- Empty string.
+- Unicode password with different bytes.
+- Passwords near the application/KDF byte limit.
 
-Không để test password sai làm thay đổi credential. Không cấp session, refresh token hoặc MFA-complete state khi verify mismatch.
+Do not let wrong-password tests mutate the credential. Do not issue sessions, refresh tokens, or MFA-complete states on verification mismatch.
 
-## 8. Test theo từng thuật toán KDF
+## 8. Testing by KDF Algorithm
 
-Verifier phải đọc đúng định dạng và tham số của record. Một hệ thống có thể hỗ trợ nhiều thuật toán trong giai đoạn migration.
+The verifier must read each record's format and parameters properly. A system may support multiple algorithms during a migration window.
 
-| Thuật toán | Metadata cần có | Test password đúng |
+| Algorithm | Required Metadata | Correct-Password Test |
 |---|---|---|
-| **Argon2id** | Version, memory cost, time cost, parallelism, salt, digest | PHC encoded hash được verify bởi thư viện Argon2 |
-| **bcrypt** | Prefix/version, cost, salt, digest | API checkpw xác minh đúng password theo legacy behavior |
-| **scrypt** | N, r, p, derived-key length, salt, digest | Derive lại bằng đúng tham số rồi so sánh an toàn |
-| **PBKDF2-HMAC** | PRF, iterations, derived-key length, salt, digest | Dùng đúng PRF và iterations được lưu |
+| **Argon2id** | Version, memory cost, time cost, parallelism, salt, digest | PHC encoded hash verified by Argon2 library |
+| **bcrypt** | Prefix/version, cost, salt, digest | `checkpw` API verifies correct password per legacy behavior |
+| **scrypt** | N, r, p, derived-key length, salt, digest | Re-derive with exact parameters and compare safely |
+| **PBKDF2-HMAC** | PRF, iterations, derived-key length, salt, digest | Use exact stored PRF and iterations |
 
 ### Argon2id
 
-Một PHC string minh họa:
+An illustrative PHC string:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt>$<digest>
 ~~~
 
-Test xác nhận:
+Tests verify:
 
-- Chuỗi được parse bởi thư viện tương thích.
-- Candidate password đúng được verify.
-- Candidate sai bị mismatch.
-- Memory/time/parallelism được đọc từ encoded record.
-- Cost ngoài giới hạn được từ chối trước khi cấp phát tài nguyên lớn.
+- The string is parsed by a compatible library.
+- The correct candidate password verifies.
+- Wrong candidates yield mismatch.
+- Memory/time/parallelism are read from the encoded record.
+- Out-of-bounds costs are rejected before allocating large resources.
 
 ### bcrypt
 
-Test cần kiểm tra prefix/version, cost và hành vi đầu vào. Nhiều implementation bcrypt truyền thống chỉ xử lý **72 byte đầu**, không phải 72 ký tự. Phiên bản thư viện có thể cắt hoặc từ chối input dài hơn.
+Tests must check prefix/version, cost, and input behavior. Many traditional bcrypt implementations process only **the first 72 bytes**, not 72 characters. Library versions may truncate or reject longer inputs.
 
-Test password đúng phải dùng input có độ dài nằm trong policy đã xác định. Test riêng input dài hơn 72 byte và xác nhận application behavior tương thích giữa các node/thư viện đang phục vụ. Không tự prehash để né giới hạn nếu chưa có giao thức được version hóa.
+Correct-password tests must use inputs within the defined policy length. Separately test inputs longer than 72 bytes and confirm application behavior is compatible across serving nodes/libraries. Do not silently pre-hash to work around the limit without a versioned protocol.
 
-### scrypt và PBKDF2
+### scrypt and PBKDF2
 
-Nếu adapter tự derive output bằng thư viện nền tảng, test phải xác nhận toàn bộ tham số đọc từ record. Với output dạng byte, dùng hàm so sánh constant-time do nền tảng cung cấp, ví dụ hmac.compare_digest trong Python, thay vì tự so sánh từng byte hoặc dùng nhánh dừng sớm.
+If an adapter derives output directly using platform libraries, tests must confirm all parameters are read from the record. For byte outputs, use a platform-provided constant-time comparison function such as `hmac.compare_digest` in Python rather than writing byte-by-byte comparisons or early-exit branches.
 
-Không tự triển khai thuật toán KDF chỉ để test. Test adapter qua thư viện đã được phê duyệt.
+Do not implement KDF algorithms yourself just for testing. Test the adapter via approved libraries.
 
-## 9. Test encoding và Unicode
+## 9. Testing Encoding and Unicode
 
-Password KDF xử lý byte. Hai chuỗi nhìn giống nhau có thể có biểu diễn UTF-8 khác nhau:
+Password KDFs operate on bytes. Two visually identical strings can have different UTF-8 representations:
 
 ~~~text
 NFC: U+00E9        -> UTF-8 C3 A9
 NFD: U+0065 U+0301 -> UTF-8 65 CC 81
 ~~~
 
-Nếu lúc đăng ký ứng dụng chuẩn hóa NFC nhưng lúc đăng nhập dùng raw UTF-8, password có thể không verify được. Test phải xác nhận **cùng một encoding policy được dùng ở hai luồng**.
+If registration normalizes to NFC while login uses raw UTF-8, passwords may fail verification. Tests must confirm **the same encoding policy is applied across both flows**.
 
-| Input | Kết quả cần xác nhận |
+| Input | Outcome to Verify |
 |---|---|
-| ASCII | Verify thành công với password đúng |
-| Tiếng Việt NFC | Byte preparation đúng policy |
-| Tiếng Việt NFD | Hành vi đúng policy đã chọn |
-| Emoji/non-BMP | Không cắt hoặc encode sai |
-| Khoảng trắng đầu/cuối | Được giữ nếu policy không nói trim |
-| Password dài nhiều byte | Kiểm tra byte limit, không chỉ character count |
-| Password legacy | Verify theo encoding policy đã lưu |
+| ASCII | Verifies successfully with correct password |
+| Vietnamese NFC | Byte preparation matches policy |
+| Vietnamese NFD | Behavior matches chosen policy |
+| Emoji/non-BMP | No truncation or encoding corruption |
+| Leading/trailing whitespace | Preserved unless policy specifies trimming |
+| Multi-byte long passwords | Check byte limits, not just character count |
+| Legacy passwords | Verified under stored encoding policy |
 
-Không tự lowercase, trim, bỏ dấu hoặc normalize password nếu đó không phải một phần policy được version hóa. Không để frontend và backend tự chọn cách chuẩn hóa khác nhau.
+Do not automatically lowercase, trim, strip diacritics, or normalize passwords unless it is part of a versioned policy. Do not let frontend and backend choose different normalization rules.
 
-## 10. Test stored metadata thay vì default config
+## 10. Testing Stored Metadata Instead of Default Config
 
-Một lỗi phổ biến là verify record cũ bằng cấu hình KDF hiện tại. Ví dụ hash được tạo với Argon2id memory cost cũ, nhưng verifier bỏ qua metadata và dùng default mới.
+A common bug is verifying an old record using the current KDF configuration. For instance, a hash was created with an older Argon2id memory cost, but the verifier ignores record metadata and uses the new default.
 
-Test nên tạo ít nhất hai record:
+Tests should create at least two records:
 
 ~~~text
 record_old = Argon2id(password, oldParameters, salt_old)
@@ -275,40 +275,40 @@ Verify(password, record_old) == true
 Verify(password, record_new) == true
 ~~~
 
-Cần xác nhận verifier:
+Confirm that the verifier:
 
-- Dùng đúng algorithm/version được lưu.
-- Đọc đúng cost parameters của từng record.
-- Dùng đúng salt và digest.
-- Chuẩn bị candidate theo encoding policy của record.
-- Không thay cost cũ bằng current default trong bước verify.
-- Từ chối record malformed hoặc cost vượt allowlist trước KDF.
+- Uses the exact stored algorithm/version.
+- Reads each record's exact cost parameters.
+- Uses the stored salt and digest.
+- Prepares the candidate per the record's encoding policy.
+- Does not replace old costs with current defaults during verification.
+- Rejects malformed records or costs outside the allowlist before running the KDF.
 
-**Hash mới** được tạo theo policy hiện hành; **hash cũ** được verify theo metadata của nó trong thời gian tương thích được cho phép.
+**New hashes** are created under the active policy; **old hashes** are verified using their own metadata during the permitted compatibility window.
 
-## 11. Test cost bounds và record malformed
+## 11. Testing Cost Bounds and Malformed Records
 
-Record database là dữ liệu cần được validate. Nếu metadata bị sửa để memory cost hoặc iteration count quá lớn, một login request có thể gây DoS.
+Database records are data that must be validated. If metadata is altered to specify huge memory costs or iteration counts, a single login request could trigger a DoS.
 
-Test negative path:
+Negative-path tests:
 
-| Record | Kết quả mong đợi |
+| Record | Expected Outcome |
 |---|---|
-| PHC string hợp lệ | Verify bình thường |
-| Hash bị cắt | Reject an toàn, không crash |
-| Prefix/algorithm lạ | Không fallback sang thuật toán nhanh |
-| Salt rỗng hoặc sai format | Reject |
-| Digest sai encoding/độ dài | Reject |
-| Memory cost vượt giới hạn | Reject trước khi chạy KDF |
-| Iterations vượt giới hạn | Reject trước khi chạy KDF |
-| Thiếu metadata bắt buộc | Không tự đoán default |
-| Record legacy nằm trong allowlist | Verify theo verifier legacy |
+| Valid PHC string | Verifies normally |
+| Truncated hash | Fails closed safely, no crash |
+| Unknown prefix/algorithm | Never falls back to a fast algorithm |
+| Empty or malformed salt | Rejected |
+| Invalid digest encoding/length | Rejected |
+| Memory cost over limit | Rejected before running KDF |
+| Iterations over limit | Rejected before running KDF |
+| Missing required metadata | Never guesses defaults |
+| Legacy record in allowlist | Verified by legacy verifier |
 
-Không trả stack trace hoặc thông tin chi tiết về thuật toán cho client. Internal telemetry cần ghi đúng loại lỗi để vận hành điều tra.
+Never return stack traces or algorithm internals to the client. Internal telemetry must record the proper error category for operational investigation.
 
-## 12. Test cross-node và cross-version
+## 12. Cross-Node and Cross-Version Testing
 
-Trong môi trường nhiều instance, người dùng có thể đăng ký trên node A và đăng nhập trên node B. B phải verify được record A đã lưu.
+In multi-instance environments, a user may register on node A and log in on node B. B must be able to verify the record saved by A.
 
 ~~~text
 Node A:
@@ -327,40 +327,40 @@ Node A:
   Verify(password, readCredentialFromStore(account)) == true
 ~~~
 
-Không yêu cầu node A và B tạo ra cùng encoded hash. Test phải xác nhận chúng cùng hiểu format, encoding policy và metadata.
+Do not require nodes A and B to generate identical encoded hashes. Tests must confirm they share the same format, encoding policy, and metadata interpretation.
 
-Chạy contract test với những phiên bản thư viện có thể cùng phục vụ trong rolling deployment. Nếu node mới ghi format mà node cũ không đọc được, cần deploy reader hỗ trợ trước khi bật writer format mới.
+Run contract tests across library versions that may coexist during rolling deployments. If a new node writes a format older nodes cannot read, deploy readers supporting the format before enabling the new writer.
 
-## 13. Test tích hợp với credential store
+## 13. Integration Testing with the Credential Store
 
-Một test repository/integration nên kiểm tra toàn bộ vòng:
+A repository/integration test should check the entire lifecycle:
 
-1. Tạo account test.
-2. Gọi service tạo credential từ password giả.
-3. Xác nhận transaction commit.
-4. Đóng/recreate repository context hoặc đọc từ connection khác.
-5. Load credential record.
-6. Verify password đúng.
-7. Verify password sai.
-8. Kiểm tra metadata không bị truncate hoặc đổi encoding.
-9. Kiểm tra database không chứa plaintext password.
+1. Create a test account.
+2. Call the service to create a credential from a synthetic password.
+3. Confirm the transaction commits.
+4. Close/recreate the repository context or read from a different connection.
+5. Load the credential record.
+6. Verify the correct password.
+7. Verify a wrong password.
+8. Confirm metadata was not truncated or re-encoded.
+9. Confirm the database contains no plaintext password.
 
-### Kiểm tra persistence
+### Persistence Checks
 
-Không chỉ assert trường password_hash khác null. Hãy xác nhận:
+Do not merely assert `password_hash` is non-null. Confirm:
 
-- Encoded hash có định dạng được hỗ trợ.
-- Algorithm/policy version đúng.
-- Credential version đúng.
-- Encoding policy ID đúng.
-- Salt và digest còn nguyên sau serialize/deserialize.
-- Không có trường phụ hoặc audit payload lưu password raw.
+- The encoded hash uses a supported format.
+- Algorithm/policy version is right.
+- Credential version is right.
+- Encoding policy ID is right.
+- Salt and digest remain intact across serialize/deserialize.
+- No auxiliary columns or audit payloads store raw passwords.
 
-Không ghi giá trị encoded hash đầy đủ vào test log hoặc snapshot report. Chỉ báo trạng thái pass/fail và metadata không nhạy cảm cần thiết.
+Do not print full encoded hashes in test logs or snapshot reports. Report only pass/fail status and necessary non-sensitive metadata.
 
-## 14. Test API login khi password đúng
+## 14. Testing the Login API with the Correct Password
 
-API end-to-end có thể kiểm tra:
+An end-to-end API test can verify:
 
 ~~~text
 Given an active test account with a stored password hash
@@ -370,46 +370,46 @@ And account policy is evaluated
 And the expected authentication result is returned
 ~~~
 
-Kết quả phụ thuộc trạng thái:
+Results depend on account state:
 
-| Account state | Password đúng | Kết quả |
+| Account State | Correct Password | Result |
 |---|---|---|
-| Active, không yêu cầu MFA | Match | Có thể cấp session đầy đủ |
-| Active, MFA bắt buộc | Match | Chỉ cấp pre-auth/challenge hạn chế |
-| Disabled | Match | Từ chối full authentication |
-| Reset required | Match | Chuyển sang luồng đặt lại mật khẩu |
-| Security hold | Match | Áp dụng deny/review theo policy |
-| Credential version stale | Match với record cũ | Yêu cầu xác minh lại hoặc từ chối |
+| Active, MFA not required | Match | Full session may be issued |
+| Active, MFA required | Match | Issue restricted pre-auth/challenge only |
+| Disabled | Match | Deny full authentication |
+| Reset required | Match | Route to password reset flow |
+| Security hold | Match | Apply deny/review per policy |
+| Stale credential version | Match against old record | Require re-verification or deny |
 
-Test cần xác nhận API không coi kết quả KDF true là quyền tự động cấp session. MFA, account state và session security epoch vẫn phải được kiểm tra.
+Tests must verify the API does not treat a KDF `true` result as automatic authorization for a session. MFA, account state, and session security epochs must still be enforced.
 
-## 15. Test sau password change
+## 15. Testing After Password Change
 
-Một cách xác nhận verify đúng sau khi thay mật khẩu:
+How to confirm verification works after changing a password:
 
 ~~~text
-1. Account ban đầu lưu hash(P_old).
-2. Người dùng xác minh P_old và đổi sang P_new.
-3. Hệ thống hash P_new bằng salt mới và commit.
-4. Login bằng P_new -> verify true.
-5. Login bằng P_old -> verify false.
+1. Account initially stores hash(P_old).
+2. User verifies P_old and changes to P_new.
+3. System hashes P_new with a fresh salt and commits.
+4. Login with P_new -> verify true.
+5. Login with P_old -> verify false.
 ~~~
 
-Nếu database commit thất bại, credential cũ phải còn nguyên. Nếu hai yêu cầu đổi mật khẩu chạy đồng thời, cập nhật phải dùng transaction/CAS để không ghi đè thay đổi mới hơn.
+If the database commit fails, the old credential must remain intact. If two password-change requests run concurrently, updates must use transactions/CAS so a newer change is not overwritten.
 
-Test không nên chỉ gọi service đổi password rồi kiểm tra biến trả về. Hãy đọc lại credential từ store và đi qua login service.
+Tests should not merely call the password-change service and check its return variable. Read the credential back from the store and go through the login service.
 
-## 16. Test sau rehash
+## 16. Testing After Rehash
 
-Khi người dùng nhập password đúng và record cần nâng cấp:
+When the user enters the correct password and the record needs upgrading:
 
-1. Verifier xác nhận password bằng metadata legacy.
-2. Service đánh giá record cần rehash.
-3. Tạo encoded hash mới từ password vừa verify với salt mới và policy hiện hành.
-4. Cập nhật bằng CAS theo credential version đã đọc.
-5. Đọc lại record và verify password lần nữa.
+1. Verifier checks the password using legacy metadata.
+2. Service determines the record needs rehashing.
+3. A new encoded hash is generated from the just-verified password using a fresh salt and the active policy.
+4. Update via CAS against the observed credential version.
+5. Read the record back and verify the password again.
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~text
 Verify(password, oldRecord) == true
@@ -418,42 +418,42 @@ Verify(password, newRecord) == true
 Verify(wrongPassword, newRecord) == false
 ~~~
 
-Nếu rehash chạy đồng thời với password reset, CAS phải ngăn hash từ password cũ ghi đè credential mới. Rehash lỗi không được ghi nhận thành password mismatch.
+If a rehash runs concurrently with a password reset, CAS must prevent a hash of the old password from overwriting the new credential. Rehash errors must not be recorded as password mismatches.
 
-## 17. Test timing-safe behavior đúng phạm vi
+## 17. Testing Timing-Safe Behavior in Scope
 
-Functional test có thể xác nhận code gọi API verify/compare an toàn của thư viện và xử lý kết quả đúng. Nó **không chứng minh constant-time** bằng cách đo vài lần rồi so sánh thời gian.
+Functional tests can verify that code calls the library's safe verify/compare API and handles outcomes properly. They **do not prove constant-time execution** by measuring a few runs and comparing durations.
 
-Độ trễ thực tế chịu ảnh hưởng bởi CPU, scheduler, cache, GC, mạng và tải hệ thống. Timing analysis cần phương pháp thống kê và môi trường kiểm soát riêng.
+Actual latency is affected by CPU, scheduler, cache, GC, network, and system load. Timing analysis requires statistical methods and an isolated environment.
 
-Yêu cầu functional/code review:
+Functional/code review requirements:
 
-- Dùng API verify của thư viện Argon2/bcrypt.
-- Với scrypt/PBKDF2 tự derive, dùng constant-time compare được nền tảng cung cấp.
-- Không tự viết vòng lặp so sánh dừng sớm.
-- Không log digest hoặc candidate password để debug.
-- Không dùng elapsed-time assertion cứng trong functional CI thông thường.
+- Use the Argon2/bcrypt library's verify API.
+- For self-derived scrypt/PBKDF2, use a platform-provided constant-time compare.
+- Never write custom early-exit comparison loops.
+- Never log digests or candidate passwords for debugging.
+- Do not put rigid elapsed-time assertions in ordinary functional CI.
 
-## 18. Phân biệt mismatch với lỗi hạ tầng
+## 18. Distinguishing Mismatches from Infrastructure Errors
 
-Password đúng có thể không được verify nếu dependency lỗi. Không được quy mọi exception thành “password sai”.
+A correct password can fail to verify if a dependency fails. Do not collapse every exception into "wrong password".
 
-| Tình huống | Phân loại nội bộ | Hành vi |
+| Scenario | Internal Classification | Behavior |
 |---|---|---|
-| Candidate không khớp | Password mismatch | Từ chối đăng nhập |
-| Encoded hash malformed | Credential data error | Không cấp session, alert phù hợp |
-| Algorithm không hỗ trợ | Compatibility/configuration error | Không fallback yếu |
-| Database unavailable | Infrastructure error | Không cấp session, cho retry theo policy |
-| KMS/pepper unavailable | Key dependency error | Không bỏ pepper |
-| KDF worker hết capacity | Capacity error | Từ chối/thử lại an toàn |
-| Account disabled | Account policy denial | Không cấp full session |
-| MFA chưa hoàn tất | Step-up pending | Chỉ cấp challenge có scope hạn chế |
+| Candidate mismatch | Password mismatch | Deny login |
+| Malformed encoded hash | Credential data error | Issue no session, raise appropriate alert |
+| Unsupported algorithm | Compatibility/configuration error | Never fall back to weak hash |
+| Database unavailable | Infrastructure error | Issue no session, allow retry per policy |
+| KMS/pepper unavailable | Key dependency error | Never drop pepper |
+| KDF worker capacity exhausted | Capacity error | Reject/retry safely |
+| Account disabled | Account policy denial | Issue no full session |
+| MFA incomplete | Step-up pending | Issue restricted-scope challenge only |
 
-Public response có thể chung để chống account enumeration. Internal telemetry vẫn phải phân loại rõ để support không hướng người dùng đổi password khi nguyên nhân là DB/KMS outage.
+Public responses can remain generic to prevent account enumeration. Internal telemetry must classify accurately so support does not instruct users to reset passwords during a DB/KMS outage.
 
-## 19. Ví dụ pytest với Argon2id
+## 19. pytest Example with Argon2id
 
-Ví dụ sau dùng argon2-cffi và password giả. Cần khóa phiên bản thư viện trong môi trường test; cost dưới đây **chỉ minh họa**, phải benchmark và phê duyệt riêng trước khi dùng production.
+The following example uses `argon2-cffi` and synthetic passwords. Pin the library version in your test environment; the costs below are **illustrative only** and must be benchmarked and separately approved before production use.
 
 ~~~python
 import pytest
@@ -501,112 +501,112 @@ def test_malformed_encoded_hash_is_rejected(hasher):
         hasher.verify("not-a-valid-hash", "Synthetic-Password")
 ~~~
 
-Các test trên chứng minh API Argon2id tạo hash, verify password đúng/sai, sinh salt mới và từ chối format hỏng. Chúng **không chứng minh** database persistence, API login, MFA, CAS, distributed rate limit, backup restore hoặc cost production phù hợp.
+These tests prove that the Argon2id API creates hashes, verifies right/wrong passwords, generates fresh salts, and rejects malformed formats. They **do not prove** database persistence, login API behavior, MFA, CAS, distributed rate limiting, backup/restore, or appropriate production cost.
 
-## 20. Contract test cho adapter KDF
+## 20. Contract Tests for KDF Adapters
 
-Nếu ứng dụng hỗ trợ nhiều thuật toán, định nghĩa contract chung:
+If the application supports multiple algorithms, define a shared contract:
 
 ~~~text
 Verifier.verify(storedRecord, candidatePassword)
   -> MATCH | MISMATCH | INVALID_RECORD | UNSUPPORTED | DEPENDENCY_ERROR
 ~~~
 
-Với mỗi adapter được hỗ trợ:
+For each supported adapter:
 
-1. Tạo record từ password tổng hợp.
-2. Xác nhận metadata algorithm/cost nằm trong policy.
-3. Verify cùng password phải MATCH.
-4. Verify password khác phải MISMATCH.
-5. Làm hỏng từng trường metadata phải trả INVALID_RECORD.
-6. Thay algorithm bằng giá trị không allowlist phải trả UNSUPPORTED.
-7. Dependency lỗi phải trả DEPENDENCY_ERROR, không bị đổi thành MISMATCH.
+1. Create a record from a synthetic password.
+2. Confirm algorithm/cost metadata complies with policy.
+3. Verifying the same password must yield `MATCH`.
+4. Verifying a different password must yield `MISMATCH`.
+5. Corrupting each metadata field must return `INVALID_RECORD`.
+6. Replacing the algorithm with a non-allowlisted value must return `UNSUPPORTED`.
+7. Dependency errors must return `DEPENDENCY_ERROR`, never converted to `MISMATCH`.
 
-Contract test giúp mọi adapter có hành vi nhất quán mà vẫn dùng API KDF riêng của thư viện.
+Contract tests ensure consistent adapter behavior while still using each library's native KDF API.
 
-## 21. Test không lưu hoặc lộ password trong quá trình verify
+## 21. Testing That Passwords Are Neither Stored Nor Leaked During Verification
 
-Một password đúng đi qua nhiều thành phần: API, middleware, verifier, tracing và logging. Test cần xác nhận candidate không bị ghi lại.
+A correct password passes through many layers: API, middleware, verifier, tracing, and logging. Tests must verify the candidate is never recorded.
 
-Có thể gửi một marker giả làm password, capture log ở môi trường test rồi xác nhận marker không xuất hiện trong:
+You can submit a synthetic marker string as a password, capture logs in the test environment, and confirm the marker never appears in:
 
 - Application logs.
 - Error messages/stack context.
-- Trace attributes và span names.
+- Trace attributes and span names.
 - Metrics labels.
-- Audit event.
-- Database credential table.
+- Audit events.
+- Database credential tables.
 
-Không đưa password hash đầy đủ, pepper, reset token, OTP hoặc session token vào log. Chỉ ghi outcome, error code và metadata không nhạy cảm cần cho vận hành.
+Never put full password hashes, peppers, reset tokens, OTPs, or session tokens into logs. Log only outcomes, error codes, and non-sensitive metadata needed for operations.
 
-## 22. Bộ test nghiệm thu
+## 22. Acceptance Test Suite
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| V01 | Verify password đúng với Argon2id record | MATCH |
-| V02 | Verify password sai | MISMATCH |
-| V03 | Verify hash được đọc lại từ DB | MATCH |
-| V04 | Hai lần hash cùng password | Salt riêng; cả hai record đều verify |
-| V05 | So sánh hash output thay vì verify | Test phát hiện assertion sai cách |
-| V06 | Verify bcrypt record hợp lệ | MATCH theo prefix/cost |
-| V07 | Verify scrypt record hợp lệ | MATCH theo N/r/p/dkLen |
-| V08 | Verify PBKDF2 record hợp lệ | MATCH theo PRF/iterations |
-| V09 | Verify legacy record | Dùng đúng metadata cũ |
-| V10 | Verify hash malformed | INVALID_RECORD, không crash |
-| V11 | Algorithm không hỗ trợ | UNSUPPORTED, không fallback yếu |
-| V12 | Cost vượt bounds | Reject trước KDF |
-| V13 | Salt/digest sai format | Reject |
-| V14 | Unicode NFC | Match theo encoding policy |
-| V15 | Unicode NFD | Hành vi theo policy đã lưu |
-| V16 | Emoji/non-BMP | Byte handling đúng |
-| V17 | Khoảng trắng đầu/cuối | Không trim ngoài policy |
-| V18 | Bcrypt input trên 72 byte | Hành vi theo library/application policy |
-| V19 | Password đúng, account active | Được đi tiếp theo auth policy |
-| V20 | Password đúng, account disabled | Không cấp full session |
-| V21 | Password đúng, MFA pending | Chỉ có restricted challenge |
-| V22 | Password đúng, reset-required | Chuyển sang reset flow |
-| V23 | Password đúng sau password change | MATCH với hash mới |
-| V24 | Password cũ sau change | MISMATCH |
-| V25 | Password đúng sau rehash | MATCH với record mới |
-| V26 | Rehash đồng thời với reset | CAS không ghi đè credential mới |
-| V27 | Node A tạo, node B verify | MATCH |
-| V28 | DB unavailable | DEPENDENCY_ERROR, không cấp session |
-| V29 | KMS/pepper unavailable | Không bypass pepper |
-| V30 | KDF capacity hết | Capacity error, không tăng mismatch counter |
-| V31 | Marker password trong logs | Không xuất hiện |
-| V32 | Timing check đơn giản | Không được dùng làm bằng chứng constant-time |
-| V33 | Record cost legacy hợp lệ | Verify theo stored parameters |
-| V34 | Record thiếu encoding policy bắt buộc | Không tự đoán hoặc normalize tùy tiện |
+| V01 | Verify correct password against Argon2id record | MATCH |
+| V02 | Verify wrong password | MISMATCH |
+| V03 | Verify hash read back from DB | MATCH |
+| V04 | Hash same password twice | Distinct salts; both records verify |
+| V05 | Compare hash outputs instead of verify | Test catches improper assertion |
+| V06 | Verify valid bcrypt record | MATCH per prefix/cost |
+| V07 | Verify valid scrypt record | MATCH per N/r/p/dkLen |
+| V08 | Verify valid PBKDF2 record | MATCH per PRF/iterations |
+| V09 | Verify legacy record | Uses stored old metadata |
+| V10 | Verify malformed hash | INVALID_RECORD, no crash |
+| V11 | Unsupported algorithm | UNSUPPORTED, no weak fallback |
+| V12 | Cost out of bounds | Rejected before KDF |
+| V13 | Malformed salt/digest | Rejected |
+| V14 | Unicode NFC | Matches per encoding policy |
+| V15 | Unicode NFD | Behavior per stored policy |
+| V16 | Emoji/non-BMP | Correct byte handling |
+| V17 | Leading/trailing whitespace | Not trimmed outside policy |
+| V18 | bcrypt input over 72 bytes | Behavior per library/application policy |
+| V19 | Correct password, active account | Proceeds per auth policy |
+| V20 | Correct password, disabled account | No full session issued |
+| V21 | Correct password, MFA pending | Restricted challenge only |
+| V22 | Correct password, reset-required | Routed to reset flow |
+| V23 | Correct password after password change | MATCH against new hash |
+| V24 | Old password after change | MISMATCH |
+| V25 | Correct password after rehash | MATCH against new record |
+| V26 | Rehash concurrent with reset | CAS does not overwrite new credential |
+| V27 | Node A creates, Node B verifies | MATCH |
+| V28 | DB unavailable | DEPENDENCY_ERROR, no session issued |
+| V29 | KMS/pepper unavailable | Pepper not bypassed |
+| V30 | KDF capacity exhausted | Capacity error, mismatch counter not incremented |
+| V31 | Password marker in logs | Absent |
+| V32 | Naive timing check | Not used as constant-time proof |
+| V33 | Valid legacy cost record | Verified using stored parameters |
+| V34 | Record missing required encoding policy | Does not guess or normalize arbitrarily |
 
-Các ca trên là baseline. Bổ sung fixture cho từng phiên bản thư viện, schema, encoding policy và loại credential thực tế của hệ thống.
+These cases serve as a baseline. Add fixtures for each library version, schema, encoding policy, and actual credential type in your system.
 
-## 23. Checklist triển khai test verify đúng mật khẩu
+## 23. Correct-Password Verification Testing Checklist
 
-- [ ] Test tạo credential bằng password tổng hợp.
-- [ ] Test đọc encoded hash từ database rồi mới verify.
-- [ ] Password đúng trả MATCH; password sai trả MISMATCH.
-- [ ] Không so sánh hai kết quả hash mới để quyết định password đúng.
-- [ ] Salt được sinh mới; test không ép salt production cố định.
-- [ ] Verifier dùng algorithm, salt, cost và encoding policy đã lưu.
-- [ ] Có test Argon2id/bcrypt/scrypt/PBKDF2 theo thuật toán được hỗ trợ.
-- [ ] Có test legacy record và cross-version/cross-node.
-- [ ] Có test Unicode, whitespace và byte boundary.
-- [ ] Bcrypt input dài hơn 72 byte có behavior rõ theo implementation.
-- [ ] Metadata cost được validate trước KDF.
-- [ ] Malformed/unsupported record không fallback sang hash nhanh.
-- [ ] Account disabled/reset-required không được cấp full session dù password đúng.
-- [ ] MFA pending chỉ nhận restricted challenge.
-- [ ] DB/KMS/KDF capacity failure không bị phân loại nhầm là password sai.
-- [ ] Rehash chỉ xảy ra sau verify thành công và không ghi đè credential mới.
-- [ ] Không lưu plaintext password hoặc đưa nó vào log/trace/metrics.
-- [ ] Functional test không tuyên bố chứng minh constant-time hoặc cost đủ mạnh.
-- [ ] Performance/security testing được thực hiện ở pipeline phù hợp.
-- [ ] Test fixture và secret test tách biệt hoàn toàn với production.
+- [ ] Tests create credentials using synthetic passwords.
+- [ ] Tests read the encoded hash back from the database before verifying.
+- [ ] Correct password returns `MATCH`; wrong password returns `MISMATCH`.
+- [ ] Two fresh hash outputs are never compared to decide password correctness.
+- [ ] Salts are freshly generated; tests never force fixed production salts.
+- [ ] Verifier uses the stored algorithm, salt, cost, and encoding policy.
+- [ ] Argon2id/bcrypt/scrypt/PBKDF2 tests cover all supported algorithms.
+- [ ] Legacy record and cross-version/cross-node tests exist.
+- [ ] Unicode, whitespace, and byte boundary tests exist.
+- [ ] bcrypt inputs longer than 72 bytes have clear implementation-matched behavior.
+- [ ] Cost metadata is validated before running the KDF.
+- [ ] Malformed/unsupported records never fall back to fast hashes.
+- [ ] Disabled/reset-required accounts never receive full sessions even with the right password.
+- [ ] Pending MFA receives only a restricted challenge.
+- [ ] DB/KMS/KDF capacity failures are never misclassified as wrong password.
+- [ ] Rehash runs only after successful verification and never overwrites newer credentials.
+- [ ] Plaintext passwords are never saved or sent to logs/traces/metrics.
+- [ ] Functional tests do not claim to prove constant-time execution or sufficient cost strength.
+- [ ] Performance/security testing runs in appropriate pipelines.
+- [ ] Test fixtures and test secrets are completely isolated from production.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Test verify đúng mật khẩu phải chứng minh rằng **candidate password được xác minh thành công với encoded hash đã lưu**, qua đúng thuật toán, salt, work factor và encoding policy. Test phải đi qua dữ liệu persistence để phát hiện lỗi mapping/schema, và nên có cả unit test cho KDF adapter lẫn integration/API test cho luồng đăng nhập.
+Testing correct password verification must prove that **a candidate password verifies successfully against the stored encoded hash**, using the right algorithm, salt, work factor, and encoding policy. Tests must traverse persistence to catch mapping/schema bugs, and should include both unit tests for KDF adapters and integration/API tests for the login flow.
 
-Các lỗi quan trọng thường đến từ việc so sánh hai lần hash có salt khác nhau, bỏ qua metadata cũ, xử lý Unicode không nhất quán, đọc record sai, nhầm lỗi hạ tầng với password mismatch hoặc cấp session trước khi kiểm tra MFA/account state. Một bộ test tốt cũng phải xác nhận password sai bị từ chối và không có secret bị ghi ra log.
+Critical bugs commonly stem from comparing two salted hash calls, ignoring legacy metadata, inconsistent Unicode handling, reading records incorrectly, confusing infrastructure failures with password mismatches, or issuing sessions before checking MFA/account state. A strong test suite must also confirm wrong passwords are rejected and no secrets leak to logs.
 
-**Kết luận:** Hãy kiểm tra password đúng bằng **API verify của thư viện KDF với chính record đã lưu**, không bằng cách tạo hash mới rồi so chuỗi. Kết hợp fixture tổng hợp, test persistence, cross-node compatibility và các đường lỗi sẽ giúp xác nhận người dùng hợp lệ đăng nhập được mà không làm yếu các bảo đảm bảo mật của password hashing.
+**Conclusion:** Test correct passwords using **the KDF library's verify API against the actual stored record**, not by generating a new hash and comparing strings. Combining synthetic fixtures, persistence tests, cross-node compatibility checks, and failure-path tests verifies that legitimate users can log in without weakening the security guarantees of password hashing.

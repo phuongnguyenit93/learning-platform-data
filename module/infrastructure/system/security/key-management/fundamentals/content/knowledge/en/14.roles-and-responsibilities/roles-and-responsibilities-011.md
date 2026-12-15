@@ -1,183 +1,183 @@
 # Quorum approval
 
-> **Chương:** Vai trò và trách nhiệm  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Nền tảng quản lý khóa mật mã
+> **Chapter:** Roles and responsibilities  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Cryptographic Key Management Fundamentals
 
-## 1. Quorum approval là gì?
+## 1. What is quorum approval?
 
-**Quorum approval (phê duyệt theo số lượng tối thiểu những người có thẩm quyền)** là cơ chế yêu cầu một **tập hợp đủ lớn và đúng điều kiện các bên phê duyệt độc lập** đồng ý trước khi hệ thống cho thực hiện một thay đổi hoặc thao tác mật mã nhạy cảm. Quy tắc thường được diễn tả bằng **M-of-N**: ít nhất **M** trong **N** người/đơn vị đủ tư cách phải phê duyệt, kèm những điều kiện bổ sung về vai trò, phạm vi, thời hạn và tính độc lập.
+**Quorum approval (approval by a minimum number of authorized authorities)** is a mechanism requiring a **sufficient and properly qualified set of independent approvers** to consent before a system allows a sensitive change or cryptographic operation to proceed. The rule is typically expressed as **M-of-N**: at least **M** out of **N** eligible individuals/units must approve, alongside additional constraints on roles, scope, expiration, and independence.
 
-Ví dụ: tổ chức có ba người được ủy quyền xem xét xóa **root KEK** (Key Encryption Key); chính sách yêu cầu **2-of-3**, trong đó **ít nhất một người thuộc Security**. Một yêu cầu có hai chữ ký của cùng một người không đạt quorum; hai người hợp lệ nhưng đều ở nhóm vận hành cũng không đạt nếu thiếu vai trò Security bắt buộc. Ngay cả khi hai người đã phê duyệt, hành động **chưa chắc được phép** nếu key/version, dữ liệu phụ thuộc, thời hạn hoặc chính sách KMS/HSM không còn hợp lệ.
+Example: an organization designates three people authorized to review destroying a **root KEK** (Key Encryption Key); policy requires **2-of-3**, including **at least one person from Security**. A request bearing two signatures from the same person does not satisfy quorum; two valid individuals both in operations also fail if the mandatory Security role is absent. Even once two people approve, the action **is not necessarily permitted** if the key/version, dependent data, deadline, or KMS/HSM policy is no longer valid.
 
-Mục tiêu là giảm nguy cơ **một người hoặc một tài khoản đơn lẻ** tự ý tạo root key, đổi policy, xuất/xóa key, kích hoạt lại khóa nguy hiểm hoặc thực hiện quyết định có thể làm mất dữ liệu. Quorum approval là **kiểm soát về thẩm quyền và quy trình**; nó không tự làm khóa mạnh hơn về mặt toán học và không thể bảo vệ nếu đường thực thi có thể **bỏ qua toàn bộ cơ chế phê duyệt**.
+The objective is reducing the risk of **a single individual or single account** unilaterally generating a root key, altering policies, exporting/deleting keys, reactivating a dangerous key, or making decisions that cause data loss. Quorum approval is an **authority and workflow control**; it does not mathematically strengthen the key and cannot protect anything if an execution path can **bypass the entire approval mechanism**.
 
-### Ví dụ thực tế
+### Real-world example
 
-Ứng dụng thanh toán lưu dữ liệu bằng DEK (Data Encryption Key), các DEK được bọc bởi KEK trong KMS. Khi có kế hoạch **hủy KEK phiên bản cũ**, Key owner yêu cầu xác nhận rằng mọi wrapped DEK và backup còn phụ thuộc đã được xử lý. Security kiểm tra nguy cơ; custodian xác nhận trạng thái KMS/HSM. Chỉ khi đạt quorum và preflight, hệ thống mới cho phép thực hiện lệnh theo kế hoạch.
+A payment application stores data encrypted under DEKs (Data Encryption Keys), with DEKs wrapped by a KEK in KMS. When planning to **destroy an old KEK version**, the Key owner requires confirmation that all dependent wrapped DEKs and backups have been handled. Security reviews the risk; the custodian confirms KMS/HSM state. Only once quorum and preflight pass does the system permit executing the planned command.
 
-**Không phải thao tác mật mã nào cũng cần con người phê duyệt.** Việc mỗi request API đều phải có hai người nhấn nút `Decrypt` là không thực tế trong nhiều hệ thống. Quorum thường dành cho **thao tác quản trị rủi ro cao**; các thao tác runtime hợp lệ được kiểm soát bởi IAM, ứng dụng và policy đã phê duyệt.
+**Not every cryptographic operation requires human approval.** Requiring two people to click a button for every `Decrypt` API request is impractical in most systems. Quorum normally governs **high-risk administrative operations**; valid runtime operations are governed by IAM, application logic, and pre-approved policy.
 
-### Mục tiêu học tập
+### Learning objectives
 
-- Hiểu **M-of-N**, điều kiện về vai trò, danh tính và tính độc lập của bên duyệt.
-- Phân biệt **quorum approval**, **dual control**, **multi-factor authentication**, **split knowledge**, **Shamir secret sharing**, **threshold cryptography** và **distributed consensus quorum**.
-- Thiết kế phê duyệt cho **generation, import/export, activation, rotation, revocation, destruction và thay đổi IAM/KMS/HSM policy**.
-- Phân vai **key owner, security approver, custodian, data owner, executor và auditor**.
-- Thực thi **request binding, approval expiry, replay protection, policy versioning, audit** và chống bypass.
-- Áp dụng ví dụ **Java 17** và nhận diện giới hạn của kiểm tra quorum trong ứng dụng.
+- Understand **M-of-N**, role constraints, identity verification, and approver independence.
+- Distinguish **quorum approval**, **dual control**, **multi-factor authentication**, **split knowledge**, **Shamir secret sharing**, **threshold cryptography**, and **distributed consensus quorums**.
+- Design approvals for **generation, import/export, activation, rotation, revocation, destruction, and IAM/KMS/HSM policy edits**.
+- Allocate roles among **key owner, security approver, custodian, data owner, executor, and auditor**.
+- Enforce **request binding, approval expiry, replay protection, policy versioning, auditing**, and anti-bypass controls.
+- Apply a **Java 17** example and recognize the limitations of application-level quorum checks.
 
-## 2. Hiểu M-of-N: không chỉ đếm số lần bấm “Approve”
+## 2. Understanding M-of-N: not just counting "Approve" clicks
 
-Giả sử nhóm phê duyệt được phép gồm **N = 5** người. Chính sách **3-of-5** yêu cầu ít nhất ba **danh tính phân biệt, hợp lệ**, nhưng một cấu hình an toàn còn phải trả lời:
+Suppose the eligible approver group has **N = 5** members. A **3-of-5** policy demands at least three **distinct, valid identities**, yet a secure configuration must also answer:
 
-1. Năm người có **đang được ủy quyền** cho key và action này không?
-2. Ba người có đại diện **đúng vai trò bắt buộc** không?
-3. Từng người có được xác thực mạnh và **tự mình đưa ra quyết định** không?
-4. Ba quyết định có phê duyệt **chính xác cùng một request/version/parameters** không?
-5. Chúng còn hiệu lực tại **thời điểm thực thi** không?
-6. Người yêu cầu hay người thực thi có được tính là approver không?
-7. Có đường gọi API trực tiếp khiến hành động vẫn diễn ra dù quorum thất bại không?
+1. Are all five currently **authorized** for this key and action?
+2. Do the three represent **all mandatory roles**?
+3. Was each strongly authenticated and **making an independent decision**?
+4. Do all three decisions approve **the exact same request/version/parameters**?
+5. Are they still valid at **execution time**?
+6. Are the requester or executor barred from counting as approvers?
+7. Is there any direct API path letting the action run even if quorum fails?
 
-| Ví dụ policy | Ý nghĩa | Cần kiểm tra thêm |
+| Policy example | Meaning | Additional checks needed |
 | --- | --- | --- |
-| **2-of-3** | Ít nhất hai trong ba bên đủ tư cách | Các danh tính độc lập, cùng request và chưa hết hạn |
-| **3-of-5** | Ít nhất ba trong năm bên đủ tư cách | Danh sách eligible approvers và revocation của từng người |
-| **2-of-3 + Security bắt buộc** | Đạt số lượng và có ít nhất một Security approver | Người thuộc Security không phải cùng người phê duyệt hai lần |
-| **Key owner + Security approver** | Hai vai trò được yêu cầu cùng đồng ý | Hai người khác nhau, không chỉ hai nhóm IAM của cùng account |
-| **2-of-3 custodian + 1 data owner** | Hai người giữ khóa và một người chịu trách nhiệm dữ liệu | Cách định nghĩa số người/nhóm và phạm vi phụ thuộc phải rõ |
+| **2-of-3** | At least two of three eligible parties | Independent identities, exact same request, unexpired |
+| **3-of-5** | At least three of five eligible parties | Eligible approver roster and per-person revocation |
+| **2-of-3 + Security required** | Count met plus at least one Security approver | Security member cannot double-approve under two hats |
+| **Key owner + Security approver** | Both required roles consent | Two distinct humans, not two IAM groups on one account |
+| **2-of-3 custodians + 1 data owner** | Two key custodians and one data owner | Explicit rules on member/group counting and dependency scope |
 
-**Quorum count** khác **role constraints**. Một policy có thể vừa yêu cầu số lượng tối thiểu, vừa yêu cầu một hoặc nhiều vai trò cụ thể, lại cấm một số cặp xung đột lợi ích.
+**Quorum count** differs from **role constraints**. A policy can require a minimum headcount, mandate one or more specific roles, and forbid certain conflicting pairs simultaneously.
 
-### 2.1. Một người có nhiều tài khoản vẫn là một người
+### 2.1. One person with multiple accounts is still one person
 
-Nếu một kỹ sư sở hữu hai service accounts và tạo hai approval bằng hai tài khoản, đó **không phải hai phê duyệt độc lập**. Cần gắn quyết định với **danh tính người thực (hoặc danh tính tổ chức được ủy quyền)** đã được xác minh; xác thực mạnh bằng MFA/passkey, kiểm tra group membership và cơ chế anti-impersonation. Hai lần MFA của cùng một người cũng **không bằng hai người duyệt**.
+If an engineer owns two service accounts and submits two approvals using both accounts, that **does not constitute two independent approvals**. Decisions must tie to **verified real human identities (or authorized organizational identities)** backed by strong MFA/passkeys, group checks, and anti-impersonation controls. Two MFA prompts answered by the same person **do not equal two approvers**.
 
-### 2.2. Không biến quorum thành bầu chọn thiếu ngữ cảnh
+### 2.2. Do not turn quorum into contextless voting
 
-Quyết định quorum không phải “đa số trong kênh chat đã đồng ý” nếu một số người không được phép duyệt. Một approval phải gắn với **một key ID/version, action, phạm vi tài nguyên/tenant, tham số, policy revision và thời hạn**. Việc sửa request sau khi được duyệt phải khiến các approval cũ **không còn khớp**.
+A quorum decision is not "a majority in a chat channel agreed" if unauthorized members voted or scope was vague. An approval must bind to **exact key ID/version, action, resource/tenant scope, parameters, policy revision, and expiration**. Editing a request post-approval must **invalidate prior approvals**.
 
-### 2.3. Quorum tăng chi phí lạm dụng nhưng không loại bỏ thông đồng
+### 2.3. Quorum raises abuse cost but does not eliminate collusion
 
-Hai người độc lập vẫn có thể bị chiếm tài khoản hoặc thông đồng. Quorum **giảm single-person failure**, không đảm bảo phòng chống một nhóm thông đồng đủ lớn. Với root keys cực kỳ nhạy cảm, cần kết hợp **role diversity, hardware-backed authentication, audit độc lập, key ceremony, giới hạn thời gian và kiểm soát đường thực thi**.
+Two independent individuals can still suffer simultaneous account compromise or collude. Quorum **reduces single-person failure**, rather than guaranteeing defense against a large enough colluding group. For ultra-sensitive root keys, combine **role diversity, hardware-backed authentication, independent auditing, key ceremonies, short time bounds, and execution-path controls**.
 
-## 3. Quorum approval khác các cơ chế gần giống
+## 3. Quorum approval vs. similar mechanisms
 
-Các thuật ngữ “multi-party”, “two-person rule” và “M-of-N” có thể xuất hiện trong cả **governance** và **mật mã**, nhưng không được đánh đồng.
+Terms like "multi-party," "two-person rule," and "M-of-N" appear in both **governance** and **cryptography**, yet must never be conflated.
 
-| Cơ chế | Điều được bảo đảm khi cấu hình đúng | Điều không tự bảo đảm |
+| Mechanism | Guaranteed when configured right | Not guaranteed by itself |
 | --- | --- | --- |
-| **Quorum approval (workflow)** | Đủ quyết định được ủy quyền trước thao tác | Byte khóa được chia thành nhiều phần; KMS chắc chắn chặn đường bypass |
-| **Dual control / two-person rule** | Một thao tác cần ít nhất hai chủ thể độc lập tham gia | Luôn có chính sách M-of-N linh hoạt hoặc bảo vệ vật liệu bằng threshold cryptography |
-| **Separation of duties** | Phân tách người yêu cầu, phê duyệt, vận hành, kiểm toán | Một lệnh đã đạt quorum nếu thiếu kiểm tra request |
-| **Multi-factor authentication (MFA)** | Một danh tính chứng minh nhiều yếu tố xác thực | Có **nhiều người** duyệt |
-| **Split knowledge** | Không một bên riêng lẻ biết đầy đủ bí mật theo phương pháp chia tách đã thiết kế | Có approval workflow gắn với key use và cryptoperiod |
-| **Shamir secret sharing (k-of-n)** | Có thể khôi phục secret từ k share hợp lệ theo sơ đồ | Các bên cùng chấp thuận một lệnh; ngăn key tái lập rồi bị xuất |
-| **Threshold signature / threshold cryptography** | Nhiều bên phối hợp thực hiện phép toán mà trong thiết kế phù hợp không cần tái tạo raw private key ở một nơi | Tự xác thực mục đích kinh doanh, tenant hoặc người đề nghị |
-| **Distributed consensus quorum** | Đủ node tham gia quyết định/đồng thuận theo giao thức phân tán | Đủ người có thẩm quyền đồng ý xóa khóa |
+| **Quorum approval (workflow)** | Sufficient authorized decisions precede the action | Key bytes split into shares; KMS blocking bypass paths |
+| **Dual control / two-person rule** | Action requires at least two independent principals | Flexible M-of-N rules or threshold cryptographic protection of material |
+| **Separation of duties** | Separates requester, approver, operator, auditor | That a command met quorum if request checks are missing |
+| **Multi-factor authentication (MFA)** | One identity proves multiple authentication factors | That **multiple people** approved |
+| **Split knowledge** | No single party knows the full secret per split scheme | An approval workflow tied to key usage and cryptoperiod |
+| **Shamir secret sharing (k-of-n)** | Secret can reconstruct from k valid shares per scheme | Parties approving a command; preventing post-reconstruction export |
+| **Threshold signature / threshold cryptography** | Multiple parties jointly compute operations without assembling raw private key in one place (when designed so) | Authenticating business intent, tenant, or requester |
+| **Distributed consensus quorum** | Enough nodes agree in a distributed protocol | Enough authorized humans consented to delete a key |
 
-### 3.1. Ví dụ làm rõ
+### 3.1. Clarifying examples
 
-Một HSM có **private key không xuất được**. Security thiết lập quy trình phải có **2-of-3 approvers** trước khi gọi `ScheduleDeletion`; đây là **quorum approval**. Private key vẫn nằm nguyên trong HSM, không bị tách thành hai mảnh.
+An HSM holds a **non-exportable private key**. Security configures a workflow requiring **2-of-3 approvers** before calling `ScheduleDeletion`; this is **quorum approval**. The private key stays intact inside the HSM and is never split into pieces.
 
-Một hệ thống khác chia một **recovery secret** thành năm share và yêu cầu ba share để tái tạo nó. Đó là **3-of-5 secret sharing**. Có đủ share **không đồng nghĩa** chủ thể được phép dùng secret để ký hoặc giải mã, trừ khi hệ thống còn xác thực request/policy.
+Another system splits a **recovery secret** into five shares requiring three shares to reconstruct. That is **3-of-5 secret sharing**. Holding enough shares **does not mean** the holder is authorized to use the secret to sign or decrypt unless the system also validates request/policy.
 
-Một cơ chế **threshold signing** có thể yêu cầu hai thành viên cùng tạo chữ ký mà không tái tạo private key bên ngoài các thành phần được kiểm soát. Đây là một tính chất **mật mã** bổ sung; vẫn cần authorization trước khi ký.
+A **threshold signing** scheme may require two members to jointly produce a signature without ever reconstructing the private key outside controlled shares. That is an extra **cryptographic** property; authorization prior to signing is still required.
 
-**Kết luận:** khi nói “quorum 3-of-5”, luôn hỏi **ba người phê duyệt, ba share khôi phục hay ba thành viên tham gia tính toán mật mã?**
+**Conclusion:** whenever someone says "3-of-5 quorum," always ask: **three human approvers, three recovery shares, or three participants in a cryptographic computation?**
 
-## 4. Vai trò và trách nhiệm trong phê duyệt khóa
+## 4. Roles and responsibilities in key approvals
 
-**Key owner** chịu trách nhiệm về mục đích, policy, cryptoperiod và tác động của thao tác; **custodian** vận hành hạ tầng bảo vệ key; **security approver** kiểm tra rủi ro và tính phù hợp; **data owner** xác nhận ảnh hưởng tới dữ liệu; **auditor** kiểm tra bằng chứng.
+The **key owner** owns purpose, policy, cryptoperiod, and operational impact; the **custodian** operates key-protecting infrastructure; the **security approver** evaluates risk and compliance; the **data owner** confirms data impact; and the **auditor** verifies evidence.
 
-| Vai trò | Trách nhiệm khi có yêu cầu rủi ro cao | Quyền không mặc nhiên có |
+| Role | Responsibility on high-risk requests | Permissions not granted by default |
 | --- | --- | --- |
-| **Requester / initiator** | Lập yêu cầu, mô tả lý do, key ID/version, tác động và rollback | Tự phê duyệt yêu cầu của mình |
-| **Key owner** | Bảo đảm mục đích, dữ liệu phụ thuộc, cryptoperiod và phạm vi thay đổi | Có mọi `Sign`, `Decrypt`, `ExportKey`, `DeleteKey` |
-| **Security approver** | Đánh giá sự cố, baseline, policy và tác động bảo mật | Tự thực thi lệnh ngoài đường đã kiểm soát |
-| **Data owner** | Xác nhận retention, backup, rủi ro mất dữ liệu/khả năng phục hồi | Cấp quyền dùng private key ký hoặc root KEK |
-| **Key custodian / KMS operator** | Chuẩn bị, thực hiện API đúng policy, xác minh state | Tự duyệt xóa khóa mà mình đang vận hành |
-| **Approval service** | Xác minh danh tính, eligibility, request binding, quorum/expiry | Lưu raw private key hay quyết định nghiệp vụ thay owner |
-| **Execution broker** | Gọi API KMS/HSM sau khi có authorization hợp lệ | Bỏ qua policy bằng tài khoản đặc quyền không kiểm soát |
-| **Auditor / monitoring** | Kiểm tra provenance, tính toàn vẹn và kết quả thực thi | Sửa/xóa audit hoặc tự bật lại key bị revoke |
-| **Incident commander** | Kích hoạt lệnh containment khẩn cấp theo ủy quyền | Tự ý hủy khóa trước khi đánh giá recovery nếu không được phép |
+| **Requester / initiator** | Submits request with justification, key ID/version, impact, and rollback | Self-approving own request |
+| **Key owner** | Governs purpose, dependent data, cryptoperiod, and change scope | Holding all `Sign`, `Decrypt`, `ExportKey`, `DeleteKey` |
+| **Security approver** | Assesses incidents, baselines, policy, and security impact | Executing commands directly outside controlled paths |
+| **Data owner** | Confirms retention, backups, and data-loss/recovery risk | Granting rights on signing private keys or root KEKs |
+| **Key custodian / KMS operator** | Prepares and executes policy-compliant APIs; verifies state | Self-approving deletion of keys they operate |
+| **Approval service** | Verifies identities, eligibility, request binding, quorum/expiry | Storing raw private keys or making business decisions for owners |
+| **Execution broker** | Invokes KMS/HSM APIs once valid authorization holds | Bypassing policy via unchecked privileged accounts |
+| **Auditor / monitoring** | Inspects provenance, integrity, and execution outcomes | Modifying/deleting audits or re-enabling revoked keys |
+| **Incident commander** | Triggers authorized emergency containment commands | Destroying keys before recovery checks unless explicitly permitted |
 
-**RACI** giúp làm rõ: **R** trực tiếp làm, **A** chịu trách nhiệm cuối cùng, **C** cần tham vấn, **I** nhận thông tin. Quorum xác định **những người phê duyệt được tính**; hai khái niệm liên quan nhưng không giống nhau.
+**RACI** clarifies: **R** executes directly, **A** holds final accountability, **C** is consulted, and **I** is informed. Quorum defines **which approvers count**; the two concepts relate closely yet are distinct.
 
-### RACI tham khảo
+### Reference RACI
 
-| Hành động | Key owner | Security | Custodian | Data owner | Auditor |
+| Action | Key owner | Security | Custodian | Data owner | Auditor |
 | --- | --- | --- | --- | --- | --- |
-| Phê duyệt profile sinh root KEK | **A** | C / approver độc lập | R | C | I |
-| Tạo private signing key trong HSM | **A** | Approver độc lập khi policy yêu cầu | **R** | C | I |
-| Chuyển primary KEK theo lịch | **A** | C / approver theo risk tier | **R** | C | I |
-| Thu hồi `Sign` khi compromise khẩn cấp | C | **A** | **R** | I | I |
-| Hủy KEK sau khi xác nhận không còn backup phụ thuộc | **A** | Approver độc lập | **R** | **C / xác nhận** | I |
-| Kiểm toán các quyết định và ngoại lệ | C | C | C | I | **R** |
+| Approve root KEK generation profile | **A** | C / independent approver | R | C | I |
+| Generate private signing key in HSM | **A** | Independent approver if policy mandates | **R** | C | I |
+| Scheduled primary KEK cutover | **A** | C / approver per risk tier | **R** | C | I |
+| Emergency revoke `Sign` on compromise | C | **A** | **R** | I | I |
+| Destroy KEK after confirming zero backup deps | **A** | Independent approver | **R** | **C / confirm** | I |
+| Audit decisions and exceptions | C | C | C | I | **R** |
 
-**Không cấp IAM trực tiếp từ cột A/R.** Bảng RACI nói ai có trách nhiệm, còn quyền API phải được cấu hình riêng và thử nghiệm, đặc biệt với lệnh destructive.
+**Never derive IAM permissions straight from A/R columns.** RACI defines accountability, whereas API permissions must be configured separately and tested—especially for destructive calls.
 
-## 5. Những thao tác cần quorum và thao tác không nên bị chặn vô lý
+## 5. Operations needing quorum vs. operations that shouldn't be needlessly blocked
 
-**Risk-based policy** quyết định action nào cần một, hai, ba hay nhiều bên phê duyệt. Các ngưỡng sau **chỉ là ví dụ thiết kế**, không phải quy tắc bắt buộc của một tiêu chuẩn hay nhà cung cấp cloud.
+**Risk-based policies** decide which actions need one, two, three, or more approvers. The thresholds below are **design examples only**, not mandatory rules from any standard or cloud vendor.
 
-| Hoạt động | Gợi ý quản trị | Giải thích |
+| Activity | Governance suggestion | Rationale |
 | --- | --- | --- |
-| Tạo **root KEK / root signing key** | Quorum gồm owner + Security hoặc ceremony M-of-N | Key ảnh hưởng diện rộng và có thể sống lâu |
-| **Import/BYOK** private key nhạy cảm | Quorum, kiểm soát nguồn sinh và import | Key có thể đã ở ngoài boundary; cần traceability |
-| Thay IAM/key policy làm tăng quyền `Decrypt/Sign/Export` | Quorum độc lập | Thay đổi quyền có thể vô hiệu hóa mọi lớp kiểm soát khác |
-| Xuất hoặc backup raw key khi policy cho phép | Quorum nghiêm ngặt, kênh được kiểm soát | Rủi ro vật liệu khóa bị sao chép |
-| Chuyển **primary KEK** theo rotation đã kiểm thử | Approval theo risk tier, có thể tự động theo policy đã duyệt | Không nên tạo downtime vì chờ người bấm mỗi lần |
-| Hủy key version còn dữ liệu phụ thuộc | Quorum + xác nhận backup/restore | Có thể gây mất dữ liệu không thể đảo ngược |
-| Thu hồi quyền của principal đang bị chiếm | **Containment khẩn cấp theo runbook** | Không chờ quorum nếu thời gian chờ giúp attacker tiếp tục gây hại |
-| Tạo **ephemeral TLS session key** | Tự động qua giao thức chuẩn | Không cần người duyệt từng phiên |
-| Mã hóa/giải mã dữ liệu hợp lệ theo request API | IAM, tenant authorization và key usage policy | Quorum từng request thường không phù hợp; ngoại lệ với giao dịch cực kỳ nhạy cảm |
-| Đánh giá bản sao lưu và crypto-erasure | Quorum cho bước destroy, data-owner sign-off | Phân biệt revoke và hủy không thể khôi phục |
+| Generate **root KEK / root signing key** | Owner + Security quorum or M-of-N ceremony | Wide impact and potentially long lifetime |
+| **Import/BYOK** sensitive private keys | Quorum, generation source and import controls | Key may have existed outside boundaries; needs traceability |
+| Edit IAM/key policy expanding `Decrypt/Sign/Export` | Independent quorum | Permission edits can defeat all other control layers |
+| Export or back up raw keys when permitted by policy | Strict quorum, controlled channel | Risk of key material copying |
+| Switch **primary KEK** on tested rotation | Risk-tiered approval or pre-approved automation | Avoid downtime waiting for manual clicks every time |
+| Destroy key version with dependent data | Quorum + backup/restore confirmation | Risk of irreversible data loss |
+| Revoke privileges of a compromised principal | **Emergency containment per runbook** | Do not wait for quorum while attacker continues acting |
+| Create **ephemeral TLS session keys** | Automated via standard protocols | Never require human sign-off per session |
+| Routine data encryption/decryption API calls | IAM, tenant authorization, and key usage policy | Per-request quorum rarely fits; rare ultra-high-risk exceptions only |
+| Assess backups and crypto-erasure | Quorum for destroy step, data-owner sign-off | Distinguish revocation from irreversible destruction |
 
-### Bảo vệ hành động thay đổi chính policy quorum
+### Protecting changes to the quorum policy itself
 
-Nếu bất kỳ một admin nào có thể giảm threshold từ **3-of-5 xuống 1-of-1**, mọi quorum trước đó trở nên hình thức. Vì vậy, **thay đổi danh sách approver, threshold, role constraints, key policy, root trust và quyền execution broker** phải được bảo vệ bằng quy trình **không yếu hơn yêu cầu mà nó thay đổi**, hoặc bằng hệ thống kiểm soát mạnh độc lập.
+If any single admin can lower a threshold from **3-of-5 down to 1-of-1**, every prior quorum becomes theater. Therefore, **edits to approver lists, thresholds, role constraints, key policies, root trust anchors, and execution broker permissions** must be guarded by controls **at least as strong as what they govern**, or by independent oversight systems.
 
-Một mô hình hiệu quả là **policy được version hóa, thay đổi có hai-person review, kiểm tra độc lập trước deploy, immutable audit và kiểm tra thực quyền KMS/HSM**.
+An effective model uses **versioned policies, two-person reviews on changes, independent pre-deploy checks, immutable auditing, and verification of effective KMS/HSM permissions**.
 
-## 6. Phê duyệt chính xác **cái gì**? Request binding
+## 6. Approving **exactly what**? Request binding
 
-Quorum chỉ có ý nghĩa khi tất cả approval tham chiếu **cùng một thay đổi bất biến về mặt ý nghĩa**. Một request nên có các trường:
+Quorum means nothing unless all approvals reference **the exact same semantically immutable change**. A request should specify:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `requestId` | Định danh duy nhất, hỗ trợ idempotency |
-| `keyId` và **`keyVersion`** | Chỉ đúng vật liệu khóa; không dựa duy nhất vào alias `current` |
+| `requestId` | Unique identifier supporting idempotency |
+| `keyId` and **`keyVersion`** | Points to exact key material; never rely solely on a `current` alias |
 | `action` | `CREATE_ROOT`, `ROTATE_KEK`, `EXPORT`, `SCHEDULE_DESTROY`... |
-| `tenant/environment/region` | Giới hạn phạm vi đối tượng và workload |
-| `requestedBy`, `executor` | Kiểm tra tách vai với approvers |
-| `parameters` | Thuật toán, scope, thời gian delete, policy delta, approval dependencies |
-| `policyId` / `policyRevision` | Phê duyệt dưới đúng phiên bản quy tắc |
-| `createdAt`, `expiresAt` | Không cho approval tồn tại vô hạn |
-| `intentDigest` | Fingerprint của biểu diễn request **chuẩn hóa, không mơ hồ** |
-| `evidenceRefs` | Kết quả preflight, backup dependency, impact assessment |
+| `tenant/environment/region` | Constrains target and workload scope |
+| `requestedBy`, `executor` | Enforces role separation from approvers |
+| `parameters` | Algorithm, scope, deletion delay, policy delta, approval dependencies |
+| `policyId` / `policyRevision` | Approves under exact rule version |
+| `createdAt`, `expiresAt` | Prevents approvals from living indefinitely |
+| `intentDigest` | Fingerprint of a **canonical, unambiguous** request representation |
+| `evidenceRefs` | Preflight outputs, backup dependency reports, impact assessments |
 
-**Thay một byte có ý nghĩa của request cần yêu cầu phê duyệt lại.** Ví dụ, phê duyệt **hủy `kek-v4` sau 30 ngày** không cho phép executor đổi tham số thành **hủy ngay `kek-v3`** hoặc mở rộng phạm vi sang mọi tenant.
+**Changing one meaningful byte of a request must require re-approval.** For instance, approving **destroy `kek-v4` after 30 days** must never let an executor flip parameters to **destroy `kek-v3` immediately** or widen scope across all tenants.
 
-### 6.1. Digest ràng buộc, không phải chữ ký tự động
+### 6.1. Binding digests are not automatic signatures
 
-Có thể tính **SHA-256 digest** trên biểu diễn request đã canonicalize, có **độ dài trường rõ ràng** và policy revision. Digest giúp phát hiện request đổi nội dung khi đối chiếu approval, nhưng **digest công khai tự nó không xác thực ai đã duyệt**. Approval phải được bảo vệ bởi **identity service, chữ ký/MAC, session bảo mật hoặc kho trạng thái tin cậy** theo kiến trúc.
+A **SHA-256 digest** can be computed over a canonicalized request with **explicit field lengths** and policy revision. Digests detect tampered requests when reconciling approvals, yet **a public digest does not authenticate who approved**. Approvals must be backed by **identity services, signatures/MACs, secure sessions, or trusted state stores** per architecture.
 
-Không tự nối chuỗi theo kiểu `keyId + action + parameters` nếu giá trị có thể tạo nhập nhằng. Dùng **serialization có tính xác định** và xác minh tất cả trường ảnh hưởng đến quyết định.
+Never naively concatenate strings like `keyId + action + parameters` where values can collide ambiguously. Use **deterministic serialization** covering every decision-relevant field.
 
-### 6.2. Approval có thời hạn và dễ bị stale
+### 6.2. Approvals expire and go stale
 
-Mỗi approval nên có:
+Each approval should carry:
 
-- Danh tính và vai trò được **xác thực tại thời điểm duyệt** và kiểm tra lại điều kiện tư cách khi execute theo policy.
-- Request ID và **intent digest** giống bản được lưu.
-- Thời gian phát hành, **thời hạn hiệu lực**, trạng thái hủy approval nếu người duyệt rút lại.
-- Tình trạng **policy version** và state của khóa tại thời điểm execute.
+- Identity and role **authenticated at approval time** and rechecked for eligibility at execution per policy.
+- Request ID and **intent digest** matching the stored record.
+- Issue timestamp, **expiration**, and cancellation status if withdrawn by the reviewer.
+- **Policy version** and key state valid at execution time.
 
-Nếu key đã bị revoke, policy đã thay, owner đã rời tổ chức hoặc dữ liệu phụ thuộc thay đổi quan trọng, đừng lấy một approval cũ để hợp thức hóa thao tác mới.
+If a key was revoked, policy changed, an owner left the organization, or dependent data shifted materially, never reuse an old approval to legitimize a new operation.
 
-## 7. Kiến trúc thực thi: approval service phải chặn được hành động thật
+## 7. Execution architecture: the approval service must block real actions
 
-Một kiến trúc phổ biến dùng **approval workflow** để ra quyết định và **execution broker** để gọi KMS/HSM bằng quyền giới hạn.
+A common architecture uses an **approval workflow** for decisions and an **execution broker** holding scoped permissions to invoke KMS/HSM.
 
 ~~~mermaid
 sequenceDiagram
@@ -189,125 +189,125 @@ sequenceDiagram
     participant Exec as Execution broker
     participant KMS as KMS / HSM
     participant Audit as Audit log
-    Req->>WF: Tạo request với key/version/action/parameters
-    WF->>IAM: Xác minh requester và policy hiện hành
+    Req->>WF: Submit request with key/version/action/parameters
+    WF->>IAM: Verify requester and active policy
     IAM-->>WF: Policy revision + approver eligibility
-    WF->>Owner: Gửi immutable request digest để review
-    Owner->>WF: Approval đã xác thực
-    WF->>Sec: Gửi cùng request digest để review
-    Sec->>WF: Approval đã xác thực
-    WF->>WF: Kiểm tra quorum, distinct identity, role, expiry
-    WF->>Exec: Permit token ngắn hạn, single-use, scoped
-    Exec->>IAM: Revalidate policy/quyền và key state
-    IAM-->>Exec: Permit/deny mới nhất
-    Exec->>KMS: Thực thi đúng action + key version đã duyệt
+    WF->>Owner: Send immutable request digest for review
+    Owner->>WF: Authenticated approval
+    WF->>Sec: Send same request digest for review
+    Sec->>WF: Authenticated approval
+    WF->>WF: Verify quorum, distinct identities, roles, expiry
+    WF->>Exec: Short-lived, single-use, scoped permit token
+    Exec->>IAM: Revalidate policy/rights and key state
+    IAM-->>Exec: Latest permit/deny
+    Exec->>KMS: Execute exact approved action + key version
     KMS-->>Exec: Result / actual state
-    Exec->>Audit: Ghi execution result, request ID, key/version
+    Exec->>Audit: Record execution result, request ID, key/version
     Exec-->>WF: Receipt + reconciliation status
 ~~~
 
-**Sơ đồ là mô hình logic**, không phải API chung của mọi KMS. “Permit token” phải có cơ chế **chống giả mạo, thời hạn ngắn, single-use và ràng buộc action/key/version**; nếu chỉ là Boolean `approved=true` do client gửi, nó có thể bị giả.
+**This diagram is a logical model**, not a universal KMS API. The "Permit token" must feature **anti-forgery, short lifetime, single-use, and binding to action/key/version**; a client-supplied `approved=true` boolean can be trivially forged.
 
-### 7.1. Không có đường bypass trực tiếp
+### 7.1. Zero direct bypass paths
 
-Nếu workload có thể trực tiếp gọi `DeleteKey` bằng quyền IAM của chính nó, quorum ở giao diện web **không bảo vệ được gì**. Những operation nhạy cảm phải được hạn chế để **chỉ broker/cơ chế HSM multi-party control được ủy quyền** có thể thực hiện. Đồng thời phải bảo vệ chính **quyền tạo credential hoặc sửa IAM của broker**, không để admin thay policy rồi đi vòng.
+If a workload can call `DeleteKey` directly via its own IAM permissions, web-UI quorum **protects nothing**. Sensitive operations must be restricted so **only the authorized broker or native HSM multi-party controls** can execute them. Simultaneously protect **credential issuance and IAM modifications on the broker**, blocking admins from editing policies to route around it.
 
-### 7.2. KMS/HSM khác nhau về khả năng
+### 7.2. KMS/HSM platforms vary in capability
 
-Một số HSM cung cấp cơ chế **multi-person authorization, quorum cho key ceremony hoặc token/role bảo vệ vật lý**. Nhiều managed KMS chỉ cung cấp **IAM/key policy**, không tự thực hiện workflow M-of-N cho mọi API. Khi nền tảng không hỗ trợ quorum native, dùng **approval service + broker + IAM deny trực tiếp**, kiểm tra thực tế khả năng bypass và hạn chế administrative override.
+Some HSMs provide **native multi-person authorization, key ceremony quorums, or hardware-protected tokens/roles**. Many managed KMS services offer only **IAM/key policies** without native M-of-N approval workflows on every API. When native quorum is unavailable, combine **approval service + broker + IAM direct-access deny**, test for bypasses, and constrain administrative overrides.
 
-**Không thể chứng minh một key là non-extractable chỉ vì approval đã đạt quorum.** Cần xác minh key class, generation boundary, export policy và năng lực thực của HSM/KMS.
+**Meeting an approval quorum never proves a key is non-extractable.** Verify key class, generation boundary, export policy, and actual HSM/KMS capabilities.
 
-### 7.3. Chặn TOCTOU
+### 7.3. Blocking TOCTOU
 
-**TOCTOU (time-of-check to time-of-use)** xảy ra khi đã phê duyệt một request dưới policy cũ nhưng **trạng thái/phiên bản khóa hoặc quyền đã thay** trước khi gọi KMS. Broker phải kiểm tra lại **policy revision, key state, pending deletion, expected version và ràng buộc tham số** sát thời điểm thực thi.
+**TOCTOU (time-of-check to time-of-use)** arises when a request is approved under older state/policy yet **key state/version or permissions shift** before calling KMS. The broker must recheck **policy revision, key state, pending deletion, expected version, and parameter constraints** right at execution.
 
-Với việc cập nhật trạng thái trong database, dùng **compare-and-swap/version check hoặc transaction** để claim một request đúng một lần. Tuy nhiên KMS là **dịch vụ bên ngoài** nên không có transaction chung mặc định; phải có **idempotency, reconciliation, xác minh actual state và cách phục hồi lệnh đã thực thi nhưng trả response lỗi**.
+For database state updates, use **compare-and-swap/version checks or transactions** to claim a request exactly once. Because KMS is an **external service** lacking cross-system transactions by default, implement **idempotency, reconciliation, actual-state verification, and recovery for ambiguous errors**.
 
-## 8. Separation of duties, tính độc lập và quyền khẩn cấp
+## 8. Separation of duties, independence, and emergency privileges
 
-**Separation of duties (SoD)** không chỉ yêu cầu hai nút `Approve`. Cần phân biệt:
+**Separation of duties (SoD)** requires more than two `Approve` buttons. Separate:
 
-- **Requester** đề xuất: phải cung cấp lý do, scope, key reference và tác động.
-- **Approver** đánh giá: không có động cơ/quyền tự động để hợp thức hóa yêu cầu của mình.
-- **Executor** thực thi: chỉ có quyền chạy action sau khi policy engine cấp phép.
-- **Auditor** đối chiếu: có quyền đọc bằng chứng nhưng không được sửa hoặc xóa lịch sử.
+- **Requester:** proposes and supplies rationale, scope, key reference, and impact.
+- **Approver:** evaluates without incentives or permissions to rubber-stamp own requests.
+- **Executor:** runs only after the policy engine authorizes execution.
+- **Auditor:** reconciles evidence without permission to alter or erase history.
 
-Một policy nghiêm ngặt có thể cấm **requester/executor tính vào quorum**, đòi hỏi approver từ **Security và Key owner** là hai người khác nhau, hoặc yêu cầu thêm **data owner** trước khi hủy KEK còn backup. Đây là quy tắc theo từng operation/risk class.
+Strict policies may bar **requesters/executors from counting toward quorum**, require approvers from **Security and Key owner** to be distinct humans, or add **data owner** sign-off before destroying a KEK still referenced by backups. Rules calibrate to operation/risk class.
 
-### 8.1. Chống thông đồng và chiếm quyền
+### 8.1. Guarding against collusion and compromise
 
-Biện pháp giảm rủi ro bao gồm:
+Risk-reduction measures include:
 
-1. **Identity proofing và MFA mạnh**; không tính hai account do một người kiểm soát là hai thành viên.
-2. **Role diversity**: bắt buộc người từ miền quản trị khác, không chỉ cùng một nhóm vận hành.
-3. **Approval được ký/xác thực**, ràng buộc với request digest và challenge chống replay.
-4. **Thời hạn ngắn**, trạng thái approval có thể rút lại và không thể chuyển sang request khác.
-5. **Alert bất thường** khi cùng cặp approver luôn duyệt lệnh destructive, hoặc approval diễn ra quá nhanh.
-6. **Independent immutable audit**, review các override và quyền thay policy.
+1. **Identity proofing and strong MFA**; never count two accounts controlled by one person as two members.
+2. **Role diversity**: mandate members from separate governance domains, not just one ops team.
+3. **Signed/authenticated approvals** bound to request digests and anti-replay challenges.
+4. **Short expirations**, revocable approval status, non-transferability across requests.
+5. **Anomaly alerts** when the same pair always approves destructive actions or approves suspiciously fast.
+6. **Independent immutable auditing**, reviewing overrides and policy edits.
 
-Quorum không thay code review, đào tạo bảo mật, quy trình thay đổi hay giám sát hành vi lạm dụng.
+Quorum does not replace code reviews, security training, change management, or abuse monitoring.
 
-### 8.2. “Break-glass” khi có sự cố
+### 8.2. "Break-glass" during incidents
 
-Nếu private signing key bị nghi lộ và attacker đang ký giả, chờ ba approvers ở ba múi giờ có thể **kéo dài thiệt hại**. Vì vậy có thể thiết kế **đường containment khẩn cấp**: Incident commander/IR có quyền **tạm ngừng `Sign`, revoke principal/session hoặc khóa truy cập** theo runbook, không cần chờ đủ quorum của thao tác **destroy vĩnh viễn**.
+If a private signing key is suspected compromised and an attacker is forging signatures, waiting for three approvers across three time zones **prolongs damage**. Therefore design an **emergency containment path**: Incident commander/IR holds authority to **immediately suspend `Sign`, revoke principals/sessions, or block access** per runbook, without waiting for the full quorum of **permanent destruction**.
 
-Break-glass phải:
+Break-glass must:
 
-- Chỉ bao gồm **các hành động và mục tiêu được phép** (ví dụ disable signing path, không tự export key).
-- Dùng danh tính khẩn cấp bảo vệ mạnh, **TTL ngắn**, cảnh báo tức thời, log bất biến.
-- Có **hậu kiểm và phê duyệt** để xử lý tác động, tránh quyền khẩn cấp tồn tại dài hạn.
-- Được **kiểm thử diễn tập**; không có shortcut mở lại key đã xác nhận compromised mà không đánh giá rủi ro.
+- Cover only **approved actions and targets** (e.g., disabling a signing path, never unilateral key export).
+- Use strongly protected emergency identities, **short TTL**, immediate alerts, and immutable logs.
+- Require **post-incident review and approval** to address aftermath, preventing standing permanent emergency access.
+- Be **drilled**; never allow shortcuts re-enabling confirmed-compromised keys without risk review.
 
-**Containment nhanh và hủy khóa vĩnh viễn là hai mức quyết định khác nhau.** Không dùng lý do khẩn cấp để vượt qua kiểm tra backup/retention của một lệnh hủy có thể làm mất dữ liệu hợp lệ.
+**Rapid containment and permanent key destruction are different decision tiers.** Never cite emergency urgency to skip backup/retention checks on a destructive call that could erase legitimate data.
 
-## 9. Threshold cryptography và Shamir: liên quan nhưng khác quorum workflow
+## 9. Threshold cryptography and Shamir: related yet distinct from approval quorums
 
-Đối với root secret hoặc khóa recovery, tổ chức có thể sử dụng **Shamir Secret Sharing (SSS)**: tách một bí mật thành **n share**, sao cho cần ít nhất **k share** để tái tạo bí mật theo mô hình đã thiết kế. Trong một sơ đồ lý tưởng, ít hơn k share không đủ thông tin để khôi phục giá trị.
+For root secrets or recovery keys, organizations may use **Shamir Secret Sharing (SSS)**: splitting a secret into **n shares** such that at least **k shares** are needed to reconstruct it per design. In an ideal scheme, fewer than k shares reveal no information to recover the secret.
 
-### 9.1. Ý tưởng toán học
+### 9.1. Mathematical idea
 
-Với một trường hữu hạn thích hợp, chủ thể khởi tạo chọn đa thức ngẫu nhiên bậc `k-1`:
+Over a suitable finite field, the dealer picks a random polynomial of degree `k-1`:
 
 \[
 f(x) = s + a_1x + a_2x^2 + \cdots + a_{k-1}x^{k-1},
 \]
 
-trong đó `s = f(0)` là bí mật, còn share thứ `i` là `(i, f(i))`. Từ **k điểm phân biệt** có thể nội suy để tìm `f(0)`. Các hệ số, trường hữu hạn và random source phải đúng chuẩn; đây là mô tả để hiểu nguyên lý, **không phải hướng dẫn tự viết secret sharing từ đầu**.
+where `s = f(0)` is the secret and the `i`-th share is `(i, f(i))`. From **k distinct points**, interpolation recovers `f(0)`. Coefficients, finite fields, and randomness sources must follow rigorous standards; this explains the principle, **not a guide to writing custom secret sharing from scratch**.
 
-| Vấn đề | Workflow approval M-of-N | Secret sharing k-of-n |
+| Aspect | M-of-N workflow approval | k-of-n secret sharing |
 | --- | --- | --- |
-| Đối tượng điều khiển | Quyền thực hiện một action cụ thể | Khả năng tái tạo một secret |
-| Điều kiện | Người duyệt, role, deadline, action/key version | Các share hợp lệ, đủ k phần |
-| Có thể kiểm toán “vì sao thao tác được duyệt”? | Có nếu workflow được thiết kế đúng | Không tự có thông tin ý định nghiệp vụ |
-| Có cần lộ raw key khi dùng? | Không nhất thiết | **Reconstruction có thể làm secret xuất hiện** nếu không bảo vệ boundary |
-| Phù hợp để | Approve rotate, export, delete, policy changes | Recovery/escrow theo mô hình tin cậy |
+| What is controlled | Authority to execute a specific action | Ability to reconstruct a secret |
+| Criteria | Approvers, roles, deadlines, action/key version | Valid shares, at least k pieces |
+| Can audit "why action was approved"? | Yes, when workflow is well-designed | Does not inherently capture business intent |
+| Must raw key appear upon use? | Not necessarily | **Reconstruction can expose secret** unless boundary is guarded |
+| Best suited for | Approving rotate, export, delete, policy edits | Recovery/escrow under trust model |
 
-### 9.2. Threshold signature và key ceremony
+### 9.2. Threshold signatures and key ceremonies
 
-Một **threshold signature scheme** có thể cho nhiều bên phối hợp ký mà **không tái tạo private key đầy đủ trong RAM của một chủ thể**, tùy thuật toán/triển khai. Đây **không giống** việc lấy k share rồi dựng private key tại một server thông thường để ký.
+A **threshold signature scheme** lets multiple parties jointly sign **without ever assembling the full private key in one party's RAM**, depending on algorithm/implementation. This **differs** from gathering k shares and reconstructing the private key on a regular server to sign.
 
-**Key ceremony** cho root of trust có thể dùng **dual control, split knowledge, smart cards, HSM roles, tamper-evident evidence, quorum approvals và threshold cryptography** kết hợp. Mỗi cơ chế giải quyết **một vấn đề**:
+A **key ceremony** for a root of trust may combine **dual control, split knowledge, smart cards, HSM roles, tamper-evident evidence, quorum approvals, and threshold cryptography**. Each solves **a distinct problem**:
 
-- Quorum approval: ai được quyết định khởi tạo/phục hồi/xóa?
-- HSM/non-extractability: key material nằm trong ranh giới nào?
-- Split knowledge/threshold: một bên có thể nắm hoặc sử dụng toàn bộ key không?
-- Audit: làm sao chứng minh quyết định và thao tác đã diễn ra đúng?
+- Quorum approval: who decides initialization/recovery/deletion?
+- HSM/non-extractability: within what boundary does key material stay?
+- Split knowledge/threshold: can one party hold or wield the entire key?
+- Audit: how do we prove decisions and operations happened properly?
 
-Không coi một bảng “đã đủ ba share” là bằng chứng rằng yêu cầu phục hồi đã **được Security và owner phê duyệt**.
+Never treat "three shares assembled" as proof that a recovery request was **approved by Security and the owner**.
 
-## 10. Quorum approval theo từng giai đoạn key lifecycle
+## 10. Quorum approval across every key lifecycle phase
 
-Quorum phải được **thiết kế xuyên suốt vòng đời khóa**, không chỉ tại nút `Delete`.
+Quorum must be **designed end-to-end across the key lifecycle**, not bolted solely onto `Delete`.
 
 ~~~mermaid
 flowchart TD
-    Plan[Key owner xác định purpose, risk và policy] --> Request[Tạo change request bất biến]
-    Request --> Quorum{Quorum/role/expiry đạt?}
-    Quorum -->|Không| Denied[Từ chối, audit, không thực thi]
-    Quorum -->|Có| Preflight[Revalidate policy, state, dependencies]
-    Preflight -->|Không đạt| Denied
-    Preflight -->|Đạt| Exec[Execution broker / KMS-HSM]
+    Plan[Key owner defines purpose, risk, and policy] --> Request[Create immutable change request]
+    Request --> Quorum{Quorum/roles/expiry satisfied?}
+    Quorum -->|No| Denied[Reject, audit, do not execute]
+    Quorum -->|Yes| Preflight[Revalidate policy, state, dependencies]
+    Preflight -->|Fail| Denied
+    Preflight -->|Pass| Exec[Execution broker / KMS-HSM]
     Exec --> Evidence[Actual state + audit receipt]
     Evidence --> Stage{Key lifecycle stage}
     Stage --> Generate[Generation / Import]
@@ -317,95 +317,95 @@ flowchart TD
     Stage --> Destroy[Destruction / Crypto-erasure]
 ~~~
 
-### 10.1. Generation và import
+### 10.1. Generation and import
 
-**Root KEK**, private signing key dài hạn hoặc key phục vụ nhiều hệ thống có thể yêu cầu quorum trước khi sinh. Approval cần gắn với **algorithm, key size/curve, provider/HSM boundary, exportability, usage và owner**.
+**Root KEKs**, long-lived private signing keys, or shared multi-system keys may require quorum prior to generation. Approvals should bind to **algorithm, key size/curve, provider/HSM boundary, exportability, usage, and owner**.
 
-Nếu policy đòi hỏi private key **sinh trong HSM không xuất được**, việc quorum phê duyệt “tạo key” **không cho phép** tạo key bằng `KeyPairGenerator` trên laptop rồi import. Các thuộc tính kỹ thuật vẫn phải được KMS/HSM enforce.
+If policy requires a private key to be **generated non-exportably inside an HSM**, quorum approval to "create a key" **does not authorize** generating a key with `KeyPairGenerator` on a laptop and importing it. Technical attributes still must be enforced by KMS/HSM.
 
-### 10.2. Activation và thay primary
+### 10.2. Activation and primary switch
 
-Khi đưa một key version vào **Active**, kiểm tra `activationAt`, cryptoperiod, trust/public-key distribution, IAM và consumer readiness. Nếu chuyển alias/primary từ `v4` sang `v5`, approval cần **gắn rõ version đích** và điều kiện ngừng dùng `v4` cho bảo vệ mới. Không để người thực thi đổi alias sang version khác sau khi duyệt.
+When promoting a key version to **Active**, check `activationAt`, cryptoperiod, trust/public-key distribution, IAM, and consumer readiness. When shifting primary/alias from `v4` to `v5`, the approval must **bind the exact target version** and conditions for stopping new protections under `v4`. Never let executors redirect the alias to a different version post-approval.
 
 ### 10.3. Rotation
 
-Rotation định kỳ có thể được **tự động hóa theo policy đã duyệt**. Quorum nên bảo vệ **phê duyệt chính sách rotation, thay đổi thuật toán, thay root key hoặc cutover ảnh hưởng diện rộng**, thay vì bắt người duyệt từng lần sinh DEK.
+Routine rotation may be **automated under an approved policy**. Quorum should protect **approving rotation policy, algorithm shifts, root key replacements, or wide-impact cutovers**, rather than forcing human approval on every DEK generation.
 
-Trong envelope encryption, **rewrap DEK** dưới KEK mới có thể đủ cho rotation KEK thông thường; nếu **DEK bị lộ**, cần đánh giá **DEK mới và re-encrypt**. Quorum phải nhìn thấy kết quả kiểm tra backup/dependency, không chỉ dòng trạng thái “rotation succeeded”.
+In envelope encryption, **rewrapping DEKs** under a new KEK can suffice for routine KEK rotation; if **a DEK was exposed**, evaluate **new DEKs and re-encryption**. Quorum reviewers must inspect backup/dependency check outputs, not just a "rotation succeeded" status line.
 
-### 10.4. Revocation và compromise
+### 10.4. Revocation and compromise
 
-Khi khóa bị lộ, **ngừng quyền `Sign/Decrypt/Unwrap` nguy hiểm ngay** theo quyền IR khẩn cấp đã phân công. Phê duyệt quorum có thể cần cho **thay đổi trust root**, thay khóa dài hạn hoặc xử lý dữ liệu diện rộng; nhưng không nên đặt một quy trình M-of-N chậm chạp làm chậm containment khi attacker đang hành động.
+Upon key exposure, **halt dangerous `Sign/Decrypt/Unwrap` rights immediately** under delegated emergency IR authority. Quorum approvals may still govern **replacing trust roots**, long-lived keys, or broad data remediation; never let a slow M-of-N process delay containment while an attacker is active.
 
-**Revoke** không làm mất raw key mà attacker đã lấy. Nếu KEK và wrapped DEK đã bị lấy, rewrap bản hiện tại không xóa bản cũ; cần đánh giá ảnh hưởng đến DEK và ciphertext.
+**Revoke** does not erase raw keys an attacker already extracted. If both KEK and wrapped DEKs were exfiltrated, rewrapping current copies does not delete old ones; assess impact on DEKs and ciphertexts.
 
 ### 10.5. Destruction
 
-Hủy KEK có thể khiến **backup và ciphertext không thể khôi phục**; cần xác nhận đầy đủ:
+Destroying a KEK can render **backups and ciphertexts unrecoverable**; verify thoroughly:
 
-- Đúng **key ID/version**, không phải alias động.
-- Không còn DEK, wrapped DEK, archive hoặc backup yêu cầu key này; hoặc crypto-erasure được chủ đích phê duyệt.
-- Data owner xác nhận retention và legal hold liên quan.
-- Có kiểm thử restore hoặc bằng chứng migration theo runbook.
-- Thời gian chờ xóa/khả năng hủy lệnh của nhà cung cấp đã được hiểu rõ.
+- Exact **key ID/version**, never a dynamic alias.
+- Zero remaining DEKs, wrapped DEKs, archives, or backups requiring this key—or explicit approval for intentional crypto-erasure.
+- Data owner confirms retention and legal holds.
+- Restore tests or migration evidence per runbook.
+- Provider deletion waiting period and cancellation semantics understood.
 
-**Một approval cho `SCHEDULE_DESTROY` không mặc nhiên cho phép `DELETE_IMMEDIATELY`**. Nếu provider dùng trạng thái PendingDeletion, phải kiểm tra lại key/version và actual state.
+An approval for **`SCHEDULE_DESTROY` does not automatically authorize `DELETE_IMMEDIATELY`**. Where providers use PendingDeletion, verify exact key/version and actual state afterward.
 
-## 11. DEK, KEK và quorum trong envelope encryption
+## 11. DEK, KEK, and quorum in envelope encryption
 
-### Vì sao cần quorum đặc biệt với KEK?
+### Why does a KEK warrant special quorum?
 
-Trong **envelope encryption**, DEK mã hóa dữ liệu; KEK bọc DEK. Một **KEK cấp cao** có thể bảo vệ hàng triệu bản ghi qua nhiều DEK và backup. Thao tác **Export, Disable, Rotate, Destroy** KEK ảnh hưởng vượt xa một record, nên phù hợp để đưa vào **risk-based quorum policy**.
+In **envelope encryption**, DEKs encrypt data and KEKs wrap DEKs. A **high-tier KEK** may protect millions of records across many DEKs and backups. **Export, Disable, Rotate, and Destroy** on a KEK reach far beyond one record, fitting a **risk-based quorum policy**.
 
 ~~~mermaid
 flowchart LR
-    Data[Data owner: dữ liệu, retention, legal hold] --> Preflight[Dependency preflight]
+    Data[Data owner: data, retention, legal hold] --> Preflight[Dependency preflight]
     Owner[Key owner: lifecycle, key version] --> Quorum[Quorum approval]
     Security[Security approver] --> Quorum
     Preflight --> Quorum
     Quorum --> Broker[Execution broker]
-    Broker --> KMS[KMS/HSM quản lý KEK]
+    Broker --> KMS[KMS/HSM managing KEK]
     KMS --> DEKs[Wrapped DEKs + version references]
-    DEKs --> CT[(Ciphertext / backups)]
+    DEKs --> CT[(Ciphertexts / backups)]
     Broker --> Audit[Audit + reconciliation]
     Quorum --> Audit
 ~~~
 
-### Ví dụ policy theo rủi ro
+### Risk-based policy examples
 
-- **Mã hóa record mới với DEK:** không cần quorum cho từng record; ứng dụng kiểm tra tenant authorization và nonce uniqueness.
-- **Sinh DEK theo profile đã duyệt:** thường tự động qua KMS/KeyGenerator phù hợp.
-- **Chuyển KEK primary theo lịch:** approval theo risk tier hoặc automation đã được ủy quyền, có canary/rollback.
-- **Thay key policy cho phép export KEK:** quorum nghiêm ngặt hoặc từ chối hoàn toàn nếu policy cấm export.
-- **Destroy KEK root:** M-of-N có Security và owner, kèm xác nhận **data owner về backup/dependencies**.
+- **Encrypting new records with DEKs:** no per-record quorum; apps enforce tenant authorization and nonce uniqueness.
+- **Generating DEKs per approved profile:** usually automated via KMS/appropriate KeyGenerator.
+- **Scheduled primary KEK switch:** approval per risk tier or authorized automation with canary/rollback.
+- **Policy edit enabling KEK export:** strict quorum, or outright prohibition if policy bans export.
+- **Destroying root KEK:** M-of-N with Security and owner, plus **data owner sign-off on backups/dependencies**.
 
-**Không coi quorum là thay thế IAM:** một request `Unwrap` thành công ở KMS chưa đủ để cho người dùng đọc bản ghi tenant khác. Ứng dụng phải kiểm tra resource authorization, còn broker/KMS kiểm tra key usage/identity.
+**Never treat quorum as an IAM substitute:** a successful KMS `Unwrap` does not authorize reading another tenant's record. Apps enforce resource authorization, while broker/KMS enforce key usage/identity.
 
-## 12. Quorum với private signing key, PKI và trust
+## 12. Quorum for private signing keys, PKI, and trust
 
-Đối với private signing key phục vụ hóa đơn, giao dịch hoặc CA, có hai lớp:
+For private signing keys backing invoices, transactions, or CAs, two layers exist:
 
-1. **Quản trị key material**: sinh, import, rotate, export, hủy, cấp quyền `Sign`.
-2. **Quản trị trust**: phát hành chứng thư, cập nhật JWKS/public key registry, thay trust anchor, thu hồi chứng thư, đánh giá chữ ký lịch sử.
+1. **Key material governance:** generate, import, rotate, export, destroy, grant `Sign`.
+2. **Trust governance:** issue certificates, update JWKS/public key registries, swap trust anchors, revoke certificates, evaluate historical signatures.
 
-Quorum ở lớp (1) **không tự cập nhật** verifier của lớp (2). Nếu private key bị lộ, hệ thống có thể phải **chặn ký mới** tại HSM và **thu hồi niềm tin/chứng thư** tại CA/registry, đồng thời phân phối cập nhật đến client cache.
+Quorum in layer (1) **does not automatically update** verifiers in layer (2). If a private key leaks, systems may have to **block new signing** at the HSM and **revoke trust/certificates** at CA/registries while pushing updates to client caches.
 
-**Chữ ký toán học hợp lệ chưa đủ chứng minh giao dịch hợp pháp**. Với tài liệu cũ, `Signature.verify() == true` không nói được chữ ký có được tạo trước compromise hay do người có thẩm quyền phê duyệt. Cần **trusted timestamp**, certificate chain, trạng thái CRL/OCSP và chính sách lịch sử phù hợp.
+**Mathematically valid signatures do not prove legitimate transactions.** For historical documents, `Signature.verify() == true` cannot tell whether a signature preceded compromise or carried business approval. **Trusted timestamps**, certificate chains, CRL/OCSP status, and historical trust policies are needed.
 
-### Key ceremony của CA
+### CA key ceremonies
 
-Các thao tác như tạo root CA key, bật root signing capability, thay trust anchor hoặc xuất recovery share thường có **mức rủi ro rất cao**. Một key ceremony có thể yêu cầu:
+Actions like generating root CA keys, enabling root signing, swapping trust anchors, or exporting recovery shares carry **very high risk**. A key ceremony may mandate:
 
-- HSM được phê duyệt, người tham gia có vai trò xác định.
-- M-of-N approvals và/hoặc thẻ vật lý/shares theo thiết kế.
-- Ghi biên bản, quan sát độc lập, kiểm tra key attributes và audit.
-- Phê duyệt riêng cho từng action; không dùng “phê duyệt tạo CA key” làm giấy phép ký bất kỳ chứng thư nào về sau.
+- Approved HSM, participants with defined roles.
+- M-of-N approvals and/or physical smart cards/shares per design.
+- Minutes, independent witnesses, key attribute checks, and auditing.
+- Separate approval per action; never treat "approval to create a CA key" as blanket permission to sign arbitrary future certificates.
 
-**Không tự xây threshold signing protocol** để thay sản phẩm chuẩn hoặc dịch vụ đã được đánh giá; security model của việc ký phải được xem xét cùng ứng dụng/PKI.
+**Never build custom threshold signing protocols** to replace standard products or vetted services; the signing security model must be reviewed alongside application/PKI architecture.
 
-## 13. Mẫu policy-as-code và audit event
+## 13. Policy-as-code and audit event samples
 
-Ví dụ sau minh họa cấu hình cho **thao tác hủy KEK**. Đây là **schema khái niệm**, không phải cấu hình trực tiếp của một nhà cung cấp KMS:
+The example below illustrates configuration for **destroying a KEK**. This is a **conceptual schema**, not direct config for any cloud KMS:
 
 ~~~json
 {
@@ -434,9 +434,9 @@ Ví dụ sau minh họa cấu hình cho **thao tác hủy KEK**. Đây là **sch
 }
 ~~~
 
-Ví dụ trên yêu cầu **3 approvers riêng biệt**, trong đó phải có **ít nhất một `SECURITY` và một `KEY_OWNER`**, và người yêu cầu/người thực thi không được tính vào quorum. Hành động còn cần **đủ bằng chứng preflight**; nếu không có backup evidence, **3 approvals vẫn chưa đủ để execute**.
+This example requires **3 distinct approvers**, including **at least one `SECURITY` and one `KEY_OWNER`**, excluding requester and executor from quorum. It also requires **preflight evidence**; without backup evidence, **3 approvals still cannot execute**.
 
-### Audit event tham khảo
+### Reference audit event
 
 ~~~json
 {
@@ -457,23 +457,23 @@ Ví dụ trên yêu cầu **3 approvers riêng biệt**, trong đó phải có *
 }
 ~~~
 
-**Không cần đưa raw DEK/KEK/private key vào log** để kiểm toán quorum. Lưu **request ID, version, action, approver identities theo mức cần thiết, policy revision, result, bằng chứng và correlation ID**. Audit phải được bảo vệ toàn vẹn, có kiểm soát truy cập và retention phù hợp.
+**Never log raw DEKs/KEKs/private keys** to audit quorum. Log **request ID, version, action, approver identities as needed, policy revision, outcome, evidence, and correlation ID**. Audits require integrity protection, access controls, and proper retention.
 
-### Chống lộ metadata nhạy cảm
+### Preventing sensitive metadata leaks
 
-Danh sách approver, key references, tenant ID và thông tin phân quyền có thể là **metadata nhạy cảm**. Không công bố toàn bộ lịch sử phê duyệt hoặc sơ đồ hạ tầng cho bên không được phép chỉ vì bản thân raw key không xuất hiện trong audit.
+Approver rosters, key references, tenant IDs, and permission layouts can be **sensitive metadata**. Never expose complete approval histories or infrastructure maps to unauthorized parties simply because raw keys aren't in the audit.
 
-## 14. Java 17: kiểm tra quorum trước khi cho phép thao tác quản trị
+## 14. Java 17: checking quorum before permitting administrative action
 
-Đoạn mã sau là **policy gate minh họa**, không trực tiếp gọi KMS/HSM. Nó kiểm tra:
+The snippet below is an **illustrative policy gate** that does not call KMS/HSM directly. It verifies:
 
-1. Request có key/version, action, tenant, người đề nghị, người thực thi và **policy revision**.
-2. Approval khớp **request ID và digest của các trường chuẩn hóa**, không bị đổi action/parameters.
-3. Mỗi approver được đếm **một lần**, có **role hợp lệ** và không trùng requester/executor.
-4. Phải đạt **minimumDistinct** và **requiredRoles**.
-5. Thời điểm request/approval còn hiệu lực; tất cả approval đến từ **dịch vụ xác thực tin cậy**.
+1. Request specifies key/version, action, tenant, requester, executor, and **policy revision**.
+2. Approvals match **request ID and digest of canonical fields**, preventing altered actions/parameters.
+3. Each approver counts **once**, holds a **valid role**, and differs from requester/executor.
+4. **minimumDistinct** and **requiredRoles** are met.
+5. Request/approvals are unexpired and all approvals come from a **trusted authentication service**.
 
-Ví dụ dùng SHA-256 làm **fingerprint của ý định request**, không phải cơ chế xác thực danh tính. `proofVerified` trong dữ liệu demo là **kết quả đã xác minh do trusted approval service cung cấp**; không được cho client tự đặt nó thành `true` trong production.
+The example uses SHA-256 as a **request intent fingerprint**, not an identity authentication mechanism. `proofVerified` in demo data represents **verified proof supplied by a trusted approval service**; never let clients set it to `true` in production.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -518,7 +518,7 @@ public final class QuorumApprovalDemo {
         }
     }
 
-    // Length-prefix từng trường để tránh nhập nhằng khi nối chuỗi.
+    // Length-prefix each field to prevent concatenation ambiguity.
     static String digest(ChangeRequest r) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         String[] fields = {
@@ -622,7 +622,7 @@ public final class QuorumApprovalDemo {
             throw new AssertionError("One approval cannot satisfy quorum");
         }
 
-        // Cùng approvals nhưng đổi tham số -> digest không khớp.
+        // Same approvals but mutated parameters -> digest mismatch.
         ChangeRequest mutated = new ChangeRequest(
                 request.id(), request.keyRef(), request.tenant(),
                 request.action(), "delayDays=0;backupCheck=none",
@@ -639,49 +639,49 @@ public final class QuorumApprovalDemo {
         }
 
         System.out.println("Quorum policy demo: PASS");
-        // Production: CHƯA có KMS call; cần IAM, approval proof,
-        // preflight, atomic claim, single-use permit và reconciliation.
+        // Production: NO KMS call yet; still needs IAM, approval proof,
+        // preflight, atomic claim, single-use permit, and reconciliation.
     }
 }
 ~~~
 
-### 14.1. Phân tích những bảo đảm và giới hạn
+### 14.1. Analyzing guarantees and limitations
 
-**Code minh họa có thể chứng minh:** distinct approvers, chính sách vai trò, cùng intent digest, hạn dùng, requester/executor không được tính và không dùng revision đã cũ.
+**What the demo proves:** distinct approvers, role constraints, matching intent digests, expirations, requester/executor exclusion, and rejecting stale policy revisions.
 
-**Code chưa chứng minh:** MFA/chữ ký của từng approval, identity-to-person mapping, tình trạng người duyệt vừa bị offboard, role diversity giữa tổ chức, kiểm tra backup/dependency, quyền dùng KMS, trạng thái key khi execute, atomic single-use claim hay tình trạng HSM. Những điều đó phải được thực thi tại **dịch vụ đáng tin và điểm gọi KMS/HSM**.
+**What the demo does not prove:** per-approval MFA/signatures, identity-to-person mapping, recently offboarded approvers, cross-org role diversity, backup/dependency checks, KMS permissions, key state at execution, atomic single-use claims, or HSM status. Those must be enforced by **trusted services and KMS/HSM call sites**.
 
-Đặc biệt, `trustedRoleByIdentity` phải đến từ **identity provider được quản trị**, không phải map client gửi; `canonicalParameters` phải do **server chuẩn hóa**, không chấp nhận nhiều dạng biểu diễn một action; `proofVerified` không bao giờ được nhận trực tiếp từ người gọi. Trong hệ thống thật nên dùng **permit có bảo vệ mật mã** được ràng buộc request và chống replay, cùng log độc lập.
+In particular, `trustedRoleByIdentity` must come from a **governed identity provider**, not a client map; `canonicalParameters` must be **server-canonicalized**, rejecting multiple encodings of one action; and `proofVerified` must never come straight from a caller. Real systems should issue **cryptographically protected permits** bound to requests with replay resistance and independent logging.
 
-### 14.2. Tại sao không xuất raw key để kiểm tra quorum?
+### 14.2. Why not export raw keys to verify quorum?
 
-Không cần và không nên xuất private key/KEK để “xác minh approval thành công”. Broker có thể đọc **operation result, key ID/version và trạng thái được provider trả về**. Nếu key thuộc loại non-extractable, policy phải kiểm tra **hành vi từ chối export**, không vô tình đưa vật liệu khóa vào log/debug.
+Never export private keys or KEKs to "prove approval worked." The broker can read **operation results, key IDs/versions, and provider-returned states**. For non-extractable keys, verify **export-denial behavior** without accidentally pushing key material into logs/debug output.
 
-## 15. Rủi ro thường gặp trong triển khai quorum
+## 15. Common pitfalls in quorum implementation
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Hai account của cùng một người được tính là hai approvers | Vượt yêu cầu độc lập | Ánh xạ tới người/đơn vị đã xác minh, chống self-approval |
-| Chỉ đếm hai click, không kiểm tra vai trò | Không đạt yêu cầu Security/data owner | Role/organization constraints cùng quorum count |
-| Approval không gắn key version và parameters | Dùng approval của request khác hoặc đổi scope | Canonical intent digest, key ID/version và policy revision |
-| Dùng approval đã hết hạn hoặc đã bị thu hồi | Chấp nhận quyết định không còn hiệu lực | TTL, revocation và revalidation tại execute |
-| Requester tự duyệt hoặc executor tự ký duyệt | Xung đột lợi ích | SoD, định danh độc lập và dual control |
-| Admin có thể giảm threshold tùy ý | Bypass mọi kiểm soát quorum | Bảo vệ thay đổi policy/quorum bằng kiểm soát tương đương hoặc mạnh hơn |
-| KMS API vẫn gọi trực tiếp được | Workflow chỉ là UI decoration | IAM deny direct access, execution broker/HSM control |
-| Client gửi `approved=true` | Có thể giả quyết định | Approval đã xác thực, permission token chống giả mạo |
-| Không kiểm tra key state khi thực thi | TOCTOU, dùng key đã revoke | Revalidate sát KMS call, kiểm tra actual state |
-| Không có idempotency/atomic claim | Retry tạo hai action hoặc xóa sai thời điểm | Transaction/CAS, request ID và reconciliation |
-| Quorum cho mọi `Decrypt` request | Bị nghẽn và giảm availability không cần thiết | Risk-based policy; IAM/runtime authorization cho thao tác thường |
-| Quorum chặn cả containment khẩn cấp | Attacker tiếp tục gây hại khi chờ duyệt | Emergency disable/revoke giới hạn scope và hậu kiểm |
-| 3-of-5 Shamir được hiểu như 3 approvals | Bỏ qua ủy quyền sử dụng secret | Phân tách threshold recovery và approval workflow |
-| Dùng chung KEK cho mọi tenant mà không inventory | Không biết tác động của destroy/revoke | Scope rõ, danh sách wrapped DEK và backup dependency |
-| Hủy KEK vì quorum đã đủ nhưng chưa kiểm tra backup | Mất dữ liệu không thể phục hồi | Quorum + mandatory dependency/restore preflight |
-| KMS/HSM key không xuất được nên bỏ kiểm tra `Sign` | Có thể ký giả qua API | Authorize operation, principal và transaction context |
-| Ghi key material vào audit để chứng minh thao tác | Mở rộng sự cố lộ bí mật | Chỉ log metadata, result và bằng chứng tối thiểu |
+| Two accounts of one human counted as two approvers | Defeats independence | Map to verified human/unit, block self-approval |
+| Counting two clicks without role checks | Misses mandatory Security/data owner | Enforce role/org constraints alongside count |
+| Approvals unbound from key version and parameters | Replay across requests or altered scope | Canonical intent digest, key ID/version, policy revision |
+| Honoring expired or revoked approvals | Accepts invalidated decisions | TTL, revocation, revalidation at execution |
+| Requester or executor self-approving | Conflict of interest | SoD, independent identities, dual control |
+| Admin able to lower threshold at will | Bypasses all quorum controls | Guard policy/quorum edits with equal or stronger controls |
+| KMS API still callable directly | Workflow is UI decoration only | IAM deny direct access, execution broker/HSM controls |
+| Client sending `approved=true` | Trivially forged decisions | Authenticated approvals, tamper-resistant permit tokens |
+| Not rechecking key state at execution | TOCTOU, acting on revoked keys | Revalidate right before KMS call, check actual state |
+| No idempotency/atomic claim | Retries run twice or delete at wrong time | Transactions/CAS, request ID, reconciliation |
+| Quorum on every `Decrypt` request | Bottlenecks and hurts availability | Risk-based policy; IAM/runtime authZ for routine calls |
+| Quorum blocking emergency containment | Attackers keep causing harm while waiting | Narrow emergency disable/revoke with post-review |
+| Treating 3-of-5 Shamir like 3 approvals | Skips secret-usage authorization | Separate threshold recovery from approval workflows |
+| Sharing KEK across tenants with no inventory | Unknown blast radius on destroy/revoke | Clear scope, wrapped DEK lists, backup dependencies |
+| Destroying KEK on quorum without checking backups | Irreversible data loss | Quorum + mandatory dependency/restore preflight |
+| Skipping `Sign` authZ because KMS/HSM key is non-exportable | API abused for forged signatures | Authorize operation, principal, transaction context |
+| Logging key material to prove operation | Expands secret breach | Log metadata, outcome, and minimal evidence only |
 
-## 16. Kiểm toán, giám sát và kiểm thử âm tính
+## 16. Auditing, monitoring, and negative testing
 
-Quorum không đủ nếu không thể **chứng minh** nó đã được thực thi. Mỗi request nên có **event trail** tối thiểu:
+Quorum is insufficient without **proof** it executed. Every request should emit a minimal **event trail**:
 
 ~~~text
 REQUEST_CREATED
@@ -695,120 +695,120 @@ REQUEST_CREATED
   -> REQUEST_CLOSED / EXCEPTION_RECONCILED
 ~~~
 
-### Các phép kiểm phủ định nên có
+### Recommended negative tests
 
-| Test | Kỳ vọng |
+| Test | Expected |
 | --- | --- |
-| **1-of-2** hoặc **2-of-3** chưa đủ | Từ chối |
-| Một approver duyệt hai lần dưới hai account | Không tính là hai người độc lập |
-| Đủ người nhưng thiếu **Security** bắt buộc | Từ chối |
-| Requester trùng một approver | Từ chối khi policy cấm self-approval |
-| Thay `keyVersion` hoặc `deleteAt` sau khi approve | Digest khác, yêu cầu duyệt lại |
-| Approval đã hết hạn / policy revision đổi | Từ chối và yêu cầu đánh giá lại |
-| Một người bị thu hồi quyền sau khi approve | Revalidate eligibility; từ chối theo policy |
-| Direct API gọi `DeleteKey` không qua broker | IAM/HSM chặn |
-| Broker nhận lại permit đã dùng | Từ chối replay |
-| KMS trả lỗi mơ hồ sau request destructive | Reconcile state; không thử lại mù quáng |
-| Backup vẫn phụ thuộc key định destroy | Preflight chặn dù đủ quorum |
-| Incident commander dùng quyền khẩn cấp để export key | Từ chối vì vượt emergency scope |
+| **1-of-2** or **2-of-3** insufficient | Denied |
+| One approver approves twice under two accounts | Not counted as two independent people |
+| Headcount met but missing mandatory **Security** | Denied |
+| Requester matches an approver | Denied when policy bars self-approval |
+| `keyVersion` or `deleteAt` altered post-approval | Digest mismatch; re-approval required |
+| Expired approval / changed policy revision | Denied; re-evaluation required |
+| Approver loses rights post-approval | Revalidate eligibility; deny per policy |
+| Direct API calls `DeleteKey` bypassing broker | Blocked by IAM/HSM |
+| Broker receives already-used permit | Replay rejected |
+| KMS returns ambiguous error after destructive call | Reconcile state; never retry blindly |
+| Backups still depend on key slated for destroy | Preflight blocks even with full quorum |
+| Incident commander uses emergency rights to export key | Denied for exceeding emergency scope |
 
-### Chỉ số có giá trị
+### Valuable metrics
 
-- **Quorum bypass attempts:** hành động quản trị được gọi mà thiếu permit.
-- **Approval latency** theo action và risk class; cảnh báo khi duyệt quá nhanh hoặc quá lâu bất thường.
-- **Policy revision mismatches** và approvals không còn hợp lệ.
-- **Pending requests** đã hết hạn, người duyệt vắng mặt, quorum không đạt.
-- **KMS reconciliation failures** sau lệnh destructive.
-- **Emergency overrides**, mục tiêu, TTL và tình trạng hậu kiểm.
-- **Key inventory drift**: request duyệt cho version X nhưng actual action ảnh hưởng version Y.
-- **Dependency failures**: backup/DEK còn phụ thuộc key định xóa.
+- **Quorum bypass attempts:** admin calls invoked without a valid permit.
+- **Approval latency** by action and risk class; alert on abnormally fast or stalled approvals.
+- **Policy revision mismatches** and invalidated approvals.
+- **Pending requests** expired, missing approvers, or failing quorum.
+- **KMS reconciliation failures** post-destructive operations.
+- **Emergency overrides**, targets, TTLs, and post-review status.
+- **Key inventory drift**: request approved for version X while action hit version Y.
+- **Dependency failures**: backups/DEKs still relying on keys slated for deletion.
 
-**Audit không phải nơi lưu raw private key, KEK/DEK, PSK hoặc plaintext.** Người kiểm toán chỉ cần định danh, mục tiêu, bằng chứng phê duyệt, kết quả và mối liên hệ yêu cầu–thao tác.
+**Audits are not a storage bin for raw private keys, KEKs/DEKs, PSKs, or plaintext.** Auditors need only identities, targets, approval evidence, outcomes, and request-to-operation links.
 
-## 17. Tình huống thực tế: hủy KEK trong nền tảng thanh toán đa tenant
+## 17. Real-world scenario: destroying a KEK in a multi-tenant payment platform
 
-Một nền tảng thanh toán dùng **AES-GCM** để mã hóa dữ liệu bằng DEK; DEK được bọc bởi KEK `billing-root-kek/v4` trong KMS/HSM. Nhóm muốn hủy `v4` sau khi chuyển sang `v5`.
+A payment platform uses **AES-GCM** to encrypt data with DEKs; DEKs are wrapped by KEK `billing-root-kek/v4` in KMS/HSM. The team wants to destroy `v4` after migrating to `v5`.
 
-### Bối cảnh và policy
+### Context and policy
 
-Key inventory ghi `v4` đã hết **originator-usage period**, nhưng một số backup lâu năm có thể chứa wrapped DEK liên quan. Chính sách yêu cầu **3-of-4 approvers**, trong đó phải có **Key owner và Security**, đồng thời có **xác nhận không còn phụ thuộc backup**. `SCHEDULE_DESTROY` được phân biệt rõ với **disable**, **revoke** và **destroy ngay**.
+Key inventory shows `v4` passed its **originator-usage period**, yet multi-year backups may still hold dependent wrapped DEKs. Policy mandates **3-of-4 approvers**, including **Key owner and Security**, plus **confirmation of zero backup dependencies**. `SCHEDULE_DESTROY` is clearly distinguished from **disable**, **revoke**, and **immediate destroy**.
 
-### Giai đoạn 1 — Tạo yêu cầu
+### Phase 1 — Create request
 
-Một **change coordinator** (người đề nghị, không nằm trong quorum và không phải executor) tạo request theo kế hoạch của Key owner, gồm `keyId=billing-root-kek`, `version=v4`, `action=SCHEDULE_DESTROY`, thời gian chờ, policy revision, danh sách tenant và kết quả kiểm tra DEK/backup. Dịch vụ workflow ghi **digest của cấu hình chuẩn hóa** và chặn sửa action sau khi gửi duyệt.
+A **change coordinator** (requester, excluded from quorum and not the executor) submits a request per the Key owner's plan specifying `keyId=billing-root-kek`, `version=v4`, `action=SCHEDULE_DESTROY`, waiting period, policy revision, tenant list, and DEK/backup check results. The workflow records a **canonical configuration digest** and locks edits post-submission.
 
-### Giai đoạn 2 — Phê duyệt độc lập
+### Phase 2 — Independent approval
 
-Key owner, Security và một người từ Data Governance/KMS operations được xác minh danh tính và vai trò. Không tính người đề nghị nếu policy cấm. Nếu một người mất quyền trong quá trình chờ, các approval được revalidate trước khi thực thi.
+Key owner, Security, and a Data Governance/KMS ops member authenticate their identities and roles. The requester is excluded if barred by policy. If any approver loses eligibility while pending, approvals are revalidated before execution.
 
-### Giai đoạn 3 — Phát hiện backup chưa di chuyển
+### Phase 3 — Discovering unmigrated backups
 
-Backup ở tenant B vẫn chứa một wrapped DEK dưới `v4`. Dù đã có **ba approvals**, dependency preflight **từ chối hủy**. Nhóm thực hiện rewrap/kiểm tra restore hoặc quyết định retention phù hợp; nếu dữ liệu phải được giữ, không được phá khả năng giải mã chỉ vì đã “đạt 3-of-4”.
+Tenant B's backups still hold a wrapped DEK under `v4`. Despite **three approvals**, dependency preflight **blocks destruction**. The team runs rewrapping/restore checks or decides retention handling; while data must be retained, decryption capability must never be destroyed just because "3-of-4 passed."
 
-### Giai đoạn 4 — Thực thi có kiểm soát
+### Phase 4 — Controlled execution
 
-Sau khi dependencies được xử lý, phê duyệt được làm mới nếu request/parameters đã thay. Broker đối chiếu **exact key version, trạng thái, policy revision**, rồi gọi API theo quyền IAM giới hạn. Sau response, broker đối chiếu trạng thái KMS (chẳng hạn `PendingDeletion` nếu provider dùng trạng thái đó), ghi audit receipt và thông báo người liên quan.
+Once dependencies clear, approvals refresh if request/parameters changed. The broker checks **exact key version, state, and policy revision**, then calls the API under scoped IAM. After the response, the broker verifies KMS state (such as `PendingDeletion` if the provider uses it), logs the audit receipt, and notifies stakeholders.
 
-### Giai đoạn 5 — Tình huống khẩn cấp khác
+### Phase 5 — Separate emergency scenario
 
-Trong lúc chờ, một signer HSM khác bị nghi lộ và attacker đang phát sinh chữ ký giả. Security **không dùng request destroy KEK** để giải quyết chuyện này. Incident commander dùng **runbook containment riêng** để chặn `Sign`, thu hồi principal/chứng thư phù hợp, rồi mới điều tra, rotate và thực hiện các phê duyệt bổ sung.
+Meanwhile, a separate HSM signer is suspected compromised and an attacker is issuing forged signatures. Security **does not use the KEK destroy request** to handle this. The Incident commander follows a **separate containment runbook** to block `Sign` and revoke affected principals/certificates before investigating, rotating, and running follow-up approvals.
 
-**Bài học:** quorum approval giúp tránh quyết định đơn lẻ, nhưng chỉ an toàn khi đi cùng **scope đúng, dependency checks, IAM enforcement, key state và cơ chế phản ứng sự cố nhanh**.
+**Lesson:** quorum approval prevents solo mistakes, yet delivers safety only when paired with **exact scope, dependency checks, IAM enforcement, key state, and rapid incident response**.
 
-## 18. Checklist thiết kế quorum approval
+## 18. Quorum approval design checklist
 
-- [ ] Đã phân loại operation theo **risk tier** và xác định khi nào cần người duyệt thay vì automation?
-- [ ] Chính sách có **M-of-N**, danh sách eligible identities, required roles và điều kiện SoD rõ ràng?
-- [ ] Hai tài khoản của cùng một người **không** được tính là hai approvers độc lập?
-- [ ] Requester, executor, key owner, security approver, custodian và auditor có trách nhiệm phân biệt?
-- [ ] Approval gắn với **exact key ID/version, action, parameters, tenant/environment, policy revision**?
-- [ ] Canonical request digest có biểu diễn ổn định, không mơ hồ; approval có proof xác thực?
-- [ ] Approval và request có **TTL**, khả năng revoke, revalidation và chống replay?
-- [ ] Broker có **single-use permit**, idempotency, trạng thái execution và reconciliation?
-- [ ] IAM/KMS/HSM **chặn direct API** tới operation nhạy cảm ngoài đường đã được duyệt?
-- [ ] Quyền sửa threshold, approver list và policy được bảo vệ ít nhất tương đương lệnh nó quản trị?
-- [ ] Non-extractability và điều kiện sinh key trong HSM được **provider thực thi**, không chỉ khai báo?
-- [ ] Với DEK/KEK có **envelope encryption, versioning, AAD/nonce strategy và backup dependency inventory**?
-- [ ] Với private signing key có quy trình **PKI/JWKS/trust, key usage, revocation và verification lịch sử**?
-- [ ] Quorum dùng cho destruction có **data owner sign-off, restore tests, retention/legal hold** phù hợp?
-- [ ] Khi compromise có **containment khẩn cấp** được giới hạn scope và có hậu kiểm?
-- [ ] State, policy revision và eligibility được **kiểm tra lại khi execute**, tránh TOCTOU/cache cũ?
-- [ ] Đã thử thiếu quorum, duplicate identity, role thiếu, request bị sửa, expiry, direct bypass và retry?
-- [ ] Audit truy vết được **approved intent → broker permit → KMS actual result**, không ghi raw key?
-- [ ] Đã xem xét **collusion, availability, vacation/offboarding, node offline và emergency override**?
+- [ ] Are operations classified by **risk tier**, clarifying when human approvers vs. automation apply?
+- [ ] Does policy define **M-of-N**, eligible identities, required roles, and SoD rules explicitly?
+- [ ] Are two accounts belonging to one human **barred** from counting as two independent approvers?
+- [ ] Are requester, executor, key owner, security approver, custodian, and auditor duties separated?
+- [ ] Do approvals bind to **exact key ID/version, action, parameters, tenant/environment, and policy revision**?
+- [ ] Does the canonical request digest use a deterministic, unambiguous encoding with authenticated approval proof?
+- [ ] Do approvals and requests enforce **TTL**, revocation, revalidation, and replay protection?
+- [ ] Does the broker enforce **single-use permits**, idempotency, execution state, and reconciliation?
+- [ ] Do IAM/KMS/HSM **block direct API calls** to sensitive operations outside approved workflows?
+- [ ] Are edits to thresholds, approver lists, and policies protected at least as strongly as the actions they govern?
+- [ ] Are non-extractability and HSM generation boundaries **provider-enforced**, not merely declared?
+- [ ] For DEKs/KEKs, are **envelope encryption, versioning, AAD/nonce strategy, and backup dependency inventory** in place?
+- [ ] For signing private keys, are **PKI/JWKS/trust, key usage, revocation, and historical verification** workflows established?
+- [ ] Does destruction quorum include **data owner sign-off, restore tests, and retention/legal hold** checks?
+- [ ] Upon compromise, is **emergency containment** tightly scoped and subject to post-incident review?
+- [ ] Are state, policy revision, and eligibility **rechecked at execution**, preventing TOCTOU/stale caches?
+- [ ] Have insufficient quorum, duplicate identities, missing roles, altered requests, expiry, direct bypasses, and retries been tested?
+- [ ] Does auditing trace **approved intent → broker permit → KMS actual outcome** without logging raw keys?
+- [ ] Have **collusion, availability, vacations/offboarding, offline nodes, and emergency overrides** been addressed?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1. “2-of-3 quorum approval” nghĩa là gì?**  
-Ít nhất hai trong ba bên đủ tư cách phải phê duyệt cùng một yêu cầu, với danh tính độc lập và các điều kiện role/scope/time áp dụng. Hai lần duyệt từ cùng người không đạt.
+**1. What does "2-of-3 quorum approval" mean?**  
+At least two of three eligible parties must approve the exact same request with independent identities and matching role/scope/time constraints. Two approvals from the same person fail.
 
-**2. M-of-N approvals có phải Shamir secret sharing không?**  
-Không. Approval là quyết định có thẩm quyền; Shamir k-of-n là cơ chế khôi phục secret từ đủ shares. Có thể kết hợp nhưng không thay thế nhau.
+**2. Are M-of-N approvals the same as Shamir secret sharing?**  
+No. Approvals are authorized decisions; Shamir k-of-n reconstructs a secret from enough shares. They can work together without replacing one another.
 
-**3. Tại sao hai approvers hợp lệ có thể vẫn chưa đủ?**  
-Vì policy có thể yêu cầu một role bắt buộc, backup preflight, key version chính xác, IAM enforcement hoặc policy revision chưa thay đổi.
+**3. Why might two valid approvers still not be enough?**  
+Policy may require a mandatory role, backup preflight, exact key version, IAM enforcement, or an unchanged policy revision.
 
-**4. Vì sao digest của request không thay được xác thực người duyệt?**  
-Vì SHA-256 digest chỉ xác định nội dung; bất kỳ ai cũng có thể tính lại. Cần chứng cứ phê duyệt được ràng buộc với danh tính từ dịch vụ tin cậy.
+**4. Why doesn't a request digest replace approver authentication?**  
+Because a SHA-256 digest only identifies content; anyone can compute it. Verified approval proof bound to identity from a trusted service is required.
 
-**5. HSM key không xuất được có khiến quorum phê duyệt `Sign` không cần thiết?**  
-Không. Principal có quyền `Sign` có thể lạm dụng API dù không lấy được byte private key; phải bảo vệ quyền gọi và mục đích nghiệp vụ.
+**5. Does a non-exportable HSM key eliminate the need for quorum approval on `Sign`?**  
+No. A principal holding `Sign` can abuse the API without extracting private key bytes; calling rights and business context must be protected.
 
-**6. Nếu KMS IAM vẫn cho admin gọi `DeleteKey` trực tiếp thì workflow quorum có hiệu quả không?**  
-Không đáng tin cậy. Admin có thể bỏ qua workflow; cần bảo vệ quyền đặc quyền, giới hạn execution path và kiểm thử direct bypass.
+**6. If KMS IAM still lets admins call `DeleteKey` directly, is a quorum workflow effective?**  
+Not reliably. Admins can bypass the workflow; protect elevated privileges, constrain execution paths, and test direct bypasses.
 
-**7. Tại sao không yêu cầu quorum khi đang cần chặn ký giả khẩn cấp?**  
-Chờ nhiều người có thể tăng thiệt hại; cần runbook containment hẹp, có ủy quyền và audit tức thời, tách khỏi thao tác hủy vĩnh viễn.
+**7. Why shouldn't quorum block emergency containment of forged signatures?**  
+Waiting on multiple approvers worsens damage; use a narrow, authorized containment runbook with immediate auditing, separated from permanent destruction.
 
-**8. Quorum 3-of-4 đã đủ để xóa KEK khi backup vẫn còn wrapped DEK không?**  
-Không. Phải đáp ứng phụ thuộc/retention và kiểm thử recovery; quorum không biến một hành động nguy hiểm thành an toàn.
+**8. Is 3-of-4 quorum enough to delete a KEK while backups still hold wrapped DEKs?**  
+No. Dependencies, retention, and recovery tests must be satisfied; quorum never makes a destructive mistake safe.
 
-**9. Nguy cơ TOCTOU trong phê duyệt khóa là gì?**  
-Lúc approve policy/state hợp lệ nhưng trước execute chúng thay đổi. Broker phải revalidate và ràng buộc version/action sát thời điểm thực thi.
+**9. What is the TOCTOU risk in key approvals?**  
+Policy or state was valid at approval time yet shifted before execution. The broker must revalidate and bind exact version/action right at execution.
 
-**10. Thay chính sách từ 3-of-5 xuống 1-of-1 có cần kiểm soát không?**  
-Có. Nếu một admin tự giảm threshold thì toàn bộ hàng rào quorum có thể bị vô hiệu; thay đổi phải được bảo vệ bằng quy trình độc lập tương đương hoặc mạnh hơn.
+**10. Should lowering a policy from 3-of-5 to 1-of-1 be controlled?**  
+Yes. If an admin can unilaterally cut the threshold, the entire quorum barrier collapses; edits require equally strong or stronger independent oversight.
 
-## Ghi nhớ
+## Key takeaways
 
-**Quorum approval là cơ chế yêu cầu đủ số lượng và đúng vai trò các bên có thẩm quyền trước khi thực hiện thao tác mật mã hoặc thay đổi key policy có rủi ro cao.** Nó giúp giảm sai sót/lạm dụng của một cá nhân, nhưng **không đồng nghĩa chia key thành shares hoặc threshold cryptography**, cũng không thay **MFA, IAM, HSM non-extractability, kiểm tra dữ liệu phụ thuộc và audit**. Một thiết kế an toàn phải ràng buộc phê duyệt với **exact request/key version, intent digest, danh tính, role, deadline và policy revision**, chặn đường gọi KMS/HSM trực tiếp, revalidate trước thực thi và có **containment khẩn cấp** không để attacker tiếp tục gây hại. Trong toàn bộ vòng đời khóa — **generation, provisioning, activation, usage, rotation, revocation và destruction** — hãy phối hợp **Key owner, Security, custodian, data owner, execution broker và auditor**; kết nối với **DEK/KEK, envelope encryption, chữ ký số/PKI, key inventory, cryptoperiod và backup** để quyết định M-of-N thực sự bảo vệ hệ thống thay vì chỉ là hai nút “Approve” trên giao diện.
+**Quorum approval requires both sufficient numbers and the right roles of authorized parties before executing high-risk cryptographic operations or policy edits.** It curtails single-person errors and abuse, yet **does not equal splitting keys into shares or threshold cryptography**, nor does it replace **MFA, IAM, HSM non-extractability, dependency checks, and auditing**. A sound design binds approvals to **exact request/key version, intent digest, identity, role, deadline, and policy revision**, blocks direct KMS/HSM bypass paths, revalidates prior to execution, and provides **emergency containment** so attackers cannot keep causing harm. Across the entire key lifecycle—**generation, provisioning, activation, usage, rotation, revocation, and destruction**—coordinate **Key owners, Security, custodians, data owners, execution brokers, and auditors**, connecting **DEKs/KEKs, envelope encryption, digital signatures/PKI, key inventories, cryptoperiods, and backups** so M-of-N genuinely protects the system rather than serving as two "Approve" buttons on a UI.

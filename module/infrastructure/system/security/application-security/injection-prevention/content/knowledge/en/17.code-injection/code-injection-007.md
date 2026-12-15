@@ -1,35 +1,35 @@
-# Class name allowlist: không để dữ liệu quyết định lớp mã được nạp và khởi tạo
+# Class name allowlist: preventing data from deciding which code class is loaded and instantiated
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **tên lớp** (*class name*) hoặc tên module trong yêu cầu của người dùng có thể trở thành **đầu vào điều khiển mã thực thi** khi ứng dụng dùng reflection, dynamic import, plugin loader hoặc deserialization.
-2. Phân biệt **allowlist chính xác** dựa trên các khóa nghiệp vụ với kiểm tra định dạng, blacklist, giới hạn prefix package hay phép nối tên lớp từ chuỗi người dùng.
-3. Tạo registry ánh xạ `type`/`strategy` sang **class/factory/bean được mã nguồn phê duyệt**, thay cho `Class.forName(userInput)`, `Type.GetType(userInput)` hoặc `importlib.import_module(userInput)`.
-4. Kiểm tra thêm **interface/type compatibility**, constructor/factory, quyền theo hành động, nguồn gốc binary, classloader và tác dụng phụ trong quá trình nạp hoặc khởi tạo.
-5. Áp dụng nguyên tắc tương tự khi làm việc với Java/Spring/Jackson, Python, .NET, PHP, JavaScript/TypeScript và hệ thống plugin.
-6. Viết kiểm thử chứng minh lớp ngoài allowlist không được nạp/khởi tạo, yêu cầu hợp lệ không mất quyền truy cập, cấu hình đã lưu vẫn được kiểm lại và các lỗi được xử lý an toàn.
+1. Explain why a **class name** or module name in a user request can become an **execution-controlling input** when an application uses reflection, dynamic imports, plugin loaders, or deserialization.
+2. Distinguish an **exact allowlist** based on business keys from format checks, blacklists, package prefix limits, or concatenating class names from user strings.
+3. Build a registry mapping `type`/`strategy` to **source-approved classes/factories/beans**, instead of `Class.forName(userInput)`, `Type.GetType(userInput)`, or `importlib.import_module(userInput)`.
+4. Verify **interface/type compatibility**, constructors/factories, action-level permissions, binary provenance, classloaders, and side effects during loading or instantiation.
+5. Apply the same principle across Java/Spring/Jackson, Python, .NET, PHP, JavaScript/TypeScript, and plugin systems.
+6. Write tests proving non-allowlisted classes are never loaded/instantiated, valid requests do not lose access, stored configurations are re-checked, and errors are handled safely.
 
-Bài thuộc chương **Code injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi (SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection) cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Chủ đề trực tiếp của tài liệu này là **Class name allowlist**: chỉ cho phép một tập lớp, implementation hoặc factory đã được ứng dụng lựa chọn, tuyệt đối không biến một tên lớp tùy ý thành quyền nạp và chạy mã.
+This lesson belongs to the **Code injection** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module studies injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax (SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection) alongside parameterization, output encoding, testing, and context-aware defenses. The specific focus of this document is **Class name allowlist**: permitting only a set of classes, implementations, or factories chosen by the application, and never turning an arbitrary class name into the privilege to load and run code.
 
-## 1. Vì sao tên lớp có thể là một dạng “code selector”?
+## 1. Why can a class name act as a "code selector"?
 
-Trong các ứng dụng hướng đối tượng, tên lớp không chỉ là một chuỗi mang ý nghĩa hiển thị. Nó có thể được truyền cho cơ chế **reflection**, **module loader**, **dependency injection container** hoặc **deserializer** để tìm mã đã được biên dịch và khởi tạo đối tượng.
+In object-oriented applications, a class name is not merely a display string. It can be passed to **reflection**, **module loaders**, **dependency injection containers**, or **deserializers** to locate compiled code and instantiate objects.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~text
-Người dùng yêu cầu xuất báo cáo với format = "pdf"
+User requests report export with format = "pdf"
         |
         v
-Ứng dụng chọn PdfReportRenderer đã được duyệt
+Application selects approved PdfReportRenderer
         |
         v
-Khởi tạo renderer và chạy chức năng xuất PDF
+Instantiates renderer and runs PDF export
 ~~~
 
-Điều này khác căn bản với API cho phép:
+This fundamentally differs from an API allowing:
 
 ~~~json
 {
@@ -38,49 +38,49 @@ Khởi tạo renderer và chạy chức năng xuất PDF
 }
 ~~~
 
-Trong trường hợp thứ hai, client được tham gia quyết định **lớp mã nào chạy trong tiến trình server**. Nếu bộ nạp có nhiều lớp hơn chức năng được cấp quyền, việc chọn tên lớp có thể tạo:
+In the second case, the client participates in deciding **which code class runs inside the server process**. If the loader has access to more classes than the authorized feature set, choosing class names can cause:
 
-- Truy cập một implementation dành riêng cho nội bộ hoặc quản trị.
-- Kích hoạt constructor, factory, static initializer hay plugin lifecycle có tác dụng phụ.
-- Bỏ qua thứ tự kiểm tra quyền khi một lớp khác có hành vi không tương đương.
-- Tạo đối tượng có quyền truy cập filesystem, network, database hoặc secret mà người dùng không được phép sử dụng.
-- Gây lỗi loại (type confusion), từ chối dịch vụ hoặc thao tác ngoài chức năng.
+- Access to an implementation reserved for internal or administrative use.
+- Triggering constructors, factories, static initializers, or plugin lifecycles with side effects.
+- Bypassing authorization ordering when a different class behaves differently.
+- Creating objects with filesystem, network, database, or secret access the user is not permitted to use.
+- Causing type confusion, denial of service, or out-of-scope operations.
 
-**Ranh giới bảo mật:** client được chọn **nhiệm vụ nghiệp vụ** đã công bố; backend quyết định **class/factory cụ thể** thực thi nhiệm vụ ấy.
+**Security boundary:** clients select a published **business task**; the backend decides the specific **class/factory** executing that task.
 
-## 2. Từ dữ liệu không tin cậy đến nạp mã
+## 2. From untrusted data to code loading
 
 ~~~mermaid
 flowchart TD
-    A["HTTP / JSON / queue / cấu hình lưu trữ"] --> B["Parse và schema validation"]
-    B --> C{"Server kiểm tra khóa trong allowlist?"}
-    C -->|Không| X["Từ chối; không thử nạp class"]
-    C -->|Có| D["Registry: khóa nghiệp vụ → factory/class ref cố định"]
-    D --> E["Kiểm quyền đối với action và resource"]
-    E --> F["Khởi tạo implementation được duyệt"]
-    F --> G["Thực thi trong môi trường ít quyền"]
-    G --> H["Kết quả được kiểm tra/encode theo ngữ cảnh"]
+    A["HTTP / JSON / queue / stored config"] --> B["Parse and schema validation"]
+    B --> C{"Server checks key in allowlist?"}
+    C -->|No| X["Reject; do not attempt to load class"]
+    C -->|Yes| D["Registry: business key → fixed factory/class ref"]
+    D --> E["Check permissions for action and resource"]
+    E --> F["Instantiate approved implementation"]
+    F --> G["Execute in least-privilege environment"]
+    G --> H["Result validated/encoded per context"]
 ~~~
 
-Cách sai thường có luồng:
+An incorrect approach typically flows as:
 
 ~~~text
 req.body.className
   -> Class.forName / Type.GetType / importlib / dynamic import
-  -> constructor hoặc static factory
-  -> code được chạy bằng quyền của backend
+  -> constructor or static factory
+  -> code executes with backend privileges
 ~~~
 
-Đoạn chuỗi ở đây có thể không chứa ký tự `;`, dấu nháy hay mã source mới. Lỗi không nhất thiết là *injection qua parser string literal*. Nó còn có thể là **unsafe dynamic code selection**, **unsafe class instantiation** hoặc bypass chính sách, vì đầu vào không tin cậy được trao quyền **chỉ định code**.
+The string here may contain no `;`, quotes, or new source code. The bug is not necessarily *injection via parser string literals*. It can also be **unsafe dynamic code selection**, **unsafe class instantiation**, or policy bypass, because untrusted input is granted the power to **specify code**.
 
-**Điều quan trọng:** allowlist lớp chỉ chặn một con đường điều khiển mã. Nếu ứng dụng còn dùng `eval`, shell command, unsafe deserialization hay expression evaluator từ dữ liệu user, chúng cần cơ chế phòng vệ riêng.
+**Important:** a class allowlist blocks only one code-control path. If the application also uses `eval`, shell commands, unsafe deserialization, or expression evaluators on user data, those require dedicated defenses.
 
-## 3. Ví dụ sai: Java Class.forName nhận tên lớp từ request
+## 3. Incorrect example: Java Class.forName taking a class name from the request
 
-Giả sử một API xử lý báo cáo:
+Suppose a report-processing API:
 
 ~~~java
-// SAI: lớp thực thi được chọn trực tiếp từ request.
+// WRONG: execution class is selected directly from the request.
 String className = request.getParameter("rendererClass");
 
 Class<?> clazz = Class.forName(className);
@@ -90,56 +90,56 @@ ReportRenderer selected = (ReportRenderer) renderer;
 byte[] report = selected.render(reportData);
 ~~~
 
-Mã này có nhiều vấn đề:
+This code has multiple problems:
 
-1. `className` chưa chứng minh lớp đó nằm trong danh sách nghiệp vụ được cho phép.
-2. `Class.forName(String)` thường làm class được **initialize** theo cơ chế Java; static initializer có thể chạy trước khi code kiểm tra kiểu ở dòng cast.
-3. `getDeclaredConstructor().newInstance()` khởi tạo object và có thể kích hoạt tác dụng phụ trong constructor; class không có constructor phù hợp sẽ gây exception.
-4. Cast sang `ReportRenderer` xảy ra **sau** khi việc nạp/khởi tạo đã bắt đầu; cast thất bại không thu hồi những tác động đã xảy ra.
-5. Classloader, dependencies và environment của tiến trình quyết định những lớp nào có thể được tìm thấy.
-6. Một lớp triển khai `ReportRenderer` chưa chắc được người gọi **cấp quyền** dùng trong hành động hoặc tenant hiện tại.
+1. `className` has not been proven to belong to the permitted business list.
+2. `Class.forName(String)` normally causes the class to be **initialized** per Java mechanics; static initializers can run before the type check at the cast line.
+3. `getDeclaredConstructor().newInstance()` instantiates an object and can trigger side effects in the constructor; classes without a matching constructor throw exceptions.
+4. Casting to `ReportRenderer` occurs **after** loading/initialization has begun; a failed cast does not undo effects that already ran.
+5. The process's classloaders, dependencies, and environment determine which classes can be found.
+6. A class implementing `ReportRenderer` is not necessarily **authorized** for the caller in the current action or tenant.
 
-Ví dụ này dùng để phát hiện luồng không an toàn; nó không hàm ý mọi tên lớp được gửi vào đều có thể tạo hành vi nguy hiểm. Khả năng tác động phụ thuộc classpath, quyền runtime, constructor, static initialization và các tính năng khác trong ứng dụng.
+This example demonstrates spotting an unsafe flow; it does not imply every submitted class name triggers dangerous behavior. Actual impact depends on the classpath, runtime privileges, constructors, static initialization, and other features in the application.
 
-### “Không phải ai cũng đoán được class name” không phải authorization
+### "Not everyone can guess class names" is not authorization
 
-Tên package/namespace hoặc FQCN không phải bí mật có thể dùng làm bảo vệ. Chúng có thể xuất hiện trong stack trace, source map, tài liệu, log, dependency metadata hoặc bytecode. Kể cả tên không đoán được, lựa chọn class bằng tên do client cung cấp vẫn không phải **mô hình quyền** đáng tin.
+Package/namespace names or FQCNs are not secrets usable as protection. They can appear in stack traces, source maps, documentation, logs, dependency metadata, or bytecode. Even with unguessable names, selecting classes by client-supplied names is not a reliable **authorization model**.
 
-## 4. Vì sao blacklist, regex và giới hạn package prefix không đủ?
+## 4. Why blacklists, regexes, and package prefix limits are insufficient
 
-Các cách phòng vệ yếu:
+Weak defenses:
 
 ~~~java
-// SAI: tên lớp "trông hợp lệ" không có nghĩa được cấp quyền.
+// WRONG: a "valid-looking" class name does not mean authorized.
 if (className.matches("[A-Za-z0-9_.$]+")) {
     Class.forName(className);
 }
 
-// SAI: toàn bộ package có thể chứa những lớp không dành cho client.
+// WRONG: an entire package may hold classes not meant for clients.
 if (className.startsWith("com.example.reports.")) {
     Class.forName(className);
 }
 ~~~
 
-Regex chỉ xác nhận một dạng **cú pháp tên**, không xác nhận lớp đó an toàn hoặc được phép. Prefix package có thể chứa lớp nội bộ, lớp thử nghiệm, admin handlers, subclass có hành vi khác hoặc các implementation mới được thêm sau này.
+A regex only confirms a **naming syntax**, not that the class is safe or allowed. A package prefix can contain internal classes, test classes, admin handlers, subclasses with different behavior, or new implementations added later.
 
-Ngay cả khi chỉ cho phép một package, code vẫn gặp các bẫy:
+Even when allowing only one package, code falls into traps:
 
-| Kiểm tra yếu | Sai sót có thể xảy ra | Cách đúng |
+| Weak check | Potential failure | Correct approach |
 |---|---|---|
-| `startsWith("com.example.")` | Mở quyền cho lớp mới trong namespace | Registry exact keys/classes |
-| Regex FQCN | Chỉ chứng minh định dạng | Chính sách allowlist rõ ràng |
-| Blacklist tên nguy hiểm | Không thể liệt kê mọi class và side effect | Chỉ liệt kê những implementation được duyệt |
-| `endsWith("Renderer")` | Mọi lớp tên Renderer có thể được gọi | Map alias nghiệp vụ sang class ref cụ thể |
-| `Class.forName` rồi cast interface | Class có thể đã initialize trước khi cast | Quyết định class từ registry trước khi load |
-| Tự thêm prefix/suffix vào tên từ client | Client vẫn chọn phần còn lại của code selector | Không dựng tên lớp từ input |
-| Chỉ chấp nhận FQCN có chữ/số | Không ràng buộc hành động/quyền | Schema + authorization + registry |
+| `startsWith("com.example.")` | Opens access to new classes in namespace | Exact-key/class registry |
+| FQCN regex | Proves formatting only | Explicit allowlist policy |
+| Blacklisting dangerous names | Cannot enumerate all classes and side effects | List only approved implementations |
+| `endsWith("Renderer")` | Any class named Renderer can be invoked | Map business aliases to specific class refs |
+| `Class.forName` then interface cast | Class may initialize before cast | Resolve class from registry before loading |
+| Prepending/appending prefix/suffix to client name | Client still picks the rest of the code selector | Do not build class names from input |
+| Accepting alphanumeric FQCNs only | Does not bind action/permissions | Schema + authorization + registry |
 
-**Allowlist tốt** thường không chứa tên class như một phần của API public. Client gửi `"pdf"`, `"csv"`, `"summary"` hoặc một loại nghiệp vụ; server map chúng sang factory đã được review.
+A **good allowlist** usually does not expose class names as part of the public API. Clients send `"pdf"`, `"csv"`, `"summary"`, or a business type; the server maps them to reviewed factories.
 
-## 5. Phương án ưu tiên: factory registry bằng class references
+## 5. Priority approach: factory registry using class references
 
-Trong nhiều trường hợp, không cần reflection hoặc dynamic class loading. Ví dụ Java:
+In many cases, reflection or dynamic class loading is unnecessary. Java example:
 
 ~~~java
 import java.util.Map;
@@ -171,30 +171,30 @@ final class RendererRegistry {
 }
 ~~~
 
-Các tên `ReportData`, `CsvReportRenderer` và `PdfReportRenderer` đại diện cho các kiểu do dự án định nghĩa. Để biên dịch phải có implementation thực tế tương ứng; đoạn này minh họa **registry có kiểu rõ ràng**, không phải một project Java hoàn chỉnh.
+Names `ReportData`, `CsvReportRenderer`, and `PdfReportRenderer` represent project-defined types. Compiling requires corresponding actual implementations; this snippet illustrates a **strongly typed registry**, not a complete Java project.
 
-Luồng:
+Flow:
 
 ~~~java
-String format = validatedRequest.format();  // Chỉ "csv" hoặc "pdf".
+String format = validatedRequest.format();  // Only "csv" or "pdf".
 authz.requirePermission(authContext, "report:export", reportId);
 
 ReportRenderer renderer = RendererRegistry.resolve(format);
 byte[] data = renderer.render(authorizedReportData);
 ~~~
 
-Điều quan trọng:
+Key points:
 
-1. **Keys** `"csv"` và `"pdf"` là API values, không phải FQCN do client cung cấp.
-2. **Factory references** được biên dịch cùng mã nguồn đáng tin.
-3. Mọi factory đều tạo `ReportRenderer`; compiler hỗ trợ kiểm tra kiểu.
-4. Không có đường `Class.forName(userInput)` nên client không thể tự chọn lớp ngoài registry.
-5. `Map.of` không chấp nhận null key; do đó validate null trước khi tra cứu.
-6. Quyền export được kiểm tra **riêng** với lựa chọn format. Người dùng có thể được chọn PDF hợp lệ nhưng không có quyền xuất báo cáo đó.
+1. **Keys** `"csv"` and `"pdf"` are API values, not client-supplied FQCNs.
+2. **Factory references** are compiled alongside trusted source code.
+3. Every factory produces a `ReportRenderer`; the compiler assists with type checking.
+4. There is no `Class.forName(userInput)` path, so clients cannot pick classes outside the registry.
+5. `Map.of` does not allow null keys; therefore validate null before lookup.
+6. Export permission is checked **separately** from format selection. A user may pick valid PDF format yet lack permission to export that report.
 
-Một registry không tự giới hạn CPU/memory của renderer; khi xử lý tài liệu lớn hoặc dữ liệu không tin cậy, vẫn cần resource limits và error handling.
+A registry does not automatically cap the renderer's CPU/memory; when processing large documents or untrusted data, resource limits and error handling remain necessary.
 
-### Dùng enum thay raw string khi có thể
+### Use enums instead of raw strings when possible
 
 ~~~java
 enum ReportFormat {
@@ -209,11 +209,11 @@ static ReportRenderer newRenderer(ReportFormat format) {
 }
 ~~~
 
-`switch` expression trong ví dụ phù hợp các bản Java hiện đại (Java 14+); với phiên bản cũ dùng `switch` statement. API layer vẫn phải parse `format` theo hợp đồng và từ chối unknown values; không mặc định một chuỗi bất kỳ có thể `Enum.valueOf` rồi cho phép mọi quyền. Nếu enum thêm giá trị mới, yêu cầu review policy và kiểm thử cho giá trị ấy.
+The `switch` expression in the example suits modern Java versions (Java 14+); for older versions use a `switch` statement. The API layer must still parse `format` per contract and reject unknown values; never assume any string can pass `Enum.valueOf` and automatically authorize actions. Adding a new enum value requires policy review and tests for that value.
 
-## 6. Nếu cần reflection: registry exact key → class đã duyệt
+## 6. If reflection is needed: exact key → approved class registry
 
-Một plugin framework đôi khi cần chọn implementation qua reflection. Vẫn có thể áp dụng class-name allowlist bằng cách **map từ alias nghiệp vụ sang FQCN cố định ở server**, thay vì cho client gửi FQCN:
+A plugin framework sometimes needs to select implementations via reflection. You can still enforce a class-name allowlist by **mapping from business aliases to server-fixed FQCNs**, instead of letting clients send FQCNs:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -238,14 +238,14 @@ public final class RendererLoader {
 
         String approvedClassName = ALLOWED_CLASSES.get(format);
 
-        // Không yêu cầu initialize ngay lúc lấy Class reference.
+        // Do not request initialization immediately when obtaining Class reference.
         Class<?> loaded = Class.forName(
             approvedClassName,
             false,
             trustedClassLoader
         );
 
-        // Chứng minh tính tương thích kiểu trước khi gọi constructor.
+        // Prove type compatibility before calling constructor.
         Class<? extends ReportRenderer> rendererClass =
             loaded.asSubclass(ReportRenderer.class);
 
@@ -257,29 +257,29 @@ public final class RendererLoader {
 }
 ~~~
 
-**Đây chỉ là một cấu trúc minh họa** với các class do dự án cài đặt, public no-arg constructor và một trusted classloader được chọn/cấu hình an toàn. Cần thay FQCN bằng đúng implementation đã build và kiểm tra trong dự án.
+**This is only an illustrative structure** using project-implemented classes, public no-arg constructors, and a safely chosen/configured trusted classloader. Replace FQCNs with actual built and verified implementations in your project.
 
-Giải thích theo thứ tự:
+Step-by-step explanation:
 
-1. **Kiểm tra exact alias** trước khi gọi bất kỳ API nạp class nào.
-2. Lấy FQCN từ map tĩnh trong code, **không nối hoặc resolve thêm từ input**.
-3. `Class.forName(name, false, loader)` yêu cầu **không initialize class ngay ở lời gọi này**; đây là hỗ trợ để kiểm tra kiểu trước, **không** phải sandbox hay bảo đảm không có side effect trong toàn vòng đời.
-4. `asSubclass(ReportRenderer.class)` xác nhận tính tương thích về type; exception phải được xử lý an toàn.
-5. `getConstructor().newInstance()` vẫn có thể kích hoạt **class initialization, constructor và code phụ thuộc**. Chỉ gọi sau khi class được duyệt và context/quyền hợp lệ.
-6. Nếu classloader có thể bị người khác thay cấu hình hoặc nạp bytecode không tin cậy vào cùng FQCN, **một tên class đã allowlist chưa đủ**.
+1. **Check the exact alias** before calling any class-loading API.
+2. Retrieve the FQCN from a static map in code, **without concatenating or resolving further from input**.
+3. `Class.forName(name, false, loader)` requests **not initializing the class during this call**; this helps verify type first, and is **not** a sandbox or guarantee against side effects across the entire lifecycle.
+4. `asSubclass(ReportRenderer.class)` confirms type compatibility; exceptions must be handled safely.
+5. `getConstructor().newInstance()` can still trigger **class initialization, constructors, and dependent code**. Call only after the class is approved and context/permissions are valid.
+6. If the classloader can be reconfigured by others or load untrusted bytecode under the same FQCN, **an allowlisted class name is not enough**.
 
-### Vì sao kiểm tra kiểu không đồng nghĩa kiểm tra quyền?
+### Why type checking does not equal authorization
 
-Hai class đều implement `ReportRenderer` có thể có quyền và tác dụng khác nhau: một class chỉ chuyển đổi dữ liệu đã lọc; class khác truy vấn database trực tiếp hoặc ghi file hệ thống. `asSubclass` chỉ xác nhận **kiểu Java**, không xác nhận implementation phù hợp quyền của người dùng.
+Two classes both implementing `ReportRenderer` can have different privileges and effects: one merely transforms filtered data; another queries the database directly or writes filesystem files. `asSubclass` verifies only the **Java type**, not whether the implementation fits the user's permissions.
 
-Trong code production, ưu tiên **injected factories** hoặc DI container khi có thể, để tránh reflection và giảm bề mặt classloading không cần thiết.
+In production code, prefer **injected factories** or a DI container where possible to avoid reflection and reduce unnecessary classloading surface.
 
-## 7. Class initialization và constructor side effects
+## 7. Class initialization and constructor side effects
 
-Trong Java, nhiều thao tác có thể dẫn tới initialization hoặc thực thi mã. Vì vậy thứ tự **validate → authorize → select implementation → instantiate → execute** quan trọng.
+In Java, several operations can lead to initialization or code execution. Hence the ordering **validate → authorize → select implementation → instantiate → execute** matters.
 
 ~~~java
-// SAI: nạp/khởi tạo trước rồi mới xem có đúng loại hay không.
+// WRONG: load/initialize first and only then check if it is the right type.
 Class<?> candidate = Class.forName(requestedName);
 Object instance = candidate.getDeclaredConstructor().newInstance();
 if (!(instance instanceof ReportRenderer)) {
@@ -287,29 +287,29 @@ if (!(instance instanceof ReportRenderer)) {
 }
 ~~~
 
-Rủi ro:
+Risks:
 
-- Static initializer có thể thực hiện I/O, nạp config hoặc đăng ký tài nguyên.
-- Constructor có thể truy cập filesystem, kết nối mạng, tạo thread hoặc thay đổi state.
-- Factory method hoặc dependency injection có thể thực thi code khác khi resolve bean.
-- Exception không tự rollback file/network side effects.
-- Nếu quá trình kiểm quyền thực hiện sau constructor, người gọi có thể kích hoạt tác động trước khi bị từ chối.
+- Static initializers can perform I/O, load configs, or register resources.
+- Constructors can access the filesystem, open network connections, spawn threads, or mutate state.
+- Factory methods or dependency injection can run additional code when resolving beans.
+- Exceptions do not automatically roll back file/network side effects.
+- If authorization happens after the constructor, callers can trigger effects before being denied.
 
-Ngay cả overload `Class.forName(name, false, loader)` chỉ hoãn initialization trong điều kiện cụ thể của Java API. Việc instantiate sau đó vẫn khởi chạy logic của class. `ClassLoader.loadClass` cũng không phải lớp bảo vệ quyền. Không tìm “cách load an toàn mọi class”, mà nên **không cho input chưa tin cậy tự chọn class**.
+Even the `Class.forName(name, false, loader)` overload only defers initialization under specific Java API conditions. Subsequent instantiation still triggers class logic. `ClassLoader.loadClass` is not an authorization boundary either. Instead of trying to find "how to safely load arbitrary classes," **never let untrusted input pick classes**.
 
-## 8. Java Spring/DI: không biến bean name thành quyền
+## 8. Java Spring/DI: do not turn bean names into permissions
 
-Spring hoặc một DI container có thể cho lấy component theo tên. Pattern cần thận trọng:
+Spring or a DI container can retrieve components by name. Pattern requiring caution:
 
 ~~~java
-// SAI về thiết kế API nếu beanName đến trực tiếp từ client.
+// WRONG API design if beanName comes directly from the client.
 String beanName = request.getParameter("handler");
 Object bean = applicationContext.getBean(beanName);
 ~~~
 
-Tên bean có thể trùng với các component nội bộ được đăng ký cho mục đích khác. Dù `getBean` không nạp bytecode tùy ý từ bên ngoài, nó có thể trả hoặc khởi tạo một bean không dành cho client.
+Bean names can match internal components registered for other purposes. Although `getBean` does not load arbitrary external bytecode, it can return or instantiate a bean not intended for clients.
 
-Thiết kế thay thế:
+Alternative design:
 
 ~~~java
 import java.util.Map;
@@ -346,15 +346,15 @@ public class ExportService {
 }
 ~~~
 
-Ví dụ giả định các implementation là Spring beans và `AuthorizationContext` là API nội bộ. `Map.of` không chấp nhận null khi lookup, vì vậy ví dụ kiểm tra `format == null` trước `get`; controller/service boundary vẫn cần xác nhận giá trị thuộc enum được công bố. Không đưa **toàn bộ bean map của container** ra public API nếu chỉ cần hai implementation.
+The example assumes implementations are Spring beans and `AuthorizationContext` is an internal API. `Map.of` rejects null on lookup, so the example checks `format == null` before `get`; the controller/service boundary must still confirm the value belongs to the published enum. Do not expose the **entire container bean map** to a public API when only two implementations are needed.
 
-Nếu resolver/mapping dùng tên bean trong config, config đó phải nằm trong nguồn đáng tin, có schema và quy trình review. Không sử dụng một property từ request để gọi bean name hay bean definition tùy ý.
+If a resolver/mapping uses bean names from config, that config must reside in a trusted source with schemas and a review process. Never use a request property to look up arbitrary bean names or bean definitions.
 
-## 9. Deserialization: khóa type discriminator không nên là FQCN
+## 9. Deserialization: type discriminator keys should not be FQCNs
 
-Các trình deserialize hỗ trợ polymorphism có thể dựng đối tượng theo **type indicator** trong JSON/XML/YAML. Nếu thư viện nhận một FQCN trong payload, nó có thể mở ra lựa chọn type ngoài hợp đồng, tùy cấu hình và phiên bản.
+Deserializers supporting polymorphism can construct objects from a **type indicator** in JSON/XML/YAML. If the library accepts an FQCN in the payload, it can expose off-contract type selection, depending on configuration and version.
 
-Ví dụ thiết kế API yếu:
+Weak API design example:
 
 ~~~json
 {
@@ -363,9 +363,9 @@ Ví dụ thiết kế API yếu:
 }
 ~~~
 
-Không nên thiết kế public payload cho phép client chỉ định class name. Trong Jackson, những cơ chế polymorphic type information như `Id.CLASS` hoặc default typing cần được đánh giá đặc biệt cẩn thận khi xử lý dữ liệu không tin cậy. Không kết luận mọi cấu hình/Jackson version đều có cùng khai thác; chính sách type phải xác định rõ các lớp được phép.
+Public payloads should not allow clients to specify class names. In Jackson, polymorphic typing mechanisms such as `Id.CLASS` or default typing require special scrutiny when handling untrusted data. Do not assume every configuration/Jackson version shares identical exploits; type policies must explicitly constrain permitted classes.
 
-### Sử dụng logical type names được duyệt
+### Use approved logical type names
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -384,29 +384,29 @@ interface ReportRequest {
 }
 ~~~
 
-Ở đây `kind` dùng **tên logic** `csv`/`pdf` với các subtype được khai báo trước. Đây là một phần của allowlist type; vẫn cần schema cho field bên trong mỗi DTO, unknown-property policy, authorization, object mapping và kiểm thử trên đúng phiên bản thư viện.
+Here `kind` uses **logical names** `csv`/`pdf` with pre-declared subtypes. This is part of a type allowlist; you still need schemas for fields inside each DTO, unknown-property policies, authorization, object mapping, and testing on the exact library version.
 
-Đừng nhầm **chỉ có hai type names được nhận** với “cả hai thao tác đều được cấp quyền”. Ví dụ user có thể được phép tạo bản preview CSV nhưng không có quyền chạy quy trình xuất PDF đầy đủ.
+Do not confuse **accepting only two type names** with "both operations are authorized." For example, a user may be permitted to generate a CSV preview yet lack permission to run the full PDF export pipeline.
 
-Với các serializer/deserializer khác hoặc cơ chế truyền object giữa microservices, hãy tránh bật tính năng **auto-instantiation type từ class name** trên input không tin cậy. Type discriminator công khai nên là enum/alias ổn định, không phụ thuộc cấu trúc package nội bộ.
+With other serializers/deserializers or inter-microservice object passing, avoid enabling **auto-instantiation of types from class names** on untrusted input. Public type discriminators should be stable enums/aliases decoupled from internal package structure.
 
-## 10. Python: registry trực tiếp thay vì importlib từ đầu vào
+## 10. Python: direct registry instead of importlib from input
 
-Pattern không nên dùng ở HTTP boundary:
+Pattern to avoid at HTTP boundaries:
 
 ~~~python
 import importlib
 
 def build_handler_unsafe(request_json):
-    # SAI: client chọn module và class được import/khởi tạo.
+    # WRONG: client selects module and class to import/instantiate.
     module = importlib.import_module(request_json["module"])
     handler_cls = getattr(module, request_json["className"])
     return handler_cls()
 ~~~
 
-`importlib.import_module` thực thi quá trình import module Python, có thể chạy **module-level code**. `getattr` và constructor mở thêm những đường chọn mã và side effects. Input được kiểm tra chỉ là một chuỗi module path hợp lệ chưa chứng minh quyền sử dụng.
+`importlib.import_module` runs the Python module import process, which can execute **module-level code**. `getattr` and constructors open further code-selection paths and side effects. Checking only that input is a valid module path string does not prove authorization.
 
-Một registry rõ ràng:
+An explicit registry:
 
 ~~~python
 from collections.abc import Callable
@@ -439,25 +439,25 @@ def make_handler(raw_format: str, auth, report_id: str):
     return HANDLER_FACTORIES[raw_format]()
 ~~~
 
-`CsvHandler`, `PdfHandler` chỉ minh họa kiến trúc, không phải engine PDF/CSV hoàn chỉnh. Ở dự án thật nên khai báo interface/protocol tương ứng và các factory có kiểu rõ ràng. Registry map tới **class objects/callables được import cố định**, không map từ input sang một chuỗi đưa vào `importlib`.
+`CsvHandler` and `PdfHandler` merely illustrate architecture, not full PDF/CSV engines. Real projects should declare matching interfaces/protocols and strongly typed factories. The registry maps to **statically imported class objects/callables**, never mapping input to a string passed into `importlib`.
 
-**Không dùng `eval` hay `getattr(__import__(...), rawName)` để “tiện” tạo class.** Nếu cần plugin động, manifest và package phải trải qua quy trình tin cậy; client chỉ được chọn plugin ID trong danh mục server cho phép.
+**Do not use `eval` or `getattr(__import__(...), rawName)` to "conveniently" instantiate classes.** If dynamic plugins are needed, manifests and packages must pass through a trusted pipeline; clients only pick a plugin ID from a server-permitted catalog.
 
-## 11. .NET: không dùng Type.GetType với tên do client tự chọn
+## 11. .NET: do not use Type.GetType with client-chosen names
 
-Với .NET, pattern cần xem xét:
+In .NET, pattern to review:
 
 ~~~csharp
-// SAI nếu request.HandlerType đến trực tiếp từ client.
+// WRONG if request.HandlerType comes directly from the client.
 Type? type = Type.GetType(request.HandlerType);
 object? instance = type is null
     ? null
     : Activator.CreateInstance(type);
 ~~~
 
-Việc resolve type từ chuỗi và kích hoạt constructor không bảo đảm type phù hợp quyền nghiệp vụ. Khả năng tìm thấy type phụ thuộc assembly, load context và cách giải quyết type name; không giả định chuỗi bất kỳ sẽ nạp được bất kỳ assembly nào.
+Resolving a type from a string and invoking its constructor does not guarantee the type aligns with business permissions. Whether a type is found depends on assemblies, load contexts, and type-name resolution; do not assume any arbitrary string can load any assembly.
 
-Registry bằng delegates:
+Registry via delegates:
 
 ~~~csharp
 using System;
@@ -487,20 +487,20 @@ public static class ReportHandlers {
 }
 ~~~
 
-`ReportData`, `CsvReportHandler` và `PdfReportHandler` là các kiểu do ứng dụng cung cấp. Nếu cần resolve type bằng reflection trong vùng nội bộ, vẫn kiểm tra exact allowlist, assignability với `IReportHandler`, constructor và nguồn assembly trước khi instantiate; không để client chọn assembly-qualified name.
+`ReportData`, `CsvReportHandler`, and `PdfReportHandler` are application-supplied types. If internal reflection resolution is needed, still verify an exact allowlist, assignability to `IReportHandler`, constructor, and assembly provenance before instantiating; never let clients select assembly-qualified names.
 
-## 12. PHP và JavaScript/TypeScript: nguyên tắc tương tự
+## 12. PHP and JavaScript/TypeScript: the same principle
 
-### PHP: dynamic class name có thể kích hoạt autoload
+### PHP: dynamic class names can trigger autoloading
 
 ~~~php
 <?php
-// SAI nếu $rawClass đến trực tiếp từ request.
+// WRONG if $rawClass comes directly from the request.
 $rawClass = $_POST['className'] ?? '';
 $service = new $rawClass();
 ~~~
 
-Trong các ứng dụng PHP, class resolution còn có thể đi qua autoloaders; việc kiểm tra `class_exists($rawClass)` không tự làm class đó đáng tin và trong các cấu hình thông dụng có thể kích hoạt autoload. Dùng alias nghiệp vụ và factory do code lựa chọn:
+In PHP applications, class resolution can pass through autoloaders; calling `class_exists($rawClass)` does not automatically make the class trustworthy and in common configurations can trigger autoloading. Use business aliases and code-selected factories:
 
 ~~~php
 <?php
@@ -513,20 +513,20 @@ function makeRenderer(string $format): ReportRenderer {
 }
 ~~~
 
-`match` được hỗ trợ từ PHP 8.0. Các class/interface giả định đã được ứng dụng định nghĩa. Quyền export và dữ liệu report cần được xác thực độc lập trước khi renderer chạy.
+`match` is supported from PHP 8.0 onward. Classes/interfaces are assumed defined by the application. Export permissions and report data must be authenticated independently before running the renderer.
 
-### JavaScript: không lấy đường dẫn import từ request
+### JavaScript: do not take import paths from requests
 
 ~~~javascript
-// SAI nếu moduleSpecifier đến trực tiếp từ client.
+// WRONG if moduleSpecifier comes directly from the client.
 const moduleSpecifier = req.body.module;
 const plugin = await import(moduleSpecifier);
 await plugin.run();
 ~~~
 
-Với môi trường bundler/Node/browsers, khả năng resolve dynamic import phụ thuộc runtime và cấu hình; nhưng **đầu vào vẫn đang quyết định module được nạp**.
+Across bundler/Node/browser environments, dynamic import resolution depends on runtime and configuration; nevertheless, **input is still deciding which module gets loaded**.
 
-Registry với import cố định:
+Registry with fixed imports:
 
 ~~~javascript
 import { CsvRenderer } from "./renderers/csv.js";
@@ -548,101 +548,101 @@ function createRenderer(format) {
 }
 ~~~
 
-Khi dùng `Object.create(null)` hoặc `Map` cũng phải validate input và chỉ chứa factory được duyệt. `Object.prototype.hasOwnProperty.call` trong ví dụ tránh vô tình truy cập các thuộc tính kế thừa như `constructor`. Không dùng `globalThis[rawName]`, `eval(rawName)` hoặc tạo đường dẫn import bằng việc nối tên client.
+Even when using `Object.create(null)` or `Map`, validate input and hold only approved factories. `Object.prototype.hasOwnProperty.call` in the example avoids accidentally accessing inherited properties like `constructor`. Do not use `globalThis[rawName]`, `eval(rawName)`, or build import paths by concatenating client strings.
 
-## 13. Tên class được duyệt chưa chứng minh bytecode đáng tin
+## 13. An approved class name does not prove trusted bytecode
 
-Một allowlist có thể viết:
+An allowlist might state:
 
 ~~~text
 report.pdf -> com.example.reports.PdfReportRenderer
 ~~~
 
-Nhưng câu hỏi tiếp theo là: **lớp có FQCN đó được lấy từ đâu?**
+The next question is: **where does the class with that FQCN come from?**
 
-Lựa chọn một tên class an toàn về policy không bảo đảm binary thực sự được nạp là phiên bản đã được review. Trong các hệ thống hỗ trợ classloader, plugin directory, hot reload hoặc module resolution động, nhiều yếu tố có thể ảnh hưởng nguồn class:
+Selecting a policy-safe class name does not guarantee the binary actually loaded is the reviewed version. In systems supporting classloaders, plugin directories, hot reloading, or dynamic module resolution, many factors can affect class origin:
 
-- File JAR/package chứa class có thể đã bị thay đổi bởi người không có quyền.
-- Một classloader/plugin loader có thể ưu tiên một nguồn khác so với loader mà lập trình viên mong đợi.
-- Mã có thể đến từ dependency mới, artifact bị thay thế hoặc kho package không được kiểm soát.
-- Một plugin đã được duyệt ở phiên bản trước có thể được cập nhật với hành vi khác.
-- Class có tên hợp lệ có thể nạp dependencies hoặc khởi tạo component có tác dụng phụ.
-- Trên Python, `sys.path` và import resolution cũng phụ thuộc môi trường và vị trí package; trên Node.js, module resolution phụ thuộc cấu hình runtime/bundler.
+- The JAR/package containing the class may have been altered by an unauthorized party.
+- A classloader/plugin loader may prioritize a different source than the developer expects.
+- Code may come from a new dependency, a substituted artifact, or an uncontrolled package repository.
+- A previously approved plugin may have been updated with different behavior.
+- A validly named class may load dependencies or initialize components with side effects.
+- In Python, `sys.path` and import resolution also depend on environment and package location; in Node.js, module resolution depends on runtime/bundler settings.
 
-Vì vậy cần phân biệt hai bất biến:
+Therefore, separate two invariants:
 
-| Bất biến | Câu hỏi | Cơ chế |
+| Invariant | Question | Mechanism |
 |---|---|---|
-| **Selection authorization** | Người dùng có được chọn loại handler này không? | Exact allowlist + quyền theo hành động |
-| **Code integrity/provenance** | Handler được chọn có phải mã từ nguồn đã duyệt không? | Build provenance, kiểm soát artifact/classloader và dependency |
+| **Selection authorization** | Is the user permitted to select this handler type? | Exact allowlist + action-based permissions |
+| **Code integrity/provenance** | Is the selected handler code from an approved source? | Build provenance, artifact/classloader and dependency control |
 
-Registry tĩnh với class references giảm đường đi qua name resolution động. Nếu thật sự cần plugin runtime, phải thiết kế thêm cơ chế tin cậy cho plugin package, nguồn tải, phiên bản và đường dẫn nạp.
+Static registries using class references reduce reliance on dynamic name resolution. If runtime plugins are truly needed, design additional trust mechanisms for plugin packages, download sources, versions, and load paths.
 
-### Lưu ý về classloader
+### Note on classloaders
 
-`Class.forName(approvedName, false, trustedLoader)` chỉ có ý nghĩa khi **trustedLoader thực sự được kiểm soát**. Đừng để client gửi classloader ID, URL của JAR, plugin directory hoặc đường dẫn code. Không nên coi một classloader tùy ý là “sandbox”: nhiều runtime nạp class vào cùng process hoặc cấp chung quyền truy cập tài nguyên; isolation phải được thiết kế và kiểm chứng.
+`Class.forName(approvedName, false, trustedLoader)` is only meaningful when **trustedLoader is genuinely controlled**. Never let clients submit classloader IDs, JAR URLs, plugin directories, or code paths. Do not treat an arbitrary classloader as a "sandbox": many runtimes load classes into the same process or grant shared resource access; isolation must be explicitly designed and verified.
 
-Nếu ứng dụng buộc phải chạy mã plugin của bên thứ ba có mức tin cậy thấp, cân nhắc **tách tiến trình/container** với giao thức IPC có schema và quyền hạn chế, thay vì chỉ dùng reflection hoặc một interface Java.
+If the application must run low-trust third-party plugin code, consider **separate processes/containers** with schema-validated IPC protocols and restricted privileges, rather than relying solely on reflection or a Java interface.
 
-## 14. Allowlist các lớp khác với danh sách package được cài đặt
+## 14. Class allowlists differ from installed package lists
 
-Trong hệ thống lớn có thể tồn tại hàng nghìn class, nhưng API chỉ có vài hành động công khai. Registry nên được thiết kế theo **năng lực nghiệp vụ**:
+A large system may contain thousands of classes, yet the API exposes only a few public actions. Registries should be designed by **business capability**:
 
 ~~~text
-API type  -> implementation/factory được phép
+API type  -> allowed implementation/factory
 -------------------------------------------
 "csv"     -> CsvReportRenderer
 "pdf"     -> PdfReportRenderer
 ~~~
 
-Không:
+Not:
 
 ~~~text
 Client className
-  -> tìm trong mọi lớp trên classpath
-  -> nếu implement interface thì khởi tạo
+  -> search across all classes on classpath
+  -> if it implements interface, instantiate
 ~~~
 
-Lý do:
+Reasons:
 
-1. Interface thường mô tả **hợp đồng kỹ thuật**, không mô tả ai được quyền kích hoạt implementation.
-2. Một lớp nội bộ có thể implement cùng interface để chạy migration, debug, tác vụ quản trị hoặc xử lý đặc quyền.
-3. Thêm lớp mới trong lần phát hành sau không nên tự động mở thêm hành động công khai.
-4. Package prefix thay đổi cùng cấu trúc code, không phải chính sách bảo mật ổn định.
-5. Alias nghiệp vụ ổn định hơn FQCN; có thể refactor tên package mà không thay API contract.
+1. An interface typically describes a **technical contract**, not who is allowed to trigger an implementation.
+2. An internal class may implement the same interface to run migrations, debugging, admin tasks, or privileged processing.
+3. Adding a new class in a later release must not automatically expose a new public action.
+4. Package prefixes shift with code structure, and are not a stable security policy.
+5. Business aliases are more stable than FQCNs; package names can be refactored without breaking the API contract.
 
-Một cách quản trị đơn giản là coi mỗi mục registry như một tính năng cần code review: mục đích, hành động được phép, input schema, quyền tối thiểu, side effects, output và test. Không thêm toàn bộ implementers tự phát hiện bằng classpath scanning rồi cho client chọn tất cả nếu chưa có bước phê duyệt riêng.
+A simple governance practice is treating every registry entry as a feature requiring code review: purpose, permitted actions, input schema, least privilege, side effects, output, and tests. Never auto-register all implementers discovered via classpath scanning for client selection without an explicit approval step.
 
-## 15. Allowlist phải gắn với quyền theo hành động
+## 15. Allowlists must be tied to action-level permissions
 
-Giả sử registry có hai lựa chọn hoàn toàn hợp lệ:
+Suppose a registry has two completely valid options:
 
 ~~~text
 previewPdf  -> PreviewPdfHandler
 exportPdf   -> ExportPdfHandler
 ~~~
 
-Người dùng có thể được quyền xem bản preview nhưng không được tải file đầy đủ. Vì vậy `"exportPdf"` **được allowlist** vẫn không có nghĩa user hiện tại được quyền gọi.
+A user may be allowed to view a preview yet not download the full file. Hence `"exportPdf"` being **allowlisted** still does not mean the current user is permitted to call it.
 
-Một thiết kế tốt có thể mô tả:
+A solid design can be expressed as:
 
 ~~~text
 CLIENT_ACTION
    |
    v
-Schema/allowlist: action tồn tại?
+Schema/allowlist: does action exist?
    |
    v
-Authorization: user có quyền action trên resource này?
+Authorization: does user have permission for action on this resource?
    |
    v
-Resolve factory đã duyệt
+Resolve approved factory
    |
    v
-Khởi tạo và thực thi với dữ liệu đã được cấp quyền
+Instantiate and execute with authorized data
 ~~~
 
-Ví dụ Java với bảng mô tả quyền tối thiểu:
+Java example with a minimal permission table:
 
 ~~~java
 import java.util.Map;
@@ -677,33 +677,33 @@ final class HandlerDispatcher {
 }
 ~~~
 
-`ReportHandler`, `PreviewPdfHandler`, `ExportPdfHandler` và `AuthContext` là các thành phần giả định; mã minh họa yêu cầu Java có hỗ trợ `record` và constructor references. Phần then chốt là **kiểm quyền trước khi khởi tạo handler**. Việc `AuthContext` nhận `reportId` chỉ an toàn nếu nó tự xác minh người dùng với tài nguyên thực tế; một ID hợp lệ về regex không phải bằng chứng quyền.
+`ReportHandler`, `PreviewPdfHandler`, `ExportPdfHandler`, and `AuthContext` are illustrative components; the code assumes Java supporting `record` and constructor references. The crux is **checking permissions before instantiating the handler**. Passing `reportId` to `AuthContext` is only safe if it independently verifies the user against the actual resource; a regex-valid ID is not proof of permission.
 
-### Quyền khác nhau theo tenant hoặc loại dữ liệu
+### Permissions differing by tenant or data category
 
-Một action có thể hợp lệ với tenant A nhưng bị khóa với tenant B, hoặc chỉ được dùng trên báo cáo không chứa PII. Khi đó, policy phải kiểm tra:
+An action may be valid for tenant A yet disabled for tenant B, or permitted only on reports without PII. Policy must verify:
 
-- Người gọi đã xác thực là ai; token/session có hợp lệ không?
-- Tenant đang hoạt động có được xác minh membership không?
-- Action có được vai trò và gói tính năng của tenant cho phép không?
-- Resource có thuộc scope và trạng thái phù hợp không?
-- Dữ liệu được đưa cho handler đã loại các field mà caller không được đọc chưa?
+- Who the authenticated caller is; whether the token/session is valid?
+- Whether active tenant membership is verified?
+- Whether the action is permitted by the tenant's role and feature plan?
+- Whether the resource belongs to the right scope and state?
+- Whether data handed to the handler has stripped fields the caller may not read?
 
-Đừng dùng `req.body.role` hay `req.body.tenantId` để tự nâng quyền chỉ vì giá trị có enum hợp lệ.
+Never use `req.body.role` or `req.body.tenantId` to self-elevate privileges merely because the value matches a valid enum.
 
-## 16. Tính chính xác của tên lớp, alias và canonicalization
+## 16. Precision of class names, aliases, and canonicalization
 
-Một class name, type discriminator hoặc plugin ID có thể đi qua URL parsing, JSON decoding, Unicode normalization, key lookup và một hoặc nhiều tầng chuyển đổi. Nguyên tắc là **quyết định trên giá trị cuối cùng**:
+A class name, type discriminator, or plugin ID may pass through URL parsing, JSON decoding, Unicode normalization, key lookup, and one or more transformation layers. The rule is to **make decisions on the final value**:
 
-1. Parse đúng giao thức theo trách nhiệm của từng tầng; không kiểm tra chuỗi raw rồi decode thêm sau đó.
-2. Validate **kiểu scalar**. Không ép object, array hoặc null thành tên class.
-3. Định nghĩa chính sách độ dài và enum/alias được phép.
-4. So sánh **exact key** theo quy tắc case-sensitive hoặc case-insensitive đã công bố, nhất quán giữa các tầng.
-5. Không tự động thêm package prefix/suffix từ đầu vào để tạo FQCN.
-6. Không fallback sang tên class, bean name hoặc dynamic import nếu alias lookup thất bại.
-7. Khi có alias cũ, ghi rõ mapping và thời hạn hỗ trợ, không dùng fuzzy matching.
+1. Parse protocols accurately per each layer's responsibility; do not validate a raw string and decode further afterward.
+2. Validate **scalar types**. Do not coerce objects, arrays, or null into class names.
+3. Define length policies and permitted enums/aliases.
+4. Compare **exact keys** under documented case-sensitive or case-insensitive rules, consistent across layers.
+5. Never automatically prepend/append package prefixes/suffixes from input to build FQCNs.
+6. Never fall back to class names, bean names, or dynamic imports if alias lookup fails.
+7. When legacy aliases exist, document explicit mappings and deprecation timelines rather than using fuzzy matching.
 
-Ví dụ một API chỉ hỗ trợ `"pdf"` và `"csv"` có thể chọn **so sánh chính xác, phân biệt chữ hoa/thường**:
+For example, an API supporting only `"pdf"` and `"csv"` may choose **exact, case-sensitive comparison**:
 
 ~~~json
 {
@@ -711,41 +711,41 @@ Ví dụ một API chỉ hỗ trợ `"pdf"` và `"csv"` có thể chọn **so s�
 }
 ~~~
 
-`"PDF"` hoặc `" Pdf "` có thể bị từ chối theo hợp đồng. Nếu sản phẩm muốn chấp nhận khoảng trắng/viết hoa khác nhau, hãy normalize có kiểm soát **trước allowlist lookup** và chỉ tạo alias chính thức, không normalize thành class path mới. Không áp dụng các quy tắc Unicode normalization khác nhau ở nhiều lớp đến mức một key đã kiểm tra lại đổi nghĩa khi được sử dụng.
+`"PDF"` or `" Pdf "` can be rejected per contract. If the product wants to accept differing whitespace/casing, normalize in a controlled manner **before allowlist lookup** and create only official aliases—never normalize into a new class path. Avoid applying differing Unicode normalization rules across multiple layers such that an inspected key changes meaning when used.
 
-### Những chuỗi đặc biệt không được trở thành class selector
+### Special strings that must not become class selectors
 
-Trong Java, biểu diễn runtime của array type, nested/inner class, primitive type và descriptor có quy tắc khác class name thông thường. Không cần cố liệt kê/blacklist mọi dạng ấy nếu API chỉ nhận các alias nghiệp vụ đã được map rõ ràng. Regex FQCN dù đầy đủ vẫn không thể thay vai trò của allowlist.
+In Java, runtime representations of array types, nested/inner classes, primitive types, and descriptors follow different rules from ordinary class names. There is no need to try listing/blacklisting all such forms if the API accepts only explicitly mapped business aliases. Even a comprehensive FQCN regex cannot replace an allowlist.
 
-## 17. Class name không phải nguồn code duy nhất
+## 17. Class names are not the only code source
 
-Một ứng dụng có thể sử dụng tên lớp làm đầu vào cho **một hệ thống diễn giải khác**, chẳng hạn:
+An application may feed class names into **another interpretation system**, such as:
 
-- Expression Language có khả năng tham chiếu type, method hoặc property.
-- Cấu hình bean definition và dependency injection expression.
-- YAML/XML deserialization có type tags hoặc polymorphic type identifiers.
-- Template engine cho phép resolve class/helper.
-- Plugin manifest nêu entrypoint bằng module/class path.
-- DSL phục vụ automation, workflow hoặc scheduled jobs.
+- Expression Languages capable of referencing types, methods, or properties.
+- Bean definition configurations and dependency injection expressions.
+- YAML/XML deserialization with type tags or polymorphic type identifiers.
+- Template engines permitting class/helper resolution.
+- Plugin manifests specifying entrypoints by module/class path.
+- DSLs for automation, workflows, or scheduled jobs.
 
-Trong những trường hợp này, **lỗ hổng không luôn nằm ở lệnh `Class.forName` hiển thị trực tiếp**. Thư viện hoặc framework có thể làm type resolution ở phía trong.
+In such cases, **the vulnerability does not always lie in a directly visible `Class.forName` call**. A library or framework may perform type resolution internally.
 
-Ví dụ sai ở mức thiết kế:
+Design-level mistake example:
 
 ~~~text
-HTTP request chứa expressionString
+HTTP request contains expressionString
   -> framework expression evaluator
-  -> expression được phép resolve class/method
-  -> đối tượng/method có quyền backend
+  -> expression is permitted to resolve classes/methods
+  -> objects/methods have backend privileges
 ~~~
 
-Giải pháp không phải chỉ thêm regex cho chữ cái trong `expressionString`. Cần xác định **ngôn ngữ thực sự được engine đánh giá** và giới hạn khả năng của nó. Nếu chỉ cần chọn một hành động, dùng enum/registry. Nếu cần một DSL có kiểm soát, parse thành AST với những node và phép toán được phép; không cho trực tiếp gọi lớp/phương thức tùy ý.
+The fix is not merely adding a letter-only regex on `expressionString`. Identify the **actual language evaluated by the engine** and restrict its capabilities. If only selecting an action is needed, use an enum/registry. If a controlled DSL is required, parse into an AST with permitted nodes and operations; never allow direct arbitrary class/method invocation.
 
-Tương tự, đừng dùng class-name allowlist để biện hộ cho việc nhận source code JavaScript/Python rồi gọi `eval`: đó là **một sink code injection khác**, cần loại bỏ hoặc cô lập theo mô hình thực thi riêng.
+Likewise, never use a class-name allowlist to justify taking JavaScript/Python source code and calling `eval`: that is **another code injection sink**, requiring elimination or isolation under a dedicated execution model.
 
-## 18. Second-order code selection: tên lớp lấy lại từ database
+## 18. Second-order code selection: class names retrieved from the database
 
-Một API có thể lưu lựa chọn report type an toàn:
+An API might safely store a report-type choice:
 
 ~~~json
 {
@@ -754,19 +754,19 @@ Một API có thể lưu lựa chọn report type an toàn:
 }
 ~~~
 
-Về sau, một background worker đọc cấu hình và chạy báo cáo. Những sai lầm thường gặp:
+Later, a background worker reads the configuration and runs the report. Common mistake:
 
 ~~~java
-// SAI: dữ liệu lưu trước được dùng như tên class trực tiếp.
+// WRONG: previously stored data is used directly as a class name.
 String className = persistedJob.getRendererClass();
 Object handler = Class.forName(className)
     .getDeclaredConstructor()
     .newInstance();
 ~~~
 
-Rủi ro là **second-order injection/unsafe code selection**: dữ liệu có thể từng đến từ người dùng, file import, công cụ quản trị, phiên bản API cũ hoặc hệ thống đối tác. Việc nó đã qua một lần lưu trữ không khiến nó thành code đáng tin.
+The risk is **second-order injection/unsafe code selection**: the data might once have come from a user, imported file, admin tool, legacy API version, or partner system. Passing through storage once does not turn it into trusted code.
 
-Thiết kế tốt hơn:
+Better design:
 
 ~~~java
 String format = persistedJob.getFormat();
@@ -778,167 +778,167 @@ authz.requireJobPermission(
 ReportRenderer renderer = RendererRegistry.resolve(format);
 ~~~
 
-Phải kiểm tra lại:
+You must re-check:
 
-1. `format` thuộc registry **hiện hành**, không phải một giá trị từng được duyệt từ nhiều năm trước.
-2. Người/tenant có quyền xuất báo cáo **tại thời điểm job chạy**; quyền có thể đã bị thu hồi.
-3. Job không lấy classloader path, plugin URL, output path hoặc executable từ cấu hình raw.
-4. Tài liệu đầu vào đã được kiểm scope, không chỉ kiểm quyền chọn renderer.
-5. Không có fallback sang `Class.forName` hoặc `importlib` khi plugin ID không còn tồn tại.
+1. `format` belongs to the **current** registry, not a value approved years earlier.
+2. The user/tenant holds permission to export the report **at job runtime**; permissions may have been revoked.
+3. The job does not take classloader paths, plugin URLs, output paths, or executables from raw config.
+4. The input document has been scope-checked, not just permission to pick a renderer.
+5. There is no fallback to `Class.forName` or `importlib` when a plugin ID no longer exists.
 
-Nếu hệ thống hỗ trợ job đã được duyệt bởi administrator, cần phân biệt **quyền quản trị cấu hình** với **quyền người dùng cuối kích hoạt job**. Một job chạy với service account có quyền cao vẫn phải thực thi policy được thiết kế, không coi mọi cấu hình lưu trữ là trusted code.
+If the system supports jobs approved by an administrator, distinguish **configuration admin rights** from **end-user job-triggering rights**. A job running under a high-privilege service account must still enforce designed policies rather than treating all stored configuration as trusted code.
 
-## 19. Plugin architecture: quy trình tin cậy độc lập với class allowlist
+## 19. Plugin architecture: trust workflow independent of class allowlists
 
-Một ứng dụng plugin có thể cần nạp class mới mà không triển khai lại mọi chức năng. Khi đó, không thể bỏ class loader; nhưng có thể **tách các vai trò**:
+A plugin-based application may need to load new classes without redeploying every feature. In that scenario, class loaders cannot be eliminated, yet **roles can be separated**:
 
-| Bên liên quan | Được làm gì? | Không được làm gì? |
+| Stakeholder | Allowed to do | Not allowed to do |
 |---|---|---|
-| Người dùng cuối | Chọn plugin ID đã được bật cho tenant | Gửi arbitrary FQCN/JAR URL/source code |
-| Administrator được ủy quyền | Duyệt/bật phiên bản plugin theo policy | Tự động trao toàn bộ quyền OS cho plugin |
-| Build/release pipeline | Kiểm tra, ký/xuất bản artifact đáng tin | Chấp nhận artifact bị thay sau kiểm chứng |
-| Runtime registry | Ánh xạ plugin ID/version → entrypoint đã duyệt | Fallback tới class tên bất kỳ |
-| Plugin worker | Thực thi chức năng trong phạm vi được cấp | Đọc mọi secret/file/network không liên quan |
+| End user | Select a plugin ID enabled for the tenant | Submit arbitrary FQCN/JAR URL/source code |
+| Authorized administrator | Approve/enable plugin versions per policy | Automatically grant full OS privileges to plugins |
+| Build/release pipeline | Inspect, sign/publish trusted artifacts | Accept artifacts modified after verification |
+| Runtime registry | Map plugin ID/version → approved entrypoint | Fall back to arbitrarily named classes |
+| Plugin worker | Execute functionality within granted scope | Read unrelated secrets/files/networks |
 
-### Chuỗi kiểm soát đề xuất
+### Recommended control chain
 
 ~~~text
 Plugin package
-  -> kiểm tra nguồn cung/cấu phần/phiên bản
-  -> review tính năng và permissions
-  -> publish artifact có integrity metadata
-  -> registry server ghi plugin ID được phép
-  -> tenant/admin bật theo quyền
-  -> request chọn plugin ID, không chọn class name
-  -> runtime kiểm quyền + lấy approved entrypoint
-  -> chạy trong môi trường ít quyền
+  -> inspect supply chain/components/version
+  -> review features and permissions
+  -> publish artifact with integrity metadata
+  -> server registry records permitted plugin IDs
+  -> tenant/admin enables per policy
+  -> request selects plugin ID, not class name
+  -> runtime checks permissions + resolves approved entrypoint
+  -> runs in least-privilege environment
 ~~~
 
-Các biện pháp như ký artifact, checksum, SBOM, provenance, dependency pinning hoặc môi trường build tin cậy hỗ trợ xác minh **nguồn gốc và tính toàn vẹn**, không tự chứng minh plugin có logic an toàn. Cần đánh giá chức năng plugin, dữ liệu nó được phép truy cập, lifecycle và cách cập nhật/thu hồi.
+Measures such as artifact signing, checksums, SBOMs, provenance, dependency pinning, or trusted build environments verify **origin and integrity**, not that a plugin's logic is safe. Evaluate plugin functionality, accessible data, lifecycle, and update/revocation mechanisms.
 
-Với plugin thực sự không đáng tin, **allowlist class name không tạo sandbox**. Cần cân nhắc tiến trình riêng với quyền OS/network/filesystem giới hạn, giao thức IPC đã validate, deadline, quota và audit. Không dựa vào Java SecurityManager như một giải pháp sandbox phổ quát cho các JDK hiện đại.
+For genuinely untrusted plugins, **class name allowlists do not create a sandbox**. Consider separate processes with restricted OS/network/filesystem privileges, validated IPC protocols, deadlines, quotas, and auditing. Do not rely on Java `SecurityManager` as a universal sandbox solution on modern JDKs.
 
-## 20. Rủi ro của constructor và dependency injection
+## 20. Risks of constructors and dependency injection
 
-Ngay cả class nằm trong allowlist cũng có thể tạo side effects khi khởi tạo:
+Even an allowlisted class can produce side effects on initialization:
 
-- Constructor truy vấn database hoặc gọi dịch vụ ngoài.
-- Static initializer tải cấu hình, tạo file, đăng ký hook, mở connection.
-- DI container resolve một graph dependencies có quyền rộng hơn handler cần.
-- Factory khởi tạo singleton shared state và lưu dữ liệu từ một tenant để tái sử dụng ở tenant khác.
-- Plugin mở thread/background task trước khi kiểm tra quyền.
-- Lazy initialization làm code chạy lần đầu tại thời điểm khó dự đoán.
+- Constructors querying databases or calling external services.
+- Static initializers loading config, creating files, registering hooks, opening connections.
+- DI containers resolving dependency graphs broader than the handler needs.
+- Factories initializing shared singleton state and retaining data from one tenant for reuse by another.
+- Plugins spawning threads/background tasks before permission checks.
+- Lazy initialization causing code to execute for the first time at unpredictable moments.
 
-Một thứ tự nghiệp vụ đáng tin:
+A reliable business ordering:
 
 ~~~text
 parse request
   -> schema validation
-  -> action và class alias allowlist
+  -> action and class alias allowlist
   -> authorize user + resource + capability
-  -> resolve đã duyệt
-  -> instantiate với dependencies hạn chế
-  -> execute với validated inputs
-  -> kiểm output và giới hạn tài nguyên
+  -> resolve approved entry
+  -> instantiate with restricted dependencies
+  -> execute with validated inputs
+  -> check output and resource limits
 ~~~
 
-Nếu DI container khởi tạo singleton trước khi nhận request, phải bảo đảm constructor không sử dụng dữ liệu không tin cậy hoặc thực hiện thao tác cần authorization theo request. Điều kiện “authorize trước instantiate” áp dụng khi việc instantiate thực sự xảy ra ở request path; đối với singleton eager, phải thiết kế **side effects ở thời điểm bootstrap** riêng.
+If a DI container instantiates singletons before receiving requests, ensure constructors do not use untrusted data or perform operations needing per-request authorization. The rule "authorize before instantiate" applies when instantiation happens on the request path; for eager singletons, design **bootstrap-time side effects** separately.
 
-Không khởi tạo một class ngoài allowlist để “thử xem nó có đúng interface không”. Lỗi cast xảy ra sau đó không đảo ngược tác động trước khi cast.
+Never instantiate a non-allowlisted class "to test whether it implements the right interface." A cast failure afterward does not reverse effects that occurred before the cast.
 
-## 21. Validation, authorization, type compatibility và integrity khác nhau
+## 21. Validation, authorization, type compatibility, and integrity are distinct
 
-| Lớp | Câu hỏi | Ví dụ kiểm soát |
+| Layer | Question | Control example |
 |---|---|---|
-| Schema validation | Input có đúng kiểu và định dạng không? | `format` là string, không phải array/object |
-| Exact allowlist | Key có được ứng dụng công bố không? | `format ∈ {csv,pdf}` |
-| Type compatibility | Implementation có đúng interface không? | `asSubclass(ReportRenderer.class)` |
-| Authorization | Caller có được làm action với resource không? | `report:export` trên report ID đã kiểm scope |
-| Code provenance | Bytecode/package có từ nguồn đáng tin không? | Artifact/loader/dependency được kiểm soát |
-| Resource isolation | Code được phép gây tác động đến đâu? | Account ít quyền, sandbox, quota |
-| Output safety | Kết quả đưa đi đâu và được diễn giải thế nào? | Encoding HTML, binding SQL, tránh ghi secrets |
+| Schema validation | Does input have the right type and format? | `format` is a string, not an array/object |
+| Exact allowlist | Is the key published by the application? | `format ∈ {csv,pdf}` |
+| Type compatibility | Does implementation match interface? | `asSubclass(ReportRenderer.class)` |
+| Authorization | Is caller allowed the action on the resource? | `report:export` on scope-checked report ID |
+| Code provenance | Is bytecode/package from a trusted source? | Controlled artifact/loader/dependencies |
+| Resource isolation | How much impact is the code allowed to have? | Low-privilege account, sandbox, quotas |
+| Output safety | Where does the result go and how is it interpreted? | HTML encoding, SQL binding, avoiding secret logs |
 
-Không lớp nào tự thay thế tất cả lớp còn lại. Một class hợp lệ theo type nhưng không thuộc quyền là lỗi authorization; một class được phép nhưng package bị thay thế là lỗi provenance/integrity; một class từ nguồn tin cậy nhưng sử dụng raw SQL có thể vẫn dẫn tới injection khác.
+No single layer replaces all the others. A type-valid class outside permissions is an authorization flaw; an allowed class with a substituted package is a provenance/integrity flaw; a trusted class using raw SQL can still cause another injection.
 
-## 22. Kiểm soát lỗi, logging và khả năng quan sát
+## 22. Error control, logging, and observability
 
-Khi một alias không nằm trong allowlist, nên **fail closed**: từ chối bằng lỗi API phù hợp, không thử đoán class name hoặc rơi sang reflection fallback.
+When an alias is not in the allowlist, **fail closed**: reject with an appropriate API error, without guessing class names or falling back to reflection.
 
-Ví dụ nguyên tắc:
+Principle example:
 
 ~~~text
-format="pdf"           -> registry hit, kiểm quyền, thực thi
-format="unknown"       -> validation error, không instantiate
-format=null            -> validation error, không instantiate
-format={"class":"..."} -> schema error, không instantiate
+format="pdf"           -> registry hit, check permissions, execute
+format="unknown"       -> validation error, do not instantiate
+format=null            -> validation error, do not instantiate
+format={"class":"..."} -> schema error, do not instantiate
 ~~~
 
-Hạn chế trả về stack trace có tên class nội bộ, đường dẫn JAR, package, assembly hoặc file cấu hình. Cần phân biệt lỗi của khách hàng (`400`/validation) với lỗi runtime (`500`/server) và lỗi quyền (`403` hoặc phản hồi theo policy), nhưng không sử dụng mã HTTP thay cho kiểm tra thực tế.
+Avoid returning stack traces containing internal class names, JAR paths, packages, assemblies, or config files. Distinguish client errors (`400`/validation) from runtime errors (`500`/server) and permission errors (`403` or policy-appropriate response), without substituting HTTP status codes for actual checks.
 
-**Logging nên ưu tiên:** correlation ID, alias đã được chuẩn hóa, action, resource ID đã ẩn danh nếu cần, tên registry/policy, tình trạng allowlist hit/miss, thời gian thực thi và mã lỗi. Không log token, thông tin cá nhân, toàn bộ payload hoặc chi tiết secret mà handler xử lý.
+**Logging should prioritize:** correlation ID, normalized alias, action, anonymized resource ID if needed, registry/policy name, allowlist hit/miss status, execution duration, and error code. Do not log tokens, personal data, full payloads, or secret details processed by the handler.
 
-Nếu hệ thống có nhiều lần thử alias sai, đó có thể là input không hợp lệ hoặc dấu hiệu dò chức năng; theo dõi tỷ lệ lỗi hợp lý, áp dụng rate limit và không tiết lộ danh mục class nội bộ cho caller không có quyền.
+If the system sees repeated invalid alias attempts, it may indicate invalid input or capability probing; track error rates reasonably, apply rate limits, and avoid disclosing internal class catalogs to unauthorized callers.
 
-### Giới hạn chi phí thực thi
+### Bounding execution cost
 
-Một renderer nằm trong allowlist vẫn có thể xử lý tài liệu lớn, mở nhiều file, tiêu thụ RAM/CPU hoặc sinh dữ liệu output quá mức. Cần giới hạn kích thước input, thời gian, số bản ghi, số job đồng thời và dung lượng output. Nếu code chạy trong cùng process, timeout ở layer HTTP không nhất thiết ngắt được mọi tác vụ bên trong; chọn cơ chế hủy/isolated worker phù hợp workload.
+An allowlisted renderer can still process huge documents, open many files, consume excessive RAM/CPU, or generate oversized output. Limit input size, time, record counts, concurrent jobs, and output volume. If code runs in-process, HTTP-layer timeouts do not necessarily abort internal work; choose cancellation/isolated worker mechanisms matching the workload.
 
-## 23. Ma trận kiểm thử class name allowlist
+## 23. Class name allowlist test matrix
 
-Những ca kiểm thử nên bao phủ **đầu vào**, **lựa chọn implementation**, **quyền**, **hành vi tải mã** và **kết quả thực thi**. Chỉ assert endpoint trả `200` hay `400` không đủ để phát hiện việc nạp class trước validation.
+Test cases should cover **inputs**, **implementation selection**, **permissions**, **code-loading behavior**, and **execution outcomes**. Asserting only that an endpoint returns `200` or `400` is insufficient to catch classes being loaded prior to validation.
 
-| Ca kiểm thử | Dữ liệu hoặc điều kiện | Kết quả mong đợi |
+| Test case | Data or condition | Expected result |
 |---|---|---|
-| Alias hợp lệ | `format="csv"` | Dùng đúng `CsvReportRenderer` |
-| Alias hợp lệ khác | `format="pdf"` | Dùng đúng `PdfReportRenderer` |
-| Unknown alias | `format="somethingElse"` | Từ chối; không gọi loader/factory nào |
-| FQCN từ client | `format="com.example.SomeClass"` | Không được chấp nhận như public alias |
-| Tên lớp cùng package | Một FQCN khác có chung prefix | Không được nạp chỉ vì prefix đúng |
-| Đuôi tên giống class được duyệt | `MyPdfRenderer` | Không dùng suffix/regex để cho phép |
-| Null và kiểu sai | `null`, array, object, số | Schema từ chối trước lookup |
-| Khác chữ hoa/thường | `"PDF"`, `"Pdf"` | Theo hợp đồng canonicalization, không fuzzy lookup |
-| Dư khoảng trắng | `" pdf "` | Theo hợp đồng, không biến thành FQCN |
-| Property kế thừa | `"constructor"`, `"toString"` | Không chọn thuộc tính prototype như factory |
-| Cấu trúc lồng nhau | `{"className": "..."}` thay string | Từ chối |
-| Class có cùng interface | Class nội bộ implement `ReportRenderer` | Không được phép nếu không trong registry |
-| Class khác interface | Type không implement interface | Không instantiate bằng reflection |
-| Class có constructor tác dụng phụ | Class test với counter/observer | Input không duyệt không gây constructor call |
-| Loader fallback | Alias unknown | Không gọi `Class.forName` hoặc `importlib` làm fallback |
-| Quyền preview | User chỉ có `report:preview` | Không được gọi export factory |
-| ID ngoài tenant | Report có thật nhưng tenant khác | Từ chối trước khi khởi tạo/đọc dữ liệu |
-| Quyền bị thu hồi | Job đã lưu từ trước | Revalidate và từ chối ở lần chạy mới |
-| Config cũ | Plugin alias đã bỏ | Fail closed, không tìm class theo raw string |
-| Artifact bị thay | Cùng FQCN nhưng package khác provenance | Không được runtime chấp nhận theo policy |
-| Classloader khác | Loader không nằm trong cấu hình tin cậy | Không dùng để nạp plugin |
-| Dữ liệu output nhạy cảm | Handler hợp lệ nhưng response có PII | Policy projection/output vẫn được áp dụng |
-| Chi phí tài nguyên | Input rất lớn hoặc nhiều job | Quota/timeouts có hiệu lực |
-| Nhiều request đồng thời | Singleton factory/bean dùng shared state | Không rò rỉ dữ liệu giữa user/tenant |
+| Valid alias | `format="csv"` | Uses exact `CsvReportRenderer` |
+| Another valid alias | `format="pdf"` | Uses exact `PdfReportRenderer` |
+| Unknown alias | `format="somethingElse"` | Rejected; no loader/factory invoked |
+| Client-supplied FQCN | `format="com.example.SomeClass"` | Not accepted as a public alias |
+| Class name in same package | Different FQCN sharing prefix | Not loaded merely due to matching prefix |
+| Suffix resembling approved class | `MyPdfRenderer` | Do not use suffix/regex to permit |
+| Null and wrong types | `null`, array, object, number | Schema rejects before lookup |
+| Different casing | `"PDF"`, `"Pdf"` | Per canonicalization contract, no fuzzy lookup |
+| Extra whitespace | `" pdf "` | Per contract, not turned into FQCN |
+| Inherited properties | `"constructor"`, `"toString"` | Does not select prototype properties as factories |
+| Nested structures | `{"className": "..."}` instead of string | Rejected |
+| Same-interface class | Internal class implementing `ReportRenderer` | Not permitted if absent from registry |
+| Different-interface class | Type not implementing interface | Not instantiated via reflection |
+| Side-effecting constructor class | Test class with counter/observer | Unapproved input triggers no constructor call |
+| Loader fallback | Unknown alias | Does not call `Class.forName` or `importlib` as fallback |
+| Preview-only permission | User holds only `report:preview` | Export factory never called |
+| Cross-tenant ID | Real report belonging to another tenant | Rejected before instantiating/reading data |
+| Revoked permission | Previously saved job | Revalidated and rejected on new run |
+| Obsolete config | Deprecated/removed plugin alias | Fails closed, does not resolve class from raw string |
+| Substituted artifact | Same FQCN but wrong provenance package | Rejected by runtime per policy |
+| Different classloader | Loader outside trusted config | Not used to load plugins |
+| Sensitive output data | Valid handler with PII in response | Projection/output policy still applied |
+| Resource cost | Very large input or many jobs | Quotas/timeouts take effect |
+| Concurrent requests | Singleton factory/bean with shared state | No data leakage across users/tenants |
 
-### Kiểm tra thứ tự: fail trước khi instantiate
+### Order check: fail before instantiating
 
-Một bài test mạnh nên ghi nhận các sự kiện theo thứ tự:
+A strong test should record events in order:
 
 ~~~text
 parse -> validate alias -> authorize -> instantiate -> execute
 ~~~
 
-Với alias không hợp lệ, sự kiện mong muốn chỉ là:
+For an invalid alias, the expected event sequence is strictly:
 
 ~~~text
 parse -> validation failed
 ~~~
 
-Với người dùng không có quyền nhưng alias hợp lệ:
+For an unauthorized user with a valid alias:
 
 ~~~text
 parse -> validation passed -> authorization failed
 ~~~
 
-**Không có** sự kiện constructor, static factory, plugin load hoặc external I/O trước khi từ chối. Có thể kiểm tra qua mock/spy ở boundary giữa registry và factory; với plugin loader thực, cần thêm integration test chứng minh hệ thống không nạp artifact ngoài danh mục đã phê duyệt.
+There must be **zero** constructor, static factory, plugin load, or external I/O events prior to rejection. Verify via mocks/spies at the boundary between registry and factory; for real plugin loaders, add integration tests proving the system never loads artifacts outside the approved catalog.
 
-## 24. Unit test Java: alias chính xác và không fallback
+## 24. Java unit tests: exact aliases and no fallback
 
-Ví dụ với JUnit 5, giả định các class ở mục 5 đã được định nghĩa và phù hợp test setup:
+Example with JUnit 5, assuming classes from section 5 are defined and suited to test setup:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -997,21 +997,21 @@ class RendererRegistryTest {
 }
 ~~~
 
-`assertInstanceOf` yêu cầu phiên bản JUnit phù hợp. Test trên chỉ chứng minh các giá trị cụ thể được map theo contract; nó **chưa đủ** để chứng minh mọi classloader/plugin lifecycle đều an toàn, vì registry dùng class references tĩnh.
+`assertInstanceOf` requires a compatible JUnit version. The tests above prove only that specific values map according to contract; they are **insufficient** to prove all classloader/plugin lifecycles are safe, as the registry uses static class references.
 
-Với một loader có reflection, hãy tiêm một **factory/classloader được instrument** rồi kiểm tra rằng:
+For a reflective loader, inject an **instrumented factory/classloader** and verify that:
 
-- Alias không hợp lệ không gọi loader.
-- Alias hợp lệ chỉ yêu cầu FQCN trong map tĩnh, không dùng raw `request.className`.
-- Type compatibility được kiểm tra trước khi gọi constructor.
-- Quyền user bị từ chối trước khi có sự kiện instantiate.
-- Loader hoặc artifact ngoài chính sách không thể được chọn.
+- Invalid aliases do not call the loader.
+- Valid aliases request only FQCNs from the static map, never raw `request.className`.
+- Type compatibility is checked before calling constructors.
+- Unauthorized users are denied before any instantiation event.
+- Off-policy loaders or artifacts cannot be selected.
 
-Không dùng constructor có tác dụng hại thật để chứng minh lỗi; sử dụng counter, mock hoặc test double không có side effects.
+Do not use constructors with real harmful effects to prove a bug; use counters, mocks, or side-effect-free test doubles.
 
-## 25. Unit test Python: registry thay cho importlib
+## 25. Python unit tests: registry instead of importlib
 
-Ví dụ dùng `unittest` để kiểm tra phần registry Python ở mục 10. Mã giả định những class/hàm đã được khai báo hoặc import từ module ứng dụng:
+Example using `unittest` to test the Python registry from section 10. Assumes classes/functions are declared or imported from the application module:
 
 ~~~python
 import unittest
@@ -1066,46 +1066,46 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-Đây là mẫu có điều kiện về test setup; để chạy cần bảo đảm các hàm và class từ mục 10 được import đúng. Mục đích là kiểm tra **exact mapping và authorization**, không chạy mã do input lựa chọn.
+This is conditional on test setup; running requires ensuring the functions and classes from section 10 are properly imported. The goal is verifying **exact mapping and authorization**, without executing input-selected code.
 
-### Integration test riêng cho deserialization và plugin
+### Separate integration tests for deserialization and plugins
 
-Nếu ứng dụng dùng Jackson/Mongoose tương đương, YAML type tags hoặc plugin manifest, cần test trên đúng thư viện/version:
+If the application uses Jackson/Mongoose equivalents, YAML type tags, or plugin manifests, test on the exact library/version:
 
-1. Payload có `kind` hợp lệ được chuyển thành DTO/handler được duyệt.
-2. Payload có FQCN, type metadata ngoài danh sách, unknown fields hoặc nested object sai kiểu bị từ chối.
-3. Không dùng loại polymorphic typing có thể tự instantiate arbitrary class từ dữ liệu không tin cậy.
-4. Plugin ID đã được phê duyệt chỉ resolve tới package/version được kiểm soát.
-5. Một plugin có cùng alias nhưng artifact không đúng provenance không được chấp nhận.
-6. Quyền user/tenant trên tài nguyên không thể bị thay bằng trường `role`/`tenantId` trong JSON.
-7. Khi plugin bị thu hồi hoặc disabled, request mới và background jobs không được chạy plugin đó.
+1. Payloads with valid `kind` resolve into approved DTOs/handlers.
+2. Payloads with FQCNs, unlisted type metadata, unknown fields, or mistyped nested objects are rejected.
+3. Polymorphic typing that can auto-instantiate arbitrary classes from untrusted data is disabled.
+4. Approved plugin IDs resolve only to controlled packages/versions.
+5. A plugin with a matching alias but incorrect artifact provenance is rejected.
+6. User/tenant permissions on resources cannot be altered via `role`/`tenantId` fields in JSON.
+7. When a plugin is revoked or disabled, new requests and background jobs cannot execute that plugin.
 
-Các bài test cần quan sát **object/class thực tế được tạo**, event log của loader/factory và **hành vi trên tài nguyên**. Một phản hồi `400` sau khi constructor đã chạy không đủ chứng minh không có side effects.
+Tests must observe the **actual created objects/classes**, loader/factory event logs, and **resource behavior**. A `400` response after a constructor already ran does not prove absence of side effects.
 
-## 26. Checklist code review
+## 26. Code review checklist
 
-1. Dữ liệu không tin cậy có thể tới `Class.forName`, `ClassLoader.loadClass`, `Type.GetType`, `Activator.CreateInstance`, `importlib`, `getattr`, `new $className`, `dynamic import` hay một resolver tương đương không?
-2. Input là **alias nghiệp vụ** hay class/module/assembly path?
-3. Có regex, prefix package, suffix class, blacklist hoặc tự nối FQCN thay vì exact allowlist không?
-4. Registry có tập key/factory cố định, chỉ mở rộng qua review, không tự động expose toàn bộ implementers không?
-5. Việc lookup không thành công có fail closed hay fallback qua reflection/import không?
-6. Kiểu input, null, array/object, ký tự Unicode và alias normalization có được xử lý nhất quán không?
-7. Có kiểm tra quyền **theo action và resource** trước khi instantiate hoặc execute không?
-8. Class đã được duyệt có đúng interface/type và constructor hợp đồng không?
-9. Static initializer, constructor, bean factory hoặc module import có tác dụng phụ gì?
-10. Classloader, module path, artifact và dependencies có đến từ nguồn đáng tin không?
-11. Plugin được isolate và chạy với quyền tối thiểu khi mức tin cậy thấp không?
-12. Deserializer có thể lấy FQCN/type metadata từ JSON/YAML/XML không? Type discriminator có exact allowlist không?
-13. Có expression evaluator hoặc source-code execution ở tầng khác không?
-14. Có lỗ hổng second-order khi job dùng class name/plugin ID đã lưu không?
-15. Quyền bị thu hồi có được kiểm tra lại tại thời điểm chạy job không?
-16. Thêm class/bean/plugin mới có vô tình tự expose qua reflection scanning không?
-17. Logs/errors có lộ classpath, nội bộ package, stack trace hoặc secret không?
-18. Unit/integration tests có chứng minh **không nạp/khởi tạo class trái quyền** và không chỉ dựa vào HTTP status không?
+1. Can untrusted data reach `Class.forName`, `ClassLoader.loadClass`, `Type.GetType`, `Activator.CreateInstance`, `importlib`, `getattr`, `new $className`, `dynamic import`, or an equivalent resolver?
+2. Is the input a **business alias** or a class/module/assembly path?
+3. Are regexes, package prefixes, class suffixes, blacklists, or FQCN concatenation used instead of an exact allowlist?
+4. Does the registry have a fixed set of keys/factories, expandable only via review rather than auto-exposing all implementers?
+5. Do failed lookups fail closed rather than falling back to reflection/import?
+6. Are input types, null, arrays/objects, Unicode characters, and alias normalization handled consistently?
+7. Are **action and resource** permissions checked before instantiating or executing?
+8. Does the approved class match the expected interface/type and constructor contract?
+9. Do static initializers, constructors, bean factories, or module imports have side effects?
+10. Do classloaders, module paths, artifacts, and dependencies originate from trusted sources?
+11. Are plugins isolated and run with least privilege when trust is low?
+12. Can deserializers take FQCN/type metadata from JSON/YAML/XML? Do type discriminators have exact allowlists?
+13. Are there expression evaluators or source-code execution paths in another layer?
+14. Are there second-order flaws when jobs use stored class names/plugin IDs?
+15. Are revoked permissions re-checked at job execution time?
+16. Could adding a new class/bean/plugin accidentally auto-expose it via reflection scanning?
+17. Do logs/errors expose classpaths, internal packages, stack traces, or secrets?
+18. Do unit/integration tests prove **unauthorized classes are never loaded/instantiated** rather than relying solely on HTTP status?
 
-## 27. Bài tập tình huống: hệ thống xuất chứng từ nhiều tenant
+## 27. Case study: multi-tenant document export system
 
-Một nền tảng quản lý đặt chỗ có dịch vụ xuất chứng từ. API nhận:
+A booking management platform has a document export service. The API accepts:
 
 ~~~json
 {
@@ -1115,7 +1115,7 @@ Một nền tảng quản lý đặt chỗ có dịch vụ xuất chứng từ. 
 }
 ~~~
 
-Ứng dụng có các implementation:
+The application has implementations:
 
 ~~~text
 PdfDocumentRenderer
@@ -1125,48 +1125,48 @@ InternalAuditRenderer
 LegacyAdminExporter
 ~~~
 
-`InternalAuditRenderer` và `LegacyAdminExporter` có thể sử dụng chung interface `DocumentRenderer` với những implementation công khai, nhưng chúng **không dành cho người dùng cuối**.
+`InternalAuditRenderer` and `LegacyAdminExporter` may share the `DocumentRenderer` interface with public implementations, yet they are **not intended for end users**.
 
-### Yêu cầu thiết kế
+### Design requirements
 
-1. Tạo schema chỉ nhận `documentId`, `format`, `mode`; từ chối `className`, `module`, `extraArgs`, unknown fields và các kiểu không phải scalar.
-2. Quy định `format` thuộc `pdf` hoặc `csv`; `mode` thuộc `preview` hoặc `full`. Không cho phép mọi tổ hợp nếu nghiệp vụ không hỗ trợ.
-3. Xây exact registry với ba renderer công khai đã được duyệt; không cho `InternalAuditRenderer` hoặc `LegacyAdminExporter` xuất hiện qua prefix hay auto-scanning.
-4. Kiểm tra quyền: người gọi có quyền `document:read` để preview, quyền `document:export` để export full; xác minh `documentId` thuộc tenant được phép.
-5. Nếu dùng Spring, thiết kế map alias tới bean **được inject cố định**, không gọi `getBean(req.body.className)`.
-6. Nếu cần plugin, mô tả nguồn artifact, classloader, version, integrity, enablement và cách thu hồi plugin ID.
-7. Thực hiện unit tests với `"pdf"`, `"com.example.InternalAuditRenderer"`, `null`, object, uppercase, constructor side effects và người dùng thiếu quyền.
-8. Tạo integration test cho background job khi quyền export bị thu hồi sau lúc đặt lịch.
-9. Chọn các field dữ liệu được renderer phép đọc; không trao nguyên document có secret/PII cho tất cả implementation.
-10. Thiết kế error messages/observability và giới hạn CPU/RAM/output của quá trình xuất.
+1. Create a schema accepting only `documentId`, `format`, and `mode`; reject `className`, `module`, `extraArgs`, unknown fields, and non-scalar types.
+2. Constrain `format` to `pdf` or `csv`; `mode` to `preview` or `full`. Disallow unsupported combinations per business rules.
+3. Build an exact registry with the three approved public renderers; prevent `InternalAuditRenderer` or `LegacyAdminExporter` from appearing via prefix or auto-scanning.
+4. Check permissions: caller holds `document:read` to preview, `document:export` for full export; verify `documentId` belongs to the authorized tenant.
+5. If using Spring, design the alias map to **statically injected** beans, never calling `getBean(req.body.className)`.
+6. If plugins are needed, specify artifact source, classloader, version, integrity, enablement, and plugin ID revocation.
+7. Write unit tests with `"pdf"`, `"com.example.InternalAuditRenderer"`, `null`, objects, uppercase, constructor side effects, and unauthorized users.
+8. Create integration tests for background jobs when export permissions are revoked after scheduling.
+9. Select data fields each renderer is permitted to read; never hand entire documents with secrets/PII to all implementations.
+10. Design error messages/observability and limit CPU/RAM/output of the export process.
 
-### Câu hỏi mở rộng
+### Extension question
 
-Một cấu hình cũ lưu `rendererClass = "com.example.reports.PdfDocumentRenderer"`. Khi chuyển sang hệ thống mới sử dụng `format="pdf"`, có nên tiếp tục dùng `Class.forName(rendererClass)` cho backward compatibility?
+A legacy config stored `rendererClass = "com.example.reports.PdfDocumentRenderer"`. When migrating to the new system using `format="pdf"`, should `Class.forName(rendererClass)` be kept for backward compatibility?
 
-Hướng giải phù hợp là **migration dữ liệu cũ sang alias đã được duyệt**, kiểm tra nguồn của cấu hình, không biến mọi FQCN cũ thành class selector. Với bản ghi không mapping được hoặc thiếu quyền, job cần fail closed và thông báo lỗi nghiệp vụ, không tự động đoán class gần giống.
+The proper solution is **migrating legacy data to approved aliases** while verifying configuration provenance, rather than turning arbitrary old FQCNs into class selectors. For unmappable records or missing permissions, jobs must fail closed and report a business error, rather than guessing similar class names.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-check questions
 
-1. Vì sao một class name không chỉ là string data khi đi vào reflection/class loader?
-2. Khác biệt giữa validation FQCN bằng regex và class name allowlist chính xác là gì?
-3. Vì sao `startsWith("com.example.reports.")` không đủ bảo đảm class được cấp quyền?
-4. Tại sao `Class.forName(String)` có thể có side effects trước khi cast interface?
-5. Overload `Class.forName(name, false, loader)` giúp gì và **không bảo đảm** điều gì?
-6. `asSubclass(ReportRenderer.class)` chứng minh điều gì và không chứng minh điều gì?
-7. Vì sao mapping `"pdf" → PdfReportRenderer::new` thường tốt hơn nhận raw FQCN?
-8. Spring `getBean(requestName)` có thể mở ra vấn đề gì dù bean đã được container tạo?
-9. Trong JSON polymorphism, vì sao logical type name và explicit subtype allowlist phù hợp hơn class-name metadata tùy ý?
-10. Python `importlib.import_module` có thể thực thi code vào thời điểm nào?
-11. Vì sao một implementation hợp lệ của interface có thể vẫn trái quyền của user?
-12. Class được allowlist nhưng JAR/package bị thay đổi có còn đáng tin không?
-13. Một classloader tùy ý hoặc plugin directory do client lựa chọn có làm allowlist mất ý nghĩa không?
-14. FQCN lưu trong database từ lâu có thể đưa thẳng vào reflection ở job mới không?
-15. Nếu plugin đã bị disable, request/job sau đó cần xử lý thế nào?
-16. Unit test nào chứng minh alias ngoài danh sách **không khởi tạo** bất kỳ class nào?
-17. Một response `400` có đủ chứng minh không có side effects trước validation không?
-18. Nếu handler hợp lệ gọi shell hoặc SQL không an toàn bên trong, class-name allowlist đã phòng được injection đó chưa?
+1. Why is a class name not merely string data when entering reflection/class loaders?
+2. What is the difference between regex FQCN validation and an exact class name allowlist?
+3. Why is `startsWith("com.example.reports.")` insufficient to ensure a class is authorized?
+4. Why can `Class.forName(String)` have side effects before an interface cast?
+5. What does the `Class.forName(name, false, loader)` overload help with and what does it **not guarantee**?
+6. What does `asSubclass(ReportRenderer.class)` prove and what does it not prove?
+7. Why is mapping `"pdf" → PdfReportRenderer::new` generally better than accepting raw FQCNs?
+8. What issue can Spring `getBean(requestName)` introduce even though beans were created by the container?
+9. In JSON polymorphism, why are logical type names and explicit subtype allowlists preferable to arbitrary class-name metadata?
+10. At what moment can Python `importlib.import_module` execute code?
+11. Why can a valid implementation of an interface still violate user permissions?
+12. If a class is allowlisted yet its JAR/package is altered, is it still trustworthy?
+13. Does an arbitrary classloader or client-chosen plugin directory render an allowlist meaningless?
+14. Can an FQCN stored in the database long ago be passed directly into reflection in a new job?
+15. If a plugin has been disabled, how must subsequent requests/jobs handle it?
+16. Which unit test proves unlisted aliases **instantiate zero** classes?
+17. Is a `400` response sufficient proof that no side effects occurred before validation?
+18. If an allowlisted handler calls unsafe shell or SQL internally, has the class-name allowlist prevented that injection?
 
-## Kết luận
+## Conclusion
 
-**Class name allowlist** giữ quyền quyết định **implementation được nạp và khởi tạo** ở phía ứng dụng, thay vì trao cho dữ liệu không tin cậy khả năng lựa chọn lớp mã. Mô hình nên ưu tiên **alias nghiệp vụ → registry/factory có kiểu rõ ràng**, không đưa tên class/module từ client qua reflection, dynamic import hoặc polymorphic deserialization. Khi class loading động là bắt buộc, exact allowlist vẫn phải kết hợp kiểm tra type, quyền theo action/resource, classloader và artifact đáng tin, side effects trong constructor, least privilege và kiểm thử thực tế. Một class hợp lệ vẫn có thể xử lý input sai hoặc truy cập dữ liệu ngoài quyền; do đó protection phải bao phủ cả **nguồn mã, thời điểm thực thi và mọi bộ diễn giải tiếp theo**. Mục tiêu cuối là giữ dữ liệu ở vai trò dữ liệu, còn **quyền chọn mã và quyền thực hiện hành động** luôn thuộc về backend đã được kiểm soát.
+**Class name allowlists** keep the decision of **which implementation is loaded and instantiated** on the application side, rather than granting untrusted data the power to select code classes. Designs should favor **business aliases → strongly typed registries/factories**, avoiding passing client class/module names into reflection, dynamic imports, or polymorphic deserialization. When dynamic class loading is mandatory, exact allowlists must still be combined with type checks, action/resource permissions, trusted classloaders and artifacts, constructor side-effect awareness, least privilege, and real-world testing. An approved class can still mishandle input or read unauthorized data; therefore protection must span **code provenance, execution time, and all downstream interpreters**. The ultimate goal is keeping data in the role of data, while **code selection and action execution privileges** always belong to the controlled backend.

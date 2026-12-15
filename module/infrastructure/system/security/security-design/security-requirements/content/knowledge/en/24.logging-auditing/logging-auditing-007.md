@@ -1,113 +1,113 @@
 # Credential change
 
-## 1. Vì sao thay đổi credential cần bằng chứng riêng?
+## 1. Why do credential changes require dedicated evidence?
 
-**Credential change** trong bài học là các thay đổi ảnh hưởng tới phương tiện hoặc thông tin mà một chủ thể dùng để xác thực: thay mật khẩu, thêm/gỡ authenticator, thay MFA, cấp lại recovery code, xoay vòng API key hoặc client secret, thu hồi credential và những thao tác liên quan.
+**Credential change** in this lesson refers to changes affecting the means or information a subject uses to authenticate: changing passwords, adding/removing authenticators, modifying MFA, reissuing recovery codes, rotating API keys or client secrets, revoking credentials, and related operations.
 
-Trong chương Logging và audit, trọng tâm là **đặc tả bằng chứng cho các thay đổi này**, không phải hướng dẫn lưu mật khẩu hay triển khai từng giao thức xác thực. Một hệ thống cần giải thích được ai đã thay đổi điều gì, cho tài khoản nào, theo quyền và bằng chứng nào, kết quả thực tế ra sao.
+In the Logging and Auditing chapter, the focus is on **specifying evidence for these changes**, not guiding password storage or implementing specific authentication protocols. A system must explain who changed what, for which account, under what authority and proof, and what the actual outcome was.
 
-Credential change có thể giúp khôi phục an toàn hoặc có thể là bước chiếm tài khoản. Ví dụ, kẻ đã lấy được một phiên đăng nhập thay MFA, đổi kênh khôi phục rồi xuất dữ liệu. Nếu chỉ có log đăng nhập thành công, đội điều tra khó xác định lúc nào quyền kiểm soát tài khoản đã bị chuyển.
+Credential changes can support safe recovery or be a step in account takeover. For example, someone who hijacked an active session replaces MFA, changes the recovery channel, and exports data. If only login successes are logged, investigators struggle to pinpoint when account control transferred.
 
-[OWASP Logging Vocabulary Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html) có các sự kiện thay mật khẩu thành công và thất bại. Khi viết yêu cầu cho một hệ thống cụ thể, cần mở rộng theo những loại credential thực tế và quy trình quản lý chúng.
+The [OWASP Logging Vocabulary Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html) includes password change success and failure events. When authoring requirements for a concrete system, expand them to match actual credential types and management workflows.
 
-Mục tiêu của bài học là chuyển rủi ro này thành yêu cầu đo được về event catalog, danh tính, tính nhất quán, bảo mật log và bằng chứng kiểm thử. Tên sự kiện, version, ngưỡng và thời hạn dưới đây là ví dụ giả định.
+This lesson turns these risks into measurable requirements for event catalogs, identity, consistency, log security, and test evidence. Event names, versions, thresholds, and retention periods below are hypothetical examples.
 
-## 2. Xác định phạm vi thay đổi trước khi chọn sự kiện
+## 2. Defining change scope before selecting events
 
-### 2.1. Không chỉ có thay mật khẩu
+### 2.1. More than just password changes
 
-| Đối tượng | Thay đổi cần xem xét | Điều cần chứng minh |
+| Target | Changes to consider | What must be proven |
 |---|---|---|
-| Mật khẩu | Đổi tự phục vụ, reset qua recovery, reset bởi quản trị | Luồng nào, ai được phép và version nào đã hiệu lực |
-| MFA/OTP authenticator | Thêm, xác nhận binding, thay thiết bị, gỡ, vô hiệu | Yếu tố mới đã được xác minh chưa; yếu tố cũ còn hiệu lực không |
-| Passkey hoặc security key | Đăng ký, gỡ, thu hồi một credential đã đăng ký | Binding phía server, chủ thể và quyền quản lý tương ứng |
-| Recovery code | Tạo bộ mới, thay thế hoặc thu hồi bộ cũ | Generation nào hiệu lực, không lưu nội dung code vào audit |
-| API key/client secret | Tạo, rotation, kích hoạt, hết thời gian chồng lấn, thu hồi | Principal dịch vụ, phạm vi và vòng đời từng version |
-| Certificate hoặc khóa xác thực | Thay certificate, binding mới, thu hồi hoặc hết hạn | Danh tính máy, version và kết quả tại điểm xác minh |
-| Kênh khôi phục | Thay email/số điện thoại hoặc phương thức recovery | Đây có phải thay đổi đường kiểm soát tài khoản theo profile không? |
+| Password | Self-service change, recovery reset, admin reset | Which flow, who was authorized, and which version took effect |
+| MFA/OTP authenticator | Addition, binding verification, device replacement, removal, deactivation | Whether new factor was verified; whether old factor remains active |
+| Passkey or security key | Registration, removal, revocation of registered credential | Server-side binding, subject, and corresponding management authority |
+| Recovery codes | Generating new set, replacing or revoking old set | Which generation is active; never store code values in audits |
+| API key/client secret | Creation, rotation, activation, overlap window end, revocation | Service principal, scope, and per-version lifecycle |
+| Certificate or auth key | Certificate replacement, new binding, revocation, or expiration | Machine identity, version, and result at verification points |
+| Recovery channel | Changing email/phone number or recovery method | Does this alter the account-control path per profile? |
 
-Kênh liên hệ không luôn là credential. Tuy nhiên, nếu nó được dùng để khôi phục quyền truy cập hoặc nhận thông báo an toàn, thay đổi đó cần được đưa vào mô hình đe dọa và event catalog tương ứng.
+Contact channels are not always credentials. However, if used to recover access or receive security alerts, changes to them must enter the threat model and event catalog.
 
-Với passkey, log của server thường phản ánh việc đăng ký/gỡ credential mà server quản lý. Không tự tuyên bố quan sát được mọi bản đồng bộ hoặc bản sao trên thiết bị nếu cơ chế thực tế không cung cấp bằng chứng đó.
+For passkeys, server logs usually reflect registration/removal of credentials managed by the server. Do not claim visibility into every device-side sync or copy if the actual mechanism provides no such evidence.
 
-### 2.2. Phân biệt các luồng có mức tin cậy khác nhau
+### 2.2. Distinguishing flows with differing trust levels
 
-Thay tự phục vụ, recovery vì mất authenticator, hỗ trợ bởi nhân viên và rotation tự động là những luồng khác nhau. Không gắn tất cả thành một code `CREDENTIAL_UPDATED` rồi làm mất dấu nguồn thay đổi.
+Self-service changes, lost-authenticator recovery, staff-assisted changes, and automated rotations are distinct flows. Do not collapse all of them into a single `CREDENTIAL_UPDATED` code and lose provenance of the change.
 
-[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) mô tả quản lý vòng đời authenticator, bao gồm binding và notification. Những yêu cầu cụ thể của một profile áp dụng phải được ánh xạ vào thiết kế; việc viện dẫn tiêu chuẩn không thay thế khai báo nguồn bằng chứng và phạm vi triển khai.
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) describes authenticator lifecycle management, including binding and notifications. Concrete requirements of an applicable profile must map into design; citing a standard does not replace declaring evidence sources and deployment scope.
 
-Trong hệ thống dùng nhà cung cấp danh tính bên ngoài, ứng dụng có thể không quản lý mật khẩu gốc. Khi đó cần xác định sự kiện nào do ứng dụng biết trực tiếp, sự kiện nào phải nhận từ nguồn bên ngoài đã xác minh và những thay đổi nào hiện không quan sát được.
+In systems using external identity providers, the application might not manage primary passwords. Identify which events the application knows directly, which must be ingested from verified external sources, and which changes remain unobservable.
 
-## 3. Mô hình đe dọa và câu hỏi điều tra
+## 3. Threat model and investigative questions
 
-| Mã | Tình huống | Rủi ro cần kiểm soát bằng yêu cầu |
+| Code | Situation | Risk to control via requirements |
 |---|---|---|
-| R1 | Phiên bị chiếm được dùng để thay MFA hoặc recovery | Chuyển quyền kiểm soát tài khoản mà chủ thể không biết |
-| R2 | Nhân sự hỗ trợ hoặc workload thay credential ngoài nhiệm vụ | Lạm dụng đặc quyền, khó quy trách nhiệm |
-| R3 | Log thiếu hoặc ghi thành công trước commit | Lịch sử không phản ánh trạng thái credential thực tế |
-| R4 | Password, OTP, recovery code hoặc key lọt vào log | Kho audit trở thành nguồn lấy credential |
-| R5 | Credential mới hiệu lực nhưng phiên/key cũ chưa bị vô hiệu theo policy | Kẻ giữ quyền cũ vẫn tiếp tục truy cập |
-| R6 | Notification được gửi nhầm kênh hoặc được coi là đã nhận khi chưa biết | Chủ thể không phát hiện thay đổi trái phép |
-| R7 | Retry, cạnh tranh hoặc sự kiện ngoài bị replay | Ghi trùng, thay đổi ngoài dự định hoặc làm lịch sử sai |
-| R8 | Bulk tool, script, nhà cung cấp ngoài hoặc luồng khẩn cấp bỏ qua audit | Có đường thay đổi không được giám sát |
+| R1 | Hijacked session used to alter MFA or recovery | Account control transferred without subject's knowledge |
+| R2 | Support staff or workloads change credentials outside duty | Privilege abuse, difficult accountability |
+| R3 | Missing logs or logging success before commit | History diverges from actual credential state |
+| R4 | Passwords, OTPs, recovery codes, or keys leak into logs | Audit store becomes a credential theft source |
+| R5 | New credential activates without invalidating old sessions/keys per policy | Holders of old credentials retain access |
+| R6 | Notification sent to wrong channel or assumed read when unknown | Subject fails to detect unauthorized change |
+| R7 | Retries, race conditions, or external events replayed | Duplicate logging, unintended changes, or corrupted history |
+| R8 | Bulk tools, scripts, external providers, or emergency flows bypass audits | Unmonitored change paths exist |
 
-Một chuỗi bằng chứng hữu ích phải trả lời:
+A useful evidence chain must answer:
 
-1. Ai khởi tạo, ai thực thi, ai phê duyệt và tài khoản/principal nào bị thay đổi?
-2. Credential nào được thêm, thay, kích hoạt hoặc thu hồi, với tham chiếu không chứa secret?
-3. Yêu cầu thuộc luồng nào, policy nào và bằng chứng xác minh nào?
-4. Mốc nào mới là intent, mốc nào đã commit, mốc nào là hiệu lực thu hồi thực tế?
-5. Notification và các tác vụ phụ đã đi tới trạng thái nào?
-6. Có khoảng trống, nguồn không đáng tin hoặc kết quả chưa xác định nào không?
+1. Who initiated, who executed, who approved, and which account/principal was modified?
+2. Which credential was added, replaced, activated, or revoked, using secret-free references?
+3. Which flow, policy, and verification proofs applied?
+4. Which milestone was intent, which was commit, and which was actual revocation effectiveness?
+5. Which state did notifications and side tasks reach?
+6. Are there gaps, untrusted sources, or indeterminate outcomes?
 
-Audit chỉ ghi danh tính gắn với credential/context mà hệ thống đã xác minh. Nó không tự chứng minh một con người cụ thể đã chủ ý thực hiện nếu phiên hoặc credential đó đã bị chiếm.
+Audits record only the identity bound to the credential/context verified by the system. They do not automatically prove a specific human acted intentionally if that session or credential was compromised.
 
-## 4. Event catalog theo vòng đời thay đổi
+## 4. Event catalog along the change lifecycle
 
-### 4.1. Tách ý định, quyết định và hiệu lực
+### 4.1. Separating intent, decision, and effectiveness
 
-| Sự kiện minh họa | Điều kiện phát sinh |
+| Illustrative event | Emission condition |
 |---|---|
-| `CREDENTIAL_CHANGE_REQUESTED` | Hệ thống đã nhận yêu cầu thuộc luồng được nhận diện |
-| `CREDENTIAL_CHANGE_REJECTED` | Bị từ chối vì quyền, verification, policy hoặc điều kiện khác |
-| `AUTHENTICATOR_BINDING_VERIFIED` | Bằng chứng binding theo giao thức đã được kiểm tra |
-| `CREDENTIAL_CHANGE_COMMITTED` | Trạng thái có thẩm quyền đã xác nhận thay đổi |
-| `OLD_CREDENTIAL_REVOCATION_REQUESTED` | Đã bắt đầu yêu cầu thu hồi theo phạm vi cụ thể |
-| `CREDENTIAL_REVOCATION_CONFIRMED` | Có bằng chứng xác nhận thu hồi ở phạm vi được nêu |
-| `SESSION_INVALIDATION_STATUS_CHANGED` | Tiến trình xử lý phiên cũ có kết quả mới |
-| `CREDENTIAL_CHANGE_NOTIFICATION_STATUS` | Đã tạo, gửi, được provider chấp nhận hoặc có lỗi thông báo |
-| `CREDENTIAL_CHANGE_RECONCILIATION_REQUIRED` | Chưa xác định hoặc chưa hội tụ trạng thái cần thiết |
+| `CREDENTIAL_CHANGE_REQUESTED` | System received a request in a recognized flow |
+| `CREDENTIAL_CHANGE_REJECTED` | Rejected due to permissions, verification, policy, or other conditions |
+| `AUTHENTICATOR_BINDING_VERIFIED` | Protocol binding proof verified |
+| `CREDENTIAL_CHANGE_COMMITTED` | Authoritative state confirmed the change |
+| `OLD_CREDENTIAL_REVOCATION_REQUESTED` | Revocation initiated for a specific scope |
+| `CREDENTIAL_REVOCATION_CONFIRMED` | Confirmation evidence received within stated scope |
+| `SESSION_INVALIDATION_STATUS_CHANGED` | Old-session invalidation process reached a new outcome |
+| `CREDENTIAL_CHANGE_NOTIFICATION_STATUS` | Created, sent, accepted by provider, or notification error |
+| `CREDENTIAL_CHANGE_RECONCILIATION_REQUIRED` | Outcome unknown or required state failed to converge |
 
-Tên event chỉ là minh họa. Điểm quan trọng là catalog không dùng một `SUCCESS` duy nhất thay cho mọi mốc của một workflow nhiều hệ thống.
+Event names are illustrative. The key is that the catalog never substitutes one `SUCCESS` event for all milestones of a multi-system workflow.
 
-Một request được phép chưa chắc đã thay credential. Credential mới đã được lưu chưa chắc credential cũ đã bị chặn ở mọi verifier. Provider chấp nhận notification cũng chưa chứng minh chủ thể đã đọc.
+An authorized request does not mean the credential changed. Storing a new credential does not mean the old one is blocked at every verifier. Provider acceptance of a notification also does not prove the subject read it.
 
-### 4.2. Ghi cả đường bị từ chối và đường đặc quyền
+### 4.2. Recording both denied paths and privileged paths
 
-Các lần thay thất bại có thể giúp phát hiện thử OTP, recovery abuse hoặc quản trị ngoài phạm vi. Cần ghi reason code phù hợp nhưng không ghi code/secret người gọi đã thử.
+Failed attempts can reveal OTP brute-forcing, recovery abuse, or out-of-scope administration. Log suitable reason codes without recording the secret/code the caller submitted.
 
-Quy trình phải bao phủ UI, API, admin console, bulk API, script vận hành, provisioning và rotation tự động. Không coi service account hoặc quản trị viên là ngoại lệ không cần audit.
+Coverage must include UI, APIs, admin consoles, bulk APIs, operational scripts, provisioning, and automated rotation. Never treat service accounts or administrators as exceptions exempt from auditing.
 
-Severity cần theo ngữ cảnh. Một lỗi nhập lại mật khẩu không tự là sự cố nghiêm trọng, trong khi việc gỡ MFA bằng quyền hỗ trợ trên tài khoản đặc quyền có thể cần ưu tiên cao hơn.
+Severity must reflect context. A mistyped password confirmation is not inherently critical, whereas removing MFA via support privileges on a privileged account warrants higher priority.
 
-## 5. Schema: ai thay đổi gì, cho ai và dựa trên bằng chứng nào?
+## 5. Schema: who changed what, for whom, and on what evidence?
 
-### 5.1. Các nhóm field cần đặc tả
+### 5.1. Field groups to specify
 
-| Nhóm | Nội dung minh họa | Ràng buộc |
+| Group | Illustrative content | Constraints |
 |---|---|---|
-| Nhận diện | Event ID, type, schema version, operation/workflow ID | ID ổn định khi replay cùng event |
-| Thời gian | Occurred time, observed time, mốc hiệu lực liên quan | Nêu nguồn đồng hồ và mức tin cậy |
-| Nguồn | Service/workload, deployment, entry point, change flow | Không tin nguyên giá trị client tự khai |
-| Người tham gia | Initiator, executor, approver, target principal | Phân biệt vai trò, tenant và quyền thay mặt |
-| Credential | Class, credential reference, generation/version | Không phải giá trị credential hoặc verifier bí mật |
-| Xác minh | Loại verification, kết quả, thời điểm, evidence reference | Tham chiếu tới bằng chứng được bảo vệ, không kèm proof thô |
-| Kết quả | Outcome, reason code, từ version nào sang version nào | Lấy từ trạng thái thật, không từ version client dự kiến |
-| Policy | Policy version, scope thu hồi và notification profile | Phiên bản thực sự được áp dụng |
+| Identification | Event ID, type, schema version, operation/workflow ID | Stable ID when replaying the same event |
+| Time | Occurred time, observed time, relevant effective milestones | State clock source and confidence level |
+| Source | Service/workload, deployment, entry point, change flow | Never trust raw client-declared values |
+| Participants | Initiator, executor, approver, target principal | Separate roles, tenant, and delegation |
+| Credential | Class, credential reference, generation/version | Never credential values or secret verifiers |
+| Verification | Verification type, outcome, timestamp, evidence reference | Reference to protected proof without raw proof |
+| Outcome | Outcome, reason code, from-version to-version | Derived from actual state, not client-expected version |
+| Policy | Policy version, revocation scope, and notification profile | Version actually evaluated |
 
-Với request chưa xác minh được target, không ghi một account ID do client khai thành tài khoản đã được xác nhận. Có thể cần tham chiếu yêu cầu an toàn và trạng thái phân giải, theo policy giảm dữ liệu.
+For requests where the target cannot be verified, do not log a client-supplied account ID as a confirmed account. Safe request references and resolution status may be used per data-minimization policy.
 
-### 5.2. Ví dụ event thay mật khẩu đã commit
+### 5.2. Example committed password change event
 
 ```json
 {
@@ -137,65 +137,65 @@ Với request chưa xác minh được target, không ghi một account ID do cl
 }
 ```
 
-Các tham chiếu và thời gian trên là dữ liệu giả. `SUCCESS` chỉ khẳng định mốc thay đổi được event này định nghĩa; nó không tự nói mọi phiên cũ đã bị chấm dứt hoặc notification đã được nhận.
+All references and timestamps above are synthetic. `SUCCESS` asserts only the change milestone defined by this event; it does not imply all old sessions terminated or notifications were received.
 
-`previousVersion` và `currentVersion` là metadata vòng đời, không phải password hash. Nếu hệ thống dùng nhiều credential đồng thời, phải nêu version thuộc credential record, generation hay một phạm vi khác; không giả định mọi tài khoản chỉ có một credential duy nhất.
+`previousVersion` and `currentVersion` are lifecycle metadata, not password hashes. If accounts support multiple concurrent credentials, clarify whether versions belong to a credential record, generation, or another scope—do not assume every account holds only one credential.
 
-### 5.3. Before/after chỉ giữ phần cần thiết
+### 5.3. Before/after keeps only what is needed
 
-Để điều tra, có thể cần biết `ACTIVE -> REVOKED`, generation `4 -> 5` hoặc “thêm một authenticator loại X”. Không cần lưu giá trị trước/sau của secret.
+Investigations may need `ACTIVE -> REVOKED`, generation `4 -> 5`, or "added authenticator of type X." Storing before/after secret values is unnecessary.
 
-Đối với API key, vài ký tự cuối có thể hỗ trợ nhận diện trên giao diện nhưng không bảo đảm duy nhất. Audit nên dùng credential reference nội bộ phù hợp; không lấy phần hiển thị ngắn làm bằng chứng duy nhất để nối lịch sử.
+For API keys, the last few characters may aid UI identification but do not guarantee uniqueness. Audits should use suitable internal credential references rather than relying solely on short display snippets to link history.
 
-## 6. Dữ liệu không được xuất vào audit
+## 6. Data excluded from audits
 
-Mục tiêu logging không cho phép tạo một bản sao credential. Không ghi trực tiếp:
+Logging goals prohibit creating a secondary credential copy. Never directly log:
 
-- Mật khẩu cũ/mới, password hash hoặc verifier có thể hỗ trợ tấn công ngoại tuyến.
-- OTP, TOTP seed, QR enrollment chứa secret hoặc output xác thực có thể bị lạm dụng.
-- Recovery code, reset token, link có token hoặc challenge bí mật.
-- API key, client secret, private key, raw access/refresh token hoặc cookie phiên.
-- Header xác thực, toàn bộ request/response hoặc exception có thể chứa các giá trị trên.
+- Old/new passwords, password hashes, or verifiers that could assist offline attacks.
+- OTPs, TOTP seeds, enrollment QRs containing secrets, or abusable auth outputs.
+- Recovery codes, reset tokens, tokenized links, or secret challenges.
+- API keys, client secrets, private keys, raw access/refresh tokens, or session cookies.
+- Authorization headers, full requests/responses, or exceptions that may contain the values above.
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) phân tích dữ liệu cần loại bỏ hoặc bảo vệ trong log. Với credential change, allowlist phải áp ở cả app logger, reverse proxy, APM, queue lỗi, notification provider và công cụ hỗ trợ.
+The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) analyzes data to omit or protect in logs. For credential changes, allowlists must apply across app loggers, reverse proxies, APMs, dead-letter queues, notification providers, and support tools.
 
-Public key hoặc attestation metadata không tự là secret giống private key, nhưng vẫn cần đánh giá mục đích và khả năng liên kết danh tính. Không dump toàn bộ vật phẩm giao thức chỉ vì một phần của nó là thông tin công khai.
+Public keys or attestation metadata are not secrets like private keys, yet still require assessing purpose and identity linkability. Do not dump entire protocol artifacts simply because part of them is public information.
 
-Email, số điện thoại và evidence xác minh cũng cần giới hạn dữ liệu. Event có thể giữ channel reference hoặc loại kênh, còn thông tin liên hệ đầy đủ và hồ sơ xác minh ở vùng riêng có quyền và retention phù hợp.
+Emails, phone numbers, and verification evidence also require data minimization. Events may hold channel references or channel types, while full contact details and verification files reside in separate areas with appropriate access and retention.
 
-Structured logging cần encode đúng, type/length rõ ràng và template được kiểm soát. Không để comment, tên thiết bị hoặc reason do client nhập tạo event giả hoặc điều khiển nội dung audit.
+Structured logging needs proper encoding, clear types/lengths, and controlled templates. Do not allow client-entered comments, device names, or reasons to forge events or control audit content.
 
-## 7. Điều kiện xác minh và ranh giới tin cậy của bằng chứng
+## 7. Verification conditions and evidence trust boundaries
 
-### 7.1. Phiên hiện tại chưa chắc đủ cho thay đổi rủi ro cao
+### 7.1. Current session may not suffice for high-risk changes
 
-[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors) lưu ý thay MFA là đường có thể bị lợi dụng để chiếm tài khoản; việc chỉ dựa vào một phiên đang hoạt động có thể không đủ.
+The [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors) notes that changing MFA is a vector for account takeover; relying solely on an active session may be insufficient.
 
-Profile cần xác định xác thực lại, bằng chứng yếu tố hiện có hoặc recovery thay thế phù hợp. Audit ghi kết quả, loại bằng chứng và tham chiếu, không ghi secret. Không để backend tự ghi `reauthenticated=true` chỉ vì frontend gửi một flag.
+Profiles must specify re-authentication, existing factor proofs, or appropriate alternative recovery. Audits record results, proof types, and references—not secrets. Do not let the backend log `reauthenticated=true` simply because the frontend sent a flag.
 
-Không yêu cầu một yếu tố đã mất trong mọi trường hợp rồi vô tình làm recovery không thể thực hiện. Recovery là luồng riêng có mức xác minh, quyền hỗ trợ và bằng chứng được đặc tả, không phải một đường bỏ qua âm thầm.
+Do not universally require a lost factor in all cases and inadvertently make recovery impossible. Recovery is a dedicated flow with specified verification levels, support permissions, and evidence—not a silent bypass path.
 
-### 7.2. Nguồn danh tính và phạm vi
+### 7.2. Identity sources and scope
 
-Initiator, executor, tenant và target phải lấy từ context xác thực/phân quyền hoặc nguồn định danh có thẩm quyền. Workload chạy thay người dùng phải giữ được sự khác biệt giữa hai chủ thể.
+Initiator, executor, tenant, and target must come from authentication/authorization contexts or authoritative identity sources. Workloads acting for users must preserve the distinction between both subjects.
 
-Nhân viên hỗ trợ không được chỉ tự khai một target rồi thay credential ngoài scope. Audit cần liên kết với quyền, case/ticket hoặc phê duyệt cần thiết; việc có ticket không tự thay thế xác minh và phân quyền.
+Support staff must not simply declare a target and change credentials out of scope. Audits must link to required permissions, cases/tickets, or approvals; having a ticket does not replace verification and authorization.
 
-Địa chỉ IP hoặc device label là tín hiệu, không phải bằng chứng duy nhất về người thực hiện. Cần xác định nguồn đáng tin cho từng field và xử lý khi metadata không kiểm chứng được.
+IP addresses or device labels are signals, not definitive proof of who acted. Define trusted sources for each field and handle unverified metadata.
 
-### 7.3. Sự kiện từ hệ thống danh tính bên ngoài
+### 7.3. Events from external identity systems
 
-Nếu nhận webhook hoặc thông điệp credential change, cần xác minh nguồn, tenant, subject mapping, version/event ID và thời điểm. Không tin event chỉ vì payload có đúng tên nhà cung cấp.
+When receiving credential-change webhooks or messages, verify source, tenant, subject mapping, version/event ID, and timestamp. Do not trust events solely because the payload names a provider.
 
-Cần xử lý duplicate, replay, sai thứ tự và mất nguồn. Khi chưa có bằng chứng về một thay đổi ở bên ngoài, ứng dụng phải biểu diễn giới hạn quan sát thay vì tạo một audit record thành công giả.
+Handle duplicates, replays, out-of-order delivery, and source loss. When lacking evidence of an external change, the application must represent its observation limits rather than fabricating a success audit record.
 
-## 8. Tính nhất quán giữa credential và audit
+## 8. Consistency between credentials and audits
 
-### 8.1. Ghi cùng thay đổi có thẩm quyền
+### 8.1. Writing alongside authoritative changes
 
-Ghi “đổi mật khẩu thành công” trước commit có thể tạo lịch sử sai nếu commit thất bại. Ghi sau commit bằng một câu logger riêng có thể mất bằng chứng nếu process chết ngay giữa hai bước.
+Logging "password changed successfully" before commit creates false history if commit fails. Logging after commit via a separate logger call loses evidence if the process crashes right between the two steps.
 
-Khi trạng thái credential và outbox cùng nằm trong phạm vi transaction được hỗ trợ, một mẫu thiết kế là:
+When credential state and an outbox share a supported transaction scope, one design pattern is:
 
 ```text
 verify the change request using the approved authentication/recovery flow
@@ -212,189 +212,189 @@ publish the committed event with its stable Event ID
 track revocation and notification as separate workflow outcomes
 ```
 
-Đây là mã giả về tính nhất quán. Nó không quy định thuật toán lưu credential hoặc tuyên bố transaction bao phủ cả email, verifier ngoài và hệ thống khác.
+This pseudocode addresses consistency. It neither prescribes credential storage algorithms nor claims transactions span external emails, verifiers, and other systems.
 
-Audit event chỉ chứa metadata đã được duyệt. Không đặt password, seed hoặc secret mới vào outbox để tiện cho publisher. Nếu cần truyền credential tới đúng thành phần có thẩm quyền, đó là một luồng secret riêng với kiểm soát tương ứng, không phải audit payload.
+Audit events contain only approved metadata. Never put passwords, seeds, or new secrets into the outbox for publisher convenience. If credentials must be transmitted to an authorized component, that is a separate secret flow with commensurate controls, not an audit payload.
 
-### 8.2. Cạnh tranh, replay và kết quả chưa xác định
+### 8.2. Concurrency, replays, and indeterminate outcomes
 
-Hai tab hoặc hai nhân sự có thể đồng thời thay cùng một credential. Contract cần xác định version kỳ vọng, điều kiện chuyển và cách xử lý xung đột. Version trong event phải phản ánh thay đổi đã commit, không phải version client dự đoán.
+Two tabs or two staff members may attempt to change the same credential simultaneously. Contracts must specify expected versions, transition preconditions, and conflict handling. Event versions must reflect committed changes, not client-predicted versions.
 
-Retry một operation không được tạo nhiều thay đổi ngoài contract. Cùng một event được publish lại phải giữ Event ID; downstream phân biệt replay với một lần thay đổi mới.
+Retrying an operation must not create multiple out-of-contract changes. Republished identical events keep their Event ID; downstream consumers distinguish replays from new changes.
 
-Không log hash toàn bộ request chứa secret để làm dấu vết idempotency. Binding của thao tác và thông tin chống trùng lặp phải được thiết kế ở vùng dữ liệu phù hợp, không tạo vật phẩm giúp dò mật khẩu hoặc recovery code trong kho audit.
+Never log hashes of full secret-bearing requests as idempotency traces. Operation bindings and deduplication data must be designed in appropriate storage regions without creating artifacts that aid password or recovery-code guessing in the audit store.
 
-Nếu mất kết nối sau khi có thể đã commit, giữ trạng thái chưa xác định và đối soát theo operation reference với nguồn có thẩm quyền. Không ghi một event thất bại chắc chắn rồi bỏ qua khả năng credential đã đổi.
+If connection drops after commit may have occurred, preserve an indeterminate state and reconcile by operation reference against the authoritative source. Do not log a definitive failure event and ignore the possibility that the credential changed.
 
-### 8.3. Khi logging không khả dụng
+### 8.3. When logging is unavailable
 
-| Tình huống | Hành vi minh họa |
+| Situation | Illustrative behavior |
 |---|---|
-| Không tạo được record bền vững bắt buộc cho binding credential mới | Không xác nhận thay đổi thành công; xử lý theo bất biến transaction/profile |
-| Collector trung tâm lỗi nhưng record nguồn còn bền vững | Giữ outbox, retry và cảnh báo backlog trong giới hạn đã định |
-| Notification lỗi sau khi credential đã commit | Ghi trạng thái thông báo chưa hoàn tất; không tự khẳng định credential chưa đổi |
-| Thu hồi khẩn cấp khi credential nghi bị chiếm | Có đường bảo vệ được ủy quyền, bằng chứng dự phòng và đối soát theo profile |
+| Mandatory durable record cannot be created for new credential binding | Do not confirm change success; handle per transaction/profile invariants |
+| Central collector fails while source record remains durable | Hold in outbox, retry, and alert on backlog within defined bounds |
+| Notification fails after credential committed | Record incomplete notification status; do not pretend credential did not change |
+| Emergency revocation when credential suspected compromised | Authorized protective path with fallback evidence and reconciliation per profile |
 
-Không áp máy móc “audit lỗi thì không làm gì” cho mọi tình huống. Nó có thể khiến credential nghi bị chiếm tiếp tục có hiệu lực. Thiết kế cần có đường thu hồi khẩn cấp với thẩm quyền, journal hoặc bằng chứng bền vững thích hợp và quy trình khôi phục audit.
+Do not mechanically apply "if audit fails, do nothing" to every scenario. That could leave a suspected compromised credential active. Designs need emergency revocation paths with proper authority, journals or suitable durable evidence, and audit recovery procedures.
 
-Nếu không thực hiện được thu hồi, phải thể hiện tình trạng chưa hoàn tất và kích hoạt biện pháp giảm rủi ro đã đặc tả, thay vì ghi `REVOKED` để đóng case. Đường khẩn cấp cũng không được bỏ xác minh hoặc phân quyền tùy ý.
+If revocation cannot execute, represent the incomplete state and trigger specified risk-mitigation measures rather than logging `REVOKED` to close the case. Emergency paths must also not skip verification or authorization arbitrarily.
 
-## 9. Thay credential khác với chấm dứt quyền truy cập cũ
+## 9. Changing credentials differs from terminating old access
 
-### 9.1. Xác định phạm vi thu hồi theo từng luồng
+### 9.1. Defining revocation scope per flow
 
-Đổi mật khẩu không tự đồng nghĩa mọi access token, refresh token, phiên ứng dụng, phiên thiết bị hoặc API key đều hết hiệu lực. Policy phải quyết định rõ đối tượng nào bị ảnh hưởng.
+Changing a password does not automatically invalidate all access tokens, refresh tokens, application sessions, device sessions, or API keys. Policy must clearly decide which artifacts are affected.
 
-| Luồng minh họa | Vấn đề cần đặc tả và ghi nhận |
+| Illustrative flow | Aspects to specify and record |
 |---|---|
-| Đổi mật khẩu tự phục vụ | Có giữ phiên hiện tại không, xử lý các phiên khác ra sao? |
-| Recovery nghi bị chiếm tài khoản | Những phiên/credential nào phải bị vô hiệu để chặn người giữ quyền cũ? |
-| Thay MFA | Yếu tố cũ bị gỡ lúc nào, yếu tố mới đã được xác minh trước đó chưa? |
-| Rotation API key | Có thời gian chồng lấn không, version cũ hết hiệu lực khi nào? |
-| Thay certificate | Verifier nào cần cập nhật trust/revocation và cache nào liên quan? |
-| Tạo recovery code mới | Generation cũ có còn được sử dụng không và làm sao kiểm chứng? |
+| Self-service password change | Keep current session or not; how other sessions are handled |
+| Suspected-compromise recovery | Which sessions/credentials must be invalidated to block old holders |
+| MFA replacement | When old factor is removed; whether new factor was verified beforehand |
+| API key rotation | Is there an overlap window; when does the old version expire |
+| Certificate replacement | Which verifiers must update trust/revocation and which caches apply |
+| Generating new recovery codes | Is the old generation still usable and how is that verified |
 
-Thời gian chồng lấn của machine credential có thể phục vụ chuyển đổi không gián đoạn, nhưng cần giới hạn và bằng chứng kết thúc. Việc thấy version cũ trong khoảng còn được cho phép không tự chứng minh xâm phạm.
+Overlap periods for machine credentials support zero-downtime transitions, but need bounds and termination evidence. Observing the old version during an allowed window does not prove compromise.
 
-### 9.2. Không gộp yêu cầu thu hồi với hiệu lực thực tế
+### 9.2. Do not conflate revocation request with actual effectiveness
 
-Một chuỗi có thể là:
+A sequence may look like:
 
 ```mermaid
 sequenceDiagram
-    participant S as Dịch vụ danh tính
-    participant O as Outbox và audit
-    participant V as Verifier hoặc session service
-    participant N as Dịch vụ thông báo
-    S->>S: Commit thay đổi credential
-    S->>O: Record commit có metadata an toàn
-    S->>V: Yêu cầu vô hiệu phạm vi cũ
-    S->>N: Yêu cầu thông báo theo profile
-    V-->>O: Trạng thái và bằng chứng thu hồi
-    N-->>O: Trạng thái gửi thông báo
-    Note over O: Không coi mọi bước đều hoàn tất chỉ từ event commit
+    participant S as Identity service
+    participant O as Outbox and audit
+    participant V as Verifier or session service
+    participant N as Notification service
+    S->>S: Commit credential change
+    S->>O: Record commit with safe metadata
+    S->>V: Request invalidation of old scope
+    S->>N: Request notification per profile
+    V-->>O: Revocation status and evidence
+    N-->>O: Notification delivery status
+    Note over O: Do not treat all steps as complete solely from commit event
 ```
 
-Ví dụ yêu cầu kỹ thuật có thể quy định: sau khi quyết định thu hồi phiên bị ảnh hưởng được ghi bền vững tại T0, mọi request mới thuộc phạm vi đó bị từ chối từ T0 + 60 giây. Con số này là mục tiêu giả định và phải có cơ chế thực thi tương ứng.
+For example, an engineering requirement might state: once revocation of affected sessions is durably recorded at T0, all new requests in that scope are denied starting at T0 + 60 seconds. This figure is a hypothetical target requiring matching enforcement mechanisms.
 
-Nếu access token chỉ được kiểm chữ ký ngoại tuyến và còn hạn dài hơn, một dòng audit `REVOCATION_REQUESTED` không làm token tự mất hiệu lực trong 60 giây. Cần thiết kế kiểm trạng thái, phiên bản hoặc giới hạn thời gian phù hợp rồi đo trên đường truy cập thật.
+If access tokens are verified solely via offline signatures with longer lifetimes, an audit line `REVOCATION_REQUESTED` does not invalidate tokens in 60 seconds. Design appropriate state checks, versioning, or time bounds and measure on real access paths.
 
-Request đang chạy, kết nối dài và thao tác đã hoàn tất cần quy tắc riêng. Ngừng nhận request mới không tự hủy mọi tác động trước đó.
+In-flight requests, long-lived connections, and completed operations need dedicated rules. Stopping new requests does not automatically undo prior effects.
 
-### 9.3. Bằng chứng thu hồi phải có scope
+### 9.3. Revocation evidence must carry scope
 
-Event xác nhận nên ghi đối tượng/generation, profile, mốc và phạm vi đã được kiểm chứng. Nếu mới xác nhận một session service, không tuyên bố mọi resource server trong toàn hệ thống đã hội tụ.
+Confirmation events should record target/generation, profile, timestamp, and verified scope. If only one session service confirmed, do not claim all resource servers across the system converged.
 
-Có thể dùng đối soát, acknowledgment thích hợp và kiểm thử hành vi để đánh giá hội tụ. Sự im lặng của verifier không phải một xác nhận thành công.
+Reconciliation, appropriate acknowledgments, and behavioral tests can assess convergence. Silence from a verifier is not a success confirmation.
 
-## 10. Notification là một nhánh kiểm soát riêng
+## 10. Notification is a separate control branch
 
-### 10.1. Thông báo độc lập với giao dịch thay đổi
+### 10.1. Notifications independent of the change transaction
 
-Trong profile của [NIST SP 800-63B-4, mục Authenticator Binding và Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b.html), việc binding authenticator mới đi kèm notification qua cơ chế độc lập với giao dịch binding. Mục tiêu là giúp chủ thể phát hiện thay đổi có thể gian lận.
+In profiles of [NIST SP 800-63B-4, Authenticator Binding and Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b.html), binding a new authenticator is accompanied by notification via a mechanism independent of the binding transaction. The goal is helping subjects detect potentially fraudulent changes.
 
-Với hệ thống cụ thể, cần xác định event nào phải thông báo, kênh được phép, người nhận, thời gian và retry. Notification an toàn không phải một bước xác thực bổ sung tự động; gửi email báo thay đổi không chứng minh người thực hiện đã được quyền thay đổi.
+For a concrete system, specify which events trigger notifications, permitted channels, recipients, timing, and retries. Security notifications are not an automatic extra auth step; emailing about a change does not prove the actor was authorized.
 
-Nếu kênh khôi phục cũng vừa bị đổi, chỉ gửi tới kênh mới có thể làm chủ thể thật không nhận biết. Profile cần cách chọn những kênh tin cậy thích hợp, xử lý thay đổi địa chỉ và bảo vệ thông tin của người nhận.
+If the recovery channel was also just changed, sending only to the new channel can blind the real subject. Profiles need rules for choosing trusted channels, handling address changes, and protecting recipient information.
 
-### 10.2. Ghi đúng trạng thái giao nhận
+### 10.2. Recording accurate delivery states
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| `QUEUED` | Hệ thống đã lưu công việc thông báo |
-| `SUBMITTED` | Đã gửi yêu cầu tới provider |
-| `PROVIDER_ACCEPTED` | Provider chấp nhận theo contract của họ |
-| `DELIVERY_CONFIRMED` | Có bằng chứng giao nhận ở mức provider/kênh hỗ trợ |
-| `FAILED` hoặc `PENDING_RETRY` | Chưa hoàn tất và cần xử lý tiếp |
+| `QUEUED` | System persisted the notification job |
+| `SUBMITTED` | Request sent to provider |
+| `PROVIDER_ACCEPTED` | Provider accepted per its contract |
+| `DELIVERY_CONFIRMED` | Delivery evidence exists at provider/channel capability level |
+| `FAILED` or `PENDING_RETRY` | Incomplete and requires further handling |
 
-Không suy `PROVIDER_ACCEPTED` hoặc một tín hiệu “delivered” thành chủ thể đã đọc và đồng ý với thay đổi. Tên event và dashboard phải phản ánh đúng mức quan sát.
+Do not infer `PROVIDER_ACCEPTED` or a "delivered" signal means the subject read and approved the change. Event names and dashboards must reflect actual observation levels.
 
-Nội dung thông báo chỉ nên cung cấp thông tin cần nhận biết sự kiện và cách phản hồi qua kênh tin cậy. Không gửi password mới, OTP seed, API secret hoặc nguyên vật phẩm recovery trong thông báo audit.
+Notification content should provide only information needed to recognize the event and respond via trusted channels. Never include new passwords, OTP seeds, API secrets, or raw recovery artifacts in audit notifications.
 
-### 10.3. Đường phản hồi nghi ngờ phải được bảo vệ
+### 10.3. Suspicious-activity feedback paths must be protected
 
-Nếu chủ thể báo không thực hiện thay đổi, quy trình cần bảo vệ quyền nhận, ghi case và đánh giá credential/session liên quan. Không tạo một link “hoàn tác” không kiểm quyền có thể bị người khác dùng để chiếm hoặc khóa tài khoản.
+If a subject reports they did not make a change, the workflow must authenticate receipt, log a case, and evaluate related credentials/sessions. Do not create an unauthenticated "undo" link others can exploit to hijack or lock accounts.
 
-Lỗi notification phải có owner và khả năng theo dõi. Không rollback credential đã được thay hợp lệ chỉ vì email provider tạm lỗi, trừ khi toàn bộ workflow đã được đặc tả như vậy và có cơ chế an toàn tương ứng.
+Notification failures need owners and tracking. Do not roll back a validly changed credential merely because an email provider temporarily errored, unless the entire workflow was explicitly designed that way with corresponding safety mechanisms.
 
-## 11. Bảo vệ lịch sử credential change và vòng đời dữ liệu
+## 11. Protecting credential change history and data lifecycle
 
-### 11.1. Audit cũng là tài sản nhạy cảm
+### 11.1. Audits are also sensitive assets
 
-Lịch sử thay credential có thể tiết lộ cách tài khoản được bảo vệ, mốc recovery và hoạt động quản trị. Cần phân quyền đọc theo nhiệm vụ, tenant và case; không cho toàn bộ nhân sự hỗ trợ xem bằng chứng xác minh chi tiết.
+Credential change history can reveal how accounts are protected, recovery milestones, and administrative operations. Scope read permissions by duty, tenant, and case; do not let all support staff inspect detailed verification proofs.
 
-Producer có thể được phép ghi event của mình nhưng không tùy ý sửa hoặc xóa lịch sử đã lưu. Tách quyền quản trị kho, retention và thao tác export phù hợp. Các lần đọc/xuất dữ liệu nhạy cảm trong audit cũng cần được kiểm soát và ghi nhận.
+Producers may emit their own events without being allowed to arbitrarily modify or delete stored history. Separate store admin, retention, and export permissions appropriately. Sensitive reads/exports of audits also require controls and logging.
 
-Nếu có trang “hoạt động bảo mật” cho chủ thể, đó là một projection riêng. Không trả nguyên event nội bộ, actor của nhân sự khác hoặc evidence nhạy cảm; endpoint vẫn phải xác thực và kiểm scope.
+If providing a "security activity" page to the subject, make it a dedicated projection. Never return raw internal events, other staff actors, or sensitive proofs; endpoints must still authenticate and enforce scope.
 
-### 11.2. Độ bền, toàn vẹn và giới hạn của bằng chứng
+### 11.2. Durability, integrity, and evidence limits
 
-Cần quy định truyền/lưu được bảo vệ, chống sửa trái phép và phát hiện thiếu event. Hash hoặc chữ ký có thể hỗ trợ xác minh trong mô hình thích hợp, nhưng không tự chứng minh một event chưa bao giờ được tạo đã bị thiếu.
+Specify protected transport/storage, tamper resistance, and missing-event detection. Hashes or signatures can aid verification in suitable models, but do not automatically prove an uncreated event went missing.
 
-Record nguồn, publisher, collector và index truy vấn là các chặng khác nhau. Có thể cần Event ID, sequence trong phạm vi nguồn, đối soát và health check. “Không thấy lỗi gửi” chưa chứng minh mọi lần thay đổi đều có audit.
+Source records, publishers, collectors, and query indexes are distinct stages. Event IDs, source-scoped sequences, reconciliation, and health checks may be required. "Zero send errors" does not prove every change has an audit.
 
-Event đến trễ cần giữ thời điểm nguồn, thời điểm thu nhận và context workflow. Không sửa timestamp nguồn thành hiện tại để làm dashboard có vẻ không còn backlog.
+Late-arriving events preserve source time, ingestion time, and workflow context. Never overwrite source timestamps with current time to make dashboards look caught up.
 
-### 11.3. Retention theo loại dữ liệu
+### 11.3. Retention by data type
 
-Event metadata, hồ sơ xác minh, notification artifact và snapshot có thể có thời hạn khác nhau. Retention phải theo mục tiêu, rủi ro và nghĩa vụ áp dụng, không giữ secret hoặc giấy tờ vô hạn vì “để audit”.
+Event metadata, verification records, notification artifacts, and snapshots may have different retention periods. Retention must align with goals, risk, and applicable obligations—never keep secrets or documents indefinitely "for auditing."
 
-Khi xóa hoặc hết hạn, cần xử lý index, archive, buffer, export và các bản sao theo phạm vi công bố. Việc mất khóa hoặc không đọc được schema cũ cũng phải được xét trong khả năng sử dụng bằng chứng.
+Upon deletion or expiration, handle indexes, archives, buffers, exports, and copies within declared scope. Key loss or unreadable legacy schemas must also be factored into evidence usability.
 
-Những thay đổi retention, quyền và cấu hình pipeline có thể ảnh hưởng cuộc điều tra nên phải có owner, phiên bản và bằng chứng phù hợp.
+Retention, permission, and pipeline config changes affecting investigations require owners, versions, and appropriate evidence.
 
-## 12. Phát hiện và điều tra thay đổi đáng ngờ
+## 12. Detecting and investigating suspicious changes
 
-### 12.1. Nối sự kiện theo chuỗi hành vi
+### 12.1. Linking events into behavioral sequences
 
-Một rule minh họa có thể xem xét tổ hợp:
+An illustrative rule may inspect combinations:
 
 ```text
-recovery bất thường
-  -> gỡ yếu tố cũ
-  -> thêm yếu tố mới
-  -> tạo hoặc thay kênh khôi phục
-  -> xuất dữ liệu nhạy cảm
+anomalous recovery
+  -> remove old factor
+  -> add new factor
+  -> create or change recovery channel
+  -> export sensitive data
 ```
 
-Không phải mọi chuỗi như vậy đều là tấn công. Rule cần xét chủ thể, tenant, source, luồng được phê duyệt và risk signal phù hợp. Không tự khóa tài khoản chỉ dựa trên một nhãn địa lý hoặc một notification thất bại.
+Not every such sequence is an attack. Rules must evaluate subject, tenant, source, approved flows, and appropriate risk signals. Never auto-lock accounts solely from one geo label or failed notification.
 
-Use case khác gồm số lượng reset quản trị bất thường, credential mới dùng ngay ở scope khác thường hoặc key cũ tiếp tục bị trình sau mốc thu hồi bắt buộc. Cần phân biệt sử dụng trái policy với hoạt động vẫn nằm trong khoảng chồng lấn được phép.
+Other use cases include unusual administrative reset volumes, new credentials used immediately in unusual scopes, or old keys presented after mandatory revocation cutoffs. Distinguish policy violations from activities still within allowed overlap windows.
 
-### 12.2. Các chỉ báo vận hành quan trọng
+### 12.2. Key operational indicators
 
-- Số thay đổi đã commit so với event nguồn và event truy vấn được.
-- Số workflow chưa xác định kết quả hoặc chưa hội tụ thu hồi.
-- Độ trễ commit tới thu nhận, tới cảnh báo và tới trạng thái notification.
-- Số thao tác qua đường đặc quyền hoặc recovery thay thế.
-- Nguồn bên ngoài bị mất, Event ID trùng hoặc version đảo thứ tự.
+- Committed changes vs. source events and queryable events.
+- Workflows with indeterminate outcomes or unconverged revocations.
+- Latencies from commit to ingest, to alert, and to notification status.
+- Operations via privileged paths or alternative recovery.
+- Lost external sources, duplicate Event IDs, or out-of-order versions.
 
-Không dùng giá trị credential, email hoặc message lỗi làm metric label. Catalog hữu hạn và tham chiếu an toàn giúp tránh rò rỉ và cardinality không kiểm soát.
+Never use credential values, emails, or error messages as metric labels. Finite catalogs and safe references prevent leakage and unbounded cardinality.
 
-### 12.3. Chuyển bằng chứng thành hành động có quyền
+### 12.3. Turning evidence into authorized action
 
-Playbook cần owner, cách xác minh báo cáo, phạm vi thu hồi hoặc hạn chế và đường bảo toàn bằng chứng. Một cảnh báo không tự cấp quyền cho hệ thống phản ứng đặt lại credential của mọi tài khoản.
+Playbooks need owners, report verification steps, revocation or restriction scopes, and evidence preservation paths. An alert does not grant an automated response system authority to reset credentials across all accounts.
 
-Nếu nghi secret đã lọt vào log, chỉ che trên dashboard là chưa đủ. Cần đánh giá nơi dữ liệu đã tới, quyền đọc, bản sao và khả năng thu hồi/rotation theo sự cố thực tế.
+If secrets are suspected to have leaked into logs, dashboard masking is insufficient. Assess where data traveled, read permissions, copies, and revocation/rotation scope per actual incident.
 
-## 13. Bộ yêu cầu bảo mật mẫu có thể nghiệm thu
+## 13. Sample acceptable security requirements set
 
-| ID | Yêu cầu | Rủi ro và bằng chứng |
+| ID | Requirement | Risks and evidence |
 |---|---|---|
-| CCHANGE-01 | Event catalog bao phủ các loại credential và mọi đường thay đổi được hỗ trợ, gồm đặc quyền và automation | R1, R2, R8; inventory UI/API/script/IDP và scenario map |
-| CCHANGE-02 | Audit phân biệt initiator, executor, approver và target theo nguồn tin cậy và tenant | R2, R7; ca giả metadata, thay mặt và khác scope |
-| CCHANGE-03 | Verification/recovery được ghi bằng profile, kết quả và evidence reference; không dùng flag client làm chứng cứ | R1, R2; phiên bị chiếm, yếu tố mất và recovery thay thế |
-| CCHANGE-04 | Thay đổi đã commit có event nguồn bền vững nhất quán; intent/decision không được coi là commit | R3; transaction, crash và acknowledgment-loss test |
-| CCHANGE-05 | Audit và mọi luồng telemetry không chứa secret, password hash, proof thô hoặc dữ liệu vượt mục đích | R4; canary trên app, APM, proxy, queue và provider |
-| CCHANGE-06 | Phiên/key/credential cũ được xử lý theo scope và thời hạn profile; yêu cầu thu hồi khác xác nhận hiệu lực | R5; verifier/cache/phiên và key overlap test |
-| CCHANGE-07 | Notification độc lập theo profile, đúng kênh được duyệt; trạng thái provider không bị suy thành chủ thể đã đọc | R1, R6; đổi kênh, provider lỗi và kiểm mốc giao nhận |
-| CCHANGE-08 | Cạnh tranh, retry và replay không tạo thay đổi ngoài contract hoặc làm sai số lần thay đổi | R3, R7; expected version, operation ID, replay và dedup |
-| CCHANGE-09 | Luồng từ IDP ngoài có source verification, subject mapping và trạng thái khi thiếu bằng chứng | R7, R8; giả webhook, sai thứ tự, mất nguồn |
-| CCHANGE-10 | Mất audit hoặc tác vụ phụ có hành vi theo rủi ro, gồm đường thu hồi khẩn cấp và đối soát | R3, R5, R6; ngắt collector, outbox và notification sink |
-| CCHANGE-11 | Quyền đọc/sửa/xóa/export, retention và bảo vệ bằng chứng được đặc tả cho từng vùng dữ liệu | R2, R4; kiểm IAM, tenant, archive và trang hoạt động người dùng |
-| CCHANGE-12 | Có use case phát hiện/điều tra, owner và đo độ trễ/thiếu event theo phạm vi đã công bố | R1, R3, R8; diễn tập chuỗi hành vi và đối soát end-to-end |
+| CCHANGE-01 | Event catalog covers all credential types and supported change paths, including privileged and automated ones | R1, R2, R8; UI/API/script/IdP inventory and scenario map |
+| CCHANGE-02 | Audits distinguish initiator, executor, approver, and target per trusted sources and tenants | R2, R7; spoofed metadata, delegation, and cross-scope cases |
+| CCHANGE-03 | Verification/recovery recorded via profile, outcome, and evidence reference; client flags never accepted as proof | R1, R2; hijacked session, lost factor, and alternative recovery |
+| CCHANGE-04 | Committed changes have consistent durable source events; intent/decision never treated as commit | R3; transaction, crash, and acknowledgment-loss tests |
+| CCHANGE-05 | Audits and telemetry contain no secrets, password hashes, raw proofs, or out-of-purpose data | R4; canaries across apps, APM, proxies, queues, and providers |
+| CCHANGE-06 | Old sessions/keys/credentials handled per scope and profile deadlines; revocation request separated from effectiveness proof | R5; verifier/cache/session and key-overlap tests |
+| CCHANGE-07 | Independent notifications per profile to approved channels; provider status never inferred as subject read | R1, R6; channel change, provider errors, and delivery milestone checks |
+| CCHANGE-08 | Concurrency, retries, and replays cause no out-of-contract changes or skewed counts | R3, R7; expected versions, operation IDs, replay, and dedup |
+| CCHANGE-09 | External IdP flows enforce source verification, subject mapping, and missing-evidence states | R7, R8; spoofed webhooks, reordering, source loss |
+| CCHANGE-10 | Audit or side-task failures follow risk-based behavior, including emergency revocation and reconciliation | R3, R5, R6; disconnecting collector, outbox, and notification sink |
+| CCHANGE-11 | Read/modify/delete/export permissions, retention, and evidence protection specified per data region | R2, R4; IAM checks, tenant isolation, archives, and user activity pages |
+| CCHANGE-12 | Detection/investigation use cases have owners and measurable latency/missing-event tracking within declared scope | R1, R3, R8; behavioral sequence drills and end-to-end reconciliation |
 
-Ví dụ đặc tả chi tiết:
+Detailed specification example:
 
 ```yaml
 id: CCHANGE-04
@@ -417,56 +417,56 @@ evidence:
 owner: identity-platform
 ```
 
-Mẫu chỉ có ý nghĩa khi xác định nguồn trạng thái, phạm vi transaction và điểm đo. Một event có đủ field nhưng ghi sai lúc vẫn không đáp ứng yêu cầu.
+Templates carry meaning only when state sources, transaction boundaries, and measurement points are identified. An event with all fields present yet emitted at the wrong moment still fails the requirement.
 
-## 14. Ma trận kiểm thử theo thuộc tính
+## 14. Property-based test matrix
 
-Đây là tiêu chí thiết kế kiểm thử, chưa phải kết quả QA của một triển khai cụ thể. Dùng credential và dữ liệu giả trong môi trường có thẩm quyền.
+These are test design criteria, not QA results of a specific implementation. Use synthetic credentials and data in an authorized environment.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Thay credential tự phục vụ hợp lệ | Có các mốc và version đúng; không log secret |
-| Phiên còn hiệu lực nhưng không đủ verification cho thay MFA | Bị xử lý theo profile, không dựa riêng vào phiên |
-| Client tự gửi actor, target, tenant hoặc `reauthenticated=true` | Không biến metadata tự khai thành bằng chứng |
-| Người mất yếu tố dùng recovery đã phê duyệt | Đi qua luồng riêng, có evidence/profile và scope đúng |
-| Nhân viên hỗ trợ thay ngoài case hoặc tenant được cấp | Bị từ chối, có event phù hợp mà không lộ dữ liệu target trái quyền |
-| API key/client secret được xoay tự động | Actor workload, principal và version được ghi đúng |
-| Gỡ/passkey registration ở server | Event phản ánh phạm vi quan sát, không giả định biết mọi bản đồng bộ thiết bị |
-| Canary secret nằm trong input, response, exception hoặc APM | Không xuất vào audit/telemetry ngoài policy |
-| Commit thất bại hoặc process chết quanh commit | Không ghi thành công giả và không mất event bắt buộc cho thay đổi đã commit |
-| Mất xác nhận commit rồi client retry | Đối soát/idempotency đúng contract, không tạo thay đổi ngoài dự định |
-| Hai thao tác cùng expected version chạy đồng thời | Trạng thái và lịch sử đúng quy tắc cạnh tranh |
-| Publisher gửi lại cùng event | Không đếm thành lần thay đổi mới; giữ ID và timestamp nguồn |
-| Key cũ dùng trong/sau khoảng overlap được phép | Hành vi và detection phân biệt đúng hai khoảng |
-| Credential đã đổi nhưng session invalidation bị trễ | Không đóng workflow như mọi phiên đã vô hiệu; theo dõi phạm vi còn thiếu |
-| Verifier kiểm access token ngoại tuyến | Ngân sách thu hồi có cơ chế và phép đo tương ứng, không chỉ dựa audit |
-| Notification provider lỗi hoặc chỉ xác nhận accepted | Trạng thái đúng mức quan sát, không khẳng định chủ thể đã đọc |
-| Kênh recovery vừa đổi cùng credential | Chọn kênh thông báo theo profile; không chỉ tin địa chỉ mới tự khai |
-| Thu hồi khẩn cấp khi collector ngừng hoạt động | Đường bảo vệ và journal/đối soát hoạt động theo policy được cấp |
-| Webhook bị giả, replay, sai thứ tự hoặc mất nguồn | Không nhận thành lịch sử tin cậy tùy ý; có trạng thái/đối soát |
-| Reader khác tenant hoặc operator không được cấp xem evidence | Không truy cập raw audit, evidence hoặc export ngoài scope |
-| Dữ liệu hết retention hoặc được bảo toàn theo case | Xử lý các bản sao đúng profile, có bằng chứng |
-| Chuỗi recovery -> thay yếu tố -> export được mô phỏng | Nối được sự kiện, có rule/owner và xử lý theo quyền |
+| Valid self-service credential change | Accurate milestones and versions; zero secrets logged |
+| Valid session yet insufficient verification for MFA change | Handled per profile without relying solely on session |
+| Client sends actor, target, tenant, or `reauthenticated=true` | Self-declared metadata never turned into proof |
+| User with lost factor uses approved recovery | Traverses dedicated flow with right evidence/profile and scope |
+| Support staff alters outside granted case or tenant | Denied; suitable event logged without leaking unauthorized target data |
+| API key/client secret rotated automatically | Workload actor, principal, and version logged accurately |
+| Server-side passkey removal/registration | Event reflects observable scope without assuming knowledge of all device syncs |
+| Canary secret in input, response, exception, or APM | Absent from audits/telemetry outside policy |
+| Commit fails or process crashes around commit | No fake success and no lost mandatory events for committed changes |
+| Lost commit ack followed by client retry | Reconciliation/idempotency matches contract; no unintended extra changes |
+| Two operations with same expected version run concurrently | State and history obey concurrency rules |
+| Publisher resends the same event | Not counted as a new change; preserves original ID and timestamp |
+| Old key used during vs. after allowed overlap window | Behavior and detection distinguish both intervals |
+| Credential changed while session invalidation lags | Workflow not closed as all sessions dead; missing scope tracked |
+| Verifier validates access tokens offline | Revocation budget has matching mechanisms and metrics rather than relying solely on audits |
+| Notification provider fails or only returns accepted | State matches observation level without claiming subject read it |
+| Recovery channel changed alongside credential | Notification channel selected per profile; does not trust only new self-declared address |
+| Emergency revocation during collector outage | Protective path and journal/reconciliation operate per approved policy |
+| Webhook spoofed, replayed, out of order, or source lost | Never accepted arbitrarily into trusted history; status/reconciliation present |
+| Cross-tenant reader or unauthorized operator views evidence | Cannot access raw audits, evidence, or out-of-scope exports |
+| Data reaches retention end or has case hold | Copies processed per profile with evidence |
+| Simulated recovery -> factor change -> export sequence | Events linkable, with rules/owners and authorized handling |
 
-Bằng chứng cần gồm trạng thái credential ở nguồn, audit nguồn, bản thu nhận, hành vi verifier và trạng thái notification phù hợp. Một HTTP thành công hoặc một dòng `CREDENTIAL_CHANGED` không đủ chứng minh toàn workflow.
+Evidence must cover source credential state, source audit, ingested records, verifier behavior, and appropriate notification status. A single HTTP success or `CREDENTIAL_CHANGED` line does not prove the entire workflow.
 
-Kiểm cả luồng thất bại và luồng không có UI, đặc biệt script, bulk, provisioning và tác động từ IDP. Cần đối chiếu credential giả thực sự có/không còn dùng được với scope và mốc mà event công bố.
+Test failure flows and non-UI flows as well—especially scripts, bulk operations, provisioning, and IdP-originated changes. Verify synthetic credentials actually can/cannot still be used matching the scope and milestones declared by events.
 
-## 15. Quản trị event và những lỗi đặc tả thường gặp
+## 15. Event governance and common specification mistakes
 
-Catalog, schema, profile verification, revocation và notification cần owner cùng phiên bản. Khi thêm authenticator hoặc thay luồng recovery, phải đánh giá event, bằng chứng và các rule đang phụ thuộc vào chúng.
+Catalogs, schemas, verification profiles, revocations, and notifications require owners and versions. When adding authenticators or altering recovery flows, evaluate dependent events, evidence, and rules.
 
-Thay tên event hoặc bỏ field có thể làm mất khả năng nối lịch sử dù dữ liệu vẫn được gửi. Rollout/rollback cần giữ tương thích và không mở một đường thay credential không có audit chỉ vì đang chuyển phiên bản.
+Renaming events or dropping fields can break historical correlation even when data still sends. Rollouts/rollbacks must preserve compatibility and never open an unaudited credential-change path during version transitions.
 
-Những lỗi thường gặp:
+Common pitfalls:
 
-- **“Credential change chỉ là đổi mật khẩu.”** Bỏ sót MFA, passkey, recovery, machine credential và đường khôi phục.
-- **“Ghi before/after cho đầy đủ.”** Vô tình lưu secret hoặc verifier nhạy cảm vào audit.
-- **“Có phiên đăng nhập là đủ quyền thay yếu tố.”** Chưa đánh giá phiên bị chiếm và verification theo rủi ro.
-- **“Request được phép là thay đổi thành công.”** Nhầm decision với commit.
-- **“Credential đã đổi nên mọi phiên cũ đã chết.”** Chưa kiểm scope và hiệu lực tại verifier.
-- **“Provider nhận email nghĩa là chủ thể đã biết.”** Nhầm trạng thái vận chuyển với nhận biết của con người.
-- **“Audit lỗi thì không bao giờ được thu hồi.”** Có thể để credential nghi bị chiếm tiếp tục hoạt động nếu không có đường bảo vệ phù hợp.
-- **“Có event ở IDP nên ứng dụng biết mọi thay đổi.”** Chưa xác minh nguồn, mapping, độ đầy đủ và giới hạn quan sát.
+- **"Credential change only means password change."** Misses MFA, passkeys, recovery, machine credentials, and recovery channels.
+- **"Log before/after completely."** Accidentally stores secrets or sensitive verifiers in audits.
+- **"Having a login session is enough authority to change factors."** Fails to assess hijacked sessions and risk-based verification.
+- **"Authorized request equals successful change."** Confuses decision with commit.
+- **"Credential changed, so all old sessions are dead."** Fails to verify scope and enforcement at verifiers.
+- **"Provider accepted email means subject knows."** Confuses transport status with human awareness.
+- **"If audit fails, never revoke."** Can leave compromised credentials active without appropriate protective paths.
+- **"IdP has events, so app knows everything."** Ignores source verification, mapping, completeness, and observation limits.
 
-Yêu cầu audit credential change tốt nối được người thực hiện, bằng chứng được dùng, thay đổi đã commit và các hiệu ứng bảo vệ tiếp theo. Lịch sử cần đủ để điều tra nhưng không chứa vật liệu cho phép xác thực; mỗi khẳng định thành công hoặc thu hồi phải có phạm vi, mốc và bằng chứng tương ứng.
+Strong credential-change audit requirements connect the actor, used proof, committed change, and subsequent protective effects. History must suffice for investigation without containing authentication materials; every success or revocation claim needs matching scope, milestones, and evidence.

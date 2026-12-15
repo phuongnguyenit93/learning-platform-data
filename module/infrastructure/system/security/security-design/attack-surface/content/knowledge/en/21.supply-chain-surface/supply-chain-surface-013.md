@@ -1,48 +1,48 @@
 # Vulnerable component
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích thành phần phần mềm dễ tổn thương và phân biệt lỗ hổng trong dependency với thành phần độc hại hoặc bị giả mạo.
-- Kiểm kê dependency trực tiếp, gián tiếp, package hệ điều hành, runtime, plugin, thư viện native, base image và thành phần được vendored.
-- Theo dõi phiên bản, nguồn gốc, owner, vị trí triển khai và consumer của từng thành phần.
-- Đọc và diễn giải CVE, CVSS, EPSS, KEV cùng advisory của nhà cung cấp mà không chỉ dựa vào một điểm số.
-- Đánh giá khả năng khai thác dựa trên exposure, reachability, cấu hình, quyền của tiến trình và đường tấn công thực tế.
-- Sử dụng SCA, SBOM và VEX để phát hiện, phân tích và truyền đạt trạng thái lỗ hổng.
-- Ưu tiên upgrade, patch, backport, remove hoặc mitigation theo rủi ro và khả năng tương thích.
-- Kiểm soát dependency version, lockfile, package source và quy trình cập nhật.
-- Quản lý exception có thời hạn, bằng chứng và biện pháp giảm thiểu.
-- Giám sát, kiểm thử và ứng phó khi một component trong sản phẩm bị xác nhận có thể khai thác.
+- Explain vulnerable software components and distinguish vulnerabilities in dependencies from malicious or counterfeited components.
+- Inventory direct dependencies, indirect dependencies, OS packages, runtimes, plugins, native libraries, base images, and vendored components.
+- Track versions, origins, owners, deployment locations, and consumers of each component.
+- Read and interpret CVEs, CVSS, EPSS, KEV, and vendor advisories without relying solely on a single score.
+- Evaluate exploitability based on exposure, reachability, configuration, process privileges, and real attack paths.
+- Use SCA, SBOMs, and VEX to detect, analyze, and communicate vulnerability status.
+- Prioritize upgrades, patches, backports, removals, or mitigations based on risk and compatibility.
+- Control dependency versions, lockfiles, package sources, and update workflows.
+- Manage time-bound exceptions, evidence, and mitigating controls.
+- Monitor, test, and respond when a component in a product is confirmed exploitable.
 
-## 1. Vulnerable component là gì?
+## 1. What is a vulnerable component?
 
-**Vulnerable component** là một thành phần phần mềm có lỗi bảo mật đã được xác định hoặc có bằng chứng đáng tin cậy về khả năng bị khai thác. Thành phần có thể là thư viện, package, framework, runtime, plugin, module native, hệ điều hành, base image, agent, firmware hoặc sản phẩm bên thứ ba được tích hợp vào hệ thống.
+A **vulnerable component** is a software component with an identified security flaw or credible evidence of exploitability. Components can include libraries, packages, frameworks, runtimes, plugins, native modules, operating systems, base images, agents, firmware, or third-party products integrated into the system.
 
-Một ứng dụng hiện đại thường được ghép từ nhiều lớp thành phần. Mã nguồn do đội phát triển viết chỉ là một phần nhỏ; phần còn lại đến từ package manager, framework, compiler, runtime, container base image, plugin và dịch vụ vendor. Một lỗ hổng trong một dependency gián tiếp vẫn có thể ảnh hưởng ứng dụng dù nhóm phát triển không gọi trực tiếp API của dependency đó.
+Modern applications are typically assembled from multiple component layers. Source code written by the development team is only a small fraction; the remainder comes from package managers, frameworks, compilers, runtimes, container base images, plugins, and vendor services. A vulnerability in an indirect dependency can still impact the application even if the development team never directly invokes that dependency's API.
 
-Vulnerable component là một phần của **supply chain attack surface** vì nó có thể tạo đường khai thác vào ứng dụng, build pipeline hoặc runtime. Quản lý rủi ro cần biết thành phần nào đang tồn tại, ở đâu, được dùng như thế nào, có phiên bản nào và có đường nâng cấp hoặc giảm thiểu nào.
+Vulnerable components belong to the **supply chain attack surface** because they can create exploitation paths into applications, build pipelines, or runtimes. Risk management requires knowing which components exist, where they reside, how they are used, which versions are active, and what upgrade or mitigation paths exist.
 
-### 1.1. Vulnerable khác với malicious
+### 1.1. Vulnerable vs. malicious
 
-- **Vulnerable component:** thành phần có lỗi bảo mật, có thể do coding flaw, cấu hình mặc định yếu hoặc thiết kế không an toàn.
-- **Malicious component:** thành phần được tạo hoặc sửa với ý đồ gây hại, chẳng hạn đánh cắp dữ liệu hoặc cài backdoor.
-- **Compromised component:** thành phần hoặc nguồn phân phối bị chiếm quyền, có thể phát hành artifact không còn đáng tin.
-- **Unsupported component:** thành phần đã hết vòng đời hỗ trợ, không còn nhận bản vá bảo mật đáng tin cậy.
+- **Vulnerable component:** a component containing a security flaw, potentially caused by a coding bug, weak default config, or insecure design.
+- **Malicious component:** a component created or altered with harmful intent, such as stealing data or installing backdoors.
+- **Compromised component:** a component or distribution source that was hijacked and may publish untrustworthy artifacts.
+- **Unsupported component:** a component past its support lifecycle that no longer receives reliable security patches.
 
-Một component có thể thuộc nhiều nhóm cùng lúc. Ví dụ package hợp pháp có CVE có thể bị chiếm quyền phát hành phiên bản mới chứa mã độc. Quy trình vulnerability management và quy trình phát hiện compromise cần liên kết nhưng không đồng nhất.
+A single component can belong to multiple categories simultaneously. For example, a legitimate package with a CVE may have its release rights hijacked to publish a new version containing malware. Vulnerability management and compromise detection workflows must connect, yet remain distinct.
 
-### 1.2. Vì sao dependency gián tiếp quan trọng?
+### 1.2. Why do indirect dependencies matter?
 
-Ứng dụng có thể khai báo một package trực tiếp, nhưng package đó kéo theo hàng chục dependency khác. Lỗ hổng trong một dependency sâu vẫn có thể được kích hoạt qua API của package cha hoặc qua code path khác. Không thể chỉ rà soát danh sách dependency mà developer nhớ đã thêm.
+An application may declare one direct package, yet that package pulls in dozens of other dependencies. A vulnerability in a deep dependency can still be triggered through a parent package's API or another code path. Reviewing only the list of dependencies developers recall adding is insufficient.
 
-### 1.3. Lỗ hổng không đồng nghĩa với khả năng khai thác
+### 1.3. Vulnerability does not equal exploitability
 
-Một advisory có thể áp dụng cho phiên bản đang dùng nhưng điều kiện khai thác không xuất hiện trong deployment cụ thể. Ngược lại, một lỗ hổng có điểm severity trung bình vẫn có thể có tác động cao nếu component public-facing, chạy với quyền lớn hoặc xử lý dữ liệu nhạy cảm. Cần đánh giá cả mức độ lỗi và bối cảnh sử dụng.
+An advisory may apply to the version in use, yet exploitation conditions may be absent in a specific deployment. Conversely, a medium-severity flaw can carry high impact if the component is public-facing, runs with elevated privileges, or processes sensitive data. Evaluate both flaw severity and usage context.
 
-## 2. Component lifecycle và trust boundary
+## 2. Component lifecycles and trust boundaries
 
-Một component đi qua nhiều bước trước khi xuất hiện trong production:
+A component passes through several stages before appearing in production:
 
 ~~~text
 Developer / Architect
@@ -69,90 +69,90 @@ Monitoring + Vulnerability response
 Upgrade / Replace / Remove
 ~~~
 
-### 2.1. Trust boundary cần xác định
+### 2.1. Trust boundaries to identify
 
-- Developer và source repository.
-- Package manager, lockfile và dependency resolver.
-- Public/private package registry và upstream mirror.
-- Vendor advisory, release artifact và signing key.
-- Build runner, cache và artifact registry.
-- Container image, OS package và runtime.
-- Deployment pipeline và production environment.
-- Runtime process, plugin loader và dynamic module.
-- Scanner, SBOM repository và vulnerability database.
-- Security team, service owner và exception approver.
+- Developers and source repositories.
+- Package managers, lockfiles, and dependency resolvers.
+- Public/private package registries and upstream mirrors.
+- Vendor advisories, release artifacts, and signing keys.
+- Build runners, caches, and artifact registries.
+- Container images, OS packages, and runtimes.
+- Deployment pipelines and production environments.
+- Runtime processes, plugin loaders, and dynamic modules.
+- Scanners, SBOM repositories, and vulnerability databases.
+- Security teams, service owners, and exception approvers.
 
-### 2.2. Câu hỏi threat modeling
+### 2.2. Threat modeling questions
 
-- Component đến từ nguồn nào và ai kiểm soát nguồn đó?
-- Phiên bản nào được resolve thực tế trong build?
-- Component được đóng gói trong artifact hoặc image nào?
-- Component có được load hoặc gọi trong production không?
-- Input không tin cậy có thể tới code dễ tổn thương không?
-- Tiến trình chạy component có quyền gì?
-- Service có public exposure hoặc kết nối tới dữ liệu quan trọng không?
-- Có bản vá, phiên bản thay thế hoặc mitigation được vendor xác nhận không?
-- Nếu không thể vá ngay, đường khai thác có thể bị hạn chế ở lớp nào?
-- Ai sở hữu quyết định và thời hạn xử lý?
+- From which source does the component originate and who controls that source?
+- Which version is actually resolved during builds?
+- In which artifacts or images is the component packaged?
+- Is the component loaded or called in production?
+- Can untrusted inputs reach the vulnerable code?
+- What privileges does the process running the component hold?
+- Does the service have public exposure or connections to critical data?
+- Is there a vendor-verified patch, replacement version, or mitigation?
+- If unable to patch immediately, at which layer can the exploit path be restricted?
+- Who owns the decision and remediation timeline?
 
-### 2.3. Tài sản cần bảo vệ
+### 2.3. Assets to protect
 
-- Source code và dependency graph.
-- Build/release artifact và container image.
-- Runtime process, host và workload identity.
-- Dữ liệu, credential và service kết nối.
-- Package registry, mirror và signing infrastructure.
-- SBOM, scan finding, VEX và exception record.
-- Availability và integrity của production service.
+- Source code and dependency graphs.
+- Build/release artifacts and container images.
+- Runtime processes, hosts, and workload identities.
+- Connected data, credentials, and services.
+- Package registries, mirrors, and signing infrastructure.
+- SBOMs, scan findings, VEX, and exception records.
+- Availability and integrity of production services.
 
-## 3. Inventory component trong toàn bộ sản phẩm
+## 3. Component inventory across the entire product
 
-Vulnerability management chỉ hiệu quả khi inventory phản ánh thành phần thực sự được build và triển khai.
+Vulnerability management is effective only when the inventory reflects the components actually built and deployed.
 
-### 3.1. Các nhóm component
+### 3.1. Component groups
 
-| Nhóm | Ví dụ | Nơi thường xuất hiện |
+| Group | Examples | Where commonly found |
 |---|---|---|
-| Application library | HTTP client, parser, crypto library | Dependency manifest, package tree |
-| Framework | Web framework, ORM, UI framework | Application package |
-| Runtime | JVM, Node.js, Python, .NET runtime | Host, container hoặc platform |
-| OS package | OpenSSL, libc, curl, package hệ thống | Base image, VM, node |
-| Native library | C/C++ library, codec, image parser | Binary hoặc shared library |
-| Plugin/extension | IDE, CMS, database, browser plugin | Plugin directory hoặc service |
-| Build tool | Compiler, bundler, test runner | CI runner và build image |
-| Agent | Monitoring, endpoint, backup agent | Host và container |
-| Firmware | Device firmware, appliance component | Thiết bị và embedded platform |
-| Vendor software | Database, gateway, appliance | Managed service hoặc self-hosted |
+| Application library | HTTP clients, parsers, crypto libraries | Dependency manifests, package trees |
+| Framework | Web frameworks, ORMs, UI frameworks | Application packages |
+| Runtime | JVM, Node.js, Python, .NET runtime | Hosts, containers, or platforms |
+| OS package | OpenSSL, libc, curl, system packages | Base images, VMs, nodes |
+| Native library | C/C++ libraries, codecs, image parsers | Binaries or shared libraries |
+| Plugin/extension | IDE, CMS, database, browser plugins | Plugin directories or services |
+| Build tool | Compilers, bundlers, test runners | CI runners and build images |
+| Agent | Monitoring, endpoint, backup agents | Hosts and containers |
+| Firmware | Device firmware, appliance components | Devices and embedded platforms |
+| Vendor software | Databases, gateways, appliances | Managed services or self-hosted |
 
-### 3.2. Dependency trực tiếp và gián tiếp
+### 3.2. Direct and indirect dependencies
 
-Dependency trực tiếp được khai báo bởi dự án. Dependency gián tiếp được kéo vào bởi dependency khác. Một dependency có thể được dùng ở build time, test time hoặc runtime; phân loại này ảnh hưởng mức độ ưu tiên nhưng không tự động làm một nhóm an toàn.
+Direct dependencies are declared by the project. Indirect dependencies are pulled in by other dependencies. A dependency may be used at build time, test time, or runtime; this classification affects prioritization without automatically making any group safe.
 
-Ghi lại dependency path để xác định package nào đưa component vào graph. Nếu nhiều phiên bản của cùng package cùng tồn tại, cần xác định phiên bản nào được resolve và load.
+Record dependency paths to identify which package brings a component into the graph. If multiple versions of the same package coexist, determine which version is resolved and loaded.
 
-### 3.3. Thành phần không có trong manifest
+### 3.3. Components absent from manifests
 
-Một số component không xuất hiện trong lockfile ứng dụng:
+Several components do not appear in application lockfiles:
 
-- OS package trong base image.
-- Native library được binary link tĩnh.
-- Dependency được vendored hoặc copy trực tiếp vào repository.
-- Plugin được cài thủ công.
-- Runtime hoặc agent do platform cung cấp.
-- Component trong sidecar, init container hoặc build tool image.
-- Firmware và appliance software do vendor quản lý.
+- OS packages in base images.
+- Native libraries statically linked into binaries.
+- Vendored dependencies or code copied directly into repositories.
+- Manually installed plugins.
+- Platform-supplied runtimes or agents.
+- Components in sidecars, init containers, or build tool images.
+- Vendor-managed firmware and appliance software.
 
-Inventory cần kết hợp manifest, image scan, binary analysis, host inventory và thông tin vendor.
+Inventories must combine manifests, image scans, binary analysis, host inventories, and vendor data.
 
-### 3.4. Component owner và consumer
+### 3.4. Component owners and consumers
 
-Mỗi component quan trọng cần có owner chịu trách nhiệm theo dõi advisory, nâng cấp và exception. Ghi service, image, environment và consumer sử dụng component. Một package phổ biến có thể xuất hiện trong nhiều sản phẩm; remediation cần biết tất cả vị trí bị ảnh hưởng.
+Every critical component needs an owner accountable for tracking advisories, upgrades, and exceptions. Record services, images, environments, and consumers using the component. A popular package can appear across numerous products; remediation requires knowing every affected location.
 
-## 4. Dependency graph và đường ảnh hưởng
+## 4. Dependency graphs and impact paths
 
-Dependency graph cho thấy quan hệ giữa ứng dụng và component. Nó giúp xác định một finding nằm ở đâu trong chuỗi phụ thuộc.
+A dependency graph shows relationships between applications and components. It helps pinpoint where a finding sits in the dependency chain.
 
-### 4.1. Ví dụ dependency graph
+### 4.1. Example dependency graph
 
 ~~~text
 Web application
@@ -172,241 +172,241 @@ Web application
             +--> Image codec
 ~~~
 
-Nếu XML parser có lỗ hổng, các service dùng Framework A hoặc Reporting module có thể bị ảnh hưởng dù không khai báo XML parser trực tiếp.
+If the XML parser has a vulnerability, services using Framework A or the Reporting module may be affected even without declaring the XML parser directly.
 
-### 4.2. Dependency path
+### 4.2. Dependency paths
 
-Với mỗi finding, ghi:
+For each finding, record:
 
-- Component bị ảnh hưởng và phiên bản.
-- Dependency trực tiếp kéo component vào.
-- Service/repository và artifact chứa component.
-- Runtime hoặc build stage sử dụng component.
-- Consumer và data flow liên quan.
-- Phiên bản đã vá hoặc giải pháp thay thế.
+- Affected component and version.
+- Direct dependency pulling the component in.
+- Service/repository and artifact containing the component.
+- Runtime or build stage utilizing the component.
+- Affected consumers and data flows.
+- Patched version or alternative solution.
 
-### 4.3. Multiple version
+### 4.3. Multiple versions
 
-Một graph có thể chứa nhiều version của cùng package. Không được kết luận đã khắc phục chỉ vì một dependency manifest được nâng cấp. Kiểm tra lockfile, resolved tree, bundle, image và runtime artifact.
+A graph may contain multiple versions of the same package. Never conclude remediation is complete merely because one dependency manifest was upgraded. Inspect lockfiles, resolved trees, bundles, images, and runtime artifacts.
 
-### 4.4. Reachability khác presence
+### 4.4. Reachability vs. presence
 
-SBOM hoặc scanner phát hiện component có trong artifact. Reachability analysis đánh giá code dễ tổn thương có thể được gọi qua đường thực thi hay không. Presence là bằng chứng component tồn tại; reachability là bằng chứng bổ sung về khả năng đi tới code path. Không có kết quả reachability không chứng minh component an toàn, vì phân tích có thể thiếu call path, reflection, dynamic loading hoặc runtime behavior.
+SBOMs or scanners detect that a component is present in an artifact. Reachability analysis evaluates whether vulnerable code can be invoked along an execution path. Presence proves a component exists; reachability provides supplemental evidence about reaching the code path. Lacking a reachability result does not prove a component is safe, as analysis may miss call paths, reflection, dynamic loading, or runtime behavior.
 
-## 5. Vulnerability identifier và advisory
+## 5. Vulnerability identifiers and advisories
 
-Thông tin lỗ hổng thường đến từ nhiều nguồn và có thể thay đổi khi nghiên cứu mới xuất hiện.
+Vulnerability data typically originates from multiple sources and evolves as new research emerges.
 
 ### 5.1. CVE
 
-CVE là định danh dùng để tham chiếu một lỗ hổng đã được công bố. CVE giúp liên kết advisory, scanner và báo cáo, nhưng bản thân mã CVE không mô tả đầy đủ mức độ ảnh hưởng trong hệ thống cụ thể.
+A CVE is an identifier referencing a disclosed vulnerability. CVEs help link advisories, scanners, and reports, yet a CVE ID alone does not describe exact impact within a specific system.
 
 ### 5.2. CVSS
 
-CVSS cung cấp cách đánh giá severity dựa trên các đặc tính của lỗ hổng. Cần xem vector và phiên bản CVSS, không chỉ nhìn con số. CVSS không trực tiếp đo toàn bộ exposure, business impact hoặc khả năng khai thác trong deployment của tổ chức.
+CVSS provides a method to score severity based on vulnerability characteristics. Inspect the vector and CVSS version, not solely the numeric score. CVSS does not directly measure full exposure, business impact, or exploitability within the organization's deployment.
 
 ### 5.3. EPSS
 
-EPSS ước tính xác suất một CVE bị khai thác trong thực tế trong khoảng thời gian dự báo của mô hình. Đây là tín hiệu xác suất, không phải kết luận rằng hệ thống của tổ chức đã bị khai thác hoặc chắc chắn sẽ bị khai thác.
+EPSS estimates the probability that a CVE will be exploited in the wild within the model's forecast window. It is a probabilistic signal, not a conclusion that the organization's system has been or will certainly be exploited.
 
 ### 5.4. KEV
 
-Known Exploited Vulnerabilities catalog của CISA liệt kê các lỗ hổng có bằng chứng bị khai thác ngoài thực tế. Finding có trong KEV thường cần được ưu tiên khẩn trương, đặc biệt khi component nằm trên đường truy cập có thể khai thác.
+CISA's Known Exploited Vulnerabilities catalog lists flaws with evidence of real-world exploitation. Findings present in KEV generally require urgent prioritization, especially when the component sits on an exploitable access path.
 
-### 5.5. Vendor advisory
+### 5.5. Vendor advisories
 
-Advisory của vendor có thể xác định phiên bản bị ảnh hưởng, phiên bản đã vá, workaround, điều kiện cấu hình và giới hạn hỗ trợ. Với sản phẩm thương mại hoặc bản phân phối có backport, advisory của vendor thường cần được đối chiếu thay vì chỉ so sánh version upstream.
+Vendor advisories can clarify affected versions, patched versions, workarounds, configuration conditions, and support boundaries. For commercial products or distributions with backports, reconcile vendor advisories rather than comparing solely against upstream version numbers.
 
-### 5.6. Xác minh nguồn
+### 5.6. Source verification
 
-Dùng nhiều nguồn có thẩm quyền: vendor advisory, CVE record, package maintainer, distribution security tracker và nguồn threat intelligence đáng tin. Ghi thời điểm kiểm tra vì dữ liệu severity, affected version và exploit status có thể được cập nhật.
+Use multiple authoritative sources: vendor advisories, CVE records, package maintainers, distribution security trackers, and trusted threat intelligence. Record the check timestamp because severity, affected versions, and exploit statuses can update.
 
-## 6. Đánh giá mức độ rủi ro thực tế
+## 6. Evaluating real-world risk
 
-Không nên xử lý mọi finding theo thứ tự điểm CVSS giảm dần. Ưu tiên cần kết hợp severity, exploitability, exposure và impact.
+Do not process findings strictly in descending CVSS order. Prioritization must combine severity, exploitability, exposure, and impact.
 
-### 6.1. Các yếu tố đánh giá
+### 6.1. Evaluation factors
 
-- **Severity:** mức độ nghiêm trọng kỹ thuật và điều kiện khai thác.
-- **Exploit evidence:** đã có exploit công khai, exploit hoạt động hoặc KEV hay chưa.
-- **Exposure:** component có nằm trên endpoint public, network path hoặc boundary nhạy cảm không.
-- **Reachability:** input không tin cậy có thể tới code path bị lỗi không.
-- **Privilege:** process chạy với quyền thấp hay quyền quản trị.
-- **Data sensitivity:** component xử lý PII, credential, payment hoặc dữ liệu quan trọng không.
-- **Business criticality:** service có vai trò trọng yếu hoặc yêu cầu availability cao không.
-- **Mitigation:** có cấu hình hoặc control giảm khả năng khai thác đã được xác minh không.
-- **Fix availability:** có bản vá tương thích và được hỗ trợ không.
-- **Deployment footprint:** component xuất hiện trong bao nhiêu service, image và môi trường.
+- **Severity:** technical severity and exploitation prerequisites.
+- **Exploit evidence:** whether public exploits, active exploitation, or KEV entries exist.
+- **Exposure:** whether the component sits on public endpoints, network paths, or sensitive boundaries.
+- **Reachability:** whether untrusted input can reach the flawed code path.
+- **Privilege:** whether the process runs with low privileges or admin rights.
+- **Data sensitivity:** whether the component handles PII, credentials, payment, or critical data.
+- **Business criticality:** whether the service plays a vital role or demands high availability.
+- **Mitigation:** whether verified configurations or controls reduce exploitability.
+- **Fix availability:** whether a compatible, supported patch exists.
+- **Deployment footprint:** across how many services, images, and environments the component appears.
 
-### 6.2. Ví dụ so sánh ưu tiên
+### 6.2. Example priority comparisons
 
-| Finding | Bối cảnh | Hướng ưu tiên |
+| Finding | Context | Prioritization approach |
 |---|---|---|
-| CVE severity cao trong parser public-facing | Input từ Internet tới parser, exploit đã biết | Xử lý khẩn, hạn chế exposure và vá |
-| CVE severity cao trong test-only tool | Không có mặt trong production artifact | Xử lý theo build/CI risk và xác minh scope |
-| CVE severity trung bình trong auth gateway | Component reachable, quyền cao, xử lý token | Có thể ưu tiên cao theo impact |
-| CVE chưa có exploit evidence trong package không reachable | Exposure thấp và có mitigation | Lập kế hoạch theo policy, tiếp tục theo dõi |
+| High-severity CVE in public-facing parser | Internet input reaches parser, known exploit | Urgent remediation, restrict exposure, and patch |
+| High-severity CVE in test-only tool | Absent from production artifacts | Handle per build/CI risk and verify scope |
+| Medium-severity CVE in auth gateway | Reachable component, high privilege, handles tokens | May prioritize highly based on impact |
+| CVE without exploit evidence in unreachable package | Low exposure with mitigations | Schedule per policy, continue monitoring |
 
-Đây là ví dụ định hướng. Quyết định cuối cùng cần theo risk appetite, SLA và yêu cầu pháp lý của tổ chức.
+These are directional examples. Final decisions must follow organizational risk appetite, SLAs, and regulatory requirements.
 
-### 6.3. Không dùng reachability làm lý do bỏ qua
+### 6.3. Do not use reachability as an excuse to dismiss
 
-Static analysis có thể không nhận diện dynamic dispatch, reflection, plugin loading, native call hoặc đường thực thi hiếm. Nếu finding nghiêm trọng và evidence reachability chưa đầy đủ, giữ rủi ro mở và xác minh bổ sung thay vì tự động đóng.
+Static analysis can miss dynamic dispatch, reflection, plugin loading, native calls, or rare execution paths. If a finding is severe and reachability evidence is incomplete, keep the risk open and perform further verification instead of auto-closing.
 
 ## 7. Software Composition Analysis (SCA)
 
-SCA là nhóm kỹ thuật và công cụ phân tích thành phần phần mềm, dependency và lỗ hổng đã biết.
+SCA comprises techniques and tools that analyze software components, dependencies, and known vulnerabilities.
 
-### 7.1. Khả năng thường gặp
+### 7.1. Common capabilities
 
-- Đọc manifest và lockfile.
-- Xây dependency graph.
-- Nhận diện package và version.
-- Đối chiếu advisory/CVE database.
-- Phát hiện license và component policy issue.
-- Tạo hoặc tiêu thụ SBOM.
-- Theo dõi component qua nhiều repository/image.
-- Đánh giá dependency path và đôi khi hỗ trợ reachability.
+- Reading manifests and lockfiles.
+- Building dependency graphs.
+- Identifying packages and versions.
+- Matching against advisory/CVE databases.
+- Detecting license and component policy issues.
+- Generating or consuming SBOMs.
+- Tracking components across repositories/images.
+- Evaluating dependency paths and sometimes reachability.
 
-### 7.2. Điểm mạnh
+### 7.2. Strengths
 
-SCA có thể quét quy mô lớn, phát hiện dependency gián tiếp và hỗ trợ continuous monitoring. Nó tạo inventory lặp lại được thay cho việc kiểm tra thủ công.
+SCA scales across large codebases, detects indirect dependencies, and supports continuous monitoring. It builds repeatable inventories instead of manual audits.
 
-### 7.3. Giới hạn
+### 7.3. Limitations
 
-- Không phải mọi package đều được nhận diện chính xác.
-- Version có thể bị vendor backport nhưng scanner không hiểu.
-- Binary hoặc vendored component có thể thiếu metadata.
-- Finding có thể false positive hoặc thiếu affected range.
-- Reachability có thể chưa được hỗ trợ hoặc chưa đầy đủ.
-- Scanner không chứng minh hệ thống đã bị khai thác.
-- Kết quả phụ thuộc database và thời điểm scan.
+- Not every package is accurately identified.
+- Versions may carry vendor backports unknown to the scanner.
+- Binaries or vendored components may lack metadata.
+- Findings may include false positives or inaccurate affected ranges.
+- Reachability may be unsupported or incomplete.
+- Scanners do not prove a system was exploited.
+- Results depend on database freshness and scan timing.
 
-### 7.4. Tích hợp vào pipeline
+### 7.4. Pipeline integration
 
-Chạy SCA trên pull request, default branch, release artifact và container image. Với production, cần continuous monitoring vì một CVE mới có thể được công bố sau khi image đã phát hành.
+Run SCA on pull requests, default branches, release artifacts, and container images. For production, continuous monitoring is essential because new CVEs can be disclosed after an image has already shipped.
 
-## 8. SBOM và component visibility
+## 8. SBOMs and component visibility
 
-SBOM là inventory có cấu trúc về các component trong phần mềm hoặc artifact.
+An SBOM is a structured inventory of components inside software or an artifact.
 
-### 8.1. Thông tin cần có
+### 8.1. Required information
 
-- Component name và version.
+- Component name and version.
 - Supplier/publisher.
-- Package URL hoặc định danh tương đương.
-- Dependency relationship.
-- License khi phù hợp.
-- Hash/checksum hoặc artifact reference.
-- SBOM format và version.
-- Metadata về creator, timestamp và artifact scope.
+- Package URL or equivalent identifier.
+- Dependency relationships.
+- Licenses where applicable.
+- Hashes/checksums or artifact references.
+- SBOM format and version.
+- Creator, timestamp, and artifact scope metadata.
 
-### 8.2. CycloneDX và SPDX
+### 8.2. CycloneDX and SPDX
 
-CycloneDX và SPDX là các định dạng SBOM phổ biến. Chọn định dạng phù hợp với toolchain và consumer. Điều quan trọng là SBOM phải gắn với artifact cụ thể và được cập nhật khi artifact thay đổi.
+CycloneDX and SPDX are common SBOM formats. Choose the format matching your toolchain and consumers. Crucially, SBOMs must bind to exact artifacts and update whenever artifacts change.
 
-### 8.3. SBOM không phải chứng nhận an toàn
+### 8.3. An SBOM is not a safety certificate
 
-SBOM cho biết thành phần được nhận diện trong phạm vi scan. Nó không tự chứng minh component không có lỗ hổng, không bị tamper hoặc không được load tại runtime. Cần kết hợp advisory matching, provenance, signature, runtime inventory và policy.
+An SBOM shows components detected within scan scope. It does not prove components lack flaws, are untampered, or are absent from dynamic runtime loading. Combine advisory matching, provenance, signatures, runtime inventories, and policies.
 
 ### 8.4. SBOM lifecycle
 
-- Tạo SBOM trong build/release.
-- Gắn với image digest hoặc artifact hash.
-- Lưu ở nơi có version và access control.
-- Cập nhật khi rebuild hoặc thay dependency.
-- Dùng để tìm tất cả consumer khi có advisory mới.
-- Bảo vệ SBOM khỏi sửa đổi và giữ nguồn gốc.
+- Generate SBOMs during build/release.
+- Bind to image digests or artifact hashes.
+- Store in versioned, access-controlled locations.
+- Update upon rebuilds or dependency changes.
+- Query across all consumers when new advisories emerge.
+- Protect SBOMs from modification and preserve origin.
 
-## 9. VEX và trạng thái ảnh hưởng
+## 9. VEX and impact status
 
-Vulnerability Exploitability eXchange (VEX) là cách truyền đạt trạng thái một vulnerability đối với sản phẩm cụ thể, chẳng hạn bị ảnh hưởng, không bị ảnh hưởng hoặc đang điều tra theo định dạng/hệ sinh thái hỗ trợ.
+Vulnerability Exploitability eXchange (VEX) communicates the status of a vulnerability for a specific product, such as affected, not affected, or under investigation per supported formats/ecosystems.
 
-### 9.1. Vì sao cần VEX?
+### 9.1. Why is VEX needed?
 
-Một scanner có thể báo CVE trong dependency tree nhưng component không nằm trong artifact cuối hoặc code path liên quan không được dùng. VEX giúp nhà cung cấp hoặc đội sản phẩm ghi lại kết luận có căn cứ thay vì lặp đi lặp lại việc triage cùng finding.
+A scanner may report a CVE in the dependency tree, yet the component is absent from the final artifact or the relevant code path is unused. VEX lets vendors or product teams document evidence-backed conclusions rather than repeatedly triaging the same finding.
 
-### 9.2. Trạng thái cần phân biệt
+### 9.2. Statuses to distinguish
 
-Tùy chuẩn và tool, trạng thái có thể biểu thị:
+Depending on standards and tools, statuses can express:
 
-- Affected: sản phẩm bị ảnh hưởng.
-- Not affected: có bằng chứng sản phẩm không bị ảnh hưởng trong điều kiện xác định.
-- Fixed: đã có phiên bản hoặc artifact đã sửa.
-- Under investigation: chưa đủ thông tin để kết luận.
+- Affected: the product is impacted.
+- Not affected: evidence shows the product is unaffected under defined conditions.
+- Fixed: a patched version or artifact is available.
+- Under investigation: insufficient information to conclude.
 
-### 9.3. Bằng chứng cho kết luận không bị ảnh hưởng
+### 9.3. Evidence for "not affected" conclusions
 
-Có thể gồm component không có trong artifact, code path không được gọi theo kiến trúc đã xác minh, cấu hình dễ tổn thương bị vô hiệu hóa hoặc vendor xác nhận affected range khác. Ghi rõ phạm vi, phiên bản, điều kiện và thời điểm. Không dùng VEX để che giấu finding hoặc thay thế remediation khi evidence yếu.
+Evidence can include the component missing from the artifact, the code path unreachable under verified architecture, the vulnerable config disabled, or the vendor confirming a narrower affected range. Document scope, versions, conditions, and timestamps. Never use VEX to conceal findings or replace remediation when evidence is weak.
 
 ### 9.4. Revalidation
 
-Khi component version, build option, feature flag hoặc deployment thay đổi, kết luận VEX có thể không còn đúng. Tái đánh giá trạng thái khi artifact hoặc điều kiện khai thác thay đổi.
+When component versions, build options, feature flags, or deployments change, VEX conclusions may become stale. Re-evaluate statuses when artifacts or exploitation conditions change.
 
-## 10. Xác định component dễ tổn thương trong artifact
+## 10. Identifying vulnerable components in artifacts
 
-Manifest không phải lúc nào cũng phản ánh nội dung cuối cùng được triển khai.
+Manifests do not always reflect the final deployed contents.
 
-### 10.1. Scan theo nhiều lớp
+### 10.1. Multi-layer scanning
 
-- Source dependency manifest và lockfile.
-- Build dependency và plugin.
-- Final binary và bundled asset.
-- Container image và từng layer có liên quan.
-- OS package trong image/host.
-- Runtime và application server.
-- Sidecar, init container và agent.
-- Firmware/appliance inventory khi có hỗ trợ.
+- Source dependency manifests and lockfiles.
+- Build dependencies and plugins.
+- Final binaries and bundled assets.
+- Container images and relevant layers.
+- OS packages inside images/hosts.
+- Runtimes and application servers.
+- Sidecars, init containers, and agents.
+- Firmware/appliance inventories where supported.
 
 ### 10.2. Artifact identity
 
-Gắn finding với digest hoặc hash của artifact. Nếu cùng tag được dùng cho nhiều digest, không được gộp kết quả thành một trạng thái duy nhất. Ghi build ID, commit, registry và deployment consumer.
+Bind findings to artifact digests or hashes. If one tag was used for multiple digests, never collapse results into a single status. Record build ID, commit, registry, and deployment consumers.
 
 ### 10.3. Runtime inventory
 
-Đối chiếu artifact đã scan với image hoặc package thực tế đang chạy. Một image mới có thể đã được build nhưng workload vẫn chạy digest cũ. Ngược lại, node hoặc vendor platform có thể được cập nhật ngoài release pipeline của ứng dụng.
+Reconcile scanned artifacts against actually running images or packages. A new image may be built while workloads still run stale digests. Conversely, nodes or vendor platforms may update outside the application's release pipeline.
 
 ### 10.4. Dynamic loading
 
-Plugin, module, script và package được tải lúc runtime có thể không xuất hiện trong SBOM build ban đầu. Kiểm kê nguồn dynamic loading, quyền cài đặt plugin và runtime package path.
+Plugins, modules, scripts, and packages loaded at runtime may not appear in initial build SBOMs. Inventory dynamic loading sources, plugin install rights, and runtime package paths.
 
-## 11. Vulnerability trong container và OS package
+## 11. Vulnerabilities in containers and OS packages
 
-Container image thường chứa nhiều package hơn application dependency.
+Container images typically hold more packages than application dependencies.
 
-### 11.1. Base image
+### 11.1. Base images
 
-Một base image có thể chứa shell, libc, TLS library, package manager, CA store và tiện ích hệ thống. Lỗ hổng ở các thành phần này vẫn ảnh hưởng image cuối dù ứng dụng không khai báo chúng.
+A base image can contain shells, libc, TLS libraries, package managers, CA stores, and system utilities. Flaws in these components still affect the final image even if not declared by the application.
 
-### 11.2. Layer và package bị loại bỏ
+### 11.2. Layers and removed packages
 
-Package được cài trong layer trước rồi xóa ở layer sau có thể vẫn tồn tại trong image history/layer. Scanner có thể phát hiện component không còn ở filesystem cuối tùy cách phân tích. Cần phân biệt component hiện diện trong final filesystem với artifact layer và cache còn được lưu.
+Packages installed in an earlier layer and deleted in a later layer may persist in image history/layers. Scanners may detect components no longer in the final filesystem depending on analysis methods. Distinguish components present in the final filesystem from residual layer artifacts and caches.
 
-### 11.3. Distribution backport
+### 11.3. Distribution backports
 
-Một số Linux distribution backport bản vá vào package version có số upstream thấp hơn. So sánh version đơn giản có thể tạo false positive. Kiểm tra package release, vendor advisory và changelog của distribution.
+Some Linux distributions backport fixes into packages carrying lower upstream version numbers. Simple version comparisons can yield false positives. Check distribution package releases, vendor advisories, and changelogs.
 
-### 11.4. Rebuild và redeploy
+### 11.4. Rebuilding and redeploying
 
-Sau khi base image được vá, cần rebuild application image, scan lại, ký artifact mới và redeploy. Việc node host đã được vá không tự động sửa package nằm trong container image.
+Once a base image is patched, rebuild application images, rescan, sign new artifacts, and redeploy. Patching the host node does not automatically patch packages inside container images.
 
-## 12. Đánh giá exploitability và attack path
+## 12. Evaluating exploitability and attack paths
 
-Một vulnerable component trở thành rủi ro thực tế khi attacker có đường đưa input tới phần code dễ tổn thương và tác động đạt được có ý nghĩa.
+A vulnerable component becomes real risk when an attacker has a path to feed input to vulnerable code and achieve meaningful impact.
 
-### 12.1. Các bước phân tích
+### 12.1. Analysis steps
 
-1. Xác nhận component và affected version.
-2. Xác định vulnerability class và điều kiện khai thác.
-3. Xác định input source: HTTP, file upload, message, RPC, local user hoặc network.
-4. Xác định code path sử dụng component.
-5. Xác minh component có được load trong môi trường đang xét không.
-6. Xác định privilege và resource mà process có thể truy cập.
-7. Kiểm tra network exposure và segmentation.
-8. Xác định mitigation hiện có.
-9. Đánh giá tác động confidentiality, integrity và availability.
+1. Confirm component and affected version.
+2. Identify vulnerability class and exploitation prerequisites.
+3. Identify input sources: HTTP, file uploads, messages, RPC, local users, or network.
+4. Trace code paths utilizing the component.
+5. Verify whether the component is loaded in the target environment.
+6. Determine privileges and resources accessible to the process.
+7. Check network exposure and segmentation.
+8. Identify existing mitigations.
+9. Assess confidentiality, integrity, and availability impact.
 
-### 12.2. Ví dụ attack path
+### 12.2. Example attack path
 
 ~~~text
 Untrusted file upload
@@ -427,265 +427,265 @@ File write / process crash / code execution
 Application identity and accessible data
 ~~~
 
-Đây là mô hình phân tích, không phải hướng dẫn khai thác. Nó giúp xác định nơi cần kiểm tra input validation, sandbox, privilege và patch.
+This is an analytical model, not an exploitation guide. It pinpoints where to inspect input validation, sandboxing, privileges, and patches.
 
 ### 12.3. Reachability evidence
 
-Bằng chứng có thể gồm call graph, static analysis, dynamic trace, test coverage, configuration, feature usage và kiến trúc data flow. Không nên coi một lần chạy test không đi tới component là bằng chứng tuyệt đối rằng production không thể gọi component.
+Evidence can include call graphs, static analysis, dynamic traces, test coverage, configurations, feature usage, and data flow architecture. Do not treat a single test run failing to reach a component as absolute proof production cannot invoke it.
 
 ### 12.4. Blast radius
 
-Đánh giá component chạy trong process nào, có quyền file/network/secret gì, có chia sẻ host hoặc identity không và có thể ảnh hưởng bao nhiêu tenant. Một lỗi remote code execution trong worker cô lập có thể có blast radius khác với lỗi tương tự trong control plane.
+Evaluate which process runs the component, what file/network/secret permissions it holds, whether hosts or identities are shared, and how many tenants could be impacted. Remote code execution in an isolated worker has a different blast radius from a similar flaw in a control plane.
 
-## 13. Ưu tiên remediation
+## 13. Prioritizing remediation
 
-Tổ chức cần quy tắc ưu tiên nhất quán để finding nghiêm trọng không bị chìm trong số lượng cảnh báo lớn.
+Organizations need consistent prioritization rules so critical findings are not buried under high alert volumes.
 
-### 13.1. Nhóm ưu tiên
+### 13.1. Priority tiers
 
-| Ưu tiên | Tín hiệu điển hình | Hành động |
+| Priority | Typical signals | Action |
 |---|---|---|
-| Khẩn cấp | KEV/exploit đang hoạt động, component public-facing hoặc có quyền cao | Hạn chế exposure, vá hoặc thay thế ngay theo incident/change process |
-| Cao | Severity cao, reachable, xử lý input không tin cậy hoặc dữ liệu nhạy cảm | Lập remediation ngắn hạn, owner và deadline rõ |
-| Trung bình | Có lỗ hổng nhưng reachability/exposure hạn chế, có mitigation | Lên lịch cập nhật và xác minh mitigation |
-| Theo dõi | Chưa có affected condition rõ hoặc component không còn trong artifact | Thu thập evidence, cập nhật inventory và recheck |
+| Emergency | KEV/active exploitation, public-facing component, or high privilege | Restrict exposure, patch, or replace immediately per incident/change process |
+| High | High severity, reachable, processes untrusted input or sensitive data | Plan short-term remediation with clear owner and deadline |
+| Medium | Vulnerable yet limited reachability/exposure, mitigations present | Schedule update and verify mitigations |
+| Monitor | Affected conditions unclear or component absent from artifact | Gather evidence, update inventory, and recheck |
 
-Các mức trên là mô hình tham khảo. SLA thực tế cần theo policy tổ chức và yêu cầu pháp lý.
+These tiers are a reference framework, not fixed SLAs. Map them to organizational risk appetite and regulatory requirements.
 
-### 13.2. Không chỉ xếp theo CVSS
+### 13.2. Beyond CVSS alone
 
-Kết hợp CVSS với KEV, EPSS, exploit availability, exposure, reachability, privilege, data sensitivity và business criticality. Điểm số giúp so sánh nhưng không thay thế phân tích attack path.
+Combine CVSS with KEV, EPSS, exploit availability, exposure, reachability, privileges, data sensitivity, and business criticality. Scores facilitate comparison but do not replace attack path analysis.
 
-### 13.3. Risk owner
+### 13.3. Risk owners
 
-Mỗi finding cần owner có quyền điều phối service hoặc dependency. Security team có thể tư vấn và theo dõi nhưng không thể tự nâng cấp mọi ứng dụng thay cho service owner.
+Every finding needs an owner empowered to coordinate the service or dependency. Security teams advise and track, yet cannot upgrade every application in place of service owners.
 
-### 13.4. Remediation deadline
+### 13.4. Remediation deadlines
 
-Đặt deadline theo mức rủi ro và khả năng khai thác. Nếu không thể đáp ứng, yêu cầu exception trước khi quá hạn, có biện pháp giảm thiểu và ngày review tiếp theo.
+Set deadlines by risk and exploitability. If deadlines cannot be met, require an exception prior to expiration with mitigating controls and next review date.
 
-## 14. Patch, upgrade, backport hoặc remove
+## 14. Patch, upgrade, backport, or remove
 
-Cách sửa phụ thuộc component, hệ sinh thái và mức độ tương thích.
+Remediation methods depend on the component, ecosystem, and compatibility constraints.
 
-### 14.1. Upgrade lên phiên bản đã vá
+### 14.1. Upgrade to a patched version
 
-Ưu tiên phiên bản được vendor/maintainer xác nhận đã sửa. Kiểm tra release note, breaking change, minimum runtime và dependency compatibility. Không chỉ nâng package trực tiếp mà bỏ qua constraint của dependency cha.
+Prefer versions confirmed fixed by the vendor/maintainer. Review release notes, breaking changes, minimum runtime requirements, and dependency compatibility. Do not merely bump a direct package while ignoring parent dependency constraints.
 
-### 14.2. Backport patch
+### 14.2. Backported patches
 
-Nếu không thể nâng phiên bản lớn, vendor có thể backport security fix vào nhánh được hỗ trợ. Xác minh advisory và package release cụ thể. Không tự suy luận một version cũ đã an toàn chỉ vì vendor nói đã backport chung chung.
+If major upgrades are blocked, vendors may backport security fixes into supported branches. Verify exact advisories and package releases. Never assume an older version is safe merely from vague vendor statements about backporting.
 
-### 14.3. Replace hoặc remove
+### 14.3. Replace or remove
 
-Nếu component không còn được duy trì, không có bản vá hoặc không cần thiết, thay thế hoặc loại bỏ. Kiểm tra consumer và chức năng phụ thuộc trước khi xóa để tránh làm hỏng runtime.
+If a component is unmaintained, lacks patches, or is unnecessary, replace or remove it. Verify consumers and dependent features before deleting to avoid breaking runtime.
 
-### 14.4. Temporary mitigation
+### 14.4. Temporary mitigations
 
-Khi chưa thể vá, có thể giảm exposure bằng cách tắt feature, giới hạn endpoint, vô hiệu hóa parser/plugin, lọc input, cô lập process hoặc chặn network path. Mitigation phải được kiểm thử và có owner; không coi WAF hoặc input filter là thay thế hoàn chỉnh cho bản vá nếu lỗi nằm sâu trong parser/runtime.
+When immediate patching is impossible, reduce exposure by disabling features, restricting endpoints, disabling parsers/plugins, filtering inputs, isolating processes, or blocking network paths. Mitigations must be tested and owned; never treat WAFs or input filters as complete substitutes for patching deep parser/runtime flaws.
 
-### 14.5. Rebuild và redeploy
+### 14.5. Rebuild and redeploy
 
-Sửa manifest không đồng nghĩa production đã được sửa. Cần tạo artifact mới, scan lại, gắn SBOM/provenance, ký và deploy digest mới. Xác minh workload cũ đã được thay thế và không còn instance bị ảnh hưởng.
+Editing a manifest does not mean production is patched. Build new artifacts, rescan, attach SBOM/provenance, sign, and deploy the new digest. Verify old workloads are replaced and no affected instances remain.
 
-## 15. Quản lý version, lockfile và dependency update
+## 15. Version management, lockfiles, and dependency updates
 
-Dependency management cần cân bằng reproducibility, security update và compatibility.
+Dependency management must balance reproducibility, security updates, and compatibility.
 
-### 15.1. Lockfile
+### 15.1. Lockfiles
 
-Lockfile ghi phiên bản đã resolve và thường chứa dependency graph. Commit lockfile khi hệ sinh thái yêu cầu để build nhất quán. Sau khi nâng cấp, review diff để nhận biết dependency gián tiếp thay đổi.
+Lockfiles record resolved versions and usually dependency graphs. Commit lockfiles when required by the ecosystem for consistent builds. After upgrading, review diffs to spot changed indirect dependencies.
 
-### 15.2. Version range
+### 15.2. Version ranges
 
-Version range rộng có thể tự resolve phiên bản mới với behavior khác. Pin chính xác giúp reproducibility nhưng nếu không có quy trình update sẽ giữ lỗ hổng lâu hơn. Cần automated update và review định kỳ.
+Broad version ranges can automatically resolve new versions with altered behavior. Exact pinning helps reproducibility yet retains flaws longer without update workflows. Combine automated updates with periodic reviews.
 
-### 15.3. Automated dependency update
+### 15.3. Automated dependency updates
 
-Bot update có thể tạo pull request khi có release mới hoặc advisory. Cần kiểm tra source, changelog, lockfile diff, test và policy; không tự merge mọi update chỉ dựa vào version mới nhất.
+Update bots can open pull requests when new releases or advisories arrive. Verify sources, changelogs, lockfile diffs, tests, and policies; do not auto-merge all updates solely on latest version numbers.
 
-### 15.4. Dependency override/resolution
+### 15.4. Dependency overrides/resolutions
 
-Override hoặc force resolution có thể xử lý dependency gián tiếp nhưng có nguy cơ phá compatibility. Ghi rõ lý do, phạm vi package, test tương thích và ngày loại bỏ override khi dependency cha đã cập nhật.
+Overrides or forced resolutions can remediate indirect dependencies yet risk breaking compatibility. Document reasons, package scopes, compatibility tests, and removal dates once parent dependencies update.
 
-### 15.5. Không dùng version giả để che scanner
+### 15.5. Never falsify versions to silence scanners
 
-Không sửa metadata hoặc package version chỉ để scanner ngừng báo finding. Dùng vendor advisory, VEX hoặc evidence backport đúng cách; giữ nguyên thông tin provenance để điều tra.
+Never alter metadata or package versions merely to stop scanners from reporting findings. Use vendor advisories, VEX, or proper backport evidence; preserve accurate provenance for investigations.
 
-## 16. Vulnerability management trong CI/CD
+## 16. Vulnerability management in CI/CD
 
-Finding cần được phát hiện sớm và tiếp tục theo dõi sau release.
+Findings must be caught early and monitored continuously post-release.
 
-### 16.1. Điểm kiểm tra
+### 16.1. Checkpoints
 
-- Pull request: dependency diff và SCA.
-- Main branch: dependency graph và policy.
-- Build: SBOM, image scan và provenance.
-- Registry: scan lại artifact đã lưu.
-- Deployment: xác minh digest và policy.
-- Runtime: theo dõi component đang chạy và advisory mới.
-- Scheduled review: tìm finding mới trong artifact cũ.
+- Pull requests: dependency diffs and SCA.
+- Main branch: dependency graphs and policies.
+- Build: SBOMs, image scans, and provenance.
+- Registry: rescanning stored artifacts.
+- Deployment: verifying digests and policies.
+- Runtime: monitoring running components and new advisories.
+- Scheduled reviews: finding new flaws in older artifacts.
 
-### 16.2. Policy gate
+### 16.2. Policy gates
 
-Có thể chặn build/release khi:
+Builds/releases can be blocked when:
 
-- Component có KEV hoặc exploit đang hoạt động theo policy.
-- Vulnerability vượt ngưỡng và component reachable.
-- Dependency không rõ nguồn hoặc không có version identity.
-- Image thiếu SBOM/provenance cần thiết.
-- Component đã EOL nhưng không có exception.
-- Finding quá hạn remediation.
+- Components have KEV entries or active exploits per policy.
+- Vulnerabilities exceed thresholds and components are reachable.
+- Dependencies lack clear sources or version identities.
+- Images lack required SBOMs/provenance.
+- Components are EOL without exceptions.
+- Findings are overdue for remediation.
 
-Policy nên phân biệt severity, exposure, artifact type và môi trường. Một gate quá rộng có thể tạo nhiều false positive và khiến đội phát triển tìm cách bypass.
+Policies should distinguish severity, exposure, artifact type, and environment. Overly broad gates generate false positives and incentivize teams to seek workarounds.
 
-### 16.3. Exception workflow
+### 16.3. Exception workflows
 
-Exception cần:
+Exceptions require:
 
-- Finding/CVE và component/version cụ thể.
-- Service, artifact và environment bị ảnh hưởng.
-- Lý do chưa thể sửa.
-- Risk owner và approver.
-- Evidence về reachability/exposure.
+- Exact finding/CVE and component/version.
+- Affected services, artifacts, and environments.
+- Reason remediation cannot occur yet.
+- Risk owner and approver.
+- Reachability/exposure evidence.
 - Compensating controls.
-- Expiry và review date.
-- Kế hoạch remediation.
-- Trigger để đóng exception sớm khi có bản vá hoặc exploit mới.
+- Expiry and review date.
+- Remediation plan.
+- Triggers to close exceptions early if patches or new exploits emerge.
 
-### 16.4. Không để exception trở thành trạng thái vĩnh viễn
+### 16.4. Prevent permanent exceptions
 
-Tự động nhắc trước expiry, escalate khi quá hạn và đóng khi artifact đã được thay thế. Exception cho một digest không nên áp dụng tự động cho mọi version hoặc mọi service khác.
+Automate pre-expiry reminders, escalate overdue items, and close exceptions once artifacts are replaced. An exception for one digest must not automatically apply to every other version or service.
 
-## 17. Monitoring và continuous exposure management
+## 17. Monitoring and continuous exposure management
 
-Vulnerability database thay đổi sau release. Component không đổi nhưng risk có thể tăng khi exploit được công bố hoặc service trở nên public.
+Vulnerability databases evolve post-release. Unchanged components can grow riskier when exploits are published or services become public.
 
-### 17.1. Sự kiện cần theo dõi
+### 17.1. Events to monitor
 
-- CVE/advisory mới ảnh hưởng component trong inventory.
-- CVSS, EPSS hoặc KEV status thay đổi.
-- Vendor phát hành bản vá hoặc tuyên bố EOL.
-- Image/digest mới được deploy.
-- Component mới xuất hiện trong runtime.
-- Exception sắp hết hạn hoặc quá hạn.
-- Service thay đổi exposure, privilege hoặc data classification.
-- Package registry hoặc dependency source thay đổi.
+- New CVEs/advisories affecting inventoried components.
+- Changes in CVSS, EPSS, or KEV status.
+- Vendor patch releases or EOL announcements.
+- New images/digests deployed.
+- New components appearing at runtime.
+- Approaching or overdue exceptions.
+- Changes in service exposure, privileges, or data classification.
+- Changes in package registries or dependency sources.
 
 ### 17.2. Runtime visibility
 
-Đối chiếu SBOM với image digest đang chạy, host package inventory và workload metadata. Với platform managed, xác định phần nào do vendor chịu trách nhiệm và phần nào tổ chức phải cập nhật.
+Reconcile SBOMs against running image digests, host package inventories, and workload metadata. For managed platforms, clarify which layers are vendor-managed versus customer-updated.
 
 ### 17.3. Alert quality
 
-Gộp finding theo component/version/artifact và owner để tránh tạo hàng nghìn alert trùng. Nhưng không gộp đến mức che mất service public-facing hoặc tenant quan trọng. Alert cần liên kết tới remediation task và bằng chứng.
+Group findings by component/version/artifact and owner to avoid flooding teams with thousands of duplicate alerts. Yet never aggregate so aggressively that public-facing services or critical tenants are obscured. Alerts must link to remediation tasks and evidence.
 
 ### 17.4. Exposure drift
 
-Một finding đã được phân loại thấp có thể trở thành ưu tiên cao khi endpoint được public, feature được bật hoặc process được cấp quyền mới. Tái đánh giá khi exposure, runtime configuration hoặc data flow thay đổi.
+A finding previously ranked low can become high priority if an endpoint becomes public, a feature is enabled, or a process gains privileges. Re-evaluate when exposure, runtime configurations, or data flows change.
 
-## 18. Incident response khi component bị khai thác
+## 18. Incident response when a component is exploited
 
-Khi có bằng chứng component bị khai thác hoặc exploit đang hoạt động trong môi trường tương ứng, chuyển từ routine patching sang incident handling theo policy.
+When evidence indicates a component is exploited or actively targeted in the relevant environment, shift from routine patching to policy-driven incident handling.
 
-### 18.1. Xác định phạm vi
+### 18.1. Scoping
 
-- Component, affected version và vulnerability.
-- Repository, artifact digest, image và deployment.
-- Service, environment, region và tenant.
-- Runtime process, input path và exposure.
-- Thời gian component được triển khai.
-- Log, alert và dấu hiệu khai thác.
-- Secret, data store và downstream service mà process truy cập.
+- Component, affected version, and vulnerability.
+- Repositories, artifact digests, images, and deployments.
+- Services, environments, regions, and tenants.
+- Runtime processes, input paths, and exposure.
+- Deployment timestamps of the component.
+- Logs, alerts, and exploitation indicators.
+- Secrets, data stores, and downstream services accessible to the process.
 
-### 18.2. Các bước ứng phó
+### 18.2. Response steps
 
-1. Xác minh advisory và điều kiện ảnh hưởng.
-2. Xác định artifact và workload có component dễ tổn thương.
-3. Hạn chế endpoint, feature hoặc network path nếu cần.
-4. Bảo toàn log, image digest, SBOM, provenance và evidence.
-5. Kiểm tra dấu hiệu exploitation, persistence và data access.
-6. Thu hồi/rotate credential nếu process có thể đã bị kiểm soát.
-7. Patch, upgrade, backport hoặc thay thế component.
-8. Rebuild và ký artifact mới trong pipeline đáng tin.
-9. Deploy, xác minh instance cũ đã được loại bỏ.
-10. Kiểm tra lại downstream, secret, account và dữ liệu bị ảnh hưởng.
-11. Cập nhật inventory, finding và exception.
-12. Review nguyên nhân để cải thiện detection và patch process.
+1. Verify advisory and impact conditions.
+2. Identify artifacts and workloads containing the vulnerable component.
+3. Restrict endpoints, features, or network paths if needed.
+4. Preserve logs, image digests, SBOMs, provenance, and evidence.
+5. Inspect for signs of exploitation, persistence, and data access.
+6. Revoke/rotate credentials if processes may have been compromised.
+7. Patch, upgrade, backport, or replace the component.
+8. Rebuild and sign new artifacts in trusted pipelines.
+9. Deploy and verify old instances are eliminated.
+10. Re-verify downstream systems, secrets, accounts, and affected data.
+11. Update inventories, findings, and exceptions.
+12. Review root causes to improve detection and patching workflows.
 
-### 18.3. Không chỉ vá sau khai thác
+### 18.3. Do not only patch after exploitation
 
-Nếu có bằng chứng compromise, nâng cấp component không tự loại bỏ persistence, credential bị đánh cắp hoặc dữ liệu đã bị truy cập. Cần incident response đầy đủ, xác minh môi trường sạch và xử lý hậu quả.
+If compromise evidence exists, upgrading the component does not automatically remove persistence, stolen credentials, or accessed data. Full incident response, clean environment verification, and remediation of aftermath are required.
 
-## 19. Kiểm thử vulnerability management có phạm vi
+## 19. Scoped vulnerability management testing
 
-Kiểm thử cần xác định repository, artifact, environment, component và quyền được phép. Dùng fixture hoặc image thử nghiệm có component dễ tổn thương đã biết; không khai thác production hoặc tải payload độc hại ngoài phạm vi.
+Testing must define repositories, artifacts, environments, components, and authorized permissions. Use fixtures or test images with known vulnerable components; never exploit production or load out-of-scope malicious payloads.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Cases to verify | Expected outcome |
 |---|---|---|
-| Inventory | Dependency gián tiếp có advisory | Được phát hiện và liên kết dependency path |
-| Container | OS package có CVE trong base image | Image scan nhận diện đúng package/version |
-| Artifact | Tag trỏ tới digest khác | Finding gắn đúng digest |
-| Advisory | Affected range hoặc vendor backport | Được đối chiếu với nguồn vendor |
-| Prioritization | CVE có KEV và component public-facing | Được nâng ưu tiên theo policy |
-| Reachability | Component có code path nhận input không tin cậy | Evidence được ghi, không suy luận chỉ từ presence |
-| False positive | Component không có trong final artifact | Có bằng chứng để đóng/điều chỉnh finding |
-| SBOM | Image rebuild với dependency mới | SBOM mới gắn đúng digest |
-| VEX | Kết luận not affected | Có justification, scope và review date |
-| Upgrade | Patch version được phát hành | Dependency update và test được thực hiện |
-| Backport | Vendor package có security fix | Advisory/package release được xác minh |
-| Exception | Finding không thể sửa ngay | Owner, approval, mitigation và expiry tồn tại |
-| CI gate | Finding vượt policy | Build/release bị chặn hoặc exception được duyệt |
-| Runtime | Workload còn chạy digest cũ | Inventory phát hiện deployment chưa cập nhật |
-| Monitoring | CVE mới ảnh hưởng SBOM cũ | Alert tới đúng owner |
-| EOL | Dependency hết hỗ trợ | Có replacement plan hoặc exception |
-| Incident | Component bị xác nhận khai thác | Có scope, revoke, patch và verification |
+| Inventory | Indirect dependency with advisory | Detected and linked to dependency path |
+| Container | OS package with CVE in base image | Image scan detects exact package/version |
+| Artifact | Tag points to different digest | Finding binds to exact digest |
+| Advisory | Affected range or vendor backports | Reconciled against vendor sources |
+| Prioritization | CVE in KEV with public-facing component | Priority elevated per policy |
+| Reachability | Component has path taking untrusted input | Evidence recorded, not inferred solely from presence |
+| False positive | Component absent from final artifact | Evidence supports closing/adjusting finding |
+| SBOM | Image rebuilt with new dependencies | New SBOM binds to exact digest |
+| VEX | "Not affected" conclusion | Justification, scope, and review date present |
+| Upgrade | Patch version released | Dependency update and tests executed |
+| Backport | Vendor package holds security fix | Advisory/package release verified |
+| Exception | Finding cannot be fixed immediately | Owner, approval, mitigation, and expiry exist |
+| CI gate | Finding violates policy | Build/release blocked or exception approved |
+| Runtime | Workload still runs stale digest | Inventory spots un-updated deployment |
+| Monitoring | New CVE affects older SBOM | Alert routed to proper owner |
+| EOL | Unsupported dependency | Replacement plan or exception exists |
+| Incident | Component confirmed exploited | Scope, revocation, patching, and verification complete |
 
-### 19.1. Kiểm thử sau thay đổi
+### 19.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm hoặc xóa dependency.
-- Thay package manager, lockfile hoặc registry.
-- Thay base image, runtime hoặc OS distribution.
-- Thay compiler, plugin hoặc build tool.
-- Thay artifact digest hoặc deployment.
-- Có CVE/advisory mới hoặc affected range được cập nhật.
-- Component chuyển sang EOL.
-- Thay feature, endpoint exposure hoặc runtime privilege.
-- Thay SCA, SBOM, VEX hoặc policy gate.
-- Exception hết hạn hoặc mitigation bị thay đổi.
+- Dependencies are added or removed.
+- Package managers, lockfiles, or registries change.
+- Base images, runtimes, or OS distributions change.
+- Compilers, plugins, or build tools change.
+- Artifact digests or deployments change.
+- New CVEs/advisories or updated affected ranges appear.
+- Components reach EOL.
+- Features, endpoint exposures, or runtime privileges change.
+- SCA, SBOM, VEX, or policy gates change.
+- Exceptions expire or mitigations change.
 
-Mỗi finding cần gắn component, version, CVE/advisory, dependency path, artifact digest, service owner, risk rationale, remediation và kết quả xác minh lại.
+Every finding must link component, version, CVE/advisory, dependency path, artifact digest, service owner, risk rationale, remediation, and re-verification results.
 
-## 20. Ví dụ: lỗ hổng trong thư viện xử lý file
+## 20. Example: vulnerability in a file-processing library
 
-Một API cho phép khách hàng tải file báo cáo lên. Ứng dụng dùng một thư viện archive để đọc nội dung file và trích xuất dữ liệu. Scanner phát hiện thư viện có CVE liên quan tới xử lý header và kích thước dữ liệu.
+An API allows customers to upload report files. The application uses an archive library to read file contents and extract data. A scanner detects a CVE in the library related to header and data-size handling.
 
-### 20.1. Phân tích ảnh hưởng
+### 20.1. Impact analysis
 
-- Xác định package và version trong lockfile.
-- Kiểm tra package được kéo trực tiếp hay gián tiếp.
-- Xác minh version đó có nằm trong affected range của vendor.
-- Tìm image digest và service đang triển khai.
-- Xác định upload endpoint có public exposure.
-- Kiểm tra file upload có tới code path của thư viện không.
-- Xác định process chạy với quyền file/network nào.
-- Kiểm tra có giới hạn size, timeout và sandbox không.
-- Tìm bản vá hoặc version thay thế được hỗ trợ.
+- Identify package and version in the lockfile.
+- Check whether the package is pulled directly or indirectly.
+- Verify whether that version falls in the vendor's affected range.
+- Locate deployed image digests and services.
+- Confirm the upload endpoint has public exposure.
+- Verify whether uploaded files reach the library's code path.
+- Determine file/network permissions of the running process.
+- Check whether size limits, timeouts, and sandboxing exist.
+- Locate supported patches or replacement versions.
 
-### 20.2. Kế hoạch xử lý
+### 20.2. Remediation plan
 
-- Hạn chế hoặc tạm tắt đường upload nếu exploit đang hoạt động và chưa thể vá.
-- Nâng thư viện lên phiên bản đã vá, hoặc dùng vendor backport đã xác minh.
-- Cập nhật lockfile và kiểm tra dependency graph.
-- Chạy test cho file hợp lệ, file lớn và trường hợp biên trong môi trường kiểm soát.
-- Rebuild image và tạo SBOM mới.
-- Scan lại, ký digest và deploy.
-- Xác minh workload cũ không còn chạy.
-- Theo dõi lỗi xử lý file, request bất thường và dấu hiệu khai thác.
+- Restrict or temporarily disable upload paths if exploits are active and immediate patching is impossible.
+- Upgrade the library to the patched version, or apply a verified vendor backport.
+- Update lockfiles and inspect the dependency graph.
+- Run tests for valid files, large files, and edge cases in controlled environments.
+- Rebuild the image and generate a new SBOM.
+- Rescan, sign the digest, and deploy.
+- Verify stale workloads are no longer running.
+- Monitor file-processing errors, anomalous requests, and exploitation signals.
 
-### 20.3. Luồng quyết định
+### 20.3. Decision flow
 
 ~~~text
 Finding from SCA / Advisory
@@ -719,65 +719,64 @@ Rebuild + scan + SBOM + verify digest
 Deploy + confirm + monitor
 ~~~
 
-### 20.4. Kiểm soát theo lớp
+### 20.4. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
-| Inventory | Dependency graph, version và artifact digest |
-| Intelligence | Vendor advisory, CVE, CVSS, EPSS và KEV |
-| Exposure | Public endpoint, input path và process privilege |
-| Remediation | Upgrade, backport, replace hoặc mitigation |
-| Build | Lockfile, SCA, SBOM và provenance |
-| Release | Policy gate, signature và digest verification |
-| Runtime | Deployment inventory, monitoring và incident response |
+| Inventory | Dependency graph, versions, and artifact digests |
+| Intelligence | Vendor advisories, CVE, CVSS, EPSS, and KEV |
+| Exposure | Public endpoints, input paths, and process privileges |
+| Remediation | Upgrades, backports, replacements, or mitigations |
+| Build | Lockfiles, SCA, SBOMs, and provenance |
+| Release | Policy gates, signatures, and digest verification |
+| Runtime | Deployment inventory, monitoring, and incident response |
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-- **Chỉ kiểm tra dependency trực tiếp:** bỏ sót dependency gián tiếp và package trong base image.
-- **Chỉ quét source:** không phát hiện đầy đủ OS package, native library hoặc component trong artifact.
-- **Xem CVSS là risk score hoàn chỉnh:** bỏ qua exposure, reachability và business impact.
-- **Coi EPSS là bằng chứng exploit đã xảy ra:** đây là ước tính xác suất, không phải incident evidence.
-- **Bỏ qua KEV:** có thể đánh giá thấp lỗ hổng đã bị khai thác thực tế.
-- **Giả định component có trong SBOM là reachable:** presence và reachability là hai câu hỏi khác nhau.
-- **Đóng finding chỉ vì scanner không tái hiện:** có thể do coverage hoặc version detection hạn chế.
-- **So sánh version upstream với package distribution:** bỏ qua backport và tạo false positive.
-- **Sửa manifest nhưng không rebuild/redeploy:** production vẫn chạy artifact cũ.
-- **Nâng package trực tiếp mà không xem dependency graph:** có thể còn phiên bản dễ tổn thương khác.
-- **Dùng override không có owner:** che giấu incompatibility và làm khó update sau này.
-- **Tắt scanner vì quá nhiều cảnh báo:** làm mất visibility thay vì cải thiện triage.
-- **Exception không có expiry:** chấp nhận rủi ro trở thành vĩnh viễn.
-- **Chỉ vá mà không điều tra compromise:** bỏ sót credential hoặc persistence đã bị đánh cắp.
-- **Tin WAF thay thế patch:** mitigation ở biên có thể không bao phủ mọi đường khai thác.
-- **Không gắn finding với artifact digest:** khó xác định image nào đã được sửa và image nào còn tồn tại.
+- **Checking only direct dependencies:** missing indirect dependencies and base image packages.
+- **Scanning only source code:** failing to detect OS packages, native libraries, or artifact components.
+- **Treating CVSS as a complete risk score:** ignoring exposure, reachability, and business impact.
+- **Treating EPSS as proof an exploit occurred:** it is a probability estimate, not incident evidence.
+- **Ignoring KEV:** risking underestimating actively exploited flaws.
+- **Assuming SBOM presence equals reachability:** presence and reachability are separate questions.
+- **Closing findings simply because scanners fail to reproduce:** may stem from limited coverage or version detection.
+- **Comparing distribution packages directly to upstream versions:** missing backports and causing false positives.
+- **Updating manifests without rebuilding/redeploying:** production continues running stale artifacts.
+- **Upgrading direct packages without inspecting the dependency graph:** another vulnerable version may remain.
+- **Using unowned overrides:** concealing incompatibilities and complicating future updates.
+- **Disabling scanners due to alert volume:** sacrificing visibility instead of improving triage.
+- **Exceptions without expiries:** turning risk acceptance permanent.
+- **Patching without investigating compromise:** missing stolen credentials or persistence.
+- **Trusting WAFs to replace patches:** perimeter mitigations may not cover every exploit path.
+- **Not binding findings to artifact digests:** making it unclear which images are fixed and which remain.
 
-## 22. Checklist rà soát Vulnerable component
+## 22. Vulnerable component review checklist
 
-- [ ] Inventory bao gồm dependency trực tiếp, gián tiếp, vendored, native, OS, runtime, plugin và firmware.
-- [ ] Mỗi component có version, source, owner, consumer và artifact reference.
-- [ ] Dependency graph và resolved version được lưu từ build thực tế.
-- [ ] Container image và final artifact được scan, không chỉ source manifest.
-- [ ] SBOM được tạo và gắn với artifact digest.
-- [ ] Scanner/advisory database có nguồn và thời điểm cập nhật rõ.
-- [ ] CVE, CVSS vector, EPSS, KEV và vendor advisory được đối chiếu.
-- [ ] Affected range và backport được xác minh với vendor/distribution.
-- [ ] Finding được đánh giá theo exposure, reachability, privilege và data sensitivity.
-- [ ] Service owner và risk owner được xác định.
-- [ ] Remediation có deadline theo policy và exploit evidence.
-- [ ] Upgrade/patch/backport/replace/remove được kiểm thử tương thích.
-- [ ] Lockfile và dependency override được review.
-- [ ] Temporary mitigation có owner, test và expiry.
-- [ ] CI/CD có SCA và policy gate phù hợp.
-- [ ] Build/release tạo SBOM, provenance và artifact identity mới sau remediation.
-- [ ] Deployment xác minh digest đã vá và loại bỏ instance cũ.
-- [ ] VEX hoặc not-affected rationale có evidence, scope và revalidation.
-- [ ] Exception có approver, compensating control, expiry và remediation plan.
-- [ ] Runtime inventory theo dõi component đang chạy.
-- [ ] Có alert khi advisory mới ảnh hưởng artifact đã triển khai.
-- [ ] Incident response bao gồm scope, evidence, credential rotation và verification.
-- [ ] Finding được đóng bằng bằng chứng artifact/runtime đã sửa, không chỉ bằng PR đã merge.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Inventory covers direct, indirect, vendored, native, OS, runtime, plugin, and firmware components.
+- [ ] Every component has version, source, owner, consumers, and artifact references.
+- [ ] Dependency graphs and resolved versions stored from actual builds.
+- [ ] Container images and final artifacts scanned, not solely source manifests.
+- [ ] SBOMs generated and bound to artifact digests.
+- [ ] Scanners/advisory databases have clear sources and update timestamps.
+- [ ] CVEs, CVSS vectors, EPSS, KEV, and vendor advisories reconciled.
+- [ ] Affected ranges and backports verified against vendors/distributions.
+- [ ] Findings assessed by exposure, reachability, privileges, and data sensitivity.
+- [ ] Service owners and risk owners identified.
+- [ ] Remediation enforces deadlines per policy and exploit evidence.
+- [ ] Upgrades/patches/backports/replacements/removals tested for compatibility.
+- [ ] Lockfiles and dependency overrides reviewed.
+- [ ] Temporary mitigations have owners, tests, and expiries.
+- [ ] CI/CD enforces SCA and appropriate policy gates.
+- [ ] Builds/releases generate updated SBOMs, provenance, and artifact identities post-remediation.
+- [ ] Deployments verify patched digests and remove stale instances.
+- [ ] VEX or not-affected rationales have evidence, scope, and revalidation.
+- [ ] Exceptions have approvers, compensating controls, expiries, and remediation plans.
+- [ ] Runtime inventory tracks active running components.
+- [ ] Alerts fire when new advisories impact deployed artifacts.
+- [ ] Incident response covers scope, evidence, credential rotation, and verification.
+- [ ] Findings closed with evidence of fixed artifacts/runtime rather than solely merged PRs.
+- [ ] Testing conducted within approved scopes and after changes.
 
-## Kết luận
+## Conclusion
 
-Vulnerable component là rủi ro xuyên suốt software supply chain: từ dependency trong source, package trong build, thư viện trong container tới runtime và nền tảng vendor. Quản lý hiệu quả cần inventory chính xác, dependency graph, SBOM, advisory intelligence và đánh giá exposure/reachability trong bối cảnh thực tế. CVSS, EPSS và KEV là các tín hiệu bổ sung cho quyết định ưu tiên; không tín hiệu đơn lẻ nào thay thế phân tích attack path. Remediation cần tạo artifact mới, xác minh digest, redeploy và kiểm tra instance cũ đã được thay thế. Với finding chưa thể sửa ngay, exception phải có owner, mitigation và expiry. Khi inventory, patching, monitoring và incident response được nối thành vòng đời liên tục, tổ chức có thể giảm thời gian phơi nhiễm và giới hạn tác động từ component dễ tổn thương.
-
+Vulnerable components represent a cross-cutting risk throughout the software supply chain: from source dependencies, build packages, and container libraries to runtimes and vendor platforms. Effective management requires accurate inventories, dependency graphs, SBOMs, advisory intelligence, and evaluation of exposure/reachability in real context. CVSS, EPSS, and KEV are complementary signals for prioritization; no single metric replaces attack path analysis. Remediation must produce new artifacts, verify digests, redeploy, and confirm old instances are replaced. For findings that cannot be fixed immediately, exceptions require owners, mitigations, and expiries. When inventory, patching, monitoring, and incident response connect into a continuous lifecycle, organizations reduce exposure windows and limit the impact of vulnerable components.

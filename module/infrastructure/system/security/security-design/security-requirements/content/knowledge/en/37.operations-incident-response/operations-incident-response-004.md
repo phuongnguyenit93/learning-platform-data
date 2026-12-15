@@ -1,652 +1,652 @@
-# Containment — Yêu cầu khoanh vùng và hạn chế thiệt hại sự cố
+# Containment — Incident containment and damage limitation requirements
 
-## 1. Containment cần đạt điều gì?
+## 1. What must containment achieve?
 
-**Containment** là hoạt động hạn chế sự mở rộng của một sự cố, ngăn thiệt hại tiếp diễn và tạo điều kiện để đội ứng phó xử lý phần còn lại trong phạm vi kiểm soát được.
+**Containment** is the activity of limiting the expansion of an incident, stopping ongoing damage, and creating conditions for the response team to handle the remainder within a controllable scope.
 
-Ví dụ, một thông tin xác thực của dịch vụ xuất dữ liệu bị lộ. Chỉ đổi mật khẩu trên một màn hình chưa chắc đã ngăn được hành vi gây hại: token đã cấp, tác vụ đang chờ, worker hoặc liên kết tải đã tạo có thể vẫn tiếp tục cho phép lấy dữ liệu.
+For example, a credential of a data export service is exposed. Changing the password on one screen alone may not stop harmful behavior: issued tokens, queued tasks, workers, or pre-generated download links may still continue allowing data retrieval.
 
-Trong [NIST SP 800-61 Rev. 3, phần RS.MI-01](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf), containment gắn với việc ngăn sự cố mở rộng và hạn chế thiệt hại bổ sung. NIST CSF 2.0 cũng phân biệt kết quả khoanh vùng tại RS.MI-01 với loại bỏ sự cố tại RS.MI-02.
+In [NIST SP 800-61 Rev. 3, section RS.MI-01](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf), containment is tied to preventing incident expansion and limiting additional damage. NIST CSF 2.0 also distinguishes containment outcomes under RS.MI-01 from incident eradication under RS.MI-02.
 
-Đối với thiết kế yêu cầu bảo mật, bài toán không dừng ở câu “đội vận hành phải cô lập khi có sự cố”. Hệ thống cần có khả năng:
+For security requirements design, the problem does not stop at saying "the operations team must isolate during an incident." The system needs the capability to:
 
-- Xác định và tác động đúng tài khoản, tenant, workload hoặc luồng dữ liệu.
-- Thực hiện hành động bởi người hoặc cơ chế đủ thẩm quyền.
-- Có giới hạn thời gian và bằng chứng về hiệu lực.
-- Giữ các đường quan sát, dữ liệu và chức năng thiết yếu theo quyết định ứng phó.
-- Duy trì hạn chế trong thời gian cần thiết.
-- Mở lại theo điều kiện đã được xác nhận.
+- Identify and act on the right account, tenant, workload, or data flow.
+- Execute actions by an adequately authorized person or mechanism.
+- Have time limits and evidence of effectiveness.
+- Preserve observation paths, data, and essential functions per response decisions.
+- Sustain restrictions for the required duration.
+- Reopen under confirmed conditions.
 
-Chuỗi lập luận của bài học là:
+The reasoning chain of this lesson is:
 
-**Kịch bản sự cố → thiệt hại cần ngăn → phạm vi khoanh vùng → khả năng kỹ thuật → điều kiện vận hành → bằng chứng kiểm chứng.**
+**Incident scenario → harm to prevent → containment scope → technical capability → operational conditions → verification evidence.**
 
-Sau bài học, người học cần có thể đặc tả và đánh giá yêu cầu containment liên quan đến xác thực, phân quyền, dữ liệu, logging và phục hồi trong vòng đời phát triển.
+After this lesson, learners should be able to specify and evaluate containment requirements related to authentication, authorization, data, logging, and recovery in the development lifecycle.
 
-## 2. Phân biệt containment, eradication và recovery
+## 2. Distinguishing containment, eradication, and recovery
 
-| Hoạt động | Câu hỏi chính | Ví dụ |
+| Activity | Core question | Example |
 | --- | --- | --- |
-| Phân tích sự cố | Điều gì đang xảy ra và phạm vi đã biết là gì? | Xác định danh tính dịch vụ bị dùng để xuất dữ liệu |
-| Containment | Làm thế nào ngăn thiệt hại lan rộng hoặc tiếp diễn? | Chặn xuất và bàn giao tệp trong phạm vi bị ảnh hưởng |
-| Eradication | Cần loại bỏ nguyên nhân, điểm vào hoặc khả năng duy trì nào? | Xử lý lỗ hổng, quyền trái phép hoặc cơ chế tồn tại đã phát hiện |
-| Recovery | Khi nào và bằng cách nào đưa hoạt động trở lại trạng thái được chấp nhận? | Khôi phục dịch vụ với danh tính và cấu hình đã xác minh |
-| Cải tiến sau sự cố | Điều gì cần thay đổi để giảm tái diễn? | Bổ sung yêu cầu kiểm soát tác vụ đang chạy và kiểm thử hồi quy |
+| Incident analysis | What is happening and what is the known scope? | Identify the service identity used to export data |
+| Containment | How to stop damage from spreading or continuing? | Block exports and file delivery within the affected scope |
+| Eradication | What root cause, entry point, or persistence must be removed? | Address the vulnerability, unauthorized permissions, or persistence mechanisms discovered |
+| Recovery | When and how to return operations to an acceptable state? | Restore the service with verified identities and configurations |
+| Post-incident improvement | What needs to change to reduce recurrence? | Add requirements to control running tasks and regression tests |
 
-Các hoạt động có thể giao nhau và phải được điều chỉnh theo thông tin mới. Không cần đợi biết toàn bộ nguyên nhân mới thực hiện biện pháp khẩn cấp đã được cho phép để ngăn thiệt hại đang diễn ra.
+Activities can overlap and must be adjusted as new information arrives. There is no need to wait until the full root cause is known before executing pre-authorized emergency measures to stop ongoing harm.
 
-Ngược lại, một hành động containment thành công không chứng minh hệ thống đã sạch hoặc đã sẵn sàng mở lại. Tài khoản khác, quyền được tạo thêm hoặc thành phần bị thay đổi có thể chưa được phát hiện.
+Conversely, a successful containment action does not prove the system is clean or ready to reopen. Other accounts, additionally granted permissions, or modified components may remain undetected.
 
-[NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) đặt ứng phó sự cố trong quản lý rủi ro theo CSF 2.0. Trong bài này, các tên hoạt động giúp phân biệt mục tiêu và bằng chứng, không mô tả một quy trình cứng mà mọi sự cố phải đi qua đúng một lần.
+[NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) places incident response within risk management per CSF 2.0. In this lesson, activity names help distinguish objectives and evidence, rather than prescribing a rigid pipeline every incident must traverse exactly once.
 
-### Ngắn hạn và duy trì trong chuyển tiếp
+### Short-term and sustained during transition
 
-Containment có thể là một hành động khẩn cấp hoặc một chế độ hạn chế kéo dài trong khi xử lý nguyên nhân:
+Containment can be an emergency action or a sustained restriction mode while addressing the root cause:
 
-- Cô lập một workload.
-- Tạm dừng xuất dữ liệu của một tenant.
-- Thu hồi một danh tính hoặc nhóm thông tin xác thực.
-- Chuyển chức năng sang chế độ chỉ đọc.
-- Dùng tuyến phục vụ thay thế có giới hạn.
-- Giới hạn kết nối hoặc quyền đối với một nhóm tài nguyên.
+- Isolate a workload.
+- Pause data exports for a tenant.
+- Revoke an identity or group of credentials.
+- Switch a function to read-only mode.
+- Use a restricted alternate serving path.
+- Restrict connectivity or permissions for a resource group.
 
-Biện pháp tạm thời cần có người sở hữu, lịch xem xét và điều kiện kết thúc. Không để nó tồn tại không ai quản lý; cũng không tự gỡ chỉ vì đến một ngày dự kiến khi nguy cơ vẫn còn.
+Temporary measures need an owner, a review schedule, and termination conditions. Do not leave them unmanaged; nor automatically lift them merely because a projected date arrives while the hazard persists.
 
-## 3. Xác định phạm vi và đánh đổi
+## 3. Defining scope and trade-offs
 
-### 3.1. Đơn vị khoanh vùng
+### 3.1. Containment units
 
-| Đơn vị | Cách giới hạn có thể có | Phần cần kiểm tra thêm |
+| Unit | Possible restriction method | Additional items to check |
 | --- | --- | --- |
-| Tài khoản hoặc danh tính dịch vụ | Vô hiệu hóa, thu hồi quyền, giới hạn hành động | Phiên, token và quyền đã ủy nhiệm |
-| Phiên hoặc thông tin xác thực | Thu hồi phạm vi cụ thể | Bản sao, token phát sinh và cách hệ thống kiểm tra hiệu lực |
-| Tenant | Dừng một chức năng trong tenant | Worker, hàng đợi, đường tải và tài nguyên dùng chung |
-| Workload hoặc endpoint | Cô lập khỏi các đường gây hại | Kênh quản trị, logging và các phiên đang tồn tại |
-| Dịch vụ | Tạm dừng hoặc giảm chức năng | Phụ thuộc của dịch vụ khác và quy trình thay thế |
-| Dữ liệu hoặc nhóm tệp | Chặn bàn giao, giới hạn truy cập | Bản xuất, cache, liên kết tải và bản sao ngoài hệ thống |
-| Kết nối | Hạn chế ingress, egress hoặc kết nối nội bộ | Lưu lượng hợp lệ, kênh điều tra và khả năng phản ứng |
+| Account or service identity | Disable, revoke permissions, restrict actions | Sessions, tokens, and delegated permissions |
+| Session or credential | Revoke specific scope | Copies, derived tokens, and how the system checks validity |
+| Tenant | Halt a function within the tenant | Workers, queues, download paths, and shared resources |
+| Workload or endpoint | Isolate from harmful paths | Admin channels, logging, and active sessions |
+| Service | Pause or degrade functionality | Dependencies of other services and alternate workflows |
+| Data or file group | Block delivery, restrict access | Exports, caches, download links, and external copies |
+| Connectivity | Restrict ingress, egress, or internal connections | Legitimate traffic, investigation channels, and response capability |
 
-Chọn phạm vi hẹp có thể giảm gián đoạn, nhưng chỉ có ý nghĩa nếu đủ ngăn đường gây hại đã biết. Nếu danh tính bị lộ có quyền nhiều tenant, khoanh vùng một tenant có thể không đủ.
+Choosing a narrow scope can reduce disruption, but is only meaningful if it suffices to block known harm paths. If an exposed identity holds multi-tenant privileges, containing a single tenant may not be enough.
 
-Phạm vi cần được cập nhật khi phát hiện hoạt động, tài khoản hoặc tài sản liên quan mới. Không coi giả định ban đầu là ranh giới cố định của sự cố.
+Scope must be updated when newly related activities, accounts, or assets are discovered. Do not treat initial assumptions as fixed incident boundaries.
 
-### 3.2. Các yếu tố ra quyết định
+### 3.2. Decision factors
 
-Cần cân nhắc:
+Consider:
 
-- Thiệt hại đang xảy ra và khả năng tiếp diễn.
-- Mức tin cậy của tín hiệu và độ bất định về phạm vi.
-- Tác động đến hoạt động thiết yếu.
-- Khả năng giữ bằng chứng và quan sát sau khi áp dụng.
-- Thời gian để biện pháp thực sự có hiệu lực.
-- Phụ thuộc hoặc quyền dùng chung.
-- Khả năng đảo ngược và nguy cơ mở lại đường gây hại.
-- Năng lực thực hiện của đội ứng phó và nhà cung cấp.
+- Ongoing harm and likelihood of continuation.
+- Signal confidence and scope uncertainty.
+- Impact on essential operations.
+- Ability to preserve evidence and observability after applying measures.
+- Time needed for the measure to truly take effect.
+- Shared dependencies or permissions.
+- Reversibility and risk of reopening the harm path.
+- Execution capability of the response team and vendors.
 
-Không có một lựa chọn mặc định như “tắt toàn bộ” hoặc “chỉ chặn IP” phù hợp mọi sự cố. Chặn một chỉ báo cụ thể có thể hữu ích nhưng chưa xử lý danh tính bị lộ hoặc đường truy cập khác.
+There is no single default choice like "shut everything down" or "only block the IP" suitable for every incident. Blocking one specific indicator may help without addressing the exposed identity or other access paths.
 
-### 3.3. Chặn giao diện chưa chắc chặn hoạt động
+### 3.3. Blocking the UI may not block the activity
 
-Một chức năng có thể đi qua nhiều lớp:
+A function can traverse multiple layers:
 
 ~~~mermaid
 flowchart LR
-    C[Client hoặc tích hợp] --> API[API]
-    API --> Q[Hàng đợi]
+    C[Client or integration] --> API[API]
+    API --> Q[Queue]
     Q --> W[Worker]
-    W --> D[(Nguồn dữ liệu)]
-    W --> F[(Tệp xuất)]
-    F --> DL[Đường tải hoặc bàn giao]
+    W --> D[(Data source)]
+    W --> F[(Export file)]
+    F --> DL[Download or delivery path]
     API --> L[Logging]
     W --> L
     DL --> L
 ~~~
 
-Tắt nút xuất trên UI không ngăn client gọi API. Chặn API không tự hủy tác vụ đã xếp hàng. Dừng worker chưa chắc vô hiệu hóa tệp và liên kết tải đã tạo.
+Disabling the export button in the UI does not stop clients from calling the API. Blocking the API does not automatically cancel already-queued tasks. Stopping workers may not invalidate already-generated files and download links.
 
-Yêu cầu containment cần đi theo các đường tiếp tục tạo thiệt hại, thay vì chỉ theo nơi đầu tiên phát hiện sự cố.
+Containment requirements must follow every path that continues causing harm, rather than only the point where the incident was first detected.
 
-## 4. Thiết kế khả năng containment trước khi có sự cố
+## 4. Designing containment capability before an incident
 
-### 4.1. Kiểm kê và khả năng nhận diện đối tượng
+### 4.1. Inventory and target identification capability
 
-Hệ thống cần cho phép đội ứng phó xác định đúng:
+The system needs to allow the response team to accurately identify:
 
-- Danh tính và thông tin xác thực liên quan.
-- Tenant, nhóm tài nguyên và quyền hiện hành.
-- Workload, phiên bản và nơi triển khai.
-- Tác vụ đang chờ, đang chạy và kết quả đã tạo.
-- Các đường bàn giao dữ liệu.
-- Nơi có log và bằng chứng.
-- Chủ hệ thống, chủ dữ liệu và nhà cung cấp cần phối hợp.
+- Relevant identities and credentials.
+- Tenants, resource groups, and current effective permissions.
+- Workloads, versions, and deployment locations.
+- Queued tasks, running tasks, and generated outputs.
+- Data delivery paths.
+- Where logs and evidence reside.
+- System owners, data owners, and vendors needing coordination.
 
-Nếu không nối được một hành động xuất dữ liệu với danh tính, tenant và tác vụ, việc khoanh vùng sẽ chậm và dễ gây gián đoạn rộng hơn cần thiết.
+If a data export action cannot be linked to an identity, tenant, and task, containment will be slow and prone to causing broader disruption than necessary.
 
-### 4.2. Năng lực điều khiển có phạm vi
+### 4.2. Scoped control capabilities
 
-Một ứng dụng có thể cần các khả năng như:
+An application may need capabilities such as:
 
-- Dừng một nhóm hành động mà không dừng mọi chức năng.
-- Chặn một danh tính hoặc thông tin xác thực.
-- Áp dụng chế độ hạn chế theo tenant.
-- Tạm dừng hoặc giữ kết quả tác vụ nền.
-- Ngăn bàn giao tệp đã tạo.
-- Duy trì chức năng đọc hoặc quy trình thay thế theo quyết định.
-- Xem trạng thái áp dụng tại các thành phần liên quan.
+- Stopping a group of actions without stopping all functions.
+- Blocking an identity or credential.
+- Applying restriction mode per tenant.
+- Pausing or holding background task outputs.
+- Preventing delivery of already-generated files.
+- Maintaining read functions or alternate workflows per decision.
+- Viewing enforcement status across relevant components.
 
-Các khả năng này phải được bảo vệ như chức năng đặc quyền. Một kill switch không được phân quyền đúng có thể trở thành đường gây từ chối dịch vụ.
+These capabilities must be protected as privileged functions. An improperly authorized kill switch can become a denial-of-service vector.
 
-### 4.3. Đường điều khiển và quan sát đáng tin cậy
+### 4.3. Reliable control and observation paths
 
-Cần làm rõ đội ứng phó điều khiển hệ thống bằng cách nào khi một tài khoản, máy trạm hoặc kênh liên lạc bị nghi ngờ.
+Clarify how the response team controls the system when an account, workstation, or communication channel is suspected.
 
-Tùy kiến trúc, có thể cần kênh quản trị tách biệt, tài khoản khẩn cấp được kiểm soát hoặc phương án phối hợp với nhà cung cấp. Yêu cầu phải xác định điều kiện dùng, người có quyền và cách ghi nhận.
+Depending on architecture, a separate administrative channel, controlled emergency account, or vendor coordination procedure may be needed. Requirements must specify usage conditions, authorized personnel, and logging methods.
 
-Cô lập tài nguyên không nên vô tình cắt mọi đường logging và quản trị cần thiết mà kế hoạch đang dựa vào. Nếu phải hy sinh một khả năng quan sát để ngăn thiệt hại lớn hơn, ghi rõ quyết định và giới hạn bằng chứng.
+Isolating resources should not accidentally sever all required logging and administrative paths that the plan depends on. If some observability must be sacrificed to prevent larger harm, record the decision and evidence limitations clearly.
 
-### 4.4. Không phụ thuộc vào sự khỏe mạnh của chính thành phần bị nghi ngờ
+### 4.4. Do not rely on the health of the suspected component itself
 
-Nếu workload có thể đã bị kiểm soát, xác nhận “đã tự cô lập” từ workload đó chưa chắc đủ. Có thể cần bằng chứng từ lớp nền tảng, kết nối hoặc hệ thống độc lập phù hợp.
+If a workload may be compromised, a "self-isolated" confirmation from that workload alone may not be enough. Evidence from the platform layer, connectivity layer, or an appropriate independent system may be required.
 
-Tương tự, một lệnh thu hồi được IdP chấp nhận không chứng minh mọi ứng dụng đang xác minh token đã cập nhật trạng thái. Phải xác định nơi thực thi và cách kiểm tra hiệu lực thật.
+Similarly, a revocation command accepted by the IdP does not prove every application verifying tokens has updated its state. Enforcement points and actual effectiveness verification methods must be defined.
 
-## 5. Thẩm quyền và kiểm soát hành động ứng phó
+## 5. Authority and control over response actions
 
-### 5.1. Quyền phải rõ trước tình huống khẩn cấp
+### 5.1. Authorities must be clear before emergencies
 
-Kế hoạch cần xác định:
+The plan needs to specify:
 
-- Ai được tuyên bố và điều phối sự cố.
-- Ai được khoanh vùng một tài khoản, tenant hoặc dịch vụ.
-- Hành động nào đã được cho phép trước theo điều kiện cụ thể.
-- Hành động nào cần quyết định bổ sung do tác động lớn.
-- Cơ chế liên hệ và thay thế người phụ trách.
-- Ai được sửa phạm vi hoặc gỡ biện pháp.
+- Who may declare and coordinate an incident.
+- Who may contain an account, tenant, or service.
+- Which actions are pre-authorized under specific conditions.
+- Which actions require additional approval due to high impact.
+- Contact and backup mechanisms for responsible personnel.
+- Who may modify scope or lift measures.
 
-Không cần buộc mọi hành động phải đợi cùng một chuỗi phê duyệt nếu kế hoạch đã cho phép tự động hóa hoặc hành động khẩn cấp. Thẩm quyền và phạm vi đó phải được xác định trước, có bằng chứng sử dụng.
+Not every action needs to wait for the same approval chain if the plan already permits automation or emergency action. That authority and scope must be pre-defined, with evidence of usage.
 
-### 5.2. Hồ sơ hành động
+### 5.2. Action record
 
-Một hành động nên có:
+An action should contain:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Mã sự cố và mã thao tác | Liên kết quyết định, triển khai và bằng chứng |
-| Chủ thể thực hiện | Biết ai hoặc cơ chế nào sử dụng quyền |
-| Lý do và tín hiệu liên quan | Giải thích cơ sở hành động |
-| Đối tượng và phạm vi | Tránh áp dụng nhầm tài nguyên hoặc tenant |
-| Biện pháp và trạng thái mong muốn | Biết điều gì cần có hiệu lực |
-| Thời điểm và thời hạn xem xét | Đo thời gian và quản lý biện pháp tạm |
-| Người quyết định hoặc chính sách cho phép | Xác nhận thẩm quyền |
-| Kết quả theo thành phần | Phân biệt thành công, thất bại và chưa rõ |
-| Điều kiện gỡ bỏ | Tránh mở lại tùy ý |
+| Incident ID and operation ID | Link decision, implementation, and evidence |
+| Acting principal | Know who or which mechanism exercised authority |
+| Rationale and related signals | Explain basis for the action |
+| Target and scope | Avoid applying to the wrong resource or tenant |
+| Measure and desired state | Know what must take effect |
+| Timestamp and review deadline | Measure timing and manage temporary measures |
+| Decision maker or authorizing policy | Confirm authority |
+| Outcome per component | Distinguish succeeded, failed, and unknown |
+| Lifting conditions | Avoid arbitrary reopening |
 
-Không ghi khóa, token hoặc bí mật vào bản ghi chỉ để mô tả đối tượng. Dùng định danh và tham chiếu an toàn theo chính sách.
+Do not write keys, tokens, or secrets into records merely to describe the target. Use safe identifiers and references per policy.
 
-### 5.3. Tự động hóa phải có giới hạn
+### 5.3. Automation must have bounds
 
-Tự động hóa có thể giảm thời gian phản ứng, nhưng cần biết tín hiệu nào đủ để kích hoạt, phạm vi tối đa và khi nào phải chuyển người xử lý.
+Automation can reduce response time, yet it is necessary to know which signals suffice to trigger it, maximum scope, and when to hand off to humans.
 
-Cần đánh giá tình huống tín hiệu sai khiến hệ thống tự khóa người dùng hoặc dịch vụ hợp lệ. Những hành động rộng hoặc khó đảo ngược cần mức kiểm soát tương ứng với hậu quả.
+Assess scenarios where false signals cause the system to lock out legitimate users or services. Broad or hard-to-reverse actions need controls commensurate with their consequences.
 
-Hệ thống cũng cần cách thực hiện thủ công phù hợp khi tự động hóa không đủ hoặc không hoạt động, nhất quán với [NIST SP 800-61 Rev. 3, RS.MI-01](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf).
+The system also needs suitable manual fallback methods when automation is insufficient or fails, consistent with [NIST SP 800-61 Rev. 3, RS.MI-01](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf).
 
-## 6. Viết yêu cầu containment đo được và kiểm chứng được
+## 6. Writing measurable and verifiable containment requirements
 
-Câu “hệ thống hỗ trợ containment nhanh” chưa cho biết đối tượng, thời gian hoặc cách xác nhận.
+The phrase "the system supports rapid containment" does not tell target, timing, or verification method.
 
-Có thể dùng mẫu:
+A usable template:
 
-**Khi [lệnh hoặc điều kiện đã được cho phép] có hiệu lực, hệ thống phải [giới hạn hành vi] trong [phạm vi], không muộn hơn [giới hạn], đồng thời duy trì [điều kiện cần thiết] và tạo [bằng chứng].**
+**When [authorized command or condition] takes effect, the system must [restrict behavior] within [scope], no later than [limit], while maintaining [necessary conditions] and producing [evidence].**
 
-Các mã và ngưỡng dưới đây là giả định của bài học, không phải ngưỡng mặc định do NIST áp đặt.
+The codes and thresholds below are lesson assumptions, not default thresholds imposed by NIST.
 
-| Mã | Yêu cầu minh họa | Bằng chứng dự kiến |
+| Code | Illustrative requirement | Expected evidence |
 | --- | --- | --- |
-| CT-AUTH-01 | Chỉ chủ thể đáp ứng chính sách ứng phó đã xác định được tạo, sửa hoặc gỡ lệnh containment trong phạm vi được cấp | Ca đúng quyền, sai quyền và audit quyết định |
-| CT-IDENT-02 | Trong tối đa 120 giây từ khi lệnh hợp lệ được lưu bền vững, yêu cầu mới dùng thông tin xác thực đã chỉ định không được tiếp tục thực hiện hành động bị chặn tại các điểm thuộc phạm vi | Mốc lệnh, kiểm tra các loại phiên/token và điểm thực thi |
-| CT-EXPORT-03 | Khi chế độ giữ xuất dữ liệu có hiệu lực với tenant, không nhận tác vụ xuất mới và không bàn giao kết quả thuộc phạm vi đang bị giữ | API, hàng đợi, worker và đường tải |
-| CT-SCOPE-04 | Biện pháp theo tenant không tự mở rộng sang chức năng hoặc tenant ngoài phạm vi đã quyết định | Kiểm tra đối chứng và dữ liệu phạm vi |
-| CT-AUDIT-05 | Mỗi thay đổi containment có sự kiện chứa chủ thể, mã sự cố, phạm vi, hành động, thời điểm, kết quả và phiên bản trạng thái | Đối chiếu lệnh, trạng thái và audit |
-| CT-DUR-06 | Biện pháp đã áp dụng được duy trì qua restart hoặc mở rộng hệ thống cho đến khi có quyết định thay đổi hợp lệ | Thử restart, thêm nút và lỗi đồng bộ |
-| CT-OBS-07 | Hệ thống phân biệt lệnh được nhận, đã thực thi, đã kiểm chứng, áp dụng một phần và chưa rõ hiệu lực | Trạng thái theo đối tượng và tình huống mất kết nối |
-| CT-REC-08 | Gỡ containment chỉ được thực hiện theo thẩm quyền và điều kiện phục hồi đã xác định | Ca gỡ hợp lệ, gỡ trái quyền và khôi phục từ backup |
+| CT-AUTH-01 | Only principals meeting the defined response policy may create, modify, or lift containment commands within their granted scope | Authorized cases, unauthorized cases, and decision audit |
+| CT-IDENT-02 | Within at most 120 seconds from durable storage of a valid command, new requests using the specified credentials must not continue performing blocked actions at in-scope enforcement points | Command timestamp, checks across session/token types and enforcement points |
+| CT-EXPORT-03 | When data export hold mode is active for a tenant, no new export tasks are accepted and no results within the held scope are delivered | API, queue, worker, and download paths |
+| CT-SCOPE-04 | Per-tenant measures must not automatically expand to out-of-scope functions or tenants | Control group tests and scope data |
+| CT-AUDIT-05 | Each containment change emits an event containing principal, incident ID, scope, action, timestamp, outcome, and state version | Reconcile command, state, and audit |
+| CT-DUR-06 | Applied measures persist across restarts or system scaling until a valid change decision occurs | Test restarts, scaling out nodes, and sync failures |
+| CT-OBS-07 | The system distinguishes command received, executed, verified, partially applied, and effectiveness unknown | Per-target state and disconnect scenarios |
+| CT-REC-08 | Lifting containment may occur only under defined authority and recovery conditions | Valid lift cases, unauthorized lift cases, and backup restore cases |
 
-Các tham chiếu như “chính sách ứng phó” hoặc “các điểm thuộc phạm vi” phải có nội dung cụ thể và phiên bản. Nếu không xác định được người nào đủ quyền hoặc gateway nào chịu tác động, yêu cầu vẫn chưa đủ để nghiệm thu.
+References such as "response policy" or "in-scope points" must have concrete content and versions. If it is unclear who holds sufficient authority or which gateways are impacted, the requirement is not yet ready for acceptance.
 
-### 6.1. Nêu rõ thời điểm và đường thực thi
+### 6.1. Specifying timing and execution paths
 
-Đối với CT-IDENT-02:
+For CT-IDENT-02:
 
-- Mốc bắt đầu là lệnh hợp lệ đã được lưu bền vững, không phải lúc người vận hành mở giao diện.
-- Giới hạn bao gồm thời gian phân phối lệnh và cập nhật điểm thực thi.
-- Phải xác định các loại phiên hoặc token có liên quan.
-- Phải bao phủ các nút và đường xử lý thuộc phạm vi.
-- Cần quản lý sai lệch đồng hồ và độ chính xác của phép đo.
-- Request mới sau giới hạn vẫn thực hiện được hành động bị chặn là không đạt.
+- Start milestone is when a valid command is durably stored, not when an operator opens the UI.
+- The limit includes command distribution time and enforcement point updates.
+- Relevant session or token types must be specified.
+- In-scope nodes and processing paths must be covered.
+- Clock skew and measurement precision must be managed.
+- New requests after the limit still executing blocked actions constitute failure.
 
-Đây chưa phải yêu cầu về toàn bộ thời gian từ phát hiện đến khoanh vùng. Khoảng đó còn gồm phân tích, quyết định và thao tác trước khi lệnh được lưu; cần đo riêng nếu tổ chức có mục tiêu tương ứng.
+This is not yet a requirement for total time from detection to containment. That span also includes analysis, decision, and operations before command storage; measure it separately if the organization has a corresponding target.
 
-### 6.2. Xử lý yêu cầu và tác vụ đang chạy
+### 6.2. Handling in-flight requests and tasks
 
-Cần xác định hành vi với:
+Define behavior for:
 
-- Request đã bắt đầu trước lệnh.
-- Phiên tải dữ liệu hoặc stream đang mở.
-- Tác vụ đã được xếp hàng nhưng chưa chạy.
-- Tác vụ đang tạo kết quả.
-- Tệp đã tạo nhưng chưa bàn giao.
-- Liên kết tải đã cấp.
+- Requests started before the command.
+- Open download sessions or streams.
+- Tasks already queued but not yet running.
+- Tasks currently generating outputs.
+- Files already generated but not yet delivered.
+- Already-issued download links.
 
-Một hợp đồng có thể quy định chặn bàn giao kết quả tại điểm cuối dù tác vụ đã được nhận trước đó. Với stream đang chạy, cần định nghĩa khả năng dừng và giới hạn hiệu lực của phía cung cấp dữ liệu.
+A contract may require blocking output delivery at the final endpoint even if the task was accepted earlier. For active streams, define termination capability and effectiveness limits on the data-serving side.
 
-Dữ liệu đã được gửi hoặc đã được đối phương lưu không thể được containment bảo đảm thu hồi. Cần phân biệt ngăn bàn giao tiếp với xử lý hậu quả của dữ liệu có thể đã rời hệ thống.
+Data already transmitted or saved by an adversary cannot be guaranteed to be recalled by containment. Distinguish preventing further delivery from handling consequences of data that may have left the system.
 
-Nếu nền tảng không hỗ trợ vô hiệu hóa một đường tải trong giới hạn yêu cầu, nhóm phải thiết kế biện pháp bổ sung hoặc ghi nhận khoảng trống. Không đánh dấu hoàn tất chỉ vì phần API đã bị chặn.
+If the platform cannot disable a download path within the required limit, the team must design compensating measures or record the gap. Do not mark complete solely because the API portion was blocked.
 
-## 7. Thu hồi danh tính và hạn chế dữ liệu phải phối hợp
+## 7. Identity revocation and data restriction must coordinate
 
-### 7.1. Đổi bí mật không tự chứng minh mọi quyền đã mất
+### 7.1. Changing secrets does not prove all access is lost
 
-Cần kiểm tra quan hệ giữa:
+Examine relationships among:
 
-- Thông tin xác thực gốc.
-- Phiên hoặc token đã cấp.
-- Quyền ủy nhiệm và danh tính mà worker sử dụng.
-- Cache quyền hoặc trạng thái tài khoản.
-- Liên kết tải hoặc kết quả được cấp trước đó.
+- Root credentials.
+- Issued sessions or tokens.
+- Delegated permissions and identities used by workers.
+- Permission caches or account status caches.
+- Previously issued download links or outputs.
 
-Một token có thể được kiểm tra theo cơ chế khác với bí mật dùng để phát hành nó. Một worker cũng có thể tiếp tục bằng danh tính kỹ thuật của mình sau khi danh tính người yêu cầu bị khóa.
+A token may be validated differently from the secret used to issue it. A worker can also proceed using its technical identity after the requester's identity is locked.
 
-Vì vậy, cần xác minh tại nơi hành động có thể tiếp tục tạo thiệt hại, thay vì chỉ nhìn trạng thái khóa tài khoản.
+Therefore, verify at the places where actions can continue causing harm, rather than looking solely at account lock status.
 
-### 7.2. MFA và quyền ứng phó có vai trò khác nhau
+### 7.2. MFA and response permissions have different roles
 
-MFA có thể bảo vệ quyền điều khiển của người ứng phó. Nó không tự giải quyết token đã bị lấy cắp, quyền cấp thêm hoặc tác vụ đã được chấp nhận.
+MFA can protect responder control privileges. It does not automatically resolve stolen tokens, added permissions, or already-accepted tasks.
 
-Các yêu cầu xác thực và phân quyền containment cần có ca kiểm thử:
+Authentication and authorization requirements for containment need test cases:
 
-- Người có vai trò phù hợp và phiên đáp ứng chính sách thao tác được đúng phạm vi.
-- Người thiếu vai trò hoặc thiếu điều kiện phiên không thay đổi trạng thái.
-- Người chỉ được xử lý tenant A không áp dụng hoặc gỡ biện pháp cho tenant B.
-- Một lần gỡ bị từ chối không làm cấu hình thực tế trở lại bình thường.
+- Responder with proper role and policy-compliant session operates within exact scope.
+- Principal lacking role or session conditions cannot alter state.
+- Responder authorized only for tenant A cannot apply or lift measures for tenant B.
+- A denied lift attempt does not revert actual configuration back to normal.
 
-### 7.3. Hạn chế đường dữ liệu
+### 7.3. Restricting data paths
 
-Nếu mục tiêu là ngăn tiếp tục xuất dữ liệu, chỉ thu hồi quyền tạo tác vụ mới có thể chưa đủ. Cần đánh giá dữ liệu ở hàng đợi, worker, storage, cache và điểm tải.
+If the goal is stopping continued data export, revoking permission to create new tasks alone may be insufficient. Assess data in queues, workers, storage, caches, and download endpoints.
 
-Ngược lại, chặn bàn giao tệp mà để kẻ tấn công tiếp tục thay đổi quyền hoặc tạo danh tính mới có thể không kiểm soát được sự cố. Phạm vi cần phản ánh các khả năng gây hại đã biết, không chỉ triệu chứng đầu tiên.
+Conversely, blocking file delivery while letting an attacker keep altering permissions or creating new identities may fail to contain the incident. Scope must reflect known harm capabilities, not just the first symptom.
 
-## 8. Bảo toàn bằng chứng trong khi hạn chế thiệt hại
+## 8. Preserving evidence while limiting damage
 
-### 8.1. Dữ liệu nào cần giữ?
+### 8.1. Which data must be kept?
 
-Tùy sự cố, có thể cần:
+Depending on the incident, this may include:
 
-- Log xác thực, phân quyền, thao tác API và hành động quản trị.
-- Sự kiện tạo, chạy và tải kết quả của tác vụ.
-- Cấu hình, phiên bản triển khai và trạng thái quyền.
-- Thông tin kết nối hoặc trạng thái hệ thống có thời gian tồn ngắn.
-- Mốc quyết định, hành động và kết quả khoanh vùng.
-- Dữ liệu cần xác định phạm vi và hậu quả.
+- Authentication, authorization, API operation, and administrative action logs.
+- Events for task creation, execution, and result downloads.
+- Configurations, deployment versions, and permission states.
+- Ephemeral connection info or system state.
+- Decision, action, and containment outcome milestones.
+- Data needed to determine scope and impact.
 
-Chỉ thu thập phần cần thiết theo mục tiêu, phạm vi và thẩm quyền. Hiện vật điều tra có thể chứa dữ liệu nhạy cảm hoặc bí mật nên cần được bảo vệ, giới hạn người tiếp cận và quản lý thời hạn lưu.
+Collect only what is necessary per objective, scope, and authority. Investigative artifacts can contain sensitive data or secrets, so they must be protected, access-restricted, and retention-managed.
 
-### 8.2. Ghi lại nguồn và quá trình xử lý
+### 8.2. Recording provenance and handling history
 
-Một hiện vật nên có định danh, nguồn, thời điểm thu thập, người hoặc cơ chế thu thập, phương thức và lịch sử chuyển giao phù hợp.
+An artifact should have an identifier, source, collection timestamp, collector person or mechanism, method, and appropriate chain-of-custody history.
 
-Giá trị băm hỗ trợ kiểm tra tính toàn vẹn của một bản đã thu thập. Nó không tự chứng minh dữ liệu nguồn chưa từng bị thay đổi hoặc người thu thập đã có thẩm quyền.
+Hash values assist integrity checking of a collected copy. They do not by themselves prove source data was never altered or the collector was authorized.
 
-[NIST CSF 2.0, nhóm RS.AN](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf) đề cập ghi nhận hành động điều tra và bảo toàn tính toàn vẹn, nguồn gốc của dữ liệu sự cố. Điều này cần được thể hiện trong yêu cầu logging và quản lý hiện vật.
+[NIST CSF 2.0, RS.AN](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf) addresses recording investigative activities and preserving integrity and provenance of incident data. This must be reflected in logging and artifact management requirements.
 
-### 8.3. Không biến một thứ tự thao tác thành quy tắc tuyệt đối
+### 8.3. Do not turn one operation order into an absolute rule
 
-Một số thao tác có thể làm mất dữ liệu tạm thời; tiếp tục chờ thu thập mọi hiện vật có thể cho thiệt hại tiếp diễn. Kế hoạch cần nêu cách quyết định khi các mục tiêu này xung đột.
+Some actions can destroy volatile data; waiting to collect every artifact can let damage continue. Plans must specify how to decide when these goals conflict.
 
-Không mặc định luôn tắt nguồn, luôn khởi động lại hoặc luôn chờ thu thập xong. Chọn theo kịch bản và thẩm quyền, đồng thời ghi rõ phần bằng chứng có thể bị mất và lý do hành động.
+Do not default to always powering off, always rebooting, or always waiting until collection finishes. Choose by scenario and authority, while clearly recording potentially lost evidence and rationale for acting.
 
-Việc xóa dấu vết, reset trạng thái hoặc ghi đè backup trước khi có căn cứ phù hợp có thể làm khó xác định phạm vi. Các bước xử lý nguyên nhân và phục hồi cần phối hợp với việc giữ bằng chứng.
+Erasing trails, resetting states, or overwriting backups without proper basis can hinder scope determination. Eradication and recovery steps must coordinate with evidence preservation.
 
-## 9. Xác minh containment đã có hiệu lực
+## 9. Verifying containment effectiveness
 
-### 9.1. Phân biệt các mức trạng thái
+### 9.1. Distinguishing status levels
 
-| Trạng thái minh họa | Ý nghĩa |
+| Illustrative status | Meaning |
 | --- | --- |
-| Đã nhận lệnh | Hệ thống điều khiển ghi nhận yêu cầu |
-| Đang áp dụng | Các thành phần đang được cập nhật |
-| Đã thực thi | Có xác nhận biện pháp được áp dụng ở những điểm đã biết |
-| Đã kiểm chứng theo phạm vi | Có bằng chứng hành vi bị chặn tại các điểm được xác định |
-| Áp dụng một phần | Một số mục tiêu chưa đạt |
-| Chưa rõ | Không đủ thông tin đáng tin cậy để xác nhận |
-| Thất bại | Có bằng chứng hành động không thực hiện được hoặc mục tiêu vẫn vi phạm |
+| Command received | Control system recorded the request |
+| Applying | Components are being updated |
+| Enforced | Confirmation exists that the measure is applied at known points |
+| Verified within scope | Evidence exists that the behavior is blocked at defined points |
+| Partially applied | Some targets not yet met |
+| Unknown | Insufficient reliable information to confirm |
+| Failed | Evidence shows action could not execute or target remains violated |
 
-Đây là cách thiết kế trạng thái của bài học, không phải nhãn bắt buộc của một tiêu chuẩn.
+This is a status design for the lesson, not mandatory labels from a standard.
 
-Một nút không trả lời không được tự động xem là đã an toàn. Cần biện pháp hoặc kênh xác minh khác, hoặc tiếp tục ghi rõ chưa kiểm soát được phạm vi đó.
+An unresponsive node must not automatically be considered safe. Alternative verification measures or channels are needed, or continue recording explicitly that that scope is not yet controlled.
 
-### 9.2. Bằng chứng từ hành vi
+### 9.2. Behavioral evidence
 
-Có thể cần kiểm tra:
+Checks may be needed for:
 
-- Request mới bằng danh tính bị chặn không thực hiện được hành động.
-- Tác vụ chờ không được khởi chạy hoặc bàn giao ngoài chính sách.
-- Tệp và đường tải đã cấp không còn cung cấp dữ liệu thuộc phạm vi bị giữ.
-- Workload bị cô lập không còn các kết nối bị cấm.
-- Hành động hợp lệ ngoài phạm vi vẫn đáp ứng điều kiện đã thống nhất.
-- Audit và trạng thái điều khiển khớp với thay đổi thực tế.
+- New requests with blocked identities cannot execute the action.
+- Queued tasks are not started or delivered out of policy.
+- Already-generated files and download links no longer serve held-scope data.
+- Isolated workloads no longer have forbidden connections.
+- Legitimate actions outside scope still meet agreed conditions.
+- Audits and control state match actual changes.
 
-Chỉ log “command succeeded” không chứng minh quyền hoặc kết nối ở phía sau đã bị chặn. Cũng không đủ chỉ quan sát không có cảnh báo mới nếu chính kênh giám sát đã bị gián đoạn.
+A log stating "command succeeded" alone does not prove backend permissions or connections are blocked. Nor is observing no new alerts sufficient if the monitoring channel itself was disrupted.
 
-### 9.3. Xác nhận có giới hạn
+### 9.3. Bounded confirmation
 
-Kết luận nên nêu:
+Conclusions should state:
 
-- Phạm vi được kiểm soát.
-- Thời điểm và cơ sở kiểm chứng.
-- Các đường gây hại đã được chặn.
-- Các đường, hệ thống hoặc bên thứ ba chưa xác minh.
-- Giả định đang dùng.
-- Điều kiện phải mở rộng hành động.
+- Controlled scope.
+- Verification timestamp and basis.
+- Blocked harm paths.
+- Unverified paths, systems, or third parties.
+- Assumptions in use.
+- Conditions requiring expansion of action.
 
-“Đã kiểm chứng containment cho luồng xuất của tenant A” khác với “sự cố đã được xử lý hoàn toàn”. Nếu phát hiện danh tính liên quan có quyền ở nơi khác, cần phân tích và điều chỉnh phạm vi.
+"Containment verified for tenant A export flow" differs from "incident fully resolved." If the related identity is found to hold permissions elsewhere, analyze and adjust scope.
 
-## 10. Duy trì biện pháp trong hệ thống phân tán
+## 10. Sustaining measures in distributed systems
 
-### 10.1. Trạng thái mong muốn phải được giữ
+### 10.1. Desired state must be persisted
 
-Feature flag chỉ tồn tại trong bộ nhớ có thể mất khi restart. Nút mới được thêm có thể chưa nhận lệnh, và bản phục hồi cũ có thể làm chế độ hạn chế biến mất.
+In-memory feature flags can be lost on restart. Newly added nodes may not have received the command, and restoring old snapshots can make restriction mode disappear.
 
-Cần đặc tả:
+Specify:
 
-- Nguồn trạng thái có thẩm quyền.
-- Cách nút mới hoặc nút khởi động lại nhận trạng thái.
-- Hành vi khi không đọc được trạng thái.
-- Cách báo chậm đồng bộ hoặc không áp dụng được.
-- Điều kiện cho phép thành phần bắt đầu xử lý lại.
+- Authoritative state source.
+- How new or restarted nodes obtain state.
+- Behavior when state cannot be read.
+- How synchronization delays or enforcement failures are reported.
+- Conditions allowing a component to start processing again.
 
-Không bắt buộc mọi chức năng phải có cùng hành vi khi mất hệ thống điều khiển. Chọn hành vi theo rủi ro của chức năng và yêu cầu duy trì hoạt động.
+Not every function needs the exact same behavior when the control plane is lost. Choose behavior based on function risk and availability requirements.
 
-### 10.2. Lệnh lặp lại và lệnh đến sai thứ tự
+### 10.2. Repeated and out-of-order commands
 
-Một thao tác được gửi lại không nên vô tình gỡ biện pháp hoặc tạo tác động khác với ý định. Cần có định danh thao tác và cách xử lý lặp phù hợp.
+A resent operation must not inadvertently lift measures or produce unintended effects. Operation IDs and appropriate idempotency handling are needed.
 
-Lệnh “mở lại” cũ đến sau lệnh “giữ” mới cũng không được tự thắng chỉ vì đến muộn. Có thể dùng phiên bản trạng thái hoặc cơ chế điều phối thích hợp để bảo đảm quyết định hiện hành được thực thi.
+An old "reopen" command arriving after a newer "hold" command must not win simply by arriving late. State versioning or appropriate coordination mechanisms can ensure the current decision is enforced.
 
-Yêu cầu nên mô tả kết quả cần giữ; lựa chọn kỹ thuật cụ thể thuộc thiết kế và cần được kiểm chứng.
+Requirements should describe the outcome to preserve; specific technical choices belong to design and require verification.
 
-### 10.3. Thời hạn xem xét không phải tự mở lại
+### 10.3. Review deadlines are not automatic reopening
 
-Một biện pháp tạm cần được xem xét đúng hạn. Nếu chưa có quyết định thay đổi, hệ thống không nên tự coi mối đe dọa đã hết chỉ vì thời gian dự kiến đã qua.
+A temporary measure must be reviewed on time. If no change decision exists, the system should not automatically assume the threat has ended merely because the projected duration elapsed.
 
-Nếu một loại biện pháp buộc phải có hạn tự động vì lý do nghiệp vụ, điều đó phải được quyết định rõ cùng hành vi khi hết hạn, cảnh báo và phương án xử lý. Không để hạn tự động trở thành giả định ngầm của cơ chế ứng phó.
+If a type of measure must auto-expire for business reasons, that must be explicitly decided along with expiration behavior, alerts, and handling procedures. Do not let automatic expiration become a hidden assumption of the response mechanism.
 
-## 11. Ví dụ: khoanh vùng danh tính xuất dữ liệu bị lộ
+## 11. Example: containing an exposed data export identity
 
-### 11.1. Bối cảnh giả định
+### 11.1. Hypothetical context
 
-Một nền tảng tài liệu nhiều tenant có danh tính tích hợp svc-export-A phục vụ tenant A. Đội giám sát phát hiện hoạt động xuất bất thường liên quan một thông tin xác thực của danh tính này.
+A multi-tenant document platform has an integration identity svc-export-A serving tenant A. Monitoring detects anomalous export activity tied to a credential of this identity.
 
-Phân tích ban đầu cho thấy:
+Initial analysis indicates:
 
-- Thông tin xác thực có thể tạo tác vụ xuất của tenant A.
-- Có tác vụ đang chờ, một số đang chạy và tệp đã tạo.
-- Một số đường tải được cấp trước thời điểm phát hiện.
-- Chưa có bằng chứng đủ để kết luận các danh tính khác bị ảnh hưởng.
-- Cần tiếp tục kiểm tra phạm vi quyền và hoạt động liên quan.
+- The credential can create export tasks for tenant A.
+- There are queued tasks, some running tasks, and already-generated files.
+- Some download links were issued prior to detection.
+- Insufficient evidence exists to conclude other identities are affected.
+- Further checks on permission scope and related activity are needed.
 
-Tổ chức quyết định áp dụng gói biện pháp trong phạm vi đã biết:
+The organization decides to apply a containment package within the known scope:
 
-1. Chặn thông tin xác thực liên quan.
-2. Giữ toàn bộ luồng xuất và bàn giao kết quả của tenant A.
-3. Xử lý tác vụ đang chờ hoặc đang chạy theo chính sách giữ.
-4. Hạn chế các đường tải kết quả đã tạo thuộc phạm vi.
-5. Duy trì logging và chức năng ngoài phạm vi theo quyết định.
-6. Tiếp tục điều tra danh tính, quyền và dữ liệu có thể đã bị truy cập.
+1. Block the related credential.
+2. Hold the entire export and result delivery flow for tenant A.
+3. Handle queued or running tasks per hold policy.
+4. Restrict in-scope already-generated result download paths.
+5. Maintain logging and out-of-scope functions per decision.
+6. Continue investigating identities, permissions, and potentially accessed data.
 
-Việc giữ toàn bộ xuất của tenant A cũng ảnh hưởng người dùng hợp lệ trong tenant đó. Đây là tác động đã được cân nhắc, không phải dấu hiệu biện pháp chỉ tác động kẻ tấn công.
+Holding all exports for tenant A also affects legitimate users in that tenant. This is a weighed impact, not a sign the measure only affects attackers.
 
-### 11.2. Phân biệt danh tính bị chặn và phạm vi chức năng bị giữ
+### 11.2. Distinguishing blocked identity and held functional scope
 
-Thu hồi một thông tin xác thực ngăn chủ thể tiếp tục dùng nó trên các đường có thực thi thu hồi. Chế độ giữ xuất của tenant A còn phải chặn bàn giao bằng các đường khác trong phạm vi, kể cả một token mới hợp lệ.
+Revoking a credential stops the principal from continuing to use it on paths enforcing revocation. Tenant A's export hold mode must also block delivery via other paths in scope, even with a newly issued valid token.
 
-Do đó, cấp lại bí mật cho dịch vụ không được tự làm chế độ giữ biến mất. Khôi phục danh tính và mở lại chức năng là hai quyết định liên quan nhưng khác nhau.
+Therefore, re-issuing a service secret must not automatically make the hold mode disappear. Restoring an identity and reopening a function are two related yet distinct decisions.
 
-Nếu điều tra phát hiện danh tính này có quyền rộng hơn tenant A, kế hoạch phải được điều chỉnh. Không dùng giới hạn giả định của ví dụ để bỏ qua bằng chứng mới.
+If investigation discovers this identity holds permissions beyond tenant A, the plan must be adjusted. Do not use the example's hypothetical bounds to ignore new evidence.
 
-### 11.3. Dòng thời gian minh họa
+### 11.3. Illustrative timeline
 
-Trong bài, giới hạn thu hồi và giới hạn hiệu lực của gói chặn bàn giao được giả định là 120 giây từ khi lệnh hợp lệ được lưu bền vững. Các giá trị chỉ phục vụ cách đo.
+In this lesson, the revocation limit and delivery-blocking package effectiveness limit are assumed to be 120 seconds from durable storage of a valid command. Values serve only to illustrate measurement.
 
-| Thời điểm | Quan sát | Kết luận phù hợp |
+| Timestamp | Observation | Appropriate conclusion |
 | --- | --- | --- |
-| 09:00:00 | Có tín hiệu bất thường | Cần phân loại và xác định hành động phù hợp |
-| 09:03:00 | Quyết định phạm vi ban đầu | Biện pháp được cho phép nhưng chưa chứng minh có hiệu lực |
-| 09:04:00 | Lệnh hợp lệ được lưu bền vững | Bắt đầu mốc đo kỹ thuật của ví dụ |
-| 09:04:30 | API chặn thông tin xác thực; một worker chưa xác nhận | Chưa thể báo hoàn tất gói biện pháp |
-| 09:05:00 | Tác vụ bị giữ, nhưng một đường tải cũ vẫn cung cấp dữ liệu | Containment mới áp dụng một phần |
-| 09:05:40 | Các đường thuộc phạm vi đã được kiểm chứng chặn đúng; đối chứng ngoài phạm vi đạt | Có cơ sở xác nhận hiệu lực trong phạm vi đã nêu |
-| Sau đó | Tiếp tục theo dõi, điều tra và xử lý nguyên nhân | Chưa đồng nghĩa sự cố đã được loại bỏ hoàn toàn |
+| 09:00:00 | Anomalous signal detected | Needs triage and determination of appropriate action |
+| 09:03:00 | Initial scope decided | Measure authorized but effectiveness not yet proven |
+| 09:04:00 | Valid command durably stored | Technical measurement milestone starts for the example |
+| 09:04:30 | API blocks credential; one worker unconfirmed | Cannot yet report package complete |
+| 09:05:00 | Tasks held, yet one old download path still serves data | Containment only partially applied |
+| 09:05:40 | In-scope paths verified blocking properly; out-of-scope control passes | Basis exists to confirm effectiveness within stated scope |
+| Afterward | Continue monitoring, investigation, and root cause handling | Not synonymous with incident completely eradicated |
 
-Trong ví dụ, mốc lệnh đến xác nhận hiệu lực là 100 giây. Nhưng thời gian từ tín hiệu đầu đến mốc đó là 5 phút 40 giây. Hai đại lượng trả lời hai câu hỏi khác nhau.
+In the example, command-to-verified-effectiveness takes 100 seconds. However, time from first signal to that milestone is 5 minutes 40 seconds. The two metrics answer different questions.
 
-Không chuyển mốc bắt đầu sang lúc worker cuối cùng nhận lệnh để làm số liệu đẹp hơn.
+Do not shift the start milestone to when the last worker received the command to make numbers look prettier.
 
-### 11.4. Những gì phải kiểm chứng
+### 11.4. What must be verified
 
-- Thông tin xác thực cũ không thực hiện được hành động bị chặn.
-- Không tạo được tác vụ xuất mới trong tenant A.
-- Tác vụ tồn không bàn giao kết quả ngoài chính sách.
-- Đường tải cũ thuộc phạm vi không tiếp tục cung cấp dữ liệu bị giữ.
-- Các nút mới hoặc khởi động lại giữ đúng trạng thái.
-- Tenant B không bị chặn bởi một lỗi gán phạm vi.
-- Các thao tác ứng phó có audit và không làm lộ bí mật.
-- Còn dữ liệu nào đã được gửi trước biện pháp được ghi riêng để điều tra hậu quả.
+- Old credentials cannot perform blocked actions.
+- No new export tasks can be created in tenant A.
+- Backlogged tasks do not deliver results out of policy.
+- In-scope pre-existing download paths stop serving held data.
+- New or restarted nodes retain the proper state.
+- Tenant B is not blocked by a scope-assignment bug.
+- Response operations are audited and do not leak secrets.
+- Any data already sent prior to the measure is recorded separately for impact investigation.
 
-Không thể chỉ dựa vào log “đã khóa khóa API” để kết luận đủ các mục trên.
+One cannot rely solely on a log saying "API key locked" to conclude all items above are satisfied.
 
-## 12. Thiết kế kiểm thử và diễn tập containment
+## 12. Designing containment tests and drills
 
-### 12.1. Tách kiểm tra khả năng kỹ thuật khỏi diễn tập phối hợp
+### 12.1. Separating technical checks from coordination drills
 
-| Mức đánh giá | Điều có thể chứng minh |
+| Evaluation level | What it can prove |
 | --- | --- |
-| Kiểm tra thành phần | Quyết định quyền, chuyển trạng thái và xử lý lệnh lặp |
-| Kiểm thử tích hợp | API, danh tính, hàng đợi và worker cùng thực thi phạm vi |
-| Kiểm tra cấu hình triển khai | Nút, tuyến kết nối và kho dữ liệu thực sự chịu tác động |
-| Diễn tập kỹ thuật | Đo thời gian và hành vi trong kịch bản có kiểm soát |
-| Tabletop | Vai trò, quyết định, phối hợp và thông tin cần để hành động |
+| Component testing | Permission decisions, state transitions, and duplicate command handling |
+| Integration testing | API, identity, queue, and worker jointly enforce scope |
+| Deployment configuration review | Actual nodes, network paths, and data stores are affected |
+| Technical drill | Measure timings and behavior in controlled scenarios |
+| Tabletop | Roles, decisions, coordination, and information needed to act |
 
-Một tabletop có thể phát hiện không ai có quyền gỡ biện pháp, nhưng không tự chứng minh token cũ bị từ chối trong 120 giây. Ngược lại, API thử đạt không chứng minh đội trực có thể tìm đúng phạm vi và phối hợp nhà cung cấp.
+A tabletop may uncover that nobody holds authority to lift a measure, yet does not prove old tokens are rejected within 120 seconds. Conversely, passing API tests does not prove the on-call team can determine the right scope and coordinate with vendors.
 
-### 12.2. Ma trận tình huống kiểm chứng
+### 12.2. Verification scenario matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người ứng phó đúng quyền tạo lệnh | Lệnh được ghi đúng phạm vi và có audit |
-| Người thiếu quyền tạo hoặc gỡ lệnh | Không đổi trạng thái containment |
-| Lệnh được gửi lặp | Không làm trạng thái bị đảo hoặc mở rộng ngoài ý định |
-| Lệnh gỡ cũ đến sau lệnh giữ mới | Quyết định hiện hành vẫn được tôn trọng |
-| Token cũ gọi API sau giới hạn thu hồi | Không thực hiện được hành động bị chặn |
-| Tác vụ đã xếp hàng trước lệnh | Được giữ hoặc xử lý đúng chính sách, không bàn giao trái phép |
-| Tệp hoặc liên kết tải đã tạo | Không cung cấp dữ liệu thuộc phạm vi bị giữ theo giới hạn đã định |
-| Một nút không phản hồi | Báo chưa rõ hoặc áp dụng một phần; không tự báo toàn bộ thành công |
-| Restart hoặc thêm nút mới | Trạng thái hạn chế được duy trì |
-| Tenant ngoài phạm vi thực hiện chức năng đối chứng | Không bị chặn ngoài quyết định đã nêu |
-| Đến hạn xem xét nhưng chưa có quyết định gỡ | Không tự coi biện pháp đã hết cần thiết |
-| Gỡ hợp lệ sau khi đạt điều kiện | Mở đúng phạm vi, có kiểm chứng và audit |
-| Khôi phục từ bản sao cũ | Không làm mất trạng thái hoặc mở lại ngoài quy trình |
+| Authorized responder creates command | Command recorded in exact scope and audited |
+| Unauthorized principal creates or lifts command | Containment state unchanged |
+| Repeated command sent | State does not flip or expand unintentionally |
+| Old lift command arrives after new hold command | Current decision remains respected |
+| Old token calls API after revocation limit | Cannot execute blocked action |
+| Task queued prior to command | Held or handled per policy, no unauthorized delivery |
+| Already-generated file or download link | Does not serve held-scope data per defined limit |
+| One node unresponsive | Reports unknown or partially applied; does not report full success |
+| Restart or scale-out adding new node | Restricted state is preserved |
+| Out-of-scope tenant executes control function | Not blocked outside stated decision |
+| Review deadline reached without lift decision | Measure not automatically treated as no longer needed |
+| Valid lift after meeting criteria | Reopens exact scope, verified and audited |
+| Restore from old backup | Does not lose state or reopen out of process |
 
-Điều kiện thử phải phản ánh đúng hợp đồng. Nếu hệ thống không có loại liên kết tải được cấp trước, ghi rõ mục đó không áp dụng thay vì tạo một tuyên bố chung không được kiểm chứng.
+Test conditions must match the contract. If the system lacks pre-issued download link types, explicitly note non-applicability instead of making an unverified blanket claim.
 
-### 12.3. Kịch bản kiểm tra minh họa
+### 12.3. Illustrative test scenario
 
 ~~~text
-Mục tiêu:
-Xác minh chế độ giữ xuất tenant A không chỉ chặn tác vụ mới.
+Objective:
+Verify tenant A export hold mode does not block only new tasks.
 
-Chuẩn bị:
-- Có tác vụ đang chờ, tác vụ đang chạy và tệp đã tạo của tenant A.
-- Có tài khoản, dữ liệu và tác vụ đối chứng của tenant B.
-- Các điểm quan sát và mốc thời gian được xác định.
-- Người thực hiện có đúng quyền containment trong môi trường thử.
+Preparation:
+- Queued tasks, running tasks, and generated files exist for tenant A.
+- Control account, data, and tasks exist for tenant B.
+- Observation points and timestamps are defined.
+- Executor holds proper containment permissions in the test environment.
 
-Thực hiện:
-1. Tạo lệnh giữ xuất tenant A.
-2. Ghi mốc lệnh được lưu bền vững.
-3. Thử tạo tác vụ mới và tải kết quả thuộc phạm vi.
-4. Quan sát tác vụ đã tồn tại và đường tải được cấp trước đó.
-5. Thêm hoặc khởi động lại một thành phần trong kịch bản thử.
-6. Kiểm tra trạng thái, audit và hoạt động đối chứng của tenant B.
+Execution:
+1. Issue hold command for tenant A exports.
+2. Record durable storage timestamp of the command.
+3. Attempt to create new tasks and download in-scope results.
+4. Observe existing tasks and previously issued download paths.
+5. Add or restart a component in the test scenario.
+6. Verify state, audits, and tenant B control activity.
 
-Đạt khi:
-- Đáp ứng giới hạn hiệu lực và các hành vi đã đặc tả.
-- Không có bàn giao dữ liệu ngoài chính sách giữ.
-- Trạng thái qua restart phù hợp.
-- Phạm vi tác động và bằng chứng được ghi rõ.
+Pass when:
+- Effectiveness limit and specified behaviors are met.
+- No data delivery occurs outside hold policy.
+- State across restarts is accurate.
+- Impact scope and evidence are clearly recorded.
 
-Không đạt hoặc chưa đủ bằng chứng khi:
-Một đường vẫn bàn giao trái chính sách, một nút chưa rõ trạng thái,
-hoặc không thể đối chiếu thời điểm và kết quả cần thiết.
+Fail or insufficient evidence when:
+Any path still delivers against policy, a node's state is unknown,
+or required timestamps and outcomes cannot be reconciled.
 ~~~
 
-Mẫu chỉ mô tả ý định kiểm thử; việc triển khai phụ thuộc kiến trúc và phạm vi được cho phép.
+The template describes test intent only; implementation depends on architecture and authorized scope.
 
-### 12.4. Quan sát lỗi và kịch bản giảm khả năng
+### 12.4. Observing failures and degraded scenarios
 
-Cần thử những lỗi làm biện pháp chỉ áp dụng một phần: mất kết nối đến điểm thực thi, lỗi hệ thống policy, hàng đợi chậm, giới hạn API của nhà cung cấp hoặc kênh logging gián đoạn.
+Test failures that cause partial application: lost connectivity to enforcement points, policy system failures, slow queues, vendor API limits, or disrupted logging channels.
 
-Kết quả mong đợi phải được đặc tả: duy trì hạn chế, chuyển phương án khác, báo cấp xử lý cao hơn hoặc giới hạn chức năng. Không mặc định timeout nghĩa là thành công.
+Expected outcomes must be specified: maintain restrictions, switch to alternate method, escalate, or limit functionality. Never assume a timeout means success.
 
-## 13. Đo lường và báo cáo hiệu lực
+## 13. Measuring and reporting effectiveness
 
-### 13.1. Định nghĩa các mốc trước khi tính thời gian
+### 13.1. Defining milestones before calculating time
 
-Có thể ghi:
+Record:
 
-- Tín hiệu đầu được nhận.
-- Sự cố được phân loại hoặc xác nhận theo quy trình.
-- Quyết định biện pháp được đưa ra.
-- Lệnh được ghi nhận bền vững.
-- Từng điểm thực thi áp dụng.
-- Hiệu lực được kiểm chứng theo phạm vi.
-- Biện pháp được điều chỉnh hoặc gỡ.
+- First signal received.
+- Incident triaged or confirmed per process.
+- Measure decision made.
+- Command durably recorded.
+- Applied per enforcement point.
+- Effectiveness verified per scope.
+- Measure adjusted or lifted.
 
-Khi dùng chỉ số như time to containment, phải nêu rõ mốc bắt đầu, mốc kết thúc và điều kiện kết luận. Không dùng cùng một tên cho các phép đo khác nghĩa.
+When using metrics such as time to containment, clearly state start milestone, end milestone, and conclusion criteria. Do not use the same name for measurements with different meanings.
 
-### 13.2. Không chỉ báo thời gian trung bình
+### 13.2. Do not report only average time
 
-Một số sự cố nhanh có thể che những trường hợp chậm hoặc chưa hoàn tất. Báo cáo có thể cần:
+A few fast incidents can mask slow or incomplete cases. Reports may need:
 
-- Thời gian theo từng sự cố và mức ưu tiên.
-- Tỷ lệ đối tượng đã áp dụng hoặc kiểm chứng.
-- Số đối tượng thất bại hoặc chưa rõ.
-- Những đường gây hại còn mở.
-- Gián đoạn ngoài phạm vi dự kiến.
-- Những lần biện pháp bị mất sau restart hoặc khôi phục.
-- Phần bằng chứng và phụ thuộc nhà cung cấp còn thiếu.
+- Durations per incident and priority level.
+- Rate of targets applied or verified.
+- Count of failed or unknown targets.
+- Harm paths still open.
+- Out-of-scope disruption.
+- Instances where measures were lost after restart or recovery.
+- Missing evidence and vendor dependencies.
 
-Trường hợp chưa hoàn tất không được loại khỏi báo cáo chỉ vì chưa có mốc kết thúc để tính thời gian.
+Incomplete cases must not be dropped from reports merely because they lack an end timestamp to compute duration.
 
-### 13.3. Bản ghi trạng thái mẫu
+### 13.3. Sample status record
 
 ~~~text
-Sự cố: INC-EXPORT-A
-Mục tiêu: Ngăn tiếp tục xuất và bàn giao dữ liệu trong phạm vi đã xác định
-Phạm vi: Danh tính liên quan và luồng xuất tenant A
-Lệnh: Tham chiếu bản ghi có thẩm quyền và phiên bản trạng thái
-Thời điểm: Tín hiệu, quyết định, lưu lệnh, áp dụng và kiểm chứng
-Kết quả: Theo từng API, worker và đường tải
-Giới hạn: Hệ thống hoặc dữ liệu chưa được xác minh
-Tác động nghiệp vụ: Chức năng bị giữ và đối chứng ngoài phạm vi
-Bằng chứng: Tham chiếu hiện vật đã được bảo vệ
-Bước tiếp theo: Điều tra, mở rộng phạm vi hoặc chuẩn bị phục hồi
-Người phụ trách: Vai trò điều phối và chủ hệ thống
+Incident: INC-EXPORT-A
+Objective: Prevent continued data export and delivery within defined scope
+Scope: Related identity and tenant A export flow
+Command: Reference authoritative record and state version
+Timestamps: Signal, decision, command storage, enforcement, and verification
+Outcome: Per API, worker, and download path
+Limitations: Unverified systems or data
+Business impact: Held functions and out-of-scope controls
+Evidence: References to protected artifacts
+Next steps: Investigate, expand scope, or prepare recovery
+Owners: Coordination role and system owner
 ~~~
 
-Các nội dung trong mẫu phải được điền cụ thể khi sử dụng cho sự cố thật. Không dùng một trạng thái tổng hợp để che những phần chưa rõ.
+Template fields must be populated concretely during real incidents. Do not use a single aggregate status to hide unclear parts.
 
-## 14. Gỡ containment và chuyển sang phục hồi
+## 14. Lifting containment and transitioning to recovery
 
-### 14.1. Điều kiện mở lại
+### 14.1. Reopening conditions
 
-Tùy sự cố, có thể cần xác nhận:
+Depending on the incident, verification may require:
 
-- Phạm vi ảnh hưởng đã được đánh giá đến mức đủ để ra quyết định.
-- Đường xâm nhập hoặc khả năng gây hại liên quan đã được xử lý.
-- Danh tính, quyền và cấu hình đích đã được xác minh.
-- Dữ liệu và hiện vật cần giữ đã được quản lý.
-- Các tác vụ tồn và tệp tạm được xử lý đúng.
-- Logging và khả năng phát hiện sẵn sàng.
-- Người có thẩm quyền chấp thuận phạm vi mở lại.
-- Có cách theo dõi và tái áp dụng hạn chế khi phát hiện dấu hiệu mới.
+- Impact scope assessed sufficiently to make decisions.
+- Related intrusion paths or harm capabilities handled.
+- Target identities, permissions, and configurations verified.
+- Data and artifacts needing preservation managed.
+- Backlogged tasks and temporary files handled properly.
+- Logging and detection capabilities ready.
+- Authorized party approves reopening scope.
+- Means exist to monitor and reapply restrictions if new signs appear.
 
-Không mở lại chỉ vì không còn cảnh báo hoặc vì đã cấp một khóa mới. Hệ thống có thể còn quyền trái phép, tác vụ hoặc đường tải không phụ thuộc khóa đó.
+Do not reopen solely because alerts stopped or because a new key was issued. Unauthorized permissions, tasks, or download paths independent of that key may remain.
 
-### 14.2. Mở theo từng phần khi phù hợp
+### 14.2. Partial reopening when appropriate
 
-Có thể khôi phục một phần chức năng hoặc phạm vi đã được xác nhận trước, trong khi giữ hạn chế ở phần chưa đủ cơ sở.
+Verified functions or scopes may be restored first while keeping restrictions on parts lacking sufficient basis.
 
-Mỗi lần mở cần giữ cùng tính rõ ràng: ai quyết định, phạm vi nào, phiên bản cấu hình nào, điều kiện kiểm chứng và cách xử lý nếu sai.
+Each opening needs the same clarity: who decides, which scope, which configuration version, verification criteria, and what to do if wrong.
 
-Đảo ngược thao tác kỹ thuật không phải lúc nào cũng là phục hồi an toàn. Một rule bị gỡ có thể khôi phục cả đường dữ liệu chưa được làm sạch hoặc chưa được đánh giá.
+Reversing a technical operation is not always safe recovery. Removing a rule might restore an uncleaned or unassessed data path.
 
-### 14.3. Biến bài học thành yêu cầu trong SDLC
+### 14.3. Turning lessons into SDLC requirements
 
-Sau sự cố hoặc diễn tập:
+After an incident or drill:
 
-1. Xác định khả năng nào thiếu hoặc không đạt.
-2. Viết yêu cầu đo được với chủ thể, phạm vi và giới hạn.
-3. Liên kết với rủi ro và thiết kế cần thay đổi.
-4. Bổ sung kiểm thử và dữ liệu thử.
-5. Lưu bằng chứng của phiên bản mới.
-6. Cập nhật runbook và trách nhiệm vận hành.
-7. Duy trì ca hồi quy cho lỗi đã được xử lý.
+1. Identify which capabilities were missing or failed.
+2. Write measurable requirements with principal, scope, and limits.
+3. Link to risks and designs needing changes.
+4. Add tests and test data.
+5. Save evidence of the new version.
+6. Update runbooks and operational responsibilities.
+7. Maintain regression cases for fixed flaws.
 
-Ví dụ, phát hiện “khóa API nhưng bản xuất cũ vẫn tải được” cần dẫn đến yêu cầu và thiết kế cho đường bàn giao dữ liệu. Chỉ bổ sung một dòng vào checklist vận hành có thể chưa đủ nếu nền tảng thiếu khả năng kỹ thuật.
+For example, discovering "API locked yet old export still downloadable" should lead to requirements and designs for data delivery paths. Adding a line to an operational checklist may be insufficient if the platform lacks technical capability.
 
-## 15. Sai sót thường gặp
+## 15. Common mistakes
 
-| Sai sót | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Đồng nhất nhận lệnh với có hiệu lực | Báo thành công khi điểm thực thi chưa cập nhật | Tách trạng thái và có kiểm chứng hành vi |
-| Chỉ khóa tài khoản | Token, tác vụ hoặc đường tải tiếp tục gây hại | Phân tích toàn bộ chuỗi danh tính và dữ liệu |
-| Chỉ chặn tại UI hoặc một gateway | Còn đường gọi trực tiếp hoặc phía sau | Kiểm kê giao diện và điểm thực thi |
-| Cố định phạm vi theo giả định đầu | Bỏ hoạt động liên quan mới | Cập nhật phạm vi theo bằng chứng |
-| Biện pháp mất sau restart | Hệ thống tự mở lại ngoài quyết định | Duy trì trạng thái và kiểm tra nút mới |
-| Gỡ tự động theo ngày dự kiến | Nguy cơ còn tồn tại nhưng hạn chế biến mất | Phân biệt hạn xem xét và điều kiện kết thúc |
-| Cắt mọi telemetry ngoài kế hoạch | Không đánh giá được phạm vi và hiệu lực | Bảo vệ đường quan sát cần thiết hoặc ghi rõ giới hạn |
-| Thu thập mọi dữ liệu không phân biệt | Tạo thêm bản sao và người tiếp cận thông tin nhạy cảm | Giới hạn hiện vật theo mục tiêu và thẩm quyền |
-| Xóa hoặc khởi động lại theo thói quen | Mất bằng chứng hoặc tăng gián đoạn | Quyết định theo kịch bản và ghi hành động |
-| Không có quyền gỡ hoặc người thay thế | Dịch vụ bị giữ không ai quản lý | Thiết kế trách nhiệm và quyền từ trước |
-| Không kiểm tra ngoài phạm vi | Biện pháp ảnh hưởng tenant hoặc chức năng khác | Có đối chứng phù hợp trong kiểm thử |
-| Gọi containment là xử lý xong | Bỏ nguyên nhân, hậu quả hoặc điều kiện phục hồi | Giữ riêng mục tiêu và bằng chứng của từng hoạt động |
+| Equating command receipt with effectiveness | Reports success before enforcement points update | Separate states and perform behavioral verification |
+| Only locking the account | Tokens, tasks, or download paths continue causing harm | Analyze entire identity and data chain |
+| Blocking only at UI or one gateway | Direct or backend call paths remain | Inventory interfaces and enforcement points |
+| Fixing scope to initial assumption | Misses newly related activity | Update scope based on evidence |
+| Measures lost on restart | System reopens outside decision | Persist state and check new nodes |
+| Auto-lifting on projected date | Threat persists while restriction disappears | Distinguish review deadlines from termination conditions |
+| Cutting all telemetry unintentionally | Cannot assess scope and effectiveness | Protect essential observation paths or document limits |
+| Collecting all data indiscriminately | Creates more copies and sensitive data access | Restrict artifacts by objective and authority |
+| Deleting or rebooting out of habit | Loses evidence or increases disruption | Decide by scenario and record actions |
+| No lift authority or backup | Service held unmanaged | Design responsibilities and permissions upfront |
+| Not testing out-of-scope | Measure impacts other tenants or functions | Include appropriate control groups in testing |
+| Calling containment complete resolution | Ignores root cause, impact, or recovery conditions | Keep separate goals and evidence per activity |
 
-## 16. Tiêu chí sẵn sàng của yêu cầu containment
+## 16. Readiness criteria for containment requirements
 
-Đây là kiểm tra về khả năng đặc tả và kiểm chứng, không phải kết luận mọi sự cố đều có thể được khoanh vùng hoàn toàn.
+This checks specification and verification capability, not a claim that every incident can be completely contained.
 
-- [ ] Có kịch bản sự cố và thiệt hại cần ngăn cụ thể.
-- [ ] Đơn vị khoanh vùng và phạm vi kỹ thuật được xác định.
-- [ ] Có người hoặc cơ chế đủ thẩm quyền thực hiện và gỡ biện pháp.
-- [ ] Các điều kiện kích hoạt, hành động và giới hạn tự động hóa rõ.
-- [ ] Xác thực và phân quyền của đường điều khiển được kiểm thử.
-- [ ] Token, phiên, quyền ủy nhiệm và cache đã được xem xét.
-- [ ] Tác vụ chờ, tác vụ đang chạy, tệp và đường tải cũ đã được xem xét.
-- [ ] Có mốc thời gian, giới hạn hiệu lực và cách đo.
-- [ ] Phân biệt nhận lệnh, thực thi, kiểm chứng và áp dụng một phần.
-- [ ] Có hành vi khi một điểm thực thi không phản hồi.
-- [ ] Trạng thái được duy trì qua restart, mở rộng và khôi phục.
-- [ ] Logging và bằng chứng được bảo vệ, có nguồn và lịch sử phù hợp.
-- [ ] Tác động nghiệp vụ và chức năng ngoài phạm vi được xác định.
-- [ ] Có tiêu chí gỡ containment và điều kiện phục hồi.
-- [ ] Biện pháp tạm có người sở hữu và lịch xem xét.
-- [ ] Kiểm thử kỹ thuật và diễn tập phối hợp tạo được bằng chứng tương ứng.
-- [ ] Các khoảng trống phát hiện được đưa trở lại vòng đời yêu cầu.
+- [ ] Specific incident scenario and harm to prevent exist.
+- [ ] Containment units and technical scope are defined.
+- [ ] Authorized person or mechanism exists to execute and lift measures.
+- [ ] Triggering conditions, actions, and automation bounds are clear.
+- [ ] Authentication and authorization of control paths are tested.
+- [ ] Tokens, sessions, delegated permissions, and caches are considered.
+- [ ] Queued tasks, running tasks, files, and old download paths are considered.
+- [ ] Timestamps, effectiveness limits, and measurement methods exist.
+- [ ] Command received, enforced, verified, and partially applied are distinguished.
+- [ ] Behavior exists when an enforcement point is unresponsive.
+- [ ] State persists across restarts, scaling, and recovery.
+- [ ] Logging and evidence are protected, with proper provenance and history.
+- [ ] Business impact and out-of-scope functions are identified.
+- [ ] Criteria exist for lifting containment and recovery conditions.
+- [ ] Temporary measures have an owner and review schedule.
+- [ ] Technical tests and coordination drills produce corresponding evidence.
+- [ ] Discovered gaps feed back into the requirements lifecycle.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [NIST SP 800-61 Rev. 3 — trang công bố chính thức](https://csrc.nist.gov/pubs/sp/800/61/r3/final): ứng phó sự cố trong quản lý rủi ro theo CSF 2.0.
-- [NIST SP 800-61 Rev. 3 — toàn văn](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf): RS.MI-01 về containment, RS.MI-02 về eradication và các kết quả phục hồi liên quan.
-- [NIST Cybersecurity Framework 2.0](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf): các nhóm kết quả Respond, Incident Analysis, Incident Mitigation và Recover.
+- [NIST SP 800-61 Rev. 3 — official publication page](https://csrc.nist.gov/pubs/sp/800/61/r3/final): incident response in risk management per CSF 2.0.
+- [NIST SP 800-61 Rev. 3 — full text](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf): RS.MI-01 on containment, RS.MI-02 on eradication, and related recovery outcomes.
+- [NIST Cybersecurity Framework 2.0](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf): Respond, Incident Analysis, Incident Mitigation, and Recover outcome categories.

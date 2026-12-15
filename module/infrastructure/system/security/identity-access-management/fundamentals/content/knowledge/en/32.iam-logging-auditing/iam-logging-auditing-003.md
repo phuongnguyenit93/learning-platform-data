@@ -1,44 +1,44 @@
 # MFA event
 
-## 1. MFA event là gì?
+## 1. What is an MFA event?
 
-**MFA event** là bản ghi mô tả một sự kiện liên quan đến xác thực đa yếu tố: đăng ký authenticator, tạo challenge, gửi yêu cầu xác minh, kiểm tra một lần thử, từ chối push, hết hạn, phục hồi hoặc thu hồi phương thức xác thực.
+An **MFA event** is a record describing an event related to multi-factor authentication: registering an authenticator, creating a challenge, sending a verification request, checking an attempt, denying a push, expiration, recovery, or revoking an authentication method.
 
-Trong logging và audit IAM, mục tiêu không phải ghi lại bí mật người dùng đã nhập. Mục tiêu là biết bước nào đã xảy ra, với chủ thể và tài khoản nào, kết quả gì, bằng chứng đến từ đâu và sự kiện đó thuộc giao dịch xác thực nào.
+In IAM logging and auditing, the goal is not to record the secret the user entered. The goal is to know which step occurred, with which subject and account, what the outcome was, where the evidence came from, and which authentication transaction the event belongs to.
 
-Ví dụ, dòng log `MFA success` không cho biết thành công ở bước gửi OTP, kiểm tra mã hay hoàn tất toàn bộ đăng nhập. Nếu không có ngữ nghĩa rõ ràng, dashboard có thể báo đăng nhập thành công trong khi người dùng chưa được cấp phiên.
+For example, the log line `MFA success` does not indicate whether success occurred when sending the OTP, checking the code, or completing the entire login. Without clear semantics, dashboards might report a successful login when the user has not been granted a session.
 
-Logging cần bao phủ cả kết quả xác thực thành công và thất bại để hỗ trợ phát hiện, điều tra. OWASP xem các kết quả này là những sự kiện bảo mật quan trọng của ứng dụng. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+Logging needs to cover both successful and failed authentication outcomes to support detection and investigation. OWASP considers these outcomes important application security events. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Bài học tập trung vào cách thiết kế và sử dụng bản ghi MFA. Tên sự kiện và schema bên dưới là ví dụ tự xây dựng để giải thích, không phải tên bắt buộc của mọi IdP hoặc sản phẩm MFA.
+This lesson focuses on how to design and use MFA records. The event names and schemas below are self-constructed examples for explanation, not mandatory names for every IdP or MFA product.
 
-## 2. Phân biệt các mức thành công
+## 2. Distinguishing levels of success
 
-Một luồng MFA có nhiều bước và mỗi bước có thể thành công độc lập với các bước còn lại.
+An MFA flow has multiple steps, and each step can succeed independently of the others.
 
-| Bản ghi hoặc trạng thái | Điều đã được xác nhận | Điều chưa được suy ra |
+| Record or state | What has been confirmed | What cannot be inferred yet |
 |---|---|---|
-| Challenge được tạo | Máy chủ đã khởi tạo một yêu cầu xác minh | Người dùng đã nhận hoặc đã hoàn tất yêu cầu |
-| Nhà cung cấp chấp nhận gửi | Nhà cung cấp nhận yêu cầu gửi tin hoặc push | Tin đã tới thiết bị hoặc người dùng đã đọc |
-| Thông báo được xác nhận đã giao | Nguồn giao nhận báo trạng thái giao theo khả năng của nó | Người dùng đã xác thực thành công |
-| Một lần thử được xác minh | Verifier chấp nhận bằng chứng của lần thử theo cơ chế tương ứng | Toàn bộ giao dịch đăng nhập đã hoàn tất |
-| Challenge hoàn tất | Challenge chuyển sang trạng thái kết thúc hợp lệ | Mọi điều kiện đăng nhập hoặc step-up đều đã đáp ứng |
-| Giao dịch xác thực hoàn tất | Hệ thống xác nhận đầy đủ các bước cần thiết cho giao dịch đó | Người dùng có quyền với mọi tài nguyên |
-| Phiên được cấp | Ứng dụng tạo phiên theo ngữ cảnh đã kiểm tra | Mọi yêu cầu nghiệp vụ tiếp theo đều được cho phép |
+| Challenge created | The server initiated a verification request | The user received or completed the request |
+| Provider accepted delivery | The provider accepted the request to send a message or push | The message reached the device or the user read it |
+| Notification confirmed delivered | The delivery source reported delivery status per its capability | The user authenticated successfully |
+| An attempt verified | The verifier accepted the attempt's evidence per the corresponding mechanism | The entire login transaction completed |
+| Challenge completed | The challenge transitioned to a valid terminal state | All login or step-up conditions are satisfied |
+| Authentication transaction completed | The system confirmed all required steps for that transaction | The user has permission on all resources |
+| Session issued | The application created a session per verified context | All subsequent business requests will be allowed |
 
-Một OTP hợp lệ có thể xuất hiện trong giao dịch sau đó bị từ chối vì tài khoản đã bị khóa. Ngược lại, đăng nhập hoàn tất nhưng thao tác export bị từ chối có thể là quyết định phân quyền nghiệp vụ, không phải MFA thất bại.
+A valid OTP may appear in a transaction that is subsequently denied because the account was locked. Conversely, a completed login where an export operation is denied may be a business authorization decision, not an MFA failure.
 
-Tên event, trường kết quả và dashboard cần giữ được những khác biệt này. Không dùng một cờ `mfaSuccess=true` để đại diện cho mọi trạng thái từ gửi mã đến truy cập tài nguyên.
+Event names, outcome fields, and dashboards must preserve these distinctions. Do not use a single `mfaSuccess=true` flag to represent every state from sending a code to accessing a resource.
 
-## 3. Những nhóm sự kiện cần mô hình hóa
+## 3. Event categories to model
 
-### 3.1. Vòng đời authenticator
+### 3.1. Authenticator lifecycle
 
-Các sự kiện đáng quan tâm gồm bắt đầu đăng ký, xác nhận liên kết authenticator với tài khoản, thay đổi phương thức, thay thế thiết bị, thu hồi và phục hồi.
+Events of interest include starting enrollment, confirming authenticator binding to an account, changing methods, replacing a device, revocation, and recovery.
 
-NIST SP 800-63B mô tả việc duy trì bản ghi về authenticator gắn với tài khoản và thời điểm các thay đổi vòng đời quan trọng. Điều này cho thấy audit không nên chỉ tập trung vào các lần nhập mã khi đăng nhập. [NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+NIST SP 800-63B describes maintaining records of authenticators bound to an account and the timing of important lifecycle changes. This shows auditing should not focus solely on entering codes during login. [NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Ví dụ các tên sự kiện:
+Example event names:
 
 ```text
 MFA_ENROLLMENT_STARTED
@@ -48,71 +48,71 @@ MFA_RECOVERY_STARTED
 MFA_RECOVERY_COMPLETED
 ```
 
-Bắt đầu đăng ký chưa có nghĩa authenticator đã được liên kết thành công. Việc tạo mã dự phòng cũng khác với sử dụng một mã dự phòng; cả hai đều không cần ghi giá trị mã vào log.
+Starting enrollment does not mean the authenticator has been successfully bound. Generating backup codes also differs from using a backup code; neither needs to log the code values.
 
-### 3.2. Challenge, gửi thông báo và lần thử
+### 3.2. Challenge, delivery, and attempts
 
-Một taxonomy minh họa:
+An illustrative taxonomy:
 
-| Event type | Thời điểm ghi | Dữ liệu hữu ích |
+| Event type | When logged | Useful data |
 |---|---|---|
-| `MFA_CHALLENGE_CREATED` | Challenge được tạo hợp lệ | Giao dịch, phương thức, mục đích, thời hạn |
-| `MFA_DELIVERY_ACCEPTED` | Nhà cung cấp chấp nhận yêu cầu gửi | Challenge reference, nhà cung cấp, mã tham chiếu không bí mật |
-| `MFA_ATTEMPT_RESULT` | Có kết quả một lần xác minh | Attempt reference, phương thức, outcome và reason code |
-| `MFA_ATTEMPT_THROTTLED` | Một phép thử bị chặn trước khi xác minh | Phạm vi giới hạn và lý do nội bộ cần thiết |
-| `MFA_CHALLENGE_CLOSED` | Challenge kết thúc | Thành công, người dùng từ chối, hết hạn hoặc bị hủy |
+| `MFA_CHALLENGE_CREATED` | Challenge validly created | Transaction, method, purpose, expiration |
+| `MFA_DELIVERY_ACCEPTED` | Provider accepts send request | Challenge reference, provider, non-secret reference ID |
+| `MFA_ATTEMPT_RESULT` | Verification attempt yields an outcome | Attempt reference, method, outcome, and reason code |
+| `MFA_ATTEMPT_THROTTLED` | An attempt blocked before verification | Throttle scope and necessary internal reason |
+| `MFA_CHALLENGE_CLOSED` | Challenge ends | Success, user denied, expired, or canceled |
 
-Một lần nhập mã sai có thể chỉ làm giảm số lượt còn lại, trong khi challenge vẫn hoạt động. Vì vậy, kết quả của một attempt không nên tự động được diễn giải là trạng thái kết thúc của challenge.
+Entering a wrong code once may only decrement the remaining attempts while the challenge stays active. Therefore, the outcome of an attempt should not automatically be interpreted as the terminal state of the challenge.
 
-Throttling cũng không chứng minh người gọi nhập sai mã: nếu verifier chưa kiểm tra mã, sự kiện cần phản ánh rằng phép thử bị giới hạn chứ không khẳng định credential không hợp lệ.
+Throttling also does not prove the caller entered a wrong code: if the verifier has not checked the code, the event must reflect that the attempt was rate-limited rather than asserting invalid credentials.
 
-### 3.3. Kết quả giao dịch và cấp phiên
+### 3.3. Transaction outcome and session issuance
 
-Có thể dùng các sự kiện riêng như `AUTHENTICATION_TRANSACTION_COMPLETED`, `AUTHENTICATION_TRANSACTION_DENIED` và `SESSION_CREATED` để mô tả kết quả toàn bộ luồng.
+Separate events such as `AUTHENTICATION_TRANSACTION_COMPLETED`, `AUTHENTICATION_TRANSACTION_DENIED`, and `SESSION_CREATED` can be used to describe the outcome of the entire flow.
 
-Nếu MFA phục vụ một thao tác nhạy cảm trong phiên đã tồn tại, mục đích cần thể hiện `STEP_UP` cùng tham chiếu hành động phù hợp, thay vì đếm nó như một lần đăng nhập mới.
+If MFA serves a sensitive operation within an existing session, the purpose must indicate `STEP_UP` with an appropriate action reference rather than counting it as a new login.
 
-Việc nhận diện phương thức cũng cần có ý nghĩa rõ ràng. Tên chung `OTP` có thể chưa đủ để phân biệt mã thời gian, mã qua tin nhắn hoặc phương thức khác mà hệ thống hỗ trợ. Đồng thời, hai bước nhập cùng loại bí mật không tự động chứng minh đã dùng hai yếu tố độc lập.
+Method identification must also have clear semantics. A generic name `OTP` may be insufficient to distinguish time-based codes, SMS codes, or other methods supported by the system. Furthermore, two steps entering the same type of secret do not automatically prove two independent factors were used.
 
-## 4. Định danh và ngữ cảnh để liên kết sự kiện
+## 4. Identifiers and context for linking events
 
-Một cuộc điều tra thường cần liên kết những sự kiện phát sinh ở ứng dụng, IdP, dịch vụ MFA và hệ thống cấp phiên. Chỉ dựa vào email và thời gian gần nhau dễ ghép nhầm các giao dịch chạy đồng thời.
+An investigation often needs to link events emitted across the application, IdP, MFA service, and session issuance system. Relying solely on email and close timestamps easily mismatches concurrent transactions.
 
-Các định danh nên có trách nhiệm khác nhau:
+Identifiers should have distinct responsibilities:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `eventId` | Nhận diện một sự kiện đã phát sinh để theo dõi và khử bản sao |
-| `authenticationTransactionId` | Liên kết các bước của cùng giao dịch đăng nhập hoặc step-up |
-| `challengeRef` | Nhận diện challenge bằng tham chiếu nội bộ được phép đưa vào audit |
-| `attemptRef` | Phân biệt các lần thử trong một challenge |
-| `requestId` hoặc `traceId` | Theo dõi một yêu cầu hoặc chuỗi xử lý kỹ thuật |
-| `authenticatorRef` | Tham chiếu authenticator mà không ghi secret của nó |
-| `sessionRef` | Liên kết phiên bằng giá trị dành cho audit, không dùng trực tiếp để xác thực |
+| `eventId` | Identify an emitted event for tracking and deduplication |
+| `authenticationTransactionId` | Link steps of the same login or step-up transaction |
+| `challengeRef` | Identify a challenge using an internal reference permitted in audits |
+| `attemptRef` | Distinguish attempts within a challenge |
+| `requestId` or `traceId` | Trace a technical request or processing chain |
+| `authenticatorRef` | Reference an authenticator without logging its secret |
+| `sessionRef` | Link a session using an audit-only value not usable directly to authenticate |
 
-Tham chiếu audit không nên là một bearer credential. Nếu một ID hoặc URL có thể dùng để hoàn tất challenge, tải credential hay tiếp tục phiên, không đưa nguyên giá trị đó vào log chỉ vì nó được gọi là “ID”.
+An audit reference must not be a bearer credential. If an ID or URL can be used to complete a challenge, download a credential, or resume a session, do not put the raw value in logs just because it is called an "ID".
 
-Nếu cần liên kết phiên, có thể dùng tham chiếu thay thế hoặc giá trị dẫn xuất có bảo vệ theo thiết kế của hệ thống. Không ghi cookie phiên hoặc access token đầy đủ vào bản ghi.
+If session linkage is needed, a surrogate reference or protected derived value per system design can be used. Do not record full session cookies or access tokens in the log.
 
-### Actor và tài khoản bị tác động
+### Actor and affected account
 
-Đối với một lần xác minh của người dùng, actor và tài khoản đích có thể là cùng một chủ thể trong ngữ cảnh đã được xác thực trước đó. Với thao tác quản trị đặt lại MFA, actor là người quản trị hoặc workload thực hiện, còn tài khoản đích là người bị thay đổi authenticator.
+For a user's verification attempt, the actor and target account may be the same subject within a previously authenticated context. For an administrative MFA reset, the actor is the administrator or executing workload, while the target account is the person whose authenticator is changed.
 
-Nếu có thao tác thay người dùng, cần giữ người thực hiện thật và người được đại diện theo mô hình của hệ thống. Không ghi mọi hành động như thể chính chủ tài khoản đích đã thực hiện.
+If acting on behalf of a user, preserve both the real executor and the represented person according to the system's model. Do not log every action as if the target account owner performed it themselves.
 
-Trước khi identity được xác minh, tên đăng nhập được trình bày chỉ là thông tin ứng viên. Không gán một actor đã xác thực cho mọi yêu cầu chỉ vì tìm thấy một tài khoản khớp tên đó trong directory. Có thể tách định danh được trình bày đã được bảo vệ khỏi chủ thể đã xác thực.
+Before identity is verified, a presented username is only candidate information. Do not assign an authenticated actor to every request merely because a matching account was found in the directory. A protected presented identifier can be kept separate from the authenticated subject.
 
-### Tenant và nguồn dữ liệu
+### Tenant and data provenance
 
-Tenant phải được lấy từ ngữ cảnh đã xác minh của luồng. Một `tenantId` do client tự gửi không đủ để định tuyến log vào kho mà quản trị viên tenant đó được xem.
+The tenant must come from the verified context of the flow. A self-declared `tenantId` sent by the client is insufficient to route logs into a store viewable by that tenant's administrator.
 
-Với identity liên kết qua nhiều nguồn, cần đủ ngữ cảnh nguồn phát hành hoặc directory để tránh ghép cùng một chuỗi `subjectId` của hai hệ thống khác nhau.
+For identities federated across multiple sources, sufficient issuer or directory context is needed to avoid merging identical `subjectId` strings from two different systems.
 
-IP và thông tin thiết bị cũng cần ghi kèm nguồn và mức tin cậy phù hợp. Một header do client tự khai không được biến thành bằng chứng rằng thao tác đến từ thiết bị đã được quản lý.
+IP and device information must also be logged with provenance and appropriate trust levels. A client-declared header must not be turned into proof that an operation came from a managed device.
 
-## 5. Ví dụ một MFA event có cấu trúc
+## 5. Example of a structured MFA event
 
-Ví dụ sau mô tả một lần thử TOTP đã được verifier chấp nhận trong giao dịch đăng nhập. Người gọi đã đi qua bước xác thực ban đầu; sự kiện này chưa tuyên bố toàn bộ giao dịch hoàn tất.
+The following example describes a TOTP attempt accepted by the verifier during a login transaction. The caller has passed the initial authentication step; this event does not claim the entire transaction is complete.
 
 ```json
 {
@@ -143,198 +143,198 @@ Ví dụ sau mô tả một lần thử TOTP đã được verifier chấp nhậ
 }
 ```
 
-Schema này không chứa OTP, secret TOTP, QR code đăng ký, cookie hoặc token. Các tham chiếu là dữ liệu minh họa dành cho audit, không phải credential có thể dùng để truy cập.
+This schema contains no OTP, TOTP secret, enrollment QR code, cookie, or token. The references are illustrative data for auditing, not credentials usable for access.
 
-`PRIMARY_AUTHENTICATED` trong ví dụ chỉ mô tả ngữ cảnh mà hệ thống đã xác nhận ở bước trước. Nó không tự đồng nghĩa mọi điều kiện MFA, policy đăng nhập hoặc quyền nghiệp vụ đều đã đáp ứng.
+`PRIMARY_AUTHENTICATED` in the example only describes the context the system confirmed in the previous step. It does not automatically mean all MFA conditions, login policies, or business permissions have been satisfied.
 
-Các hệ thống dùng IdP bên ngoài có thể nhận thông tin về phương thức hoặc mức xác thực trong kết quả giao thức. Chỉ dùng thông tin đã được kiểm tra theo mô hình tin cậy của giao thức và nguồn phát hành; không lấy một cờ `mfa=true` do client tự gửi làm bằng chứng audit.
+Systems using external IdPs may receive method or authentication level info in protocol responses. Use only information verified according to the trust model of the protocol and issuer; do not take a client-sent `mfa=true` flag as audit evidence.
 
-Nên chuẩn hóa các trường có thể so sánh như event type, outcome, phương thức và reason code. Có thể giữ tên loại sự kiện từ nhà cung cấp nếu cần truy vết, nhưng không vì thế lưu nguyên toàn bộ payload chứa dữ liệu nhạy cảm.
+Comparable fields such as event type, outcome, method, and reason code should be normalized. The provider's event type name can be kept if needed for traceability, without storing the entire raw payload containing sensitive data.
 
-## 6. Bí mật và dữ liệu cần loại khỏi log
+## 6. Secrets and data to exclude from logs
 
-OTP là bí mật xác thực. OWASP khuyến cáo không ghi giá trị OTP vào log; việc mã có thời hạn ngắn không làm nó trở thành dữ liệu được phép công khai. [OWASP Multifactor Authentication Cheat Sheet — OTP Handling](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#one-time-password-otp-handling-and-storage).
+OTPs are authentication secrets. OWASP advises against logging OTP values; a code having a short lifetime does not make it publicly permissible data. [OWASP Multifactor Authentication Cheat Sheet — OTP Handling](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#one-time-password-otp-handling-and-storage).
 
-Những dữ liệu cần tránh ghi trực tiếp gồm:
+Data to avoid logging directly includes:
 
-- Mật khẩu, OTP, mã dự phòng và mã phục hồi.
-- Secret tạo TOTP, URI đăng ký hoặc nội dung QR chứa secret.
-- Private key và credential dùng để gọi nhà cung cấp MFA.
-- Access token, refresh token, cookie phiên và liên kết xác thực có thể sử dụng được.
-- Toàn bộ request hoặc response xác thực chưa qua lọc.
-- Dữ liệu sinh trắc học thô hoặc thông tin thiết bị không cần thiết cho mục đích audit.
+- Passwords, OTPs, backup codes, and recovery codes.
+- TOTP generation secrets, enrollment URIs, or QR contents containing secrets.
+- Private keys and credentials used to call MFA providers.
+- Access tokens, refresh tokens, session cookies, and usable authentication links.
+- Unfiltered full authentication requests or responses.
+- Raw biometric data or device info unnecessary for audit purposes.
 
-Với authenticator thực hiện kiểm tra sinh trắc học cục bộ, máy chủ có thể chỉ biết kết quả hoặc thuộc tính giao thức liên quan mà nó thực sự xác minh được. Không tự suy ra hoặc thu thập loại sinh trắc học người dùng đã sử dụng nếu hệ thống không có bằng chứng và nhu cầu phù hợp.
+For authenticators performing local biometric checks, the server may only know the outcome or relevant protocol attributes it actually verifies. Do not infer or collect the biometric type the user used if the system lacks evidence and a valid need.
 
-Địa chỉ email, số điện thoại, IP và tên thiết bị có thể hữu ích trong điều tra nhưng cũng cần được giảm thiểu, che bớt hoặc giới hạn quyền đọc. Không nên đưa những giá trị đó vào mọi bản ghi nếu một định danh nội bộ đủ để phục vụ mục đích.
+Email addresses, phone numbers, IPs, and device names can aid investigations but also need to be minimized, masked, or read-restricted. Do not put those values into every record if an internal identifier suffices for the purpose.
 
-OWASP cũng lưu ý việc hạn chế ghi trực tiếp token, mật khẩu, giá trị nhận diện phiên và dữ liệu nhạy cảm trong application log. [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP also notes restricting direct logging of tokens, passwords, session identifiers, and sensitive data in application logs. [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-### Log injection và dữ liệu do bên ngoài cung cấp
+### Log injection and externally supplied data
 
-Tên thiết bị, user agent hoặc thông báo từ nhà cung cấp có thể chứa ký tự không mong đợi. Nếu nối thẳng chúng vào dòng log, dữ liệu đầu vào có thể phá cấu trúc hoặc tạo bản ghi giả trong giao diện đọc log.
+Device names, user agents, or provider messages may contain unexpected characters. Concatenating them directly into log lines lets input break structure or forge fake records in log reading UIs.
 
-Nên dùng serializer cho log có cấu trúc, kiểm tra kiểu và độ dài, cùng cơ chế encode phù hợp với đầu ra. Một danh sách trường được phép ghi an toàn hơn việc dump toàn bộ object rồi cố che bí mật sau đó.
+Use structured log serializers, type and length checks, and output-appropriate encoding. An allowlist of permitted fields is safer than dumping an entire object and trying to redact secrets afterward.
 
-Việc che bí mật phải bao phủ cả debug log, exception, tracing, dead-letter queue và công cụ hỗ trợ. Tắt trường OTP trong audit chính không có tác dụng đầy đủ nếu request body vẫn xuất hiện trong trace.
+Secret masking must cover debug logs, exceptions, tracing, dead-letter queues, and support tools. Turning off the OTP field in the main audit is not fully effective if the request body still appears in traces.
 
-## 7. Trạng thái challenge, sự kiện trùng và thứ tự thời gian
+## 7. Challenge state, duplicate events, and chronological order
 
-Một luồng minh họa có thể như sau:
+An illustrative flow might look like:
 
 ```text
-Xác thực ban đầu thành công
+Initial authentication succeeds
         ↓
 MFA_CHALLENGE_CREATED
         ↓
-MFA_DELIVERY_ACCEPTED nếu phương thức cần gửi
+MFA_DELIVERY_ACCEPTED if the method requires sending
         ↓
-Một hoặc nhiều MFA_ATTEMPT_RESULT
+One or more MFA_ATTEMPT_RESULT
         ↓
 MFA_CHALLENGE_CLOSED
         ↓
-Đánh giá các điều kiện còn lại của giao dịch
+Evaluate remaining transaction conditions
         ↓
-AUTHENTICATION_TRANSACTION_COMPLETED hoặc DENIED
+AUTHENTICATION_TRANSACTION_COMPLETED or DENIED
         ↓
-SESSION_CREATED nếu luồng cần cấp phiên và được phép
+SESSION_CREATED if the flow requires issuing a session and is allowed
 ```
 
-Không phải phương thức nào cũng có bước gửi tin, và một giao dịch có thể có nhiều challenge. Schema cần biểu diễn được quan hệ này thay vì giả định mỗi giao dịch chỉ có đúng một dòng MFA.
+Not every method has a message-sending step, and one transaction can have multiple challenges. The schema needs to represent this relationship instead of assuming every transaction has exactly one MFA line.
 
-### Thời điểm xảy ra khác thời điểm tiếp nhận
+### Occurred time differs from received time
 
-`occurredAt` biểu diễn thời điểm sự kiện xảy ra theo nguồn. `receivedAt` biểu diễn lúc thành phần nhận tiếp nhận sự kiện. Một webhook vừa tới có thể mô tả sự kiện đã xảy ra trước đó.
+`occurredAt` represents when the event occurred according to the source. `receivedAt` represents when the receiving component ingested the event. A newly arrived webhook may describe an event that occurred earlier.
 
-Các hệ thống cần định dạng thời gian rõ múi giờ và theo dõi độ lệch đồng hồ. Thứ tự theo thời gian nhận không đủ để khẳng định thứ tự nhân quả giữa mọi dịch vụ. Có thể cần phiên bản trạng thái, số thứ tự từ nguồn hoặc liên kết nguyên nhân theo mô hình được hỗ trợ.
+Systems need clear timezone formatting and clock-skew monitoring. Ordering by receive time is insufficient to assert causal order across all services. State versions, source sequence numbers, or causal links per the supported model may be needed.
 
-Không để một thông báo “đang chờ” đến muộn làm trạng thái challenge đã hoàn tất quay lại chờ. Đồng thời, log cần giữ được việc thông báo đến muộn mà không sửa lịch sử cũ để làm nó trông như luôn đến đúng thứ tự.
+Do not let a late-arriving "pending" notification revert a completed challenge state back to pending. At the same time, logs should preserve the late arrival without rewriting old history to make it look like it always arrived in order.
 
-### Bản sao sự kiện khác lần thử mới
+### Duplicate events differ from new attempts
 
-Nhà cung cấp hoặc hàng đợi có thể gửi lại cùng một sự kiện. Dùng `eventId` ổn định trong phạm vi nguồn giúp nhận ra bản sao do retry, nhưng không nên gộp mọi event cùng tài khoản và outcome thành một sự kiện duy nhất.
+Providers or queues may redeliver the same event. Using a stable `eventId` within the source scope helps recognize duplicates from retries, but do not merge all events with the same account and outcome into a single event.
 
-Hai lần nhập mã sai thực sự là hai lần thử khác nhau. Ngược lại, ba bản sao của cùng một thông báo không được làm dashboard đếm thành ba lần thất bại hay ba lần người dùng từ chối push.
+Two mistyped codes are genuinely two distinct attempts. Conversely, three copies of the same notification must not cause dashboards to count three failures or three user push denials.
 
-Việc khử trùng cần kết hợp với xác thực nguồn và kiểm tra định dạng. Một event ID do nguồn không được tin cậy tự khai không đủ để cho phép ghi đè hoặc loại bỏ một sự kiện hợp lệ khác.
+Deduplication needs to be combined with source authentication and format validation. A self-declared event ID from an untrusted source is not enough to allow overwriting or discarding another valid event.
 
-Trạng thái xác thực chuẩn phải được quản lý tại thành phần thực thi xác thực. Kho log bất đồng bộ không nên trở thành nơi duy nhất đếm lượt OTP hoặc quyết định một challenge đã được dùng, vì sự kiện có thể trễ, lặp hoặc thiếu.
+Authoritative authentication state must be managed at the component enforcing authentication. Asynchronous log stores should not become the sole place counting OTP attempts or deciding whether a challenge has been used, because events can be delayed, duplicated, or missing.
 
-## 8. Thay đổi phương thức MFA là sự kiện đặc quyền
+## 8. MFA method changes are privileged events
 
-Liên kết một authenticator mới, vô hiệu hóa MFA hoặc đặt lại phương thức có thể thay đổi cách kiểm soát tài khoản trong những lần đăng nhập sau. Các hành động này cần được quan sát tương xứng, không chỉ ghi một dòng “profile updated”.
+Binding a new authenticator, disabling MFA, or resetting a method can alter how an account is controlled in subsequent logins. These actions need commensurate observability, not just a "profile updated" line.
 
-Một sự kiện quản trị cần cho biết ai yêu cầu thay đổi, tài khoản nào bị tác động, loại thay đổi, kết quả và căn cứ quy trình như ticket hoặc approval nếu có. Nếu quản trị viên Huy đặt lại MFA cho Lan, cần phân biệt Huy với Lan và với service account áp dụng thay đổi.
+An administrative event must show who requested the change, which account was affected, change type, outcome, and workflow basis such as a ticket or approval if any. If admin Huy resets MFA for Lan, distinguish Huy from Lan and from the service account applying the change.
 
-Chỉ lưu tham chiếu authenticator cũ và mới cùng loại thay đổi khi cần; không lưu secret trước hoặc sau. Nếu tạo mã phục hồi, audit có thể ghi việc tạo và số lượng theo policy mà không ghi giá trị các mã.
+Log only old and new authenticator references and the change type when needed; do not log before or after secrets. If generating recovery codes, the audit can log the generation and quantity per policy without logging the code values.
 
-Thông báo cho chủ tài khoản là một kiểm soát khác với audit nội bộ. NIST mô tả các thông báo độc lập cho một số sự kiện như liên kết authenticator và phục hồi tài khoản. [NIST — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
+Notifying the account owner is a separate control from internal auditing. NIST describes independent notifications for certain events such as authenticator binding and account recovery. [NIST — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
 
-Một bản ghi gửi thông báo chỉ chứng minh bước gửi theo trạng thái thực tế của hệ thống. Không coi việc nhà cung cấp đã nhận tin là bằng chứng chủ tài khoản đã biết và đồng ý với thay đổi.
+A notification delivery record only proves the sending step per the system's actual state. Do not treat provider acceptance of the message as proof that the account owner knows about and agrees with the change.
 
-Nếu policy cho phép một cơ chế phục hồi hoặc ngoại lệ làm giảm yêu cầu MFA, cần ghi rõ mục đích và phạm vi ngoại lệ. Không gộp việc dùng ngoại lệ với một lần hoàn tất MFA thông thường trong báo cáo.
+If policy permits a recovery mechanism or exception that reduces MFA requirements, clearly record the purpose and scope of the exception. Do not lump exception usage with normal MFA completion in reports.
 
-## 9. Phát hiện bất thường từ chuỗi MFA event
+## 9. Detecting anomalies from MFA event chains
 
-Một sự kiện đơn lẻ thường chưa đủ để kết luận có tấn công. Người dùng có thể nhập sai mã, mất kết nối hoặc bỏ quên thông báo. Giá trị phát hiện đến từ việc kết hợp tần suất, lịch sử, ngữ cảnh và kết quả sau đó.
+A single event is rarely enough to conclude an attack. A user may mistype a code, lose connectivity, or miss a notification. Detection value comes from combining frequency, history, context, and subsequent outcomes.
 
-| Mẫu quan sát | Câu hỏi điều tra | Điều không nên kết luận tự động |
+| Observed pattern | Investigative question | What must not be concluded automatically |
 |---|---|---|
-| Nhiều challenge hoặc push trong thời gian ngắn | Có lạm dụng gửi thông báo hoặc lỗi retry của ứng dụng không? | Mọi lần gửi đều do một lần đăng nhập khác nhau |
-| Người dùng từ chối nhiều push rồi có một lần thành công | Thành công thuộc giao dịch nào, phương thức nào và nguồn nào? | Thành công chắc chắn là kẻ tấn công hoặc chắc chắn là hợp lệ |
-| Nhiều OTP không hợp lệ cho cùng tài khoản | Có phép đoán, đồng hồ thiết bị sai hay lỗi người dùng không? | Mọi thất bại đều là credential stuffing |
-| Authenticator mới được liên kết rồi có hoạt động đặc quyền | Ai liên kết, qua luồng nào, có approval hoặc thông báo cần thiết không? | Việc liên kết mới tự nó chứng minh chiếm tài khoản |
-| Phục hồi MFA rồi đăng nhập từ ngữ cảnh bất thường | Luồng phục hồi và lần đăng nhập có quan hệ gì? | Một lần phục hồi hợp lệ luôn làm mọi truy cập sau đó an toàn |
-| Tăng mạnh lỗi nhà cung cấp | Dependency có gián đoạn không? | Người dùng đồng loạt nhập sai mã |
+| Multiple challenges or pushes in a short time | Is there notification abuse or an application retry bug? | Every dispatch corresponds to a different login |
+| User denies multiple pushes then one succeeds | Which transaction, method, and source did the success belong to? | The success is definitely an attacker or definitely legitimate |
+| Multiple invalid OTPs for the same account | Guessing, device clock drift, or user error? | Every failure is credential stuffing |
+| New authenticator bound followed by privileged activity | Who bound it, via which flow, were required approvals/notifications present? | A new binding by itself proves account takeover |
+| MFA recovery followed by login from unusual context | How are the recovery flow and login related? | A valid recovery always makes all subsequent access safe |
+| Sharp rise in provider errors | Is a dependency disrupted? | Users are simultaneously mistyping codes |
 
-Ngưỡng cảnh báo cần dựa trên loại phương thức, quy mô và hành vi bình thường của hệ thống. Không chỉ đổi log level của mọi lỗi OTP thành cảnh báo khẩn cấp rồi kỳ vọng có tín hiệu điều tra tốt.
+Alert thresholds should be based on method type, scale, and normal system behavior. Do not merely change the log level of every OTP error to critical alert and expect high-quality investigative signals.
 
-Một số dữ liệu như reason code chi tiết có thể dùng nội bộ nhưng không nên trả đầy đủ cho client trước xác thực nếu làm lộ trạng thái tài khoản hoặc cơ chế kiểm soát.
+Some data such as detailed reason codes can be used internally but should not be returned in full to unauthenticated clients if doing so leaks account states or control mechanisms.
 
-Cảnh báo và thực thi cũng cần được phân biệt. Một rule SIEM tạo alert chưa có nghĩa phiên bị thu hồi. Nếu hệ thống tự động phản ứng, cần biết thành phần nào có thẩm quyền áp dụng hành động, phạm vi ảnh hưởng và bằng chứng audit của chính hành động đó.
+Alerting and enforcement must also be separated. A SIEM rule firing an alert does not mean the session has been revoked. If the system responds automatically, it must know which component has authority to apply the action, the blast radius, and audit evidence of the response action itself.
 
-## 10. Pipeline ghi nhận và bảo vệ audit
+## 10. Logging pipeline and audit protection
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ```text
-Dịch vụ MFA hoặc IdP
+MFA service or IdP
         ↓
-Sự kiện có cấu trúc, chỉ chứa trường được phép
+Structured event, containing only permitted fields
         ↓
-Tiếp nhận có xác thực nguồn và truyền an toàn
+Ingestion with source authentication and secure transport
         ↓
-Kiểm tra schema, chuẩn hóa và nhận diện bản sao
+Schema validation, normalization, and deduplication
         ↓
-Kho audit được bảo vệ + chỉ mục phục vụ điều tra
+Protected audit store + indexes for investigation
         ↓
-Dashboard, phát hiện và quy trình phản ứng
+Dashboards, detection, and response workflows
 ```
 
-Nếu nhận webhook, cần xác minh nguồn theo cơ chế mà nhà cung cấp hỗ trợ và xử lý chống replay phù hợp. Không tin một webhook tự khai `outcome=SUCCESS` rồi dùng nó làm bằng chứng người dùng đã xác thực mà chưa kiểm tra nguồn và quan hệ với giao dịch đang xử lý.
+If receiving webhooks, verify the source per the mechanism supported by the provider and apply appropriate replay protection. Do not trust a self-asserted `outcome=SUCCESS` webhook as proof of user authentication without verifying source and relationship to the active transaction.
 
-Schema nên có phiên bản và quy tắc chuyển đổi rõ ràng. Nếu một trường outcome mới chưa được hiểu, không tự đổi nó thành `FAILURE` hoặc `SUCCESS` chỉ để dashboard tiếp tục chạy. Có thể giữ trạng thái không hiểu được và phát hiện lỗi tương thích mà không làm sai ngữ nghĩa bảo mật.
+Schemas should have versioning and clear evolution rules. If an unrecognized new outcome field value arrives, do not convert it to `FAILURE` or `SUCCESS` just to keep dashboards running. Preserve unrecognized states and detect compatibility errors without distorting security semantics.
 
-### Ghi bền vững và đối chiếu trạng thái
+### Durable logging and state reconciliation
 
-Với thay đổi authenticator nhạy cảm, có thể dùng một bản ghi audit hoặc durable outbox đi cùng giao dịch thay đổi trạng thái. Sau đó hệ thống chuyển sự kiện tới nơi lưu trữ tập trung, có retry và theo dõi backlog.
+For sensitive authenticator changes, an audit record or durable outbox can accompany the state-changing transaction. Then the system ships events to centralized storage with retries and backlog monitoring.
 
-Việc trạng thái thay đổi thành công rồi tiến trình chết trước khi gửi log có thể làm mất bằng chứng nếu chỉ gọi logger mạng sau khi commit. Ngược lại, một sự kiện yêu cầu thay đổi được gửi đi chưa chứng minh thay đổi đã hoàn tất. Cần mô hình hóa ý định và kết quả đúng lúc.
+A state change succeeding and the process crashing before sending the log can lose evidence if only calling a network logger post-commit. Conversely, an emitted change-request event does not prove the change completed. Model intent and outcome at the right moments.
 
-Nếu pipeline có thể giao sự kiện nhiều lần, phải thiết kế consumer chịu được bản sao. Không tuyên bố xử lý đúng một lần trên toàn hệ thống chỉ vì một thành phần có khóa duy nhất theo event ID.
+If the pipeline can deliver events multiple times, consumers must be designed to tolerate duplicates. Do not claim exactly-once processing system-wide solely because one component has a unique key on event ID.
 
-### Quyền đọc, sửa và phạm vi tenant
+### Read/write permissions and tenant scope
 
-Quyền xem audit nên được cấp theo nhiệm vụ. Người hỗ trợ có thể cần xem kết quả và mã tham chiếu, nhưng không nhất thiết được xem đầy đủ dữ liệu nguồn hoặc xuất log hàng loạt.
+Audit viewing permissions should be granted by role. Support staff may need to see outcomes and reference codes, but do not necessarily need full source data or bulk log exports.
 
-Quản trị viên tenant chỉ được xem dữ liệu trong phạm vi được cấp. Tìm kiếm, export và dashboard cũng cần giữ ranh giới tenant; một bộ lọc giao diện không thay thế phân quyền phía máy chủ.
+Tenant administrators must only view data within their granted scope. Search, exports, and dashboards must enforce tenant boundaries; a UI filter does not replace server-side authorization.
 
-Người quản trị MFA không nên tùy ý sửa hoặc xóa dấu vết các thay đổi của chính mình. Có thể kết hợp giới hạn thao tác ghi, bản sao độc lập, lưu trữ có kiểm soát và cơ chế phát hiện sửa đổi phù hợp.
+MFA administrators should not arbitrarily modify or delete audit trails of their own changes. Combine restricted write operations, independent copies, controlled storage, and appropriate tamper-detection mechanisms.
 
-Một chuỗi hash hỗ trợ phát hiện thay đổi chỉ khi những điểm neo và quyền quản trị liên quan được bảo vệ đúng thiết kế. Nó không tự chứng minh nội dung nguồn là sự thật hoặc bảo đảm không thể xóa cả một đoạn lịch sử mà không có bằng chứng đối chiếu.
+A hash chain supports tamper detection only when the relevant anchors and administrative permissions are properly protected by design. It does not by itself prove the source content is truthful or guarantee an entire history segment cannot be deleted without cross-reference evidence.
 
-### Khi logging gặp lỗi
+### When logging encounters errors
 
-Cần có policy cho lỗi schema, queue đầy, kho lưu trữ không sẵn sàng và log vượt dung lượng. Không để lỗi ghi log làm lộ credential trong exception hoặc tự chuyển sang dump request để gỡ lỗi.
+Policies are needed for schema errors, full queues, unavailable storage, and log volume overflow. Do not let logging errors leak credentials in exceptions or switch to dumping requests for debugging.
 
-Với thay đổi đặc quyền yêu cầu audit bền vững, thiết kế có thể chưa hoàn tất thay đổi khi chưa ghi được bằng chứng bắt buộc. Với lưu lượng xác thực lớn, cần buffer có giới hạn, giám sát mất dữ liệu và chế độ vận hành phù hợp. Không dùng cùng một quy tắc mù quáng cho mọi event và mọi mức nhạy cảm.
+For privileged changes requiring durable auditing, the design may prevent completing the change when mandatory evidence cannot be recorded. For high-volume authentication traffic, bounded buffers, data-loss monitoring, and appropriate operating modes are needed. Do not blindly apply the same rule to every event and sensitivity level.
 
-Nếu phải tổng hợp hoặc giới hạn log để bảo vệ hệ thống, cần xác định rõ những bằng chứng nào vẫn được giữ và theo dõi số sự kiện không được lưu. Sampling vô tình có thể làm mất chính chuỗi thất bại hoặc thay đổi authenticator cần điều tra.
+If events must be aggregated or capped to protect the system, clearly define which evidence is retained and track how many events were dropped. Accidental sampling can lose the very failure chains or authenticator changes needed for investigation.
 
-## 11. Tình huống: mã hợp lệ nhưng không có phiên đăng nhập
+## 11. Scenario: valid code but no login session
 
-Lan bắt đầu đăng nhập vào ứng dụng của An Phú. Bước xác thực ban đầu thành công và hệ thống tạo một challenge TOTP. Trong lúc Lan nhập mã, tài khoản của Lan bị vô hiệu hóa qua quy trình quản trị.
+Lan starts logging into An Phu's application. Initial authentication succeeds and the system creates a TOTP challenge. While Lan enters the code, Lan's account is disabled through an administrative process.
 
-| Thứ tự logic | Sự kiện | Ý nghĩa |
+| Logical order | Event | Meaning |
 |---|---|---|
-| 1 | `MFA_CHALLENGE_CREATED` | Có challenge trong giao dịch `auth-tx-508` |
-| 2 | `MFA_ATTEMPT_RESULT`, outcome `SUCCESS` | Verifier chấp nhận bằng chứng của lần thử |
-| 3 | `MFA_CHALLENGE_CLOSED`, lý do đã xác minh | Challenge hoàn tất theo trạng thái chuẩn |
-| 4 | `AUTHENTICATION_TRANSACTION_DENIED`, lý do tài khoản bị vô hiệu hóa | Giao dịch không được hoàn tất thành đăng nhập |
-| 5 | Không có sự kiện cấp phiên tương ứng; trạng thái hệ thống xác nhận không tạo phiên | Ứng dụng chưa cấp phiên cho giao dịch này |
+| 1 | `MFA_CHALLENGE_CREATED` | Challenge exists in transaction `auth-tx-508` |
+| 2 | `MFA_ATTEMPT_RESULT`, outcome `SUCCESS` | Verifier accepts the attempt's evidence |
+| 3 | `MFA_CHALLENGE_CLOSED`, reason verified | Challenge completes per authoritative state |
+| 4 | `AUTHENTICATION_TRANSACTION_DENIED`, reason account disabled | Transaction could not complete as a login |
+| 5 | No corresponding session issuance event; system state confirms no session created | Application did not issue a session for this transaction |
 
-Dashboard đếm mọi `MFA_ATTEMPT_RESULT=SUCCESS` như login success sẽ báo sai. Người điều tra cần truy theo transaction ID, kiểm tra kết quả giao dịch và đối chiếu trạng thái cấp phiên.
+A dashboard counting every `MFA_ATTEMPT_RESULT=SUCCESS` as a login success will report inaccurately. Investigators must trace by transaction ID, check the transaction outcome, and reconcile with session issuance state.
 
-Chỉ riêng việc không tìm thấy `SESSION_CREATED` trong log cũng chưa chứng minh phiên không tồn tại: sự kiện có thể bị trễ hoặc thất lạc. Trong tình huống này, kết luận cần dựa thêm vào trạng thái chuẩn và độ đầy đủ của pipeline.
+Merely not finding `SESSION_CREATED` in logs also does not prove no session exists: the event may be delayed or lost. In this scenario, conclusions must rely additionally on authoritative state and pipeline completeness.
 
-Nếu tài khoản được bật lại sau đó, một giao dịch mới cần được xử lý theo policy hiện hành. Không lấy sự kiện xác minh cũ làm bằng chứng cho một challenge hoặc mục đích khác.
+If the account is re-enabled later, a new transaction must be processed under current policy. Do not use an old verification event as evidence for a different challenge or purpose.
 
-## 12. Chỉ số và câu hỏi tự kiểm tra
+## 12. Metrics and self-check questions
 
-Nên tách các chỉ số như số challenge, số lần thử, số challenge hoàn tất, số giao dịch xác thực thành công và số phiên được tạo. Mỗi chỉ số có đơn vị và mẫu số khác nhau.
+Separate metrics such as challenge count, attempt count, completed challenges, successful authentication transactions, and created sessions. Each metric has a different unit and denominator.
 
-Các chỉ số vận hành hữu ích còn gồm độ trễ từ phát sinh tới tiếp nhận, tỷ lệ bản sao, số event không hợp lệ theo schema, backlog, sai lệch trạng thái và số giao dịch thiếu chuỗi sự kiện mong đợi.
+Useful operational metrics also include time from emission to ingestion, duplicate rate, schema-invalid events, backlog, state mismatches, and transactions missing expected event sequences.
 
-Khi tính tỷ lệ thành công MFA, phải nêu rõ đang tính theo attempt, challenge hay transaction. Nhiều lần thử sai trước một challenge thành công không có cùng ý nghĩa với nhiều giao dịch đăng nhập thất bại độc lập.
+When calculating MFA success rates, state clearly whether measuring by attempt, challenge, or transaction. Multiple wrong attempts before a successful challenge do not carry the same meaning as multiple independent failed login transactions.
 
-Các tình huống nên kiểm tra gồm mã sai rồi đúng, challenge hết hạn, người dùng từ chối push, provider timeout, webhook lặp hoặc đến muộn, tài khoản bị khóa giữa luồng, thay đổi authenticator bằng tài khoản quản trị và pipeline audit bị gián đoạn.
+Scenarios to test include wrong code followed by right code, expired challenge, user-denied push, provider timeout, duplicate or late webhooks, account locked mid-flow, authenticator change by admin account, and disrupted audit pipeline.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao `MFA_DELIVERY_ACCEPTED` không chứng minh người dùng nhận tin hoặc xác thực thành công?
-2. Một lần thử, một challenge và một giao dịch đăng nhập cần các định danh khác nhau để làm gì?
-3. Những dữ liệu nào phải được loại khỏi audit ngay cả khi chỉ bật debug tạm thời?
-4. Vì sao ba bản sao webhook không được đếm thành ba lần người dùng từ chối push?
-5. Cần thêm bằng chứng gì trước khi kết luận không có phiên chỉ vì không thấy sự kiện cấp phiên trong kho log?
+1. Why does `MFA_DELIVERY_ACCEPTED` not prove the user received the message or authenticated successfully?
+2. Why do an attempt, a challenge, and a login transaction need different identifiers?
+3. What data must be excluded from audits even when debug logging is only enabled temporarily?
+4. Why must three duplicate webhooks not be counted as three user push denials?
+5. What additional evidence is needed before concluding no session exists solely because no session issuance event appears in the log store?
 
-MFA event có giá trị khi nó mô tả đúng bước, đúng chủ thể, đúng kết quả và liên kết được với trạng thái xác thực thực tế. Audit đầy đủ về mặt ngữ nghĩa, được bảo vệ và không chứa bí mật giúp điều tra mà không biến hệ thống log thành một kho credential khác.
+An MFA event is valuable when it describes the right step, the right subject, and the right outcome, and correlates with actual authentication state. Semantically accurate, protected, and secret-free auditing aids investigation without turning the logging system into another credential store.

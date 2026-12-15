@@ -1,23 +1,23 @@
 # Trusted internal API
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **Trusted internal API** theo kiến trúc phòng chống injection: một API nội bộ có **danh tính gọi được xác thực, giao diện có hợp đồng chặt, kiểm quyền theo hành động/tài nguyên và dữ liệu không được nâng thành cú pháp thực thi**. “Internal” là nơi triển khai, **không phải một mức độ tin cậy tự động**.
-- Phân biệt **workload identity** (service nào đang gọi), **end-user principal** (yêu cầu gốc của ai), **resource authorization** (được thao tác đối tượng nào) và **runtime capabilities** (DB role, OS process, tool credentials đang làm được gì).
-- Thiết kế **fixed business operations**, DTO/JSON Schema có kiểu, enum/allowlist cho cấu trúc động, parameter binding và data-only rendering thay cho những endpoint dạng `runSQL`, `execCommand`, `renderTemplateSource` hoặc `invokeAnyTool`.
-- Áp dụng mTLS/OAuth2-style workload credentials hoặc cơ chế tương đương **mà không nhầm xác thực transport với ủy quyền nghiệp vụ**; nhận diện nguy cơ giả mạo các header về danh tính, token forwarding, confused deputy và cross-tenant escalation.
-- Bảo vệ đường đi SQL/NoSQL, OS command, LDAP/XPath, template, XSS/DOM, deserialization, GraphQL và prompt-injection/tool executor khi hệ thống chia thành nhiều dịch vụ.
-- Đánh giá trust boundary tại gateway, service mesh, queue, worker, database, cache và tool integrations; quản lý deadlines, idempotency, retry, privilege separation, resource budgets và failure/error mapping.
-- Viết unit, integration, API contract và security tests với hai service principals, nhiều tenants và dữ liệu thử vô hại để xác minh **không query/command injection, không vượt quyền và không có side effects ngoài ý định**.
-- Review API surface bằng checklist: loại bỏ generic interpreter endpoints, chỉ cấp các capabilities tối thiểu, không log raw data nhạy cảm và kiểm tra được ranh giới quyền từ ingress đến sink.
+- Explain a **Trusted internal API** in injection-prevention architecture: an internal API with **authenticated caller identity, a tightly contracted interface, action/resource-level authorization, and guarantees that data is never elevated into execution syntax**. "Internal" is a deployment location, **not an automatic trust level**.
+- Distinguish **workload identity** (which service is calling), **end-user principal** (whose original request this is), **resource authorization** (which objects may be acted on), and **runtime capabilities** (what DB roles, OS processes, and tool credentials can actually do).
+- Design **fixed business operations**, typed DTOs/JSON Schemas, enums/allowlists for dynamic structures, parameter binding, and data-only rendering instead of endpoints like `runSQL`, `execCommand`, `renderTemplateSource`, or `invokeAnyTool`.
+- Apply mTLS / OAuth2-style workload credentials or equivalents **without mistaking transport authentication for business authorization**; identify risks from forged identity headers, token forwarding, confused deputies, and cross-tenant escalation.
+- Protect SQL/NoSQL, OS command, LDAP/XPath, template, XSS/DOM, deserialization, GraphQL, and prompt-injection/tool-executor paths when a system spans multiple services.
+- Evaluate trust boundaries across gateways, service meshes, queues, workers, databases, caches, and tool integrations; manage deadlines, idempotency, retries, privilege separation, resource budgets, and failure/error mapping.
+- Write unit, integration, API contract, and security tests with two service principals, multiple tenants, and harmless test data verifying **no query/command injection, no privilege escalation, and zero unintended side effects**.
+- Review API surfaces using a checklist: remove generic interpreter endpoints, grant only minimal capabilities, avoid logging raw sensitive data, and make permission boundaries verifiable from ingress to sink.
 
-Bài thuộc chương **Architecture**, module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Phạm vi module là hiểu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi, gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection và kỹ thuật tham số hóa, output encoding, kiểm thử/phòng vệ theo ngữ cảnh. Chủ đề này nghiên cứu cách xây **API nội bộ làm ranh giới năng lực đáng kiểm chứng**, không phải tuyên bố mọi dữ liệu trong mạng nội bộ đều tin cậy. `SPECIAL_NOTE` được cung cấp rỗng, không có yêu cầu bổ sung.
+This lesson belongs to the **Architecture** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module scope covers understanding injection when untrusted data is interpreted as commands, queries, or execution syntax, including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, and context-aware testing/defenses. This topic examines how to build **internal APIs as verifiable capability boundaries**, rather than claiming all data inside an internal network is trusted. `SPECIAL_NOTE` is provided empty, with no additional requirements.
 
-## 1. Tình huống mở đầu: “API chỉ dùng nội bộ” có đủ an toàn?
+## 1. Opening scenario: is an "internal-only API" safe enough?
 
-Giả sử web service gọi report service:
+Suppose a web service calls a report service:
 
 ~~~http
 POST /internal/reports/run
@@ -28,11 +28,11 @@ Content-Type: application/json
 }
 ~~~
 
-Đội phát triển có thể nghĩ: report service nằm trong VPC, không công khai internet, nên nhận chuỗi SQL tùy ý là được. Nhưng web service lại nhận yêu cầu từ user, còn background jobs, support tools, log exports, webhook handlers và agent tools có thể gọi API này.
+The development team might think: the report service sits inside a VPC, unreachable from the public internet, so accepting arbitrary SQL strings is fine. Yet the web service accepts user requests, and background jobs, support tools, log exports, webhook handlers, and agent tools may also call this API.
 
-Nếu một input hoặc một service bị chiếm quyền làm xuất hiện một SQL string ngoài dự kiến, report service sẽ **thực thi nó bằng database credential của chính mình**. “Chỉ internal” không ngăn việc chuyển dữ liệu thiếu tin cậy thành cú pháp ở database interpreter.
+If user input or a compromised service causes an unexpected SQL string to arrive, the report service will **execute it using its own database credentials**. Being "internal-only" does not prevent untrusted data from turning into syntax at the database interpreter.
 
-Thay vì nhận câu lệnh, report service nên công khai **một nghiệp vụ**:
+Instead of accepting raw commands, the report service should expose **a business operation**:
 
 ~~~http
 POST /internal/reports/preview
@@ -45,25 +45,25 @@ Content-Type: application/json
 }
 ~~~
 
-Service nhận verified caller identity, xác định end-user/resource scope, kiểm quyền `REPORT_PREVIEW`, rồi gọi repository bằng **query cố định và bound parameters**. Nó không chấp nhận `sql`, `templateSource`, `filesystemPath` hay một chuỗi diễn giải tùy ý.
+The service receives verified caller identity, resolves end-user/resource scope, checks `REPORT_PREVIEW` permission, and calls its repository using **fixed queries and bound parameters**. It never accepts `sql`, `templateSource`, `filesystemPath`, or arbitrary interpreted strings.
 
-## 2. Định nghĩa “trusted” theo bất biến kiểm được
+## 2. Defining "trusted" by verifiable invariants
 
-Một internal API đáng tin có thể được mô tả bằng những bất biến:
+A trustworthy internal API can be described by these invariants:
 
-1. **Caller identity được xác minh:** bên gọi không thể tự nhận tên service khác qua header tùy ý.
-2. **Purpose/operation được giới hạn:** API cung cấp hành động nghiệp vụ cụ thể, không cấp generic executor.
-3. **Input schema rõ ràng:** types, enums, sizes, defaults, unknown fields, encoding được định nghĩa.
-4. **Authorization ở resource boundary:** mỗi action được phép với principal, tenant/resource và trạng thái hiện tại.
-5. **Data/syntax separation:** values không trở thành SQL, NoSQL operators, shell, template, XPath/LDAP, HTML hoặc tool commands ngoài contract.
-6. **Capability được giới hạn:** implementation chỉ có DB/file/network/secret privileges cần thiết.
-7. **Side effects có kiểm soát:** transaction, idempotency, retries, timeout và audit không để một request thay đổi nhiều hơn contract.
-8. **Output/error được cấu trúc:** không phản chiếu raw exception, secrets hoặc nội dung nhạy cảm.
-9. **Có tests và telemetry thích hợp:** chứng minh hành vi ở đúng gateway/service/DB/tool boundary, không chỉ unit test mock.
+1. **Caller identity is verified:** callers cannot spoof another service name via arbitrary headers.
+2. **Purpose/operation is bounded:** the API exposes concrete business actions, not generic executors.
+3. **Input schema is explicit:** types, enums, sizes, defaults, unknown fields, and encodings are defined.
+4. **Authorization at the resource boundary:** every action is permitted for the principal, tenant/resource, and current state.
+5. **Data/syntax separation:** values never become SQL, NoSQL operators, shell, templates, XPath/LDAP, HTML, or tool commands outside the contract.
+6. **Capabilities are constrained:** the implementation holds only necessary DB/file/network/secret privileges.
+7. **Side effects are controlled:** transactions, idempotency, retries, timeouts, and auditing keep requests from exceeding contract effects.
+8. **Outputs/errors are structured:** raw exceptions, secrets, or sensitive contents are never reflected.
+9. **Appropriate tests and telemetry exist:** behavior is proven at real gateway/service/DB/tool boundaries, not just mocked unit tests.
 
-Một API nội bộ **không mặc nhiên tin mọi bytes** chỉ vì người gọi có certificate hợp lệ. Mọi string, JSON object, document, file path và tool result vẫn phải xử lý theo ý nghĩa và authority đã cho phép.
+An internal API **never implicitly trusts bytes** simply because the caller holds a valid certificate. Every string, JSON object, document, file path, and tool result must still be handled according to its intended semantics and permitted authority.
 
-## 3. Ba ranh giới: network, identity, semantics
+## 3. Three boundaries: network, identity, semantics
 
 ~~~mermaid
 flowchart LR
@@ -73,47 +73,47 @@ flowchart LR
   POLICY --> OP["Typed business operation"]
   OP --> DATA["Repository / renderer / tool adapter"]
   DATA --> SINK["DB / filesystem / template / external API"]
-  SVC -. "Network membership không chứng minh business authority" .-> POLICY
-  EDGE -. "Không truyền raw query/command thành API quyền cao" .-> SINK
+  SVC -. "Network membership does not prove business authority" .-> POLICY
+  EDGE -. "Do not pass raw queries/commands into high-privilege APIs" .-> SINK
 ~~~
 
-**Network boundary** xác định điều kiện kết nối (ingress rules, TLS, routing). **Identity boundary** xác định ai/ứng dụng nào gửi yêu cầu, credential có đúng audience/scope không. **Semantic/capability boundary** xác định hành động nào được phép tác động lên dữ liệu nào.
+The **network boundary** governs connectivity conditions (ingress rules, TLS, routing). The **identity boundary** determines which caller/application sent the request and whether its credential matches the audience/scope. The **semantic/capability boundary** governs which actions may affect which data.
 
-Nếu chỉ có private IP nhưng endpoint nhận arbitrary SQL thì ranh giới semantics yếu. Nếu có mTLS nhưng service dùng admin role để truy cập mọi tenant mà không kiểm user scope, ranh giới authorization yếu. Nếu có DTO và authz nhưng worker chạy shell từ một trường `filename`, ranh giới data/syntax vẫn yếu.
+Having only private IPs while accepting arbitrary SQL leaves the semantic boundary weak. Having mTLS while letting a service use an admin role across all tenants without user-scope checks leaves authorization weak. Having DTOs and authz while a worker passes `filename` into a shell leaves data/syntax separation weak.
 
-## 4. “Internal” khác “trusted”
+## 4. "Internal" differs from "trusted"
 
-Các nguồn bên trong có thể vẫn không tin cậy về nội dung:
+Internal sources can still contain untrusted content:
 
-- Service A truyền lại dữ liệu user hoặc field lấy từ một email.
-- Database chứa tên, ghi chú, nội dung Markdown do khách hàng nhập.
-- Queue có message từ các producers ở nhiều trust levels.
-- Search index hoặc cache chứa dữ liệu được nhập từ internet.
-- Monitoring event/ticket hỗ trợ có nội dung tự do.
-- LLM agent đọc web/document/tool response và đề xuất action.
-- Một internal service có thể bị lỗi logic, bị compromise hoặc bị cấu hình sai.
-- Gateway/proxy có thể giữ nguyên headers do client tự gửi nếu chưa làm sạch.
+- Service A forwards user data or a field extracted from an email.
+- A database contains names, notes, and Markdown entered by customers.
+- A queue carries messages from producers across varying trust levels.
+- A search index or cache stores data ingested from the internet.
+- Monitoring events / support tickets contain free-form text.
+- An LLM agent reads web/document/tool responses and proposes actions.
+- An internal service may contain a logic bug, be compromised, or be misconfigured.
+- A gateway/proxy may preserve client-supplied headers if not stripped cleanly.
 
-**Workload đáng tin để gọi một số API không làm payload của nó trở thành code đáng tin.** Tin cậy phải gắn với **identity, operation, resource và dữ liệu cụ thể**, không gắn với toàn bộ mạng.
+**A workload trusted to call an API does not make its payload trusted code.** Trust must bind to **specific identity, operation, resource, and data**, not the entire network.
 
-## 5. Capability API thay vì generic interpreter API
+## 5. Capability APIs instead of generic interpreter APIs
 
-| Generic endpoint dễ rủi ro | API nghiệp vụ nên ưu tiên | Lợi ích |
+| Risky generic endpoint | Preferred business API | Benefit |
 | --- | --- | --- |
-| `POST /runSql {sql}` | `GET /orders/{id}` hoặc `POST /orders/search` | Query structure được code quản lý |
-| `POST /runCommand {command}` | `POST /images/{id}/thumbnail` | Executable/options cố định |
-| `POST /render {source}` | `POST /receipts/{id}/preview` | Template ID được registry kiểm |
-| `POST /invoke {class,method,args}` | `POST /exports` với DTO được duyệt | Không cho raw dynamic invocation |
-| `POST /search {mongoFilter}` | `POST /search` với filter schema/enum | Không đưa raw operators xuống DB |
-| `POST /file {path}` | `GET /files/{opaqueId}` | Storage scope/ownership |
-| `POST /tool {name,params}` | `POST /reports/{id}/share` qua policy gate | Action/resource authorization |
-| `POST /evaluate {expression}` | `POST /formula/calculate` với DSL hạn chế | Syntax/cost được kiểm soát |
+| `POST /runSql {sql}` | `GET /orders/{id}` or `POST /orders/search` | Query structure managed by code |
+| `POST /runCommand {command}` | `POST /images/{id}/thumbnail` | Fixed executable and options |
+| `POST /render {source}` | `POST /receipts/{id}/preview` | Template ID vetted by registry |
+| `POST /invoke {class,method,args}` | `POST /exports` with approved DTO | Prevents raw dynamic invocation |
+| `POST /search {mongoFilter}` | `POST /search` with filter schema/enum | Prevents raw operators reaching DB |
+| `POST /file {path}` | `GET /files/{opaqueId}` | Enforces storage scope/ownership |
+| `POST /tool {name,params}` | `POST /reports/{id}/share` via policy gate | Action/resource authorization |
+| `POST /evaluate {expression}` | `POST /formula/calculate` with restricted DSL | Controlled syntax and cost |
 
-Không phải mỗi hệ thống cần một URL cho từng thao tác; vấn đề là **hợp đồng không trao quyền viết ngôn ngữ thực thi cho người gọi**. Một API chỉ có hai actions nhưng thực thi dưới quyền admin vẫn cần kiểm resource scope.
+Not every system needs a separate URL per action; the point is that **the contract never grants callers the ability to author an execution language**. Even an API with only two actions running under admin rights still needs resource scope checks.
 
-## 6. Danh tính service và danh tính user không giống nhau
+## 6. Service identity and user identity are not the same
 
-Một luồng thường thấy:
+A typical flow:
 
 ~~~text
 User A
@@ -122,26 +122,26 @@ User A
               └─> DB (role: report_app)
 ~~~
 
-Có ít nhất ba identity:
+There are at least three identities:
 
-- **User principal:** `user_A` của tenant A, có quyền xem/export những reports nhất định.
-- **Caller workload:** `frontend-api`, được phép gọi một số endpoints report service.
-- **Runtime principal:** DB role `report_app`, có grants đủ cho repository thực hiện công việc.
+- **User principal:** `user_A` of tenant A, authorized to view/export specific reports.
+- **Caller workload:** `frontend-api`, permitted to call specific report-service endpoints.
+- **Runtime principal:** DB role `report_app`, granted only what the repository needs.
 
-Nếu report service thấy `frontend-api` được mTLS xác thực, nó vẫn cần biết **user nào yêu cầu báo cáo nào** và kiểm quyền. Nếu DB role đọc mọi tenant, chỉ kiểm “request đến từ frontend-api” là chưa đủ.
+Seeing `frontend-api` authenticated via mTLS still requires the report service to know **which user requested which report** and check permissions. If the DB role can read all tenants, checking only "request came from `frontend-api`" is insufficient.
 
-Với service-to-service workload không thay mặt user (cron/system job), cần **system principal** và action scope riêng; không giả lập `user=admin` bằng string tự khai.
+For service-to-service workloads not acting on behalf of a user (cron/system jobs), assign a dedicated **system principal** and action scope; never simulate `user=admin` with a self-asserted string.
 
-## 7. End-user context được truyền như thế nào?
+## 7. How is end-user context propagated?
 
-Có một số lựa chọn tùy hạ tầng và threat model:
+Options vary with infrastructure and threat model:
 
-- **Token delegation/OAuth-style on-behalf-of:** downstream xác minh signed token với issuer, audience, expiry, scopes và user identity phù hợp.
-- **Gateway-signed identity context:** boundary tin cậy tạo assertion, downstream xác minh signature/provenance và audience/expiry.
-- **Service-specific authenticated call + resource lookup:** downstream xác minh workload và dùng approved user/resource context để tra cứu quyền.
-- **Scoped capability token:** chứng thực một hành động cụ thể trên resource cụ thể, ngắn hạn, có audience và chống replay nếu cần.
+- **Token delegation / OAuth-style on-behalf-of:** downstream verifies a signed token's issuer, audience, expiry, scopes, and user identity.
+- **Gateway-signed identity context:** a trusted boundary issues an assertion; downstream verifies signature/provenance, audience, and expiry.
+- **Service-specific authenticated call + resource lookup:** downstream verifies the workload and uses approved user/resource context to check permissions.
+- **Scoped capability token:** attests a specific action on a specific resource, short-lived, audience-bound, and replay-protected as needed.
 
-Không nên chỉ nhận:
+Never simply accept:
 
 ~~~http
 X-User-Id: user_admin
@@ -149,46 +149,46 @@ X-Tenant-Id: tenant_B
 X-Is-Admin: true
 ~~~
 
-và xem đó là authority. Headers do client hoặc service trung gian không đáng tin có thể được sửa. Nếu kiến trúc dùng trusted forwarded headers, gateway phải **strip/overwrite mọi header do caller tự gửi cùng tên**, hạn chế đường bypass gateway và downstream phải chỉ nhận từ source được xác thực.
+and treat them as authority. Headers from clients or untrusted intermediaries can be forged. If an architecture relies on trusted forwarded headers, the gateway must **strip/overwrite all same-named caller-supplied headers**, prevent gateway bypasses, and downstream must accept them solely from verified sources.
 
-**Workload authentication và user authorization là hai bước khác nhau**, không tự thay thế nhau.
+**Workload authentication and user authorization are two distinct steps** and never replace each other.
 
-## 8. Xác thực service: mTLS không giải quyết mọi vấn đề
+## 8. Service authentication: mTLS does not solve everything
 
-mTLS có thể xác nhận phía client và server dựa trên chứng chỉ trong trust domain. Service mesh hoặc gateway có thể map certificate/service identity thành policy.
+mTLS verifies client and server certificates within a trust domain. A service mesh or gateway can map certificate/service identities into policies.
 
 Review:
 
-1. Certificate identity có gắn đúng workload/service account và namespace không?
-2. Có kiểm server identity/audience, không chỉ “kết nối được bằng TLS”?
-3. Có cơ chế issuance, expiry, rotation và revocation?
-4. Ingress có bắt buộc mTLS trên mọi route, kể cả debug/admin port?
-5. Có thể bypass sidecar/proxy và gọi trực tiếp ứng dụng mà không có xác minh tương đương không?
-6. Endpoint có chỉ cho đúng caller services, không “mọi service trong mesh”?
-7. Có kiểm quyền theo **operation** và **resource** sau transport authentication?
-8. Logs/traces có làm lộ certificates hoặc bearer tokens không?
+1. Is the certificate identity bound to the right workload/service account and namespace?
+2. Is server identity/audience checked, not merely "TLS connected"?
+3. Are issuance, expiry, rotation, and revocation configured?
+4. Does ingress enforce mTLS across all routes, including debug/admin ports?
+5. Can callers bypass the sidecar/proxy and hit the app directly without equivalent verification?
+6. Does the endpoint restrict callers to authorized services rather than "any service in the mesh"?
+7. Are **operation** and **resource** permissions checked after transport authentication?
+8. Do logs/traces avoid leaking certificates or bearer tokens?
 
-mTLS chứng minh **một workload identity**, không chứng minh người dùng cuối được phép gọi `DELETE` trên resource X. Một process hợp lệ nhưng bị lỗi cũng có thể gửi payload trái schema.
+mTLS proves **a workload identity**, not that the end user may call `DELETE` on resource X. A legitimate but buggy process can also send out-of-schema payloads.
 
-## 9. JWT/token dành cho API nội bộ: scope đúng và chống nhầm audience
+## 9. JWTs/tokens for internal APIs: right scope and audience confusion defense
 
-Nếu dùng signed access token, downstream cần kiểm theo thư viện/issuer thật:
+When using signed access tokens, downstream must validate with a real library/issuer:
 
-- Chữ ký/algorithm được chấp nhận và key được tin cậy.
-- `iss` là issuer dự kiến.
-- `aud` là **chính service/API đích**, không token dành cho dịch vụ khác.
-- `exp`, `nbf` và giới hạn clock skew phù hợp.
-- Các scopes/roles gắn với action cụ thể; không suy chung từ một claim tự do.
-- Subject/principal nào đang được xác thực: workload, user hay capability?
-- Resource/tenant binding được xử lý đúng, không tin raw `tenant_id` claim từ nguồn chưa xác minh.
-- Không forward token có quyền rộng vào tool/renderer không cần thiết.
-- Không ghi raw bearer token vào exception/log/trace.
+- Accepted signature/algorithm and trusted key.
+- `iss` matches the expected issuer.
+- `aud` matches **this exact target service/API**, not a token meant for another service.
+- `exp`, `nbf`, and reasonable clock skew limits.
+- Scopes/roles bound to concrete actions; never inferred loosely from free-form claims.
+- Which subject/principal is authenticated: workload, user, or capability?
+- Resource/tenant bindings handled properly without trusting unverified raw `tenant_id` claims.
+- Never forward overly broad tokens unnecessarily to tools/renderers.
+- Never write raw bearer tokens into exceptions/logs/traces.
 
-Một token được xác minh chữ ký **vẫn có thể có scope quá rộng** cho operation hiện tại. Tách claims dành cho authentication, delegation và authorization; khi quyền tài nguyên thay đổi nhanh, có thể cần lookup/revalidation tại thời điểm action.
+A token with a valid signature **can still carry overly broad scopes** for the current operation. Separate claims for authentication, delegation, and authorization; where resource permissions change rapidly, re-lookup/revalidate at action time.
 
-## 10. API contract: từ JSON bytes đến DTO có kiểu
+## 10. API contract: from JSON bytes to typed DTOs
 
-Ví dụ request tìm đơn hàng:
+Example order-search request:
 
 ~~~json
 {
@@ -198,17 +198,17 @@ Ví dụ request tìm đơn hàng:
 }
 ~~~
 
-Một contract có thể yêu cầu:
+A contract can require:
 
-- `status` thuộc enum `DRAFT`, `PAID`.
-- `sort` thuộc `NEWEST`, `TOTAL_ASC`, `TOTAL_DESC`.
-- `limit` là integer trong khoảng 1–100.
-- Không chấp nhận unknown keys hoặc xử lý theo compatibility policy rõ.
-- Không chấp nhận nested object/array nơi cần string.
-- Nội dung tối đa, depth và số lượng filters được giới hạn.
-- Principal/resource context đến từ authentication, **không phải body**.
+- `status` in enum `DRAFT`, `PAID`.
+- `sort` in `NEWEST`, `TOTAL_ASC`, `TOTAL_DESC`.
+- `limit` as an integer in range 1–100.
+- Unknown keys rejected or handled per explicit compatibility policy.
+- No nested objects/arrays where strings are expected.
+- Max content size, depth, and filter counts bounded.
+- Principal/resource context derived from authentication, **never the body**.
 
-Ví dụ JSON Schema dạng rút gọn:
+Abbreviated JSON Schema example:
 
 ~~~json
 {
@@ -233,20 +233,20 @@ Ví dụ JSON Schema dạng rút gọn:
 }
 ~~~
 
-Schema validator phải được chạy **ở runtime** trên JSON đã parse, không chỉ dựa vào TypeScript types. Nó không tự cho phép đọc bất kỳ tenant nào; authorization được áp ở service/repository.
+The schema validator must run **at runtime** on parsed JSON, not rely solely on TypeScript types. Passing the schema does not grant read access to any tenant; authorization is enforced at the service/repository.
 
-## 11. TypeScript: tạo DTO mới thay vì spread raw object
+## 11. TypeScript: build new DTOs instead of spreading raw objects
 
-Một pattern nguy hiểm:
+A risky pattern:
 
 ~~~ts
-// KHÔNG NÊN: raw body có thể mang tenantId, role, isAdmin...
+// AVOID: raw body could carry tenantId, role, isAdmin...
 const record = await db.invoice.create({
   data: {...req.body}
 });
 ~~~
 
-Hướng đúng là tạo server-owned object:
+The right direction builds a server-owned object:
 
 ~~~ts
 type NewReportBody = {
@@ -268,15 +268,15 @@ function createReportRecord(
 }
 ~~~
 
-`NewReportBody` cần được validate thực bằng parser/schema trước khi gọi hàm; `Principal` lấy từ trusted authentication context. Việc tạo object mới ngăn các fields client tự khai như `ownerId` hoặc `approvedBy` vô tình được ORM mass-assignment.
+`NewReportBody` must be validated by a real parser/schema before calling this function; `Principal` comes from trusted authentication context. Constructing a new object prevents client-supplied fields like `ownerId` or `approvedBy` from slipping into ORM mass assignment.
 
-Nếu use case thực sự hỗ trợ “tạo thay người khác”, đó phải là **operation được cấp quyền riêng** và resource/target được kiểm rõ.
+If a use case genuinely supports "creating on behalf of someone else", that must be a **separately authorized operation** checking the target resource/principal explicitly.
 
-## 12. Schema validation không thay authorization
+## 12. Schema validation does not replace authorization
 
-Giả sử client gửi `reportId` là UUID hợp lệ nhưng nó thuộc tenant khác. Một request có thể pass JSON Schema nhưng vẫn không được phép xử lý.
+Suppose a client sends a valid UUID `reportId` belonging to another tenant. The request passes JSON Schema yet must never be processed.
 
-Một operation hướng domain:
+A domain-oriented operation:
 
 ~~~ts
 async function previewReport(
@@ -302,15 +302,15 @@ async function previewReport(
 }
 ~~~
 
-Ví dụ này là **pseudocode TypeScript có dependency functions do dự án triển khai**, không phải một ứng dụng hoàn chỉnh. `findVisibleById()` phải enforce tenant/owner/ACL ở query. `authorize()` kiểm action/role/resource state, và template code được chọn server-side.
+This example is **TypeScript pseudocode relying on project-implemented dependency functions**, not a complete application. `findVisibleById()` must enforce tenant/owner/ACL filters in the query. `authorize()` checks action/role/resource state, and the template code is chosen server-side.
 
-**ID hợp lệ về hình thức không phải bằng chứng caller có quyền**. Cũng không được đưa raw tenant ID từ client vào repository như authority.
+**A syntactically valid ID is not proof the caller is authorized.** Nor may a raw client tenant ID be passed to the repository as authority.
 
-## 13. Internal API như Policy Enforcement Point
+## 13. Internal APIs as Policy Enforcement Points
 
-Một internal service nên là **điểm thực thi chính sách (Policy Enforcement Point – PEP)** cho các hành động nó thực hiện. Gateway phía trước có thể đã xác thực user nhưng không biết hết trạng thái resource, business rule và quyền thực tế.
+An internal service should act as a **Policy Enforcement Point (PEP)** for the actions it executes. An upstream gateway may have authenticated the user, yet lack visibility into resource state, business rules, and actual permissions.
 
-Một yêu cầu `REPORT_EXPORT` nên được kiểm:
+A `REPORT_EXPORT` request should verify:
 
 ~~~text
 authenticated workload == frontend-api
@@ -323,54 +323,54 @@ export format == allowlisted enum
 current principal permission == allowed
 ~~~
 
-Các thuộc tính có thể đến từ nguồn khác nhau:
+Attributes come from distinct sources:
 
-- Workload identity từ mTLS/token dành cho service.
-- User/capability context từ delegation được xác minh hoặc trusted request context.
-- `reportId` từ request là **định danh mục tiêu**, không phải chứng nhận quyền.
-- Tenant/owner/status từ repository hoặc policy service có dữ liệu đáng tin.
-- Action từ route/registry do server kiểm soát.
+- Workload identity from service mTLS/token.
+- User/capability context from verified delegation or trusted request context.
+- `reportId` from the request is the **target identifier**, not a permission credential.
+- Tenant/owner/status from a repository or policy service holding authoritative data.
+- Action from a server-controlled route/registry.
 
-Không để request body tự mang `{"authorized": true}` hoặc `{"role": "admin"}` rồi bypass policy. Một API chỉ được caller service hợp lệ gọi vẫn có thể tạo **confused deputy** nếu caller đưa ID người khác.
+Never let request bodies supply `{"authorized": true}` or `{"role": "admin"}` to bypass policy. Even an API reachable solely by valid service callers creates a **confused deputy** if a caller passes someone else's ID.
 
-## 14. Confused deputy trong service-to-service
+## 14. Confused deputy in service-to-service calls
 
-Ví dụ service A có credential hạn chế, nhưng service B dùng quyền DB/admin rộng:
+Suppose service A holds limited credentials while service B uses broad DB/admin permissions:
 
 ~~~mermaid
 flowchart LR
   U["User A"] --> A["Service A"]
   A -->|"tenantId=B, reportId=B204"| B["Service B: broad DB role"]
-  B --> DB["DB nhiều tenants"]
-  DB --> X["Report tenant B"]
-  B -. "Nếu tin tenantId/ID do caller gửi" .-> X
+  B --> DB["Multi-tenant DB"]
+  DB --> X["Tenant B report"]
+  B -. "If caller-supplied tenantId/ID is trusted" .-> X
 ~~~
 
-Nếu service B chỉ xác minh “service A là caller hợp lệ” rồi chạy query theo `tenantId=B`, quyền rộng của B bị người dùng A lợi dụng. Đây là **confused deputy**, kể cả khi SQL được parameterize và không có SQL injection.
+If service B verifies only "service A is a valid caller" and queries with `tenantId=B`, B's broad privilege is abused by user A. That is a **confused deputy**, even when SQL is parameterized with zero SQL injection.
 
-Thiết kế sửa:
+Remediation design:
 
-1. Xác minh workload identity của A.
-2. Xác minh ngữ cảnh user hoặc capability có scope cụ thể.
-3. Dùng `reportId` như data, tra quyền thực tế của principal với report.
-4. Gắn tenant/owner/action predicates vào repository.
-5. Giảm DB grants và dùng RLS khi phù hợp.
-6. Kiểm DB state, file export và downstream recipient sau một request bị từ chối.
+1. Verify A's workload identity.
+2. Verify scoped user context or capability.
+3. Treat `reportId` as data and check the principal's actual permissions on that report.
+4. Enforce tenant/owner/action predicates in the repository.
+5. Minimize DB grants and apply RLS where fitting.
+6. Verify DB state, exported files, and downstream recipients after denied requests.
 
-Hãy xem **injection** và **authorization** là hai lớp độc lập: cùng một API có thể mắc một trong hai hoặc cả hai.
+Treat **injection** and **authorization** as independent layers: one API can suffer from either or both.
 
-## 15. SQL API nội bộ: fixed repository methods
+## 15. Internal SQL APIs: fixed repository methods
 
-Không nên công khai:
+Avoid exposing:
 
 ~~~ts
-// Thiết kế nguy hiểm nếu caller có thể gửi raw SQL.
+// Dangerous design if callers can submit raw SQL.
 interface DbGateway {
   query(sqlText: string): Promise<unknown[]>;
 }
 ~~~
 
-Một interface tốt hơn:
+A better interface:
 
 ~~~ts
 interface OrderReader {
@@ -386,7 +386,7 @@ interface OrderReader {
 }
 ~~~
 
-Một repository query minh họa bằng `pg`:
+Illustrative `pg` repository query:
 
 ~~~js
 async function findVisibleOrder(client, principal, orderId) {
@@ -402,20 +402,20 @@ async function findVisibleOrder(client, principal, orderId) {
 }
 ~~~
 
-Ở đây câu SQL là **source do code sở hữu**, còn parameters được driver bind như values. Một DB role chỉ đọc view/columns được phép và row-level authorization bổ sung giúp giảm blast radius.
+Here the SQL is **code-owned source**, and parameters are bound as values by the driver. A DB role limited to allowed views/columns plus row-level authorization further shrinks blast radius.
 
-Điểm review:
+Review points:
 
-- Không có đường `/internal/sql/execute` nhận raw SQL trong production.
-- Không có stored procedure ghép parameters thành dynamic SQL.
-- `SELECT` chỉ trả fields được API hợp đồng cho phép.
-- `UPDATE`/`DELETE` dùng scope và check `rowCount`/state.
-- Errors không phản chiếu câu SQL, bind values hay DB metadata.
-- Service A không được tự chọn DB role hoặc schema tùy ý.
+- No `/internal/sql/execute` endpoint accepting raw SQL in production.
+- No stored procedures concatenating parameters into dynamic SQL.
+- `SELECT` returns only contract-permitted fields.
+- `UPDATE`/`DELETE` enforce scope and check `rowCount`/state.
+- Errors never reflect SQL text, bind values, or DB metadata.
+- Service A cannot pick arbitrary DB roles or schemas.
 
-## 16. Dynamic sort/filter: lựa chọn code-owned, không phải cú pháp tùy ý
+## 16. Dynamic sort/filter: code-owned choices, not arbitrary syntax
 
-Một request tìm kiếm có thể cho phép:
+A search request may allow:
 
 ~~~json
 {
@@ -425,7 +425,7 @@ Một request tìm kiếm có thể cho phép:
 }
 ~~~
 
-Server dùng registry:
+The server uses a registry:
 
 ~~~js
 const SORTS = Object.freeze({
@@ -467,20 +467,20 @@ async function listOwnOrders(client, principal, input) {
 }
 ~~~
 
-Interpolation duy nhất là fragment literal của registry, **không** raw input. `DomainError` là domain exception của ứng dụng cần định nghĩa và map an toàn. Với query thật phải xem type của `status`, indexes, plan, privacy và schema compatibility.
+The only interpolation is a registry literal fragment, **never** raw input. `DomainError` is an application domain exception that must be defined and mapped safely. Real queries must also verify `status` types, indexes, plans, privacy, and schema compatibility.
 
-**Parameter binding bảo vệ values, không dùng để biến user string thành tên cột hoặc toàn bộ `ORDER BY`.** Đưa structure vào enum/allowlist.
+**Parameter binding protects values; do not try to pass user strings as column names or entire `ORDER BY` clauses.** Move structural choices into enums/allowlists.
 
-## 17. NoSQL/search: object có cấu trúc vẫn có thể là câu lệnh
+## 17. NoSQL/search: structured objects can still be commands
 
-Một endpoint nội bộ có thể vô tình chuyển:
+An internal endpoint could accidentally pass through:
 
 ~~~js
 const filter = request.body.filter;
 return collection.find(filter).toArray();
 ~~~
 
-Nếu caller chọn keys/operators, một JSON object sẽ thành **NoSQL query source**, không đơn thuần là data. Cấu trúc nên được xây server-side:
+If callers pick keys/operators, a JSON object becomes **NoSQL query source**, not merely data. Build the structure server-side:
 
 ~~~js
 function buildVisibleFilter(principal, input) {
@@ -506,19 +506,19 @@ function buildVisibleFilter(principal, input) {
 }
 ~~~
 
-Các điểm cần kiểm:
+Checks:
 
-- Không copy raw `$` operators, arbitrary field paths hoặc aggregation stages.
-- Filter keys được allowlist theo field/operation và permission.
-- Query builder không bị object spread ghi đè `tenantId`/`ownerId`.
-- Search DSL, regex, scripts và expensive operators có chính sách riêng.
-- Runtime DB role không có quyền đọc/ghi collections/admin actions ngoài nhu cầu.
-- Projection trả đúng fields, không trả PII/internal notes không cần.
-- Test với MongoDB/search backend thật, không chỉ so sánh object trong unit test.
+- Never copy raw `$` operators, arbitrary field paths, or aggregation stages.
+- Allowlist filter keys by field/operation and permission.
+- Ensure query builders cannot have `tenantId`/`ownerId` overwritten by object spreads.
+- Enforce dedicated policies for search DSLs, regexes, scripts, and expensive operators.
+- Restrict runtime DB roles from reading/writing unrelated collections or running admin actions.
+- Project only needed fields, omitting unnecessary PII/internal notes.
+- Test against a real MongoDB/search backend, not only object equality in unit tests.
 
-## 18. OS command wrapper: internal API không được là remote shell
+## 18. OS command wrappers: internal APIs must not be remote shells
 
-Một file conversion service được gọi từ nhiều ứng dụng có thể sở hữu CLI runtime. Không thiết kế:
+A file-conversion service called by multiple apps may wrap a CLI runtime. Never design:
 
 ~~~json
 {
@@ -528,7 +528,7 @@ Một file conversion service được gọi từ nhiều ứng dụng có thể
 }
 ~~~
 
-mà hãy công khai nghiệp vụ:
+Instead expose a business operation:
 
 ~~~json
 {
@@ -538,7 +538,7 @@ mà hãy công khai nghiệp vụ:
 }
 ~~~
 
-Adapter triển khai:
+Adapter implementation:
 
 ~~~js
 const SIZE_FLAGS = Object.freeze({
@@ -560,21 +560,21 @@ function buildThumbnailArgs(input, trustedInput, trustedOutput) {
 }
 ~~~
 
-Phần gọi process phải dùng **executable cố định và argv array** với `shell: false`. Nhưng một argv item vẫn có thể bị executable hiểu như option hoặc DSL; phải kiểm parser của công cụ, path/operand semantics và flags do code quản lý. Ví dụ trên là adapter minh họa, không giả định mọi `image-tool` có các options như vậy.
+The process invocation must use a **fixed executable and argv array** with `shell: false`. Yet an argv item can still be treated by the executable as an option or DSL; inspect the tool's parser, path/operand semantics, and code-managed flags. This snippet is an illustrative adapter and does not assume every `image-tool` supports these exact flags.
 
-Worker nên có UID hạn quyền, filesystem workspace riêng, không inherit secrets không cần, network policy, timeouts, output limits và kiểm quyền với `fileId` trước khi lấy file.
+Workers should run under a low-privilege UID, an isolated filesystem workspace, no unneeded inherited secrets, network policies, timeouts, output caps, and permission checks on `fileId` before fetching the file.
 
-## 19. Internal file service: opaque ID thay vì đường dẫn
+## 19. Internal file services: opaque IDs instead of paths
 
-Một file API nhận raw path:
+A file API taking raw paths:
 
 ~~~http
 GET /internal/files/read?path=../tenant-B/report.pdf
 ~~~
 
-khiến caller lựa chọn **filesystem location**, làm tăng nguy cơ traversal, symlink, overwrite và đọc file ngoài quyền.
+lets callers pick **filesystem locations**, introducing traversal, symlink, overwrite, and unauthorized-read risks.
 
-Hướng an toàn:
+Safe approach:
 
 ~~~text
 caller provides:
@@ -589,13 +589,13 @@ file service:
   stream only authorized object
 ~~~
 
-Không suy an toàn chỉ từ `path.startsWith(storageRoot)`: string prefix không chống hết path normalization, symlink race hoặc đường dẫn platform-specific. Đối với object storage, bucket/key policy vẫn phải kiểm tenant scope và credential grants.
+Do not infer safety solely from `path.startsWith(storageRoot)`: string prefixes do not stop path normalization bugs, symlink races, or platform-specific path syntax. For object storage, bucket/key policies must still enforce tenant scope and credential grants.
 
-Nếu hệ thống nhận ZIP/archive, file **entries** là một nguồn untrusted path grammar riêng; extraction cần giới hạn destination, files, symlinks và size. Một API “internal” không được coi archive từ khách hàng là trusted.
+If the system accepts ZIP/archives, member **entries** form a separate untrusted path grammar; extraction must cap destinations, file counts, symlinks, and sizes. An "internal" API must never treat customer-uploaded archives as trusted.
 
-## 20. Template/render API: template code thay vì template source
+## 20. Template/render APIs: template codes instead of template source
 
-Một dịch vụ render email/report:
+An email/report rendering service:
 
 ~~~http
 POST /internal/render
@@ -608,7 +608,7 @@ Content-Type: application/json
 }
 ~~~
 
-Không dùng:
+Avoid:
 
 ~~~json
 {
@@ -617,24 +617,24 @@ Không dùng:
 }
 ~~~
 
-Renderer nên:
+The renderer should:
 
-1. Kiểm workload, principal và quyền render invoice.
-2. Chọn template ID từ **server-owned registry** và kiểm quyền version/template.
-3. Tạo view model đã giới hạn fields từ data service theo tenant/owner.
-4. Truyền văn bản người dùng như data (không compile từ giá trị).
-5. Giới hạn helpers/filters, loader và partial includes.
-6. Escape/serialize output theo HTML/email/PDF/URL sink.
-7. Cách ly renderer nếu có dynamic resources, hạn chế file/network access.
-8. Đặt budgets cho source/data size, render time và output bytes.
+1. Verify workload, principal, and permission to render the invoice.
+2. Select a template ID from a **server-owned registry** and check version/template permissions.
+3. Build a field-limited view model from the data service scoped by tenant/owner.
+4. Pass user text solely as data (never compile from values).
+5. Restrict helpers/filters, loaders, and partial includes.
+6. Escape/serialize outputs for HTML/email/PDF/URL sinks.
+7. Isolate the renderer when dynamic resources exist, restricting file/network access.
+8. Enforce budgets on source/data size, render time, and output bytes.
 
-Một HTML autoescape engine **không tự ngăn SSTI** nếu người gọi được chọn raw template source. Nếu product thực sự cho user viết template, tạo một **authoring service riêng với sandbox, quyền publish, grammar/capability hạn chế** chứ không mở quyền này trên renderer production chung.
+An HTML autoescaping engine **does not stop SSTI** if callers supply raw template source. If the product genuinely lets users author templates, build a **separate authoring service with sandboxing, publish permissions, and restricted grammar/capabilities** instead of enabling it on the shared production renderer.
 
-## 21. GraphQL/gRPC và internal RPC: typed schema không tự là authorization
+## 21. GraphQL/gRPC and internal RPCs: typed schemas are not authorization
 
-GraphQL schema và gRPC protobuf giúp contract rõ hơn raw strings, nhưng chúng không tự sửa resolver/handler logic.
+GraphQL schemas and gRPC protobufs clarify contracts compared to raw strings, yet do not fix resolver/handler logic automatically.
 
-Một GraphQL query:
+A GraphQL query:
 
 ~~~graphql
 query($id: ID!) {
@@ -646,20 +646,20 @@ query($id: ID!) {
 }
 ~~~
 
-Bên trong vẫn phải:
+Internally it still must:
 
-- Lấy trusted principal từ verified context, không tin `tenantId` argument như authority.
-- Scope parent order và nested `lines` theo chính sách.
-- Không đưa raw filter/sort object vào ORM/NoSQL.
-- Giới hạn depth/complexity, pagination, batching và alias budgets.
-- Không copy raw DB/ORM exception vào `errors[].message/extensions`.
-- Scope DataLoader/cache theo principal, resource và request khi kết quả phụ thuộc quyền.
+- Derive the trusted principal from verified context, never trusting a `tenantId` argument as authority.
+- Scope both parent orders and nested `lines` per policy.
+- Never pass raw filter/sort objects into ORMs/NoSQL.
+- Bound depth/complexity, pagination, batching, and alias budgets.
+- Never copy raw DB/ORM exceptions into `errors[].message/extensions`.
+- Scope DataLoaders/caches by principal, resource, and request whenever results depend on permissions.
 
-Trong gRPC, metadata từ caller cũng có thể chứa IDs tự khai. mTLS xác minh workload identity, **không tự xác minh user context**. Protobuf `string sql = 1` vẫn là một contract nguy hiểm nếu server chuyển thẳng xuống SQL; typed transport không quyết định kiểu ngữ nghĩa của payload.
+In gRPC, caller metadata can also carry self-asserted IDs. mTLS authenticates workload identity, **not user context**. Protobuf `string sql = 1` remains a dangerous contract if the server forwards it straight to SQL; typed transport does not govern payload semantics.
 
-## 22. LDAP/XPath: directory query dưới service bind account
+## 22. LDAP/XPath: directory queries under a service bind account
 
-Directory service dùng LDAP bind account có thể xem nhiều entries hơn caller được phép. Một internal API không nên nhận:
+A directory service running under an LDAP bind account can often see more entries than a given caller may access. An internal API must not accept:
 
 ~~~json
 {
@@ -668,7 +668,7 @@ Directory service dùng LDAP bind account có thể xem nhiều entries hơn cal
 }
 ~~~
 
-Thay bằng:
+Replace with:
 
 ~~~json
 {
@@ -677,13 +677,13 @@ Thay bằng:
 }
 ~~~
 
-Service cố định search base/attributes, áp filter escaping/structured builder đúng **LDAP filter grammar**, và kiểm caller/resource permission. LDAP DN escaping và LDAP filter escaping khác nhau; không dùng một hàm “sanitize” chung.
+The service fixes search base/attributes, applies filter escaping / structured building per **LDAP filter grammar**, and verifies caller/resource permissions. LDAP DN escaping and LDAP filter escaping differ; never reuse one generic "sanitize" function.
 
-XPath/XML tương tự: variable binding khi engine hỗ trợ, fixed expression/schema, hạn chế extension functions, XML external entities/network và kích thước tài liệu. Account/engine có quyền đọc nhiều dữ liệu thì **authorization và least privilege** vẫn cần thiết dù expression an toàn.
+XPath/XML works similarly: variable binding when supported by the engine, fixed expressions/schemas, restricted extension functions, disabled external entities/network, and bounded document sizes. When the account/engine can read broad data, **authorization and least privilege** stay mandatory even with safe expressions.
 
-## 23. API response cũng là dữ liệu không đáng tin với caller kế tiếp
+## 23. API responses are also untrusted data to the next caller
 
-Một internal service có thể trả:
+An internal service may return:
 
 ~~~json
 {
@@ -692,17 +692,17 @@ Một internal service có thể trả:
 }
 ~~~
 
-Đây là **data**, không phải template source hay HTML trusted. Consumer không được biến `reportTitle` thành `renderString(reportTitle)` hoặc đưa `description` vào `innerHTML` mặc định.
+This is **data**, not template source or trusted HTML. Consumers must never pass `reportTitle` to `renderString(reportTitle)` or insert `description` directly into `innerHTML`.
 
-Một nguyên tắc:
+A guiding rule:
 
-> **Trusted API provenance không nâng mọi field trong response thành trusted code.** Service có thể đáng tin về xác thực và nguồn dữ liệu, nhưng text có nguồn gốc từ user/đối tác vẫn cần xử lý theo sink.
+> **Trusted API provenance does not promote every response field into trusted code.** A service may be trusted for authentication and data origin, yet text originating from users/partners still requires sink-appropriate handling.
 
-Khi chuyển output sang HTML, CSV, email, URL, OS command, SQL, prompt context hoặc PDF renderer, áp policy/serializer ở ranh giới mới. Nếu có signature trên message, signature chứng minh **nguồn gửi và tính toàn vẹn**, không chứng minh nội dung có quyền thực thi.
+When forwarding output into HTML, CSV, email, URLs, OS commands, SQL, prompt contexts, or PDF renderers, apply the policy/serializer for that new boundary. If a message carries a signature, the signature attests **origin and integrity**, not that its contents carry execution authority.
 
-## 24. Internal API không được là cầu nối quyền tới tool executor
+## 24. Internal APIs must not bridge privileges to tool executors
 
-Một tool service có khả năng gửi email, tạo file, chạy shell hoặc truy vấn dữ liệu có thể bị dùng bởi LLM agent. Không cung cấp generic endpoint:
+A tool service able to send emails, write files, run shells, or query data may be invoked by an LLM agent. Never expose a generic endpoint:
 
 ~~~json
 {
@@ -711,7 +711,7 @@ Một tool service có khả năng gửi email, tạo file, chạy shell hoặc 
 }
 ~~~
 
-nếu không có policy gate. Một interface có kiểm soát:
+without a policy gate. A controlled interface:
 
 ~~~text
 model-proposed action
@@ -729,13 +729,13 @@ revalidate before side effect
 execute scoped adapter + audit + idempotency
 ~~~
 
-Retrieved documents, webpages, emails và tool responses có thể chứa **prompt injection**. Nội dung của chúng là dữ liệu thiếu tin cậy; model output không tự cho phép gọi tool, đọc dữ liệu tenant khác hoặc thay đổi quyền.
+Retrieved documents, web pages, emails, and tool responses may contain **prompt injection**. Their content is untrusted data; model output never grants permission to call tools, read another tenant's data, or alter permissions.
 
-Thêm test dùng synthetic document có lời yêu cầu lệch nhiệm vụ, khẳng định **tool bị từ chối tại executor** ngay cả khi model vẫn đề xuất gọi.
+Add tests with synthetic documents containing off-task requests verifying **the tool is denied at the executor** even when the model still proposes calling it.
 
-## 25. Queue/worker: “message nội bộ” không mang quyền tự động
+## 25. Queues/workers: "internal messages" carry no automatic authority
 
-Một luồng tạo export:
+An export flow:
 
 ~~~mermaid
 flowchart LR
@@ -747,7 +747,7 @@ flowchart LR
   DB --> S["Object storage"]
 ~~~
 
-Một queue message như:
+A queue message such as:
 
 ~~~json
 {
@@ -759,13 +759,13 @@ Một queue message như:
 }
 ~~~
 
-không có nghĩa worker được tin mọi trường. Worker cần xác minh queue producer/provenance, schema/version, idempotency, **principal hoặc capability có scope cụ thể**, sau đó kiểm resource/action trước khi lấy dữ liệu hoặc tạo file. `tenantId` trong message có thể là metadata tham chiếu nhưng không tự là bằng chứng quyền.
+does not mean the worker may trust every field. The worker must verify queue producer/provenance, schema/version, idempotency, and a **scoped principal or capability**, then check resource/action before fetching data or generating files. `tenantId` in the message is reference metadata and not proof of authorization by itself.
 
-Nếu chính sách cho phép xuất báo cáo dựa trên quyền đã được chấp thuận tại thời điểm tạo job, hãy thiết kế **approved capability** có audience, action, resource, thời hạn và cơ chế chống replay khi cần. Nếu chính sách yêu cầu quyền vẫn tồn tại lúc chạy, worker phải revalidate. Chọn một semantics rõ, không dựa vào “queue là trusted”.
+If policy permits exporting based on approval valid at job creation time, issue a **scoped approved capability** carrying audience, action, resource, expiration, and replay protection where needed. If policy requires permissions to remain valid at runtime, the worker must revalidate. Pick explicit semantics rather than assuming "the queue is trusted".
 
-## 26. Second-order injection: dữ liệu được lưu không tự trở thành source
+## 26. Second-order injection: stored data does not become source
 
-Một input được lưu bằng prepared SQL rồi trở lại trong background worker:
+Input stored via prepared SQL can re-enter inside a background worker:
 
 ~~~text
 User text
@@ -775,51 +775,51 @@ User text
   → template/SQL/CSV/HTML interpreter
 ~~~
 
-Chuỗi từ database có thể trông như:
+A string from the database can look like:
 
 ~~~text
 Company: O'Reilly {{ 7 * 7 }} & Friends
 ~~~
 
-Đúng là tên/ghi chú từ DB **vẫn là dữ liệu có nguồn ban đầu từ người dùng**. Nếu export service biến nó thành dynamic SQL, template source hoặc HTML markup, lỗi injection có thể xảy ra ở **lần sử dụng thứ hai**, không phải ở lúc ghi.
+A name/note from the DB **remains user-originated data**. If the export service feeds it into dynamic SQL, template source, or HTML markup, injection triggers on the **second use**, not at write time.
 
-Các bất biến:
+Invariants:
 
-- Query ở worker vẫn dùng parameter binding.
-- Template source đến từ server-owned registry, giá trị chỉ là data.
-- CSV writer/HTML serializer xử lý theo output sink.
-- Cache không làm mất scope principal/tenant.
-- Text từ trusted API không tự được gắn nhãn `SafeHtml` hay `TrustedCode`.
-- Test qua full readback path, không chỉ input handler.
+- Worker queries still use parameter binding.
+- Template sources come from a server-owned registry; values stay data.
+- CSV writers / HTML serializers format for their output sinks.
+- Caches preserve principal/tenant scope.
+- Text from trusted APIs is never automatically labeled `SafeHtml` or `TrustedCode`.
+- Test across the full readback path, not only the input handler.
 
-## 27. Cache: key và giá trị có quyền khác nhau
+## 27. Cache: keys and values carry distinct permissions
 
-Một internal data service trả kết quả theo principal. Cache key chỉ chứa `reportId` có thể gây lộ nếu:
+An internal data service returns principal-specific results. A cache key containing only `reportId` leaks data when:
 
 ~~~text
-Admin load report r_205 có internalNotes.
+Admin loads report r_205 containing internalNotes.
 Cache key = report:r_205.
-Regular user load r_205 và nhận cached admin view.
+Regular user loads r_205 and receives cached admin view.
 ~~~
 
-Tùy semantics, cache cần key theo **resource + representation + role/permission scope**, hoặc cache chỉ những bản dữ liệu không nhạy cảm và reauthorize trước khi trả. Không copy nguyên bearer tokens/user inputs vào cache key hoặc metric labels.
+Depending on semantics, key caches by **resource + representation + role/permission scope**, or cache only non-sensitive data and reauthorize before returning. Never embed raw bearer tokens or user inputs into cache keys or metric labels.
 
 Checklist:
 
-- Cache caller A không trở thành kết quả caller B.
-- Cached record sau revoke permission có lifecycle/invalidation rõ.
-- `ETag`, conditional requests và counts không tạo side channel.
-- Compiled templates và DataLoader giữ tenant/role/request scope.
-- Cache errors không khiến một user nhìn thấy thông báo lỗi chứa thông tin của user khác.
-- Cache write/read paths không nhận raw SQL/filter/serialization state.
+- Caller A's cache entry never serves caller B.
+- Cached records have clear invalidation/lifecycle on permission revocation.
+- `ETag`, conditional requests, and counts create no side channels.
+- Compiled templates and DataLoaders preserve tenant/role/request scope.
+- Cache errors never show one user an error message leaking another user's info.
+- Cache read/write paths never accept raw SQL/filter/serialization state.
 
-Repository unit tests không chứng minh cache isolation; cần integration test với cache/Redis hoặc adapter thật theo kiến trúc.
+Repository unit tests do not prove cache isolation; run integration tests against real cache/Redis adapters matching the architecture.
 
-## 28. Idempotency và transaction khi API có side effects
+## 28. Idempotency and transactions when APIs have side effects
 
-Một internal API tạo report hoặc gửi email có thể bị gọi lại vì timeout/retry. Endpoint đáng tin không chỉ parse an toàn mà còn **không thực hiện cùng side effect nhiều lần ngoài hợp đồng**.
+An internal API generating reports or sending emails may be retried on timeouts. A trustworthy endpoint not only parses safely, it **never triggers the same side effect multiple times outside contract**.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 POST /internal/reports/r_205/export
@@ -829,83 +829,83 @@ Content-Type: application/json
 {"format":"PDF"}
 ~~~
 
-Giải pháp cần xét:
+Considerations:
 
-1. Idempotency key được **ràng buộc với principal/caller, operation, resource và normalized request**, không được toàn bộ tenants dùng chung một namespace.
-2. Lưu kết quả/trạng thái bằng unique constraint hoặc transactional record thích hợp.
-3. Hai requests song song không cùng chạy một side effect chỉ nhờ `if (!exists)` ngoài transaction.
-4. Retry sau timeout phải nhận kết quả cũ hoặc status có thể reconciliation.
-5. Không kết luận timeout đồng nghĩa rollback; remote service có thể đã commit.
-6. Không log key nếu nó chứa secret/PII; giới hạn độ dài và ký tự.
-7. Quyền phải được kiểm trước việc trả cached idempotency result nhạy cảm.
-8. Xác định thời gian giữ key và semantics khi permission/resource thay đổi.
+1. Idempotency keys are **bound to principal/caller, operation, resource, and normalized request**—never a single global namespace shared across tenants.
+2. Persist state/results using unique constraints or transactional records.
+3. Concurrent requests must not double-execute via non-transactional `if (!exists)` checks.
+4. Retries after timeouts return the prior result or a reconcilable status.
+5. Never assume a timeout meant rollback; the remote service may have committed.
+6. Never log keys containing secrets/PII; bound key length and character set.
+7. Verify permissions before returning sensitive cached idempotency results.
+8. Define key retention TTL and behavior if permissions/resources change.
 
-Idempotency **không sửa injection**; đây là lớp bảo vệ tính toàn vẹn khi API có quyền thực thi nghiệp vụ.
+Idempotency **does not fix injection**; it protects integrity when an API holds authority to execute business side effects.
 
-## 29. Request deadlines, retry budgets và backpressure
+## 29. Request deadlines, retry budgets, and backpressure
 
-Internal calls không nên có quyền tiêu thụ tài nguyên vô hạn. Một request hợp lệ nhưng filter quá rộng có thể gây DoS hoặc cost abuse.
+Internal calls must not consume unbounded resources. A valid request with an overly broad filter can still cause DoS or cost abuse.
 
-Kiến trúc:
+Architecture:
 
-- Đặt timeout cho gateway, service, database query, shell, renderer và external APIs; deadline propagation có kiểm soát.
-- Giới hạn request body, nested JSON depth, array size, sort/filter count, pagination limit.
-- Dùng per-caller/per-tenant rate limiting và concurrency quotas.
-- Đối với retries, chỉ retry các failures đã phân loại **và operation an toàn/idempotent**.
-- Bounded exponential backoff/jitter khi phù hợp, không retry storms.
-- Circuit breaker/backpressure ở dependencies dễ quá tải.
-- Giới hạn response/output size và streaming behavior.
-- Test budget exceeded là safe error, không raw stack/query/secret.
+- Set timeouts across gateway, service, database queries, shells, renderers, and external APIs with controlled deadline propagation.
+- Cap request bodies, nested JSON depth, array sizes, sort/filter counts, and pagination limits.
+- Enforce per-caller/per-tenant rate limits and concurrency quotas.
+- Retry only classified failures **and operations that are safe/idempotent**.
+- Use bounded exponential backoff/jitter where fitting to avoid retry storms.
+- Add circuit breakers/backpressure on fragile dependencies.
+- Bound response/output sizes and streaming behavior.
+- Test that exceeded budgets return safe errors without raw stacks/queries/secrets.
 
-**Rate-limit từ gateway không chứng minh backend chống injection.** Security tests nên có repository/query integration tests ở môi trường cô lập, đồng thời có gateway policy tests riêng.
+**Gateway rate limiting does not prove the backend resists injection.** Security suites need isolated repository/query integration tests alongside gateway policy tests.
 
-## 30. URL fetch, service proxy và nguy cơ SSRF
+## 30. URL fetches, service proxies, and SSRF risk
 
-Một “internal fetch API” nhận raw URL:
+An "internal fetch API" taking a raw URL:
 
 ~~~json
 {"url":"https://some-host.example/path"}
 ~~~
 
-có thể vô tình trở thành **proxy có quyền truy cập internal APIs**, cloud metadata, admin panels hoặc private networks. Nếu ứng dụng cần tải ảnh/asset, hãy ưu tiên **opaque asset ID** hoặc origin registry.
+can become an **open proxy reaching internal APIs**, cloud metadata, admin panels, or private networks. When loading images/assets, prefer **opaque asset IDs** or an origin registry.
 
-Khi phải nhận URL, cần:
+When URLs must be accepted:
 
-- Parse bằng URL library, chỉ scheme/host/port cho phép.
-- Từ chối embedded credentials.
-- Revalidate redirects **ở mỗi hop**, giới hạn redirect count.
-- Enforce DNS/resolved IP/network policy để tránh nội bộ/metadata theo threat model.
-- Giới hạn time, byte size, content type và decompression.
-- Không forward service bearer token/cookie mặc định tới arbitrary origins.
-- Network egress policy ở workload, không chỉ regex check URL.
-- Kiểm logs/errors không tiết lộ internal hostnames hoặc credentials.
+- Parse via URL library, allowing only approved schemes/hosts/ports.
+- Reject embedded credentials.
+- Revalidate redirects **at every hop** and cap redirect count.
+- Enforce DNS/resolved-IP/network policies blocking private/metadata ranges per threat model.
+- Cap time, byte size, content type, and decompression.
+- Never forward service bearer tokens/cookies to arbitrary origins by default.
+- Enforce network egress policies on the workload, not solely regex URL checks.
+- Confirm logs/errors never disclose internal hostnames or credentials.
 
-Một `URL` parser **không tự chống SSRF**; enforcement ở HTTP client/egress network mới xác định kết nối thực. Nếu chức năng không cần network fetch từ dữ liệu user, đừng mở API này.
+A `URL` parser **does not prevent SSRF on its own**; enforcement in the HTTP client and network egress layer governs real connections. If a feature needs no user-driven network fetches, never expose that API.
 
-## 31. Least privilege của service implementation
+## 31. Least privilege of the service implementation
 
-Ngay cả khi API có schema và policy đúng, runtime vẫn nên giảm quyền:
+Even with proper schemas and policies, minimize runtime privileges:
 
-| Thành phần | Capability nên giới hạn |
+| Component | Capabilities to restrict |
 | --- | --- |
-| Web API | Không dùng migration/admin DB role |
-| Read service | Chỉ SELECT/view/field cần và tenant scoping |
-| Mutation service | Chỉ bảng/procedure cần, không DDL/admin |
-| File service | Private bucket/prefix, không đọc mọi secrets |
-| Renderer | Không arbitrary filesystem/network, có quotas |
-| OS worker | Dedicated UID, không inherit credentials không cần |
-| Search service | Collection/index permissions, không cluster admin |
+| Web API | No migration/admin DB role |
+| Read service | Only needed `SELECT`/views/fields with tenant scoping |
+| Mutation service | Only needed tables/procedures, no DDL/admin |
+| File service | Private bucket/prefix, cannot read arbitrary secrets |
+| Renderer | No arbitrary filesystem/network access; enforces quotas |
+| OS worker | Dedicated UID, no unneeded inherited credentials |
+| Search service | Collection/index permissions, no cluster admin |
 | LLM tool executor | Per-tool/per-user/resource action checks |
-| Queue consumer | Job types/queues được phép và provenance |
-| Telemetry exporter | Chỉ data tối thiểu, restricted access |
+| Queue consumer | Only allowed job types/queues and verified provenance |
+| Telemetry exporter | Minimal data only, restricted access |
 
-Có thể dùng RLS, scoped tokens, workload identities, security profiles và network policies như defense in depth. Đừng dùng superuser DB role chỉ vì API “nội bộ” hoặc “cần thuận tiện cho migration”.
+Use RLS, scoped tokens, workload identities, security profiles, and network policies as defense in depth. Never run under a superuser DB role merely because the API is "internal" or "convenient for migrations".
 
-**Least privilege giảm blast radius, không phải lý do để giữ raw SQL/command endpoint.**
+**Least privilege limits blast radius; it is never an excuse to keep raw SQL/command endpoints.**
 
-## 32. Errors: map loại lỗi ở ranh giới public và internal
+## 32. Errors: mapping error types at public and internal boundaries
 
-Một DB/ORM error có thể chứa:
+A DB/ORM error might contain:
 
 ~~~text
 relation private_reports does not exist
@@ -914,32 +914,32 @@ driver parameters: [SECRET-TEST-TOKEN]
 db-internal-host:5432
 ~~~
 
-Nếu service B trả nguyên error cho service A, rồi A đưa nó ra HTTP, dữ liệu nội bộ bị lộ. Một contract nên có code được duyệt:
+If service B returns raw errors to service A and A forwards them over HTTP, internal details leak. Contracts should return approved codes:
 
 ~~~json
 {
   "code": "REPORT_RENDER_FAILED",
-  "message": "Không thể tạo báo cáo.",
+  "message": "Unable to generate report.",
   "requestId": "req_7b21"
 }
 ~~~
 
-Quy tắc:
+Rules:
 
-- Known domain errors (validation, conflict, not found) được map theo operation/privacy policy.
-- Unknown dependencies/driver errors dùng generic fallback.
-- Không copy `error.message`, `stack`, `cause`, `query`, `parameters`, internal hostname hay upstream trailers.
-- Không lấy DB permission-denied và tự động báo user `403`; DB role khác user authz.
-- Không gộp mọi lỗi thành `400` hoặc `200`.
-- Với HTTP Problem Details (RFC 9457), `detail` và extension fields vẫn phải an toàn.
-- Với GraphQL/gRPC, kiểm `errors/extensions/status details` ở transport riêng.
-- Request ID do trusted boundary tạo/validate, không echo raw header bất kỳ.
+- Known domain errors (validation, conflict, not found) map per operation/privacy policy.
+- Unknown dependency/driver errors use a generic fallback.
+- Never copy `error.message`, `stack`, `cause`, `query`, `parameters`, internal hostnames, or upstream trailers.
+- Never translate DB permission-denied directly into user `403`; DB roles differ from user authz.
+- Never collapse all errors into `400` or `200`.
+- With HTTP Problem Details (RFC 9457), `detail` and extension fields must remain safe.
+- For GraphQL/gRPC, inspect `errors/extensions/status details` on their respective transports.
+- `requestId` is generated/validated by a trusted boundary; never echo arbitrary headers.
 
-Safe error mapping **không thay việc ngăn injection ở sink**, nhưng giúp giảm information disclosure và tạo API contract dễ kiểm thử.
+Safe error mapping **does not replace preventing injection at the sink**, yet limits information disclosure and keeps API contracts testable.
 
-## 33. Structured logs và provenance: đừng lưu raw payload
+## 33. Structured logs and provenance: never store raw payloads
 
-Một structured event nội bộ có thể là:
+An internal structured event might look like:
 
 ~~~json
 {
@@ -953,50 +953,50 @@ Một structured event nội bộ có thể là:
 }
 ~~~
 
-Không log mặc định:
+Do not log by default:
 
 - Raw authorization headers, cookies, delegated access tokens.
-- Raw request bodies có PII, SQL params, search strings.
-- Template context, full user prompts, retrieved documents.
-- Raw exceptions hoặc driver `orig`/`cause`.
-- All headers/URL query strings nếu chứa secrets.
-- Arbitrary `tenantId`/`userId` có thể làm metrics label high-cardinality.
+- Raw request bodies with PII, SQL params, or search strings.
+- Template contexts, full user prompts, or retrieved documents.
+- Raw exceptions or driver `orig`/`cause` objects.
+- All headers/URL query strings when secrets may appear.
+- Arbitrary `tenantId`/`userId` as high-cardinality metric labels.
 
-Nếu cần correlation, lưu generated IDs có policy rõ. Full diagnostic artifacts có thể cần restricted channel, ACL, retention/TTL, masking và audit.
+When correlation is needed, store generated IDs under explicit policy. Full diagnostic artifacts require restricted channels, ACLs, retention/TTL, masking, and auditing.
 
-Đừng để log/CSV/dashboard/issue tracker tự trở thành injection sink mới: dùng JSON serializer, HTML text nodes, CSV writer và spreadsheet cell-type policies theo use case.
+Never turn logs, CSVs, dashboards, or issue trackers into new injection sinks: use JSON serializers, HTML text nodes, CSV writers, and spreadsheet cell-type policies per use case.
 
-## 34. API versioning và schema evolution phải giữ boundary
+## 34. API versioning and schema evolution must preserve boundaries
 
-Một API nội bộ đổi từ:
+An internal API changing from:
 
 ~~~json
 {"sort":"NEWEST"}
 ~~~
 
-sang:
+to:
 
 ~~~json
 {"sort":{"field":"createdAt","direction":"DESC"}}
 ~~~
 
-có thể vô tình mở rộng khả năng. Reviewer phải xem:
+can unintentionally widen capabilities. Reviewers must check:
 
-- Field `field` có được map từ allowlist không, hay trực tiếp thành SQL column?
-- `direction` chỉ enum `ASC`/`DESC` hay arbitrary string?
-- Unknown fields bị reject hay được spread vào ORM?
-- Existing clients có thể sử dụng old contract nguy hiểm không?
-- Migration có cấp thêm DB grants/procedure rights không?
-- Cùng action nhưng scope/permission có thay đổi không?
-- Version downgrade/fallback có bypass validation không?
-- Event schemas ở queue có version, old workers có xử lý sai không?
-- Có contract tests giữa producer/consumer và rollout đồng bộ khi cần?
+- Is `field` mapped from an allowlist, or passed straight as a SQL column?
+- Is `direction` strictly enum `ASC`/`DESC` or an arbitrary string?
+- Are unknown fields rejected or spread into an ORM?
+- Can existing clients still call a dangerous legacy contract?
+- Does the migration grant additional DB/procedure rights?
+- Does the same action change scope/permissions?
+- Can version downgrades/fallbacks bypass validation?
+- Are queue event schemas versioned so older workers don't misparse?
+- Are producer/consumer contract tests and coordinated rollouts in place?
 
-**Backward compatibility không nên đồng nghĩa giữ mãi generic executor không được kiểm soát.** Một legacy endpoint có nguy cơ cao cần kế hoạch deprecation, telemetry sử dụng, replacement và thu hồi quyền.
+**Backward compatibility must not mean keeping uncontrolled generic executors alive forever.** Legacy high-risk endpoints need deprecation plans, usage telemetry, replacements, and privilege revocation.
 
-## 35. Source provenance và canonicalization tại mỗi boundary
+## 35. Source provenance and canonicalization at every boundary
 
-Dữ liệu có thể đi qua:
+Data can pass through:
 
 ~~~text
 URL path decoding
@@ -1008,23 +1008,23 @@ URL path decoding
   → HTML/CSV/template serialization
 ~~~
 
-Một rủi ro là **hai tầng hiểu cùng bytes theo cách khác nhau**: double URL decoding, Unicode normalization khác nhau, `null`/empty string semantics, numeric coercion, duplicate JSON keys hoặc mismatched content types.
+A recurring risk is **two layers interpreting the same bytes differently**: double URL decoding, divergent Unicode normalization, `null`/empty-string semantics, numeric coercion, duplicate JSON keys, or mismatched content types.
 
-Thiết kế cần:
+Design requirements:
 
-- Quy định tầng nào decode URL/JSON và định dạng canonical của domain value.
-- Validate trên biểu diễn **thực sự được dùng** bởi business operation/sink.
-- Không decode lại một chuỗi đã được validate để biến nó thành path/syntax mới.
-- Định nghĩa xử lý duplicate keys và unknown fields ở parser.
-- Không để `Content-Type` claim và body parser thiếu nhất quán.
-- Những input như Unicode/quotes hợp lệ không bị loại chỉ do phòng SQL injection.
-- Test trên framework/proxy/runtime tương thích production.
+- Specify which layer decodes URLs/JSON and the canonical form of domain values.
+- Validate on the **exact representation used** by the business operation/sink.
+- Never re-decode an already validated string into a new path/syntax.
+- Define duplicate-key and unknown-field behavior at the parser.
+- Keep `Content-Type` headers and body parsers aligned.
+- Never strip valid inputs like Unicode/quotes merely to dodge SQL injection.
+- Test on production-matched frameworks, proxies, and runtimes.
 
-Không có sanitizer chung cho mọi language. **Canonical data có kiểu** và **serializer đúng ngữ cảnh** giúp tránh diễn giải khác biệt giữa các ranh giới.
+There is no universal sanitizer across all languages. **Typed canonical data** and **context-appropriate serializers** prevent cross-boundary misinterpretation.
 
-## 36. Review kiến trúc theo capability graph
+## 36. Reviewing architecture via capability graphs
 
-Một mẫu phân tích:
+An analysis template:
 
 ~~~text
 Entry:
@@ -1062,11 +1062,11 @@ Evidence:
   schema/permission tests + DB/worker integration + safe error logs
 ~~~
 
-Review bằng **nguồn dữ liệu, interpreter/capability, identity, resource, effect và bằng chứng**. Không chỉ tìm chuỗi `exec` hoặc hàm tên `safeQuery`, vì generic wrapper có thể vẫn cho caller quyết định cú pháp.
+Review by **data source, interpreter/capability, identity, resource, effects, and evidence**. Do not only grep for `exec` or trust functions named `safeQuery`, since generic wrappers can still let callers control syntax.
 
-## 37. Unit test: caller workload không đủ để cấp quyền user
+## 37. Unit test: caller workload alone is insufficient for user authorization
 
-Một pure function có thể kiểm authorization dựa trên **trusted context** đã được authentication middleware xác minh:
+A pure function can evaluate authorization from **trusted context** verified by authentication middleware:
 
 ~~~js
 const test = require("node:test");
@@ -1103,7 +1103,7 @@ const principalA = {
   tenantId: "tenant_A"
 };
 
-test("đúng service và principal xem được report của mình", () => {
+test("authorized service and principal can view own report", () => {
   assert.equal(authorizePreview({
     verifiedWorkload: "frontend-api",
     verifiedPrincipal: principalA,
@@ -1112,7 +1112,7 @@ test("đúng service và principal xem được report của mình", () => {
   }, reportA), true);
 });
 
-test("service hợp lệ không thể đổi principal sang tenant khác", () => {
+test("valid service cannot switch principal to another tenant", () => {
   assert.equal(authorizePreview({
     verifiedWorkload: "frontend-api",
     verifiedPrincipal: {
@@ -1124,7 +1124,7 @@ test("service hợp lệ không thể đổi principal sang tenant khác", () =>
   }, reportA), false);
 });
 
-test("unknown workload hoặc operation bị từ chối", () => {
+test("unknown workload or operation is denied", () => {
   for (const [verifiedWorkload, action] of [
     ["untrusted-worker", "REPORT_PREVIEW"],
     ["frontend-api", "REPORT_DELETE"]
@@ -1139,13 +1139,13 @@ test("unknown workload hoặc operation bị từ chối", () => {
 });
 ~~~
 
-**Giới hạn:** `verifiedWorkload` và `verifiedPrincipal` trong test chỉ là fixtures. Ứng dụng thực phải lấy chúng từ **middleware xác thực**, không đưa thẳng từ `req.body`. Test pure function không chứng minh mTLS/JWT verification, vì vậy cần integration tests ở transport boundary.
+**Limitations:** `verifiedWorkload` and `verifiedPrincipal` in the test are fixtures. Real applications must obtain them from **authentication middleware**, never directly from `req.body`. Pure-function unit tests do not prove mTLS/JWT verification, so add integration tests at the transport boundary.
 
-Mô hình quyền ví dụ là **owner-only**; khi ứng dụng cho phép RBAC/ACL/share hoặc admin operations, policy phải thể hiện các trường hợp đó một cách tường minh.
+This example permission model is **owner-only**; when applications support RBAC/ACL/sharing or admin operations, policies must express those rules explicitly.
 
-## 38. Test spoofed identity headers ở ingress
+## 38. Testing spoofed identity headers at ingress
 
-Một API công khai có thể nhận headers giả:
+A public API may receive forged headers:
 
 ~~~http
 GET /api/reports/r_B1
@@ -1154,17 +1154,17 @@ X-Tenant-Id: tenant_B
 X-Internal-Service: report-admin
 ~~~
 
-Đây là **dữ liệu client tự khai**, không tự là authenticated context. Integration test cần:
+These are **client-asserted data**, not authenticated context. Integration tests should:
 
-1. Gửi request với identity headers giả và **user A token hợp lệ**.
-2. Kiểm verified principal trong service vẫn là user A.
-3. User A không đọc được `r_B1` thật sự thuộc tenant B.
-4. Downstream service chỉ nhận gateway-issued identity context đã được xác minh hoặc scoped token.
-5. Gửi request bypass gateway nếu có test path tương ứng: service từ chối thiếu caller credentials.
-6. Với các host/proxy được cho phép, kiểm sanitize/overwrite forwarded headers theo policy.
-7. Public errors không phản chiếu private tenant ID hoặc internal resource metadata.
+1. Send a request with forged identity headers alongside a **valid user A token**.
+2. Verify the service's verified principal remains user A.
+3. Confirm user A cannot read `r_B1` actually owned by tenant B.
+4. Confirm downstream services receive only gateway-verified identity context or scoped tokens.
+5. Send a request bypassing the gateway if an alternate path exists: the service rejects missing caller credentials.
+6. For permitted proxies/hosts, verify forwarded headers are sanitized/overwritten per policy.
+7. Confirm public errors do not reflect private tenant IDs or internal resource metadata.
 
-Một pseudo test với test app factory:
+Pseudo test using a test app factory:
 
 ~~~js
 const response = await request(app)
@@ -1177,176 +1177,176 @@ assert.equal(response.status, 404);
 assert.equal(response.body.data, undefined);
 ~~~
 
-`request`, `app` và test token là fixtures của dự án, không phải ứng dụng độc lập. `404` ở đây theo policy **conceal existence**; sản phẩm khác có thể trả `403`. Quan trọng là **không lộ report ngoài quyền, không có side effects và header giả không được tin**.
+`request`, `app`, and the test token are project fixtures, not a standalone app. `404` here reflects a **conceal existence** policy; other products may return `403`. What matters is **zero out-of-scope report leaks, zero side effects, and forged headers ignored**.
 
-## 39. Test SQL/NoSQL contract ở boundary thật
+## 39. Testing SQL/NoSQL contracts at the real boundary
 
-Một test trên PostgreSQL có synthetic fixtures:
+A PostgreSQL test with synthetic fixtures:
 
 ~~~text
 Given:
-  tenant_A, user_A1 sở hữu order o_A1
-  tenant_A, user_A2 sở hữu order o_A2
-  tenant_B, user_B1 sở hữu order o_B1
+  tenant_A, user_A1 owns order o_A1
+  tenant_A, user_A2 owns order o_A2
+  tenant_B, user_B1 owns order o_B1
 
 When:
-  user_A1 gọi operation READ_ORDER với o_A1
+  user_A1 invokes READ_ORDER with o_A1
 Then:
-  trả đúng public fields của o_A1
+  returns exact public fields of o_A1
 
 When:
-  user_A1 gọi cùng operation với o_A2 hoặc o_B1
+  user_A1 invokes same operation with o_A2 or o_B1
 Then:
-  không trả row, không lộ field/owner/tenant khác
+  returns zero rows, leaks no fields/owner/tenant
 
 When:
-  orderId chứa dấu nháy và ký hiệu template
+  orderId contains quotes and template markers
 Then:
-  nếu schema cho phép thì được xử lý như bound data,
-  không biến thành SQL source, không trả row ngoài scope
+  if allowed by schema, treated as bound data;
+  never turns into SQL source, returns zero out-of-scope rows
 ~~~
 
-Với NoSQL:
+For NoSQL:
 
 ~~~text
 When:
-  status là JSON object thay vì enum string
-  hoặc filter có unexpected operator-looking key
+  status is a JSON object instead of an enum string
+  or filter has an unexpected operator-looking key
 
 Then:
-  schema/typed adapter reject hoặc bỏ unknown field
-  theo hợp đồng đã định nghĩa
-  không đưa object raw vào MongoDB/search query
+  schema/typed adapter rejects or drops unknown fields
+  per defined contract
+  raw object never reaches MongoDB/search query
 ~~~
 
-**Quan trọng:** unit test ghi nhận SQL string/parameter array chưa chứng minh driver/database diễn giải đúng; cần chạy đường **repository → driver → database test thật**. Khi test mutation, đọc lại state từ trusted inspection connection và kiểm event/outbound calls nếu request bị từ chối.
+**Important:** a unit test asserting SQL strings and parameter arrays does not prove the driver/database interprets them properly; run tests across **repository → driver → real test database**. For mutations, inspect state from a separate trusted connection and verify events/outbound calls on rejection.
 
-## 40. Test idempotency, retries và tác động hậu trường
+## 40. Testing idempotency, retries, and background effects
 
-Một tình huống dễ bị bỏ sót:
+An easily overlooked scenario:
 
 ~~~text
 Request 1:
   frontend-api → report-service → job accepted
-  HTTP response timeout
+  HTTP response times out
 
 Request 2:
-  caller retry cùng idempotency key
+  caller retries with same idempotency key
 
 Expected:
-  một export job duy nhất cho cùng principal/action/resource/key
-  không gửi email/thanh toán/file thêm ngoài hợp đồng
+  a single export job for that principal/action/resource/key
+  no extra emails/payments/files outside contract
 ~~~
 
-Kiểm:
+Verify:
 
-- Hai requests song song có cùng key không tạo hai jobs.
-- Cùng key nhưng khác principal/resource/normalized payload không nhận nhầm kết quả.
-- Caller không có quyền không đọc cached idempotency result của caller khác.
-- Retry sau timeout nhận outcome có thể tra cứu/reconciliation.
-- Worker crash sau một side effect được xử lý bằng idempotent adapter/outbox khi cần.
-- SQL transaction rollback đúng khi failure trước commit.
-- Lỗi từ external dependency không đưa raw URLs/tokens lên API.
+- Two concurrent requests with the same key do not create two jobs.
+- Same key with different principal/resource/normalized payload never retrieves the wrong cached result.
+- Unauthorized callers cannot read another caller's cached idempotency result.
+- Retries after timeouts receive a reconcilable outcome.
+- Worker crashes mid-effect are handled via idempotent adapters/outboxes where needed.
+- SQL transactions roll back cleanly on pre-commit failure.
+- External dependency errors never surface raw URLs/tokens to the API.
 
-Một API chỉ an toàn trước injection nhưng phát sinh hai lần side effect có thể vẫn gây hậu quả nghiêm trọng. Vì vậy **API trust contract gồm cả quyền và tính toàn vẹn của operation**.
+An API safe against injection yet emitting duplicate side effects can still cause severe impact. Thus **an API trust contract covers both authorization and operation integrity**.
 
-## 41. Test transport và workload policy tại môi trường giống production
+## 41. Testing transport and workload policies in production-like environments
 
-Các lớp kiểm thử bổ sung:
+Additional verification layers:
 
-| Lớp | Kiểm gì | Bằng chứng |
+| Layer | What to test | Evidence |
 | --- | --- | --- |
-| Unit/contract | DTO/enum/unknown fields | Input không thành query/source |
-| API integration | Authn headers, actual routing | Không tin headers giả |
-| Workload authn | mTLS/JWT audience/scope | Unknown caller bị từ chối |
+| Unit/contract | DTO/enum/unknown fields | Input never becomes query/source |
+| API integration | Authn headers, real routing | Forged headers ignored |
+| Workload authn | mTLS/JWT audience/scope | Unknown callers rejected |
 | Service authorization | Principal/tenant/resource/action | No cross-tenant access |
-| Repository integration | Driver + DB grants/query | Bound params và row scope |
-| Worker integration | Queue provenance/identity | Không xử lý job vượt quyền |
-| Cache integration | Principal-sensitive views | Không cache leak |
-| Tool integration | Fake denied action | Không tool call/side effect |
-| Browser/renderer | HTML/text/URL/PDF | Không tự thành code hoặc external fetch |
-| Deployment policy | Workload role/egress/secrets | Không có capability thừa |
-| Negative error tests | Raw driver errors có canary giả | Public output không leak |
+| Repository integration | Driver + DB grants/queries | Bound params and row scope |
+| Worker integration | Queue provenance/identity | No out-of-scope jobs processed |
+| Cache integration | Principal-sensitive views | No cache leaks |
+| Tool integration | Fake denied action | Zero tool calls / side effects |
+| Browser/renderer | HTML/text/URL/PDF | Never turns into code or external fetch |
+| Deployment policy | Workload role/egress/secrets | Zero excess capabilities |
+| Negative error tests | Raw driver errors with synthetic canaries | Public output leaks nothing |
 
-Không dùng unit mocks làm bằng chứng mTLS được bật trên deployment. Khi có service mesh, nên test cả app-level bypass paths và identity policy của service-to-service hops **theo hạ tầng thực**, trong staging hoặc test environment được phép.
+Do not use unit mocks as proof mTLS is enforced in deployment. With a service mesh, test app-level bypass paths and service-to-service identity policies **against real infrastructure** in authorized staging or test environments.
 
-## 42. Threat scenarios: kiến trúc API nội bộ bị hiểu nhầm
+## 42. Threat scenarios: misunderstood internal API architectures
 
-**A — `runSQL` chỉ gọi trong VPC.** Web frontend gửi parameter `query` từ user.
+**A — `runSQL` called only inside the VPC.** The web frontend passes a user-influenced `query` parameter.
 
-*Phân tích:* Private network không đổi nội dung query thành trusted. Thay bằng fixed repository operations và role DB tối thiểu.
+*Analysis:* A private network does not make query content trusted. Replace with fixed repository operations and minimal DB roles.
 
-**B — mTLS pass nhưng client tự khai `tenantId=B`.** Report service dùng admin DB role.
+**B — mTLS passes while the client supplies `tenantId=B`.** Report service uses an admin DB role.
 
-*Phân tích:* Workload authn không cấp quyền đọc tenant B. Cần verified user context và resource-level authz.
+*Analysis:* Workload authn grants no permission to read tenant B. Require verified user context and resource-level authz.
 
-**C — GraphQL resolver truyền `args.filter` nguyên vào MongoDB.**
+**C — GraphQL resolver passes `args.filter` straight to MongoDB.**
 
-*Phân tích:* Schema typed không chứng minh object không chứa operators. Dùng explicit field/operator allowlist và tenant scoping.
+*Analysis:* Typed GraphQL schemas do not prove an object lacks operators. Use explicit field/operator allowlists and tenant scoping.
 
-**D — File service nhận raw storage path từ một worker nội bộ.**
+**D — File service accepts raw storage paths from an internal worker.**
 
-*Phân tích:* Worker có thể xử lý user-created archive/path. Lookup opaque file ID và enforce owner/tenant/operation.
+*Analysis:* The worker may be handling user-supplied archives/paths. Look up opaque file IDs and enforce owner/tenant/operation checks.
 
-**E — Renderer chỉ nhận “trusted service” nhưng template source do form user gửi.**
+**E — Renderer accepts only "trusted services", yet template source comes from a user form.**
 
-*Phân tích:* Data vẫn có thể thành SSTI. Trusted template registry hoặc authoring sandbox riêng.
+*Analysis:* Data can still cause SSTI. Use a trusted template registry or a separate authoring sandbox.
 
-**F — Internal browser automation tải URL bất kỳ kèm session token.**
+**F — Internal browser automation loads arbitrary URLs while holding session tokens.**
 
-*Phân tích:* SSRF/data disclosure. Restrict URL destinations, credential forwarding và egress.
+*Analysis:* SSRF/data disclosure. Restrict URL destinations, credential forwarding, and egress.
 
-**G — Queue event chứa `authorized=true`.**
+**G — Queue event contains `authorized=true`.**
 
-*Phân tích:* Boolean không là chứng cứ policy. Kiểm producer/provenance và capability/resource scope ở worker.
+*Analysis:* A boolean is not policy evidence. Verify producer/provenance and scoped capability/resource at the worker.
 
-**H — User A thử gọi internal `DELETE_REPORT` bằng tool executor.**
+**H — User A tries invoking internal `DELETE_REPORT` via tool executor.**
 
-*Phân tích:* Tool registry phải kiểm operation, verified principal, target ownership và approval nếu chính sách yêu cầu.
+*Analysis:* The tool registry must check operation, verified principal, target ownership, and approval where required by policy.
 
-**I — API trả `500` với raw DB statement.**
+**I — API returns `500` with raw DB statement.**
 
-*Phân tích:* Internal failure không được biến thành public debug. Error DTO có category/code/opaque request ID.
+*Analysis:* Internal failures must not turn into public debug output. Error DTOs carry category/code/opaque request IDs.
 
-**J — Cache key chỉ gồm report ID, admin xem trước rồi user thường xem.**
+**J — Cache key uses only report ID; admin views first, regular user views second.**
 
-*Phân tích:* Cache có thể phục vụ representation không đúng quyền. Scope keys hoặc reauthorize + hạn chế cached fields.
+*Analysis:* Cache can serve a representation above the caller's privileges. Scope keys or reauthorize + restrict cached fields.
 
-**K — Service upgrade chấp nhận `sort.field` tự do.**
+**K — Service upgrade accepts arbitrary `sort.field`.**
 
-*Phân tích:* Contract mở rộng grammar SQL. Map code-owned fields và giới hạn nesting/complexity.
+*Analysis:* Contract widens SQL grammar. Map code-owned fields and cap nesting/complexity.
 
-**L — Hệ thống block mọi dấu nháy trong họ tên để chặn SQLi.**
+**L — System blocks all quotes in names to prevent SQLi.**
 
-*Phân tích:* Làm hỏng dữ liệu hợp lệ, không sửa unsafe SQL. Bound parameters và domain validation.
+*Analysis:* Corrupts valid data without fixing unsafe SQL. Use bound parameters and domain validation.
 
-## 43. Anti-patterns và thay thế
+## 43. Anti-patterns and replacements
 
-| Anti-pattern | Rủi ro | Hướng sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| “Internal network = trusted” | Implicit trust và lateral movement | Verify workload + user/resource policy |
-| `X-User-Id` raw | Principal spoofing | Verified delegation hoặc signed context |
-| Dùng service token cho mọi action | Quyền quá rộng | Audience/scope/action-specific credentials |
+| "Internal network = trusted" | Implicit trust and lateral movement | Verify workload + user/resource policy |
+| Raw `X-User-Id` | Principal spoofing | Verified delegation or signed context |
+| One service token for all actions | Overly broad privilege | Audience/scope/action-specific credentials |
 | Generic `executeSQL` | Query source injection | Fixed domain methods + bound values |
 | Raw MongoDB filter | Operator injection | Server-owned structured builder |
 | Generic `execCommand` | Shell/option injection | Fixed executable + typed argv |
 | Raw `templateSource` | SSTI, helper/capability exposure | Trusted template registry |
-| File path do caller chọn | Traversal/overwrite | Opaque ID + private storage lookup |
-| SQL/ORM query không tenant scope | BOLA/IDOR | Repository resource predicates |
-| Chỉ kiểm quyền ở gateway | Worker/nested bypass | PEP sát action/resource |
-| Cache không scope | Cross-principal response leak | Scoped keys + reauthorization |
-| Queue event chứa user role tự khai | Confused deputy | Provenance + scoped capability |
-| Retry mọi failure | Duplicate side effects | Idempotency + bounded retry |
-| URL fetch tùy ý | SSRF | Asset ID / egress + redirect policy |
+| Caller-chosen file path | Traversal/overwrite | Opaque ID + private storage lookup |
+| SQL/ORM query lacking tenant scope | BOLA/IDOR | Repository resource predicates |
+| Authz checked only at gateway | Worker/nested bypass | PEP close to actions/resources |
+| Unscoped cache | Cross-principal response leak | Scoped keys + reauthorization |
+| Queue event carrying self-asserted user role | Confused deputy | Provenance + scoped capability |
+| Retrying all failures | Duplicate side effects | Idempotency + bounded retries |
+| Arbitrary URL fetch | SSRF | Asset ID / egress + redirect policy |
 | Raw exception forwarding | Disclosure | Approved public error catalog |
-| Log toàn bộ request | PII/secret leak | Structured safe telemetry |
-| Chỉ dựa vào TypeScript type | Runtime input có thể sai kiểu | Runtime JSON Schema validation |
-| Chỉ có unit mocks | Không kiểm DB/mesh behavior | Integration + policy tests |
-| Giữ legacy generic executor | Bypass ranh giới mới | Deprecate, revoke grants |
+| Logging full requests | PII/secret leak | Structured safe telemetry |
+| Relying solely on TypeScript types | Runtime inputs can be mistyped | Runtime JSON Schema validation |
+| Unit mocks only | Fails to test DB/mesh behavior | Integration + policy tests |
+| Retaining legacy generic executors | Bypasses new boundaries | Deprecate, revoke grants |
 
-## 44. Lộ trình chuyển từ generic internal API sang capability API
+## 44. Roadmap for migrating from generic internal APIs to capability APIs
 
-Một hệ thống cũ có:
+A legacy system has:
 
 ~~~text
 POST /internal/doAnything
@@ -1357,70 +1357,66 @@ POST /internal/doAnything
 }
 ~~~
 
-Có thể cải tiến theo từng bước:
+Improve step by step:
 
-1. **Inventory:** liệt kê callers thật, operations đang dùng, source provenance, runtime identity/grants và dữ liệu đi tới interpreter nào.
-2. **Threat model:** phân loại endpoint theo quyền đọc/ghi, tenant scope, file/network/secrets, cost và user exposure.
-3. **Define contracts:** tạo typed business operations, input schema, policy owner, public/error codes và service identities được phép.
-4. **Implement adapters:** chuyển SQL/NoSQL/shell/template/raw file calls sang bound/allowlisted/registry APIs.
-5. **Shadow/compare safely:** chạy synthetic fixtures, kiểm expected rows/side effects, không log raw payload để so sánh.
-6. **Migrate callers:** thay từng route/job/tool với versioned contract; đặt feature flag/routing rõ.
-7. **Harden capabilities:** giảm DB/IAM/OS roles, egress, secret access, timeouts và quotas.
-8. **Enforce authorization:** xác thực caller + principal/resource/action ở service đích, không tin forwarded raw IDs.
-9. **Retire generic path:** xóa/khóa endpoint legacy, thu hồi token/grants không cần, kiểm đường bypass.
-10. **Regression and observation:** unit/integration/authorization/error/worker tests, quan sát metrics theo approved reason categories.
+1. **Inventory:** list actual callers, active operations, source provenance, runtime identities/grants, and which interpreters receive data.
+2. **Threat model:** classify endpoints by read/write access, tenant scope, file/network/secrets, cost, and user exposure.
+3. **Define contracts:** create typed business operations, input schemas, policy owners, error codes, and permitted service identities.
+4. **Implement adapters:** migrate SQL/NoSQL/shell/template/raw-file calls to bound/allowlisted/registry APIs.
+5. **Shadow/compare safely:** run synthetic fixtures, verify expected rows/side effects, and never log raw payloads for comparison.
+6. **Migrate callers:** cut over routes/jobs/tools one by one with versioned contracts, clear feature flags, and routing.
+7. **Harden capabilities:** trim DB/IAM/OS roles, egress, secret access, timeouts, and quotas.
+8. **Enforce authorization:** authenticate callers and verify principal/resource/action at the target service without trusting forwarded raw IDs.
+9. **Retire generic paths:** delete/disable legacy endpoints, revoke unneeded tokens/grants, and check for bypass paths.
+10. **Regression and observation:** run unit/integration/authorization/error/worker tests and monitor metrics by approved reason categories.
 
-Không chỉ đổi tên `doAnything()` thành `safeExecute()` nếu thực chất nó vẫn cho phép raw command/query source. Điều quan trọng là **giao diện chỉ biểu đạt được các hành động mà caller được cấp quyền**.
+Do not simply rename `doAnything()` to `safeExecute()` if it still accepts raw command/query sources. What matters is that **the interface can express only the actions callers are authorized to perform**.
 
-## 45. Checklist thiết kế Trusted internal API
+## 45. Trusted internal API design checklist
 
-- [ ] Có danh sách internal APIs, callers, data provenance và runtime privileges.
-- [ ] Không mặc định tin internal IP, service mesh hay queue vì chỉ là “nội bộ”.
-- [ ] Workload caller identity được xác minh bằng cơ chế phù hợp môi trường.
-- [ ] Server/service identity được kiểm đúng audience/route, không chấp nhận certificate/token bất kỳ.
-- [ ] Delegated user/capability context được xác thực, không tin `X-User-Id`/`tenantId` raw.
-- [ ] API action gắn với principal/resource/tenant và trạng thái hiện tại.
-- [ ] System jobs có purpose/authority riêng, không giả mạo user admin.
-- [ ] API không nhận arbitrary SQL, shell, template source, class/method/tool name hoặc raw file path.
-- [ ] Có schema runtime cho types, enums, lengths, defaults, nested depth và unknown fields.
-- [ ] DTO server-side không spread raw body vào privileged ORM fields.
-- [ ] SQL values bound và dynamic identifiers/sorts từ registry do code quản lý.
-- [ ] NoSQL filters/operators/aggregation stages không chuyển raw client object.
-- [ ] ORM/repository có tenant/owner/ACL scope cho single/bulk/nested queries.
-- [ ] DB role hạn quyền; stored procedures và RLS có review quyền thực tế.
-- [ ] Executable/argv do server sở hữu; shell/option boundary được kiểm.
-- [ ] File storage sử dụng opaque IDs và ownership checks; path/symlinks không bị tin.
-- [ ] Templates/includes/helpers đến từ approved registry và scoped view model.
-- [ ] GraphQL/gRPC handlers có authz, complexity/cost limits và safe errors.
-- [ ] LLM/tool executor không nhận model output như authority; action checks bắt buộc.
-- [ ] SSRF/URL fetch có destination/redirect/DNS/egress policy, timeouts và size limits.
-- [ ] Queue messages có provenance, schema version, scope và replay/expiry policy.
-- [ ] Worker reauthorize hoặc dùng valid scoped capability theo contract.
-- [ ] Cache/idempotency keys không cross-principal/tenant leak.
-- [ ] Side effects có transaction, idempotency, bounded retry và reconciliation khi timeout.
-- [ ] Deadline/resource budgets áp ở gateway, service, DB, tools và renderers.
-- [ ] Public/internal errors dùng safe code/DTO, không phản chiếu SQL/stack/secrets.
-- [ ] Logs/traces theo field allowlist, có ACL, masking và retention phù hợp.
-- [ ] Có unit tests schema/policy/registry và negative cases với dữ liệu giả.
-- [ ] Có integration tests mTLS/JWT audience/caller/headers theo deployment path.
-- [ ] Có tests DB/NoSQL truy vấn đúng tenant/owner và zero unauthorized side effects.
-- [ ] Có tests template/DOM/tool outputs không tự trở thành code hoặc tool call.
-- [ ] Có tests worker/cache/idempotency/cross-tenant identities.
-- [ ] Mọi thay đổi contract đều qua security review và regression suite.
-- [ ] Legacy generic executor endpoints có kế hoạch loại bỏ và thu hồi quyền.
+- [ ] Inventory exists for internal APIs, callers, data provenance, and runtime privileges.
+- [ ] Internal IPs, service meshes, and queues are never implicitly trusted just for being "internal".
+- [ ] Calling workload identities are verified with environment-appropriate mechanisms.
+- [ ] Server/service identities validate exact audience/route rather than accepting any certificate/token.
+- [ ] Delegated user/capability context is authenticated; raw `X-User-Id`/`tenantId` are ignored.
+- [ ] API actions bind to principal/resource/tenant and current state.
+- [ ] System jobs use dedicated purpose/authority instead of impersonating admin users.
+- [ ] APIs never accept arbitrary SQL, shell, template source, class/method/tool names, or raw file paths.
+- [ ] Runtime schemas enforce types, enums, lengths, defaults, nesting depth, and unknown fields.
+- [ ] Server-side DTOs never spread raw bodies into privileged ORM fields.
+- [ ] SQL values are bound and dynamic identifiers/sorts come from code-managed registries.
+- [ ] NoSQL filters/operators/aggregation stages never pass raw client objects.
+- [ ] ORMs/repositories enforce tenant/owner/ACL scope on single, bulk, and nested queries.
+- [ ] DB roles are restricted; stored procedures and RLS are reviewed under effective permissions.
+- [ ] Executables/argv are server-owned; shell/option boundaries are checked.
+- [ ] File storage uses opaque IDs and ownership checks; paths/symlinks are never trusted.
+- [ ] Templates/includes/helpers come from approved registries with scoped view models.
+- [ ] GraphQL/gRPC handlers enforce authz, complexity/cost limits, and safe errors.
+- [ ] LLM/tool executors never treat model output as authority; action checks are mandatory.
+- [ ] SSRF/URL fetches enforce destination/redirect/DNS/egress policies, timeouts, and size limits.
+- [ ] Queue messages enforce provenance, schema versions, scope, and replay/expiry policies.
+- [ ] Workers reauthorize or validate scoped capabilities per contract.
+- [ ] Cache/idempotency keys prevent cross-principal/tenant leaks.
+- [ ] Side effects enforce transactions, idempotency, bounded retries, and timeout reconciliation.
+- [ ] Deadlines/resource budgets apply across gateways, services, DBs, tools, and renderers.
+- [ ] Public/internal errors use safe codes/DTOs and never reflect SQL/stacks/secrets.
+- [ ] Logs/traces follow field allowlists with ACLs, masking, and proper retention.
+- [ ] Unit tests cover schemas/policies/registries and negative cases with synthetic data.
+- [ ] Integration tests verify mTLS/JWT audience/caller/headers along deployment paths.
+- [ ] DB/NoSQL tests confirm tenant/owner scoping and zero unauthorized side effects.
+- [ ] Template/DOM/tool output tests confirm outputs never turn into code or tool calls.
+- [ ] Worker/cache/idempotency/cross-tenant identity tests exist.
+- [ ] All contract changes go through security review and regression suites.
+- [ ] Legacy generic executor endpoints have retirement and privilege-revocation plans.
 
-## 46. Ghi nhớ
+## 46. Key takeaways
 
-- **Trusted internal API là API có bằng chứng về danh tính, hợp đồng, quyền và tác động**, không phải API nằm sau một private network hoặc service mesh.
-- **Xác thực workload khác phân quyền người dùng:** mTLS/token xác nhận caller service; API đích vẫn phải kiểm principal, resource, tenant, action và scope.
-- **Bảo vệ injection bằng cấu trúc:** fixed business operations, typed DTO, bound SQL values, allowlisted query structure, argv riêng, template registry, opaque file IDs và tool policy gates.
-- **Nội dung đi qua một API tin cậy vẫn có thể không tin cậy:** database text, queue messages, retrieved documents và tool responses không tự biến thành code được phép.
-- **Confused deputy là nguy cơ khi service có quyền rộng:** đừng để raw user context/IDs khiến service hành động dưới DB/IAM/tool credentials vượt quyền caller.
-- **Trust boundaries lặp lại** ở queue, worker, cache, renderer, browser, storage và LLM tool executor; mỗi nơi cần đúng serializer, authz và capability check.
-- **Least privilege, sandbox, quotas, idempotency và error mapping** giảm phạm vi tác động và lỗi vận hành, nhưng không thay sửa gốc dữ liệu → cú pháp.
-- **Test hành vi thật tại đúng boundary:** caller spoofing, cross-tenant access, DB/NoSQL query structure, mutation state, tool calls, retry side effects và safe error output.
-- Kiến trúc vững chắc kết hợp **verified service identity + verified principal/resource authorization + constrained operations + data/syntax separation + scoped runtime capabilities + end-to-end regression tests**.
-
-
-
-
+- **A trusted internal API is one with evidence of identity, contract, permissions, and bounded effects**, not simply an API behind a private network or service mesh.
+- **Workload authentication differs from user authorization:** mTLS/tokens verify the calling service; the target API must still check principal, resource, tenant, action, and scope.
+- **Defend against injection structurally:** fixed business operations, typed DTOs, bound SQL values, allowlisted query structures, separate argv, template registries, opaque file IDs, and tool policy gates.
+- **Content arriving through a trusted API can still be untrusted:** database text, queue messages, retrieved documents, and tool responses never turn into authorized code on their own.
+- **Confused deputies threaten over-privileged services:** never let raw user context/IDs cause a service to act with DB/IAM/tool credentials beyond the caller's rights.
+- **Trust boundaries repeat** across queues, workers, caches, renderers, browsers, storage, and LLM tool executors; each needs the right serializer, authz, and capability checks.
+- **Least privilege, sandboxes, quotas, idempotency, and error mapping** contain blast radius and operational faults without replacing fixing data → syntax paths at the root.
+- **Test real behavior at the exact boundary:** caller spoofing, cross-tenant access, DB/NoSQL query structure, mutation state, tool calls, retry side effects, and safe error outputs.
+- Resilient architecture pairs **verified service identity + verified principal/resource authorization + constrained operations + data/syntax separation + scoped runtime capabilities + end-to-end regression tests**.

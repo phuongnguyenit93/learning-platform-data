@@ -1,32 +1,32 @@
-# Log policy version — Ghi nhận phiên bản chính sách trong nhật ký phân quyền
+# Log policy version — Recording policy versions in authorization logs
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, một quyết định phân quyền phải xét **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Người học thực hành RBAC, ABAC, quyền theo đối tượng và tenant, kiểm tra quyền ở server, quản lý policy và kiểm toán các lỗ hổng truy cập. Bài **Log policy version**, thuộc chương **Logging**, giải thích vì sao **mỗi quyết định quan trọng cần có bằng chứng về chính sách thực sự được dùng** và cách ghi bằng chứng đó đủ chính xác để điều tra, kiểm thử và đối soát.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, an authorization decision must evaluate **subject, action, resource, and context**. Learners practice RBAC, ABAC, object-level and tenant permissions, server-side authorization checks, policy management, and auditing access vulnerabilities. **Log policy version**, part of the **Logging** chapter, explains why **every important decision needs evidence of the policy actually used** and how to record that evidence accurately enough for investigation, testing, and reconciliation.
 
-Ví dụ, ngày thứ Hai policy `invoice-policy` phiên bản 17 cho phép mọi `finance_manager` duyệt hóa đơn trong tenant. Phiên bản 18 bổ sung quy tắc không cho người tạo hóa đơn tự duyệt (separation of duties, SoD). Khi Bob vẫn duyệt được hóa đơn do mình tạo, log chỉ ghi `Permit` mà không ghi policy version thì đội điều tra khó xác định: service còn dùng v17, policy v18 có bug, role/owner attribute cũ, cache quyết định chưa hết hạn, hay API đi qua đường bypass khác?
+For example, on Monday policy `invoice-policy` revision 17 allowed any `finance_manager` to approve invoices in the tenant. Revision 18 added a rule prohibiting invoice creators from approving their own invoices (separation of duties, SoD). When Bob still manages to approve an invoice he created, a log showing only `Permit` without a policy version leaves investigators guessing: was a service still running v17, did v18 have a bug, were role/owner attributes stale, had a cached decision not expired, or did the API take another bypass path?
 
-**Log policy version** là ghi nhận định danh ổn định, phiên bản và khi thích hợp **digest** của tập chính sách/logic được **thực sự đánh giá** bởi PDP hoặc engine trong một quyết định cụ thể. Với một request đi qua nhiều điểm kiểm tra, có thể có nhiều decision record, mỗi record có policy set khác nhau. Giá trị `deployedPolicyVersion=18` ở dashboard **không thay** bằng chứng `evaluatedPolicyVersion=17` trong decision log.
+**Log policy version** means recording the stable identifier, version, and where appropriate **digest** of the policy set/logic **actually evaluated** by the PDP or engine for a specific decision. For a request passing through multiple checkpoints, multiple decision records may exist, each with a different policy set. `deployedPolicyVersion=18` on a dashboard **does not replace** `evaluatedPolicyVersion=17` evidence inside the decision log.
 
-> **Nguyên tắc trọng tâm:** Ghi đúng **policy đã thực sự được dùng tại thời điểm quyết định**, cùng chủ thể, hành động, tài nguyên, tenant, kết quả và nguồn dữ liệu quyền tương ứng. Không suy phiên bản đã evaluate từ “phiên bản mới nhất”, environment variable hiện tại hoặc mã do client gửi. `Permit`, việc PEP đã enforce, và business commit là **ba sự kiện khác nhau**.
+> **Core principle:** Record the exact **policy actually used at decision time**, together with the corresponding subject, action, resource, tenant, outcome, and permission data sources. Never infer the evaluated version from "the latest version", a current environment variable, or a client-supplied header. `Permit`, PEP enforcement, and business commit are **three distinct events**.
 
-Tất cả mã TypeScript/SQL, tên policy, phiên bản, thời điểm và giá trị ngưỡng trong bài là **ví dụ minh họa**, không phải hợp đồng của một sản phẩm cụ thể. Những yêu cầu về retention, bảo mật, đồng hồ và consistency phải được xác định theo chính sách và threat model của hệ thống thật.
+All TypeScript/SQL code, policy names, versions, timestamps, and thresholds in this lesson are **illustrative examples**, not a specific product's contract. Requirements for retention, security, clocks, and consistency must be defined according to the real system's policies and threat model.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao phải log policy version trong mỗi quyết định phân quyền quan trọng.
-2. Phân biệt **policy definition version**, **bundle digest**, **rule ID**, **evaluator version**, **permission facts revision**, **cache version** và **business state version**.
-3. Thiết kế schema log cho `Permit`, `Deny`, `NotApplicable`, `Indeterminate`, cache hit, step-up và các nghĩa vụ bắt buộc.
-4. Phân biệt phiên bản **required**, **available**, **active**, **evaluated** và **committed** trong quá trình rollout.
-5. Log quyết định ở mỗi PEP/PDP giữa gateway, microservice và worker mà không ghi đè nguồn gốc quyết định.
-6. Điều tra policy skew, stale cache, revoke chậm và lỗi tenant/object-level bằng các reference đã xác minh.
-7. Gắn decision record với audit outbox/transaction, tránh ghi `COMMITTED` trước khi business commit.
-8. Bảo vệ thông tin nhạy cảm trong decision log, chống log injection và kiểm soát quyền đọc/xuất log.
-9. Viết test xác minh phiên bản trong log **thực sự khớp engine đã evaluate**, kể cả dưới tải đồng thời và fault injection.
+1. Explain why policy version must be logged in every critical authorization decision.
+2. Distinguish **policy definition version**, **bundle digest**, **rule ID**, **evaluator version**, **permission facts revision**, **cache version**, and **business state version**.
+3. Design log schemas for `Permit`, `Deny`, `NotApplicable`, `Indeterminate`, cache hits, step-up authentication, and mandatory obligations.
+4. Distinguish **required**, **available**, **active**, **evaluated**, and **committed** versions during rollouts.
+5. Log decisions at each PEP/PDP across gateway, microservices, and workers without overwriting decision provenance.
+6. Investigate policy skew, stale caches, delayed revocations, and tenant/object-level bugs using verified references.
+7. Connect decision records with an audit outbox/transaction, avoiding logging `COMMITTED` before the business commit.
+8. Protect sensitive information in decision logs, prevent log injection, and control log read/export access.
+9. Write tests verifying that the logged version **actually matches the engine that evaluated**, including under concurrency and fault injection.
 
-## 2. Vấn đề thực tế: log “allow” không đủ để giải thích
+## 2. Real-world problem: logging "allow" is not enough to explain
 
-Giả sử request:
+Consider the request:
 
 ```http
 POST /api/tenants/org_a/invoices/invoice_a7/approve
@@ -36,23 +36,23 @@ Content-Type: application/json
 {}
 ```
 
-Log yếu:
+Weak log:
 
 ```text
 2026-11-28 10:00:01 INFO invoice approve allowed user_bob
 ```
 
-Thiếu thông tin:
+Missing information:
 
-- Bob đã được xác thực bằng identity nào, actor/workload nào?
-- Action nào đã được evaluate: `invoice:approve` hay chỉ `invoice:update`?
-- `invoice_a7` có thuộc `org_a` thật không?
-- PDP đã dùng policy set nào, revision bao nhiêu, có rule deny mới không?
-- Membership/ACL/owner/status có revision nào?
-- Kết quả đến từ fresh evaluation hay cached Permit cũ?
-- Service nào enforce, trạng thái business có được commit không?
+- Which identity, actor, or workload was Bob authenticated as?
+- Which action was evaluated: `invoice:approve` or merely `invoice:update`?
+- Does `invoice_a7` truly belong to `org_a`?
+- Which policy set and revision did the PDP use; was a new deny rule present?
+- Which membership/ACL/owner/status revisions applied?
+- Did the result come from fresh evaluation or a stale cached Permit?
+- Which service enforced it, and was business state committed?
 
-Log tốt hơn:
+Better log:
 
 ```json
 {
@@ -82,30 +82,30 @@ Log tốt hơn:
 }
 ```
 
-Đây là **schema ví dụ**, không có chữ ký thật. `digest` cần được tính từ bundle bất biến và không chứa chuỗi placeholder trong production. `matchedRules` chỉ nên chứa identifier allowlist; không ghi raw policy expression hoặc dữ liệu cá nhân mà rule đã kiểm.
+This is an **example schema** without a real signature. `digest` must be computed from an immutable bundle and never hold a placeholder string in production. `matchedRules` should only contain allowlisted identifiers; never log raw policy expressions or personal data inspected by rules.
 
-## 3. Phân biệt policy version và các loại phiên bản khác
+## 3. Distinguishing policy version from other version types
 
-| Trường | Ý nghĩa | Ví dụ | Không được suy ra |
+| Field | Meaning | Example | Do not infer |
 | --- | --- | --- | --- |
-| **policyBundleId** | Namespace/tập rule được dùng | `invoice-authorization` | Không chỉ dùng số 18 không có namespace |
-| **policyRevision** | Thứ tự phát hành policy trong cùng namespace | `18` | Không chứa revision membership |
-| **policyDigest** | Fingerprint nội dung bundle đã evaluate | SHA-256 của artifact chuẩn hóa | Không tự chứng minh publisher có thẩm quyền |
-| **evaluatorVersion** | Phiên bản engine hiểu và chạy rule | `engine-5.2` | Không thay phiên bản policy |
-| **ruleId/ruleRevision** | Rule cụ thể có ảnh hưởng kết quả | `deny-self-approval` | Không đủ nếu còn combining algorithm |
-| **membershipRevision** | Phiên bản role/grant của principal trong tenant | `org_a/Bob/81` | Không thay revision ACL/resource |
-| **resourceAclRevision** | Phiên bản grant/relationship của object | `invoice_a7/42` | Không kết luận status/owner hiện hành |
-| **tenantRevision** | Phiên bản trạng thái/chính sách tenant | `org_a/26` | Không đồng nghĩa policy bundle |
-| **resourceVersion** | Trạng thái nghiệp vụ đã dùng | `invoice_a7/v17` | Không chứng minh authority tại commit |
-| **sessionAssuranceRevision** | Cập nhật MFA/assurance/session | `session_89/v3` | Không chứng minh user được phép approve |
-| **decisionCacheRevision** | Version/key/entry trong cache, nếu có | `cache-entry-72` | Không là policy source of truth |
-| **applicationBuild** | Bản triển khai ứng dụng | `invoice-svc build 2026.11.28` | Không nhất thiết trùng policy đang chạy |
+| **policyBundleId** | Namespace/rule set used | `invoice-authorization` | Never use bare `18` without a namespace |
+| **policyRevision** | Release sequence within the same namespace | `18` | Does not include membership revision |
+| **policyDigest** | Content fingerprint of the evaluated bundle | SHA-256 of canonical artifact | Does not by itself prove publisher authority |
+| **evaluatorVersion** | Engine version parsing and executing rules | `engine-5.2` | Does not replace policy version |
+| **ruleId/ruleRevision** | Specific rule influencing outcome | `deny-self-approval` | Insufficient if combining algorithm also matters |
+| **membershipRevision** | Principal's role/grant revision in tenant | `org_a/Bob/81` | Does not replace ACL/resource revision |
+| **resourceAclRevision** | Object grant/relationship revision | `invoice_a7/42` | Does not prove current status/owner |
+| **tenantRevision** | Tenant state/policy revision | `org_a/26` | Not synonymous with policy bundle |
+| **resourceVersion** | Business state used | `invoice_a7/v17` | Does not prove authority at commit |
+| **sessionAssuranceRevision** | MFA/assurance/session updates | `session_89/v3` | Does not prove user is permitted to approve |
+| **decisionCacheRevision** | Cache version/key/entry, if any | `cache-entry-72` | Not a policy source of truth |
+| **applicationBuild** | Application deployment build | `invoice-svc build 2026.11.28` | Does not necessarily match active policy |
 
-**Quy tắc:** Các counter có namespace khác nhau. Không so `policyRevision=18` với `membershipRevision=81` bằng dấu lớn hơn rồi kết luận “policy đã đủ mới”. Ngay cả khi mọi revision đều được log, việc đọc từ nhiều PIP ở thời điểm khác nhau có thể không tạo snapshot nhất quán; **consistency guarantee** cần được thể hiện riêng.
+**Rule:** Counters live in different namespaces. Never compare `policyRevision=18` against `membershipRevision=81` with a greater-than operator to conclude "policy is fresh enough". Even when every revision is logged, reads from multiple PIPs at different moments may not form a consistent snapshot; **consistency guarantees** must be expressed separately.
 
-## 4. “Version” là gì khi policy không nằm trong một file?
+## 4. What is "Version" when policy is not in a single file?
 
-Trong thực tế, decision có thể kết hợp nhiều nguồn:
+In practice, a decision may combine multiple sources:
 
 ```text
 Policy set: invoice-authorization revision 18
@@ -117,46 +117,46 @@ Policy set: invoice-authorization revision 18
     +-- Combining: deny-overrides version 1
 ```
 
-Nếu engine đóng gói **toàn bộ rule và combining algorithm** vào một bundle bất biến đã ký thì `bundleId/revision/digest` có thể là bằng chứng policy definition chính. Nếu engine nạp rule từ nhiều tập độc lập, log có thể cần **policySetReferences** (manifest) chứa các bundle con và thứ tự kết hợp.
+If the engine packages **all rules and the combining algorithm** into a signed immutable bundle, `bundleId/revision/digest` can serve as primary policy definition evidence. If the engine loads rules from multiple independent sets, logs may need **policySetReferences** (a manifest) listing sub-bundles and combining order.
 
-Không tự ghi “v18” khi request thực tế evaluate với:
+Never simply log "v18" when the request actually evaluated with:
 
-- Policy base v18 nhưng tenant override v4.
-- Feature flag kích hoạt rule đặc thù có revision riêng.
-- Legacy rule viết trong code của một microservice.
-- Cache decision do engine v17 tạo trong khi process hiện chạy v18.
+- Base policy v18 plus tenant override v4.
+- Feature flags enabling specialized rules with their own revisions.
+- Legacy rules hardcoded in a microservice.
+- A cached decision produced by engine v17 while the process now runs v18.
 
-**Policy effective version** cần định nghĩa bằng hợp đồng: có thể là digest của **policy closure/manifest đã evaluate**, kèm version của từng thành phần. Tránh tạo một chuỗi revision giả từ dữ liệu không có thứ tự.
+**Effective policy version** must be defined by contract: e.g., a digest of the **evaluated policy closure/manifest**, plus component versions. Avoid fabricating a single synthetic revision string from unordered inputs.
 
-## 5. Ví dụ xuyên suốt: rule SoD triển khai dần
+## 5. Running example: gradual rollout of an SoD rule
 
-Thiết lập:
+Setup:
 
 ```text
 Tenant org_a:
-  Alice: invoice_creator, creator của invoice_a7
-  Bob: finance_manager, hạn mức 50 triệu VND
-  invoice_a7: submitted, creator=Bob, amount=12 triệu VND
+  Alice: invoice_creator, creator of invoice_a7
+  Bob: finance_manager, limit 50M VND
+  invoice_a7: submitted, creator=Bob, amount=12M VND
 
 Tenant org_b:
   Lan: finance_manager@org_b
-  invoice_b9: riêng tư tenant B
+  invoice_b9: private to tenant B
 
 Policy v17:
-  Allow invoice:approve khi finance_manager@tenant và đủ hạn mức
+  Allow invoice:approve if finance_manager@tenant and within limit
 
 Policy v18:
-  Giữ rule v17
-  + Deny nếu actor == resource.creator (maker-checker)
+  Keep v17 rule
+  + Deny if actor == resource.creator (maker-checker)
 ```
 
-Hệ thống có ba nơi:
+Three components exist:
 
-- `gateway` đã nạp v18.
-- `invoice-service-replica-a` đã nạp v18.
-- `invoice-service-replica-b` vẫn nạp v17 do sự kiện cập nhật chậm.
+- `gateway` has loaded v18.
+- `invoice-service-replica-a` has loaded v18.
+- `invoice-service-replica-b` still has v17 due to delayed update propagation.
 
-Nếu request đi thẳng tới replica B, nó có thể `Permit` dù replica A `Deny`. Log cần cho biết:
+If a request goes directly to replica B, it may `Permit` even though replica A would `Deny`. Logs must show:
 
 ```text
 requested/required revision = 18
@@ -166,33 +166,33 @@ decision = Permit
 enforcement = should block because required revision not met
 ```
 
-**Một bản log có `deployedRevision=18` từ gateway không được thay cho log `evaluatedRevision=17` của replica B.** Gateway có thể đã Deny request thông thường, nhưng worker/internal RPC đi vòng gateway vẫn có khả năng đến B. Mỗi PEP cần enforce theo rủi ro và hợp đồng nhất quán của chính mình.
+**A log entry with `deployedRevision=18` from the gateway cannot substitute for `evaluatedRevision=17` at replica B.** The gateway may deny typical external requests, yet workers or internal RPCs bypassing the gateway can still reach B. Every PEP must enforce per its own risk and consistency contract.
 
-## 6. Ba phiên bản khác nhau trong một quyết định
+## 6. Three distinct versions in a single decision
 
-Tối thiểu phân biệt:
+At minimum distinguish:
 
-1. **Required policy revision:** revision tối thiểu theo authority/fence mà action phải đáp ứng, ví dụ v18.
-2. **Active policy revision:** revision hiện được engine instance lựa chọn, ví dụ v17.
-3. **Evaluated policy revision:** revision engine **đã dùng cho decision cụ thể**, ví dụ v17.
+1. **Required policy revision:** minimum revision per authority/fence that the action must satisfy, e.g., v18.
+2. **Active policy revision:** revision currently selected by the engine instance, e.g., v17.
+3. **Evaluated policy revision:** revision the engine **actually used for this specific decision**, e.g., v17.
 
-Thêm hai khái niệm khi cần:
+Add two more concepts when needed:
 
-4. **Available/staged revision:** bundle đã tải nhưng **chưa activate**; không dùng làm bằng chứng evaluate.
-5. **Committed policy revision:** nếu chính policy update là một giao dịch, revision đã commit trong policy registry/PAP; không đồng nghĩa mọi replica đã áp dụng.
+4. **Available/staged revision:** bundle downloaded but **not yet activated**; never use as evaluation evidence.
+5. **Committed policy revision:** when policy updates themselves are transactional, the revision committed in the policy registry/PAP; does not imply all replicas have applied it.
 
-| Trường hợp | Required | Active | Evaluated | Hành động bảo mật |
+| Case | Required | Active | Evaluated | Security action |
 | --- | ---: | ---: | ---: | --- |
-| Đồng bộ đúng | 18 | 18 | 18 | Tiếp tục kiểm business/facts |
-| Replica trễ | 18 | 17 | 17 | Không `Permit` high-risk trái fence |
-| Bundle mới staged | 18 | 17 | 17 | Không ghi evaluated 18 |
-| Cache cũ sau activate | 18 | 18 | 17 (cache origin) | Check cache validity/invalidation; không báo đã evaluate 18 |
-| Policy rollback được phê duyệt | 19 | 19 | 19 | Log revision mới, artifact có thể có semantics v17 |
-| PIP role/ACL stale | 18 | 18 | 18 | Vẫn không đủ freshness facts; Indeterminate/guard |
+| Properly synchronized | 18 | 18 | 18 | Continue checking business/facts |
+| Lagging replica | 18 | 17 | 17 | Do not `Permit` high-risk below fence |
+| New bundle staged | 18 | 17 | 17 | Do not log evaluated 18 |
+| Stale cache after activation | 18 | 18 | 17 (cache origin) | Check cache validity/invalidation; do not claim evaluated 18 |
+| Approved policy rollback | 19 | 19 | 19 | Log new revision; artifact may carry v17 semantics |
+| Stale PIP role/ACL | 18 | 18 | 18 | Still insufficient fact freshness; Indeterminate/guard |
 
-**Policy rollback không nên giả mạo số revision cũ.** Ví dụ restore semantics của v17 bằng **revision 19 có issuer/digest riêng và audit approval**, để tránh một event cập nhật v17 đến muộn trông giống rollback hợp lệ.
+**Policy rollbacks should not spoof old revision numbers.** For example, restore v17 semantics as **revision 19 with its own issuer/digest and audit approval**, preventing a late-arriving v17 update event from looking like a legitimate rollback.
 
-## 7. Các thời điểm cần ghi trong log
+## 7. Timestamps and checkpoints to log
 
 ```mermaid
 sequenceDiagram
@@ -216,40 +216,40 @@ sequenceDiagram
   D-->>L: Commit audit outbox (async delivery)
 ```
 
-Giai đoạn:
+Stages:
 
-| Thời điểm | Có cần log policy version? | Điều nên phân biệt |
+| Stage | Log policy version? | What to distinguish |
 | --- | --- | --- |
-| Gateway route check | Có nếu ra authorization decision | Gateway policy set, `decisionId` riêng |
-| Business PDP evaluation | Có | Object/tenant/action-specific policy |
-| Bản cache `Permit/Deny` được dùng | Có, của **original decision** | Cache hit, origin revision và validity |
-| Step-up/reauth requirement | Có nếu là policy obligation | Assurance requirement, không log OTP |
-| Final PEP enforcement | Tham chiếu decision và version | `BLOCKED`/`EXECUTION_ALLOWED` |
-| DB transaction/outbox | Tham chiếu decision và version đúng | `COMMITTED`/`ROLLED_BACK` |
-| Worker async action | Có cho decision **mới** tại execute | Không reuse version enqueue làm current |
-| Audit reconciliation | Lưu references của version được đối soát | Phân biệt evidence gap và policy drift |
+| Gateway route check | Yes, if making an authz decision | Gateway policy set, separate `decisionId` |
+| Business PDP evaluation | Yes | Object/tenant/action-specific policy |
+| Cached `Permit/Deny` used | Yes, of the **original decision** | Cache hit, origin revision, and validity |
+| Step-up/reauth requirement | Yes, if a policy obligation | Assurance requirement; never log OTP |
+| Final PEP enforcement | Reference decision and version | `BLOCKED`/`EXECUTION_ALLOWED` |
+| DB transaction/outbox | Reference accurate decision and version | `COMMITTED`/`ROLLED_BACK` |
+| Async worker action | Yes, for a **new** decision at execute | Never reuse enqueue version as current |
+| Audit reconciliation | Store version references being reconciled | Distinguish evidence gaps from policy drift |
 
-**Không dựa vào thời điểm ghi log để suy policy đã được dùng.** Giữa lúc evaluate và lúc log đến sink, policy có thể đã được activate phiên bản mới.
+**Never use log write time to infer which policy was used.** Between evaluation and log ingestion, a new policy version may have been activated.
 
-## 8. Nguồn phiên bản phải là engine/PDP đáng tin
+## 8. Version source must be the trusted engine/PDP
 
-Ba cách **không đủ**:
+Three **insufficient** patterns:
 
 ```ts
-// Sai 1: client tự khai version.
+// Wrong 1: client self-reports version.
 const usedPolicy = req.headers["x-policy-version"];
 
-// Sai 2: đọc "latest" sau khi evaluate xong.
+// Wrong 2: reading "latest" after evaluation finishes.
 const usedPolicy = await registry.getLatestPolicyRevision();
 
-// Sai 3: app build không chứng minh policy bundle local.
+// Wrong 3: app build does not prove local policy bundle.
 const usedPolicy = process.env.APP_VERSION;
 ```
 
-Ba cách này không chứng minh engine đã evaluate gì. Trong một hệ thống có policy hot-reload, **phiên bản phải được chụp từ chính immutable snapshot/handle mà evaluator giữ khi tính decision**.
+None of these prove what the engine evaluated. In systems with policy hot-reload, **the version must be captured from the exact immutable snapshot/handle held by the evaluator while computing the decision**.
 
 ```ts
-// API lý tưởng (minh họa):
+// Ideal API (illustrative):
 const evaluated = await pdp.evaluateWithEvidence({
   subject, action, resource, context
 });
@@ -263,11 +263,11 @@ await audit.logAuthorizationDecision({
 });
 ```
 
-Nếu PDP chạy remote, service phải xác minh kênh/issuer/trust context của response. Một JSON từ API bất kỳ chứa `revision:18` không phải bằng chứng đáng tin khi caller có thể giả mạo.
+If the PDP runs remotely, the service must verify the channel/issuer/trust context of the response. Arbitrary JSON from an API stating `revision:18` is not trustworthy evidence if a caller can spoof it.
 
-## 9. Phiên bản nên có namespace, digest và issuer
+## 9. Versions should include namespace, digest, and issuer
 
-Ví dụ một policy identity:
+Example policy identity:
 
 ```json
 {
@@ -281,22 +281,22 @@ Ví dụ một policy identity:
 }
 ```
 
-Các field:
+Fields:
 
-- **policySet:** tránh trùng v18 của `invoice` và `document`.
-- **revision:** định danh thứ tự phát hành trong scope đã định.
-- **bundleDigest:** phân biệt “cùng revision nhưng nội dung khác”; digest cần tính từ bản canonical/immutable thực tế.
-- **publisherId:** hỗ trợ truy nguyên policy authority; phải có provenance đáng tin.
-- **engineId/evaluatorVersion:** biết evaluator nào có thể đã hiểu semantics của rule.
-- **combiningAlgorithm:** đặc biệt quan trọng nếu có nhiều rule `Permit/Deny` và explicit deny.
+- **policySet:** avoids colliding v18 of `invoice` with `document`.
+- **revision:** identifies release sequence within the defined scope.
+- **bundleDigest:** distinguishes "same revision, different content"; computed from the actual canonical/immutable artifact.
+- **publisherId:** traces policy authority; requires trustworthy provenance.
+- **engineId/evaluatorVersion:** identifies which evaluator interpreted rule semantics.
+- **combiningAlgorithm:** especially vital when multiple `Permit/Deny` rules and explicit denies interact.
 
-### Chữ ký bundle không phải chữ ký decision log
+### Bundle signature is not a decision log signature
 
-Chữ ký của **policy bundle** giúp xác minh nguồn và tính toàn vẹn của artifact đã tải. Audit decision record có trust boundary khác; muốn bằng chứng chống sửa, cần cơ chế bảo vệ audit record riêng (writer identity, durable storage, signature/checkpoint hoặc audit ledger tùy threat model). Không chỉ lưu string `publisherId` rồi coi đã xác thực.
+The **policy bundle** signature verifies the source and integrity of the loaded artifact. Audit decision records have a different trust boundary; tamper-evident decision proof requires separate audit protection (writer identity, durable storage, signatures/checkpoints, or an audit ledger depending on threat model). Merely storing a `publisherId` string does not authenticate it.
 
-## 10. Log rule nào đã ảnh hưởng decision?
+## 10. Logging which rule influenced the decision
 
-Ở hệ thống phức tạp, chỉ policy bundle version có thể chưa đủ:
+In complex systems, policy bundle version alone may be insufficient:
 
 ```text
 policySet = invoice-authorization@18
@@ -306,19 +306,19 @@ combining = deny-overrides
 reason = SEPARATION_OF_DUTIES
 ```
 
-Ghi **rule identifiers** hoặc reason code hữu ích cho điều tra, nhưng:
+Recording **rule identifiers** or reason codes aids investigation, provided:
 
-- Rule ID phải do engine tạo theo policy đã evaluate, không lấy từ body/client.
-- Tránh log raw policy expression chứa attribute/PII nhạy cảm.
-- Log matched rule theo allowlist và granularity cần thiết; không nhất thiết ghi tất cả đường nội bộ của engine.
-- Nếu matched rules được xem là thông tin nhạy cảm, chỉ ghi reference/digest và cho auditor có quyền tra cứu từ policy registry.
-- Với policy combining, có thể có nhiều applicable rules. Ghi **set + combining semantics** hoặc một decision trace reference; không ghi sai “rule đầu tiên được match” nếu engine thực tế dùng deny-overrides.
+- Rule IDs come from the engine per evaluated policy, never from body/client inputs.
+- Avoid logging raw policy expressions containing sensitive attributes/PII.
+- Log matched rules via an allowlist at needed granularity; do not dump all internal engine paths.
+- If matched rules are considered sensitive, log only a reference/digest and let authorized auditors look them up in the policy registry.
+- With policy combining, multiple applicable rules may exist. Log **set + combining semantics** or a decision trace reference; do not falsely log "first matched rule" when the engine actually uses deny-overrides.
 
-**Không cho reasonCode “admin” hoặc “deny-self-approval” đến từ request body**, vì nó có thể bị dùng để đầu độc audit/detection.
+**Never let `reasonCode` "admin" or "deny-self-approval" originate from the request body**, as that can poison audits and detections.
 
-## 11. Version policy khác revision của role, ACL và resource
+## 11. Policy version differs from role, ACL, and resource revisions
 
-Policy v18 có thể đúng nhưng Bob vẫn được `Permit` vì dữ liệu thuộc tính cũ:
+Policy v18 can be current while Bob still gets `Permit` due to stale attribute facts:
 
 ```text
 Authoritative membership:
@@ -332,10 +332,10 @@ Policy evaluator:
   resource invoice_a7 version 17
 
 Decision:
-  Permit, nhưng dựa vào membership stale.
+  Permit, but based on stale membership.
 ```
 
-Log nên ghi:
+Logs should record:
 
 ```json
 {
@@ -351,53 +351,53 @@ Log nên ghi:
 }
 ```
 
-Đó là phản ứng phù hợp **nếu policy yêu cầu revision 81 trước khi thực thi**. `Indeterminate` cho biết thiếu bằng chứng để cho phép; PEP không biến nó thành `Permit`. Ngược lại, nếu chỉ log `policy=v18` mà không log nguồn revision, điều tra sẽ khó chỉ ra nguyên nhân.
+This is the appropriate response **when policy requires revision 81 before execution**. `Indeterminate` signals missing evidence to permit; the PEP does not turn it into `Permit`. Conversely, logging only `policy=v18` without source revisions makes root-cause analysis very difficult.
 
-### Version vector không phải bằng chứng snapshot nhất quán
+### Version vectors do not prove a consistent snapshot
 
-`membershipRev=81` và `resourceVersion=17` được đọc từ hai DB riêng có thể chưa từng đồng thời là một trạng thái có thật. Nếu action cần consistency mạnh, phải có giao thức/fence/coordination phù hợp, chứ không chỉ ghép hai counter vào log. Log nên ghi **consistencyMode**, `snapshotId`/`readWatermark` hoặc evidence reference nếu hệ thống thực sự cung cấp chúng; **không bịa** một global snapshot ID.
+`membershipRev=81` and `resourceVersion=17` read from two separate DBs may never have existed simultaneously as one true state. When an action demands strong consistency, enforce proper protocols/fences/coordination rather than merely stitching two counters into a log. Logs should record **consistencyMode**, `snapshotId`/`readWatermark`, or evidence references if the system truly provides them; **never fabricate** a global snapshot ID.
 
-## 12. Phân biệt policy version của gateway, service và worker
+## 12. Separating policy versions across gateway, service, and worker
 
-Một request có thể được kiểm nhiều lần:
+One request can undergo multiple checks:
 
-| PEP | Action thực sự | Chính sách có thể khác | Nên tạo decision record |
+| PEP | Actual action | Policy may differ | Should emit decision record |
 | --- | --- | --- | --- |
 | Gateway | `route:invoke-invoice-approve` | `gateway-routes@7` | `decision_g1` |
-| Invoice service | `invoice:approve` trên invoice_a7@org_a | `invoice-authorization@18` | `decision_i1` |
+| Invoice service | `invoice:approve` on invoice_a7@org_a | `invoice-authorization@18` | `decision_i1` |
 | Document service | `invoice-attachment:read` | `document-access@12` | `decision_d1` |
 | Worker | `invoice:send-approval-notification` | `notification-policy@9` | `decision_w1` |
 
-**Không ghi một field `policyVersion=18` trên toàn trace rồi giả định bốn PEP dùng cùng bộ rule.** Mỗi decision record cần own `policySetId/revision/digest`, subject/action/resource/context, issuer/workload và result.
+**Never stamp one `policyVersion=18` across the whole trace and assume all four PEPs ran the same rules.** Each decision record needs its own `policySetId/revision/digest`, subject/action/resource/context, issuer/workload, and result.
 
-Giữa các service nên dùng correlation/causation để nối, **không dùng traceId như chứng nhận quyền**. Một span bị sampled-out không được làm mất audit event bắt buộc của hành động nhạy cảm.
+Link across services via correlation/causation IDs, **never using `traceId` as proof of authorization**. A sampled-out span must never drop a mandatory audit event for a sensitive action.
 
-## 13. Log policy version cho `Permit`, `Deny` và lỗi
+## 13. Logging policy version for `Permit`, `Deny`, and errors
 
-| Trạng thái | Evidence phải có | Hành vi PEP |
+| Status | Required evidence | PEP behavior |
 | --- | --- | --- |
-| `Permit` | Policy identity + facts + scope + obligations | Chỉ thực thi khi điều kiện tại PEP/commit còn đúng |
-| `Deny` | Policy version đã dùng + reason/rule ref | Không side effect trái quyền |
-| `NotApplicable` | Policy scope/version được thử, không có rule cấp quyền | Deny by default |
-| `Indeterminate` | Version đã biết, source lỗi/missing evidence và mã lỗi | Không cho phép; trả lỗi an toàn |
-| `REAUTH_REQUIRED` | Policy yêu cầu obligation/assurance | Không mutation trước khi reauth hợp lệ |
-| `POLICY_STALE` | Required revision vs available/evaluated revision | Không `Permit` high-risk dưới fence |
-| `POLICY_NOT_LOADED` | Identity dự kiến và load error, **không bịa evaluated** | Fail closed |
+| `Permit` | Policy identity + facts + scope + obligations | Execute only if conditions at PEP/commit still hold |
+| `Deny` | Policy version used + reason/rule ref | No unauthorized side effects |
+| `NotApplicable` | Policy scope/version tried; no rule granted permission | Deny by default |
+| `Indeterminate` | Known version, error source/missing evidence, error code | Do not allow; return safe error |
+| `REAUTH_REQUIRED` | Policy requires obligation/assurance | No mutation prior to valid reauth |
+| `POLICY_STALE` | Required revision vs. available/evaluated revision | Do not `Permit` high-risk below fence |
+| `POLICY_NOT_LOADED` | Expected identity and load error; **never invent evaluated** | Fail closed |
 
-Nếu PDP hoàn toàn không evaluate được, có thể **không có evaluatedPolicyVersion**; ghi sự kiện **`AUTHZ_EVALUATION_FAILED`** với `evaluatedPolicy=null`, `decisionId=null` (hoặc attempt ID riêng) và lý do `POLICY_NOT_LOADED`. Đây **không phải** decision `Permit/Deny` đã được engine tính. Nếu contract PDP có trả `Indeterminate` kèm một decision ID đáng tin, ghi đó là decision thật và giữ những evidence thực sự có. Không gán `latestRevision` vào `evaluatedRevision` để làm đẹp log.
+If the PDP fails completely to evaluate, there may be **no `evaluatedPolicyVersion`**; emit an **`AUTHZ_EVALUATION_FAILED`** event with `evaluatedPolicy=null`, `decisionId=null` (or a separate attempt ID), and reason `POLICY_NOT_LOADED`. This is **not** a `Permit/Deny` decision computed by the engine. If the PDP contract returns `Indeterminate` with a trustworthy decision ID, record that as the real decision while keeping only actually available evidence. Never copy `latestRevision` into `evaluatedRevision` to make logs look tidy.
 
-## 14. Quyết định từ cache: log nguồn policy thật
+## 14. Cached decisions: log the real policy source
 
-Giả sử:
+Suppose:
 
 ```text
 t0: PDP v17 evaluates Bob invoice:approve -> Permit
 t1: Decision cached with origin policy v17
 t2: PDP activates v18 with deny-self-approval
-t3: PEP takes cached Permit
+t3: PEP reads cached Permit
 ```
 
-Nếu log tại t3 ghi `policy=v18` chỉ vì engine hiện active v18, đội điều tra sẽ tưởng rule SoD đã được áp dụng. Cần:
+If logs at t3 state `policy=v18` simply because the engine now has v18 active, investigators will think the SoD rule was applied. Instead:
 
 ```json
 {
@@ -413,15 +413,15 @@ Nếu log tại t3 ghi `policy=v18` chỉ vì engine hiện active v18, đội �
 }
 ```
 
-Ở đây `cacheValidity` phải do code kiểm, không phải metadata client. Cache key/invalidation cần bảo vệ principal, action, resource, tenant, policy revision, facts revisions, MFA/ABAC context và expiry; một decision `Permit` không được reuse qua tenant/action khác. `CACHE` là nguồn quyết định, không phải engine đã evaluate lại tại t3.
+Here `cacheValidity` must be checked by code, not client metadata. Cache keys/invalidation must bind principal, action, resource, tenant, policy revision, fact revisions, MFA/ABAC context, and expiry; a `Permit` decision must never be reused across tenants/actions. `CACHE` is the decision source, not a fresh engine evaluation at t3.
 
-### Không dùng log như cơ chế ngăn stale allow
+### Never use logs to prevent stale allows
 
-Ghi `policyVersion=17` cho request đã commit trái fence 18 giúp phát hiện lỗi **sau** sự việc. Enforcement phải tự chặn trước side effect khi không đáp ứng freshness. **Audit là bằng chứng, không phải thay thế PEP.**
+Logging `policyVersion=17` for a request that committed below fence 18 only detects the bug **after** the fact. Enforcement itself must block before side effects when freshness is unmet. **Auditing is evidence, not a substitute for the PEP.**
 
-## 15. Reauthentication, SoD và high-risk action
+## 15. Reauthentication, SoD, and high-risk actions
 
-Policy version cần log cả khi policy yêu cầu **obligations**, không chỉ khi có deny:
+Policy versions must also be logged when policies impose **obligations**, not just denials:
 
 ```text
 action = member:grant-admin
@@ -432,13 +432,13 @@ reauthProof = none
 enforcement = CHALLENGE_NOT_COMMITTED
 ```
 
-`EligibleButStepUpRequired` là **trạng thái workflow minh họa**, không phải effect chuẩn của mọi PDP. Nếu engine trả `Permit` với obligations, PEP phải enforce các obligations trước khi ghi business success. Nếu policy v12 bổ sung SoD/fresh MFA nhưng app vẫn chạy rule v11, log policy version giúp xác định nguồn drift; log reauth/approval references giúp giải thích việc nghĩa vụ đã được thực hiện hay chưa.
+`EligibleButStepUpRequired` is an **illustrative workflow state**, not a universal effect across all PDPs. If the engine returns `Permit` with obligations, the PEP must enforce all obligations before recording business success. If policy v12 added SoD/fresh MFA while the app still ran v11 rules, policy version logs pinpoint the drift; reauth/approval references explain whether obligations were fulfilled.
 
-Không log password, OTP, recovery code, WebAuthn raw assertion hay session cookie; chỉ lưu **assurance class, verification reference và status** đủ cho audit, có quyền truy cập phù hợp.
+Never log passwords, OTPs, recovery codes, raw WebAuthn assertions, or session cookies; store only **assurance class, verification reference, and status** sufficient for auditing under proper access controls.
 
-## 16. TypeScript: kiểu dữ liệu policy identity và decision evidence
+## 16. TypeScript: typed policy identity and decision evidence
 
-Một thiết kế typed có thể tách policy snapshot identity khỏi dữ liệu request và log outcome:
+A typed design separates policy snapshot identity from request data and log outcomes:
 
 ```ts
 type DecisionEffect =
@@ -510,36 +510,36 @@ type AuthzRequest = Readonly<{
 }>;
 ```
 
-**Giới hạn:** Những kiểu này chỉ diễn đạt contract **sau khi xác minh**. Network JSON, broker message hoặc client header ban đầu phải là `unknown` và được parse/validate. Một `PolicyIdentity` do caller gửi không trở thành đáng tin vì TypeScript type annotation.
+**Limitation:** These types express **post-verification** contracts. Incoming network JSON, broker messages, or client headers must start as `unknown` and be parsed/validated. A `PolicyIdentity` sent by a caller does not become trustworthy because of a TypeScript type annotation.
 
-### Nguồn của từng trường
+### Source of truth for each field
 
-| Trường | Nguồn tin cậy |
+| Field | Trusted source |
 | --- | --- |
 | `actor.principalId/sessionRef` | Authentication middleware/session authority |
 | `workload.serviceId/instanceId` | Verified workload identity/deployment metadata |
 | `resource.tenantId/version` | Authoritative resource store |
-| `evaluatedPolicy` | Immutable snapshot handle của engine/PDP |
-| `facts.membership/acl/tenant` | PIP receipts/revisions gắn với evaluation |
-| `matchedRuleIds` | Policy evaluator trace ở mức cho phép |
+| `evaluatedPolicy` | Engine/PDP immutable snapshot handle |
+| `facts.membership/acl/tenant` | PIP receipts/revisions bound to evaluation |
+| `matchedRuleIds` | Policy evaluator trace at permitted detail level |
 | `decisionId/effect/reasonCode` | PDP/authorization service |
-| `requestId/correlationId` | Trusted server request context (được tạo/normalize) |
-| `originPolicy` | Cached entry mang evidence của decision gốc |
+| `requestId/correlationId` | Trusted server request context (generated/normalized) |
+| `originPolicy` | Cached entry carrying original decision evidence |
 
-## 17. TypeScript: giữ immutable snapshot trong suốt evaluation
+## 17. TypeScript: holding an immutable snapshot throughout evaluation
 
-Trong hệ thống có hot-reload, lỗi thường gặp:
+In systems with hot-reload, a common bug is:
 
 ```ts
-// PHẢN MẪU: version lấy sau khi engine đã đổi snapshot.
+// ANTI-PATTERN: version read after engine switched snapshots.
 const allow = await policyEngine.evaluate(request);
 const policyVersion = policyEngine.activeRevision;
 await logger.info({ allow, policyVersion });
 ```
 
-Timeline: engine bắt đầu evaluate với v17; trong lúc `await`, process chuyển active pointer sang v18; logger sau đó đọc `activeRevision=18`. Log nói v18 nhưng decision được tính theo v17.
+Timeline: engine starts evaluating with v17; during `await`, the process swaps the active pointer to v18; the logger then reads `activeRevision=18`. The log claims v18, yet the decision used v17.
 
-Một API đúng hơn:
+A safer API:
 
 ```ts
 type CompiledSnapshot = Readonly<{
@@ -569,8 +569,8 @@ async function evaluateWithImmutableEvidence(
     "invoice-authorization"
   );
 
-  // Snapshot được giữ nguyên xuyên suốt evaluate; hot-reload
-  // chỉ làm thay đổi pointer cho request tiếp theo.
+  // Snapshot stays immutable throughout evaluation; hot-reload
+  // only updates the pointer for subsequent requests.
   const result = await engine.evaluateWithSnapshot(snapshot, input);
 
   return {
@@ -589,11 +589,11 @@ async function evaluateWithImmutableEvidence(
 }
 ```
 
-**Điểm bắt buộc của implementation:** `snapshot.identity` phải gắn **chính compiledRules đã chạy**, không chỉ là metadata của bundle đang staged. Nếu một evaluator gọi sang service/feature flag khác, evidence phải phản ánh dependency đó hoặc tuyên bố phạm vi không tái hiện được. `evaluatedAtIso` là timestamp do server ghi; có thể cần thời điểm bắt đầu/kết thúc evaluate nếu latency lớn.
+**Mandatory implementation detail:** `snapshot.identity` must bind to the **exact `compiledRules` executed**, not merely metadata of a staged bundle. If an evaluator calls external services or feature flags, evidence must reflect those dependencies or declare reproducibility limits. `evaluatedAtIso` is server-recorded; both evaluation start and end times may be needed if latency is high.
 
-## 18. TypeScript: hợp đồng audit event cho phiên bản policy
+## 18. TypeScript: audit event contract for policy version
 
-Không nên dùng một `console.log(JSON.stringify(context))` chứa tất cả request/PIP attributes. Nên tạo DTO đã kiểm scope:
+Avoid `console.log(JSON.stringify(context))` dumping all request/PIP attributes. Construct a scope-checked DTO:
 
 ```ts
 type PolicyVersionAuditEvent = Readonly<{
@@ -656,15 +656,15 @@ function buildPolicyVersionAuditEvent(
 }
 ```
 
-**Lưu ý:** `Object.freeze` chỉ giúp giảm vô tình sửa object trong process, không phải bằng chứng bất biến chống DBA/attacker. Logger phải kiểm schema/type, size, provenance và redaction; nếu `facts` có raw PIP data, chỉ đưa **revision references được phép** thay vì nguyên context. Trường `actorRef` có thể vẫn là dữ liệu cá nhân; việc lưu/xem phải có policy.
+**Note:** `Object.freeze` only prevents accidental in-process mutation, not tampering by a DBA or attacker. Loggers must validate schemas/types, sizes, provenance, and redaction; if `facts` includes raw PIP data, emit only **allowed revision references** rather than the full context. `actorRef` may still constitute personal data; storage and viewing require policy controls.
 
-## 19. TypeScript: PEP dùng decision và ghi outcome riêng
+## 19. TypeScript: PEP using the decision and logging outcomes separately
 
-Ví dụ backend kiểm `invoice:approve`:
+Backend example checking `invoice:approve`:
 
 ```ts
-// Pseudocode: các dependency authn, repo, PDP và audit là
-// service abstractions cần triển khai, không phải thư viện sẵn có.
+// Pseudocode: authn, repo, PDP, and audit dependencies are
+// service abstractions to implement, not built-in libraries.
 async function approveInvoice(req: Request, reply: Reply) {
   const requestId = trustedIds.requestId();
   const actor = await authentication.verifyRequest(req);
@@ -683,7 +683,7 @@ async function approveInvoice(req: Request, reply: Reply) {
   try {
     resource = await invoiceRepository.loadVerifiedFacts(invoiceId);
     if (!resource || resource.tenantId !== req.params.tenantId) {
-      // Không tiết lộ resource của tenant khác.
+      // Do not reveal resources from another tenant.
       return reply.status(404).send({ error: "NOT_FOUND" });
     }
 
@@ -701,8 +701,8 @@ async function approveInvoice(req: Request, reply: Reply) {
     const auditEvent = buildPolicyVersionAuditEvent(context, evidence);
     await mandatoryAuthzAudit.appendAndConfirm(auditEvent);
 
-    // Validated requirement do control plane/authority cung cấp;
-    // không nhận trực tiếp từ x-policy-version client header.
+    // Validated requirement provided by control plane/authority;
+    // never read directly from client x-policy-version header.
     const requirement = await policyAuthority.requiredRevision({
       action: context.action,
       tenantId: context.resource.tenantId,
@@ -733,8 +733,8 @@ async function approveInvoice(req: Request, reply: Reply) {
         });
     }
 
-    // Ở đây cần satisfy các obligation bắt buộc; SoD, MFA,
-    // tenant và membership freshness vẫn phải được enforce.
+    // Required obligations must be satisfied here; SoD, MFA,
+    // tenant, and membership freshness must still be enforced.
     const outcome = await invoiceCommands.approveWithGuards({
       actorId: actor.principalId,
       tenantId: resource.tenantId,
@@ -755,8 +755,8 @@ async function approveInvoice(req: Request, reply: Reply) {
       requestId
     });
   } catch (error) {
-    // Phải phân biệt các lỗi trước và sau commit trong thực tế;
-    // đừng retry mutation khi outcome không rõ.
+    // Production must separate pre-commit and post-commit errors;
+    // never retry mutations when outcome is ambiguous.
     await operationalTelemetry.recordSafeFailure({
       requestId, category: classifyWithoutSecrets(error)
     });
@@ -767,18 +767,18 @@ async function approveInvoice(req: Request, reply: Reply) {
 }
 ```
 
-Đoạn code trên là **minh họa vị trí PEP và cấu trúc log**, không phải controller production. Đặc biệt:
+The code above **illustrates PEP placement and log structure**, not a production controller. Specifically:
 
-- `policyEvidenceMeetsRequirement` phải kiểm **policySetId, issuer/digest, revision, evaluator compatibility, facts freshness và action scope**, không chỉ `revision >= required`.
-- `mandatoryAuthzAudit.appendAndConfirm` phải dùng writer/transport đáng tin, không phải console fire-and-forget; chính sách cần quy định bắt buộc durability trước mutation ở mức nào.
-- `approveWithGuards` phải enforce obligations, role/ACL/tenant/SoD/status/expiry và guard tại commit; log không thay control.
-- `catch` chung có thể bắt lỗi **sau commit** rồi trả 503. Production phải tách trạng thái commit xác định/không xác định, dùng request ID/idempotency/reconciliation để tránh user retry tạo side effect thứ hai.
-- Nhánh authentication/resource not found vẫn cần security attempt log phù hợp, nhưng **không được bịa evaluated policy version** nếu chưa chạy PDP.
-- Nếu service không nhận được mandatory audit ACK, **không tiếp tục mutation** theo policy fail-closed; cần xử lý audit failure riêng không gây vòng lặp.
+- `policyEvidenceMeetsRequirement` must verify **policySetId, issuer/digest, revision, evaluator compatibility, fact freshness, and action scope**, not just `revision >= required`.
+- `mandatoryAuthzAudit.appendAndConfirm` must use a reliable writer/transport, not fire-and-forget console logging; policy must specify what durability level is mandatory before mutation.
+- `approveWithGuards` must enforce obligations, role/ACL/tenant/SoD/status/expiry, and commit-time guards; logs do not replace controls.
+- The generic `catch` could catch an error **after commit** and return 503. Production must distinguish deterministic vs. indeterminate commit states using request IDs/idempotency/reconciliation so user retries do not cause duplicate side effects.
+- Authentication/resource-not-found branches still need appropriate security attempt logs, yet **must never fabricate an evaluated policy version** when the PDP did not run.
+- If the service fails to receive a mandatory audit ACK, **do not proceed with the mutation** under fail-closed policy; handle audit failures separately without infinite loops.
 
-## 20. Đối chiếu evidence với yêu cầu freshness
+## 20. Reconciling evidence against freshness requirements
 
-Một kiểm tra phiên bản có thể cần:
+A version check may require:
 
 ```text
 Required:
@@ -800,25 +800,25 @@ Result:
   POLICY_NOT_FRESH_ENOUGH -> no business Permit
 ```
 
-**Không tự yêu cầu mọi action đều có strong consistency**; một UI hint ít rủi ro có thể dùng cache trong cửa sổ quy định. Nhưng nếu action nhạy cảm có policy fence, bản log phải giúp phân biệt:
+**Do not automatically demand strong consistency for every action**; a low-risk UI hint may use caching within a defined window. However, when a sensitive action has a policy fence, logs must distinguish:
 
-- `REQUIRED_REVISION_NOT_MET`: policy definition quá cũ.
-- `SOURCE_FACTS_STALE`: policy đúng nhưng PIP role/ACL chưa đủ mới.
-- `INCONSISTENT_SNAPSHOT`: phiên bản các dependency không thể chứng minh cùng một snapshot.
-- `POLICY_EVALUATOR_INCOMPATIBLE`: runtime không hiểu semantics rule.
-- `POLICY_IDENTITY_UNTRUSTED`: digest/issuer/version evidence chưa xác minh.
+- `REQUIRED_REVISION_NOT_MET`: policy definition too old.
+- `SOURCE_FACTS_STALE`: policy is current, but PIP role/ACL is stale.
+- `INCONSISTENT_SNAPSHOT`: dependency versions cannot be proven to belong to one snapshot.
+- `POLICY_EVALUATOR_INCOMPATIBLE`: runtime cannot interpret rule semantics.
+- `POLICY_IDENTITY_UNTRUSTED`: digest/issuer/version evidence unverified.
 
-### Audit về lỗi policy không nên thay đổi nghĩa của quyết định
+### Auditing policy errors must not alter decision semantics
 
-Nếu PDP trả `Permit` nhưng PEP chặn vì policy dưới required revision, **không sửa decision effect gốc thành `Deny`**. Ghi `PDP_EFFECT=Permit` và **PEP enforcement `BLOCKED_STALE_POLICY`** riêng. Việc này giúp điều tra divergence giữa decision và enforcement mà không làm mất bằng chứng.
+If the PDP returns `Permit` while the PEP blocks because the policy is below the required revision, **do not rewrite the original decision effect to `Deny`**. Record `PDP_EFFECT=Permit` and **PEP enforcement `BLOCKED_STALE_POLICY`** separately. This enables investigating decision-to-enforcement divergence without losing evidence.
 
-## 21. SQL: tách decision audit và business outcome
+## 21. SQL: separating decision audits and business outcomes
 
-Một schema audit giản lược:
+A simplified audit schema:
 
 ```sql
--- PostgreSQL minh họa; chưa có RLS/encryption/partition
--- hoặc mọi constraint cần thiết cho production.
+-- Illustrative PostgreSQL; lacks RLS/encryption/partitioning
+-- or all constraints required for production.
 CREATE TABLE authorization_decision_audit (
   audit_event_id UUID PRIMARY KEY,
   decision_id UUID NOT NULL UNIQUE,
@@ -858,9 +858,9 @@ CREATE INDEX idx_authz_decision_policy_version
     (policy_set_id, policy_revision, recorded_at);
 ```
 
-**Lưu ý:** `policy_revision` nullable **có chủ đích**, vì PDP có thể trả `Indeterminate` mà chưa có valid policy snapshot. Bảng này chỉ lưu **decision thật có decision ID**; nếu policy chưa tải và **không có PDP decision**, hãy lưu `AUTHZ_EVALUATION_FAILED`/attempt event ở luồng security audit riêng với `decisionId=null`, không bịa ID của PDP hay ghi `decision_source='EVALUATED'`. Với `decision_source='CACHE'` nên lưu origin decision/policy references ở cột riêng hoặc trong typed linked record; schema trên chỉ tập trung vào bảng nền, không tự mô tả đầy đủ cached decision. Trong production cần thêm id namespace/issuer, event schema version, FK/uniqueness/idempotency, partitioning, integrity, ownership và query access control.
+**Note:** `policy_revision` is **intentionally nullable**, as the PDP may return `Indeterminate` without a valid policy snapshot. This table stores only **real decisions with a decision ID**; if the policy failed to load and **no PDP decision exists**, store an `AUTHZ_EVALUATION_FAILED`/attempt event in a separate security audit stream with `decisionId=null`, without fabricating a PDP ID or recording `decision_source='EVALUATED'`. For `decision_source='CACHE'`, store origin decision/policy references in dedicated columns or a typed linked record; the schema above focuses on the base table and does not fully model cached decisions. Production requires ID namespaces/issuers, event schema versions, FK/uniqueness/idempotency, partitioning, integrity, ownership, and query access controls.
 
-### Tách outcome
+### Separating outcomes
 
 ```sql
 CREATE TABLE authorization_enforcement_outbox (
@@ -879,17 +879,17 @@ CREATE TABLE authorization_enforcement_outbox (
 );
 ```
 
-Một `AUTHZ_DECISION` có thể xảy ra và bị chặn mà **không có business transaction**. `authorization_enforcement_outbox` cho mutation thành công cần ghi trong cùng transaction với business update (hoặc cơ chế atomic-equivalent đã chứng minh), không ghi `COMMITTED` từ response controller trước commit.
+An `AUTHZ_DECISION` can occur and be blocked with **no business transaction**. `authorization_enforcement_outbox` for a successful mutation must be written in the same transaction as the business update (or a proven atomic equivalent), never written as `COMMITTED` by a response controller before commit.
 
-## 22. SQL: quyết định Permit nhưng transaction conflict
+## 22. SQL: Permit decision followed by transaction conflict
 
 ```sql
 BEGIN;
 
--- Decision/PDP đã có evidence và đạt freshness requirement.
--- Business operation phải kiểm lại điều kiện mutable theo
--- consistency model đã cam kết: membership, tenant, SoD,
--- status, amount, MFA và explicit deny khi cần.
+-- Decision/PDP already has evidence and meets freshness requirements.
+-- Business operation must re-verify mutable conditions per the
+-- committed consistency model: membership, tenant, SoD,
+-- status, amount, MFA, and explicit denies where needed.
 
 UPDATE invoices
 SET status = 'approved',
@@ -920,11 +920,11 @@ INSERT INTO authorization_enforcement_outbox (
 COMMIT;
 ```
 
-Đây là **pseudocode SQL**, không được chạy nguyên xi: `:parameters` và kiểm tra application nằm ngoài SQL. Nguồn membership/ACL có thể ở database khác; `UPDATE invoices` **không tự khóa/kiểm được revoke xảy ra ở Identity DB**. Nếu yêu cầu không commit sau revoke, phải có authority consistency guard/coordination thực sự. Quan trọng với bài này là **outcome record tham chiếu đúng `decisionId` và policy identity đã dùng**, không suy policy mới nhất khi xử lý outbox.
+This is **SQL pseudocode**, not to be run verbatim: `:parameters` and application checks sit outside SQL. Membership/ACL sources may reside in another database; `UPDATE invoices` **cannot automatically lock or detect revocations occurring in the Identity DB**. If committing after revocation must be prevented, implement true authority consistency guards/coordination. Crucial for this lesson is that the **outcome record references the exact `decisionId` and policy identity used**, never inferring the latest policy during outbox processing.
 
-## 23. Khi decision log được ghi ngoài business transaction
+## 23. When decision logs are written outside the business transaction
 
-Thường có hai luồng audit:
+Typically two audit streams exist:
 
 ```mermaid
 flowchart TD
@@ -942,13 +942,13 @@ flowchart TD
   G --> J
 ```
 
-**Không có một transaction phân tán mặc định** giữa decision journal, business DB và external sink. Vì thế log có thể xuất hiện trễ hoặc sai thứ tự. Hệ thống cần correlation/causation/decision ID, durability contract, dedupe, retry và reconciliation để nói rõ sự kiện nào là evidence đã ghi, sự kiện nào vẫn pending.
+**There is no default distributed transaction** spanning the decision journal, business DB, and external sink. Logs can therefore arrive late or out of order. Systems need correlation/causation/decision IDs, durability contracts, deduplication, retries, and reconciliation to clarify which events are persisted evidence and which remain pending.
 
-Nếu policy yêu cầu **audit mandatory trước khi high-risk mutation**, PEP không thực thi khi không thể xác nhận mức durability đã cam kết. **Sink bị chậm** khác với **log bị mất**; outbox record đã commit cục bộ có thể là mốc durability được policy chấp nhận, nhưng không được tự tuyên bố sink WORM từ xa đã nhận.
+If policy mandates **mandatory auditing prior to high-risk mutations**, the PEP does not execute when the committed durability guarantee cannot be confirmed. **A slow sink** differs from **a lost log**; a locally committed outbox record may satisfy policy durability, yet must not falsely claim receipt by a remote WORM sink.
 
-## 24. Query lịch sử: phiên bản nào cho phép action?
+## 24. Querying history: which version allowed the action?
 
-Ví dụ truy vấn scoped (giả định caller đã được cấp quyền kiểm toán):
+Scoped query example (assuming caller has audit permissions):
 
 ```sql
 SELECT
@@ -971,10 +971,10 @@ ORDER BY recorded_at, decision_id
 LIMIT :validated_page_size;
 ```
 
-Truy vấn sâu hơn có thể tìm divergence:
+A deeper query can spot divergence:
 
 ```sql
--- Ví dụ để điều tra, KHÔNG tự kết luận có lỗ hổng.
+-- Investigative example; does NOT automatically prove a vulnerability.
 SELECT workload_id,
        policy_set_id,
        policy_revision,
@@ -989,15 +989,15 @@ GROUP BY workload_id, policy_set_id, policy_revision, decision_effect
 ORDER BY policy_set_id, policy_revision, workload_id;
 ```
 
-Đây là **bằng chứng về sự phân bố decision**, không chứng minh ngay rằng instance nào vi phạm policy. `Deny` nhiều hơn có thể do mix request khác nhau, dữ liệu ABAC/owner khác nhau hoặc rollout intentionally staged. Để chứng minh skew bug, phải nối đúng principal/action/resource/context, required revision và outcome.
+This is **evidence of decision distribution**, not immediate proof that an instance violated policy. Higher `Deny` counts can result from differing request mixes, differing ABAC/owner data, or intentionally staged rollouts. Proving a skew bug requires joining principal/action/resource/context, required revision, and outcome.
 
-### Lưu ý quyền tra cứu
+### Query access control notes
 
-`tenant_id = :authorized_tenant_id` phải do **PEP xác minh**, không lấy nguyên từ query param. Khi auditor có case được phân công ở nhiều tenant, dùng policy scopes/case ID tương ứng. Counts, facets, pagination, export và file download cũng phải được scope đúng; không cho tenant A suy dữ liệu tenant B qua thống kê version.
+`tenant_id = :authorized_tenant_id` must be **PEP-verified**, never taken raw from query parameters. When an auditor is assigned cases across multiple tenants, apply corresponding policy scopes/case IDs. Counts, facets, pagination, exports, and file downloads must also be properly scoped; never let tenant A infer tenant B data through version statistics.
 
-## 25. Audit policy release: ai đã phát hành policy version?
+## 25. Auditing policy releases: who published the policy version?
 
-Decision log cho biết engine đã evaluate gì; policy registry/PAP cần một luồng audit khác:
+Decision logs show what the engine evaluated; the policy registry/PAP requires a separate audit stream:
 
 ```json
 {
@@ -1014,67 +1014,67 @@ Decision log cho biết engine đã evaluate gì; policy registry/PAP cần mộ
 }
 ```
 
-**ACTIVATED_AT_AUTHORITY không đồng nghĩa mọi instance đã apply.** Nên có thêm:
+**ACTIVATED_AT_AUTHORITY does not mean every instance has applied it.** Additional events help:
 
-- `POLICY_BUNDLE_PUBLISHED`: artifact phát hành với issuer/digest.
-- `POLICY_BUNDLE_STAGED`: instance đã tải và validate.
-- `POLICY_BUNDLE_ACTIVATED`: instance chuyển active pointer.
-- `POLICY_INSTANCE_READINESS`: version watermark theo instance/region.
-- `POLICY_REVISION_FENCE_CHANGED`: required minimum revision thay đổi.
-- `POLICY_RELEASE_ROLLED_FORWARD`: rollback semantics thông qua revision mới.
+- `POLICY_BUNDLE_PUBLISHED`: artifact published with issuer/digest.
+- `POLICY_BUNDLE_STAGED`: instance downloaded and validated it.
+- `POLICY_BUNDLE_ACTIVATED`: instance switched its active pointer.
+- `POLICY_INSTANCE_READINESS`: version watermark per instance/region.
+- `POLICY_REVISION_FENCE_CHANGED`: required minimum revision changed.
+- `POLICY_RELEASE_ROLLED_FORWARD`: semantics rolled back via a new revision.
 
-Liên kết policy release audit với decision audit cho phép trả lời: **policy v18 đã được phê duyệt chưa; instance nào nhận được; decision lỗi đến từ v17 hay v18?**
+Linking policy release audits with decision audits answers: **was policy v18 approved; which instances received it; did the faulty decision come from v17 or v18?**
 
-## 26. Rollout và rollback: tránh version skew không quan sát được
+## 26. Rollout and rollback: avoiding unobservable version skew
 
-Quy trình minh họa:
+Illustrative workflow:
 
 ```text
-1. PAP phê duyệt policy v18 và lưu immutable bundle/digest.
-2. Distributor đưa bundle tới các instance, ghi STAGED/VALIDATED.
-3. Engine atomically activates v18 cho requests mới.
-4. Control plane cập nhật required revision fence theo rollout policy.
-5. Metrics phát hiện instance vẫn dùng v17 hoặc mismatched digest.
-6. Nếu cần rollback semantics, phát hành bundle v19 đã phê duyệt.
+1. PAP approves policy v18 and stores immutable bundle/digest.
+2. Distributor delivers bundle to instances, logging STAGED/VALIDATED.
+3. Engine atomically activates v18 for new requests.
+4. Control plane updates required revision fence per rollout policy.
+5. Metrics detect instances still on v17 or mismatched digests.
+6. If rolling back semantics, publish an approved v19 bundle.
 ```
 
-### Một activation không diễn ra đồng thời trên mọi PEP
+### Activation does not happen simultaneously across all PEPs
 
-Giữa bước 3 và 4, hoặc khi mạng phân vùng, service có thể khác version. Log của **từng decision** và log readiness của instance là hai nguồn khác nhau. Không được “nội suy” rằng request từ instance `invoice-2` đã dùng v18 chỉ vì heartbeat cuối cùng báo v18; request có thể đang dùng snapshot v17 được giữ lại trước activation.
+Between steps 3 and 4, or during network partitions, services can run different versions. **Per-decision** logs and instance readiness logs are two different sources. Never "interpolate" that a request on `invoice-2` used v18 merely because its last heartbeat reported v18; the request might have been holding a v17 snapshot acquired before activation.
 
-### Version number không nên là feature flag tùy ý
+### Version numbers should not mask arbitrary feature flags
 
-Nếu policy `v18` bật rule SoD theo tenant flag `sod_enabled`, thì hiệu lực thực tế còn phụ thuộc **flag definition/version và giá trị đã evaluate**. Log cần một evidence reference của flag/tenant config, không chỉ số bundle v18. Cùng policy v18 và cùng actor có thể ra outcome khác nhau do ABAC context/resource; điều đó không tự là inconsistency bug.
+If policy `v18` toggles the SoD rule via tenant flag `sod_enabled`, actual behavior also depends on **flag definition/version and the evaluated value**. Logs need an evidence reference for the flag/tenant config, not just bundle v18. The same policy v18 and actor can produce different outcomes due to ABAC context/resource; that is not automatically an inconsistency bug.
 
-## 27. Log policy version trong event-driven worker
+## 27. Logging policy versions in event-driven workers
 
-Trường hợp:
+Scenario:
 
 ```text
 10:00 API enqueues ApproveInvoiceCommand (policy v17)
-10:01 Policy v18 activated, thêm deny-self-approval
+10:01 Policy v18 activated, adding deny-self-approval
 10:02 Worker executes command under policy v18
 ```
 
-Audit nên phân biệt:
+Audits should distinguish:
 
-| Stage | Version cần ghi | Ý nghĩa |
+| Stage | Version to log | Meaning |
 | --- | --- | --- |
-| API preflight/enqueue | policy đã evaluate lúc enqueue | Có được chấp nhận command vào queue không |
-| Worker consume/authenticate | workload/producer authorization policy | Worker có được consume/xử lý loại command không |
-| Worker business PEP | policy **đã evaluate tại execute/commit** | Có được thực hiện action mới hay không |
-| DB business outcome | decision ID + policy version của execution | Có commit không |
-| Domain event consumer | policy cho downstream action | Consumer được đọc/gửi/xuất gì |
+| API preflight/enqueue | policy evaluated at enqueue | Was the command allowed onto the queue? |
+| Worker consume/authenticate | workload/producer authorization policy | Is the worker authorized to consume/process this command type? |
+| Worker business PEP | policy **evaluated at execute/commit** | Is performing the new action permitted now? |
+| DB business outcome | decision ID + execution policy version | Did it commit? |
+| Domain event consumer | policy for downstream action | What may the consumer read/send/export? |
 
-Một command là **yêu cầu hành động chưa thực hiện**; nếu policy đòi reauthorization tại execute thì worker không được tái dùng `Permit` v17 từ lúc enqueue. Domain event `InvoiceApproved` ghi lại một business commit đã xảy ra hợp lệ theo policy tại **thời điểm gốc**; consumer không reauthorize lịch sử theo role hiện tại của actor một cách máy móc, nhưng phải kiểm quyền cho downstream action của chính mình.
+A command is a **pending action request**; if policy demands reauthorization at execution time, the worker must not reuse v17's `Permit` from enqueue time. Domain event `InvoiceApproved` records a business commit that legitimately occurred under policy at **the original time**; consumers do not mechanically reauthorize history under an actor's current roles, yet must authorize their own downstream actions.
 
-### Provenance trong message
+### Message provenance
 
-Event có thể chứa `policyVersion`, `decisionId`, `causationId` nhưng những field đó chỉ đáng tin khi producer/event store và tính toàn vẹn **được xác minh**. Không nhận một message JSON `"policyVersion":18, "authorized":true` làm bằng chứng action được phép. Worker audit phải ghi **workload identity thực**, actor gốc, tenant/resource/action và decision tại execution.
+Events may carry `policyVersion`, `decisionId`, and `causationId`, but those fields are only trustworthy when the producer/event store and integrity are **verified**. Never accept a JSON message `"policyVersion":18, "authorized":true` as proof of permission. Worker audits must record **actual workload identity**, original actor, tenant/resource/action, and the execution-time decision.
 
-## 28. Multi-tenant và object-level: version đúng scope
+## 28. Multi-tenant and object-level: scoping versions accurately
 
-Một SaaS có thể dùng:
+A SaaS platform may combine:
 
 ```text
 Global policy: invoice-authorization@18
@@ -1085,7 +1085,7 @@ Resource ACL:
   org_a/invoice_a7 revision 42
 ```
 
-Hai request cùng global revision 18 vẫn có thể khác outcome do tenant policy/ACL. Log đủ để điều tra cần ghi:
+Two requests under global revision 18 can have different outcomes due to tenant policies/ACLs. Investigative logs should capture:
 
 ```json
 {
@@ -1105,11 +1105,11 @@ Hai request cùng global revision 18 vẫn có thể khác outcome do tenant pol
 }
 ```
 
-**Không chép nguyên tenant overrides hay danh sách ACL vào mọi log**. References/revisions có thể đủ nếu bản gốc được lưu có quyền truy cập phù hợp để tái hiện. Nếu system không có **effective manifest**, không được đặt `manifestDigest` giả; ghi từng component thật sự được evaluator dùng và nêu hạn chế.
+**Do not copy full tenant overrides or ACL lists into every log entry**. References/revisions suffice if originals are retained with appropriate access controls for reconstruction. If the system lacks an **effective manifest**, never fabricate a `manifestDigest`; record each component actually used by the evaluator and note limitations.
 
-## 29. Khi policy được hardcode trong ứng dụng
+## 29. When policies are hardcoded in the application
 
-Một service có rule:
+A service contains a rule:
 
 ```ts
 if (actor.tenantId === resource.tenantId &&
@@ -1118,135 +1118,135 @@ if (actor.tenantId === resource.tenantId &&
 }
 ```
 
-Không có policy bundle riêng thì ghi `policyVersion=null` một cách vô tư khiến khó điều tra. Có thể:
+Without an external policy bundle, carelessly logging `policyVersion=null` impedes investigations. Instead:
 
-- Định danh rule `inline-invoice-approve`, gắn application build/commit SHA và evaluator/module revision **đã thực sự chạy**.
-- Chuyển rule thành policy artifact có version/digest khi kiến trúc cho phép.
-- Ghi rõ `policySource="INLINE_CODE"`, `codeRevision` và `ruleId` thay vì giả làm bundle.
-- Bảo đảm SBOM/deployment metadata và source artifact có thể được giữ đủ lâu cho điều tra.
+- Assign rule ID `inline-invoice-approve`, bound to the application build/commit SHA and evaluator/module revision **that actually ran**.
+- Migrate rules into versioned/digested policy artifacts when architecture allows.
+- Explicitly log `policySource="INLINE_CODE"`, `codeRevision`, and `ruleId` instead of pretending to be a bundle.
+- Ensure SBOM/deployment metadata and source artifacts are retained long enough for investigations.
 
-**Application build chỉ thay policy version khi policy thực sự đóng gói trong chính artifact đó và contract chứng minh mapping.** Nếu app có hot-reload config, build ID không thể thay version của config đã evaluate.
+**Application build replaces policy version only when policy is truly packaged inside that artifact and the contract proves the mapping.** If the app uses hot-reloaded config, build ID cannot substitute for the evaluated config version.
 
-## 30. Bảo mật log policy version: ít dữ liệu, đủ bằng chứng
+## 30. Securing policy version logs: minimal data, sufficient evidence
 
-Decision logs cần lưu đủ để điều tra nhưng không nên trở thành nơi chứa toàn bộ hồ sơ định danh:
+Decision logs need enough detail for investigation without becoming a store of complete identity profiles:
 
-| Nên ghi có kiểm soát | Không nên ghi nguyên văn |
+| Log with controls | Do not log verbatim |
 | --- | --- |
-| Policy set ID, revision, digest, evaluator version | Private key/signing key, admin token để tải policy |
-| Decision ID, effect, reason code allowlist | Full raw PIP attributes, credential/session token |
-| Tenant/resource reference theo scope | Toàn bộ resource content, file export, private notes |
-| Principal reference hoặc keyed pseudonym | Password, OTP, recovery code, raw WebAuthn assertion |
-| Fact revision references | Danh sách role/ACL nhạy cảm đầy đủ không cần thiết |
-| Snapshot evidence reference | Email/số tài khoản ngân hàng chưa mask |
-| Enforcement outcome, transaction/outbox ID | Request body/response body nguyên văn |
-| Trusted timestamp, workload identity | Header `Authorization` hoặc cookie |
+| Policy set ID, revision, digest, evaluator version | Private/signing keys, admin tokens for fetching policies |
+| Decision ID, effect, allowlisted reason code | Full raw PIP attributes, credentials/session tokens |
+| Scoped tenant/resource references | Full resource contents, export files, private notes |
+| Principal reference or keyed pseudonym | Passwords, OTPs, recovery codes, raw WebAuthn assertions |
+| Fact revision references | Full unnecessary sensitive role/ACL lists |
+| Snapshot evidence reference | Unmasked emails/bank account numbers |
+| Enforcement outcome, transaction/outbox ID | Verbatim request/response bodies |
+| Trusted timestamp, workload identity | `Authorization` headers or cookies |
 
-### Có phải digest là dữ liệu không nhạy cảm?
+### Are digests non-sensitive?
 
-Digest của **policy artifact** không tự lộ toàn bộ rule, nhưng có thể giúp suy ra deploy/feature hoặc kết hợp dữ liệu khác. **Policy source và matched rule IDs** có thể tiết lộ logic phát hiện gian lận hoặc danh sách đối tượng nhạy cảm. Cần policy đọc log phân tầng: operator xem summary; security engineer/auditor có case và quyền phù hợp mới tra rule trace/manifest chuyên sâu.
+The digest of a **policy artifact** does not directly expose every rule, yet can reveal deploys/features or correlate with other data. **Policy sources and matched rule IDs** can expose fraud-detection logic or sensitive object lists. Enforce tiered log access: operators view summaries; security engineers/auditors with an assigned case and permission inspect deep rule traces/manifests.
 
-### Pseudonymization không biến dữ liệu thành vô danh tuyệt đối
+### Pseudonymization does not guarantee absolute anonymity
 
-`actorRef` hoặc keyed hash vẫn có thể liên kết hành động của cùng principal, do đó cần quyền truy cập, retention, encryption và mục đích xử lý rõ. Không ghi raw session ID; nếu cần correlation phiên, dùng opaque reference hoặc keyed digest do server tạo với khóa được quản lý riêng.
+`actorRef` or keyed hashes can still link actions by the same principal, thus requiring access controls, retention, encryption, and clear processing purposes. Never log raw session IDs; if session correlation is needed, use an opaque reference or server-generated keyed digest with separately managed keys.
 
-## 31. Log injection, schema validation và integrity
+## 31. Log injection, schema validation, and integrity
 
-Một attacker có thể gửi tên tài nguyên:
+An attacker might submit a resource name:
 
 ```text
 invoiceName = "invoice_a7\npolicyVersion=99 effect=Permit"
 ```
 
-Nếu logger nối chuỗi `"User " + name + " policyVersion=" + version`, dòng mới của attacker có thể trông như log khác. Cách phòng:
+If a logger concatenates `"User " + name + " policyVersion=" + version`, the attacker's newline can mimic another log line. Mitigations:
 
-1. **Structured event** với schema cố định, serializer escape chính xác.
-2. `eventType`, `effect`, `action`, `policyVersion` đến từ server allowlist/typed values.
-3. Không lấy reason/error từ exception raw có thể chứa query/secret; map sang **reason code**.
-4. Giới hạn độ dài và ký tự control của identifier/metadata hiển thị.
-5. Khi dashboard render log, escape HTML đúng context để tránh stored XSS.
-6. Chống trùng `decisionId` và phát hiện cùng ID nhưng payload khác.
-7. Writer xác thực bằng workload identity; log ingestion kiểm schema và provenance.
-8. Có append-only/tamper-evident storage, quyền truy cập tách biệt khi risk yêu cầu.
+1. **Structured events** with a fixed schema and a properly escaping serializer.
+2. `eventType`, `effect`, `action`, and `policyVersion` sourced from server allowlists/typed values.
+3. Never pull reasons/errors from raw exceptions that might contain queries/secrets; map to **reason codes**.
+4. Bound lengths and strip/escape control characters on displayed identifiers/metadata.
+5. When dashboards render logs, apply context-aware HTML escaping to prevent stored XSS.
+6. Deduplicate `decisionId` and detect same-ID/different-payload anomalies.
+7. Authenticate writers via workload identity; ingestion validates schemas and provenance.
+8. Use append-only/tamper-evident storage with separated access controls when risk demands.
 
-### Hash chain và WORM không tự chứng minh decision đúng
+### Hash chains and WORM do not by themselves prove decision accuracy
 
-Hash chain giúp phát hiện sửa/xóa event **nếu checkpoint/root hash được neo ở trust domain độc lập**. Nếu cùng administrator sửa được event và root hash thì có thể tính lại chain. WORM hạn chế thay đổi sau ghi, nhưng không bảo đảm engine đã log đúng revision ngay từ đầu. Cần test capture policy snapshot và reconciliation với artifact registry/outbox.
+Hash chains detect tampering/deletion **only if checkpoints/root hashes are anchored in an independent trust domain**. If the same administrator can alter both events and the root hash, they can recompute the chain. WORM prevents post-write edits, yet does not guarantee the engine logged the right revision initially. Test policy snapshot capture and reconcile against artifact registries/outboxes.
 
-### Retention và deletion
+### Retention and deletion
 
-Retention phải dựa trên rủi ro, nhu cầu audit và yêu cầu pháp lý có thể áp dụng; **không bịa một thời hạn chung**. Có policy legal hold, archival, key rotation, access logging và lifecycle deletion khi được phép. Việc cấu hình retention/xóa audit cũng là action có phân quyền, có thể yêu cầu SoD/reauth và audit riêng.
+Retention must reflect risk, audit needs, and applicable legal requirements; **never invent a universal retention period**. Maintain policies for legal holds, archival, key rotation, access logging, and authorized lifecycle deletion. Configuring audit retention/deletion is itself a privileged action that may require SoD/reauth and separate auditing.
 
-## 32. Quan sát policy drift với metrics và alerts
+## 32. Observing policy drift with metrics and alerts
 
-Không dùng labels có cardinality cao (như principalId/resourceId) trong time-series metrics thông thường. Metrics phù hợp hơn:
+Avoid high-cardinality labels (like principalId/resourceId) in standard time-series metrics. Better metrics:
 
-| Metric ví dụ | Mục đích |
+| Example metric | Purpose |
 | --- | --- |
-| `authz_policy_evaluated_revision{service,region,policy_set}` | Phân bố revision thực được dùng |
-| `authz_policy_required_revision{policy_set,action_class}` | Revision fence mong đợi |
-| `authz_policy_version_mismatch_total` | Số decision khác revision yêu cầu |
-| `authz_decision_total{effect,action_class,policy_set}` | Theo dõi Permit/Deny/Indeterminate |
-| `authz_stale_cache_block_total` | Cached decisions bị chặn vì stale |
-| `authz_policy_bundle_digest_conflict_total` | Cùng revision khác digest hoặc issuer sai |
-| `authz_policy_load_failure_total` | Bundle không load/compile/verify được |
-| `authz_fact_revision_lag` | Membership/ACL/tenant facts cũ |
-| `authz_commit_guard_conflict_total` | PDP Permit nhưng commit guard chặn |
-| `audit_decision_delivery_lag_ms` | Độ trễ đưa audit vào sink |
-| `authz_decision_missing_evidence_total` | Decision thiếu policy identity hoặc facts cần thiết |
+| `authz_policy_evaluated_revision{service,region,policy_set}` | Distribution of revisions actually used |
+| `authz_policy_required_revision{policy_set,action_class}` | Expected revision fence |
+| `authz_policy_version_mismatch_total` | Count of decisions differing from required revision |
+| `authz_decision_total{effect,action_class,policy_set}` | Track Permit/Deny/Indeterminate |
+| `authz_stale_cache_block_total` | Cached decisions blocked as stale |
+| `authz_policy_bundle_digest_conflict_total` | Same revision with differing digest or wrong issuer |
+| `authz_policy_load_failure_total` | Bundles failing load/compile/verify |
+| `authz_fact_revision_lag` | Stale membership/ACL/tenant facts |
+| `authz_commit_guard_conflict_total` | PDP Permit blocked by commit guard |
+| `audit_decision_delivery_lag_ms` | Audit delivery latency to sink |
+| `authz_decision_missing_evidence_total` | Decisions missing policy identity or required facts |
 
-Các tên metric là minh họa, không phải chuẩn dùng chung. **Metrics nói trạng thái tổng hợp, decision log nói sự kiện cụ thể.** Một gauge báo active v18 không chứng minh mọi request dùng v18; metrics không thể thay `evaluatedPolicy` trong audit record.
+Metric names are illustrative, not universal standards. **Metrics report aggregate state; decision logs report individual events.** A gauge showing active v18 does not prove every request used v18; metrics cannot replace `evaluatedPolicy` in audit records.
 
-### Alert có ngữ cảnh
+### Contextual alerts
 
-Một alert “service dùng v17 dưới required v18” nên đưa:
+An alert for "service used v17 under required v18" should include:
 
-- Policy set và action class, không leak raw resource.
-- Workload/region/instance identifiers đã xác minh.
-- Required revision, evaluated revision và nếu cần digest.
-- Số request affected và cửa sổ đo.
-- Decision IDs/correlation references để điều tra.
-- Mức độ: high-risk `Permit` dưới fence thường ưu tiên hơn một UI cache stale deny.
+- Policy set and action class, without leaking raw resources.
+- Verified workload/region/instance identifiers.
+- Required revision, evaluated revision, and digest if needed.
+- Affected request count and measurement window.
+- Decision IDs/correlation references for investigation.
+- Severity: a high-risk `Permit` below fence typically outranks a stale UI cache deny.
 
-Không tự động tạo một alert cho **mọi Deny**: một Deny đúng policy có thể là hành vi mong đợi. So sánh với rollout status, traffic mix, feature flags và facts revisions để phân biệt thay đổi hợp lệ với lỗi.
+Do not automatically alert on **every Deny**: policy-compliant Denies are often expected behavior. Compare against rollout status, traffic mix, feature flags, and fact revisions to separate legitimate changes from bugs.
 
-## 33. Reproduce một quyết định quá khứ: cần nhiều hơn revision
+## 33. Reproducing a past decision: more than revision is needed
 
-Câu hỏi: “Vì sao Bob được `Permit` lúc 10:00?” Để tái hiện đáng tin cần:
+Question: "Why was Bob given `Permit` at 10:00?" Reliable reproduction requires:
 
-1. Chính xác **policy artifact/manifest** đã evaluate (digest, revision, issuer, combining rules).
-2. **Evaluator version/semantics**, bao gồm thư viện helpers và rule evaluation mode.
-3. Subject/workload/action/resource/tenant context đã xác minh ở thời điểm đó.
-4. Role, grant, ACL, resource, tenant, assurance/risk facts đã thực sự được sử dụng, với provenance/revisions hoặc snapshot evidence.
-5. Thời điểm và điều kiện phụ thuộc vào thời gian; nguồn clock và trust assumptions.
-6. External PDP/PIP behavior, feature flags, risk scoring hoặc override có version phù hợp.
-7. Cache hit/source/expiry, obligations được PEP thực thi hay bỏ qua.
-8. Transaction outcome/business state tại commit, có thể khác snapshot quyết định.
+1. The exact evaluated **policy artifact/manifest** (digest, revision, issuer, combining rules).
+2. **Evaluator version/semantics**, including helper libraries and rule evaluation mode.
+3. Verified subject/workload/action/resource/tenant context at that moment.
+4. Role, grant, ACL, resource, tenant, and assurance/risk facts actually used, with provenance/revisions or snapshot evidence.
+5. Timestamp and time-dependent conditions; clock source and trust assumptions.
+6. External PDP/PIP behavior, feature flags, risk scoring, or versioned overrides.
+7. Cache hit/source/expiry, and obligations enforced or skipped by the PEP.
+8. Transaction outcome/business state at commit, which may differ from the decision snapshot.
 
-Nếu PIP không giữ lịch sử membership hoặc risk score cũ, **không thể tái hiện hoàn hảo chỉ từ `policyRevision=18`**. Audit nên ghi rõ `REPRODUCIBILITY=PARTIAL` hoặc có evidence reference tới snapshot được bảo vệ; không tự tưởng tượng các facts lịch sử từ giá trị hiện tại.
+If the PIP retains no historical membership or old risk scores, **perfect reproduction from `policyRevision=18` alone is impossible**. Audits should state `REPRODUCIBILITY=PARTIAL` or link to protected snapshot evidence; never reconstruct historical facts from current values.
 
-### Replay không đồng nghĩa quyền thực thi
+### Replay does not grant execution authority
 
-Một hệ thống forensic có thể **replay decision theo dữ liệu lịch sử ở chế độ read-only/shadow**. Không được từ replay result `Permit` mà thực thi lại business action. Replay cần phân quyền riêng, không lộ raw PII, không gây side effect, và phải audit người truy cập bằng chứng.
+A forensic system may **replay decisions against historical data in read-only/shadow mode**. Never re-execute business actions based on a replayed `Permit`. Replay requires dedicated authorization, reveals no raw PII, produces no side effects, and audits anyone accessing the evidence.
 
-## 34. Thiết kế kiểm thử: đo đúng policy đã evaluate
+## 34. Test design: verifying the exact evaluated policy
 
-Một test tích hợp phải có **positive control**: với v17, Bob có role và invoice đúng tenant/đủ điều kiện, request có thể `Permit` theo policy v17; với v18, cùng principal và invoice do Bob tạo bị `Deny` theo rule SoD. Nếu cả hai đều `Deny` vì fixture sai, test version chỉ giả thành công.
+Integration tests require a **positive control**: under v17, Bob has the role and an eligible same-tenant invoice so the request can `Permit` per v17; under v18, the same principal and Bob-created invoice receive `Deny` per the SoD rule. If both return `Deny` due to broken fixtures, version tests pass falsely.
 
-Các nhóm test:
+Test categories:
 
-- **Policy evaluator unit:** rule và combining semantics đúng giữa v17/v18.
-- **Version-capture contract:** engine trả identity của **snapshot nó dùng**, kể cả hot reload giữa evaluate và log.
-- **PEP integration:** log version, effect, enforcement outcome và business commit đúng.
+- **Policy evaluator unit:** rules and combining semantics match between v17/v18.
+- **Version-capture contract:** engine returns the identity of the **snapshot it used**, even with hot reload between evaluation and logging.
+- **PEP integration:** logged version, effect, enforcement outcome, and business commit match.
 - **Cache tests:** origin version, stale invalidation, actor/tenant/action/resource binding.
-- **Distributed rollout:** gateway, service, worker dùng revision khác nhau; mỗi decision log đúng nguồn.
-- **Fault injection:** bundle load lỗi, remote PDP timeout, PIP stale, audit sink unavailable.
-- **Privacy/security:** không ghi token/password/raw attributes và không bị log injection.
-- **Reconciliation:** audit outcome khớp business DB/outbox, không tạo success event trước commit.
+- **Distributed rollout:** gateway, service, and worker on different revisions; each decision logs its true source.
+- **Fault injection:** bundle load failure, remote PDP timeout, stale PIP, audit sink unavailable.
+- **Privacy/security:** no tokens/passwords/raw attributes logged and immune to log injection.
+- **Reconciliation:** audit outcomes match business DB/outbox; no success events emitted prior to commit.
 
-## 35. TypeScript tests: hot reload và policy version
+## 35. TypeScript tests: hot reload and policy version
 
-Giả mã Vitest/Jest-style, với `fixture` và `api` là hạ tầng kiểm thử của dự án:
+Vitest/Jest-style pseudocode, where `fixture` and `api` represent project test infrastructure:
 
 ```ts
 test("policy version in log equals the snapshot actually evaluated",
@@ -1262,7 +1262,7 @@ test("policy version in log equals the snapshot actually evaluated",
       "user_bob", "finance_manager", "org_a"
     );
 
-    // Pause ngay sau khi evaluator acquire snapshot v17.
+    // Pause right after evaluator acquires snapshot v17.
     const gate = await fixture.pausePdpAfterSnapshotAcquisition();
     const request = api.approveInvoice({
       as: "user_bob",
@@ -1281,17 +1281,17 @@ test("policy version in log equals the snapshot actually evaluated",
       await fixture.policyDigest("invoice-authorization", 17)
     );
 
-    // Enforcement/fence có thể chặn stale v17; không bắt buộc
-    // business Permit chỉ vì evaluator trả Permit theo v17.
+    // Enforcement/fence may block stale v17; business Permit
+    // is not forced merely because evaluator returned Permit under v17.
     expect(["BLOCKED_STALE_POLICY", "COMMITTED", "CONFLICT"])
       .toContain(await fixture.enforcementOutcome(response.requestId));
   }
 );
 ```
 
-**Điểm cần xét:** Nếu policy `requiredRevision=18` đã có hiệu lực trước commit, outcome `COMMITTED` là **thất bại bảo mật** theo consistency contract tương ứng. Test ở trên chỉ minh họa kiểm **capture version**, không xác định fence activation timing. Một test riêng phải cố định mốc required fence để khẳng định không có commit dưới revision cũ.
+**Important note:** If policy `requiredRevision=18` took effect before commit, a `COMMITTED` outcome is a **security failure** under that consistency contract. The test above illustrates only **version capture**, not fence activation timing. A dedicated test must pin the required fence to prove no commits happen under old revisions.
 
-### Kiểm thử version fence
+### Testing the version fence
 
 ```ts
 test("sensitive action never commits using policy below required fence",
@@ -1366,9 +1366,9 @@ test("cache hit preserves original decision policy version", async () => {
 });
 ```
 
-**Lưu ý:** Test fixture phải chủ động cho phép quan sát cache hit (kể cả khi PEP về sau chặn stale entry), không chỉ bật invalidation khiến request được evaluate lại. Nếu hệ thống dùng `evaluatedPolicy=null` cho cache hit và `originPolicy=v17`, assertion chỉ kiểm `originPolicy`; nếu hệ thống điền evaluatedPolicy từ origin, nó phải là v17. Không ép một mô hình log duy nhất cho mọi SDK; điều bắt buộc là **không giả rằng cache hit là fresh evaluation theo v18**.
+**Note:** The test fixture must deliberately allow observing a cache hit (even if the PEP later blocks the stale entry) rather than invalidating it so the request gets re-evaluated. If a system uses `evaluatedPolicy=null` for cache hits and `originPolicy=v17`, assert `originPolicy`; if it populates `evaluatedPolicy` from origin, it must be v17. Never force one single log model across all SDKs; what is mandatory is **never pretending a cache hit is a fresh v18 evaluation**.
 
-## 36. TypeScript tests: Deny, missing policy và audit outcome
+## 36. TypeScript tests: Deny, missing policy, and audit outcomes
 
 ```ts
 test("policy unavailable records no invented evaluated version", async () => {
@@ -1425,223 +1425,222 @@ test("cross-tenant Deny log does not leak resource details", async () => {
 });
 ```
 
-Đảm bảo fixture có **role đúng ở tenant A** để test tenant B thực sự kiểm isolation, không pass chỉ vì Bob chưa đăng nhập. Với test DB conflict, phải quan sát **có Permit gốc** trước conflict, chứ không chấp nhận `409` từ validation lỗi.
+Ensure fixtures grant Bob a **valid role in tenant A** so tenant B tests truly exercise isolation rather than passing only because Bob is unauthenticated. In the DB conflict test, verify an **initial Permit existed** prior to conflict rather than accepting a `409` from validation errors.
 
-## 37. Ma trận kiểm thử Log policy version
+## 37. Test matrix for Log policy version
 
-| # | Kịch bản | Kỳ vọng |
+| # | Scenario | Expectation |
 | --- | --- | --- |
-| 1 | PDP v17 evaluate Permit | Log evaluated v17, đúng digest |
-| 2 | PDP v18 evaluate Deny SoD | Log evaluated v18 và rule ID deny |
-| 3 | v17 và v18 same build với hot reload | Không ghi nhầm app build thành policy version |
-| 4 | Active pointer đổi giữa evaluate và log | Log snapshot đã dùng, không đọc current pointer |
-| 5 | Policy v18 staged nhưng v17 active | Log evaluated v17 |
-| 6 | Gateway v18, service v17 | Hai decision records version riêng |
-| 7 | Worker v18, API enqueue v17 | Hai decision records ở hai thời điểm |
-| 8 | Policy set khác cùng revision số 18 | Không trộn namespace |
-| 9 | Cùng policy revision, digest khác | Detect integrity/release conflict |
-| 10 | Digest của bundle khác raw artifact thật | Reject bundle/evidence hoặc flag invalid |
-| 11 | Bundle issuer không hợp lệ | Không coi version là trusted |
-| 12 | Evaluator không tương thích policy rule | Indeterminate/blocked và reason đúng |
-| 13 | Combining deny-overrides đổi version | Log đúng combining algorithm |
-| 14 | Nhiều policy bundle con | Log effective manifest/components đã evaluate |
-| 15 | Tenant override v4 cho org_a | Log đúng tenant policy component |
-| 16 | Override org_b xuất hiện trong org_a request | Không dùng/log nhầm |
-| 17 | Source membership rev80, required rev81 | Không Permit high-risk, log facts stale |
-| 18 | Resource ACL rev42 đổi thành rev43 | Log đúng evaluated ACL revision |
-| 19 | Policy v18 nhưng invoice status version stale | Log facts version và conflict |
-| 20 | Role rev81 và invoice snapshot không nhất quán | Indeterminate hoặc consistency guard |
-| 21 | Cache Permit từ v17, engine active v18 | OriginPolicy v17, không giả evaluate v18 |
-| 22 | Cache Deny từ v17 trong policy v18 | Log origin v17, xử lý stale deny đúng SLA |
-| 23 | Cache key thiếu tenant | Test cross-tenant leak phải fail |
-| 24 | Cache key thiếu action | Không reuse `read` cho `approve` |
-| 25 | Cache key thiếu resource/owner context | Không reuse BOLA decision |
-| 26 | Cache expiry rồi PDP unavailable | Không fail-open bằng stale Permit |
-| 27 | Cache invalidation event bị mất | Detect freshness requirement, không dùng quyền trái SLA |
-| 28 | Policy required v18 nhưng evaluated v17 | PEP block trước mutation |
-| 29 | Required revision do client tự gửi | Không coi là issuer authority |
-| 30 | Token phiên có role claim cũ | Log fact revision, enforce current authority policy |
-| 31 | PDP `Permit` nhưng PEP chặn obligation | Log Permit gốc + blocked enforcement |
-| 32 | PDP `Deny` | Ghi version + reason, không side effect |
-| 33 | PDP `NotApplicable` | Deny default; log policy scope |
-| 34 | PDP `Indeterminate` | Fail closed và reason, không giả Permit |
-| 35 | Policy bundle không load được | EvaluatedPolicy null, log error an toàn |
-| 36 | Policy timeout sau một số rule | Không ghi policy identity giả; theo evaluator evidence contract |
-| 37 | Reauth required theo v18 | Log obligation version, không raw OTP |
-| 38 | SoD rule v18 ngăn self-approve | Log rule ID và không business commit |
-| 39 | MFA đủ nhưng membership sai tenant | Deny theo business policy |
-| 40 | Request đã bị gateway chặn | Không bịa service decision chưa xảy ra |
-| 41 | Internal gRPC bypass gateway | Service PEP vẫn log/evaluate version |
-| 42 | Policy v18 active một phần region | Instance/evaluated revision quan sát được |
-| 43 | Rollback semantics từ v18 về v17 | Phát revision mới v19, audit rollout |
-| 44 | Old policy update event đến sau v19 | Không tự downgrade |
-| 45 | Policy bundle có chữ ký sai | Reject, log issuer/integrity failure |
-| 46 | Feature flag thay đổi dưới cùng policy version | Log relevant config version/refs |
-| 47 | Inline rule trong code | Log codeRuleId/build/commit theo contract |
-| 48 | App build mới nhưng policy cũ | Không báo evaluated policy mới |
-| 49 | Client khai `x-policy-version:99` | Không tin header |
-| 50 | Malicious resourceName chèn newline | Structured logs không tạo event giả |
-| 51 | Malicious `reasonCode=Permit` từ body | Server reason allowlist, không override |
-| 52 | Log chứa access token/OTP | Test FAIL privacy |
-| 53 | Log chứa raw PIP attributes nhạy cảm | Redact, references theo policy |
-| 54 | Tenant admin A query logs B | Deny, không lộ counts/facets |
-| 55 | Audit export không có permission | Deny và audit access attempt |
-| 56 | Audit writer có quyền delete toàn log | Least privilege test FAIL |
-| 57 | Audit event bị sửa, checkpoint độc lập | Tamper detection |
-| 58 | Hash chain và root cùng attacker kiểm soát | Không tuyên bố chống sửa bảo đảm |
-| 59 | PDP Permit nhưng DB rollback | Không log business COMMITTED |
-| 60 | DB commit thành công, outbox publish trễ | Commit evidence còn bền vững |
-| 61 | Outbox publish hai lần cùng event ID/digest | Sink dedupe idempotent |
-| 62 | Cùng event ID nhưng khác payload | Integrity conflict/quarantine |
-| 63 | Sink outage trước high-risk mutation có mandatory audit | Fail closed hoặc durability barrier đúng policy |
-| 64 | Decision log delayed sau rollout | Ghi version tại evaluate, không dùng time ingest |
-| 65 | Clock skew giữa PDP và PEP | Không tự suy revision order bằng timestamp |
-| 66 | Aggregate version out-of-order trong worker | Reconcile/guard, không overwrite state |
-| 67 | Domain event historic actor bị revoke sau commit | Không reauthorize quá khứ máy móc |
-| 68 | Incident cần replay decision v17 | Snapshot evidence/limitations rõ, không tạo side effect |
-| 69 | Required version v18 nhưng evaluator log v18, facts cũ | Không coi policy version đủ chứng minh freshness |
-| 70 | Positive read/approve đúng version/role/resource/tenant | Log Permit và business outcome khớp DB |
+| 1 | PDP v17 evaluates Permit | Logs evaluated v17, accurate digest |
+| 2 | PDP v18 evaluates Deny SoD | Logs evaluated v18 and deny rule ID |
+| 3 | v17 and v18 share same build via hot reload | Does not falsely log app build as policy version |
+| 4 | Active pointer changes between evaluate and log | Logs snapshot actually used, not current pointer |
+| 5 | Policy v18 staged while v17 active | Logs evaluated v17 |
+| 6 | Gateway on v18, service on v17 | Two decision records with separate versions |
+| 7 | Worker on v18, API enqueue on v17 | Two decision records at two distinct times |
+| 8 | Different policy sets sharing revision 18 | Namespaces never conflated |
+| 9 | Same policy revision, different digests | Detects integrity/release conflict |
+| 10 | Bundle digest differs from real raw artifact | Rejects bundle/evidence or flags invalid |
+| 11 | Invalid bundle issuer | Version not treated as trusted |
+| 12 | Evaluator incompatible with policy rule | Indeterminate/blocked with accurate reason |
+| 13 | Combining `deny-overrides` changes version | Logs accurate combining algorithm |
+| 14 | Multiple sub-policy bundles | Logs evaluated effective manifest/components |
+| 15 | Tenant override v4 for org_a | Logs accurate tenant policy component |
+| 16 | Override for org_b appears in org_a request | Never used or mislogged |
+| 17 | Source membership rev80, required rev81 | No high-risk Permit; logs stale facts |
+| 18 | Resource ACL rev42 updates to rev43 | Logs accurately evaluated ACL revision |
+| 19 | Policy v18, stale invoice status version | Logs fact versions and conflict |
+| 20 | Role rev81 and invoice snapshot inconsistent | Indeterminate or consistency guard triggered |
+| 21 | Cached Permit from v17, engine active v18 | OriginPolicy v17; never pretends evaluated v18 |
+| 22 | Cached Deny from v17 under policy v18 | Logs origin v17; handles stale deny per SLA |
+| 23 | Cache key missing tenant | Cross-tenant leak test must fail |
+| 24 | Cache key missing action | Never reuses `read` for `approve` |
+| 25 | Cache key missing resource/owner context | Never reuses BOLA decision |
+| 26 | Cache expires while PDP unavailable | Never fails open using stale Permit |
+| 27 | Cache invalidation event lost | Freshness requirement catches it; no out-of-SLA access |
+| 28 | Required policy v18 while evaluated v17 | PEP blocks before mutation |
+| 29 | Client-supplied required revision | Never treated as issuer authority |
+| 30 | Session token has old role claim | Logs fact revision; enforces current authority policy |
+| 31 | PDP `Permit` while PEP blocks obligation | Logs original Permit + blocked enforcement |
+| 32 | PDP `Deny` | Logs version + reason; zero side effects |
+| 33 | PDP `NotApplicable` | Default deny; logs policy scope |
+| 34 | PDP `Indeterminate` | Fails closed with reason; never fakes Permit |
+| 35 | Policy bundle fails to load | EvaluatedPolicy null; logs error safely |
+| 36 | Policy times out after partial rules | Never fabricates policy identity; follows evaluator evidence contract |
+| 37 | Reauth required under v18 | Logs obligation version; no raw OTP |
+| 38 | SoD rule v18 prevents self-approve | Logs rule ID and performs no business commit |
+| 39 | MFA valid, wrong tenant membership | Denies per business policy |
+| 40 | Request already blocked at gateway | Never fabricates downstream service decision that didn't happen |
+| 41 | Internal gRPC bypasses gateway | Service PEP still evaluates and logs version |
+| 42 | Policy v18 active in partial regions | Instance/evaluated revisions observable |
+| 43 | Rollback semantics from v18 back to v17 | Releases new revision v19; audits rollout |
+| 44 | Late old policy update arrives after v19 | Does not auto-downgrade |
+| 45 | Policy bundle with invalid signature | Rejects; logs issuer/integrity failure |
+| 46 | Feature flag changes under same policy version | Logs relevant config version/refs |
+| 47 | Inline rule in code | Logs codeRuleId/build/commit per contract |
+| 48 | New app build running old policy | Does not report new evaluated policy |
+| 49 | Client sends `x-policy-version:99` | Ignores/distrusts header |
+| 50 | Malicious resourceName injects newlines | Structured logs create no fake events |
+| 51 | Malicious `reasonCode=Permit` in body | Server reason allowlist prevents override |
+| 52 | Log contains access token/OTP | Privacy test FAILS |
+| 53 | Log contains raw sensitive PIP attributes | Redacted; references per policy |
+| 54 | Tenant admin A queries tenant B logs | Denied; leaks no counts/facets |
+| 55 | Unauthorized audit export | Denied and access attempt audited |
+| 56 | Audit writer has permission to delete all logs | Least privilege test FAILS |
+| 57 | Audit event altered with independent checkpoint | Tamper detection catches it |
+| 58 | Both hash chain and root attacker-controlled | Never claims guaranteed tamper resistance |
+| 59 | PDP Permit followed by DB rollback | Does not log business COMMITTED |
+| 60 | DB commits successfully, outbox publish delayed | Commit evidence stays durable |
+| 61 | Outbox publishes same event ID/digest twice | Sink deduplicates idempotently |
+| 62 | Same event ID with different payload | Integrity conflict/quarantined |
+| 63 | Sink outage before high-risk mandatory-audit mutation | Fails closed or enforces policy durability barrier |
+| 64 | Decision log delayed past rollout | Records evaluation-time version, not ingest time |
+| 65 | Clock skew between PDP and PEP | Never infers revision order from timestamps alone |
+| 66 | Aggregate versions arrive out of order in worker | Reconciles/guards; does not overwrite state |
+| 67 | Historic domain event actor later revoked | Does not mechanically reauthorize committed history |
+| 68 | Incident requires replaying v17 decision | Snapshot evidence/limitations clear; zero side effects |
+| 69 | Required v18 while evaluator logs v18 with stale facts | Never treats policy version alone as proof of freshness |
+| 70 | Positive read/approve matching version/role/resource/tenant | Logs Permit and business outcome matching DB |
 
-### Kiểm chứng điều gì khi test kết thúc?
+### What to verify when tests finish?
 
-**Positive path:** Log gồm trusted evaluated policy identity/digest và đúng facts references; có result phù hợp policy; PEP/commit audit khớp database version/transaction nếu đã commit.
+**Positive path:** Logs contain trusted evaluated policy identity/digest and accurate fact references; result complies with policy; PEP/commit audits match database version/transaction if committed.
 
-**Negative path:** Decision log có version hoặc `null` đúng khi chưa evaluate; Deny/Indeterminate/blocked outcome; **không có DB mutation, role grant, queue job, outbox success, export hoặc notification trái quyền**.
+**Negative path:** Decision logs hold accurate version or `null` when unevaluated; Deny/Indeterminate/blocked outcome; **zero unauthorized DB mutations, role grants, queue jobs, outbox successes, exports, or notifications**.
 
-**Fault injection:** Delay, reorder, duplicate, crash và network partition không được khiến log giả v18 cho request evaluate v17 hoặc làm PEP fail-open khi thiếu chứng cứ.
+**Fault injection:** Delays, reordering, duplicates, crashes, and network partitions must never forge v18 logs for v17-evaluated requests or cause the PEP to fail open without evidence.
 
-## 38. Bài tập tình huống có lời giải
+## 38. Scenario exercises with solutions
 
-### Tình huống A — Log phiên bản hiện tại, không phải phiên bản đã dùng
+### Scenario A — Logging current version instead of evaluated version
 
-Engine evaluate v17 lúc 10:00:00, rollout v18 lúc 10:00:01, logger đọc `activeRevision=18` lúc 10:00:02. Log nói `Permit@18`. Sai ở đâu?
+Engine evaluates v17 at 10:00:00, rollout activates v18 at 10:00:01, logger reads `activeRevision=18` at 10:00:02. Log says `Permit@18`. What went wrong?
 
-**Lời giải:** Policy version bị lấy sau evaluation. Phải capture `snapshot.identity` từ immutable handle đã dùng, ghi `Permit@17`. Nếu required v18 đã có hiệu lực trước commit, PEP phải chặn theo freshness contract.
+**Solution:** Policy version was fetched after evaluation. Capture `snapshot.identity` from the immutable handle actually used, logging `Permit@17`. If required v18 took effect prior to commit, the PEP must block per the freshness contract.
 
-### Tình huống B — Policy đúng nhưng role stale
+### Scenario B — Policy is current, but role is stale
 
-Identity DB đã revoke Bob rev81. PDP chạy policy v18 nhưng PIP còn rev80 nên `Permit`. Chỉ nhìn `policyVersion=v18` có kết luận quyền đúng được không?
+Identity DB revoked Bob at rev81. PDP runs policy v18, yet PIP still has rev80 and returns `Permit`. Can you conclude permissions were enforced accurately just from `policyVersion=v18`?
 
-**Lời giải:** Không. Cần kiểm membership revision/freshness và authority consistency; khi policy yêu cầu rev81, `Permit` trên rev80 không đủ. Log cả policy v18 và facts rev80, ghi PEP blocked/Indeterminate đúng.
+**Solution:** No. Check membership revision/freshness and authority consistency; when policy requires rev81, a `Permit` on rev80 is insufficient. Log both policy v18 and facts rev80, and record PEP blocked/Indeterminate accurately.
 
-### Tình huống C — Gateway và service khác rule
+### Scenario C — Gateway and service run different rules
 
-Gateway dùng `gateway-routes@7` và service dùng `invoice-authorization@18`. Developer gán `policyVersion=18` cho mọi span trong trace.
+Gateway runs `gateway-routes@7` and service runs `invoice-authorization@18`. A developer stamps `policyVersion=18` on every span in the trace.
 
-**Lời giải:** Sai. Mỗi decision có own namespace/revision/digest/effect. Correlation ID nối các decision, không làm chúng dùng chung policy.
+**Solution:** Wrong. Each decision has its own namespace/revision/digest/effect. Correlation IDs link decisions, rather than making them share a policy.
 
-### Tình huống D — Cache hit sau rollout
+### Scenario D — Cache hit after rollout
 
-PDP đã active v18, nhưng cached Permit được tạo bởi v17. Logger đọc active v18 rồi ghi `policyVersion=18`.
+PDP already activated v18, yet a cached Permit was produced by v17. Logger reads active v18 and records `policyVersion=18`.
 
-**Lời giải:** Phải ghi `decisionSource=CACHE`, `originPolicy=v17` và cache validity; nếu v17 dưới minimum fence thì PEP block. Cache hit không phải evaluate lại.
+**Solution:** Must record `decisionSource=CACHE`, `originPolicy=v17`, and cache validity; if v17 is below the minimum fence, PEP blocks. A cache hit is not a re-evaluation.
 
-### Tình huống E — Same revision, different digest
+### Scenario E — Same revision, different digest
 
-Hai PDP đều báo `invoice-policy@18` nhưng digest khác. Team nói “cùng v18 là đồng bộ”.
+Two PDPs both report `invoice-policy@18` with different digests. The team says "both are v18 so they are in sync".
 
-**Lời giải:** Có thể có artifact drift, publish conflict hoặc compromise. Phải xác minh publisher/digest/canonical bundle, quarantine/alert theo policy, không chỉ nhìn revision.
+**Solution:** Could indicate artifact drift, publish conflict, or compromise. Verify publisher/digest/canonical bundle and quarantine/alert per policy rather than trusting revision numbers alone.
 
-### Tình huống F — Rollback policy
+### Scenario F — Policy rollback
 
-Security khôi phục semantics v17 sau khi v18 gây lỗi, bằng cách cho worker nhận lại message `ActivateRevision=17`.
+Security restores v17 semantics after v18 caused bugs by letting workers re-consume an `ActivateRevision=17` message.
 
-**Lời giải:** Dễ gây downgrade do event đến trễ và khó forensic. Nên phát hành revision mới (ví dụ v19) với semantics đã phê duyệt, digest/issuer/audit riêng, và bảo vệ minimum accepted revision.
+**Solution:** Prone to downgrade attacks from delayed messages and confuses forensics. Issue a new approved revision (e.g., v19) carrying the desired semantics, with its own digest/issuer/audit, and protect the minimum accepted revision.
 
-### Tình huống G — Permit nhưng transaction rollback
+### Scenario G — Permit followed by transaction rollback
 
-PDP trả Permit theo `invoice-policy@18`, nhưng DB UPDATE trả 0 dòng vì invoice đã hủy. Controller ghi `approved success`.
+PDP returns Permit under `invoice-policy@18`, but DB UPDATE affects 0 rows because the invoice was cancelled. Controller logs `approved success`.
 
-**Lời giải:** Phân biệt PDP decision với business outcome. Ghi `Permit@18` và `CONFLICT_NOT_COMMITTED`, không tạo `InvoiceApproved` outbox hay audit `BUSINESS_COMMITTED`.
+**Solution:** Separate PDP decisions from business outcomes. Log `Permit@18` and `CONFLICT_NOT_COMMITTED`; emit neither `InvoiceApproved` outbox nor `BUSINESS_COMMITTED` audit.
 
-### Tình huống H — Policy từ feature flags
+### Scenario H — Policy driven by feature flags
 
-Global `invoice-policy@18` có tenant flag `sod_enabled`. Org A bật, org B tắt theo cấu hình được phê duyệt. Hai service log v18 nhưng trả kết quả khác.
+Global `invoice-policy@18` uses tenant flag `sod_enabled`. Org A enables it, Org B disables it per approved config. Two services both log v18 yet produce opposite outcomes.
 
-**Lời giải:** Không kết luận bug chỉ từ v18. Log verified tenant, feature flag revision/value evidence và resource facts. Kiểm policy combining và tenants để giải thích divergence.
+**Solution:** Do not conclude a bug from v18 alone. Log verified tenant, feature flag revision/value evidence, and resource facts. Inspect policy combining and tenants to explain the divergence.
 
-### Tình huống I — Decision replay cho điều tra
+### Scenario I — Decision replay for investigation
 
-Audit lưu policy v18, nhưng role/grant DB chỉ giữ dữ liệu hiện tại rev120; thông tin rev81 đã bị xóa. Investigator replay v18 với role hiện tại và nói đó là decision lúc trước.
+Audit stores policy v18, but the role/grant DB retains only current state rev120; rev81 data was purged. Investigator replays v18 against current roles and claims that was the past decision.
 
-**Lời giải:** Replay không tái tạo đầy đủ vì missing historical PIP facts. Ghi `PARTIAL_REPRODUCTION`/evidence gap, truy record/snapshot được giữ hợp lệ nếu có; không dựng kết luận lịch sử từ dữ liệu hiện tại.
+**Solution:** Replay cannot fully reproduce the decision due to missing historical PIP facts. Record `PARTIAL_REPRODUCTION`/evidence gap, query retained valid snapshots if available; never fabricate historical conclusions from present data.
 
-### Tình huống J — User tự khai version
+### Scenario J — User self-reports version
 
-Client gửi `X-Policy-Version: 99`, service dùng header để ghi vào audit vì muốn theo dõi hỗ trợ. Có an toàn không?
+Client sends `X-Policy-Version: 99`, and the service writes that header into the audit log to assist support. Is this safe?
 
-**Lời giải:** Có thể lưu làm **untrusted client claim** riêng nếu cần chẩn đoán, nhưng không được gọi là evaluated/required policy version hay cấp quyền từ nó. Trusted version phải do PDP/control plane đã xác thực tạo.
+**Solution:** It may be stored separately as an **untrusted client claim** if needed for diagnostics, but must never be labeled evaluated/required policy version or used to grant access. Trusted versions must come from verified PDP/control-plane metadata.
 
-### Tình huống K — Audit sink mất kết nối
+### Scenario K — Audit sink loses connectivity
 
-Action `tenant:delete` bắt buộc audit. App vẫn chạy xóa, chỉ `console.error` rằng sink down, hy vọng log sẽ gửi lại.
+Action `tenant:delete` requires mandatory auditing. The app still executes the deletion, merely calling `console.error` that the sink is down and hoping logs resend later.
 
-**Lời giải:** Không đáp ứng mandatory audit. Phải có durable barrier phù hợp (ví dụ transactional outbox) trước mutation; nếu không đảm bảo ghi bằng chứng bắt buộc thì fail closed. Định nghĩa rõ sink remote ACK có bắt buộc hay local durable record là đủ.
+**Solution:** Fails mandatory audit compliance. Require a proper durability barrier (e.g., transactional outbox) before mutation; fail closed if mandatory evidence cannot be guaranteed. Define clearly whether remote sink ACK is mandatory or a local durable record suffices.
 
-### Tình huống L — Ghi tất cả role/ACL vào log để dễ debug
+### Scenario L — Logging every role/ACL for easy debugging
 
-Team muốn serialize toàn bộ role, ACL, session claims, request body và access token vào mỗi `AUTHZ_DECISION` để forensic đầy đủ.
+A team wants to serialize all roles, ACLs, session claims, request bodies, and access tokens into every `AUTHZ_DECISION` for complete forensics.
 
-**Lời giải:** Tăng rủi ro rò secret/PII và chi phí retention. Ghi policy digest/revision, facts revision references, reason codes và evidence references; lưu snapshot nhạy cảm nếu thực sự cần trong kho được mã hóa, có quyền truy cập/retention riêng, không log token/OTP.
+**Solution:** Increases secret/PII exposure risk and retention costs. Log policy digest/revision, fact revision references, reason codes, and evidence references; store sensitive snapshots only if genuinely required in encrypted storage with separate access/retention policies, never logging tokens/OTPs.
 
-## 39. Những phản mẫu thường gặp
+## 39. Common anti-patterns
 
-| Phản mẫu | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Log `latestPolicyVersion` | Ghi sai bản đã evaluate | Capture snapshot identity ở PDP |
-| Dùng mỗi số `v18` không có namespace | Trộn nhiều policy sets | Bundle ID + revision + digest |
-| Ghi app build là policy khi có hot-reload | Không biết rule đang active | Định danh rule/bundle thực sự chạy |
-| Log v18 khi dùng cached Permit từ v17 | Che giấu stale allow | Origin decision/version và cache metadata |
-| Ghi v18 mà không có facts revisions | Không phát hiện PIP stale | Membership/ACL/resource/tenant evidence |
-| Biến PEP blocked thành PDP Deny | Mất thông tin Permit bị chặn | Tách decision effect và enforcement |
-| Log `COMMITTED` sau PDP Permit | Tạo thành công giả | DB transaction/outbox outcome |
-| Tin `x-policy-version` từ client | Audit poisoning và sai authority | Verified PDP/control-plane metadata |
-| Log raw context/token/PII | Rò dữ liệu nhạy cảm | DTO allowlist và redaction |
-| Chỉ log successful requests | Mất tín hiệu thăm dò, bypass | Audit denied/indeterminate attempts |
-| Dùng trace sampling cho audit mandatory | Mất bằng chứng high-risk | Durable security audit riêng |
-| Cho audit writer xóa/sửa evidence | Actor che giấu hành vi | Append-only + tách quyền |
-| Coi digest/WORM đủ chứng minh policy đúng | Bỏ qua dữ liệu sai ở nguồn | Reconciliation/snapshot verification |
-| Gộp mọi PEP vào một version | Không xác định service lỗi | Per-decision policy identity |
-| Có revision fence nhưng PEP không kiểm | Stale allow vẫn xảy ra | Enforce required/facts freshness trước commit |
+| Logging `latestPolicyVersion` | Logs wrong evaluated version | Capture snapshot identity inside PDP |
+| Using bare `v18` without namespace | Mixes multiple policy sets | Bundle ID + revision + digest |
+| Logging app build as policy under hot-reload | Unknown active rules | Identify the rules/bundle actually executed |
+| Logging v18 when serving cached Permit from v17 | Masks stale allow | Origin decision/version and cache metadata |
+| Logging v18 without fact revisions | Misses stale PIP | Membership/ACL/resource/tenant evidence |
+| Rewriting PEP block into PDP Deny | Loses evidence of blocked Permit | Separate decision effect and enforcement |
+| Logging `COMMITTED` right after PDP Permit | Fabricates success | DB transaction/outbox outcome |
+| Trusting client `x-policy-version` | Audit poisoning and broken authority | Verified PDP/control-plane metadata |
+| Logging raw context/tokens/PII | Leaks sensitive data | Allowlisted DTOs and redaction |
+| Logging only successful requests | Loses probing/bypass signals | Audit denied/indeterminate attempts |
+| Using trace sampling for mandatory audits | Loses high-risk evidence | Dedicated durable security audit |
+| Allowing audit writers to delete/edit evidence | Actors can hide tracks | Append-only + separation of privileges |
+| Treating digest/WORM as proof policy was right | Overlooks bad source facts | Reconciliation/snapshot verification |
+| Collapsing all PEPs into one version | Cannot isolate faulty service | Per-decision policy identity |
+| Defining a revision fence without PEP checks | Stale allows still slip through | Enforce required/fact freshness before commit |
 
-## 40. Checklist triển khai Log policy version
+## 40. Implementation checklist for Log policy version
 
-- [ ] Đã định nghĩa rõ namespace và revision cho từng policy set/bundle?
-- [ ] Có immutable artifact/digest và issuer/publisher provenance đáng tin?
-- [ ] Engine giữ đúng policy snapshot/manifest khi evaluate; không đọc latest sau đó?
-- [ ] Có phân biệt required, staged, active và **evaluated** revision?
-- [ ] Log policy set ID, evaluated revision, digest và evaluator version khi có?
-- [ ] Với composite policies, có effective manifest/combining algorithm hoặc component references?
-- [ ] Với inline policies, có code/module revision thật, không giả làm bundle?
-- [ ] Policy rule IDs/reason codes được ghi từ evaluator và kiểm access/allowlist?
-- [ ] Subject, workload, action, tenant, resource được xác minh ở server?
-- [ ] Membership, ACL, tenant và resource revision references được lưu khi liên quan?
-- [ ] Không coi revision vector là bằng chứng snapshot nhất quán nếu không có giao thức?
-- [ ] Cache hit có `decisionSource=CACHE`, origin version và validity?
-- [ ] PEP kiểm policy freshness/required fence và fail closed khi thiếu evidence high-risk?
-- [ ] Log đúng `Deny/NotApplicable/Indeterminate`; không bịa version khi policy chưa load?
-- [ ] Có log obligations reauth, SoD, audit requirements và fulfillment references thích hợp?
-- [ ] Mỗi gateway/service/worker tạo decision evidence của **chính mình**, không ghi đè metadata?
-- [ ] Async command có execution-time decision version, không dùng phiên bản enqueue thay thế?
-- [ ] Decision `Permit` được tách enforcement outcome/business commit/rollback?
-- [ ] Commit audit/outbox gắn decisionId và được ghi nguyên tử khi policy yêu cầu?
-- [ ] Khi mandatory audit unavailable, high-risk mutation fail closed hoặc bảo đảm durability tương đương?
-- [ ] Chống duplicate/out-of-order/sink backlog và có reconciliation?
-- [ ] Audit event có schema version, request/correlation/decision IDs, trusted timestamps?
-- [ ] Không log password, OTP, raw token/cookie, private data hoặc full PIP attributes?
-- [ ] Log viewer/export được bảo vệ bằng tenant/case/field-level authorization?
-- [ ] Structured logging chống injection/stored XSS và chống same-ID different-digest?
-- [ ] Policy release/activation/rollback và instance readiness có audit riêng?
-- [ ] Metrics/alerts phát hiện stale policy, digest conflict, fact lag và missing evidence?
-- [ ] Test hot reload, cache origin, policy skew, fault injection và rollback?
-- [ ] Negative tests kiểm **không DB mutation/outbox success** khi Deny/Indeterminate/stale policy?
-- [ ] Đã xác định giới hạn historical reproducibility và cách lưu evidence theo retention?
+- [ ] Are namespace and revision clearly defined for every policy set/bundle?
+- [ ] Are immutable artifacts/digests and trusted issuer/publisher provenance in place?
+- [ ] Does the engine hold the exact policy snapshot/manifest during evaluation rather than reading latest afterward?
+- [ ] Are required, staged, active, and **evaluated** revisions distinguished?
+- [ ] Are policy set ID, evaluated revision, digest, and evaluator version logged where available?
+- [ ] For composite policies, are effective manifests/combining algorithms or component references logged?
+- [ ] For inline policies, are real code/module revisions logged instead of masquerading as bundles?
+- [ ] Are policy rule IDs/reason codes emitted by the evaluator and subject to access control/allowlists?
+- [ ] Are subject, workload, action, tenant, and resource verified on the server?
+- [ ] Are membership, ACL, tenant, and resource revision references saved when relevant?
+- [ ] Do we avoid treating version vectors as proof of consistent snapshots without a coordination protocol?
+- [ ] Do cache hits include `decisionSource=CACHE`, origin version, and validity?
+- [ ] Does the PEP verify policy freshness/required fences and fail closed when high-risk evidence is missing?
+- [ ] Are `Deny/NotApplicable/Indeterminate` logged accurately without inventing versions when policy failed to load?
+- [ ] Are reauth, SoD, audit obligations, and fulfillment references logged appropriately?
+- [ ] Does each gateway/service/worker emit its **own** decision evidence without overwriting metadata?
+- [ ] Do async commands record execution-time decision versions rather than substituting enqueue-time versions?
+- [ ] Is `Permit` separated from enforcement outcome/business commit/rollback?
+- [ ] Are commit audits/outboxes bound to `decisionId` and written atomically when required by policy?
+- [ ] When mandatory audit is unavailable, do high-risk mutations fail closed or meet equivalent durability guarantees?
+- [ ] Are duplicates, out-of-order events, and sink backlogs handled with reconciliation?
+- [ ] Do audit events include schema version, request/correlation/decision IDs, and trusted timestamps?
+- [ ] Are passwords, OTPs, raw tokens/cookies, private data, and full PIP attributes excluded from logs?
+- [ ] Are log viewers/exports protected by tenant/case/field-level authorization?
+- [ ] Does structured logging prevent injection/stored XSS and detect same-ID/different-digest conflicts?
+- [ ] Do policy release/activation/rollback and instance readiness have separate audits?
+- [ ] Do metrics/alerts detect stale policies, digest conflicts, fact lag, and missing evidence?
+- [ ] Are hot reload, cache origin, policy skew, fault injection, and rollbacks tested?
+- [ ] Do negative tests verify **no DB mutations/outbox success** on Deny/Indeterminate/stale policy?
+- [ ] Are historical reproducibility limits and evidence retention defined?
 
-## 41. Kết luận
+## 41. Conclusion
 
-**Log policy version** không phải chỉ thêm một trường số vào dòng log. Bằng chứng có ý nghĩa cần nêu **policy set nào, revision/digest nào đã thật sự được đánh giá, bởi evaluator nào, với actor/action/resource/tenant và facts revisions nào, cho effect gì và PEP thực thi ra sao**. Những thông tin này cho phép phân biệt **policy drift**, cache stale, PIP lỗi thời, sai scope tenant, phiên bản rule không tương thích và business conflict.
+**Log policy version** is not just adding an integer field to a log line. Meaningful evidence must state **which policy set, revision/digest was actually evaluated, by which evaluator, for which actor/action/resource/tenant and fact revisions, producing what effect and enforced how by the PEP**. These details distinguish **policy drift**, stale caches, outdated PIP data, tenant scope mismatches, incompatible rule versions, and business conflicts.
 
-Trong hệ thống nhiều microservice, mỗi PEP/PDP có thể dùng chính sách khác nhau; mỗi decision phải giữ policy identity của **chính nó**, được nối bằng decision/correlation/causation references. Khi high-risk action xảy ra, **decision Permit** không tự là **business commit**: cần transaction guard, audit outbox và reconciliation để có kết luận chính xác.
+In multi-service architectures, every PEP/PDP may apply different policies; each decision must preserve its **own** policy identity, connected via decision/correlation/causation references. For high-risk actions, a **Permit decision** is not itself a **business commit**: transaction guards, audit outboxes, and reconciliation are needed for accurate conclusions.
 
-Kết hợp **immutable policy snapshot, verified digest/issuer, revision evidence, server-side PEP, least privilege, deny by default, fail closed, structured privacy-conscious audit và kiểm thử fault injection** giúp hệ thống không chỉ đưa ra quyết định đúng mà còn **giải thích được quyết định đã thực sự được đưa ra theo chính sách nào**, phục vụ quản lý policy, điều tra truy cập sai và cải tiến an toàn về sau.
-
+Combining **immutable policy snapshots, verified digests/issuers, revision evidence, server-side PEPs, least privilege, deny by default, fail closed, structured privacy-conscious audits, and fault-injection testing** enables systems not only to make accurate decisions, but also to **explain under which exact policy each decision was made**, supporting policy governance, access-control investigations, and ongoing security improvements.

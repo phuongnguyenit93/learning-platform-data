@@ -1,118 +1,118 @@
-# Lưu và truy cập token ngoài với quyền được giới hạn
+# Storing and Accessing External Tokens with Restricted Permissions
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong **Identity brokering**, Keycloak có thể nhận token hoặc phản hồi xác thực từ một nhà cung cấp danh tính bên ngoài. Ứng dụng thông thường chỉ cần token do Keycloak phát hành để sử dụng nền tảng. Một số nghiệp vụ đặc biệt còn cần gọi API của hệ thống ngoài thay mặt người dùng; khi đó có thể phát sinh nhu cầu lưu và lấy lại token của IdP ngoài.
+In **Identity brokering**, Keycloak can receive tokens or authentication responses from an external identity provider. Ordinary applications only need tokens issued by Keycloak to use the platform. Some specialized workflows also need to call external system APIs on behalf of the user, creating a need to store and retrieve the external IdP's tokens.
 
-Tính năng này mở rộng phạm vi bảo vệ. Token bên ngoài có thể cho phép đọc hồ sơ, lịch, tài liệu hoặc dữ liệu doanh nghiệp ngoài Keycloak. Nếu token được lưu hoặc trả cho quá nhiều client, một lỗi trong ứng dụng nội bộ có thể lan thành sự cố ở hệ thống khác.
+This capability expands the protection boundary. External tokens may allow reading profiles, calendars, documents, or enterprise data outside Keycloak. If tokens are stored or returned to too many clients, a flaw in one internal application can cascade into an incident in another system.
 
-Bài học trình bày cách cân nhắc lưu token, hiểu quyền đọc trong Keycloak, giới hạn client được truy cập và quản lý vòng đời token ngoài. Nội dung áp dụng cho kiến trúc OIDC/SAML nói chung, không phụ thuộc ngôn ngữ lập trình hoặc framework ứng dụng.
+This lesson explains how to weigh token storage, understand read permissions in Keycloak, restrict which clients can access them, and manage external token lifecycles. Content applies to OIDC/SAML architectures generally, independent of application programming languages or frameworks.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt token Keycloak với token/assertion từ IdP bên ngoài.
-- Xác định khi nào thật sự cần `Store Tokens`.
-- Hiểu vai trò của client `broker`, role `read-token`, scope và audience.
-- Thiết kế backend truy cập token với quyền tối thiểu, không phát token ngoài tràn lan.
-- Kiểm thử token hết hạn, thu hồi, liên kết nhiều IdP và lỗi phân quyền.
+- Distinguish Keycloak tokens from external IdP tokens/assertions.
+- Determine when `Store Tokens` is genuinely needed.
+- Understand the role of the `broker` client, `read-token` role, scopes, and audiences.
+- Design backends accessing tokens with least privilege, without broadcasting external tokens.
+- Test expired tokens, revocation, multi-IdP links, and authorization errors.
 
-## 1. Phân biệt các loại token
+## 1. Distinguishing Token Types
 
 ```mermaid
 flowchart LR
-    I[IdP bên ngoài] -->|Token hoặc assertion ngoài| K[Keycloak broker]
-    K -->|Token Keycloak| B[Backend được phép]
-    B -->|Dùng token Keycloak để xin token đã lưu| K
-    K -->|Token ngoài theo quyền đọc| B
-    B -->|Token ngoài đúng audience/scope| X[API của hệ thống ngoài]
+    I[External IdP] -->|External token or assertion| K[Keycloak broker]
+    K -->|Keycloak token| B[Approved backend]
+    B -->|Uses Keycloak token to request stored token| K
+    K -->|External token per read permission| B
+    B -->|External token with proper audience/scope| X[External system API]
 ```
 
-| Dữ liệu | Bên phát hành | Mục đích |
+| Data | Issuing Party | Purpose |
 |---|---|---|
-| Access token của Keycloak | Realm Keycloak | Gọi API/endpoint chấp nhận issuer và audience đó |
-| ID token của Keycloak | Realm Keycloak | Cung cấp kết quả xác thực cho OIDC client theo luồng |
-| Access token của IdP ngoài | Nhà cung cấp ngoài | Gọi resource server chấp nhận token đó, đúng audience/scope |
-| Refresh token của IdP ngoài | Nhà cung cấp ngoài nếu được cấp | Xin token ngoài mới theo chính sách của provider |
-| ID token của IdP ngoài | Nhà cung cấp ngoài | Phục vụ quan hệ xác thực với OIDC client của broker |
-| SAML assertion ngoài | SAML IdP | Phản hồi xác thực/thuộc tính trong ngữ cảnh SAML tương ứng |
+| Keycloak access token | Keycloak realm | Calls APIs/endpoints trusting that issuer and audience |
+| Keycloak ID token | Keycloak realm | Delivers authentication results to OIDC client per flow |
+| External IdP access token | External provider | Calls resource servers trusting that token, with right audience/scope |
+| External IdP refresh token | External provider if issued | Obtains fresh external tokens per provider policy |
+| External IdP ID token | External provider | Serves authentication relationship with broker's OIDC client |
+| External SAML assertion | SAML IdP | Authentication/attribute response in corresponding SAML context |
 
-Không dùng ID token như access token chỉ vì nó có dạng JWT. Không gửi token Keycloak tới API ngoài nếu API đó chỉ tin issuer của IdP doanh nghiệp. Không mặc định một SAML assertion đã lưu có thể được dùng như OAuth bearer token để gọi mọi API.
+Never use an ID token as an access token merely because it is a JWT. Never send a Keycloak token to an external API that only trusts the corporate IdP's issuer. Never assume a stored SAML assertion can act as an OAuth bearer token to call arbitrary APIs.
 
-Cả token ngoài và token Keycloak có thể liên quan tới cùng một người nhưng có issuer, audience, phạm vi quyền và thời hạn khác nhau.
+Both external tokens and Keycloak tokens may relate to the same person, yet hold different issuers, audiences, permission scopes, and lifetimes.
 
-## 2. Chỉ lưu token khi có nhu cầu cụ thể
+## 2. Store Tokens Only When Explicitly Needed
 
-Một ứng dụng chỉ cần đăng nhập qua IdP ngoài rồi dùng dịch vụ nội bộ thường không cần lấy token ngoài. Keycloak có thể xử lý quan hệ broker và cấp token của mình mà ứng dụng không tiếp xúc với credential của IdP ngoài.
+Applications needing only login via an external IdP to use internal services usually do not need external tokens. Keycloak can handle the broker relationship and issue its own tokens without exposing external IdP credentials to applications.
 
-Trước khi bật lưu, cần trả lời:
+Before enabling storage, answer:
 
-1. Ứng dụng nào cần token ngoài và để gọi API nào?
-2. API đó chấp nhận loại token nào, issuer nào và audience nào?
-3. Người dùng có đồng ý cho phạm vi truy cập cần thiết theo cơ chế của nhà cung cấp không?
-4. Token cần dùng ngay trong phiên hay phục vụ tác vụ nền dài hạn?
-5. Có cách tích hợp khác với phạm vi nhỏ hơn không?
-6. Ai có trách nhiệm thu hồi quyền và xử lý khi tài khoản mất liên kết?
+1. Which application needs the external token and to call which API?
+2. Which token type, issuer, and audience does that API accept?
+3. Does the user consent to the required access scope per provider mechanisms?
+4. Is the token needed only during the active session or for long-running background tasks?
+5. Is there an alternative integration with narrower scope?
+6. Who is responsible for revoking access and handling unlinked accounts?
 
-Không bật lưu cho mọi IdP để “sau này có thể cần”. Việc giảm số token tồn tại trong database, backup và đường truyền ứng dụng giúp giảm phạm vi ảnh hưởng khi có sự cố.
+Do not turn on storage for every IdP "just in case it's needed later." Minimizing stored tokens in databases, backups, and application paths limits blast radius during incidents.
 
-### Nhu cầu đọc dữ liệu không đồng nghĩa cần mọi scope
+### Needing to Read Data Does Not Mean Needing All Scopes
 
-Nếu backend chỉ đọc lịch học, không tự yêu cầu scope gửi email hoặc quản lý hồ sơ. Nếu chỉ dùng trong một phiên tương tác, không mặc định xin quyền duy trì truy cập dài hạn.
+If the backend only reads a learning calendar, do not request scopes for sending emails or managing profiles. If used only in an interactive session, do not ask for long-lived offline access by default.
 
-Refresh token và các scope cho truy cập khi người dùng vắng mặt có ý nghĩa riêng theo provider. Không thêm `offline_access` theo thói quen hoặc coi việc provider chấp nhận scope là đã giải quyết đầy đủ chính sách đồng ý và thu hồi.
+Refresh tokens and scopes allowing access while the user is absent carry provider-specific semantics. Never add `offline_access` out of habit or assume the provider accepting a scope resolves consent and revocation policies.
 
-## 3. Cấu hình lưu token ở identity provider
+## 3. Configuring Token Storage on an Identity Provider
 
-Trong cấu hình identity provider của realm, Keycloak có tùy chọn **Store Tokens** cho các provider hỗ trợ. Khi sử dụng, dữ liệu xác thực ngoài có thể được lưu cùng quan hệ danh tính liên kết theo cơ chế của provider.
+In the realm's identity provider settings, Keycloak offers a **Store Tokens** option for supported providers. When enabled, external authentication data can be stored alongside the linked identity relationship per provider mechanisms.
 
-Dữ liệu lưu và định dạng trả về phụ thuộc giao thức/provider và phiên bản. Với OIDC, có thể liên quan phản hồi token, bao gồm access token và những token khác mà IdP đã cấp. Với SAML, dữ liệu có thể là assertion/phản hồi tương ứng. Không viết ứng dụng dựa trên giả định mọi provider trả cùng một JSON.
+Stored data and return formats depend on protocol/provider and version. For OIDC, it can involve token responses including access tokens and other tokens issued by the IdP. For SAML, data may be the corresponding assertion/response. Never build applications assuming every provider returns identical JSON.
 
-Một số cấu hình còn có **Stored Tokens Readable**. Đây là tùy chọn liên quan đến việc cấp khả năng đọc token đã lưu cho người dùng theo cơ chế của broker. Không bật hàng loạt chỉ để thử kết nối; cần hiểu tác động cấp quyền của tùy chọn trên phiên bản đang triển khai và kiểm tra role thực tế của người dùng sau các luồng nhập/liên kết.
+Some configurations also have **Stored Tokens Readable**. This option relates to granting users the ability to read stored tokens per broker mechanisms. Never enable it across the board just to test connectivity; understand the permission impact on your deployed version and check users' effective roles after import/linking flows.
 
-Bật `Store Tokens` và cấp quyền đọc là hai quyết định khác nhau:
+Enabling `Store Tokens` and granting read access are two distinct decisions:
 
-| Quyết định | Câu hỏi cần trả lời |
+| Decision | Question to Answer |
 |---|---|
-| Lưu token | Có chấp nhận giữ credential ngoài trong hệ thống và backup không? |
-| Cho người dùng có quyền đọc | Những tài khoản nào có nhu cầu hợp lệ? |
-| Cho client nhận quyền đó trong token | Ứng dụng nào được phép thực hiện việc đọc? |
-| Cho backend trả dữ liệu tiếp | Backend được phép làm nghiệp vụ gì với token ngoài? |
+| Store tokens | Acceptable to retain external credentials in systems and backups? |
+| Grant users read permission | Which accounts have a legitimate need? |
+| Let client receive that permission in tokens | Which applications may perform the read? |
+| Let backend forward data | What business operations may the backend perform with external tokens? |
 
-Sau khi thay đổi cấu hình, thử cả người dùng mới, người dùng cũ và tài khoản vừa liên kết thêm IdP. Không giả định bật một công tắc sẽ cập nhật tức thời mọi quan hệ liên kết đã tồn tại hoặc mọi token ngoài đã được lưu trước đó.
+After changing configuration, test new users, existing users, and accounts that just linked an additional IdP. Do not assume flipping a switch instantaneously updates all existing links or previously stored external tokens.
 
-## 4. Endpoint đọc token ngoài và ngữ cảnh người dùng
+## 4. External Token Read Endpoint and User Context
 
-Dạng endpoint broker thường dùng để lấy token đã lưu là:
+A common broker endpoint pattern to retrieve stored tokens is:
 
 ```http
 GET /realms/{realm}/broker/{provider-alias}/token
 Authorization: Bearer {keycloak-access-token}
 ```
 
-Host, tiền tố đường dẫn và yêu cầu cụ thể phải theo bản triển khai. Ví dụ trên không chứa credential thật và không đại diện cho lời gọi đã được thực hiện.
+Hosts, path prefixes, and exact requirements follow the deployed instance. The example above contains no real credentials and does not represent an executed call.
 
-Điểm quan trọng: bearer token ở header là **access token Keycloak phù hợp để gọi endpoint**, không phải token của IdP ngoài đang muốn lấy.
+Crucially, the bearer token in the header is a **Keycloak access token authorized to call the endpoint**, not the external IdP token being fetched.
 
-Endpoint xử lý trong ngữ cảnh chủ thể đã được xác thực. Người dùng phải có liên kết với provider tương ứng và có dữ liệu token phù hợp để đọc. Việc đoán được alias không cấp quyền truy cập, và endpoint này không phải một API chung để tùy ý truyền user ID rồi lấy token của bất kỳ người nào.
+The endpoint executes within the authenticated subject's context. The user must have a link to that provider and suitable stored token data to read. Guessing an alias does not grant access, and this endpoint is not a general API where passing arbitrary user IDs fetches anyone's tokens.
 
-Một service account dùng client credentials đại diện cho chính service account đó. Không mặc định chỉ cần cấp quyền cho service account là nó có thể lấy token ngoài của tất cả người dùng. Nếu nghiệp vụ cần hoạt động thay mặt người dùng, phải thiết kế luồng và cơ chế ủy quyền được hỗ trợ một cách rõ ràng.
+A service account using client credentials represents that service account itself. Do not assume simply granting a permission to a service account lets it fetch external tokens for all users. If business workflows must act on behalf of users, explicitly design supported flows and delegation mechanisms.
 
-## 5. Hiểu `broker` và `read-token`
+## 5. Understanding `broker` and `read-token`
 
-Keycloak dùng client hệ thống `broker` và client role `read-token` trong cơ chế kiểm soát việc đọc token ngoài. Đây là **client role thuộc client `broker`**, không phải một realm role tùy ý trùng tên.
+Keycloak uses the system `broker` client and `read-token` client role to govern reading external tokens. This is a **client role belonging to the `broker` client**, not an arbitrary realm role sharing the same name.
 
-Để một lời gọi hợp lệ, cần xét đồng thời quyền người dùng, client được phép mang quyền đó, token thực tế và các kiểm tra khác của endpoint trong phiên bản đang dùng.
+For a call to be valid, user permissions, clients permitted to carry that permission, the actual token, and other endpoint checks in the running version must align.
 
-| Lớp kiểm soát | Nội dung |
+| Control Layer | Details |
 |---|---|
-| Người dùng | Có quyền đọc token theo chính sách và có danh tính liên kết phù hợp |
-| Client role | Role `read-token` thuộc client `broker` được cấp/hiệu lực đúng |
-| Scope của client gọi | Chỉ client được phê duyệt mới được nhận quyền liên quan trong access token |
-| Audience | Token đáp ứng yêu cầu audience của endpoint/triển khai, không chỉ có một chuỗi role |
-| Phiên và thời hạn | Access token còn hiệu lực và đáp ứng các điều kiện kiểm tra |
-| Provider | Đúng alias, có lưu dữ liệu và có liên kết/token tương ứng |
+| User | Has token-reading permission per policy and matching linked identity |
+| Client role | `read-token` role under client `broker` is properly assigned/effective |
+| Calling client's scope | Only approved clients receive the related permission in access tokens |
+| Audience | Token satisfies audience checks of the endpoint/deployment, not merely a role string |
+| Session and validity | Access token is unexpired and satisfies validation checks |
+| Provider | Correct alias, storage enabled, and corresponding link/token exist |
 
-Một cấu trúc token minh họa cho thấy quyền có thể nằm trong `resource_access`:
+An illustrative token structure showing the permission inside `resource_access`:
 
 ```json
 {
@@ -127,81 +127,81 @@ Một cấu trúc token minh họa cho thấy quyền có thể nằm trong `res
 }
 ```
 
-Đây là trích đoạn khái niệm, không phải token có thể sử dụng hoặc cấu hình đảm bảo đầy đủ cho mọi phiên bản. Kiểm tra token phát hành thực tế, cấu hình audience và yêu cầu của endpoint. Không sửa trực tiếp payload JWT để thêm role; quyền phải được cấp thông qua cấu hình hợp lệ và token được Keycloak ký.
+This is a conceptual excerpt, not a usable token or a configuration guaranteed sufficient across all versions. Inspect actual issued tokens, audience settings, and endpoint requirements. Never tamper with JWT payloads directly to add roles; permissions must come through valid config and Keycloak-signed tokens.
 
-### Vì sao client scope quan trọng?
+### Why Client Scopes Matter
 
-Nếu người dùng có `broker.read-token` và mọi client đều được nhận toàn bộ role của người dùng, một ứng dụng không liên quan cũng có thể nhận khả năng gọi endpoint đọc token ngoài. Vì vậy cần rà soát role scope mapping, cấu hình phạm vi đầy đủ và audience mapper theo mô hình client đang dùng.
+If a user holds `broker.read-token` and every client receives all user roles, an unrelated application could gain the ability to call the external token read endpoint. Review role scope mappings, full-scope settings, and audience mappers according to your client model.
 
-Cấp role cho người dùng không tự giới hạn quyền đó cho một ứng dụng duy nhất. Phải kiểm tra access token của cả client được phép và client không được phép.
+Granting a role to a user does not limit that permission to a single application. Inspect access tokens of both authorized clients and unauthorized clients.
 
-Không thêm `broker.read-token` vào default role/default scope diện rộng để giải quyết nhanh một lỗi quyền. Cách đó có thể mở khả năng đọc token cho nhiều client và nhiều người hơn dự kiến.
+Never add `broker.read-token` to broad default roles/default scopes as a quick fix for a permission error. That can expose token-reading capability to far more clients and people than intended.
 
-## 6. Quyền đọc không đồng nghĩa token đã được thu hẹp
+## 6. Read Permission Does Not Narrow the External Token
 
-Có ít nhất bốn hệ quyền độc lập:
+There are at least four independent permission systems:
 
-| Hệ quyền | Quyết định điều gì? |
+| Permission System | What Does It Decide? |
 |---|---|
-| Role/scope ở Keycloak | Ai/client nào có thể lấy token đã lưu |
-| Scope/consent ở IdP ngoài | Token ngoài được cấp phạm vi gì |
-| Audience của token ngoài | Resource server nào nên chấp nhận token |
-| Phân quyền nghiệp vụ ở API ngoài | Người dùng được làm gì với tài nguyên cụ thể |
+| Roles/scopes in Keycloak | Who / which client can retrieve stored tokens |
+| Scopes/consent at external IdP | What scopes the external token was granted |
+| External token audience | Which resource servers should accept the token |
+| Business authorization at external API | What the user may do with specific resources |
 
-`broker.read-token` không tự biến một token có quyền rộng thành token chỉ đọc một loại dữ liệu. Việc lấy token từ storage thường trả dữ liệu đã được lưu theo cơ chế provider; nó không mặc định tạo một access token mới được downscope cho từng lời gọi của backend.
+`broker.read-token` does not shrink an overly broad token into a read-only token for one data type. Reading from storage typically returns stored data per provider mechanisms; it does not automatically mint a downscoped access token per backend call.
 
-Nếu cần token hẹp hơn, đánh giá khả năng cấp token, resource/audience, scope hoặc cơ chế trao đổi được cả hai bên hỗ trợ. Không mặc định tính năng token exchange ở một phiên bản Keycloak bao phủ mọi tình huống lấy token từ IdP ngoài. Phạm vi hỗ trợ và chính sách của từng cơ chế phải được kiểm tra riêng.
+If narrower tokens are needed, evaluate token issuance, resource/audience, scope, or exchange mechanisms supported by both sides. Do not assume a given Keycloak version's token exchange feature covers every scenario for pulling tokens from external IdPs. Support scope and policies of each mechanism must be verified separately.
 
-Tương tự, không xem role đọc là một chính sách tự động giới hạn theo từng provider alias hoặc từng API bên ngoài. Nếu cần phân tách mạnh theo IdP, tenant hoặc nghiệp vụ, thiết kế và kiểm thử cơ chế kiểm soát tương ứng. Alias là định danh cấu hình, không phải một bí mật bảo mật.
+Likewise, do not treat the read role as a policy automatically scoped per provider alias or per external API. If strong isolation per IdP, tenant, or workflow is needed, design and test corresponding controls. An alias is a configuration identifier, not a security secret.
 
-## 7. Mẫu kiến trúc backend giữ token
+## 7. Backend Token-Holding Architecture Pattern
 
-Một mẫu phù hợp cho nghiệp vụ cần token ngoài là backend hoặc backend-for-frontend giữ credential và chỉ trả kết quả nghiệp vụ cho trình duyệt.
+A suitable pattern for workflows needing external tokens is a backend or backend-for-frontend holding credentials and returning only business results to the browser.
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
-    participant B as Backend được phê duyệt
+    participant U as Browser
+    participant B as Approved Backend
     participant K as Keycloak
-    participant X as API ngoài
-    U->>B: Yêu cầu xem lịch học
-    B->>B: Kiểm tra phiên và quyền nghiệp vụ
-    B->>K: Lấy token ngoài bằng ngữ cảnh người dùng được phép
-    K-->>B: Token ngoài theo provider
-    B->>X: Gọi API với token ngoài đúng audience/scope
-    X-->>B: Dữ liệu lịch
-    B->>B: Lọc dữ liệu theo nhu cầu
-    B-->>U: Kết quả nghiệp vụ
+    participant X as External API
+    U->>B: Request to view learning schedule
+    B->>B: Check session and business permissions
+    B->>K: Fetch external token using authorized user context
+    K-->>B: External token per provider
+    B->>X: Call API with external token matching audience/scope
+    X-->>B: Schedule data
+    B->>B: Filter data as needed
+    B-->>U: Business result
 ```
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Chỉ backend/client được phê duyệt có khả năng nhận quyền đọc token.
-- Không trả nguyên phản hồi token ngoài cho frontend nếu nghiệp vụ chỉ cần dữ liệu lịch.
-- Không lưu token ngoài vào `localStorage`, URL, analytics hoặc thông báo lỗi.
-- Backend kiểm tra quyền nghiệp vụ cho từng yêu cầu; có token không đồng nghĩa được bỏ kiểm tra tài nguyên.
-- Không để một endpoint proxy nhận URL tùy ý rồi gắn token ngoài vào bất kỳ đích nào.
-- Cache token nếu thật sự cần và bảo vệ như credential, với thời hạn và phạm vi truy cập rõ ràng.
+- Only approved backends/clients can receive token-reading permissions.
+- Do not return raw external token responses to the frontend if the workflow only needs schedule data.
+- Never store external tokens in `localStorage`, URLs, analytics, or error messages.
+- The backend verifies business permissions on every request; holding a token does not bypass resource checks.
+- Never build a proxy endpoint accepting arbitrary URLs and attaching external tokens to any destination.
+- Cache tokens only if truly necessary and protect them like credentials, with clear lifetimes and access scopes.
 
-Nếu frontend vẫn được phát access token có quyền `broker.read-token`, việc giấu một nút trên giao diện hoặc chỉ giới hạn route của backend không ngăn frontend gọi thẳng endpoint Keycloak. Kiểm soát phải nằm trong token và chính sách thực tế, không chỉ trong đường đi giao diện.
+If the frontend still receives access tokens carrying `broker.read-token`, hiding a UI button or restricting backend routes will not stop the frontend from calling Keycloak endpoints directly. Controls must reside in tokens and real policies, not solely UI paths.
 
-Tương tự, một gateway chỉ cho phép một alias không phải lớp bảo vệ đầy đủ nếu cùng bearer token có thể gọi trực tiếp Keycloak qua đường khác. Cần xem toàn bộ bề mặt truy cập trước khi kết luận đã phân tách theo provider.
+Similarly, a gateway allowing only one alias is not complete protection if the same bearer token can hit Keycloak directly via another path. Inspect the full access surface before concluding provider isolation is achieved.
 
-## 8. Bảo vệ dữ liệu token khi lưu và truyền
+## 8. Protecting Token Data at Rest and in Transit
 
-Token ngoài là credential dù có định dạng JWT, chuỗi opaque hay assertion. Một JWT được ký thường có payload đọc được; chữ ký không mã hóa nội dung.
+External tokens are credentials whether formatted as JWTs, opaque strings, or assertions. A signed JWT typically has a readable payload; signing does not encrypt contents.
 
-Cần bảo vệ:
+Protect:
 
-- Kết nối từ backend tới Keycloak bằng TLS được xác minh.
-- Kết nối tới IdP/API ngoài bằng TLS và đúng hostname.
-- Database, bản sao, export, gói hỗ trợ và backup có thể chứa dữ liệu token.
-- Bộ nhớ, cache ứng dụng và công cụ quan sát.
-- Quyền quản trị cấu hình IdP và quyền truy cập kho dữ liệu.
+- Backend-to-Keycloak connections with verified TLS.
+- Connections to external IdPs/APIs with TLS and hostname validation.
+- Databases, replicas, exports, support bundles, and backups that may hold token data.
+- Memory, application caches, and observability tools.
+- Administrative permissions over IdP config and data stores.
 
-Không suy ra token đã lưu luôn được mã hóa theo mọi đường lưu trữ chỉ vì giao diện không hiển thị nó. Hành vi mã hóa/redaction phụ thuộc phiên bản, cấu hình và công cụ. Xác nhận bằng dữ liệu thử, bảo vệ các bản sao và quản lý khóa mã hóa nếu có.
+Do not assume stored tokens are always encrypted across every storage path simply because the UI hides them. Encryption/redaction behavior depends on version, configuration, and tooling. Verify using test data, protect copies, and manage encryption keys if applicable.
 
-Ví dụ log nên ghi kết quả đã lọc:
+Example sanitized log recording outcome:
 
 ```json
 {
@@ -213,149 +213,149 @@ Ví dụ log nên ghi kết quả đã lọc:
 }
 ```
 
-Không ghi trường `access_token`, `refresh_token`, `id_token`, assertion, header `Authorization` hoặc toàn bộ response từ endpoint broker. Error tracker và APM cũng cần lọc vì chúng có thể tự thu request/response.
+Never log `access_token`, `refresh_token`, `id_token`, assertions, `Authorization` headers, or full responses from broker endpoints. Error trackers and APMs must also filter, as they may automatically capture requests/responses.
 
-Không gửi token tới công cụ giải mã công khai hoặc kênh chat hỗ trợ. Khi cần kiểm tra claim, dùng token thử và công cụ phù hợp trong môi trường được kiểm soát.
+Never paste tokens into public decoding tools or support chat channels. When inspecting claims, use test tokens and suitable tools within controlled environments.
 
-## 9. Token hết hạn và refresh: hai vòng đời khác nhau
+## 9. Token Expiration and Refresh: Two Distinct Lifecycles
 
-Access token Keycloak dùng để gọi endpoint broker có thời hạn riêng. Token ngoài được trả về có thời hạn và khả năng gia hạn riêng do provider quyết định.
+Keycloak access tokens used to call the broker endpoint have their own lifetime. Returned external tokens have separate lifetimes and renewal capabilities governed by the provider.
 
-| Tình huống | Không được suy ra |
+| Scenario | Must Not Be Inferred |
 |---|---|
-| Access token Keycloak còn hiệu lực | Token ngoài cũng còn hiệu lực |
-| Endpoint broker trả token thành công | API ngoài chắc chắn sẽ chấp nhận token |
-| Refresh token Keycloak thành công | Token ngoài đã được refresh |
-| Có một refresh token ngoài trong dữ liệu lưu | Keycloak/backend tự động dùng nó đúng chính sách |
-| Người dùng đăng nhập lại vào ứng dụng | Luôn có một lần xác thực mới tại IdP ngoài |
+| Keycloak access token is valid | External token is also valid |
+| Broker endpoint returns token successfully | External API will definitely accept the token |
+| Keycloak token refresh succeeds | External token was refreshed |
+| An external refresh token exists in storage | Keycloak/backend automatically uses it per policy |
+| User logs back into the application | A fresh authentication always occurred at external IdP |
 
-Hành vi cập nhật/làm mới token ngoài phụ thuộc provider và phiên bản. Không giả định mỗi lần gọi endpoint đọc sẽ tự gia hạn token, cũng không giả định đọc token đã lưu tương đương với xin một token mới từ IdP.
+External token update/refresh behavior depends on provider and version. Do not assume every call to the read endpoint auto-renews tokens, nor assume reading a stored token equals minting a fresh token from the IdP.
 
-Backend cần xử lý các trạng thái rõ ràng:
+Backends must handle explicit states:
 
-1. Không có liên kết/token phù hợp.
-2. Có token nhưng API ngoài từ chối do hết hạn hoặc thu hồi.
-3. Cần người dùng thực hiện lại ủy quyền/xác thực theo cơ chế hỗ trợ.
-4. Có lỗi kết nối tạm thời không nên chuyển thành vòng lặp đăng nhập.
-5. Có thay đổi scope/consent yêu cầu xử lý mới.
+1. No matching link/token exists.
+2. Token exists, yet external API rejects due to expiration or revocation.
+3. User must re-authorize/re-authenticate per supported mechanisms.
+4. Transient connectivity errors must not turn into login loops.
+5. Scope/consent changes require renewed processing.
 
-Nếu refresh token ngoài có cơ chế rotation, việc dùng đồng thời nhiều bản sao có thể khiến một bản bị vô hiệu hóa hoặc kích hoạt bảo vệ của provider. Không để nhiều worker cùng refresh mà không có thiết kế đồng bộ và quyền sở hữu rõ ràng.
+If external refresh tokens use rotation, concurrent use across multiple copies can invalidate one copy or trigger provider protections. Never let multiple workers refresh concurrently without explicit synchronization and ownership design.
 
-## 10. Đăng xuất, gỡ liên kết và thu hồi
+## 10. Logout, Unlinking, and Revocation
 
-Các hành động sau không tương đương:
+The following actions are not equivalent:
 
-| Hành động | Phạm vi cần đánh giá |
+| Action | Scope to Evaluate |
 |---|---|
-| Đăng xuất khỏi ứng dụng | Phiên cục bộ của ứng dụng |
-| Đăng xuất khỏi Keycloak | Phiên Keycloak và các cơ chế logout tích hợp |
-| Đăng xuất tại IdP ngoài | Phiên SSO phía nhà cung cấp theo khả năng hỗ trợ |
-| Xóa/gỡ liên kết danh tính | Quan hệ và dữ liệu liên quan trong Keycloak theo cơ chế triển khai |
-| Thu hồi token ngoài | Khả năng sử dụng token tại hệ thống ngoài theo chính sách provider |
-| Thu hồi consent/quyền ứng dụng ngoài | Quyền tiếp tục cấp/sử dụng credential theo nhà cung cấp |
+| Log out of application | Local application session |
+| Log out of Keycloak | Keycloak session and integrated logout mechanisms |
+| Log out at external IdP | Provider-side SSO session per supported capabilities |
+| Delete/unlink identity | Relationship and related data in Keycloak per implementation |
+| Revoke external token | Token usability at external system per provider policy |
+| Revoke external app consent/permissions | Continued credential issuance/usage rights per provider |
 
-Không mặc định logout Keycloak sẽ thu hồi mọi access token hoặc refresh token ngoài đã bị sao chép. Xóa bản lưu trong Keycloak cũng không tự vô hiệu hóa một bản token đang nằm trong cache backend hoặc đã bị đánh cắp.
+Do not assume Keycloak logout revokes all copied external access or refresh tokens. Deleting stored records in Keycloak does not automatically invalidate a token sitting in backend caches or already stolen.
 
-Thiết kế cần chỉ rõ khi nào gọi cơ chế thu hồi của provider nếu có, khi nào xóa cache, khi nào yêu cầu người dùng ủy quyền lại và ứng phó thế nào nếu nghi token đã lộ.
+Design must state when to call provider revocation mechanisms if available, when to clear caches, when to prompt users for re-authorization, and how to respond if token compromise is suspected.
 
-Khi đổi cấu hình hoặc tắt `Store Tokens`, kiểm tra trạng thái dữ liệu đã tồn tại theo phiên bản. Không tuyên bố mọi token cũ đã bị xóa/thu hồi chỉ dựa trên trạng thái một công tắc.
+When changing config or disabling `Store Tokens`, inspect existing data state per version. Never claim all old tokens are deleted/revoked based solely on a toggle state.
 
-Bản backup có thể giữ credential đã bị thu hồi hoặc dữ liệu quan hệ cũ. Quy trình phục hồi phải xét việc làm sạch/cập nhật dữ liệu, tránh vô tình tái kích hoạt tích hợp không còn được phép.
+Backups may hold revoked credentials or old relationship records. Restore procedures must address data scrubbing/updating to avoid accidentally reactivating disallowed integrations.
 
-## 11. Nhiều IdP, nhiều client và nhiều tenant
+## 11. Multiple IdPs, Multiple Clients, and Multiple Tenants
 
-Một người dùng có thể liên kết nhiều IdP. Mỗi provider có loại token, scope và vòng đời khác nhau. Backend cần biết rõ nghiệp vụ nào dùng alias nào và API đích nào.
+A user can link multiple IdPs. Each provider has different token types, scopes, and lifecycles. Backends must explicitly know which workflow uses which alias and which target API.
 
-Tránh các thiết kế:
+Avoid designs like:
 
 ```text
-Người dùng gửi providerAlias và targetUrl bất kỳ.
-Backend lấy token tương ứng rồi gửi tới targetUrl đó.
+User submits arbitrary providerAlias and targetUrl.
+Backend fetches matching token and sends it to that targetUrl.
 ```
 
-Thiết kế này có thể trở thành công cụ lấy hoặc phát tán token. Thay vào đó, backend định nghĩa sẵn một tập nghiệp vụ:
+This design can become a token-harvesting or token-leaking tool. Instead, the backend pre-defines a fixed set of operations:
 
 ```text
 read_schedule
-    -> provider được phê duyệt
-    -> API lịch đã cấu hình
-    -> scope/audience cần thiết
-    -> kiểm tra quyền người dùng
+    -> approved provider
+    -> configured calendar API
+    -> required scopes/audience
+    -> user permission checks
 ```
 
-Trong môi trường nhiều tenant, xác nhận realm, issuer của bearer token, liên kết người dùng và cấu hình provider thuộc đúng tenant. Không dùng alias hoặc email làm bằng chứng duy nhất rằng một yêu cầu thuộc tenant đó.
+In multi-tenant environments, verify realm, bearer token issuer, user link, and provider configuration belong to the right tenant. Never use alias or email as sole proof that a request belongs to that tenant.
 
-Nếu dùng chung backend, cache phải phân tách đúng ngữ cảnh người dùng/realm/provider; không chỉ dùng alias làm khóa cache. Lỗi khóa cache có thể trả token của người khác dù endpoint broker phía Keycloak đã kiểm tra đúng.
+If sharing a backend, caches must partition accurately by user/realm/provider context—never key caches solely by alias. Cache-key bugs can return someone else's token even when Keycloak's broker endpoint checked permissions properly.
 
-## 12. Ví dụ giới hạn quyền cho chức năng xem lịch
+## 12. Example of Restricting Permissions for a Schedule Viewer
 
-Cổng học tập cần gọi API lịch doanh nghiệp cho giảng viên đã liên kết IdP `workforce`. Các ứng dụng xem bài giảng khác không có nhu cầu đọc token ngoài.
+The learning portal needs to call a corporate calendar API for instructors linked to IdP `workforce`. Other course-viewing apps have no need to read external tokens.
 
-Thiết kế:
+Design:
 
-1. Đăng ký client broker tại IdP với scope/audience chỉ đáp ứng API lịch cần thiết.
-2. Bật lưu token cho provider này sau khi chấp nhận mô hình lưu trữ và vòng đời dữ liệu.
-3. Chỉ cấp quyền đọc cho tập người dùng có nhu cầu và chỉ cho backend lịch nhận quyền trong token theo cấu hình scope/audience phù hợp.
-4. Frontend dùng phiên và API nghiệp vụ; không nhận token có quyền đọc token ngoài nếu không cần.
-5. Backend kiểm tra người dùng được xem lịch, lấy token trong ngữ cảnh đúng người, gọi API lịch đã cấu hình.
-6. Backend trả dữ liệu lịch đã lọc, không trả phản hồi token của broker.
-7. Token ngoài bị API từ chối thì backend yêu cầu kết nối lại theo luồng được hỗ trợ, không tự mở rộng scope hoặc dùng token của người khác.
-8. Khi gỡ tích hợp, thu hồi/xóa dữ liệu theo chính sách của cả Keycloak, backend và provider.
+1. Register the broker client at the IdP with scopes/audiences covering only the needed calendar API.
+2. Enable token storage for this provider after approving storage and lifecycle models.
+3. Grant read permissions only to users needing them, and allow only the calendar backend to receive that permission in tokens via proper scope/audience config.
+4. Frontend uses sessions and business APIs; never receives tokens carrying external token-reading rights if unnecessary.
+5. Backend verifies user can view schedules, fetches token under the exact user context, calls the configured calendar API.
+6. Backend returns filtered schedule data, never returning broker token responses.
+7. If API rejects external token, backend requests reconnection via supported flows instead of broadening scopes or using someone else's token.
+8. When deprovisioning integration, revoke/delete data per policies across Keycloak, backend, and provider.
 
-Một client khác dùng cùng người dùng phải không nhận `broker.read-token` trong access token nếu không được phê duyệt. Đây là kiểm thử thiết yếu: user có quyền ở một nghiệp vụ không nên khiến mọi ứng dụng của user được đọc token ngoài.
+Another client used by the same user must not receive `broker.read-token` in its access token unless approved. This is an essential test: a user having permission in one workflow should not let every app used by that user read external tokens.
 
-## 13. Kiểm thử phân quyền và vòng đời
+## 13. Testing Authorization and Lifecycle
 
-### Kiểm thử quyền Keycloak
+### Testing Keycloak Permissions
 
-- Client được phép với người dùng được phép đọc thành công khi có token lưu hợp lệ.
-- Người dùng không có quyền bị từ chối.
-- Client không được phép không nhận khả năng đọc trong token, dù cùng người dùng.
-- Token hết hạn, sai issuer hoặc không đáp ứng audience bị từ chối theo kiểm tra áp dụng.
-- Một realm role trùng tên không bị hiểu nhầm là quyền broker hợp lệ.
-- Service account không tự lấy được token của một người dùng tùy ý.
+- Approved client with permitted user reads successfully when a valid stored token exists.
+- Unpermitted user is denied.
+- Unapproved client does not receive read capability in tokens, even for the same user.
+- Expired, wrong-issuer, or wrong-audience tokens are rejected per applicable checks.
+- A similarly named realm role is not mistaken for valid broker permissions.
+- Service accounts cannot arbitrarily fetch a user's external token.
 
-### Kiểm thử provider và dữ liệu
+### Testing Providers and Data
 
-- Alias không tồn tại, chưa liên kết hoặc chưa có token lưu được xử lý rõ ràng.
-- Hai provider cùng người dùng không bị trả nhầm token.
-- OIDC và SAML không bị giả định cùng định dạng phản hồi.
-- Thay đổi cấu hình lưu/readable được thử với cả người dùng mới và cũ.
-- API ngoài từ chối token sai audience, hết hạn hoặc đã thu hồi; backend không bỏ qua.
+- Missing alias, unlinked account, or absent stored token handled cleanly.
+- Two providers for the same user do not return mismatched tokens.
+- OIDC and SAML are not assumed to share identical response formats.
+- Storage/readable configuration changes tested on both new and existing users.
+- External API rejects wrong-audience, expired, or revoked tokens; backend does not bypass.
 
-### Kiểm thử phạm vi ứng dụng
+### Testing Application Scope
 
-- Frontend không nhận token ngoài trong response, URL hoặc dữ liệu debug.
-- Backend không chấp nhận target URL tùy ý để gắn credential.
-- Log/APM/error tracker không chứa token hoặc header nhạy cảm.
-- Cache phân tách đúng realm/người dùng/provider và hết hạn theo chính sách.
-- Logout, gỡ liên kết, xóa cache và thu hồi được kiểm thử như các thao tác riêng.
-- Refresh đồng thời và token rotation không dẫn tới việc sử dụng lặp credential sai cách.
+- Frontend never receives external tokens in responses, URLs, or debug payloads.
+- Backend rejects arbitrary target URLs for credential attachment.
+- Logs/APM/error trackers contain no tokens or sensitive headers.
+- Caches isolate realm/user/provider properly and expire per policy.
+- Logout, unlinking, cache clearing, and revocation tested as separate actions.
+- Concurrent refreshes and token rotation do not cause improper duplicate credential use.
 
-Ghi kết quả cùng phiên bản Keycloak, provider, loại client, cấu hình role scope/audience và trạng thái token. Một lần gọi thành công bằng tài khoản quản trị không thay thế kiểm thử quyền tối thiểu cho người dùng thực tế.
+Record results with Keycloak version, provider, client type, role scope/audience config, and token status. A single successful call using an admin account does not substitute for least-privilege testing with realistic users.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Diagnosing Common Errors
 
-| Hiện tượng | Nội dung cần đối chiếu |
+| Symptom | What to Cross-Check |
 |---|---|
-| Endpoint báo không đủ quyền | Client role `broker/read-token`, quyền user, scope client và audience trong token thực tế |
-| User có role nhưng client vẫn không gọi được | Role có được phát hành trong access token của client đó không; token có đúng loại và còn hạn không |
-| Lấy được dữ liệu nhưng API ngoài trả 401/403 | Loại token, issuer, audience, scope, thời hạn, thu hồi và quyền nghiệp vụ tại API ngoài |
-| Lỗi chỉ với một provider | Alias, liên kết, Store Tokens, định dạng và hành vi provider |
-| Có token Keycloak mới nhưng token ngoài vẫn cũ | Vòng đời refresh tách biệt và hành vi lưu/cập nhật của provider |
-| Sau logout token ngoài vẫn dùng được | Logout và thu hồi token ngoài không phải cùng một thao tác |
-| Client không liên quan cũng đọc được | Cấp role quá rộng, scope/audience hoặc cấu hình mặc định chưa giới hạn |
-| Một người nhận dữ liệu của người khác | Ngữ cảnh phiên/backend và khóa cache, không chỉ endpoint Keycloak |
+| Endpoint reports insufficient permissions | Client role `broker/read-token`, user permissions, client scopes, and audience in actual token |
+| User has role yet client still cannot call | Is the role issued in that client's access token; is token right type and unexpired? |
+| Retrieved data yet external API returns 401/403 | Token type, issuer, audience, scope, expiration, revocation, and external API business rights |
+| Errors with only one provider | Alias, link, Store Tokens, format, and provider behavior |
+| Fresh Keycloak token yet external token remains stale | Separate refresh lifecycles and provider storage/update behavior |
+| External token still works after logout | Logout and external token revocation are not the same operation |
+| Unrelated client can also read | Overbroad role grants, unrestrictive scopes/audiences, or default config |
+| One user receives another user's data | Backend session context and cache keys, not just Keycloak endpoints |
 
-Không giải quyết lỗi quyền bằng cách cấp hàng loạt role quản trị hoặc mở toàn bộ scope. Xác định lớp lỗi trước: quyền đọc broker, dữ liệu lưu, vòng đời token hay quyền tại API ngoài.
+Never fix permission errors by mass-granting admin roles or opening all scopes. Identify the failing layer first: broker read permissions, stored data, token lifecycle, or external API authorization.
 
-## 15. Những nguyên tắc cần nhớ
+## 15. Principles to Remember
 
-- Đăng nhập qua broker không tự tạo nhu cầu phát token ngoài cho ứng dụng.
-- Lưu token, cho user quyền đọc và cho client mang quyền đó là các quyết định riêng.
-- `read-token` là client role của `broker`; phải xét token thực tế, scope và audience.
-- Quyền đọc token không tự thu hẹp scope/audience của token ngoài và không tự giới hạn nghiệp vụ.
-- Ưu tiên backend giữ credential và trả kết quả nghiệp vụ, tránh đưa token ngoài tới trình duyệt khi không cần.
-- Token Keycloak và token ngoài có vòng đời refresh/thu hồi khác nhau.
-- Logout, gỡ liên kết, xóa dữ liệu lưu và thu hồi ở provider phải được thiết kế riêng.
-- Kiểm thử cả client không được phép, nhiều provider, cache và log là điều kiện để xác nhận quyền đã được giới hạn.
+- Logging in via a broker does not create a need to hand external tokens to applications.
+- Storing tokens, letting users read them, and letting clients carry that permission are separate decisions.
+- `read-token` is a client role of `broker`; inspect actual tokens, scopes, and audiences.
+- Token-reading permission does not narrow external token scopes/audiences or enforce business limits.
+- Prefer backends holding credentials and returning business results, keeping external tokens out of browsers when unneeded.
+- Keycloak tokens and external tokens have separate refresh and revocation lifecycles.
+- Logout, unlinking, purging stored data, and provider revocation must be designed individually.
+- Testing unauthorized clients, multiple providers, caches, and logs is mandatory to verify permissions are truly constrained.

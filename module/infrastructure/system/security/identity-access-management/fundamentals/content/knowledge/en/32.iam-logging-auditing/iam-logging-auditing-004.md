@@ -1,128 +1,128 @@
 # Password change
 
-## 1. Vì sao thay đổi mật khẩu cần một sự kiện audit riêng?
+## 1. Why does a password change need a dedicated audit event?
 
-Thay đổi mật khẩu làm thay đổi một bằng chứng dùng để kiểm soát tài khoản. Sự kiện này có thể là hoạt động tự phục vụ bình thường, thao tác hỗ trợ đã được phê duyệt hoặc một bước trong quá trình chiếm tài khoản.
+A password change alters a piece of evidence used to control an account. This event may be normal self-service activity, an approved support operation, or a step in an account takeover.
 
-Trong logging và audit IAM, mục tiêu không phải ghi lại mật khẩu đã đổi thành gì. Mục tiêu là trả lời được:
+In IAM logging and auditing, the goal is not to record what the password was changed to. The goal is to answer:
 
-- Ai yêu cầu và ai thực hiện thay đổi?
-- Tài khoản nào bị tác động, thuộc nguồn danh tính và phạm vi nào?
-- Thay đổi diễn ra qua luồng tự phục vụ, khôi phục hay quản trị?
-- Những điều kiện xác thực và phân quyền nào đã được kiểm tra?
-- Yêu cầu bị từ chối, gặp lỗi hay đã được ghi thành công?
-- Những phiên, token hoặc công việc tiếp nối liên quan đã được xử lý đến đâu?
+- Who requested and who executed the change?
+- Which account was affected, and from which identity source and scope?
+- Did the change occur via self-service, recovery, or administration?
+- Which re-authentication and authorization conditions were checked?
+- Was the request denied, errored, or successfully persisted?
+- How far along is the handling of related sessions, tokens, or follow-up jobs?
 
-Một dòng “password changed” thiếu chủ thể, tài khoản đích và kết quả giao dịch thường không đủ để điều tra. Ngược lại, ghi toàn bộ request để có thêm chi tiết có thể làm lộ chính bí mật mà hệ thống đang bảo vệ.
+A "password changed" line missing subject, target account, and transaction outcome is usually insufficient for investigation. Conversely, logging the entire request for more detail can expose the very secret the system is protecting.
 
-## 2. Phân biệt các loại thay đổi
+## 2. Distinguishing types of changes
 
-Không nên coi mọi thao tác liên quan đến mật khẩu là cùng một hành vi.
+Not every password-related operation should be treated as the same behavior.
 
-| Luồng | Người hoặc hệ thống thực hiện | Ý nghĩa cần thể hiện trong audit |
+| Flow | Person or system executing | Meaning to reflect in audit |
 | --- | --- | --- |
-| Tự đổi mật khẩu | Người dùng đã xác thực, đổi mật khẩu của mình | Actor và target tương ứng cùng chủ thể; điều kiện xác thực lại được ghi nhận theo thực tế |
-| Đặt lại qua khôi phục | Người hoàn tất bằng chứng khôi phục hợp lệ | Thay đổi dựa trên quyền hạn của luồng khôi phục, không mặc định là phiên đăng nhập đầy đủ |
-| Đặt lại bởi quản trị viên | Quản trị viên có quyền với tài khoản đích | Actor khác target; cần phạm vi quyền và tham chiếu yêu cầu hỗ trợ nếu có |
-| Xoay vòng tài khoản kỹ thuật | Workload hoặc công cụ quản lý thông tin xác thực | Danh tính máy thực hiện, tài khoản được xoay vòng và trạng thái cập nhật hệ thống đích |
-| Thiết lập mật khẩu lần đầu | Luồng cấp phát hoặc kích hoạt đã được cho phép | Không phải thay một mật khẩu cũ; có thể làm xuất hiện một khả năng đăng nhập mới |
+| Self-service password change | Authenticated user changing their own password | Actor and target correspond to the same subject; re-authentication conditions recorded per actuals |
+| Reset via recovery | Person completing valid recovery proof | Change based on recovery flow authority, not defaulted to a full login session |
+| Reset by administrator | Administrator authorized for target account | Actor differs from target; needs permission scope and support ticket reference if any |
+| Technical account rotation | Workload or credential management tool | Executing machine identity, rotated account, and target system update status |
+| Initial password setup | Authorized provisioning or activation flow | Not replacing an old password; may introduce a new login capability |
 
-Đặc biệt, đặt một mật khẩu cục bộ cho tài khoản vốn chỉ dùng SSO có thể làm thay đổi mô hình đăng nhập. Nếu hệ thống hỗ trợ thao tác này, audit phải phản ánh đúng việc thiết lập hoặc bật phương thức, thay vì che khuất nó dưới nhãn thay mật khẩu thông thường.
+In particular, setting a local password for an account that previously only used SSO can alter the login model. If the system supports this operation, the audit must accurately reflect setting or enabling the method, rather than obscuring it under a generic password-change label.
 
-Tên sự kiện trong bài là ví dụ schema nội bộ. Tổ chức có thể dùng tên khác, nhưng ý nghĩa giữa các luồng và kết quả cần nhất quán.
+Event names in this article are internal schema examples. Organizations may use different names, but semantics across flows and outcomes must remain consistent.
 
-## 3. Actor, target và service thực thi
+## 3. Actor, target, and executing service
 
-### 3.1. Actor là chủ thể nào được xác minh?
+### 3.1. Which subject is the verified actor?
 
-Actor là chủ thể mà hệ thống có căn cứ gắn với thao tác. Nó có thể là người dùng, quản trị viên hoặc workload.
+The actor is the subject the system has grounds to bind to the operation. It can be a user, an administrator, or a workload.
 
-Không lấy tên người thực hiện từ trường `changedBy` do client tự gửi rồi xem đó là bằng chứng. Actor phải được xác lập từ ngữ cảnh xác thực hoặc cơ chế ủy quyền đã được kiểm tra.
+Do not take the executor's name from a client-supplied `changedBy` field and treat it as proof. The actor must be established from a verified authentication context or authorization mechanism.
 
-Với request chưa xác thực, một tên tài khoản được nhập chỉ là thông tin người gọi khai báo. Nếu ghi lại theo chính sách, cần phân biệt rõ thông tin đó với một danh tính đã xác minh; không tạo bản ghi khẳng định nạn nhân là người thực hiện chỉ vì tên của họ xuất hiện trong yêu cầu.
+For unauthenticated requests, an entered account name is only caller-declared information. If logged per policy, clearly distinguish that information from a verified identity; do not create a record asserting the victim performed the action merely because their name appeared in the request.
 
-### 3.2. Target là tài khoản bị thay đổi
+### 3.2. Target is the modified account
 
-Target cần có định danh ổn định trong nguồn danh tính và phạm vi của nó. Chỉ dùng tên hiển thị hoặc email có thể gây nhầm khi thông tin thay đổi hoặc khi nhiều tenant có tài khoản cùng tên.
+The target needs a stable identifier within its identity source and scope. Relying solely on display name or email can cause confusion when details change or when multiple tenants have accounts with the same name.
 
-Ví dụ:
+Example:
 
 ```text
-actor: admin-1042, nguồn corporate-identity
-target: account-2050, tenant alpha, nguồn application-directory
+actor: admin-1042, source corporate-identity
+target: account-2050, tenant alpha, source application-directory
 operation: administrative-password-reset
 ```
 
-Việc actor và target khác nhau là thông tin có giá trị điều tra, không phải mặc định là bất thường. Cần xét vai trò, phạm vi quyền và yêu cầu công việc tương ứng.
+Actor and target being different is valuable investigative information, not an anomaly by default. Roles, permission scopes, and corresponding work requests must be considered.
 
-### 3.3. Service thực thi có thể là một chủ thể khác
+### 3.3. The executing service may be another subject
 
-Một cổng hỗ trợ có thể nhận yêu cầu của quản trị viên rồi gọi service danh tính để thực hiện thay đổi. Khi đó cần giữ được cả người khởi tạo và workload thực thi, nếu mô hình cho phép xác lập mối liên kết đáng tin cậy này.
+A support portal may receive an administrator's request and then call an identity service to perform the change. In that case, preserve both the initiator and the executing workload if the model permits establishing this trusted linkage.
 
-Không nên chỉ ghi tài khoản kỹ thuật của service ở mọi sự kiện rồi mất dấu người khởi tạo. Cũng không nên tin một header “người yêu cầu” nếu đường chuyển tiếp không được kiểm soát.
+Do not record only the service's technical account on every event and lose track of the initiator. Nor trust a "requester" header if the forwarding path is uncontrolled.
 
-## 4. Ghi đúng giai đoạn và kết quả
+## 4. Recording the right stage and outcome
 
-Một thao tác có thể đi qua nhiều trạng thái:
+An operation can pass through multiple states:
 
 ```text
-Nhận yêu cầu
+Receive request
      |
      v
-Kiểm tra xác thực lại, quyền và điều kiện
+Check re-authentication, permissions, and conditions
      |
-     +---- Không đạt ------> Từ chối
-     |
-     v
-Kiểm tra mật khẩu mới và chuẩn bị ghi
-     |
-     +---- Lỗi ------------> Thất bại hoặc chưa xác định kết quả
+     +---- Not met --------> Denied
      |
      v
-Ghi thay đổi tại kho thông tin xác thực
+Validate new password and prepare write
+     |
+     +---- Error ----------> Failed or outcome undetermined
      |
      v
-Xác nhận thay đổi đã commit
+Write change to credential store
      |
      v
-Thực hiện các công việc tiếp nối và theo dõi kết quả
+Confirm change committed
+     |
+     v
+Execute follow-up tasks and track results
 ```
 
-Các kết quả cần phân biệt:
+Outcomes to distinguish:
 
-- **Requested/accepted:** hệ thống đã nhận hoặc tiếp nhận xử lý, chưa chứng minh mật khẩu đã thay đổi.
-- **Denied:** không đủ điều kiện xác thực, quyền, phạm vi hoặc quy tắc bảo mật.
-- **Rejected:** dữ liệu hoặc mật khẩu mới không đáp ứng chính sách đã định nghĩa, nếu schema tách loại này.
-- **Failed:** xử lý gặp lỗi và có căn cứ xác định chưa hoàn tất theo nghĩa của thao tác.
-- **Succeeded:** thay đổi đã được nguồn thực thi xác nhận thành công trong phạm vi được ghi.
-- **Pending/unknown:** chưa có đủ bằng chứng kết luận, ví dụ mất phản hồi từ hệ thống đích sau khi gửi lệnh.
+- **Requested/accepted:** system received or accepted for processing; does not prove the password changed.
+- **Denied:** insufficient authentication, permissions, scope, or security rules.
+- **Rejected:** input or new password fails defined policy, if the schema separates this category.
+- **Failed:** processing encountered an error with grounds confirming it did not complete in the operational sense.
+- **Succeeded:** change confirmed successful by the executing source within the recorded scope.
+- **Pending/unknown:** insufficient evidence to conclude, e.g., lost response from target system after sending command.
 
-Không dùng HTTP trả về “đã tiếp nhận” làm bằng chứng rằng mật khẩu đã được đổi. Với thao tác gọi hệ thống khác, timeout cũng không luôn chứng minh thay đổi chưa xảy ra. Cần đối soát hoặc nhận kết quả theo định danh thao tác trước khi kết luận.
+Do not use an HTTP "accepted" response as proof that the password was changed. For operations calling other systems, a timeout also does not always prove the change did not happen. Reconcile or receive results by operation identifier before concluding.
 
-Một lần thay đổi thành công tại kho nguồn không đồng nghĩa đã đồng bộ đến mọi hệ thống hoặc đã thu hồi mọi phiên. Các kết quả này cần được mô tả và theo dõi riêng.
+A successful change at the source store does not mean it has synchronized to every system or revoked every session. These outcomes must be described and tracked separately.
 
-## 5. Những trường dữ liệu thường hữu ích
+## 5. Commonly useful data fields
 
-| Nhóm trường | Ví dụ nội dung | Mục đích |
+| Field group | Example contents | Purpose |
 | --- | --- | --- |
-| Định danh sự kiện | `eventId`, `schemaVersion`, `eventType` | Phân biệt sự kiện, diễn giải schema và xử lý trùng |
-| Thời gian | Thời điểm xảy ra, ghi nhận và nhận vào kho log | Dựng diễn biến, đánh giá độ trễ |
-| Nguồn | Service, môi trường, nguồn danh tính | Biết thành phần nào xác nhận điều gì |
-| Actor | ID ổn định, loại chủ thể, nguồn xác thực | Truy vết người hoặc workload thực hiện |
-| Target | Account ID, tenant/phạm vi, nguồn quản lý tài khoản | Xác định đúng đối tượng bị thay đổi |
-| Loại thao tác | Self-service, recovery, admin reset, rotation | Hiểu điều kiện và luồng áp dụng |
-| Kết quả | Trạng thái, mã lý do có kiểm soát | Phân biệt từ chối, lỗi và thành công |
-| Tham chiếu | Operation ID, correlation ID, yêu cầu hỗ trợ | Ghép các giai đoạn của cùng một thao tác |
-| Bằng chứng chính sách | Policy ID/phiên bản, trạng thái xác thực lại đã kiểm tra | Giải thích căn cứ quyết định |
-| Tác động tiếp nối | Tham chiếu tác vụ thu hồi phiên hoặc đồng bộ | Không nhầm thay mật khẩu với hoàn tất mọi xử lý |
+| Event identification | `eventId`, `schemaVersion`, `eventType` | Distinguish events, interpret schema, and handle duplicates |
+| Timestamps | Occurrence time, recording time, and log store ingestion time | Reconstruct sequence, evaluate latency |
+| Source | Service, environment, identity source | Know which component confirmed what |
+| Actor | Stable ID, subject type, authentication source | Trace executing human or workload |
+| Target | Account ID, tenant/scope, account management source | Identify exact modified object |
+| Operation type | Self-service, recovery, admin reset, rotation | Understand applied conditions and flow |
+| Outcome | Status, controlled reason code | Distinguish denials, errors, and successes |
+| References | Operation ID, correlation ID, support request | Connect stages of the same operation |
+| Policy evidence | Policy ID/version, verified re-authentication status | Explain decision rationale |
+| Follow-up impact | Session revocation or sync task reference | Avoid confusing password change with completing all cleanup |
 
-Thời gian xảy ra và thời gian được thu thập có thể khác nhau. Nên dùng cách biểu diễn nhất quán, thể hiện múi giờ rõ ràng và quản lý đồng hồ của các thành phần. Khi có sai lệch đồng hồ hoặc sự kiện đến muộn, không kết luận thứ tự nhân quả chỉ từ timestamp.
+Occurrence time and collection time can differ. Use consistent formatting, explicitly represent timezones, and manage component clocks. When clock skew or late events exist, do not infer causal order from timestamps alone.
 
-Nếu cần liên kết với phiên, sử dụng tham chiếu audit phù hợp. Không ghi session cookie hoặc giá trị bearer token để làm khóa tương quan. Một định danh phục vụ truy vết không nên có khả năng trực tiếp cấp quyền truy cập.
+If session linkage is needed, use an appropriate audit reference. Do not log session cookies or bearer token values as correlation keys. A tracing identifier should not be able to directly grant access.
 
-Ngữ cảnh mạng, thiết bị hoặc mức xác thực chỉ nên được ghi theo nguồn đã xác minh và nhu cầu điều tra. IP hoặc user-agent không tự chứng minh ai là con người thực hiện; dữ liệu client tự khai báo cần được diễn giải với giới hạn tương ứng.
+Network context, device, or authentication level should only be recorded per verified sources and investigative need. IP or user-agent does not by itself prove who the human executor is; client-declared data must be interpreted with corresponding limits.
 
-## 6. Ví dụ một sự kiện thay đổi thành công
+## 6. Example of a successful change event
 
 ```json
 {
@@ -166,37 +166,37 @@ Ngữ cảnh mạng, thiết bị hoặc mức xác thực chỉ nên được g
 }
 ```
 
-Các tên, ID và thời điểm trên chỉ minh họa. Trong ví dụ, `principal-1042` được hệ thống liên kết hợp lệ với `account-2050`; hai chuỗi ID không cần giống nhau nhưng phải có căn cứ xác định cùng chủ thể cho luồng tự phục vụ.
+Names, IDs, and timestamps above are illustrative. In the example, `principal-1042` is validly linked by the system to `account-2050`; the two ID strings do not need to be identical, but there must be grounds determining the same subject for the self-service flow.
 
-Sự kiện nói rõ mật khẩu đã được ghi tại kho nguồn. `followUp.status=PENDING` cho biết công việc xử lý phiên chưa được xác nhận hoàn tất. Không được diễn giải sự kiện này thành “mọi phiên cũ đã bị vô hiệu hóa”.
+The event clearly states the password was written at the source store. `followUp.status=PENDING` indicates the session handling job is not yet confirmed complete. This event must not be interpreted as "all old sessions have been invalidated".
 
-Nếu thao tác do quản trị viên thực hiện cho người khác, cần đổi đúng `mode`, giữ actor quản trị viên và target tài khoản đích, đồng thời ghi căn cứ quyền hoặc tham chiếu quy trình phù hợp. Không sửa actor thành chủ tài khoản để làm mọi bản ghi trông giống tự phục vụ.
+If performed by an administrator for someone else, change `mode` accurately, keep the admin actor and target account, and record the authorization basis or appropriate workflow reference. Do not overwrite the actor with the account owner to make every record look like self-service.
 
-Với yêu cầu bị từ chối, dùng loại sự kiện hoặc kết quả thể hiện thất bại đúng schema, chẳng hạn `credential.password.change.denied` cùng mã lý do như `REAUTHENTICATION_REQUIRED` hoặc `TARGET_OUTSIDE_ADMIN_SCOPE`. Không dùng sự kiện có nghĩa “đã thay đổi” để ghi cả các lần chưa thay đổi.
+For denied requests, use an event type or outcome expressing failure per schema, such as `credential.password.change.denied` with reason codes like `REAUTHENTICATION_REQUIRED` or `TARGET_OUTSIDE_ADMIN_SCOPE`. Do not use an event meaning "changed" to also record unexecuted attempts.
 
-## 7. Tuyệt đối không biến audit thành kho bí mật
+## 7. Never turn audits into a secret store
 
-Không ghi những dữ liệu sau vào sự kiện audit thông thường:
+Do not log the following into regular audit events:
 
-- Mật khẩu cũ, mật khẩu mới hoặc mật khẩu tạm thời.
-- Hash mật khẩu hay bản sao trường lưu thông tin xác thực trong cơ sở dữ liệu.
-- Token đặt lại mật khẩu, OTP, mã khôi phục hoặc bí mật sinh mã.
-- Authorization header, session cookie hoặc refresh token.
-- Toàn bộ request/response có thể chứa các giá trị trên.
+- Old password, new password, or temporary password.
+- Password hashes or copies of credential storage columns from the database.
+- Password reset tokens, OTPs, recovery codes, or generation secrets.
+- Authorization headers, session cookies, or refresh tokens.
+- Full requests/responses that may contain the above values.
 
-Hash mật khẩu cũng là dữ liệu nhạy cảm. Việc ghi nó vào trường `before`/`after` không cần thiết để chứng minh đã có thay đổi và làm tăng nơi phải bảo vệ. Thay vào đó, có thể ghi loại thông tin xác thực, định danh thao tác và phiên bản trạng thái không bí mật nếu thiết kế sử dụng.
+Password hashes are also sensitive data. Putting them in `before`/`after` fields is unnecessary to prove a change occurred and increases the number of places needing protection. Instead, record credential type, operation identifier, and non-secret state version if used by the design.
 
-Thông báo lỗi cũng cần dùng mã lý do được kiểm soát, không chèn nội dung mật khẩu hoặc token vào chuỗi lỗi. Tránh ghi nguyên đối tượng exception nếu thư viện hoặc lớp gọi có thể đưa request nhạy cảm vào thông điệp.
+Error messages must also use controlled reason codes without interpolating password or token content into error strings. Avoid logging raw exception objects if libraries or callers may put sensitive requests into messages.
 
-Các lớp ghi log tự động phải được xem xét cùng nhau: ứng dụng, proxy, công cụ theo dõi request, tracing và chức năng gỡ lỗi. Việc một sự kiện audit đã được lọc không đủ nếu một lớp khác vẫn ghi toàn bộ body.
+Automated logging layers must be reviewed together: application, proxy, request trackers, tracing, and debugging features. A filtered audit event is insufficient if another layer still logs full bodies.
 
-Dữ liệu không tin cậy như user-agent hoặc chuỗi người dùng nhập cần được giới hạn, mã hóa đúng định dạng và xử lý an toàn để không tạo bản ghi giả qua ký tự điều khiển hoặc làm hỏng cấu trúc log.
+Untrusted data like user-agent or user-entered strings must be bounded, properly encoded, and handled safely so they cannot forge fake records via control characters or break log structure.
 
-## 8. Bảo đảm sự kiện khớp với giao dịch thật
+## 8. Ensuring events match real transactions
 
-Nếu ghi log “thành công” trước khi cập nhật mật khẩu, giao dịch rollback có thể để lại bằng chứng sai. Nếu cập nhật trước rồi ghi log bằng một lệnh độc lập, tiến trình chết giữa hai bước có thể làm mất sự kiện thành công.
+If logging "success" before updating the password, a transaction rollback can leave false evidence. If updating first and logging with an independent command, a process crash between the two steps can lose the success event.
 
-Một cách thiết kế là ghi sự kiện audit hoặc bản ghi outbox bền vững trong cùng giao dịch với thay đổi tại kho cục bộ:
+One design approach is writing the audit event or a durable outbox record in the same transaction as the change at the local store:
 
 ```text
 changePassword(command, trustedContext):
@@ -225,81 +225,81 @@ changePassword(command, trustedContext):
     return CHANGE_COMMITTED
 ```
 
-Mã giả chỉ minh họa mối liên kết giữa thay đổi và bằng chứng audit. Nó không mô tả đầy đủ xác thực lại, kiểm tra mật khẩu hiện tại, xử lý quyền thay đổi đồng thời hoặc các biến thể khôi phục.
+The pseudocode only illustrates the link between change and audit evidence. It does not fully describe re-authentication, current password checking, concurrent modification handling, or recovery variants.
 
-Khi outbox được phát đến kho log, sự kiện có thể được gửi lại. Giữ định danh sự kiện ổn định và xử lý trùng để một thay đổi không bị đếm thành nhiều lần chỉ vì retry.
+When the outbox ships to the log store, events may be redelivered. Keep event identifiers stable and deduplicate so one change is not counted multiple times just because of retries.
 
-Outbox đã ghi không đồng nghĩa kho log trung tâm đã nhận. Cần quan sát tồn đọng, lỗi phát và độ trễ thu thập. Với hệ thống đích bên ngoài, còn phải tách việc đã gửi lệnh và việc đích xác nhận thay đổi; không giả định một giao dịch cục bộ có thể bao phủ cả hai hệ thống.
+A written outbox does not mean the central log store has received it. Monitor backlogs, shipping errors, and collection latency. For external target systems, also separate command dispatch from target confirmation of the change; do not assume one local transaction spans both systems.
 
-Hành vi khi không ghi được bằng chứng bắt buộc cần được thiết kế theo độ nhạy và yêu cầu vận hành. Không tự bỏ audit mà vẫn báo mọi thứ hoàn tất; cũng không để một lỗi có thể bị kích hoạt dễ dàng trở thành đường gây gián đoạn ngoài dự kiến. Cần có cơ chế bền vững, khả năng quan sát và quy tắc xử lý rõ.
+Behavior when mandatory evidence cannot be recorded must be designed based on sensitivity and operational requirements. Do not silently drop audits while reporting everything succeeded; nor let an easily triggerable error become an unintended denial-of-service vector. Durable mechanisms, observability, and clear handling rules are needed.
 
-## 9. Liên kết với phiên, khôi phục và quyền truy cập
+## 9. Linking with sessions, recovery, and access rights
 
-Một chuỗi điều tra có thể gồm:
+An investigative chain might include:
 
 ```text
-Sự kiện đăng nhập hoặc xác thực lại
+Login or re-authentication event
                  |
                  v
-Yêu cầu thay đổi mật khẩu
+Password change request
                  |
                  v
-Quyết định phân quyền
+Authorization decision
                  |
                  v
-Thay đổi thông tin xác thực được commit
+Credential change committed
                  |
                  v
-Yêu cầu xử lý phiên / token / thông báo
+Session / token / notification handling request
                  |
                  v
-Kết quả thực thi ở từng thành phần
+Execution outcome at each component
 ```
 
-Dùng operation ID và các tham chiếu liên quan để nối chuỗi, thay vì chỉ ghép theo cùng email và thời gian gần nhau. Một request có thể tạo nhiều sự kiện; một sự kiện gửi lại vẫn phải được nhận diện là cùng sự kiện đó.
+Use operation IDs and related references to connect the chain, instead of joining solely on matching email and close timestamps. One request may generate multiple events; a resent event must still be recognized as that same event.
 
-Nếu thay đổi mật khẩu là một bước trong quy trình khôi phục, cần tham chiếu yêu cầu khôi phục đã được xác minh, nhưng không ghi token khôi phục. Nếu đó là xử lý tài khoản bị chiếm, có thể liên kết với mã sự cố và các tác vụ thu hồi tương ứng.
+If a password change is a step in a recovery workflow, reference the verified recovery request without logging the recovery token. If it is incident response for a compromised account, it can be linked to the incident ID and corresponding revocation tasks.
 
-Không suy rằng đăng nhập bằng mật khẩu mới đồng nghĩa mọi token cũ đã bị thu hồi. Việc chặn ở resource server cần có bằng chứng hoặc phép kiểm chứng riêng theo cơ chế của hệ thống.
+Do not assume logging in with the new password means all old tokens are revoked. Blocking at resource servers requires separate evidence or verification checks according to the system's mechanism.
 
-Đối với SSO, thay đổi mật khẩu tại một nguồn danh tính có thể không tác động giống nhau đến phiên SSO, phiên cục bộ của ứng dụng và token đã cấp. Audit nên mô tả đúng phạm vi đã thực hiện, để người điều tra không kết luận quá mức từ một sự kiện.
+For SSO, a password change at an identity source may not affect SSO sessions, local application sessions, and issued tokens identically. Audits should accurately describe the executed scope so investigators do not over-conclude from a single event.
 
-## 10. Phát hiện hành vi cần xem xét
+## 10. Detecting behavior needing review
 
-Không phải mọi lần thay đổi mật khẩu đều là sự cố. Các dấu hiệu nên được xét cùng vai trò, lịch công việc và những sự kiện liên quan.
+Not every password change is an incident. Signals should be evaluated alongside roles, work schedules, and related events.
 
-Ví dụ các mẫu có thể cần rà soát:
+Examples of patterns that may warrant review:
 
-- Một actor quản trị đặt lại mật khẩu cho nhiều tài khoản trong thời gian ngắn ngoài tác vụ đã biết.
-- Đặt lại mật khẩu cho tài khoản đặc quyền, rồi thêm phương thức MFA hoặc đổi kênh khôi phục.
-- Nhiều lần từ chối do thiếu xác thực lại, sau đó xuất hiện thay đổi qua một đường khác.
-- Đổi mật khẩu sau một phiên có dấu hiệu bị chiếm, nhưng các phiên cũ vẫn hoạt động ngoài thời gian xử lý đã thiết kế.
-- Một workload xoay vòng thông tin xác thực cho tài khoản ngoài phạm vi được giao.
-- Kho log không còn nhận sự kiện từ nguồn vẫn đang có hoạt động thay đổi mật khẩu.
+- An administrative actor resets passwords for many accounts in a short period outside known tasks.
+- Resetting a privileged account's password, followed by adding an MFA method or changing recovery channels.
+- Multiple denials due to missing re-authentication, followed by a change through another path.
+- Password changed after a session showing signs of compromise, yet old sessions remain active past designed handling times.
+- A workload rotates credentials for accounts outside its assigned scope.
+- The log store stops receiving events from a source still having password change activity.
 
-Ngưỡng và hành động phản ứng cần phù hợp với môi trường. Một chiến dịch xoay vòng hợp lệ có thể tạo nhiều sự kiện; cùng số lượng đó trên tài khoản admin cá nhân có ý nghĩa khác. Cần tránh biến một mẫu thống kê thành kết luận chắc chắn về người thực hiện mà chưa có bằng chứng bổ sung.
+Thresholds and response actions must fit the environment. A legitimate rotation campaign can generate many events; the same count on personal admin accounts means something different. Avoid turning a statistical pattern into a definitive conclusion about the human executor without corroborating evidence.
 
-## 11. Bảo vệ kho audit và kiểm chứng chất lượng
+## 11. Protecting the audit store and verifying quality
 
-Nhật ký thay đổi mật khẩu có thể tiết lộ cấu trúc danh tính, tài khoản đặc quyền và hoạt động hỗ trợ. Quyền ghi, đọc, xuất và xóa log cần được giới hạn theo vai trò và phạm vi tenant.
+Password change logs can reveal identity structures, privileged accounts, and support operations. Write, read, export, and delete permissions for logs must be restricted by role and tenant scope.
 
-Nên tách quyền thực hiện thay đổi mật khẩu khỏi khả năng tùy ý sửa hoặc xóa dấu vết liên quan. Tùy yêu cầu, có thể dùng lưu trữ chỉ bổ sung, cơ chế phát hiện sửa đổi và bản sao được quản lý độc lập. Không coi chỉ một trường checksum nằm cùng bản ghi và cùng quyền quản trị là bằng chứng đầy đủ chống mọi sửa đổi.
+Separate the permission to perform password changes from the ability to arbitrarily modify or delete related trails. Depending on requirements, use append-only storage, tamper-detection mechanisms, and independently managed copies. Do not treat merely having a checksum field alongside the record under the same administrative privilege as sufficient proof against tampering.
 
-Thời hạn lưu giữ và dữ liệu được phép thu thập cần được xác định theo mục đích điều tra, quản trị và yêu cầu áp dụng cho hệ thống. Không cần lưu bí mật hoặc dữ liệu cá nhân không liên quan chỉ để tăng lượng log.
+Retention periods and permissible data collection must be determined by investigative, governance, and applicable system requirements. Do not store secrets or unrelated personal data just to increase log volume.
 
-Các tình huống kiểm chứng quan trọng:
+Important verification scenarios:
 
-| Tình huống | Bằng chứng mong đợi |
+| Scenario | Expected evidence |
 | --- | --- |
-| Người dùng tự đổi mật khẩu thành công | Actor, target, mode và kết quả commit đúng |
-| Quản trị viên reset cho người khác | Giữ đúng người thực hiện và tài khoản bị tác động |
-| Thiếu quyền hoặc thiếu xác thực lại | Có sự kiện từ chối, không có thành công giả |
-| Giao dịch rollback | Không ghi nhận thay đổi đã commit |
-| Timeout từ kho danh tính bên ngoài | Không kết luận chắc chắn thành công hoặc chưa thay đổi khi chưa có bằng chứng |
-| Retry phát cùng sự kiện | Không đếm thành nhiều lần thay mật khẩu |
-| Kho log trung tâm gián đoạn | Có cơ chế bền vững, quan sát tồn đọng và phục hồi |
-| Request chứa mật khẩu hoặc token | Không xuất hiện bí mật trong audit, tracing hay log tự động liên quan |
-| Actor và target cùng tên ở hai tenant | Truy vết đúng nguồn danh tính và phạm vi |
-| Thay đổi mật khẩu đã xong, xử lý phiên chưa xong | Thể hiện riêng hai trạng thái, không báo thu hồi hoàn tất sai |
+| User self-changes password successfully | Accurate actor, target, mode, and commit result |
+| Admin resets for someone else | Preserves actual executor and affected account |
+| Missing permissions or missing re-authentication | Denial event exists, no false success |
+| Transaction rollback | No committed change recorded |
+| Timeout from external identity store | Do not conclude definite success or no-change without evidence |
+| Retry shipping same event | Not counted as multiple password changes |
+| Central log store disrupted | Durability mechanism, backlog visibility, and recovery exist |
+| Request contains password or token | Secrets do not appear in audit, tracing, or related auto-logs |
+| Actor and target share same name across two tenants | Accurately traces identity source and scope |
+| Password change done, session handling not done | Two states represented separately, does not falsely report revocation complete |
 
-Một sự kiện Password change hữu ích phải chứng minh đúng điều đã xảy ra mà không tiết lộ bí mật: đúng chủ thể, đúng tài khoản, đúng luồng, đúng giai đoạn và đúng phạm vi kết quả. Chất lượng đó làm cho audit có thể hỗ trợ điều tra và kiểm chứng kiểm soát IAM, thay vì chỉ xác nhận rằng ứng dụng đã ghi thêm một dòng log.
+A useful password change event must prove accurately what happened without disclosing secrets: right subject, right account, right flow, right stage, and right outcome scope. That quality makes audits capable of supporting investigations and verifying IAM controls, rather than merely confirming the application wrote another log line.

@@ -1,464 +1,464 @@
-# Các lỗi thường gặp khi triển khai privacy
+# Common Mistakes When Implementing Privacy
 
-## 1. Từ chính sách đến hành vi thực tế của hệ thống
+## 1. From Policy to Actual System Behavior
 
-Triển khai bảo vệ quyền riêng tư không dừng ở việc ban hành chính sách hoặc đặt một biểu mẫu đồng ý lên giao diện. Kết quả cần đạt là dữ liệu cá nhân được xử lý cho những mục đích đã xác định, với phạm vi cần thiết, sự minh bạch phù hợp và những kiểm soát có thể vận hành trong toàn bộ vòng đời dữ liệu.
+Implementing privacy protection does not stop at issuing a policy or putting a consent form on the interface. The target outcome is that personal data is processed for defined purposes, within necessary scope, with appropriate transparency, and with controls operable across the entire data lifecycle.
 
-Một chương trình có thể có tài liệu rất đầy đủ nhưng vẫn thất bại nếu tác vụ xuất dữ liệu bỏ qua lựa chọn của người dùng, nhà cung cấp nhận thêm thông tin ngoài dự kiến hoặc bản sao cũ được khôi phục sau khi đã xử lý yêu cầu xóa. Các lỗi đó thường xuất hiện ở khoảng cách giữa thiết kế, triển khai và vận hành.
+A program can have thorough documentation yet still fail if an export job ignores user choices, a vendor receives unexpected extra information, or an old backup is restored after a deletion request was processed. Those failures usually appear in the gap between design, implementation, and operations.
 
-Bài học này tổng hợp các lỗi phổ biến và cách xử lý chúng. Mỗi lỗi nên được xem xét qua bốn câu hỏi:
+This lesson summarizes common mistakes and how to address them. Each mistake should be examined through four questions:
 
-1. Dấu hiệu nào cho thấy vấn đề đang tồn tại?
-2. Giả định hoặc cơ chế nào tạo ra vấn đề?
-3. Cần thay đổi điều gì trong quy trình và hệ thống?
-4. Bằng chứng nào cho thấy thay đổi thực sự có hiệu lực?
+1. What symptoms indicate the issue exists?
+2. What assumption or mechanism creates the issue?
+3. What needs to change in processes and systems?
+4. What evidence shows the change is actually effective?
 
-Các tình huống sử dụng nền tảng học tập làm ví dụ: tài khoản người học, lịch sử học, bài làm, gợi ý nội dung, hỗ trợ khách hàng và chia sẻ với đối tác. Nguyên tắc có thể áp dụng sang bối cảnh khác, nhưng yêu cầu pháp lý cụ thể phải được xác định theo hoạt động và phạm vi áp dụng thực tế. Không nên biến một ví dụ kỹ thuật hoặc một thời hạn nội bộ thành nghĩa vụ pháp lý chung.
+Scenarios use a learning platform as an example: learner accounts, learning history, assignments, content recommendations, customer support, and partner sharing. Principles apply to other contexts, while specific legal requirements must be determined by actual activities and applicable scope. Do not turn a technical example or an internal retention period into a universal legal obligation.
 
-## 2. Lỗi 1: đồng nhất privacy với security
+## 2. Mistake 1: Equating Privacy with Security
 
-### Biểu hiện
+### Symptoms
 
-Đội triển khai báo cáo “dữ liệu đã được mã hóa và chỉ người có quyền mới xem được”, rồi coi công việc quyền riêng tư là hoàn tất. Trong khi đó, sản phẩm vẫn thu thập vị trí chi tiết dù chỉ cần múi giờ hoặc giữ lịch sử học không có giới hạn rõ ràng.
+The engineering team reports "data is encrypted and only authorized users can view it," then considers privacy work finished. Meanwhile, the product still collects precise location when only timezone is needed, or retains learning history with no clear limit.
 
-### Vì sao sai?
+### Why Is This Wrong?
 
-An toàn thông tin giúp bảo vệ dữ liệu trước những hành vi như truy cập trái phép, thay đổi hoặc mất mát. Quyền riêng tư còn đặt ra các câu hỏi trước đó: có nên thu thập dữ liệu này không, dùng cho mục đích nào, ai bị ảnh hưởng, có phương án ít xâm phạm hơn không và khi nào phải dừng xử lý?
+Information security protects data against actions such as unauthorized access, alteration, or loss. Privacy also asks prior questions: should this data be collected at all, for what purpose, who is affected, is there a less intrusive option, and when must processing stop?
 
-Một luồng xử lý có thể được bảo vệ rất tốt nhưng vẫn quá mức cần thiết hoặc nằm ngoài kỳ vọng hợp lý của người dùng. Ngược lại, thiết kế đúng mục đích nhưng kiểm soát truy cập yếu cũng không bảo vệ được người có dữ liệu.
+A processing flow can be heavily secured yet still be excessive or outside users' reasonable expectations. Conversely, a well-scoped purpose with weak access controls also fails to protect data subjects.
 
-### Cách khắc phục
+### How to Fix
 
-Với từng hoạt động, xem xét đồng thời:
+For each activity, examine both simultaneously:
 
-- **Tính phù hợp của xử lý:** mục đích, phạm vi dữ liệu, cách thông báo, cơ chế lựa chọn và các quyền liên quan.
-- **Khả năng bảo vệ:** truy cập, mã hóa, giám sát, xử lý sự cố và kiểm soát các bản sao.
+- **Appropriateness of processing:** purpose, data scope, notice presentation, choice mechanisms, and related rights.
+- **Protection capability:** access, encryption, monitoring, incident handling, and control of copies.
 
-Ví dụ, việc mã hóa tọa độ chính xác không thay thế được quyết định chỉ thu thập múi giờ nếu đó là thông tin đủ để gửi nhắc học đúng thời điểm.
+For example, encrypting precise coordinates does not substitute for deciding to collect only timezone if that suffices to send study reminders on time.
 
-### Cách xác minh
+### How to Verify
 
-Trong đánh giá thiết kế, yêu cầu giải thích vì sao mỗi nhóm dữ liệu cần cho mục đích đã nêu. Kiểm tra xem phương án giảm độ chi tiết, xử lý tại thiết bị hoặc không lưu dữ liệu có được cân nhắc hay không. Kết quả đánh giá cần gắn với thay đổi có thể quan sát trong lược đồ dữ liệu và luồng xử lý.
+In design reviews, require explaining why each data category is needed for the stated purpose. Check whether reducing granularity, on-device processing, or not storing data was considered. Review results must tie to observable changes in data schemas and processing flows.
 
-## 3. Lỗi 2: coi privacy là công việc của một bộ phận
+## 3. Mistake 2: Treating Privacy as One Department's Job
 
-### Biểu hiện
+### Symptoms
 
-Tất cả câu hỏi được chuyển cho pháp chế hoặc người phụ trách quyền riêng tư. Nhóm sản phẩm thêm trường dữ liệu, nhóm phân tích cài công cụ mới và nhóm vận hành xuất dữ liệu mà không có người sở hữu quyết định rõ ràng.
+All questions are routed to legal or the privacy officer. Product teams add fields, analytics teams install new tools, and ops teams export data without clear decision owners.
 
-### Hệ quả
+### Consequences
 
-Người đánh giá đưa ra khuyến nghị nhưng không có nhóm thực thi; kỹ sư nhận yêu cầu chung như “hãy tuân thủ privacy” mà không có tiêu chí nghiệm thu. Khi xảy ra vấn đề, không ai biết ai phải tắt luồng, sửa cấu hình hoặc liên hệ nhà cung cấp.
+Reviewers issue recommendations without an implementing team; engineers receive vague requests like "make it privacy compliant" without acceptance criteria. When something goes wrong, nobody knows who must turn off a flow, fix a configuration, or contact a vendor.
 
-### Cách khắc phục
+### How to Fix
 
-Phân công trách nhiệm theo hoạt động cụ thể, thay vì chỉ ghi một tên chung cho toàn bộ chương trình:
+Assign responsibilities by specific activity rather than putting one generic name on the entire program:
 
-| Quyết định hoặc tác vụ | Trách nhiệm cần xác định |
+| Decision or task | Responsibility to define |
 |---|---|
-| Mục đích và lợi ích của xử lý | Ai đề xuất, ai sở hữu và ai phê duyệt theo quy trình nội bộ |
-| Phạm vi dữ liệu và thiết kế | Ai đánh giá mức cần thiết, ai triển khai |
-| Thông báo và lựa chọn | Ai bảo đảm nội dung khớp với hành vi sản phẩm |
-| Xóa và lưu giữ | Ai sở hữu từng kho dữ liệu, ai xử lý ngoại lệ |
-| Nhà cung cấp và chia sẻ | Ai quản lý quan hệ, ai kiểm tra kỹ thuật |
-| Sự cố và yêu cầu của chủ thể | Ai tiếp nhận, ai điều phối, ai có quyền quyết định |
+| Purpose and benefit of processing | Who proposes, who owns, and who approves per internal process |
+| Data scope and design | Who assesses necessity, who implements |
+| Notice and choice | Who ensures content matches product behavior |
+| Deletion and retention | Who owns each data store, who handles exceptions |
+| Vendors and sharing | Who manages relationships, who performs technical checks |
+| Incidents and subject requests | Who receives, who coordinates, who holds decision authority |
 
-Người phụ trách quyền riêng tư hỗ trợ nhận diện yêu cầu và rủi ro; họ không thể thay mọi nhóm vận hành toàn bộ vòng đời dữ liệu.
+Privacy leads help identify requirements and risks; they cannot operate the entire data lifecycle on behalf of every team.
 
-### Cách xác minh
+### How to Verify
 
-Chọn một tình huống cụ thể như “phát hiện công cụ phân tích nhận nội dung bài làm”. Kiểm tra xem tổ chức có xác định ngay được người có quyền ngừng truyền, người đánh giá tác động và người theo dõi khắc phục hay không. Nếu tác vụ không có chủ sở hữu hoặc người thực thi không có quyền cần thiết, trách nhiệm trên giấy chưa đủ.
+Pick a concrete scenario like "discovered analytics tool receives assignment text." Check whether the organization can immediately identify who has authority to stop transmission, who assesses impact, and who tracks remediation. If a task lacks an owner or the executor lacks needed authority, accountability on paper is insufficient.
 
-## 4. Lỗi 3: lập danh mục dữ liệu một lần rồi bỏ quên
+## 4. Mistake 3: Building a Data Inventory Once and Forgetting It
 
-### Biểu hiện
+### Symptoms
 
-Danh mục chỉ có cơ sở dữ liệu chính. Các bản xuất phục vụ hỗ trợ, công cụ phân tích, kho đối tượng, hàng đợi, bản sao thử nghiệm và nhà cung cấp bên ngoài không xuất hiện. Tài liệu không cập nhật sau khi thêm tính năng.
+The catalog lists only the primary database. Support exports, analytics tools, object stores, queues, test copies, and external vendors are absent. Documentation is not updated after adding features.
 
-### Vì sao nguy hiểm?
+### Why Is This Dangerous?
 
-Không thể kiểm soát có hệ thống những nơi chưa biết là có dữ liệu. Bản đồ thiếu làm cho thông báo, xử lý yêu cầu truy cập, xóa và đánh giá rủi ro đều dựa trên một bức tranh không đầy đủ.
+You cannot systematically control places where you do not know data exists. An incomplete map causes notices, access requests, deletions, and risk assessments all to rely on an incomplete picture.
 
-Một trường dữ liệu cũng có thể đi qua nhiều dạng: mã người học trong cơ sở dữ liệu, mã sự kiện trong kho phân tích, tệp xuất có tên tài khoản và thông tin tổng hợp theo nhóm. Mỗi dạng cần được xem xét theo khả năng nhận diện hoặc liên kết thực tế, không chỉ theo tên trường.
+A single data field can also take multiple forms: learner ID in the database, event ID in the analytics warehouse, an export file with account names, and group-level aggregates. Each form must be evaluated by actual identifiability or linkability, not just field name.
 
-### Cách khắc phục
+### How to Fix
 
-Duy trì bản đồ hoạt động xử lý tối thiểu gồm:
+Maintain a minimal map of processing activities including:
 
-- Mục đích và người sở hữu.
-- Nhóm chủ thể, loại dữ liệu và nguồn thu thập.
-- Hệ thống sử dụng, nơi lưu và các bên nhận.
-- Cách truy cập, lưu giữ, thay đổi và xóa.
-- Các phụ thuộc, ngoại lệ đã biết và thời điểm kiểm tra gần nhất.
+- Purpose and owner.
+- Data subject groups, data categories, and collection sources.
+- Systems used, storage locations, and recipients.
+- How data is accessed, retained, modified, and deleted.
+- Dependencies, known exceptions, and last verification date.
 
-Đưa cập nhật bản đồ vào quy trình thay đổi: thêm trường, thêm sự kiện, thêm bên nhận hoặc tái sử dụng dữ liệu đều là tín hiệu cần xem xét.
+Embed map updates into change processes: adding fields, events, recipients, or reusing data are all triggers requiring review.
 
-### Cách xác minh
+### How to Verify
 
-Đối chiếu một mẫu luồng thực tế với danh mục: theo dấu dữ liệu từ giao diện đến API, bộ xử lý nền và nhà cung cấp. So sánh cấu hình tích hợp, lược đồ sự kiện và các tác vụ xuất dữ liệu với điều đã ghi nhận. Không coi việc điền xong bảng danh mục là bằng chứng các luồng đã được bao phủ.
+Cross-check a sample of real flows against the catalog: trace data from UI through APIs, background workers, and vendors. Compare integration configs, event schemas, and export jobs against what is documented. Do not treat filling out an inventory spreadsheet as proof that flows are covered.
 
-## 5. Lỗi 4: thu thập trước, tìm mục đích sau
+## 5. Mistake 4: Collect First, Find a Purpose Later
 
-### Biểu hiện
+### Symptoms
 
-Trường dữ liệu được thêm vì “sau này có thể cần”. Một SDK được cấu hình mặc định để thu toàn bộ sự kiện. Nhóm phân tích muốn lưu nguyên văn mọi câu trả lời của người học để có nhiều khả năng khám phá hơn.
+Data fields are added because "we might need them later." An SDK is left on default settings capturing all events. Analytics wants to store raw text of every learner answer for greater exploratory flexibility.
 
-### Hệ quả
+### Consequences
 
-Thu thập dư làm tăng phạm vi tác động khi có sự cố, chi phí kiểm soát, khó khăn khi đáp ứng quyền và nguy cơ tái sử dụng không phù hợp. Kho dữ liệu lớn không tự tạo ra mục đích rõ ràng.
+Over-collection increases incident blast radius, control costs, difficulty fulfilling rights, and risk of improper reuse. A large data lake does not magically generate a clear purpose.
 
-### Cách khắc phục
+### How to Fix
 
-Trước khi thêm dữ liệu, viết một câu mô tả nhu cầu có thể kiểm tra:
+Before adding data, write a testable need statement:
 
-> “Cần biết người học có hoàn thành bước luyện tập hay không để phát hiện lỗi của luồng này.”
+> "Need to know whether the learner completed the practice step to detect errors in this flow."
 
-Sau đó chọn dạng dữ liệu ít chi tiết nhất vẫn trả lời được nhu cầu. Trong ví dụ trên, một mã kết quả hoàn thành có thể đủ; không mặc định cần toàn bộ nội dung câu trả lời, lịch sử gõ và bản ghi màn hình.
+Then pick the least granular data form that still answers the need. Here, a completion status code may suffice; full answer text, keystroke history, and screen recordings are not needed by default.
 
-Áp dụng các câu hỏi thiết kế:
+Apply design questions:
 
-1. Có thể đạt mục đích mà không thu dữ liệu cá nhân không?
-2. Có thể giảm trường dữ liệu, độ chính xác, tần suất hoặc thời gian lưu không?
-3. Có thể xử lý cục bộ hoặc tổng hợp sớm hơn không?
-4. Khi mục đích kết thúc, cơ chế nào dừng thu và xử lý dữ liệu tồn tại?
+1. Can the purpose be achieved without collecting personal data?
+2. Can fields, precision, frequency, or retention duration be reduced?
+3. Can processing happen locally or be aggregated earlier?
+4. When the purpose ends, what mechanism stops collection and handles existing data?
 
-### Cách xác minh
+### How to Verify
 
-So sánh nhu cầu đã duyệt với payload thực tế, cấu hình SDK và dữ liệu đã lưu. Kiểm tra cả nhánh lỗi vì log hoặc báo lỗi có thể gửi nhiều dữ liệu hơn nhánh thành công. Một tài liệu yêu cầu tối thiểu hóa không có tác dụng nếu SDK vẫn gửi mặc định toàn bộ hồ sơ.
+Compare approved needs against actual payloads, SDK configs, and stored data. Check error paths too, because error logs or crash reports may send more data than success paths. A minimization spec is ineffective if the SDK still sends the full profile by default.
 
-## 6. Lỗi 5: dùng sự đồng ý như lời giải cho mọi hoạt động
+## 6. Mistake 5: Using Consent as the Answer to Everything
 
-### Biểu hiện
+### Symptoms
 
-Tất cả hoạt động được gộp vào một ô “Tôi đồng ý với chính sách”. Các mục đích không liên quan được bật cùng nhau. Người dùng tưởng rằng từ chối hoạt động tùy chọn sẽ mất khả năng dùng chức năng chính. Hệ thống lưu một cờ duy nhất cho mọi mục đích.
+All activities are bundled into one "I agree to the policy" checkbox. Unrelated purposes are enabled together. Users believe refusing optional activities will break core functionality. The system stores a single flag for all purposes.
 
-### Vì sao không đủ?
+### Why Is This Insufficient?
 
-Không phải mọi hoạt động xử lý đều cần hoặc phù hợp để dựa trên cùng một cơ chế. Việc lựa chọn cơ sở xử lý cần được xem xét theo bối cảnh áp dụng. Một nút đồng ý không sửa được mục đích mơ hồ, thu thập quá mức hoặc sự thiếu khả năng thực thi lựa chọn.
+Not every processing activity needs or suits the same mechanism. Selecting a processing basis must be evaluated in the applicable context. A consent button does not fix vague purposes, over-collection, or inability to enforce choices.
 
-Khi tổ chức cung cấp lựa chọn, người dùng cần hiểu những gì đang chọn và hệ thống cần lưu đủ trạng thái để thực thi. Một cờ chung có thể khiến tắt gợi ý học tập đồng thời bị hiểu là tắt mọi thông báo, hoặc ngược lại không có tác dụng với luồng dữ liệu cụ thể nào.
+When an organization offers choices, users must understand what they are choosing and the system must store sufficient state to enforce them. A single catch-all flag can cause turning off study recommendations to look like disabling all notifications, or conversely have no effect on any specific data flow.
 
-### Cách khắc phục
+### How to Fix
 
-Xác định từng mục đích và cơ chế xử lý thích hợp trước khi thiết kế giao diện. Với hoạt động có lựa chọn, cần mô tả rõ các phương án, hệ quả và cách thay đổi; tách những mục đích cần tách theo yêu cầu và bối cảnh thực tế.
+Identify each purpose and appropriate processing mechanism before designing the UI. For choice-based activities, clearly describe options, consequences, and how to change them; separate purposes that need separation per requirements and practical context.
 
-Không diễn giải im lặng, đóng hộp thoại hoặc bỏ dở như đã đồng ý. Khi chưa có quyết định, hệ thống cần có hành vi được xác định rõ phù hợp với hoạt động đó.
+Do not interpret silence, closing a dialog, or abandoning a flow as consent. When no decision has been made, the system must have well-defined behavior appropriate to that activity.
 
-### Cách xác minh
+### How to Verify
 
-Thử các tổ hợp trạng thái: chỉ bật gợi ý, tắt chia sẻ với đối tác, chưa quyết định và thay đổi sau đó. Theo dấu kết quả đến từng nơi thực thi. Kiểm tra xem trạng thái và bằng chứng cần thiết có đủ để trả lời “người dùng đã chọn gì, với phạm vi nào, ở phiên bản nội dung nào” hay không, mà không thu thập thêm dữ liệu không cần thiết.
+Test state combinations: enabling only recommendations, disabling partner sharing, undecided, and changing later. Trace outcomes to every enforcement point. Verify that stored state and necessary evidence answer "what did the user choose, for which scope, and on which notice version" without collecting extra unnecessary data.
 
-## 7. Lỗi 6: thông báo minh bạch nhưng không khớp hành vi
+## 7. Mistake 6: Transparent Notices That Do Not Match Behavior
 
-### Biểu hiện
+### Symptoms
 
-Chính sách ghi “chỉ dùng để hỗ trợ học tập”, nhưng dữ liệu còn được gửi tới công cụ tiếp thị. Giao diện ghi “tắt chia sẻ” trong khi tác vụ nền vẫn hoạt động. Nội dung chính sách dài nhưng thông tin cần cho quyết định lại khó tìm.
+The policy states "used only to support learning," yet data is also sent to marketing tools. The UI says "sharing off" while a background job still runs. Policy text is lengthy, yet key details for decisions are hard to find.
 
-### Nguyên nhân
+### Root Cause
 
-Nội dung được viết tách khỏi kiến trúc và không cập nhật khi sản phẩm thay đổi. Đội triển khai coi minh bạch là số lượng chữ thay vì khả năng hiểu và mức độ chính xác.
+Notice content is drafted separately from architecture and not updated as products change. Teams treat transparency as word count rather than comprehensibility and accuracy.
 
-### Cách khắc phục
+### How to Fix
 
-Gắn nội dung thông báo với danh mục mục đích, dữ liệu và bên nhận thực tế. Cung cấp thông tin vào thời điểm liên quan bằng ngôn ngữ phù hợp với đối tượng sử dụng. Nội dung ngắn tại điểm quyết định và tài liệu chi tiết có thể bổ trợ nhau, miễn người dùng không phải đoán điều quan trọng.
+Tie notice content to the catalog of actual purposes, data, and recipients. Provide information at relevant moments in language suited to the audience. Short just-in-time notices at decision points and detailed documentation can complement each other, provided users do not have to guess important facts.
 
-Khi có thay đổi, xem xét đồng thời:
+When changes occur, review concurrently:
 
-- Hành vi xử lý mới là gì?
-- Nội dung nào cần cập nhật?
-- Người dùng cần được biết hoặc có hành động gì theo yêu cầu áp dụng?
-- Những lựa chọn đã ghi nhận trước đó còn có phạm vi nào?
+- What is the new processing behavior?
+- What notice content needs updating?
+- What must users be informed of or asked to act on per applicable requirements?
+- What scope do previously recorded choices still hold?
 
-### Cách xác minh
+### How to Verify
 
-Chọn một câu trong thông báo và đối chiếu với luồng dữ liệu thực tế. Trong nghiên cứu, yêu cầu người dùng diễn giải lại mục đích và hệ quả bằng lời của họ. Đọc được văn bản không đồng nghĩa hiểu đúng, và mức hiểu tốt không thay thế việc kiểm tra độ chính xác của nội dung.
+Pick a sentence from the notice and compare it against actual data flows. In user research, ask users to paraphrase purposes and consequences in their own words. Reading text does not equate to understanding it, and high comprehension does not replace verifying content accuracy.
 
-## 8. Lỗi 7: thực thi lựa chọn chỉ ở giao diện
+## 8. Mistake 7: Enforcing Choices Only in the UI
 
-### Biểu hiện
+### Symptoms
 
-Cài đặt đã chuyển sang tắt nhưng API vẫn nhận dữ liệu, tác vụ nền vẫn xuất dữ liệu hoặc một thiết bị khác hiển thị trạng thái cũ. Khi dịch vụ quản lý lựa chọn lỗi, hệ thống tự tiếp tục hoạt động tùy chọn mà không có quyết định thiết kế rõ ràng.
+A setting is toggled off, yet APIs still accept data, background jobs still export data, or another device shows the old state. When the preference service fails, the system defaults to continuing optional processing without an explicit design decision.
 
-### Cách khắc phục
+### How to Fix
 
-Xác định nơi quyết định cần được thực thi theo từng mục đích: tại lúc thu thập, khi xử lý, trước khi chia sẻ hoặc ở nhiều điểm. Không chỉ ẩn nút hoặc bỏ một thành phần giao diện.
+Identify where decisions must be enforced per purpose: at collection, during processing, before sharing, or at multiple points. Do not merely hide a button or remove a UI element.
 
-Thiết kế cần làm rõ:
+Design must clarify:
 
-- Nguồn trạng thái nào có thẩm quyền và phạm vi của trạng thái.
-- Cách truyền cập nhật tới các hệ thống liên quan.
-- Xử lý bản sao lưu đệm, tác vụ đã xếp hàng và xử lý đang chạy.
-- Hành vi khi không đọc được trạng thái hoặc đồng bộ thất bại.
-- Cách phát hiện, đối soát và khắc phục sai lệch.
+- Authoritative state source and scope of the state.
+- How updates propagate to relevant systems.
+- Handling cached copies, queued tasks, and in-flight processing.
+- Behavior when state cannot be read or sync fails.
+- How to detect, reconcile, and remediate drift.
 
-Hành vi khi lỗi phải phù hợp với loại xử lý và yêu cầu áp dụng. Không có một quy tắc kỹ thuật duy nhất cho mọi trường hợp; chẳng hạn xử lý tùy chọn và một chức năng thiết yếu có thể có các ràng buộc khác nhau.
+Failure behavior must suit the processing type and applicable requirements. There is no single universal technical rule; for instance, optional processing and an essential feature may carry different constraints.
 
-### Cách xác minh
+### How to Verify
 
-Dùng tình huống từ đầu đến cuối: thay đổi lựa chọn, xác nhận hệ thống nhận được thay đổi, kiểm tra tại đích và kiểm tra những tác vụ chờ. Đưa cả tình huống mất kết nối, cập nhật lặp, thiết bị khác và phục hồi dịch vụ vào phạm vi kiểm tra phù hợp. Nếu chưa kiểm tra được một đích, ghi là chưa có bằng chứng thay vì coi là đạt.
+Run end-to-end scenarios: change a choice, confirm the system received the change, verify at destinations, and check queued jobs. Include offline states, repeated updates, multiple devices, and service recovery in appropriate test scope. If a destination has not been checked, record it as lacking evidence rather than marking it passed.
 
-## 9. Lỗi 8: đặt thời hạn lưu nhưng không có cơ chế kết thúc
+## 9. Mistake 8: Setting Retention Periods Without Termination Mechanisms
 
-### Biểu hiện
+### Symptoms
 
-Bảng dữ liệu có cột ngày hết hạn nhưng không có tác vụ xóa. Nhóm vận hành xóa cơ sở dữ liệu chính nhưng tệp xuất, kho tìm kiếm, bộ đệm và bản sao thử nghiệm vẫn tồn tại. Mọi dữ liệu được giữ vô hạn với lý do “để kiểm toán”.
+Database tables have expiration date columns but no deletion job. Operations deletes from the primary database while exports, search indexes, caches, and test copies remain. Everything is retained indefinitely "for auditing."
 
-### Vì sao khó xử lý?
+### Why Is This Hard to Handle?
 
-Lưu giữ không chỉ là chọn một số ngày. Cần biết thời điểm bắt đầu tính, sự kiện kết thúc mục đích, nơi dữ liệu tồn tại, thao tác xử lý khi hết hạn và các ngoại lệ có căn cứ.
+Retention is not just picking a number of days. You must know when the clock starts, what event ends the purpose, where data resides, what happens upon expiration, and which exceptions have a valid basis.
 
-### Cách khắc phục
+### How to Fix
 
-Thiết kế lịch lưu theo nhóm dữ liệu và mục đích, kèm:
+Design retention schedules by data category and purpose, including:
 
-1. Điều kiện bắt đầu và kết thúc thời hạn.
-2. Hành động khi hết hạn: xóa, giảm chi tiết hoặc ẩn danh thực sự nếu thích hợp.
-3. Các kho và bản sao chịu tác động.
-4. Ngoại lệ, người có quyền chấp nhận và thời điểm xem xét lại.
-5. Theo dõi thực thi và xử lý khi tác vụ thất bại.
+1. Start and end conditions of the retention period.
+2. Action upon expiration: deletion, granularity reduction, or true anonymization if suitable.
+3. Affected stores and copies.
+4. Exceptions, authorized approvers, and reassessment dates.
+5. Execution monitoring and failure handling.
 
-Phải xử lý riêng bài toán sao lưu. Khả năng xóa từng bản ghi trong bản sao lưu phụ thuộc thiết kế, nhưng không nên bỏ qua dữ liệu đó trong chính sách. Cần xác định thời gian lưu, kiểm soát sử dụng và quy trình phục hồi để dữ liệu đã thuộc diện xóa không quay lại phục vụ xử lý ngoài dự kiến.
+Backups must be addressed separately. Record-by-record deletion inside backups depends on design, yet backup data must not be omitted from policy. Define retention durations, access controls, and restore procedures so data marked for deletion does not return to serve unexpected processing.
 
-### Cách xác minh
+### How to Verify
 
-Tạo một trường hợp đủ điều kiện kết thúc lưu giữ rồi kiểm tra kết quả ở các kho liên quan. Thử một lần khôi phục có kiểm soát và xác minh cơ chế áp dụng lại các quyết định xóa hoặc hạn chế cần thiết. Theo dõi cả số lượng quá hạn và tuổi của tác vụ thất bại, thay vì chỉ báo “job đã chạy”.
+Create a record eligible for retention expiration and check outcomes across relevant stores. Run a controlled restore test and verify mechanisms that reapply required deletions or restrictions. Monitor both overdue record counts and failed job age, rather than reporting only "the job ran."
 
-## 10. Lỗi 9: tiếp nhận quyền của chủ thể nhưng không hoàn tất chuỗi xử lý
+## 10. Mistake 9: Accepting Subject Rights Requests Without Completing the Chain
 
-### Biểu hiện
+### Symptoms
 
-Có địa chỉ email tiếp nhận yêu cầu, nhưng không có cách tìm dữ liệu trong các hệ thống. Nhóm hỗ trợ tự gửi tệp xuất mà không kiểm soát người nhận. Mọi yêu cầu đều bị yêu cầu nộp cùng một loại giấy tờ dù mức rủi ro khác nhau.
+There is an email address for requests, yet no way to locate data across systems. Support staff manually send exports without verifying recipients. Every request demands the same identity documents regardless of risk level.
 
-### Hệ quả
+### Consequences
 
-Quy trình có thể vừa chậm vừa làm tăng nguy cơ tiết lộ dữ liệu hoặc thu thêm thông tin nhận dạng không cần thiết. Tác vụ được đánh dấu hoàn thành ngay khi gửi sang nhóm khác, dù chưa có kết quả thực thi.
+The process can be both slow and increase disclosure risk or collect unnecessary identifying info. Tasks are marked complete as soon as they are forwarded to another team, even without execution results.
 
-### Cách khắc phục
+### How to Fix
 
-Thiết kế chuỗi xử lý có chủ sở hữu:
+Design an owned processing chain:
 
 ```text
-Tiếp nhận
-  → xác định loại yêu cầu và phạm vi
-  → xác minh phù hợp với rủi ro
-  → định vị dữ liệu, hệ thống và bên liên quan
-  → đánh giá cách xử lý cùng ngoại lệ áp dụng
-  → thực thi, kiểm tra kết quả
-  → phản hồi và lưu bằng chứng tối thiểu cần thiết
+Intake
+  → classify request type and scope
+  → risk-appropriate verification
+  → locate data, systems, and relevant parties
+  → assess handling and applicable exceptions
+  → execute, verify results
+  → respond and retain minimal required evidence
 ```
 
-Không phải mọi yêu cầu đều dẫn đến cùng một kết quả. Quyền, điều kiện, ngoại lệ và thời hạn phụ thuộc bối cảnh áp dụng. Tuy nhiên, tổ chức vẫn cần khả năng giải thích quyết định và theo dõi phần chưa thực hiện được.
+Not every request yields the same outcome. Rights, conditions, exceptions, and timelines depend on applicable context. Still, the organization needs the ability to explain decisions and track unfulfilled parts.
 
-Xác minh danh tính nên tương xứng với nguy cơ gửi dữ liệu hoặc thao tác nhầm người. Không mặc định yêu cầu giấy tờ đầy đủ khi đã có cơ chế tài khoản đáng tin cậy và một phương án ít thu thập hơn phù hợp. Ngược lại, không chỉ dựa vào một email tự khai khi việc tiết lộ có thể gây tác động đáng kể.
+Identity verification should be proportionate to the risk of misdirected data or action. Do not demand full identity papers by default when reliable account authentication and a less data-intensive option suit the case. Conversely, do not rely solely on a self-declared email when disclosure could cause significant harm.
 
-### Cách xác minh
+### How to Verify
 
-Diễn tập một yêu cầu với tài khoản kiểm thử có dữ liệu ở nhiều hệ thống. Kiểm tra định tuyến, phạm vi tìm kiếm, cách giao kết quả và bằng chứng hoàn tất. Đo thời gian từ tiếp nhận đến kết quả thực tế, đồng thời tách thời gian chờ và trường hợp cần làm rõ; không chỉ đo tốc độ gửi thư xác nhận.
+Run a drill with a test account containing data across multiple systems. Check routing, search scope, delivery method, and completion evidence. Measure time from intake to actual outcome, separating wait times and clarification cases; do not measure only how fast acknowledgment emails go out.
 
-## 11. Lỗi 10: gọi dữ liệu đã mã hóa hoặc đổi mã là vô danh
+## 11. Mistake 10: Calling Encrypted or Coded Data "Anonymous"
 
-### Biểu hiện
+### Symptoms
 
-Email được băm, tên được thay bằng mã hoặc dữ liệu được mã hóa, rồi tổ chức cho rằng không còn phải xem xét quyền riêng tư. Bảng dữ liệu vẫn chứa lịch sử chi tiết có thể liên kết lại với người học qua các nguồn khác.
+Emails are hashed, names replaced with codes, or data encrypted, and the organization assumes privacy review is no longer needed. Tables still hold detailed history that can be linked back to learners via other sources.
 
-### Vì sao sai?
+### Why Is This Wrong?
 
-Mã hóa bảo vệ khả năng đọc khi không có khóa; đổi mã hoặc giả danh có thể giảm mức lộ trực tiếp. Những biện pháp này không tự loại bỏ khả năng nhận diện, liên kết hoặc suy luận. Băm một giá trị dễ đoán cũng không mặc định làm giá trị đó không thể đối chiếu.
+Encryption protects readability without the key; coding or pseudonymization can reduce direct exposure. These measures do not automatically eliminate identifiability, linkability, or inference. Hashing predictable values also does not automatically prevent matching.
 
-Khả năng ẩn danh cần được đánh giá theo dữ liệu, bối cảnh chia sẻ, nguồn bổ sung và các phương tiện nhận diện có liên quan. Một phép biến đổi đơn lẻ hoặc việc bỏ cột tên không đủ để đưa ra kết luận chung.
+Anonymization must be assessed based on the data, sharing context, auxiliary sources, and relevant means of identification. A single transformation or dropping a name column is insufficient for a blanket conclusion.
 
-### Cách khắc phục
+### How to Fix
 
-Dùng đúng thuật ngữ và đánh giá rủi ro còn lại. Kiểm soát bảng ánh xạ, khóa, quyền truy cập và khả năng liên kết. Nếu cần chia sẻ dữ liệu tổng hợp, xem xét nhóm nhỏ, tổ hợp thuộc tính hiếm và khả năng suy ra thông tin từ nhiều lần công bố.
+Use accurate terminology and assess residual risk. Govern mapping tables, keys, access permissions, and linkability. If sharing aggregated data, evaluate small groups, rare attribute combinations, and differencing attacks across multiple releases.
 
-### Cách xác minh
+### How to Verify
 
-Kiểm tra những trường còn lại và bối cảnh người nhận. Đặt câu hỏi: có thể liên kết qua thời gian, đối chiếu với tài khoản hoặc nhận ra một cá nhân nhờ mẫu hành vi đặc biệt không? Báo rõ giả định và giới hạn; không gắn nhãn “anonymous” chỉ theo tên tệp hoặc cấu hình công cụ.
+Inspect remaining fields and the recipient's context. Ask: can records be linked over time, matched against accounts, or an individual recognized by a distinctive behavior pattern? State assumptions and limits clearly; do not label data "anonymous" solely by filename or tool settings.
 
-## 12. Lỗi 11: chuyển trách nhiệm cho nhà cung cấp
+## 12. Mistake 11: Offloading Responsibility to Vendors
 
-### Biểu hiện
+### Symptoms
 
-Nhà cung cấp nói “đáp ứng privacy”, nên tổ chức không kiểm tra SDK gửi gì hoặc cấu hình lưu giữ. Hợp đồng có điều khoản bảo vệ dữ liệu nhưng tích hợp thực tế vẫn gửi toàn bộ hồ sơ người học khi chỉ cần một mã giao dịch.
+A vendor claims "privacy compliant," so the organization skips checking what the SDK sends or retention settings. Contracts contain data protection clauses, yet the actual integration sends the entire learner profile when only a transaction ID is needed.
 
-### Cách khắc phục
+### How to Fix
 
-Xem xét cả quan hệ quản trị lẫn triển khai thực tế:
+Examine both governance relationships and actual implementation:
 
-- Vai trò và phạm vi xử lý của từng bên trong bối cảnh cụ thể.
-- Mục đích, loại dữ liệu, bên nhận tiếp theo và các địa điểm xử lý liên quan.
-- Cấu hình thu thập, khả năng hạn chế chia sẻ và thời hạn lưu.
-- Hỗ trợ yêu cầu của chủ thể, sự cố và kết thúc dịch vụ.
-- Cơ chế thay đổi, thông báo, đối soát và xử lý khi nhà cung cấp không đáp ứng.
+- Roles and processing scope of each party in the specific context.
+- Purposes, data types, downstream recipients, and relevant processing locations.
+- Collection settings, sharing restriction capabilities, and retention limits.
+- Support for subject requests, incidents, and service termination.
+- Mechanisms for changes, notifications, reconciliation, and non-compliance handling.
 
-Đánh giá yêu cầu đối với việc chuyển dữ liệu qua phạm vi pháp lý liên quan khi thực tế có hoạt động đó. Không dùng một mẫu hợp đồng duy nhất để suy ra mọi tình huống chia sẻ đều phù hợp.
+Assess cross-jurisdictional transfer requirements where such activity actually occurs. Do not use a single contract template to infer every sharing scenario is compliant.
 
-### Cách xác minh
+### How to Verify
 
-Kiểm tra lưu lượng hoặc payload trong môi trường phù hợp, so sánh với cấu hình và thỏa thuận. Thử luồng ngừng dịch vụ hoặc yêu cầu xử lý dữ liệu tại bên nhận. Bằng chứng có thể gồm kết quả kiểm tra tích hợp, xác nhận phù hợp từ nhà cung cấp và những giới hạn chưa giải quyết; chứng nhận chung không thay thế tất cả các kiểm tra này.
+Inspect traffic or payloads in an appropriate environment and compare against configs and agreements. Test offboarding flows or recipient data-handling requests. Evidence may include integration test results, appropriate vendor confirmations, and unresolved limitations; generic certifications do not replace all of these checks.
 
-## 13. Lỗi 12: đánh giá tác động quá muộn hoặc chỉ để đủ hồ sơ
+## 13. Mistake 12: Running Impact Assessments Too Late or Just for Paperwork
 
-### Biểu hiện
+### Symptoms
 
-Đánh giá tác động quyền riêng tư được thực hiện ngay trước khi ra mắt, khi kiến trúc và hợp đồng đã chốt. Tài liệu chỉ đánh dấu “có mã hóa”, không mô tả ảnh hưởng đến người học hoặc các phương án thay thế.
+A privacy impact assessment happens right before launch, when architecture and contracts are locked. Documentation merely checks "encrypted" without describing learner impact or alternatives.
 
-### Hệ quả
+### Consequences
 
-Đội đánh giá khó giảm rủi ro từ gốc. Các biện pháp cuối cùng chỉ còn là thêm thông báo và chấp nhận rủi ro, dù thiết kế ít thu thập hơn có thể đã khả thi ở giai đoạn đầu.
+Reviewers struggle to reduce risk at the root. Remaining measures are limited to adding notices and accepting risk, even when a lower-collection design was feasible early on.
 
-### Cách khắc phục
+### How to Fix
 
-Sàng lọc rủi ro từ lúc hình thành ý tưởng, nhất là khi có thay đổi đáng kể về mục đích, quy mô, loại dữ liệu, công nghệ hoặc đối tượng chịu tác động. Việc có bắt buộc thực hiện một loại đánh giá cụ thể hay không phải được xác định theo yêu cầu áp dụng; đánh giá rủi ro sớm vẫn hữu ích cho quyết định thiết kế.
+Screen for risk at ideation, especially upon significant changes to purpose, scale, data types, technology, or affected groups. Whether a specific statutory assessment is required must be determined by applicable requirements; early risk evaluation still helps design choices.
 
-Đánh giá nên thể hiện:
+Assessments should cover:
 
-1. Hoạt động dự kiến và người có thể bị ảnh hưởng.
-2. Tính cần thiết và phạm vi dữ liệu.
-3. Các kịch bản gây tác động, bao gồm xử lý đúng quyền truy cập nhưng không phù hợp mục đích.
-4. Phương án thay thế và biện pháp giảm rủi ro.
-5. Rủi ro còn lại, trách nhiệm quyết định và điều kiện xem xét lại.
+1. Planned activity and who may be affected.
+2. Necessity and data scope.
+3. Impact scenarios, including authorized access that violates purpose.
+4. Alternatives and risk mitigations.
+5. Residual risk, decision ownership, and re-review conditions.
 
-Ví dụ, tính năng tự suy luận năng lực từ toàn bộ lịch sử học cần được đánh giá về chất lượng dữ liệu, khả năng suy luận sai, mức minh bạch và tác động của cách dùng kết quả. Không chỉ kiểm tra nơi lưu bảng suy luận.
+For example, automatically inferring proficiency from full learning history must be assessed for data quality, misinference risk, transparency, and impact of how results are used—not merely where the inference table is stored.
 
-### Cách xác minh
+### How to Verify
 
-Tìm dấu vết đánh giá đã thay đổi quyết định: giảm trường dữ liệu, đổi mặc định, giới hạn người nhận hoặc hoãn một cách sử dụng rủi ro. Nếu đánh giá không thể chỉ ra điều kiện vận hành và người theo dõi, đó có thể chỉ là hồ sơ tĩnh.
+Look for traces where assessments changed decisions: dropped fields, altered defaults, restricted recipients, or deferred risky uses. If an assessment cannot point to operating conditions and monitors, it may just be static paperwork.
 
-## 14. Lỗi 13: bảo vệ dữ liệu chính nhưng quên dữ liệu vận hành và phát sinh
+## 14. Mistake 13: Protecting Primary Data While Forgetting Operational and Derived Data
 
-### Biểu hiện
+### Symptoms
 
-Dữ liệu bài làm được kiểm soát trong cơ sở dữ liệu, nhưng xuất hiện nguyên văn trong log, công cụ báo lỗi, vé hỗ trợ hoặc môi trường thử nghiệm. Dữ liệu suy luận và kết quả cá nhân hóa không được đưa vào bản đồ vòng đời.
+Assignment data is controlled in the database, yet appears verbatim in logs, error trackers, support tickets, or test environments. Inferred data and personalization outputs are excluded from lifecycle maps.
 
-### Cách khắc phục
+### How to Fix
 
-Đưa log, bản xuất, tệp tạm, dữ liệu thử nghiệm và thông tin suy luận vào đánh giá phù hợp với khả năng liên quan đến cá nhân. Dùng dữ liệu giả lập hoặc dữ liệu đã được xử lý phù hợp cho phát triển khi đáp ứng được nhu cầu. Hạn chế ghi nội dung tự do vì người dùng có thể đưa vào đó thông tin nhạy cảm ngoài dự kiến.
+Include logs, exports, temp files, test data, and inferred info in assessments commensurate with their potential to relate to individuals. Use synthetic or appropriately processed data for development when sufficient. Limit free-text logging because users may input unexpected sensitive data.
 
-Với dữ liệu phái sinh, cần xác định nguồn gốc, mục đích, nơi sử dụng và cách sửa hoặc xử lý khi dữ liệu nguồn thay đổi. Nếu có mô hình học máy, tác động của yêu cầu liên quan đến dữ liệu lên tập huấn luyện, bản sao và mô hình cần được đánh giá theo kiến trúc cùng nghĩa vụ áp dụng. Không mặc định rằng xóa bản ghi nguồn luôn xóa mọi ảnh hưởng, cũng không mặc định mọi trường hợp đều đòi hỏi cùng một biện pháp đối với mô hình.
+For derived data, identify sources, purposes, usage locations, and how to correct or handle it when source data changes. If machine learning models exist, the impact of data requests on training sets, copies, and models must be assessed per architecture and applicable obligations. Do not assume deleting a source record always removes all influence, nor assume every case requires the exact same model action.
 
-### Cách xác minh
+### How to Verify
 
-Kiểm tra luồng lỗi và quy trình hỗ trợ bằng dữ liệu kiểm thử có đánh dấu. Theo dấu xem dữ liệu có đi vào hệ thống quan sát hoặc bản xuất nào không. Kiểm tra quyền truy cập và thời hạn lưu ở các nơi đó; không chỉ xem cấu hình cơ sở dữ liệu chính.
+Test error paths and support workflows with tagged test data. Trace whether data enters observability systems or exports. Check access controls and retention periods in those locations; do not inspect only primary database configs.
 
-## 15. Lỗi 14: đo hoạt động thay vì đo hiệu lực
+## 15. Mistake 14: Measuring Activity Instead of Effectiveness
 
-### Biểu hiện
+### Symptoms
 
-Dashboard chỉ có số người hoàn thành khóa đào tạo, số chính sách đã ban hành và số biểu mẫu đã ký. Tỷ lệ đồng ý cao được coi là bằng chứng lựa chọn tốt. Tác vụ xóa được báo thành công khi đã chạy, dù chưa kiểm tra dữ liệu còn tồn tại.
+Dashboards show only training completion counts, published policies, and signed forms. High opt-in rates are treated as proof of good choice design. Deletion jobs report success simply for running, without checking remaining data.
 
-### Vì sao chưa đủ?
+### Why Is This Insufficient?
 
-Các chỉ số hoạt động cho biết đã làm việc gì, nhưng chưa trả lời người có dữ liệu được bảo vệ ra sao. Một khóa đào tạo có nhiều người hoàn thành vẫn có thể không thay đổi hành vi, và một quy trình xử lý nhanh có thể vẫn xử lý sai phạm vi.
+Activity metrics tell you what tasks were performed, not how well data subjects are protected. High training completion may still fail to change behavior, and a fast workflow can still process the wrong scope.
 
-### Cách khắc phục
+### How to Fix
 
-Kết hợp chỉ số đầu vào với bằng chứng kết quả:
+Pair input metrics with outcome evidence:
 
-| Hoạt động | Bằng chứng về hiệu lực cần bổ sung |
+| Activity | Effectiveness evidence to add |
 |---|---|
-| Đã lập danh mục dữ liệu | Mẫu luồng thực tế khớp danh mục, những điểm thiếu được theo dõi |
-| Đã triển khai cài đặt lựa chọn | Người dùng hiểu và thao tác được; hệ thống thực thi đúng |
-| Đã chạy xóa định kỳ | Dữ liệu đủ điều kiện đã được xử lý ở phạm vi cần thiết; lỗi được phát hiện |
-| Đã đào tạo | Người tham gia giải quyết được tình huống liên quan đến vai trò |
-| Đã ký thỏa thuận với nhà cung cấp | Tích hợp và cấu hình thực tế phù hợp phạm vi đã xem xét |
+| Built data inventory | Sample real flows match inventory; gaps are tracked |
+| Deployed choice settings | Users understand and can operate them; systems enforce properly |
+| Ran scheduled deletion | Eligible data handled within required scope; errors detected |
+| Delivered training | Participants can resolve scenarios relevant to their roles |
+| Signed vendor agreement | Actual integrations and configs match reviewed scope |
 
-Công bố mẫu số, phạm vi kiểm tra và phần chưa có bằng chứng. Không gộp mọi chiều thành một điểm tổng rồi để chỉ số tốt che lấp một lỗi nghiêm trọng như tiếp tục chia sẻ sau khi đã tắt.
+Publish denominators, test scope, and gaps lacking evidence. Do not collapse dimensions into one overall score that lets good numbers mask a serious flaw like continued sharing after opt-out.
 
-### Cách xác minh
+### How to Verify
 
-Mỗi chỉ số phải gắn với một câu hỏi quyết định và hành động khi kết quả xấu. Nếu không ai biết cần làm gì khi chỉ số thay đổi, nên xem lại giá trị của chỉ số đó.
+Every metric must tie to a decision question and an action when results worsen. If nobody knows what to do when a metric shifts, reconsider the metric's value.
 
-## 16. Lỗi 15: triển khai một lần, thiếu cơ chế quản lý thay đổi
+## 16. Mistake 15: Implementing Once Without Change Management
 
-### Biểu hiện
+### Symptoms
 
-Tính năng được phê duyệt ở lần đầu nhưng không được xem xét khi thêm SDK, bên nhận hoặc mục đích mới. Một đợt rollback phần mềm khôi phục cấu hình chia sẻ cũ hoặc phiên bản giao diện không khớp trạng thái lựa chọn đang lưu.
+A feature is approved at initial launch but never re-reviewed when adding SDKs, recipients, or new purposes. A software rollback restores an old sharing configuration, or a UI version mismatches stored choice states.
 
-### Cách khắc phục
+### How to Fix
 
-Gắn privacy vào quy trình thay đổi và vận hành:
+Embed privacy into change and operations workflows:
 
-- Có tín hiệu yêu cầu xem xét lại khi phạm vi xử lý thay đổi.
-- Quản lý phiên bản nội dung, cấu hình, lược đồ sự kiện và phạm vi lựa chọn khi cần.
-- Kiểm tra trước khi phát hành các hành vi có rủi ro cao.
-- Có kế hoạch ứng phó khi phát hiện xử lý ngoài dự kiến, gồm khả năng ngừng một luồng cụ thể.
-- Xem xét tác động của rollback, phục hồi và di chuyển dữ liệu.
-- Theo dõi những điều kiện hoặc biện pháp còn lại sau quyết định phát hành.
+- Triggers requiring re-review when processing scope changes.
+- Versioning for notice content, configs, event schemas, and choice scopes when needed.
+- Pre-release checks for high-risk behaviors.
+- Response plans when unexpected processing is detected, including the ability to halt a specific flow.
+- Assessing impacts of rollbacks, restores, and data migrations.
+- Tracking conditions or open actions following release decisions.
 
-Rollback mã nguồn không được mặc định đồng nghĩa khôi phục hợp lệ mọi trạng thái dữ liệu hoặc quyết định của người dùng. Cần thiết kế riêng cách giữ và đối soát những trạng thái đó.
+Code rollbacks must not automatically imply validly reverting all data states or user decisions. Design separately how those states are preserved and reconciled.
 
-### Cách xác minh
+### How to Verify
 
-Diễn tập một thay đổi có thể xảy ra: thêm bên nhận, thay lược đồ sự kiện hoặc quay lại phiên bản trước. Kiểm tra danh mục, thông báo, lựa chọn và thực thi có còn đồng bộ không. Các kiểm tra phải dựa trên hành vi mong đợi và rủi ro, không chỉ kiểm tra rằng một cấu hình tồn tại.
+Drill a plausible change: adding a recipient, altering an event schema, or rolling back to a prior version. Check whether catalogs, notices, choices, and enforcement remain synchronized. Checks must be based on expected behavior and risk, not merely verifying a config exists.
 
-## 17. Ưu tiên khắc phục khi có nhiều lỗi cùng lúc
+## 17. Prioritizing Remediation When Many Mistakes Occur at Once
 
-Không nên cố sửa mọi vấn đề bằng một chiến dịch viết lại tài liệu. Bắt đầu từ tác động và khả năng kiểm soát thực tế.
+Do not try to fix everything through a documentation rewrite campaign. Start from real impact and practical control.
 
-### 17.1. Xác định điều đang gây tác động
+### 17.1. Identify What Is Causing Active Impact
 
-Làm rõ:
+Clarify:
 
-- Hoạt động xử lý nào đang diễn ra và có nằm ngoài phạm vi đã xác định không?
-- Dữ liệu nào, ai và những bên nhận nào chịu ảnh hưởng?
-- Có thể giảm thu thập, ngừng chia sẻ hoặc hạn chế truy cập để giảm tác động ngay không?
-- Có cần kích hoạt quy trình xử lý sự cố hoặc nghĩa vụ liên quan theo bối cảnh không?
+- Which processing activities are active and fall outside defined scope?
+- Which data, individuals, and recipients are affected?
+- Can collection be reduced, sharing stopped, or access restricted to lower impact immediately?
+- Must incident response or context-specific obligations be triggered?
 
-Khi phát hiện dữ liệu đang tiếp tục được gửi tới một bên ngoài phạm vi, việc điều tra và hạn chế luồng đó thường cấp thiết hơn việc chuẩn hóa hình thức toàn bộ tài liệu.
+When data continues flowing to an out-of-scope party, investigating and restricting that flow is usually far more urgent than formatting all documentation.
 
-### 17.2. Sửa nguyên nhân và các bản sao liên quan
+### 17.2. Fix Root Causes and Related Copies
 
-Không chỉ sửa màn hình. Nếu vấn đề bắt nguồn từ một cờ lựa chọn chung, cần xem xét mô hình trạng thái và nơi sử dụng. Nếu xóa thiếu do chưa biết các bản sao, cần bổ sung bản đồ và quy trình quản lý kho dữ liệu.
+Do not patch only the screen. If an issue stems from a shared preference flag, review the state model and all consumers. If deletion is incomplete due to unknown copies, expand the data map and store management processes.
 
-Mỗi việc khắc phục cần có chủ sở hữu, phạm vi, thời điểm dự kiến, tiêu chí hoàn tất và cách quản lý rủi ro trong lúc chờ. Ngoại lệ phải cụ thể và có thời điểm xem xét lại; một ô “đã chấp nhận rủi ro” không nên trở thành lý do giữ vấn đề vô thời hạn.
+Every remediation item needs an owner, scope, target date, completion criteria, and interim risk management. Exceptions must be specific and have review dates; a "risk accepted" box should not become a reason to leave an issue open indefinitely.
 
-### 17.3. Kiểm tra lại bằng tình huống gây lỗi ban đầu
+### 17.3. Re-test Using the Original Failure Scenario
 
-Ví dụ:
+Examples:
 
-| Lỗi phát hiện | Thay đổi | Bằng chứng hoàn tất |
+| Discovered flaw | Change | Completion evidence |
 |---|---|---|
-| SDK gửi nội dung bài làm | Loại trường khỏi payload và hạn chế cấu hình thu thập | Kiểm tra luồng thành công, lỗi và gửi lại không còn trường đó |
-| Tắt chia sẻ nhưng job chờ vẫn chạy | Áp dụng kiểm tra trạng thái tại điểm phù hợp | Tác vụ đã xếp hàng được xử lý đúng theo quyết định có hiệu lực |
-| Bản xuất vượt thời hạn lưu | Bổ sung lịch lưu và xử lý bản tồn tại | Kiểm tra kho xuất cùng báo cáo tác vụ thất bại |
-| Người học không tìm được cách đổi ý | Sửa đường dẫn và nội dung cài đặt | Kiểm thử tác vụ có ghi nhận người cần trợ giúp, không chỉ người hoàn thành |
+| SDK sends assignment content | Remove field from payload and restrict collection config | Check success, error, and retry flows no longer contain the field |
+| Sharing off yet queued job runs | Add state check at appropriate execution point | Queued jobs act according to the effective decision |
+| Exports exceed retention | Add retention schedule and handle existing files | Check export store alongside failed-job reports |
+| Learners cannot find how to change mind | Fix navigation path and settings copy | Task testing recording users needing help, not just completers |
 
-Sau đó kiểm tra những trường hợp tương tự có cùng nguyên nhân. Đây là cách tránh sửa một triệu chứng trong khi lỗi vẫn tồn tại ở luồng khác.
+Then check similar cases sharing the same root cause. This avoids patching one symptom while the defect persists in another flow.
 
-## 18. Tình huống tổng hợp
+## 18. Comprehensive Scenario
 
-Một nền tảng học tập ra mắt tính năng gợi ý lộ trình. Nhóm đã viết chính sách và mã hóa cơ sở dữ liệu. Sau phát hành, họ phát hiện:
+A learning platform launches a learning-path recommendation feature. The team wrote a policy and encrypted the database. Post-release, they discover:
 
-- Công cụ phân tích nhận cả nội dung bài làm dù chỉ cần kết quả hoàn thành.
-- Tùy chọn gợi ý và chia sẻ đối tác bị gộp trong một cờ.
-- Khi người học tắt lựa chọn, giao diện cập nhật nhưng bản xuất đã xếp hàng vẫn chạy.
-- Dữ liệu hỗ trợ được sao chép sang môi trường thử nghiệm và không có lịch xử lý khi hết nhu cầu.
+- Analytics receives full assignment text even though only completion status is needed.
+- Recommendation opt-in and partner sharing are bundled under one flag.
+- When learners turn off the choice, the UI updates yet queued exports still run.
+- Support data was copied to a test environment with no disposal schedule once no longer needed.
 
-Một kế hoạch khắc phục hợp lý gồm bốn nhóm việc liên kết:
+A sound remediation plan has four linked workstreams:
 
-1. **Giảm tác động đang diễn ra:** đánh giá phạm vi, hạn chế các luồng ngoài dự kiến và kích hoạt quy trình xử lý phù hợp nếu cần.
-2. **Sửa thiết kế:** xác định lại mục đích, giảm trường dữ liệu, tách trạng thái cần thiết và làm rõ lựa chọn.
-3. **Sửa vận hành:** bổ sung kiểm tra tại điểm thực thi, quản lý các tác vụ chờ, lịch lưu và dữ liệu thử nghiệm.
-4. **Ngăn tái diễn:** gắn cập nhật bản đồ dữ liệu, đánh giá SDK và kiểm tra tình huống vào quy trình thay đổi.
+1. **Reduce ongoing impact:** assess scope, restrict unexpected flows, and trigger appropriate response processes if needed.
+2. **Fix design:** redefine purposes, minimize fields, separate required states, and clarify choices.
+3. **Fix operations:** add enforcement checks, manage queued jobs, retention schedules, and test data.
+4. **Prevent recurrence:** tie data map updates, SDK reviews, and scenario tests into change management.
 
-Nhóm không thể kết luận thành công chỉ từ việc “đã cập nhật chính sách”. Họ cần bằng chứng payload đã giảm, trạng thái được thực thi, bản sao liên quan được xử lý và người học hiểu được các phương án.
+The team cannot declare success simply from "updated the policy." They need evidence that payloads dropped, states are enforced, relevant copies were handled, and learners understand the options.
 
-## 19. Câu hỏi tự kiểm tra trước và sau triển khai
+## 19. Pre- and Post-Deployment Self-Check Questions
 
-Dùng các câu hỏi sau cho một hoạt động xử lý cụ thể:
+Use these questions for a specific processing activity:
 
-1. Có mô tả được mục đích và lý do cần từng nhóm dữ liệu không?
-2. Bản đồ có bao gồm bên nhận, dữ liệu vận hành và các bản sao quan trọng không?
-3. Cơ chế xử lý và lựa chọn đã được xác định phù hợp với bối cảnh chưa?
-4. Thông báo có đúng với hành vi thực tế và xuất hiện vào lúc phù hợp không?
-5. Có kiểm tra từ quyết định của người dùng đến đích thực thi không?
-6. Khi đồng bộ lỗi, tác vụ chờ hoặc rollback xảy ra, điều gì sẽ diễn ra?
-7. Lưu giữ có cơ chế thực thi, theo dõi lỗi và xử lý khi phục hồi không?
-8. Yêu cầu của chủ thể có thể đi đến kết quả được xác minh hay chỉ được chuyển tiếp?
-9. Có phân biệt mã hóa, giả danh và ẩn danh theo rủi ro thực tế không?
-10. Nhà cung cấp và cấu hình tích hợp có khớp với phạm vi đã xem xét không?
-11. Có người sở hữu từng phát hiện và đủ quyền thực hiện khắc phục không?
-12. Bằng chứng nào cho thấy kiểm soát đang hoạt động, và phần nào còn chưa biết?
+1. Can we state the purpose and why each data category is needed?
+2. Does the map cover recipients, operational data, and critical copies?
+3. Are processing mechanisms and choices defined appropriately for the context?
+4. Do notices match actual behavior and appear at the right moments?
+5. Is enforcement verified from user decision to destination?
+6. What happens upon sync failures, queued tasks, or rollbacks?
+7. Does retention have execution mechanisms, failure monitoring, and post-restore handling?
+8. Do subject requests reach verified outcomes rather than just being forwarded?
+9. Are encryption, pseudonymization, and anonymization distinguished per actual risk?
+10. Do vendors and integration configs match the reviewed scope?
+11. Does every finding have an owner with authority to execute remediation?
+12. What evidence shows controls work, and what remains unknown?
 
-Danh sách này giúp định hướng kiểm tra; nó không thay thế đánh giá rủi ro hoặc việc xác định yêu cầu áp dụng. Điểm quan trọng là chuyển mỗi câu trả lời thành một hành vi, một người chịu trách nhiệm và một bằng chứng có thể kiểm chứng trong hệ thống.
+This list guides inspection; it does not replace risk assessment or determining applicable requirements. What matters is turning every answer into behavior, an accountable owner, and verifiable evidence inside the system.

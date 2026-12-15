@@ -1,96 +1,96 @@
-# Credential submission — Gửi bằng chứng xác thực
+# Credential Submission — Submitting Authentication Evidence
 
-> **Chương:** Authentication flow  
-> **Chủ đề:** Credential submission
+> **Chapter:** Authentication flow  
+> **Topic:** Credential submission
 
-**Credential submission** là giai đoạn client đưa **bằng chứng xác thực** tới thành phần có thẩm quyền kiểm tra trong một luồng đăng nhập. Với mật khẩu, bằng chứng thường là mật khẩu được gửi qua kênh TLS tới máy chủ xác thực. Với OTP, đó là một mã ngắn có thời hạn. Với passkey/WebAuthn, client gửi **phản hồi có chữ ký** đối với một thử thách mới, không gửi khóa riêng. Với chứng chỉ client, bằng chứng sở hữu khóa được tạo trong bắt tay TLS. Với đăng nhập qua Identity Provider (IdP), ứng dụng dựa vào kết quả xác thực do IdP cung cấp, thay vì thu thập mật khẩu của IdP.
+**Credential submission** is the stage in a login flow where the client delivers **authentication evidence** to the component authorized to verify it. For passwords, the evidence is typically a password sent over a TLS channel to the authentication server. For OTP, it is a short, time-limited code. For passkeys/WebAuthn, the client sends a **signed response** to a fresh challenge, never sending the private key. For client certificates, proof of key possession is generated during the TLS handshake. For Identity Provider (IdP) login, the application relies on the authentication result provided by the IdP rather than collecting the IdP's password.
 
-Chính sự khác nhau này làm rõ một nguyên lý quan trọng: **không phải mọi credential đều được “gửi” dưới dạng bí mật có thể tái sử dụng**. Thiết kế một bước submission an toàn phải hiểu loại bằng chứng, nơi nó được kiểm tra, cách ràng buộc với phiên và mục đích, cùng những ranh giới tin cậy mà nó đi qua.
+This difference clarifies an essential principle: **not every credential is "submitted" as a reusable secret**. Designing a secure submission step requires understanding the type of evidence, where it is verified, how it is bound to the session and purpose, and the trust boundaries it crosses.
 
-Bài học tập trung vào bước gửi credential trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**: từ mật khẩu, MFA, passkey và chứng chỉ tới phiên/token, phòng chống phishing, replay, lạm dụng đăng nhập và bảo vệ đường truyền. Phần xác minh credential, phát hành phiên và kiểm tra quyền được nhắc tới để đặt bước submission vào đúng ngữ cảnh, nhưng là các quyết định riêng.
+This lesson focuses on the credential submission step within the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module: spanning passwords, MFA, passkeys, and certificates through sessions/tokens, phishing prevention, replay mitigation, login abuse defenses, and transport protection. Credential verification, session issuance, and authorization checks are referenced to place submission in proper context, though they remain distinct decisions.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích chính xác **credential submission** nằm ở đâu trong authentication flow và vì sao không được đồng nhất với xác thực thành công.
-2. Phân biệt dữ liệu được gửi ở các luồng password, OTP, passkey/WebAuthn, client certificate và đăng nhập liên kết OIDC.
-3. Mô hình hóa các ranh giới tin cậy giữa giao diện, trình duyệt/ứng dụng, reverse proxy, backend, authentication service và IdP.
-4. Thiết kế request submission qua TLS an toàn, tránh lộ bí mật qua URL, log, analytics, browser storage và hệ thống trung gian.
-5. Nhận diện phishing, replay, credential stuffing, login CSRF, user enumeration và các đường vòng của MFA.
-6. Định nghĩa hành vi server khi nhận credential: validation, rate limiting, challenge binding, xử lý lỗi, logging, chuyển bước và phát hành phiên.
+1. Explain accurately where **credential submission** sits in an authentication flow and why it must not be equated with successful authentication.
+2. Distinguish the data transmitted in password, OTP, passkey/WebAuthn, client certificate, and federated OIDC login flows.
+3. Model trust boundaries across the UI, browser/app, reverse proxy, backend, authentication service, and IdP.
+4. Design secure submission requests over TLS, preventing secret leakage via URLs, logs, analytics, browser storage, and intermediaries.
+5. Identify phishing, replay, credential stuffing, login CSRF, user enumeration, and MFA bypass paths.
+6. Define server behavior upon receiving credentials: validation, rate limiting, challenge binding, error handling, logging, step transitions, and session issuance.
 
-## 2. Đặt submission vào toàn bộ luồng xác thực
+## 2. Placing submission within the full authentication flow
 
-Một luồng authentication thường có các bước:
+An authentication flow typically consists of these steps:
 
-1. **Khởi tạo:** client yêu cầu đăng nhập; server nhận diện phương thức, tài khoản/tenant và bối cảnh rủi ro nếu cần.
-2. **Tạo thử thách hoặc biểu mẫu:** server phát challenge, phiên đăng nhập tạm hoặc biểu mẫu phù hợp; với một số phương thức, không cần challenge riêng trước khi gửi.
-3. **Credential submission:** client đưa bằng chứng hoặc phản hồi thử thách tới **đúng verifier/IdP**.
-4. **Verification:** verifier kiểm tra bằng chứng, trạng thái tài khoản, nguồn, thời hạn, chống lạm dụng và yêu cầu MFA/step-up.
-5. **Session/token issuance:** chỉ sau khi đủ điều kiện, thành phần tin cậy mới cấp phiên hoặc token đúng đối tượng nhận.
-6. **Authorization:** API kiểm tra quyền đối với hành động và tài nguyên khi có yêu cầu truy cập.
+1. **Initiation:** the client requests login; the server identifies the method, account/tenant, and risk context if needed.
+2. **Challenge or form issuance:** the server issues a challenge, temporary login session, or appropriate form; some methods require no separate pre-submission challenge.
+3. **Credential submission:** the client delivers evidence or a challenge response to the **proper verifier/IdP**.
+4. **Verification:** the verifier checks the evidence, account status, origin, expiration, anti-abuse controls, and MFA/step-up requirements.
+5. **Session/token issuance:** only after all conditions pass does the trusted component issue a session or appropriately scoped token.
+6. **Authorization:** the API checks permissions for the specific action and resource when an access request arrives.
 
 ~~~mermaid
 flowchart LR
-    A["Khởi tạo đăng nhập"] --> B["Nhận phương thức / challenge"]
+    A["Initiate login"] --> B["Receive method / challenge"]
     B --> C["Credential submission"]
-    C --> D{"Verifier chấp nhận?"}
-    D -->|"Chưa đủ mức bảo đảm"| E["MFA / step-up"]
+    C --> D{"Verifier accepts?"}
+    D -->|"Insufficient assurance"| E["MFA / step-up"]
     E --> C
-    D -->|"Thất bại"| F["Phản hồi lỗi có kiểm soát"]
-    D -->|"Đủ điều kiện"| G["Phát hành phiên/token"]
-    G --> H["API kiểm tra authorization"]
+    D -->|"Failed"| F["Controlled error response"]
+    D -->|"Qualified"| G["Issue session/token"]
+    G --> H["API authorization check"]
 ~~~
 
-**Gửi credential không tạo ra quyền truy cập.** Một request gửi đúng cấu trúc vẫn có thể bị từ chối vì mật khẩu sai, challenge hết hạn, tài khoản bị khóa, rủi ro cao hoặc yêu cầu xác thực bổ sung. Chỉ server có thẩm quyền mới quyết định trạng thái xác thực; client không thể hợp thức hóa request bằng một cờ tự khai như **isAuthenticated = true**.
+**Submitting a credential does not grant access.** A structurally valid request can still be rejected due to a wrong password, expired challenge, locked account, high risk, or an additional authentication requirement. Only the authoritative server decides authentication state; the client cannot validate a request using a self-declared flag such as **isAuthenticated = true**.
 
-### 2.1. Gửi cái gì, tới đâu và ai kiểm tra?
+### 2.1. What is submitted, where, and who verifies it?
 
-| Phương thức | Bằng chứng được đưa đi | Nơi kiểm tra | Điều tuyệt đối cần phân biệt |
+| Method | Evidence transmitted | Where verified | Critical distinction |
 | --- | --- | --- | --- |
-| **Password** | Chuỗi mật khẩu tới authentication endpoint qua TLS | Authentication service so với password verifier | Gửi mật khẩu qua TLS không có nghĩa được phép ghi log/lưu lại ở client |
-| **TOTP** | Mã một lần theo thời gian; có thể kèm ngữ cảnh challenge | Server sở hữu hoặc có quyền xác minh TOTP secret | OTP có thể bị phishing/replay trong cửa sổ còn hiệu lực |
-| **SMS/email OTP** | Mã nhận qua kênh khác, sau đó nhập vào luồng xác minh | Server kiểm tra mã đã phát và trạng thái yêu cầu | Kiểm soát kênh không chứng minh danh tính pháp lý hoặc khả năng chống phishing |
-| **Passkey/WebAuthn** | Credential ID, authenticator data, client data, chữ ký và dữ liệu cần thiết | RP/WebAuthn verifier kiểm tra challenge, origin/RP ID, public key | **Không gửi private key**; bằng chứng được ràng buộc với RP |
-| **Client certificate / mTLS** | Certificate chain và bằng chứng ký trong TLS handshake | TLS endpoint xác minh chain, danh tính và proof of possession | Certificate công khai không phải bí mật và không tự cấp quyền |
-| **OIDC SSO** | Người dùng xác thực tại IdP; ứng dụng nhận authorization code/result | IdP kiểm tra credential; RP xác minh kết quả theo giao thức | RP không nhận mật khẩu của IdP trong luồng chuẩn |
+| **Password** | Password string to authentication endpoint over TLS | Authentication service against password verifier | Sending a password over TLS does not permit logging or storing it on the client |
+| **TOTP** | Time-based one-time code; optionally with challenge context | Server owning or authorized to verify the TOTP secret | OTP can be phished/replayed within its validity window |
+| **SMS/email OTP** | Code received via an out-of-band channel, then entered into the verification flow | Server checks issued code and request state | Channel control does not prove legal identity or phishing resistance |
+| **Passkey/WebAuthn** | Credential ID, authenticator data, client data, signature, and required metadata | RP/WebAuthn verifier checks challenge, origin/RP ID, public key | **Never sends the private key**; evidence is bound to the RP |
+| **Client certificate / mTLS** | Certificate chain and signing proof during the TLS handshake | TLS endpoint verifies chain, identity, and proof of possession | A public certificate is not a secret and does not grant permissions on its own |
+| **OIDC SSO** | User authenticates at the IdP; application receives an authorization code/result | IdP verifies credentials; RP verifies protocol response | RP never receives the IdP password in standard flows |
 
-Khi thiết kế API, cần mô tả rõ loại dữ liệu, ai có quyền nhận nó, thời hạn và những thành phần trung gian sẽ nhìn thấy request.
+When designing APIs, explicitly document each data type, who is authorized to receive it, its lifetime, and which intermediaries will inspect the request.
 
-## 3. Mô hình ranh giới tin cậy của một lần submission
+## 3. Trust boundary model for a submission
 
-Giả sử học viên đăng nhập vào một nền tảng học tập bằng mật khẩu:
+Suppose a student logs into a learning platform using a password:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> C["Trình duyệt / native app<br/>Không được mặc định tin cậy"]
+    U["User"] --> C["Browser / native app<br/>Not trusted by default"]
     C -->|"HTTPS: credential submission"| G["Reverse proxy / BFF"]
-    G -->|"Kênh nội bộ bảo vệ"| A["Authentication service"]
-    A -->|"Kiểm tra verifier"| V[("Kho credential")]
-    A -->|"Kết quả và policy"| S[("Session store")]
-    A -->|"Set-Cookie hoặc kết quả phù hợp"| G
+    G -->|"Protected internal channel"| A["Authentication service"]
+    A -->|"Verify against verifier"| V[("Credential store")]
+    A -->|"Result and policy"| S[("Session store")]
+    A -->|"Set-Cookie or valid result"| G
     G --> C
-    X["Analytics / log / tracing"] -.->|"Không thu credential thô"| G
+    X["Analytics / logs / tracing"] -.->|"Never capture raw credentials"| G
 ~~~
 
-Các câu hỏi cần giải quyết trước khi triển khai:
+Questions to resolve before implementation:
 
-- **Client có đáng tin không?** JavaScript trong browser, native app, extension, malware và request từ công cụ HTTP đều có thể bị sửa. Không tin rằng form đúng giao diện thì request sẽ đúng.
-- **Credential được gửi tới đúng origin không?** URL/host, chứng chỉ TLS, luồng redirect và cấu hình miền đăng nhập phải đúng. Giao diện phishing có thể thu thập mật khẩu trước khi một yêu cầu HTTPS thực sự đến hệ thống.
-- **TLS kết thúc ở đâu?** Reverse proxy nhìn thấy plaintext sau khi giải mã TLS. Proxy, middleware, service mesh và APM phải được xét trong mô hình bảo vệ bí mật.
-- **Hệ thống nào được phép kiểm chứng?** Backend chỉ nên chuyển dữ liệu qua các kết nối bảo vệ cần thiết; không phát tán password/OTP tới nhiều microservice.
-- **Server đang xác thực chủ thể nào?** Tenant, login transaction, account lookup và challenge phải được xác định bởi server, không chỉ lấy từ một thuộc tính tùy ý do client gửi.
+- **Is the client trustworthy?** Browser JavaScript, native apps, extensions, malware, and requests from HTTP tools can all be altered. Do not assume a genuine-looking form guarantees a legitimate request.
+- **Is the credential sent to the right origin?** URL/host, TLS certificate, redirect flow, and login domain configuration must match. A phishing UI can harvest passwords before any real HTTPS request reaches your system.
+- **Where does TLS terminate?** The reverse proxy sees plaintext after TLS decryption. Proxies, middleware, service meshes, and APM tools must be included in the secret protection model.
+- **Which systems are allowed to verify?** The backend should forward data only over necessary protected connections; never broadcast passwords/OTPs across multiple microservices.
+- **Which principal is the server authenticating?** Tenant, login transaction, account lookup, and challenge must be resolved by the server, never taken solely from an arbitrary client-supplied attribute.
 
-**Ranh giới tin cậy** không đồng nhất với “mạng nội bộ”. Một service nội bộ bị chiếm có thể giả mạo header hoặc request nếu backend thiếu xác thực service và hợp đồng chuyển tiếp dữ liệu.
+**Trust boundary** is not synonymous with "internal network". A compromised internal service can spoof headers or requests if the backend lacks service authentication and strict forwarding contracts.
 
-## 4. Mật khẩu: từ biểu mẫu tới verifier
+## 4. Passwords: from form to verifier
 
-Mật khẩu là **bí mật có thể tái sử dụng**: nếu kẻ tấn công lấy được bản rõ, họ có thể dùng lại tới khi mật khẩu đổi hoặc tài khoản bị bảo vệ bởi các lớp khác. Do đó, gửi password an toàn là giảm tối đa nơi có thể quan sát và lưu giữ bí mật.
+A password is a **reusable secret**: if an attacker obtains the plaintext, they can reuse it until the password changes or the account is protected by other layers. Thus, submitting a password safely means minimizing everywhere the secret can be observed or retained.
 
-### 4.1. Biểu mẫu đăng nhập trên web
+### 4.1. Web login forms
 
-Biểu mẫu nên dùng HTTPS và gửi request bằng **POST** tới endpoint xác thực. Nếu ứng dụng truyền bằng JSON, mật khẩu nằm trong body của request; nếu dùng form encoding, nó vẫn phải nằm trong body.
+Forms should use HTTPS and submit via **POST** to the authentication endpoint. If sent as JSON, the password goes in the request body; if form-encoded, it still belongs in the body.
 
 ~~~http
 POST /auth/login HTTP/1.1
@@ -103,36 +103,36 @@ Content-Type: application/json
 }
 ~~~
 
-Đây chỉ là **request minh họa**, không phải mật khẩu để dùng trong hệ thống thực tế. Mọi giá trị trong request đều chưa được tin cậy cho tới khi server kiểm tra. Endpoint cần có kích thước body tối đa, phương thức và content type được chấp nhận, validation identifier và xử lý lỗi an toàn.
+This is an **illustrative request** only, not a password for real systems. Every field in the request is untrusted until verified by the server. The endpoint must enforce maximum body size, accepted HTTP methods and content types, identifier validation, and safe error handling.
 
-**Không đưa mật khẩu vào URL**, query string, fragment, đường dẫn, header tự chế, tham số redirect hoặc thông điệp gửi qua analytics. URL có thể xuất hiện ở lịch sử trình duyệt, log proxy, referrer, hệ thống giám sát và báo cáo lỗi. **POST không tự mã hóa dữ liệu**: TLS mới bảo vệ dữ liệu trên đường truyền; server và các proxy vẫn có thể thấy bản rõ sau khi giải mã.
+**Never put passwords in URLs**, query strings, fragments, paths, custom headers, redirect parameters, or analytics payloads. URLs can appear in browser history, proxy logs, referrers, monitoring tools, and error reports. **POST does not encrypt data by itself**: TLS protects data in transit; servers and proxies can still see plaintext after decryption.
 
-### 4.2. Frontend nên và không nên làm gì?
+### 4.2. What should and shouldn't the frontend do?
 
-- Hiển thị form đúng origin; dùng trường password chuyên dụng, hỗ trợ trình quản lý mật khẩu và autofill phù hợp.
-- Chấp nhận thao tác dán và mật khẩu dài; tránh cản trở password manager hoặc yêu cầu nhập từ bàn phím ảo chỉ vì giả định sẽ an toàn hơn.
-- Không lưu password trong **localStorage**, sessionStorage, IndexedDB, URL, state của analytics, replay session của công cụ hỗ trợ khách hàng hoặc bản ghi telemetry.
-- Không coi việc ẩn ký tự khi nhập là cơ chế bảo vệ khi truyền. Browser vẫn giữ giá trị trong bộ nhớ trong lúc thao tác; cần tránh kéo dài thời gian lưu và vô tình xuất dữ liệu.
-- Hạn chế script bên thứ ba trên trang login, triển khai CSP và phòng chống XSS; nếu script độc hại chạy trên trang đăng nhập, nó có thể đọc password trước khi submit.
-- Không gửi lại password ở response hay lưu vào global state của ứng dụng sau đăng nhập; tránh đưa dữ liệu nhạy cảm vào thông báo lỗi.
+- Render the form on the exact origin; use dedicated password input fields, supporting password managers and autofill properly.
+- Allow pasting and long passwords; avoid blocking password managers or forcing on-screen virtual keyboards under the false assumption of higher security.
+- Never store passwords in **localStorage**, sessionStorage, IndexedDB, URLs, analytics state, customer-support session replays, or telemetry records.
+- Do not treat character masking during input as transport protection. Browsers still hold the value in memory during entry; avoid extending retention or accidentally exporting it.
+- Restrict third-party scripts on login pages, deploy CSP, and prevent XSS; if malicious script runs on the login page, it can read the password before submission.
+- Never echo the password back in responses or keep it in global app state after login; avoid leaking sensitive values in error messages.
 
-Với ứng dụng native, cần xác thực server TLS đúng cách, bảo vệ giao diện và tránh đưa password vào analytics hoặc crash report. **Không tắt kiểm tra chứng chỉ TLS để sửa lỗi môi trường**; hành vi đó có thể mở đường cho tấn công man-in-the-middle.
+For native apps, validate server TLS certificates properly, protect UI layers, and keep passwords out of analytics or crash reports. **Never disable TLS certificate validation to work around environment issues**; doing so opens the door to man-in-the-middle attacks.
 
-### 4.3. TLS bảo vệ điều gì?
+### 4.3. What does TLS protect?
 
-TLS cung cấp tính bảo mật truyền tải giữa các **endpoint TLS thực tế**: chống nghe lén/chỉnh sửa trên mạng nếu xác minh chứng chỉ và tên server đúng, dùng phiên bản/cipher suite phù hợp. TLS **không** ngăn:
+TLS provides transport confidentiality and integrity between the **actual TLS endpoints**: preventing network eavesdropping/tampering when certificates and server hostnames are verified properly using strong protocol versions/cipher suites. TLS **does not** prevent:
 
-- Trang phishing đặt trên một miền khác nhưng cũng có chứng chỉ HTTPS hợp lệ;
-- JavaScript độc hại hoặc browser extension đọc dữ liệu trước khi submit;
-- Proxy được ủy quyền giải mã TLS vô tình ghi log body;
-- Server bị xâm nhập hoặc ứng dụng lưu password ở nơi không phù hợp;
-- Credential stuffing từ danh sách mật khẩu đã lộ ở dịch vụ khác.
+- A phishing site on a different domain that also holds a valid HTTPS certificate;
+- Malicious JavaScript or browser extensions reading data before submission;
+- Authorized TLS-terminating proxies inadvertently logging request bodies;
+- Server compromise or applications storing passwords inappropriately;
+- Credential stuffing using password lists leaked from other services.
 
-Vì vậy, thiết kế submission cần kết hợp TLS, bảo vệ client/server, kiểm soát logging, chống phishing và chống lạm dụng.
+Therefore, submission design must combine TLS, client/server hardening, logging controls, phishing resistance, and abuse mitigation.
 
-## 5. Server tiếp nhận password như thế nào?
+## 5. How does the server receive passwords?
 
-Authentication endpoint không nên chuyển thẳng từ “body có password” sang “trả session”. Nó cần xử lý request theo trình tự có kiểm soát.
+An authentication endpoint must not jump straight from "body contains password" to "return session". It must process the request in a controlled sequence.
 
 ~~~text
 receive_password_submission(request):
@@ -156,27 +156,27 @@ receive_password_submission(request):
     return deliver_session_securely(session)
 ~~~
 
-**Pseudocode** này diễn đạt trách nhiệm chính, không phải mã có thể triển khai ngay. Một hệ thống thực tế cần quản lý giao dịch đồng thời, lỗi mạng, timing, CSRF, khóa tài khoản, auditing và cấu hình phù hợp.
+This **pseudocode** expresses core responsibilities, not production-ready code. A real system must handle concurrent transactions, network errors, timing, CSRF, account lockout, auditing, and proper configuration.
 
-### 5.1. Password verifier và secret handling
+### 5.1. Password verifiers and secret handling
 
-Máy chủ nên so khớp password với **password hash chậm, có salt**, sử dụng thuật toán password hashing chuyên dụng như Argon2id với tham số được quản lý. Không lưu plaintext hoặc dùng hash nhanh thuần túy (ví dụ SHA-256) làm password verifier. Nếu có pepper, quản lý nó riêng trong hệ thống secret/key management.
+The server should match passwords against a **slow, salted password hash** using a dedicated password hashing algorithm such as Argon2id with managed cost parameters. Never store plaintext or use a fast general-purpose hash (e.g., SHA-256) as a password verifier. If using a pepper, manage it separately within a secret/key management system.
 
-Server chỉ cần giữ plaintext password trong bộ nhớ trong thời gian cần thiết để xác minh; không ghi vào DB, log, exception message hoặc message queue. Với môi trường managed runtime, việc xóa sạch mọi bản sao trong bộ nhớ có thể không được bảo đảm tuyệt đối, nên cần **tránh tạo bản sao và tránh lưu kéo dài**.
+The server only needs the plaintext password in memory for the duration of verification; never write it to databases, logs, exception messages, or message queues. In managed runtimes, zeroing every memory copy cannot always be strictly guaranteed, so **avoid making extra copies and avoid retaining them**.
 
-### 5.2. Phản hồi lỗi không làm lộ tài khoản
+### 5.2. Error responses that do not leak accounts
 
-Thông báo “Email không tồn tại” khác biệt rõ với “Sai mật khẩu” có thể làm lộ danh sách người dùng. Thông thường nên dùng phản hồi chung cho cặp identifier/password không hợp lệ và giới hạn thông tin ở API công khai. Cần cân nhắc timing và dấu hiệu khác như mã lỗi, thời gian phản hồi, rate limit hoặc trạng thái MFA.
+Returning "Email does not exist" distinctly from "Incorrect password" can expose user lists. Usually a generic error for an invalid identifier/password pair is preferred, limiting detail on public endpoints. Consider timing and other signals such as error codes, response latency, rate limits, or MFA state.
 
-Không nên trả về password hash, salt, pepper, thông tin cấu hình bảo mật hoặc lý do kiểm tra nội bộ. Hệ thống logging có thể ghi mã lý do đã được chuẩn hóa để điều tra, nhưng không làm lộ cho client và không chứa bí mật.
+Never return password hashes, salts, peppers, security configuration details, or internal validation reasons. Logging may record normalized reason codes for investigation, without exposing them to clients or including secrets.
 
-## 6. OTP và MFA: gửi mã nhưng vẫn cần bối cảnh
+## 6. OTP and MFA: submitting codes still requires context
 
-Trong MFA, credential submission có thể diễn ra **nhiều lần** trong một giao dịch đăng nhập: mật khẩu trước, sau đó TOTP/SMS OTP, push challenge hoặc WebAuthn. Thành công của yếu tố đầu chưa được phép tạo phiên có mức bảo đảm đầy đủ khi chính sách còn yêu cầu yếu tố tiếp theo.
+In MFA, credential submission may happen **multiple times** within a single login transaction: password first, then TOTP/SMS OTP, push challenge, or WebAuthn. Passing the first factor must never issue a full-assurance session when policy mandates another factor.
 
 ### 6.1. TOTP
 
-TOTP là mã sinh từ bí mật chung và thời gian. Khi người dùng gửi mã, verifier kiểm tra mã dự kiến trong cửa sổ chấp nhận phù hợp, giới hạn số lần thử và cần kiểm soát dùng lại mã trong cùng cửa sổ khi áp dụng chính sách cho yếu tố này.
+TOTP codes are generated from a shared secret and current time. When the user submits a code, the verifier checks the expected code within an acceptable time window, enforces attempt limits, and controls code reuse within the same window per factor policy.
 
 ~~~http
 POST /auth/challenges/totp/verify HTTP/1.1
@@ -189,294 +189,294 @@ Content-Type: application/json
 }
 ~~~
 
-**Mã trong ví dụ là dữ liệu giả.** Handle giao dịch phải đủ khó đoán hoặc được bảo vệ thích hợp, có thời hạn và liên kết với tài khoản/phương thức được server kiểm soát. Server phải tự lưu trạng thái “đã qua yếu tố thứ nhất”; không tin cờ **passwordVerified** do client gửi.
+**The code in the example is dummy data.** The transaction handle must be unpredictable or properly protected, time-limited, and bound to the server-controlled account/method. The server itself must track the "first factor passed" state; never trust a **passwordVerified** flag sent by the client.
 
-Mã TOTP là bí mật ngắn có thời hạn; kẻ tấn công có thể phishing theo thời gian thực và nhanh chóng dùng lại trước khi hết hạn. TOTP hỗ trợ MFA, nhưng **không phải phương thức chống phishing có ràng buộc origin** như WebAuthn.
+TOTP codes are short-lived secrets; attackers can phish them in real time and replay them before expiration. TOTP supports MFA, yet **is not an origin-bound phishing-resistant method** like WebAuthn.
 
-### 6.2. SMS OTP, email OTP và push
+### 6.2. SMS OTP, email OTP, and push
 
-- **SMS OTP:** cân nhắc SIM swap, chuyển số/tái cấp số, chặn tin nhắn và phishing. OTP gửi đến số điện thoại không chứng minh tư cách nhân viên hay danh tính pháp lý.
-- **Email OTP:** độ an toàn phụ thuộc tài khoản email và kênh gửi. Nếu email cũng là đường khôi phục yếu của tài khoản, cần đánh giá rủi ro vòng lặp.
-- **Push approval:** người dùng không nhất thiết nhập mã; thiết bị nhận challenge và gửi phản hồi chấp thuận. Cần chống **push fatigue**, hiển thị ngữ cảnh giao dịch và cân nhắc number matching, giới hạn số lần gửi.
+- **SMS OTP:** account for SIM swapping, number porting/recycling, message interception, and phishing. An OTP sent to a phone number does not prove employee status or legal identity.
+- **Email OTP:** security depends on the email account and delivery channel. If email is also a weak recovery path for the account, evaluate circular risk.
+- **Push approval:** the user does not necessarily enter a code; the device receives a challenge and submits approval. Prevent **push fatigue**, display transaction context, consider number matching, and rate-limit prompts.
 
-Trên server, các thử thách MFA cần được gắn với **đúng subject, phiên/giao dịch, mục đích và thời hạn**. Không cho phép dùng mã của yêu cầu thay đổi email để vượt qua thử thách đăng nhập hoặc dùng kết quả MFA ở tài khoản A cho tài khoản B.
+On the server, MFA challenges must be bound to the **exact subject, session/transaction, purpose, and expiration**. Never permit a code issued for changing an email address to satisfy a login challenge, or apply an MFA result from account A to account B.
 
-### 6.3. Recovery code không phải OTP thông thường
+### 6.3. Recovery codes are not ordinary OTPs
 
-Recovery code thường là một credential dự phòng một lần; nếu bị lộ, kẻ tấn công có thể dùng đường khôi phục để chiếm tài khoản. Khi tiếp nhận, phải kiểm tra phạm vi đúng tài khoản, trạng thái chưa dùng và giới hạn thử; ghi nhận đã sử dụng theo cách nguyên tử để không có hai request đồng thời cùng thành công. Không log mã, không trả lại mã đã dùng và thông báo sự kiện recovery phù hợp.
+Recovery codes are typically single-use backup credentials; if leaked, an attacker can use the recovery path to hijack the account. When accepting one, verify exact account scope, unused status, and attempt limits; mark consumption atomically so two concurrent requests cannot both succeed. Never log codes, never return used codes, and send appropriate recovery notifications.
 
-## 7. Passkey/WebAuthn: gửi assertion, không gửi khóa riêng
+## 7. Passkeys/WebAuthn: submitting assertions, not private keys
 
-Passkey/WebAuthn thay đổi căn bản bản chất của submission: trình duyệt và authenticator tạo phản hồi được ký đối với **challenge mới của Relying Party (RP)**. Private key nằm trong authenticator hoặc cơ chế lưu/đồng bộ khóa của nền tảng, **không được gửi đến ứng dụng web hoặc server**.
+Passkeys/WebAuthn fundamentally change submission: the browser and authenticator produce a signed response to a **fresh challenge from the Relying Party (RP)**. The private key stays inside the authenticator or platform key storage/sync mechanism and is **never sent to the web app or server**.
 
-### 7.1. Luồng xác thực với passkey
+### 7.1. Passkey authentication flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser / Platform
     participant A as Authenticator
     participant R as Relying Party Server
-    U->>B: Chọn đăng nhập bằng passkey
-    B->>R: Yêu cầu WebAuthn options
-    R-->>B: Challenge mới + RP/UV policy
-    B->>A: navigator.credentials.get với publicKey options
-    A->>A: Kiểm tra quyền sử dụng khóa, tạo chữ ký
+    U->>B: Choose passkey login
+    B->>R: Request WebAuthn options
+    R-->>B: Fresh challenge + RP/UV policy
+    B->>A: navigator.credentials.get with publicKey options
+    A->>A: Verify key usage authorization, sign
     A-->>B: Assertion: ID, authenticatorData, signature...
-    B->>R: Gửi assertion qua HTTPS
-    R->>R: Kiểm tra challenge, origin/RP ID, chữ ký, policy
-    R-->>B: Kết quả và phiên nếu hợp lệ
+    B->>R: Send assertion over HTTPS
+    R->>R: Verify challenge, origin/RP ID, signature, policy
+    R-->>B: Result and session if valid
 ~~~
 
-Các dữ liệu điển hình được gửi về RP gồm **credential ID**, **authenticatorData**, **clientDataJSON**, **signature** và đôi khi **userHandle**. Không có private key trong response. Server tra khóa công khai đã đăng ký và xác minh:
+Typical fields sent back to the RP include **credential ID**, **authenticatorData**, **clientDataJSON**, **signature**, and sometimes **userHandle**. There is no private key in the response. The server looks up the registered public key and verifies:
 
-1. Challenge khớp với một yêu cầu chưa dùng, do server phát và còn hiệu lực;
-2. **Origin** trong client data và **RP ID hash** đúng cấu hình và ngữ cảnh;
-3. Kiểu thao tác đúng là authentication, chữ ký hợp lệ theo public key tương ứng credential;
-4. Các cờ user presence/user verification đáp ứng chính sách;
-5. Credential được ánh xạ tới subject hợp lệ, không bị thu hồi; những tín hiệu như signature counter được xử lý theo đặc tính authenticator.
+1. The challenge matches an unused, server-issued, unexpired request;
+2. **Origin** in client data and **RP ID hash** match configuration and context;
+3. Operation type is authentication, and the signature verifies under the credential's public key;
+4. User presence/user verification flags satisfy policy;
+5. The credential maps to a valid, unrevoked subject; signals such as signature counters are handled per authenticator characteristics.
 
-Một challenge phải được ràng buộc với **giao dịch xác thực/phiên khởi tạo**; không chấp nhận assertion cũ dùng lại nhiều lần. Kiểm tra ở server, không chỉ ở JavaScript. Yêu cầu user verification thích hợp giúp nâng mức bảo đảm nhưng phải xét cấu hình authenticator và phương thức khôi phục.
+A challenge must be bound to the **initiated authentication transaction/session**; never accept replayed assertions. Enforce verification on the server, never only in JavaScript. Requiring appropriate user verification raises assurance, though authenticator compatibility and recovery options must be factored in.
 
-### 7.2. Vì sao WebAuthn có khả năng chống phishing?
+### 7.2. Why does WebAuthn resist phishing?
 
-Authenticator tạo bằng chứng theo **RP ID/origin** của trang hợp lệ. Một website giả mạo ở miền khác thông thường không thể yêu cầu authenticator ký hợp lệ cho RP ID thật. Đây là khác biệt so với việc gõ password/OTP vào một trang giống hệt về giao diện.
+The authenticator generates evidence tied to the legitimate site's **RP ID/origin**. A spoofed website on another domain generally cannot ask the authenticator to sign validly for the real RP ID. This contrasts sharply with typing passwords/OTPs into a visually identical phishing page.
 
-Khả năng chống phishing không có nghĩa hệ thống không còn rủi ro. Nếu phiên đã tạo bị đánh cắp, luồng recovery yếu hoặc kẻ tấn công thêm authenticator mới qua một phiên bị chiếm, tài khoản vẫn có thể bị ảnh hưởng. Cần bảo vệ cả phiên, thêm/xóa passkey và đường recovery.
+Phishing resistance does not eliminate all risk. If an established session is stolen, recovery flows are weak, or an attacker enrolls a new authenticator via a hijacked session, the account can still be compromised. Sessions, adding/removing passkeys, and recovery paths all require protection.
 
-## 8. Chứng chỉ client: submission diễn ra ở TLS handshake
+## 8. Client certificates: submission happens in the TLS handshake
 
-Trong **mutual TLS (mTLS)**, server yêu cầu client certificate. Client trình bày chứng chỉ và chứng minh sở hữu khóa riêng bằng chữ ký gắn với TLS handshake. Phần mềm ứng dụng thường không gửi private key trong HTTP body.
+In **mutual TLS (mTLS)**, the server requests a client certificate. The client presents the certificate and proves private-key possession via signatures bound to the TLS handshake. Application code normally does not send the private key inside an HTTP body.
 
 ~~~mermaid
 flowchart LR
-    C["Client có certificate + private key"] -->|"mTLS handshake"| G["TLS terminator / gateway"]
-    G -->|"Kiểm tra chain, SAN, EKU, proof of possession"| M["Ánh xạ principal"]
-    M -->|"Ngữ cảnh được bảo vệ"| A["API authorization"]
+    C["Client with certificate + private key"] -->|"mTLS handshake"| G["TLS terminator / gateway"]
+    G -->|"Verify chain, SAN, EKU, proof of possession"| M["Map principal"]
+    M -->|"Protected context"| A["API authorization"]
 ~~~
 
-Kiểm tra cần có: trust anchor/CA được phép, chain, validity, Key Usage/EKU phù hợp, SAN chứa **đúng identity kỳ vọng**, chính sách thu hồi và proof of possession. Chỉ thấy chứng chỉ được CA ký không đủ để xác định đúng principal hoặc quyền của nó.
+Checks must cover: trusted anchor/allowed CA, chain, validity period, appropriate Key Usage/EKU, SAN containing the **expected identity**, revocation policy, and proof of possession. Seeing a CA-signed certificate alone is insufficient to determine the principal or its permissions.
 
-Nếu TLS được kết thúc ở gateway, backend **không tự nhìn thấy handshake của client**. Header mang thông tin client certificate chỉ đáng tin nếu gateway xóa/ghi đè mọi header cùng tên do client gửi, backend xác thực gateway và kênh chuyển tiếp có tính toàn vẹn. Một header **X-Client-Cert** gửi trực tiếp từ Internet không phải bằng chứng sở hữu private key.
+If TLS terminates at a gateway, the backend **does not directly observe the client handshake**. Headers carrying client certificate metadata are trustworthy only if the gateway strips/overwrites any identically named client-supplied headers, the backend authenticates the gateway, and the forwarding channel has integrity. An **X-Client-Cert** header sent directly from the Internet proves zero possession of a private key.
 
-Ở tầng ứng dụng vẫn cần authorization. Workload có certificate hợp lệ của report-worker không vì thế được phép gọi API hoàn tiền nếu chỉ có quyền đọc báo cáo.
+Authorization is still required at the application layer. A `report-worker` workload holding a valid certificate is not thereby allowed to call refund APIs if it is only authorized to read reports.
 
-## 9. SSO: ứng dụng chuyển người dùng đến IdP
+## 9. SSO: the application delegates the user to an IdP
 
-Với **OpenID Connect (OIDC)**, ứng dụng thường không nhận mật khẩu của IdP. Người dùng xác thực trực tiếp tại IdP, ứng dụng nhận kết quả qua giao thức. Đây là lựa chọn quan trọng để giảm phạm vi hệ thống cần xử lý credential nhạy cảm.
+With **OpenID Connect (OIDC)**, the application typically never receives the IdP password. The user authenticates directly at the IdP, and the application receives the outcome via protocol messages. This is a key choice for reducing the footprint of systems handling sensitive credentials.
 
-Một luồng Authorization Code với PKCE điển hình:
+A typical Authorization Code flow with PKCE:
 
-1. RP tạo giao dịch đăng nhập, **state**, PKCE **code verifier/challenge** và nonce khi cần.
-2. Trình duyệt chuyển người dùng tới authorization endpoint của IdP đã cấu hình, cùng **redirect URI** đăng ký chính xác.
-3. Người dùng gửi password/passkey/MFA tới **IdP**, không gửi tới RP.
-4. IdP trả **authorization code** qua redirect URI, gắn với giao dịch và điều kiện giao thức.
-5. RP kiểm tra state, dùng code verifier đổi code lấy token qua token endpoint; xác minh ID token theo issuer, audience, chữ ký, thời hạn và các điều kiện thích hợp.
-6. RP ánh xạ **issuer + subject** sang danh tính nội bộ và thiết lập phiên của ứng dụng theo chính sách.
+1. The RP creates a login transaction, **state**, PKCE **code verifier/challenge**, and nonce when required.
+2. The browser redirects the user to the configured IdP's authorization endpoint with the exact registered **redirect URI**.
+3. The user submits password/passkey/MFA to the **IdP**, not to the RP.
+4. The IdP returns an **authorization code** to the redirect URI, bound to the transaction and protocol constraints.
+5. The RP verifies state, exchanges the code using the code verifier at the token endpoint, and validates the ID token's issuer, audience, signature, expiration, and required claims.
+6. The RP maps **issuer + subject** to an internal identity and establishes the application session per policy.
 
 ~~~mermaid
 sequenceDiagram
     participant U as Browser / User
     participant R as Relying Party
     participant I as Identity Provider
-    U->>R: Chọn đăng nhập SSO
+    U->>R: Choose SSO login
     R-->>U: Redirect + state + PKCE challenge
-    U->>I: Xác thực tại IdP (credential gửi tới IdP)
-    I-->>U: Redirect tới RP với authorization code
+    U->>I: Authenticate at IdP (credential sent to IdP)
+    I-->>U: Redirect to RP with authorization code
     U->>R: Code + state
-    R->>I: Code + PKCE verifier tới token endpoint
+    R->>I: Code + PKCE verifier to token endpoint
     I-->>R: Token response
-    R->>R: Kiểm chứng, ánh xạ subject, tạo phiên
-    R-->>U: Phiên của ứng dụng
+    R->>R: Verify, map subject, create session
+    R-->>U: Application session
 ~~~
 
-**Authorization code không phải password** nhưng vẫn nhạy cảm, có thời hạn ngắn và không được để lộ hoặc dùng lại. Các lỗi callback như login CSRF, thiếu state/PKCE, redirect URI quá rộng hoặc nhầm issuer có thể gây chiếm phiên dù bước nhập mật khẩu tại IdP an toàn.
+An **authorization code is not a password**, yet it remains sensitive, short-lived, and must not be leaked or reused. Callback bugs such as login CSRF, missing state/PKCE, overly broad redirect URIs, or issuer mix-up can lead to session hijacking even when credential entry at the IdP was secure.
 
-Một ứng dụng native dùng OAuth/OIDC nên sử dụng luồng qua **browser do hệ điều hành cung cấp** theo hướng dẫn nền tảng; không tự thu thập password của IdP bằng một form trong app hoặc nhúng một webview có khả năng quan sát thông tin đăng nhập. **OAuth access token không phải ID token**; API chỉ chấp nhận access token đúng issuer, audience, loại token, scope và điều kiện hợp lệ.
+Native apps using OAuth/OIDC should use the **OS-provided system browser** per platform guidance; never collect IdP passwords via an in-app form or embed a webview capable of observing credentials. An **OAuth access token is not an ID token**; APIs must accept only access tokens with matching issuer, audience, token type, scopes, and validity conditions.
 
-## 10. Chống phishing và credential interception
+## 10. Defending against phishing and credential interception
 
-Kẻ tấn công có thể tạo giao diện đăng nhập giống hệt hệ thống hợp lệ, dụ người dùng nhập password và OTP, sau đó lập tức gửi các giá trị này tới dịch vụ thật. Một chứng chỉ HTTPS của trang giả **không chứng minh nó là trang đúng**.
+Attackers can build login interfaces visually identical to the legitimate system, trick users into entering passwords and OTPs, and immediately replay them to the real service. An HTTPS certificate on a fake site **does not prove it is the right site**.
 
-| Biện pháp | Bảo vệ | Giới hạn |
+| Control | Protection | Limitations |
 | --- | --- | --- |
-| **TLS + hostname verification** | Chống nghe lén/chỉnh sửa trên kênh tới origin đã chọn | Không ngăn người dùng tự đến origin giả |
-| **HSTS** | Buộc dùng HTTPS cho domain đã được chính sách áp dụng | Không làm miền giả trở thành miền đúng |
-| **Password manager/autofill theo origin** | Giảm nhập nhầm vào domain lạ khi trình quản lý khóa theo website | Phụ thuộc hành vi và cấu hình; không phải bảo đảm tuyệt đối |
-| **Passkey/WebAuthn** | Ràng buộc assertion với RP ID/origin, chống phishing credential | Không thay thế bảo vệ phiên/recovery |
-| **Phân tách IdP/RP đúng giao thức** | Giảm số ứng dụng trực tiếp nhìn thấy password | IdP và luồng redirect vẫn phải được bảo vệ |
-| **Giới hạn script/CSP, chống XSS** | Giảm khả năng lấy credential trên chính trang hợp lệ | Không thể thay thế kiểm soát server và bảo vệ browser |
+| **TLS + hostname verification** | Protects against eavesdropping/tampering on the channel to the chosen origin | Does not stop users from navigating to a spoofed origin |
+| **HSTS** | Enforces HTTPS for domains covered by policy | Does not turn a spoofed domain into the legitimate domain |
+| **Origin-bound password manager/autofill** | Reduces typing into wrong domains when credentials are bound per site | Depends on user behavior and setup; not an absolute guarantee |
+| **Passkeys/WebAuthn** | Binds assertions to RP ID/origin, blocking credential phishing | Does not replace session/recovery protection |
+| **Proper IdP/RP separation** | Reduces how many apps directly see passwords | IdP and redirect flows must still be protected |
+| **Script restrictions/CSP, anti-XSS** | Reduces credential theft on the legitimate page itself | Cannot replace server controls and browser protections |
 
-Chỉ thị người dùng “kiểm tra ổ khóa” là chưa đủ: trang giả cũng có thể có HTTPS. Thiết kế hệ thống nên ưu tiên phương thức có tính chống phishing kỹ thuật và giữ chặt quy trình recovery, reset password, thêm authenticator.
+Telling users to "check the padlock" is inadequate: phishing sites also have HTTPS. System design should prioritize technically phishing-resistant methods while locking down recovery, password reset, and authenticator enrollment flows.
 
-## 11. Chống replay ở đúng lớp
+## 11. Replay defense at the right layer
 
-**Replay** là việc tái sử dụng một bằng chứng hoặc thông điệp đã từng hợp lệ. Trong submission, cần phân biệt:
+**Replay** is the reuse of previously valid evidence or messages. During submission, distinguish:
 
-| Loại bằng chứng | Replay có thể xảy ra thế nào? | Cách giảm rủi ro |
+| Evidence type | How replay can happen | Mitigation |
 | --- | --- | --- |
-| **Password** | Dùng lại mật khẩu bị lộ ở thời điểm khác | MFA chống phishing, mật khẩu không tái sử dụng, chống stuffing và đổi khi bị lộ |
-| **TOTP** | Kẻ tấn công dùng mã trong cửa sổ còn hiệu lực | Giới hạn thử, chống dùng lại mã, tăng cường phương thức chống phishing |
-| **Recovery code** | Hai request cố dùng cùng mã | Tiêu thụ nguyên tử một lần, chặn mã đã dùng |
-| **WebAuthn assertion** | Gửi lại assertion đã ký của giao dịch cũ | Challenge mới, một lần, ràng buộc transaction/origin/RP ID |
-| **mTLS proof** | Sao chép transcript/chữ ký từ handshake trước | TLS chuẩn ràng buộc chữ ký với handshake hiện tại |
-| **Authorization code** | Đổi lại code cũ hoặc code bị đánh cắp | Code một lần, TTL ngắn, PKCE, redirect URI chính xác |
-| **Bearer token** | Gửi lại token lấy được sau đăng nhập | TTL, bảo vệ lưu trữ, thu hồi và sender-constrained token khi cần |
+| **Password** | Reusing a leaked password later | Phishing-resistant MFA, unique passwords, anti-stuffing, rotation upon compromise |
+| **TOTP** | Attacker reuses code within validity window | Attempt limits, single-use within window, upgrade to phishing-resistant methods |
+| **Recovery code** | Two requests race to spend the same code | Atomic single-use consumption, reject spent codes |
+| **WebAuthn assertion** | Resubmitting a signed assertion from a past flow | Fresh single-use challenge, bound to transaction/origin/RP ID |
+| **mTLS proof** | Copying transcript/signature from a prior handshake | Standard TLS binds signatures to the active handshake |
+| **Authorization code** | Re-exchanging a stale or stolen code | Single-use code, short TTL, PKCE, exact redirect URI |
+| **Bearer token** | Replaying a token captured post-login | Short TTL, storage protection, revocation, sender-constrained tokens where needed |
 
-TLS ngăn nghe lén đường truyền nhưng **không khiến password thành một mật khẩu dùng một lần**. Một password đã bị lộ qua phishing vẫn có thể được dùng từ thiết bị khác. Bên cạnh đó, mTLS không tự chặn replay của yêu cầu **chuyển tiền hai lần** trong cùng phiên hợp lệ; nghiệp vụ cần idempotency key hoặc cơ chế xác nhận giao dịch thích hợp.
+TLS prevents wire eavesdropping, yet **does not turn a password into a one-time password**. A phished password can still be used from another device. Likewise, mTLS does not automatically stop replay of a **duplicate money transfer** inside a valid session; business logic requires idempotency keys or proper transaction confirmation.
 
-### 11.1. Ràng buộc request với ngữ cảnh
+### 11.1. Binding requests to context
 
-Khi một submission phụ thuộc thử thách, server nên duy trì các thuộc tính tối thiểu:
+When submission relies on a challenge, the server should maintain minimum attributes:
 
-- **challenge_id / transaction_id** khó đoán, thời hạn rõ;
-- subject/tenant hoặc trạng thái chọn tài khoản do server kiểm soát;
-- **purpose** như login, step-up, reset-password, enroll-passkey;
-- phương thức và mức bảo đảm yêu cầu;
-- số lần thử, trạng thái đã dùng/hết hạn/đã hủy;
-- liên kết với phiên khởi tạo, origin/RP ID hoặc thiết bị khi giao thức yêu cầu.
+- An unpredictable **challenge_id / transaction_id** with a clear expiration;
+- Server-controlled subject/tenant or account selection state;
+- **purpose** such as login, step-up, reset-password, enroll-passkey;
+- Required method and assurance level;
+- Attempt count and used/expired/canceled status;
+- Binding to the initiating session, origin/RP ID, or device as required by the protocol.
 
-Không dùng challenge đã tạo để **verify_email** làm bằng chứng hợp lệ cho **login**. Đối với thông điệp nhạy cảm một lần, cần xử lý đồng thời bằng trạng thái/giao dịch nguyên tử để hai request cạnh tranh không cùng được chấp nhận.
+Never accept a challenge generated for **verify_email** as valid proof for **login**. For sensitive single-use messages, enforce atomic state/transactions so two racing requests cannot both succeed.
 
-## 12. Chống brute force và credential stuffing
+## 12. Defending against brute force and credential stuffing
 
-**Credential stuffing** dùng cặp username/password thu thập từ các vụ lộ dữ liệu khác. **Brute force** thử nhiều giá trị để đoán bí mật. Vì submission là cửa vào công khai, chỉ dựa vào CAPTCHA hoặc khóa toàn bộ tài khoản sau vài lần sai có thể không đủ và còn gây từ chối dịch vụ cho người dùng hợp lệ.
+**Credential stuffing** replays username/password pairs harvested from other breaches. **Brute force** tries many values to guess secrets. Because submission is a public entry point, relying solely on CAPTCHAs or locking an entire account after a few failures can fall short and cause denial of service for legitimate users.
 
-Các kiểm soát nên phối hợp theo rủi ro:
+Controls should work together based on risk:
 
-1. **Rate limit đa chiều:** theo tài khoản, nguồn, IP/network, thiết bị/phiên, tenant và tín hiệu hành vi; không tin header IP do client tự đặt.
-2. **Phát hiện bất thường:** nhiều tài khoản bị thử từ cùng nguồn, một tài khoản bị thử từ nhiều nguồn, tốc độ thất bại bất thường.
-3. **Phản hồi có kiểm soát:** hạn chế user enumeration, giữ thông tin lỗi nhất quán và tránh lộ thời điểm nội bộ.
-4. **MFA/passkey:** giảm tác động của password bị lộ, ưu tiên phương thức chống phishing khi mức rủi ro cao.
-5. **Đánh giá mật khẩu lộ:** kiểm tra password mới với tập dữ liệu mật khẩu đã bị lộ theo phương thức bảo vệ quyền riêng tư phù hợp.
-6. **Cơ chế giảm lạm dụng công bằng:** cân nhắc trì hoãn, challenge hoặc giới hạn theo rủi ro, không để kẻ tấn công dễ khóa tài khoản nạn nhân.
-7. **Giám sát và phản ứng:** ghi nhật ký đã loại bỏ bí mật, phát hiện tấn công phân tán, báo động và điều chỉnh chính sách khi nhầm người dùng thật.
+1. **Multi-dimensional rate limiting:** by account, source, IP/network, device/session, tenant, and behavioral signals; never trust client-supplied IP headers.
+2. **Anomaly detection:** many accounts targeted from one source, one account targeted from many sources, unusual failure velocity.
+3. **Controlled responses:** curb user enumeration, keep errors consistent, and avoid leaking internal timing.
+4. **MFA/passkeys:** limit blast radius of leaked passwords, favoring phishing-resistant methods at higher risk.
+5. **Breached-password checks:** check new passwords against leaked password datasets using privacy-preserving methods.
+6. **Fair abuse friction:** use progressive delays, challenges, or risk-based throttling so attackers cannot easily lock out victim accounts.
+7. **Monitoring and response:** secret-redacted logs, distributed attack detection, alerting, and tuning policies when false positives hit real users.
 
-Đối với mã OTP ngắn, giới hạn số lần thử là thiết yếu vì không gian giá trị nhỏ. Đối với WebAuthn, challenge và chữ ký công khai có thể kiểm chứng mạnh hơn, nhưng endpoint cấp challenge, đăng ký credential hoặc recovery vẫn có thể bị spam và cần chống lạm dụng.
+For short OTP codes, attempt limiting is vital due to the small value space. For WebAuthn, challenges and public-key signatures provide stronger verification, yet challenge-issuance, credential-registration, and recovery endpoints can still be spammed and require abuse controls.
 
-## 13. Cookies, CSRF, CORS và phiên đăng nhập
+## 13. Cookies, CSRF, CORS, and login sessions
 
-Credential submission thường diễn ra trước khi phiên authenticated được tạo, nhưng trình duyệt có thể đã có cookie ẩn danh hoặc phiên đăng nhập tạm. Một số bẫy phổ biến:
+Credential submission normally occurs before an authenticated session exists, yet the browser may already hold an anonymous cookie or temporary login session. Common pitfalls:
 
 ### 13.1. Session fixation
 
-Nếu server giữ nguyên session ID trước và sau khi password được xác minh, kẻ tấn công có thể tìm cách buộc nạn nhân dùng một session ID do họ biết. **Cấp session ID mới** khi đăng nhập thành công hoặc khi thay đổi mức đặc quyền; quản lý phiên cũ và trạng thái challenge nhất quán.
+If the server keeps the same session ID before and after password verification, an attacker may force the victim onto a known session ID. **Issue a fresh session ID** upon successful login or privilege elevation; manage prior sessions and challenge state consistently.
 
 ### 13.2. Login CSRF
 
-Trong một số luồng, kẻ tấn công có thể khiến trình duyệt nạn nhân bị đăng nhập vào **tài khoản của kẻ tấn công** mà nạn nhân không nhận ra. Dữ liệu nạn nhân sau đó bị ghi vào tài khoản sai, gây rò rỉ hoặc nhầm lẫn. Xác thực tính chủ động của luồng bằng **CSRF token, state**, kiểm tra origin và các biện pháp phù hợp; không coi login endpoint luôn an toàn chỉ vì người dùng chưa có session.
+In some flows, an attacker can force a victim's browser to log into the **attacker's account** without the victim noticing. Victim data is then written into the wrong account, causing leakage or confusion. Verify flow initiation via **CSRF tokens, state**, origin checks, and appropriate guards; never assume a login endpoint is safe just because the user has no session yet.
 
-### 13.3. CSRF, SameSite và CORS
+### 13.3. CSRF, SameSite, and CORS
 
-- Cookie phiên nên có **Secure**, **HttpOnly** và **SameSite** phù hợp, kèm thời hạn, domain/path hẹp theo thiết kế.
-- Với thao tác thay đổi trạng thái dựa trên cookie, có thể cần **CSRF token** và kiểm tra Origin/Referer khi phù hợp. SameSite là lớp hỗ trợ, không mặc nhiên thay thế toàn bộ bảo vệ CSRF.
-- **CORS** kiểm soát trang web nào có thể đọc response qua browser API trong điều kiện nhất định; nó **không phải cơ chế authentication, authorization hay chống CSRF đầy đủ**.
-- Tránh cấu hình CORS cho credentialed requests quá rộng; không tin Origin hoặc Referer như định danh người dùng.
+- Session cookies should use **Secure**, **HttpOnly**, and appropriate **SameSite**, with TTL and narrow domain/path per design.
+- For cookie-authenticated state-changing operations, **CSRF tokens** and Origin/Referer checks may be necessary. SameSite is a supporting layer, not a universal replacement for all CSRF defenses.
+- **CORS** controls which origins may read responses via browser APIs under specific conditions; it is **not an authentication, authorization, or complete CSRF defense mechanism**.
+- Avoid overly permissive CORS configurations for credentialed requests; never trust Origin or Referer as a user identity.
 
-### 13.4. Response sau submission
+### 13.4. Post-submission response
 
-Nếu thành công, server phát hành phiên/token theo kiến trúc. Với web, mô hình **cookie phiên phía server hoặc Backend for Frontend** thường giúp tránh để access token trực tiếp trong JavaScript. Nếu ứng dụng là native, token cần lưu ở kho an toàn của nền tảng và có TTL/refresh/thu hồi thích hợp.
+Upon success, the server issues a session or token per architecture. For web apps, **server-side session cookies or a Backend for Frontend** often avoids exposing access tokens directly in JavaScript. For native apps, tokens belong in platform-provided secure storage with proper TTL, refresh, and revocation.
 
-Không trả mật khẩu, OTP, private key hoặc recovery code thô trong response. Không gửi access token vào URL; hạn chế lộ qua referrer, history hoặc bên thứ ba. API tiếp theo phải **kiểm tra authorization**, dù session hợp lệ.
+Never return raw passwords, OTPs, private keys, or recovery codes in responses. Never put access tokens in URLs; limit leakage via referrers, history, or third parties. Subsequent APIs must **check authorization**, even with a valid session.
 
-## 14. Xử lý lỗi và tính dùng lại an toàn
+## 14. Error handling and safe retries
 
-Thiết kế submission cần có trạng thái rõ cho thành công, thất bại, hết hạn và yêu cầu bước tiếp theo. Một mã lỗi chung cho client không nhất thiết ngăn server lưu **reason code đã lọc bí mật** phục vụ vận hành.
+Submission design requires clear states for success, failure, expiration, and next-step prompts. Returning a generic code to the client does not prevent the server from logging a **secret-redacted reason code** for operations.
 
-| Tình huống | Hành vi an toàn |
+| Scenario | Safe behavior |
 | --- | --- |
-| Password sai hoặc account không tồn tại | Phản hồi không dễ bị dùng để dò tài khoản; tăng bộ đếm lạm dụng |
-| Request sai định dạng / quá lớn | Từ chối có kiểm soát; không log body chứa bí mật |
-| Challenge hết hạn | Yêu cầu tạo challenge mới; không dùng lại phản hồi cũ |
-| OTP sai nhiều lần | Giới hạn số lần thử; làm hết hiệu lực thử thách theo chính sách |
-| WebAuthn origin/RP ID không khớp | Từ chối; ghi sự kiện đã lọc dữ liệu; không tự nới policy |
-| SSO state sai hoặc code đã dùng | Từ chối callback; không tạo session |
-| Service verifier tạm lỗi | Trả lỗi dịch vụ phù hợp; không mặc định cho qua xác thực |
-| Account suspended | Không phát hành phiên; cung cấp luồng hỗ trợ/khôi phục theo chính sách |
-| Session đã tồn tại | Xác định rõ login lại, đổi principal, nâng mức bảo đảm hoặc logout hiện tại |
+| Wrong password or nonexistent account | Response does not aid account enumeration; increment abuse counters |
+| Malformed / oversized request | Controlled rejection; never log bodies containing secrets |
+| Challenge expired | Require a fresh challenge; reject stale responses |
+| Repeated wrong OTPs | Enforce attempt limits; invalidate the challenge per policy |
+| WebAuthn origin/RP ID mismatch | Reject; log redacted security event; never relax policy |
+| Invalid SSO state or spent code | Reject callback; establish no session |
+| Verifier service temporarily unavailable | Return appropriate service error; never fail open |
+| Account suspended | Issue no session; offer support/recovery path per policy |
+| Existing session present | Explicitly govern re-login, principal switch, assurance upgrade, or logging out current session |
 
-**Tránh retry tự động credential quá mức**. Trình duyệt, client và gateway có thể gửi lại request khi timeout; với credential một lần, retry phải tôn trọng ngữ nghĩa của giao dịch. Bảo vệ server để một lần xác minh thành công không vô tình tạo hai phiên hoặc tiêu thụ hai lần trạng thái không nhất quán. Nếu đã tạo session nhưng response bị mất, client nên có đường kiểm tra trạng thái an toàn, không suy luận rằng gửi lại OTP cũ là hợp lệ.
+**Avoid excessive automatic credential retries.** Browsers, clients, and gateways may retry timed-out requests; for single-use credentials, retries must respect transaction semantics. Protect the server so one successful verification does not accidentally mint two sessions or consume state inconsistently. If a session was created yet the response was lost, the client should have a safe way to check status rather than assuming re-sending the old OTP is valid.
 
-## 15. Những nơi credential có thể bị rò rỉ ngoài ý muốn
+## 15. Where credentials can leak unintentionally
 
-Khi nhận request login, hệ thống thường có nhiều tầng ngoài authentication service:
+When handling login requests, systems span many layers beyond the authentication service:
 
-| Vị trí | Nguy cơ thường gặp | Biện pháp |
+| Location | Common risk | Mitigation |
 | --- | --- | --- |
-| **Browser/Frontend** | Analytics ghi input, session replay đọc password, script thứ ba | Mask input và trường nhạy cảm trong telemetry; hạn chế script/CSP |
-| **Reverse proxy/WAF** | Access log hoặc debug log ghi body, header bí mật | Redaction, không log body login, kiểm soát quyền đọc log |
-| **API middleware** | Log toàn bộ request khi validation thất bại | Log mã lỗi + metadata tối thiểu, không dump body |
-| **APM/tracing** | Span tag, exception capture lưu password/OTP/token | Chặn/scrub trường nhạy cảm trước khi xuất dữ liệu |
-| **Message queue** | Password bị đưa vào event đăng nhập để xử lý bất đồng bộ | Chỉ gửi event đã loại bí mật; verifier xử lý trong biên bảo vệ |
-| **Database/cache** | Lưu plaintext hoặc challenge không có TTL, trạng thái khó thu hồi | Password verifier an toàn, TTL, mã một lần và quyền lưu trữ chặt |
-| **Support/admin tools** | Nhân viên xem lại request hoặc hỏi khách hàng cung cấp OTP | Quy trình hỗ trợ không yêu cầu password/OTP; quyền audit được giới hạn |
-| **Mobile crash report** | Body và token bị đính kèm stack trace | Loại bí mật khỏi crash context, kiểm soát dữ liệu thu thập |
+| **Browser/Frontend** | Analytics capturing inputs, session replay reading passwords, third-party scripts | Mask inputs and sensitive fields in telemetry; restrict scripts/CSP |
+| **Reverse proxy/WAF** | Access or debug logs recording request bodies or secret headers | Redact fields, disable login body logging, restrict log access |
+| **API middleware** | Dumping full requests on validation failure | Log error codes + minimal metadata, never dump bodies |
+| **APM/tracing** | Span tags or exception captures storing passwords/OTPs/tokens | Scrub sensitive fields prior to export |
+| **Message queue** | Placing passwords into login events for async processing | Publish secret-stripped events only; keep verification inside trusted boundary |
+| **Database/cache** | Storing plaintext or challenges without TTLs, hard-to-revoke state | Strong password verifiers, TTLs, single-use codes, strict storage ACLs |
+| **Support/admin tools** | Staff viewing raw requests or asking customers for OTPs | Support processes never request passwords/OTPs; limit audit views |
+| **Mobile crash reports** | Bodies and tokens attached to stack traces | Strip secrets from crash context, control collected telemetry |
 
-Các trường **Authorization**, **Cookie**, **Set-Cookie**, **password**, **otp**, **recovery_code**, **assertion** hoặc nội dung có thể dùng để đăng nhập cần được xử lý đặc biệt trong log và telemetry. Phản hồi WebAuthn thường không chứa private key nhưng vẫn là bằng chứng nhạy cảm có ràng buộc giao dịch; không thu thập vô hạn chỉ vì “không có mật khẩu”.
+Fields such as **Authorization**, **Cookie**, **Set-Cookie**, **password**, **otp**, **recovery_code**, **assertion**, or login-capable payloads require special handling in logs and telemetry. WebAuthn responses do not contain private keys, yet remain sensitive transaction-bound evidence; do not collect them indefinitely simply because "there is no password".
 
-### 15.1. Mục tiêu audit phù hợp
+### 15.1. Appropriate audit objectives
 
-Một sự kiện có thể ghi thời gian, loại phương thức, tên endpoint, trạng thái thành công/thất bại, subject nội bộ khi đã xác định, tenant, phiên bản policy, nhóm nguyên nhân và correlation ID. Dữ liệu IP hoặc thiết bị cần giới hạn truy cập/lưu theo chính sách quyền riêng tư.
+An audit event can record timestamp, method type, endpoint name, success/failure status, resolved internal subject, tenant, policy version, reason category, and correlation ID. IP or device metadata should follow privacy access and retention policies.
 
-**Không log password hash để thay thế plaintext**: password hash cũng là dữ liệu bảo mật có thể hỗ trợ tấn công offline khi bị lộ. Audit nên ghi “password verification failed”, không ghi giá trị cần kiểm tra.
+**Never log password hashes in place of plaintext**: password hashes are also security-sensitive material that enables offline attacks if leaked. Audits should record "password verification failed", not the value checked.
 
-## 16. Ví dụ xuyên suốt: nền tảng học tập
+## 16. End-to-end example: learning platform
 
-Một nền tảng học tập có ba phương thức đăng nhập: mật khẩu + TOTP, passkey, SSO của trường. Người dùng có thể có cùng tài khoản nội bộ nhưng được xác thực qua các phương thức khác nhau.
+A learning platform supports three login methods: password + TOTP, passkey, and university SSO. Users may share the same internal account while authenticating via different methods.
 
-### 16.1. Mật khẩu + TOTP
+### 16.1. Password + TOTP
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant A as Auth Service
     participant V as Credential Store
     participant S as Session Store
     B->>A: POST /auth/login (identifier + password)
-    A->>V: Xác minh password verifier
-    V-->>A: Hợp lệ
-    A-->>B: Yêu cầu MFA + transaction handle
+    A->>V: Verify password verifier
+    V-->>A: Valid
+    A-->>B: Require MFA + transaction handle
     B->>A: POST /auth/mfa (transaction + TOTP)
-    A->>A: Kiểm tra TOTP, hạn, số lần thử, ràng buộc
-    A->>S: Tạo session mới đủ mức bảo đảm
-    A-->>B: Set-Cookie phiên an toàn
+    A->>A: Verify TOTP, expiration, attempts, binding
+    A->>S: Create new session with full assurance
+    A-->>B: Set-Cookie secure session
 ~~~
 
-Phản hồi đầu tiên chưa tạo authenticated session có quyền đầy đủ, vì policy yêu cầu TOTP. Giao dịch MFA phải gắn đúng account, và mã dùng trong giao dịch khác phải bị từ chối theo chính sách.
+The first response must not issue a full-privilege authenticated session, because policy requires TOTP. The MFA transaction must bind to the exact account, and codes submitted against another transaction must be rejected per policy.
 
 ### 16.2. Passkey
 
-Học viên chọn passkey. Server phát challenge mới và publicKey options; browser gọi WebAuthn API; authenticator xác nhận sự hiện diện/xác minh người dùng theo yêu cầu, rồi trả assertion. Server kiểm tra chữ ký, origin/RP ID, challenge, credential ID và trạng thái tài khoản, sau đó tạo phiên. Nếu kẻ tấn công copy response của lần trước và gửi lại, challenge đã hết hiệu lực nên request bị từ chối.
+The student chooses passkey login. The server issues a fresh challenge and publicKey options; the browser invokes the WebAuthn API; the authenticator enforces user presence/verification as required and returns an assertion. The server checks signature, origin/RP ID, challenge, credential ID, and account status, then establishes a session. If an attacker copies a prior response and replays it, the challenge is no longer valid so the request is rejected.
 
-### 16.3. SSO của trường
+### 16.3. University SSO
 
-Giảng viên bấm “Đăng nhập với trường”. Ứng dụng chuyển hướng tới IdP trường, người dùng gửi credential ở đó. Ứng dụng nhận authorization code, kiểm tra state/PKCE và ID token, ánh xạ **issuer + sub** với internal user ID. Nếu hai trường cùng có email tương tự, **không tự gộp tài khoản theo email**.
+An instructor clicks "Sign in with University". The app redirects to the university's IdP, where the user submits credentials. The app receives an authorization code, verifies state/PKCE and the ID token, and maps **issuer + sub** to an internal user ID. If two universities share similar email addresses, **never auto-merge accounts by email**.
 
-### 16.4. Thay thiết bị và khôi phục
+### 16.4. Device replacement and recovery
 
-Học viên mất điện thoại chứa TOTP. Không nên có nút “Bỏ qua MFA” do frontend tự bật. Quy trình khôi phục riêng kiểm tra đủ bằng chứng, đánh giá rủi ro, cho đăng ký authenticator mới, thông báo thay đổi và thu hồi phiên/credential cần thiết. Bước gửi **recovery code** phải áp dụng giới hạn thử và dùng một lần, vì đây cũng là một dạng submission có thể dẫn tới thay quyền kiểm soát tài khoản.
+A student loses the phone holding TOTP. There must be no frontend-toggled "Skip MFA" button. A dedicated recovery workflow verifies sufficient proof, evaluates risk, allows enrolling a new authenticator, notifies of changes, and revokes affected sessions/credentials. **Recovery code** submission must enforce attempt limits and single-use consumption, as it is itself a submission capable of transferring account control.
 
-## 17. Kiểm thử an toàn credential submission
+## 17. Testing credential submission security
 
-Nhóm triển khai nên kiểm thử **thành công, thất bại, sai ngữ cảnh và hành vi bị tấn công**. Các kịch bản dưới đây có thể chạy trong môi trường thử nghiệm với tài khoản giả.
+Engineering teams should test **success, failure, wrong context, and attack behavior**. The scenarios below can run in test environments using synthetic accounts.
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test area | Scenario | Expected outcome |
 | --- | --- | --- |
-| **Transport** | Login qua HTTP hoặc TLS không xác minh hostname | Bị ngăn/chuyển hướng an toàn theo thiết kế; không gửi password trên kênh không bảo vệ |
-| **Request** | Password ở query string, body quá lớn, content type sai | Không chấp nhận cấu trúc nguy hiểm; không log bí mật |
-| **Password** | Sai password, identifier không tồn tại, input bất thường | Thất bại an toàn; không dễ dò tài khoản |
-| **Rate limiting** | Thử nhiều password trên một account/nhiều account | Áp dụng kiểm soát lạm dụng, giám sát; tránh khóa hàng loạt vô lý |
-| **MFA binding** | TOTP của account A nộp vào giao dịch account B | Từ chối |
-| **OTP replay** | Gửi lại mã sau khi đã chấp nhận trong cửa sổ tương ứng | Từ chối theo chính sách dùng một lần/chống replay |
-| **WebAuthn** | Assertion cũ, challenge sai, origin hoặc RP ID sai | Từ chối; không phát hành phiên |
-| **mTLS** | Certificate không có đúng SAN/EKU, unknown CA, không có private key tương ứng | Từ chối handshake/xác thực |
-| **Gateway** | Client trực tiếp gửi header X-Client-Cert giả | Không được chấp nhận là danh tính đã xác thực |
-| **OIDC** | Callback state sai, PKCE không khớp, code đã dùng, issuer/audience sai | Từ chối callback, không tạo session |
-| **Session** | Giữ lại session ID trước login, thay role từ client | Session ID được cấp lại; role client không ảnh hưởng quyền |
-| **Telemetry** | Bật log/trace/crash report ở đường login | Không xuất hiện password, OTP, token hoặc cookie nguyên dạng |
-| **Recovery** | Mã đã dùng, hết hạn, gửi sai mục đích hoặc submit đồng thời | Không được cấp lại quyền truy cập |
+| **Transport** | Login over HTTP or TLS without hostname verification | Blocked or safely redirected per design; no password sent over unprotected channel |
+| **Request** | Password in query string, oversized body, wrong content type | Dangerous shapes rejected; secrets never logged |
+| **Password** | Wrong password, nonexistent identifier, malformed input | Fails safely; does not facilitate account enumeration |
+| **Rate limiting** | Repeated password attempts on one account / many accounts | Abuse controls and monitoring engage; avoid trivial mass lockout |
+| **MFA binding** | Account A's TOTP submitted into account B's transaction | Rejected |
+| **OTP replay** | Resubmitting a code already accepted within the active window | Rejected per single-use/anti-replay policy |
+| **WebAuthn** | Stale assertion, wrong challenge, wrong origin or RP ID | Rejected; no session issued |
+| **mTLS** | Certificate lacking expected SAN/EKU, unknown CA, missing private key | Handshake/authentication rejected |
+| **Gateway** | Client directly injects spoofed X-Client-Cert header | Never accepted as an authenticated identity |
+| **OIDC** | Wrong callback state, PKCE mismatch, spent code, wrong issuer/audience | Callback rejected, no session created |
+| **Session** | Retaining pre-login session ID, altering role from client | Session ID rotated; client role ignored for authorization |
+| **Telemetry** | Logging/tracing/crash reporting enabled on login paths | No raw passwords, OTPs, tokens, or cookies appear |
+| **Recovery** | Spent, expired, wrong-purpose, or concurrently submitted code | Access recovery denied |
 
-### 17.1. Ví dụ mô phỏng logic kiểm tra transaction
+### 17.1. Simulated transaction verification logic
 
 ~~~text
 verify_second_factor(login_transaction, submitted_code):
@@ -497,43 +497,43 @@ verify_second_factor(login_transaction, submitted_code):
     return complete_login_for_account(tx.account.id, tx.assurance)
 ~~~
 
-Đây là mô hình logic, không quy định một cách triển khai database cụ thể. Nó nhấn mạnh: **transaction, account, purpose, hạn, số lần thử và mã phải được gắn với nhau ở server**; chống replay cần tính nguyên tử.
+This is a logical model, not a prescription for specific database mechanics. It emphasizes: **transaction, account, purpose, expiration, attempt count, and code must be bound together on the server**; replay defense requires atomicity.
 
-## 18. Bài tập tình huống
+## 18. Scenario exercise
 
-Một đội phát triển có trang đăng nhập dùng HTTPS. Khi user nhấn “Đăng nhập”, frontend gửi **POST /login?email=...&password=...**, gateway ghi toàn bộ URL vào access log. Server gửi **mfaPassed = false** về client; frontend hiện form TOTP, sau đó client gửi **mfaPassed = true** trong request tiếp theo. Backend dựa vào cờ đó để phát hành JWT 24 giờ. Những API đọc claim **role** từ JWT nhưng không kiểm tra trạng thái quyền hiện tại. Trang login cài một plugin analytics thu thập các thao tác nhập liệu. Khi TOTP sai, response trả cụ thể “account không tồn tại” hoặc “mã TOTP sai”.
+A development team runs an HTTPS login page. When a user clicks "Log in", the frontend sends **POST /login?email=...&password=...**, and the gateway writes the full URL to access logs. The server returns **mfaPassed = false** to the client; the frontend displays a TOTP form, and the client sends **mfaPassed = true** in the next request. The backend relies on that flag to issue a 24-hour JWT. APIs read the **role** claim from the JWT without checking current permission status. The login page embeds an analytics plugin capturing input events. When TOTP fails, the response specifies "account does not exist" or "incorrect TOTP code".
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ luồng dữ liệu và khoanh vùng **ít nhất sáu ranh giới hoặc điểm có thể rò rỉ/giả mạo**.
-2. Thiết kế lại credential submission để password chỉ đi trong body của request qua TLS, không xuất hiện ở URL, log hoặc analytics.
-3. Đề xuất cơ chế **server-controlled MFA transaction**: tài khoản, purpose, hạn, attempt limit, trạng thái và quy tắc hoàn thành.
-4. Giải thích vì sao JWT 24 giờ có claim role không bảo đảm quyền luôn cập nhật, dù chữ ký đúng.
-5. Chọn các biện pháp giảm phishing/replay nếu ứng dụng hỗ trợ thêm passkey.
-6. Viết test case chứng minh việc đặt **mfaPassed = true** từ client không thể bỏ qua MFA, cùng một OTP không thể bị dùng lại ngoài chính sách.
+1. Diagram the data flow and identify **at least six trust boundaries or potential leak/spoofing points**.
+2. Redesign credential submission so passwords travel only in the request body over TLS, never in URLs, logs, or analytics.
+3. Propose a **server-controlled MFA transaction** mechanism: account, purpose, expiration, attempt limit, status, and completion rule.
+4. Explain why a 24-hour JWT with a role claim does not guarantee up-to-date permissions, even with a valid signature.
+5. Select phishing/replay mitigations if the application adds passkey support.
+6. Write test cases proving that setting **mfaPassed = true** from the client cannot bypass MFA, and the same OTP cannot be reused outside policy.
 
-**Gợi ý tự đối chiếu:** sử dụng TLS đúng origin; tránh credentials trong URL; mask input và telemetry; transaction MFA ở server; chỉ cấp phiên sau khi đủ assurance; JWT có audience/TTL và quy tắc cập nhật quyền; với WebAuthn, verify challenge mới, origin, RP ID, chữ ký và cờ tương ứng.
+**Self-review hint:** use TLS with proper origin validation; keep credentials out of URLs; mask inputs and telemetry; track MFA transactions server-side; issue sessions only after sufficient assurance; give JWTs audience/TTL and permission refresh rules; for WebAuthn, verify fresh challenges, origin, RP ID, signature, and flags.
 
-## 19. Checklist trước khi đưa submission vào production
+## 19. Pre-production checklist for submission
 
-1. **Loại credential đã rõ chưa?** Password, OTP, assertion, certificate proof hay kết quả IdP; có biết bên nào cần nhận và kiểm tra không?
-2. **Endpoint đúng và được bảo vệ chưa?** TLS, hostname verification, redirect, proxy và kênh nội bộ có đúng cấu hình không?
-3. **Dữ liệu gửi an toàn chưa?** Không bí mật trong URL, log, telemetry, local storage, frontend error report hoặc message queue.
-4. **Server có tự quyết trạng thái không?** Không dựa vào cờ MFA, role, account ID hoặc assurance do client tự khai.
-5. **Challenge được ràng buộc chưa?** Đúng account/tenant, purpose, session, origin/RP ID, TTL, số lần thử và dùng một lần khi áp dụng.
-6. **Có chống phishing/replay không?** Ưu tiên phương thức phù hợp rủi ro, không suy diễn TLS ngăn mọi phishing hoặc password dùng lại.
-7. **Lạm dụng đăng nhập được kiểm soát chưa?** Rate limit đa chiều, cảnh báo, chống enumeration và tránh DoS khóa tài khoản nạn nhân.
-8. **MFA và recovery có đường vòng không?** Mọi bước thêm/xóa authenticator, đổi recovery channel và reset account được bảo vệ tương xứng.
-9. **Phiên/token có được cấp đúng lúc không?** Sau verifier thành công và đủ mức assurance, với TTL, audience, cookie và thu hồi phù hợp.
-10. **API có kiểm tra quyền không?** Authentication thành công không tự cấp mọi role; state của subject và resource luôn được xét theo policy.
+1. **Is the credential type clear?** Password, OTP, assertion, certificate proof, or IdP result; is it clear who receives and verifies it?
+2. **Are endpoints correct and protected?** TLS, hostname verification, redirects, proxies, and internal channels properly configured?
+3. **Is submitted data safe?** No secrets in URLs, logs, telemetry, local storage, frontend error reports, or message queues.
+4. **Does the server determine state authoritatively?** Never trust client-declared MFA flags, roles, account IDs, or assurance levels.
+5. **Are challenges properly bound?** Matching account/tenant, purpose, session, origin/RP ID, TTL, attempt limit, and single-use where applicable.
+6. **Are phishing/replay addressed?** Choose risk-appropriate methods; never assume TLS stops all phishing or password reuse.
+7. **Is login abuse controlled?** Multi-dimensional rate limits, alerts, anti-enumeration, and avoiding victim lockouts as DoS.
+8. **Are there MFA and recovery bypasses?** Adding/removing authenticators, changing recovery channels, and account resets are commensurately protected.
+9. **Are sessions/tokens issued at the right time?** After verifier success and sufficient assurance, with proper TTL, audience, cookies, and revocation.
+10. **Do APIs enforce authorization?** Successful authentication does not grant all roles; subject and resource states are always evaluated against policy.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-- **Credential submission là việc đưa bằng chứng tới verifier; không phải quyết định “đã đăng nhập thành công”.**
-- Với **password/OTP**, client gửi một bí mật có thể bị lộ hoặc dùng lại; bảo vệ đường truyền, nơi lưu tạm, log và các thành phần trung gian.
-- Với **WebAuthn/passkey**, client gửi assertion có chữ ký trên challenge, gắn với RP ID/origin; **không gửi private key**.
-- Với **mTLS**, proof of possession diễn ra ở TLS handshake; thông tin certificate chuyển tiếp từ gateway chỉ được tin khi ranh giới proxy được bảo vệ.
-- Với **OIDC**, credential của người dùng được gửi tới IdP; RP phải bảo vệ callback và xác minh code/token theo giao thức.
-- **Phishing, replay, credential stuffing và lỗi gắn sai ngữ cảnh** cần được giải quyết ở đúng lớp; TLS không thể thay thế MFA mạnh, challenge binding, kiểm soát lạm dụng và authorization.
+- **Credential submission is delivering evidence to the verifier; it is not the "login succeeded" decision.**
+- For **passwords/OTPs**, the client transmits a secret that can be leaked or reused; protect transport, temporary storage, logs, and intermediaries.
+- For **WebAuthn/passkeys**, the client submits a signed assertion over a challenge bound to RP ID/origin; **never send the private key**.
+- For **mTLS**, proof of possession happens in the TLS handshake; certificate headers forwarded from a gateway are trustworthy only when the proxy boundary is secured.
+- For **OIDC**, user credentials go to the IdP; the RP must protect callbacks and verify codes/tokens per protocol.
+- **Phishing, replay, credential stuffing, and context-binding flaws** must be mitigated at the right layer; TLS cannot substitute for strong MFA, challenge binding, abuse controls, and authorization.
 
-Một thiết kế authentication flow vững chắc biết chính xác **bằng chứng nào được gửi, gửi cho ai, qua ranh giới nào, được kiểm tra theo ngữ cảnh nào và khi nào mới được phép cấp phiên**. Khi các điều kiện ấy được thực thi ở thành phần tin cậy, bước credential submission sẽ không trở thành cửa ngõ làm lộ credential hoặc bỏ qua các biện pháp xác thực còn lại.
+A solid authentication flow design knows precisely **which evidence is submitted, to whom, across which boundaries, under which context it is verified, and when a session may be issued**. When these invariants are enforced on trusted components, credential submission will not become a conduit for leaking secrets or bypassing remaining authentication controls.

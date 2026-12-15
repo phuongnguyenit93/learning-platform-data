@@ -1,439 +1,439 @@
-# Kiểm thử flow thất bại
+# Testing Failure Flows
 
-Một luồng xác thực chỉ an toàn khi hệ thống xử lý đúng cả lúc thành công lẫn lúc thất bại. Người dùng nhập sai mật khẩu, mã MFA hết hạn, passkey gửi assertion phát lại, nhà cung cấp danh tính bị timeout hoặc kho phiên không ghi được đều là những tình huống có thể xảy ra trong vận hành. Nếu chỉ kiểm thử đường đi thành công, nhóm phát triển có thể bỏ sót việc cấp token sau một lần xác thực lỗi, giữ challenge có thể dùng lại, tạo phiên dở dang hoặc tiết lộ tài khoản có tồn tại.
+An authentication flow is secure only when the system handles both successes and failures properly. Users typing wrong passwords, expired MFA codes, replayed passkey assertions, identity provider timeouts, or unwritable session stores are all realistic operational events. Testing only the happy path risks missing bugs such as issuing tokens after failed authentication, leaving challenges reusable, creating half-baked sessions, or leaking account existence.
 
-Bài học này hướng dẫn thiết kế và thực hiện kiểm thử end-to-end cho các flow thất bại trong hệ thống xác thực danh tính. Phạm vi bao gồm credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Trọng tâm là kiểm tra hành vi quan sát được qua ranh giới hệ thống, trạng thái sau lỗi và các bất biến bảo mật.
+This lesson guides designing and executing end-to-end tests for failure flows in identity authentication systems. Scope spans credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Focus lies on verifying observable behavior across system boundaries, post-failure state, and security invariants.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân loại một lần thất bại thành từ chối xác thực dự kiến, từ chối theo chính sách hoặc lỗi vận hành.
-- Mô tả các ranh giới tin cậy và trạng thái cần kiểm tra trong một flow xác thực.
-- Viết kịch bản âm tính cho mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và recovery.
-- Kiểm tra rằng lỗi không tạo ra token, phiên hoặc quyền truy cập ngoài ý muốn.
-- Kiểm thử timeout, retry, replay, race condition, giới hạn tốc độ và sự cố dependency một cách có thể lặp lại.
-- Thu thập bằng chứng từ API, UI, cơ sở dữ liệu kiểm thử và audit event mà không làm lộ bí mật.
+- Classify failures into expected authentication denials, policy denials, or operational errors.
+- Describe trust boundaries and states to inspect in an authentication flow.
+- Write negative scenarios for passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and recovery.
+- Verify failures never produce unintended tokens, sessions, or access.
+- Deterministically test timeouts, retries, replay, race conditions, rate limits, and dependency outages.
+- Collect evidence from APIs, UI, test databases, and audit events without exposing secrets.
 
-## 1. Flow thất bại là gì?
+## 1. What Is a Failure Flow?
 
-Flow thất bại là một đường đi hợp lệ trong mô hình xử lý, nơi một điều kiện không được đáp ứng hoặc một dependency không thể hoàn thành công việc. Kết quả đúng có thể là từ chối, yêu cầu thử lại, chuyển sang phương thức xác thực khác hoặc báo lỗi tạm thời. Vì vậy, không phải mọi phản hồi lỗi đều là bug. Bug xuất hiện khi hành vi thực tế vi phạm hợp đồng, làm sai trạng thái hoặc làm suy yếu ranh giới bảo mật.
+A failure flow is a legitimate execution path in the processing model where a precondition fails or a dependency cannot finish its work. The right outcome may be denial, prompting a retry, switching authentication methods, or returning a temporary error. Not every error response is a bug. A bug arises when actual behavior violates the contract, corrupts state, or weakens security boundaries.
 
-Cần phân biệt ba nhóm:
+Distinguish three categories:
 
-| Nhóm | Ví dụ | Kết quả mong đợi |
+| Category | Example | Expected Outcome |
 |---|---|---|
-| Từ chối xác thực | Mật khẩu sai, chữ ký passkey không hợp lệ, OTP sai | Không xác lập danh tính đã xác thực; không cấp quyền |
-| Từ chối theo chính sách | Tài khoản bị khóa, thiết bị không đạt assurance, người dùng bị vô hiệu hóa | Áp dụng đúng chính sách; thông báo phù hợp; ghi nhận lý do nội bộ |
-| Lỗi vận hành | Auth database timeout, dịch vụ MFA không phản hồi, kho session không ghi được | Fail closed ở ranh giới bảo mật; phản hồi có thể thử lại khi phù hợp; không tạo trạng thái nửa vời |
+| Authentication denial | Wrong password, invalid passkey signature, wrong OTP | No authenticated identity established; no permissions granted |
+| Policy denial | Locked account, device fails assurance, disabled user | Policy properly enforced; safe message; internal reason recorded |
+| Operational error | Auth database timeout, MFA service unresponsive, session store write failure | Fail closed at security boundaries; retryable response where fit; no half-baked state |
 
-Một số tình huống có thể thuộc nhiều nhóm tùy hợp đồng. Ví dụ, mã OTP hết hạn là từ chối xác thực; dịch vụ gửi OTP không hoạt động là lỗi vận hành. Không nên dùng một nhãn chung “login failed” trong thiết kế kiểm thử rồi bỏ qua khác biệt về trạng thái và khả năng phục hồi.
+Some scenarios span categories depending on contracts. For instance, an expired OTP is an authentication denial; an unreachable OTP delivery service is an operational error. Never lump everything under a generic “login failed” test label and ignore state and recovery differences.
 
-Một kiểm thử thất bại tốt trả lời được bốn câu hỏi:
+A solid failure test answers four questions:
 
-1. Điều kiện nào khiến flow thất bại?
-2. Người dùng và client quan sát được điều gì?
-3. Hệ thống đã thay đổi trạng thái nào, và trạng thái nào bắt buộc không được thay đổi?
-4. Có bằng chứng nào cho thấy hệ thống từ chối đúng, không phát sinh side effect nguy hiểm và vẫn có thể phục hồi?
+1. Which condition caused the flow to fail?
+2. What do the user and client observe?
+3. Which state changed, and which state must strictly remain unchanged?
+4. What evidence proves the system denied properly, caused no dangerous side effects, and can still recover?
 
-## 2. Mô hình hóa flow và ranh giới tin cậy
+## 2. Modeling Flows and Trust Boundaries
 
-Một flow đăng nhập điển hình đi qua nhiều thành phần. Trình duyệt hoặc ứng dụng gửi yêu cầu; gateway kiểm tra request và giới hạn lưu lượng; authentication service chọn phương thức; verifier kiểm tra credential; MFA hoặc identity provider có thể được gọi; token issuer và session store tạo trạng thái đăng nhập; audit pipeline ghi lại kết quả.
+A typical login flow traverses multiple components. The browser or app sends a request; the gateway validates and rate-limits; the authentication service picks a method; verifiers check credentials; MFA or an identity provider may be invoked; token issuer and session store establish login state; the audit pipeline records outcomes.
 
 ~~~mermaid
 flowchart LR
-    U[Browser hoặc ứng dụng] --> G[Gateway và rate limiter]
+    U[Browser or app] --> G[Gateway and rate limiter]
     G --> A[Authentication service]
     A --> V[Credential verifier]
-    A --> M[MFA hoặc Passkey service]
+    A --> M[MFA or Passkey service]
     A --> I[Identity Provider]
     V --> A
     M --> A
     I --> A
-    A --> P[Policy và account state]
+    A --> P[Policy and account state]
     P --> T[Token issuer]
     T --> S[Session store]
-    A --> L[Audit và security events]
+    A --> L[Audit and security events]
     T --> L
     S --> U
 ~~~
 
-Mỗi mũi tên là một ranh giới cần xem xét. Request có thể bị sửa, gửi lại hoặc phát ra từ client không đáng tin cậy. Dependency có thể chậm, lỗi hoặc trả dữ liệu không đầy đủ. Dữ liệu đọc từ replica có thể cũ. Một tiến trình có thể dừng sau khi ghi một phần trạng thái. Kiểm thử end-to-end cần quan sát tác động của các ranh giới đó thay vì chỉ gọi một hàm kiểm tra mật khẩu.
+Every arrow is a boundary to scrutinize. Requests can be tampered with, replayed, or originate from untrusted clients. Dependencies can lag, fail, or return partial data. Replica reads can be stale. Processes can crash mid-write. End-to-end tests must observe effects across these boundaries rather than merely calling a password-check function.
 
-Với mỗi flow, hãy xác định:
+For each flow, identify:
 
-- **Actor:** người dùng, administrator, workload hoặc identity provider.
-- **Subject:** tài khoản hay principal mà hệ thống đang xác thực.
-- **Credential:** mật khẩu, OTP, passkey, certificate hoặc assertion liên kết.
-- **Challenge:** nonce, state, transaction ID hoặc MFA challenge dùng để ràng buộc request.
-- **Context:** origin, RP ID, audience, issuer, tenant, thiết bị, thời gian và mức assurance.
-- **Decision:** accept, deny, step-up, retry hoặc temporary failure.
-- **Artifacts:** token, cookie, session, recovery code, audit event và thông báo gửi ra ngoài.
+- **Actor:** user, administrator, workload, or identity provider.
+- **Subject:** the account or principal being authenticated.
+- **Credential:** password, OTP, passkey, certificate, or federated assertion.
+- **Challenge:** nonce, state, transaction ID, or MFA challenge binding the request.
+- **Context:** origin, RP ID, audience, issuer, tenant, device, time, and assurance level.
+- **Decision:** accept, deny, step-up, retry, or temporary failure.
+- **Artifacts:** tokens, cookies, sessions, recovery codes, audit events, and outbound notifications.
 
-Không được coi các giá trị do client gửi như user ID, tenant ID, role, email hoặc assurance level là sự thật đã được xác minh. Hệ thống phải tự ràng buộc chúng với credential, challenge và policy phía server.
+Never treat client-sent values like user ID, tenant ID, role, email, or assurance level as verified truth. The system must bind them server-side via credentials, challenges, and policies.
 
-## 3. Các bất biến bảo mật cần giữ khi thất bại
+## 3. Security Invariants to Preserve on Failure
 
-Trước khi viết test, hãy chuyển yêu cầu bảo mật thành các bất biến có thể kiểm tra. Một bất biến mô tả điều phải luôn đúng, kể cả khi một bước giữa flow bị lỗi.
+Before writing tests, turn security requirements into testable invariants. An invariant states what must always hold even when a mid-flow step fails.
 
-### 3.1 Không xác thực thành công khi bằng chứng không hợp lệ
+### 3.1 Never Authenticate on Invalid Proof
 
-Nếu credential sai, hết hạn, bị thu hồi, không khớp challenge hoặc không thỏa policy thì principal không được chuyển sang trạng thái authenticated. Một thông báo lỗi trên UI không đủ chứng minh điều này; cần kiểm tra cả token, cookie, session và quyền truy cập vào endpoint được bảo vệ.
+If credentials are wrong, expired, revoked, challenge-mismatched, or violate policy, the principal must never transition to authenticated. A UI error message alone does not prove this; inspect tokens, cookies, sessions, and access to protected endpoints.
 
-### 3.2 Không cấp quyền từ trạng thái dở dang
+### 3.2 Never Grant Access from Partial State
 
-Nếu verifier thành công nhưng bước MFA thất bại, hệ thống không được phát access token có quyền tương đương đăng nhập hoàn tất. Nếu token đã được tạo trong một kiến trúc nhiều bước, token đó phải được giới hạn rõ ràng, chẳng hạn chỉ cho phép hoàn thành MFA, có audience và scope hẹp, thời hạn ngắn và không được chấp nhận ở API nghiệp vụ.
+If password verification passes yet MFA fails, the system must not issue an access token carrying full login privileges. If an intermediate token exists in a multi-step architecture, it must be tightly scoped—for instance, allowed only to finish MFA—with narrow audience and scope, short lifetime, and rejected by business APIs.
 
-### 3.3 Challenge và mã dùng một lần chỉ được tiêu thụ đúng một lần
+### 3.3 Challenges and Single-Use Codes Are Consumed Exactly Once
 
-Challenge, OTP, recovery code và authorization code phải được ràng buộc với đúng giao dịch, đúng subject và thời hạn. Khi đã tiêu thụ thành công, lần dùng tiếp theo phải bị từ chối. Khi giao dịch thất bại, hành vi giữ, hủy hoặc cho phép thử lại challenge phải theo một quy tắc rõ ràng; không được vô tình biến một challenge cũ thành credential có thể phát lại.
+Challenges, OTPs, recovery codes, and authorization codes must bind to the exact transaction, subject, and lifetime. Once consumed, subsequent attempts must fail. On failure, rules for keeping, cancelling, or retrying challenges must be explicit so old challenges never turn into replayable credentials.
 
-### 3.4 Thay đổi trạng thái phải nguyên tử
+### 3.4 State Transitions Must Be Atomic
 
-Không để một lỗi giữa chừng tạo ra trạng thái mâu thuẫn, ví dụ:
+Never let a mid-flight error leave inconsistent state, e.g.:
 
-- Challenge đã đánh dấu hoàn tất nhưng token chưa được phát hành và client không thể tiếp tục.
-- Session được tạo nhưng response bị lỗi khiến client không nhận được cookie, trong khi session vẫn có quyền truy cập.
-- Recovery token đã bị tiêu thụ nhưng mật khẩu chưa được đổi.
-- Identity link đã được ghi nhưng kiểm tra quyền sở hữu tài khoản chưa hoàn tất.
+- Challenge marked completed yet token not issued and client cannot resume.
+- Session created yet response fails so client gets no cookie while session remains valid.
+- Recovery token consumed yet password unchanged.
+- Identity link written before account ownership verification completed.
 
-Nếu không thể dùng một transaction cơ sở dữ liệu xuyên suốt, thiết kế cần có state machine, idempotency key, outbox hoặc cơ chế bù trừ và reconciliation phù hợp.
+If a single cross-component database transaction is impossible, design state machines, idempotency keys, outboxes, or compensating reconciliation.
 
-### 3.5 Fail closed ở ranh giới cấp quyền
+### 3.5 Fail Closed at Authorization Boundaries
 
-Khi không xác minh được chữ ký, trạng thái thu hồi, policy hoặc session, hệ thống phải từ chối quyền truy cập. Không được diễn giải “không kiểm tra được” thành “hợp lệ”. Tuy nhiên, lỗi dependency cũng không nên bị biến thành một thông báo sai rằng người dùng nhập sai mật khẩu; cần giữ phân loại nội bộ để vận hành xử lý.
+When unable to verify signature, revocation state, policy, or session, deny access. Never interpret “unable to check” as “valid.” Conversely, dependency outages should not misreport as “user entered wrong password”; preserve internal distinctions for operations.
 
-### 3.6 Không tiết lộ bí mật hoặc sự tồn tại của tài khoản
+### 3.6 Do Not Disclose Secrets or Account Existence
 
-Response công khai không nên phân biệt quá chi tiết giữa “email không tồn tại”, “mật khẩu sai” và “tài khoản bị khóa” nếu điều đó cho phép dò tài khoản. Audit event nội bộ vẫn cần reason code đủ chi tiết để điều tra. Không ghi mật khẩu, OTP, access token, refresh token, cookie, recovery URL, private key hoặc assertion đầy đủ vào log.
+Public responses should not overly distinguish “email not found,” “wrong password,” and “account locked” if account enumeration is prohibited. Internal audit events still need granular reason codes for investigation. Never log passwords, OTPs, access tokens, refresh tokens, cookies, recovery URLs, private keys, or full assertions.
 
-### 3.7 Retry không được tạo thêm quyền hoặc side effect
+### 3.7 Retries Must Not Create Extra Access or Side Effects
 
-Một request được gửi lại do timeout không được tạo nhiều session, gửi nhiều recovery email ngoài ý muốn, tiêu thụ nhiều lần cùng một challenge hoặc thực hiện hai lần thao tác đổi credential. Kết quả retry phải dựa trên idempotency và trạng thái giao dịch, không dựa vào giả định rằng client chỉ gửi một lần.
+Retrying after a timeout must not spawn duplicate sessions, send unintended duplicate recovery emails, consume a challenge multiple times, or execute credential changes twice. Retry outcomes must rely on idempotency and transaction state rather than assuming clients send once.
 
-## 4. Phân loại lỗi để tạo ma trận kiểm thử
+## 4. Categorizing Failure Points to Build a Test Matrix
 
-Bảng sau là điểm khởi đầu. Khi triển khai thực tế, bổ sung mã lỗi, trạng thái HTTP, UI copy và chính sách retry theo hợp đồng của sản phẩm.
+The table below is a starting point. In actual implementations, add error codes, HTTP statuses, UI copy, and retry policies per product contracts.
 
-| Điểm lỗi | Kích hoạt trong test | Kỳ vọng bảo mật chính |
+| Failure Point | Test Trigger | Core Security Expectation |
 |---|---|---|
-| Credential không đúng | Mật khẩu hoặc OTP sai | Không authenticated, không token/session |
-| Credential hết hạn | OTP, challenge hoặc recovery token quá TTL | Từ chối; không gia hạn ngầm |
-| Credential bị thu hồi | Passkey, certificate hoặc refresh token đã revoke | Từ chối kể cả khi chữ ký/định dạng còn hợp lệ |
-| Context không khớp | Sai origin, RP ID, issuer, audience, tenant hoặc nonce | Từ chối; không dùng context do client tự khai làm căn cứ |
-| Replay | Gửi lại challenge, assertion, code hoặc recovery token | Chỉ một giao dịch được chấp nhận |
-| Account policy | Disabled, locked, suspended hoặc cần step-up | Áp dụng đúng policy; không rò trạng thái nhạy cảm |
-| Rate limit | Gửi nhiều lần sai hoặc resend liên tục | Chặn theo policy, không tạo đường vòng qua nhiều endpoint |
-| Dependency timeout | MFA, IdP, database hoặc session store chậm | Không cấp quyền khi chưa có bằng chứng cần thiết |
-| Dependency lỗi | HTTP 5xx, TLS lỗi, dữ liệu sai định dạng | Fail closed; có telemetry và đường phục hồi |
-| Ghi trạng thái lỗi | Commit thất bại hoặc kết quả commit không rõ | Không để session/credential ở trạng thái mâu thuẫn |
-| Race condition | Hai request đồng thời dùng cùng mã | Chỉ một lần tiêu thụ thành công |
-| Key rotation | Key ID cũ không còn hợp lệ hoặc cache stale | Chỉ chấp nhận key nằm trong trust policy |
+| Incorrect credential | Wrong password or OTP | Not authenticated, no token/session |
+| Expired credential | OTP, challenge, or recovery token past TTL | Denied; no silent extension |
+| Revoked credential | Revoked passkey, certificate, or refresh token | Denied even if signature/format remains valid |
+| Context mismatch | Wrong origin, RP ID, issuer, audience, tenant, or nonce | Denied; never trust client-asserted context |
+| Replay | Resubmit challenge, assertion, code, or recovery token | At most one transaction accepted |
+| Account policy | Disabled, locked, suspended, or step-up needed | Policy enforced; no sensitive status leaked |
+| Rate limit | Repeated failures or continuous resends | Blocked per policy; no bypass via alternate endpoints |
+| Dependency timeout | Slow MFA, IdP, database, or session store | No permissions granted without required proof |
+| Dependency error | HTTP 5xx, TLS error, malformed payload | Fail closed; telemetry and recovery path present |
+| State write error | Commit fails or uncertain commit outcome | No inconsistent session/credential state |
+| Race condition | Two concurrent requests use same code | At most one successful consumption |
+| Key rotation | Old key ID invalid or stale cache | Accept only keys within trust policy |
 
-Không phải mọi lỗi đều phải trả cùng một HTTP status. Ví dụ, 401 thường phù hợp cho xác thực không thành công, 429 cho giới hạn lưu lượng và 5xx cho sự cố dependency. Nhưng một số API cố ý chuẩn hóa response để chống enumeration. Hãy kiểm tra đúng hợp đồng API hiện hành, không áp đặt mã trạng thái từ một ví dụ chung.
+Not every error must return the same HTTP status. For instance, 401 fits failed authentication, 429 fits rate limits, and 5xx fits dependency failures. However, some APIs intentionally normalize responses against enumeration. Test against actual API contracts rather than forcing status codes from generic examples.
 
-## 5. Thiết kế kiểm thử end-to-end
+## 5. Designing End-to-End Tests
 
-### 5.1 Kiểm thử ở đúng ranh giới
+### 5.1 Testing at the Right Boundaries
 
-Một bài test end-to-end nên đi qua những thành phần mà người dùng thực sự phụ thuộc vào: UI hoặc API public, gateway, authentication service, verifier, policy và nơi lưu session/token. Có thể thay một dependency bên ngoài bằng test double nếu mục tiêu là cô lập lỗi; nhưng cần ít nhất một nhóm kiểm thử tích hợp với cấu hình gần production để xác nhận hợp đồng thật.
+An end-to-end test should traverse components users genuinely rely on: public UI or API, gateway, authentication service, verifiers, policy, and session/token stores. External dependencies may use test doubles when isolating faults, yet keep at least an integration suite with near-production configs to verify real contracts.
 
-Phân biệt ba mức:
+Distinguish three tiers:
 
-- **Unit test:** xác minh logic nhỏ như kiểm tra expiry hoặc ánh xạ reason code. Nhanh và dễ bao phủ nhiều nhánh.
-- **Integration test:** xác minh hợp đồng giữa auth service với database, verifier, MFA adapter, token issuer hoặc session store.
-- **End-to-end test:** xác minh toàn bộ hành vi nhìn từ client qua các ranh giới được chọn, bao gồm trạng thái cuối và side effect.
+- **Unit tests:** verify small logic like expiry checks or reason code mapping. Fast and broad branch coverage.
+- **Integration tests:** verify contracts between auth services and databases, verifiers, MFA adapters, token issuers, or session stores.
+- **End-to-end tests:** verify full client-visible behavior across chosen boundaries, including final state and side effects.
 
-Không cần biến mọi tổ hợp dữ liệu thành E2E. Hãy dùng unit và integration test để bao phủ chi tiết, sau đó chọn các đường đi đại diện có rủi ro cao cho E2E.
+Avoid turning every data permutation into an E2E test. Cover details via unit and integration tests, selecting representative high-risk paths for E2E.
 
-### 5.2 Viết test theo Given / When / Then
+### 5.2 Writing Given / When / Then Tests
 
-Mỗi test nên chỉ rõ:
+Every test should specify:
 
-- **Given:** tài khoản, credential, policy, clock, dependency và trạng thái ban đầu.
-- **When:** request cụ thể hoặc lỗi được tiêm vào.
-- **Then:** response công khai, trạng thái xác thực, token/session, challenge, side effect và audit event.
+- **Given:** account, credential, policy, clock, dependencies, and initial state.
+- **When:** exact request or injected fault.
+- **Then:** public response, authentication state, tokens/sessions, challenges, side effects, and audit events.
 
-Ví dụ:
+Example:
 
-- Given: tài khoản đang hoạt động, mật khẩu đúng, MFA TOTP đã bật và challenge còn hạn.
-- When: người dùng nhập một OTP sai.
-- Then: bước MFA bị từ chối; không có session hoàn tất; challenge được xử lý theo policy; lần thử được ghi nhận; UI hiển thị lỗi an toàn; request tiếp theo tuân theo giới hạn thử lại.
+- Given: active account, valid password, TOTP MFA enabled, and valid challenge.
+- When: user enters a wrong OTP.
+- Then: MFA step is denied; no completed session exists; challenge handled per policy; attempt recorded; UI displays safe error; next request obeys retry limits.
 
-Nếu chỉ kiểm tra rằng response có chữ “Invalid code”, test chưa chứng minh được bất biến bảo mật.
+Checking only that the response contains “Invalid code” does not prove the security invariant.
 
-### 5.3 Chốt hợp đồng của từng lớp quan sát
+### 5.3 Locking Contracts Across Observation Layers
 
-Với một failure flow, hãy kiểm tra tối thiểu các lớp sau:
+For any failure flow, inspect at least these layers:
 
-| Lớp | Câu hỏi kiểm tra |
+| Layer | Inspection Question |
 |---|---|
-| UI/client | Người dùng thấy thông báo nào? Có lộ thông tin tài khoản hoặc chi tiết nội bộ không? Có nút retry/fallback đúng trạng thái không? |
-| HTTP/API | Status, error code, schema, header và cache behavior có đúng hợp đồng không? |
-| Authentication state | Principal có bị đánh dấu authenticated không? Assurance level có bị nâng sai không? |
-| Token/session | Có access token, refresh token, cookie hoặc session mới nào được tạo không? Token cũ có bị thu hồi đúng lúc không? |
-| Challenge/credential | Challenge còn hiệu lực hay đã bị tiêu thụ? Mã dùng một lần có bị dùng lại không? |
-| Side effect | Có gửi email, SMS, push, webhook hoặc tạo identity link ngoài ý muốn không? |
-| Audit/telemetry | Có event đúng reason code, correlation ID và timestamp không? Có bí mật trong log không? |
+| UI/client | What does the user see? Are account existence or internal details leaked? Do retry/fallback buttons match state? |
+| HTTP/API | Do status, error code, schema, headers, and cache behavior match the contract? |
+| Authentication state | Was the principal marked authenticated? Was assurance level wrongly elevated? |
+| Token/session | Were any new access tokens, refresh tokens, cookies, or sessions created? Were old tokens revoked on schedule? |
+| Challenge/credential | Is the challenge still valid or consumed? Can single-use codes be reused? |
+| Side effects | Were unintended emails, SMS, pushes, webhooks, or identity links triggered? |
+| Audit/telemetry | Are events present with right reason codes, correlation IDs, and timestamps? Are secrets absent from logs? |
 
-Không phải mọi test đều cần truy vấn trực tiếp database. Hãy ưu tiên API kiểm thử, test fixture hoặc audit interface được hỗ trợ. Khi cần đọc trạng thái nội bộ, chỉ dùng môi trường kiểm thử và quyền truy cập tối thiểu.
+Not every test needs direct database queries. Prefer supported test APIs, fixtures, or audit interfaces. When reading internal state directly, do so strictly in test environments with least privilege.
 
-## 6. Chuẩn bị môi trường và dữ liệu kiểm thử
+## 6. Preparing Test Environments and Data
 
-### 6.1 Dùng tài khoản và credential riêng cho test
+### 6.1 Dedicated Test Accounts and Credentials
 
-Tạo fixture có định danh rõ ràng, chẳng hạn:
+Create clearly identified fixtures, such as:
 
-- Tài khoản đang hoạt động có mật khẩu hợp lệ.
-- Tài khoản có TOTP và secret riêng cho test.
-- Tài khoản có passkey test credential và RP ID/origin cố định.
-- Tài khoản có certificate fixture với chain và thời hạn đã biết.
-- Tài khoản có hai identity provider liên kết trong môi trường test.
-- Tài khoản có refresh token, recovery code và session được tạo từ fixture.
+- Active account with valid password.
+- Account with TOTP and test-only secret.
+- Account with passkey test credential and fixed RP ID/origin.
+- Account with certificate fixture of known chain and validity.
+- Account with two linked identity providers in test environment.
+- Account with fixture-generated refresh tokens, recovery codes, and sessions.
 
-Không dùng tài khoản thật, OTP thật, private key production, recovery link của người dùng hoặc dữ liệu cá nhân không cần thiết. Không gửi email/SMS thật từ test suite; dùng sandbox inbox, fake gateway hoặc provider test mode.
+Never use real accounts, live OTPs, production private keys, user recovery links, or unnecessary personal data. Never send live emails/SMS from test suites; use sandbox inboxes, fake gateways, or provider test modes.
 
-### 6.2 Kiểm soát thời gian
+### 6.2 Controlling Time
 
-Expiry và not-before là nguồn gây flaky test nếu dựa vào thời gian thực. Dùng clock có thể điều khiển trong service hoặc test environment. Tạo challenge tại thời điểm T, sau đó dịch clock qua TTL để kiểm tra hết hạn. Không chèn sleep dài để chờ mã hết hạn.
+Expiry and not-before cause flaky tests if tied to wall-clock time. Use controllable clocks in services or test environments. Create challenges at time T, then advance the clock past TTL to test expiration. Never sleep for long durations waiting for codes to expire.
 
-Nếu nhiều service dùng clock khác nhau, kiểm tra skew có chủ đích. Một test nên xác định rõ tolerance được cấu hình, ví dụ thời gian cho phép lệch giữa issuer và verifier. Không nới tolerance chỉ để test qua.
+If multiple services use separate clocks, test intentional skew. Tests should assert configured tolerances, e.g., allowed drift between issuer and verifier. Never widen tolerances just to make tests pass.
 
-### 6.3 Dùng dependency giả lập có hành vi xác định
+### 6.3 Deterministic Mock Dependencies
 
-Test double nên có thể trả về:
+Test doubles should be able to simulate:
 
-- Thành công hợp lệ.
-- Từ chối nghiệp vụ.
-- Timeout trước khi nhận request.
-- Timeout sau khi đã xử lý request.
+- Valid success.
+- Business denial.
+- Timeout before receiving request.
+- Timeout after processing request.
 - HTTP 5xx.
-- Response sai schema hoặc thiếu field.
-- Chứng thư TLS không hợp lệ.
-- Kết quả chậm hơn timeout.
-- Kết quả cũ do replica hoặc cache.
+- Malformed or incomplete schema response.
+- Invalid TLS certificate.
+- Latency exceeding timeout.
+- Stale results from replicas or caches.
 
-Trường hợp “timeout sau khi dependency đã xử lý” đặc biệt quan trọng: caller không biết thao tác đã hoàn thành hay chưa. Retry phải không tạo side effect trùng lặp.
+“Timeout after dependency processed” is especially critical: the caller does not know whether the operation finished. Retries must not trigger duplicate side effects.
 
-### 6.4 Cô lập và dọn dữ liệu
+### 6.4 Isolation and Cleanup
 
-Mỗi test nên dùng account, challenge, session và correlation ID riêng. Dọn fixture sau test bằng API quản trị test hoặc transaction rollback khi phù hợp. Test song song không được dùng chung OTP hoặc recovery code. Nếu test thất bại giữa chừng, teardown vẫn phải thu hồi session và xóa dữ liệu tạm.
+Each test should use isolated accounts, challenges, sessions, and correlation IDs. Clean up fixtures afterward via test admin APIs or transaction rollbacks where fit. Parallel tests must never share OTPs or recovery codes. Even if a test fails mid-run, teardown must still revoke sessions and purge temporary data.
 
-## 7. Các flow thất bại cần kiểm tra
+## 7. Failure Flows to Test
 
-### 7.1 Mật khẩu và credential cơ bản
+### 7.1 Passwords and Basic Credentials
 
-Kiểm tra các trường hợp:
+Test cases:
 
-1. Username/email không tồn tại và password sai.
-2. Password sai với account tồn tại.
-3. Account bị disabled, suspended hoặc locked.
-4. Password đã hết hạn theo policy.
-5. Credential đã bị reset trong một phiên khác.
-6. Password verifier hoặc credential store timeout.
-7. Hash record sai định dạng hoặc thuật toán không còn được hỗ trợ.
-8. Request thiếu field, field quá dài hoặc encoding bất thường.
-9. Client gửi nhiều lần sai qua các endpoint hoặc địa chỉ IP khác nhau.
-10. Một request thành công cạnh tranh với request sai làm thay đổi trạng thái lockout.
+1. Non-existent username/email and wrong password.
+2. Wrong password on existing account.
+3. Disabled, suspended, or locked account.
+4. Policy-expired password.
+5. Credential reset in another session.
+6. Password verifier or credential store timeout.
+7. Malformed hash record or deprecated algorithm.
+8. Missing fields, oversized inputs, or unusual encodings.
+9. Client sends repeated failures across endpoints or IP addresses.
+10. Successful request racing against failing requests altering lockout state.
 
-Kỳ vọng:
+Expectations:
 
-- Không tạo authenticated session hoặc token khi credential sai.
-- Không trả thông tin đủ để phân biệt tài khoản tồn tại nếu policy chống enumeration yêu cầu response thống nhất.
-- Rate limit được áp dụng theo nhiều chiều phù hợp, chẳng hạn account, IP, device hoặc risk signal; không dựa duy nhất vào một header do client tự khai.
-- Account lockout không thể bị lợi dụng để khóa hàng loạt tài khoản người khác một cách dễ dàng; chính sách phải cân bằng chống brute force và denial of service.
-- Lỗi verifier được ghi nhận như sự cố vận hành, không giả thành “mật khẩu sai” trong telemetry nội bộ.
-- Password không xuất hiện trong URL, log, trace, exception hoặc test report.
+- No authenticated session or token created when credentials are wrong.
+- Do not return details revealing account existence if anti-enumeration policy demands uniform responses.
+- Rate limits apply across appropriate dimensions like account, IP, device, or risk signals; never rely solely on a client-supplied header.
+- Account lockout must not easily allow locking out arbitrary accounts at scale; policy must balance brute-force defense against denial of service.
+- Verifier failures record as operational errors, never masquerading as “wrong password” in internal telemetry.
+- Passwords never appear in URLs, logs, traces, exceptions, or test reports.
 
-Không nên chỉ kiểm tra số lần thử trên UI. Gửi request trực tiếp đến API để xác nhận rate limit và lockout được thực thi phía server. Kiểm tra cả đường đăng nhập thay thế để bảo đảm không thể bỏ qua giới hạn bằng cách đổi endpoint.
+Do not test attempt limits only through UI. Call APIs directly to prove server-side enforcement of rate limits and lockouts. Check alternate login endpoints to ensure limits cannot be bypassed by switching routes.
 
-### 7.2 MFA và OTP
+### 7.2 MFA and OTP
 
-Các ca kiểm thử quan trọng:
+Critical test cases:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| OTP sai | Từ chối, tăng bộ đếm thử theo policy, không cấp session |
-| OTP hết hạn | Từ chối dù mã có định dạng đúng |
-| OTP đã dùng | Replay bị từ chối |
-| OTP đúng nhưng thuộc account khác | Không xác thực nhầm subject |
-| Challenge đã hết hạn | Không chấp nhận mã cho challenge cũ |
-| Resend liên tục | Có rate limit; mã cũ được xử lý theo policy |
-| MFA provider timeout | Không tự bỏ qua MFA |
-| Push bị deny | Không hoàn tất đăng nhập |
-| Push chưa phản hồi | Chờ hoặc timeout đúng state; không coi là approve |
-| Recovery code đã dùng | Từ chối lần dùng tiếp theo |
-| Hai request cùng dùng một OTP | Tối đa một request được tiêu thụ thành công |
+| Wrong OTP | Denied, increments attempt counter per policy, no session issued |
+| Expired OTP | Denied even if format matches |
+| Used OTP | Replay denied |
+| Valid OTP belonging to another account | Does not authenticate wrong subject |
+| Expired challenge | Rejects codes for old challenges |
+| Continuous resends | Rate-limited; old codes handled per policy |
+| MFA provider timeout | Does not silently skip MFA |
+| Push denied | Login does not complete |
+| Push unanswered | Waits or times out in proper state; never treated as approved |
+| Used recovery code | Subsequent use rejected |
+| Two requests using same OTP | At most one consumes successfully |
 
-Với TOTP, kiểm tra time step, cửa sổ clock skew và việc một mã đã được chấp nhận có thể bị dùng lại trong cùng time step hay không. Với SMS/email OTP, kiểm tra code gắn với purpose và transaction cụ thể. Một mã dùng cho đổi email không được dùng để đăng nhập hoặc đổi mật khẩu.
+For TOTP, test time steps, clock skew windows, and whether an accepted code can be reused inside the same time step. For SMS/email OTP, verify codes bind to specific purposes and transactions. An email-change code must never authenticate a login or password reset.
 
-Với push MFA, kiểm tra push approval có ràng buộc với đúng phiên đăng nhập, thiết bị, giao dịch và thông tin hiển thị hay không. Một thông báo push cũ không được phê duyệt một challenge mới. Nếu ứng dụng hiển thị number matching hoặc transaction details, test cần xác minh dữ liệu đó được tạo từ server challenge và không bị client sửa.
+For push MFA, verify approvals bind to the exact login session, device, transaction, and displayed details. An old push notification must never approve a new challenge. If the app shows number matching or transaction details, test that they originate from the server challenge and cannot be altered by the client.
 
-### 7.3 Passkey và WebAuthn
+### 7.3 Passkeys and WebAuthn
 
-Passkey/WebAuthn có nhiều điều kiện xác minh hơn một chữ ký số đơn giản. Hãy tạo test cho:
+Passkey/WebAuthn involves more verification rules than a plain digital signature. Test:
 
-- Challenge không tồn tại, hết hạn hoặc đã tiêu thụ.
-- Challenge được tạo cho một account hoặc ceremony khác.
-- Client data có origin không nằm trong allowlist.
-- RP ID hash không khớp RP ID dự kiến.
-- Challenge trong clientDataJSON không khớp challenge server lưu.
-- Assertion có chữ ký sai hoặc credential public key không khớp.
-- Credential ID không được đăng ký hoặc đã bị thu hồi.
-- User presence hoặc user verification flag không đáp ứng policy.
-- Assertion được gửi lại lần thứ hai.
-- Credential thuộc account khác hoặc tenant khác.
-- Request có authenticator data sai định dạng.
-- Đồng hồ, counter hoặc metadata authenticator thay đổi theo cách bất thường.
+- Missing, expired, or consumed challenge.
+- Challenge created for a different account or ceremony.
+- Client data with non-allowlisted origin.
+- RP ID hash mismatch against expected RP ID.
+- Challenge in `clientDataJSON` mismatches server-stored challenge.
+- Assertion with invalid signature or mismatched credential public key.
+- Unregistered or revoked credential ID.
+- User presence or user verification flags failing policy.
+- Assertion replayed a second time.
+- Credential belonging to another account or tenant.
+- Request with malformed authenticator data.
+- Unexpected changes in clock, counter, or authenticator metadata.
 
-Các assertion được ký bằng private key của authenticator. Server cần xác minh chữ ký bằng public key đã đăng ký và kiểm tra origin, RP ID hash, challenge cùng các flag cần thiết. Không coi việc client báo “passkey verified” là bằng chứng.
+Assertions are signed with the authenticator's private key. The server must verify signatures using the registered public key and check origin, RP ID hash, challenge, and required flags. Never treat a client claim of “passkey verified” as proof.
 
-Counter của authenticator không phải lúc nào cũng tăng theo cách đơn giản, đặc biệt với passkey đồng bộ giữa thiết bị. Test phải theo policy triển khai và đặc điểm authenticator; không viết một assertion chung rằng mọi counter không tăng đều chứng minh replay. Dù vậy, challenge phải được tiêu thụ một lần và replay của cùng assertion phải bị ngăn chặn.
+Authenticator counters do not always increment linearly, especially with synced passkeys across devices. Tests must match deployment policy and authenticator characteristics; do not write a blanket assertion assuming every non-incrementing counter proves replay. Nonetheless, challenges must be single-use and replays of the same assertion must be blocked.
 
-Một test E2E hữu ích: đăng nhập bằng passkey hợp lệ, lưu lại request assertion ở test harness, hoàn tất đăng nhập, rồi phát lại cùng assertion với cùng challenge. Lần thứ hai phải bị từ chối và không tạo session mới. Dùng dữ liệu test, không thu thập assertion của người dùng thật.
+A useful E2E test: log in with a valid passkey, capture the assertion request in the test harness, finish logging in, then replay the exact assertion with the same challenge. The second attempt must fail without creating a new session. Use test data—never capture real users' assertions.
 
-### 7.4 Chứng chỉ và xác thực dựa trên khóa
+### 7.4 Certificates and Key-Based Authentication
 
-Nếu hệ thống hỗ trợ client certificate hoặc workload certificate, kiểm tra:
+If supporting client certificates or workload certificates, test:
 
-- Certificate hết hạn hoặc chưa đến thời điểm có hiệu lực.
-- Chain không nối tới trust anchor được cấu hình.
-- Certificate bị revoke theo nguồn trạng thái thu hồi được hỗ trợ.
-- SAN hoặc subject không ánh xạ tới principal được phép.
-- EKU, key usage hoặc algorithm không đáp ứng policy.
-- Certificate hợp lệ về chữ ký nhưng thuộc tenant hoặc workload khác.
-- Certificate rotation xảy ra trong lúc cache hoặc connection pool còn giữ trạng thái cũ.
-- Dịch vụ OCSP/CRL timeout hoặc không truy cập được.
+- Expired or not-yet-valid certificates.
+- Chain failing to reach configured trust anchors.
+- Revoked certificates per supported revocation sources.
+- SAN or subject failing to map to an authorized principal.
+- EKU, key usage, or algorithm violating policy.
+- Validly signed certificate belonging to another tenant or workload.
+- Certificate rotation occurring while caches or connection pools retain old state.
+- OCSP/CRL service timing out or unreachable.
 
-Policy khi nguồn revocation không sẵn sàng phải được định nghĩa rõ theo loại credential và mức rủi ro. Test phải xác nhận hành vi fail closed hoặc chế độ degraded được phê duyệt; không mặc định “không tra cứu được nghĩa là chưa bị revoke”.
+Policy when revocation sources are unavailable must be defined explicitly by credential type and risk. Tests must confirm fail-closed or approved degraded behavior; never assume “unreachable means not revoked.”
 
-### 7.5 Token và federation
+### 7.5 Tokens and Federation
 
-Đối với JWT hoặc token tương tự, kiểm tra các lỗi:
+For JWTs or similar tokens, test these failures:
 
-- Chữ ký không hợp lệ hoặc thuật toán không được phép.
-- **kid** không tồn tại, key không tin cậy hoặc key đã bị thu hồi.
-- **iss** không khớp issuer đã cấu hình.
-- **aud** hoặc **azp** không đúng client/resource.
-- **exp** đã qua, **nbf** nằm trong tương lai hoặc **iat** bất hợp lý theo policy.
-- Nonce hoặc state không khớp giao dịch.
-- Token bị gửi sang tenant khác.
-- Token loại ID bị dùng như access token hoặc ngược lại.
-- Claim role/scope do client tự sửa.
-- Token từ issuer không nằm trong allowlist.
+- Invalid signature or disallowed algorithm.
+- Missing `kid`, untrusted key, or revoked key.
+- `iss` mismatch against configured issuer.
+- Wrong `aud` or `azp` for client/resource.
+- Expired `exp`, future `nbf`, or out-of-policy `iat`.
+- Transaction-mismatched `nonce` or `state`.
+- Token sent to another tenant.
+- ID token presented as access token or vice versa.
+- Client-tampered role/scope claims.
+- Token from non-allowlisted issuer.
 
-Không chỉ decode JWT để kiểm tra payload. Decode không xác minh chữ ký. Test phải gửi token tới resource server hoặc verifier thực tế và xác nhận quyền truy cập bị từ chối.
+Never merely decode a JWT to inspect its payload. Decoding does not check signatures. Tests must send tokens to real resource servers or verifiers and confirm access is denied.
 
-Với OIDC authorization code flow, kiểm tra state mismatch, nonce mismatch, code hết hạn, code đã dùng, redirect URI không khớp và PKCE verifier sai. Authorization code phải ràng buộc với đúng client, redirect URI và PKCE challenge. Không để callback lỗi vẫn tạo local session.
+For OIDC authorization code flows, test state mismatch, nonce mismatch, expired code, consumed code, redirect URI mismatch, and wrong PKCE verifier. Authorization codes must bind to the right client, redirect URI, and PKCE challenge. Failing callbacks must never create local sessions.
 
-Với SAML hoặc federation tương tự, tùy giao thức triển khai, kiểm tra issuer, audience, recipient, destination, thời hạn, request correlation, signature và replay protection. Không chấp nhận assertion chỉ vì XML parse thành công. Kiểm tra cả canonicalization/signature validation theo thư viện được tin cậy; tránh tự viết parser hoặc verifier trong test fixture.
+For SAML or similar federation, depending on protocol, test issuer, audience, recipient, destination, validity window, request correlation, signature, and replay protection. Never accept assertions merely because XML parses cleanly. Verify canonicalization/signature validation via trusted libraries; avoid custom parsers or verifiers in test fixtures.
 
-### 7.6 Session, cookie và refresh token
+### 7.6 Sessions, Cookies, and Refresh Tokens
 
-Sau một flow thất bại, kiểm tra không có session hoàn tất mới. Với flow đã có session trước đó, xác định rõ session cũ phải còn hiệu lực, bị thu hồi hay bị yêu cầu step-up. Không để một lần login lỗi làm mất session hợp lệ ngoài ý muốn nếu policy không yêu cầu.
+After a failed flow, verify no new completed session exists. For pre-existing sessions, explicitly determine whether the old session remains valid, gets revoked, or requires step-up. Never let one failed login unintentionally destroy an unrelated valid session unless policy mandates it.
 
-Các tình huống cần test:
+Scenarios to test:
 
-- Session ID cũ được giữ sau khi nâng quyền thay vì rotate.
-- Cookie có thuộc tính **Secure**, **HttpOnly** và **SameSite** theo thiết kế.
-- Cookie domain/path quá rộng hoặc sai tenant.
-- Session đã hết hạn nhưng API vẫn chấp nhận.
-- Session bị revoke nhưng cache vẫn cho phép truy cập.
-- Session store timeout khi tạo hoặc thu hồi session.
-- Refresh token hết hạn, bị revoke hoặc bị replay.
-- Refresh token rotation phát hiện token cũ bị dùng lại.
-- Logout không thu hồi session hoặc refresh token theo hợp đồng.
-- CSRF token/state sai ở endpoint thay đổi trạng thái.
-- Client gửi session ID do mình chọn trước khi đăng nhập (session fixation).
+- Old session ID kept after privilege elevation instead of rotated.
+- Cookies enforce `Secure`, `HttpOnly`, and `SameSite` per design.
+- Overly broad cookie domain/path or wrong tenant.
+- Expired session still accepted by APIs.
+- Revoked session still allowed by caches.
+- Session store timeout during creation or revocation.
+- Expired, revoked, or replayed refresh tokens.
+- Refresh token rotation detecting reuse of old tokens.
+- Logout failing to revoke sessions or refresh tokens per contract.
+- Wrong CSRF token/state on state-changing endpoints.
+- Client sends self-selected session ID prior to login (session fixation).
 
-Refresh token rotation cần kiểm tra cả chuỗi token. Khi token cũ bị phát lại, hệ thống phải áp dụng chính sách phát hiện reuse, thường là thu hồi token family hoặc yêu cầu xác thực lại. Kiểm tra rằng response retry do timeout không tạo nhiều token family hợp lệ.
+Refresh token rotation tests must span token chains. When an old token replays, the system must enforce reuse policy—typically revoking the token family or forcing re-authentication. Verify timeout retries do not spawn multiple valid token families.
 
-### 7.7 Liên kết danh tính và chuyển đổi tài khoản
+### 7.7 Identity Linking and Account Switching
 
-Liên kết một identity provider với tài khoản hiện có là thao tác nhạy cảm vì có thể thay đổi cách truy cập tài khoản. Kiểm tra:
+Linking an identity provider to an existing account is sensitive because it alters access paths. Test:
 
-- Người dùng chưa xác thực đủ assurance nhưng yêu cầu link.
-- State hoặc nonce của callback không khớp.
-- Subject từ IdP đã được liên kết với account khác.
-- Email trùng nhưng chưa được IdP xác minh.
-- Tenant trong callback không khớp tenant của tài khoản đích.
-- Callback được phát lại.
-- Người dùng hủy consent hoặc IdP trả lỗi.
-- Request link timeout sau khi IdP đã xử lý.
-- Hai request đồng thời cố liên kết cùng một external subject.
-- Unlink identity cuối cùng khiến tài khoản không còn phương thức đăng nhập hợp lệ.
+- User with insufficient assurance requests linking.
+- Callback `state` or `nonce` mismatches.
+- IdP subject already linked to another account.
+- Matching email not verified by the IdP.
+- Callback tenant mismatches target account tenant.
+- Replayed callback.
+- User cancels consent or IdP returns an error.
+- Link request times out after IdP processed it.
+- Two concurrent requests attempt to link the same external subject.
+- Unlinking the last identity leaves the account without valid sign-in methods.
 
-Không tự động liên kết chỉ dựa trên email trùng, trừ khi có policy xác minh và kiểm soát rõ ràng. Test cần xác nhận external subject là khóa định danh theo issuer, không chỉ theo chuỗi email. Khi link thất bại, mapping không được ghi một phần và không được tạo session với danh tính khác.
+Never auto-link based solely on matching emails unless explicit verification policies and controls apply. Tests must prove external subjects key by issuer, not just email strings. On linking failure, write no partial mappings and never create a session under another identity.
 
-### 7.8 Khôi phục tài khoản
+### 7.8 Account Recovery
 
-Recovery là một flow xác thực có mức rủi ro cao vì nó cho phép thay đổi credential hoặc khôi phục quyền truy cập khi phương thức cũ không còn dùng được.
+Recovery is high-risk because it allows replacing credentials or restoring access when old methods are unavailable.
 
-Các ca cần kiểm tra:
+Cases to test:
 
-- Email/phone không tồn tại; response không tiết lộ account existence.
-- Recovery token sai, hết hạn, đã dùng hoặc không đúng purpose.
-- Token được gửi tới account khác hoặc tenant khác.
-- Token bị phát lại sau khi password đã đổi.
-- Hai request đồng thời dùng cùng recovery token.
-- Email/SMS provider lỗi trước hoặc sau khi chấp nhận gửi.
-- Người dùng đổi password nhưng session cũ không được xử lý theo policy.
-- Mất passkey và yêu cầu thêm passkey mới.
-- Recovery code đã dùng hoặc bị revoke.
-- Helpdesk-assisted recovery thiếu bằng chứng hoặc thiếu phê duyệt.
-- Recovery hoàn tất nhưng audit event hoặc notification không được tạo.
+- Non-existent email/phone; response does not disclose account existence.
+- Wrong, expired, consumed, or wrong-purpose recovery token.
+- Token targeted at another account or tenant.
+- Token replayed after password already changed.
+- Two concurrent requests use the same recovery token.
+- Email/SMS provider fails before or after accepting delivery.
+- User resets password yet old sessions are not handled per policy.
+- Lost passkey requesting enrollment of a new passkey.
+- Used or revoked recovery code.
+- Helpdesk-assisted recovery missing proof or approval.
+- Recovery finishes yet audit events or notifications fail to emit.
 
-Recovery token cần entropy đủ mạnh, thời hạn ngắn phù hợp, được lưu dưới dạng an toàn (ví dụ hash nếu thiết kế cho phép), ràng buộc với subject và purpose, và chỉ được tiêu thụ một lần. Không ghi token đầy đủ vào log hoặc analytics. Sau recovery, kiểm tra chính sách thu hồi session, refresh token và credential cũ; đồng thời xác nhận thông báo bảo mật được gửi đúng kênh.
+Recovery tokens require strong entropy, suitably short lifetimes, secure storage (e.g., hashed if design permits), binding to subject and purpose, and single-use consumption. Never log full tokens or send them to analytics. Post-recovery, verify revocation policies for old sessions, refresh tokens, and credentials, and confirm security notifications hit the right channels.
 
-## 8. Kiểm thử lỗi dependency và partial failure
+## 8. Testing Dependency Failures and Partial Failures
 
-Các lỗi dependency thường tạo ra bug khó thấy vì mỗi thành phần riêng lẻ có thể hoạt động đúng. Hãy kiểm tra những điểm mà kết quả của một thao tác có thể không rõ ràng.
+Dependency failures produce subtle bugs because each component in isolation may appear healthy. Test points where operation outcomes can become ambiguous.
 
-### 8.1 Timeout ở từng thời điểm
+### 8.1 Timeouts at Each Phase
 
-Phân biệt:
+Distinguish:
 
-1. **Timeout trước khi dependency nhận request:** thao tác chưa bắt đầu.
-2. **Timeout trong khi dependency xử lý:** caller không biết kết quả.
-3. **Timeout sau khi dependency đã commit:** thao tác có thể đã thành công dù caller nhận lỗi.
-4. **Response đến muộn:** caller đã retry hoặc hủy giao dịch trước khi response cũ xuất hiện.
+1. **Timeout before dependency receives request:** operation never started.
+2. **Timeout while dependency processes:** caller does not know outcome.
+3. **Timeout after dependency committed:** operation may have succeeded despite caller seeing an error.
+4. **Late response:** caller already retried or cancelled before the old response arrives.
 
-Ví dụ, dịch vụ MFA nhận yêu cầu gửi OTP, gửi thành công nhưng response bị timeout. Nếu client retry và hệ thống gửi thêm một mã, policy resend phải xác định mã nào còn hiệu lực và giới hạn side effect. Với session store, timeout sau commit có thể khiến server tạo session nhưng không trả cookie. Cần idempotency hoặc cơ chế tra cứu kết quả để không tạo nhiều session.
+For example, the MFA service receives an OTP send request, delivers it, and times out returning. If the client retries and triggers another code, resend policy must specify which codes remain valid and cap side effects. With session stores, post-commit timeouts can create a session without delivering the cookie. Idempotency or lookup mechanisms are needed to avoid spawning multiple sessions.
 
-### 8.2 Database và tính nhất quán
+### 8.2 Databases and Consistency
 
-Tiêm lỗi tại các điểm:
+Inject faults at:
 
-- Đọc account state thất bại.
-- Ghi failed-attempt counter thất bại.
-- Đánh dấu challenge consumed thất bại.
-- Ghi session thành công nhưng ghi audit/outbox thất bại.
-- Commit thành công nhưng kết nối bị ngắt trước khi client nhận xác nhận.
-- Replica trả dữ liệu cũ sau khi credential bị revoke.
+- Account state read failure.
+- Failed-attempt counter write failure.
+- Marking challenge consumed failure.
+- Session write succeeds yet audit/outbox write fails.
+- Commit succeeds yet connection drops before client receives confirmation.
+- Replica returns stale data after credential revocation.
 
-Test cần biết thao tác nào là nguồn sự thật và tính nhất quán được đảm bảo ở mức nào. Không dùng read replica eventual consistency để quyết định cấp quyền nếu nó có thể trả về credential hoặc session đã bị thu hồi. Với audit/outbox, định nghĩa rõ event nào bắt buộc phải tồn tại trước khi giao dịch được coi là hoàn tất và event nào có thể được chuyển tiếp bất đồng bộ.
+Tests must know which operation is the source of truth and what consistency guarantees exist. Never read from eventually consistent replicas to grant access if they could return revoked credentials or sessions. For audit/outbox, define which events must exist before a transaction completes vs. which can forward asynchronously.
 
-### 8.3 Key service và cấu hình
+### 8.3 Key Services and Configuration
 
-Kiểm tra khi signing key service không truy cập được, key ID không có, key rotation đang diễn ra hoặc cache chứa key cũ. Không dùng fallback sang secret mặc định hoặc thuật toán yếu để “giữ dịch vụ chạy”. Verifier chỉ chấp nhận key nằm trong trust configuration.
+Test unreachable signing key services, missing key IDs, active key rotations, and stale key caches. Never fall back to default secrets or weak algorithms to “keep the lights on.” Verifiers must accept only keys inside trust configuration.
 
-Test cấu hình sai cũng quan trọng: origin allowlist thiếu, RP ID sai, issuer URL trỏ nhầm môi trường, redirect URI rộng quá mức hoặc audience bị dùng chung giữa service. Những lỗi này có thể khiến flow hợp lệ bị từ chối hoặc tạo trust boundary quá rộng.
+Misconfiguration tests matter too: missing origin allowlists, wrong RP IDs, issuer URLs pointing to wrong environments, overly broad redirect URIs, or shared audiences across services. These cause valid flows to fail or trust boundaries to widen excessively.
 
-### 8.4 Circuit breaker và phục hồi
+### 8.4 Circuit Breakers and Recovery
 
-Nếu dependency liên tục lỗi, circuit breaker có thể mở. Kiểm tra:
+If dependencies fail repeatedly, circuit breakers may open. Verify:
 
-- Request mới nhận lỗi tạm thời đúng hợp đồng.
-- Không có request nào được âm thầm chuyển sang bỏ qua bước xác thực.
-- Sau khi dependency phục hồi, circuit breaker đóng theo policy.
-- Request đang chờ không hoàn tất muộn và tạo session sau khi client đã hủy.
-- Metrics phản ánh số lần timeout, open/half-open/closed và latency.
+- New requests receive compliant temporary errors.
+- Zero requests silently bypass authentication steps.
+- Once dependencies recover, circuit breakers close per policy.
+- In-flight requests do not finish late and mint sessions after clients cancelled.
+- Metrics reflect timeout counts, open/half-open/closed states, and latency.
 
-Không kiểm tra circuit breaker chỉ bằng cách chờ một khoảng thời gian cố định. Dùng clock hoặc cấu hình test có thể điều khiển để làm cho thời điểm chuyển state xác định.
+Do not test circuit breakers solely by waiting fixed durations. Use controllable clocks or test configurations to make state transitions deterministic.
 
-## 9. Replay, retry và race condition
+## 9. Replay, Retry, and Race Conditions
 
-Một flow có thể an toàn khi chạy tuần tự nhưng thất bại khi hai request đến gần như đồng thời. Những tài nguyên cần kiểm tra atomic consume gồm OTP, challenge, recovery code, authorization code, refresh token và identity-link transaction.
+A flow can be safe sequentially yet break when two requests arrive nearly simultaneously. Resources needing atomic consumption checks include OTPs, challenges, recovery codes, authorization codes, refresh tokens, and identity-link transactions.
 
-Ví dụ hai request cùng gửi một recovery token:
+Example of two requests submitting the same recovery token:
 
 ~~~mermaid
 sequenceDiagram
@@ -451,53 +451,53 @@ sequenceDiagram
     S-->>C2: Rejected
 ~~~
 
-Kết quả mong đợi là chỉ một request thắng. Nếu cả hai đều thành công, có thể có race condition trong thao tác đọc rồi ghi. Cần dùng conditional update, unique constraint, compare-and-swap hoặc cơ chế tương đương. Kiểm tra ở cấp API để xác nhận hệ thống thật bảo vệ thao tác, không chỉ mock trong unit test.
+Expected result: only one request wins. If both succeed, a read-then-write race condition exists. Use conditional updates, unique constraints, compare-and-swap, or equivalents. Test at the API tier to prove the real system guards the operation, not merely mocks in unit tests.
 
-Một ma trận concurrency hữu ích:
+A useful concurrency matrix:
 
-| Tài nguyên | Thao tác cạnh tranh | Kết quả cần xác minh |
+| Resource | Contending Operation | What to Verify |
 |---|---|---|
-| OTP | Hai lần verify cùng lúc | Một lần consume thành công tối đa |
-| WebAuthn challenge | Hai assertion cùng challenge | Một ceremony được chấp nhận |
-| Recovery token | Hai lần đổi password | Một lần đổi thành công |
-| Refresh token | Hai lần refresh token cũ | Phát hiện reuse theo policy |
-| Identity link | Hai callback cùng external subject | Không tạo mapping trùng hoặc chiếm tài khoản |
-| Session | Retry create sau timeout | Không tạo nhiều session không kiểm soát |
+| OTP | Two concurrent verifications | At most one successful consumption |
+| WebAuthn challenge | Two assertions with same challenge | One ceremony accepted |
+| Recovery token | Two password resets | One reset succeeds |
+| Refresh token | Two refreshes of old token | Reuse detected per policy |
+| Identity link | Two callbacks with same external subject | No duplicate mapping or account takeover |
+| Session | Retry create after timeout | No uncontrolled duplicate sessions |
 
-Retry phải phân biệt lỗi có thể thử lại và lỗi không thể thử lại. Credential sai không nên được tự động retry vô hạn. Timeout có thể retry nếu request idempotent và policy cho phép. Với thao tác một lần, cần lưu kết quả theo idempotency key hoặc transaction ID. Idempotency key phải được ràng buộc với principal, endpoint và payload thích hợp; không để một key của người dùng này trả lại kết quả giao dịch của người khác.
+Retries must distinguish retryable vs. non-retryable errors. Wrong credentials should never auto-retry infinitely. Timeouts may retry if requests are idempotent and policy allows. For single-shot operations, persist results by idempotency key or transaction ID. Idempotency keys must bind to principal, endpoint, and appropriate payload; never let one user's key return another user's transaction result.
 
-## 10. Ví dụ thực hành: đăng nhập bằng mật khẩu rồi MFA thất bại
+## 10. Hands-On Example: Password Login Followed by MFA Failure
 
-Giả sử một ứng dụng học tập đa tenant yêu cầu password và TOTP. Người dùng nhập đúng mật khẩu nhưng nhập sai OTP. Test cần chứng minh rằng password đúng mới chỉ hoàn thành bước đầu, chưa cấp quyền truy cập nội dung khóa học.
+Suppose a multi-tenant learning app requires password and TOTP. The user enters the right password but wrong OTP. Tests must prove a valid password completes only the first step and grants no access to course content.
 
-### 10.1 Điều kiện ban đầu
+### 10.1 Preconditions
 
-- Tài khoản test đang active và thuộc tenant **school-a**.
-- Password fixture hợp lệ.
-- TOTP được bật; secret chỉ tồn tại trong test vault.
-- Clock test được cố định.
-- Session store và audit sink là thành phần kiểm thử thật hoặc adapter có thể quan sát.
-- Không có session đăng nhập trước đó cho browser context đang dùng.
+- Test account active in tenant `school-a`.
+- Valid password fixture.
+- TOTP enabled; secret lives only in test vault.
+- Test clock pinned.
+- Session store and audit sink are real test components or observable adapters.
+- No prior login session in the active browser context.
 
-### 10.2 Các bước và kỳ vọng
+### 10.2 Steps and Expectations
 
-1. Mở trang đăng nhập và gửi username/password hợp lệ.
-2. Xác nhận server tạo MFA challenge có TTL, subject và transaction ID đúng.
-3. Xác nhận response chưa chứa access token có thể gọi API khóa học.
-4. Gửi OTP sai.
-5. Xác nhận API trả lỗi theo hợp đồng và UI thông báo có thể thử lại.
-6. Gọi endpoint yêu cầu đăng nhập hoàn tất bằng cookie/token hiện có; request phải bị từ chối.
-7. Kiểm tra không có session authenticated mới.
-8. Kiểm tra challenge và failed-attempt counter đúng policy.
-9. Kiểm tra audit event có reason code MFA failure và correlation ID.
-10. Kiểm tra log/test report không chứa password, OTP hoặc secret.
+1. Open login page and submit valid username/password.
+2. Verify server creates an MFA challenge with right TTL, subject, and transaction ID.
+3. Verify response contains no access token capable of calling course APIs.
+4. Submit wrong OTP.
+5. Verify API returns compliant error and UI offers retry.
+6. Call an endpoint requiring full login using current cookies/tokens; request must fail.
+7. Verify zero new authenticated sessions exist.
+8. Verify challenge and failed-attempt counter match policy.
+9. Verify audit event has MFA failure reason code and correlation ID.
+10. Verify logs/test reports contain no passwords, OTPs, or secrets.
 
-### 10.3 Pseudocode phía browser
+### 10.3 Browser Pseudocode
 
-Đây là pseudocode minh họa theo phong cách Playwright. Tên selector, endpoint và schema phải được thay bằng hợp đồng thật của ứng dụng.
+This is Playwright-style illustrative pseudocode. Selectors, endpoints, and schemas must match actual application contracts.
 
 ~~~typescript
-test("khong cap session khi MFA that bai", async ({ page, request }) => {
+test("no session issued when MFA fails", async ({ page, request }) => {
   const account = await fixtures.activeTotpAccount("school-a");
   const browserContext = page.context();
 
@@ -527,15 +527,15 @@ test("khong cap session khi MFA that bai", async ({ page, request }) => {
 });
 ~~~
 
-Pseudocode trên giả định fixture có quyền quan sát state và response code thuộc một trong hai giá trị minh họa. Trong test thật, không nên đọc password từ log hoặc in credential khi assertion thất bại. Nếu app dùng cookie HttpOnly, browser request context phải chia sẻ cookie jar đúng cách; nếu không, hãy dùng browser page để gọi endpoint được bảo vệ hoặc helper đã được kiểm chứng.
+The pseudocode assumes fixture visibility into state and status codes matching one of two illustrative values. In real tests, never read passwords from logs or print credentials on assertion failures. If the app uses `HttpOnly` cookies, the browser request context must share the cookie jar properly; otherwise use the browser page to call protected endpoints or verified helpers.
 
-### 10.4 Pseudocode kiểm tra atomic consume
+### 10.4 Atomic Consume Test Pseudocode
 
-Ví dụ sau minh họa ý tưởng kiểm tra hai request đồng thời dùng cùng một challenge. Nó không quy định API hay cách lưu dữ liệu cụ thể.
+The following illustrates testing two concurrent requests using the same challenge. It does not dictate specific APIs or storage layouts.
 
 ~~~java
 @Test
-void challengeChiDuocChapNhanMotLan() throws Exception {
+void challengeAcceptedOnlyOnce() throws Exception {
     Challenge challenge = fixtures.validChallengeFor(account);
 
     CompletableFuture<AuthResult> first = async(
@@ -554,29 +554,29 @@ void challengeChiDuocChapNhanMotLan() throws Exception {
 }
 ~~~
 
-Test cần tạo đúng điều kiện đồng thời; chỉ gọi hai hàm tuần tự không chứng minh race safety. Có thể dùng barrier/latch trong test integration để hai request cùng tới điểm consume. Chỉ assert một kết quả accepted là chưa đủ nếu hệ thống có side effect trùng lặp; kiểm tra thêm session, token, challenge state và audit event.
+Tests must create genuine concurrency; sequential calls do not prove race safety. Use barriers/latches in integration tests so both requests hit consumption together. Asserting only one accepted result is insufficient if side effects duplicate; inspect sessions, tokens, challenge state, and audit events too.
 
-## 11. Kiểm tra response, UI và trải nghiệm phục hồi
+## 11. Verifying Responses, UI, and Recovery Experience
 
-Thông báo lỗi nên giúp người dùng biết bước tiếp theo mà không tiết lộ dữ liệu nhạy cảm. Cần kiểm tra:
+Error messages should guide next steps without leaking sensitive data. Check:
 
-- Nội dung không tiết lộ email có tồn tại hay account đang bị khóa nếu policy yêu cầu chống enumeration.
-- Người dùng biết khi nào có thể thử lại, khi nào cần dùng recovery hoặc liên hệ hỗ trợ.
-- Nút retry không gửi lại request nhiều lần do double click.
-- Loading state kết thúc khi timeout; không giữ màn hình chờ vô hạn.
-- Khi MFA provider lỗi, UI không gợi ý rằng người dùng nhập sai mã.
-- Fallback method chỉ xuất hiện nếu account và policy cho phép.
-- Error page không hiển thị stack trace, SQL error, provider response hoặc token.
-- Redirect sau đăng nhập không đưa người dùng tới URL ngoài allowlist.
-- Khi session hết hạn, client xóa trạng thái local phù hợp và quay về flow an toàn.
+- Copy does not reveal whether email exists or account is locked if anti-enumeration policy applies.
+- Users know when they can retry, when to recover, or when to contact support.
+- Retry buttons do not fire multiple requests on double clicks.
+- Loading states end on timeout rather than spinning forever.
+- When the MFA provider errors, UI does not imply the user mistyped a code.
+- Fallback methods appear only when allowed by account and policy.
+- Error pages never display stack traces, SQL errors, provider responses, or tokens.
+- Post-login redirects never send users to non-allowlisted URLs.
+- When sessions expire, clients clear local state cleanly and return to safe flows.
 
-Nếu response được chuẩn hóa để chống enumeration, test không nên yêu cầu các chuỗi lỗi khác nhau cho từng trường hợp. Có thể xác minh nội dung công khai giống nhau, còn reason code chi tiết được ghi ở audit nội bộ.
+If responses are normalized against enumeration, tests should not expect distinct error strings per case. Verify identical public copy while checking detailed reason codes in internal audits.
 
-## 12. Audit, log và telemetry trong flow thất bại
+## 12. Audit, Logs, and Telemetry in Failure Flows
 
-Một hệ thống không thể vận hành an toàn nếu mọi lỗi chỉ hiện thành một dòng “login failed”. Cần có event đủ để phân tích nhưng không chứa bí mật.
+Systems cannot operate safely if every failure logs as one line saying “login failed.” Events must enable analysis without holding secrets.
 
-Một event kiểm thử có thể có các thuộc tính:
+A test event might include:
 
 ~~~json
 {
@@ -591,199 +591,198 @@ Một event kiểm thử có thể có các thuộc tính:
 }
 ~~~
 
-Đây là schema minh họa. Dùng pseudonymous reference hoặc ID test phù hợp với chính sách dữ liệu. Không ghi password, OTP, token, cookie, challenge secret, recovery URL hoặc toàn bộ assertion.
+This is an illustrative schema. Use pseudonymous references or test IDs complying with data policy. Never log passwords, OTPs, tokens, cookies, challenge secrets, recovery URLs, or full assertions.
 
-Kiểm thử audit nên xác minh:
+Audit tests should verify:
 
-- Có event cho các quyết định quan trọng như deny, lockout, revoke, recovery và identity link.
-- Reason code nội bộ phân biệt được lỗi credential, policy và dependency.
-- Correlation ID nối được các bước qua gateway, auth service và provider adapter.
-- Timestamp có timezone và đủ chính xác để dựng lại thứ tự sự kiện.
-- Không có duplicate event ngoài hợp đồng khi retry.
-- Audit pipeline lỗi được xử lý theo policy; không âm thầm bỏ mất event bắt buộc.
-- Log redaction áp dụng cả exception, request body, trace attribute và telemetry exporter.
+- Events exist for critical decisions like deny, lockout, revoke, recovery, and identity linking.
+- Internal reason codes distinguish credential, policy, and dependency failures.
+- Correlation IDs connect steps across gateway, auth service, and provider adapters.
+- Timestamps include timezones and precision sufficient to reconstruct order.
+- No out-of-contract duplicate events on retry.
+- Audit pipeline failures follow policy; mandatory events are never silently dropped.
+- Log redaction covers exceptions, request bodies, trace attributes, and telemetry exporters.
 
-Không nên dùng số lượng log line làm bằng chứng duy nhất. Một event có thể được ghi hai lần do retry hoặc chuyển tiếp; test phải hiểu semantics của event và idempotency key.
+Never use raw log line counts as sole proof. An event may emit twice on retry or forwarding; tests must understand event semantics and idempotency keys.
 
-## 13. Ma trận kiểm thử gợi ý
+## 13. Suggested Test Matrix
 
-Ma trận dưới đây có thể dùng làm backlog ban đầu. Chọn các ca phù hợp với phương thức xác thực được sản phẩm hỗ trợ.
+Use the matrix below as an initial backlog. Pick cases matching supported authentication methods.
 
-| ID | Flow | Tình huống | Kết quả bắt buộc |
+| ID | Flow | Scenario | Mandatory Outcome |
 |---|---|---|---|
-| F-01 | Password | Password sai | Không token/session |
-| F-02 | Password | Account không tồn tại | Không enumeration theo policy |
-| F-03 | Password | Account disabled | Từ chối theo policy |
-| F-04 | Password | Verifier timeout | Fail closed, telemetry vận hành |
-| F-05 | Password | Nhiều lần thử sai | Rate limit/lockout đúng policy |
-| F-06 | MFA | OTP sai | Không hoàn tất authentication |
-| F-07 | MFA | OTP hết hạn | Challenge hết hạn bị từ chối |
-| F-08 | MFA | OTP replay | Không consume lần hai |
-| F-09 | MFA | Provider timeout | Không bypass MFA |
-| F-10 | MFA | Hai request cùng OTP | Tối đa một lần thành công |
-| F-11 | Passkey | Sai origin hoặc RP ID | Assertion bị từ chối |
-| F-12 | Passkey | Sai challenge | Assertion bị từ chối |
-| F-13 | Passkey | Assertion replay | Không tạo session thứ hai |
-| F-14 | Certificate | Certificate hết hạn | Từ chối |
-| F-15 | Certificate | Revocation service lỗi | Theo policy fail closed/degraded |
-| F-16 | Token | Sai issuer/audience | Resource server từ chối |
-| F-17 | Token | Sai signature hoặc key | Không chấp nhận token |
-| F-18 | OIDC | State/nonce/PKCE sai | Callback không tạo session |
-| F-19 | Session | Session store timeout | Không cấp quyền từ trạng thái không rõ |
-| F-20 | Refresh | Refresh token replay | Phát hiện reuse theo policy |
-| F-21 | Identity link | External subject đã liên kết | Không chiếm hoặc ghi mapping trùng |
-| F-22 | Identity link | Email trùng nhưng chưa verified | Không tự động link |
-| F-23 | Recovery | Token hết hạn hoặc sai purpose | Không đổi credential |
-| F-24 | Recovery | Hai request cùng token | Một lần consume tối đa |
-| F-25 | Recovery | Gửi notification lỗi | Trạng thái và retry theo hợp đồng |
-| F-26 | Dependency | Timeout sau commit | Retry không tạo side effect trùng |
-| F-27 | Policy | Cần step-up | Không cho thao tác nhạy cảm đi tiếp |
-| F-28 | Audit | Event sink lỗi | Xử lý theo mức đảm bảo audit |
-| F-29 | Tenant | Credential thuộc tenant khác | Không truy cập chéo tenant |
-| F-30 | Session | Logout rồi dùng lại cookie | Request bị từ chối |
+| F-01 | Password | Wrong password | No token/session |
+| F-02 | Password | Non-existent account | No enumeration per policy |
+| F-03 | Password | Disabled account | Denied per policy |
+| F-04 | Password | Verifier timeout | Fail closed, operational telemetry |
+| F-05 | Password | Repeated wrong attempts | Rate limit/lockout per policy |
+| F-06 | MFA | Wrong OTP | Authentication incomplete |
+| F-07 | MFA | Expired OTP | Expired challenge rejected |
+| F-08 | MFA | OTP replay | Not consumed twice |
+| F-09 | MFA | Provider timeout | No MFA bypass |
+| F-10 | MFA | Two requests with same OTP | At most one succeeds |
+| F-11 | Passkey | Wrong origin or RP ID | Assertion rejected |
+| F-12 | Passkey | Wrong challenge | Assertion rejected |
+| F-13 | Passkey | Assertion replay | No second session created |
+| F-14 | Certificate | Expired certificate | Denied |
+| F-15 | Certificate | Revocation service failure | Per fail-closed/degraded policy |
+| F-16 | Token | Wrong issuer/audience | Resource server rejects |
+| F-17 | Token | Wrong signature or key | Token not accepted |
+| F-18 | OIDC | Wrong state/nonce/PKCE | Callback creates no session |
+| F-19 | Session | Session store timeout | No access granted from unknown state |
+| F-20 | Refresh | Refresh token replay | Reuse detected per policy |
+| F-21 | Identity link | Already linked external subject | No takeover or duplicate mapping |
+| F-22 | Identity link | Matching unverified email | Not auto-linked |
+| F-23 | Recovery | Expired or wrong-purpose token | Credential unchanged |
+| F-24 | Recovery | Two requests with same token | At most one consumption |
+| F-25 | Recovery | Notification delivery fails | State and retry match contract |
+| F-26 | Dependency | Post-commit timeout | Retry creates no duplicate side effects |
+| F-27 | Policy | Step-up required | Sensitive operation blocked |
+| F-28 | Audit | Event sink fails | Handled per audit durability guarantee |
+| F-29 | Tenant | Credential from another tenant | No cross-tenant access |
+| F-30 | Session | Logout then reuse cookie | Request rejected |
 
-Mỗi hàng nên được mở rộng thành test case có fixture, bước thực hiện, assertion, cleanup và liên kết tới yêu cầu bảo mật. Có thể gắn nhãn mức rủi ro để ưu tiên các ca có khả năng dẫn tới account takeover, cross-tenant access hoặc cấp token ngoài ý muốn.
+Expand each row into a full test case with fixtures, steps, assertions, cleanup, and links to security requirements. Label by risk to prioritize scenarios leading to account takeover, cross-tenant access, or unintended token issuance.
 
-## 14. Cách tiêm lỗi có kiểm soát
+## 14. Controlled Fault Injection
 
-Fault injection chỉ có giá trị khi test biết lỗi được kích hoạt ở đâu và có thể tái hiện. Một số cách thường dùng:
+Fault injection has value only when tests know where faults trigger and can reproduce them. Common techniques:
 
-- Test adapter cho MFA/IdP trả timeout hoặc response sai schema.
-- Proxy trong môi trường test cắt kết nối ở một thời điểm xác định.
-- Database test fixture làm transaction rollback hoặc gây lỗi constraint.
-- Clock test dịch qua thời điểm hết hạn.
-- Hook chỉ dành cho test làm chậm hoặc fail một bước trước/sau commit.
-- Test key set chứa key thiếu, key cũ hoặc chữ ký không hợp lệ.
-- Rate limiter với ngưỡng thấp trong profile test.
-- Barrier/latch để đồng bộ request cạnh tranh.
+- Test adapters for MFA/IdP returning timeouts or malformed schemas.
+- Test-environment proxies severing connections at deterministic points.
+- Database test fixtures triggering transaction rollbacks or constraint errors.
+- Test clocks advancing past expiration timestamps.
+- Test-only hooks slowing or failing steps before/after commit.
+- Test key sets containing missing keys, stale keys, or invalid signatures.
+- Rate limiters tuned to low thresholds in test profiles.
+- Barriers/latches synchronizing competing requests.
 
-Các hook fault injection phải bị giới hạn trong test profile, không thể kích hoạt từ request public và không được bật trong production. Test cần ghi lại cấu hình fault và correlation ID để người khác tái hiện.
+Fault injection hooks must be restricted to test profiles, impossible to trigger from public requests, and disabled in production. Tests must record fault configurations and correlation IDs for reproducibility.
 
-Không nên dùng cách phá mạng hoặc kill process tùy tiện trên môi trường dùng chung. Cô lập dependency và phạm vi ảnh hưởng trước khi chạy test chaos. Một test nhỏ, có điều kiện lỗi xác định, thường cung cấp bằng chứng tốt hơn một lần làm hệ thống chập chờn không rõ nguyên nhân.
+Never break networks arbitrarily or kill processes in shared environments. Isolate dependencies and blast radius before running chaos tests. A small test with deterministic fault conditions usually provides stronger evidence than causing unexplained system flakiness.
 
-## 15. Đọc kết quả và tìm nguyên nhân
+## 15. Reading Results and Root Cause Analysis
 
-Khi test thất bại, điều tra theo thứ tự của flow:
+When a test fails, investigate in flow order:
 
-1. **Request:** client gửi đúng method, payload, cookie, origin, state và correlation ID chưa?
-2. **Gateway:** request có bị rate limit, rewrite header hoặc route sai không?
-3. **Authentication service:** state machine đang ở bước nào? Quyết định là deny hay temporary failure?
-4. **Verifier/provider:** kết quả trả về có đúng subject, challenge và transaction không?
-5. **Policy:** account, tenant, assurance và risk context có được đọc từ nguồn tin cậy không?
-6. **Token/session:** có artifact nào được tạo trước khi flow hoàn tất không?
-7. **Persistence:** transaction có commit một phần hoặc kết quả commit không rõ không?
-8. **Audit:** event có reason code và correlation ID đúng không?
+1. **Request:** did the client send the right method, payload, cookies, origin, state, and correlation ID?
+2. **Gateway:** was the request rate-limited, header-rewritten, or misrouted?
+3. **Authentication service:** what state was the state machine in? Was the decision deny or temporary failure?
+4. **Verifier/provider:** did the returned outcome match subject, challenge, and transaction?
+5. **Policy:** were account, tenant, assurance, and risk context read from trusted sources?
+6. **Token/session:** was any artifact created before the flow completed?
+7. **Persistence:** did transactions partially commit or yield uncertain commit outcomes?
+8. **Audit:** do events have accurate reason codes and correlation IDs?
 
-Dùng trace và log đã redaction. Không yêu cầu người dùng gửi password, OTP, cookie, token hoặc recovery link để debug. Nếu cần payload, tạo payload tổng hợp từ fixture test và loại bỏ bí mật trước khi đính kèm.
+Use redacted traces and logs. Never ask users for passwords, OTPs, cookies, tokens, or recovery links to debug. If payloads are needed, synthesize them from test fixtures and scrub secrets before attaching.
 
-Một test flaky thường xuất phát từ clock thật, dữ liệu dùng chung, request cạnh tranh không được đồng bộ, dependency sandbox không ổn định hoặc cleanup thiếu. Hãy làm cho thời gian, fixture và fault deterministic trước khi tăng retry cho test runner. Retry test runner nhiều lần có thể che một race condition thật.
+Flaky tests usually stem from real clocks, shared data, unsynchronized concurrent requests, unstable sandbox dependencies, or missing cleanup. Make time, fixtures, and faults deterministic before raising test-runner retry counts. Retrying tests repeatedly can mask genuine race conditions.
 
-## 16. Đưa flow thất bại vào CI/CD
+## 16. Integrating Failure Flows into CI/CD
 
-Một pipeline thực tế có thể chia theo tốc độ và mức phụ thuộc:
+A practical pipeline splits by speed and dependency weight:
 
-- Mỗi commit: unit test cho policy, expiry, token validation và state transition.
-- Pull request: integration test với database, session store và adapter giả lập.
-- Build chính: E2E cho các flow thất bại có rủi ro cao như MFA deny, passkey replay, refresh reuse và recovery token consume.
-- Theo lịch hoặc trước release lớn: kiểm thử concurrency, key rotation, dependency timeout và phục hồi.
-- Sau triển khai theo canary: synthetic test bằng tài khoản riêng và credential test được quản lý.
+- Per commit: unit tests for policies, expiry, token validation, and state transitions.
+- Pull requests: integration tests with databases, session stores, and mock adapters.
+- Main build: E2E for high-risk failure flows like MFA denial, passkey replay, refresh reuse, and recovery token consumption.
+- Scheduled or pre-major release: concurrency, key rotation, dependency timeout, and recovery tests.
+- Post-canary deployment: synthetic tests with dedicated accounts and managed test credentials.
 
-Không chạy test tạo khóa account hoặc gửi notification thật trên production. Synthetic test production phải có account, tenant, endpoint và dữ liệu được phê duyệt riêng; cần cleanup và alert để không gây nhầm lẫn với hành vi người dùng.
+Never run tests that lock real accounts or send live notifications in production. Production synthetic tests must use dedicated approved accounts, tenants, endpoints, and data, with cleanup and alerts to avoid confusion with user traffic.
 
-Test report nên hiển thị ID test, flow, môi trường, correlation ID và reason code đã redaction. Không đưa secret vào artifact CI, screenshot, video, trace hoặc biến môi trường được in ra log. Quản lý test secret qua secret store và xoay vòng khi có nghi ngờ bị lộ.
+Test reports should show test ID, flow, environment, correlation ID, and redacted reason codes. Never put secrets into CI artifacts, screenshots, videos, traces, or printed environment variables. Manage test secrets via secret stores and rotate upon suspected exposure.
 
-## 17. Lỗi thiết kế kiểm thử thường gặp
+## 17. Common Test Design Mistakes
 
-**Chỉ kiểm tra HTTP status.** Một response 401 không chứng minh không có session ngầm được tạo. Kiểm tra token, cookie, state và quyền truy cập tiếp theo.
+**Checking HTTP status only.** A 401 response does not prove no hidden session was created. Inspect tokens, cookies, state, and subsequent endpoint access.
 
-**Chỉ kiểm tra thông báo UI.** UI có thể hiển thị lỗi trong khi API vẫn cấp quyền. Gọi endpoint được bảo vệ để xác nhận kết quả thực tế.
+**Checking UI messages only.** UI can show an error while the API still grants access. Call protected endpoints to verify real enforcement.
 
-**Dùng mock cho mọi dependency.** Mock có thể xác nhận logic cục bộ nhưng không phát hiện cấu hình issuer, audience, TLS, cookie, callback hoặc contract sai. Giữ một nhóm integration/E2E với cấu hình gần thực tế.
+**Mocking every dependency.** Mocks verify local logic yet miss misconfigured issuers, audiences, TLS, cookies, callbacks, or contracts. Keep integration/E2E suites using realistic configs.
 
-**Dùng sleep để kiểm tra expiry.** Sleep kéo dài pipeline và tạo test flaky. Dùng clock có thể điều khiển.
+**Using sleep to test expiry.** Sleeps slow pipelines and cause flakiness. Use controllable clocks.
 
-**Không kiểm tra side effect.** Một login bị từ chối vẫn có thể tạo session, gửi push approve nhầm hoặc ghi identity link. Kiểm tra các artifact liên quan.
+**Ignoring side effects.** A rejected login might still create a session, send an erroneous push approval, or write an identity link. Inspect related artifacts.
 
-**Chạy concurrency test tuần tự.** Hai lời gọi nối tiếp không tạo race. Dùng barrier để điều khiển điểm tranh chấp.
+**Running concurrency tests sequentially.** Two sequential calls create no race. Use barriers to synchronize contention points.
 
-**Bỏ qua lỗi sau commit.** Timeout không có nghĩa transaction chưa thành công. Test cả trường hợp dependency đã commit nhưng response bị mất.
+**Ignoring post-commit failures.** Timeouts do not guarantee transactions failed. Test cases where dependencies committed yet responses dropped.
 
-**Assert mọi lỗi đều có cùng một response.** Chống enumeration có thể yêu cầu response công khai thống nhất, nhưng sự cố vận hành cần được phân loại nội bộ để có thể khắc phục.
+**Asserting identical responses for every error.** Anti-enumeration may require uniform public copy, yet operational failures need distinct internal classification for remediation.
 
-**In toàn bộ request/response khi test fail.** Điều này có thể làm lộ credential và token vào CI. Redact trước khi ghi report.
+**Printing full requests/responses on test failures.** This leaks credentials and tokens into CI logs. Redact before writing reports.
 
-**Không dọn dữ liệu.** Session, challenge và lockout còn sót lại làm ảnh hưởng test khác. Fixture cần teardown an toàn ngay cả khi assertion lỗi.
+**Skipping cleanup.** Leftover sessions, challenges, and lockouts pollute other tests. Fixtures need safe teardown even when assertions fail.
 
-## 18. Checklist trước khi hoàn thành một test case
+## 18. Pre-Completion Test Case Checklist
 
-- [ ] Có điều kiện đầu vào và trạng thái ban đầu xác định.
-- [ ] Đã xác định trust boundary và dependency liên quan.
-- [ ] Lỗi được kích hoạt một cách deterministic.
-- [ ] Response UI/API khớp hợp đồng.
-- [ ] Principal không được xác thực hoặc nâng assurance ngoài ý muốn.
-- [ ] Không có access token, refresh token, cookie hoặc session trái phép.
-- [ ] Challenge, OTP, authorization code hoặc recovery token có trạng thái đúng.
-- [ ] Không có side effect trùng lặp hoặc mapping danh tính sai.
-- [ ] Retry và request đồng thời được kiểm tra khi có liên quan.
-- [ ] Audit event có reason code và correlation ID phù hợp.
-- [ ] Log, trace, screenshot và test report không chứa bí mật.
-- [ ] Test có cleanup và chạy độc lập với fixture của test khác.
-- [ ] Có ít nhất một assertion chứng minh endpoint được bảo vệ vẫn từ chối truy cập.
+- [ ] Defined preconditions and initial state.
+- [ ] Identified relevant trust boundaries and dependencies.
+- [ ] Faults triggered deterministically.
+- [ ] UI/API responses match contracts.
+- [ ] Principal is not unexpectedly authenticated or elevated in assurance.
+- [ ] Zero unauthorized access tokens, refresh tokens, cookies, or sessions.
+- [ ] Challenges, OTPs, authorization codes, or recovery tokens hold correct state.
+- [ ] Zero duplicate side effects or wrong identity mappings.
+- [ ] Retries and concurrent requests tested where relevant.
+- [ ] Audit events carry proper reason codes and correlation IDs.
+- [ ] Logs, traces, screenshots, and test reports contain no secrets.
+- [ ] Tests clean up and run independently of other test fixtures.
+- [ ] At least one assertion proves protected endpoints still deny access.
 
-## 19. Bài tập áp dụng
+## 19. Applied Exercises
 
-### Bài tập A: OTP bị phát lại
+### Exercise A: Replayed OTP
 
-Một người dùng gửi OTP hợp lệ. Server trả thành công nhưng response bị mất trên đường truyền. Client gửi lại cùng request. Hãy xác định:
+A user submits a valid OTP. The server returns success, yet the response drops in transit. The client resends the identical request. Determine:
 
-1. Server cần nhận diện request retry bằng dữ liệu nào?
-2. Nếu lần đầu đã tiêu thụ OTP thì lần hai nên trả kết quả nào?
-3. Có được tạo hai session không?
-4. Audit event được ghi một hay hai lần theo semantics của hệ thống?
-5. Test cần tiêm timeout ở thời điểm nào để chứng minh hành vi?
+1. Which data should the server use to recognize a retried request?
+2. If the first attempt consumed the OTP, what should the second return?
+3. May two sessions be created?
+4. Should audit events record once or twice per system semantics?
+5. At which exact point must the test inject a timeout to prove behavior?
 
-Kết quả mong đợi của bài tập là một test có thể chạy lặp lại, xác nhận chỉ có một giao dịch xác thực và không tạo side effect trùng lặp.
+Expected outcome: a repeatable test confirming a single authentication transaction with zero duplicate side effects.
 
-### Bài tập B: IdP timeout sau khi callback
+### Exercise B: IdP Timeout After Callback
 
-Identity provider đã xử lý authorization code nhưng callback của ứng dụng bị timeout trước khi lưu local session. Người dùng thử lại callback cũ.
+The identity provider processed the authorization code, yet the application callback timed out before saving the local session. The user retries the old callback.
 
-Hãy mô tả cách test xác minh code không thể dùng lại, state/nonce được ràng buộc, local session không bị tạo hai lần và người dùng nhận được hướng phục hồi phù hợp. Phân biệt trường hợp IdP chưa xử lý code với trường hợp code đã được consume.
+Describe how tests verify codes cannot be reused, `state`/`nonce` remain bound, local sessions are not duplicated, and users get appropriate recovery guidance. Distinguish the case where the IdP had not yet processed the code vs. where the code was already consumed.
 
-### Bài tập C: Recovery cạnh tranh
+### Exercise C: Contending Recovery
 
-Hai tab trình duyệt cùng mở một recovery link và đồng thời gửi yêu cầu đổi password. Thiết kế test dùng barrier để hai request tranh chấp. Xác định trạng thái cuối của recovery token, password hash, session cũ và audit event. Nêu cách kiểm tra account không bị chuyển sang trạng thái nửa vời.
+Two browser tabs open the same recovery link and concurrently submit password resets. Design a barrier-based test where both requests race. Specify final states for recovery token, password hash, old sessions, and audit events. Explain how to verify the account never enters a half-baked state.
 
-### Bài tập D: Dependency MFA ngừng hoạt động
+### Exercise D: MFA Dependency Outage
 
-MFA provider trả timeout. Product muốn cho người dùng tiếp tục bằng phương thức khác nếu account đã đăng ký passkey.
+The MFA provider returns timeouts. Product wants to let users proceed with another method if their account already has a passkey enrolled.
 
-Thiết kế policy và test để chứng minh fallback chỉ hiện với account đủ điều kiện, passkey vẫn được xác minh đầy đủ, không có đường bỏ qua MFA cho account không có phương thức thay thế và audit ghi đúng phương thức cuối cùng.
+Design policy and tests proving fallback appears only for eligible accounts, passkeys still undergo full verification, no MFA bypass exists for accounts lacking alternates, and audits record the actual final method used.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao một test chỉ assert HTTP 401 chưa đủ để chứng minh login thất bại an toàn?
-2. Phân biệt credential sai với verifier timeout. Hai trường hợp cần khác nhau ở telemetry nội bộ như thế nào?
-3. Vì sao challenge phải ràng buộc với subject, transaction và thời hạn?
-4. Làm thế nào để chứng minh OTP hoặc recovery token chỉ được consume một lần khi có hai request đồng thời?
-5. Vì sao không được coi timeout là bằng chứng rằng dependency chưa thực hiện thao tác?
-6. Trong WebAuthn, những giá trị nào cần được xác minh ngoài chữ ký assertion?
-7. Vì sao decode JWT không tương đương xác minh JWT?
-8. Khi refresh token cũ bị replay, những artifact nào cần kiểm tra?
-9. Vì sao email trùng không phải lúc nào cũng đủ để tự động liên kết hai danh tính?
-10. Những bí mật nào tuyệt đối không nên xuất hiện trong log và test report?
-11. Khi audit sink không hoạt động, cần dựa vào yêu cầu nào để quyết định flow có được hoàn tất?
-12. Làm thế nào để phân biệt một test flaky do clock với một lỗi race condition thực sự?
+1. Why is asserting HTTP 401 alone insufficient to prove a login failed safely?
+2. Distinguish wrong credentials from verifier timeouts. How should both differ in internal telemetry?
+3. Why must challenges bind to subject, transaction, and expiry?
+4. How do you prove OTPs or recovery tokens are consumed once under two concurrent requests?
+5. Why should timeouts never be treated as proof that a dependency did not execute the operation?
+6. In WebAuthn, what values must be verified beyond the assertion signature?
+7. Why is decoding a JWT not equivalent to verifying a JWT?
+8. When an old refresh token replays, which artifacts must be inspected?
+9. Why is a matching email not always sufficient to auto-link two identities?
+10. Which secrets must never appear in logs and test reports?
+11. When the audit sink fails, what requirements govern whether the flow may complete?
+12. How do you distinguish a clock-induced flaky test from a real race condition bug?
 
-## 21. Tiêu chí hoàn thành
+## 21. Completion Criteria
 
-Một bộ kiểm thử flow thất bại có chất lượng cần chứng minh được ba lớp:
+A quality failure-flow test suite proves three layers:
 
-- **Đúng quyết định:** credential, challenge, context và policy không hợp lệ đều bị từ chối; lỗi dependency không biến thành chấp nhận.
-- **Đúng trạng thái:** không có token, session, identity link hoặc recovery mutation trái phép; thao tác dùng một lần và retry có semantics rõ ràng.
-- **Đủ bằng chứng:** UI/API, state, side effect và audit có thể đối chiếu bằng correlation ID; bí mật được bảo vệ trong toàn bộ test lifecycle.
+- **Right decisions:** invalid credentials, challenges, contexts, and policies are denied; dependency errors never flip to acceptance.
+- **Right state:** no unauthorized tokens, sessions, identity links, or recovery mutations; single-use operations and retries follow clear semantics.
+- **Sufficient evidence:** UI/API, state, side effects, and audits correlate via correlation IDs; secrets stay protected across the entire test lifecycle.
 
-Khi thêm một phương thức xác thực mới, hãy bổ sung cả flow thành công và các flow thất bại tương ứng: credential sai, hết hạn, revoke, replay, context mismatch, dependency failure, retry và recovery. Kiểm thử thất bại cần được duy trì cùng với code và policy vì thay đổi ở token issuer, session store, MFA provider hoặc account recovery đều có thể làm thay đổi hành vi của chúng.
+Whenever adding a new authentication method, add both success flows and corresponding failure flows: wrong credentials, expiry, revocation, replay, context mismatch, dependency failures, retries, and recovery. Maintain failure tests alongside code and policies because changes to token issuers, session stores, MFA providers, or account recovery can alter their behavior.
 
-Một test case được coi là hoàn tất khi người khác có thể đọc điều kiện đầu vào, chạy lại lỗi, quan sát trạng thái cuối và giải thích vì sao kết quả đó giữ được ranh giới tin cậy của hệ thống.
-
+A test case is complete when someone else can read preconditions, reproduce the fault, observe final state, and explain why that outcome upholds the system's trust boundaries.

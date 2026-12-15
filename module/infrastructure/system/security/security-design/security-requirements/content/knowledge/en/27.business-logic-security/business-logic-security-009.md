@@ -1,388 +1,387 @@
-# Double spending defense — Đặc tả yêu cầu chống chi tiêu trùng
+# Double spending defense — Specifying Double-Spending Prevention Requirements
 
-## 1. Double spending là rủi ro nghiệp vụ gì?
+## 1. What Business Risk Is Double Spending?
 
-**Double spending** là việc cùng một giá trị hoặc quyền sử dụng hữu hạn bị dùng nhiều hơn số lần hoặc số lượng được phép. Rủi ro này xuất hiện trong ví nội bộ, điểm thưởng, số dư trả trước, quyền sử dụng mã ưu đãi hoặc các tài nguyên nghiệp vụ có thể bị tiêu thụ.
+**Double spending** is when the same finite value or usage entitlement is spent more times or in larger quantities than permitted. This risk arises in internal wallets, loyalty points, prepaid balances, promo code entitlements, or consumable business resources.
 
-Ví dụ, một ví có 100 đơn vị khả dụng. Hai yêu cầu khác nhau, mỗi yêu cầu chi 80 đơn vị, cùng được xử lý dựa trên ảnh chụp số dư 100. Nếu cả hai được chấp nhận, hệ thống đã cho phép chi 160 đơn vị từ nguồn chỉ có 100.
+For example, a wallet has 100 available units. Two distinct requests, each spending 80 units, are both processed against a snapshot balance of 100. If both are accepted, the system has permitted spending 160 units from a source holding only 100.
 
-Double spending có thể phát sinh do yêu cầu đồng thời, gửi lại sau mất phản hồi, tác vụ nền chạy lại, thông điệp trùng hoặc quy trình phục hồi không đối soát với kết quả đã xảy ra. Chủ thể có tài khoản hợp lệ vẫn có thể gây ra hoặc lợi dụng các tình huống đó.
+Double spending can stem from concurrent requests, retries after lost responses, rerun background jobs, duplicate messages, or recovery workflows that fail to reconcile with already-occurred outcomes. Actors with legitimate accounts can still trigger or exploit these situations.
 
-Trong đặc tả yêu cầu bảo mật, mục tiêu là chỉ rõ:
+In security requirements specification, the goal is to state clearly:
 
-> Giá trị nào được bảo vệ, ai có quyền sử dụng, giới hạn tiêu thụ là gì, điểm nào chấp nhận chi tiêu và bằng chứng nào chứng minh không có hiệu ứng vượt quyền hoặc vượt nguồn lực.
+> Which value is protected, who is authorized to use it, what the consumption limits are, where spending is accepted, and what evidence proves no effects exceed authority or resources.
 
-Bài học tập trung vào chuyển mô hình đe dọa thành yêu cầu đo được, quyết định kiến trúc và tiêu chí kiểm thử. Các ví dụ dùng đơn vị giá trị nguyên của một hệ thống giả định; chúng không phải hướng dẫn vận hành một sản phẩm tài chính cụ thể.
+This lesson focuses on turning threat models into measurable requirements, architectural decisions, and test criteria. Examples use integer value units of a hypothetical system; they are not operational instructions for a specific financial product.
 
-## 2. Phân biệt các vấn đề thường bị gộp chung
+## 2. Distinguishing Issues Often Lumped Together
 
-| Vấn đề | Ví dụ | Kiểm soát cần có |
+| Issue | Example | Control Required |
 |---|---|---|
-| Một lệnh bị gửi lại | Client không nhận được phản hồi nên gửi lại thanh toán đơn A. | Idempotency và biên nhận kết quả nhất quán với hiệu ứng. |
-| Hai lệnh khác nhau cạnh tranh cùng nguồn | Đơn A và đơn B cùng chi 80 từ ví có 100. | Kiểm tra nguồn lực và cam kết tiêu thụ theo cơ chế nguyên tử phù hợp. |
-| Cùng nghĩa vụ nghiệp vụ dùng khóa mới | Client đổi idempotency key nhưng vẫn thanh toán lại đơn A. | Ràng buộc duy nhất theo định danh nghiệp vụ có thẩm quyền. |
-| Thông điệp bị giao lại | Consumer nhận nhiều lần sự kiện ghi nhận cùng khoản chi. | Chống xử lý trùng tại nơi tạo hiệu ứng, gắn với giao dịch nghiệp vụ. |
-| Kết quả ngoài hệ thống chưa rõ | Bên thực thi đã xử lý nhưng phản hồi bị mất. | Giữ trạng thái chưa rõ, tra cứu và đối soát trước khi thực hiện lại. |
-| Giá trị được ghi nhận sai | Số dư đọc từ cache cũ hoặc khoản nạp bị ghi có hai lần. | Nguồn dữ liệu có thẩm quyền và quy tắc ghi nhận giá trị nhất quán. |
+| One command resent | Client receives no response and resends payment for order A. | Idempotency and outcome receipts consistent with effects. |
+| Two distinct commands competing for same source | Order A and order B both spend 80 from a wallet holding 100. | Check resources and commit consumption via appropriate atomic mechanism. |
+| Same business obligation using a new key | Client swaps idempotency key yet pays for order A again. | Unique constraint by authoritative business identifier. |
+| Redelivered message | Consumer receives the event recording the same spend multiple times. | Deduplicate processing at effect-creation point, bound to business transaction. |
+| External outcome undetermined | External processor handled it but response dropped. | Hold unclear state, lookup, and reconcile before re-executing. |
+| Incorrectly recorded value | Balance read from stale cache or top-up credited twice. | Authoritative data source and consistent value-posting rules. |
 
-**Idempotency không tự ngăn mọi double spending.** Hai yêu cầu hợp lệ có hai khóa khác nhau vẫn có thể cạnh tranh cùng một số dư. Ngược lại, khóa giao dịch cơ sở dữ liệu không tự giải quyết việc một lệnh được gửi lại sau khi giao dịch đầu đã cam kết.
+**Idempotency does not automatically prevent all double spending.** Two valid requests with two different keys can still contend for the same balance. Conversely, database transaction locks do not solve a command being resent after the initial transaction committed.
 
-Yêu cầu cần bao phủ cả tính duy nhất của hiệu ứng nghiệp vụ và giới hạn của nguồn giá trị được tiêu thụ.
+Requirements must cover both the uniqueness of business effects and the bounds of the consumed value source.
 
-## 3. Ví dụ tranh chấp và bất biến cần bảo vệ
+## 3. Contention Example and Invariants to Protect
 
-### 3.1. Đọc số dư rồi ghi sau có thể sai
+### 3.1. Reading Balance Then Writing Later Can Fail
 
-| Thời điểm | Luồng A | Luồng B |
+| Time | Thread A | Thread B |
 |---|---|---|
-| 1 | Đọc khả dụng bằng 100. | |
-| 2 | | Đọc khả dụng bằng 100. |
-| 3 | Kiểm tra 100 đủ chi 80. | |
-| 4 | | Kiểm tra 100 đủ chi 80. |
-| 5 | Chấp nhận chi cho đơn A. | |
-| 6 | | Chấp nhận chi cho đơn B. |
+| 1 | Reads available = 100. | |
+| 2 | | Reads available = 100. |
+| 3 | Checks 100 suffices for 80. | |
+| 4 | | Checks 100 suffices for 80. |
+| 5 | Accepts spend for order A. | |
+| 6 | | Accepts spend for order B. |
 
-Nếu mỗi luồng ghi đè số dư bằng 20 từ ảnh chụp cũ, số dư cuối có thể vẫn không âm nhưng lịch sử lại chứa hai khoản chi 80. Nếu cả hai chỉ trừ mà không bảo vệ điều kiện đủ tiền, số dư có thể xuống âm.
+If each thread overwrites the balance with 20 from the stale snapshot, the final balance may remain non-negative while history contains two 80-unit spends. If both merely subtract without guarding sufficient funds, the balance can go negative.
 
-Vì vậy, yêu cầu “số dư cuối không âm” là chưa đủ. Cần đồng thời kiểm tra tổng giá trị được chấp nhận và tính nhất quán với sổ ghi nhận.
+Therefore, requiring "non-negative final balance" is insufficient. Simultaneously verify total accepted value and consistency with the recording ledger.
 
-### 3.2. Chọn mô hình giá trị rõ ràng
+### 3.2. Choosing an Explicit Value Model
 
-Trong ví dụ ví không cho thấu chi:
+In a no-overdraft wallet example:
 
 ~~~text
-B = số dư đã ghi nhận
-R = tổng giá trị đang giữ cho các cam kết chưa quyết toán
-A = số dư khả dụng = B - R
+B = recorded balance
+R = total value held for unsettled commitments
+A = available balance = B - R
 
 B >= 0
 R >= 0
 A >= 0
 ~~~
 
-Các phép biến đổi cho một khoản x:
+Transformations for an amount x:
 
-| Hành động | Thay đổi B | Thay đổi R | Tác động tới A |
+| Action | Change to B | Change to R | Effect on A |
 |---|---:|---:|---|
-| Giữ chỗ x | 0 | +x | Giảm x. |
-| Quyết toán khoản đang giữ x | -x | -x | Không đổi so với ngay trước quyết toán. |
-| Giải phóng khoản đang giữ x | 0 | -x | Tăng x. |
-| Ghi có hợp lệ x | +x | 0 | Tăng x. |
+| Hold x | 0 | +x | Decreases by x. |
+| Settle held amount x | -x | -x | Unchanged relative to right before settlement. |
+| Release held amount x | 0 | -x | Increases by x. |
+| Valid credit x | +x | 0 | Increases by x. |
 
-Không được vừa giảm số dư khi giữ chỗ, vừa tiếp tục giảm theo cùng cách khi quyết toán nếu mô hình không định nghĩa như vậy. Tên trường phải phản ánh ngữ nghĩa; “balance” mơ hồ có thể làm nhiều thành phần dùng các công thức khác nhau.
+Never both deduct balance upon holding and deduct again in the same way upon settlement unless the model defines it so. Field names must reflect semantics; an ambiguous "balance" can cause components to apply conflicting formulas.
 
-### 3.3. Bộ bất biến tối thiểu
+### 3.3. Minimum Invariants Set
 
-1. Số dư khả dụng không âm trong mọi trạng thái nghiệp vụ đã cam kết của ví thuộc mô hình không thấu chi.
-2. Tổng giữ chỗ phải khớp các khoản giữ còn hiệu lực theo mô hình đã chọn.
-3. Mỗi hiệu ứng chi có định danh nghiệp vụ và không vượt số lượng được phép cho định danh đó.
-4. Mỗi khoản giữ chỉ được quyết toán hoặc giải phóng theo các đường chuyển hợp lệ.
-5. Ghi nhận số dư, ledger, khoản giữ và biên nhận chống lặp không được để lại trạng thái từng phần trái quy tắc.
-6. Số tiền, đơn vị giá trị, ví nguồn, người thụ hưởng và nghĩa vụ nghiệp vụ phải được xác lập từ dữ liệu có thẩm quyền.
-7. Người hoặc dịch vụ tạo khoản chi phải có quyền trên nguồn giá trị và đúng phạm vi tenant.
-8. Kết quả chưa rõ không được tự coi là chưa chi để cấp lại khả năng sử dụng cùng giá trị.
+1. Available balance is non-negative across all committed business states of a wallet in the no-overdraft model.
+2. Total holds must match active holds per the chosen model.
+3. Each spend effect has a business identifier and never exceeds the permitted count or amount for that identifier.
+4. Each hold is settled or released only via permitted transitions.
+5. Recording balances, ledger entries, holds, and deduplication receipts must leave no rule-breaking partial state.
+6. Amount, value unit, source wallet, beneficiary, and business obligation must be established from authoritative data.
+7. The user or service creating a spend must be authorized on the value source and within exact tenant scope.
+8. Undetermined outcomes must never be assumed unspent to re-grant usage of the same value.
 
-Nếu nghiệp vụ cho thấu chi, quy tắc đầu phải được thay bằng giới hạn tín dụng đã phê duyệt cùng điều kiện cụ thể. Không bỏ bất biến chỉ vì một loại tài khoản có chính sách khác.
+If business rules permit overdrafts, replace the first rule with an approved credit limit and explicit conditions. Never omit the invariant merely because an account type follows a different policy.
 
-## 4. Xác định danh tính của lệnh, nghĩa vụ và khoản giữ
+## 4. Identifying Commands, Obligations, and Holds
 
-Một hệ thống cần phân biệt ít nhất các định danh sau:
+A system must distinguish at least these identifiers:
 
-| Định danh | Ý nghĩa | Vai trò chống chi trùng |
+| Identifier | Meaning | Role in Preventing Double Spending |
 |---|---|---|
-| command_id hoặc idempotency key | Một lệnh từ bên gọi và các lần gửi lại của nó. | Nhận biết cùng một lệnh đã được xử lý. |
-| business_reference | Nghĩa vụ nghiệp vụ, chẳng hạn lần thanh toán được phép của một đơn hàng. | Ngăn đổi khóa kỹ thuật để tạo lại cùng nghĩa vụ. |
-| reservation_id | Khoản giữ trên nguồn giá trị cụ thể. | Ràng buộc quyết toán, giải phóng và hết hạn. |
-| execution_id | Một ý định thực thi logic, đặc biệt khi có hệ thống ngoài. | Liên kết các lần giao việc, retry và kết quả về cùng ý định. |
-| ledger_entry hoặc posting_group | Bản ghi hoặc nhóm bút toán của hiệu ứng đã được ghi nhận. | Cho phép đối soát và áp ràng buộc duy nhất phù hợp. |
+| command_id or idempotency key | One command from caller and its retries. | Identifies the same command already processed. |
+| business_reference | Business obligation, such as the permitted payment for an order. | Prevents swapping technical keys to recreate the same obligation. |
+| reservation_id | Hold on a specific value source. | Binds settlement, release, and expiration. |
+| execution_id | One logical execution intent, especially with external systems. | Links dispatches, retries, and outcomes to the same intent. |
+| ledger_entry or posting_group | Record or posting group of a recorded effect. | Enables reconciliation and appropriate unique constraints. |
 
-Phạm vi định danh phải gồm tenant và loại nghiệp vụ khi cần. Không mặc nhiên coi cùng một chuỗi do client gửi là có quyền tham chiếu tới bất kỳ ví hoặc đơn hàng nào.
+Identifier scopes must include tenant and business type where needed. Never assume a client-sent string is authorized to reference any wallet or order.
 
-Trong ví dụ, mỗi đơn hàng chỉ có một lần thanh toán từ ví được phép. Nếu sản phẩm cho thanh toán nhiều phần, business_reference phải biểu diễn từng phần được phép và tổng các phần phải chịu giới hạn của nghĩa vụ gốc. Không dùng quy tắc “một đơn, một khoản chi” cho nghiệp vụ cho phép chia phần mà chưa phân tích.
+In the example, each order permits only one wallet payment. If a product allows split payments, `business_reference` must represent each permitted portion and the sum of portions must remain bounded by the root obligation. Never apply a "one order, one spend" rule to a business allowing partial splits without analysis.
 
-Số tiền nên dùng biểu diễn chính xác theo đơn vị nhỏ nhất đã quy định hoặc kiểu thập phân có quy tắc rõ ràng. Không mặc định mọi loại tiền có cùng số chữ số thập phân. Giá trị âm, số không, tràn số, sai đơn vị hoặc làm tròn ngoài chính sách phải bị xử lý trước khi chấp nhận chi.
+Monetary amounts should use exact representations in defined minor units or decimal types with explicit rules. Do not assume all currencies share the same number of decimal places. Negative values, zero, overflow, wrong units, or out-of-policy rounding must be handled prior to accepting a spend.
 
-## 5. Điểm quyết định chi phải có tính nguyên tử
+## 5. Spend Decision Points Must Be Atomic
 
-### 5.1. Điều kiện và tiêu thụ phải thuộc cùng một quyết định
+### 5.1. Eligibility and Consumption Must Belong to One Decision
 
-Hệ thống phải bảo đảm rằng tại điểm chấp nhận cam kết chi:
+The system must ensure that at the spend-commitment acceptance point:
 
-- Nguồn giá trị tồn tại, thuộc đúng tenant và chủ thể được phép.
-- Giá trị yêu cầu hợp lệ và đúng nghĩa vụ nghiệp vụ.
-- Còn đủ khả dụng sau khi tính các khoản giữ liên quan.
-- Chưa có hiệu ứng cho cùng nghĩa vụ vượt số lần cho phép.
-- Thay đổi nguồn lực và ghi nhận hiệu ứng được cam kết nhất quán.
+- The value source exists, belongs to the exact tenant, and the subject is authorized.
+- The requested value is valid and matches the business obligation.
+- Available funds suffice after accounting for relevant holds.
+- No duplicate commitment exceeding permitted counts exists for the same obligation.
+- Resource mutations and effect recordings commit consistently.
 
-Thiết kế có thể dùng cập nhật có điều kiện, khóa dữ liệu, kiểm soát phiên bản, mức cô lập phù hợp hoặc tuần tự hóa theo nguồn giá trị. Không thể chứng minh an toàn chỉ bằng việc nói “đã dùng transaction”; phải chỉ ra điều kiện nào được bảo vệ trước các giao dịch cạnh tranh.
+Designs may use conditional updates, data locks, version control, appropriate isolation levels, or per-source serialization. Safety cannot be proved merely by stating "transactions were used"; specify which conditions are protected against concurrent transactions.
 
-Nếu nhận xung đột hoặc phải thử lại giao dịch, lần thử lại phải đọc và đánh giá lại dữ liệu có thẩm quyền. Không tái dùng kết luận “đủ tiền” từ lần thử trước.
+If conflicts occur or transactions must retry, retries must re-read and re-evaluate authoritative data. Never reuse a "sufficient funds" conclusion from a previous attempt.
 
-### 5.2. Mã giả cho chấp nhận một khoản giữ
+### 5.2. Pseudocode for Accepting a Hold
 
 ~~~text
-trong một đơn vị giao dịch bảo vệ được bất biến:
-  xác lập tenant, chủ thể và quyền từ ngữ cảnh tin cậy
-  xác định ví nguồn và nghĩa vụ nghiệp vụ có thẩm quyền
+within a transaction unit protecting the invariants:
+  establish tenant, subject, and permissions from trusted context
+  identify authoritative source wallet and business obligation
 
-  nếu đã có cùng lệnh:
-    kiểm tra nội dung khớp và quyền đọc kết quả hiện tại
-    trả biên nhận, không tạo khoản giữ mới
-  ngược lại:
-    kiểm tra nghĩa vụ chưa có cam kết trùng
-    kiểm tra số dư khả dụng tại điểm quyết định
-    tăng giá trị đang giữ nếu và chỉ nếu còn đủ khả dụng
-    ghi khoản giữ và liên kết nghĩa vụ
-    ghi biên nhận lệnh và audit bắt buộc
-    ghi ý định xử lý tiếp nếu cần
+  if same command already exists:
+    verify payload matches and permission to read current result
+    return receipt, create no new hold
+  else:
+    verify obligation has no duplicate commitment
+    verify available balance at decision point
+    increase held value if and only if available funds suffice
+    record hold and obligation linkage
+    record command receipt and mandatory audit
+    record next-step processing intent if needed
 
-cam kết tất cả thay đổi hoặc không chấp nhận khoản giữ
+commit all changes or reject the hold
 ~~~
 
-Đây là mô tả ngữ nghĩa, không phải API của một thư viện. Tùy mô hình lưu trữ, quyền và nghĩa vụ có thể cần cơ chế xác minh riêng; giả định nhất quán phải được nêu rõ.
+This is a semantic description, not a library API. Depending on the storage model, permissions and obligations may require dedicated verification mechanisms; consistency assumptions must be stated explicitly.
 
-Trong một chuyển giá trị nội bộ, ghi giảm nguồn và ghi tăng đích cũng cần có hợp đồng nguyên tử hoặc cơ chế trung gian nhất quán đã được chứng minh. Không báo hoàn tất khi mới ghi một phía.
+In an internal value transfer, debiting the source and crediting the destination also require an atomic contract or proven consistent intermediate mechanism. Never report completion when only one side was posted.
 
-### 5.3. Ledger hỗ trợ kiểm chứng nhưng không thay mọi guard
+### 5.3. Ledgers Support Verification But Do Not Replace All Guards
 
-Ledger ghi nhận lịch sử thay đổi giá trị. Với mô hình chuyển nội bộ cùng một đơn vị giá trị, một nhóm ghi nhận có thể gồm nguồn giảm x và đích tăng x, tổng điều chỉnh bằng không.
+A ledger records value-change history. In an internal transfer model within one value unit, a posting group may debit source by x and credit destination by x, summing to zero.
 
-Hai lần chuyển trùng đều có thể tự cân bằng. Vì vậy, tính cân bằng của ledger không tự chứng minh không double spending. Vẫn phải có giới hạn nguồn lực, định danh hiệu ứng và ràng buộc nghiệp vụ.
+Two duplicate transfers can each balance on their own. Thus, ledger balance alone does not prove absence of double spending. Resource limits, effect identifiers, and business constraints remain necessary.
 
-Nếu lưu cả số dư tổng hợp và ledger, yêu cầu phải xác định dữ liệu nào có thẩm quyền, cách cập nhật nhất quán và cách phát hiện chênh lệch. Không dùng cache hoặc replica có thể trễ làm căn cứ duy nhất để cấp quyền chi.
+If storing both aggregate balances and ledgers, requirements must define which data is authoritative, how consistent updates occur, and how discrepancies are detected. Never rely solely on caches or potentially lagged replicas to authorize spending.
 
-## 6. Giữ chỗ, quyết toán và giải phóng
+## 6. Reservations, Settlement, and Release
 
-Một khoản giữ giúp tách “giá trị đã được dành cho công việc” khỏi “kết quả đã được quyết toán”. Trong ví dụ, mỗi khoản giữ được quyết toán toàn bộ một lần; chưa hỗ trợ quyết toán nhiều phần.
+A hold separates "value earmarked for work" from "settled outcome." In the example, each hold settles in full once; partial settlements are not yet supported.
 
-### 6.1. Mô hình trạng thái minh họa
+### 6.1. Illustrative State Model
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> RESERVED
-    RESERVED --> CAPTURED: quyết toán nội bộ
-    RESERVED --> RELEASED: hủy trước thực thi
-    RESERVED --> EXPIRED: hết hạn trước thực thi
-    RESERVED --> IN_FLIGHT: chấp nhận thực thi bên ngoài
-    IN_FLIGHT --> CAPTURED: xác nhận thành công
-    IN_FLIGHT --> RELEASED: xác nhận không tạo hiệu ứng
-    IN_FLIGHT --> RECONCILING: chưa rõ kết quả
-    RECONCILING --> CAPTURED: đối soát thành công
-    RECONCILING --> RELEASED: đối soát không tạo hiệu ứng
+    RESERVED --> CAPTURED: internal settlement
+    RESERVED --> RELEASED: cancel before execution
+    RESERVED --> EXPIRED: expire before execution
+    RESERVED --> IN_FLIGHT: accept external execution
+    IN_FLIGHT --> CAPTURED: confirm success
+    IN_FLIGHT --> RELEASED: confirm no effect created
+    IN_FLIGHT --> RECONCILING: outcome unclear
+    RECONCILING --> CAPTURED: reconciliation succeeded
+    RECONCILING --> RELEASED: reconciliation showed no effect
 ~~~
 
-CAPTURED, RELEASED và EXPIRED kết thúc vòng đời khoản giữ trong ví dụ. Hoàn lại giá trị sau CAPTURED là nghiệp vụ mới có định danh và quyền riêng, không sửa khoản giữ về RESERVED để dùng lại.
+`CAPTURED`, `RELEASED`, and `EXPIRED` terminate the hold lifecycle in this example. Returning value after `CAPTURED` is a new business operation with its own identifier and permissions, rather than reverting the hold back to `RESERVED` for reuse.
 
-### 6.2. Tranh chấp giữa quyết toán và giải phóng
+### 6.2. Contention Between Settlement and Release
 
-Nếu một worker quyết toán trong khi worker khác giải phóng cùng khoản giữ, chỉ một đường chuyển được cam kết theo guard hiện tại.
+If one worker settles while another releases the same hold, only one transition may commit per current guards.
 
-- Nếu quyết toán thắng, giải phóng không được cộng lại khả dụng.
-- Nếu giải phóng trước thực thi thắng, quyết toán không được tiêu thụ khoản giữ đã kết thúc.
-- Nếu đã IN_FLIGHT hoặc RECONCILING, không được tự giải phóng theo đồng hồ hết hạn của giai đoạn RESERVED.
+- If settlement wins, release must not add funds back to available balance.
+- If pre-execution release wins, settlement must not consume the terminated hold.
+- Once `IN_FLIGHT` or `RECONCILING`, the hold must not auto-release via the `RESERVED` stage expiration timer.
 
-Hết hạn chỗ giữ không phải bằng chứng một hoạt động bên ngoài chưa xảy ra. Nếu giải phóng khi kết quả vẫn chưa rõ, người dùng có thể dùng lại giá trị trong khi lần thực thi trước đã thành công.
+Hold expiration is not proof an external action did not happen. Releasing while outcomes remain unknown can allow a user to reuse value while the prior execution succeeded.
 
-### 6.3. Thời gian và quyền trên khoản giữ
+### 6.3. Timing and Permissions on Holds
 
-Ví dụ, RESERVED có thời hạn 30 phút theo thời gian máy chủ có thẩm quyền. Quy tắc kiểm tra thời hạn phải được đánh giá cùng trạng thái khi cam kết chuyển; client không được tự kéo dài thời hạn.
+For example, `RESERVED` has a 30-minute limit per authoritative server time. Expiration checks must evaluate alongside state when committing transitions; clients must not extend deadlines.
 
-Khoản giữ phải gắn với ví, đơn vị giá trị, số lượng và nghĩa vụ nghiệp vụ. Biết reservation_id không đủ để quyết toán hoặc giải phóng. Hệ thống phải kiểm tra quyền hành động và liên kết đối tượng, kể cả với tác vụ nền.
+Holds must bind to wallet, value unit, amount, and business obligation. Knowing `reservation_id` is insufficient to settle or release. The system must verify action permissions and object linkage, including for background tasks.
 
-## 7. Gửi lại và kết quả chưa rõ ở ranh giới hệ thống
+## 7. Retries and Unclear Outcomes at System Boundaries
 
-### 7.1. Idempotency cần đi cùng hiệu ứng
+### 7.1. Idempotency Must Accompany Effects
 
-Trong ví dụ, biên nhận chống lặp được giữ tối thiểu 24 giờ từ lúc chấp nhận lệnh. Cùng tenant, phạm vi lệnh, khóa và nội dung phải quy về cùng kết quả đã cam kết; cùng khóa nhưng nội dung khác phải bị từ chối theo hợp đồng.
+In the example, deduplication receipts are kept at least 24 hours from command acceptance. Same tenant, command scope, key, and content must map to the same committed outcome; same key with different content must be rejected per contract.
 
-Biên nhận phải được ghi nhất quán với khoản giữ hoặc khoản chi. Nếu khoản chi đã cam kết nhưng biên nhận chưa được lưu, lần gửi lại có thể bị hiểu thành lệnh mới.
+Receipts must record consistently with holds or spends. If a spend committed without saving the receipt, a retry can be misread as a new command.
 
-Sau thời hạn lưu, việc thiếu biên nhận không cấp quyền thực hiện lại nghĩa vụ. Guard trạng thái, định danh nghiệp vụ và các ràng buộc lưu cùng lịch sử thực thi vẫn phải bảo vệ giới hạn chi.
+After the retention window, a missing receipt does not grant authority to re-execute the obligation. State guards, business identifiers, and history constraints must continue protecting spending limits.
 
-Một nghĩa vụ đã giải phóng trước thực thi có thể được thử lại nếu chính sách cho phép. Tuy nhiên, phải chứng minh lần trước không còn khả năng tạo hiệu ứng, không có cam kết chồng lấn và tổng quyết toán của nghĩa vụ không vượt mức được phép.
+An obligation released prior to execution may be retried if policy permits. However, it must be proven that the prior attempt can no longer produce effects, no overlapping commitments exist, and total settlement for the obligation never exceeds permitted amounts.
 
-### 7.2. Ý định nội bộ và tác động bên ngoài
+### 7.2. Internal Intent and External Effects
 
-Ghi một ý định thực thi cùng giao dịch cục bộ giúp tránh mất công việc giữa cập nhật dữ liệu và gửi thông điệp. Cơ chế chuyển ý định, chẳng hạn outbox, vẫn có thể giao lại thông điệp.
+Writing an execution intent in the local transaction avoids losing work between data updates and message dispatch. Intent delivery mechanisms such as outboxes can still redeliver messages.
 
-Thành phần nhận phải dùng cùng execution_id và hợp đồng chống lặp phù hợp. Khi gọi bên ngoài, cần xác định:
+Receivers must use the same `execution_id` and appropriate deduplication contracts. When calling externally, define:
 
-- Bên ngoài có hỗ trợ định danh chống lặp không, phạm vi và thời hạn là gì.
-- Có thể tra cứu kết quả bằng định danh đã ghi không.
-- Những lỗi nào chứng minh chưa tạo hiệu ứng, lỗi nào chỉ cho biết chưa nhận được kết quả.
-- Khi nào được retry, với định danh nào và trong giới hạn nào.
-- Ai xử lý trường hợp kết quả mâu thuẫn hoặc kéo dài chưa rõ.
+- Whether the external party supports deduplication identifiers, their scope, and retention window.
+- Whether outcomes can be queried via recorded identifiers.
+- Which errors prove no effect occurred versus merely indicating no response received.
+- When retries are allowed, with which identifiers, and within what bounds.
+- Who handles conflicting or prolonged unclear outcomes.
 
-Không tạo execution_id mới chỉ vì lần gọi trước timeout. Nếu không có cách ngăn hoặc xác định hiệu ứng trùng ở bên ngoài, thiết kế chưa đủ căn cứ để tuyên bố không chi trùng tại ranh giới đó.
+Never mint a new `execution_id` merely because a prior call timed out. Without ways to prevent or detect duplicate external effects, the design lacks basis to claim zero double spending at that boundary.
 
-### 7.3. Bằng chứng kết quả phải được xác minh
+### 7.3. Outcome Evidence Must Be Verified
 
-Một callback thành công phải có nguồn xác minh được, liên kết đúng execution_id và khớp nghĩa vụ, số lượng, đơn vị giá trị và bên nhận theo hợp đồng.
+A success callback must have a verifiable source, link to the exact `execution_id`, and match obligation, amount, value unit, and recipient per contract.
 
-Không dùng một trường “thành công” do client tự gửi làm căn cứ ghi nợ, ghi có hoặc quyết toán. Tương tự, một sự kiện nạp giá trị trùng không được tạo thêm khả dụng chỉ vì có hai lần giao thông điệp.
+Never use a client-submitted "success" field as the basis for debiting, crediting, or settling. Likewise, a duplicate top-up event must not mint extra available balance merely because a message delivered twice.
 
-Thông điệp trùng hoặc đến muộn phải được xử lý mà không tạo thêm hiệu ứng. Một sự kiện cũ không được làm CAPTURED quay lại RESERVED hoặc giải phóng khoản đã quyết toán.
+Duplicate or late messages must be handled without producing extra effects. A stale event must not revert `CAPTURED` back to `RESERVED` or release a settled item.
 
-## 8. Nhiều writer, khóa và phân vùng mạng
+## 8. Multiple Writers, Locks, and Network Partitions
 
-Một khóa trong bộ nhớ tiến trình chỉ điều phối các luồng của tiến trình đó. Nó không tự bảo vệ khi có nhiều replica, worker hoặc vùng triển khai cùng ghi vào nguồn giá trị.
+An in-process lock coordinates only threads in that process. It does not protect when multiple replicas, workers, or deployment regions write to the value source.
 
-Ngay cả khóa phân tán cũng cần phân tích tình huống hết hạn: chủ cũ có thể tiếp tục chạy trong khi chủ mới đã được cấp khóa. Việc chỉ ghi log “đã lấy khóa” chưa chứng minh tại nơi cam kết không còn hai chủ ghi cạnh tranh.
+Even distributed locks require analyzing expiration: an old owner may keep running after a new owner acquired the lock. Logging "lock acquired" does not prove two writers are not competing at commit time.
 
-Yêu cầu nên ràng buộc kết quả:
+Requirements should constrain outcomes:
 
-- Mọi đường chi phải đi qua cơ chế quyết định có thẩm quyền cho nguồn giá trị.
-- Writer cũ hoặc writer không còn quyền sở hữu không được cam kết hiệu ứng trái bất biến.
-- Kiểm soát cạnh tranh và tính duy nhất phải còn hiệu lực khi thay worker, failover hoặc retry.
-- Mất khả năng xác minh nguồn lực không được làm từng phía độc lập cho phép dùng toàn bộ cùng một số dư.
+- Every spend path passes through the authoritative decision mechanism for the value source.
+- Old writers or writers lacking current ownership cannot commit invariant-breaking effects.
+- Concurrency and uniqueness controls remain effective across worker swaps, failovers, or retries.
+- Loss of resource verification capability must not let independent sides each allow spending the entire balance.
 
-Thiết kế có thể dùng điều kiện phiên bản hoặc mã thứ tự sở hữu được kiểm tra tại nơi ghi, bên cạnh các cơ chế điều phối khác. Cần kiểm thử khả năng từ chối writer cũ sau khi quyền sở hữu thay đổi.
+Designs may use version conditions or ownership sequence tokens verified at write time, alongside other coordination mechanisms. Test rejection of stale writers after ownership changes.
 
-Nếu nghiệp vụ cho chi ngoại tuyến hoặc nhiều nơi hoạt động độc lập, phải có mô hình phân bổ quyền chi hữu hạn, quy tắc tổng hạn mức và đối soát riêng. Không áp dụng lời cam kết của ví trực tuyến có một quyết định có thẩm quyền cho mô hình đó mà không bổ sung yêu cầu.
+If business rules permit offline spending or independent multi-site operation, design finite spend-budget allocations, aggregate cap rules, and separate reconciliation. Never apply promises of a single-authority online wallet to that model without additional requirements.
 
-Khi không thể quyết định an toàn, hệ thống phải trả trạng thái tạm thời hoặc chưa rõ theo hợp đồng. Từ chối an toàn bảo vệ giá trị nhưng vẫn có tác động tới availability; cần đo và quản lý cả hai yêu cầu, không ghi nhận một lần từ chối là thanh toán thành công.
+When unable to decide safely, return a temporary or unclear status per contract. Failing safe protects value yet impacts availability; measure and manage both requirements, never recording a rejection as a succeeded payment.
 
-## 9. Bộ yêu cầu chống double spending mẫu
+## 9. Sample Double-Spending Prevention Requirements
 
-### SR-DS-001 — Không chấp nhận chi vượt nguồn khả dụng
+### SR-DS-001 — Disallow Spending Beyond Available Source
 
-Với ví không cho thấu chi, mỗi quyết định giữ hoặc chi mới phải bảo đảm số dư khả dụng sau cam kết không âm, sử dụng nguồn dữ liệu có thẩm quyền và tính đủ các khoản giữ còn hiệu lực.
+For no-overdraft wallets, each new hold or spend decision must ensure post-commit available balance is non-negative, using authoritative data and accounting for all active holds.
 
-Kiểm tra đủ giá trị và ghi nhận tiêu thụ phải được bảo vệ trước các lệnh cạnh tranh. Không dùng kết quả đọc cache hoặc ảnh chụp cũ làm căn cứ duy nhất.
+Checking sufficient value and recording consumption must be protected against competing commands. Never rely solely on cache reads or stale snapshots.
 
-Bằng chứng nghiệm thu: ví có B bằng 100, R bằng 0; hai lệnh khác nhau cho hai nghĩa vụ khác nhau cùng xin giữ 80. Tối đa một khoản giữ 80 được chấp nhận, không xuất hiện tổng giữ 160 hoặc hai khoản chi 80 từ nguồn đó.
+Acceptance evidence: wallet has `B = 100`, `R = 0`; two distinct commands for two distinct obligations both request holding 80. At most one hold of 80 is accepted; neither total holds of 160 nor two 80-unit spends occur from that source.
 
-### SR-DS-002 — Phạm vi quyền và nội dung có thẩm quyền
+### SR-DS-002 — Authoritative Permission Scope and Content
 
-Mỗi lệnh phải kiểm tra quyền trên ví nguồn, tenant, hành động và nghĩa vụ nghiệp vụ. Người dùng không được đổi ví, đơn vị giá trị, số lượng hoặc bên nhận để mở rộng quyền bằng đầu vào tự khai.
+Each command must check permissions on source wallet, tenant, action, and business obligation. Users must not swap wallets, value units, quantities, or recipients to expand rights via self-declared input.
 
-Giá trị phải được biểu diễn chính xác, có giới hạn và quy tắc chuẩn hóa. Từ chối giá trị âm, sai đơn vị, vượt miền cho phép hoặc không khớp nghĩa vụ.
+Values must have exact representation, bounds, and normalization rules. Reject negative values, wrong units, out-of-range amounts, or obligation mismatches.
 
-Bằng chứng gồm chủ thể khác tenant, chủ thể không sở hữu nguồn, thay đổi số tiền, sai đơn vị và các biên giá trị. Không phát sinh khoản giữ hoặc thay đổi số dư cho lệnh bị từ chối.
+Evidence includes cross-tenant subjects, non-owner subjects, altered amounts, wrong units, and numeric boundaries. Zero holds or balance changes occur for rejected commands.
 
-### SR-DS-003 — Chống lặp lệnh và ràng buộc nghĩa vụ
+### SR-DS-003 — Command Deduplication and Obligation Binding
 
-Trong tối thiểu 24 giờ, cùng lệnh và cùng nội dung phải liên kết với một biên nhận và hiệu ứng logic. Cùng khóa với nội dung khác phải bị từ chối; đọc kết quả đã lưu vẫn phải tuân theo quyền hiện tại.
+For at least 24 hours, the same command and content map to one receipt and logical effect. Same key with different content is rejected; reading stored outcomes still obeys current permissions.
 
-Đổi khóa không được tạo cam kết chồng lấn hoặc quyết toán vượt mức cho cùng nghĩa vụ. Trong ví dụ mỗi đơn có một lần thanh toán từ ví được phép, không được có hai kết quả thanh toán thành công của cùng lần thanh toán đó.
+Swapping keys must not create overlapping commitments or over-settlement for the same obligation. In the example where each order permits one wallet payment, two successful payment outcomes must not exist for that payment.
 
-Bằng chứng phải gồm gửi lại sau mất phản hồi, gửi đồng thời cùng khóa, cùng khóa khác nội dung và cùng nghĩa vụ với nhiều khóa khác nhau. Khi hết hạn biên nhận, guard nghiệp vụ vẫn phải ngăn hiệu ứng thứ hai trái phép.
+Evidence must include retries after lost response, concurrent sends with same key, same key different content, and same obligation with different keys. When receipts expire, business guards must still prevent unauthorized second effects.
 
-### SR-DS-004 — Nhất quán số dư, khoản giữ và ledger
+### SR-DS-004 — Consistency of Balances, Holds, and Ledger
 
-Mọi cam kết giữ, quyết toán, giải phóng hoặc ghi có phải cập nhật các dữ liệu có liên quan một cách nhất quán. Lỗi giữa các bước không được để lại số dư đã đổi nhưng không có hiệu ứng tương ứng, hoặc ledger đã ghi mà nguồn khả dụng không được bảo vệ.
+Every committed hold, settlement, release, or credit must update related data consistently. Failures between steps must not leave altered balances without corresponding effects, or ledger entries written without protecting available funds.
 
-Với chuyển nội bộ cùng đơn vị giá trị, ghi giảm nguồn và ghi tăng đích phải tuân theo hợp đồng nhất quán đã chọn. Hệ thống không được báo hoàn tất khi mới ghi nhận một phía.
+For internal transfers in the same value unit, source debit and destination credit must obey the chosen consistency contract. Never report completion when only one side is recorded.
 
-Bằng chứng gồm chèn lỗi tại các điểm trước cam kết, sau cam kết và trước trả phản hồi. Đối soát phải chứng minh các phương trình số dư, khoản giữ và hiệu ứng vẫn đúng, không chỉ kiểm tra mã phản hồi.
+Evidence includes fault injection pre-commit, post-commit, and pre-response. Reconciliation must prove balance, hold, and effect equations hold, rather than checking response codes alone.
 
-### SR-DS-005 — Vòng đời khoản giữ chống quyết toán và giải phóng trùng
+### SR-DS-005 — Hold Lifecycle Preventing Duplicate Settlement and Release
 
-Khoản giữ phải có trạng thái, số lượng, đơn vị giá trị, ví nguồn, nghĩa vụ và định danh rõ ràng. Trong mô hình một lần quyết toán toàn bộ, cùng khoản giữ không được vừa CAPTURED vừa được giải phóng để tăng khả dụng.
+Holds must have explicit state, amount, value unit, source wallet, obligation, and ID. In a single full-settlement model, the same hold must not be both `CAPTURED` and released to increase available funds.
 
-RESERVED hết hạn sau 30 phút nếu chưa chuyển sang giai đoạn thực thi bên ngoài. Quyết toán, hủy và hết hạn phải kiểm tra trạng thái hiện tại theo cơ chế bảo vệ cạnh tranh.
+`RESERVED` expires after 30 minutes if not moved to external execution. Settlement, cancellation, and expiration must check current state via concurrency-safe mechanisms.
 
-IN_FLIGHT hoặc RECONCILING không được tự giải phóng chỉ vì thời hạn RESERVED đã qua. Chuyển từ các trạng thái này sang RELEASED cần bằng chứng không tạo hiệu ứng theo hợp đồng.
+`IN_FLIGHT` or `RECONCILING` must not auto-release merely because `RESERVED` duration elapsed. Moving from these states to `RELEASED` requires no-effect evidence per contract.
 
-### SR-DS-006 — Không thực thi lại khi kết quả chưa rõ
+### SR-DS-006 — No Re-Execution While Outcome Is Undetermined
 
-Timeout, mất kết nối hoặc chưa nhận callback phải được phân loại theo bằng chứng. Nếu không thể kết luận, giữ liên kết execution_id và khoản giữ ở trạng thái phù hợp để đối soát, không cấp lại giá trị như thể chưa có cam kết.
+Timeouts, dropped connections, or missing callbacks must be classified by evidence. If inconclusive, keep `execution_id` and hold in appropriate state for reconciliation rather than re-granting value as if uncommitted.
 
-Trong ví dụ, đối tượng ở RECONCILING quá năm phút phải phát cảnh báo trong 60 giây tiếp theo. Ngưỡng theo dõi này không tự trở thành điều kiện giải phóng.
+In the example, objects in `RECONCILING` over five minutes must trigger an alert within the next 60 seconds. This monitoring threshold does not automatically become a release condition.
 
-Khi gửi lại tới bên ngoài, phải tuân theo khả năng chống lặp và tra cứu của ranh giới đó. Bằng chứng phải mô phỏng trường hợp bên ngoài đã xử lý thành công nhưng phản hồi bị mất, sau đó kết quả đến muộn.
+When resending externally, adhere to deduplication and lookup capabilities of that boundary. Evidence must simulate external success with lost response, followed by late outcome arrival.
 
-### SR-DS-007 — Audit, đối soát và phục hồi an toàn
+### SR-DS-007 — Audit, Reconciliation, and Safe Recovery
 
-Mỗi quyết định được chấp nhận phải có bằng chứng về tenant, chủ thể, nguồn giá trị, nghĩa vụ, lệnh, khoản giữ hoặc lần thực thi, số lượng, đơn vị và trạng thái trước sau.
+Each accepted decision must have evidence of tenant, subject, value source, obligation, command, hold or execution attempt, amount, unit, and before/after state.
 
-Các sai lệch giữa số dư, khoản giữ, ledger và kết quả bên ngoài phải được phát hiện qua đối soát theo lịch đã xác định. Trong hồ sơ ví dụ, thực hiện kiểm tra đối soát tự động ít nhất mỗi ngày và sau mỗi lần phục hồi dữ liệu trước khi mở lại đường chi.
+Discrepancies among balances, holds, ledger, and external outcomes must be detected via scheduled reconciliation. In the example profile, automated reconciliation runs at least daily and after every data restore before reopening spend paths.
 
-Sửa sai phải tạo nghiệp vụ điều chỉnh có quyền và truy vết; không xóa khoản chi hoặc sửa trực tiếp số dư để che chênh lệch. Không cho phép ghi mới sau phục hồi khi chưa đánh giá các hiệu ứng bên ngoài có thể đã xảy ra nhưng chưa có trong dữ liệu khôi phục.
+Corrections must create authorized, traceable adjustment operations; never delete spends or directly edit balances to hide discrepancies. Disallow new writes after recovery until assessing external effects that may have occurred yet are missing from restored data.
 
-## 10. Ma trận kiểm thử và bằng chứng chấp nhận
+## 10. Test Matrix and Acceptance Evidence
 
-| Kịch bản | Cách tạo điều kiện | Kết quả phải chứng minh |
+| Scenario | How to Set Up Condition | Outcome to Prove |
 |---|---|---|
-| Hai nghĩa vụ khác nhau cùng tranh số dư | Ví có 100; hai lệnh đồng thời xin giữ 80 với khóa khác nhau. | Tối đa một khoản giữ được chấp nhận; nguồn lực và ledger nhất quán. |
-| Nhiều lệnh cạnh tranh | 20 lệnh cho các nghĩa vụ khác nhau cùng xin giữ 80 từ ví có 100. | Tổng cam kết không vượt 100; kết quả từ chối hoặc xung đột rõ ràng. |
-| Gửi lại cùng lệnh | Làm mất phản hồi sau cam kết, gửi lại cùng khóa và nội dung. | Không tạo khoản giữ, khoản chi hoặc ý định thứ hai. |
-| Đổi khóa cho cùng nghĩa vụ | Gửi các khóa khác nhau cho cùng lần thanh toán được phép. | Không tạo cam kết chồng lấn hoặc quyết toán hai lần. |
-| Nội dung không khớp | Dùng cùng khóa nhưng thay số lượng hoặc ví nguồn. | Từ chối xung đột; không tái dùng kết quả sai nội dung. |
-| Tranh chấp vòng đời | Quyết toán, giải phóng và hết hạn cùng cạnh tranh trên một khoản giữ. | Chỉ đường hợp lệ được cam kết; không vừa trừ chi vừa cộng lại khả dụng. |
-| Chèn lỗi từng phần | Dừng xử lý giữa các bước ghi hoặc ngay sau cam kết. | Không có số dư, ledger, khoản giữ hoặc biên nhận mâu thuẫn. |
-| Thực thi ngoài chưa rõ | Bên ngoài thành công, phản hồi bị mất và callback về muộn. | Không giải phóng sớm, không tạo execution_id mới để chi lại. |
-| Sự kiện trùng | Giao lại xác nhận chi hoặc nạp giá trị. | Không ghi nợ hoặc ghi có thêm cho cùng hiệu ứng. |
-| Writer cũ tiếp tục chạy | Thay quyền sở hữu xử lý khi chủ cũ còn hoạt động. | Chủ cũ không cam kết trái guard tại nguồn có thẩm quyền. |
-| Khôi phục dữ liệu cũ | Khôi phục bản dữ liệu chưa chứa một hiệu ứng ngoài đã xảy ra. | Đối soát trước mở chi; không cấp lại quyền sử dụng giá trị đã tiêu thụ. |
+| Two distinct obligations compete for balance | Wallet has 100; two concurrent commands request holding 80 with different keys. | At most one hold accepted; resources and ledger consistent. |
+| Many competing commands | 20 commands for distinct obligations all request holding 80 from wallet with 100. | Total commitments do not exceed 100; clear rejection or conflict outcomes. |
+| Resend same command | Drop response after commit; resend same key and payload. | Creates no second hold, spend, or intent. |
+| Swap key for same obligation | Send different keys for the same permitted payment. | Creates no overlapping commitments or double settlement. |
+| Payload mismatch | Reuse key but change amount or source wallet. | Reject conflict; does not reuse wrong-content outcome. |
+| Lifecycle contention | Settle, release, and expire race on one hold. | Only valid path commits; never both deduct spend and return available funds. |
+| Partial fault injection | Halt processing between write steps or right after commit. | No contradictory balance, ledger, hold, or receipt. |
+| Unclear external execution | External succeeds, response drops, callback arrives late. | No premature release; no new `execution_id` minted to spend again. |
+| Duplicate events | Redeliver spend confirmation or value top-up. | No extra debit or credit for the same effect. |
+| Stale writer continues | Shift processing ownership while old owner remains active. | Old owner fails to commit past guards at authoritative source. |
+| Stale backup restore | Restore backup missing an external effect that already occurred. | Reconcile before reopening spends; never re-grant already-consumed value. |
 
-Ví dụ ca kiểm thử trọng tâm:
+Example core test case:
 
 ~~~gherkin
-Feature: Hai lệnh khác nhau không cùng tiêu thụ vượt khả dụng
+Feature: Two distinct commands cannot jointly consume beyond available balance
 
-  Scenario: Hai khoản giữ cạnh tranh trên ví không thấu chi
-    Given ví của tenant A có số dư đã ghi nhận 100 và tổng giữ 0
-    And nghĩa vụ X và Y đều hợp lệ nhưng khác nhau
-    And mỗi nghĩa vụ yêu cầu giữ 80 với khóa lệnh riêng
-    When hai lệnh được xử lý đồng thời tại điểm kiểm tra khả dụng
-    Then tối đa một khoản giữ 80 được cam kết
-    And số dư khả dụng không âm
-    And tổng khoản giữ khớp dữ liệu tổng hợp
-    And không có hai hiệu ứng chi 80 từ nguồn ban đầu đó
-    And kết quả từng lệnh và audit có thể được đối soát
+  Scenario: Two holds compete on a no-overdraft wallet
+    Given tenant A's wallet has recorded balance 100 and total holds 0
+    And obligations X and Y are valid and distinct
+    And each obligation requests holding 80 with its own command key
+    When both commands execute concurrently at the availability check
+    Then at most one hold of 80 commits
+    And available balance is non-negative
+    And total holds match aggregate data
+    And no two 80-unit spend effects exist from that initial source
+    And each command outcome and audit trail can be reconciled
 ~~~
 
-Phép thử phải điều khiển hoặc quan sát được điểm cạnh tranh giữa kiểm tra nguồn lực và cam kết. Chạy tuần tự rồi thấy kết quả đúng không chứng minh thiết kế an toàn khi đồng thời.
+Tests must control or observe contention between resource checks and commits. Running sequentially and observing correct results does not prove safety under concurrency.
 
-Cần kiểm tra trên cấu hình nhiều writer hoặc replica nếu đó là mô hình triển khai. Một bài thử chỉ có khóa trong một tiến trình không đủ bằng chứng cho hệ thống có nhiều nơi ghi.
+Test across multi-writer or multi-replica configurations when that matches the deployment model. A test relying solely on single-process locks is insufficient evidence for multi-writer systems.
 
-Bằng chứng nên gồm cấu hình, lịch thực thi, các định danh liên quan, dữ liệu trước sau, kết quả giao dịch và thông điệp. Các lần timeout hoặc mất phản hồi phải được đối soát trước khi kết luận số lượng hiệu ứng thực tế.
+Evidence should include configuration, execution schedules, relevant identifiers, before/after data, transaction outcomes, and messages. Timeouts or lost responses must be reconciled before concluding actual effect counts.
 
-## 11. Logging, đối soát và điều tra
+## 11. Logging, Reconciliation, and Investigation
 
-Số lượng HTTP thành công không phản ánh chính xác số khoản chi. Cần phân biệt lệnh đã nhận, lệnh đã cam kết, ý định đã phát, hiệu ứng đã xác nhận và kết quả chưa rõ.
+Counting HTTP success codes does not accurately reflect spend counts. Distinguish commands received, commands committed, intents emitted, effects confirmed, and outcomes undetermined.
 
-Các tín hiệu hữu ích gồm:
+Useful signals include:
 
-- Số xung đột hoặc từ chối do không đủ khả dụng.
-- Số lần gửi lại khớp biên nhận và số lần xung đột nội dung.
-- Cùng nghĩa vụ xuất hiện nhiều lệnh hoặc nhiều định danh thực thi bất thường.
-- Khoản giữ quá hạn, IN_FLIGHT kéo dài và RECONCILING chưa được giải quyết.
-- Chênh lệch giữa số dư tổng hợp, ledger và khoản giữ.
-- Bút toán hoặc xác nhận ngoài không liên kết được với ý định đã lưu.
-- Lần thử quyết toán khoản đã giải phóng hoặc giải phóng khoản đã quyết toán.
+- Conflicts or rejections due to insufficient available balance.
+- Receipt-matching retries and payload conflicts.
+- Unusually many commands or execution IDs for one obligation.
+- Overdue holds, prolonged `IN_FLIGHT`, and unresolved `RECONCILING`.
+- Discrepancies among aggregate balance, ledger, and holds.
+- Postings or external confirmations unlinked to stored intents.
+- Attempts to settle released holds or release settled holds.
 
-Một trường hợp xung đột không tự chứng minh có chủ thể tấn công; client lỗi hoặc retry cũng có thể tạo ra nó. Cần giữ đủ ngữ cảnh để điều tra mà không ghi token, mật khẩu hoặc dữ liệu cá nhân không cần thiết.
+A single conflict does not prove a malicious actor; buggy clients or retries can produce them too. Retain enough context for investigation without logging tokens, passwords, or unnecessary personal data.
 
-Đối soát phải kiểm tra các bất biến theo từng nguồn giá trị và đơn vị. Không cộng nhiều loại tiền để kiểm tra cân bằng nếu chưa có mô hình quy đổi và bút toán tương ứng.
+Reconciliation must verify invariants per value source and unit. Never sum across multiple currencies to check balance without corresponding conversion models and entries.
 
-Khi phát hiện chênh lệch, cần quy định phạm vi tạm dừng, người có quyền quyết định và cách điều chỉnh. Hoàn tiền hoặc ghi bù là hiệu ứng mới có thể bị lặp; chúng cũng cần định danh, quyền và kiểm soát cạnh tranh.
+When discrepancies appear, define suspension scope, decision authority, and adjustment methods. Refunds or compensating credits are new effects that can repeat; they too need identifiers, permissions, and concurrency controls.
 
-## 12. Những cách viết dễ gây hiểu sai
+## 12. Common Specification Pitfalls
 
-| Cách viết chưa đủ | Vấn đề | Cách làm rõ |
+| Insufficient Statement | Problem | How to Clarify |
 |---|---|---|
-| “Không cho số dư âm.” | Số dư có thể bị ghi đè trong khi lịch sử đã có hai khoản chi. | Kiểm tra cả tổng cam kết, ledger và nguồn khả dụng. |
-| “Có idempotency key nên không thể chi trùng.” | Hai khóa khác nhau vẫn tranh cùng số dư hoặc cùng nghĩa vụ. | Bổ sung guard nguồn lực và ràng buộc nghiệp vụ. |
-| “Đã dùng transaction.” | Chưa xác định điều kiện đọc và ghi có được bảo vệ trước cạnh tranh không. | Mô tả điểm quyết định và chứng minh bằng phép thử đồng thời. |
-| “Ledger cân bằng là đủ.” | Hai giao dịch trùng đều có thể cân bằng riêng. | Kiểm tra tính duy nhất và giới hạn nguồn của mỗi hiệu ứng. |
-| “Khóa ở service nên mọi nơi đều an toàn.” | Replica hoặc worker khác có thể không chịu cùng khóa. | Đặc tả quyền cam kết tại nguồn có thẩm quyền. |
-| “Timeout thì trả lại tiền giữ.” | Bên ngoài có thể đã thực hiện thành công. | Giữ trạng thái chưa rõ và đối soát trước giải phóng. |
-| “Hết hạn khóa thì worker cũ chắc chắn đã dừng.” | Chủ cũ có thể tiếp tục hoạt động. | Ngăn cam kết từ chủ cũ tại nơi tạo hiệu ứng. |
-| “Gửi callback thành công là được ghi nhận.” | Có thể sai nguồn, trùng hoặc không khớp giao dịch. | Xác minh bằng chứng và liên kết ý định thực thi. |
-| “Khôi phục backup là có thể mở ví ngay.” | Dữ liệu cũ có thể chưa phản ánh khoản chi đã xảy ra ngoài hệ thống. | Đối soát và đánh giá quyền chi trước khi mở ghi mới. |
-| “Hoàn tiền là sửa số dư về giá trị trước.” | Mất lịch sử và có thể hoàn nhiều lần. | Tạo nghiệp vụ điều chỉnh có định danh và guard riêng. |
+| "Disallow negative balances." | Balance may be overwritten while history holds two spends. | Verify total commitments, ledger, and available source together. |
+| "Idempotency key prevents double spending." | Two different keys still compete for the same balance or obligation. | Add resource guards and business constraints. |
+| "Used transactions." | Unclear whether reads and writes are protected from concurrency. | Describe decision point and prove via concurrency tests. |
+| "Balanced ledger suffices." | Two duplicate transfers can each balance individually. | Verify uniqueness and source limits for each effect. |
+| "Service-level locks keep everywhere safe." | Other replicas or workers may bypass that lock. | Specify commit authority at authoritative source. |
+| "Timeout returns held funds." | External party may have succeeded. | Hold unclear state and reconcile before releasing. |
+| "Lock expired so old worker definitely stopped." | Old owner may continue running. | Block commits from old owners at effect-creation point. |
+| "Success callback means record it." | May be wrong source, duplicate, or mismatched transaction. | Verify evidence and execution-intent linkage. |
+| "Backup restored so wallet can reopen immediately." | Old data may miss external spends that already occurred. | Reconcile and assess spend eligibility before allowing new writes. |
+| "Refunding means resetting balance to prior value." | Loses history and risks multiple refunds. | Create adjustment operation with its own ID and guards. |
 
-## 13. Truy vết và duy trì yêu cầu trong vòng đời phát triển
+## 13. Traceability and Maintaining Requirements Across the Lifecycle
 
-Khi phân tích nghiệp vụ, xác định nguồn giá trị, đơn vị, quyền sử dụng, giới hạn và số lần tiêu thụ được phép. Với điểm thưởng hoặc mã ưu đãi, cần nói rõ phạm vi “một lần”: theo người dùng, chiến dịch, đơn hàng hay toàn bộ mã.
+During business analysis, identify value sources, units, usage rights, limits, and permitted consumption counts. For loyalty points or promo codes, clarify "once" scope: per user, campaign, order, or entire code.
 
-Khi mô hình hóa đe dọa, đưa vào lệnh đồng thời, thay khóa, replay sự kiện, giải phóng sớm, writer cũ và phục hồi từ dữ liệu chưa cập nhật. Mỗi rủi ro cần liên kết với bất biến và bằng chứng tương ứng.
+During threat modeling, include concurrent commands, key swapping, event replay, premature release, stale writers, and recovery from stale data. Link each risk to its invariant and evidence.
 
-Khi thiết kế, gắn SR-DS-001 tới cơ chế quyết định nguồn lực, SR-DS-003 tới biên nhận và nghĩa vụ, SR-DS-004 tới đơn vị cam kết, SR-DS-005 tới vòng đời khoản giữ và SR-DS-006 tới ranh giới hệ thống ngoài.
+During design, attach SR-DS-001 to the resource decision mechanism, SR-DS-003 to receipts and obligations, SR-DS-004 to commit units, SR-DS-005 to hold lifecycles, and SR-DS-006 to external system boundaries.
 
-Khi phát triển và nghiệm thu, kiểm tra cả đường hợp lệ lẫn tranh chấp và lỗi từng phần. Khi vận hành, theo dõi chênh lệch và kết quả chưa rõ; thay đổi số writer, thời hạn chống lặp, cách giữ chỗ hoặc nhà cung cấp thực thi phải được đánh giá lại.
+During development and acceptance, test happy paths alongside contention and partial failures. During operations, monitor discrepancies and unclear outcomes; changes to writer counts, deduplication windows, holding methods, or execution providers must be re-evaluated.
 
-Bài tập áp dụng: một nền tảng có 100 điểm thưởng khả dụng, hai đơn hàng cùng muốn dùng 80 điểm và một lệnh hoàn điểm có thể được gửi lại. Hãy viết bất biến, định danh nghiệp vụ, điều kiện chấp nhận, vòng đời giữ điểm và cách xử lý timeout. Với từng yêu cầu, nêu rủi ro được giảm, điểm thực thi trong kiến trúc và dữ liệu cần đọc lại để chứng minh không tiêu thụ hoặc hoàn điểm trùng.
-
+Practice exercise: a platform has 100 available loyalty points, two orders both want to spend 80 points, and a point-refund command may be resent. Write invariants, business identifiers, acceptance conditions, point-hold lifecycle, and timeout handling. For each requirement, state the mitigated risk, architectural enforcement point, and data to re-read to prove no duplicate consumption or point refunds occurred.

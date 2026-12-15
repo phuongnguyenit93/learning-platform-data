@@ -1,67 +1,67 @@
-# Route authorization: Phân quyền đường dẫn trong ứng dụng web
+# Route authorization: Path-based Authorization in Web Applications
 
-## 1. Route authorization là gì?
+## 1. What is route authorization?
 
-**Route authorization** là việc đánh giá và thực thi chính sách **ai được truy cập một đường dẫn web hoặc thực hiện chức năng gắn với đường dẫn ấy**, trên tài nguyên và tenant nào, trong ngữ cảnh nào. Route có thể là trang HTML render ở server, trang giao diện SPA, server loader, server action hoặc endpoint chuyên dùng để nhận dữ liệu.
+**Route authorization** is the evaluation and enforcement of policies governing **who is permitted to access a web path or execute the functionality associated with that path**, on which resource and tenant, and in what context. A route can be a server-rendered HTML page, a SPA UI page, a server loader, a server action, or a dedicated endpoint for receiving data.
 
-Ví dụ một SaaS quản lý tài liệu có các route:
+For example, a document management SaaS has these routes:
 
 ```text
-/login                                  → trang đăng nhập
-/t/T1/dashboard                         → tổng quan tenant T1
-/t/T1/documents                         → danh sách tài liệu trong T1
-/t/T1/documents/D42                     → chi tiết tài liệu D42
-/t/T1/documents/D42/edit                → giao diện sửa D42
-/t/T1/documents/D42/approval            → giao diện duyệt D42
-/platform/support                       → console hỗ trợ toàn hệ thống
+/login                                  → login page
+/t/T1/dashboard                         → tenant T1 overview
+/t/T1/documents                         → document list in T1
+/t/T1/documents/D42                     → document D42 details
+/t/T1/documents/D42/edit                → D42 edit UI
+/t/T1/documents/D42/approval            → D42 approval UI
+/platform/support                       → platform-wide support console
 ```
 
-Đăng nhập hợp lệ không có nghĩa một user được mở mọi route; có `editor@T1` không cho phép xem trang quản trị `T2`; và **được mở giao diện chỉnh sửa không tự cấp quyền gọi API sửa tài liệu**. Quyết định cuối phải xem **subject – action – resource – context** tại server, không chỉ dựa vào địa chỉ URL hoặc state của trình duyệt.
+A valid login does not mean a user can open every route; having `editor@T1` does not allow viewing the `T2` admin page; and **being allowed to open the edit UI does not automatically grant permission to call the document update API**. The final decision must evaluate **subject – action – resource – context** on the server, not merely rely on the URL or browser state.
 
-Ví dụ nếu An là `viewer@T1` và D42 là bản nháp riêng của Bình, nhập thẳng URL `/t/T1/documents/D42/edit` không được trả nội dung nháp hoặc form có dữ liệu nhạy cảm. Chỉ ẩn liên kết “Chỉnh sửa” trên sidebar là **điều chỉnh UX**, không phải rào chắn bảo mật.
+For example, if An is `viewer@T1` and D42 is Bình's private draft, entering the URL `/t/T1/documents/D42/edit` directly must not return the draft content or a form containing sensitive data. Merely hiding the "Edit" link in the sidebar is a **UX adjustment**, not a security barrier.
 
-Bài thuộc chương **Web authorization**, module **SECURITY_AUTHORIZATION_FUNDAMENTALS**: nắm nền tảng phân quyền theo chủ thể, hành động, tài nguyên và ngữ cảnh, phân biệt xác thực với cấp quyền; thực hành RBAC, ABAC, quyền object/tenant, server-side enforcement, policy, audit và kiểm thử truy cập trái phép.
+This lesson belongs to the **Web authorization** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module: mastering the fundamentals of authorization by subject, action, resource, and context, distinguishing authentication from authorization; practicing RBAC, ABAC, object/tenant permissions, server-side enforcement, policy, auditing, and unauthorized access testing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **route authorization**, authentication, điều hướng UI, quyền gọi API và quyền theo object/field.
-2. Lập danh mục route → route action → resource loader → rule với **default deny** cho route được bảo vệ.
-3. Thiết kế guard cho **SSR, SPA, nested/dynamic route, loader, server action, RPC/GraphQL**.
-4. Đối chiếu **tenant membership, permission, object ownership/state, SoD, MFA** từ dữ liệu đáng tin cậy.
-5. Giải thích giới hạn của redirect, protected layout, ẩn menu, middleware và cache/prefetch.
-6. Thiết kế ví dụ TypeScript/SQL có PEP/PDP, bộ lọc field và precondition tại commit.
-7. Kiểm thử deep link, thay URL, back/forward, nhiều tab, role revocation và các đường bypass.
+1. Distinguish **route authorization**, authentication, UI navigation, API invocation permissions, and object/field-level permissions.
+2. Inventory routes → route actions → resource loaders → rules with **default deny** for protected routes.
+3. Design guards for **SSR, SPA, nested/dynamic routes, loaders, server actions, and RPC/GraphQL**.
+4. Verify **tenant membership, permissions, object ownership/state, SoD, and MFA** from trusted data sources.
+5. Explain the limitations of redirects, protected layouts, hidden menus, middleware, and caching/prefetching.
+6. Design TypeScript/SQL examples with PEP/PDP, field filters, and commit-time preconditions.
+7. Test deep links, URL tampering, back/forward navigation, multiple tabs, role revocation, and bypass paths.
 
-## 2. Những khái niệm thường bị trộn lẫn
+## 2. Concepts Commonly Confused
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Caller thật là ai? | Session đã xác minh là `user-an` |
-| **Route authorization** | Caller có được truy cập chức năng của route không? | `document:read-page` tại `/documents/D42` |
-| **Function-level authorization** | Có được gọi thao tác nghiệp vụ không? | `document:publish` |
-| **Object-level authorization** | Có quyền với object cụ thể không? | Chỉ tài liệu thuộc T1 và được chia sẻ |
-| **Tenant isolation** | Có giữ ranh giới tenant không? | Role ở T1 không dùng trên T2 |
-| **Field-level authorization** | Được xem/sửa field nào? | Có title nhưng không có `internalNotes` |
-| **Navigation guard** | UI có hiển thị/chuyển trang không? | Ẩn nút, điều hướng sang `/forbidden` |
-| **PEP** | Ai ngăn dữ liệu/side effect trái quyền? | Server loader/handler hoặc domain service |
-| **PDP/PIP/PAP** | Ai quyết định, cung cấp dữ kiện, quản lý policy? | Policy engine, membership store, policy admin |
+| **Authentication** | Who is the real caller? | Session verified as `user-an` |
+| **Route authorization** | Is the caller allowed to access the route's functionality? | `document:read-page` at `/documents/D42` |
+| **Function-level authorization** | Are they allowed to invoke the business operation? | `document:publish` |
+| **Object-level authorization** | Do they have permission on the specific object? | Only documents belonging to T1 and shared |
+| **Tenant isolation** | Is the tenant boundary preserved? | A role in T1 cannot be used on T2 |
+| **Field-level authorization** | Which fields may be viewed/edited? | Has title but not `internalNotes` |
+| **Navigation guard** | Does the UI display/redirect the page? | Hiding a button, redirecting to `/forbidden` |
+| **PEP** | Who blocks unauthorized data/side effects? | Server loader/handler or domain service |
+| **PDP/PIP/PAP** | Who decides, supplies facts, and manages policies? | Policy engine, membership store, policy admin |
 
-**Route authorization không thay API authorization.** Trang `/documents/D42/edit` có thể bị từ chối, nhưng nếu `PATCH /api/documents/D42` vẫn được gọi trực tiếp và sửa thành công, hệ thống vẫn có lỗ hổng. Ngược lại, API an toàn nhưng trang server-rendered công bố dữ liệu nháp trong HTML trước khi redirect cũng là lỗi.
+**Route authorization does not replace API authorization.** The `/documents/D42/edit` page might be denied, but if `PATCH /api/documents/D42` can still be called directly and succeeds in modifying the record, the system remains vulnerable. Conversely, a secure API paired with a server-rendered page that discloses draft data in the HTML before redirecting is also a bug.
 
-### Hai hành động khác nhau trên cùng đường dẫn
+### Two Different Actions on the Same Path
 
 ```http
-GET  /t/T1/documents/D42/edit      -> document:edit-page (đọc dữ liệu form)
-POST /t/T1/documents/D42/edit      -> document:update-content (ghi dữ liệu)
+GET  /t/T1/documents/D42/edit      -> document:edit-page (reading form data)
+POST /t/T1/documents/D42/edit      -> document:update-content (writing data)
 ```
 
-Không tự gộp hai request thành một permission. `GET` cần quyền **đọc nội dung cho form**; `POST` cần quyền **sửa** với field allowlist và điều kiện state/version tại commit. Nếu framework dùng server action có URL khác hoặc một ID action ẩn trong body, vẫn phải map đến action nghiệp vụ **do server xác định**.
+Do not automatically collapse two requests into a single permission. `GET` requires permission to **read content for the form**; `POST` requires **edit** permission with a field allowlist and commit-time state/version preconditions. If a framework uses a server action with a different URL or a hidden action ID in the body, it must still map to a **server-determined** business action.
 
-## 3. Mô hình bốn thành phần cho route
+## 3. Four-Component Model for Routes
 
-Một quyết định cần bốn trục:
+A decision requires four axes:
 
 ```text
 subject: user-binh, editor@T1, membership active
@@ -70,14 +70,14 @@ resource: D42, tenant=T1, creator=user-binh, status=draft
 context: verifiedTenant=T1, trusted session, policyVersion=v4
 ```
 
-Khi route `/t/T1/documents/D42/edit` được yêu cầu, **`T1` và `D42` trong URL chỉ là tham số do caller lựa chọn**, không phải chứng minh quyền. Backend phải:
+When the route `/t/T1/documents/D42/edit` is requested, **`T1` and `D42` in the URL are merely caller-chosen parameters**, not proof of authorization. The backend must:
 
-1. Xác minh danh tính actor từ session/token.
-2. Xác minh actor có membership hợp lệ tại tenant được chọn.
-3. Tải D42 từ nguồn có thẩm quyền và kiểm D42 thuộc đúng tenant.
-4. Xác định action từ route/handler đã match, không từ `body.action` tự khai.
-5. Xét role, owner/ACL, state, context và các deny bắt buộc.
-6. Chỉ lấy/serialize dữ liệu khi có `PERMIT` hợp lệ và đúng field policy.
+1. Verify the actor's identity from the session/token.
+2. Verify that the actor has a valid membership in the selected tenant.
+3. Load D42 from an authoritative source and verify D42 belongs to that tenant.
+4. Determine the action from the matched route/handler, not from a self-declared `body.action`.
+5. Evaluate roles, owner/ACL, state, context, and mandatory denies.
+6. Fetch/serialize data only when there is a valid `PERMIT` and according to the field policy.
 
 ```text
 canViewEditPage(actor, doc, ctx) =
@@ -91,19 +91,19 @@ canViewEditPage(actor, doc, ctx) =
   AND noMandatoryDeny
 ```
 
-Đây là một **policy mẫu**, không phải yêu cầu bắt buộc cho mọi hệ thống. Một ứng dụng có thể cho editor sửa tài liệu thuộc team, nhưng lúc đó cần thêm relationship/ACL có provenance và scope chính xác.
+This is a **sample policy**, not a mandatory requirement for all systems. An application might allow an editor to edit documents belonging to their team, in which case an additional relationship/ACL with accurate provenance and scope is needed.
 
-## 4. Ví dụ xuyên suốt: Portal đa tenant
+## 4. Running Example: Multi-Tenant Portal
 
-Giả định:
+Assumptions:
 
-| Chủ thể | Quyền theo tenant | Quan hệ |
+| Subject | Tenant Role/Permission | Relationship |
 | --- | --- | --- |
-| An | `viewer@T1` | Xem tài liệu published của T1 |
-| Bình | `editor@T1` | Người tạo D42, D43 |
-| Chi | `reviewer@T1` | Duyệt tài liệu in_review, không tự duyệt tài liệu mình tạo |
-| Dũng | `viewer@T2` | Không có membership T1 |
-| Support-7 | `support_agent@platform` | Chỉ vào support console theo ticket/phê duyệt |
+| An | `viewer@T1` | Views published documents of T1 |
+| Bình | `editor@T1` | Creator of D42, D43 |
+| Chi | `reviewer@T1` | Reviews `in_review` documents; cannot self-approve documents they created |
+| Dũng | `viewer@T2` | No membership in T1 |
+| Support-7 | `support_agent@platform` | Enters the support console only per ticket/approval |
 
 | Resource | Tenant | State | Creator | Classification |
 | --- | --- | --- | --- | --- |
@@ -112,42 +112,42 @@ Giả định:
 | D44 | T1 | `published` | Bình | `internal` |
 | D90 | T2 | `published` | Dũng | `internal` |
 
-Chính sách mẫu:
+Sample policy:
 
-- User đã xác thực nhưng **không thuộc T1** không được dùng T1 URL để lấy dữ liệu.
-- `viewer@T1` có thể xem D44, không xem nháp D42 hay D43 đang review.
-- `editor@T1` có thể xem/sửa D42 do mình tạo khi còn `draft`.
-- `reviewer@T1` có thể xem D43 khi `in_review`, nhưng publish D43 chỉ khi MFA hợp lệ và khác creator.
-- Support console là **control-plane route**, không đồng nghĩa support agent có quyền đọc mọi object của khách hàng.
+- An authenticated user **not belonging to T1** cannot use a T1 URL to retrieve data.
+- `viewer@T1` can view D44, cannot view draft D42 or D43 under review.
+- `editor@T1` can view/edit D42 created by themselves while still in `draft`.
+- `reviewer@T1` can view D43 while `in_review`, but publish D43 only when MFA is valid and they differ from the creator.
+- The support console is a **control-plane route**, which does not imply a support agent is authorized to read all customer objects.
 
-**Không suy quyền từ điều kiện “user có bất kỳ role nào ở tenant này”.** Quyền đọc trang và thực thi action nhạy cảm phụ thuộc role cụ thể, resource và context.
+**Do not infer permissions from the condition "the user has any role in this tenant."** Permission to view a page and execute sensitive actions depends on the specific role, resource, and context.
 
-## 5. Lập ma trận route–action–resource–policy
+## 5. Building a Route–Action–Resource–Policy Matrix
 
-| Route và method | Action cần xét | Resource/parent | Rule cốt lõi |
+| Route and method | Action to evaluate | Resource/parent | Core rule |
 | --- | --- | --- | --- |
-| `GET /login` | `public:login-view` | Không có dữ liệu tenant | Public theo khai báo tường minh |
-| `GET /me` | `account:read-self` | Actor thật | Authenticated, chỉ profile của mình |
-| `GET /t/:tid/dashboard` | `tenant:view-dashboard` | Tenant | Membership active; số liệu theo scope |
-| `GET /t/:tid/documents` | `document:list` | Collection T1 | Tenant + row-level filtering |
-| `GET /t/:tid/documents/:id` | `document:read` | Document thực | Role/owner/state/tenant |
-| `GET /t/:tid/documents/:id/edit` | `document:edit-page` | Document thực | Editor, owner, draft |
-| `POST /t/:tid/documents/:id/edit` | `document:update-content` | Document thực | Editor, owner, draft; field+version |
-| `GET /t/:tid/documents/:id/approval` | `document:review-page` | Document thực | Reviewer, in_review |
-| `POST /t/:tid/documents/:id/publish` | `document:publish` | Document thực | Reviewer, khác creator, MFA, version |
-| `GET /t/:tid/settings/members` | `tenant:members:view` | Tenant membership | Tenant admin có permission cụ thể |
+| `GET /login` | `public:login-view` | No tenant data | Public by explicit declaration |
+| `GET /me` | `account:read-self` | Real actor | Authenticated, own profile only |
+| `GET /t/:tid/dashboard` | `tenant:view-dashboard` | Tenant | Active membership; metrics scoped accordingly |
+| `GET /t/:tid/documents` | `document:list` | T1 collection | Tenant + row-level filtering |
+| `GET /t/:tid/documents/:id` | `document:read` | Real document | Role/owner/state/tenant |
+| `GET /t/:tid/documents/:id/edit` | `document:edit-page` | Real document | Editor, owner, draft |
+| `POST /t/:tid/documents/:id/edit` | `document:update-content` | Real document | Editor, owner, draft; fields+version |
+| `GET /t/:tid/documents/:id/approval` | `document:review-page` | Real document | Reviewer, in_review |
+| `POST /t/:tid/documents/:id/publish` | `document:publish` | Real document | Reviewer, different from creator, MFA, version |
+| `GET /t/:tid/settings/members` | `tenant:members:view` | Tenant membership | Tenant admin with specific permission |
 | `POST /t/:tid/settings/members` | `tenant:invite-member` | Tenant + target | Grant permission/ceiling/approval |
-| `GET /platform/support` | `platform:support-console` | Platform | Global policy riêng, không dùng tenant admin |
+| `GET /platform/support` | `platform:support-console` | Platform | Separate global policy, not using tenant admin |
 
-**Những route danh sách và dashboard** yêu cầu kiểm soát dữ liệu trả ra: `PERMIT` vào trang không phải `PERMIT` xem tất cả row/count/chart của tenant. Tương tự, link tới trang settings không tự có quyền gửi yêu cầu thay đổi thành viên.
+**List and dashboard routes** require controlling the returned data: `PERMIT` to enter the page is not `PERMIT` to view all rows/counts/charts of the tenant. Similarly, a link to the settings page does not automatically grant permission to submit member-change requests.
 
-### Route protected và route public
+### Protected Routes and Public Routes
 
-Mọi route phải được gắn với **một** quyết định phân loại đã review: `public`, `authenticated` với policy, hoặc bị chặn/không deploy. Đừng coi route thiếu metadata là public. Trang đăng nhập public vẫn phải chống lộ session, open redirect và các vấn đề đầu vào khác; “public” không có nghĩa bỏ mọi kiểm soát bảo mật.
+Every route must be associated with **one** reviewed classification decision: `public`, `authenticated` with a policy, or blocked/not deployed. Do not treat a route missing metadata as public. A public login page must still protect against session exposure, open redirects, and other input issues; "public" does not mean dropping all security controls.
 
-## 6. Authentication guard và authorization guard khác nhau
+## 6. Authentication Guards and Authorization Guards Are Different
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```tsx
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -155,43 +155,43 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 ```
 
-Component này chỉ phản ánh **state frontend** và đưa người dùng tới trang login nếu thiếu `currentUser`. Nó không chứng minh quyền đối với tenant, tài liệu hoặc action, và người dùng có thể:
+This component only reflects **frontend state** and redirects the user to the login page if `currentUser` is missing. It does not prove permission on the tenant, document, or action, and a user can:
 
-- Truy cập thẳng API dưới trang đó bằng curl/Postman.
-- Gọi server action không qua component.
-- Dùng route khác hoặc URL deep link chưa có UI guard.
-- Giữ state frontend cũ dù role/session đã bị thu hồi.
-- Gửi cùng request với ID object của tenant khác.
+- Call the underlying API directly with curl/Postman.
+- Invoke a server action without going through the component.
+- Use another route or deep link URL that lacks a UI guard.
+- Keep stale frontend state even though their role/session has been revoked.
+- Send the same request with an object ID from another tenant.
 
-**Authentication guard** hữu ích cho trải nghiệm đăng nhập; **authorization PEP** phải có ở server-side data/action boundary. Với một SPA, client guard có thể không render menu hoặc trang nhưng không được làm nguồn quyền cuối.
+An **authentication guard** is useful for the login experience; an **authorization PEP** must exist at the server-side data/action boundary. For a SPA, a client guard can suppress rendering a menu or page, but must never be the final authority.
 
-### UI không nên “đọc trước rồi quyết định sau”
+### The UI Should Not "Read First, Decide Later"
 
-Sai:
+Wrong:
 
 ```text
-1. GET /documents/D42 trả toàn bộ JSON.
-2. SPA tải JSON và render.
-3. Client thấy user không có editor role.
-4. Client chuyển sang /forbidden.
+1. GET /documents/D42 returns the full JSON.
+2. SPA loads the JSON and renders.
+3. Client sees the user lacks the editor role.
+4. Client redirects to /forbidden.
 ```
 
-Đã rò dữ liệu ở bước 1. Đúng là backend cần authorize trước khi công bố; frontend có thể thêm redirect thân thiện sau khi server trả quyết định.
+Data already leaked in step 1. The right approach is for the backend to authorize before disclosing; the frontend can add a friendly redirect after the server returns the decision.
 
-## 7. Khác biệt giữa SPA, SSR và server-rendered loaders
+## 7. Differences Between SPA, SSR, and Server-Rendered Loaders
 
-| Mô hình web | Nơi route được render | Điểm phải bảo vệ |
+| Web model | Where the route is rendered | Point that must be protected |
 | --- | --- | --- |
-| SPA client-side router | Trình duyệt dựng giao diện sau khi tải JS | API/loader/BFF thật trả dữ liệu và xử lý write |
-| SSR | Server dựng HTML từ dữ liệu người dùng | Server loader/render path trước khi serialize HTML |
-| Server components | Một phần component chạy trên server | Server data function/action và output streaming |
-| Static generation/CDN | HTML tạo sẵn, có thể được cache chia sẻ | Không embed dữ liệu riêng tư trong trang public/static |
-| BFF (Backend for Frontend) | Server web gọi nhiều API downstream | BFF PEP và domain PEP ở service dữ liệu |
-| Hybrid route (loader + action) | Trang có GET loader và mutation POST | Guard **cả loader và action** |
+| SPA client-side router | Browser builds UI after loading JS | Real API/loader/BFF returning data and handling writes |
+| SSR | Server builds HTML from user data | Server loader/render path before serializing HTML |
+| Server components | Part of components run on server | Server data functions/actions and streaming output |
+| Static generation/CDN | Pre-built HTML, possibly shared-cached | Never embed private data in public/static pages |
+| BFF (Backend for Frontend) | Web server calls multiple downstream APIs | BFF PEP and domain PEP at the data service |
+| Hybrid route (loader + action) | Page has GET loader and POST mutation | Guard **both loader and action** |
 
-SSR không tự an toàn chỉ vì code chạy trên server. Nếu loader tải D42 rồi render nội dung trước khi kiểm quyền, response HTML vẫn lộ dữ liệu. Một framework có thể chạy nested loader đồng thời hoặc stream response từng phần; **không phụ thuộc parent redirect để chắc chắn child loader chưa gửi dữ liệu**.
+SSR is not automatically secure just because code runs on the server. If a loader fetches D42 and renders content before checking permissions, the HTML response still leaks data. A framework may run nested loaders concurrently or stream responses in chunks; **do not rely on a parent redirect to guarantee a child loader has not sent data**.
 
-### Luồng SSR được bảo vệ
+### Protected SSR Flow
 
 ```mermaid
 sequenceDiagram
@@ -201,24 +201,24 @@ sequenceDiagram
     participant Doc as Resource store
     participant PDP as Authorization PDP
     User->>Router: GET /t/T1/documents/D42
-    Router->>IAM: Xác thực actor, xác minh T1 membership
-    IAM-->>Router: Actor và tenant context tin cậy
-    Router->>Doc: Tải D42 trong scope T1
-    Doc-->>Router: D42 hoặc không có object hợp lệ
-    Router->>PDP: document:read trên D42
-    PDP-->>Router: PERMIT hoặc không
+    Router->>IAM: Authenticate actor, verify T1 membership
+    IAM-->>Router: Trusted actor and tenant context
+    Router->>Doc: Load D42 within T1 scope
+    Doc-->>Router: D42 or no valid object
+    Router->>PDP: document:read on D42
+    PDP-->>Router: PERMIT or not
     alt PERMIT
-        Router-->>User: HTML chỉ chứa field được phép
-    else Không PERMIT
-        Router-->>User: Không công bố D42
+        Router-->>User: HTML containing only allowed fields
+    else Not PERMIT
+        Router-->>User: Do not disclose D42
     end
 ```
 
-Thực tế có thể tải resource qua PIP bên trong PDP hoặc repository, nhưng **server không được gửi thông tin bảo vệ trước khi quyết định quyền**.
+In practice, the resource can be loaded via a PIP inside the PDP or repository, but **the server must not send protected information before the authorization decision**.
 
-## 8. Nested routes: parent layout không tự bảo vệ child
+## 8. Nested Routes: Parent Layout Does Not Automatically Protect Children
 
-Một cấu trúc router có thể là:
+A router structure might look like:
 
 ```text
 /t/:tid                           -> TenantLayout
@@ -229,21 +229,21 @@ Một cấu trúc router có thể là:
       /approval                   -> ReviewDocument
 ```
 
-Parent `TenantLayout` thường xác minh user có membership T1. Điều này cần thiết nhưng **không đủ**:
+The parent `TenantLayout` typically verifies that the user has a T1 membership. This is necessary but **insufficient**:
 
-- `DocumentDetails` phải kiểm D42 có thuộc T1 và actor có quyền đọc không.
-- `EditDocument` cần rule editor/owner/state; membership T1 không tự cho edit.
-- `ReviewDocument` cần reviewer và trạng thái `in_review`.
-- Server action bên dưới có thể được gọi mà không qua render parent, vẫn phải kiểm riêng.
-- Nếu framework chạy child loaders song song với parent loader, child phải tự bảo vệ dữ liệu thay vì tin parent sẽ redirect kịp.
+- `DocumentDetails` must verify that D42 belongs to T1 and the actor has read permission.
+- `EditDocument` requires the editor/owner/state rule; T1 membership does not automatically grant edit access.
+- `ReviewDocument` requires reviewer and `in_review` status.
+- An underlying server action can be invoked without rendering the parent, so it must still check independently.
+- If the framework runs child loaders in parallel with the parent loader, the child must protect its data itself rather than trusting the parent to redirect in time.
 
-### Tái sử dụng guard theo domain, không sao chép từng rule
+### Reusing Guards by Domain, Not Copying Individual Rules
 
-Để tránh khác biệt chính sách, có thể dùng hàm `authorizeDocumentAction(...)` dùng chung cho loader, action và domain service. **Chia sẻ code không đồng nghĩa một lần gọi ở parent đã bảo vệ mọi thao tác con**: mỗi action phải lấy data/resource state phù hợp tại thời điểm của chính nó.
+To avoid policy drift, a shared `authorizeDocumentAction(...)` function can be used across loaders, actions, and domain services. **Sharing code does not mean a single call in the parent protects all child operations**: each action must fetch the appropriate data/resource state at its own execution time.
 
-## 9. Dynamic routes, deep link và URL tham số không đáng tin
+## 9. Dynamic Routes, Deep Links, and Untrusted URL Parameters
 
-Các URL chứa:
+URLs containing:
 
 ```text
 /t/T1/documents/D42
@@ -253,9 +253,9 @@ Các URL chứa:
 /invoices/INV-90/attachment/F4
 ```
 
-Tất cả `tid`, `id`, `userId`, `projectId`, `reportId`, `fileId` là **đầu vào caller có thể thay**. Kẻ tấn công đã đăng nhập thường không cần biết mật khẩu người khác để thử thay ID, nên không thể dùng URL khó đoán làm kiểm soát quyền.
+All `tid`, `id`, `userId`, `projectId`, `reportId`, and `fileId` are **caller-modifiable inputs**. An authenticated attacker typically does not need someone else's password to try substituting IDs, so unguessable URLs cannot serve as access control.
 
-### Truy vấn an toàn theo tenant
+### Tenant-Scoped Queries
 
 ```sql
 SELECT id, tenant_id, created_by, state, classification, version
@@ -264,66 +264,66 @@ WHERE id = :document_id
   AND tenant_id = :verified_tenant_id;
 ```
 
-`:verified_tenant_id` đến từ server sau khi kiểm tra membership, không chỉ từ path `:tid`. Ngoài điều kiện tenant còn phải kiểm object ACL, state và action. Nếu document không thuộc tenant của actor, có thể trả `404` để không tiết lộ sự tồn tại object T2.
+`:verified_tenant_id` comes from the server after checking membership, not solely from the path `:tid`. Beyond the tenant condition, object ACL, state, and action must also be checked. If the document does not belong to the actor's tenant, returning `404` can avoid revealing the existence of a T2 object.
 
-### Nested resource phải kiểm từng liên kết
+### Nested Resources Must Verify Every Link
 
-Với `/projects/P1/reports/R9` cần xác minh **R9 thuộc P1 và cùng tenant**, không chỉ P1 thuộc T1. Với `/documents/D42/attachments/F4`, cần kiểm F4 gắn đúng D42 và parent tenant/ACL. Một ID trẻ em nằm dưới URL của parent được phép **không tự tạo quan hệ sở hữu đó trong database**.
+For `/projects/P1/reports/R9`, you must verify **R9 belongs to P1 and the same tenant**, not merely that P1 belongs to T1. For `/documents/D42/attachments/F4`, verify F4 is attached to D42 and check the parent tenant/ACL. A child ID appearing under a permitted parent's URL **does not create that ownership relationship in the database**.
 
-## 10. Redirect UX, status code và tránh rò tồn tại object
+## 10. Redirect UX, Status Codes, and Avoiding Object Existence Leaks
 
-Một hệ thống có thể điều hướng:
+A system may handle navigation as follows:
 
-| Tình huống | Trải nghiệm gợi ý | Yêu cầu bảo mật |
+| Scenario | Suggested UX | Security requirement |
 | --- | --- | --- |
-| Chưa đăng nhập, mở protected page | Redirect login | Không công bố dữ liệu trước redirect |
-| Đã đăng nhập nhưng thiếu quyền route | Trang `403`/forbidden | Không trả body/headers nhạy cảm |
-| Object không có trong scope | Trang `404`/not found | Không để lộ object thuộc tenant khác |
-| Session hết hạn | Login lại | Không tự khôi phục identity từ URL |
-| PIP/PDP lỗi | Trang lỗi tạm thời phù hợp | Không fallback allow |
-| Role mới bị thu hồi | Chuyển về trang an toàn | API/action phía server cũng phải chặn |
+| Unauthenticated, opening protected page | Redirect to login | Do not disclose data before redirecting |
+| Authenticated but lacking route permission | `403`/forbidden page | Do not return sensitive body/headers |
+| Object not in scope | `404`/not found page | Do not expose objects belonging to other tenants |
+| Session expired | Re-login | Do not restore identity from the URL |
+| PIP/PDP error | Appropriate temporary error page | Do not fall back to allow |
+| Role recently revoked | Redirect to safe page | Server-side APIs/actions must also block |
 
-**Không có một HTTP status duy nhất cho mọi trường hợp.** Với HTML navigation, redirect có thể phù hợp UX; với XHR/API, thường nên trả mã lỗi JSON và để client quyết định điều hướng. Nhưng các lựa chọn UI không thay kết luận **không thực thi khi thiếu PERMIT**.
+**There is no single HTTP status for every case.** For HTML navigation, redirects may suit UX; for XHR/API, returning a JSON error code and letting the client handle navigation is usually preferable. However, UI choices do not alter the rule: **do not execute without a PERMIT**.
 
-### Return URL sau đăng nhập
+### Return URL After Login
 
-Ví dụ `/login?returnTo=/t/T1/documents/D42` có thể giúp người dùng quay lại trang mong muốn **sau authentication**. Tuy nhiên:
+For example, `/login?returnTo=/t/T1/documents/D42` can help return the user to their desired page **after authentication**. However:
 
-- Chỉ cho return URL **tương đối nội bộ hoặc nằm trong allowlist an toàn** để chống open redirect.
-- Phải **authorize route lại** sau khi login; `returnTo` không là bằng chứng quyền.
-- Không để token, impersonation credential hoặc secret ở query string.
-- Với tenant khác, xác minh active tenant và membership thay vì tin `returnTo`.
+- Allow only **internal relative return URLs or URLs on a safe allowlist** to prevent open redirects.
+- Always **re-authorize the route** after login; `returnTo` is not proof of permission.
+- Never place tokens, impersonation credentials, or secrets in the query string.
+- For another tenant, verify active tenant and membership rather than trusting `returnTo`.
 
-## 11. Bất biến Route authorization
+## 11. Route Authorization Invariants
 
 ```text
-RA1: Route được bảo vệ không có policy/descriptor => không thực thi.
+RA1: Protected route without policy/descriptor => do not execute.
 
-RA2: Client-side redirect/hidden UI không thay PEP tại server.
+RA2: Client-side redirect/hidden UI does not replace server PEP.
 
-RA3: Route params, query và body không là nguồn tin cậy về actor/tenant/role.
+RA3: Route params, query, and body are not trusted sources of actor/tenant/role.
 
-RA4: Loader/SSR không trả HTML/JSON/metadata trước khi có PERMIT.
+RA4: Loader/SSR must not return HTML/JSON/metadata before PERMIT.
 
-RA5: Parent layout permission không thay object/action policy ở child.
+RA5: Parent layout permission does not replace child object/action policy.
 
-RA6: Có quyền xem trang không tự có quyền thực thi mutation tương ứng.
+RA6: Permission to view a page does not grant permission to execute the corresponding mutation.
 
-RA7: Không có PERMIT cuối hợp lệ => không ghi DB, gửi event, tạo file.
+RA7: Without a valid final PERMIT => do not write DB, emit events, or create files.
 
-RA8: Role/policy/session thay đổi => cached permission không được dùng sai.
+RA8: Role/policy/session changes => cached permissions must not be misused.
 
-RA9: Dữ liệu tenant khác không được xuất hiện trong body, count, link, file,
-     error, cache hoặc subscription khi không có policy chia sẻ hợp lệ.
+RA9: Other tenants' data must not appear in bodies, counts, links, files,
+     errors, caches, or subscriptions without a valid sharing policy.
 
-RA10: Mọi entry point thực sự có cùng business action phải enforce tương đương.
+RA10: All entry points that effectively have the same business action must enforce equivalently.
 ```
 
-Các bất biến là cơ sở để review router, viết test và xác định phạm vi audit. Một test `GET /D42/edit` trả `403` **không chứng minh** `POST /D42/edit` an toàn nếu POST không có server guard.
+These invariants form the baseline for reviewing routers, writing tests, and scoping audits. A test showing `GET /D42/edit` returns `403` **does not prove** `POST /D42/edit` is safe if POST lacks a server guard.
 
-## 12. Policy-as-data cho route đã được deploy
+## 12. Policy-as-Data for Deployed Routes
 
-Một route-policy descriptor nên mô tả **route ID, method/operation thật, action, resource type, resource loader, điều kiện bắt buộc và policy version**. Ví dụ YAML mang tính minh họa, không là cấu hình thực thi của framework cụ thể:
+A route-policy descriptor should describe the **route ID, real method/operation, action, resource type, resource loader, mandatory conditions, and policy version**. The YAML example is illustrative, not an executable config for a specific framework:
 
 ```yaml
 policyId: web-document-routes
@@ -372,15 +372,15 @@ onMissingRequiredAttribute: DO_NOT_PERMIT
 onEvaluationError: DO_NOT_PERMIT
 ```
 
-Trong ví dụ, `requiredRules` nghĩa là các **ràng buộc bắt buộc đồng thời thỏa**, không phải danh sách mà chỉ cần một rule cho phép. Nếu PDP dùng combining algorithm cho các nhánh cấp quyền `OR`, phải giữ tenant isolation, explicit deny, trạng thái và rào chắn SoD **không bị rule permit khác ghi đè**.
+In this example, `requiredRules` means **mandatory constraints that must all be satisfied simultaneously**, not a list where a single allowing rule suffices. If the PDP uses an `OR` combining algorithm for granting branches, it must keep tenant isolation, explicit denies, state, and SoD guardrails **from being overridden by another permit rule**.
 
-### Quản trị policy
+### Policy Governance
 
-PAP hoặc quy trình quản trị cần có owner, version, review, approval, thử nghiệm và rollback. Khi thêm route mới, **route chưa có descriptor phải bị chặn** hoặc không được deploy. Không coi việc document URL nằm dưới `/t/:tid` là một rule quyền đã được review.
+The PAP or governance process needs owners, versions, reviews, approvals, testing, and rollbacks. When adding a new route, **a route without a descriptor must be blocked** or not deployed. Never treat the fact that a document URL sits under `/t/:tid` as a reviewed permission rule.
 
-## 13. TypeScript: registry gắn route thực với business action
+## 13. TypeScript: Registry Binding Real Routes to Business Actions
 
-Phần này sử dụng pseudocode TypeScript không phụ thuộc framework; router thực phải cung cấp **route ID đã match** sau chuẩn hóa path và method. Không nhận `matchedRouteId` từ query/body do client khai.
+This section uses framework-agnostic TypeScript pseudocode; a real router must provide the **matched route ID** after path and method normalization. Never accept `matchedRouteId` from a client-supplied query/body.
 
 ```ts
 type WebAction =
@@ -458,7 +458,7 @@ function routePolicyFor(
   matchedRouteId: string,
   effectiveMethod: string,
 ): RouteDefinition {
-  // Chống key kế thừa từ prototype, thiếu/nhầm route ID.
+  // Prevent prototype-inherited keys, missing/mismatched route IDs.
   if (!Object.prototype.hasOwnProperty.call(
     WEB_ROUTE_POLICY, matchedRouteId
   )) {
@@ -472,18 +472,18 @@ function routePolicyFor(
 }
 ```
 
-### Những giả định không được bỏ quên
+### Assumptions Not to Overlook
 
-- `matchWebRoute` của framework phải tạo ra ID **từ router đáng tin cậy**, không lấy `X-Route-ID` từ request internet.
-- Route `POST` thực thi server action khác `GET` phải có descriptor riêng hoặc policy action rõ.
-- `HEAD` được framework tự ánh xạ sang GET cần bảo vệ tương đương đối với metadata nhạy cảm.
-- `OPTIONS` preflight không được lộ dữ liệu object; có thể có chính sách framework riêng cho CORS.
-- Route `public` nên được liệt kê trong manifest chuyên biệt và review, không đi qua nhánh “không tìm thấy descriptor thì public”.
-- Registry chỉ map chức năng; **chưa phải** toàn bộ kiểm soát object/field/tenant.
+- The framework's `matchWebRoute` must produce the ID **from a trusted router**, not from an `X-Route-ID` header off the Internet.
+- A `POST` route executing a different server action from `GET` must have its own descriptor or explicit action policy.
+- `HEAD` automatically mapped to GET by a framework needs equivalent protection regarding sensitive metadata.
+- `OPTIONS` preflight must not leak object data; CORS can have its own framework policy.
+- `public` routes should be listed in a dedicated manifest and reviewed, not fall through a "missing descriptor means public" branch.
+- The registry only maps functionality; it is **not yet** the complete object/field/tenant control.
 
-## 14. TypeScript: evaluator theo RBAC, ABAC, object và tenant
+## 14. TypeScript: Evaluator by RBAC, ABAC, Object, and Tenant
 
-Ta định nghĩa policy đơn giản cho portal đã nêu. Đây là **hàm quyết định thu nhỏ**; adapter cần xác minh đầy đủ schema và provenance của session, membership, resource trước khi gọi.
+Let us define a simple policy for the portal described above. This is a **minimal decision function**; the adapter must fully verify the schema and provenance of the session, membership, and resource before calling it.
 
 ```ts
 type Role = "viewer" | "editor" | "reviewer" | "tenant_admin";
@@ -536,7 +536,7 @@ function authorizeWebRoute(
 
   if (action === "tenant:view-dashboard" ||
       action === "document:list") {
-    // Chỉ cho phép vào route; dữ liệu list/chart vẫn phải lọc.
+    // Only permits entering the route; list/chart data must still be filtered.
     return { effect: "PERMIT", reasonCode: "tenant-collection-route" };
   }
   if (action === "tenant:members:view") {
@@ -557,7 +557,7 @@ function authorizeWebRoute(
     throw new Error("invalid-resource-attributes");
   }
   if (d.state === "deleted") return deny("deleted-resource");
-  // Quy tắc mẫu chưa cấp quyền cho restricted.
+  // Sample rule does not yet grant access for restricted.
   if (d.classification !== "internal") {
     return deny("restricted-requires-separate-policy");
   }
@@ -595,23 +595,23 @@ function authorizeWebRoute(
 }
 ```
 
-**Điểm đáng chú ý:** `reviewer` được xem trang review D43 nhưng không nhất thiết được `publish` nếu MFA chưa đủ. `viewer@T1` đọc được D44 nhưng không sửa D42. **Tenant admin** chỉ được xem member list trong ví dụ; không tự bypass owner, state hoặc SoD đối với document.
+**Notable points:** `reviewer` is allowed to view the review page for D43, but cannot necessarily `publish` if MFA is insufficient. `viewer@T1` can read D44, but cannot edit D42. **Tenant admin** is only allowed to view the member list in this example; it does not automatically bypass owner, state, or SoD on documents.
 
-Trong production, một user có thể có nhiều role và quyền đến từ group/ACL/delegation; lúc đó `membership.role` đơn lẻ phải được thay bằng **effective entitlements theo tenant**, có thời hạn/revision phù hợp. Khi PIP trả thiếu dữ liệu cần thiết, **không được tự suy ra role thuận lợi**.
+In production, a user may have multiple roles and permissions coming from groups/ACLs/delegations; in that case, the single `membership.role` must be replaced by **tenant-scoped effective entitlements** with appropriate expiration/revision. When the PIP returns missing required data, **never infer a permissive role**.
 
-## 15. TypeScript: server route guard và protected loader
+## 15. TypeScript: Server Route Guard and Protected Loader
 
-Một server loader/handler nên thực hiện:
+A server loader/handler should follow this sequence:
 
 ```text
-Router match route và effective method
-→ Lấy descriptor từ registry
-→ Xác thực principal
-→ Resolve tenant đã xác minh
-→ Tải membership và document thuộc tenant
-→ PDP authorize action của route
-→ Nếu PERMIT: tải/serialize đúng field để render
-→ Nếu không: không trả dữ liệu; redirect/error theo hợp đồng
+Router matches route and effective method
+→ Fetch descriptor from registry
+→ Authenticate principal
+→ Resolve verified tenant
+→ Load membership and document belonging to tenant
+→ PDP authorizes route action
+→ If PERMIT: load/serialize exact fields to render
+→ Otherwise: return no data; redirect/error per contract
 ```
 
 Pseudocode:
@@ -622,7 +622,7 @@ async function authorizeMatchedWebRequest(request: Request) {
   const def = routePolicyFor(match.routeId, match.effectiveMethod);
   const session = await requireAuthenticatedSession(request);
 
-  // :tid từ path chỉ là tenant được chọn, phải verify với IAM.
+  // :tid from path is only the selected tenant, must verify with IAM.
   const verifiedTenantId = await resolveVerifiedTenant(
     session, match.params.tid
   );
@@ -676,7 +676,7 @@ async function renderDocumentEditPage(request: Request) {
     throw new RouteActionMismatchError();
   }
   const d = authorized.context.document;
-  // HTML/JSON chỉ chứa field được phép cho form, không spread ORM entity.
+  // HTML/JSON contains only fields allowed for the form, never spread ORM entity.
   return renderPrivateHtml({
     documentId: d.id,
     state: d.state,
@@ -685,15 +685,15 @@ async function renderDocumentEditPage(request: Request) {
 }
 ```
 
-Các helper như `matchActualServerRoute`, `resolveVerifiedTenant`, `renderPrivateHtml` là **adapter giả định**. Ví dụ minh họa logic PEP, không phải code chạy được nguyên xi trong một framework. Khi HTML cần `title`/`body`, repository phải lấy **dữ liệu nội dung thuộc scope**, sau đó serializer bảo đảm không công bố field thừa; mã rút gọn ở đây chỉ render metadata được duyệt.
+Helpers such as `matchActualServerRoute`, `resolveVerifiedTenant`, and `renderPrivateHtml` are **hypothetical adapters**. The example illustrates PEP logic, not runnable out-of-the-box code for a specific framework. When HTML needs `title`/`body`, the repository must fetch **scoped content data**, and the serializer ensures no extra fields are disclosed; the abbreviated code here renders only approved metadata.
 
-### Không bắt lỗi thiếu quyền rồi trả HTML dữ liệu
+### Never Catch Permission Errors and Render Data HTML
 
-Nếu code `catch(ForbiddenError) { return renderPageWithData() }`, cơ chế từ chối bị vô hiệu. Lỗi authorization có thể chuyển thành redirect hoặc trang 403/404 **không chứa dữ liệu bảo vệ**, không được tự đánh giá “người dùng đã đăng nhập nên cho qua”.
+If code does `catch(ForbiddenError) { return renderPageWithData() }`, the denial mechanism is neutralized. An authorization error can be turned into a redirect or a 403/404 page **containing no protected data**, and must never self-evaluate "the user is logged in so let them through."
 
-## 16. Server actions: route GET an toàn chưa đủ
+## 16. Server Actions: A Safe GET Route Is Not Enough
 
-Framework web có thể hỗ trợ server action được invoke bằng POST, form submission, RPC ID hoặc callback được serialize. **Server action phải có authorization như một API mutation**.
+Web frameworks may support server actions invoked via POST, form submission, RPC ID, or serialized callback. **A server action must enforce authorization like an API mutation.**
 
 ```ts
 async function saveDocumentForm(
@@ -706,7 +706,7 @@ async function saveDocumentForm(
     throw new RouteActionMismatchError();
   }
 
-  // Cookie-authenticated write cần CSRF protection thích hợp.
+  // Cookie-authenticated write requires appropriate CSRF protection.
   await verifyCsrfForBrowserMutation(
     request, authorized.session
   );
@@ -728,20 +728,20 @@ async function saveDocumentForm(
 }
 ```
 
-Đây là pseudocode có helper phụ thuộc ứng dụng; trong production, handler/router phải gắn action `document:update-content` **vào chính server action đang chạy**, không lấy method/action thuận lợi từ request. `expectedVersion` được dùng làm **precondition**, không là một quyền. Nếu `updateDraftWithPreconditions` bỏ `tenant_id` hoặc state check, route guard riêng không bảo đảm write sau khi resource đổi.
+This is pseudocode with application-dependent helpers; in production, the handler/router must bind the `document:update-content` action **to the exact running server action**, rather than deriving a convenient method/action from the request. `expectedVersion` is used as a **precondition**, not a permission. If `updateDraftWithPreconditions` omits `tenant_id` or state checks, the route guard alone does not secure the write after the resource changes.
 
-### Form từ tab cũ sau khi mất quyền
+### Form Submitted from a Stale Tab After Losing Permission
 
-Trang edit được mở khi Bình còn là editor; sau đó role bị revoke, Bình vẫn giữ tab và submit. **POST phải đánh giá lại authorization tại thời điểm thực thi**, không sử dụng cờ `canEdit=true` do loader cũ gửi. Tương tự, client có thể sửa hidden input `documentId`, `tenantId` và `expectedVersion`; server phải xác minh giá trị đó với nguồn thẩm quyền.
+The edit page was opened while Bình was still an editor; later the role is revoked, yet Bình keeps the tab open and submits. **POST must re-evaluate authorization at execution time**, not use a `canEdit=true` flag sent by the old loader. Similarly, the client can tamper with hidden inputs `documentId`, `tenantId`, and `expectedVersion`; the server must verify those values against the authoritative source.
 
-## 17. Write policy cho trường form và chống mass assignment
+## 17. Write Policy for Form Fields and Preventing Mass Assignment
 
-Đầu vào từ form không được phép tự đổi:
+Form input must not be allowed to arbitrarily change:
 
 ```json
 {
-  "title": "Báo cáo mới",
-  "body": "Nội dung",
+  "title": "New Report",
+  "body": "Content",
   "tenantId": "T2",
   "creatorId": "admin-T2",
   "state": "published",
@@ -749,19 +749,19 @@ Trang edit được mở khi Bình còn là editor; sau đó role bị revoke, B
 }
 ```
 
-Nếu server có:
+If the server has:
 
 ```ts
-// SAI: dữ liệu form thành mọi field của ORM entity.
+// WRONG: form data becomes every field of the ORM entity.
 await documents.update({
   where: { id: documentId },
   data: { ...requestBody },
 });
 ```
 
-người sửa draft có thể cố vượt field-level authorization hoặc đổi owner/state/tenant.
+a draft editor could try to bypass field-level authorization or change owner/state/tenant.
 
-Một parser minh họa chỉ nhận field hợp lệ:
+An illustrative parser accepting only valid fields:
 
 ```ts
 type EditForm = {
@@ -795,16 +795,16 @@ function parseAuthorizedEditFields(raw: unknown): EditForm {
 }
 ```
 
-Parser này chỉ giải quyết **schema/allowlist đầu vào**; không chứng minh quyền sửa. Phải kết hợp action PDP, tenant/object state và version precondition ở database. Với JSON Patch, cần allowlist **từng path** và kiểm việc sửa nested field.
+This parser only solves **input schema/allowlisting**; it does not prove edit permission. It must be combined with the PDP action, tenant/object state, and version precondition at the database. With JSON Patch, **every path** must be allowlisted and nested field edits checked.
 
-## 18. SQL: kiểm tra ranh giới tenant/state tại lúc commit
+## 18. SQL: Enforcing Tenant/State Boundaries at Commit Time
 
-Nếu loader GET kiểm Bình là editor/creator lúc 10:00 nhưng lúc 10:01 D42 được submit sang review, POST lưu form cũ phải **không ghi ngược** một document đã đổi trạng thái.
+If the GET loader verified Bình as editor/creator at 10:00, but at 10:01 D42 was submitted for review, a POST saving the stale form must **not overwrite** a document whose state has changed.
 
 ```sql
--- :actor_id và :verified_tenant_id do server xác minh.
--- Permission còn phải được PDP đánh giá, dữ liệu IAM ngoài DB cần
--- có cơ chế nhất quán theo policy.
+-- :actor_id and :verified_tenant_id are verified by the server.
+-- Permission must still be evaluated by the PDP; external IAM data needs
+-- a consistency mechanism per policy.
 UPDATE documents AS d
 SET title = :validated_title,
     body = :validated_body,
@@ -826,20 +826,20 @@ WHERE d.id = :document_id
 RETURNING d.id, d.version;
 ```
 
-Nếu trả `0 row`, không được báo “đã lưu thành công”: có thể object khác tenant, state/version thay đổi, role không còn hiệu lực hoặc object không tồn tại. Có thể chọn `403`, `404` hoặc `409` theo hợp đồng và quy tắc tránh dò object.
+If `0 rows` are returned, do not report "saved successfully": the object may belong to another tenant, its state/version may have changed, the role may no longer be active, or the object may not exist. You can choose `403`, `404`, or `409` per the contract and object-enumeration prevention rules.
 
-### TOCTOU và hệ thống nhiều dịch vụ
+### TOCTOU and Multi-Service Systems
 
-`UPDATE` có conditional predicate bảo vệ state/tenant/role **nằm trong DB minh họa**. Nếu role được quản lý bởi IAM ngoài database, snapshot membership local có thể bị trễ. Kiến trúc phải định nghĩa thời điểm chốt quyền, tính nhất quán hoặc fencing/short-lived capability cho mutation nhạy cảm. Không thể gọi một `SELECT` từ IAM rồi mặc nhiên coi nó được khóa nguyên tử với `UPDATE` ở DB khác.
+An `UPDATE` with conditional predicates protects state/tenant/role **within the illustrative DB**. If roles are managed by an external IAM service outside the database, a local membership snapshot can lag. The architecture must define the authority cutoff point, consistency guarantees, or fencing/short-lived capabilities for sensitive mutations. You cannot call a `SELECT` from IAM and assume it is atomically locked with an `UPDATE` in another DB.
 
-Với publish, thêm điều kiện `state='in_review'`, `created_by <> :actor_id`, role reviewer, expected version và kiểm MFA theo policy. Một action gửi event hoặc tạo file cần xử lý transaction/outbox để không phát hành trước khi quyết định/commit hợp lệ.
+For publish, add `state='in_review'`, `created_by <> :actor_id`, reviewer role, expected version, and MFA verification per policy. An action emitting events or creating files must handle transaction/outbox semantics so nothing is published before a valid decision/commit.
 
-## 19. Trang danh sách, dashboard và quyền dữ liệu bên trong
+## 19. List Pages, Dashboards, and Internal Data Permissions
 
-`GET /t/T1/documents` có thể `PERMIT` cho mọi thành viên T1, nhưng **danh sách trả ra phải được lọc theo object policy**, không phải mọi document trong tenant.
+`GET /t/T1/documents` may return `PERMIT` for all T1 members, yet **the returned list must be filtered by object policy**, not include every document in the tenant.
 
 ```sql
--- Ví dụ logic tương ứng với policy học tập ở trên.
+-- Example logic matching the learning policy above.
 SELECT d.id, d.title, d.state, d.version
 FROM documents AS d
 WHERE d.tenant_id = :verified_tenant_id
@@ -854,26 +854,26 @@ ORDER BY d.id
 LIMIT :validated_limit OFFSET :validated_offset;
 ```
 
-**`totalCount`, facet, pagination cursor, search snippets và chart aggregate** phải tuân cùng phạm vi dữ liệu bảo vệ. Nếu backend đếm tất cả document T1 nhưng chỉ trả 2 row được phép, metadata số lượng vẫn có thể tiết lộ thông tin nhạy cảm.
+**`totalCount`, facets, pagination cursors, search snippets, and chart aggregates** must obey the same protected data scope. If the backend counts all T1 documents while returning only 2 permitted rows, count metadata can still leak sensitive information.
 
-### Bảo vệ dashboard widgets
+### Protecting Dashboard Widgets
 
-Trang dashboard có thể chứa nhiều phần với quyền khác nhau:
+A dashboard page can contain multiple sections with different permissions:
 
-| Widget/loader | Permission cần xét |
+| Widget/loader | Permission to evaluate |
 | --- | --- |
-| Tài liệu published | `document:list/read` trên tập object cho phép |
-| Nháp của tôi | `document:read` với creator/state |
-| Hàng chờ review | `document:review-page`/collection rule reviewer |
-| Số liệu tài chính | `finance:dashboard:read` riêng |
-| Danh sách người dùng tenant | `tenant:members:view` |
-| Báo cáo audit | `audit:read` và field filtering |
+| Published documents | `document:list/read` on the allowed object set |
+| My drafts | `document:read` with creator/state |
+| Review queue | `document:review-page`/reviewer collection rule |
+| Financial figures | Separate `finance:dashboard:read` |
+| Tenant user list | `tenant:members:view` |
+| Audit reports | `audit:read` and field filtering |
 
-**Có quyền mở `/dashboard` không tạo quyền mở mọi widget**. Một widget bị từ chối có thể hiển thị “không có quyền” mà trang vẫn hoạt động nếu các widget là các hành động độc lập; nhưng không gửi dữ liệu widget đó vào HTML/JSON cho frontend rồi chỉ ẩn bằng CSS.
+**Having permission to open `/dashboard` does not grant permission to open every widget.** A denied widget can display "no permission" while the page remains functional if widgets represent independent actions; never send that widget's data in HTML/JSON to the frontend and merely hide it with CSS.
 
-## 20. Chuyển tenant và route context trong cùng phiên
+## 20. Switching Tenants and Route Context Within the Same Session
 
-Một user có thể thuộc cả T1 và T2, nhưng role khác nhau:
+A user can belong to both T1 and T2, with different roles:
 
 ```text
 An:
@@ -881,34 +881,34 @@ An:
   editor@T2
 
 URL:
-  /t/T1/documents/D44         → có thể read D44 published
-  /t/T2/documents/D90/edit    → chỉ cho edit nếu owner/state thỏa
-  /t/T1/documents/D90/edit    → không hợp lệ dù An là editor ở T2
+  /t/T1/documents/D44         → may read published D44
+  /t/T2/documents/D90/edit    → allow edit only if owner/state satisfied
+  /t/T1/documents/D90/edit    → invalid even though An is editor in T2
 ```
 
-Đổi tenant là đổi **authorization context**, không chỉ đổi prefix URL. Server cần:
+Switching tenants changes the **authorization context**, not just the URL prefix. The server must:
 
-1. Đọc `requestedTenantId` từ route/tenant selector.
-2. Xác minh actor có membership hợp lệ ở tenant đích.
-3. Tạo `verifiedTenantId` cho request và truy vấn role theo **scope đó**.
-4. Kiểm resource thực thuộc đúng tenant và parent.
-5. Không sử dụng lại cached `PERMIT`, object hoặc UI data từ tenant cũ.
-6. Giữ phiên actor thật bất biến; không lấy role của T2 để xét object T1.
+1. Read `requestedTenantId` from the route/tenant selector.
+2. Verify the actor has a valid membership in the target tenant.
+3. Establish `verifiedTenantId` for the request and query roles within **that scope**.
+4. Verify the real resource belongs to the right tenant and parent.
+5. Never reuse cached `PERMIT` decisions, objects, or UI data from the old tenant.
+6. Keep the real actor's session immutable; never use a T2 role to evaluate a T1 object.
 
-### Tenant switch không được cho phép leo quyền
+### Tenant Switching Must Not Allow Privilege Escalation
 
-Nếu `GET /t/T1/settings/members` được bảo vệ nhưng `GET /t/T2/settings/members` không, attacker chỉ cần thay URL. Do đó route guard phải xét **tenant context trên mỗi request**. Tương tự, role `tenant_admin@T1` không tạo quyền `platform_admin`.
+If `GET /t/T1/settings/members` is protected but `GET /t/T2/settings/members` is not, an attacker only needs to alter the URL. Therefore, route guards must evaluate **tenant context on every request**. Likewise, `tenant_admin@T1` does not grant `platform_admin`.
 
-### Tenant được ghi ở nhiều chỗ
+### Tenant Specified in Multiple Places
 
-Có ứng dụng sử dụng subdomain `t1.example.test`, path `/t/T1`, session active tenant và header `X-Tenant-ID`. Nếu chúng không nhất quán, đừng tùy tiện chọn một giá trị thuận lợi. Hãy định nghĩa **canonical tenant resolver** và từ chối/xử lý mismatch, tránh dùng ID được caller tự khai làm căn cứ quyền.
+Some applications use a subdomain `t1.example.test`, path `/t/T1`, session active tenant, and header `X-Tenant-ID`. If they disagree, do not arbitrarily pick a convenient value. Define a **canonical tenant resolver** and reject/handle mismatches, avoiding trusting caller-supplied IDs as proof of authority.
 
-## 21. Menu, navigation, button và feature flags
+## 21. Menus, Navigation, Buttons, and Feature Flags
 
-Để UX rõ ràng, có thể dùng dữ liệu `canRead`, `canEdit`, `canPublish` từ server (đã tính tại thời điểm hiển thị) để **ẩn/vô hiệu hóa** link hoặc nút không hợp lệ.
+For clear UX, server-computed `canRead`, `canEdit`, and `canPublish` values (computed at render time) can be used to **hide/disable** invalid links or buttons.
 
 ```tsx
-// Đây chỉ là UI hint, KHÔNG phải enforcement.
+// This is only a UI hint, NOT enforcement.
 function DocumentToolbar(props: {
   documentId: string;
   canEdit: boolean;
@@ -917,69 +917,69 @@ function DocumentToolbar(props: {
   return (
     <nav>
       {props.canEdit && <a href={`/documents/${props.documentId}/edit`}>
-        Chỉnh sửa
+        Edit
       </a>}
       {props.canPublish && <button type="submit">
-        Xuất bản
+        Publish
       </button>}
     </nav>
   );
 }
 ```
 
-**Hai giới hạn quan trọng:**
+**Two important limitations:**
 
-- UI hint có thể stale khi role, ACL hoặc object state thay đổi; server vẫn phải authorize khi GET trang và POST action.
-- Link ẩn không ngăn gửi request bằng tool. Feature flag giới hạn rollout **không tự là permission**; “feature enabled” và “user được phép thao tác” là hai câu hỏi khác nhau.
+- UI hints can go stale when roles, ACLs, or object states change; the server must still authorize on GET page and POST action.
+- Hidden links do not stop requests sent via tools. A feature flag controlling rollout **is not itself a permission**; "feature enabled" and "user permitted to act" are two different questions.
 
-Đối với accessibility và UX, nếu nút disabled, nên cung cấp lý do phù hợp mà không tiết lộ thông tin nhạy cảm. Không gửi “vai trò quản trị bí mật”, danh sách object bị cấm hoặc các giá trị policy nội bộ cho client chỉ để hiển thị tooltip.
+For accessibility and UX, if a button is disabled, provide an appropriate reason without leaking sensitive information. Do not send "secret admin roles," lists of forbidden objects, or internal policy values to the client just to render a tooltip.
 
-## 22. Prefetch, SSR streaming, hydration và nội dung đã đệm
+## 22. Prefetching, SSR Streaming, Hydration, and Cached Content
 
-Framework web hiện đại có thể **prefetch** dữ liệu route khi người dùng hover link hoặc cuộn trang, thậm chí trước khi click. Nếu prefetch loader không kiểm quyền, dữ liệu có thể đã về trình duyệt dù navigation sau đó bị chặn.
+Modern web frameworks may **prefetch** route data when the user hovers a link or scrolls, even before clicking. If the prefetch loader lacks authorization checks, data can reach the browser even if navigation is later blocked.
 
 ```text
-Hover link tới /documents/D42
-  -> prefetch server loader D42
-  -> cache payload trong browser
-  -> người dùng không click
+Hover link to /documents/D42
+  -> prefetch D42 server loader
+  -> cache payload in browser
+  -> user does not click
 
-Nếu loader thiếu authz: D42 vẫn đã bị lộ!
+If loader lacks authz: D42 has already leaked!
 ```
 
-### Những điểm cần kiểm tra
+### Points to Check
 
-| Kỹ thuật | Nguy cơ | Biện pháp |
+| Technique | Risk | Mitigation |
 | --- | --- | --- |
-| Route prefetch | Tải nội dung trước khi click | PEP trong loader/prefetch request |
-| SSR streaming | Chunk nhạy cảm được flush trước khi deny | Authorize trước khi stream dữ liệu bảo vệ |
-| Server components | Server function tải object nhưng không check role | Authz ở data function/server boundary |
-| Hydration payload | Dữ liệu nhạy cảm nằm trong script state | Serialize theo field policy |
-| Static HTML build | Embed dữ liệu tenant vào page static | Không build public chứa dữ liệu riêng tư |
-| Browser back-forward cache | Hiện lại nội dung cũ sau logout/revoke | Policy cache/UX, server reauth ở action tiếp theo |
-| CDN/edge cache | Tái sử dụng HTML/JSON của user khác | Cache-Control và partition theo authorization context |
-| Revalidation | Refetch tự động khi tab focus | Mọi lần refetch vẫn phải authorize |
+| Route prefetch | Loads content before click | PEP inside loader/prefetch request |
+| SSR streaming | Sensitive chunk flushed before deny | Authorize before streaming protected data |
+| Server components | Server function loads object without checking role | Authz at data function/server boundary |
+| Hydration payload | Sensitive data inside script state | Serialize per field policy |
+| Static HTML build | Embedding tenant data into static pages | Never build public pages with private data |
+| Browser back-forward cache | Displays stale content after logout/revoke | Cache/UX policy, server reauth on subsequent actions |
+| CDN/edge cache | Reuses another user's HTML/JSON | Cache-Control and partition by authorization context |
+| Revalidation | Auto-refetch on tab focus | Every refetch must still authorize |
 
-### Không thể thu hồi dữ liệu đã gửi
+### Sent Data Cannot Be Recalled
 
-Sau khi HTML/JSON đã tới thiết bị, thu hồi role **không thể xóa chắc chắn mọi bản sao**. Có thể dùng `Cache-Control: no-store` cho nội dung nhạy cảm, xóa client state khi logout/switch tenant và không render dữ liệu thừa. Nhưng biện pháp quyết định là **không công bố dữ liệu trái quyền ngay từ đầu**.
+Once HTML/JSON reaches a device, revoking a role **cannot reliably erase every copy**. You can use `Cache-Control: no-store` for sensitive content, clear client state on logout/tenant switch, and avoid rendering unnecessary data. However, the decisive control is **never disclosing unauthorized data in the first place**.
 
-### Một redirect xuất hiện sau khi đã stream dữ liệu
+### A Redirect Appearing After Data Has Been Streamed
 
-Nếu server gửi `<script>window.__DATA__=...` chứa nội dung D42, rồi cuối stream mới redirect `403`, đã có lỗ hổng. Authz cho dữ liệu phải hoàn tất **trước chunk đầu tiên có thông tin bảo vệ**; nếu stream có nhiều resource, từng phần phải áp policy trước khi được công bố.
+If the server sends `<script>window.__DATA__=...` containing D42 content, and only redirects `403` at the end of the stream, a vulnerability has occurred. Authorization for data must complete **before the first chunk containing protected information**; if a stream carries multiple resources, each portion must apply policy before disclosure.
 
-## 23. Cache HTML/JSON theo subject, tenant, resource và policy
+## 23. Caching HTML/JSON by Subject, Tenant, Resource, and Policy
 
-Quyền vào route và dữ liệu trên trang phụ thuộc nhiều trục. Ví dụ cache sai:
+Route access and page data depend on multiple axes. Example of broken caching:
 
 ```text
-cache["/t/T1/documents/D43"] = HTML của reviewer
+cache["/t/T1/documents/D43"] = reviewer's HTML
 
-viewer@T1 mở cùng URL
-  -> nhận HTML reviewer với internal review notes
+viewer@T1 opens the same URL
+  -> receives reviewer's HTML with internal review notes
 ```
 
-Một cache key đúng cần thể hiện hoặc bảo đảm được ngữ cảnh **tác động tới representation**:
+A proper cache key must capture or guarantee the context **affecting the representation**:
 
 ```text
 routeId + verifiedActor/permission-scope + verifiedTenant
@@ -987,69 +987,69 @@ routeId + verifiedActor/permission-scope + verifiedTenant
 + policy/entitlementRevision + relevantContext
 ```
 
-Đây là **mô hình tư duy**, không phải lệnh ghép chuỗi bắt buộc. Với dữ liệu đặc biệt nhạy cảm, phương án tốt hơn có thể là **không dùng shared cache**.
+This is a **mental model**, not a mandatory string-concatenation recipe. For highly sensitive data, **disabling shared caching** may be the better choice.
 
-### Bảng phân tích
+### Analysis Table
 
-| Cache | Trường hợp phải tránh |
+| Cache | Pitfall to avoid |
 | --- | --- |
-| Cache HTML phía server | Dùng HTML của Chi cho An vì path giống nhau |
-| CDN edge cache | Public cache cho response có cookie hoặc token |
-| Data loader cache | Dùng dữ liệu target impersonation cho actor gốc |
-| PDP decision cache | `PERMIT` cũ sau khi role bị thu hồi |
-| GraphQL normalized cache | Field reviewer còn ở client khi đổi user/tenant |
-| IndexedDB/local storage | Lưu bản nháp riêng tư dài hạn không được phê duyệt |
-| Browser HTTP cache | `304` dùng representation trước revoke mà không tái check |
+| Server-side HTML cache | Serving Chi's HTML to An because the path matches |
+| CDN edge cache | Public cache for responses carrying cookies or tokens |
+| Data loader cache | Serving impersonation target data to the original actor |
+| PDP decision cache | Stale `PERMIT` after role revocation |
+| GraphQL normalized cache | Reviewer fields lingering on client across user/tenant switches |
+| IndexedDB/local storage | Unapproved long-term storage of private drafts |
+| Browser HTTP cache | `304` reusing pre-revocation representation without rechecking |
 
-Đặc biệt, response `304 Not Modified` **không thay thế authorization**. ETag phải phù hợp với representation mà actor hiện được phép xem; không cho user ít quyền tiếp tục dùng bản cache chứa field nhạy cảm chỉ vì tài nguyên chưa đổi phiên bản.
+In particular, a `304 Not Modified` response **does not replace authorization**. ETags must correspond to the representation the actor is currently allowed to view; do not let a lower-privileged user keep using a cached copy containing sensitive fields simply because the resource version has not changed.
 
-## 24. Browser history, deep link và tài khoản vừa bị thu hồi
+## 24. Browser History, Deep Links, and Recently Revoked Accounts
 
-Các trạng thái trình duyệt có thể sai so với server:
+Browser state can diverge from the server:
 
-- User mở trang edit, sau đó admin revoke editor role.
-- User chuyển từ T1 sang T2 trong tab khác.
-- User dùng back để quay lại trang cũ khi đã logout.
-- Token hết hạn trong lúc tab background.
-- WebSocket subscription vẫn nhận event sau khi không còn quyền.
-- Một route được cache offline và app hiển thị khi không có mạng.
+- The user opens the edit page, and then an admin revokes the editor role.
+- The user switches from T1 to T2 in another tab.
+- The user presses Back to return to an old page after logging out.
+- The token expires while the tab sits in the background.
+- A WebSocket subscription keeps receiving events after permission is lost.
+- A route was cached offline and the app displays it without network connectivity.
 
-**Hành vi đúng:** server từ chối request/operation sử dụng quyền đã hết hiệu lực theo policy consistency đã định nghĩa. Frontend nên xóa state và dẫn tới trang an toàn; nhưng không có quyền lấy một bản `PERMIT` cũ từ cache để thực hiện mutation.
+**Correct behavior:** the server rejects requests/operations using revoked permissions per the defined consistency policy. The frontend should clear state and navigate to a safe page; an old `PERMIT` from cache must never be allowed to execute a mutation.
 
-### Trường hợp offline
+### Offline Scenarios
 
-Ứng dụng offline-first có thể hiển thị bản dữ liệu đã tải hợp lệ trước đó để phục vụ công việc. Nếu sản phẩm cần bảo mật cao, phải định nghĩa **mức chấp nhận hiển thị dữ liệu offline, mã hóa local, expiry và remote wipe khi có thể**. Không nên nhận một hành động offline thành “đã được authorize” mà không có cơ chế đồng bộ và kiểm tra lại khi gửi lên server.
+An offline-first application might display previously legitimately fetched data to support work. If high security is required, define **acceptable offline data exposure, local encryption, expiry, and remote wipe where possible**. Never treat an offline action as "already authorized" without server-side synchronization and re-verification upon submission.
 
-## 25. HTTP GET, HEAD, OPTIONS, CSRF và redirect semantics
+## 25. HTTP GET, HEAD, OPTIONS, CSRF, and Redirect Semantics
 
-Web route guard cần hiểu method thật và tình huống browser tự gửi request.
+Web route guards must understand real methods and browser-initiated requests.
 
-| Trường hợp | Điều cần biết |
+| Case | Key point |
 | --- | --- |
-| `GET /documents/D42` | Dù safe theo HTTP, vẫn cần read authorization |
-| `HEAD /documents/D42` | Headers, ETag và Content-Length có thể lộ metadata |
-| `OPTIONS`/CORS preflight | Có thể trả CORS chung nhưng không cấp quyền dữ liệu |
-| `POST /documents/D42/edit` với cookie | Cần CSRF defense phù hợp bên cạnh authorization |
-| Form submit/mutation | Không tin hidden input actor/tenant/role |
-| Method override | Phải kiểm **effective operation** sau routing |
-| Redirect sau POST | Không tự kéo theo quyền đọc URL đích |
-| GET có side effect | Không nên dùng cho publish/delete/logout mutating operations |
+| `GET /documents/D42` | Even though safe per HTTP, still requires read authorization |
+| `HEAD /documents/D42` | Headers, ETag, and Content-Length can leak metadata |
+| `OPTIONS`/CORS preflight | Can return general CORS headers, never grants data access |
+| `POST /documents/D42/edit` with cookie | Requires proper CSRF defense alongside authorization |
+| Form submit/mutation | Never trust hidden inputs for actor/tenant/role |
+| Method override | Must enforce the **effective operation** after routing |
+| Redirect after POST | Does not automatically confer read permission on the target URL |
+| GET with side effects | Never use for mutating publish/delete/logout operations |
 
-### CORS không quyết định authorization
+### CORS Does Not Decide Authorization
 
-CORS là cơ chế browser quyết định JavaScript từ origin nào được đọc response. **CORS allow-origin không phải permission** để gọi API. Một attacker có thể dùng client ngoài browser để gửi request; server phải tự xác minh danh tính, tenant/action/object ở mỗi entry point.
+CORS is a browser mechanism deciding which origin's JavaScript may read a response. **CORS allow-origin is not a permission** to call an API. An attacker can send requests using a non-browser client; the server must independently verify identity and tenant/action/object at every entry point.
 
-### CSRF không thay thế BOLA/BFLA
+### CSRF Does Not Replace BOLA/BFLA
 
-CSRF chống request không được người dùng chủ động cho phép khi browser tự mang cookie. BOLA/BFLA là thiếu kiểm soát quyền với object/chức năng. Một endpoint có anti-CSRF vẫn có thể cho viewer sửa object nếu policy function/object sai.
+CSRF prevents requests not intentionally initiated by the user when the browser automatically attaches cookies. BOLA/BFLA is missing access control on objects/functions. An endpoint with anti-CSRF can still allow a viewer to edit an object if its function/object policy is flawed.
 
-### Mã redirect hợp lý
+### Appropriate Redirect Statuses
 
-Khi unauthenticated GET tới protected route, redirect login có thể hợp lý. Khi action POST không được phép, thường nên trả lỗi rõ, **không tự redirect rồi tiếp tục action**. Với `returnTo` sau login, chỉ dùng internal relative path/allowlist để tránh **open redirect**, rồi **đánh giá lại quyền route** trước khi hiển thị.
+When an unauthenticated GET hits a protected route, redirecting to login can make sense. When an unauthorized POST action is attempted, returning a clear error is generally right—**do not redirect and continue executing the action**. For post-login `returnTo`, allow only internal relative paths/allowlists to prevent **open redirects**, and then **re-evaluate route permissions** before rendering.
 
-## 26. Route alias, rewrite, wildcard và canonicalization
+## 26. Route Aliases, Rewrites, Wildcards, and Canonicalization
 
-Web router có thể có các đường tới cùng một handler:
+A web router can have multiple paths leading to the same handler:
 
 ```text
 /t/T1/documents/D43/approval
@@ -1058,33 +1058,33 @@ Web router có thể có các đường tới cùng một handler:
 /t/T1/documents/D43/approval/
 ```
 
-Chỉ bảo vệ URL đầu tiên là chưa đủ nếu những alias còn gọi được nghiệp vụ nhạy cảm. Route normalization giữa gateway, server và middleware cũng có thể khác nhau.
+Protecting only the first URL is insufficient if aliases can still invoke the sensitive operation. Route normalization across gateway, server, and middleware can also differ.
 
-### Danh sách review route matching
+### Route Matching Review Checklist
 
-1. **Route ID/manifest** nào thực sự được match sau rewrite?
-2. Middleware kiểm method trước hay sau method override?
-3. Wildcard route có nuốt endpoint admin/protected ngoài dự kiến không?
-4. Route case sensitivity, trailing slash, URL percent-decoding có nhất quán?
-5. Nested group có “public layout” bao phủ nhầm đường nội bộ không?
-6. Legacy/deprecated route và API version cũ có còn handler active?
-7. Redirect/rewrite ở proxy có thể chuyển tới domain/resource không được kiểm tra?
-8. Static file route có bị cấu hình fallback khiến file riêng tư thành public không?
+1. Which **Route ID/manifest** is actually matched after rewrites?
+2. Does middleware check the method before or after method override?
+3. Does a wildcard route swallow admin/protected endpoints unexpectedly?
+4. Are route case sensitivity, trailing slashes, and URL percent-decoding consistent?
+5. Does a nested group have a "public layout" accidentally wrapping internal paths?
+6. Do legacy/deprecated routes and older API versions still have active handlers?
+7. Can proxy redirects/rewrites route to unchecked domains/resources?
+8. Is a static file route configured with a fallback that makes private files public?
 
-**Tốt hơn là gắn policy với route/operation ID do router đã match và sử dụng action từ handler/domain**, không suy action bằng một tập regex URL tự viết không cùng logic với router.
+**It is better to attach policy to the router-matched route/operation ID and derive the action from the handler/domain**, rather than inferring actions via hand-written URL regexes that diverge from router logic.
 
-### Ví dụ lỗi route nhóm
+### Example Route Group Bug
 
 ```text
-/(public)/reports/:id      -> được cache chia sẻ
-/(app)/reports/:id         -> cần membership/ACL
+/(public)/reports/:id      -> shared-cached
+/(app)/reports/:id         -> requires membership/ACL
 ```
 
-Nếu cả hai route cùng gọi một data loader không có authz và chỉ khác layout, một đường “public” có thể lộ báo cáo riêng tư. **Layout/route group không là bằng chứng phân quyền của data source.**
+If both routes call the same unguarded data loader and differ only by layout, the "public" route can leak private reports. **A layout/route group is not proof of data-source authorization.**
 
-## 27. File download, image optimization và static assets
+## 27. File Downloads, Image Optimization, and Static Assets
 
-Một trang web có thể bảo vệ `/documents/D42` nhưng lộ attachment qua:
+A web page might protect `/documents/D42` yet leak attachments via:
 
 ```text
 /download?file=F42
@@ -1094,47 +1094,47 @@ Một trang web có thể bảo vệ `/documents/D42` nhưng lộ attachment qua
 /static/private/T1/D42.pdf
 ```
 
-Những URL này cần policy theo **file, parent resource, tenant, action và audience**. Bảo vệ page loader nhưng để bucket object public hoặc `download` nhận file ID tùy ý là một lỗ hổng.
+These URLs require policies based on **file, parent resource, tenant, action, and audience**. Guarding the page loader while leaving the object bucket public or allowing `download` to take any file ID is a vulnerability.
 
-### Kiểm soát cần có
+### Required Controls
 
-| Bề mặt | Rule |
+| Surface | Rule |
 | --- | --- |
-| Attachment metadata | Resource F42 thực sự thuộc D42/T1 |
-| File content | Actor có `document:download` hoặc permission được định nghĩa |
-| Preview/thumbnail | Không coi ảnh xem trước là dữ liệu public mặc định |
-| Export file | Có owner/tenant, scope đúng action, expiry và người nhận |
-| Signed URL | Chỉ phát sau authorization, giới hạn object và TTL |
-| Image proxy/optimizer | Không biến thành proxy đọc URL/internal resource trái quyền |
-| CDN response | Không dùng shared cache sai subject/tenant |
+| Attachment metadata | Resource F42 genuinely belongs to D42/T1 |
+| File content | Actor holds `document:download` or defined permission |
+| Preview/thumbnail | Never treat previews as public data by default |
+| Export file | Has owner/tenant, proper action scope, expiry, and recipient |
+| Signed URL | Issued only after authorization, scoped to object and TTL |
+| Image proxy/optimizer | Never turn it into an arbitrary URL/internal-resource proxy |
+| CDN response | Never share-cache across subjects/tenants |
 
-**Signed URL thường là bearer capability trong thời hạn**: ai có URL có thể truy cập trong TTL tùy hệ thống lưu trữ. Vì vậy phải kiểm soát việc cấp URL, thời hạn, scope và cách thu hồi, không log nguyên URL có chữ ký vào log phổ biến.
+**A signed URL is typically a time-limited bearer capability**: anyone possessing the URL can access it within the TTL depending on the storage system. Therefore, govern URL issuance, lifetime, scope, and revocation, and do not log full signed URLs into general logs.
 
-Một file không nhất thiết cùng policy với trang chứa link: `document:read` có thể cho xem metadata nhưng `document:export` hoặc `attachment:download` có thể cần quyền riêng.
+A file does not necessarily share the policy of the page linking to it: `document:read` might allow viewing metadata while `document:export` or `attachment:download` requires separate permissions.
 
-## 28. GraphQL, RPC, WebSocket và server functions không qua web page
+## 28. GraphQL, RPC, WebSockets, and Server Functions Bypassing Web Pages
 
-Một trang SPA có thể giao tiếp bằng nhiều giao thức:
+A SPA can communicate over multiple protocols:
 
-| Cửa vào | Nơi xác định action | Ví dụ |
+| Entry point | Where action is determined | Example |
 | --- | --- | --- |
-| REST | Route + method thực | `PATCH /api/documents/D42` |
-| GraphQL | Operation và field resolver | `Mutation.publishDocument` |
-| RPC/server function | Procedure ID/server action thực | `documents.publish` |
-| WebSocket | Message type và resource scope | `publish`, `subscribe:D43` |
-| SSE | Subscription + từng event theo scope | `document.updated` |
-| Job nền | Job type và verified caller/delegation | `document.export` |
-| SSR data function | Loader/action trực tiếp được gọi | `loadDocument(D42)` |
+| REST | Real route + method | `PATCH /api/documents/D42` |
+| GraphQL | Operation and field resolver | `Mutation.publishDocument` |
+| RPC/server function | Real procedure ID/server action | `documents.publish` |
+| WebSocket | Message type and resource scope | `publish`, `subscribe:D43` |
+| SSE | Subscription + each scoped event | `document.updated` |
+| Background job | Job type and verified caller/delegation | `document.export` |
+| SSR data function | Directly invoked loader/action | `loadDocument(D42)` |
 
-Ở GraphQL, caller có thể chọn nested field/alias/fragment; mỗi resolver cần bảo vệ object/field thích hợp. `POST /graphql` được xác thực không có nghĩa mọi mutation được phép.
+In GraphQL, the caller can select nested fields/aliases/fragments; each resolver must protect the appropriate object/field. An authenticated `POST /graphql` does not mean all mutations are allowed.
 
-Ở WebSocket, authentication tại lúc **handshake** không cấp quyền gọi mọi message và nhận mọi event về sau. Phải kiểm per-operation/target và theo dõi thay đổi membership, subscription và revocation.
+In WebSockets, authentication at **handshake** does not grant permission to send every message or receive every subsequent event. Checks must run per operation/target and track membership, subscription, and revocation changes.
 
-**Không dùng network trust thay authorization.** Một worker gọi domain service trong VPC vẫn cần quyền service/delegation và tenant/object scope phù hợp; DB credential rộng của worker không tự chứng minh quyền nghiệp vụ của người yêu cầu.
+**Do not substitute network trust for authorization.** A worker calling a domain service inside a VPC still requires appropriate service/delegation permissions and tenant/object scoping; a worker's broad DB credentials do not prove the requester's business authority.
 
-## 29. Impersonation, delegation, SoD và trang quản trị
+## 29. Impersonation, Delegation, SoD, and Admin Pages
 
-Một nhân viên support có thể impersonate user để chẩn đoán. Nếu web route chỉ xét `effectiveUserId` mà không giữ `actorId`, audit sẽ nhầm khách hàng tự làm và có thể mở quyền trái policy.
+A support agent may impersonate a user to diagnose issues. If a web route checks only `effectiveUserId` without preserving `actorId`, audit logs will misattribute actions to the customer and may grant unintended permissions.
 
 ```text
 realActorId = support-7
@@ -1144,25 +1144,25 @@ impersonationId = IMP-91
 allowedImpersonationActions = {document:read}
 ```
 
-Khi đó:
+Then:
 
-- Route `/t/T1/documents/D44` có thể được cho xem nếu policy support cho phép read.
-- Route `/t/T1/documents/D43/approval` không tự được mở chỉ vì Bình hoặc support có role ở nơi khác.
-- Action `document:publish` phải bảo vệ SoD **theo actor nghiệp vụ thích hợp**, không tự coi service/impersonation account là reviewer độc lập.
-- Khi impersonation STOPPED/REVOKED, route loader/action phải từ chối mọi quyền dựa trên IMP cũ.
-- Khi dùng delegation qua worker, cần kiểm chain/root, recipient, tenant, resource, scope và expiry.
+- Route `/t/T1/documents/D44` can be viewed if the support policy permits read.
+- Route `/t/T1/documents/D43/approval` does not open automatically just because Bình or support holds a role elsewhere.
+- Action `document:publish` must enforce SoD **for the appropriate business actor**, never treating a service/impersonation account as an independent reviewer.
+- When impersonation is STOPPED/REVOKED, route loaders/actions must reject any permissions based on the old IMP.
+- When delegating through workers, verify chain/root, recipient, tenant, resource, scope, and expiry.
 
-### Control-plane route phải có rào chắn riêng
+### Control-Plane Routes Require Separate Guardrails
 
-`/platform/support`, `/platform/roles`, `/t/T1/settings/members` không dùng chung rule `isAdmin`. `tenant_admin@T1` không có nghĩa `platform_admin`, và `support_agent` không mặc định được đổi role hoặc xem mọi tenant.
+`/platform/support`, `/platform/roles`, and `/t/T1/settings/members` must not share an `isAdmin` rule. `tenant_admin@T1` does not mean `platform_admin`, and `support_agent` is not permitted by default to change roles or view all tenants.
 
-Thao tác quản trị như `tenant:grant-role`, `policy:publish`, `impersonation:start`, `delegation:create` cần tách action và kiểm **người thực hiện, target, scope, approval, thời hạn, separation of duties**.
+Administrative operations such as `tenant:grant-role`, `policy:publish`, `impersonation:start`, and `delegation:create` require separate actions checking **actor, target, scope, approval, duration, and separation of duties**.
 
-## 30. Audit route authorization và truy vết request
+## 30. Auditing Route Authorization and Tracing Requests
 
-Một audit event cần giải thích **route nào, actor nào, tenant nào, action nào, object nào và rule nào** đã dẫn tới quyết định. Với mutation còn phải phân biệt **quyết định quyền** với **kết quả thực thi**.
+An audit event must explain **which route, actor, tenant, action, object, and rule** led to the decision. For mutations, it must also distinguish the **authorization decision** from the **execution outcome**.
 
-Ví dụ event khi viewer cố mở trang edit D42:
+Example event when a viewer attempts to open D42's edit page:
 
 ```json
 {
@@ -1183,7 +1183,7 @@ Ví dụ event khi viewer cố mở trang edit D42:
 }
 ```
 
-Ví dụ cho một POST được PDP `PERMIT` nhưng DB chặn do version đã đổi:
+Example for a POST that got PDP `PERMIT` but was blocked by DB due to a changed version:
 
 ```json
 {
@@ -1198,154 +1198,154 @@ Ví dụ cho một POST được PDP `PERMIT` nhưng DB chặn do version đã �
 }
 ```
 
-**Không có quyền ghi log toàn bộ request/response cho tiện điều tra.** Cookie, session token, MFA secret, nội dung tài liệu, signed URL và thông tin cá nhân phải được tối thiểu hóa/redact. Audit store cũng phải có quyền truy cập theo scope; user T1 không tự xem log của T2.
+**Never log entire requests/responses for investigative convenience.** Cookies, session tokens, MFA secrets, document contents, signed URLs, and PII must be minimized/redacted. The audit store itself must have scoped access control; a T1 user cannot automatically read T2 logs.
 
-### Các mốc cần liên kết
+### Milestones to Correlate
 
-| Mốc | Câu hỏi audit |
+| Milestone | Audit question |
 | --- | --- |
-| Router match | Route và method thực là gì? |
-| Authentication | Actor thật đã được xác minh chưa? |
-| Tenant resolution | Tenant active dựa trên membership nào? |
-| Resource load | Object/parent thuộc tenant nào và ở state/version nào? |
-| PDP | Policy version và reason code quyết định gì? |
-| PEP | Có HTML/JSON/file nào đã được gửi trước quyết định không? |
-| Database | Side effect có commit, rollback hay conflict? |
-| Worker/outbox | Event/job được phát hành và nhận bởi đúng tenant chưa? |
-| Cache/CDN | Có dùng representation của user khác không? |
+| Router match | What were the real route and method? |
+| Authentication | Was the real actor verified? |
+| Tenant resolution | Which membership established the active tenant? |
+| Resource load | Which tenant does the object/parent belong to, and at what state/version? |
+| PDP | What did the policy version and reason code decide? |
+| PEP | Was any HTML/JSON/file sent before the decision? |
+| Database | Did the side effect commit, roll back, or conflict? |
+| Worker/outbox | Was the event/job emitted and received by the right tenant? |
+| Cache/CDN | Was another user's representation served? |
 
-**Audit `DENY` không tự chứng minh không có side effect.** Một request có thể bị từ chối sau khi đã gửi chunk HTML hoặc ghi outbox; test và trace phải kiểm chứng thời điểm và dữ liệu thực tế.
+**A `DENY` audit record does not prove no side effect occurred.** A request could be denied after already streaming an HTML chunk or writing to an outbox; tests and traces must verify actual timing and data.
 
-## 31. Anti-pattern và cách khắc phục
+## 31. Anti-Patterns and Mitigations
 
-| Anti-pattern | Rủi ro | Cách khắc phục |
+| Anti-pattern | Risk | Mitigation |
 | --- | --- | --- |
-| `currentUser ? children : redirect` là kiểm soát duy nhất | Có thể gọi API/loader trực tiếp | Server-side PEP bắt buộc |
-| Ẩn link “Edit” rồi tin user không truy cập | Deep link bypass | Guard route GET và action POST |
-| Chỉ check session đã login | BFLA, vượt tenant/object | RBAC/ABAC/resource policy |
-| Dùng role client store làm nguồn quyền | State giả hoặc stale | Load entitlement từ server |
-| Parent layout check membership, child tự load D42 | Lộ object riêng tư | Child/domain data boundary tự check |
-| Server render D42 rồi redirect | Rò HTML/hydration | Authorize trước serialize/stream |
-| Preview/prefetch không qua authz | Rò dữ liệu trước click | Guard trong prefetch loader |
-| Dùng route path để chọn tenant mà không verify | Chéo tenant | Tenant resolver theo membership |
-| Lấy `doc.id` từ URL làm đủ quyền | BOLA/IDOR | Document tenant/owner/state/ACL |
-| `POST edit` tin `canEdit` từ GET loader | Role thu hồi vẫn sửa được | Reauthorize at-use |
-| Spread mọi field form vào ORM | Mass assignment | Input schema/field allowlist |
-| GET trang edit và POST update chung một permission | Mutation mở quyền quá rộng | Action riêng và write policy |
-| Route missing policy => public | Default allow | Descriptor bắt buộc hoặc explicit public |
-| Cache HTML chỉ theo URL | Reviewer HTML trả cho viewer | Private/partition cache theo quyền |
-| Backend trả data rồi frontend ẩn bằng CSS | Dữ liệu đã công bố | Field projection trên server |
-| Sắp xếp/search bằng field không được xem | Side channel/metadata leak | Filter, sort và count authorization |
-| HEAD không kiểm vì không có body | Lộ ETag/kích thước | Read/metadata policy |
-| Cho CORS origin thành quyền | API vẫn truy cập từ client khác | Authn/authz độc lập |
-| Chống CSRF nhưng quên quyền object | User hợp lệ sửa object người khác | CSRF + authorization riêng |
-| Protected route chỉ ở v2, v1 còn active | Legacy bypass | Route manifest/regression tests |
-| Worker dùng service credential rộng | Confused deputy | Domain authorization/delegation |
-| Policy lỗi/PIP timeout thì render partial sensitive content | Fail-open | Không có PERMIT thì không công bố |
-| Support impersonation mất actor thật | Audit và SoD sai | Giữ real actor/effective subject riêng |
-| Redirect `returnTo` ra URL tự do | Open redirect/phishing | Internal URL/allowlist và reauthorize |
-| `PERMIT` log được coi là write đã hoàn tất | Sai audit | Decision và execution outcome riêng |
+| `currentUser ? children : redirect` as sole check | API/loader can be called directly | Mandatory server-side PEP |
+| Hiding "Edit" link and assuming no access | Deep link bypass | Guard both GET route and POST action |
+| Checking only that session is logged in | BFLA, cross-tenant/object access | RBAC/ABAC/resource policy |
+| Using client-store roles as authority | Forged or stale state | Load entitlements from server |
+| Parent layout checks membership, child loads D42 freely | Private object leak | Child/domain data boundary checks itself |
+| Server renders D42 then redirects | HTML/hydration leak | Authorize before serializing/streaming |
+| Unauthenticated/unguarded preview/prefetch | Data leaked before click | Guard inside prefetch loader |
+| Using route path to pick tenant without verification | Cross-tenant access | Membership-backed tenant resolver |
+| Treating `doc.id` from URL as sufficient permission | BOLA/IDOR | Document tenant/owner/state/ACL |
+| `POST edit` trusts `canEdit` from GET loader | Revoked role can still edit | Reauthorize at-use |
+| Spreading all form fields into ORM | Mass assignment | Input schema/field allowlist |
+| GET edit page and POST update share one permission | Overly broad mutation access | Separate actions and write policy |
+| Route missing policy => public | Default allow | Mandatory descriptor or explicit public |
+| Caching HTML solely by URL | Reviewer HTML served to viewer | Private or permission-partitioned cache |
+| Backend returns data, frontend hides via CSS | Data already disclosed | Server-side field projection |
+| Sorting/searching on unreadable fields | Side channel/metadata leak | Filter, sort, and count authorization |
+| Skipping HEAD checks due to no body | ETag/size leak | Read/metadata policy |
+| Treating CORS origin as permission | API still callable from other clients | Independent authn/authz |
+| CSRF protection without object permissions | Valid user edits another's object | CSRF + separate authorization |
+| Protected route only on v2 while v1 stays active | Legacy bypass | Route manifest/regression tests |
+| Worker uses broad service credentials | Confused deputy | Domain authorization/delegation |
+| Policy error/PIP timeout renders partial sensitive content | Fail-open | Do not disclose without PERMIT |
+| Support impersonation loses real actor | Wrong audit and SoD | Keep real actor/effective subject separate |
+| Unconstrained `returnTo` redirect | Open redirect/phishing | Internal URL/allowlist and reauthorize |
+| Treating `PERMIT` log as completed write | Inaccurate audit | Separate decision and execution outcome |
 
-### Một anti-pattern khó nhận ra: nested loader chạy song song
+### A Subtle Anti-Pattern: Parallel Nested Loaders
 
-Parent route kiểm membership rồi redirect, nhưng child loader đã fetch và trả JSON vì không kiểm quyền. Sửa bằng **bảo vệ tại nguồn dữ liệu/child loader**; không thể giả định thứ tự thực thi parent–child trong mọi framework hoặc trạng thái streaming.
+A parent route checks membership and redirects, while a child loader already fetched and returned JSON because it lacked an authz check. Fix this by **enforcing at the data source/child loader**; never assume sequential parent–child execution across every framework or streaming mode.
 
-## 32. Ma trận kiểm thử Route authorization
+## 32. Route Authorization Test Matrix
 
-Dùng ít nhất hai tenant, các role và trạng thái object khác nhau. Test phải bao phủ **HTML/SSR, client navigation, direct deep link, prefetch, loader, action, API và các đường phụ**. Với response bị từ chối, kiểm tra **body, headers, hydration, cache, DB, event/file**.
+Use at least two tenants, various roles, and different object states. Tests must cover **HTML/SSR, client navigation, direct deep links, prefetch, loaders, actions, APIs, and secondary paths**. For denied responses, check **body, headers, hydration, cache, DB, and events/files**.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| WA01 | Anonymous GET trang login public đã khai báo | Chỉ render nội dung public |
-| WA02 | Anonymous GET `/t/T1/dashboard` | Không công bố dữ liệu tenant; login flow phù hợp |
-| WA03 | An viewer@T1 GET dashboard T1 | PERMIT nếu member active |
-| WA04 | Dũng viewer@T2 nhập thẳng dashboard T1 | Không xem dữ liệu T1 |
-| WA05 | User sửa `:tid` từ T1 thành T2 | Tenant resolver xác minh quyền thật |
-| WA06 | User có viewer@T1, editor@T2 đổi tenant | Không dùng role T2 tại T1 |
-| WA07 | An GET D44 published trong T1 | Read đúng field cho phép |
-| WA08 | An GET D42 draft trong T1 | Không trả D42 hoặc metadata riêng tư |
-| WA09 | An nhập sâu URL `/D42/edit` không qua menu | Không nhận form hoặc dữ liệu D42 |
-| WA10 | Bình editor/creator GET `/D42/edit` | PERMIT theo draft state |
-| WA11 | Bình submit POST form edit D42 | Chỉ field hợp lệ; update có điều kiện |
-| WA12 | Bình dùng form sửa `tenantId=T2` | Không di chuyển document |
-| WA13 | Bình sửa `creatorId` qua hidden field | Không thay creator |
-| WA14 | Bình sửa `state=published` qua POST edit | Không bypass publish workflow |
-| WA15 | Bình giữ tab edit, role bị thu hồi rồi POST | Không update dựa vào permission cũ |
-| WA16 | Bình giữ tab edit, document chuyển in_review | Conditional write không ghi |
-| WA17 | Bình POST với expectedVersion cũ | Không update; conflict đúng |
-| WA18 | Chi reviewer GET D43 approval page | Có thể xem theo policy |
-| WA19 | An viewer GET D43 approval page | Không công bố dữ liệu review |
-| WA20 | Chi POST publish D43 khi MFA hợp lệ | PERMIT nếu state/role/SoD còn đúng |
-| WA21 | Chi POST publish khi MFA không hợp lệ | Không publish |
-| WA22 | Creator cố publish document của mình | Chặn theo SoD |
-| WA23 | Reviewer cố publish D90 của tenant T2 | Không chéo tenant |
-| WA24 | Document classified restricted chưa có policy | Không tự mở quyền qua route thường |
-| WA25 | Object deleted hoặc không có trong tenant | Không công bố resource |
-| WA26 | Parent tenant layout cho vào nhưng child object trái quyền | Child loader tự chặn |
-| WA27 | Framework chạy nested loaders song song | Không có JSON bị lộ trước redirect |
-| WA28 | SSR streaming bắt đầu trước PDP decision | Test phát hiện nếu flush dữ liệu |
-| WA29 | Hover/prefetch route D42 từ viewer | Không prefetch dữ liệu riêng tư |
-| WA30 | Hydration state chứa `internalNotes` dù UI ẩn | Test phát hiện leakage |
-| WA31 | Viewer nhận HTML cached của reviewer | Không trả field nhạy cảm |
-| WA32 | Đổi tenant trong tab A, tab B tiếp tục dùng old cache | Không authorize sai tenant |
-| WA33 | Browser back tới edit page sau revoke | Không thể gửi mutation với quyền cũ |
-| WA34 | Route chính sách missing descriptor | Default deny |
-| WA35 | Explicit public health route | Chỉ nội dung được review là public |
-| WA36 | Method POST tới route chỉ khai báo GET | Không chạy hành động không khai báo |
-| WA37 | HEAD trên object draft của viewer | Không lộ ETag/Content-Length nhạy cảm |
-| WA38 | OPTIONS/CORS preflight | Không trả dữ liệu object, request thật vẫn authz |
-| WA39 | CSRF giả form POST bằng cookie operator | Bị chặn theo CSRF defense |
-| WA40 | Path encoded/trailing slash route alias | Không bypass policy |
-| WA41 | Legacy/v1 route tới cùng edit action | Phải có policy tương đương |
-| WA42 | Wildcard route match nhầm protected handler | Không bỏ qua action descriptor |
-| WA43 | `returnTo` có URL ngoài domain | Không open redirect |
-| WA44 | Sau login redirect về D42 | Tái kiểm tra quyền D42 |
-| WA45 | Dashboard widget finance mà viewer không có quyền | Không lộ số liệu widget |
-| WA46 | List document trả đúng rows nhưng count tính cả draft cấm | Test bắt lỗi metadata |
-| WA47 | Search gợi ý tên draft riêng tư | Không trả snippet/facet trái quyền |
-| WA48 | Sort/filter theo field restricted | Chỉ làm khi policy cho phép |
-| WA49 | Attachment F4 thuộc D90/T2 dưới URL D42/T1 | Không phát file trái quyền |
-| WA50 | Signed URL được yêu cầu bằng token thiếu quyền | Không phát link |
-| WA51 | Image optimizer đọc private file sai scope | Không công bố preview |
-| WA52 | GraphQL nested resolver lấy D42 trái quyền | Chặn object/field |
-| WA53 | RPC/server action gọi trực tiếp không qua trang | Vẫn thực thi policy |
-| WA54 | WebSocket subscribe D42 khi viewer không được đọc | Không nhận event D42 |
-| WA55 | WebSocket đang subscribe rồi role revoke | Ngừng công bố theo revocation policy |
-| WA56 | Worker được enqueue từ trang nhưng caller thiếu grant | Không dùng service quyền rộng bypass |
-| WA57 | Impersonation STOPPED nhưng tab cũ load route target | Không dùng IMP cũ |
-| WA58 | Tenant admin thử vào platform support route | Không coi tenant admin là platform admin |
-| WA59 | Role/policy PIP timeout | Không render dữ liệu và không mutate |
-| WA60 | API trả 403 nhưng outbox/file đã phát | Test đánh dấu FAIL |
-| WA61 | ETag/304 sau thu hồi quyền read | Không dùng lại representation trái quyền |
-| WA62 | Hết session khi tab background rồi revalidate | Không phục hồi login từ state cũ |
-| WA63 | Đường static/public route trỏ tới file tenant private | Không biến file thành public |
-| WA64 | Audit ghi DENY nhưng không có actor/route ID | Test phát hiện thiếu provenance |
-| WA65 | API publish `PERMIT` nhưng DB version conflict | Audit outcome `NOT_COMMITTED` |
+| WA01 | Anonymous GET declared public login page | Render only public content |
+| WA02 | Anonymous GET `/t/T1/dashboard` | No tenant data disclosed; appropriate login flow |
+| WA03 | An viewer@T1 GET T1 dashboard | PERMIT if active member |
+| WA04 | Dũng viewer@T2 directly accesses T1 dashboard | No T1 data viewed |
+| WA05 | User tampers with `:tid` from T1 to T2 | Tenant resolver verifies real membership |
+| WA06 | User with viewer@T1, editor@T2 switches tenants | T2 role not used in T1 |
+| WA07 | An GET published D44 in T1 | Read exact allowed fields |
+| WA08 | An GET draft D42 in T1 | Do not return D42 or private metadata |
+| WA09 | An enters deep URL `/D42/edit` directly bypassing menu | No form or D42 data returned |
+| WA10 | Bình editor/creator GET `/D42/edit` | PERMIT per draft state |
+| WA11 | Bình submits D42 edit POST form | Only valid fields; conditional update |
+| WA12 | Bình submits `tenantId=T2` in form | Document not moved |
+| WA13 | Bình alters `creatorId` via hidden field | Creator unchanged |
+| WA14 | Bình submits `state=published` via POST edit | Publish workflow not bypassed |
+| WA15 | Bình keeps edit tab open, role revoked, then POSTs | No update based on stale permission |
+| WA16 | Bình keeps edit tab open, document moves to in_review | Conditional write does not write |
+| WA17 | Bình POSTs with stale expectedVersion | No update; proper conflict |
+| WA18 | Chi reviewer GET D43 approval page | Viewable per policy |
+| WA19 | An viewer GET D43 approval page | No review data disclosed |
+| WA20 | Chi POST publish D43 with valid MFA | PERMIT if state/role/SoD still valid |
+| WA21 | Chi POST publish with invalid MFA | Not published |
+| WA22 | Creator attempts to publish own document | Blocked by SoD |
+| WA23 | Reviewer attempts to publish D90 of tenant T2 | No cross-tenant access |
+| WA24 | Document classified restricted with no policy yet | Not exposed via regular route |
+| WA25 | Object deleted or absent from tenant | Resource not disclosed |
+| WA26 | Parent tenant layout permits entry, child object unauthorized | Child loader blocks independently |
+| WA27 | Framework runs nested loaders in parallel | No JSON leaked before redirect |
+| WA28 | SSR streaming starts before PDP decision | Test detects if data is flushed |
+| WA29 | Hover/prefetch D42 route as viewer | No private data prefetched |
+| WA30 | Hydration state contains `internalNotes` though UI hides it | Test detects leakage |
+| WA31 | Viewer receives cached HTML of reviewer | No sensitive fields returned |
+| WA32 | Switch tenant in tab A, tab B uses stale cache | Wrong tenant not authorized |
+| WA33 | Browser Back to edit page after revocation | Cannot submit mutation with old permission |
+| WA34 | Policy route missing descriptor | Default deny |
+| WA35 | Explicit public health route | Only reviewed content is public |
+| WA36 | POST method to route declared only as GET | Undeclared action does not run |
+| WA37 | HEAD on viewer's draft object | No sensitive ETag/Content-Length leaked |
+| WA38 | OPTIONS/CORS preflight | No object data returned; real request still authz'd |
+| WA39 | CSRF forged form POST using operator's cookie | Blocked by CSRF defense |
+| WA40 | Encoded path/trailing slash route alias | Policy not bypassed |
+| WA41 | Legacy/v1 route to same edit action | Must enforce equivalent policy |
+| WA42 | Wildcard route mistakenly matches protected handler | Action descriptor not skipped |
+| WA43 | `returnTo` contains external domain URL | No open redirect |
+| WA44 | Post-login redirect back to D42 | D42 permission re-evaluated |
+| WA45 | Finance dashboard widget when viewer lacks permission | No widget metrics leaked |
+| WA46 | Document list returns right rows, count includes forbidden drafts | Test catches metadata leak |
+| WA47 | Search suggests private draft title | No unauthorized snippets/facets returned |
+| WA48 | Sort/filter by restricted field | Allowed only when policy permits |
+| WA49 | Attachment F4 of D90/T2 under D42/T1 URL | Unauthorized file not served |
+| WA50 | Signed URL requested with under-privileged token | Link not issued |
+| WA51 | Image optimizer reads private file out of scope | Preview not disclosed |
+| WA52 | GraphQL nested resolver fetches unauthorized D42 | Object/field blocked |
+| WA53 | RPC/server action called directly bypassing page | Policy still enforced |
+| WA54 | WebSocket subscribes D42 when viewer cannot read | No D42 events received |
+| WA55 | Active WebSocket subscription then role revoked | Stop publishing per revocation policy |
+| WA56 | Worker enqueued from page without caller grant | Broad service privileges not abused |
+| WA57 | Impersonation STOPPED, old tab loads target route | Old IMP not accepted |
+| WA58 | Tenant admin tries platform support route | Tenant admin not treated as platform admin |
+| WA59 | Role/policy PIP timeout | Neither data rendered nor mutated |
+| WA60 | API returns 403 yet outbox/file emitted | Test marks FAIL |
+| WA61 | ETag/304 after read permission revoked | Unauthorized representation not reused |
+| WA62 | Session expires in background tab then revalidates | Login not restored from stale state |
+| WA63 | Static/public route points to tenant private file | File not made public |
+| WA64 | Audit logs DENY without actor/route ID | Test catches missing provenance |
+| WA65 | Publish API `PERMIT` but DB version conflict | Audit outcome `NOT_COMMITTED` |
 
-### Bất biến cho property-based tests
+### Invariants for Property-Based Tests
 
 ```text
 routeDescriptor == missing AND route != reviewedPublic
-  => Không có protected response hoặc side effect.
+  => No protected response or side effect.
 
-actorTenant != resourceTenant AND không có grant chia sẻ hợp lệ
-  => Không có PERMIT trên resource.
+actorTenant != resourceTenant AND no valid sharing grant
+  => No PERMIT on the resource.
 
-GET edit page PERMIT tại t0
-  => KHÔNG tự cho POST edit tại t1 khi role/state đã đổi.
+GET edit page PERMIT at t0
+  => Does NOT grant POST edit at t1 once role/state has changed.
 
 PDP result != PERMIT
-  => Không công bố dữ liệu/chunk/file và không commit action.
+  => Do not disclose data/chunks/files and do not commit action.
 
-UI ẩn link/nút
-  => Không được coi là bằng chứng authorization của API/loader.
+UI hides link/button
+  => Must not be treated as proof of API/loader authorization.
 ```
 
-Với mỗi negative test, ghi **response body/headers, rendered HTML, hydration payload, database state, outbox, file và cache key** phù hợp. Có một endpoint trả `403` nhưng vẫn tạo file export là **thất bại**, dù giao diện hiển thị đúng thông báo lỗi.
+For every negative test, assert on **response body/headers, rendered HTML, hydration payload, database state, outbox, files, and cache keys** as appropriate. Having an endpoint return `403` while still generating an export file is a **failure**, even if the UI displays the right error message.
 
-## 33. Ví dụ kiểm thử tích hợp với hai tenant
+## 33. Multi-Tenant Integration Test Example
 
-Pseudocode sau dùng các fixture có thể kiểm soát độc lập:
+The following pseudocode uses independently controllable fixtures:
 
 ```ts
 describe("web route authorization", () => {
@@ -1377,7 +1377,7 @@ describe("web route authorization", () => {
         session: fixtures.binhEditorT1,
         csrf: fixtures.validCsrfForBinh,
         form: {
-          title: "Không được ghi",
+          title: "Must not be written",
           body: "Test",
           expectedVersion: before.version,
         },
@@ -1409,75 +1409,75 @@ describe("web route authorization", () => {
 });
 ```
 
-`webTest`, `fixtures`, `testDb`, `pip` là các helper **giả định**, không phải package có sẵn. Khi test role revoke, phải có phiên mới hoặc **cơ chế test đảm bảo PIP nhìn thấy thu hồi** theo consistency contract; nếu không một failure có thể đến từ hạ tầng kiểm thử stale hơn là hành vi policy.
+`webTest`, `fixtures`, `testDb`, and `pip` are **hypothetical** helpers, not pre-built packages. When testing role revocation, use a fresh session or a **test mechanism ensuring the PIP observes the revocation** per the consistency contract; otherwise a failure could stem from stale test infrastructure rather than policy behavior.
 
-### Cần kiểm thử HTML thật
+### Real HTML Must Be Tested
 
-Với SSR, chỉ assertion `status === 403` chưa đủ. Nên kiểm:
+For SSR, asserting `status === 403` alone is not enough. Check:
 
-- Raw response body/stream chunks và hydration state có marker T2/field nhạy cảm không?
-- `Link` prefetch/loader fetch có lộ dữ liệu trước khi click không?
-- Headers như ETag, Content-Length, cache-control có làm lộ object không?
-- Một tác vụ POST bị chặn có sửa DB hoặc phát event/outbox không?
-- Khi caller đổi tenant, client/server cache có phân vùng không?
+- Do raw response body/stream chunks and hydration state contain T2 markers or sensitive fields?
+- Does `Link` prefetch/loader fetch leak data before clicking?
+- Do headers such as ETag, Content-Length, or cache-control expose the object?
+- Does a blocked POST operation modify the DB or emit events/outbox?
+- When the caller switches tenants, are client/server caches partitioned?
 
-**Chỉ dùng fixture tổng hợp và hệ thống được phép kiểm thử.** Không cần truy cập dữ liệu khách hàng thật để chứng minh lỗ hổng.
+**Use only synthetic fixtures and authorized test environments.** Real customer data is never needed to prove vulnerabilities.
 
-## 34. Tự động rà soát route coverage trong CI/CD
+## 34. Automated Route Coverage Audits in CI/CD
 
-Một đội phát triển có thể duy trì **deployed route manifest** do router/build tool sinh, đối chiếu nó với registry:
+A development team can maintain a **deployed route manifest** generated by the router/build tool and cross-check it against the registry:
 
 ```text
 For each deployed route/operation:
   if reviewedPublic(route) then
-    assert public response/side effect được đánh giá phù hợp
+    assert public response/side effects are appropriately reviewed
   else
     assert descriptor exists
     assert route method/operation matches descriptor
-    assert business action có trong permission catalog
-    assert server PEP được gắn vào loader/action/handler thực
+    assert business action is in permission catalog
+    assert server PEP is attached to real loader/action/handler
     assert positive and negative tests cover route
 
 For each protected descriptor:
-  assert route tồn tại trong deployed manifest
-  assert action đúng với nghiệp vụ handler
+  assert route exists in deployed manifest
+  assert action matches handler business logic
 ```
 
-Đây là thuật toán mô tả, cần adapter theo framework và quy trình build. Với plugin routes hoặc dynamic dispatch sau khởi động, phải có kiểm tra lúc đăng ký runtime và test integration, không chỉ static scan.
+This is a descriptive algorithm requiring an adapter for each framework and build pipeline. For plugin routes or dynamic dispatch after startup, add runtime registration checks and integration tests, not just static scans.
 
-### Những thay đổi cần trigger security review
+### Changes Requiring Security Review
 
-| Thay đổi | Cần kiểm tra |
+| Change | What to verify |
 | --- | --- |
-| Thêm route/page | Authn/authz descriptor và resource loader |
-| Thay nested layout | Child loader/action còn PEP không |
-| Thay route group/alias/rewrite | Có đường bypass tới handler không |
-| Đổi role hoặc permission catalog | Route action nào bị mở rộng hoặc thu hẹp |
-| Đổi tenant selector | Context có verified membership không |
-| Dùng SSR streaming/prefetch mới | Dữ liệu có được authorize trước khi flush không |
-| Thay CDN/cache policy | Có reuse HTML/JSON chéo quyền không |
-| Thêm server action/GraphQL | Operation đó có action và PEP riêng không |
-| Thêm file export/preview | Download URL và storage có bảo vệ không |
-| Thay thiết kế session/impersonation | Actor thật, effective subject và cache epoch |
+| Add route/page | Authn/authz descriptor and resource loader |
+| Change nested layout | Child loaders/actions still enforce PEP |
+| Change route group/alias/rewrite | Any bypass path to handler |
+| Change role or permission catalog | Which route actions broaden or narrow |
+| Change tenant selector | Context has verified membership |
+| Adopt new SSR streaming/prefetch | Is data authorized before flushing |
+| Change CDN/cache policy | Any cross-permission HTML/JSON reuse |
+| Add server action/GraphQL | Does operation have its own action and PEP |
+| Add file export/preview | Are download URLs and storage protected |
+| Change session/impersonation design | Real actor, effective subject, and cache epoch |
 
-Mọi policy thay đổi nên có owner, version, approval, test baseline, rollout và rollback. Khi gặp incident, cần biết **route/policy version nào đã triển khai** để điều tra, không chỉ dựa vào source code hiện tại.
+Every policy change should have an owner, version, approval, test baseline, rollout, and rollback. During an incident, you need to know **which route/policy version was deployed** to investigate, not rely solely on current source code.
 
-## 35. Bài tập thực hành: Route authorization cho portal dự án
+## 35. Hands-On Exercise: Route Authorization for a Project Portal
 
-Một ứng dụng SaaS có:
+A SaaS application has:
 
 ```text
-Tenant A và Tenant B.
+Tenant A and Tenant B.
 
-Role:
+Roles:
   project_viewer, project_editor, project_reviewer, tenant_admin
 
-Resource:
+Resources:
   Project { id, tenantId, ownerId, status, version }
   Task    { id, projectId, tenantId, assignedUserId, state, version }
   File    { id, parentTaskId, tenantId, storageKey }
 
-Route:
+Routes:
   GET  /t/{tid}/projects
   GET  /t/{tid}/projects/{projectId}
   GET  /t/{tid}/projects/{projectId}/tasks/{taskId}
@@ -1489,55 +1489,55 @@ Route:
   GET  /download/{fileId}
 ```
 
-**Bối cảnh:** User Lan là `project_editor@A` và `project_viewer@B`, được giao Task T-A1 trong Project P-A1. User Minh là reviewer của A. Project P-B1 ở tenant B có Task T-B1 và File F-B1. Ứng dụng dùng nested routes với loader của layout, SPA prefetch và cache HTML ở edge.
+**Context:** User Lan is `project_editor@A` and `project_viewer@B`, assigned Task T-A1 in Project P-A1. User Minh is a reviewer of A. Project P-B1 in tenant B has Task T-B1 and File F-B1. The app uses nested routes with layout loaders, SPA prefetching, and edge HTML caching.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Lập bảng **route ID + method + business action + resourceKind + điều kiện chính** cho toàn bộ route.
-2. Xác định route nào public, authenticated, restricted; mọi route thiếu descriptor bị xử lý thế nào?
-3. Vẽ luồng từ authentication tới verified tenant và object policy cho deep link `/t/A/projects/P-A1/tasks/T-A1/edit`.
-4. Giải thích vì sao **parent layout chỉ kiểm membership A không đủ** cho Task T-B1 dưới URL của A.
-5. Viết rule `task:edit-page` và `task:update` theo role, tenant, assignee, project state, task state.
-6. Thiết kế schema input POST edit không nhận `tenantId`, `projectId`, `assignedUserId` ngoài phạm vi cho phép.
-7. Viết SQL `UPDATE tasks` có tenant, project, task, owner/assignee, state và expected version.
-8. Thiết kế kiểm soát `project:approve` để reviewer không duyệt dự án do mình tạo khi SoD yêu cầu.
-9. Giải thích vì sao GET trang edit thành công **không tạo quyền** POST edit sau khi role bị thu hồi.
-10. Đưa ra cách bảo vệ **prefetch và SSR streaming**, tránh trả Task T-B1 trước redirect.
-11. Cấu hình cache route/private HTML để reviewer B không nhận HTML của editor A.
-12. Giải thích chính sách cho file F-B1: parent Task, tenant và quyền download.
-13. Chọn cách phân biệt `401`, `403`, `404` và `409` phù hợp UX nhưng không tiết lộ object khác tenant.
-14. Viết audit event cho denied deep link và cho một POST bị conflict tại commit.
-15. Viết ít nhất 20 test, gồm đổi `:tid`, deep link, route alias, HEAD, cached 304, CSRF, prefetch, worker và role revoke.
+1. Build a table of **route ID + method + business action + resourceKind + key conditions** for all routes.
+2. Identify which routes are public, authenticated, or restricted; how are routes missing a descriptor handled?
+3. Trace the flow from authentication to verified tenant and object policy for the deep link `/t/A/projects/P-A1/tasks/T-A1/edit`.
+4. Explain why **a parent layout checking only A membership is insufficient** for Task T-B1 under A's URL.
+5. Write `task:edit-page` and `task:update` rules by role, tenant, assignee, project state, and task state.
+6. Design a POST edit input schema rejecting unauthorized `tenantId`, `projectId`, and `assignedUserId`.
+7. Write SQL `UPDATE tasks` with tenant, project, task, owner/assignee, state, and expected version.
+8. Design `project:approve` controls so a reviewer cannot approve a project they created when SoD requires it.
+9. Explain why a successful edit page GET **does not grant permission** for an edit POST after role revocation.
+10. Propose protections for **prefetch and SSR streaming** to avoid returning Task T-B1 before redirecting.
+11. Configure route/private HTML caching so reviewer B never receives editor A's HTML.
+12. Explain the policy for file F-B1: parent Task, tenant, and download permission.
+13. Choose how to distinguish `401`, `403`, `404`, and `409` for good UX without leaking cross-tenant objects.
+14. Write audit events for a denied deep link and for a POST hitting a commit-time conflict.
+15. Write at least 20 tests, covering changing `:tid`, deep links, route aliases, HEAD, cached 304, CSRF, prefetch, workers, and role revocation.
 
-**Gợi ý đối chiếu:** `/edit` là tên của một giao diện, không phải bằng chứng quyền. Resource cần xác minh từ backend; dữ liệu ở child loader, HTML hydration, search, file và server action đều phải được bảo vệ. Với `POST`, response bị từ chối chỉ đạt yêu cầu khi không có thay đổi DB/file/event trái quyền.
+**Reference hint:** `/edit` is the name of a UI view, not proof of permission. Resources must be verified on the backend; data in child loaders, HTML hydration, search, files, and server actions must all be protected. For `POST`, a denied response meets requirements only when no unauthorized DB/file/event changes occur.
 
-## 36. Checklist Route authorization
+## 36. Route Authorization Checklist
 
-- [ ] Có route inventory từ router thực đã deploy, kể cả alias/legacy/route group.
-- [ ] Mọi route có descriptor rõ hoặc được review là public; thiếu metadata thì default deny.
-- [ ] Route ID và effective method được router xác định, không do client khai.
-- [ ] Actor được authentication tại server; tenant được xác minh từ membership.
-- [ ] Role, ACL, object state và context lấy từ nguồn có thẩm quyền, không tin frontend store.
-- [ ] Mỗi route được map tới business action phù hợp với handler.
-- [ ] Parent layout, nested child loader và server action đều có enforcement cần thiết.
-- [ ] SSR/server components không gửi HTML/hydration hoặc stream nhạy cảm trước `PERMIT`.
-- [ ] SPA route guard/ẩn menu chỉ là UX, không thay backend PEP.
-- [ ] Route param object/tenant/project/file được kiểm scope đầy đủ.
-- [ ] `GET` page, form `POST`, server action, RPC và API được đánh giá theo action riêng.
-- [ ] Trang list/dashboard có row/widget/field filtering và count/sort/search đúng scope.
-- [ ] Input form có schema allowlist, không cho đổi owner/tenant/state qua mass assignment.
-- [ ] SQL write có precondition tenant, object, state, version và kiểm quyền theo consistency model.
-- [ ] Deep link, redirect `returnTo`, browser back/forward và tenant switch không mở quyền.
-- [ ] Prefetch, streaming, cache, ETag, CDN và hydration không rò dữ liệu khác quyền.
-- [ ] HEAD/OPTIONS, CORS, CSRF, method override và URL canonicalization được xử lý rõ.
-- [ ] Download, attachment, preview, export, signed URL được authorize riêng.
-- [ ] GraphQL/RPC/WebSocket/SSE/job nền tuân policy tương đương.
-- [ ] Impersonation/delegation/SoD và control-plane routes có chính sách phù hợp.
-- [ ] PIP/PDP lỗi, policy không có hoặc context thiếu không biến thành `PERMIT`.
-- [ ] Audit ghi actor, tenant, route/action, object, policy version, decision và execution outcome.
-- [ ] Test có happy path và negative path, đối chiếu response và side effects thực.
-- [ ] Route manifest, policy catalog, test coverage và security review được tích hợp CI/CD.
+- [ ] Maintain a route inventory from the real deployed router, including aliases/legacy/route groups.
+- [ ] Every route has an explicit descriptor or is reviewed as public; missing metadata defaults to deny.
+- [ ] Route ID and effective method are determined by the router, not declared by the client.
+- [ ] Actor is authenticated on the server; tenant is verified from membership.
+- [ ] Roles, ACLs, object state, and context come from authoritative sources, never trusting frontend stores.
+- [ ] Each route maps to a business action matching its handler.
+- [ ] Parent layouts, nested child loaders, and server actions all have necessary enforcement.
+- [ ] SSR/server components do not send sensitive HTML/hydration or streams prior to `PERMIT`.
+- [ ] SPA route guards/hidden menus are UX only, not replacements for backend PEPs.
+- [ ] Route parameters for object/tenant/project/file are fully scope-checked.
+- [ ] `GET` pages, `POST` forms, server actions, RPCs, and APIs are evaluated per distinct action.
+- [ ] List/dashboard pages enforce row/widget/field filtering and scoped counts/sorts/searches.
+- [ ] Form inputs have schema allowlists, preventing owner/tenant/state changes via mass assignment.
+- [ ] SQL writes enforce tenant, object, state, and version preconditions and check authority per the consistency model.
+- [ ] Deep links, `returnTo` redirects, browser back/forward, and tenant switches do not elevate privileges.
+- [ ] Prefetch, streaming, caches, ETags, CDNs, and hydration do not leak cross-permission data.
+- [ ] HEAD/OPTIONS, CORS, CSRF, method overrides, and URL canonicalization are explicitly handled.
+- [ ] Downloads, attachments, previews, exports, and signed URLs are authorized independently.
+- [ ] GraphQL/RPC/WebSocket/SSE/background jobs enforce equivalent policies.
+- [ ] Impersonation/delegation/SoD and control-plane routes have appropriate policies.
+- [ ] PIP/PDP errors, missing policies, or missing context never turn into `PERMIT`.
+- [ ] Audit records actor, tenant, route/action, object, policy version, decision, and execution outcome.
+- [ ] Tests cover happy paths and negative paths, checking both responses and actual side effects.
+- [ ] Route manifest, policy catalog, test coverage, and security review are integrated into CI/CD.
 
-## 37. Ghi nhớ
+## 37. Key Takeaways
 
-**Route authorization là phân quyền cho đường dẫn và chức năng web trong ngữ cảnh actor–action–resource–context đã được xác minh.** Bảo vệ trang đúng nghĩa đòi hỏi **server-side PEP** trước khi gửi HTML/JSON/file và trước khi thực hiện mutation, không chỉ ẩn menu hoặc redirect trên frontend. Nested layout, SPA router, SSR loader, server action, prefetch, cache, route alias, tenant switch và background worker đều có thể trở thành đường bypass nếu chỉ kiểm một điểm. **Đăng nhập hợp lệ không tự cho phép mọi route; vào trang thành công không tự cho phép submit; quyền ở tenant hoặc object này không tự áp cho tenant hoặc object khác.** Chỉ khi có quyết định `PERMIT` cuối hợp lệ và điều kiện vẫn thỏa tại điểm thực thi, hệ thống mới được công bố dữ liệu hoặc ghi thay đổi.
+**Route authorization is authorization for web paths and functionality within a verified actor–action–resource–context.** Proper page protection requires a **server-side PEP** before sending HTML/JSON/files and before executing mutations, not just hiding menus or redirecting on the frontend. Nested layouts, SPA routers, SSR loaders, server actions, prefetching, caches, route aliases, tenant switching, and background workers can all become bypass paths if checks exist at only one point. **A valid login does not automatically permit every route; opening a page successfully does not automatically permit submitting; permissions on one tenant or object do not apply to another tenant or object.** Only when a valid final `PERMIT` decision exists and conditions still hold at execution time may the system disclose data or persist changes.

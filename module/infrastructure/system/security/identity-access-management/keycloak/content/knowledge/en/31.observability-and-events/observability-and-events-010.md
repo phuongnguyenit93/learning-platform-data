@@ -1,105 +1,105 @@
-# Giới hạn dữ liệu cá nhân và quyền xem nhật ký
+# Limiting Personal Data and Log Access Permissions
 
-Nhật ký Keycloak giúp phát hiện lỗi đăng nhập, điều tra thay đổi quyền và nhận diện hành vi bất thường. Cũng chính nhật ký có thể tập trung username, email, địa chỉ IP, định danh người dùng, phiên và cấu hình bảo mật ở một nơi dễ tìm kiếm. Nếu ghi cả credential hoặc token, hệ thống quan sát còn có thể trở thành một đường truy cập trái phép vào nền tảng danh tính.
+Keycloak logs help detect login errors, investigate permission changes, and spot anomalous behavior. Those same logs can centralize usernames, emails, IP addresses, user identifiers, sessions, and security configurations in an easily searchable place. If credentials or tokens are also logged, the observability system can even become an unauthorized entry path into the identity platform.
 
-Mục tiêu không phải giữ mọi dữ liệu rồi chỉ khóa giao diện xem. Cần giới hạn dữ liệu từ lúc thu thập, bảo vệ các bản sao trong pipeline và cấp quyền xem theo công việc, realm, tenant và thời gian cần thiết. Bài học này trình bày cách làm đó cho Keycloak và các kho log, event, trace liên quan.
+The goal is not to keep all data and merely lock down the viewing UI. You must limit data at collection time, protect copies across pipelines, and grant viewing permissions scoped by role, realm, tenant, and time needed. This lesson shows how to do that for Keycloak and associated log, event, and trace stores.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện dữ liệu trực tiếp, gián tiếp và bí mật xuất hiện trong các nguồn nhật ký.
-- Thiết kế danh sách trường được giữ, trường phải loại và cách giả danh hóa phù hợp.
-- Phân biệt quyền xem event trong Keycloak với quyền truy cập nền tảng log bên ngoài.
-- Xây dựng quyền xem theo realm/tenant, mục đích công việc và thời gian.
-- Quản lý thời gian lưu, export, backup và truy cập khẩn cấp.
-- Kiểm thử việc phân quyền ở API, truy vấn, dashboard và đường xuất dữ liệu.
+- Identify direct identifiers, indirect identifiers, and secrets appearing in log sources.
+- Design lists of retained fields, excluded fields, and appropriate pseudonymization.
+- Distinguish event viewing rights in Keycloak from access rights in external log platforms.
+- Build viewing permissions scoped by realm/tenant, business purpose, and time.
+- Manage retention, exports, backups, and emergency access.
+- Test authorization across APIs, queries, dashboards, and export paths.
 
-## 2. Xác định toàn bộ đường đi của dữ liệu
+## 2. Mapping the Entire Data Path
 
-Nhật ký danh tính không chỉ nằm trong giao diện quản trị Keycloak.
+Identity logs do not reside only inside the Keycloak Admin Console.
 
 ```mermaid
 flowchart LR
-    K[Keycloak] --> E[User event và admin event]
-    K --> R[Runtime log]
-    P[Ingress hoặc reverse proxy] --> A[Access log]
-    C[Ứng dụng và API] --> L[Log và trace tích hợp]
-    E --> G[Collector hoặc pipeline]
+    K[Keycloak] --> E[User events and admin events]
+    K --> R[Runtime logs]
+    P[Ingress or reverse proxy] --> A[Access logs]
+    C[Applications and APIs] --> L[Integration logs and traces]
+    E --> G[Collector or pipeline]
     R --> G
     A --> G
     L --> G
-    G --> S[Kho log và SIEM]
-    G --> T[Kho trace]
-    S --> D[Dashboard, tìm kiếm và cảnh báo]
-    S --> X[Export, báo cáo và backup]
+    G --> S[Log store and SIEM]
+    G --> T[Trace store]
+    S --> D[Dashboards, search, and alerts]
+    S --> X[Exports, reports, and backups]
     T --> X
 ```
 
-Một trường đã được che trong Keycloak vẫn có thể bị lộ ở proxy hoặc ứng dụng. Ví dụ:
+A field redacted in Keycloak can still leak at a proxy or application. For example:
 
-- Authorization code xuất hiện trong query string callback mà access log ghi nguyên văn.
-- Authorization header bị HTTP client instrumentation đưa vào trace.
-- Email nằm trong chi tiết user event hoặc request quản trị.
-- Admin event lưu biểu diễn tài nguyên chứa nhiều thuộc tính người dùng.
-- Cảnh báo gửi nguyên một bản ghi nhạy cảm tới kênh có nhiều người đọc.
-- Người điều tra export kết quả về máy cá nhân rồi chia sẻ ngoài phạm vi ban đầu.
+- Authorization codes appear in callback query strings logged verbatim by access logs.
+- `Authorization` headers are captured in traces by HTTP client instrumentation.
+- Emails appear in user event details or administrative requests.
+- Admin events store resource representations containing numerous user attributes.
+- Alerts post full sensitive records to broadly read channels.
+- Investigators export results to personal machines and share them beyond the original scope.
 
-Vì vậy, chính sách phải bao phủ các nguồn, nơi trung chuyển, kho lưu, công cụ đọc và bản sao xuất ra.
+Therefore, policy must cover sources, transit, stores, reading tools, and exported copies.
 
-## 3. Phân loại dữ liệu trước khi quyết định giữ
+## 3. Classify Data Before Deciding to Retain It
 
-### 3.1 Không chỉ email mới có thể nhận diện người dùng
+### 3.1 Not Only Email Can Identify a User
 
-| Nhóm | Ví dụ trong hệ thống danh tính | Cách đánh giá ban đầu |
+| Category | Examples in identity systems | Initial assessment |
 |---|---|---|
-| Định danh trực tiếp | Email, số điện thoại, username có tên thật | Giữ khi có mục đích rõ; hạn chế người đọc |
-| Định danh gián tiếp | User ID, session reference, IP, trace ID liên kết hành vi | Vẫn có thể nhận diện hoặc theo dõi; cần bảo vệ |
-| Ngữ cảnh bảo mật | Realm, client, role, group, flow, thiết bị | Có thể tiết lộ tổ chức, quyền và hành vi |
-| Nội dung người dùng | Thuộc tính hồ sơ, giá trị form, tên hiển thị | Không thu toàn bộ chỉ để thuận tiện |
-| Vật liệu bí mật | Password, OTP, secret, token, code, cookie | Loại khỏi log thông thường |
-| Dữ liệu vận hành | Thời gian, node, phiên bản, giai đoạn, nhóm lỗi | Thường hữu ích nhưng vẫn cần xét ngữ cảnh |
+| Direct identifiers | Email, phone number, real-name username | Retain only with clear purpose; restrict readers |
+| Indirect identifiers | User ID, session reference, IP, behavior-linking trace ID | Can still identify or track; requires protection |
+| Security context | Realm, client, role, group, flow, device | Can reveal org structure, permissions, and behavior |
+| User content | Profile attributes, form values, display names | Do not collect wholesale merely for convenience |
+| Secret material | Passwords, OTPs, secrets, tokens, codes, cookies | Exclude from routine logs |
+| Operational data | Timestamps, node, version, stage, error category | Generally useful yet still requires context review |
 
-Realm hoặc client name cũng có thể chứa tên khách hàng hay người dùng nếu tổ chức đặt tên như vậy. Không tự coi mọi metadata kỹ thuật là công khai.
+Realm or client names may also contain customer or user names if named that way. Never assume all technical metadata is automatically public.
 
-Một trace ID ngẫu nhiên không chứa tên người dùng, nhưng nếu nó nối được nhiều thao tác của một tài khoản, nó vẫn có giá trị liên kết hành vi. Bảo vệ nó theo mục đích và quyền truy cập thực tế.
+A random trace ID contains no username, yet if it links multiple operations of one account, it retains behavioral linkage value. Protect it according to actual purpose and access controls.
 
-### 3.2 Những dữ liệu cần loại khỏi đường quan sát thông thường
+### 3.2 Data to Exclude from Routine Observability Paths
 
-- Mật khẩu, OTP, recovery code và secret của authenticator.
-- Access token, ID token, refresh token và assertion SAML.
-- Authorization header, client secret và credential của nguồn danh tính.
-- Authorization code, code verifier và cookie phiên.
-- Request/response body chứa credential hoặc dữ liệu hồ sơ không cần thiết.
-- URL, query string hoặc referrer có thể mang code, trạng thái hoặc dữ liệu cá nhân.
-- Khóa riêng và mật khẩu mở keystore.
-- Dữ liệu giải mã token hoặc credential được đưa vào thông báo lỗi tùy chỉnh.
+- Passwords, OTPs, recovery codes, and authenticator secrets.
+- Access tokens, ID tokens, refresh tokens, and SAML assertions.
+- `Authorization` headers, client secrets, and identity-source credentials.
+- Authorization codes, code verifiers, and session cookies.
+- Request/response bodies containing credentials or unnecessary profile data.
+- URLs, query strings, or referrers that may carry codes, state, or personal data.
+- Private keys and keystore passwords.
+- Decoded token data or credentials placed into custom error messages.
 
-Base64 hoặc giải mã JWT không làm dữ liệu mất tính nhạy cảm. Mã hóa một file log có credential cũng không biến việc ghi credential thành thiết kế đúng; người có quyền mở file vẫn có thể dùng chúng.
+Base64 or JWT decoding does not strip sensitivity. Encrypting a log file containing credentials also does not make logging credentials a valid design; anyone permitted to open the file can still use them.
 
-## 4. Tối thiểu hóa theo câu hỏi cần trả lời
+## 4. Minimize Based on Questions to Answer
 
-### 4.1 Bắt đầu từ mục đích
+### 4.1 Start from Purpose
 
-Ví dụ, để trả lời “client nào có code exchange lỗi sau triển khai?”, thường cần thời gian, realm/client, giai đoạn, kết quả, nhóm lỗi và phiên bản. Không cần password, token hoặc toàn bộ hồ sơ người dùng.
+For example, answering “which client has failing code exchanges after deployment?” usually requires timestamp, realm/client, stage, outcome, error category, and version. It does not require passwords, tokens, or full user profiles.
 
-Để điều tra một tài khoản bị chiếm dụng, có thể cần định danh và IP chi tiết hơn trong khoảng thời gian xác định. Đây là phạm vi khác với dashboard vận hành thường ngày.
+Investigating a compromised account may require more detailed identifiers and IPs over a bounded timeframe. That is a different scope from day-to-day operations dashboards.
 
-| Mục đích | Trường thường có ích | Trường không tự động cần |
+| Purpose | Fields typically useful | Fields not automatically needed |
 |---|---|---|
-| Theo dõi lỗi sau triển khai | Giai đoạn, nhóm lỗi, phiên bản, node, realm/client theo phạm vi | Email, token, nội dung form |
-| Đo độ trễ | Thời gian, duration, route chuẩn hóa, phụ thuộc | Cookie, query đầy đủ, hồ sơ |
-| Hỗ trợ một lần đăng nhập | Mã lần thử, thời gian, client, kết quả được chuẩn hóa | Credential và dữ liệu của mọi người dùng |
-| Điều tra truy cập bất thường | Chủ thể phù hợp, IP theo policy, thời điểm, loại hành vi | Thu toàn bộ body của mọi request |
-| Kiểm toán thay đổi quyền | Người thực hiện, đối tượng, loại thay đổi, thời gian, kết quả | Mọi thuộc tính không liên quan của đối tượng |
+| Post-deploy error tracking | Stage, error category, version, node, scoped realm/client | Email, tokens, form contents |
+| Latency measurement | Timestamp, duration, normalized route, dependencies | Cookies, full queries, profiles |
+| Single-login support | Attempt reference, timestamp, client, normalized outcome | Credentials and data of all users |
+| Anomalous access investigation | Appropriate actor, IP per policy, timestamp, action type | Full bodies of every request |
+| Permission change auditing | Actor, target, change type, timestamp, outcome | Unrelated attributes of the target |
 
-Danh sách trường cần được rà soát khi thêm flow, provider hoặc tích hợp mới. Những trường an toàn ở một endpoint có thể không an toàn ở endpoint khác.
+Field lists should be reviewed when adding new flows, providers, or integrations. Fields safe on one endpoint may be unsafe on another.
 
-### 4.2 Dùng danh sách cho phép
+### 4.2 Use an Allowlist
 
-Thiết kế theo danh sách trường được phép giữ thường dễ kiểm soát hơn “ghi tất cả rồi tìm secret để xóa”. Một trường mới do nâng cấp thêm vào sẽ không tự được xuất ra ngoài.
+Designing around an explicit list of allowed fields is easier to govern than “log everything and search for secrets to delete.” A new field added by an upgrade will not automatically leak outward.
 
-Ví dụ **schema chính sách tự thiết kế**, không phải cấu hình Keycloak đọc trực tiếp:
+Example **custom-designed policy schema**, not a direct Keycloak configuration:
 
 ```yaml
 dataset: identity-events-normalized
@@ -126,35 +126,35 @@ drop_categories:
   - unfiltered_query_string
 ```
 
-Policy minh họa cần được ánh xạ sang pipeline cụ thể. Không chỉ ghi một file chính sách rồi cho rằng collector đã áp dụng nó.
+Illustrative policies must be mapped onto concrete pipelines. Merely committing a policy file does not mean collectors enforce it.
 
-### 4.3 Lọc càng sớm càng tốt
+### 4.3 Filter as Early as Possible
 
-Ưu tiên ngăn dữ liệu nhạy cảm được ghi ở nguồn. Lọc thêm ở collector và kho lưu để phòng vệ, nhưng dữ liệu đã ghi vào file cục bộ hoặc stdout có thể đã được agent khác sao chép trước khi collector trung tâm lọc.
+Prefer preventing sensitive data from being written at the source. Add filtering at collectors and stores for defense in depth, bearing in mind data written to local files or stdout may already be copied by other agents before central collectors filter it.
 
-Với URL, có thể giữ route/path chuẩn hóa và những tham số đã được cho phép rõ ràng. Với header, giữ metadata cần thiết thay vì toàn bộ tập header.
+For URLs, retain normalized routes/paths and explicitly permitted parameters. For headers, keep needed metadata rather than the entire header map.
 
-Lỗi nội bộ và exception cũng cần kiểm tra: một thông báo tùy chỉnh có thể chèn request body hoặc giá trị người dùng vào message dù cấu hình access log đã an toàn.
+Internal errors and exceptions must also be checked: a custom message can embed request bodies or user input even when access log formatting is safe.
 
-### 4.4 Chuẩn hóa dữ liệu đầu vào
+### 4.4 Normalize Input Data
 
-Username hoặc trường lỗi có thể do người gọi cung cấp. Giới hạn kích thước, xử lý ký tự điều khiển và sử dụng định dạng log cấu trúc phù hợp để tránh log injection hoặc phá dòng.
+Usernames or error fields may be caller-supplied. Bound sizes, sanitize control characters, and use structured logging formats to prevent log injection or line breaking.
 
-Việc chuẩn hóa phải giữ ý nghĩa điều tra cần thiết nhưng không tạo thêm bản sao thô không kiểm soát. Nếu có nhu cầu giữ artifact đặc biệt cho một vụ việc, đặt nó ở kho điều tra riêng theo phạm vi đã định.
+Normalization must retain necessary investigative meaning without creating uncontrolled raw copies. If an incident demands preserving special artifacts, place them in a separate scoped investigation store.
 
-## 5. Che, băm, giả danh hóa và ẩn danh khác nhau
+## 5. Masking, Hashing, Pseudonymization, and Anonymization Differ
 
-### 5.1 Che hiển thị không bảo vệ bản gốc
+### 5.1 Display Masking Does Not Protect Originals
 
-Dashboard hiển thị `a***@example.test` có thể hữu ích cho hỗ trợ, nhưng nếu API tìm kiếm vẫn trả email đầy đủ hoặc export chứa bản gốc, quyền truy cập dữ liệu chưa thực sự được giới hạn.
+A dashboard displaying `a***@example.test` helps support staff, yet if the search API still returns full emails or exports contain originals, data access is not actually restricted.
 
-Che dữ liệu phải được áp dụng ở lớp phù hợp với mục tiêu. Khi mục tiêu là người xem không nhận được trường gốc, server phải thực thi việc đó cho cả giao diện và API.
+Masking must be enforced at the layer matching the goal. When the goal is preventing viewers from receiving original fields, the server must enforce it across both UI and APIs.
 
-### 5.2 Băm thông thường có giới hạn
+### 5.2 Plain Hashing Has Limits
 
-Email, số điện thoại và username thường có không gian giá trị có thể đoán. Một hash không có khóa có thể bị đối chiếu bằng danh sách giá trị dự đoán.
+Emails, phone numbers, and usernames typically occupy predictable value spaces. An unkeyed hash can be matched using guessed candidate lists.
 
-Đối với nhu cầu liên kết một chủ thể mà không hiển thị ID gốc, có thể dùng giả danh hóa có khóa hoặc một dịch vụ ánh xạ được kiểm soát. Ví dụ khái niệm:
+To link an actor across events without displaying original IDs, use keyed pseudonymization or a controlled mapping service. Conceptual example:
 
 ```text
 actor_reference =
@@ -164,312 +164,310 @@ actor_reference =
     )
 ```
 
-Đây là mô tả thiết kế. Dùng thư viện và cơ chế quản lý khóa phù hợp; không đặt khóa trong log hoặc repository cấu hình công khai.
+This is a design illustration. Use proper libraries and key management; never place keys in logs or public config repositories.
 
-Kết hợp môi trường và realm giúp tránh nối nhầm hai chủ thể có cùng ID ở hai phạm vi. Việc dùng chung hay tách khóa giữa tenant và các giai đoạn thời gian phải được quyết định theo nhu cầu điều tra và giới hạn liên kết.
+Including environment and realm prevents colliding two subjects sharing an ID across boundaries. Sharing or separating keys across tenants and time periods must be decided based on investigative needs and linkage bounds.
 
-### 5.3 Giả danh hóa vẫn cho phép theo dõi hành vi
+### 5.3 Pseudonymization Still Enables Behavioral Tracking
 
-Một mã ổn định giúp nối nhiều sự kiện của cùng chủ thể. Vì thế, nó vẫn cần quyền truy cập, thời gian lưu và giới hạn mục đích.
+A stable token allows linking multiple events to the same actor. Therefore, it still requires access controls, retention limits, and purpose restrictions.
 
-Nếu có bảng ánh xạ hoặc dịch vụ tra ngược, quyền dùng nó nên tách khỏi quyền đọc log thường ngày. Việc mở danh tính phải gắn với công việc cụ thể và được ghi nhận.
+If a lookup table or re-identification service exists, permissions to use it should be separate from daily log reading. Re-identifying someone must tie to a specific task and be audited.
 
-Xoay khóa giả danh hóa có thể hạn chế khả năng liên kết dài hạn, nhưng cũng ảnh hưởng truy vấn lịch sử. Cần quản lý phiên bản và cách điều tra qua các giai đoạn, thay vì đổi khóa tùy ý rồi mất liên kết cần thiết.
+Rotating pseudonymization keys limits long-term linkability, yet impacts historical queries. Manage key versions and cross-period investigation methods rather than rotating keys arbitrarily and breaking needed correlation.
 
-### 5.4 IP và dữ liệu tổng hợp
+### 5.4 IPs and Aggregated Data
 
-Có thể lưu IP đầy đủ ở tập hạn chế trong thời gian ngắn rồi chuyển sang dữ liệu thô hơn hoặc thống kê, nếu đáp ứng mục đích vận hành. Việc cắt bớt địa chỉ không tự bảo đảm dữ liệu đã không thể nhận diện, nhất là khi kết hợp nhiều thuộc tính.
+Full IPs can be kept in a restricted set briefly and then coarsened or summarized, if operationally justified. Truncating addresses does not guarantee data is unidentifiable, especially when combined with other attributes.
 
-Dữ liệu tổng hợp theo nhóm quá nhỏ cũng có thể tiết lộ một người dùng hoặc tenant. Khi chia sẻ báo cáo rộng, cần đánh giá kích thước nhóm, độ chi tiết thời gian và khả năng nối với nguồn khác.
+Aggregated data in small cohorts can also reveal an individual user or tenant. When sharing reports broadly, evaluate cohort sizes, time granularity, and cross-source linkability.
 
-Không gọi dữ liệu là “ẩn danh” chỉ vì đã thay email bằng một chuỗi hash.
+Never call data “anonymous” simply because emails were replaced with hash strings.
 
-## 6. Quyền xem trong Keycloak và ngoài Keycloak là hai miền riêng
+## 6. Viewing Rights Inside and Outside Keycloak Are Separate Domains
 
-### 6.1 Quyền xem event của realm
+### 6.1 Realm Event Viewing Rights
 
-Trong các phiên bản dùng mô hình quyền quản trị `realm-management`, `view-events` là một quyền liên quan đến tác vụ xem sự kiện. Cần kiểm chứng phạm vi thực tế trên phiên bản và giao diện/API đang sử dụng, bao gồm loại sự kiện người đọc có thể xem.
+In versions using the `realm-management` authorization model, `view-events` is a permission associated with event viewing tasks. Verify exact effective scope on your running version and UI/API, including which event types a reader can access.
 
-Không cấp một tập quyền quản trị rộng chỉ để người hỗ trợ xem lịch sử đăng nhập. Quyền xem sự kiện khác quyền thay đổi cấu hình lưu event, thay đổi người dùng, sửa client hoặc quản trị realm.
+Do not grant broad administrative permissions just so support staff can view login history. Event viewing rights differ from modifying event storage config, modifying users, editing clients, or administering realms.
 
-Một tài khoản ở realm mục tiêu, tài khoản quản trị trung tâm và tài khoản có quyền trên nhiều realm có thể có phạm vi rất khác nhau. Phải kiểm tra quyền hiệu lực của chủ thể cụ thể thay vì chỉ nhìn tên role.
+An account inside the target realm, a central admin account, and a cross-realm account may have very different scopes. Inspect effective permissions of the specific principal rather than looking solely at role names.
 
-### 6.2 Quyền không tự đi theo bản sao
+### 6.2 Permissions Do Not Automatically Follow Copies
 
-Khi event được đưa vào kho log hoặc SIEM, quyền của Keycloak không tự bảo vệ bản sao đó. Nền tảng ngoài cần cơ chế xác thực và phân quyền riêng.
+Once events enter a log store or SIEM, Keycloak permissions no longer protect those copies. External platforms need their own authentication and authorization.
 
-Ví dụ, một người chỉ có quyền xem event của realm A trong Keycloak vẫn có thể đọc mọi realm nếu được cấp role tìm kiếm toàn bộ index ở kho log. Ngược lại, việc thu hồi role ở Keycloak chưa chắc thu hồi phiên đăng nhập hoặc quyền đã cấp riêng ở công cụ quan sát.
+For example, someone restricted to viewing events of realm A in Keycloak can still read all realms if granted an index-wide search role in the log store. Conversely, revoking a role in Keycloak may not immediately revoke active sessions or independently granted permissions in observability tools.
 
-Cần quản lý vòng đời quyền cho cả hai miền, bao gồm nghỉ việc, đổi vai trò, hết nhiệm vụ và thu hồi truy cập khẩn cấp.
+Manage permission lifecycles across both domains, covering offboarding, role changes, task completion, and emergency revocation.
 
-### 6.3 Quyền cấu hình và quyền đọc nên được tách
+### 6.3 Configuration Rights and Read Rights Should Be Separated
 
-Các quyền cần đánh giá riêng gồm:
+Evaluate permissions separately for:
 
-- Đọc dữ liệu vận hành tổng hợp.
-- Tìm kiếm event chi tiết.
-- Xem định danh gốc hoặc IP đầy đủ.
-- Export kết quả.
-- Dùng dịch vụ mở danh tính từ mã giả.
-- Thay đổi pipeline, bộ lọc và retention.
-- Xóa dữ liệu hoặc thay đổi chính sách bất biến.
-- Quản trị tài khoản, khóa và kho lưu.
+- Reading aggregated operational metrics.
+- Searching detailed events.
+- Viewing original identifiers or full IPs.
+- Exporting results.
+- Using pseudonym re-identification services.
+- Modifying pipelines, filters, and retention.
+- Deleting data or altering immutability policies.
+- Administering accounts, keys, and storage.
 
-Người sửa pipeline có thể vô tình hoặc cố ý làm lộ dữ liệu dù không có quyền đọc hiện tại. Người xóa log có thể ảnh hưởng điều tra. Không xem đây chỉ là các biến thể của quyền “viewer”.
+Someone who modifies pipelines can intentionally or accidentally expose data even without current read access. Someone who deletes logs can impair investigations. Do not treat these merely as variants of a “viewer” role.
 
-## 7. Thiết kế quyền theo công việc và phạm vi
+## 7. Designing Permissions by Role and Scope
 
-### 7.1 Ma trận quyền minh họa
+### 7.1 Illustrative Permission Matrix
 
-| Nhóm công việc | Phạm vi dữ liệu mặc định | Hạn chế cần giữ |
+| Job function | Default data scope | Restrictions to maintain |
 |---|---|---|
-| Vận hành dịch vụ | Metrics và event đã chuẩn hóa theo hệ thống phụ trách | Không mặc định xem credential, định danh đầy đủ hoặc mọi tenant |
-| Hỗ trợ người dùng | Sự kiện của vụ việc/realm được giao và trường tối thiểu | Không tìm kiếm toàn bộ lịch sử mọi người dùng |
-| Đội an ninh điều tra | Dữ liệu chi tiết cần cho vụ việc trong khoảng thời gian xác định | Có mục đích, giới hạn phạm vi và ghi nhận truy cập |
-| Quản trị tenant | Dữ liệu được phép của tenant đó | Không suy ra dữ liệu tenant khác qua tìm kiếm hoặc tổng hợp |
-| Kiểm toán | Bản ghi và khoảng thời gian theo nhiệm vụ | Quyền đọc, kiểm soát export và dữ liệu không liên quan |
-| Quản trị nền tảng log | Chức năng vận hành kho lưu theo nhiệm vụ | Tách quyền nội dung/khóa khi có thể và giám sát quyền đặc biệt |
+| Service operations | Metrics and normalized events for owned systems | No default access to credentials, full IDs, or all tenants |
+| User support | Events for assigned cases/realms with minimal fields | Cannot search full history of all users |
+| Security investigation team | Detailed data needed for specific incidents in defined windows | Purpose-bound, scoped, and access-audited |
+| Tenant admin | Permitted data of that tenant only | Cannot infer other tenants' data via search or aggregates |
+| Auditors | Records and timeframes per mandate | Read-only, export-controlled, excluding unrelated data |
+| Log platform admin | Storage operational functions per mandate | Separate content/key access where possible; monitor privileged actions |
 
-Đây là ma trận thiết kế, không phải các role có sẵn của Keycloak. Cần ánh xạ sang quyền thật của các công cụ đang dùng.
+This is a design matrix, not built-in Keycloak roles. Map it to real permissions in your active tools.
 
-Một platform administrator có quyền rất cao có thể có khả năng vượt qua giới hạn giao diện hoặc đọc dữ liệu ở storage. Thiết kế cần thừa nhận giới hạn này, giảm số người có quyền đó, tách khóa khi phù hợp và tăng kiểm toán. Không tuyên bố rằng một bộ lọc dashboard bảo vệ dữ liệu trước mọi quản trị viên hạ tầng.
+A highly privileged platform administrator may bypass UI controls or read storage directly. Designs must acknowledge this boundary, minimize who holds such privilege, separate keys where feasible, and strengthen auditing. Never claim a dashboard filter protects data from every infrastructure administrator.
 
-### 7.2 Realm không luôn bằng tenant
+### 7.2 Realm Does Not Always Equal Tenant
 
-Nếu mỗi tenant có realm riêng, realm thường là một ranh giới phân vùng dễ áp dụng hơn. Tuy nhiên, tài khoản quản trị trung tâm hoặc pipeline chung vẫn có thể tạo đường truy cập xuyên realm.
+If each tenant has a separate realm, realm is usually an easier partitioning boundary to apply. Still, central admin accounts or shared pipelines can create cross-realm access paths.
 
-Nếu nhiều tenant dùng chung realm, lọc theo realm chưa đủ. Client cũng không luôn tương đương tenant vì một client có thể phục vụ nhiều tenant và một hành trình có thể liên quan tài nguyên chung.
+If multiple tenants share one realm, filtering by realm is insufficient. Clients also do not always map 1:1 to tenants because one client can serve multiple tenants and a journey can involve shared resources.
 
-Tenant reference dùng cho phân quyền phải lấy từ ánh xạ hoặc ngữ cảnh được tin cậy. Không dùng một trường do người gọi tự gửi, một query parameter hoặc một thuộc tính chưa kiểm chứng làm căn cứ duy nhất để cho phép đọc log.
+Tenant references used for authorization must come from trusted mappings or context. Never rely solely on a caller-supplied field, query parameter, or unverified attribute to authorize log reads.
 
-### 7.3 Thực thi ở phía máy chủ
+### 7.3 Server-Side Enforcement
 
-Luồng đọc dữ liệu cần kiểm soát:
+Controlled data-reading flow:
 
 ```mermaid
 flowchart TD
-    U[Người đọc đã xác thực] --> P[Kiểm tra quyền hiện tại và phạm vi công việc]
-    P --> Q[Áp ràng buộc realm hoặc tenant ở phía máy chủ]
-    Q --> F[Giới hạn trường và khoảng thời gian]
-    F --> S[Thực thi truy vấn với quyền kho lưu phù hợp]
-    S --> R[Lọc kết quả và kiểm soát export]
-    R --> A[Ghi nhận việc đọc dữ liệu]
+    U[Authenticated reader] --> P[Check current permissions and job scope]
+    P --> Q[Enforce realm or tenant bindings server-side]
+    Q --> F[Restrict fields and time window]
+    F --> S[Execute query with scoped store credentials]
+    S --> R[Filter results and control exports]
+    R --> A[Audit data access]
 ```
 
-Bộ lọc trong URL dashboard không phải ranh giới phân quyền. Người dùng có thể sửa URL, gọi API, dùng công cụ truy vấn hoặc mở dashboard khác.
+Filters in a dashboard URL are not an authorization boundary. Users can edit URLs, call APIs, use query tools, or open different dashboards.
 
-Áp dụng giới hạn tương ứng ở query service và kho lưu theo khả năng nền tảng. Nếu kho log không thực thi tốt giới hạn theo bản ghi/trường, có thể cần tách tập dữ liệu, index, data stream hoặc tài khoản truy cập.
+Enforce corresponding limits in query services and stores per platform capabilities. If a log store cannot cleanly enforce document/field-level controls, separate datasets, indexes, data streams, or access accounts.
 
-Chọn cách tách dựa trên khả năng bảo vệ và vận hành, không mặc định một index chung luôn an toàn hoặc một index cho mỗi tenant luôn là lựa chọn tối ưu.
+Choose separation models based on security guarantees and operational overhead; do not assume one shared index is always safe or one index per tenant is always optimal.
 
-### 7.4 Những đường dễ bị bỏ sót
+### 7.4 Frequently Overlooked Paths
 
-Kiểm tra cả:
+Inspect as well:
 
-- Tự động hoàn thành giá trị khi gõ truy vấn.
-- Danh sách realm/client hoặc số lượng bản ghi.
-- Thống kê toàn cục và biểu đồ so sánh.
-- Download, CSV export và API tìm kiếm.
-- Link chia sẻ dashboard hoặc snapshot.
-- Email, chat, webhook nhận cảnh báo.
-- Báo cáo được tạo bằng tài khoản dịch vụ có quyền rộng.
-- Cache kết quả tìm kiếm sau khi người đọc bị thu hồi quyền.
+- Query autocomplete suggestions while typing.
+- Realm/client dropdown lists or document counts.
+- Global statistics and comparison charts.
+- Downloads, CSV exports, and search APIs.
+- Shared dashboard links or snapshots.
+- Email, chat, and webhook alert payloads.
+- Reports generated by broadly privileged service accounts.
+- Search result caches after a reader's permissions are revoked.
 
-Một người có thể không xem được nội dung event của tenant khác nhưng vẫn suy ra hoạt động qua số lượng kết quả hoặc tên client xuất hiện trong gợi ý tìm kiếm.
+Someone blocked from viewing another tenant's event contents might still infer activity via result counts or client names appearing in search autocomplete.
 
-## 8. Truy cập dữ liệu chi tiết khi có vụ việc
+## 8. Detailed Data Access During Incidents
 
-### 8.1 Truy cập theo thời gian và mục đích
+### 8.1 Time- and Purpose-Bounded Access
 
-Trong điều tra, người có nhiệm vụ có thể cần phạm vi rộng hơn thường ngày. Cấp quyền theo:
+During investigations, responders may need broader scope than daily operations. Grant access specifying:
 
-- Mã vụ việc hoặc mục đích công việc.
-- Dataset, realm/tenant và nhóm trường.
-- Khoảng thời gian sự kiện cần đọc.
-- Thời gian quyền có hiệu lực.
-- Người hoặc vai trò chịu trách nhiệm.
-- Quyền export nếu thực sự cần.
+- Incident ticket or business purpose.
+- Dataset, realm/tenant, and field groups.
+- Event time window readable.
+- Grant validity duration.
+- Responsible person or role.
+- Export permission if genuinely required.
 
-Đây là thiết kế kiểm soát vận hành, không phải yêu cầu mọi lần xem dashboard đều phải xin lại quyền. Các nhiệm vụ thường xuyên nên có quyền ổn định tối thiểu; phần mở rộng nhạy cảm cần được quản lý theo mức rủi ro.
+This is an operational control design, not a requirement to re-request permission for every routine dashboard view. Routine tasks should hold minimal standing access; sensitive expansions must be governed by risk level.
 
-### 8.2 Truy cập khẩn cấp
+### 8.2 Emergency Access
 
-Cần một đường truy cập khẩn cấp có thể dùng khi hệ thống danh tính hoặc tích hợp SSO bị lỗi. Quyền này phải có phạm vi rõ, thời hạn, bảo vệ credential và audit phù hợp.
+Maintain a break-glass access path usable when the identity system or SSO fails. This access must have clear scope, expiration, credential protection, and auditing.
 
-Một tài khoản khẩn cấp tồn tại nhưng không thể lấy credential khi Keycloak hỏng không đáp ứng mục đích. Ngược lại, một tài khoản không hết hạn được chia sẻ rộng để “phòng khi cần” tạo ra quyền khó kiểm soát.
+An emergency account that exists yet whose credentials cannot be retrieved when Keycloak is down fails its purpose. Conversely, a non-expiring shared account kept “just in case” creates ungoverned privilege.
 
-Sau sử dụng, xác nhận quyền mở rộng đã bị thu hồi, phiên hoặc thông tin truy cập liên quan được xử lý và những export phát sinh đã được đưa vào quản lý.
+After use, verify elevated access is revoked, active sessions or credentials are handled, and any exports created are brought under governance.
 
-### 8.3 Ghi nhận người xem nhật ký
+### 8.3 Auditing Who Viewed Logs
 
-Nhật ký truy cập kho log nên cho biết ai đọc dataset nào, khi nào, phạm vi truy vấn hoặc mục đích, thao tác export và kết quả. Không nhất thiết lưu nguyên query nếu query chứa email hoặc thông tin cá nhân; có thể lưu dạng chuẩn hóa và tham chiếu an toàn theo thiết kế.
+Log-store access audits should capture who read which dataset, when, query scope or purpose, export actions, and outcomes. You need not store raw queries verbatim if queries contain emails or personal data; store normalized forms and safe references per design.
 
-Người đọc event nhạy cảm không nên tùy ý xóa audit về việc đọc đó. Kho audit cần quyền bảo vệ tương ứng và giám sát truy cập đặc biệt.
+Readers of sensitive events must not be able to arbitrarily delete audits of their own reads. Audit stores need commensurate protection and privileged-access monitoring.
 
-Kiểm toán việc đọc log không thay thế phân quyền: phát hiện sau khi dữ liệu đã bị lấy vẫn có chi phí và tác động.
+Auditing log reads does not replace authorization: detecting unauthorized reads after data was already exfiltrated still carries cost and impact.
 
-## 9. Retention phải theo dataset và bản sao
+## 9. Retention Must Follow Datasets and Copies
 
-### 9.1 Không dùng một thời hạn cho mọi dữ liệu
+### 9.1 Do Not Use One Retention Period for All Data
 
-Dữ liệu chi tiết, dữ liệu đã chuẩn hóa và thống kê có mục đích khác nhau. Có thể thiết kế vòng đời khác nhau theo nhu cầu điều tra, yêu cầu tổ chức và nghĩa vụ áp dụng.
+Detailed data, normalized data, and statistics serve different purposes. Lifecycles can differ based on investigative needs, organizational policy, and applicable obligations.
 
-Ví dụ giả định để minh họa cách phân lớp:
+Hypothetical example illustrating tiering:
 
-| Dataset | Thời gian minh họa | Người được đọc |
-|---|---:|---|
-| Event có IP đầy đủ phục vụ điều tra gần | 7 ngày | Nhóm điều tra được giới hạn |
-| Event chuẩn hóa có mã chủ thể giả danh | 30 ngày | Đội vận hành theo phạm vi |
-| Thống kê đã đánh giá nguy cơ nhận diện | 90 ngày | Nhóm cần báo cáo xu hướng |
+| Dataset | Illustrative duration | Permitted readers |
+|---|---|---|
+| Events with full IPs for near-term investigation | 7 days | Restricted investigation team |
+| Normalized events with pseudonymized actors | 30 days | Scoped operations teams |
+| Statistics assessed for re-identification risk | 90 days | Trend-reporting teams |
 
-Các con số trên không phải thời hạn mặc định của Keycloak hoặc khuyến nghị áp dụng cho mọi tổ chức. Phải đặt thời gian dựa trên mục đích và yêu cầu cụ thể, đồng thời kiểm tra khối lượng và khả năng phục hồi.
+These numbers are not Keycloak defaults or universal recommendations. Set durations from concrete purposes and requirements while checking volume and recovery capability.
 
-### 9.2 Hết hạn ở Keycloak không xóa bản ngoài
+### 9.2 Expiration in Keycloak Does Not Delete External Copies
 
-Chính sách hết hạn user event trong realm, nếu dùng, không tự động xóa dữ liệu ở:
+Realm user-event expiration policies, if enabled, do not automatically purge data from:
 
-- Kho log tập trung và SIEM.
-- Trace backend.
+- Central log stores and SIEMs.
+- Trace backends.
 - Object storage.
-- Search cache hoặc dashboard snapshot.
-- Export của người điều tra.
-- Backup và bản sao phục hồi.
-- Kênh cảnh báo hoặc hệ thống ticket.
+- Search caches or dashboard snapshots.
+- Investigator exports.
+- Backups and recovery replicas.
+- Alert channels or ticketing systems.
 
-Lập danh mục nơi đến và xác định cơ chế hết hạn thực tế cho từng nơi. Kiểm tra bằng dữ liệu thử đã đánh dấu, không chỉ đọc cấu hình.
+Inventory destinations and confirm real expiration mechanisms for each. Test with tagged synthetic data rather than only reading configurations.
 
-### 9.3 Backup và kho bất biến
+### 9.3 Backups and Immutable Stores
 
-Kho bất biến giúp bảo vệ bằng chứng khỏi sửa/xóa, nhưng có thể làm việc xóa chọn lọc từng bản ghi phức tạp. Thời gian giữ phải được thiết kế trước và phù hợp yêu cầu dữ liệu.
+Immutable storage protects evidence from tampering/deletion, yet can complicate selective per-record deletion. Design retention upfront in alignment with data obligations.
 
-Không hứa rằng xóa ở hệ thống chính sẽ lập tức xóa mọi backup. Cần biết bản sao nào vẫn tồn tại, bị giới hạn truy cập ra sao, khi nào hết hạn và khi phục hồi phải áp dụng lại chính sách nào.
+Never promise that deleting from primary systems instantly purges every backup. Know which copies persist, how access is restricted, when they expire, and which policies must reapply upon restore.
 
-Xóa khóa mã hóa có thể làm một tập dữ liệu không đọc được trong một số thiết kế, nhưng không tự đem lại khả năng xóa chọn lọc một người dùng nếu mọi dữ liệu dùng chung khóa. Cũng cần kiểm kê bản sao khóa và dữ liệu đã export.
+Cryptographic erasure (deleting encryption keys) can render a dataset unreadable in some designs, yet does not selectively delete one user if all data shares a single key. Also inventory copies of keys and exported data.
 
-### 9.4 Dữ liệu giữ phục vụ vụ việc
+### 9.4 Data Preserved for Incidents
 
-Khi một phần dữ liệu cần được giữ theo quy trình điều tra, tạo phạm vi và nơi lưu riêng có chủ sở hữu, lý do, quyền đọc và ngày rà soát. Không âm thầm tắt retention của toàn bộ kho log vì một vụ việc.
+When a subset of data must be held for an active investigation, create a separate scope and storage location with an owner, reason, read controls, and review date. Never silently disable retention across the entire log store for one case.
 
-Khi kết thúc, xử lý dữ liệu theo policy đã chốt và ghi nhận kết quả. Các yêu cầu lưu hoặc xóa cụ thể cần được đối chiếu với quy định thực sự áp dụng cho tổ chức, thay vì tự suy từ một mốc thời gian chung.
+Upon closure, disposition data per agreed policy and record the outcome. Specific retention or deletion requirements must align with regulations actually governing your organization, rather than guessing from generic timelines.
 
-## 10. Export, cảnh báo và chia sẻ
+## 10. Exports, Alerts, and Sharing
 
-### 10.1 Export là một lần cấp bản sao dữ liệu
+### 10.1 An Export Is Issuing a Copy of Data
 
-Quyền xem không tự đồng nghĩa quyền tải xuống hàng loạt. Export có thể mất các bộ lọc hoặc kiểm soát của hệ thống nguồn sau khi file được mở bằng công cụ khác.
+Viewing permission does not imply bulk download permission. Exports lose source filters and controls once files open in external tools.
 
-Giới hạn:
+Bound:
 
-- Số bản ghi và khoảng thời gian.
-- Những trường được xuất.
-- Người và nơi nhận.
-- Thời hạn tồn tại.
-- Phương thức lưu và truyền.
-- Audit của lần xuất.
+- Record count and time range.
+- Exported fields.
+- Recipients and destinations.
+- Retention lifetime.
+- Storage and transfer methods.
+- Auditing of each export.
 
-Bản export cần tiếp tục áp dụng phạm vi realm/tenant của người yêu cầu. Tài khoản dịch vụ tạo báo cáo không được bỏ qua giới hạn của người nhận chỉ vì nó có quyền đọc rộng.
+Exports must continue enforcing the requester's realm/tenant scope. A service account generating reports must never bypass recipient limits simply because it holds broad read rights.
 
-### 10.2 Cảnh báo nên mang dữ liệu tối thiểu
+### 10.2 Alerts Should Carry Minimal Data
 
-Một cảnh báo có thể chứa nhóm lỗi, phạm vi dịch vụ, thời gian và link tới giao diện yêu cầu xác thực. Không cần chèn toàn bộ event với IP, email và chi tiết phiên vào kênh chung.
+An alert can include error category, service scope, timestamp, and a link to an authentication-gated interface. Do not paste full events with IPs, emails, and session details into broad channels.
 
-Link đến dữ liệu cũng cần quyền đọc; việc biết URL hoặc mã hỗ trợ không phải quyền truy cập. Link chia sẻ có khả năng mở dữ liệu cần thời hạn và chính sách tương ứng.
+Links to data also require read authorization; knowing a URL or support code is not permission to access data. Shareable links opening data need expiration and matching policies.
 
-Hệ thống ticket hoặc chat có retention và nhóm người đọc riêng. Một sự kiện được bảo vệ tốt trong SIEM có thể bị lộ nếu nội dung cảnh báo được sao chép nguyên sang nơi khác.
+Ticketing or chat systems have separate retention and reader pools. An event well protected in a SIEM leaks if alert payloads are copied verbatim elsewhere.
 
-### 10.3 Hỗ trợ người dùng
+### 10.3 User Support
 
-Có thể cung cấp một mã hỗ trợ không mang bí mật để người dùng báo lỗi. Người hỗ trợ dùng mã đó tra cứu trong phạm vi quyền của mình.
+Provide a secret-free support reference code for users reporting errors. Support staff use that code to look up records within their permitted scope.
 
-Không yêu cầu người dùng gửi password, OTP hoặc token để “tìm log chính xác”. Nếu cần ảnh chụp, cần hướng dẫn tránh phần URL, cookie hoặc nội dung có credential; bản thân công cụ hỗ trợ cũng nên có cơ chế hạn chế dữ liệu nhạy cảm.
+Never ask users to send passwords, OTPs, or tokens to “find the exact log.” If screenshots are needed, instruct them to avoid URLs, cookies, or credential contents; support tools themselves should also minimize sensitive capture.
 
-## 11. Kiểm thử quyền xem và tối thiểu hóa
+## 11. Testing Viewing Permissions and Minimization
 
-### 11.1 Bộ kiểm thử truy cập
+### 11.1 Access Test Suite
 
-Dùng tài khoản thử có quyền khác nhau và dữ liệu thử của ít nhất hai realm/tenant:
+Use test accounts with varying permissions and test data across at least two realms/tenants:
 
-| Ca kiểm thử | Kết quả cần có |
+| Test case | Expected result |
 |---|---|
-| Viewer của realm A tìm realm B | Không nhận dữ liệu ngoài phạm vi |
-| Người xem thay tham số dashboard | Server vẫn áp dụng quyền |
-| Gọi API trực tiếp thay vì UI | Cùng giới hạn dữ liệu và trường |
-| Export kết quả | Giữ nguyên giới hạn và quyền export |
-| Xem gợi ý truy vấn/thống kê | Không lộ tên hoặc hoạt động ngoài phạm vi |
-| Quyền mở rộng hết hạn | Không còn đọc hoặc export theo quyền cũ |
-| Thu hồi quyền khi còn phiên mở | Hành vi thu hồi đáp ứng policy đã định |
-| Dùng link chia sẻ bằng tài khoản khác | Phải vượt qua kiểm tra quyền tương ứng |
-| Viewer thử sửa retention hoặc xóa log | Bị từ chối |
-| Người đọc log thử xóa audit đọc log | Không được vượt quyền |
+| Viewer of realm A queries realm B | Receives no out-of-scope data |
+| Viewer alters dashboard parameters | Server still enforces authorization |
+| Calling API directly instead of UI | Same data and field restrictions apply |
+| Exporting results | Preserves scope limits and export permissions |
+| Viewing query autocomplete/statistics | Leaks no names or activity outside scope |
+| Elevated grant expires | Can no longer read or export under old grant |
+| Revoking rights while session is open | Revocation behavior meets defined policy |
+| Using shared link with another account | Must pass corresponding authorization checks |
+| Viewer tries editing retention or deleting logs | Rejected |
+| Log reader tries deleting log-access audits | Cannot exceed privileges |
 
-Kiểm tra ở phía máy chủ và nơi lưu thực tế. Một ảnh chụp menu đã ẩn không đủ chứng minh người dùng không thể gọi API.
+Verify server-side and at actual stores. A screenshot showing a hidden menu does not prove a user cannot call the API.
 
-### 11.2 Bộ kiểm thử dữ liệu
+### 11.2 Data Test Suite
 
-Trong môi trường kiểm soát, dùng marker không phải secret thật để kiểm tra:
+In a controlled environment, use non-real-secret markers to verify:
 
-- Query string callback có bị ghi nguyên không.
-- Header/body có được lọc ở source và collector không.
-- Exception tùy chỉnh có đưa giá trị form vào message không.
-- Admin event representation có chứa những trường không cần thiết không.
-- Trace có ghi request/response của token endpoint không.
-- Alert và export có giữ trường đã bị cấm không.
-- Dữ liệu hết hạn có thực sự biến mất khỏi các tập cần xóa không.
-- Pipeline có xử lý trường mới sau nâng cấp theo danh sách cho phép không.
+- Whether callback query strings are logged verbatim.
+- Whether headers/bodies are filtered at sources and collectors.
+- Whether custom exceptions embed form values into messages.
+- Whether admin event representations contain unneeded fields.
+- Whether traces capture token endpoint requests/responses.
+- Whether alerts and exports retain prohibited fields.
+- Whether expired data actually disappears from sets due for deletion.
+- Whether pipelines handle new post-upgrade fields according to allowlists.
 
-Không dùng password hoặc token sản xuất thật để kiểm tra bộ lọc. Marker mô phỏng giúp phát hiện rò rỉ mà không tự tạo sự cố credential.
+Never use real production passwords or tokens to test filters. Synthetic markers catch leaks without creating real credential incidents.
 
-### 11.3 Rà soát định kỳ và sau thay đổi
+### 11.3 Periodic Reviews and Post-Change Checks
 
-Kiểm tra lại khi nâng cấp Keycloak, thay listener, bật debug, thêm provider, đổi collector, thêm dashboard hoặc thay hệ thống cảnh báo. Những thay đổi này có thể làm xuất hiện trường mới hoặc đường xuất mới.
+Re-verify after upgrading Keycloak, swapping listeners, enabling debug, adding providers, changing collectors, adding dashboards, or changing alerting tools. Such changes can introduce new fields or output paths.
 
-Định kỳ rà quyền theo vai trò hiện tại, chủ sở hữu dataset và các quyền khẩn cấp chưa đóng. Không giữ quyền lịch sử chỉ vì tài khoản vẫn còn tồn tại.
+Periodically review permissions against current roles, dataset owners, and unclosed emergency grants. Do not retain historical permissions merely because an account still exists.
 
-## 12. Xử lý khi phát hiện secret đã vào log
+## 12. Responding When Secrets Enter Logs
 
-Một chuỗi token trong log không chỉ là vấn đề “quá nhiều dữ liệu”. Nó có thể là credential đã bị lộ.
+A token string in logs is not merely “too much data.” It can be a compromised credential.
 
-Quy trình cần xử lý cả nguồn phát và những bản sao:
+Response must address both emission sources and copies:
 
-1. Ngăn việc ghi tiếp ở nơi phát sinh và pipeline.
-2. Giới hạn truy cập những dataset bị ảnh hưởng.
-3. Xác định loại secret, phạm vi thời gian và nơi đã sao chép/xuất/cảnh báo.
-4. Thực hiện xoay, thu hồi hoặc biện pháp ứng phó phù hợp với loại credential.
-5. Xử lý các bản sao theo quy trình và yêu cầu giữ bằng chứng.
-6. Xác minh cấu hình lọc đã hoạt động bằng dữ liệu thử an toàn.
-7. Rà lại người có khả năng truy cập và audit liên quan.
+1. Stop further logging at emitters and pipelines.
+2. Restrict access to affected datasets.
+3. Identify secret types, timeframe, and where records were copied/exported/alerted.
+4. Execute rotation, revocation, or appropriate response per credential type.
+5. Handle copies per procedures and evidence-preservation requirements.
+6. Verify updated filter configs work using safe test data.
+7. Review potential accessors and related audits.
 
-Xóa dòng log không làm token hoặc secret tự mất hiệu lực. Với access token được API xác minh tại chỗ, hiệu lực còn phụ thuộc thời hạn và cơ chế thu hồi/kiểm tra của kiến trúc. Cần phối hợp đúng nơi tiêu thụ token.
+Deleting a log line does not invalidate tokens or secrets. For access tokens verified locally by APIs, validity depends on lifetimes and architectural revocation/validation mechanisms. Coordinate with actual token consumers.
 
-Không giữ nguyên credential thô trong ticket để “làm bằng chứng” nếu không cần thiết. Lưu dấu vết điều tra tối thiểu trong nơi được kiểm soát.
+Do not keep intact raw credentials in tickets “as evidence” unless strictly required. Keep minimal investigative trails inside controlled storage.
 
-## 13. Tình huống thực tế
+## 13. Real-World Scenario
 
-Một nền tảng dùng ba realm cho ba nhóm khách hàng. Keycloak cấp quyền xem event theo realm, nhưng pipeline đưa mọi event vào một index chung. Dashboard hỗ trợ chỉ có bộ lọc realm trong URL.
+A platform uses three realms for three customer groups. Keycloak grants per-realm event viewing, yet the pipeline ships all events into one shared index. The support dashboard only filters realms via URL parameters.
 
-Một nhân viên hỗ trợ đổi tham số URL và thấy username, IP của realm khác. Khi export, file còn có thêm trường mà dashboard đã che. Vấn đề nằm ở quyền kho log và đường export, dù quyền trong Keycloak ban đầu được cấp đúng.
+A support agent alters the URL parameter and sees usernames and IPs from another realm. Upon export, the file even includes fields the dashboard masked. The flaw lay in log-store permissions and export paths, even though Keycloak permissions were originally configured right.
 
-Thiết kế được sửa bằng cách thực thi phạm vi realm ở query service/kho lưu, giới hạn trường ở phía máy chủ, tách quyền export và thử bằng tài khoản của từng realm. Nhóm hỗ trợ thường ngày dùng mã chủ thể giả danh và mã hỗ trợ; danh tính chi tiết chỉ mở trong nhiệm vụ phù hợp.
+The design was fixed by enforcing realm scope in the query service/store, restricting fields server-side, separating export rights, and testing with accounts from each realm. Routine support uses pseudonymized actor IDs and support codes; detailed identities open only under authorized tasks.
 
-Sau đó đội vận hành phát hiện access log của callback vẫn chứa authorization code. Họ sửa cấu hình ở proxy và ứng dụng, kiểm kê bản sao, đánh giá credential đã lộ và dùng marker kiểm thử để xác nhận query nhạy cảm không còn được ghi.
+Later, operations discovered callback access logs still contained authorization codes. They fixed proxy and application configs, inventoried copies, assessed exposed credentials, and ran marker tests to confirm sensitive queries were no longer logged.
 
-Hai vấn đề độc lập cần hai lớp xử lý: giới hạn dữ liệu được thu và giới hạn người được đọc dữ liệu còn lại.
+Two independent issues required two layers of defense: limiting collected data and limiting who can read what remains.
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercise
 
-Thiết kế chính sách nhật ký cho một hệ thống Keycloak có hai realm riêng và một realm dùng chung nhiều tenant. Dữ liệu được đưa tới SIEM, trace backend và hệ thống cảnh báo.
+Design a logging policy for a Keycloak deployment with two dedicated realms and one multi-tenant shared realm. Data flows to a SIEM, trace backend, and alerting system.
 
-Chuẩn bị:
+Prepare:
 
-1. Bảng nguồn dữ liệu, trường nhạy cảm và nơi bản sao có thể xuất hiện.
-2. Danh sách trường được phép giữ cho vận hành thường ngày.
-3. Cách giả danh hóa chủ thể và quyền mở danh tính khi cần.
-4. Ma trận quyền cho vận hành, hỗ trợ, tenant owner và điều tra an ninh.
-5. Ranh giới tenant đáng tin trong realm dùng chung.
-6. Vòng đời của dữ liệu chi tiết, dữ liệu chuẩn hóa, export và backup.
-7. Bộ thử UI/API/export/link chia sẻ và quyền hết hạn.
-8. Kế hoạch xử lý nếu refresh token xuất hiện trong trace.
+1. A table of data sources, sensitive fields, and where copies can appear.
+2. An allowlist of fields retained for routine operations.
+3. Actor pseudonymization design and re-identification permissions when needed.
+4. A permission matrix for operations, support, tenant owners, and security investigations.
+5. Trusted tenant boundaries inside the shared realm.
+6. Lifecycles for detailed data, normalized data, exports, and backups.
+7. A test suite covering UI/API/exports/shared links and expired permissions.
+8. A response plan if refresh tokens appear in traces.
 
-Một thiết kế đạt yêu cầu phải trả lời được dữ liệu nào được giữ, giữ vì mục đích gì, ai thực sự có thể đọc qua từng đường và khi nào dữ liệu hoặc quyền truy cập hết hiệu lực. Các câu trả lời này phải được kiểm chứng bằng hành vi hệ thống, không chỉ bằng nhãn “viewer” hoặc một dashboard đã che email.
-
-
+A satisfactory design answers which data is kept, why it is kept, who can actually read it across every path, and when data or access rights expire. These answers must be proven through system behavior, not merely by a “viewer” label or a dashboard that masks emails.

@@ -1,13 +1,13 @@
-# Typed query builder: Dựng truy vấn NoSQL có kiểu để phòng chống injection
+# Typed Query Builder: Building Typed NoSQL Queries to Prevent Injection
 
-## 1. Typed query builder là gì?
+## 1. What Is a Typed Query Builder?
 
-**Typed query builder** là cách chuyển những yêu cầu nghiệp vụ đã được kiểm tra thành cấu trúc truy vấn NoSQL **do ứng dụng kiểm soát**. Thay vì chuyển nguyên một object/filter/pipeline từ phía client vào database, ứng dụng chỉ nhận những lựa chọn có kiểu và ngữ nghĩa được công bố, sau đó tự quyết định field, toán tử, kết hợp điều kiện, cách sắp xếp và những bước thực thi.
+A **typed query builder** is a pattern for translating validated business criteria into a NoSQL query structure **controlled by the application**. Instead of passing an entire object, filter, or pipeline from the client into the database, the application accepts only choices with published types and semantics, then independently decides fields, operators, condition combinations, sorting, and execution steps.
 
-Trong MongoDB, truy vấn thường là một **document BSON** hoặc object JavaScript:
+In MongoDB, a query is typically a **BSON document** or JavaScript object:
 
 ```javascript
-// Toán tử truy vấn và tên field đều được lập trình viên khai báo.
+// Both query operators and field names are declared by the developer.
 const filter = {
   status: "open",
   priority: { $gte: 3 }
@@ -16,9 +16,9 @@ const filter = {
 const tickets = await collection.find(filter).toArray();
 ```
 
-Với truy vấn này, `$gte` có nghĩa “lớn hơn hoặc bằng”. Nó là **toán tử được database diễn giải**, không phải một phần của chuỗi dữ liệu hiển thị.
+In this query, `$gte` means "greater than or equal." It is an **operator interpreted by the database**, not part of displayable string data.
 
-Nếu client chỉ cần chọn `status=open`, API không nên cho phép họ thay giá trị trạng thái thành một object như sau:
+If a client only needs to choose `status=open`, the API must not allow replacing the status value with an object such as:
 
 ```json
 {
@@ -26,115 +26,115 @@ Nếu client chỉ cần chọn `status=open`, API không nên cho phép họ th
 }
 ```
 
-Object `{"$ne":"closed"}` có ý nghĩa “khác closed” khi được đưa vào vị trí filter mà MongoDB diễn giải như toán tử. Nếu ứng dụng định tìm **chính xác** trạng thái `open` nhưng chấp nhận object này, client đã ảnh hưởng đến **ngữ nghĩa câu truy vấn** ngoài hợp đồng API.
+The object `{"$ne":"closed"}` means "not equal to closed" when placed in a filter slot MongoDB interprets as an operator. If the application intended to match **exactly** the `open` status yet accepted this object, the client has altered **query semantics** outside the API contract.
 
-Bài thuộc chương **NoSQL injection** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Phạm vi module là ngăn dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi trong SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, kết hợp parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Với NoSQL, trọng tâm ở đây là **ranh giới giữa dữ liệu đầu vào và ngôn ngữ truy vấn dưới dạng object**.
+This lesson belongs to the **NoSQL injection** chapter of module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. The module scope is preventing untrusted data from being interpreted as commands, queries, or executable syntax across SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection—combining parameterization, output encoding, testing, and context-aware defenses. For NoSQL, the focus here is **the boundary between input data and query languages expressed as objects**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Phân biệt **giá trị**, **tên field**, **query operator**, **sort**, **projection**, **update operator** và **aggregation stage**.
-2. Nhận diện operator injection khi một scalar do API mong đợi bị thay bằng object mang cấu trúc truy vấn.
-3. Hiểu vì sao TypeScript types, BSON serialization và generic của driver **không thay thế runtime validation**.
-4. Viết validator nhận dữ liệu `unknown` và builder chỉ sử dụng các enum/giá trị đã được kiểm tra.
-5. Áp dụng allowlist cho field, operator, pipeline, projection và update; đồng thời kiểm soát quyền, chi phí truy vấn và second-order injection.
-6. Thiết kế unit test và integration test xác minh dữ liệu không thể quyết định cấu trúc ngoài ý định.
+1. Distinguish **values**, **field names**, **query operators**, **sorts**, **projections**, **update operators**, and **aggregation stages**.
+2. Recognize operator injection when an expected API scalar is replaced by an object carrying query structure.
+3. Understand why TypeScript types, BSON serialization, and driver generics **do not replace runtime validation**.
+4. Write validators accepting `unknown` data and builders that use only validated enums and values.
+5. Apply allowlists for fields, operators, pipelines, projections, and updates; while controlling permissions, query costs, and second-order injection.
+6. Design unit and integration tests proving data cannot dictate unintended structure.
 
-## 2. NoSQL injection có thể xảy ra dù không ghép chuỗi SQL
+## 2. NoSQL Injection Can Happen Without SQL String Concatenation
 
-Một mẫu code dễ mắc lỗi:
+A common vulnerable code pattern:
 
 ```javascript
-// RỦI RO: req.body.status có thể là string, object hoặc array.
+// RISK: req.body.status can be a string, object, or array.
 const tickets = await collection
   .find({ status: req.body.status })
   .toArray();
 ```
 
-Với body:
+With body:
 
 ```json
 {"status": "open"}
 ```
 
-ứng dụng có thể truy vấn đúng mong đợi. Nhưng nếu body là:
+the application queries as expected. Yet if the body is:
 
 ```json
 {"status": {"$ne": "closed"}}
 ```
 
-thì `status` không còn là một chuỗi scalar. Với API query document của MongoDB, object này có thể trở thành điều kiện toán tử. Không cần dấu nháy đơn, dấu chấm phẩy hay lệnh SQL để chứng minh dữ liệu đã bị nâng thành **cấu trúc truy vấn**.
+then `status` is no longer a scalar string. In MongoDB's document-query API, this object becomes an operator condition. Neither single quotes, semicolons, nor SQL commands are needed for data to be promoted into **query structure**.
 
-Một mẫu khác nguy hiểm hơn:
+Another more dangerous pattern:
 
 ```javascript
-// RỦI RO: cho client quyết định toàn bộ filter.
+// RISK: lets the client decide the entire filter.
 const tickets = await collection.find(req.body.filter).toArray();
 ```
 
-Lúc này client có thể điều khiển tên field, điều kiện logic, toán tử, phép kết hợp, và thậm chí khối lượng công việc. Việc object được serialize thành BSON đúng cách không làm cho cấu trúc này trở thành chính sách truy vấn do ứng dụng cho phép.
+Now the client can control field names, logical predicates, operators, combinations, and even workload. Valid BSON serialization of that object does not make its structure an application-approved query policy.
 
-### Những vị trí có thể bị điều khiển
+### Positions That Can Be Controlled
 
-| Vị trí | Ví dụ do code quản lý | Khi client được chọn tùy ý |
+| Position | Example Managed by Code | When Left to Arbitrary Client Choice |
 | --- | --- | --- |
-| Giá trị field | `status: "open"` | Object selector thay thế scalar |
-| Toán tử | `$eq`, `$gte`, `$in` | Thay đổi phép so sánh, mở rộng phạm vi |
-| Kết hợp điều kiện | `$and`, `$or` | Thay đổi logic nghiệp vụ |
-| Tên field | `priority`, `createdAt` | Truy vấn theo field ngoài chính sách |
-| Sort | `createdAt: -1` | Thay field/kiểu sắp xếp, ảnh hưởng kết quả/chi phí |
-| Projection | Chọn field trả về | Trả dữ liệu nội bộ không được phép |
-| Update document | `$set` với key cố định | Thực thi update operator/field ngoài ý định |
-| Aggregation pipeline | `$match`, `$group`, `$lookup` | Thực hiện những stage không được thiết kế |
+| Field value | `status: "open"` | Selector object replaces scalar |
+| Operator | `$eq`, `$gte`, `$in` | Changes comparison, broadens scope |
+| Condition combination | `$and`, `$or` | Alters business logic |
+| Field name | `priority`, `createdAt` | Queries by out-of-policy fields |
+| Sort | `createdAt: -1` | Alters sort fields/order, affecting results/cost |
+| Projection | Picks returned fields | Returns unauthorized internal data |
+| Update document | `$set` with fixed keys | Executes unintended update operators/fields |
+| Aggregation pipeline | `$match`, `$group`, `$lookup` | Executes undesigned stages |
 
-**Không có một cú pháp chung cho tất cả cơ sở dữ liệu NoSQL.** MongoDB, Elasticsearch/OpenSearch, Couchbase, các document database và search DSL khác có parser và API riêng. Bài dùng **MongoDB và TypeScript** làm ví dụ chính, nhưng nguyên tắc chung là không trao quyền viết cú pháp truy vấn cho những đầu vào không đáng tin cậy.
+**No single syntax applies to all NoSQL databases.** MongoDB, Elasticsearch/OpenSearch, Couchbase, other document databases, and search DSLs have distinct parsers and APIs. This lesson uses **MongoDB and TypeScript** as the main examples, yet the general rule holds: never grant untrusted inputs authority to write query syntax.
 
-## 3. Typed không có nghĩa đã được validate
+## 3. "Typed" Does Not Mean "Validated"
 
-TypeScript có thể khai báo:
+TypeScript can declare:
 
 ```typescript
 type TicketStatus = "open" | "pending" | "closed";
 
 function searchByStatus(status: TicketStatus) {
-  // Trình biên dịch biết những giá trị mong muốn.
+  // The compiler knows the intended values.
 }
 ```
 
-Nhưng dữ liệu nhận từ HTTP, JSON, webhook hoặc database cũ đến tại **runtime**. Type annotations bị loại bỏ khi TypeScript được biên dịch thành JavaScript; chúng không tự kiểm tra request.
+However, data received from HTTP, JSON, webhooks, or legacy databases arrives at **runtime**. Type annotations are erased when TypeScript compiles to JavaScript; they do not validate requests automatically.
 
 ```typescript
 type TicketStatus = "open" | "pending" | "closed";
 
-// Sai: phép ép kiểu chỉ thay đổi cách compiler nhìn biến.
+// Wrong: type assertion changes only how the compiler views the variable.
 const status = req.body.status as TicketStatus;
 const filter = { status };
 ```
 
-Nếu `req.body.status` là `{"$ne":"closed"}` thì phép `as TicketStatus` không chuyển object thành string. Tương tự, generic `Filter<Ticket>` trong MongoDB driver giúp mô tả truy vấn, nhưng **bản thân kiểu đó có cho phép các toán tử MongoDB hợp lệ**. An toàn đến từ **ai là người quyết định toán tử**, không chỉ từ việc object có kiểu TypeScript.
+If `req.body.status` is `{"$ne":"closed"}`, `as TicketStatus` does not convert the object into a string. Similarly, the `Filter<Ticket>` generic in the MongoDB driver helps describe queries, yet **that type itself permits valid MongoDB operators**. Safety comes from **who chooses the operators**, not merely from the object having a TypeScript type.
 
-Kiến trúc cần hai ranh giới:
+The architecture needs two boundaries:
 
-1. **Runtime schema validation:** nhận `unknown`, kiểm tra loại object, key được phép, kiểu và giới hạn giá trị.
-2. **Typed query builder:** nhận DTO đã validate, rồi dựng object filter/sort/update từ hằng số và các nhánh code server.
+1. **Runtime schema validation:** accepts `unknown`, validates object shape, allowed keys, types, and value bounds.
+2. **Typed query builder:** accepts the validated DTO and builds filter/sort/update objects from constants and server code branches.
 
 ```mermaid
 flowchart TD
-    A["Input HTTP/JSON/webhook: unknown"] --> B["Parse đúng giao thức"]
+    A["HTTP/JSON/webhook input: unknown"] --> B["Parse per protocol"]
     B --> C{"Runtime validation"}
-    C -->|"Sai loại/key/giới hạn"| D["Từ chối có kiểm soát"]
-    C -->|"Hợp lệ"| E["DTO có kiểu"]
-    F["Danh tính và phạm vi quyền được xác thực"] --> G["Typed query builder phía server"]
+    C -->|"Wrong type/key/bound"| D["Controlled rejection"]
+    C -->|"Valid"| E["Typed DTO"]
+    F["Verified identity and permission scope"] --> G["Server-side typed query builder"]
     E --> G
-    G --> H["Filter, sort, projection cố định"]
+    G --> H["Fixed filter, sort, projection"]
     H --> I["MongoDB driver"]
-    I --> J["Chỉ trả dữ liệu được phép"]
+    I --> J["Return only authorized data"]
 ```
 
-**Bất biến quan trọng:** handler không được validate `parsed` rồi chuyển lại `req.body` hoặc bản JSON gốc vào database. Tất cả những bước sau phải sử dụng **chính đối tượng đã được xác minh**.
+**Critical invariant:** handlers must never validate `parsed` and then pass `req.body` or the original JSON into the database. All downstream steps must consume **only the verified object**.
 
-## 4. Hợp đồng API: nhận lựa chọn nghiệp vụ, không nhận MongoDB syntax
+## 4. API Contract: Accept Business Choices, Not MongoDB Syntax
 
-Giả sử API tìm kiếm ticket nhận JSON:
+Suppose a ticket search API accepts JSON:
 
 ```json
 {
@@ -146,25 +146,25 @@ Giả sử API tìm kiếm ticket nhận JSON:
 }
 ```
 
-Hợp đồng giả định:
+Assumed contract:
 
-| Trường | Kiểu | Quy tắc nghiệp vụ |
+| Field | Type | Business Rules |
 | --- | --- | --- |
-| `status` | String tùy chọn | `open`, `pending` hoặc `closed` |
-| `minPriority` | Number tùy chọn | Số nguyên 1 đến 5 |
-| `sortBy` | String tùy chọn | `created` hoặc `priority` |
-| `direction` | String tùy chọn | `asc` hoặc `desc` |
-| `limit` | Number tùy chọn | Số nguyên 1 đến 50 |
-| `tenantId` | Không nhận từ payload | Lấy từ context xác thực |
-| `ownerId` | Không nhận từ payload | Chính sách quyền do server quyết định |
+| `status` | Optional string | `open`, `pending`, or `closed` |
+| `minPriority` | Optional number | Integer 1 to 5 |
+| `sortBy` | Optional string | `created` or `priority` |
+| `direction` | Optional string | `asc` or `desc` |
+| `limit` | Optional number | Integer 1 to 50 |
+| `tenantId` | Not accepted from payload | Derived from auth context |
+| `ownerId` | Not accepted from payload | Authorization policy decided by server |
 
-API không cho client gửi `filter`, `$or`, `$where`, `pipeline`, `projection` hay `sortExpression` như một ngôn ngữ truy vấn chung. Nếu sản phẩm cần bộ lọc linh hoạt, hãy thiết kế **một ngôn ngữ con** với danh sách field/operator/kiểu và giới hạn rõ ràng.
+The API does not let clients send `filter`, `$or`, `$where`, `pipeline`, `projection`, or `sortExpression` as a general query language. If the product needs flexible filtering, design a **sub-language** with explicit fields, operators, types, and bounds.
 
-Dữ liệu đã được parse đúng dạng JSON vẫn phải kiểm tra về **ý nghĩa nghiệp vụ**. Ví dụ `minPriority=999` là number nhưng không phù hợp miền ưu tiên. Việc giới hạn `limit` giảm chi phí trả kết quả, nhưng không tự khiến mọi query có chi phí thấp.
+Data parsed as valid JSON must still be validated for **business semantics**. For example, `minPriority=999` is a valid number yet outside the priority domain. Capping `limit` reduces result-transfer cost, though it does not guarantee every query is cheap.
 
-## 5. Ví dụ TypeScript: định nghĩa kiểu và runtime validator
+## 5. TypeScript Example: Defining Types and Runtime Validators
 
-### 5.1. Các kiểu nội bộ
+### 5.1. Internal Types
 
 ```typescript
 import { Collection, Filter, ObjectId, Sort } from "mongodb";
@@ -197,9 +197,9 @@ interface TrustedActor {
 }
 ```
 
-`TrustedActor` chỉ được tạo từ **danh tính/tenant đã được server xác thực**. Không cast `req.body` thành `TrustedActor` hoặc cho client tự chọn `userId`/`tenantId`. Nếu sản phẩm có phân quyền theo nhóm/ACL, context phải mang thông tin có thẩm quyền tương ứng.
+`TrustedActor` may be constructed only from **server-authenticated identity/tenant data**. Never cast `req.body` to `TrustedActor` or let clients choose `userId`/`tenantId`. If the product uses group/ACL permissions, the context must carry the corresponding authoritative details.
 
-### 5.2. Parse dữ liệu không tin cậy từ `unknown`
+### 5.2. Parsing Untrusted Data from `unknown`
 
 ```typescript
 const SEARCH_FIELDS = new Set([
@@ -275,30 +275,30 @@ function parseTicketSearch(input: unknown): TicketSearch {
 }
 ```
 
-Đây là một **validator thực sự chạy ở runtime** cho JSON object. Những trường quan trọng:
+This is a **real runtime validator** for a JSON object. Key properties:
 
-- `status` chỉ là scalar string nằm trong enum, không được là object `{"$ne":"closed"}`, array, `null` hay number.
-- `minPriority` là số nguyên 1–5, không có ép kiểu chuỗi `"3"` thành số.
-- `sortBy` và `direction` là những lựa chọn **nghiệp vụ**, chưa phải tên MongoDB field hoặc sort expression.
-- `limit` có mức tối đa; giá trị vô hạn, số thập phân, chuỗi hay quá lớn bị từ chối.
-- Unknown keys bị từ chối, kể cả key có tên là operator, `ownerId`, `tenantId` hoặc những field không được API công bố.
-- Hàm **tạo object mới**; không trả lại nguyên `raw` và không dùng spread để đưa key của client vào query.
+- `status` can only be a scalar string in the enum—never an object `{"$ne":"closed"}`, array, `null`, or number.
+- `minPriority` is an integer 1–5, with no implicit coercion of `"3"` into a number.
+- `sortBy` and `direction` are **business choices**, not raw MongoDB field names or sort expressions.
+- `limit` is capped; `Infinity`, decimals, strings, and oversized integers are rejected.
+- Unknown keys are rejected, including operator names, `ownerId`, `tenantId`, and unpublished fields.
+- The function **constructs a new object**; it never returns `raw` and never spreads client keys into queries.
 
-Nếu dùng thư viện Zod/Joi/JSON Schema validator thay cho logic thủ công, hãy cấu hình **unknown key handling, coercion, kiểu, null, giới hạn, độ sâu** rõ ràng. Chỉ viết TypeScript interface mà không áp dụng schema tại runtime thì chưa đủ.
+If using Zod/Joi/JSON Schema validators instead of manual logic, explicitly configure **unknown key handling, coercion, types, null, bounds, and depth**. Writing a TypeScript interface without applying a runtime schema is insufficient.
 
-### 5.3. Lưu ý về HTTP query string
+### 5.3. Note on HTTP Query Strings
 
-Ví dụ trên giả định input là body JSON đã được parser chuẩn chuyển thành object JavaScript. Trong URL:
+The example above assumes the input is a JSON body parsed into a JavaScript object by a standard parser. In a URL:
 
 ```text
 GET /tickets?minPriority=3&limit=20
 ```
 
-giá trị ban đầu thường là string `"3"` và `"20"`. Nếu nhận query parameters, cần một **adapter riêng** parse chuỗi số nghiêm ngặt, kiểm tra số lượng tham số, rồi tạo DTO. Không dùng `Boolean("false")` hoặc coercion lỏng khiến giá trị mang nghĩa khác với hợp đồng.
+values initially arrive as strings `"3"` and `"20"`. When accepting query parameters, build a **dedicated adapter** that strictly parses numeric strings, checks parameter counts, and produces the DTO. Avoid `Boolean("false")` or loose coercion that changes value meaning relative to the contract.
 
-## 6. Typed query builder: operator chỉ được chọn bởi server
+## 6. Typed Query Builder: Operators Are Selected Only by the Server
 
-Sau khi validator trả `TicketSearch`, code không cần đọc request gốc:
+Once the validator returns `TicketSearch`, downstream code never touches the raw request:
 
 ```typescript
 function buildTicketQuery(
@@ -315,7 +315,7 @@ function buildTicketQuery(
   }
 
   if (criteria.minPriority !== undefined) {
-    // Toán tử do server tạo; dữ liệu đã được kiểm tra kiểu.
+    // Operator created by server; data has already been type-checked.
     filter.priority = { $gte: criteria.minPriority };
   }
 
@@ -328,18 +328,18 @@ function buildTicketQuery(
 }
 ```
 
-**Tại sao builder này an toàn hơn trước operator injection?**
+**Why is this builder safer against operator injection?**
 
-1. `tenantId` và `ownerId` đến từ principal đáng tin, không từ client.
-2. `status` là một chuỗi đã validate; object operator không có đường đi vào `filter.status`.
-3. `$gte` được viết **cố định trong code** cho một tính năng nghiệp vụ có chủ đích.
-4. `sortBy` chỉ map sang `createdAt` hoặc `priority`, không được nhập tên field bất kỳ.
-5. `direction` chỉ map sang số `1` hoặc `-1`.
-6. `_id` là tiêu chí phụ để thứ tự ổn định khi nhiều document có cùng giá trị sort.
+1. `tenantId` and `ownerId` come from a trusted principal, never from the client.
+2. `status` is a validated string; operator objects have no path into `filter.status`.
+3. `$gte` is **hardcoded** for an intentional business feature.
+4. `sortBy` maps only to `createdAt` or `priority`, preventing arbitrary field names.
+5. `direction` maps only to numeric `1` or `-1`.
+6. `_id` acts as a secondary tie-breaker for deterministic ordering when documents share sort values.
 
-Đây là một thiết kế **owner-only read** minh họa. Nếu ứng dụng cho nhóm/cộng tác viên cùng đọc ticket, phải thay điều kiện quyền bằng ACL/policy đúng nghiệp vụ. Cùng tenant **chưa chắc** đủ quyền đọc mọi ticket.
+This illustrates an **owner-only read** design. If the application permits teams/collaborators to read tickets, replace the permission predicate with the proper ACL/policy. Belonging to the same tenant **does not automatically grant** permission to read every ticket.
 
-### 6.1. Thực thi truy vấn và trả DTO tối thiểu
+### 6.1. Executing the Query and Returning a Minimal DTO
 
 ```typescript
 async function searchTickets(
@@ -373,57 +373,57 @@ async function searchTickets(
 }
 ```
 
-Projection và bước map phản hồi giúp tránh đưa `ownerId`/`tenantId` và trường nội bộ không cần thiết vào JSON trả về. Nhưng nếu `priority` hay một field khác là dữ liệu hạn quyền, ứng dụng vẫn cần **field-level authorization**.
+Projection and response mapping avoid returning `ownerId`/`tenantId` and unnecessary internal fields in JSON responses. However, if `priority` or another field is restricted by permissions, the application still needs **field-level authorization**.
 
-Không nên hiểu generic `Collection<Ticket>` hoặc `Filter<Ticket>` như một runtime firewall. Yếu tố quyết định là **nguồn của các field và operator** và việc input được kiểm tra trước khi tạo query.
+Do not treat `Collection<Ticket>` or `Filter<Ticket>` generics as a runtime firewall. What matters is **the origin of fields and operators** and validating input before constructing queries.
 
-### 6.2. Mẫu sai và mẫu đúng ở ranh giới dữ liệu
+### 6.2. Wrong and Right Patterns at the Data Boundary
 
 ```typescript
-// SAI: ép kiểu từ request không phải runtime validation.
+// WRONG: casting request input is not runtime validation.
 const criteria = req.body as TicketSearch;
 const query = buildTicketQuery(criteria, actor);
 
-// ĐÚNG HƯỚNG: xác minh input trước khi chuyển sang builder.
+// RIGHT DIRECTION: verify input before passing to builder.
 const validated = parseTicketSearch(req.body);
 const safeQuery = buildTicketQuery(validated, actor);
 ```
 
-Với dịch vụ thật, handler nên chuyển lỗi validation thành `400` hoặc `422` theo quy ước API, không để stack trace hay query nhạy cảm rơi vào response.
+In a real service, handlers should translate validation errors into `400` or `422` per API conventions, keeping stack traces and sensitive queries out of responses.
 
-## 7. Không dùng spread hoặc deep merge đối với query từ client
+## 7. Do Not Spread or Deep-Merge Client Queries
 
-Một thiết kế ngắn gọn nhưng dễ làm mất ranh giới:
+A concise design that easily breaks boundaries:
 
 ```typescript
-// RỦI RO: bất kỳ key nào trong filter do client gửi đều được nhập vào query.
+// RISK: any key in the client-supplied filter enters the query.
 const filter = {
   tenantId: actor.tenantId,
   ...req.body.filter
 };
 ```
 
-Nếu việc spread diễn ra sau `tenantId`, client có thể ghi đè key trùng. Đổi thứ tự spread giúp tránh một dạng ghi đè, **nhưng vẫn cho phép key và toán tử khác đi vào query**:
+If the spread follows `tenantId`, the client can overwrite duplicate keys. Swapping the spread order avoids one overwrite vector, **yet still lets other keys and operators enter the query**:
 
 ```typescript
-// Vẫn sai về thiết kế nếu req.body chưa được kiểm tra.
+// Still a flawed design if req.body has not been validated.
 const filter = {
   ...req.body,
   tenantId: actor.tenantId
 };
 ```
 
-Hãy xây **object mới chỉ với những field server chấp thuận**, như `buildTicketQuery`. Không dùng một hàm `sanitizeMongoObject` tự viết để sửa tùy tiện các key rồi coi cả object đáng tin; việc xóa một vài ký tự có thể làm đổi ý nghĩa và không giới hạn mọi cấu trúc hợp lệ của engine.
+Build a **new object containing only server-approved fields**, like `buildTicketQuery`. Avoid writing a custom `sanitizeMongoObject` function that mutates keys arbitrarily and then trusts the whole object; stripping a few characters can alter meaning and fails to constrain all valid engine structures.
 
-### 7.1. Liên hệ với prototype pollution
+### 7.1. Connection to Prototype Pollution
 
-Các key đặc biệt như `__proto__`, `constructor` và `prototype` có thể nguy hiểm trong một số utility **merge object** không an toàn của JavaScript. Đó là nhóm lỗi **prototype pollution**, khác với NoSQL operator injection nhưng có thể cùng xuất hiện khi ứng dụng tin cấu trúc object từ client.
+Special keys such as `__proto__`, `constructor`, and `prototype` can be dangerous in unsafe JavaScript **object-merging** utilities. That is **prototype pollution**, distinct from NoSQL operator injection, yet both can arise when applications trust object structures from clients.
 
-Nguyên tắc giảm cả hai nguy cơ: validate danh sách key; tránh deep merge object không tin cậy vào query/configuration/authorization context; tạo object dữ liệu nội bộ mới từ những field cụ thể.
+The principle reducing both risks: validate key lists; avoid deep-merging untrusted objects into queries, configurations, or authorization contexts; construct internal data objects strictly from explicit fields.
 
-## 8. Khi API cần lựa chọn operator: thiết kế ngôn ngữ con có kiểu
+## 8. When APIs Need Operator Selection: Design a Typed Sub-Language
 
-Một dashboard có thể cho người dùng chọn lọc `priority >= 3`. Client nên gửi ý định nghiệp vụ:
+A dashboard may let users filter by `priority >= 3`. The client should send business intent:
 
 ```json
 {
@@ -433,7 +433,7 @@ Một dashboard có thể cho người dùng chọn lọc `priority >= 3`. Clien
 }
 ```
 
-Không nên cho người dùng gửi thẳng cấu trúc MongoDB hay biểu thức không giới hạn:
+Never let users send raw MongoDB syntax or unbounded expressions:
 
 ```json
 {
@@ -443,7 +443,7 @@ Không nên cho người dùng gửi thẳng cấu trúc MongoDB hay biểu th�
 }
 ```
 
-Một builder cố định:
+A fixed builder:
 
 ```typescript
 type PriorityOperator = "eq" | "gte" | "lte";
@@ -480,13 +480,13 @@ function buildPriorityFilter(rule: PriorityRule): Filter<Ticket> {
 }
 ```
 
-**Quan trọng:** `PriorityRule` là kiểu **nội bộ**. Nếu rule đến từ HTTP, phải có **runtime validator riêng** kiểm tra `field`, `operator`, `value` trước khi gọi builder; không dùng `req.body as PriorityRule`.
+**Important:** `PriorityRule` is an **internal** type. If the rule comes from HTTP, a **dedicated runtime validator** must check `field`, `operator`, and `value` before calling the builder; never use `req.body as PriorityRule`.
 
-Bất kỳ operator mới nào cũng cần được xét theo: mục đích nghiệp vụ, kiểu hợp lệ, quyền đọc các field liên quan, độ dài/danh sách/độ sâu, chỉ mục và ngân sách truy vấn.
+Every new operator must be evaluated for: business purpose, valid types, read permissions on referenced fields, length/list/depth limits, indexes, and query budget.
 
-### 8.1. Bộ lọc nhiều trạng thái
+### 8.1. Multi-Status Filtering
 
-Nếu sản phẩm cần điều kiện “trạng thái thuộc một trong ba giá trị”, code có thể tạo `$in`:
+If the product needs a condition "status is one of three values," code can generate `$in`:
 
 ```typescript
 function statusesFilter(statuses: TicketStatus[]): Filter<Ticket> {
@@ -504,11 +504,11 @@ function statusesFilter(statuses: TicketStatus[]): Filter<Ticket> {
 }
 ```
 
-Hàm vẫn giả định `statuses` đã được parse thành array ở ranh giới API. Nó bổ sung kiểm tra ngữ nghĩa trước khi tạo query. Không để client tự gửi một cây `$and`/`$or` tùy ý, đặc biệt là những cây có độ sâu hoặc số nhánh không kiểm soát.
+This assumes `statuses` was already parsed as an array at the API boundary. It adds semantic checks before generating the query. Do not let clients supply arbitrary `$and`/`$or` trees, especially with unchecked depth or branch counts.
 
-## 9. Aggregation pipeline là một chương trình xử lý dữ liệu
+## 9. An Aggregation Pipeline Is a Data-Processing Program
 
-MongoDB aggregation pipeline nhận nhiều stage, chẳng hạn:
+MongoDB aggregation pipelines take multiple stages, such as:
 
 ```javascript
 const pipeline = [
@@ -520,16 +520,16 @@ const pipeline = [
 const counts = await collection.aggregate(pipeline).toArray();
 ```
 
-Đây là **cấu trúc điều khiển xử lý**, không phải dữ liệu hiển thị. Không nhận nguyên pipeline từ request:
+This is **processing control structure**, not displayable data. Never accept raw pipelines from requests:
 
 ```javascript
-// RỦI RO: client có thể tự đặt nhiều stage hoặc expression.
+// RISK: client can specify arbitrary stages or expressions.
 const rows = await collection.aggregate(req.body.pipeline).toArray();
 ```
 
-Tùy quyền database và những stage được hỗ trợ, pipeline không kiểm soát có thể mở rộng phạm vi dữ liệu, tạo thao tác tốn tài nguyên hoặc sử dụng những collection ngoài dự kiến. **Không mặc định rằng thêm một `$match` ở đầu có thể làm an toàn mọi stage mà client cung cấp sau đó.**
+Depending on database privileges and supported stages, uncontrolled pipelines can broaden data scope, trigger expensive operations, or touch unintended collections. **Do not assume prepending `$match` makes arbitrary subsequent client stages safe.**
 
-### 9.1. Builder với stage cố định
+### 9.1. Builder with Fixed Stages
 
 ```typescript
 import { Document } from "mongodb";
@@ -555,20 +555,20 @@ function buildStatusCountPipeline(
 }
 ```
 
-Các stage và field đều do code quyết định. Nếu cho chọn loại thống kê, server nên map enum `countByStatus` hoặc `countByPriority` thành **những pipeline đã được kiểm tra trước**.
+All stages and fields are decided by code. If users may pick a statistic type, the server should map enums like `countByStatus` or `countByPriority` to **pre-vetted pipelines**.
 
-Với stage liên quan collection khác như `$lookup`, phải đánh giá quyền đối với **cả dữ liệu được join**. Chỉ lọc tenant ở collection nguồn chưa đủ nếu pipeline có thể đưa dữ liệu nhạy cảm từ nguồn khác vào kết quả.
+For stages involving other collections such as `$lookup`, evaluate authorization on **joined data as well**. Scoping the source collection by tenant is insufficient if the pipeline can pull sensitive data from another source into the results.
 
-## 10. Sort và projection cũng cần allowlist
+## 10. Sort and Projection Also Require Allowlists
 
-### 10.1. Sắp xếp theo field đã định nghĩa
+### 10.1. Sorting Only by Defined Fields
 
 ```javascript
-// RỦI RO: trường và chiều sort do client tự xây.
+// RISK: sort fields and directions built by the client.
 collection.find(filter).sort(req.body.sort);
 ```
 
-Thay bằng enum `sortBy`/`direction` rồi map sang MongoDB sort:
+Replace with `sortBy`/`direction` enums mapped to a MongoDB sort:
 
 ```typescript
 const field =
@@ -578,16 +578,16 @@ const direction: 1 | -1 =
 const sort: Sort = { [field]: direction, _id: direction };
 ```
 
-Tiêu chí phụ `_id` làm thứ tự xác định hơn khi nhiều document có cùng giá trị sort. Với cursor pagination, điều kiện cursor phải nhất quán với **field, chiều, collation và filter**. Không cho phép client gửi nguyên biểu thức sort phức tạp chỉ vì giao diện có nhiều lựa chọn.
+The secondary `_id` key makes ordering deterministic when documents tie on the primary sort value. For cursor pagination, cursor conditions must remain consistent with **fields, direction, collation, and filters**. Never let clients submit complex raw sort expressions simply because the UI offers multiple options.
 
-### 10.2. Projection và trường nhạy cảm
+### 10.2. Projection and Sensitive Fields
 
 ```javascript
-// Không nên nhận tùy ý những field được trả về.
+// Do not accept arbitrary lists of returned fields.
 collection.find(filter, { projection: req.body.projection });
 ```
 
-Nếu cần `view=summary` hoặc `view=detail`, có thể khai báo:
+If `view=summary` or `view=detail` is needed, declare:
 
 ```typescript
 const SUMMARY_PROJECTION = {
@@ -613,27 +613,27 @@ function selectProjection(
 }
 ```
 
-`view` phải đi qua runtime validation; `canSeeDetail` phải dựa trên **chính sách server**, không lấy từ payload. Cho phép một field theo allowlist kỹ thuật không tự đồng nghĩa người dùng được xem dữ liệu field đó.
+`view` must go through runtime validation; `canSeeDetail` must rely on **server policy**, never on the payload. Including a field in a technical allowlist does not automatically mean the user is authorized to view that field's data.
 
-## 11. Update builder: client chỉ gửi giá trị, không gửi update operator
+## 11. Update Builder: Clients Send Values, Not Update Operators
 
-Một mẫu lỗi:
+A flawed pattern:
 
 ```javascript
-// RỦI RO: client quyết định operator/field cần cập nhật.
+// RISK: client decides operators/fields to update.
 await collection.updateOne(
   { _id: requestedId },
   req.body.update
 );
 ```
 
-Nếu tính năng chỉ cho đổi tiêu đề, API nên nhận:
+If a feature only permits changing the title, the API should accept:
 
 ```json
-{"title": "Tiêu đề mới"}
+{"title": "New Title"}
 ```
 
-và ứng dụng tự tạo `$set`, không nhận cấu trúc update tùy ý:
+and the application builds `$set` itself without accepting arbitrary update structures:
 
 ```typescript
 function parseObjectId(input: unknown): ObjectId {
@@ -677,82 +677,82 @@ async function renameMyTicket(
 }
 ```
 
-Kết quả:
-- ID và title là **giá trị đã kiểm tra**; ID 24 ký tự hex không mặc nhiên là bằng chứng quyền.
-- `$set` và key `title` là **cú pháp cố định trong code**.
-- Filter ghi bị giới hạn bởi `tenantId`/`ownerId` từ danh tính đã xác thực.
-- Ứng dụng kiểm tra `matchedCount` và xử lý lỗi theo chính sách; nếu có quyền theo nhóm/ACL phải áp dụng logic phù hợp.
-- Với state transition hoặc dữ liệu thay đổi đồng thời, cần điều kiện trạng thái/giao dịch để tránh cập nhật trên giả định đã cũ.
+Result:
+- ID and title are **validated values**; a 24-char hex ID is not by itself proof of authorization.
+- `$set` and key `title` are **fixed syntax in code**.
+- The write filter is constrained by `tenantId`/`ownerId` from the verified identity.
+- The application checks `matchedCount` and handles errors per policy; if group/ACL permissions apply, enforce the corresponding logic.
+- For state transitions or concurrently modified data, enforce status conditions or transactions to avoid updating on stale assumptions.
 
-Nếu cho đổi field lồng nhau, không nên nhận tùy ý chuỗi `profile.somePath` từ client. Map những lựa chọn nghiệp vụ như `displayName` sang đường dẫn cố định `profile.displayName`; kiểm tra **quyền cập nhật từng field** và kiểu dữ liệu riêng cho field đó.
+When allowing updates to nested fields, never accept arbitrary `profile.somePath` strings from clients. Map business choices like `displayName` to the fixed path `profile.displayName`; enforce **per-field update authorization** and field-specific data types.
 
-## 12. Regex, điều kiện phức tạp và availability
+## 12. Regex, Complex Conditions, and Availability
 
-Một ứng dụng tìm kiếm có thể để user cung cấp regex:
+A search app might accept regex from users:
 
 ```javascript
-// Không nên nhận mọi regex tự do nếu chức năng chỉ cần tìm chuỗi.
+// Never accept arbitrary regexes when the feature only needs string search.
 const regex = new RegExp(req.body.pattern);
 const rows = await collection.find({ title: { $regex: regex } }).toArray();
 ```
 
-Ngay cả khi không có operator injection theo nghĩa chèn thêm key MongoDB, regex do client quyết định vẫn có thể tạo **ngữ nghĩa tìm kiếm khác** hoặc tiêu hao tài nguyên. Regex phức tạp, lượng dữ liệu lớn, thiếu chỉ mục và truy vấn có wildcard rộng có thể tác động tới availability.
+Even without operator injection in the sense of injecting MongoDB keys, client-chosen regexes can produce **unintended search semantics** or exhaust resources. Complex regexes, large datasets, missing indexes, and wide wildcards can impact availability.
 
-Nếu chỉ cần tìm văn bản:
-1. Ưu tiên tìm kiếm theo trường/chỉ mục và API phù hợp với chức năng.
-2. Nếu phải dùng regex, kiểm tra độ dài, escape các metacharacter khi muốn **literal substring**, hạn chế độ phức tạp và đo query plan.
-3. Đặt giới hạn số bản ghi, thời gian truy vấn và quota cho chủ thể.
-4. Không coi escaping metacharacter là **authorization** hoặc bảo đảm hiệu năng.
+When only text search is needed:
+1. Prefer field/index searches and APIs suited to the feature.
+2. If regex must be used, bound length, escape metacharacters for **literal substrings**, restrict complexity, and inspect query plans.
+3. Enforce result limits, query timeouts, and actor quotas.
+4. Never equate escaping metacharacters with **authorization** or performance guarantees.
 
-Các trường hợp như tìm kiếm không phân biệt hoa/thường, collation theo ngôn ngữ và Unicode cần được xác định rõ theo engine. Không tự lower-case mọi input rồi cho rằng đó là cách chặn NoSQL injection.
+Case-insensitive matching, language collations, and Unicode behavior must be defined explicitly per engine. Never blindly lowercase inputs and assume that blocks NoSQL injection.
 
-## 13. Parser và canonicalization: hai lớp phải hiểu cùng dữ liệu
+## 13. Parsers and Canonicalization: Both Layers Must Agree on Data
 
-### 13.1. URL parser có thể tạo object
+### 13.1. URL Parsers Can Produce Objects
 
-Một số middleware query-string có thể diễn giải key có dấu ngoặc thành cấu trúc lồng nhau:
+Some query-string middleware interprets bracketed keys into nested structures:
 
 ```text
 ?status[$ne]=closed
 ```
 
-Đây là ví dụ về **nguy cơ sai lệch shape**. Không phải mọi framework tự chuyển URL trên thành một MongoDB operator object: hành vi phụ thuộc parser thực tế và cấu hình. Vì vậy phải kiểm tra **dữ liệu mà handler thực sự nhận được** trước khi đưa vào builder.
+This illustrates **shape-mismatch risk**. Not every framework converts that URL into a MongoDB operator object: behavior depends on the actual parser and configuration. Always inspect the **data the handler actually receives** before passing it to a builder.
 
-### 13.2. Trường lặp, null và kiểu ngầm
+### 13.2. Duplicate Fields, Null, and Implicit Types
 
 ```text
 ?status=open&status=closed
 ```
 
-Một framework có thể lấy giá trị đầu, cuối hoặc mảng. Nếu validator kiểm tra một biểu diễn còn consumer dùng biểu diễn khác, ranh giới bị suy yếu. Với trường đơn, hãy **từ chối tham số lặp**, hoặc công bố và áp dụng một quy tắc rõ ràng.
+Frameworks may take the first value, take the last, or produce an array. If the validator checks one representation while the consumer reads another, the boundary weakens. For single-value fields, **reject duplicate parameters**, or publish and enforce an explicit rule.
 
-Phân biệt **thiếu field**, `null`, chuỗi rỗng, mảng, object và giá trị sai kiểu. Với JSON, `minPriority:3` và `minPriority:"3"` không giống nhau; nếu API cho phép chuyển đổi kiểu, việc đó phải là **bước parse tường minh**.
+Distinguish **missing fields**, `null`, empty strings, arrays, objects, and mismatched types. In JSON, `minPriority:3` and `minPriority:"3"` are distinct; if an API permits type conversion, make it an **explicit parsing step**.
 
-### 13.3. Không validate một lần rồi dùng input thô
+### 13.3. Never Validate Once and Then Use Raw Input
 
-Ví dụ anti-pattern:
+Anti-pattern:
 
 ```typescript
 const validated = parseTicketSearch(req.body);
 
-// SAI: bỏ kết quả đã kiểm tra, chuyển nguyên payload vào driver.
+// WRONG: discards validated result and passes raw payload to driver.
 const rows = await collection.find(req.body).toArray();
 ```
 
-Hãy truyền `validated` sang builder. Tránh tự decode lại query parameter, deep-merge input lưu trữ vào filter hoặc normalize sau validation mà không kiểm tra lại. **Dữ liệu từ database cũng không tự biến thành cấu trúc truy vấn đáng tin cậy.**
+Pass `validated` into the builder. Avoid re-decoding query parameters, deep-merging stored inputs into filters, or normalizing after validation without rechecking. **Data from a database does not automatically become trustworthy query structure either.**
 
-## 14. Authorization và quyền database là lớp phòng thủ riêng
+## 14. Authorization and Database Privileges Are Separate Defense Layers
 
-Một filter không có operator injection vẫn có thể đọc dữ liệu trái phép nếu thiếu kiểm tra quyền:
+A filter free of operator injection can still read data without authorization if permission checks are missing:
 
 ```typescript
-// ID được parse an toàn nhưng không có kiểm tra owner/tenant.
+// ID is parsed safely, yet owner/tenant check is missing.
 const rows = await collection.find({
   _id: parseObjectId(req.params.id)
 }).toArray();
 ```
 
-Một chính sách owner-only minh họa:
+An illustrative owner-only policy:
 
 ```typescript
 const rows = await collection.find({
@@ -762,20 +762,20 @@ const rows = await collection.find({
 }).toArray();
 ```
 
-Đây là **authorization cấp đối tượng**. Nếu người dùng được chia sẻ quyền trên ticket, cần kiểm tra ACL hoặc nhóm đúng thiết kế, không giới hạn cứng theo owner khi nghiệp vụ cho phép người khác đọc. Các nguyên tắc cần giữ:
+This is **object-level authorization**. If tickets are shared among users, enforce the proper ACL or group check rather than hardcoding owner-only when business rules allow shared reads. Principles to preserve:
 
-- `tenantId`, `ownerId` và role **không được tin từ request** chỉ vì chúng đúng kiểu.
-- Quyền `read`, `update`, `delete`, `export` có thể khác nhau.
-- Quyền xem ticket không tự cấp quyền xem mọi trường nội bộ.
-- Không trả toàn bộ document rồi chỉ ẩn field nhạy cảm ở frontend.
-- Tài khoản database runtime cần **least privilege**, không có quyền quản trị hoặc truy cập collection không liên quan.
-- Cập nhật phải cưỡng chế quyền/trạng thái tại điểm ghi, xem xét transaction hoặc cập nhật có điều kiện.
+- `tenantId`, `ownerId`, and roles **must never be trusted from the request** merely because they have the right type.
+- `read`, `update`, `delete`, and `export` permissions can differ.
+- Permission to view a ticket does not grant permission to view all internal fields.
+- Never return the entire document and hide sensitive fields only on the frontend.
+- Runtime database accounts need **least privilege**, without admin rights or access to unrelated collections.
+- Updates must enforce permissions/state at the write point; consider transactions or conditional updates.
 
-**Schema validation, typed builder và database authorization là ba biện pháp riêng**. Một test loại bỏ object `$ne` không chứng minh API có quyền đọc mọi ticket mà query có thể trả về.
+**Schema validation, typed builders, and database authorization are three distinct measures.** A test rejecting a `$ne` object does not prove the API restricts which tickets the query is authorized to return.
 
-## 15. So sánh với SQL parameterization và các injection sink khác
+## 15. Comparison with SQL Parameterization and Other Injection Sinks
 
-Với SQL, driver thường tách giá trị qua parameter binding:
+In SQL, drivers typically separate values via parameter binding:
 
 ```python
 cursor.execute(
@@ -784,52 +784,52 @@ cursor.execute(
 )
 ```
 
-Trong MongoDB, driver nhận **object query** nên một object nằm ở vị trí giá trị có thể đồng thời là **cấu trúc toán tử**. `collection.find({status:value})` không tự bảo đảm `value` là string nếu ứng dụng không kiểm tra runtime.
+In MongoDB, the driver takes a **query object**, so an object placed in a value slot can simultaneously act as **operator structure**. `collection.find({status:value})` does not guarantee `value` is a string unless the application validates it at runtime.
 
-Typed query builder có **cùng mục tiêu kiến trúc** với parameterized SQL: giữ cấu trúc do ứng dụng kiểm soát và dữ liệu ở vai trò giá trị. Nhưng không được khẳng định chúng có cơ chế bảo đảm giống hệt placeholder SQL.
+A typed query builder shares the **same architectural goal** as parameterized SQL: keeping structure under application control and confining data to value slots. Yet never claim they provide identical guarantees to SQL placeholders.
 
-| Ngữ cảnh | Rủi ro nếu dữ liệu thành cú pháp | Phòng vệ theo ngữ cảnh |
+| Context | Risk If Data Becomes Syntax | Context-Appropriate Defense |
 | --- | --- | --- |
-| **MongoDB/NoSQL** | Object, operator, pipeline hoặc update ngoài hợp đồng | Runtime schema, typed builder, allowlist |
-| **SQL** | Dữ liệu ghép vào câu SQL | Prepared statement cho giá trị, allowlist identifier |
-| **OS command** | Chuỗi dữ liệu thành command/shell syntax | Executable cố định, argument array, quyền tối thiểu |
-| **LDAP/XPath** | Dữ liệu trở thành biểu thức/filter | Escape/binding đúng cú pháp đích |
-| **Template** | Data bị parse như template source | Template cố định, variable binding |
-| **XSS/HTML** | Data bị parse thành HTML/JS | Output encoding, DOM API an toàn, sanitizer phù hợp |
-| **Prompt injection** | Nội dung ngoài trở thành chỉ thị có thẩm quyền | Phân cấp độ tin cậy, tool authorization bằng code |
+| **MongoDB/NoSQL** | Out-of-contract objects, operators, pipelines, or updates | Runtime schema, typed builder, allowlist |
+| **SQL** | Data concatenated into SQL text | Prepared statements for values, identifier allowlists |
+| **OS command** | Data string becomes command/shell syntax | Structured `argv` APIs, fixed executable, option control |
+| **LDAP/XPath** | Data becomes filter/expression syntax | Target-grammar escaping or binding |
+| **Template** | Data parsed as template source | Trusted templates, variable binding |
+| **XSS/HTML** | Data parsed as HTML/JS | Output encoding, safe DOM APIs, suitable sanitizers |
+| **Prompt injection** | External content becomes authoritative instruction | Separate trust levels, code-enforced tool authorization |
 
-Nếu kết quả MongoDB được đưa vào HTML, template, command hoặc workflow LLM, cần tiếp tục bảo vệ tại **sink tiếp theo**. Việc dữ liệu đi qua BSON serialization không khiến nó trở thành HTML an toàn hay chỉ thị đáng tin cậy.
+If MongoDB results feed into HTML, templates, commands, or LLM workflows, continue protecting at the **next sink**. Passing through BSON serialization does not make data safe HTML or trusted instructions.
 
-## 16. Kiểm thử typed query builder
+## 16. Testing the Typed Query Builder
 
-### 16.1. Ma trận test
+### 16.1. Test Matrix
 
-| Tình huống | Kiểm tra | Kết quả mong đợi |
+| Scenario | Check | Expected Outcome |
 | --- | --- | --- |
-| `status="open"` | Enum string | Chấp nhận |
-| `status={"$ne":"closed"}` | Operator-like object | Từ chối runtime |
-| `status=["open"]` | Array thay scalar | Từ chối |
-| `status=null` | Null khác thiếu | Từ chối theo hợp đồng |
-| JSON có key `$or` | Unknown key/operator | Từ chối |
-| JSON có `tenantId` hoặc `ownerId` | Client tự khai phạm vi | Từ chối |
-| `minPriority=3` dạng number | Giá trị hợp lệ | Tạo điều kiện `$gte` do server sở hữu |
-| `minPriority="3"` dạng string | Không ép kiểu ngầm | Từ chối |
-| `minPriority=0` hoặc `6` | Giới hạn 1–5 | Từ chối |
-| `sortBy="priority"` | Field allowlist | Chỉ sắp theo `priority` |
-| `sortBy="$where"` | Field ngoài allowlist | Từ chối |
-| `direction="desc"` | Chiều sort | Dùng `-1` |
-| `limit=0` hoặc `100000` | Miền kết quả | Từ chối |
-| Query string lặp `status` | Parser consistency | Từ chối hoặc xử lý theo hợp đồng |
-| Danh sách `$in` quá dài | Độ phức tạp | Từ chối trước khi query |
-| Title chứa dấu `$` như văn bản | Update builder | Lưu giá trị literal qua `$set` cố định |
-| User A đọc ticket của B | Object-level authorization | Không trả ticket trái phép |
-| View yêu cầu field nội bộ | Field-level authorization | Không trả field không được phép |
-| Input đã lưu có operator-like object | Second-order injection | Validate lại, không dùng trực tiếp làm query |
-| Regex hoặc pipeline quá phức tạp | Availability | Bị giới hạn theo chính sách |
+| `status="open"` | Enum string | Accepted |
+| `status={"$ne":"closed"}` | Operator-like object | Rejected at runtime |
+| `status=["open"]` | Array instead of scalar | Rejected |
+| `status=null` | Null vs. missing | Rejected per contract |
+| JSON with `$or` key | Unknown key/operator | Rejected |
+| JSON with `tenantId` or `ownerId` | Client self-declares scope | Rejected |
+| `minPriority=3` as number | Valid value | Builds server-owned `$gte` condition |
+| `minPriority="3"` as string | No implicit coercion | Rejected |
+| `minPriority=0` or `6` | Bounds 1–5 | Rejected |
+| `sortBy="priority"` | Field allowlist | Sorts only by `priority` |
+| `sortBy="$where"` | Field outside allowlist | Rejected |
+| `direction="desc"` | Sort direction | Uses `-1` |
+| `limit=0` or `100000` | Result range | Rejected |
+| Duplicate `status` query param | Parser consistency | Rejected or handled per contract |
+| Oversized `$in` list | Complexity | Rejected before query |
+| Title containing `$` as text | Update builder | Stores literal value via fixed `$set` |
+| User A reads B's ticket | Object-level authorization | Does not return unauthorized ticket |
+| View requests internal field | Field-level authorization | Unauthorized field not returned |
+| Stored input has operator-like object | Second-order injection | Revalidated; never used directly as query |
+| Overly complex regex or pipeline | Availability | Bounded by policy |
 
-### 16.2. Ví dụ unit test với Node.js
+### 16.2. Node.js Unit Test Example
 
-Giả sử `parseTicketSearch` và `buildTicketQuery` được export từ module triển khai:
+Assuming `parseTicketSearch` and `buildTicketQuery` are exported from the implementation module:
 
 ```typescript
 import test from "node:test";
@@ -892,59 +892,59 @@ test("builds only approved fields and operators", () => {
 });
 ```
 
-Đây là test **logic validation và builder**, chưa phải test MongoDB. Dự án thật cần cấu hình Node/TypeScript/driver và đường import phù hợp. Không nên coi `as TicketSearch` hoặc mock thành công là bằng chứng rằng endpoint đã kiểm tra dữ liệu mạng.
+These test **validation and builder logic**, not MongoDB itself. Real projects need appropriate Node/TypeScript/driver setup and import paths. Never treat `as TicketSearch` or a passing mock as proof that an endpoint validates network inputs.
 
-### 16.3. Integration test với MongoDB
+### 16.3. Integration Tests with MongoDB
 
-Tạo document **giả lập**, gồm ticket của hai tenant, nhiều owner, trạng thái và mức ưu tiên. Kiểm tra rằng:
+Create **synthetic** documents including tickets across two tenants, multiple owners, statuses, and priorities. Verify that:
 
-1. `{"status":{"$ne":"closed"}}` bị từ chối **trước khi** driver nhận filter.
-2. Truy vấn hợp lệ `minPriority=3` chỉ dùng `$gte` do server tạo và trả đúng bản ghi.
-3. Sort theo `createdAt` hoặc `priority`, kèm `_id`, có thứ tự dự kiến.
-4. Một người không thể đọc hoặc sửa ticket ngoài tenant/owner/ACL.
-5. Projection và response DTO không lộ field nội bộ.
-6. Update chỉ dùng `$set` với key đã định nghĩa, không chấp nhận update document từ client.
-7. Aggregation chỉ có những stage được server khai báo.
-8. Truy vấn có giới hạn số kết quả, timeout và hiệu năng phù hợp trên dữ liệu test.
+1. `{"status":{"$ne":"closed"}}` is rejected **before** the driver receives any filter.
+2. Valid query `minPriority=3` uses only server-created `$gte` and returns expected records.
+3. Sorting by `createdAt` or `priority` with `_id` produces deterministic ordering.
+4. A user cannot read or modify tickets outside their tenant/owner/ACL.
+5. Projections and response DTOs do not leak internal fields.
+6. Updates use only `$set` with defined keys and reject client-supplied update documents.
+7. Aggregations contain only server-declared stages.
+8. Queries respect result limits, timeouts, and performance targets on test data.
 
-Có thể dùng spy/mock để quan sát **filter được truyền vào driver** và test với database thật để kiểm tra **ngữ nghĩa BSON/operator**. Một unit test chỉ kiểm tra lời gọi hàm không đủ chứng minh toàn bộ ranh giới injection và authorization.
+You can use spies/mocks to inspect **the filter passed to the driver** and test against a real database to verify **BSON/operator semantics**. A unit test checking only function calls cannot prove the full injection and authorization boundary.
 
-### 16.4. Fuzz và property-based testing
+### 16.4. Fuzz and Property-Based Testing
 
-Các trường hợp nên sinh tự động: object và array lồng nhau; key `$`, `.__proto__` hoặc dấu chấm; số cực lớn; null/boolean; chuỗi rất dài; danh sách nhiều phần tử; unknown key; khác biệt giữa JSON body và URL query parser.
+Cases to generate automatically: nested objects and arrays; keys with `$`, `.__proto__`, or dots; extreme numbers; null/booleans; very long strings; large lists; unknown keys; discrepancies between JSON bodies and URL query parsers.
 
-Bất biến cần chứng minh: **parser hoặc từ chối input, hoặc tạo DTO có kiểu/giới hạn hợp lệ; builder không sinh field/operator/stage nằm ngoài tập server quy định**. Giới hạn tài nguyên của bài test và chạy trên môi trường được phép.
+Invariant to prove: **the parser either rejects the input or produces a validly typed/bounded DTO; the builder never emits fields, operators, or stages outside the server-defined set**. Bound test resources and run only in authorized environments.
 
-## 17. Vận hành và giới hạn tác động
+## 17. Operations and Blast-Radius Limits
 
-Ngay cả truy vấn an toàn trước operator injection vẫn có thể tốn tài nguyên hoặc lộ dữ liệu nếu hệ thống thiếu các lớp khác:
+Even queries safe from operator injection can exhaust resources or leak data if other layers are missing:
 
-- **Index:** thiết kế theo tenant/owner/status và cách sắp xếp; đo bằng query plan/explain.
-- **Giới hạn:** `limit`, độ sâu filter, số phần tử `IN`, độ phức tạp aggregation, pagination.
-- **Timeout:** dùng cơ chế như `maxTimeMS` khi phù hợp, xác minh rằng truy vấn thực sự bị giới hạn.
-- **Quota/rate limit:** tránh một chủ thể lặp lại nhiều truy vấn nặng.
-- **Least privilege:** login database chỉ có quyền trên collection và thao tác cần thiết.
-- **Observability:** log loại truy vấn và lỗi validation, số kết quả/độ trễ; không ghi bừa dữ liệu nhạy cảm vào log.
-- **Data minimization:** trả về ít field cần thiết và kiểm soát cache/export theo quyền.
+- **Indexes:** design around tenant/owner/status and sort orders; measure with query plans/`explain`.
+- **Limits:** `limit`, filter depth, `IN` element counts, aggregation complexity, pagination.
+- **Timeouts:** use mechanisms like `maxTimeMS` where suitable, and verify queries actually get bounded.
+- **Quotas/rate limits:** prevent one actor from repeating heavy queries.
+- **Least privilege:** database logins hold privileges only on required collections and operations.
+- **Observability:** log query types, validation errors, result counts, and latency; avoid logging sensitive data indiscriminately.
+- **Data minimization:** return minimal required fields and enforce permissions on caches and exports.
 
-Một `limit=20` không chứng minh truy vấn nhanh vì engine có thể phải scan/sort nhiều document trước khi trả 20 kết quả.
+A `limit=20` does not guarantee a fast query because the engine may scan or sort many documents before returning 20 rows.
 
-### Second-order NoSQL injection
+### Second-Order NoSQL Injection
 
-Một bộ lọc được người dùng lưu vào database hoặc đến từ webhook vẫn là dữ liệu không tin cậy:
+A filter saved by a user in the database or arriving via webhook remains untrusted data:
 
 ```javascript
 const savedFilter = reportConfig.filter;
 
-// RỦI RO nếu savedFilter chứa cấu trúc query chưa được phê duyệt.
+// RISK if savedFilter contains unapproved query structure.
 const rows = await collection.find(savedFilter).toArray();
 ```
 
-Nếu sản phẩm cho lưu điều kiện tìm kiếm, hãy lưu **DTO nghiệp vụ có schema/version**, validate lại khi đọc và **biên dịch bằng typed query builder hiện tại**. Đừng lưu một MongoDB filter tự do rồi cho rằng nó an toàn vì đã được database lưu trữ.
+If the product allows saving search criteria, store a **versioned/schema-backed business DTO**, revalidate it on read, and **compile it using the current typed query builder**. Never save an arbitrary MongoDB filter and assume it is safe because the database stored it.
 
-## 18. Tình huống vận dụng: báo cáo nhiều tenant
+## 18. Applied Scenario: Multi-Tenant Reporting
 
-Dashboard cho phép:
+A dashboard supports:
 
 ```json
 {
@@ -956,7 +956,7 @@ Dashboard cho phép:
 }
 ```
 
-Thiết kế rủi ro:
+Risky design:
 
 ```javascript
 const filter = {
@@ -969,28 +969,28 @@ const rows = await collection
   .toArray();
 ```
 
-Ở đây, client có thể chi phối cấu trúc filter, sort và projection; ngoài ra không có giới hạn kết quả hay field-level authorization.
+Here, the client can influence filter, sort, and projection structures; additionally, result bounds and field-level authorization are absent.
 
-Hướng thiết kế phù hợp:
+Proper design direction:
 
-1. **Schema runtime** chỉ nhận những trường `statuses`, `minPriority`, `sortBy`, `direction`, `view`; từ chối key khác.
-2. **Enum và miền giá trị:** trạng thái hợp lệ, mảng có số phần tử tối đa, mức ưu tiên là số nguyên đúng miền.
-3. **Typed builder:** server tự tạo `$in` và `$gte` trên field cố định.
-4. **Authorization:** tenant/owner/ACL lấy từ principal xác thực; không từ payload.
-5. **Sort:** map khóa nghiệp vụ sang field/chiều cố định; thêm tie-breaker.
-6. **Projection:** map `view` sang cấu trúc được kiểm soát; chỉ cho field thuộc quyền người gọi.
-7. **Pipeline báo cáo:** stage được server định nghĩa, không nhận JSON pipeline tùy ý.
-8. **Availability:** limit, index, timeout/quota và kiểm soát truy vấn chậm.
-9. **Testing:** thử operator-like object, key lạ, người dùng khác tenant, danh sách dài và dữ liệu lưu trữ được tái sử dụng.
+1. **Runtime schema** accepts only `statuses`, `minPriority`, `sortBy`, `direction`, and `view`; rejects other keys.
+2. **Enums and ranges:** valid statuses, capped array length, priority integer within range.
+3. **Typed builder:** server constructs `$in` and `$gte` on fixed fields.
+4. **Authorization:** tenant/owner/ACL derived from verified principal; never from payload.
+5. **Sort:** map business keys to fixed fields/directions; add a tie-breaker.
+6. **Projection:** map `view` to controlled structures; permit only fields authorized for the caller.
+7. **Report pipeline:** stages defined by the server; no arbitrary JSON pipelines.
+8. **Availability:** limit, indexes, timeouts/quotas, and slow-query controls.
+9. **Testing:** test operator-like objects, unknown keys, cross-tenant users, long lists, and reused stored data.
 
-**Câu hỏi tự đánh giá:** Vì sao `Filter<Ticket>` không đủ để bảo vệ JSON chưa validate? Nếu client gửi `sortBy=internalNotes` thì ai quyết định field đó có thể dùng? Nếu `$lookup` đưa thêm dữ liệu từ collection khác thì quyền cần kiểm tra ở đâu? Nếu một object operator đã được lưu vào database, nó có tự trở thành truy vấn đáng tin cậy hay không?
+**Self-check questions:** Why is `Filter<Ticket>` insufficient to protect unvalidated JSON? If the client sends `sortBy=internalNotes`, who decides whether that field may be used? If `$lookup` brings in data from another collection, where must permissions be checked? If an operator object was already saved in the database, does it automatically become a trusted query?
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Typed query builder là cách giữ ngôn ngữ truy vấn NoSQL dưới quyền của ứng dụng.** Khi API chỉ cần scalar, object như `{"$ne":"closed"}` phải bị từ chối ở runtime. Khi API cần phép so sánh, field động, sort, projection hoặc aggregation, hãy định nghĩa **ngôn ngữ con có kiểu và allowlist**, rồi để server tự tạo operator và stage.
+**A typed query builder keeps the NoSQL query language under the application's authority.** When an API needs only scalars, objects such as `{"$ne":"closed"}` must be rejected at runtime. When an API needs comparisons, dynamic fields, sorting, projections, or aggregations, define a **typed, allowlisted sub-language** and let the server generate operators and stages.
 
-Điểm quyết định không phải “có TypeScript”, “đã serialize BSON” hay “đã dùng driver MongoDB”, mà là **runtime validation + cấu trúc do server sở hữu + chỉ dùng DTO đã kiểm tra**.
+The decisive factor is not "using TypeScript," "BSON serialization," or "using the MongoDB driver," but **runtime validation + server-owned structure + using only the validated DTO**.
 
-Typed query builder không thay thế **authorization, least privilege, semantic validation, giới hạn tài nguyên hoặc output encoding**. Mỗi lần dữ liệu đi vào một bộ diễn giải khác như SQL, shell, LDAP/XPath, template, HTML hoặc LLM tool workflow, phải tiếp tục bảo vệ đúng theo ngữ cảnh đích.
+A typed query builder does not replace **authorization, least privilege, semantic validation, resource limits, or output encoding**. Whenever data enters another interpreter—such as SQL, shell, LDAP/XPath, templates, HTML, or LLM tool workflows—continue defending appropriately for the target context.
 
-Khi review code, hãy hỏi: **“Object này được dựng từ lựa chọn nghiệp vụ đã validate, hay chính nó là một phần ngôn ngữ truy vấn do client cung cấp và được thực thi trực tiếp?”**
+During code review, ask: **"Was this object built from validated business selections, or is it itself a piece of client-supplied query language being executed directly?"**

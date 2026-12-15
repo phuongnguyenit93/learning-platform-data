@@ -1,231 +1,231 @@
-# Default deny trong Network Access Control
+# Default Deny in Network Access Control
 
-## 1. Default deny là gì?
+## 1. What Is Default Deny?
 
-**Default deny** (mặc định từ chối) là nguyên tắc **chỉ cho phép những kết nối đã được phê duyệt rõ ràng**, còn các kết nối không khớp với quy tắc cho phép sẽ bị từ chối tại điểm kiểm soát. Trong bảo mật mạng, đây là một phương pháp nền tảng để quản lý quyền truy cập qua **firewall, ACL, security group, network policy, gateway** và các cơ chế kiểm soát kết nối khác.
+**Default deny** is the principle of **allowing only explicitly approved connections**, while any connection not matching an allow rule is denied at the control point. In network security, it is a foundational approach for managing access via **firewalls, ACLs, security groups, network policies, gateways**, and other connection control mechanisms.
 
-Ví dụ, một ứng dụng có ba lớp: người dùng, dịch vụ API và cơ sở dữ liệu. Người dùng chỉ cần HTTPS đến ứng dụng; API cần truy cập database; máy người dùng **không cần** truy cập database trực tiếp. Nếu mặc định mở toàn bộ, kẻ tấn công chiếm được một máy người dùng có thể dò tìm hoặc kết nối thẳng database. Theo default deny, luồng này bị chặn từ đầu theo chính sách, ngay cả khi chưa phát hiện hành vi tấn công cụ thể.
+For example, an application has three tiers: users, an API service, and a database. Users only need HTTPS to the application; the API needs access to the database; user workstations **do not need** direct database access. If everything is open by default, an attacker who compromises one user machine can scan or connect straight to the database. Under default deny, that flow is blocked up front by policy, even before specific attack behavior is detected.
 
-Trong module **SECURITY_NETWORK_SECURITY**, default deny kết nối trực tiếp với các chủ đề phân đoạn mạng, firewall, VPN, xác thực kết nối, IDS/IPS, kiểm soát DNS, mạng không dây, mạng cloud, phân tích lưu lượng và threat modeling. Nó giúp giới hạn bề mặt tấn công, giảm khả năng di chuyển ngang sau xâm nhập và buộc mỗi kết nối được cấp quyền phải có mục đích.
+In the **SECURITY_NETWORK_SECURITY** module, default deny connects directly to network segmentation, firewalls, VPNs, connection authentication, IDS/IPS, DNS controls, wireless networks, cloud networking, traffic analysis, and threat modeling. It shrinks the attack surface, limits lateral movement after compromise, and forces every permitted connection to have a justified purpose.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-- Phân biệt default deny với allowlist, explicit/implicit deny, least privilege và zero trust.
-- Xây dựng **ma trận lưu lượng được phép** theo nguồn, đích, giao thức, chiều và mục đích.
-- Giải thích khác biệt giữa **stateful** và **stateless** trong xử lý gói phản hồi.
-- Áp dụng nguyên tắc trên firewall, cloud security group và Kubernetes NetworkPolicy.
-- Nhận diện các phụ thuộc hợp lệ dễ bị chặn nhầm, như DNS, NTP, identity, logging và health check.
-- Kiểm thử luồng hợp lệ và không hợp lệ, giám sát deny và triển khai từng bước có kế hoạch khôi phục.
+- Distinguish default deny from allowlists, explicit/implicit deny, least privilege, and Zero Trust.
+- Build an **allowed traffic matrix** by source, destination, protocol, direction, and purpose.
+- Explain the difference between **stateful** and **stateless** handling of return packets.
+- Apply the principle across firewalls, cloud security groups, and Kubernetes NetworkPolicy.
+- Identify legitimate dependencies easily broken by mistake, such as DNS, NTP, identity, logging, and health checks.
+- Test valid and invalid flows, monitor denies, and roll out changes incrementally with rollback plans.
 
-## 2. Default deny khác gì các khái niệm liên quan?
+## 2. How Does Default Deny Differ From Related Concepts?
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Default deny** | Không có quyền rõ ràng thì không được truy cập | Mọi kết nối mới ngoài ma trận đã duyệt bị chặn |
-| **Allowlist** | Khai báo chính xác những luồng được phép | Chỉ API được dùng TCP/5432 tới database |
-| **Explicit deny** | Có một quy tắc từ chối được chỉ rõ | Chặn mạng khách truy cập vùng quản trị |
-| **Implicit deny** | Nếu không rule nào cho phép thì chính sách mặc định là từ chối | Firewall xử lý hết allow rule rồi drop |
-| **Least privilege** | Chỉ cấp quyền tối thiểu cần thực hiện một chức năng | Chỉ service A gọi service B qua port cần thiết |
-| **Zero trust** | Không tin tưởng chỉ vì thiết bị nằm trong mạng nội bộ; kiểm tra liên tục theo tài nguyên và ngữ cảnh | Kiểm tra danh tính, thiết bị và quyền khi truy cập dịch vụ |
-| **Defense in depth** | Bổ sung nhiều lớp bảo vệ | Network deny + mTLS + RBAC + audit log |
+| **Default deny** | Without explicit permission, access is denied | Any new connection outside the approved matrix is blocked |
+| **Allowlist** | Explicitly lists permitted flows | Only the API may use TCP/5432 to the database |
+| **Explicit deny** | A specifically declared deny rule | Blocking the guest network from reaching the management zone |
+| **Implicit deny** | If no rule allows it, the default policy denies | Firewall evaluates all allow rules, then drops |
+| **Least privilege** | Grant only the minimum access needed for a function | Only service A calls service B on the required port |
+| **Zero Trust** | Never trust solely due to being on an internal network; verify continuously by resource and context | Verify identity, device, and authorization on service access |
+| **Defense in depth** | Layer multiple independent controls | Network deny + mTLS + RBAC + audit logs |
 
-**Default deny không đồng nghĩa chặn tất cả.** Một hệ thống chỉ hoạt động khi các kết nối hợp lệ được cho phép và các kết nối không có nhu cầu nghiệp vụ bị từ chối. Cách làm đúng là xây dựng danh sách ngoại lệ có căn cứ, không phải bật một rule chặn toàn bộ rồi mở rộng bừa bãi sau khi ứng dụng lỗi.
+**Default deny does not mean blocking everything.** A system works only when legitimate connections are permitted and connections without business justification are denied. The right approach is building a justified exception list—not turning on a block-all rule and blindly opening wide access after apps break.
 
-**Default deny cũng không thay thế xác thực và phân quyền ứng dụng.** Khi firewall đã cho phép API kết nối database, tài khoản ứng dụng vẫn phải có quyền giới hạn ở tầng dữ liệu; một kết nối hợp lệ về mặt mạng vẫn có thể chứa thao tác trái phép nếu danh tính hoặc ứng dụng bị xâm phạm.
+**Default deny also does not replace application authentication and authorization.** Once the firewall lets the API reach the database, the app's DB account must still have restricted data-layer privileges; a network-valid connection can still carry unauthorized actions if an identity or app is compromised.
 
-## 3. Phạm vi áp dụng: ingress, egress và east–west
+## 3. Scope of Application: Ingress, Egress, and East–West
 
-| Hướng/phạm vi | Ý nghĩa | Ví dụ chính sách |
+| Direction / Scope | Meaning | Policy Example |
 |---|---|---|
-| **Ingress** | Lưu lượng đi vào hệ thống, vùng mạng hoặc workload | Chỉ reverse proxy được tiếp nhận TCP/443 từ Internet |
-| **Egress** | Lưu lượng do workload/vùng khởi tạo đi ra | API chỉ kết nối đến database, resolver và dịch vụ đã duyệt |
-| **North–south** | Giữa nội bộ và môi trường bên ngoài | VPN hoặc firewall biên giới hạn điểm vào từ Internet |
-| **East–west** | Giữa các subnet, máy chủ hoặc workload nội bộ | Frontend chỉ có thể kết nối đến API, không kết nối DB |
-| **Management plane** | Luồng điều khiển/quản trị hạ tầng | Chỉ bastion được phê duyệt truy cập SSH/HTTPS quản trị |
-| **Wireless/guest** | Từ mạng khách/BYOD/IoT đến tài nguyên nội bộ | Guest chỉ được ra Internet qua dịch vụ đã duyệt |
+| **Ingress** | Traffic entering a system, network zone, or workload | Only the reverse proxy accepts TCP/443 from the Internet |
+| **Egress** | Traffic initiated outbound by a workload/zone | API connects only to the database, resolver, and approved services |
+| **North–south** | Between internal infrastructure and external environments | VPN or perimeter firewall limits entry points from the Internet |
+| **East–west** | Between internal subnets, servers, or workloads | Frontend can only reach API, never DB |
+| **Management plane** | Infrastructure control/administration flows | Only an approved bastion reaches admin SSH/HTTPS |
+| **Wireless/guest** | From guest/BYOD/IoT networks to internal resources | Guests only reach the Internet via approved services |
 
-**Điểm thực thi quyết định hiệu quả chính sách.** Nếu hai máy cùng subnet trao đổi trực tiếp mà không đi qua firewall trung tâm, rule deny trên firewall Internet không kiểm soát được luồng đó. Có thể cần host firewall, phân tách VLAN, distributed firewall, CNI policy hoặc giải pháp microsegmentation tại workload.
+**Enforcement placement determines policy effectiveness.** If two hosts on the same subnet communicate directly without crossing a central firewall, a deny rule on the Internet firewall will not control that flow. Host firewalls, VLAN isolation, distributed firewalls, CNI policies, or workload microsegmentation may be needed.
 
-Mỗi đường đi cũng phải kiểm tra cả **IPv4 và IPv6**. Chặn cổng trên IPv4 nhưng không có chính sách IPv6 tương ứng có thể để lại một đường truy cập không mong muốn nếu tài nguyên có địa chỉ IPv6.
+Every path must also be checked for **both IPv4 and IPv6**. Blocking a port on IPv4 without an equivalent IPv6 policy can leave an unintended access path if the resource has an IPv6 address.
 
-## 4. Xây dựng mô hình default deny từ yêu cầu nghiệp vụ
+## 4. Building a Default-Deny Model From Business Requirements
 
-### 4.1. Ví dụ hệ thống bán hàng nhiều vùng
+### 4.1. Example Multi-Zone E-Commerce System
 
-Giả sử một hệ thống có các vùng:
+Assume a system has these zones:
 
-- **Public/DMZ:** cổng HTTPS của frontend.
-- **Application:** API xử lý nghiệp vụ.
-- **Data:** cơ sở dữ liệu đơn hàng.
-- **Management:** bastion để vận hành được xác thực.
-- **Shared services:** DNS, IdP, log collector, NTP và backup.
+- **Public/DMZ:** frontend HTTPS gateway.
+- **Application:** order-processing business API.
+- **Data:** orders database.
+- **Management:** bastion for authenticated operations.
+- **Shared services:** DNS, IdP, log collector, NTP, and backups.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"HTTPS 443"| W["Web frontend / DMZ"]
+    U["Users"] -->|"HTTPS 443"| W["Web frontend / DMZ"]
     W -->|"TCP 8443"| A["API / App zone"]
     A -->|"TCP 5432"| D["Database / Data zone"]
-    M["Bastion quản trị"] -.->|"Quản trị được duyệt"| A
-    M -.->|"Quản trị được duyệt"| D
+    M["Admin bastion"] -.->|"Approved admin"| A
+    M -.->|"Approved admin"| D
     A -.->|"DNS 53"| N["DNS resolver"]
     A -.->|"Telemetry"| L["Log collector"]
-    X["Mạng guest"] -. "Default deny tới vùng nội bộ" .-> D
+    X["Guest network"] -. "Default deny to internal zones" .-> D
 ~~~
 
-**Mũi tên liền** là kết nối nghiệp vụ dự kiến; mũi tên nét đứt mô tả luồng hỗ trợ hoặc luồng bị chặn. Sơ đồ không mô tả mọi chi tiết triển khai: các luồng quản trị và dịch vụ nền cần xác minh với nhóm vận hành.
+**Solid arrows** represent intended business connections; dashed arrows represent supporting or denied flows. The diagram omits every deployment detail: admin flows and background services must be verified with operations teams.
 
-### 4.2. Ma trận truy cập được phép
+### 4.2. Allowed Access Matrix
 
-| Nguồn | Đích | Giao thức/port (minh họa) | Lý do | Quyết định |
+| Source | Destination | Protocol/Port (Illustrative) | Rationale | Decision |
 |---|---|---|---|---|
-| Client được phép | Frontend | TCP/443 | Truy cập ứng dụng | **ALLOW** |
-| Frontend | API | TCP/8443 | Gọi API nội bộ | **ALLOW** |
-| API | Database | TCP/5432 | Đọc/ghi đơn hàng | **ALLOW** |
-| API/Frontend | DNS resolver được duyệt | UDP/TCP 53 | Phân giải tên | **ALLOW** |
-| Workload cần giám sát | Log collector | Port theo agent thực tế | Thu thập sự kiện | **ALLOW**, sau khi xác minh |
-| Bastion | API/DB theo quyền | SSH/HTTPS hoặc cổng quản trị cần thiết | Vận hành có phê duyệt | **ALLOW** có điều kiện |
-| Client | Database | Bất kỳ | Không có nhu cầu trực tiếp | **DENY** |
-| Frontend | Database | Bất kỳ | API chịu trách nhiệm kết nối DB | **DENY** |
-| Guest/IoT | Management | Bất kỳ | Không có quyền quản trị | **DENY** |
-| Nguồn không được liệt kê | Vùng data | Bất kỳ | Chưa có mục đích xác nhận | **DEFAULT DENY** |
+| Authorized client | Frontend | TCP/443 | Application access | **ALLOW** |
+| Frontend | API | TCP/8443 | Internal API call | **ALLOW** |
+| API | Database | TCP/5432 | Read/write orders | **ALLOW** |
+| API/Frontend | Approved DNS resolver | UDP/TCP 53 | Name resolution | **ALLOW** |
+| Monitored workload | Log collector | Actual agent port | Event collection | **ALLOW**, after verification |
+| Bastion | API/DB per role | SSH/HTTPS or needed admin port | Approved operations | Conditional **ALLOW** |
+| Client | Database | Any | No direct business need | **DENY** |
+| Frontend | Database | Any | API owns DB connectivity | **DENY** |
+| Guest/IoT | Management | Any | No administrative privileges | **DENY** |
+| Unlisted sources | Data zone | Any | No confirmed business purpose | **DEFAULT DENY** |
 
-Các port trên là **giả định học tập**, không phải cấu hình thực của mọi ứng dụng. Database có thể dùng cổng khác; log agent có thể dùng nhiều giao thức. Mọi rule allow phải có thông tin nguồn, đích, chiều truy cập, người sở hữu và cách kiểm chứng.
+These ports are **illustrative study assumptions**, not universal configurations. Databases may use other ports; log agents may use other protocols. Every allow rule must record source, destination, direction, owner, and verification method.
 
-### 4.3. Mô hình quyết định
+### 4.3. Decision Model
 
 ~~~mermaid
 flowchart TD
-    A["Nhận gói/kết nối"] --> B["Xác định zone, định danh, trạng thái"]
-    B --> C{"Có quy tắc hợp lệ cho phép?"}
-    C -- "Không" --> X["DENY / DROP; ghi log theo chính sách"]
-    C -- "Có" --> D{"Điều kiện và state đều phù hợp?"}
-    D -- "Có" --> E["ALLOW và giám sát"]
-    D -- "Không" --> X
+    A["Receive packet/connection"] --> B["Identify zone, identity, state"]
+    B --> C{"Valid allow rule exists?"}
+    C -- "No" --> X["DENY / DROP; log per policy"]
+    C -- "Yes" --> D{"Conditions and state match?"}
+    D -- "Yes" --> E["ALLOW and monitor"]
+    D -- "No" --> X
 ~~~
 
-Sơ đồ biểu diễn **ý nghĩa** default deny, không phải thuật toán chung của mọi firewall. Một số sản phẩm áp dụng rule theo thứ tự; một số dùng tập quy tắc allow hợp nhất; một số có default rules riêng không thể thay đổi trực tiếp.
+The diagram depicts the **logic** of default deny, not the exact algorithm of every firewall. Some products evaluate rules sequentially; some union allow rules; some have built-in default rules that cannot be modified directly.
 
-## 5. Cách xử lý rule, implicit deny và thứ tự
+## 5. Rule Evaluation, Implicit Deny, and Ordering
 
-### 5.1. Thứ tự rule trên firewall truyền thống
+### 5.1. Rule Order on Traditional Firewalls
 
-Với những firewall áp dụng **first matching rule**, quy tắc rộng ở trên có thể vô hiệu hóa một quy tắc chặn ở dưới:
+On firewalls enforcing **first matching rule**, an overly broad rule near the top can nullify a block rule below it:
 
 ~~~text
-# Ví dụ LOGIC, không phải syntax của một sản phẩm
+# LOGICAL example, not product-specific syntax
 1. ALLOW  source=10.20.0.0/16       destination=10.30.0.0/16       any
 2. DENY   source=10.20.10.0/24     destination=10.30.40.0/24     any
 3. DENY   other-new-connections
 ~~~
 
-Rule 2 có thể không bao giờ áp dụng cho lưu lượng đã khớp rule 1. Muốn đảm bảo least privilege, phải thu hẹp rule allow và xác minh thứ tự thực tế.
+Rule 2 may never evaluate for traffic already matched by Rule 1. To enforce least privilege, narrow the allow rule and verify actual evaluation order.
 
-### 5.2. Explicit deny và implicit deny
+### 5.2. Explicit Deny and Implicit Deny
 
-**Explicit deny** hữu ích khi cần bảo đảm chặn một nhóm kết nối cụ thể hoặc có counters/log dễ rà soát. **Implicit deny** xuất hiện khi một tập rule không cho phép kết nối và nền tảng tự chặn phần còn lại. Ở AWS security group, chẳng hạn, mô hình chủ yếu là các **rule allow** (không có explicit deny); kết nối không được cho phép sẽ bị loại bỏ theo cơ chế nhóm bảo mật. Ở AWS Network ACL có cả allow/deny theo thứ tự. Ở Kubernetes NetworkPolicy, các rule **allow** từ nhiều NetworkPolicy được **cộng gộp**, nên không dùng cùng tư duy thứ tự rule của firewall.
+**Explicit deny** is useful to guarantee blocking a specific connection group or to track dedicated hit counters/logs. **Implicit deny** occurs when no rule allows a connection and the platform drops the remainder by default. In AWS security groups, for example, the model consists primarily of **allow rules** (no explicit deny); unpermitted connections are dropped by the security group mechanism. AWS Network ACLs have ordered allow/deny rules. In Kubernetes NetworkPolicy, **allow** rules from multiple policies are **additive**, so traditional firewall rule-ordering logic does not apply.
 
-### 5.3. Quy tắc đánh giá một luồng
+### 5.3. Attributes for Evaluating a Flow
 
-Một policy rõ ràng cần mô tả:
+A clear policy should specify:
 
 ~~~text
-source:       nhóm người dùng, subnet, workload label hoặc service identity
-destination:  ứng dụng, database, host, subnet hoặc nhóm đích
-direction:    ingress / egress tại điểm thực thi
+source:       user group, subnet, workload label, or service identity
+destination:  application, database, host, subnet, or target group
+direction:    ingress / egress at enforcement point
 protocol:     TCP / UDP / ICMP / ICMPv6 ...
-port:         port đích hoặc điều kiện theo dịch vụ
-identity:     VPN/thiết bị/nhóm/role khi công nghệ hỗ trợ
-purpose:      nhu cầu nghiệp vụ đã được xác nhận
-owner:        đội chịu trách nhiệm
-evidence:     change ticket + effective rule + kết quả kiểm tra
-expiry:       thời hạn rà soát, nhất là ngoại lệ tạm thời
+port:         destination port or service condition
+identity:     VPN/device/group/role when supported by technology
+purpose:      verified business need
+owner:        accountable team
+evidence:     change ticket + effective rule + test results
+expiry:       review deadline, especially for temporary exceptions
 ~~~
 
-Chỉ nhìn một địa chỉ IP không đủ để chứng minh nguồn hợp lệ trong mọi môi trường: NAT, DHCP, container và cloud workload có thể làm IP thay đổi hoặc đại diện cho nhiều tiến trình. Khi nền tảng hỗ trợ, có thể bổ sung danh tính workload hoặc nhóm tài nguyên để chính sách bám sát tài sản.
+Looking at an IP address alone cannot prove a valid source in every environment: NAT, DHCP, containers, and cloud workloads can change IPs or multiplex processes behind one IP. When supported by the platform, bind policies to workload identities or resource groups so controls follow the asset.
 
-## 6. Stateful và stateless: vì sao chiều phản hồi quan trọng?
+## 6. Stateful and Stateless: Why Does Return Traffic Matter?
 
-### 6.1. Stateful firewall
+### 6.1. Stateful Firewalls
 
-Firewall **stateful** có bộ theo dõi trạng thái kết nối (**connection tracking**). Khi cho phép một luồng mới, firewall có thể nhận diện gói trả lời thuộc cùng kết nối và xử lý theo trạng thái **ESTABLISHED** hoặc tương đương. Với TCP, một kết nối được client khởi tạo tới server TCP/443 thường không cần rule mở toàn bộ cổng động của client ở chiều ngược lại trên **cùng** firewall stateful.
+A **stateful** firewall maintains a connection-tracking table (**connection tracking**). When a new flow is allowed, the firewall recognizes reply packets belonging to the same session and processes them under **ESTABLISHED** (or equivalent) state. For TCP, a connection initiated by a client to server TCP/443 usually does not require a rule opening all dynamic client ports in reverse on the **same** stateful firewall.
 
 ~~~text
-# Pseudocode cho một thiết bị stateful
-ALLOW  tracked ESTABLISHED/RELATED traffic (nếu được thiết bị hỗ trợ)
+# Pseudocode for a stateful device
+ALLOW  tracked ESTABLISHED/RELATED traffic (if supported by device)
 ALLOW  NEW from api-zone to db-host TCP/5432
 ALLOW  NEW from app-zone to approved-resolver UDP/TCP 53
 DENY   other unauthorized NEW traffic
 ~~~
 
-Phải kiểm tra **NAT, conntrack timeout, routing bất đối xứng, invalid packets** và chính sách thực tế. Nếu chiều đi qua firewall A nhưng chiều về đi qua firewall B chưa có trạng thái, luồng có thể bị chặn dù bảng rule trông đúng.
+Still verify **NAT, conntrack timeouts, asymmetric routing, invalid packets**, and live policies. If outbound passes through firewall A while return traffic crosses firewall B without shared state, the flow can be dropped even though rules look right.
 
-### 6.2. Stateless ACL
+### 6.2. Stateless ACLs
 
-**Stateless ACL** xử lý từng gói độc lập mà không dựa vào trạng thái phiên đầy đủ. Để một TCP connection hoạt động, thường phải có rule cho **chiều khởi tạo tới port dịch vụ** và **chiều phản hồi từ port dịch vụ về ephemeral port của client**. Dải cổng động phải xác minh theo hệ điều hành và luồng thực tế; không mở toàn bộ các cổng tùy ý.
+A **stateless ACL** processes each packet independently without full session state. For a TCP connection to succeed, rules are generally required for **the initiated direction to the service port** and **the return direction from the service port to the client's ephemeral ports**. Verify the ephemeral port range per OS and real flows; never open arbitrary port ranges.
 
-| Thuộc tính | Stateful | Stateless |
+| Attribute | Stateful | Stateless |
 |---|---|---|
-| Nhớ phiên | Thường có | Không theo dõi trạng thái phiên tương tự |
-| Gói phản hồi | Có thể được cho phép nhờ trạng thái | Cần policy chiều về phù hợp |
-| Ví dụ nền tảng | Nhiều firewall, host firewall, AWS security group | Một số router ACL, AWS Network ACL |
-| Rủi ro cấu hình | NAT/đường bất đối xứng, hết hạn state | Thiếu rule chiều về, dải ephemeral quá rộng |
+| Session memory | Typically yes | Does not track equivalent session state |
+| Return packets | Often permitted via state | Requires explicit return-direction policy |
+| Platform examples | Many firewalls, host firewalls, AWS security groups | Certain router ACLs, AWS Network ACLs |
+| Config risks | NAT/asymmetric paths, state expiration | Missing return rules, overly broad ephemeral ranges |
 
-### 6.3. ICMP và IPv6
+### 6.3. ICMP and IPv6
 
-Không nên mặc định chặn **toàn bộ ICMP**. **ICMPv4 Fragmentation Needed** và **ICMPv6 Packet Too Big** quan trọng với Path MTU Discovery; một số loại ICMPv6 còn thiết yếu cho Neighbor Discovery và vận hành IPv6. Cần cho phép những loại thông điệp phù hợp với vai trò thiết bị, có giới hạn chống lạm dụng hợp lý.
+Never blindly block **all ICMP**. **ICMPv4 Fragmentation Needed** and **ICMPv6 Packet Too Big** are essential for Path MTU Discovery; several ICMPv6 types are required for Neighbor Discovery and IPv6 operation. Permit the message types needed for the device's role with reasonable abuse rate limits.
 
-Tương tự, **UDP** có thể được firewall stateful theo dõi theo timeout nhưng không có handshake như TCP. DNS, NTP, QUIC, VoIP và giao thức VPN cần được đánh giá riêng. Quy tắc allow TCP/443 không đồng nghĩa đã hỗ trợ HTTP/3, vì QUIC thường sử dụng **UDP/443**.
+Similarly, **UDP** can be tracked by stateful firewalls via timeouts, though it lacks a TCP handshake. DNS, NTP, QUIC, VoIP, and VPN protocols must be evaluated individually. Allowing TCP/443 does not cover HTTP/3, since QUIC typically uses **UDP/443**.
 
-## 7. Default deny egress và kiểm soát di chuyển ngang
+## 7. Default-Deny Egress and Controlling Lateral Movement
 
-### 7.1. Chặn luồng ra ngoài không cần thiết
+### 7.1. Blocking Unneeded Outbound Flows
 
-Một server chỉ có chức năng phục vụ API không nhất thiết được phép kết nối tới mọi địa chỉ Internet. Nếu kẻ tấn công lợi dụng ứng dụng đã bị chiếm quyền, đường egress quá rộng có thể cho phép liên lạc với hạ tầng bên ngoài hoặc gửi dữ liệu ra ngoài. **Egress allowlist** giới hạn những đích hoặc dịch vụ mà workload được phép gọi.
+An API server has no need to connect to arbitrary Internet addresses. If an attacker exploits a compromised application, overly permissive egress allows contacting external infrastructure or exfiltrating data. An **egress allowlist** restricts which destinations or services a workload may call.
 
-Tuy nhiên, trước khi triển khai phải thống kê phụ thuộc:
+Before enforcing, however, inventory dependencies:
 
-- DNS resolver được tổ chức phê duyệt (có thể cần UDP **và** TCP/53).
-- NTP, dịch vụ danh tính và luồng xác thực có liên quan.
-- Container registry, artifact repository và kho cập nhật bảo mật.
-- Secret manager, certificate authority và các API cloud control plane cần thiết.
-- Endpoint của nhà cung cấp SaaS/đối tác đã được duyệt.
-- Dịch vụ giám sát, metrics, log, backup, health check và phục hồi.
+- Organization-approved DNS resolvers (may require both UDP **and** TCP/53).
+- NTP, identity services, and related authentication flows.
+- Container registries, artifact repositories, and security update mirrors.
+- Secret managers, certificate authorities, and required cloud control-plane APIs.
+- Approved SaaS/partner endpoints.
+- Monitoring, metrics, logging, backups, health checks, and recovery services.
 
-Rule kiểu **allow TCP/443 tới toàn bộ Internet** thường không đạt mục tiêu least privilege cho một máy chủ chỉ cần một tập đích nhỏ. Tuy vậy, lọc theo tên miền (FQDN) có giới hạn do CDN, IP thay đổi, DNS cache, DoH/DoT và khả năng xác minh đích của thiết bị; có thể cần egress proxy hoặc cơ chế kiểm soát danh tính dịch vụ.
+Rules like **allow TCP/443 to the entire Internet** generally fail least privilege for a server needing only a small set of targets. Still, FQDN-based filtering has limits due to CDNs, shifting IPs, DNS caching, DoH/DoT, and device verification capabilities; an egress proxy or service-identity mechanism may be required.
 
-### 7.2. East–west và microsegmentation
+### 7.2. East–West and Microsegmentation
 
-Trong mạng phẳng, hai máy nội bộ có thể kết nối với nhau dù không có lý do nghiệp vụ. **Microsegmentation** giới hạn kết nối giữa các nhóm workload: ví dụ web chỉ gọi API, API chỉ gọi database, worker chỉ gọi hàng đợi. Quy tắc thường dựa vào tag, label, service identity hoặc security group, giúp tránh phụ thuộc hoàn toàn vào IP thay đổi.
+In a flat network, any two internal machines can talk regardless of business need. **Microsegmentation** restricts connections between workload groups: e.g., web calls only API, API calls only database, workers call only queues. Rules typically rely on tags, labels, service identities, or security groups to avoid hardcoding shifting IPs.
 
-Nếu cùng một dịch vụ có nhiều đường đi (load balancer, direct IP, service mesh, overlay), phải xác định điểm thực thi có chặn được **tất cả đường không được phép** không. Một rule trên gateway sẽ không giúp khi gói tin đi vòng qua gateway.
+If a service has multiple paths (load balancer, direct IP, service mesh, overlay), verify that enforcement points cover **every unauthorized path**. A rule on a gateway does nothing if packets bypass the gateway.
 
-### 7.3. DNS, VPN, Wi-Fi và cloud
+### 7.3. DNS, VPN, Wi-Fi, and Cloud
 
-**DNS**: mất egress tới resolver có thể làm tất cả ứng dụng không tìm được dịch vụ, dù policy TCP chính xác.  
-**VPN**: đăng nhập VPN thành công không nên đồng nghĩa được truy cập tất cả subnet nội bộ.  
-**Wi-Fi**: guest/BYOD cần phân đoạn và chính sách truy cập khác mạng quản trị.  
-**Cloud**: kiểm tra đồng thời security group, subnet ACL, route table, private endpoint, NAT và policy ở workload.  
-**IDS/IPS**: lưu lượng bị deny cần được ghi nhận hợp lý; IDS/IPS giúp phát hiện và điều tra, nhưng không phải lúc nào cũng thay thế được rule allow/deny.
+**DNS**: losing egress to the resolver can break all applications trying to locate services, even with accurate TCP rules.  
+**VPN**: successful VPN login should not mean access to every internal subnet.  
+**Wi-Fi**: guest/BYOD requires segmentation and policies distinct from management networks.  
+**Cloud**: inspect security groups, subnet ACLs, route tables, private endpoints, NAT, and workload policies together.  
+**IDS/IPS**: denied traffic should be logged appropriately; IDS/IPS aids detection and investigation, though it does not always replace allow/deny rules.
 
-## 8. Các cơ chế phổ biến triển khai default deny
+## 8. Common Mechanisms Implementing Default Deny
 
-| Nền tảng | Cách biểu diễn thường gặp | Điều phải kiểm tra |
+| Platform | Common Representation | What Must Be Checked |
 |---|---|---|
-| Firewall truyền thống | Default policy deny/drop hoặc rule từ chối cuối | Thứ tự rule, zone, NAT và state |
-| Linux nftables/iptables | Policy DROP ở chain/hook phù hợp, thêm allow rules | Loopback, gói đã thiết lập, IPv6, kênh quản trị |
-| AWS Security Group | Chỉ định các rule allow; traffic không được phép bị chặn | Stateful; inbound và outbound; tất cả SG gắn resource |
-| AWS Network ACL | Allow/deny theo thứ tự; implicit deny cuối | Stateless; cả hai chiều và ephemeral ports |
-| Azure Network Security Group | Rule allow/deny theo priority, có default rules | Effective rules, ưu tiên, chiều, trạng thái |
-| Kubernetes NetworkPolicy | Cô lập pod bằng policy chọn pod/chiều; khai báo allow | CNI có thực thi không, nhãn, namespace, tính cộng gộp |
-| ZTNA/identity-aware proxy | Chỉ cấp quyền vào tài nguyên cụ thể sau xác minh danh tính/ngữ cảnh | Chính sách người dùng, thiết bị, đường bypass |
+| Traditional firewall | Default deny/drop policy or final deny rule | Rule order, zones, NAT, and state |
+| Linux nftables/iptables | `DROP` policy on relevant chain/hook, plus allow rules | Loopback, established packets, IPv6, admin channels |
+| AWS Security Group | Specify allow rules; unpermitted traffic is blocked | Stateful; inbound and outbound; all SGs on resource |
+| AWS Network ACL | Ordered allow/deny; implicit deny at end | Stateless; both directions and ephemeral ports |
+| Azure Network Security Group | Priority-ordered allow/deny rules, plus default rules | Effective rules, priorities, direction, state |
+| Kubernetes NetworkPolicy | Isolate pods by selector/direction; declare allows | Whether CNI enforces, labels, namespaces, additive effect |
+| ZTNA/identity-aware proxy | Grants access to specific resource after identity/context verification | User/device policies, bypass paths |
 
-**Bẫy thường gặp:** áp dụng tư duy rule thứ tự của firewall lên Kubernetes NetworkPolicy. Trong Kubernetes, một pod có thể được chọn bởi nhiều policy và các quyền allow của chúng được hợp lại. Không tồn tại thứ tự deny/allow tương đương một ACL có số thứ tự. Một policy tên **default-deny** không vô hiệu hóa các allow khác được tạo hợp lệ.
+**Common trap:** applying sequential firewall rule thinking to Kubernetes NetworkPolicy. In Kubernetes, a pod can be selected by multiple policies, and their allow permissions are unioned. There is no ordered deny/allow list like a numbered ACL. A policy named `default-deny` does not disable other valid allow rules.
 
-## 9. Ví dụ cụ thể: Kubernetes NetworkPolicy
+## 9. Concrete Example: Kubernetes NetworkPolicy
 
-Giả sử namespace **orders** chứa các pod nhãn **app: frontend** và **app: api**. NetworkPolicy chỉ được thực thi nếu plugin mạng **CNI** hỗ trợ NetworkPolicy. Việc tạo thành công tài nguyên bằng Kubernetes API không đủ chứng minh lưu lượng đã bị chặn.
+Assume namespace `orders` holds pods labeled `app: frontend` and `app: api`. NetworkPolicy is enforced only if the **CNI** network plugin supports NetworkPolicy. Successfully creating the resource via the Kubernetes API does not prove traffic is actually blocked.
 
-### 9.1. Cô lập mặc định cả ingress lẫn egress
+### 9.1. Default-Isolating Both Ingress and Egress
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -240,11 +240,11 @@ spec:
     - Egress
 ~~~
 
-**podSelector rỗng** chọn tất cả pod trong namespace **orders**. Policy không có rule allow ingress/egress nên cô lập pod đã chọn theo **cả hai chiều**. Nó không tự áp dụng cho pod trong namespace khác. Bật ngay trên production có thể cắt DNS, truy cập service và luồng giám sát nếu chưa khai báo ngoại lệ.
+An **empty `podSelector`** selects all pods in the `orders` namespace. Having no allow ingress/egress rules isolates selected pods in **both directions**. It does not automatically apply to pods in other namespaces. Turning this on immediately in production can sever DNS, service calls, and monitoring flows unless exceptions are declared first.
 
-### 9.2. Cho frontend gọi API
+### 9.2. Allowing Frontend to Call API
 
-Ở chiều **ingress của API**, cho phép frontend đến TCP/8443:
+On the **API's ingress**, allow frontend to TCP/8443:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -268,7 +268,7 @@ spec:
           port: 8443
 ~~~
 
-Vì frontend cũng bị default-deny **egress**, cần mở chiều đi từ frontend tới API:
+Because frontend is also under default-deny **egress**, open the outbound path from frontend to API:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -292,11 +292,11 @@ spec:
           port: 8443
 ~~~
 
-Khi cả hai phía bị cô lập, **egress của nguồn** và **ingress của đích** phải đồng thời được cho phép theo chính sách hiệu lực. Các policy allow khác trong namespace cũng có thể cộng thêm quyền.
+When both sides are isolated, **source egress** and **destination ingress** must both be permitted by effective policy. Other allow policies in the namespace may also add permissions.
 
-### 9.3. Ngoại lệ DNS
+### 9.3. DNS Exception
 
-Ví dụ sau giả định namespace hệ thống có nhãn **kubernetes.io/metadata.name: kube-system** và pod resolver có nhãn **k8s-app: kube-dns**. Cần **xác minh nhãn thực** trong cluster trước khi dùng, vì CoreDNS/NodeLocal DNSCache và CNI của từng môi trường có thể khác nhau.
+The example below assumes the system namespace has label `kubernetes.io/metadata.name: kube-system` and resolver pods have label `k8s-app: kube-dns`. **Verify actual labels** in your cluster before using, as CoreDNS/NodeLocal DNSCache and CNI setups vary by environment.
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -323,27 +323,27 @@ spec:
           port: 53
 ~~~
 
-Lưu ý: đặt **namespaceSelector và podSelector trong cùng một mục** nghĩa là chọn pod đúng nhãn **trong namespace** được chỉ định. Đặt thành hai mục riêng sẽ mở quyền tới một hợp nhiều tập đích, có thể rộng ngoài ý muốn. Tùy hạ tầng, truy cập ClusterIP, dịch vụ NodeLocal DNSCache hoặc policy ở namespace đích còn có thể cần xử lý riêng.
+Note: placing **`namespaceSelector` and `podSelector` in the same list item** selects pods with matching labels **inside** the specified namespace. Splitting them into two separate list items opens access to the union of both target sets, which may be unintentionally broad. Depending on infrastructure, ClusterIP translation, NodeLocal DNSCache, or destination-namespace policies may require separate handling.
 
-### 9.4. Xem policy và kiểm chứng dataplane
+### 9.4. Inspecting Policies and Verifying the Dataplane
 
 ~~~bash
-# Chỉ đọc cấu hình namespace và workload
+# Read-only inspection of namespace and workload config
 kubectl get networkpolicy -n orders
 kubectl get pods -n orders --show-labels
 kubectl describe networkpolicy default-deny-all -n orders
 
-# Xác minh nhãn namespace và DNS resolver
+# Verify namespace and DNS resolver labels
 kubectl get namespace kube-system --show-labels
 kubectl get pods -n kube-system --show-labels
 ~~~
 
-Sau đó kiểm tra từ một nguồn hợp lệ và nguồn phải bị chặn, đối chiếu với log/counters của CNI. Lệnh xem tài nguyên không thể chứng minh policy đã được thực thi ở tầng truyền gói. Cần cân nhắc service mesh, kube-proxy/eBPF, NAT và đường qua load balancer khi diễn giải kết quả.
+Next, test from both an authorized source and a source that must be blocked, correlating with CNI logs/counters. Simply viewing Kubernetes resources does not prove enforcement at the packet-forwarding layer. Account for service meshes, kube-proxy/eBPF, NAT, and load balancer paths when interpreting results.
 
-## 10. Ví dụ pseudocode trên firewall stateful
+## 10. Stateful Firewall Pseudocode Example
 
 ~~~text
-# PSEUDOCODE: minh họa mục tiêu, không phải cấu hình của sản phẩm cụ thể
+# PSEUDOCODE: illustrates intent, not a specific product configuration
 
 1  ALLOW  tracked ESTABLISHED/RELATED traffic, where supported
 2  ALLOW  frontend-zone -> api-service          TCP/8443    NEW
@@ -354,74 +354,74 @@ Sau đó kiểm tra từ một nguồn hợp lệ và nguồn phải bị chặn
 99 DENY   all remaining unauthorized traffic; log at controlled rate
 ~~~
 
-Thực tế phải xét hướng rule, security zone, chain/hook, vị trí NAT, trạng thái phiên, routing và traffic tới chính firewall. Không được áp dụng pseudocode trực tiếp vì có thể làm mất quyền quản trị hoặc chặn các giao thức điều khiển cần thiết.
+In practice, account for rule direction, security zones, chains/hooks, NAT placement, session state, routing, and traffic addressed to the firewall itself. Never apply pseudocode directly, as doing so can lock out management access or drop essential control protocols.
 
-Các kết nối hạ tầng ít được chú ý cũng phải được xác định: **DHCP, ARP, IPv6 Neighbor Discovery, routing protocols, health checks, dịch vụ phát hiện service, NTP, PKI, IdP, hệ thống backup và giám sát**. Một số gói hoạt động ở tầng liên kết hoặc control plane nên không nằm trong cùng quy tắc xử lý với TCP/UDP ứng dụng.
+Often-overlooked infrastructure connections must also be identified: **DHCP, ARP, IPv6 Neighbor Discovery, routing protocols, health checks, service discovery, NTP, PKI, IdP, backup systems, and monitoring**. Some packets operate at the link layer or control plane and do not go through the same processing path as application TCP/UDP traffic.
 
-## 11. Quy trình đưa default deny vào hệ thống đang chạy
+## 11. Process for Introducing Default Deny to a Live System
 
-### Bước 1 — Xác định phạm vi và người sở hữu
+### Step 1 — Define Scope and Owners
 
-Khoanh vùng tài sản cần bảo vệ, luồng nghiệp vụ, ranh giới tin cậy và nơi đặt policy. Xác định nhóm chịu trách nhiệm, vùng production/staging, yêu cầu sẵn sàng và kênh khôi phục quản trị trong trường hợp cấu hình sai.
+Identify assets to protect, business flows, trust boundaries, and policy enforcement points. Identify accountable teams, production/staging zones, availability requirements, and administrative recovery channels in case of misconfiguration.
 
-### Bước 2 — Thu thập luồng đang sử dụng
+### Step 2 — Collect Currently Observed Flows
 
-Đối chiếu flow logs, firewall logs, VPC flow logs, Kubernetes/CNI telemetry, inventory, tài liệu ứng dụng, cấu hình DNS và phân quyền truy cập. Dữ liệu quan sát giúp đề xuất allow rule nhưng **không có nghĩa mọi luồng hiện có đều hợp lệ**: có thể có kết nối dư thừa hoặc sai cấu hình.
+Correlate flow logs, firewall logs, VPC flow logs, Kubernetes/CNI telemetry, inventories, application docs, DNS configs, and access controls. Observed traffic suggests candidate allow rules, yet **does not mean every existing flow is legitimate**: redundant or misconfigured connections may exist.
 
-### Bước 3 — Lập ma trận và duyệt ngoại lệ
+### Step 3 — Build the Matrix and Approve Exceptions
 
-Với mỗi luồng, ghi **source, destination, protocol, port, direction, mục đích, chủ sở hữu, môi trường, thời hạn và bằng chứng**. Xác định các phụ thuộc như DNS/NTP/IdP, monitoring, artifact registry, backup, health check và quyền quản trị.
+For each flow, record **source, destination, protocol, port, direction, purpose, owner, environment, duration, and evidence**. Identify dependencies such as DNS/NTP/IdP, monitoring, artifact registries, backups, health checks, and management access.
 
-### Bước 4 — Mô phỏng hoặc thử trên phạm vi hẹp
+### Step 4 — Simulate or Test on a Narrow Scope
 
-Nếu nền tảng có **policy simulator, shadow rule hoặc monitor-only**, dùng khả năng đó để đánh giá tác động. Nếu không, thử trong lab hoặc nhóm workload không trọng yếu. Kiểm tra **cả allow lẫn deny**: kết nối hợp lệ phải hoạt động, kết nối không hợp lệ phải bị chặn.
+If the platform offers a **policy simulator, shadow rules, or monitor-only mode**, use it to gauge impact. Otherwise, test in a lab or non-critical workload group. Verify **both allow and deny**: valid connections must succeed, invalid ones must be blocked.
 
-### Bước 5 — Triển khai có đường khôi phục
+### Step 5 — Roll Out With a Recovery Path
 
-Thực hiện theo từng vùng/workload, theo dõi chỉ số ứng dụng và log firewall. Đảm bảo kênh quản trị phù hợp, phương án rollback và người phụ trách thay đổi. Đặc biệt chú ý khi sửa firewall từ xa, đường VPN hoặc security group gắn với chính máy đang dùng để quản trị.
+Deploy zone by zone or workload by workload, watching application metrics and firewall logs. Ensure proper out-of-band admin access, rollback procedures, and change ownership. Exercise extra caution when modifying remote firewalls, VPN paths, or security groups attached to your own admin workstation.
 
-### Bước 6 — Xác minh và bảo trì
+### Step 6 — Verify and Maintain
 
-Kiểm tra API, database, DNS, đăng nhập, TLS, health checks, tác vụ nền, telemetry và backup. Đánh giá deny logs theo source/destination/port, phát hiện các rule mở rộng bất thường, ghi lại lý do và thời điểm hết hạn của ngoại lệ. Mỗi lần thay đổi hệ thống, cloud, dịch vụ hoặc đối tác cần rà soát lại ma trận.
+Test APIs, databases, DNS, logins, TLS, health checks, background jobs, telemetry, and backups. Review deny logs by source/destination/port, spot overly broad rule growth, and document justifications and expiration dates for exceptions. Revisit the matrix whenever systems, cloud setups, services, or partners change.
 
 ~~~mermaid
 flowchart TD
-    A["Inventory và luồng dữ liệu"] --> B["Ma trận allow có chủ sở hữu"]
-    B --> C["Thử nghiệm/simulate"]
-    C --> D{"Luồng hợp lệ hoạt động?"}
-    D -- "Chưa" --> E["Xác minh phụ thuộc, sửa policy"]
+    A["Inventory and data flows"] --> B["Owned allow matrix"]
+    B --> C["Test / simulate"]
+    C --> D{"Legitimate flows work?"}
+    D -- "Not yet" --> E["Verify dependencies, adjust policy"]
     E --> C
-    D -- "Có" --> F["Áp dụng phạm vi nhỏ"]
-    F --> G["Thử cả allow và deny, theo dõi lỗi"]
-    G --> H{"Có sự cố ngoài dự kiến?"}
-    H -- "Có" --> I["Rollback / khôi phục theo kế hoạch"]
+    D -- "Yes" --> F["Apply to narrow scope"]
+    F --> G["Test allow and deny, watch errors"]
+    G --> H{"Unexpected incident?"}
+    H -- "Yes" --> I["Rollback / recover per plan"]
     I --> B
-    H -- "Không" --> J["Vận hành, audit và rà soát"]
+    H -- "No" --> J["Operate, audit, and review"]
 ~~~
 
-## 12. Chẩn đoán lưu lượng bị chặn
+## 12. Diagnosing Blocked Traffic
 
-### 12.1. Nhận diện các nhóm nguyên nhân
+### 12.1. Identifying Root Cause Categories
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| API không kết nối DB | Thiếu egress của API, ingress DB, sai port hoặc route | So sánh ma trận với effective policy cả hai phía |
-| DNS lỗi sau khi bật deny egress | Chưa cho phép resolver/UDP–TCP 53 | Kiểm tra resolver thực, log deny và truy vấn DNS được phép |
-| Chỉ IPv6 không hoạt động | Thiếu policy IPv6, routing hoặc ICMPv6 | Xem AAAA, luật IPv6, Packet Too Big và đường đi |
-| TCP kết nối nhưng ứng dụng vẫn từ chối | TLS, xác thực, RBAC hoặc logic ứng dụng | Xem log ứng dụng, TLS, định danh service |
-| Cloud subnet ACL làm kết nối ngắt | Thiếu rule chiều phản hồi trên ACL stateless | Kiểm tra ephemeral ports và policy chiều về |
-| NetworkPolicy tồn tại nhưng vẫn truy cập được | CNI không thực thi, selector sai hoặc allow khác đang áp dụng | Kiểm tra CNI, nhãn và kết nối thử từ nguồn bị cấm |
-| Chỉ lỗi khi đi qua VPN | Source IP/route khác, DNS split view, firewall zone khác | Ghi source IP thực, vị trí NAT, thiết bị xử lý |
-| Lỗi thất thường | Conntrack timeout, IP động, load balancer, health check | Xem flow logs, session counters và lịch thay đổi |
+| API cannot reach DB | Missing API egress, DB ingress, wrong port, or route | Compare matrix against effective policy on both sides |
+| DNS fails after enabling deny egress | Resolver / UDP–TCP 53 not permitted | Check actual resolver, deny logs, and permitted DNS queries |
+| Only IPv6 fails | Missing IPv6 policy, routing, or ICMPv6 | Inspect AAAA records, IPv6 rules, Packet Too Big, and path |
+| TCP connects, app rejects | TLS, auth, RBAC, or app logic | Inspect app logs, TLS, service identity |
+| Cloud subnet ACL breaks connection | Missing return-direction rule on stateless ACL | Check ephemeral ports and return policy |
+| NetworkPolicy exists, yet access works | CNI not enforcing, wrong selector, or another allow applies | Check CNI, labels, and test from forbidden source |
+| Fails only over VPN | Different source IP/route, split-view DNS, different firewall zone | Record actual source IP, NAT point, inspecting device |
+| Intermittent failures | Conntrack timeout, dynamic IP, load balancer, health check | Inspect flow logs, session counters, and change history |
 
-Đừng quy mọi **timeout** cho firewall. Một timeout có thể do dịch vụ không lắng nghe, lỗi định tuyến, MTU/fragmentation, DNS hoặc rate limit. Bằng chứng mạnh nhất là log drop/deny ở đúng điểm thực thi, có thời điểm trùng với luồng bị lỗi.
+Do not blame every **timeout** on the firewall. A timeout can come from an unlistening service, routing error, MTU/fragmentation, DNS, or rate limiting. The strongest evidence is a drop/deny log at the exact enforcement point with a timestamp matching the failed flow.
 
-### 12.2. Ghi lại một luồng cụ thể bằng 5-tuple
+### 12.2. Capturing a Specific Flow by 5-Tuple
 
-**5-tuple** của một kết nối IP thông thường gồm source IP, source port, destination IP, destination port và protocol. Khi điều tra, bổ sung **timestamp, vị trí bắt gói, NAT, state, rule ID, security group, hướng/zone, workload identity**.
+A standard IP connection **5-tuple** consists of source IP, source port, destination IP, destination port, and protocol. During investigation, add **timestamp, capture location, NAT, state, rule ID, security group, direction/zone, and workload identity**.
 
 ~~~text
-Ví dụ điều tra giả định:
+Hypothetical investigation example:
 Source IP:    10.20.10.21
 Source port:  51734
 Destination:  10.20.30.15
@@ -430,100 +430,100 @@ Protocol:     TCP
 Time (UTC):   2026-11-28T03:00:00Z
 Observed:     DENY at internal firewall
 
-Cần kiểm tra:
-- IP nguồn có đúng API không? NAT có làm đổi IP?
-- Rule egress API và ingress DB có đủ không?
-- Firewall có thấy được kết nối NEW và state chiều về?
-- Port 5432 có thật sự mở trên máy DB không?
-- Cấu hình và log nào cho biết chính xác rule đã từ chối?
+Checks needed:
+- Is source IP really the API? Did NAT change the IP?
+- Are API egress and DB ingress rules both sufficient?
+- Did the firewall see the NEW connection and return state?
+- Is port 5432 actually listening on the DB host?
+- Which config and log show the exact rule that denied it?
 ~~~
 
-### 12.3. Công cụ quan sát
+### 12.3. Observation Commands
 
 ~~~bash
-# Linux: đường đi theo routing table đến DB
+# Linux: routing-table path to DB
 ip route get 10.20.30.15
 
-# Xem TCP listeners trên host được phép quản trị
+# View TCP listeners on an administered host
 ss -lntp
 
-# Xem kết nối liên quan tới port 5432
+# View connections related to port 5432
 ss -tn '( dport = :5432 or sport = :5432 )'
 
-# Quan sát gói có liên quan khi được phép bắt lưu lượng
+# Capture relevant packets where packet capture is authorized
 sudo tcpdump -ni any 'host 10.20.30.15 and tcp port 5432'
 
-# Xem cấu hình nftables trên hệ thống có dùng nftables
+# View nftables configuration on systems using nftables
 sudo nft list ruleset
 ~~~
 
-Những lệnh trên chủ yếu phục vụ quan sát. Bắt gói tại host nguồn không chứng minh được vị trí bị drop trên firewall trung gian. Cần kết hợp log của điểm thực thi và điều tra ở tầng ứng dụng.
+These commands are primarily for observation. Capturing packets on the source host does not prove where packets are dropped on an intermediate firewall. Combine enforcement-point logs with application-layer investigation.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Nhận định sai | Giải thích chính xác |
+| Misconception | Accurate Explanation |
 |---|---|
-| “Có firewall Internet là đủ.” | East–west nội bộ có thể không đi qua firewall Internet. |
-| “Cứ đặt deny all cuối là an toàn.” | Rule allow quá rộng phía trước có thể đã cho phép lưu lượng. |
-| “Default deny nghĩa là tắt mọi kết nối.” | Phải có allowlist cho nghiệp vụ và phụ thuộc kỹ thuật hợp lệ. |
-| “Stateful và stateless cấu hình giống nhau.” | Stateless thường cần policy phản hồi riêng. |
-| “Chặn toàn bộ ICMP tốt cho bảo mật.” | Có thể làm hỏng PMTUD và các cơ chế IPv6 thiết yếu. |
-| “Chỉ cần kiểm tra IPv4.” | IPv6 có thể tạo đường vào/ra chưa được kiểm soát. |
-| “Có Kubernetes NetworkPolicy là chắc chắn cô lập.” | Cần CNI hỗ trợ, selector đúng, xem quyền allow cộng gộp và thử dataplane. |
-| “Cho TCP/443 ra mọi đích là least privilege.” | Cần xét giới hạn theo đích, tài nguyên, danh tính và chức năng. |
-| “Kết nối hợp lệ về mạng thì an toàn.” | Tầng ứng dụng vẫn cần authentication, authorization và giám sát. |
-| “Mọi traffic hiện có đều phải được allow.” | Phải xác nhận nhu cầu trước khi hợp thức hóa một kết nối. |
+| “An Internet firewall is enough.” | Internal east–west traffic may never cross the Internet firewall. |
+| “Putting deny-all at the bottom makes it safe.” | An overly broad allow rule above it may already permit the traffic. |
+| “Default deny means turning off all connections.” | Must maintain an allowlist for business needs and valid technical dependencies. |
+| “Stateful and stateless configure the same way.” | Stateless generally requires explicit return-direction policies. |
+| “Blocking all ICMP is good for security.” | Can break PMTUD and essential IPv6 mechanisms. |
+| “Only need to check IPv4.” | IPv6 can leave an uncontrolled inbound/outbound path. |
+| “Having a Kubernetes NetworkPolicy guarantees isolation.” | Requires CNI support, right selectors, checking additive allows, and dataplane tests. |
+| “Allowing TCP/443 to all destinations is least privilege.” | Must consider limits by destination, resource, identity, and function. |
+| “Network-valid connections are secure.” | Application layer still needs authentication, authorization, and monitoring. |
+| “All existing traffic must be allowlisted.” | Business need must be verified before legitimizing a connection. |
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercises
 
-### Bài 1 — Lập ma trận truy cập
+### Exercise 1 — Building an Access Matrix
 
-Một frontend phục vụ người dùng qua HTTPS/443, gọi API qua TCP/8443; API gọi database TCP/5432. Hãy xác định ba luồng cần cho phép và ba luồng cần chặn.
+A frontend serves users over HTTPS/443 and calls an API over TCP/8443; the API calls a database on TCP/5432. Identify three flows to allow and three flows to deny.
 
-**Gợi ý:** allow client → frontend:443, frontend → API:8443, API → database:5432. Deny client → database, frontend → database, guest → management. Bổ sung DNS/identity/logging sau khi xác nhận kiến trúc.
+**Hint:** allow client → frontend:443, frontend → API:8443, API → database:5432. Deny client → database, frontend → database, guest → management. Add DNS/identity/logging after confirming the architecture.
 
-### Bài 2 — Stateful và stateless
+### Exercise 2 — Stateful and Stateless
 
-Firewall stateful cho phép kết nối TCP từ client tới server port 443. Có cần mở toàn bộ ephemeral ports từ server về client không? Câu trả lời thay đổi ra sao với subnet ACL stateless?
+A stateful firewall allows a TCP connection from client to server port 443. Do you need to open all ephemeral ports from server to client? How does the answer change for a stateless subnet ACL?
 
-**Gợi ý:** thiết bị stateful thường xử lý phản hồi dựa trên trạng thái đã ghi nhận. ACL stateless cần policy chiều phản hồi phù hợp. Phải xét NAT, routing, dải cổng và cơ chế thiết bị.
+**Hint:** a stateful device usually handles responses based on recorded state. A stateless ACL requires explicit return-direction policy. Account for NAT, routing, port ranges, and device mechanics.
 
-### Bài 3 — Cô lập Kubernetes
+### Exercise 3 — Kubernetes Isolation
 
-Sau khi bật default-deny-all trong namespace, frontend không phân giải được DNS. Hãy nêu ba giả thuyết kiểm tra.
+After enabling `default-deny-all` in a namespace, the frontend fails to resolve DNS. List three hypotheses to check.
 
-**Gợi ý:** thiếu egress UDP/TCP 53, selector DNS không khớp, resolver thực tế là NodeLocal DNSCache hoặc cách CNI xử lý ClusterIP khác giả định. Đối chiếu resolver, CNI, label và log luồng.
+**Hint:** missing UDP/TCP 53 egress, mismatched DNS selector, actual resolver is NodeLocal DNSCache or CNI handling of ClusterIP differs from assumptions. Check resolver, CNI, labels, and flow logs.
 
-### Bài 4 — Vì sao default deny không đủ?
+### Exercise 4 — Why Default Deny Is Not Enough
 
-Chính sách chỉ cho API truy cập database TCP/5432, nhưng tài khoản database của API có quyền đọc mọi bản ghi. Nếu API bị chiếm quyền, dữ liệu có thể vẫn bị lộ không?
+Policy allows only the API to reach database TCP/5432, yet the API's database account has permission to read all records. If the API is compromised, can data still be exposed?
 
-**Gợi ý:** có. Default deny chặn đường mạng ngoài phạm vi, nhưng không giới hạn hành động của danh tính được phép. Cần quyền tối thiểu, quản lý secrets, audit, giới hạn truy vấn và giám sát dữ liệu.
+**Hint:** yes. Default deny blocks out-of-scope network paths, not actions of an authorized identity. You need least privilege, secrets management, auditing, query limits, and data monitoring.
 
-### Bài 5 — Chẩn đoán luồng bị chặn
+### Exercise 5 — Diagnosing a Blocked Flow
 
-API **10.20.10.21** không kết nối được DB **10.20.30.15:5432** qua cloud network có security group và subnet ACL. Bạn cần tìm những bằng chứng nào?
+API `10.20.10.21` cannot connect to DB `10.20.30.15:5432` across a cloud network with security groups and subnet ACLs. What evidence should you gather?
 
-**Gợi ý:** 5-tuple trước/sau NAT, timestamp, route, effective SG cả nguồn và đích, ACL hai chiều, trạng thái/port DB, flow log và rule deny cụ thể. Không khẳng định nguyên nhân chỉ dựa trên thông báo timeout.
+**Hint:** pre-/post-NAT 5-tuple, timestamp, routes, effective SGs on both source and destination, bidirectional ACLs, DB status/port, flow logs, and specific deny rule. Do not claim root cause from a timeout message alone.
 
-### Bài 6 — Chuyển đổi chính sách egress
+### Exercise 6 — Transitioning Egress Policy
 
-Đội hạ tầng đang dùng allow-all egress và muốn chuyển sang default deny. Đề xuất quy trình có thể giảm gián đoạn.
+An infrastructure team currently uses allow-all egress and wants to move to default deny. Propose a process to minimize disruption.
 
-**Gợi ý:** inventory → thu thập flow logs → xác nhận phụ thuộc với chủ sở hữu → xây ma trận allow → thử nhóm nhỏ → triển khai có rollback → kiểm tra cả kết nối hợp lệ và bị cấm → theo dõi telemetry và rà soát ngoại lệ.
+**Hint:** inventory → collect flow logs → confirm dependencies with owners → build allow matrix → pilot small group → roll out with rollback → test both valid and forbidden connections → monitor telemetry and review exceptions.
 
-## 15. Kết luận và ghi nhớ
+## 15. Conclusion and Key Takeaways
 
-**Default deny là điểm xuất phát của kiểm soát truy cập mạng có chủ đích**: chỉ cho kết nối cần thiết đi qua, từ chối đường không có lý do nghiệp vụ. Hiệu quả phụ thuộc vào việc hiểu tài sản, luồng dữ liệu, trạng thái kết nối, đường đi và các ngoại lệ kỹ thuật. Chính sách an toàn phải bao phủ ingress, egress, east–west, quản trị, IPv4/IPv6 và đặc thù nền tảng.
+**Default deny is the starting point of intentional network access control**: let only required connections pass and deny paths lacking business justification. Effectiveness depends on understanding assets, data flows, connection state, routing paths, and technical exceptions. Safe policies must span ingress, egress, east–west, management, IPv4/IPv6, and platform specifics.
 
-Khi kết hợp với **phân đoạn mạng, VPN, xác thực kết nối, bảo vệ DNS, quản trị cloud, IDS/IPS và phân quyền tầng ứng dụng**, default deny giúp giảm phạm vi tác động khi một máy chủ hoặc tài khoản bị xâm phạm. Thước đo triển khai là **luồng hợp lệ vẫn chạy, luồng ngoài phạm vi bị chặn và mọi ngoại lệ đều có chủ sở hữu, lý do, bằng chứng cùng thời điểm rà soát**.
+When combined with **network segmentation, VPNs, connection authentication, DNS protection, cloud governance, IDS/IPS, and application-layer authorization**, default deny shrinks the blast radius when a server or account is compromised. The measure of success is that **legitimate flows keep working, out-of-scope flows are blocked, and every exception has an owner, justification, evidence, and review date**.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): xây dựng và quản trị firewall policy.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): kiểm soát theo tài nguyên và danh tính.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): danh mục kiểm soát liên quan đến truy cập, bảo vệ truyền thông và giám sát.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): ngữ nghĩa cô lập pod, ingress/egress và cộng gộp quyền.
-- [AWS — Security group rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html): mô hình allow và xử lý stateful.
-- [AWS — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html): quy tắc có thứ tự, stateless, allow/deny.
-- [Microsoft Learn — Network security groups](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview): priority, default rules và effective policy.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): building and managing firewall policies.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): resource- and identity-based access control.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): control families for access control, communications protection, and audit.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): pod isolation, ingress/egress, and additive permission semantics.
+- [AWS — Security group rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html): allow model and stateful behavior.
+- [AWS — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html): ordered, stateless allow/deny rules.
+- [Microsoft Learn — Network security groups](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview): priorities, default rules, and effective policy.

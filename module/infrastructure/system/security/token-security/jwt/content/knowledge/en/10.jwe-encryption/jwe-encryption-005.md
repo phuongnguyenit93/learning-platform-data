@@ -1,33 +1,33 @@
-# IV, nonce và authentication tag trong quy trình mã hóa JWE
+# IV, Nonce, and Authentication Tag in the JWE Encryption Flow
 
-## 1. Ba thành phần giữ vai trò gì?
+## 1. What Roles Do These Three Components Play?
 
-Trong JSON Web Encryption (JWE), **IV (Initialization Vector)**, **nonce** và **authentication tag** là những thành phần quan trọng của phép mã hóa nội dung. Chúng có liên hệ với nhau nhưng không phải cùng một thứ.
+In JSON Web Encryption (JWE), the **IV (Initialization Vector)**, **nonce**, and **authentication tag** are essential components of content encryption. They are related to one another, yet are not the same thing.
 
-- **IV/nonce:** giá trị đầu vào cho thuật toán mã hóa nội dung. Nó giúp mỗi phép mã hóa có trạng thái/đầu vào riêng theo yêu cầu của thuật toán.
-- **Ciphertext:** kết quả mã hóa plaintext bằng CEK và thuật toán `enc`.
-- **Authentication tag:** giá trị xác thực được tạo cùng ciphertext. Bên nhận kiểm tra tag để phát hiện dữ liệu hoặc tham số xác thực bị thay đổi.
+- **IV/nonce:** input value to the content encryption algorithm. It gives each encryption operation a distinct state/input as required by the algorithm.
+- **Ciphertext:** the result of encrypting the plaintext with the CEK and `enc` algorithm.
+- **Authentication tag:** the authentication value generated alongside the ciphertext. The recipient verifies the tag to detect tampered data or authentication parameters.
 
-Trong JWE, trường `iv` mang giá trị IV/nonce ở dạng Base64url. Trường `tag` mang authentication tag cũng ở dạng Base64url. Cả hai đều được truyền cùng token và **không được mã hóa thành bí mật**; tính an toàn đến từ cách thuật toán sử dụng chúng cùng CEK.
+In JWE, the `iv` field carries the Base64url-encoded IV/nonce value. The `tag` field carries the Base64url-encoded authentication tag. Both are transmitted alongside the token and **are not encrypted into secrets**; security comes from how the algorithm uses them together with the CEK.
 
-Bài học này thuộc phần **Mã hóa JWE** của học phần **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`). Nội dung giải thích quy trình và yêu cầu mật mã theo chuẩn JOSE, áp dụng độc lập với ngôn ngữ lập trình và framework.
+This lesson belongs to the **JWE Encryption** section of the **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`) module. The content explains the workflow and cryptographic requirements per the JOSE standard, independent of programming language and framework.
 
-## 2. IV và nonce có phải là một không?
+## 2. Are IV and Nonce the Same Thing?
 
-Trong tài liệu mật mã, hai từ này đôi khi được dùng gần nghĩa, nhưng không nên mặc định chúng có yêu cầu giống nhau:
+In cryptographic literature, these two terms are sometimes used nearly interchangeably, but you should not assume they carry identical requirements:
 
-- **IV** thường được dùng để chỉ giá trị khởi tạo cho một chế độ mã hóa, chẳng hạn CBC.
-- **Nonce** là viết tắt của *number used once*, nhấn mạnh yêu cầu giá trị không được tái sử dụng trong phạm vi mà thuật toán quy định.
-- Với AES-GCM, JWE gọi trường này là `iv`, trong khi tài liệu về AEAD thường gọi giá trị đó là nonce. Vì vậy, khi đọc JWE, có thể hiểu `iv` của GCM chính là nonce đầu vào cho GCM.
-- Với AES-CBC, IV có yêu cầu riêng: phải được tạo ngẫu nhiên và khó dự đoán trước khi mã hóa.
+- **IV** is commonly used to denote the initialization value for a cipher mode, such as CBC.
+- **Nonce** stands for *number used once*, emphasizing the requirement that the value must not be reused within the scope defined by the algorithm.
+- For AES-GCM, JWE names this field `iv`, while AEAD literature typically calls that value a nonce. Therefore, when reading JWE, you can treat GCM's `iv` as the input nonce for GCM.
+- For AES-CBC, the IV has its own requirement: it must be generated randomly and be unpredictable prior to encryption.
 
-**Không phải IV nào cũng có thể dùng lại, và không phải mọi thuật toán đều yêu cầu IV theo cùng một cách.** Phải đọc yêu cầu của thuật toán `enc` cụ thể.
+**Not every IV can be reused, and not every algorithm requires an IV in the same way.** You must read the requirements of the specific `enc` algorithm.
 
-IV/nonce thường không cần bí mật. Người nhận phải có giá trị này để giải mã và kiểm tra tag. Việc công khai IV không làm lộ CEK; nhưng dùng IV sai cách có thể phá vỡ bảo mật ngay cả khi CEK vẫn được giữ kín.
+An IV/nonce generally does not need to be secret. The recipient must have this value to decrypt and verify the tag. Making the IV public does not leak the CEK; however, misusing the IV can break security even while the CEK remains secret.
 
-## 3. Vị trí của IV và tag trong JWE
+## 3. Position of IV and Tag in JWE
 
-JWE Compact Serialization có năm phần:
+JWE Compact Serialization has five parts:
 
 ```text
 BASE64URL(protected-header)
@@ -37,17 +37,17 @@ BASE64URL(protected-header)
 .BASE64URL(authentication-tag)
 ```
 
-| Vị trí | Trường | Chức năng |
+| Position | Field | Function |
 | --- | --- | --- |
-| 1 | Protected header | Chứa `alg`, `enc` và các tham số JOSE được bảo vệ |
-| 2 | Encrypted key | Chứa CEK đã được bảo vệ hoặc rỗng theo `alg` |
-| 3 | IV | IV/nonce đầu vào cho phép mã hóa nội dung |
-| 4 | Ciphertext | Nội dung sau mã hóa |
-| 5 | Authentication tag | Giá trị xác thực do thuật toán nội dung tạo ra |
+| 1 | Protected header | Contains `alg`, `enc`, and integrity-protected JOSE parameters |
+| 2 | Encrypted key | Contains the protected CEK, or empty depending on `alg` |
+| 3 | IV | Input IV/nonce for the content encryption operation |
+| 4 | Ciphertext | Encrypted content |
+| 5 | Authentication tag | Authentication value generated by the content algorithm |
 
-Protected header sau khi Base64url được dùng làm AAD (Additional Authenticated Data). Vì vậy, tag không chỉ gắn với ciphertext mà còn bảo vệ các dữ liệu phụ trợ theo quy tắc của thuật toán.
+The protected header after Base64url encoding is used as AAD (Additional Authenticated Data). Therefore, the tag is not only bound to the ciphertext but also protects auxiliary data according to the algorithm's rules.
 
-Ví dụ hình dạng token (các chuỗi dưới đây chỉ là placeholder, không phải JWE hợp lệ):
+Token shape example (the strings below are placeholders, not a valid JWE):
 
 ```text
 eyJhbGciOiJSU0EtT0FFUC0yNTYiLCJlbmMiOiJBMjU2R0NNIn0
@@ -57,130 +57,130 @@ eyJhbGciOiJSU0EtT0FFUC0yNTYiLCJlbmMiOiJBMjU2R0NNIn0
 .<authentication-tag>
 ```
 
-Trong JSON Serialization, các trường tương ứng là `iv`, `ciphertext` và `tag`. JWE JSON Serialization còn có thể chứa AAD bổ sung. Cấu trúc có thể khác Compact Serialization nhưng nguyên tắc bảo vệ toàn vẹn vẫn do chuẩn JWE/JWA xác định.
+In JSON Serialization, the corresponding fields are `iv`, `ciphertext`, and `tag`. JWE JSON Serialization may also contain additional AAD. The structure differs from Compact Serialization, but the integrity protection principles remain governed by JWE/JWA standards.
 
-## 4. IV/nonce với AES-GCM
+## 4. IV/Nonce with AES-GCM
 
-AES-GCM là một thuật toán AEAD (Authenticated Encryption with Associated Data). Nó vừa mã hóa nội dung, vừa tạo authentication tag để xác minh ciphertext và AAD.
+AES-GCM is an AEAD (Authenticated Encryption with Associated Data) algorithm. It both encrypts the content and produces an authentication tag to verify the ciphertext and AAD.
 
-Trong JWE, các thuật toán GCM có các thông số sau:
+In JWE, the GCM algorithms have the following parameters:
 
-| Thuật toán `enc` | CEK | IV/nonce | Authentication tag |
+| `enc` Algorithm | CEK | IV/nonce | Authentication Tag |
 | --- | ---: | ---: | ---: |
-| `A128GCM` | 128 bit (16 byte) | 96 bit (12 byte) | 128 bit (16 byte) |
-| `A192GCM` | 192 bit (24 byte) | 96 bit (12 byte) | 128 bit (16 byte) |
-| `A256GCM` | 256 bit (32 byte) | 96 bit (12 byte) | 128 bit (16 byte) |
+| `A128GCM` | 128 bits (16 bytes) | 96 bits (12 bytes) | 128 bits (16 bytes) |
+| `A192GCM` | 192 bits (24 bytes) | 96 bits (12 bytes) | 128 bits (16 bytes) |
+| `A256GCM` | 256 bits (32 bytes) | 96 bits (12 bytes) | 128 bits (16 bytes) |
 
-Với các thuật toán này, JWE yêu cầu IV có độ dài 96 bit và tag có độ dài 128 bit. Không tự ý rút ngắn tag hoặc thay đổi độ dài IV.
+For these algorithms, JWE requires a 96-bit IV and a 128-bit tag. Do not arbitrarily truncate the tag or alter the IV length.
 
-### 4.1. Yêu cầu quan trọng nhất: không tái sử dụng nonce với cùng CEK
+### 4.1. The most critical requirement: never reuse a nonce with the same CEK
 
-**Một IV/nonce không được dùng lại với cùng một khóa AES-GCM.** Đây là yêu cầu cốt lõi.
+**An IV/nonce must never be reused with the same AES-GCM key.** This is the core requirement.
 
-Khi cùng CEK và cùng nonce được dùng để mã hóa hai thông điệp:
+When the same CEK and the same nonce are used to encrypt two messages:
 
-- Cơ chế tạo keystream của GCM có thể lặp lại, làm lộ quan hệ giữa các plaintext.
-- Các quan hệ toán học trong quá trình tạo tag có thể bị khai thác.
-- Kẻ tấn công có thể suy luận thông tin và trong một số điều kiện tạo ciphertext/tag giả mạo.
-- Mức độ thiệt hại có thể nghiêm trọng dù CEK chưa bị lấy cắp.
+- GCM's keystream generation mechanism can repeat, exposing relationships between plaintexts.
+- Mathematical relationships in tag generation can be exploited.
+- An attacker can infer information and, under certain conditions, forge valid ciphertexts/tags.
+- The damage can be severe even without the CEK being stolen.
 
-Do đó, không được tái sử dụng IV chỉ vì token trước đó đã hết hạn hoặc đã bị xóa. Yêu cầu nonce uniqueness là yêu cầu ở cấp mật mã, không phụ thuộc việc ứng dụng còn chấp nhận token hay không.
+Therefore, never reuse an IV simply because the previous token has expired or been deleted. The nonce uniqueness requirement is cryptographic and does not depend on whether the application still accepts the token.
 
-### 4.2. Tạo nonce như thế nào?
+### 4.2. How should nonces be generated?
 
-Cách tạo IV phải bảo đảm tính duy nhất với cùng CEK. Trong nhiều triển khai JWE, IV 96 bit được tạo ngẫu nhiên bằng CSPRNG (Cryptographically Secure Pseudorandom Number Generator).
+The IV generation method must guarantee uniqueness for the same CEK. In many JWE implementations, the 96-bit IV is generated randomly using a CSPRNG (Cryptographically Secure Pseudorandom Number Generator).
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-1. Dùng thư viện JOSE hoặc thư viện mật mã có triển khai GCM đã được kiểm chứng.
-2. Không dùng timestamp, UUID thông thường, bộ đếm trong bộ nhớ dễ reset hoặc số ngẫu nhiên không mật mã.
-3. Nếu cùng một CEK được dùng trên nhiều tiến trình/máy chủ, phải bảo đảm chiến lược IV không tạo trùng giữa các node.
-4. Nếu dùng bộ đếm hoặc phân vùng nonce để bảo đảm uniqueness, cần xử lý đồng bộ, restart, backup/restore và failover; không được cấp lại dải nonce đã dùng.
-5. Nếu không thể chứng minh uniqueness trong toàn bộ phạm vi dùng CEK, hãy thay đổi thiết kế để dùng CEK mới hoặc chiến lược nonce an toàn hơn.
+1. Use a JOSE library or a cryptographic library with a verified GCM implementation.
+2. Never use timestamps, standard UUIDs, easily reset in-memory counters, or non-cryptographic random numbers.
+3. If the same CEK is used across multiple processes/servers, ensure the IV strategy cannot cause collisions between nodes.
+4. If using a counter or nonce partitioning to guarantee uniqueness, handle synchronization, restarts, backup/restore, and failover; never reissue previously used nonce ranges.
+5. If uniqueness cannot be proven across the entire scope of CEK usage, change the design to use fresh CEKs or a safer nonce strategy.
 
-Với IV ngẫu nhiên 96 bit, xác suất va chạm tăng theo số lần mã hóa dưới cùng một khóa. Xấp xỉ theo birthday bound, xác suất có ít nhất một va chạm sau `n` lần dùng cùng khóa tỷ lệ với `n(n-1)/2^97` khi `n` còn nhỏ so với không gian nonce. Đây là lý do không nên dùng một CEK lâu dài cho số lượng thông điệp không giới hạn và chỉ dựa vào xác suất ngẫu nhiên.
+With a 96-bit random IV, collision probability increases with the number of encryptions under the same key. Approximated via the birthday bound, the probability of at least one collision after `n` uses of the same key scales with `n(n-1)/2^97` when `n` is small compared to the nonce space. This is why you should not use a single long-lived CEK for an unbounded number of messages while relying solely on random chance.
 
-### 4.3. Vì sao CEK riêng cho từng JWE giúp ích?
+### 4.3. Why does a per-JWE CEK help?
 
-Một thiết kế thường gặp là tạo CEK ngẫu nhiên mới cho từng JWE, sau đó bảo vệ CEK bằng `alg`. Khi mỗi thông điệp có CEK riêng, việc quản lý nonce được giới hạn trong phạm vi từng CEK; không cần duy trì một bộ đếm toàn cục cho tất cả token nếu không tái sử dụng CEK.
+A common design is generating a new random CEK for each JWE, then protecting the CEK via `alg`. When each message has its own CEK, nonce management is scoped to each individual CEK; there is no need to maintain a global counter across all tokens if CEKs are never reused.
 
-Tuy nhiên:
+However:
 
-- Việc tạo CEK vẫn phải dùng nguồn ngẫu nhiên an toàn.
-- Không được tái sử dụng cặp CEK/nonce.
-- Với `dir`, khóa chia sẻ thường được dùng trực tiếp làm CEK và có thể tồn tại lâu dài, nên phải có chiến lược IV uniqueness xuyên suốt mọi lần mã hóa bằng khóa đó.
-- Với các cơ chế ECDH-ES, việc tạo khóa tạm thời và suy ra CEK phải theo đúng JWA; không tự suy luận rằng chỉ cần thay trường IV là mọi khóa phiên đã độc lập.
+- Generating the CEK still requires a secure random source.
+- Never reuse a CEK/nonce pair.
+- With `dir`, the shared key is used directly as the CEK and can be long-lived, so an IV uniqueness strategy is required across every encryption using that key.
+- With ECDH-ES mechanisms, generating ephemeral keys and deriving the CEK must follow JWA; do not assume that merely changing the IV field makes all session keys independent.
 
-## 5. IV với AES-CBC
+## 5. IV with AES-CBC
 
-JWE cũng định nghĩa các thuật toán nội dung AES-CBC-HMAC-SHA2:
+JWE also defines AES-CBC-HMAC-SHA2 content algorithms:
 
 - `A128CBC-HS256`
 - `A192CBC-HS384`
 - `A256CBC-HS512`
 
-Với nhóm thuật toán này:
+For this algorithm group:
 
-- IV có độ dài **128 bit (16 byte)**.
-- IV phải được tạo ngẫu nhiên bằng nguồn ngẫu nhiên mật mã an toàn.
-- IV được truyền trong trường `iv` và không cần giữ bí mật.
-- IV tham gia vào phép tính HMAC, nên thay đổi IV sẽ khiến xác thực thất bại.
+- The IV length is **128 bits (16 bytes)**.
+- The IV must be randomly generated using a cryptographically secure random source.
+- The IV is transmitted in the `iv` field and does not need to remain secret.
+- The IV participates in the HMAC calculation, so modifying the IV causes authentication to fail.
 
-AES-CBC cần IV khó dự đoán trước khi mã hóa. Việc dùng lại IV trong CBC có thể làm lộ mẫu hoặc quan hệ giữa các khối plaintext khi cùng khóa được sử dụng. Do đó, hãy tạo IV mới bằng CSPRNG cho mỗi lần mã hóa theo đúng yêu cầu của thuật toán.
+AES-CBC requires an IV that is unpredictable before encryption. Reusing an IV in CBC can leak patterns or relationships between plaintext blocks when the same key is used. Therefore, generate a fresh IV with a CSPRNG for every encryption per algorithm requirements.
 
-### So sánh yêu cầu IV
+### Comparing IV Requirements
 
-| Đặc điểm | AES-GCM | AES-CBC-HMAC |
+| Characteristic | AES-GCM | AES-CBC-HMAC |
 | --- | --- | --- |
-| Độ dài IV trong JWE | 96 bit | 128 bit |
-| Yêu cầu nổi bật | Duy nhất với cùng CEK | Ngẫu nhiên, không thể dự đoán trước |
-| IV có bí mật không? | Không | Không |
-| IV được xác thực? | Có, qua AEAD tag | Có, qua HMAC |
-| Hậu quả nếu dùng sai | Có thể phá vỡ nghiêm trọng bí mật và toàn vẹn | Có thể lộ mẫu plaintext và làm yếu bảo vệ |
+| IV length in JWE | 96 bits | 128 bits |
+| Prominent requirement | Unique with the same CEK | Random, unpredictable beforehand |
+| Is the IV secret? | No | No |
+| Is the IV authenticated? | Yes, via AEAD tag | Yes, via HMAC |
+| Consequence of misuse | Can severely break confidentiality and integrity | Can leak plaintext patterns and weaken protection |
 
-Không áp dụng quy tắc của GCM cho CBC hoặc ngược lại. Ví dụ, một bộ đếm IV có thể là một cách thiết kế uniqueness cho GCM nếu được triển khai đúng, nhưng không đáp ứng yêu cầu IV ngẫu nhiên/khó dự đoán của AES-CBC.
+Do not apply GCM rules to CBC or vice versa. For example, a counter-based IV can be a valid uniqueness design for GCM if implemented properly, yet fails to meet the random/unpredictable IV requirement of AES-CBC.
 
-## 6. Authentication tag được tạo và kiểm tra ra sao?
+## 6. How Is the Authentication Tag Generated and Verified?
 
-Authentication tag là bằng chứng mật mã để bên nhận kiểm tra rằng nội dung và dữ liệu phụ trợ không bị sửa đổi. Tag được tạo bằng khóa và các đầu vào theo thuật toán `enc`.
+The authentication tag is cryptographic evidence allowing the recipient to verify that the content and auxiliary data have not been altered. The tag is generated using the key and inputs per the `enc` algorithm.
 
-### 6.1. Với AES-GCM
+### 6.1. With AES-GCM
 
-Ở phía phát hành:
+On the issuing side:
 
-1. Chọn CEK có độ dài phù hợp.
-2. Tạo IV 96 bit theo chiến lược nonce an toàn.
-3. Tạo AAD từ protected header và AAD bổ sung nếu cấu trúc JWE sử dụng.
-4. Chạy AES-GCM với CEK, IV, plaintext và AAD.
-5. Nhận ciphertext và tag 128 bit.
-6. Đóng gói IV, ciphertext và tag vào JWE.
+1. Select a CEK of the appropriate length.
+2. Generate a 96-bit IV per a safe nonce strategy.
+3. Construct AAD from the protected header and additional AAD if used by the JWE structure.
+4. Run AES-GCM with CEK, IV, plaintext, and AAD.
+5. Obtain the ciphertext and 128-bit tag.
+6. Package the IV, ciphertext, and tag into the JWE.
 
 ```mermaid
 flowchart TD
     P[Plaintext] --> E[AES-GCM]
     K[CEK] --> E
-    N[IV / nonce 96 bit] --> E
-    A[AAD từ protected header] --> E
+    N[96-bit IV / nonce] --> E
+    A[AAD from protected header] --> E
     E --> C[Ciphertext]
-    E --> T[Tag 128 bit]
-    C --> J[Đóng gói JWE]
+    E --> T[128-bit Tag]
+    C --> J[Assemble JWE]
     T --> J
     N --> J
-    J --> R[Bên nhận]
-    R --> V[Xác thực tag và giải mã]
-    V -->|Hợp lệ| O[Chấp nhận plaintext]
-    V -->|Không hợp lệ| X[Từ chối JWE]
+    J --> R[Recipient]
+    R --> V[Verify tag and decrypt]
+    V -->|Valid| O[Accept plaintext]
+    V -->|Invalid| X[Reject JWE]
 ```
 
-### 6.2. Với AES-CBC-HMAC-SHA2
+### 6.2. With AES-CBC-HMAC-SHA2
 
-CEK của các thuật toán này được chia thành hai phần: khóa HMAC và khóa AES-CBC. Quy trình theo JWA:
+The CEK for these algorithms is split into two halves: the HMAC key and the AES-CBC key. Process per JWA:
 
-1. Mã hóa plaintext bằng AES-CBC với ENC_KEY và IV 128 bit.
-2. Xây dựng AAD từ protected header.
-3. Tạo AL là độ dài AAD tính bằng bit, biểu diễn bằng số nguyên 64 bit big-endian.
-4. Tính MAC trên chuỗi `AAD || IV || ciphertext || AL` bằng MAC_KEY.
-5. Cắt lấy số bit bên trái theo độ dài tag quy định của thuật toán.
+1. Encrypt plaintext with AES-CBC using ENC_KEY and a 128-bit IV.
+2. Construct AAD from the protected header.
+3. Create AL as the AAD length in bits, represented as a 64-bit big-endian integer.
+4. Compute MAC over `AAD || IV || ciphertext || AL` using MAC_KEY.
+5. Truncate to the leftmost bits matching the tag length defined by the algorithm.
 
 ```text
 MAC_INPUT = AAD || IV || CIPHERTEXT || AL
@@ -188,102 +188,102 @@ HMAC_VALUE = HMAC(SHA-2, MAC_KEY, MAC_INPUT)
 TAG = LEFTMOST_REQUIRED_BITS(HMAC_VALUE)
 ```
 
-| Thuật toán | CEK tổng | Độ dài tag |
+| Algorithm | Total CEK | Tag Length |
 | --- | ---: | ---: |
-| `A128CBC-HS256` | 256 bit | 128 bit |
-| `A192CBC-HS384` | 384 bit | 192 bit |
-| `A256CBC-HS512` | 512 bit | 256 bit |
+| `A128CBC-HS256` | 256 bits | 128 bits |
+| `A192CBC-HS384` | 384 bits | 192 bits |
+| `A256CBC-HS512` | 512 bits | 256 bits |
 
-Không tự tạo tag bằng cách hash ciphertext đơn thuần. Phải dùng đúng HMAC, đúng phần khóa, đúng thứ tự dữ liệu và độ dài tag theo JWA.
+Do not invent tags by simply hashing ciphertext. You must use the exact HMAC, key split, input ordering, and tag length specified by JWA.
 
-## 7. Quy trình xác minh ở bên nhận
+## 7. Verification Workflow at the Recipient
 
-Bên nhận không được coi việc giải mã tạo ra một chuỗi plaintext là đủ. Phải xác minh tính toàn vẹn trước khi chấp nhận nội dung.
+The recipient must not consider producing a plaintext string from decryption sufficient. Integrity must be verified before accepting the content.
 
-### 7.1. Quy trình tổng quát
+### 7.1. General workflow
 
-1. Phân tích cấu trúc JWE theo serialization được chấp nhận.
-2. Kiểm tra protected header và đối chiếu `alg`, `enc` với danh sách thuật toán được ứng dụng cho phép.
-3. Chọn khóa tin cậy theo chính sách đã cấu hình; `kid` chỉ là định danh gợi ý, không phải bằng chứng tin cậy.
-4. Dùng `alg` để lấy hoặc suy ra CEK.
-5. Dùng `enc`, CEK, IV, ciphertext và AAD để xác minh tag và giải mã.
-6. Chỉ sau khi xác minh thành công mới chuyển plaintext sang bước xử lý tiếp theo.
-7. Nếu plaintext là JWT lồng nhau, tiếp tục xác minh chữ ký JWS và kiểm tra issuer, audience, thời hạn, loại token và quyền.
+1. Parse the JWE structure according to the accepted serialization.
+2. Inspect the protected header and verify `alg` and `enc` against the application's allowlist.
+3. Select a trusted key per configured policy; `kid` is only a hint, not proof of trust.
+4. Use `alg` to obtain or derive the CEK.
+5. Use `enc`, CEK, IV, ciphertext, and AAD to verify the tag and decrypt.
+6. Pass plaintext to the next processing step only after verification succeeds.
+7. If the plaintext is a nested JWT, proceed to verify the JWS signature and validate issuer, audience, expiration, token type, and permissions.
 
-### 7.2. Không giải phóng plaintext trước khi tag hợp lệ
+### 7.2. Do not release plaintext before the tag is valid
 
-Một số API mật mã hỗ trợ giải mã theo luồng (streaming) và có thể trả ra các đoạn plaintext trước khi kiểm tra tag ở bước cuối. Nếu ứng dụng chuyển các đoạn này tới parser, cơ sở dữ liệu, log hoặc dịch vụ khác trước khi xác thực hoàn tất, kẻ tấn công có thể tác động đến dữ liệu chưa được xác thực.
+Some cryptographic APIs support streaming decryption and may output plaintext chunks before checking the tag at the end. If the application forwards these chunks to a parser, database, log, or another service before authentication finishes, an attacker can influence unauthenticated data.
 
-Quy tắc an toàn:
+Safety rules:
 
-- Giữ plaintext trong bộ đệm riêng trong suốt quá trình xác minh.
-- Chỉ công bố hoặc xử lý plaintext khi API xác nhận tag hợp lệ.
-- Nếu xác minh thất bại, hủy dữ liệu tạm và từ chối toàn bộ JWE.
-- Không xử lý một phần plaintext rồi mới phát hiện tag sai.
-- Với AES-CBC-HMAC, dùng thư viện tuân thủ quy trình xác thực MAC trước khi giải mã CBC để tránh padding oracle.
+- Keep plaintext in an isolated buffer throughout verification.
+- Only expose or process plaintext once the API confirms the tag is valid.
+- If verification fails, discard temporary data and reject the entire JWE.
+- Never process partial plaintext and only discover an invalid tag afterward.
+- With AES-CBC-HMAC, use a library that follows MAC verification before CBC decryption to prevent padding oracles.
 
-### 7.3. So sánh tag an toàn
+### 7.3. Safe tag comparison
 
-Ứng dụng không nên tự viết phép so sánh tag thông thường. Dùng API thư viện thực hiện authenticated decryption hoặc constant-time comparison theo đúng chuẩn. Không chấp nhận tag thiếu, tag sai độ dài hoặc tag không khớp bằng cách tự động thay giá trị mặc định.
+Applications should not write ordinary tag comparison logic themselves. Use library APIs that perform authenticated decryption or constant-time comparison per standard. Never accept missing tags, wrong-length tags, or mismatched tags by substituting defaults.
 
-Thông báo cho client nên thống nhất, chẳng hạn “JWE không hợp lệ”. Không tiết lộ chi tiết nội bộ như sai padding, sai tag, sai khóa hay lỗi giải mã nếu những khác biệt đó có thể trở thành oracle cho kẻ tấn công.
+Client-facing messages should be uniform, such as "Invalid JWE." Do not reveal internal details such as bad padding, bad tag, wrong key, or decryption error if those differences can serve as an oracle for an attacker.
 
-## 8. Những thành phần nào được xác thực?
+## 8. Which Components Are Authenticated?
 
-Với JWE Compact, protected header được dùng làm AAD. Với AES-GCM, AAD, IV, ciphertext và tag tham gia vào quá trình xác thực. Với AES-CBC-HMAC, AAD, IV, ciphertext và độ dài AAD tham gia vào HMAC.
+With Compact JWE, the protected header serves as AAD. With AES-GCM, AAD, IV, ciphertext, and tag participate in authentication. With AES-CBC-HMAC, AAD, IV, ciphertext, and AAD length participate in the HMAC.
 
-| Thành phần | Có bí mật? | Có được xác thực bởi cơ chế nội dung? |
+| Component | Confidential? | Authenticated by Content Mechanism? |
 | --- | --- | --- |
-| Protected header | Không | Có, thông qua AAD |
-| IV | Không | Có |
-| Ciphertext | Không phải plaintext | Có |
-| Authentication tag | Không | Là giá trị được kiểm tra |
-| AAD bổ sung (nếu dùng) | Không | Có, theo cấu trúc JSON Serialization |
-| Unprotected header trong JWE JSON | Không | Không được tag nội dung bảo vệ trực tiếp |
-| Encrypted key | Được bảo vệ bởi cơ chế `alg` | Được xử lý trong bước quản lý khóa, không phải AAD nội dung |
+| Protected header | No | Yes, via AAD |
+| IV | No | Yes |
+| Ciphertext | Not plaintext | Yes |
+| Authentication tag | No | Is the value being checked |
+| Additional AAD (if used) | No | Yes, per JSON Serialization structure |
+| Unprotected header in JSON JWE | No | Not directly protected by content tag |
+| Encrypted key | Protected by `alg` mechanism | Handled in key management step, not content AAD |
 
-Protected header và AAD có thể đọc được; xác thực không có nghĩa là mã hóa. Ngược lại, unprotected header không được tag bảo vệ trực tiếp nên không được dùng như dữ liệu có nguồn gốc đã xác thực.
+Protected headers and AAD are readable; authentication does not mean encryption. Conversely, unprotected headers are not directly protected by the tag and therefore must not be treated as data with an authenticated origin.
 
-Encrypted key cũng có vai trò riêng: nó giúp khôi phục CEK. Nếu thay encrypted key, bước quản lý khóa có thể thất bại hoặc trả về CEK không khớp; khi đó bước xác minh nội dung sẽ thất bại. Không được nhầm encrypted key với IV hoặc tag.
+The encrypted key also has its own role: it enables recovering the CEK. If the encrypted key is altered, the key management step may fail or yield a mismatched CEK; content verification will then fail. Do not confuse the encrypted key with the IV or tag.
 
-## 9. IV, tag và replay attack: ba khái niệm khác nhau
+## 9. IV, Tag, and Replay Attacks: Three Distinct Concepts
 
-IV/nonce của thuật toán mã hóa không phải nonce chống phát lại của ứng dụng.
+The encryption algorithm's IV/nonce is not the application's anti-replay nonce.
 
-| Giá trị | Mục đích | Phạm vi |
+| Value | Purpose | Scope |
 | --- | --- | --- |
-| IV/nonce mật mã | Đảm bảo phép mã hóa có đầu vào phù hợp, ví dụ uniqueness của GCM | Mỗi CEK và các lần mã hóa dùng CEK đó |
-| Authentication tag | Xác minh nội dung và AAD không bị sửa đổi | Một kết quả mã hóa JWE |
-| Nonce/challenge chống replay | Gắn yêu cầu với một phiên hoặc giao dịch để phát hiện dùng lại | Luồng giao thức/nghiệp vụ |
-| `jti` | Định danh token để ứng dụng có thể theo dõi hoặc thu hồi | Vòng đời token |
+| Cryptographic IV/nonce | Ensures encryption has proper input, e.g., GCM uniqueness | Each CEK and encryptions using that CEK |
+| Authentication tag | Verifies content and AAD were not modified | One JWE encryption output |
+| Anti-replay nonce/challenge | Binds a request to a session or transaction to detect reuse | Protocol/business workflow |
+| `jti` | Token identifier allowing application tracking or revocation | Token lifecycle |
 
-Kẻ tấn công có thể sao chép toàn bộ một JWE hợp lệ và gửi lại. Tag vẫn hợp lệ vì dữ liệu không bị sửa. Do đó, mã hóa xác thực **không tự ngăn replay**.
+An attacker can copy an entire valid JWE and resend it. The tag remains valid because the data was not modified. Therefore, authenticated encryption **does not inherently prevent replay**.
 
-Tùy yêu cầu hệ thống, cần thêm thời hạn ngắn, kiểm tra `exp`/`nbf`, lưu trạng thái `jti`, nonce giao dịch hoặc cơ chế ràng buộc token với người gửi. Không dùng IV của AES-GCM như bằng chứng rằng một access token chỉ được sử dụng một lần.
+Depending on system requirements, add short lifetimes, `exp`/`nbf` validation, stateful `jti` tracking, transaction nonces, or sender-constraining mechanisms. Never use an AES-GCM IV as proof that an access token is used only once.
 
-## 10. Các lỗi phổ biến khi quản lý IV và tag
+## 10. Common Mistakes When Managing IV and Tag
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Tái sử dụng nonce GCM với cùng CEK | Có thể phá vỡ bí mật và tính toàn vẹn | Thiết kế uniqueness trên toàn bộ phạm vi dùng CEK |
-| Sinh IV bằng timestamp hoặc random không an toàn | Dễ đoán hoặc trùng | Dùng CSPRNG hoặc bộ cấp nonce đã được thiết kế và kiểm soát |
-| Dùng IV 128 bit cho GCM JWE hoặc IV 96 bit cho CBC-HMAC | Không tuân thủ tham số thuật toán | Kiểm tra độ dài theo `enc` |
-| Tự rút ngắn authentication tag | Giảm độ an toàn, không tương thích chuẩn | Chấp nhận độ dài tag chuẩn được thuật toán quy định |
-| Bỏ qua lỗi tag | Chấp nhận dữ liệu bị sửa đổi | Từ chối JWE khi authenticated decryption thất bại |
-| Xử lý plaintext streaming trước khi xác thực hoàn tất | Dữ liệu chưa xác thực lọt vào hệ thống | Buffer plaintext đến khi tag hợp lệ |
-| So sánh tag bằng mã tự viết không constant-time | Có thể tạo kênh rò rỉ thời gian | Dùng API thư viện mật mã |
-| Phân biệt lỗi padding và lỗi tag ra bên ngoài | Có thể tạo padding/authentication oracle | Trả lỗi chung, không lộ chi tiết mật mã |
-| Nhầm IV mật mã với nonce chống replay | Token hợp lệ có thể được dùng lại | Thiết kế cơ chế chống replay riêng |
-| Tin rằng tag xác minh danh tính issuer | Có thể chấp nhận token do bên giữ khóa tạo | Xác minh JWS hoặc cơ chế xác thực nguồn phù hợp |
+| Reusing GCM nonce with the same CEK | Can break confidentiality and integrity | Design uniqueness across the entire CEK usage scope |
+| Generating IV from timestamps or insecure RNG | Predictable or colliding values | Use CSPRNG or a designed and controlled nonce allocator |
+| Using a 128-bit IV for JWE GCM or 96-bit IV for CBC-HMAC | Non-compliant algorithm parameters | Enforce lengths per `enc` |
+| Manually truncating the authentication tag | Reduces security, breaks standard compliance | Use standard tag lengths required by the algorithm |
+| Ignoring tag errors | Accepts modified data | Reject JWE when authenticated decryption fails |
+| Processing streaming plaintext before authentication finishes | Unauthenticated data enters the system | Buffer plaintext until tag is valid |
+| Comparing tags with custom non-constant-time code | May create a timing side-channel | Use cryptographic library APIs |
+| Distinguishing padding errors from tag errors externally | May create a padding/authentication oracle | Return generic errors without revealing crypto details |
+| Confusing cryptographic IV with anti-replay nonce | Valid tokens can be reused | Design a separate anti-replay mechanism |
+| Believing the tag verifies issuer identity | May accept tokens created by any key holder | Verify JWS or appropriate origin authentication mechanism |
 
-## 11. Ví dụ mã giả xử lý IV và authentication tag
+## 11. Pseudocode Example Handling IV and Authentication Tag
 
-Đoạn mã sau chỉ mô tả luồng; tên hàm không phải API của thư viện cụ thể.
+The following code only describes the flow; function names are not the API of a specific library.
 
 ```text
-// BÊN PHÁT HÀNH
+// ISSUER
 cek = secureRandomBytes(requiredKeyLength("A256GCM"))
-iv = secureRandomBytes(12) // 96 bit; phải duy nhất với CEK này
+iv = secureRandomBytes(12) // 96 bits; must be unique for this CEK
 aad = base64url(utf8(protectedHeader))
 
 (ciphertext, tag) = AES_GCM.encryptAndAuthenticate(
@@ -302,7 +302,7 @@ jwe = serializeJWE(
     tag
 )
 
-// BÊN NHẬN
+// RECIPIENT
 cek = recoverCEK(jwe.encryptedKey, recipientPrivateKey)
 
 plaintext = AES_GCM.decryptAndVerify(
@@ -313,30 +313,30 @@ plaintext = AES_GCM.decryptAndVerify(
     tag = jwe.tag
 )
 
-// Chỉ sử dụng plaintext nếu hàm xác thực thành công.
+// Only use plaintext if the authentication call succeeds.
 process(plaintext)
 ```
 
-Trong thực tế nên để thư viện JOSE thực hiện toàn bộ quy trình JWE, gồm tạo CEK/IV, xây dựng AAD, mã hóa và xác thực tag. Ví dụ mã giả giúp hiểu trách nhiệm của từng thành phần, không khuyến khích tự xây dựng định dạng hoặc thuật toán mật mã.
+In practice, let a JOSE library perform the entire JWE workflow, including CEK/IV generation, AAD construction, encryption, and tag authentication. The pseudocode helps clarify each component's responsibility, not encourage implementing custom formats or cryptographic algorithms.
 
-## 12. Checklist kiểm tra IV, nonce và authentication tag
+## 12. Checklist for Checking IV, Nonce, and Authentication Tag
 
-- [ ] Đã xác định đúng thuật toán `enc` và độ dài IV/nonce tương ứng.
-- [ ] Với AES-GCM, IV là 96 bit và không bao giờ được tái sử dụng với cùng CEK.
-- [ ] Với AES-CBC-HMAC, IV là 128 bit và được tạo ngẫu nhiên, khó dự đoán.
-- [ ] IV/nonce được tạo bằng CSPRNG hoặc cơ chế cấp phát đã được chứng minh an toàn.
-- [ ] Nếu CEK dùng chung nhiều lần hoặc nhiều máy chủ, uniqueness được bảo đảm trên toàn bộ phạm vi.
-- [ ] Authentication tag có độ dài đúng theo thuật toán, không bị cắt ngắn hoặc bỏ qua.
-- [ ] Protected header và AAD được đưa vào phép xác thực theo đúng JWE Serialization.
-- [ ] Plaintext không được xử lý trước khi tag xác minh thành công.
-- [ ] Với CBC-HMAC, MAC được xác minh theo đúng JWA trước khi chấp nhận plaintext.
-- [ ] Lỗi tag/khóa/cấu trúc dẫn đến từ chối JWE và không làm lộ chi tiết mật mã.
-- [ ] Có biện pháp chống replay riêng; không dùng IV mật mã thay thế nonce giao dịch.
-- [ ] Không ghi CEK, plaintext hoặc token nhạy cảm vào log.
+- [ ] Identified the exact `enc` algorithm and corresponding IV/nonce length.
+- [ ] For AES-GCM, the IV is 96 bits and is never reused with the same CEK.
+- [ ] For AES-CBC-HMAC, the IV is 128 bits and generated randomly and unpredictably.
+- [ ] IV/nonce is generated by a CSPRNG or an allocator proven safe.
+- [ ] If a CEK is reused across multiple calls or servers, uniqueness is guaranteed across the entire scope.
+- [ ] Authentication tag has the exact length specified by the algorithm, never truncated or ignored.
+- [ ] Protected header and AAD are included in authentication per the JWE Serialization used.
+- [ ] Plaintext is not processed before tag verification succeeds.
+- [ ] For CBC-HMAC, MAC is verified per JWA before accepting plaintext.
+- [ ] Tag/key/structural errors lead to JWE rejection and do not reveal cryptographic details.
+- [ ] Separate anti-replay measures exist; cryptographic IV is not used in place of a transaction nonce.
+- [ ] CEK, plaintext, or sensitive tokens are never written to logs.
 
-**Kết luận:** IV/nonce cung cấp đầu vào cần thiết cho phép mã hóa; authentication tag cho phép bên nhận xác minh dữ liệu và AAD. Yêu cầu cụ thể phụ thuộc thuật toán: AES-GCM yêu cầu nonce 96 bit duy nhất với cùng CEK, còn AES-CBC-HMAC dùng IV 128 bit ngẫu nhiên và xác thực IV cùng ciphertext qua HMAC. Bên nhận chỉ được sử dụng plaintext sau khi tag hợp lệ. Tag bảo vệ tính toàn vẹn nhưng không xác thực danh tính issuer và không tự ngăn phát lại token.
+**Conclusion:** The IV/nonce provides the necessary input for the encryption operation; the authentication tag lets the recipient verify data and AAD. Specific requirements depend on the algorithm: AES-GCM requires a 96-bit nonce unique for a given CEK, whereas AES-CBC-HMAC uses a random 128-bit IV and authenticates the IV alongside ciphertext via HMAC. The recipient may only use plaintext after the tag validates. The tag protects integrity but neither authenticates issuer identity nor inherently prevents token replay.
 
-### Tài liệu tiêu chuẩn
+### Standard References
 
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)
 - [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518)

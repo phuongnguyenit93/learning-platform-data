@@ -1,126 +1,126 @@
 # Cloud access review
 
-**Chương:** Cloud IAM  
-**Chủ đề:** Cloud access review (rà soát và tái chứng nhận quyền truy cập đám mây)  
-**Ngữ cảnh:** Quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**; phối hợp HRIS, Identity Provider (IdP), SSO, SCIM, RBAC/ABAC, danh tính workload, kiểm toán và ngăn quyền truy cập tồn dư.
+**Chapter:** Cloud IAM  
+**Topic:** Cloud access review  
+**Context:** Identity lifecycle management under **Joiner–Mover–Leaver (JML)**; coordinating HRIS, Identity Provider (IdP), SSO, SCIM, RBAC/ABAC, workload identities, auditing, and preventing residual access.
 
-## 1. Cloud access review là gì?
+## 1. What is a cloud access review?
 
-**Cloud access review** là quy trình có chủ sở hữu và bằng chứng để xác định liệu **quyền truy cập hiện có của một người hoặc workload vào tài nguyên cloud còn phù hợp, được phê duyệt và nằm trong giới hạn cần thiết hay không**. Quy trình không kết thúc ở việc gửi biểu mẫu cho quản lý; phải ghi quyết định và **thực hiện, kiểm chứng** các thay đổi tại hệ thống cấp quyền thực tế.
+A **cloud access review** is an owner-driven, evidence-backed process to determine whether **existing cloud resource access held by a human or workload remains appropriate, approved, and within necessary limits**. The process does not stop at sending forms to managers; decisions must be recorded and changes **executed and verified** at actual authorization systems.
 
-Ví dụ: Một kỹ sư từng vận hành dịch vụ thanh toán nay chuyển sang nhóm dữ liệu. Tài khoản IdP đã đổi nhóm nhưng người đó vẫn có role quản trị ở một AWS account production. Đợt rà soát phải phát hiện role đó, xác định quyền không còn hợp lệ, thu hồi đúng đường cấp quyền và chứng minh người đó không còn quyền quản trị tương ứng.
+Example: An engineer who previously operated payment services transfers to a data team. The IdP account updated groups, yet the person still holds an administrative role in a production AWS account. The review must detect that role, determine the permission is no longer valid, revoke the exact grant path, and prove the person no longer holds that administrative privilege.
 
-Trong môi trường đa cloud, quyền có thể nằm ở nhiều lớp:
+In multi-cloud environments, permissions span multiple layers:
 
-- Quyền đăng nhập qua **IdP/SSO** và nhóm directory.
-- **AWS IAM Identity Center permission set assignment**, IAM role, policy và trust.
-- **Azure RBAC role assignment**, quyền qua nhóm, scope kế thừa và danh tính Microsoft Entra.
-- **Google Cloud IAM allow policy binding**, role, điều kiện và quyền impersonation.
-- Resource-based policy, liên kết cross-account/cross-tenant, tài khoản cloud-local, guest và bên thứ ba.
-- **Managed identity, service account, workload federation**, access key hoặc secret của automation.
-- Token/role session đã phát hành; chính sách có thể chưa ngăn được tất cả phiên cũ tức thời.
+- Sign-in permissions via **IdP/SSO** and directory groups.
+- **AWS IAM Identity Center permission set assignments**, IAM roles, policies, and trusts.
+- **Azure RBAC role assignments**, group permissions, inherited scopes, and Microsoft Entra identities.
+- **Google Cloud IAM allow policy bindings**, roles, conditions, and impersonation rights.
+- Resource-based policies, cross-account/cross-tenant links, cloud-local accounts, guests, and third parties.
+- **Managed identities, service accounts, workload federation**, access keys, or automation secrets.
+- Issued tokens/role sessions; policies may not immediately halt every existing session.
 
-**Mục tiêu cuối cùng:** Không chỉ “người quản lý đã xác nhận”, mà là **quyền hợp lệ được giữ, quyền không còn nhu cầu được thu hồi, các ngoại lệ được quản trị và kết quả được chứng minh tại cloud target**.
+**Ultimate objective:** Not merely "a manager clicked confirm," but **valid permissions are retained, unneeded permissions are revoked, exceptions are governed, and outcomes are proven at target clouds**.
 
-### 1.1. Kết quả người học cần đạt
+### 1.1. Expected learner outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **access review**, **access certification**, **access request**, **audit log review** và **effective permission analysis**.
-2. Xác định đầy đủ danh tính, tài nguyên, entitlement và đường cấp quyền cần rà soát.
-3. Thiết kế chiến dịch định kỳ và theo sự kiện **Joiner–Mover–Leaver**, ưu tiên theo rủi ro.
-4. Hiểu các khác biệt quan trọng giữa AWS, Azure/Microsoft Entra và Google Cloud.
-5. Tổ chức quyết định Keep, Revoke, Modify hoặc Exception có phê duyệt, thời hạn và người chịu trách nhiệm.
-6. Tự động hóa đối soát **desired – assigned – effective access**, chống quyền tích tụ và privilege escalation.
-7. Thu thập bằng chứng đáp ứng kiểm toán mà không làm lộ token, secret hoặc dữ liệu không cần thiết.
+1. Distinguish **access review**, **access certification**, **access request**, **audit log review**, and **effective permission analysis**.
+2. Inventory all identities, resources, entitlements, and grant paths requiring review.
+3. Design periodic and event-driven **Joiner–Mover–Leaver** campaigns prioritized by risk.
+4. Understand key differences across AWS, Azure/Microsoft Entra, and Google Cloud.
+5. Structure Keep, Revoke, Modify, or Exception decisions with approvals, deadlines, and accountable owners.
+6. Automate **desired – assigned – effective access** reconciliation, curbing privilege accumulation and escalation.
+7. Gather audit-ready evidence without exposing tokens, secrets, or unnecessary data.
 
-## 2. Phân biệt review, chứng nhận và thu hồi quyền
+## 2. Distinguishing review, certification, and revocation
 
-| Hoạt động | Câu hỏi | Đầu ra |
+| Activity | Question | Output |
 | --- | --- | --- |
-| **Access request/approval** | Có nên cấp quyền mới không? | Phê duyệt hoặc từ chối trước khi cấp |
-| **Provisioning/deprovisioning** | Làm thế nào để áp thay đổi ở đích? | Role, binding, group, account được sửa |
-| **Access review** | Quyền đang tồn tại có còn cần và đúng phạm vi không? | Quyết định có owner và lý do |
-| **Access certification/attestation** | Người có thẩm quyền xác nhận trạng thái quyền dựa trên bằng chứng nào? | Bản ghi xác nhận có thể kiểm toán |
-| **Permission analysis** | Chủ thể thực sự có thể làm gì, kể cả quyền gián tiếp? | Kết quả phân tích quyền hiệu lực |
-| **Audit/event review** | Quyền đã được sử dụng hoặc thay đổi khi nào? | Dấu vết và tín hiệu rủi ro |
-| **Reconciliation** | Trạng thái ở cloud có khớp trạng thái mong muốn không? | Sai lệch, hành động khắc phục, readback |
-| **Incident response** | Nếu có nghi vấn lộ quyền, phải chặn gì ngay? | Hành động giảm thiểu và điều tra |
+| **Access request/approval** | Should new permissions be granted? | Approval or denial prior to provisioning |
+| **Provisioning/deprovisioning** | How are changes applied at the target? | Roles, bindings, groups, or accounts modified |
+| **Access review** | Does existing access remain necessary and properly scoped? | Decision with owner and justification |
+| **Access certification/attestation** | Which authorized party attests to access status based on what evidence? | Auditable attestation record |
+| **Permission analysis** | What can a subject actually do, including indirect paths? | Effective permission analysis results |
+| **Audit/event review** | When were permissions used or altered? | Traces and risk signals |
+| **Reconciliation** | Does cloud state match desired state? | Discrepancies, remediation actions, readbacks |
+| **Incident response** | If credential/access compromise is suspected, what must be blocked immediately? | Containment actions and investigation |
 
-**Access review không thay thế deprovisioning JML tức thời.** Một người nghỉ việc hôm nay không được tiếp tục giữ quyền chờ chiến dịch review tháng sau. Review định kỳ là một lớp bổ sung để tìm sai lệch, quyền thừa hoặc đường truy cập bị bỏ sót.
+**Access reviews do not replace immediate JML deprovisioning.** Someone leaving today must not retain access waiting for next month's review campaign. Periodic reviews serve as an added layer catching drift, excess permissions, or missed access paths.
 
-**Không đồng nhất “đã gửi yêu cầu thu hồi” với “đã thu hồi”.** Nếu quyết định là Revoke nhưng assignment vẫn còn ở cloud, kiểm soát chưa hoàn tất. Nếu assignment đã mất nhưng role khác hoặc resource policy vẫn cấp quyền tương đương, phải tiếp tục đánh giá.
+**Do not equate "revocation requested" with "revoked."** If a decision is Revoke while the assignment persists in the cloud, the control is incomplete. If the assignment is gone yet another role or resource policy grants equivalent access, further evaluation is required.
 
-### 2.1. Access review theo người hay theo tài nguyên?
+### 2.1. Identity-centric or resource-centric access reviews?
 
-Có ít nhất hai góc nhìn bổ sung:
+There are at least two complementary perspectives:
 
-- **Identity-centric:** Một người hoặc service account được quyền gì trên các cloud? Hữu ích cho Mover/Leaver, quyền tích tụ và rà soát toàn bộ dấu vết của principal.
-- **Resource-centric:** Ai hoặc workload nào có thể truy cập một dữ liệu, secret, subscription, project hoặc môi trường production? Hữu ích cho owner hệ thống và dữ liệu nhạy cảm.
+- **Identity-centric:** What permissions does one person or service account hold across clouds? Useful for Mover/Leaver, privilege accumulation, and reviewing a principal's full footprint.
+- **Resource-centric:** Which humans or workloads can access a dataset, secret, subscription, project, or production environment? Useful for system owners and sensitive data.
 
-Chỉ xem một góc nhìn sẽ thiếu thông tin. Đối tác được cấp quyền trực tiếp trên một bucket có thể không xuất hiện trong báo cáo nhóm IdP; ngược lại, người có nhiều quyền trên nhiều account cần được rà soát toàn cục để phát hiện xung đột chức trách.
+Viewing only one angle creates blind spots. A partner granted direct access on a bucket will not appear in IdP group reports; conversely, someone holding permissions across many accounts requires a global review to spot separation-of-duties conflicts.
 
-## 3. Kiến trúc dữ liệu cho cloud access review
+## 3. Data architecture for cloud access reviews
 
-Một chiến dịch có chất lượng cần biết **nguồn danh tính**, **quyền được duyệt**, **quyền được gán**, **quyền có thể sử dụng thực tế** và **nguồn bằng chứng**.
+A high-quality campaign must know **identity sources**, **approved permissions**, **assigned permissions**, **practically usable permissions**, and **evidence sources**.
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS / contractor registry<br/>Trạng thái và JML"] --> IGA["IGA / Review orchestrator<br/>Desired access và phê duyệt"]
-    OWN["Service catalog / CMDB<br/>Resource và workload owner"] --> IGA
-    IDP["IdP / Directory / SCIM<br/>User, group, membership"] --> COL["Entitlement collectors"]
-    AWS["AWS IAM + Identity Center<br/>Role, assignment, trust"] --> COL
-    AZ["Azure RBAC + Entra<br/>Role assignment, group"] --> COL
+    HR["HRIS / contractor registry<br/>Status and JML"] --> IGA["IGA / Review orchestrator<br/>Desired access and approvals"]
+    OWN["Service catalog / CMDB<br/>Resource and workload owners"] --> IGA
+    IDP["IdP / Directory / SCIM<br/>Users, groups, memberships"] --> COL["Entitlement collectors"]
+    AWS["AWS IAM + Identity Center<br/>Roles, assignments, trusts"] --> COL
+    AZ["Azure RBAC + Entra<br/>Role assignments, groups"] --> COL
     GCP["Google Cloud IAM<br/>Bindings, impersonation"] --> COL
-    WK["Workload registry<br/>Service account, CI, key"] --> COL
-    COL --> NORMAL["Chuẩn hóa principal + grant<br/>Scope, source, condition"]
+    WK["Workload registry<br/>Service accounts, CI, keys"] --> COL
+    COL --> NORMAL["Normalize principals + grants<br/>Scope, source, conditions"]
     NORMAL --> IGA
-    IGA --> REV["Reviewer có trách nhiệm<br/>Keep / Revoke / Modify / Exception"]
-    REV --> EXEC["Provisioning / Cloud IAM API<br/>Thực hiện thay đổi"]
+    IGA --> REV["Accountable reviewer<br/>Keep / Revoke / Modify / Exception"]
+    REV --> EXEC["Provisioning / Cloud IAM APIs<br/>Execute changes"]
     EXEC --> VERIFY["Readback + effective-access checks"]
     VERIFY --> AUD["Audit evidence / SIEM"]
     VERIFY --> IGA
 ~~~
 
-Sơ đồ là mô hình logic. Không phải một API hoặc công cụ có thể liệt kê hoàn chỉnh mọi **effective permission** trên cả ba cloud. Cần kết hợp các nguồn phù hợp, mô hình kế thừa và những giới hạn của từng provider.
+This diagram is a logical model. No single API or tool enumerates every **effective permission** completely across all three clouds. Combine appropriate sources, inheritance models, and provider-specific limitations.
 
-### 3.1. Inventory tối thiểu cho một entitlement
+### 3.1. Minimum inventory for an entitlement
 
-| Trường | Nội dung cần lưu | Vì sao cần? |
+| Field | Content to store | Why it is needed |
 | --- | --- | --- |
-| Stable principal ID | ID người/workload trong nguồn thẩm quyền | Tránh phụ thuộc email hoặc tên có thể thay |
-| Principal type | Employee, contractor, guest, service account, workload | Chọn owner và quy trình review |
-| Issuer/source | IdP, tenant, CI OIDC issuer hoặc cloud-local | Biết đường xác thực và thu hồi |
-| Target ID | AWS account, Azure subscription, GCP project/resource | Xác định đúng ranh giới |
-| Resource scope | Organization/folder/project/resource group/resource | Phát hiện quyền kế thừa hoặc quá rộng |
-| Role/policy/permission ID | Tập quyền được gắn | Đánh giá chức năng và rủi ro |
-| Grant source | Direct, group, nested group, trust, resource policy | Biết nơi phải sửa khi thu hồi |
-| Conditions/expiration | Ngữ cảnh, JIT, thời hạn | Đánh giá quyền còn hiệu lực |
-| Business justification | Tác vụ và mục đích nghiệp vụ | Trả lời có còn cần quyền không |
-| Owner và reviewer | Người chịu trách nhiệm dịch vụ/dữ liệu và người xác nhận | Giảm phê duyệt tùy tiện |
-| Source approval/event | Ticket, Joiner/Mover/Leaver, hợp đồng | Có nguồn quyết định đáng tin |
-| Last used (nếu có) | Tín hiệu hoạt động quyền từ nguồn có sẵn | Tìm quyền thừa, không đủ để tự quyết định |
-| Verification status | Trạng thái sau khi áp quyết định | Tách review khỏi thực thi |
+| Stable principal ID | Human/workload ID in authoritative source | Avoid relying on mutable emails or names |
+| Principal type | Employee, contractor, guest, service account, workload | Select the right owner and review flow |
+| Issuer/source | IdP, tenant, CI OIDC issuer, or cloud-local | Know authentication and revocation paths |
+| Target ID | AWS account, Azure subscription, GCP project/resource | Identify exact boundary |
+| Resource scope | Organization/folder/project/resource group/resource | Spot inherited or overly broad permissions |
+| Role/policy/permission ID | Attached permission set | Assess function and risk |
+| Grant source | Direct, group, nested group, trust, resource policy | Know where to apply revocation |
+| Conditions/expiration | Context, JIT, duration | Assess remaining validity |
+| Business justification | Tasks and business purpose | Answer whether access is still needed |
+| Owner and reviewer | Service/data owner and attesting reviewer | Curb rubber-stamping approvals |
+| Source approval/event | Ticket, Joiner/Mover/Leaver, contract | Provide trustworthy decision origin |
+| Last used (if available) | Activity signal from available sources | Spot excess access; insufficient alone to decide |
+| Verification status | State after applying decision | Separate review from execution |
 
-Phải bảo vệ inventory quyền vì nó tiết lộ cấu trúc IAM, tài nguyên nhạy cảm và các đường có thể bị lạm dụng.
+Protect the entitlement inventory because it reveals IAM structure, sensitive resources, and potential abuse paths.
 
-### 3.2. Định danh ổn định và dữ liệu đã lỗi thời
+### 3.2. Stable identifiers and stale data
 
-Email, tên hiển thị và chức danh có thể thay đổi. Với người dùng, liên kết **ID nhân sự + issuer + subject** theo dữ liệu có thẩm quyền; với workload, dùng **workload ID + owner + issuer/subject hoặc cloud principal ID**. Không gộp hai principal chỉ vì có email hoặc tên giống nhau.
+Emails, display names, and titles can change. For humans, correlate **employee ID + issuer + subject** per authoritative data; for workloads, use **workload ID + owner + issuer/subject or cloud principal ID**. Never merge two principals merely due to matching emails or names.
 
-Review cũng phải ghi rõ **thời điểm snapshot** của quyền. Nếu inventory được lấy hôm qua nhưng role thay đổi sáng nay, reviewer cần thấy hoặc được cảnh báo về thay đổi sau snapshot, tránh phê duyệt trạng thái không còn tồn tại.
+Reviews must also record the **snapshot timestamp** of entitlements. If inventory was collected yesterday yet a role changed this morning, reviewers need visibility or warnings about post-snapshot changes to avoid certifying obsolete states.
 
-## 4. Desired, assigned và effective access
+## 4. Desired, assigned, and effective access
 
-Đây là ba lớp không được đánh đồng:
+These three layers must never be conflated:
 
-1. **Desired access:** Quyền được tổ chức cho phép dựa trên trạng thái người/workload, công việc, phê duyệt, scope và hạn dùng.
-2. **Assigned access:** Group membership, role assignment, IAM binding, policy, trust, key hoặc quyền trực tiếp đang cấu hình.
-3. **Effective access:** Hành động mà principal thực sự được phép làm sau khi xét quyền kế thừa, deny, điều kiện, resource policy, session và quy tắc của dịch vụ.
+1. **Desired access:** Permissions authorized by the organization based on human/workload status, duties, approvals, scope, and duration.
+2. **Assigned access:** Group memberships, role assignments, IAM bindings, policies, trusts, keys, or direct grants currently configured.
+3. **Effective access:** Actions a principal is actually allowed to execute after accounting for inheritance, denies, conditions, resource policies, sessions, and service rules.
 
-Một grant được gán nhưng bị policy chặn vẫn là **cấu hình cần kiểm kê**; nó có thể trở nên có hiệu lực sau khi guardrail thay đổi. Ngược lại, xóa một grant trực tiếp chưa đủ nếu quyền còn qua nhóm hoặc impersonation.
+An assigned grant currently blocked by a policy remains **configuration requiring inventory**; it could become active if guardrails change. Conversely, removing one direct grant is insufficient if permissions remain via groups or impersonation.
 
-### 4.1. Mô hình tính sai lệch
+### 4.1. Discrepancy calculation model
 
 ~~~text
 Principal = (issuer, stableSubject, identityType)
@@ -140,304 +140,304 @@ For each candidate:
     verifyActualAndEffectiveAccess()
 ~~~
 
-Đây là **giả mã nghiệp vụ**, không phải công thức suy ra đầy đủ effective access. Một role Reader tại project và role cùng tên tại organization khác về phạm vi; cùng permission có thể được cấp qua nhiều đường; một số policy được đánh giá theo điều kiện runtime.
+This is **business pseudocode**, not a formula deriving full effective access. A `Reader` role on a project differs in scope from the same role name at the organization level; identical permissions can arise via multiple paths; some policies evaluate runtime conditions.
 
-### 4.2. Quyền gián tiếp phải được nhìn thấy
+### 4.2. Indirect access must be made visible
 
-Các đường dễ bị bỏ sót:
+Easily overlooked paths:
 
-- Nhóm lồng nhau hoặc membership tại IdP chưa đồng bộ.
-- Role ở scope cha được kế thừa xuống tài nguyên con.
-- Permission set/assignment ở lớp quản trị tập trung và IAM role tại account đích.
-- Resource-based policy cấp quyền cross-account.
-- Service account impersonation hoặc quyền assume role khác.
-- Principal có thể sửa policy/role hoặc đọc secret chứa credential có quyền mạnh.
-- Guest, cloud-local user và external identities không có trong nguồn HRIS.
-- Phiên tạm thời đã phát hành trước khi role/trust bị thu hồi.
+- Nested groups or out-of-sync IdP memberships.
+- Parent-scope roles inherited down to child resources.
+- Centralized permission sets/assignments paired with target-account IAM roles.
+- Resource-based policies granting cross-account access.
+- Service account impersonation or permission to assume another role.
+- Principals able to edit policies/roles or read secrets containing powerful credentials.
+- Guests, cloud-local users, and external identities absent from HRIS.
+- Temporary sessions issued before role/trust revocation.
 
-Review phải xét **đường nâng đặc quyền** chứ không chỉ các role có tên Administrator, Owner hoặc Editor.
+Reviews must inspect **privilege escalation paths**, not only roles named Administrator, Owner, or Editor.
 
-## 5. Khi nào cần thực hiện review?
+## 5. When should reviews be conducted?
 
-Review gồm **định kỳ** và **theo sự kiện**. Chu kỳ nên dựa trên mức rủi ro và yêu cầu quản trị, không áp một lịch duy nhất cho mọi quyền.
+Reviews include both **periodic** and **event-driven** cycles. Cadence should follow risk and governance requirements rather than forcing one schedule onto all permissions.
 
-| Đối tượng | Kích hoạt thường gặp | Mức ưu tiên |
+| Subject | Common triggers | Priority level |
 | --- | --- | --- |
-| Privileged admin trên production | Review thường xuyên, sau nâng quyền hoặc incident | Rất cao |
-| Quyền sửa IAM, trust, secret, key | Định kỳ ngắn và sau thay đổi cấu hình | Rất cao |
-| Cross-tenant/cross-account access | Khi hợp đồng hoặc trust thay đổi; review định kỳ | Cao |
-| Guest/contractor | Ngày hết hợp đồng, sponsor đổi, kỳ review | Cao |
-| Workload có quyền production | Khi repo, issuer, owner, service hoặc environment đổi | Cao |
-| Nhân viên đổi nhóm/role | Ngay khi sự kiện Mover có hiệu lực | Theo quyền bị ảnh hưởng |
-| Nhân viên nghỉ việc | Ngay khi Leaver có hiệu lực, ưu tiên chặn truy cập | Khẩn cấp |
-| Quyền chỉ đọc dev được giới hạn | Định kỳ tùy chính sách | Thấp hơn |
-| Account/Project không có owner | Khi phát hiện orphan hoặc thay đổi tổ chức | Cao |
+| Privileged admin in production | Frequent reviews, post-elevation or post-incident | Very high |
+| Modify IAM, trust, secrets, keys | Short cycles and after configuration changes | Very high |
+| Cross-tenant/cross-account access | When contracts or trusts change; periodic review | High |
+| Guests/contractors | Contract end date, sponsor change, review cycle | High |
+| Workloads with production access | When repo, issuer, owner, service, or environment changes | High |
+| Employees changing groups/roles | Immediately upon Mover effective time | Based on affected permissions |
+| Offboarding employees | Immediately upon Leaver effective time, prioritizing blocking access | Urgent |
+| Scoped dev read-only access | Periodic per policy | Lower |
+| Ownerless accounts/projects | Upon orphan detection or organizational change | High |
 
-Ví dụ nội bộ có thể đặt lịch **hàng tháng** cho quyền quản trị production, **hàng quý** cho quyền nhạy cảm và **hàng nửa năm** cho một số quyền thấp hơn. Đây chỉ là **minh họa chính sách**, không phải tần suất bắt buộc của mọi chuẩn tuân thủ. Phải xác định lịch thật theo rủi ro, cam kết và yêu cầu pháp lý/kiểm toán hiện hành.
+Internal examples might schedule **monthly** reviews for production admin privileges, **quarterly** for sensitive access, and **semi-annually** for lower-tier access. These are **policy illustrations**, not mandatory frequencies across all compliance standards. Set real schedules based on risk, commitments, and applicable legal/audit requirements.
 
-### 5.1. Review theo sự kiện JML không được chờ lịch
+### 5.1. JML event-driven reviews cannot wait for schedules
 
-**Joiner:** Sau khi cấp quyền, kiểm tra người nhận, scope, approval và quyền không cần thiết.  
-**Mover:** Khi đổi chức trách, tính lại desired access; thu hồi quyền cũ và review quyền mới trước hoặc cùng lúc cấp.  
-**Leaver:** Chặn khả năng xác thực/tái cấp mới và thu hồi quyền ở cloud target ngay theo quy trình; review hồi tố dùng để xác minh không còn đường truy cập bỏ sót.
+**Joiner:** After granting access, check recipient, scope, approvals, and unneeded permissions.  
+**Mover:** Upon duty change, recompute desired access; revoke old permissions and review new ones before or concurrently with granting.  
+**Leaver:** Block authentication/re-issuance and revoke target cloud permissions immediately per procedure; retrospective reviews verify no overlooked access paths remain.
 
-Những sự kiện khác cần review: resource đổi owner, workload được di trú, CI repository đổi cấu trúc, trust policy được sửa, phát hiện credential lộ, đối tác kết thúc hợp đồng hoặc tài nguyên chuyển mức phân loại dữ liệu.
+Other review-triggering events: resource owner changes, workload migrations, CI repository restructuring, trust policy edits, credential exposure, partner contract completion, or resource data-classification changes.
 
-## 6. Quy trình access review từ đầu đến cuối
+## 6. End-to-end access review process
 
 ~~~mermaid
 flowchart TD
-    S["Xác định phạm vi, thời điểm và mục tiêu"] --> I["Inventory principal, resource, grant và owner"]
-    I --> N["Chuẩn hóa và phân loại rủi ro"]
-    N --> R["Giao reviewer phù hợp + ngữ cảnh"]
-    R --> D{"Quyết định"}
-    D -->|Keep| K["Xác nhận lý do, scope và hạn review tiếp"]
-    D -->|Revoke| X["Thu hồi đúng đường cấp quyền"]
-    D -->|Modify| M["Giảm/sửa role, scope, thời hạn"]
-    D -->|Exception| E["Phê duyệt ngoại lệ có owner + expiry"]
-    X --> V["Đọc lại trạng thái cloud và effective access"]
+    S["Define scope, timing, and objectives"] --> I["Inventory principals, resources, grants, and owners"]
+    I --> N["Normalize and classify risk"]
+    N --> R["Assign appropriate reviewers + context"]
+    R --> D{"Decision"}
+    D -->|Keep| K["Confirm justification, scope, and next review date"]
+    D -->|Revoke| X["Revoke at exact grant source"]
+    D -->|Modify| M["Narrow/adjust role, scope, duration"]
+    D -->|Exception| E["Approve exception with owner + expiry"]
+    X --> V["Read back cloud state and effective access"]
     M --> V
     E --> V
-    K --> A["Lưu bằng chứng và theo dõi thay đổi"]
-    V --> Q{"Kết quả đạt desired state?"}
-    Q -->|Có| A
-    Q -->|Chưa| F["Remediation failure / escalation"]
+    K --> A["Store evidence and monitor changes"]
+    V --> Q{"Result achieves desired state?"}
+    Q -->|Yes| A
+    Q -->|No| F["Remediation failure / escalation"]
     F --> V
 ~~~
 
-### 6.1. Pha 1 — Thiết lập chiến dịch
+### 6.1. Phase 1 — Campaign setup
 
-Xác định rõ:
+Clearly define:
 
-- Các cloud/tenant/account/subscription/project, role và mức nhạy cảm.
-- Người hay workload nào thuộc phạm vi; cách xử lý external principal.
-- Thời điểm inventory/snapshot và thời hạn hoàn tất.
-- Chủ sở hữu dữ liệu/tài nguyên, reviewer và người thực thi quyết định.
-- Quy tắc xử lý khi không có owner, reviewer không trả lời hoặc có tranh chấp.
-- Bằng chứng bắt buộc trước khi được kết thúc campaign.
+- Target clouds/tenants/accounts/subscriptions/projects, roles, and sensitivity levels.
+- Which humans or workloads are in scope; how external principals are handled.
+- Inventory/snapshot timestamp and completion deadline.
+- Data/resource owners, reviewers, and decision executors.
+- Rules for missing owners, unresponsive reviewers, or disputes.
+- Mandatory evidence required before campaign closure.
 
-Không để danh sách “truy cập cloud” chung chung mà không có **scope và loại quyền**; reviewer sẽ không biết chính xác họ đang xác nhận điều gì.
+Avoid vague lists saying "cloud access" without **scope and permission types**; reviewers will not know what they are actually attesting to.
 
-### 6.2. Pha 2 — Thu thập, chuẩn hóa và ưu tiên
+### 6.2. Phase 2 — Collection, normalization, and prioritization
 
-Collector phải lấy quyền từ đúng hệ thống: group/IdP, IAM của từng provider, resource policy và workload identities có liên quan. Sau đó hợp nhất các bản ghi về cùng một stable principal ID, nhưng **không làm mất grant source hoặc scope**.
+Collectors must pull permissions from the right systems: IdP/groups, provider-specific IAM, resource policies, and relevant workload identities. Then consolidate records onto the same stable principal ID without **losing grant source or scope**.
 
-Phân loại rủi ro gồm: production, dữ liệu nhạy cảm, quyền IAM mutation, trust bên ngoài, credential dài hạn, session đặc biệt, thời gian chưa review và các xung đột chức trách.
+Risk prioritization factors: production, sensitive data, IAM mutation rights, external trusts, long-lived credentials, privileged sessions, time since last review, and separation-of-duties conflicts.
 
-### 6.3. Pha 3 — Người có trách nhiệm ra quyết định
+### 6.3. Phase 3 — Accountable decision-making
 
-Reviewer cần thấy **vai trò và hành động có thể thực hiện**, không chỉ tên role lạ. Họ phải biết:
+Reviewers need to see **executable roles and actions**, not cryptic role names alone. They must know:
 
-- Đây là ai hoặc workload nào, còn active không?
-- Quyền xuất phát từ đâu và tác động lên hệ thống/dữ liệu nào?
-- Người đó có nhiệm vụ cụ thể cần quyền này không?
-- Quyền có vượt scope hoặc thời gian cần thiết không?
-- Có xung đột **Separation of Duties (SoD)** hoặc đường nâng quyền gián tiếp không?
-- Nếu gỡ quyền, dịch vụ nào có nguy cơ bị gián đoạn và phương án chuyển giao?
+- Which person or workload is this, and are they still active?
+- Where does the permission originate, and which systems/data does it affect?
+- Does this subject have a specific duty requiring this permission?
+- Does the permission exceed needed scope or duration?
+- Are there **Separation of Duties (SoD)** conflicts or indirect escalation paths?
+- If revoked, which services risk disruption and what is the handover plan?
 
-Đối với quyền cao, nên có **reviewer độc lập** hoặc cấp phê duyệt bổ sung theo chính sách. Không để principal tự chứng nhận quyền đặc biệt của mình là hợp lệ.
+For elevated permissions, require an **independent reviewer** or secondary approval per policy. Never let a principal self-certify their own privileged permissions.
 
-### 6.4. Pha 4 — Thực thi có kiểm soát
+### 6.4. Phase 4 — Controlled execution
 
-Quyết định thường gồm:
+Common decisions include:
 
-| Quyết định | Ý nghĩa | Thao tác tiếp theo |
+| Decision | Meaning | Next action |
 | --- | --- | --- |
-| **KEEP** | Quyền đúng nhu cầu và phạm vi | Ghi lý do, owner, review/expiry kế tiếp |
-| **REVOKE** | Không còn nhu cầu hoặc không được phê duyệt | Gỡ membership/assignment/binding/trust/key đúng nguồn |
-| **MODIFY** | Cần quyền nhưng đang quá rộng | Chỉnh role, resource scope, điều kiện hoặc thời hạn |
-| **EXCEPTION** | Chưa thể điều chỉnh ngay vì lý do chính đáng | Ghi rủi ro, biện pháp giảm thiểu, owner, approver, deadline |
-| **ESCALATE** | Thiếu thông tin hoặc có tranh chấp/khẩn cấp | Chuyển đúng bộ phận, giữ trạng thái chưa hoàn tất |
+| **KEEP** | Permission matches current need and scope | Record justification, owner, next review/expiry |
+| **REVOKE** | No longer needed or unapproved | Remove membership/assignment/binding/trust/key at authoritative source |
+| **MODIFY** | Access needed yet overly broad | Adjust role, resource scope, conditions, or lifetime |
+| **EXCEPTION** | Cannot adjust immediately for valid reason | Document risk, mitigations, owner, approver, deadline |
+| **ESCALATE** | Missing context or disputed/urgent | Route to appropriate authority; keep status incomplete |
 
-**Im lặng không được tự động xem là KEEP.** Nếu reviewer không phản hồi, chính sách cần quy định quy trình nhắc, escalation và cách giảm rủi ro đối với quyền nhạy cảm. Với workload quan trọng, không nên tự động xóa quyền có thể làm gián đoạn production nếu chưa kiểm tra dependency; nhưng quyền rủi ro cao cũng không được giữ vô hạn vì lo gián đoạn.
+**Silence must never automatically default to KEEP.** If a reviewer does not respond, policy must define reminders, escalation, and risk-mitigation steps for sensitive permissions. For critical workloads, do not auto-delete permissions risking production outages without checking dependencies; equally, high-risk access must not persist indefinitely out of fear of disruption.
 
-### 6.5. Pha 5 — Verification và closure
+### 6.5. Phase 5 — Verification and closure
 
-Sau REVOKE/MODIFY:
+After REVOKE/MODIFY:
 
-1. Đọc lại cấu hình IAM ở cloud target.
-2. Xác định quyền trực tiếp, nhóm, scope kế thừa và đường trust liên quan còn không.
-3. Kiểm tra effective access bằng công cụ provider hoặc bài kiểm thử được phép.
-4. Xử lý session/token đã phát hành theo cơ chế thực tế; ghi giới hạn nếu chưa thể thu hồi ngay.
-5. Lưu bằng chứng thời gian, hệ thống đích, kết quả và người thực hiện.
-6. Chỉ đóng trạng thái hoàn tất khi đáp ứng chính sách xác minh; ngoại lệ phải có owner và thời hạn.
+1. Read back IAM configuration at target clouds.
+2. Confirm whether direct, group, inherited-scope, or trust access paths remain.
+3. Check effective access using provider tools or permitted test cases.
+4. Handle issued sessions/tokens per actual mechanics; note limits if immediate revocation is unsupported.
+5. Store timestamped evidence, target system, result, and executor.
+6. Close as complete only when verification policy is met; exceptions must carry owner and deadline.
 
-## 7. Ai nên làm reviewer?
+## 7. Who should be the reviewer?
 
-| Vai trò | Điều có thể xác nhận | Giới hạn trách nhiệm |
+| Role | What they can confirm | Limits of responsibility |
 | --- | --- | --- |
-| **Line manager** | Nhân viên có còn làm công việc cần quyền không? | Có thể không hiểu chi tiết IAM action/resource |
-| **Application owner** | Workload hoặc người dùng có cần quyền cho ứng dụng không? | Không được tự bỏ qua rủi ro bảo mật |
-| **Data owner** | Mục đích xử lý dữ liệu và mức truy cập có hợp lệ không? | Cần IAM specialist giải thích kỹ thuật |
-| **Cloud platform owner** | Role/scope phù hợp kiến trúc và vận hành không? | Không tự xác định lý do nghiệp vụ của mọi người |
-| **Security/IAM reviewer** | Privilege escalation, trust, SoD và policy drift | Không thể tự suy đoán nhu cầu của từng sản phẩm |
-| **Third-party sponsor** | Guest/đối tác còn nhu cầu và hợp đồng hợp lệ không? | Không có quyền tự cấp vượt phạm vi đã duyệt |
-| **Workload owner** | Service còn chạy, dependency và quyền máy cần gì? | Cần kiểm tra quyền thực tế bằng cloud collector |
+| **Line manager** | Does the employee still perform duties needing access? | May not understand detailed IAM actions/resources |
+| **Application owner** | Does the workload or user need access for the application? | Cannot unilaterally waive security risks |
+| **Data owner** | Are data processing purpose and access level valid? | Needs an IAM specialist to explain technical scope |
+| **Cloud platform owner** | Do role/scope align with architecture and operations? | Cannot guess every individual's business need |
+| **Security/IAM reviewer** | Privilege escalation, trusts, SoD, and policy drift | Cannot infer every product team's business duties |
+| **Third-party sponsor** | Does the guest/partner retain valid need and contract? | Cannot self-grant beyond approved scope |
+| **Workload owner** | Is the service still running, its dependencies, and machine permissions? | Needs cloud collectors to verify actual permissions |
 
-**Reviewer phải có thẩm quyền và đủ ngữ cảnh.** Với quyền ở production nhạy cảm, có thể dùng hai cấp xác nhận: business/data owner xác nhận nhu cầu; IAM/security xác nhận phạm vi kỹ thuật và rủi ro.
+**Reviewers must hold authority and sufficient context.** For sensitive production permissions, use two-stage attestation: business/data owner confirms need; IAM/security confirms technical scope and risk.
 
-### 7.1. Xử lý owner mồ côi
+### 7.1. Handling missing owners
 
-Một account hoặc service account không có owner là **vấn đề phải xử lý**, không phải lý do bỏ khỏi review. Có thể:
+An ownerless account or service account is **an issue to remediate**, not a reason to skip review. You can:
 
-1. Truy vết nguồn tạo account, audit logs và service catalog.
-2. Gán owner tạm theo cấp quản trị được phê duyệt.
-3. Giới hạn quyền/rủi ro trong khi xác minh dependency.
-4. Cập nhật inventory và ngày review gần nhất.
-5. Nếu không còn workload hợp lệ, thực hiện decommission/deprovision có kiểm soát.
+1. Trace account creation origin, audit logs, and service catalogs.
+2. Assign an interim owner under approved governance authority.
+3. Restrict permissions/risk while verifying dependencies.
+4. Update the inventory and last review date.
+5. If no valid workload remains, perform controlled decommission/deprovisioning.
 
-Tránh tự giữ quyền “vì chưa biết ai dùng”, đặc biệt với privileged role, service account key hoặc cross-account trust.
+Avoid keeping permissions "because we don't know who uses it," especially for privileged roles, service account keys, or cross-account trusts.
 
-## 8. AWS: rà soát quyền trên account và organization
+## 8. AWS: reviewing permissions across accounts and organizations
 
-AWS có nhiều đường cấp quyền. Một chiến dịch chỉ xem **IAM users** sẽ bỏ sót IAM roles, IAM Identity Center, federation, cross-account access và resource policies.
+AWS offers numerous grant paths. A campaign inspecting only **IAM users** misses IAM roles, IAM Identity Center, federation, cross-account access, and resource policies.
 
-### 8.1. Các đối tượng cần kiểm tra
+### 8.1. Objects to inspect
 
-| Đối tượng AWS | Điều cần review |
+| AWS object | What to review |
 | --- | --- |
-| **IAM Identity Center** | Users/groups, AWS account assignments, permission sets và scope account |
-| **IAM roles** | Trust policy, identity-based permissions, ai được assume role |
-| **IAM users và access keys** | User còn cần tồn tại không; key có owner/rotation không |
-| **Identity-based policies** | Wildcard action/resource, quyền IAM mutation, điều kiện |
-| **Resource-based policies** | Quyền cấp cho principal/account bên ngoài trên dịch vụ hỗ trợ |
-| **AWS Organizations / SCP** | Guardrail nào giới hạn quyền; không nhầm SCP là quyền cấp |
-| **Session/role assumption** | Phiên STS đã phát, identity nguồn và hạn sử dụng |
-| **Workload identities** | EC2 instance profile, Lambda/ECS/EKS role, federation từ CI/CD |
-| **Root/break-glass** | Bảo vệ, kiểm soát sử dụng và review theo quy trình đặc biệt |
+| **IAM Identity Center** | Users/groups, AWS account assignments, permission sets, and account scopes |
+| **IAM roles** | Trust policies, identity-based permissions, who can assume the role |
+| **IAM users and access keys** | Are users still needed; do keys have owners/rotation? |
+| **Identity-based policies** | Action/resource wildcards, IAM mutation permissions, conditions |
+| **Resource-based policies** | Permissions granted to external principals/accounts on supported services |
+| **AWS Organizations / SCP** | Which guardrails cap permissions; never mistake SCPs for grants |
+| **Sessions/role assumptions** | Issued STS sessions, source identity, and expiration |
+| **Workload identities** | EC2 instance profiles, Lambda/ECS/EKS roles, CI/CD federation |
+| **Root/break-glass** | Protection, usage controls, and dedicated review procedures |
 
-Một **permission set assignment** trong IAM Identity Center không đồng nghĩa mọi đường quyền khác trong account đều biến mất. Khi gỡ membership, vẫn cần phát hiện direct role trust, local IAM user và các grant ngoài IAM Identity Center.
+Removing a **permission set assignment** in IAM Identity Center does not eliminate other permission paths inside an account. When removing membership, still check direct role trusts, local IAM users, and grants outside IAM Identity Center.
 
-### 8.2. Công cụ và tín hiệu liên quan
+### 8.2. Related tools and signals
 
-**AWS IAM Access Analyzer** có thể hỗ trợ phân tích policy và các kiểu truy cập theo khả năng của công cụ, chẳng hạn external access, policy validation hoặc những phân tích quyền được hỗ trợ. **CloudTrail** cung cấp dấu vết API và thay đổi IAM khi đã cấu hình logging phù hợp.
+**AWS IAM Access Analyzer** assists with policy analysis and access findings per tool capabilities—such as external access, policy validation, or supported access analyses. **CloudTrail** supplies API and IAM change trails when logging is properly configured.
 
-**Thông tin sử dụng quyền gần đây/last accessed** hỗ trợ ưu tiên review nhưng không phải bằng chứng tuyệt đối rằng quyền chưa bao giờ cần: độ đầy đủ, loại hành động được ghi, thời gian quan sát và lịch chạy workload có thể tạo khoảng trống. Không xóa role của job phục hồi khẩn cấp chỉ vì chưa có event trong vài tuần.
+**Last accessed / recent usage data** helps prioritize reviews yet is never absolute proof a permission is never needed: log completeness, recorded action types, observation windows, and workload schedules can leave gaps. Do not delete a disaster-recovery job's role merely because it had no events for a few weeks.
 
-### 8.3. Ví dụ AWS cross-account access
+### 8.3. Example AWS cross-account access
 
-Một đối tác có IAM role trong account của họ được trust cho phép assume role đọc dữ liệu tại AWS account của doanh nghiệp. Review phải trả lời:
+A partner holds an IAM role in their account trusted to assume a data-reading role in your enterprise AWS account. Reviews must answer:
 
-1. Đối tác và hợp đồng có còn hợp lệ?
-2. Principal nguồn nào có thể assume, có bị trust quá rộng không?
-3. Role đích cho phép những actions/resources nào?
-4. Có cơ chế phân biệt bên thứ ba và ngăn **confused deputy** nếu ngữ cảnh yêu cầu không?
-5. Có nguồn khác được assume cùng role hoặc cùng resource policy không?
-6. Nếu quyết định REVOKE, ai sửa trust và kiểm tra session còn sống?
+1. Are the partner and contract still valid?
+2. Which source principals can assume, and is the trust overly broad?
+3. Which actions/resources does the target role permit?
+4. Is there a third-party differentiation control preventing **confused deputy** where context requires it?
+5. Can other sources assume the same role or share the same resource policy?
+6. If the decision is REVOKE, who edits trust and checks active sessions?
 
-Xóa nhóm nhân viên trong IdP công ty **không tự thu hồi** cross-account trust đã cấp cho đối tác.
+Deleting an employee group in the corporate IdP **does not revoke** cross-account trusts granted to partners.
 
-## 9. Azure/Microsoft Entra: access review và Azure RBAC
+## 9. Azure/Microsoft Entra: access reviews and Azure RBAC
 
-Trong môi trường Microsoft, cần phân biệt ba lớp:
+In Microsoft environments, distinguish three layers:
 
-- **Microsoft Entra ID:** Danh tính, nhóm, guest, ứng dụng và những cơ chế quản trị/đánh giá quyền hỗ trợ.
-- **Azure RBAC:** Role assignment của security principal tại management group, subscription, resource group hoặc resource.
-- **Quyền ở dịch vụ và data plane:** Ví dụ quyền đọc dữ liệu storage hoặc quyền do ứng dụng tự quản lý; phải rà soát theo cơ chế riêng.
+- **Microsoft Entra ID:** Identities, groups, guests, applications, and supported governance/access-review features.
+- **Azure RBAC:** Security principal role assignments at management group, subscription, resource group, or resource.
+- **Service and data-plane permissions:** E.g., storage data-read permissions or application-managed permissions; review via dedicated mechanisms.
 
 ### 9.1. Microsoft Entra access reviews
 
-**Microsoft Entra ID Governance / access reviews** hỗ trợ các kịch bản chứng nhận quyền trên nhóm, ứng dụng và một số phạm vi quản trị đặc quyền theo sản phẩm, cấu hình và giấy phép phù hợp. Không giả định một chiến dịch Entra access review tự liệt kê, đánh giá hoặc thu hồi mọi Azure RBAC assignment trực tiếp và quyền dữ liệu.
+**Microsoft Entra ID Governance / access reviews** support access attestation across groups, applications, and certain privileged administration scopes depending on product, configuration, and licensing. Never assume an Entra access review campaign automatically enumerates, evaluates, and revokes all direct Azure RBAC assignments and data permissions.
 
-Trong tổ chức có sử dụng cơ chế này, một chiến dịch có thể giao người quản lý, owner hoặc người được chỉ định xem xét membership/assignment phù hợp, với quy tắc theo dõi kết quả và áp quyết định. Tính năng chính xác và cơ chế tự động áp kết quả phụ thuộc loại đối tượng/phiên bản cấu hình.
+Where organizations use this mechanism, campaigns can assign managers, owners, or designated reviewers to inspect eligible memberships/assignments with outcome tracking and decision enforcement. Exact capabilities and auto-apply behavior depend on object type and configuration.
 
-### 9.2. Azure RBAC theo scope
+### 9.2. Azure RBAC by scope
 
 ~~~text
 Azure RBAC assignment
     = (principal ID, role definition ID, scope)
 
-Các scope thường gặp:
+Common scopes:
     management group
       -> subscription
         -> resource group
           -> resource
 ~~~
 
-Role **Reader** trên resource group khác Reader trên toàn subscription; một role assignment ở scope cha có thể kế thừa xuống resource. Review phải:
+A **Reader** role on a resource group differs from Reader across a whole subscription; assignments at parent scopes inherit downward to resources. Reviews must:
 
-- Lấy principal ID, role ID và scope đầy đủ.
-- Phân biệt quyền gán trực tiếp với quyền kế thừa.
-- Phân biệt **Azure RBAC role** với **Microsoft Entra directory role**.
-- Phân biệt management-plane permissions và data-plane permissions.
-- Kiểm tra assignment conditions, deny assignments hoặc các hạn chế liên quan khi được hỗ trợ.
-- Rà soát những principal có thể sửa IAM hoặc gán role cho người khác.
+- Capture full principal ID, role ID, and scope.
+- Separate directly assigned permissions from inherited permissions.
+- Distinguish **Azure RBAC roles** from **Microsoft Entra directory roles**.
+- Separate management-plane permissions from data-plane permissions.
+- Check assignment conditions, deny assignments, or applicable constraints where supported.
+- Review principals capable of modifying IAM or assigning roles to others.
 
-### 9.3. Managed identity và service principal
+### 9.3. Managed identities and service principals
 
-**System-assigned managed identity** thường gắn vòng đời với một tài nguyên. **User-assigned managed identity** có vòng đời độc lập và có thể được dùng chung bởi nhiều resource. Nếu ứng dụng bị xóa, user-assigned identity và các RBAC assignments vẫn có thể tồn tại.
+A **system-assigned managed identity** usually shares its lifecycle with one resource. A **user-assigned managed identity** has an independent lifecycle and can be shared across resources. Deleting an app may leave user-assigned identities and RBAC assignments intact.
 
-Review workload phải xem: owner, ứng dụng đang dùng, role scope, federated identity credentials, client secret/certificate còn tồn tại, quyền của principal nguồn và khả năng tự gán/mở rộng quyền.
+Workload reviews must examine: owner, consuming apps, role scopes, federated identity credentials, remaining client secrets/certificates, source principal permissions, and self-assignment/escalation capabilities.
 
-### 9.4. Guest và đối tác
+### 9.4. Guests and partners
 
-Tài khoản guest cần có **sponsor**, lý do truy cập, resource scope và hạn kết thúc hợp đồng. Không coi việc đối tác vẫn xác thực thành công tại IdP của họ là lý do để giữ RBAC role. Quyền ở tenant đích cần được tổ chức sở hữu dữ liệu phê duyệt và thu hồi khi hết nhu cầu.
+Guest accounts require a **sponsor**, access rationale, resource scope, and contract end date. Never treat a partner still authenticating at their own IdP as a reason to retain an RBAC role. Target-tenant access must be approved by data/resource owners and revoked once no longer needed.
 
-## 10. Google Cloud: review IAM binding và access boundary
+## 10. Google Cloud: reviewing IAM bindings and access boundaries
 
-Google Cloud thường cấp quyền thông qua **IAM allow policy bindings**: role được gắn với principal tại organization, folder, project hoặc resource hỗ trợ. Cần xét quyền từ phạm vi cha, điều kiện, deny policies và các giới hạn tổ chức có liên quan.
+Google Cloud typically grants permissions through **IAM allow policy bindings**: roles attached to principals at organization, folder, project, or supported resources. Account for parent-scope permissions, conditions, deny policies, and applicable organizational constraints.
 
-### 10.1. Những đối tượng cần review
+### 10.1. Objects to review
 
-| Đối tượng Google Cloud | Câu hỏi |
+| Google Cloud object | Question |
 | --- | --- |
-| **IAM allow binding** | Principal nào được gán role nào, tại scope nào? |
-| **Basic/predefined/custom role** | Role có vượt permission tối thiểu không? |
-| **IAM Conditions** | Điều kiện có thực sự giới hạn phạm vi và thời gian theo ý định không? |
-| **Inherited bindings** | Role tại folder/organization có mở rộng đến project không? |
-| **IAM deny / organization constraints** | Quyền/cấu hình nào bị chặn, không nhầm hạn chế với quyền cấp |
-| **Service account** | Owner, role trên dữ liệu và workload dùng danh tính này |
-| **Service account impersonation** | Ai có thể nhận credential hoặc hành động dưới service account mạnh hơn? |
-| **Workforce/workload federation** | Pool/provider, issuer, attribute mappings, principal và IAM bindings |
-| **Service account key** | Key tĩnh có còn cần, có owner và cơ chế rotation không? |
+| **IAM allow binding** | Which principal holds which role, at which scope? |
+| **Basic/predefined/custom roles** | Does the role exceed minimal permissions? |
+| **IAM Conditions** | Do conditions genuinely constrain scope and time as intended? |
+| **Inherited bindings** | Do folder/organization roles cascade down into projects? |
+| **IAM deny / organization constraints** | Which permissions/configs are blocked; do not mistake restrictions for grants |
+| **Service accounts** | Owners, data roles, and workloads using this identity |
+| **Service account impersonation** | Who can mint credentials or act under a stronger service account? |
+| **Workforce/workload federation** | Pools/providers, issuers, attribute mappings, principals, and IAM bindings |
+| **Service account keys** | Are static keys still needed, with owners and rotation? |
 
-### 10.2. Công cụ phân tích
+### 10.2. Analysis tools
 
-Các chức năng thuộc **Google Cloud Policy Intelligence** (chẳng hạn Policy Analyzer, IAM Recommender theo hỗ trợ và khả năng truy cập hiện hành) có thể giúp tìm đường quyền hoặc gợi ý giảm permissions. Kết quả phải được đánh giá bằng ngữ cảnh nghiệp vụ: role ít dùng có thể bảo vệ tác vụ khẩn cấp hoặc job định kỳ hiếm chạy.
+Features within **Google Cloud Policy Intelligence** (such as Policy Analyzer and IAM Recommender, subject to support and current access capabilities) can help uncover permission paths or suggest trimming permissions. Evaluate suggestions in business context: rarely used roles may protect emergency tasks or infrequent scheduled jobs.
 
-Một binding tại project không được xem xét tách rời binding được kế thừa từ folder/organization. Tương tự, role trực tiếp hẹp không loại bỏ khả năng principal **impersonate** service account có quyền mạnh.
+A binding at the project level must not be evaluated in isolation from bindings inherited from folders/organizations. Likewise, a narrow direct role does not rule out a principal **impersonating** a powerful service account.
 
-### 10.3. Ví dụ service account qua CI/CD
+### 10.3. Example service account via CI/CD
 
-Một pipeline bên ngoài Google Cloud được phép impersonate service account để triển khai staging. Khi review, cần xem:
+An external pipeline is allowed to impersonate a service account to deploy to staging. During review, inspect:
 
-- Issuer OIDC nào và subject/environment nào được tin?
-- Principal nguồn có thể impersonate những service account nào?
-- Service account đích sở hữu role/binding nào tại project?
-- Khi repository đổi tên hoặc ngừng, trust và binding có được thay/xóa không?
-- Có key tĩnh của cùng service account nằm ngoài federation không?
+- Which OIDC issuer and subject/environment are trusted?
+- Which service accounts can the source principal impersonate?
+- Which project roles/bindings does the target service account hold?
+- When a repository is renamed or retired, are trusts and bindings updated/deleted?
+- Do static keys for the same service account exist outside federation?
 
-**Xóa một pipeline không tự thu hồi service account IAM binding**. Phải quản lý vòng đời riêng của principal, role và trust.
+**Deleting a pipeline does not automatically revoke service account IAM bindings.** Manage principal, role, and trust lifecycles separately.
 
-## 11. Quyền qua IdP, SSO, SCIM và nhóm
+## 11. Permissions via IdP, SSO, SCIM, and groups
 
-Trong kiến trúc doanh nghiệp, HRIS có thể cung cấp trạng thái nhân sự; IdP quản lý user/group; SSO giúp đăng nhập; SCIM hoặc provisioning API đồng bộ user/group ở những dịch vụ hỗ trợ; cloud IAM gán role và kiểm tra quyền.
+In enterprise architectures, HRIS supplies HR status; IdP manages users/groups; SSO handles sign-in; SCIM or provisioning APIs sync users/groups in supported services; and cloud IAM assigns roles and evaluates permissions.
 
-### 11.1. Vì sao review chỉ tại IdP là chưa đủ?
+### 11.1. Why IdP-only reviews are insufficient
 
-Một principal có thể:
+A principal may:
 
-- Nằm trong nhóm được ánh xạ tới role.
-- Được gán role trực tiếp tại cloud.
-- Có cloud-local user hoặc access key riêng.
-- Được cho phép qua resource policy của một bucket.
-- Có quyền assume role, impersonate service account hoặc dùng tài khoản đối tác.
-- Giữ session đã cấp trước khi bị loại khỏi nhóm.
+- Belong to a group mapped to a role.
+- Hold a direct role assignment in the cloud.
+- Possess a cloud-local user or independent access key.
+- Be permitted via a bucket's resource policy.
+- Hold permission to assume roles, impersonate service accounts, or use partner accounts.
+- Retain a session issued prior to group removal.
 
-Gỡ thành viên khỏi nhóm IdP chỉ giải quyết **một đường cấp quyền**. Kết quả review phải đối soát ở cloud target.
+Removing membership from an IdP group resolves only **one grant path**. Review outcomes must reconcile against target clouds.
 
-### 11.2. SCIM không phải công cụ kiểm kê mọi IAM entitlement
+### 11.2. SCIM is not an inventory tool for every IAM entitlement
 
-**SCIM** chủ yếu giúp tạo, cập nhật và vô hiệu hóa người dùng/nhóm trong những hệ thống hỗ trợ. SCIM có thể là một phần của provisioning, nhưng không phải API chuẩn để tự động sửa **mọi** AWS IAM trust, Azure RBAC assignment hoặc Google Cloud IAM binding.
+**SCIM** primarily creates, updates, and disables users/groups in supported systems. SCIM can be part of provisioning, yet is not a universal API to automatically modify **every** AWS IAM trust, Azure RBAC assignment, or Google Cloud IAM binding.
 
-Nếu hệ thống cloud không đồng bộ loại entitlement cần gỡ qua SCIM, IGA phải dùng connector/API quản trị quyền riêng, rồi đọc lại trạng thái đích.
+Where a cloud does not sync the target entitlement type via SCIM, IGA must invoke dedicated authorization connectors/APIs and then read back target state.
 
-### 11.3. Role mapping và thuộc tính ABAC
+### 11.3. Role mapping and ABAC attributes
 
-Review cần thấy một mapping từ nhóm/thuộc tính tới role ở cloud:
+Reviews need visibility into mappings from groups/attributes to cloud roles:
 
 ~~~yaml
-# Giả mã mô tả chính sách, không phải cấu hình deploy trực tiếp
+# Policy pseudocode, not directly deployable config
 source:
   identityType: employee
   group: platform-readers
@@ -451,93 +451,93 @@ governance:
   reviewCadence: risk-based
 ~~~
 
-Nếu quyền phụ thuộc thuộc tính như department, project hoặc environment, phải biết thuộc tính được cập nhật từ nguồn nào và liệu principal có thể tự sửa nó để tăng quyền không. Review ABAC không chỉ là xem role: còn phải xem **thuộc tính và chính sách điều kiện** đang dẫn đến quyền đó.
+When permissions rely on attributes such as department, project, or environment, know which source updates those attributes and whether principals can edit them to gain permissions. Reviewing ABAC goes beyond inspecting roles: review **the attributes and conditional policies** producing access.
 
-## 12. Access review cho workload và tài khoản dịch vụ
+## 12. Access reviews for workloads and service accounts
 
-**Non-human identities** thường không có người quản lý trực tiếp như nhân viên, nhưng có thể sở hữu quyền production lớn và sống lâu sau khi dịch vụ ngừng hoạt động. Không được loại chúng khỏi access review chỉ vì không nằm trong HRIS.
+**Non-human identities** often lack a direct line manager like employees, yet can hold extensive production permissions and survive long after a service stops. Never exclude them from access reviews just because they are absent from HRIS.
 
-### 12.1. Nguồn vòng đời workload
+### 12.1. Workload lifecycle sources
 
-Nguồn chuẩn có thể là service catalog, CMDB, repository, CI/CD system, deployment registry hoặc workflow phê duyệt. Một hồ sơ cần:
+Authoritative sources include service catalogs, CMDBs, repositories, CI/CD systems, deployment registries, or approval workflows. A record needs:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Workload ID và cloud principal ID | Gắn danh tính kỹ thuật với service |
-| Owner chính và owner dự phòng | Có người chịu trách nhiệm review/remediation |
-| Runtime / repository / environment | Xác nhận workload còn tồn tại |
-| Issuer/subject hoặc metadata identity | Kiểm tra trust đã cấp |
-| Cloud account/project/subscription | Xác định đúng phạm vi |
-| Roles, bindings, policies, impersonation | Tập đường truy cập thực tế |
-| Credential type, TTL, key age | Phân biệt credential ngắn hạn và key tĩnh |
-| Last deployment / usage | Tín hiệu tham khảo, không phải bằng chứng quyết định |
-| Trạng thái lifecycle và ngày retire | Kích hoạt Mover/Leaver của workload |
+| Workload ID and cloud principal ID | Ties technical identity to service |
+| Primary and backup owners | Assigns accountability for review/remediation |
+| Runtime / repository / environment | Confirms the workload still exists |
+| Issuer/subject or identity metadata | Verifies issued trusts |
+| Cloud account/project/subscription | Defines exact boundary |
+| Roles, bindings, policies, impersonation | Full set of actual access paths |
+| Credential type, TTL, key age | Separates short-lived credentials from static keys |
+| Last deployment / usage | Reference signal, not decisive proof |
+| Lifecycle state and retirement date | Triggers workload Mover/Leaver |
 
-### 12.2. Review một pipeline CI/CD
+### 12.2. Reviewing a CI/CD pipeline
 
-Pipeline chỉ triển khai staging không nên có role sửa IAM production. Reviewer phải xem **hai mặt**:
+A pipeline deploying only to staging should not hold production IAM modification roles. Reviewers must check **both sides**:
 
-1. **Trust:** OIDC issuer, audience, subject, repository, branch/environment và ai có thể sửa pipeline.
-2. **Permissions:** Role đích cho phép action/resource nào; liệu có quyền impersonate principal mạnh hơn không?
+1. **Trust:** OIDC issuer, audience, subject, repository, branch/environment, and who can edit the pipeline.
+2. **Permissions:** Which actions/resources the target role allows; can it impersonate a stronger principal?
 
-Nếu repository đã archive nhưng trust vẫn cho cả tổ chức CI assume role, đó là **quyền tồn dư** dù token có TTL ngắn. Thu hồi trust và quyền đích khi không còn nhu cầu, rồi xác minh token mới không thể nhận session ngoài phạm vi.
+If a repository was archived yet trust still allows the whole CI organization to assume the role, that is **residual access** regardless of short token TTL. Revoke trust and target access when no longer needed, and verify new tokens cannot obtain out-of-scope sessions.
 
-### 12.3. Khi nhân viên sở hữu workload nghỉ việc
+### 12.3. When a workload-owning employee leaves
 
-Leaver của một kỹ sư có thể buộc **chuyển owner service account và pipeline**, xem lại các access key do người đó quản lý và quyền sửa workflow. Dịch vụ hợp lệ vẫn nên hoạt động bằng identity riêng. **Không tiếp tục sử dụng token cá nhân của người nghỉ việc** chỉ để tránh gián đoạn ứng dụng.
+An engineer's Leaver event may require **transferring service account and pipeline ownership**, inspecting access keys they managed, and reviewing workflow edit permissions. Legitimate services should keep running via dedicated identities. **Never keep using a departed employee's personal tokens** just to avoid application disruption.
 
-### 12.4. Không tự xóa role dùng chung
+### 12.4. Do not automatically delete shared roles
 
-Nếu service A retire, thường cần thu hồi role binding, trust và credential riêng của A. Đừng xóa role definition đang dùng hợp lệ bởi service B và C. Ngược lại, nếu một role không còn bất kỳ chủ thể/ứng dụng hợp lệ nào cần, có thể đưa vào quy trình retire role sau khi đánh giá phụ thuộc.
+If service A retires, typically revoke A's specific role bindings, trusts, and credentials. Do not delete a role definition validly used by services B and C. Conversely, if a role is no longer needed by any valid subject/application, route it into role retirement after dependency analysis.
 
-## 13. Privileged access và quyền nâng đặc quyền gián tiếp
+## 13. Privileged access and indirect privilege escalation
 
-Nguy cơ không chỉ nằm ở những role có tên Owner/Administrator. Những quyền sau thường cần review rủi ro cao:
+Risk is not limited to roles named Owner/Administrator. These capabilities require high-risk reviews:
 
-| Khả năng | Vì sao đặc biệt nhạy cảm? |
+| Capability | Why it is especially sensitive |
 | --- | --- |
-| Sửa IAM policy, role, trust hoặc assignment | Principal có thể tự tạo quyền mới |
-| Tạo access key/service account token | Có thể tạo credential đại diện cho chủ thể mạnh |
-| Impersonate service account hoặc assume privileged role | Có đường nâng quyền gián tiếp |
-| Đọc secret của ứng dụng production | Có thể sử dụng credential của workload khác |
-| Sửa CI/CD workflow hoặc IaC production | Có thể chạy mã bằng deployment role |
-| Xóa backup, sửa audit logging | Cản trở phục hồi và điều tra |
-| Quản lý identity provider hoặc nhóm cấp quyền cao | Thay đổi tập principal đủ điều kiện nhận quyền |
-| Cấp quyền cross-account/cross-tenant | Mở đường cho chủ thể từ miền tin cậy khác |
+| Edit IAM policies, roles, trusts, or assignments | Principal can grant itself new permissions |
+| Create access keys/service account tokens | Can mint credentials acting as a strong subject |
+| Impersonate service accounts or assume privileged roles | Creates indirect privilege escalation path |
+| Read production application secrets | Can reuse credentials of other workloads |
+| Modify CI/CD workflows or production IaC | Can execute code under deployment roles |
+| Delete backups, alter audit logging | Impedes recovery and investigation |
+| Administer identity providers or high-privilege groups | Alters who qualifies to receive permissions |
+| Grant cross-account/cross-tenant access | Opens access from external trust domains |
 
 ### 13.1. Separation of Duties (SoD)
 
-**SoD** ngăn một principal nắm các chức năng xung đột, chẳng hạn vừa tự phê duyệt vừa tự thực hiện thay đổi production có rủi ro lớn. Review cần kiểm tra **tổ hợp quyền** chứ không chỉ từng role riêng lẻ.
+**SoD** prevents one principal from controlling conflicting functions—such as both self-approving and executing high-risk production changes. Reviews must examine **combinations of permissions**, not just individual roles in isolation.
 
-Ví dụ, một người vừa có quyền duyệt yêu cầu cấp IAM Administrator vừa có quyền tự sửa nhóm nhận role Administrator. Hai quyền cùng tồn tại có thể tạo khả năng vượt quy trình phê duyệt.
+For example, someone authorized both to approve IAM Administrator requests and to edit the group receiving Administrator holds conflicting capabilities capable of bypassing approval controls.
 
-### 13.2. Privileged Identity Management, JIT và break-glass
+### 13.2. Privileged Identity Management, JIT, and break-glass
 
-Quyền đặc biệt nên được quản lý bằng cơ chế có thời hạn, phê duyệt, MFA phù hợp và audit khi nền tảng hỗ trợ. Nhưng **JIT access** là vòng đời entitlement có hạn, còn **temporary credential** là chứng thực phiên có TTL; phải kiểm tra cả hai.
+Privileged access should use time-bound, approved, MFA-enforced, audited mechanisms where supported. Distinguish **JIT access** (time-bound entitlement lifecycle) from **temporary credentials** (time-bound session proof); review both.
 
-Tài khoản **break-glass** hoặc role khẩn cấp có thể ít sử dụng nhưng vẫn hợp lệ trong kiến trúc phục hồi. Không tự revoke chỉ vì “last used” bằng không; cần có owner, chính sách kích hoạt, kiểm tra định kỳ và log mỗi lần dùng.
+**Break-glass** accounts or emergency roles are rarely used yet remain valid in recovery architectures. Never auto-revoke solely because `last used` is zero; maintain owners, activation policies, periodic tests, and per-use logging.
 
-## 14. Rà soát quyền bên thứ ba và external users
+## 14. Reviewing third-party and external user access
 
-Đối tác và nhà thầu có thể được liên kết qua SAML/OIDC, tài khoản guest, workforce federation hoặc cross-account trust. Rủi ro phát sinh khi hợp đồng đã hết nhưng principal nguồn vẫn xác thực được hoặc quyền ở đích chưa được gỡ.
+Partners and contractors may integrate via SAML/OIDC, guest accounts, workforce federation, or cross-account trusts. Risk arises when a contract expires while the source principal still authenticates or target permissions remain unremoved.
 
-Một access review cho external identity nên có:
+An external identity access review should verify:
 
-1. **Sponsor nội bộ** còn làm việc và nhận trách nhiệm.
-2. **Tổ chức đối tác** và nguồn danh tính được tin cậy.
-3. **Mục đích cụ thể**: dự án, dữ liệu, support ticket, hợp đồng.
-4. **Scope và role tối thiểu**, không cấp quyền toàn organization khi chỉ cần một resource.
-5. **Ngày bắt đầu/kết thúc**, ngày review và trạng thái thỏa thuận.
-6. **Bằng chứng thu hồi** khi sponsor thay đổi, hợp đồng hết hoặc principal không còn thuộc nhóm đủ điều kiện.
+1. **Internal sponsor** remains active and accountable.
+2. **Partner organization** and trusted identity source.
+3. **Specific purpose:** project, data, support ticket, contract.
+4. **Minimal scope and role**, avoiding organization-wide grants when one resource suffices.
+5. **Start/end dates**, review date, and agreement status.
+6. **Revocation evidence** when the sponsor changes, contract ends, or principal exits eligible groups.
 
-Không dựa hoàn toàn vào lời hứa “đối tác sẽ tự tắt tài khoản nhân viên nghỉ việc”. Doanh nghiệp sở hữu tài nguyên cloud cần có sự kiện Leaver nội bộ và cơ chế thu hồi quyền đích.
+Do not rely completely on promises that "the partner will disable their departed staff." The cloud-owning enterprise needs internal Leaver triggers and target revocation mechanisms.
 
-## 15. Review có điều kiện ABAC và chính sách kế thừa
+## 15. Conditional ABAC reviews and inherited policies
 
-Khi dùng **Attribute-Based Access Control (ABAC)**, quyền có thể phát sinh từ điều kiện về thuộc tính principal, tài nguyên và request. Ví dụ policy cho phép một workload đọc dữ liệu khi team của workload khớp với nhãn owner team của resource.
+With **Attribute-Based Access Control (ABAC)**, permissions arise from conditions over principal, resource, and request attributes—for example, allowing a workload to read data when its team matches the resource's owner-team label.
 
 ~~~yaml
-# Giả mã policy, không dùng trực tiếp cho AWS/Azure/GCP
+# Policy pseudocode, not directly usable on AWS/Azure/GCP
 principal:
   status: active
   team: analytics
@@ -553,66 +553,66 @@ allowWhen:
   - resource.environment == dev
 ~~~
 
-Review phải xác nhận:
+Reviews must confirm:
 
-- Thuộc tính nào là nguồn thẩm quyền? Ai được sửa?
-- Khi nhân viên/workload Mover, thuộc tính có được cập nhật và đồng bộ đúng thời hạn không?
-- Nhãn trên tài nguyên có thể bị principal tự sửa để nhận quyền rộng hơn không?
-- Có chính sách cho phép khác bỏ qua điều kiện này không?
-- Quyền ở scope cha hoặc deny/guardrail ảnh hưởng kết quả thế nào?
+- Which attribute source is authoritative? Who may modify it?
+- On human/workload Mover, are attributes updated and synced on time?
+- Can resource tags be self-modified by the principal to gain broader access?
+- Do other allow policies bypass this condition?
+- How do parent-scope permissions or denies/guardrails affect the outcome?
 
-**Một nhãn do chính workload tự sửa không nên được xem là nguồn bảo mật độc lập để chứng nhận quyền của workload đó.**
+**A tag editable by a workload itself must never be treated as an independent security basis certifying that workload's permissions.**
 
-## 16. Xử lý quyết định review và ngoại lệ
+## 16. Handling review decisions and exceptions
 
-Một chiến dịch thường có nhiều kết quả đồng thời; nên tách **quyết định nghiệp vụ**, **trạng thái triển khai** và **kết quả xác minh**.
+Campaigns typically involve multiple concurrent outcomes; separate **business decision**, **execution status**, and **verification result**.
 
-### 16.1. Mô hình trạng thái
+### 16.1. State model
 
 ~~~text
-OPEN             Cần reviewer quyết định
-DECIDED_KEEP     Được duyệt giữ, có lý do và thời hạn
-DECIDED_REVOKE   Quyết định cần gỡ quyền
-DECIDED_MODIFY   Quyết định cần thu hẹp/sửa quyền
-EXCEPTION        Ngoại lệ có owner, risk acceptance và hạn
-APPLY_PENDING    Đang thực thi thay đổi
-APPLIED          Cloud API báo thay đổi thành công
-VERIFIED         Đọc lại/quyền thực tế đạt điều kiện được kiểm tra
-FAILED           Thay đổi hoặc kiểm chứng không thành công
-ESCALATED        Cần thẩm quyền xử lý bổ sung
+OPEN             Awaiting reviewer decision
+DECIDED_KEEP     Approved to retain, with reason and expiration
+DECIDED_REVOKE   Decision to remove permission
+DECIDED_MODIFY   Decision to narrow/adjust permission
+EXCEPTION        Exception with owner, risk acceptance, and deadline
+APPLY_PENDING    Change currently executing
+APPLIED          Cloud API reported change success
+VERIFIED         Readback/effective access meets verified criteria
+FAILED           Change or verification failed
+ESCALATED        Requires additional authority to resolve
 ~~~
 
-Trạng thái **APPLIED** chưa chứng minh effective access đã thay đổi đúng. Ngoài ra, một chiến dịch có nhiều grants có thể chỉ hoàn tất khi **mọi mục thuộc phạm vi** đều có quyết định và các việc thu hồi được xác minh hoặc ngoại lệ hợp lệ được theo dõi.
+**APPLIED** does not prove effective access changed properly. Furthermore, a multi-grant campaign completes only once **every in-scope item** has a decision and revocations are verified or valid exceptions tracked.
 
-### 16.2. Ngoại lệ hợp lệ cần gì?
+### 16.2. What does a valid exception require?
 
-Ví dụ, quyền quản trị tạm phải được giữ thêm để ứng cứu sự cố đang diễn ra. Ngoại lệ phải ghi:
+For example, temporary admin access must stay extended to handle an ongoing incident. An exception must record:
 
-- Quyền, principal, resource scope và rủi ro cụ thể.
-- Lý do nghiệp vụ, ticket, người đề xuất và người chấp thuận có thẩm quyền.
-- Biện pháp giảm thiểu như MFA, giới hạn thao tác, theo dõi session.
-- Hạn kết thúc ngoại lệ và hành động bắt buộc khi hết hạn.
-- Owner theo dõi, thời điểm rà soát lại và bằng chứng đóng.
+- Exact permission, principal, resource scope, and specific risk.
+- Business justification, ticket, requester, and authorized approver.
+- Mitigations such as MFA, action restrictions, and session monitoring.
+- Exception end date and mandatory action upon expiration.
+- Monitoring owner, re-review timestamp, and closure evidence.
 
-Không dùng ngoại lệ “chưa biết” hoặc “để tránh lỗi” vô thời hạn cho quyền production nhạy cảm.
+Never leave open-ended "unknown" or "to avoid breaking things" exceptions for sensitive production permissions.
 
-### 16.3. Review không được phá vỡ dịch vụ
+### 16.3. Reviews must not break services
 
-Khi một role không được sử dụng gần đây, trước khi thu hồi hãy:
+When a role has not been used recently, before revoking:
 
-1. Kiểm tra lịch tác vụ (backup, disaster recovery, quarterly batch).
-2. Xác định dependency và owner của workload.
-3. Đề xuất thay role rộng bằng quyền hẹp nếu có thể.
-4. Thực hiện thay đổi có kiểm soát, khả năng rollback và giám sát.
-5. Xác minh thao tác cần thiết vẫn hoạt động trong khi thao tác ngoài phạm vi bị từ chối.
+1. Check task schedules (backups, disaster recovery, quarterly batches).
+2. Identify workload dependencies and owners.
+3. Propose replacing broad roles with narrower permissions if possible.
+4. Execute changes under controlled rollout, rollback capability, and monitoring.
+5. Verify required actions continue working while out-of-scope actions are denied.
 
-An toàn không đồng nghĩa xóa mọi quyền không thấy log. Review tốt phải cân bằng **giảm quyền thừa** với **duy trì các khả năng nghiệp vụ hợp lệ**.
+Safety does not mean deleting every permission missing from logs. Good reviews balance **reducing excess privileges** with **preserving legitimate business capabilities**.
 
-## 17. Automation và idempotent remediation
+## 17. Automation and idempotent remediation
 
-Tự động hóa review giúp xử lý hàng nghìn entitlements, nhưng **quyết định quan trọng cần bằng chứng và phê duyệt đúng mức**. Không tạo một hệ thống tự revoke production mà bỏ qua owner, thay đổi đồng thời hoặc dependency.
+Review automation scales across thousands of entitlements, yet **critical decisions require appropriate evidence and approvals**. Never build a system that auto-revokes production blindly, ignoring owners, concurrent changes, or dependencies.
 
-### 17.1. Giả mã workflow
+### 17.1. Workflow pseudocode
 
 ~~~text
 campaign = createReviewCampaign(scope, snapshotTime, riskPolicy)
@@ -643,27 +643,27 @@ for entry in entries:
         escalateForResolution(entry)
 ~~~
 
-Đây là giả mã thiết kế hệ thống. Trong triển khai cần xử lý **pagination, rate limits, eventual consistency, concurrency, retries và quyền của automation** theo từng provider.
+This is system design pseudocode. Implementation must handle **pagination, rate limits, eventual consistency, concurrency, retries, and automation permissions** per provider.
 
-### 17.2. Bảo vệ tính nhất quán
+### 17.2. Consistency safeguards
 
-- **Idempotency:** Cùng một quyết định được gửi lại không được tạo entitlement trùng hoặc thay đổi ngoài dự kiến.
-- **Optimistic concurrency:** Kiểm tra grant/policy có bị sửa từ sau snapshot không; tránh xóa nhầm grant mới được phê duyệt.
-- **Target-specific readback:** Đọc lại chính account/project/subscription đã được thay đổi.
-- **Partial failure:** Azure thành công, AWS thất bại phải được ghi từng target, không đánh dấu cả campaign thành công.
-- **Retry có giới hạn:** Có backoff và escalation; không retry vô hạn bằng quyền admin.
-- **Auditability:** Liên kết event nguồn, review decision, API call và kết quả xác minh.
-- **Separation of duties:** Automation chỉ có quyền đủ để thực hiện thao tác được duyệt.
+- **Idempotency:** Resubmitting the same decision must not create duplicate entitlements or unintended changes.
+- **Optimistic concurrency:** Check whether grants/policies changed since the snapshot; avoid accidentally deleting newly approved grants.
+- **Target-specific readback:** Read back the exact modified account/project/subscription.
+- **Partial failure:** Azure succeeding while AWS fails must record per-target status; never mark the whole campaign successful.
+- **Bounded retries:** Use backoff and escalation; never retry infinitely under admin rights.
+- **Auditability:** Link source event, review decision, API call, and verification result.
+- **Separation of duties:** Automation holds only the permissions needed to execute approved operations.
 
-### 17.3. Khi không thể xác định effective access chính xác
+### 17.3. When effective access cannot be determined precisely
 
-Đôi khi công cụ chỉ đưa ra **assigned grants** và không suy được đầy đủ điều kiện tài nguyên hoặc phiên đã phát. Không được tự ghi VERIFIED trên một giả định chưa được kiểm tra. Hãy ghi **độ phủ kiểm chứng**, các đường chưa được hỗ trợ, giới hạn API và ngoại lệ có trách nhiệm. Điều này đặc biệt quan trọng với cross-account trust, resource policies và quyền impersonation.
+Sometimes tooling surfaces only **assigned grants** without deriving full resource conditions or live sessions. Never record VERIFIED based on unverified assumptions. Record **verification coverage**, unsupported paths, API limits, and accountable exceptions—especially critical for cross-account trusts, resource policies, and impersonation rights.
 
-## 18. Bằng chứng kiểm toán và quyền riêng tư
+## 18. Audit evidence and privacy
 
-Một bản ghi review có giá trị cần cho thấy **ai xác nhận quyền gì, vì sao, trên tài nguyên nào, khi nào và hệ thống đích thực sự thay đổi ra sao**.
+A valid review record must show **who attested to what access, why, on which resources, when, and how the target system actually changed**.
 
-### 18.1. Ví dụ bản ghi audit
+### 18.1. Example audit record
 
 ~~~json
 {
@@ -679,7 +679,7 @@ Một bản ghi review có giá trị cần cho thấy **ai xác nhận quyền 
   "grantSource": "direct-account-assignment",
   "reviewer": "payments-service-owner",
   "decision": "REVOKE",
-  "reason": "Chuyển sang đội analytics, không còn nhiệm vụ production",
+  "reason": "Transferred to analytics team, no longer holds production duties",
   "decisionAt": "2026-11-23T08:10:00Z",
   "execution": {
     "status": "APPLIED",
@@ -692,56 +692,56 @@ Một bản ghi review có giá trị cần cho thấy **ai xác nhận quyền 
 }
 ~~~
 
-**Đây là dữ liệu giả định**, không phải tên API hoặc bản ghi nguyên bản của AWS. Trạng thái verification = PENDING thể hiện **chưa thể kết luận hoàn tất**, dù thao tác thu hồi đã báo thành công.
+**This is fictional data**, not raw AWS API fields or records. `verification.status = PENDING` indicates **completion cannot yet be concluded**, even though the revocation operation reported success.
 
-### 18.2. Bằng chứng cần lưu
+### 18.2. Evidence to retain
 
-| Loại bằng chứng | Ví dụ |
+| Evidence type | Example |
 | --- | --- |
-| Snapshot ban đầu | Principal/role/scope/nguồn cấp quyền tại thời điểm bắt đầu |
-| Căn cứ nghiệp vụ | Chức trách, hợp đồng, ticket JML, owner |
-| Decision trail | Reviewer ID, quyết định, lý do, thời điểm |
-| Phê duyệt bổ sung | Approval cho quyền cao hoặc ngoại lệ |
-| Change trail | API/cấu hình thay đổi, actor/automation, trạng thái |
-| Readback | Quyền thực tế sau khi thay đổi, thời điểm kiểm tra |
-| Effective-access evidence | Kết quả phân tích, simulation hoặc test được phép |
-| Session/credential handling | Đã revoke/chặn tái cấp, TTL/ngoại lệ còn lại |
-| Closure | Tình trạng VERIFIED, FAILED hoặc EXCEPTION và owner |
+| Initial snapshot | Principal/role/scope/grant source at campaign start |
+| Business basis | Duties, contract, JML ticket, owner |
+| Decision trail | Reviewer ID, decision, rationale, timestamp |
+| Additional approvals | Approvals for high privileges or exceptions |
+| Change trail | Modified API/config, actor/automation, status |
+| Readback | Actual permissions post-change, check timestamp |
+| Effective-access evidence | Analysis, simulation, or permitted test results |
+| Session/credential handling | Revoked/re-issuance blocked, remaining TTL/exceptions |
+| Closure | VERIFIED, FAILED, or EXCEPTION status and owner |
 
-Log nên giữ theo chính sách dữ liệu và kiểm toán được duyệt; phân quyền truy cập log tương ứng độ nhạy cảm. **Không ghi access token, password, access key, refresh token, private key hoặc SAML assertion thô** vào bằng chứng review.
+Retain logs per approved data and audit policies; restrict log access proportionally to sensitivity. **Never store raw access tokens, passwords, access keys, refresh tokens, private keys, or raw SAML assertions** in review evidence.
 
-### 18.3. Phạm vi bảo mật và tối thiểu hóa dữ liệu
+### 18.3. Security boundaries and data minimization
 
-Reviewer không cần đọc mọi thông tin cá nhân trong HRIS. Chỉ cung cấp trạng thái employment, nhóm nghiệp vụ, owner và dữ liệu cần thiết để quyết định. Giới hạn quyền xem báo cáo privilege; tránh để một chiến dịch review làm lộ cấu trúc secret, danh sách tài khoản đặc quyền hoặc dữ liệu khách hàng cho người không có thẩm quyền.
+Reviewers do not need to read every personal field in HRIS. Supply only employment status, business team, owner, and data required to make the decision. Restrict access to privilege reports; prevent a review campaign from exposing secret structures, privileged account lists, or customer data to unauthorized readers.
 
-## 19. Tình huống thực tế: Mover và workload mồ côi
+## 19. Practical scenario: Mover and orphan workload
 
-Một công ty vận hành ứng dụng Learning trên AWS, Azure và Google Cloud. Có ba phạm vi:
+A company runs the Learning application across AWS, Azure, and Google Cloud across three scopes:
 
-| Phạm vi | Nhiệm vụ | Chủ sở hữu |
+| Scope | Function | Owner |
 | --- | --- | --- |
-| AWS account payments-production | Dịch vụ giao dịch production | Payment Platform |
-| Azure resource group analytics-dev | Phân tích và thử nghiệm | Data Platform |
-| Google Cloud project audit-reporting | Báo cáo log đã được chọn | Security Operations |
+| AWS account `payments-production` | Production transaction service | Payment Platform |
+| Azure resource group `analytics-dev` | Analytics and testing | Data Platform |
+| Google Cloud project `audit-reporting` | Curated log reporting | Security Operations |
 
-Nhân viên **Minh** có identity ID **EMP-7316**, đang chuyển từ Payment Platform sang Data Platform. Bên cạnh đó có pipeline **learning-report-exporter** đã ngừng nhưng service account vẫn tồn tại.
+Employee **Minh**, identity ID **EMP-7316**, is transferring from Payment Platform to Data Platform. Meanwhile, pipeline **learning-report-exporter** stopped operating yet its service account remains.
 
-### 19.1. Snapshot trước review
+### 19.1. Pre-review snapshot
 
-| Principal | Quyền phát hiện | Nguồn cấp | Đánh giá ban đầu |
+| Principal | Discovered permission | Grant source | Initial assessment |
 | --- | --- | --- | --- |
-| EMP-7316 | PaymentIncidentOperator ở AWS production | Assignment trực tiếp | Không còn phù hợp chức trách mới |
-| EMP-7316 | Reader ở analytics-dev | Nhóm Data | Có thể giữ nếu đúng nghiệp vụ |
-| EMP-7316 | IAM viewer ở GCP audit-reporting | Binding qua nhóm cũ | Cần hỏi owner, có dấu hiệu thừa |
-| learning-report-exporter | Đọc object và impersonate service account ở GCP | Federation + IAM binding | Workload đã retire, cần thu hồi |
+| EMP-7316 | PaymentIncidentOperator in AWS production | Direct assignment | No longer matches new duties |
+| EMP-7316 | Reader in analytics-dev | Data group | May keep if justified by work |
+| EMP-7316 | IAM viewer in GCP audit-reporting | Old group binding | Check owner; appears excess |
+| learning-report-exporter | Read objects and impersonate service account in GCP | Federation + IAM binding | Retired workload; must revoke |
 
-**Không được suy luận** role Reader luôn vô hại: scope rộng, quyền kế thừa hoặc khả năng truy cập dữ liệu nhạy cảm vẫn có thể làm quyền này rủi ro.
+**Never assume** a `Reader` role is always harmless: broad scope, inherited rights, or access to sensitive data can still make it risky.
 
-### 19.2. Reviewer ra quyết định
+### 19.2. Reviewers make decisions
 
-Payment owner xác nhận Minh đã chuyển đội và chọn **REVOKE** quyền production. Data owner xác nhận vẫn cần Reader ở resource group dev với phạm vi hạn chế và chọn **KEEP**. Security owner kiểm tra quyền GCP, quyết định **REVOKE** nếu không còn nhu cầu. Platform owner xác nhận pipeline đã retire, cho phép xóa trust và service account impersonation không còn hợp lệ.
+The Payment owner confirms Minh changed teams and chooses **REVOKE** for production access. The Data owner confirms Reader in the dev resource group remains needed with limited scope and chooses **KEEP**. The Security owner checks GCP permissions and decides **REVOKE** if unneeded. The Platform owner confirms the pipeline retired, authorizing deletion of invalid trusts and service account impersonation.
 
-### 19.3. Remediation và xác minh
+### 19.3. Remediation and verification
 
 ~~~mermaid
 sequenceDiagram
@@ -750,135 +750,135 @@ sequenceDiagram
     participant O as Business / resource owner
     participant C as Cloud IAM target
     participant A as Audit
-    H->>G: Mover và workload retirement
-    G->>C: Truy vấn actual grants/trust
-    C-->>G: Entitlements + scope
-    G->>O: Giao quyền cần review, ngữ cảnh rủi ro
+    H->>G: Mover and workload retirement
+    G->>C: Query actual grants/trusts
+    C-->>G: Entitlements + scopes
+    G->>O: Assign permissions for review with risk context
     O-->>G: Keep / Revoke / Modify
-    G->>C: Thu hồi grant và trust không còn hợp lệ
+    G->>C: Revoke invalid grants and trusts
     C-->>G: API applied
-    G->>C: Readback + kiểm tra effective access
-    C-->>G: Kết quả thực tế
-    G->>A: VERIFIED hoặc EXCEPTION với bằng chứng
+    G->>C: Readback + check effective access
+    C-->>G: Actual outcome
+    G->>A: VERIFIED or EXCEPTION with evidence
 ~~~
 
-Sau thao tác, cần kiểm tra quyền còn lại qua scope kế thừa và đường cấp khác. Nếu một phiên cloud phát hành trước Mover còn sống, phải ghi rõ cơ chế xử lý và hạn dự kiến thay vì coi việc gỡ assignment là xóa phiên tức thời.
+After execution, check remaining access via inherited scopes and alternate grant paths. If a cloud session issued prior to Mover remains live, document handling and expected expiration instead of equating assignment removal with instant session termination.
 
-### 19.4. Khi có thay đổi trong lúc review
+### 19.4. Changes occurring mid-review
 
-Giả sử team đã cấp cho Minh một quyền mới có phê duyệt sau thời điểm snapshot. Automation không được chỉ so hai bản dữ liệu cũ rồi vô tình thu hồi grant mới. Phải xác minh **nguồn sự kiện và version của entitlement** trước khi áp thay đổi. Nếu quyền mới hợp lệ, reviewer xác nhận lại phạm vi thực tế.
+Suppose the team granted Minh an approved new permission after snapshot time. Automation must not blindly diff two stale snapshots and accidentally revoke the new grant. Verify **event origin and entitlement version** before applying changes. If the new access is valid, the reviewer re-confirms actual scope.
 
-### 19.5. Kết quả cuối
+### 19.5. Final outcome
 
-Sự kiện Mover và workload retirement chỉ được xem đã xử lý về mặt kiểm soát khi:
+The Mover and workload retirement events are considered resolved from a control standpoint only when:
 
-- Quyền cũ không hợp lệ đã bị thu hồi ở từng cloud target.
-- Workload không còn đường federation/impersonation trái dự kiến.
-- Quyền được giữ có căn cứ và owner rõ.
-- Những session/token chưa thể vô hiệu hóa ngay được quản trị và theo dõi.
-- Kết quả readback/kiểm chứng cùng ngoại lệ có bằng chứng kiểm toán.
+- Invalid old permissions are revoked at each target cloud.
+- The workload holds no unintended federation/impersonation paths.
+- Retained permissions have clear justification and owners.
+- Sessions/tokens that cannot be invalidated immediately are governed and monitored.
+- Readback/verification results and exceptions carry audit evidence.
 
-## 20. Những anti-pattern thường gặp
+## 20. Common anti-patterns
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ xuất danh sách user IdP | Bỏ sót cloud-local user, direct role và cross-account trust | Thu thập actual grants ở từng cloud target |
-| Reviewer chỉ thấy tên role | Không hiểu scope và action thực tế | Hiển thị principal – role – resource – condition – risk |
-| Manager xác nhận mọi quyền của chính mình | Thiếu độc lập, đặc biệt với đặc quyền cao | Reviewer có thẩm quyền độc lập theo rủi ro |
-| Không phản hồi mặc định là Keep | Quyền lỗi thời được giữ vô hạn | Escalation, thời hạn và chính sách xử lý rõ |
-| Gỡ group nhưng không readback | Quyền direct/inherited có thể vẫn còn | Đối soát tại target và effective access |
-| Đánh dấu hoàn tất ngay khi API trả 200 | Lỗi đồng bộ, policy drift hoặc session còn sống | Phân biệt APPLIED với VERIFIED |
-| Dùng last-used làm điều kiện thu hồi duy nhất | Gỡ quyền của batch job, DR hoặc break-glass hợp lệ | Kết hợp owner, mục đích và lịch tác vụ |
-| Bỏ workload/service account khỏi chiến dịch | Key/role mồ côi không ai chịu trách nhiệm | Workload registry, owner và review riêng |
-| Dùng cùng một reviewer cho mọi cloud | Không hiểu RBAC và scope của provider khác | Giao đúng resource/data/IAM owner |
-| Nhầm SCP/deny với quyền cấp | Đánh giá sai effective permissions | Phân biệt lớp Allow và restriction |
-| Bỏ qua service account impersonation | Principal giữ đường nâng quyền gián tiếp | Phân tích cả source và target principal |
-| Quyền ngoại lệ không có hạn | Privileged access tồn tại không kiểm soát | Owner, approval, expiry và theo dõi đóng |
-| Chỉ chạy review định kỳ mà không gắn JML | Leaver chờ tới kỳ rà soát sau | Event-driven revocation và review xác minh |
-| Không xử lý grant biến đổi sau snapshot | Automation xóa nhầm quyền mới hợp lệ | Concurrency/version check và reapproval |
-| Review xong nhưng không lưu evidence | Không chứng minh được quyền đã thu hồi | Decision trail, change log và readback |
+| Exporting only IdP user lists | Misses cloud-local users, direct roles, and cross-account trusts | Collect actual grants across target clouds |
+| Showing reviewers only role names | Cannot understand actual scope and actions | Display principal – role – resource – conditions – risk |
+| Manager certifies all of their own access | Lacks independence, especially for high privileges | Assign independent authoritative reviewers by risk |
+| No response defaults to Keep | Stale access persists indefinitely | Escalation, deadlines, and clear default handling policies |
+| Removing group without readback | Direct/inherited permissions may persist | Reconcile at target and check effective access |
+| Marking complete on HTTP 200 | Sync errors, policy drift, or live sessions missed | Separate APPLIED from VERIFIED |
+| Using last-used as sole revocation criterion | Removes legitimate batch job, DR, or break-glass access | Combine owner, purpose, and task schedules |
+| Excluding workloads/service accounts from campaigns | Orphan keys/roles lack accountability | Dedicated workload registry, owners, and reviews |
+| Using one reviewer across all clouds | Misunderstands another provider's RBAC and scopes | Route to exact resource/data/IAM owners |
+| Confusing SCP/deny with granted permissions | Misjudges effective permissions | Distinguish Allow layers from restriction layers |
+| Ignoring service account impersonation | Principals retain indirect escalation paths | Analyze both source and target principals |
+| Open-ended exceptions | Privileged access persists uncontrolled | Owners, approvals, expirations, and closure tracking |
+| Running only periodic reviews disconnected from JML | Leavers wait until next review cycle | Event-driven revocation plus verification reviews |
+| Failing to handle grants changed post-snapshot | Automation accidentally deletes valid new permissions | Concurrency/version checks and re-approval |
+| Completing reviews without saving evidence | Cannot prove access was revoked | Decision trails, change logs, and readbacks |
 
-## 21. Chỉ số và mục tiêu vận hành
+## 21. Operational metrics and targets
 
-| Chỉ số | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Note |
 | --- | --- | --- |
-| **Coverage** | Tỷ lệ account/project/resource và principal thuộc phạm vi đã được kiểm kê | Không chỉ đếm identity trong IdP |
-| **On-time review completion** | Tỷ lệ review hoàn tất trong hạn | Không đồng nghĩa remediation đã xong |
-| **Verified remediation rate** | Tỷ lệ quyết định REVOKE/MODIFY đã được xác minh tại đích | Chỉ tính VERIFIED, không tính APPLIED |
-| **Stale grant count** | Số quyền không còn hợp lệ còn tồn tại | Phân loại mức đặc quyền và môi trường |
-| **P95 revoke time after Leaver** | Từ thời điểm Leaver có hiệu lực đến khi quyền được xác minh thu hồi | Phân nhóm cloud và loại quyền |
-| **Orphan principal rate** | Service account/guest/role không có owner hợp lệ | Ưu tiên principal đặc quyền |
-| **Privileged access review coverage** | Tỷ lệ role IAM mutation, secret, production admin được rà soát | Kết hợp quyền gián tiếp |
-| **Exception age** | Thời gian ngoại lệ vẫn mở | Không để ngoại lệ quá hạn |
-| **Policy drift count** | Số thay đổi IAM ngoài nguồn đã duyệt | Cần kiểm tra và tái chứng nhận |
-| **Reviewer disagreement / escalation** | Trường hợp thiếu bối cảnh hoặc mâu thuẫn quyết định | Gợi ý cải thiện role catalog |
-| **False-positive revoke / disruption** | Quyết định sai làm gián đoạn công việc hoặc dịch vụ | Đo để cải thiện ngữ cảnh và dependency |
-| **Repeat stale grants** | Quyền cũ xuất hiện trở lại sau remediation | Kiểm tra provisioning hoặc nguồn cấp chưa sửa |
+| **Coverage** | Percentage of in-scope accounts/projects/resources and principals inventoried | Do not count IdP identities alone |
+| **On-time review completion** | Percentage of reviews decided before deadline | Not synonymous with remediation finished |
+| **Verified remediation rate** | Percentage of REVOKE/MODIFY decisions verified at target | Count VERIFIED only, not APPLIED |
+| **Stale grant count** | Invalid permissions still existing | Segment by privilege tier and environment |
+| **P95 revoke time after Leaver** | From Leaver effective time until verified revoked | Segment by cloud and permission type |
+| **Orphan principal rate** | Service accounts/guests/roles lacking valid owners | Prioritize privileged principals |
+| **Privileged access review coverage** | Percentage of IAM mutation, secret, and prod admin roles reviewed | Include indirect paths |
+| **Exception age** | How long exceptions remain open | Prevent overdue exceptions |
+| **Policy drift count** | IAM edits outside approved sources | Requires inspection and recertification |
+| **Reviewer disagreement / escalation** | Cases lacking context or disputed | Signals improvements needed in role catalog |
+| **False-positive revoke / disruption** | Incorrect removals disrupting work or services | Measure to improve context and dependency data |
+| **Repeat stale grants** | Old permissions reappearing after remediation | Check unfixed provisioning or grant sources |
 
-Một hệ thống có tỷ lệ hoàn thành 100% nhưng vẫn còn quyền production đã quyết định revoke chưa được áp dụng **không phải hệ thống review hiệu quả**. Báo cáo phải trình bày đồng thời **quyết định**, **thực thi** và **xác minh**.
+A system boasting 100% review completion while production access marked Revoke remains unapplied **is not an effective review system**. Reports must present **decisions**, **execution**, and **verification** together.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-check exercises
 
-### Bài 1 — Mover đã đổi IdP group
+### Exercise 1 — Mover updated IdP group
 
-Một nhân viên chuyển đội; nhóm IdP cũ đã được xóa, nhưng AWS IAM role vẫn cho phép họ assume thông qua một trust khác.
+An employee transfers teams; the old IdP group was removed, yet an AWS IAM role still lets them assume via a different trust.
 
-**Câu hỏi:** Có thể chứng nhận Mover hoàn tất không?
+**Question:** Can the Mover event be certified complete?
 
-**Đáp án:** Chưa. Phải xác định trust và đường quyền còn hợp lệ hay không, thu hồi nếu không được duyệt, xử lý session cũ theo khả năng hỗ trợ và xác minh tại AWS account đích.
+**Answer:** Not yet. Determine whether that trust and permission path remain valid, revoke if unapproved, address old sessions as supported, and verify at the target AWS account.
 
-### Bài 2 — Azure Reader ở scope nào?
+### Exercise 2 — Azure Reader at which scope?
 
-Reviewer thấy role Reader nhưng không thấy principal ID hoặc scope. Một người cho rằng có thể giữ vì role “chỉ đọc”.
+A reviewer sees a `Reader` role without seeing principal ID or scope. Someone argues it can be kept because the role is "read-only."
 
-**Đáp án:** Không đủ thông tin. Cần biết role ID, scope, quyền kế thừa, loại dữ liệu, owner và mục đích. Reader ở scope cha có thể bao phủ nhiều tài nguyên hơn một assignment tại resource group dev.
+**Answer:** Insufficient information. You need role ID, scope, inherited permissions, data sensitivity, owner, and purpose. Reader at a parent scope can expose far more resources than an assignment on a dev resource group.
 
-### Bài 3 — Google service account không được dùng gần đây
+### Exercise 3 — Google service account unused recently
 
-Một service account chỉ được dùng khi khôi phục thảm họa, nên không xuất hiện trong log sử dụng gần đây.
+A service account is used solely for disaster recovery, so it does not appear in recent usage logs.
 
-**Đáp án:** Không tự revoke. Phải xác nhận runbook DR, owner, quyền thực sự cần, bảo vệ credential và lịch kiểm tra; thu hẹp quyền thừa hoặc thay đổi sau review phù hợp.
+**Answer:** Do not automatically revoke. Confirm the DR runbook, owner, truly required permissions, credential protection, and testing schedule; tighten excess permissions or adjust after proper review.
 
-### Bài 4 — Reviewer chọn Revoke nhưng campaign đóng
+### Exercise 4 — Reviewer selects Revoke yet campaign closes
 
-Người quản lý quyết định thu hồi một Azure RBAC assignment. API sửa quyền báo lỗi; campaign vẫn hiển thị Done.
+A manager decides to revoke an Azure RBAC assignment. The permission-change API errors out, yet the campaign still displays Done.
 
-**Đáp án:** Đây là lỗi kiểm soát. Cần tách quyết định khỏi remediation, giữ trạng thái FAILED/ESCALATED, retry có kiểm soát và chỉ ghi VERIFIED khi readback tại Azure target xác nhận quyền đạt trạng thái mong muốn.
+**Answer:** Control failure. Separate decision from remediation, keep state as FAILED/ESCALATED, retry under control, and mark VERIFIED only when target Azure readback confirms permissions match desired state.
 
-### Bài 5 — Pipeline bị xóa
+### Exercise 5 — Deleted pipeline
 
-Repository CI/CD đã archive nhưng Google Cloud federation provider vẫn tin cả tổ chức CI, và principal còn quyền impersonate service account có role Editor.
+A CI/CD repository was archived, yet the Google Cloud federation provider still trusts the entire CI organization and the principal can still impersonate a service account with Editor.
 
-**Đáp án:** Phải review trust và quyền impersonation lẫn role của service account đích; thu hồi hoặc giới hạn đúng scope, kiểm tra token exchange và kết quả effective access. Xóa repo đơn thuần không đủ.
+**Answer:** Review trust, impersonation permissions, and the target service account's roles; revoke or narrow to exact scope, and verify token exchange and effective-access outcomes. Simply deleting the repo is insufficient.
 
-### Bài 6 — Ngoại lệ quyền production
+### Exercise 6 — Production access exception
 
-Một kỹ sư cần giữ quyền admin thêm hai ngày để xử lý incident, nhưng không có thời hạn hoặc approver rõ ràng.
+An engineer needs to keep admin rights for two extra days to resolve an incident, yet no expiration or clear approver is recorded.
 
-**Đáp án:** Chưa phải ngoại lệ được quản trị. Cần xác định scope tối thiểu, người phê duyệt độc lập, thời hạn, điều kiện sử dụng, giám sát và kiểm chứng sau kết thúc.
+**Answer:** Not yet a governed exception. Define minimal scope, independent approver, expiration, usage conditions, monitoring, and post-expiry verification.
 
-## 23. Checklist triển khai cloud access review
+## 23. Cloud access review implementation checklist
 
-1. **Rõ phạm vi:** Account/subscription/project, environment, loại principal và cấp độ rủi ro.
-2. **Đủ inventory:** User, group, role, policy, trust, resource grant, key, service account và external principal.
-3. **Định danh bền vững:** Nối HRIS/IdP/workload registry bằng stable ID và issuer/subject.
-4. **Scope chính xác:** Xác định role ở cấp organization, folder, subscription, resource group hay resource.
-5. **Nguồn cấp quyền rõ:** Direct, qua nhóm, kế thừa, cross-account, impersonation, federation.
-6. **Ngữ cảnh đầy đủ:** Công việc, owner, approval, dữ liệu nhạy cảm, ngày bắt đầu và hết hạn.
-7. **Reviewer có thẩm quyền:** Business owner, data owner, security/IAM khi cần; tránh tự chứng nhận quyền đặc biệt.
-8. **Theo rủi ro:** Privileged, production, external, non-human và break-glass có kiểm soát riêng.
-9. **JML đúng hạn:** Joiner cấp đúng, Mover rút quyền cũ, Leaver thu hồi không chờ review định kỳ.
-10. **Quyết định rõ:** KEEP, REVOKE, MODIFY, EXCEPTION hoặc ESCALATE với lý do.
-11. **Không mặc định Keep:** Quyền thiếu owner hoặc review quá hạn phải được xử lý.
-12. **Remediation an toàn:** Idempotent, kiểm tra thay đổi sau snapshot và dependency.
-13. **Readback bắt buộc:** Truy vấn trạng thái cloud và đường quyền hiệu lực sau thay đổi.
-14. **Session/credential được xét:** Không mặc định disable IdP sẽ hủy mọi temporary credential.
-15. **Ngoại lệ có hạn:** Risk owner, approval, deadline và kế hoạch giảm rủi ro.
-16. **Bằng chứng an toàn:** Lưu quyết định, người thực hiện, thời gian, kết quả; không lộ token/secret.
-17. **Phản hồi vào thiết kế:** Tìm nguyên nhân cấp quyền thừa và sửa role catalog/provisioning thay vì chỉ dọn hậu quả.
+1. **Clear scope:** Accounts/subscriptions/projects, environments, principal types, and risk levels.
+2. **Complete inventory:** Users, groups, roles, policies, trusts, resource grants, keys, service accounts, and external principals.
+3. **Durable identifiers:** Link HRIS/IdP/workload registries via stable IDs and issuer/subject.
+4. **Exact scopes:** Identify roles at organization, folder, subscription, resource group, or resource levels.
+5. **Clear grant sources:** Direct, group-based, inherited, cross-account, impersonation, federation.
+6. **Full context:** Job duties, owner, approval, sensitive data, start and expiration dates.
+7. **Authoritative reviewers:** Business owners, data owners, security/IAM when needed; avoid self-attestation of privileges.
+8. **Risk-based:** Dedicated controls for privileged, production, external, non-human, and break-glass access.
+9. **Timely JML:** Joiner grants properly, Mover removes old access, Leaver revokes immediately without waiting for periodic reviews.
+10. **Explicit decisions:** KEEP, REVOKE, MODIFY, EXCEPTION, or ESCALATE with rationale.
+11. **No default Keep:** Ownerless permissions or overdue reviews must be remediated.
+12. **Safe remediation:** Idempotent, checking post-snapshot changes and dependencies.
+13. **Mandatory readbacks:** Query cloud state and effective access paths post-change.
+14. **Sessions/credentials considered:** Never assume disabling IdP destroys every temporary credential.
+15. **Time-bound exceptions:** Risk owner, approval, deadline, and mitigation plan.
+16. **Safe evidence:** Record decisions, executors, timestamps, outcomes; never expose tokens/secrets.
+17. **Feed back into design:** Fix root causes of excess permissions in role catalogs/provisioning rather than only cleaning up symptoms.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Cloud access review** là vòng kiểm soát xác nhận **đúng người hoặc workload – đúng quyền – đúng tài nguyên – đúng thời điểm** trong AWS, Azure và Google Cloud. Nó phải bao gồm cả quyền qua IdP/SSO/SCIM, role assignment, IAM binding, trust, resource policy, service account, workload federation và những đường nâng đặc quyền gián tiếp.
+**Cloud access review** is the control loop verifying **the right human or workload – the right permissions – the right resources – at the right time** across AWS, Azure, and Google Cloud. It must encompass IdP/SSO/SCIM paths, role assignments, IAM bindings, trusts, resource policies, service accounts, workload federation, and indirect privilege escalation paths.
 
-Quy trình tốt không chỉ yêu cầu reviewer bấm “Approve”; nó kết nối **nguồn danh tính, trạng thái JML, inventory quyền, người có trách nhiệm, quyết định, remediation và readback**. Trong Joiner–Mover–Leaver, các quyền cũ phải được thu hồi kịp thời, không phụ thuộc vào kỳ review định kỳ. Kết quả chỉ có giá trị kiểm toán khi **quyền thực tế ở cloud target đã được xác minh**, ngoại lệ có owner và thời hạn, đồng thời mọi bằng chứng được bảo vệ thích hợp.
+An effective process does not merely ask reviewers to click "Approve"; it connects **identity sources, JML state, entitlement inventories, accountable owners, decisions, remediation, and readbacks**. Within Joiner–Mover–Leaver, stale permissions must be revoked promptly rather than waiting for periodic review cycles. Outcomes carry audit value only when **actual permissions at target clouds are verified**, exceptions carry owners and deadlines, and all evidence is appropriately protected.

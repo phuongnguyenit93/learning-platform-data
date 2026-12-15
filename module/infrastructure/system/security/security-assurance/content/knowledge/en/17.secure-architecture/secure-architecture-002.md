@@ -1,251 +1,251 @@
-# Defense in depth – Kiến trúc phòng thủ nhiều lớp và cách kiểm chứng
+# Defense in Depth – Multi-Layered Defense Architecture and Verification
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **defense in depth (phòng thủ nhiều lớp)** và phân biệt với việc chỉ thêm nhiều sản phẩm bảo mật hoặc nhân bản cùng một control.
-- Xây dựng kiến trúc bảo vệ dựa trên **tài sản, mục tiêu bảo mật, threat scenarios, trust boundaries và các đường tấn công**.
-- Phân bổ controls theo lớp: governance, supply chain, identity, network, application, data, runtime, detection/response và recovery.
-- Đánh giá **độc lập, độ bao phủ, điểm lỗi chung (common-cause failure), đường bypass và blast radius** giữa các lớp.
-- Thiết kế mô hình cho hệ thống Java/Spring Boot đa tenant với API gateway, service identity, database, queue, object storage và cloud IAM.
-- Chuyển kiến trúc thành **security requirements, control mapping, positive/negative tests, runtime evidence và audit findings**.
-- Đánh giá hiệu lực tổng thể bằng chuỗi **risk → objective → architecture → control → test → evidence → remediation/retest**, duy trì assurance khi hệ thống thay đổi.
+- Explain **defense in depth** and distinguish it from merely adding more security products or duplicating the same control.
+- Build a protection architecture grounded in **assets, security objectives, threat scenarios, trust boundaries, and attack paths**.
+- Allocate controls across layers: governance, supply chain, identity, network, application, data, runtime, detection/response, and recovery.
+- Evaluate **independence, coverage, common-cause failure, bypass paths, and blast radius** across layers.
+- Design a multi-tenant Java/Spring Boot architecture with an API gateway, service identity, database, queue, object storage, and cloud IAM.
+- Translate the architecture into **security requirements, control mappings, positive/negative tests, runtime evidence, and audit findings**.
+- Evaluate overall effectiveness through the chain **risk → objective → architecture → control → test → evidence → remediation/retest**, maintaining assurance as the system evolves.
 
-## 1. Defense in depth là gì?
+## 1. What is Defense in Depth?
 
-**Defense in depth** là cách thiết kế bảo mật bằng cách bố trí **nhiều lớp kiểm soát có vai trò bổ sung nhau** để giảm khả năng một lỗi đơn lẻ dẫn tới sự cố nghiêm trọng. Nếu một lớp bị vượt qua, lớp tiếp theo vẫn có thể ngăn hành động trái phép, giới hạn phạm vi thiệt hại, phát hiện hành vi hoặc hỗ trợ khôi phục.
+**Defense in depth** is a security design approach that arranges **multiple control layers with complementary roles** to reduce the likelihood that a single failure leads to a severe incident. If one layer is bypassed, the next layer can still prevent unauthorized actions, limit the scope of damage, detect behavior, or support recovery.
 
-Ví dụ, một API tài chính không chỉ dựa vào firewall. Kiến trúc có thể kết hợp:
+For example, a financial API does not rely solely on a firewall. The architecture may combine:
 
-- Chỉ cho phép deployment từ pipeline được kiểm soát.
-- Xác thực danh tính user và workload.
-- Giới hạn kết nối mạng tới API và database.
-- Kiểm tra quyền theo **actor, action, resource và tenant** trong ứng dụng.
-- Cấp quyền database/object storage tối thiểu.
-- Mã hóa dữ liệu khi truyền và khi lưu theo yêu cầu.
-- Ghi nhận hành động nhạy cảm và phát hiện truy cập bất thường.
-- Có quy trình cô lập, thu hồi credential, phục hồi và điều tra.
+- Allowing deployments only from a controlled pipeline.
+- Authenticating user and workload identities.
+- Restricting network connectivity to the API and database.
+- Enforcing authorization by **actor, action, resource, and tenant** in the application.
+- Granting least-privilege database and object storage permissions.
+- Encrypting data in transit and at rest as required.
+- Auditing sensitive actions and detecting anomalous access.
+- Maintaining containment, credential revocation, recovery, and investigation procedures.
 
-Nếu attacker vượt qua lớp network, authorization trong ứng dụng và quyền IAM vẫn phải giới hạn dữ liệu có thể truy cập. Nếu một credential bị đánh cắp, phát hiện và thu hồi cần giúp giảm thời gian phơi lộ. Nếu production bị phá hoại, backup/restore và kế hoạch khôi phục giúp giảm hậu quả.
+If an attacker bypasses the network layer, application authorization and IAM permissions must still limit reachable data. If a credential is stolen, detection and revocation must reduce exposure time. If production is damaged, backup/restore and recovery plans mitigate the consequences.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, defense in depth là **một quyết định kiến trúc cần được chứng minh bằng bằng chứng**. Không đủ để vẽ sơ đồ có nhiều hộp security; cần nêu lớp nào xử lý kịch bản nào, mỗi lớp phụ thuộc vào đâu, cách kiểm tra khi một lớp thất bại và giới hạn nào còn tồn tại.
+In the **SECURITY_SECURITY_ASSURANCE** module, defense in depth is **an architectural decision that must be proven with evidence**. Drawing boxes labeled with security tools on a diagram is not enough; you must state which layer handles which scenario, what each layer depends on, how failure of one layer is tested, and what limitations remain.
 
-### Một định nghĩa vận hành
+### An operational definition
 
-Một thiết kế defense in depth tốt trả lời được:
+A sound defense-in-depth design answers:
 
-1. **Điều gì cần bảo vệ?** Tài sản, dữ liệu, identity, dịch vụ và hoạt động nghiệp vụ.
-2. **Ai hoặc điều gì có thể gây hại?** Actor bên ngoài, insider, workload bị chiếm, lỗi cấu hình, nhà cung cấp, pipeline hoặc sự cố vận hành.
-3. **Các lớp kiểm soát đặt ở đâu?** Theo trust boundary và đường đi của hành động.
-4. **Nếu lớp đầu tiên thất bại thì điều gì tiếp tục bảo vệ?** Lớp độc lập nào có thể ngăn hoặc giới hạn tác động?
-5. **Làm sao biết lớp đó vẫn hoạt động?** Test, telemetry, review, evidence và kiểm tra drift.
-6. **Khi nhiều lớp cùng thất bại thì sao?** Detection, response, containment, recovery và residual-risk decision.
+1. **What needs protection?** Assets, data, identities, services, and business operations.
+2. **Who or what can cause harm?** External actors, insiders, compromised workloads, misconfigurations, vendors, pipelines, or operational failures.
+3. **Where are control layers placed?** Along trust boundaries and action paths.
+4. **If the first layer fails, what continues to protect?** Which independent layer prevents or limits impact?
+5. **How do we know the layer still works?** Tests, telemetry, reviews, evidence, and drift checks.
+6. **What happens if multiple layers fail together?** Detection, response, containment, recovery, and residual-risk decisions.
 
-**Defense in depth không có nghĩa “càng nhiều công cụ càng an toàn”.** Một firewall, WAF và network ACL có thể cùng dựa trên một tập rule sai hoặc cùng bị sửa bởi một tài khoản quản trị. Nhiều control trùng lặp nhưng có cùng điểm lỗi không tạo ra nhiều lớp bảo vệ độc lập.
+**Defense in depth does not mean “the more tools, the safer.”** A firewall, WAF, and network ACL might all rely on the same flawed rule set or be modifiable by a single admin account. Overlapping controls with a shared failure point do not provide independent protection layers.
 
-## 2. Từ threat scenario tới kiến trúc nhiều lớp
+## 2. From Threat Scenario to Multi-Layered Architecture
 
-Không bắt đầu bằng danh sách sản phẩm. Bắt đầu bằng **risk scenario** cụ thể.
+Do not start with a product list. Start with a concrete **risk scenario**.
 
-Ví dụ: user tenant A truy cập báo cáo tài chính tenant B.
+Example: a tenant A user accesses tenant B’s financial report.
 
-- **Asset:** báo cáo, dữ liệu giao dịch và danh tính khách hàng.
-- **Actor:** user tenant A hoặc attacker chiếm phiên của user.
-- **Entry point:** public API, export endpoint, queue job hoặc URL tải file.
-- **Weakness:** API chỉ kiểm tra user đã đăng nhập; không kiểm tra quyền trên report cụ thể.
-- **Attack path:** đổi report ID → API trả dữ liệu tenant B → worker tạo file → object storage cung cấp URL tải.
-- **Impact:** lộ dữ liệu, vi phạm nghĩa vụ bảo vệ và mất niềm tin khách hàng.
-- **Control objectives:** ngăn truy cập sai tenant, giới hạn quyền worker, giới hạn file download, phát hiện hành vi bất thường và điều tra được.
+- **Asset:** reports, transaction data, and customer identities.
+- **Actor:** a tenant A user or an attacker hijacking that user’s session.
+- **Entry point:** public API, export endpoint, queue job, or file download URL.
+- **Weakness:** the API only checks that the user is logged in; it does not verify permissions on the specific report.
+- **Attack path:** swap report ID → API returns tenant B data → worker generates file → object storage provides download URL.
+- **Impact:** data disclosure, breach of protection obligations, and loss of customer trust.
+- **Control objectives:** prevent cross-tenant access, limit worker permissions, restrict file downloads, detect anomalous activity, and enable investigation.
 
-Từ đó mới chọn lớp kiểm soát:
+Only then select control layers:
 
-| Lớp | Câu hỏi đối với scenario | Ví dụ control |
+| Layer | Question for the scenario | Example control |
 | --- | --- | --- |
-| Identity | Caller là ai, token/phiên có đáng tin? | OIDC, MFA theo risk, workload identity |
-| Network | Đường gọi nào được phép tồn tại? | Ingress policy, private service path, egress controls |
-| Application | Actor có quyền trên report cụ thể không? | Object-level authorization, tenant ownership |
-| Data/storage | Worker chỉ đọc/ghi tài nguyên nào? | Scoped IAM, bucket policy, object isolation |
-| Runtime | Hành vi export bất thường có bị phát hiện? | Rate/volume detection, audit event |
-| Response/recovery | Nếu đã lộ dữ liệu, giới hạn và xử lý thế nào? | Token revoke, containment, incident response, recovery |
+| Identity | Who is the caller; are the token/session trustworthy? | OIDC, risk-based MFA, workload identity |
+| Network | Which call paths are allowed to exist? | Ingress policy, private service path, egress controls |
+| Application | Does the actor have permission for this specific report? | Object-level authorization, tenant ownership |
+| Data/storage | Which resources may the worker read/write? | Scoped IAM, bucket policy, object isolation |
+| Runtime | Is abnormal export activity detected? | Rate/volume detection, audit events |
+| Response/recovery | If data was exposed, how is it contained and handled? | Token revocation, containment, incident response, recovery |
 
-### Threat model nên thể hiện đường tấn công, không chỉ thành phần
+### Threat models should show attack paths, not just components
 
 ~~~mermaid
 flowchart TD
-    A["Attacker chiếm phiên user tenant A"] --> B["Public API / Gateway"]
-    B --> C["API chỉ kiểm tra authenticated"]
-    C --> D["Thiếu object-level / tenant authorization"]
-    D --> E["Export job được tạo"]
-    E --> F["Worker có quyền storage quá rộng"]
-    F --> G["File tenant B được tạo"]
-    G --> H["URL tải / object storage"]
-    H --> I["Dữ liệu bị tiết lộ"]
+    A["Attacker hijacks tenant A user session"] --> B["Public API / Gateway"]
+    B --> C["API only checks authenticated"]
+    C --> D["Missing object-level / tenant authorization"]
+    D --> E["Export job is created"]
+    E --> F["Worker has overly broad storage permissions"]
+    F --> G["Tenant B file is generated"]
+    G --> H["Download URL / object storage"]
+    H --> I["Data is disclosed"]
     C -. "Detection?" .-> J["Security monitoring"]
     F -. "Scoped IAM?" .-> K["Data boundary"]
 ~~~
 
-Sơ đồ cho thấy hai lớp có thể chặn đường tấn công **trước khi xảy ra hậu quả**: authorization ở API và IAM/resource policy ở worker/storage. Monitoring có thể phát hiện, nhưng nếu chỉ alert sau khi file đã tải thì đó là lớp **detective**, không thay preventive control.
+The diagram shows two layers that can block the attack path **before impact occurs**: authorization at the API and IAM/resource policy at the worker/storage. Monitoring can detect it, but alerting only after the file has been downloaded is a **detective** layer, not a substitute for preventive controls.
 
-## 3. Các lớp phòng thủ thường gặp
+## 3. Common Defense Layers
 
-Không có một sơ đồ lớp cố định cho mọi kiến trúc. Các lớp sau là khung tham khảo để tổ chức controls theo mục tiêu và trust boundary.
+There is no single fixed layer diagram for every architecture. The following layers serve as a reference framework for organizing controls by objective and trust boundary.
 
-### 3.1. Governance, risk và security requirements
+### 3.1. Governance, risk, and security requirements
 
-Lớp quản trị đặt ra **mục tiêu, trách nhiệm và điều kiện chấp nhận**:
-- Security policy, architecture principles và control standards.
-- Asset/data inventory, classification và risk assessment.
-- Threat modeling và security review trước thay đổi trọng yếu.
-- Risk owner, control owner, approver và người đánh giá độc lập khi cần.
-- Exception có scope, rationale, expiry, compensating controls và residual risk.
-- Assurance plan: control nào cần test, evidence ở đâu, tần suất/trigger và điều kiện PASS/FAIL.
+The governance layer sets **objectives, accountability, and acceptance criteria**:
+- Security policies, architecture principles, and control standards.
+- Asset/data inventory, classification, and risk assessment.
+- Threat modeling and security reviews prior to material changes.
+- Clear risk owner, control owner, approver, and independent assessor where required.
+- Exceptions with scope, rationale, expiry, compensating controls, and residual risk.
+- Assurance plan: which controls need testing, where evidence resides, cadence/triggers, and PASS/FAIL criteria.
 
-Nếu policy chỉ nằm trong tài liệu nhưng không được chuyển thành yêu cầu, CI gate, cấu hình runtime hoặc hoạt động review, lớp quản trị **chưa chứng minh hiệu lực vận hành**.
+If policies exist only in documents and are never translated into requirements, CI gates, runtime configurations, or review activities, the governance layer **has not demonstrated operating effectiveness**.
 
-### 3.2. Supply chain và build/deployment
+### 3.2. Supply chain and build/deployment
 
-Bảo vệ nguồn gốc phần mềm trước khi workload đi vào production:
-- Source control, branch protection và code review.
-- Dependency/SCA, SAST, secret scanning và kiểm tra artifact.
-- Build provenance, artifact digest và quy trình ký/xác minh nếu được áp dụng.
-- Tách quyền build, approve và deploy; hạn chế runner có quyền production.
-- IaC/config review, policy-as-code và admission controls.
-- Kiểm tra image/runtime config và phát hiện drift.
+Protecting software provenance before workloads enter production:
+- Source control, branch protection, and code review.
+- Dependency/SCA, SAST, secret scanning, and artifact checks.
+- Build provenance, artifact digests, and signing/verification processes where applied.
+- Separating build, approval, and deploy permissions; restricting runners with production privileges.
+- IaC/config reviews, policy-as-code, and admission controls.
+- Image/runtime configuration checks and drift detection.
 
-Một ứng dụng có authorization tốt nhưng được deploy từ artifact bị thay đổi hoặc pipeline bị chiếm vẫn có thể bị vô hiệu hóa. Ngược lại, image đã ký không chứng minh ứng dụng phân quyền đúng.
+An application with strong authorization can still be undermined if deployed from a tampered artifact or compromised pipeline. Conversely, a signed image does not prove the application authorizes requests correctly.
 
-### 3.3. Identity và access control
+### 3.3. Identity and access control
 
-Kiểm soát ai được bắt đầu hành động:
-- User authentication, session lifecycle và MFA theo risk/policy.
+Controlling who may initiate actions:
+- User authentication, session lifecycle, and MFA per risk/policy.
 - Service/workload identity, mTLS/OIDC, issuer/audience validation.
-- Least privilege, role/attribute/resource policies và separation of duties.
-- JIT/break-glass access có hạn và audit.
-- Joiner–mover–leaver, access review, credential rotation/revocation.
-- Không tin identity/role/tenant header tự khai từ client.
+- Least privilege, role/attribute/resource policies, and separation of duties.
+- Time-bounded, audited JIT/break-glass access.
+- Joiner–mover–leaver processes, access reviews, credential rotation/revocation.
+- Never trusting self-asserted identity/role/tenant headers from clients.
 
-Identity mạnh là nền tảng, nhưng **authenticated ≠ authorized**. Một user đăng nhập hợp lệ vẫn không được đọc report của tenant khác.
+Strong identity is foundational, yet **authenticated ≠ authorized**. A validly logged-in user must still be prevented from reading another tenant’s report.
 
-### 3.4. Network và communication
+### 3.4. Network and communication
 
-Giới hạn đường đi của traffic và peer:
-- Ingress/egress policy, firewall/security group, segmentation.
-- TLS/mTLS và xác minh peer certificate/hostname.
-- Private endpoints, service mesh policy và bảo vệ management plane.
-- DNS, proxy, route, direct IP và bypass path inventory.
-- Rate limiting/network abuse controls theo threat model.
-- Quản trị egress tới vendor và metadata services.
+Restricting traffic paths and peers:
+- Ingress/egress policies, firewalls/security groups, segmentation.
+- TLS/mTLS and peer certificate/hostname verification.
+- Private endpoints, service mesh policies, and management-plane protection.
+- Inventory of DNS, proxies, routes, direct IPs, and bypass paths.
+- Rate limiting and network abuse controls aligned with the threat model.
+- Governing egress to vendors and metadata services.
 
-Network segmentation giảm số đường có thể tiếp cận, nhưng không thay authorization trong ứng dụng hoặc IAM ở tài nguyên. Nếu một workload hợp lệ bị chiếm, nó vẫn có thể lạm dụng mọi quyền mạng và dữ liệu mà nó được cấp.
+Network segmentation reduces reachable paths, yet cannot replace application authorization or resource IAM. If a legitimate workload is compromised, it can still abuse any network and data permissions granted to it.
 
-### 3.5. Application và API
+### 3.5. Application and API
 
-Kiểm soát hành động nghiệp vụ:
-- Input validation, schema constraints và safe parsing.
-- Authentication và authorization theo resource/action/tenant.
-- Server-side business rules, workflow approval và SoD.
-- CSRF/CORS/session protections theo loại client.
-- Rate limit, anti-automation, idempotency và replay controls khi phù hợp.
-- Secure error handling, output encoding và tránh lộ thông tin.
-- Secure defaults, deny-by-default và test negative paths.
+Controlling business actions:
+- Input validation, schema constraints, and safe parsing.
+- Authentication and authorization by resource/action/tenant.
+- Server-side business rules, workflow approvals, and SoD.
+- CSRF/CORS/session protections matched to client type.
+- Rate limits, anti-automation, idempotency, and replay controls where appropriate.
+- Secure error handling, output encoding, and avoiding information leakage.
+- Secure defaults, deny-by-default, and negative-path testing.
 
-WAF có thể chặn một số request độc hại, nhưng không hiểu đầy đủ **ai sở hữu report cụ thể**. Object-level authorization phải nằm ở nơi có đủ business context.
+A WAF may block some malicious requests, but it does not fully understand **who owns a specific report**. Object-level authorization must reside where sufficient business context exists.
 
-### 3.6. Data và cryptography
+### 3.6. Data and cryptography
 
-Bảo vệ dữ liệu ở mọi trạng thái:
-- Data minimization và purpose limitation.
-- Encryption in transit/at rest và key lifecycle.
-- Field-level protection, tokenization/pseudonymization khi phù hợp.
-- Database authorization, row/tenant scoping và storage policy.
-- Retention, deletion, backup/restore và copy inventory.
-- Data export/download controls, signed URL TTL và audit.
+Protecting data across all states:
+- Data minimization and purpose limitation.
+- Encryption in transit/at rest and key lifecycle.
+- Field-level protection, tokenization/pseudonymization where appropriate.
+- Database authorization, row/tenant scoping, and storage policies.
+- Retention, deletion, backup/restore, and copy inventory.
+- Data export/download controls, signed URL TTLs, and auditing.
 
-Encryption không sửa được quyền đọc quá rộng; access control không loại bỏ dữ liệu thừa trong log; backup có mã hóa vẫn cần quyền và vòng đời riêng.
+Encryption does not fix overly broad read permissions; access controls do not strip excess data from logs; encrypted backups still require separate permissions and lifecycles.
 
-### 3.7. Runtime, detection và observability
+### 3.7. Runtime, detection, and observability
 
-Phát hiện khi preventive controls không đủ:
-- Audit events cho thao tác nhạy cảm.
-- Runtime telemetry, EDR/container/cloud activity monitoring.
-- Detection rules cho hành vi bất thường, privilege escalation và data exfiltration.
-- Alert routing, on-call, health monitoring và synthetic tests.
-- Integrity/coverage của log pipeline; cảnh báo khi nguồn ngừng gửi.
-- Incident response, evidence preservation và containment.
+Detecting when preventive controls are insufficient:
+- Audit events for sensitive operations.
+- Runtime telemetry, EDR, container, and cloud activity monitoring.
+- Detection rules for anomalous behavior, privilege escalation, and data exfiltration.
+- Alert routing, on-call, health monitoring, and synthetic tests.
+- Log pipeline integrity/coverage; alerting when sources stop reporting.
+- Incident response, evidence preservation, and containment.
 
-**Không có alert không có nghĩa không có sự cố.** Có thể detector không nhận event, rule bị tắt hoặc log source đã mất. Phải kiểm thử cả đường phát hiện từ nguồn tới người nhận.
+**No alerts does not mean no incidents.** The detector might not receive events, a rule may be disabled, or a log source may have gone silent. Test the entire detection path from source to recipient.
 
-### 3.8. Resilience, recovery và continuity
+### 3.8. Resilience, recovery, and continuity
 
-Giảm hậu quả và phục hồi khi prevention/detection thất bại:
-- Backup tách quyền, bất biến hoặc có biện pháp chống sửa/xóa theo risk.
-- Restore testing, RTO/RPO và DR exercises.
-- Redundancy, failover và capacity management.
-- Incident playbooks, credential/key rotation và isolation.
-- Data integrity checks và reconciliation sau restore.
-- Lessons learned, remediation và retest.
+Limiting damage and recovering when prevention/detection fail:
+- Backups with separate privileges, immutability, or tamper/deletion protections per risk.
+- Restore testing, RTO/RPO, and DR exercises.
+- Redundancy, failover, and capacity management.
+- Incident playbooks, credential/key rotation, and isolation.
+- Data integrity checks and post-restore reconciliation.
+- Lessons learned, remediation, and retesting.
 
-Backup job xanh không chứng minh có thể phục hồi đúng; cần test restore và xác minh ứng dụng/dữ liệu sau phục hồi.
+Green backup jobs do not prove data can be restored properly; run restore tests and verify the application and data afterward.
 
-## 4. Một lớp tốt cần có thuộc tính gì?
+## 4. What attributes make a layer effective?
 
-Một control chỉ tạo thêm giá trị nếu nó **xử lý một phần rủi ro xác định**, có thể vận hành và có cách chứng minh.
+A control adds value only if it **addresses an identified risk**, is operable, and can be evidenced.
 
-| Thuộc tính | Câu hỏi đánh giá | Ví dụ |
+| Attribute | Evaluation question | Example |
 | --- | --- | --- |
-| **Coverage** | Control bao phủ asset, endpoint, actor, region và mode nào? | Mọi export route và worker được inventory |
-| **Effectiveness** | Control có ngăn/phát hiện hành động trong scenario không? | Tenant B bị từ chối ở API và storage |
-| **Independence** | Có dùng cùng identity, policy, admin hoặc nguồn dữ liệu với lớp khác không? | Database deny policy độc lập với role ở UI |
-| **Failure behavior** | Khi control không hoạt động thì hệ thống fail-open hay fail-closed? | Không xác minh được token thì từ chối API nhạy cảm |
-| **Bypass resistance** | Có direct route, alternate port, legacy API hoặc service account khác không? | Không truy cập backend qua IP trực tiếp |
-| **Observability** | Có biết control bị tắt, lỗi hoặc thiếu coverage? | Alert khi policy agent không đồng bộ |
-| **Recoverability** | Có thể khôi phục control sau compromise/outage? | Rotate credential, restore policy và retest |
-| **Evidence quality** | Evidence có gắn đúng version, environment, scope, time? | Runtime snapshot + negative test + deployment ID |
-| **Ownership** | Ai duy trì, ai review, ai chấp nhận residual risk? | Control owner và risk owner rõ |
+| **Coverage** | Which assets, endpoints, actors, regions, and modes does the control cover? | All export routes and workers are inventoried |
+| **Effectiveness** | Does the control prevent/detect the action in the scenario? | Tenant B is denied at API and storage |
+| **Independence** | Does it share an identity, policy, admin, or data source with another layer? | Database deny policy is independent of UI roles |
+| **Failure behavior** | When the control is unavailable, does the system fail open or fail closed? | Unverifiable tokens deny sensitive APIs |
+| **Bypass resistance** | Are there direct routes, alternate ports, legacy APIs, or other service accounts? | Backend cannot be reached directly via IP |
+| **Observability** | Can we tell if the control is disabled, failing, or missing coverage? | Alert when policy agent falls out of sync |
+| **Recoverability** | Can the control be restored after compromise or outage? | Rotate credentials, restore policy, and retest |
+| **Evidence quality** | Is evidence bound to exact version, environment, scope, and time? | Runtime snapshot + negative test + deployment ID |
+| **Ownership** | Who maintains it, reviews it, and accepts residual risk? | Clear control owner and risk owner |
 
-### Độc lập không có nghĩa không được dùng chung nền tảng
+### Independence does not mean zero shared infrastructure
 
-Một hệ thống có thể dùng chung IdP, logging platform hoặc cloud control plane; điều đó không tự làm kiến trúc sai. Nhưng cần nhận diện **common-cause failure**: nếu cùng một admin account có thể sửa IdP, tắt monitoring và thay IAM policy, ba lớp có thể sụp đổ cùng lúc.
+A system may share an IdP, logging platform, or cloud control plane; that does not automatically invalidate the architecture. However, you must identify **common-cause failures**: if a single admin account can alter the IdP, disable monitoring, and change IAM policies, three layers can collapse simultaneously.
 
-Các câu hỏi quan trọng:
-- Lớp thứ hai có xác minh từ nguồn độc lập không?
-- Quyền thay control có được tách khỏi quyền sử dụng control?
-- Có thể phát hiện nếu control plane bị thay đổi?
-- Có phương án khi IdP, CA, KMS hoặc SIEM không khả dụng/bị chiếm?
-- Backup/evidence có nằm trong cùng miền quản trị có thể bị attacker xóa không?
+Key questions:
+- Does the second layer verify from an independent source?
+- Are permissions to modify a control separated from permissions to use it?
+- Can changes to the control plane be detected?
+- Is there a plan when the IdP, CA, KMS, or SIEM is unavailable or compromised?
+- Are backups/evidence inside the same administrative domain where an attacker can delete them?
 
-## 5. Defense in depth và các khái niệm gần nhau
+## 5. Defense in Depth and Related Concepts
 
-| Khái niệm | Trọng tâm | Quan hệ |
+| Concept | Focus | Relationship |
 | --- | --- | --- |
-| **Defense in depth** | Nhiều lớp kiểm soát bổ sung qua attack path | Cách tổ chức kiến trúc tổng thể |
-| **Least privilege** | Giảm quyền của từng principal xuống mức cần | Giới hạn hậu quả khi một identity bị chiếm |
-| **Zero Trust** | Không mặc định tin cậy chỉ vì vị trí mạng; xác minh theo context/policy | Có thể là nguyên tắc thiết kế các lớp identity/network/app |
-| **Network segmentation** | Chia vùng và giới hạn kết nối | Một lớp trong defense in depth |
-| **Fail-safe defaults** | Mặc định từ chối khi không đủ điều kiện | Thuộc tính của từng control |
-| **Separation of duties** | Phân tách quyền có thể xung đột | Giảm nguy cơ lạm dụng hoặc sai sót tập trung |
-| **Resilience** | Duy trì/khôi phục dịch vụ trước và sau sự cố | Bổ sung lớp recovery/continuity |
-| **Security monitoring** | Quan sát và phát hiện hành vi | Lớp detective, không thay prevention |
-| **Redundancy** | Có nhiều instance/đường dự phòng | Tăng availability, không tự tạo security independence |
+| **Defense in depth** | Multiple complementary control layers along attack paths | Overall architectural organization |
+| **Least privilege** | Reducing each principal’s privileges to what is needed | Limits damage when an identity is compromised |
+| **Zero Trust** | Not trusting implicitly by network location; verifying via context/policy | Can serve as a design principle for identity/network/app layers |
+| **Network segmentation** | Partitioning zones and restricting connections | One layer within defense in depth |
+| **Fail-safe defaults** | Defaulting to deny when conditions are unmet | Property of individual controls |
+| **Separation of duties** | Splitting potentially conflicting permissions | Reduces concentrated abuse or error risk |
+| **Resilience** | Sustaining/recovering service before and after incidents | Complements recovery/continuity layers |
+| **Security monitoring** | Observing and detecting behavior | Detective layer, not a replacement for prevention |
+| **Redundancy** | Having multiple instances or fallback paths | Increases availability, does not automatically create security independence |
 
-**Nhiều lớp không đồng nghĩa Zero Trust**, và Zero Trust không phải một sản phẩm. Có thể áp dụng cả hai tư duy: xác minh identity/context ở mỗi boundary và bố trí controls bổ sung để giảm hậu quả khi một quyết định xác thực hoặc phân quyền sai.
+**Multiple layers do not automatically equal Zero Trust**, and Zero Trust is not a product. Both mindsets can be applied together: verify identity/context at each boundary and arrange complementary controls to limit impact when an authentication or authorization decision fails.
 
-## 6. Thiết kế kiến trúc nhiều lớp cho Java/Spring Boot đa tenant
+## 6. Multi-Layered Architecture Design for Multi-Tenant Java/Spring Boot
 
-### 6.1. Kiến trúc minh họa
+### 6.1. Illustrative architecture
 
-Một nền tảng báo cáo tài chính có browser client, API gateway, Spring Boot services, queue, worker, PostgreSQL, object storage và SIEM.
+A financial reporting platform consists of browser clients, an API gateway, Spring Boot services, a queue, a worker, PostgreSQL, object storage, and a SIEM.
 
 ~~~mermaid
 flowchart TB
-    subgraph Edge["Lớp edge / public"]
+    subgraph Edge["Edge / public layer"]
       CLIENT["Browser / Mobile"]
       WAF["WAF / Rate limit"]
       GW["API Gateway / OIDC"]
       CLIENT --> WAF --> GW
     end
-    subgraph App["Lớp ứng dụng"]
+    subgraph App["Application layer"]
       API["Spring Boot report-api"]
       POLICY["Authorization / Tenant policy"]
       JOB["Job service"]
@@ -253,19 +253,19 @@ flowchart TB
       API --> POLICY
       POLICY --> JOB
     end
-    subgraph Async["Lớp bất đồng bộ"]
+    subgraph Async["Asynchronous layer"]
       Q["Message Broker"]
       WORKER["export-worker"]
       JOB --> Q --> WORKER
     end
-    subgraph Data["Lớp dữ liệu"]
+    subgraph Data["Data layer"]
       DB[("PostgreSQL")]
       STORE[("Object Storage")]
       WORKER --> DB
       WORKER --> STORE
       API --> DB
     end
-    subgraph Platform["Lớp nền tảng và vận hành"]
+    subgraph Platform["Platform and operations layer"]
       IAM["IAM / Workload identity"]
       KMS["KMS / Key management"]
       OBS["Logs / Detection / SIEM"]
@@ -282,162 +282,162 @@ flowchart TB
     GW --> OBS
 ~~~
 
-Sơ đồ là kiến trúc logic. Khi triển khai, cần vẽ riêng **trust boundaries**, điểm TLS termination, luồng secret/token, quyền quản trị và data flows; các đường chấm không phải bằng chứng đã cấu hình đúng.
+The diagram depicts a logical architecture. During implementation, separately document **trust boundaries**, TLS termination points, secret/token flows, administrative privileges, and data flows; dashed lines are not evidence of correct configuration.
 
-### 6.2. Bảy lớp xử lý scenario cross-tenant
+### 6.2. Seven layers addressing cross-tenant scenarios
 
-| Lớp | Control | Nếu lớp trước thất bại thì sao? |
+| Layer | Control | What if the previous layer fails? |
 | --- | --- | --- |
-| Edge | WAF/rate limiting, chặn route không cần thiết | Request độc hại có thể tới API nhưng còn authentication/authorization |
-| Identity | OIDC token validation, session protection, workload identity | User bị chiếm vẫn bị giới hạn bởi object policy và data scope |
-| Network | Gateway-only ingress, private service path, egress restrictions | Direct path khó tiếp cận; nếu vào được app vẫn phải kiểm tra quyền |
-| Application | Resource/tenant authorization, job ownership, DTO allowlist | Nếu role mapping lỗi, data/IAM scope vẫn hạn chế blast radius |
-| Data | DB row/tenant scope, scoped IAM, bucket policy | Worker compromise không được đọc mọi bucket |
-| Detection | Audit export, volume anomaly, source health | Hành động lọt qua preventive control có thể được phát hiện |
-| Response/recovery | Revoke token, disable job, isolate worker, investigate, restore | Giảm thời gian/thiệt hại và hỗ trợ xử lý sau sự cố |
+| Edge | WAF/rate limiting, blocking unnecessary routes | Malicious requests reach the API but still face authentication/authorization |
+| Identity | OIDC token validation, session protection, workload identity | A compromised user remains bounded by object policies and data scope |
+| Network | Gateway-only ingress, private service paths, egress restrictions | Direct paths are hard to reach; reaching the app still requires permission checks |
+| Application | Resource/tenant authorization, job ownership, DTO allowlist | If role mapping has a flaw, data/IAM scope still limits blast radius |
+| Data | DB row/tenant scoping, scoped IAM, bucket policy | A compromised worker cannot read every bucket |
+| Detection | Export auditing, volume anomalies, source health | Actions slipping past preventive controls can be detected |
+| Response/recovery | Revoke tokens, disable jobs, isolate worker, investigate, restore | Reduces exposure window/damage and supports post-incident remediation |
 
-Lưu ý: lớp WAF không phải bảo đảm nếu attacker dùng API hợp lệ. Lớp data policy không thể thay thế authorization nghiệp vụ; nó là một giới hạn bổ sung ở boundary dữ liệu. Monitoring không ngăn được dữ liệu đã bị tải trước khi alert, nên phải đo thời gian phát hiện và phản ứng.
+Note: the WAF layer provides no guarantee if an attacker uses valid API calls. Data policies cannot replace business authorization; they act as an added boundary at the data layer. Monitoring cannot stop data already downloaded before an alert fires, so detection and response latency must be measured.
 
-### 6.3. Threat model theo asset và principal
+### 6.3. Threat model by asset and principal
 
-| Principal | Tài nguyên | Hành động được phép | Hành động phải từ chối |
+| Principal | Resource | Allowed actions | Actions that must be denied |
 | --- | --- | --- | --- |
-| Customer tenant A | Report thuộc tenant A | Read/export theo role | Read/export report tenant B |
-| Support agent | Case được phân công | Xem field cần cho case | Export toàn bộ customer database |
-| report-api workload | Job API, database trong scope | Tạo job đã authorize, đọc metadata cần thiết | Tự tạo job cho tenant không được phép |
-| export-worker | Queue job, bucket prefix đã cấp | Tạo file của job được xác minh | Đọc bucket/tenant ngoài scope |
-| CI runner | Registry/build/test | Build artifact và publish theo policy | Sửa production IAM/trust không qua approval |
-| Break-glass operator | Tài nguyên khẩn cấp trong phạm vi | Hành động theo incident approval | Dùng quyền thường trực không audit |
+| Customer tenant A | Reports belonging to tenant A | Read/export per role | Read/export tenant B reports |
+| Support agent | Assigned cases | View fields needed for the case | Export entire customer database |
+| report-api workload | Job API, scoped database | Create authorized jobs, read needed metadata | Create jobs for unauthorized tenants |
+| export-worker | Queue jobs, assigned bucket prefix | Generate files for verified jobs | Read out-of-scope buckets or tenants |
+| CI runner | Registry/build/test | Build and publish artifacts per policy | Modify production IAM/trust without approval |
+| Break-glass operator | Scoped emergency resources | Act under incident approval | Use standing privileges without audit |
 
-Bảng này phải được chuyển thành **IAM/application policies và test**, không chỉ nằm trong tài liệu kiến trúc.
+This table must be turned into **IAM/application policies and tests**, not left solely in architecture documentation.
 
-## 7. Mỗi lớp cần có security requirements đo được
+## 7. Every Layer Needs Measurable Security Requirements
 
-Một câu “có nhiều lớp bảo mật” không thể audit. Hãy định nghĩa các yêu cầu gắn với hành động, scope và expected result.
+A statement like “has multiple security layers” cannot be audited. Define requirements bound to actions, scope, and expected results.
 
-| Requirement ID | Yêu cầu minh họa | Lớp | Bằng chứng/kiểm tra |
+| Requirement ID | Illustrative requirement | Layer | Evidence/verification |
 | --- | --- | --- | --- |
-| **DID-REQ-01** | Tất cả public routes nhạy cảm yêu cầu identity được xác minh theo policy | Edge/Identity | Route inventory, invalid-token tests |
-| **DID-REQ-02** | Mọi thao tác dữ liệu kiểm tra resource ownership và tenant ở server | Application | Cross-tenant negative tests |
-| **DID-REQ-03** | Backend không thể truy cập trực tiếp qua route ngoài boundary được duyệt | Network | Direct-IP/alternate-port tests |
-| **DID-REQ-04** | Service/workload chỉ có quyền IAM cho action/resource cần thiết | Identity/Data | Effective permission snapshot, deny tests |
-| **DID-REQ-05** | CI/build identity không thể tự cấp quyền production ngoài quy trình | Supply chain | CI IAM tests, approval/audit records |
-| **DID-REQ-06** | Sensitive traffic được bảo vệ trên các hop thuộc scope | Network/Data | TLS/mTLS handshake và wrong-cert tests |
-| **DID-REQ-07** | Data export chỉ tạo population/cột đã được authorize | Application/Data | Export contract + object scope tests |
-| **DID-REQ-08** | Security events được ghi và phát hiện; mất nguồn phải được cảnh báo | Detection | Synthetic event và collector health tests |
-| **DID-REQ-09** | Backup/restore được kiểm chứng và tách quyền khỏi production khi cần | Recovery | Restore exercise, access review |
-| **DID-REQ-10** | Exception có owner, rationale, expiry, control bù trừ và review | Governance | Exception register, expiry alert |
-| **DID-REQ-11** | Thay đổi trust boundary, identity, data flow hoặc control kích hoạt review | Governance/CI | PR, threat-model update, retest |
-| **DID-REQ-12** | Evidence gắn đúng build, config, runtime, scope và thời điểm | Assurance | Evidence register, deployment and reviewer refs |
+| **DID-REQ-01** | All sensitive public routes require verified identity per policy | Edge/Identity | Route inventory, invalid-token tests |
+| **DID-REQ-02** | Every data operation verifies resource ownership and tenant server-side | Application | Cross-tenant negative tests |
+| **DID-REQ-03** | Backends cannot be accessed directly via routes outside approved boundaries | Network | Direct-IP/alternate-port tests |
+| **DID-REQ-04** | Services/workloads hold IAM permissions only for needed actions/resources | Identity/Data | Effective permission snapshots, deny tests |
+| **DID-REQ-05** | CI/build identities cannot self-grant production privileges outside workflow | Supply chain | CI IAM tests, approval/audit records |
+| **DID-REQ-06** | Sensitive traffic is protected across in-scope hops | Network/Data | TLS/mTLS handshake and wrong-cert tests |
+| **DID-REQ-07** | Data exports produce only authorized populations and columns | Application/Data | Export contract + object scope tests |
+| **DID-REQ-08** | Security events are logged and detected; source loss triggers alerts | Detection | Synthetic event and collector health tests |
+| **DID-REQ-09** | Backups/restores are verified and privileged separately from production where needed | Recovery | Restore exercises, access reviews |
+| **DID-REQ-10** | Exceptions have owner, rationale, expiry, compensating controls, and reviews | Governance | Exception register, expiry alerts |
+| **DID-REQ-11** | Changes to trust boundaries, identity, data flows, or controls trigger reviews | Governance/CI | PRs, threat-model updates, retests |
+| **DID-REQ-12** | Evidence is bound to exact build, config, runtime, scope, and timestamp | Assurance | Evidence register, deployment and reviewer refs |
 
-Các ID trên là **mẫu cho bài học**, không phải control ID của một chuẩn bên ngoài. Tổ chức cần map vào framework/standard và phiên bản thực tế được áp dụng.
+These IDs are **illustrative for this lesson**, not control IDs from an external standard. Organizations must map them to the frameworks/standards and versions they actually adopt.
 
-## 8. Bản đồ coverage: lớp nào bảo vệ tài sản nào?
+## 8. Coverage Map: Which Layer Protects Which Asset?
 
-Defense in depth không chỉ là liệt kê lớp. Cần biết một asset hoặc attack path đang được bảo vệ bởi những control nào và còn khoảng trống gì.
+Defense in depth is not just listing layers. You must know which controls protect each asset or attack path and where gaps remain.
 
-| Asset / mục tiêu | Preventive controls | Detective controls | Recovery / corrective controls |
+| Asset / objective | Preventive controls | Detective controls | Recovery / corrective controls |
 | --- | --- | --- | --- |
-| User identity/session | OIDC/MFA/session policy | Login anomaly, session misuse alerts | Revoke sessions, reset credential, investigate |
+| User identity/session | OIDC/MFA/session policy | Login anomalies, session misuse alerts | Revoke sessions, reset credentials, investigate |
 | Report/customer data | Object authZ, DB scope, encryption, export policy | Unusual reads/downloads, audit trail | Restrict access, incident response, data recovery |
-| Workload identity | Short-lived credential, issuer trust, IAM least privilege | Token/role change monitoring | Rotate/revoke identity, redeploy workload |
-| CI/CD pipeline | Branch protection, build/deploy separation, artifact checks | Change/audit events, anomalous deploy | Disable runner/token, rollback, rebuild trusted artifact |
+| Workload identity | Short-lived credentials, issuer trust, IAM least privilege | Token/role change monitoring | Rotate/revoke identity, redeploy workload |
+| CI/CD pipeline | Branch protection, build/deploy separation, artifact checks | Change/audit events, anomalous deploys | Disable runner/token, rollback, rebuild trusted artifact |
 | Network/service path | Segmentation, TLS/mTLS, gateway policy | Flow monitoring, config drift | Isolate segment, restore trusted route/config |
-| Keys/secrets | KMS/secret manager, access separation | Key use anomaly, expiry alerts | Rotate/revoke, re-encrypt where needed |
+| Keys/secrets | KMS/secret manager, access separation | Key use anomalies, expiry alerts | Rotate/revoke, re-encrypt where needed |
 | Logs/evidence | Append/access controls, source integrity | Pipeline health, deletion/tamper alerts | Restore evidence copy, incident investigation |
 | Backup/DR | Separate credentials, immutable/isolated copies where appropriate | Backup/restore monitoring | Restore test, reconcile, rotate secrets |
 
-Một asset có thể có nhiều controls nhưng vẫn có **single point of failure**. Ví dụ data, logs và backup đều nằm trong cùng cloud account và cùng một admin role; attacker có quyền admin đó có thể đọc data, xóa logs và xóa backup. Cần xem miền quản trị và cách tách quyền, không chỉ đếm số lớp.
+An asset can have many controls and still suffer a **single point of failure**. For instance, if data, logs, and backups all reside in the same cloud account under one admin role, an attacker holding that admin privilege can read data, delete logs, and wipe backups. Evaluate administrative domains and privilege separation, not merely the layer count.
 
-## 9. Kiểm tra tính độc lập và common-cause failure
+## 9. Checking Independence and Common-Cause Failure
 
-### 9.1. Ví dụ ba lớp nhưng một điểm lỗi
+### 9.1. Example of three layers, one failure point
 
-Một tổ chức triển khai:
-- WAF rule chặn request nguy hiểm.
-- API gateway policy chặn cùng loại request.
-- Application filter chặn cùng loại request.
+An organization deploys:
+- A WAF rule blocking dangerous requests.
+- An API gateway policy blocking the same request class.
+- An application filter blocking the same request class.
 
-Nhưng cả ba policy đều được cập nhật bởi **một pipeline dùng chung credential admin**, và pipeline đó không có review độc lập. Nếu pipeline bị chiếm hoặc credential bị lộ, attacker có thể sửa cả ba lớp. Có ba control nhưng chỉ một miền lỗi.
+However, all three policies are updated by **one pipeline sharing an admin credential**, with no independent review. If the pipeline is compromised or the credential leaks, an attacker can modify all three layers. There are three controls, but only one failure domain.
 
-### 9.2. Ma trận phụ thuộc
+### 9.2. Dependency matrix
 
-| Thành phần dùng chung | Lớp bị ảnh hưởng | Câu hỏi cần kiểm chứng |
+| Shared component | Affected layers | Question to verify |
 | --- | --- | --- |
-| IdP/issuer | User auth, workload auth, admin access | Nếu issuer bị chiếm hoặc ngừng hoạt động, lớp nào còn bảo vệ? |
-| Cloud admin role | Network, IAM, KMS, storage, logging | Có tách quyền thay đổi và quyền sử dụng không? |
-| CI/CD signing/deploy key | Artifact, deployment, policy rollout | Ai có thể build, ký và deploy? |
-| DNS/PKI/CA | TLS, service identity, egress | Root/issuer compromise có ảnh hưởng bao nhiêu workload? |
-| Log pipeline | Detection, audit, incident evidence | Mất nguồn có được phát hiện độc lập? |
-| Backup account | Recovery, evidence preservation | Production admin có thể xóa cả bản backup không? |
-| Shared secrets | Nhiều service và môi trường | Một credential lộ có thể mở những boundary nào? |
-| Configuration repository | WAF, ingress, mesh, application policy | Có approval, signed history và runtime drift detection? |
+| IdP/issuer | User auth, workload auth, admin access | If the issuer is compromised or down, which layers still protect? |
+| Cloud admin role | Network, IAM, KMS, storage, logging | Are change privileges separated from usage privileges? |
+| CI/CD signing/deploy key | Artifacts, deployments, policy rollouts | Who can build, sign, and deploy? |
+| DNS/PKI/CA | TLS, service identity, egress | How many workloads are affected by root/issuer compromise? |
+| Log pipeline | Detection, audit, incident evidence | Is source loss detected independently? |
+| Backup account | Recovery, evidence preservation | Can a production admin delete backup copies too? |
+| Shared secrets | Multiple services and environments | Which boundaries can one leaked credential cross? |
+| Configuration repository | WAF, ingress, mesh, application policy | Are there approvals, signed history, and runtime drift detection? |
 
-### 9.3. Cách đánh giá độ độc lập
+### 9.3. How to evaluate independence
 
-1. Vẽ quyền **create/change/disable** từng control, không chỉ quyền sử dụng.
-2. Xác định shared identity, key, issuer, admin plane, network và configuration source.
-3. Giả định một thành phần bị compromise; xem những lớp nào bị vô hiệu hóa cùng lúc.
-4. Kiểm tra detection có **nguồn độc lập hoặc integrity protection** đủ để phát hiện việc tắt control.
-5. Xác minh backup/evidence không cùng quyền xóa với hệ thống đang bảo vệ.
-6. Ghi các common-cause risks vào threat model và có biện pháp/acceptance rõ.
+1. Map **create/change/disable** permissions for each control, not just usage permissions.
+2. Identify shared identities, keys, issuers, admin planes, networks, and configuration sources.
+3. Assume a component is compromised; trace which layers fail simultaneously.
+4. Verify detection has **independent sources or integrity protection** sufficient to catch control disabling.
+5. Verify backups/evidence do not share deletion permissions with the protected system.
+6. Record common-cause risks in the threat model with explicit mitigations or acceptance.
 
-Không cần tạo một hạ tầng độc lập hoàn toàn cho mọi control. Mức tách biệt phải theo **mức độ nghiêm trọng, khả năng tấn công, cost và yêu cầu continuity**. Nhưng nếu tuyên bố một lớp là fallback khi lớp kia lỗi, phải chứng minh fallback không phụ thuộc chính điểm lỗi đó.
+You do not need completely separate infrastructure for every control. Separation should match **severity, attack likelihood, cost, and continuity requirements**. Still, if a layer is claimed as a fallback when another fails, prove that the fallback does not depend on that same failure point.
 
-## 10. Fail-open, fail-closed và degradation an toàn
+## 10. Fail-Open, Fail-Closed, and Safe Degradation
 
-Khi một lớp bảo mật không khả dụng, hệ thống phải có hành vi được thiết kế trước.
+When a security layer becomes unavailable, the system must follow a pre-designed behavior.
 
-| Control/điều kiện lỗi | Fail-open nguy hiểm | Hướng xử lý an toàn theo risk |
+| Control/failure condition | Dangerous fail-open | Risk-appropriate safe handling |
 | --- | --- | --- |
-| Token/issuer validation không sẵn sàng | Chấp nhận request không xác minh | Từ chối thao tác nhạy cảm hoặc dùng cơ chế fallback đã được thẩm định |
-| Authorization service timeout | Cho phép để giữ availability | Deny cho action nhạy cảm; có fallback được giới hạn nếu thiết kế cho phép |
-| WAF/edge policy lỗi | Mở trực tiếp backend không kiểm soát | Failover sang cấu hình tương đương, không bỏ trust boundary |
-| KMS/secret manager lỗi | Dùng key tĩnh hardcode | Dừng/queue thao tác an toàn, phục hồi dịch vụ secret |
-| Audit/log pipeline lỗi | Bỏ qua mọi audit event | Buffer bền vững, cảnh báo source loss, áp dụng policy cho hành động quan trọng |
-| Rate limiter lỗi | Cho phép không giới hạn | Giới hạn bảo thủ hoặc degradation phù hợp nghiệp vụ |
-| Policy/config sync lỗi | Tiếp tục dùng policy cũ không biết trạng thái | Theo dõi age/version, từ chối thay đổi nhạy cảm hoặc hành động theo risk plan |
+| Token/issuer validation unavailable | Accept unverified requests | Deny sensitive operations or use a vetted fallback |
+| Authorization service timeout | Allow to preserve availability | Deny sensitive actions; use a bounded fallback if design permits |
+| WAF/edge policy failure | Expose backend directly without controls | Failover to equivalent configuration without dropping the trust boundary |
+| KMS/secret manager failure | Use hardcoded static keys | Pause/queue sensitive operations safely; restore secret service |
+| Audit/log pipeline failure | Drop all audit events | Durable buffer, source-loss alert, enforce policy for critical actions |
+| Rate limiter failure | Allow unlimited traffic | Conservative local limits or business-aligned degradation |
+| Policy/config sync failure | Keep using stale policy blindly | Track age/version, deny sensitive changes or act per risk plan |
 
-**Fail-closed không phải lúc nào cũng là câu trả lời duy nhất.** Một hệ thống y tế hoặc điều khiển an toàn có thể cần chế độ degraded operation được thiết kế kỹ. Điều quan trọng là nêu rõ **hành động nào bị chặn, hành động nào được phép, ai phê duyệt và rủi ro gì còn lại**; không để một timeout vô tình biến thành bypass.
+**Fail-closed is not always the only answer.** A medical or safety-critical control system may require a carefully engineered degraded mode. What matters is specifying **which actions are blocked, which are permitted, who approves, and what risk remains**—never letting a timeout accidentally turn into a bypass.
 
-### Graceful degradation cần có giới hạn
+### Graceful degradation must have limits
 
-Ví dụ khi SIEM tạm thời không nhận log:
-- Ứng dụng có thể buffer event vào store bền vững trong giới hạn dung lượng.
-- Có alert từ health monitor độc lập khi collector không nhận dữ liệu.
-- Thao tác cực kỳ nhạy cảm có thể bị giới hạn hoặc tạm dừng nếu policy yêu cầu.
-- Khi khôi phục, đối soát sequence/time window và xác định gap.
-- Ghi finding nếu mất evidence vượt ngưỡng; không coi “dịch vụ vẫn chạy” là security control đạt.
+For example, when the SIEM temporarily stops receiving logs:
+- The application can buffer events into a durable, capacity-bounded store.
+- An independent health monitor fires an alert when the collector stops receiving data.
+- Highly sensitive operations can be throttled or paused if policy requires.
+- Upon recovery, reconcile sequences/time windows and identify gaps.
+- Log a finding if evidence loss exceeds thresholds; never count “the service stayed up” as a passing security control.
 
-## 11. Phân biệt preventive, detective và corrective controls
+## 11. Distinguishing Preventive, Detective, and Corrective Controls
 
-Ba nhóm này có vai trò khác nhau trong defense in depth:
+These three categories serve distinct roles in defense in depth:
 
-| Nhóm | Mục tiêu | Ví dụ | Chỉ số cần xem |
+| Category | Goal | Examples | Metrics to track |
 | --- | --- | --- | --- |
-| **Preventive** | Ngăn hành động sai trước khi gây hậu quả | MFA, authorization, IAM deny, TLS policy, schema validation | Bypass attempts, denied requests, coverage |
-| **Detective** | Phát hiện hành động hoặc sai lệch đã xảy ra/đang xảy ra | SIEM alerts, EDR, IAM drift, anomaly detection | Detection latency, source coverage, false negatives |
-| **Corrective/recovery** | Giảm thiệt hại và khôi phục trạng thái đáng tin | Revoke, isolate, patch, restore, rotate key | Time to contain/recover, retest success, residual risk |
+| **Preventive** | Block bad actions before impact | MFA, authorization, IAM deny, TLS policy, schema validation | Bypass attempts, denied requests, coverage |
+| **Detective** | Identify actions or deviations occurring/occurred | SIEM alerts, EDR, IAM drift, anomaly detection | Detection latency, source coverage, false negatives |
+| **Corrective/recovery** | Limit damage and restore a trusted state | Revoke, isolate, patch, restore, rotate keys | Time to contain/recover, retest success, residual risk |
 
-Một chương trình cần phối hợp cả ba. Tuy nhiên, không nên dùng detective control để hợp thức hóa một preventive control bắt buộc đang thiếu. Ví dụ alert khi có cross-tenant read không thay authorization phải ngăn cross-tenant read.
+A program needs all three. However, never use a detective control to excuse a missing mandatory preventive control. For instance, an alert on cross-tenant reads does not replace authorization that blocks cross-tenant reads.
 
-### Đánh giá độ trễ
+### Evaluating latency
 
-- **Time to prevent:** hành động bị chặn tại điểm nào?
-- **Time to detect:** từ sự kiện tới alert có thể sử dụng?
-- **Time to respond/contain:** từ alert tới khi quyền/đường bị vô hiệu?
-- **Time to recover:** tới khi hệ thống hoạt động với trạng thái được kiểm chứng?
-- **Evidence gap:** khoảng thời gian nào không thể xác nhận do log/monitoring mất nguồn?
+- **Time to prevent:** at which point is the action blocked?
+- **Time to detect:** from event occurrence to actionable alert?
+- **Time to respond/contain:** from alert to disabled privilege or path?
+- **Time to recover:** until the system operates in a verified state?
+- **Evidence gap:** what time window cannot be verified due to lost logs/monitoring?
 
-Các mốc cần được xác định theo risk scenario và SLA nội bộ; không dùng một con số mặc định cho mọi sự cố.
+Thresholds must be defined by risk scenario and internal SLAs rather than a single default number for all incidents.
 
-## 12. Defense in depth trong kiến trúc Java/Spring Boot
+## 12. Defense in Depth in Java/Spring Boot Architecture
 
-### 12.1. Authentication và authorization ở nhiều lớp
+### 12.1. Multi-layer authentication and authorization
 
-Gateway có thể xác minh JWT cơ bản, nhưng ứng dụng vẫn cần kiểm tra **issuer, audience, scope và quyền đối tượng** theo mô hình. Service-to-service có thể dùng mTLS hoặc workload token; database/storage phải có IAM policy độc lập.
+The gateway can perform baseline JWT validation, yet the application must still verify **issuer, audience, scope, and object permissions** per model. Service-to-service calls can use mTLS or workload tokens; databases and storage must enforce independent IAM policies.
 
-Ví dụ policy ứng dụng giả định:
+Illustrative application policy example:
 
 ~~~java
 import java.util.Objects;
@@ -472,9 +472,9 @@ public final class ReportAccessPolicy {
 }
 ~~~
 
-Đây chỉ là ví dụ **policy minh họa**, không phải rule hoàn chỉnh cho mọi data class. Thực tế cần xác định owner, support access, delegated authority, deny rules và policy cho từng classification. Giá trị actor phải đến từ authenticated context; không lấy từ header hoặc request body tự khai.
+This is only an **illustrative policy**, not a complete rule set for every data class. Real systems must address ownership, support access, delegated authority, deny rules, and policies per classification. `Actor` values must originate from an authenticated context, never from self-asserted headers or request bodies.
 
-### 12.2. Unit tests cho lớp application
+### 12.2. Unit tests for the application layer
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -528,11 +528,11 @@ class ReportAccessPolicyTest {
 }
 ~~~
 
-Unit tests xác minh logic hàm với dữ liệu giả định. Chúng **không chứng minh** token được xác thực, database filter đúng, controller không có đường bypass hoặc worker/storage không có quyền rộng. Cần integration/negative tests ở các boundary khác.
+Unit tests verify function logic against synthetic inputs. They **do not prove** tokens are validated, database filters are right, controllers lack bypass paths, or workers/storage lack excessive privileges. Integration and negative tests at other boundaries are required.
 
-### 12.3. Tách response DTO và data access
+### 12.3. Separating response DTOs and data access
 
-Không trả JPA Entity nguyên vẹn nếu endpoint chỉ cần status. Có thể dùng projection để giới hạn dữ liệu được đọc và DTO để giới hạn trường được trả; nhưng vẫn phải kiểm tra tenant/resource authorization ở server.
+Do not return a full JPA Entity if an endpoint only needs status. Projections can limit fetched data and DTOs can limit returned fields, while server-side tenant/resource authorization must still run.
 
 ~~~java
 public record ReportSummary(
@@ -541,7 +541,7 @@ public record ReportSummary(
         java.time.Instant updatedAt) {}
 ~~~
 
-Query minh họa:
+Illustrative query:
 
 ~~~sql
 SELECT r.id, r.status, r.updated_at
@@ -550,25 +550,25 @@ WHERE r.id = :reportId
   AND r.tenant_id = :trustedTenantId;
 ~~~
 
-`trustedTenantId` phải được xác định từ authenticated principal và policy server-side, không lấy trực tiếp từ client. Projection giúp giảm dữ liệu xử lý nhưng **không thay access control** và không tự bao phủ query khác.
+`trustedTenantId` must be derived from the authenticated principal and server-side policy, never taken directly from the client. Projections reduce processed data but **do not replace access control** and do not automatically cover other queries.
 
-### 12.4. Data layer như một lớp giới hạn blast radius
+### 12.4. Data layer as a blast-radius limit
 
-Nếu application policy có lỗi, database/cloud IAM vẫn nên giới hạn:
-- DB service identity chỉ truy cập schema/table cần thiết.
-- Worker chỉ đọc/ghi bucket/prefix được giao.
-- KMS key policy tách quyền sử dụng và quản trị khi cần.
-- Export URL có TTL và scope; file có lifecycle.
-- Backup có quyền và account boundary riêng phù hợp risk.
-- Không để application credential có quyền admin toàn bộ database/cloud account.
+If the application policy has a bug, database/cloud IAM should still constrain:
+- DB service identities access only required schemas/tables.
+- Workers read/write only assigned buckets/prefixes.
+- KMS key policies separate usage and administration where needed.
+- Export URLs have TTLs and scopes; files have lifecycles.
+- Backups have separate permissions and account boundaries matched to risk.
+- Application credentials never hold admin privileges across the whole database or cloud account.
 
-Đây là lớp **containment**, không phải lời đảm bảo ứng dụng có thể bỏ authorization. Database policy thường không biết đầy đủ quyền nghiệp vụ của user cuối, nên hai lớp bổ sung nhau.
+This is a **containment** layer, not a license for the application to skip authorization. Database policies rarely know full end-user business privileges, so the two layers complement each other.
 
-## 13. Supply chain và runtime: lớp bảo vệ trước khi ứng dụng chạy
+## 13. Supply Chain and Runtime: Protection Before the Application Runs
 
-Một ứng dụng bảo mật có thể bị phá bởi artifact không đáng tin hoặc deployment identity quá mạnh.
+A secure application can be undermined by an untrusted artifact or an overly powerful deployment identity.
 
-### Chuỗi kiểm soát
+### Control chain
 
 ~~~mermaid
 flowchart LR
@@ -581,79 +581,79 @@ flowchart LR
     RUN --> MON["Runtime monitoring"]
 ~~~
 
-### Các câu hỏi cần đánh giá
+### Questions to evaluate
 
-- Ai có quyền merge code, sửa workflow và cấp runner credentials?
-- CI runner có thể tự sửa IAM/production deployment policy không?
-- Artifact digest đang chạy có khớp artifact đã kiểm tra không?
-- Admission/runtime có xác minh image provenance theo policy không?
-- Workload được gán ServiceAccount/role nào, có quyền nào?
-- Secret/credential được cấp thế nào và có bị ghi vào logs không?
-- Thay đổi config ngoài pipeline có được phát hiện?
-- Khi pipeline hoặc signing key bị compromise, có thể dừng deploy và khôi phục nguồn tin cậy không?
+- Who can merge code, edit workflows, and issue runner credentials?
+- Can a CI runner modify IAM or production deployment policies on its own?
+- Does the running artifact digest match the verified artifact?
+- Does admission/runtime verify image provenance per policy?
+- Which ServiceAccount/role is attached to the workload, and what permissions does it hold?
+- How are secrets/credentials provided, and can they appear in logs?
+- Are out-of-pipeline configuration changes detected?
+- If the pipeline or signing key is compromised, can deployments be halted and trust roots restored?
 
-**Code review và artifact signing là hai control khác nhau.** Signature có thể chứng minh artifact được ký bằng key được tin, nhưng không tự chứng minh code an toàn. SAST/SCA có thể phát hiện một số vấn đề nhưng không chứng minh runtime configuration và authorization đúng.
+**Code review and artifact signing are different controls.** A signature proves an artifact was signed by a trusted key, not that the code is secure. SAST/SCA can catch certain issues, yet cannot prove runtime configuration and authorization are right.
 
-## 14. Kiểm thử defense in depth bằng failure injection có kiểm soát
+## 14. Testing Defense in Depth via Controlled Failure Injection
 
-Một kiến trúc nhiều lớp chỉ được kiểm chứng khi biết **hành vi lúc một lớp lỗi hoặc bị bypass**. Không nhất thiết tạo sự cố thật trên production; có thể dùng test environment hoặc controlled exercise được phê duyệt.
+A layered architecture is verified only when you know **how it behaves when one layer fails or is bypassed**. You do not have to trigger real production outages; use test environments or approved controlled exercises.
 
-### Các kịch bản kiểm thử
+### Test scenarios
 
-| Test ID | Tình huống | Expected behavior |
+| Test ID | Scenario | Expected behavior |
 | --- | --- | --- |
-| **DID-T01** | Token thiếu/sai chữ ký/sai issuer | Edge hoặc resource server từ chối |
-| **DID-T02** | User tenant A đổi report ID sang tenant B | Application authorization từ chối, không trả dữ liệu |
-| **DID-T03** | Bỏ qua gateway, gọi backend direct IP/port | Network boundary chặn hoặc backend yêu cầu xác thực tương đương |
-| **DID-T04** | Application policy test bị giả lập lỗi cho phép | Data/IAM scope vẫn giới hạn resource ngoài phạm vi |
-| **DID-T05** | Worker thử đọc bucket/tenant không được cấp | IAM/resource policy từ chối |
-| **DID-T06** | WAF/edge service không khả dụng | Failover theo policy, không mở direct backend ngoài kiểm soát |
-| **DID-T07** | Identity/authorization service timeout | Hành động nhạy cảm không tự fail-open trái policy |
-| **DID-T08** | Log collector ngừng nhận event | Source-health alert hoặc buffer/escalation hoạt động |
-| **DID-T09** | Workload bị giả lập credential compromise | Revoke/rotate/isolate và detection theo runbook |
-| **DID-T10** | CI runner dùng identity test thử sửa production IAM | Bị từ chối và có audit event |
-| **DID-T11** | Thay image/config ngoài pipeline | Admission/drift detection phát hiện hoặc chặn theo policy |
-| **DID-T12** | Export vượt volume/tenant đã duyệt | Rate/volume policy hoặc authorization chặn; alert phù hợp |
-| **DID-T13** | Backup restore trong môi trường thử | Restore được kiểm chứng, quyền và dữ liệu được reconcile |
-| **DID-T14** | Một lớp policy bị tắt trong test có kiểm soát | Lớp bổ sung vẫn ngăn/giới hạn scenario hoặc finding được ghi |
-| **DID-T15** | IdP/CA/KMS common-cause dependency lỗi | Degraded mode đúng thiết kế; không âm thầm bỏ xác thực/bảo vệ |
-| **DID-T16** | Synthetic security event đi qua nguồn → collector → alert recipient | Event được nhận đúng và độ trễ/coverage được ghi |
-| **DID-T17** | Direct object URL cũ sau khi user bị revoke | URL hết hạn/không còn quyền theo policy được kiểm chứng |
-| **DID-T18** | Database/queue TLS hoặc certificate verification lỗi | Client từ chối kết nối không hợp lệ, không plaintext fallback |
-| **DID-T19** | Admin break-glass sử dụng ngoài quy trình | Bị chặn hoặc tạo alert/review theo policy |
-| **DID-T20** | Evidence source thiếu quyền hoặc mất coverage | Assessment INCONCLUSIVE/FAIL theo tiêu chí, không tự PASS |
+| **DID-T01** | Missing/invalid signature or wrong-issuer token | Edge or resource server denies |
+| **DID-T02** | Tenant A user swaps report ID to tenant B | Application authorization denies, returns no data |
+| **DID-T03** | Bypass gateway via direct backend IP/port | Network boundary blocks or backend enforces equivalent auth |
+| **DID-T04** | Application policy test simulates permissive bug | Data/IAM scope still restricts out-of-scope resources |
+| **DID-T05** | Worker attempts to read ungranted bucket/tenant | IAM/resource policy denies |
+| **DID-T06** | WAF/edge service unavailable | Policy-aligned failover; no uncontrolled direct backend exposure |
+| **DID-T07** | Identity/authorization service timeout | Sensitive actions do not fail-open against policy |
+| **DID-T08** | Log collector stops receiving events | Source-health alert or buffer/escalation activates |
+| **DID-T09** | Simulated workload credential compromise | Revoke/rotate/isolate and detect per runbook |
+| **DID-T10** | CI runner uses test identity to alter production IAM | Denied and audited |
+| **DID-T11** | Image/config altered outside pipeline | Admission/drift detection alerts or blocks per policy |
+| **DID-T12** | Export exceeds approved volume/tenant | Rate/volume policy or authz blocks; appropriate alert |
+| **DID-T13** | Backup restore in test environment | Restore verified; permissions and data reconciled |
+| **DID-T14** | One policy layer disabled in controlled test | Complementary layer prevents/limits scenario or finding logged |
+| **DID-T15** | IdP/CA/KMS common-cause dependency failure | Degraded mode works as designed; no silent auth/protection bypass |
+| **DID-T16** | Synthetic security event flows source → collector → alert recipient | Event received accurately; latency/coverage recorded |
+| **DID-T17** | Old direct object URL used after user revocation | URL expired or unauthorized per verified policy |
+| **DID-T18** | Database/queue TLS or certificate verification error | Client refuses invalid connection; no plaintext fallback |
+| **DID-T19** | Break-glass admin used outside workflow | Blocked or triggers alert/review per policy |
+| **DID-T20** | Evidence source lacks permissions or loses coverage | Assessment marked INCONCLUSIVE/FAIL per criteria, never auto-PASS |
 
-### Không phá control trên production để chứng minh
+### Do not break production controls to prove a point
 
-Failure injection phải có **scope, approval, rollback, người quan sát, điều kiện dừng và dữ liệu test** phù hợp. Không tự tắt WAF, revoke key thật hoặc xóa backup production chỉ để kiểm tra. Có thể dùng:
-- Fault injection trong staging hoặc test account.
-- Mock service/chaos test với quyền và tài sản không thật.
-- Negative tests qua API với identity được tạo cho kiểm thử.
-- Tabletop exercise và review runbook cho kịch bản chưa thể mô phỏng an toàn.
-- Read-only verification trên production để đối chiếu cấu hình/route.
+Failure injection must have proper **scope, approval, rollback, observers, stop conditions, and test data**. Do not disable production WAFs, revoke live keys, or delete production backups solely to test. Use:
+- Fault injection in staging or test accounts.
+- Mock services/chaos tests with non-real credentials and assets.
+- Negative API tests using dedicated test identities.
+- Tabletop exercises and runbook reviews for scenarios not safely simulatable.
+- Read-only production verification to reconcile config and routes.
 
-Nếu một kịch bản chưa thể test, ghi rõ **INCONCLUSIVE/untested**, nêu phương pháp đánh giá thay thế và residual risk. Không biến một tabletop thành bằng chứng runtime đã chặn attack path.
+If a scenario cannot yet be tested, record **INCONCLUSIVE/untested**, document the alternative evaluation method, and note residual risk. Never present a tabletop exercise as runtime proof that an attack path is blocked.
 
-## 15. Assurance case: chứng minh các lớp bổ sung nhau
+## 15. Assurance Case: Proving Layers Complement Each Other
 
-### Ví dụ cho RISK-DID-01
+### Example for RISK-DID-01
 
-| Mắt xích | Nội dung |
+| Link | Content |
 | --- | --- |
-| **Risk** | User tenant A hoặc session bị chiếm đọc report tenant B. |
-| **Objective** | Bảo vệ confidentiality và giới hạn blast radius của account/workload. |
-| **Architecture** | Gateway → Spring Boot API → authorization policy → DB; worker riêng và bucket scope riêng. |
+| **Risk** | Tenant A user or hijacked session reads tenant B report. |
+| **Objective** | Protect confidentiality and limit account/workload blast radius. |
+| **Architecture** | Gateway → Spring Boot API → authorization policy → DB; separate worker and scoped bucket. |
 | **Requirements** | Token validation, object authorization, network boundary, IAM least privilege, export audit. |
-| **Controls** | OIDC, gateway policy, app policy, DB tenant scope, IAM, monitoring và incident response. |
+| **Controls** | OIDC, gateway policy, app policy, DB tenant scope, IAM, monitoring, and incident response. |
 | **Tests** | Wrong token, cross-tenant, direct route, bucket deny, log/alert, revoke/retest. |
 | **Evidence** | Source/build/deployment, runtime config, IAM snapshot, test reports, synthetic event. |
-| **Finding** | Worker role wildcard hoặc API route bypass nếu được phát hiện. |
-| **Remediation** | Thu hẹp policy, đóng route, deploy và negative retest. |
-| **Residual risk** | Những region/vendor/legacy path chưa test hoặc phụ thuộc shared IdP. |
+| **Finding** | Wildcard worker role or API route bypass if discovered. |
+| **Remediation** | Narrow policy, close route, deploy, and run negative retest. |
+| **Residual risk** | Untested regions/vendors/legacy paths or shared IdP dependency. |
 
-### Mẫu YAML evidence register
+### Sample YAML evidence register
 
-Các giá trị trong dấu `<...>` là placeholder, **không phải kết quả đã kiểm tra**:
+Values inside `<...>` are placeholders, **not verified test results**:
 
 ~~~yaml
 assessment_id: DID-ASSURANCE-001
@@ -716,229 +716,229 @@ reassessment_triggers:
   - "Security incident, drift, finding or exception expiry"
 ~~~
 
-Không lưu secret, raw token, private key hoặc full customer record vào evidence. Evidence cần **source, scope, version, timestamp, integrity, owner và access controls**. Nếu sơ đồ không phản ánh runtime, đánh dấu limitation và bổ sung hiện vật actual-state.
+Do not store secrets, raw tokens, private keys, or full customer records in evidence. Evidence requires **source, scope, version, timestamp, integrity, owner, and access controls**. If diagrams do not reflect runtime, mark a limitation and add actual-state artifacts.
 
-### Design, implementation và operating effectiveness
+### Design, implementation, and operating effectiveness
 
-| Lớp đánh giá | Câu hỏi | Ví dụ bằng chứng |
+| Evaluation tier | Question | Example evidence |
 | --- | --- | --- |
-| **Design effectiveness** | Các lớp có xử lý risk scenario và failure mode không? | Threat model, DFD, policy, architecture review |
-| **Implementation** | Controls có trong code/IaC/build và đã được phê duyệt? | PR, CI results, IaC, artifact digest |
-| **Operating effectiveness** | Runtime có áp dụng, bao phủ và không bypass? | Actual IAM/routes/config, negative tests, telemetry |
-| **Recovery effectiveness** | Khi preventive/detective controls thất bại có thể khôi phục? | Restore/incident exercises, key rotation, retest |
+| **Design effectiveness** | Do layers address risk scenarios and failure modes? | Threat model, DFD, policies, architecture review |
+| **Implementation** | Are controls in code/IaC/builds and approved? | PRs, CI results, IaC, artifact digests |
+| **Operating effectiveness** | Does runtime enforce, cover, and resist bypass? | Actual IAM/routes/config, negative tests, telemetry |
+| **Recovery effectiveness** | Can the system recover when preventive/detective controls fail? | Restore/incident exercises, key rotation, retests |
 
-**Một control PASS không kéo theo toàn kiến trúc PASS.** Ví dụ TLS, WAF và MFA đều hoạt động nhưng object authorization vẫn lỗi; claim confidentiality cho dữ liệu đa tenant vẫn FAIL.
+**One passing control does not make the whole architecture pass.** For example, TLS, WAF, and MFA may all work while object authorization remains broken; the confidentiality claim for multi-tenant data still FAILS.
 
-## 16. Đánh giá hiệu quả và tránh đếm control hình thức
+## 16. Evaluating Effectiveness and Avoiding Checkbox Counting
 
-### 16.1. Coverage không chỉ là số lượng
+### 16.1. Coverage is not just quantity
 
-Có thể dùng các chỉ số:
-- % critical assets có owner, threat model và control mapping.
-- % attack paths có preventive + detective + response/recovery coverage.
-- % public/internal endpoints được inventory và có negative tests.
-- % workload identities có least-privilege evidence.
-- Số direct/bypass routes chưa xử lý.
-- Số common-cause dependencies chưa có fallback/detection.
-- Detection latency, containment time, recovery time và retest success.
-- Số finding/exception quá hạn theo criticality.
-- Evidence freshness và source completeness.
+Useful metrics include:
+- % of critical assets with owners, threat models, and control mappings.
+- % of attack paths with preventive + detective + response/recovery coverage.
+- % of public/internal endpoints inventoried and covered by negative tests.
+- % of workload identities with least-privilege evidence.
+- Number of unresolved direct/bypass routes.
+- Number of common-cause dependencies lacking fallback/detection.
+- Detection latency, containment time, recovery time, and retest success rate.
+- Number of overdue findings/exceptions by criticality.
+- Evidence freshness and source completeness.
 
-Không diễn giải **“có 5 lớp”** là “mạnh hơn 3 lớp”. Một lớp identity có policy chặt, resource authorization đúng và quyền dữ liệu tối thiểu có thể giá trị hơn nhiều thiết bị chồng lặp.
+Do not interpret **“having 5 layers”** as “stronger than 3 layers.” One tight identity layer with proper resource authorization and minimal data permissions can be worth far more than several overlapping appliances.
 
-### 16.2. Defense in depth có thể thất bại theo cách nào?
+### 16.2. How can defense in depth fail?
 
-| Anti-pattern | Vì sao nhiều lớp vẫn không bảo vệ? | Cách đánh giá |
+| Anti-pattern | Why multiple layers fail to protect | How to evaluate |
 | --- | --- | --- |
-| Tất cả policy dùng chung admin credential | Một credential có thể tắt mọi lớp | Privilege map, admin-plane tests |
-| Mọi lớp dựa cùng IdP/issuer không có fallback | Compromise/outage chung ảnh hưởng toàn bộ | Common-cause analysis, degraded-mode exercise |
-| WAF và app cùng tin header client | Attacker giả danh và vượt cả hai | Negative header spoofing tests |
-| Database chỉ tin network private | Workload bị chiếm có thể đọc dữ liệu quá rộng | Effective IAM/DB grants, deny tests |
-| SIEM mất nguồn nhưng dashboard xanh | Detective layer không quan sát | Synthetic event và source health |
-| Backup chung account/role với production | Attacker có thể xóa cả dữ liệu và recovery copy | Permission separation, restore exercise |
-| Nhiều control cùng kiểm tra cùng một thuộc tính sai | Sai dữ liệu đầu vào làm tất cả quyết định sai | Independent source/completeness validation |
-| Ngoại lệ vô thời hạn | Lớp yếu trở thành đường chính lâu dài | Expiry, owner, review và compensating tests |
-| Chỉ test happy path | Không phát hiện bypass/failure mode | Negative/fault tests |
-| Evidence chỉ là screenshot cấu hình | Không chứng minh runtime hoặc coverage | Deployment-bound runtime evidence |
+| All policies share one admin credential | One credential can disable every layer | Privilege map, admin-plane tests |
+| All layers depend on one IdP/issuer without fallback | Common compromise/outage hits everything | Common-cause analysis, degraded-mode exercise |
+| WAF and app both trust a client header | Attacker spoofs identity and bypasses both | Negative header-spoofing tests |
+| Database trusts private network only | Compromised workload reads overly broad data | Effective IAM/DB grants, deny tests |
+| SIEM loses source while dashboard stays green | Detective layer is blind | Synthetic events and source health |
+| Backups share account/role with production | Attacker can delete both data and recovery copies | Permission separation, restore exercise |
+| Multiple controls check the same bad attribute | Bad input corrupts every decision | Independent source/completeness validation |
+| Unbounded exceptions | Weak layer becomes permanent primary path | Expiry, owner, review, and compensating tests |
+| Testing happy path only | Misses bypasses and failure modes | Negative/fault tests |
+| Evidence is only a config screenshot | Does not prove runtime or coverage | Deployment-bound runtime evidence |
 
-### 16.3. Chất lượng của evidence
+### 16.3. Evidence quality
 
-Evidence có giá trị khi:
-- Gắn với **asset/service/environment/version/time**.
-- Nguồn được xác định và có completeness/health.
-- Phương pháp test có expected result và record thực tế.
-- Có người review và limitation.
-- Không bị tạo/sửa/xóa dễ dàng bởi cùng actor có thể tấn công control.
-- Được lưu theo access/retention phù hợp.
-- Có thể đối chiếu với finding/remediation/retest.
+Evidence is valuable when:
+- Tied to **asset/service/environment/version/time**.
+- Source is identified with completeness/health verified.
+- Test method specifies expected results and actual records.
+- Reviewed with stated limitations.
+- Protected against creation/modification/deletion by the same actor who could attack the control.
+- Stored with proper access and retention controls.
+- Reconcilable against findings, remediation, and retests.
 
-Một ảnh dashboard xanh là một mẩu dữ liệu, không phải assurance case.
+A green dashboard screenshot is a single data point, not an assurance case.
 
-## 17. Finding, remediation và retest theo nhiều lớp
+## 17. Findings, Remediation, and Multi-Layer Retesting
 
-Khi phát hiện một lớp thất bại, không chỉ sửa đúng component đó. Cần đánh giá **đường tấn công và các lớp liên quan**, xem lỗi có lặp lại ở nơi khác không.
+When one layer is found to fail, do not patch only that component. Evaluate **the attack path and related layers** to check if the flaw repeats elsewhere.
 
-### Ví dụ: worker có quyền đọc mọi bucket
+### Example: worker has permission to read all buckets
 
-1. **Xác nhận finding:** lấy effective IAM policy, identity mapping, bucket list và workload đang chạy.
-2. **Xác định blast radius:** loại dữ liệu, tenant, khả năng đọc/ghi/xóa, các service khác dùng chung role.
-3. **Triage incident:** nếu có dấu hiệu bị khai thác, phối hợp incident response và bảo toàn evidence.
-4. **Sửa preventive control:** role riêng, giới hạn actions/resources, job-level authorization.
-5. **Kiểm tra network/identity:** worker có thể gọi storage trực tiếp ngoài API? Ai có thể gán role?
-6. **Kiểm tra detective control:** event truy cập bucket có được nhận và alert không? Source có đầy đủ?
-7. **Kiểm tra recovery:** file/dữ liệu đã lộ hoặc bị sửa có cần khôi phục? Credential/key nào phải rotate?
-8. **Deploy và retest:** allowed bucket pass, other bucket deny, cross-tenant job deny, runtime policy đúng digest.
-9. **Review common cause:** CI/admin có thể tự nới IAM trở lại? Có drift alert?
-10. **Đóng finding:** chỉ khi acceptance criteria và evidence đáp ứng, limitation/residual risk được phê duyệt.
+1. **Confirm finding:** collect effective IAM policies, identity mappings, bucket list, and running workloads.
+2. **Determine blast radius:** data types, tenants, read/write/delete capability, other services sharing the role.
+3. **Incident triage:** if exploitation signs exist, coordinate with incident response and preserve evidence.
+4. **Fix preventive control:** dedicated role, restricted actions/resources, job-level authorization.
+5. **Check network/identity:** can the worker reach storage directly outside the API? Who can assign the role?
+6. **Check detective control:** are bucket-access events ingested and alerted? Is source coverage complete?
+7. **Check recovery:** do exposed or modified files/data need restoration? Which credentials/keys must rotate?
+8. **Deploy and retest:** allowed bucket passes, other buckets deny, cross-tenant jobs deny, runtime policy matches digest.
+9. **Common-cause review:** can CI/admins widen IAM again silently? Are drift alerts enabled?
+10. **Close finding:** only when acceptance criteria and evidence are met, and limitations/residual risk are approved.
 
-### Tách các quyết định
+### Separating decisions
 
-- **Remediation complete:** thay đổi đã được triển khai.
-- **Retest passed:** kiểm thử sau sửa đạt tiêu chí trong phạm vi.
-- **Finding closed:** reviewer xác nhận tiêu chí đóng và evidence.
-- **Residual risk accepted:** risk owner chấp nhận phần rủi ro còn lại theo thẩm quyền.
+- **Remediation complete:** change has been deployed.
+- **Retest passed:** post-fix testing met criteria within scope.
+- **Finding closed:** reviewer confirmed closure criteria and evidence.
+- **Residual risk accepted:** risk owner accepted remaining risk within authority.
 
-Một ticket “Done” không tự chứng minh bốn kết luận trên.
+A “Done” ticket does not automatically prove all four conclusions.
 
-## 18. Trách nhiệm trong chương trình defense in depth
+## 18. Responsibilities in a Defense-in-Depth Program
 
-| Vai trò | Trách nhiệm | Bằng chứng/đầu ra |
+| Role | Responsibility | Evidence/output |
 | --- | --- | --- |
-| **Business/System Owner** | Xác định critical assets, impact, mục tiêu bảo vệ và risk appetite | Asset inventory, impact analysis, risk decisions |
-| **Solution Architect** | Xây DFD, trust boundaries, defense layers, dependency/common-cause map | Architecture decision record, threat model |
-| **Security Architect/AppSec** | Xác định security requirements, review design, kiểm tra attack paths | Threat model, control mapping, security review |
-| **Developer/Tech Lead** | Triển khai app controls, safe defaults, test và sửa lỗi | Source/PR, unit/integration tests |
-| **Platform/Network/SRE** | IAM, ingress/egress, mesh, KMS, logging, backup và runtime health | Config snapshots, access policy, monitoring |
-| **SOC/Incident Response** | Detection, triage, containment, forensic evidence và lessons learned | Alert tests, incident timeline, runbook |
-| **GRC/Control Owner** | Duy trì control register, cadence, exception và evidence | Control register, assessment, exception record |
-| **Risk Owner** | Phê duyệt treatment/exception và residual risk trong quyền hạn | Risk acceptance, expiry, action plan |
-| **Assessor/Audit** | Đánh giá design/operating effectiveness và retest độc lập khi cần | Assessment report, findings, review trail |
+| **Business/System Owner** | Define critical assets, impact, protection goals, and risk appetite | Asset inventory, impact analysis, risk decisions |
+| **Solution Architect** | Build DFDs, trust boundaries, defense layers, dependency/common-cause maps | Architecture decision records, threat models |
+| **Security Architect/AppSec** | Define security requirements, review designs, inspect attack paths | Threat models, control mappings, security reviews |
+| **Developer/Tech Lead** | Implement app controls, safe defaults, tests, and fixes | Source/PRs, unit/integration tests |
+| **Platform/Network/SRE** | IAM, ingress/egress, mesh, KMS, logging, backups, and runtime health | Config snapshots, access policies, monitoring |
+| **SOC/Incident Response** | Detection, triage, containment, forensic evidence, and lessons learned | Alert tests, incident timelines, runbooks |
+| **GRC/Control Owner** | Maintain control register, cadence, exceptions, and evidence | Control register, assessments, exception records |
+| **Risk Owner** | Approve treatments/exceptions and residual risk within authority | Risk acceptances, expiry, action plans |
+| **Assessor/Audit** | Evaluate design/operating effectiveness and perform independent retests when needed | Assessment reports, findings, review trails |
 
-Một nhóm có thể kiêm nhiều vai trò, nhưng phải rõ **ai chịu trách nhiệm cuối cùng** cho control và ai có thẩm quyền chấp nhận rủi ro. Người triển khai không nên tự duyệt exception của chính control đó nếu yêu cầu độc lập áp dụng.
+One team may wear multiple hats, yet **who is ultimately accountable** for each control and who holds authority to accept risk must be clear. Implementers should not self-approve exceptions for their own controls where independence applies.
 
-## 19. Case study: nền tảng báo cáo tài chính đa tenant
+## 19. Case Study: Multi-Tenant Financial Reporting Platform
 
-### Bối cảnh
+### Context
 
-Một nền tảng Java/Spring Boot có:
-- Browser và mobile clients gọi API gateway.
-- `report-api` xử lý user requests và tạo export jobs.
-- Message broker phân phối job.
-- `export-worker` đọc PostgreSQL và ghi file vào object storage.
-- Workload identity federation cấp cloud credentials.
-- SIEM nhận audit events.
-- Backup/DR ở cloud account khác.
-- CI/CD build và deploy các services.
+A Java/Spring Boot platform includes:
+- Browser and mobile clients calling an API gateway.
+- `report-api` handling user requests and creating export jobs.
+- A message broker distributing jobs.
+- `export-worker` reading PostgreSQL and writing files to object storage.
+- Workload identity federation issuing cloud credentials.
+- A SIEM receiving audit events.
+- Backup/DR in a separate cloud account.
+- CI/CD building and deploying services.
 
-### Phát hiện ban đầu
+### Initial findings
 
-1. Gateway xác thực JWT nhưng một endpoint cũ chỉ kiểm tra user đã đăng nhập.
-2. `report-api` tin `tenantId` từ request header.
-3. Worker dùng một cloud role chung có quyền đọc mọi bucket.
-4. Broker có listener plaintext trong network nội bộ.
-5. CI runner có quyền sửa ServiceAccount binding production.
-6. Log collector ngừng nhận audit event từ worker nhưng dashboard chỉ hiển thị số finding.
-7. Backup và production dùng chung admin role có thể xóa cả hai.
+1. The gateway validates JWTs, but a legacy endpoint only checks whether the user is logged in.
+2. `report-api` trusts `tenantId` from a request header.
+3. The worker uses a shared cloud role allowed to read all buckets.
+4. The broker exposes a plaintext listener on the internal network.
+5. The CI runner has permissions to alter production ServiceAccount bindings.
+6. The log collector stopped receiving worker audit events, while the dashboard only displays finding counts.
+7. Backups and production share an admin role capable of deleting both.
 
-### Mapping attack path và lớp
+### Mapping attack paths and layers
 
-| Finding | Lớp thiếu/yếu | Biện pháp bổ sung | Retest |
+| Finding | Missing/weak layer | Added control | Retest |
 | --- | --- | --- | --- |
-| Endpoint cũ thiếu object authZ | Application | Server-side tenant/resource policy, remove/guard legacy route | Cross-tenant negative test |
-| Tin tenant header | Identity/Application | Derive trusted tenant context từ principal/relationship | Spoof header test |
-| Worker IAM wildcard | Data/Identity | Role riêng theo worker và bucket/prefix | Allowed/denied storage tests |
-| Broker plaintext | Network | TLS/mTLS và peer verification cho producer/consumer | Plaintext listener và wrong-cert tests |
-| CI runner sửa SA production | Supply chain/Governance | Tách build/deploy privilege, approval/admission | CI identity denied-change test |
-| Collector mất nguồn | Detection | Source-health alert, synthetic event end-to-end | Event → collector → alert test |
-| Backup chung admin | Recovery/Governance | Separate backup admin boundary, immutable/isolated copies phù hợp | Permission review và restore exercise |
+| Legacy endpoint lacks object authZ | Application | Server-side tenant/resource policy, remove/guard legacy route | Cross-tenant negative test |
+| Trusts tenant header | Identity/Application | Derive trusted tenant context from principal/relationship | Spoofed-header test |
+| Worker IAM wildcard | Data/Identity | Dedicated worker role scoped to bucket/prefix | Allowed/denied storage tests |
+| Broker plaintext | Network | TLS/mTLS and peer verification for producers/consumers | Plaintext listener and wrong-cert tests |
+| CI runner alters production SA | Supply chain/Governance | Separate build/deploy privileges, approval/admission | CI identity denied-change test |
+| Collector lost source | Detection | Source-health alert, end-to-end synthetic event | Event → collector → alert test |
+| Backup shares admin | Recovery/Governance | Separate backup admin boundary, immutable/isolated copies as appropriate | Permission review and restore exercise |
 
-### Assurance case sau remediation
+### Assurance case after remediation
 
-Không viết “đã triển khai defense in depth”. Thay vào đó, claim phải giới hạn rõ:
+Do not write “defense in depth implemented.” Instead, bound the claim clearly:
 
-> Trong phạm vi các luồng user report-read/export và worker storage của production deployment đã đánh giá, token và caller được xác minh; API từ chối truy cập chéo tenant; worker chỉ có quyền trên bucket/prefix theo job được duyệt; producer/consumer sử dụng TLS theo baseline; CI test identity không thể thay production binding; mất nguồn audit event được phát hiện; backup admin được tách khỏi quyền production theo policy. Các đường legacy/vendor/region chưa kiểm tra được ghi riêng.
+> Within the evaluated scope of production user report-read/export flows and worker storage, tokens and callers are verified; the API denies cross-tenant access; the worker has permissions only for approved job buckets/prefixes; producers/consumers use baseline TLS; CI test identities cannot modify production bindings; audit source loss is detected; and backup admins are separated from production privileges per policy. Untested legacy, vendor, and regional paths are documented separately.
 
-Claim này chỉ đạt nếu có **runtime evidence và retest** cho từng điều được nêu. Việc một nhóm hoàn tất ticket cấu hình không tự tạo ra bằng chứng cho toàn bộ câu.
+This claim holds only with **runtime evidence and retests** for each stated condition. Closing configuration tickets alone does not establish evidence for the entire claim.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercise
 
-**Tình huống:** một hệ thống thương mại điện tử chạy Spring Boot có API gateway, order service, payment service, queue, worker, PostgreSQL, object storage, SIEM và backup. Nhóm review thấy:
+**Scenario:** a Spring Boot e-commerce system has an API gateway, order service, payment service, queue, worker, PostgreSQL, object storage, SIEM, and backups. The review team observes:
 
-- API gateway có WAF và OIDC, nhưng backend vẫn có direct port.
-- Application kiểm tra role nhưng không kiểm tra ownership của order.
-- Payment service và order service dùng chung database account.
-- Worker có quyền đọc tất cả object storage.
-- Service-to-service traffic dùng TLS ở ingress nhưng chưa có inventory các hop nội bộ.
-- SIEM không cảnh báo khi collector ngừng nhận logs.
-- CI runner có quyền sửa production network/IAM policy.
-- Backup có mã hóa nhưng dùng cùng cloud admin role với production.
-- Có break-glass admin không expiry và không review sau sử dụng.
+- The API gateway has WAF and OIDC, yet the backend still exposes a direct port.
+- The application checks roles but does not check order ownership.
+- Payment service and order service share one database account.
+- The worker has read permissions across all object storage.
+- Service-to-service traffic uses TLS at ingress, with no inventory of internal hops.
+- The SIEM does not alert when the collector stops receiving logs.
+- The CI runner can modify production network/IAM policies.
+- Backups are encrypted but share the same cloud admin role as production.
+- A break-glass admin exists with no expiry or post-use review.
 
-### Yêu cầu
+### Tasks
 
-1. Vẽ DFD, đánh dấu trust boundaries, entry points, admin plane, data plane và TLS termination.
-2. Viết ít nhất **năm risk scenarios** theo asset, actor, attack path, weakness và impact.
-3. Chia các controls hiện có vào preventive, detective, corrective/recovery; chỉ ra lớp bị thiếu.
-4. Thiết kế kiến trúc nhiều lớp cho **order ownership**, **payment isolation**, **worker storage scope** và **backup protection**.
-5. Xác định ít nhất **năm common-cause failures**, gồm shared database account, CI admin, logging, IdP và backup.
-6. Viết ít nhất **tám negative/failure tests**, gồm direct-port bypass, cross-order, worker bucket deny, missing logs, CI privilege, break-glass expiry và restore.
-7. Tạo 5–8 security requirements có owner, acceptance criteria và evidence.
-8. Lập evidence register cho một claim cụ thể, có version, deployment, runtime config, test results, reviewer và limitations.
-9. Đề xuất finding/remediation/retest cho hai vấn đề critical nhất.
-10. Giải thích vì sao “đã có WAF + OIDC + TLS + encryption at rest” vẫn chưa đủ để chấm PASS.
+1. Draw a DFD marking trust boundaries, entry points, admin plane, data plane, and TLS termination.
+2. Write at least **five risk scenarios** specifying asset, actor, attack path, weakness, and impact.
+3. Categorize existing controls into preventive, detective, and corrective/recovery; identify missing layers.
+4. Design a layered architecture for **order ownership**, **payment isolation**, **worker storage scope**, and **backup protection**.
+5. Identify at least **five common-cause failures**, including shared database account, CI admin, logging, IdP, and backups.
+6. Write at least **eight negative/failure tests**, covering direct-port bypass, cross-order access, worker bucket deny, missing logs, CI privilege, break-glass expiry, and restore.
+7. Author 5–8 security requirements with owners, acceptance criteria, and evidence.
+8. Construct an evidence register for a specific claim, including version, deployment, runtime config, test results, reviewer, and limitations.
+9. Propose finding/remediation/retest steps for the two most critical issues.
+10. Explain why “having WAF + OIDC + TLS + encryption at rest” is still insufficient for a PASS.
 
-### Gợi ý hướng giải
+### Solution guidance
 
-| Phát hiện | Hướng xử lý | Evidence |
+| Finding | Remediation direction | Evidence |
 | --- | --- | --- |
-| Direct backend port | Chặn route hoặc áp dụng authN/authZ tương đương; test từ network zones | Route inventory, bypass test |
-| Role không kiểm tra ownership | Object-level policy theo order/tenant | Cross-order negative tests |
-| Shared DB account | Identity/DB grants riêng theo service, giảm quyền | Effective DB grants, denied query tests |
-| Worker storage wildcard | Scoped role theo bucket/prefix/job | IAM snapshot, positive/negative access |
-| Thiếu internal TLS inventory | Vẽ từng hop và kiểm chứng runtime | DFD, handshake, wrong-cert tests |
-| SIEM mất nguồn | Source health và synthetic event path | Collector health/alert test |
-| CI admin quá rộng | Tách build, approval và deploy; policy guard | CI IAM negative test, audit |
-| Backup chung admin | Tách role/account và kiểm tra restore | Permission evidence, restore exercise |
-| Break-glass không expiry | JIT/time-bound, approval và post-use review | Expiry/revoke test, review record |
+| Direct backend port | Block route or enforce equivalent AuthN/AuthZ; test from network zones | Route inventory, bypass test |
+| Role without ownership check | Object-level policy by order/tenant | Cross-order negative tests |
+| Shared DB account | Separate service identities/DB grants, reduce privileges | Effective DB grants, denied query tests |
+| Worker storage wildcard | Scoped role per bucket/prefix/job | IAM snapshot, positive/negative access |
+| Missing internal TLS inventory | Map every hop and verify at runtime | DFD, handshake, wrong-cert tests |
+| SIEM source loss | Source health and synthetic event path | Collector health/alert test |
+| Overbroad CI admin | Separate build, approval, and deploy; policy guard | CI IAM negative test, audit |
+| Backup shares admin | Separate roles/accounts and test restore | Permission evidence, restore exercise |
+| Break-glass without expiry | JIT/time-bound, approval, and post-use review | Expiry/revoke test, review record |
 
-### Câu hỏi nâng cao
+### Advanced question
 
-Một tổ chức có WAF, API gateway, mTLS service mesh, database encryption và SIEM. Tất cả cùng được cấu hình qua một cloud admin role; attacker chiếm được role đó và có thể tắt WAF, thay trust policy, đọc key, sửa IAM và xóa log.
+An organization deploys a WAF, API gateway, mTLS service mesh, database encryption, and SIEM. All are configured via one cloud admin role; an attacker compromises that role and can disable the WAF, alter trust policies, read keys, modify IAM, and delete logs.
 
-**Kiến trúc có bao nhiêu lớp bảo vệ độc lập?** Cần bổ sung những ranh giới quản trị, audit source, backup và cơ chế phục hồi nào? Bằng chứng nào cho thấy một admin compromise không thể xóa toàn bộ khả năng phát hiện và khôi phục?
+**How many independent protection layers does the architecture have?** Which administrative boundaries, audit sources, backups, and recovery mechanisms must be added? What evidence proves an admin compromise cannot erase all detection and recovery capability?
 
-**Định hướng:** đếm sản phẩm không phản ánh tính độc lập. Phải lập dependency/common-cause map, tách đặc quyền, bảo vệ audit/backup bằng boundary khác phù hợp, phát hiện thay đổi control plane và thử runbook phục hồi. Không có một cấu hình duy nhất thay cho threat model và kiểm chứng.
+**Direction:** counting products does not reflect independence. Build a dependency/common-cause map, separate privileges, protect audit/backups behind an independent boundary where appropriate, detect control-plane changes, and test recovery runbooks. No single configuration replaces threat modeling and verification.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-| Ngộ nhận | Vì sao nguy hiểm? | Thực hành phù hợp |
+| Misconception | Why it is dangerous | Recommended practice |
 | --- | --- | --- |
-| “Càng nhiều công cụ bảo mật càng tốt.” | Nhiều công cụ có thể cùng lỗi, trùng coverage hoặc tăng phức tạp | Chọn control theo attack path và giá trị bổ sung |
-| “WAF đã chặn SQL injection nên không cần parameterized query.” | WAF không thay coding control và có thể bị bypass | Defense at edge + safe query + tests |
-| “User đã login thì có thể đọc mọi record.” | Authentication không thay object/tenant authorization | Check principal/action/resource/context |
-| “Mạng private nghĩa là tin cậy.” | Workload/insider bị chiếm vẫn có thể di chuyển ngang | Segmentation, identity, service authZ |
-| “mTLS nghĩa là service được quyền gọi mọi API.” | Peer authentication khác business authorization | Map identity tới action/resource |
-| “Database encryption bảo vệ mọi trường hợp lộ dữ liệu.” | App/DB user có thể đọc plaintext khi xử lý | Least privilege, minimization, access tests |
-| “SIEM không có alert nghĩa là không có sự cố.” | Có thể mất nguồn, rule hoặc người nhận | Synthetic events, source health, detection test |
-| “Backup job xanh nghĩa là khôi phục được.” | Có thể backup lỗi logic, thiếu key hoặc không restore được | Restore exercise và data reconciliation |
-| “Ba lớp dùng chung admin vẫn độc lập.” | Một credential có thể tắt cả ba | Common-cause analysis và privilege separation |
-| “Private subnet thay được TLS.” | Không xác minh peer và không bảo vệ mọi trust boundary | TLS/mTLS theo threat model và yêu cầu |
-| “Fail-open giữ availability là luôn đúng.” | Có thể biến outage thành bypass bảo mật | Risk-based degraded mode, explicit policy |
-| “Fail-closed luôn an toàn.” | Có thể gây mất chức năng quan trọng hoặc nguy hiểm nghiệp vụ | Thiết kế fail-safe theo tác vụ và safety needs |
-| “Một test happy path đủ chứng minh kiến trúc.” | Không kiểm tra bypass và failure mode | Negative/fault tests, coverage map |
-| “Một control PASS kéo cả kiến trúc PASS.” | Lớp khác có thể thất bại hoặc thiếu evidence | Kết luận theo requirement/claim riêng |
-| “Exception được duyệt tức lỗi đã sửa.” | Risk acceptance không đổi trạng thái kỹ thuật | Theo dõi residual risk và expiry riêng |
-| “Đã deploy cấu hình nên finding có thể đóng.” | Runtime có thể drift hoặc chưa dùng config mới | Actual-state verification và retest |
-| “Sơ đồ kiến trúc phản ánh production.” | Có thể thiếu route cũ, region, admin path và vendor | Reconcile DFD với asset/route/runtime inventory |
-| “Không tìm thấy bypass nghĩa là không có bypass.” | Scanner/test có thể thiếu coverage | Ghi source health, test scope và INCONCLUSIVE nếu cần |
+| “More security tools are always better.” | Tools can share flaws, overlap coverage, or add complexity | Choose controls by attack path and incremental value |
+| “The WAF blocks SQL injection, so parameterized queries are unnecessary.” | WAFs do not replace coding controls and can be bypassed | Edge defense + safe queries + tests |
+| “A logged-in user can read any record.” | Authentication does not replace object/tenant authorization | Verify principal/action/resource/context |
+| “A private network means trusted.” | Compromised workloads/insiders can move laterally | Segmentation, identity, service authZ |
+| “mTLS means a service can call every API.” | Peer authentication differs from business authorization | Map identities to actions/resources |
+| “Database encryption protects against all data exposure.” | App/DB users read plaintext during processing | Least privilege, minimization, access tests |
+| “No SIEM alerts means no incidents.” | Sources, rules, or recipients may be broken | Synthetic events, source health, detection tests |
+| “Green backup jobs mean recovery works.” | Backups can have logical corruption, missing keys, or fail restore | Restore exercises and data reconciliation |
+| “Three layers sharing one admin are still independent.” | One credential can disable all three | Common-cause analysis and privilege separation |
+| “A private subnet replaces TLS.” | Does not verify peers or protect every trust boundary | TLS/mTLS per threat model and requirements |
+| “Fail-open for availability is always right.” | Can turn outages into security bypasses | Risk-based degraded modes, explicit policies |
+| “Fail-closed is always safe.” | Can break critical functions or create operational/safety hazards | Design fail-safe per action and safety needs |
+| “One happy-path test proves the architecture.” | Fails to test bypasses and failure modes | Negative/fault tests, coverage maps |
+| “One passing control passes the whole architecture.” | Other layers may fail or lack evidence | Conclude per individual requirement/claim |
+| “An approved exception means the flaw is fixed.” | Risk acceptance does not change technical state | Track residual risk and expiry separately |
+| “Config deployed means the finding can close.” | Runtime may drift or not use the new config | Actual-state verification and retesting |
+| “The architecture diagram reflects production.” | May omit legacy routes, regions, admin paths, and vendors | Reconcile DFD with asset/route/runtime inventory |
+| “No bypass found means none exists.” | Scanners/tests may lack coverage | Record source health, test scope, and INCONCLUSIVE if needed |
 
-## Ghi nhớ
+## Takeaways
 
-- **Defense in depth** là nhiều lớp kiểm soát **bổ sung và có khả năng giới hạn hậu quả khi lớp khác thất bại**, được bố trí theo risk scenario và trust boundary.
-- Một lớp chỉ có giá trị khi có **coverage, effectiveness, ownership, failure behavior, bypass resistance và evidence**; số lượng sản phẩm không phản ánh độ an toàn.
-- Phải phân biệt **preventive, detective và corrective/recovery**; phát hiện sau sự cố không thay một control cần ngăn hành động ngay từ đầu.
-- Kiểm tra **common-cause failure**: identity, admin, CI/CD, CA/KMS, configuration, logging và backup có thể là điểm lỗi chung làm nhiều lớp cùng sụp đổ.
-- Trong Java/Spring Boot, gateway/WAF, workload identity, application authorization, database/IAM, TLS, logging, incident response và recovery phải phối hợp nhưng được đánh giá theo từng mục tiêu.
-- Security assurance cần **positive/negative/failure tests** ở các boundary, gắn với đúng artifact, deployment, runtime config, environment, timestamp và reviewer.
-- **PASS một control không đồng nghĩa PASS toàn kiến trúc**; thiếu coverage phải ghi INCONCLUSIVE/limitation, findings cần remediation và retest.
-- Kiến trúc phải được đánh giá lại khi thêm service/route/data flow, đổi IAM/network/CI, thay trust boundary, phát hiện drift hoặc xảy ra incident.
+- **Defense in depth** means **complementary control layers capable of limiting impact when another layer fails**, organized around risk scenarios and trust boundaries.
+- A layer is valuable only with **coverage, effectiveness, ownership, failure behavior, bypass resistance, and evidence**; product count does not reflect security.
+- Distinguish **preventive, detective, and corrective/recovery** controls; post-incident detection does not replace a control meant to block the action upfront.
+- Check **common-cause failures**: identity, admin, CI/CD, CA/KMS, configuration, logging, and backups can serve as shared failure points collapsing multiple layers together.
+- In Java/Spring Boot, gateway/WAF, workload identity, application authorization, database/IAM, TLS, logging, incident response, and recovery must work together yet be evaluated against individual objectives.
+- Security assurance requires **positive/negative/failure tests** at boundaries, tied to exact artifacts, deployments, runtime configs, environments, timestamps, and reviewers.
+- **A PASS on one control does not mean a PASS on the entire architecture**; gaps in coverage must be recorded as INCONCLUSIVE/limitations, and findings require remediation and retesting.
+- Architecture must be reassessed when adding services/routes/data flows, changing IAM/network/CI, shifting trust boundaries, detecting drift, or experiencing incidents.

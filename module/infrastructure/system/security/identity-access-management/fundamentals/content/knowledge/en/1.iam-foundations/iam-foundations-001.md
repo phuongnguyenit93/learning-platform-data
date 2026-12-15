@@ -1,164 +1,164 @@
-# Identity and Access Management là gì
+# What is Identity and Access Management
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Nền tảng IAM**, bài học này giúp bạn hình thành cách nhìn tổng thể về quản lý danh tính và quyền truy cập. Sau khi học, bạn có thể:
+In the **IAM Foundations** chapter, this lesson helps you form a holistic view of identity and access management. After studying this lesson, you will be able to:
 
-- Giải thích IAM giải quyết vấn đề gì trong một hệ thống có người dùng, ứng dụng và dịch vụ.
-- Phân biệt danh tính, tài khoản, thông tin xác thực, xác thực và phân quyền.
-- Mô tả một yêu cầu truy cập được nhận diện, kiểm tra và thực thi quyền như thế nào.
-- Nhận biết vai trò của MFA, phiên, RBAC, ABAC, SSO, OAuth, OIDC và liên kết danh tính trong bức tranh IAM.
-- Áp dụng tư duy ít quyền nhất, quản lý vòng đời truy cập và kiểm toán vào một tình huống thực tế.
+- Explain what problems IAM solves in a system with users, applications, and services.
+- Distinguish between identity, account, credential, authentication, and authorization.
+- Describe how an access request is identified, checked, and enforced.
+- Recognize the roles of MFA, sessions, RBAC, ABAC, SSO, OAuth, OIDC, and identity federation in the IAM landscape.
+- Apply least privilege mindset, access lifecycle management, and auditing to a real-world scenario.
 
-## 1. IAM là gì và vì sao hệ thống cần IAM?
+## 1. What is IAM and why does a system need IAM?
 
-**Identity and Access Management (IAM)** là tập hợp chính sách, quy trình và thành phần kỹ thuật dùng để quản lý danh tính cùng quyền truy cập vào tài nguyên. IAM giúp hệ thống trả lời những câu hỏi liên quan nhưng khác nhau:
+**Identity and Access Management (IAM)** is a set of policies, processes, and technical components used to manage identities and access permissions to resources. IAM helps a system answer related but distinct questions:
 
-1. Chủ thể đang yêu cầu truy cập là ai hoặc là dịch vụ nào?
-2. Hệ thống có bằng chứng gì để tin vào danh tính đó?
-3. Chủ thể được thực hiện hành động nào trên tài nguyên nào, trong điều kiện nào?
-4. Quyền bắt đầu, thay đổi và kết thúc khi nào?
-5. Ai đã làm gì, lúc nào, và quyết định cho phép hay từ chối dựa trên cơ sở nào?
+1. Which subject or service is requesting access?
+2. What evidence does the system have to trust that identity?
+3. What actions can the subject perform on which resources, and under what conditions?
+4. When do permissions begin, change, and end?
+5. Who did what, when, and on what basis was an allow or deny decision made?
 
-Một tài nguyên có thể là hồ sơ nhân viên, hóa đơn, API, cơ sở dữ liệu, khóa mã hóa hoặc chức năng quản trị. Chủ thể truy cập có thể là con người hoặc phần mềm. Vì vậy, IAM không chỉ là màn hình đăng nhập hay nơi lưu mật khẩu.
+A resource can be an employee record, an invoice, an API, a database, an encryption key, or an administrative function. An accessing subject can be a human or software. Therefore, IAM is not just a login screen or a place to store passwords.
 
-Có thể biểu diễn một quyết định truy cập bằng mô hình khái niệm:
+An access decision can be represented with a conceptual model:
 
 ```text
-Quyết định truy cập = đánh giá(chủ thể, hành động, tài nguyên, ngữ cảnh, chính sách)
+Access decision = evaluate(subject, action, resource, context, policy)
 ```
 
-Ví dụ: “Nhân viên kế toán được xem hóa đơn thuộc công ty của mình trong thời gian tài khoản còn hoạt động”. Chủ thể là nhân viên kế toán; hành động là xem; tài nguyên là hóa đơn cụ thể; ngữ cảnh gồm trạng thái tài khoản và công ty; chính sách quy định điều kiện được phép.
+For example: "An accountant may view invoices belonging to their own company while their account remains active." The subject is the accountant; the action is view; the resource is a specific invoice; the context includes account status and company; and the policy defines the conditions for permission.
 
-### Vấn đề khi chỉ có chức năng đăng nhập
+### The problem with having only a login feature
 
-Một ứng dụng có thể xác thực mật khẩu chính xác nhưng vẫn để người dùng xem dữ liệu của người khác bằng cách thay mã hóa đơn trong URL. Một nhân viên có thể đã nghỉ việc nhưng vẫn còn phiên truy cập hoạt động. Một dịch vụ có thể dùng chung khóa quản trị với nhiều dịch vụ khác, khiến việc điều tra sự cố không xác định được bên thực hiện.
+An application might verify a password correctly yet still allow a user to view someone else's data by changing the invoice ID in the URL. An employee might have left the company yet still have an active access session. A service might share an administrative key with many other services, making incident investigation unable to determine which party performed an action.
 
-Các trường hợp đó cho thấy đăng nhập chỉ giải quyết một phần. IAM cần gắn bằng chứng danh tính với chính sách truy cập, vòng đời tài khoản, phiên, thông tin xác thực và dấu vết kiểm toán.
+These cases show that login only solves part of the problem. IAM must tie identity evidence to access policies, account lifecycle, sessions, credentials, and audit trails.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ trong hệ thống doanh nghiệp |
+| Concept | Meaning | Example in an enterprise system |
 | --- | --- | --- |
-| Danh tính — identity | Biểu diễn một thực thể cùng những thuộc tính liên quan trong một phạm vi tin cậy | Nhân viên có mã nội bộ `employee-482` và thuộc phòng kế toán |
-| Chủ thể bảo mật — principal | Danh tính mà hệ thống dùng làm bên thực hiện hành động khi ra quyết định bảo mật | Người dùng đã đăng nhập hoặc dịch vụ lập báo cáo |
-| Tài khoản — account | Bản ghi cho phép một danh tính tương tác với một hệ thống cụ thể | Tài khoản trên cổng nhân sự và tài khoản trên hệ thống hóa đơn |
-| Định danh — identifier | Giá trị dùng để tham chiếu đến một danh tính hoặc tài khoản trong một phạm vi | Mã người dùng nội bộ; cặp nhà phát hành và `sub` trong OIDC |
-| Thuộc tính — attribute | Thông tin mô tả danh tính, tài nguyên hoặc ngữ cảnh | Phòng ban, mã công ty, loại tài nguyên, trạng thái thiết bị |
-| Thông tin xác thực — credential | Bí mật, khóa hoặc bằng chứng được dùng trong quá trình xác thực | Mật khẩu, khóa riêng của thiết bị, chứng thư của workload |
-| Quyền — permission | Khả năng thực hiện một hành động xác định trên một loại hoặc một tài nguyên cụ thể | `invoice:read`, `invoice:approve` |
-| Vai trò — role | Tập quyền được tổ chức theo một trách nhiệm | Nhân viên kế toán, người phê duyệt, quản trị viên |
-| Phiên — session | Trạng thái hoặc cơ chế duy trì ngữ cảnh truy cập sau quá trình xác thực | Phiên đăng nhập trên trình duyệt |
-| Chính sách — policy | Quy tắc quyết định truy cập hoặc quản lý quyền | Chỉ được duyệt hóa đơn thuộc công ty được phân công |
+| Identity | Representation of an entity along with its relevant attributes within a trust scope | An employee with internal ID `employee-482` belonging to the accounting department |
+| Principal | The identity the system uses as the acting party when making security decisions | A signed-in user or a reporting service |
+| Account | A record that allows an identity to interact with a specific system | An account on the HR portal and an account on the invoicing system |
+| Identifier | A value used to reference an identity or account within a scope | An internal user ID; an issuer and `sub` pair in OIDC |
+| Attribute | Information describing an identity, resource, or context | Department, company ID, resource type, device state |
+| Credential | A secret, key, or evidence used during authentication | A password, a device private key, a workload certificate |
+| Permission | The ability to perform a defined action on a specific resource type or instance | `invoice:read`, `invoice:approve` |
+| Role | A collection of permissions organized around a responsibility | Accountant, approver, administrator |
+| Session | State or mechanism that maintains access context after authentication | A browser login session |
+| Policy | Rules that govern access decisions or permission management | Only approve invoices belonging to assigned companies |
 
-Một người có thể có nhiều tài khoản, chẳng hạn tài khoản công việc thông thường và tài khoản quản trị. Ngược lại, một tài khoản dùng chung cho nhiều người làm giảm khả năng quy trách nhiệm. Với thao tác quan trọng, cần biết người cụ thể đã thực hiện, thay vì chỉ biết “tài khoản admin”.
+One person can have multiple accounts, such as a regular work account and an administrative account. Conversely, a shared account used by multiple people reduces accountability. For critical operations, it is necessary to know the specific person who performed the action rather than only knowing "the admin account".
 
-Email thường được dùng làm tên đăng nhập, nhưng có thể thay đổi hoặc được tái cấp cho người khác. Hệ thống nên có định danh nội bộ ổn định, có phạm vi rõ ràng, để liên kết dữ liệu và ghi nhật ký. Trong liên kết danh tính, không nên tự động gộp hai tài khoản chỉ vì chúng có cùng chuỗi email mà chưa có quy tắc xác minh và liên kết phù hợp.
+Email is often used as a login username, but it can change or be reassigned to someone else. Systems should have a stable internal identifier with a clear scope for linking data and logging. In identity linking, two accounts should not be automatically merged simply because they share the same email string without proper verification and linking rules.
 
-## 3. Nhận diện, xác thực và phân quyền là ba việc khác nhau
+## 3. Identification, authentication, and authorization are three different tasks
 
-### 3.1. Nhận diện: chủ thể tự khai mình là ai
+### 3.1. Identification: the subject claims who they are
 
-Người dùng nhập tên đăng nhập hoặc ứng dụng gửi một mã định danh. Đây mới là một lời khai. Việc biết tên tài khoản, địa chỉ email hoặc mã nhân viên chưa chứng minh người gửi là chủ sở hữu danh tính đó.
+A user enters a username or an application sends an identifier. This is merely a claim. Knowing an account name, email address, or employee ID does not prove that the sender is the owner of that identity.
 
-### 3.2. Xác thực — authentication: kiểm tra bằng chứng
+### 3.2. Authentication: verifying evidence
 
-Xác thực kiểm tra bằng chứng theo cơ chế hệ thống chấp nhận. Ví dụ, hệ thống kiểm tra mật khẩu hoặc yêu cầu thiết bị chứng minh đang giữ một khóa riêng.
+Authentication checks evidence according to a mechanism accepted by the system. For example, the system checks a password or requires a device to prove possession of a private key.
 
-**Xác thực đa yếu tố — MFA** kết hợp các yếu tố thuộc những nhóm khác nhau, thường gồm điều biết, điều sở hữu và đặc điểm sinh trắc học. Nhập hai mật khẩu vẫn chỉ thuộc một nhóm yếu tố. MFA làm tăng độ tin cậy của quá trình xác thực, nhưng không tự cấp thêm quyền cho tài khoản và cũng không loại bỏ mọi hình thức tấn công.
+**Multi-Factor Authentication — MFA** combines factors from different categories, typically something you know, something you have, and biometric characteristics. Entering two passwords still belongs to only one factor category. MFA increases the confidence of the authentication process, but it does not automatically grant additional permissions to an account, nor does it eliminate all forms of attack.
 
-Với hệ thống tiếp nhận tài khoản tự đăng ký, xác thực còn cần được phân biệt với kiểm chứng danh tính thực tế. Đăng nhập thành công có thể chỉ chứng minh quyền kiểm soát tài khoản đã đăng ký; mức độ liên hệ với một người hoặc tổ chức ngoài đời phụ thuộc quy trình ghi danh và xác minh trước đó.
+For systems accepting self-registered accounts, authentication must also be distinguished from real-world identity verification. A successful login may only prove control over a registered account; the degree of linkage to a real person or organization depends on prior enrollment and verification processes.
 
-### 3.3. Phân quyền — authorization: quyết định được làm gì
+### 3.3. Authorization: deciding what is allowed
 
-Sau khi nhận được danh tính đã xác thực, hệ thống vẫn phải kiểm tra hành động cụ thể. Một nhân viên có thể xem hóa đơn nhưng không được duyệt, hoặc được duyệt hóa đơn thuộc một công ty mà không được truy cập công ty khác.
+After receiving an authenticated identity, the system still must check the specific action. An employee may view an invoice but not approve it, or may approve invoices belonging to one company while being denied access to another company.
 
 ```text
-Xác thực:  Có đủ bằng chứng đây là tài khoản employee-482 không?
-Phân quyền: Tài khoản đó có được duyệt hóa đơn INV-2026-104 không?
+Authentication: Is there sufficient evidence that this is account employee-482?
+Authorization:  Is that account permitted to approve invoice INV-2026-104?
 ```
 
-Có những tài nguyên công khai cho phép truy cập ẩn danh. Chính sách khi đó chủ động cho phép một số hành động mà không cần xác thực; không phải mọi yêu cầu đều bắt buộc đăng nhập. Tuy nhiên, tài nguyên được bảo vệ phải có cơ chế kiểm tra quyền phù hợp.
+There are public resources that allow anonymous access. In that case, the policy actively permits certain actions without requiring authentication; not every request must require login. However, protected resources must have an appropriate permission-checking mechanism.
 
-### 3.4. Kiểm toán và quy trách nhiệm
+### 3.4. Auditing and accountability
 
-Ngoài xác thực và phân quyền, hệ thống cần ghi lại các sự kiện liên quan để truy vết: tài khoản nào được tạo, ai cấp quyền, phiên nào thực hiện thao tác, quyết định là cho phép hay từ chối.
+Beyond authentication and authorization, the system needs to record relevant events for traceability: which account was created, who granted permissions, which session performed an operation, and whether the decision was allow or deny.
 
-Nhật ký hỗ trợ điều tra và đánh giá việc sử dụng quyền; bản thân nhật ký không ngăn một thao tác trái phép. Việc ngăn chặn thuộc về cơ chế thực thi chính sách ở thời điểm xử lý truy cập.
+Logs support investigation and usage review; logs themselves do not prevent an unauthorized operation. Prevention belongs to the policy enforcement mechanism at the time an access request is processed.
 
-## 4. Các thành phần trong một hệ thống IAM
+## 4. Components in an IAM system
 
-IAM có thể được triển khai bằng nhiều sản phẩm và thành phần. Một số trách nhiệm thường gặp gồm:
+IAM can be implemented with many products and components. Common responsibilities include:
 
-| Thành phần hoặc trách nhiệm | Công việc chính |
+| Component or responsibility | Primary work |
 | --- | --- |
-| Nguồn dữ liệu danh tính | Cung cấp thông tin gốc về nhân viên, khách hàng, đối tác hoặc workload |
-| Kho danh tính, thư mục | Lưu tài khoản, thuộc tính, nhóm và các liên kết danh tính |
-| Dịch vụ xác thực hoặc nhà cung cấp danh tính — IdP | Thực hiện xác thực và cung cấp kết quả theo giao thức được các bên tin cậy chấp nhận |
-| Quản lý vòng đời | Tạo, cập nhật, vô hiệu hóa tài khoản và điều chỉnh quyền theo thay đổi thực tế |
-| Quản lý chính sách và quyền | Định nghĩa vai trò, điều kiện truy cập, quy trình cấp quyền và rà soát quyền |
-| Cơ chế quyết định và thực thi truy cập | Đánh giá chính sách, cho phép hoặc chặn yêu cầu tại nơi truy cập tài nguyên |
-| Quản lý phiên và thông tin xác thực | Duy trì, hết hạn, xoay vòng và thu hồi các phương tiện truy cập |
-| Kiểm toán | Ghi nhận và tra cứu sự kiện danh tính, quyền và truy cập |
+| Identity source | Provides authoritative data on employees, customers, partners, or workloads |
+| Identity store, directory | Stores accounts, attributes, groups, and identity links |
+| Authentication service or Identity Provider — IdP | Performs authentication and provides results via protocols accepted by relying parties |
+| Lifecycle management | Creates, updates, and disables accounts and adjusts permissions according to real-world changes |
+| Policy and permission management | Defines roles, access conditions, grant workflows, and access reviews |
+| Access decision and enforcement mechanism | Evaluates policies and allows or blocks requests at the point of resource access |
+| Session and credential management | Maintains, expires, rotates, and revokes access artifacts |
+| Auditing | Records and queries identity, permission, and access events |
 
-Một sản phẩm có thể đảm nhiệm nhiều trách nhiệm. Một tổ chức cũng có thể kết hợp nhiều sản phẩm. Sự tồn tại của một IdP không có nghĩa ứng dụng được miễn kiểm tra quyền trên dữ liệu nghiệp vụ.
+One product may fulfill multiple responsibilities. An organization may also combine multiple products. The existence of an IdP does not mean applications are exempt from checking permissions on business data.
 
-Cần phân biệt **nơi quản lý chính sách** với **nơi thực thi chính sách**. Quản trị viên có thể cấp vai trò ở một cổng IAM tập trung, nhưng API hóa đơn vẫn phải kiểm tra xem yêu cầu hiện tại có được đọc hoặc duyệt hóa đơn cụ thể hay không. Việc đánh giá có thể dựa trên dữ liệu cục bộ hoặc dịch vụ quyết định tập trung, tùy kiến trúc.
+It is necessary to distinguish **where policies are managed** from **where policies are enforced**. An administrator may grant roles in a centralized IAM portal, but the invoice API must still check whether the current request is allowed to read or approve a specific invoice. Evaluation may rely on local data or a centralized decision service, depending on the architecture.
 
-## 5. Một yêu cầu truy cập đi qua IAM như thế nào?
+## 5. How does an access request flow through IAM?
 
-Xét nhân viên Lan mở ứng dụng hóa đơn của doanh nghiệp:
+Consider employee Lan opening the enterprise invoicing application:
 
 ```mermaid
 sequenceDiagram
-    actor Lan as Nhân viên Lan
-    participant App as Ứng dụng hóa đơn
-    participant IdP as Dịch vụ danh tính
-    participant API as API hóa đơn
-    participant Policy as Chính sách và dữ liệu quyền
-    participant Audit as Nhật ký kiểm toán
-    Lan->>App: Mở ứng dụng
-    App->>IdP: Bắt đầu luồng xác thực
-    IdP->>Lan: Yêu cầu bằng chứng, có thể gồm MFA
-    Lan->>IdP: Hoàn tất xác thực
-    IdP-->>App: Kết quả xác thực theo giao thức
-    App-->>Lan: Thiết lập phiên ứng dụng
-    Lan->>API: Yêu cầu xem một hóa đơn
-    API->>API: Kiểm tra phiên hoặc token được chấp nhận
-    API->>Policy: Đánh giá chủ thể, hành động, hóa đơn và ngữ cảnh
-    Policy-->>API: Cho phép hoặc từ chối
-    API->>Audit: Ghi sự kiện theo chính sách kiểm toán
-    API-->>Lan: Dữ liệu được phép hoặc phản hồi từ chối
+    actor Lan as Employee Lan
+    participant App as Invoicing App
+    participant IdP as Identity Service
+    participant API as Invoice API
+    participant Policy as Policy and Permission Data
+    participant Audit as Audit Log
+    Lan->>App: Open application
+    App->>IdP: Initiate authentication flow
+    IdP->>Lan: Request evidence, possibly including MFA
+    Lan->>IdP: Complete authentication
+    IdP-->>App: Authentication result per protocol
+    App-->>Lan: Establish application session
+    Lan->>API: Request to view an invoice
+    API->>API: Validate accepted session or token
+    API->>Policy: Evaluate subject, action, invoice, and context
+    Policy-->>API: Allow or deny
+    API->>Audit: Record event per audit policy
+    API-->>Lan: Permitted data or denial response
 ```
 
-Sơ đồ thể hiện các trách nhiệm khái niệm; một triển khai thực tế có thể gộp hoặc tách chúng. Nếu dùng OIDC cho ứng dụng web, các bước chuyển hướng, kiểm tra phản hồi, đổi mã và thiết lập phiên cần tuân theo luồng giao thức thích hợp; sơ đồ này không phải hướng dẫn tích hợp giao thức hoàn chỉnh.
+The diagram shows conceptual responsibilities; a real implementation may merge or separate them. If using OIDC for a web application, redirects, response validation, code exchange, and session establishment must follow the appropriate protocol flow; this diagram is not a complete protocol integration guide.
 
-Một số điểm cần chú ý:
+Several points to note:
 
-- **Phiên ứng dụng và phiên IdP là những phạm vi khác nhau.** Đăng xuất khỏi một ứng dụng không mặc nhiên chấm dứt mọi phiên tại các hệ thống khác.
-- **Bằng chứng truy cập phải được kiểm tra theo cơ chế được chọn.** Với token dạng JWT, việc giải mã nội dung chưa đủ; bên nhận cần kiểm tra chữ ký cùng các điều kiện như bên phát hành, đối tượng nhận và thời hạn phù hợp với loại token.
-- **Phân quyền phải diễn ra ở phía được tin cậy.** Ẩn nút trên giao diện chỉ giúp trải nghiệm sử dụng; API vẫn phải bảo vệ hành động đó.
-- **Danh tính không thay thế quyền trên tài nguyên.** API cần xét hóa đơn cụ thể, công ty sở hữu, trạng thái nghiệp vụ và các điều kiện liên quan.
-- **Quyền có thể thay đổi trong khi phiên còn tồn tại.** Cách dùng bộ nhớ đệm, thời hạn token và cơ chế thu hồi ảnh hưởng đến thời điểm thay đổi quyền có hiệu lực.
+- **Application sessions and IdP sessions are different scopes.** Logging out of one application does not automatically terminate all sessions across other systems.
+- **Access evidence must be verified according to the chosen mechanism.** For JWT tokens, decoding the payload is not enough; the receiver must verify the signature along with conditions such as issuer, audience, and expiration appropriate for the token type.
+- **Authorization must occur on the trusted side.** Hiding a button in the UI only improves user experience; the API must still protect that action.
+- **Identity does not replace resource-level permissions.** The API must check the specific invoice, owning company, business state, and relevant conditions.
+- **Permissions can change while a session still exists.** Caching behavior, token lifetimes, and revocation mechanisms affect when permission changes take effect.
 
-## 6. Ví dụ xuyên suốt: phân quyền trong ứng dụng hóa đơn
+## 6. End-to-end example: authorization in an invoicing application
 
-Giả sử doanh nghiệp vận hành ứng dụng cho nhiều công ty thành viên. Lan là nhân viên kế toán của công ty A; Minh là người phê duyệt của cùng công ty. Dịch vụ báo cáo chạy tự động để tổng hợp số liệu.
+Suppose an enterprise operates an application for multiple subsidiary companies. Lan is an accountant for company A; Minh is an approver for the same company. A reporting service runs automatically to aggregate figures.
 
-### 6.1. Chuyển nhu cầu nghiệp vụ thành quyền
+### 6.1. Translating business needs into permissions
 
-| Chủ thể | Nhu cầu hợp lệ | Phạm vi cần giới hạn |
+| Subject | Valid business need | Scope to restrict |
 | --- | --- | --- |
-| Lan | Xem và tạo hóa đơn | Công ty A |
-| Minh | Xem và duyệt hóa đơn | Công ty A; tuân theo quy tắc phê duyệt |
-| Dịch vụ báo cáo | Đọc dữ liệu phục vụ báo cáo | Nguồn dữ liệu được chỉ định; không sửa hoặc duyệt hóa đơn |
-| Người vận hành IAM | Quản lý tài khoản và việc gán quyền theo nhiệm vụ | Không mặc nhiên có quyền duyệt hóa đơn nghiệp vụ |
+| Lan | View and create invoices | Company A |
+| Minh | View and approve invoices | Company A; follow approval rules |
+| Reporting service | Read data for reporting | Designated data sources; do not modify or approve invoices |
+| IAM operator | Manage accounts and permission assignments per duty | No default business permission to approve invoices |
 
-Ở đây, quyền quản trị hệ thống và quyền phê duyệt nghiệp vụ cần được thiết kế rõ ràng. Không nên gộp mọi khả năng vào một vai trò chỉ vì tên gọi là “admin”.
+Here, system administration permissions and business approval permissions must be designed clearly. All capabilities should not be lumped into one role just because it is named "admin".
 
-### 6.2. Chính sách cần xét cả hành động lẫn tài nguyên
+### 6.2. Policies must consider both the action and the resource
 
-Giả mã dưới đây minh họa kiểm tra quyền đọc hóa đơn. Đây là mô hình tư duy, không phải mã cấu hình của một sản phẩm IAM:
+The pseudocode below illustrates checking permission to read an invoice. This is a mental model, not configuration code for an IAM product:
 
 ```text
 function canReadInvoice(subject, invoice):
@@ -174,162 +174,162 @@ function canReadInvoice(subject, invoice):
     return ALLOW
 ```
 
-Trạng thái tài khoản, quyền và phạm vi công ty phải đến từ nguồn được hệ thống tin cậy. Không được chấp nhận chúng chỉ vì trình duyệt gửi lên. Hóa đơn cũng cần được tra cứu từ nguồn dữ liệu phía máy chủ; một giá trị `companyId` do người gọi tự khai không chứng minh quyền sở hữu tài nguyên.
+Account status, permissions, and company scope must come from a source trusted by the system. They must not be accepted merely because the browser sent them. The invoice must also be looked up from a server-side data source; a caller-supplied `companyId` value does not prove resource ownership.
 
-Nếu Lan thay mã hóa đơn trong đường dẫn sang một hóa đơn của công ty B, điều kiện phạm vi công ty phải khiến yêu cầu bị từ chối. Chỉ kiểm tra vai trò “kế toán” sẽ bỏ sót ranh giới dữ liệu này.
+If Lan changes the invoice ID in the URL path to an invoice belonging to company B, the company scope condition must cause the request to be denied. Checking only the "accountant" role would miss this data boundary.
 
-### 6.3. Nghiệp vụ có thể đặt thêm điều kiện
+### 6.3. Business logic may impose additional conditions
 
-Với hành động duyệt, hệ thống có thể yêu cầu hóa đơn ở trạng thái chờ duyệt, người duyệt có hạn mức phù hợp và người tạo không đồng thời là người duyệt. Đây là ví dụ về **phân tách nhiệm vụ — separation of duties**.
+For the approve action, the system may require that the invoice be in pending-approval status, the approver have an appropriate limit, and the creator not also be the approver. This is an example of **separation of duties**.
 
-Khi cần, một thao tác nhạy cảm có thể yêu cầu xác thực bổ sung hoặc xác thực lại gần thời điểm thực hiện. Điều này tăng độ tin cậy về người đang thao tác, nhưng các điều kiện phân quyền và nghiệp vụ vẫn phải được đánh giá.
+When needed, a sensitive operation may require additional authentication or recent re-authentication. This increases confidence in who is performing the action, but authorization and business conditions must still be evaluated.
 
-## 7. RBAC và ABAC nằm ở đâu trong IAM?
+## 7. Where do RBAC and ABAC fit in IAM?
 
-**Role-Based Access Control (RBAC)** tổ chức quyền theo vai trò, rồi gán vai trò cho chủ thể. Ví dụ, vai trò `ACCOUNTANT` gồm quyền tạo và xem hóa đơn. RBAC giúp quản lý quyền theo trách nhiệm công việc thay vì cấp từng quyền lẻ cho từng người.
+**Role-Based Access Control (RBAC)** organizes permissions into roles, then assigns roles to subjects. For example, the `ACCOUNTANT` role includes permissions to create and view invoices. RBAC helps manage permissions by job responsibility rather than granting individual permissions to each person.
 
-**Attribute-Based Access Control (ABAC)** đánh giá quyền dựa trên thuộc tính của chủ thể, tài nguyên, hành động và môi trường. Ví dụ, người dùng chỉ được xem hóa đơn khi công ty của hóa đơn thuộc phạm vi được giao và tài khoản còn hoạt động.
+**Attribute-Based Access Control (ABAC)** evaluates permissions based on attributes of the subject, resource, action, and environment. For example, a user may only view invoices when the invoice's company is within their assigned scope and their account is active.
 
-| Góc nhìn | RBAC | ABAC |
+| Perspective | RBAC | ABAC |
 | --- | --- | --- |
-| Câu hỏi trung tâm | Chủ thể có vai trò nào? | Những thuộc tính và điều kiện nào thỏa chính sách? |
-| Ví dụ | Vai trò kế toán có quyền đọc hóa đơn | Chỉ đọc hóa đơn trong công ty được phân công |
-| Lợi ích thường gặp | Dễ tổ chức theo nhiệm vụ | Diễn đạt điều kiện theo ngữ cảnh và tài nguyên |
-| Điều cần quản lý | Vai trò quá rộng, quá nhiều vai trò hoặc gán sai vai trò | Chất lượng thuộc tính, nguồn tin cậy và độ phức tạp của chính sách |
+| Central question | Which roles does the subject have? | Which attributes and conditions satisfy the policy? |
+| Example | Accountant role has permission to read invoices | Only read invoices within assigned companies |
+| Common benefits | Easy to organize by duty | Expresses contextual and resource-based conditions |
+| What requires management | Overly broad roles, role explosion, or misassigned roles | Attribute quality, trusted sources, and policy complexity |
 
-Hai cách này có thể phối hợp. Trong ví dụ hóa đơn, vai trò quyết định nhóm hành động, còn thuộc tính công ty giới hạn tài nguyên. Tên vai trò tự nó chưa nói hết phạm vi truy cập; hệ thống cần xác định chính sách có hiệu lực trong từng yêu cầu.
+These two approaches can work together. In the invoice example, the role determines the group of actions, while the company attribute restricts the resource. A role name by itself does not convey the full access scope; the system must determine the effective policy for each request.
 
-## 8. SSO, liên kết danh tính, OAuth và OIDC
+## 8. SSO, identity federation, OAuth, and OIDC
 
-Các thuật ngữ này thường xuất hiện cùng nhau nhưng giải quyết những phần khác nhau của bài toán.
+These terms often appear together but address different parts of the problem.
 
-| Khái niệm | Vai trò trong IAM | Điểm cần nhớ |
+| Concept | Role in IAM | Key point to remember |
 | --- | --- | --- |
-| SSO — Single Sign-On | Cho phép người dùng truy cập nhiều ứng dụng dựa trên một lần xác thực hoặc một ngữ cảnh xác thực đã có, tùy chính sách | Mỗi ứng dụng vẫn cần kiểm tra quyền của mình; có thể yêu cầu xác thực lại khi cần |
-| Liên kết danh tính — identity federation | Cho phép một hệ thống chấp nhận thông tin danh tính từ một hệ thống khác dựa trên quan hệ tin cậy và giao thức | Cần xác định bên được tin, thuộc tính được chấp nhận và cách liên kết tài khoản |
-| OAuth 2.0 | Khung ủy quyền để ứng dụng nhận quyền truy cập tài nguyên được bảo vệ bằng access token | Bản thân OAuth 2.0 không định nghĩa một cơ chế đăng nhập người dùng hoàn chỉnh |
-| OpenID Connect — OIDC | Lớp danh tính xây trên OAuth 2.0, cung cấp thông tin về quá trình xác thực và người dùng | ID token phục vụ bên ứng dụng nhận kết quả xác thực; access token dùng cho truy cập API theo thiết kế |
+| SSO — Single Sign-On | Allows users to access multiple applications based on a single authentication or existing authentication context, per policy | Each application still needs to check its own permissions; re-authentication can be required when needed |
+| Identity federation | Allows one system to accept identity information from another system based on a trust relationship and protocol | Must define trusted parties, accepted attributes, and how accounts are linked |
+| OAuth 2.0 | Authorization framework for applications to obtain access to protected resources using access tokens | OAuth 2.0 itself does not define a complete user login mechanism |
+| OpenID Connect — OIDC | Identity layer built on OAuth 2.0, providing information about authentication and the user | ID tokens serve the client application receiving authentication results; access tokens are used for API access by design |
 
-SSO là khả năng hoặc trải nghiệm đăng nhập trên nhiều ứng dụng; federation là cách tổ chức quan hệ tin cậy giữa các miền danh tính. Chúng có thể đi cùng nhau, nhưng không đồng nghĩa.
+SSO is the capability or experience of signing in across multiple applications; federation is how trust relationships are organized between identity domains. They can go together, but they are not synonymous.
 
-Trong OIDC, không nên coi ID token là access token để gọi API một cách tùy tiện. Bên nhận cần sử dụng đúng loại bằng chứng cho đúng mục đích và đúng đối tượng. Tương tự, scope trong access token có thể giới hạn một nhóm hành động, nhưng API vẫn có thể cần kiểm tra quyền trên từng tài nguyên nghiệp vụ.
+In OIDC, an ID token should not be arbitrarily treated as an access token to call APIs. The receiver must use the right kind of evidence for the right purpose and intended audience. Similarly, a scope in an access token may limit a group of actions, but the API may still need to check permissions on individual business resources.
 
-Ví dụ, một ứng dụng có scope đọc hóa đơn không đương nhiên được đọc mọi hóa đơn của mọi công ty. Phạm vi công ty và quan hệ giữa chủ thể với hóa đơn vẫn là phần chính sách phải thực thi.
+For example, an application holding a scope to read invoices is not automatically allowed to read every invoice of every company. Company scope and the relationship between the subject and the invoice remain part of the policy that must be enforced.
 
-## 9. IAM quản lý cả vòng đời truy cập
+## 9. IAM manages the entire access lifecycle
 
-IAM bắt đầu trước lần đăng nhập đầu tiên và tiếp tục sau khi người dùng rời tổ chức. Với nhân sự, vòng đời thường được mô tả bằng ba nhóm thay đổi: **Joiner, Mover, Leaver**.
+IAM begins before the first login and continues after a user leaves the organization. For personnel, the lifecycle is commonly described by three change categories: **Joiner, Mover, Leaver**.
 
-### 9.1. Joiner — gia nhập
+### 9.1. Joiner — onboarding
 
-Khi Lan vào công ty, dữ liệu nhân sự đáng tin cậy có thể kích hoạt quy trình tạo tài khoản, đăng ký phương thức xác thực và cấp quyền theo vị trí. Những quyền nhạy cảm cần quy trình phê duyệt tương ứng. Quy trình khôi phục tài khoản cũng phải được thiết kế, vì kẻ tấn công có thể tìm cách vượt qua xác thực bằng đường khôi phục yếu hơn.
+When Lan joins the company, trusted HR data can trigger workflows to create an account, enroll authentication methods, and grant permissions according to position. Sensitive permissions require corresponding approval workflows. Account recovery workflows must also be designed, because attackers may try to bypass authentication through a weaker recovery path.
 
-**Provisioning** là việc tạo hoặc cập nhật tài khoản và cấu hình truy cập trên các hệ thống đích. Việc này có thể thủ công hoặc tự động, nhưng cần theo dõi kết quả thực tế; một yêu cầu tạo tài khoản thành công ở hệ thống nguồn không chứng minh mọi ứng dụng đích đã được cập nhật.
+**Provisioning** is creating or updating accounts and access configurations on target systems. This can be manual or automated, but actual outcomes must be tracked; a successful account creation request in the source system does not prove every target application has been updated.
 
-### 9.2. Mover — thay đổi vị trí hoặc trách nhiệm
+### 9.2. Mover — changing position or responsibilities
 
-Khi Lan chuyển từ kế toán sang hỗ trợ khách hàng, IAM cần thu hồi quyền kế toán không còn cần thiết và cấp quyền mới theo nhiệm vụ. Nếu chỉ cộng thêm quyền qua mỗi lần chuyển việc, tài khoản sẽ tích lũy khả năng truy cập vượt nhu cầu.
+When Lan transfers from accounting to customer support, IAM must revoke accounting permissions that are no longer needed and grant new permissions according to the new duties. If permissions are only added across every transfer, accounts accumulate access capabilities beyond need.
 
-Ngoài thay đổi chức danh, việc chuyển công ty thành viên, hết hạn hợp đồng dự án hoặc thay đổi người quản lý cũng có thể làm thay đổi phạm vi quyền.
+Beyond title changes, transferring between subsidiary companies, project contract expirations, or manager changes can also alter permission scope.
 
-### 9.3. Leaver — rời tổ chức hoặc kết thúc nhu cầu
+### 9.3. Leaver — leaving the organization or end of need
 
-Khi người dùng nghỉ việc, cần vô hiệu hóa quyền truy cập theo thời hạn yêu cầu, thu hồi phương tiện truy cập có liên quan và xử lý các tài khoản ứng dụng đích. Những quyền tạm thời cũng phải kết thúc khi hết nhu cầu, kể cả khi người dùng vẫn làm việc tại tổ chức.
+When a user leaves the job, access must be disabled within the required timeframe, relevant access artifacts must be revoked, and target application accounts must be handled. Temporary permissions must also end when the need expires, even if the user still works at the organization.
 
-Không nên giả định vô hiệu hóa tài khoản ở một nơi sẽ lập tức làm mọi token, phiên, khóa API và tài khoản cục bộ mất hiệu lực. Cần biết từng thành phần kiểm tra trạng thái ra sao, token có thể còn được chấp nhận trong bao lâu và việc thu hồi được truyền đến các hệ thống đích thế nào.
+Do not assume disabling an account in one place will immediately invalidate all tokens, sessions, API keys, and local accounts. You need to know how each component checks status, how long tokens can still be accepted, and how revocation propagates to target systems.
 
-Thu hồi truy cập không nhất thiết đồng nghĩa xóa ngay mọi bản ghi tài khoản. Một số dữ liệu cần được giữ theo chính sách lưu trữ để phục vụ liên kết nghiệp vụ và kiểm toán, trong khi khả năng đăng nhập đã bị chặn.
+Revoking access does not necessarily mean immediately deleting all account records. Some data must be retained per retention policies for business linkage and auditing, while login capability is blocked.
 
-## 10. Danh tính workload và quyền đặc quyền
+## 10. Workload identities and privileged access
 
-### 10.1. Phần mềm cũng cần danh tính
+### 10.1. Software also needs identity
 
-Workload có thể là dịch vụ backend, tác vụ định kỳ, ứng dụng chạy trong container hoặc một bước của quy trình triển khai. Chúng gọi API và truy cập dữ liệu mà không có con người trực tiếp đăng nhập ở mỗi lần chạy.
+A workload can be a backend service, scheduled job, containerized application, or a step in a deployment pipeline. They call APIs and access data without a human directly logging in on each run.
 
-Danh tính workload nên gắn với trách nhiệm cụ thể và có chủ sở hữu quản lý. Dịch vụ báo cáo chỉ cần quyền đọc nguồn dữ liệu được giao, không cần dùng tài khoản cá nhân của một kỹ sư hoặc khóa quản trị chung.
+A workload identity should be tied to a specific responsibility and have a managing owner. The reporting service only needs read access to designated data sources; it does not need to use an engineer's personal account or a shared administrative key.
 
-Khi kiến trúc hỗ trợ, thông tin xác thực ngắn hạn và cơ chế cấp phát tự động giúp hạn chế nhu cầu giữ bí mật dài hạn. Dù dùng cơ chế nào, vẫn cần kiểm soát nơi lưu bí mật, việc xoay vòng, thu hồi và dấu vết sử dụng. Thông tin xác thực ngắn hạn giảm khoảng thời gian bị lạm dụng; nó không thay thế chính sách quyền phù hợp.
+When architecture permits, short-lived credentials and automated issuance mechanisms help limit the need to store long-lived secrets. Regardless of the mechanism used, secret storage, rotation, revocation, and usage trails still must be controlled. Short-lived credentials reduce the window of abuse; they do not replace appropriate permission policies.
 
-### 10.2. Đặc quyền cần được quản lý riêng
+### 10.2. Privileges must be managed separately
 
-**Privileged Access Management (PAM)** tập trung vào quyền và phiên truy cập có tác động lớn, chẳng hạn quản trị danh tính, quản trị cơ sở dữ liệu hoặc vận hành hạ tầng quan trọng.
+**Privileged Access Management (PAM)** focuses on high-impact permissions and access sessions, such as identity administration, database administration, or operating critical infrastructure.
 
-Các biện pháp có thể gồm tài khoản quản trị riêng, xác thực mạnh, phê duyệt, quyền tạm thời, giới hạn phạm vi và ghi nhận hoạt động quản trị. Mục đích là chỉ cho phép thực hiện nhiệm vụ nhạy cảm trong phạm vi và thời gian cần thiết.
+Measures may include separate administrative accounts, strong authentication, approvals, time-bound permissions, scope restrictions, and recording administrative activity. The goal is to allow sensitive tasks only within the required scope and duration.
 
-Nếu cần cơ chế truy cập khẩn cấp, tổ chức phải xác định rõ ai được dùng, dùng khi nào, cách bảo vệ phương tiện truy cập và cách rà soát sau khi sử dụng. Một tài khoản đặc biệt tồn tại ngoài mọi giám sát sẽ tạo ra khoảng trống trong quản lý IAM.
+If emergency access mechanisms are needed, the organization must clearly define who may use them, when, how the access artifacts are protected, and how they are reviewed after use. A special account existing outside all oversight creates a gap in IAM management.
 
-## 11. Các nguyên tắc nền tảng
+## 11. Foundational principles
 
-### Ít quyền nhất — least privilege
+### Least privilege
 
-Cấp đúng hành động, đúng tài nguyên và đúng thời gian cần thiết cho nhiệm vụ. Ít quyền nhất không có nghĩa làm tài khoản càng ít quyền càng tốt bất kể công việc; mục tiêu là đủ làm việc mà không có khả năng dư thừa không cần thiết.
+Grant the exact actions, resources, and duration required for the task. Least privilege does not mean giving an account as few permissions as possible regardless of the job; the goal is enough to perform the work without unnecessary excess capabilities.
 
-Ví dụ, dịch vụ báo cáo được đọc dữ liệu cần tổng hợp nhưng không được cập nhật hóa đơn. Nhân viên được xử lý dữ liệu của công ty được giao, không mặc nhiên truy cập toàn bộ các công ty thành viên.
+For example, the reporting service may read the data it needs to aggregate but may not update invoices. Employees may process data for their assigned company, without default access to all subsidiary companies.
 
-### Mặc định từ chối
+### Default deny
 
-Với tài nguyên được bảo vệ, chỉ cho phép khi có chính sách cho phép hợp lệ. Nếu không tìm được quyền phù hợp hoặc thiếu thuộc tính bắt buộc, yêu cầu không được tự động coi là hợp lệ. Thiết kế cũng cần quy định cách xử lý khi thành phần đánh giá quyền không sẵn sàng, thay vì vô tình bỏ qua kiểm tra.
+For protected resources, allow access only when a valid allow policy exists. If no matching permission is found or required attributes are missing, the request must not be automatically treated as valid. The design must also specify how to handle cases where the policy evaluation component is unavailable, rather than accidentally bypassing checks.
 
-### Kiểm tra quyền trên từng yêu cầu
+### Per-request permission checks
 
-Một lần đăng nhập thành công không cho phép mọi hành động trong suốt phiên. Hệ thống cần kiểm tra quyền cho yêu cầu hiện tại, kể cả khi người gọi truy cập API trực tiếp, thay URL hoặc gọi lại yêu cầu cũ.
+One successful login does not permit every action for the entire session. The system must check permissions for the current request, even when the caller accesses an API directly, alters the URL, or replays an old request.
 
-### Phân tách nhiệm vụ và giới hạn quyền quản trị
+### Separation of duties and limiting administrative privileges
 
-Một người không nên tự thực hiện mọi bước của một quy trình nhạy cảm khi nghiệp vụ yêu cầu kiểm soát chéo. Quyền cấp quyền cũng là quyền có tác động lớn: người không được trực tiếp duyệt hóa đơn nhưng có thể tự cấp quyền duyệt vẫn có thể vượt qua mục tiêu kiểm soát nếu thiết kế thiếu ràng buộc.
+One person should not perform every step of a sensitive process when business rules require cross-checks. The permission to grant permissions is itself high-impact: someone who cannot directly approve invoices but can grant themselves approval rights can still bypass control objectives if the design lacks constraints.
 
-### Rà soát quyền và quản lý ngoại lệ
+### Access reviews and exception management
 
-Cần xem lại tài khoản, vai trò, quyền trực tiếp, quyền tạm thời và danh tính workload theo mức độ ảnh hưởng và chính sách tổ chức. Mỗi ngoại lệ nên có lý do, người chịu trách nhiệm và thời điểm xem xét hoặc hết hạn.
+Accounts, roles, direct permissions, temporary permissions, and workload identities must be reviewed according to impact level and organizational policy. Every exception should have a justification, an accountable owner, and a review or expiration date.
 
-### Có thể truy vết nhưng không làm lộ bí mật
+### Traceability without leaking secrets
 
-Sự kiện truy cập hữu ích thường gắn được chủ thể, hành động, tài nguyên, thời điểm, kết quả và mã tương quan của yêu cầu. Việc cấp hoặc thu hồi quyền cần ghi được người thực hiện và đối tượng bị thay đổi. Không ghi mật khẩu, khóa bí mật hoặc toàn bộ bearer token vào nhật ký; nhật ký cũng cần kiểm soát truy cập và bảo vệ tính toàn vẹn.
+Useful access events typically link the subject, action, resource, timestamp, outcome, and request correlation ID. Granting or revoking permissions must record who performed the action and which target was modified. Do not write passwords, secret keys, or full bearer tokens to logs; logs must also have access controls and integrity protection.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| Có đăng nhập là đã làm xong IAM | Còn có phân quyền, vòng đời danh tính, phiên, thông tin xác thực và kiểm toán |
-| Đã bật MFA thì người dùng được tin cho mọi thao tác | MFA tăng độ tin cậy khi xác thực; quyền của từng hành động vẫn cần được kiểm tra |
-| Ẩn nút trên giao diện là đã chặn thao tác | Bên xử lý tài nguyên phải thực thi quyền, kể cả khi API được gọi trực tiếp |
-| Người dùng có vai trò kế toán thì đọc được mọi hóa đơn | Cần xét thêm phạm vi công ty, tài nguyên và điều kiện liên quan |
-| Đăng xuất hoặc khóa tài khoản luôn vô hiệu hóa mọi truy cập ngay lập tức | Hiệu lực phụ thuộc phiên, token, bộ nhớ đệm, tài khoản đích và cơ chế thu hồi |
-| OAuth và OIDC là cùng một cơ chế | OAuth giải quyết ủy quyền; OIDC bổ sung lớp danh tính cho quá trình đăng nhập |
-| Một khóa quản trị chung giúp các dịch vụ hoạt động đơn giản hơn | Dùng chung làm rộng phạm vi ảnh hưởng và khó quy trách nhiệm; mỗi workload cần phạm vi quyền phù hợp |
-| Đã có sản phẩm IAM thì ứng dụng không cần quan tâm đến quyền | Ứng dụng vẫn phải thực thi các ràng buộc nghiệp vụ và quyền trên tài nguyên |
+| Having login means IAM is complete | There are also authorization, identity lifecycle, sessions, credentials, and auditing |
+| With MFA enabled, the user is trusted for all operations | MFA increases confidence during authentication; permissions for each action still must be checked |
+| Hiding a button in the UI blocks the operation | The resource handler must enforce permissions, even when the API is called directly |
+| A user with the accountant role can read all invoices | Must also consider company scope, specific resources, and relevant conditions |
+| Logging out or locking an account always invalidates all access immediately | Effectiveness depends on sessions, tokens, caches, target accounts, and revocation mechanisms |
+| OAuth and OIDC are the same mechanism | OAuth addresses authorization; OIDC adds an identity layer for login |
+| One shared admin key makes services simpler to operate | Sharing widens blast radius and obscures accountability; each workload needs appropriate permission scope |
+| Having an IAM product means the application does not need to care about permissions | The application must still enforce business constraints and resource-level permissions |
 
-IAM cũng không thay thế mã hóa, bảo vệ mạng, quản lý lỗ hổng hay kiểm soát toàn vẹn dữ liệu. Nó cung cấp cơ chế quản lý danh tính và truy cập để phối hợp với các biện pháp đó trong bảo vệ hệ thống.
+IAM also does not replace encryption, network protection, vulnerability management, or data integrity controls. It provides identity and access management mechanisms to work alongside those controls in protecting the system.
 
-## 13. Tự kiểm tra bằng tình huống
+## 13. Scenario self-check
 
-**Tình huống:** Một công ty có cổng nhân sự và ứng dụng hóa đơn dùng chung dịch vụ đăng nhập. Nhân viên Huy thuộc công ty A, có vai trò kế toán và đã bật MFA. Dịch vụ báo cáo dùng một khóa API có quyền quản trị. Khi Huy nghỉ việc, bộ phận vận hành chỉ đổi mật khẩu tại dịch vụ đăng nhập.
+**Scenario:** A company has an HR portal and an invoicing app sharing a login service. Employee Huy belongs to company A, has the accountant role, and has MFA enabled. A reporting service uses an API key with administrative privileges. When Huy leaves the company, operations only changes his password at the login service.
 
-Hãy tự trả lời trước khi đọc gợi ý:
+Answer these yourself before reading the analysis hints:
 
-1. Việc Huy đã đăng nhập qua MFA chứng minh điều gì? Nó có cho phép đọc hóa đơn công ty B không?
-2. API hóa đơn cần kiểm tra gì nếu Huy đổi mã hóa đơn trong URL?
-3. Dùng chung dịch vụ đăng nhập đã đủ chứng minh hai ứng dụng có cùng quyền hoặc cùng phiên chưa?
-4. Quyền của dịch vụ báo cáo đang có vấn đề gì?
-5. Vì sao chỉ đổi mật khẩu chưa đủ để kết luận mọi truy cập của Huy đã chấm dứt?
+1. What does Huy logging in via MFA prove? Does it allow reading company B's invoices?
+2. What must the invoice API check if Huy changes the invoice ID in the URL?
+3. Does sharing a login service suffice to prove the two applications share the same permissions or the same session?
+4. What is wrong with the reporting service's permissions?
+5. Why is only changing the password insufficient to conclude all of Huy's access has ended?
 
-### Gợi ý phân tích
+### Analysis hints
 
-1. MFA cung cấp thêm bằng chứng cho quá trình xác thực theo cơ chế đã triển khai. Nó không cấp quyền đọc dữ liệu của công ty khác. API vẫn cần kiểm tra quyền và phạm vi tài nguyên.
-2. API cần xác định chủ thể từ bằng chứng hợp lệ, kiểm tra quyền đọc và đối chiếu hóa đơn thực tế với phạm vi công ty được giao. Không tin vào mã công ty hoặc vai trò do trình duyệt tự gửi.
-3. SSO có thể giúp tái sử dụng ngữ cảnh xác thực, nhưng mỗi ứng dụng vẫn có chính sách quyền và cơ chế phiên riêng. Cần xác định rõ cách liên kết danh tính và cách kết thúc phiên.
-4. Dịch vụ chỉ làm báo cáo đang có quyền lớn hơn nhiệm vụ. Cần một danh tính workload với quyền đọc và phạm vi dữ liệu phù hợp, đồng thời quản lý vòng đời thông tin xác thực của nó.
-5. Mật khẩu mới có thể chặn một cách xác thực về sau, nhưng phiên đã có, access token, refresh token, khóa khác hoặc tài khoản cục bộ có thể vẫn cần xử lý riêng. Quy trình nghỉ việc phải kiểm chứng việc thu hồi trên các hệ thống liên quan.
+1. MFA provides additional evidence for the authentication process under the deployed mechanism. It does not grant permission to read another company's data. The API still needs to check permissions and resource scope.
+2. The API must determine the subject from valid evidence, check read permission, and verify the actual invoice against assigned company scope. Do not trust company IDs or roles submitted by the browser.
+3. SSO may help reuse an authentication context, but each application still has its own permission policies and session mechanisms. Identity linking and session termination behavior must be clearly defined.
+4. A service that only runs reports has permissions broader than its duty. It needs a workload identity with read permissions and appropriate data scope, along with lifecycle management for its credentials.
+5. A new password may block one future authentication method, but existing sessions, access tokens, refresh tokens, other keys, or local accounts may still require separate handling. The offboarding process must verify revocation across all relevant systems.
 
-## 14. Khung câu hỏi khi nhìn vào một hệ thống mới
+## 14. Question framework when examining a new system
 
-Khi khảo sát IAM của một ứng dụng, hãy bắt đầu từ các câu hỏi cụ thể:
+When reviewing IAM for an application, start from concrete questions:
 
-- Những người dùng và workload nào đang truy cập? Mỗi danh tính có nguồn quản lý và chủ sở hữu nào?
-- Hệ thống dùng bằng chứng nào để xác thực, và quy trình đăng ký, khôi phục, thay đổi thông tin xác thực được kiểm soát ra sao?
-- Quyền được mô tả bằng hành động, tài nguyên và điều kiện nào? Thành phần nào thực sự thực thi quyết định?
-- Việc gia nhập, đổi nhiệm vụ và kết thúc nhu cầu truy cập được phản ánh đến các hệ thống đích thế nào?
-- Quyền đặc quyền và quyền tạm thời được phê duyệt, giới hạn và kết thúc ra sao?
-- Có thể truy ra ai cấp quyền, ai sử dụng quyền và việc thu hồi có hiệu lực khi nào không?
+- Which users and workloads are accessing the system? What is the authoritative source and owner for each identity?
+- What evidence does the system use to authenticate, and how are enrollment, recovery, and credential changes controlled?
+- By what actions, resources, and conditions are permissions described? Which component actually enforces decisions?
+- How are onboarding, duty changes, and end of access need reflected across target systems?
+- How are privileged and temporary permissions approved, scoped, and terminated?
+- Can we trace who granted permissions, who used permissions, and when revocation takes effect?
 
-Trả lời được các câu hỏi này giúp chuyển từ cách nhìn “hệ thống có đăng nhập” sang cách thiết kế đầy đủ về danh tính, quyền và trách nhiệm. Đó là nền tảng để tiếp tục học sâu về xác thực, MFA, phiên, RBAC, ABAC, SSO, OAuth/OIDC, liên kết danh tính và quản lý đặc quyền.
+Answering these questions shifts the perspective from "the system has a login" to a complete design for identity, permissions, and accountability. That is the foundation for diving deeper into authentication, MFA, sessions, RBAC, ABAC, SSO, OAuth/OIDC, identity federation, and privileged access management.

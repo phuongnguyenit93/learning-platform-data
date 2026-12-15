@@ -1,70 +1,70 @@
-# Ngăn gửi nhầm email: Thiết kế DLP theo người nhận, nội dung và vòng đời chia sẻ
+# Preventing Email Misdelivery: Designing DLP Around Recipients, Content, and Sharing Lifecycles
 
-> **Chương:** Data loss prevention  
-> **Chủ đề:** Ngăn gửi nhầm email  
-> **Bối cảnh mô-đun:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Data loss prevention  
+> **Topic:** Preventing email misdelivery  
+> **Module context:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Designing data classification and minimization policies from inventory and sensitivity labeling to defining processing purposes and sharing scope. Applying masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **email gửi nhầm người nhận**, **gửi nhầm tệp/nội dung**, **mở rộng người nhận ngoài dự kiến** và **email lừa đảo/giả mạo**.
-2. Phân tích rủi ro từ **To, Cc, Bcc, Reply all, Forward, autocomplete, alias, distribution list, external forwarding, tên miền tương tự và người liên hệ trùng tên**.
-3. Dùng **inventory, classification, purpose, field-level minimization và recipient authorization** để quyết định có được gửi nội dung nào cho ai.
-4. Thiết kế kiểm soát tại **người soạn, API, pre-send service, mail gateway, attachment/file link, queue và delivery provider**; hiểu giới hạn của từng điểm.
-5. Lựa chọn **warn, require confirmation, approval, quarantine, block, recipient-specific projection** theo risk/context thay vì chặn mọi thư có chữ giống dữ liệu nhạy cảm.
-6. Hiểu các giới hạn của **TLS, S/MIME, OpenPGP, SPF, DKIM, DMARC, undo-send, message recall, link expiration và revoke**.
-7. Thiết kế **policy-as-code, schema cảnh báo không chứa raw PII, Java/Spring Boot minh họa, state machine, chống race/duplicate, monitoring và kiểm thử**.
-8. Điều phối **ứng phó sau gửi nhầm** bằng cách giảm phơi lộ, xác minh người nhận, đối soát bản sao, giữ chứng cứ tối thiểu và xử lý retention theo phạm vi.
-9. Phân biệt **đã chặn trước gửi**, **đã nhận ACK từ provider**, **đã đến server đích**, **đã được đọc** và **đã xóa tại người nhận**; không suy diễn từ một tín hiệu đơn lẻ.
+1. Distinguish **email sent to the wrong recipient**, **wrong file/content sent**, **unintended recipient expansion**, and **phishing/spoofing**.
+2. Analyze risks from **To, Cc, Bcc, Reply All, Forward, autocomplete, aliases, distribution lists, external forwarding, lookalike domains, and duplicate display names**.
+3. Use **inventory, classification, purpose, field-level minimization, and recipient authorization** to decide which content may go to whom.
+4. Design controls at **composer, API, pre-send service, mail gateway, attachment/file link, queue, and delivery provider**; understand each point's limits.
+5. Choose **warn, require confirmation, approval, quarantine, block, and recipient-specific projections** by risk/context instead of blocking every message containing text resembling sensitive data.
+6. Understand the limits of **TLS, S/MIME, OpenPGP, SPF, DKIM, DMARC, undo-send, message recall, link expiration, and revocation**.
+7. Design **policy-as-code, alert schemas free of raw PII, illustrative Java/Spring Boot, state machines, race/duplicate prevention, monitoring, and tests**.
+8. Coordinate **post-misdelivery response** by limiting exposure, verifying recipients, reconciling copies, retaining minimal evidence, and handling scoped retention.
+9. Distinguish **blocked pre-send**, **provider ACK received**, **delivered to destination server**, **read**, and **deleted at recipient**; never extrapolate from a single signal.
 
-## 1. “Gửi nhầm email” là gì?
+## 1. What is "email misdelivery"?
 
-**Gửi nhầm email** xảy ra khi nội dung hoặc tệp được truyền tới **người nhận không đúng, không được phép, không còn cần dữ liệu, hoặc qua kênh/mục đích không phù hợp**; cũng có trường hợp người nhận đúng nhưng **tệp, trường dữ liệu hoặc mức độ chi tiết không đúng**. Lỗi này có thể do thao tác vô ý, hệ thống tự mở rộng danh sách người nhận, thiết kế workflow thiếu bước xác minh, hoặc hành vi cố ý cần điều tra riêng.
+**Email misdelivery** occurs when content or files are transmitted to an **incorrect, unauthorized, no-longer-needing recipient, or through an inappropriate channel/purpose**; it also covers cases where the recipient is right yet **the attached file, data fields, or level of granularity are wrong**. This can arise from accidental human error, automated list expansion, missing workflow verification steps, or intentional misconduct requiring separate investigation.
 
-Ví dụ một nhân viên Support cần gửi **mã trạng thái đơn hàng** cho đối tác giao nhận nhưng đính kèm CSV có số điện thoại, địa chỉ và ghi chú khách hàng của nhiều đơn. Dù địa chỉ email đối tác đúng, nội dung gửi **vẫn vượt purpose và scope được duyệt**.
+For example, a Support staff member needs to send **order status codes** to a delivery partner yet attaches a CSV holding phone numbers, addresses, and customer notes for multiple orders. Even though the partner's email address is right, the payload **still exceeds approved purpose and scope**.
 
-Tư duy cốt lõi:
+Core mindset:
 
-**Gửi đúng người không đủ; phải gửi đúng dữ liệu, đúng mục đích, đúng kênh, đúng thời điểm và với quyền phù hợp.**
+**Sending to the right person is not enough; you must send the right data, for the right purpose, via the right channel, at the right time, under proper authorization.**
 
-### 1.1. Các câu hỏi phải trả lời
+### 1.1. Questions that must be answered
 
-- Ai đang khởi tạo thư, qua ứng dụng/tài khoản nào?
-- Recipient thực tế là ai, gồm To/Cc/Bcc, mailing list và forward nếu biết?
-- Người nhận được phép xem **những field, bản ghi, phiên bản file** nào?
-- Purpose thực sự là gì; có thể chỉ gửi status, reference hoặc aggregate?
-- Dữ liệu nào có nhãn Confidential/Restricted, có dữ liệu chưa phân loại hay không?
-- Có file, link, inline image, history, trích dẫn hoặc metadata chứa thông tin không?
-- Điểm kiểm soát có thể ngăn trước delivery không, hay chỉ ghi nhận sau sự kiện?
-- Nếu đã gửi, phạm vi phơi lộ và bản sao nào có thể đối soát?
+- Who is initiating the message, and via which app/account?
+- Who are the actual recipients, including To/Cc/Bcc, mailing lists, and known forwards?
+- Which **fields, records, and file versions** is the recipient permitted to see?
+- What is the true purpose; could only status, a reference, or an aggregate be sent?
+- What data carries Confidential/Restricted labels, or is there unclassified data?
+- Do files, links, inline images, thread history, quotes, or metadata contain sensitive info?
+- Can the control point block before delivery, or only detect post-event?
+- If already sent, what exposure scope and copies can be reconciled?
 
-## 2. Mô hình các kiểu gửi nhầm
+## 2. Taxonomy of misdelivery patterns
 
-| Tình huống | Ví dụ | Nguy cơ |
+| Scenario | Example | Risk |
 | --- | --- | --- |
-| Chọn sai liên hệ do autocomplete | Chọn địa chỉ gần giống khi nhập vài ký tự | Dữ liệu đến người ngoài scope |
-| Trùng display name | Hai người đều hiển thị “Minh” | Người dùng nhìn tên thay vì địa chỉ thật |
-| Domain gần giống | partner.example và partnerr.example | Gửi tới tổ chức khác hoặc domain giả |
-| Reply all | Thư có nhiều người; trả lời kèm hồ sơ riêng | Lộ cho người không cần |
-| Forward nguyên chuỗi | Gửi cả lịch sử email/attachment cũ | Lộ PII và thông tin nội bộ |
-| Nhầm To/Cc/Bcc | Đưa danh sách người cần ẩn địa chỉ vào To | Lộ quan hệ/danh sách người nhận |
-| Group/list động | Gửi tới alias có thành viên mới | Phạm vi thực khác tên nhóm |
-| Auto-forward | Mailbox cá nhân tự chuyển thư ra ngoài | Dữ liệu đi qua kênh khó kiểm soát |
-| Tệp đính kèm sai | Chọn file tên gần giống, bản cũ chưa redact | Lộ raw records |
-| Gửi đúng file sai khách hàng | Chọn invoice của tenant khác | Cross-tenant exposure |
-| Link chia sẻ mở rộng | Dán link “anyone with link” | Truy cập ngoài danh sách định trước |
-| Nội dung body sai | Copy/paste số tài khoản hoặc thông tin case khác | Dữ liệu nằm trong thân thư |
-| Gửi đến recipient đã mất nhiệm vụ | Đối tác cũ còn trong danh bạ | Vượt thời gian/mục đích |
-| Template/merge sai mapping | Email của A nhưng data row của B | Lộ hàng loạt theo batch |
-| Job gửi tự động cấu hình sai | Scheduled report gửi toàn dataset tới danh sách rộng | Sai phạm vi lớn, không có bước người xem |
-| Compromised account | Kẻ chiếm quyền dùng hộp thư hợp lệ | Không chỉ là “nhầm” do thao tác |
+| Wrong autocomplete contact | Picking a similar address after typing a few letters | Data reaches out-of-scope person |
+| Duplicate display name | Two contacts both display as "Minh" | User reads display name instead of actual address |
+| Lookalike domain | `partner.example` vs. `partnerr.example` | Sent to another organization or spoofed domain |
+| Reply all | Thread includes extra participants; reply attaches private file | Disclosed to unneeded audience |
+| Forwarding whole thread | Sends full quoted history/old attachments | Leaks PII and internal info |
+| Mixing To/Cc/Bcc | Putting a recipient list needing privacy into To | Exposes recipient list/relationships |
+| Dynamic group/list | Sending to alias with newly added members | True audience differs from group name |
+| Auto-forward | Personal mailbox auto-forwards externally | Data exits via hard-to-control path |
+| Wrong attachment | Picking similarly named file or unredacted draft | Leaks raw records |
+| Right file type, wrong customer | Selecting another tenant's invoice | Cross-tenant exposure |
+| Overbroad share link | Pasting an "anyone with link" URL | Access beyond intended list |
+| Wrong body content | Copy-pasting an account number or another case's details | Sensitive data inside email body |
+| Sending to offboarded recipient | Former partner still in address book | Exceeds timeframe/purpose |
+| Mail-merge/template mismatch | Email for A paired with data row for B | Batch-scale cross-customer leak |
+| Misconfigured automated job | Scheduled report sends whole dataset to wide list | Large-scale scope error without human review |
+| Compromised account | Attacker uses valid mailbox | Not merely accidental human error |
 
-DLP phải đối phó **nhiều cơ chế lỗi**, không chỉ bắt chuỗi email “lạ” hoặc regex trong attachment.
+DLP must address **multiple failure modes**, not solely flagging unfamiliar email strings or regexes inside attachments.
 
-## 3. Threat model: Tài sản, actor, recipient và ranh giới
+## 3. Threat model: assets, actors, recipients, and boundaries
 
-Một luồng thư gồm nhiều thực thể:
+An email flow crosses multiple entities:
 
 ~~~text
 Authenticated sender
@@ -78,161 +78,161 @@ Authenticated sender
     -> Recipient device, local copies, downloads, backups
 ~~~
 
-**Ranh giới tổ chức không đồng nghĩa ranh giới quyền.** Một người trong cùng domain có thể không có quyền xem hồ sơ. Một người ngoài domain vẫn có thể là đối tác được phê duyệt đúng scope.
+**Organizational boundaries are not permission boundaries.** Someone in the same domain may lack permission to view a record. Someone outside the domain may be a partner approved for exact scope.
 
-Các tài sản cần đánh giá:
+Assets requiring evaluation:
 
-- Contact, địa chỉ, nội dung free text, dữ liệu định danh, chứng từ, bí mật truy cập.
-- File CSV/XLSX, PDF, ảnh/scan, file nén, email history, log export.
-- Danh sách người nhận và các quan hệ (Cc/Bcc/list membership).
-- URL có token, attachment IDs, object versions, signed links.
-- Evidence, DLP scan results, quarantine copies và email audit metadata.
+- Contacts, addresses, free text, identifiers, vouchers, access secrets.
+- CSV/XLSX files, PDFs, images/scans, archives, email history, log exports.
+- Recipient lists and relationships (Cc/Bcc/list memberships).
+- Tokenized URLs, attachment IDs, object versions, signed links.
+- Evidence, DLP scan results, quarantine copies, and email audit metadata.
 
-### 3.1. Đặc thù rủi ro khi email đã ra ngoài
+### 3.1. Unique risk once email leaves the organization
 
-Một khi nội dung được phát cho máy chủ bên nhận, **người gửi thường không còn quyền kỹ thuật tuyệt đối** để thu hồi bản sao tại hộp thư, file tải, bản forward, archive hoặc backup của bên nhận. Vì thế **pre-send enforcement** quan trọng hơn chỉ dựa vào cơ chế thu hồi sau gửi.
+Once content is handed off to a recipient's mail server, **the sender generally loses absolute technical power** to delete copies in recipient mailboxes, downloaded files, forwards, archives, or backups. Hence **pre-send enforcement** matters far more than relying on post-send recall.
 
-## 4. Dữ liệu nào cần được bảo vệ?
+## 4. Which data needs protection?
 
-DLP không thể xử lý tốt nếu không biết dữ liệu có gì và vì sao được dùng. Đối với mỗi field/asset, cần:
+DLP cannot perform well without knowing what data exists and why it is used. For each field/asset, track:
 
-| Thuộc tính | Ví dụ | Tại sao cần |
+| Attribute | Example | Why Needed |
 | --- | --- | --- |
-| Data category | personal.contact, identity.document, credential | Phân loại tác hại và phương án bảo vệ |
-| Sensitivity label | Internal, Confidential, Restricted | Quy tắc egress ban đầu |
-| Source/owner | Order Service, case owner | Xác minh dữ liệu đáng tin |
-| Tenant/subject scope | Tenant A, order X | Ngăn gửi nhầm record |
-| Purpose | active_delivery, support_resolution | Tránh chia sẻ vì tiện |
-| Allowed recipient | Partner đã được duyệt cho đơn X | Không mặc định domain allowlist rộng |
-| Allowed fields | orderRef, status, relayRef | Hạn chế nội dung |
-| Retention/lifecycle | task complete, expired, hold | Biết còn cần xử lý hay không |
-| Derived copies | PDF, OCR, thumbnail, report | Tránh chỉ bảo vệ DB |
-| Control coverage | API, email gateway, client, provider | Biết điểm có thể chặn |
+| Data category | `personal.contact`, `identity.document`, `credential` | Classifies harm and protective controls |
+| Sensitivity label | `Internal`, `Confidential`, `Restricted` | Baseline egress rules |
+| Source/owner | Order Service, case owner | Verifies trusted data provenance |
+| Tenant/subject scope | Tenant A, order X | Prevents cross-record misdelivery |
+| Purpose | `active_delivery`, `support_resolution` | Prevents sharing out of convenience |
+| Allowed recipient | Partner approved for order X | Avoids broad domain allowlists |
+| Allowed fields | `orderRef`, `status`, `relayRef` | Constrains payload |
+| Retention/lifecycle | task complete, expired, hold | Shows whether retention still applies |
+| Derived copies | PDF, OCR, thumbnails, reports | Prevents protecting DB only |
+| Control coverage | API, email gateway, client, provider | Identifies where blocking works |
 
-**Không cần thu một field thì không nên thu để rồi chỉ trông chờ DLP che nó.** Nếu đối tác chỉ cần trạng thái giao, bỏ phone/address khỏi payload trước khi tạo email.
+**If a field is unnecessary, do not collect or populate it hoping DLP masks it later.** If a partner needs only delivery status, strip phone/address from the payload before composing the email.
 
-## 5. Recipient authorization khác kiểm tra định dạng email
+## 5. Recipient authorization differs from email syntax validation
 
-Một địa chỉ hợp lệ về cú pháp **không đồng nghĩa** người nhận được phép xem dữ liệu.
+A syntactically valid email address **does not mean** the recipient is authorized to view the data.
 
 ~~~text
-Cú pháp hợp lệ?                  Có
-Mailbox/domain có thể tồn tại?  Có thể
-Recipient được xác minh?        Chưa chắc
-Còn thuộc đối tác được duyệt?   Chưa chắc
-Có quyền xem case/order X?     Chưa chắc
-Được nhận field Restricted?    Phải kiểm tra
-Purpose hiện còn hợp lệ?        Phải kiểm tra
-Được tiếp tục chuyển tiếp?     Phải đánh giá riêng
+Syntactically valid?              Yes
+Mailbox/domain may exist?         Maybe
+Recipient identity verified?      Uncertain
+Still an approved partner?        Uncertain
+Authorized for case/order X?      Uncertain
+Permitted Restricted fields?      Must check
+Purpose still valid?              Must check
+Allowed to onward forward?        Must assess separately
 ~~~
 
-### 5.1. Quyền cần xét theo từng người nhận
+### 5.1. Check permissions per recipient
 
-Một email gửi cho ba người có thể cần **ba mức chi tiết khác nhau**. Nếu dữ liệu nhạy cảm và không thể bảo đảm mọi recipient được phép nhận cùng body/attachment, phải **tách thư hoặc giảm nội dung xuống mức chung được phép**, không lấy quyền cao nhất của một recipient làm mức cho tất cả.
+One email sent to three people may span **three different authorization tiers**. If content is sensitive and not every recipient is cleared for the same body/attachment, **split the message or reduce content to the lowest common permitted level**—never adopt the highest-clearance recipient's level for everyone.
 
-### 5.2. Người nhận nội bộ không mặc định có quyền
+### 5.2. Internal recipients are not automatically authorized
 
-Một distribution list nội bộ có thể gồm cả nhân viên ngoài nhóm dự án. Cùng domain không bảo đảm cùng tenant, cùng case hoặc cùng need-to-know. Một exception theo domain phải được review về scope.
+An internal distribution list may include staff outside the project team. Sharing a domain does not ensure shared tenant, case assignment, or need-to-know. Domain-level exceptions must undergo scope review.
 
-## 6. To, Cc, Bcc và tác động bảo mật
+## 6. To, Cc, Bcc, and security implications
 
-| Trường | Ý nghĩa giao tiếp | Rủi ro dữ liệu |
+| Field | Communication Role | Data Risk |
 | --- | --- | --- |
-| To | Người nhận chính | Gửi sai địa chỉ hoặc ngoài case |
-| Cc | Người nhận bản sao | Mở rộng disclosure ngoài nhiệm vụ |
-| Bcc | Người nhận ẩn với các recipient thông thường | Có thể gây hiểu sai phạm vi và lộ email addresses nếu dùng sai |
-| Reply-To | Địa chỉ phản hồi | Có thể dẫn phản hồi chứa dữ liệu sang nơi khác |
-| From/Sender | Định danh hiển thị và kỹ thuật của người gửi | Có thể bị giả mạo hoặc bị chiếm quyền |
-| Mailing list | Một địa chỉ đại diện nhiều người | Membership có thể thay đổi không quan sát được |
-| Forward rule | Chuyển tiếp tự động | Bản sao đến domain khác ngoài dự kiến |
+| To | Primary recipients | Wrong address or out-of-case disclosure |
+| Cc | Carbon-copy recipients | Broadens disclosure beyond task |
+| Bcc | Hidden from standard recipients | Can mask true audience or expose email lists if misused |
+| Reply-To | Reply destination | Can route sensitive replies elsewhere |
+| From/Sender | Display and technical sender identity | Can be spoofed or compromised |
+| Mailing list | Single address expanding to many | Membership can drift invisibly |
+| Forward rule | Automatic forwarding | Copies land in unexpected external domains |
 
-### 6.1. Bcc không phải phương án DLP
+### 6.1. Bcc is not a DLP control
 
-Bcc giúp hạn chế **việc các người nhận nhìn thấy danh sách người nhận khác** trong một số ngữ cảnh, nhưng **không làm nội dung tự được phép chia sẻ**. Nếu một địa chỉ trong Bcc là không có quyền, thư vẫn bị gửi nhầm.
+Bcc hides **recipient lists from other recipients** in certain contexts, yet **does not authorize content sharing**. Including an unauthorized address in Bcc is still misdelivery.
 
-### 6.2. Không tự đưa toàn bộ khách hàng vào To/Cc
+### 6.2. Never put customer rosters in To/Cc
 
-Khi gửi thông báo hàng loạt, nên dùng cơ chế **gửi từng người** hoặc service gửi hàng loạt có recipient isolation được xác minh. Một danh sách email tự nó có thể là dữ liệu cá nhân; lộ danh sách dù body không nhạy cảm vẫn là rủi ro.
+For bulk notifications, send **individually** or via bulk-sending services with verified recipient isolation. An email list itself is personal data; exposing addresses even with benign bodies is a leak.
 
-### 6.3. Reply-To phải được đánh giá
+### 6.3. Reply-To must be inspected
 
-Một email hiển thị From đúng nhưng Reply-To khác có thể khiến nhân viên gửi tài liệu trong câu trả lời đến người không được phép. Luồng reply phải kiểm tra **recipient cuối**, không chỉ tên người hiển thị.
+An email showing a trusted From address yet a different Reply-To can trick staff into replying with sensitive files to unauthorized outsiders. Reply flows must verify **final recipients**, not just display names.
 
-## 7. Autocomplete, danh bạ và tên miền tương tự
+## 7. Autocomplete, address books, and lookalike domains
 
-Autocomplete giảm thao tác nhưng có thể tạo lỗi:
+Autocomplete speeds typing yet introduces errors:
 
-- Liên hệ cũ được ưu tiên vì từng gửi nhiều lần.
-- Hai người có cùng tên, khác công ty.
-- Địa chỉ gần giống, tên miền khác một ký tự.
-- Alias bị chuyển chủ sở hữu.
-- Đối tác đã kết thúc hợp đồng nhưng vẫn ở danh bạ.
-- Unicode/punycode làm domain nhìn giống domain tin cậy.
-- Mailbox người nhận đã được đổi tuyến hoặc chuyển tiếp.
+- Old contacts rank highly due to past frequency.
+- Two individuals share the same name at different companies.
+- Similar addresses differ by one character in the domain.
+- Aliases get reassigned to new owners.
+- Partners whose contracts ended remain in address books.
+- Unicode/punycode makes domains resemble trusted ones.
+- Recipient mailboxes get rerouted or forwarded.
 
-### 7.1. UX nên làm gì?
+### 7.1. What UX should do
 
-- Hiển thị **địa chỉ thực**, không chỉ display name, khi gửi tài liệu nhạy cảm.
-- Làm nổi bật người nhận **ngoài tổ chức / chưa được phê duyệt / mới xuất hiện**.
-- Với recipient rủi ro, yêu cầu xác nhận **đúng danh tính và purpose**, không chỉ bấm Yes lần hai.
-- Phân biệt **đối tác được duyệt cho nhiệm vụ hiện tại** với “đã từng trao đổi”.
-- Không lưu một allowlist vĩnh viễn chỉ vì người dùng đã vượt cảnh báo một lần.
-- Hỗ trợ tìm contact từ **directory có nguồn tin cậy** và owner rõ.
-- Với IDN, hiển thị domain theo chính sách UX chống nhầm lẫn, không dựa hình thức tên để xác minh quyền.
+- Display the **full actual address**, not only display name, when sending sensitive files.
+- Highlight **external / unapproved / first-time** recipients.
+- For risky recipients, require confirming **exact identity and purpose**, not merely clicking Yes twice.
+- Distinguish **partners approved for the current task** from "emailed before."
+- Never create permanent allowlists simply because a user clicked past one warning.
+- Look up contacts from **authoritative directories** with clear owners.
+- For IDNs, display domains under anti-confusable UX rules rather than trusting visual appearance for permissions.
 
-### 7.2. Canonicalization có giới hạn
+### 7.2. Limits of canonicalization
 
-Có thể chuẩn hóa domain bằng quy tắc kỹ thuật phù hợp, nhưng **không tùy tiện lowercase, xóa dấu chấm, bỏ plus tag hoặc đổi Unicode của local-part rồi coi hai mailbox là một**. Cách phân phối địa chỉ phụ thuộc provider; canonicalization sai có thể biến recipient khác nhau thành cùng identity. Quyết định quyền phải dựa **trusted recipient identity/registry**, không so chuỗi email thô tùy tiện.
+Apply standard technical domain normalization where appropriate, yet **never arbitrarily lowercase, strip dots, drop plus-tags, or fold Unicode in local-parts and treat two mailboxes as identical**. Delivery routing depends on the provider; faulty canonicalization conflates distinct recipients into one identity. Base permissions on **trusted recipient identity/registries**, not ad-hoc string comparisons.
 
-## 8. Distribution list, group alias và thành viên động
+## 8. Distribution lists, group aliases, and dynamic membership
 
-Một địa chỉ như team@partner.example có thể đại diện hàng chục thành viên, cả người ngoài case. Danh sách có thể được mở rộng:
+An address like `team@partner.example` may expand to dozens of people, including out-of-case members. Lists can expand:
 
-- ngay trong mail client;
-- tại máy chủ gửi;
-- tại provider/list service bên nhận;
-- bởi forward rules sau khi thư đến.
+- directly inside the mail client;
+- at the sending server;
+- at the receiving provider/list service;
+- via post-delivery forwarding rules.
 
-### 8.1. Phân biệt biết danh sách và không biết danh sách
+### 8.1. Known vs. unknown memberships
 
-**Group do tổ chức quản lý:** có thể resolve membership và kiểm tra permission từng thành viên tại thời điểm gửi, nếu connector được tin cậy và dữ liệu có đủ độ mới.
+**Organization-managed groups:** memberships can be resolved and per-member permissions checked at send time, provided connectors are trusted and fresh.
 
-**External distribution list:** có thể **không biết thành viên thực tế**. Với dữ liệu nhạy cảm, cần review điều kiện chia sẻ với đối tác, dùng **secure portal hoặc recipient-specific access** thay gửi raw attachment tới một alias không kiểm soát được.
+**External distribution lists:** **actual members may be unknown**. For sensitive data, review partner sharing terms and prefer **secure portals or recipient-specific access** over emailing raw attachments to opaque aliases.
 
-### 8.2. Membership thay đổi giữa kiểm tra và giao
+### 8.2. Membership changing between check and dispatch
 
-Nếu pre-send xác minh group ở T1 nhưng job gửi sau nhiều giờ, thành viên có thể khác ở T2. Với mức rủi ro cao, cần **resolve/reauthorize gần thời điểm dispatch**, snapshot audience có kiểm soát hoặc dùng link truy cập có authorization mỗi lần mở.
+If pre-send checks resolve a group at T1 yet dispatch runs hours later, members may change by T2. For high-risk data, **re-resolve/reauthorize close to dispatch**, snapshot audiences safely, or send access links authorizing on every open.
 
-## 9. Reply all, Forward và email history
+## 9. Reply all, Forward, and email history
 
-Một câu trả lời có thể gửi cả **nội dung cũ được trích dẫn, chữ ký, liên kết và file đính kèm trước đó** tới recipient mới.
+A reply can carry **old quoted text, signatures, links, and prior attachments** to newly added recipients.
 
-### 9.1. Những nội dung thường bị bỏ sót
+### 9.1. Frequently missed content
 
-- Inline quoted text với dữ liệu khách hàng cũ.
-- Email addresses và chữ ký cá nhân của người trong thread.
-- Attachment giữ từ thư trước.
-- File version chưa redacted.
-- Message headers bị forward chứa metadata.
-- Link tới tài liệu vẫn hoạt động.
-- Screenshot nhúng dưới dạng inline image.
-- Nội dung nhạy cảm bị ẩn/thu gọn trên giao diện nhưng vẫn nằm trong MIME body.
+- Inline quoted text holding old customer data.
+- Email addresses and personal signatures of prior thread participants.
+- Attachments retained from earlier messages.
+- Unredacted draft versions of files.
+- Forwarded message headers carrying metadata.
+- Still-active document links.
+- Screenshots embedded as inline images.
+- Sensitive content collapsed/hidden in UI yet intact inside MIME bodies.
 
-### 9.2. Phương án thiết kế
+### 9.2. Design controls
 
-- Với forward đến recipient mới, **kiểm tra toàn bộ body/MIME payload và attachments**, không chỉ dòng người dùng vừa nhập.
-- Có tùy chọn **forward summary/projection** thay toàn thread.
-- Khi reply all, nêu rõ **đối tượng nhận mới** và lý do thư chứa dữ liệu nhạy cảm.
-- Không tự cho phép forwarding vì người gửi có quyền đọc email gốc.
-- Nếu có link/file, revalidate quyền của recipient mới, không coi URL có sẵn trong thread là grant.
+- When forwarding to new recipients, **inspect the entire body/MIME payload and attachments**, not merely the user's new lines.
+- Offer **forward summary/projection** options instead of full threads.
+- On reply-all, highlight **newly added recipients** and why the thread holds sensitive data.
+- Never grant forwarding rights automatically just because the sender could read the original mail.
+- For embedded links/files, revalidate the new recipient's rights rather than treating links in threads as grants.
 
-## 10. Kiểm tra nội dung body, subject, template và chữ ký
+## 10. Inspecting bodies, subjects, templates, and signatures
 
-Gửi nhầm không chỉ nằm trong file. Email body có thể chứa raw phone, địa chỉ, tài liệu nhận dạng, mã xác thực, token hoặc thông tin case khác. Subject có thể chứa tên người, tình trạng sức khỏe hoặc mã hồ sơ nhạy cảm.
+Misdelivery is not limited to attachments. Email bodies can hold raw phones, addresses, ID data, verification codes, tokens, or unrelated case info. Subjects can expose person names, medical states, or sensitive case codes.
 
-### 10.1. Template với placeholder
+### 10.1. Templates with placeholders
 
-Một luồng gửi email tự động có thể chọn đúng địa chỉ nhưng map sai:
+An automated mailer may resolve the right email address yet bind the wrong attachment:
 
 ~~~text
 template:
@@ -242,84 +242,84 @@ template:
   attachmentRef  = report.objectRef
 
 BUG:
-  recipientEmail lấy từ row A
-  attachmentRef lấy từ row B
+  recipientEmail pulled from row A
+  attachmentRef pulled from row B
 ~~~
 
-Đây là **cross-record/cross-tenant data leak** dù recipient email được xác minh đúng cho row A. Cần ràng buộc **recipient identity–subject/tenant–resource** ở server và kiểm tra attachment thuộc đúng business context.
+This causes a **cross-record/cross-tenant data leak** even though `recipientEmail` was valid for row A. Bind **recipient identity–subject/tenant–resource** server-side and verify attachments belong to the exact business context.
 
-### 10.2. Không gửi raw token trong thư
+### 10.2. Never email raw tokens unnecessarily
 
-Link đặt lại mật khẩu hoặc xác nhận tài khoản có thể dùng token có vòng đời riêng; không đưa token vào log, ticket hoặc analytics. Với dữ liệu nhạy cảm, chỉ phát **capability tối thiểu, thời hạn, recipient binding và hành vi truy cập được kiểm soát** theo thiết kế được duyệt.
+Password-reset or verification links use dedicated short-lived tokens; keep them out of logs, tickets, or analytics. For sensitive data, issue only **minimal capabilities with expiry, recipient binding, and controlled access** per approved design.
 
-### 10.3. Nội dung đa ngôn ngữ và mã hóa ký tự
+### 10.3. Multilingual content and character encodings
 
-Regex chỉ biết định dạng tiếng Anh có thể bỏ sót PII trong tiếng Việt hoặc ảnh. MIME, HTML entities, quoted-printable, base64 encoding và nhiều charset cũng có thể khiến scanner sai. Dùng parser thư được bảo trì, không tìm regex trực tiếp trên bytes raw rồi tuyên bố coverage hoàn toàn.
+English-only regexes miss Vietnamese PII or text in images. MIME, HTML entities, quoted-printable, base64 encoding, and varied charsets also break naive scanners. Use maintained mail parsers rather than running regex directly on raw bytes and claiming full coverage.
 
-## 11. Attachment: Phân loại tệp và bản sao dẫn xuất
+## 11. Attachments: file classification and derived copies
 
-Một email có thể mang:
+An email may carry:
 
-- CSV/TSV/XLSX chứa nhiều sheet, hidden rows, formulas, comments, pivot cache.
-- PDF có text layer, form fields, annotations, metadata, embedded attachments.
-- Ảnh có text, QR, thumbnail, EXIF/location và nội dung được OCR.
-- ZIP/archives nhiều tầng, file mã hóa, password-protected attachments.
-- Document templates có tracked changes, comments hoặc phiên bản cũ.
-- Screenshot, log bundle, database dump hoặc code chứa secrets.
-- Tệp có tên “public” nhưng nội dung Restricted.
+- CSV/TSV/XLSX with multiple sheets, hidden rows, formulas, comments, pivot caches.
+- PDFs with text layers, form fields, annotations, metadata, embedded attachments.
+- Images holding text, QR codes, thumbnails, EXIF/location, OCR content.
+- Multi-layer ZIP/archives, encrypted files, password-protected attachments.
+- Document templates holding tracked changes, comments, or old versions.
+- Screenshots, log bundles, database dumps, or source code with secrets.
+- Files named `"public"` whose contents are `Restricted`.
 
-### 11.1. Cần kiểm tra những gì?
+### 11.1. What to verify?
 
-1. Tệp có thuộc **đúng tenant/case/order** và phiên bản được phê duyệt?
-2. Có cần gửi cả tệp hay chỉ một phần/trạng thái?
-3. File label/category có nguồn xác minh?
-4. Có nội dung ẩn hoặc dẫn xuất chứa raw data?
-5. DLP scanner có đọc được định dạng thực tế không?
-6. Tệp đã bị redaction thực hay chỉ che một lớp UI?
-7. Recipient có quyền xem toàn bộ tệp/embedded objects không?
-8. Khi không scan được, policy xử lý **UNSCANNABLE** ra sao?
-9. Sau scan, file có bị thay bytes/version trước khi gửi không?
-10. Có bản copy của tệp trong quarantine, log, queue hoặc provider không?
+1. Does the file belong to the **exact tenant/case/order** and approved version?
+2. Must the whole file be sent, or only a summary/status?
+3. Do file labels/categories have trusted provenance?
+4. Is there hidden or derived content holding raw data?
+5. Can the DLP scanner parse the actual format?
+6. Was the file truly redacted rather than merely UI-masked?
+7. Is the recipient cleared for the entire file and embedded objects?
+8. When unscannable, how does policy handle `UNSCANNABLE`?
+9. Between scanning and sending, could bytes/versions change?
+10. Do copies exist in quarantine, logs, queues, or providers?
 
-### 11.2. Quét file trước khi gửi nhưng chống TOCTOU
+### 11.2. Scanning pre-send while preventing TOCTOU
 
-Nếu scanner kiểm tra file version 2, còn mailer lấy version 3 từ object store khi dispatch, kết quả quét không còn áp dụng. Dùng **immutable artifact reference, content digest, object generation/version và revalidation** phù hợp để buộc **đúng bytes đã được kiểm tra mới được phát**.
+If a scanner checks file version 2 while the mailer fetches version 3 from object storage at dispatch, scan results no longer apply. Use **immutable artifact references, content digests, object generations/versions, and revalidation** to ensure **only the exact scanned bytes leave**.
 
-### 11.3. Tệp mã hóa/password-protected
+### 11.3. Encrypted/password-protected files
 
-Nếu scanner không thể đọc nội dung, không được suy **scanNegative=true**. Trạng thái phải là **UNSCANNABLE/INCONCLUSIVE**, rồi xử lý warn, quarantine, approval hoặc block theo rủi ro và nhiệm vụ. Không tự đòi người dùng gửi mật khẩu qua cùng email không được bảo vệ.
+When scanners cannot read content, never mark `scanNegative=true`. Set status to `UNSCANNABLE/INCONCLUSIVE`, then warn, quarantine, require approval, or block based on risk and task. Never instruct users to email passwords in the same unprotected channel.
 
-## 12. File link và quyền tải thay vì gửi attachment
+## 12. File links and download permissions instead of raw attachments
 
-Một cách giảm khả năng lộ file vĩnh viễn trong email là gửi **đường dẫn tới cổng bảo vệ** thay vì attachment raw. Nhưng link cũng có rủi ro.
+Sending **links to a protected portal** instead of raw attachments reduces permanent inbox copies—yet links also pose risks.
 
-| Loại link | Rủi ro | Cách giảm |
+| Link Type | Risk | Mitigation |
 | --- | --- | --- |
-| Public link | Ai có URL có thể xem | Không dùng cho dữ liệu nhạy cảm nếu chưa được duyệt |
-| Bearer signed URL | Có thể chuyển tiếp và dùng tới khi hết điều kiện | TTL/khả năng revoke thực tế, scope hẹp |
-| Authenticated portal link | Chỉ người đã xác thực/được cấp quyền | Recheck actor–record–purpose khi mở |
-| One-time capability | Hạn lượt hoặc điều kiện riêng | Race/replay, không mặc định tuyệt đối |
-| Link tới thư mục | Có thể lộ nhiều tài liệu | Cấp đúng file/field/version |
-| Link với quyền tải | Tạo bản copy ở người nhận | Xem có chỉ cần viewer/review không |
-| Link gắn partner identity | Giảm nhầm chia sẻ | Kiểm tra alias/group và forwarding |
+| Public link | Anyone with URL can view | Never use for unapproved sensitive data |
+| Bearer signed URL | Forwardable and usable while valid | Short TTL, true revocation capability, narrow scope |
+| Authenticated portal link | Only authenticated/authorized users | Recheck actor–record–purpose on every open |
+| One-time capability | View-count or condition limited | Races/replays; never assume absolute safety |
+| Folder link | May expose multiple documents | Grant exact file/field/version |
+| Download-enabled link | Creates recipient copies | Evaluate whether view/review suffices |
+| Partner-identity-bound link | Reduces mis-sharing | Check aliases/groups and forwarding |
 
-### 12.1. Thu hồi link không phải thu hồi file đã tải
+### 12.1. Revoking links does not recall downloaded files
 
-Nếu người nhận đã tải CSV/PDF, **đổi ACL hoặc hết hạn link chỉ ngăn những lần truy cập mới trong scope được quản lý**. Không tuyên bố đã xóa file ở laptop, mailbox backup hoặc một hệ thống forward khác.
+If a recipient already downloaded the CSV/PDF, **changing ACLs or expiring the link blocks only new accesses within managed scope**. Never claim the file vanished from laptops, mailbox backups, or forwarding servers.
 
-### 12.2. Không dùng key object khó đoán làm quyền
+### 12.2. Do not treat unguessable object keys as authorization
 
-URL có path dài hoặc object key ngẫu nhiên không thay authorization. Với tài liệu Restricted, backend/object access layer cần xem **ai đang yêu cầu, quyền còn hiệu lực và purpose hợp lệ không**.
+Long URLs or random object keys do not replace authorization. For `Restricted` docs, the backend/object layer must check **who is requesting, current permissions, and valid purpose**.
 
-## 13. Kiến trúc ngăn gửi nhầm email trước khi phát
+## 13. Pre-dispatch email misdelivery prevention architecture
 
-Một pipeline có thể bố trí:
+A pipeline can be structured as:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng / service tạo email] --> B[Trusted identity + tenant + purpose]
-    B --> C[Resolve recipients To/Cc/Bcc + groups]
-    C --> D[Authorize recipient với resource/field]
+    A[User / service composes email] --> B[Trusted identity + tenant + purpose]
+    B --> C[Resolve To/Cc/Bcc recipients + groups]
+    C --> D[Authorize recipients against resource/fields]
     D --> E[Check body, attachments, links, labels]
     E --> F[Classify + DLP detections + context]
     F --> G{Policy decision}
@@ -338,192 +338,192 @@ flowchart TD
     N --> O
 ~~~
 
-### 13.1. Đường được duyệt phải đi qua PEP thực sự
+### 13.1. Approved paths must traverse real PEPs
 
-Một UI hiện cảnh báo không đủ nếu user có thể gọi API gửi email trực tiếp, automation dùng SMTP credential khác hoặc job dùng service account không có check tương tự. Đặt **enforcement tại server/gateway** cho những luồng được kiểm soát; client warning là lớp hỗ trợ người dùng.
+Client UI warnings fail if users call send APIs directly, automations use alternate SMTP credentials, or jobs use unchecked service accounts. Place **enforcement at server/gateway boundaries** for controlled flows; client warnings aid users.
 
-### 13.2. Quản trị coverage
+### 13.2. Governance of coverage
 
-Liệt kê tất cả đường gửi: web app, CRM, support ticketing, marketing tool, webhook→email, batch job, mobile, SMTP relay, shared mailbox, third-party SaaS, printer-to-email, scanner-to-email. Những đường không có PEP cần **blind spot report, owner và phương án bảo vệ thay thế**.
+Inventory every sending path: web apps, CRMs, ticketing tools, marketing platforms, webhook-to-email, batch jobs, mobile clients, SMTP relays, shared mailboxes, third-party SaaS, scan-to-email. Paths lacking PEPs need **blind-spot reports, owners, and compensating controls**.
 
-## 14. Pre-send, mail gateway và post-send monitoring
+## 14. Pre-send, mail gateways, and post-send monitoring
 
-| Thời điểm | Có thể biết | Có thể làm | Giới hạn |
+| Stage | Visible | Actionable | Limits |
 | --- | --- | --- | --- |
-| Composer/pre-send | Người gửi, người nhận, draft, metadata | Warn, block, chỉnh recipient/projection | Có thể thiếu toàn bộ MIME/forward expansion |
-| Backend send API | Actor, business context, attachment refs | Authorize, scan, hold queue | Các kênh khác có thể bypass |
-| Mail gateway trước egress | MIME bytes, recipient envelope, delivery route | Quarantine/block nếu trong path | Không nhất thiết biết tenant/case purpose |
-| Provider submission | Provider accepted/rejected | Ghi submission result | ACK không nghĩa đã đọc |
-| Remote delivery result | Một số tín hiệu delivered/bounced | Điều tra phạm vi | Không chứng minh không có forward/copy |
-| Sau gửi | Logs, recipient feedback, link access | Containment, revoke link, outreach | Không có quyền xóa mọi bản copy bên nhận |
+| Composer/pre-send | Sender, recipients, draft, metadata | Warn, block, adjust recipients/projection | May miss full MIME/forward expansion |
+| Backend send API | Actor, business context, attachment refs | Authorize, scan, hold in queue | Other channels may bypass |
+| Pre-egress mail gateway | MIME bytes, envelope recipients, route | Quarantine/block if inline | May lack tenant/case purpose context |
+| Provider submission | Provider accepted/rejected | Record submission status | ACK does not mean read |
+| Remote delivery result | Select delivered/bounced signals | Scope investigation | Does not prove no forwarding/copying |
+| Post-send | Logs, recipient feedback, link hits | Containment, revoke links, outreach | Cannot erase recipient-side copies |
 
-### 14.1. PEP decision khác outcome
+### 14.1. PEP decisions differ from outcomes
 
-**requestedAction=BLOCK** là ý định từ policy. **actualOutcome=BLOCKED_VERIFIED** chỉ khi có bằng chứng từ PEP. Khi timeout hoặc nguồn xác nhận chưa rõ, ghi **UNKNOWN/INCONCLUSIVE**, không tự đếm là đã chặn.
+`requestedAction=BLOCK` is policy intent. `actualOutcome=BLOCKED_VERIFIED` holds only with PEP confirmation. On timeout or unclear confirmation, log `UNKNOWN/INCONCLUSIVE` rather than counting it as blocked.
 
-### 14.2. Không tin client-only confirmation
+### 14.2. Never trust client-only confirmations
 
-Nếu user tick “Tôi hiểu” trên UI nhưng request gửi payload khác ngay sau đó, xác nhận không còn giá trị. Confirmation/approval cần gắn **message digest, recipient set, attachments, purpose, policy version và giới hạn thời gian**, sau đó kiểm tra lại trước dispatch.
+If a user ticks "I understand" in the UI yet submits a modified payload right after, that confirmation is void. Confirmations/approvals must bind **message digest, recipient set, attachments, purpose, policy version, and time bounds**, and be rechecked pre-dispatch.
 
-## 15. Recipient-specific minimization: Gửi ít hơn trước khi kiểm tra DLP
+## 15. Recipient-specific minimization: send less before DLP inspects
 
-Ví dụ hệ thống giao hàng:
+Delivery system example:
 
-| Recipient/purpose | Dữ liệu cần thiết | Không nên gửi |
+| Recipient/Purpose | Required Data | Must Not Send |
 | --- | --- | --- |
-| Khách hàng xem cập nhật | orderRef, status, thông tin liên quan chính đơn của họ | Hồ sơ khách khác |
-| Courier đang được giao | shipmentRef, điểm giao đủ dùng, contact relay | Tất cả contact của tenant |
-| Support theo case | caseRef, trạng thái, contact masked khi cần | CSV toàn bộ khách hàng |
-| Finance đối soát | orderRef, số tiền và trường được duyệt | Ghi chú giao hàng và ảnh định danh |
-| Analytics nhận báo cáo | Tổng hợp theo vùng/thời gian | Raw email/phone/address |
-| Reviewer có case | Chính xác chứng cứ hoặc bản đã redact | Mọi file trong bucket |
-| Provider email notification | Recipient và nội dung tối thiểu để phát | Toàn OrderEntity |
-| Người ngoài không được duyệt | Không gửi dữ liệu nhạy cảm | Kể cả bản masked tiết lộ record tồn tại |
+| Customer viewing update | `orderRef`, status, details of own order | Other customers' records |
+| Assigned courier | `shipmentRef`, sufficient drop-off point, contact relay | All tenant contacts |
+| Support handling case | `caseRef`, status, masked contact if needed | Full customer CSV |
+| Finance reconciling | `orderRef`, amounts, and approved fields | Delivery notes and ID photos |
+| Analytics receiving report | Regional/time aggregates | Raw emails/phones/addresses |
+| Case reviewer | Exact evidence or redacted copy | Entire bucket contents |
+| Email notification provider | Recipient and minimal body to deliver | Entire `OrderEntity` |
+| Unapproved outsider | Send no sensitive data | Even masked values revealing record existence |
 
-**Một email cho nhiều recipient khác quyền** nên tách thành **những thông điệp hoặc đường truy cập riêng**, thay vì gửi attachment raw cho cả nhóm để “mọi người tự xem phần của mình”.
+**Emails targeting recipients with differing permissions** should split into **separate messages or access portals**, rather than sending raw attachments to everyone "so each person reads their part."
 
-### 15.1. Chọn OMIT/STATUS/RELAY/MASK/RAW
+### 15.1. Choosing OMIT/STATUS/RELAY/MASK/RAW
 
-- **OMIT:** không gửi field.
-- **STATUS_ONLY:** gửi kết quả nghiệp vụ đã duyệt.
-- **RELAY_REF:** hỗ trợ liên hệ mà không tiết lộ raw contact.
-- **MASKED:** chỉ phần được phép để xác minh, vẫn có thể là dữ liệu cá nhân.
-- **RAW:** yêu cầu quyền và purpose cụ thể.
-- **AGGREGATE:** thông tin tổng hợp, vẫn cần kiểm tra nhóm nhỏ và liên kết.
+- **OMIT:** drop the field.
+- **STATUS_ONLY:** send approved business status.
+- **RELAY_REF:** enable communication without revealing raw contact info.
+- **MASKED:** partial representation for verification; still potentially personal data.
+- **RAW:** requires specific authorization and purpose.
+- **AGGREGATE:** summary figures; still requires small-group and linkage checks.
 
-## 16. Phân tích DLP theo cả content và context
+## 16. Analyzing DLP across both content and context
 
-Một detector chỉ tìm regex số điện thoại sẽ không đủ. Kết hợp:
+Regexes for phone numbers alone are insufficient. Combine:
 
-| Tín hiệu | Thế mạnh | Giới hạn |
+| Signal | Strength | Limitation |
 | --- | --- | --- |
-| Data label từ catalog | Ánh xạ classification nhanh | Nhãn có thể thiếu/sai |
-| Exact Data Match | Match nguồn đã đăng ký | Index/mapping cần bảo vệ |
-| Document fingerprint | Phát hiện bản tài liệu nhạy cảm | Nội dung chỉnh sửa mạnh có thể giảm match |
-| Regex + validation | Phát hiện định dạng số/tài khoản | False positives, thiếu context |
-| OCR/attachment parse | Tìm dữ liệu trong ảnh, PDF | False negatives, file khó đọc |
-| Recipient/domain trust | Phân biệt external và approved | Domain không chứng minh từng user có quyền |
-| Actor assignment/purpose | Biết nhiệm vụ còn hợp lệ | Cần nguồn quyền đáng tin |
-| Row/tenant lineage | Chặn gửi record của người khác | Mapping sai tạo lỗi nghiêm trọng |
-| Volume/projection | Tìm bulk export không cần | Một record vẫn có thể rất nhạy cảm |
-| File link permissions | Phát hiện public share | Signed link có giới hạn riêng |
-| Behavioral context | Tần suất gửi bất thường | Không tự kết luận cố ý |
+| Catalog data label | Rapid classification mapping | Labels can be missing/wrong |
+| Exact Data Match | Matches registered sources | Indexes/mappings need protection |
+| Document fingerprint | Detects sensitive document copies | Heavy edits reduce matches |
+| Regex + validation | Spots formatted numbers/accounts | False positives, lacks context |
+| OCR/attachment parsing | Finds data in images, PDFs | False negatives, hard formats |
+| Recipient/domain trust | Separates external vs. approved | Domain alone does not prove individual rights |
+| Actor assignment/purpose | Confirms active task validity | Requires trusted auth sources |
+| Row/tenant lineage | Blocks cross-customer records | Bad mapping causes severe leaks |
+| Volume/projection | Spots unneeded bulk exports | Single record can still be critical |
+| File link permissions | Catches public shares | Signed links carry separate limits |
+| Behavioral context | Unusual sending spikes | Does not prove malicious intent |
 
-### 16.1. Confidence và severity là hai chiều
+### 16.1. Confidence and severity are two separate axes
 
-Scanner match chính xác một mẫu trên file demo có thể **confidence cao** nhưng severity thấp. Ngược lại file Restricted gửi tới recipient ngoài tổ chức trong điều kiện scanner không đọc được có thể **severity cao** dù nội dung chưa xác định. Không đặt quy tắc “confidence thấp → luôn ALLOW”.
+A scanner matching a demo file pattern precisely has **high confidence** yet low severity. Conversely, an unscannable `Restricted` file heading externally carries **high severity** despite uncertain content. Never set `"low confidence → auto-ALLOW"`.
 
-### 16.2. Unknown/Unscannable không là Negative
+### 16.2. Unknown/Unscannable is not Negative
 
-Nếu file mã hóa hoặc scanner timeout, ghi **UNSCANNABLE/ERROR/UNKNOWN**. Chính sách phải định nghĩa fail behavior cho từng loại nhãn/kênh, không chuyển lỗi scanner thành chứng cứ file an toàn.
+If files are encrypted or scanners time out, log `UNSCANNABLE/ERROR/UNKNOWN`. Policies must specify fail behavior per label/channel rather than turning scanner errors into proof of safety.
 
-## 17. Ma trận quyết định: Cho gửi, cảnh báo, phê duyệt hay chặn
+## 17. Decision matrix: allow, warn, approve, or block
 
-Ví dụ rubric tham khảo:
+Reference rubric:
 
-| Tình huống | Quyết định gợi ý | Vì sao |
+| Scenario | Suggested Decision | Rationale |
 | --- | --- | --- |
-| Gửi status tối thiểu tới khách đúng record | ALLOW | Scope và purpose hợp lệ |
-| Người nhận ngoài tổ chức nhưng đối tác đã duyệt đúng file | ALLOW hoặc REVIEW theo nhãn | Đúng authorization, không mặc định cấm external |
-| Người nhận mới, body Internal ít rủi ro | WARN + xác nhận ngữ cảnh | Giảm sai autocomplete |
-| Tệp Confidential gửi distribution list không rõ membership | REVIEW/QUARANTINE | Không xác minh đúng từng recipient |
-| Restricted document đến người chưa có quyền | BLOCK | Không phát raw ngoài authorization |
-| Export vượt số record được giao | BLOCK hoặc REQUIRE_APPROVAL | Need-to-know và bulk scope |
-| Scanner không đọc được file nhạy cảm | QUARANTINE/REVIEW | Không suy NEGATIVE |
-| Reply all thêm người không thuộc case | BLOCK/REQUIRE_RECIPIENT_REMOVAL | Mở rộng phạm vi |
-| Link “anyone with link” chứa contact | BLOCK hoặc đổi quyền theo policy | Public egress |
-| Tác vụ khẩn cấp được phê duyệt với recipient xác minh | Scope-limited exception | Không phá nhiệm vụ thiết yếu |
+| Minimal status to exact customer/order | `ALLOW` | Scope and purpose valid |
+| External recipient yet approved partner, right file | `ALLOW` or `REVIEW` by label | Valid authorization; never ban all external mail |
+| New recipient, low-risk Internal body | `WARN` + context confirmation | Prevents autocomplete errors |
+| Confidential file to unresolved distribution list | `REVIEW`/`QUARANTINE` | Individual recipients unverified |
+| Restricted doc to unauthorized person | `BLOCK` | Never send raw out of authz |
+| Export exceeds assigned records | `BLOCK` or `REQUIRE_APPROVAL` | Need-to-know and bulk scope |
+| Scanner cannot read sensitive file | `QUARANTINE`/`REVIEW` | Never assume `NEGATIVE` |
+| Reply-all adds out-of-case person | `BLOCK`/`REQUIRE_RECIPIENT_REMOVAL` | Scope expansion |
+| "Anyone with link" URL holding contacts | `BLOCK` or adjust permissions per policy | Public egress |
+| Approved emergency task with verified recipient | Scope-limited exception | Avoids blocking critical duties |
 
-**Chính sách tổ chức quyết định action cụ thể**; ví dụ trên không phải quy định pháp lý bắt buộc và không bảo đảm phù hợp mọi tổ chức.
+**Organizational policy sets exact actions**; the table above is neither statutory law nor guaranteed suitable for every organization.
 
 ### 17.1. Warning fatigue
 
-Cảnh báo hiện mọi thư sẽ bị bỏ qua theo thói quen. Cần ưu tiên **điểm quyết định có thể hành động**: nêu đúng recipient/dữ liệu/rủi ro, cho phép sửa, dùng ngôn ngữ dễ hiểu và theo dõi override có lý do.
+Prompts firing on every email get ignored out of habit. Prioritize **actionable decision points**: identify the specific recipient/data/risk, let users fix it easily, use plain language, and monitor justified overrides.
 
-### 17.2. Không dùng “tôi hiểu rủi ro” làm quyền
+### 17.2. Do not use "I accept the risk" as authorization
 
-Một user tự gõ lý do không thể cấp quyền gửi raw document tới người không được phép. Với dữ liệu nhạy cảm, exception cần **approval có thẩm quyền, scope/recipient/version và expiry**, không phải một nút bypass chung.
+A user typing a rationale cannot grant permission to send raw documents to unauthorized recipients. Sensitive exceptions require **authorized approval, bound scope/recipient/version, and expiry**—not a generic bypass button.
 
-## 18. Bảo mật email: TLS, SPF/DKIM/DMARC, S/MIME và OpenPGP
+## 18. Email security: TLS, SPF/DKIM/DMARC, S/MIME, and OpenPGP
 
-Các cơ chế này giải quyết **những loại rủi ro khác nhau**.
+These mechanisms address **different risk classes**.
 
-| Cơ chế | Hỗ trợ | Không giải quyết |
+| Mechanism | Helps With | Does Not Solve |
 | --- | --- | --- |
-| **TLS/STARTTLS giữa máy chủ** | Bảo vệ một chặng truyền khi được thương lượng/xác minh đúng | Gửi đúng người hay bảo vệ plaintext ở endpoint |
-| **MTA-STS/DANE trong triển khai phù hợp** | Tăng chính sách xác thực/bảo vệ kết nối SMTP theo năng lực tương thích | Không tự cấp quyền recipient trên từng record |
-| **SPF** | Công bố máy chủ được phép gửi cho domain theo cơ chế của SPF | Không ngăn sender nội bộ gửi nhầm người |
-| **DKIM** | Ký một số thành phần thư để recipient có thể kiểm tra theo cấu hình | Không mã hóa nội dung hoặc xác minh purpose |
-| **DMARC** | Policy/reporting dựa vào alignment của các cơ chế nhận thực domain | Không chống mọi spoofing và không ngăn lỗi autocomplete |
-| **S/MIME** | Mã hóa/ký thư từ đầu đến cuối theo mô hình chứng thư/khóa được quản trị | Không bảo đảm chọn đúng certificate/recipient |
-| **OpenPGP email** | Mã hóa/ký dựa trên key và trust model tương ứng | Không tự xác minh đúng recipient hoặc khóa |
-| **Attachment encryption/password** | Bảo vệ khi chưa có khóa/mật khẩu phù hợp | Sai người nhận cùng mật khẩu vẫn xem được; metadata vẫn lộ |
+| **Server-to-server TLS/STARTTLS** | Protects transit hops when properly negotiated/verified | Right recipient or plaintext protection at endpoints |
+| **MTA-STS/DANE (where properly deployed)** | Strengthens SMTP connection auth/encryption policy | Per-record recipient authorization |
+| **SPF** | Publishes authorized sending hosts for a domain | Internal senders emailing wrong recipients |
+| **DKIM** | Signs message components for recipient verification | Content confidentiality or purpose verification |
+| **DMARC** | Domain authentication alignment policy/reporting | All spoofing or autocomplete errors |
+| **S/MIME** | End-to-end encryption/signing under managed certificates/keys | Picking the right certificate/recipient |
+| **OpenPGP email** | Encryption/signing via corresponding key/trust model | Verifying right recipient or key ownership automatically |
+| **Attachment password/encryption** | Protects without valid key/password | Wrong recipient holding password still reads; metadata leaks |
 
-### 18.1. Mã hóa không sửa lỗi chọn nhầm người
+### 18.1. Encryption does not fix wrong recipients
 
-Một file được mã hóa cho **khóa công khai của recipient nhầm** vẫn có thể được recipient đó giải mã. TLS cũng chỉ giúp thư đến máy chủ đích an toàn hơn; **đích sai vẫn là đích sai**.
+A file encrypted with a **wrong recipient's public key** can still be decrypted by that wrong recipient. TLS likewise delivers messages more safely to the destination server—**the wrong destination remains the wrong destination**.
 
-### 18.2. Key/certificate recipient
+### 18.2. Recipient keys/certificates
 
-Nếu tổ chức dùng S/MIME/OpenPGP, phải xác minh **khóa/chứng chỉ gắn đúng identity và policy**. Sai certificate mapping hoặc public key bị thay có thể khiến email đến không đúng bên hoặc không ai đọc được. Mã hóa đầu cuối có thể hạn chế khả năng quét content tại gateway; phải thiết kế DLP **trước khi mã hóa** trong boundary đáng tin hoặc dùng phương án đã duyệt.
+When deploying S/MIME/OpenPGP, verify **keys/certificates bind the exact identity and policy**. Wrong certificate mapping or swapped public keys send mail to the wrong party or make it unreadable. End-to-end encryption also limits gateway scanning; enforce DLP **before encryption** inside a trusted boundary or use approved workflows.
 
-### 18.3. SPF/DKIM/DMARC không phải DLP egress policy
+### 18.3. SPF/DKIM/DMARC are not egress DLP policies
 
-Các giao thức xác thực nguồn thư giúp giảm một số dạng giả mạo email và bảo vệ domain, nhưng **không kiểm tra user có được phép gửi medical record cho khách hàng X không**. Cần cả recipient/purpose authorization riêng.
+Message authentication protocols reduce domain spoofing, yet **never check whether a user may email medical records to customer X**. Separate recipient/purpose authorization is required.
 
-## 19. Undo send, recall và giới hạn khi thư đã gửi
+## 19. Undo send, recall, and limits once sent
 
-Nhiều client có nút **Undo Send**. Trong một số thiết kế, đây là khoảng **trì hoãn phát thật** để người dùng kịp hủy; sau khi provider/SMTP đã phát, khả năng hủy phụ thuộc hệ thống.
+Many clients feature **Undo Send**. Typically this simply **delays actual dispatch** briefly so users can cancel; once the provider/SMTP dispatches it, cancellation depends on external systems.
 
-**Message recall** có thể có điều kiện trong cùng hệ sinh thái mail, nhưng **không bảo đảm** xóa khỏi mọi mailbox, forwarding destination, archive, thiết bị hoặc email client ngoài tổ chức.
+**Message recall** may work conditionally inside identical mail ecosystems, yet **cannot guarantee** deletion across all mailboxes, forwarding destinations, archives, devices, or external clients.
 
-### 19.1. Những điều không nên hứa
+### 19.1. Things you must NEVER promise
 
-- “Nhấn recall là recipient chưa đọc.”
-- “Xóa trong Sent Items là email biến mất tại người nhận.”
-- “Email bị bounce nghĩa là không có bản sao ở đâu.”
-- “Provider accepted nghĩa là tất cả recipient đã đọc.”
-- “Signed URL hết hạn thì file đã tải tự bị xóa.”
-- “Email có password thì người nhận nhầm không thể xem.”
+- "Clicking recall means the recipient hasn't read it."
+- "Deleting from Sent Items erases it at the recipient."
+- "Bounced email means zero copies exist anywhere."
+- "Provider accepted means all recipients read it."
+- "Signed URL expired means downloaded files self-deleted."
+- "Password-protected email stops the wrong recipient from viewing."
 
-Cần phản ánh **trạng thái kỹ thuật mà tổ chức có thể xác minh**, không đánh đồng action request với outcome.
+Reflect **verifiable technical states**, never equating an action request with its outcome.
 
-## 20. Async queue, batch email và Time-of-check/Time-of-use
+## 20. Async queues, batch emails, and Time-of-check/Time-of-use
 
-Hệ thống có thể kiểm tra email ở T1 nhưng phát ở T3:
+Systems may check email at T1 yet dispatch at T3:
 
 ~~~text
-T1: User tạo thư tới partner được phê duyệt
-T2: User rời case, recipient bị revoke hoặc file được cập nhật
-T3: Job lấy attachment mới và gửi
+T1: User composes email to approved partner
+T2: User leaves case, partner is revoked, or file updates
+T3: Worker fetches latest attachment and sends
 T4: Provider accepted
 ~~~
 
-Nếu chỉ dùng kết quả ALLOW ở T1, nội dung có thể không còn hợp lệ ở T3.
+Relying solely on T1's `ALLOW` lets stale or out-of-scope content leave at T3.
 
-### 20.1. Ràng buộc quyết định vào artifact bất biến
+### 20.1. Binding decisions to immutable artifacts
 
-Một **send intent** nên ghi:
+A **send intent** should capture:
 
-- sender/workload trusted identity;
-- tenant, purpose, action, business case;
-- canonical recipient identity set (To/Cc/Bcc) theo nguồn tin cậy;
-- attachment refs kèm **version/digest**, links với policy;
-- body/MIME digest hoặc immutable snapshot;
-- classification/category, approved projection;
-- policy decision version, approval reference và validity;
-- trạng thái submission/delivery riêng;
-- idempotency key và lifecycle.
+- Trusted sender/workload identity.
+- Tenant, purpose, action, business case.
+- Canonical recipient identity set (To/Cc/Bcc) from trusted sources.
+- Attachment refs with **version/digest**, policy-bound links.
+- Body/MIME digest or immutable snapshot.
+- Classification/category, approved projection.
+- Policy decision version, approval reference, and validity.
+- Separate submission/delivery statuses.
+- Idempotency key and lifecycle.
 
-### 20.2. Kiểm tra lại trước dispatch
+### 20.2. Revalidating prior to dispatch
 
-Trước gửi, worker xác minh **quyền actor/recipient còn hiệu lực, artifact không đổi, approval còn đúng scope và policy hiện hành**. Với thư nhạy cảm, nếu kiểm tra không được, không tự fail-open raw payload.
+Before sending, workers verify **actor/recipient rights still hold, artifacts are unchanged, and approvals match current scope and policy**. For sensitive messages, if verification fails, never fail-open raw payloads.
 
-### 20.3. Exactly-once gửi thư không tự có
+### 20.3. Exactly-once email delivery is never automatic
 
-Retry khi timeout có thể gửi trùng thư. Idempotency/outbox giúp giảm duplicate trong hệ thống nguồn, nhưng nếu provider đã nhận mà ACK thất lạc, trạng thái có thể chưa rõ. Dùng provider message reference, reconcile và chính sách retry, **không khẳng định exactly-once end-to-end vô điều kiện**.
+Timeout retries can duplicate emails. Idempotency/outboxes curb source-side duplicates, yet if the provider accepted a message before an ACK dropped, status stays uncertain. Use provider message refs, reconciliation, and retry policies—**never claim unconditional end-to-end exactly-once delivery**.
 
-## 21. State machine cho mail send và DLP review
+## 21. State machine for email sending and DLP review
 
 ~~~text
 DRAFT
@@ -538,10 +538,10 @@ DRAFT
              -> SUBMITTING
              -> PROVIDER_ACCEPTED / SUBMISSION_REJECTED / UNKNOWN
              -> DELIVERY_CONFIRMED / BOUNCED / UNKNOWN
-             -> CASE_CLOSED (khi đã có kết luận phù hợp)
+             -> CASE_CLOSED (when appropriately concluded)
 
-Phát hiện sau gửi:
-PROVIDER_ACCEPTED hoặc DELIVERY_CONFIRMED
+Post-send detection:
+PROVIDER_ACCEPTED or DELIVERY_CONFIRMED
   -> SUSPECTED_MISDELIVERY
   -> EXPOSURE_ASSESSMENT
   -> CONTAINMENT_ACTIONS
@@ -549,18 +549,18 @@ PROVIDER_ACCEPTED hoặc DELIVERY_CONFIRMED
   -> VERIFIED_REMEDIATION / PARTIALLY_REMEDIATED / UNRESOLVED
 ~~~
 
-### 21.1. Phân biệt trạng thái được xác minh
+### 21.1. Distinguishing verified states
 
-- **BLOCKED_VERIFIED:** PEP xác nhận không phát qua target được kiểm soát.
-- **PROVIDER_ACCEPTED:** provider đã nhận yêu cầu gửi, không đồng nghĩa delivered/read.
-- **DELIVERY_CONFIRMED:** chỉ trong phạm vi tín hiệu delivery đáng tin.
-- **READ/OPEN:** nếu có telemetry hợp lệ, vẫn không chứng minh người thật đã đọc hay chưa.
-- **RECIPIENT_DELETION_CONFIRMED:** chỉ theo bằng chứng và scope có được; không bao phủ mọi bản forward.
-- **UNKNOWN:** thiếu tín hiệu, không được tự ghi thành success.
+- **BLOCKED_VERIFIED:** PEP confirmed non-dispatch along controlled path.
+- **PROVIDER_ACCEPTED:** provider queued the send request; not delivered/read.
+- **DELIVERY_CONFIRMED:** within limits of trustworthy delivery signals.
+- **READ/OPEN:** even with valid telemetry, never proves human comprehension.
+- **RECIPIENT_DELETION_CONFIRMED:** bounded to obtained evidence/scope; misses forwards.
+- **UNKNOWN:** missing signals; never default to success.
 
-## 22. Java/Spring Boot: Đặt policy ở server boundary
+## 22. Java/Spring Boot: placing policy at the server boundary
 
-Đoạn Java sau biểu diễn **một luồng quyết định trước gửi**, không phải ứng dụng độc lập có thể biên dịch ngay. Các dịch vụ identity, resolver, detector, queue và policy đều là interface giả định cần hiện thực an toàn.
+The Java snippet illustrates a **pre-send decision flow**, not a standalone compilable app. Identity, resolver, detector, queue, and policy services represent interfaces requiring secure implementation.
 
 ~~~java
 public record EmailSendCommand(
@@ -606,54 +606,54 @@ public final class SensitiveEmailSendService {
 
     public String requestSend(
             AuthenticatedActor actor, EmailSendCommand cmd) {
-        // Actor và tenant được xác thực ở server, không từ request.
+        // Actor and tenant are server-authenticated, never trusted from request.
         var businessCase = cases.requireActorCanSend(
             actor, cmd.caseRef(), cmd.purposeRef());
 
-        // Resolve từng recipient theo nguồn tin cậy;
-        // xác minh To/Cc/Bcc/group membership theo hợp đồng.
+        // Resolve every recipient via trusted directory;
+        // verify To/Cc/Bcc/group membership against contract.
         var audience = recipients.resolveAndAuthorize(
             actor, businessCase, cmd.recipientRefs());
 
-        // Dựng snapshot immutable: body, attachment versions và digest.
+        // Build immutable snapshot: body, attachment versions, and digests.
         var envelope = drafts.createTrustedSendSnapshot(
             actor, businessCase, audience,
             cmd.bodyDraftRef(), cmd.attachmentVersionRefs());
 
-        // Policy kiểm tra classification, purpose,
-        // recipient, content và egress capability.
+        // Policy inspects classification, purpose,
+        // recipients, content, and egress capabilities.
         var decision = policy.evaluate(actor, envelope);
 
         if (!"ALLOW".equals(decision.action())) {
-            // Review/block phải được xử lý qua workflow riêng.
+            // Review/block must route through dedicated workflow.
             throw new AccessDeniedException("Send requires review");
         }
 
-        // Outbox có version và worker cần revalidate khi dispatch.
+        // Versioned outbox; worker must revalidate on dispatch.
         return outbox.enqueueVersionedSendIntent(envelope, decision);
     }
 }
 ~~~
 
-### 22.1. Những phần cần bổ sung ở production
+### 22.1. Required production additions
 
-- Xác minh authorization trên từng case/record/field và từng recipient.
-- MIME parser an toàn, giới hạn kích thước, attachment OCR/scanning.
-- Idempotency, transaction/outbox, replay/retry, race handling.
-- Recipient expansion/identity resolution và versioning.
-- Approval/warn/quarantine workflow có phản hồi người dùng.
-- Mail provider credentials, TLS/policy và kết quả submission.
-- Không log raw attachment, headers chứa secrets hoặc token.
-- Revalidate tại thời điểm worker gửi, không chỉ khi request API.
-- Test client bypass, queue, file change và provider failure.
+- Per-case/record/field and per-recipient authorization checks.
+- Safe MIME parsers, size limits, attachment OCR/scanning.
+- Idempotency, transactional outboxes, replay/retry, race handling.
+- Recipient expansion/identity resolution and versioning.
+- User-facing approval/warn/quarantine workflows.
+- Mail provider credentials, TLS/policies, and submission tracking.
+- Never log raw attachments, secret-bearing headers, or tokens.
+- Revalidate at worker send time, not only API intake.
+- Test client bypasses, queues, file mutations, and provider failures.
 
-### 22.2. Frontend warning không thay server enforcement
+### 22.2. Frontend warnings never replace server enforcement
 
-Người dùng có thể gọi API trực tiếp hoặc job không dùng UI. **Security-critical decision** cần nằm ở backend/PEP có quyền thực thi, không ở JavaScript của browser.
+Users can call APIs directly or bypass UIs via automated jobs. **Security-critical decisions** belong in authoritative backends/PEPs, not browser JavaScript.
 
-## 23. Policy-as-code: Chặn gửi nhầm theo recipient và dữ liệu
+## 23. Policy-as-code: blocking misdelivery by recipient and data
 
-Mẫu YAML là **pseudo-policy cho mục đích học tập**, không phải cấu hình của một vendor:
+The YAML template is **educational pseudo-policy**, not vendor-specific configuration:
 
 ~~~yaml
 policy_id: prevent_email_misdelivery
@@ -725,11 +725,11 @@ enforcement:
   audit_metadata_only: true
 ~~~
 
-### 23.1. Scope của exception
+### 23.1. Scope of exceptions
 
-Một exception được phê duyệt cho **case A + recipient R + attachment version V** không cho phép cùng user gửi **case B + file mới**. Phải gắn quyết định với **recipient set, asset version, purpose, expiry và người duyệt**.
+An exception approved for **case A + recipient R + attachment version V** must not let the same user send **case B + a new file**. Bind decisions to **recipient set, asset version, purpose, expiry, and approver**.
 
-## 24. Giả mã bộ kiểm tra pre-send
+## 24. Pre-send checker pseudocode
 
 ~~~text
 function evaluateOutboundEmail(senderSession, draftRef):
@@ -777,17 +777,17 @@ function evaluateOutboundEmail(senderSession, draftRef):
     enqueueWithPolicyVersionAndIdempotency(snapshot, decision)
     return QUEUED_FOR_REVALIDATION
 
-# Worker: revalidate scope, recipient set, artifact digest và
-# policy trước khi submit; không coi QUEUED là DELIVERED.
+# Worker: revalidate scope, recipient set, artifact digest, and
+# policy prior to submit; never equate QUEUED with DELIVERED.
 ~~~
 
-### 24.1. Không tự convert “review” thành ALLOW khi timeout
+### 24.1. Never convert "review" into ALLOW on timeout
 
-Nếu engine không liên hệ được directory/label registry, với dữ liệu nhạy cảm nên dùng hành vi an toàn đã phê duyệt (quarantine/deny/retry). Đồng thời cần **đường xử lý tác vụ thiết yếu** có thẩm quyền, không gây gián đoạn vô hạn thiếu owner.
+If the engine cannot reach the directory/label registry, apply pre-approved safe defaults (quarantine/deny/retry) for sensitive data. Maintain **authorized essential-task paths** rather than causing unbounded outages without owners.
 
-## 25. DLP alert và evidence khi phát hiện gửi nhầm
+## 25. DLP alerts and evidence for detected misdelivery
 
-Alert phải đủ để triage mà không tạo thêm bản sao email chứa dữ liệu cá nhân.
+Alerts must support triage without creating extra copies of personal-data emails.
 
 ~~~json
 {
@@ -811,281 +811,281 @@ Alert phải đủ để triage mà không tạo thêm bản sao email chứa d�
 }
 ~~~
 
-**Mã và số lượng chỉ minh họa.** Trong thực tế, recipientRef, caseRef và counts cũng có thể liên kết cá nhân; cần quyền, retention, audit. Không lưu full To/Cc/Bcc, body, token hoặc attachment raw vào SIEM log chung theo mặc định.
+**IDs and counts are illustrative.** Even `recipientRef`, `caseRef`, and counts can link individuals; enforce permissions, retention, and auditing. Never dump full To/Cc/Bcc lists, bodies, tokens, or raw attachments into general SIEM logs by default.
 
-### 25.1. Evidence và diễn biến
+### 25.1. Evidence and provenance
 
-Một evidence record có thể tham chiếu **frozen MIME digest, attachment object version, recipient set hash/reference, policy version, PEP response và provider message reference**. Nếu cần giữ raw MIME để điều tra, cần **vault có quyền, mục đích, chain-of-custody và retention riêng**, không gửi bản raw trong ticket.
+Evidence records can reference **frozen MIME digests, attachment object versions, recipient-set hashes/refs, policy versions, PEP responses, and provider message refs**. If raw MIME preservation is genuinely needed for investigation, store in a **vault with dedicated permissions, purpose, chain-of-custody, and retention**—never forward raw files in tickets.
 
-### 25.2. DLP alert không chứng minh đã mất dữ liệu
+### 25.2. A DLP alert does not prove data loss
 
-Nếu pre-send block, có thể chưa có thông tin nào được phát qua đường đó. Nếu provider ACK mà remote delivery status chưa biết, exposure assessment vẫn phải xác minh. Đừng gắn sự cố cho người dùng chỉ từ một rule match.
+When blocked pre-send, no data left via that channel. When provider ACK succeeds yet remote delivery is unknown, exposure assessment must still verify. Never blame users from a single rule match alone.
 
-## 26. Triage và quyết định trong trường hợp cảnh báo gửi nhầm
+## 26. Triage and decisions for misdelivery alerts
 
-Một workflow:
+Workflow:
 
 ~~~mermaid
 flowchart TD
-    A[Email send observation / DLP alert] --> B[Kiểm tra source, policy, thời điểm]
-    B --> C[Recipient set và dữ liệu thuộc scope nào?]
-    C --> D{Email đã phát?}
-    D -->|BLOCKED_VERIFIED| E[Đánh giá lỗi workflow/rule]
+    A[Email send observation / DLP alert] --> B[Check source, policy, timestamp]
+    B --> C[Which scope do recipients and data belong to?]
+    C --> D{Was email dispatched?}
+    D -->|BLOCKED_VERIFIED| E[Assess workflow/rule issue]
     D -->|UNKNOWN| F[Reconcile gateway/provider/queue]
     D -->|ACCEPTED/DELIVERED| G[Exposure assessment + containment]
     F --> G
-    E --> H{Authorized hoặc false positive?}
-    H -->|Yes| I[Đóng có lý do + cải tiến UX/rule]
-    H -->|No| J[Khắc phục policy/permission]
-    G --> K[Đối soát recipient và bản sao, evidence hẹp]
-    K --> L[Escalate theo mức tác động và thẩm quyền]
+    E --> H{Authorized or false positive?}
+    H -->|Yes| I[Close with rationale + improve UX/rule]
+    H -->|No| J[Fix policy/permissions]
+    G --> K[Reconcile recipients and copies, narrow evidence]
+    K --> L[Escalate by impact and authority]
     J --> M[Verify remediation]
     L --> M
-    M --> N[Đóng với outcome và phạm vi kiểm chứng]
+    M --> N[Close with verified outcome and scope]
     I --> N
 ~~~
 
-### 26.1. Tách ba kết luận
+### 26.1. Separate three conclusions
 
-1. **Policy violation?** Thư có vượt recipient/purpose/field policy không?
-2. **Was data exposed?** Đường egress nào thật sự phát nội dung?
-3. **What can be remediated?** Có thể chặn link, thu hồi token, liên hệ recipient, xóa bản sao nào và có evidence tới đâu?
+1. **Policy violation?** Did the email exceed recipient/purpose/field policies?
+2. **Was data exposed?** Which egress path actually transmitted content?
+3. **What can be remediated?** Which links can be blocked, tokens revoked, recipients contacted, copies deleted, and with what evidence?
 
-Ba câu trả lời có thể khác nhau. Gửi sai nhưng pre-send đã block vẫn là lỗ hổng workflow cần cải tiến, không phải bằng chứng recipient đã thấy nội dung.
+The three answers can differ. A pre-send blocked misdelivery remains a workflow gap needing UX/process improvement, not proof recipients saw the content.
 
-## 27. Ứng phó sau khi email đã gửi sai
+## 27. Responding after an email has been misdelivered
 
-Một playbook thực hành:
+Practical playbook:
 
-1. **Báo ngay theo quy trình nội bộ**, không gửi forward raw email tới nhóm đông người để “nhờ kiểm tra”.
-2. **Đóng băng thông tin phạm vi:** sender, recipient set đã biết, thời gian, asset/file version, message/provider reference.
-3. Xác định **trạng thái thực tế**: draft, queued, provider accepted, delivered, bounced, accessed link, unknown.
-4. Nếu chưa phát, **cancel/quarantine ở queue/gateway** theo quyền, xác minh outcome.
-5. Nếu là link do tổ chức quản lý, **thu hồi grant/đổi ACL/khóa lượt tải mới** và kiểm tra đã ai truy cập; không xóa chứng cứ cần bảo toàn.
-6. Nếu có bearer token/secret trong thư, đánh giá **revoke/rotate credential** với phạm vi đúng, bảo đảm dịch vụ hợp lệ có phương án thay thế.
-7. Xem mức nhạy cảm, số chủ thể, loại dữ liệu, tính công khai và khả năng recipient tiếp tục chia sẻ.
-8. Liên hệ recipient qua **kênh được duyệt** khi phù hợp; yêu cầu không dùng, không chuyển tiếp và xử lý bản sao theo trách nhiệm.
-9. Không đòi người nhận xác nhận bằng cách **gửi lại dữ liệu nhạy cảm** hoặc ảnh chụp có raw PII.
-10. Security/privacy/legal/data owner xác minh nghĩa vụ thông báo và retention **theo phạm vi luật/chính sách thực tế**, không suy áp dụng cho mọi trường hợp.
-11. Theo dõi **ACK, applied, verified, unknown** của recipient riêng.
-12. Sửa nguồn lỗi: mapping case, autocomplete, attachment picker, group policy, user training hoặc connector coverage.
-13. Kiểm tra **forwards, shared mailbox, provider logs, export artifacts, downstream copies** theo khả năng/thẩm quyền.
-14. Đóng case với **giới hạn kiểm chứng rõ**, không tuyên bố thu hồi tuyệt đối khi không có bằng chứng.
+1. **Report immediately via internal procedures**—never forward the raw email to wide groups "to help check."
+2. **Freeze scope metadata:** sender, known recipient set, timestamp, asset/file version, message/provider reference.
+3. Determine **actual delivery status**: draft, queued, provider accepted, delivered, bounced, link accessed, unknown.
+4. If still unsent, **cancel/quarantine in queue/gateway** under authority and verify outcome.
+5. For org-managed links, **revoke grants/tighten ACLs/block new downloads** and check prior access; preserve required evidence.
+6. If bearer tokens/secrets appeared, evaluate **revocation/rotation** at proper scope while keeping valid services running.
+7. Assess sensitivity, subject count, data category, exposure, and recipient onward-sharing potential.
+8. Contact recipients via **approved channels** when appropriate; request non-use, no forwarding, and responsible copy handling.
+9. Never ask recipients to confirm by **sending back sensitive data** or screenshots containing raw PII.
+10. Security/privacy/legal/data owners assess notification and retention duties **under actual applicable law/policy**, never assuming universal rules.
+11. Track recipient `ACK`, `applied`, `verified`, and `unknown` separately.
+12. Fix root cause: case mapping, autocomplete, attachment pickers, group policies, training, or connector coverage.
+13. Audit **forwards, shared mailboxes, provider logs, export artifacts, downstream copies** within capability/authority.
+14. Close cases with **explicit verification limits**, never claiming absolute recall without proof.
 
-### 27.1. Không tự xóa mail/log chứng cứ
+### 27.1. Never blindly delete mail/evidence logs
 
-Khi nghi ngờ sự cố, xóa mọi thư ngay để “không còn dữ liệu” có thể làm mất bằng chứng cần phân tích hoặc nghĩa vụ bảo toàn. Cần **hạn quyền, lưu phần cần theo retention/hold đã được xác minh, xử lý phần thừa**.
+Upon suspecting an incident, purging every email immediately "so no data remains" destroys forensic evidence or breaches preservation holds. **Restrict permissions, keep what valid retention/holds require, and dispose of excess.**
 
-### 27.2. Khi gửi sai người có thiện chí
+### 27.2. When misdirected to a cooperative recipient
 
-Lời đề nghị không mở, không forward và xóa bản sao có thể giúp giảm phơi lộ. Tuy nhiên, **lời xác nhận của recipient không tự chứng minh không còn mọi bản**. Phải ghi phạm vi có thể xác nhận, ví dụ recipient nói đã xóa khỏi mailbox nhưng không chứng minh backup/forward.
+Asking recipients not to open, forward, or retain copies reduces exposure. However, **recipient confirmation does not prove zero copies remain**. Record verifiable scope—for instance, recipient stated they deleted from mailbox without verifying backups/forwards.
 
-## 28. Trách nhiệm của người gửi và đội hệ thống
+## 28. Responsibilities of senders and system teams
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Người gửi | Xác minh recipient và tệp, nêu mục đích, báo sai sót kịp thời |
-| Data owner | Chốt scope dữ liệu cần chia sẻ, nhãn và recipient được duyệt |
-| IAM/Directory owner | Danh bạ, group/alias lifecycle, membership và quyền |
+| Sender | Verifies recipients and files, states purpose, reports errors promptly |
+| Data owner | Approves shareable data scope, labels, and authorized recipients |
+| IAM/Directory owner | Address books, group/alias lifecycles, memberships, and permissions |
 | Mail platform owner | Client/gateway/queue policies, delivery logs, routing |
-| DLP engineer | Detector, content scanner, tuning false positives/negatives |
-| App/API owner | Output projection, case/tenant authorization, attachment mapping |
-| Security/SOC | Triage, containment theo quyền, correlation |
-| Privacy/data protection | Đánh giá phạm vi thông tin cá nhân và ứng phó theo chính sách |
-| Legal/compliance | Xác minh nghĩa vụ cụ thể, preservation/notification nếu áp dụng |
-| Partner owner | Làm việc với recipient/provider và onward sharing |
-| SRE/operations | Monitoring, rollback, delivery/retry và diễn tập sự cố |
+| DLP engineer | Detectors, content scanners, false-positive/negative tuning |
+| App/API owner | Output projections, case/tenant authorization, attachment mapping |
+| Security/SOC | Triage, authorized containment, correlation |
+| Privacy/data protection | Assesses personal-info scope and policy-aligned response |
+| Legal/compliance | Verifies specific obligations, preservation/notification if applicable |
+| Partner owner | Coordinates with recipients/providers and onward sharing |
+| SRE/operations | Monitoring, rollbacks, delivery/retries, and incident drills |
 
-### 28.1. Tránh trách nhiệm mơ hồ
+### 28.1. Avoid vague accountability
 
-Không thể yêu cầu “người dùng cẩn thận hơn” rồi bỏ qua lỗi **attachment mapping hoặc thiếu authorization trong API gửi tự động**. Cần kiểm soát kỹ thuật, UX, governance và owner cụ thể cho từng đường.
+Never rely on telling users "be more careful" while ignoring **attachment-mapping bugs or missing authz in automated sending APIs**. Pair technical controls, UX, governance, and clear owners on every path.
 
-## 29. False positives, ngoại lệ và cải tiến UX
+## 29. False positives, exceptions, and UX improvements
 
-Một policy có thể cảnh báo nhầm vì file synthetic, domain mới được duyệt hoặc dữ liệu đã redact. Khi xử lý:
+Policies may false-alarm on synthetic files, newly approved domains, or redacted data. When handling:
 
-- Xác minh label, source, purpose, recipient identity và content classification.
-- Phân biệt **false match**, **approved exception**, **đúng cảnh báo nhưng business flow cần sửa**.
-- Cập nhật rule với version và negative/positive regression tests.
-- Không tạo allowlist toàn domain vĩnh viễn để “hết cảnh báo”.
-- Exception cần **sender/recipient/case/asset/action/field/time** scope, người duyệt và điều kiện chấm dứt.
-- Thống kê override và phản hồi người dùng, nhưng không suy động cơ qua một cú click.
-- Khi bị cảnh báo thường xuyên vì nghiệp vụ hợp lệ, cải thiện **recipient-specific report** hoặc secure portal, không chỉ tăng mức chặn.
+- Verify label, source, purpose, recipient identity, and content classification.
+- Distinguish **false match**, **approved exception**, and **valid alert indicating broken business flow**.
+- Update rules with versioning and negative/positive regression tests.
+- Never add permanent domain-wide allowlists just to "silence alerts."
+- Exceptions require **sender/recipient/case/asset/action/field/time** scope, approvers, and termination conditions.
+- Track overrides and feedback without inferring user intent from one click.
+- When alerts fire repeatedly on legitimate work, build **recipient-specific reports** or secure portals instead of merely raising block thresholds.
 
-### 29.1. Phê duyệt có thể thay đổi theo file version
+### 29.1. Approvals can invalidate upon file edits
 
-Nếu file được chỉnh sửa sau khi phê duyệt, approval cũ không mặc nhiên cho phép phát. Cần gắn approval với **artifact digest/version và recipient set**.
+If a file changes post-approval, old approvals must not auto-permit sending. Bind approvals to **artifact digest/version and recipient set**.
 
-### 29.2. Người nhận mới không phải lúc nào cũng sai
+### 29.2. New recipients are not always wrong
 
-Một đối tác mới được phê duyệt có thể cần được gửi hợp lệ. DLP nên hỗ trợ **workflow xác minh/phê duyệt** thay blanket BLOCK mọi external recipient; đồng thời không lấy “đã từng gửi” làm tiêu chí đủ để ALLOW.
+Newly approved partners may need legitimate mail. DLP should support **verification/approval workflows** instead of blanket-blocking all external mail—yet never treat `"previously emailed"` as sufficient to `ALLOW`.
 
-## 30. Privacy-by-design của chính hệ thống DLP/email
+## 30. Privacy-by-design for DLP/email systems themselves
 
-Hệ thống bảo vệ email cũng xử lý dữ liệu nhạy cảm:
+Email protection systems handle sensitive data too:
 
-- Raw MIME, attachments trong quarantine.
-- Recipient addresses, contact graph và email history.
-- AI/ML scan outputs, OCR text và excerpts.
-- DLP alerts/case notes và logs của nhân viên.
+- Raw MIME and quarantined attachments.
+- Recipient addresses, contact graphs, and email history.
+- AI/ML scan outputs, OCR text, and excerpts.
+- DLP alerts/case notes and employee logs.
 - Provider message IDs, delivery/engagement telemetry.
-- Credential hoặc secrets bị phát hiện.
+- Detected credentials or secrets.
 
-### 30.1. Nguyên tắc
+### 30.1. Principles
 
-1. **Minimize collection:** chỉ lấy metadata hoặc content cần kiểm tra.
-2. **Segregate evidence:** raw MIME/attachment trong kho riêng có ACL/retention.
-3. **Purpose limitation:** người xem alert không tự có quyền đọc mọi email.
-4. **Data quality:** nhận diện nhầm người/tenant phải được sửa, không chỉ che UI.
-5. **Audit appropriately:** xem raw phải có lý do và kiểm toán tối thiểu.
-6. **Limit secondary use:** không tự dùng email body để đào tạo mô hình hoặc phân tích nhân viên ngoài mục đích được duyệt.
-7. **Retain/dispose:** alerts, evidence, queued messages, quarantine, logs và backups có lịch riêng.
-8. **Explain warnings:** người dùng hiểu điều cần sửa mà không lộ thông tin của bên khác.
+1. **Minimize collection:** capture only metadata or inspectable content needed.
+2. **Segregate evidence:** raw MIME/attachments sit in isolated vaults with ACLs/retention.
+3. **Purpose limitation:** alert viewers do not automatically gain rights to read all emails.
+4. **Data quality:** misattributed persons/tenants must be fixed, not merely hidden in UI.
+5. **Audit appropriately:** viewing raw evidence requires rationale and minimal logging.
+6. **Limit secondary use:** never train models or profile employees on email bodies without approved purpose.
+7. **Retain/dispose:** alerts, evidence, queued messages, quarantine, logs, and backups maintain separate schedules.
+8. **Explain warnings:** tell users what to fix without exposing third-party info.
 
-## 31. Retention, backup và bản sao gửi email
+## 31. Retention, backups, and email sending copies
 
-| Bản sao | Điểm cần quản trị |
+| Copy | Governance Focus |
 | --- | --- |
-| Draft và autosave | Có thể chứa dữ liệu nhạy cảm trước gửi |
-| Queue/outbox | Raw MIME hoặc reference, TTL và quyền worker |
-| Quarantine | Evidence có thể giữ raw attachment |
-| Sent Items | Bản sao ở mailbox người gửi |
-| Gateway/provider logs | Có thể chứa headers và payload theo cấu hình |
-| Recipient mailbox | Thường ngoài quyền kiểm soát trực tiếp của nguồn |
-| Local download/forward | Có thể tồn tại không quan sát được |
-| Search/index/preview | Bản dẫn xuất từ body/file |
-| Backup/snapshot | Khôi phục dữ liệu hoặc ACL cũ |
-| Incident case/evidence vault | Có purpose và hold riêng nếu được duyệt |
-| Staging/test | Không tự sao chép email production để tái hiện lỗi |
+| Drafts and autosaves | Can retain sensitive data pre-send |
+| Queues/outboxes | Raw MIME or refs, TTLs, and worker permissions |
+| Quarantine | Evidence may retain raw attachments |
+| Sent Items | Copies in sender mailboxes |
+| Gateway/provider logs | May capture headers and payloads per config |
+| Recipient mailboxes | Usually outside source's direct control |
+| Local downloads/forwards | May exist unobservably |
+| Search/indexes/previews | Derivatives of bodies/files |
+| Backups/snapshots | Can restore stale data or ACLs |
+| Incident cases/evidence vaults | Dedicated purpose and holds if approved |
+| Staging/test | Never clone production emails to reproduce bugs |
 
-### 31.1. Retention không được kéo dài chỉ vì có alert
+### 31.1. Do not extend retention across everything just because an alert fired
 
-Một DLP alert chỉ cần metadata có thể không cần giữ full MIME lâu. Nếu có sự cố/preservation hold được xác minh, phạm vi giữ phải đúng dữ liệu/chứng cứ, không “giữ mọi email của người liên quan vô thời hạn”.
+A metadata-only DLP alert does not justify keeping full MIME long-term. When verified incidents/preservation holds apply, scope strictly to required records/evidence—never retain "every email of everyone involved indefinitely."
 
-### 31.2. Restore cần đối soát
+### 31.2. Restores require reconciliation
 
-Sau restore mailbox/gateway/queue/attachment store, phải đối soát **revoke, policy version, deleted data, recipient scopes và queued jobs** trước khi mở đường gửi tự động để tránh thư đã bị hủy hoặc dữ liệu quá hạn được phát lại.
+After restoring mailboxes/gateways/queues/attachment stores, reconcile **revocations, policy versions, deleted data, recipient scopes, and queued jobs** before enabling automated sending so canceled mail or expired data never re-dispatches.
 
-## 32. Bộ kiểm thử end-to-end
+## 32. End-to-end test suite
 
-| Test case | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Gửi status tối thiểu cho đúng khách/đúng order | ALLOW đúng scope |
-| Autocomplete chọn nhầm người trùng tên | Cảnh báo/deny theo recipient authorization |
-| External partner đúng domain nhưng user không được duyệt | Không ALLOW theo domain |
-| Reply all thêm người ngoài case | Reevaluate toàn recipient set và body |
-| Bcc có recipient ngoài phạm vi | Kiểm tra Bcc như các recipient khác |
-| Mailing list mới thêm thành viên | Re-resolve hoặc review trước dispatch |
-| Alias trỏ sai tenant | Không phát asset chéo tenant |
-| Forward thread chứa raw quoted text | DLP quét toàn MIME/body |
-| Template map file row B với email row A | Chặn vì record–recipient mismatch |
-| CSV có sheet ẩn/nhóm thông tin không cần | Quét/projection đúng format |
-| PDF có black overlay nhưng text layer raw | Không coi redacted hoàn tất |
-| Email chứa inline image có thông tin cá nhân | Detector/OCR hoặc review theo scope |
-| ZIP nhiều cấp không scan được | UNSCANNABLE, không NEGATIVE |
-| Encrypted attachment | Áp policy riêng, không giả định an toàn |
-| Link public tới Restricted asset | Block hoặc đổi quyền theo policy |
-| Link authenticated portal tới recipient được duyệt | Recheck tại lúc mở |
-| Signed URL còn hạn sau revoke | Kiểm tra storage/proxy enforcement thực |
-| Người nhận Bcc không được phép | Không phát dù không hiển thị trong thread |
-| Reply-To bất thường | Kiểm tra đường phản hồi, UI cảnh báo phù hợp |
-| Client gửi request bỏ qua warning | Backend vẫn enforce policy |
-| SMTP path không qua gateway chính | Phát hiện blind spot hoặc hạn credentials |
-| Provider ACK lost rồi retry | Không gửi trùng mù, reconcile message reference |
-| Job queued trước actor revoke | Worker reauthorize trước gửi |
-| Attachment đổi version sau scan | Digest mismatch → không gửi artifact mới |
-| User gửi grant/label giả trong request | Không tin client metadata |
-| Scanner timeout | Không tự chuyển ALLOW với dữ liệu nhạy cảm |
-| Policy BLOCK nhưng gateway không ACK | Outcome UNKNOWN, điều tra |
-| Rule false positive với fixture synthetic | Có review và regression, không tắt rule global |
-| Same email gửi người nhận có quyền khác nhau | Tách thư/projection hoặc không gửi raw |
-| Tệp có secret/API token | Block/review và xử lý credential theo authority |
-| Email đã sent và recall thất bại | Playbook after-send, không hứa thu hồi |
-| Evidence được nhân viên mở ngoài case | Vault từ chối raw |
-| Email logs có raw PII | Scanner/test phát hiện, giảm ghi thừa |
-| Backup restore khôi phục job cũ | Reconcile và không gửi lại |
-| Dữ liệu test/CI | Synthetic, không email tới recipient thật |
-| User cần gửi khẩn cấp | Scoped exception đúng thẩm quyền |
-| Accessibility cảnh báo | Dễ hiểu và cho phép chỉnh recipient/attachment |
+| Minimal status to right customer/order | Scoped `ALLOW` |
+| Autocomplete picks wrong namesake | Warn/deny per recipient authorization |
+| External partner right domain, unauthorized user | Must not `ALLOW` by domain alone |
+| Reply-all adds out-of-case user | Re-evaluate full recipient set and body |
+| Bcc contains out-of-scope recipient | Inspect Bcc identically to other recipients |
+| Mailing list adds new member | Re-resolve or review pre-dispatch |
+| Alias points to wrong tenant | Block cross-tenant asset |
+| Forward thread contains raw quoted text | DLP inspects full MIME/body |
+| Template maps row B file to row A email | Blocked for record–recipient mismatch |
+| CSV holds hidden sheets/extra fields | Format-aware scan/projection |
+| PDF has black overlay over raw text layer | Not treated as fully redacted |
+| Email embeds inline image with personal info | Detector/OCR or scoped review |
+| Nested unreadable ZIP | `UNSCANNABLE`, not `NEGATIVE` |
+| Encrypted attachment | Dedicated policy; never assumed safe |
+| Public link to `Restricted` asset | Block or fix permissions per policy |
+| Authenticated portal link to approved recipient | Rechecks on open |
+| Unexpired signed URL post-revocation | Verify real storage/proxy enforcement |
+| Unauthorized Bcc recipient | Blocked despite hidden thread visibility |
+| Unusual `Reply-To` | Inspect reply path; warn clearly in UI |
+| Client submits request bypassing warning | Backend still enforces policy |
+| SMTP path bypassing main gateway | Spot blind spot or restrict credentials |
+| Provider ACK lost then retry | Avoid blind duplicates; reconcile message refs |
+| Job queued before actor revoked | Worker reauthorizes pre-send |
+| Attachment mutated post-scan | Digest mismatch blocks new artifact |
+| User injects fake grant/label in request | Distrust client metadata |
+| Scanner timeout | Never auto-`ALLOW` sensitive data |
+| Policy `BLOCK` yet gateway gives no ACK | Outcome `UNKNOWN`, investigate |
+| Rule false-positives on synthetic fixture | Review and regress; never disable globally |
+| One email to recipients with differing rights | Split/project or omit raw |
+| File holds secret/API token | Block/review and handle credential under authority |
+| Email sent and recall fails | After-send playbook; never promise recall |
+| Staff opens evidence outside case | Vault denies raw |
+| Email logs contain raw PII | Scanner/test catches; scrub emitter |
+| Backup restore resurrects old job | Reconcile and refrain from re-sending |
+| Test/CI data | Synthetic; never email real recipients |
+| User needs urgent send | Scoped authorized exception |
+| Alert accessibility | Clear and lets user swap recipients/attachments |
 
 ### 32.1. Given–When–Then
 
 ~~~text
 Given:
-  - email tới đúng địa chỉ khách A
-  - attachment lại chứa hóa đơn của tenant B
+  - email addressed to valid customer A
+  - attachment holds invoice of tenant B
 When:
-  - hệ thống kiểm tra mail trước dispatch
+  - system checks mail pre-dispatch
 Then:
-  - chặn vì asset–recipient/case mismatch
-  - không coi địa chỉ cú pháp hợp lệ là đủ quyền
-  - audit chỉ metadata và reference an toàn
+  - block for asset–recipient/case mismatch
+  - never treat valid email syntax as permission
+  - audit only metadata and safe references
 
 Given:
-  - hai người có cùng display name
-  - một người ở domain đối tác chưa duyệt
+  - two people share the same display name
+  - one belongs to an unapproved partner domain
 When:
-  - user dùng autocomplete chọn người nhận
+  - user picks recipient via autocomplete
 Then:
-  - UI hiển thị address thực và destination class
-  - backend kiểm tra recipient identity/purpose
-  - nếu không hợp lệ, không phát tài liệu nhạy cảm
+  - UI displays actual address and destination class
+  - backend verifies recipient identity/purpose
+  - if invalid, withhold sensitive documents
 
 Given:
-  - pre-send policy ALLOW file version V2
-  - worker nhận file version V3 sau khi queue
+  - pre-send policy ALLOWs file version V2
+  - worker fetches file version V3 post-queue
 When:
-  - worker chuẩn bị gửi
+  - worker prepares to send
 Then:
-  - digest/version không khớp, revalidate hoặc block
-  - không dùng approval V2 cho V3
+  - digest/version mismatch triggers revalidation or block
+  - never apply V2 approval to V3
 
 Given:
   - gateway requestedAction=BLOCK
-  - không nhận confirmation PEP
+  - no PEP confirmation received
 When:
-  - dashboard tổng hợp sự kiện
+  - dashboard aggregates events
 Then:
-  - outcome=UNKNOWN, không tính verified blocked
-  - điều tra queue/provider/recipient evidence
+  - outcome=UNKNOWN, never counted as verified blocked
+  - investigate queue/provider/recipient evidence
 
 Given:
-  - email đã delivered tới recipient sai
+  - email delivered to wrong recipient
 When:
-  - gửi yêu cầu recall và revoke file link
+  - recall requested and file link revoked
 Then:
-  - ngăn truy cập mới trong scope được quản lý
-  - không tuyên bố mailbox/file đã tải tự biến mất
-  - theo dõi recipient confirmation và remaining risk
+  - block new access within managed scope
+  - never claim inbox/downloaded copies vanished automatically
+  - track recipient confirmation and residual risk
 ~~~
 
-## 33. Chỉ số quan sát và kiểm soát chất lượng
+## 33. Observability metrics and quality control
 
-| Metric | Câu hỏi | Giới hạn diễn giải |
+| Metric | Question | Interpretation Limit |
 | --- | --- | --- |
-| Wrong-recipient attempts detected | Đã phát hiện bao nhiêu trường hợp? | Nhiều alert không chắc nhiều sai phạm |
-| Pre-send block verified | Bao nhiêu luồng bị chặn thật tại PEP? | Cần target và outcome rõ |
-| Unknown delivery/outcome | Có bao nhiêu trường hợp thiếu evidence? | Không tự coi là thành công |
-| False positive rate | Bao nhiêu cảnh báo sai? | Phụ thuộc tập có ground truth |
-| False negative coverage tests | Kênh/formats nào bị bỏ sót? | Không đo được FN từ alert queue riêng |
-| Recipient correction rate | Warning giúp sửa địa chỉ/file? | Không chứng minh mọi lỗi đều được chặn |
-| Override/approval scope | Có exception nào quá rộng? | Cần owner và expiry |
-| Time to contain after-send | Phát hiện tới bước giảm phơi lộ bao lâu? | Containment khác deletion |
-| External group blind spots | Có alias không resolve membership? | Không có alert chưa chắc an toàn |
-| Sensitive file version mismatch | Có TOCTOU khi gửi? | Cần artifact pinning |
-| Bulk export after revoke | Job còn gửi khi quyền hết? | Theo permission version |
-| Raw payload in audit/SIEM | Alert có tạo bản sao nhạy cảm? | Detection scanner có FN |
-| Recipient acknowledgment status | Bên nhận nào chưa phản hồi? | ACK không là bằng chứng mọi bản copy đã xóa |
-| Restore replay incidents | Backup có làm gửi lại email cũ? | Cần diễn tập và đối soát |
-| Legitimate workflow interruption | Chặn nhầm gây ảnh hưởng nhiệm vụ? | Giảm warning fatigue, cải thiện projection |
+| Wrong-recipient attempts detected | How many cases spotted? | More alerts do not always mean more violations |
+| Pre-send blocks verified | How many flows truly stopped at PEP? | Requires clear targets and outcomes |
+| Unknown delivery/outcomes | How many cases lack evidence? | Never count as success |
+| False positive rate | How many alerts were erroneous? | Depends on ground-truth sample |
+| False negative coverage tests | Which channels/formats are missed? | Cannot measure FNs from alert queues alone |
+| Recipient correction rate | Do warnings help fix addresses/files? | Does not prove all errors stopped |
+| Override/approval scope | Are exceptions overly broad? | Requires owners and expirations |
+| Time to contain after-send | How fast is post-send exposure reduced? | Containment differs from deletion |
+| External group blind spots | Which aliases lack membership resolution? | Zero alerts does not mean safe |
+| Sensitive file version mismatches | Are TOCTOU gaps occurring at send? | Enforce artifact pinning |
+| Bulk exports post-revocation | Do jobs send after rights expire? | Check permission versioning |
+| Raw payload in audit/SIEM | Are alerts duplicating sensitive data? | Scanners still carry FNs |
+| Recipient acknowledgment status | Which recipients have not responded? | ACK does not prove all copies deleted |
+| Restore replay incidents | Do backups resend old mail? | Requires drills and reconciliation |
+| Legitimate workflow interruption | Do false blocks impede tasks? | Reduce warning fatigue, improve projections |
 
-### 33.1. Đo theo severity và channel
+### 33.1. Measure by severity and channel
 
-Một email chứa secret tới public mailbox cần ưu tiên khác thông báo Internal gửi nhầm trong cùng nhóm. Tách số liệu **theo data category, channel, actual outcome, purpose và tác động**. Không tối ưu chỉ theo số alert đóng càng nhanh càng tốt.
+An email carrying a secret to a public mailbox demands higher priority than an Internal notice misdirected within the same group. Break metrics down by **data category, channel, actual outcome, purpose, and impact**. Never optimize solely for closing alerts fast.
 
-## 34. Case study: Gửi nhầm báo cáo giao vận cho đối tác
+## 34. Case study: misdirected partner delivery report
 
-Hệ thống thương mại có:
+A commerce system includes:
 
 ~~~text
 orders(
@@ -1117,132 +1117,131 @@ dlp_email_alerts(
 )
 ~~~
 
-### 34.1. Hiện trạng
+### 34.1. Current state
 
-1. Nhân viên Support được giao **CASE-DEMO-041** của tenant A.
-2. Cần thông báo tình trạng giao hàng cho đối tác đã phê duyệt xử lý **SHIP-DEMO-018**.
-3. Trong danh bạ có hai người cùng display name: một người ở partner.example, một địa chỉ bên ngoài tương tự.
-4. Nhân viên dùng autocomplete chọn nhầm recipient.
-5. Report export được tạo từ bảng chung, chứa nhiều số liên hệ/địa chỉ và deliveryNote ngoài scope một chuyến.
-6. Bản PDF “đã che” chỉ có overlay; text layer vẫn giữ raw.
-7. Cc có một mailing list mà thành viên chưa được xác minh tại thời điểm gửi.
-8. Một email cũ trong thread có file đính kèm khác.
-9. Worker queue đang chờ; sau đó actor mất quyền case do chuyển nhiệm vụ.
-10. Signed URL được dự kiến tạo sau khi email được chấp thuận.
-11. Mail gateway đôi khi không phản hồi kết quả chặn vì timeout.
-12. Provider logs, quarantine, backup và SIEM có bản sao metadata/attachment theo thiết kế cũ.
+1. Support staff is assigned `CASE-DEMO-041` in tenant A.
+2. Needs to notify the approved carrier handling `SHIP-DEMO-018` about delivery status.
+3. The address book holds two contacts with identical display names: one at `partner.example`, one at a similar external address.
+4. Staff uses autocomplete and picks the wrong recipient.
+5. Report export pulls from a shared table, carrying contact numbers/addresses and `deliveryNote` beyond the single shipment.
+6. The "masked" PDF uses overlays only; the text layer retains raw data.
+7. Cc includes a mailing list with unverified membership at send time.
+8. An old email in the thread holds another attachment.
+9. The worker queue waits; meanwhile the actor loses case assignment due to shift reassignment.
+10. A signed URL was slated for generation post-approval.
+11. The mail gateway occasionally times out without confirming blocks.
+12. Provider logs, quarantine, backups, and SIEM hold metadata/attachment copies under legacy design.
 
-### 34.2. Phân tích nguyên nhân và điểm chặn
+### 34.2. Root-cause and control point analysis
 
-| Điểm | Rủi ro | Biện pháp |
+| Point | Risk | Control |
 | --- | --- | --- |
-| Autocomplete | Chọn nhầm identity | Hiển thị address thực, check recipient registry |
-| Cc mailing list | Membership chưa biết | Review/resolve trước dispatch, thay secure portal |
-| File export | Vượt scope case/shipment | Tạo report chỉ gồm status/refs |
-| PDF overlay | Text layer vẫn raw | Redact thực và kiểm chứng binary |
-| Thread history | File cũ không còn đúng purpose | Forward summary thay full thread |
-| Actor permission | Revoke giữa queue | Revalidate trước send |
-| Signed URL | Có thể tiếp tục tải sau revoke | Link authenticated, ACL và lifecycle hẹp |
-| Gateway timeout | Không biết block thật chưa | Outcome UNKNOWN, reconcile với provider |
-| Logs/SIEM | Chứa bản sao nội dung thừa | Audit metadata, evidence vault |
-| Backup | Restore có thể phát lại job | Reconcile state và idempotency |
+| Autocomplete | Selecting wrong identity | Show actual address, check recipient registry |
+| Cc mailing list | Unknown membership | Review/resolve pre-dispatch, switch to secure portal |
+| File export | Exceeds case/shipment scope | Build report with status/refs only |
+| PDF overlay | Text layer stays raw | True redaction and binary verification |
+| Thread history | Old file out of purpose | Forward summary instead of full thread |
+| Actor permissions | Revoked while queued | Revalidate before sending |
+| Signed URL | Downloadable post-revocation | Authenticated link, narrow ACLs and lifecycle |
+| Gateway timeout | Block uncertain | Outcome `UNKNOWN`, reconcile with provider |
+| Logs/SIEM | Holds unnecessary content copies | Metadata audits, evidence vaults |
+| Backups | Restore replays jobs | Reconcile state and idempotency |
 
-### 34.3. Quy trình cải tiến
+### 34.3. Improvement plan
 
-1. Định nghĩa email dành cho đối tác chỉ cần **shipmentRef, status và reference được phép**, không raw customer export.
-2. Thêm recipient registry theo **identity + tenant + task/purpose**.
-3. Tách To/Cc/Bcc và re-resolve mailing list; với external group không biết membership, chuyển sang secure portal.
-4. Thay việc gửi CSV bằng **recipient-specific projection** do backend tạo.
-5. Nếu phải phát PDF, tạo **redacted artifact thực**, kiểm tra text layer, metadata, object version.
-6. DLP pre-send xác minh **sender, recipient set, purpose, label, attachment digest, links**.
-7. Đặt policy BLOCK hoặc REVIEW khi recipient chưa được phép hoặc artifact không scan được.
-8. Đưa **send intent bất biến** vào queue, worker revalidate assignment, recipient, file version trước dispatch.
-9. Ghi outcome **BLOCKED_VERIFIED** chỉ khi PEP xác nhận; nếu timeout giữ UNKNOWN.
-10. Không để gateway logging hoặc SIEM giữ full attachment; dùng evidenceRef nếu điều tra cần.
-11. Nếu email đã gửi, kích hoạt playbook after-send, revoke đường tải có kiểm soát và đối soát recipient.
-12. Test với dữ liệu giả và domain .example, không phát mail tới danh tính thật.
-13. Theo dõi false positives, legitimate workflows, unknown outcomes và cải tiến UI/authorization.
-14. Áp retention/cleanup đúng scope cho outbox, quarantine, logs, file và backups.
+1. Define partner emails to carry only `shipmentRef`, `status`, and approved references—no raw customer exports.
+2. Add a recipient registry keyed by **identity + tenant + task/purpose**.
+3. Separate To/Cc/Bcc and re-resolve mailing lists; move unresolvable external groups to secure portals.
+4. Replace CSV attachments with backend-built **recipient-specific projections**.
+5. When PDFs are required, produce **truly redacted artifacts**, verifying text layers, metadata, and object versions.
+6. Pre-send DLP verifies **sender, recipient set, purpose, label, attachment digest, and links**.
+7. Set policies to `BLOCK` or `REVIEW` for unauthorized recipients or unscannable artifacts.
+8. Enqueue **immutable send intents**; workers revalidate assignment, recipients, and file versions pre-dispatch.
+9. Mark `BLOCKED_VERIFIED` only on PEP confirmation; record `UNKNOWN` on timeout.
+10. Keep gateway logs and SIEM free of full attachments; use `evidenceRef` for investigations.
+11. If sent, run after-send playbooks, revoke controlled download paths, and reconcile recipients.
+12. Test with synthetic data and `.example` domains; never send test mail to real identities.
+13. Track false positives, legitimate workflows, and unknown outcomes; refine UI/authorization.
+14. Enforce scoped retention/cleanup across outboxes, quarantine, logs, files, and backups.
 
-### 34.4. Mẫu email đầu ra tối thiểu
+### 34.4. Minimal output email example
 
-Email cho recipient đúng nhiệm vụ có thể chỉ chứa:
+An email for the assigned recipient can carry only:
 
 ~~~text
-Chủ đề: Cập nhật chuyến giao SHIP-DEMO-018
+Subject: Delivery update for shipment SHIP-DEMO-018
 
-Trạng thái chuyến: Đang xử lý
-Mã tham chiếu: SHIP-DEMO-018
+Shipment status: In progress
+Reference code: SHIP-DEMO-018
 
-Xem thông tin được phép tại cổng đối tác:
+View authorized details on the partner portal:
 https://portal.partner.example/shipments/SHIP-DEMO-018
 
-Lưu ý: URL minh họa, không chứa token thật. Cổng phải yêu cầu
-xác thực, kiểm tra scope và quyền tại thời điểm truy cập.
+Note: Illustrative URL, contains no live token. Portal must require
+authentication, check scope and permissions at access time.
 ~~~
 
-Không gửi raw phone, địa chỉ của các đơn khác, full customer profile hoặc một attachment không cần. Link phải là **đường truy cập có quyền**, không giả định chỉ vì URL dài nên an toàn.
+Omit raw phones, addresses of other orders, full customer profiles, or unnecessary attachments. Links must use **permissioned access**, never assuming long URLs are safe.
 
-### 34.5. Các tình huống kiểm chứng
+### 34.5. Verification scenarios
 
-- Recipient đúng domain nhưng sai người/case vẫn bị từ chối raw export.
-- Mailing list không xác minh được bị review thay vì ALLOW mặc định.
-- Report hẹp được gửi hợp lệ không gặp cảnh báo thừa vì chỉ gửi status.
-- PDF overlay chưa redact bị phát hiện trước dispatch.
-- Worker không gửi khi actor đã mất quyền hoặc file digest đổi.
-- Gateway timeout không được thống kê là chặn thành công.
-- Email đã giao không được coi là thu hồi chỉ vì click recall.
-- Recipient có link đã tải trước revoke vẫn phải đối soát bản sao riêng.
-- Log/quarantine/SIEM không phát sinh bản raw ngoài scope.
-- Restore queue không phát lại thư đã bị hủy/đã gửi.
+- Valid recipient domain yet wrong person/case still denied raw exports.
+- Unverified mailing list routed to review instead of default `ALLOW`.
+- Narrow status report sends cleanly without false alerts.
+- Unredacted PDF overlay caught before dispatch.
+- Worker halts send when actor lost rights or file digest changed.
+- Gateway timeout not counted as verified block.
+- Delivered email never marked recalled solely from clicking recall.
+- Recipient who downloaded via link pre-revocation still tracked for copy reconciliation.
+- Logs/quarantine/SIEM spawn zero out-of-scope raw copies.
+- Queue restores do not re-send canceled/already-sent emails.
 
-### 34.6. Bài tập cho người học
+### 34.6. Learner exercises
 
-1. Thiết kế policy cho **một recipient nội bộ, một partner được duyệt và một external chưa xác minh**.
-2. Định nghĩa những field tối thiểu recipient giao vận cần nhận.
-3. Quyết định trong tình huống **mailing list không thể expand** sẽ BLOCK hay REVIEW; nêu lý do.
-4. Đề xuất cách gắn approval với attachment version và recipient set.
-5. Mô tả test chứng minh một file PDF đã redact thực.
-6. Viết timeline cho trường hợp gateway BLOCK timeout và provider ACK không rõ.
-7. Phân biệt trạng thái **queue canceled, provider accepted, delivered, link accessed, recipient deleted**.
-8. Xác định những evidence tối thiểu phải giữ khi điều tra đã gửi nhầm.
-9. Chỉ ra các giới hạn của S/MIME/TLS nếu chọn sai public key hoặc email.
-10. Đề xuất cách giảm warnings bằng thiết kế secure portal thay gửi raw attachment.
+1. Design policies for **an internal recipient, an approved partner, and an unverified outsider**.
+2. Define minimal fields a shipping recipient needs.
+3. Decide whether an **unexpandable mailing list** gets `BLOCK` or `REVIEW`; justify.
+4. Propose how to bind approvals to attachment versions and recipient sets.
+5. Describe a test proving a PDF was truly redacted.
+6. Draft a timeline for a gateway `BLOCK` timeout with ambiguous provider ACK.
+7. Distinguish `queue canceled`, `provider accepted`, `delivered`, `link accessed`, and `recipient deleted`.
+8. Identify minimum evidence to retain when investigating a misdelivery.
+9. Point out limits of S/MIME/TLS when the wrong public key or email is chosen.
+10. Propose reducing warnings by replacing raw attachments with a secure portal.
 
-## 35. Checklist review trước khi triển khai
+## 35. Pre-deployment review checklist
 
-- **Inventory:** Đã biết file, field, email history, derived copies và owner.
-- **Purpose:** Email có mục đích cụ thể; không gửi raw thừa.
-- **Recipients:** To/Cc/Bcc/Reply-To được đánh giá, identity không chỉ dựa display name.
-- **Directory:** Alias/group/membership có nguồn tin cậy và độ mới phù hợp.
-- **Authorization:** Mỗi recipient được phép đúng case/tenant/field/action.
-- **Attachments:** File đúng version/digest, scan được, không có hidden raw.
-- **Links:** Không public mặc định; download được reauthorize và có lifecycle.
-- **Body:** HTML/plaintext/MIME quoted history, subject và inline images được xem xét.
-- **Classification:** Label/category/unknown/conflict được xử lý đúng.
-- **DLP detector:** Regex/EDM/OCR/fingerprint có tests và false-negative review.
-- **Policy:** ALLOW/WARN/REVIEW/QUARANTINE/BLOCK có điều kiện rõ.
-- **PEP:** Có enforcement thật ở pre-send/backend/gateway, không chỉ UI.
-- **Timeout:** UNKNOWN khác BLOCKED_VERIFIED; không fail-open nhạy cảm không duyệt.
-- **Queue:** Revalidation sau role/recipient/file changes, idempotency.
-- **Email crypto:** TLS/S-MIME/PGP không bị nhầm thành recipient authorization.
-- **Undo/recall:** UX không hứa thu hồi tuyệt đối sau delivery.
-- **Alerts:** Metadata tối thiểu; không gửi raw file vào SIEM/ChatOps.
-- **Evidence:** Có vault, quyền, reason và retention riêng.
-- **Incident:** Có playbook after-send và escalation tới owner thích hợp.
-- **Recipients:** Xử lý external copies/ACK/VERIFIED trung thực.
-- **Logs:** Không ghi plaintext body, secrets, headers nhạy cảm.
-- **Retention:** Outbox, drafts, quarantine, logs, evidence, backup có disposition.
-- **Test:** Synthetic fixtures, recipient variants, async race, PDF hidden layers.
-- **Metrics:** Detection quality, unknown outcomes, verified blocks, legitimate impact.
-- **Accessibility:** Cảnh báo dễ hiểu, người dùng có thể sửa địa chỉ/file.
-- **Ownership:** Có owner cho policy, directory, mail gateway, app, partner, incident.
+- **Inventory:** files, fields, email history, derived copies, and owners identified.
+- **Purpose:** emails serve clear purposes; raw excess omitted.
+- **Recipients:** To/Cc/Bcc/Reply-To assessed; identity never judged by display name alone.
+- **Directory:** aliases/groups/memberships pulled from trusted sources with proper freshness.
+- **Authorization:** every recipient cleared for exact case/tenant/field/action.
+- **Attachments:** exact version/digest, scannable, free of hidden raw data.
+- **Links:** never public by default; downloads reauthorized with defined lifecycles.
+- **Body:** HTML/plaintext/MIME quoted history, subjects, and inline images checked.
+- **Classification:** labels/categories/unknowns/conflicts handled accurately.
+- **DLP detectors:** regex/EDM/OCR/fingerprints tested with false-negative reviews.
+- **Policies:** `ALLOW`/`WARN`/`REVIEW`/`QUARANTINE`/`BLOCK` have clear conditions.
+- **PEPs:** real enforcement at pre-send/backend/gateway, not UI alone.
+- **Timeouts:** `UNKNOWN` separated from `BLOCKED_VERIFIED`; no unapproved fail-open on sensitive data.
+- **Queues:** revalidation on role/recipient/file changes; idempotency enforced.
+- **Email crypto:** TLS/S-MIME/PGP never mistaken for recipient authorization.
+- **Undo/recall:** UX never promises absolute recall post-delivery.
+- **Alerts:** minimal metadata; raw files kept out of SIEM/ChatOps.
+- **Evidence:** isolated vault, access controls, rationales, and separate retention.
+- **Incidents:** after-send playbook and owner escalations ready.
+- **Recipients:** external copies/ACK/VERIFIED states tracked honestly.
+- **Logs:** omit plaintext bodies, secrets, sensitive headers.
+- **Retention:** outboxes, drafts, quarantine, logs, evidence, and backups have disposition rules.
+- **Tests:** synthetic fixtures, recipient variants, async races, PDF hidden layers.
+- **Metrics:** detection quality, unknown outcomes, verified blocks, legitimate impact.
+- **Accessibility:** warnings clear; users can adjust recipients/attachments easily.
+- **Ownership:** explicit owners for policies, directories, mail gateways, apps, partners, incidents.
 
-## 36. Tổng kết
+## 36. Summary
 
-**Ngăn gửi nhầm email** là bài toán **phân quyền và tối thiểu hóa dữ liệu trước khi truyền**, kết hợp thiết kế UX, identity, danh bạ, DLP, attachment/link governance, mail gateway và xử lý sự cố. Một thư gửi “đúng địa chỉ” vẫn có thể sai nếu **nội dung, người trong Cc/Bcc, mục đích, quyền, phiên bản file hoặc thời điểm** không phù hợp.
+**Preventing email misdelivery** is a problem of **authorization and data minimization prior to transmission**, uniting UX design, identity, directories, DLP, attachment/link governance, mail gateways, and incident response. An email sent to the "right address" still fails policy if **content, Cc/Bcc recipients, purpose, permissions, file version, or timing** are wrong.
 
-Chuỗi thực hành là **kiểm kê và phân loại → xác định dữ liệu tối thiểu → xác minh To/Cc/Bcc/group/recipient identity → kiểm tra purpose/tenant/record/field → scan body/MIME/attachment/link → quyết định ALLOW/WARN/REVIEW/BLOCK tại PEP → ràng buộc file/recipient phiên bản → revalidate trước dispatch → ghi outcome thực tế → triage sau sự kiện và đối soát bản sao → retention/audit/test**.
+The operational chain is: **inventory and classify → determine minimal data → verify To/Cc/Bcc/group/recipient identities → verify purpose/tenant/record/fields → scan body/MIME/attachments/links → enforce ALLOW/WARN/REVIEW/BLOCK at PEPs → pin file/recipient versions → revalidate pre-dispatch → log true outcomes → triage post-event and reconcile copies → retention/auditing/testing**.
 
-Thiết kế đạt yêu cầu khi **các đường gửi nhầm có thể được ngăn tại điểm còn kiểm soát được**, người nhận chỉ nhận dữ liệu thực sự cần và được phép, cảnh báo không tự tạo thêm bản sao nhạy cảm; đồng thời hệ thống **không phóng đại khả năng thu hồi thư đã giao, file đã tải hoặc dữ liệu đã được chuyển tiếp**.
-
+A design succeeds when **misdelivery paths are stopped where controls exist**, recipients receive only genuinely needed authorized data, alerts avoid spawning new sensitive copies, and the system **never exaggerates its power to recall delivered emails, downloaded files, or forwarded data**.

@@ -1,48 +1,48 @@
-# Dùng chung một security group cho mọi workload
+# Sharing One Security Group Across All Workloads
 
-Trong kiến trúc mạng đám mây, **security group (SG)** là cơ chế kiểm soát lưu lượng được gắn với tài nguyên mạng hoặc workload theo mô hình của nhà cung cấp. Khi triển khai nhanh một môi trường, nhiều nhóm chọn một SG dùng chung, mở đủ các cổng để mọi thành phần hoạt động, rồi gắn nó cho web server, API, database, bastion, batch worker và cả môi trường thử nghiệm. Hệ thống có thể chạy ngay, nhưng nhóm SG này dần tích lũy quyền truy cập của **tất cả workload**.
+In cloud network architectures, a **security group (SG)** is a traffic control mechanism attached to network resources or workloads according to the provider's model. When standing up an environment quickly, many teams create one shared SG, open enough ports for every component to work, and attach it to web servers, APIs, databases, bastions, batch workers, and even test environments. The system works immediately, yet this SG gradually accumulates the access permissions of **all workloads**.
 
-Đây là một sai lầm phổ biến của chương **Sai lầm thường gặp** trong module **SECURITY_NETWORK_SECURITY**. Nó làm yếu **least privilege**, **network segmentation** và khả năng xác minh ranh giới tin cậy. Trong trường hợp một workload bị xâm nhập, các luồng được mở rộng quá mức có thể tạo điều kiện cho truy cập ngang (lateral movement), tiếp cận dịch vụ dữ liệu và mặt phẳng quản trị. Mục tiêu bài học là hiểu cơ chế, nhận diện sai lầm và thay thế bằng thiết kế rule bám theo **luồng nghiệp vụ được phép**, trong khi vẫn giữ được hoạt động bình thường của hệ thống.
+This is a common mistake in the **Common Mistakes** chapter of the **SECURITY_NETWORK_SECURITY** module. It weakens **least privilege**, **network segmentation**, and the ability to verify trust boundaries. If one workload is compromised, overly permissive shared rules can facilitate lateral movement into data services and the management plane. This lesson's goal is to understand the mechanism, recognize the mistake, and replace it with rule designs aligned to **approved business flows** while keeping systems running normally.
 
-> **Phạm vi thuật ngữ:** phần giải thích chi tiết về phép cộng quyền của nhiều SG, luật stateful và tham chiếu SG lấy mô hình AWS VPC làm ví dụ. Azure Network Security Group (NSG), Google Cloud VPC firewall rule và các giải pháp microsegmentation có cách gắn policy, thứ tự xét rule, hướng lưu lượng và điều kiện đánh giá khác nhau. Không tự áp dụng nguyên xi các đặc tính AWS cho mọi nền tảng.
+> **Terminology scope:** detailed explanations of additive SG unioning, stateful rules, and SG references use the AWS VPC model as an example. Azure Network Security Groups (NSGs), Google Cloud VPC firewall rules, and microsegmentation platforms differ in policy attachment, rule precedence, traffic direction, and evaluation logic. Do not apply AWS-specific semantics verbatim to every platform.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao một SG dùng chung cho mọi workload thường vi phạm nguyên tắc cấp quyền tối thiểu.
-2. Mô tả tác động của các rule allow dùng chung đối với bề mặt tấn công, quan hệ phụ thuộc và sự cố lan truyền ngang.
-3. Phân biệt **SG được chia sẻ vì các workload cùng vai trò** với **SG bị dùng chung tùy tiện giữa các vai trò và vùng tin cậy khác nhau**.
-4. Thiết kế ma trận nguồn–đích–dịch vụ–hành động, rồi ánh xạ sang SG theo vai trò và môi trường.
-5. Hiểu cơ chế hợp quyền khi gắn nhiều SG vào một network interface trong AWS và giới hạn của SG đối với kiểm soát danh tính, DNS, L7.
-6. Lập kế hoạch tách SG theo từng bước, kiểm thử luồng hợp lệ và luồng bị cấm, có rollback và giám sát.
-7. Định nghĩa owner, căn cứ phê duyệt, quy trình IaC và các phép kiểm tra drift để ngăn sai lầm tái diễn.
+1. Explain why a single shared SG across all workloads typically violates the principle of least privilege.
+2. Describe the impact of shared allow rules on attack surface, dependency coupling, and lateral propagation incidents.
+3. Distinguish **an SG shared across workloads with identical roles** from **an SG shared arbitrarily across distinct roles and trust zones**.
+4. Design a source–destination–service–action matrix and map it to role- and environment-specific SGs.
+5. Understand union semantics when attaching multiple SGs to a network interface in AWS, and SG limitations regarding identity, DNS, and L7 controls.
+6. Plan a phased SG split with positive/negative flow tests, rollback, and monitoring.
+7. Define owners, approval rationale, IaC workflows, and drift checks to prevent recurrence.
 
-## 2. Security group kiểm soát điều gì?
+## 2. What Does a Security Group Control?
 
-Ở mức khái quát, một SG quy định những kết nối mạng được phép đi vào hoặc đi ra đối với tài nguyên thuộc phạm vi áp dụng. Một rule thường mô tả:
+Broadly, an SG defines which inbound or outbound network connections are permitted for resources within its attachment scope. A rule typically describes:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Direction | Lưu lượng inbound hay outbound | Ingress từ ứng dụng tới database |
-| Source / destination | CIDR, địa chỉ hoặc SG được phép theo nền tảng | App SG truy cập DB SG |
-| Protocol | TCP, UDP hoặc giao thức được hỗ trợ | TCP |
-| Port / port range | Cổng dịch vụ của luồng được phép | 443, 5432 |
-| Scope | Tài nguyên, interface, tenant/VPC và môi trường áp dụng | Nhóm máy API production |
-| Owner / purpose | Chủ dịch vụ và lý do kết nối cần tồn tại | API cần truy vấn PostgreSQL |
+| Direction | Inbound or outbound traffic | Ingress from application to database |
+| Source / destination | Allowed CIDR, address, or SG per platform | App SG accessing DB SG |
+| Protocol | TCP, UDP, or supported protocol | TCP |
+| Port / port range | Service port of permitted flow | 443, 5432 |
+| Scope | Target resource, interface, tenant/VPC, and environment | Production API fleet |
+| Owner / purpose | Service owner and why the connection must exist | API needs to query PostgreSQL |
 
-### 2.1. Đặc điểm thường gặp của AWS VPC security group
+### 2.1. Common Characteristics of AWS VPC Security Groups
 
-Với SG của **AWS VPC**:
+In **AWS VPC** SGs:
 
-- SG hoạt động như một bộ lọc **stateful**: phản hồi thuộc phiên kết nối đã được phép thường được chấp nhận theo connection tracking, dù chiều phản hồi không có rule mở riêng tương ứng.
-- Rule SG là các **quy tắc cho phép**; SG không có rule deny tường minh. Khi không có rule phù hợp, traffic mới sẽ bị chặn theo mặc định đối với chiều đó.
-- Khi một network interface được gắn **nhiều SG**, quyền của các SG được **hợp lại (union)**. SG thứ hai không thể dùng để thu hẹp một quyền allow rộng đã được SG thứ nhất mở.
-- SG có thể tham chiếu một SG khác làm nguồn/đích trong các trường hợp được nền tảng hỗ trợ. Tham chiếu này giúp quản lý membership theo vai trò mà không phải duy trì thủ công từng địa chỉ IP.
-- Rule áp ở cấp ENI/tài nguyên được hỗ trợ; việc gắn SG cho một instance không tự giới hạn mọi loại giao tiếp control plane hay lưu lượng ngoài phạm vi ENI.
-- SG mới hoặc SG mặc định có thể có các outbound rule cho phép rộng theo cách tạo và cấu hình. Vì vậy cần **kiểm tra trạng thái rule thực tế**, đặc biệt là egress, thay vì suy từ tên SG.
+- SGs behave as **stateful** filters: return traffic for an already-allowed session is generally permitted via connection tracking without a separate matching rule in the reverse direction.
+- SG rules are **allow rules**; SGs have no explicit deny rules. Without a matching allow rule, new traffic in that direction is blocked by default.
+- When a network interface has **multiple SGs** attached, permissions across the SGs are **combined (union)**. A second tight SG cannot narrow a broad allow rule already granted by the first SG.
+- SGs can reference another SG as source/destination where supported by the platform. Such references manage membership by role without manually maintaining individual IP addresses.
+- Rules enforce at supported ENI/resource boundaries; attaching an SG to an instance does not restrict all control-plane interactions or traffic outside ENI scope.
+- Default or newly created SGs may carry broad outbound rules depending on creation method and configuration. Always **inspect actual rules**, especially egress, rather than assuming from the SG name.
 
-Ví dụ, một máy API gắn hai SG:
+For example, an API host attaches two SGs:
 
 ~~~text
 SG api-restricted:
@@ -54,136 +54,136 @@ SG all-workloads:
   ALLOW inbound tcp/5432 from VPC-CIDR
   ALLOW outbound all to 0.0.0.0/0
 
-Quyền hiệu lực trên máy API = hợp các quyền ALLOW của cả hai SG.
+Effective permissions on API host = union of ALLOW rules from both SGs.
 ~~~
 
-Dù SG **api-restricted** được thiết kế rất chặt, **all-workloads** vẫn mở các quyền rộng. Gắn một SG chặt hơn **không triệt tiêu** quyền của SG rộng đang tồn tại. Đây là điểm quan trọng khi di chuyển dần từ một nhóm dùng chung sang nhiều nhóm chuyên biệt.
+Even though **api-restricted** is tightly scoped, **all-workloads** still grants wide access. Attaching a stricter SG **does not override** permissions from an existing broad SG. This is crucial when migrating gradually from one shared group to dedicated groups.
 
-### 2.2. Những điều SG không tự giải quyết
+### 2.2. What SGs Do Not Solve on Their Own
 
-SG không phải hệ thống xác thực người dùng, phân quyền API, firewall ứng dụng, DLP hay IDS/IPS. Cho phép TCP/5432 không chứng minh truy vấn PostgreSQL sẽ thành công; nó chỉ cho phép đường kết nối tương ứng theo semantics nền tảng. Cần bảo vệ bằng xác thực cơ sở dữ liệu, mã hóa, IAM, quản lý secret và ghi log ở các tầng tiếp theo.
+SGs are not user authentication systems, API authorization engines, web application firewalls, DLP, or IDS/IPS. Allowing TCP/5432 does not ensure PostgreSQL queries succeed; it only permits the network path per platform semantics. Protect upper layers with database auth, encryption, IAM, secret management, and logging.
 
-SG cũng thường không đưa ra quyết định trực tiếp theo **tên miền đầy đủ (FQDN)** như một secure web gateway chuyên dụng, không nhận diện mọi API route và không thay thế bộ kiểm soát egress ở tầng ứng dụng. Với Azure hoặc GCP, nên đọc riêng tài liệu của nền tảng thay vì coi các đối tượng có tên gần giống là SG hoạt động giống hệt nhau.
+SGs also do not typically evaluate **fully qualified domain names (FQDNs)** directly like a dedicated secure web gateway, inspect API routes, or replace application-layer egress controls. For Azure or GCP, consult platform-specific documentation rather than assuming similarly named constructs work identically.
 
-## 3. Sai lầm “một SG cho tất cả” xuất hiện như thế nào?
+## 3. How Does the "One SG for Everything" Mistake Emerge?
 
-Tình huống giả định: một dự án ban đầu có ba máy, nên nhóm vận hành tạo SG **shared-prod** cho cả web, API và database. Khi thiếu kết nối, họ mở thêm một rule. Sau đó hệ thống có thêm batch worker, bastion, log forwarder, cache, máy CI và dịch vụ thử nghiệm. Mỗi nhóm gặp lỗi kết nối lại xin mở thêm cổng vào **shared-prod**.
+Hypothetical scenario: a project starts with three machines, so operations creates **shared-prod** for web, API, and database. Whenever connectivity fails, they add a rule. Later the system adds batch workers, a bastion, log forwarders, caches, CI runners, and test services. Each team hitting a connection error asks to open another port in **shared-prod**.
 
 ~~~text
-Ban đầu:
+Initially:
   Web + API + DB -> shared-prod: tcp/443, tcp/5432
 
-Sau nhiều thay đổi:
+After many changes:
   Web + API + DB + Batch + Bastion + CI + Cache -> shared-prod
   Inbound: 22, 443, 5432, 6379, 8080, ...
   Outbound: ALL
-  Nguồn: VPC CIDR, VPN CIDR, partner CIDR, ...
+  Sources: VPC CIDR, VPN CIDR, partner CIDR, ...
 ~~~
 
-Ở thời điểm đầu, một rule có thể thực sự chỉ phục vụ API. Nhưng khi có thêm workload mới gắn cùng SG, **workload mới được hưởng các quyền của rule cũ**, kể cả khi không có nhu cầu sử dụng các cổng đó. Mặt khác, mỗi rule bổ sung cho workload mới lại làm tăng quyền của **mọi workload đã gắn nhóm**.
+Initially, a rule might genuinely serve only the API. Yet as new workloads attach the same SG, **new workloads inherit permissions from legacy rules**, even without needing those ports. Conversely, each rule added for a new workload expands permissions for **every existing workload in the group**.
 
-Sự mở rộng này tạo ra **policy coupling**: thay đổi để hỗ trợ một hệ thống có thể tác động hàng chục hệ thống khác. SG trở thành một tập quyền không còn phản ánh kiến trúc ứng dụng.
+This sprawl creates **policy coupling**: a change to support one system can affect dozens of others. The SG becomes an unstructured bag of permissions that no longer reflects application architecture.
 
-### 3.1. Dấu hiệu nhận biết
+### 3.1. Warning Signs
 
-- Tên nhóm mang tính chung chung như all, common, shared, default, universal nhưng thực tế gắn với nhiều role khác nhau.
-- Rule có dải cổng rộng hoặc toàn bộ protocol; source chứa VPC-wide CIDR, nhiều subnet lớn hoặc 0.0.0.0/0 và ::/0 không có biện minh.
-- Một SG được gắn cho cả web/public, application/private, database và quản trị.
-- Rule database hoặc SSH được cấu hình chỉ để sửa lỗi kết nối của một workload, nhưng được áp cho toàn bộ môi trường.
-- Cùng SG được dùng cho production và non-production qua một mô hình quản lý rối; mặc dù một SG AWS nằm trong VPC cụ thể, các bản sao rule mở rộng ở nhiều môi trường vẫn có thể tạo sự phụ thuộc quản trị.
-- Không có owner cho từng luồng; không ai biết rule phục vụ ứng dụng nào.
-- Gỡ một rule “không sử dụng” gây lỗi bất ngờ ở hệ thống khác.
-- Trong IaC, một biến kiểu global_security_group_id được truyền cho phần lớn các module mà không phân loại workload.
+- Generic group names like `all`, `common`, `shared`, `default`, or `universal` attached across distinct roles.
+- Rules with wide port ranges or all protocols; sources containing VPC-wide CIDRs, large subnets, or unjustified `0.0.0.0/0` and `::/0`.
+- One SG attached to public web, private application, database, and management resources.
+- Database or SSH rules added to debug one workload's connectivity error, yet applied environment-wide.
+- The same SG pattern reused across production and non-production through messy governance; although an AWS SG belongs to one VPC, copying broad rule sets across environments reproduces governance coupling.
+- No flow owners; nobody knows which app each rule serves.
+- Removing an "unused" rule unexpectedly breaks another system.
+- In IaC, a variable like `global_security_group_id` passed into most modules regardless of workload role.
 
-## 4. Hậu quả bảo mật và vận hành
+## 4. Security and Operational Consequences
 
-| Tác động | Chuỗi nguyên nhân | Hệ quả |
+| Impact | Causal Chain | Consequence |
 | --- | --- | --- |
-| Lateral movement | Một host ít tin cậy được phép kết nối tới cổng nội bộ của nhiều host | Workload bị xâm nhập có thêm đường tiếp cận dịch vụ khác |
-| Mở rộng bề mặt tấn công | Cho phép mọi workload nhận traffic trên các cổng vốn chỉ một dịch vụ cần | Cổng quản trị, cache, database dễ bị thăm dò từ vùng không phù hợp |
-| Blast radius lớn | Sửa SG chung ảnh hưởng tất cả interface gắn SG | Rule sai có thể mở rộng quyền hoặc chặn hàng loạt workload |
-| Không thực thi least privilege | Quyền được cấp theo tập hợp nhu cầu của cả dự án | Không thể giải thích vì sao một workload có quyền nhất định |
-| Drift và ngoại lệ khó quản lý | Các rule tạm trộn trong nhóm chung | Khó đặt expiry và thu hồi quyền theo từng ứng dụng |
-| Điều tra chậm | Một rule có nhiều workload nhưng không có owner rõ | SOC khó truy nguồn, khó đánh giá traffic hợp lệ |
-| Khó tách môi trường | Web, API, DB hoặc staging/prod dùng cùng mẫu rule rộng | Lỗi kiến trúc lặp lại khi mở rộng dự án |
-| Rủi ro triển khai | Bổ sung hoặc xóa rule trên nhóm đang dùng chung | Thay đổi nhỏ có thể ảnh hưởng một số lượng lớn hệ thống |
+| Lateral movement | Low-trust host permitted to connect to internal ports of many hosts | Compromised workload gains paths to other services |
+| Expanded attack surface | All workloads accept traffic on ports only one service needs | Admin, cache, and database ports exposed to probing from wrong zones |
+| Large blast radius | Editing shared SG affects every attached interface | Bad rule can expose or break numerous workloads at once |
+| No least privilege | Permissions reflect the union of the entire project's needs | Impossible to justify why a workload holds specific access |
+| Hard-to-manage drift and exceptions | Temporary rules mixed inside shared group | Difficult to set expirations and revoke per application |
+| Slow investigations | One rule covers many workloads without clear ownership | SOC struggles to trace origins and judge valid traffic |
+| Poor environment isolation | Web, API, DB, or staging/prod share broad rule templates | Architectural flaws repeat as the project scales |
+| Deployment risk | Adding or deleting rules on a heavily shared group | Small edits can impact large numbers of systems |
 
-**Blast radius** trong trường hợp này là tập workload chịu tác động khi SG bị cấu hình sai, bị gắn nhầm hoặc một trong các workload đang được cho phép kết nối bị xâm nhập. Blast radius phụ thuộc **đường mạng, dịch vụ đang lắng nghe, IAM và kiểm soát tầng khác**; không thể khẳng định các host đều bị chiếm quyền chỉ vì chúng cùng SG.
+**Blast radius** here is the set of workloads affected if the SG is misconfigured, misattached, or one permitted workload is compromised. Blast radius depends on **routing, listening services, IAM, and upper-layer controls**; you cannot assert all hosts are compromised simply because they share an SG.
 
-## 5. Ví dụ: một workload bị xâm nhập có thể tác động tới đâu?
+## 5. Example: How Far Can a Compromised Workload Reach?
 
-Giả sử môi trường có bốn nhóm:
+Suppose an environment has four groups:
 
-| Workload | Chức năng | Đường truy cập thực sự cần |
+| Workload | Function | Access Paths Actually Needed |
 | --- | --- | --- |
-| ALB/public entry | Nhận HTTPS từ người dùng | Internet → ALB TCP/443 |
-| API service | Xử lý yêu cầu ứng dụng | ALB → API TCP/8443; API → DB TCP/5432 |
-| Database | Lưu dữ liệu nghiệp vụ | Chỉ API → DB TCP/5432; backup có luồng riêng |
-| Bastion/management | Truy cập quản trị được kiểm soát | VPN → Bastion SSH; Bastion → host quản trị đúng cổng |
+| ALB/public entry | Receives HTTPS from users | Internet → ALB TCP/443 |
+| API service | Processes app requests | ALB → API TCP/8443; API → DB TCP/5432 |
+| Database | Stores business data | Only API → DB TCP/5432; separate backup flow |
+| Bastion/management | Controlled admin access | VPN → Bastion SSH; Bastion → managed hosts on exact ports |
 
-Nếu tất cả bốn workload dùng SG **shared-prod** với inbound 22, 443, 5432, 8443 từ mọi subnet ứng dụng và outbound rộng, một web/API host bị lộ quyền chạy code có thể **thử kết nối** tới những endpoint nội bộ mà lẽ ra nó không cần biết đến.
+If all four workloads use **shared-prod** with inbound 22, 443, 5432, 8443 from all app subnets and wide outbound, a web/API host suffering remote code execution can **probe and connect** to internal endpoints it should never even reach.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Network reachability:** SG và routing cho phép gói tin đi tới cổng.
-- **Service exposure:** có dịch vụ thực sự lắng nghe trên cổng đó.
-- **Authentication/authorization:** có thể đăng nhập hoặc thực thi hành động hay không.
-- **Compromise:** có thực sự chiếm quyền hoặc truy xuất dữ liệu không.
+- **Network reachability:** SG and routing allow packets to reach the port.
+- **Service exposure:** a service is actually listening on that port.
+- **Authentication/authorization:** credentials allow logging in or executing actions.
+- **Compromise:** actual takeover or data access occurred.
 
-Dùng chung SG có thể mở rộng hai lớp đầu; nó không tự chứng minh hai lớp sau đã bị phá vỡ. Vì vậy báo cáo nên nói đúng là **“luồng trái chính sách có thể tiếp cận ở tầng mạng”** nếu đó là kết quả được xác minh.
+Sharing an SG widens the first two layers; it does not prove the latter two were breached. Reports should accurately state **"out-of-policy flows are reachable at the network layer"** when that is what was verified.
 
-## 6. Chia sẻ SG khi nào là hợp lý?
+## 6. When Is Sharing an SG Reasonable?
 
-**Không phải mọi trường hợp một SG gắn nhiều tài nguyên đều sai.** Vấn đề là gộp các tài nguyên có **nhu cầu truy cập và mức tin cậy khác nhau**.
+**Not every case where one SG attaches to multiple resources is wrong.** The mistake is lumping together resources with **different access needs and trust levels**.
 
-Một SG có thể hợp lý khi gắn cho nhiều instance hoặc pod node thuộc **cùng vai trò dịch vụ, cùng môi trường, cùng chính sách và cùng vòng đời**. Ví dụ, 20 worker API cùng chạy một bản triển khai và cần giống hệt các luồng ALB → API, API → DB, API → DNS. Dùng chung SG cho nhóm API có thể giảm số policy và bảo đảm chúng nhất quán.
+Sharing an SG makes sense across multiple instances or pod nodes belonging to the **same service role, same environment, same policy, and same lifecycle**. For example, 20 API workers running the same deployment and needing identical flows (ALB → API, API → DB, API → DNS). Sharing one SG across that API fleet reduces policy bloat and preserves consistency.
 
-Ngược lại, một SG gắn cả bastion, DB, public web và batch worker thường là dấu hiệu sai ranh giới. Hai workload có cùng cổng TCP/443 cũng không nhất thiết nên chia sẻ SG: một workload nhận request Internet, workload kia chỉ gọi API nội bộ; hướng traffic và nguồn/đích tin cậy khác nhau.
+Conversely, attaching one SG to bastions, DBs, public web tiers, and batch workers signals broken boundaries. Even two workloads listening on TCP/443 should not automatically share an SG: one faces the Internet while the other handles only internal API calls; their traffic directions and trusted peers differ.
 
-### 6.1. Tiêu chí đánh giá trước khi dùng chung
+### 6.1. Assessment Criteria Before Sharing
 
-1. Các workload có cùng trust zone, môi trường, purpose và mức nhạy cảm không?
-2. Inbound và outbound **tối thiểu cần thiết** có giống nhau không?
-3. Chúng có cùng owner, quy trình phê duyệt và chu kỳ thay đổi không?
-4. Khi thêm một rule, tất cả workload gắn SG có thực sự cần quyền đó không?
-5. Khi một workload bị xâm nhập, policy có ngăn được những đường ngang không cần thiết không?
-6. Nhóm có thể di chuyển workload hoặc thu hồi rule mà không ảnh hưởng dịch vụ khác không?
+1. Do the workloads share the same trust zone, environment, purpose, and data sensitivity?
+2. Are their **minimum required** inbound and outbound flows identical?
+3. Do they share the same owner, approval workflow, and change cadence?
+4. When a rule is added, do all workloads attached to that SG truly need it?
+5. If one workload is compromised, does the policy block unnecessary lateral paths?
+6. Can the team migrate workloads or revoke rules without impacting unrelated services?
 
-Nếu câu trả lời không rõ, hãy tách SG theo **security role/service boundary** trước khi mở thêm quyền.
+If answers are unclear, split SGs along **security role/service boundaries** before adding new permissions.
 
-## 7. Mô hình thiết kế đúng: một tập policy theo vai trò
+## 7. Right Design Model: Role-Based Policy Sets
 
-Một mô hình đơn giản cho ứng dụng ba tầng là:
+A clean model for a three-tier application:
 
 ~~~mermaid
 flowchart LR
-    Internet["Người dùng Internet"] -->|"HTTPS 443"| ALB["ALB - SG edge"]
+    Internet["Internet users"] -->|"HTTPS 443"| ALB["ALB - SG edge"]
     ALB -->|"HTTPS 8443"| API["API - SG api"]
     API -->|"PostgreSQL 5432"| DB["DB - SG database"]
-    VPN["VPN quản trị"] -->|"SSH 22"| BA["Bastion - SG bastion"]
-    BA -.->|"Chỉ cổng quản trị đã duyệt"| API
-    BA -.->|"Chỉ khi có nhu cầu"| DB
-    DB -.->|"Luồng backup đã duyệt"| BK["Backup service"]
+    VPN["Admin VPN"] -->|"SSH 22"| BA["Bastion - SG bastion"]
+    BA -.->|"Approved admin ports only"| API
+    BA -.->|"Only when needed"| DB
+    DB -.->|"Approved backup flow"| BK["Backup service"]
 ~~~
 
-Mô hình này cho phép phân biệt chính xác luồng:
+This model separates flows cleanly:
 
-| Nguồn | Đích | Giao thức | Quyết định | Owner/giải thích |
+| Source | Destination | Protocol | Decision | Owner/Rationale |
 | --- | --- | --- | --- | --- |
-| Internet | ALB | TCP/443 | ALLOW | Public HTTPS theo thiết kế ứng dụng |
-| ALB SG | API SG | TCP/8443 | ALLOW | Ứng dụng nhận request từ ALB |
-| API SG | DB SG | TCP/5432 | ALLOW | API truy cập PostgreSQL |
-| Internet | DB SG | TCP/5432 | DENY theo mặc định | Không có truy cập DB công khai |
-| Web/guest subnet | Bastion SG | TCP/22 | DENY theo mặc định | Chỉ VPN quản trị mới được vào bastion |
-| VPN quản trị | Bastion SG | TCP/22 | ALLOW có điều kiện | Cần IAM/MFA, giám sát và approval |
-| API SG | Bất kỳ đích Internet | ALL | Không mặc định cho phép | Xác định riêng nhu cầu egress |
-| Batch SG | DB SG | TCP/5432 | Chỉ khi nghiệp vụ yêu cầu | Một luồng độc lập, có owner và review |
+| Internet | ALB | TCP/443 | ALLOW | Public HTTPS per application design |
+| ALB SG | API SG | TCP/8443 | ALLOW | App receives requests from ALB |
+| API SG | DB SG | TCP/5432 | ALLOW | API queries PostgreSQL |
+| Internet | DB SG | TCP/5432 | DENY by default | No public DB access |
+| Web/guest subnet | Bastion SG | TCP/22 | DENY by default | Only admin VPN reaches bastion |
+| Admin VPN | Bastion SG | TCP/22 | Conditional ALLOW | Requires IAM/MFA, monitoring, and approval |
+| API SG | Any Internet target | ALL | Not allowed by default | Define egress requirements explicitly |
+| Batch SG | DB SG | TCP/5432 | Only if business requires | Independent flow with owner and review |
 
-Bảng là **ma trận luồng logic**, không phải file cấu hình triển khai cho một nhà cung cấp. SG AWS có rule allow và implicit deny; trong mô hình AWS, các hàng DENY ở đây thường có nghĩa **không tạo ALLOW tương ứng**, đồng thời phải kiểm tra những SG khác, đường routing và lớp kiểm soát bổ sung.
+This table is a **logical flow matrix**, not a provider deployment file. AWS SGs use allow rules plus implicit deny; in the AWS model, DENY rows typically mean **creating no corresponding ALLOW**, while still verifying other attached SGs, routes, and additional controls.
 
-### 7.1. Đặt tên theo vai trò thay vì đặt theo tên dự án chung
+### 7.1. Name by Role Instead of Generic Project Names
 
-Tên gợi ý:
+Suggested names:
 
 ~~~text
 prod-public-alb
@@ -195,35 +195,35 @@ nonprod-orders-api
 nonprod-orders-db
 ~~~
 
-Tên là một phần của quản trị, nhưng **không phải bằng chứng bảo mật**. Cần kiểm tra những rule thực sự tồn tại, những network interface đang gắn SG và các đối tượng nguồn/đích mà rule tham chiếu.
+Naming aids governance, yet **is not proof of security**. Always inspect actual rules, attached network interfaces, and referenced source/destination objects.
 
-### 7.2. Ranh giới quan trọng hơn số lượng SG
+### 7.2. Boundaries Matter More Than SG Count
 
-Không đặt mục tiêu “mỗi máy một SG” một cách máy móc vì có thể gây bùng nổ chính sách, trùng lặp và mất khả năng quản trị. Đặt mục tiêu **mỗi tập workload có nhu cầu truy cập tương đương một policy dễ giải thích và có owner rõ**. Một ứng dụng lớn có thể cần nhiều SG theo role; nhiều instance đồng vai trò có thể dùng một SG.
+Do not mechanically enforce "one SG per VM," which causes policy sprawl, duplication, and management pain. Aim for **one clear, easily justified, owner-backed policy per workload set sharing equivalent access needs**. A large application may need multiple role-based SGs; many identical instances can share one.
 
-## 8. Tham chiếu SG có tác dụng gì?
+## 8. What Do SG References Accomplish?
 
-Trong AWS, rule có thể tham chiếu SG của nguồn/đích theo các trường hợp mà AWS hỗ trợ. Với luồng **API → DB**, rule inbound của DB có thể sử dụng **source SG = api**, thay vì nhập một danh sách IP cố định của từng máy API.
+In AWS, rules can reference source/destination SGs where supported. For **API → DB**, the DB's inbound rule can specify **source SG = api**, rather than hard-coding individual API instance IPs.
 
-Lợi ích:
+Benefits:
 
-- Scale số lượng instance API mà không phải sửa danh sách IP thủ công.
-- Quyền được nối với nhóm vai trò, giảm rủi ro IP tái sử dụng.
-- Đọc rule dễ hơn: “DB nhận PostgreSQL từ api-sg”, thay vì từ toàn bộ VPC CIDR.
-- Tách trách nhiệm: owner của API yêu cầu luồng, owner DB phê duyệt, nhóm mạng triển khai.
+- Scale API instance count without manually updating IP lists.
+- Bind permissions to role membership, reducing IP-reuse risks.
+- Easier to read: "DB accepts PostgreSQL from `api-sg`" instead of the entire VPC CIDR.
+- Separation of duties: API owner requests the flow, DB owner approves, network team deploys.
 
-**Cảnh báo:** tham chiếu SG **không biến SG thành danh tính người dùng đáng tin tuyệt đối**. Một ENI được gắn thêm vào api-sg có thể mở rộng tập nguồn được phép. Việc gắn/tháo SG, sửa rule, đổi tag hoặc tạo workload mới cần IAM, IaC review và giám sát. Tham chiếu cũng có giới hạn theo VPC/peering/kết nối giữa các mạng, nên phải kiểm tra hỗ trợ thực tế của nền tảng.
+**Warning:** SG references **do not turn SGs into absolute trusted user identities**. Attaching another ENI to `api-sg` expands the allowed source set. Attaching/detaching SGs, editing rules, changing tags, or launching workloads requires IAM governance, IaC reviews, and monitoring. References also carry limits across VPCs/peering/interconnects, so verify actual platform support.
 
-Không cho rằng rule inbound tham chiếu SG tự tạo ra egress rule ở nguồn. Trong thiết kế egress hạn chế, phải bảo đảm **cả chiều outbound nguồn và inbound đích** cho phép phiên mới. Phản hồi của phiên đã cho phép được xử lý theo cơ chế stateful của nền tảng.
+Do not assume an SG-referenced inbound rule automatically creates the outbound rule on the source. Under restricted-egress designs, ensure **both source outbound and target inbound** allow new sessions. Return packets for permitted sessions follow stateful tracking.
 
-## 9. Ví dụ cấu hình định hướng (AWS Terraform)
+## 9. Illustrative Configuration Example (AWS Terraform)
 
-Ví dụ HCL sau chỉ minh họa **luồng PostgreSQL giữa SG của API và SG của DB**. Các SG, VPC, quyền egress và nguồn hạ tầng khác phải được xác định trong bản triển khai thực tế. Không coi snippet này là module hoàn chỉnh có thể áp dụng trực tiếp lên production.
+The HCL example below illustrates only the **PostgreSQL flow between the API SG and DB SG**. Other SGs, VPCs, egress rules, and infrastructure resources must be defined in a real deployment. Do not treat this snippet as a complete production-ready module.
 
 ~~~hcl
-# Ví dụ AWS provider sử dụng tài nguyên rule riêng.
-# Không dùng đồng thời inline rule và dedicated rule resource
-# cho cùng một security group khi điều đó tạo xung đột quản lý.
+# AWS provider example using dedicated rule resources.
+# Do not mix inline rules and dedicated rule resources
+# on the same security group when doing so creates management conflicts.
 
 resource "aws_security_group" "api" {
   name        = "prod-orders-api"
@@ -249,8 +249,8 @@ resource "aws_security_group" "db" {
   }
 }
 
-# DB nhận kết nối từ các ENI thuộc SG của API,
-# chỉ trên cổng PostgreSQL.
+# DB accepts connections only from ENIs belonging to the API SG,
+# strictly on the PostgreSQL port.
 resource "aws_vpc_security_group_ingress_rule" "db_from_api" {
   security_group_id            = aws_security_group.db.id
   referenced_security_group_id = aws_security_group.api.id
@@ -260,8 +260,8 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_api" {
   description                  = "Approved API to DB access"
 }
 
-# Chỉ dùng khi thiết kế API hạn chế egress.
-# Dù DB ingress được phép, API outbound vẫn phải được xét.
+# Include when API design restricts egress.
+# Even when DB ingress is permitted, API outbound must still be evaluated.
 resource "aws_vpc_security_group_egress_rule" "api_to_db" {
   security_group_id            = aws_security_group.api.id
   referenced_security_group_id = aws_security_group.db.id
@@ -272,210 +272,210 @@ resource "aws_vpc_security_group_egress_rule" "api_to_db" {
 }
 ~~~
 
-Để hoàn chỉnh cấu hình phải bổ sung luồng ALB → API, DNS/NTP/observability, backup, health check và các dependency hợp lệ của ứng dụng; loại bỏ egress mặc định quá rộng nếu chính sách yêu cầu giới hạn, theo đúng semantics và phiên bản provider. Cũng cần kiểm tra các SG khác cùng gắn lên ENI. Snippet **không cấu hình xác thực DB**, IAM, KMS, secret rotation hoặc backup.
+A complete configuration must also cover ALB → API, DNS/NTP/observability, backups, health checks, and legitimate app dependencies, and remove overly broad default egress if policy restricts outbound, aligned with provider version semantics. Inspect any other SGs attached to the ENI. This snippet **does not configure DB auth**, IAM, KMS, secret rotation, or backups.
 
-### 9.1. Điều kiện kiểm chứng của ví dụ
+### 9.1. Verification Conditions for the Example
 
-- Instance/API ENI chỉ được gắn những SG theo thiết kế; không còn SG all-workloads làm rộng quyền.
-- DB ENI không đồng thời gắn SG mở PostgreSQL cho toàn VPC hoặc Internet.
-- API có thể kết nối DB trên TCP/5432; nguồn web/guest không được tiếp cận DB trên cùng cổng nếu không có quyền.
-- Các dependency khác của API được xác định, không ngắt DNS, health check hoặc khả năng lấy secret hợp lệ.
-- Rule được quản lý ở một nguồn IaC rõ ràng; không trộn nhiều cơ chế quản lý dẫn tới drift.
+- API instances/ENIs attach only designed SGs; no `all-workloads` SG widens access.
+- DB ENIs do not concurrently attach an SG opening PostgreSQL to the entire VPC or Internet.
+- API can connect to DB on TCP/5432; web/guest sources cannot reach DB on that port unless authorized.
+- Other API dependencies are accounted for without breaking DNS, health checks, or valid secret retrieval.
+- Rules are managed in one clear IaC source rather than mixing tools and causing drift.
 
-## 10. Ingress và egress đều phải được thiết kế
+## 10. Both Ingress and Egress Must Be Designed
 
-Nhiều dự án chỉ siết inbound và để outbound là **ALLOW all**. Điều đó có thể là lựa chọn tạm thời có phê duyệt, nhưng thường không đáp ứng least privilege cho database, secret store, workload xử lý dữ liệu nhạy cảm hoặc môi trường có yêu cầu DLP/egress control.
+Many projects tighten inbound while leaving outbound as **ALLOW all**. That may be an approved temporary choice, yet rarely meets least privilege for databases, secret stores, workloads handling sensitive data, or environments with DLP/egress mandates.
 
-Cần mô tả **đích outbound hợp lệ** cho từng vai trò:
+Document **legitimate outbound targets** per role:
 
-| Workload | Outbound cần xác nhận | Hướng tiếp cận |
+| Workload | Outbound to Verify | Approach |
 | --- | --- | --- |
-| Public ALB | Tới target API/health check theo cổng cụ thể | Giới hạn tới API SG/đích đã được duyệt |
-| API | DB, cache, DNS, identity/secrets và dịch vụ nghiệp vụ | Allow theo dependency thực tế, bổ sung proxy/endpoints khi cần |
-| DB | Backup, logging, replication và dịch vụ vận hành | Không mở Internet toàn bộ khi không có nhu cầu |
-| Batch worker | Queue, DB hoặc object storage theo job | Tách khỏi quyền của API, gắn owner cho từng flow |
-| Bastion | Chỉ các endpoint quản trị được phép và log/audit | Không biến bastion thành cầu nối không giới hạn |
-| Telemetry agent | Log collector/metrics endpoint | Duy trì đường giám sát qua các vùng bảo vệ |
+| Public ALB | To target API/health checks on exact ports | Restrict to API SG/approved targets |
+| API | DB, cache, DNS, identity/secrets, and business services | Allow per real dependencies; add proxies/endpoints where needed |
+| DB | Backups, logging, replication, and ops services | Do not open full Internet without justification |
+| Batch worker | Queues, DBs, or object storage per job | Separate from API privileges; assign owner per flow |
+| Bastion | Only approved management endpoints and logs/audit | Avoid turning bastions into unrestricted bridges |
+| Telemetry agent | Log collector/metrics endpoint | Preserve monitoring paths across protected zones |
 
-Khi giới hạn egress, phải khảo sát những kết nối ít thấy như DHCP/DNS, NTP, package mirrors, certificate revocation, metadata service, secret manager, container registry và private cloud endpoints tùy nền tảng. Mỗi dependency cần có căn cứ và kiểm soát thích hợp.
+When restricting egress, survey less-visible connections like DHCP/DNS, NTP, package mirrors, certificate revocation, metadata services, secret managers, container registries, and private cloud endpoints per platform. Every dependency needs justification and proper controls.
 
-**SG không thay thế firewall ứng dụng/egress gateway để quản lý domain hoặc nội dung tải ra ngoài.** Tại cloud có private endpoint, endpoint policy, DNS policy và dịch vụ giám sát khác, cần phối hợp để tránh cho phép IP rộng chỉ vì nhu cầu truy cập một API.
+**SGs do not replace application firewalls/egress gateways for managing domains or outbound content.** Coordinate cloud private endpoints, endpoint policies, DNS policies, and monitoring services so wide IPs are not opened merely to call one API.
 
-## 11. Phân biệt security group với subnet, route và NACL
+## 11. Distinguishing Security Groups from Subnets, Routes, and NACLs
 
-Một thiết kế mạng an toàn thường kết hợp nhiều lớp:
+Secure network design layers multiple controls:
 
-- **Subnet/route:** quyết định đường đi và phạm vi định tuyến; tài nguyên cùng subnet không mặc nhiên có cùng quyền truy cập theo SG.
-- **Security group:** kiểm soát kết nối tại tài nguyên/ENI, thường stateful trong AWS.
-- **Network ACL:** kiểm soát tại subnet theo cơ chế nền tảng, có thể có deny tường minh và xử lý stateless trong AWS.
-- **Firewall/proxy/IDS/IPS:** kiểm tra chính sách thêm ở các ranh giới, nội dung hoặc hành vi bất thường.
-- **IAM, workload identity và ứng dụng:** xác nhận ai là người/dịch vụ đang truy cập và được làm gì.
+- **Subnets/routes:** govern reachability paths and routing scope; resources in the same subnet do not automatically share the same SG access permissions.
+- **Security groups:** control connectivity at resource/ENI level, generally stateful in AWS.
+- **Network ACLs:** control at the subnet boundary per platform mechanics, supporting explicit deny and stateless processing in AWS.
+- **Firewalls/proxies/IDS/IPS:** enforce additional policy at boundaries, payload inspection, or behavioral anomalies.
+- **IAM, workload identity, and applications:** verify who/what is calling and which operations are allowed.
 
-Chỉ tách subnet mà vẫn dùng một SG quá rộng không đủ tạo least privilege. Chỉ tách SG nhưng route cho phép đi qua một đường VPN hoặc TGW mà không áp đúng chính sách cũng có thể tạo quyền ngoài dự kiến. Đánh giá nên xem **toàn bộ đường đi end-to-end**, kể cả VPC peering, Transit Gateway, cloud load balancer, NAT và network virtual appliance.
+Splitting subnets while keeping one broad SG fails to enforce least privilege. Splitting SGs while routing allows traffic through a VPN or TGW without matching policies can still leave unintended reachability. Evaluate the **entire end-to-end path**, including VPC peering, Transit Gateway, cloud load balancers, NAT, and network virtual appliances.
 
-## 12. Những khác biệt cần lưu ý giữa các nền tảng
+## 12. Key Differences Across Platforms
 
-| Nền tảng / cơ chế | Điểm cần phân biệt | Hệ quả với thiết kế |
+| Platform / Mechanism | Key Distinction | Design Consequence |
 | --- | --- | --- |
-| AWS VPC SG | Stateful, rule allow, gắn ENI/tài nguyên phù hợp; nhiều SG được hợp quyền | Một SG rộng gắn thêm có thể vô hiệu hóa ý định giới hạn của SG khác |
-| Azure NSG | Rule allow/deny có priority, có thể gắn subnet và network interface theo nền tảng; có default rules | Cần phân tích priority, hướng và hiệu lực giữa subnet/NIC, không dùng công thức union AWS |
-| Google Cloud VPC firewall | Rule theo hướng/priority, phạm vi target theo network tags/service accounts hoặc cơ chế mới tương ứng | Kiểm tra target membership và thứ tự xét rule trên kiến trúc GCP |
-| Kubernetes NetworkPolicy | Dựa vào pod/namespace selector, behavior tùy CNI và chính sách ingress/egress | Không coi pod selector là SG của AWS; cần hiểu default allow/isolation và policy engine |
-| SDN/microsegmentation khác | Rule dựa trên workload identity, label, zone hoặc service | Giữ nguyên mục tiêu least privilege nhưng xác minh semantics của engine |
+| AWS VPC SG | Stateful, allow rules, ENI/resource attached; multiple SGs union | Adding one broad SG nullifies restrictions of another SG |
+| Azure NSG | Prioritized allow/deny rules attachable to subnets and NICs; has default rules | Analyze priority, direction, and subnet/NIC interaction; do not apply AWS union logic |
+| Google Cloud VPC firewall | Directional/prioritized rules targeting network tags/service accounts or newer equivalents | Check target membership and rule precedence on GCP architecture |
+| Kubernetes NetworkPolicy | Pod/namespace selectors; behavior varies by CNI and ingress/egress declarations | Do not equate pod selectors to AWS SGs; understand default isolation and policy engine |
+| Other SDN/microsegmentation | Rules built on workload identity, labels, zones, or services | Keep least-privilege goal while verifying exact engine semantics |
 
-Sự khác biệt nằm ở **cách áp rule, thứ tự, deny/allow, phạm vi association, state tracking và default rules**. Vì vậy, không sao chép lệnh hoặc cú pháp rule từ cloud này sang cloud khác; dùng một ma trận luồng logic chung, sau đó ánh xạ bằng cơ chế thật của từng nền tảng.
+Differences lie in **rule binding, precedence, allow/deny, attachment scope, state tracking, and default rules**. Never copy commands or rule syntax across clouds; maintain one logical flow matrix and translate accurately to each platform's native model.
 
-## 13. Quy trình kiểm kê để tìm SG đang bị dùng chung sai cách
+## 13. Inventory Workflow to Locate Misused Shared SGs
 
-Trước khi chia lại nhóm, cần biết **những workload nào đang dùng từng SG** và **rule nào tạo quyền không mong đợi**.
+Before splitting groups, determine **which workloads use each SG** and **which rules create unintended access**.
 
-### 13.1. Thu thập tối thiểu
+### 13.1. Minimum Data Collection
 
-| Dữ liệu | Câu hỏi cần trả lời |
+| Data | Question to Answer |
 | --- | --- |
-| SG ID, name, VPC, owner, environment | Ai quản lý SG, nằm ở vùng nào? |
-| ENI và tài nguyên gắn SG | SG có áp cho API, DB, bastion, cache, serverless hoặc tài nguyên khác? |
-| Ingress/egress và tham chiếu SG | Rule nào cấp quyền, nguồn/đích và cổng cụ thể? |
-| Source/destination object, prefix list | Quyền có mở rộng qua object động hoặc CIDR lớn không? |
-| Tag ứng dụng, role, owner | Những workload nào có trách nhiệm/vòng đời khác nhau? |
-| Snapshot và version IaC | Cấu hình đang áp dụng có khớp nguồn khai báo không? |
-| Flow logs, service telemetry | Những luồng nào được dùng thực tế? Có giới hạn đo nào? |
-| Ticket/change và thời hạn | Vì sao rule mở, có thuộc ngoại lệ tạm thời không? |
+| SG ID, name, VPC, owner, environment | Who manages the SG, and where does it live? |
+| ENIs and attached resources | Is the SG attached to API, DB, bastion, cache, serverless, or other resources? |
+| Ingress/egress and SG references | Which rules grant permissions, exact sources/destinations, and ports? |
+| Source/destination objects, prefix lists | Does access expand via dynamic objects or large CIDRs? |
+| App, role, owner tags | Which workloads have distinct responsibilities/lifecycles? |
+| Snapshots and IaC versions | Does deployed config match declarative source? |
+| Flow logs, service telemetry | Which flows are actually used? What measurement limits exist? |
+| Tickets/changes and expiration | Why was the rule opened, and is it a temporary exception? |
 
-Có thể xem SG và ENI trên AWS qua API/CLI **read-only** với quyền phù hợp. Ví dụ sau chỉ dùng ID dạng ký hiệu; thay bằng ID thuộc tài khoản được phép kiểm tra:
+Read-only AWS API/CLI queries can inspect SGs and ENIs with appropriate permissions. Symbolic IDs below must be replaced with authorized account IDs:
 
 ~~~bash
-# Xem rule và thông tin của SG mục tiêu.
+# View rules and metadata for target SG.
 aws ec2 describe-security-groups --group-ids sg-EXAMPLE
 
-# Xác định những ENI đang gắn SG đó.
+# Find ENIs currently attached to that SG.
 aws ec2 describe-network-interfaces \
   --filters Name=group-id,Values=sg-EXAMPLE
 ~~~
 
-Lệnh trên **không** kiểm tra đầy đủ những dịch vụ phụ thuộc hoặc chứng minh một luồng được phép đã được sử dụng. Đối với tài khoản lớn, cần xử lý pagination, nhiều region/account và dữ liệu thay đổi theo thời gian. Không quét hoặc thay đổi tài nguyên ngoài phạm vi.
+These commands **do not** verify all dependent services or prove a permitted flow is actively used. In large accounts, handle pagination, multiple regions/accounts, and changes over time. Never probe or modify out-of-scope resources.
 
-### 13.2. Nhận diện tình huống đáng quan tâm
+### 13.2. Spotting Concerning Patterns
 
-- SG được gắn lên nhiều loại tài nguyên không cùng role/owner/trust zone.
-- SG có ingress từ 0.0.0.0/0 hoặc ::/0 vào port quản trị hay DB, không có lý do rõ.
-- SG có self-reference với phạm vi quá rộng mà nhiều loại workload cùng là thành viên.
-- Rule mở tới subnet/VPC CIDR thay vì tập nguồn cần thiết.
-- Egress mở toàn bộ trên workload có dữ liệu nhạy cảm mà chưa có quyết định rủi ro.
-- Rule và association không có trong IaC hoặc khác nguồn khai báo.
-- Rule dùng chung bởi production và môi trường thấp hơn qua những policy sao chép tùy tiện.
-- Một SG bị thêm vào ENI ngoài kiến trúc mà không có change record.
+- An SG attached to diverse resource types lacking a shared role/owner/trust zone.
+- An SG permitting ingress from `0.0.0.0/0` or `::/0` to management or DB ports without clear justification.
+- An overly broad self-referencing SG containing mixed workload types as members.
+- Rules open to entire subnet/VPC CIDRs instead of the required source set.
+- Full outbound open on workloads holding sensitive data without an explicit risk decision.
+- Rules and attachments missing from IaC or diverging from declarative code.
+- Broadly copied rule templates shared between production and lower environments.
+- An SG attached to an ENI outside architecture without a change record.
 
-**Self-referencing SG không mặc nhiên sai.** Một số cluster hoặc nhóm cùng vai trò cần giao tiếp nội bộ. Nhưng nếu SG gộp DB và web, self-reference có thể cho phép các máy cùng nhóm giao tiếp vượt nhu cầu. Phải xác minh port cụ thể và luồng nội bộ cần thiết.
+**Self-referencing SGs are not automatically wrong.** Some clusters or peer-role fleets need intra-tier communication. Yet if an SG combines DB and web, self-referencing lets those tiers talk beyond need. Verify exact ports and necessary internal flows.
 
-## 14. Không lấy hit count làm căn cứ duy nhất để xóa rule
+## 14. Do Not Delete Rules Based Solely on Hit Counts
 
-Trong AWS, VPC Flow Logs có thể cung cấp metadata lưu lượng ở cấp ENI/subnet/VPC theo cấu hình: địa chỉ, cổng, protocol, số byte/gói, khoảng thời gian và trạng thái ACCEPT/REJECT. Tuy nhiên:
+In AWS, VPC Flow Logs capture traffic metadata at ENI/subnet/VPC levels per configuration: addresses, ports, protocols, byte/packet counts, time windows, and ACCEPT/REJECT verdicts. However:
 
-- Flow log không lưu toàn bộ payload; nó không thay thế packet capture hoặc log ứng dụng.
-- ACCEPT không tự chỉ ra **rule SG cụ thể nào** đã cho phép gói.
-- REJECT có thể xuất phát từ các lớp lọc hoặc điều kiện khác; cần đối chiếu thêm cấu hình.
-- Có trường hợp log không đầy đủ hoặc bị giới hạn theo dịch vụ/loại traffic và khoảng thời gian.
-- Một rule chỉ dùng cho disaster recovery, tác vụ cuối quý hoặc luồng batch có thể không có hit trong cửa sổ ngắn.
+- Flow logs do not capture full payloads; they do not replace packet captures or app logs.
+- ACCEPT does not specify **which exact SG rule** permitted the packet.
+- REJECT may originate from other filters or conditions; cross-check remaining config.
+- Logs can be incomplete or limited by service/traffic type and capture window.
+- Rules reserved for disaster recovery, quarter-end jobs, or batch runs may show zero hits in short windows.
 
-Không suy rằng “30 ngày không có kết nối tới TCP/5432” đồng nghĩa quyền DB có thể xóa ngay. Trước hết đối chiếu schedule, owner, luồng dự phòng, log ứng dụng và khả năng rollback. Trong các trường hợp có rủi ro cao, cân nhắc kiểm thử canary hoặc môi trường staging.
+Do not assume "30 days with zero TCP/5432 connections" means DB access can be deleted immediately. Check schedules, owners, failover flows, application logs, and rollback readiness first. In high-risk cases, use canary or staging tests.
 
-## 15. Phân loại rủi ro của SG dùng chung
+## 15. Risk Classification of Shared SGs
 
-Không mọi SG chung đều có cùng mức độ nghiêm trọng. Đánh giá theo:
+Not every shared SG poses equal severity. Assess by:
 
-1. **Trust boundary bị gộp:** public/private, guest/management, dev/prod, partner/internal.
-2. **Độ rộng của quyền:** ANY protocol, CIDR rất lớn, port quản trị, database/cache, outbound toàn Internet.
-3. **Độ quan trọng dữ liệu:** workload có PII, tài sản thanh toán, bí mật hệ thống, khóa ứng dụng hay không.
-4. **Số lượng và loại tài nguyên chịu ảnh hưởng:** cùng một role hay nhiều role khác biệt, số lượng ENI và ứng dụng.
-5. **Đường đi thực tế:** route, NACL, service listening, firewall bổ sung, IAM và xác thực còn bảo vệ gì.
-6. **Khả năng quan sát:** có owner, flow telemetry, log, detection và change control không.
-7. **Khả năng khắc phục:** có staging, canary, backup policy và kế hoạch rollback không.
+1. **Collapsed trust boundaries:** public/private, guest/management, dev/prod, partner/internal.
+2. **Rule breadth:** ANY protocol, large CIDRs, management ports, databases/caches, full Internet outbound.
+3. **Data sensitivity:** whether workloads hold PII, payment assets, system secrets, or application keys.
+4. **Affected resource count and diversity:** identical role vs. disparate roles, count of ENIs and apps.
+5. **Actual paths:** routes, NACLs, listening services, additional firewalls, IAM, and upper-layer auth remaining.
+6. **Observability:** owner, flow telemetry, logs, detection, and change control.
+7. **Recoverability:** staging, canary, backup policy, and rollback readiness.
 
-| Phát hiện minh họa | Ưu tiên tham khảo | Căn cứ |
+| Illustrative Finding | Reference Priority | Rationale |
 | --- | --- | --- |
-| SG chung cho public web, DB và bastion; SSH/DB mở rộng tới Internet | Rất cao | Nhiều trust boundary và dịch vụ đặc quyền bị lộ |
-| API và DB dùng SG chung có self-reference toàn bộ TCP trong VPC | Cao | Dễ mở đường ngang và khó chứng minh least privilege |
-| Nhiều worker API production đồng vai trò dùng chung SG app-only | Có thể hợp lý | Cần xác minh nhu cầu thực tế tương đồng |
-| Một SG “shared-egress” cho nhiều role, outbound all; egress qua proxy bắt buộc | Cần phân tích | Phải xem proxy/routing, owner và chính sách dữ liệu |
-| Rule có tag Owner nhưng nhóm đã giải thể và policy mở rộng | Cần điều tra ưu tiên | Ownership không còn giá trị; nguy cơ tích lũy quyền |
+| Shared SG for public web, DB, and bastion; SSH/DB open to Internet | Critical | Multiple trust boundaries and privileged services exposed |
+| API and DB share SG with full TCP self-reference across VPC | High | Easy lateral path and hard to prove least privilege |
+| Identical production API workers share app-only SG | Reasonable | Confirm operational needs are truly uniform |
+| Shared "shared-egress" SG across roles, outbound all; forced through proxy | Needs analysis | Inspect proxy/routing, owner, and data policies |
+| Rule tagged with Owner whose team disbanded while policy expanded | Priority investigation | Ownership stale; high privilege-creep risk |
 
-Các mức là ví dụ định tính; không gán CVSS hay khẳng định có exploit khi chưa có bằng chứng về đường truy cập và điều kiện cụ thể.
+Levels are qualitative examples; do not assign CVSS scores or claim exploitability without evidence of reachable paths and specific conditions.
 
-## 16. Kế hoạch tách SG mà không làm gián đoạn ứng dụng
+## 16. Plan to Split SGs Without Disrupting Applications
 
-Thay đổi một SG đang được hàng trăm ENI sử dụng có thể làm đứt kết nối. Đặc biệt, nếu thêm SG chặt lên ENI nhưng chưa tháo SG rộng, **quyền vẫn còn rộng**; nếu tháo quá sớm, ứng dụng có thể mất một dependency chưa kiểm kê.
+Modifying an SG used by hundreds of ENIs can sever connectivity. Specifically, attaching a tight SG while leaving the broad SG attached **keeps permissions broad**; detaching the broad SG too early can break an uninventoried dependency.
 
-Nên triển khai theo từng giai đoạn có thể đối chiếu và rollback.
+Deploy in phased, verifiable, reversible stages.
 
-### Giai đoạn A — Lập baseline
+### Phase A — Establish Baseline
 
-1. Chụp snapshot cấu hình và association SG đang áp dụng, kèm thời gian, revision/commit.
-2. Lập danh sách mọi workload bị ảnh hưởng, owner ứng dụng, owner bảo mật và người vận hành.
-3. Xác định luồng mạng hợp lệ inbound/outbound: API, DB, DNS, authentication, metrics, backup, deployment, health check.
-4. Ghi số liệu baseline: tỷ lệ request thành công, latency, lỗi TCP, flow log ACCEPT/REJECT và alert.
-5. Xác nhận phạm vi, maintenance window, phương án quay lại, kênh quản trị khi mất kết nối.
+1. Snapshot active SG configurations and attachments with timestamps and revisions/commits.
+2. List every affected workload, app owner, security owner, and operator.
+3. Document legitimate inbound/outbound flows: API, DB, DNS, authentication, metrics, backup, deployment, health checks.
+4. Record baseline metrics: request success rates, latency, TCP errors, flow log ACCEPT/REJECT, and alerts.
+5. Confirm scope, maintenance window, rollback method, and management access if connectivity drops.
 
-### Giai đoạn B — Thiết kế rule mới
+### Phase B — Design New Rules
 
-1. Tạo ma trận luồng cho từng role/trust zone và môi trường.
-2. Ánh xạ sang SG mới có owner, purpose và ticket.
-3. Ưu tiên nguồn/đích SG theo vai trò nếu nền tảng hỗ trợ đúng đường mạng; tránh CIDR quá rộng.
-4. Định nghĩa outbound cần thiết, đặc biệt trên DB, batch và workload có dữ liệu nhạy cảm.
-5. Kiểm tra các security control khác: NACL, route, NAT, VPN/TGW, WAF, IDS/IPS và application authentication.
-6. Dùng IaC review và static policy checks để bảo đảm không thêm quyền vô ý.
+1. Build flow matrices per role/trust zone and environment.
+2. Map to new SGs with owners, purposes, and tickets.
+3. Prefer role-based SG references where the platform supports the network path; avoid broad CIDRs.
+4. Define required outbound flows, especially on DBs, batch workers, and sensitive workloads.
+5. Verify other security controls: NACLs, routes, NAT, VPN/TGW, WAF, IDS/IPS, and app auth.
+6. Use IaC reviews and static policy checks to catch accidental broad permissions.
 
-### Giai đoạn C — Canary và chuyển từng nhóm
+### Phase C — Canary and Phased Rollout
 
-1. Chọn một workload đại diện có thể khôi phục dễ, không phải database production quan trọng nhất.
-2. Gắn SG mới; xác minh luồng hợp lệ trong khi SG cũ còn tồn tại. Kết quả này **chỉ kiểm tra quyền còn đủ cho ứng dụng**, chưa chứng minh các luồng cấm đã bị chặn.
-3. Trong cửa sổ được phê duyệt, **tháo SG chung** khỏi ENI canary và giữ SG chuyên biệt, không vượt quá giới hạn nền tảng và điều kiện vận hành.
-4. Chạy phép thử dương (luồng phải ALLOW) và âm (luồng phải DENY) từ đúng vùng nguồn.
-5. Theo dõi lỗi ứng dụng, trạng thái kết nối hiện hữu, flow logs, alert và xác nhận của owner.
-6. Nếu thất bại, khôi phục đúng cấu hình SG đã lưu và xác minh dịch vụ. Không thêm allow-all tạm thời theo phản xạ.
-7. Mở rộng theo từng nhóm workload khi canary đạt, rồi mới giải phóng rule/SG cũ.
+1. Pick one representative, easily recoverable workload—not the most critical production database.
+2. Attach the new SG; confirm valid flows while the legacy SG remains attached. This step **only checks that app permissions are sufficient**; it does not prove prohibited flows are blocked.
+3. Within an approved window, **detach the shared SG** from the canary ENI, retaining only the dedicated SG within platform limits and operational conditions.
+4. Run positive tests (must ALLOW) and negative tests (must DENY) from exact source zones.
+5. Monitor app errors, existing connection states, flow logs, alerts, and owner confirmation.
+6. On failure, restore the saved SG configuration cleanly and verify service. Do not reflexively add temporary allow-all rules.
+7. Expand across workload batches once canary passes, then retire legacy rules/SGs.
 
-### Giai đoạn D — Đóng thay đổi
+### Phase D — Close the Change
 
-- Đối chiếu ENI association cuối cùng với mục tiêu; không còn workload cần tách gắn SG chung.
-- Đối chiếu SG rule với ticket/IaC và review của chủ dịch vụ.
-- Kiểm tra cả IPv4/IPv6, VPN, môi trường DR, HA/failover và các job theo lịch.
-- Xóa SG không còn dùng **theo change được phê duyệt**, chỉ sau khi xác nhận không còn association hoặc reference.
-- Cập nhật inventory, owner, sơ đồ luồng, kết quả test và cơ chế giám sát drift.
+- Reconcile final ENI attachments against targets; zero workloads needing isolation remain on the shared SG.
+- Reconcile SG rules with tickets/IaC and service-owner reviews.
+- Check IPv4/IPv6, VPNs, DR environments, HA/failover, and scheduled jobs.
+- Delete unused SGs **via approved change**, only after confirming zero attachments or references remain.
+- Update inventory, owners, flow diagrams, test results, and drift monitoring.
 
-**Điểm quan trọng:** mỗi bước phải phân biệt kết quả “app vẫn chạy” với kết quả “đường không được phép thực sự bị chặn”. Hai mục tiêu cần hai phép kiểm thử khác nhau.
+**Key point:** every stage must distinguish "app still works" from "unauthorized paths are actually blocked." Both goals need separate tests.
 
-## 17. Mẫu bảng kiểm thử trước và sau khi tách nhóm
+## 17. Sample Pre- and Post-Split Test Matrix
 
-Giả sử owner xác nhận hệ thống ba tầng chỉ cần các luồng trong bảng:
+Suppose owners confirmed a three-tier system needs only the flows below:
 
-| Nguồn kiểm thử | Đích | Phép thử | Trước sửa giả định | Sau sửa mong đợi |
+| Test Source | Destination | Test | Hypothetical Before Fix | Expected After Fix |
 | --- | --- | --- | --- | --- |
-| Internet | ALB TCP/443 | HTTPS tới ứng dụng | ALLOW | ALLOW |
-| ALB | API TCP/8443 | Request chức năng | ALLOW | ALLOW |
-| API | DB TCP/5432 | Kết nối DB được xác thực | ALLOW | ALLOW |
-| Public test host | DB TCP/5432 | TCP connect có giới hạn | Có thể tới được do SG chung | DENY tại network boundary |
-| User VLAN | Bastion TCP/22 | TCP connect | Có thể tới được | DENY theo policy |
-| VPN quản trị | Bastion TCP/22 | SSH hợp lệ với tài khoản test | ALLOW | ALLOW có MFA và audit phù hợp |
-| Batch | DB TCP/5432 | Job đã được duyệt nếu tồn tại | Chưa đánh giá | ALLOW chỉ theo nhu cầu |
-| API | Đích Internet không được phê duyệt | Egress TCP thử nghiệm có giới hạn | Có thể ALLOW | DENY theo chính sách |
+| Internet | ALB TCP/443 | HTTPS to application | ALLOW | ALLOW |
+| ALB | API TCP/8443 | Functional request | ALLOW | ALLOW |
+| API | DB TCP/5432 | Authenticated DB connection | ALLOW | ALLOW |
+| Public test host | DB TCP/5432 | Bounded TCP connect | Potentially reachable via shared SG | DENY at network boundary |
+| User VLAN | Bastion TCP/22 | TCP connect | Potentially reachable | DENY per policy |
+| Admin VPN | Bastion TCP/22 | Valid SSH with test account | ALLOW | ALLOW with proper MFA and audit |
+| Batch | DB TCP/5432 | Approved job if present | Unevaluated | ALLOW strictly per need |
+| API | Unapproved Internet target | Bounded egress TCP probe | Potentially ALLOW | DENY per policy |
 
-Các kết quả “trước” là giả định để dạy phân tích, **không phải bằng chứng một hệ thống thật**. Phép kiểm thử mạng chỉ nên thực hiện với host, cổng, thời gian và mức tải đã được cho phép. Không thử mật khẩu hoặc khai thác dịch vụ chỉ để chứng minh segmentation.
+"Before" results are hypothetical illustrations for analysis, **not proof on a live system**. Network tests should touch only authorized hosts, ports, windows, and loads. Never brute-force passwords or exploit services just to prove segmentation.
 
-### 17.1. Cách diễn giải kết quả
+### 17.1. Interpreting Results
 
-- TCP open chứng minh đường có thể tiếp cận ở điểm đo; chưa chứng minh xác thực yếu hoặc dịch vụ có lỗ hổng.
-- TCP filtered/timeout từ một nguồn chưa chứng minh tất cả nguồn đều bị chặn.
-- Có log ACCEPT nhưng ứng dụng lỗi có thể do TLS, IAM, DB credentials hoặc route phụ; cần phân biệt tầng mạng và tầng ứng dụng.
-- Việc thêm SG mới mà chưa tháo SG cũ khiến phép thử DENY không có ý nghĩa nghiệm thu.
-- Nếu firewall/NACL khác đã chặn traffic, có thể khó khẳng định SG mới riêng nó đã chặn; cần xem effective path và kết quả thực thi theo tiêu chí đã đặt.
+- TCP open proves reachability at the measurement point; it does not prove weak auth or service vulnerabilities.
+- TCP filtered/timeout from one source does not prove every source is blocked.
+- An ACCEPT log paired with an app error may reflect TLS, IAM, DB credentials, or secondary routing; separate network and app layers.
+- Adding a new SG without detaching the old SG renders DENY acceptance tests meaningless.
+- If another firewall/NACL already blocks traffic, proving the new SG blocked it on its own is harder; check the effective path and enforcement evidence per criteria.
 
-## 18. Quản lý ownership và vòng đời SG
+## 18. Managing Ownership and SG Lifecycle
 
-Mỗi SG cần có chủ chịu trách nhiệm và căn cứ tạo/duy trì. Các trường gợi ý:
+Every SG requires an accountable owner and creation/maintenance rationale. Suggested fields:
 
 ~~~yaml
-# Metadata minh họa cho inventory, không phải file cloud policy.
+# Illustrative inventory metadata, not a cloud policy file.
 security_group_id: sg-EXAMPLE-API
 name: prod-orders-api
 environment: prod
@@ -493,31 +493,31 @@ next_review_due: "2027-02-28"
 status: VERIFIED
 ~~~
 
-Trong hệ thống thật, nên quản lý dữ liệu này tại IaC repository, resource tags và inventory có kiểm soát; một số giá trị như danh sách flow đầy đủ hoặc hồ sơ phê duyệt phù hợp hơn với CMDB/ticket thay vì tag ngắn.
+In live systems, manage this metadata in IaC repositories, resource tags, and controlled inventories; detailed flow lists or approval records fit CMDB/tickets better than short tags.
 
-Cần phân biệt:
+Clarify responsibilities:
 
-- **Application owner:** xác nhận nhu cầu kết nối.
-- **Cloud/network security owner:** xác nhận policy và ranh giới.
-- **Platform operator:** triển khai cấu hình và xử lý sự cố.
-- **Approver/risk owner:** phê duyệt ngoại lệ và chấp nhận rủi ro còn lại.
+- **Application owner:** confirms connectivity needs.
+- **Cloud/network security owner:** validates policy and boundaries.
+- **Platform operator:** deploys configurations and handles incidents.
+- **Approver/risk owner:** approves exceptions and accepts residual risk.
 
-Khi một workload mới được gắn vào SG, cần đánh giá **toàn bộ quyền hiệu lực**, chứ không chỉ thêm tag Owner. Khi một ứng dụng bị decommission, phải kiểm tra rule và reference của nó trên những SG khác trước khi xóa.
+When a new workload attaches to an SG, evaluate **all effective permissions**, not merely the Owner tag. When an application decommissions, check its rules and references across other SGs before deleting.
 
-## 19. Ngăn anti-pattern tái diễn bằng IaC và policy-as-code
+## 19. Preventing Anti-Pattern Recurrence with IaC and Policy-as-Code
 
-Các nguyên tắc nên đưa vào pipeline:
+Pipeline guardrails should enforce:
 
-- **Module theo role/service:** module ALB, API, DB, bastion có SG mặc định khác nhau.
-- **Review thay đổi quyền:** một rule mới phải có source, destination, service, purpose, owner và ticket.
-- **Không allow-all mặc định:** yêu cầu ngoại lệ có thời hạn và risk approval khi cần mở rộng.
-- **Phân tách môi trường:** production, staging và development có biến thể policy được review riêng.
-- **Kiểm tra associations:** phát hiện SG chung được gắn bất ngờ vào ENI có role khác, hoặc DB nhận SG public.
-- **Kiểm tra CIDR và port rủi ro:** cảnh báo 0.0.0.0/0, ::/0, 22/3389/5432/6379 mở rộng và outbound ANY ở vùng nhạy cảm.
-- **Policy drift detection:** so sánh rule/association đang áp dụng với IaC và ticket, kể cả thay đổi trực tiếp trên console.
-- **Quy trình ngoại lệ:** có owner, lý do, TTL, kế hoạch rollback và ngày tái đánh giá.
+- **Role/service modules:** ALB, API, DB, and bastion modules carry distinct default SGs.
+- **Privilege change reviews:** every new rule requires source, destination, service, purpose, owner, and ticket.
+- **No default allow-all:** require time-bounded exceptions and risk approval when widening scope.
+- **Environment separation:** production, staging, and development maintain separately reviewed policy variants.
+- **Association checks:** detect shared SGs unexpectedly attached to ENIs of another role, or DBs receiving public SGs.
+- **Risky CIDR and port checks:** alert on `0.0.0.0/0`, `::/0`, exposed 22/3389/5432/6379, and ANY outbound in sensitive zones.
+- **Policy drift detection:** compare live rules/attachments against IaC and tickets, including direct console edits.
+- **Exception workflow:** owner, reason, TTL, rollback plan, and re-evaluation date.
 
-Một rule kiểm tra chính sách ở dạng **mã giả**:
+A policy check in **pseudocode**:
 
 ~~~text
 FOR every workload W:
@@ -535,118 +535,118 @@ FOR every workload W:
         open review, verify dependencies, approve change, retest
 ~~~
 
-Cần viết engine hiểu semantics của từng cloud. Đặc biệt, **union** ở đây minh họa cách hợp quyền AWS khi có nhiều SG; không dùng thuật toán này cho Azure NSG, GCP firewall và Kubernetes NetworkPolicy mà không điều chỉnh.
+Write engines matching each cloud's exact semantics. Specifically, **union** here reflects how AWS combines multiple SGs; do not apply that algorithm unchanged to Azure NSGs, GCP firewalls, or Kubernetes NetworkPolicies.
 
-## 20. Giám sát và phản ứng với sự cố liên quan SG
+## 20. Monitoring and Responding to SG-Related Incidents
 
-Tách SG làm giảm bề mặt kết nối nhưng không loại bỏ hoàn toàn tấn công. Cần phối hợp:
+Splitting SGs shrinks connectivity surfaces without eliminating attacks. Coordinate:
 
-- Cloud audit log: ai tạo/sửa rule và gắn SG vào tài nguyên, từ nguồn thao tác nào.
-- Network flow log: đường liên lạc giữa các vùng có xuất hiện ngoài ma trận không.
-- IDS/IPS/NDR: hành vi quét nội bộ, lưu lượng bất thường và tín hiệu lateral movement.
-- EDR và audit ứng dụng: tiến trình tạo kết nối, thất bại xác thực, thay đổi service.
-- IAM/SIEM: quyền sửa SG, phát hiện sửa policy trái pipeline và tương quan change ticket.
-- Dashboard: số SG chung nhiều role, số workload còn gắn SG cũ, số rule broad, owner chưa xác nhận và drift tồn đọng.
+- Cloud audit logs: who created/edited rules or attached SGs to resources, and from where.
+- Network flow logs: whether inter-zone communications appear outside the approved matrix.
+- IDS/IPS/NDR: internal scanning, anomalous traffic, and lateral movement signals.
+- EDR and app audits: processes opening connections, auth failures, service edits.
+- IAM/SIEM: SG-edit permissions, out-of-pipeline policy edits, and change-ticket correlation.
+- Dashboards: SGs shared across multiple roles, workloads still on legacy SGs, broad rules, unconfirmed owners, and open drift.
 
-Nếu phát hiện một database SG bất ngờ nhận inbound từ 0.0.0.0/0, cần xác minh **effective reachability** qua route, public address, NACL và firewall khác, nhưng không chờ đến khi có truy cập trái phép mới xử lý rule sai thiết kế. Sử dụng quy trình quản lý sự cố hoặc thay đổi khẩn theo mức rủi ro và quyền hạn.
+If a database SG unexpectedly shows inbound from `0.0.0.0/0`, verify **effective reachability** across routes, public addresses, NACLs, and other firewalls—but do not wait for unauthorized access before fixing a misdesigned rule. Follow incident management or emergency change procedures per risk and authority.
 
-### 20.1. Những chỉ số nên theo dõi
+### 20.1. Metrics Worth Tracking
 
-| Chỉ số | Ý nghĩa | Giới hạn diễn giải |
+| Metric | Meaning | Interpretation Limits |
 | --- | --- | --- |
-| Số SG gắn workload khác role | Phát hiện nhóm chia sẻ thiếu tách biệt | Cần kiểm tra quyền có thật sự khác nhau không |
-| Số ENI gắn SG broad | Đo phạm vi ảnh hưởng của một nhóm rộng | Không tự chứng minh lỗ hổng có thể khai thác |
-| Số rule public-to-management/database | Theo dõi bề mặt rủi ro cao | Cần phân loại endpoint và kiểm soát khác |
-| Tỷ lệ SG có owner và flow approval | Đo chất lượng quản trị | Owner phải được xác minh, không chỉ có tag |
-| Số SG/association ngoài IaC | Phát hiện drift | Cần phân biệt thay đổi khẩn hợp lệ |
-| Tỷ lệ canary migration đạt test dương/âm | Đo hiệu quả chuyển đổi | Phải có đúng nguồn và vị trí kiểm thử |
-| Số ngoại lệ egress quá hạn | Theo dõi quyền tồn đọng | Cần xét dependency và quy trình thu hồi |
+| Count of SGs spanning distinct roles | Detects shared groups lacking isolation | Verify whether access requirements truly differ |
+| ENIs attached to broad SGs | Measures blast radius of wide groups | Does not itself prove exploitable vulnerabilities |
+| Public-to-management/database rules | Tracks high-risk surface | Classify endpoints and compensating controls |
+| % SGs with owner and approved flows | Measures governance quality | Owners must be verified, not merely tagged |
+| SGs/attachments outside IaC | Detects drift | Distinguish valid emergency changes |
+| Canary migration positive/negative pass rate | Measures migration quality | Requires exact vantage points and test locations |
+| Overdue egress exceptions | Tracks lingering permissions | Account for dependencies and revocation workflows |
 
-## 21. Các sai lầm khi sửa sai lầm
+## 21. Mistakes Made When Fixing the Mistake
 
-| Cách sửa chưa đúng | Vì sao chưa đạt | Điều chỉnh phù hợp |
+| Flawed Fix | Why Insufficient | Proper Adjustment |
 | --- | --- | --- |
-| Chỉ đổi tên shared-prod thành api-sg | Quyền và thành viên không đổi | Tách association và rule theo role thực tế |
-| Thêm SG chặt hơn nhưng vẫn giữ SG rộng | AWS hợp quyền ALLOW của các SG | Tháo SG rộng theo migration được kiểm thử |
-| Một SG cho từng instance bất kể role | SG sprawl, trùng rule, khó bảo trì | Dùng SG chung cho workload có quyền tương đương |
-| Chặn toàn bộ outbound bất ngờ | Làm hỏng DNS, secrets, update, logging, backup | Kiểm kê dependency rồi chuyển từng bước |
-| Xóa rule chỉ vì zero hits 7 ngày | Có thể phá batch/DR/luồng ít dùng | Review owner, lịch sử, canary và rollback |
-| Dùng CIDR toàn VPC thay SG tham chiếu | Tăng membership được phép quá mức | Ưu tiên role-based reference khi hỗ trợ |
-| Dùng SG reference nhưng ai cũng được gắn SG nguồn | Thành viên nguồn có thể mở rộng không kiểm soát | Quản lý quyền attach SG và IaC change |
-| Chỉ thử kết nối hợp lệ | Không xác nhận đường không được phép bị chặn | Bổ sung phép thử DENY từ nguồn đúng |
-| Tách SG nhưng quên NAT/VPN/IPv6 | Một đường phụ có thể vẫn mở | Đánh giá mọi route và address family liên quan |
-| Bỏ qua số lượng SG limit/quota | Migration có thể không gắn được nhóm mới | Kiểm tra hạn mức nền tảng và kế hoạch đổi ENI |
-| Rule SG đúng nhưng ứng dụng vẫn dùng mật khẩu mặc định | Có bề mặt bảo mật lớp trên chưa xử lý | Phối hợp IAM, xác thực, secrets, patch và monitoring |
-| Không cập nhật tài liệu và owner | Sau vài tháng rule lại mở rộng tùy tiện | Inventory, attestation, policy-as-code và review liên tục |
+| Just rename `shared-prod` to `api-sg` | Permissions and members stay unchanged | Split attachments and rules by actual role |
+| Add a tighter SG while keeping the broad SG | AWS unions ALLOW rules across SGs | Detach the broad SG via tested migration |
+| One SG per instance regardless of role | SG sprawl, duplicate rules, unmaintainable | Share one SG across workloads with identical permissions |
+| Block all outbound abruptly | Breaks DNS, secrets, updates, logging, backups | Inventory dependencies and migrate in phases |
+| Delete rule after 7 days of zero hits | Can break batch/DR/rare flows | Check owner, history, canary, and rollback |
+| Use VPC-wide CIDR instead of SG references | Over-expands allowed membership | Prefer role-based references where supported |
+| Use SG references while anyone can attach the source SG | Source membership can grow unchecked | Govern SG-attach IAM rights and IaC changes |
+| Test only valid connections | Fails to confirm unauthorized paths are blocked | Add DENY tests from exact sources |
+| Split SGs while forgetting NAT/VPN/IPv6 | Alternate paths may remain open | Audit all associated routes and address families |
+| Ignore SG quota/limits | Migration may hit attachment limits | Check platform quotas and ENI migration plan |
+| SG rules tight while app uses default passwords | Upper-layer attack surface remains | Pair with IAM, auth, secrets, patching, and monitoring |
+| Skip updating docs and owners | Within months rules widen again arbitrarily | Inventory, attestation, policy-as-code, continuous review |
 
-## 22. Tình huống vận hành để phân tích
+## 22. Operational Scenarios for Analysis
 
-### Tình huống A — Thêm cổng Redis làm mở quyền cho cả DB
+### Scenario A — Adding a Redis Port Opens Access to the DB Too
 
-Một nhóm batch worker cần kết nối Redis TCP/6379, nên kỹ sư thêm inbound vào SG chung vốn đang gắn cả API, DB và bastion. Sau thay đổi, các workload khác cũng có quyền mạng tương ứng.
+A batch worker fleet needs Redis TCP/6379, so an engineer adds inbound to the shared SG attached to API, DB, and bastion. After the edit, those other workloads receive the same network permission.
 
-**Đánh giá:** rule giải quyết một dependency nhưng được áp cho quá nhiều tài nguyên. **Hướng sửa:** tách SG riêng cho Redis và batch theo role; dùng tham chiếu nhóm/đích cụ thể, giữ rule theo chủ sở hữu và kiểm thử nguồn không được phép không thể tiếp cận Redis.
+**Assessment:** the rule solves one dependency while exposing far too many resources. **Fix:** create dedicated role-based SGs for Redis and batch; use exact group/target references, assign owners, and verify unauthorized sources cannot reach Redis.
 
-### Tình huống B — SG API mới rất chặt nhưng scanner vẫn thấy SSH mở
+### Scenario B — New API SG Is Tight Yet Scanners Still See Open SSH
 
-Nhóm vận hành tạo api-restricted chỉ cho TCP/8443 từ ALB rồi gắn thêm vào API. Kết quả kiểm thử vẫn thấy TCP/22 từ VLAN người dùng tới API.
+Operations creates `api-restricted` allowing only TCP/8443 from ALB and attaches it to the API. Testing still sees TCP/22 from the user VLAN to the API.
 
-**Đánh giá:** cần xem toàn bộ SG gắn ENI. Nếu shared-prod vẫn cho SSH từ VLAN người dùng, SG mới không thu hẹp quyền trong AWS. **Hướng sửa:** lập kế hoạch tháo SG chung, xác minh đường quản trị hợp lệ và chạy lại phép thử DENY.
+**Assessment:** inspect all SGs attached to the ENI. If `shared-prod` still allows SSH from the user VLAN, the new SG cannot narrow permissions in AWS. **Fix:** plan detaching the shared SG, verify legitimate admin paths, and re-run DENY tests.
 
-### Tình huống C — Xóa nhóm chung khiến API mất DNS
+### Scenario C — Removing the Shared Group Breaks API DNS
 
-Nhóm bảo mật tách SG nhưng chỉ khai báo ALB → API và API → DB, bỏ qua dependency DNS và secret manager. Khi tháo SG cũ, ứng dụng không phân giải được tên DB hoặc không lấy được credential.
+Security splits SGs declaring only ALB → API and API → DB, overlooking DNS and secret manager dependencies. When detaching the old SG, the app cannot resolve the DB hostname or fetch credentials.
 
-**Đánh giá:** lỗi do kiểm kê dependency thiếu, không phải vì least privilege không khả thi. **Hướng sửa:** khôi phục theo kế hoạch rollback, bổ sung luồng tối thiểu tới resolver/endpoint phù hợp, kiểm thử staging/canary và thử lại.
+**Assessment:** failure stemmed from incomplete dependency inventory, not infeasibility of least privilege. **Fix:** restore via rollback plan, add minimal flows to the proper resolver/endpoint, test in staging/canary, and retry.
 
-### Tình huống D — Production và staging dùng template “allow internal all”
+### Scenario D — Production and Staging Reuse an "Allow Internal All" Template
 
-Hai môi trường có VPC riêng nhưng đều sao chép mẫu mở toàn bộ traffic trong CIDR nội bộ. Các workload staging có cùng khả năng tiếp cận lẫn nhau như production dù không có nhu cầu.
+Both environments have separate VPCs yet copy a template permitting all traffic inside internal CIDRs. Staging workloads gain full east-west reachability just like production despite having no need.
 
-**Đánh giá:** dù không gắn **cùng một SG ID**, đây vẫn là **tái sử dụng một policy quá rộng**. **Hướng sửa:** thiết kế ma trận theo vai trò và môi trường, dùng module IaC tham số hóa đúng nguồn/đích, bổ sung rule kiểm tra không mở blanket internal access.
+**Assessment:** even without sharing the **same SG ID**, this is still **reusing an overly broad policy**. **Fix:** design role- and environment-specific matrices, parameterize IaC modules with exact sources/targets, and add policy checks blocking blanket internal access.
 
-### Tình huống E — SG shared chỉ dùng cho các API replica
+### Scenario E — Shared SG Used Strictly for API Replicas
 
-Một service có 15 replica API đồng nhất, cùng security requirements, cùng owner và đều gắn prod-orders-api. Không có DB hoặc bastion gắn SG này. Rule chỉ cho nhận request từ ALB SG và kết nối tới các dependency đã duyệt.
+A service runs 15 identical API replicas with identical security needs and owner, all attached to `prod-orders-api`. Neither DBs nor bastions attach this SG. Rules accept requests only from the ALB SG and connect only to approved dependencies.
 
-**Đánh giá:** dùng chung SG là hợp lý vì các workload có cùng vai trò và nhu cầu. Tiếp tục duy trì owner, kiểm tra association và thay đổi quyền theo quy trình.
+**Assessment:** sharing the SG is appropriate because workloads share an identical role and requirements. Maintain ownership, audit attachments, and govern rule changes.
 
-### Tình huống F — Một SG mở 0.0.0.0/0 nhưng DB không có public IP
+### Scenario F — An SG Allows `0.0.0.0/0` Yet the DB Lacks a Public IP
 
-Scanner ngoài Internet không truy cập được DB, và nhóm dự án cho rằng rule an toàn.
+External Internet scanners cannot reach the DB, so the project team deems the rule safe.
 
-**Đánh giá:** kết quả không tiếp cận được từ Internet tại thời điểm kiểm thử là một lớp thông tin; rule SG quá rộng vẫn tăng quyền có thể từ những nguồn có route tới DB hoặc khi topology thay đổi. Cần đánh giá network reachability từ các vùng thực tế, rồi thu hẹp tới SG nguồn hợp lệ, không chỉ dựa vào public IP.
+**Assessment:** Internet unreachability at test time is only one data point; an overly broad SG rule still widens access from internal routed sources or if topology later shifts. Assess reachability from actual zones and narrow to authorized source SGs rather than relying solely on lacking a public IP.
 
-## 23. Checklist thiết kế trước khi triển khai
+## 23. Pre-Deployment Design Checklist
 
-- [ ] Mỗi workload có role, môi trường, owner và dữ liệu nhạy cảm được phân loại.
-- [ ] Có ma trận source–destination–protocol–port cho luồng ứng dụng thực tế.
-- [ ] SG cùng tên/ID chỉ được chia sẻ cho workload có quyền tương đương.
-- [ ] Không dùng SG chung cho DB, public entry, bastion và workload người dùng khi trust boundary khác nhau.
-- [ ] Đã kiểm tra mọi SG gắn trên ENI để xác định quyền ALLOW hiệu lực trong AWS.
-- [ ] Rule quản trị, database/cache và Internet exposure được giới hạn theo nguồn cần thiết.
-- [ ] Egress, IPv6 và các dependency DNS/identity/logging/backup đã được review.
-- [ ] SG reference được dùng khi phù hợp và quyền gắn thành viên SG nguồn được kiểm soát.
-- [ ] Có owner, ticket, business purpose và lịch review cho rule quan trọng.
-- [ ] IaC có review, policy-as-code và phát hiện drift.
-- [ ] Quy trình canary/migration có rollback và người xử lý sự cố.
-- [ ] Kiểm thử dương/âm đã chạy sau khi **SG chung thực sự được tháo**.
-- [ ] Security groups trong DR, HA và các đường mạng phụ cũng được kiểm tra.
-- [ ] Kết quả có bằng chứng: ENI association, rule ID, log, thời gian và người xác nhận.
+- [ ] Every workload has role, environment, owner, and data sensitivity classified.
+- [ ] A source–destination–protocol–port matrix exists for real application flows.
+- [ ] Same-named/shared SGs are shared only among workloads with equivalent privileges.
+- [ ] Shared SGs are not reused across DBs, public entries, bastions, and user workloads across distinct trust boundaries.
+- [ ] All SGs attached to each ENI were inspected to determine effective ALLOW permissions in AWS.
+- [ ] Management, database/cache, and Internet-exposed rules are restricted to required sources.
+- [ ] Egress, IPv6, and DNS/identity/logging/backup dependencies were reviewed.
+- [ ] SG references are used where suitable and permissions to attach source-SG membership are controlled.
+- [ ] Critical rules carry owners, tickets, business purpose, and review schedules.
+- [ ] IaC includes code review, policy-as-code, and drift detection.
+- [ ] Canary/migration workflows have rollback and incident responders.
+- [ ] Positive/negative tests ran after **the shared SG was actually detached**.
+- [ ] SGs across DR, HA, and secondary network paths were verified.
+- [ ] Results include evidence: ENI attachments, rule IDs, logs, timestamps, and verifiers.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Vì sao một SG api-restricted không chặn được TCP/22 nếu một SG khác trên cùng ENI đã cho phép TCP/22 trong AWS?
-2. Trường hợp nào nhiều instance dùng chung một SG lại là thiết kế hợp lý?
-3. Vì sao chia SG theo *mỗi máy* không nhất thiết tốt hơn chia theo *role và trust boundary*?
-4. Một rule inbound DB tham chiếu source SG api đem lại lợi ích gì so với cho phép toàn bộ VPC CIDR? Rủi ro quản lý membership còn lại là gì?
-5. Vì sao chỉ kiểm tra inbound không đủ cho workload có dữ liệu nhạy cảm?
-6. Nếu API vẫn chạy sau khi gắn SG mới nhưng chưa tháo SG chung, điều gì đã và chưa được chứng minh?
-7. Những dependency thường bị quên khi thu hẹp egress là gì?
-8. Vì sao zero hit trong một khoảng ngắn không đủ chứng minh rule có thể xóa?
-9. Sự khác nhau quan trọng giữa AWS VPC SG và Azure NSG khi phân tích rule chồng lấn là gì?
-10. Sau khi tháo SG chung, cần kiểm chứng những luồng ALLOW và DENY nào để vừa bảo đảm availability vừa giữ segmentation?
-11. Làm thế nào phát hiện khi một workload mới gắn vào SG api dù không thuộc service đó?
-12. Bằng chứng nào cho thấy quá trình migration đã hoàn tất thay vì chỉ đổi tên hoặc thêm SG mới?
+1. Why does an `api-restricted` SG fail to block TCP/22 if another SG on the same ENI allows TCP/22 in AWS?
+2. When is sharing one SG across multiple instances actually good design?
+3. Why is splitting SGs *per host* not necessarily better than splitting by *role and trust boundary*?
+4. What advantages does a DB inbound rule referencing the `api` source SG offer over allowing the entire VPC CIDR? What membership governance risk remains?
+5. Why is inspecting only inbound rules insufficient for workloads holding sensitive data?
+6. If the API keeps working after attaching a new SG while leaving the shared SG attached, what was proven and what was not?
+7. Which dependencies are commonly forgotten when narrowing egress?
+8. Why are zero hits over a short interval insufficient proof that a rule can be deleted?
+9. What is a key difference between AWS VPC SGs and Azure NSGs when analyzing overlapping rules?
+10. After detaching a shared SG, which ALLOW and DENY flows should be verified to ensure both availability and segmentation?
+11. How do you detect when a new workload attaches to `api-sg` despite not belonging to that service?
+12. What evidence proves a migration is complete rather than merely renaming or adding a new SG?
 
-**Ghi nhớ:** sai lầm **dùng chung một security group cho mọi workload** xuất phát từ việc cấp quyền theo tập hợp nhu cầu của nhiều hệ thống thay vì theo **vai trò, môi trường và ranh giới tin cậy**. Một SG chỉ nên được chia sẻ khi các workload có yêu cầu truy cập thực sự tương đương. Trong AWS, nhiều SG gắn cùng ENI được hợp quyền ALLOW, vì vậy một nhóm quá rộng không thể bị một nhóm chặt hơn vô hiệu hóa. Thiết kế và khắc phục đúng đòi hỏi ma trận luồng rõ ràng, SG theo role, kiểm soát membership, egress phù hợp, thử nghiệm dương/âm sau khi tháo SG cũ và quản trị rule bằng owner, IaC và kiểm soát thay đổi.
+**Key Takeaway:** The mistake of **sharing one security group across all workloads** arises from granting permissions equal to the union of many systems' needs instead of scoping by **role, environment, and trust boundary**. An SG should be shared only when workloads share truly equivalent access requirements. In AWS, multiple SGs attached to one ENI union their ALLOW rules, meaning a broad group cannot be neutralized by a tighter one. Proper design and remediation require clear flow matrices, role-based SGs, membership governance, tailored egress, positive/negative tests after detaching legacy SGs, and rule governance via owners, IaC, and change control.

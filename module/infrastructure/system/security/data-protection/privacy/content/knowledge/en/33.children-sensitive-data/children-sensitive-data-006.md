@@ -1,162 +1,162 @@
-# Xác minh độ tuổi phù hợp
+# Appropriate Age Verification
 
-## 1. Đặt vấn đề: cần biết độ tuổi đến mức nào?
+## 1. Problem Statement: How Much Do We Need to Know About Age?
 
-Một nền tảng học tập dành cho nhiều lứa tuổi muốn phân biệt trải nghiệm cho trẻ nhỏ và học sinh lớn hơn. Một dịch vụ có tính năng cộng đồng cần áp dụng các biện pháp an toàn cho người dùng chưa thành niên. Một dịch vụ có nội dung giới hạn độ tuổi phải kiểm soát quyền truy cập theo quy định áp dụng. Ba sản phẩm đều phải quan tâm đến tuổi của người dùng, nhưng **không nhất thiết phải thu thập cùng một loại dữ liệu hoặc dùng cùng một phương pháp xác minh**.
+A multi-age learning platform wants to differentiate experiences for young children and older students. A service with community features needs to apply safety measures for minor users. A service with age-restricted content must control access under applicable rules. All three products must care about user age, yet **do not necessarily have to collect the same data types or use the same verification method**.
 
-Nếu chỉ cần biết người dùng có đạt ngưỡng tuổi để sử dụng một tính năng, việc lưu ảnh giấy tờ tùy thân, số định danh, ngày sinh đầy đủ hoặc hình ảnh khuôn mặt có thể tạo ra rủi ro quyền riêng tư lớn hơn nhu cầu ban đầu. Ngược lại, nếu tính năng có rủi ro cao đối với trẻ em hoặc chịu yêu cầu xác minh cụ thể, một ô đánh dấu “Tôi đã đủ tuổi” có thể không bảo đảm mức tin cậy cần thiết.
+If you only need to know whether a user meets an age threshold to use a feature, storing ID card photos, identification numbers, full date of birth, or facial images can create privacy risks greater than the original need. Conversely, if a feature carries high risks for children or is subject to specific verification rules, a simple "I am old enough" checkbox may fail to provide the required assurance.
 
-**Xác minh độ tuổi phù hợp** là việc lựa chọn và triển khai các biện pháp xác định hoặc đánh giá người dùng có thuộc nhóm tuổi cần thiết hay không, với **mức độ bảo đảm tương xứng với rủi ro, mục đích và yêu cầu áp dụng**, đồng thời chỉ xử lý dữ liệu cá nhân tối thiểu. Trong tài liệu quốc tế, khái niệm rộng hơn thường được gọi là **age assurance**.
+**Appropriate age verification** means selecting and implementing measures to determine or assess whether a user belongs to a required age group, with an **assurance level commensurate with risk, purpose, and applicable requirements**, while processing only minimal personal data. In international documentation, the broader concept is commonly called **age assurance**.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, bài học này thuộc chương **Trẻ em và dữ liệu nhạy cảm**, gắn với bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu: xác định mục đích, giảm thu thập, thông báo minh bạch, Privacy by Design, chia sẻ có kiểm soát, lưu giữ/xóa dữ liệu, thực hiện quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+Within the **SECURITY_DATA_PROTECTION_PRIVACY** module, this lesson belongs to the **Children and Sensitive Data** chapter, tied to privacy protection throughout the data lifecycle: purpose specification, collection reduction, transparent notice, Privacy by Design, controlled sharing, retention/deletion, data subject rights fulfillment, and privacy impact assessment.
 
-### Sau bài học, người học có thể
+### After This Lesson, Learners Can
 
-- Phân biệt tự khai độ tuổi, ước lượng độ tuổi, xác minh dựa trên bằng chứng và cơ chế xác nhận của cha mẹ/người giám hộ.
-- Chọn mức bảo đảm phù hợp với tính năng thay vì thu thập giấy tờ cho mọi người dùng.
-- Thiết kế API trả lời câu hỏi “đạt ngưỡng tuổi chưa?” mà hạn chế tiết lộ ngày sinh hoặc danh tính.
-- Nhận diện rủi ro về sai số, phân biệt đối xử, thu thập quá mức, theo dõi chéo dịch vụ và lạm dụng dữ liệu trẻ em.
-- Lập chính sách lưu giữ, xóa, xử lý ngoại lệ và kiểm thử cho quy trình xác minh độ tuổi.
+- Distinguish age declaration, age estimation, evidence-based verification, and parent/guardian confirmation mechanisms.
+- Choose an assurance level suited to each feature instead of collecting documents from every user.
+- Design APIs that answer "does the user meet the age threshold?" while minimizing exposure of date of birth or identity.
+- Identify risks of error, discrimination, over-collection, cross-service tracking, and misuse of children's data.
+- Establish retention, deletion, exception handling, and testing policies for age verification workflows.
 
-## 2. Thuật ngữ: age assurance không chỉ là nhập ngày sinh
+## 2. Terminology: Age Assurance Is More Than Entering a Birthdate
 
-| Khái niệm | Mô tả | Giới hạn |
+| Concept | Description | Limitations |
 | --- | --- | --- |
-| **Age assurance** | Tên gọi chung cho các phương pháp đánh giá một người có thuộc nhóm tuổi hoặc đáp ứng yêu cầu tuổi không | Bao gồm nhiều mức độ tin cậy; không phải phương pháp nào cũng xác minh chính xác tuổi |
-| **Age declaration** (tự khai) | Người dùng tự nhập tuổi, năm sinh, ngày sinh hoặc chọn nhóm tuổi | Dễ dùng, ít tốn kém; có thể khai không chính xác |
-| **Age estimation** (ước lượng) | Hệ thống suy đoán nhóm tuổi bằng mô hình hoặc tín hiệu, chẳng hạn biểu hiện hình ảnh nếu được phép | Có sai số, rủi ro thiên lệch, xử lý dữ liệu nhạy cảm; không mặc nhiên xác định đúng tuổi |
-| **Age verification** (xác minh) | Sử dụng nguồn bằng chứng hoặc dịch vụ tin cậy để xác nhận yêu cầu độ tuổi cụ thể | Mức bảo đảm phụ thuộc nguồn, cách kiểm tra, thời điểm và khả năng giả mạo |
-| **Age threshold** (ngưỡng tuổi) | Điều kiện tuổi để dùng tính năng, đồng ý với một loại xử lý hoặc tiếp cận dịch vụ | Phụ thuộc quy định áp dụng, sản phẩm và mục đích; không có một ngưỡng chung cho mọi trường hợp |
-| **Parental/guardian consent** | Sự đồng ý hoặc cho phép của người có thẩm quyền theo bối cảnh áp dụng | Khác với việc xác minh trẻ bao nhiêu tuổi và khác với việc đơn thuần người lớn đánh dấu một ô |
-| **Age band** (nhóm tuổi) | Kết quả như “dưới ngưỡng”, “đạt ngưỡng”, hoặc một dải tuổi | Có thể đủ cho quyết định tính năng mà không cần lưu ngày sinh |
+| **Age assurance** | Umbrella term for methods evaluating whether a person belongs to an age group or meets an age requirement | Encompasses multiple confidence levels; not every method precisely verifies age |
+| **Age declaration** | User enters their own age, birth year, date of birth, or selects an age group | Easy to use, low cost; can be inaccurately declared |
+| **Age estimation** | System predicts age group via models or signals, such as visual appearance where permitted | Error-prone, bias risks, processes sensitive data; does not inherently determine exact age |
+| **Age verification** | Using evidence sources or trusted services to confirm a specific age requirement | Assurance depends on source, verification method, timing, and spoofing potential |
+| **Age threshold** | Age condition to use a feature, consent to processing, or access a service | Depends on applicable rules, product, and purpose; no universal threshold fits every case |
+| **Parental / guardian consent** | Approval or permission from an authorized person within the applicable context | Distinct from verifying the child's age and distinct from an adult merely ticking a box |
+| **Age band** | Output such as "below threshold," "meets threshold," or an age bracket | Can suffice for feature decisions without storing exact date of birth |
 
-Một người dùng có thể **đủ tuổi cho tính năng A** nhưng **chưa đủ tuổi cho tính năng B**, vì yêu cầu tuổi và rủi ro khác nhau. Trong nhiều trường hợp, điều hệ thống cần biết chỉ là một điều kiện, chẳng hạn “đã đáp ứng ngưỡng tuổi của chức năng này”, không phải ngày sinh chính xác.
+A user may be **old enough for Feature A** yet **not old enough for Feature B**, because age rules and risks differ. In many cases, what the system needs to know is merely a condition—such as "meets the age threshold for this function"—not an exact birthdate.
 
-**Xác minh tuổi không đồng nghĩa xác minh danh tính.** Một bằng chứng đủ tuổi có thể xác nhận điều kiện tuổi mà không tiết lộ tên hoặc mã định danh cho website. Ngược lại, việc có tên và ảnh trên tài liệu không tự động chứng minh người đang sử dụng chính là chủ tài liệu nếu quy trình xác thực nguồn bằng chứng không phù hợp.
+**Verifying age does not equal verifying identity.** An age-eligibility credential can confirm an age condition without revealing name or ID number to a website. Conversely, having a name and photo on a document does not automatically prove the current user is the document holder without proper provenance verification.
 
-## 3. Vì sao trẻ em cần một cách tiếp cận thận trọng?
+## 3. Why Do Children Require a Cautious Approach?
 
-Trẻ em có thể khó đánh giá hậu quả lâu dài của việc chia sẻ dữ liệu, khó nhận biết hoạt động theo dõi hoặc ít khả năng phản đối các thiết kế gây áp lực. Một quy trình xác minh tuổi thiếu cân nhắc có thể khiến trẻ cung cấp thêm thông tin nhạy cảm chỉ để sử dụng một tính năng đơn giản.
+Children may struggle to assess long-term consequences of sharing data, struggle to spot tracking activities, or have less ability to push back against coercive designs. A poorly thought-out age check can force children to supply extra sensitive details just to use a simple feature.
 
-Những rủi ro đặc trưng gồm:
+Characteristic risks include:
 
-1. **Thu thập quá mức:** yêu cầu ảnh giấy tờ hoặc khuôn mặt cho mọi lượt truy cập dù chỉ cần phân biệt hai nhóm tuổi.
-2. **Liên kết danh tính không cần thiết:** dùng cùng mã xác minh tuổi trên nhiều ứng dụng, từ đó theo dõi người dùng xuyên dịch vụ.
-3. **Rò rỉ bằng chứng:** ảnh giấy tờ, ngày sinh, thông tin người giám hộ và kết quả xác minh được lưu trong logs, backup hoặc bên thứ ba.
-4. **Sai số và bất công:** người có vẻ ngoài trẻ hơn, môi trường ánh sáng kém hoặc thiết bị cũ có thể bị đánh giá nhầm; trẻ không có giấy tờ phù hợp cũng có thể bị loại trừ.
-5. **Thiết kế ép buộc:** người dùng phải khai nhiều dữ liệu hoặc chấp thuận mục đích quảng cáo mới được tiếp cận dịch vụ.
-6. **Mơ hồ về người giám hộ:** coi bất kỳ người lớn nào tự xưng là phụ huynh đều có thẩm quyền mà không kiểm tra theo mức cần thiết.
+1. **Over-collection:** demanding document photos or facial scans for every visit when only distinguishing two age groups is needed.
+2. **Unnecessary identity linking:** reusing the same age-verification token across multiple apps, enabling cross-service user tracking.
+3. **Evidence leakage:** document photos, dates of birth, guardian info, and verification results stored in logs, backups, or third parties.
+4. **Inaccuracy and unfairness:** people who look younger, poor lighting, or older devices may be misclassified; children lacking suitable documents may also be excluded.
+5. **Coercive designs:** requiring users to provide excess data or accept advertising purposes just to access the service.
+6. **Guardian ambiguity:** assuming any adult claiming to be a parent holds authority without checking at the needed assurance level.
 
-Vì thế, chọn cách xác minh tuổi là một quyết định **an toàn sản phẩm và quyền riêng tư**, không chỉ là một trường dữ liệu trong biểu mẫu đăng ký.
+Thus, selecting an age-check approach is a **product safety and privacy** decision, not merely a field in a registration form.
 
-## 4. Bắt đầu từ mục đích, ngưỡng tuổi và rủi ro
+## 4. Starting from Purpose, Age Thresholds, and Risk
 
-Trước khi chọn SDK xác minh, nhóm sản phẩm phải xác định:
+Before picking a verification SDK, the product team must determine:
 
-- **Tính năng nào** thực sự cần áp dụng điều kiện tuổi?
-- **Vì sao** cần giới hạn: luật áp dụng, an toàn trẻ em, quy tắc dịch vụ, điều kiện đồng ý cho xử lý dữ liệu hay quản lý nội dung?
-- **Ngưỡng nào** áp dụng cho chức năng này, ở khu vực pháp lý và bối cảnh cụ thể?
-- **Điều gì xảy ra khi xác minh sai** theo cả hai chiều: trẻ được cấp quyền quá mức hoặc người đủ điều kiện bị từ chối?
-- **Kết quả tối thiểu** cần trả về là gì: đạt ngưỡng, chưa đạt, hay chưa đủ bằng chứng?
-- **Ai** được xử lý bằng chứng, **giữ bao lâu**, **chia sẻ tới đâu** và người dùng có lựa chọn thay thế nào?
+- **Which features** genuinely require an age condition?
+- **Why** restrict: applicable law, child safety, service rules, consent conditions for data processing, or content governance?
+- **Which threshold** applies to this function, in the specific jurisdiction and context?
+- **What happens upon false verification** in either direction: a child gets excess access or an eligible person is rejected?
+- **What minimum result** needs to be returned: meets threshold, fails threshold, or insufficient evidence?
+- **Who** processes the evidence, **how long is it kept**, **where is it shared**, and what alternatives do users have?
 
-Ngưỡng tuổi trong các quy định có thể khác nhau giữa các quốc gia, nhóm dịch vụ, loại dữ liệu và mục đích xử lý. Phải kiểm tra nguồn pháp lý, quy định ngành, chính sách nền tảng hiện hành và ý kiến đơn vị chuyên trách khi xác lập chính sách. **Các độ tuổi 13, 16 hay 18 xuất hiện trong ví dụ sau chỉ mang tính minh họa thiết kế, không phải ngưỡng pháp lý áp dụng mặc định.**
+Statutory age thresholds vary by country, service category, data type, and processing purpose. Verify current legal sources, sector regulations, platform policies, and specialist guidance when setting policy. **Ages 13, 16, or 18 appearing in examples below are purely design illustrations, not default statutory thresholds.**
 
-### Ma trận nhu cầu minh họa
+### Illustrative Needs Matrix
 
-| Bối cảnh | Mục tiêu | Phương án có thể xem xét | Điều cần tránh |
+| Context | Goal | Options to Consider | What to Avoid |
 | --- | --- | --- | --- |
-| Trang thông tin chung phù hợp mọi lứa tuổi | Cung cấp nội dung phổ thông | Không cần thu thập tuổi nếu không có mục đích cần thiết | Bắt mọi khách truy cập nộp ngày sinh |
-| Cá nhân hóa nội dung học theo nhóm tuổi | Chọn nội dung phù hợp khả năng học | Người dùng/chăm sóc chọn nhóm tuổi, quy trình điều chỉnh phù hợp | Lưu giấy tờ hoặc định danh trẻ chỉ để chọn mức bài |
-| Tính năng tương tác có thể gây rủi ro | Áp biện pháp an toàn và điều kiện truy cập | Xác định nhóm tuổi và mức bảo đảm dựa trên rủi ro, kết hợp bảo vệ nội dung | Chỉ dựa vào checkbox nếu rủi ro và yêu cầu áp dụng đòi mức cao hơn |
-| Tính năng bị hạn chế tuổi theo quy định áp dụng | Chỉ cho phép người đáp ứng điều kiện | Xác minh đủ tin cậy theo nghĩa vụ và rủi ro | Cho phép bỏ qua kiểm tra chỉ bằng thay đổi UI |
-| Quy trình cần sự đồng ý của người giám hộ | Ghi nhận người có thẩm quyền và phạm vi chấp thuận | Luồng đồng ý riêng với kiểm tra phù hợp | Coi xác minh tuổi của trẻ là đã có đồng ý của phụ huynh |
+| General info page suitable for all ages | Deliver general content | No need to collect age without a necessary purpose | Forcing every visitor to submit date of birth |
+| Personalize study content by age group | Match material to learning ability | User/caregiver picks age bracket, with suitable adjustment workflow | Storing child documents or IDs just to pick lesson difficulty |
+| Interactive feature carrying potential risk | Enforce safety controls and access conditions | Determine age group and assurance level based on risk, paired with content safeguards | Relying solely on a checkbox if risk and applicable rules demand higher assurance |
+| Feature restricted by age under applicable rules | Permit only eligible individuals | Sufficiently reliable verification matching obligations and risk | Allowing checks to be bypassed simply via UI tweaks |
+| Workflow needing guardian consent | Record authorized person and approval scope | Dedicated consent flow with appropriate checks | Treating child age verification as having obtained parental consent |
 
-Mức bảo đảm nên tăng khi hậu quả của quyết định sai tăng. Đồng thời, ngay cả quy trình có mức bảo đảm cao vẫn phải hạn chế xử lý dữ liệu ngoài mục đích đã định.
+Assurance should rise as the consequences of wrong decisions rise. Even high-assurance workflows must still restrict processing beyond the defined purpose.
 
-## 5. Các phương pháp xác minh và đánh đổi
+## 5. Verification Methods and Trade-offs
 
-| Phương pháp | Lợi ích | Rủi ro / hạn chế | Hoàn cảnh cân nhắc |
+| Method | Benefits | Risks / Limitations | When to Consider |
 | --- | --- | --- | --- |
-| Chọn nhóm tuổi hoặc tự khai | Ít ma sát, có thể tránh thu ngày sinh đầy đủ | Có thể khai sai; độ tin cậy thấp | Cá nhân hóa rủi ro thấp, khi không cần mức đảm bảo cao |
-| Nhập năm sinh hoặc ngày sinh | Có thể tính điều kiện tuổi và ngưỡng thay đổi theo thời gian | Dữ liệu cá nhân chính xác hơn mức cần thiết; tự khai vẫn không chắc đúng | Chỉ khi việc tính tuổi chính xác thực sự cần và có căn cứ |
-| Xác nhận thuộc nhóm tuổi từ nguồn đáng tin | Chỉ cung cấp kết quả “đạt ngưỡng”, không cần lộ ngày sinh cho dịch vụ | Phải kiểm tra nguồn, chứng cứ, tính ràng buộc phiên và bên cung cấp | Khi cần mức tin cậy cao và hỗ trợ công nghệ phù hợp |
-| Xác minh bằng giấy tờ | Có thể kiểm tra ngày sinh theo nguồn chứng cứ | Rủi ro cao với ảnh, mã định danh và tài liệu trẻ em; nguy cơ loại trừ người không có giấy tờ | Chỉ khi tương xứng, cần thiết và có quy trình bảo vệ chặt |
-| Ước lượng độ tuổi bằng hình ảnh | Có thể không cần giấy tờ trong một số thiết kế | Sai số, thiên lệch, xử lý ảnh khuôn mặt; có thể không đáp ứng mức bảo đảm cần thiết | Chỉ sau đánh giá rủi ro riêng, phương án thay thế và cơ sở phù hợp |
-| Xác nhận qua tài khoản có thiết lập gia đình | Giảm bước lặp lại khi nguồn có quan hệ xác minh phù hợp | Tài khoản có thể dùng chung; quyền người giám hộ và chất lượng nguồn cần kiểm tra | Khi nền tảng hỗ trợ và điều kiện xác minh được hiểu rõ |
-| Sử dụng kết quả xác minh trước đó với thời hạn | Ít yêu cầu người dùng xác minh lại | Nguy cơ liên kết lâu dài, sai phạm vi hoặc hết hạn | Khi token giới hạn mục đích, người nhận và thời gian |
+| Select age band or self-declare | Low friction; avoids collecting full date of birth | Can be misdeclared; low reliability | Low-risk personalization when high assurance is unnecessary |
+| Enter birth year or date of birth | Enables computing age conditions and thresholds changing over time | More exact personal data than needed; self-entry remains unverified | Only when exact age calculation is genuinely needed and grounded |
+| Confirm age band from a trusted source | Supplies only "meets threshold" result without exposing DOB to service | Must verify source, evidence, session binding, and provider | When high confidence is needed and suitable tech is available |
+| Document-based verification | Can check birthdate against evidentiary sources | High risk for photos, ID numbers, and child docs; risk of excluding undocumented users | Only when proportionate, necessary, and tightly safeguarded |
+| Visual age estimation | May avoid documents in some designs | Error, bias, facial image processing; may not meet required assurance | Only after separate risk assessment, alternatives, and valid basis |
+| Confirmation via family-configured account | Reduces repeated steps when source holds verified relationship | Accounts may be shared; guardian authority and source quality need checks | When supported by platform and verification conditions are understood |
+| Reusing prior verification result with expiry | Fewer re-verification prompts for users | Risks of long-term linking, wrong scope, or expiration | When tokens restrict purpose, audience, and duration |
 
-Không có phương pháp luôn tốt nhất. Một bằng chứng xác minh từ nhà cung cấp ngoài có thể phù hợp với chức năng hạn chế tuổi, nhưng nhà cung cấp đó không nên được mặc nhiên nhận dữ liệu về mọi hành vi người dùng sau xác minh.
+No single method is always best. Verification proof from an external provider may suit an age-restricted feature, yet that provider should not automatically receive data on all subsequent user behavior.
 
-### 5.1. Tự khai tuổi khác với xác minh tuổi
+### 5.1. Self-Declaring Age Differs from Verifying Age
 
-Nếu người dùng nhập “18 tuổi” và server lưu nguyên giá trị đó, hệ thống mới nhận **lời khai**. Không nên gắn nhãn kết quả là verified chỉ vì dữ liệu được gửi qua HTTPS hoặc được lưu trên máy chủ.
+If a user types "18 years old" and the server stores that exact value, the system only received a **declaration**. Never label a result `verified` merely because it arrived over HTTPS or sits in a server database.
 
-Nếu tự khai là đủ cho mục đích rủi ro thấp, hãy đặt tên và hiển thị đúng độ tin cậy, chẳng hạn **ageBandDeclared**. Nếu phải xác minh, cần bước bổ sung có thể đưa ra một **ageClaimVerified** từ nguồn phù hợp.
+If self-declaration suffices for low-risk purposes, name and represent its confidence accurately, e.g., **ageBandDeclared**. If verification is required, an additional step must yield an **ageClaimVerified** from an appropriate source.
 
-### 5.2. Ước lượng tuổi không phải kết quả tuyệt đối
+### 5.2. Age Estimation Is Not an Absolute Result
 
-Mô hình ước lượng độ tuổi có thể bị ảnh hưởng bởi điều kiện thiết bị, hình ảnh, ánh sáng và sự khác biệt giữa nhóm người dùng. Kết quả dạng “ước lượng khoảng 15–19 tuổi” không chứng minh người đó đã đủ 18 tuổi. Cần xác định ngưỡng sai số, tình huống không chắc chắn, cách chuyển sang phương án thay thế và cơ chế phản hồi.
+Age estimation models can be affected by device, image quality, lighting, and differences across user groups. An estimate like "approximately 15–19 years old" does not prove someone is 18. Define error margins, uncertain outcomes, fallback methods, and appeal mechanisms.
 
-Nếu sử dụng hình ảnh khuôn mặt, cần đánh giá kỹ xử lý hình ảnh và dữ liệu có thể nhạy cảm, việc lưu ảnh/mẫu dẫn xuất, bên thứ ba xử lý, nguy cơ kết hợp nhận diện danh tính và thời hạn xóa. Không mặc định mọi xử lý ảnh đều là cùng một loại xử lý sinh trắc học theo mọi quy định; vai trò và phân loại pháp lý phải được đánh giá cụ thể.
+If using facial images, carefully evaluate image and potentially sensitive data processing, retention of photos/derived features, third-party processors, identity-recognition linkage risk, and deletion timelines. Do not assume every image processing constitutes identical biometric processing under every law; specific roles and legal classifications must be assessed.
 
-## 6. Nguyên tắc tối thiểu hóa: chứng minh điều kiện, hạn chế lấy dữ liệu gốc
+## 6. Minimization Principle: Prove Eligibility, Limit Raw Data Collection
 
-Một kiến trúc tốt thường tách **bằng chứng** khỏi **kết quả quyết định**.
+Good architecture separates **evidence** from the **decision outcome**.
 
-Người dùng có thể cung cấp bằng chứng cho đơn vị xác minh đáng tin theo cách đã được đánh giá. Đơn vị cung cấp dịch vụ chỉ nhận một xác nhận có phạm vi phù hợp, ví dụ “đáp ứng ngưỡng 16 tuổi cho tính năng này”, thay vì nhận họ tên, số giấy tờ và ngày sinh chính xác.
+A user can present evidence to a trusted verifier through an assessed workflow. The service provider receives only a suitably scoped assertion—such as "meets the 16-year threshold for this feature"—instead of full name, document number, and exact date of birth.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng yêu cầu tính năng] --> A[API tra chính sách tuổi theo tính năng]
-    A --> B{Có cần xác minh?}
-    B -->|Không| C[Áp bảo vệ mặc định phù hợp]
-    B -->|Có| D[Khởi tạo quy trình xác minh]
-    D --> E[Bên xác minh được đánh giá hoặc cơ chế nội bộ]
-    E --> F[Trả khẳng định độ tuổi phạm vi hẹp]
-    F --> G[Server kiểm tra chữ ký, nguồn, ràng buộc, thời hạn]
-    G --> H{Đạt yêu cầu?}
-    H -->|Đạt| I[Chỉ cấp quyền tính năng tương ứng]
-    H -->|Chưa rõ| J[Đề xuất cách xác minh khác]
-    H -->|Không đạt| K[Trải nghiệm an toàn/giới hạn phù hợp]
-    G --> L[Không lưu bằng chứng gốc nếu không cần]
-    L --> M[Áp chính sách retention và xóa]
+    U[User requests feature] --> A[API looks up feature age policy]
+    A --> B{Verification needed?}
+    B -->|No| C[Apply appropriate default protections]
+    B -->|Yes| D[Initiate verification workflow]
+    D --> E[Assessed verifier or internal mechanism]
+    E --> F[Return narrowly scoped age assertion]
+    F --> G[Server verifies signature, source, binding, expiry]
+    G --> H{Meets requirements?}
+    H -->|Met| I[Grant access only to corresponding feature]
+    H -->|Uncertain| J[Offer alternative verification method]
+    H -->|Not met| K[Provide safe / appropriately limited experience]
+    G --> L[Do not store raw evidence if unneeded]
+    L --> M[Apply retention and deletion policy]
 ~~~
 
-**Thiết kế tối thiểu hóa** cần xem toàn bộ luồng:
+**Minimization design** must review the entire flow:
 
-1. Client chỉ yêu cầu kiểm tra điều kiện cho một tính năng xác định.
-2. Server chọn ngưỡng và mức bảo đảm theo cấu hình tin cậy, không nhận ngưỡng do client tự đặt.
-3. Hệ thống xác minh chỉ thu dữ liệu đúng mức cần thiết; tránh thu giấy tờ cho mục đích chỉ cần nhóm tuổi.
-4. Server nhận kết quả **đạt ngưỡng**, **không đạt** hoặc **chưa xác định** cùng metadata kiểm chứng phù hợp.
-5. Server chỉ cấp quyền sử dụng tính năng, không mặc nhiên mở rộng sang tính năng khác hoặc hoạt động theo dõi.
-6. Bằng chứng thô, token, bản ghi tạm và trạng thái được xử lý theo hạn lưu và mục đích riêng.
+1. Client only requests an eligibility check for a specified feature.
+2. Server selects threshold and assurance level from trusted config, never accepting client-supplied thresholds.
+3. Verification system collects strictly needed data; avoid collecting documents when only an age band is required.
+4. Server receives **meets threshold**, **does not meet**, or **undetermined** alongside verifiable metadata.
+5. Server grants access solely to the target feature, never silently expanding to other features or tracking.
+6. Raw evidence, tokens, temp records, and states follow separate retention and purpose policies.
 
-## 7. Thiết kế chính sách tuổi theo từng tính năng
+## 7. Designing Per-Feature Age Policies
 
-Không nên viết cố định một lệnh **if (age >= 18)** cho toàn bộ hệ thống. Chính sách phải xác định theo tính năng, nơi áp dụng, căn cứ và mức bảo đảm.
+Never hardcode a single **if (age >= 18)** statement system-wide. Policies must vary by feature, jurisdiction, basis, and required assurance.
 
-Ví dụ bảng chính sách **giả định**:
+Example **hypothetical** policy table:
 
-| Tính năng | Nhóm người dùng dự kiến | Điều kiện tuổi minh họa | Độ tin cậy cần thiết |
+| Feature | Expected Audience | Illustrative Age Condition | Required Assurance |
 | --- | --- | --- | --- |
-| Đọc nội dung phổ thông | Mọi lứa tuổi nếu phù hợp | Không yêu cầu xác minh | Không thu tuổi |
-| Gợi ý bài học theo nhóm | Học sinh | Tự khai nhóm tuổi khi đủ mục đích | Thấp; gắn đúng nhãn “tự khai” |
-| Giao tiếp cộng đồng có giới hạn | Nhóm tuổi được xác định trong chính sách sản phẩm | Ngưỡng do quy định và đánh giá rủi ro xác lập | Tùy rủi ro; có điều khiển an toàn bổ sung |
-| Chức năng có giới hạn độ tuổi | Người vượt ngưỡng hợp lệ | Ví dụ 18 trong bối cảnh giả định | Mức bảo đảm cao hơn theo nghĩa vụ |
-| Tạo tài khoản cho trẻ với sự đồng ý cần thiết | Người dùng thuộc phạm vi luật yêu cầu người giám hộ | Ngưỡng theo quy định hiện hành | Xác định tuổi và luồng guardian consent riêng |
+| Read general content | All ages if suitable | No verification required | Do not collect age |
+| Group-based lesson suggestions | Students | Self-declared age bracket when sufficient for purpose | Low; accurately labeled "declared" |
+| Moderated community chat | Age groups defined in product policy | Threshold set by rules and risk assessment | Risk-dependent; paired with safety controls |
+| Age-restricted function | Users above eligible threshold | E.g., 18 in a hypothetical context | Higher assurance per obligations |
+| Create child account with required consent | Users within statutory guardian-required range | Threshold per current regulations | Determine age and separate guardian-consent flow |
 
-Ngoài **minAge**, chính sách thực tế nên có: mã tính năng, khu vực pháp lý áp dụng, căn cứ, phương thức chấp nhận, thời gian hiệu lực xác minh, người phê duyệt, phiên bản, cách xử lý trường hợp chưa rõ và thời điểm rà soát.
+Beyond **minAge**, real policies should include: feature ID, applicable jurisdiction, basis, accepted methods, verification validity window, approver, version, uncertain-case handling, and review schedule.
 
-**Không suy ra quốc gia áp dụng từ IP là chắc chắn.** VPN, roaming, mạng doanh nghiệp và di chuyển có thể làm thông tin vị trí không ổn định. Khi phải áp quy tắc theo khu vực pháp lý, cần mô tả phương pháp xác định phù hợp, độ tin cậy và tình huống thiếu dữ liệu; hạn chế lưu vị trí chi tiết khi không cần.
+**Never treat IP address as infallible proof of applicable country.** VPNs, roaming, corporate networks, and travel make IP location unstable. When applying jurisdiction-specific rules, document how jurisdiction is determined, its reliability, and missing-data handling; minimize storing granular location unnecessarily.
 
-## 8. Server-side enforcement: không chỉ chặn ở giao diện
+## 8. Server-Side Enforcement: Do Not Block Only in the UI
 
-Một màn hình có nút “Tôi đã đủ tuổi” là tín hiệu giao diện. Bất kỳ người nào cũng có thể sửa request, gọi API trực tiếp hoặc thay giá trị trong ứng dụng client. Khi có tính năng cần xác minh, quyền phải được kiểm tra tại **máy chủ sở hữu tính năng**, đồng thời với quyền tài khoản và các ràng buộc khác.
+A screen with an "I am old enough" button is purely a UI signal. Anyone can tamper with requests, call APIs directly, or alter client app values. When a feature requires verification, eligibility must be enforced at the **feature-owning server**, alongside account permissions and other constraints.
 
-### 8.1. Ví dụ hợp đồng kết quả tối thiểu
+### 8.1. Example Minimal Outcome Contract
 
-Một dịch vụ xác minh có thể phát hành kết quả khẳng định rằng người dùng đáp ứng ngưỡng tuổi, được xác thực và giới hạn cho đúng bên nhận:
+A verification service can issue an assertion confirming the user meets the age threshold, authenticated and scoped to the right recipient:
 
 ~~~json
 {
@@ -169,13 +169,13 @@ Một dịch vụ xác minh có thể phát hành kết quả khẳng định r�
 }
 ~~~
 
-Đây là **dữ liệu minh họa sau khi chứng cứ đã được xác minh**, không phải JSON do client có thể tự điền rồi gửi để lấy quyền. Trong thực tế, kết quả phải được bảo vệ bằng chữ ký hoặc phương tiện xác thực phù hợp; server kiểm tra đơn vị phát hành, mục đích, đối tượng nhận, nonce/chống phát lại, tính toàn vẹn, thời hạn và mức bảo đảm. Tùy kiến trúc, cần ràng buộc kết quả với phiên/tài khoản mà không tạo một định danh theo dõi chung giữa nhiều dịch vụ.
+This is **illustrative data produced after evidence verification**, not JSON a client can self-populate and submit for access. In practice, claims must be protected by signatures or suitable authentication; the server checks issuer, purpose, audience, nonce/anti-replay, integrity, expiration, and assurance level. Depending on architecture, bind the claim to the session/account without creating a shared cross-service tracking identifier.
 
-Nếu API trả trạng thái **ageEligible=true** cho client, giá trị đó chỉ có tác dụng hiển thị. Backend vẫn phải áp chính sách mỗi khi thực hiện hành động được bảo vệ.
+If an API returns **ageEligible=true** to the client, that flag is strictly for display. The backend must still enforce policy on every protected action.
 
-### 8.2. Ví dụ TypeScript: quyết định điều kiện tuổi tại server
+### 8.2. TypeScript Example: Server-Side Age Condition Decision
 
-Đoạn mã sau giả định thành phần **proofVerifier** đã kiểm tra mật mã, nguồn phát, người nhận, ràng buộc yêu cầu và thời hạn. Nó thể hiện phần ra quyết định của dịch vụ; không phải triển khai hoàn chỉnh cơ chế xác minh chứng cứ.
+The snippet below assumes **proofVerifier** has already checked cryptography, issuer, audience, request binding, and expiration. It illustrates the service's decision logic, not a full evidence-verification implementation.
 
 ~~~ts
 type AssuranceLevel = "declared" | "verified";
@@ -186,10 +186,10 @@ type AgePolicy = {
 };
 
 type TrustedAgeClaim = {
-  minimumAgeProven: number;   // >= ngưỡng này, do bên kiểm chứng xác nhận
+  minimumAgeProven: number;   // >= this threshold, confirmed by verifier
   assuranceLevel: AssuranceLevel;
   expiresAtMillis: number;
-  // Chỉ tồn tại sau bước proofVerifier xác minh đầy đủ.
+  // Exists only after full proofVerifier verification.
 };
 
 type AgeDecision =
@@ -197,7 +197,7 @@ type AgeDecision =
   | { outcome: "verification_required" }
   | { outcome: "not_eligible" };
 
-// Chính sách ví dụ. Nguồn cấu hình thực cần phê duyệt và phiên bản.
+// Example policies. Real config sources require approval and versioning.
 const policies: Record<string, AgePolicy> = {
   "public-guide": { minimumAge: 0, requiredAssurance: "declared" },
   "restricted-feature": { minimumAge: 16, requiredAssurance: "verified" }
@@ -218,7 +218,7 @@ async function checkAgeForFeature(
   }
 ): Promise<AgeDecision> {
   const policy = policies[feature];
-  if (!policy) return { outcome: "not_eligible" }; // Không biết tính năng: deny
+  if (!policy) return { outcome: "not_eligible" }; // Unknown feature: deny
   if (policy.minimumAge === 0) return { outcome: "allowed" };
   if (!proofToken) return { outcome: "verification_required" };
 
@@ -233,232 +233,232 @@ async function checkAgeForFeature(
     return { outcome: "verification_required" };
   }
   if (claim.minimumAgeProven < policy.minimumAge) {
-    // Claim chứng minh >=16 không đủ để cấp quyền cần >=18.
-    // Thiếu bằng chứng đạt ngưỡng không đồng nghĩa đã xác minh dưới tuổi.
+    // A claim proving >=16 does not suffice for access needing >=18.
+    // Lacking proof of threshold does not mean proven underage.
     return { outcome: "verification_required" };
   }
   return { outcome: "allowed" };
 }
 ~~~
 
-Mã ví dụ cố ý phân biệt **chưa có bằng chứng đạt ngưỡng** với **đã chứng minh không đủ điều kiện**. Để trả **not_eligible** theo tuổi, quy trình thực tế cần kết quả đáng tin về việc dưới ngưỡng và một chính sách rõ ràng; thiếu token không phải bằng chứng người dùng là trẻ em. Cách phản hồi khi không đủ điều kiện còn phụ thuộc yêu cầu sản phẩm, quyền của trẻ em và quy định áp dụng.
+The sample code intentionally distinguishes **not yet having proof of meeting the threshold** from **proven ineligible**. Returning **not_eligible** by age in practice requires reliable evidence of being below the threshold and a clear policy; missing a token does not prove the user is a child. How to respond when ineligible also depends on product requirements, children's rights, and applicable regulations.
 
-Với người dùng đã được cấp quyền, backend vẫn cần kiểm tra đăng nhập, quyền tính năng, hạn phiên và điều kiện riêng; một token đủ tuổi không phải token xác thực thay thế. Trạng thái xác minh có thể cần đánh giá lại khi ngưỡng hoặc điều kiện pháp lý thay đổi.
+Even for authorized users, backends must verify login, feature permissions, session limits, and specific conditions; an age-eligibility token is not a replacement authentication token. Verification states may need re-evaluation when thresholds or legal rules change.
 
-## 9. Bảo vệ tính toàn vẹn và chống dùng lại kết quả sai phạm vi
+## 9. Protecting Integrity and Preventing Out-of-Scope Claim Reuse
 
-Khi sử dụng chứng cứ từ nguồn xác minh, những kiểm tra quan trọng gồm:
+Key checks when consuming verification evidence:
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 | --- | --- |
-| **Issuer / trust source** | Chỉ chấp nhận kết quả từ nguồn đã đánh giá và được ủy quyền |
-| **Signature / integrity** | Phát hiện chứng cứ bị sửa hoặc giả mạo |
-| **Audience** | Ngăn dùng kết quả dành cho dịch vụ A để lấy quyền ở dịch vụ B ngoài phạm vi |
-| **Purpose / policy version** | Xác định kết quả được cấp cho ngưỡng và ngữ cảnh phù hợp |
-| **Expiration** | Không tiếp tục dùng chứng cứ đã hết hiệu lực |
-| **Nonce / request binding** | Giảm rủi ro phát lại hoặc chuyển kết quả sang phiên khác |
-| **Assurance level** | Phân biệt tự khai, ước lượng và xác minh bằng chứng phù hợp |
-| **Account/session binding khi cần** | Giảm nguy cơ người dùng chuyển kết quả của người khác để mở tính năng |
-| **Revocation khi được hỗ trợ** | Phản ánh kết quả đã bị thu hồi hoặc phát hiện không còn đáng tin |
+| **Issuer / trust source** | Accept results only from assessed, authorized sources |
+| **Signature / integrity** | Detect tampered or forged assertions |
+| **Audience** | Prevent reusing a result meant for Service A to unlock Service B out of scope |
+| **Purpose / policy version** | Confirm result was issued for the right threshold and context |
+| **Expiration** | Stop accepting expired credentials |
+| **Nonce / request binding** | Reduce replay risk or transferring results across sessions |
+| **Assurance level** | Distinguish declared, estimated, and evidence-verified claims |
+| **Account/session binding when needed** | Reduce risk of someone passing another person's result to unlock features |
+| **Revocation when supported** | Reflect results revoked or found untrustworthy |
 
-Tránh đặt mã xác minh bền vững ở URL, chuỗi truy vấn, bản ghi phân tích, log hoặc referrer. Nếu dùng token, cần hạn chế thời gian tồn tại và phạm vi chấp nhận; không sử dụng một định danh toàn cục để liên kết người dùng trẻ em ở nhiều website.
+Avoid putting persistent verification tokens in URLs, query strings, analytics records, logs, or referrers. When using tokens, restrict lifespan and acceptance scope; never use one global identifier to link child users across multiple websites.
 
-**Xác minh một lần không đồng nghĩa được phép theo dõi suốt đời.** Không dùng dữ liệu đã thu để xây dựng hồ sơ hành vi, quảng cáo hoặc chia sẻ cho bên khác khi mục đích đó không có căn cứ riêng.
+**Verifying once does not grant lifelong tracking permission.** Never use collected data to build behavioral profiles, advertise, or share with others without an independent basis.
 
-## 10. Phân biệt xác minh tuổi và đồng ý của người giám hộ
+## 10. Distinguishing Age Verification from Guardian Consent
 
-Một quy trình có thể cần biết **độ tuổi của trẻ**, và riêng biệt cần biết **ai có quyền đồng ý thay hoặc cùng với trẻ** trong phạm vi pháp luật áp dụng. Đây là hai quyết định khác nhau.
+A workflow may need to know **a child's age**, and separately need to know **who holds authority to consent on behalf of or alongside the child** under applicable law. These are two distinct decisions.
 
-Ví dụ trong một bối cảnh pháp lý yêu cầu đồng ý của người có trách nhiệm giám hộ cho một hoạt động xử lý dữ liệu cụ thể:
+For example, in a legal context requiring guardian consent for a specific data processing activity:
 
-1. Xác định liệu người dùng có thuộc nhóm tuổi mà quy định đó áp dụng hay không bằng cách tương xứng với rủi ro.
-2. Trình bày mục đích, dữ liệu xử lý, quyền lựa chọn và tác động theo ngôn ngữ dễ hiểu.
-3. Xác định và kiểm tra người được coi là phụ huynh/người giám hộ theo mức bảo đảm cần thiết, không chỉ dựa vào việc họ nhập email của mình.
-4. Ghi nhận phạm vi và thời điểm đồng ý; tránh gộp đồng ý cho mọi chức năng hoặc chuyển dữ liệu sang quảng cáo.
-5. Có cách rút lại đồng ý, cập nhật quyền giám hộ khi phù hợp và xử lý dữ liệu đã thu theo chính sách.
-6. Khi trẻ đến độ tuổi có quyền tự quyết theo phạm vi pháp lý áp dụng, xem xét chuyển đổi quyền quản lý minh bạch và an toàn.
+1. Determine whether the user falls into the age group covered by that rule using risk-proportionate methods.
+2. Present purpose, processed data, choices, and impact in plain language.
+3. Identify and verify the person regarded as parent/guardian at the required assurance level, not solely by letting them type their own email.
+4. Record scope and timestamp of consent; avoid bundling consent for all features or transferring data to advertising.
+5. Support withdrawing consent, updating guardianship rights when appropriate, and handling collected data per policy.
+6. When the child reaches an age with self-determination rights under applicable law, handle transitions transparently and safely.
 
-**Không mặc định mọi hoạt động xử lý dữ liệu trẻ em đều dựa trên đồng ý của phụ huynh.** Căn cứ xử lý, người có thẩm quyền, giới hạn tuổi và trách nhiệm của tổ chức thay đổi theo ngữ cảnh và luật áp dụng. Quy trình cần được xác định bởi đơn vị có trách nhiệm về quyền riêng tư và pháp lý, không suy từ một quy tắc chung trên internet.
+**Do not assume all processing of children's data rests on parental consent.** Processing bases, authorized parties, age limits, and organizational obligations vary by context and applicable law. Workflows must be defined by privacy and legal teams, not copied from a generic rule online.
 
-### Tránh để cha mẹ vô tình lộ dữ liệu trẻ em
+### Avoid Accidentally Exposing Children's Data to Parents
 
-Thông báo cho phụ huynh không nên liệt kê toàn bộ lịch sử xem trang, nội dung tin nhắn hoặc các hành vi nhạy cảm của trẻ nếu không cần cho việc đồng ý. Cần thiết kế quyền truy cập cho người giám hộ theo phạm vi phù hợp, cân nhắc quyền riêng tư và lợi ích của trẻ trong từng loại dữ liệu.
+Notices to parents should not dump the child's entire browsing history, message contents, or sensitive behavior unless needed for consent. Design guardian access with appropriate scope, weighing the child's privacy and best interests for each data type.
 
-## 11. Trải nghiệm người dùng: rõ ràng, dễ tiếp cận và có phương án thay thế
+## 11. User Experience: Clear, Accessible, and with Alternatives
 
-Một luồng xác minh tuổi được xem là phù hợp khi người dùng hiểu **vì sao** cần xác minh, **cần cung cấp gì**, **ai nhận thông tin**, **sau bao lâu sẽ xóa**, **điều gì xảy ra nếu không xác minh** và **có cách khác để hoàn thành mục đích hay không**.
+An age verification flow is appropriate when users understand **why** verification is needed, **what must be provided**, **who receives the info**, **when it is deleted**, **what happens if unverified**, and **whether alternatives exist**.
 
-Các nguyên tắc trải nghiệm:
+UX principles:
 
-- **Ngôn ngữ theo độ tuổi:** giải thích ngắn gọn, tránh thuật ngữ pháp lý khó hiểu; có phần giải thích chi tiết cho phụ huynh và người dùng lớn tuổi hơn.
-- **Không tạo áp lực:** không dùng nội dung gây sợ hãi hoặc bố cục ép người dùng chia sẻ ảnh/giấy tờ quá mức.
-- **Có lựa chọn hợp lý:** nếu phương pháp chính yêu cầu camera hoặc giấy tờ mà người dùng không có, cân nhắc phương pháp khác đạt mức bảo đảm tương đương nếu được phép.
-- **Khả năng tiếp cận:** điều hướng bằng bàn phím, trình đọc màn hình, thiết bị cấu hình thấp, mạng yếu; không bắt buộc một hình thức chỉ dựa trên khuôn mặt khi có phương án an toàn khác.
-- **Trạng thái rõ:** phân biệt “chưa xác minh”, “không thể xác minh”, “không đủ điều kiện” và “cần người giám hộ” theo cách không làm lộ dữ liệu không cần thiết.
-- **Không khuyến khích nói dối:** khi một người chưa đạt ngưỡng, cung cấp lựa chọn trải nghiệm an toàn thay vì hướng dẫn nhập ngày sinh khác.
-- **Giữ riêng quyền quảng cáo:** không biến đồng ý tracking thành điều kiện bắt buộc của quy trình xác minh tuổi khi hai mục đích không liên quan.
+- **Age-appropriate language:** concise explanations avoiding dense legal jargon; detailed sections for parents and older users.
+- **No coercion:** avoid scare tactics or layouts pressuring users to overshare photos/documents.
+- **Reasonable choices:** if the primary method requires a camera or document a user lacks, consider an alternative with equivalent assurance where permitted.
+- **Accessibility:** keyboard navigation, screen readers, low-end devices, weak networks; avoid mandating face-only checks when safe alternatives exist.
+- **Clear states:** distinguish "unverified," "unable to verify," "not eligible," and "guardian required" without leaking unnecessary data.
+- **Do not encourage lying:** when someone is below a threshold, provide safe alternative experiences instead of coaching them to enter a different birthdate.
+- **Separate ad permissions:** never make tracking consent a mandatory condition of age verification when the two purposes are unrelated.
 
-Một ví dụ lời giải thích:
+Example explanation:
 
-> “Tính năng này dành cho người đáp ứng điều kiện độ tuổi. Chúng tôi cần kiểm tra điều kiện đó, nhưng không yêu cầu bạn cung cấp ngày sinh cho ứng dụng nếu có cách xác minh phù hợp khác. Bạn có thể chọn một phương thức xác minh được hỗ trợ hoặc sử dụng các tính năng khác.”
+> "This feature is for users meeting the age requirement. We need to check that requirement, without asking for your birthdate in the app if another suitable verification method works. You can pick a supported verification method or use other features."
 
-Nội dung thực tế phải phản ánh đúng phương pháp, bên nhận dữ liệu và các lựa chọn đang được hệ thống hỗ trợ. Không hứa “chúng tôi không lưu gì” nếu vẫn còn log hoặc dữ liệu ở nhà cung cấp.
+Actual copy must accurately reflect the method, data recipients, and options supported by the system. Never promise "we store nothing" if logs or vendor data still persist.
 
-## 12. Khi không xác minh được hoặc có kết quả không chắc chắn
+## 12. Handling Unverifiable or Uncertain Outcomes
 
-Những tình huống cần thiết kế cụ thể:
+Situations requiring explicit design:
 
-| Tình huống | Không nên | Cách xử lý phù hợp |
+| Situation | Avoid | Proper Handling |
 | --- | --- | --- |
-| Người dùng không có giấy tờ | Mặc định coi là gian lận | Cung cấp phương án thay thế đáng tin nếu có |
-| Mô hình ước lượng có độ tin cậy thấp | Tự động kết luận người dùng dưới tuổi | Trạng thái chưa xác định, xác minh bổ sung |
-| Dịch vụ xác minh gặp lỗi | Cho phép truy cập chức năng nhạy cảm để “khỏi làm phiền” | Fail closed với chức năng yêu cầu chứng minh; vẫn duy trì trải nghiệm an toàn khác |
-| Token hết hạn | Tự gia hạn vô hạn | Thực hiện lại quy trình theo mức cần thiết, có UX rõ |
-| Người đủ tuổi bị từ chối nhầm | Không có đường giải quyết | Quy trình khiếu nại, kiểm tra lại và phương thức thay thế |
-| Người dùng đổi quốc gia/ngữ cảnh | Giữ nguyên quyền không xét quy định | Đánh giá lại chính sách phù hợp nhưng hạn chế thu thêm thông tin |
-| Người dùng chuyển sang nhóm tuổi khác theo thời gian | Giữ cố định nhãn “trẻ em” vĩnh viễn | Rà soát hiệu lực, quyền và dữ liệu liên quan đến tuổi |
+| User lacks documents | Automatically treating as fraud | Offer a trustworthy alternative if available |
+| Estimation model has low confidence | Automatically concluding user is underage | Undetermined state; offer additional verification |
+| Verification service fails | Granting access to sensitive feature "to avoid friction" | Fail closed for restricted feature; preserve other safe experiences |
+| Token expires | Auto-renewing indefinitely | Re-run verification as needed with clear UX |
+| Eligible user falsely rejected | No appeal path | Appeal, re-check, and alternative method workflow |
+| User changes country / context | Keeping permissions without checking rules | Re-evaluate applicable policy while minimizing extra collection |
+| User ages into a new bracket | Keeping "child" label permanently | Review validity, permissions, and age-related data |
 
-**Fail closed** không đồng nghĩa phải khóa tất cả dịch vụ. Khi không đủ bằng chứng cho một tính năng bị giới hạn, hệ thống có thể chỉ không cấp tính năng đó, đồng thời vẫn cung cấp những nội dung hoặc chức năng an toàn hợp lệ.
+**Fail closed** does not mean locking the entire service. When evidence is insufficient for a restricted feature, withhold only that feature while continuing to serve safe, valid content and functions.
 
-Không nên tạo một danh sách người “đáng ngờ” chỉ vì họ gặp lỗi kết nối hoặc không dùng được camera. Việc phân biệt chống gian lận với xác minh tuổi giúp tránh hậu quả ngoài dự kiến.
+Do not build a "suspicious users" list simply because users hit network errors or lack cameras. Separating anti-fraud from age verification prevents unintended harm.
 
-## 13. Lưu giữ và xóa dữ liệu xác minh tuổi
+## 13. Retention and Deletion of Age Verification Data
 
-Quy trình xác minh có thể tạo dữ liệu ở nhiều tầng: ứng dụng, máy chủ, bên xác minh, bộ nhớ đệm, hệ thống hỗ trợ khách hàng, logs và bản sao lưu. Mỗi loại dữ liệu cần mục đích và thời hạn được phê duyệt.
+Verification workflows can create data across multiple layers: app, server, verifier, caches, customer support systems, logs, and backups. Every data category needs an approved purpose and retention limit.
 
-| Dữ liệu | Nhu cầu có thể có | Cách giảm rủi ro |
+| Data | Potential Need | Risk-Reduction Approach |
 | --- | --- | --- |
-| Ngày sinh người dùng tự khai | Tính nhóm tuổi nếu thật sự cần | Nếu chỉ cần nhóm tuổi, ưu tiên chuyển thành nhóm rồi loại bỏ giá trị chính xác khi không còn cần |
-| Ảnh giấy tờ | Xác minh bằng chứng trong một quy trình cụ thể | Tránh để ứng dụng chính nhận ảnh nếu nhà cung cấp đáng tin có thể xử lý; xóa đúng hạn và hạn chế quyền |
-| Ảnh/kết quả ước lượng tuổi | Đưa ra kết quả ước lượng | Không giữ ảnh/mẫu dẫn xuất dài hạn nếu mục đích chỉ cần kết quả ngắn hạn |
-| Token chứng minh đạt ngưỡng | Cho phép tính năng theo phiên hoặc trong khoảng hợp lệ | Giới hạn người nhận, thời hạn, chống phát lại; tránh ID theo dõi xuyên dịch vụ |
-| Trạng thái quyền theo tuổi | Cấp quyền tính năng cần thiết | Lưu tối thiểu theo mục đích, kiểm tra hiệu lực khi chính sách đổi |
-| Bằng chứng đồng ý của người giám hộ | Giải trình và thực thi lựa chọn theo quy định | Lưu thông tin chứng minh cần thiết, không ghi nội dung đời sống riêng tư của trẻ |
-| Audit log xác minh | Điều tra lỗi, lạm dụng và kiểm toán | Chỉ ghi mã hành động/kết quả, không ghi giấy tờ hoặc token đầy đủ; retention riêng |
+| Self-declared date of birth | Calculate age group if truly needed | If only age band is needed, convert to bracket and drop exact DOB when unneeded |
+| Document photos | Verify evidence in a specific workflow | Avoid routing raw photos through main app if a trusted vendor handles it; delete on schedule and restrict access |
+| Estimation images / outcomes | Produce estimation result | Do not retain raw photos/derived features long-term if only short-term outcome is needed |
+| Threshold-proof tokens | Permit feature per session or valid window | Restrict audience, expiry, anti-replay; avoid cross-service tracking IDs |
+| Age-eligibility state | Grant access to needed features | Store minimally per purpose; re-validate when policies change |
+| Guardian consent evidence | Accountability and enforcing choices per rules | Store required evidentiary details; do not record child's private life contents |
+| Verification audit logs | Error investigation, abuse detection, auditing | Log only action/result codes, not full documents or tokens; separate retention |
 
-Không có một thời hạn lưu giữ đúng cho mọi hoạt động xác minh tuổi. Các thời hạn phải gắn với mục đích, nghĩa vụ cụ thể, rủi ro và cơ chế xóa có thể thực thi. Ví dụ, token theo phiên có thể có tuổi thọ rất ngắn, nhưng một số chứng cứ cần thiết cho trách nhiệm giải trình có thể có thời hạn khác nếu có căn cứ hợp lệ.
+There is no single retention period suitable for every age verification activity. Durations must align with purpose, specific obligations, risks, and enforceable deletion. For example, session tokens can be very short-lived, whereas accountability evidence may follow a different schedule if validly grounded.
 
-**Đã xác minh tuổi thành công không phải lý do để giữ giấy tờ mãi mãi.** Trạng thái đạt ngưỡng có thể được lưu trong khoảng cần thiết để tránh bắt người dùng xác minh lại liên tục; việc lưu trạng thái phải có mục đích, phân quyền và hạn rõ ràng.
+**Successfully verifying age is never a reason to keep documents forever.** An eligibility status may be retained for the period needed to avoid forcing repeated verification; retaining status requires clear purpose, access control, and expiration.
 
-### Xóa phải xem cả dữ liệu dẫn xuất và bên thứ ba
+### Deletion Must Cover Derived Data and Third Parties
 
-Khi đến hạn hoặc có yêu cầu xóa hợp lệ, cần kiểm tra:
+When retention expires or a valid deletion request arrives, inspect:
 
-1. Bằng chứng ban đầu, ảnh, dữ liệu nhận dạng và bản ghi yêu cầu.
-2. Token, bảng liên kết và bộ nhớ đệm.
-3. Log ứng dụng, API gateway, công cụ giám sát, crash reporting và hệ thống hỗ trợ.
-4. Bản xuất, dữ liệu tại nhà cung cấp và nhà thầu phụ theo hợp đồng.
-5. Sao lưu và khả năng khôi phục đưa dữ liệu đã hết hạn trở lại hệ thống.
+1. Initial evidence, photos, identity data, and request records.
+2. Tokens, linking tables, and caches.
+3. Application logs, API gateways, monitoring tools, crash reporting, and support systems.
+4. Exports, data held by vendors and subprocessors per contract.
+5. Backups and whether restores reintroduce expired data.
 
-Một bản ghi “đã xóa khỏi giao diện” chưa chứng minh dữ liệu đã được xóa khỏi toàn bộ nơi lưu. Trường hợp có nghĩa vụ giữ hoặc ngoại lệ hợp lệ cần ghi rõ phạm vi, thời hạn, quyền truy cập và lý do tiếp tục lưu; không tự kết luận có thể miễn thực hiện mọi yêu cầu quyền riêng tư.
+A record "deleted from the UI" does not prove deletion across all storage locations. Where mandatory retention or valid exceptions apply, document scope, duration, access rights, and grounds for continuing retention; never assume blanket exemption from privacy requests.
 
-## 14. Kiểm soát nhà cung cấp xác minh tuổi
+## 14. Controlling Age Verification Vendors
 
-Sử dụng dịch vụ bên ngoài có thể giúp ứng dụng tránh trực tiếp nhận giấy tờ, nhưng không loại bỏ trách nhiệm đánh giá việc xử lý và chia sẻ dữ liệu.
+Using an external service can keep raw documents off the main app, yet does not remove responsibility for assessing processing and sharing.
 
-Những câu hỏi cần được trả lời trước khi tích hợp:
+Questions to answer before integration:
 
-- Nhà cung cấp xử lý **những trường nào** và có cần ảnh giấy tờ, ảnh khuôn mặt hoặc số định danh không?
-- Có thể chỉ trả kết quả “đạt ngưỡng” thay vì ngày sinh, tên và số tài liệu không?
-- Dữ liệu có được sử dụng để đào tạo mô hình, quảng cáo, phân tích hành vi hoặc cung cấp dịch vụ cho các khách hàng khác không?
-- Nhà cung cấp có thể liên kết một người qua nhiều dịch vụ nhờ định danh hoặc mã xác minh dùng chung không?
-- Họ có nhà thầu phụ nào, dữ liệu được xử lý ở đâu và trách nhiệm khi chuyển dữ liệu ra ngoài phạm vi pháp lý áp dụng là gì?
-- Thời hạn lưu ảnh, dữ liệu thô, token, bản sao, audit log và backup được mô tả ra sao? Có cơ chế xóa và bằng chứng xóa không?
-- Có cơ chế xác minh mật mã, chống replay, xử lý lỗi, khiếu nại và phương án xác minh thay thế không?
-- Vai trò của các bên trong xử lý dữ liệu, hợp đồng và trách nhiệm trả lời yêu cầu chủ thể dữ liệu được xác định như thế nào?
+- Which **exact fields** does the vendor process, and do they require document photos, face photos, or ID numbers?
+- Can they return only a "meets threshold" outcome instead of birthdate, name, and document number?
+- Is data used to train models, advertise, analyze behavior, or serve other customers?
+- Can the vendor link a person across multiple services via shared identifiers or verification codes?
+- Which subprocessors do they use, where is data processed, and what obligations govern cross-jurisdiction transfers?
+- How are retention periods described for images, raw data, tokens, copies, audit logs, and backups? Are deletion workflows and deletion proof provided?
+- Are cryptographic verification, anti-replay, error handling, appeals, and alternative verification methods supported?
+- How are data-processing roles, contracts, and data subject request responsibilities defined?
 
-Ngay cả khi tên miền của dịch vụ xác minh được đặt dưới domain của ứng dụng, dữ liệu vẫn có thể đi tới một bên ngoài qua proxy hoặc SDK. **Kiểm tra luồng dữ liệu thực tế** bằng network capture, cấu hình server-to-server và tài liệu của nhà cung cấp, không chỉ dựa vào tên miền hoặc nhãn quảng bá.
+Even when a verification endpoint sits under the app's own domain, data may still route externally via proxies or SDKs. **Verify live data flows** via network capture, server-to-server configuration, and vendor documentation, not solely domain names or marketing labels.
 
-## 15. Đánh giá tác động quyền riêng tư
+## 15. Privacy Impact Assessment
 
-Xác minh tuổi có thể xử lý dữ liệu trẻ em và trong một số phương pháp còn liên quan đến hình ảnh, giấy tờ hoặc dữ liệu có khả năng nhận diện cao. Khi hoạt động có rủi ro lớn hoặc thuộc trường hợp cần đánh giá theo quy định, cần thực hiện đánh giá tác động quyền riêng tư trước khi đưa vào vận hành.
+Age verification can process children's data and, in some methods, involves photos, documents, or highly identifying data. When activities pose high risk or require assessment under rules, perform a privacy impact assessment before launch.
 
-Một bản đánh giá nên xem xét:
+An assessment should examine:
 
-1. **Sự cần thiết:** tính năng thật sự cần mức xác minh nào; có phương án ít dữ liệu hơn không?
-2. **Tính tương xứng:** hậu quả khi trẻ vượt qua kiểm tra so với hậu quả khi người đủ điều kiện bị từ chối nhầm.
-3. **Dữ liệu và nguồn:** trường nào được thu, độ chính xác, ai cung cấp, có cần lưu bằng chứng gốc không?
-4. **Rủi ro cá nhân:** nguy cơ lộ giấy tờ, nhận diện xuyên dịch vụ, sai số tuổi, thiên lệch, loại trừ và cảm giác bị ép buộc.
-5. **Quyền của trẻ:** minh bạch, lựa chọn phù hợp, hỗ trợ khiếu nại, quyền truy cập, sửa, hạn chế hoặc xóa theo quy định áp dụng.
-6. **Người giám hộ:** khi nào cần có vai trò của người giám hộ, cách xác định thẩm quyền và tránh tiết lộ quá mức thông tin của trẻ.
-7. **Chia sẻ:** bên xác minh, nhà thầu phụ, nơi xử lý, mục đích riêng của các bên và giới hạn hợp đồng.
-8. **Vòng đời:** thời hạn giữ từng loại dữ liệu, xóa dữ liệu dẫn xuất, bản sao và cơ chế khôi phục.
-9. **Kiểm soát:** xác thực bằng chứng, chống phát lại, phân quyền, mã hóa, kiểm toán và phương án xử lý sự cố.
-10. **Rà soát:** thời điểm cần đánh giá lại khi đổi tính năng, ngưỡng tuổi, luật áp dụng, phương pháp AI hoặc nhà cung cấp.
+1. **Necessity:** what level of verification does the feature truly need; is there a lower-data option?
+2. **Proportionality:** harm of a child bypassing the check versus harm of an eligible person being falsely rejected.
+3. **Data and sources:** what fields are collected, accuracy, who supplies them, must raw evidence be stored?
+4. **Individual risks:** document exposure, cross-service recognition, age estimation error, bias, exclusion, and sense of coercion.
+5. **Children's rights:** transparency, suitable choices, appeal support, access, correction, restriction, or deletion under applicable rules.
+6. **Guardians:** when guardian involvement is needed, how authority is verified, and avoiding over-disclosing child info.
+7. **Sharing:** verifiers, subprocessors, processing locations, each party's own purposes, and contractual limits.
+8. **Lifecycle:** retention per data type, deletion of derived data, copies, and restore behavior.
+9. **Controls:** proof validation, anti-replay, authorization, encryption, auditing, and incident response.
+10. **Review:** triggers for re-assessment when changing features, thresholds, laws, AI methods, or vendors.
 
-Mục tiêu của đánh giá là giảm rủi ro cho người dùng, đặc biệt trẻ em, chứ không chỉ chứng minh có một nút “Xác minh tuổi” trên giao diện.
+The goal is reducing risks for users—especially children—not merely proving an "Verify age" button exists on screen.
 
-## 16. Tình huống thực hành: nền tảng học tập có tính năng cộng đồng
+## 16. Practical Scenario: Learning Platform with Community Features
 
-**Bối cảnh:** một nền tảng dạy học có nội dung cho nhiều nhóm tuổi. Mọi người có thể đọc bài hướng dẫn, nhưng tính năng nhắn tin với người lạ và tham gia cộng đồng công khai có điều kiện tuổi và biện pháp bảo vệ riêng theo chính sách sản phẩm.
+**Context:** A teaching platform serves content for multiple age groups. Anyone can read tutorials, yet messaging strangers and joining public communities carry age conditions and dedicated safety measures under product policy.
 
-**Thiết kế ban đầu:**
+**Initial design:**
 
-- Mọi người dùng phải nhập ngày sinh đầy đủ ngay khi mở trang.
-- Frontend quyết định đủ tuổi bằng điều kiện JavaScript; API nhắn tin không kiểm tra lại.
-- Ảnh giấy tờ được yêu cầu với mọi người dùng dù nhiều người chỉ đọc tài liệu.
-- Ảnh và ngày sinh được lưu cùng bảng hồ sơ, được đưa sang hệ thống analytics.
-- Người không có camera hoặc bị ước lượng sai không có cách xác minh thay thế.
+- Every user must enter full date of birth immediately upon opening the site.
+- Frontend decides eligibility via JavaScript condition; messaging API performs no re-check.
+- Document photos are required for all users even if many only read articles.
+- Photos and DOB are stored in the same profile table and forwarded to analytics.
+- Users without cameras or misestimated by models have no alternative verification path.
 
-**Thiết kế cải tiến:**
+**Improved design:**
 
-1. **Tách tính năng:** nội dung phổ thông không yêu cầu xác minh nếu không cần; các tính năng cộng đồng được phân loại rủi ro riêng.
-2. **Xác lập chính sách:** xác định ngưỡng và mức bảo đảm theo bối cảnh pháp lý, loại tương tác, quyền trẻ em và yêu cầu an toàn.
-3. **Thu kết quả tối thiểu:** với tính năng chỉ cần biết đạt ngưỡng, ưu tiên bằng chứng “đạt ngưỡng” có phạm vi, tránh lưu toàn bộ ngày sinh hoặc ảnh tại dịch vụ chính.
-4. **Áp quyền ở backend:** API nhắn tin, tìm kiếm người dùng và tham gia nhóm phải kiểm tra cùng chính sách; không tin điều kiện từ UI.
-5. **Bảo vệ mặc định:** giới hạn tìm kiếm/liên hệ, kiểm soát nội dung, báo cáo lạm dụng và các biện pháp an toàn khác vẫn cần thiết; xác minh tuổi không thay thế quản trị an toàn trẻ em.
-6. **Phương án thay thế:** khi không xác minh được, cung cấp nội dung an toàn khác, hướng dẫn rõ và con đường kiểm tra lại hợp lý.
-7. **Hạn lưu và chia sẻ:** không gửi ảnh/tuổi chính xác vào analytics; giới hạn bên nhận, xóa dữ liệu tạm và kiểm tra vendor.
-8. **Xử lý thay đổi:** khi người dùng chuyển nhóm tuổi hoặc chính sách thay đổi, đánh giá lại điều kiện và điều chỉnh quyền; tránh giữ nhãn trẻ em vô thời hạn.
+1. **Separate features:** general content requires no age verification if unnecessary; community features are risk-classified separately.
+2. **Establish policy:** set thresholds and assurance levels per legal context, interaction type, children's rights, and safety rules.
+3. **Collect minimal outcome:** for features needing only threshold checks, prefer scoped "meets threshold" assertions; avoid storing full DOB or photos in the main service.
+4. **Enforce on backend:** messaging, user search, and group-join APIs verify the same policy; never trust UI conditions.
+5. **Default protections:** search/contact limits, content moderation, abuse reporting, and other safety measures remain essential; age verification does not replace child-safety governance.
+6. **Alternatives:** when verification fails, provide safe alternate content, clear guidance, and a reasonable review path.
+7. **Retention and sharing:** keep photos/exact age out of analytics; limit recipients, purge temp data, and audit vendors.
+8. **Handle transitions:** when users move age brackets or policies change, re-evaluate eligibility and adjust permissions; avoid keeping child labels indefinitely.
 
-### Câu hỏi tự đánh giá
+### Self-Evaluation Questions
 
-1. Nếu mục tiêu là biết người dùng có đạt ngưỡng tuổi cho một tính năng, vì sao không nên mặc định lưu ảnh giấy tờ và ngày sinh đầy đủ?
-2. Nếu người dùng khai “Tôi 18 tuổi”, kết quả đó có thể được coi là đã xác minh không?
-3. Nếu một mô hình cho kết quả “khoảng 15–19 tuổi”, có thể dùng kết quả đó để khẳng định người dùng đủ 18 tuổi không?
-4. Có giấy tờ chứng minh người dùng đủ tuổi có đồng nghĩa đã có đồng ý của người giám hộ khi hoạt động xử lý cần đồng ý đó không?
-5. Vì sao một token đủ tuổi không được dùng thay cho token đăng nhập hoặc quyền truy cập tài khoản?
-6. Khi dịch vụ xác minh ngoài chỉ trả kết quả đạt ngưỡng, tổ chức còn cần kiểm tra điều gì về dữ liệu mà nhà cung cấp đã xử lý?
-7. Nếu người dùng không có camera hoặc bị xác minh nhầm, một quy trình phù hợp phải cung cấp điều gì?
+1. If the goal is knowing whether a user meets an age threshold for a feature, why shouldn't document photos and full DOB be stored by default?
+2. If a user enters "I am 18," can that result be treated as verified?
+3. If a model outputs "approx. 15–19 years old," can that prove the user is at least 18?
+4. Does a document proving a user is old enough imply guardian consent has been obtained when processing requires guardian consent?
+5. Why must an age-eligibility token never substitute for a login or account-access token?
+6. When an external verification service returns only a threshold-met result, what must the organization still check regarding data the vendor processed?
+7. If a user lacks a camera or is misverified, what must a proper workflow offer?
 
-## 17. Checklist triển khai và kiểm thử
+## 17. Implementation and Testing Checklist
 
-| Nhóm kiểm tra | Tiêu chí đạt |
+| Check Group | Passing Criteria |
 | --- | --- |
-| Mục đích | Mỗi tính năng có lý do cần biết tuổi và ngưỡng được phê duyệt; không thu tuổi ở nơi không cần |
-| Pháp lý | Chính sách xác định khu vực, dịch vụ, người có thẩm quyền và căn cứ áp dụng, có ngày rà soát |
-| Mức bảo đảm | Chọn phương pháp tương xứng với rủi ro, phân biệt rõ tự khai, ước lượng và xác minh |
-| Dữ liệu | Ưu tiên age-band/đạt ngưỡng; giảm ngày sinh, giấy tờ, ảnh và các định danh không cần |
-| Server | API chức năng được bảo vệ kiểm tra quyền ở server; client không tự đặt ngưỡng hoặc trạng thái verified |
-| Chứng cứ | Xác minh issuer, chữ ký, audience, nonce, hạn dùng, mức bảo đảm và phạm vi phiên |
-| Sai số | Có kiểm thử âm/dương, trường hợp ranh giới, lỗi ước lượng, thiên lệch và đường xác minh khác |
-| Người giám hộ | Khi cần, quy trình đồng ý riêng kiểm tra vai trò và thẩm quyền phù hợp, hỗ trợ rút lại |
-| UX | Ngôn ngữ rõ, dễ tiếp cận, không ép thu thập quá mức hoặc gây áp lực không cần |
-| Quyền riêng tư | Có thông báo dữ liệu, mục đích, bên nhận, lựa chọn và quy trình thực hiện quyền hợp lệ |
-| Bảo mật | Không log ảnh, số giấy tờ, token đầy đủ hoặc ngày sinh không cần; quyền theo trường và mã hóa phù hợp |
-| Retention | Có thời hạn cho bằng chứng, token, trạng thái, log, bản xuất, nhà cung cấp và backup |
-| Xóa | Có đối soát kho gốc, dữ liệu dẫn xuất, bên thứ ba và quy trình sau khôi phục |
-| Chia sẻ | Không dùng dữ liệu xác minh tuổi cho quảng cáo, tracking hoặc mục đích mới khi chưa có cơ sở phù hợp |
-| Đánh giá tác động | Rủi ro dữ liệu trẻ em, quyết định sai, loại trừ, theo dõi và nhà cung cấp đã được đánh giá |
-| Vận hành | Có giám sát lỗi, quy trình xử lý khiếu nại, thay đổi chính sách và hết hạn bằng chứng |
+| Purpose | Every feature has an approved age-need rationale and threshold; no age collection where unneeded |
+| Legal | Policy identifies jurisdiction, service, authorized parties, and applicable basis, with review date |
+| Assurance | Method matches risk; declared, estimated, and verified claims clearly distinguished |
+| Data | Prefer age-band/threshold-met; minimize DOB, documents, photos, and unneeded identifiers |
+| Server | Protected feature APIs enforce authorization server-side; client cannot set thresholds or `verified` states |
+| Evidence | Verifies issuer, signature, audience, nonce, expiry, assurance level, and session scope |
+| Error cases | Tests false positives/negatives, boundary cases, estimation failures, bias, and alternative verification paths |
+| Guardians | Where needed, separate consent flow checks appropriate role/authority and supports withdrawal |
+| UX | Clear, accessible language; no coercive over-collection or undue pressure |
+| Privacy | Notices cover data, purpose, recipients, choices, and valid rights workflows |
+| Security | No logging photos, document numbers, full tokens, or unneeded DOB; field-level access and encryption applied |
+| Retention | Defined durations for evidence, tokens, states, logs, exports, vendors, and backups |
+| Deletion | Verified across source stores, derived data, third parties, and post-restore behavior |
+| Sharing | Age-verification data never used for ads, tracking, or new purposes without valid basis |
+| Impact assessment | Risks of children's data, erroneous decisions, exclusion, tracking, and vendors assessed |
+| Operations | Error monitoring, appeals workflow, policy updates, and evidence expiration handling in place |
 
-### Gợi ý bộ kiểm thử tích hợp
+### Suggested Integration Test Suite
 
-1. **Không cần kiểm tra:** truy cập nội dung phổ thông không bị yêu cầu gửi ảnh hoặc ngày sinh nếu chính sách không cần tuổi.
-2. **Chưa có bằng chứng:** gọi API tính năng hạn chế trực tiếp; hệ thống trả trạng thái cần xác minh, không cho phép bỏ qua bằng thay đổi frontend.
-3. **Chứng cứ hợp lệ:** thử claim đạt đúng ngưỡng, đúng issuer, đúng audience, còn hạn và ràng buộc phiên; chỉ cấp đúng tính năng được phép.
-4. **Chứng cứ sai:** thử token bị sửa, hết hạn, dành cho dịch vụ khác, nonce sai, replay hoặc chỉ có mức tự khai; hệ thống từ chối cấp quyền khi không đủ mức bảo đảm.
-5. **Ranh giới tuổi:** thử trước/sau sinh nhật, ngày 29/02, chênh lệch múi giờ, ngưỡng thay đổi và vùng pháp lý chưa xác định; không tự suy từ IP rằng đã biết chắc quốc gia.
-6. **Kết quả không chắc chắn:** giả lập lỗi camera, sai ước lượng, không có giấy tờ, mất kết nối; không kết luận người dùng gian lận hoặc mặc định dưới tuổi.
-7. **Guardian flow:** thử xác nhận từ người không có thẩm quyền, rút lại đồng ý và thay đổi trạng thái khi trẻ lớn lên.
-8. **Luồng dữ liệu:** kiểm tra request, log, crash reporting, analytics và vendor không nhận dữ liệu gốc ngoài danh sách được phê duyệt.
-9. **Vòng đời:** kiểm tra bằng chứng hết hạn, xóa dữ liệu tạm, xóa ở bên xử lý và cách ngăn backup khôi phục dữ liệu đã quá hạn.
+1. **No check needed:** accessing general content does not prompt for photos or DOB if policy requires no age check.
+2. **No proof yet:** calling a restricted feature API directly returns verification-required state; cannot be bypassed via frontend changes.
+3. **Valid proof:** submit a claim meeting exact threshold, valid issuer, valid audience, unexpired, and session-bound; grants only permitted feature.
+4. **Invalid proof:** test tampered, expired, wrong-service, wrong-nonce, replayed, or declared-only tokens; system denies access when assurance is insufficient.
+5. **Age boundaries:** test before/after birthday, Feb 29, timezone offsets, changing thresholds, and undetermined jurisdictions; never infer country with certainty from IP alone.
+6. **Uncertain outcomes:** simulate camera failure, misestimation, missing documents, network drop; never label users fraudulent or default them underage.
+7. **Guardian flow:** test confirmation from unauthorized persons, consent withdrawal, and state transitions as the child grows older.
+8. **Data flows:** verify requests, logs, crash reporting, analytics, and vendors receive no raw data outside the approved list.
+9. **Lifecycle:** test expired evidence, temp data cleanup, deletion at processors, and preventing backups from restoring expired data.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Xác minh độ tuổi phù hợp bắt đầu từ mục đích và rủi ro của từng tính năng.** Không có một mức xác minh hay ngưỡng tuổi chung áp dụng cho mọi sản phẩm.
-- **Age assurance có nhiều mức tin cậy:** tự khai, ước lượng và xác minh từ nguồn bằng chứng là các phương pháp khác nhau.
-- **Chỉ cần chứng minh điều kiện thì ưu tiên kết quả đạt ngưỡng.** Tránh thu thập và lưu giấy tờ, ngày sinh, ảnh khuôn mặt hoặc danh tính khi không cần.
-- **Backend phải kiểm tra quyền và độ tin cậy của chứng cứ.** Một nút trên UI, giá trị do client gửi hoặc token chưa xác minh không phải bằng chứng đủ tuổi.
-- **Xác minh tuổi khác với đồng ý của người giám hộ.** Mỗi quy trình có điều kiện và trách nhiệm riêng theo bối cảnh áp dụng.
-- **Bảo vệ trẻ em đòi hỏi thiết kế xuyên suốt vòng đời:** minh bạch, không ép buộc, phương án thay thế, hạn chế chia sẻ, lưu giữ/xóa, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+- **Appropriate age verification starts from each feature's purpose and risk.** No single verification tier or age threshold applies across every product.
+- **Age assurance spans multiple confidence levels:** self-declaration, estimation, and evidence-based verification are distinct methods.
+- **When only proving eligibility is needed, favor threshold-met outcomes.** Avoid collecting and retaining documents, dates of birth, face photos, or identities unnecessarily.
+- **Backends must verify authorization and evidence trustworthiness.** A UI button, client-submitted value, or unverified token is not proof of age.
+- **Age verification differs from guardian consent.** Each workflow carries distinct conditions and responsibilities within the applicable context.
+- **Protecting children requires lifecycle-wide design:** transparency, non-coercion, alternatives, restricted sharing, retention/deletion, data subject rights, and privacy impact assessments.

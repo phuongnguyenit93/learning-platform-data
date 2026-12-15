@@ -1,314 +1,314 @@
-# Platform patching: Bảo đảm việc vá lỗi nền tảng có thể kiểm chứng
+# Platform Patching: Ensuring Verifiable Platform Patching
 
-Trong một hệ thống đang vận hành, bản vá có thể sửa lỗ hổng bảo mật, lỗi ảnh hưởng tính ổn định, điểm yếu trong cơ chế xác thực hoặc hành vi không an toàn của các thành phần hạ tầng. Tuy nhiên, việc nhà cung cấp phát hành bản vá **không đồng nghĩa** hệ thống đã được bảo vệ. Một bản vá có thể chưa được triển khai, triển khai thiếu tài nguyên, chưa được kích hoạt sau khi khởi động lại, gây lỗi tương thích hoặc bị cấu hình cũ làm mất tác dụng.
+In a live system, patches can fix security vulnerabilities, stability bugs, authentication weaknesses, or unsafe infrastructure behavior. However, a vendor releasing a patch **does not mean** the system is protected. A patch may remain undeployed, deployed to only a subset of assets, not yet activated by a reboot, cause compatibility failures, or be negated by old configurations.
 
-**Platform patching** là quá trình xác định, đánh giá, lên kế hoạch, áp dụng và xác nhận các bản vá cho những lớp nền tảng vận hành ứng dụng: hệ điều hành máy chủ, hypervisor, firmware, dịch vụ nền tảng, runtime được quản lý, lớp điều phối container và các thành phần hạ tầng liên quan. Phạm vi trách nhiệm thay đổi theo kiến trúc và hợp đồng dịch vụ.
+**Platform patching** is the process of identifying, assessing, planning, applying, and verifying patches for the foundational layers running applications: host operating systems, hypervisors, firmware, platform services, managed runtimes, container orchestration layers, and related infrastructure components. Responsibility scope varies by architecture and service contracts.
 
-Trong chương **Platform assurance** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là đánh giá **có bằng chứng** rằng biện pháp kiểm soát vá lỗi giúp hệ thống đáp ứng các mục tiêu bảo mật, đồng thời quản lý rủi ro của quá trình thay đổi. Người đánh giá cần nối được chuỗi: **yêu cầu bảo mật → tài sản và thành phần chịu ảnh hưởng → phiên bản/bản vá yêu cầu → triển khai thực tế → kiểm thử hiệu lực → phát hiện và khắc phục**.
+In the **Platform assurance** chapter of **SECURITY_SECURITY_ASSURANCE**, the goal is to evaluate **with evidence** that patching controls help the system meet security objectives while managing change risk. Assessors must connect the chain: **security requirements → affected assets and components → required version/patch → actual deployment → effectiveness testing → finding and remediation**.
 
-Sau bài học, người học có thể xác định phạm vi và trách nhiệm patching; thiết kế quy trình ưu tiên dựa trên rủi ro; tổ chức cập nhật an toàn trên hệ thống đang chạy; xác minh trạng thái vá lỗi bằng chứng cứ kỹ thuật; và vận hành chương trình patch assurance liên tục.
+After this lesson, learners can define patching scope and responsibilities, design risk-based prioritization workflows, execute safe updates on running systems, verify patch status with technical evidence, and operate continuous patch assurance.
 
-## 1. Platform patching giải quyết vấn đề gì?
+## 1. What Problem Does Platform Patching Solve?
 
-Một nền tảng thường bao gồm nhiều lớp phụ thuộc lẫn nhau:
+A platform typically comprises interdependent layers:
 
 ~~~text
-Ứng dụng và dữ liệu nghiệp vụ
+Applications and business data
           │
-Runtime / thư viện nền tảng / middleware
+Runtime / platform libraries / middleware
           │
-Orchestrator / container runtime / dịch vụ quản lý
+Orchestrator / container runtime / management services
           │
-Hệ điều hành khách, kernel và các gói hệ thống
+Guest OS, kernel, and system packages
           │
-Hypervisor / host OS / firmware / thiết bị vật lý
+Hypervisor / host OS / firmware / physical hardware
           │
-Mạng, lưu trữ và các dịch vụ nền tảng khác
+Networking, storage, and other foundational services
 ~~~
 
-Mỗi lớp có thể phát sinh lỗ hổng hoặc lỗi vận hành. Việc vá một lớp không mặc nhiên vá toàn bộ các lớp khác. Ví dụ: cập nhật image cho workload container không tự cập nhật kernel của node; cập nhật worker node không tự nâng phiên bản ứng dụng chạy bên trong; cập nhật hệ điều hành VM không thay thế việc sửa cấu hình IAM sai.
+Every layer can develop vulnerabilities or operational defects. Patching one layer does not automatically patch other layers. For example, updating a container workload image does not update the node's kernel; updating worker nodes does not upgrade libraries inside application containers; updating a VM's OS does not fix misconfigured IAM.
 
-Cần phân biệt:
+Distinguish key terms:
 
-| Thuật ngữ | Ý nghĩa | Lưu ý đối với assurance |
+| Term | Meaning | Assurance Note |
 |---|---|---|
-| **Patch / bản vá** | Thay đổi được phát hành để sửa lỗi, lỗ hổng hoặc hành vi cụ thể. | Phải biết lỗ hổng/phát hiện nào được xử lý và phiên bản khắc phục nào phù hợp. |
-| **Update / cập nhật** | Thay đổi phần mềm, có thể bao gồm bản vá, tính năng mới hoặc thay đổi khác. | Không phải mọi update đều là bản vá bảo mật; cần xem release notes và mức độ ảnh hưởng. |
-| **Upgrade / nâng cấp** | Chuyển sang phiên bản, nhánh hoặc thế hệ mới. | Có thể cần kiểm thử tương thích, thay đổi API và phương án migration. |
-| **Hotfix / bản sửa khẩn** | Sửa một vấn đề cụ thể theo cơ chế phát hành của nhà cung cấp. | Cần kiểm tra điều kiện hỗ trợ, phạm vi sửa và xung đột với bản cập nhật sau. |
-| **Mitigation / giảm thiểu** | Giảm khả năng khai thác hoặc tác động trong khi chưa vá hoặc không thể vá. | Không chứng minh lỗ hổng đã được loại bỏ; cần theo dõi rủi ro còn lại và hạn xử lý. |
-| **Reboot / restart** | Khởi động lại thành phần để kích hoạt thay đổi nếu cần. | “Đã cài” có thể khác với “mã đã vá đang thực thi”. |
-| **Baseline / mức cấu hình chuẩn** | Trạng thái phiên bản và cấu hình được phê duyệt cho nhóm tài sản. | Cần có phiên bản baseline, lý do và thời điểm hiệu lực. |
-| **End of life/end of support** | Sản phẩm hoặc nhánh đã hết vòng đời/hỗ trợ theo chính sách nhà cung cấp. | Có thể không còn bản vá mới; phải nâng cấp, thay thế hoặc quản trị ngoại lệ rủi ro. |
+| **Patch** | A change released to fix a specific bug, vulnerability, or behavior. | Know which vulnerability/finding it addresses and which fixed version applies. |
+| **Update** | A software change that may bundle patches, new features, or other edits. | Not every update is a security patch; check release notes and impact. |
+| **Upgrade** | Moving to a new version, branch, or generation. | May require compatibility testing, API changes, and migration plans. |
+| **Hotfix** | Fixing a specific issue via a vendor-defined release mechanism. | Verify support terms, fix scope, and conflicts with subsequent updates. |
+| **Mitigation** | Reducing exploitability or impact while unpatched or unpatchable. | Does not prove the flaw is eliminated; track residual risk and deadlines. |
+| **Reboot / restart** | Restarting a component to activate changes when required. | “Installed” can differ from “patched code executing.” |
+| **Baseline** | Approved version and configuration state for an asset group. | Requires baseline version, rationale, and effective date. |
+| **End of life / end of support** | Product or branch no longer supported per vendor policy. | May receive no future patches; must upgrade, replace, or govern risk exceptions. |
 
-**Patch compliance** chỉ phản ánh mức đáp ứng với chính sách cập nhật được xác định. **Security assurance** yêu cầu thêm bằng chứng rằng đúng tài sản đã được đánh giá, bản vá thực sự có hiệu lực, rủi ro được xử lý và các ngoại lệ có chủ sở hữu.
+**Patch compliance** reflects only alignment with a defined update policy. **Security assurance** additionally requires evidence that the right assets were evaluated, patches are genuinely effective, risks are treated, and exceptions have owners.
 
-## 2. Ranh giới trách nhiệm theo từng mô hình nền tảng
+## 2. Responsibility Boundaries Across Platform Models
 
-Không thể gán mọi bản vá cho một nhóm duy nhất. Phải lập ma trận sở hữu từ **thành phần thực tế đang chạy** và mô hình shared responsibility.
+Not all patches belong to a single team. Build an ownership matrix derived from **actual running components** and the shared responsibility model.
 
-| Nền tảng | Ai thường triển khai bản vá? | Khách hàng/tổ chức vẫn phải bảo đảm điều gì? |
+| Platform | Who Typically Applies Patches? | What Must the Customer/Organization Still Ensure? |
 |---|---|---|
-| Máy chủ vật lý tự vận hành | Nhóm hạ tầng vận hành firmware, OS, hypervisor và dịch vụ thuộc quyền quản lý. | Kiểm kê, phối hợp bảo trì, đánh giá tương thích, cập nhật và thu thập bằng chứng ở các lớp. |
-| Máy ảo IaaS | CSP vá hạ tầng vật lý/host thuộc trách nhiệm họ; khách hàng vá guest OS và phần mềm do mình cài. | Chọn image/phiên bản được hỗ trợ, lên lịch patch VM, khởi động lại khi cần và kiểm tra sau vá. |
-| Managed Kubernetes | CSP thường vá các phần được quản lý theo đặc tả dịch vụ; khách hàng có thể phải nâng cấp phiên bản cluster, node pool, add-on và workload. | Phân biệt control plane, worker, network plugin, storage plugin, node image và manifest ứng dụng; kiểm tra chính sách hỗ trợ phiên bản. |
-| Container platform tự quản | Đội platform quản lý orchestrator, node OS, container runtime và các add-on; đội ứng dụng quản lý image của workload. | Đảm bảo phối hợp giữa host, runtime, image, thư viện và quy trình triển khai. |
-| PaaS/managed database | CSP vá hệ điều hành hoặc engine trong phạm vi dịch vụ được quản lý theo cơ chế cung cấp. | Chọn/duy trì engine version, maintenance window, tùy chọn nâng cấp, kiểm thử tương thích và xác minh sau bảo trì khi thuộc quyền khách hàng. |
-| SaaS | CSP thường vận hành nền tảng và ứng dụng SaaS theo hợp đồng. | Kiểm tra cam kết/bằng chứng của CSP, cấu hình tenant, tích hợp, agent, connector hoặc tiện ích do khách hàng quản lý. |
-| Thiết bị mạng/lưu trữ và phần mềm bảo mật | Bên sở hữu/vận hành thiết bị theo hợp đồng. | Theo dõi firmware, cấu hình, HA/failover, lịch bảo trì, hiệu lực bản vá và khả năng phục hồi. |
+| Self-operated physical servers | Infrastructure team operates firmware, OS, hypervisor, and managed services. | Inventory, maintenance coordination, compatibility testing, updates, and multi-layer evidence. |
+| IaaS VMs | CSP patches physical/host infrastructure under its scope; customer patches guest OS and installed software. | Choose supported images/versions, schedule VM patching, reboot as needed, and verify post-patch. |
+| Managed Kubernetes | CSP typically patches managed portions per service spec; customer may still upgrade cluster version, node pools, add-ons, and workloads. | Separate control plane, workers, network/storage plugins, node images, and app manifests; check version support policies. |
+| Self-managed container platform | Platform team manages orchestrator, node OS, container runtime, and add-ons; app teams manage workload images. | Coordinate across host, runtime, images, libraries, and deployment pipelines. |
+| PaaS / managed databases | CSP patches underlying OS or engine per managed service mechanics. | Select/maintain supported engine versions, maintenance windows, upgrade options, compatibility tests, and post-maintenance verification where customer-controlled. |
+| SaaS | CSP typically operates the SaaS platform and application per contract. | Review CSP commitments/evidence, tenant configurations, integrations, agents, connectors, or customer-managed extensions. |
+| Network/storage appliances and security tools | Designated owner/operator per contract. | Track firmware, config, HA/failover, maintenance schedules, patch effectiveness, and recoverability. |
 
-Bảng là mô hình **điển hình**, không phải cam kết áp dụng cho mọi sản phẩm. Có dịch vụ managed chỉ tự động cập nhật trong phạm vi nhất định, có dịch vụ yêu cầu khách hàng chọn phiên bản và chấp nhận maintenance window. Phải đối chiếu tài liệu chính thức của dịch vụ, thỏa thuận hỗ trợ và phạm vi shared responsibility.
+This table shows **typical** models, not commitments applicable to every product. Some managed services auto-patch within narrow bounds, while others require customers to pick versions and approve maintenance windows. Consult official service documentation, support agreements, and published shared responsibility scopes.
 
-**Trách nhiệm vận hành khác trách nhiệm giải trình.** Dù CSP hoặc MSP áp dụng bản vá, chủ sở hữu hệ thống của tổ chức vẫn phải đánh giá mức bảo đảm phù hợp với rủi ro, xác minh các nghĩa vụ còn thuộc phía mình và theo dõi những phần chưa có bằng chứng.
+**Operational execution differs from accountability.** Even when a CSP or MSP applies patches, the organization's system owner remains accountable for assessing assurance commensurate with risk, verifying customer-side duties, and tracking unverified areas.
 
-### Ma trận phân công đến cấp công việc
+### Task-Level Ownership Matrix
 
-Với một cluster Kubernetes managed, cụm từ “CSP phụ trách Kubernetes” là quá chung chung. Có thể tách ra thành:
+For a managed Kubernetes cluster, “CSP handles Kubernetes” is too vague. Break it down into:
 
-- **Control plane:** ai quyết định phiên bản mục tiêu, lịch nâng cấp, thời hạn hỗ trợ và xác minh API sau nâng cấp?
-- **Worker node:** ai cập nhật node image, kubelet, runtime và thoát tải các pod an toàn?
-- **Add-on:** ai cập nhật DNS, ingress controller, CNI, CSI, monitoring agent và admission controller?
-- **Workload:** ai xây lại image nền, sửa thư viện, triển khai ứng dụng và kiểm tra regression?
-- **Assurance:** ai nhận bằng chứng, đánh giá coverage, phát hiện ngoại lệ và đóng finding?
+- **Control plane:** who selects target version, upgrade schedule, support window, and verifies the API post-upgrade?
+- **Worker nodes:** who updates node images, kubelet, runtime, and safely drains Pods?
+- **Add-ons:** who updates DNS, ingress controllers, CNI, CSI, monitoring agents, and admission controllers?
+- **Workloads:** who rebuilds base images, patches libraries, deploys applications, and runs regression tests?
+- **Assurance:** who collects evidence, evaluates coverage, tracks exceptions, and closes findings?
 
-Mỗi công việc cần owner, tiêu chí hoàn thành và bằng chứng riêng. Một trách nhiệm “shared” không rõ phạm vi thường tạo khoảng trống giữa các nhóm.
+Every task needs an owner, completion criteria, and distinct evidence. An ill-defined “shared” responsibility often creates gaps between teams.
 
-## 3. Xây dựng inventory và baseline có thể kiểm tra
+## 3. Building a Verifiable Inventory and Baseline
 
-### 3.1. Inventory là điều kiện tiên quyết
+### 3.1. Inventory Is a Prerequisite
 
-Không thể xác nhận “đã vá đầy đủ” nếu không biết hệ thống có những gì. Inventory phải bao phủ cả tài sản lâu dài và tài sản tồn tại ngắn, chẳng hạn node auto-scaling hoặc workload chạy bằng image mới tạo.
+You cannot verify “fully patched” without knowing what exists. Inventory must cover both long-lived assets and ephemeral ones, such as autoscaled nodes or workloads running freshly built images.
 
-| Thuộc tính inventory | Vì sao cần |
+| Inventory Attribute | Why It Is Needed |
 |---|---|
-| Asset ID, tên cụm/tài nguyên, account/project, region, environment | Xác định phạm vi tài sản và tránh bỏ sót. |
-| OS, kernel, runtime, firmware, product/engine và phiên bản | Ánh xạ advisory và bản vá phù hợp. |
-| Image ID, template, artifact digest, nguồn build | Truy vết phiên bản gốc, nhất là với immutable infrastructure. |
-| Chủ sở hữu, nhóm vận hành, mức nhạy cảm dữ liệu, độ quan trọng | Phân công trách nhiệm và ưu tiên dựa trên rủi ro. |
-| Vị trí kết nối, mức phơi nhiễm Internet, ranh giới tin cậy | Đánh giá khả năng bị khai thác. |
-| Phụ thuộc kỹ thuật, cụm HA, topology và maintenance window | Lập kế hoạch triển khai không gây gián đoạn ngoài mức cho phép. |
-| Trạng thái hỗ trợ, thời điểm cập nhật gần nhất, bằng chứng gần nhất | Phát hiện thành phần EOL, bản vá trễ và bằng chứng đã cũ. |
-| Patch policy, nhánh phát hành được phê duyệt và ngoại lệ | Xác định mục tiêu đánh giá cho đúng đối tượng. |
+| Asset ID, cluster/resource name, account/project, region, environment | Defines asset scope and prevents omissions. |
+| OS, kernel, runtime, firmware, product/engine, and version | Maps applicable advisories and patches. |
+| Image ID, template, artifact digest, build source | Traces original versions, especially in immutable infrastructure. |
+| Owner, operations team, data sensitivity, criticality | Assigns accountability and risk-based prioritization. |
+| Network placement, Internet exposure, trust boundaries | Assesses exploitability. |
+| Technical dependencies, HA clusters, topology, maintenance windows | Plans rollouts without exceeding acceptable disruption. |
+| Support status, last update timestamp, latest evidence timestamp | Detects EOL components, overdue patches, and stale evidence. |
+| Patch policy, approved release branch, exceptions | Evaluates the right asset against the right target. |
 
-Nguồn thu thập có thể gồm cloud API, hệ thống quản lý cấu hình, package manager, image registry, orchestrator, CMDB, inventory agent và dữ liệu của nhà cung cấp. Với container, danh mục **image đang chạy theo digest** thường đáng tin hơn chỉ xem tag, bởi tag có thể trỏ tới image khác ở thời điểm khác. Với serverless và managed service, cần sử dụng các trường phiên bản và khả năng cấu hình mà dịch vụ thực sự công bố.
+Collection sources include cloud APIs, configuration management, package managers, image registries, orchestrators, CMDBs, inventory agents, and provider data. For containers, tracking **running images by digest** is far more reliable than tags, since tags can be reassigned. For serverless and managed services, use the actual version fields and configurable options exposed by the service.
 
-**Điều cần kiểm chứng:** inventory có bao phủ mọi account, region, site, node pool và môi trường trong phạm vi không? Thiếu quyền đọc hoặc thiếu một region phải ghi thành khoảng trống coverage; không coi tài nguyên chưa quan sát được là đã đạt.
+**What to verify:** does inventory cover every in-scope account, region, site, node pool, and environment? Missing read permissions or an omitted region must be logged as a coverage gap; never treat unobserved assets as compliant.
 
-### 3.2. Baseline phiên bản không chỉ là số lớn nhất
+### 3.2. Version Baselines Are More Than the Highest Number
 
-Baseline xác định hệ thống cần chạy những bản vá hay nhánh phiên bản nào, kèm thời điểm phải đạt và điều kiện hỗ trợ. Không thể áp dụng quy tắc “phiên bản mới nhất” cho mọi thiết bị: nhánh LTS, backport bảo mật, firmware vendor-customized hoặc image của nhà cung cấp có thể nhận bản vá nhưng giữ nguyên một số trường phiên bản upstream.
+A baseline specifies which patches or release branches systems must run, by when, and under what support terms. “Latest version” does not fit every device: LTS branches, security backports, vendor-customized firmware, or provider images may integrate fixes while keeping an older upstream version number.
 
-Một baseline đủ dùng cần chỉ rõ:
+A solid baseline specifies:
 
-1. **Đối tượng:** loại tài sản, môi trường, service/OS/engine, nhánh phát hành.
-2. **Nguồn thẩm quyền:** advisory và thông tin phiên bản được nhà cung cấp công bố cho đúng sản phẩm/nhánh.
-3. **Điều kiện đạt:** gói đã được vá, build/revision hợp lệ, lỗ hổng đã khắc phục hoặc có biện pháp thay thế được phê duyệt.
-4. **Thời hạn:** mốc phải xử lý theo rủi ro và cam kết nội bộ.
-5. **Cơ chế xác minh:** máy nào đo, bằng chứng nào ghi nhận, kết quả nào được xem là đủ.
-6. **Ngoại lệ:** ai có thẩm quyền chấp nhận rủi ro và khi nào phải đánh giá lại.
+1. **Target:** asset class, environment, service/OS/engine, release branch.
+2. **Authoritative source:** vendor-published advisories and version mappings for the exact product/branch.
+3. **Pass criteria:** patched package, valid build/revision, vulnerability remediated, or approved alternative control.
+4. **Deadlines:** remediation windows per risk and internal policy.
+5. **Verification method:** what measures it, what evidence is saved, and what suffices.
+6. **Exceptions:** who holds authority to accept risk and when re-evaluation occurs.
 
-Ví dụ, một bản vá kernel có thể đã được cài vào filesystem nhưng tiến trình vẫn chạy kernel cũ. Baseline cần yêu cầu **đúng trạng thái thực thi sau reboot** nếu nhà cung cấp chỉ định phải khởi động lại.
+For example, a kernel patch may be installed on the filesystem while processes continue running the old kernel. The baseline must require **the active post-reboot runtime state** when the vendor specifies a restart.
 
-## 4. Thu nhận thông tin bản vá và ưu tiên theo rủi ro
+## 4. Ingesting Patch Intelligence and Risk-Based Prioritization
 
-Thông tin đầu vào gồm advisory của nhà cung cấp, danh sách CVE áp dụng, mức độ nghiêm trọng, thông tin khai thác thực tế, sản phẩm/nhánh bị ảnh hưởng, bản vá khả dụng, hướng dẫn giảm thiểu, tình trạng hỗ trợ và dependency có liên quan.
+Inputs include vendor advisories, applicable CVEs, severity, active exploitation signals, affected products/branches, available patches, mitigation guidance, support status, and related dependencies.
 
-Có thể sử dụng CVSS như một dữ liệu đánh giá mức độ nghiêm trọng, nhưng **không dùng CVSS làm yếu tố duy nhất** để quyết định thứ tự xử lý. Cần xem xét:
+CVSS can serve as one severity input, but **never use CVSS alone** to set remediation order. Consider:
 
-| Yếu tố | Câu hỏi cần trả lời |
+| Factor | Question to Answer |
 |---|---|
-| Khả năng bị khai thác | Đã có bằng chứng khai thác ngoài thực tế, exploit đáng tin cậy hoặc thông tin cảnh báo từ nguồn phù hợp chưa? |
-| Bề mặt tấn công | Thành phần có Internet-facing không? Có cần xác thực hoặc điều kiện đặc biệt không? |
-| Ngữ cảnh tài sản | Ảnh hưởng đến control plane, tài khoản đặc quyền, dữ liệu nhạy cảm hay dịch vụ trọng yếu nào? |
-| Phạm vi bị ảnh hưởng | Bao nhiêu asset, region, node pool hoặc image đang chạy bị tác động? |
-| Kiểm soát bù trừ | Có segmentation, giới hạn quyền, cấu hình vô hiệu hóa tính năng dễ bị khai thác hay không? Có bằng chứng hiệu lực không? |
-| Tác động khi vá | Bản vá có đòi restart, thay API, cập nhật schema hoặc có nguy cơ gây ngừng dịch vụ không? |
-| Giới hạn thời gian | Có deadline từ yêu cầu nội bộ, hợp đồng, rủi ro được phê duyệt hoặc chính sách của tổ chức không? |
+| Exploitability | Is there evidence of in-the-wild exploitation, credible exploits, or reliable threat warnings? |
+| Attack surface | Is the component Internet-facing? Does exploitation require auth or special preconditions? |
+| Asset context | Does it affect the control plane, privileged accounts, sensitive data, or critical services? |
+| Blast scope | How many assets, regions, node pools, or running images are affected? |
+| Compensating controls | Are segmentation, privilege limits, or feature toggles disabling the vulnerable path verified effective? |
+| Patch impact | Does patching require restarts, API changes, schema updates, or risk downtime? |
+| Time constraints | Are there internal policy, contractual, or approved risk-acceptance deadlines? |
 
-Một vấn đề có mức CVSS cao nhưng chỉ ảnh hưởng tới tính năng chưa bật có thể được ưu tiên khác so với vấn đề có mức thấp hơn nhưng đang bị khai thác trên tài sản công khai. Kết luận phải được ghi cùng nguồn thông tin, thời điểm đánh giá, người phê duyệt và lý do.
+A high-CVSS issue affecting only a disabled feature may be prioritized differently from a lower-scored issue actively exploited on a public-facing asset. Record conclusions with information sources, assessment time, approver, and rationale.
 
-### Phân loại luồng xử lý
+### Triage Tiers
 
-- **Khẩn cấp:** dấu hiệu khai thác thực tế, khả năng tác động lớn và đường khai thác đáng tin cậy. Có thể áp dụng mitigation trước, sau đó patch theo cơ chế thay đổi khẩn.
-- **Ưu tiên cao:** rủi ro đáng kể, bản vá đã khả dụng nhưng cần kiểm thử hoặc phối hợp lịch triển khai.
-- **Thông thường:** cập nhật nằm trong lịch bảo trì và thời hạn được xác định theo chính sách.
-- **Chưa thể vá:** thiếu bản vá, không hỗ trợ nhánh hiện hành hoặc xung đột kỹ thuật. Cần remediation thay thế, kế hoạch nâng cấp/thay thế và chấp nhận rủi ro có hạn.
+- **Emergency:** active exploitation indicators, high potential impact, and credible attack path. May deploy mitigations first, followed by emergency change patching.
+- **High priority:** significant risk with patch available, requiring testing or rollout coordination.
+- **Routine:** updates scheduled within policy maintenance windows and deadlines.
+- **Unpatchable:** no patch yet, unsupported branch, or technical conflict. Apply alternative remediation, upgrade/replacement plan, and time-bounded risk acceptance.
 
-Thời hạn xử lý phải do tổ chức phê duyệt theo mức rủi ro. Chẳng hạn, một đơn vị có thể đặt mục tiêu xử lý khẩn trong vài ngày và xử lý thường kỳ theo chu kỳ bảo trì; các con số này chỉ có ý nghĩa khi nêu rõ phạm vi, điều kiện tính thời gian và cơ chế ngoại lệ. **Không gán một mốc SLA chung như thể đó là yêu cầu bắt buộc của mọi tiêu chuẩn hoặc nhà cung cấp.**
+Deadlines must be approved by the organization per risk tier. For instance, an organization might target emergency fixes within a few days and routine updates on a maintenance cycle; such numbers make sense only with explicit scope, clock-start definitions, and exception rules. **Never cite a generic SLA as if it were a universal mandate across every standard or vendor.**
 
-## 5. Quy trình patching an toàn từ phát hiện đến xác nhận
+## 5. Safe Patching Workflow from Detection to Verification
 
 ~~~mermaid
 flowchart TD
-    A["Inventory + baseline + nguồn advisory"] --> B["Ánh xạ thành phần bị ảnh hưởng"]
-    B --> C["Đánh giá rủi ro và mức ưu tiên"]
-    C --> D{"Có thể vá ngay?"}
-    D -->|Có| E["Kiểm thử patch và tác động phụ thuộc"]
-    D -->|Chưa| M["Mitigation + owner + ngoại lệ có hạn"]
-    M --> N["Theo dõi patch hoặc kế hoạch thay thế"]
+    A["Inventory + baseline + advisory feeds"] --> B["Map affected components"]
+    B --> C["Assess risk and priority"]
+    C --> D{"Patchable immediately?"}
+    D -->|Yes| E["Test patch and dependency impact"]
+    D -->|No| M["Mitigation + owner + time-bounded exception"]
+    M --> N["Track patch or replacement plan"]
     N --> C
-    E --> F["Lập lịch, backup và kế hoạch phục hồi"]
+    E --> F["Schedule, backup, and recovery plan"]
     F --> G["Pilot / canary / rolling rollout"]
-    G --> H["Kiểm tra phiên bản đang chạy và health"]
-    H --> I{"Đạt tiêu chí?"}
-    I -->|Không| J["Khoanh vùng lỗi, phục hồi, điều tra"]
+    G --> H["Verify running versions and health"]
+    H --> I{"Criteria met?"}
+    I -->|No| J["Isolate failure, recover, investigate"]
     J --> C
-    I -->|Có| K["Đối chiếu toàn bộ inventory và log"]
-    K --> L["Lưu evidence, đóng finding và giám sát drift"]
+    I -->|Yes| K["Reconcile full inventory and logs"]
+    K --> L["Store evidence, close finding, monitor drift"]
     L --> A
 ~~~
 
-### Bước 1 — Phát hiện và xác định ảnh hưởng
+### Step 1 — Detect and Determine Applicability
 
-Nhận advisory, xác minh nguồn phát hành và xác định phiên bản bị ảnh hưởng theo đúng nhánh. Truy vấn inventory để tạo danh sách tài sản liên quan. Đánh dấu tài sản không thu thập được phiên bản hoặc không đủ quyền kiểm tra là **cần xác minh**; không suy luận rằng chúng không bị ảnh hưởng.
+Ingest the advisory, verify its publisher, and identify affected versions on the exact branch. Query inventory to build the target asset list. Flag assets with unreadable versions or missing permissions as **needs verification**; never assume they are unaffected.
 
-Cần lưu mã advisory/CVE (nếu có), nguồn tài liệu, thời điểm nhận, mapping sản phẩm–phiên bản, tập asset và kết luận applicability.
+Record advisory/CVE IDs (if any), source reference, receipt timestamp, product–version mapping, asset list, and applicability verdict.
 
-### Bước 2 — Phân tích phụ thuộc và tác động
+### Step 2 — Analyze Dependencies and Impact
 
-Xem xét những ứng dụng, cluster, storage, network path, monitoring agent và API sẽ bị ảnh hưởng khi thay đổi. Kiểm tra yêu cầu restart, giới hạn tương thích trước/sau nâng cấp, thứ tự cập nhật và tình trạng HA. Một node có thể vá được về mặt kỹ thuật nhưng không thể restart tức thì nếu cluster không đủ bản sao phục vụ.
+Check which applications, clusters, storage, network paths, monitoring agents, and APIs will be affected. Check restart requirements, pre/post-upgrade compatibility limits, update ordering, and HA state. A node may be technically patchable yet unable to reboot immediately if the cluster lacks serving replicas.
 
-Lập kế hoạch fallback trước khi triển khai: backup/snapshot khả dụng, điểm khôi phục, phương án chuyển traffic, hạn chế rollback và người quyết định dừng rollout. Không coi snapshot là bằng chứng có thể khôi phục nếu chưa kiểm tra cơ chế restore.
+Prepare fallback plans before rollout: verified backups/snapshots, restore points, traffic draining, rollback limits, and rollout stop criteria. Never treat a snapshot as proof of recoverability without testing restore.
 
-### Bước 3 — Kiểm thử trên môi trường đại diện
+### Step 3 — Test in a Representative Environment
 
-Đánh giá thay đổi trong staging hoặc môi trường có workload, cấu hình, topology và tích hợp đủ đại diện. Kiểm tra ít nhất:
+Evaluate changes in staging or an environment representative in workload, configuration, topology, and integrations. Verify at least:
 
-- Bản vá có cài đặt/thực thi đúng nhánh hay không, có yêu cầu restart không.
-- Dịch vụ khởi động bình thường, health check/readiness đáp ứng yêu cầu.
-- Các luồng nghiệp vụ, authentication, TLS, logging, mạng và kết nối dữ liệu không bị ảnh hưởng trái kỳ vọng.
-- Migration, schema, plugin, kernel module, driver và agent có tương thích không.
-- Mức hiệu năng, tải, độ trễ và lỗi sau thay đổi có còn trong ngưỡng chấp nhận không.
+- Does the patch install/execute on the intended branch, and does it require a restart?
+- Do services start cleanly and pass health/readiness checks?
+- Are business flows, authentication, TLS, logging, networking, and data connections unaffected?
+- Are migrations, schemas, plugins, kernel modules, drivers, and agents compatible?
+- Do performance, load, latency, and error rates stay within acceptable thresholds?
 
-Không phải mọi lỗ hổng đều cần thử khai thác. Có thể xác nhận remediation từ bản vá và thông tin nhà cung cấp, kết hợp kiểm tra trạng thái phiên bản đang hoạt động và kiểm thử kỹ thuật an toàn khi phù hợp. Tuyệt đối không dùng exploit trên production ngoài phạm vi được ủy quyền.
+Not every vulnerability requires exploit testing. Remediation can be confirmed from vendor patch details, active running-version inspection, and safe technical checks where appropriate. Never run exploits against production outside explicit authorization.
 
-### Bước 4 — Lên lịch và phê duyệt thay đổi
+### Step 4 — Schedule and Approve Change
 
-Chọn hình thức triển khai theo mức rủi ro: rolling update, canary, blue/green, thay thế image bất biến hoặc downtime có kế hoạch. Đặt điều kiện dừng rõ ràng (lỗi dịch vụ, latency, mất quorum, error budget hoặc dữ liệu sai lệch), lịch giám sát, đầu mối liên hệ và thời gian kiểm tra sau vá.
+Choose rollout strategy by risk: rolling update, canary, blue/green, immutable image replacement, or planned maintenance window. Define explicit stop conditions (service errors, latency spikes, quorum loss, error budget burn, data anomalies), monitoring schedules, contacts, and post-patch verification time.
 
-Với các hệ thống quan trọng, cần xem xét phụ thuộc giữa nhiều lớp trước khi thao tác. Ví dụ, việc nâng cấp control plane và worker node có thể phải tuân theo ma trận tương thích phiên bản của nhà cung cấp.
+For critical systems, verify cross-layer dependencies beforehand. For instance, upgrading a control plane and worker nodes may need to follow the vendor's version-skew matrix.
 
-### Bước 5 — Triển khai và theo dõi rollout
+### Step 5 — Deploy and Monitor Rollout
 
-Thực hiện thay đổi theo kế hoạch được duyệt, ghi ticket/change ID, người/thành phần tự động thực hiện, thời gian, bản trước/sau và kết quả từng batch. Không cập nhật đồng thời tất cả thành viên của cụm HA nếu điều đó làm mất tính sẵn sàng hoặc quorum.
+Execute per approved plan, logging ticket/change ID, actor/automation, timestamps, before/after versions, and batch outcomes. Never update all members of an HA cluster simultaneously if doing so breaks availability or quorum.
 
-Triển khai tự động không miễn trừ việc theo dõi kết quả. Một pipeline hoàn tất có thể chỉ chứng minh tác vụ chạy xong; cần kiểm tra xem **các tài nguyên đích đã chuyển sang phiên bản/vòng đời mong muốn hay chưa**.
+Automated deployment does not eliminate outcome monitoring. A finished pipeline job may show only that the task exited; verify **target assets actually transitioned to the intended version/lifecycle state**.
 
-### Bước 6 — Xác minh và đóng vòng kiểm soát
+### Step 6 — Verify and Close the Loop
 
-Sau triển khai, thu thập trạng thái đang chạy và kiểm tra tác động:
+Post-deployment, collect running state and verify impact:
 
-1. So sánh tập asset được cập nhật với inventory đầu vào, bao gồm node mới do auto-scaling tạo.
-2. Xác minh package/build/engine phiên bản đã khắc phục; với kernel, firmware hoặc thành phần cần restart, kiểm tra bản đang hoạt động.
-3. Xác minh sức khỏe dịch vụ và kiểm thử nghiệp vụ trọng yếu; kiểm tra log, alert và độ trễ.
-4. Xác nhận lỗ hổng/phát hiện liên quan đã được xử lý bằng phương pháp phù hợp, không dựa duy nhất vào lời báo “job succeeded”.
-5. Ghi bằng chứng, phát hiện còn mở, ngoại lệ được phê duyệt, owner và thời điểm review tiếp theo.
+1. Compare updated assets against initial inventory, including newly autoscaled nodes.
+2. Verify fixed package/build/engine versions; for kernels, firmware, or services requiring restarts, check the active running version.
+3. Confirm service health and critical business paths; inspect logs, alerts, and latency.
+4. Confirm the underlying vulnerability/finding is resolved by an appropriate check rather than trusting “job succeeded.”
+5. Record evidence, open findings, approved exceptions, owners, and next review date.
 
-Khi phát hiện tình trạng sai lệch, tạo finding và retest sau khi sửa. Nếu phải phục hồi, vẫn duy trì nghĩa vụ xử lý lỗ hổng hoặc mitigation tạm thời; rollback không được coi là đóng thành công finding bảo mật.
+When deviations occur, open findings and retest after fixing. If rollback is necessary, the obligation to fix or temporarily mitigate the vulnerability remains; rolling back does not close a security finding.
 
-## 6. Những trường hợp patching nền tảng cần chú ý riêng
+## 6. Special Cases in Platform Patching
 
-### 6.1. Máy ảo và hệ điều hành
+### 6.1. Virtual Machines and Operating Systems
 
-Ở IaaS, một tác vụ patch có thể cài gói thành công nhưng chưa kích hoạt vì máy ảo chưa reboot. Review phải so sánh **installed version** với **running version**, kiểm tra trạng thái dịch vụ và thực hiện restart được lên kế hoạch khi cần.
+In IaaS, a patch job may install packages cleanly yet fail to activate until reboot. Reviews must compare **installed version** against **running version**, verify service status, and schedule restarts when required.
 
-Nếu sử dụng golden image, phải cập nhật image nguồn, kiểm thử, thay instance cũ và kiểm tra không còn VM dùng image lỗi thời. Nếu chỉ sửa vài VM hiện hữu mà template auto-scaling vẫn cũ, tài nguyên mới có thể tái sinh cùng lỗ hổng.
+When using golden images, update the source image, test it, replace old instances, and confirm no VMs remain on the outdated image. Patching only existing VMs while leaving autoscaling templates outdated causes newly scaled resources to reintroduce the flaw.
 
-Một số hệ điều hành và sản phẩm dùng backport bảo mật: số phiên bản upstream nhìn thấp không nhất thiết chứng minh thiếu bản vá. Cần dựa trên advisory, package release/build của nhà cung cấp và cơ chế xác minh tương ứng.
+Some OSes and products use security backports: a lower upstream version number does not necessarily mean a missing patch. Rely on vendor advisories, exact package builds/revisions, and appropriate verification checks.
 
-### 6.2. Hypervisor, firmware và thiết bị nền tảng
+### 6.2. Hypervisors, Firmware, and Platform Appliances
 
-Firmware, BIOS/UEFI, controller và hypervisor có chu kỳ cập nhật riêng. Việc vá có thể yêu cầu reboot host, migration VM hoặc tạm dừng một phần dịch vụ. Kiểm tra phải gắn với hardware model, firmware compatibility và hướng dẫn hỗ trợ của vendor. Trên dịch vụ cloud được quản lý, thường phải dùng báo cáo/điều khoản assurance của CSP cho những lớp khách hàng không có quyền quan sát hoặc cập nhật trực tiếp.
+Firmware, BIOS/UEFI, controllers, and hypervisors follow distinct update cycles. Patching may require host reboots, VM live migrations, or partial maintenance windows. Checks must align with hardware models, firmware compatibility matrices, and vendor support docs. On managed cloud services, rely on CSP assurance reports/terms for layers customers cannot observe or patch directly.
 
-Không tự suy luận rằng patch guest OS đã giải quyết vấn đề thuộc hypervisor, và không yêu cầu khách hàng thao tác lên hạ tầng chỉ CSP mới kiểm soát được.
+Do not assume guest OS patches resolve hypervisor flaws, and do not demand customers patch infrastructure only the CSP controls.
 
-### 6.3. Kubernetes và cluster orchestration
+### 6.3. Kubernetes and Cluster Orchestration
 
-Cần đánh giá riêng control plane, worker node, container runtime, CNI, CSI, ingress controller, DNS, add-on và image của workload. Đối với managed Kubernetes, ranh giới trách nhiệm có thể khác theo dịch vụ và chế độ node management.
+Evaluate control plane, worker nodes, container runtime, CNI, CSI, ingress controllers, DNS, add-ons, and workload images separately. In managed Kubernetes, responsibility boundaries vary by service and node-management mode.
 
-Với node pool tự quản, rolling patch thường cần:
+For self-managed node pools, rolling patches typically require:
 
-1. Xác minh còn đủ capacity và các bản sao phục vụ khi rời một node.
-2. Xem xét PodDisruptionBudget, health/readiness, local state, affinity và workload đặc biệt.
-3. Đưa node ra khỏi lập lịch, di chuyển workload theo cơ chế an toàn, vá hoặc thay node.
-4. Kiểm tra node trở lại trạng thái sẵn sàng, workload ổn định và dữ liệu không bị ảnh hưởng.
-5. Lặp lại từng nhóm nhỏ, kiểm tra version thực tế trên tất cả node và node phát sinh trong quá trình autoscaling.
+1. Verifying sufficient capacity and serving replicas remain when draining a node.
+2. Checking `PodDisruptionBudget`, health/readiness, local state, affinity, and special workloads.
+3. Cordoning and safely draining workloads, then patching or replacing the node.
+4. Confirming the node returns Ready, workloads stabilize, and data is intact.
+5. Repeating in small batches, verifying actual versions across all nodes including newly autoscaled ones.
 
-Nếu một ứng dụng chỉ có một replica hoặc sử dụng dữ liệu cục bộ không được bảo vệ, quy trình drain có thể gây downtime hoặc mất dữ liệu. Phải điều chỉnh kiến trúc/kế hoạch trước khi rollout.
+If an app has only one replica or unprotected local state, draining can cause downtime or data loss. Adjust architecture or rollout plans beforehand.
 
-**Không nhầm** patch của worker node với patch của container image. Một image ứng dụng chứa thư viện có lỗ hổng cần được build lại từ base image đã cập nhật, kiểm tra dependency, triển khai digest mới và xác nhận các pod đang chạy đều dùng image đúng.
+**Do not confuse** worker-node patching with container-image patching. An app image carrying a vulnerable library must be rebuilt from an updated base image, dependency-checked, deployed under a new digest, and verified across running Pods.
 
-### 6.4. Managed database và nền tảng PaaS
+### 6.4. Managed Databases and PaaS Platforms
 
-CSP có thể tự vá hệ điều hành hoặc thành phần nội bộ, nhưng khách hàng vẫn cần xét engine version, extension, maintenance window, cấu hình HA/failover, driver/client compatibility và kết quả sau thay đổi. Một bản nâng cấp major version có thể thay đổi query planner, kiểu dữ liệu, API hoặc hỗ trợ plugin.
+The CSP may patch underlying OS or internal components, yet customers still govern engine versions, extensions, maintenance windows, HA/failover settings, driver/client compatibility, and post-change validation. Major version upgrades can alter query planners, data types, APIs, or plugin support.
 
-Bằng chứng assurance gồm lịch bảo trì, version engine được báo cáo, dấu vết sự kiện nâng cấp, kết quả health, thử nghiệm ứng dụng và backup/restore nếu thuộc yêu cầu. Với lớp vô hình thuộc CSP, bằng chứng phải lấy từ tài liệu dịch vụ, báo cáo assurance và hợp đồng phù hợp.
+Assurance evidence includes maintenance schedules, reported engine versions, upgrade event logs, health checks, application tests, and backup/restore validation where required. For CSP-hidden layers, source evidence from service docs, assurance reports, and contracts.
 
-### 6.5. Container image, pipeline và nguồn cung ứng
+### 6.5. Container Images, Pipelines, and Supply Chain
 
-Một gói đã sửa trong repository nguồn chưa đồng nghĩa runtime đang an toàn. Chuỗi kiểm chứng cần bao phủ:
+A fixed package in a source repo does not mean runtime is safe. Verification must cover:
 
 ~~~text
-Advisory / lỗ hổng
-   → mã nguồn và dependency được cập nhật
-   → build image mới
-   → scan / kiểm tra provenance theo chính sách
-   → phê duyệt phát hành
-   → deploy image digest mới
-   → xác minh workload đang chạy phiên bản đã vá
-   → loại bỏ workload/image cũ theo chính sách
+Advisory / vulnerability
+   → source code and dependencies updated
+   → new image built
+   → scan / provenance checked per policy
+   → release approved
+   → new image digest deployed
+   → running workloads verified on patched version
+   → legacy workloads/images retired per policy
 ~~~
 
-Nếu pipeline tái sử dụng cache, dùng tag có thể ghi đè hoặc tự động tạo node từ template cũ, cần bổ sung kiểm tra trên hiện trạng. SBOM hoặc danh sách dependency giúp xác định những thư viện ảnh hưởng nhưng **không tự chứng minh việc triển khai bản sửa lên production**.
+If pipelines reuse caches, rely on mutable tags, or autoscale nodes from old templates, add live-state checks. SBOMs or dependency lists help pinpoint affected libraries yet **do not prove fixes deployed to production**.
 
-### 6.6. Tài sản ngoài vòng hỗ trợ
+### 6.6. End-of-Life Assets
 
-Một nền tảng EOL có thể không còn nhận được bản vá cho lỗ hổng mới. Đánh dấu “không có patch” không đủ. Cần đưa ra phương án nâng cấp, thay thế, cô lập, giới hạn quyền hoặc chặn chức năng rủi ro trong thời gian chuyển đổi. Việc chấp nhận rủi ro phải có hạn, owner, điều kiện đánh giá lại và kế hoạch kết thúc trạng thái EOL.
+An EOL platform may no longer receive patches for new flaws. Simply logging “no patch available” is insufficient. Define upgrade, replacement, isolation, privilege-restriction, or feature-blocking options during transition. Risk acceptance requires an expiration date, owner, reassessment conditions, and an EOL exit plan.
 
-## 7. Xử lý khi không thể vá ngay và quản trị ngoại lệ
+## 7. Handling Unpatchable Systems and Exception Governance
 
-Các nguyên nhân hoãn vá có thể gồm thiếu bản vá từ vendor, xung đột driver, yêu cầu chứng nhận ứng dụng, rủi ro gián đoạn vượt ngưỡng hoặc phần cứng không còn hỗ trợ. Không được biến “cần bảo trì sau” thành một kết luận PASS.
+Reasons to defer patching include missing vendor patches, driver conflicts, app certification requirements, excessive outage risk, or unsupported hardware. Never turn “scheduled maintenance later” into a PASS conclusion.
 
-Các kiểm soát bù trừ có thể là cô lập mạng, loại bỏ public endpoint, giảm đặc quyền, tắt thành phần dễ bị khai thác, hạn chế nguồn truy cập, phát hiện hành vi khả nghi hoặc tăng giám sát. Mức độ hiệu quả phụ thuộc đường tấn công và phải được kiểm tra; WAF hoặc firewall không phải giải pháp thay thế cho mọi loại lỗ hổng.
+Compensating controls include network segmentation, removing public endpoints, reducing privileges, disabling vulnerable components, restricting source access, behavioral detection, and heightened monitoring. Effectiveness depends on attack paths and must be tested; a WAF or firewall does not neutralize every vulnerability class.
 
-Một ngoại lệ nên ghi:
+An exception record should document:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Tài sản và bản vá | Asset ID, service, phiên bản bị ảnh hưởng, advisory/CVE, thông tin patch. |
-| Nguyên nhân | Lý do chưa vá, bằng chứng thử nghiệm hoặc giới hạn kỹ thuật. |
-| Đánh giá rủi ro | Tác động, khả năng khai thác, exposure, kiểm soát bù trừ và rủi ro còn lại. |
-| Người phê duyệt | Chủ sở hữu rủi ro có thẩm quyền; không chỉ người trực tiếp triển khai. |
-| Thời gian | Ngày bắt đầu, ngày hết hạn, thời điểm đánh giá lại, deadline kế hoạch sửa. |
-| Theo dõi | Ticket, trạng thái mitigation, alert, kết quả xác minh và phương án thay thế. |
+| Asset and patch | Asset ID, service, affected version, advisory/CVE, patch info. |
+| Cause | Reason unpatched, test evidence, or technical constraint. |
+| Risk assessment | Impact, exploitability, exposure, compensating controls, and residual risk. |
+| Approver | Authorized risk owner; not solely the implementer. |
+| Timeframe | Start date, expiration date, reassessment date, fix plan deadline. |
+| Tracking | Ticket, mitigation status, alerts, verification results, and replacement plan. |
 
-Nếu có bản vá khả dụng sau đó hoặc xuất hiện bằng chứng khai thác mới, ngoại lệ phải được đánh giá lại sớm, không chờ đến ngày hết hạn.
+If a patch later releases or active exploitation emerges, re-evaluate the exception early rather than waiting for expiration.
 
-## 8. Thiết kế bằng chứng cho chương trình patch assurance
+## 8. Designing Evidence for a Patch Assurance Program
 
-### 8.1. Các lớp bằng chứng
+### 8.1. Evidence Layers
 
-| Lớp bằng chứng | Chứng minh điều gì? | Giới hạn cần lưu ý |
+| Evidence Layer | What Does It Prove? | Limitations to Note |
 |---|---|---|
-| Advisory và quyết định applicability | Thành phần nào có nguy cơ và bản vá nào liên quan. | Thông tin có thể đổi khi vendor cập nhật advisory; cần lưu phiên bản và thời điểm. |
-| Inventory có timestamp | Tài sản/phiên bản nằm trong phạm vi đánh giá. | Có thể thiếu account, region, node tạm thời hoặc asset không được agent nhìn thấy. |
-| Patch policy/baseline | Tổ chức yêu cầu trạng thái nào và đến khi nào. | Policy không chứng minh bản vá đã được triển khai. |
-| Change record, ticket, pipeline log | Ai yêu cầu, ai triển khai, batch nào thành công/thất bại. | “Job succeeded” có thể không đồng nghĩa patch có hiệu lực. |
-| Trạng thái từ host/API/runtime | Phiên bản package, kernel, engine, node hoặc image đang hoạt động. | Cần hiểu backport, reboot và giới hạn quan sát của dịch vụ managed. |
-| Kết quả kiểm thử và giám sát | Hệ thống còn đáp ứng chức năng, SLO và kiểm soát sau vá. | Health check xanh chưa đủ chứng minh mọi nghiệp vụ và tính năng an toàn. |
-| Retest/remediation record | Finding đã được xử lý, có kết quả xác nhận sau thay đổi. | Retest trên phạm vi hẹp có thể bỏ sót tài sản mới hoặc lỗi tái phát. |
+| Advisory and applicability decision | Which components face risk and which patch applies. | Details can shift as vendors revise advisories; save version and timestamp. |
+| Timestamped inventory | Which assets/versions fall in assessment scope. | May miss accounts, regions, ephemeral nodes, or agentless assets. |
+| Patch policy/baseline | Required state and deadlines per organization. | Policy does not prove patches were deployed. |
+| Change records, tickets, pipeline logs | Who requested, who deployed, which batches passed/failed. | “Job succeeded” may not mean the patch is active. |
+| State from host/API/runtime | Running package, kernel, engine, node, or image version. | Must account for backports, reboots, and managed-service visibility limits. |
+| Test and monitoring results | System preserves functionality, SLOs, and controls post-patch. | Green health checks do not verify every business path or security control. |
+| Retest/remediation record | Finding treated with post-change confirmation. | Narrow retests can miss newly created assets or regressions. |
 
-### 8.2. Ví dụ control register ở dạng YAML
+### 8.2. Example YAML Control Register
 
-Đây là **bản ghi minh họa** cho việc lưu bằng chứng, không phải schema mặc định của một CSP hoặc công cụ triển khai:
+This is an **illustrative record** for storing evidence, not a mandatory schema of any CSP or deployment tool:
 
 ~~~yaml
 control:
   id: PLATFORM-PATCH-01
   name: "Critical platform patch remediation"
-  objective: "Giảm rủi ro lỗ hổng nghiêm trọng trên nền tảng sản xuất"
+  objective: "Reduce critical vulnerability risk on production platform"
   baseline_version: "2026.11"
-  applicability: "Production VM và managed worker node"
+  applicability: "Production VMs and managed worker nodes"
 
 assessment:
   id: "PATCH-REV-EXAMPLE-001"
@@ -320,8 +320,8 @@ assessment:
     observed_assets: 12
   advisory_id: "VENDOR-ADVISORY-EXAMPLE"
   affected_build: "branch-old"
-  required_state: "Vendor-fixed build trong nhánh được hỗ trợ"
-  source: "Host inventory và cloud control plane"
+  required_state: "Vendor-fixed build on supported branch"
+  source: "Host inventory and cloud control plane"
   evidence:
     - "evidence/patch-review/inventory-export"
     - "evidence/patch-review/running-version-export"
@@ -335,121 +335,121 @@ assessment:
 remediation:
   owner: "Platform Operations"
   accountable: "Payments Service Owner"
-  next_action: "Hoàn tất khởi động lại có kiểm soát và retest"
+  next_action: "Complete controlled reboots and retest"
   risk_exception_id: null
 ~~~
 
-Các giá trị ngày giờ, build, ID, tên đội và số lượng trong ví dụ chỉ để minh họa. Kết quả là **FAIL** khi 2 asset vẫn chưa chạy bản vá đang có hiệu lực, ngay cả khi báo cáo cài đặt package cho biết tất cả đều thành công. Trạng thái chỉ được đổi sau khi xác minh đúng 12 asset và cập nhật bằng chứng mới.
+Timestamps, builds, IDs, team names, and counts in the example are illustrative. Result is **FAIL** while 2 assets still lack active patches, even if package installation succeeded everywhere. Status changes only after verifying all 12 assets and recording fresh evidence.
 
-Mỗi bằng chứng nên có nguồn, asset ID, thời điểm UTC, phương pháp thu thập, phiên bản của rule, phạm vi, owner và đường dẫn lưu có kiểm soát truy cập. Không đưa dữ liệu nhạy cảm, token, mật khẩu hoặc thông tin nhận dạng cá nhân không cần thiết vào bằng chứng. Với báo cáo CSP hoặc MSP, phải tuân theo quyền sử dụng và điều khoản bảo mật tương ứng.
+Every evidence item should carry source, asset ID, UTC timestamp, collection method, rule version, scope, owner, and access-controlled storage path. Never store sensitive data, tokens, passwords, or unnecessary PII in evidence. CSP or MSP reports must follow applicable licensing and confidentiality terms.
 
-### 8.3. Định nghĩa kết quả đánh giá
+### 8.3. Defining Assessment Statuses
 
-| Trạng thái | Khi nào dùng |
+| Status | When Used |
 |---|---|
-| **PASS** | Có bằng chứng đủ mới và đủ phạm vi chứng minh tất cả tiêu chí vá lỗi áp dụng đã được đáp ứng trên tài sản đang hoạt động. |
-| **FAIL** | Có bằng chứng xác nhận chưa đạt tiêu chí: còn bản vá thiếu, còn runtime lỗi thời, quá hạn xử lý hoặc thiếu biện pháp theo policy. |
-| **INCONCLUSIVE** | Thiếu inventory, API không đủ quyền, trạng thái reboot không rõ hoặc chưa thể xác định applicability. |
-| **NOT_APPLICABLE** | Control/advisory thực sự không áp dụng cho thành phần; lưu lý do và căn cứ. |
+| **PASS** | Fresh, full-scope evidence proves all applicable patch criteria are met on running assets. |
+| **FAIL** | Confirmed failure to meet criteria: missing patches, outdated runtime, overdue remediation, or missing required measures. |
+| **INCONCLUSIVE** | Missing inventory, insufficient API rights, unclear reboot status, or undetermined applicability. |
+| **NOT_APPLICABLE** | Control/advisory genuinely does not apply to the component; record reason and basis. |
 
-**Ngoại lệ rủi ro** được ghi tách biệt với trạng thái kỹ thuật. Một tài sản chưa vá nhưng có mitigation được duyệt vẫn cần được theo dõi, không tự chuyển thành PASS chỉ vì rủi ro tạm thời được chấp nhận.
+**Risk exceptions** are recorded separately from technical status. An unpatched asset with approved mitigations still requires tracking, never automatically converted to PASS solely due to temporary risk acceptance.
 
-## 9. Kiểm tra trạng thái thực thi: “đã cài” khác “đã có hiệu lực”
+## 9. Verifying Execution State: “Installed” Differs from “Effective”
 
-Đây là một nguồn sai lệch phổ biến trong patch assurance:
+This is a frequent source of error in patch assurance:
 
-| Quan sát | Có thể kết luận gì? | Cần kiểm tra thêm |
+| Observation | What Can Be Concluded? | What Else Must Be Checked? |
 |---|---|---|
-| Tác vụ patch trả exit code thành công | Tác vụ hoàn thành theo điều kiện của công cụ. | Phiên bản package, asset thực sự bị tác động, log lỗi từng bước. |
-| Package manager ghi phiên bản mới | Bản cập nhật đã cài vào hệ thống file/package database. | Module/kernel/process có đang chạy bản cũ; cần restart hay không. |
-| Image registry có image mới | Artifact đã được build hoặc push. | Deployment, node/pod đang chạy có dùng đúng digest không. |
-| Managed service báo maintenance complete | Hoạt động bảo trì kết thúc theo cơ chế dịch vụ. | Phiên bản hiệu lực, trạng thái replica, error rate, tương thích nghiệp vụ. |
-| Scanner không còn finding | Công cụ không thấy điều kiện trigger trong phạm vi quét. | Inventory, rule version, quyền quét, trường hợp false negative. |
-| Service health check đạt | Các endpoint kiểm thử hoạt động. | Nghiệp vụ quan trọng, failover, log, backup và trạng thái bảo mật còn lại. |
+| Patch job exits 0 | Task completed under the tool's conditions. | Package versions, assets actually touched, step-level error logs. |
+| Package manager shows new version | Update written to filesystem/package DB. | Are modules/kernels/processes still running old versions; is a restart required? |
+| Image registry holds new image | Artifact was built or pushed. | Do live Deployments and nodes/Pods actually run that digest? |
+| Managed service reports maintenance complete | Maintenance workflow finished per service rules. | Effective version, replica status, error rates, business compatibility. |
+| Scanner reports zero findings | Tool saw no trigger condition within scan scope. | Inventory, rule version, scan permissions, false-negative possibilities. |
+| Service health checks pass | Probed endpoints respond. | Critical business flows, failover, logs, backups, and remaining security posture. |
 
-Nếu vendor dùng backport, cần kiểm tra package revision và thông báo sửa lỗi của đúng nhánh. Việc so sánh số phiên bản upstream theo thứ tự chữ có thể báo sai: một bản của distro với số upstream thấp vẫn có thể chứa bản sửa được backport, và một build mới hơn về số không bảo đảm đã xử lý đúng CVE trên nhánh sản phẩm khác.
+When vendors use backports, verify package revisions and fix notices for the exact branch. Lexicographic comparison of upstream version numbers can mislead: a distro package with a lower upstream version may include a backported fix, while a higher number on another branch may not fix the target CVE.
 
-Vì vậy, tiêu chí kiểm tra nên dùng **vendor-fixed build hoặc thông tin sửa lỗi tương ứng** thay vì chỉ áp dụng bất đẳng thức so sánh phiên bản thuần túy. Khi không đủ thông tin kết luận, ghi INCONCLUSIVE và yêu cầu xác nhận từ vendor hoặc nhóm vận hành.
+Therefore, verification criteria should use **vendor-fixed builds or matching fix notices** rather than naive version inequalities. When evidence is insufficient, mark INCONCLUSIVE and request confirmation from the vendor or operations.
 
-## 10. Đo lường chương trình patching
+## 10. Measuring the Patching Program
 
-Các chỉ số hữu ích cần mẫu số rõ ràng và tách biệt các trường hợp chưa biết:
+Useful metrics require clear denominators and separate unknowns:
 
-| Chỉ số | Công thức/cách hiểu | Điều cần kiểm soát |
+| Metric | Formula / Interpretation | What to Control |
 |---|---|---|
-| **Inventory coverage** | Số asset được nhận diện / số asset thuộc phạm vi theo nguồn kiểm kê đã đối chiếu. | Thiếu account, asset tạm thời hoặc tài sản không cài agent. |
-| **Patch assessment coverage** | Số cặp asset–advisory áp dụng có kết luận đủ bằng chứng / tổng số cặp cần đánh giá. | Đừng coi INCONCLUSIVE là PASS. |
-| **Patch compliance rate** | Số asset đạt baseline trong phạm vi / số asset áp dụng đã xác định. | Chốt thời điểm, phiên bản baseline và cách xử lý ngoại lệ rõ ràng. |
-| **Time to remediate** | Thời gian từ mốc kích hoạt đo đến lúc đã có bằng chứng remediation. | Nêu rõ mốc bắt đầu: advisory, phát hiện nội bộ hay xác nhận applicability. |
-| **Overdue exposure** | Số tài sản/phát hiện quá hạn theo mức độ ưu tiên. | Phân biệt quá hạn với mitigation/exception còn hiệu lực. |
-| **Reboot pending** | Số asset đã cài bản vá nhưng chưa kích hoạt thay đổi cần restart. | Tránh tính chúng là hoàn tất. |
-| **Patch failure/rollback rate** | Tỷ lệ batch/thay đổi thất bại hoặc phải phục hồi. | Gắn với chất lượng kiểm thử và phương án rollout. |
-| **Recurrence rate** | Tỷ lệ lỗ hổng/phiên bản lỗi thời xuất hiện lại sau khi sửa. | Kiểm tra template, image, autoscaling và drift. |
+| **Inventory coverage** | Identified assets / in-scope assets across reconciled inventory sources. | Missing accounts, ephemeral assets, or agentless assets. |
+| **Patch assessment coverage** | Applicable asset–advisory pairs with sufficient-evidence verdicts / total pairs to assess. | Never count INCONCLUSIVE as PASS. |
+| **Patch compliance rate** | In-scope assets meeting baseline / determined applicable assets. | Fix timestamp, baseline version, and explicit exception handling. |
+| **Time to remediate** | Duration from trigger point to verified remediation evidence. | State clock start: advisory release, internal discovery, or confirmed applicability. |
+| **Overdue exposure** | Count of overdue assets/findings by priority tier. | Separate overdue items from active valid mitigations/exceptions. |
+| **Reboot pending** | Assets with patches installed yet awaiting restart activation. | Avoid counting them as complete. |
+| **Patch failure/rollback rate** | Share of batches/changes failing or needing rollback. | Links to test quality and rollout design. |
+| **Recurrence rate** | Share of flaws/outdated versions reappearing post-fix. | Inspect templates, images, autoscaling, and drift. |
 
-Ví dụ: một nhóm có 80 VM trong phạm vi, trong đó 72 VM có bản kê phiên bản đáng tin cậy; 60 VM đã đạt yêu cầu patch, 8 VM còn thiếu và 4 VM chưa xác minh được điều kiện hiệu lực. Kết luận phải trình bày riêng **coverage = 72/80 = 90%** và **60 VM có bằng chứng đạt**, kèm 8 VM không được quan sát đầy đủ. Không được thông báo “75% hệ thống bảo mật” rồi che đi các giới hạn phạm vi.
+Example: a group has 80 in-scope VMs, 72 have reliable version data; 60 VMs meet patch requirements, 8 remain unpatched, and 4 have unverified activation state. Conclusions must separate **coverage = 72/80 = 90%** and **60 VMs with passing evidence**, plus 8 inadequately observed VMs. Never report “75% of the system is secure” while hiding scope limits.
 
-Chỉ số tổng hợp không chứng minh tất cả rủi ro đã hết. Một asset có vai trò đặc quyền, Internet-facing và đang bị khai thác có thể quan trọng hơn nhiều asset thử nghiệm chậm một bản vá ít liên quan.
+Aggregate scores never prove all risk is gone. One privileged, Internet-facing asset under active exploitation can outweigh many test assets slightly behind on a low-impact patch.
 
-## 11. Những sai lầm thường gặp trong platform patching
+## 11. Common Mistakes in Platform Patching
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ tính số bản vá đã cài thành công | Không phát hiện patch chưa được kích hoạt, reboot pending hoặc cài sai asset. | Đọc trạng thái runtime và kiểm tra hậu triển khai. |
-| Bỏ qua auto-scaling template / golden image | Node mới tái tạo phiên bản chứa lỗ hổng. | Cập nhật nguồn tạo tài nguyên và xác minh node mới. |
-| Chỉ dựa vào CVSS | Không phân biệt tài sản phơi nhiễm và rủi ro khai thác thực tế. | Kết hợp exploitability, asset criticality và kiểm soát bù trừ. |
-| Nâng cấp đồng thời mọi node | Mất quorum, mất HA hoặc cạn năng lực phục vụ. | Thử nghiệm, canary, rolling update, điều kiện dừng. |
-| Coi managed service là đã tự vá mọi lớp | Khách hàng bỏ sót runtime, engine, node pool hoặc add-on cần tự quản. | Đọc ranh giới trách nhiệm theo sản phẩm và bằng chứng CSP. |
-| Không phân biệt upstream version và bản vá backport | Phát sinh false positive/negative. | Đối chiếu advisory và build của đúng vendor/nhánh. |
-| Có rollback nhưng không thử phục hồi | Không thể khôi phục vì thay đổi schema, firmware hoặc state không tương thích. | Xác định giới hạn rollback và diễn tập các luồng trọng yếu. |
-| Chấp nhận hoãn vá không thời hạn | Lỗ hổng tích lũy, không có owner. | Ngoại lệ có thời hạn, mitigation được chứng minh và kế hoạch chấm dứt. |
-| Chỉ quét một thời điểm | Không thấy VM mới, drift hoặc patch bị thay thế. | Kết hợp kiểm tra khi thay đổi và giám sát định kỳ theo rủi ro. |
-| Không lưu evidence/version baseline | Không thể kiểm tra lại kết luận audit. | Gắn ID, thời điểm, rule version, kết quả và retest vào control register. |
+| Counting only successful patch installs | Misses unactivated patches, pending reboots, or wrong targets. | Read runtime state and run post-deploy checks. |
+| Ignoring autoscaling templates / golden images | New nodes respawn with the vulnerability. | Update provisioning templates and verify new nodes. |
+| Relying solely on CVSS | Fails to separate exposed assets from real exploit risk. | Combine exploitability, asset criticality, and compensating controls. |
+| Upgrading all nodes simultaneously | Breaks quorum, HA, or serving capacity. | Test, canary, rolling updates, stop conditions. |
+| Assuming managed services auto-patch every layer | Customers miss self-managed runtimes, engines, node pools, or add-ons. | Read product-specific responsibility boundaries and CSP evidence. |
+| Confusing upstream versions with backported fixes | Generates false positives/negatives. | Map vendor advisories and exact branch builds. |
+| Planning rollback without testing restore | Cannot revert due to incompatible schemas, firmware, or state. | Identify rollback limits and drill critical paths. |
+| Approving indefinite patch deferrals | Vulnerabilities pile up with no owner. | Time-bounded exceptions, tested mitigations, exit plans. |
+| Scanning only once at a single point in time | Misses new VMs, drift, or reverted patches. | Combine change-triggered checks with risk-based periodic scans. |
+| Omitting evidence/baseline versions | Audit conclusions cannot be reproduced. | Log IDs, timestamps, rule versions, results, and retests in control register. |
 
-## 12. Tình huống thực hành: vá kernel trên cluster xử lý đơn hàng
+## 12. Practical Scenario: Kernel Patching on an Order-Processing Cluster
 
-Một ứng dụng thương mại điện tử chạy trên cluster gồm **12 worker node** phân bố ở ba vùng sẵn sàng. Hệ thống cần cập nhật kernel để xử lý một advisory bảo mật ảnh hưởng đến image node hiện tại. Hai node mới được auto-scaling tạo gần đây vẫn dùng template cũ. Nhóm vận hành nhận báo cáo patch job thành công trên tất cả 12 node, nhưng dashboard cho thấy có hai node đang chờ reboot. Hệ thống đồng thời có một workload xử lý đơn hàng chỉ chạy một replica.
+An e-commerce application runs on a cluster of **12 worker nodes** spread across three availability zones. The system needs a kernel update addressing a security advisory affecting the current node image. Two newly autoscaled nodes still launched from the old template. Operations receives a “patch job succeeded” report across all 12 nodes, yet the dashboard shows two nodes awaiting reboot. Meanwhile, an order-processing workload runs with only a single replica.
 
-**Yêu cầu:** Nhóm assurance phải quyết định có thể đánh dấu kiểm soát vá lỗi là PASS chưa, xác định hành động an toàn và thu thập bằng chứng nào.
+**Task:** the assurance team must decide whether the patch control can be marked PASS, determine safe actions, and specify what evidence to collect.
 
-### Phân tích từng bước
+### Step-by-Step Analysis
 
-**1. Xác định phạm vi và trách nhiệm.** Đối chiếu 12 node thực tế, image ID, kernel đang chạy, template auto-scaling, trạng thái cluster và ứng dụng quan trọng. Xác minh ai chịu trách nhiệm worker node, ai quyết định thời điểm drain/reboot, ai duyệt rủi ro nghiệp vụ và ai kiểm tra bằng chứng.
+**1. Define scope and accountability.** Reconcile all 12 live nodes, image IDs, running kernels, autoscaling templates, cluster health, and critical apps. Confirm who owns worker nodes, who approves drain/reboot timing, who accepts business risk, and who verifies evidence.
 
-**2. Đánh giá tính hiệu lực của bản vá.** Báo cáo patch job thành công cho biết công việc cài đặt đã thực hiện, nhưng **hai node chưa reboot** có thể vẫn chạy kernel cũ. Nếu điều kiện sửa lỗi yêu cầu reboot, không được đánh dấu toàn bộ cluster PASS. Cần đối chiếu phiên bản đang chạy và khuyến cáo vendor; giữ trạng thái FAIL hoặc INCONCLUSIVE theo mức độ dữ liệu hiện có.
+**2. Evaluate patch effectiveness.** The patch job success shows installation ran, yet **two unrebooted nodes** may still execute the old kernel. If the fix requires rebooting, never mark the cluster PASS. Compare running versions against vendor guidance; hold FAIL or INCONCLUSIVE based on current data.
 
-**3. Kiểm tra tính sẵn sàng.** Với workload một replica, thao tác drain có thể gián đoạn dịch vụ. Trước khi rollout, cần đánh giá khả năng tăng replica, lưu trạng thái, PodDisruptionBudget, readiness, quota, resource capacity và nhu cầu bảo trì có kế hoạch. Không thực hiện cập nhật đồng loạt.
+**3. Check availability.** With a single-replica workload, draining can cause downtime. Before rollout, evaluate scaling replicas, local state, `PodDisruptionBudget`, readiness, quotas, resource capacity, and planned maintenance needs. Never patch all nodes at once.
 
-**4. Rollout có kiểm soát.** Kiểm thử node image mới ở nhóm nhỏ, theo dõi lỗi và hiệu năng. Sau khi điều kiện ổn định đạt, thực hiện rolling node replacement hoặc patch/reboot từng batch thích hợp; dừng khi có lỗi vượt ngưỡng.
+**4. Controlled rollout.** Test the new node image on a small group, monitoring errors and performance. Once stable, execute rolling node replacement or batched patch/reboot, halting if errors exceed thresholds.
 
-**5. Khắc phục nguồn tái phát.** Cập nhật image/template của node pool, xác nhận các node auto-scaling mới không dùng bản lỗi thời. Đây là điều kiện để phòng ngừa lỗi quay lại sau khi phần 12 node hiện tại đã được sửa.
+**5. Fix the recurrence source.** Update the node pool image/template and confirm newly autoscaled nodes do not use the outdated build. This prevents regressions after the initial 12 nodes are remediated.
 
-**6. Retest và đóng finding.** Kiểm tra phiên bản kernel đang chạy, node readiness, trạng thái pod, các luồng nghiệp vụ đơn hàng, error rate, log và đầy đủ 12 asset. Ghi change ID, thời điểm, evidence link, kết quả retest và ngoại lệ nếu còn.
+**6. Retest and close the finding.** Inspect running kernel versions, node readiness, Pod status, order business flows, error rates, logs, and all 12 assets. Record change ID, timestamps, evidence links, retest results, and any remaining exceptions.
 
-### Bảng kiểm bằng chứng cho tình huống
+### Evidence Checklist for the Scenario
 
-| Câu hỏi assurance | Bằng chứng cần có |
+| Assurance Question | Required Evidence |
 |---|---|
-| Có kiểm kê đủ mọi node không? | Snapshot node list, node pool/ASG, region/AZ, mapping asset ID và timestamp. |
-| Bản sửa đúng với nhánh đang dùng không? | Advisory vendor, fixed build, baseline đã phê duyệt. |
-| Mọi node đã chạy bản sửa chưa? | Kết quả truy vấn kernel/runtime của từng node sau reboot/thay thế. |
-| Có gián đoạn hoặc mất năng lực phục vụ không? | Readiness, workload replicas, PDB, health, error rate và biên bản quan sát. |
-| Lỗi có quay lại khi scale không? | Image/template ID mới, thử tạo node và xác nhận version. |
-| Finding có đủ điều kiện đóng không? | Ticket, owner, thay đổi thực tế, kết quả retest và phê duyệt kết luận. |
+| Were all nodes inventoried? | Node list snapshot, node pool/ASG, region/AZ, asset ID mapping, and timestamp. |
+| Does the fix match the active branch? | Vendor advisory, fixed build, approved baseline. |
+| Are all nodes running the fix? | Per-node kernel/runtime query results post-reboot/replacement. |
+| Was there downtime or capacity loss? | Readiness, workload replicas, PDBs, health, error rates, and observation logs. |
+| Could the bug return on scale-out? | New image/template ID, test node launch, and version confirmation. |
+| Is the finding eligible to close? | Ticket, owner, actual change, retest outcome, and conclusion approval. |
 
-**Đáp án trọng tâm:** Không thể kết luận PASS chỉ dựa vào patch job thành công. Cần xác minh hiệu lực trên **tất cả node hiện hành**, đảm bảo khả năng phục vụ khi cập nhật, sửa nguồn image để tránh tái phát và lưu bằng chứng retest.
+**Core answer:** You cannot conclude PASS from a successful patch job alone. Verify effectiveness across **all live nodes**, preserve availability during updates, fix source images to prevent recurrence, and store retest evidence.
 
-## 13. Checklist dành cho người làm Platform Assurance
+## 13. Checklist for Platform Assurance Practitioners
 
-Trước khi phê duyệt kết quả đánh giá patching, tự kiểm tra:
+Before approving a patching assessment result, verify:
 
-1. **Phạm vi:** Đã bao phủ toàn bộ asset, account, region, node pool, image, managed service và phần của bên thứ ba trong phạm vi chưa?
-2. **Trách nhiệm:** Ranh giới CSP–khách hàng–MSP đã được làm rõ theo từng lớp chưa? Có owner và đầu mối accountable không?
-3. **Nguồn thông tin:** Advisory đúng sản phẩm/nhánh, build khắc phục, baseline và tình trạng hỗ trợ đã được xác nhận chưa?
-4. **Ưu tiên:** Có xét mức độ khai thác, vị trí phơi nhiễm, tác động, kiểm soát bù trừ và hạn xử lý không?
-5. **Thay đổi an toàn:** Đã kiểm tra tương thích, backup/restore, quorum/HA, thời điểm bảo trì, điều kiện dừng và khả năng rollback chưa?
-6. **Hiệu lực thực tế:** Có bằng chứng phiên bản đang chạy hoặc trạng thái dịch vụ sau update, bao gồm reboot và tài sản mới được tạo không?
-7. **Chất lượng bằng chứng:** Có asset ID, thời điểm, nguồn thu thập, phiên bản rule, coverage, kết quả và giới hạn quan sát không?
-8. **Khắc phục:** Các trường hợp FAIL/INCONCLUSIVE được gán owner, ticket, thời hạn và retest chưa? Các ngoại lệ có hạn và có người phê duyệt đúng thẩm quyền không?
-9. **Vận hành liên tục:** Có cơ chế cảnh báo bản vá mới, rà soát EOL, phát hiện drift, cập nhật image nguồn và kiểm tra định kỳ không?
+1. **Scope:** does it cover all in-scope assets, accounts, regions, node pools, images, managed services, and third-party components?
+2. **Responsibility:** are CSP–customer–MSP boundaries explicit per layer, with responsible and accountable owners?
+3. **Authoritative sources:** are product/branch-specific advisories, fixed builds, baselines, and support status confirmed?
+4. **Prioritization:** were exploitability, exposure, impact, compensating controls, and remediation deadlines weighed?
+5. **Safe change:** were compatibility, backup/restore, quorum/HA, maintenance windows, stop criteria, and rollback checked?
+6. **Actual effectiveness:** is there evidence of running versions or post-update service state, including reboots and newly scaled assets?
+7. **Evidence quality:** are asset IDs, timestamps, collection sources, rule versions, coverage, verdicts, and observation limits present?
+8. **Remediation:** do FAIL/INCONCLUSIVE items have owners, tickets, deadlines, and retests? Do exceptions have expiries and authorized approvers?
+9. **Continuous operations:** are alerts for new patches, EOL reviews, drift detection, source image updates, and periodic checks active?
 
-**Một chương trình platform patching chỉ đạt giá trị assurance khi chứng minh được rằng đúng tài sản đã nhận đúng biện pháp khắc phục, biện pháp đó đang có hiệu lực, dịch vụ vẫn đáp ứng mục tiêu vận hành và mọi rủi ro còn lại đều được nhận diện, phân công và theo dõi.**
+**A platform patching program delivers assurance value only when it proves the right assets received the right fix, that fix is active in execution, services still meet operational objectives, and all remaining risks are identified, assigned, and tracked.**

@@ -1,221 +1,221 @@
-# Chính sách retention – Lưu giữ và hủy dữ liệu có thể kiểm chứng
+# Retention Policy – Verifiable Data Retention and Disposal
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **retention policy (chính sách lưu giữ)** và phân biệt lưu giữ, lưu trữ dài hạn, sao lưu, xóa, ẩn danh, tạm giữ phục vụ điều tra và bảo quản bằng chứng.
-- Xác định mục đích, loại dữ liệu, thời điểm bắt đầu tính hạn, thời hạn, địa điểm lưu, chủ sở hữu và cách kết thúc vòng đời cho từng nhóm dữ liệu.
-- Phân tích rủi ro **giữ quá lâu** và **xóa quá sớm**, từ quyền riêng tư, rò rỉ dữ liệu đến mất bằng chứng phục vụ an ninh, audit và khôi phục.
-- Chuyển chính sách thành các **security requirements**, security controls, tiêu chí kiểm thử và bằng chứng có thể đối chiếu ở development, CI/CD và production.
-- Thiết kế luồng retention trong ứng dụng Java/Spring Boot với quy tắc thời gian, xử lý trường hợp legal hold, trạng thái chờ xóa và cơ chế kiểm tra việc xóa.
-- Tổ chức đánh giá, audit, quản lý ngoại lệ, khắc phục phát hiện và **đánh giá lại liên tục** khi dữ liệu, hệ thống hoặc nghĩa vụ thay đổi.
+- Explain a **retention policy** and distinguish retention, archival, backup, deletion, anonymization, investigative holds, and evidence preservation.
+- Identify purpose, data category, retention start trigger, duration, storage locations, owners, and end-of-lifecycle actions for each data class.
+- Analyze risks of **retaining too long** and **deleting too early**, from privacy and data exposure to losing security, audit, and recovery evidence.
+- Translate policy into **security requirements**, security controls, test criteria, and reconcilable evidence across development, CI/CD, and production.
+- Design retention workflows in a Java/Spring Boot application covering timing rules, legal holds, pending-deletion states, and deletion verification mechanisms.
+- Organize assessments, audits, exception management, finding remediation, and **continuous re-evaluation** as data, systems, or obligations change.
 
-## 1. Vì sao retention là một chính sách bảo mật?
+## 1. Why Is Retention a Security Policy?
 
-**Retention** là việc xác định **dữ liệu nào cần được lưu trong bao lâu, vì mục đích gì và phải xử lý thế nào sau khi không còn lý do hợp lệ để giữ**. Một *retention policy* biến các quyết định đó thành yêu cầu có người chịu trách nhiệm và có thể kiểm tra.
+**Retention** defines **which data must be kept, for how long, for what purpose, and how it must be handled once no valid reason remains to keep it**. A *retention policy* turns those decisions into accountable, auditable requirements.
 
-Retention không chỉ liên quan chi phí lưu trữ:
+Retention is not merely about storage costs:
 
-- **Bí mật và quyền riêng tư:** dữ liệu tồn tại càng lâu và được sao chép càng nhiều nơi thì càng có nhiều cơ hội bị truy cập hoặc lộ ngoài phạm vi cho phép.
-- **Toàn vẹn và chống chối bỏ:** nếu log, chứng cứ phê duyệt hoặc thông tin truy vết bị xóa trước hạn, tổ chức khó giải thích ai đã làm gì và chứng minh security controls có hoạt động hay không.
-- **Tính sẵn sàng và khôi phục:** phải giữ các bản backup, snapshot hoặc lịch sử khôi phục phù hợp với mục tiêu phục hồi được phê duyệt; giữ bản sao quá lâu cũng tạo rủi ro.
-- **Trách nhiệm giải trình và audit:** người đánh giá cần bằng chứng đúng phiên bản, thời điểm, nguồn gốc và phạm vi để kết luận mục tiêu bảo mật đã được đáp ứng.
-- **Tuân thủ và nghĩa vụ:** loại dữ liệu, hợp đồng, khu vực pháp lý, quyền của chủ thể dữ liệu hoặc vụ việc đang điều tra có thể tác động tới giới hạn lưu giữ và xóa.
+- **Confidentiality and privacy:** the longer data persists and the more places copy it, the greater the chance of unauthorized access or exposure.
+- **Integrity and non-repudiation:** if logs, approval records, or traceability artifacts are deleted prematurely, the organization struggles to explain who did what and prove security controls operated.
+- **Availability and recovery:** backups, snapshots, and recovery history must match approved recovery objectives; keeping copies too long also creates risk.
+- **Accountability and auditing:** evaluators need evidence tied to the right version, timestamp, provenance, and scope to conclude security objectives were met.
+- **Compliance and obligations:** data types, contracts, jurisdictions, data-subject rights, or active investigations can govern retention and deletion limits.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, retention là một phần của chương trình chứng minh bằng bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật. Nhóm kỹ thuật cần nối **phân tích rủi ro → yêu cầu → control → kiểm thử → bằng chứng → audit → finding → khắc phục/retest**. Không nên coi việc viết tài liệu “xóa sau N ngày” là bằng chứng quá trình xóa thật đã vận hành.
+In the **SECURITY_SECURITY_ASSURANCE** module, retention forms part of proving with evidence that a system meets security objectives. Engineering must connect **risk analysis → requirements → controls → testing → evidence → audit → findings → remediation/retest**. Never treat a document stating "delete after N days" as proof that deletion actually runs.
 
-### Ví dụ khởi đầu
+### Opening Example
 
-Một dịch vụ thanh toán lưu bốn loại dữ liệu:
+A payment service stores four categories of data:
 
-1. **Báo cáo giao dịch chính thức**: có thể phải lưu theo nghĩa vụ áp dụng và mục đích nghiệp vụ đã được duyệt.
-2. **File CSV xuất tạm cho người dùng tải**: chỉ nên tồn tại đủ để hoàn thành thao tác; bản sao lâu ngày làm tăng rủi ro lộ dữ liệu.
-3. **Security audit log**: cần giữ đủ thời gian để điều tra, truy vết, nhận diện và xác minh sự kiện bảo mật.
-4. **Access token/secret tạm**: phải có vòng đời ngắn, xử lý thu hồi và không đưa giá trị nhạy cảm vào log chỉ để “lưu bằng chứng”.
+1. **Official transaction records:** may require retention under applicable obligations and approved business purposes.
+2. **Temporary CSV exports for user download:** should persist only long enough to finish the operation; lingering copies elevate exposure risk.
+3. **Security audit logs:** must be retained long enough for investigation, traceability, detection, and verification of security events.
+4. **Temporary access tokens/secrets:** must have short lifecycles, proper revocation, and never be written as sensitive values into logs merely to "preserve evidence."
 
-Dùng **một thời hạn duy nhất** cho tất cả những loại dữ liệu đó vừa có thể giữ thừa vừa có thể làm mất dữ liệu cần thiết.
+Applying **a single uniform duration** across all four categories risks both excessive retention and premature loss of critical data.
 
-## 2. Phân biệt các khái niệm dễ nhầm
+## 2. Distinguishing Commonly Confused Concepts
 
-| Khái niệm | Ý nghĩa | Điểm cần kiểm tra |
+| Concept | Meaning | What to Verify |
 | --- | --- | --- |
-| **Retention period** | Khoảng thời gian dữ liệu phải/được lưu theo quy tắc áp dụng | Tính từ **sự kiện nào**, theo lịch nào, đến khi nào? |
-| **Retention schedule** | Danh mục loại dữ liệu và các quy tắc lưu giữ tương ứng | Có owner, căn cứ, version, trigger và phạm vi không? |
-| **Archival** | Chuyển dữ liệu ít được dùng sang lớp lưu trữ phù hợp | Có giữ nguyên quyền, khả năng kiểm chứng và thời hạn không? |
-| **Backup** | Bản sao phục vụ phục hồi khi có sự cố | Backup có vòng đời riêng, quyền truy cập, lịch thử restore không? |
-| **TTL (time to live)** | Thời hạn tồn tại dự kiến của một đối tượng/tài nguyên | TTL có bảo đảm xóa đúng lúc hay chỉ đánh dấu hết hạn/chờ job? |
-| **Deletion / purge** | Xóa dữ liệu khỏi một phạm vi lưu trữ theo phương pháp định nghĩa | Xóa logic hay vật lý, có backup/cache/bản sao nào chưa xử lý? |
-| **Anonymization** | Xử lý để dữ liệu không còn liên hệ được với cá nhân theo tiêu chí phù hợp | Có thật sự không thể tái nhận dạng với dữ liệu còn lại và bối cảnh thực tế? |
-| **Pseudonymization** | Thay/giấu định danh nhưng còn có thể liên kết lại theo điều kiện | Thường vẫn cần quản lý như dữ liệu cá nhân; không đồng nhất với ẩn danh. |
-| **Legal hold / preservation hold** | Tạm dừng xóa theo căn cứ và thẩm quyền phù hợp | Ai ban hành, đối tượng nào, ngày hiệu lực, khi nào được dỡ? |
-| **Evidence preservation** | Bảo vệ hiện vật phục vụ audit/điều tra trước việc sửa hoặc xóa trái phép | Có nguồn gốc, hash, quyền, lịch sử truy cập và thời gian thu thập? |
+| **Retention period** | Duration data must or may be stored under applicable rules | Counted from **which event**, under which calendar rule, until when? |
+| **Retention schedule** | Catalog of data categories and their corresponding retention rules | Does it specify owner, basis, version, trigger, and scope? |
+| **Archival** | Moving infrequently accessed data to an appropriate storage tier | Are permissions, verifiability, and expiration limits preserved? |
+| **Backup** | Copies supporting recovery after an incident | Do backups have separate lifecycles, access controls, and restore tests? |
+| **TTL (time to live)** | Intended lifetime of an object or resource | Does TTL guarantee timely deletion or only mark expiration awaiting a job? |
+| **Deletion / purge** | Removing data from a storage scope via a defined method | Logical or physical deletion, and are caches/backups/copies left untouched? |
+| **Anonymization** | Processing so data can no longer link to an individual under valid criteria | Is re-identification genuinely infeasible given remaining data and context? |
+| **Pseudonymization** | Replacing/masking identifiers while re-linking remains possible under conditions | Usually still requires governance as personal data; not identical to anonymization. |
+| **Legal hold / preservation hold** | Suspending deletion under valid legal/investigative authority | Who issued it, which targets, effective date, and when is it lifted? |
+| **Evidence preservation** | Protecting audit/investigation artifacts against unauthorized editing or deletion | Are provenance, hashes, permissions, access logs, and collection timestamps intact? |
 
-**Lưu trữ lâu dài không đồng nghĩa bất biến tuyệt đối.** Kho lưu trữ có chế độ bất biến hoặc WORM có thể giúp chống sửa/xóa trái phép trong thời gian cần bảo vệ, nhưng phải thiết kế phù hợp với yêu cầu xóa hợp lệ, thời gian giữ và khả năng có legal hold. Không nên tự động bật giữ vĩnh viễn để giải quyết bài toán audit.
+**Long-term storage does not equal absolute immutability.** Immutable or WORM storage helps prevent unauthorized edits/deletes during a protection window, yet must accommodate lawful deletion, retention bounds, and legal holds. Never blindly enable permanent retention to solve audit problems.
 
-**Xóa một dòng database cũng không chứng minh mọi bản sao đã biến mất.** Dữ liệu có thể còn trong cache, search index, data warehouse, object storage, backup, log, hệ thống phân tích và dịch vụ bên thứ ba.
+**Deleting a database row also does not prove every copy is gone.** Data can linger in caches, search indices, data warehouses, object storage, backups, logs, analytics pipelines, and third-party services.
 
-## 3. Chính sách retention phải trả lời những câu hỏi nào?
+## 3. Which Questions Must a Retention Policy Answer?
 
-Một chính sách đủ khả năng thực thi nên xác định ít nhất:
+An enforceable policy should specify at least:
 
-| Thành phần | Nội dung bắt buộc làm rõ | Ví dụ câu hỏi |
+| Component | Mandatory Clarification | Example Questions |
 | --- | --- | --- |
-| **Phạm vi** | Hệ thống, môi trường, loại dữ liệu, đối tượng lưu trữ và bên xử lý | Áp dụng cho production, staging, bản xuất CSV hay toàn bộ backup? |
-| **Mục đích/căn cứ** | Lý do lưu giữ về nghiệp vụ, bảo mật, hợp đồng và nghĩa vụ áp dụng | Vì sao cần giữ log này, ai đã phê duyệt? |
-| **Phân loại dữ liệu** | Độ nhạy cảm, dữ liệu cá nhân, dữ liệu xác thực, dữ liệu mật | Có token, thông tin tài chính hay dữ liệu định danh không? |
-| **Điểm bắt đầu tính thời gian** | Event tạo, kết thúc hợp đồng, đóng tài khoản, hoàn thành giao dịch hoặc kết thúc vụ việc | Thời điểm tạo file có khác thời điểm hoàn tất giao dịch? |
-| **Thời hạn và điều kiện** | Khoảng thời gian, hạn tối thiểu/tối đa nếu có, ngoại lệ, version quy tắc | “180 ngày” là ngày lịch, 180×24 giờ hay sáu tháng? |
-| **Hành động khi đến hạn** | Xóa, chuyển archive, ẩn danh, khóa xử lý hoặc review trước xóa | Khi legal hold tồn tại, job phải làm gì? |
-| **Địa điểm và bản sao** | Database, file, cache, queue, backup, disaster-recovery copy, đối tác | Ai chịu trách nhiệm với bản sao ở data warehouse? |
-| **Bảo vệ khi còn lưu** | Mã hóa, quyền truy cập, phân tách nhiệm vụ, log truy cập | Ai đọc, sửa, trích xuất hoặc thay retention policy được? |
-| **Kiểm chứng** | Test, giám sát, kết quả job, đối chiếu record và bằng chứng xóa | Làm sao biết bản hết hạn đã được xử lý hết? |
-| **Vai trò và phê duyệt** | Data owner, risk owner, Developer, Ops, Security, Legal/Privacy, audit | Ai quyết định thời hạn; ai được tạo/dỡ legal hold? |
-| **Review và thay đổi** | Trigger đánh giá lại, ngày review, audit, ngoại lệ có thời hạn | Nếu có quy định mới hoặc thay đổi hệ thống thì xử lý dữ liệu cũ ra sao? |
+| **Scope** | Systems, environments, data classes, stores, and processors | Does it cover production, staging, CSV exports, and all backups? |
+| **Purpose / basis** | Business, security, contractual, and applicable obligations | Why keep this log, and who approved it? |
+| **Data classification** | Sensitivity tier, personal data, authentication data, secrets | Does it include tokens, financial data, or identifiers? |
+| **Clock-start trigger** | Creation event, contract end, account closure, transaction completion, case closure | Does file creation time differ from transaction completion time? |
+| **Duration and conditions** | Timeframe, min/max bounds if any, exceptions, rule version | Is "180 days" calendar days, 180×24 hours, or six months? |
+| **End-of-term action** | Delete, archive, anonymize, restrict processing, or pre-delete review | When a legal hold exists, what must the job do? |
+| **Locations and copies** | Databases, files, caches, queues, backups, DR replicas, partners | Who owns copies sitting in the data warehouse? |
+| **Protection while retained** | Encryption, access controls, segregation of duties, access logs | Who can read, modify, extract, or alter retention rules? |
+| **Verification** | Tests, monitoring, job outputs, record reconciliation, deletion evidence | How do we verify all expired records were processed? |
+| **Roles and approvals** | Data owner, risk owner, Developer, Ops, Security, Legal/Privacy, audit | Who sets durations; who may place/lift legal holds? |
+| **Review and change** | Reassessment triggers, review dates, audits, time-boxed exceptions | When rules or systems change, how is existing data handled? |
 
-Không có một thời hạn “chuẩn bảo mật” dùng chung cho mọi dữ liệu và quốc gia. Các ví dụ số ngày trong bài chỉ minh họa thiết kế kỹ thuật, **không phải tư vấn pháp lý hay thời hạn bắt buộc**. Thời hạn thực tế cần được các vai trò có thẩm quyền xác định dựa trên nghĩa vụ áp dụng và rủi ro.
+There is no single "security-standard" duration universal across all data and jurisdictions. Day counts in this lesson illustrate technical design only and **are not legal advice or mandatory deadlines**. Real durations must be set by authorized roles based on applicable obligations and risk.
 
-## 4. Xây dựng bảng retention schedule theo loại dữ liệu
+## 4. Building a Retention Schedule by Data Category
 
-Bắt đầu từ **data inventory** có thể đối chiếu với thực tế, không chỉ từ sơ đồ cơ sở dữ liệu. Inventory cần có data owner, data processor, mục đích, luồng thu thập, nơi sao chép, người được truy cập và trường hợp xóa.
+Start from a **data inventory** reconcilable with reality, not merely database schemas. The inventory should capture data owner, processor, purpose, collection flows, copy locations, authorized readers, and deletion cases.
 
-Bảng dưới đây là **ví dụ đào tạo**. Những thời hạn mang tính giả định, phải được thay bằng chính sách thực của tổ chức.
+The table below is a **training example**. Hypothetical durations must be replaced with the organization's real approved policy.
 
-| Loại dữ liệu | Trigger bắt đầu tính hạn | Thời hạn minh họa | Hành động dự kiến | Những điều cần bảo vệ |
+| Data Category | Retention Clock Trigger | Illustrative Duration | Planned Action | What to Protect |
 | --- | --- | --- | --- | --- |
-| CSV xuất báo cáo tạm | Khi file được tạo hoàn chỉnh | **7 ngày** | Hết hiệu lực URL và xóa file theo quy trình | Quyền tải, dữ liệu nhạy cảm, bản sao trong object storage |
-| Security authentication event | Khi sự kiện được ghi nhận và lưu thành công | **180 ngày** | Xóa hoặc xử lý theo quy tắc đã duyệt | Tính toàn vẹn và khả năng tra cứu trong thời gian cần điều tra |
-| Phê duyệt thay đổi hệ thống | Khi change record được đóng | **365 ngày** | Xem xét hết hạn, xử lý nếu không có hold | Bằng chứng ai phê duyệt, phiên bản, thời điểm |
-| Hồ sơ người dùng đã đóng | Khi quá trình đóng tài khoản hoàn tất | **30 ngày** cho phần có thể xóa sớm | Xóa/ẩn danh theo phân loại và nghĩa vụ liên quan | Phân biệt dữ liệu cần giữ theo luật/hợp đồng với dữ liệu không cần giữ |
-| Backup ứng dụng | Khi backup hoàn tất và được xác minh | Theo **backup/DR policy riêng** | Hết hạn vòng backup, hủy bản sao theo thiết kế | RPO/RTO, bảo vệ bản sao, kiểm tra restore và yêu cầu hold |
+| Temporary CSV export reports | When file generation completes | **7 days** | Expire URLs and purge files per workflow | Download permissions, sensitive fields, object-storage copies |
+| Security authentication events | When event is persisted successfully | **180 days** | Purge or process per approved rule | Integrity and queryability across investigation windows |
+| System change approvals | When change record closes | **365 days** | Review at expiry; handle absent hold | Evidence of approver, version, timestamp |
+| Closed user profiles | When account closure completes | **30 days** for early-deletable data | Delete/anonymize by classification and obligations | Distinguish legally/contractually retained records from non-essential data |
+| Application backups | When backup finishes and verifies | Per **dedicated backup/DR policy** | Expire backup rotation; destroy copies by design | RPO/RTO, copy protection, restore checks, and hold handling |
 
-Một bản ghi có thể thuộc **nhiều nhóm** hoặc **nhiều mục đích**. Ví dụ thông tin người nhận thanh toán vừa là dữ liệu cá nhân, vừa xuất hiện trong bản ghi giao dịch có nghĩa vụ lưu. Không thể chỉ áp dụng “xóa mọi dữ liệu người dùng sau 30 ngày” mà bỏ qua yêu cầu khác. Ngược lại, không nên viện dẫn một nghĩa vụ lưu hồ sơ giao dịch để giữ **mọi dữ liệu phân tích hoặc file tạm** vô thời hạn.
+A single record can belong to **multiple categories** or **purposes**. For instance, payee details are both personal data and part of regulated transaction records. You cannot blindly apply "delete all user data after 30 days" while ignoring other duties—nor cite transaction-retention rules to hoard **all analytics or temporary files** indefinitely.
 
-### Xác định đúng sự kiện bắt đầu
+### Pinpointing the Exact Start Event
 
-Chính sách “xóa bảy ngày sau khi tạo” cần nêu rõ:
-- Dùng `createdAt`, `completedAt` hay thời điểm đóng tài khoản?
-- Giá trị timestamp được phát sinh bởi hệ thống có kiểm soát hay do client tự cung cấp?
-- Nếu job thất bại trước khi hoàn tất, file một phần có được dọn không?
-- Nếu file được tải lại, hạn có được gia hạn không? Ai cho phép?
-- Chính sách mới có tác động hồi tố lên dữ liệu đã tồn tại không?
-- Khi chuyển vùng giờ hoặc dùng “tháng”, cách tính mốc hạn có còn nhất quán không?
+A rule like "delete seven days after creation" must clarify:
+- Does it measure from `createdAt`, `completedAt`, or account closure?
+- Is the timestamp generated by a controlled system rather than client input?
+- If an export job fails partway, are partial files cleaned up?
+- If a file is re-downloaded, does expiry extend—and who authorizes that?
+- Does a new policy apply retroactively to pre-existing data?
+- Across timezones or "month" boundaries, do expiry calculations stay consistent?
 
-Thực hành phổ biến là dùng **UTC/`Instant` cho các thời điểm**, đồng thời mô tả rõ ý nghĩa “ngày lịch”, “tháng” hoặc “ngày làm việc” nếu chính sách sử dụng các đơn vị đó. Không tự đổi “6 tháng” thành 180 ngày nếu quy định yêu cầu tính theo tháng lịch.
+Common practice uses **UTC/`Instant` for timestamps**, while explicitly defining "calendar days," "months," or "business days" if policy uses those units. Never silently convert "6 months" into 180 days if rules require calendar months.
 
-## 5. Cân bằng hai nhóm rủi ro: giữ quá lâu và xóa quá sớm
+## 5. Balancing Two Risk Groups: Keeping Too Long vs. Deleting Too Early
 
-### 5.1. Giữ dữ liệu quá thời hạn
+### 5.1. Retaining Data Beyond Its Term
 
-- Dữ liệu cá nhân hoặc nhạy cảm còn ở một môi trường không cần thiết, tăng **exposure** nếu tài khoản, secret hoặc hệ thống lưu trữ bị chiếm.
-- Các bản sao không kiểm soát ở object storage, cache, backup, dữ liệu phân tích hoặc vendor trở thành **shadow data** không có owner.
-- Log chứa token, password hoặc payload nhạy cảm làm tăng rủi ro nghiêm trọng ngay cả khi chỉ dự định phục vụ điều tra.
-- Quyền truy cập vào kho archive rộng hơn production, dẫn đến “chuyển vào archive” nhưng thực chất làm giảm bảo vệ.
-- Dữ liệu giữ ngoài mục đích hoặc quá giới hạn đã được duyệt có thể tạo **nghĩa vụ và rủi ro quyền riêng tư**.
+- Personal or sensitive data lingers in unneeded environments, expanding **exposure** if accounts, secrets, or stores are compromised.
+- Uncontrolled copies in object storage, caches, backups, analytics, or vendors become ownerless **shadow data**.
+- Logs holding tokens, passwords, or sensitive payloads create severe risk even if intended only for debugging.
+- Archives may carry broader access permissions than production, meaning "moving to archive" actually weakens protection.
+- Data kept beyond its approved purpose or limit can create **privacy obligations and liabilities**.
 
-### 5.2. Xóa dữ liệu quá sớm
+### 5.2. Deleting Data Prematurely
 
-- Không đủ audit trail để xác minh một thay đổi quyền IAM, giao dịch hoặc hoạt động vận hành đã được thực hiện đúng chính sách.
-- Mất dữ liệu cần cho kiểm toán, điều tra sự cố, giải quyết tranh chấp hoặc nghĩa vụ được áp dụng.
-- Backup/restore không đáp ứng mục tiêu phục hồi đã thống nhất; hệ thống phát hiện ransomware muộn hơn chu kỳ backup khả dụng.
-- Việc đối chiếu sự kiện giữa nhiều dịch vụ thất bại do một nguồn log đã bị xóa, làm đứt **chain of evidence**.
-- Những lần sửa lỗi hoặc release không còn bằng chứng để kiểm tra lại claim về security control trong kỳ đánh giá.
+- Insufficient audit trail to verify whether an IAM change, transaction, or operational task followed policy.
+- Loss of data needed for audits, incident investigations, dispute resolution, or applicable obligations.
+- Backups/restores fail agreed recovery goals; ransomware discovered later than the surviving backup window cannot recover cleanly.
+- Cross-service event correlation breaks when one log source purges early, severing the **chain of evidence**.
+- Past fixes or releases lack evidence to re-verify security-control claims during assessment windows.
 
-Vì vậy, **retention là bài toán tối ưu có ràng buộc**, không phải mục tiêu “càng ngắn càng tốt” hoặc “càng dài càng chắc”.
+Hence, **retention is a constrained optimization problem**, neither "as short as possible" nor "keep everything forever."
 
-### Hai risk scenario minh họa
+### Two Illustrative Risk Scenarios
 
-| Risk ID | Tình huống | Mục tiêu bị ảnh hưởng | Hành động kiểm soát |
+| Risk ID | Scenario | Impacted Objective | Control Actions |
 | --- | --- | --- | --- |
-| RISK-RET-01 | File CSV tạm chứa thông tin khách hàng tồn tại quá thời hạn và URL được chia sẻ ngoài quyền | Bí mật, quyền riêng tư | TTL có kiểm chứng, quyền tải, purge job, kiểm tra bản sao |
-| RISK-RET-02 | Authentication log được xóa trước hạn khi hệ thống đang điều tra truy cập trái phép | Trách nhiệm giải trình, phát hiện, chống chối bỏ ở phạm vi chứng cứ | Retention rule, bảo quản bằng chứng, hold có phê duyệt, test truy xuất |
+| `RISK-RET-01` | Temporary customer CSV files outlive their window and URLs are shared outside scope | Confidentiality, privacy | Verifiable TTL, download authorization, purge job, copy reconciliation |
+| `RISK-RET-02` | Authentication logs purge early while unauthorized access is under investigation | Accountability, detection, evidentiary non-repudiation | Retention rules, evidence preservation, approved holds, retrieval tests |
 
-Hai rủi ro có thể cùng tồn tại trong một hệ thống. Một quy định giữ log lâu không phải lý do lưu toàn bộ payload giao dịch trong log; có thể giữ **metadata cần thiết, hạn chế dữ liệu nhạy cảm và bảo vệ chuỗi bằng chứng**.
+Both risks can coexist in the same system. Retaining logs longer does not justify dumping full transaction payloads into logs; keep **needed metadata, minimize sensitive data, and protect the evidence chain**.
 
-## 6. Khi nhiều quy tắc áp dụng cùng một dữ liệu
+## 6. When Multiple Rules Apply to the Same Data
 
-Một record có thể nằm trong phạm vi của chính sách bảo mật, nghiệp vụ, hợp đồng, quy định pháp lý và yêu cầu điều tra. Không nên tự động chọn **thời hạn dài nhất** hoặc **ngắn nhất** mà chưa kiểm tra mục đích và tính hợp lệ của việc lưu tiếp.
+One record may fall under security policy, business needs, contracts, laws, and investigations. Never automatically pick the **longest** or **shortest** duration without checking purpose and validity of continued storage.
 
-Quy trình ra quyết định:
+Decision workflow:
 
-1. Xác định **dữ liệu, các mục đích xử lý** và mọi bản sao nằm trong phạm vi.
-2. Liệt kê quy tắc áp dụng: hạn tối thiểu, giới hạn tối đa, sự kiện khởi đầu, quyền xóa và nghĩa vụ lưu.
-3. Kiểm tra **xung đột giữa nghĩa vụ**. Nếu có xung đột hoặc điều kiện pháp lý không rõ, chuyển người phụ trách Legal/Privacy và chủ sở hữu dữ liệu theo quy trình.
-4. Ghi nhận quyết định có căn cứ, phiên bản quy tắc, người phê duyệt, phạm vi và ngày đánh giá lại.
-5. Thiết kế **legal/preservation hold** chỉ cho những dữ liệu liên quan, có lý do, người ra quyết định, thời điểm và quy trình dỡ.
-6. Khi hold được dỡ, **đánh giá lại điều kiện hiện hành** và xử lý bản ghi đã hết hạn; không mặc nhiên giữ vĩnh viễn vì từng có hold.
+1. Identify the **data, processing purposes**, and all in-scope copies.
+2. List applicable rules: minimum retention, maximum limits, start events, deletion rights, and retention duties.
+3. Check for **conflicts between obligations**. If obligations conflict or legal conditions are unclear, escalate to Legal/Privacy and data owners per process.
+4. Record the substantiated decision, rule version, approver, scope, and review date.
+5. Apply **legal/preservation holds** strictly to relevant data, recording rationale, decision-maker, timestamp, and lifting procedure.
+6. Once a hold lifts, **re-evaluate current conditions** and process expired records—never keep records forever simply because a hold once existed.
 
-### Ví dụ thứ tự kiểm tra một bản ghi
+### Example Evaluation Order for a Single Record
 
 ~~~mermaid
 flowchart TD
-    A["Bản ghi đến thời điểm đánh giá"] --> B["Xác định policy version, loại dữ liệu và mục đích"]
-    B --> C{"Có hold hợp lệ, còn hiệu lực?"}
-    C -- "Có" --> H["Giữ trong phạm vi hold, hạn chế truy cập và review"]
-    C -- "Không" --> D{"Quy tắc được xác định đầy đủ, không xung đột?"}
-    D -- "Không" --> R["Đưa vào hàng chờ review, không xóa mù"]
-    D -- "Có" --> E{"Đã đến hạn xử lý?"}
-    E -- "Chưa" --> K["Giữ và bảo vệ theo chính sách"]
-    E -- "Rồi" --> P["Tạo ứng viên purge/archival theo hành động quy định"]
-    P --> V["Kiểm tra lại trạng thái, thực thi có kiểm soát"]
-    V --> Q["Xác minh kết quả, lưu evidence và xử lý lỗi"]
+    A["Record reaches evaluation point"] --> B["Identify policy version, data class, and purpose"]
+    B --> C{"Valid active hold?"}
+    C -- "Yes" --> H["Retain within hold scope; restrict access and review"]
+    C -- "No" --> D{"Rules fully defined without conflict?"}
+    D -- "No" --> R["Queue for review; do not delete blindly"]
+    D -- "Yes" --> E{"Past retention due date?"}
+    E -- "Not yet" --> K["Retain and protect per policy"]
+    E -- "Yes" --> P["Flag purge/archival candidate per specified action"]
+    P --> V["Re-check state; execute under control"]
+    V --> Q["Verify outcome, store evidence, handle errors"]
     H --> B
 ~~~
 
-**Hold không tương đương vô thời hạn.** Việc tạo, gia hạn, thay đổi phạm vi và dỡ hold phải có người được ủy quyền, lịch sử và kiểm soát truy cập. Trong thiết kế kỹ thuật, việc **đánh giá điều kiện xóa và thao tác xóa** cần chống race condition: hold có thể được ban hành sau lúc job lấy danh sách ứng viên nhưng trước lúc job thực hiện xóa.
+**A hold is not indefinite storage.** Creating, extending, scoping, and lifting holds requires authorized actors, audit trails, and access control. Technically, **evaluating deletion eligibility and executing deletion** must prevent race conditions: a hold may be issued after the candidate scan yet before deletion runs.
 
-## 7. Kiến trúc kỹ thuật cho retention trong hệ thống nhiều dịch vụ
+## 7. Technical Architecture for Retention in Multi-Service Systems
 
-Một hệ thống phân tán có thể lưu cùng dữ liệu tại database, cache, search index, storage, event log, data lake, backup và hệ thống của đối tác. Chính sách phải theo **dòng dữ liệu và nơi lưu**, không chỉ theo một bảng.
+A distributed system may replicate identical data across databases, caches, search indices, object storage, event logs, data lakes, backups, and partners. Policy must follow **data flows and stores**, not just one table.
 
 ~~~mermaid
 flowchart LR
-    SRC["Nguồn dữ liệu / nghiệp vụ"] --> META["Metadata: loại dữ liệu, owner, policy version, mốc hạn"]
+    SRC["Data / business source"] --> META["Metadata: data class, owner, policy version, expiry"]
     META --> RULE["Retention rules + hold registry"]
-    RULE --> SEL["Bộ chọn ứng viên đã hết hạn"]
+    RULE --> SEL["Expired-candidate selector"]
     SEL --> EXEC["Purge / archive executor"]
     EXEC --> DB[("Database / Storage / Cache / Search")]
-    EXEC --> AUD["Audit event tối thiểu, không giữ payload đã xóa"]
-    DB --> VERIFY["Đối chiếu kết quả, coverage và lỗi"]
+    EXEC --> AUD["Minimal audit event, excluding deleted payload"]
+    DB --> VERIFY["Reconcile outcomes, coverage, and errors"]
     AUD --> VERIFY
     VERIFY --> ASS["Evidence register / assurance review"]
-    HOLD["Legal / preservation hold có phê duyệt"] --> RULE
-    OPS["Monitoring, retry, change management"] --> EXEC
+    HOLD["Approved legal / preservation hold"] --> RULE
+    OPS["Monitoring, retries, change management"] --> EXEC
 ~~~
 
-### Những yêu cầu triển khai quan trọng
+### Key Implementation Requirements
 
-**1. Metadata đáng tin:** mỗi đối tượng cần có loại dữ liệu, retention rule ID/version, sự kiện bắt đầu tính hạn, thời điểm hết hạn dự kiến và link tới hold nếu có. Metadata phải được kiểm soát quyền và không phụ thuộc input client tùy ý.
+**1. Trusted metadata:** each object needs data class, retention rule ID/version, start event, expected expiration timestamp, and hold linkage if applicable. Metadata must be access-controlled and independent of arbitrary client input.
 
-**2. Tách hạn khỏi hành động:** `expiresAt` hoặc TTL biểu thị điều kiện; một job đã chạy, kết quả purge và verification mới giúp chứng minh việc xử lý. “Đã đến hạn” khác với “đã xóa”.
+**2. Separate eligibility from execution:** `expiresAt` or TTL expresses a condition; an executed job, purge result, and verification prove actual handling. "Expired" is not "deleted."
 
-**3. Thiết kế an toàn khi chạy lại:** job có thể retry sau timeout, mất kết nối hoặc failover. Hành động xóa nên **idempotent** trong phạm vi thích hợp: chạy lại không gây xóa nhầm bản ghi khác hoặc làm lệch lịch sử.
+**3. Safe retries:** jobs may retry after timeouts, disconnects, or failovers. Deletion should be **idempotent** within scope: reruns must not delete unrelated records or corrupt history.
 
-**4. Chống xung đột:** trước khi xóa cần kiểm tra lại trạng thái hold và rule, dùng giao dịch/khóa hoặc cơ chế đồng bộ phù hợp với storage. Không dựa vào snapshot cũ nếu trạng thái có thể thay đổi.
+**4. Race-condition prevention:** re-verify hold and rule status immediately prior to deletion using transactions, locks, or store-appropriate synchronization. Never act blindly on stale snapshots if hold status can change.
 
-**5. Giới hạn batch và ảnh hưởng hệ thống:** purge theo lô, có rate limit, tránh lock lớn, có monitoring backlog và phương án xử lý khi storage API trả lỗi. Không đưa việc xóa vào request người dùng nếu có thể gây timeout hoặc làm giảm tính sẵn sàng.
+**5. Batch bounds and system impact:** purge in rate-limited batches, avoid heavy table locks, monitor backlogs, and handle storage API errors. Avoid running heavy purges inline on user requests if timeouts or outages could result.
 
-**6. Bản sao và phụ thuộc:** xóa tại database không đồng nghĩa xóa tại search, cache, data lake hoặc object storage. Sử dụng sự kiện xóa/đồng bộ có kiểm tra, danh sách nơi nhận, retry và đối soát khi cần.
+**6. Copies and downstream stores:** deleting a database row does not purge search, caches, data lakes, or object storage. Use tracked deletion/sync events, target registries, retries, and periodic reconciliation.
 
-**7. Quyền và bí mật:** tài khoản purge có quyền vừa đủ cho phạm vi tài sản; quyền thay đổi retention rule và quyền tạo hold được phân tách theo chính sách. Giám sát thao tác bất thường như thay hạn lưu hàng loạt hoặc vô hiệu hóa job.
+**7. Privileges and secrets:** purge accounts receive least-privilege rights for their asset scope; permission to alter retention rules is segregated from placing holds. Alert on anomalies such as bulk retention shortening or disabled purge jobs.
 
-**8. Audit evidence:** ghi nhận ID/batch, phạm vi, thời điểm, phương pháp, kết quả, số lượng đã xử lý và số lượng bị giữ hoặc lỗi. Không lưu lại toàn bộ nội dung nhạy cảm trong “log xóa” khiến chính log trở thành bản sao lưu không được kiểm soát.
+**8. Audit evidence:** log batch/run IDs, scope, timestamps, method, outcome, processed counts, and held/failed counts. Never dump deleted sensitive payloads into "deletion logs," creating an unmanaged backup copy.
 
-### Lưu ý về backup, snapshot và bản sao bất biến
+### Notes on Backups, Snapshots, and Immutable Replicas
 
-Một yêu cầu xóa có thể cần được thực thi khác nhau với dữ liệu sống và backup:
+Deletion requirements may execute differently on live data versus backups:
 
-- **Bản dữ liệu đang hoạt động:** có thể xóa theo từng đối tượng khi đến hạn.
-- **Backup/snapshot:** thường có chu kỳ lưu giữ và hủy theo lô; cần tài liệu về **mức trễ xóa, quyền truy cập và rủi ro phục hồi lại dữ liệu đã xóa**.
-- **Bản sao có hold:** chỉ giữ đúng phạm vi và thời gian theo quyết định có hiệu lực.
-- **Bản sao đối tác:** cần cơ chế thông báo/đối soát và trách nhiệm theo hợp đồng, phạm vi hệ thống liên quan.
-- **Bản ghi bất biến phục vụ audit:** thời hạn và cơ chế hủy/đóng kỳ phải được thiết kế phù hợp với yêu cầu bảo quản, không hứa xóa tức thời nếu hạ tầng không hỗ trợ.
+- **Active primary data:** can be deleted per object upon expiry.
+- **Backups/snapshots:** usually rotate and expire in batches; document **deletion lag, access controls, and the risk of reintroducing deleted records on restore**.
+- **Held copies:** retain strictly within scope and duration of the valid order.
+- **Partner copies:** establish contractual notification/reconciliation and clear system boundaries.
+- **Immutable audit records:** design retention windows and period-closing/purging mechanisms upfront; never promise instant deletion on infrastructure that prohibits it.
 
-Nếu restore một backup cũ, dữ liệu đã hết hạn hoặc đã được xóa ở production **có thể xuất hiện lại**. Quy trình phục hồi cần có bước áp dụng lại quy tắc retention/xóa đã ghi nhận, đồng thời bảo vệ bằng chứng phục vụ việc kiểm tra kết quả.
+Restoring an old backup can **resurrect expired or previously deleted production records**. Restore runbooks must include reapplying recorded retention/deletion rules while protecting verification evidence.
 
-## 8. Mẫu chính sách retention có thể quản trị
+## 8. Governable Retention Policy Template
 
-Mẫu YAML sau là **đặc tả minh họa** để người học hiểu cách định nghĩa rule. Nó **không tự chạy** trong Spring Boot, không xác nhận một thời hạn có giá trị pháp lý, và cần được review trước khi áp dụng.
+The YAML sample below is an **illustrative specification** showing how to structure rules. It **does not auto-execute** in Spring Boot, does not validate legal sufficiency of any period, and requires review before use.
 
 ~~~yaml
 policy_id: SEC-RET-001
@@ -234,7 +234,7 @@ scope:
 rules:
   - rule_id: RET-CSV-01
     data_class: temporary-csv-export
-    purpose: "Cung cấp file đã được xuất cho người có quyền"
+    purpose: "Deliver exported file to authorized requester"
     start_event: export-completed
     example_retention_days: 7
     action: purge
@@ -243,7 +243,7 @@ rules:
     verify: "Expired objects and links are not retrievable"
   - rule_id: RET-AUDIT-01
     data_class: authentication-security-events
-    purpose: "Truy vết và điều tra sự kiện bảo mật"
+    purpose: "Trace and investigate security events"
     start_event: event-persisted
     example_retention_days: 180
     action: controlled-purge-after-retention
@@ -265,24 +265,24 @@ evidence:
 limitations: "<UNTESTED_STORES_AND_KNOWN_GAPS>"
 ~~~
 
-**Ví dụ 7 và 180 ngày ở trên là giả định cho bài học**, không phải khuyến nghị áp dụng cho mọi hệ thống. Trong triển khai thật cần thay trường `example_retention_days` bằng quy tắc đã được phê duyệt, gắn nguồn căn cứ và cơ chế versioning. Với dữ liệu tồn tại trước khi có quy tắc, cần chỉ rõ chính sách migration hoặc xử lý riêng.
+**The 7- and 180-day figures above are pedagogical examples**, not recommendations for every system. In real deployment, replace `example_retention_days` with approved rules linked to legal/business rationale and versioning. For pre-existing legacy data, explicitly specify migration or handling rules.
 
-### Quản trị version chính sách
+### Policy Version Governance
 
-Khi một chính sách đổi từ “90 ngày” thành “30 ngày”, không chỉ cập nhật một số trong code:
+When a rule changes from "90 days" to "30 days," do not just edit a number in code:
 
-1. Xác định những loại bản ghi/bản sao nào nằm trong phạm vi thay đổi.
-2. Kiểm tra căn cứ, nghĩa vụ và đối tượng đã bị/đang có hold.
-3. Quy định quy tắc mới áp dụng từ ngày nào, có hồi tố không và cách xử lý dữ liệu cũ.
-4. Đánh giá tác động tới audit, điều tra, khả năng khôi phục và quyền riêng tư.
-5. Review/approve, kiểm thử ở môi trường phù hợp, triển khai theo change management.
-6. Đối chiếu hiệu lực tại runtime, quan sát job sau thay đổi và lưu bằng chứng.
+1. Identify which record categories and copies fall under the change.
+2. Verify legal/business rationale, obligations, and active holds.
+3. Specify the effective date, whether it applies retroactively, and how legacy data is handled.
+4. Assess impacts on audits, investigations, recovery, and privacy.
+5. Review/approve, test in an appropriate environment, and deploy via change management.
+6. Reconcile runtime enforcement, monitor post-change jobs, and store evidence.
 
-**Không để một Developer tự rút ngắn retention của audit log để giải phóng dung lượng mà không qua chủ sở hữu và phê duyệt cần thiết.** Cũng không cho phép thay đổi “giữ vĩnh viễn” như một biện pháp chữa lỗi job bị xóa nhầm.
+**Never allow a Developer to unilaterally shorten audit log retention to free disk space without owner and governance approval.** Nor permit switching to "retain forever" as a lazy patch for a buggy deletion job.
 
-## 9. Ví dụ Java 17: xác định ứng viên đến hạn xử lý
+## 9. Java 17 Example: Determining Retention Eligibility
 
-Mã dưới đây **chỉ quyết định bản ghi có phải ứng viên để đưa sang bước xử lý hay không**. Nó không tự xóa dữ liệu, không thay thế authorization/legal hold registry, và không nên coi là engine retention production hoàn chỉnh.
+The code below **only decides whether a record is an eligibility candidate for downstream processing**. It does not delete data itself, does not replace authorization/legal-hold registries, and is not a complete production retention engine.
 
 ~~~java
 import java.time.Clock;
@@ -305,12 +305,12 @@ public final class RetentionEligibility {
         Objects.requireNonNull(record, "record");
         Objects.requireNonNull(clock, "clock");
 
-        // Hold hợp lệ phải được xác định bằng registry có kiểm soát.
+        // Valid holds must be determined by a controlled registry.
         if (record.preservationHold()) {
             return Outcome.RETAIN;
         }
 
-        // Thiếu hạn lưu: không xóa theo phỏng đoán.
+        // Missing retention limit: never delete by guesswork.
         if (record.expiresAt() == null) {
             return Outcome.MANUAL_REVIEW;
         }
@@ -324,7 +324,7 @@ public final class RetentionEligibility {
 }
 ~~~
 
-Một bài kiểm thử với JUnit 5:
+A JUnit 5 test suite:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -370,106 +370,106 @@ class RetentionEligibilityTest {
 }
 ~~~
 
-Trong production, `preservationHold` không nên là một cờ tin từ client hoặc bản sao không nhất quán. Trước thao tác xóa không thể đảo ngược, hệ thống cần **tra lại hold và policy hiện hành trong cơ chế đồng bộ thích hợp**, kiểm tra quyền và phạm vi, rồi bảo đảm không có thay đổi hợp lệ chen vào giữa bước kiểm tra và thực thi.
+In production, `preservationHold` must never rely on client flags or stale replicas. Immediately before irreversible deletion, **re-query current holds and rules under proper synchronization**, verify permissions and scope, and guard against concurrent hold creation between check and execution.
 
-`DELETE_CANDIDATE` cũng không có nghĩa “đã xóa”: job tiếp theo phải thực hiện xử lý theo data store, ghi nhận kết quả, retry nếu lỗi và kiểm tra bản sao. Đối với đối tượng có thời điểm phát sinh theo **tháng lịch hoặc ngày làm việc**, đừng trực tiếp dùng `Duration.ofDays(30)` nếu rule nghiệp vụ không quy định như vậy.
+`DELETE_CANDIDATE` also does not mean "deleted": downstream jobs must purge across stores, log outcomes, retry failures, and verify copies. For records governed by **calendar months or business days**, never substitute `Duration.ofDays(30)` unless business rules explicitly define it that way.
 
-## 10. Thiết kế security controls và các tiêu chí kiểm chứng
+## 10. Designing Security Controls and Verification Criteria
 
-Một policy có thể được xem là **security requirement** khi đủ rõ để quan sát hành vi. Dưới đây là bộ yêu cầu minh họa cho CSV xuất tạm và security logs.
+A policy functions as a **security requirement** when specific enough to observe behavior. Below is an illustrative requirement set for temporary CSV exports and security logs.
 
-| Requirement ID | Yêu cầu có thể kiểm tra | Control cần thiết | Evidence / phép kiểm tra |
+| Requirement ID | Verifiable Requirement | Needed Control | Evidence / Verification Check |
 | --- | --- | --- | --- |
-| **RET-REQ-01** | Mọi file CSV tạm phải có rule ID, thời điểm phát sinh và thời điểm hết hạn theo rule đang áp dụng | Metadata và version policy được quản lý | Kiểm tra object metadata, bảng rule, build/config và mẫu bản ghi |
-| **RET-REQ-02** | File hết hạn không có hold phải bị xử lý trong cửa sổ vận hành được phê duyệt | Scheduler/queue/batch purge, retry và giám sát backlog | Job run, event ID, đối chiếu object trước/sau, báo lỗi |
-| **RET-REQ-03** | File trong hold hợp lệ không được xóa khi hold còn hiệu lực | Hold registry, kiểm tra quyền và điều kiện trước xóa | Test bật/dỡ hold, test race condition, log thay đổi hold |
-| **RET-REQ-04** | API và storage URL không cho đọc file đã hết quyền hoặc hết hạn | Authorization, expiry enforcement, object lifecycle | Negative test HTTP và truy cập storage thực trong phạm vi test |
-| **RET-REQ-05** | Security log phải còn truy xuất/kiểm tra toàn vẹn trong kỳ lưu theo chính sách | Retention rule, quyền, integrity verification, backup phù hợp | Truy vấn log ở thời điểm biên, kiểm tra quyền, kết quả đối chiếu |
-| **RET-REQ-06** | Bản sao trong cache, search, archive, backup được xử lý theo lifecycle đã tài liệu hóa | Copy inventory, retention per store, reconciliation | Coverage report, API kết quả, backup expiry/restore test |
-| **RET-REQ-07** | Thay đổi rule phải qua review và để lại lịch sử | Versioning, change approval, phân tách nhiệm vụ | PR/change ID, người duyệt, deployment và audit trail |
-| **RET-REQ-08** | Việc thiếu job/pipeline hoặc backlog quá ngưỡng phải có tín hiệu phát hiện | Monitoring, cảnh báo, owner, runbook | Event thử, alert delivery, incident/finding nếu thất bại |
+| **RET-REQ-01** | Every temporary CSV must carry rule ID, creation timestamp, and expiry under active policy | Managed metadata and versioned policy | Inspect object metadata, rule table, build/config, and sample records |
+| **RET-REQ-02** | Expired files without holds must be processed within the approved operational window | Scheduler/queue/batch purge, retries, backlog monitoring | Job runs, event IDs, before/after object reconciliation, error reports |
+| **RET-REQ-03** | Files under valid holds must not be deleted while the hold remains active | Hold registry, permission checks, pre-delete re-checks | Hold toggle tests, race-condition tests, hold-change logs |
+| **RET-REQ-04** | APIs and storage URLs must deny reads of unauthorized or expired files | Authorization, expiry enforcement, object lifecycle | Negative HTTP and live storage-access tests in test scope |
+| **RET-REQ-05** | Security logs must remain retrievable and integrity-verifiable throughout policy retention | Retention rules, permissions, integrity checks, backups | Boundary-date log queries, permission tests, reconciliation outputs |
+| **RET-REQ-06** | Copies in caches, search, archives, and backups follow documented lifecycles | Copy inventory, per-store retention, reconciliation | Coverage reports, API checks, backup expiry/restore tests |
+| **RET-REQ-07** | Rule changes undergo review and leave an audit trail | Versioning, change approvals, segregation of duties | PR/change IDs, approvers, deployment and audit trails |
+| **RET-REQ-08** | Missing jobs/pipelines or excessive backlogs trigger detection alerts | Monitoring, alerting, owners, runbooks | Synthetic failure events, alert delivery, incident/finding records |
 
-**Tiêu chí cần đo được**: thay vì viết “xóa kịp thời”, chính sách vận hành cần nêu rõ **độ trễ purge tối đa được chấp nhận, cơ chế báo lỗi, ngưỡng backlog và người chịu trách nhiệm**. Giá trị cụ thể do tổ chức phê duyệt theo mức rủi ro và năng lực hệ thống.
+**Measurable criteria required:** instead of writing "delete promptly," operational standards should specify **maximum acceptable purge lag, error alerting, backlog thresholds, and accountable owners**. Concrete values are approved by the organization based on risk and system capacity.
 
-### Những ca kiểm thử không được bỏ qua
+### Non-Negotiable Test Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Bản ghi chưa đến hạn | Không bị xóa hoặc mất quyền truy cập trái thiết kế |
-| Đúng thời điểm hết hạn | Trở thành ứng viên theo cách tính thời gian đã quy định |
-| Có hold hợp lệ | Không xóa; ghi nhận lý do giữ và owner của hold |
-| Hold được tạo giữa lúc chọn và lúc thực thi | Không xóa nếu hold đã có hiệu lực tại điểm kiểm tra quyết định theo thiết kế |
-| Hold được dỡ sau khi đã quá hạn | Được đánh giá lại, không giữ vô thời hạn vì trạng thái cũ |
-| Thiếu hoặc sai metadata expiry | Không xóa mù; tạo finding/manual review, theo dõi xử lý |
-| Job chạy trùng hoặc retry | Không xóa sai đối tượng, không mất log kết quả |
-| Storage API bị timeout/partial failure | Có ghi nhận lỗi, retry/reconciliation, không báo thành công giả |
-| File đã xóa khỏi DB nhưng còn ở storage | Phát hiện sai lệch và tiếp tục xử lý đúng phạm vi |
-| Log audit chưa đến hạn nhưng purge rule bị thay | Có kiểm tra rule/version và bảo vệ dữ liệu cần lưu |
-| Restore backup có bản ghi đã hết hạn | Có bước kiểm tra và áp dụng lifecycle hiện hành trước khi dữ liệu được sử dụng bình thường |
-| Thay đổi policy version | Bản ghi cũ/mới được xử lý theo quy tắc chuyển đổi đã duyệt |
+| Unexpired record | Not deleted and retains intended authorized access |
+| Exact expiration boundary | Selected as candidate per defined time calculation |
+| Valid active hold | Not deleted; hold justification and owner recorded |
+| Hold placed between selection and deletion | Not deleted if hold is active at the controlled decision checkpoint |
+| Hold lifted after expiry | Re-evaluated and processed rather than retained forever |
+| Missing or malformed expiry metadata | Not blindly deleted; triggers finding/manual review and tracking |
+| Duplicate job run or retry | Does not delete wrong objects or lose outcome logs |
+| Storage API timeout / partial failure | Errors logged, retried/reconciled, never falsely reported as success |
+| File deleted in DB yet remains in storage | Mismatch detected and resolved within scope |
+| Audit log unexpired while purge rule changes | Rule/version checked; protected data preserved |
+| Backup restore introduces expired records | Checked and current lifecycle rules reapplied before normal exposure |
+| Policy version update | Old and new records follow approved transition rules |
 
-### Test chứng minh điều gì?
+### What Does Each Test Layer Prove?
 
-- **Unit test** như ví dụ Java chứng minh cách ra quyết định theo những input đã cho.
-- **Integration test** với database/object storage thử cơ chế xóa, backup/hold và handling lỗi.
-- **End-to-end test** chứng minh kết quả với workflow và danh tính thật trong môi trường thử.
-- **Runtime validation** đối chiếu job, cấu hình, permissions và dữ liệu đang tồn tại tại môi trường cần kết luận.
-- **Audit/review** đánh giá phạm vi, căn cứ, ngoại lệ, tính toàn vẹn và những đường dữ liệu chưa bao phủ.
+- **Unit tests** like the Java example prove decision logic for supplied inputs.
+- **Integration tests** with databases/object storage verify deletion mechanics, hold guards, and error handling.
+- **End-to-end tests** prove outcomes across full workflows and realistic identities in test environments.
+- **Runtime validation** reconciles live jobs, configs, permissions, and persisted objects in the target environment.
+- **Audits/reviews** evaluate scope, rationale, exceptions, integrity, and uncovered data paths.
 
-Không dùng test `RET-REQ-01` đạt để suy ra `RET-REQ-06` đã đạt. Có metadata expiry không tự chứng minh bản sao ở storage, backup và đối tác đã được xử lý.
+Never infer `RET-REQ-06` passes just because `RET-REQ-01` passed. Having expiry metadata does not prove copies in storage, backups, and partners are handled.
 
-## 11. Bảo vệ bằng chứng bảo mật trong chính sách retention
+## 11. Protecting Security Evidence Under Retention Policy
 
-Bản thân **security evidence** cũng là dữ liệu phải được phân loại và có retention rule. Nó có thể bao gồm:
+**Security evidence** is itself data requiring classification and retention rules. It can include:
 
-- Lịch sử thay đổi IAM, network và cấu hình production.
-- Security event logs, intrusion detection, kết quả quét và cảnh báo.
-- PR review, CI test results, bằng chứng deployment, artifact digest.
-- Hồ sơ phê duyệt, quyết định chấp nhận rủi ro, finding, remediation và retest.
-- Incident timeline, hiện vật điều tra và lịch sử chain of custody.
+- IAM, network, and production configuration change history.
+- Security event logs, intrusion detections, scan results, and alerts.
+- PR reviews, CI test results, deployment evidence, and artifact digests.
+- Approval records, risk-acceptance decisions, findings, remediations, and retests.
+- Incident timelines, investigation artifacts, and chain-of-custody records.
 
-Cần xác định **bằng chứng nào phải giữ**, cho **claim nào**, **kỳ đánh giá nào** và **có thể xác minh lại bằng cách nào**. Không giữ vô hạn tất cả raw logs chỉ vì cần audit; có thể phân tầng lưu trữ, giảm dữ liệu thừa và giữ các hiện vật cần thiết ở dạng được bảo vệ.
+Specify **which evidence must be kept**, for **which claims**, **which assessment periods**, and **how it can be re-verified**. Do not hoard all raw logs indefinitely just for audits; tier storage, strip redundant bloat, and keep needed artifacts protected.
 
-### Chống sửa/xóa trái phép và khả năng kiểm chứng
+### Resisting Tampering and Preserving Verifiability
 
-Các cơ chế có thể dùng tùy rủi ro:
+Risk-appropriate controls include:
 
-- Phân quyền đọc, ghi, thay đổi rule và xóa độc lập; giảm quyền ứng dụng trên kho bằng chứng.
-- Cơ chế phát hiện sửa đổi: hash, chữ ký, chuỗi hash có neo tin cậy hoặc lưu trữ bất biến được cấu hình phù hợp.
-- Ghi lịch sử lấy mẫu, export, chuyển giao, review và kiểm tra toàn vẹn khi cần cho chain of custody.
-- Đồng bộ thời gian đáng tin phù hợp, ghi nhận nguồn sự kiện, môi trường và ID giao dịch.
-- Kiểm tra việc truy xuất bằng chứng **trong kỳ retention**, kể cả khi hệ thống nguồn đã được nâng cấp hoặc thay thế.
+- Segregating read, write, rule-edit, and delete privileges; minimizing app permissions on evidence stores.
+- Tamper-detection mechanisms: hashes, signatures, anchored hash chains, or properly configured immutable storage.
+- Recording sampling, exports, handoffs, reviews, and integrity checks where chain of custody applies.
+- Reliable time synchronization recording event provenance, environment, and transaction IDs.
+- Testing **evidence retrievability throughout retention**, even after source systems are upgraded or retired.
 
-**Hash đơn lẻ không xác định ai đã tạo dữ liệu** và không ngăn người có quyền viết lại cả file lẫn hash. WORM không tự chứng minh sự kiện được ghi là đúng. Những cơ chế này là từng lớp của lập luận assurance, không phải bảo đảm tuyệt đối.
+**A bare hash does not identify who created data** and cannot stop someone authorized to rewrite both file and hash. WORM alone does not prove recorded events were accurate. Each mechanism is one layer in an assurance argument, not an absolute guarantee.
 
-### Bằng chứng tối thiểu về việc xử lý đúng hạn
+### Minimum Evidence for Timely Processing
 
-| Claim | Bằng chứng được xem xét | Giới hạn cần nêu |
+| Claim | Evidence Examined | Limitations to Note |
 | --- | --- | --- |
-| “CSV quá hạn đã được xử lý” | Kết quả batch, truy vấn/kiểm tra object storage, link hết hạn, đối soát bản sao | Backup hoặc hệ thống đích có thể có vòng đời khác |
-| “Log được giữ đủ kỳ” | Kiểm tra record tại ranh giới kỳ, cấu hình retention/immutability, quyền truy xuất | Một lần sample không chứng minh mọi nguồn đều đầy đủ |
-| “Hold được tôn trọng” | Hold record có phê duyệt, thử xử lý record đang hold, nhật ký thay đổi | Cần kiểm tra race condition và copy ngoài phạm vi |
-| “Job purge liên tục hoạt động” | Metrics backlog, các lần chạy, cảnh báo mất job, bài test failure/retry | Dashboard xanh không chứng minh không bỏ sót data store |
-| “Sau khắc phục control đã đạt” | Finding, PR, test, deployment ID, runtime validation và reviewer | Claim chỉ đúng với phạm vi/môi trường đã xác minh |
+| "Expired CSVs were purged" | Batch outputs, object-storage queries, expired links, copy reconciliation | Backups or downstream systems may follow separate lifecycles |
+| "Logs kept for full term" | Boundary-date record checks, retention/immutability configs, retrieval permissions | One spot sample does not prove every source is complete |
+| "Holds were respected" | Approved hold records, test deletion against held objects, change logs | Must check race conditions and out-of-scope copies |
+| "Purge job runs continuously" | Backlog metrics, run logs, missed-job alerts, failure/retry tests | Green dashboard does not prove no store was missed |
+| "Control passes post-remediation" | Finding, PR, tests, deployment ID, runtime check, reviewer | Claim holds strictly for the verified scope/environment |
 
-## 12. Hồ sơ evidence và chuỗi truy vết cho security assurance
+## 12. Evidence Records and Traceability for Security Assurance
 
-Ví dụ xây dựng assurance case cho vấn đề file tạm tồn tại quá hạn:
+Example assurance case for lingering temporary export files:
 
-| Thành phần | Minh họa |
+| Component | Illustration |
 | --- | --- |
-| **RISK-RET-01** | File CSV chứa dữ liệu khách hàng quá hạn còn tải được từ storage. |
-| **OBJ-CONF-01** | Giảm khả năng lộ dữ liệu không còn cần dùng và bảo đảm thực thi nghĩa vụ lưu giữ đã phê duyệt. |
-| **REQ-RET-01** | File CSV hết hạn không có hold được xóa/khóa truy cập theo rule trong phạm vi áp dụng. |
-| **CTRL-RET-01** | Policy engine, authorization tải, TTL, purge scheduler, copy inventory và monitoring. |
-| **TEST-RET-01** | Test biên hạn, hold, xóa storage, access sau hết hạn, retry và restore. |
-| **EV-RET-01** | Test run, rule version, object IDs đã làm sạch, job result, runtime policy snapshot. |
-| **FIND-RET-01** | Phát hiện một bucket backup giữ file quá hạn ngoài phạm vi được mô tả. |
-| **RETEST-RET-01** | Kiểm tra bản sửa và đối chiếu bucket/backup đúng môi trường sau triển khai. |
+| **RISK-RET-01** | Expired customer CSV files remain downloadable from storage. |
+| **OBJ-CONF-01** | Reduce exposure of unneeded data and enforce approved retention obligations. |
+| **REQ-RET-01** | Expired CSVs without holds are purged/blocked per policy within scope. |
+| **CTRL-RET-01** | Policy engine, download authorization, TTL, purge scheduler, copy inventory, and monitoring. |
+| **TEST-RET-01** | Boundary tests, holds, storage purge, post-expiry access, retries, and restores. |
+| **EV-RET-01** | Test runs, rule version, sanitized object IDs, job outcomes, runtime policy snapshot. |
+| **FIND-RET-01** | Secondary backup bucket found retaining expired files outside documented scope. |
+| **RETEST-RET-01** | Verify fix and reconcile buckets/backups in target environment post-deploy. |
 
-### Mẫu bản ghi đánh giá
+### Sample Assessment Record
 
-Dưới đây là một **mẫu evidence register**, các giá trị trong dấu `<...>` phải được thay bằng thông tin có thật:
+Below is an **evidence register template**; replace `<...>` placeholders with real data:
 
 ~~~yaml
 evidence_id: EV-RET-001
@@ -489,7 +489,7 @@ deployment_id: "<DEPLOYMENT_ID>"
 test_run_id: "<CI_OR_CONTROLLED_RUNTIME_TEST>"
 purge_job_id: "<BATCH_OR_WORKFLOW_ID>"
 hold_registry_check: "<HOLD_STATUS_VERIFICATION>"
-method: "Kiểm tra retention, hold và purge end-to-end"
+method: "End-to-end retention, hold, and purge verification"
 result: "<PASS_FAIL_INCONCLUSIVE>"
 collected_at: "<ISO_8601_UTC>"
 reviewer: "<AUTHORIZED_REVIEWER>"
@@ -502,132 +502,132 @@ limitations: "<UNTESTED_COPIES_AND_REMAINING_RISKS>"
 next_review_trigger: "<CHANGE_INCIDENT_OR_DATE>"
 ~~~
 
-Bản YAML này chỉ là **chỉ mục hiện vật**, không tự tạo ra bằng chứng. Người đánh giá phải kiểm tra được nguồn, tính toàn vẹn, thời điểm, version, phạm vi, kết quả thực tế và những giới hạn chưa được xử lý. Evidence metadata cũng cần retention riêng: nếu log của job xóa bị giữ vĩnh viễn và chứa nguyên payload, đó chính là một nguồn rủi ro cần quản lý.
+This YAML is an **artifact index**, not evidence by itself. Evaluators must verify provenance, integrity, timestamps, versions, scope, real results, and unaddressed limitations. Evidence metadata itself needs retention governance: if purge-job logs stay forever holding raw payloads, they create their own managed risk.
 
-## 13. Phân vai và thẩm quyền thực hiện
+## 13. Roles and Execution Authority
 
-Retention liên quan cả bảo mật, nghiệp vụ và nghĩa vụ xử lý dữ liệu. Không nên giao mọi quyết định cho một scheduled job hoặc một người phát triển phần mềm.
+Retention spans security, business, and data-handling obligations. Never delegate every decision to a cron job or a single software engineer.
 
-| Vai trò | Trách nhiệm điển hình | Đầu ra |
+| Role | Typical Responsibilities | Outputs |
 | --- | --- | --- |
-| **Data / Business Owner** | Xác định mục đích sử dụng, tài sản, mức quan trọng, quyết định nghiệp vụ và owner dữ liệu | Phân loại dữ liệu, phạm vi và yêu cầu retention |
-| **Legal / Privacy / Compliance** | Giải thích nghĩa vụ áp dụng, quyền xóa, trường hợp hold và giải quyết xung đột cần thiết | Căn cứ/chính sách được review, quyết định hold |
-| **Security / AppSec** | Phân tích rủi ro lưu quá lâu hoặc xóa quá sớm, kiểm tra security controls | Risk scenarios, tiêu chí bảo vệ và assessment |
-| **Developer / Service Team** | Hiện thực metadata, lifecycle, purge logic, authorization và negative tests | Commit, review, test results và remediation |
-| **Ops / SRE / Platform** | Vận hành scheduler, storage, backup, IAM, giám sát drift và restore | Job run, config, backup evidence và monitoring |
-| **Risk Owner / Người có thẩm quyền** | Quyết định ngoại lệ và xử lý rủi ro tồn dư theo chính sách | Decision record, thời hạn, yêu cầu review |
-| **Assessor / Audit** | Đối chiếu bằng chứng, phạm vi và kết luận độc lập khi được yêu cầu | Audit record, finding, verification report |
+| **Data / Business Owner** | Define processing purposes, assets, criticality, business decisions, and data ownership | Data classification, scope, and retention requirements |
+| **Legal / Privacy / Compliance** | Interpret applicable obligations, deletion rights, hold triggers, and resolve conflicts | Reviewed legal basis/policy, hold decisions |
+| **Security / AppSec** | Analyze over-retention and premature-deletion risks; verify security controls | Risk scenarios, protection criteria, and assessments |
+| **Developer / Service Team** | Implement metadata, lifecycles, purge logic, authorization, and negative tests | Commits, reviews, test outputs, and remediation |
+| **Ops / SRE / Platform** | Operate schedulers, storage, backups, IAM, drift monitoring, and restores | Job runs, configs, backup evidence, and monitoring |
+| **Risk Owner / Authorized Approver** | Decide exceptions and residual risk treatment per policy | Decision records, expirations, review requirements |
+| **Assessor / Audit** | Independently reconcile evidence, scope, and conclusions as mandated | Audit records, findings, verification reports |
 
-Tổ chức nên lập RACI cho từng hoạt động: ai **Responsible** xử lý, ai **Accountable** cuối cùng, ai được tham vấn và ai cần được thông báo. Người triển khai purge không tự động có quyền **định lại thời hạn**, **dỡ hold** hoặc **chấp nhận vi phạm**.
+Organizations should establish a RACI per activity: who is **Responsible** for execution, **Accountable** ultimately, **Consulted**, and **Informed**. Someone operating purge jobs cannot unilaterally **redefine durations**, **lift holds**, or **accept violations**.
 
-### Ngoại lệ retention
+### Retention Exceptions
 
-Một ngoại lệ nên có: phạm vi loại dữ liệu/tài sản, lý do, ảnh hưởng, người đề xuất, người có thẩm quyền phê duyệt, biện pháp bù trừ, ngày hết hạn và trigger review. **Ngoại lệ được chấp nhận không biến control không đạt thành đạt**; phải báo cáo trạng thái kỹ thuật thực tế và residual risk riêng.
+An exception should record: data class/asset scope, rationale, impact, requester, authorized approver, compensating controls, expiration date, and review trigger. **An approved exception does not convert a failing control into passing**; report actual technical status and residual risk separately.
 
-## 14. Theo dõi liên tục và chỉ số vận hành
+## 14. Continuous Monitoring and Operational Metrics
 
-Một chương trình retention assurance cần được kích hoạt khi phát sinh sự kiện, không chỉ trước ngày audit.
+Retention assurance must trigger on events, not merely right before audits.
 
-| Trigger | Việc cần làm | Bằng chứng |
+| Trigger | Action Needed | Evidence |
 | --- | --- | --- |
-| Thêm data class, API export hoặc tích hợp mới | Cập nhật data inventory, nguồn bản sao và retention rule | DFD, change record, owner, policy review |
-| Thay đổi thời hạn hoặc trigger bắt đầu | Đánh giá tương thích dữ liệu cũ, hold và nghĩa vụ | Rule version, approval, test migration |
-| Thêm storage/cache/backup/vendor | Đánh giá đường dữ liệu mới và cách xử lý khi đến hạn | Copy inventory, test purge/reconciliation |
-| Job purge lỗi, backlog tăng hoặc alert mất | Phân loại rủi ro và phục hồi kiểm soát | Alert, incident, retry log, retest |
-| Ban hành hoặc dỡ legal hold | Kiểm tra phạm vi, thời điểm và xung đột | Hold decision, registry change, validation |
-| Restore từ backup cũ | Kiểm tra bản ghi đã hết hạn có bị phục hồi không | Restore drill, post-restore retention check |
-| Phát hiện dữ liệu nhạy cảm trong log | Điều tra phơi lộ, che/giảm nội dung, thay đổi nguồn log | Finding, schema/log review, scan và retest |
-| Thay đổi quy định/hợp đồng hoặc tổ chức | Review mục đích, hạn, owner và ngoại lệ | Policy review/sign-off và kế hoạch triển khai |
+| New data class, export API, or integration added | Update data inventory, copy sources, and retention rules | DFD, change record, owner, policy review |
+| Retention duration or start trigger changed | Check legacy data compatibility, holds, and obligations | Rule version, approval, migration tests |
+| New storage, cache, backup, or vendor added | Evaluate new data paths and end-of-life handling | Copy inventory, purge/reconciliation tests |
+| Purge job fails, backlog spikes, or alert breaks | Triage risk and restore control | Alerts, incident records, retry logs, retests |
+| Legal hold issued or lifted | Verify scope, effective timestamps, and rule conflicts | Hold decisions, registry changes, validations |
+| Restore from old backup | Verify whether expired records reappeared | Restore drills, post-restore retention checks |
+| Sensitive data detected in logs | Investigate exposure, redact/minimize, fix emitting source | Findings, schema/log reviews, scans, and retests |
+| Regulatory, contractual, or org changes | Review purposes, durations, owners, and exceptions | Policy review/sign-offs and rollout plan |
 
-### Chỉ số tham khảo
+### Reference Metrics
 
-- **Coverage:** tỷ lệ data store và loại dữ liệu quan trọng có owner và retention rule được phê duyệt.
-- **Overdue population:** số lượng/kích thước đối tượng quá hạn chưa được xử lý trong cửa sổ cho phép, phân theo lý do (hold, lỗi, chưa xác định rule).
-- **Purge success và retry:** tỷ lệ thực thi thành công kèm kiểm chứng thực tế, không chỉ HTTP 200 từ API storage.
-- **Hold correctness:** số hold quá hạn chưa được review; số tình huống xóa sai đối tượng có hold trong bài test hoặc sự cố.
-- **Backup lifecycle:** độ bao phủ backup có quy tắc và kết quả thử restore xử lý dữ liệu đã hết hạn.
-- **Policy drift:** số khác biệt giữa rule được duyệt và cấu hình đang chạy.
-- **Evidence readiness:** tỷ lệ control có test/evidence còn hiệu lực, số finding và ngoại lệ quá hạn.
+- **Coverage:** percentage of critical data stores and categories with an owner and approved retention rule.
+- **Overdue population:** count/volume of overdue objects outside permitted purge windows, broken down by cause (hold, error, missing rule).
+- **Purge success and retries:** execution success rate paired with actual verification, not merely HTTP 200 from storage APIs.
+- **Hold accuracy:** count of overdue unreviewed holds; test or incident cases where held objects were wrongly deleted.
+- **Backup lifecycle:** coverage of rule-governed backups and restore-test handling of expired data.
+- **Policy drift:** discrepancies between approved rules and live configurations.
+- **Evidence readiness:** percentage of controls with valid current tests/evidence; overdue findings and exceptions.
 
-Không tối ưu **“xóa càng nhiều càng tốt”**. Một tỷ lệ purge cao có thể che việc xóa dữ liệu chưa đủ hạn. Cần đo đồng thời **đúng đối tượng, đúng thời điểm, đúng phạm vi và giữ được dữ liệu cần giữ**.
+Never optimize **"delete as much as possible."** A high purge rate can mask premature deletion of required data. Measure **right target, right time, right scope, and preservation of required data** together.
 
-## 15. Case study: CSV tạm, audit log và legal hold
+## 15. Case Study: Temporary CSVs, Audit Logs, and Legal Hold
 
-### Bối cảnh
+### Context
 
-Dịch vụ `payment-report-service` viết bằng Java/Spring Boot tạo CSV nhạy cảm khi người dùng xuất báo cáo. Dự kiến file hết hạn sau **7 ngày** theo chính sách minh họa. Security event lưu trong hệ thống log tập trung để phục vụ điều tra. Một khách hàng thông báo nghi ngờ bị truy cập trái phép; nhóm điều tra yêu cầu giữ những log và dữ liệu liên quan tới một giao dịch đang xem xét.
+`payment-report-service`, written in Java/Spring Boot, generates sensitive CSVs on user report export. Illustrative policy expires files after **7 days**. Security events flow into centralized logging for investigation. A customer reports suspected unauthorized access; investigators request preserving logs and records linked to a disputed transaction.
 
-Khi audit, nhóm đánh giá phát hiện:
+During an audit, assessors uncover:
 
-- File CSV tạm đã hết hạn nhưng còn tồn tại trong bucket phụ vì job chỉ xóa bucket chính.
-- Link tải vẫn dùng được trên một đường đi cũ; gateway mới không quản lý đường này.
-- Một số log của sự kiện đang điều tra sắp đến kỳ purge.
-- Registry legal hold chưa được liên kết với scheduled purge.
-- Dashboard purge hiện “SUCCESS” nhưng không thống kê các bản sao bị bỏ sót.
+- Expired temporary CSVs still persist in a secondary bucket because the purge job targets only the primary bucket.
+- Download links remain active via an old ingress route not governed by the new gateway.
+- Several logs tied to the investigated incident are approaching scheduled purge.
+- The legal-hold registry is not integrated with the scheduled purge job.
+- The purge dashboard displays `SUCCESS` without tracking missed copies.
 
-### Phân tích rủi ro
+### Risk Analysis
 
-| Finding | Hậu quả có thể xảy ra | Điều cần xác minh |
+| Finding | Potential Consequence | What Needs Verification |
 | --- | --- | --- |
-| F-RET-01: bucket phụ giữ CSV quá hạn | Tăng bề mặt lộ dữ liệu ngoài hạn cần thiết | Inventory các bucket, object age, IAM, link và kết quả purge |
-| F-RET-02: đường tải cũ còn hiệu lực | Truy cập được file hết hạn hoặc trái quyền | Runtime ingress, signed URL, test tải sau hết hạn |
-| F-RET-03: log sắp bị xóa khi đang điều tra | Mất khả năng đối chiếu sự kiện trong vụ việc | Căn cứ và phạm vi hold, thời điểm hiệu lực, quyền ban hành |
-| F-RET-04: purge không kiểm tra hold | Có thể xóa dữ liệu cần bảo quản | Test hold, concurrency, version rule và log job |
-| F-RET-05: dashboard báo thành công không có đối soát | False assurance, finding tồn tại kéo dài | Reconciliation giữa danh sách nguồn và dữ liệu thực còn |
+| `F-RET-01`: secondary bucket keeps expired CSVs | Widens data exposure window unnecessarily | Bucket inventory, object ages, IAM, links, and purge outputs |
+| `F-RET-02`: legacy download route remains live | Expired or unauthorized file downloads possible | Runtime ingress, signed URLs, post-expiry download tests |
+| `F-RET-03`: investigation logs near deletion | Loss of event correlation for the incident | Hold basis and scope, effective time, issuing authority |
+| `F-RET-04`: purge ignores holds | Could destroy preserved evidence | Hold tests, concurrency, rule versions, and job logs |
+| `F-RET-05`: dashboard reports success without reconciliation | False assurance; persistent undetected gaps | Source-to-store inventory reconciliation |
 
-### Kế hoạch khắc phục
+### Remediation Plan
 
-1. **Khoanh vùng và bảo vệ hiện vật:** đánh giá nguy cơ hiện tại, giới hạn truy cập bucket/link nếu cần; điều tra log theo quyền và quy trình cho phép. Đối với dữ liệu cần bảo toàn, xác minh hold hợp lệ trước khi xóa.
-2. **Sửa data inventory:** thêm bucket phụ, đường tải cũ và mọi storage/backup liên quan; xác định owner của từng bản sao.
-3. **Sửa control:** bổ sung purge/reconciliation ở bucket phụ; vô hiệu hóa đường tải cũ theo chính sách; liên kết hold registry với bước quyết định xóa trong cơ chế đồng bộ phù hợp.
-4. **Viết negative tests:** file hết hạn không truy cập được; file chưa hết hạn vẫn tải hợp lệ; file đang hold được giữ; thiếu metadata dẫn đến review, không bị xóa mù.
-5. **Kiểm tra production:** đối chiếu commit/build, cấu hình job, IAM, bucket policy, deployment và kết quả chạy trên môi trường thực; kiểm tra backup lifecycle riêng.
-6. **Đánh giá bằng chứng và đóng finding:** assessor xác minh kết quả, lưu bằng chứng trước/sau, xác định còn dữ liệu nào ngoài phạm vi và residual risk cần quyết định.
+1. **Contain and preserve artifacts:** assess current exposure, lock down buckets/links as needed; inspect logs under authorized procedures. For data needing preservation, verify valid holds before any deletion.
+2. **Fix data inventory:** add the secondary bucket, legacy download route, and all related stores/backups; assign copy owners.
+3. **Fix controls:** extend purge/reconciliation to secondary buckets; decommission legacy download routes per policy; connect the hold registry to the deletion decision step with proper synchronization.
+4. **Add negative tests:** expired files reject access; unexpired files download validly; held files survive purge; missing metadata routes to review rather than blind deletion.
+5. **Verify production:** reconcile commits/builds, job configs, IAM, bucket policies, deployments, and live runs; inspect backup lifecycle separately.
+6. **Evaluate evidence and close findings:** assessor verifies before/after evidence, identifies out-of-scope data, and documents residual risk decisions.
 
-**Không nên khắc phục bằng cách tắt toàn bộ purge vô thời hạn.** Cần thu hẹp hold đúng phạm vi và kiểm soát quyền, tránh biến một yêu cầu bảo quản chứng cứ thành lý do giữ mọi dữ liệu mãi mãi.
+**Never remediate by shutting off all purges indefinitely.** Scope holds narrowly with access control rather than turning one preservation order into permanent hoarding.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-**Tình huống:** nền tảng thương mại điện tử có một service Java lưu thông tin đơn hàng, bản export CSV, security logs, cache Redis và backup. Nhóm sản phẩm muốn xóa tất cả dữ liệu tài khoản ngay khi người dùng đóng tài khoản. Nhóm điều tra muốn giữ tất cả log vô thời hạn. Nhóm vận hành đề xuất chỉ cần bật TTL của Redis và lifecycle rule cho storage.
+**Scenario:** An e-commerce platform runs a Java service storing orders, CSV exports, security logs, Redis caches, and backups. Product wants to wipe all user data immediately upon account closure. Investigators want to keep all logs indefinitely. Operations proposes just turning on Redis TTL and cloud storage lifecycle rules.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao ba đề xuất trên **chưa đủ điều kiện** để trở thành chính sách retention đáng tin?
-2. Hãy lập danh mục ít nhất **năm loại dữ liệu/bản sao**; với mỗi loại, ghi mục đích, owner, trigger bắt đầu hạn và phương án xử lý khi hết hạn. Không cần tự đặt một thời hạn mang tính pháp lý.
-3. Viết **bốn yêu cầu có thể kiểm thử** để phân biệt lưu đủ hạn, xóa đúng hạn, tôn trọng hold và xử lý backup/restore.
-4. Đề xuất test cho **race condition**: một legal hold được ban hành trong lúc purge job chuẩn bị xóa dữ liệu.
-5. Nêu bộ bằng chứng tối thiểu để một auditor kết luận **file CSV tạm được xử lý đúng vòng đời** trong phạm vi production.
-6. Phân công Developer, Ops/SRE, Security, Data Owner, Legal/Privacy và Risk Owner trong quá trình xử lý xung đột hoặc ngoại lệ.
+1. Why are those three proposals **insufficient** to form a trustworthy retention policy?
+2. Build a catalog of at least **five data/copy types**; for each, record purpose, owner, start trigger, and end-of-life action (without inventing legal mandates).
+3. Write **four testable requirements** covering minimum retention, timely deletion, hold compliance, and backup/restore handling.
+4. Propose a test for the **race condition** where a legal hold is issued while the purge job prepares to delete records.
+5. Specify minimum evidence for an auditor to conclude **temporary CSV files follow their full lifecycle** in production scope.
+6. Assign responsibilities across Developer, Ops/SRE, Security, Data Owner, Legal/Privacy, and Risk Owner when handling conflicts or exceptions.
 
-### Hướng giải quyết
+### Solution Guidance
 
-- **Không xóa tất cả theo một trigger:** hồ sơ giao dịch, dữ liệu cá nhân, log và bản xuất có thể có mục đích và ràng buộc khác nhau. Cần phân loại và xác định quy tắc áp dụng trước khi xử lý.
-- **Không giữ toàn bộ log vô thời hạn:** mục đích và giới hạn lưu cần được review; log có thể chứa dữ liệu nhạy cảm và phải có quản lý quyền, che dữ liệu và ngày hủy theo chính sách.
-- **Không chỉ dựa vào TTL:** Redis và storage không bao phủ database, search, backup, nhà cung cấp hoặc trường hợp hold; TTL cũng có thể không đồng nghĩa xóa tức thời.
-- **Trường hợp hold:** job chọn ứng viên trước nhưng phải đối chiếu hold ở điểm quyết định xóa có kiểm soát; một test tích hợp nên chứng minh hold được ban hành đúng lúc ngăn hành động xóa không hợp lệ.
-- **Evidence:** metadata đối tượng và version rule, test ở biên hạn, purge run có ID, kết quả đối soát storage, negative access test, backup lifecycle, bản ghi hold/reviewer và deployment reference.
-- **Quyết định:** Data Owner cùng Legal/Privacy xác định căn cứ; Security phân tích rủi ro; Developer/Ops triển khai và vận hành; Risk Owner hoặc thẩm quyền phù hợp phê duyệt phần rủi ro tồn dư; audit đối chiếu độc lập theo nhiệm vụ.
+- **Do not wipe everything on one trigger:** transaction records, personal data, logs, and exports carry distinct purposes and constraints. Classify and apply rules before acting.
+- **Do not retain all logs forever:** purposes and retention bounds need review; logs can hold sensitive info and require access controls, redaction, and policy-driven disposal dates.
+- **Do not rely solely on TTL:** Redis and object lifecycle rules miss databases, search, backups, vendors, and holds; TTLs also may not guarantee instant erasure.
+- **Hold race condition:** candidate selection runs earlier, yet the deletion checkpoint must re-query holds under controlled synchronization; integration tests should prove a timely hold blocks invalid deletion.
+- **Evidence:** object metadata and rule versions, boundary tests, purge run IDs, storage reconciliation results, negative access tests, backup lifecycles, hold/reviewer records, and deployment references.
+- **Decisions:** Data Owner and Legal/Privacy confirm basis; Security evaluates risk; Developer/Ops implement and run; Risk Owner or delegated authority approves residual risk; audit independently reconciles per mandate.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Nhận định sai | Vấn đề | Thực hành phù hợp |
+| Misconception | Problem | Better Practice |
 | --- | --- | --- |
-| “Có trường `expiresAt` nên data đã được xóa đúng hạn.” | Metadata không chứng minh thao tác xóa và bản sao | Xác minh job, storage, quyền truy cập và đối soát |
-| “Chỉ cần xóa database row.” | Có thể còn cache, storage, search, backup hoặc vendor copy | Data flow inventory và lifecycle cho từng store |
-| “Backup không cần retention vì chỉ dùng để restore.” | Backup cũng chứa dữ liệu, có quyền, thời hạn và rủi ro riêng | Backup policy, expiry, restore testing và kiểm tra sau restore |
-| “Audit yêu cầu giữ tất cả log mãi mãi.” | Không có mục đích/giới hạn cụ thể, tăng exposure | Phân loại evidence, retention đã phê duyệt và kiểm tra toàn vẹn |
-| “Có legal hold nên không bao giờ được xóa.” | Hold có phạm vi, thẩm quyền và điều kiện chấm dứt | Registry, review định kỳ, dỡ hold và đánh giá lại |
-| “Thay YAML policy là runtime đổi ngay.” | Bản deploy, job config, object lifecycle và các nơi lưu có thể khác | Đối chiếu version, deployment, actual config và test |
-| “Một job `SUCCESS` chứng minh mọi object hết hạn đã được xóa.” | Có thể bỏ sót bucket, partition, retry hoặc bản sao | Reconciliation và kiểm tra ngẫu nhiên có phạm vi |
-| “Cho người vận hành tự rút ngắn thời hạn vì thiếu dung lượng.” | Có thể xóa mất chứng cứ hoặc dữ liệu phải lưu | Thay đổi có đánh giá tác động, approval và retest |
-| “Giữ lại payload trong log xóa là cách làm bằng chứng tốt nhất.” | Tạo thêm bản sao dữ liệu nhạy cảm không quản lý | Lưu metadata, identifier phù hợp và proof không tái lưu toàn bộ nội dung |
-| “Đã được chấp nhận ngoại lệ thì control đạt.” | Chấp nhận rủi ro không thay đổi trạng thái kỹ thuật | Báo rõ control fail/inconclusive, ngoại lệ và rủi ro còn lại |
+| "Having an `expiresAt` field means data is deleted on time." | Metadata does not prove deletion jobs or copy cleanup | Verify jobs, storage, access controls, and reconciliation |
+| "Just delete the database row." | Copies may remain in caches, storage, search, backups, or vendors | Maintain data-flow inventories and per-store lifecycles |
+| "Backups need no retention because they are only for restores." | Backups hold live data with distinct access, timing, and exposure risks | Enforce backup policies, expiration, restore drills, and post-restore checks |
+| "Audits require keeping every log forever." | Lacks specific purpose/bounds and widens breach exposure | Classify evidence, apply approved retention, and verify integrity |
+| "A legal hold means never deleting anything." | Holds have explicit scope, authority, and end conditions | Maintain a hold registry, periodic reviews, lift workflows, and re-evaluation |
+| "Editing the YAML policy updates runtime immediately." | Deployments, job configs, object lifecycles, and stores can diverge | Reconcile versions, deployments, live configs, and tests |
+| "A `SUCCESS` job means all expired objects are gone." | May omit buckets, partitions, retries, or copies | Reconcile stores and run scoped spot checks |
+| "Let ops shorten retention whenever disk fills up." | Risks erasing required evidence or regulated records | Require impact analysis, approvals, and retesting for changes |
+| "Saving full deleted payloads in deletion logs is best for proof." | Creates an unmanaged duplicate store of sensitive data | Log metadata, safe identifiers, and proof without copying payloads |
+| "An approved exception makes the control pass." | Risk acceptance does not fix technical non-compliance | Report fail/inconclusive status, the exception, and residual risk clearly |
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Retention policy** quy định mục đích, phạm vi, thời hạn, điều kiện, cách xử lý, trách nhiệm và bằng chứng cho **toàn vòng đời dữ liệu**.
-- Phải đồng thời kiểm soát rủi ro **giữ quá lâu** và **xóa quá sớm**; audit logs, CSV tạm, dữ liệu nghiệp vụ và backup không mặc nhiên có chung hạn.
-- **Legal/preservation hold** chỉ có hiệu lực trong phạm vi được duyệt; thay đổi và dỡ hold cần được theo dõi, đặc biệt khi cạnh tranh với purge job.
-- **TTL, metadata và dashboard xanh không đủ chứng minh đã xóa**; cần kiểm tra ở các bản sao, trên bản triển khai thật, với kết quả và giới hạn rõ.
-- Security assurance liên kết **rủi ro → yêu cầu → control → test → evidence → audit/finding → khắc phục/retest**, kể cả với chính sách retention.
-- Retention là **trách nhiệm phối hợp** của Data Owner, Legal/Privacy, Security, Developer, Ops, Risk Owner và Audit; thay đổi phải được đánh giá lại liên tục khi dữ liệu, nghĩa vụ, hệ thống và bằng chứng thay đổi.
+- **Retention policy** governs purpose, scope, duration, conditions, handling, accountability, and evidence across the **entire data lifecycle**.
+- Simultaneously manage risks of **over-retention** and **premature deletion**; audit logs, temporary CSVs, business records, and backups rarely share one identical duration.
+- **Legal/preservation holds** apply strictly within approved scope; edits and lifting require tracking, especially against concurrent purge jobs.
+- **TTLs, metadata, and green dashboards do not prove deletion**; verify across copies and live deployments with clear results and limitations.
+- Security assurance links **risks → requirements → controls → tests → evidence → audits/findings → remediation/retests**, including for retention policy.
+- Retention is a **shared responsibility** across Data Owner, Legal/Privacy, Security, Developer, Ops, Risk Owner, and Audit; continuously re-evaluate as data, obligations, systems, and evidence evolve.

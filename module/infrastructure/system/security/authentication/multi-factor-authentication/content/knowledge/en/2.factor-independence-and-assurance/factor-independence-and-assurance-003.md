@@ -1,562 +1,562 @@
-# Mật khẩu cộng PIN không tạo thành hai yếu tố độc lập
+# Password Plus PIN Does Not Create Two Independent Factors
 
-## 1. Mục tiêu: đếm đúng yếu tố xác thực, không đếm ô nhập liệu
+## 1. Goal: Count Real Authentication Factors, Not Input Boxes
 
-Một trang đăng nhập yêu cầu người dùng nhập **mật khẩu** ở bước thứ nhất, sau đó nhập thêm **PIN sáu chữ số** ở bước thứ hai. Giao diện có hai màn hình, hai lần kiểm tra và hai giá trị bí mật khác nhau. Liệu đây có phải xác thực đa yếu tố (Multi-Factor Authentication — MFA)?
+A login page asks the user to enter a **password** in the first step, then a **six-digit PIN** in the second step. The interface has two screens, two checks, and two different secret values. Is this Multi-Factor Authentication (MFA)?
 
-**Không, nếu cả mật khẩu và PIN đều là những bí mật người dùng phải nhớ và gửi đến hệ thống để xác minh.** Cả hai cùng thuộc nhóm **“thứ bạn biết” (something you know)**. Hệ thống đang dùng **hai thông tin xác thực cùng một loại yếu tố**, không phải hai yếu tố độc lập.
+**No, if both the password and the PIN are secrets the user must remember and send to the system for verification.** Both belong to the **"something you know"** category. The system is using **two credentials of the same factor type**, not two independent factors.
 
-Điều đáng chú ý là **tên gọi “PIN” không đủ để kết luận về thiết kế xác thực**. Một PIN cố định nhập vào website khác với PIN được kiểm tra cục bộ trên khóa bảo mật nhằm mở quyền sử dụng khóa mật mã. Trong trường hợp thứ hai, hệ thống có thể xác thực đồng thời **quyền kiểm soát một thiết bị giữ khóa** và **một yếu tố kích hoạt**, qua một giao thức an toàn. Bài học sẽ phân tích rõ sự khác biệt đó.
+Notice that **the label "PIN" alone is not enough to judge an authentication design**. A static PIN typed into a website differs from a PIN checked locally on a security key to unlock cryptographic key usage. In the second case, the system can verify both **control of a key-holding device** and **an activation factor** through a secure protocol. This lesson analyzes that distinction clearly.
 
-Đây là bài trong chương **Tính độc lập và mức bảo đảm xác thực** của module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, nhằm **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Phạm vi là **an ninh xác thực nói chung**, áp dụng cho tài khoản, dịch vụ, thiết bị và quy trình quản lý danh tính; **không gắn với một ngôn ngữ lập trình hay framework cụ thể**.
+This is a lesson in the **Factor Independence and Assurance** chapter of the `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` module, aimed at **understanding the nature of multi-factor authentication and related factors**. The scope is **general authentication security**, applicable to accounts, services, devices, and identity management workflows; **it is not tied to any programming language or framework**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân loại mật khẩu, PIN, mã OTP, khóa bảo mật, thiết bị và sinh trắc học theo **bằng chứng xác thực thực sự**.
-2. Giải thích vì sao hai bí mật cùng loại không đáp ứng nguyên tắc đa yếu tố.
-3. Phân biệt **PIN đăng nhập do máy chủ kiểm tra** và **PIN kích hoạt authenticator được kiểm tra cục bộ**.
-4. Nhận ra sự khác nhau giữa số **bước đăng nhập**, số **bí mật** và số **yếu tố độc lập**.
-5. Đánh giá kịch bản tấn công chung, điểm lỗi chung và rủi ro đánh cắp tài khoản.
-6. Hiểu quan hệ giữa MFA và **Authentication Assurance Level (AAL)** theo NIST SP 800-63B-4.
-7. Đưa ra tiêu chí kiểm tra một luồng đăng nhập trước khi gọi nó là MFA.
+1. Classify passwords, PINs, OTP codes, security keys, devices, and biometrics by their **actual authentication evidence**.
+2. Explain why two secrets of the same type do not satisfy multi-factor principles.
+3. Distinguish a **server-verified login PIN** from a **locally verified authenticator activation PIN**.
+4. Recognize the difference between the number of **login steps**, number of **secrets**, and number of **independent factors**.
+5. Evaluate common attack scenarios, shared failure points, and account takeover risks.
+6. Understand the relationship between MFA and **Authentication Assurance Level (AAL)** under NIST SP 800-63B-4.
+7. Establish criteria to inspect a login flow before calling it MFA.
 
-> **Kết luận trung tâm:** Mật khẩu + PIN ghi nhớ = **kiến thức + kiến thức**. Hệ thống có thể thêm một lớp xác minh, nhưng **không trở thành MFA chỉ vì có hai ô hoặc hai màn hình**.
+> **Core conclusion:** Password + memorized PIN = **knowledge + knowledge**. The system may add an extra verification layer, yet **does not become MFA simply by having two fields or two screens**.
 
-## 2. Khái niệm nền tảng: yếu tố, authenticator và bằng chứng
+## 2. Foundational Concepts: Factor, Authenticator, and Evidence
 
-### 2.1. Ba loại yếu tố xác thực
+### 2.1. Three Authentication Factor Categories
 
-Trong cách phân loại thông dụng của NIST, ba loại yếu tố là:
+In NIST's standard classification, the three factor categories are:
 
-| Loại yếu tố | Tên tiếng Anh | Ví dụ | Cần chứng minh điều gì? |
+| Factor Category | English Name | Examples | What Must Be Proven? |
 | --- | --- | --- | --- |
-| **Kiến thức** | Something you know | Mật khẩu, passphrase, PIN được nhớ | Người xác thực biết bí mật hoặc thông tin đã đăng ký |
-| **Sở hữu/kiểm soát** | Something you have | Thiết bị giữ khóa mật mã, khóa bảo mật phần cứng, thẻ thông minh, thiết bị tạo OTP đã ràng buộc | Người xác thực kiểm soát authenticator đã được đăng ký |
-| **Đặc điểm sinh trắc** | Something you are | Vân tay, khuôn mặt, mống mắt dùng để kích hoạt authenticator | Có đặc điểm sinh trắc phù hợp trong quy trình kiểm tra được bảo vệ |
+| **Knowledge** | Something you know | Password, passphrase, memorized PIN | The claimant knows a registered secret or information |
+| **Possession/Control** | Something you have | Device holding a cryptographic key, hardware security key, smart card, bound OTP-generating device | The claimant controls a registered authenticator |
+| **Inherence (Biometrics)** | Something you are | Fingerprint, face, iris used to activate an authenticator | Matching biometric traits within a protected verification flow |
 
-Một **authenticator** là phương tiện dùng để chứng minh quyền kiểm soát một hoặc nhiều yếu tố thông qua giao thức xác thực. Ví dụ, khóa bảo mật có thể giữ private key và yêu cầu PIN cục bộ trước khi ký một challenge.
+An **authenticator** is the means used to prove control of one or more factors through an authentication protocol. For instance, a security key may hold a private key and require a local PIN before signing a challenge.
 
-Không phải mọi thông tin “khác nhau” đều là loại yếu tố khác nhau. Các ví dụ như **câu hỏi bảo mật**, tên thú cưng, mật khẩu thứ hai hoặc PIN tĩnh đều thuộc kiểu kiến thức. Các thông tin như **vị trí đăng nhập, địa chỉ IP, thời gian trong ngày hoặc dấu vân tay thiết bị theo nghĩa fingerprint trình duyệt** thường là *tín hiệu rủi ro/ngữ cảnh*; không tự động trở thành yếu tố xác thực độc lập.
+Not every "different" piece of information is a different factor type. Examples like **security questions**, pet names, a second password, or a static PIN all fall under knowledge. Details such as **login location, IP address, time of day, or passive browser device fingerprints** are typically *risk/contextual signals*; they do not automatically become independent authentication factors.
 
-**Lưu ý về sinh trắc:** Trong mô hình assurance của NIST, sinh trắc học không được xem là authenticator độc lập có thể thay thế bằng chứng sở hữu. Nó được dùng cùng **authenticator vật lý** và cơ chế so khớp phù hợp. Một nút “đăng nhập bằng khuôn mặt” không đủ để kết luận AAL hay MFA nếu không biết cơ chế và bằng chứng phía sau.
+**Note on biometrics:** In NIST's assurance model, biometrics are not viewed as a standalone authenticator capable of replacing possession evidence. They are used alongside a **physical authenticator** and an appropriate matching mechanism. A "sign in with face" button is insufficient to determine AAL or MFA without knowing the underlying mechanism and evidence.
 
-### 2.2. Phân biệt bốn khái niệm dễ lẫn
+### 2.2. Distinguishing Four Easily Confused Concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Key Question | Examples |
 | --- | --- | --- |
-| **Secret** (bí mật) | Giá trị nào cần giữ kín? | Mật khẩu tài khoản, PIN tĩnh |
-| **Factor** (yếu tố) | Loại bằng chứng về người đăng nhập là gì? | Kiến thức, sở hữu, sinh trắc |
-| **Authenticator** | Phương tiện nào tạo bằng chứng cho verifier? | Khóa FIDO2, ứng dụng OTP có seed, mật khẩu |
-| **Authentication step** (bước xác thực) | Giao diện hoặc hệ thống kiểm tra mấy lần? | Màn hình nhập mật khẩu rồi màn hình nhập PIN |
+| **Secret** | Which value must be kept confidential? | Account password, static PIN |
+| **Factor** | What type of evidence about the claimant is it? | Knowledge, possession, inherence |
+| **Authenticator** | Which medium produces evidence for the verifier? | FIDO2 key, seeded OTP app, password |
+| **Authentication step** | How many times does the UI or system check? | Password screen followed by PIN screen |
 
-Số secrets ≠ số factors. Số màn hình ≠ số factors. Thậm chí **một thao tác xác thực duy nhất** bằng authenticator đa yếu tố có thể chứng minh hai yếu tố, nếu giao thức thực sự yêu cầu cả hai.
+Number of secrets ≠ number of factors. Number of screens ≠ number of factors. Even **a single authentication action** with a multi-factor authenticator can prove two factors if the protocol genuinely enforces both.
 
-### 2.3. Khái niệm “độc lập” trong ngữ cảnh MFA
+### 2.3. The Concept of "Independence" in MFA
 
-Hai yếu tố độc lập về **loại bằng chứng** khi chúng kiểm tra **hai lớp kiểm soát khác nhau**. Ví dụ:
+Two factors are independent in **evidence type** when they test **two different layers of control**. For example:
 
-- Mật khẩu chứng minh người dùng biết một bí mật.
-- Khóa bảo mật chứng minh người dùng kiểm soát private key đã ràng buộc với tài khoản.
+- A password proves the user knows a secret.
+- A security key proves the user controls a private key bound to the account.
 
-Kẻ chỉ biết mật khẩu không mặc nhiên sở hữu private key. Ngược lại, lấy được thiết bị nhưng không có yếu tố kích hoạt có thể chưa đủ dùng khóa.
+An attacker who only knows the password does not automatically possess the private key. Conversely, obtaining the device without the activation factor may be insufficient to use the key.
 
-Tuy nhiên, **khác loại yếu tố chưa bảo đảm hoàn toàn độc lập trước mọi kịch bản tấn công**. Nếu cả mật khẩu và seed OTP được lưu trong cùng một máy đã nhiễm mã độc, chúng có thể bị đánh cắp cùng lúc. Do đó, cần xét cả **phân loại yếu tố** và **khả năng bị xâm phạm chung**.
+However, **distinct factor types do not guarantee complete independence against all attack scenarios**. If both a password and an OTP seed are stored on the same malware-infected machine, they can be stolen together. Thus, you must evaluate both **factor classification** and **shared compromise exposure**.
 
-## 3. Chứng minh: mật khẩu + PIN cố định vẫn là một loại yếu tố
+## 3. Proof: Password + Static PIN Remains One Factor Category
 
-Giả sử hệ thống yêu cầu:
+Suppose a system requires:
 
-1. Người dùng nhập mật khẩu `RiverStone!47`.
-2. Hệ thống kiểm tra mật khẩu trên máy chủ.
-3. Người dùng nhập PIN tĩnh `583214`.
-4. Máy chủ so sánh PIN với giá trị đã đăng ký.
-5. Nếu cả hai đúng, hệ thống tạo phiên đăng nhập.
+1. User enters password `RiverStone!47`.
+2. System checks the password on the server.
+3. User enters static PIN `583214`.
+4. Server compares the PIN with a registered value.
+5. If both match, the system creates a login session.
 
-Hai giá trị trên chỉ là **dữ liệu minh họa**, không phải bí mật nên sử dụng cho tài khoản thật.
+Both values above are **illustrative dummy data**, not secrets to be used for real accounts.
 
-Phân loại:
+Classification:
 
 ```text
-Mật khẩu tài khoản
-    └── Người dùng biết -> YẾU TỐ KIẾN THỨC
+Account password
+    └── User knows -> KNOWLEDGE FACTOR
 
-PIN cố định tài khoản
-    └── Người dùng biết -> YẾU TỐ KIẾN THỨC
+Static account PIN
+    └── User knows -> KNOWLEDGE FACTOR
 
-Hai lần nhập/kiểm tra
-    └── Hai bằng chứng cùng loại -> KHÔNG PHẢI MFA
+Two inputs / checks
+    └── Two pieces of evidence of the same type -> NOT MFA
 ```
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A["Người dùng"] --> B["Bước 1: nhập mật khẩu"]
-    A --> C["Bước 2: nhập PIN tĩnh"]
-    B --> D["Máy chủ kiểm tra secret kiến thức #1"]
-    C --> E["Máy chủ kiểm tra secret kiến thức #2"]
-    D --> F{"Cả hai đúng?"}
+    A["User"] --> B["Step 1: enter password"]
+    A --> C["Step 2: enter static PIN"]
+    B --> D["Server checks knowledge secret #1"]
+    C --> E["Server checks knowledge secret #2"]
+    D --> F{"Both correct?"}
     E --> F
-    F -->|Có| G["Cấp phiên đăng nhập"]
-    F -->|Không| H["Từ chối"]
-    G --> I["Kết luận: 2 bí mật, 1 loại yếu tố"]
+    F -->|Yes| G["Issue login session"]
+    F -->|No| H["Reject"]
+    G --> I["Conclusion: 2 secrets, 1 factor category"]
 ```
 
-Theo [NIST SP 800-63-4, mục Authenticators](https://pages.nist.gov/800-63-4/sp800-63.html), nhiều phương thức cùng một yếu tố vẫn thuộc **xác thực một yếu tố** về mặt phân loại; NIST đưa chính **PIN do người dùng tạo cùng mật khẩu** làm ví dụ không hình thành hai yếu tố. [OWASP MFA Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) cũng nhấn mạnh kết luận này.
+According to [NIST SP 800-63-4, Authenticators section](https://pages.nist.gov/800-63-4/sp800-63.html), multiple mechanisms of the same factor type remain **single-factor authentication** by classification; NIST explicitly cites a **user-chosen PIN alongside a password** as an example that does not form two factors. The [OWASP MFA Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) underscores the same conclusion.
 
-### 3.1. Hai bí mật khác nhau có hoàn toàn vô ích?
+### 3.1. Are Two Different Secrets Completely Useless?
 
-Không nhất thiết. Nếu hai bí mật được tạo độc lập, lưu trữ đúng cách và bị kiểm tra với rate limiting, người tấn công chỉ biết một bí mật có thể chưa đăng nhập được. **Đây là lớp kiểm soát bổ sung trong cùng nhóm kiến thức**.
+Not necessarily. If two secrets are independently generated, properly stored, and checked with rate limiting, an attacker knowing only one secret may not yet log in. **This is an additional control layer within the same knowledge group**.
 
-Nhưng lợi ích này khác bản chất MFA:
+Still, this benefit differs fundamentally from MFA:
 
-- Một trang giả mạo có thể hỏi và lấy **cả mật khẩu lẫn PIN** trong cùng phiên.
-- Người dùng thường ghi hoặc lưu cả hai gần nhau, tạo **điểm lỗi chung**.
-- Mã độc hoặc keylogger có thể thấy cả hai khi được nhập.
-- Người dùng có thể chọn PIN dễ đoán, tạo khóa xác thực yếu.
-- Quy trình quên PIN có thể dựa trên chính mật khẩu hoặc email đã bị chiếm, khiến lớp thứ hai không có giá trị đáng kể.
+- A phishing site can ask for and capture **both password and PIN** in the same session.
+- Users often write down or store both near each other, creating a **common point of failure**.
+- Malware or keyloggers can observe both when typed.
+- Users may pick guessable PINs, creating a weak verification gate.
+- A forgot-PIN flow may rely on that same password or a compromised email, leaving the second layer with negligible value.
 
-Do đó, không nên gọi đây là “2FA” để báo cáo tuân thủ, không xem như đáp ứng yêu cầu MFA và không sử dụng nó làm lý do bỏ qua một authenticator độc lập.
+Therefore, do not label this "2FA" in compliance reports, do not treat it as satisfying MFA mandates, and do not use it as a reason to omit an independent authenticator.
 
-### 3.2. “Hai mật khẩu ở hai hệ thống khác nhau” có phải hai yếu tố?
+### 3.2. Are "Two Passwords on Two Different Systems" Two Factors?
 
-Vẫn **không**, nếu cả hai chỉ kiểm tra bí mật người dùng biết. Dù mật khẩu thứ nhất được kiểm tra bởi dịch vụ A và mật khẩu thứ hai bởi dịch vụ B, hệ thống vẫn dùng **kiến thức + kiến thức**. Phân tách kho lưu và quản trị có thể giảm rủi ro lộ chung, nhưng không làm đổi **loại yếu tố**.
+Still **no**, if both merely check a secret the user knows. Even if the first password is verified by service A and the second by service B, the flow still uses **knowledge + knowledge**. Separating storage and administration can reduce shared exposure, yet does not change the **factor category**.
 
-### 3.3. PIN dài, được sinh ngẫu nhiên có trở thành yếu tố sở hữu không?
+### 3.3. Does a Long, Randomly Generated PIN Become a Possession Factor?
 
-Không. **Độ dài, độ ngẫu nhiên và nơi lưu trữ** ảnh hưởng đến sức mạnh bí mật nhưng không tự làm thay đổi phân loại. Một PIN 20 chữ số mà người dùng phải nhớ và nhập trực tiếp vào verifier vẫn là yếu tố kiến thức. Ngược lại, một mã OTP 6 chữ số từ thiết bị đã đăng ký có thể cung cấp bằng chứng sở hữu thiết bị — vì **nguồn gốc và cơ chế xác minh**, không phải vì độ dài sáu chữ số.
+No. **Length, randomness, and storage location** affect secret strength without automatically altering classification. A 20-digit PIN that a user must memorize and type directly into the verifier remains a knowledge factor. Conversely, a 6-digit OTP code from a registered device can provide possession evidence—because of its **origin and verification mechanism**, not because it has six digits.
 
-## 4. Ngoại lệ quan trọng: PIN để kích hoạt authenticator giữ khóa
+## 4. Important Exception: PIN to Activate a Key-Holding Authenticator
 
-Giờ xét tình huống khác:
+Now examine a different scenario:
 
-1. Người dùng có khóa bảo mật FIDO2 hoặc thẻ thông minh đã đăng ký với dịch vụ.
-2. Thiết bị chứa **khóa mật mã** liên quan đến tài khoản; máy chủ không cần nhận private key.
-3. Thiết bị yêu cầu người dùng nhập **PIN cục bộ** hoặc so khớp sinh trắc trước khi được sử dụng.
-4. Sau khi kích hoạt, thiết bị ký hoặc tạo bằng chứng mật mã cho challenge của dịch vụ.
-5. Máy chủ xác minh bằng chứng phù hợp với khóa công khai/định danh đã đăng ký và ngữ cảnh yêu cầu.
+1. The user has a FIDO2 security key or smart card registered with the service.
+2. The device holds a **cryptographic key** associated with the account; the server never needs the private key.
+3. The device requires the user to enter a **local PIN** or pass a biometric check before use.
+4. Once activated, the device signs or generates cryptographic proof for the service's challenge.
+5. The server verifies the proof against the registered public key/identifier and request context.
 
-Ở đây có hai lớp:
+Here there are two layers:
 
-- **Sở hữu/kiểm soát:** thiết bị giữ khóa mật mã (something you have).
-- **Kiến thức hoặc sinh trắc:** PIN/bằng chứng sinh trắc để kích hoạt việc sử dụng authenticator (something you know/are).
+- **Possession/Control:** the device holding the cryptographic key (something you have).
+- **Knowledge or inherence:** PIN/biometric evidence to activate use of the authenticator (something you know/are).
 
-Nếu giao thức và thiết bị **thực sự thực thi yêu cầu kích hoạt**, luồng có thể là **multi-factor cryptographic authentication** dù người dùng chỉ tương tác với một authenticator.
+If the protocol and device **genuinely enforce activation**, the flow can constitute **multi-factor cryptographic authentication** even though the user interacts with only one authenticator.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant V as Dịch vụ xác thực
-    participant A as Khóa/Authenticator
-    V->>A: Challenge gắn với yêu cầu xác thực
-    A->>U: Yêu cầu PIN hoặc sinh trắc cục bộ
-    U->>A: Cung cấp yếu tố kích hoạt
-    A->>A: Xác minh kích hoạt và dùng khóa bí mật
-    A-->>V: Bằng chứng mật mã gắn challenge
-    V->>V: Xác minh chữ ký, challenge, origin/RP ID và policy
-    V-->>U: Chấp nhận hoặc từ chối
+    participant U as User
+    participant V as Authentication Service
+    participant A as Key / Authenticator
+    V->>A: Challenge bound to authentication request
+    A->>U: Request local PIN or biometrics
+    U->>A: Provide activation factor
+    A->>A: Verify activation and use private key
+    A-->>V: Cryptographic proof bound to challenge
+    V->>V: Verify signature, challenge, origin/RP ID, and policy
+    V-->>U: Accept or reject
 ```
 
-**Điểm phân biệt:** PIN ở ví dụ này **không chỉ là bí mật thứ hai gửi đến website**. Nó được dùng **tại authenticator hoặc thiết bị liên quan** để mở quyền sử dụng một khóa đã đăng ký. Bằng chứng về yếu tố sở hữu đến từ **quyền kiểm soát khóa và giao thức xác minh**, không đến từ con số PIN.
+**The distinguishing point:** the PIN in this example **is not merely a second secret sent to the website**. It is used **at the authenticator or associated device** to unlock use of a registered key. Possession evidence comes from **control of the key and the verification protocol**, not from the PIN digits themselves.
 
-Trong [NIST SP 800-63B-4, phần Activation Secrets](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/), PIN cục bộ như vậy được gọi là **activation secret**. Nó phải nằm trong authenticator và thiết bị liên quan, không được gửi đến verifier trung tâm như một mật khẩu tài khoản thông thường.
+In [NIST SP 800-63B-4, Activation Secrets](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/), such a local PIN is called an **activation secret**. It must remain within the authenticator and associated device rather than being transmitted to the central verifier like a regular account password.
 
-### 4.1. Không phải cứ “nhập PIN để mở khóa điện thoại” là website đã dùng MFA
+### 4.1. "Entering a PIN to Unlock a Phone" Does Not Mean the Website Uses MFA
 
-Một trường hợp dễ nhầm:
+A common misconception:
 
-1. Người dùng nhập PIN để mở màn hình điện thoại.
-2. Mở trình duyệt.
-3. Đăng nhập website chỉ bằng một mật khẩu tài khoản.
+1. User enters a PIN to unlock the phone screen.
+2. Opens the browser.
+3. Signs into a website using only an account password.
 
-Website **không tự nhận được bằng chứng mật mã** chứng minh quyền kiểm soát authenticator chỉ vì điện thoại đã được mở khóa. Phải xem **giao thức đăng nhập thực tế**: website có yêu cầu và xác minh assertion từ một authenticator đã đăng ký hay không; có yêu cầu user verification hay không?
+The website **does not automatically receive cryptographic proof** of authenticator control simply because the phone was unlocked. You must inspect the **actual login protocol**: does the website request and verify an assertion from a registered authenticator; does it require user verification?
 
-Một PIN mở màn hình chỉ có thể được tính vào MFA của dịch vụ nếu nó là **yếu tố kích hoạt thực sự trong một quy trình xác thực mật mã được dịch vụ chấp nhận và kiểm chứng**. Không suy luận từ trải nghiệm UI.
+A screen-unlock PIN can count toward a service's MFA only if it acts as a **genuine activation factor inside a cryptographic authentication flow accepted and verified by that service**. Do not infer from UI experience.
 
-### 4.2. “PIN của thiết bị” và “PIN của tài khoản” khác nhau
+### 4.2. "Device PIN" vs. "Account PIN" Differ
 
-| Khía cạnh | PIN tài khoản được máy chủ so sánh | PIN cục bộ kích hoạt khóa bảo mật |
+| Aspect | Server-Compared Account PIN | Local PIN Activating a Security Key |
 | --- | --- | --- |
-| Vai trò | Bí mật đăng nhập kiểu kiến thức | Yếu tố kích hoạt authenticator |
-| Nơi xác minh | Verifier/server theo giao thức mật khẩu | Authenticator hoặc thiết bị liên quan |
-| Có gửi PIN đến dịch vụ? | Thường gửi qua kênh được bảo vệ để máy chủ kiểm tra | **Không**, theo mô hình activation secret của NIST |
-| Có thêm bằng chứng sở hữu? | Không, nếu chỉ là PIN | **Có thể có**, qua khóa/thiết bị tạo bằng chứng mật mã |
-| Phân loại | Cùng loại với mật khẩu | Kết hợp với yếu tố sở hữu trong authenticator đa yếu tố |
-| Điều phải kiểm tra | Cách lưu/so sánh secret và bảo vệ đoán thử | Khóa đã ràng buộc, kích hoạt cục bộ, challenge, giao thức, policy |
+| Role | Knowledge-based login secret | Authenticator activation factor |
+| Where verified | Verifier/server per password protocol | Authenticator or associated device |
+| Is the PIN sent to the service? | Usually sent over a protected channel for server checking | **No**, per NIST's activation secret model |
+| Adds possession proof? | No, if only a PIN | **Can**, via key/device producing cryptographic proof |
+| Classification | Same category as password | Combined with possession in a multi-factor authenticator |
+| What must be checked | Secret storage/comparison and guessing protection | Bound key, local activation, challenge, protocol, policy |
 
-**Không đánh đồng với thẻ nhựa chỉ in số PIN**: một mảnh giấy hoặc thẻ chứa PIN tĩnh mà người dùng đọc rồi nhập chỉ là **nơi lưu bí mật**. Muốn có bằng chứng sở hữu authenticator, hệ thống cần một bí mật/khóa do thiết bị kiểm soát và một phép xác thực có thể kiểm chứng.
+**Do not equate with a plastic card printing a PIN**: a slip of paper or card bearing a static PIN that a user reads and types is merely **secret storage**. To establish possession of an authenticator, the system needs a device-controlled secret/key and a verifiable authentication ceremony.
 
-## 5. So sánh các luồng đăng nhập thường gặp
+## 5. Comparing Common Login Flows
 
-| Luồng | Bằng chứng thực sự | Có phải MFA? | Điểm cần lưu ý |
+| Flow | Actual Evidence | Is It MFA? | Key Points to Note |
 | --- | --- | --- | --- |
-| Mật khẩu + PIN tĩnh do máy chủ kiểm tra | Kiến thức + kiến thức | **Không** | Hai bí mật cùng loại |
-| Mật khẩu + mật khẩu thứ hai | Kiến thức + kiến thức | **Không** | Hai lần kiểm tra không đổi loại |
-| Mật khẩu + câu hỏi bảo mật | Kiến thức + kiến thức | **Không** | Câu trả lời còn có thể dễ tra cứu |
-| PIN tĩnh + câu hỏi bí mật | Kiến thức + kiến thức | **Không** | Đều dựa vào việc biết thông tin |
-| Mật khẩu + mã 6 số **cố định** do người dùng ghi nhớ | Kiến thức + kiến thức | **Không** | Số chữ số không xác định factor |
-| Mật khẩu + TOTP từ ứng dụng authenticator đã đăng ký | Kiến thức + quyền kiểm soát OTP authenticator | **Có thể là MFA** | Seed phải được bảo vệ; OTP dễ bị phishing/relay |
-| Mật khẩu + mã OTP từ token phần cứng đã đăng ký | Kiến thức + quyền kiểm soát token | **Có thể là MFA** | Cần xác minh mã, thời hạn và chống replay |
-| Mật khẩu + SMS OTP gửi tới số đã ràng buộc | Kiến thức + thiết bị/đường nhận ngoài băng | **Có thể là MFA, nhưng yếu hơn** | SIM swap, chiếm số và phishing; PSTN là phương án hạn chế trong NIST |
-| Mật khẩu + email OTP trong chính hộp thư có cùng mật khẩu | Có thể có chung điểm lỗi, độc lập yếu | **Không nên mặc định đạt MFA** | Cần xét cách kiểm soát mailbox và chính sách assurance |
-| Khóa bảo mật **không yêu cầu PIN/biometric** + mật khẩu tài khoản | Sở hữu + kiến thức | **Có thể là MFA** | Xác minh key assertion và mật khẩu |
-| Khóa bảo mật yêu cầu PIN cục bộ, cung cấp assertion hợp lệ | Sở hữu + kiến thức | **Có thể là MFA qua một authenticator** | Phải thực thi user verification theo yêu cầu |
-| Khóa bảo mật yêu cầu sinh trắc cục bộ, assertion hợp lệ | Sở hữu + sinh trắc | **Có thể là MFA qua một authenticator** | Sinh trắc gắn với authenticator và kiểm tra an toàn |
-| Passkey có user verification được dịch vụ yêu cầu/xác minh | Khóa mật mã + yếu tố kích hoạt phù hợp | **Có thể là MFA** | Xem policy, UV, loại credential và phạm vi assurance |
-| Mật khẩu + địa chỉ IP ở văn phòng | Kiến thức + tín hiệu mạng | **Không tự thành MFA** | IP có thể dùng trong risk policy |
-| Mật khẩu + thiết bị được gắn cookie “đã tin cậy” | Kiến thức + dấu hiệu phiên/trình duyệt | **Không tự thành MFA** | Cookie không mặc nhiên là authenticator sở hữu đạt chuẩn |
+| Password + server-checked static PIN | Knowledge + knowledge | **No** | Two secrets of the same type |
+| Password + second password | Knowledge + knowledge | **No** | Two checks do not change category |
+| Password + security questions | Knowledge + knowledge | **No** | Answers can also be easy to look up |
+| Static PIN + secret question | Knowledge + knowledge | **No** | Both rely on knowing information |
+| Password + **fixed** 6-digit code memorized by user | Knowledge + knowledge | **No** | Digit count does not determine factor |
+| Password + TOTP from registered authenticator app | Knowledge + control of OTP authenticator | **Can be MFA** | Seed must be protected; OTP is vulnerable to phishing/relay |
+| Password + OTP from registered hardware token | Knowledge + token control | **Can be MFA** | Must verify code, window, and replay protection |
+| Password + SMS OTP sent to bound number | Knowledge + out-of-band device/channel | **Can be MFA, though weaker** | SIM swap, hijacking, and phishing; PSTN is restricted in NIST |
+| Password + email OTP to mailbox sharing the same password | Potential shared failure mode, weak independence | **Should not assume MFA** | Must examine mailbox controls and assurance policy |
+| Security key **not requiring PIN/biometrics** + account password | Possession + knowledge | **Can be MFA** | Verify key assertion and password |
+| Security key requiring local PIN, producing valid assertion | Possession + knowledge | **Can be MFA via one authenticator** | Must enforce required user verification |
+| Security key requiring local biometrics, valid assertion | Possession + inherence | **Can be MFA via one authenticator** | Biometrics bound to authenticator and checked securely |
+| Passkey with user verification required/verified by service | Cryptographic key + suitable activation factor | **Can be MFA** | Review policy, UV, credential type, and assurance scope |
+| Password + office IP address | Knowledge + network signal | **Does not make MFA** | IP can be used in risk policy |
+| Password + device with "trusted" cookie | Knowledge + session/browser marker | **Does not make MFA** | Cookies are not automatically qualifying possession authenticators |
 
-Hai chữ **“có thể”** trong bảng là chủ đích: một tên công nghệ chưa chứng minh toàn bộ cách triển khai đáp ứng chính sách. Cần kiểm tra **ràng buộc authenticator với tài khoản, nguồn phát hành, bảo vệ secret/key, giao thức, cơ chế chống replay và quy trình khôi phục**.
+The word **"can"** in the table is intentional: a technology name alone does not prove the entire implementation meets policy. You must check **account binding of the authenticator, issuance source, secret/key protection, protocol, replay controls, and recovery process**.
 
-## 6. Mã số sáu chữ số: PIN hay OTP?
+## 6. Six-Digit Code: PIN or OTP?
 
-Người dùng thường nhìn thấy sáu chữ số rồi gọi chung là “PIN”. Nhưng phương thức tạo và kiểm tra làm thay đổi ý nghĩa:
+Users often see six digits and call all of them a "PIN." Yet the generation and verification method changes the meaning:
 
-### Trường hợp A — PIN tĩnh
+### Case A — Static PIN
 
-Một tài khoản có PIN `583214`. Người dùng nhập cùng giá trị đó ở mọi lần đăng nhập; máy chủ so sánh với secret đã lưu. Đó là **knowledge factor**.
+An account has PIN `583214`. The user enters that same value at every sign-in; the server compares it to a stored secret. That is a **knowledge factor**.
 
-### Trường hợp B — TOTP
+### Case B — TOTP
 
-Một authenticator đã đăng ký giữ seed bí mật, dựa vào thời gian để tạo mã thay đổi. Verifier cũng có cơ chế kiểm tra mã tương ứng. Khi cơ chế và seed được bảo vệ phù hợp, mã được dùng để **chứng minh quyền kiểm soát OTP authenticator**. Nó được **đọc rồi gõ lại** nhưng không vì thế mà chuyển thành yếu tố kiến thức.
+A registered authenticator holds a secret seed and uses time to generate changing codes. The verifier also has a corresponding verification mechanism. When the mechanism and seed are properly protected, the code serves to **prove control of the OTP authenticator**. It is **read and typed**, yet does not thereby become a knowledge factor.
 
-Mã OTP vẫn có thể bị **giả mạo trang đăng nhập, relay trong thời gian còn hiệu lực** hoặc bị lộ nếu seed bị sao chép. TOTP không mặc nhiên chống phishing.
+OTP codes can still be **phished via fake login pages, relayed while valid**, or exposed if the seed is copied. TOTP is not inherently phishing-resistant.
 
-### Trường hợp C — Mã SMS
+### Case C — SMS Code
 
-Một số điện thoại được ràng buộc nhận mã dùng một lần. Bằng chứng được thiết kế xoay quanh **khả năng nhận thông điệp tại thiết bị/đường liên lạc**, không phải khả năng nhớ một bí mật cố định. Nhưng số điện thoại có thể bị chuyển SIM, bị chiếm đoạt hoặc bị lấy mã qua social engineering. Không tự coi SMS là lựa chọn đủ mạnh cho mọi mức rủi ro.
+A bound phone number receives a one-time code. Evidence is designed around **the ability to receive a message at a device/communication endpoint**, rather than remembering a static secret. However, phone numbers can be SIM-swapped, hijacked, or socially engineered. Do not assume SMS is strong enough for all risk levels.
 
-### Trường hợp D — “OTP” nhưng server chấp nhận lặp mã
+### Case D — "OTP" Yet Server Accepts Reused Codes
 
-Nếu hệ thống cấp một “mã dùng một lần” nhưng không buộc mã hết hạn và không ngăn sử dụng lại, hoặc cho phép mã dự phòng bị tái sử dụng, thiết kế có thể không đáp ứng các thuộc tính chống replay cần thiết. **Tên “OTP” không bảo đảm tính một lần; phải kiểm thử hành vi thực tế.**
+If a system issues a "one-time code" without expiring it and blocking reuse, or allows backup codes to be reused, the design may fail required replay-protection properties. **The name "OTP" does not guarantee one-time behavior; test actual behavior.**
 
-## 7. Hai tầng nguy cơ: phân loại yếu tố và điểm lỗi chung
+## 7. Two Layers of Risk: Factor Classification vs. Common Failure Points
 
-### 7.1. Điểm lỗi chung khi hai secret đều thuộc kiến thức
+### 7.1. Common Failure Point When Both Secrets Are Knowledge
 
 ```mermaid
 flowchart LR
-    A["Trang giả mạo hoặc keylogger"] --> B["Thu mật khẩu"]
-    A --> C["Thu PIN tĩnh"]
-    B --> D["Đăng nhập bằng cả hai bí mật"]
+    A["Phishing page or keylogger"] --> B["Captures password"]
+    A --> C["Captures static PIN"]
+    B --> D["Signs in with both secrets"]
     C --> D
-    D --> E["Account takeover nếu không có bằng chứng khác"]
+    D --> E["Account takeover if no other evidence exists"]
 ```
 
-Một người bị lừa nhập cả hai secret có thể mất tài khoản. Việc PIN nằm ở màn hình thứ hai không tạo rào cản chống phishing có bản chất khác; attacker chỉ cần mô phỏng cả hai màn hình.
+A user tricked into entering both secrets can lose their account. Putting the PIN on a second screen creates no fundamentally different phishing barrier; an attacker simply mimics both screens.
 
-### 7.2. Hai yếu tố khác loại cũng có thể cùng bị đánh cắp
+### 7.2. Two Factors of Different Categories Can Still Be Stolen Together
 
-Ví dụ người dùng lưu mật khẩu trong trình duyệt và lưu seed TOTP trong cùng môi trường không được bảo vệ. Mã độc trên máy đó có thể đọc cả hai. Điều này **không thay đổi phân loại lý thuyết của TOTP**, nhưng làm giảm khả năng độc lập trước kịch bản thiết bị bị chiếm.
+For instance, a user saves their password in a browser and stores their TOTP seed in the same unprotected environment. Malware on that machine can read both. This **does not change TOTP's theoretical classification**, yet reduces independence against device compromise.
 
-Tương tự, nếu attacker kiểm soát cả tài khoản email lẫn số điện thoại dùng để khôi phục tài khoản, có thể đi vòng qua MFA chính. Đánh giá yếu tố xác thực mà bỏ qua **đăng ký, thay thế, recovery và phiên đăng nhập** sẽ bỏ sót nhiều đường tấn công.
+Similarly, if an attacker controls both the recovery email account and the phone number, they can bypass primary MFA. Evaluating factors while ignoring **enrollment, replacement, recovery, and login sessions** misses major attack paths.
 
-### 7.3. Bảng mô hình đe dọa
+### 7.3. Threat Model Table
 
-| Mối đe dọa | Mật khẩu + PIN tĩnh | Mật khẩu + OTP trên thiết bị | Khóa mật mã gắn với dịch vụ và UV |
+| Threat | Password + Static PIN | Password + On-Device OTP | Service-Bound Cryptographic Key with UV |
 | --- | --- | --- | --- |
-| Đoán được một secret | Còn secret kia nếu độc lập | Cần thêm OTP | Cần quyền kiểm soát khóa và điều kiện kích hoạt |
-| Phishing hỏi cả hai mã | Cả hai có thể bị lấy | OTP có thể bị relay | WebAuthn/FIDO gắn với RP/origin có khả năng chống phishing khi xác minh đúng |
-| Keylogger trên máy nhập | Có thể lấy cả hai | Có thể lấy mật khẩu/mã hiện thời | Khó trích xuất private key chỉ bằng ghi phím; endpoint compromise vẫn là rủi ro |
-| Rò rỉ kho mật khẩu/PIN máy chủ | Có thể làm lộ hai bí mật kiểm tra | Tùy cách giữ seed verifier | Verifier không cần lưu private key của người dùng |
-| Mất riêng thiết bị | Không áp dụng với hai secret ghi nhớ | Có thể mất OTP authenticator | Khóa cần được bảo vệ bằng kích hoạt/thu hồi phù hợp |
-| Chiếm kênh recovery | Có thể reset cả hai secret | Có thể thay yếu tố OTP | Có thể đăng ký authenticator khác nếu recovery yếu |
+| One secret guessed | Other secret remains if independent | OTP still required | Requires key control and activation condition |
+| Phishing asking for both codes | Both can be captured | OTP can be relayed | WebAuthn/FIDO bound to RP/origin provides phishing resistance when verified properly |
+| Keylogger on input machine | Can capture both | Can capture password/current code | Hard to extract private key from keystrokes alone; endpoint compromise remains a risk |
+| Server password/PIN store leak | Can expose both verification secrets | Depends on verifier seed storage | Verifier does not need to store user's private key |
+| Loss of physical device alone | Not applicable to two memorized secrets | OTP authenticator may be lost | Key must be protected by appropriate activation/revocation |
+| Recovery channel compromise | Both secrets can be reset | OTP factor can be replaced | Another authenticator can be enrolled if recovery is weak |
 
-Bảng là so sánh **khả năng kiểm soát về mặt nguyên lý**, không phải tuyên bố một loại MFA bất khả xâm phạm. Khả năng chống phishing của WebAuthn phụ thuộc việc verifier kiểm tra đúng challenge, origin, RP ID, chữ ký và policy. Một phiên đã bị đánh cắp hoặc endpoint bị kiểm soát vẫn cần biện pháp bảo vệ riêng.
+This table compares **principled control capabilities**, not a claim that any MFA type is invulnerable. WebAuthn phishing resistance depends on the verifier properly checking challenge, origin, RP ID, signature, and policy. Hijacked sessions or compromised endpoints still require dedicated defenses.
 
-## 8. Kiến trúc PIN cục bộ và chữ ký mật mã: điều hệ thống phải kiểm tra
+## 8. Local PIN and Cryptographic Signature Architecture: What the System Must Check
 
-Một triển khai dùng PIN để kích hoạt authenticator mật mã chỉ có ý nghĩa khi **dịch vụ thực sự nhận được bằng chứng từ authenticator**.
+An implementation using a PIN to activate a cryptographic authenticator is meaningful only when **the service genuinely receives evidence from the authenticator**.
 
-Kiến trúc logic:
+Logical architecture:
 
 ```text
-Người dùng
-  | nhập PIN hoặc xác minh sinh trắc cục bộ
+User
+  | enters PIN or verifies biometrics locally
   v
-Authenticator đã đăng ký
-  | xác minh activation factor; dùng khóa không tiết lộ secret
-  | ký challenge hoặc tạo cryptographic assertion
+Registered Authenticator
+  | verifies activation factor; uses key without revealing secret
+  | signs challenge or generates cryptographic assertion
   v
 Verifier
-  | kiểm tra chữ ký/khóa gắn tài khoản
-  | kiểm tra challenge, ngữ cảnh dịch vụ và chính sách UV
+  | verifies signature/key bound to account
+  | checks challenge, service context, and UV policy
   v
-Kết quả xác thực
+Authentication Result
 ```
 
-**Những điều kiện thiết kế phải xem xét:**
+**Design conditions to inspect:**
 
-1. **Khóa đã ràng buộc:** verifier biết public key hoặc định danh authenticator liên quan đến tài khoản đúng.
-2. **Challenge mới:** mỗi lần xác thực dùng challenge phù hợp để giảm nguy cơ replay.
-3. **Nguồn gốc dịch vụ:** với WebAuthn, verifier kiểm tra origin và RP ID đúng ngữ cảnh; không chấp nhận assertion dùng cho một website giả.
-4. **User Verification (UV):** nếu policy yêu cầu xác thực bằng PIN/sinh trắc cục bộ, bên nhận phải yêu cầu và xác minh trạng thái UV phù hợp.
-5. **User Presence (UP):** một cử chỉ chạm hoặc sự hiện diện có thể biểu thị ý định; **UP không đồng nghĩa UV**, cũng không tự thêm yếu tố kiến thức/sinh trắc.
-6. **Giới hạn thử PIN:** authenticator cần cơ chế chống thử đoán cục bộ và bảo vệ khóa theo mức assurance.
-7. **Đăng ký, thay thế, thu hồi:** việc thêm khóa mới hoặc reset PIN phải được bảo vệ tương ứng, không biến recovery thành cửa sau yếu.
+1. **Bound key:** the verifier knows the public key or authenticator identifier linked to the right account.
+2. **Fresh challenge:** each authentication uses a suitable challenge to mitigate replay risk.
+3. **Service origin:** in WebAuthn, the verifier checks origin and RP ID for the right context; reject assertions intended for a spoofed site.
+4. **User Verification (UV):** if policy requires local PIN/biometric verification, the relying party must request and verify the proper UV status.
+5. **User Presence (UP):** a touch gesture or presence signal can indicate intent; **UP does not equal UV**, nor does it add a knowledge/inherence factor by itself.
+6. **PIN retry limits:** the authenticator needs local guessing protection and key protection matching the assurance level.
+7. **Enrollment, replacement, revocation:** adding new keys or resetting the PIN must be protected commensurately, avoiding turning recovery into a weak backdoor.
 
-**Ví dụ ngược:** Một website yêu cầu người dùng nhập PIN thiết bị trực tiếp vào form rồi tuyên bố “đã kiểm tra thiết bị”. Nếu website không nhận bằng chứng mật mã từ authenticator, việc thu PIN không tự chứng minh sở hữu thiết bị; còn tạo rủi ro tiết lộ PIN.
+**Counter-example:** A website prompts the user to enter their device PIN directly into a form and claims "device verified." If the website receives no cryptographic proof from the authenticator, collecting the PIN does not prove device possession—and creates PIN-exposure risk.
 
-### 8.1. User Presence khác User Verification
+### 8.1. User Presence Differs from User Verification
 
-Trong WebAuthn:
+In WebAuthn:
 
-- **UP (User Present):** authenticator xác nhận có tương tác hiện diện như thao tác chạm.
-- **UV (User Verified):** authenticator đã thực hiện kiểm tra người dùng cục bộ theo cơ chế hỗ trợ, như PIN hoặc sinh trắc.
+- **UP (User Present):** the authenticator confirmed a presence interaction such as a touch.
+- **UV (User Verified):** the authenticator performed a local user verification check via a supported mechanism, such as PIN or biometrics.
 
-Một website yêu cầu **UV** nhưng chỉ kiểm tra **UP** đã bỏ qua điều kiện quan trọng của policy đa yếu tố. Ngược lại, nhìn thấy cờ UV có giá trị đúng chỉ là một phần bằng chứng: vẫn phải xác minh assertion mật mã đầy đủ, challenge/origin/RP ID và sự ràng buộc tài khoản.
+A website requiring **UV** that only checks **UP** skips a critical condition of its multi-factor policy. Conversely, seeing a valid UV flag is only one piece of evidence: you must still verify the full cryptographic assertion, challenge/origin/RP ID, and account binding.
 
-Tham khảo [W3C Web Authentication](https://www.w3.org/TR/webauthn/) và NIST SP 800-63B-4 về authenticators.
+Refer to [W3C Web Authentication](https://www.w3.org/TR/webauthn/) and NIST SP 800-63B-4 on authenticators.
 
-## 9. Mức bảo đảm xác thực: không thể tự phong AAL2 bằng hai bí mật
+## 9. Authentication Assurance Level: You Cannot Self-Declare AAL2 with Two Secrets
 
-NIST SP 800-63B-4 (ấn bản **tháng 7/2025**) phân biệt ba mức **Authenticator Assurance Level (AAL)**. AAL nói về mức tin cậy vào quá trình xác thực, không đơn thuần là số ô đăng nhập.
+NIST SP 800-63B-4 (**July 2025** edition) distinguishes three **Authenticator Assurance Levels (AAL)**. AAL addresses confidence in the authentication process, not merely the number of login fields.
 
-| Mức | Khái quát | Điều cần nhớ cho chủ đề này |
+| Level | Overview | Key Takeaways for This Topic |
 | --- | --- | --- |
-| **AAL1** | Mức bảo đảm cơ bản; có thể dùng một yếu tố | Mật khẩu + PIN tĩnh không tự nâng thành AAL2 |
-| **AAL2** | Cần chứng minh **hai yếu tố khác nhau** thông qua phương thức/giao thức phù hợp | Có thể là hai authenticators một yếu tố kết hợp, hoặc một authenticator đa yếu tố |
-| **AAL3** | Mức cao hơn; yêu cầu khóa mật mã không xuất được và cơ chế chống phishing cùng các yêu cầu liên quan | Không phải mọi MFA hay passkey đều đạt AAL3 |
+| **AAL1** | Basic assurance; single factor permitted | Password + static PIN does not automatically elevate to AAL2 |
+| **AAL2** | Requires proving **two distinct factors** through qualifying methods/protocols | Can be two complementary single-factor authenticators, or one multi-factor authenticator |
+| **AAL3** | Higher level; requires non-exportable cryptographic keys, phishing resistance, and related requirements | Not every MFA or passkey qualifies for AAL3 |
 
-Theo [NIST SP 800-63B-4, Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/), AAL2 yêu cầu **hai yếu tố khác nhau**. Một phương án AAL2 có thể dùng:
+Under [NIST SP 800-63B-4, Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/), AAL2 requires **two distinct factors**. An AAL2 option may use:
 
-- Hai authenticators một yếu tố có vai trò bổ sung, ví dụ **mật khẩu + bằng chứng sở hữu từ một single-factor cryptographic authenticator**, hoặc
-- Một **multi-factor authenticator**, ví dụ authenticator mật mã yêu cầu kích hoạt cục bộ bằng PIN hoặc sinh trắc.
+- Two complementary single-factor authenticators, e.g., **password + possession evidence from a single-factor cryptographic authenticator**, or
+- One **multi-factor authenticator**, e.g., a cryptographic authenticator requiring local activation by PIN or biometrics.
 
-**Không nên suy luận ngược:** có hai yếu tố khác loại **chưa đủ** để tự khẳng định đáp ứng toàn bộ yêu cầu AAL2. Còn phải kiểm tra loại authenticator được phép, bảo vệ kênh, cryptography, ràng buộc tài khoản, replay resistance, chính sách phiên và các yêu cầu khác. Với AAL2, NIST hiện yêu cầu verifier **cung cấp lựa chọn xác thực chống phishing**, dù không phải mọi lần dùng AAL2 đều bắt buộc chọn phương án đó. AAL3 yêu cầu authenticator mật mã có khóa riêng **không thể xuất**, bảo đảm chống phishing và các yêu cầu nghiêm ngặt hơn.
+**Do not infer backward:** having two distinct factor types **is not enough** to claim full AAL2 compliance. You must also inspect allowed authenticator types, channel protection, cryptography, account binding, replay resistance, session policy, and other requirements. For AAL2, NIST now requires verifiers **to offer a phishing-resistant authentication option**, even though not every AAL2 use must select that option. AAL3 requires a cryptographic authenticator with **non-exportable** private keys, mandatory phishing resistance, and stricter rules.
 
-### 9.1. MFA không đồng nghĩa chống phishing
+### 9.1. MFA Does Not Mean Phishing-Resistant
 
-Mật khẩu + TOTP có thể là MFA nhưng attacker vẫn có thể điều hành trang đăng nhập giả và chuyển mã TOTP hợp lệ sang dịch vụ thật ngay khi người dùng nhập. Ngược lại, WebAuthn/FIDO được thiết kế để ràng buộc bằng chứng với **định danh dịch vụ (RP ID)/nguồn gốc**, giảm khả năng dùng assertion trên website giả. Đó là lý do tổ chức thường ưu tiên **phishing-resistant MFA** cho tài khoản nhạy cảm.
+Password + TOTP can be MFA, yet an attacker can still operate a fake login site and relay the valid TOTP code to the real service the moment the user types it. By contrast, WebAuthn/FIDO is designed to bind evidence to the **service identity (RP ID)/origin**, reducing the ability to replay assertions on spoofed websites. That is why organizations often prioritize **phishing-resistant MFA** for sensitive accounts.
 
-### 9.2. Passkey đồng bộ và khóa phần cứng
+### 9.2. Synced Passkeys vs. Hardware Keys
 
-Một passkey có user verification có thể cung cấp xác thực đa yếu tố cho tài khoản, nhưng không tự đồng nghĩa **AAL3**. Chẳng hạn **syncable passkeys** có thể được sao lưu/đồng bộ private key theo mô hình được quản lý; NIST không chấp nhận loại khóa có thể xuất/sync đó cho AAL3. Cần đánh giá loại authenticator, bảo vệ khóa và các yêu cầu áp dụng theo mức assurance mục tiêu.
+A passkey with user verification can provide multi-factor authentication for an account, yet does not automatically equal **AAL3**. For instance, **syncable passkeys** can back up/sync private keys under a managed model; NIST does not accept such exportable/syncable keys for AAL3. Evaluate authenticator type, key protection, and applicable requirements against the target assurance level.
 
-## 10. Cách thẩm định một hệ thống tự nhận “2FA”
+## 10. How to Audit a System Claiming "2FA"
 
-Khi đánh giá một đăng nhập, đừng bắt đầu bằng câu hỏi “Có mấy bước?”. Hãy dùng sáu câu hỏi theo thứ tự:
+When evaluating a login, do not start with "How many steps are there?" Use six questions in order:
 
-1. **Hệ thống đang kiểm tra bằng chứng gì ở từng bước?** Password, PIN tĩnh, mã sinh từ authenticator, chữ ký khóa, sinh trắc hay một tín hiệu ngữ cảnh?
-2. **Bằng chứng đó thuộc loại yếu tố nào?** Knowledge, possession hay inherence? Nếu chỉ là knowledge + knowledge, dừng kết luận: **không phải MFA**.
-3. **Verifier có thật sự nhận và xác minh bằng chứng khác loại?** Ví dụ với WebAuthn phải xác minh cryptographic assertion; với OTP cần ràng buộc authenticator.
-4. **Hai yếu tố có điểm lỗi chung đáng kể không?** Cùng thiết bị không được bảo vệ, cùng secret store, cùng quy trình reset yếu hoặc cùng đường nhập dễ phishing?
-5. **Giao thức có chống replay, phishing và thử đoán phù hợp không?** Không chỉ quan sát UI.
-6. **Đăng ký, khôi phục và thay thế yếu tố được bảo vệ thế nào?** Một liên kết reset email yếu có thể hạ thấp toàn bộ assurance.
+1. **What evidence is the system checking at each step?** Password, static PIN, authenticator-generated code, key signature, biometrics, or a contextual signal?
+2. **Which factor category does that evidence belong to?** Knowledge, possession, or inherence? If only knowledge + knowledge, stop and conclude: **not MFA**.
+3. **Does the verifier genuinely receive and verify evidence of a distinct category?** For WebAuthn, it must verify the cryptographic assertion; for OTP, authenticator binding is required.
+4. **Do the two factors share significant points of failure?** Same unprotected device, same secret store, same weak reset flow, or same phishable input channel?
+5. **Does the protocol appropriately resist replay, phishing, and guessing?** Do not rely on UI observation alone.
+6. **How are factor enrollment, recovery, and replacement protected?** A weak email reset link can undermine the entire assurance level.
 
-### Mẫu phiếu đánh giá
+### Sample Evaluation Sheet
 
-| Trường | Cần ghi |
+| Field | What to Record |
 | --- | --- |
-| Chức năng | Đăng nhập, step-up cho giao dịch, recovery, reset PIN |
-| Bằng chứng bước 1 | Loại, nơi nhập, nơi xác minh, có tái sử dụng không |
-| Bằng chứng bước 2 | Loại, nguồn phát hành, nơi xác minh, có ràng buộc tài khoản không |
-| Các loại yếu tố | Một hay từ hai loại khác nhau |
-| Giao thức / thiết bị | Password verifier, OTP verifier, WebAuthn/FIDO, smart card... |
-| Phishing/replay | Cơ chế chống hoặc rủi ro tồn tại |
-| Recovery | Ai có thể thêm/thay authenticator và dựa vào điều gì |
-| Kết luận | SFA nhiều bước, MFA, hay thiếu thông tin để kết luận |
+| Function | Login, transaction step-up, recovery, PIN reset |
+| Step 1 evidence | Type, where entered, where verified, whether reused |
+| Step 2 evidence | Type, issuing source, where verified, whether bound to account |
+| Factor categories | One or from two different categories |
+| Protocol / device | Password verifier, OTP verifier, WebAuthn/FIDO, smart card... |
+| Phishing / replay | Mitigations or residual risks |
+| Recovery | Who can add/replace an authenticator and based on what |
+| Conclusion | Multi-step SFA, MFA, or insufficient info to conclude |
 
-Với hệ thống “password + PIN do server kiểm tra”, có thể kết luận **SFA nhiều bước / hai secrets kiến thức** ngay từ bước phân loại. Với hệ thống “PIN thiết bị + chữ ký mật mã”, cần xem **bằng chứng giao thức** và chính sách để kết luận cụ thể.
+For a "password + server-checked PIN" system, you can conclude **multi-step SFA / two knowledge secrets** right at the classification step. For "device PIN + cryptographic signature," examine **protocol evidence** and policy before making a specific conclusion.
 
-## 11. Thí nghiệm tư duy: cùng một PIN, hai kiến trúc khác nhau
+## 11. Thought Experiment: Same PIN, Two Different Architectures
 
-Giả sử một doanh nghiệp có nhân viên tên Minh, sử dụng PIN `583214` (giá trị giả định) trong hai mô hình sau.
+Suppose a company has an employee named Minh using PIN `583214` (a hypothetical value) in two models below.
 
-### Mô hình A — Form đăng nhập hai bước
+### Model A — Two-Step Login Form
 
-Minh nhập mật khẩu trên trang đăng nhập rồi nhập PIN `583214` vào trang kế tiếp. Server đã lưu/kiểm tra cả hai secrets. Khi đối tượng tấn công dựng trang giả mạo, họ có thể thu và thử lại cả hai bí mật. **Không có bằng chứng sở hữu riêng.**
+Minh enters their password on the login page and then enters PIN `583214` on the next page. The server stores and checks both secrets. When an attacker builds a phishing page, they can capture and replay both secrets. **There is no separate possession proof.**
 
-**Kết luận:** hai secrets kiến thức, **không phải MFA**. Có thể có thêm rào cản với người tấn công chỉ biết một secret, nhưng rủi ro phishing chung vẫn lớn.
+**Conclusion:** two knowledge secrets, **not MFA**. It may create an extra hurdle for an attacker knowing only one secret, yet shared phishing risk remains high.
 
-### Mô hình B — Khóa bảo mật cần PIN cục bộ
+### Model B — Security Key Requiring a Local PIN
 
-Minh gắn khóa bảo mật đã đăng ký vào thiết bị, nhập PIN `583214` khi authenticator yêu cầu cục bộ, rồi thiết bị ký challenge gắn với dịch vụ. Website chỉ nhận **cryptographic assertion**, không nhận PIN. Bị lộ riêng PIN cũng chưa đủ để tạo assertion nếu không có quyền kiểm soát khóa.
+Minh inserts a registered security key into the device, enters PIN `583214` when prompted locally by the authenticator, and the device signs a challenge bound to the service. The website receives only a **cryptographic assertion**, never the PIN. Exposing the PIN alone is insufficient to produce an assertion without controlling the key.
 
-**Kết luận:** có thể là **MFA bằng một authenticator đa yếu tố** nếu bắt buộc kiểm tra yếu tố kích hoạt và verifier xác minh assertion đúng chuẩn.
+**Conclusion:** can be **MFA via a single multi-factor authenticator** if the activation check is enforced and the verifier properly validates the assertion.
 
-### Vì sao cùng chuỗi số lại cho kết luận khác?
+### Why Does the Same Numeric String Yield Different Conclusions?
 
 ```text
-Mô hình A:
+Model A:
     password -> verifier
-    PIN tĩnh -> verifier
-    Bằng chứng: người dùng biết hai secret
+    static PIN -> verifier
+    Evidence: user knows two secrets
 
-Mô hình B:
-    PIN -> authenticator (kiểm tra cục bộ)
-    authenticator giữ khóa -> tạo assertion mật mã
+Model B:
+    PIN -> authenticator (verified locally)
+    key-holding authenticator -> creates cryptographic assertion
     assertion -> verifier
-    Bằng chứng: quyền kiểm soát khóa + kích hoạt bằng PIN
+    Evidence: key control + PIN activation
 ```
 
-**Không phải chuỗi PIN thay đổi bản chất**, mà là **vai trò của PIN trong giao thức và loại bằng chứng cuối cùng mà verifier thực sự xác nhận**.
+**The PIN digits do not change the nature**; rather, **the PIN's role in the protocol and the final evidence the verifier actually validates** determine the difference.
 
-## 12. Thiết kế chính sách: thay “mật khẩu + PIN tĩnh” bằng MFA thực sự
+## 12. Policy Design: Replacing "Password + Static PIN" with Real MFA
 
-Nếu tổ chức đang triển khai hai bí mật ghi nhớ và muốn nâng mức bảo vệ, có thể xây dựng lộ trình:
+If an organization currently deploys two memorized secrets and wants to raise protection, it can build a roadmap:
 
-### Bước 1 — Xác định yêu cầu rủi ro và assurance
+### Step 1 — Define Risk and Assurance Requirements
 
-Phân loại tài khoản thông thường, tài khoản có quyền nhạy cảm, người quản trị, thao tác tài chính hoặc thay đổi thông tin phục hồi. Quyết định mục tiêu chính sách thay vì chỉ yêu cầu “thêm một ô mã số”.
+Classify regular accounts, accounts with sensitive permissions, administrators, financial operations, or recovery-detail changes. Establish policy goals instead of just asking to "add another number box."
 
-### Bước 2 — Chọn yếu tố sở hữu được ràng buộc
+### Step 2 — Choose a Bound Possession Factor
 
-Ưu tiên authenticator có bằng chứng mật mã gắn dịch vụ và cơ chế kích hoạt phù hợp, chẳng hạn **FIDO2/WebAuthn** khi hệ thống hỗ trợ. Với hệ thống legacy, TOTP/hardware OTP có thể là bước cải thiện, nhưng cần đánh giá rủi ro phishing. SMS OTP có thể là phương án chuyển tiếp trong một số bối cảnh, không nên mặc định là mạnh nhất.
+Prioritize authenticators with cryptographic proof bound to the service and an appropriate activation mechanism, such as **FIDO2/WebAuthn** where supported. For legacy systems, TOTP/hardware OTP can be an improvement, though phishing risk must be assessed. SMS OTP can be a transitional option in some contexts and should not be treated as strongest by default.
 
-### Bước 3 — Thiết kế enrollment và recovery
+### Step 3 — Design Enrollment and Recovery
 
-Không để người chỉ biết password + PIN tĩnh có thể tự đăng ký yếu tố sở hữu mới **mà không trải qua kiểm tra bổ sung** tương xứng với rủi ro. Quy trình mất thiết bị, đổi điện thoại, cấp backup authenticator, vô hiệu hóa khóa cũ và recovery phải được kiểm soát.
+Do not allow someone who knows only password + static PIN to self-enroll a new possession factor **without passing additional checks** commensurate with risk. Lost-device, phone-change, backup-authenticator issuance, old-key revocation, and recovery flows must be controlled.
 
-### Bước 4 — Ràng buộc đúng ngữ cảnh đăng nhập
+### Step 4 — Bind Properly to Login Context
 
-Challenge, phiên đăng nhập và identity đang xác thực phải được liên kết. Không chấp nhận OTP/recovery code lặp lại. Với WebAuthn, xác minh challenge, origin, RP ID, chữ ký, UV/UP theo policy. Không gửi PIN kích hoạt cục bộ đến server như một mật khẩu thứ ba.
+The challenge, login session, and authenticating identity must be linked. Do not accept replayed OTPs or recovery codes. For WebAuthn, verify challenge, origin, RP ID, signature, and UV/UP per policy. Never send local activation PINs to the server as a third password.
 
-### Bước 5 — Bảo vệ thử đoán và quản lý phiên
+### Step 5 — Protect Against Guessing and Manage Sessions
 
-Đặt rate limiting cho password, PIN, OTP và recovery; giám sát hành vi bất thường; giới hạn quyền và thời hạn phiên; yêu cầu step-up khi rủi ro hoặc tác vụ nhạy cảm đòi hỏi. Không để một phiên đã được đăng nhập một yếu tố từ trước tự động có quyền thực hiện mọi tác vụ MFA nếu policy yêu cầu xác thực lại.
+Apply rate limiting for passwords, PINs, OTPs, and recovery; monitor anomalous behavior; restrict privileges and session lifetimes; require step-up when risk or sensitive actions demand it. Do not let an older single-factor session automatically perform MFA-gated operations when policy requires re-authentication.
 
-### Bước 6 — Hỗ trợ sử dụng và khôi phục có trách nhiệm
+### Step 6 — Support Usability and Responsible Recovery
 
-Cung cấp phương án dự phòng phù hợp cho người mất thiết bị, có nhu cầu hỗ trợ tiếp cận hoặc thiết bị không hỗ trợ công nghệ lựa chọn. Tránh tạo đường bypass yếu chỉ vì quy trình MFA khó dùng.
+Provide suitable fallback options for lost devices, accessibility needs, or unsupported devices. Avoid creating weak bypass paths merely because MFA flows feel cumbersome.
 
-### Checklist triển khai
+### Implementation Checklist
 
-- [ ] Đã phân loại các bằng chứng theo **yếu tố**, không theo số bước.
-- [ ] Không ghi nhãn “MFA” cho password + PIN tĩnh cùng loại knowledge.
-- [ ] Authenticator bổ sung được ràng buộc với đúng tài khoản.
-- [ ] Verifier kiểm tra đầy đủ bằng chứng, thời hạn và ngữ cảnh.
-- [ ] PIN kích hoạt cục bộ không bị website yêu cầu nhập như secret trung tâm.
-- [ ] Các kênh enrollment, reset, recovery và thay thiết bị có bảo vệ.
-- [ ] Có giới hạn thử sai và cảnh báo hành vi bất thường.
-- [ ] Có chính sách bảo vệ phiên và thao tác nhạy cảm.
-- [ ] Có kiểm tra phishing và rủi ro đồng nhiễm trên cùng thiết bị.
-- [ ] Có bằng chứng kiểm thử, tài liệu thiết kế và người chịu trách nhiệm.
+- [ ] Classified evidence by **factor**, not by step count.
+- [ ] Not labeling password + static PIN (same knowledge category) as "MFA."
+- [ ] Additional authenticator is bound to the exact account.
+- [ ] Verifier validates full evidence, expiration, and context.
+- [ ] Local activation PIN is never collected by the website as a central secret.
+- [ ] Enrollment, reset, recovery, and device-replacement channels are protected.
+- [ ] Guessing limits and anomalous-activity alerts are in place.
+- [ ] Session and sensitive-action protection policies are established.
+- [ ] Checked phishing exposure and same-device co-compromise risks.
+- [ ] Have test evidence, design documentation, and accountable owners.
 
-## 13. Những điều cần kiểm tra trong thử nghiệm bảo mật
+## 13. What to Check in Security Testing
 
-Việc phân loại yếu tố là **bài tập về thiết kế**; đánh giá triển khai cần thêm phép kiểm thử ở môi trường được cho phép. Có thể tạo bảng kiểm thử không cần viết mã:
+Factor classification is a **design exercise**; implementation review requires testing in an authorized environment. A code-free test matrix can be built:
 
-| Ca kiểm thử | Dự kiến ở password + PIN tĩnh | Dự kiến ở authenticator mật mã được bảo vệ |
+| Test Case | Expected in Password + Static PIN | Expected in Protected Cryptographic Authenticator |
 | --- | --- | --- |
-| Chỉ có mật khẩu đúng | Không đăng nhập nếu PIN còn được yêu cầu | Không thể dùng khóa nếu cần yếu tố sở hữu |
-| Chỉ có PIN đúng | Không đăng nhập nếu cần mật khẩu | PIN không tạo được assertion khi thiếu khóa |
-| Mật khẩu và PIN đều đúng | Đăng nhập; vẫn **không phải MFA** | Không phải luồng so sánh tương đương |
-| Trang giả mạo hỏi cả hai secret | Có thể thu cả hai | Không thể dùng chữ ký hợp lệ cho RP khác nếu WebAuthn xác minh đúng |
-| PIN sai nhiều lần | Phải bị giới hạn đoán thử | Authenticator cần giới hạn thử activation secret |
-| Gửi lại assertion cũ | Không áp dụng theo dạng này | Phải bị từ chối khi challenge không còn hợp lệ |
-| Bỏ qua kiểm tra UV khi policy yêu cầu | Không có UV để kiểm tra | Phải từ chối assertion không đáp ứng UV |
-| Đăng ký thiết bị mới qua recovery | Phải có kiểm soát bổ sung | Phải bảo vệ quy trình thay authenticator |
-| Mất thiết bị chứa khóa | Không áp dụng | Cần cơ chế thu hồi/khôi phục có bảo vệ |
+| Password correct only | Cannot log in if PIN is still required | Cannot use key if possession factor is needed |
+| PIN correct only | Cannot log in if password is needed | PIN cannot produce an assertion without the key |
+| Both password and PIN correct | Logs in; still **not MFA** | Not an equivalent comparison flow |
+| Phishing page prompts for both secrets | Can capture both | Cannot reuse valid signature for another RP if WebAuthn verifies properly |
+| Repeated wrong PIN attempts | Must be throttled against guessing | Authenticator must throttle activation-secret attempts |
+| Replaying an old assertion | Not applicable in this form | Must be rejected when challenge is no longer valid |
+| Skipping UV check when policy requires it | No UV to check | Must reject assertions lacking UV |
+| Enrolling a new device via recovery | Must have additional controls | Must protect authenticator-replacement workflow |
+| Losing key-holding device | Not applicable | Needs protected revocation/recovery mechanism |
 
-Thử nghiệm nhằm xác nhận **hành vi và bằng chứng**, không chỉ việc giao diện hiển thị nhãn “MFA enabled”. Kiểm tra trên tài khoản lab hoặc môi trường được ủy quyền; không thu thập mật khẩu, PIN hoặc sinh trắc thật của người khác.
+Testing aims to confirm **behavior and evidence**, not just whether the UI displays an "MFA enabled" badge. Test on lab accounts or authorized environments; never harvest real passwords, PINs, or biometrics from others.
 
-### Nên lưu những bằng chứng nào?
+### Which Evidence Should Be Retained?
 
-- Kiến trúc và sơ đồ luồng xác thực đã được phê duyệt.
-- Loại authenticator, phương thức đăng ký/ràng buộc tài khoản.
-- Vị trí xác minh PIN và bằng chứng verifier nhận được.
-- Điều kiện fail/retry/lockout, challenge và replay protection.
-- Cách xác minh RP ID/origin/UV nếu dùng WebAuthn.
-- Kiểm thử thay thế, hủy, khôi phục authenticator.
-- Kết quả đối chiếu với mức AAL mà tổ chức đặt mục tiêu.
+- Approved authentication architecture and flow diagrams.
+- Authenticator type, enrollment/account-binding method.
+- Where the PIN is verified and what evidence the verifier receives.
+- Failure/retry/lockout conditions, challenges, and replay protection.
+- How RP ID/origin/UV are verified if WebAuthn is used.
+- Testing of authenticator replacement, revocation, and recovery.
+- Mapping results against the organization's target AAL.
 
-Không cần lưu **giá trị rõ của mật khẩu, PIN, private key hoặc seed OTP** để chứng minh một luồng là MFA.
+You do not need to store **plaintext passwords, PINs, private keys, or OTP seeds** to prove a flow is MFA.
 
-## 14. Những ngộ nhận cần sửa
+## 14. Misconceptions to Correct
 
-| Ngộ nhận | Sửa lại cho chính xác |
+| Misconception | Accurate Correction |
 | --- | --- |
-| “Có hai màn hình đăng nhập thì là 2FA.” | Hai màn hình có thể kiểm tra cùng một yếu tố. |
-| “Password và PIN là hai yếu tố vì một cái có chữ, một cái có số.” | Cả hai đều là bí mật người dùng biết. |
-| “PIN dài 12 số đủ mạnh nên trở thành yếu tố thứ hai.” | Độ mạnh bí mật không thay đổi **loại yếu tố**. |
-| “PIN lưu trên một thẻ nhựa nghĩa là sở hữu.” | Chỉ đọc mã tĩnh từ thẻ không tự chứng minh quyền kiểm soát authenticator mật mã. |
-| “Cứ mã sáu số là PIN kiến thức.” | OTP sáu số có thể chứng minh quyền kiểm soát authenticator; xét nguồn và giao thức. |
-| “Người dùng đã mở khóa điện thoại bằng PIN thì website dùng MFA.” | Website phải thực sự nhận và xác minh bằng chứng autent của thiết bị nếu muốn tính yếu tố sở hữu. |
-| “Một khóa bảo mật yêu cầu PIN tức là hai mật khẩu.” | PIN là activation secret; bằng chứng sở hữu đến từ khóa/thiết bị và assertion mật mã. |
-| “MFA là chống phishing.” | Nhiều cách MFA vẫn bị phishing; cần phân biệt **phishing-resistant MFA**. |
-| “Càng nhiều yếu tố thì đương nhiên đạt AAL3.” | AAL3 còn có yêu cầu về crypto, non-exportable key, phishing resistance và các đặc tính khác. |
-| “Sinh trắc thay thế mọi phương pháp xác thực.” | Sinh trắc cần được dùng trong kiến trúc authenticator thích hợp; không mặc nhiên là authenticator độc lập. |
-| “Có yếu tố thứ hai thì recovery không quan trọng.” | Recovery yếu có thể trở thành đường vòng để chiếm tài khoản. |
-| “Cookie thiết bị tin cậy luôn là yếu tố sở hữu.” | Cookie/dấu hiệu trình duyệt không tự đạt yêu cầu của một authenticator sở hữu. |
+| "Two login screens mean 2FA." | Two screens can verify the same factor. |
+| "Password and PIN are two factors because one has letters and one has numbers." | Both are secrets the user knows. |
+| "A 12-digit PIN is strong enough to become a second factor." | Secret strength does not change **factor category**. |
+| "A PIN printed on a plastic card means possession." | Reading a static code from a card does not prove control of a cryptographic authenticator. |
+| "Any six-digit code is a knowledge PIN." | Six-digit OTPs can prove control of an authenticator; examine source and protocol. |
+| "Unlocking a phone with a PIN means the website uses MFA." | The website must actually receive and verify cryptographic authenticator evidence to count a possession factor. |
+| "A security key requiring a PIN equals two passwords." | The PIN is an activation secret; possession evidence comes from the key/device and cryptographic assertion. |
+| "MFA equals phishing-resistant." | Many MFA methods remain phishable; distinguish **phishing-resistant MFA**. |
+| "More factors automatically achieve AAL3." | AAL3 also requires approved crypto, non-exportable keys, phishing resistance, and other properties. |
+| "Biometrics replace every authentication method." | Biometrics must be used within an appropriate authenticator architecture; not automatically a standalone authenticator. |
+| "With a second factor, recovery does not matter." | Weak recovery can become a bypass path for account takeover. |
+| "Trusted-device cookies are always a possession factor." | Browser cookies/markers do not automatically satisfy possession authenticator requirements. |
 
-## 15. Bài tập tình huống
+## 15. Case Exercises
 
-### Bài tập 1 — Phân loại theo yếu tố
+### Exercise 1 — Classify by Factor
 
-Một ứng dụng yêu cầu người dùng nhập mật khẩu, sau đó một PIN sáu chữ số ghi nhớ và không thay đổi trong nhiều tháng. Hãy trả lời: có mấy secrets, mấy loại yếu tố, có phải MFA không, và nên mô tả chính xác cho người dùng thế nào?
+An app asks the user to enter a password, then a memorized six-digit PIN that stays unchanged for months. Answer: how many secrets, how many factor types, is it MFA, and how should it be accurately described to users?
 
-### Bài tập 2 — Hai PIN giống nhau, kết luận khác nhau
+### Exercise 2 — Same PIN, Different Conclusions
 
-Tình huống A: PIN được máy chủ so sánh với giá trị đã đăng ký. Tình huống B: PIN được kiểm tra bên trong khóa bảo mật và không được gửi đến website; website nhận assertion chữ ký gắn với challenge của mình. Hãy chỉ ra bằng chứng sở hữu xuất hiện ở đâu và vì sao hai kết luận khác nhau.
+Scenario A: the PIN is compared by the server against a registered value. Scenario B: the PIN is checked inside a security key and never sent to the website; the website receives a signed assertion bound to its challenge. Point out where possession evidence appears and why the two conclusions differ.
 
-### Bài tập 3 — Phân biệt TOTP và PIN tĩnh
+### Exercise 3 — Distinguishing TOTP and Static PIN
 
-Hai ô trên giao diện đều ghi “Nhập mã 6 số”. Ở luồng A mã giống nhau mọi lần; ở luồng B mã từ ứng dụng OTP thay đổi theo thời gian và được tạo từ seed trên thiết bị đã đăng ký. Hãy giải thích vì sao **nhìn vào UI không đủ** để phân loại.
+Both fields in the UI say "Enter 6-digit code." In flow A the code is the same every time; in flow B the code comes from an OTP app, changes over time, and is generated from a seed on a registered device. Explain why **looking at the UI is insufficient** to classify.
 
-### Bài tập 4 — Kiểm tra điểm lỗi chung
+### Exercise 4 — Checking Common Failure Points
 
-Một người dùng lưu password và TOTP seed trong cùng một ứng dụng đồng bộ không được bảo vệ. Dù hai loại yếu tố về lý thuyết khác nhau, hãy phân tích kịch bản xâm nhập chung và đề xuất cách giảm nguy cơ.
+A user stores their password and TOTP seed in the same unprotected sync app. Even though the two factor types differ in theory, analyze the shared compromise scenario and propose ways to lower the risk.
 
-### Bài tập 5 — Kiểm tra WebAuthn
+### Exercise 5 — Checking WebAuthn
 
-Một dịch vụ nói rằng mọi đăng nhập phải có PIN cục bộ với authenticator. Trong bản thiết kế, verifier kiểm tra chữ ký và challenge nhưng **bỏ qua UV**. Hãy xác định phần chính sách nào chưa được chứng minh và cách sửa quy trình kiểm chứng.
+A service states every login must involve a local PIN on the authenticator. In the design, the verifier checks the signature and challenge yet **skips UV**. Identify which policy requirement remains unproven and how to fix the verification flow.
 
-### Bài tập 6 — Thiết kế phương án thay thế
+### Exercise 6 — Designing an Alternative
 
-Một hệ thống hiện tại dùng password + PIN tĩnh, được quảng bá là “2FA”. Hãy viết đề xuất ngắn: cách sửa thông điệp sản phẩm, authenticator sở hữu phù hợp để bổ sung, cách ràng buộc thiết bị, giới hạn thử sai và phục hồi tài khoản.
+A current system uses password + static PIN and markets it as "2FA." Write a short proposal: how to correct product messaging, an appropriate possession authenticator to add, device binding, guessing throttling, and account recovery.
 
-### Bài tập 7 — Đánh giá mức AAL
+### Exercise 7 — Evaluating AAL
 
-So sánh: (a) password + PIN tĩnh; (b) password + OTP authenticator đã đăng ký; (c) WebAuthn có key gắn tài khoản và UV; (d) authenticator đồng bộ dùng khóa có thể xuất. Hãy chỉ ra trường hợp nào **không đáp ứng điều kiện hai yếu tố**, và vì sao không thể tự phong AAL3 chỉ từ tên công nghệ.
+Compare: (a) password + static PIN; (b) password + registered OTP authenticator; (c) WebAuthn with account-bound key and UV; (d) synced authenticator using exportable keys. Indicate which case **fails the two-factor condition**, and why AAL3 cannot be self-declared from a technology name alone.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Thế nào là một *authentication factor*?
-2. Vì sao hai bí mật độc lập về **giá trị** không nhất thiết độc lập về **loại yếu tố**?
-3. Một PIN có thể đóng hai vai trò khác nhau nào trong xác thực?
-4. Vì sao mã OTP cũng được gõ vào ô nhập nhưng có thể chứng minh yếu tố sở hữu?
-5. Điều kiện nào khiến PIN kích hoạt khóa mật mã có ý nghĩa trong MFA?
-6. UP và UV trong WebAuthn khác nhau ở điểm nào?
-7. MFA có luôn chống phishing không?
-8. Password + PIN tĩnh có đáp ứng AAL2 chỉ nhờ hai bước xác minh không?
-9. Vì sao đăng ký thiết bị và account recovery phải được xem là một phần của thiết kế MFA?
-10. Cần thu thập bằng chứng gì để kiểm toán tính độc lập của các yếu tố mà không làm lộ secrets?
+1. What is an *authentication factor*?
+2. Why are two secrets independent in **value** not necessarily independent in **factor category**?
+3. Which two different roles can a PIN play in authentication?
+4. Why can an OTP code typed into an input box still prove a possession factor?
+5. Under what condition is a PIN activating a cryptographic key meaningful in MFA?
+6. How do UP and UV differ in WebAuthn?
+7. Is MFA always phishing-resistant?
+8. Does password + static PIN satisfy AAL2 just by having two verification steps?
+9. Why must device enrollment and account recovery be treated as part of MFA design?
+10. What evidence should be collected to audit factor independence without exposing secrets?
 
-## 16. Đáp án và lập luận mẫu
+## 16. Sample Answers and Reasoning
 
-### 16.1. Đáp án ngắn cho ba câu điển hình
+### 16.1. Short Answers for Three Typical Questions
 
-**Bài tập 1:** Có **hai secrets**, nhưng chỉ **một loại yếu tố — kiến thức**. Vì vậy không phải MFA. Có thể mô tả là “đăng nhập bằng mật khẩu và PIN bổ sung”, **không** tuyên bố “xác thực hai yếu tố”.
+**Exercise 1:** There are **two secrets**, yet only **one factor category—knowledge**. Therefore it is not MFA. It can be described as "signing in with a password and an additional PIN," **not** advertised as "two-factor authentication."
 
-**Bài tập 2:** Ở A, máy chủ so hai giá trị bí mật nên vẫn chỉ là knowledge. Ở B, authenticator đã đăng ký sở hữu khóa mật mã, PIN chỉ dùng để kích hoạt; verifier kiểm chứng assertion, vì vậy có thể có **possession + knowledge**.
+**Exercise 2:** In A, the server compares two secret values, so it remains knowledge only. In B, the registered authenticator holds a cryptographic key and the PIN only activates it; the verifier checks the assertion, so **possession + knowledge** can exist.
 
-**Bài tập 5:** Verifier chưa xác nhận việc user verification bắt buộc đã xảy ra. Cần yêu cầu UV theo policy, kiểm tra UV trong assertion **cùng** chữ ký, challenge, RP ID/origin và ràng buộc tài khoản; không chỉ dựa vào một nút chạm (UP).
+**Exercise 5:** The verifier has not confirmed that mandatory user verification occurred. It must request UV per policy and check UV inside the assertion **alongside** signature, challenge, RP ID/origin, and account binding—not rely solely on a touch (UP).
 
-### 16.2. Quy trình tự chấm
+### 16.2. Self-Grading Rubric
 
-Một câu trả lời đạt yêu cầu phải:
+An adequate answer must:
 
-- Nêu rõ **loại yếu tố** của từng bằng chứng, không suy luận từ số bước.
-- Giải thích **nơi giữ secret/khóa** và nơi thực thi kiểm tra.
-- Phân biệt **xác thực MFA về mặt kiến trúc** với **mức AAL được chứng minh**.
-- Xem xét phishing, replay, điểm lỗi chung và recovery.
-- Đề xuất kiểm chứng dựa trên giao thức và trạng thái quan sát được, không dựa trên nhãn marketing.
+- Explicitly identify the **factor category** of each piece of evidence without inferring from step count.
+- Explain **where secrets/keys reside** and where verification is enforced.
+- Distinguish **architectural MFA** from **proven AAL**.
+- Examine phishing, replay, common failure points, and recovery.
+- Propose verification grounded in observable protocol behavior and state, not marketing labels.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Mật khẩu cộng PIN tĩnh do người dùng ghi nhớ không tạo thành hai yếu tố độc lập**, vì chúng cùng thuộc nhóm **something you know**. Hai bước có thể làm khó người tấn công chỉ biết một bí mật, nhưng không thỏa định nghĩa MFA và không đủ điều kiện gọi là AAL2 chỉ nhờ số lượng secrets.
+**A password plus a memorized static PIN does not form two independent factors**, because both belong to **something you know**. Two steps can slow down an attacker knowing only one secret, yet do not meet the definition of MFA and do not qualify as AAL2 merely by secret count.
 
-Sự khác biệt xuất hiện khi **PIN là yếu tố kích hoạt cục bộ cho một authenticator giữ khóa mật mã**: người dùng phải kiểm soát thiết bị/khóa và hoàn tất một phép kích hoạt, còn dịch vụ xác minh bằng chứng mật mã đã ràng buộc. Khi đó có thể đạt MFA, tùy giao thức, chính sách UV và các yêu cầu bảo đảm khác.
+The difference emerges when **the PIN is a local activation factor for an authenticator holding a cryptographic key**: the user must control the device/key and complete an activation step, while the service validates bound cryptographic proof. That can achieve MFA depending on the protocol, UV policy, and other assurance requirements.
 
-Khi đánh giá bất kỳ luồng đăng nhập nào, hãy hỏi **“Tôi đang xác minh những loại bằng chứng nào?”** thay vì **“Tôi nhìn thấy bao nhiêu ô nhập?”**. Đây là nền tảng để xây dựng MFA thực sự, tránh nhầm lẫn trong thiết kế và đánh giá đúng mức bảo đảm xác thực.
+When assessing any sign-in flow, ask **"Which types of evidence am I verifying?"** rather than **"How many input boxes do I see?"** That is the foundation for building genuine MFA, avoiding design pitfalls, and accurately rating authentication assurance.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63-4 — Digital Identity Guidelines, mục Authenticators](https://pages.nist.gov/800-63-4/sp800-63.html): định nghĩa ba loại yếu tố và ví dụ PIN + password không hình thành hai yếu tố.
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management (2025)](https://pages.nist.gov/800-63-4/sp800-63b.html): quy định xác thực và các loại authenticator.
-- [NIST SP 800-63B-4 — Authenticators, Passwords, Multi-Factor Cryptographic Authentication và Activation Secrets](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): phân biệt PIN kiểm tra trung tâm và PIN cục bộ kích hoạt khóa.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): điều kiện AAL1, AAL2, AAL3 và phishing resistance.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): phân loại yếu tố, mối đe dọa, enrollment và recovery.
-- [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf): phân biệt MFA thường với giải pháp chống phishing.
-- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn/): credential, challenge, RP ID, origin, user presence và user verification.
+- [NIST SP 800-63-4 — Digital Identity Guidelines, Authenticators section](https://pages.nist.gov/800-63-4/sp800-63.html): definitions of the three factor categories and the example showing PIN + password does not form two factors.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management (2025)](https://pages.nist.gov/800-63-4/sp800-63b.html): rules for authentication and authenticator types.
+- [NIST SP 800-63B-4 — Authenticators, Passwords, Multi-Factor Cryptographic Authentication, and Activation Secrets](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): distinguishing centrally checked PINs from local key-activation PINs.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): conditions for AAL1, AAL2, AAL3, and phishing resistance.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): factor classification, threats, enrollment, and recovery.
+- [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf): distinguishing standard MFA from phishing-resistant solutions.
+- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn/): credentials, challenges, RP ID, origin, user presence, and user verification.

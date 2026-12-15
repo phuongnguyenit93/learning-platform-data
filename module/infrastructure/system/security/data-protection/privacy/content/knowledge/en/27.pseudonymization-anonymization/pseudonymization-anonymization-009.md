@@ -1,113 +1,113 @@
-# Dùng dữ liệu ẩn danh cho phân tích
+# Using Anonymized Data for Analytics
 
-Phân tích dữ liệu giúp tổ chức hiểu hành vi sử dụng sản phẩm, đo lường chất lượng dịch vụ và đưa ra quyết định. Tuy nhiên, báo cáo phân tích thường không cần biết **một người cụ thể là ai**. Dùng dữ liệu đã được ẩn danh phù hợp có thể đáp ứng nhu cầu đó, đồng thời giảm lượng dữ liệu cá nhân mà nhà phân tích, đối tác hoặc hệ thống báo cáo được tiếp cận.
+Data analytics helps organizations understand product usage behavior, measure service quality, and make decisions. However, analytical reports rarely need to know **who a specific individual is**. Using appropriately anonymized data can meet that need while reducing the personal data accessible to analysts, partners, or reporting systems.
 
-Trong thực hành bảo vệ quyền riêng tư, mục tiêu không đơn thuần là xóa tên và số điện thoại. Cần thiết kế đầu ra phân tích theo mục đích sử dụng, hạn chế khả năng nhận ra một cá nhân, liên kết các bản ghi về cùng cá nhân hoặc suy luận thông tin riêng tư từ kết quả. Đây là một ứng dụng của **Privacy by Design** xuyên suốt vòng đời dữ liệu: thu thập tối thiểu, phân quyền, xử lý, chia sẻ, lưu giữ và xóa đúng hạn.
+In privacy protection practice, the goal is not merely deleting names and phone numbers. Analytical outputs must be designed around the purpose of use, limiting the ability to single out an individual, link records belonging to the same person, or infer private information from results. This is an application of **Privacy by Design** across the entire data lifecycle: minimal collection, access control, processing, sharing, retention, and timely deletion.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt dữ liệu đã loại định danh trực tiếp, dữ liệu giả danh và dữ liệu được đánh giá là ẩn danh trong một bối cảnh sử dụng cụ thể.
-- Chọn mức tổng hợp, kỹ thuật giảm khả năng tái nhận dạng và cách kiểm tra rủi ro phù hợp với câu hỏi phân tích.
-- Thiết kế một luồng phân tích và xuất báo cáo không để lộ dữ liệu cá nhân ở mức bản ghi.
-- Nhận diện giới hạn của ẩn danh hóa, đặc biệt khi chia sẻ kết quả cho bên thứ ba hoặc cho phép truy vấn lặp lại.
+- Distinguish data with direct identifiers removed, pseudonymized data, and data assessed as anonymized within a specific usage context.
+- Select an aggregation level, re-identification risk reduction techniques, and risk checks aligned with the analytical question.
+- Design an analytics and reporting pipeline that does not expose personal data at the record level.
+- Recognize limitations of anonymization, particularly when sharing outputs with third parties or allowing repeated queries.
 
-## 1. Hiểu đúng “dữ liệu ẩn danh” trong phân tích
+## 1. Understanding "Anonymized Data" Properly in Analytics
 
-**Dữ liệu cá nhân gốc** có thể chứa định danh trực tiếp như tên, email, số điện thoại, mã khách hàng, và cả các thuộc tính gián tiếp như vị trí, thời điểm hoạt động, thiết bị hoặc lịch sử giao dịch. Kết hợp nhiều thuộc tính gián tiếp đôi khi đủ để xác định một người dù đã xóa tên.
+**Raw personal data** may contain direct identifiers like names, emails, phone numbers, and customer IDs, as well as indirect attributes such as locations, activity timestamps, devices, or transaction histories. Combining multiple indirect attributes can sometimes suffice to identify a person even after names are stripped.
 
-**Giả danh hóa (pseudonymization)** thay thông tin nhận dạng bằng mã thay thế, chẳng hạn đổi `user_id` thành `subject_token`. Nếu vẫn tồn tại bảng ánh xạ, khóa giải mã, khả năng liên kết nhiều sự kiện của một người hoặc nguồn dữ liệu bổ sung đủ để nhận ra người đó, tập dữ liệu vẫn có rủi ro về quyền riêng tư và thường cần được quản lý như dữ liệu cá nhân.
+**Pseudonymization** replaces identifying information with substitute codes—for instance, changing `user_id` to `subject_token`. If mapping tables, decryption keys, the ability to link multiple events of one person, or sufficient auxiliary data still exist, the dataset retains privacy risks and generally must be governed as personal data.
 
-**Ẩn danh hóa (anonymization)** hướng tới việc một cá nhân không còn có thể được nhận dạng bằng các phương tiện có khả năng được sử dụng một cách hợp lý trong bối cảnh cụ thể. Đây là kết quả phải **đánh giá và kiểm chứng**, không phải nhãn tự động có được sau khi chạy một hàm xóa cột hoặc băm định danh. Khả năng liên kết với dữ liệu mới, thay đổi công nghệ và phạm vi công bố có thể làm mức rủi ro thay đổi theo thời gian.
+**Anonymization** aims to ensure an individual can no longer be identified by means reasonably likely to be used in a given context. This is an outcome that must be **evaluated and verified**, not an automatic label gained after running a column-drop or identifier-hashing function. Linkability to new data, technological shifts, and publication scope can cause risk levels to change over time.
 
-| Dạng dữ liệu | Ví dụ | Khả năng dùng cho phân tích | Lưu ý quyền riêng tư |
+| Data Form | Example | Analytical Suitability | Privacy Considerations |
 | --- | --- | --- | --- |
-| Dữ liệu gốc | Từng sự kiện có email, thời điểm và vị trí chính xác | Phân tích chi tiết nhất | Hạn chế quyền truy cập, mục đích, thời gian lưu và phạm vi sử dụng |
-| Dữ liệu giả danh | Sự kiện có `subject_token`, bỏ email nhưng vẫn giữ lịch sử từng người | Phân tích chuỗi hành vi, cohort, hành trình người dùng | Có thể liên kết các sự kiện; bảo vệ khóa, bảng ánh xạ và thuộc tính phụ trợ |
-| Dữ liệu tổng hợp | Số người dùng hoạt động theo tháng và vùng lớn | Dashboard, so sánh xu hướng, lập kế hoạch | Nhóm nhỏ, bảng chéo và truy vấn chồng lấn vẫn có thể làm lộ người |
-| Dữ liệu đã được đánh giá ẩn danh | Đầu ra được giảm độ chi tiết và kiểm tra rủi ro theo cách sử dụng dự kiến | Phân tích hoặc chia sẻ trong phạm vi đã đánh giá | Không mặc định an toàn với mọi nguồn dữ liệu, mọi đối tượng hoặc mọi thời điểm |
+| Raw data | Individual events with email, exact timestamp, and exact location | Most detailed analysis | Strictly restrict access, purpose, retention, and scope of use |
+| Pseudonymized data | Events with `subject_token`, email dropped, per-person history retained | Behavioral sequences, cohorts, user journeys | Events can still be linked; protect keys, mapping tables, and auxiliary attributes |
+| Aggregated data | Active user counts by month and broad region | Dashboards, trend comparisons, planning | Small groups, cross-tabs, and overlapping queries can still expose individuals |
+| Data assessed as anonymized | Outputs with reduced granularity verified against intended use | Analysis or sharing within the evaluated scope | Not inherently safe across all data sources, recipients, or points in time |
 
-**Ví dụ phản chứng:** thay `nguyen.a@example.com` bằng `8f3a...` không làm dòng dữ liệu chứa “đến một cơ sở y tế vào 09:13 tại địa chỉ cụ thể” trở nên ẩn danh. Một người biết lịch trình hoặc có dữ liệu vị trí bên ngoài vẫn có thể ghép nối để nhận ra chủ thể. Băm email không có cơ chế phù hợp cũng có thể bị dò bằng danh sách email phổ biến; mã băm ổn định còn cho phép theo dõi cùng một người giữa các bảng.
+**Counterexample:** replacing `nguyen.a@example.com` with `8f3a...` does not make a row stating "visited a medical facility at 09:13 at a specific address" anonymous. Someone knowing schedules or holding external location data can still match and identify the subject. Hashing emails without an adequate mechanism can also be probed using common email lists; persistent hashes additionally allow tracking the same individual across tables.
 
-## 2. Bắt đầu từ câu hỏi phân tích, không bắt đầu từ bảng dữ liệu
+## 2. Start from the Analytical Question, Not the Data Table
 
-Trước khi tạo tập dữ liệu cho nhà phân tích, hãy mô tả **quyết định cần đưa ra** và **chỉ số tối thiểu** đủ để trả lời. Ví dụ:
+Before building a dataset for analysts, describe the **decision to be made** and the **minimum metrics** sufficient to answer it. For example:
 
-> “Chúng ta cần biết số người dùng hoạt động mỗi tháng theo vùng lớn để phân bổ năng lực vận hành.”
+> "We need to know monthly active user counts by broad region to allocate operational capacity."
 
-Câu hỏi này thường không yêu cầu email, số điện thoại, tọa độ GPS, thời điểm từng giây, hồ sơ mua hàng của từng cá nhân hoặc định danh ổn định xuyên nhiều tháng. Đầu ra có thể chỉ cần ba trường: `month`, `region`, `active_users`.
+This question typically does not require emails, phone numbers, GPS coordinates, per-second timestamps, individual purchase histories, or identifiers persistent across months. The output may need only three fields: `month`, `region`, `active_users`.
 
-Một bản thiết kế đầu ra tốt nên ghi rõ:
+A sound output design should specify:
 
-1. **Mục đích và căn cứ xử lý phù hợp:** dùng dữ liệu để trả lời câu hỏi nào, ai được phép dùng, có phù hợp với thông báo quyền riêng tư và kỳ vọng của chủ thể không? Ẩn danh hóa về sau không tự động hợp thức hóa việc thu thập hoặc xử lý ban đầu.
-2. **Đơn vị đo:** người dùng duy nhất, phiên truy cập, giao dịch hay thiết bị? Không đồng nhất “số sự kiện” với “số người”.
-3. **Độ chi tiết thực sự cần:** tháng thay vì giây; vùng lớn thay vì địa chỉ; nhóm tuổi thay vì ngày sinh; số lượng thay vì từng bản ghi.
-4. **Đối tượng nhận:** nhân viên nội bộ, nhà cung cấp xử lý, đối tác nghiên cứu hay công chúng? Phạm vi tiếp cận càng rộng, đánh giá rủi ro và kiểm soát đầu ra càng cần chặt.
-5. **Thời hạn:** dữ liệu nguồn, dữ liệu trung gian, kết quả và bản sao lưu cần được lưu bao lâu, xóa hoặc tổng hợp lại khi nào?
+1. **Purpose and appropriate processing basis:** what question is the data answering, who is allowed to use it, and does it align with privacy notices and subject expectations? Subsequent anonymization does not retroactively legitimize initial collection or processing.
+2. **Unit of measurement:** unique user, session, transaction, or device? Never equate "event count" with "person count".
+3. **Actual granularity needed:** month instead of second; broad region instead of street address; age band instead of birth date; counts instead of individual rows.
+4. **Recipient audience:** internal staff, processing vendors, research partners, or the public? Broader reach demands stricter risk assessment and output controls.
+5. **Retention limits:** how long should source data, intermediate data, outputs, and backups be kept, and when should they be deleted or re-aggregated?
 
-Nếu mục tiêu thực sự cần chuỗi hành vi của từng người, có thể cần sử dụng **dữ liệu giả danh trong môi trường kiểm soát**, thay vì tuyên bố đã ẩn danh. Đối với thống kê tổng thể, ưu tiên tổng hợp càng sớm càng tốt.
+If the objective genuinely requires individual behavioral sequences, **pseudonymized data in a controlled environment** may be necessary rather than claiming anonymity. For overall statistics, prefer aggregating as early as possible.
 
-## 3. Các kỹ thuật tạo đầu ra phù hợp cho phân tích
+## 3. Techniques for Generating Analytics-Ready Outputs
 
-Không có kỹ thuật đơn lẻ nào bảo đảm an toàn trong mọi trường hợp. Thông thường phải kết hợp nhiều kỹ thuật và đánh giá lại sau khi kết hợp.
+No single technique guarantees safety in every scenario. Typically, multiple techniques must be combined and re-evaluated together afterward.
 
-| Kỹ thuật | Cách áp dụng | Giá trị phân tích | Giới hạn cần kiểm tra |
+| Technique | How It Is Applied | Analytical Value | Limitations to Check |
 | --- | --- | --- | --- |
-| **Loại bỏ trường** | Không đưa email, số điện thoại, địa chỉ chi tiết, thiết bị ID vào tập phân tích | Giảm dữ liệu không cần thiết | Thuộc tính còn lại vẫn có thể nhận dạng gián tiếp |
-| **Tổng hợp (aggregation)** | Đếm số người theo tháng/vùng thay cho xuất từng sự kiện | Phù hợp với KPI và xu hướng | Nhóm quá nhỏ, bảng tổng và bảng con có thể tiết lộ số liệu bị ẩn |
-| **Khái quát hóa (generalization)** | Ngày → tháng; tuổi chính xác → khoảng tuổi; phường → vùng lớn | Giữ khả năng so sánh theo phân khúc | Kết hợp các thuộc tính vẫn có thể tạo tổ hợp hiếm |
-| **Ẩn/gộp nhóm nhỏ (suppression)** | Không phát hành ô có ít đối tượng; gộp nhóm hiếm vào nhóm lớn hơn khi phù hợp | Giảm rủi ro lộ một người hoặc nhóm nhỏ | Có thể suy ra ô bị ẩn từ tổng, tỷ lệ hoặc bảng xuất khác |
-| **Làm nhiễu có kiểm soát** | Điều chỉnh số liệu thống kê theo cơ chế và sai số được thiết kế | Hỗ trợ phát hành số liệu ở quy mô lớn | Nhiễu tùy ý không đồng nghĩa có bảo đảm quyền riêng tư |
-| **Differential Privacy (DP)** | Cơ chế truy vấn/phát hành có giới hạn đóng góp, độ nhạy và ngân sách riêng tư | Có thể định lượng một bảo đảm riêng tư cho cơ chế đã thiết kế | Cần quản lý truy vấn lặp, ngân sách và sai số; không thể chỉ thêm nhiễu rồi gọi là DP |
-| **Dữ liệu tổng hợp mô phỏng (synthetic data)** | Sinh tập dữ liệu giả để thử nghiệm hoặc khám phá mẫu hình | Giảm nhu cầu cấp bản ghi gốc cho người thử nghiệm | Mô hình có thể ghi nhớ hoặc làm lộ dữ liệu huấn luyện; phải đánh giá rò rỉ |
+| **Field removal** | Exclude email, phone, detailed address, device ID from the analytics set | Eliminates unnecessary data | Remaining attributes may still allow indirect identification |
+| **Aggregation** | Count users by month/region instead of exporting individual events | Suitable for KPIs and trends | Overly small groups, totals, and sub-tables can disclose suppressed figures |
+| **Generalization** | Date → month; exact age → age band; ward → broad region | Preserves segment comparisons | Combining attributes may still form rare combinations |
+| **Small-group suppression** | Suppress cells with few subjects; merge rare groups into larger ones where appropriate | Reduces risk of exposing one person or small group | Suppressed cells may be deduced from totals, percentages, or other exports |
+| **Controlled perturbation** | Adjust statistics using designed mechanisms and error bounds | Supports large-scale data releases | Arbitrary noise does not equal a privacy guarantee |
+| **Differential Privacy (DP)** | Query/release mechanism with contribution bounds, sensitivity, and privacy budget | Can quantify a privacy guarantee for the designed mechanism | Requires managing repeated queries, budget, and error; cannot simply add noise and call it DP |
+| **Synthetic data** | Generate artificial datasets to test or explore patterns | Reduces need to give testers original records | Models may memorize or leak training data; must assess leakage |
 
-### 3.1. k-anonymity và các thước đo liên quan
+### 3.1. k-anonymity and Related Metrics
 
-**k-anonymity** kiểm tra liệu mỗi tổ hợp giá trị của các thuộc tính gần định danh (*quasi-identifiers*, ví dụ nhóm tuổi + vùng + nghề) có xuất hiện ở ít nhất `k` bản ghi tương ứng hay không. Khi áp dụng ở cấp người, phải tránh tính nhiều bản ghi của cùng một người như nhiều chủ thể khác nhau.
+**k-anonymity** checks whether every value combination of quasi-identifying attributes (*quasi-identifiers*, e.g., age band + region + occupation) appears in at least `k` corresponding records. When applied at the person level, avoid counting multiple records from the same individual as distinct subjects.
 
-Ví dụ, sau khi chia tuổi thành nhóm và địa chỉ thành vùng, tổ hợp `30–39 tuổi + vùng Tây + nghề hiếm` chỉ còn một người. Dù không có tên, người đó vẫn nổi bật. Có thể cần gộp nghề, tăng độ rộng nhóm tuổi hoặc không công bố lát cắt này.
+For example, after bucketing ages and generalizing addresses into regions, the combination `30–39 years + West region + rare occupation` has only one person. Even without a name, that individual stands out. You may need to merge occupations, widen age bands, or omit that slice.
 
-Tuy nhiên, **k-anonymity không bảo đảm bí mật thuộc tính nhạy cảm**: nếu mọi người trong cùng nhóm đều có một chẩn đoán hoặc một đặc tính riêng tư giống nhau, có thể suy ra thông tin đó dù không xác định chính xác ai là bản ghi nào. Các ý tưởng như *l-diversity* và *t-closeness* nhằm kiểm tra thêm sự đa dạng hoặc phân bố thuộc tính nhạy cảm, nhưng cũng không tạo ra bảo đảm tuyệt đối trước dữ liệu phụ trợ và truy vấn mới.
+However, **k-anonymity does not guarantee secrecy of sensitive attributes**: if everyone in the same group shares an identical diagnosis or private characteristic, that information can be inferred without pinpointing which row belongs to whom. Concepts like *l-diversity* and *t-closeness* examine sensitive attribute diversity or distribution, yet also offer no absolute guarantee against auxiliary data and new queries.
 
-**Lưu ý:** quy tắc “chỉ xuất nhóm có từ 20 người” trong một dashboard là biện pháp chặn nhóm nhỏ; nó **không tự chứng minh** tập dữ liệu đạt k-anonymity hay đã được ẩn danh.
+**Note:** a rule like "only display groups with at least 20 people" in a dashboard is a small-group suppression control; it **does not prove** the dataset satisfies k-anonymity or is anonymized.
 
-### 3.2. Khi nào cân nhắc Differential Privacy?
+### 3.2. When to Consider Differential Privacy?
 
-Nếu nhiều người dùng hoặc đối tác được gửi hàng loạt truy vấn thống kê, chặn nhóm nhỏ đơn thuần có thể không đủ. Họ có thể thay đổi từng điều kiện lọc, lấy hiệu giữa hai lần trả kết quả và suy ra thông tin của một cá nhân.
+If multiple users or partners can submit batches of statistical queries, simple small-group blocking may be insufficient. They can tweak filter conditions slightly, take the difference between two returned results, and infer information about an individual.
 
-Differential Privacy cung cấp một khuôn khổ thiết kế cơ chế phân tích sao cho kết quả khó thay đổi đáng kể khi dữ liệu của một người được thêm vào hoặc bỏ ra, theo thông số bảo đảm đã chọn. Để áp dụng đúng cần xác định **đơn vị bảo vệ là một người**, giới hạn đóng góp của mỗi người, tính độ nhạy của truy vấn, chọn cơ chế nhiễu phù hợp, quản lý ngân sách riêng tư và xử lý các lượt truy vấn lặp. Tham số riêng tư nhỏ hơn thường cho mức bảo vệ mạnh hơn nhưng sai số lớn hơn; cần kiểm tra độ chính xác còn đủ cho quyết định kinh doanh không.
+Differential Privacy provides a framework for designing analytical mechanisms so outputs resist significant change when one person's data is added or removed, under selected guarantee parameters. Proper implementation requires defining **one person as the unit of protection**, bounding each person's contribution, calculating query sensitivity, choosing a suitable noise mechanism, managing privacy budgets, and handling repeated queries. Smaller privacy parameters typically provide stronger protection at the cost of higher error; verify whether accuracy remains sufficient for business decisions.
 
-Không nên tự viết một hàm cộng/trừ số ngẫu nhiên vào mọi ô rồi khẳng định “đã bảo vệ bằng DP”. Nếu cần cơ chế này trong hệ thống vận hành, nên dùng triển khai đã được xem xét chuyên môn và thử nghiệm cả quyền riêng tư lẫn tính hữu ích.
+Do not write an ad-hoc function adding/subtracting random numbers to every cell and claim "protected by DP". When this mechanism is needed in production, rely on professionally reviewed implementations and test both privacy and utility.
 
-## 4. Ví dụ xuyên suốt: báo cáo người dùng hoạt động theo tháng
+## 4. End-to-End Example: Monthly Active Users Report
 
-Giả sử một nền tảng muốn đánh giá nhu cầu sử dụng theo vùng để bố trí hạ tầng. Bảng sự kiện nguồn được quản lý trong vùng dữ liệu hạn chế truy cập:
+Suppose a platform wants to evaluate regional demand to plan infrastructure placement. The source event table is managed inside a restricted-access zone:
 
-| Trường dữ liệu nguồn (minh họa) | Có cần đưa vào báo cáo không? | Lý do |
+| Source Field (Illustrative) | Include in Report? | Rationale |
 | --- | --- | --- |
-| `person_id` | Không; chỉ dùng tạm để đếm người duy nhất | Chứa liên kết theo người |
-| `occurred_at` | Không ở dạng thời gian chính xác; chuyển thành tháng | Phân tích chỉ cần xu hướng tháng |
-| `macro_region` | Có, ở cấp vùng lớn | Cần cho quyết định bố trí hạ tầng |
-| `gps_location` | Không | Vị trí chi tiết không phục vụ mục tiêu |
-| `device_id`, `email` | Không | Không cần để tạo chỉ số |
-| `event_type`, `event_metadata` | Không với câu hỏi này | Có thể chứa nhiều thông tin hành vi ngoài mục đích |
+| `person_id` | No; used transiently only to count unique people | Contains per-person linkage |
+| `occurred_at` | Not in exact form; truncate to month | Analysis only needs monthly trends |
+| `macro_region` | Yes, at broad region level | Needed for infrastructure allocation decisions |
+| `gps_location` | No | Detailed location does not serve the goal |
+| `device_id`, `email` | No | Unneeded to compute metrics |
+| `event_type`, `event_metadata` | Not for this question | May contain extensive out-of-scope behavioral data |
 
-Luồng xử lý khuyến nghị:
+Recommended processing flow:
 
 ```mermaid
 flowchart LR
-    A[Kho sự kiện có định danh<br/>Truy cập hạn chế] --> B[Chọn mục đích và trường tối thiểu]
-    B --> C[Chuẩn hóa tháng và vùng]
-    C --> D[Đếm người duy nhất trong vùng xử lý an toàn]
-    D --> E[Kiểm tra nhóm nhỏ và suy diễn từ bảng liên quan]
-    E --> F[Đánh giá rủi ro và phê duyệt phát hành]
-    F --> G[Chỉ xuất báo cáo tổng hợp]
+    A[Identified event store<br/>Restricted access] --> B[Select purpose and minimal fields]
+    B --> C[Normalize month and broad region]
+    C --> D[Count unique people inside secure processing zone]
+    D --> E[Check small groups and cross-table inference]
+    E --> F[Assess risk and approve release]
+    F --> G[Export aggregated report only]
 ```
 
-Ví dụ SQL **minh họa cho PostgreSQL** (chạy bên trong môi trường phân tích được phân quyền, trên dữ liệu nguồn đã có căn cứ xử lý phù hợp):
+Illustrative **PostgreSQL** SQL example (run inside an authorized analytics environment on source data with an appropriate processing basis):
 
 ```sql
--- Mỗi người được gắn với vùng ở sự kiện gần nhất trong từng tháng.
--- Bảng events_private và các bản ghi trung gian không được xuất ra ngoài.
+-- Each person is assigned the region of their most recent event in each month.
+-- The events_private table and intermediate records must not be exported externally.
 WITH user_month AS (
     SELECT DISTINCT ON (
         date_trunc('month', occurred_at)::date,
@@ -135,109 +135,109 @@ WHERE active_users >= 20
 ORDER BY report_month, macro_region;
 ```
 
-Đầu ra ví dụ:
+Example output:
 
 | report_month | macro_region | active_users |
 | --- | --- | ---: |
-| 2026-10-01 | Vùng Bắc | 5.820 |
-| 2026-10-01 | Vùng Nam | 7.410 |
-| 2026-11-01 | Vùng Bắc | 5.970 |
+| 2026-10-01 | North Region | 5,820 |
+| 2026-10-01 | South Region | 7,410 |
+| 2026-11-01 | North Region | 5,970 |
 
-*Số liệu trong bảng chỉ để minh họa, không đại diện dữ liệu thực.* Truy vấn giữ `person_id` trong phần tính toán nội bộ vì cần đếm người duy nhất, nhưng **không xuất** trường đó ở kết quả. Nếu hoạt động của một người trải qua nhiều vùng trong tháng, quy tắc lấy vùng ở sự kiện gần nhất phải được ghi rõ để tránh tính trùng. Trong trường hợp không cần phân vùng, có thể bỏ luôn `macro_region` để giảm mức chi tiết.
+*Figures in the table are illustrative only and do not represent real data.* The query retains `person_id` during internal computation because counting unique individuals is required, yet **does not output** that field in the result. If a person's activity spans multiple regions within a month, the rule picking the latest event's region must be documented to avoid double-counting. If regional breakdown is unnecessary, `macro_region` can be dropped entirely to further minimize granularity.
 
-Truy vấn SQL trên chỉ minh họa **bước tổng hợp và lọc nhóm nhỏ**. Nó **chưa đủ** để tuyên bố kết quả ẩn danh: cần xem thêm tổng số được công bố, những bảng khác có thể truy cập, phân bố các nhóm hiếm, yêu cầu truy vấn lặp và kiến thức bên ngoài của người nhận. Không nên dùng nguyên một câu `HAVING COUNT(*) >= 20` như chứng nhận an toàn tự động.
+The SQL query above illustrates only the **aggregation and small-group filtering step**. It is **insufficient** to declare the output anonymous: published totals, other accessible tables, rare group distributions, repeated query requests, and recipient external knowledge must also be examined. Never treat a `HAVING COUNT(*) >= 20` clause as an automatic safety certification.
 
-### Tình huống: ô bị ẩn vẫn có thể bị suy ra
+### Scenario: Suppressed Cells Can Still Be Inferred
 
-Giả sử báo cáo công bố `Vùng A = 120 người` và `Tổng cộng = 125 người`, trong khi giấu `Vùng B` vì có ít hơn 20 người. Bất kỳ người đọc nào cũng tính được `Vùng B = 125 - 120 = 5`. Nếu chỉ có một nhóm người rất cụ thể trong vùng đó, thông tin có thể nhạy cảm.
+Suppose a report publishes `Region A = 120 people` and `Total = 125 people`, while hiding `Region B` because it has fewer than 20 people. Any reader can calculate `Region B = 125 - 120 = 5`. If only a very specific group of people resides in that region, that information may be sensitive.
 
-Đây là **suy diễn qua phép trừ (differencing)**. Các biện pháp xử lý có thể gồm ẩn cả ô bổ sung (*complementary suppression*), gộp vùng, giảm số bảng chồng lấn được phát hành, hoặc sử dụng cơ chế thống kê có bảo đảm riêng tư phù hợp. Cần đánh giá **toàn bộ tập kết quả mà người nhận có thể kết hợp**, không chỉ từng ô độc lập.
+This is **inference by subtraction (differencing)**. Mitigations include suppressing complementary cells (*complementary suppression*), merging regions, reducing overlapping published tables, or using statistical mechanisms with appropriate privacy guarantees. You must evaluate the **entire set of outputs a recipient can combine**, not merely individual cells in isolation.
 
-## 5. Kiểm tra rủi ro tái nhận dạng trước khi dùng hoặc chia sẻ
+## 5. Checking Re-identification Risk Before Use or Sharing
 
-Việc đánh giá phải dựa trên dữ liệu, đối tượng nhận, nguồn dữ liệu phụ trợ có thể tiếp cận và tác động nếu bị nhận dạng. Có thể dùng những câu hỏi sau để rà soát:
+The assessment must reflect the data, recipients, accessible auxiliary sources, and impact if identified. Use these questions for review:
 
-| Kiểu rủi ro | Câu hỏi kiểm tra | Ví dụ tình huống |
+| Risk Type | Verification Question | Example Scenario |
 | --- | --- | --- |
-| **Nhận diện cá thể (singling out)** | Có bản ghi, nhóm hoặc tổ hợp thuộc tính duy nhất không? | Một nhân viên ở độ tuổi rất cao trong một chi nhánh nhỏ |
-| **Liên kết (linkability)** | Có thể nối bảng này với bảng khác bằng thời gian, vùng, thiết bị, mã ổn định hay thuộc tính khác không? | Ghép báo cáo vị trí với lịch đăng sự kiện công khai |
-| **Suy luận (inference)** | Có thể suy ra một thuộc tính nhạy cảm từ nhóm hoặc từ các báo cáo chồng lấn không? | Mọi người trong nhóm hiếm đều có cùng tình trạng sức khỏe |
-| **Truy vấn thích nghi** | Người dùng có thể lặp lại truy vấn với điều kiện lọc thay đổi chút ít không? | So số đếm “toàn nhóm” và “nhóm trừ một người” |
-| **Thay đổi bối cảnh** | Nếu báo cáo được công bố rộng hơn hoặc có tập dữ liệu mới, rủi ro có tăng không? | Đối tác nhận cả bảng tổng hợp lẫn bản đồ hoạt động chi tiết |
+| **Singling out** | Is there a unique record, group, or attribute combination? | An employee of very advanced age in a small branch |
+| **Linkability** | Can this table be joined with another via time, region, device, persistent ID, or other attributes? | Matching location reports with public event schedules |
+| **Inference** | Can a sensitive attribute be deduced from a group or overlapping reports? | Everyone in a rare group shares the same health condition |
+| **Adaptive querying** | Can users repeat queries with slightly altered filter conditions? | Comparing counts of "entire group" vs. "group minus one person" |
+| **Context shift** | If the report is published more broadly or new datasets emerge, does risk rise? | A partner receives both an aggregated table and a detailed activity map |
 
-Một quy trình kiểm định thực tế thường gồm các bước:
+A practical verification process typically covers:
 
-1. **Kiểm tra trường và độ hạt:** liệt kê định danh trực tiếp, gần định danh, thuộc tính nhạy cảm và tổ hợp có thể nhận dạng.
-2. **Thử nhóm hiếm:** thống kê các nhóm cực nhỏ, giá trị ngoại lệ, nhóm có tính đồng nhất cao; tính ở cấp người khi mục tiêu là bảo vệ cá nhân.
-3. **Thử ghép nối và suy diễn:** đặt mình vào vai người nhận với các thông tin bên ngoài hợp lý; thử suy ra ô bị ẩn từ tổng, tỷ lệ, hoặc phiên bản báo cáo khác.
-4. **Đánh giá độ hữu ích:** so sai số và mức mất thông tin với yêu cầu phân tích. Nếu nhóm bị gộp hoặc ẩn làm báo cáo sai lệch, hãy điều chỉnh câu hỏi hoặc chọn môi trường phân tích kiểm soát hơn.
-5. **Phê duyệt theo phạm vi sử dụng:** ghi nhận giả định, rủi ro còn lại, người phê duyệt và những bên được phép nhận. Với hoạt động xử lý có rủi ro cao, cân nhắc đánh giá tác động quyền riêng tư theo quy định và quy trình áp dụng.
-6. **Đánh giá lại khi thay đổi:** thêm chiều phân tích, công bố thêm bảng, mở API truy vấn hoặc chia sẻ cho đối tác mới đều có thể làm thay đổi mức rủi ro.
+1. **Check fields and granularity:** list direct identifiers, quasi-identifiers, sensitive attributes, and potentially identifying combinations.
+2. **Test rare groups:** profile tiny groups, outliers, and highly homogeneous groups; compute at the person level when protecting individuals.
+3. **Test linkage and inference:** adopt the recipient's viewpoint with reasonable external information; attempt to deduce suppressed cells from totals, ratios, or other report versions.
+4. **Assess utility:** compare error and information loss against analytical requirements. If grouping or suppression distorts the report, refine the question or choose a more tightly controlled analytics environment.
+5. **Approve by usage scope:** record assumptions, residual risks, approver, and authorized recipients. For high-risk processing, consider a privacy impact assessment under applicable laws and procedures.
+6. **Re-assess upon change:** adding analytical dimensions, publishing extra tables, opening a query API, or sharing with new partners can all alter risk levels.
 
-Một báo cáo “an toàn để xem trong nhóm nội bộ” chưa chắc đủ an toàn để đăng công khai. Cùng một bảng, quyền truy cập và dữ liệu phụ trợ của người nhận khác nhau có thể dẫn đến kết luận khác nhau.
+A report "safe to view internally" is not necessarily safe to post publicly. For the same table, differing recipient access rights and auxiliary data can lead to different conclusions.
 
-## 6. Quản trị dữ liệu trong toàn bộ vòng đời phân tích
+## 6. Data Governance Across the Analytics Lifecycle
 
-Việc dùng dữ liệu ẩn danh có ý nghĩa nhất khi được gắn với các điểm kiểm soát vận hành, thay vì chỉ thực hiện một bước xử lý kỹ thuật cuối cùng.
+Using anonymized data is most meaningful when paired with operational controls rather than being treated as a final technical step.
 
-### Trước khi phân tích
+### Before Analysis
 
-- **Xác định mục đích rõ ràng và thông báo minh bạch:** giải thích phạm vi thu thập, mục đích phân tích và chia sẻ phù hợp; chỉ sử dụng dữ liệu cho mục đích và căn cứ xử lý cho phép.
-- **Giảm thu thập ngay từ đầu:** không thu dữ liệu định vị chính xác hoặc định danh thiết bị nếu chỉ cần tổng số theo khu vực.
-- **Phân quyền theo vai trò:** chỉ nhóm xử lý cần thiết được đọc dữ liệu nguồn; nhà phân tích thông thường dùng bảng tổng hợp hoặc môi trường có kiểm soát.
+- **Clear purpose specification and transparent notice:** explain collection scope, analytical purposes, and sharing appropriately; use data strictly for permitted purposes and bases.
+- **Minimize collection upfront:** do not collect exact coordinates or device identifiers if only regional totals are required.
+- **Role-based access control:** only necessary processing teams read source data; ordinary analysts use aggregated tables or controlled environments.
 
-### Trong quá trình xử lý
+### During Processing
 
-- **Tách vùng dữ liệu:** dữ liệu gốc và bảng ánh xạ giả danh đặt trong vùng bảo vệ riêng; hạn chế sao chép sang notebook, log, tệp CSV hoặc công cụ cộng tác.
-- **Kiểm soát truy vấn:** áp dụng giới hạn điều kiện lọc, mức chi tiết và số lần xuất; ghi log hoạt động phù hợp với quy định bảo vệ dữ liệu.
-- **Quản lý tài liệu và phiên bản:** ghi mục đích, định nghĩa chỉ số, kỹ thuật xử lý, ngưỡng chặn nhóm nhỏ, thời điểm phát hành và bộ phận chịu trách nhiệm.
-- **Bảo vệ dữ liệu trung gian:** CTE, bảng tạm, cache và bản xuất thử có thể vẫn chứa dữ liệu cá nhân. Quy định rõ quyền truy cập và thời điểm dọn dẹp.
+- **Segregate data zones:** keep source data and pseudonym mapping tables in separate protected zones; restrict copying into notebooks, logs, CSV files, or collaboration tools.
+- **Control queries:** enforce limits on filter conditions, granularity, and export counts; log activity in compliance with data protection rules.
+- **Manage documentation and versions:** record purpose, metric definitions, processing techniques, small-cell thresholds, release dates, and accountable teams.
+- **Protect intermediate data:** CTEs, temporary tables, caches, and test exports can still hold personal data. Define clear access permissions and cleanup schedules.
 
-### Khi chia sẻ và sau khi sử dụng
+### When Sharing and After Use
 
-- **Kiểm tra lại phạm vi phát hành:** xuất đúng trường đã phê duyệt, gỡ các cột ẩn, metadata, tab phụ hoặc tệp nguồn đính kèm. Đối tác không mặc nhiên được nhận dữ liệu ở mức cá nhân.
-- **Giới hạn tái sử dụng:** thỏa thuận hoặc quy định nội bộ nên xác định mục đích, quyền truy cập, việc kết hợp với nguồn khác, lưu giữ và xóa dữ liệu theo phạm vi áp dụng.
-- **Lưu giữ và xóa đúng hạn:** dữ liệu gốc, bảng giả danh, bảng trung gian và báo cáo có lịch lưu riêng. Không giữ dữ liệu chi tiết vô thời hạn chỉ vì báo cáo cuối là số tổng.
-- **Rà soát quyền của chủ thể dữ liệu:** xử lý yêu cầu truy cập, chỉnh sửa, xóa hoặc các quyền khác đối với dữ liệu còn nhận dạng được theo quy định áp dụng. Khả năng thực hiện một yêu cầu trên dữ liệu đã thực sự ẩn danh có thể khác với dữ liệu gốc hoặc giả danh; không lấy việc “đã băm” làm lý do bỏ qua yêu cầu.
-- **Giám sát thay đổi rủi ro:** khi thêm nguồn bên ngoài, đổi phạm vi chia sẻ hoặc phát hiện phương pháp tái nhận dạng mới, đánh giá và điều chỉnh biện pháp bảo vệ.
+- **Re-verify release scope:** export strictly approved fields; strip hidden columns, metadata, extra tabs, or embedded source files. Partners do not receive person-level data by default.
+- **Restrict reuse:** contracts or internal policies should specify purpose, access rights, combining with external sources, retention, and deletion within applicable scope.
+- **Timely retention and deletion:** source data, pseudonym tables, intermediate tables, and reports have distinct retention schedules. Never retain granular data indefinitely just because the final report shows totals.
+- **Review data subject rights:** handle requests for access, correction, deletion, or other rights on data that remains identifiable under applicable laws. Fulfilling a request on genuinely anonymized data may differ from raw or pseudonymized data; never use "already hashed" as an excuse to ignore requests.
+- **Monitor risk changes:** when external sources are added, sharing scope shifts, or new re-identification methods emerge, re-evaluate and adjust safeguards.
 
-## 7. Chọn cách phân tích theo nhu cầu
+## 7. Choosing an Analytics Approach by Need
 
-| Nhu cầu | Hướng xử lý thường phù hợp | Điều cần quyết định thêm |
+| Need | Typically Suitable Approach | Additional Decisions Required |
 | --- | --- | --- |
-| Dashboard KPI hàng tháng | Đầu ra tổng hợp ít chiều, kiểm tra nhóm nhỏ và bảng liên quan | Ngưỡng công bố, quyền xem từng lát cắt |
-| Phân tích hành trình người dùng | Dữ liệu giả danh trong môi trường bảo mật, giới hạn lưu giữ | Ai được truy cập mã ổn định, khi nào xóa bảng liên kết |
-| Chia sẻ số liệu cho đối tác | Báo cáo tổng hợp được đánh giá rủi ro theo bối cảnh nhận; cân nhắc DP nếu có nhiều truy vấn | Có được ghép với dữ liệu khác hoặc công bố lại không |
-| Mở tập dữ liệu nghiên cứu | Đánh giá riêng khả năng liên kết, tính nhạy cảm, nhóm hiếm, mô hình truy cập | Công khai hoàn toàn hay cấp quyền qua môi trường an toàn |
-| Tạo dữ liệu thử nghiệm | Dữ liệu giả lập/synthetic được kiểm tra rò rỉ, hoặc bộ dữ liệu tạo thủ công | Độ giống dữ liệu thực cần đến đâu, có ghi nhớ bản ghi gốc không |
+| Monthly KPI dashboard | Low-dimensional aggregated output, small-group and cross-table checks | Release thresholds, per-slice viewing permissions |
+| User journey analysis | Pseudonymized data in a secure environment, limited retention | Who accesses persistent codes, when linkage tables are deleted |
+| Sharing metrics with partners | Aggregated reports risk-assessed for recipient context; consider DP if many queries | Whether combining with other data or republishing is allowed |
+| Opening a research dataset | Dedicated assessment of linkability, sensitivity, rare groups, access model | Fully public vs. access granted via a secure environment |
+| Generating test data | Synthetic data checked for leakage, or manually crafted datasets | How closely it must match real data, whether source records are memorized |
 
-Nếu dữ liệu ở mức bản ghi vẫn cần cho mô hình hoặc nghiên cứu, có thể chọn **môi trường truy cập kiểm soát** và chỉ đưa kết quả được kiểm tra ra ngoài. Mức chi tiết cần thiết cho phân tích không nhất thiết phải trở thành mức chi tiết được chia sẻ.
+If record-level data remains necessary for modeling or research, choose a **controlled-access environment** and let only vetted results exit. The granularity needed for analysis does not have to become the granularity shared externally.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-**“Đã xóa cột tên nên đã ẩn danh.”** Địa điểm, thời gian, tuổi chính xác hoặc chuỗi hành vi có thể đủ để nhận dạng gián tiếp. Cần rà soát tổ hợp thuộc tính và dữ liệu phụ trợ.
+**"Name column was removed so it is anonymous."** Location, timestamp, exact age, or behavioral sequences can suffice for indirect identification. Review attribute combinations and auxiliary data.
 
-**“Đổi mã người dùng bằng hash là đủ.”** Hash ổn định vẫn cho phép nối lịch sử; dữ liệu đầu vào dự đoán được có thể bị dò. Đây thường chỉ là bước giảm lộ định danh trực tiếp, không phải bằng chứng ẩn danh.
+**"Replacing user IDs with hashes is enough."** Persistent hashes still allow linking history; predictable inputs can be guessed. This is generally only a step to reduce direct identifier exposure, not proof of anonymity.
 
-**“Chỉ xuất số đếm nên không có rủi ro.”** Ô ít người, số tổng và nhiều lát cắt chồng nhau có thể tiết lộ thông tin. Kiểm tra cả hệ thống báo cáo và khả năng truy vấn lặp.
+**"Only exporting counts has no risk."** Low-count cells, totals, and overlapping slices can still leak information. Inspect the entire reporting system and repeated query capabilities.
 
-**“Đã có ngưỡng 20 thì mọi báo cáo đều an toàn.”** Ngưỡng này có thể hữu ích nhưng không giải quyết hết suy luận thuộc tính, phép trừ hoặc các nguồn dữ liệu bổ sung.
+**"Having a threshold of 20 makes every report safe."** This threshold helps, yet does not solve attribute inference, differencing, or auxiliary data sources.
 
-**“Dữ liệu tổng hợp mô phỏng luôn vô hại.”** Mô hình sinh có thể tái hiện bản ghi huấn luyện; vẫn cần đánh giá memorization, membership inference và khả năng ghép nối.
+**"Synthetic data is always harmless."** Generative models can reproduce training records; memorization, membership inference, and joinability must still be evaluated.
 
-**“Ẩn danh hóa giúp bỏ qua quản trị dữ liệu.”** Việc thu thập ban đầu, xử lý trung gian, chia sẻ, lưu giữ và quyền của chủ thể đối với dữ liệu còn nhận dạng được vẫn phải được quản lý phù hợp.
+**"Anonymization lets us skip data governance."** Initial collection, intermediate processing, sharing, retention, and data subject rights for data that remains identifiable must still be properly managed.
 
-## 9. Danh sách kiểm tra trước khi phát hành báo cáo
+## 9. Pre-release Report Checklist
 
-Hãy yêu cầu chủ sở hữu dữ liệu và người phụ trách phân tích trả lời được những câu hỏi dưới đây trước khi đánh dấu một đầu ra là đã được đánh giá phù hợp:
+Require data owners and analytics leads to answer the following before marking an output as properly assessed:
 
-- [ ] Mục đích, đối tượng nhận và căn cứ xử lý được xác định; kết quả chỉ chứa các chỉ số và chiều phân tích cần thiết.
-- [ ] Định danh trực tiếp và các trường chi tiết không cần thiết đã bị loại khỏi đầu ra; dữ liệu nguồn vẫn được kiểm soát.
-- [ ] Đã kiểm tra tổ hợp thuộc tính hiếm, nhóm ít người, ngoại lệ và thuộc tính nhạy cảm.
-- [ ] Đã kiểm tra rủi ro liên kết với dữ liệu khác, suy luận từ bảng tổng và các báo cáo chồng lấn.
-- [ ] Nếu cho phép lọc hoặc truy vấn lặp, đã có biện pháp kiểm soát thích hợp và xem xét mức rủi ro tích lũy.
-- [ ] Đã đánh giá sai số, nhóm bị gộp/ẩn và ảnh hưởng của chúng tới kết luận phân tích.
-- [ ] Phạm vi chia sẻ, phân quyền, thời gian lưu, thời điểm xóa và trách nhiệm phê duyệt đã được ghi nhận.
-- [ ] Có điều kiện đánh giá lại khi dữ liệu, người nhận hoặc hình thức phát hành thay đổi.
+- [ ] Purpose, recipients, and processing basis are defined; output contains only necessary metrics and dimensions.
+- [ ] Direct identifiers and unneeded granular fields are excluded from output; source data remains controlled.
+- [ ] Rare attribute combinations, small groups, outliers, and sensitive attributes have been checked.
+- [ ] Risks of linkage with external data, inference from totals, and overlapping reports have been examined.
+- [ ] If filtering or repeated queries are allowed, appropriate controls and cumulative risk assessments are in place.
+- [ ] Error rates, merged/suppressed groups, and their impact on analytical conclusions have been evaluated.
+- [ ] Sharing scope, access permissions, retention duration, deletion timing, and approval accountability are documented.
+- [ ] Triggers exist to re-assess when data, recipients, or release format change.
 
-**Thông điệp cốt lõi:** để dùng dữ liệu ẩn danh cho phân tích, hãy thiết kế từ **câu hỏi cần trả lời**, tạo **đầu ra tối thiểu**, kết hợp các kỹ thuật giảm khả năng nhận dạng, rồi **đánh giá rủi ro trong đúng bối cảnh chia sẻ**. Những bước đó giúp tận dụng giá trị thống kê của dữ liệu mà vẫn tôn trọng quyền riêng tư của cá nhân.
+**Core message:** to use anonymized data for analytics, design from **the question to answer**, produce **minimal outputs**, combine techniques that reduce identifiability, and **assess risk within the exact sharing context**. These steps unlock statistical value while respecting individual privacy.

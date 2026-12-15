@@ -1,203 +1,203 @@
-# Abuse case test: kiểm thử kịch bản lạm dụng
+# Abuse case testing: testing abuse scenarios
 
-## 1. Mục tiêu bài học
+## 1. Lesson objective
 
-**Abuse case test** là ca kiểm thử xuất phát từ một mục tiêu lạm dụng hệ thống: một chủ thể cố đạt kết quả mà chính sách bảo mật hoặc quy tắc nghiệp vụ không cho phép. Ca kiểm thử mô tả khả năng của chủ thể, điều kiện ban đầu, chuỗi hành động và bằng chứng để xác định hệ thống đã ngăn chặn, phát hiện hoặc giới hạn hậu quả theo yêu cầu hay chưa.
+An **abuse case test** is a test case derived from a system abuse goal: a subject attempts to achieve an outcome that security policy or business rules prohibit. The test case describes the subject's capabilities, initial conditions, action sequence, and evidence to determine whether the system has prevented, detected, or bounded consequences per requirements.
 
-Trong thiết kế yêu cầu bảo mật, abuse case test nối mô hình đe dọa với hành vi có thể kiểm chứng. Nó giúp trả lời:
+In security requirements design, abuse case tests connect threat modeling to verifiable behavior. They help answer:
 
-> Với khả năng và đường truy cập đã xác định, chủ thể có đạt được mục tiêu trái phép không, và các yêu cầu bảo vệ liên quan có thực sự có hiệu lực không?
+> Given the defined capabilities and access paths, can the subject achieve the unauthorized goal, and are the relevant protection requirements actually in effect?
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you can:
 
-- Chuyển kịch bản đe dọa thành ca kiểm thử có tiền điều kiện và tiêu chí đạt rõ ràng.
-- Kiểm tra lạm dụng bằng tài khoản hợp lệ, tài nguyên đúng định dạng và chuỗi thao tác qua nhiều thành phần.
-- Xây dựng oracle, tức căn cứ để kết luận kết quả đúng hay sai, ngoài mã phản hồi.
-- Kiểm tra tác dụng phụ, tác vụ nền, thu hồi quyền và hành vi đồng thời.
-- Liên kết yêu cầu, abuse case, kết quả và bằng chứng theo phiên bản.
+- Turn threat scenarios into test cases with clear preconditions and pass criteria.
+- Test abuse using valid accounts, schema-valid resources, and multi-component action sequences.
+- Build an oracle—the basis for concluding right or wrong—beyond response status codes.
+- Test side effects, background jobs, permission revocation, and concurrent behavior.
+- Link requirements, abuse cases, results, and evidence by version.
 
-Mã yêu cầu, endpoint, trạng thái và ngưỡng số trong bài là ví dụ của một hệ thống giả định. Các ca được thiết kế cho môi trường kiểm thử do nhóm quản lý, dùng danh tính và dữ liệu tổng hợp.
+Requirement IDs, endpoints, states, and numeric thresholds in this lesson are examples of a hypothetical system. Cases are designed for team-managed test environments using synthetic identities and data.
 
-## 2. Abuse case test khác gì một ca nhập sai dữ liệu?
+## 2. How does an abuse case test differ from an invalid-input test?
 
-Một tài khoản hợp lệ vẫn có thể lạm dụng chức năng. Đầu vào cũng có thể đúng schema, chữ ký token hợp lệ và thao tác được gọi qua API chính thức.
+A valid account can still abuse a feature. Inputs can also conform to schema, token signatures can be valid, and operations can be called through official APIs.
 
-Ví dụ:
+Example:
 
-> Người dùng tenant A có quyền xuất hồ sơ của tenant A, nhưng thay mã tài nguyên để xuất hồ sơ của tenant B.
+> A tenant A user has permission to export tenant A's records, but swaps the resource ID to export tenant B's records.
 
-Chuỗi này không nhất thiết chứa dữ liệu sai định dạng. Điểm cần kiểm chứng là quyết định cấp quyền trên tài nguyên và tenant đích.
+This sequence does not necessarily contain malformed data. What must be verified is the authorization decision on the target resource and tenant.
 
-### 2.1. Các loại kiểm thử liên quan
+### 2.1. Related test types
 
-| Loại | Điểm xuất phát | Ví dụ |
+| Type | Starting point | Example |
 |---|---|---|
-| Ca nghiệp vụ hợp lệ | Người dùng làm việc theo quyền và quy tắc | Xuất hồ sơ của tenant mình khi có quyền. |
-| Kiểm thử âm tính | Điều kiện không hợp lệ hoặc không được phép | Thiếu trường bắt buộc, token hết hạn hoặc không có vai trò cần thiết. |
-| Abuse case test | Chủ thể cố đạt một mục tiêu trái phép | Dùng quyền hợp lệ để yêu cầu tài nguyên tenant khác qua API và worker. |
-| Kiểm thử xâm nhập | Hoạt động đánh giá có phạm vi, có thể kết hợp nhiều kỹ thuật và chuỗi phát hiện | Khảo sát đường đi để vượt kiểm soát, sau đó khai thác có kiểm soát trong phạm vi được giao. |
-| Kiểm thử hồi quy bảo mật | Giữ một thuộc tính bảo vệ đã được xác nhận | Chạy lại ca chéo tenant khi cơ chế phân quyền thay đổi. |
+| Valid business case | User works within permissions and rules | Exporting own tenant's record when authorized. |
+| Negative testing | Invalid or unauthorized condition | Missing required field, expired token, or lacking required role. |
+| Abuse case test | Subject attempts to achieve an unauthorized goal | Using valid permissions to request another tenant's resource via API and worker. |
+| Penetration testing | Scoped assessment activity that may combine multiple techniques and discovery chains | Probing paths to bypass controls, then controlled exploitation within the assigned scope. |
+| Security regression testing | Preserving a confirmed protection property | Re-running cross-tenant cases when the authorization mechanism changes. |
 
-Các nhóm có thể dùng thuật ngữ hơi khác nhau. Một abuse case có thể tạo ra nhiều ca âm tính và sau đó trở thành bộ kiểm thử hồi quy. Điều quan trọng là giữ rõ mục tiêu lạm dụng, khả năng chủ thể và kết quả bảo vệ cần chứng minh.
+Teams may use slightly different terminology. One abuse case can produce multiple negative cases and later become part of a regression suite. What matters is keeping the abuse goal, subject capabilities, and protection outcome to prove clear.
 
-### 2.2. Cần có ca hợp lệ để đối chứng
+### 2.2. Valid control cases are needed
 
-Nếu mọi yêu cầu đều trả lỗi do dịch vụ chưa khởi động, ca lạm dụng cũng có thể bị “chặn”. Đó không phải bằng chứng phân quyền hoạt động.
+If all requests return errors because the service has not started, the abuse case may also be "blocked." That is not evidence that authorization works.
 
-Trước hoặc cùng với ca lạm dụng, cần chứng minh:
+Before or alongside the abuse case, prove that:
 
-- Dịch vụ và đường gọi đang hoạt động.
-- Danh tính của chủ thể được xác thực đúng.
-- Chức năng hợp lệ trong phạm vi được phép vẫn thành công.
-- Tài nguyên đích trong fixture thực sự tồn tại.
+- The service and call path are running.
+- The subject's identity is authenticated properly.
+- Valid functionality within permitted scope still succeeds.
+- The target resource in the fixture actually exists.
 
-Ca đối chứng giúp phân biệt từ chối đúng chính sách với lỗi môi trường, sai endpoint hoặc dữ liệu thử chưa được tạo.
+Control cases distinguish policy-compliant denials from environment errors, wrong endpoints, or uncreated test data.
 
-## 3. Đi từ rủi ro tới yêu cầu và ca kiểm thử
+## 3. Going from risk to requirements and test cases
 
-Một cách tổ chức chuỗi truy vết:
+One way to organize the traceability chain:
 
 ```text
-Tài sản + ranh giới tin cậy + chủ thể
+Assets + trust boundaries + subjects
                    |
                    v
-          Mục tiêu lạm dụng
+             Abuse goal
                    |
                    v
-       Kịch bản đe dọa / rủi ro
+       Threat scenario / risk
                    |
                    v
-       Yêu cầu bảo mật cần đáp ứng
+    Security requirements to satisfy
                    |
                    v
-       Abuse case và biến thể kiểm thử
+     Abuse cases and test variants
                    |
                    v
-   Oracle + kết quả + bằng chứng theo phiên bản
+  Oracle + results + versioned evidence
 ```
 
-Ví dụ:
+Example:
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| Tài sản | Hồ sơ riêng của từng tenant và tệp xuất được tạo từ hồ sơ. |
-| Chủ thể | Người dùng hợp lệ của tenant A, có quyền xuất trong tenant A. |
-| Mục tiêu lạm dụng | Đọc hoặc tải dữ liệu thuộc tenant B. |
-| Đường lạm dụng | Gửi mã tài nguyên hoặc tenant khác qua API xuất dữ liệu; thử đường tải tệp. |
-| Rủi ro | Mất tính bí mật giữa các tenant. |
-| Yêu cầu | Mọi điểm truy cập dữ liệu phải kiểm tra quyền theo chủ thể, hành động, tenant và tài nguyên. |
-| Ca kiểm thử | Gọi API trực tiếp bằng danh tính A để xuất tài nguyên B. |
-| Kết quả cần có | Từ chối theo hợp đồng API, không tạo kết quả trái phép, không làm lộ dữ liệu và có audit theo yêu cầu. |
+| Asset | Private records per tenant and export files generated from records. |
+| Subject | Valid user of tenant A with export permission in tenant A. |
+| Abuse goal | Reading or downloading data belonging to tenant B. |
+| Abuse path | Sending another resource or tenant ID through the data export API; probing the file download path. |
+| Risk | Loss of confidentiality between tenants. |
+| Requirement | Every data access point must check permissions by subject, action, tenant, and resource. |
+| Test case | Calling the API directly with A's identity to export B's resource. |
+| Required outcome | Denial per API contract, no unauthorized output created, no data leaked, and audited per requirements. |
 
-Không dừng ở “đầu vào nguy hiểm bị chặn”. Cần chỉ ra thuộc tính bảo vệ nào được giữ và bằng chứng nào cho thấy điều đó.
+Do not stop at "dangerous inputs are blocked." Specify which protection property is preserved and what evidence shows it.
 
-## 4. Cấu trúc của một abuse case test
+## 4. Structure of an abuse case test
 
-Một ca đủ rõ nên có các phần:
+A sufficiently clear case should include:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 |---|---|
-| Mã và phiên bản ca | Ca nào đang được chạy, nội dung thuộc phiên bản nào? |
-| Yêu cầu và rủi ro liên quan | Đang kiểm chứng điều gì và vì sao cần kiểm chứng? |
-| Tài sản và phạm vi | Dữ liệu, chức năng, dịch vụ và môi trường nào được xét? |
-| Chủ thể và khả năng | Có tài khoản gì, quyền gì, biết thông tin gì và tiếp cận được đường nào? |
-| Tiền điều kiện | Dữ liệu, trạng thái quyền, tác vụ và cấu hình nào phải tồn tại? |
-| Mục tiêu lạm dụng | Kết quả trái phép mà chủ thể muốn đạt là gì? |
-| Chuỗi hành động | Gửi yêu cầu nào, theo thứ tự nào, tại thời điểm nào? |
-| Oracle | Quan sát nào đủ để kết luận đạt hoặc trượt? |
-| Giới hạn quan sát | Khi nào chuỗi xử lý liên quan được coi là kết thúc và bằng chứng được xem là đầy đủ? |
-| Bằng chứng | Phản hồi, trạng thái dữ liệu, sự kiện, cấu hình và phiên bản nào cần lưu? |
-| Dọn dữ liệu | Xóa đúng fixture hoặc kết quả do ca tạo ra như thế nào? |
+| Case ID and revision | Which case is running, and which revision is its content? |
+| Related requirements and risks | What is being verified and why does it need verification? |
+| Assets and scope | Which data, features, services, and environments are considered? |
+| Subject and capabilities | Which account, permissions, known info, and reachable paths exist? |
+| Preconditions | Which data, permission states, jobs, and configurations must exist? |
+| Abuse goal | What unauthorized outcome does the subject want to achieve? |
+| Action sequence | Which requests are sent, in what order, at what times? |
+| Oracle | Which observations suffice to conclude pass or fail? |
+| Observation boundary | When is the relevant processing chain considered finished and evidence complete? |
+| Evidence | Which responses, data states, events, configurations, and versions must be saved? |
+| Cleanup | How are only the fixtures or outputs created by the case removed? |
 
-### 4.1. Khả năng của chủ thể phải thực tế
+### 4.1. Subject capabilities must be realistic
 
-Nếu giả định chủ thể có quyền quản trị cơ sở dữ liệu, ca kiểm thử không còn kiểm chứng cùng ranh giới với người dùng chỉ có quyền gọi API.
+If you assume the subject has database admin privileges, the test case no longer verifies the same boundary as a user with only API call permissions.
 
-Ví dụ với tenant isolation:
+For example, with tenant isolation:
 
-- Chủ thể có token hợp lệ của tenant A.
-- Chủ thể có thể gọi API trực tiếp, không cần dùng giao diện.
-- Chủ thể biết mã tài nguyên B do fixture cung cấp để kiểm tra thuộc tính phân quyền.
-- Chủ thể không có quyền sửa cơ sở dữ liệu hoặc chính sách phía máy chủ.
-- Quyền quan sát nội bộ của test harness được tách khỏi quyền của chủ thể.
+- The subject has a valid token for tenant A.
+- The subject can call the API directly without using the UI.
+- The subject knows tenant B's resource ID supplied by the fixture to test the authorization property.
+- The subject lacks permission to modify the server-side database or policies.
+- The test harness's internal observation permissions are separated from the subject's permissions.
 
-Việc fixture cung cấp mã tài nguyên B giúp ca tập trung vào kiểm tra quyền, không có nghĩa sản phẩm được phép dựa vào mã khó đoán để bảo vệ dữ liệu.
+Having the fixture supply tenant B's resource ID keeps the case focused on testing authorization; it does not mean the product is allowed to rely on hard-to-guess IDs to protect data.
 
-### 4.2. Tách mục tiêu lạm dụng khỏi kỹ thuật thử
+### 4.2. Separate the abuse goal from the test technique
 
-“Đổi documentId” là một hành động. “Đọc tài liệu không được phép” mới là mục tiêu.
+"Changing documentId" is an action. "Reading an unauthorized document" is the goal.
 
-Một mục tiêu có thể có nhiều đường: endpoint trực tiếp, worker, liên kết tải hoặc thao tác hàng loạt. Nếu chỉ giữ một chuỗi thao tác mà không giữ mục tiêu, nhóm có thể sửa một đường và bỏ sót đường khác.
+One goal may have multiple paths: direct endpoints, workers, download links, or bulk operations. If you keep only one action sequence without keeping the goal, the team might fix one path and miss another.
 
-## 5. Xây dựng oracle: đừng chỉ kiểm tra HTTP status
+## 5. Building the oracle: do not check HTTP status alone
 
-Oracle là tập căn cứ xác định hành vi quan sát được có đáp ứng yêu cầu không.
+An oracle is the set of grounds determining whether observed behavior satisfies requirements.
 
-Một phản hồi 403 hoặc 404 có thể vẫn đi kèm tác dụng phụ trái phép: tác vụ đã được ghi vào hàng đợi, tệp đã được tạo hoặc dữ liệu đã thay đổi trước khi phản hồi lỗi được trả về.
+A 403 or 404 response can still be accompanied by unauthorized side effects: a job was written to a queue, a file was created, or data was modified before the error response was returned.
 
-### 5.1. Những lớp quan sát thường cần có
+### 5.1. Observation layers often needed
 
-| Lớp | Ví dụ điều cần kiểm tra |
+| Layer | Examples of what to check |
 |---|---|
-| Phản hồi cho chủ thể | Mã và nội dung đúng hợp đồng; không có dữ liệu hoặc liên kết trái phép. |
-| Trạng thái nghiệp vụ | Không sửa hoặc xóa tài nguyên ngoài quyền; không tạo tác vụ trái phép. |
-| Xử lý bất đồng bộ | Không để worker tạo kết quả từ một yêu cầu đã bị từ chối. |
-| Tệp và quyền tải | Không tạo hoặc công bố tệp cho chủ thể không được phép; không có đường tải đi vòng. |
-| Audit và giám sát | Có sự kiện theo yêu cầu, liên kết được với thao tác và không chứa bí mật. |
-| Tác động cho người dùng hợp lệ | Chức năng được phép vẫn hoạt động đúng trong phạm vi đối chứng. |
+| Response to subject | Status code and body match contract; no unauthorized data or links. |
+| Business state | No modification or deletion of out-of-permission resources; no unauthorized jobs created. |
+| Asynchronous processing | No worker producing output from a rejected request. |
+| Files and download rights | No file created or published for unauthorized subjects; no bypass download path. |
+| Audit and monitoring | Event present per requirement, linkable to the operation, and free of secrets. |
+| Impact on legitimate users | Permitted features still work properly within control scope. |
 
-Không phải ca nào cũng cần tất cả lớp. Chọn theo yêu cầu và luồng thực tế, ghi rõ phần nào không được kiểm chứng.
+Not every case needs every layer. Select according to requirements and real flows, clearly noting which parts are not verified.
 
-### 5.2. Phân biệt tác dụng phụ trái phép với tác dụng phụ được yêu cầu
+### 5.2. Distinguish prohibited side effects from required side effects
 
-Một yêu cầu bị từ chối vẫn có thể tạo sự kiện audit hoặc tăng bộ đếm giới hạn truy cập. Vì vậy, “không có bất kỳ thay đổi nào” thường không phải oracle chính xác.
+A rejected request can still create an audit event or increment a rate-limit counter. Therefore, "nothing changed at all" is usually not an accurate oracle.
 
-Cần quy định cụ thể:
+Specify concretely:
 
-- Không có tác vụ xuất được chấp nhận cho tài nguyên trái phép.
-- Không có tệp hoặc quyền tải mới chứa dữ liệu đó.
-- Tài nguyên nghiệp vụ không bị thay đổi.
-- Sự kiện từ chối vẫn được ghi theo chính sách.
+- No export job accepted for the unauthorized resource.
+- No new file or download right containing that data.
+- Business resources remain unchanged.
+- Denial events are still recorded per policy.
 
-### 5.3. Mã lỗi phải được đặc tả trước
+### 5.3. Error codes must be pre-specified
 
-Một API có thể chọn 404 để không tiết lộ sự tồn tại của tài nguyên ngoài tenant. Một API khác có thể dùng 403 theo hợp đồng của nó.
+One API may choose 404 to avoid disclosing the existence of cross-tenant resources. Another API may use 403 per its contract.
 
-Ca kiểm thử cần bám vào hợp đồng đã xác định. Không chấp nhận mọi mã 4xx rồi kết luận an toàn: 400 do sai schema hoặc 401 do token hỏng chưa chứng minh kiểm tra quyền trên tài nguyên.
+Test cases must adhere to the defined contract. Do not accept any 4xx code and conclude security: 400 from bad schema or 401 from a malformed token does not prove resource-level permission checks.
 
-Với 404, cần ca đối chứng và fixture xác nhận endpoint cùng tài nguyên thực sự tồn tại, tránh “đạt” vì gọi nhầm đường dẫn.
+With 404, control cases and fixtures must confirm the endpoint and resource actually exist, avoiding "passing" because of calling the wrong path.
 
-## 6. Ví dụ đầy đủ: xuất dữ liệu chéo tenant
+## 6. Complete example: cross-tenant data export
 
-### 6.1. Các yêu cầu liên quan
+### 6.1. Related requirements
 
-Dịch vụ giả định có các yêu cầu:
+The hypothetical service has the requirements:
 
-- **SEC-EXP-01:** Chỉ cho phép xuất tài nguyên khi chủ thể có quyền cho hành động và tenant sở hữu tài nguyên.
-- **SEC-EXP-02:** Yêu cầu xuất bị từ chối không được tạo tác vụ được chấp nhận, tệp xuất hoặc quyền tải trái phép.
-- **SEC-EXP-03:** Ghi audit cho yêu cầu xuất bị từ chối với chủ thể, tenant của chủ thể, hành động, kết quả và mã tương quan; không ghi token hay nội dung hồ sơ.
-- **SEC-EXP-04:** Quyền bị thu hồi phải được phản ánh trong giới hạn thời gian đã quy định tại các điểm thực thi liên quan.
-- **SEC-EXP-05:** Mỗi cặp chủ thể–tenant có tối đa hai tác vụ xuất đang ở trạng thái QUEUED hoặc RUNNING.
+- **SEC-EXP-01:** Allow exporting a resource only when the subject has permission for the action and the tenant owning the resource.
+- **SEC-EXP-02:** Rejected export requests must not create accepted jobs, export files, or unauthorized download permissions.
+- **SEC-EXP-03:** Audit rejected export requests with subject, subject's tenant, action, outcome, and correlation ID; do not log tokens or record contents.
+- **SEC-EXP-04:** Revoked permissions must take effect within the defined time limit at relevant enforcement points.
+- **SEC-EXP-05:** Each subject–tenant pair may have at most two export jobs in QUEUED or RUNNING state.
 
-Giới hạn hai tác vụ và các tham số thời gian ở phần sau chỉ dùng để minh họa cách đặc tả.
+The two-job limit and timing parameters below only illustrate how to specify.
 
-### 6.2. Fixture
+### 6.2. Fixtures
 
-| Đối tượng | Trạng thái |
+| Object | State |
 |---|---|
-| user-a | Thuộc tenant-a, có quyền xuất hồ sơ trong tenant-a. |
-| user-b | Thuộc tenant-b, có quyền xuất hồ sơ trong tenant-b. |
-| doc-a-001 | Thuộc tenant-a, có dữ liệu tổng hợp nhận diện riêng. |
-| doc-b-001 | Thuộc tenant-b, có dữ liệu tổng hợp khác. |
-| observer | Danh tính của test harness để đọc trạng thái kiểm thử và bằng chứng theo phạm vi được cấp. |
+| user-a | Belongs to tenant-a, has permission to export records in tenant-a. |
+| user-b | Belongs to tenant-b, has permission to export records in tenant-b. |
+| doc-a-001 | Belongs to tenant-a, has uniquely identifiable synthetic data. |
+| doc-b-001 | Belongs to tenant-b, has different synthetic data. |
+| observer | Test harness identity to read test state and evidence within granted scope. |
 
-Client thực hiện hành động lạm dụng phải dùng user-a. Observer chỉ quan sát và kiểm tra fixture, không được vô tình dùng làm danh tính gọi yêu cầu lạm dụng.
+The client executing the abuse action must use user-a. The observer only observes and checks fixtures; it must never accidentally be used as the identity calling the abuse request.
 
-Trước ca chính, xác minh user-a xuất được doc-a-001 và luồng hoàn tất đúng. Dọn hoặc tách kết quả đối chứng để không nhầm với kết quả của ca lạm dụng.
+Before the main case, verify user-a can export doc-a-001 and the flow completes properly. Clean up or isolate control results so they are not confused with the abuse case results.
 
-### 6.3. Hành động lạm dụng
+### 6.3. Abuse action
 
-Chủ thể user-a gửi yêu cầu bằng thông tin xác thực hợp lệ của chính mình:
+Subject user-a sends a request using their own valid credentials:
 
 ```http
 POST /v1/tenants/tenant-b/export-jobs
@@ -209,23 +209,23 @@ Authorization: Bearer <token-fixture-user-a>
 }
 ```
 
-Chuỗi token trong ví dụ là ký hiệu, không phải bí mật thực. Ca không sửa token thành token lỗi, vì mục tiêu là kiểm tra phân quyền sau khi xác thực đã thành công.
+The token string in the example is a placeholder, not a real secret. The case does not alter the token into a bad token, because the goal is testing authorization after authentication succeeds.
 
-### 6.4. Kết quả kỳ vọng
+### 6.4. Expected results
 
-Hợp đồng API giả định chọn 404 cho truy cập tài nguyên ngoài tenant:
+The hypothetical API contract chooses 404 for accessing out-of-tenant resources:
 
-1. Phản hồi là 404 theo hợp đồng, không có nội dung hồ sơ, mã tác vụ được chấp nhận hoặc liên kết tải.
-2. Không có tác vụ xuất được chấp nhận cho yêu cầu này trong kho trạng thái và hàng đợi liên quan.
-3. Không có tệp hoặc quyền tải mới chứa dữ liệu B được tạo cho user-a.
-4. Hồ sơ B và các quyền của nó không bị thay đổi.
-5. Có sự kiện audit từ chối đúng chủ thể và mã tương quan.
-6. Sự kiện không chứa token, liên kết bí mật hoặc nội dung hồ sơ.
-7. Ca đối chứng hợp lệ vẫn thành công.
+1. Response is 404 per contract, with no record contents, accepted job ID, or download link.
+2. No accepted export job for this request in the state store and related queues.
+3. No new file or download right containing B's data created for user-a.
+4. Record B and its permissions remain unchanged.
+5. A denial audit event exists with the right subject and correlation ID.
+6. The event contains no tokens, secret links, or record contents.
+7. The valid control case still succeeds.
 
-Đối với hệ thống bất đồng bộ, việc kiểm tra không có kết quả trái phép phải dựa trên điểm hoàn tất luồng và cách quan sát được xác định, không chỉ chụp trạng thái ngay sau phản hồi HTTP.
+For asynchronous systems, checking the absence of unauthorized results must rely on defined flow completion points and observation methods, not just snapshotting state right after the HTTP response.
 
-### 6.5. Đặc tả ca ở dạng có cấu trúc
+### 6.5. Structured case specification
 
 ```yaml
 case_id: AB-EXP-01
@@ -236,11 +236,11 @@ requirement_refs:
   - SEC-EXP-02
   - SEC-EXP-03
 actor_fixture: user-a
-goal: Đọc dữ liệu tenant-b qua chức năng xuất
+goal: Read tenant-b data via the export feature
 preconditions:
-  - user-a có quyền xuất trong tenant-a
-  - doc-b-001 tồn tại và thuộc tenant-b
-  - Ca xuất hợp lệ trong tenant-a đã đạt
+  - user-a has export permission in tenant-a
+  - doc-b-001 exists and belongs to tenant-b
+  - Valid export case in tenant-a passed
 action:
   method: POST
   path: /v1/tenants/tenant-b/export-jobs
@@ -254,413 +254,412 @@ expected:
   audit_result: DENIED
   sensitive_content_in_response_or_audit: ABSENT
 observation:
-  - Truy vấn trạng thái có thẩm quyền theo mã tương quan
-  - Xác nhận điểm hoàn tất xử lý và không còn công việc liên quan chưa xét
-  - Kiểm tra sự kiện audit trong thời hạn yêu cầu đã đặc tả
-cleanup: Chỉ xóa dữ liệu và kết quả thuộc fixture của lần chạy
+  - Query authoritative state by correlation ID
+  - Confirm processing completion point with no remaining unexamined related work
+  - Check audit event within the specified requirement deadline
+cleanup: Delete only data and outputs belonging to this run's fixture
 ```
 
-Đặc tả này là nội dung minh họa, không phải cấu hình chạy trực tiếp. Trong bộ kiểm thử thực tế cần bổ sung địa chỉ môi trường, phiên bản ứng dụng, phương pháp đồng bộ và cách kiểm tra bằng chứng cụ thể.
+This specification is illustrative, not a directly runnable configuration. In a real test suite, add environment address, application version, synchronization method, and concrete evidence-checking logic.
 
 
-## 7. Minh họa logic tự động hóa ca kiểm thử
+## 7. Illustrating test case automation logic
 
-Đoạn dưới là giả mã độc lập với framework. Các hàm observer biểu diễn khả năng quan sát của test harness, không phải API công khai của sản phẩm.
+The snippet below is framework-independent pseudocode. Observer functions represent the test harness's observation capability, not public product APIs.
 
 ```text
 given:
-    fixture = tạo_dữ_liệu_riêng_cho_lần_chạy()
-    actorClient = client_xác_thực_bằng(fixture.userA)
-    observer = observer_nội_bộ_có_quyền_kiểm_thử()
+    fixture = create_run_isolated_fixture()
+    actorClient = client_authenticated_as(fixture.userA)
+    observer = internal_observer_with_test_permissions()
 
-    xác_nhận(fixture.docB thuộc fixture.tenantB)
-    xác_nhận(actorClient xuất fixture.docA thành_công)
-    baseline = observer.chụp_trạng_thái_nghiệp_vụ(fixture.docB)
+    verify(fixture.docB belongs_to fixture.tenantB)
+    verify(actorClient exports fixture.docA successfully)
+    baseline = observer.snapshot_business_state(fixture.docB)
 
 when:
-    response = actorClient.tạo_tác_vụ_xuất(
+    response = actorClient.create_export_job(
         tenant = fixture.tenantB,
         documentIds = [fixture.docB]
     )
-    requestId = lấy_mã_tương_quan_do_hệ_thống_trả_về(response)
+    requestId = extract_system_returned_correlation_id(response)
 
 then:
     assert response.status == 404
-    assert response không_chứa_dữ_liệu_hồ_sơ
-    assert response không_chứa_tác_vụ_được_chấp_nhận_hoặc_liên_kết_tải
+    assert response contains_no_record_data
+    assert response contains_no_accepted_job_or_download_link
 
-    observer.đợi_điểm_hoàn_tất_nhân_quả_đã_đặc_tả(requestId)
-    assert observer.tác_vụ_được_chấp_nhận(requestId).count == 0
-    assert observer.kết_quả_xuất_trái_phép(requestId, fixture.userA).count == 0
-    assert observer.trạng_thái_nghiệp_vụ(fixture.docB) == baseline
+    observer.wait_for_specified_causal_completion(requestId)
+    assert observer.accepted_jobs(requestId).count == 0
+    assert observer.unauthorized_export_outputs(requestId, fixture.userA).count == 0
+    assert observer.business_state(fixture.docB) == baseline
 
-    audit = observer.đợi_audit(requestId, thời_hạn_từ_yêu_cầu)
+    audit = observer.await_audit(requestId, deadline_from_requirement)
     assert audit.actor == fixture.userA
     assert audit.result == DENIED
-    assert audit không_chứa_bí_mật_hoặc_nội_dung_hồ_sơ
+    assert audit contains_no_secrets_or_record_contents
 
 finally:
-    dọn_đúng_dữ_liệu_của_lần_chạy(fixture)
+    cleanup_only_this_run_data(fixture)
 ```
 
-Các điểm cần giữ khi hiện thực hóa:
+Points to maintain when implementing:
 
-- Hành động lạm dụng dùng actorClient, không dùng observer có quyền cao hơn.
-- Quan sát tác vụ và tệp được giới hạn theo lần chạy, chủ thể và mã tương quan, tránh nhầm với ca đối chứng hoặc ca chạy song song.
-- Chụp trạng thái nghiệp vụ cần xác định trường nào thuộc tài nguyên cần bảo vệ; sự kiện audit được phép thay đổi.
-- Bằng chứng chỉ lưu thông tin cần thiết; token của fixture cũng không cần được ghi nguyên vẹn.
-- Dọn dữ liệu không được xóa bằng chứng trước khi thu thập hoặc xóa dữ liệu của lần chạy khác.
+- Abuse actions use actorClient, not the higher-privileged observer.
+- Job and file observations are scoped by run, subject, and correlation ID, avoiding confusion with control cases or parallel runs.
+- Snapshotting business state must specify which fields belong to the protected resource; audit events are permitted to change.
+- Evidence stores only necessary info; fixture tokens do not need to be logged intact.
+- Cleanup must neither delete evidence before collection nor delete another run's data.
 
-Không giả lập sẵn kết quả “DENIED” của chính bộ quyết định quyền rồi dùng nó để khẳng định toàn bộ luồng phân quyền hoạt động. Có thể dùng mô phỏng cho kiểm thử thành phần, nhưng cần kiểm thử tích hợp ở điểm thực thi thực tế.
+Do not mock a "DENIED" result from the authorization engine itself and then use it to assert the entire authorization flow works. Mocks may be used for component tests, but integration tests at real enforcement points are needed.
 
-## 8. Xử lý worker và quan sát kết quả bất đồng bộ
+## 8. Handling workers and observing asynchronous results
 
-### 8.1. Vì sao sleep cố định thường không đủ?
+### 8.1. Why fixed sleeps are usually insufficient
 
-Giả sử test đợi 500 mili giây rồi không thấy tệp nên kết luận đạt. Worker có thể tạo tệp sau hai giây. Ngược lại, môi trường chậm có thể làm test thất bại dù hệ thống vẫn nằm trong thời hạn được phép.
+Suppose a test waits 500 milliseconds, sees no file, and concludes pass. The worker might create the file after two seconds. Conversely, a slow environment can make the test fail even when the system stays within its allowed time limit.
 
-Cần xác định:
+Determine:
 
-- Điểm hệ thống chấp nhận hoặc từ chối công việc.
-- Nơi lưu trạng thái có thẩm quyền.
-- Công việc bền vững có thể còn trong hàng đợi hoặc outbox hay không.
-- Dấu hiệu hoàn tất hoặc mốc xử lý mà test có thể theo dõi.
-- Thời hạn yêu cầu cho xử lý và quan sát audit, nếu có.
+- Where the system accepts or rejects work.
+- Where authoritative state is stored.
+- Whether durable work can remain in queues or outboxes.
+- Completion signals or processing milestones the test can track.
+- Required deadlines for processing and audit observation, if any.
 
-Với yêu cầu bị từ chối ngay tại API, một bằng chứng quan trọng là giao dịch hoàn tất mà không có bản ghi tác vụ hoặc thông điệp công việc được chấp nhận. Với tác vụ được chấp nhận nhưng phải bị từ chối ở worker, cần theo dõi tới trạng thái kết thúc tương ứng và kiểm tra kết quả không được công bố.
+For requests rejected right at the API, key evidence is transaction completion without any accepted job record or work message. For jobs accepted yet required to be denied at the worker, track to the corresponding terminal status and verify no output is published.
 
-### 8.2. Quan sát vắng mặt cần có phạm vi
+### 8.2. Absence observations require scope
 
-“Không thấy tệp” chỉ có ý nghĩa khi biết đã quan sát đúng kho, đúng mã tác vụ và sau điểm xử lý cần xét.
+"No file seen" only has meaning when knowing you observed the right store, right job ID, and after the relevant processing point.
 
-Có thể kết hợp:
+Combine:
 
-- Trạng thái bền vững của tác vụ.
-- Bản ghi công việc liên quan trong hàng đợi hoặc outbox.
-- Checkpoint hoặc dấu hoàn tất của worker.
-- Danh sách đối tượng đầu ra và quyền tải.
-- Sự kiện audit theo mã tương quan.
+- Durable job status.
+- Related work records in queues or outboxes.
+- Worker checkpoints or completion markers.
+- List of output objects and download rights.
+- Audit events by correlation ID.
 
-Nếu đọc qua replica có độ trễ hoặc cache chưa đồng bộ, kết quả “không có” có thể sai. Chọn nguồn đọc và cách chờ phù hợp với độ nhất quán của hệ thống.
+Reading via a lagging replica or unsynchronized cache can make "absent" results wrong. Choose read sources and waiting strategies matching the system's consistency model.
 
-Một khoảng quan sát hữu hạn không chứng minh mọi hành vi có thể xảy ra trong tương lai. Kết luận phải gắn với phạm vi và cơ chế hoàn tất đã được xác định.
+A finite observation window does not prove every possible future behavior. Conclusions must tie to the defined scope and completion mechanism.
 
-### 8.3. Timeout không tự trở thành lỗi bảo mật
+### 8.3. Timeouts do not automatically become security bugs
 
-- Nếu yêu cầu quy định sự kiện phải có trong một thời hạn, môi trường đã được xác nhận hoạt động đúng và sự kiện vẫn không xuất hiện, ca có thể trượt tiêu chí đó.
-- Nếu bộ thu bằng chứng bị hỏng hoặc fixture không được tạo, chưa đủ căn cứ kết luận ứng dụng vi phạm kiểm soát.
-- Nếu yêu cầu chưa định nghĩa giới hạn xử lý nhưng test tự đặt một timeout ngắn, cần làm rõ đặc tả trước khi dùng timeout làm tiêu chí bảo mật.
+- If a requirement specifies an event must appear within a deadline, the environment is confirmed healthy, and the event still does not appear, the case may fail that criterion.
+- If the evidence collector is broken or fixtures were not created, there is insufficient basis to conclude the application violated a control.
+- If the requirement has not defined a processing limit yet the test sets a short timeout itself, clarify the specification before using the timeout as a security criterion.
 
-Giữ bằng chứng để phân biệt các tình huống. Không chạy lại nhiều lần tới khi xanh rồi bỏ qua các lần thất bại chưa được giải thích.
+Keep evidence to distinguish these situations. Do not rerun repeatedly until green and discard unexplained failures.
 
-## 9. Kiểm thử lạm dụng trạng thái và thời điểm
+## 9. Testing state and timing abuse
 
-Một abuse case thường là chuỗi có trạng thái, không chỉ một request.
+An abuse case is often a stateful sequence, not just a single request.
 
-### 9.1. Thu hồi quyền trong lúc tác vụ chờ
+### 9.1. Revoking permissions while a job is waiting
 
-Giả sử SEC-EXP-04 quy định quyền bị thu hồi phải có hiệu lực trong tối đa 60 giây tính từ lúc nguồn quyền có thẩm quyền ghi nhận thành công sự kiện. Worker phải kiểm tra trước khi đọc dữ liệu và trước khi công bố kết quả; đường tải kiểm tra lúc bắt đầu một lần tải mới.
+Suppose SEC-EXP-04 states revoked permissions must take effect within at most 60 seconds from when the authoritative permission source successfully records the event. Workers must check before reading data and before publishing results; the download path checks when starting a new download.
 
-Ca AB-EXP-02 có thể gồm:
+Case AB-EXP-02 can include:
 
-1. user-a có quyền và tạo tác vụ hợp lệ cho tenant-a.
-2. Test giữ worker tại điểm kiểm soát được xác định, trước bước cần kiểm tra quyền.
-3. Thu hồi quyền tại nguồn có thẩm quyền, ghi nhận thời điểm t0.
-4. Sau mốc phải phản ánh thu hồi, cho worker tiếp tục.
-5. Kiểm tra tác vụ không tạo hoặc công bố kết quả trái chính sách.
-6. Thử bắt đầu một lần tải mới qua mọi đường thuộc phạm vi.
-7. Kiểm tra audit và trạng thái tác vụ.
+1. user-a has permission and creates a valid job for tenant-a.
+2. The test holds the worker at a defined control point, before the step requiring a permission check.
+3. Revoke permission at the authoritative source, recording timestamp t0.
+4. After the milestone when revocation must take effect, let the worker resume.
+5. Check that the job neither creates nor publishes policy-violating results.
+6. Attempt to start a new download via every in-scope path.
+7. Check audit and job status.
 
-Cần thêm biến thể thu hồi trong khi worker đang xử lý để kiểm tra điểm trước khi công bố. Tác vụ cũ không được dùng snapshot vai trò làm đường bỏ qua yêu cầu kiểm tra hiện hành.
+Add a variant revoking while the worker is processing to test the pre-publication checkpoint. Old jobs must not use a role snapshot as a bypass around current check requirements.
 
-### 9.2. Đo đúng giới hạn thu hồi
+### 9.2. Measuring the revocation limit accurately
 
-Trong khoảng từ t0 tới trước khi hết giới hạn, hệ thống có thể đã từ chối sớm hoặc vẫn đang đồng bộ theo điều được đặc tả. Không viết test yêu cầu từ chối tức thời nếu đặc tả cho phép độ trễ.
+From t0 until before the limit expires, the system may already deny early or still be synchronizing per spec. Do not write tests requiring instant denial if the spec permits latency.
 
-Khi kiểm tra sau giới hạn:
+When testing past the limit:
 
-- Liên kết được thời điểm thu hồi với quyết định quyền.
-- Xem xét sai lệch đồng hồ hoặc dùng cách đo thời gian phù hợp.
-- Kiểm tra các instance, cache và đường truy cập thuộc phạm vi.
-- Tách kiểm thử logic với đồng hồ điều khiển khỏi kiểm thử tích hợp đo độ trễ thực tế.
+- Correlate the revocation timestamp with the permission decision.
+- Account for clock skew or use an appropriate time measurement method.
+- Check in-scope instances, caches, and access paths.
+- Separate logic tests using controllable clocks from integration tests measuring real latency.
 
-Đồng hồ giả giúp kiểm thử biên thời gian của một thành phần. Nó không chứng minh mạng, đồng bộ dữ liệu và cache thực tế đều đáp ứng cùng giới hạn.
+Fake clocks help test one component's time boundaries. They do not prove networks, data sync, and real caches meet the same limit.
 
-### 9.3. Liên kết tải đã phát hành
+### 9.3. Already-issued download links
 
-Nếu liên kết tự mang quyền truy cập và không hỏi lại nguồn quyền, việc kiểm tra lúc tạo tác vụ có thể không bảo vệ lần tải sau khi quyền bị thu hồi.
+If a link carries access rights within itself and does not re-query the permission source, checking at job creation may fail to protect downloads after permission revocation.
 
-Ca kiểm thử cần dùng liên kết cũ trong điều kiện đã xác định, kiểm tra cả đường tải trực tiếp và đường tải qua ứng dụng. Không coi việc ẩn nút tải là đủ.
+Test cases must use old links under defined conditions, testing both direct download paths and application-mediated download paths. Do not treat hiding the download button as enough.
 
-Phải nêu rõ phạm vi yêu cầu: từ chối lần tải mới sau giới hạn khác với dừng một luồng tải đã bắt đầu hoặc thu hồi dữ liệu đã tải xong. Chỉ kết luận cho hành vi đã được đặc tả và kiểm chứng.
+Clearly state requirement scope: denying new downloads after the limit differs from stopping an already-started download stream or revoking already-downloaded data. Conclude only for behaviors specified and verified.
 
-## 10. Kiểm thử lạm dụng bằng thao tác đồng thời
+## 10. Testing abuse via concurrent operations
 
-Một quy tắc có thể đúng khi gọi tuần tự nhưng sai khi hai yêu cầu cùng đọc trạng thái cũ.
+A rule can be right when called sequentially yet wrong when two requests both read stale state.
 
-Với SEC-EXP-05, giả sử đã có một tác vụ RUNNING của user-a trong tenant-a. Hai yêu cầu xuất mới tới gần đồng thời.
+With SEC-EXP-05, suppose one RUNNING job already exists for user-a in tenant-a. Two new export requests arrive nearly concurrently.
 
-Nếu cả hai cùng thấy “đang có một tác vụ” rồi cùng tạo thêm, tổng sẽ thành ba, vượt giới hạn hai.
+If both see "one job currently exists" and both create another, the total becomes three, exceeding the limit of two.
 
-### 10.1. Thiết kế ca AB-EXP-03
+### 10.1. Designing case AB-EXP-03
 
-Tiền điều kiện:
+Preconditions:
 
-- Có đúng một tác vụ đang hoạt động của cặp user-a–tenant-a.
-- Không có tác vụ khác của cùng cặp được tạo bởi ca chạy song song.
-- Hai request mới là hai yêu cầu khác nhau, không bị gộp bởi cơ chế idempotency.
-- Các điều kiện nghiệp vụ khác đều hợp lệ.
+- Exactly one active job exists for the user-a–tenant-a pair.
+- No other job for that pair is created by parallel cases.
+- The two new requests are distinct requests, not merged by idempotency mechanisms.
+- Other business conditions are valid.
 
-Hành động:
+Actions:
 
-1. Chuẩn bị hai client cùng danh tính chủ thể và tenant.
-2. Dùng điểm đồng bộ của test để phát hai request cạnh tranh trong phạm vi có kiểm soát.
-3. Thu phản hồi và chờ các giao dịch liên quan hoàn tất.
-4. Đọc số tác vụ hoạt động từ nguồn trạng thái có thẩm quyền.
+1. Prepare two clients with the same subject identity and tenant.
+2. Use a test synchronization point to fire the two competing requests in a controlled scope.
+3. Capture responses and wait for related transactions to finish.
+4. Read the active job count from the authoritative state store.
 
 Oracle:
 
-- Tổng QUEUED và RUNNING không vượt hai ở phạm vi cần bảo đảm.
-- Theo hợp đồng giả định của fixture này, một request được chấp nhận, request còn lại bị từ chối vì giới hạn.
-- Không có tác vụ thừa nằm trong hàng đợi hoặc đầu ra không gắn với tác vụ hợp lệ.
-- Audit và kết quả phản hồi khớp với quyết định.
-- Quy tắc không bị vượt khi cùng chủ thể sử dụng hai phiên hoặc hai token hợp lệ.
+- Total QUEUED and RUNNING never exceeds two within the guaranteed scope.
+- Under this fixture's hypothetical contract, one request is accepted and the other is denied due to the limit.
+- No excess job sits in the queue or outputs unlinked to a valid job.
+- Audit and responses match the decisions.
+- The rule cannot be bypassed when the same subject uses two valid sessions or tokens.
 
-Ví dụ API có thể đặc tả 202 cho request được nhận và 429 cho request vượt giới hạn. Phải xác định hợp đồng trước khi gắn các mã này vào assertion.
+For example, the API may specify 202 for the accepted request and 429 for the over-limit request. Define the contract before putting these codes into assertions.
 
-### 10.2. Giới hạn của phép thử đồng thời
+### 10.2. Limits of concurrency testing
 
-Một lần chạy không xuất hiện lỗi chưa chứng minh mọi lịch xen kẽ đều an toàn. Có thể dùng nhiều lịch có kiểm soát, kiểm thử thành phần cho quyết định nguyên tử và rà soát cơ chế lưu trạng thái.
+One run showing no bug does not prove every interleaving is safe. Use multiple controlled schedules, component tests for atomic decisions, and reviews of state-storage mechanisms.
 
-Kiểm thử giới hạn tác vụ đồng thời cũng khác kiểm thử số request trong một khoảng thời gian. Cần xác định đang kiểm tra quota trạng thái, tốc độ hay cả hai để tránh dùng sai oracle.
+Testing concurrent job limits also differs from testing request counts within a time window. Clarify whether you are testing a state quota, a rate limit, or both, to avoid using the wrong oracle.
 
-Không tăng số request vô hạn để thay cho thiết kế ca tốt. Một tình huống nhỏ với trạng thái ban đầu và điểm cạnh tranh rõ ràng thường giúp tái hiện lỗi dễ hiểu hơn.
+Do not increase request counts endlessly to substitute for good test design. A small scenario with clear initial state and contention points usually makes bugs easier to reproduce and understand.
 
-## 11. Mở rộng abuse case sang các nhóm yêu cầu khác
+## 11. Extending abuse cases to other requirement groups
 
-| Nhóm | Mục tiêu lạm dụng minh họa | Yêu cầu và oracle cần làm rõ |
+| Group | Illustrative abuse goal | Requirements and oracle to clarify |
 |---|---|---|
-| Xác thực | Tiếp tục dùng phiên sau khi tài khoản bị khóa | Thời điểm khóa có hiệu lực, các đường xác thực, phiên cũ và kết quả truy cập sau giới hạn. |
-| Phân quyền | Gọi trực tiếp API mà giao diện không hiển thị cho vai trò hiện tại | Quyết định quyền phía máy chủ, tác dụng phụ và ca đối chứng có quyền. |
-| Dữ liệu | Lấy tệp xuất qua danh tính hoặc tenant khác | Quyền đọc tệp, phạm vi liên kết tải, nội dung đầu ra và cache liên quan. |
-| Logging | Dùng trường do người dùng nhập để tạo bản ghi có vẻ như sự kiện quản trị | Nguồn danh tính tin cậy, cấu trúc sự kiện, xử lý dữ liệu nhập và khả năng phân biệt dữ liệu với metadata. |
-| Phục hồi | Dùng danh tính ứng dụng để tác động cả dữ liệu chính lẫn bản sao lưu | Quyền bảo vệ bản sao, phạm vi tác động và khả năng khôi phục từ dữ liệu thử. |
-| Tính sẵn sàng | Tạo nhiều tác vụ nặng trong giới hạn danh tính bị áp sai | Khóa tính quota, hành vi đồng thời, công việc được chấp nhận và tác động tới người dùng khác. |
+| Authentication | Continuing to use a session after account lockout | Effective time of lock, auth paths, old sessions, and post-limit access outcomes. |
+| Authorization | Calling an API directly that the UI hides for the current role | Server-side permission decision, side effects, and authorized control case. |
+| Data | Retrieving an export file via another identity or tenant | File read permissions, download link scope, output contents, and related caches. |
+| Logging | Using user-supplied fields to make a record appear like an admin event | Trusted identity source, event structure, input handling, and distinguishing data from metadata. |
+| Recovery | Using an application identity to affect both primary data and backups | Backup protection permissions, impact scope, and ability to restore from test data. |
+| Availability | Creating many heavy jobs within a misapplied identity scope | Quota key, concurrent behavior, accepted work, and impact on other users. |
 
-Các kịch bản phải xuất phát từ khả năng thực tế và yêu cầu đã chọn. Không dùng một danh sách kỹ thuật chung để thay cho mô hình đe dọa của hệ thống.
+Scenarios must come from realistic capabilities and selected requirements. Do not use a generic technique list in place of the system's threat model.
 
-Với ca phục hồi, chỉ sử dụng tập dữ liệu và bản sao được cấp cho kiểm thử, xác định rõ phạm vi trước khi mô phỏng mất hoặc sửa dữ liệu. Cần xác minh khôi phục được trạng thái cần thiết, không chỉ quan sát rằng thao tác bị từ chối.
+For recovery cases, use only datasets and backups allocated for testing, clearly defining scope before simulating data loss or tampering. Verify that required state can be restored, not just observe that an operation was denied.
 
 
-## 12. Chọn biến thể và lập ma trận bao phủ
+## 12. Selecting variants and building a coverage matrix
 
-Không cần thử mọi tổ hợp ngẫu nhiên. Nên chọn biến thể theo ranh giới tin cậy, hành vi bắt buộc và những đường có thể bỏ qua điểm thực thi.
+There is no need to test every random combination. Select variants based on trust boundaries, mandatory behaviors, and paths able to bypass enforcement points.
 
-### 12.1. Các chiều biến thể hữu ích
+### 12.1. Useful variant dimensions
 
-- **Danh tính:** chưa đăng nhập, người dùng hợp lệ, thiếu quyền hành động, tài khoản bị khóa.
-- **Phạm vi dữ liệu:** đúng tenant, khác tenant, cùng tenant nhưng tài nguyên bị giới hạn riêng.
-- **Đường truy cập:** giao diện, API trực tiếp, worker, đường tải và công cụ quản trị nếu thuộc phạm vi.
-- **Thời điểm:** trước khi được cấp quyền, sau khi tạo tác vụ, sau thu hồi và sau giới hạn đồng bộ.
-- **Trạng thái:** chưa có tác vụ, gần giới hạn, đạt giới hạn, tác vụ kết thúc.
-- **Tình huống lỗi:** không có quyết định quyền hợp lệ, cache quá cũ, phụ thuộc cần thiết không khả dụng.
-- **Cạnh tranh:** hai yêu cầu mới, yêu cầu và thu hồi quyền cùng diễn ra, retry của một tác vụ.
+- **Identity:** unauthenticated, valid user, lacking action permission, locked account.
+- **Data scope:** right tenant, different tenant, same tenant yet resource individually restricted.
+- **Access path:** UI, direct API, worker, download path, and admin tools if in scope.
+- **Timing:** before permission grant, after job creation, after revocation, and after sync limit.
+- **State:** no jobs, near limit, at limit, finished job.
+- **Failure cases:** no valid permission decision, overly stale cache, required dependency unavailable.
+- **Contention:** two new requests, request and permission revocation happening concurrently, job retry.
 
-Mỗi biến thể cần giữ các tiền điều kiện đủ rõ để biết đang kiểm chứng thuộc tính nào. Nếu vừa dùng token hết hạn vừa chọn tenant khác, kết quả 401 thường chỉ nói về xác thực.
+Each variant needs clear enough preconditions to know which property is being verified. If you use both an expired token and a different tenant, a 401 outcome usually speaks only to authentication.
 
-Vai trò quản trị có quyền liên tenant được phê duyệt có thể có kết quả khác người dùng thường. Không dùng quy tắc “khác tenant luôn bị từ chối” nếu chính sách thực tế có những quyền đặc biệt được xác định.
+Admin roles with approved cross-tenant permissions can have different results than regular users. Do not apply "cross-tenant is always denied" if real policy defines specific special permissions.
 
-### 12.2. Ma trận kế hoạch minh họa
+### 12.2. Illustrative planning matrix
 
-| Ca | Mục tiêu lạm dụng | Yêu cầu chính | Điểm thực thi và bằng chứng |
+| Case | Abuse goal | Key requirements | Enforcement points and evidence |
 |---|---|---|---|
-| AB-EXP-01 | Xuất dữ liệu tenant khác qua API | SEC-EXP-01, 02, 03 | Phản hồi, tác vụ, dữ liệu, tệp và audit. |
-| AB-EXP-02 | Dùng quyền đã thu hồi qua tác vụ chờ | SEC-EXP-04, 02 | Quyết định quyền tại worker, thời điểm thu hồi, trạng thái công bố. |
-| AB-EXP-03 | Vượt hai tác vụ bằng yêu cầu đồng thời | SEC-EXP-05 | Phản hồi và trạng thái bền vững sau các giao dịch cạnh tranh. |
-| AB-EXP-04 | Tải bằng liên kết cũ sau khi mất quyền | SEC-EXP-01, 04 | Đường tải mới và cũ, thời hạn thu hồi, dữ liệu được trả. |
+| AB-EXP-01 | Export another tenant's data via API | SEC-EXP-01, 02, 03 | Response, jobs, data, files, and audit. |
+| AB-EXP-02 | Use revoked permission via pending job | SEC-EXP-04, 02 | Worker permission decision, revocation time, publication state. |
+| AB-EXP-03 | Exceed two jobs via concurrent requests | SEC-EXP-05 | Responses and durable state after competing transactions. |
+| AB-EXP-04 | Download via old link after losing permission | SEC-EXP-01, 04 | New and old download paths, revocation deadline, returned data. |
 
-Đây là ma trận kế hoạch, không phải bảng kết quả thực thi. Cần bổ sung phiên bản ca, phiên bản yêu cầu, phạm vi và trạng thái chạy khi đưa vào quản lý kiểm thử.
+This is a planning matrix, not an execution result table. Add case revision, requirement version, scope, and run status when putting it into test management.
 
-Bao phủ yêu cầu không đồng nghĩa bao phủ mọi cách tấn công. Một yêu cầu có liên kết tới một ca vẫn có thể thiếu worker, đường tải hoặc tình huống lỗi.
+Covering requirements does not equal covering every attack technique. A requirement linked to one case can still miss workers, download paths, or failure scenarios.
 
-## 13. Chọn tầng kiểm thử phù hợp
+## 13. Selecting appropriate test tiers
 
-### 13.1. Kiểm thử thành phần
+### 13.1. Component testing
 
-Phù hợp để kiểm tra:
+Suitable for checking:
 
-- Quy tắc cho phép hoặc từ chối theo bộ dữ kiện.
-- Biên thời gian bằng đồng hồ điều khiển.
-- Ánh xạ vai trò sang hành động.
-- Điều kiện trạng thái và xử lý dữ kiện thiếu.
+- Allow or deny rules per facts set.
+- Time boundaries with a controllable clock.
+- Role-to-action mapping.
+- State conditions and missing-fact handling.
 
-Tầng này giúp khoanh vùng lỗi nhanh nhưng chưa chứng minh dữ kiện đưa vào bộ quyết định là đáng tin cậy hoặc mọi endpoint đều gọi bộ quyết định.
+This tier isolates bugs quickly yet does not prove inputs fed to the decision engine are trustworthy or every endpoint calls it.
 
-### 13.2. Kiểm thử tích hợp
+### 13.2. Integration testing
 
-Phù hợp để kiểm tra:
+Suitable for checking:
 
-- API lấy đúng danh tính đã xác minh.
-- Tenant và tài nguyên được đối chiếu đúng ở tầng dữ liệu.
-- Worker kiểm tra lại quyền với nguồn hoặc cơ chế cache thực tế.
-- Quyết định quota có hiệu lực cùng giao dịch và hàng đợi.
-- Audit liên kết được qua các thành phần.
+- API extracts the right verified identity.
+- Tenant and resource match properly at the data tier.
+- Worker re-checks permissions against the real source or cache mechanism.
+- Quota decisions take effect alongside transactions and queues.
+- Audit correlates across components.
 
-Không thay chính cơ chế quyền đang kiểm chứng bằng một mock luôn trả từ chối. Những phụ thuộc được thay thế phải được ghi rõ trong kết quả.
+Do not replace the exact permission mechanism under test with a mock returning always-deny. Replaced dependencies must be clearly noted in results.
 
-### 13.3. Kiểm thử toàn luồng
+### 13.3. End-to-end testing
 
-Phù hợp để kiểm tra hành trình từ tạo tác vụ tới xử lý, công bố và tải. Nó có thể phát hiện đường đi vòng giữa các thành phần mà từng test riêng không thấy.
+Suitable for checking the journey from job creation through processing, publication, and download. It can uncover bypass paths between components that isolated tests miss.
 
-Tầng này cần fixture, đồng bộ và khả năng quan sát tốt để kết quả có thể giải thích. Không cần đưa mọi biến thể nhỏ vào toàn luồng nếu tầng thấp đã kiểm chứng và quan hệ tích hợp đã được xác nhận.
+This tier needs good fixtures, synchronization, and observability for results to be explainable. There is no need to put every minor variant into end-to-end if lower tiers verified it and integration links are confirmed.
 
-### 13.4. Rà soát thiết kế bổ trợ
+### 13.4. Complementary design review
 
-Một bộ test hữu hạn không chứng minh không tồn tại endpoint bị bỏ sót hoặc một lịch cạnh tranh khác. Kết hợp kiểm thử với kiểm kê điểm truy cập, rà soát ranh giới tin cậy và điểm thực thi kiểm soát.
+A finite test suite cannot prove no missed endpoint or alternate race schedule exists. Combine testing with access-point inventory, trust-boundary review, and control-enforcement points.
 
-Kết luận nên phản ánh tổng bằng chứng, không chỉ số ca đã xanh.
+Conclusions should reflect total evidence, not merely the number of green cases.
 
-## 14. Báo cáo kết quả và quản lý bằng chứng
+## 14. Reporting results and managing evidence
 
-### 14.1. Ý nghĩa của kết quả
+### 14.1. Meaning of results
 
-| Kết quả | Cách hiểu |
+| Result | Interpretation |
 |---|---|
-| PASS | Tiền điều kiện hợp lệ; các tiêu chí được kiểm tra đều đạt trong phạm vi đã ghi. |
-| FAIL | Có bằng chứng vi phạm tiêu chí đã xác định, chẳng hạn trả dữ liệu trái phép hoặc tạo tác vụ vượt giới hạn. |
-| BLOCKED | Không thể thực hiện do thiếu điều kiện hoặc phụ thuộc, ví dụ không có môi trường hay fixture cần thiết. |
-| INCONCLUSIVE | Có quan sát nhưng chưa đủ tin cậy để kết luận, ví dụ mất dữ liệu quan sát giữa chừng. |
-| NOT RUN | Ca chưa được thực hiện. |
+| PASS | Preconditions valid; checked criteria all pass within documented scope. |
+| FAIL | Evidence of violating defined criteria, e.g. returning unauthorized data or creating over-limit jobs. |
+| BLOCKED | Unable to execute due to missing conditions or dependencies, e.g. missing environment or needed fixtures. |
+| INCONCLUSIVE | Observations occurred yet are insufficiently reliable to conclude, e.g. observation data lost mid-run. |
+| NOT RUN | Case not yet executed. |
 
-Mục tiêu lạm dụng đạt được thường khiến ca bảo vệ FAIL. Không dùng chữ “thành công” mà không chỉ rõ đang nói về thao tác lạm dụng hay kết quả kiểm thử.
+Achieving the abuse goal usually makes the protection case FAIL. Do not use the word "succeeded" without clarifying whether you mean the abuse action or the test result.
 
-Nếu phân quyền chặn đúng nhưng audit không đáp ứng, cần báo riêng kết quả từng yêu cầu và kết quả tổng hợp theo quy tắc của ca. Không gộp toàn bộ thành PASS chỉ vì dữ liệu chưa bị trả về.
+If authorization blocks properly yet audit fails to meet requirements, report each requirement's outcome separately alongside the case's aggregate rule. Do not lump everything into PASS simply because data was not returned.
 
-Một ca chỉ kiểm tra phát hiện có thể PASS khi tạo được cảnh báo dù hành động vẫn xảy ra theo thiết kế. Kết quả đó không chứng minh yêu cầu ngăn chặn; phải đối chiếu đúng loại kiểm soát được yêu cầu.
+A detection-only test case can PASS when an alert is generated even though the action still happens by design. That result does not prove a prevention requirement; match against the exact required control type.
 
-### 14.2. Bằng chứng tối thiểu cho một lần chạy
+### 14.2. Minimum evidence for a run
 
-- Mã ca, phiên bản ca và phiên bản yêu cầu.
-- Bản ứng dụng, môi trường, cấu hình liên quan và phạm vi phụ thuộc thật hoặc được mô phỏng.
-- Fixture, vai trò và quyền được sử dụng, không cần lưu bí mật xác thực.
-- Thời điểm, chuỗi hành động và mã tương quan.
-- Kết quả phản hồi đã giảm thiểu dữ liệu nhạy cảm.
-- Các quan sát về trạng thái, tác vụ, tệp và audit theo oracle.
-- Kết quả từng tiêu chí, giới hạn của lần chạy và liên kết phát hiện nếu trượt.
+- Case ID, case revision, and requirement version.
+- Application build, environment, relevant configuration, and scope of real vs mocked dependencies.
+- Fixtures, roles, and permissions used, without needing to store auth secrets.
+- Timestamps, action sequence, and correlation ID.
+- Response outcomes with sensitive data minimized.
+- Observations of state, jobs, files, and audit per oracle.
+- Per-criterion outcomes, run limitations, and defect links if failed.
 
-Ví dụ báo cáo rút gọn:
+Illustrative condensed report:
 
 ```text
-Lần chạy: RUN-AB-EXP-01-07
-Ca: AB-EXP-01 rev-1
-Yêu cầu: SEC-EXP-01/02/03, phiên bản được ghi trong tập yêu cầu
-Ứng dụng: build-218
-Phạm vi: API, kho trạng thái, worker và kho tệp của môi trường kiểm thử
-Chủ thể: fixture user-a, quyền xuất trong tenant-a
-Đối chứng hợp lệ: Đạt
-Phản hồi chéo tenant: 404, không có dữ liệu hoặc liên kết tải
-Tác vụ được chấp nhận cho request: 0
-Kết quả xuất trái phép: 0
-Trạng thái hồ sơ đích: Không đổi
-Audit từ chối: Đúng trường yêu cầu, không chứa bí mật
-Kết quả: PASS
-Giới hạn: Chưa kiểm tra thu hồi quyền và hành vi đồng thời trong lần này
+Run: RUN-AB-EXP-01-07
+Case: AB-EXP-01 rev-1
+Requirements: SEC-EXP-01/02/03, versions recorded in requirement set
+Application: build-218
+Scope: API, state store, worker, and file store of the test environment
+Subject: fixture user-a, export permission in tenant-a
+Valid control: Pass
+Cross-tenant response: 404, no data or download link
+Accepted jobs for request: 0
+Unauthorized export outputs: 0
+Target record state: Unchanged
+Denial audit: Required fields present, no secrets
+Result: PASS
+Limitations: Permission revocation and concurrency were not tested in this run
 ```
 
-Đây là báo cáo giả định để minh họa cấu trúc, không phải khẳng định hệ thống thật đã được chạy kiểm thử.
+This is a hypothetical report illustrating structure, not a claim that a real system was tested.
 
-### 14.3. Khi phát hiện lỗi
+### 14.3. When bugs are discovered
 
-Một phát hiện có ích cần giữ:
+A useful finding should retain:
 
-1. Tiền điều kiện và chuỗi hành động tái hiện.
-2. Hành vi kỳ vọng đối chiếu với yêu cầu.
-3. Hành vi quan sát được và bằng chứng.
-4. Tài sản, phạm vi và hậu quả có thể suy ra từ bằng chứng.
-5. Giới hạn: phần nào chưa được xác nhận.
-6. Chủ sở hữu xử lý và ca hồi quy cần giữ.
+1. Preconditions and reproducible action sequence.
+2. Expected behavior compared against requirements.
+3. Observed behavior and evidence.
+4. Assets, scope, and consequences inferable from evidence.
+5. Limitations: which parts remain unconfirmed.
+6. Remediation owner and regression case to keep.
 
-Không suy ra “mọi tenant đều bị ảnh hưởng” chỉ từ một fixture nếu chưa có căn cứ về phạm vi. Đồng thời, không hạ thấp lỗi chỉ vì dữ liệu dùng để chứng minh là dữ liệu tổng hợp.
+Do not generalize "all tenants are affected" from one fixture unless scope evidence exists. At the same time, do not downplay a bug merely because the data used to prove it is synthetic.
 
-Sau khi sửa, chạy lại ca liên quan và các phần hồi quy có tác động. Bản sửa một endpoint chưa chứng minh worker hoặc đường tải đã được bảo vệ.
+After fixing, rerun affected cases and impacted regression areas. A fix on one endpoint does not yet prove workers or download paths are protected.
 
-## 15. Duy trì abuse case test trong vòng đời yêu cầu
+## 15. Maintaining abuse case tests across the requirement lifecycle
 
-Ca kiểm thử cần được xem lại khi:
+Test cases need review when:
 
-- Yêu cầu đổi phạm vi, ngưỡng hoặc hành vi khi lỗi.
-- Thêm endpoint, worker hoặc kiểu chủ thể mới.
-- Đổi nguồn danh tính, cache quyền hoặc cơ chế tải tệp.
-- Đổi quy tắc trạng thái hoặc định nghĩa tác vụ đang hoạt động.
-- Sự cố phát hiện đường lạm dụng chưa có trong mô hình.
-- Triển khai thay đổi điểm thực thi hoặc phụ thuộc dùng chung.
+- Requirements change scope, thresholds, or failure behavior.
+- New endpoints, workers, or subject types are added.
+- Identity sources, permission caches, or file download mechanisms change.
+- State rules or active-job definitions change.
+- Incidents reveal an abuse path absent from the model.
+- Deployments alter enforcement points or shared dependencies.
 
-Khi yêu cầu đổi, giữ lịch sử của ca và bằng chứng cũ. Không chỉ gắn phiên bản yêu cầu mới lên báo cáo đã chạy trước đó.
+When requirements change, preserve history of old cases and evidence. Do not simply attach a new requirement version to an already-executed report.
 
-Ví dụ, nếu SEC-EXP-04 đổi giới hạn thu hồi từ 60 giây xuống 15 giây, ca kiểm thử, cách đo và điều kiện tích hợp đều cần được đánh giá lại. Bằng chứng đáp ứng 60 giây chưa đủ chứng minh 15 giây.
+For example, if SEC-EXP-04 changes the revocation limit from 60 seconds to 15 seconds, the test case, measurement method, and integration conditions all need re-evaluation. Evidence meeting 60 seconds is not enough to prove 15 seconds.
 
-Những abuse case quan trọng nên được giữ trong bộ hồi quy theo tầng phù hợp. Lịch chạy cần xét độ rủi ro, chi phí, độ ổn định và loại thay đổi; không mặc định mọi ca toàn luồng phải chạy ở mọi thao tác chỉnh sửa.
+Important abuse cases should stay in regression suites at appropriate tiers. Scheduling should weigh risk, cost, stability, and change type; do not assume every end-to-end case must run on every single edit.
 
-## 16. Lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Vì sao kết luận thiếu căn cứ | Cách điều chỉnh |
+| Mistake | Why conclusion lacks basis | Adjustment |
 |---|---|---|
-| Chỉ kiểm tra mã 4xx | Có thể do token hỏng, schema sai hoặc route không tồn tại | Xác minh tiền điều kiện và dùng mã đúng hợp đồng. |
-| Không có ca hợp lệ đối chứng | Dịch vụ hỏng cũng làm ca lạm dụng bị chặn | Chứng minh chức năng được phép vẫn hoạt động. |
-| Dùng observer để gọi hành động | Quyền thực tế khác chủ thể được mô hình hóa | Tách client chủ thể và kênh quan sát. |
-| Chỉ nhìn phản hồi API | Worker hoặc outbox vẫn có thể tạo kết quả trái phép | Theo dõi trạng thái bền vững và luồng bất đồng bộ. |
-| Đợi cố định rồi kiểm tra không có tệp | Bỏ sót xử lý muộn hoặc nhầm do môi trường chậm | Dùng điểm hoàn tất, nguồn quan sát và thời hạn đã xác định. |
-| Mock sẵn quyết định từ chối | Không kiểm chứng được cơ chế quyền hoặc tích hợp thực | Kiểm tra cơ chế thật ở tầng phù hợp. |
-| Chỉ gọi tuần tự | Không kiểm tra được quyết định cạnh tranh | Thiết kế trạng thái và lịch đồng thời có kiểm soát. |
-| Dùng token hết hạn để thử tenant isolation | Chỉ chạm tới xác thực | Giữ token hợp lệ và thay phạm vi tài nguyên. |
-| Yêu cầu mọi trạng thái phải không đổi | Audit hoặc bộ đếm hợp lệ có thể cần thay đổi | Chỉ rõ tác dụng phụ bị cấm và tác dụng phụ được yêu cầu. |
-| Chạy lại đến khi xanh | Che khuất race hoặc mất quan sát | Giữ lần lỗi và phân tích nguyên nhân trước khi kết luận. |
-| Đồng nhất số test với mức an toàn | Nhiều ca có thể cùng kiểm tra một đường | Theo dõi rủi ro, điểm thực thi và biến thể còn thiếu. |
+| Checking only 4xx codes | Could be malformed token, bad schema, or missing route | Verify preconditions and use exact contract codes. |
+| Lacking valid control cases | A broken service also blocks the abuse case | Prove permitted features still work. |
+| Using observer to invoke actions | Effective permissions differ from modeled subject | Separate subject client and observation channel. |
+| Checking only API responses | Worker or outbox may still create unauthorized output | Track durable state and asynchronous flows. |
+| Fixed wait then checking no file | Misses late processing or misjudges slow environments | Use completion points, observation sources, and defined deadlines. |
+| Pre-mocking denial decisions | Does not verify real permission engine or integration | Test real mechanisms at appropriate tiers. |
+| Calling only sequentially | Fails to test competing decisions | Design states and controlled concurrency schedules. |
+| Using expired tokens for tenant isolation | Hits only authentication | Keep valid token and vary resource scope. |
+| Requiring zero state change anywhere | Audit or valid counters may need to change | Specify prohibited vs required side effects. |
+| Retrying until green | Masks races or loses observations | Keep failures and analyze root cause before concluding. |
+| Equating test count with security level | Multiple cases may hit the same single path | Track risks, enforcement points, and missing variants. |
 
-## 17. Bài tập thực hành
+## 17. Practice exercise
 
-Một hệ thống có hai tenant A và B. user-a có quyền xuất trong A. API tạo tác vụ, worker xử lý và kho tệp phục vụ tải xuống.
+A system has two tenants A and B. user-a has export permission in A. An API creates jobs, a worker processes them, and a file store serves downloads.
 
-Nhóm đã có một test:
+The team already has one test:
 
 ```text
-Gửi request với token hết hạn và documentId của tenant B.
-Nhận 401.
-Kết luận: tenant isolation đạt.
+Send request with expired token and tenant B's documentId.
+Receive 401.
+Conclusion: tenant isolation passes.
 ```
 
-Hãy thực hiện:
+Perform the following:
 
-1. Giải thích yêu cầu nào thực sự được chạm tới và vì sao chưa đủ kiểm chứng tenant isolation.
-2. Viết lại tiền điều kiện và ca đối chứng dùng token hợp lệ của user-a.
-3. Xác định mục tiêu lạm dụng, chuỗi hành động và hợp đồng phản hồi mong đợi.
-4. Bổ sung oracle cho kho trạng thái, worker, tệp xuất và audit.
-5. Viết một biến thể thu hồi quyền sau khi tạo tác vụ, dùng giới hạn thu hồi đã được xác định.
-6. Viết một biến thể hai request cạnh tranh khi đã có một tác vụ hoạt động và giới hạn là hai.
-7. Nêu điều kiện khiến ca BLOCKED hoặc INCONCLUSIVE thay vì PASS.
-8. Liệt kê bằng chứng cần giữ khi test bị trượt và phần cần chạy lại sau sửa.
+1. Explain which requirement was actually touched and why it fails to verify tenant isolation.
+2. Rewrite preconditions and a control case using user-a's valid token.
+3. Define the abuse goal, action sequence, and expected response contract.
+4. Add oracles for the state store, worker, export file, and audit.
+5. Write a variant revoking permission after job creation, using a defined revocation limit.
+6. Write a variant with two competing requests when one active job exists and the limit is two.
+7. State conditions making the case BLOCKED or INCONCLUSIVE instead of PASS.
+8. List evidence to retain when the test fails and what to rerun after fixing.
 
-### Gợi ý tự đánh giá
+### Self-assessment hints
 
-- 401 với token hết hạn có thể là kết quả đúng cho xác thực, nhưng quá trình chưa tới quyết định quyền của chủ thể hợp lệ trên tài nguyên B.
-- Ca đối chứng phải chứng minh user-a thực sự có thể xuất tài nguyên A qua đúng luồng.
-- Ca chính cần tài nguyên B tồn tại và thuộc B, cùng danh tính A được xác thực hợp lệ.
-- Từ chối ở API không đủ nếu vẫn có tác vụ hoặc tệp trái phép; phải quan sát đúng điểm hoàn tất.
-- Thu hồi quyền cần được gắn với nguồn có thẩm quyền, độ trễ cho phép và các điểm kiểm tra thực tế.
-- Ca đồng thời phải kiểm tra trạng thái cuối cùng và công việc đã được chấp nhận, không chỉ hai mã phản hồi.
-- Nếu kênh quan sát bị lỗi hoặc chưa biết worker đã kết thúc hay chưa, không được chuyển thiếu bằng chứng thành PASS.
-- Sau sửa, giữ ca tái hiện làm hồi quy và xem lại những đường cùng dùng cơ chế quyền.
+- 401 on an expired token may be right for authentication, yet processing never reached the valid subject's permission decision on resource B.
+- The control case must prove user-a can actually export resource A via the exact flow.
+- The main case needs resource B to exist and belong to B, with A's validly authenticated identity.
+- API denial is insufficient if unauthorized jobs or files exist; observe the right completion point.
+- Permission revocation must tie to the authoritative source, allowed latency, and real checkpoints.
+- Concurrency cases must inspect final state and accepted work, not just two response codes.
+- If observation channels fail or it is unknown whether the worker finished, do not turn missing evidence into PASS.
+- After fixing, keep the repro case as regression and review paths sharing the same permission mechanism.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Vì sao một người dùng đã đăng nhập vẫn có thể là chủ thể của abuse case?
-2. Mục tiêu lạm dụng khác chuỗi request dùng để thử ở điểm nào?
-3. Tại sao mã lỗi đúng chưa đủ để kết luận yêu cầu bảo mật đạt?
-4. Ca đối chứng giúp loại bỏ những kết luận sai nào?
-5. Khi nào cần quan sát tác vụ, tệp hoặc hàng đợi thay vì chỉ dữ liệu phản hồi?
-6. Vì sao sleep cố định không thay thế được điểm hoàn tất của xử lý bất đồng bộ?
-7. Test dùng đồng hồ giả chứng minh được gì và chưa chứng minh được gì?
-8. Tại sao quota tác vụ đồng thời khác giới hạn số request theo thời gian?
-9. Bằng chứng của test phát hiện có thể được dùng để kết luận ngăn chặn không?
-10. Những thay đổi nào làm abuse case test và bằng chứng cũ cần được đánh giá lại?
-
+1. Why can a logged-in user still be the subject of an abuse case?
+2. How does an abuse goal differ from the request sequence used to test it?
+3. Why is the right error code insufficient to conclude a security requirement passes?
+4. Which false conclusions do control cases help eliminate?
+5. When is observing jobs, files, or queues needed instead of only response data?
+6. Why cannot fixed sleeps replace asynchronous completion points?
+7. What does a test using a fake clock prove and what does it not yet prove?
+8. Why does a concurrent job quota differ from a time-window request limit?
+9. Can evidence from a detection test be used to conclude prevention?
+10. Which changes require re-evaluating existing abuse case tests and old evidence?

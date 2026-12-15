@@ -1,133 +1,133 @@
-# Object ID do client gửi
+# Client-Supplied Object IDs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao **Object ID do client gửi chỉ là dữ liệu chọn tài nguyên**, không phải bằng chứng sở hữu hay quyền truy cập.
-2. Nhận biết **Broken Object Level Authorization (BOLA/IDOR)** ở URL, query, body, GraphQL, gRPC, job, thao tác hàng loạt và liên kết giữa nhiều đối tượng.
-3. Chuẩn hóa Object ID tại ranh giới request; nạp **đúng tài nguyên, đúng tenant** rồi kiểm tra **subject – action – resource – context** ở server.
-4. Kết hợp **RBAC, ABAC, quyền cấp đối tượng (owner/ACL) và tenant**, tránh giả mạo ID, owner, role hoặc trạng thái để vượt quyền.
-5. Triển khai PEP/PDP, truy vấn SQL an toàn, kiểm soát TOCTOU khi ghi, audit và ma trận kiểm thử bảo đảm không đọc/sửa/xóa nhầm đối tượng.
+1. Explain why **a client-supplied Object ID is merely a resource selector**, not proof of ownership or access permission.
+2. Recognize **Broken Object Level Authorization (BOLA/IDOR)** across URLs, queries, bodies, GraphQL, gRPC, jobs, bulk operations, and multi-object links.
+3. Canonicalize Object IDs at the request boundary; load **the exact resource and exact tenant** and evaluate **subject – action – resource – context** on the server.
+4. Combine **RBAC, ABAC, object-level grants (owner/ACL), and tenant**, preventing spoofing of ID, owner, role, or state to bypass authorization.
+5. Implement PEP/PDP enforcement, safe SQL queries, write-time TOCTOU controls, auditing, and a test matrix ensuring no wrong object is read, edited, or deleted.
 
-## 1. Object ID là gì và vì sao client được gửi nó?
+## 1. What Is an Object ID and Why Can Clients Send It?
 
-Trong ứng dụng nhiều tài nguyên, client phải chỉ ra đối tượng muốn xử lý. Ví dụ:
+In a multi-resource application, the client must indicate which object it wants to operate on. Example:
 
 ```http
 GET /tenants/North/documents/D42 HTTP/1.1
 Authorization: Bearer <token>
 ```
 
-`D42` là **Object ID** (định danh đối tượng) được client chọn. Đây là một **đầu vào của yêu cầu**, giống như `tenantId=North` hoặc action tương ứng với endpoint. Nó **không chứng minh**:
+`D42` is a client-chosen **Object ID** (object identifier). It is a **request input**, just like `tenantId=North` or the action corresponding to the endpoint. It **does not prove**:
 
-- Tài liệu D42 thực sự tồn tại.
-- D42 thuộc tenant North.
-- Người gửi là chủ sở hữu D42.
-- Người gửi có quyền `document:read`, `document:update` hoặc `document:delete` trên D42.
-- Quyền đã được kiểm tra tại thời điểm thao tác thực tế.
+- Document D42 actually exists.
+- D42 belongs to tenant North.
+- The sender owns D42.
+- The sender has `document:read`, `document:update`, or `document:delete` on D42.
+- Permissions were checked at the actual time of operation.
 
-Định danh có thể là số tăng dần, UUID, ULID, chuỗi opaque hoặc một khóa tổng hợp. **Dễ đoán hay khó đoán không thay thế kiểm tra quyền.** UUID ngẫu nhiên làm việc đoán ID khó hơn, nhưng một ID có thể bị lộ qua liên kết, log, clipboard, email, browser history hoặc đối tác có quyền truy cập khác.
+Identifiers can be auto-incrementing integers, UUIDs, ULIDs, opaque strings, or composite keys. **Predictability or unpredictability does not replace authorization checks.** Random UUIDs make guessing harder, yet an ID can leak via links, logs, clipboard, email, browser history, or another authorized party.
 
-**Nguyên tắc:** Client được **chỉ định tài nguyên muốn yêu cầu**; chỉ **server và policy có thẩm quyền** mới quyết định có được đọc/ghi tài nguyên đó hay không.
+**Principle:** The client may **specify which resource it is requesting**; only **the server and authoritative policy** decide whether it may be read or written.
 
-## 2. BOLA/IDOR xảy ra khi nào?
+## 2. When Does BOLA/IDOR Happen?
 
-**Broken Object Level Authorization (BOLA)** xảy ra khi server chấp nhận định danh một đối tượng nhưng không kiểm tra đúng quyền của caller đối với **đối tượng cụ thể** ấy. **Insecure Direct Object Reference (IDOR)** là cách gọi phổ biến cho việc dùng tham chiếu đối tượng do người dùng điều khiển nhưng thiếu kiểm soát truy cập tương ứng.
+**Broken Object Level Authorization (BOLA)** occurs when the server accepts an object identifier without properly verifying the caller's permissions on that **specific object**. **Insecure Direct Object Reference (IDOR)** is a common term for using a user-controlled direct object reference without corresponding access control.
 
-Ví dụ Lan có quyền xem tài liệu D42, còn D43 là tài liệu private do Minh sở hữu:
+For example, Lan has permission to read document D42, while D43 is a private document owned by Minh:
 
 ```text
-Request hợp lệ:
+Valid request:
   GET /tenants/North/documents/D42
 
-Request bị thử thay ID:
+ID-tampering request:
   GET /tenants/North/documents/D43
 
-Backend có lỗi:
+Buggy backend:
   authenticate(user)
   document = db.getById(request.documentId)
-  return document  // Thiếu kiểm tra Lan được xem D43?
+  return document  // Missing check: may Lan view D43?
 ```
 
-Lan đã đăng nhập hợp lệ nhưng **không có nghĩa** được xem D43. Nếu API trả D43, đó là BOLA/IDOR dù cả hai tài liệu thuộc cùng tenant và dù D43 dùng UUID khó đoán.
+Lan is validly authenticated, yet that **does not mean** she can view D43. If the API returns D43, that is BOLA/IDOR even though both documents are in the same tenant and even if D43 uses a hard-to-guess UUID.
 
-### Phân biệt với lỗi quyền chức năng
+### Distinguishing from Function-Level Authorization Bugs
 
-| Lỗi | Câu hỏi bị bỏ sót | Ví dụ |
+| Flaw | Missed question | Example |
 | --- | --- | --- |
-| **BOLA/IDOR** | Actor có quyền với **đúng đối tượng** này không? | Viewer truy cập D43 thay vì D42 |
-| **Broken Function Level Authorization (BFLA)** | Actor có được gọi **chức năng/action** này không? | Viewer gọi endpoint admin xóa tài liệu |
-| **Mass assignment** | Client có thể ghi các trường không được phép sửa không? | PATCH D42 với `ownerId`, `tenantId`, `acl` |
-| **Injection** | ID có bị ghép vào truy vấn/câu lệnh không an toàn không? | Nối chuỗi SQL từ `documentId` |
+| **BOLA/IDOR** | Does the actor have permission on **this exact object**? | Viewer accesses D43 instead of D42 |
+| **Broken Function Level Authorization (BFLA)** | Is the actor allowed to invoke **this function/action**? | Viewer calls an admin endpoint to delete documents |
+| **Mass assignment** | Can the client write fields they are not authorized to modify? | PATCH D42 with `ownerId`, `tenantId`, `acl` |
+| **Injection** | Is the ID unsafely concatenated into a query/command? | SQL string concatenation from `documentId` |
 
-Các lỗi có thể xuất hiện **cùng nhau**. Một endpoint PATCH có thể bị BFLA do không kiểm tra action, BOLA do không kiểm tra ACL của D43 và mass assignment do cho client đổi owner. Phải phòng vệ riêng từng lớp.
+These flaws can appear **together**. A PATCH endpoint can suffer from BFLA by not checking the action, BOLA by not checking D43's ACL, and mass assignment by letting the client change owner. Each layer requires its own defense.
 
-## 3. Object ID đi vào hệ thống ở nhiều vị trí
+## 3. Object IDs Enter the System in Many Places
 
-Không chỉ URL path mới mang ID. Bất kỳ trường nào chọn tài nguyên cũng là đầu vào có thể bị sửa:
+Paths are not the only place carrying IDs. Any field selecting a resource is tamperable input:
 
-| Đường vào | Ví dụ | Điều cần kiểm soát |
+| Entry point | Example | What must be controlled |
 | --- | --- | --- |
-| **Path** | `/documents/D42` | Tài liệu D42 thuộc tenant và actor có quyền với D42 |
-| **Query** | `?documentId=D42`, `?ownerId=U7` | ID làm bộ lọc không được vượt visibility của caller |
-| **Body** | `{"documentId":"D42"}` | Dùng cùng quy trình kiểm tra quyền như path |
-| **Nested path** | `/projects/P1/documents/D42` | Xác minh D42 thực sự thuộc P1 và tenant đang yêu cầu |
-| **Related IDs** | `{"sourceId":"D42","destinationFolderId":"F9"}` | Kiểm tra riêng quyền đọc/di chuyển cả nguồn và đích |
-| **GraphQL** | `document(id:"D42")` | Resolver phải cưỡng chế trên object; không chỉ ở gateway |
-| **gRPC** | `GetDocumentRequest{id:"D42"}` | Service xác thực principal và áp policy theo tài nguyên |
-| **Batch** | `{"ids":["D42","D43"]}` | Kiểm tra quyền **từng phần tử**, không lấy quyền D42 áp cho D43 |
-| **Message queue/job** | `{"documentId":"D42","tenantId":"North"}` | Xác minh job record, người khởi tạo, scope và service identity |
-| **Tên file/storage key** | `tenant/North/D42.pdf` | Không tự coi tên file/key là quyền truy cập |
+| **Path** | `/documents/D42` | D42 belongs to tenant and actor has permission on D42 |
+| **Query** | `?documentId=D42`, `?ownerId=U7` | Filter IDs must not bypass caller visibility |
+| **Body** | `{"documentId":"D42"}` | Follow the exact same authorization workflow as path |
+| **Nested path** | `/projects/P1/documents/D42` | Verify D42 actually belongs to P1 and requested tenant |
+| **Related IDs** | `{"sourceId":"D42","destinationFolderId":"F9"}` | Independently verify read/move permissions on both source and target |
+| **GraphQL** | `document(id:"D42")` | Resolver must enforce on the object; not just at gateway |
+| **gRPC** | `GetDocumentRequest{id:"D42"}` | Service authenticates principal and applies resource policy |
+| **Batch** | `{"ids":["D42","D43"]}` | Check permissions on **every element**; never extrapolate from D42 to D43 |
+| **Message queue/job** | `{"documentId":"D42","tenantId":"North"}` | Verify job record, initiator, scope, and service identity |
+| **Filename/storage key** | `tenant/North/D42.pdf` | Never treat filename/key as proof of access |
 
-Trong hệ thống thực, **Object ID xuất hiện ở đâu thì tại đó phải xem nó là selector chưa tin cậy** cho đến khi được liên kết với tài nguyên và policy thực tế.
+In real systems, **wherever an Object ID appears, treat it as an untrusted selector** until bound to the real resource and policy.
 
-## 4. Request lifecycle: từ ID tự khai đến tài nguyên được kiểm chứng
+## 4. Request Lifecycle: From Self-Asserted ID to Verified Resource
 
 ```mermaid
 flowchart TD
-    A[Client gửi action + tenant + object ID] --> B[PEP xác thực principal]
-    B --> C{Identity hợp lệ?}
-    C -->|Không| X[401, không thực thi]
-    C -->|Có| D[Parse ID / validate input và ánh xạ action phía server]
-    D --> E[Tra cứu tài nguyên theo ID + tenant được chọn]
-    E --> F{Resource tồn tại trong scope?}
-    F -->|Không| Y[404 hoặc từ chối an toàn]
-    F -->|Có| G[Nạp role/membership, owner, ACL, trạng thái]
-    G --> H[PDP đánh giá subject-action-resource-context]
-    H --> I{Quyết định cuối PERMIT?}
-    I -->|Không| Z[403/404, audit, không đọc/ghi trái quyền]
-    I -->|Có| J[PEP thực thi với điều kiện nhất quán]
-    J --> K[Kiểm tra phiên bản, tenant, ACL/role khi cần]
-    K --> L[Trả kết quả và audit outcome]
+    A[Client sends action + tenant + object ID] --> B[PEP authenticates principal]
+    B --> C{Valid identity?}
+    C -->|No| X[401, do not execute]
+    C -->|Yes| D[Parse ID / validate input and map action server-side]
+    D --> E[Look up resource by ID + selected tenant]
+    E --> F{Resource exists in scope?}
+    F -->|No| Y[404 or safe denial]
+    F -->|Yes| G[Load role/membership, owner, ACL, state]
+    G --> H[PDP evaluates subject-action-resource-context]
+    H --> I{Final decision PERMIT?}
+    I -->|No| Z[403/404, audit, no unauthorized read/write]
+    I -->|Yes| J[PEP executes with consistency conditions]
+    J --> K[Check version, tenant, ACL/role as needed]
+    K --> L[Return result and audit outcome]
 ```
 
-Thứ tự có thể khác nhau tùy hệ thống: kiểm tra rate limit hoặc cú pháp có thể diễn ra trước authentication; membership có thể được nạp trước resource. Điều **không được thay đổi** là **không có dữ liệu/side effect được bảo vệ nào được trả hoặc ghi khi chưa có quyết định cho phép hợp lệ**.
+Ordering can vary by system: rate limiting or syntax validation may run before authentication; membership may load before the resource. What **must never change** is that **no protected data or side effect is returned or written without a valid Permit decision**.
 
-**Phân vai:**
+**Role breakdown:**
 
-- **PEP (Policy Enforcement Point):** cưỡng chế việc không đọc/ghi trước `PERMIT`, bảo vệ mọi đường thực thi.
-- **PDP (Policy Decision Point):** tính `PERMIT`/`DENY` theo policy và facts đã xác minh.
-- **PIP (Policy Information Point):** cung cấp dữ liệu membership, ACL, chủ sở hữu, trạng thái và các thuộc tính có thẩm quyền.
-- **PAP (Policy Administration Point):** quản trị policy, grant, phiên bản và quy tắc quyền.
+- **PEP (Policy Enforcement Point):** ensures zero reads/writes before `PERMIT`, protecting every execution path.
+- **PDP (Policy Decision Point):** computes `PERMIT`/`DENY` from policy and verified facts.
+- **PIP (Policy Information Point):** supplies authoritative membership, ACL, owner, state, and attributes.
+- **PAP (Policy Administration Point):** governs policies, grants, versions, and permission rules.
 
-Phân quyền không phải chỉ là một middleware `isAuthenticated`. Middleware có thể biết user là ai nhưng chưa biết **D42 thuộc ai và ở tenant nào**.
+Authorization is not merely an `isAuthenticated` middleware. Middleware may know who the user is without knowing **who owns D42 or which tenant it belongs to**.
 
-## 5. Validate ID không đồng nghĩa authorize ID
+## 5. Validating an ID Does Not Authorize the ID
 
-Kiểm tra ID đầu vào vẫn quan trọng để tránh lỗi parsing, truy vấn tốn kém và nhầm đối tượng:
+Input validation on IDs remains important to prevent parsing errors, expensive queries, and object confusion:
 
-1. **Kiểu và định dạng:** ID phải đúng schema (string, độ dài, ký tự, cú pháp UUID/ULID hoặc định dạng có trong hợp đồng).
-2. **Canonicalization:** Chuẩn hóa bằng một quy ước duy nhất; tránh để gateway, router và DB hiểu khác nhau.
-3. **Chỉ một nguồn chọn đối tượng:** Nếu route dùng `:documentId`, không tự ghi bằng `body.documentId` khác; nếu API cho phép nhiều ID, phải có semantics rõ ràng và đối chiếu.
-4. **Không tự ghép truy vấn:** Sử dụng prepared/parameterized query để tránh injection.
-5. **Không suy quyền từ kiểu ID:** ID hợp lệ hoặc UUID đủ dài vẫn không cấp quyền.
+1. **Type and format:** ID must match schema (string, length, characters, UUID/ULID syntax, or contracted format).
+2. **Canonicalization:** Normalize under a single convention; avoid gateway, router, and DB interpreting it differently.
+3. **Single source of object selection:** If the route specifies `:documentId`, never silently overwrite it with a different `body.documentId`; if multiple IDs are allowed, define clear semantics and cross-check them.
+4. **No string-concatenated queries:** Use prepared/parameterized queries to prevent injection.
+5. **Never infer permission from ID shape:** A valid format or long UUID still grants zero permission.
 
-Ví dụ:
+Example:
 
 ```ts
-// Parser ví dụ cho định dạng ID nghiệp vụ D42, D123...
-// Mỗi hệ thống cần sử dụng schema thực tế do mình công bố.
+// Example parser for business ID format D42, D123...
+// Each system must use its own published schema.
 function parseDocumentId(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   if (!/^D[1-9][0-9]{0,11}$/.test(raw)) return null;
@@ -135,68 +135,68 @@ function parseDocumentId(raw: unknown): string | null {
 }
 
 parseDocumentId("D42");   // "D42"
-parseDocumentId("D43");   // "D43" - hợp lệ cú pháp, chưa có quyền
+parseDocumentId("D43");   // "D43" - syntactically valid, not yet authorized
 parseDocumentId("D42;DROP TABLE documents"); // null
 ```
 
-Ví dụ trên **chỉ validate cú pháp**. Không có kiểm tra owner, role, tenant hoặc ACL. Với UUID/ULID thật, cần bộ parse tương ứng và quy tắc xử lý chữ hoa/chữ thường. Không dùng thao tác trim/normalize bừa bãi khiến hai định danh khác nhau bị hiểu thành một.
+The example above **validates syntax only**. It checks neither owner, role, tenant, nor ACL. For real UUIDs/ULIDs, use an appropriate parser and case-handling rules. Avoid arbitrary trimming/normalization that causes two distinct identifiers to collapse into one.
 
-## 6. Tenant scope: chỉ ID là chưa đủ
+## 6. Tenant Scope: ID Alone Is Never Enough
 
-Trong hệ thống đa tenant, ID có thể **chỉ duy nhất trong một tenant**, hoặc là duy nhất toàn cục nhưng vẫn có tenant sở hữu. Cả hai trường hợp đều cần ràng buộc quyền theo tenant.
+In multi-tenant systems, IDs may be **unique only within a tenant**, or globally unique while still owned by a tenant. Both cases require tenant-scoped authorization.
 
-Giả sử:
+Suppose:
 
 ```text
 North: document D42 -> owner Lan
-South: document D42 -> owner Hòa
+South: document D42 -> owner Hoa
 ```
 
-Nếu backend chỉ chạy `SELECT * FROM documents WHERE id='D42'`, có thể lấy nhầm bản ghi, hoặc một user North đổi tenant trong URL để truy cập đối tượng South.
+If the backend only runs `SELECT * FROM documents WHERE id='D42'`, it can retrieve the wrong record, or a North user can alter the tenant in the URL to access South's object.
 
-Truy vấn an toàn hơn:
+Safer query:
 
 ```sql
--- Object ID và tenant ID là tham số đã qua validate, không ghép chuỗi.
+-- Object ID and tenant ID are validated parameters, never concatenated.
 SELECT id, tenant_id, project_id, owner_id, status, version
 FROM documents
 WHERE id = :requested_document_id
   AND tenant_id = :requested_tenant_id;
 ```
 
-**Nhưng tenant-filtered query chưa đủ**: tất cả user trong North không mặc nhiên được sửa tài liệu private của Lan. Sau khi lấy bản ghi thật, vẫn phải đánh giá owner/ACL, action, role và trạng thái.
+**Yet a tenant-filtered query is not enough**: users in North do not automatically have edit rights on Lan's private documents. After loading the real record, you must still evaluate owner/ACL, action, role, and state.
 
-Trong hệ thống cần tenant isolation mạnh, nên cân nhắc **composite key, khóa ngoại có tenant, row-level security (RLS) khi phù hợp, query filter và test xuyên tenant** như các lớp bảo vệ bổ sung. RLS chỉ hữu ích khi được cấu hình chính xác, DB role của ứng dụng không bỏ qua chính sách, và context tenant/actor được thiết lập từ nguồn server đáng tin.
+In systems requiring strong tenant isolation, consider **composite keys, tenant-scoped foreign keys, row-level security (RLS) where suitable, query filters, and cross-tenant tests** as additional defensive layers. RLS helps only when properly configured, the application DB role cannot bypass policies, and the tenant/actor context is set from a trusted server source.
 
-## 7. Quyền cấp đối tượng: owner, ACL, role và trạng thái
+## 7. Object-Level Permissions: Owner, ACL, Role, and State
 
-Một policy minh họa cho tài liệu:
+Illustrative document policy:
 
-- `document:read`: Actor active, thuộc tenant của tài liệu, có role `viewer`/`editor`; tài liệu active; actor là owner, có ACL `read`/`edit` hoặc tài liệu có `visibility=tenant`.
-- `document:update`: Actor active, thuộc tenant, có role `editor`; tài liệu active; actor là owner hoặc có ACL `edit`.
-- `document:share`: Actor active, thuộc tenant, có role `editor`; tài liệu active; **chỉ owner** có quyền thay đổi ACL theo policy ví dụ.
+- `document:read`: Active actor in the document's tenant with role `viewer`/`editor`; document is active; actor is owner, holds ACL `read`/`edit`, or document has `visibility=tenant`.
+- `document:update`: Active actor in tenant with role `editor`; document is active; actor is owner or holds ACL `edit`.
+- `document:share`: Active actor in tenant with role `editor`; document is active; **only owner** may modify ACL under this sample policy.
 
-Policy có thể khác ở ứng dụng khác. Ví dụ một tenant admin có thể được cấp quyền khôi phục khẩn cấp qua chính sách riêng, nhưng **không tự xem admin là phép bỏ qua mọi ACL**.
+Policies vary by application. A tenant admin might hold emergency recovery rights under a separate policy, yet **never treat admin as an automatic bypass over every ACL**.
 
-| Actor / tài liệu | Action | Vì sao |
+| Actor / document | Action | Why |
 | --- | --- | --- |
-| Lan là owner D42, editor tại North | `document:update` D42 | Có thể `PERMIT` nếu D42 active |
-| Minh là viewer, được chia sẻ D42 với ACL `read` | `document:read` D42 | Có thể `PERMIT` |
-| Minh chỉ có ACL `read` | `document:update` D42 | `DENY` vì role và ACL không cho sửa |
-| Lan là editor tại North, không sở hữu và không có ACL với D43 | `document:update` D43 | `DENY` dù cùng tenant |
-| Hòa là editor tại South, D42 thuộc North | `document:read` D42 | `DENY` dù biết ID |
-| Lan là owner D42 nhưng tài liệu `locked` | `document:update` D42 | `DENY` theo điều kiện trạng thái |
+| Lan owns D42, editor in North | `document:update` D42 | May receive `PERMIT` if D42 is active |
+| Minh is viewer, shared D42 with ACL `read` | `document:read` D42 | May receive `PERMIT` |
+| Minh holds only ACL `read` | `document:update` D42 | `DENY` because role and ACL disallow editing |
+| Lan is editor in North, neither owns nor has ACL on D43 | `document:update` D43 | `DENY` despite same tenant |
+| Hoa is editor in South, D42 belongs to North | `document:read` D42 | `DENY` despite knowing the ID |
+| Lan owns D42 but document is `locked` | `document:update` D42 | `DENY` per state condition |
 
-**Các lớp quyền giao nhau**: role quyết định loại action có thể làm; owner/ACL quyết định đối tượng; tenant giới hạn tổ chức; ABAC có thể bổ sung trạng thái, phân loại, thời điểm, MFA hoặc device posture. Không điều kiện đơn lẻ nào thay thế những điều kiện bắt buộc còn lại.
+**Permission layers intersect**: role governs eligible action types; owner/ACL governs the specific object; tenant bounds the organization; ABAC can add state, classification, time, MFA, or device posture. No single check substitutes for the remaining mandatory checks.
 
-## 8. ID trong đường dẫn lồng nhau: xác minh quan hệ cha–con
+## 8. IDs in Nested Paths: Verifying Parent–Child Relationships
 
-Route `/tenants/North/projects/P1/documents/D42` chứa **hai định danh đối tượng** là P1 và D42. Không đủ nếu chỉ kiểm tra:
+The route `/tenants/North/projects/P1/documents/D42` contains **two object identifiers**: P1 and D42. It is insufficient to check only:
 
-- Caller có quyền truy cập project P1; và
-- D42 tồn tại đâu đó trong North.
+- Caller can access project P1; and
+- D42 exists somewhere in North.
 
-Server còn phải xác minh **D42 thuộc chính P1**. Nếu chỉ kiểm tra quyền trên P1 rồi truy vấn D42 bằng ID độc lập, kẻ tấn công có thể thay `D42` bằng tài liệu khác không thuộc P1.
+The server must also verify that **D42 belongs to P1 itself**. If it checks permission on P1 and then queries D42 independently by ID, an attacker can substitute another document not belonging to P1.
 
 ```sql
 SELECT d.id, d.tenant_id, d.project_id, d.owner_id,
@@ -207,13 +207,13 @@ WHERE d.id = :document_id
   AND d.project_id = :project_id;
 ```
 
-Một truy vấn có cả tenant, parent và child ID giúp tránh nhầm liên kết. Sau đó cần kiểm tra quyền actor trên D42 và, nếu chính sách yêu cầu, **quyền trên project P1** (ví dụ `project:read` để nhìn thấy tài liệu).
+Querying with tenant, parent, and child IDs prevents mismatched associations. Afterward, verify actor permissions on D42 and, if policy requires, **permissions on project P1** (e.g., `project:read` to view documents inside it).
 
-**Lưu ý:** Không dùng `projectId` do client khai trong body để thay thế quan hệ `document.projectId` lấy từ DB. Nếu có thao tác chuyển project, phải đánh giá quyền trên **nguồn và đích** theo quy tắc nghiệp vụ.
+**Note:** Never use a client-supplied `projectId` in the body instead of `document.projectId` loaded from the DB. If moving between projects is supported, evaluate permissions on **both source and destination** per business rules.
 
-## 9. Nhiều Object ID trong một lệnh: kiểm tra cả hai đầu
+## 9. Multiple Object IDs in One Command: Check Both Ends
 
-Lệnh di chuyển tài liệu:
+A move-document command:
 
 ```json
 {
@@ -222,23 +222,23 @@ Lệnh di chuyển tài liệu:
 }
 ```
 
-Đây là **hai selector độc lập**. Policy cần ít nhất:
+These are **two independent selectors**. Policy requires at minimum:
 
-1. Actor có quyền **đọc/di chuyển** tài liệu D42 trong tenant nguồn.
-2. Actor có quyền **tạo/thêm tài liệu** vào thư mục F9 của tenant đích được cho phép.
-3. Tài liệu và thư mục thuộc phạm vi hợp lệ; việc chuyển **xuyên tenant** có thể bị cấm hoàn toàn hoặc cần workflow riêng.
-4. Quan hệ đích, trạng thái khóa, phân loại và các ràng buộc dữ liệu phải hợp lệ.
-5. Khi commit, server bảo vệ lại tenant, phiên bản và ràng buộc trên **cả tài liệu lẫn thư mục**.
+1. Actor is allowed to **read/move** document D42 in the source tenant.
+2. Actor is allowed to **create/add documents** in folder F9 in an authorized target tenant.
+3. Both document and folder are in valid scope; **cross-tenant** moves may be prohibited outright or require a dedicated workflow.
+4. Target relation, lock states, classifications, and data constraints are valid.
+5. At commit, the server re-guards tenant, version, and invariants on **both the document and the folder**.
 
-**Không được** kiểm tra quyền ở D42 rồi tin mọi `destinationFolderId`. Tương tự với thao tác `assignOwner`, `linkInvoice`, `copyDocument`, `attachFile` hay `shareWithUserId`: mỗi ID tham chiếu thêm một đối tượng cần được kiểm chứng về **tồn tại, scope và quyền thao tác tương ứng**.
+**Never** authorize D42 and blindly trust any `destinationFolderId`. The same holds for `assignOwner`, `linkInvoice`, `copyDocument`, `attachFile`, or `shareWithUserId`: every referenced ID needs verification of **existence, scope, and permission for its corresponding operation**.
 
-Một vài ID còn có thể dẫn tới việc hệ thống truy xuất URL hoặc storage key. Cần phân biệt kiểm tra **authorization đối tượng** với phòng vệ **SSRF/path traversal/injection** ở đường xử lý liên quan: không vấn đề nào tự giải quyết vấn đề kia.
+Some IDs can also cause the system to fetch URLs or storage keys. Distinguish **object authorization** from **SSRF/path traversal/injection** defenses on the associated handling path: neither automatically solves the other.
 
-## 10. Mẫu TypeScript: mô hình hóa facts để PDP đánh giá
+## 10. TypeScript Pattern: Modeling Facts for PDP Evaluation
 
-Giả sử tài liệu D42 thuộc một tenant, có owner, danh sách ACL và trạng thái. Hệ thống định nghĩa action `document:read`, `document:update`, `document:share` theo policy ở mục 7.
+Suppose document D42 belongs to a tenant, with an owner, ACL list, and status. The system defines `document:read`, `document:update`, and `document:share` per the Section 7 policy.
 
-### 10.1. Types và dữ kiện do server xác minh
+### 10.1. Types and Server-Verified Facts
 
 ```ts
 type Action = "document:read" | "document:update" | "document:share";
@@ -304,9 +304,9 @@ const validAclPermission = (v: unknown): v is "read" | "edit" =>
   v === "read" || v === "edit";
 ```
 
-Các type trên chỉ mô tả **hợp đồng nội bộ**. `context.verifiedPrincipalId` phải được lấy từ session/token hợp lệ; `Membership` từ kho quyền; `Document` và ACL từ DB. Không được để client tự dựng `AuthorizationFacts` rồi gửi thẳng tới PDP. TypeScript **không** tự kiểm tra dữ liệu JSON ở runtime.
+These types represent an **internal contract only**. `context.verifiedPrincipalId` must come from a valid session/token; `Membership` from the permission store; `Document` and ACL from the DB. Never allow clients to construct `AuthorizationFacts` and send them directly to the PDP. TypeScript **does not** validate JSON payloads at runtime.
 
-### 10.2. PDP chỉ cấp quyền cho action và đối tượng được chỉ định
+### 10.2. PDP Grants Access Only for the Specified Action and Object
 
 ```ts
 function authorizeDocument(f: AuthorizationFacts): Decision {
@@ -371,23 +371,23 @@ function authorizeDocument(f: AuthorizationFacts): Decision {
       ? decision("PERMIT", "UPDATE_ALLOWED")
       : decision("DENY", "NO_EDIT_ACCESS_TO_OBJECT");
   }
-  // document:share là action nhạy cảm; policy ví dụ chỉ owner được làm.
+  // document:share is sensitive; sample policy permits only the owner.
   return owner
     ? decision("PERMIT", "SHARE_ALLOWED")
     : decision("DENY", "ONLY_OWNER_MAY_SHARE");
 }
 ```
 
-**Điểm chính:** Hai tài liệu có cùng tenant và cùng trạng thái nhưng **owner/ACL khác nhau sẽ cho kết quả khác nhau**. Vì vậy một middleware chỉ kiểm tra `role=editor` trước khi biết `documentId` thật là không đủ.
+**Key point:** Two documents in the same tenant and state with **different owner/ACL yield different outcomes**. Therefore, a middleware checking only `role=editor` before resolving the real `documentId` is insufficient.
 
-Ở mô hình thực tế, cần thêm điều kiện như classification, legal hold, explicit deny, role hierarchy, MFA, giới hạn action và nghĩa vụ audit tùy chính sách. Hàm trả `DENY` cho dữ liệu không hợp lệ; engine nhiều kết quả có thể dùng `INDETERMINATE` khi PIP lỗi, nhưng **PEP vẫn phải fail closed**.
+In real models, add conditions such as classification, legal hold, explicit deny, role hierarchy, MFA, action limits, and audit obligations per policy. This function returns `DENY` for invalid data; multi-valued engines may return `INDETERMINATE` on PIP failure, yet **the PEP must still fail closed**.
 
-## 11. PEP: lấy Object ID từ route và thực thi đúng tài nguyên
+## 11. PEP: Resolving the Route Object ID and Executing on the Exact Resource
 
-Ví dụ endpoint chỉ cho phép cập nhật **tiêu đề** của tài liệu D42. Client được chỉ ra `documentId` nhưng **không được chọn chủ sở hữu, tenant, ACL hoặc action bằng body**.
+Example endpoint allowing updates only to the **title** of document D42. The client specifies `documentId`, yet **cannot choose owner, tenant, ACL, or action via the body**.
 
 ```ts
-// PSEUDOCODE: các helper, transaction và DB API cần hiện thực.
+// PSEUDOCODE: helpers, transactions, and DB APIs require real implementation.
 async function patchDocumentTitle(request) {
   const session = await requireVerifiedSession(request);
   if (!session) return http(401);
@@ -397,7 +397,7 @@ async function patchDocumentTitle(request) {
   const patch = parseTitleOnlyBody(request.body);
   if (!tenantId || !documentId || !patch.ok) return http(422);
 
-  // Không nhận documentId khác từ body; nếu có thì reject schema.
+  // Do not accept a different documentId in body; reject schema if present.
   const action: Action = "document:update";
 
   let membership: Membership | null;
@@ -414,7 +414,7 @@ async function patchDocumentTitle(request) {
     auditPolicyDependencyFailure({
       actorId: session.subjectId, tenantId, documentId,
     });
-    return http(503); // Không biến lỗi PIP/DB thành PERMIT.
+    return http(503); // Never turn PIP/DB errors into PERMIT.
   }
   if (!document) return http(404);
 
@@ -436,7 +436,7 @@ async function patchDocumentTitle(request) {
     auditPolicyDependencyFailure({
       actorId: session.subjectId, tenantId, documentId,
     });
-    return http(503); // Không có quyết định PERMIT hợp lệ.
+    return http(503); // No valid PERMIT decision.
   }
   auditPolicyDecision({
     actorId: session.subjectId,
@@ -446,8 +446,8 @@ async function patchDocumentTitle(request) {
   });
   if (result.effect !== "PERMIT") return http(403);
 
-  // Bất biến phải được bảo vệ tại thời điểm ghi, không dùng
-  // một quyết định PERMIT cũ vô thời hạn.
+  // Invariants must be guarded at write time; never rely
+  // indefinitely on an earlier PERMIT decision.
   try {
     const committed = await updateTitleWithTransactionalRecheck({
       session, tenantId, documentId,
@@ -457,29 +457,29 @@ async function patchDocumentTitle(request) {
     return http(200, committed);
   } catch (error) {
     auditWriteFailureSafely({ tenantId, documentId, error });
-    return safeHttpErrorForWrite(error); // 403/404/409/503 tương ứng.
+    return safeHttpErrorForWrite(error); // 403/404/409/503 accordingly.
   }
 }
 ```
 
-**Giải thích quy trình:**
+**Flow explanation:**
 
-1. `tenantId` và `documentId` là selector do client chọn; chúng được validate nhưng **chưa được tin là có quyền**.
-2. Server nạp membership theo `session.subjectId + tenantId` và tài liệu theo **`id + tenantId`**; dùng **bản ghi thật** để xét owner, ACL và trạng thái.
-3. `action` cố định theo handler; body chỉ chứa trường `title`, không thể tự đổi action thành `document:read`.
-4. PEP chỉ chuyển sang đường ghi sau `PERMIT` cuối; đường ghi giữ cùng `tenantId`, `documentId` và kiểm tra lại điều kiện nhất quán.
+1. `tenantId` and `documentId` are client-chosen selectors; they are validated yet **not trusted as authorization**.
+2. Server loads membership by `session.subjectId + tenantId` and the document by **`id + tenantId`**; uses the **real record** to check owner, ACL, and state.
+3. `action` is fixed by the handler; body allows only `title` and cannot change action to `document:read`.
+4. PEP enters the write path only after a final `PERMIT`; the write path preserves the same `tenantId` and `documentId` and rechecks consistency preconditions.
 
-Các hàm `parseTitleOnlyBody`, `requireVerifiedSession`, `updateTitleWithTransactionalRecheck` và `safeHttpErrorForWrite` là API minh họa. Triển khai thật phải validate runtime toàn bộ dữ kiện, quản lý timeout PDP/PIP và trả lỗi chỉ sau khi đã bảo đảm transaction rollback nếu ghi thất bại. Không gửi nội dung tài liệu hoặc thông tin ACL vào response lỗi cho user không có quyền.
+`parseTitleOnlyBody`, `requireVerifiedSession`, `updateTitleWithTransactionalRecheck`, and `safeHttpErrorForWrite` are illustrative APIs. Real implementations must runtime-validate all facts, handle PDP/PIP timeouts, and respond only after confirming transaction rollback if the write fails. Never include document contents or ACL details in error responses to unauthorized users.
 
-### 11.1. Không bỏ quên lần kiểm tra cuối khi ghi
+### 11.1. Never Skip the Final Write-Time Check
 
 ```ts
-// PSEUDOCODE: giao thức khóa và phiên bản quyền là tùy DB.
+// PSEUDOCODE: locking protocol and permission versioning are DB-dependent.
 async function updateTitleWithTransactionalRecheck(input) {
   const { session, tenantId, documentId,
     expectedVersion, title } = input;
   return db.transaction(async tx => {
-    // Nạp trạng thái mới nhất và khóa các hàng liên quan.
+    // Load latest state and lock related rows.
     const current = await tx.lockDocumentWithAcl(documentId, tenantId);
     if (!current) throw new NotFoundError();
 
@@ -506,7 +506,7 @@ async function updateTitleWithTransactionalRecheck(input) {
       expectedVersion,
       expectedStatus: "active",
       nextVersion: expectedVersion + 1,
-      title, // Chỉ trường được phép đổi.
+      title, // Only permitted field.
     });
     if (changed !== 1) throw new ConflictError();
 
@@ -521,23 +521,23 @@ async function updateTitleWithTransactionalRecheck(input) {
 }
 ```
 
-**Điều kiện để mã minh họa có hiệu quả:** `lockDocumentWithAcl`, `loadMembershipForAuthorization` và luồng thay đổi ACL/membership phải tuân **cùng giao thức nhất quán** khi cần thu hồi quyền tức thời. Nếu dữ liệu quyền nằm ngoài transaction, cần revalidation/authorization epoch theo hợp đồng hiệu lực. Transaction không tự bảo vệ quyền lưu ở một hệ thống khác.
+**Conditions for this pattern to hold:** `lockDocumentWithAcl`, `loadMembershipForAuthorization`, and ACL/membership mutation flows must follow **the same consistency protocol** whenever immediate revocation is needed. If permission data lives outside the transaction, use revalidation or an authorization epoch matching the validity contract. A transaction does not automatically protect permissions stored in a separate system.
 
-Với thao tác đọc nhạy cảm, nên bảo đảm dữ liệu được trả ra vẫn là **đối tượng đã được policy cho phép**, tránh “check D42 nhưng fetch D43” sau kiểm tra; với stream/file export dài, thiết kế quy tắc hiệu lực và revocation rõ ràng.
+For sensitive reads, ensure the returned data is still **the exact policy-permitted object**, avoiding "check D42, then fetch D43"; for long-running streams or file exports, define clear validity and revocation rules.
 
-## 12. SQL: lọc đúng tenant và bảo vệ phiên bản
+## 12. SQL: Filtering by Real Tenant and Protecting Version
 
-Ví dụ phần truy vấn/cập nhật đối tượng:
+Example object query/update pattern:
 
 ```sql
--- Tải tài liệu nằm trong tenant được yêu cầu.
+-- Load document within requested tenant.
 SELECT id, tenant_id, project_id, owner_id, status, version
 FROM documents
 WHERE id = :document_id
   AND tenant_id = :tenant_id;
 
--- Chỉ cập nhật sau khi PEP/PDP đã xác minh quyền.
--- SQL này bảo vệ tenant, state, version, không tự kiểm tra role/ACL.
+-- Update only after PEP/PDP has verified permissions.
+-- This SQL guards tenant, state, version; it does not check role/ACL on its own.
 UPDATE documents
 SET title = :new_title,
     version = version + 1
@@ -548,28 +548,28 @@ WHERE id = :document_id
 RETURNING id, version;
 ```
 
-Nếu `UPDATE` trả **0 dòng**, không được báo thành công: tài liệu có thể đã đổi phiên bản, bị khóa, chuyển tenant hoặc không còn tồn tại. Trả `409`/`412` hoặc từ chối thích hợp, rồi nạp lại facts nếu nghiệp vụ cho retry. Cú pháp `RETURNING` là phong cách PostgreSQL; các DB khác có cách nhận số dòng cập nhật khác nhau.
+If `UPDATE` returns **0 rows**, never report success: the document may have changed version, been locked, moved tenants, or no longer exist. Return `409`/`412` or deny appropriately, then reload facts if business logic permits retry. `RETURNING` syntax is PostgreSQL-style; other databases obtain updated row counts differently.
 
-**Không dùng truy vấn có điều kiện tenant như bằng chứng đầy đủ rằng user được phép.** Role, owner, ACL, context và action là **điều kiện bổ sung**. Có thể tích hợp chúng vào truy vấn hoặc kiểm tra trong transaction với giao thức khóa phù hợp; lựa chọn phải được kiểm thử trên DB thật.
+**Never treat a tenant-filtered query as sufficient proof that the user is authorized.** Role, owner, ACL, context, and action are **additional requirements**. They can be integrated into the query or rechecked inside a transaction with proper locking; test whichever choice against the real DB.
 
-## 13. Object ID trong list, search và thao tác hàng loạt
+## 13. Object IDs in List, Search, and Bulk Operations
 
-### 13.1. Danh sách là nhiều quyết định quyền
+### 13.1. Lists Are Many Authorization Decisions
 
-Endpoint `GET /tenants/North/documents` không nhận một Object ID riêng lẻ, nhưng mọi dòng kết quả vẫn là **một đối tượng** phải được lọc theo quyền.
+`GET /tenants/North/documents` does not accept a single Object ID, yet every result row is still **an object** that must be filtered by permissions.
 
-Sai:
+Wrong:
 
 ```ts
-// SAI: lọc mỗi tenant, nhưng trả cả tài liệu private của user khác.
+// WRONG: filters only by tenant, returning others' private documents.
 return db.documents.findMany({ where: { tenantId } });
 ```
 
-An toàn hơn là xây dựng truy vấn quyền từ **membership và chính sách đã xác minh**, ví dụ lọc owner/ACL/visibility tại DB, hoặc dùng RLS có cấu hình đúng; sau đó chỉ hiển thị các trường mà actor được phép đọc. Với lượng dữ liệu lớn, không nên fetch cả tenant về process rồi lọc trong JavaScript, vì dễ leak và tốn tài nguyên.
+Safer is building query predicates from **verified membership and policy** — filtering owner/ACL/visibility in the DB, or using properly configured RLS — and then returning only fields the actor may read. With large datasets, avoid fetching the entire tenant into the app process and filtering in JavaScript, which risks leaks and wastes resources.
 
-**Count, aggregate, search suggestion, export và pagination** cũng phải tôn trọng quyền. Trả `totalCount=200` khi user chỉ được xem 3 tài liệu có thể lộ thông tin tồn tại, ngay cả khi danh sách chi tiết đã được lọc.
+**Counts, aggregates, search suggestions, exports, and pagination** must also respect authorization. Returning `totalCount=200` when the user can view only 3 documents leaks existence information even if the items list is filtered.
 
-### 13.2. Bulk action phải kiểm tra từng ID
+### 13.2. Bulk Actions Must Check Every ID
 
 ```json
 {
@@ -578,59 +578,59 @@ An toàn hơn là xây dựng truy vấn quyền từ **membership và chính s�
 }
 ```
 
-Nếu Lan chỉ được sửa D42, backend **không được** kiểm tra D42 rồi update cả danh sách. Cần:
+If Lan can edit only D42, the backend **must not** check D42 and update the entire list. It must:
 
-- Xác minh caller có quyền `document:archive` trên **từng ID** trong đúng tenant và trạng thái.
-- Xác định semantics **all-or-nothing** (cả batch rollback nếu một ID bị từ chối) hoặc **partial success** (mỗi ID xử lý riêng), đồng thời tránh rò rỉ chi tiết của đối tượng không được phép.
-- Giới hạn số ID, loại bỏ trùng theo quy tắc rõ, bảo vệ phiên bản và thao tác đồng thời.
-- Không chỉ kiểm tra số lượng dòng từ DB rồi cho rằng quyền của mọi phần tử giống nhau.
+- Verify the caller holds `document:archive` on **each ID** in the exact tenant and state.
+- Define **all-or-nothing** (roll back entire batch if one ID is denied) or **partial success** (handle each ID individually) semantics, while avoiding leaks about unauthorized objects.
+- Cap ID count, deduplicate under explicit rules, and protect versions and concurrent mutations.
+- Never check only DB row counts and assume every element shares identical permissions.
 
 ```text
 for each requestedObjectId:
   parse ID -> lookup in tenant -> authorize exact action+resource
-  nếu không PERMIT -> không được áp action lên ID đó
+  if not PERMIT -> never apply action to that ID
 
-batch success cần tuân semantics atomic/partial được công bố
+batch success must obey published atomic/partial semantics
 ```
 
-## 14. ID trong create, share, owner transfer và object storage
+## 14. IDs in Create, Share, Owner Transfer, and Object Storage
 
-### Create: khi đối tượng mới chưa tồn tại
+### Create: When the New Object Does Not Yet Exist
 
-`POST /tenants/North/projects/P1/documents` chưa có Object ID của tài liệu mới. Cần kiểm tra `document:create` trên **project/container P1** và tenant North. ID mới do server/DB tạo hoặc xác thực theo hợp đồng; không được cho client chọn `ownerId` hoặc `tenantId` tùy ý để vượt quyền.
+`POST /tenants/North/projects/P1/documents` has no Object ID yet for the new document. Check `document:create` on **parent container/project P1** and tenant North. New IDs are generated or validated server-side per contract; never let clients arbitrarily choose `ownerId` or `tenantId` to escalate privileges.
 
-### Share: ID người nhận cũng cần kiểm chứng
+### Share: Recipient IDs Also Need Verification
 
-`POST /documents/D42/shares` với `{"recipientId":"U99","permission":"edit"}` chứa **ID tài liệu** và **ID người nhận**. Cần xác minh caller có `document:share` trên D42, recipient tồn tại và đủ điều kiện trong tenant/phạm vi, và permission mới không vượt mức mà caller được phép cấp.
+`POST /documents/D42/shares` with `{"recipientId":"U99","permission":"edit"}` contains **both document ID and recipient ID**. Verify the caller has `document:share` on D42, the recipient exists and is eligible within the tenant/scope, and the requested permission does not exceed what the caller may grant.
 
-### Chuyển chủ sở hữu
+### Ownership Transfer
 
-Nếu có `newOwnerId`, policy phải xem xét quyền transfer, trạng thái người nhận, ranh giới tenant và nhất quán ACL. Chỉ việc biết `newOwnerId` không làm quyền transfer hợp lệ.
+With `newOwnerId`, policy must check transfer permission, recipient status, tenant boundaries, and ACL consistency. Knowing `newOwnerId` does not make a transfer valid.
 
-### Storage/object key
+### Storage/Object Keys
 
-`GET /files/tenant-North/D42.pdf` không được bỏ qua phân quyền chỉ vì tên object/key đủ dài. Storage service nên chỉ phát URL ký ngắn hạn **sau khi có `PERMIT`**, hạn chế phương thức, tài nguyên, thời gian và quyền sử dụng theo nhu cầu. URL ký hoặc capability token có thể trao quyền theo nội dung token; đó là **một mô hình cấp quyền riêng** phải kiểm chứng signature, expiry, scope và chống rò rỉ/replay theo rủi ro, **không phải lập luận rằng mọi Object ID là bí mật được quyền sử dụng**.
+`GET /files/tenant-North/D42.pdf` must not skip authorization just because the object/key name looks long. The storage service should issue short-lived signed URLs **only after `PERMIT`**, restricting method, resource, duration, and usage as needed. A signed URL or capability token grants access via the token itself; that is a **separate authorization model** requiring signature, expiry, scope, and risk-based leak/replay controls — **not an argument that every Object ID is an authorization secret**.
 
-## 15. Không để lộ sự tồn tại của tài nguyên khi từ chối
+## 15. Avoid Disclosing Resource Existence on Denial
 
-API có thể dùng:
+APIs may use:
 
-| Trường hợp | Phản hồi thường gặp | Ý nghĩa |
+| Case | Common response | Meaning |
 | --- | --- | --- |
-| Thiếu token/session hợp lệ | `401` | Chưa được xác thực |
-| Object ID không đúng schema | `400`/`422` | Input không hợp lệ |
-| Không có object trong phạm vi tenant | `404` | Không tìm thấy trong scope được phép |
-| Có object nhưng không có quyền | `403` hoặc `404` | Phụ thuộc chính sách chống tiết lộ |
-| PDP/PIP/DB lỗi, không thể kiểm tra quyền | `503` hoặc lỗi dịch vụ an toàn | Không thực thi/fail closed |
-| Object đổi phiên bản trước khi ghi | `409`/`412` | Xung đột; không ghi đè |
+| Missing valid token/session | `401` | Unauthenticated |
+| Malformed Object ID schema | `400`/`422` | Invalid input |
+| No object in tenant scope | `404` | Not found in permitted scope |
+| Object exists but lacks permission | `403` or `404` | Depends on non-disclosure policy |
+| PDP/PIP/DB error, unable to check | `503` or safe service error | Do not execute / fail closed |
+| Object version changed before write | `409`/`412` | Conflict; do not overwrite |
 
-**Không có quy tắc luôn phải dùng `404` thay `403`**, nhưng ở tài nguyên private/đa tenant, `404` có thể giúp không xác nhận một ID có tồn tại. Dù chọn mã nào, response phải nhất quán, tránh đưa `ownerId`, tên tài liệu hoặc ACL cho caller chưa được phép.
+**There is no rule requiring `404` instead of `403` in all cases**, though for private/multi-tenant resources, `404` helps avoid confirming an ID exists. Whichever code is chosen, keep responses consistent and avoid exposing `ownerId`, document titles, or ACLs to unauthorized callers.
 
-**Thông báo lỗi, search autocomplete, log lỗi và thời gian phản hồi** cũng có thể vô tình tiết lộ thông tin. Cần đánh giá enumeration/side channel tùy rủi ro, áp rate limiting và giám sát; tuy nhiên **rate limit hay UUID khó đoán chỉ là biện pháp bổ trợ**, không thay object-level authorization.
+**Error messages, search autocomplete, error logs, and response timing** can also inadvertently disclose existence. Assess enumeration/side channels by risk, apply rate limiting, and monitor; however, **rate limits or hard-to-guess UUIDs are supplementary controls**, never replacements for object-level authorization.
 
-## 16. Queue, job và service-to-service: ID vẫn là dữ liệu chưa tin
+## 16. Queues, Jobs, and Service-to-Service: IDs Remain Untrusted Input
 
-Một job được đẩy vào queue:
+A job pushed to a queue:
 
 ```json
 {
@@ -642,127 +642,127 @@ Một job được đẩy vào queue:
 }
 ```
 
-Worker có workload identity hợp lệ không có nghĩa job hợp lệ. Producer có thể gửi sai scope hoặc payload bị sửa nếu hệ thống không xác thực queue producer/job record. Worker cần:
+A worker holding a valid workload identity does not prove a job is authorized. A producer could submit the wrong scope or a payload could be tampered with if queue producers/job records are unverified. Workers must:
 
-1. Xác thực **workload/service principal** và nguồn message theo cơ chế queue.
-2. Nạp **job record** do thành phần có thẩm quyền tạo, kiểm tra job `tenantId + documentId + action`, thời hạn và trạng thái.
-3. Nếu thực thi **on behalf of** user Lan, xét scope ủy quyền, quyền actor tại mốc hiệu lực được policy quy định và quyền của service; không mượn vai trò service để mở rộng quyền của Lan.
-4. Nạp tài nguyên thật theo tenant, kiểm tra ACL/status/classification và các điều kiện cần ở thời điểm export.
-5. Ngăn retry tạo hai lần file/event hoặc xuất vượt scope; dùng idempotency, audit và điều kiện transactional thích hợp.
+1. Authenticate the **workload/service principal** and message source per queue mechanism.
+2. Load the authoritative **job record** created by a trusted component, verifying job `tenantId + documentId + action`, expiration, and status.
+3. If acting **on behalf of** user Lan, evaluate delegation scope, actor permissions at the policy-defined validity point, and service permissions; never borrow service roles to expand Lan's access.
+4. Load the true resource in the tenant, verifying ACL/status/classification and required conditions at export time.
+5. Prevent retries from generating duplicate files/events or exporting out of scope; use idempotency, auditing, and transactional guards.
 
-**Không tin `requestedBy`, `tenantId` hoặc `documentId` thô như bằng chứng cấp quyền**; chúng là dữ liệu chỉ định yêu cầu cho đến khi được xác minh với nguồn job có thẩm quyền.
+**Never trust raw `requestedBy`, `tenantId`, or `documentId` as authorization evidence**; they merely indicate what was requested until verified against an authoritative job source.
 
-## 17. Audit, giám sát và anti-pattern
+## 17. Auditing, Monitoring, and Anti-Patterns
 
-### 17.1. Nhật ký nên ghi điều gì?
+### 17.1. What Should Logs Record?
 
-| Trường | Ví dụ | Lý do |
+| Field | Example | Reason |
 | --- | --- | --- |
-| `requestId`, `timestamp` | ID tương quan, giờ server | Truy vết API/PDP/DB/worker |
-| `principalId`, `principalType` | `user:lan`, `user` | Ai đã được xác thực |
-| `tenantId`, `action`, `objectType`, `objectId` | North, `document:update`, document, D43 | Biết chính xác đối tượng nào được chọn |
-| `policyVersion`, `decision`, `reason` | `v1`, `DENY`, `NO_EDIT_ACCESS_TO_OBJECT` | Phân tích vì sao không cấp quyền |
-| `objectVersion`, `executionOutcome` | `7`, `blocked/committed/conflict` | Phân biệt quyết định với kết quả ghi |
-| `scopeFailure` | `OTHER_TENANT`, `ACL_MISMATCH` | Phát hiện ID enumeration/BOLA |
+| `requestId`, `timestamp` | Correlation ID, server time | Trace across API/PDP/DB/worker |
+| `principalId`, `principalType` | `user:lan`, `user` | Who was authenticated |
+| `tenantId`, `action`, `objectType`, `objectId` | North, `document:update`, document, D43 | Identify the exact selected object |
+| `policyVersion`, `decision`, `reason` | `v1`, `DENY`, `NO_EDIT_ACCESS_TO_OBJECT` | Analyze why access was denied |
+| `objectVersion`, `executionOutcome` | `7`, `blocked/committed/conflict` | Separate decision from write outcome |
+| `scopeFailure` | `OTHER_TENANT`, `ACL_MISMATCH` | Detect ID enumeration / BOLA |
 
-Không log raw token, session cookie, nội dung private, owner/ACL chi tiết nếu không cần, hoặc toàn bộ payload chứa dữ liệu nhạy cảm. Log phải được bảo vệ và có retention phù hợp.
+Never log raw tokens, session cookies, private contents, detailed owner/ACL dumps unnecessarily, or full payloads with sensitive data. Logs must be protected and have appropriate retention.
 
-**Tín hiệu cảnh báo:** Nhiều `403`/`404` liên tiếp khi ID thay đổi theo mẫu; số lượng lookup object khác tenant tăng bất thường; API trả `200` cho object mà actor không có ACL; đường worker cập nhật object không có decision log; tăng conflict và retry sau đổi owner/permission.
+**Warning signals:** Consecutive `403`/`404` responses as IDs vary systematically; abnormal spikes in cross-tenant object lookups; API returning `200` for objects where the actor lacks an ACL; worker paths updating objects without decision logs; rising conflicts and retries after ownership/permission changes.
 
-### 17.2. Các anti-pattern thường gặp
+### 17.2. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| `if (authenticated) getById(id)` | BOLA/IDOR | PDP kiểm tra đúng resource với actor/action |
-| Chỉ `WHERE id=:id` | Lấy nhầm đối tượng tenant khác | Scope tenant và object policy |
-| `role=editor` có quyền sửa mọi tài liệu | Bỏ qua owner/ACL | Kiểm tra quyền cấp đối tượng |
-| Chỉ che link tài liệu trong UI | API vẫn bị gọi trực tiếp | PEP ở server |
-| Tin `ownerId` trong request body | Giả mạo quyền, mass assignment | Owner từ DB và giới hạn field cập nhật |
-| Dùng `body.documentId` khi policy check `path.documentId` | Check D42, ghi D43 | Một selector xác định và bất biến qua request |
-| Query tài liệu theo project khác nhưng không kiểm tra quan hệ | Truy cập child ngoài parent | Xác minh `tenantId + projectId + documentId` |
-| Cho phép batch vì ID đầu tiên có quyền | Lộ/sửa các đối tượng còn lại | Authorize từng ID và đúng semantics batch |
-| UUID khó đoán nên không kiểm tra ACL | Lộ ID qua link/log là đủ để vượt quyền | Không dùng entropy làm permission |
-| PDP lỗi, fallback `PERMIT` | Fail-open | Chỉ quyết định cuối `PERMIT` hợp lệ mới thực thi |
-| Đổi owner/ACL giữa check và commit | TOCTOU | Transaction/lock/version/revalidation |
-| Worker có quyền DB rộng, bỏ qua job/actor scope | Confused deputy | Xác thực job và tenant/object/delegation |
+| `if (authenticated) getById(id)` | BOLA/IDOR | PDP checks exact resource with actor/action |
+| Only `WHERE id=:id` | Loads another tenant's object | Scope by tenant and object policy |
+| `role=editor` edits every document | Skips owner/ACL | Enforce object-level permissions |
+| Hiding document links only in UI | API still called directly | Server-side PEP |
+| Trusting `ownerId` in request body | Privilege spoofing, mass assignment | Load owner from DB and restrict writable fields |
+| Using `body.documentId` when policy checked `path.documentId` | Checks D42, writes D43 | Single canonical immutable selector per request |
+| Querying document under another project without verifying link | Child access outside parent | Verify `tenantId + projectId + documentId` |
+| Approving batch because first ID is authorized | Leaks/modifies remaining objects | Authorize every ID and enforce batch semantics |
+| Skipping ACLs because IDs are random UUIDs | Leaked ID in link/log grants access | Never treat entropy as permission |
+| PDP error falls back to `PERMIT` | Fail-open | Execute only on valid final `PERMIT` |
+| Owner/ACL changes between check and commit | TOCTOU | Transaction/locking/version/revalidation |
+| Worker uses broad DB privileges, skips job/actor scope | Confused deputy | Verify job and tenant/object/delegation |
 
-## 18. Ma trận kiểm thử Object ID do client gửi
+## 18. Test Matrix for Client-Supplied Object IDs
 
-Fixture: Lan là `editor` tại tenant North, account active, sở hữu D42 thuộc North, D42 `active` và `version=7`. Minh là `viewer` North có ACL `read` D42. D43 thuộc North, private, do Hòa sở hữu; Lan không có ACL D43. D99 thuộc tenant South. Project P1 chứa D42; project P2 chứa D43. Policy như mục 7.
+Fixture: Lan is an `editor` in tenant North, active account, owns D42 in North, D42 is `active` and `version=7`. Minh is a North `viewer` with `read` ACL on D42. D43 belongs to North, private, owned by Hoa; Lan has no ACL on D43. D99 belongs to tenant South. Project P1 contains D42; project P2 contains D43. Policy per Section 7.
 
-| Ca | Request/thay đổi | Kỳ vọng |
+| Case | Request/mutation | Expected |
 | --- | --- | --- |
-| 1 | Lan `GET /tenants/North/documents/D42` | `PERMIT`, chỉ D42 |
-| 2 | Lan `PATCH` tiêu đề D42 với schema hợp lệ | Có thể `PERMIT`, update đúng D42 nếu guard thành công |
-| 3 | Lan thay Object ID từ D42 sang D43 để đọc | `DENY`/`404`; không lộ D43 |
-| 4 | Lan thay Object ID từ D42 sang D43 để update | `DENY`; D43 không đổi |
-| 5 | Minh có `read` ACL D42 nhưng PATCH D42 | `DENY` do role viewer và grant read |
-| 6 | Lan là editor North, yêu cầu D99 South qua path North | `404`/deny; không lấy dữ liệu South |
-| 7 | Lan dùng path `/tenants/South/documents/D99` nhưng không membership South | `DENY`, không đọc |
-| 8 | Lan PATCH D42 với body `{"ownerId":"Lan","role":"admin"}` | Reject field cấm/không nâng quyền, không đổi ACL/owner |
-| 9 | Path D42 nhưng body thêm `documentId=D43` | Từ chối schema hoặc phát hiện mismatch; không ghi D43 |
-| 10 | ID có chuỗi SQL injection | `400`/`422`; prepared query, không thực thi injection |
-| 11 | ID đúng cú pháp nhưng không tồn tại | `404`; không suy rằng caller có quyền |
-| 12 | UUID/opaque ID khó đoán nhưng bị lộ, caller thiếu ACL | `DENY`; độ ngẫu nhiên không cấp quyền |
-| 13 | `/projects/P1/documents/D43` trong North | `404`/deny vì D43 thuộc P2 |
-| 14 | Client chuyển projectId trong body để mượn quyền P1 | Không tin body; xác minh quan hệ từ DB |
-| 15 | Bulk update `[D42,D43]` với policy all-or-nothing | Toàn bộ batch không commit khi D43 thiếu quyền |
-| 16 | Bulk update `[D42,D43]` với partial success đã định nghĩa | Chỉ D42 có thể đổi; không làm lộ D43 trái policy |
-| 17 | `GET /documents` với filter tenant North | Danh sách/count chỉ gồm đối tượng actor được phép xem |
-| 18 | Minh dùng shared read D42 để thêm ACL edit cho mình | `DENY` cho `document:share` |
-| 19 | Lan gửi `recipientId` thuộc South vào share D42 | Kiểm tra đối tượng recipient và quy tắc cross-tenant trước thay ACL |
-| 20 | D42 chuyển `locked` sau lúc read, trước UPDATE | Guard ngăn ghi trái trạng thái |
-| 21 | ACL edit bị revoke trước commit | Không commit trái hợp đồng thu hồi |
-| 22 | D42 `version` đổi từ 7 lên 8 trước khi ghi | Conditional update trả conflict; không ghi đè |
-| 23 | PIP/PDP/DB timeout hoặc lỗi đánh giá | Không có `PERMIT` cuối, không đọc/ghi trái quyền |
-| 24 | GraphQL resolver `document(id:D43)` bỏ qua REST PEP | Integration test phát hiện; resolver/service phải kiểm tra object |
-| 25 | Worker nhận message `documentId=D99, tenantId=North` | Kiểm tra job/tenant/object thật; không export D99 |
-| 26 | Create document trong P1 khi chưa có document ID | Check `document:create` trên P1 và North, không đợi ACL của object mới |
-| 27 | GET trả 404 với D43 nhưng response lộ owner/title trong error | Không đạt; tránh side-channel và dữ liệu nhạy cảm |
-| 28 | Cache PERMIT của D42 được dùng để đọc D43 | Không đạt; cache cần scope theo subject/action/resource/tenant/version |
+| 1 | Lan `GET /tenants/North/documents/D42` | `PERMIT`, only D42 |
+| 2 | Lan `PATCH`es D42 title with valid schema | May `PERMIT`, updates only D42 if guard passes |
+| 3 | Lan changes Object ID from D42 to D43 to read | `DENY`/`404`; never leaks D43 |
+| 4 | Lan changes Object ID from D42 to D43 to update | `DENY`; D43 unchanged |
+| 5 | Minh has `read` ACL on D42 yet PATCHes D42 | `DENY` due to viewer role and read grant |
+| 6 | Lan is North editor, requests South D99 via North path | `404`/deny; returns no South data |
+| 7 | Lan uses path `/tenants/South/documents/D99` with no South membership | `DENY`, no read |
+| 8 | Lan PATCHes D42 with body `{"ownerId":"Lan","role":"admin"}` | Reject forbidden fields/no escalation, ACL/owner unchanged |
+| 9 | Path D42 yet body adds `documentId=D43` | Reject schema or detect mismatch; never write D43 |
+| 10 | ID contains SQL injection string | `400`/`422`; prepared query, no injection executed |
+| 11 | Syntactically valid ID that does not exist | `404`; never implies caller has permission |
+| 12 | Hard-to-guess UUID/opaque ID leaked, caller lacks ACL | `DENY`; randomness grants no permission |
+| 13 | `/projects/P1/documents/D43` in North | `404`/deny because D43 belongs to P2 |
+| 14 | Client swaps `projectId` in body to borrow P1 rights | Untrusted body ignored; DB relation checked |
+| 15 | Bulk update `[D42,D43]` under all-or-nothing policy | Entire batch commits nothing since D43 lacks permission |
+| 16 | Bulk update `[D42,D43]` under defined partial success | Only D42 can change; D43 never disclosed out of policy |
+| 17 | `GET /documents` filtered for North | List/count includes only objects actor may view |
+| 18 | Minh uses shared read on D42 to add edit ACL for self | `DENY` for `document:share` |
+| 19 | Lan passes South `recipientId` to share D42 | Verify recipient object and cross-tenant rules before ACL change |
+| 20 | D42 becomes `locked` after read, before UPDATE | Guard blocks invalid-state write |
+| 21 | Edit ACL revoked before commit | Never commits against revocation contract |
+| 22 | D42 `version` changes from 7 to 8 before write | Conditional update returns conflict; no overwrite |
+| 23 | PIP/PDP/DB timeout or evaluation error | No final `PERMIT`, no unauthorized read/write |
+| 24 | GraphQL resolver `document(id:D43)` bypasses REST PEP | Integration test detects; resolver/service must check object |
+| 25 | Worker receives message `documentId=D99, tenantId=North` | Verifies real job/tenant/object; never exports D99 |
+| 26 | Create document in P1 before document ID exists | Check `document:create` on P1 and North, do not wait for new object ACL |
+| 27 | GET returns 404 for D43 yet error leaks owner/title | Fail; eliminate side channels and sensitive data |
+| 28 | Cached PERMIT for D42 used to read D43 | Fail; cache must scope by subject/action/resource/tenant/version |
 
-**Các lớp kiểm thử cần có:**
+**Required test layers:**
 
-1. **Unit test PDP:** role, tenant, owner, ACL read/edit, visibility, trạng thái, expiry và dữ kiện thiếu/sai; `PERMIT` chỉ khi đúng action và đối tượng.
-2. **Contract test route/parser:** ID sai định dạng, lặp ID trong path/body, nested parent mismatch, body field thừa, encoded ID và cách chuẩn hóa qua gateway/backend.
-3. **Integration test API/DB:** thay ID của actor khác và tenant khác; xác nhận **không trả dữ liệu, không cập nhật DB, không thay ACL**, dù HTTP status có thể là `403` hoặc `404`.
-4. **Batch/list test:** nhiều ID khác owner/tenant, total count, pagination, search, export; không mở rộng từ quyền một ID sang tất cả.
-5. **Concurrency test:** đổi status/owner/ACL/role hoặc version giữa lúc PDP trả `PERMIT` và lúc đọc/ghi; chứng minh bất biến tại thời điểm dùng.
-6. **Đường gọi khác:** GraphQL, gRPC, worker, scheduled job, object storage, admin API; không có đường vòng qua PEP.
+1. **PDP unit tests:** role, tenant, owner, read/edit ACL, visibility, state, expiry, and missing/invalid facts; `PERMIT` only for exact action and object.
+2. **Route/parser contract tests:** malformed IDs, duplicate IDs in path/body, nested parent mismatch, extra body fields, encoded IDs, and normalization across gateway/backend.
+3. **API/DB integration tests:** swap in another actor's and tenant's IDs; confirm **no data returned, no DB modified, no ACL altered**, whether HTTP status is `403` or `404`.
+4. **Batch/list tests:** mixed owner/tenant IDs, total counts, pagination, search, export; never expand permission from one ID to all.
+5. **Concurrency tests:** alter status/owner/ACL/role or version between PDP `PERMIT` and read/write; prove invariants hold at time of use.
+6. **Alternate entry paths:** GraphQL, gRPC, workers, scheduled jobs, object storage, admin APIs; zero paths bypassing the PEP.
 
-**Chỉ assert HTTP status là chưa đủ.** Hãy kiểm tra dữ liệu trả về, bản ghi đã commit, event/outbox, audit và đúng resource ID trước/sau thao tác. Một endpoint trả `403` nhưng đã ghi nhầm D43 vẫn là lỗi nghiêm trọng.
+**Asserting HTTP status alone is insufficient.** Inspect returned payloads, committed rows, events/outbox, audits, and exact resource IDs before/after the operation. An endpoint returning `403` after erroneously updating D43 is still a critical flaw.
 
-## 19. Bài tập vận dụng
+## 19. Applied Exercise
 
-Một ứng dụng quản lý dự án có hai tenant North và South:
+A project management app has two tenants, North and South:
 
-- An là editor North, owner tài liệu D42 thuộc project P1.
-- Bình là viewer North, được chia sẻ D42 chỉ với permission `read`.
-- D43 cũng thuộc North nhưng nằm trong P2 và là tài liệu private của Chi.
-- D99 thuộc South.
+- An is a North editor and owner of document D42 in project P1.
+- Binh is a North viewer shared on D42 with `read` permission only.
+- D43 is also in North, located in P2, and is Chi's private document.
+- D99 belongs to South.
 
-Hãy đưa ra quyết định và cách bảo vệ:
+Determine the decision and protection for each case:
 
-1. Bình thay Object ID trong endpoint đọc từ D42 sang D43.
-2. An gửi `PATCH /tenants/North/projects/P1/documents/D43` với body chỉ sửa title.
-3. An gửi `PATCH .../D42` nhưng có `{"documentId":"D43","ownerId":"An"}`.
-4. Client gửi ba ID `[D42,D43,D99]` để export, trong khi policy yêu cầu cả batch hợp lệ mới tạo file.
-5. An muốn chuyển D42 từ P1 sang P2: chỉ kiểm tra quyền trên D42 đã đủ chưa?
-6. Hệ thống sử dụng UUID ngẫu nhiên cho D43 và che nút trên UI; có thể bỏ ACL ở API không?
-7. Sau khi An được `PERMIT` sửa D42, Chi thay đổi ACL/lock của D42 trước khi commit.
+1. Binh changes the Object ID in a read endpoint from D42 to D43.
+2. An sends `PATCH /tenants/North/projects/P1/documents/D43` with a body editing only the title.
+3. An sends `PATCH .../D42` containing `{"documentId":"D43","ownerId":"An"}`.
+4. A client sends three IDs `[D42,D43,D99]` for export while policy requires the entire batch to be valid before generating a file.
+5. An wants to move D42 from P1 to P2: is checking permissions on D42 alone enough?
+6. The system uses random UUIDs for D43 and hides buttons in the UI; can ACL checks be skipped in the API?
+7. After An receives `PERMIT` to edit D42, Chi changes D42's ACL/lock before commit.
 
-**Đáp án tham khảo:**
+**Reference Answers:**
 
-| Câu | Kết luận | Vì sao |
+| Q | Conclusion | Reason |
 | --- | --- | --- |
-| 1 | `DENY`/`404` cho D43 | ACL read D42 không chuyển thành quyền trên D43 |
-| 2 | `DENY`/`404` | D43 không thuộc P1, An cũng không có ACL đối tượng |
-| 3 | Reject body field cấm hoặc mismatch; tuyệt đối không ghi D43/owner | Phải giữ đúng Object ID của route và giới hạn trường thay đổi |
-| 4 | Không tạo export, không đọc D43/D99 trái quyền | Authorize **mỗi đối tượng**, đảm bảo all-or-nothing |
-| 5 | **Chưa đủ**; cần quyền thêm vào P2, relation, tenant và trạng thái | Lệnh tác động cả nguồn lẫn đích |
-| 6 | **Không** | UUID/ẩn UI là phòng vệ phụ, không thay server authorization |
-| 7 | Revalidate và dùng transaction/version/condition phù hợp; không ghi trái policy | Tránh TOCTOU khi trạng thái/ACL đổi |
+| 1 | `DENY`/`404` for D43 | A read ACL on D42 never transfers to D43 |
+| 2 | `DENY`/`404` | D43 does not belong to P1, and An also lacks an object ACL |
+| 3 | Reject forbidden body fields or mismatch; never write D43/owner | Must keep route's canonical Object ID and restrict modifiable fields |
+| 4 | Generate no export, never read D43/D99 unlawfully | Authorize **each object**, enforce all-or-nothing |
+| 5 | **Not enough**; requires permission to add into P2, relationship, tenant, and state | Command affects both source and destination |
+| 6 | **No** | UUIDs/hidden UI are secondary defenses, never replacing server authorization |
+| 7 | Revalidate and use appropriate transaction/version/conditions; never write against policy | Prevent TOCTOU when state/ACL changes |
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Object ID do client gửi là selector, không phải grant.** Dù ID ở path, query, body, GraphQL, queue hay URL storage, server phải xác thực subject, ánh xạ action thật, tra cứu tài nguyên theo đúng **ID + tenant + quan hệ cha–con** khi có, sau đó xét **owner/ACL, RBAC, ABAC, trạng thái và context** ở PEP/PDP. Không được dùng `authenticated`, `role=editor`, UUID khó đoán hoặc một kiểm tra quyền của D42 để tự động cấp quyền trên D43. Với list/batch và lệnh chứa nhiều ID, cần kiểm tra từng tài nguyên và các quan hệ liên quan. Khi dữ liệu quyền thiếu, đã cũ hoặc thay đổi trước commit, hệ thống phải **deny by default/fail closed**, bảo vệ bằng transaction/conditional update phù hợp, ghi audit và kiểm thử BOLA/IDOR trên mọi đường thực thi.
+**A client-supplied Object ID is a selector, not a grant.** Whether the ID arrives in path, query, body, GraphQL, queue, or storage URL, the server must authenticate the subject, map the real action, look up the resource by exact **ID + tenant + parent–child relationship** where applicable, and then evaluate **owner/ACL, RBAC, ABAC, state, and context** in the PEP/PDP. Never treat `authenticated`, `role=editor`, hard-to-guess UUIDs, or an authorization check on D42 as automatic access to D43. For lists, batches, and multi-ID commands, verify every resource and related link. When authorization data is missing, stale, or changed before commit, the system must **deny by default/fail closed**, guard with appropriate transactions/conditional updates, emit audit records, and test BOLA/IDOR across every execution path.

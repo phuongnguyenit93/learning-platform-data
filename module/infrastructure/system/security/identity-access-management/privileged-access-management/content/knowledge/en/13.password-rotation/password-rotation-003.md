@@ -1,370 +1,370 @@
-# Rotation database password trong PAM
+# Rotating Database Passwords in PAM
 
-## 1. Mục tiêu của rotation mật khẩu cơ sở dữ liệu
+## 1. Purpose of Database Password Rotation
 
-**Rotation database password** là quá trình thay mật khẩu của một danh tính đăng nhập cơ sở dữ liệu, cập nhật trạng thái quản lý và chuyển các consumer liên quan sang sử dụng mật khẩu mới theo một kế hoạch có kiểm chứng.
+**Database password rotation** is the process of changing the password of a database login identity, updating management state, and migrating related consumers to use the new password according to a verifiable plan.
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), rotation có thể áp dụng cho tài khoản quản trị, tài khoản dịch vụ, tài khoản backup hoặc danh tính kỹ thuật khác có khả năng truy cập dữ liệu và cấu hình nhạy cảm.
+In Privileged Access Management (PAM), rotation can apply to administrative accounts, service accounts, backup accounts, or other technical identities capable of accessing sensitive data and configuration.
 
-Mục tiêu không chỉ là database chấp nhận một lệnh đổi mật khẩu. Một lần rotation cần làm rõ:
+The goal is not merely having the database accept a password-change command. A rotation must establish:
 
-1. Đúng tài khoản tại đúng nguồn xác thực đã được thay.
-2. Vault quản lý đúng credential và phiên bản.
-3. Các consumer được xác định đã chuyển theo cơ chế phù hợp.
-4. Có bằng chứng xác thực mới và kiểm tra chức năng cần thiết.
-5. Credential cũ được xử lý theo mục tiêu và khả năng nền tảng.
-6. Phiên, kết nối và quyền liên quan được đánh giá riêng.
-7. Có thể xử lý lỗi từng phần mà không mất kiểm soát trạng thái.
+1. The right account at the right authentication source was changed.
+2. The vault manages the right credential and version.
+3. Identified consumers migrated via appropriate mechanisms.
+4. Evidence exists of fresh authentication and required functional checks.
+5. The old credential is handled per objectives and platform capabilities.
+6. Related sessions, connections, and permissions are evaluated separately.
+7. Partial failures can be handled without losing state control.
 
-Ví dụ, một ứng dụng có thể vẫn hoạt động nhờ connection pool được mở trước rotation. Trong khi đó, mọi kết nối mới đều thất bại vì ứng dụng còn giữ mật khẩu cũ. Dashboard xanh chưa đủ để nói rotation đã thành công.
+For example, an application may continue functioning via a connection pool opened before rotation, while all new connections fail because the application still holds the old password. A green dashboard is insufficient to say rotation succeeded.
 
-Các luồng và cấu trúc trong bài là mô hình logic. Cú pháp đổi mật khẩu, cơ chế lưu trạng thái và hành vi phiên cần được xác minh cho engine, phiên bản, driver và kiến trúc thực tế.
+The flows and structures in this lesson are logical models. Password change syntax, state storage mechanisms, and session behavior must be verified for the actual engine, version, driver, and architecture.
 
-## 2. Xác định đúng tài khoản và nguồn xác thực
+## 2. Identifying the Right Account and Authentication Source
 
-### 2.1. Tên tài khoản chưa đủ để xác định đối tượng
+### 2.1. Account Name Alone Is Not Enough to Identify the Object
 
-Một tên đăng nhập có thể tồn tại ở nhiều instance, môi trường, phạm vi database hoặc nguồn danh tính khác nhau.
+A login name may exist across multiple instances, environments, database scopes, or identity sources.
 
-Hồ sơ cần cho biết:
+Records should state:
 
-| Nhóm | Nội dung |
+| Group | Content |
 |---|---|
-| Định danh tài nguyên | Instance, cụm, endpoint hoặc dịch vụ database |
-| Môi trường | Production, thử nghiệm, dự phòng |
-| Danh tính | Account ID và phạm vi định danh theo engine |
-| Nguồn xác thực | Native database, directory, issuer hoặc cơ chế khác |
-| Đường kết nối | Trực tiếp, proxy, pooler, gateway hoặc controller |
-| Quyền | Role và quyền hiệu lực của tài khoản |
-| Owner | Đội chịu trách nhiệm tài khoản và ứng dụng |
-| Credential | Đối tượng quản lý, phiên bản và vòng đời |
+| Resource identity | Instance, cluster, endpoint, or database service |
+| Environment | Production, staging, standby |
+| Identity | Account ID and engine-specific identity scope |
+| Authentication source | Native database, directory, issuer, or other mechanism |
+| Connection path | Direct, proxy, pooler, gateway, or controller |
+| Permissions | Roles and effective privileges of the account |
+| Owner | Team responsible for the account and application |
+| Credential | Managed object, version, and lifecycle |
 
-Không đổi một tài khoản tập trung như thể nó chỉ thuộc một database. Thay mật khẩu tại directory hoặc nguồn dùng chung có thể ảnh hưởng nhiều hệ thống ngoài endpoint đang quan sát.
+Do not rotate a centralized account as if it belonged to only one database. Changing a password in a directory or shared source can affect many systems beyond the observed endpoint.
 
-### 2.2. Xác minh cơ chế đăng nhập đang được dùng
+### 2.2. Verifying the Active Login Mechanism
 
-Một tài khoản có thể truy cập qua mật khẩu, danh tính tích hợp, chứng thư hoặc cơ chế khác tùy triển khai.
+An account may authenticate via password, integrated identity, certificate, or another mechanism depending on deployment.
 
-Thay một trường password chưa chắc tác động tới đường xác thực đang được dùng. Cần xác định cơ chế thật sự và các phương thức thay thế vẫn còn hiệu lực.
+Changing a password field may not affect the authentication path actually in use. Identify the real mechanism and any alternative methods that remain active.
 
-Tương tự, một ứng dụng có thể xác thực với proxy bằng một credential, trong khi proxy dùng một credential khác để kết nối database. Hai vòng đời này không được gộp thành một.
+Similarly, an application may authenticate to a proxy using one credential while the proxy uses another credential to connect to the database. These two lifecycles must not be merged into one.
 
-### 2.3. Phân loại mục đích tài khoản
+### 2.3. Classifying Account Purposes
 
-| Loại tài khoản | Điểm cần chú ý |
+| Account Type | Points to Note |
 |---|---|
-| Quản trị tương tác | Danh tính người dùng, checkout, gateway và phiên quản trị |
-| Runtime ứng dụng | Consumer, refresh, connection pool và quyền dữ liệu |
-| Backup hoặc khôi phục | Job theo lịch, đường phục hồi và dữ liệu nhạy cảm |
-| Giám sát | Quyền đọc cần thiết, tần suất và cách mở kết nối |
-| Replication hoặc chức năng hạ tầng | Cơ chế riêng, ảnh hưởng tới tính sẵn sàng |
-| Rotation hoặc reconcile | Quyền thay credential và khả năng phục hồi |
+| Interactive administrative | User identity, checkout, gateway, and admin sessions |
+| Application runtime | Consumers, refresh, connection pools, and data permissions |
+| Backup or recovery | Scheduled jobs, recovery paths, and sensitive data |
+| Monitoring | Required read permissions, frequency, and connection opening |
+| Replication or infrastructure function | Distinct mechanisms, availability impact |
+| Rotation or reconciliation | Credential change privileges and recovery capability |
 
-Không dùng một tài khoản quản trị rộng cho tất cả mục đích chỉ để giảm số đối tượng cần quản lý. Tách theo nhu cầu giúp giảm phạm vi ảnh hưởng, nhưng phải phù hợp khả năng hệ thống và trách nhiệm vận hành.
+Do not use one broad administrative account for all purposes merely to reduce the number of managed objects. Separating by need reduces blast radius, but must fit system capabilities and operational ownership.
 
-## 3. Rotation mật khẩu khác những thay đổi nào?
+## 3. How Password Rotation Differs from Other Changes
 
-| Thay đổi | Mục tiêu | Điều không tự xảy ra |
+| Change | Goal | What Does Not Happen Automatically |
 |---|---|---|
-| Đổi mật khẩu database | Thay credential xác thực của tài khoản | Không tự đổi quyền của tài khoản |
-| Rotation khóa mã hóa vault | Bảo vệ dữ liệu lưu trong vault | Không tự đổi mật khẩu tại database |
-| Thu hồi grant hoặc role | Gỡ quyền thực hiện hành động | Không nhất thiết vô hiệu hóa mọi phương thức đăng nhập |
-| Vô hiệu hóa tài khoản | Chặn sử dụng theo cơ chế engine | Không mặc định kết thúc mọi phiên đã mở |
-| Đóng phiên | Dừng một kết nối hoặc phiên cụ thể | Không tự làm mật khẩu mất hiệu lực |
-| Cập nhật secret reference | Đổi nguồn consumer đọc credential | Không chứng minh tiến trình đã refresh |
-| Đổi mật khẩu ở proxy | Tác động một lớp xác thực | Không tự đổi credential upstream tới database |
+| Change database password | Replace account authentication credential | Does not change account privileges |
+| Rotate vault encryption key | Protect data stored in the vault | Does not change password at the database |
+| Revoke grant or role | Remove permission to perform actions | Does not necessarily disable all login methods |
+| Disable account | Block usage per engine mechanism | Does not by default terminate all open sessions |
+| Terminate session | Stop a specific connection or session | Does not invalidate the password |
+| Update secret reference | Change source where consumer reads credential | Does not prove the process refreshed |
+| Change proxy password | Affect one authentication layer | Does not change upstream credential to database |
 
-Nếu mật khẩu nghi lộ, có thể cần phối hợp nhiều hành động trên. Một tác vụ rotation không thay thế toàn bộ quy trình ứng phó sự cố.
+If a password is suspected compromised, coordinating several of the actions above may be necessary. A rotation task does not replace the full incident response process.
 
-Nếu mục tiêu chỉ là rotation theo vòng đời, vẫn cần biết những hành động nào nằm trong và ngoài phạm vi. Không tuyên bố đã thu hồi toàn bộ truy cập khi chỉ mới thay một credential.
+If the goal is only lifecycle rotation, still know which actions are in and out of scope. Do not claim all access was revoked when only one credential was changed.
 
-## 4. Kiến trúc tham chiếu và trạng thái cần đồng bộ
+## 4. Reference Architecture and State to Synchronize
 
 ~~~mermaid
 flowchart LR
-    O["Điều phối rotation"] -->|Phạm vi, policy và lịch| R["Connector rotation"]
-    V["Vault và phiên bản credential"] -->|Đọc hoặc chuẩn bị dữ liệu theo quyền| R
-    R -->|Thay tại đúng nguồn xác thực| D["Database hoặc nguồn danh tính"]
-    R -->|Cập nhật trạng thái quản lý| V
-    A["Ứng dụng và connection pool"] -->|Lấy secret theo cơ chế| V
-    J["Job, backup, giám sát"] -->|Lấy secret theo cơ chế| V
-    A -->|Xác thực và tác vụ| D
-    J -->|Xác thực và tác vụ| D
-    C["Nguồn cấu hình mong muốn"] -->|Reference và cách refresh| A
-    R --> E["Audit và bằng chứng"]
+    O["Rotation orchestration"] -->|Scope, policy, and schedule| R["Rotation connector"]
+    V["Vault and credential versions"] -->|Read or stage data per permissions| R
+    R -->|Change at right auth source| D["Database or identity source"]
+    R -->|Update management state| V
+    A["Applications and connection pools"] -->|Fetch secret per mechanism| V
+    J["Jobs, backups, monitoring"] -->|Fetch secret per mechanism| V
+    A -->|Authenticate and operate| D
+    J -->|Authenticate and operate| D
+    C["Desired config source"] -->|Reference and refresh method| A
+    R --> E["Audit and evidence"]
     D --> E
     A --> E
 ~~~
 
-Sơ đồ là mô hình logic. Một hệ thống có proxy, agent hoặc directory có thể cần thêm các lớp trạng thái tương ứng.
+The diagram is a logical model. A system with proxies, agents, or directories may require corresponding additional state layers.
 
-### 4.1. Các chiều trạng thái
+### 4.1. State Dimensions
 
 ~~~text
-Nguồn xác thực:
-  Credential nào đang được chấp nhận?
+Authentication source:
+  Which credential is currently accepted?
 
 Vault:
-  Phiên bản nào đã được chuẩn bị, công bố hoặc giữ để phục hồi?
+  Which version is staged, published, or retained for recovery?
 
 Consumer:
-  Reference, dữ liệu đã nhận và credential đang dùng là gì?
+  What are the reference, received data, and credential in use?
 
-Phiên:
-  Kết nối cũ nào còn hoạt động?
+Sessions:
+  Which old connections remain active?
 
-Cấu hình:
-  Pipeline hoặc controller sẽ phân phối gì ở lần triển khai tiếp theo?
+Configuration:
+  What will pipelines or controllers distribute on the next deployment?
 
-Tự động hóa:
-  Tác vụ nào còn có thể đổi cùng tài khoản?
+Automation:
+  Which tasks can still modify the same account?
 
-Bằng chứng:
-  Điều gì đã được xác minh, điều gì còn unknown?
+Evidence:
+  What is verified, and what remains unknown?
 ~~~
 
-Không phải mọi vault đều có cùng bộ nhãn như pending hoặc current. Điều cần có là phân biệt credential mới được chuẩn bị với credential đã được xác minh và công bố cho consumer.
+Not every vault uses the exact same labels such as pending or current. What is required is distinguishing a newly staged credential from one verified and published to consumers.
 
-### 4.2. Không có giao dịch nguyên tử mặc định
+### 4.2. No Default Atomic Transaction
 
-Database, vault, proxy và consumer thường không cùng tham gia một giao dịch thay đổi mật khẩu.
+The database, vault, proxy, and consumers usually do not participate in a single password-change transaction.
 
-Có thể xảy ra trạng thái:
+States that can occur include:
 
-- Database đã đổi nhưng vault chưa cập nhật.
-- Vault có phiên bản mới nhưng ứng dụng chưa nhận.
-- Một nhóm consumer đã chuyển, nhóm khác chưa chuyển.
-- Proxy còn cache thông tin cũ.
-- Tác vụ timeout dù nguồn xác thực đã áp dụng.
+- Database changed, but vault not yet updated.
+- Vault has the new version, but applications have not received it.
+- One group of consumers switched, another has not.
+- Proxy still caches old data.
+- Task timed out even though the authentication source applied the change.
 
-Kế hoạch phải xử lý những trạng thái này, thay vì giả định lỗi sẽ đưa mọi thành phần trở lại điểm bắt đầu.
+Plans must handle these states rather than assuming errors return every component to the starting point.
 
-## 5. Kiểm kê consumer và dependency
+## 5. Inventorying Consumers and Dependencies
 
-### 5.1. Những consumer dễ bị bỏ sót
+### 5.1. Easily Overlooked Consumers
 
-Ngoài ứng dụng chính, cần xem xét:
+Beyond primary applications, consider:
 
-- Worker nền và tác vụ theo lịch.
-- Công cụ backup, giám sát và kiểm tra sức khỏe.
-- Pipeline triển khai hoặc migration.
-- Báo cáo, tích hợp và tác vụ đối soát.
-- Môi trường dự phòng hoặc khởi động lạnh.
-- Công cụ quản trị và session gateway.
-- Proxy hoặc pooler giữ credential upstream.
-- Các bản sao cấu hình ngoài cơ chế phân phối chính.
+- Background workers and scheduled jobs.
+- Backup, monitoring, and health-check tools.
+- Deployment or migration pipelines.
+- Reporting, integration, and reconciliation jobs.
+- Standby or cold-start environments.
+- Administrative tools and session gateways.
+- Proxies or poolers holding upstream credentials.
+- Configuration copies outside the primary distribution mechanism.
 
-Danh sách cần có owner, môi trường, cách lấy secret và phương pháp cập nhật.
+The inventory needs owners, environments, secret retrieval methods, and update methods.
 
-### 5.2. Ghi hành vi thật của consumer
+### 5.2. Recording Actual Consumer Behavior
 
-| Hành vi | Ý nghĩa với rotation |
+| Behavior | Implication for Rotation |
 |---|---|
-| Đọc một lần khi khởi động | Có thể cần thay thế instance hoặc khởi động lại có phối hợp |
-| Refresh theo lịch | Có khoảng trễ và cần xử lý refresh lỗi |
-| Đọc khi mở kết nối | Phải kiểm tra cache ở driver, agent hoặc thư viện |
-| Dùng connection pool dài hạn | Kết nối cũ có thể che lỗi xác thực mới |
-| Nhận secret qua pipeline | Cần cập nhật nguồn cấu hình mong muốn |
-| Job ít chạy | Có thể chưa dùng credential mới trong cửa sổ theo dõi |
-| Dự phòng lạnh | Lỗi chỉ lộ khi failover hoặc phục hồi |
+| Read once at startup | May require instance replacement or coordinated restart |
+| Scheduled refresh | Introduces lag and requires handling refresh failures |
+| Read when opening connection | Must check caches in drivers, agents, or libraries |
+| Long-lived connection pool | Old connections can mask failures of new authentication |
+| Receive secret via pipeline | Must update desired configuration source |
+| Infrequent job | May not use the new credential within the monitoring window |
+| Cold standby | Failures only appear during failover or recovery |
 
-Không dùng một lần đọc secret thành công làm bằng chứng ứng dụng đã dùng credential mới để xác thực.
+Do not treat a successful secret read as evidence the application used the new credential to authenticate.
 
-### 5.3. Bản sao và reference khác nhau
+### 5.3. Separate Copies and References
 
-Một consumer có thể trỏ tới secret được quản lý, nhưng một công cụ khác giữ bản sao riêng. Rotation ở vault không tự cập nhật mọi bản sao.
+One consumer may point to a managed secret while another tool keeps a separate copy. Vault rotation does not automatically update every copy.
 
-Nếu chưa xác định đủ consumer, cần ghi phạm vi discovery và phần chưa biết. Không coi không có đăng nhập gần đây là bằng chứng một job đã hết nhu cầu.
+If consumers are not yet fully identified, document discovery scope and unknowns. Do not treat the absence of recent logins as proof that a job no longer needs access.
 
-## 6. Quyền của connector và đường phục hồi
+## 6. Connector Permissions and Recovery Paths
 
-### 6.1. Đổi mật khẩu của chính mình và reset tài khoản khác
+### 6.1. Self-Change vs. Resetting Another Account
 
-Tùy engine và chính sách, connector có thể dùng credential hiện tại để đổi chính mật khẩu của tài khoản hoặc dùng một danh tính quản trị được phép reset.
+Depending on engine and policy, a connector may use the current credential to change its own password or use an authorized administrative identity to reset it.
 
-Hai mô hình có yêu cầu khác nhau:
+The two models have different requirements:
 
-- Tự đổi có thể phụ thuộc credential hiện tại còn dùng được.
-- Reset cần quyền đặc quyền đối với tài khoản khác.
-- Khả năng giới hạn quyền reset theo tập tài khoản phụ thuộc nền tảng.
-- Mất đồng bộ có thể cần quy trình reconcile riêng.
+- Self-change may depend on the current credential still working.
+- Reset requires privileged permissions over other accounts.
+- Ability to scope reset permissions to a set of accounts depends on the platform.
+- Desynchronization may require a separate reconciliation workflow.
 
-Không cấp quyền quản trị toàn bộ database nếu nhu cầu có thể được giới hạn bằng cơ chế được hỗ trợ.
+Do not grant full database admin rights if needs can be scoped using a supported mechanism.
 
-### 6.2. Bảo vệ credential của chính connector
+### 6.2. Protecting the Connector's Own Credential
 
-Credential rotation, reconcile và quyền truy cập vault cũng phải có owner, vòng đời, bằng chứng và phạm vi rõ.
+Rotation credentials, reconciliation identities, and vault access must also have owners, lifecycles, evidence, and clear scope.
 
-Cần tránh một vòng phụ thuộc không có đường phục hồi: connector không lấy được credential vì chính credential đó là điều kiện duy nhất để truy cập hệ thống quản lý.
+Avoid a circular dependency with no recovery path: the connector cannot retrieve a credential because that exact credential is the sole prerequisite to access the management system.
 
-Đường khẩn cấp phải giải quyết đúng điểm hỏng và được quản trị riêng. Một phiên đang mở không thay thế hoàn toàn phương án phục hồi.
+Emergency paths must address the exact failure point and be governed separately. An open session does not fully substitute for a recovery plan.
 
-### 6.3. Kênh kết nối và cách truyền mật khẩu
+### 6.3. Connection Channels and Password Transmission
 
-Cần bảo vệ kênh tới vault và nguồn xác thực, đồng thời xác minh danh tính máy chủ theo thiết kế.
+Protect channels to the vault and authentication source, and verify host identities as designed.
 
-Không đưa mật khẩu mới vào log, tham số dòng lệnh dễ quan sát hoặc báo cáo tác vụ. Cơ chế đổi mật khẩu cần được kiểm tra về audit, trace và khả năng che dữ liệu nhạy cảm.
+Do not put new passwords into logs, visible command-line arguments, or task reports. Password-change mechanisms must be checked for auditing, tracing, and sensitive-data masking.
 
-Không mặc định mọi câu lệnh quản trị đều hỗ trợ truyền mật khẩu qua cùng một cách bind parameter. Dùng API, driver hoặc connector phù hợp và được hỗ trợ cho nền tảng thực tế.
+Do not assume every administrative statement supports passing passwords via the same parameter binding. Use APIs, drivers, or connectors appropriate and supported for the real platform.
 
-Mật khẩu sinh ra cần tương thích với chính sách, định dạng và giới hạn của nguồn xác thực. Nếu consumer dùng connection string, phải xử lý mã hóa và phân tách trường theo cơ chế đúng, tránh ghép chuỗi tùy ý.
+Generated passwords must conform to policy, format, and limits of the authentication source. If consumers use connection strings, handle encoding and field separation properly rather than arbitrary string concatenation.
 
-## 7. Preflight cho một lần rotation
+## 7. Preflight for a Rotation
 
-Một kế hoạch đủ cụ thể cần xác nhận:
+A sufficiently concrete plan should confirm:
 
-1. Đúng account, nguồn xác thực, endpoint và môi trường.
-2. Tập consumer đã biết cùng phần chưa xác minh.
-3. Quyền của connector và phương án reconcile.
-4. Khả năng dùng đồng thời credential hoặc giới hạn một credential.
-5. Cách refresh, thay kết nối và kiểm tra từng nhóm consumer.
-6. Hành vi của HA, proxy và các nguồn cấu hình liên quan.
-7. Phương án phục hồi và điều kiện chuyển cấp.
-8. Tiêu chí thành công và trạng thái lỗi từng phần.
-9. Cơ chế bảo vệ credential mới trong giai đoạn chuẩn bị.
-10. Các actor có thể thay cùng tài khoản.
+1. Exact account, authentication source, endpoints, and environment.
+2. Known consumer set along with unverified portions.
+3. Connector permissions and reconciliation plan.
+4. Simultaneous credential support or single-credential limit.
+5. Refresh, connection replacement, and verification methods per consumer group.
+6. Behavior of HA, proxies, and related configuration sources.
+7. Recovery plan and escalation conditions.
+8. Success criteria and partial-failure states.
+9. Mechanism protecting the new credential during staging.
+10. Actors capable of modifying the same account.
 
-### 7.1. Kiểm soát thay đổi đồng thời
+### 7.1. Controlling Concurrent Changes
 
-Một scheduler rotation, thao tác của DBA, controller hoặc pipeline có thể cùng sửa đối tượng.
+A rotation scheduler, DBA action, controller, or pipeline could modify the object concurrently.
 
-Cần điều phối theo tài khoản hoặc nguồn credential thực tế, không chỉ theo ID job. Hai đối tượng vault khác nhau cùng trỏ một tài khoản không nên tự rotation độc lập mà không nhận diện quan hệ đó.
+Coordinate by actual account or credential source, not merely by job ID. Two distinct vault objects pointing to the same account should not rotate independently without recognizing that relationship.
 
-Nếu dùng phiên bản hoặc generation để cập nhật trạng thái, phải kiểm tra điều kiện trước khi công bố thay đổi. Không ghi đè một phiên bản mới hơn bằng kết quả cũ.
+If using version or generation checks to update state, validate conditions before publishing changes. Do not overwrite a newer version with stale results.
 
-### 7.2. Xác định cửa sổ và điều kiện dừng
+### 7.2. Defining Windows and Stop Conditions
 
-Cần biết ảnh hưởng của tác vụ nghiệp vụ, job theo lịch và việc tạo kết nối mới.
+Understand impacts on business tasks, scheduled jobs, and new connection creation.
 
-Điều kiện dừng có thể là mất khả năng xác minh đích, consumer lỗi vượt phạm vi kế hoạch, kết quả thay đổi không xác định hoặc đường phục hồi không còn đáp ứng.
+Stop conditions may include loss of target verification capability, consumer errors exceeding planned scope, indeterminate change outcomes, or unavailable recovery paths.
 
-Không đổi cùng lúc password, role, endpoint và toàn bộ chính sách mạng nếu không có kế hoạch tách lỗi và phục hồi phù hợp.
+Do not change passwords, roles, endpoints, and entire network policies simultaneously without a plan to isolate failures and recover.
 
-## 8. Luồng rotation khi chỉ có một mật khẩu hiệu lực
+## 8. Rotation Flow When Only One Password Is Active
 
-### 8.1. Khoảng chuyển tiếp cần được thiết kế
+### 8.1. Designing the Transition Gap
 
-Nếu đổi tại nguồn làm mật khẩu cũ mất hiệu lực cho xác thực mới, không có một thứ tự đơn giản luôn tránh được gián đoạn:
-
-~~~text
-Đổi database trước:
-  Consumer còn giữ mật khẩu cũ có thể không mở được kết nối.
-
-Cập nhật consumer trước:
-  Mật khẩu mới có thể chưa được database chấp nhận.
-~~~
-
-Kế hoạch cần phối hợp việc nhận tác vụ mới, phân phối credential, refresh và tái kết nối. Không hứa zero downtime nếu chưa có cơ chế và bằng chứng tương ứng.
-
-### 8.2. Chuẩn bị credential mới một cách bảo mật
-
-Credential mới cần được sinh và giữ bằng cơ chế được bảo vệ, gắn với rotation ID, account và phiên bản quản lý.
-
-Nếu vault có cơ chế giữ candidate hoặc trạng thái tương đương, phải giới hạn ai có thể đọc và khi nào được công bố. Tên trạng thái cụ thể phụ thuộc sản phẩm.
-
-Credential được chuẩn bị chưa có nghĩa nguồn xác thực đã chấp nhận nó.
-
-### 8.3. Thay tại nguồn
-
-Connector xác minh precondition và áp dụng thay đổi qua đúng đường quản trị.
-
-Cần ghi kết quả theo mức quan sát:
-
-- Chưa thực hiện.
-- Yêu cầu đã được gửi.
-- Nguồn báo đã áp dụng.
-- Đã xác minh bằng một lần xác thực mới.
-- Chưa rõ kết quả do timeout hoặc mất phản hồi.
-
-Không gộp tất cả thành một trạng thái success.
-
-### 8.4. Đồng bộ vault và chuyển consumer
-
-Sau khi có đủ bằng chứng theo thiết kế, trạng thái quản lý được cập nhật và consumer chuyển sang credential phù hợp.
-
-Một luồng tham chiếu có thể là:
+If changing at the source invalidates the old password for new authentications, there is no simple ordering that always avoids disruption:
 
 ~~~text
-Chuẩn bị và giữ phạm vi thay đổi
-  → điều chỉnh nhịp consumer theo kế hoạch
-  → đổi mật khẩu tại nguồn
-  → kiểm tra xác thực mới có giới hạn
-  → công bố trạng thái credential trong vault
-  → refresh hoặc chuyển consumer
-  → kiểm tra xác thực mới theo đường ứng dụng
-  → kiểm tra tác vụ đại diện
-  → tiếp tục vận hành theo tiêu chí.
+Change database first:
+  Consumers still holding the old password may fail to open connections.
+
+Update consumers first:
+  The new password may not yet be accepted by the database.
 ~~~
 
-Đây là mô hình phối hợp, không phải một giao dịch hai pha của database hay bảo đảm nguyên tử xuyên hệ thống. Chi tiết thứ tự phải phù hợp cơ chế phân phối, tiêu chí an toàn và khả năng phục hồi.
+The plan must coordinate incoming work, credential distribution, refreshes, and reconnections. Do not promise zero downtime without corresponding mechanisms and evidence.
 
-### 8.5. Hạn chế ảnh hưởng khi tái kết nối
+### 8.2. Securely Staging the New Credential
 
-Có thể cần thay thế instance theo nhóm hoặc điều khiển connection pool, tùy ứng dụng.
+The new credential must be generated and held via a protected mechanism, tied to rotation ID, account, and managed version.
 
-Không đồng loạt đóng mọi phiên chỉ để ép consumer dùng mật khẩu mới nếu điều đó gây tác động ngoài kế hoạch. Ngược lại, không giữ mãi kết nối cũ rồi coi đó là cách hoàn thành rotation.
+If the vault has a candidate-holding mechanism or equivalent state, restrict who can read it and when it is published. Exact state names depend on the product.
 
-## 9. Luồng khi hỗ trợ credential chồng lấn hoặc danh tính thay thế
+A staged credential does not mean the authentication source has accepted it.
 
-### 9.1. Xác minh khả năng thật
+### 8.3. Changing at the Source
 
-Một nguồn có thể hỗ trợ nhiều credential, một giai đoạn chuyển tiếp hoặc một cơ chế tương đương. Khả năng này phải được kiểm tra cho đúng engine và cấu hình.
+The connector verifies preconditions and applies the change via the proper administrative path.
 
-Cần biết:
+Record results by observability level:
 
-- Credential mới và cũ có cùng quyền hay không.
-- Khoảng chồng lấn được giới hạn bằng cơ chế nào.
-- Cách xác định consumer đã chuyển.
-- Cách vô hiệu hóa credential cũ.
-- Phiên đã được credential cũ tạo ra còn tồn tại thế nào.
-- Có thay đổi nào về nguồn danh tính hoặc quyền hiệu lực không.
+- Not executed.
+- Request sent.
+- Source reported applied.
+- Verified by a fresh authentication.
+- Outcome unknown due to timeout or lost response.
 
-### 9.2. Luồng chuyển đổi tham chiếu
+Do not collapse all of these into a single success state.
+
+### 8.4. Vault Sync and Consumer Migration
+
+Once sufficient evidence exists per design, management state is updated and consumers move to the appropriate credential.
+
+A reference flow might be:
 
 ~~~text
-Tạo hoặc kích hoạt credential mới
-  → xác minh tại nguồn
-  → công bố qua cơ chế quản lý
-  → chuyển từng nhóm consumer
-  → xác minh kết nối mới và chức năng
-  → xử lý job ít chạy, backup và dự phòng
-  → ngừng chấp nhận credential cũ
-  → xác minh điều kiện kết thúc.
+Stage and hold change scope
+  -> pace consumers per plan
+  -> change password at source
+  -> bounded fresh authentication check
+  -> publish credential state in vault
+  -> refresh or switch consumers
+  -> test fresh authentication via application path
+  -> run representative operation check
+  -> resume operations per criteria.
 ~~~
 
-Khoảng chồng lấn cần owner, thời hạn và cơ chế xử lý consumer chậm chuyển. Giữ credential cũ vô hạn để tránh lỗi không phải kết quả rotation đã hoàn tất theo mục tiêu thu hồi.
+This is a coordination model, not a database two-phase commit or cross-system atomicity guarantee. Detailed ordering must fit distribution mechanisms, security criteria, and recovery capability.
 
-### 9.3. Tạo tài khoản thứ hai có thêm điều kiện
+### 8.5. Limiting Reconnection Impact
 
-Một tài khoản thay thế có thể giúp chuyển đổi trong một số thiết kế, nhưng không mặc nhiên tương đương thêm mật khẩu cho cùng tài khoản.
+Group-based instance replacement or connection pool controls may be needed depending on the application.
 
-Cần xét:
+Do not terminate all sessions en masse just to force consumers onto the new password if that causes unplanned impact. Conversely, do not leave old connections running indefinitely and call that completing rotation.
 
-- Grant và role thực tế.
-- Ownership hoặc đối tượng gắn với danh tính.
-- Ngữ cảnh thực thi và hành vi ứng dụng.
-- Chính sách truy cập, quota hoặc giới hạn liên quan.
-- Cách audit phân biệt hai danh tính.
-- Dọn hoặc thu hồi tài khoản cũ sau chuyển đổi.
+## 9. Flow When Overlapping Credentials or Alternative Identities Are Supported
 
-Không sao chép toàn bộ quyền quản trị chỉ để hai tài khoản có vẻ tương đương. Phạm vi mới phải đúng nhu cầu.
+### 9.1. Verifying Real Capabilities
 
-## 10. Điều phối trạng thái và API minh họa
+A source may support multiple credentials, a transition phase, or an equivalent mechanism. This capability must be verified for the specific engine and configuration.
 
-### 10.1. Trạng thái theo từng phần
+Determine:
 
-| Phần | Ví dụ trạng thái |
+- Whether old and new credentials share the same permissions.
+- What mechanism bounds the overlap window.
+- How to confirm consumers have switched.
+- How to invalidate the old credential.
+- How sessions created by the old credential persist.
+- Whether identity source or effective privileges change.
+
+### 9.2. Reference Transition Flow
+
+~~~text
+Create or activate new credential
+  -> verify at source
+  -> publish via management mechanism
+  -> migrate consumer groups
+  -> verify new connections and functionality
+  -> handle infrequent jobs, backups, and standby
+  -> stop accepting old credential
+  -> verify closure conditions.
+~~~
+
+Overlap windows need an owner, time limit, and handling for slow-migrating consumers. Keeping the old credential indefinitely to avoid errors does not constitute a rotation completed under revocation objectives.
+
+### 9.3. Creating a Second Account Has Additional Conditions
+
+An alternative account can aid transition in some designs, but it is not automatically equivalent to adding a password to the same account.
+
+Consider:
+
+- Actual grants and roles.
+- Object ownership or identity-bound objects.
+- Execution context and application behavior.
+- Access policies, quotas, or related limits.
+- How auditing distinguishes the two identities.
+- Cleaning up or revoking the old account after transition.
+
+Do not copy full administrative privileges merely so two accounts appear equivalent. New scope must match actual needs.
+
+## 10. State Coordination and Illustrative API
+
+### 10.1. Per-Component States
+
+| Component | Illustrative States |
 |---|---|
-| Credential mới | Đã chuẩn bị, đã gửi thay đổi, được xác minh |
-| Vault | Chưa công bố, đã cập nhật, cần đối soát |
-| Consumer | Chưa cập nhật, đã nhận, xác thực mới đạt, còn lỗi |
-| Credential cũ | Còn hiệu lực theo kế hoạch, đã ngừng chấp nhận, chưa xác minh |
-| Phiên | Tiếp tục theo policy, cần đóng, đã đóng, không quan sát được |
-| Tác vụ tổng | Đang chuyển đổi, có lỗi từng phần, chờ xác minh, hoàn tất trong phạm vi |
+| New credential | Staged, change sent, verified |
+| Vault | Unpublished, updated, reconciliation required |
+| Consumer | Not updated, received, fresh auth passed, still failing |
+| Old credential | Valid per plan, stopped being accepted, unverified |
+| Sessions | Continuing per policy, needs closing, closed, unobservable |
+| Overall task | Transitioning, partial failure, awaiting verification, complete within scope |
 
-Tên trạng thái chỉ minh họa. Một hệ thống có thể dùng mô hình khác, nhưng cần giữ được những sự khác biệt này.
+State names are illustrative. A system may use a different model, but must preserve these distinctions.
 
-### 10.2. Yêu cầu rotation logic
+### 10.2. Logical Rotation Request
 
 ~~~json
 {
@@ -378,9 +378,9 @@ Tên trạng thái chỉ minh họa. Một hệ thống có thể dùng mô hìn
 }
 ~~~
 
-Không có giá trị password trong ví dụ. Định danh client gửi phải được kiểm tra theo quyền và phạm vi; nó không tự là thẩm quyền thực hiện reset.
+No password value appears in the example. The submitting client identity must be checked against permissions and scope; it is not by itself authority to reset.
 
-### 10.3. Giả mã điều phối
+### 10.3. Orchestration Pseudocode
 
 ~~~text
 rotate_database_password(plan):
@@ -407,19 +407,19 @@ rotate_database_password(plan):
     return COMPLETED_FOR_VERIFIED_SCOPE
 ~~~
 
-Đây không phải mã chạy trực tiếp. Luồng có credential chồng lấn có thể cần thứ tự khác, đặc biệt ở bước ngừng chấp nhận credential cũ.
+This is not directly runnable code. Flows with overlapping credentials may need a different ordering, especially at the step of stopping acceptance of the old credential.
 
-Rotation ID giúp theo dõi nhưng không tự làm mọi thao tác phía database có tính lặp an toàn.
+A rotation ID aids tracking but does not automatically make all database-side operations safely repeatable.
 
-## 11. Chuyển consumer và connection pool
+## 11. Migrating Consumers and Connection Pools
 
-### 11.1. Phân biệt cập nhật reference và cập nhật tiến trình
+### 11.1. Distinguishing Reference Updates from Process Updates
 
-Một pipeline có thể đã lưu reference mới trong khi tiến trình vẫn dùng dữ liệu từ lúc khởi động.
+A pipeline may have saved the new reference while the process still uses data from startup.
 
-Một agent có thể đã nhận phiên bản mới trong khi thư viện của ứng dụng còn cache. Mỗi bước cần bằng chứng phù hợp.
+An agent may have received the new version while an application library still caches the old one. Each step requires appropriate evidence.
 
-Một trạng thái minh họa:
+An illustrative state:
 
 ~~~text
 Consumer: payment-api-group
@@ -430,243 +430,243 @@ Fresh database authentication: pending
 Existing pool connections: still-active
 ~~~
 
-Không thể kết luận consumer đã sử dụng mật khẩu mới thành công chỉ từ các dòng trước fresh authentication.
+One cannot conclude the consumer successfully used the new password solely from the lines preceding fresh authentication.
 
-### 11.2. Kiểm soát việc mở kết nối mới
+### 11.2. Controlling New Connection Establishment
 
-Cần biết driver hoặc pooler xác thực khi nào, có giữ credential cho kết nối sau không và khi nào đọc lại cấu hình.
+Understand when the driver or pooler authenticates, whether it caches credentials for subsequent connections, and when it reloads configuration.
 
-Việc tái tạo một phần kết nối theo kế hoạch có thể giúp kiểm tra. Phương pháp cần phù hợp ứng dụng và tránh tạo đợt tái kết nối đồng loạt ngoài khả năng phục vụ.
+Replacing a portion of connections per plan can aid testing. The method must suit the application and avoid creating a thundering herd of simultaneous reconnections beyond serving capacity.
 
-Nếu lần mở mới thất bại nhưng pool cũ vẫn hoạt động, giữ trạng thái rõ ràng để chọn phương án xử lý. Không dựa vào pool cũ như một bảo đảm lâu dài.
+If new opens fail while the old pool still works, keep the state clear to choose remediation. Do not rely on the old pool as a long-term guarantee.
 
-### 11.3. Consumer ít chạy
+### 11.3. Infrequent Consumers
 
-Job cuối ngày, cuối tháng hoặc backup có thể chưa có cơ hội dùng mật khẩu mới.
+End-of-day, end-of-month, or backup jobs may not yet have an opportunity to use the new password.
 
-Có thể cần đường kiểm tra được phép đại diện cho xác thực và quyền cần thiết. Không tự chạy một tác vụ nghiệp vụ có tác động chỉ để thử mật khẩu.
+An authorized representative check path for authentication and required privileges may be needed. Do not run an impactful business job merely to test a password.
 
-Nếu chưa kiểm tra được, báo phần chờ xác minh, owner và điều kiện xử lý. Không xóa consumer đó khỏi phạm vi để đóng thay đổi.
+If unable to test yet, report the pending verification portion, owner, and handling conditions. Do not remove that consumer from scope just to close the change.
 
-### 11.4. Nguồn cấu hình mong muốn
+### 11.4. Desired Configuration Sources
 
-Cập nhật template, secret reference hoặc cấu hình quản lý cần thiết để lần deploy sau không đưa consumer về bản cũ.
+Update templates, secret references, or managed configuration as needed so future deployments do not revert consumers to the old version.
 
-Không sao chép giá trị password vào thêm một tệp cấu hình chỉ để làm nhanh quá trình chuyển đổi. Nếu nền tảng buộc phải có bản sao, cần quản lý quyền, vòng đời và phạm vi của bản sao đó.
+Do not copy the password value into an additional configuration file merely to speed up transition. If the platform forces a copy, manage permissions, lifecycle, and scope of that copy.
 
-## 12. Xác minh sau rotation
+## 12. Post-Rotation Verification
 
-### 12.1. Xác thực mới tới đúng nguồn
+### 12.1. Fresh Authentication to the Right Source
 
-Kiểm tra cần xác định:
+Checks must confirm:
 
-- Đúng endpoint và danh tính máy chủ.
-- Đúng tài khoản và phạm vi database.
-- Đúng phương thức xác thực bằng password đang được kiểm chứng.
-- Một kết nối mới, thay vì dùng lại phiên cũ.
-- Kết quả không bị che bởi cơ chế xác thực thay thế.
+- Right endpoint and host identity.
+- Right account and database scope.
+- Right password authentication method under verification.
+- A new connection, rather than reusing an old session.
+- Outcome not masked by an alternative authentication mechanism.
 
-Nếu dùng proxy, cần biết đang xác minh client tới proxy hay proxy tới database. Hai lần thành công không được tự suy ra từ một lần kiểm tra.
+If using a proxy, know whether verifying client-to-proxy or proxy-to-database. Two successes cannot be inferred from one check.
 
-### 12.2. Xác thực thành công chưa đủ chứng minh ứng dụng hoạt động
+### 12.2. Successful Authentication Does Not Prove Application Function
 
-Một kiểm tra ít tác động có thể chứng minh đăng nhập và kết nối. Nó chưa chắc chứng minh tài khoản truy cập được schema, đối tượng hoặc chức năng ứng dụng cần.
+A low-impact check can prove login and connectivity. It does not necessarily prove the account can access required schemas, objects, or application functions.
 
-Cần tác vụ đại diện có phạm vi và ảnh hưởng phù hợp. Không cấp thêm quyền rộng chỉ để một bài kiểm tra thiếu chính xác trở lại màu xanh.
+Use a representative operation with appropriate scope and impact. Do not grant broader privileges merely so an imprecise test turns green.
 
-### 12.3. Credential cũ
+### 12.3. Old Credential
 
-Nếu mục tiêu là ngừng chấp nhận mật khẩu cũ, cần bằng chứng phù hợp cơ chế nguồn xác thực.
+If the goal is to stop accepting the old password, obtain evidence appropriate to the authentication source mechanism.
 
-Không thử sai hàng loạt mật khẩu cũ trên mọi endpoint nếu điều đó có thể khóa tài khoản hoặc gây nhiễu. Có thể cần kiểm tra trạng thái hoặc phương pháp có giới hạn được nền tảng hỗ trợ.
+Do not brute-force the old password across all endpoints if that risks account lockouts or noise. Platform-supported status checks or bounded methods may be needed.
 
-Một số mô hình có khoảng chuyển tiếp hợp lệ. Khi đó, trạng thái phải nói rõ credential cũ còn được chấp nhận trong điều kiện nào, thay vì tuyên bố đã mất hiệu lực hoàn toàn.
+Some models have valid transition periods. In such cases, status must state the conditions under which the old credential remains accepted rather than claiming complete invalidation.
 
-### 12.4. Phiên và quyền
+### 12.4. Sessions and Privileges
 
-Đổi mật khẩu không nên được dùng làm bằng chứng tự động rằng các phiên hiện có đã kết thúc hoặc quyền đã được thu hẹp.
+Changing a password should not be used as automatic proof that existing sessions ended or privileges were narrowed.
 
-Nếu mục tiêu yêu cầu kết thúc phiên, cần thao tác và xác minh tại lớp quản lý phiên tương ứng. Nếu quyền tài khoản sai, phải xử lý grant hoặc role theo quy trình riêng.
+If goals require ending sessions, act and verify at the corresponding session management layer. If account permissions are wrong, address grants or roles via a separate process.
 
-### 12.5. Tổng hợp theo phạm vi
+### 12.5. Aggregating by Scope
 
-Một lần đăng nhập kiểm tra không chứng minh mọi consumer và mọi endpoint đã đạt.
+One successful test login does not prove every consumer and every endpoint passed.
 
-Báo cáo nên giữ kết quả theo tài khoản, đường kết nối, nhóm consumer và giới hạn xác minh. Các vùng chưa kiểm tra phải còn nhìn thấy.
+Reports should retain results by account, connection path, consumer group, and verification limits. Unchecked areas must remain visible.
 
-## 13. HA, failover, replica và proxy
+## 13. HA, Failover, Replicas, and Proxies
 
-### 13.1. Không mặc định credential được đồng bộ giống dữ liệu
+### 13.1. Do Not Assume Credentials Replicate Like Data
 
-Thông tin tài khoản và xác thực có thể được quản lý hoặc truyền giữa các node theo cơ chế riêng của nền tảng.
+Account and authentication info may be managed or propagated across nodes via platform-specific mechanisms.
 
-Cần hiểu:
+Understand:
 
-- Nguồn nào được phép thay credential.
-- Những node hoặc endpoint nào phục vụ xác thực.
-- Thay đổi được truyền như thế nào.
-- Có khoảng trễ hay trạng thái cần xác minh không.
-- Sau failover, consumer có gặp cùng nguồn credential không.
+- Which source is authorized to change credentials.
+- Which nodes or endpoints serve authentication.
+- How changes propagate.
+- Whether delays or states require verification.
+- Whether consumers encounter the same credential source after failover.
 
-Không tự đổi password trên mọi node bằng các thao tác riêng nếu kiến trúc yêu cầu quản lý ở nguồn tập trung. Cũng không coi thành công trên một node là bằng chứng toàn bộ cụm đã đồng bộ.
+Do not manually change passwords on every node via separate operations if the architecture requires centralized management. Likewise, do not treat success on one node as proof the entire cluster has converged.
 
-### 13.2. Đường đọc, ghi và dự phòng có thể khác
+### 13.2. Read, Write, and Standby Paths May Differ
 
-Ứng dụng có thể dùng endpoint ghi, endpoint đọc hoặc đường dự phòng với các điều kiện khác nhau.
+Applications may use write endpoints, read endpoints, or standby paths under different conditions.
 
-Kế hoạch cần bao phủ những đường thực sự sử dụng credential. Không cần tạo failover production chỉ để kiểm tra nếu chưa có kế hoạch phù hợp; phần chưa diễn tập phải được ghi rõ.
+Plans should cover paths that actually use the credential. Do not trigger a production failover solely to test unless an approved plan exists; untested parts must be clearly documented.
 
-### 13.3. Proxy và pooler có nhiều lớp trạng thái
+### 13.3. Proxies and Poolers Have Multiple State Layers
 
-Có thể tồn tại:
+The following may exist:
 
 ~~~text
-Ứng dụng → xác thực với proxy.
-Proxy → giữ hoặc lấy credential upstream.
-Proxy → duy trì pool kết nối tới database.
+Application -> authenticates to proxy.
+Proxy -> holds or fetches upstream credential.
+Proxy -> maintains connection pool to database.
 ~~~
 
-Ứng dụng mở được kết nối mới tới proxy chưa chứng minh proxy đã mở kết nối upstream mới bằng mật khẩu mới.
+An application opening a new connection to the proxy does not prove the proxy opened a new upstream connection with the new password.
 
-Cần bằng chứng phù hợp từng lớp, đồng thời quản lý cache và reload ở proxy. Thay credential backend có thể ảnh hưởng nhiều client dùng chung proxy.
+Gather evidence appropriate to each layer while managing caches and reloads at the proxy. Changing backend credentials can affect multiple clients sharing a proxy.
 
-### 13.4. Tài khoản hạ tầng là đối tượng riêng
+### 13.4. Infrastructure Accounts Are Separate Objects
 
-Credential replication, backup hạ tầng hoặc quản trị dịch vụ có thể có cơ chế vòng đời đặc thù.
+Replication credentials, infrastructure backups, or service administration credentials may have specialized lifecycles.
 
-Không gộp vào cùng một luồng rotation tài khoản runtime chỉ vì chúng đều liên quan tới database. Mỗi đối tượng cần phạm vi, quyền, consumer và phương án phục hồi riêng.
+Do not merge them into the same runtime account rotation flow simply because all relate to databases. Each object needs its own scope, permissions, consumers, and recovery plan.
 
-## 14. Timeout, lỗi từng phần và retry
+## 14. Timeouts, Partial Failures, and Retries
 
-### 14.1. Ma trận trạng thái
+### 14.1. State Matrix
 
-| Trạng thái đã xác minh | Hướng xử lý cần xem xét |
+| Verified State | Handling Approach to Consider |
 |---|---|
-| Nguồn chưa thay, vault và consumer vẫn cũ | Sửa nguyên nhân trước khi thử lại |
-| Nguồn đã thay, vault chưa đồng bộ | Đối soát hoặc reconcile qua cơ chế an toàn |
-| Nguồn và vault đúng, consumer còn cũ | Hoàn tất chuyển consumer theo kế hoạch |
-| Một số consumer đã chuyển | Chọn trạng thái hội tụ, tránh đổi mù về mật khẩu cũ |
-| Không biết nguồn đã thay chưa | Dừng retry thiếu kiểm soát và xác minh |
-| Proxy hoặc node có trạng thái khác nhau | Khoanh lớp và phạm vi, không suy rộng kết quả |
-| Đổi thành công nhưng không lưu được bằng chứng | Theo dõi hiệu ứng đã xảy ra và xử lý yêu cầu audit |
-| Credential mới bị lộ trong chẩn đoán | Xử lý phơi lộ, không chỉ xóa thông báo |
+| Source unchanged, vault and consumers still old | Fix root cause before retrying |
+| Source changed, vault out of sync | Reconcile through a safe mechanism |
+| Source and vault right, consumers still old | Complete consumer cutover per plan |
+| Some consumers switched | Choose a convergent state, avoid blind revert to old password |
+| Unknown whether source changed | Stop uncontrolled retries and verify |
+| Proxy or nodes in differing states | Isolate layer and scope, do not extrapolate results |
+| Change succeeded but evidence failed to save | Track occurred side effects and address audit requirements |
+| New credential exposed in diagnostics | Handle exposure, do not merely delete messages |
 
-### 14.2. Retry có thể tạo thêm thay đổi
+### 14.2. Retries Can Create Additional Changes
 
-Một lần timeout có thể xảy ra sau khi password đã đổi. Tạo password khác rồi thử lại ngay có thể khiến vault và consumer không biết phiên bản nào có hiệu lực.
+A timeout can occur after the password already changed. Generating another password and immediately retrying can leave the vault and consumers uncertain which version is valid.
 
-Cần giữ rotation ID, account, thời điểm, phiên bản dự kiến và trạng thái đã quan sát. Cơ chế thử lại phải dựa trên precondition cùng kết quả đối soát.
+Preserve rotation ID, account, timestamps, expected version, and observed states. Retry logic must rely on preconditions and reconciliation results.
 
-Không log mật khẩu để giải quyết sự không chắc chắn.
+Do not log passwords to resolve uncertainty.
 
-### 14.3. Giới hạn thử xác thực
+### 14.3. Limiting Authentication Attempts
 
-Lỗi có thể do network, trust, trạng thái tài khoản, policy hoặc password. Thử lặp nhiều lần có thể khóa tài khoản và làm phức tạp sự cố.
+Errors may stem from network, trust, account state, policy, or password. Repeated attempts can lock the account and complicate the incident.
 
-Phân loại lỗi trước khi tăng số lần thử. Không bỏ xác minh máy chủ hoặc mở quyền rộng để che một lỗi connector chưa được hiểu.
+Classify errors before increasing attempt counts. Do not skip host verification or widen privileges to mask an uninvestigated connector error.
 
-### 14.4. Tách tiến trình đang chạy khỏi kết quả client
+### 14.4. Separating In-Flight Processes from Client Results
 
-Client hết thời gian chờ không chứng minh tác vụ tại nguồn đã dừng. Trước khi bắt đầu thao tác thay đổi khác, cần biết actor cũ còn có thể tạo hiệu ứng không.
+A client timing out does not prove the task at the source has stopped. Before starting another mutation, determine whether the old actor can still produce side effects.
 
-Một nút cancel trên giao diện không tự rollback mọi thay đổi bên ngoài.
+A cancel button in a UI does not automatically roll back external changes.
 
-## 15. Reconcile, rollback và roll forward
+## 15. Reconcile, Rollback, and Roll Forward
 
-### 15.1. Chọn theo trạng thái thực tế
+### 15.1. Choosing Based on Actual State
 
-Rollback không nhất thiết là đặt lại password cũ. Một trạng thái cũ có thể không còn an toàn, không còn đồng bộ hoặc không được nguồn xác thực cho phép tái sử dụng.
+Rollback does not necessarily mean resetting the old password. An old state may no longer be safe, no longer synchronized, or disallowed for reuse by the authentication source.
 
-Nếu database và vault đã đúng, cập nhật nốt consumer có thể phù hợp hơn. Nếu trạng thái chưa xác định, cần đối soát trước khi quyết định.
+If the database and vault are already aligned, finishing consumer updates may be more suitable. If state is indeterminate, reconcile before deciding.
 
-Cần mô tả rõ trạng thái phục hồi:
-
-~~~text
-Credential nào có hiệu lực tại nguồn?
-Vault quản lý phiên bản nào?
-Consumer nào đã chuyển?
-Đường nào còn cần xử lý?
-Phiên nào được tiếp tục hoặc kết thúc?
-Tự động hóa nào có thể được bật lại?
-~~~
-
-### 15.2. Reconcile cần đúng thẩm quyền
-
-Nếu có danh tính được phép reset, việc sử dụng phải gắn với đúng tài khoản và phạm vi.
-
-Không reset một tài khoản dùng chung rộng hơn dự kiến. Cần kiểm tra consumer, tác vụ đang chạy và tác động của reset lên các đường đăng nhập khác.
-
-Một tài khoản reconcile cũng là đặc quyền cần bảo vệ, không phải một lối bỏ kiểm soát thường trực.
-
-### 15.3. Bảo toàn khả năng phục hồi
-
-Không xóa phiên bản hoặc đối tượng quản lý cần cho đối soát trước khi biết trạng thái cuối.
-
-Giữ lịch sử và tham chiếu bằng chứng, đồng thời kiểm soát quyền đọc các phiên bản credential theo vòng đời. Không đưa password cũ vào ticket với lý do cần rollback.
-
-Khôi phục snapshot vault cũ có thể đưa secret cũ trở lại trong khi database vẫn dùng password mới. Phục hồi dữ liệu quản lý phải đi cùng đối soát với trạng thái nguồn xác thực.
-
-### 15.4. Bật lại tự động hóa
-
-Trước khi mở lại scheduler hoặc pipeline, xác minh chúng dùng đúng account, reference và cấu hình hiện hành.
-
-Một tác vụ tự động còn giữ trạng thái cũ có thể đổi password thêm lần nữa hoặc phân phối lại reference sai. Đóng phần phục hồi kỹ thuật cần bao gồm những actor này trong phạm vi liên quan.
-
-## 16. Rotation khẩn cấp khi nghi lộ password
-
-### 16.1. Phạm vi khác rotation thường kỳ
-
-Khi có dấu hiệu lộ password, cần đánh giá:
-
-- Password có thể đã bị lấy ở đâu.
-- Tài khoản dùng được trên những đích nào.
-- Quyền hiệu lực và khả năng tạo thay đổi bền vững.
-- Những consumer hợp lệ cần chuyển.
-- Phiên đã mở và nguồn kết nối liên quan.
-- Các credential hoặc phương thức xác thực thay thế.
-
-Không chỉ chạy lại lịch rotation rồi coi sự cố đã kết thúc.
-
-### 16.2. Credential và phiên là hai lớp
-
-Đổi password có thể ngăn một phần xác thực mới theo cơ chế nguồn. Phiên cũ có thể tiếp tục.
-
-Cần quyết định và thực thi cách xử lý phiên, grant, khóa hoặc tài khoản khác nếu có bằng chứng liên quan. Những thay đổi đã được thực hiện trong database cũng cần đánh giá riêng.
-
-Nếu chọn vô hiệu hóa tài khoản, phải hiểu ảnh hưởng tới consumer hợp lệ và phương án phục hồi hoặc chuyển danh tính.
-
-### 16.3. Không để dependency che khuất rủi ro còn lại
-
-Consumer chưa cập nhật là một vấn đề cần xử lý. Nó không tự tạo thẩm quyền giữ password nghi lộ hoạt động vô thời hạn.
-
-Cần phối hợp ưu tiên dịch vụ, mức ảnh hưởng và quyền quyết định theo phạm vi. Nếu phải có trạng thái tạm thời, phải ghi owner, điều kiện, thời hạn và biện pháp kiểm soát.
-
-### 16.4. Bằng chứng kết thúc
-
-Cần làm rõ credential nào còn hiệu lực, quyền và phiên nào đã được xử lý, consumer nào hoạt động và những giới hạn chưa khắc phục.
-
-Nếu password bị lộ qua log chẩn đoán trong quá trình xử lý, đó là một điểm phơi lộ mới cần được đưa vào vòng đời credential.
-
-## 17. Audit và bằng chứng rotation
-
-### 17.1. Các sự kiện cần liên kết
+Clearly describe the recovery state:
 
 ~~~text
-Yêu cầu hoặc lịch rotation
-  → danh tính thực hiện và phạm vi
-  → preflight và kế hoạch consumer
-  → chuẩn bị credential
-  → thay tại nguồn
-  → xác minh nguồn
-  → cập nhật vault
-  → chuyển từng consumer
-  → kiểm chứng xác thực mới và chức năng
-  → xử lý credential cũ, phiên và phần còn lại.
+Which credential is valid at the source?
+Which version does the vault manage?
+Which consumers have switched?
+Which paths still need handling?
+Which sessions continue or terminate?
+Which automations can be re-enabled?
 ~~~
 
-Cần phân biệt thời điểm gửi yêu cầu, nhận kết quả và xác minh. Những mốc này có thể khác nhau.
+### 15.2. Reconciliation Requires Proper Authority
 
-### 17.2. Hồ sơ logic minh họa
+If an identity is authorized to reset, its use must be tied to the right account and scope.
+
+Do not reset a shared account more broadly than intended. Check consumers, running tasks, and reset impact on other login paths.
+
+A reconciliation account is itself a privilege to protect, not a permanent bypass of controls.
+
+### 15.3. Preserving Recoverability
+
+Do not delete versions or managed objects needed for reconciliation before knowing the final state.
+
+Retain history and evidence references while controlling read access to credential versions across their lifecycle. Do not paste the old password into tickets on grounds of needing rollback.
+
+Restoring an old vault snapshot can reintroduce an old secret while the database still uses the new password. Restoring management data must be accompanied by reconciliation against the authentication source state.
+
+### 15.4. Re-Enabling Automation
+
+Before reopening schedulers or pipelines, verify they use the right account, reference, and current configuration.
+
+An automated task holding stale state may rotate the password again or redistribute wrong references. Closing technical recovery should include these actors in relevant scope.
+
+## 16. Emergency Rotation on Suspected Password Compromise
+
+### 16.1. Scope Differs from Routine Rotation
+
+When signs indicate password exposure, assess:
+
+- Where the password may have been obtained.
+- Which targets the account works on.
+- Effective permissions and ability to make persistent changes.
+- Which legitimate consumers need migration.
+- Open sessions and related connection sources.
+- Alternative credentials or authentication methods.
+
+Do not merely rerun the rotation schedule and consider the incident closed.
+
+### 16.2. Credentials and Sessions Are Two Layers
+
+Changing a password may block some new authentications depending on source mechanisms. Old sessions may continue.
+
+Decide and execute handling for sessions, grants, keys, or other accounts if supported by evidence. Changes made inside the database must also be assessed separately.
+
+If choosing to disable the account, understand the impact on legitimate consumers and plans for recovery or identity migration.
+
+### 16.3. Do Not Let Dependencies Mask Remaining Risk
+
+Un-updated consumers are a problem to resolve. They do not automatically grant authority to keep a suspected-compromised password active indefinitely.
+
+Coordinate service priority, impact, and decision authority within scope. If a temporary state is unavoidable, document owner, conditions, deadline, and compensating controls.
+
+### 16.4. Closure Evidence
+
+Clarify which credentials remain valid, which permissions and sessions were handled, which consumers work, and what limits remain unresolved.
+
+If a password leaks through diagnostic logs during remediation, that is a new exposure point that must enter the credential lifecycle.
+
+## 17. Rotation Audit and Evidence
+
+### 17.1. Events to Correlate
+
+~~~text
+Rotation request or schedule
+  -> executing identity and scope
+  -> preflight and consumer plan
+  -> credential preparation
+  -> change at source
+  -> source verification
+  -> vault update
+  -> individual consumer cutover
+  -> fresh authentication and function checks
+  -> handling of old credential, sessions, and remainder.
+~~~
+
+Distinguish timestamps of sending requests, receiving results, and verification. These milestones can differ.
+
+### 17.2. Illustrative Logical Record
 
 ~~~yaml
 rotation_record:
@@ -688,182 +688,182 @@ rotation_record:
   overall_state: partial-completion
 ~~~
 
-Các giá trị chỉ minh họa; không phải cú pháp của sản phẩm. Hồ sơ không chứa password và không tuyên bố hoàn tất khi một phần phạm vi còn chờ.
+Values are illustrative only; not product syntax. The record contains no passwords and does not declare completion while part of scope remains pending.
 
-### 17.3. Bảo vệ log và dữ liệu chẩn đoán
+### 17.3. Protecting Logs and Diagnostic Data
 
-Log SQL, audit quản trị, trace của connector hoặc báo lỗi có thể ghi dữ liệu nhạy cảm nếu cơ chế không xử lý đúng.
+SQL logs, admin audits, connector traces, or error reports can record sensitive data if mechanisms do not handle them properly.
 
-Cần kiểm tra cách che giá trị credential theo đường thực thi, không chỉ che ở giao diện PAM. Không lưu nguyên request hoặc câu lệnh chứa password làm bằng chứng.
+Check credential masking along the execution path, not only in the PAM UI. Do not store full requests or statements containing passwords as evidence.
 
-Dùng account ID, version reference, rotation ID và evidence reference để tương quan. Không dùng password hoặc hash đơn giản của password làm nhãn metric.
+Use account ID, version reference, rotation ID, and evidence reference for correlation. Do not use passwords or simple password hashes as metric labels.
 
-### 17.4. Giữ lịch sử trung thực
+### 17.4. Preserving Honest History
 
-Không sửa lùi mốc thời gian để che khoảng không đồng bộ. Không đổi kết quả thất bại thành thành công chỉ vì một tác vụ sau đã khắc phục.
+Do not backdate timestamps to hide desynchronization windows. Do not flip a failed result to success simply because a later task remediated it.
 
-Lịch sử cần cho biết phần nào xảy ra trước, phần nào được đối soát và trạng thái cuối trong phạm vi nào.
+History must show what happened first, what was reconciled, and the final state within which scope.
 
-## 18. Tình huống xuyên suốt: tài khoản runtime của dịch vụ thanh toán
+## 18. End-to-End Scenario: Payment Service Runtime Account
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Một dịch vụ có:
+A service has:
 
-- Nhiều instance API đọc secret khi khởi động.
-- Worker giữ connection pool dài hạn.
-- Job đối soát theo lịch.
-- Công cụ backup dùng cùng tài khoản.
-- Một proxy quản lý kết nối upstream.
-- Template dự phòng có secret reference.
+- Multiple API instances reading secrets at startup.
+- Workers holding long-lived connection pools.
+- A scheduled reconciliation job.
+- A backup tool using the same account.
+- A proxy managing upstream connections.
+- Standby templates containing secret references.
 
-Nguồn xác thực trong tình huống giả định chỉ cho một mật khẩu hiệu lực cho tài khoản này. Đội triển khai đã xác định kế hoạch chuyển đổi và đường phục hồi theo phạm vi.
+The authentication source in this hypothetical scenario allows only one active password for this account. The deployment team defined a transition plan and scoped recovery path.
 
-### 18.2. Thay đổi bị dừng giữa chừng
+### 18.2. Change Interrupted Mid-Flight
 
-Connector chuẩn bị credential version-13 và gửi yêu cầu đổi. Nguồn đã áp dụng nhưng phản hồi bị mất.
+The connector stages credential version-13 and sends the change request. The source applies it, but the response is lost.
 
-Vault chưa công bố phiên bản mới. Một số kết nối cũ vẫn phục vụ bình thường. Các kết nối mới bắt đầu lỗi.
+The vault has not published the new version. Some old connections continue serving normally. New connections start failing.
 
-Dashboard tác vụ ghi timeout, nhưng không thể từ đó kết luận database còn dùng version-12.
+The task dashboard logs a timeout, yet one cannot conclude from that alone that the database still uses version-12.
 
-### 18.3. Ổn định và đối soát
+### 18.3. Stabilization and Reconciliation
 
-Đội xử lý dừng retry theo tài khoản liên quan, xác định actor cũ còn chạy không và giữ rotation reference.
+The response team halts retries on the affected account, checks whether the old actor is still running, and preserves the rotation reference.
 
-Qua phương pháp kiểm tra được cho phép, họ xác minh password mới đã có hiệu lực ở nguồn. Trạng thái vault được đối soát và cập nhật theo cơ chế phục hồi an toàn.
+Via an authorized verification method, they confirm the new password is effective at the source. Vault state is reconciled and updated via a safe recovery mechanism.
 
-Họ không đặt lại password cũ ngay vì consumer có thể đã chuyển từng phần, và trạng thái cũ không được chọn làm mục tiêu phục hồi.
+They do not immediately reset back to the old password because consumers may have partially switched, and the old state is not chosen as the recovery target.
 
-### 18.4. Chuyển và kiểm tra consumer
+### 18.4. Migrating and Checking Consumers
 
-API được chuyển theo nhóm phù hợp khả năng ứng dụng. Worker được kiểm tra ở đường mở kết nối mới, không chỉ nhìn pool cũ.
+APIs are rotated in batches suitable for application capacity. Workers are tested on the new-connection path, not merely by watching the old pool.
 
-Với proxy, cần xác minh cả đường ứng dụng tới proxy và proxy tới database theo phạm vi. Nếu chỉ kiểm tra client mới tới proxy, pool upstream cũ có thể vẫn che lỗi.
+For the proxy, both the application-to-proxy and proxy-to-database paths must be verified within scope. Checking only new clients reaching the proxy can allow an old upstream pool to mask errors.
 
-Backup và job có kế hoạch kiểm tra riêng. Template dự phòng được cập nhật để không tái tạo reference cũ.
+Backups and jobs have separate check plans. Standby templates are updated so old references are not regenerated.
 
-### 18.5. Báo cáo từng phần
+### 18.5. Partial Reporting
 
-Một báo cáo có thể ghi:
+A report might state:
 
 ~~~text
-Nguồn xác thực: version-13 đã được xác minh bằng kết nối mới.
-Vault: trạng thái quản lý đã được đối soát.
-API: đạt trong tập instance được ghi.
-Worker: kết nối mới đạt theo đường kiểm tra.
-Proxy upstream: đã xác minh trong phạm vi đã định.
-Backup: đạt.
-Job đối soát: còn chờ kiểm tra đường chạy.
-Dự phòng: cấu hình đã cập nhật; phần diễn tập chưa thực hiện được ghi rõ.
+Authentication source: version-13 verified via new connection.
+Vault: management state reconciled.
+API: passed within recorded instance set.
+Worker: new connection passed on test path.
+Proxy upstream: verified within defined scope.
+Backup: passed.
+Reconciliation job: pending execution-path verification.
+Standby: configuration updated; unexercised failover explicitly noted.
 ~~~
 
-Không báo hoàn tất mọi consumer khi job đối soát còn chờ. Có thể đóng một phần phục hồi kỹ thuật theo phạm vi và giữ công việc xác minh còn lại với owner cùng điều kiện rõ.
+Do not report all consumers complete while the reconciliation job remains pending. Technical recovery can be partially closed within scope while keeping remaining verification with clear owners and conditions.
 
-### 18.6. Cải thiện sau sự cố
+### 18.6. Post-Incident Improvements
 
-Cần xem xét connector xử lý timeout, checkpoint, khả năng đối soát và cách phân biệt trạng thái nguồn với trạng thái client.
+Review connector timeout handling, checkpointing, reconciliation capability, and how source state is distinguished from client state.
 
-Có thể cần tách tài khoản backup khỏi runtime để giảm phụ thuộc. Việc tách phải đi cùng thiết kế quyền đúng nhu cầu, không chỉ sao chép toàn bộ quyền sang thêm một tài khoản.
+Separating backup accounts from runtime may be needed to reduce dependencies. Separation must come with least-privilege design rather than copying all permissions onto an extra account.
 
-## 19. Tiêu chí nghiệm thu và kiểm chứng
+## 19. Acceptance Criteria and Verification
 
-### 19.1. Nghiệm thu theo tuyên bố
+### 19.1. Acceptance by Claim
 
-| Tuyên bố | Bằng chứng phù hợp |
+| Claim | Appropriate Evidence |
 |---|---|
-| Đã đổi đúng tài khoản | Nguồn, account và phạm vi được xác định rõ |
-| Password mới có hiệu lực | Xác thực mới theo đúng phương thức và endpoint |
-| Vault đã đồng bộ | Đối tượng và phiên bản quản lý khớp trạng thái đã xác minh |
-| Consumer đã cập nhật | Reference hoặc cơ chế phân phối cùng trạng thái runtime |
-| Consumer dùng được | Xác thực mới và chức năng đại diện |
-| Credential cũ đã được xử lý | Bằng chứng từ cơ chế nguồn phù hợp mục tiêu |
-| Phiên đã được xử lý | Trạng thái từ proxy, gateway hoặc database liên quan |
-| HA hoặc đường dự phòng đạt | Kết quả trong phạm vi endpoint hoặc tình huống đã kiểm tra |
-| Tự động hóa tiếp tục đúng | Actor dùng cấu hình và reference hiện hành |
-| Có thể phục hồi | Phương án được xác minh theo tình huống đã xác định |
+| Correct account changed | Source, account, and scope clearly identified |
+| New password effective | Fresh authentication via exact method and endpoint |
+| Vault synchronized | Managed object and version match verified state |
+| Consumer updated | Reference or distribution mechanism plus runtime state |
+| Consumer functional | Fresh authentication and representative operation |
+| Old credential handled | Evidence from source mechanism matching goal |
+| Sessions handled | State from relevant proxy, gateway, or database |
+| HA or standby passes | Results within tested endpoint or scenario scope |
+| Automation continues cleanly | Actors use current configuration and reference |
+| Recoverable | Plan verified for defined scenarios |
 
-Không suy rộng từ một endpoint hoặc một instance sang toàn bộ hệ thống.
+Do not generalize from one endpoint or one instance to the entire system.
 
-### 19.2. Các tình huống cần kiểm chứng
+### 19.2. Scenarios Requiring Verification
 
-- Nguồn từ chối password mới do policy hoặc định dạng.
-- Thay tại nguồn thành công nhưng cập nhật vault lỗi.
-- Consumer giữ cache sau khi secret đã đổi.
-- Job không chạy trong cửa sổ triển khai.
-- Timeout trước và sau khi đích áp dụng.
-- Hai actor cùng cố rotation một tài khoản.
-- Proxy giữ kết nối upstream cũ.
-- Một endpoint chưa phản ánh thay đổi theo cơ chế thực tế.
-- Mất quyền hoặc credential reconcile.
-- Audit không lưu được ở một bước có hiệu ứng.
-- Password bị thu hồi nhưng phiên cũ còn hoạt động.
+- Source rejects new password due to policy or format.
+- Source change succeeds but vault update fails.
+- Consumers hold cache after secret changed.
+- Job does not run during deployment window.
+- Timeouts before and after target applies change.
+- Two actors simultaneously attempt to rotate one account.
+- Proxy holds stale upstream connections.
+- One endpoint does not reflect changes yet per real mechanism.
+- Loss of permissions or reconciliation credential.
+- Audit fails to persist on a step with side effects.
+- Password revoked while old sessions remain active.
 
-Cách kiểm chứng cần phù hợp môi trường và phạm vi. Không tạo gián đoạn production ngoài kế hoạch chỉ để chứng minh một kịch bản lỗi.
+Verification methods must suit environment and scope. Do not cause unplanned production disruption just to prove a failure scenario.
 
-### 19.3. Chỉ số vận hành
+### 19.3. Operational Metrics
 
-Có thể theo dõi:
+Track:
 
-- Rotation theo trạng thái nguồn, vault và consumer.
-- Thời gian từ thay tại nguồn tới consumer xác thực mới.
-- Tác vụ timeout hoặc không xác định.
-- Lỗi xác thực sau rotation.
-- Consumer còn dùng reference hoặc bản sao cũ.
-- Credential cũ còn trong giai đoạn chuyển tiếp.
-- Thời gian reconcile và phục hồi.
-- Phạm vi dependency chưa xác minh.
-- Thay đổi quyền hoặc cấu hình ngoài kế hoạch.
+- Rotations by source, vault, and consumer states.
+- Time from source change to consumer fresh authentication.
+- Timed-out or indeterminate tasks.
+- Authentication failures after rotation.
+- Consumers still using old references or copies.
+- Old credentials still in transition phase.
+- Reconciliation and recovery durations.
+- Scope of unverified dependencies.
+- Unplanned permission or configuration changes.
 
-Số tác vụ “đã chạy” không phải số tài khoản đã rotation hoàn tất. Mẫu số và phạm vi của các tỷ lệ phải được ghi rõ.
+The count of "executed" tasks is not the count of fully rotated accounts. Denominators and scope of ratios must be explicitly stated.
 
-## 20. Lỗi thường gặp và bài tập áp dụng
+## 20. Common Mistakes and Practice Exercise
 
-### 20.1. Lỗi thường gặp
+### 20.1. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Chỉ đổi trường password trong vault | Đích vẫn chấp nhận credential cũ | Thực hiện và xác minh tại đúng nguồn |
-| Lệnh đổi thành công là coi xong | Consumer hoặc proxy chưa đồng bộ | Theo dõi từng lớp trạng thái |
-| Ứng dụng khỏe là coi password mới dùng được | Pool cũ che lỗi | Kiểm tra xác thực mới |
-| Mặc định mọi engine hỗ trợ hai password | Kế hoạch chuyển đổi không thực hiện được | Xác minh khả năng thật |
-| Tạo tài khoản thứ hai rồi sao chép toàn quyền | Tăng đặc quyền và sai ngữ nghĩa danh tính | Kiểm tra role, ownership và nhu cầu |
-| Không kiểm kê backup và job | Lỗi xuất hiện muộn | Lập kế hoạch từng nhóm consumer |
-| Chỉ sửa runtime, bỏ template | Deploy sau khôi phục reference sai | Cập nhật nguồn cấu hình mong muốn |
-| Retry ngay sau timeout | Tăng số phiên bản lệch và mất dấu trạng thái | Đối soát trước khi thử lại |
-| Reset tài khoản tập trung như tài khoản local | Ảnh hưởng nhiều hệ thống | Xác định nguồn và phạm vi identity |
-| Dùng phiên cũ để xác minh | Không chứng minh lần đăng nhập mới | Kết nối mới đúng đường |
-| Đổi password là coi hết phiên và quyền | Hoạt động cũ hoặc grant vẫn còn | Quản lý phiên và quyền riêng |
-| Log câu lệnh có password | Tạo điểm lộ credential | Dùng cơ chế che dữ liệu và metadata |
-| Bỏ kiểm tra trust khi chẩn đoán | Có thể gửi credential tới sai đích | Sửa nguyên nhân tin cậy |
-| Đóng thay đổi khi còn consumer unknown | Báo vượt bằng chứng | Giữ phạm vi, owner và phần còn lại |
+| Changing only password field in vault | Target still accepts old credential | Execute and verify at exact source |
+| Treating change command success as done | Consumers or proxies out of sync | Track each state layer |
+| Healthy application means new password works | Old pool masks errors | Test fresh authentication |
+| Assuming every engine supports two passwords | Transition plan unworkable | Verify actual capabilities |
+| Creating second account and copying all privileges | Escalates privilege and blurs identity semantics | Check roles, ownership, and need |
+| Failing to inventory backups and jobs | Failures surface late | Plan per consumer group |
+| Fixing runtime only, skipping templates | Next deploy restores wrong reference | Update desired configuration source |
+| Retrying immediately after timeout | Increases diverging versions and loses state tracking | Reconcile before retrying |
+| Resetting centralized account like local account | Affects multiple systems | Identify identity source and scope |
+| Using old session to verify | Does not prove new login | New connection on proper path |
+| Treating password change as ending sessions and grants | Old activity or grants remain | Manage sessions and privileges separately |
+| Logging statements with passwords | Creates credential exposure | Use data masking and metadata |
+| Disabling trust checks during diagnostics | Risks sending credential to wrong target | Fix trust root cause |
+| Closing change with unknown consumers | Reports beyond evidence | Keep scope, owners, and remaining work |
 
-### 20.2. Bài tập
+### 20.2. Exercise
 
-Một tài khoản database được dùng bởi ứng dụng, proxy và job cuối tháng. PAM báo đổi password thành công. Ứng dụng không lỗi vì đang dùng pool cũ. Proxy nhận kết nối client mới nhưng chưa mở kết nối upstream mới. Job không có log gần đây. Template triển khai còn chứa reference trước rotation.
+A database account is used by an application, a proxy, and an end-of-month job. PAM reports the password change succeeded. The application shows no errors because it uses an old pool. The proxy accepts new client connections but has not opened new upstream connections. The job has no recent logs. Deployment templates still contain the pre-rotation reference.
 
-Hãy trả lời:
+Answer:
 
-1. Những tuyên bố nào chưa đủ bằng chứng?
-2. Cần kiểm tra các lớp xác thực nào của proxy?
-3. Vì sao lần deploy sau có thể gây sự cố?
-4. Có thể xác minh job ít chạy bằng cách nào trong phạm vi được phép?
-5. Nếu tác vụ thực tế timeout sau khi database đã đổi, vì sao không nên thử đổi ngay lần nữa?
-6. Cần gì để kết luận rotation hoàn tất theo phạm vi?
+1. Which claims lack sufficient evidence?
+2. Which authentication layers of the proxy must be checked?
+3. Why might the next deployment cause an incident?
+4. How can the infrequent job be verified within authorized scope?
+5. If the task actually timed out after the database changed, why not try changing it again immediately?
+6. What is needed to conclude rotation is complete within scope?
 
-Hướng phân tích:
+Analysis guidance:
 
-- Thành công của tác vụ và tình trạng ứng dụng chưa chứng minh mọi kết nối mới hoặc consumer đã dùng password mới.
-- Cần phân biệt client tới proxy và proxy tới nguồn xác thực database.
-- Nguồn cấu hình mong muốn có thể đưa reference cũ trở lại.
-- Cần một đường kiểm tra phù hợp khả năng job, hoặc công việc xác minh có owner và trạng thái rõ; không tự chạy tác vụ có tác động ngoài kế hoạch.
-- Retry mù có thể tạo thêm credential mới trong khi các thành phần chưa biết trạng thái trước.
-- Cần bằng chứng nguồn, vault, consumer, credential cũ, phiên và phần HA hoặc dự phòng đã cam kết.
+- Task success and application health do not prove new connections or all consumers use the new password.
+- Distinguish client-to-proxy from proxy-to-database authentication source.
+- Desired configuration sources can reintroduce the old reference.
+- An authorized check path matching job capabilities, or a planned verification task with clear owner and status, is needed; do not run impactful tasks outside plan.
+- Blind retries can generate additional new credentials while components lack clarity on prior state.
+- Evidence is needed across source, vault, consumers, old credential, sessions, and committed HA or standby parts.
 
-## 21. Các điểm cần nắm
+## 21. Key Takeaways
 
-Rotation database password là quá trình đồng bộ thay đổi giữa nguồn xác thực, vault, consumer, proxy và các nguồn cấu hình liên quan.
+Database password rotation is the synchronization of changes across authentication sources, vaults, consumers, proxies, and related configuration sources.
 
-Một lần đổi password thành công không tự chứng minh consumer đã chuyển, credential cũ đã mất hiệu lực hoặc phiên cũ đã đóng. Kết nối mới và tác vụ đại diện là những loại bằng chứng cần được thiết kế theo phạm vi.
+A successful password change does not prove consumers switched, the old credential lost validity, or old sessions closed. New connections and representative operations are evidence types that must be designed per scope.
 
-Khi xử lý lỗi, bắt đầu từ trạng thái thực tế, kiểm soát actor ghi đồng thời và đối soát trước khi retry. Chỉ báo hoàn tất những phần đã được xác minh, đồng thời giữ rõ owner và công việc của phần còn lại.
+When handling errors, start from actual state, control concurrent writers, and reconcile before retrying. Report completion only for verified parts while maintaining clear owners and work items for the remainder.

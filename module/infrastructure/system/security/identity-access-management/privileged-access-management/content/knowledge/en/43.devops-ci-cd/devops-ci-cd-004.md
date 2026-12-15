@@ -1,92 +1,92 @@
-# Short-lived deployment token
+# Short-Lived Deployment Token
 
-## 1. Vì sao quyền triển khai cần có thời hạn?
+## 1. Why Must Deployment Privileges Be Time-Bounded?
 
-Một pipeline triển khai có thể đổi image đang chạy, cấu hình dịch vụ, định tuyến lưu lượng hoặc phiên bản ứng dụng trong môi trường production. Đây là quyền truy cập đặc biệt: người giữ quyền có thể tác động trực tiếp tới tính sẵn sàng và tính toàn vẹn của hệ thống, dù họ không đăng nhập bằng tài khoản quản trị tương tác.
+A deployment pipeline can change running images, service configurations, traffic routing, or application versions in the production environment. This is a special form of access: anyone holding it can directly impact system availability and integrity, even without logging in via an interactive administrative account.
 
-Nếu quyền đó được biểu diễn bằng một token tồn tại nhiều tháng trong kho secret của CI/CD, token có thể tiếp tục sử dụng khi pipeline đã kết thúc, runner đã bị tái sử dụng hoặc người phụ trách đã chuyển nhóm. Mỗi lần token được sao chép sang một project khác còn làm phạm vi rủi ro tăng thêm.
+If that privilege is represented by a token sitting for months in a CI/CD secret store, the token can remain usable after the pipeline finishes, the runner is reused, or the maintainer changes teams. Every time the token is copied to another project, the risk scope expands further.
 
-**Short-lived deployment token** là thông tin xác thực cho phép một chủ thể triển khai thực hiện một tập hành động đã xác định trong một khoảng thời gian ngắn. Token được cấp theo nhu cầu của một lần chạy hoặc một tác vụ triển khai, thay vì được lưu sẵn để mọi pipeline dùng chung.
+A **short-lived deployment token** is authentication material allowing a deployment principal to execute a defined set of actions within a short time interval. The token is issued on demand for a single run or deployment task, rather than pre-stored for shared use across pipelines.
 
-Trong quản lý truy cập đặc quyền (PAM), mục tiêu không chỉ là rút ngắn hạn sử dụng. Thiết kế cần đồng thời trả lời:
+In Privileged Access Management (PAM), the objective is not merely shortening expiration. The design must simultaneously answer:
 
-- Ai hoặc workload nào đang xin quyền?
-- Quyền được cấp cho môi trường và tài nguyên nào?
-- Artifact nào được phép triển khai?
-- Hành động nào được phép thực hiện?
-- Khi nào quyền bắt đầu và kết thúc?
-- Có thể truy vết, dừng hoặc điều tra việc sử dụng quyền bằng cách nào?
+- Who or which workload is requesting privilege?
+- For which environment and resources is the privilege granted?
+- Which artifact is permitted to be deployed?
+- Which actions are allowed to be performed?
+- When does the privilege begin and end?
+- How can usage of the privilege be traced, halted, or investigated?
 
-Một token sống 5 phút nhưng có quyền quản trị toàn bộ hạ tầng vẫn tạo ra rủi ro lớn trong 5 phút đó. Thời hạn ngắn phải đi cùng least privilege, kiểm tra nguồn yêu cầu và bằng chứng sử dụng.
+A token living for 5 minutes that grants administrative control over the entire infrastructure still creates massive risk during those 5 minutes. Short duration must go hand in hand with least privilege, request-source verification, and usage evidence.
 
-## 2. Ba khái niệm cần tách biệt
+## 2. Three Concepts to Separate
 
-### 2.1. Danh tính của job
+### 2.1. Job Identity
 
-Danh tính job chứng minh yêu cầu đến từ một lần chạy cụ thể của hệ thống CI/CD. Ví dụ, nền tảng CI phát hành một bằng chứng danh tính có chữ ký cho job sau khi job bắt đầu.
+Job identity proves that a request originates from a specific run of the CI/CD system. For instance, the CI platform issues signed identity evidence for the job after the job starts.
 
-Bằng chứng này có thể chứa thông tin về project, workflow, nhánh, lần chạy và bên nhận dự kiến. Nó giúp broker nhận diện job nhưng không tự động chứng minh job được phép triển khai production.
+This evidence may contain information about project, workflow, branch, run, and intended recipient. It helps the broker identify the job, yet does not automatically prove the job is permitted to deploy to production.
 
-Đặc biệt, một chuỗi như tên nhánh hoặc tên môi trường do script tự gửi lên không có cùng mức tin cậy với claim được nền tảng CI xác thực. Ngay cả claim có chữ ký cũng chỉ có ý nghĩa trong giới hạn bảo đảm của bên phát hành.
+In particular, a string such as branch name or environment name self-submitted by a script does not carry the same trust level as claims attested by the CI platform. Even signed claims are meaningful only within the issuer's guarantees.
 
-### 2.2. Quyết định cho phép triển khai
+### 2.2. Deployment Authorization Decision
 
-Quyết định authorization kết hợp danh tính đã xác minh với chính sách:
+The authorization decision combines verified identity with policy:
 
 ~~~text
-Job thuộc project được phép
-AND workflow triển khai thuộc phiên bản đã được tin cậy
-AND nguồn chạy đáp ứng chính sách
-AND approval production còn hiệu lực
-AND artifact đúng digest đã được duyệt
-AND đích triển khai nằm trong phạm vi cho phép
-=> có thể cấp quyền triển khai giới hạn
+Job belongs to permitted project
+AND deployment workflow belongs to trusted revision
+AND run source satisfies policy
+AND production approval is still valid
+AND artifact matches approved digest
+AND deployment target is within allowed scope
+=> bounded deployment privilege may be granted
 ~~~
 
-Việc token danh tính có chữ ký hợp lệ mới trả lời một phần câu hỏi “đây là ai”. Nó chưa trả lời đầy đủ câu hỏi “được làm gì”.
+A identity token having a valid signature only partially answers "who is this?" It does not fully answer "what are they allowed to do?"
 
-### 2.3. Token hoặc phiên triển khai tại đích
+### 2.3. Token or Deployment Session at the Target
 
-Sau khi phê duyệt, hệ thống có thể cấp:
+After authorization, the system may issue:
 
-- Token được deployment gateway chấp nhận.
-- Credential tạm thời của nền tảng đích.
-- Phiên đặc quyền ngắn hạn để gọi API triển khai.
-- Một deployment handle để job theo dõi tác vụ do dịch vụ triển khai thực hiện.
+- A token accepted by a deployment gateway.
+- Temporary credentials for the target platform.
+- A short-lived privileged session to call deployment APIs.
+- A deployment handle for the job to track tasks executed by a deployment service.
 
-Các cơ chế này không tương đương về thu hồi, cách lưu giữ và phạm vi quyền. Ví dụ, gateway có thể kiểm tra một grant trong cơ sở dữ liệu ở mỗi request, trong khi một đích khác chỉ kiểm tra chữ ký và hạn dùng của token.
+These mechanisms are not equivalent in revocation, storage, and privilege scope. For example, a gateway might check a grant in a database on every request, whereas another target checks only token signature and expiration.
 
-Bài học này dùng mô hình **CI job → broker/PAM → deployment gateway → môi trường đích**. Đây là mô hình minh họa trung lập với nhà cung cấp; tên field, endpoint và policy bên dưới là quy ước của ví dụ, không phải cấu hình có thể áp dụng nguyên xi cho một sản phẩm.
+This lesson uses the model **CI job → broker/PAM → deployment gateway → target environment**. This is a vendor-neutral illustrative model; field names, endpoints, and policies below are example conventions, not drop-in configuration for a specific product.
 
-## 3. Token dài hạn và token ngắn hạn khác nhau ở đâu?
+## 3. How Do Long-Lived and Short-Lived Tokens Differ?
 
-| Khía cạnh | Token triển khai dài hạn dùng chung | Token ngắn hạn cấp theo job |
+| Aspect | Shared Long-Lived Deployment Token | Per-Job Short-Lived Token |
 |---|---|---|
-| Thời điểm có quyền | Quyền thường tồn tại cả khi không triển khai | Quyền chỉ được cấp khi đáp ứng điều kiện |
-| Danh tính trong audit | Dễ chỉ thấy một tài khoản dịch vụ chung | Có thể liên kết với project, job và lần chạy |
-| Phạm vi | Dễ tích lũy nhiều môi trường hoặc ứng dụng | Có thể giới hạn từng môi trường, dịch vụ, hành động |
-| Hậu quả khi bị lộ | Có thể kéo dài tới khi phát hiện và thu hồi | Việc dùng mới bị giới hạn bởi hạn dùng và cơ chế thu hồi |
-| Vận hành | Cần phân phối và luân chuyển secret dùng chung | Cần vận hành broker, policy và vòng đời credential |
-| Điểm yếu còn lại | Secret có thể bị sao chép, tái sử dụng | Token còn hiệu lực vẫn có thể bị lợi dụng |
+| When privilege exists | Privilege typically exists even when not deploying | Privilege is granted only when conditions are met |
+| Identity in audit | Easily shows only a generic service account | Can correlate to project, job, and run |
+| Scope | Easily accumulates across multiple environments or apps | Can be scoped per environment, service, and action |
+| Impact of exposure | Can persist until discovered and revoked | New usage is bounded by expiration and revocation mechanisms |
+| Operations | Requires distributing and rotating shared secrets | Requires operating broker, policy, and credential lifecycle |
+| Remaining weakness | Secret can be copied and reused | Token can still be abused while valid |
 
-Token ngắn hạn không loại bỏ nhu cầu bảo vệ runner. Nếu runner đã bị chiếm quyền tại thời điểm job được phép triển khai, mã độc trong cùng môi trường có thể xin hoặc sử dụng token hợp lệ.
+Short-lived tokens do not eliminate the need to protect runners. If a runner is compromised at the time a job is authorized to deploy, malicious code in the same environment can request or use valid tokens.
 
-Lợi ích chính là giảm quyền thường trực, thu hẹp khoảng thời gian có thể sử dụng credential và tăng khả năng gắn quyền với ngữ cảnh triển khai cụ thể.
+The main benefits are reducing standing privilege, narrowing the window during which credentials can be used, and strengthening binding between privileges and specific deployment context.
 
-## 4. Kiến trúc và ranh giới tin cậy
+## 4. Architecture and Trust Boundaries
 
-Một thiết kế có thể phân chia trách nhiệm như sau:
+A design can divide responsibilities as follows:
 
-| Thành phần | Trách nhiệm chính | Điều không nên mặc định tin |
+| Component | Primary Responsibility | What Should Not Be Implicitly Trusted |
 |---|---|---|
-| Nền tảng CI | Xác thực workload và phát hành bằng chứng danh tính | Mọi workflow trong cùng project đều an toàn |
-| Policy engine | Đánh giá điều kiện cấp quyền | Giá trị môi trường do script tự khai là đã được duyệt |
-| Broker hoặc PAM | Cấp grant/token, ghi audit, quản lý vòng đời | Runner sẽ tự hủy token đúng lúc |
-| Deployment gateway | Kiểm tra quyền tại thời điểm gọi và ràng buộc request | Có token hợp lệ là được đổi mọi dịch vụ |
-| Hệ thống đích | Thực thi quyền giới hạn của identity tại đích | Gateway phía trước thay thế được mọi kiểm soát tại đích |
-| Audit store | Lưu quan hệ giữa approval, token và deployment | Log do runner gửi lên luôn đầy đủ và không thể sửa |
+| CI platform | Authenticate workload and issue identity evidence | That every workflow in the same project is safe |
+| Policy engine | Evaluate grant conditions | Environment values self-declared by scripts as approved |
+| Broker or PAM | Issue grants/tokens, record audit, manage lifecycle | That the runner will destroy tokens on time |
+| Deployment gateway | Check permissions at call time and constrain requests | That holding a valid token permits changing any service |
+| Target system | Enforce scoped permissions of target identity | That an upstream gateway replaces all target-side controls |
+| Audit store | Store relationships between approval, token, and deployment | That runner-submitted logs are always complete and immutable |
 
-Luồng điển hình:
+Typical flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -95,33 +95,33 @@ sequenceDiagram
     participant B as Broker / PAM
     participant A as Approval / Policy
     participant G as Deployment gateway
-    participant T as Môi trường đích
+    participant T as Target environment
 
-    J->>I: Xin bằng chứng danh tính cho broker
-    I-->>J: Bằng chứng danh tính ngắn hạn
-    J->>B: Xin quyền cho release và môi trường
-    B->>B: Xác minh issuer, audience, thời gian, nguồn job
-    B->>A: Kiểm tra approval và policy
-    A-->>B: Cho phép phạm vi cụ thể
-    B-->>J: Deployment token và thông tin hết hạn
-    J->>G: Gửi yêu cầu triển khai với token
-    G->>G: Kiểm tra token, grant và request
-    G->>T: Thực hiện hành động đã được cho phép
-    T-->>G: Kết quả hoặc operation ID
-    G-->>J: Deployment ID và trạng thái
-    J->>B: Báo kết thúc hoặc yêu cầu đóng grant
+    J->>I: Request identity evidence for broker
+    I-->>J: Short-lived identity evidence
+    J->>B: Request privilege for release and environment
+    B->>B: Verify issuer, audience, times, job origin
+    B->>A: Check approval and policy
+    A-->>B: Permit specific scope
+    B-->>J: Deployment token and expiration info
+    J->>G: Send deployment request with token
+    G->>G: Verify token, grant, and request
+    G->>T: Execute permitted action
+    T-->>G: Result or operation ID
+    G-->>J: Deployment ID and status
+    J->>B: Report completion or request grant closure
 ~~~
 
-Điểm quan trọng là broker và gateway cùng kiểm tra nhưng kiểm tra ở hai thời điểm khác nhau. Điều kiện đúng lúc cấp token có thể không còn đúng lúc sử dụng: approval bị hủy, job bị cancel hoặc môi trường đã bị khóa do sự cố.
+Crucially, both the broker and the gateway check conditions, yet they check at two different points in time. Conditions valid when the token is issued may no longer hold when it is used: approval may be revoked, the job canceled, or the environment locked due to an incident.
 
-Nếu gateway giữ một credential nền có quyền rộng và dài hạn, việc phát token ngắn hạn cho CI chỉ giải quyết rủi ro ở phía CI. Credential nền đó vẫn cần được kiểm kê, bảo vệ, giới hạn và luân chuyển; khi có thể, nên dùng identity của workload hoặc credential tạm thời ở chính đích.
+If the gateway holds a broad, long-lived underlying credential, issuing short-lived tokens to CI only resolves risk on the CI side. That underlying credential still needs inventory, protection, scoping, and rotation; whenever possible, use workload identity or temporary credentials at the target itself.
 
-## 5. Ràng buộc token với một ngữ cảnh triển khai
+## 5. Binding Tokens to a Deployment Context
 
-Một authorization grant tốt cần mô tả rõ phạm vi. Ví dụ:
+A good authorization grant explicitly defines its scope. Example:
 
 ~~~yaml
-# Mô hình policy minh họa, không phải schema của một sản phẩm.
+# Illustrative policy model, not a specific product schema.
 deploymentGrant:
   workload:
     projectId: payments-service
@@ -147,129 +147,129 @@ deploymentGrant:
     purpose: approved-release
 ~~~
 
-Mỗi nhóm ràng buộc giải quyết một loại rủi ro:
+Each constraint group addresses a specific risk category:
 
-- **Workload:** ngăn job ở project hoặc workflow khác xin cùng quyền.
-- **Target:** ngăn token production của một dịch vụ dùng cho dịch vụ khác.
-- **Release:** ngăn đổi artifact sau khi đã được phê duyệt.
-- **Actions:** ngăn deployment token được dùng để tạo user, đổi IAM hoặc đọc toàn bộ secret.
-- **Lifetime:** giới hạn thời gian credential còn được chấp nhận.
-- **Audit:** tạo liên kết giữa lý do nghiệp vụ và hành động kỹ thuật.
+- **Workload:** prevents jobs in other projects or workflows from claiming the same privilege.
+- **Target:** prevents a production token for one service from being used on another service.
+- **Release:** prevents swapping the artifact after approval.
+- **Actions:** prevents a deployment token from creating users, changing IAM, or reading all secrets.
+- **Lifetime:** bounds how long the credential remains accepted.
+- **Audit:** links business justification to technical action.
 
-Không phải hệ thống đích nào cũng hỗ trợ ràng buộc artifact digest trong token. Nếu đích chỉ hỗ trợ scope theo namespace, gateway hoặc dịch vụ triển khai phải đối chiếu digest ở mỗi yêu cầu triển khai. Một claim chỉ được ghi vào token nhưng không có thành phần nào kiểm tra thì không tạo ra kiểm soát thực tế.
+Not every target system supports binding artifact digests inside tokens. If the target only supports namespace-level scoping, the gateway or deployment service must verify the digest on every deployment request. A claim written into a token without any component enforcing it creates no real control.
 
-Tương tự, token mang trường runId không tự khiến người cầm token trở thành đúng job đó. Nếu đây là bearer token, bất kỳ ai chiếm được token có thể sử dụng trong phạm vi mà nơi nhận cho phép. Muốn ràng buộc với bên gửi cần thêm cơ chế được hệ thống hỗ trợ, như khóa chứng minh quyền sở hữu hoặc kênh xác thực workload, cùng cách bảo vệ khóa phù hợp.
+Similarly, a token carrying a `runId` field does not by itself make the bearer that exact job. If it is a bearer token, anyone capturing it can use it within the scope accepted by the receiver. Binding to the sender requires additional platform-supported mechanisms, such as proof-of-possession keys or workload authentication channels, alongside proper key protection.
 
-## 6. Cấp token: xác minh gì trước khi ký?
+## 6. Issuing Tokens: What to Verify Before Signing?
 
-### 6.1. Xác minh bằng chứng danh tính
+### 6.1. Verifying Identity Evidence
 
-Broker cần áp dụng quy tắc dành cho loại bằng chứng đang dùng, thay vì chỉ giải mã payload rồi đọc tên project. Với bằng chứng có chữ ký, các kiểm tra thường bao gồm:
+The broker must apply verification rules tailored to the evidence type in use, rather than merely decoding a payload to read a project name. For signed evidence, checks typically include:
 
-1. Issuer thuộc tập tin cậy và khóa xác minh đến từ cấu hình tin cậy.
-2. Chữ ký hợp lệ với thuật toán được cho phép.
-3. Audience đúng broker hoặc dịch vụ nhận dự kiến.
-4. Thời điểm phát hành, bắt đầu hiệu lực và hết hạn đáp ứng chính sách.
-5. Subject và các claim nguồn khớp workload được phép.
-6. Các claim cần cho quyết định thực sự có mặt và có ngữ nghĩa đã được xác định.
+1. Issuer belongs to the trusted set and verification keys come from trusted configuration.
+2. Signature is valid under permitted algorithms.
+3. Audience matches the intended broker or receiving service.
+4. Issued-at, not-before, and expiration times satisfy policy.
+5. Subject and source claims match an allowed workload.
+6. Claims required for authorization are actually present with defined semantics.
 
-Không lấy địa chỉ khóa xác minh tùy ý từ dữ liệu do bên gọi kiểm soát. Việc một token tự tuyên bố issuer hoặc đưa ra URL chứa khóa không đủ để tạo quan hệ tin cậy.
+Do not fetch verification keys from an arbitrary address supplied by caller-controlled data. A token declaring its own issuer or supplying a key URL is insufficient to establish trust.
 
-Nếu dùng JWT, cần phân biệt xác minh chữ ký với authorization. Việc đọc được JSON của JWT không chứng minh token hợp lệ; chữ ký hợp lệ cũng chưa chứng minh request được phép thay đổi production.
+If using JWTs, distinguish signature verification from authorization. Being able to parse JWT JSON does not prove the token is valid; a valid signature also does not prove the request is authorized to change production.
 
-### 6.2. Xác minh nguồn chạy và approval
+### 6.2. Verifying Run Source and Approval
 
-Đối với production, policy có thể yêu cầu workflow tin cậy, nhánh được bảo vệ và bước approval phù hợp với mức rủi ro. Không nên chỉ kiểm tra tên nhánh:
+For production, policy may require a trusted workflow, protected branch, and risk-appropriate approval step. Do not check branch name alone:
 
-- Pull request từ nguồn không tin cậy có thể chạy code khác với nhánh đích.
-- Workflow có thể checkout hoặc gọi script do người gửi thay đổi.
-- Dependency hoặc action không được cố định phiên bản có thể đổi sau khi workflow được duyệt.
-- Runner dùng chung có thể còn dữ liệu hoặc tiến trình của job trước.
-- Artifact được deploy có thể khác artifact đã build và kiểm tra.
+- Pull requests from untrusted sources can run code different from the target branch.
+- Workflows can check out or invoke scripts modified by the submitter.
+- Unpinned dependencies or actions can change after a workflow is reviewed.
+- Shared runners may retain leftover data or processes from prior jobs.
+- The deployed artifact may differ from the built and tested artifact.
 
-Approval nên gắn với tập dữ liệu bất biến hoặc được xác minh lại: release ID, artifact digest, môi trường và dịch vụ. Một approval “cho phép chạy pipeline” quá chung có thể bị tái sử dụng cho mục tiêu khác.
+Approval should bind to immutable data or be re-verified: release ID, artifact digest, environment, and service. An overly broad approval to "allow pipeline execution" can be reused for other targets.
 
-Broker phải có nguồn đáng tin cậy cho trạng thái approval. Không chấp nhận trường approved: true do job tự gửi như bằng chứng phê duyệt.
+The broker must have a trusted source for approval status. Never accept a self-submitted `approved: true` field from the job as approval proof.
 
-### 6.3. Cấp quyền vừa đủ
+### 6.3. Granting Just-Enough Privilege
 
-Role của deployment identity cần được thiết kế theo hành động thực tế. Ví dụ, pipeline cập nhật image của payment-api không nhất thiết cần:
+The deployment identity's role must be designed around actual actions. For example, a pipeline updating the `payment-api` image does not necessarily need to:
 
-- Quản trị cluster.
-- Tạo identity hoặc gán role.
-- Đọc secret của namespace khác.
-- Sửa policy của broker.
-- Vô hiệu hóa audit.
+- Administer the cluster.
+- Create identities or assign roles.
+- Read secrets from other namespaces.
+- Edit broker policies.
+- Disable auditing.
 
-Nếu hành động deploy có thể thay service account, mount secret hoặc chạy image tùy ý, khả năng leo thang có thể lớn hơn tên quyền “deploy” thể hiện. Least privilege phải xét hiệu lực của tài nguyên có thể sửa, không chỉ tên API được gọi.
+If the deploy action can change service accounts, mount secrets, or run arbitrary images, escalation capability can exceed what the "deploy" permission name implies. Least privilege must evaluate the effective reach of modifiable resources, not merely the API name invoked.
 
-Khi hệ thống chỉ cung cấp role rộng, có thể dùng dịch vụ triển khai nhận yêu cầu khai báo hẹp, đối chiếu policy và thực hiện thay job. Credential rộng của dịch vụ đó vẫn là một tài sản đặc quyền cần quản lý riêng.
+When a system provides only broad roles, a deployment service accepting narrow declarative requests, checking policy, and acting on the job's behalf can be used. That service's broad credential remains a privileged asset requiring separate governance.
 
-## 7. Thiết kế hạn dùng phù hợp với công việc
+## 7. Designing Lifetimes Fit for the Work
 
-### 7.1. Thời điểm cấp ảnh hưởng tới mức phơi lộ
+### 7.1. Issuance Timing Affects Exposure
 
-Nên cấp token gần thời điểm sử dụng. Nếu pipeline có 20 phút build, 10 phút kiểm tra và 2 phút gửi yêu cầu triển khai, cấp token production ngay từ đầu làm quyền tồn tại trong nhiều bước không cần quyền đó.
+Tokens should be issued close to time of use. If a pipeline spends 20 minutes building, 10 minutes testing, and 2 minutes submitting a deployment request, issuing production tokens upfront leaves privileges exposed across steps that do not need them.
 
-Một thứ tự hợp lý là:
+A sensible sequence is:
 
 ~~~text
-Build → kiểm tra → xác nhận artifact → approval
-→ nhận danh tính job → xin token → gửi deployment
-→ theo dõi kết quả bằng quyền đọc phù hợp → đóng grant
+Build → test → confirm artifact → approval
+→ obtain job identity → request token → submit deployment
+→ monitor outcome with scoped read access → close grant
 ~~~
 
-Nếu có khoảng chờ approval kéo dài, nên xin token sau khoảng chờ đó. Không giải quyết việc token hết hạn trong hàng đợi bằng cách cấp một token sống suốt cả ngày.
+If there is a long wait for approval, request the token after the wait. Do not solve queue expiration by issuing a token that lives all day.
 
-### 7.2. TTL là quyết định theo thao tác
+### 7.2. TTL Is an Operation-Specific Decision
 
-TTL cần đủ cho việc chuẩn bị kết nối, gửi request và các lần thử lại nằm trong chính sách. Không có một giá trị cố định phù hợp với mọi môi trường.
+TTL must cover connection setup, request transmission, and policy-permitted retries. There is no single fixed value suitable for every environment.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Công việc | Cách cấp quyền có thể phù hợp |
+| Task | Potentially Suitable Privilege Approach |
 |---|---|
-| Gửi một yêu cầu rollout mất vài giây | Token ngắn cho quyền tạo deployment |
-| Theo dõi rollout trong nhiều phút | Handle hoặc token chỉ đọc dành cho deployment đó |
-| Rollout gồm nhiều bước thay đổi có ghi | Mỗi bước xin quyền trong cùng một grant có hạn tổng |
-| Công việc chờ operator phê duyệt | Chờ trước, cấp token sau khi approval hợp lệ |
-| Tác vụ migration đặc quyền kéo dài | Thiết kế phiên riêng, timeout và khả năng dừng theo rủi ro |
+| Submitting a rollout request taking seconds | Short token for deployment-create permission |
+| Monitoring a rollout over several minutes | Handle or read-only token scoped to that deployment |
+| Multi-step rollout with write actions | Each step requests privilege under one grant with overall cap |
+| Task waiting for operator approval | Wait first, issue token after valid approval |
+| Long-running privileged migration | Dedicated session design, timeouts, and risk-based stop controls |
 
-Ví dụ token 300 giây trong bài chỉ nhằm minh họa. Giá trị thực tế cần dựa trên thời gian vận hành đo được, khả năng cấp lại và hậu quả khi credential bị sử dụng sai.
+The 300-second token example in this lesson is illustrative only. Real values must derive from measured operational durations, reissuance capability, and impact of credential misuse.
 
-### 7.3. Không nhầm token hết hạn với deployment dừng
+### 7.3. Do Not Confuse Token Expiration with Deployment Halting
 
-Giả sử gateway nhận request lúc 09:00:10, token hết hạn lúc 09:05:00 và rollout kết thúc lúc 09:08:00.
+Suppose the gateway receives a request at 09:00:10, the token expires at 09:05:00, and the rollout finishes at 09:08:00.
 
-Nếu token chỉ dùng để chấp nhận request ban đầu, việc token hết hạn lúc 09:05 không tự động dừng rollout đã được chấp nhận. Đây có thể là hành vi đúng của dịch vụ bất đồng bộ.
+If the token is only used to accept the initial request, token expiration at 09:05 does not automatically stop the accepted rollout. This may be correct behavior for an asynchronous service.
 
-Cần xác định riêng:
+Separately define:
 
-- Hạn chót được gửi hoặc chấp nhận hành động mới.
-- Hạn của grant triển khai tổng thể.
-- Thời gian tối đa operation được chạy.
-- Điều kiện được phép tiếp tục từng bước.
-- Cơ chế cancel hoặc rollback operation.
+- Deadline to submit or accept new actions.
+- Lifetime of the overall deployment grant.
+- Maximum duration an operation may run.
+- Conditions permitting continuation of individual steps.
+- Mechanisms to cancel or roll back an operation.
 
-Nếu yêu cầu là “sau khi approval bị thu hồi không được thực hiện bước ghi tiếp theo”, bộ điều phối cần kiểm tra lại trạng thái trước từng bước có tác động. Chỉ kiểm tra token lúc nhận request đầu tiên không đáp ứng yêu cầu đó.
+If the requirement is "once approval is revoked, no subsequent write step may execute," the orchestrator must re-check status before each impactful step. Checking the token only when receiving the first request does not meet that requirement.
 
-### 7.4. Gia hạn cần giới hạn tổng
+### 7.4. Renewals Require an Overall Cap
 
-Một chuỗi token 5 phút có thể tạo ra quyền liên tục nhiều giờ nếu job được gia hạn vô hạn. Do đó cần phân biệt thời hạn token và cửa sổ quyền tổng.
+A chain of 5-minute tokens can create continuous privileges lasting many hours if the job can renew infinitely. Therefore, distinguish single-token lifetime from the overall privilege window.
 
 ~~~text
-Hạn token mới <= thời điểm hiện tại + TTL tối đa cho một token
-Hạn token mới <= thời điểm kết thúc grant
-Hạn token mới <= hạn approval theo chính sách
+New token expiry <= current time + max TTL per token
+New token expiry <= grant end time
+New token expiry <= approval deadline per policy
 ~~~
 
-Nếu credential tại đích có vòng đời độc lập, broker phải giới hạn vòng đời đó theo grant hoặc quản lý việc đóng phiên tương ứng. Việc cho phép credential tại đích sống lâu hơn bằng chứng danh tính ban đầu có thể là một quyết định hợp lệ của giao thức, nhưng phải có giới hạn và audit rõ ràng.
+If target-side credentials have an independent lifecycle, the broker must bound that lifecycle to the grant or manage corresponding session closure. Allowing target credentials to outlive the initial identity evidence can be a valid protocol choice, yet requires explicit limits and audit.
 
-Mỗi lần cấp lại cần kiểm tra job, approval, môi trường và policy hiện tại. Không tự động nâng TTL hoặc bỏ qua kiểm tra vì hệ thống đang deploy dở.
+Each reissuance must re-check the current job, approval, environment, and policy. Do not automatically raise TTL or skip checks simply because a deployment is partway through.
 
-## 8. Hợp đồng token và kiểm tra tại nơi sử dụng
+## 8. Token Contract and Verification at Point of Use
 
-Một payload khái niệm có thể có dạng:
+A conceptual payload might look like:
 
 ~~~json
 {
@@ -288,48 +288,48 @@ Một payload khái niệm có thể có dạng:
 }
 ~~~
 
-Đây là dữ liệu minh họa, không phải token thực và không quy định rằng hệ thống bắt buộc dùng JWT. Với opaque token, các thuộc tính tương tự có thể nằm ở phía máy chủ và được tra cứu qua cơ chế xác minh token.
+This is illustrative data, not a real token, and does not mandate JWT usage. With opaque tokens, similar attributes can reside server-side and be looked up via token introspection.
 
-Tại gateway, cần kiểm tra cả tính hợp lệ của token lẫn sự phù hợp giữa token và request:
+At the gateway, verify both token validity and alignment between token and request:
 
 ~~~text
-Xác minh token và kiểu token được chấp nhận
-Kiểm tra audience, thời gian, issuer và phạm vi
-Kiểm tra grant chưa bị đóng hoặc thu hồi theo thiết kế
-Đối chiếu môi trường, dịch vụ, digest và hành động với request
-Áp dụng idempotency và chính sách chống phát lại cần thiết
-Ghi sự kiện chấp nhận hoặc từ chối
-Thực hiện đúng hành động đã được cho phép
+Verify token and accepted token type
+Check audience, timestamps, issuer, and scope
+Check grant has not been closed or revoked per design
+Match environment, service, digest, and action against request
+Apply idempotency and required replay-protection policies
+Log allow or deny event
+Execute exact permitted action
 ~~~
 
-Nếu request gửi environment=production nhưng token chỉ cho staging, phải từ chối. Không tự chọn role mạnh hơn, không tự sửa token và không coi môi trường trong URL là lý do bỏ qua scope.
+If a request specifies `environment=production` while the token only permits `staging`, reject it. Never auto-select a stronger role, alter the token, or treat the environment in a URL as a reason to bypass scope.
 
-Khi có nhiều nơi kiểm tra, cần tránh cách diễn giải khác nhau. Ví dụ, broker coi actions là danh sách hành động chính xác nhưng gateway lại xử lý chúng như prefix, vô tình cho phép nhiều API hơn.
+When multiple components verify tokens, avoid divergent interpretations. For instance, if the broker treats `actions` as exact action names while the gateway treats them as prefixes, unintended APIs may be permitted.
 
-Đối với thời gian, máy chủ cần đồng bộ đồng hồ và có chính sách dung sai nhỏ đã xác định. Dung sai không nên bị tăng tùy tiện để che lỗi vận hành; ở ranh giới hạn dùng phải hiểu dung sai đang ảnh hưởng tới khoảng thời gian chấp nhận token như thế nào.
+Regarding time, servers must synchronize clocks and enforce a small defined tolerance. Tolerance should not be arbitrarily expanded to mask operational errors; at expiration boundaries, understand how tolerance affects the effective token acceptance window.
 
-## 9. Chống phát lại và thiết kế retry
+## 9. Replay Protection and Retry Design
 
-### 9.1. TTL ngắn không làm bearer token thành token dùng một lần
+### 9.1. Short TTL Does Not Make a Bearer Token Single-Use
 
-Một bearer token còn hiệu lực có thể được gửi lại. Trường jti hoặc token ID giúp định danh và audit, nhưng bản thân trường đó không ngăn phát lại.
+A valid bearer token can be replayed. A `jti` or token ID field helps identification and auditing, yet by itself does not prevent replay.
 
-Muốn có quyền dùng một lần, nơi nhận phải theo dõi trạng thái sử dụng và tiêu thụ quyền theo cách nguyên tử. Trong môi trường nhiều replica, các replica cần thống nhất được trạng thái đó. Nếu mỗi replica chỉ lưu trong bộ nhớ riêng, một token có thể được chấp nhận nhiều lần ở các replica khác nhau.
+To achieve single-use privilege, the receiver must track usage state and consume privilege atomically. In multi-replica environments, replicas must synchronize that state. If each replica keeps state only in local memory, a token can be accepted multiple times across different replicas.
 
-Một lựa chọn khác là không phát bearer token ra runner: job gửi yêu cầu tới broker, broker thực hiện deployment trong phạm vi hẹp và trả lại deployment handle. Khi đó vẫn cần xác thực yêu cầu, kiểm soát replay và bảo vệ credential của broker.
+Another option is not handing bearer tokens to the runner: the job sends a request to the broker, the broker executes the tightly scoped deployment and returns a deployment handle. Even then, requests must be authenticated, replay controlled, and broker credentials protected.
 
-### 9.2. Retry cần biết request trước đã được nhận chưa
+### 9.2. Retries Need to Know Whether the Prior Request Was Received
 
-Tình huống thường gặp:
+Common scenario:
 
-1. Job gửi request tạo deployment.
-2. Gateway đã nhận và bắt đầu thực hiện.
-3. Kết nối bị đứt trước khi job nhận response.
-4. Job gửi lại request.
+1. Job sends create-deployment request.
+2. Gateway receives it and starts execution.
+3. Connection drops before the job receives a response.
+4. Job resends the request.
 
-Nếu mỗi request tạo một deployment mới, retry có thể tạo tác động trùng. Token dùng một lần nhưng không hỗ trợ đọc lại kết quả cũng có thể khiến job không biết deployment trước đã diễn ra hay chưa.
+If every request creates a new deployment, retries can create duplicate side effects. Single-use tokens without status-read support can also leave the job unable to tell whether the prior deployment occurred.
 
-Vì vậy nên có idempotency key gắn với deployment và nội dung yêu cầu:
+Thus, use an idempotency key bound to the deployment and request payload:
 
 ~~~text
 Idempotency-Key: dep-219-create-v1
@@ -342,67 +342,67 @@ Request binding:
   operation   = deployment.create
 ~~~
 
-Gateway có thể trả lại operation đã tạo khi nhận cùng key và cùng nội dung. Nếu cùng key nhưng digest hoặc đích khác, gateway cần từ chối thay vì diễn giải thành một yêu cầu mới.
+The gateway can return the already-created operation when receiving the same key and matching contents. If the same key arrives with a different digest or target, the gateway must reject it rather than treating it as a fresh request.
 
-Việc ghi nhận idempotency key và chấp nhận tác động cần phối hợp để tránh hai request đồng thời cùng được thực hiện. Nếu hệ thống đích không hỗ trợ giao dịch chung với gateway, thiết kế phải xử lý trạng thái trung gian và đối soát; một bảng key riêng không tự bảo đảm đúng một lần thực thi ở đích.
+Recording idempotency keys and accepting side effects must be coordinated so two concurrent requests do not both execute. If the target system does not share a transaction with the gateway, the design must handle intermediate states and reconciliation; a separate key table alone does not guarantee exactly-once execution at the target.
 
-### 9.3. Retry không phải đường vòng authorization
+### 9.3. Retry Is Not an Authorization Bypass
 
-Idempotency giải quyết trùng tác động, không cấp lại quyền. Chính sách phải xác định rõ trường hợp token cũ đã hết hạn:
+Idempotency resolves duplicate side effects, not re-authorization. Policy must clarify handling when the prior token has expired:
 
-- Job có thể xin token mới sau khi được đánh giá lại để tiếp tục một yêu cầu chưa được chấp nhận.
-- Job có thể dùng quyền đọc giới hạn để tra cứu kết quả của operation đã được chấp nhận.
-- Job không được dùng idempotency key như một mật khẩu thay thế token.
-- Việc gửi lại nội dung khác phải qua quyết định authorization mới.
+- The job may request a new token after re-evaluation to continue an unaccepted request.
+- The job may use scoped read access to look up the outcome of an already-accepted operation.
+- The job must not use an idempotency key as a password substitute for a token.
+- Resubmitting altered contents must undergo a fresh authorization decision.
 
-Một idempotency key không nên là bí mật duy nhất để truy cập thông tin deployment.
+An idempotency key should not be the sole secret protecting access to deployment status.
 
-## 10. Sử dụng token trong pipeline mà hạn chế lộ lọt
+## 10. Using Tokens in Pipelines While Minimizing Exposure
 
-### 10.1. Giữ token trong bước có quyền
+### 10.1. Keep Tokens Inside the Privileged Step
 
-Đặt bước xin token và bước gửi deployment trong phạm vi nhỏ nhất. Không truyền token qua build artifact, output công khai, cache hoặc nhiều job nếu không có nhu cầu đã được đánh giá.
+Place token retrieval and deployment submission within the smallest possible scope. Do not pass tokens across build artifacts, public outputs, caches, or multiple jobs without an assessed need.
 
-Các lựa chọn lưu giữ có đánh đổi riêng:
+Storage options carry distinct trade-offs:
 
-| Cách giữ token | Rủi ro cần xét |
+| Token Holding Method | Risks to Consider |
 |---|---|
-| Trong bộ nhớ tiến trình | Tiến trình bị chiếm quyền hoặc dump vẫn có thể lộ |
-| Biến môi trường | Có thể bị tiến trình con kế thừa hoặc xuất hiện trong thông tin chẩn đoán |
-| File tạm với quyền truy cập hạn chế | Có thể tồn tại trên disk hoặc trong snapshot nếu cleanup không đủ |
-| Kênh của credential helper | Cần tin cậy helper và kiểm soát bên có thể gọi |
-| Broker giữ token, job nhận handle | Giảm số nơi thấy token nhưng broker trở thành thành phần đặc quyền |
+| In process memory | Compromised process or memory dump can still expose it |
+| Environment variable | Can be inherited by child processes or appear in diagnostics |
+| Temp file with restricted permissions | Can persist on disk or snapshots if cleanup fails |
+| Credential helper channel | Helper must be trusted and callers restricted |
+| Broker holds token, job gets handle | Reduces places seeing token, yet broker becomes privileged component |
 
-Không có lựa chọn nào thay thế cách ly workload. Runner đặc quyền, mount socket quản trị hoặc cho phép job khác đọc cùng filesystem có thể làm các biện pháp trên mất hiệu lực.
+No option replaces workload isolation. Privileged runners, mounted administrative sockets, or allowing other jobs to read the same filesystem can defeat all of the above measures.
 
-### 10.2. Tránh đưa token vào nơi thường được ghi log
+### 10.2. Avoid Placing Tokens in Commonly Logged Locations
 
-Không đưa token vào URL, query string, tên artifact hoặc tham số dòng lệnh nếu có thể tránh. Log shell, log HTTP, reverse proxy và dữ liệu chẩn đoán có thể ghi lại các vị trí này.
+Avoid placing tokens in URLs, query strings, artifact names, or command-line arguments whenever possible. Shell logs, HTTP logs, reverse proxies, and diagnostic dumps can capture these locations.
 
-Ngay cả khi CI có tính năng che secret, không nên dựa hoàn toàn vào nó. Token có thể bị mã hóa, chia nhỏ, biến đổi hoặc xuất hiện ở một hệ thống log chưa biết giá trị để che.
+Even when CI features secret masking, do not rely on it completely. Tokens can be encoded, split, transformed, or logged by a system unaware of the value to mask.
 
-Với HTTP, credential thường đi qua header được dịch vụ thiết kế cho authentication. Client và hệ thống trung gian vẫn cần được cấu hình để không ghi giá trị header đó.
+For HTTP, credentials normally travel in headers designated for authentication. Clients and intermediaries must still be configured not to log those header values.
 
-Không chép token vào báo lỗi. Khi cần hỗ trợ, dùng grant ID, deployment ID, token reference và error code để đối soát.
+Never copy tokens into error reports. For troubleshooting, use grant ID, deployment ID, token reference, and error code for correlation.
 
-### 10.3. Giảm thời gian lưu và xử lý cleanup
+### 10.3. Reduce Retention Time and Handle Cleanup
 
-Sau khi gửi deployment, nếu các bước tiếp theo chỉ cần quyền đọc thì không tiếp tục giữ token có quyền ghi.
+After submitting a deployment, if subsequent steps require only read permission, do not continue holding a write-privileged token.
 
-Cleanup ở phía runner có thể đóng client, xóa file tạm và ngừng truyền credential cho bước sau. Tuy nhiên:
+Runner-side cleanup can close clients, delete temp files, and stop passing credentials to subsequent steps. However:
 
-- Xóa file không bảo đảm mọi bản sao trong cache, snapshot hoặc vùng lưu trữ đều biến mất.
-- Gán biến thành rỗng không bảo đảm xóa toàn bộ bản sao trong bộ nhớ runtime.
-- Job bị kill có thể không chạy được khối cleanup.
-- Runner bị chiếm quyền có thể đã sao chép token trước khi cleanup.
+- Deleting files does not guarantee all copies in caches, snapshots, or storage disappear.
+- Clearing variables does not guarantee erasing all copies in runtime memory.
+- Killed jobs may not execute cleanup blocks.
+- A compromised runner may have copied the token prior to cleanup.
 
-Do đó expiry và đóng grant ở phía máy chủ là lớp kiểm soát độc lập. Không coi cleanup thành công trên runner là bằng chứng token chưa từng bị lộ.
+Therefore, server-side expiration and grant closure are independent control layers. Never treat successful runner cleanup as proof a token was never exposed.
 
-## 11. Ví dụ một lần triển khai có kiểm soát
+## 11. Example of a Controlled Deployment
 
-Giả sử nhóm Payments muốn triển khai payment-api lên production. Pipeline đã build artifact, kiểm tra và nhận approval cho digest cụ thể.
+Suppose the Payments team wants to deploy `payment-api` to production. The pipeline has built the artifact, verified checks, and obtained approval for a specific digest.
 
-### 11.1. Yêu cầu cấp quyền
+### 11.1. Privilege Grant Request
 
 ~~~http
 POST /deployment-grants
@@ -420,11 +420,11 @@ Content-Type: application/json
 }
 ~~~
 
-Broker không tin các field trên chỉ vì chúng xuất hiện trong JSON. Broker xác minh danh tính job, tra release và approval qua nguồn tin cậy, rồi lấy giao giữa quyền job được phép, quyền approval cho phép và quyền request yêu cầu.
+The broker does not trust these fields simply because they appear in JSON. The broker verifies the job identity, looks up the release and approval via trusted sources, and takes the intersection of permissions allowed to the job, permissions allowed by approval, and permissions requested.
 
-Thời hạn thực cấp có thể ngắn hơn thời hạn job yêu cầu. Nếu request vượt phạm vi, cách xử lý phải được xác định rõ; không âm thầm cấp quyền rộng hơn để pipeline chạy được.
+The granted lifetime may be shorter than requested. If a request exceeds allowed scope, handling must be clearly defined; never silently grant broader privileges just so the pipeline succeeds.
 
-Response giả định:
+Hypothetical response:
 
 ~~~json
 {
@@ -436,9 +436,9 @@ Response giả định:
 }
 ~~~
 
-Pipeline dùng thông tin hết hạn do server cấp để quản lý việc sử dụng token, không tự cho rằng token có đúng 300 giây còn lại khi bắt đầu gọi.
+The pipeline uses the server-issued expiration to manage token usage, rather than assuming it has a full 300 seconds left when starting calls.
 
-### 11.2. Gửi yêu cầu triển khai
+### 11.2. Submitting Deployment Request
 
 ~~~http
 POST /deployments/dep-219
@@ -453,11 +453,11 @@ Content-Type: application/json
 }
 ~~~
 
-Gateway đối chiếu request với grant. Nó không cho phép pipeline thay digest sau approval hoặc thêm trường cấu hình khiến workload chạy bằng một identity quản trị ngoài phạm vi đã được duyệt.
+The gateway checks the request against the grant. It does not let the pipeline change the digest post-approval or add configuration fields causing the workload to run under an administrative identity outside approved scope.
 
-Gateway trả về operation ID. Sau đó pipeline chỉ cần theo dõi operation đó bằng credential có quyền đọc phù hợp hoặc cơ chế theo dõi đã được xác thực.
+The gateway returns an operation ID. Afterward, the pipeline only monitors that operation using an appropriately scoped read credential or authenticated tracking mechanism.
 
-### 11.3. Mã giả cho vòng đời
+### 11.3. Lifecycle Pseudocode
 
 ~~~text
 release = load_verified_release_reference()
@@ -482,172 +482,172 @@ finally:
     cleanup_local_credential_material()
 ~~~
 
-Đây là mã giả mô tả trách nhiệm, không phải SDK cụ thể. Khối finally chỉ tăng khả năng cleanup trong những lỗi mà tiến trình còn xử lý được. Broker vẫn cần tự kết thúc grant theo hạn tổng và cơ chế kiểm tra trạng thái.
+This pseudocode describes responsibilities, not a specific SDK. The `finally` block merely increases cleanup likelihood on errors the process can still handle. The broker must still terminate grants automatically via overall timeout and state checks.
 
-Một lần triển khai tiếp theo hoặc một lần rerun mới phải có định danh attempt và quyết định cấp quyền rõ ràng. Không mặc định dùng lại token còn sót từ lần chạy trước.
+A subsequent deployment or fresh rerun must have an explicit attempt identifier and authorization decision. Never reuse leftover tokens from a prior run by default.
 
-## 12. Thu hồi, hủy job và ứng phó sự cố
+## 12. Revocation, Job Cancellation, and Incident Response
 
-### 12.1. Thu hồi có hiệu lực phụ thuộc nơi thực thi
+### 12.1. Revocation Effectiveness Depends on Enforcement Points
 
-Nếu gateway kiểm tra trạng thái grant ở mỗi request, việc đóng grant có thể chặn request tiếp theo khi trạng thái mới đã có hiệu lực. Độ trễ còn phụ thuộc cache, đồng bộ dữ liệu và khả năng truy cập nơi kiểm tra.
+If the gateway checks grant status on every request, closing a grant can block subsequent requests once the new state takes effect. Latency still depends on caching, data replication, and check-endpoint availability.
 
-Nếu nơi nhận chỉ xác minh token tự chứa và thời gian, token đã phát hành có thể vẫn được chấp nhận tới khi hết hạn, trừ khi có thêm cơ chế từ chối được nơi nhận hỗ trợ. Đổi trạng thái trong cơ sở dữ liệu của broker không tự truyền thành quyết định thu hồi ở mọi nơi nhận.
+If receivers verify only self-contained tokens and timestamps, issued tokens may remain accepted until expiration unless additional deny-lists or revocation mechanisms are supported by receivers. Changing state in the broker's database does not automatically propagate into revocation across every receiver.
 
-Không nên dùng thay khóa ký toàn hệ thống làm cách thu hồi thường ngày cho một job. Hành động đó có phạm vi ảnh hưởng rộng và còn phụ thuộc cách các nơi nhận cập nhật khóa, cache và chính sách xác minh.
+Global signing-key rotation should not be used as routine revocation for a single job. That action has wide blast radius and still depends on how receivers refresh keys, caches, and verification policies.
 
-### 12.2. Hủy job cần xử lý nhiều lớp
+### 12.2. Job Cancellation Requires Multi-Layer Handling
 
-Khi job bị cancel hoặc nghi bị chiếm quyền, có thể cần:
+When a job is canceled or suspected of compromise, actions may include:
 
-1. Ngăn broker phát token mới cho run hoặc attempt liên quan.
-2. Đóng grant và thu hồi credential tại đích nếu hệ thống hỗ trợ.
-3. Chặn sử dụng token đã phát ở các điểm thực thi có khả năng thu hồi.
-4. Kiểm tra operation đang chạy và quyết định tiếp tục, cancel hoặc rollback.
-5. Cách ly runner và bảo toàn bằng chứng cần cho điều tra.
-6. Xác minh có thay đổi quyền, cấu hình hoặc credential phát sinh hay không.
+1. Prevent the broker from issuing new tokens for the affected run or attempt.
+2. Close the grant and revoke credentials at the target if supported.
+3. Block usage of already-issued tokens at enforcement points supporting revocation.
+4. Inspect running operations and decide whether to continue, cancel, or roll back.
+5. Isolate the runner and preserve evidence needed for investigation.
+6. Verify whether privilege, configuration, or credential changes were introduced.
 
-Không tự động rollback trong mọi sự cố chỉ vì token bị lộ. Rollback là một hành động có tác động riêng và có thể làm gián đoạn hệ thống; cần dựa trên trạng thái thực tế và quy trình ứng phó đã định.
+Do not automatically roll back in every incident solely because a token was exposed. Rollback is an action with its own impact and can disrupt systems; decisions must rest on actual state and defined response procedures.
 
-### 12.3. Token hết hạn không xóa tác động đã tạo
+### 12.3. Expired Tokens Do Not Erase Created Effects
 
-Trong thời gian còn hiệu lực, token có thể đã được dùng để triển khai image khác, sửa cấu hình hoặc tạo tài nguyên. Các tác động đó có thể tồn tại lâu hơn token.
+While valid, a token may have been used to deploy another image, modify configurations, or create resources. Those effects can outlive the token.
 
-Vì vậy việc điều tra phải xét hành động và trạng thái hệ thống, không chỉ xác nhận exp đã qua. Cần đối chiếu artifact đang chạy, thay đổi quyền và các operation liên quan.
+Investigation must therefore examine actions and system state, not merely confirm that `exp` has passed. Reconcile running artifacts, privilege changes, and related operations.
 
-Đây cũng là lý do không cấp quyền tạo credential dài hạn hoặc quyền thay đổi IAM cho một deployment token thông thường. Nếu token ngắn hạn tạo được quyền lâu dài, lợi ích của hạn dùng có thể bị vượt qua.
+This is also why routine deployment tokens should not hold permissions to create long-lived credentials or alter IAM. If a short-lived token can create persistent privileges, the benefit of expiration can be bypassed.
 
-## 13. Audit: lưu bằng chứng để nối được toàn bộ chuỗi
+## 13. Audit: Storing Evidence to Connect the Entire Chain
 
-Một sự kiện token được cấp thành công chưa đủ để chứng minh một deployment đã được kiểm soát. Cần nối được:
+A token-issuance success event is insufficient to prove a deployment was controlled. You must connect:
 
 ~~~text
 Change / release
 → approval
-→ workload identity đã xác minh
-→ grant được cấp
-→ request được chấp nhận
-→ operation tại đích
-→ kết quả triển khai và đóng grant
+→ verified workload identity
+→ issued grant
+→ accepted request
+→ target operation
+→ deployment outcome and grant closure
 ~~~
 
-Các trường có ích gồm:
+Useful fields include:
 
-| Nhóm | Ví dụ dữ liệu cần lưu |
+| Group | Example Data to Store |
 |---|---|
-| Nguồn yêu cầu | Project ID, workflow ID/revision, run ID, attempt |
-| Quyết định | Policy ID/version, decision ID, kết quả và lý do |
-| Approval | Approval ID, đối tượng được duyệt, thời gian còn hiệu lực |
-| Phạm vi | Môi trường, dịch vụ, namespace, action, artifact digest |
-| Vòng đời quyền | Grant ID, token reference, thời điểm cấp, hết hạn, đóng hoặc thu hồi |
-| Thực thi | Deployment ID, operation ID, idempotency key, trạng thái tại đích |
-| Điều tra lỗi | Mã từ chối, thời điểm, điểm thực thi và correlation ID |
+| Request origin | Project ID, workflow ID/revision, run ID, attempt |
+| Decision | Policy ID/version, decision ID, outcome, and reason |
+| Approval | Approval ID, approved object, validity window |
+| Scope | Environment, service, namespace, action, artifact digest |
+| Privilege lifecycle | Grant ID, token reference, issued, expired, closed, or revoked times |
+| Execution | Deployment ID, operation ID, idempotency key, target status |
+| Failure investigation | Denial code, timestamp, enforcement point, and correlation ID |
 
-Không ghi giá trị token, private key hoặc toàn bộ header Authorization vào audit. Một reference không mang quyền truy cập thường hữu ích hơn việc lưu credential để “dễ điều tra”.
+Do not record raw token values, private keys, or full Authorization headers in audit logs. A non-privileged reference is far better than storing credentials for "easier debugging."
 
-Bằng chứng từ broker và gateway nên được lưu ở nơi job không có quyền sửa hoặc xóa. Log của pipeline hỗ trợ quan sát nhưng không nên là bằng chứng duy nhất, nhất là khi đang điều tra runner bị chiếm quyền.
+Evidence from the broker and gateway should be stored where the job lacks permission to edit or delete. Pipeline logs assist observability, yet should not be the sole evidence, especially when investigating a compromised runner.
 
-Thời điểm và ID phải đủ nhất quán để nối sự kiện giữa các hệ thống. Cũng cần quy định retention, người được xem log và việc bảo vệ metadata nhạy cảm của môi trường production.
+Timestamps and IDs must be consistent enough to correlate events across systems. Retention, log read access, and protection of sensitive production metadata must also be defined.
 
-## 14. Những tình huống lỗi cần định nghĩa trước
+## 14. Error Scenarios to Define Upfront
 
-| Tình huống | Cách xử lý phù hợp với nguyên tắc đặc quyền tối thiểu |
+| Scenario | Handling Aligned with Least Privilege |
 |---|---|
-| Token hết hạn trước khi request được chấp nhận | Xin token mới sau khi kiểm tra lại điều kiện; không tăng TTL tự động |
-| Mất response sau khi gateway đã nhận request | Tra operation theo định danh ổn định và áp dụng idempotency |
-| Approval bị hủy giữa lúc cấp và dùng token | Gateway kiểm tra trạng thái theo thiết kế; từ chối bước ghi mới nếu điều kiện không còn |
-| Broker không truy cập được policy hoặc approval | Không cấp mới theo phỏng đoán; phát lỗi rõ để xử lý vận hành |
-| Điểm xác minh không truy cập được trạng thái thu hồi | Thực hiện chính sách đã định theo mức rủi ro, nêu rõ ảnh hưởng của cache và độ trễ |
-| Job chạy lại cùng commit | Xác định run/attempt và approval được phép; không dùng token cache của attempt cũ |
-| Artifact trong request khác digest được duyệt | Từ chối và ghi lý do sai ràng buộc |
-| Runner bị hủy trước cleanup | Dựa vào hạn dùng và vòng đời server; kiểm tra credential và operation còn lại |
-| Đích triển khai không hỗ trợ credential ngắn hạn | Dùng gateway với quyền nền được quản lý hoặc thay cơ chế xác thực, nêu rõ giới hạn |
-| Rollout kéo dài hơn TTL | Theo dõi operation đã nhận hoặc cấp quyền theo bước; không tự coi TTL là timeout của rollout |
+| Token expires before request is accepted | Request fresh token after re-checking conditions; do not auto-extend TTL |
+| Response lost after gateway accepted request | Query operation by stable identifier and apply idempotency |
+| Approval revoked between issuance and token use | Gateway checks status per design; reject new write steps if conditions fail |
+| Broker cannot reach policy or approval | Do not issue speculatively; emit clear error for operational handling |
+| Verification point cannot reach revocation status | Execute predefined risk-based policy, noting cache and latency impact |
+| Job reruns on same commit | Identify permitted run/attempt and approval; do not reuse cached token from old attempt |
+| Artifact in request differs from approved digest | Deny and log binding mismatch reason |
+| Runner killed before cleanup | Rely on server-side expiration and lifecycle; check remaining credentials and operations |
+| Target does not support short-lived credentials | Use gateway with managed underlying privileges or change auth mechanism, noting limits |
+| Rollout outlasts TTL | Track accepted operation or authorize stepwise; do not equate TTL with rollout timeout |
 
-Đối với production, thiết kế thường cần dừng việc cấp quyền mới khi không xác minh được điều kiện bắt buộc. Một đường khẩn cấp, nếu có, phải là cơ chế break-glass được quản trị riêng với người chịu trách nhiệm và bằng chứng; không cài sẵn token quản trị dài hạn như một fallback ẩn.
+For production, designs typically halt issuing new privileges when mandatory preconditions cannot be verified. Any emergency path must be a separately governed break-glass mechanism with an accountable owner and evidence; never embed long-lived administrative tokens as a hidden fallback.
 
-Cache quyết định authorization giúp giảm phụ thuộc và độ trễ nhưng làm tăng thời gian phản ứng với thu hồi. Cần định lượng thời gian cache, phạm vi quyết định được cache và tình huống buộc kiểm tra lại.
+Caching authorization decisions reduces dependencies and latency, yet increases revocation reaction time. Cache duration, cached decision scope, and scenarios forcing revalidation must be quantified.
 
-## 15. Các thiết kế dễ tạo cảm giác an toàn sai
+## 15. Designs That Create a False Sense of Security
 
-### “Chỉ cần hạ TTL là đủ”
+### "Just Lower the TTL and It's Enough"
 
-TTL không giảm scope. Token tồn tại 60 giây nhưng có thể tạo admin user vẫn rất nguy hiểm. Cần giới hạn hành động và kiểm soát khả năng tạo quyền tồn tại lâu hơn token.
+TTL does not reduce scope. A token lasting 60 seconds that can create an admin user remains very dangerous. Restrict actions and block creation of privileges outlasting the token.
 
-### “Đặt token trong vault thì không cần đổi cơ chế”
+### "Put the Token in a Vault and Keep Everything Else the Same"
 
-Vault giúp bảo vệ và quản lý secret, nhưng một deployment token dài hạn lấy từ vault vẫn có thể là credential dài hạn khi bị sao chép ra runner.
+Vaults help protect and manage secrets, yet a long-lived deployment token fetched from a vault remains a long-lived credential once copied onto a runner.
 
-Nếu vault hoặc broker tạo credential động và quản lý lease, cần xác minh đích thực thi hạn dùng và thu hồi như thế nào. Tên gọi lease trong một hệ thống không tự bảo đảm mọi phiên hoặc credential phát sinh cùng kết thúc.
+If a vault or broker generates dynamic credentials and manages leases, verify how the target actually enforces expiration and revocation. Calling something a lease in one system does not guarantee all derived sessions or credentials terminate together.
 
-### “OIDC nghĩa là không còn secret hay rủi ro token”
+### "OIDC Means No More Secrets or Token Risks"
 
-Liên kết danh tính workload có thể giảm việc phân phối secret tĩnh cho CI. Bằng chứng danh tính và credential tạm thời được cấp vẫn cần bảo vệ; các thành phần phát hành, khóa và quan hệ tin cậy vẫn là tài sản nhạy cảm.
+Workload identity federation reduces distributing static secrets to CI. Identity evidence and issued temporary credentials still require protection; issuers, keys, and trust relationships remain sensitive assets.
 
-Một cấu hình tin cậy cho phép mọi project hoặc mọi workflow có thể cấp quyền sai dù giao thức xác thực hoạt động đúng.
+A permissive trust configuration allowing any project or workflow can issue wrong privileges even when the authentication protocol works properly.
 
-### “Có approval là có thể deploy bất kỳ artifact nào”
+### "Having Approval Means Any Artifact Can Be Deployed"
 
-Approval phải gắn với đúng đối tượng và đích triển khai. Nếu artifact được xác định bằng tag có thể thay đổi, approval có thể không còn mô tả nội dung thực sự được triển khai.
+Approval must bind to the exact object and deployment target. If an artifact is identified by a mutable tag, approval may no longer describe what actually deploys.
 
-Digest giúp tham chiếu nội dung bất biến; nó không tự chứng minh artifact an toàn hoặc được build bởi nguồn tin cậy. Nguồn gốc và kiểm tra artifact là các điều kiện bổ sung khi chính sách yêu cầu.
+Digests enable immutable content references; they do not prove an artifact is safe or built by a trusted source. Provenance and artifact checks are additional conditions when policy requires them.
 
-### “Token hết hạn thì mọi phiên đã mở cũng kết thúc”
+### "When the Token Expires, All Opened Sessions End Too"
 
-Một dịch vụ có thể dùng token để mở session, tạo credential khác hoặc bắt đầu operation. Cần theo dõi vòng đời của các đối tượng đó. Hạn token đầu vào không mặc nhiên là hạn của mọi quyền được tạo ra từ nó.
+A service may use a token to open sessions, create other credentials, or start operations. Those objects' lifecycles must be tracked. The input token's expiration is not automatically the expiration of every privilege derived from it.
 
-### “Deployment handle không phải token nên có thể công khai”
+### "A Deployment Handle Is Not a Token, So It Can Be Public"
 
-Nếu chỉ cần cầm handle là có thể xem dữ liệu nhạy cảm hoặc cancel deployment, handle đang mang tính chất capability. Nó cần được bảo vệ hoặc đi kèm xác thực và authorization phù hợp.
+If holding the handle alone lets someone view sensitive data or cancel deployments, the handle acts as a capability. It must be protected or paired with proper authentication and authorization.
 
-## 16. Áp dụng với mô hình triển khai trực tiếp và GitOps
+## 16. Application to Direct Deployment and GitOps Models
 
-Trong triển khai trực tiếp, CI gọi API của đích hoặc gateway để thay đổi môi trường. Deployment token ngắn hạn gắn với hành động đó và cần giới hạn quyền tại đích.
+In direct deployment, CI calls target or gateway APIs to modify the environment. Short-lived deployment tokens attach to that action and require target-side privilege limits.
 
-Trong một mô hình GitOps, CI có thể chỉ cập nhật nguồn khai báo, còn controller trong môi trường chịu trách nhiệm đồng bộ. Khi đó cần tách hai quyền:
+In a GitOps model, CI might only update a declarative source, while an in-environment controller handles synchronization. Two privileges must be separated:
 
-- Quyền ngắn hạn của CI để đề xuất hoặc cập nhật thay đổi vào kho khai báo.
-- Quyền của controller để áp dụng thay đổi lên môi trường.
+- CI's short-lived privilege to propose or update changes in the declarative repository.
+- The controller's privilege to apply changes onto the environment.
 
-Token ngắn hạn cho CI không tự làm quyền của controller thành ngắn hạn. Controller vẫn là một workload đặc quyền cần identity riêng, phân tách môi trường, giới hạn tài nguyên và audit.
+Short-lived tokens for CI do not automatically make the controller's privileges short-lived. The controller remains a privileged workload needing its own identity, environment separation, resource constraints, and audit.
 
-Ngoài ra, nếu CI sửa được nguồn mà controller tin cậy tuyệt đối, quyền sửa nguồn đó có thể tương đương quyền tác động production. Vì vậy ràng buộc approval, artifact digest, nhánh được bảo vệ và nội dung thay đổi vẫn cần được thực thi tại ranh giới phù hợp.
+Furthermore, if CI can freely modify the source that the controller implicitly trusts, modifying that source can equate to impacting production. Thus, binding approvals, artifact digests, protected branches, and change contents still needs enforcement at appropriate boundaries.
 
-Không cấp thêm quyền triển khai trực tiếp cho CI chỉ để tránh một bước kiểm soát trong quy trình GitOps. Hãy xác định rõ hệ thống nào là nơi quyết định và thực thi thay đổi production.
+Do not grant extra direct deployment permissions to CI merely to bypass a control step in a GitOps workflow. Clearly establish which system decides and executes production changes.
 
-## 17. Bài tập thiết kế
+## 17. Design Exercise
 
-Một pipeline triển khai hai ứng dụng, order-api và billing-api. Nó dùng chung token sống 90 ngày để cập nhật cả staging và production. Job build từ pull request chạy trên runner dùng lại. Khi deploy lỗi, pipeline tự retry toàn bộ bước triển khai.
+A pipeline deploys two applications, `order-api` and `billing-api`. It uses a shared 90-day token to update both staging and production. Build jobs from pull requests run on reused runners. When deployment fails, the pipeline automatically retries the entire deployment step.
 
-Hãy thiết kế lại cơ chế truy cập theo các yêu cầu sau:
+Redesign the access mechanism to meet these requirements:
 
-1. Job từ nguồn chưa tin cậy không thể nhận quyền production.
-2. Approval chỉ cho phép một dịch vụ và một artifact digest.
-3. Token được cấp ngay trước bước sử dụng.
-4. Quyền triển khai không bao gồm sửa IAM hay đọc secret ngoài nhu cầu.
-5. Retry không tạo hai deployment cho cùng một yêu cầu.
-6. Cancel job chặn cấp quyền mới và có quy trình xử lý operation đang chạy.
-7. Audit nối được approval, run, grant và deployment.
+1. Jobs from untrusted sources cannot obtain production privileges.
+2. Approval permits only one service and one artifact digest.
+3. Tokens are issued immediately prior to the step using them.
+4. Deployment privileges exclude modifying IAM or reading unnecessary secrets.
+5. Retries do not create two deployments for the same request.
+6. Canceling a job blocks new privilege grants and has a procedure for in-flight operations.
+7. Audits connect approval, run, grant, and deployment.
 
-Một phương án hợp lý là dùng danh tính workload của job tin cậy để xin grant riêng cho từng dịch vụ và môi trường. Broker xác minh approval và digest; gateway áp dụng cùng ràng buộc khi nhận request. Mỗi deployment có idempotency key ổn định và operation ID để theo dõi.
+One sound approach uses the workload identity of trusted jobs to request separate grants per service and environment. The broker verifies approval and digest; the gateway enforces the same constraints upon receiving requests. Each deployment has a stable idempotency key and operation ID for tracking.
 
-Phần build không cần token triển khai. Job chỉ theo dõi operation dùng quyền đọc phù hợp. Grant có hạn tổng, không gia hạn vô hạn. Credential nền tại đích, nếu còn cần, phải được quản lý riêng thay vì xem như rủi ro đã biến mất.
+The build phase requires no deployment token. Jobs track operations using scoped read privileges. Grants have an overall cap without infinite renewal. Underlying credentials at the target, if still needed, must be managed separately rather than treating the risk as gone.
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Một token production của order-api có dùng cho billing-api được không? Thành phần nào từ chối?
-- Nếu token bị lộ trong phút cuối còn hiệu lực, hành động tối đa kẻ giữ token có thể làm là gì?
-- Nếu job timeout sau khi request đã được nhận, làm sao xác định trạng thái mà không tạo deployment mới?
-- Nếu approval bị hủy, mất bao lâu mọi điểm thực thi ngừng chấp nhận bước ghi mới?
-- Nếu token hết hạn nhưng rollout còn chạy, ai quyết định có tiếp tục hay không?
-- Bằng chứng nào cho thấy artifact đang chạy đúng là artifact đã được duyệt?
+- Can a production token for `order-api` be used for `billing-api`? Which component rejects it?
+- If a token is exposed during its final valid minute, what is the maximum action the holder can perform?
+- If a job times out after the request is accepted, how is state determined without creating a new deployment?
+- If approval is revoked, how long until all execution points stop accepting new write steps?
+- If the token expires while a rollout is still running, who decides whether to continue?
+- What evidence shows the running artifact is the exact approved artifact?
 
-Trả lời được các câu hỏi này bằng policy, điểm kiểm tra và dữ liệu audit cụ thể cho thấy thiết kế đã vượt khỏi việc chỉ đặt một giá trị TTL.
+Answering these questions with concrete policies, checkpoints, and audit fields demonstrates a design that goes beyond merely setting a TTL value.
 
-## 18. Các điểm cần ghi nhớ
+## 18. Key Takeaways
 
-Short-lived deployment token đưa quyền triển khai vào một cửa sổ thời gian có kiểm soát. Trong PAM, hiệu quả của nó phụ thuộc vào việc xác minh đúng workload, cấp đúng phạm vi và kiểm tra quyền ở nơi thực thi.
+Short-lived deployment tokens place deployment privileges within a controlled time window. In PAM, their effectiveness depends on verifying the exact workload, granting exact scope, and enforcing privileges at execution time.
 
-Một thiết kế đầy đủ liên kết được danh tính job, approval, môi trường, dịch vụ, artifact và hành động. Nó phân biệt hạn token với hạn grant, vòng đời session và thời gian operation chạy; đồng thời xử lý retry, thu hồi và bằng chứng sử dụng.
+A complete design connects job identity, approval, environment, service, artifact, and action. It distinguishes token expiration from grant expiration, session lifecycle, and operation runtime; while also handling retries, revocation, and usage evidence.
 
-Token càng ngắn hạn càng có thể giảm khoảng thời gian credential bị lạm dụng, nhưng không xóa tác động đã xảy ra. Quyền tối thiểu, cách ly runner, kiểm soát nguồn triển khai và audit là những phần cùng tạo nên cơ chế triển khai đặc quyền có thể quản lý.
+Shorter-lived tokens reduce the duration over which credentials can be abused, yet do not undo already-executed impacts. Least privilege, runner isolation, deployment source control, and auditing together form a governable privileged deployment mechanism.

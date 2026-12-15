@@ -1,298 +1,298 @@
-# Cloud access review
+# Cloud Access Review
 
-Trong chương **Cloud và SaaS** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **Cloud access review** là hoạt động rà soát định kỳ và theo sự kiện để xác định **ai hoặc workload nào thực sự có thể đọc, sửa, sao chép, xuất, chia sẻ, xóa hay cấp quyền đối với dữ liệu và tài nguyên trên cloud/SaaS**, rồi đối chiếu với vai trò, mục đích sử dụng, phân loại dữ liệu và các phê duyệt còn hiệu lực.
+In the **Cloud and SaaS** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, a **Cloud access review** is the periodic and event-driven activity of determining **who or which workload can actually read, modify, copy, export, share, delete, or grant permissions over Cloud/SaaS data and resources**, and reconciling those effective rights against roles, approved purposes, data classifications, and active approvals.
 
-Một hệ thống giao hàng có thể dùng object storage, warehouse, managed database, backup vault và SaaS hỗ trợ khách hàng. Sau khi nhân viên chuyển nhóm, họ không còn trong nhóm Support nhưng vẫn có **grant trực tiếp, inherited permission, OAuth token, external guest access, signed URL, service credential hoặc quyền đọc backup**. Access review chỉ nhìn tên nhóm hoặc last login có thể kết luận sai. Bài này hướng tới **effective access** và bằng chứng khắc phục thực tế, đồng thời thừa nhận những đường truy cập chưa được quan sát.
+A delivery system may span object storage, a warehouse, managed databases, backup vaults, and customer-support SaaS. When an employee switches teams, removing them from the Support group can still leave behind **direct grants, inherited permissions, OAuth tokens, external guest access, signed URLs, service credentials, or backup read rights**. Reviews inspecting only group names or last-login timestamps reach false conclusions. This lesson focuses on **effective access** and actual remediation verification, while honestly surfacing unobserved paths.
 
-Phạm vi gắn với mô tả module: thiết kế chính sách **phân loại và tối thiểu hóa dữ liệu từ kiểm kê, nhãn nhạy cảm đến mục đích và phạm vi chia sẻ**; thực hành masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu test. Các tên roles, policies và thời gian trong bài là minh họa, **không thay** quyền hạn, lịch retention hoặc quy tắc pháp lý áp dụng trong một tổ chức cụ thể.
+Scope aligns with the module: designing **data classification and minimization policies from inventory and sensitivity labeling to usage purposes and sharing scopes**; applying masking, collection limits, retention, deletion, and lifecycle protection across logs, copies, and test data. Role names, policy strings, and durations in this lesson are illustrative—they **do not override** actual organizational authorities, retention schedules, or applicable legal rules.
 
-> **Nguyên tắc:** Review chỉ có ý nghĩa khi biết **resource/data scope, principal, quyền thực tế, mục đích được duyệt, owner, quyết định, remediation, xác minh sau thay đổi và giới hạn kiểm chứng**. Một checkbox Approved hoặc một ảnh chụp giao diện không chứng minh quyền đã được thu hồi.
+> **Principle:** A review only carries weight when it captures **resource/data scope, principal, effective permissions, approved purpose, accountable owner, decision, remediation, post-change verification, and verification limits**. An "Approved" checkbox or UI screenshot never proves access was truly revoked.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt access review, access request, provisioning, certification, IAM audit, security monitoring và data deletion.
-2. Kiểm kê **users, groups, contractors, guests, admins, service accounts, workload identities, API tokens, OAuth apps, partner identities và break-glass accounts**.
-3. Phân biệt **assigned, inherited, effective, potential và actual-used privileges**, biết khi nào dữ liệu quan sát không đủ.
-4. Rà soát **control-plane, data-plane, resource policies, SaaS shares, delegated scopes, encryption/key access và backup access**.
-5. Thiết kế review campaign theo classification, purpose, người chịu trách nhiệm, rủi ro và thời hạn.
-6. Phát hiện **overprivileged access, public links, orphan users, standing admins, token tồn lâu, external shares và escalation paths**.
-7. Đánh giá quyền ở cấp dataset, tenant, record, field, masking và export thay vì chỉ role name.
-8. Tách access revocation khỏi xử lý những bản đã tải hoặc recipient-controlled copies.
-9. Thiết kế attestation, exceptions, revoke/reduce, post-change verification, audit và drift monitoring.
-10. Thực hành với **Mermaid, JSON, YAML, SQL, Java/Spring Boot và pseudocode**.
-11. Kiểm thử effective access, separation of duties, JIT elevation, service principals và offboarding.
-12. Theo dõi coverage, owner review, SLA, exposure và actual outcomes mà không làm rò metadata nhạy cảm.
+1. Distinguish access reviews, access requests, provisioning, certification, IAM audits, security monitoring, and data deletion.
+2. Inventory **users, groups, contractors, guests, admins, service accounts, workload identities, API tokens, OAuth apps, partner identities, and break-glass accounts**.
+3. Distinguish **assigned, inherited, effective, potential, and actual-used privileges**, recognizing where telemetry is incomplete.
+4. Review **control-plane, data-plane, resource policies, SaaS shares, delegated scopes, encryption/key access, and backup access**.
+5. Design review campaigns scoped by classification, purpose, accountable owners, risk, and timeframes.
+6. Detect **overprivileged access, public links, orphan users, standing admins, long-lived tokens, external shares, and escalation paths**.
+7. Evaluate permissions at dataset, tenant, record, field, masking, and export granularity rather than relying on role names alone.
+8. Separate access revocation from handling previously downloaded files or recipient-controlled copies.
+9. Design attestations, exceptions, revoke/reduce actions, post-change verification, audits, and drift monitoring.
+10. Practice using **Mermaid, JSON, YAML, SQL, Java/Spring Boot, and pseudocode**.
+11. Test effective access, separation of duties, JIT elevation, service principals, and offboarding.
+12. Track coverage, owner reviews, SLAs, exposure, and real outcomes without leaking sensitive metadata.
 
-## 2. Access review là gì, không phải là gì?
+## 2. What Is an Access Review—and What Is It Not?
 
-Cloud access review là quy trình đối chiếu **access đang tồn tại** với **access được phép và còn cần cho mục đích hiện tại**. Bốn câu hỏi trọng tâm:
+A cloud access review reconciles **existing access** against **authorized access still needed for current purposes**. Four core questions apply:
 
-- **Ai** có thể thực hiện action nào trên resource/dataset và theo context nào?
-- **Vì sao** quyền đó được cấp, có còn cần để làm việc không?
-- **Nó có phù hợp** với nhãn dữ liệu, tenant, thời hạn, hợp đồng và separation of duties không?
-- **Đã khắc phục và kiểm chứng** các quyền thừa hoặc không phù hợp thế nào?
+- **Who** can perform which action on which resource/dataset, under what context?
+- **Why** was that entitlement granted, and is it still required?
+- **Does it align** with data labels, tenants, time windows, contracts, and separation of duties?
+- **How were excess or improper grants remediated and verified?**
 
-### 2.1. Khác access request
+### 2.1. Distinct from Access Requests
 
-Access request xin quyền mới; review kiểm tra quyền đang tồn tại, kể cả quyền được cấp qua nhóm cha, chính sách tài nguyên, third-party apps hoặc tokens.
+Access requests ask for new entitlements; reviews examine existing entitlements, including access via parent groups, resource policies, third-party apps, or tokens.
 
-### 2.2. Khác điều tra last-used
+### 2.2. Distinct from Last-Used Audits
 
-Last-used logs giúp ưu tiên review nhưng không chứng minh quyền còn cần, an toàn hoặc đã hết. Logs có thể thiếu coverage. Một quyền khôi phục backup quan trọng có thể rất hiếm được dùng.
+Last-used logs help prioritize reviews yet never prove whether access remains needed, safe, or revoked. Logs can have gaps, while vital backup-recovery roles may legitimately sit unused for months.
 
-### 2.3. Khác khóa SSO account
+### 2.3. Distinct from Disabling SSO Accounts
 
-Disable IdP login không bảo đảm mọi SaaS-local account, active session, API key hoặc OAuth refresh token đều hết hiệu lực ngay. Cần kiểm tra đường vào còn sống theo semantics nhà cung cấp.
+Disabling an IdP login does not guarantee every SaaS-local account, active session, API key, or OAuth refresh token stops immediately. Verify live entry paths per provider semantics.
 
-### 2.4. Khác xóa dữ liệu
+### 2.4. Distinct from Data Deletion
 
-Revoke permission ngăn truy cập mới trong phạm vi kiểm soát; không xóa file đã tải hoặc bản đã gửi đối tác. Copy inventory, deletion và recipient workflow là quy trình bổ sung.
+Revoking permissions blocks future access within controlled boundaries; it does not wipe already-downloaded files or partner copies. Copy inventories, deletion workflows, and recipient follow-ups remain separate processes.
 
-## 3. Vì sao review gắn với vòng đời dữ liệu?
+## 3. Why Reviews Tie Directly to the Data Lifecycle
 
-Access đúng không chỉ là “có quyền Reader”. Một support agent có thể cần xem phone dạng masked theo case, nhưng không cần export raw contacts; BI analyst có thể xem aggregate, không đọc support notes.
+Proper access means more than holding `Reader`. A support agent may need masked phone access per assigned case without exporting raw contacts; a BI analyst may inspect aggregates without reading support notes.
 
-| Sự kiện | Rủi ro | Câu hỏi rà soát |
+| Event | Risk | Review Question |
 |---|---|---|
-| Tạo cloud account/project | Default role rộng | Có standing admin và public resources? |
-| Onboarding | Cấp quá quyền | Role gắn nhiệm vụ và dữ liệu cụ thể? |
-| Chuyển nhóm | Quyền cũ còn | Old role/direct shares đã gỡ? |
-| Offboarding | Token/session còn | Đã xử lý IdP, SaaS, keys, grants? |
-| Dataset mới | Chưa rõ label/purpose | Ai được xem raw/field/export? |
-| Nâng label Restricted | ACL cũ quá rộng | Có cần thu hẹp ngay? |
-| New SaaS/OAuth integration | Bên nhận mới | App có scopes nào và purpose gì? |
-| Partner contract kết thúc | Guest/cross-account trust còn | Có revoke và xử lý copies? |
-| Backup/replica mới | Data duplication | Ai có restore/decrypt access? |
-| Incident hoặc anomaly | Exposure đang diễn ra | Có containment trước review sâu? |
-| Retention/hold thay đổi | Delete/restore powers nguy hiểm | Có SoD và approval? |
-| Review định kỳ | Standing grants lâu ngày | Ai chứng nhận và bằng chứng nào? |
+| Cloud account/project created | Broad defaults | Are there standing admins or public resources? |
+| Onboarding | Over-provisioning | Are roles bound to specific duties and datasets? |
+| Role/team transfer | Stale rights remain | Were prior roles and direct shares removed? |
+| Offboarding | Tokens/sessions survive | Were IdP, SaaS, keys, and grants handled? |
+| New dataset | Unclear label/purpose | Who may read raw, fields, or export? |
+| Upgraded to Restricted | Old ACLs too wide | Must access be narrowed immediately? |
+| New SaaS/OAuth integration | New recipient | What scopes does the app hold and for what purpose? |
+| Partner contract ends | Guest/cross-account trust stays | Were access revoked and copies addressed? |
+| New backup/replica | Data duplication | Who holds restore or decrypt rights? |
+| Incident or anomaly | Live exposure | Is containment run before deeper reviews? |
+| Retention/hold changes | Risky delete/restore powers | Are SoD and approvals enforced? |
+| Periodic review | Long-lived standing grants | Who attests and with what evidence? |
 
-### 3.1. Access review là liên tục
+### 3.1. Access Reviews Are Continuous
 
-Một chiến dịch hàng quý không thay event-driven triggers như leaver, new public link, new credential hoặc critical classification upgrade.
+Quarterly campaigns cannot replace event-driven triggers such as leavers, new public links, new credentials, or classification upgrades.
 
-### 3.2. Owner theo nghiệp vụ
+### 3.2. Business Ownership
 
-Platform admin biết IAM và provider behavior, nhưng **data owner** mới xác nhận nhu cầu đọc raw phone hoặc export một tập hồ sơ. Review kết hợp cả hai.
+Platform admins understand IAM and provider quirks, yet **data owners** determine whether someone genuinely needs raw phone access or record exports. Reviews require both.
 
-## 4. Phạm vi Cloud và SaaS phải bao phủ
+## 4. Cloud and SaaS Surfaces Requiring Coverage
 
-| Bề mặt | Các quyền cần kiểm tra |
+| Surface | Permissions to Inspect |
 |---|---|
-| Cloud organization/account/project | Org/admin role, delegated policies, federation |
-| IAM/IdP | Users, groups, nested groups, role trust, SSO/SCIM |
-| Compute/serverless | Workload identity, deploy/impersonation và secrets |
-| Object storage | Bucket/object ACL, public access, signed URLs, versions |
-| Managed DB | DB users/roles, SQL grants, RLS, field views |
+| Cloud org/account/project | Org/admin roles, delegated policies, federation |
+| IAM/IdP | Users, groups, nested groups, role trusts, SSO/SCIM |
+| Compute/serverless | Workload identities, deploy/impersonation, secrets |
+| Object storage | Bucket/object ACLs, public access, signed URLs, versions |
+| Managed databases | DB users/roles, SQL grants, RLS, field views |
 | Warehouse/BI | Dataset/table/report grants, extracts/exports |
-| KMS/secrets | Decrypt/read key/secret grants, key policies |
-| Backup vault/snapshots | Restore/download/export/retention changes |
-| Logs/observability | Raw trace/log query, downloads, alert exports |
-| SaaS CRM/support | Object/record access, agent role, reports |
+| KMS/secrets | Key decrypt/read grants, secret access, key policies |
+| Backup vaults/snapshots | Restore, download, export, and retention changes |
+| Logs/observability | Raw trace/log queries, downloads, alert exports |
+| SaaS CRM/support | Object/record access, agent roles, reports |
 | SaaS collaboration | Document/folder shares, guests, public links |
-| OAuth/integrations | Delegated scopes, app permissions, consent |
-| CI/CD | Runner/deployment service principals và credentials |
-| Third-party/vendor | Cross-account trust, guest accounts, API keys |
+| OAuth/integrations | Delegated scopes, app rights, user/admin consent |
+| CI/CD | Runner/deployment service principals and secrets |
+| Third-party/vendor | Cross-account trusts, guest accounts, API keys |
 | AI/RAG | Uploaded corpora, embeddings, prompt logs, model projects |
-| Device/endpoint | Sync folders, downloads, endpoint managed copies |
+| Devices/endpoints | Sync folders, downloads, managed endpoint copies |
 
-### 4.1. Một resource có nhiều con đường truy cập
+### 4.1. One Resource Can Have Multiple Access Paths
 
-Một file có inherited group read, direct guest share và anonymous link. Gỡ một entitlement không chắc xóa mọi đường hiệu lực.
+A single file can combine inherited group read, a direct guest share, and an anonymous link. Removing one entitlement rarely closes every effective path.
 
-### 4.2. Cloud IAM không có toàn bộ sự thật
+### 4.2. Cloud IAM Alone Does Not Tell the Whole Truth
 
-Ứng dụng có thể tự kiểm tra role/record ở data plane; một operator có resource-level IAM nhưng không query được dữ liệu do RLS. Ngược lại một exported CSV ở cloud drive có thể cho quyền ngoài DB ACL.
+Applications enforce domain roles and records in the data plane: an operator holding storage-level IAM might still be blocked by app RLS, whereas a CSV exported to cloud drive exposes data completely outside DB ACLs.
 
-### 4.3. Bản sao ngoài kiểm soát
+### 4.3. Unmanaged Copies
 
-Local files trên thiết bị unmanaged và recipient forward có thể không quan sát. Kết quả đúng là Unknown/Outside Control, không tuyên bố mọi bản đã bị thu hồi.
+Local files on unmanaged devices or external email forwards may be unobservable. Report `Unknown`/`Outside Control` rather than asserting every copy was reclaimed.
 
-## 5. Control plane, data plane và escalation paths
+## 5. Control Plane, Data Plane, and Escalation Paths
 
-### 5.1. Control plane
+### 5.1. Control Plane
 
-Thay IAM policy, role assignment, key policy, storage ACL, tạo API key, deploy workload, chỉnh retention, restore snapshot hoặc bật public sharing.
+Changing IAM policies, role assignments, key policies, storage ACLs, minting API keys, deploying workloads, adjusting retention, restoring snapshots, or enabling public sharing.
 
-### 5.2. Data plane
+### 5.2. Data Plane
 
-Đọc/query records, tìm kiếm, xuất dữ liệu, download attachments, decrypt, sửa/xóa records.
+Reading/querying records, searching, exporting datasets, downloading attachments, decrypting, modifying, or deleting records.
 
-### 5.3. Privilege gián tiếp
+### 5.3. Indirect Privileges
 
-Một actor không có READ trực tiếp nhưng có quyền **update permissions, impersonate service account, deploy code under powerful role, issue token hoặc restore/export backup** có thể đạt effective access. Review chỉ xét READ bỏ lọt escalation.
+An actor lacking direct `READ` who can **edit policies, impersonate service accounts, deploy code under privileged roles, mint tokens, or restore/export backups** can still obtain effective read access. Reviewing `READ` alone misses privilege escalation.
 
-### 5.4. Read-only có thể gây phơi nhiễm
+### 5.4. "Read-Only" Roles Still Cause Exposure
 
-Một role tên ReadOnly có thể xem raw audit logs, query metadata nhạy cảm hoặc tải dashboards. Cần nhìn **actual actions/resources/data labels**, không tin tên role.
+A role named `ReadOnly` may read raw audit logs, sensitive query metadata, or download dashboards. Inspect **actual actions, resources, and data labels**, never trust role names.
 
-### 5.5. KMS là lớp bổ sung, không thay IAM
+### 5.5. KMS Complements—Never Replaces—IAM
 
-Quyền read object và quyền decrypt có thể là hai điều kiện khác nhau. Review key grants/key policy theo ngữ cảnh; encrypted storage không đồng nghĩa người giữ decrypt grant là được phép đọc toàn bộ dữ liệu.
+Object read permission and KMS decryption can operate as separate gates. Review key grants/policies in context; storage encryption never implies everyone holding `Decrypt` is approved to read all data.
 
-## 6. Assigned, inherited, effective, potential và actual use
+## 6. Assigned, Inherited, Effective, Potential, and Actual Use
 
-| Khái niệm | Giải thích | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Assigned | Quyền được cấp trực tiếp | Alice được gán role Editor |
-| Inherited | Qua group/folder/org | Group Support kế thừa project access |
-| Effective | Quyền sau evaluator/conditions | Có thể đọc dataset X hiện tại |
-| Potential | Có thể giành quyền qua trust/grant/deploy | Có thể assume role privileged |
-| Actual use | Hành động ghi trong logs được quan sát | Đã export report |
-| Approved need | Scope được owner phê duyệt | Xem masked contact của case |
-| Residual access | Những đường và bản còn sau revoke | API token, downloaded copy |
+| Assigned | Directly attached permission | Alice holds role `Editor` |
+| Inherited | Derived via group/folder/org | Support group inherits project access |
+| Effective | Net permission post-evaluation/conditions | Can read Dataset X right now |
+| Potential | Reachable via trust/grant/deploy chains | Can assume a privileged role |
+| Actual use | Observed actions in logs | Exported a report |
+| Approved need | Scope authorized by owner | View masked case contacts |
+| Residual access | Remaining paths/copies post-revocation | API tokens, downloaded files |
 
-### 6.1. Evaluator khác nhau theo provider
+### 6.1. Evaluators Vary by Provider
 
-Identity policies, resource policies, explicit denies, org constraints, session permissions, boundaries, trust, conditional rules và SaaS app-local grants có thể tương tác phức tạp. **Không tính effective access bằng cách chỉ cộng các role grants** cho mọi nền tảng. Dùng engine/API simulation đúng sản phẩm và kiểm tra thực.
+Identity policies, resource policies, explicit denies, org SCPs, session policies, permission boundaries, trusts, conditions, and SaaS app-local grants interact differently. **Never compute effective access by summing role lists across platforms**—use product-appropriate simulators/APIs and live checks.
 
-### 6.2. Context thay đổi
+### 6.2. Context Shifts Effective Access
 
-MFA, IP/device, thời gian, session, principal attributes và delegated context có thể làm kết quả đổi. Một quyền chỉ được phép trong một điều kiện vẫn cần review về rủi ro và khả năng điều kiện bị nới.
+MFA, IP/device posture, time windows, sessions, principal tags, and delegation context alter outcomes. Conditional grants still require review for risk and condition-loosening hazards.
 
-### 6.3. Last-used không chứng minh không cần quyền
+### 6.3. Last-Used Does Not Prove Unneeded
 
-Một service role chưa dùng 90 ngày có thể là DR break-glass; một grant vừa dùng có thể trái purpose. Dùng usage signal cùng owner approval và incident/recovery plan.
+A role unused for 90 days could be an essential DR break-glass path; a heavily used grant could violate approved purpose. Pair usage telemetry with owner approvals and recovery requirements.
 
-### 6.4. Evidence phải có phạm vi quan sát
+### 6.4. Evidence Must State Observation Coverage
 
-Nếu CloudTrail/audit logs hoặc SaaS event API không ghi data-plane reads, thiếu sự kiện không chứng minh quyền chưa từng được sử dụng.
+If CloudTrail or SaaS audit APIs omit data-plane reads, zero events never prove a permission went unused.
 
-## 7. RBAC, ABAC, ReBAC và separation of duties
+## 7. RBAC, ABAC, ReBAC, and Separation of Duties
 
 ### 7.1. RBAC
 
-Roles gắn với duties và permissions. Ưu điểm là dễ quản trị theo nhóm; rủi ro role explosion, wildcard grants, roles bị gán nhiều nơi và privilege creep.
+Maps roles to duties and permissions. Easy group management, yet prone to role explosion, wildcards, multi-assignment, and privilege creep.
 
 ### 7.2. ABAC
 
-Quyết định từ attributes như tenant, classification, purpose, project, environment, device, region, case assignment. Cần nguồn attribute đáng tin, điều kiện rõ và fallback khi nhãn Unknown.
+Evaluates attributes such as tenant, classification, purpose, project, environment, device, region, and case assignment. Requires trustworthy attribute sources, clear rules, and fail-closed defaults when labels are Unknown.
 
 ### 7.3. ReBAC
 
-Phân quyền theo quan hệ: agent được assign support case, thành viên dự án, partner hiện có hợp đồng. Quan hệ cần owner, thời hạn, và xử lý khi chuyển role/offboarding.
+Authorizes via relationships: agent assigned to support case, project member, active contracted partner. Relationships need owners, expiration, and cleanup upon role changes or offboarding.
 
-### 7.4. Authentication không tự là authorization
+### 7.4. Authentication Is Not Authorization
 
-SSO/MFA xác minh actor/phiên; không trao quyền đọc mọi file. Quyền field/record/tenant vẫn phải được enforcement ở data plane.
+SSO/MFA authenticates actors and sessions—it never grants access to arbitrary files. Field, record, and tenant checks belong in the data plane.
 
-### 7.5. Separation of duties
+### 7.5. Separation of Duties
 
-Người request quyền khác người approve; operator thay grant khác người kiểm chứng đối với sensitive resources. Người có quyền đổi legal hold không tự được quyền xóa evidence trong case.
+Requesters must not approve their own access; operators applying grants should be distinct from independent verifiers for sensitive assets; anyone controlling legal holds must not hold unchecked rights to purge case evidence.
 
-## 8. Khác biệt nền tảng cloud và SaaS
+## 8. Differences Across Cloud and SaaS Platforms
 
-Phải sử dụng documentation và API theo **phiên bản và provider thực** khi triển khai; bảng sau chỉ nêu các lớp cần đánh giá, không thay evaluator.
+Always rely on documentation and APIs matching the **exact live provider and version**; below are layers to inspect rather than an evaluator substitute.
 
-### 8.1. AWS-style
+### 8.1. AWS-Style
 
-Xem IAM identity-based grants, resource policy, role trust/assume-role, organization guardrails, permission boundary, session policy, explicit deny, S3 object/bucket versions và KMS key permissions. Một allow policy không tự chứng minh một principal có thể truy cập đúng object trong đúng context.
+Inspect IAM identity policies, resource policies, role trust/assume-role chains, org SCPs/RCPs, permission boundaries, session policies, explicit denies, S3 object/bucket versions, and KMS key policies. One `Allow` statement never proves access in every context.
 
-### 8.2. Azure/Entra-style
+### 8.2. Azure / Entra-Style
 
-Xem management-plane role assignments, data-plane permissions, Entra groups/service principals, privileged elevation, conditional access, app consent, storage/SQL data roles và inherited scopes.
+Inspect management-plane role assignments, data-plane RBAC/ACLs, Entra groups/service principals, PIM elevation, Conditional Access, app consents, storage/SQL data roles, and inherited management-group/subscription scopes.
 
-### 8.3. Google Cloud-style
+### 8.3. Google Cloud-Style
 
-Xem org/folder/project policies, allow/deny/conditions, service accounts/service agents, workload federation/impersonation, per-resource permissions, storage/warehouse IAM và organization constraints.
+Inspect org/folder/project IAM policies, allow/deny/IAM Conditions, service accounts/agents, workload federation/impersonation, per-resource ACLs, storage/BigQuery IAM, and org constraints.
 
-### 8.4. SaaS app-local
+### 8.4. SaaS App-Local
 
-SSO chỉ kiểm soát một đường đăng nhập. SaaS có thể có local admin, OAuth grants, document owner shares, guests, public links và record-based permissions. Phải rà chính các lớp ứng dụng.
+SSO governs login only. SaaS tools maintain local admins, OAuth grants, document shares, guests, public links, and record-level ACLs. Inspect application-native layers directly.
 
-### 8.5. Kết quả phải có limitations
+### 8.5. Always Report Coverage Limits
 
-Nếu reviewer chưa lấy được previous file versions, effective nested groups hoặc app-local permissions, ghi UNKNOWN_COVERAGE và escalation. Không coi inventory API thiếu quyền là evidence sạch.
+If reviewers cannot inspect old file versions, nested groups, or app-local roles, record `UNKNOWN_COVERAGE` and escalate. Never treat an inventory API returning 403/missing data as clean proof.
 
-## 9. Identity inventory: người và workload
+## 9. Identity Inventory: Humans and Workloads
 
-| Principal | Câu hỏi cần review |
+| Principal | Review Questions |
 |---|---|
-| Employee | Có còn đúng vai trò, phòng ban, project, case? |
-| Contractor | Sponsor, contract expiry, guest account status? |
-| Privileged admin | Standing role có cần, có JIT thay được? |
-| Break-glass | Được kiểm soát, audit và thử khôi phục đúng? |
-| Shared account | Có attribution hay loại bỏ được? |
-| Service account | Workload owner, purpose và auth method? |
-| Managed/workload identity | Trust binding, runtime, allowed resource scope? |
+| Employee | Still in same role, department, project, and active cases? |
+| Contractor | Valid sponsor, contract end date, guest status? |
+| Privileged admin | Is standing access needed, or can JIT replace it? |
+| Break-glass | Tightly guarded, alerted, and periodically recovery-tested? |
+| Shared account | Attributed or replaceable with individual/workload auth? |
+| Service account | Clear workload owner, purpose, and auth method? |
+| Managed/workload identity | Trust binding, runtime, and bounded resource scope? |
 | OAuth application | Admin/user consent, scopes, refresh tokens? |
-| API credential | Issuer, audience, expiry/rotation và revoke path? |
-| CI/CD runner | Có thể deploy/assume role, đọc secrets không? |
-| External guest | Sponsor, last approved purpose, link/share paths? |
-| Third-party federated principal | Trust/contract scope và expiry? |
-| SaaS bot user | Quyền export và hệ thống tự động nào cần? |
-| Dormant/orphan | Owner xác nhận chưa, active sessions còn không? |
+| API credential | Issuer, audience, expiry/rotation, and revocation path? |
+| CI/CD runner | Can it deploy under or assume privileged production roles/secrets? |
+| External guest | Sponsor, last approved purpose, active links/shares? |
+| Third-party federated principal | Trust/contract boundary and expiry? |
+| SaaS bot user | Which export rights and automations genuinely need it? |
+| Dormant/orphan | Owner confirmed or live sessions/tokens remaining? |
 
-### 9.1. Joiner–mover–leaver
+### 9.1. Joiner–Mover–Leaver
 
-Mover phải gỡ quyền của công việc cũ, không chỉ cấp quyền mới. Leaver cần rà direct grants, SaaS-local accounts, long-lived tokens, OAuth grants và các service credentials người đó quản lý.
+Movers must lose prior job roles—never only add new groups. Leavers need checks spanning direct shares, SaaS-local logins, long-lived tokens, OAuth grants, and managed service credentials.
 
-### 9.2. Service account không có quản lý nhân sự
+### 9.2. Service Accounts Lack HR Feeds
 
-Owner/purpose, expiration review, credential rotation và last-use evidence cần được quy định. Đừng xóa role quan trọng cho backup/DR chỉ vì không dùng thường xuyên, cũng không giữ nguyên vì “hệ thống”.
+Enforce owners, purposes, review expiries, credential rotation, and usage checks. Never delete vital backup/DR accounts solely for low usage—yet never keep unowned accounts forever "because it's system stuff."
 
-### 9.3. Break-glass có chính sách riêng
+### 9.3. Break-Glass Follows Dedicated Policy
 
-Bảo vệ nghiêm ngặt, alerts và test định kỳ; không tự vô hiệu hóa toàn bộ đường recovery nếu có sự cố. Review independent approval và actual use.
+Guard strictly with alerts and regular drills; avoid wiping all emergency recovery paths and risking outages. Review independent approvals and actual invocations.
 
-## 10. Data inventory, classification và nghĩa vụ truy cập
+## 10. Data Inventory, Classification, and Access Obligations
 
-Mỗi tài nguyên cần được gắn với **dữ liệu thực tế** chứ không chỉ owner của cloud account.
+Bind every resource review to **actual underlying data**, not merely the cloud account owner.
 
-### 10.1. Record cần có
+### 10.1. Required Inventory Attributes
 
-- ResourceRef và location (org/account/tenant/project).
-- Dataset/assetRef, owner, steward.
+- `ResourceRef` and location (org/account/tenant/project).
+- `Dataset/assetRef`, owner, steward.
 - Classification, version, C/I/A/compartment.
-- Field/record scope và data labels.
-- Approved purpose và acceptable recipients.
-- IAM/data-plane access policy refs.
-- Retention/hold/deletion obligations.
-- Backup, replica, exported copy và vendor location refs.
-- Risk tier, next review trigger/cadence.
+- Field/record scope and data labels.
+- Approved purpose and permissible recipients.
+- IAM and data-plane access policy refs.
+- Retention, hold, and deletion rules.
+- Backup, replica, export copy, and vendor location refs.
+- Risk tier and next review trigger/cadence.
 
-### 10.2. Bucket đa loại dữ liệu
+### 10.2. Mixed-Sensitivity Buckets
 
-Một bucket được tag Internal vẫn có thể chứa object Restricted. Nếu ACL áp ở bucket, phải xét mức bảo vệ thực của objects cùng prefix; không tự lấy tag dễ nhất làm kết quả.
+A bucket tagged `Internal` may hold `Restricted` objects. When permissions attach at bucket level, enforce protection matched to the highest-sensitivity objects or segregate prefixes—never default to the loosest tag.
 
-### 10.3. Unknown label
+### 10.3. Unknown Labels
 
-Không tự hạ nhãn vì DLP scan không phát hiện phone. Giao data owner review, hạn quyền bảo thủ theo chính sách và sửa data map.
+Never downgrade an unlabeled dataset because a quick DLP scan spotted zero phone numbers. Route to data owners, enforce conservative defaults, and update the data map.
 
-### 10.4. C/I/A
+### 10.4. C / I / A Balance
 
-Confidentiality tập trung ai xem dữ liệu; Integrity xem ai sửa/xóa/đổi policies; Availability xem ai có thể disable service, delete backup, revoke key. Review dữ liệu nhạy cảm cần cân bằng cả ba.
+Confidentiality governs reading; Integrity governs writes/deletes/policy edits; Availability governs disabling services, purging backups, or destroying keys. Sensitive reviews balance all three.
 
-## 11. Actions cần phân loại thay vì một role “Admin”
+## 11. Granular Actions Instead of a Single "Admin" Role
 
-| Action | Ý nghĩa đối với bảo vệ dữ liệu |
+| Action | Data-Protection Implication |
 |---|---|
-| LIST/METADATA | Có thể lộ schema, tên tài nguyên, dataset existence |
-| READ/QUERY | Xem nội dung raw/masked/aggregate |
-| SEARCH | Tìm records/khả năng suy luận |
-| EXPORT/DOWNLOAD | Tạo bản sao mới |
-| SHARE/INVITE | Mở recipient mới |
-| CREATE_TOKEN/KEY | Sinh credential có vòng đời riêng |
-| IMPERSONATE/ASSUME_ROLE | Đạt privilege qua trust |
-| ALTER_POLICY | Thay authorization boundary |
-| DECRYPT | Truy cập plaintext khi có quyền đối tượng |
-| RESTORE/SNAPSHOT | Dùng dữ liệu lịch sử hoặc tạo copy |
-| WRITE | Sửa dữ liệu/integrity |
-| DELETE/PURGE | Hủy dữ liệu/backup/hold |
-| CHANGE_RETENTION | Thay nghĩa vụ giữ |
-| OWNER/ADMIN | Bao gồm quyền gián tiếp cần review |
+| `LIST/METADATA` | May expose schemas, object names, dataset existence |
+| `READ/QUERY` | Views raw, masked, or aggregated contents |
+| `SEARCH` | Finds records and enables inference |
+| `EXPORT/DOWNLOAD` | Spawns new persistent copies |
+| `SHARE/INVITE` | Opens access to new recipients |
+| `CREATE_TOKEN/KEY` | Issues independent credentials with own lifecycles |
+| `IMPERSONATE/ASSUME_ROLE` | Acquires rights via trust chains |
+| `ALTER_POLICY` | Reshapes authorization boundaries |
+| `DECRYPT` | Unlocks plaintext given object read |
+| `RESTORE/SNAPSHOT` | Re-exposes historical data or clones copies |
+| `WRITE` | Mutates data integrity |
+| `DELETE/PURGE` | Destroys data, backups, or held objects |
+| `CHANGE_RETENTION` | Alters preservation commitments |
+| `OWNER/ADMIN` | Implies indirect control paths requiring review |
 
-### 11.1. Masked-view read không là raw export
+### 11.1. Masked Viewing Is Not Raw Exporting
 
-Một support agent được phép xem masked phone theo case không tự có quyền query full table hoặc export raw CSV. Thiết kế separate actions, field projection và decision logging.
+A support agent viewing masked phones per case must not gain table queries or raw CSV exports. Separate action permissions, field projections, and audit logs.
 
-### 11.2. Backup restore là quyền dữ liệu
+### 11.2. Backup Restores Are Data Access Rights
 
-Quyền restore snapshot có thể đưa dữ liệu lịch sử vào test environment hoặc file tải xuống. Xem trust, nơi phục hồi, quyền đọc và policy current deletion/tombstones.
+Restoring a snapshot into a test workspace or downloadable dump unlocks historical plaintext. Review trusts, restore destinations, read ACLs, and reapplication of deletion tombstones.
 
-## 12. Graph principal → entitlement → resource → data
+## 12. Principal -> Entitlement -> Resource -> Data Graph
 
 ~~~mermaid
 flowchart TD
@@ -315,21 +315,21 @@ flowchart TD
     M --> O
 ~~~
 
-### 12.1. Nhiều đường đến cùng resource
+### 12.1. Multiple Paths to One Resource
 
-Principal có thể được cấp quyền qua group A và share trực tiếp. Review cần duyệt mọi path quan trọng; thu hồi một group có thể chưa chặn user.
+A principal may gain access via Group A plus a direct file share. Reviews must inspect all major paths; pulling someone out of one group may leave direct links active.
 
-### 12.2. Context và confidence
+### 12.2. Context and Confidence
 
-Graph role membership cần version/timestamp. Không có đủ resource policy hoặc nested groups thì effective evaluation là partial; báo giới hạn.
+Membership graphs need versions and timestamps. Missing resource policies or nested groups yields partial effective evaluations—always surface coverage limits.
 
-### 12.3. Graph không là proof xóa data
+### 12.3. Entitlement Graphs Do Not Prove Data Erasure
 
-Sau revoke, dữ liệu có thể vẫn tồn tại trong Downloads, BI extract, email và partner stores; graph phục vụ xác định recipient/copy, deletion workflow mới xử lý disposition.
+Post-revocation, copies linger in Downloads, BI extracts, emails, and partner stores; the graph guides target discovery while deletion workflows handle copy disposal.
 
-## 13. Quy trình Cloud access review end-to-end
+## 13. End-to-End Cloud Access Review Workflow
 
-Một chiến dịch review có thể theo lịch hoặc được kích hoạt khi có rủi ro. Đầu vào gồm **phạm vi tài nguyên, identity snapshot, approved access baseline, data classification và review owner**.
+Campaigns run on schedules or risk triggers, taking **resource scope, identity snapshots, approved baselines, data classifications, and review owners**.
 
 ~~~mermaid
 flowchart TD
@@ -350,395 +350,395 @@ flowchart TD
     M --> N["Continuous monitoring and triggers"]
 ~~~
 
-### 13.1. Campaign scope
+### 13.1. Campaign Scope
 
-Xác định organization/tenant/accounts, resources/data tiers, time window, principal classes và hành động. Một review “all users” nhưng không có machine identities/OAuth apps không nên được gọi là toàn bộ access.
+Define orgs/tenants/accounts, resource/data tiers, timeframes, principal types, and actions. A review covering "all humans" while omitting machine accounts and OAuth apps is incomplete.
 
-### 13.2. Snapshot consistency
+### 13.2. Snapshot Consistency
 
-Một user có thể chuyển nhóm trong khi review đang diễn ra. Lưu snapshotAt, entitlements version, observedAt, provider API coverage; trước khi revoke phải đối chiếu trạng thái mới để tránh xóa quyền hợp lệ vừa được cấp.
+Users change roles mid-campaign. Record `snapshotAt`, entitlement versions, `observedAt`, and API coverage; before revoking, compare against current live state so newly approved valid grants aren't broken.
 
-### 13.3. Review không dừng ở phê duyệt
+### 13.3. Reviews Do Not End at Clicking "Approve Revoke"
 
-Từ quyết định REVOKE đến actual provider change có thể có queue, API failure hoặc owner delay. Chỉ báo verified resolved sau recheck effective paths; không coi ticket Closed là đã gỡ quyền.
+Queues, API errors, and owner delays separate `REVOKE` decisions from actual provider updates. Report resolved only after re-evaluating effective paths—never mistake ticket `Closed` for revoked access.
 
-### 13.4. Unknown là trạng thái có chủ sở hữu
+### 13.4. Assign Owners to Unknowns
 
-Nếu quyền/owner không xác định, không tự approve vì thiếu thông tin. Giao owner, deadline, containment khi cần và báo limit cho campaign.
+When ownership or effective rights stay unclear, never auto-approve for convenience. Assign an owner, deadline, containment where warranted, and document campaign limits.
 
-## 14. RACI và người có thẩm quyền
+## 14. RACI and Accountable Authorities
 
-| Vai trò | Trách nhiệm | Không tự cấp |
+| Role | Responsibility | Cannot Unilaterally Self-Grant |
 |---|---|---|
-| Data owner | Purpose và nhu cầu raw/field/export | Bypass hold/tenant policy |
-| Resource/cloud owner | Tài nguyên, uptime, tech scope | Quyền business cho mọi dữ liệu |
-| Line manager | Vai trò nhân sự thực tế | Data declassification |
-| IAM operator | Enumerate, implement revoke/grant | Tự approve quyền của mình |
-| SaaS app owner | Local roles, shares, OAuth integrations | Quyền vượt approved data profile |
-| Workload owner | Service identities, auth flows | Raw dataset để debug tùy ý |
-| Security/privacy | High-risk review, data labels, threat model | Thay mọi business decision |
-| Legal/compliance khi áp dụng | Retention/hold/contract scope | Bypass IAM controls |
-| Internal audit | Đánh giá control và evidence | Thực thi grant rồi tự chứng nhận |
-| Partner sponsor | Guest/contract scope | Mở quyền cho mọi partner user |
+| Data owner | Approves purpose and raw/field/export need | Bypass holds or tenant boundaries |
+| Resource/cloud owner | Infrastructure, uptime, technical scope | Business permission over all datasets |
+| Line manager | Confirms current org role | Declassify data sensitivity |
+| IAM operator | Enumerates and executes authorized changes | Self-approve own privileges |
+| SaaS app owner | Local roles, shares, OAuth apps | Exceed approved data profiles |
+| Workload owner | Service identities and auth flows | Dump raw datasets for ad-hoc debugging |
+| Security/privacy | High-risk reviews, labels, threat models | Override every business owner decision |
+| Legal/compliance (when applicable) | Retention, holds, and contract bounds | Bypass IAM controls |
+| Internal audit | Evaluates controls and evidence | Apply grants and self-certify |
+| Partner sponsor | Guest and contract scope | Grant open access to all partner staff |
 
-### 14.1. Tách chứng nhận và thực thi
+### 14.1. Separate Certification from Execution
 
-Một người không nên vừa request standing admin, tự approve, tự cấp và tự verify. Với rủi ro cao, dùng người phê duyệt độc lập và provider output.
+No single person should request standing admin, approve it, provision it, and attest it. High-risk actions demand independent approvers and provider-verified evidence.
 
-### 14.2. Attestation không chỉ là nút Keep
+### 14.2. Attestation Is Not Just Clicking "Keep"
 
-Decision giữ quyền phải ghi resource/action/field scope, purpose, owner, justification, effectiveUntil, approver, điều kiện và evidenceRef. Nếu thiếu thời hạn, có ít nhất trigger/cadence review được phê duyệt.
+Retaining access must record resource/action/field scope, purpose, owner, justification, `effectiveUntil`, approver, conditions, and `evidenceRef`. Absent an expiry date, require an approved review trigger/cadence.
 
-### 14.3. Khi reviewer bất đồng
+### 14.3. Handling Reviewer Disagreements
 
-Manager có thể nói “cần truy cập” nhưng data owner nói “không được xem raw”. Xử lý theo policy authority, dùng masked view/temporary access hoặc escalation; không tự chọn grant rộng nhất.
+When a manager says "needs access" while a data owner says "no raw reads," follow policy authority using masked views, time-boxed grants, or escalation—never pick the widest option by default.
 
-## 15. Nhóm lồng nhau, inherited access và direct grants
+## 15. Nested Groups, Inherited Access, and Direct Grants
 
-Một access review phải phân giải chuỗi membership và grant.
+Reviews must unwind full membership and sharing chains.
 
-### 15.1. Ví dụ
+### 15.1. Example
 
-- User U thuộc nhóm Support East.
-- Support East thuộc nhóm Operations Global.
-- Operations Global có Reader trên storage container.
-- File F có direct share riêng cho U.
-- U cũng có OAuth delegated app được phép đọc file.
-- U có break-glass role chỉ dùng khi nâng quyền hợp lệ.
+- User U belongs to `Support East`.
+- `Support East` nests inside `Operations Global`.
+- `Operations Global` holds `Reader` on a storage container.
+- File F carries a direct share to User U.
+- User U also authorized an OAuth app able to read files.
+- User U holds an eligible break-glass role.
 
-Nếu xóa U khỏi Operations Global nhưng chưa revoke direct share và OAuth grant, U có thể vẫn truy cập F.
+Removing U from `Operations Global` while leaving the direct share and OAuth grant intact still leaves F exposed to U.
 
-### 15.2. Chuỗi quan hệ không luôn là cây
+### 15.2. Access Chains Are Graphs, Not Strict Trees
 
-Nested groups và cross-tenant role assignments có thể tạo graph với nhiều đường. Cần chống cycles, giới hạn độ sâu, xem tình trạng guest, group membership delays và quyền inherited theo mỗi resource.
+Nested groups and cross-tenant assignments create multi-path graphs. Guard against cycles, depth limits, guest states, group-sync lag, and per-resource inheritance.
 
-### 15.3. Dynamic groups
+### 15.3. Dynamic Groups
 
-Một nhóm được cập nhật tự động theo attributes nhân sự. Review cần điều kiện membership, dữ liệu thuộc tính nguồn, last evaluation và rủi ro change attribute làm privilege mở rộng.
+Attribute-driven groups mutate automatically. Review membership predicates, attribute integrity, last evaluation timestamps, and escalation risks if attributes change.
 
-### 15.4. Role permission changes
+### 15.4. Role Definition Drift
 
-Một role được phê duyệt hôm qua nhưng administrator thêm permission hôm nay khiến các assignees cùng tăng quyền. Review nên trigger trên role definition changes, không chỉ user membership.
+A role approved yesterday gains new permissions today when admins edit its definition, silently elevating all assignees. Trigger reviews on role definition edits, not only membership shifts.
 
-### 15.5. Service identities qua nhóm
+### 15.5. Machine Identities Inside Groups
 
-Một app service principal có thể được gán role qua tổ chức và có trust path khác user. Không tự xử lý machine access bằng logic user termination.
+Service principals placed in directory groups follow distinct trust paths from employees. Never assume HR termination workflows clean up machine accounts.
 
-## 16. File/folder sharing, signed URLs và public access
+## 16. File/Folder Sharing, Signed URLs, and Public Access
 
-Cloud storage và SaaS collaboration thường có quyền share ở cấp tài liệu, folder hoặc link.
+Storage and SaaS tools grant access at document, folder, or link level.
 
-### 16.1. Các kiểu share
+### 16.1. Sharing Modes
 
-- Direct user email/identity.
-- Guest hoặc external tenant.
-- Group/inherited folder permissions.
-- Anyone-with-link/anonymous access.
+- Direct user email/identity share.
+- Guest or external tenant invite.
+- Group or inherited folder ACLs.
+- Anyone-with-link / anonymous access.
 - Domain-wide sharing.
-- Public object/bucket policy.
-- Signed URL hoặc bearer link có hạn.
-- Embed/public publish/report subscriptions.
-- SaaS app connector được owner cấp quyền.
-- Local sync/downloads.
+- Public object/bucket policies.
+- Signed URLs or bearer links with expiry.
+- Public embeds, publishes, or report subscriptions.
+- Owner-authorized SaaS app connectors.
+- Local syncs and downloads.
 
-### 16.2. Anonymous và public phải ưu tiên
+### 16.2. Prioritize Anonymous and Public Exposures
 
-Một object chứa Confidential raw data có public link cần containment theo incident/policy authority. Không chờ hết chu kỳ quarterly review nếu exposure đang hoạt động.
+A Confidential object sitting behind a public link demands immediate containment under incident/policy rules—never wait for the next quarterly review.
 
-### 16.3. Signed URL không là RBAC theo người dùng
+### 16.3. Signed URLs Are Not Per-User RBAC
 
-Ai có link còn hợp lệ có thể dùng trong thời gian/điều kiện được hỗ trợ. Revoke/expire khác với xóa object, và không thu hồi bản đã tải.
+Anyone holding a valid signed URL exercises its embedded permissions until expiry. Revocation/expiry differs from deletion and cannot recall saved downloads.
 
-### 16.4. Inherited permissions
+### 16.4. Inherited Folder Permissions
 
-Một file restricted được đặt trong folder public có thể hưởng share policy; kiểm tra effective readers theo provider. Đổi tên folder hoặc ẩn file trong UI không tự thay ACL.
+Dropping a Restricted file into a public folder exposes it via inheritance; inspect effective readers per provider. Renaming folders or hiding UI views never alters ACLs.
 
-### 16.5. Versions và cache
+### 16.5. Versions and Caches
 
-Xóa current share không chắc xóa previous versions, preview, indexed metadata hoặc sync copies. Access review phải liên kết copy inventory/disposal khi phát hiện exposure cần xử lý dữ liệu.
+Unsharing the current file does not erase previous versions, previews, search indexes, or synced copies. Tie exposure findings directly to copy-disposal workflows where needed.
 
-## 17. SaaS OAuth grants và third-party integrations
+## 17. SaaS OAuth Grants and Third-Party Integrations
 
-OAuth app có thể có delegated scopes (thay mặt user) hoặc application/service permissions. Consent ban đầu không đảm bảo còn đúng mục đích hiện tại.
+OAuth apps operate via delegated user scopes or app-wide service permissions. Initial consent rarely proves ongoing alignment with current purpose.
 
-### 17.1. Cần ghi
+### 17.1. Details to Record
 
-- App/clientRef, publisher/verified identity và app owner.
-- Delegated vs application scopes.
-- Resource/API audience, tenant scope.
-- User/admin consent, grantedAt, expiry khi có.
-- Refresh tokens/secret/certificate lifecycle.
-- Data read/export/write/delete capabilities.
-- Actual API access logs trong phạm vi quan sát.
-- Provider/subprocessor/region nếu chuyển dữ liệu.
-- Last review, business justification và contract.
-- Revoke/rotate/disable path.
+- `App/clientRef`, verified publisher, and internal owner.
+- Delegated vs. application scopes.
+- Audience APIs and tenant scope.
+- User/admin consent, `grantedAt`, and expiry if any.
+- Refresh token, secret, and certificate lifecycles.
+- Read, export, write, and delete capabilities.
+- Observed API access logs within visibility.
+- Vendors, subprocessors, and regions for outbound transfers.
+- Last review date, business justification, and contract.
+- Revoke, rotate, and disable procedures.
 
-### 17.2. Scope rộng gây rủi ro
+### 17.2. Broad Scopes Create Risk
 
-Một app đọc tất cả documents, mailbox hoặc CRM records có phạm vi lớn hơn một workflow chỉ cần ticket status. Review app permissions ở cấp dữ liệu thực, không phê duyệt “cần sync” mà bỏ qua chi tiết scopes.
+An app reading all docs, mailboxes, or CRM records far exceeds what a ticket-status sync needs. Review permissions at actual data granularity instead of rubber-stamping "needs sync."
 
-### 17.3. Consent rút lại không thu hồi dữ liệu đã copy
+### 17.3. Consent Revocation Does Not Wipe Copied Data
 
-Revoke OAuth/token chặn một số future API calls; nếu provider đã nhận raw data thì cần recipient/vendor deletion/retention workflow và bằng chứng scoped.
+Revoking tokens stops future API calls; if the third party already ingested raw records, follow up with scoped vendor deletion/retention requests and evidence.
 
-### 17.4. Thận trọng với scope naming
+### 17.4. Read Scope Names Carefully
 
-Tên quyền như Files.Read có thể khác semantics giữa providers; dùng docs/API của nhà cung cấp, không diễn giải chung thành “chỉ xem dữ liệu không nhạy cảm”.
+`Files.Read` behaves differently across vendors—consult provider docs/APIs rather than guessing a scope reads only low-risk items.
 
 ### 17.5. Shadow IT
 
-Một user có thể tự cài plugin/automation và cấp quyền vượt review. Review app marketplace policies, user consent, OAuth grant inventory và anomaly detection.
+Users install plugins and automations outside formal reviews. Audit marketplace policies, user-consent rules, OAuth inventories, and anomaly alerts.
 
-## 18. SCIM, SSO và joiner–mover–leaver
+## 18. SCIM, SSO, and Joiner–Mover–Leaver
 
-**SSO** và **SCIM provisioning** giúp quản trị identity lifecycle nhưng không tự bao phủ mọi entitlement trong ứng dụng.
+**SSO** and **SCIM** manage core identities cleanly yet omit many application-local entitlements.
 
 ### 18.1. Joiner
 
-Tạo account, gán role theo job function/least privilege, xác minh đúng tenant và expiry cho contractors. Không gán Global Admin chỉ để tránh onboarding friction.
+Provision accounts matching exact job roles/least privilege, verifying tenant scope and contractor end dates—never hand out `Global Admin` to reduce onboarding friction.
 
 ### 18.2. Mover
 
-Khi nhân viên chuyển nhiệm vụ, phải **remove old entitlements** và xử lý direct shares, local roles, assigned cases, privileged sessions. Chỉ thêm nhóm mới tạo privilege accumulation.
+On team transfers, **strip legacy roles**, direct shares, local app roles, assigned cases, and privileged sessions—adding new groups alone causes privilege accumulation.
 
 ### 18.3. Leaver
 
-Disable IdP, kiểm tra deprovisioning SaaS, revoke active tokens/sessions theo semantics, thu hồi app-local grants, rotate shared secrets, transfer ownership của documents/workflows và rà dữ liệu đã export.
+Disable IdP login, confirm SaaS deprovisioning, revoke active tokens/sessions per provider rules, clear app-local grants, rotate shared secrets, reassign doc/workflow ownership, and review prior exports.
 
-### 18.4. SCIM propagation delay
+### 18.4. SCIM Propagation Delays
 
-Một deprovision event có thể pending hoặc fail; cần status, retries, provider readback và overdue alerts. Không coi “SCIM request accepted” thành actual revoke.
+Deprovision calls can queue or silently fail. Track job states, retries, target readbacks, and overdue alerts—never equate "SCIM request accepted" with verified revocation.
 
-### 18.5. SaaS-local fallback login
+### 18.5. SaaS-Local Fallback Logins
 
-Ứng dụng có thể hỗ trợ local password hoặc non-SSO admin. Review accounts này, MFA/security settings và policy, tránh lỗ hổng khi IdP bị vô hiệu hóa.
+Apps frequently maintain local passwords or break-glass admins bypassing SSO. Inventory those accounts, MFA posture, and governance so disabling IdP doesn't leave side doors open.
 
-## 19. Privileged Identity Management, JIT và emergency access
+## 19. Privileged Identity Management, JIT, and Emergency Access
 
-Mục tiêu là giảm **standing privileges** có thể dẫn đến data exposure.
+Goal: minimize **standing privileges** capable of broad data exposure.
 
-### 19.1. Just-in-time elevation
+### 19.1. Just-in-Time Elevation
 
-Dùng activation có thời hạn, business justification, approval/MFA và logging phù hợp. Quyền hết hạn tự động là tốt nhưng vẫn cần kiểm chứng sessions/tokens/side effects.
+Require bounded activation windows, business justifications, approvals/MFA, and full session audits. Automatic expiry helps yet still requires checking surviving sessions, tokens, and created artifacts.
 
-### 19.2. Privileged roles cần review kỹ
+### 19.2. High-Risk Roles Requiring Strict Review
 
-- IAM policy admin và role-assignment admin.
-- KMS key policy/secret administrator.
-- Database superuser/warehouse owner.
-- Backup/restore/export administrator.
-- Organization owner/root-equivalent.
-- SaaS global admin, audit logging config admin.
-- CI/CD administrator có thể deploy dưới high-privilege role.
+- IAM policy admins and role-assignment admins.
+- KMS key policy and secret managers.
+- Database superusers and warehouse owners.
+- Backup, restore, and export admins.
+- Organization owners and root-equivalent principals.
+- SaaS global admins and audit-log config admins.
+- CI/CD admins able to deploy under high-privilege runtime roles.
 
-### 19.3. Break-glass
+### 19.3. Break-Glass
 
-Cần independent protection, limited users, monitoring và periodic recovery test. Không xóa mọi emergency path rồi làm mất khả năng phục hồi; dùng policy chuyên biệt.
+Guard tightly with alerts, small rosters, and periodic recovery drills—never eliminate every emergency route and jeopardize availability; govern under dedicated policy.
 
-### 19.4. Privilege escalation qua deploy
+### 19.4. Privilege Escalation via Deployments
 
-Một user không được phép xem DB nhưng có quyền sửa pipeline code và deploy bằng service role đọc DB có thể tạo exfiltration. Review effective/potential access, code approval, workloads trust và egress controls.
+Someone barred from direct DB reads who can edit CI pipelines and deploy code under a DB-reading service role can exfiltrate data. Audit effective/potential escalation paths, code approvals, workload trusts, and egress rules.
 
-### 19.5. Không giữ standing admin vì tiện
+### 19.5. Never Keep Standing Admin Out of Convenience
 
-Nếu JIT viable, hạn quyền theo resource/time/justification. Khi standing cần cho recovery, ghi owner, compensating controls và next review.
+Whenever JIT is viable, scope elevation by resource, window, and ticket. Where standing roles remain vital for recovery, document owners, compensating controls, and review cadences.
 
-## 20. Service accounts, workload identities và federation
+## 20. Service Accounts, Workload Identities, and Federation
 
-Machine identity có thể có quyền dữ liệu rộng và sống lâu hơn nhân sự.
+Machine identities frequently hold wide data access and outlive employees.
 
-### 20.1. Mô hình an toàn hơn
+### 20.1. Safer Patterns
 
-- Một workload identity cho một application/service purpose, không dùng shared key nhiều hệ thống.
-- Short-lived credentials/federated workload identity khi provider hỗ trợ.
-- Bound audience/subject, tenant, environment và resource scope.
-- No static credentials trong repo, CI artifacts, logs hoặc local notebook.
-- Rotation/revocation và owner rõ ràng.
-- Inventory các workloads thực dùng role/SA, không chỉ principal name.
-- Separate dev/test/prod, kể cả backup/warehouse identities.
+- One dedicated workload identity per app/service purpose—avoid shared keys.
+- Short-lived federated workload identities where supported.
+- Bound audience, subject, tenant, environment, and resource scope.
+- Zero static keys in repos, CI artifacts, logs, or notebooks.
+- Explicit rotation, revocation, and accountable owners.
+- Inventory workloads actively using each role/SA, not just principal names.
+- Strict separation across dev, test, and prod, including backup/warehouse roles.
 
-### 20.2. Service account permissions
+### 20.2. Service Account Permissions
 
-Một ETL chỉ cần SELECT approved fields theo partition không cần storage admin toàn bucket. Dùng least privilege + field/record scope ở data plane, đồng thời kiểm tra job không SELECT *.
+An ETL needing `SELECT` on approved partition columns never needs bucket-wide storage admin. Enforce least privilege plus data-plane field/row scopes and verify jobs avoid `SELECT *`.
 
-### 20.3. CI/CD role assumption
+### 20.3. CI/CD Role Assumption
 
-Một pipeline từ pull request không đáng tin không nên có quyền assume production data role. Review trust policy theo branch/repository/environment, approvals và artifacts. Đừng xem “build runner là máy” thì mặc định an toàn.
+Untrusted pull-request pipelines must never assume production data roles. Constrain trust policies by branch, repository, environment, approvals, and artifact protections—never assume "build runners are machines, so they're safe."
 
-### 20.4. Keyless không thay review
+### 20.4. Keyless Still Requires Reviews
 
-Managed/workload identity giảm static keys nhưng vẫn có assignments/trust và token issuance. Review cả who-can-impersonate và effective resource access.
+Federated workload identities eliminate static keys yet still depend on role assignments, trust policies, and token issuance. Audit who can impersonate whom and effective target rights.
 
-### 20.5. Dormant service identities
+### 20.5. Dormant Service Identities
 
-Một bot không còn chạy nhưng giữ quyền data export cần owner review; không auto delete nếu còn recovery use case không ghi trong inventory, cũng không phê duyệt vô hạn vì thiếu last-used.
+An idle bot holding export privileges requires owner review—neither auto-delete without checking undocumented recovery uses nor leave untouched indefinitely for having no `last-used` timestamp.
 
-## 21. Secrets, tokens, sessions và revocation semantics
+## 21. Secrets, Tokens, Sessions, and Revocation Semantics
 
-Quyền có thể tồn tại **dưới dạng credential đã được cấp**, không chỉ IAM binding hiện tại.
+Effective access persists inside **issued credentials**, not only current IAM bindings.
 
-### 21.1. Những loại cần phân biệt
+### 21.1. Credentials to Distinguish
 
-| Credential | Review focus |
+| Credential | Review Focus |
 |---|---|
 | Static API key | Owner, environment, scope, rotation, storage |
-| OAuth refresh token | App scope, consent, revoke behavior |
-| Access token/session | Expiry, audience, cache, invalidation semantics |
-| Service account key | User-managed keys, allowed use, rotation |
-| SSH/private key | Target resources, bastion and auditing |
-| Signed URL | Resource/verb/TTL, bearer sharing |
-| Database password | Account/role scope, rotation and logging |
-| KMS grant | Key use, decrypt semantics and exceptions |
+| OAuth refresh token | App scopes, consent, revocation mechanics |
+| Access token/session | Expiry, audience, caches, invalidation behavior |
+| Service account key | User-managed keys, allowed uses, rotation |
+| SSH/private key | Target hosts, bastions, and audit logs |
+| Signed URL | Resource, verb, TTL, bearer sharing risk |
+| Database password | Account/role scope, rotation, logging |
+| KMS grant | Key usage, decrypt semantics, exceptions |
 
-### 21.2. Policy revoke có thể không ngắt phiên đang mở
+### 21.2. Policy Revocation May Not Kill Open Sessions
 
-Tùy provider, JWT đã phát hành hoặc active session có thể còn hiệu lực đến expiration hoặc được kiểm tra lại. Khi sự cố cần đánh giá session revoke và token invalidation phù hợp; không hứa instant revoke nếu chưa test.
+Depending on the provider, minted JWTs or live sessions survive until expiry or introspection checks. Plan session revocation and token invalidation per threat model—never promise instant cutoffs untested.
 
-### 21.3. Rotation và access review là hai controls
+### 21.3. Rotation and Access Reviews Complement Each Other
 
-Đổi secret làm giảm khả năng dùng key cũ nhưng không thay role permissions nếu workload mới vẫn overprivileged. Ngược lại gỡ grant nhưng static credential cũ còn ở các ứng dụng khác phải được kiểm tra.
+Rotating a secret stops leaked keys without fixing an overprivileged role; trimming a role leaves stale static keys exposed elsewhere. Review both together.
 
-### 21.4. Không thu thập raw token làm bằng chứng
+### 21.4. Never Store Raw Tokens as Review Evidence
 
-Review record chỉ cần credentialRef, issuer/type, issuedAt/expiry/rotation evidence, scope và operation status. Không gửi key/token nguyên dạng vào ticket.
+Log `credentialRef`, issuer/type, issued/expiry/rotation metadata, scope, and status—never paste raw keys or tokens into tickets.
 
-## 22. Field-level, row-level và purpose-aware access
+## 22. Field-Level, Row-Level, and Purpose-Aware Access
 
-Cloud role ở mức table/bucket có thể quá thô đối với dữ liệu của module.
+Table- and bucket-level cloud roles are often too coarse for sensitive data.
 
-### 22.1. Field scope
+### 22.1. Field Scope
 
-Một bảng đơn hàng chứa status, route, phone, address và credentialRef. Support có thể xem phone masked; analytics cần status/latency; finance cần reconciliation fields. Tách views/row/column security và export profiles theo mục đích.
+An orders table holds status, route, phone, address, and `credentialRef`. Support needs masked phone; analytics needs status/latency; finance needs reconciliation columns. Separate views, row/column policies, and export profiles by purpose.
 
-### 22.2. Row scope
+### 22.2. Row Scope
 
-Một agent xử lý case được assign nên chỉ đọc đơn của case đó, không toàn tenant. IAM có thể cho phép gọi API, nhưng application/domain authorization phải kiểm tra case assignment và ownership.
+An agent assigned a case should read only orders in that case—not the entire tenant. Even when IAM permits calling the API, domain authorization must verify case assignment and ownership.
 
-### 22.3. Purpose checks
+### 22.3. Purpose Checks
 
-Một entitlement hợp lệ cho hỗ trợ giao hàng không tự cho phép dùng dữ liệu để quảng cáo/AI training. Purpose, recipient và business process được kiểm tra tại action time, không chỉ review campaign.
+Access authorized for delivery support does not permit advertising or AI training reuse. Enforce purpose, recipient, and workflow checks at runtime as well as during campaigns.
 
-### 22.4. Masking không thay access review
+### 22.4. Masking Does Not Replace Access Reviews
 
-Một UI mask phone nhưng API export trả raw hoặc BI underlying table grant còn rộng thì reviewer cần xem data-plane bypass. Test mọi đường read/export, không chỉ screenshot.
+If the UI masks phone numbers while an export API or BI table returns raw columns, reviews must catch data-plane bypasses. Probe every read and export path, not just screenshots.
 
-### 22.5. Approved dataset vs copies
+### 22.5. Approved Datasets vs. Derivative Copies
 
-BI extract, warehouse materialization hoặc cached data mart có thể chứa raw fields dù source đã đổi ACL. Review quyền trên từng copy và follow lineage, không chỉ primary DB.
+BI extracts, materialized tables, and cached marts retain raw fields even after primary DB ACLs tighten. Audit permissions across every downstream copy following lineage.
 
-## 23. Backups, snapshots, log data và test clones
+## 23. Backups, Snapshots, Logs, and Test Clones
 
-Một người không có quyền production DB vẫn có thể đọc nội dung qua backup, logs, export hoặc nonprod.
+Someone barred from production DBs may still reach data via backups, logs, exports, or non-prod clones.
 
-### 23.1. Backup/restore powers
+### 23.1. Backup and Restore Privileges
 
-Đánh giá read vault, restore snapshot, export archive, copy snapshot cross-account/region, decrypt keys và khả năng thay retention/hold. Restore vào test có thể tạo bản raw với ACL khác.
+Inspect vault reads, snapshot restores, archive exports, cross-account/region copies, key decryption, and retention/hold edits. Restoring into dev/test creates plaintext copies under looser ACLs.
 
-### 23.2. Log/telemetry access
+### 23.2. Log and Telemetry Access
 
-HTTP request bodies, SQL bind values, exception traces và support notes có thể lọt vào logs. Một viewer dashboard observability không tự nên có quyền xem raw data; sửa source minimization và review log backend permissions.
+HTTP request bodies, SQL bind params, stack traces, and support notes leak into logs. Dashboard viewers should not gain raw customer views—minimize at the source and tighten log backend ACLs.
 
-### 23.3. Test environments
+### 23.3. Test Environments
 
-Dev/test replica hoặc production dump phải có approval/sanitization, TTL, owner, group scope và deletion. Đừng mặc định nonprod ít nhạy cảm nếu dữ liệu có thật.
+Non-prod replicas or prod dumps require formal approvals, sanitization, TTLs, owners, tight groups, and verified cleanup. Never assume non-prod means non-sensitive if real data sits inside.
 
-### 23.4. Backup retention không phải access permission
+### 23.4. Backup Retention Is Not Read Permission
 
-Một backup có thể phải được giữ cho recovery theo schedule dù user dữ liệu đã bị xóa khỏi serving systems. Review ngăn unauthorized restore/rehydration và yêu cầu current deletion tombstones khi phục hồi; không xóa tùy tiện backup đang hold.
+A recovery backup may stay preserved after users leave or delete accounts. Block unauthorized restores/rehydration and apply deletion tombstones on recovery—without blindly deleting backups under valid holds.
 
-### 23.5. Incident evidence
+### 23.5. Incident Evidence
 
-Nếu cần giữ raw evidence trong case được phê duyệt, quyền truy cập và thời hạn phải scoped. Audit archive không là kho raw data miễn trừ controls.
+When preserving raw evidence for authorized cases, strictly scope access and retention. Audit archives never become control-free dumps.
 
-## 24. External vendor, cross-account access và offboarding
+## 24. External Vendors, Cross-Account Access, and Offboarding
 
-External access khó hơn vì identity và bản dữ liệu có thể ngoài quyền quản trị trực tiếp.
+External access spans entities and data copies outside direct internal management.
 
-### 24.1. Trước cấp quyền
+### 24.1. Before Granting External Access
 
-- Recipient pháp nhân/tenant/workload và người sponsor.
-- Hợp đồng hoặc approved processing purpose.
-- Exact data/field scope, environment, region.
-- Authentication/federation/trust conditions.
-- Có được export/download/reshare không?
-- Expiry, review cadence, last approved use.
-- Logging/evidence và cách revoke.
-- Retention/hold/deletion obligations của recipient.
-- Thỏa thuận xử lý subrecipient/subprocessor khi áp dụng.
+- Verify legal entity, tenant/workload, and internal sponsor.
+- Bind to contract or approved processing purpose.
+- Scope exact fields, environments, and regions.
+- Lock down authentication, federation, and trust conditions.
+- Clarify whether export, download, or resharing is permitted.
+- Set expiry, review cadence, and last approved use.
+- Verify logging, evidence, and revocation steps.
+- Confirm recipient retention, hold, and deletion duties.
+- Address subrecipients/subprocessors where applicable.
 
-### 24.2. Cross-account trust
+### 24.2. Cross-Account Trust
 
-Một external principal có thể assume role được cho phép nếu trust rộng, resource conditions yếu hoặc principal scope sai. Review **trust side và permission side**, không chỉ danh sách người dùng trong account của mình.
+External accounts can assume roles unexpectedly if trust policies stay wide, conditions weaken, or principal scopes drift. Review **both trust policies and target permissions**, not just internal user rosters.
 
-### 24.3. Offboarding partner
+### 24.3. Partner Offboarding
 
-Không chỉ gỡ một role. Rà guest accounts, SaaS shares, API tokens, federation, vendor apps, backup exports và prior copies. Đối với copies ngoài quản trị, cần scoped deletion request/attestation và nêu giới hạn.
+Revoking one IAM role is never enough. Audit guest accounts, SaaS shares, API tokens, federation, vendor apps, backup exports, and prior copies—issuing scoped deletion/attestation requests for external copies while stating limits.
 
-### 24.4. Recipient báo đã xóa khác verified
+### 24.4. Vendor Deletion Statements Differ from Physical Proof
 
-Provider có thể gửi xác nhận hợp đồng; không tự xem đó là physical proof của mọi thiết bị/subprocessor. Ghi mức evidence phù hợp.
+Contractual deletion confirmations rarely offer physical proof across every subprocessor and employee device—record exact assurance tiers honestly.
 
-## 25. AI/RAG/SaaS tích hợp và quyền đọc dữ liệu
+## 25. AI, RAG, and SaaS Integrations Accessing Data
 
-AI integrations có thể được gắn quyền rất rộng vì “cần tìm kiếm tài liệu”.
+AI integrations often accumulate sweeping permissions "so the assistant can search documents."
 
-### 25.1. RAG retrieval
+### 25.1. RAG Retrieval
 
-Một service principal đọc vector index không tự được phép retrieval mọi document. Index phải gắn sourceDocumentRef, ACL/tenant/compartment, version và current deletion state; enforce trước khi đưa chunks vào prompt.
+A vector-index service principal must not retrieve arbitrary documents. Tag indexed chunks with `sourceDocumentRef`, ACL/tenant/compartment, version, and active deletion state, enforcing checks before stuffing chunks into prompts.
 
-### 25.2. Connector scopes
+### 25.2. Connector Scopes
 
-Một SaaS AI app có OAuth grant đọc toàn bộ drive hoặc mailbox có thể lấy nhiều dữ liệu hơn chatbot cần. Đánh giá scopes, consent, provider recipients, regions, history/logs và retention.
+SaaS AI tools holding full Drive or mailbox OAuth scopes ingest far beyond chatbot needs. Inspect scopes, consents, vendor recipients, regions, chat logs, and retention.
 
-### 25.3. Training/evaluation datasets
+### 25.3. Training and Evaluation Datasets
 
-Quyền đọc dataset phục vụ analytics không tự cho quyền gửi sang external model provider để training. Tách purpose, approved projection, provider/copy inventory và approval.
+Analytics read rights never authorize sending datasets to external model training. Separate purpose, approved projections, vendor copy inventories, and sign-offs.
 
-### 25.4. Prompt logs và telemetry
+### 25.4. Prompt Logs and Telemetry
 
-Một admin không có quyền xem source HR file có thể vẫn xem prompt trace có trích nội dung file. Review log/observability/AI dashboard ACL và giảm payload trước capture.
+Admins barred from reading HR files might read prompt traces echoing extracted file contents. Lock down AI log/observability ACLs and minimize inputs pre-capture.
 
-### 25.5. Xóa nguồn không tự xóa derivatives
+### 25.5. Source Deletion Leaves AI Derivatives Behind
 
-Embeddings, uploaded files, model evaluation snapshots và AI provider copies có lifecycle riêng. Review quyền truy cập hỗ trợ phát hiện exposure, nhưng deletion verification cần kiểm tra actual provider outcomes.
+Embeddings, uploaded files, eval sets, and vendor logs follow independent lifecycles. Access reviews catch exposure, while deletion verification must probe actual AI provider outcomes.
 
-## 26. Ưu tiên review theo rủi ro và data classification
+## 26. Prioritizing Reviews by Risk and Data Classification
 
-Không phải mọi quyền có mức rủi ro như nhau. Review nên bắt đầu với **blast radius, dữ liệu được truy cập và khả năng escalation/copy**, thay vì chỉ phân loại theo tên vai trò.
+Not all entitlements carry equal risk. Prioritize by **blast radius, reachable data sensitivity, and escalation/copy potential** rather than role title alone.
 
-### 26.1. Các tín hiệu
+### 26.1. Key Risk Signals
 
-| Tín hiệu | Vì sao quan trọng |
+| Signal | Why It Matters |
 |---|---|
-| Data label Restricted/Confidential | Tác động confidentiality khi lộ |
-| Public/anonymous/external grant | Khó biết người nhận và kiểm soát |
-| Privileged role hoặc policy writer | Có thể tạo thêm access |
-| Export/download/restore | Tạo bản sao mới ngoài primary system |
-| Long-lived service credential | Exposure tồn lâu/khó attribution |
-| Dormant or orphan principal | Thiếu purpose/owner hiện hành |
-| Cross-tenant/cross-account trust | Vượt ranh giới dữ liệu |
-| Không có MFA/device condition | Tăng rủi ro chiếm quyền tùy context |
-| Last-used bất thường | Cần điều tra, không tự kết luận |
-| Unknown label/owner/coverage | Thiếu khả năng đánh giá |
-| Retention/hold change permission | Rủi ro xóa/mất chứng cứ |
-| AI/provider scope rộng | Dữ liệu có thể được gửi ngoài |
+| `Restricted`/`Confidential` label | High confidentiality impact if exposed |
+| Public/anonymous/external grants | Unbounded recipients and weak control |
+| Privileged or policy-writing roles | Can mint additional access |
+| Export/download/restore rights | Spawns persistent copies beyond primary DB |
+| Long-lived service credentials | Extended exposure and weak attribution |
+| Dormant or orphan principals | Lacks active purpose or owner |
+| Cross-tenant/cross-account trusts | Crosses isolation boundaries |
+| Missing MFA/device checks | Raises account-takeover exposure |
+| Anomalous last-used activity | Demands investigation before judging |
+| Unknown label/owner/coverage | Blind spot blocking risk evaluation |
+| Retention/hold edit permissions | Threatens evidence or compliance |
+| Broad AI/provider scopes | Pushes data outside boundaries |
 
-### 26.2. Rủi ro không phải phép cộng điểm tùy tiện
+### 26.2. Avoid Arbitrary Point-Summing Alone
 
-Có thể dùng score hỗ trợ triage, nhưng một public Restricted dataset nên ưu tiên cao bất kể tổng điểm thấp vì thiếu các tín hiệu khác. Policy có thể có **hard gates** độc lập với numeric ranking.
+Scoring helps triage, yet a public `Restricted` dataset demands immediate action even if its sum looks modest. Pair scoring with policy **hard gates**.
 
-### 26.3. Confidence là chiều khác
+### 26.3. Confidence Is an Independent Axis
 
-Một grant thiếu quan sát API không mặc định an toàn. Report kèm completeness/connector health để người duyệt biết chưa xác minh được phạm vi nào.
+Low API visibility never implies low risk. Always report connector completeness and coverage health alongside findings.
 
-### 26.4. Tần suất review theo risk
+### 26.4. Risk-Driven Review Cadence
 
-Standing admin và high-risk external shares có thể cần review thường xuyên hoặc event-driven hơn quyền aggregate metrics thấp. Tần suất do approved risk schedule quyết định, không dùng một chu kỳ chung không đánh giá.
+Standing admins and external sensitive shares need tighter periodic and event-driven reviews than low-risk aggregate metrics—set frequency via risk schedules rather than uniform timers.
 
-## 27. Decision states và state machine của quyền
+## 27. Entitlement Decision States and State Machine
 
-Không nên lưu một boolean approved rồi bỏ hết quá trình.
+Never collapse reviews into a bare `approved` boolean.
 
 ~~~mermaid
 stateDiagram-v2
@@ -763,45 +763,45 @@ stateDiagram-v2
     RevokedVerified --> Scoped: new grant discovered
 ~~~
 
-### 27.1. Approval là quyết định của con người hoặc policy có thẩm quyền
+### 27.1. Approvals Require Informed Authority
 
-Một reviewer cần thấy role/resource/action, data label, purpose, owner, expiry và consequences. Không dùng “approve all” khi missing evidence cho high-risk items.
+Reviewers must inspect role/resource/action, data label, purpose, owner, expiry, and downstream impact. Never click "Approve All" on high-risk items lacking evidence.
 
-### 27.2. Pending change khác revoked
+### 27.2. Pending Change Is Not Revoked
 
-Lệnh revoke đã gửi nhưng provider chưa apply, token/session vẫn hiệu lực hoặc direct share khác còn. Chỉ dùng RevokedVerified khi re-evaluate đúng scope và evidence đủ.
+Dispatched API calls still queue or fail, sessions linger, and alternate shares survive. Transition to `RevokedVerified` strictly after re-evaluating scope with sufficient proof.
 
-### 27.3. Exception có vòng đời
+### 27.3. Exceptions Have Lifecycles
 
-Một quyền cần tạm trong incident có owner, rationale, approval, expiration, compensating controls và re-review. Exception không tự trở thành standing right vĩnh viễn.
+Incident or temporary exceptions demand an owner, rationale, independent approval, expiry, compensating controls, and scheduled re-review—never hardening into permanent standing rights.
 
-### 27.4. No access path seen không tự là no access
+### 27.4. Missing Telemetry Is Not Denied Access
 
-Nếu một connector không phân giải được nested group hoặc SaaS local permission, ghi Unknown/Partial, không báo Verified Denied.
+When connectors fail to expand nested groups or app-local roles, record `Unknown`/`Partial` instead of `Verified Denied`.
 
-## 28. Exceptions, legal hold và ràng buộc retention
+## 28. Exceptions, Legal Holds, and Retention Constraints
 
-Một yêu cầu xóa entitlement có thể va với nghĩa vụ recovery hoặc trách nhiệm vận hành.
+Revoking entitlements can intersect operational continuity or preservation obligations.
 
-### 28.1. Temporary exception
+### 28.1. Temporary Exceptions
 
-Ví dụ một on-call engineer cần đọc log Restricted để điều tra sự cố trong cửa sổ được duyệt. Cấp đúng project/fields, JIT time window, approval và audit, không mở toàn bộ warehouse.
+If an on-call engineer must inspect Restricted logs during an outage, grant scoped project/field access strictly for a JIT window with approval and audit—not whole-warehouse access.
 
-### 28.2. Legal hold không cấp quyền đọc
+### 28.2. Legal Holds Do Not Grant Query Rights
 
-Một backup đang hold có thể cần giữ nguyên, nhưng người có quyền thay hold không tự được phép query raw data. Review **hold scope**, quyền access và quyền xóa/change retention tách biệt.
+A held backup must stay preserved, yet staff managing holds need no automatic rights to read raw data. Govern **hold scopes**, read access, and delete/retention edits independently.
 
-### 28.3. Hạn chế read không tự giải quyết deletion rights
+### 28.3. Blocking Reads Leaves Integrity/Delete Exposure
 
-Có thể giảm READ nhưng một actor vẫn có DELETE hoặc role-admin trên backup. Review riêng hành động có tác động Integrity/Availability.
+Stripping `READ` might leave `DELETE` or admin powers over backups untouched. Audit Integrity and Availability permissions separately.
 
-### 28.4. Exception review theo thời gian
+### 28.4. Time-Bound Exception Reviews
 
-Khi incident kết thúc hoặc contract hết hạn, revoke và xác minh. Không tự gia hạn vì quyền đã dùng gần đây.
+When incidents close or contracts end, revoke exceptions and verify—never auto-renew simply due to recent use.
 
-## 29. YAML policy-as-code minh họa
+## 29. Illustrative YAML Policy-as-Code
 
-Đây là **schema thiết kế minh họa**, không phải một file cấu hình có thể áp trực tiếp cho AWS/Azure/Google Cloud hoặc một SaaS cụ thể. Cần map sang IAM/evaluator/provider APIs và approved access matrix thực.
+This is an **illustrative design schema**, not directly deployable to AWS, Azure, Google Cloud, or SaaS tools. Map policies onto real IAM evaluators, provider APIs, and approved access matrices.
 
 ~~~yaml
 policy_id: CLOUD-SaaS-ACCESS-REVIEW-EXAMPLE
@@ -931,21 +931,21 @@ change_triggers:
   - retention_or_hold_change
 ~~~
 
-### 29.1. Policy file không là quyền thực tế
+### 29.1. Policy Files Are Not Live Controls
 
-Một flag revoke_external_share=true không làm provider link hết hiệu lực. Phải triển khai connector, làm change đúng scope, readback và các trường hợp timeout/failure.
+Setting `revoke_external_share=true` in YAML never disables a link—build connectors executing scoped updates, target readbacks, and timeout/error handling.
 
-### 29.2. Không tự suy retention rule
+### 29.2. Never Fabricate Retention Rules
 
-Lịch audit evidence, backup và dữ liệu nguồn cần tham chiếu schedule được duyệt; không đặt số ngày tùy tiện vì example.
+Point evidence, backup, and source retention refs to approved schedules rather than inventing arbitrary day counts from examples.
 
-### 29.3. Không auto-revoke phá recovery
+### 29.3. Never Break Recovery with Blind Auto-Revocation
 
-Một role backup chưa dùng gần đây có thể cần cho DR. Risk review cân đối Availability; không xóa final emergency/recovery path nếu chưa có approved alternative.
+Unused backup roles often safeguard DR. Balance Availability during risk reviews rather than deleting final emergency paths without verified replacements.
 
-## 30. JSON: bản ghi access review chuẩn hóa
+## 30. JSON: Standardized Access Review Record
 
-Ví dụ mô tả một entitlement có nguồn gốc nhóm và một quyết định thu hẹp, dùng IDs giả/opaque.
+Example modeling a group-inherited entitlement and scoped revocation using opaque placeholder IDs:
 
 ~~~json
 {
@@ -990,21 +990,21 @@ Ví dụ mô tả một entitlement có nguồn gốc nhóm và một quyết đ
 }
 ~~~
 
-### 30.1. Không ghi token hay raw filename
+### 30.1. Omit Tokens and Raw Filenames
 
-Bản ghi chỉ cần references/nhãn và quyết định. Nếu một resource key chứa phone thật, dùng controlled mapping thay vì in toàn key vào reviewer report.
+Store safe references, labels, and decisions. Whenever raw object keys embed phone numbers, substitute controlled mappings instead of exposing them in reviewer reports.
 
-### 30.2. PARTIAL không là DENIED
+### 30.2. PARTIAL Is Not DENIED
 
-Một số group paths đã gỡ nhưng direct share còn. Không map accessState sang RevokedVerified; cần re-evaluate hết known paths và ghi Unknown nếu thiếu coverage.
+Removing group access while direct shares survive stays partial—never mark `RevokedVerified` until re-checking all known paths and logging `Unknown` for coverage gaps.
 
-### 30.3. Reviewer identity cần đáng tin
+### 30.3. Trustworthy Reviewer Identities
 
-Không tin reviewerRef được gửi trong payload client; lấy từ identity của hệ thống approval. Ghi policy/decision time theo nguồn có thẩm quyền.
+Ignore any `reviewerRef` supplied in client JSON; derive reviewer identity and decision timestamps strictly from the authenticated approval engine.
 
-## 31. SQL: schema minh họa inventory và entitlements
+## 31. SQL: Illustrative Schema for Inventory and Entitlements
 
-DDL kiểu PostgreSQL, chỉ minh họa mô hình. Production cần indexes, composite tenant keys, RLS, unique constraints, transactions, retention/audit và resource-level permission checks.
+PostgreSQL-style DDL modeling core structures; production requires indexes, composite tenant keys, RLS, constraints, transactions, audit retention, and resource-level checks.
 
 ~~~sql
 CREATE TABLE review_principals (
@@ -1075,21 +1075,21 @@ CREATE TABLE review_remediations (
 );
 ~~~
 
-### 31.1. Đây là grant inventory, chưa phải evaluator đầy đủ
+### 31.1. A Grant Inventory Is Not a Complete Evaluator
 
-Một quyền có điều kiện, session, explicit deny, trust hoặc permission boundary cần tables/logic bổ sung. Không dùng bảng review_grants đơn lẻ để kết luận effective access cloud trên tất cả providers.
+Conditions, sessions, explicit denies, trusts, and permission boundaries require dedicated evaluation logic—never declare effective cloud permissions from `review_grants` rows alone.
 
-### 31.2. Cross-tenant consistency
+### 31.2. Cross-Tenant Consistency
 
-Một grant_ref có tenant A nhưng resource_ref thuộc tenant B cần bị phát hiện/không được tạo ngoài approved trust. Production dùng tenant-aware foreign keys, constraints/validators, RLS và authorization.
+Detect and block `grant_ref` in Tenant A pointing to `resource_ref` in Tenant B outside approved cross-account trusts using tenant-scoped FKs, constraints, RLS, and authorization.
 
-### 31.3. Tránh lưu raw identities/PII
+### 31.3. Keep Raw Identities and PII Out
 
-Store opaque refs thay email/phone trong evidence; mapping identity chi tiết ở IdP/vault có quyền. Ngay cả principalRef có thể linkable, vẫn cần retention/access.
+Store opaque refs instead of emails/phones, keeping identity maps in protected IdPs/vaults; because `principalRef` stays linkable, still enforce retention and access controls.
 
-## 32. SQL: truy vết đường quyền nhóm lồng nhau
+## 32. SQL: Tracing Nested Group Entitlement Paths
 
-Ví dụ PostgreSQL recursive CTE tìm các nhóm mà một principal thuộc trực tiếp/gián tiếp. **Nó chỉ biểu diễn membership graph, không tự tính effective IAM**.
+PostgreSQL recursive CTE finding direct and indirect group grants for a principal. **This traverses membership graphs only—it does not compute full effective IAM.**
 
 ~~~sql
 WITH RECURSIVE membership_paths AS (
@@ -1130,25 +1130,25 @@ JOIN review_grants g
 WHERE g.grant_state = 'OBSERVED_ACTIVE';
 ~~~
 
-### 32.1. Bỏ sót direct grants nếu chỉ dùng query này
+### 32.1. Direct Grants Still Need Unioning
 
-Phải union/đối soát riêng các grants gắn trực tiếp principal, share links, OAuth, role trusts và provider resource policies. Tham số permission_ref không tự giải quyết deny/conditions.
+Union/reconcile direct principal grants, share links, OAuth grants, role trusts, and resource policies separately; `permission_ref` alone omits denies and conditions.
 
-### 32.2. Nếu membership graph chưa đầy đủ
+### 32.2. Report Incomplete Graphs Explicitly
 
-API pagination thiếu, dynamic group chưa cập nhật hoặc foreign group không accessible phải báo partial coverage. Query trả rỗng không chứng minh actor không thuộc nhóm.
+Missing API pages, lagging dynamic groups, or unreadable foreign groups require reporting partial coverage—empty query results never prove zero memberships.
 
-### 32.3. Group cycle và depth
+### 32.3. Cycles and Depth Budgets
 
-Cycle guard tránh đệ quy vô hạn; maxDepth là safety budget, không có nghĩa ngoài depth không còn quyền. Nếu đạt giới hạn, report Unknown/DepthLimit thay vì clean.
+Cycle guards halt infinite recursion while `maxDepth` bounds traversal—if queries hit `maxDepth`, report `Unknown/DepthLimit` rather than clean.
 
-### 32.4. Query không thay authorization
+### 32.4. Queries Do Not Bypass Authorization
 
-Chỉ identity/service được phép mới có thể chạy review trong tenant scope; không cho caller gửi verified_tenant_ref tùy ý. Principal/role metadata bản thân nhạy cảm.
+Only authorized services/reviewers within the verified tenant may execute queries—never let callers swap `verified_tenant_ref` freely, since principal/role metadata is itself sensitive.
 
-## 33. SQL: phân biệt expected entitlement và observed grant
+## 33. SQL: Comparing Expected Entitlements vs. Observed Grants
 
-Giả sử expected_entitlements là bảng policy-resolved, không phải do reviewer tự điền tay trực tiếp mà không phê duyệt.
+Assumes `expected_entitlements` holds policy-resolved baselines rather than unapproved hand-typed overrides.
 
 ~~~sql
 SELECT
@@ -1177,25 +1177,25 @@ WHERE g.tenant_ref = :verified_tenant_ref
   AND g.grant_state = 'OBSERVED_ACTIVE';
 ~~~
 
-### 33.1. Sai lệch là candidate, không tự revoke
+### 33.1. Discrepancies Are Review Candidates, Not Auto-Revocations
 
-Một observed grant có thể đến từ delegated trust có justification ở nguồn khác, hoặc expected table chưa sync. Cần owner review, effective evaluator và current policy trước khi destructive security change.
+An observed grant might reflect valid delegated trust elsewhere or an unsynced baseline. Validate with owners, effective evaluators, and live policies prior to destructive revokes.
 
-### 33.2. Missing expected không tự là lỗi
+### 33.2. Missing Expected Grants Are Not Always Errors
 
-Một quyền đã được phê duyệt nhưng chưa cấp có thể là provisioning delay hoặc dự án ngừng. Review xem business need và expiry; không tự mở quyền chỉ vì expected table có entry cũ.
+An approved role not yet provisioned may reflect delays or a canceled project—verify current business need before provisioning stale expectations.
 
-### 33.3. ObservedAt/coverage rất quan trọng
+### 33.3. Track Freshness and Coverage
 
-SQL này cần dữ liệu snapshot có nguồn, completeness và time. Không dùng stale grants từ tháng trước để khẳng định hiện tại vẫn active mà không kiểm tra.
+Anchor queries in source timestamps and completeness metadata—never treat month-old grant snapshots as live state without re-checking.
 
-### 33.4. Expected entitlement không bao gồm field purpose mặc định
+### 33.4. Include Purpose and Field Scope in Baselines
 
-Trong hệ thống thật, x.approvalRef phải gắn purpose/field/row/tenant/action scope. Một quyền “Reader” không đủ để xem raw contact theo mọi mục đích.
+`approvalRef` must capture purpose, field, row, tenant, and action scope—a generic `Reader` row never justifies reading raw contacts everywhere.
 
-## 34. Java/Spring Boot: data contracts cho review service
+## 34. Java / Spring Boot: Data Contracts for Review Services
 
-Đoạn mã là mô hình giáo dục, không phải thư viện chính thức hoặc triển khai hoàn chỉnh. Verified actor phải đến từ authentication layer có thẩm quyền.
+Educational domain models, not a full library or production service. Obtain `VerifiedReviewer` strictly from trusted auth layers.
 
 ~~~java
 import java.time.Instant;
@@ -1255,21 +1255,21 @@ public record RemediationOutcome(
 ) {}
 ~~~
 
-### 34.1. Không ghi raw tokens/SQL/phone vào item
+### 34.1. Exclude Raw Tokens, SQL, and Phones
 
-Mọi trường Ref phải là opaque/sanitized metadata với ACL. DataClassificationRef và purposeRef lấy từ trusted catalogs, không tin caller chọn label thấp.
+Keep all ref attributes opaque/sanitized behind ACLs, resolving `dataClassificationRef` and `purposeRef` from trusted catalogs rather than client-chosen labels.
 
-### 34.2. Reviewer decision khác provider outcome
+### 34.2. Separate Decisions from Provider Outcomes
 
-Một quyết định REVOKE là ý định được phê duyệt. Post-change outcome có thể PARTIAL vì direct share còn hoặc API lỗi, nên không gộp hai trạng thái.
+`REVOKE` captures approved intent while provider execution might end `PARTIAL` due to surviving direct shares or API errors—keep them distinct.
 
-### 34.3. ValidUntil nên có hợp đồng rõ
+### 34.3. Explicitly Specify `validUntil` Contracts
 
-Không tự coi null là vô hạn; kiểm tra review cadence/default schedule được phê duyệt. Exceptions nhạy cảm nên time-bound.
+Never assume `null` means permanent; validate against approved review cadences and ensure sensitive exceptions remain strictly time-boxed.
 
-## 35. Java/Spring Boot: service điều phối quyết định an toàn
+## 35. Java / Spring Boot: Safe Review Decision Orchestrator
 
-Đây là ví dụ **domain orchestration**, không phải implementation sản xuất. Các interfaces cần được nối với IAM/SaaS API thực, xử lý persistence/outbox/retries và provider semantics.
+Illustrative **domain orchestration**, requiring real IAM/SaaS adapters, outboxes/retries, and provider-specific semantics for production.
 
 ~~~java
 import java.time.Instant;
@@ -1410,24 +1410,24 @@ interface SafeReviewAudit {
 }
 ~~~
 
-### 35.1. Những giới hạn cố ý của ví dụ
+### 35.1. Intentional Limitations of This Example
 
-- Service chưa có transaction/outbox/saga cho external provider APIs.
-- KEEP_SCOPED được trả VERIFICATION_PENDING vì chưa kiểm tra current policy simulation và expiry thực.
-- EXCEPTION_REQUESTED không tự được approve.
-- Provider gateway chưa model nhiều grants/providers, sessions hoặc residual OAuth scopes.
-- Không chứng minh effective denial khi verifier chỉ nhìn một path.
-- Không minh họa locking/optimistic concurrency khi grant đổi trong lúc review.
+- Omits transactional outboxes/sagas for external provider APIs.
+- `KEEP_SCOPED` returns `VERIFICATION_PENDING` pending live simulation and expiry checks.
+- `EXCEPTION_REQUESTED` does not self-approve.
+- Gateway stubs omit multi-provider grants, active sessions, and residual OAuth scopes.
+- A verifier inspecting only one path cannot prove global effective denial.
+- Omits optimistic locking when entitlements mutate mid-review.
 
-### 35.2. Không dùng decide() để xóa dữ liệu
+### 35.2. Never Delete Business Data Inside `decide()`
 
-Đây là access workflow; revoke/reduce không đồng nghĩa delete object hay purge backups. Destructive data operations cần authorization và legal hold kiểm tra riêng.
+This is an access workflow: `REVOKE`/`REDUCE` never translates into object deletion or backup wiping, which demand separate deletion/hold checks.
 
-### 35.3. Không log đối tượng quyết định nguyên vẹn
+### 35.3. Never Log Whole Decision Payloads
 
-Một resourceRef đôi khi chứa nhạy cảm hoặc token trong path; audit metadata-only phải thật sự sanitize và phân quyền.
+Since `resourceRef` values can embed paths or tokens, scrub and access-control metadata-only audit events carefully.
 
-## 36. Pseudocode: rà soát và khắc phục quyền hiệu lực
+## 36. Pseudocode: Effective-Access Review and Remediation
 
 ~~~text
 function reviewCloudAccess(campaign, reviewerIdentity):
@@ -1492,481 +1492,478 @@ function reviewCloudAccess(campaign, reviewerIdentity):
     return report
 ~~~
 
-### 36.1. Tránh stale read / TOCTOU
+### 36.1. Guard Against Stale Reads and TOCTOU
 
-Một principal được cấp vai trò mới sau snapshot. Trước revoke hoặc scope reduction phải revalidate grant version và current business role; không xóa bằng danh sách cũ mà không kiểm tra.
+Revalidate grant versions and active business roles immediately prior to revoking or trimming so fresh valid grants aren't accidentally removed based on stale campaign snapshots.
 
-### 36.2. Coverage không thể suy từ danh sách hiện có
+### 36.2. Never Infer Clean Coverage from Blind Connectors
 
-Nếu source connector không thấy app-local admin hoặc nested groups, kết quả phải có unknown limitations và risk, không trả “no remaining paths” một cách tuyệt đối.
+If connectors cannot read app-local admins or nested groups, surface `unknown` limits rather than reporting "zero remaining paths."
 
-### 36.3. Không tự approve thay reviewer
+### 36.3. Never Bypass Reviewer Authority Automatically
 
-Policy engine có thể tự cấp/thu hồi quyền theo quy tắc đã được phê duyệt trước, nhưng high-risk exception, cross-tenant access hoặc self-approval cần người có authority và audit theo SoD.
+While policy engines may execute pre-approved rule-based provisioning/revocation, high-risk exceptions, cross-tenant grants, and self-approvals require independent human authority under SoD.
 
-## 37. Bằng chứng truy cập: change accepted khác effective denial
+## 37. Access Evidence: "Change Accepted" Differs from Effective Denial
 
-Review phải phân biệt **đã yêu cầu sửa quyền** và **đã xác minh actor không còn quyền trong phạm vi được kiểm tra**.
+Separate **requested permission edits** from **verified denial across tested scopes**.
 
-| Mức bằng chứng | Ý nghĩa | Chưa chứng minh |
+| Evidence Tier | Meaning | Not Yet Proven |
 |---|---|---|
-| DECLARED | Role matrix cho biết quyền mong muốn | Quyền thực tế |
-| GRANT_OBSERVED | Provider liệt kê một grant | Mọi conditions/path đều được xét |
-| SIMULATED | Evaluator dự đoán allow/deny theo context | Mọi context/runtime đều trùng |
-| CHANGE_ACCEPTED | API nhận remove/revoke | Session/grant khác đã hết |
-| PATHS_RECHECKED | Inventory/evaluator quét lại known paths | Không có shadow integration |
-| NEGATIVE_TEST_VERIFIED | Action bị deny trong tested context | Không còn bất kỳ alternate path |
-| SESSION_REVOKE_CONFIRMED | Provider xác nhận revoke theo semantics | File đã tải biến mất |
-| RECIPIENT_REPORTED | Partner tự xác nhận xử lý | Xóa vật lý mọi subcopy |
-| UNKNOWN/PARTIAL | Không đủ quyền/API/coverage | Không có quyền truy cập |
+| `DECLARED` | Role matrix defines intended rights | Actual runtime entitlements |
+| `GRANT_OBSERVED` | Provider lists a grant | Whether conditions/paths were evaluated |
+| `SIMULATED` | Evaluator predicts allow/deny in context | All live runtime contexts match |
+| `CHANGE_ACCEPTED` | API accepted remove/revoke call | Other sessions/grants ended |
+| `PATHS_RECHECKED` | Re-scanned known grant paths | Zero shadow integrations |
+| `NEGATIVE_TEST_VERIFIED` | Action denied in tested context | Zero alternate credentials/paths exist |
+| `SESSION_REVOKE_CONFIRMED` | Provider confirms session revocation | Downloaded files vanished |
+| `RECIPIENT_REPORTED` | Partner confirmed handling | Physical erasure of all subcopies |
+| `UNKNOWN/PARTIAL` | Missing API/rights/coverage | Zero unauthorized access |
 
-### 37.1. Phạm vi negative test
+### 37.1. Scope Negative Tests Precisely
 
-Một user U bị 403 khi đọc object O từ IP A không chứng minh U không thể đọc object O qua alternate credential, app token hay link khác. Ghi principal, action, resource, conditions, timestamp và unknown.
+HTTP 403 for User U reading Object O from IP A never proves U lacks access via an alternate key, app token, or share link. Log principal, action, resource, conditions, timestamp, and remaining unknowns.
 
-### 37.2. NotFound có nhiều nghĩa
+### 37.2. HTTP 404 Carries Ambiguity
 
-Một API trả 404 khi người gọi thiếu quyền có thể là cơ chế ẩn resource. Kiểm tra access denial khác với **deletion verification**; không suy 404 từ viewer là object đã xóa.
+APIs often return 404 to hide unauthorized objects. Access-denial probes are not **deletion verification**—never assume a viewer 404 proves the object was wiped.
 
-### 37.3. Token còn hiệu lực
+### 37.3. Active Tokens Outlive Role Removal
 
-Role removal có thể chưa chặn access token/session cũ tùy nhà cung cấp. Thực hiện kiểm tra đúng token lifecycle, expiry, revocation API và cache; không hứa thu hồi tức thì khi chưa có bằng chứng.
+Access tokens and sessions often stay live until expiry depending on the vendor. Verify token lifetimes, revocation APIs, and caches rather than assuming instant cutoffs.
 
-### 37.4. Evidence tối thiểu
+### 37.4. Minimal Evidence Records
 
-Lưu operationRef, principalRef, entitlementRef, action, resourceRef, policyVersion, actual provider state, verifiedAt, evidenceRef và limitations, không raw API keys hoặc customer values.
+Store `operationRef`, `principalRef`, `entitlementRef`, action, `resourceRef`, `policyVersion`, actual provider state, `verifiedAt`, `evidenceRef`, and limitations—never raw API keys or customer records.
 
-## 38. Concurrency, idempotency, retry và regrant
+## 38. Concurrency, Idempotency, Retries, and Regrants
 
 ### 38.1. TOCTOU
 
-Snapshot IAM từ đầu campaign có thể cũ khi job revoke chạy. Re-read current grant/owner/retention/hold và expected version, dùng optimistic concurrency nếu provider hỗ trợ. Không thay quyền trên dữ liệu stale mà không đối soát.
+Campaign-start snapshots go stale before remediation runs. Re-read live grants, owners, retention/holds, and versions with optimistic concurrency before mutating permissions.
 
-### 38.2. API timeout và retries
+### 38.2. Timeouts and Idempotent Retries
 
-Một remove-role call có thể thực thi nhưng response timeout. Retry phải idempotent hoặc kiểm tra actual grant state trước khi gửi lại; không mở rộng scope xóa vì thiếu operation result.
+Timed-out remove-role calls might succeed silently. Use idempotency keys and check live state before retrying rather than widening deletion scopes blindly.
 
-### 38.3. SCIM/provider propagation delay
+### 38.3. SCIM and Provider Propagation Lag
 
-Nhóm, session hoặc SaaS app-local roles có thể chưa đồng bộ. Ghi Pending, theo dõi SLA và verify, không lấy event Accepted làm Closed.
+Group syncs, sessions, and app-local roles converge asynchronously. Mark `Pending`, track SLAs, and verify convergence rather than closing on `Accepted`.
 
-### 38.4. Regrant từ IaC hoặc automation
+### 38.4. IaC and Automation Regrants
 
-Một role gỡ thủ công có thể được Terraform/provisioning job cấp lại. Sửa **desired state/source-of-truth** và monitor policy drift, không chỉ xóa trong console.
+Manual console revocations get overwritten on the next Terraform or directory sync run. Fix the **desired source of truth** and monitor config drift.
 
-### 38.5. Concurrent share
+### 38.5. Concurrent Sharing
 
-Khi một đường direct share bị xóa, người khác có thể tạo link mới. Re-enumerate known access paths sau action, phát event alert và xử lý security policy tại source.
+While revoking one direct share, users can mint new links. Re-enumerate known paths post-remediation, trigger alerts, and enforce sharing defaults at the source.
 
-### 38.6. Không rollback bằng mở quyền rộng
+### 38.6. Never Roll Back Mistakes by Over-Granting
 
-Nếu revoke nhầm gây outage, rollback cần approved emergency scope/JIT, change ticket và audit; không cấp tạm global admin vô thời hạn để khôi phục.
+If a bad revocation causes an outage, recover via scoped JIT emergency processes, change tickets, and audits—never by handing out permanent global admin.
 
-## 39. Continuous access review và change triggers
+## 39. Continuous Access Reviews and Change Triggers
 
-Periodic campaigns không thay phát hiện theo sự kiện. Rủi ro thay đổi ngay khi một grant được cấp.
+Periodic campaigns never catch mid-quarter risk spikes occurring the moment a grant is issued.
 
-| Trigger | Cần kiểm tra |
+| Trigger | What to Inspect |
 |---|---|
 | New privileged assignment | Role scope, approval, JIT/expiry |
 | Public file/link created | Classification, exposure, containment |
 | New OAuth integration | Scopes, consent, recipient |
 | New API/service credential | Owner, audience, lifetime |
-| Employee mover/leaver | Old grants, sessions, direct shares |
-| SaaS-local account created | SSO bypass và role |
-| Data label raised | Access/field/export policy |
-| New backup/export copy | Historical data and recipient access |
-| Role definition or trust changed | Potential privilege escalation |
-| New AI/RAG connection | Corpus/retrieval/third-party scope |
-| External contract expired | Guest/federation/offboarding |
-| Retention/hold change | Delete/override rights |
-| Unusual download/exfiltration | Incident and evidence |
-| Connector outage | Coverage unknown |
+| Employee mover/leaver | Prior grants, sessions, direct shares |
+| SaaS-local account created | SSO bypass and local roles |
+| Data label upgraded | Access, field, and export policies |
+| New backup/export copy | Historical exposure and recipient rights |
+| Role definition or trust edited | Indirect privilege escalation |
+| New AI/RAG integration | Corpus, retrieval ACLs, vendor scope |
+| External contract expired | Guests, federation, offboarding |
+| Retention/hold updated | Delete and override rights |
+| Anomalous downloads/exfiltration | Incident response and evidence |
+| Connector outage | Track `unknown` coverage |
 
-### 39.1. Phòng ngừa và phát hiện khác nhau
+### 39.1. Prevention vs. Detection
 
-Event alert có thể phát hiện public grant **sau khi được tạo**. Với high-risk assets cần guardrail khi provisioning, least-privilege defaults và approval gates.
+Alerts spot public grants **after creation**. High-risk assets also need preventive provisioning guardrails, least-privilege defaults, and approval gates.
 
-### 39.2. Freshness cần đo
+### 39.2. Measure Inventory Freshness
 
-Provider inventory từ tuần trước không chứng minh quyền hôm nay. Lưu scanAt, lastHealthyAt, policyVersion, incomplete sources và nextReviewAt.
+Week-old inventories prove nothing today. Record `scanAt`, `lastHealthyAt`, `policyVersion`, incomplete sources, and `nextReviewAt`.
 
-## 40. Metrics và cách báo cáo kết quả
+## 40. Metrics and Outcome Reporting
 
-| KPI | Phản ánh |
+| KPI | Measures |
 |---|---|
-| % resources có owner/data label | Data inventory coverage |
-| % human identities được review | Human scope |
-| % service identities có owner/purpose | Machine governance |
-| % privileged rights có attestation | High-risk certification |
-| % entitlement paths có observation đầy đủ | Evidence coverage |
-| Số public/external Restricted shares | Exposure |
-| Số orphan/dormant principal grants | JML hygiene |
-| Số API keys/tokens quá hạn | Credential risk |
-| Số decisions quá hạn | Review backlog |
-| Số REVOKE nhưng chưa verified | Remediation gap |
-| Số direct grants còn sau group revoke | Effective-access residual |
-| Số exceptions hết hạn còn active | Privilege creep |
-| Số grants bị IaC cấp lại | Drift |
-| Số unknown SaaS connectors | Blind spots |
-| Số cross-tenant access failures | Isolation tests |
-| Thời gian từ finding đến verified outcome | End-to-end effectiveness |
-| Audit completeness và denied test coverage | Verification reliability |
-| Số evidence chứa raw PII/token | Review data minimization |
+| `% resources with owner and data label` | Data inventory completeness |
+| `% human identities reviewed` | Human coverage |
+| `% service identities with owner/purpose` | Machine governance |
+| `% privileged rights attested` | High-risk certification |
+| `% entitlement paths fully observed` | Evidence coverage |
+| `Count of public/external Restricted shares` | Active exposure |
+| `Count of orphan/dormant principal grants` | JML hygiene |
+| `Count of overdue API keys/tokens` | Credential exposure |
+| `Count of overdue review decisions` | Review backlog |
+| `Count of REVOKE decisions awaiting verification` | Remediation gap |
+| `Count of direct grants surviving group removal` | Effective-access residual |
+| `Count of expired exceptions still active` | Privilege creep |
+| `Count of grants re-created by IaC` | Configuration drift |
+| `Count of unknown SaaS connectors` | Visibility blind spots |
+| `Count of cross-tenant test failures` | Isolation health |
+| `Time from finding to verified outcome` | End-to-end remediation speed |
+| `Audit completeness and negative test coverage` | Verification reliability |
+| `Count of evidence items holding raw PII/tokens` | Evidence minimization |
 
-### 40.1. Đừng lấy tỷ lệ Approve làm compliance
+### 40.1. Never Mistake Decision Completion for Compliance
 
-100% decisions mà 25% remediations pending không đồng nghĩa quyền đã compliant. Tách DecisionCompletion, VerifiedRemediation và UnknownCoverage.
+100% decisions completed while 25% of revocations remain unexecuted leaves real risk live. Separate `DecisionCompletion`, `VerifiedRemediation`, and `UnknownCoverage`.
 
-### 40.2. Không loại Unknown khỏi mẫu số
+### 40.2. Never Drop Unknowns from Denominators
 
-Nếu SaaS không expose file shares hoặc API bị 403, phải báo số lượng resources chưa bao phủ. “Trong các grant quan sát được không có sai” khác “không có grant sai”.
+If a SaaS app hides file shares or returns HTTP 403, surface uncovered counts explicitly—"no bugs in visible grants" differs from "zero bugs."
 
-### 40.3. Dashboard cũng cần bảo vệ
+### 40.3. Protect Review Dashboards Too
 
-Tên resource, service account, đối tác, key metadata có thể nhạy cảm. Dùng risk buckets và drill-down có quyền; không hiện raw identifiers công khai.
+Resource names, service accounts, partners, and key metadata reveal topology—use risk buckets and role-scoped drilldowns rather than publishing raw identifiers widely.
 
-## 41. Incident runbook: public Restricted storage object
+## 41. Incident Runbook: Public Restricted Storage Object
 
-### 41.1. Tình huống
+### 41.1. Scenario
 
-Scanner phát hiện một object chứa contact export có anonymous read grant. Bucket owner nghĩ signed URL đã hết hạn nên file an toàn, nhưng resource policy vẫn có đường public.
+A scanner spots an anonymous-read grant on a contact export object. The bucket owner assumed an expired signed URL made it safe, unaware that an open bucket/resource policy still exposed it publicly.
 
-### 41.2. Quy trình
+### 41.2. Procedure
 
-1. Xác minh đúng object/version/resourceRef và source connector.
-2. Kiểm tra effective public read theo provider semantics.
-3. Xem asset owner/classification, purpose và scope với dữ liệu tối thiểu.
-4. Contain exposure nhanh theo approved incident authority.
-5. Ghi incident evidence dưới dạng metadata, không forward raw CSV.
-6. Xem other grants, versions, CDN/cache và signed links.
-7. Kiểm tra access logs có coverage, không suy log trống nghĩa không download.
-8. Review retention/hold trước destructive data deletion.
-9. Revoke/narrow grants, kiểm tra actual provider outcome.
-10. Chạy negative access test đúng principal/action/context nếu được phép.
-11. Nếu đã có download/partner copies, kích hoạt copy/deletion workflow.
-12. Sửa IaC/default sharing, quét các resources tương tự và báo limitations.
+1. Identify exact object, version, `resourceRef`, and detection connector.
+2. Check effective public readability under exact provider semantics.
+3. Review asset owner, classification, purpose, and scope using minimal metadata.
+4. Contain exposure rapidly under incident authority.
+5. Preserve metadata evidence without pasting raw CSVs into tickets.
+6. Inspect alternate grants, prior object versions, CDN caches, and signed links.
+7. Audit access logs alongside coverage limits—never infer "zero downloads" from empty logs.
+8. Verify retention/holds before deleting underlying objects.
+9. Revoke/tighten policies and confirm live provider state.
+10. Execute negative probes across exact principal/action/context tuples where authorized.
+11. If downloads or partner copies occurred, trigger copy/deletion workflows.
+12. Fix IaC/sharing defaults, sweep sibling buckets, and document limitations.
 
-### 41.3. Kết luận trung thực
+### 41.3. Honest Closure Statement
 
-Có thể xác nhận “public path đã bị chặn trong các resource/context được kiểm tra”. Không khẳng định “chưa ai từng tải” hoặc “file đã xóa khỏi mọi máy” nếu không có chứng cứ.
+State: "Public access path blocked across verified resources and tested contexts." Never assert "no one downloaded it" or "erased from every device" without supporting evidence.
 
-## 42. Case study: review access hệ thống giao hàng
+## 42. Case Study: Access Review on a Delivery Platform
 
-### 42.1. Hệ thống giả lập
+### 42.1. Hypothetical Architecture
 
-Order API (Spring Boot), PostgreSQL, object storage chứa labels/exports, data warehouse, Support SaaS/CRM, cloud drive, backup vault, observability backend, partner vận chuyển và RAG support bot.
+Order API (Spring Boot), PostgreSQL, object storage for labels/exports, data warehouse, Support SaaS/CRM, cloud drive, backup vault, observability backend, logistics partner, and RAG support bot.
 
-| Asset | Label minh họa | Need-to-know |
+| Asset | Illustrative Label | Need-to-Know |
 |---|---|---|
-| Order status | Internal/Confidential tùy context | Operations |
-| Recipient phone/address | Confidential | Giao hàng/support case |
-| Payment credential | Restricted | Luồng thanh toán được duyệt |
-| Support notes | Unknown đến khi classified | Case-specific support |
-| BI delivery aggregate | Output-specific | Analyst dashboard |
-| Backup snapshot | Dẫn xuất từ source labels | Recovery only |
+| Order status | `Internal`/`Confidential` per context | Operations |
+| Recipient phone/address | `Confidential` | Delivery / assigned support cases |
+| Payment credentials | `Restricted` | Approved payment flows |
+| Support notes | `Unknown` until classified | Case-specific support |
+| BI delivery aggregates | Output-specific | Analyst dashboards |
+| Backup snapshots | Inherits source sensitivity | Recovery only |
 | RAG chunks/index | Source label + ACL | Approved retrieval |
 
 ### 42.2. Findings
 
-- Agent đã chuyển sang BI vẫn có direct grant export raw contact.
-- Nhóm Support Viewer xem masked UI nhưng export endpoint trả raw.
-- OAuth app ngoài tổ chức có scope đọc toàn bộ drive.
-- CI runner có role restore backup và read secrets production.
-- Partner guest cũ còn share link.
-- RAG service principal có thể retrieve chunk thuộc tenant khác.
-- Log dashboard Viewer xem request body có contact details.
-- SaaS bot còn local API key dù user sponsor đã nghỉ.
+- Former support agent moved to BI retained a direct raw-contact export grant.
+- Support Viewer role sees masked UI while the export endpoint serves raw values.
+- External OAuth app holds full Drive read scope.
+- CI runner can restore production backups and read production secrets.
+- Departed partner guest retains an active share link.
+- RAG service principal retrieves chunks across tenants.
+- Log dashboard Viewers read HTTP request bodies with contact PII.
+- SaaS bot retains a local API key despite its employee sponsor leaving.
 
-### 42.3. Quyết định và khắc phục
+### 42.3. Decisions and Verification
 
-| Finding | Decision | Verify |
+| Finding | Decision | Verification |
 |---|---|---|
-| Agent direct export | Revoke | Raw export denied, alternate paths checked |
-| Support role | Reduce | Masked view works, raw API denied |
-| OAuth broad consent | Revoke/narrow | Scopes/tokens rechecked, vendor copy follow-up |
-| CI role | Narrow | Assume-role and backup access tests |
-| Partner guest | Revoke | Shares, tokens and recipient copies recorded |
+| Agent direct export | Revoke | Raw export denied; alternate paths rechecked |
+| Support role | Reduce | Masked view succeeds; raw API denied |
+| Broad OAuth consent | Revoke/narrow | Scopes/tokens rechecked; vendor copy follow-up |
+| CI role | Narrow | Assume-role and backup negative probes |
+| Partner guest | Revoke | Shares, tokens, and external copies logged |
 | RAG cross-tenant | Block/fix | Retrieval ACL negative tests |
-| Raw telemetry | Sanitize/restrict | Synthetic canary and access tests |
-| SaaS bot credential | Deactivate/rotate | App-local and API access readback |
+| Raw telemetry | Sanitize/restrict | Synthetic canary and access probes |
+| SaaS bot credential | Deactivate/rotate | App-local and API readback tests |
 
-### 42.4. Điều không được kết luận
+### 42.4. What Must Not Be Concluded
 
-Nếu provider đã nhận file từ OAuth connector, revoke không tự thu hồi dữ liệu đã copy. Nếu một user đã tải CSV, access review không phải bằng chứng xóa tệp trên máy đó.
+Revoking an OAuth connector never recalls files already synced by the vendor; access reviews never prove users deleted previously saved CSVs.
 
-### 42.5. Báo cáo mẫu
+### 42.5. Sample Report
 
-"Managed cloud/SaaS grants trong scope đã được review, các revoke đã verified ở paths nêu trong evidence, một vendor deletion confirmation còn pending và một connector chưa quan sát app-local roles." Đây là kết luận đúng hơn “tất cả dữ liệu đã an toàn”.
+"Managed Cloud/SaaS grants in scope reviewed; revocations verified across tested paths per attached evidence; one vendor deletion confirmation stays pending, and one connector lacked visibility into app-local roles." Far sounder than claiming "all data is secure."
 
-## 43. Chiến lược kiểm thử
+## 43. Testing Strategy
 
-### 43.1. Unit
+### 43.1. Unit Tests
 
-- Role/action mapping, permission hierarchy.
-- Nested group traversal/cycle/depth.
-- Classification/purpose/field/tenant checks.
-- Access decision precedence, unknown labels.
-- Exception expiry và SoD self-approval.
-- Effective vs declared distinction.
-- Review state transitions và idempotency.
+- Role/action mappings and permission hierarchies.
+- Nested group traversal, cycle guards, and depth budgets.
+- Classification, purpose, field, and tenant checks.
+- Decision precedence and fail-closed unknown labels.
+- Exception expiries and SoD self-approval blocks.
+- Effective vs. declared distinction.
+- Review state transitions and idempotency.
 
-### 43.2. Integration
+### 43.2. Integration Tests
 
-- SCIM provisioning/offboarding, group sync.
-- Provider role/resource policy enumeration.
-- Session/token revoke/readback.
-- OAuth consent and app-local SaaS roles.
-- Storage public links và object versions.
-- Key decrypt + resource read access.
-- CI role trust/impersonation.
-- Audit/source-of-truth IaC drift.
-- API timeout, pagination, 403 và partial scan.
+- SCIM provisioning/offboarding and group syncs.
+- Provider role and resource policy enumeration.
+- Session/token revocation and readbacks.
+- OAuth consents and app-local SaaS roles.
+- Storage public links and object versions.
+- Combined KMS decrypt + object read paths.
+- CI role trusts and impersonation.
+- Audits vs. IaC source-of-truth drift.
+- API timeouts, pagination, 403s, and partial scans.
 
-### 43.3. End-to-end
+### 43.3. End-to-End Tests
 
-Tạo identities và **synthetic sensitive dataset** trong môi trường được phép; grant qua group/direct share/OAuth, chạy campaign → owner decision → approved revoke → provider readback → negative/positive tests. Không đưa raw production phone hay credentials vào CI artifacts.
+Provision synthetic identities and **synthetic sensitive datasets** in authorized test environments; grant access via groups, direct shares, and OAuth; run `campaign -> owner decision -> approved revoke -> provider readback -> negative/positive probes`. Keep real production phones and secrets out of CI artifacts.
 
-### 43.4. Positive tests
+### 43.4. Positive Tests
 
-Reviewer không được chặn các quyền phục hồi hợp lệ hoặc dữ liệu không nhạy cảm đúng purpose. Một “deny all” làm hết exposure nhưng gây outage không phải least privilege tốt.
+Reviews must never break legitimate recovery roles or authorized non-sensitive workflows. A blanket "deny all" stops exposure only by breaking the business—not sound least privilege.
 
-## 44. Ma trận kiểm thử Cloud access review
+## 44. Cloud Access Review Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expected Outcome |
 |---|---|
-| Direct user grant | Need-to-know review |
-| Nested group grant | Phát hiện inherited path |
-| Group graph cycle | Không loop, depth/coverage rõ |
-| Role definition mở quyền | Trigger recertification |
-| Dynamic membership đổi | Review current scope |
-| User rời group, direct share còn | Không mark revoked |
-| User offboard, refresh token còn | Revoke theo provider |
-| SaaS-local login tồn tại | Inventory không dựa SSO đơn lẻ |
-| Service principal orphan | Owner review |
-| Break-glass hiếm dùng | Recovery policy review |
-| JIT elevation đã hết | Test actual session/permission |
-| Actor deploy được dưới privileged role | Escalation finding |
-| Public Restricted object | Incident/containment |
-| Signed link vẫn còn TTL | Bearer capability risk |
-| Current object ẩn nhưng version cũ còn | Version-aware review |
-| KMS grant không có read object | Không suy access chắc chắn |
-| Resource READ nhưng không decrypt | Context evaluation |
-| Support VIEW nhưng EXPORT raw | Field-level violation |
-| Masked UI, raw API output | Test fail |
-| Database RLS không enforce tenant | Isolation fail |
-| Backup restore role chưa review | Historical data access finding |
-| AI bot RAG cross-tenant | Retrieval denied |
-| OAuth app quá rộng | Scope/recipient review |
-| SaaS guest hết hợp đồng | Offboard plus copy follow-up |
-| CI runner untrusted PR assume prod | Trust fail |
-| User tự approve admin | SoD fail |
-| Hold active, user có PURGE | Policy conflict review |
-| SCIM API Accepted nhưng account active | Pending/partial |
-| Grant removal, session vẫn đọc được | Not verified |
-| Role tự tái tạo bởi IaC | Drift detected |
-| Connector trả 403 | Unknown coverage |
-| Provider pagination thiếu trang | Incomplete inventory |
-| Last-used trống | Không auto-revoke không xem owner |
-| Reviewer tenant A xem tenant B | Denied |
-| Data owner Unknown | Owner escalation |
-| Revoke link, file đã download | Separate copy workflow |
-| Partner reported deleted | Không coi universal proof |
-| API response 404 trên viewer | Không suy object erased |
-| Evidence chứa raw token | Privacy test fail |
-| Exception expiry, access còn | Overdue remediation |
-| All decisions complete, revoke pending | Campaign chưa compliant |
-| Negative test chỉ một context | Báo giới hạn phạm vi |
-| KMS shared key bị xóa để chặn read | Availability risk fail |
-| New cloud region/provider | Change trigger review |
+| Direct user grant | Reviewed against need-to-know |
+| Nested group grant | Inherited path surfaced |
+| Group membership cycle | No infinite loop; depth/coverage reported |
+| Role definition widened | Triggers recertification |
+| Dynamic membership shifts | Current scope re-evaluated |
+| User leaves group; direct share stays | Not marked revoked |
+| Offboarded user keeps refresh token | Revoked per provider mechanics |
+| SaaS-local login exists | Inventory does not rely on SSO alone |
+| Orphan service principal | Routed to owner review |
+| Rarely used break-glass | Reviewed under recovery policy |
+| Expired JIT elevation | Probed against live sessions/permissions |
+| Actor deploys under privileged role | Escalation finding flagged |
+| Public Restricted object | Immediate containment incident |
+| Signed link holds remaining TTL | Bearer exposure flagged |
+| Current object hidden; old version survives | Version-aware review flags it |
+| KMS grant without object read | Never asserts guaranteed read access |
+| Object READ without KMS decrypt | Context evaluated accurately |
+| Support VIEW exports raw CSV | Field-level violation caught |
+| Masked UI serves raw API | Test fails |
+| DB RLS fails tenant check | Isolation test fails |
+| Unreviewed backup restore role | Flagged as historical data exposure |
+| AI bot RAG reads cross-tenant | Retrieval denied |
+| Overbroad OAuth app | Scope/recipient review triggered |
+| Expired SaaS partner guest | Offboarded + copy follow-up triggered |
+| Untrusted PR CI runner assumes prod | Trust boundary fails |
+| User self-approves admin grant | Blocked by SoD |
+| Active hold + actor holds PURGE | Policy conflict surfaced |
+| SCIM returns 200; account still active | Marked Pending/Partial |
+| Grant removed; old session still reads | Remains unverified |
+| Revoked role restored by IaC | Drift detected |
+| Inventory connector gets 403 | Marked `Unknown coverage` |
+| Truncated provider pagination | Flagged as incomplete inventory |
+| Empty last-used timestamp | Never auto-revoked without owner review |
+| Tenant A reviewer opens Tenant B items | Denied |
+| Data owner Unknown | Escalated to assign owner |
+| Link revoked post-download | Triggers separate copy workflow |
+| Partner reports deleted | Never accepted as universal proof |
+| Viewer API returns 404 | Never treated as physical erasure |
+| Review evidence logs raw token | Privacy test fails |
+| Expired exception still live | Flagged as overdue remediation |
+| 100% decisions made; revokes pending | Campaign marked non-compliant |
+| Negative probe covers single context only | Reports explicit scope bounds |
+| Shared KMS key deleted to block reads | Availability test flags error |
+| New cloud region or provider added | Change trigger launches review |
 
-### 44.1. Negative test và allow test
+### 44.1. Balance Negative and Allow Tests
 
-Không chỉ đảm bảo người sai quyền bị deny; người đúng quyền vẫn cần truy cập đúng data profile. Cả Confidentiality và Availability đều quan trọng.
+Verify unauthorized actors get denied while legitimate actors keep authorized data profiles—protecting both Confidentiality and Availability.
 
-### 44.2. Review actual state
+### 44.2. Verify Live State
 
-HTTP 200 từ revoke API không phải Verify; một group removal có thể bỏ sót direct share, token/session hoặc alternate workload identity. Test các đường thực.
+HTTP 200 from a revoke endpoint does not confirm denial; removing a group may leave direct shares, tokens, sessions, or workload paths open. Probe actual paths.
 
-### 44.3. Chỉ dùng dữ liệu giả
+### 44.3. Test Strictly with Synthetic Data
 
-Dùng synthetic contacts và safe test tokens, không dùng production secrets hay hồ sơ khách thật để thử cross-tenant access.
+Use synthetic contacts and harmless dummy tokens—never test cross-tenant access using live secrets or real customers.
 
-## 45. Sự cố OAuth integration có scope quá rộng
+## 45. Incident Runbook: Over-Scoped OAuth Integration
 
-Một SaaS sync job chỉ cần ticket status nhưng ứng dụng được cấp quyền đọc toàn bộ drive/mailbox.
+A SaaS sync only needs ticket status yet holds full Drive and mailbox read scopes.
 
-1. Xác minh client/appRef, scopes, consent, publisher, approved purpose.
-2. Xem data classification và resources thực trong phạm vi cấp.
-3. Kiểm tra logs có coverage và phạm vi dữ liệu đã nhận.
-4. Contain/revoke/narrow consent theo thẩm quyền.
-5. Revoke tokens và app-local credentials liên quan khi cần.
-6. Review vendor/provider recipients và retention/copy obligations.
-7. Lập scoped deletion request nếu dữ liệu đã được gửi ngoài.
-8. Recheck OAuth scopes, alternate grants và access denial.
-9. Sửa default user-consent/marketplace approval và reviewer workflows.
-10. Ghi điều chưa biết, không tuyên bố chưa từng có access vì audit rỗng.
+1. Verify `client/appRef`, scopes, consent record, publisher, and approved purpose.
+2. Identify data classifications and actual reachable resources.
+3. Inspect logs alongside coverage bounds to see what data moved.
+4. Contain, revoke, or narrow consent under authorized process.
+5. Revoke tokens and associated app-local credentials.
+6. Review third-party recipients, retention, and copy duties.
+7. Send scoped deletion requests if data left externally.
+8. Recheck OAuth scopes, alternate grants, and denial probes.
+9. Fix user-consent defaults, marketplace gates, and review workflows.
+10. Document unknowns candidly—never claim zero access from sparse logs.
 
-## 46. Runbook review định kỳ và event-driven
+## 46. Periodic and Event-Driven Review Runbook
 
-### 46.1. Chuẩn bị
+### 46.1. Preparation
 
-Xác định scope/accounts/SaaS providers, risk tier, trusted data owners, employee/partner rosters, machine identities, policy versions và connector limitations.
+Define in-scope accounts and SaaS apps, risk tiers, trusted data owners, employee/partner rosters, machine identities, policy versions, and connector limits.
 
-### 46.2. Thu thập
+### 46.2. Collection
 
-Enumerate direct/inherited grants, role trust, SaaS-local roles, OAuth scopes, file links, API key metadata, control/data plane và copies. Ghi observedAt và API coverage.
+Enumerate direct/inherited grants, role trusts, SaaS-local roles, OAuth scopes, file links, API key metadata, control/data planes, and copies, logging `observedAt` and API coverage.
 
-### 46.3. Quyết định
+### 46.3. Decisions
 
-Data owner xác minh need-to-know, manager/sponsor xác minh role/contract, Security/Privacy xem ngoại lệ và bên ngoài. SoD với privileged users.
+Data owners validate need-to-know, managers/sponsors validate roles/contracts, Security/Privacy review exceptions and external shares—enforcing SoD for privileged users.
 
-### 46.4. Khắc phục
+### 46.4. Remediation
 
-Apply scoped reduce/revoke qua provider, idempotently retry khi cần, kiểm tra sessions/tokens và tất cả known paths. Đưa copied data sang deletion/recipient workflow.
+Execute scoped reductions/revocations via providers with idempotent retries, checking sessions, tokens, and all known paths while routing copied files to disposal workflows.
 
-### 46.5. Hậu kiểm
+### 46.5. Post-Review Closure
 
-Report decisions vs verified outcomes, pending/unknown, regrants/drift và remediation latency; lên lịch trigger kế tiếp. Không đóng sạch chỉ vì campaign đạt deadline.
+Report decisions vs. verified outcomes, pending/unknown items, regrants/drift, and remediation latency, scheduling next triggers rather than closing cleanly merely because a calendar deadline passed.
 
-## 47. Anti-patterns
+## 47. Anti-Patterns
 
-| Anti-pattern | Sai sót | Điều chỉnh |
+| Anti-Pattern | Flaw | Fix |
 |---|---|---|
-| Chỉ review IdP users | Thiếu OAuth, service, guests | Full principal inventory |
-| Chỉ liệt kê direct roles | Bỏ nested/share | Effective path review |
-| Reader luôn an toàn | Raw logs/exports có thể đọc | Action/data classification |
-| Self-approval | Không SoD | Independent approver |
-| Keep không có purpose/expiry | Privilege creep | Justification và re-review |
-| UI masking đủ | API/BI bypass | Data-plane negative tests |
-| Disable SSO là logout tất cả | Tokens/local account | Provider lifecycle |
-| Không review backup | Raw historical data | Restore/decrypt scope |
-| No last-used = no need | Recovery rights bị xóa | Owner/risk evaluation |
-| Last-used = approved | Có thể sai mục đích | Data owner sign-off |
-| OAuth scopes mặc định rộng | Unwanted recipient | Least scopes, app governance |
-| Revoke Accepted = Done | Partial paths còn | Actual recheck |
-| Một negative test là proof chung | Context thiếu | Scoped evidence |
-| Scanner 403 = no grant | Blind spot | Unknown coverage |
-| Link expired = data erased | Copies còn | Deletion workflow |
-| Hủy KMS shared key để revoke | Mất data hợp lệ | Key/access review |
-| Chỉ review mỗi quý | Public link giữa kỳ | Event triggers |
-| IaC regrant liên tục | Remediation không bền | Desired source fix |
-| Break-glass không test | DR unavailable | Controlled recovery test |
-| Token nguyên dạng trong evidence | Leak mới | Opaque refs |
-| Raw contact trong dashboard review | Overcollection | Metadata minimization |
-| Không xét partner downloads | False closure | Recipient/copy inventory |
-| AI connector đọc toàn drive | Data over-sharing | Scoped app/RAG permissions |
-| Exception vô hạn | Standing privilege | Timebox and independent review |
-| 100% Approval = compliance | Revoke pending | Verified remediation metric |
+| Reviewing IdP users only | Misses OAuth, services, guests | Full principal inventory |
+| Listing only direct roles | Misses nested groups and shares | Effective path resolution |
+| Assuming `Reader` is always safe | Raw logs and exports stay readable | Classify by actions and data |
+| Self-approval | Breaks SoD | Require independent approvers |
+| Clicking Keep without purpose/expiry | Drives privilege creep | Require justification and re-reviews |
+| Relying on UI masking | APIs and BI bypass UI | Run data-plane negative tests |
+| Disabling SSO assumes instant logout | Active tokens and local accounts live | Enforce provider session revocation |
+| Skipping backup access reviews | Exposes raw historical snapshots | Audit restore and decrypt scopes |
+| Zero last-used = safe to delete | Breaks DR recovery roles | Owner and risk reviews |
+| Recent last-used = valid grant | Usage may still violate purpose | Require data-owner sign-off |
+| Broad default OAuth scopes | Opens unwanted recipients | Least scopes and app governance |
+| Revoke Accepted = Done | Alternate paths persist | Re-verify effective paths |
+| One negative probe proves everything | Omits alternate contexts | State exact probe scope |
+| Scanner 403 = zero grants | Creates blind spots | Report `Unknown coverage` |
+| Link expired = data erased | Copies survive | Run copy deletion workflows |
+| Deleting shared KMS key to revoke | Destroys valid retained data | Review keys and access cleanly |
+| Quarterly reviews without triggers | Public links linger for months | Add event-driven alerts |
+| IaC overwrites manual revokes | Remediation reverts silently | Fix IaC desired state + drift alerts |
+| Never testing break-glass | Outage recovery fails | Run controlled recovery drills |
+| Pasting raw tokens into evidence | Spawns credential leaks | Use opaque refs |
+| Raw contacts inside review dashboards | Unneeded exposure | Minimize dashboard metadata |
+| Ignoring partner downloads | False closure claims | Inventory recipients and copies |
+| AI connector reads whole Drive | Massive over-sharing | Enforce scoped app and RAG ACLs |
+| Permanent exceptions | Standing excess rights | Time-box with independent reviews |
+| 100% Approved = Compliant | Unfinished revokes linger | Track `VerifiedRemediation` separately |
 
-## 48. Bài tập tình huống
+## 48. Scenario Drills
 
-### A. Mover còn quyền raw
+### A. Mover Retains Raw Access
 
-Agent chuyển sang analytics nhưng mở được raw CSV qua direct share. **Gợi ý:** Review group/direct/links/tokens, giảm quyền theo current purpose.
+An agent moves to analytics yet still downloads raw CSVs via a direct share. **Hint:** inspect groups, direct shares, links, and tokens, trimming to current purpose.
 
-### B. Backup role không dùng lâu
+### B. Long-Idle Backup Role
 
-Một service principal DR không thấy last-use. **Gợi ý:** Xác minh owner/recovery use case và hạn quyền đúng scope; không auto xóa gây mất khôi phục.
+A DR service principal shows zero recent usage. **Hint:** confirm owner and recovery need and tighten scope rather than deleting recovery paths blindly.
 
-### C. OAuth sync có scope toàn mailbox
+### C. OAuth Sync Holds Full-Mailbox Scope
 
-Workflow chỉ cần ticket status. **Gợi ý:** Đánh giá data recipient, minimum scopes, approved app và copies đã nhận.
+A workflow needs only ticket status. **Hint:** assess recipient, narrow scopes, app governance, and previously synced copies.
 
-### D. Reader + KMS
+### D. Reader Without KMS Access
 
-Actor có role đọc blob nhưng không có decrypt. **Gợi ý:** Dùng provider effective context; đừng khẳng định full read khi thiếu thông tin.
+An actor holds blob `Reader` without `Decrypt`. **Hint:** rely on the provider's effective evaluator and state assumptions clearly rather than guessing.
 
-### E. Signed URL expired
+### E. Expired Signed URL
 
-File còn trong Downloads và bucket. **Gợi ý:** Link revocation khác data disposal, đưa vào copy lifecycle.
+The PDF remains in user Downloads and the bucket. **Hint:** link revocation differs from data disposal—route to copy lifecycles.
 
-### F. SCIM trả 200
+### F. SCIM Returns 200
 
-User vẫn đăng nhập bằng SaaS-local account. **Gợi ý:** Remediation Partial, app-local account/session readback.
+The departed user signs in via a SaaS-local password. **Hint:** remediation stays `Partial`; audit local accounts and sessions directly.
 
-### G. Masked UI nhưng export raw
+### G. Masked UI vs. Raw Export API
 
-**Gợi ý:** Tách EXPORT action, field projection, API authorization và negative tests.
+**Hint:** separate `EXPORT` privileges, enforce field projections, tighten API auth, and add negative tests.
 
-### H. Deploy dưới privileged service role
+### H. Deploying Code Under a Privileged Role
 
-**Gợi ý:** Potential escalation dù actor không có direct READ; review trust/deploy rights.
+**Hint:** flags a potential escalation path even lacking direct `READ`—audit deploy/trust boundaries.
 
-### I. Self-approval admin
+### I. Admin Self-Approval
 
-**Gợi ý:** SoD và independent review.
+**Hint:** enforce SoD and independent reviewers.
 
-### J. IaC tái tạo grant
+### J. IaC Regrants Revoked Role
 
-**Gợi ý:** Sửa provisioning source-of-truth, drift monitor.
+**Hint:** update provisioning source of truth and enable drift alerts.
 
-### K. Connector thiếu quyền
+### K. Unprivileged Inventory Connector
 
-**Gợi ý:** UNKNOWN_COVERAGE, không Clean.
+**Hint:** report `UNKNOWN_COVERAGE`, never clean.
 
-### L. Guest partner offboard
+### L. Offboarding a Partner Guest
 
-**Gợi ý:** Revoke guest/federation/tokens/shares, xử lý prior copies theo obligations.
+**Hint:** revoke guest identities, federation, tokens, and shares, following up on prior copies under contract.
 
-### M. Public Restricted object
+### M. Public Restricted Object
 
-**Gợi ý:** Containment theo incident policy, evidence, version/share/access logs, không tự nói chưa ai tải.
+**Hint:** contain under incident rules, save safe evidence, check versions/shares/logs without guessing zero downloads.
 
-### N. RAG tenant leak
+### N. Cross-Tenant RAG Leak
 
-**Gợi ý:** ACL trước retrieval, source label và bot scope.
+**Hint:** enforce ACLs pre-retrieval alongside source labels and bot scopes.
 
-### O. Hold và quyền PURGE
+### O. Hold vs. `PURGE` Permission
 
-**Gợi ý:** Current hold, independent approval, separate read/delete/access.
+**Hint:** check active holds, require independent approval, and separate read, delete, and hold edits.
 
-### P. Campaign xong nhưng remediation pending
+### P. Campaign Complete While Remediation Lags
 
-**Gợi ý:** Report decision completion riêng verified completion và outstanding risks.
+**Hint:** separate decision completion metrics from verified remediation and open risks.
 
-## 49. Checklist Cloud access review
+## 49. Cloud Access Review Checklist
 
 ### 49.1. Inventory
 
-- [ ] Có human, guest, admin, machine, OAuth, CI/CD, partner và break-glass identities.
-- [ ] Có cloud/SaaS resource, data inventory, labels/C-I-A, owners và purpose.
-- [ ] Có object versions, backup, warehouse, logs, test, AI và external copies trong scope.
-- [ ] Có direct/inherited/role-trust/resource policy/SaaS-local paths.
-- [ ] Có trường Unknown/Incomplete khi connector hoặc label chưa rõ.
+- [ ] Includes human, guest, admin, machine, OAuth, CI/CD, partner, and break-glass principals.
+- [ ] Maps cloud/SaaS resources, data assets, labels/C-I-A, owners, and approved purposes.
+- [ ] Covers object versions, backups, warehouses, logs, non-prod, AI, and external copies.
+- [ ] Enumerates direct, inherited, role-trust, resource-policy, and SaaS-local paths.
+- [ ] Flags `Unknown`/`Incomplete` wherever connectors or labels lack clarity.
 
 ### 49.2. Review
 
-- [ ] Phân biệt assigned, effective, potential và actual-used rights.
-- [ ] Rà READ, EXPORT, SHARE, DECRYPT, RESTORE, DELETE và ALTER_POLICY.
-- [ ] Dùng field/row/tenant/purpose scope thay cho role name đơn giản.
-- [ ] Data owner/manager/sponsor và reviewer có authority rõ.
-- [ ] Áp SoD, time-limited approval/exception và next review.
-- [ ] Không tự approve vì thiếu evidence.
+- [ ] Distinguishes assigned, effective, potential, and actual-used privileges.
+- [ ] Audits `READ`, `EXPORT`, `SHARE`, `DECRYPT`, `RESTORE`, `DELETE`, and `ALTER_POLICY`.
+- [ ] Scopes reviews by field, row, tenant, and purpose instead of bare role names.
+- [ ] Binds clear authority across data owners, managers/sponsors, and reviewers.
+- [ ] Enforces SoD, time-bounded approvals/exceptions, and review dates.
+- [ ] Blocks auto-approvals when evidence is missing.
 
 ### 49.3. Remediation
 
-- [ ] Revalidate current grants/owner trước thay đổi.
-- [ ] Gỡ mọi known grant paths trong scope, không chỉ một group.
-- [ ] Xử lý sessions/OAuth/token theo provider semantics.
-- [ ] Recheck effective permissions và negative/positive tests.
-- [ ] Theo dõi retries, API partial, drift và IaC regrants.
-- [ ] Giữ recovery/break-glass hợp lệ, không xóa dữ liệu để thay revoke.
-- [ ] Với bản đã tải/partner copies, gọi lifecycle/deletion workflow.
+- [ ] Revalidates live grants and owners before applying changes.
+- [ ] Closes every known grant path in scope—not just a single group.
+- [ ] Handles sessions, OAuth grants, and tokens per provider semantics.
+- [ ] Re-evaluates effective rights and runs negative/positive tests.
+- [ ] Monitors retries, partial API failures, drift, and IaC regrants.
+- [ ] Protects valid recovery/break-glass paths and avoids deleting business data instead of revoking access.
+- [ ] Routes downloaded files and partner copies into lifecycle/deletion workflows.
 
-### 49.4. Evidence và vận hành
+### 49.4. Evidence and Operations
 
-- [ ] Evidence metadata-only, không raw token/phone/data body.
-- [ ] Review reports có RBAC/ABAC và retention riêng.
-- [ ] Unknown, Pending, Held, Exceptions có owner/expiry.
-- [ ] Đo verified remediation khác decision completion.
-- [ ] Có triggers public sharing, privileged grants, offboarding, vendor và label changes.
-- [ ] Có synthetic end-to-end tests, không dùng production credentials.
-- [ ] Báo phạm vi có thể chứng minh và residual limitations rõ.
+- [ ] Evidence logs stay metadata-only without raw tokens, phones, or payloads.
+- [ ] Review reports enforce RBAC/ABAC and independent retention.
+- [ ] `Unknown`, `Pending`, `Held`, and `Exceptions` carry owners and deadlines.
+- [ ] Tracks verified remediation independently of decision completion.
+- [ ] Runs event triggers on public sharing, privileged grants, offboarding, vendor, and label shifts.
+- [ ] Executes synthetic E2E tests without production credentials.
+- [ ] Reports verified scope and residual limitations candidly.
 
 ---
 
-**Điểm cần ghi nhớ:** **Cloud access review** là đánh giá những **quyền trực tiếp, kế thừa, ủy quyền, qua trust, OAuth, SaaS shares và workload identities** tác động tới dữ liệu, bản sao, export, restore và khả năng đổi permissions. Review phải dựa trên **classification, mục đích, tenant/field/record scope và owner**, có **separation of duties, thời hạn phê duyệt, khắc phục đúng grant và xác minh quyền hiệu lực sau thay đổi**. Thu hồi quyền **không đồng nghĩa xóa** các bản đã tải hoặc bên thứ ba giữ. Chỉ công bố kết quả trong phạm vi bằng chứng, thể hiện **Unknown/Partial/Pending** trung thực và không tạo thêm bản dữ liệu thô trong chính evidence.
-
-
-
+**Key takeaway:** A **Cloud access review** evaluates **direct, inherited, delegated, trust-chained, OAuth, SaaS-share, and workload permissions** governing data reads, copies, exports, restores, and policy edits. Anchor reviews in **classification, purpose, tenant/field/record scope, and accountable owners**, enforced through **separation of duties, time-boxed approvals, exact-path remediation, and post-change effective-access verification**. Revoking rights **never erases** downloaded files or external third-party copies. Report strictly within evidenced boundaries, keeping **`Unknown`/`Partial`/`Pending`** transparent while keeping raw payloads out of review evidence.

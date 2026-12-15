@@ -1,146 +1,146 @@
-# Observability data privacy — Quyền riêng tư của dữ liệu quan sát trong khôi phục tài khoản
+# Observability data privacy — Privacy of observability data in account recovery
 
-## 1. Vì sao telemetry của khôi phục tài khoản đặc biệt nhạy cảm?
+## 1. Why is account recovery telemetry especially sensitive?
 
-**Observability data privacy** là việc giới hạn dữ liệu được thu thập, truyền, sử dụng, chia sẻ và lưu giữ trong hệ thống quan sát sao cho phục vụ đúng mục đích vận hành, đồng thời giảm khả năng tiết lộ bí mật hoặc suy ra thông tin riêng tư của người dùng.
+**Observability data privacy** is the practice of limiting the data collected, transmitted, used, shared, and retained in observability systems so it serves legitimate operational purposes while reducing the risk of exposing secrets or inferring private user information.
 
-Trong khôi phục tài khoản, dữ liệu đi qua nhiều bước nhạy cảm: nhập định danh, kiểm tra token dùng một lần, xác minh danh tính, xem xét rủi ro, thay MFA, đăng ký passkey mới và kiểm soát session. Một cấu hình tự ghi HTTP body hoặc URL đầy đủ có thể đưa chính bằng chứng khôi phục vào hệ thống logs hay traces.
+In account recovery, data passes through many sensitive steps: identifier entry, single-use token checks, identity verification, risk review, MFA replacement, new passkey registration, and session control. A configuration that automatically logs HTTP bodies or full URLs can put the recovery credentials themselves into logs or traces.
 
-Khi đó, người chỉ cần xem lỗi vận hành có thể vô tình nhận được khả năng tiếp tục một giao dịch khôi phục hoặc thấy hồ sơ xác minh mà họ không có nhiệm vụ xử lý.
+When that happens, someone merely inspecting an operational error could accidentally gain the ability to continue a recovery transaction or view a verification dossier they have no authorization to handle.
 
-Quyền riêng tư không chỉ là che mật khẩu:
+Privacy goes beyond masking passwords:
 
-| Nhóm dữ liệu | Ví dụ trong luồng khôi phục | Nguy cơ khi đưa vào telemetry |
+| Data category | Examples in recovery flow | Risk when placed in telemetry |
 | --- | --- | --- |
-| Bí mật có thể cấp quyền | Recovery token, OTP, cookie, mã dự phòng | Có thể hỗ trợ chiếm quyền hoặc vượt một bước xác minh |
-| Dữ liệu định danh | Email, số điện thoại, giấy tờ | Tiết lộ hoặc liên kết danh tính |
-| Bằng chứng xác minh | Ảnh, hồ sơ, nội dung trả lời | Tạo thêm bản sao dữ liệu rất nhạy cảm |
-| Metadata hành vi | Thời điểm yêu cầu, thiết bị, vị trí mạng | Suy ra hoạt động hoặc mối liên hệ |
-| Dữ liệu quyết định | Lý do nội bộ, điểm rủi ro, nhánh xem xét | Tiết lộ trạng thái tài khoản hoặc cơ chế bảo vệ |
-| Dữ liệu liên kết | Request ID, trace ID, account reference | Nối các tập dữ liệu vốn được tách biệt |
+| Authority-granting secrets | Recovery tokens, OTPs, cookies, backup codes | Can enable takeover or bypassing a verification step |
+| Identifying data | Email addresses, phone numbers, identity documents | Exposes or links identities |
+| Verification evidence | Photos, dossiers, challenge answers | Creates extra copies of highly sensitive data |
+| Behavioral metadata | Request timestamps, devices, network location | Infers activity or relationships |
+| Decision data | Internal reasons, risk scores, review branches | Reveals account state or protective mechanisms |
+| Linking data | Request IDs, trace IDs, account references | Joins datasets intended to stay separate |
 
-Một định danh ngẫu nhiên không phải mật khẩu nhưng vẫn có thể là dữ liệu liên kết cần được bảo vệ. Một metric tổng hợp cũng có thể tiết lộ hoạt động nếu được lọc tới một nhóm rất ít người.
+A random identifier is not a password, yet it remains linking data requiring protection. Even an aggregate metric can reveal activity if filtered down to a very small group of people.
 
-## 2. Thu thập theo mục đích, không theo khả năng của công cụ
+## 2. Collect by purpose, not by tool capability
 
-Câu hỏi đầu tiên nên là: cần dữ liệu nào để giải thích một vấn đề cụ thể?
+The first question should be: what data is needed to explain a specific problem?
 
-Ví dụ, để biết dịch vụ kiểm tra challenge đang bị timeout, có thể chỉ cần operation, nhóm kết quả, thời gian xử lý và phiên bản triển khai. Không cần biết OTP người dùng đã nhập hoặc email đầy đủ của họ.
+For example, to know that the challenge verification service is timing out, you may only need the operation, outcome category, duration, and deployment version. You do not need the OTP the user entered or their full email address.
 
-[OpenTelemetry — Handling sensitive data](https://opentelemetry.io/docs/security/handling-sensitive-data/) nhấn mạnh giảm dữ liệu tại nguồn và trách nhiệm hiểu dữ liệu do instrumentation phát ra. Công cụ không tự biết mọi thông tin nhạy cảm trong ngữ cảnh riêng của ứng dụng.
+[OpenTelemetry — Handling sensitive data](https://opentelemetry.io/docs/security/handling-sensitive-data/) emphasizes minimizing data at the source and owning responsibility for what instrumentation emits. Tools do not automatically recognize every piece of sensitive information in your application's specific context.
 
-Một hợp đồng thu thập nên xác định:
+A collection contract should define:
 
-- Mục đích vận hành hoặc điều tra.
-- Tín hiệu nào nhận trường dữ liệu: metric, log, span hay audit.
-- Dữ liệu đến từ nguồn nào và mức tin cậy ra sao.
-- Ai được xem, xuất hoặc liên kết dữ liệu.
-- Thời hạn và nơi lưu.
-- Cách xử lý khi trường mới hoặc định dạng chưa được phép xuất hiện.
+- Operational or investigative purpose.
+- Which signal receives each field: metric, log, span, or audit.
+- Data origin and trust level.
+- Who may view, export, or join the data.
+- Retention period and storage location.
+- Handling when new fields or unapproved formats appear.
 
-Không dùng “có thể hữu ích sau này” làm lý do serialize nguyên request. Một trường giúp điều tra gian lận không mặc nhiên phải có trong mọi trace hoặc dashboard của đội vận hành.
+Do not use "might be useful later" as justification for serializing whole requests. A field helpful for fraud investigation does not automatically belong in every trace or operational dashboard.
 
-Cũng cần phân biệt telemetry và kho bằng chứng. Hồ sơ xác minh có thể phải được xử lý trong một hệ thống chuyên biệt có quyền truy cập riêng; việc đó không tạo lý do sao chép hồ sơ sang logs.
+Also distinguish telemetry from evidence stores. Verification dossiers may need processing in a specialized system with separate access controls; that is no reason to copy dossiers into logs.
 
-## 3. Lập bản đồ đường đi và những bản sao dễ bị quên
+## 3. Map the data path and easily overlooked copies
 
-Dữ liệu có thể rò trước khi tới collector mà nhóm vận hành thường xem là nơi xử lý riêng tư.
+Data can leak before reaching the collector that operations teams usually treat as the privacy boundary.
 
-Một request có thể đi qua:
+A request may pass through:
 
-1. Trình duyệt, ứng dụng di động hoặc SDK phía client.
-2. CDN, reverse proxy, gateway và access log.
-3. Framework HTTP, middleware và agent tự động instrument.
-4. Recovery Service cùng các worker.
-5. Buffer, spool trên đĩa, broker và hàng đợi lỗi.
-6. Collector, exporter và backend observability.
-7. Dashboard, cảnh báo, báo cáo, file export và bản sao lưu.
+1. Browsers, mobile apps, or client-side SDKs.
+2. CDNs, reverse proxies, gateways, and access logs.
+3. HTTP frameworks, middleware, and auto-instrumentation agents.
+4. Recovery Service and its workers.
+5. Buffers, disk spools, brokers, and dead-letter queues.
+6. Collectors, exporters, and observability backends.
+7. Dashboards, alerts, reports, export files, and backups.
 
-Chỉ che một trường trên giao diện dashboard không xóa trường đó khỏi raw storage, chỉ mục, cache hoặc thông điệp cảnh báo đã gửi.
+Masking a field solely in the dashboard UI does not remove it from raw storage, search indexes, caches, or already-dispatched alert messages.
 
-Những vị trí đặc biệt cần được xem xét trong thiết kế:
+Locations requiring special review in design:
 
-- URL có token trong query string hoặc đoạn đường dẫn.
-- Exception message có đầu vào gốc.
-- Span event được agent tạo khi bắt lỗi.
-- HTTP client log ghi nguyên header hoặc response của nhà cung cấp.
-- SQL statement có literal hoặc tham số nhạy cảm.
-- Payload nguyên gốc trong dead-letter queue.
-- Collector debug log in lại dữ liệu bị từ chối.
-- Heap dump, crash report hoặc bản ghi hỗ trợ chứa bộ nhớ tiến trình.
+- URLs carrying tokens in query strings or path segments.
+- Exception messages containing raw user input.
+- Span events generated by agents when catching errors.
+- HTTP client logs recording raw headers or provider responses.
+- SQL statements containing literals or sensitive bind parameters.
+- Raw payloads in dead-letter queues.
+- Collector debug logs printing rejected payloads.
+- Heap dumps, crash reports, or support bundles containing process memory.
 
-Một lớp redaction ở cuối pipeline không bảo vệ được bản sao đã được phát tới một exporter khác từ trước.
+A redaction layer at the end of a pipeline cannot protect copies already emitted earlier to a separate exporter.
 
-## 4. Phân loại dữ liệu và chọn cách xử lý
+## 4. Classify data and choose handling policies
 
-Có thể dùng bảng chính sách minh họa sau để bắt đầu:
+Start with an illustrative policy table such as:
 
-| Dữ liệu | Hướng xử lý mặc định trong telemetry thông thường |
+| Data | Default handling in normal telemetry |
 | --- | --- |
-| Mật khẩu, OTP, recovery token, mã dự phòng | Không thu thập |
-| Authorization header, cookie, khóa riêng, secret của MFA | Không thu thập |
-| Giấy tờ, ảnh xác minh, câu trả lời chứng minh danh tính | Không đưa vào telemetry; giữ ở kho chuyên biệt nếu có mục đích hợp lệ |
-| Email và số điện thoại | Tránh thu; chỉ dùng biểu diễn tối thiểu khi có nhu cầu đã xác định |
-| IP và dữ liệu thiết bị | Chỉ thu ở phạm vi có mục đích, độ chi tiết và thời hạn rõ |
-| Nội dung lỗi tự do | Chuyển thành mã lỗi hoặc nhóm lỗi được kiểm soát |
-| Route, operation, outcome hữu hạn, thời gian xử lý | Có thể phù hợp nếu đã kiểm tra nội dung và phạm vi truy cập |
-| Tham chiếu giao dịch nội bộ | Chỉ ở tín hiệu cần liên kết, với quyền và thời hạn phù hợp |
+| Passwords, OTPs, recovery tokens, backup codes | Do not collect |
+| Authorization headers, cookies, private keys, MFA secrets | Do not collect |
+| Identity documents, verification photos, identity-proofing answers | Keep out of telemetry; store in dedicated vault if legitimately needed |
+| Email addresses and phone numbers | Avoid collecting; use minimal representations only for defined needs |
+| IP addresses and device data | Collect only with clear scope, purpose, granularity, and retention |
+| Free-form error text | Map to controlled error codes or categories |
+| Route, operation, bounded outcome, duration | Generally appropriate once content and access scope are reviewed |
+| Internal transaction references | Include only in signals requiring linkage, with proper access and retention |
 
-[OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude) đề cập việc loại trừ hoặc xử lý đặc biệt các bí mật, token, dữ liệu session và thông tin cá nhân. Trong luồng khôi phục, mặc định không thu bí mật thường giảm rủi ro tốt hơn việc thu rồi cố che.
+[OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude) covers excluding or specially handling secrets, tokens, session data, and personal information. In recovery flows, not collecting secrets by default lowers risk far better than collecting and trying to scrub later.
 
-Không đưa token vào log dưới dạng hash để “vẫn tìm được khi cần” mà không có mục đích và đánh giá riêng. Với OTP hoặc mã ít khả năng, hash có thể bị đối chiếu bằng cách thử toàn bộ không gian giá trị. Với token có entropy cao, bản hash vẫn là một trường liên kết bổ sung; nếu không cần thì không thu.
+Do not place hashed tokens into logs "so we can still search if needed" without a defined purpose and separate review. For OTPs or low-entropy codes, hashes can be reversed across the entire value space. For high-entropy tokens, a hash remains an extra linking field; if unnecessary, do not collect it.
 
-Một địa chỉ email đã che một phần vẫn có thể nhận dạng trong một tổ chức nhỏ. Bỏ octet cuối của IP hoặc chỉ giữ email domain cũng không tự tạo ra dữ liệu ẩn danh trong mọi bối cảnh.
+A partially masked email address can still identify someone inside a small organization. Stripping the last IP octet or keeping only the email domain does not automatically anonymize data in every context.
 
-## 5. Hợp đồng cho từng tín hiệu quan sát
+## 5. Contracts per observability signal
 
-### 5.1. Metrics: chỉ giữ chiều tổng hợp cần thiết
+### 5.1. Metrics: keep only necessary aggregation dimensions
 
-Labels nên là tập giá trị hữu hạn như operation, nhóm outcome hoặc channel. Không dùng account ID, email, request ID, token, trace ID hay URL đầy đủ làm label.
+Labels should have bounded value sets such as `operation`, `outcome` group, or `channel`. Never use account ID, email, request ID, token, trace ID, or full URL as labels.
 
-Hash account ID không làm giảm cardinality. Nó vẫn tạo một series hoặc nhóm series cho từng giá trị và cho phép theo dõi cùng một đối tượng.
+Hashing an account ID does not reduce cardinality. It still creates a series or series group per value and allows tracking the same subject.
 
-Ví dụ:
+Example:
 
 ~~~text
-Phù hợp với một metric tổng hợp:
+Suitable for an aggregate metric:
   operation = challenge_verify
   result = timeout
   channel = email
 
-Không phù hợp làm label:
-  email = địa chỉ người dùng
-  request_id = định danh riêng của mỗi request
-  token_hash = giá trị riêng của mỗi token
+Unsuitable as labels:
+  email = user address
+  request_id = per-request identifier
+  token_hash = per-token value
 ~~~
 
-Không cần thu một label chỉ vì framework có thể tự thêm. Cấu hình chuyển baggage thành metric attributes cũng phải chịu cùng hợp đồng nhãn.
+Do not collect a label merely because a framework adds it automatically. Configurations that convert baggage into metric attributes must obey the exact same label contract.
 
-### 5.2. Logs: sự kiện có cấu trúc thay cho dữ liệu đầu vào
+### 5.2. Logs: structured events instead of raw input
 
-Một log có thể mô tả sự kiện bằng mã ổn định, nhóm lỗi và tham chiếu hỗ trợ nội bộ cần thiết. Không nối nguyên HTTP body hoặc exception message vào message.
+A log can describe an event using stable codes, error categories, and necessary internal support references. Never concatenate raw HTTP bodies or exception messages into `message`.
 
-Nội dung có cấu trúc vẫn cần được kiểm tra. Một JSON field tên metadata không cho phép chứa mọi thứ.
+Structured fields still require inspection. A JSON field named `metadata` is not a license to dump everything.
 
-### 5.3. Traces: đo luồng xử lý mà không sao chép bằng chứng
+### 5.3. Traces: measure execution flow without copying evidence
 
-Span name nên mô tả thao tác hoặc route mẫu, chẳng hạn verify recovery challenge. Không đặt email hoặc token vào tên span.
+Span names should describe the operation or route template, such as verifying a recovery challenge. Never place emails or tokens inside span names.
 
-Attributes và span events cần có allowlist riêng. Việc không lưu request body ở application log chưa đủ nếu agent vẫn đưa body hoặc thông điệp lỗi chứa dữ liệu đó vào span.
+Attributes and span events need a dedicated allowlist. Omitting request bodies from application logs is not enough if an agent still attaches bodies or error messages containing that data to spans.
 
-Trace được lấy mẫu vẫn là dữ liệu đã được thu thập. Sampling giảm số lượng, không biến thông tin bí mật thành an toàn.
+Sampled traces are still collected data. Sampling reduces volume; it does not make secrets safe.
 
-### 5.4. Audit: giữ ngữ nghĩa và quyền riêng biệt
+### 5.4. Audit: preserve distinct semantics and permissions
 
-Audit có thể cần actor và đối tượng để giải thích một thay đổi nhạy cảm. Điều đó không có nghĩa các định danh ấy phải được sao chép sang metrics và traces.
+Audit records may require actor and target identifiers to explain a sensitive change. That does not mean those identifiers should be copied into metrics and traces.
 
-Nếu một lớp telemetry loại bỏ trường không được phép, cần tránh làm mất âm thầm sự kiện audit bắt buộc. Hợp đồng audit phải được thiết kế tối thiểu và đúng ngay tại nguồn; không đẩy một payload tùy ý qua bộ lọc rồi hy vọng phần còn lại đủ giá trị chứng cứ.
+If a telemetry layer strips disallowed fields, avoid silently dropping mandatory audit events. Audit contracts must be minimal and accurate at the source; do not push an arbitrary payload through a filter hoping what survives holds evidentiary value.
 
-## 6. Allowlist và sự kiện đã được làm sạch tại nguồn
+## 6. Allowlists and source-sanitized events
 
-Cách tiếp cận dễ kiểm soát là xây một object dành riêng cho telemetry từ các trường được phép, thay vì sao chép object nghiệp vụ rồi xóa vài field đã biết.
+A controllable approach is constructing a dedicated telemetry object from permitted fields rather than cloning a business object and deleting a few known properties.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 safeEvent = {
@@ -155,9 +155,9 @@ safeEvent = {
 emitStructuredTelemetry(safeEvent)
 ~~~
 
-Các hàm ánh xạ chỉ trả về giá trị trong danh mục đã định nghĩa. Giá trị lạ được biểu diễn bằng một nhóm an toàn hoặc bị từ chối theo hợp đồng, không rơi về nguyên chuỗi client đã gửi.
+Mapping functions return only values from defined catalogs. Unknown values map to a safe bucket or are rejected per contract, never falling back to raw client-supplied strings.
 
-Ví dụ một sự kiện vận hành sau xử lý:
+Example processed operational event:
 
 ~~~json
 {
@@ -170,195 +170,195 @@ Ví dụ một sự kiện vận hành sau xử lý:
 }
 ~~~
 
-Sự kiện này không tự nói ai là người yêu cầu hoặc token nào đã bị thử. Nếu điều tra cần liên kết tới giao dịch, có thể có một trường tham chiếu nội bộ được kiểm soát riêng, không dùng chung trên mọi tín hiệu.
+This event does not reveal on its own who the requester is or which token was tried. If investigations need linkage to a transaction, an access-controlled internal reference field can be included selectively rather than broadcast across every signal.
 
-Allowlist cần áp dụng cho cả cấu trúc lồng nhau và giới hạn độ dài. Nếu cho phép một message tự do dài không giới hạn, phần lớn lợi ích của allowlist có thể bị mất.
+Allowlists must apply to nested structures and enforce length limits. Allowing an unbounded free-form message negates much of an allowlist's benefit.
 
-Regex dò email hoặc token là một lớp hỗ trợ, không phải ranh giới duy nhất. Nó có thể bỏ sót dữ liệu được mã hóa, chia nhỏ hoặc có định dạng mới, và có thể che nhầm dữ liệu không nhạy cảm.
+Regexes scanning for emails or tokens are a backup layer, not the sole boundary. They can miss encoded, split, or novel formats and falsely redact non-sensitive data.
 
-## 7. Liên kết dữ liệu mà không dùng bí mật làm khóa
+## 7. Correlate data without using secrets as keys
 
-Điều tra thường cần nối một lỗi ở API với một job chuyển phát hoặc một sự kiện nghiệp vụ. Không dùng recovery token, cookie hoặc OTP làm correlation ID.
+Investigations often need to connect an API error to a delivery job or business event. Never use recovery tokens, cookies, or OTPs as correlation IDs.
 
-Có thể tạo tham chiếu opaque dành cho quan sát, với những đặc điểm:
+You can generate opaque observability references with these properties:
 
-- Không cấp quyền thực hiện tác vụ.
-- Không được suy ra từ bí mật của người dùng.
-- Chỉ có phạm vi liên kết cần thiết.
-- Có vòng đời và quyền truy cập rõ.
-- Không được dùng làm căn cứ xác thực actor hoặc tenant.
+- Grant no authority to execute actions.
+- Are not derived from user secrets.
+- Carry only the necessary linkage scope.
+- Have clear lifecycle and access controls.
+- Are never used to authenticate an actor or tenant.
 
-Nếu cần ánh xạ tham chiếu đó tới account hoặc request, bảng ánh xạ cần được kiểm soát riêng. Có tham chiếu trong log không đồng nghĩa mọi người đọc log được quyền mở hồ sơ tài khoản.
+If mapping that reference to an account or request is needed, the lookup table must be separately protected. Seeing a reference in logs does not grant every log reader permission to open account dossiers.
 
-Tham chiếu được server tạo vẫn có thể là dữ liệu giả danh, vì người có quyền đối chiếu có thể nhận dạng chủ thể. Không gọi nó là ẩn danh chỉ vì nhìn không giống email.
+Server-generated references remain pseudonymous data, since someone authorized to cross-reference can identify the subject. Do not call them anonymous merely because they do not resemble an email address.
 
-Với một số nhu cầu đối soát, HMAC theo mục đích và phạm vi có thể hạn chế việc đoán trực tiếp so với hash thuần của dữ liệu dễ đoán. Nhưng nó vẫn tạo khả năng liên kết trong phạm vi dùng cùng khóa, phụ thuộc vào bảo vệ khóa và không tự chứng minh danh tính. Không dùng một khóa và cùng một giá trị giả danh cho mọi mục đích nếu không cần liên kết xuyên hệ thống.
+For certain reconciliation needs, scoped, purpose-bound HMACs can hinder direct guessing compared to plain hashes of predictable inputs. Yet they still enable linkability wherever the same key is used, depend on key protection, and do not prove identity. Avoid reusing one key and pseudonym across all purposes unless cross-system linkage is required.
 
-Khi đổi khóa hoặc phạm vi liên kết, cần tính đến dữ liệu cũ và yêu cầu điều tra. Không lưu thêm dữ liệu gốc ở nơi khác chỉ để việc xoay khóa thuận tiện hơn.
+When rotating keys or changing linkage scopes, account for historical data and investigative needs. Do not store extra raw source data elsewhere just to make key rotation easier.
 
-Nếu cung cấp một mã hỗ trợ cho người dùng tại endpoint công khai, mã đó không được tự mở quyền xem trace nội bộ hay tiết lộ tài khoản có tồn tại. Quyền truy vấn luôn phải kiểm tra độc lập.
+If a support code is returned to a user at a public endpoint, that code must not automatically grant access to internal traces or reveal whether an account exists. Query permissions must always be verified independently.
 
-## 8. Tự động instrumentation và baggage cần ranh giới rõ
+## 8. Auto-instrumentation and baggage need clear boundaries
 
-Agent tự động có thể tạo telemetry trước khi code nghiệp vụ gọi hàm log an toàn. Vì vậy cần hiểu các cấu hình thu URL, header, tham số, body và exception ở những lớp đang dùng.
+Automatic agents can generate telemetry before business code calls a safe logging function. Understand how URLs, headers, parameters, bodies, and exceptions are captured at every layer in use.
 
-Đối với endpoint có token trong URL, một lựa chọn là chỉ ghi route mẫu và các thuộc tính an toàn. Xóa riêng query string chưa đủ nếu token nằm trong path. Ngược lại, route mẫu không giúp được nếu message lỗi vẫn chứa URL đầy đủ.
+For endpoints with tokens in URLs, one option is recording only the route template and safe attributes. Stripping query strings alone fails if tokens sit in the path. Conversely, route templates do not help if error messages still contain the full URL.
 
-Không cho phép một tùy chọn debug bật thu nguyên body của endpoint xác minh chỉ để điều tra nhanh. Có thể tăng độ chi tiết bằng mã giai đoạn, nhóm lỗi, thời gian xử lý và dấu hiệu nội bộ đã được định nghĩa.
+Do not allow a debug toggle to turn on raw body capture on verification endpoints for quick troubleshooting. Increase detail instead via stage codes, error categories, timings, and defined internal markers.
 
-Baggage là ngữ cảnh có thể lan qua các dịch vụ. [OpenTelemetry — Baggage security considerations](https://opentelemetry.io/docs/concepts/signals/baggage/#baggage-security-considerations) lưu ý rằng baggage nhạy cảm có thể được truyền tới bên nhận ngoài dự kiến và không có sẵn bảo đảm rằng các giá trị là do hệ thống tin cậy tạo.
+Baggage is context that can propagate across services. [OpenTelemetry — Baggage security considerations](https://opentelemetry.io/docs/concepts/signals/baggage/#baggage-security-considerations) notes that sensitive baggage can travel to unintended recipients and carries no built-in guarantee that values originated from trusted systems.
 
-Vì vậy:
+Therefore:
 
-- Không đặt token, OTP, email hoặc hồ sơ xác minh vào baggage.
-- Không coi actor, account hoặc tenant trong baggage nhận từ client là bằng chứng quyền.
-- Chỉ truyền các trường được cho phép qua ranh giới dịch vụ.
-- Kiểm soát propagation khi gọi nhà cung cấp bên ngoài.
-- Không tự chuyển toàn bộ baggage thành attributes của mọi span hoặc metric.
+- Never put tokens, OTPs, emails, or verification dossiers into baggage.
+- Never treat actor, account, or tenant values in client-supplied baggage as authority evidence.
+- Propagate only permitted fields across service boundaries.
+- Control propagation when calling external providers.
+- Never automatically copy all baggage into attributes of every span or metric.
 
-Trace context cũng không phải cơ chế xác thực. Kết nối hai span theo trace ID không cho phép bỏ kiểm tra quyền ở dịch vụ phía sau.
+Trace context is also not an authentication mechanism. Linking two spans by trace ID does not allow downstream services to skip authorization checks.
 
-Cần áp dụng chính sách cho request đi ra và callback đi vào, không chỉ request từ trình duyệt vào Recovery Service.
+Apply policies to outbound requests and inbound callbacks alike, not just browser requests entering the Recovery Service.
 
-## 9. Pipeline xử lý riêng tư theo nhiều lớp
+## 9. Multi-layered privacy processing pipeline
 
-Một kiến trúc minh họa:
+An illustrative architecture:
 
 ~~~mermaid
 flowchart LR
-    A[Sự kiện nghiệp vụ] --> B[Tạo telemetry tối thiểu tại nguồn]
-    B --> C[SDK và instrumentation được cấu hình]
-    C --> D[Collector với hợp đồng thuộc tính]
-    D --> E[Backend theo phạm vi dữ liệu]
-    E --> F[Dashboard và truy vấn có kiểm soát quyền]
-    E --> G[Export theo mục đích đã xác định]
-    H[Kho hồ sơ xác minh riêng] -. Tham chiếu có kiểm soát .-> A
+    A[Business events] --> B[Create minimal telemetry at source]
+    B --> C[Configured SDK and instrumentation]
+    C --> D[Collector with attribute contract]
+    D --> E[Data-scoped backend]
+    E --> F[Access-controlled dashboards and queries]
+    E --> G[Purpose-bound exports]
+    H[Separate verification dossier store] -. Controlled reference .-> A
 ~~~
 
-Mỗi lớp có vai trò khác nhau:
+Each layer has a distinct role:
 
-1. **Tại nguồn:** không đưa bí mật vào object telemetry.
-2. **Instrumentation:** tắt những cơ chế tự thu vượt nhu cầu.
-3. **Collector:** áp dụng giới hạn và chính sách bổ sung trước khi chuyển tiếp.
-4. **Backend:** kiểm soát truy cập, lưu giữ, index và xuất dữ liệu.
-5. **Đầu ra:** giảm thông tin trong dashboard, cảnh báo và file chia sẻ.
+1. **At the source:** keep secrets out of telemetry objects.
+2. **Instrumentation:** disable auto-capture mechanisms exceeding requirements.
+3. **Collector:** enforce limits and supplemental policies before forwarding.
+4. **Backend:** govern access control, retention, indexing, and exports.
+5. **Outputs:** minimize data shown in dashboards, alerts, and shared files.
 
-Bộ lọc collector không nên có một nhánh exporter khác gửi raw payload trước khi làm sạch. Queue và buffer ở trước bộ lọc cũng phải được tính là nơi có thể giữ dữ liệu nhạy cảm nếu dữ liệu đã đi tới đó.
+Collector filters must not have a parallel exporter branch sending raw payloads before sanitization. Pre-filter queues and buffers also count as locations that can retain sensitive data once it reaches them.
 
-Khi bộ xử lý không hiểu một field mới, không tự cho field đó đi qua chỉ để “không mất thông tin”. Có thể loại thuộc tính không bắt buộc hoặc đưa vào quy trình xử lý có giới hạn theo hợp đồng. Không ghi nguyên payload bị từ chối vào error log của chính collector.
+When a processor encounters an unfamiliar field, do not let it pass through automatically just to "avoid losing information." Drop optional attributes or route through a bounded contract-review process. Never log raw rejected payloads into the collector's own error logs.
 
-Với sự kiện audit bắt buộc, cần cơ chế riêng để phát hiện hợp đồng không hợp lệ và xử lý việc lưu bền vững. Không áp dụng một quyết định drop telemetry chung rồi tuyên bố mọi audit vẫn đầy đủ.
+For mandatory audit events, establish a dedicated mechanism to detect invalid contracts and handle durable persistence. Never apply a blanket telemetry drop policy and claim all audits remain complete.
 
-Mã hóa khi truyền và khi lưu giảm một số nguy cơ truy cập trái phép, nhưng người có quyền đọc backend vẫn có thể thấy nội dung. Mã hóa không thay thế được việc giảm dữ liệu và giới hạn quyền.
+Encryption in transit and at rest reduces certain unauthorized-access risks, yet users authorized to read the backend can still view contents. Encryption does not replace data minimization and access scoping.
 
-## 10. Quyền truy cập phải theo nhiệm vụ và phạm vi
+## 10. Access permissions must match role and scope
 
-Không phải ai cần xem độ trễ đều cần xem định danh của người khôi phục.
+Not everyone needing to inspect latency needs to see who is recovering an account.
 
-Có thể tách các lớp truy cập:
+Access tiers can be separated:
 
-| Nhóm công việc | Dữ liệu thường cần |
+| Job function | Typically needed data |
 | --- | --- |
-| Vận hành độ tin cậy | Metrics tổng hợp, nhóm lỗi, trạng thái phụ thuộc |
-| Phân tích lỗi ứng dụng | Trace đã giảm dữ liệu và log kỹ thuật phù hợp |
-| Hỗ trợ một giao dịch | Thông tin liên quan đến case được giao và quyền tương ứng |
-| Điều tra bảo mật | Audit, dữ liệu liên kết và tín hiệu có thẩm quyền |
-| Quản trị lưu trữ | Quyền quản lý hạ tầng không mặc nhiên là nhu cầu đọc mọi hồ sơ |
+| Reliability operations | Aggregate metrics, error groups, dependency status |
+| Application failure analysis | Data-minimized traces and appropriate technical logs |
+| Transaction support | Information tied to assigned cases under matching authorization |
+| Security investigations | Audits, linking data, and authoritative signals |
+| Storage administration | Infrastructure management rights do not imply permission to read all dossiers |
 
-Đây là cách phân chia minh họa. Quyền thực tế cần kiểm tra theo tài khoản, tenant và nhiệm vụ, không chỉ theo tên vai trò chung.
+This split is illustrative. Real permissions must be enforced by account, tenant, and task—not merely generic role names.
 
-Ở hệ thống nhiều tenant, không chỉ thêm bộ lọc tenant trên dashboard. Backend query, API, đường export và các định danh dùng để mở chi tiết phải duy trì cùng ranh giới. Bộ lọc do người dùng tự sửa không phải cơ chế cách ly.
+In multi-tenant systems, do not rely on a tenant dropdown filter in the dashboard. Backend queries, APIs, export paths, and detail-lookup identifiers must enforce the same boundary. User-editable filters are not isolation controls.
 
-Các hành động nhạy cảm như mở dữ liệu định danh, xuất lượng lớn hoặc thay đổi chính sách thu thập cần có dấu vết phù hợp. Luồng ghi nhận việc truy cập telemetry cũng phải tránh tự gọi đệ quy vô hạn và không sao chép lại nội dung đang được bảo vệ.
+Sensitive actions such as opening identifying data, bulk exporting, or changing collection policies require proper audit trails. Telemetry access-logging itself must avoid infinite recursion and must not duplicate the protected contents being viewed.
 
-Một URL dashboard hoặc trace được chia sẻ không nên trở thành bearer capability vô thời hạn. Người mở vẫn cần quyền phù hợp; bản cache, ảnh chụp và export cũng có thể là bản sao dữ liệu cần quản lý.
+A shared dashboard or trace URL must not act as an indefinite bearer capability. Recipients still need authorization; caches, screenshots, and exports are also data copies requiring governance.
 
-Không mặc định chuyển log đầy đủ vào ticket, email cảnh báo hoặc công cụ chat. Mỗi đích là một phạm vi người đọc và lưu giữ khác.
+Do not forward full logs into tickets, alert emails, or chat tools by default. Each destination has a different audience and retention scope.
 
-## 11. Thời hạn lưu giữ và xóa phải bao phủ các bản sao
+## 11. Retention and deletion must cover all copies
 
-Mỗi loại dữ liệu nên có thời hạn dựa trên mục đích:
+Each data class should have retention based on purpose:
 
-- Metrics tổng hợp có thể có vòng đời khác trace chi tiết.
-- Log kỹ thuật có thể khác audit của tác vụ nhạy cảm.
-- Bảng ánh xạ tham chiếu tới tài khoản có thể cần thời hạn riêng.
-- Dữ liệu debug tạm thời không nên được lưu như dữ liệu vận hành mặc định.
+- Aggregate metrics may have a different lifecycle from detailed traces.
+- Technical logs may differ from audits of sensitive actions.
+- Account-reference lookup tables may require separate retention.
+- Temporary debug data must not be retained as default operational data.
 
-Không cần một con số chung cho tất cả hệ thống. Điều quan trọng là xác định được lý do giữ và cơ chế thực thi cho từng nhóm.
+No single number fits every system. What matters is defining why each group is kept and how deletion is enforced.
 
-Khi dữ liệu được giảm độ phân giải, không mặc định rằng phần còn lại đã ẩn danh. Một chuỗi tổng hợp với nhãn rất cụ thể vẫn có thể liên kết đến người dùng hoặc sự kiện nhạy cảm.
+When data is downsampled, do not assume the remainder is anonymous. An aggregated series with highly specific labels can still link back to a user or sensitive event.
 
-Vòng đời cần tính tới:
+Lifecycles must account for:
 
-- Raw storage và bản sao dự phòng.
-- Chỉ mục tìm kiếm, materialized view và cache.
-- Hàng đợi, spool và vùng tạm của exporter.
-- File export, báo cáo và dữ liệu được chuyển cho nhà cung cấp.
-- Bảng ánh xạ định danh và bản sao dùng để đối soát.
+- Raw storage and standby replicas.
+- Search indexes, materialized views, and caches.
+- Queues, spools, and exporter staging areas.
+- Export files, reports, and data shared with providers.
+- Identity mapping tables and reconciliation copies.
 
-Nếu có yêu cầu loại bỏ dữ liệu theo chính sách, cần xác định dữ liệu nào còn khả năng liên kết và ở đâu. Không chỉ xóa một document trong index rồi coi mọi bản sao đã biến mất.
+When policy requires data deletion, identify where linkable data still resides. Do not delete a single index document and assume all copies vanished.
 
-Đối với backup chưa thể sửa từng bản ghi ngay, quy trình phục hồi cần có cách tránh đưa dữ liệu đã bị loại khỏi hệ thống trở lại trạng thái phục vụ. Khả năng thực hiện và thời điểm cần được mô tả đúng, không báo xóa hoàn tất chỉ dựa trên một thao tác.
+For backups that cannot be patched record-by-record immediately, restore procedures need safeguards preventing deleted data from re-entering active service. Describe deletion capabilities and timing accurately rather than reporting complete erasure from a single action.
 
-Việc xóa bảng ánh xạ có thể giảm khả năng đối chiếu, nhưng không bảo đảm các bản sao khác hoặc thông tin ngoài hệ thống không còn nhận dạng được chủ thể.
+Deleting a lookup table can reduce cross-referencing capability, but does not guarantee other copies or external information can no longer identify the subject.
 
-## 12. Sampling và debug không thay cho chính sách riêng tư
+## 12. Sampling and debug do not replace privacy policy
 
-Một trace chứa token vẫn là sự cố dù chỉ một phần nhỏ request được lấy mẫu. Tương tự, chỉ cho phép ghi body khi có lỗi có thể làm dữ liệu nhạy cảm tập trung đúng vào những tình huống bất thường.
+A trace containing a token is still an incident even if only a tiny fraction of requests are sampled. Likewise, enabling body capture only on errors can concentrate sensitive data precisely on anomalous cases.
 
-Debug tạm thời nên có phạm vi và giới hạn rõ:
+Temporary debugging should have clear scope and bounds:
 
-- Tăng độ chi tiết của mã giai đoạn và nhóm lỗi đã làm sạch.
-- Chỉ áp dụng cho thành phần hoặc loại lỗi cần điều tra.
-- Có thời điểm tự kết thúc.
-- Có giới hạn dung lượng và người được đọc.
-- Ghi nhận thay đổi cấu hình.
-- Không bật thu bí mật đã bị cấm ở chế độ thường.
+- Increase granularity only for sanitized stage codes and error groups.
+- Target only the component or error class under investigation.
+- Enforce an automatic expiration time.
+- Cap storage volume and authorized readers.
+- Audit configuration changes.
+- Never re-enable secrets banned in normal operation.
 
-Không dùng email, token hoặc toàn bộ request làm cách chọn đối tượng debug công khai. Nếu cần điều tra một case cụ thể, cơ chế chọn và liên kết phải qua kênh có kiểm tra quyền.
+Do not use email, tokens, or raw requests as public debug selectors. When investigating a specific case, selection and correlation must go through access-checked channels.
 
-Dữ liệu mô phỏng dùng cho môi trường thử nghiệm cũng cần được nhận biết. Không lấy dữ liệu thật của người dùng làm mẫu log rồi đưa vào tài liệu, dashboard demo hoặc bộ dữ liệu hỗ trợ.
+Synthetic data used for test environments must also be clearly managed. Never lift real user data as sample logs for documentation, demo dashboards, or support datasets.
 
-Một hệ thống có thể theo dõi số lần thuộc tính bị loại hoặc payload không đáp ứng hợp đồng bằng mã lý do hữu hạn. Metric giám sát chính sách không được chứa chính giá trị nhạy cảm bị loại.
+A system can track dropped attributes or non-compliant payloads using bounded reason codes. Policy-monitoring metrics must never include the dropped sensitive values themselves.
 
-## 13. Xử lý khi phát hiện telemetry đã chứa bí mật
+## 13. Responding when telemetry already contains secrets
 
-Giả sử sau khi thay agent, trace tự động ghi URL của một endpoint chứa recovery token. Collector hiện tại đã che query string, nhưng proxy access log và một exporter phụ đã nhận dữ liệu gốc.
+Suppose after an agent update, traces automatically recorded URLs for an endpoint carrying a recovery token. The collector currently masks query strings, yet proxy access logs and a secondary exporter already received raw data.
 
-Cần phân biệt các công việc:
+Separate the response tasks:
 
-1. Dừng nguồn thu không phù hợp và chặn đường xuất tiếp theo theo phạm vi cần thiết.
-2. Xác định những bản sao, người có quyền đọc và khoảng thời gian bị ảnh hưởng.
-3. Đánh giá token hoặc bằng chứng nào có thể còn hiệu lực.
-4. Áp dụng xử lý vô hiệu hóa hoặc phát hành lại theo policy của loại bằng chứng bị lộ.
-5. Loại bỏ hoặc hạn chế dữ liệu đã thu theo quy trình của từng nơi lưu.
-6. Giữ dấu vết tối thiểu về sự cố và việc xử lý, không sao chép nguyên bí mật sang hồ sơ sự cố.
-7. Xác định giới hạn của việc đã xử lý: bản sao ngoài phạm vi kiểm soát không tự biến mất.
+1. Stop the improper collection source and block downstream export paths as needed.
+2. Identify affected copies, readers with access, and the impacted time window.
+3. Assess which tokens or evidence may still be valid.
+4. Revoke or reissue exposed evidence per that evidence type's policy.
+5. Purge or restrict collected data following each store's procedures.
+6. Keep a minimal record of the incident and remediation without copying raw secrets into the incident dossier.
+7. Document remediation boundaries: copies outside your control do not disappear automatically.
 
-Không chỉ thêm regex rồi kết luận dữ liệu cũ đã an toàn. Cũng không tự thu hồi mọi session của mọi tài khoản nếu chưa đánh giá loại dữ liệu và phạm vi tác động.
+Do not merely add a regex and declare historical data safe. Nor should you automatically revoke every session across all accounts before assessing data type and impact scope.
 
-Nếu phải xoay khóa hoặc vô hiệu hóa một nhóm token, đó là quyết định bảo mật có phạm vi riêng. Một giá trị bị lộ trong telemetry có thể là bí mật cấp quyền, định danh hoặc chỉ là nhãn vận hành; cách xử lý phải tương ứng với ý nghĩa thật.
+Rotating keys or invalidating a batch of tokens is a scoped security decision. An exposed telemetry value might be an authority-granting secret, an identifier, or an operational label; remediation must match its actual meaning.
 
-## 14. Tình huống vận dụng
+## 14. Applied scenario
 
-Một người dùng mất thiết bị MFA và yêu cầu lấy lại quyền truy cập. Luồng gồm kiểm tra bằng chứng, xem xét rủi ro, đăng ký yếu tố mới và xử lý session.
+A user loses an MFA device and requests access recovery. The flow covers evidence verification, risk review, new factor enrollment, and session handling.
 
-Một thiết kế quan sát phù hợp có thể giữ:
+An appropriate observability design can maintain:
 
-- Counter theo operation và nhóm outcome để thấy lỗi hoặc từ chối tăng.
-- Histogram theo thao tác để nhận diện phần xử lý chậm.
-- Trace của các lời gọi cần thiết với route mẫu và thuộc tính được phép.
-- Log kỹ thuật chứa mã lỗi đã ánh xạ, không chứa bằng chứng.
-- Audit có actor, đối tượng và sự kiện thay đổi theo hợp đồng riêng.
-- Hồ sơ xác minh trong kho chuyên biệt, được truy cập qua quyền của case.
+- Counters by operation and outcome category to spot rising errors or denials.
+- Histograms by operation to pinpoint slow processing steps.
+- Traces for key calls using route templates and permitted attributes.
+- Technical logs containing mapped error codes without evidence payloads.
+- Audits containing actor, target, and change events under a dedicated contract.
+- Verification dossiers in a specialized vault accessed via case authorization.
 
-Khi lỗi xảy ra ở bước xác minh:
+When an error occurs at the verification step:
 
-1. Dashboard cho thấy timeout của một phụ thuộc tăng.
-2. Trace hỗ trợ xác định lời gọi bị chậm mà không chứa OTP hoặc tài liệu người dùng.
-3. Nhân viên có nhiệm vụ điều tra được phép nối tham chiếu nội bộ tới case phù hợp.
-4. Nhà cung cấp chuyển phát không nhận baggage chứa email hoặc trạng thái khôi phục.
-5. Một file export phục vụ điều tra chỉ có dữ liệu cần thiết, người đọc và thời hạn được xác định.
-6. Dữ liệu debug kết thúc theo cấu hình thay vì tiếp tục tích lũy sau khi sự cố đã được xử lý.
+1. Dashboards show rising timeouts for a dependency.
+2. Traces help locate the slow call without containing OTPs or user documents.
+3. Authorized investigators can follow internal references to the appropriate case.
+4. Delivery providers do not receive baggage containing email addresses or recovery state.
+5. Any investigative export file includes only required fields, authorized readers, and defined retention.
+6. Debug data expires automatically per configuration instead of accumulating after resolution.
 
-Ở từng điểm thu thập và chuyển tiếp, cần biết **dữ liệu nào đang đi qua, mục đích nào cho phép giữ nó, ai được liên kết hoặc đọc nó, và khi nào nó hết vòng đời**. Những ranh giới đó giúp hệ thống quan sát hỗ trợ khôi phục tài khoản mà không trở thành kho bí mật hoặc đường tiếp cận hồ sơ ngoài ý muốn.
+At every collection and forwarding point, know **what data is passing through, which purpose permits keeping it, who is authorized to link or read it, and when its lifecycle ends**. Those boundaries allow observability systems to support account recovery without becoming a secret store or an unintended backdoor to user dossiers.

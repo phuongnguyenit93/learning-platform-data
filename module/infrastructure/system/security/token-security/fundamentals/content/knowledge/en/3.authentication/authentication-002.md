@@ -1,163 +1,163 @@
-# Authentication factor và token sau đăng nhập
+# Authentication Factors and Post-Login Tokens
 
-Khi người dùng đăng nhập, hệ thống cần hai thứ khác nhau: **bằng chứng để xác thực** họ tại thời điểm đăng nhập và **cơ chế duy trì quyền truy cập** cho các yêu cầu tiếp theo. Mật khẩu, khóa bảo mật hay mã OTP có thể tham gia xác thực; cookie phiên và token được phát hành sau đó giúp người dùng không phải nhập lại các bằng chứng này ở mỗi lần gọi API.
+When a user logs in, the system needs two different things: **evidence to authenticate them** at login time and a **mechanism to maintain access** for subsequent requests. Passwords, security keys, or OTP codes may participate in authentication; session cookies and tokens issued afterward save the user from re-entering that evidence on every API call.
 
-Sự khác biệt tưởng chừng nhỏ ấy quyết định thiết kế bảo mật của ứng dụng. Một phiên đăng nhập được bảo vệ bằng nhiều yếu tố xác thực (multi-factor authentication – **MFA**) vẫn có thể bị chiếm nếu attacker lấy được session cookie hoặc bearer access token. Ngược lại, một token hợp lệ không chứng minh rằng người đang gửi request chính là người vừa nhập mật khẩu hay chạm cảm biến vân tay. Hệ thống cần kiểm tra **nguồn phát hành, thời gian sống, quyền, audience và mức bảo đảm của lần xác thực gốc** theo chính sách.
+That seemingly small distinction shapes an application's security design. A login session protected by multi-factor authentication (**MFA**) can still be hijacked if an attacker obtains the session cookie or bearer access token. Conversely, a valid token does not prove that the person sending the request is the one who just typed a password or touched a fingerprint sensor. The system must validate **the issuer, lifetime, permissions, audience, and assurance level of the original authentication event** according to policy.
 
-Trong bài thuộc chương **Authentication** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, chúng ta tập trung vào mối nối giữa authentication factor và vòng đời token trong OAuth 2.0/OpenID Connect (OIDC), từ xác thực ban đầu đến quản lý phiên, gia hạn, yêu cầu xác thực lại và chống token bị đánh cắp hoặc phát lại.
+In this lesson from the **Authentication** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, we focus on the link between authentication factors and the token lifecycle in OAuth 2.0/OpenID Connect (OIDC), from initial authentication through session management, renewal, re-authentication requirements, and protection against stolen or replayed tokens.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận biết các nhóm yếu tố xác thực và phân biệt MFA thực sự với việc kiểm tra nhiều bước nhưng chỉ thuộc một nhóm yếu tố.
-- Giải thích tại sao **authentication factor**, **session cookie**, **access token**, **refresh token** và **ID token** không đồng nghĩa.
-- Hiểu cách authorization server chuyển kết quả đăng nhập thành phiên và token cho web/mobile.
-- Diễn giải các claims OIDC `auth_time`, `amr`, `acr` và giới hạn của chúng khi đưa ra quyết định bảo mật.
-- Thiết kế yêu cầu **step-up authentication**, xác thực lại cho tác vụ nhạy cảm và cơ chế kết thúc phiên/thu hồi token.
+- Recognize authentication factor categories and distinguish true MFA from multi-step checks belonging to only one factor category.
+- Explain why **authentication factors**, **session cookies**, **access tokens**, **refresh tokens**, and **ID tokens** are not interchangeable.
+- Understand how an authorization server turns login results into sessions and tokens for web/mobile apps.
+- Interpret the OIDC claims `auth_time`, `amr`, and `acr` and their limitations when making security decisions.
+- Design **step-up authentication** requirements, re-authentication for sensitive operations, and session termination/token revocation mechanisms.
 
-## 1. Hai giai đoạn: xác thực ban đầu và sử dụng quyền sau đăng nhập
+## 1. Two Phases: Initial Authentication and Post-Login Use of Privileges
 
-**Authentication (xác thực)** trả lời câu hỏi: *Ai đang chứng minh quyền kiểm soát tài khoản hoặc danh tính này và bằng chứng đáng tin đến mức nào?* **Authorization (phân quyền)** trả lời: *Chủ thể đã được xác thực được phép làm thao tác gì trên tài nguyên nào?*
+**Authentication** answers the question: *Who is proving control over this account or identity, and how trustworthy is the evidence?* **Authorization** answers: *What operations is the authenticated subject permitted to perform on which resources?*
 
-Một phiên điển hình gồm:
+A typical session consists of:
 
-1. Người dùng yêu cầu đăng nhập vào ứng dụng.
-2. **Identity provider (IdP)/authorization server** xác minh một hoặc nhiều yếu tố xác thực và áp dụng chính sách rủi ro.
-3. Khi xác thực và ủy quyền thành công, bên có thẩm quyền tạo phiên và/hoặc phát hành token.
-4. Ứng dụng dùng cookie phiên hoặc access token để gửi các yêu cầu tiếp theo.
-5. Backend/API kiểm tra credential được trình bày, thời hạn, audience, quyền truy cập và các quy tắc nghiệp vụ.
-6. Khi cần hành động nhạy cảm hoặc phiên đã cũ, hệ thống có thể yêu cầu người dùng **xác thực lại** hoặc **bổ sung yếu tố xác thực**.
+1. The user requests to log into the application.
+2. The **Identity Provider (IdP)/authorization server** verifies one or more authentication factors and applies risk policies.
+3. Upon successful authentication and authorization, the authoritative party creates a session and/or issues tokens.
+4. The application uses a session cookie or access token to send subsequent requests.
+5. The backend/API validates the presented credential, expiration, audience, access permissions, and business rules.
+6. When a sensitive action is needed or the session is stale, the system may require the user to **re-authenticate** or **provide an additional authentication factor**.
 
 ```mermaid
 flowchart TD
-    U[Người dùng] --> AUTH[Đăng nhập: chứng minh authentication factor]
-    AUTH --> IDP[IdP / Authorization server xác minh bằng chứng]
-    IDP -->|Thành công| TOKEN[Cấp phiên / token theo chính sách]
-    IDP -->|Thất bại| DENY[Từ chối đăng nhập]
-    TOKEN --> REQ[Ứng dụng gọi API]
-    REQ --> CHECK[API kiểm tra token, scope, audience, quyền trên tài nguyên]
-    CHECK -->|Đủ quyền và độ bảo đảm| ALLOW[Cho phép thao tác]
-    CHECK -->|Cần xác thực mạnh hơn hoặc mới hơn| STEP[Step-up / re-authentication]
+    U[User] --> AUTH[Login: prove authentication factor]
+    AUTH --> IDP[IdP / Authorization server verifies evidence]
+    IDP -->|Success| TOKEN[Issue session / token per policy]
+    IDP -->|Failure| DENY[Deny login]
+    TOKEN --> REQ[Application calls API]
+    REQ --> CHECK[API validates token, scope, audience, resource permissions]
+    CHECK -->|Sufficient permissions and assurance| ALLOW[Allow operation]
+    CHECK -->|Needs stronger or fresher auth| STEP[Step-up / re-authentication]
     STEP --> IDP
-    CHECK -->|Không được phép| REJECT[Từ chối]
+    CHECK -->|Not permitted| REJECT[Reject]
 ```
 
-**Điểm then chốt:** mật khẩu, OTP hoặc vân tay không cần đi kèm mỗi request API. Thay vào đó, API dựa trên token hoặc phiên đã được phát hành bởi thành phần đáng tin cậy, cộng với các kiểm tra riêng của API. Khả năng sử dụng credential sau đăng nhập phụ thuộc vào **sở hữu token/phiên**, nên token phải được bảo vệ như một bí mật có giá trị.
+**Key takeaway:** passwords, OTPs, or fingerprints do not need to accompany every API request. Instead, APIs rely on tokens or sessions issued by a trusted component, plus the API's own checks. Post-login credential usability depends on **possession of the token/session**, so tokens must be protected as high-value secrets.
 
-## 2. Authentication factor là gì?
+## 2. What Is an Authentication Factor?
 
-**Authentication factor** là một loại bằng chứng dùng để chứng minh quyền kiểm soát một danh tính/tài khoản. Ba nhóm kinh điển:
+An **authentication factor** is a category of evidence used to prove control over an identity/account. The three classic categories are:
 
-| Nhóm yếu tố | Câu hỏi | Ví dụ | Rủi ro điển hình |
+| Factor category | Question | Examples | Typical risks |
 | --- | --- | --- | --- |
-| **Something you know** – điều bạn biết | Người dùng có biết bí mật không? | Mật khẩu, PIN, passphrase | Phishing, mật khẩu tái sử dụng, lộ dữ liệu |
-| **Something you have** – vật bạn sở hữu/kiểm soát | Người dùng có kiểm soát authenticator không? | Khóa bảo mật FIDO2, ứng dụng OTP hoặc thiết bị chứa khóa mật mã | Mất thiết bị, đánh cắp hoặc sao chép secret, chiếm quyền thiết bị |
-| **Something you are** – đặc điểm sinh trắc | Người dùng có đặc điểm sinh học phù hợp không? | Vân tay, khuôn mặt, mống mắt | Giả mạo cảm biến, sai số, xử lý dữ liệu sinh trắc |
+| **Something you know** | Does the user know the secret? | Password, PIN, passphrase | Phishing, password reuse, data breaches |
+| **Something you have** | Does the user control the authenticator? | FIDO2 security key, OTP app, or device holding a cryptographic key | Device loss, secret theft or cloning, device compromise |
+| **Something you are** | Does the user have matching biometric traits? | Fingerprint, face, iris | Sensor spoofing, false match errors, biometric data handling |
 
-Một **authenticator** là phương tiện cụ thể giúp thực hiện bước xác thực: ứng dụng OTP, thiết bị FIDO2, khóa trong phần cứng hay một phần mềm quản lý passkey. Một authenticator có thể kết hợp nhiều yếu tố, chẳng hạn khóa mật mã nằm trên thiết bị (possession) cần người dùng mở bằng PIN hoặc sinh trắc trước khi ký challenge.
+An **authenticator** is the concrete mechanism used to perform the authentication step: an OTP app, a FIDO2 device, a hardware-backed key, or a passkey manager. An authenticator may combine multiple factors, such as a cryptographic key on a device (possession) that requires the user to unlock it with a PIN or biometrics before signing a challenge.
 
-Không nên coi mọi tín hiệu khác biệt là một authentication factor mới. Địa chỉ IP, vị trí gần đúng, dấu vân tay trình duyệt, thời gian truy cập và điểm rủi ro của thiết bị chủ yếu là **tín hiệu ngữ cảnh/rủi ro**; chúng có thể giúp quyết định có cần bước xác thực bổ sung nhưng không tự động chứng minh một yếu tố độc lập.
+Do not treat every differing signal as a new authentication factor. IP address, approximate location, browser fingerprint, access time, and device risk score are primarily **contextual/risk signals**; they can help decide whether an additional authentication step is needed, but do not automatically prove an independent factor.
 
-### 2.1. MFA không đồng nghĩa với nhiều màn hình nhập thông tin
+### 2.1. MFA Does Not Mean Multiple Input Screens
 
-**MFA** yêu cầu bằng chứng thuộc **ít nhất hai nhóm yếu tố độc lập** theo mô hình xác thực được sử dụng. **Two-step verification** chỉ nói đến hai bước; hai bước có thể vẫn cùng một nhóm.
+**MFA** requires evidence from **at least two independent factor categories** under the authentication model in use. **Two-step verification** merely refers to two steps; both steps may still belong to the same category.
 
-| Quy trình đăng nhập | Đánh giá | Giải thích |
+| Login workflow | Assessment | Explanation |
 | --- | --- | --- |
-| Mật khẩu + PIN do người dùng nhớ | **Không phải MFA** theo ba nhóm kinh điển | Cả hai đều là yếu tố “biết” |
-| Mật khẩu + mã TOTP từ authenticator độc lập | **Thường là MFA** | Kết hợp “biết” và kiểm soát authenticator tạo OTP |
-| Mật khẩu + mã OTP gửi email | **Không mặc nhiên là MFA mạnh** | Phải đánh giá tài khoản email có độc lập và an toàn hay không; có thể bị chiếm bởi cùng kênh đăng nhập |
-| Mật khẩu + SMS OTP | Có hai cơ chế, nhưng **chống phishing và chiếm đoạt số điện thoại yếu** | SMS có thể bị SIM swap/chuyển hướng; không phù hợp cho mọi mức rủi ro |
-| Passkey được bảo vệ bằng xác minh người dùng trên thiết bị | **Có thể tạo xác thực nhiều yếu tố theo thiết kế authenticator và chính sách** | Khóa mật mã chứng minh kiểm soát authenticator; PIN/sinh trắc xác minh người dùng tại chỗ |
-| Mật khẩu + câu hỏi bảo mật | **Không phải MFA** | Cả hai là thông tin người dùng biết, câu trả lời thường dễ đoán/tra cứu |
+| Password + memorized PIN | **Not MFA** under the three classic categories | Both are "knowledge" factors |
+| Password + TOTP code from an independent authenticator | **Typically MFA** | Combines "knowledge" with control of an OTP-generating authenticator |
+| Password + OTP sent to email | **Not automatically strong MFA** | Must assess whether the email account is independent and secure; may be compromised via the same login channel |
+| Password + SMS OTP | Uses two mechanisms, but **weak against phishing and phone number hijacking** | SMS is vulnerable to SIM swap/interception; not suitable for all risk levels |
+| Passkey protected by on-device user verification | **Can provide multi-factor authentication depending on authenticator design and policy** | Cryptographic key proves control of authenticator; PIN/biometrics verify user locally |
+| Password + security questions | **Not MFA** | Both are things the user knows; answers are often guessable or discoverable |
 
-Không được đánh giá mức bảo đảm chỉ bằng cách đếm số ô nhập liệu. Cần xem **yếu tố thực sự**, cách đăng ký thiết bị/authenticator, cơ chế xác minh, độ độc lập, khả năng khôi phục tài khoản và khả năng bị phishing.
+Do not judge assurance merely by counting input fields. Examine the **actual factors**, how the device/authenticator is enrolled, the verification mechanism, independence, account recovery paths, and phishing susceptibility.
 
-### 2.2. Những phương thức xác thực hay gặp
+### 2.2. Common Authentication Methods
 
-**Mật khẩu:** dễ triển khai, quen thuộc nhưng chịu rủi ro credential stuffing, phishing, tái sử dụng và brute force. Backend nên dùng cơ chế băm mật khẩu thích hợp với salt, giới hạn tần suất thử và giám sát đăng nhập bất thường. Mật khẩu không phải token sau đăng nhập.
+**Passwords:** easy to deploy and familiar, yet exposed to credential stuffing, phishing, reuse, and brute force. Backends should use proper salted password hashing, rate limiting, and anomalous login monitoring. Passwords are not post-login tokens.
 
-**TOTP:** ứng dụng authenticator tính mã dùng một lần theo thời gian từ shared secret. TOTP có thời hạn ngắn nhưng kẻ tấn công có thể lừa người dùng nhập mã vào trang giả rồi sử dụng ngay. Việc đặt giới hạn số lần thử, chống phát lại mã đã dùng và bảo vệ quá trình cấp lại authenticator vẫn cần thiết.
+**TOTP:** an authenticator app computes time-based one-time codes from a shared secret. TOTP has a short window, but an attacker can trick users into entering codes on a fake site and immediately relay them. Attempt rate limiting, replay prevention for used codes within the window, and protecting authenticator re-enrollment remain necessary.
 
-**Push approval:** người dùng chấp thuận trên một thiết bị đã đăng ký. Thiết kế nên giúp họ xác nhận ngữ cảnh giao dịch hoặc số khớp (number matching), chống tình trạng kẻ tấn công gửi liên tục yêu cầu phê duyệt để gây mệt mỏi. Một nút “Approve” không kèm ngữ cảnh là tín hiệu yếu nếu người dùng dễ bấm nhầm.
+**Push approval:** the user approves on a registered device. Designs should help users confirm transaction context or number matching, defending against attackers spamming approval prompts to cause fatigue. A bare "Approve" button without context is a weak signal if users can tap it by mistake.
 
-**FIDO2/WebAuthn/passkey:** authenticator ký challenge bằng private key, còn máy chủ kiểm tra chữ ký với public key đã đăng ký; ràng buộc với RP ID/origin giúp chống phishing tốt hơn OTP nhập tay. PIN hoặc sinh trắc dùng để **mở quyền dùng khóa cục bộ**, không có nghĩa ứng dụng backend nhận trực tiếp dữ liệu vân tay. Khả năng chống phishing phụ thuộc việc kiểm tra challenge, origin/RP ID và policy triển khai đúng.
+**FIDO2/WebAuthn/passkeys:** the authenticator signs a challenge with a private key, and the server verifies the signature against a registered public key; binding to RP ID/origin defends against phishing better than manually entered OTPs. PIN or biometrics are used to **unlock local key usage**, which does not mean the backend application directly receives fingerprint data. Phishing resistance depends on properly validating the challenge, origin/RP ID, and deployment policy.
 
-**Sinh trắc đơn lẻ:** bản thân cảm biến trên điện thoại thường phục vụ mở khóa cục bộ. Để nó trở thành thành phần có giá trị trong xác thực với backend, cần cơ chế mật mã và ràng buộc phiên/thiết bị phù hợp; backend không nên tin một cờ `biometricVerified=true` do ứng dụng tự gửi.
+**Standalone biometrics:** phone sensors alone usually serve local unlocking. For biometrics to serve as meaningful evidence in backend authentication, appropriate cryptographic mechanisms and session/device bindings are required; the backend must not trust a `biometricVerified=true` flag self-reported by an app.
 
-## 3. Sau khi xác thực: server phát hành thứ gì?
+## 3. After Authentication: What Does the Server Issue?
 
-Kết quả xác thực không trực tiếp trở thành quyền gọi mọi API. Thông thường có nhiều loại credential khác nhau:
+Authentication outcomes do not directly become permission to call every API. Typically there are several distinct credential types:
 
-| Thành phần | Ai tạo và kiểm tra? | Dùng để làm gì? | Có phải authentication factor? |
+| Artifact | Who creates and validates it? | What is it used for? | Is it an authentication factor? |
 | --- | --- | --- | --- |
-| **Session cookie** | Web backend/IdP tạo, backend kiểm tra phiên | Gắn yêu cầu trình duyệt với phiên đăng nhập | **Không**. Đây là credential duy trì phiên |
-| **Access token** | Authorization server cấp; resource server/API xác minh | Cho phép API xem xét quyền theo scope, audience và chính sách | **Không**. Đây là credential ủy quyền |
-| **Refresh token** | Authorization server cấp và nhận lại | Xin access token mới mà không cần đăng nhập lại mỗi lần | **Không**. Đây là credential gia hạn |
-| **ID token (OIDC)** | OpenID Provider cấp; OIDC client xác minh | Truyền kết quả xác thực danh tính tới đúng client | **Không**. Đây là thông điệp xác thực có bảo vệ |
-| **Mật khẩu, OTP, chứng minh khóa/passkey** | Bên xác thực kiểm tra trong bước login | Chứng minh yếu tố xác thực | **Có/được sử dụng để chứng minh yếu tố**, theo thiết kế cụ thể |
+| **Session cookie** | Web backend/IdP creates; backend checks session | Associates browser requests with a logged-in session | **No**. It is a session-maintaining credential |
+| **Access token** | Authorization server issues; resource server/API validates | Allows the API to evaluate permissions by scope, audience, and policy | **No**. It is an authorization credential |
+| **Refresh token** | Authorization server issues and accepts back | Obtains a new access token without re-authenticating every time | **No**. It is a renewal credential |
+| **ID token (OIDC)** | OpenID Provider issues; OIDC client validates | Conveys identity authentication results to the intended client | **No**. It is a protected authentication assertion |
+| **Password, OTP, key/passkey proof** | Authenticating party verifies during login | Proves an authentication factor | **Yes / used to prove a factor**, depending on specific design |
 
-Chẳng hạn người dùng đăng nhập bằng mật khẩu và TOTP rồi nhận một access token. **Bearer access token không biến thành hai yếu tố chỉ vì quá trình phát hành có MFA**. Bất kỳ bên nào có token đó đều có thể thử dùng nó nếu API chỉ kiểm tra dạng bearer; cần hạn chế tuổi thọ, lưu trữ an toàn, kiểm tra audience/quyền và cân nhắc cơ chế ràng buộc người gửi khi thích hợp.
+For instance, a user logs in with a password and TOTP and receives an access token. **A bearer access token does not become two-factor just because MFA occurred during issuance.** Anyone holding that token can try to use it if the API only checks bearer presentation; lifetimes must be limited, storage secured, audience/permissions validated, and sender-binding mechanisms considered where appropriate.
 
-Một cách phân biệt quan trọng nữa:
+Another important distinction:
 
-- **Mục đích token:** access token, refresh token, ID token.
-- **Định dạng token:** JWT (có thể được ký và kiểm tra claims) hoặc opaque (cần tra cứu/introspection theo hợp đồng hệ thống).
-- **Cơ chế trình bày:** bearer token (ai cầm token có thể dùng) hoặc token được ràng buộc với khóa/chứng chỉ của người gửi (ví dụ DPoP, mTLS).
+- **Token purpose:** access token, refresh token, ID token.
+- **Token format:** JWT (can be signed and have claims validated) or opaque (requires lookup/introspection per system contract).
+- **Presentation mechanism:** bearer token (whoever holds the token can use it) or token bound to the sender's key/certificate (e.g., DPoP, mTLS).
 
-Ba chiều này độc lập. JWT **không đồng nghĩa** với access token, và chữ ký JWT **không mã hóa** payload: claims trong JWT ký thông thường có thể được đọc bởi người sở hữu token. Refresh token cũng không phải bằng chứng người dùng vừa thực hiện MFA.
+These three dimensions are independent. JWT **is not synonymous** with access token, and JWT signing **does not encrypt** the payload: claims in a standard signed JWT can be read by anyone possessing the token. A refresh token is likewise not proof that the user just performed MFA.
 
-## 4. Luồng ví dụ: đăng nhập OIDC bằng MFA và gọi API
+## 4. Example Flow: OIDC Login with MFA and API Calls
 
-Xét một ứng dụng quản lý nhân sự chạy trên web. Nhân viên bắt đầu đăng nhập qua OpenID Provider (OP). OP yêu cầu passkey hoặc mật khẩu cộng TOTP tùy chính sách. Ứng dụng sử dụng **Authorization Code Flow + PKCE** để nhận kết quả và token; backend có thể đóng vai trò BFF để giữ OAuth token phía server.
+Consider an HR web application. An employee initiates login through an OpenID Provider (OP). The OP requires a passkey or password plus TOTP per policy. The application uses **Authorization Code Flow + PKCE** to receive results and tokens; a backend can act as a BFF to keep OAuth tokens server-side.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
+    participant U as User
+    participant B as Browser
     participant APP as Web backend / OIDC client
     participant OP as OpenID Provider
     participant API as HR API
-    U->>B: Chọn đăng nhập
-    B->>APP: Bắt đầu login
-    APP-->>B: Chuyển đến authorization endpoint
+    U->>B: Choose to log in
+    B->>APP: Start login
+    APP-->>B: Redirect to authorization endpoint
     B->>OP: Authorization request + PKCE + state + nonce
-    OP->>U: Yêu cầu mật khẩu/passkey và MFA theo chính sách
-    U->>OP: Cung cấp bằng chứng hợp lệ
-    OP-->>B: Redirect với authorization code + state
-    B->>APP: Callback trả authorization code
-    APP->>OP: Đổi code + code_verifier (xác thực client nếu cần)
-    OP-->>APP: ID token + access token (+ refresh token nếu cấp)
-    APP->>APP: Xác minh ID token và tạo phiên ứng dụng
+    OP->>U: Require password/passkey and MFA per policy
+    U->>OP: Provide valid evidence
+    OP-->>B: Redirect with authorization code + state
+    B->>APP: Callback returns authorization code
+    APP->>OP: Exchange code + code_verifier (authenticate client if required)
+    OP-->>APP: ID token + access token (+ refresh token if issued)
+    APP->>APP: Verify ID token and create application session
     APP-->>B: Session cookie Secure; HttpOnly
-    B->>APP: GET /profile kèm session cookie
+    B->>APP: GET /profile with session cookie
     APP->>API: Authorization: Bearer access token
-    API->>API: Kiểm tra issuer, audience, exp, scope, quyền dữ liệu
-    API-->>APP: Dữ liệu được phép
-    APP-->>B: Hiển thị thông tin
+    API->>API: Validate issuer, audience, exp, scope, data permissions
+    API-->>APP: Permitted data
+    APP-->>B: Display information
 ```
 
-Trong flow trên:
+In this flow:
 
-1. **OP/IdP** kiểm tra authentication factors. Ứng dụng không cần và không nên thu thập lại OTP hoặc mật khẩu từ redirect sau login.
-2. **OIDC client** xác minh phản hồi OIDC, gồm issuer, audience/client ID, thời hạn, chữ ký, `nonce` khi áp dụng và ràng buộc phiên yêu cầu (`state`); PKCE bảo vệ việc đổi authorization code.
-3. **Resource server** xác minh **access token dành cho chính API đó**; không sử dụng ID token thay thế.
-4. Backend phát hành **session cookie riêng** sau khi đăng nhập thành công. Cookie chứng minh browser đang giữ phiên; nó không chứa bằng chứng MFA bắt buộc và không nên bị đánh đồng với OAuth token.
+1. **OP/IdP** verifies authentication factors. The application neither needs nor should re-collect OTPs or passwords from post-login redirects.
+2. **OIDC client** validates the OIDC response, including issuer, audience/client ID, expiration, signature, `nonce` where applicable, and request session binding (`state`); PKCE protects the authorization code exchange.
+3. **Resource server** validates an **access token intended for that API itself**; never substitute an ID token.
+4. The backend issues its **own session cookie** after successful login. The cookie proves the browser holds a session; it does not contain mandatory MFA proof and must not be equated with an OAuth token.
 
-**PKCE, `state` và `nonce` không phải các authentication factor.** Chúng là cơ chế bảo vệ luồng giao thức khỏi đánh cắp code, tráo đổi phản hồi và một số kiểu replay/mix-up, tùy bước áp dụng. Tương tự, HTTPS bảo vệ đường truyền nhưng không chứng minh người dùng đã hoàn thành MFA.
+**PKCE, `state`, and `nonce` are not authentication factors.** They are protocol mechanisms protecting against code theft, response swapping, and certain replay/mix-up attacks, depending on the step. Similarly, HTTPS protects transport but does not prove the user completed MFA.
 
-## 5. OIDC biểu diễn thông tin xác thực bằng những claims nào?
+## 5. Which Claims Does OIDC Use to Represent Authentication Info?
 
-OIDC định nghĩa các claims có thể giúp client hiểu **lần xác thực người dùng diễn ra khi nào, bằng những cách nào và đạt ngữ cảnh bảo đảm nào**.
+OIDC defines claims that help clients understand **when user authentication occurred, by which methods, and at what assurance context**.
 
-| Claim | Ý nghĩa | Cần nhớ |
+| Claim | Meaning | Remember |
 | --- | --- | --- |
-| `auth_time` | Thời điểm **người dùng đã được xác thực**, dạng Unix timestamp giây | Khác `iat` – thời điểm token được phát hành |
-| `amr` | Authentication Methods References: danh sách phương thức xác thực đã dùng | Giá trị là mô tả phương thức; **không tự xác lập** mức bảo đảm hay tính độc lập của các yếu tố |
-| `acr` | Authentication Context Class Reference: mã lớp/ngữ cảnh bảo đảm xác thực | Chỉ có ý nghĩa khi client và OP có **hợp đồng rõ ràng** về mức đảm bảo và cách gán |
-| `iat` | Thời điểm phát hành ID token | ID token mới không nhất thiết tương ứng với người dùng vừa nhập lại yếu tố xác thực |
-| `iss`, `aud`, `exp`, `sub` | Issuer, client nhận token, thời hạn, subject | Bắt buộc kiểm tra theo quy tắc xác minh ID token/OIDC tương ứng |
+| `auth_time` | Time when **the user was authenticated**, Unix timestamp in seconds | Distinct from `iat` – when the token was issued |
+| `amr` | Authentication Methods References: list of authentication methods used | Values describe methods; **do not by themselves establish** assurance level or independence of factors |
+| `acr` | Authentication Context Class Reference: identifier of authentication assurance class/context | Meaningful only when client and OP have a **clear contract** on assurance level and assignment rules |
+| `iat` | Time the ID token was issued | A new ID token does not necessarily mean the user just re-entered authentication factors |
+| `iss`, `aud`, `exp`, `sub` | Issuer, intended client recipient, expiration, subject | Must be validated per ID token/OIDC verification rules |
 
-Ví dụ **payload ID token minh họa** sau khi OP xác thực người dùng bằng mật khẩu và OTP. Đây không phải JWT thật; ứng dụng chỉ được tin claims sau khi xác minh token từ issuer đã cấu hình:
+Example **illustrative ID token payload** after the OP authenticates a user with password and OTP. This is not a real JWT; the application may trust claims only after verifying the token from the configured issuer:
 
 ```json
 {
@@ -173,62 +173,62 @@ Ví dụ **payload ID token minh họa** sau khi OP xác thực người dùng b
 }
 ```
 
-Giả sử API trả về token mới có `iat` sau lúc đăng nhập 1 giờ. Điều này **không chứng minh** người dùng vừa vượt qua bước MFA. Muốn xác định độ mới của xác thực, phải tham chiếu `auth_time` từ OP tin cậy, so với thời điểm hiện tại và thời gian tối đa cho phép, thay vì chỉ nhìn `iat`.
+Suppose the API returns a new token whose `iat` is 1 hour after login. That **does not prove** the user just passed an MFA step. To check authentication freshness, reference `auth_time` from a trusted OP against the current time and maximum allowed age, rather than inspecting `iat` alone.
 
-`amr=["pwd","otp"]` có thể ghi nhận hai phương thức, nhưng nếu client và OP không thống nhất cách đăng ký/kiểm tra OTP, không nên tự suy ra mức bảo đảm phù hợp cho chuyển tiền hay thay đổi khóa khôi phục. `acr` trong ví dụ là **URN giả định của hệ thống**, không phải mức bảo đảm chuẩn dùng chung cho mọi nhà cung cấp. Một API thường **không thể đọc trực tiếp ID token**, vì ID token có `aud` là OIDC client, không phải API. Khi API cần assurance context, hệ thống phải có hợp đồng truyền tiếp an toàn, ví dụ access token chứa claims được authorization server xác nhận, token exchange, hoặc tra cứu trạng thái phiên qua thành phần đáng tin.
+`amr=["pwd","otp"]` may record two methods, but if the client and OP have not agreed on how OTP is enrolled/verified, one should not infer an assurance level sufficient for fund transfers or changing recovery keys. `acr` in the example is a **hypothetical system URN**, not a universal standard assurance level across all providers. An API typically **cannot read the ID token directly**, because the ID token's `aud` is the OIDC client, not the API. When an API needs assurance context, the system must have a secure forwarding contract, such as an access token containing claims asserted by the authorization server, token exchange, or session state lookup via a trusted component.
 
-**Những điều không nên làm:**
+**What not to do:**
 
-- Tin vào header tùy ý `X-MFA: true`, trường JSON `mfaPassed` hoặc `auth_time` do browser/mobile tự gửi.
-- Đọc `amr` từ một JWT mà chưa xác minh chữ ký, issuer, audience và loại token.
-- Gắn cứng ý nghĩa `acr` từ nhà cung cấp A sang nhà cung cấp B khi chưa có quy ước chung.
-- Xem `iat` của access token mới, thời điểm refresh token được dùng hoặc thời điểm app mở lại là bằng chứng đăng nhập lại.
+- Trust arbitrary headers like `X-MFA: true`, JSON fields like `mfaPassed`, or `auth_time` self-reported by the browser/mobile app.
+- Read `amr` from a JWT without verifying signature, issuer, audience, and token type.
+- Hardcode `acr` meanings from provider A onto provider B without a shared agreement.
+- Treat a newly refreshed access token's `iat`, refresh token usage time, or app reopen time as proof of fresh login.
 
-## 6. Authentication assurance khác authorization scope
+## 6. Authentication Assurance vs. Authorization Scope
 
-Một người dùng có thể đã được xác thực rất mạnh nhưng **không có quyền** xem bảng lương của người khác. Ngược lại, một access token mang scope `payroll.write` theo chính sách có thể vẫn **không đủ mức bảo đảm xác thực** để đổi số tài khoản nhận lương.
+A user may be very strongly authenticated yet **lack permission** to view another person's payroll. Conversely, an access token carrying the `payroll.write` scope by policy may still **lack sufficient authentication assurance** to change a payroll bank account number.
 
-| Câu hỏi bảo mật | Dữ liệu/chính sách liên quan | Ví dụ |
+| Security question | Related data/policy | Example |
 | --- | --- | --- |
-| **Ai đang đăng nhập?** | Danh tính `sub` từ OP đáng tin, trạng thái phiên | Nhân viên `user-412` |
-| **Đã xác thực mạnh đến đâu?** | `acr`, `amr`, cơ chế OP, policy assurance | MFA/phương thức chống phishing theo thỏa thuận |
-| **Đã xác thực cách đây bao lâu?** | `auth_time` và chính sách độ mới | Thao tác cần re-auth trong 5 phút gần nhất |
-| **Ứng dụng được gọi API nào?** | `aud`, issuer, loại token | `https://api.example.com/payroll` |
-| **Được làm gì?** | Scope/role và chính sách tại API | `payroll.read` hoặc `payroll.change-bank-account` |
-| **Được làm trên dữ liệu nào?** | Owner, tenant, quan hệ nghiệp vụ | Chỉ đổi tài khoản nhận lương của chính mình |
+| **Who is logged in?** | Identity `sub` from trusted OP, session state | Employee `user-412` |
+| **How strongly authenticated?** | `acr`, `amr`, OP mechanism, assurance policy | MFA/phishing-resistant method per agreement |
+| **How recently authenticated?** | `auth_time` and freshness policy | Operation requires re-auth within the last 5 minutes |
+| **Which API can the app call?** | `aud`, issuer, token type | `https://api.example.com/payroll` |
+| **What can it do?** | Scope/role and API policy | `payroll.read` or `payroll.change-bank-account` |
+| **On which data?** | Owner, tenant, business relationship | Only change one's own payroll bank account |
 
-`scope` là quyền được cấp cho client/token đối với tài nguyên. `acr`/`amr` liên quan tới **ngữ cảnh xác thực**. Cả hai loại thông tin cần đúng **người phát hành và audience**; không được đổi chỗ cho nhau.
+`scope` represents permissions granted to the client/token for resources. `acr`/`amr` relate to **authentication context**. Both types of information require the right **issuer and audience**; they are never interchangeable.
 
-Trong hệ thống nhiều API, `aud` còn ngăn **token substitution**: một token được cấp cho Reporting API không được Accounting API chấp nhận chỉ vì chữ ký hợp lệ và có cùng `sub`. Mỗi resource server phải kiểm tra audience, issuer, thời hạn và quyền riêng của mình.
+In multi-API systems, `aud` also prevents **token substitution**: a token issued for the Reporting API must not be accepted by the Accounting API merely because the signature is valid and `sub` matches. Every resource server must validate its own audience, issuer, expiration, and permissions.
 
-## 7. Step-up authentication: khi đăng nhập ban đầu chưa đủ
+## 7. Step-Up Authentication: When Initial Login Is Not Enough
 
-**Step-up authentication** là yêu cầu bổ sung hoặc nâng mức xác thực khi người dùng thực hiện hành động nhạy cảm. **Re-authentication** là yêu cầu xác thực lại để có bằng chứng đủ mới, có thể cùng hoặc khác phương thức tùy chính sách. Hai khái niệm giao nhau nhưng không đồng nghĩa: đăng nhập lại bằng một mật khẩu vẫn chưa chắc đạt yêu cầu MFA chống phishing.
+**Step-up authentication** requires adding or raising the authentication level when a user performs a sensitive action. **Re-authentication** requires authenticating again to obtain sufficiently fresh evidence, using the same or a different method per policy. The two concepts overlap but are not identical: logging in again with a single password still may not meet a phishing-resistant MFA requirement.
 
-Ví dụ hệ thống HR cho phép xem hồ sơ bằng phiên đăng nhập thường, nhưng muốn **đổi tài khoản ngân hàng nhận lương** phải có phương thức chống phishing và lần xác thực đủ mới.
+For example, an HR system allows viewing profiles with a regular login session, but **changing a payroll bank account** requires a phishing-resistant method and a sufficiently fresh authentication event.
 
 ```mermaid
 flowchart TD
-    R[POST /payroll/bank-account] --> VT[Kiểm tra access token: issuer, audience, expiry]
-    VT -->|Không hợp lệ| E401[401: yêu cầu token hợp lệ]
-    VT -->|Hợp lệ| AUTHZ[Kiểm tra scope, chủ thể và quyền trên dữ liệu]
-    AUTHZ -->|Không đủ quyền| E403[403: từ chối]
-    AUTHZ -->|Đủ quyền| ASSUR[Kiểm tra ngữ cảnh xác thực đã xác minh]
-    ASSUR -->|Mức thấp hoặc xác thực đã cũ| STEP[Đòi step-up tại IdP]
-    STEP --> NEW[Token/phiên được làm mới sau xác thực]
+    R[POST /payroll/bank-account] --> VT[Validate access token: issuer, audience, expiry]
+    VT -->|Invalid| E401[401: valid token required]
+    VT -->|Valid| AUTHZ[Check scope, subject, and data permissions]
+    AUTHZ -->|Insufficient permissions| E403[403: forbidden]
+    AUTHZ -->|Permitted| ASSUR[Check verified authentication context]
+    ASSUR -->|Low level or stale auth| STEP[Require step-up at IdP]
+    STEP --> NEW[Token/session refreshed after auth]
     NEW --> ASSUR
-    ASSUR -->|Đủ mức và đủ mới| CHANGE[Cho phép đổi tài khoản]
+    ASSUR -->|Sufficient level and freshness| CHANGE[Allow bank account change]
 ```
 
-Một quy trình thiết kế có thể là:
+A possible design workflow:
 
-1. API hoặc BFF phát hiện token/phiên hợp lệ nhưng **không đáp ứng chính sách authentication assurance** cho thao tác.
-2. Ứng dụng bắt đầu luồng OIDC đến OP với yêu cầu ngữ cảnh hoặc độ mới phù hợp. OIDC hỗ trợ `max_age` để yêu cầu giới hạn tuổi xác thực, `prompt=login` để yêu cầu xác thực lại, và `acr_values` để **yêu cầu** authentication context cụ thể.
-3. OP quyết định phương thức đáp ứng, ví dụ passkey có user verification hoặc yêu cầu MFA bổ sung, và phát hành kết quả theo chính sách.
-4. Client xác minh ID token mới, đặc biệt `auth_time` khi yêu cầu độ mới và `acr` khi có hợp đồng assurance, rồi cập nhật phiên/ngữ cảnh tin cậy.
-5. API chỉ cho phép thao tác khi **token hoặc ngữ cảnh assurance mà API thực sự tin cậy** đáp ứng chính sách; đồng thời vẫn kiểm tra scope, quyền dữ liệu và chống replay của yêu cầu giao dịch.
+1. The API or BFF detects that the token/session is valid but **does not meet the authentication assurance policy** for the operation.
+2. The application initiates an OIDC flow to the OP requesting the appropriate context or freshness. OIDC supports `max_age` to request an authentication age limit, `prompt=login` to request re-authentication, and `acr_values` to **request** a specific authentication context.
+3. The OP decides how to satisfy it, such as a passkey with user verification or additional MFA, and issues the result per policy.
+4. The client validates the new ID token, especially `auth_time` when freshness is required and `acr` when an assurance contract exists, then updates the trusted session/context.
+5. The API permits the operation only when **the token or assurance context the API actually trusts** satisfies policy; while still checking scope, data permissions, and transaction replay defenses.
 
-Ví dụ authorization request OIDC (đã rút gọn, các tham số được trình bày để giải thích và phải URL-encode khi gửi thật):
+Example OIDC authorization request (abbreviated, parameters formatted for readability and must be URL-encoded in real requests):
 
 ```http
 GET /authorize?response_type=code
@@ -244,9 +244,9 @@ GET /authorize?response_type=code
 Host: login.example.com
 ```
 
-`max_age=300` biểu thị client yêu cầu lần xác thực không quá 300 giây; **đây là yêu cầu giao thức**, và client phải xác minh kết quả đáp ứng, không chỉ tin vào việc đã gửi tham số. `prompt=login` yêu cầu tái xác thực nhưng **không mặc nhiên buộc có MFA**. `acr_values` có thể chỉ được OP xử lý theo khả năng và cấu hình; các hệ thống cần hợp đồng policy, xử lý trường hợp OP không đạt mức yêu cầu và **không cho phép** thao tác khi assurance chưa đạt.
+`max_age=300` signals that the client requests an authentication no older than 300 seconds; **this is a protocol request**, and the client must verify the returned result rather than trusting that sending the parameter sufficed. `prompt=login` requests re-authentication, yet **does not automatically enforce MFA**. `acr_values` may only be honored according to the OP's capabilities and configuration; systems need a policy contract, handling for when the OP fails to meet the requested level, and must **deny** the operation when assurance is not met.
 
-OAuth 2.0 còn có [RFC 9470](https://www.rfc-editor.org/rfc/rfc9470) mô tả tín hiệu từ resource server rằng cần xác thực người dùng ở mức hoặc độ mới cao hơn. Ví dụ minh họa một **HTTP challenge** (chỉ dùng khi client/authorization server có hỗ trợ giao thức này):
+OAuth 2.0 also has [RFC 9470](https://www.rfc-editor.org/rfc/rfc9470) describing a signal from a resource server that user authentication at a higher level or greater freshness is needed. Illustrative **HTTP challenge** (used only when the client/authorization server supports this protocol):
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -255,39 +255,39 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication",
   max_age="300"
 ```
 
-Đây là yêu cầu step-up, **không cấp thêm quyền dữ liệu**. Nếu người dùng thiếu `payroll.write`, thực hiện MFA lần nữa vẫn không thể tự làm phát sinh scope hoặc quyền owner/tenant mới.
+This is a step-up request; **it does not grant additional data permissions**. If the user lacks `payroll.write`, performing MFA again still cannot magically create new scopes or owner/tenant rights.
 
-## 8. Token còn hạn không có nghĩa xác thực còn đủ mới
+## 8. An Unexpired Token Does Not Mean Authentication Is Fresh Enough
 
-Hãy xét dòng thời gian sau:
+Consider the following timeline:
 
-| Mốc | Điều đã xảy ra | Kết luận đúng |
+| Time | What happened | Correct conclusion |
 | --- | --- | --- |
-| 09:00 | Người dùng nhập mật khẩu + TOTP, OP ghi `auth_time=09:00` | Đã có xác thực tương ứng với chính sách tại 09:00 |
-| 09:10 | Access token đầu tiên hết hạn, client dùng refresh token để xin token mới | Token mới chứng minh **phiên/ủy quyền còn được chấp nhận**, không chứng minh MFA mới lúc 09:10 |
-| 11:30 | Client vẫn còn phiên và muốn đổi số tài khoản nhận lương | Phải xét **độ mới của authentication**, bất kể access token hiện tại chưa hết hạn |
-| 11:31 | OP yêu cầu xác thực bổ sung và cấp kết quả mới | Chỉ sau khi xác minh kết quả mới và quyền thao tác mới được tiếp tục |
+| 09:00 | User enters password + TOTP; OP records `auth_time=09:00` | Authentication matching policy occurred at 09:00 |
+| 09:10 | First access token expires; client uses refresh token to get a new token | The new token proves **the session/grant is still accepted**, not fresh MFA at 09:10 |
+| 11:30 | Client still has a session and wants to change payroll bank account | Must evaluate **authentication freshness**, regardless of whether the current access token has expired |
+| 11:31 | OP requires additional authentication and issues a new result | Proceed only after validating the new result and operation permissions |
 
-**Access token TTL**, **session idle timeout**, **absolute session timeout**, **refresh token lifetime** và **maximum authentication age** là các giới hạn thời gian khác nhau. Chúng cần được thiết kế nhất quán nhưng không được thay thế nhau.
+**Access token TTL**, **session idle timeout**, **absolute session timeout**, **refresh token lifetime**, and **maximum authentication age** are distinct time boundaries. They must be designed consistently but must never substitute for one another.
 
-Một JWT access token có thể tự chứa claims tại lúc phát hành. Nếu quyền, trạng thái khóa tài khoản hoặc độ bảo đảm yêu cầu thay đổi, token cũ có thể còn được API kiểm tra hợp lệ đến `exp` nếu không có cơ chế kiểm tra/truy hồi trạng thái. Vì vậy với nghiệp vụ nhạy cảm, hệ thống có thể cần tra cứu phiên/chính sách hiện hành hoặc áp dụng TTL ngắn, danh sách thu hồi, introspection, gateway quản lý phiên hoặc token exchange phù hợp.
+A self-contained JWT access token embeds claims at issuance time. If permissions, account lock status, or required assurance change, an old token may still validate until `exp` if there is no status check/revocation mechanism. Therefore, for sensitive business operations, systems may need to look up current session/policy state or apply short TTLs, revocation lists, introspection, session-managing gateways, or appropriate token exchange.
 
-## 9. JWT, opaque token và độ tin cậy của claims xác thực
+## 9. JWT, Opaque Tokens, and Trustworthiness of Authentication Claims
 
-Một resource server có thể nhận **JWT access token** hoặc **opaque access token**, nhưng không được tự diễn giải giá trị `mfa=true` do client thêm vào bất kỳ chuỗi nào.
+A resource server may receive a **JWT access token** or an **opaque access token**, but must never interpret a `mfa=true` value inserted by the client into an arbitrary string.
 
-### 9.1. Với JWT access token
+### 9.1. For JWT access tokens
 
-API phải kiểm tra tối thiểu theo profile/hợp đồng token:
+The API must validate at minimum according to the token profile/contract:
 
-1. Token đến từ kênh được phép, thường là `Authorization: Bearer ...` qua HTTPS.
-2. Chữ ký hợp lệ bằng khóa của **issuer đã cấu hình trước**; thuật toán nằm trong allowlist, không chấp nhận `alg=none` hay khóa do token tự dẫn đến nơi không đáng tin.
-3. `iss`, `aud`, `exp`, `nbf` và loại/profile token phù hợp với API. `iat` được kiểm tra khi chính sách yêu cầu.
-4. Scope/role đủ để **xem xét** endpoint, sau đó kiểm tra quyền theo dữ liệu thực tế, chẳng hạn owner và tenant.
-5. Nếu API cần mức bảo đảm MFA/độ mới, chỉ dùng các claims/ngữ cảnh do thành phần phát hành đáng tin xác nhận **và** có semantics đã được thỏa thuận.
-6. Nếu token dùng DPoP hoặc mTLS, kiểm tra bằng chứng sở hữu khóa/chứng chỉ và liên kết với đúng request; không chỉ đọc claim `cnf` rồi cho qua.
+1. The token arrives via an allowed channel, typically `Authorization: Bearer ...` over HTTPS.
+2. The signature is valid using keys of the **preconfigured issuer**; the algorithm is in an allowlist, rejecting `alg=none` or keys fetched from untrusted locations referenced by the token itself.
+3. `iss`, `aud`, `exp`, `nbf`, and token type/profile match the API. `iat` is checked when policy requires.
+4. Scope/role is sufficient to **consider** the endpoint, followed by checks against actual data permissions such as owner and tenant.
+5. If the API needs MFA assurance/freshness, use only claims/context confirmed by a trusted issuing component **and** carrying agreed semantics.
+6. If the token uses DPoP or mTLS, verify proof-of-possession of the key/certificate and binding to the exact request; do not simply read a `cnf` claim and allow through.
 
-Ví dụ pseudocode của endpoint nhạy cảm:
+Example pseudocode for a sensitive endpoint:
 
 ```text
 access = verifyAccessToken(
@@ -315,130 +315,130 @@ if now() - authentication.auth_time > policy.maxAuthenticationAge:
 return changeBankAccountWithTransactionProtections(request)
 ```
 
-Trong pseudocode, `getTrustedAuthenticationContext` là **hợp đồng riêng của hệ thống**: có thể dựa vào claims được OP/AS phát hành trong access token hoặc tra cứu backend tin cậy. Hàm này **không** được đọc thông tin tự khai từ request. `auth_time` phải gắn với xác thực của đúng chủ thể và đúng ngữ cảnh phiên; việc API nhận claims này trong access token không được giả định cho tất cả nhà cung cấp OAuth.
+In the pseudocode, `getTrustedAuthenticationContext` is a **system-specific contract**: it may rely on claims issued by the OP/AS inside the access token or look up a trusted backend. This function must **not** read self-asserted information from the request. `auth_time` must be tied to the right subject's authentication and session context; APIs must not assume every OAuth provider includes these claims in access tokens.
 
-### 9.2. Với opaque access token
+### 9.2. For opaque access tokens
 
-Opaque token không thể được API phân tích trực tiếp để lấy MFA claims. API phải dựa vào introspection hoặc tra cứu trạng thái từ thành phần đáng tin, xác nhận token `active=true`, issuer/audience và quyền theo hợp đồng. Nếu mức đảm bảo xác thực không có trong phản hồi introspection, cần **cơ chế truyền/tra cứu assurance đáng tin cậy khác**, chứ không suy diễn từ việc token còn hoạt động.
+Opaque tokens cannot be parsed directly by the API to extract MFA claims. The API must rely on introspection or state lookup from a trusted component, confirming `active=true`, issuer/audience, and permissions per contract. If authentication assurance is not present in the introspection response, **another trusted assurance propagation/lookup mechanism** is required rather than inferring assurance from the token simply being active.
 
-Cache introspection có thể gây độ trễ thu hồi và độ trễ thay đổi assurance. Hệ thống xử lý tác vụ rủi ro cao nên đặt thời gian cache theo yêu cầu thu hồi/thay đổi trạng thái thực tế, không chỉ tối ưu hiệu năng.
+Caching introspection responses can introduce revocation latency and delay assurance updates. Systems handling high-risk operations should size cache lifetimes around actual revocation/state-change requirements, not purely performance optimization.
 
-## 10. Authentication factor có bảo vệ được token sau đăng nhập?
+## 10. Do Authentication Factors Protect Tokens After Login?
 
-MFA giúp giảm khả năng kẻ tấn công đăng nhập bằng một yếu tố bị lộ, nhưng **không tự động ngăn việc sử dụng token hoặc session đã bị đánh cắp**. Đây là khác biệt giữa **bảo vệ quá trình phát hành token** và **bảo vệ việc sử dụng token**.
+MFA reduces the likelihood of an attacker logging in using a single compromised factor, yet **does not automatically prevent reuse of stolen tokens or sessions**. This is the difference between **protecting token issuance** and **protecting token usage**.
 
-| Tình huống | MFA hỗ trợ ở đâu? | Biện pháp cần có sau đăng nhập |
+| Scenario | Where does MFA help? | Post-login controls needed |
 | --- | --- | --- |
-| Attacker biết mật khẩu | MFA có thể chặn đăng nhập bằng mật khẩu đơn lẻ | Chống phishing, kiểm soát khôi phục tài khoản, giám sát bất thường |
-| XSS đọc bearer token trong SPA | MFA trước đó **không** ngăn token bị dùng lại | Giảm lưu token ở JavaScript, CSP/chống XSS, TTL ngắn, BFF khi phù hợp |
-| Session cookie bị chiếm qua malware | Attacker có thể mạo danh phiên mà không nhập lại OTP | Cookie `HttpOnly`, `Secure`, `SameSite`, ràng buộc/giám sát phiên, step-up cho thao tác nhạy cảm |
-| Refresh token bị đánh cắp | Attacker có thể tìm cách xin access token mới | Refresh token rotation, reuse detection, thu hồi token family, giới hạn thời gian phiên |
-| API chấp nhận token sai `aud` | MFA không giải quyết lỗi xác minh tài nguyên | Kiểm tra issuer, audience, token type, chữ ký, scope và quyền object |
-| Kẻ tấn công phát lại bearer access token | MFA không gắn token với người gửi ban đầu | TLS, access token ngắn hạn, giám sát, DPoP/mTLS nếu thích hợp |
+| Attacker knows the password | MFA can block login with password alone | Phishing resistance, account recovery controls, anomaly monitoring |
+| XSS reads bearer token in an SPA | Prior MFA **does not** stop token reuse | Minimize JS token storage, CSP/XSS defense, short TTL, BFF where suitable |
+| Session cookie hijacked via malware | Attacker can impersonate the session without re-entering OTP | `HttpOnly`, `Secure`, `SameSite` cookies, session binding/monitoring, step-up for sensitive actions |
+| Refresh token stolen | Attacker may attempt to obtain new access tokens | Refresh token rotation, reuse detection, token family revocation, session time limits |
+| API accepts wrong-`aud` token | MFA does not fix resource validation bugs | Validate issuer, audience, token type, signature, scope, and object permissions |
+| Attacker replays bearer access token | MFA does not bind the token to the original sender | TLS, short-lived access tokens, monitoring, DPoP/mTLS where appropriate |
 
-### 10.1. Web: cookie và browser
+### 10.1. Web: cookies and browsers
 
-Trong kiến trúc **backend-for-frontend (BFF)**, backend giữ access/refresh token và browser nhận session cookie. Cookie nên có `Secure`, `HttpOnly`, `SameSite` phù hợp, phạm vi host/path tối thiểu; khi có thể dùng prefix `__Host-` đúng quy tắc (không `Domain`, `Path=/`, `Secure`). Sau đăng nhập/step-up, cân nhắc **xoay session ID** để giảm rủi ro session fixation. Với thao tác thay đổi trạng thái, cần chống CSRF (token, kiểm tra Origin hoặc biện pháp thích hợp); vẫn phải ngăn XSS vì mã độc trong trang có thể dùng session cho request trái phép.
+In a **backend-for-frontend (BFF)** architecture, the backend holds access/refresh tokens while the browser receives a session cookie. Cookies should carry appropriate `Secure`, `HttpOnly`, `SameSite` attributes and minimal host/path scope; where possible use the `__Host-` prefix correctly (no `Domain`, `Path=/`, `Secure`). After login/step-up, consider **rotating the session ID** to mitigate session fixation. State-changing operations require CSRF protection (tokens, Origin checks, or suitable controls); XSS must still be prevented because malicious script in the page can make unauthorized requests using the session.
 
-Với SPA thuần frontend, token lưu ở `localStorage`/`sessionStorage` có thể bị script độc hại đọc khi xảy ra XSS. Giữ access token trong memory giúp giảm tồn tại bền vững, nhưng không triệt tiêu XSS. PKCE giúp bảo vệ authorization code, **không thay thế cách bảo vệ access token đã phát hành**.
+In pure-frontend SPAs, tokens stored in `localStorage`/`sessionStorage` can be read by malicious script during XSS. Keeping access tokens in memory reduces persistence, though it does not eliminate XSS. PKCE protects the authorization code, **not the issued access token**.
 
-### 10.2. Mobile: bảo vệ credential dài hạn
+### 10.2. Mobile: protecting long-lived credentials
 
-Ứng dụng iOS/Android là **public client**, không thể giấu `client_secret` chung an toàn trong gói ứng dụng. Thông thường dùng Authorization Code + PKCE với **trình duyệt hệ thống**, redirect URI được kiểm tra nghiêm ngặt, rồi lưu refresh token/credential dài hạn qua Keychain/Keystore và chỉ giữ access token trong memory khi có thể. Khóa local bằng vân tay/PIN có thể hạn chế dùng lại credential sau khi người dùng rời thiết bị, nhưng không đồng nghĩa OP xác thực lại người dùng hoặc cập nhật `auth_time`.
+iOS/Android apps are **public clients** and cannot safely embed a shared `client_secret` inside the app bundle. Typically they use Authorization Code + PKCE with the **system browser**, strictly validated redirect URIs, then store refresh tokens/long-lived credentials in Keychain/Keystore and keep access tokens in memory when possible. Local locking with fingerprint/PIN can restrict reuse of stored credentials after the user leaves the device, but does not mean the OP re-authenticated the user or updated `auth_time`.
 
-Khi đăng xuất, hệ thống nên xóa credential cục bộ, thu hồi refresh token/phiên phía server và có chính sách xử lý access token còn hạn. Chỉ xóa UI hoặc token trong bộ nhớ **không vô hiệu hóa bản sao token đã bị kẻ xấu lấy đi**.
+On logout, the system should clear local credentials, revoke refresh tokens/server sessions, and have a policy for still-unexpired access tokens. Simply clearing UI state or in-memory tokens **does not invalidate copies of tokens already stolen by an adversary**.
 
-### 10.3. Sender-constrained token không phải MFA của người dùng
+### 10.3. Sender-constrained tokens are not user MFA
 
-DPoP và mTLS có thể ràng buộc access token với khóa hoặc chứng chỉ mà client phải chứng minh quyền sở hữu khi gọi API. Cơ chế này giảm nguy cơ người khác sử dụng **bản sao token** mà không có khóa tương ứng. Tuy nhiên, proof-of-possession của client **không tự chứng minh người dùng đã xác thực bằng hai yếu tố**, và không thay thế `acr`/`auth_time` khi nghiệp vụ đòi hỏi re-authentication.
+DPoP and mTLS can bind an access token to a key or certificate for which the client must prove possession when calling the API. This reduces the risk of another party using a **copied token** without the corresponding key. However, client proof-of-possession **does not by itself prove the user authenticated with two factors**, and does not replace `acr`/`auth_time` when business logic demands re-authentication.
 
-## 11. Refresh token, timeout và nguy cơ duy trì phiên quá lâu
+## 11. Refresh Tokens, Timeouts, and Risks of Overly Long Sessions
 
-Một phiên MFA mạnh ban đầu vẫn có thể tồn tại quá lâu nếu refresh token được gia hạn vô hạn. Cần phân biệt:
+An initially strong MFA session can still persist too long if refresh tokens are renewed indefinitely. Distinguish:
 
-- **Access token lifetime:** khoảng thời gian API có thể chấp nhận access token theo hợp đồng.
-- **Refresh token lifetime/rotation:** khoảng thời gian và điều kiện client có thể xin access token mới.
-- **Idle timeout:** giới hạn phiên khi người dùng không hoạt động trong thời gian đủ dài.
-- **Absolute timeout:** giới hạn tổng thời lượng phiên bất kể có hoạt động hay không.
-- **Authentication freshness:** tuổi của sự kiện xác thực đáp ứng assurance cụ thể, xét theo `auth_time` tin cậy hoặc trạng thái phiên của IdP.
+- **Access token lifetime:** how long the API may accept an access token per contract.
+- **Refresh token lifetime/rotation:** how long and under what conditions the client may request new access tokens.
+- **Idle timeout:** session limit when the user is inactive for an extended period.
+- **Absolute timeout:** limit on total session duration regardless of activity.
+- **Authentication freshness:** age of an authentication event satisfying specific assurance, evaluated via trusted `auth_time` or IdP session state.
 
-**Refresh token rotation** thay refresh token sau mỗi lần sử dụng thành công, vô hiệu token trước đó và có thể phát hiện token cũ bị dùng lại. Khi phát hiện **reuse**, authorization server có thể thu hồi nhóm refresh token liên quan (token family), chấm dứt phiên và yêu cầu đăng nhập lại. Cần xử lý refresh đồng thời để tránh báo động giả do race condition.
+**Refresh token rotation** replaces the refresh token on every successful use, invalidates the previous one, and can detect reuse of an old token. Upon detecting **reuse**, the authorization server can revoke the related refresh token group (token family), terminate the session, and require re-login. Concurrent refreshes must be handled to avoid false positives caused by race conditions.
 
-Với JWT access token tự chứa được API xác minh offline, **thu hồi refresh token không mặc nhiên thu hồi ngay access token chưa hết hạn**. Nếu cần chặn tức thời, phải thiết kế kiểm tra trạng thái phiên/denylist/introspection, rút ngắn TTL hoặc một cơ chế server-side khác. Với opaque token, introspection có thể phản ánh trạng thái thu hồi nhưng bị ảnh hưởng bởi cache.
+For self-contained JWT access tokens verified offline by APIs, **revoking a refresh token does not automatically and immediately revoke unexpired access tokens**. When immediate blocking is required, design session-state checks/denylists/introspection, shorten TTLs, or add another server-side mechanism. For opaque tokens, introspection can reflect revocation status, subject to caching behavior.
 
-**Ví dụ:** nhân viên đã xác thực bằng passkey lúc 08:00. Trong ngày ứng dụng dùng refresh token để xin access token nhiều lần. Đến 16:00, token mới vẫn có thể cho phép xem dữ liệu ít nhạy cảm theo chính sách, nhưng thao tác đổi thông tin ngân hàng có thể đòi hỏi authentication event mới. Một access token mới được phát hành lúc 15:59 **không phải bằng chứng** đã re-auth lúc đó.
+**Example:** an employee authenticated with a passkey at 08:00. Throughout the day the app uses a refresh token to obtain access tokens multiple times. By 16:00, a new token may still allow viewing low-sensitivity data per policy, yet changing bank details may demand a fresh authentication event. A new access token issued at 15:59 **is not proof** of re-auth at that time.
 
-## 12. Khôi phục tài khoản và đổi authentication factor
+## 12. Account Recovery and Changing Authentication Factors
 
-Chính sách MFA chỉ mạnh bằng **đường khôi phục yếu nhất**. Nếu người dùng đăng ký khóa bảo mật nhưng có thể thay nó bằng cách trả lời câu hỏi bảo mật dễ đoán, attacker có thể đi vòng qua MFA. Vì vậy việc thêm/xóa authenticator, đổi thiết bị, thay mật khẩu, reset tài khoản hoặc tắt MFA thường phải được coi là thao tác rủi ro cao.
+An MFA policy is only as strong as **its weakest recovery path**. If a user registers a security key yet can replace it by answering guessable security questions, an attacker can bypass MFA. Therefore, adding/removing authenticators, switching devices, changing passwords, resetting accounts, or disabling MFA must generally be treated as high-risk operations.
 
-Một quy trình tốt cần:
+A sound workflow requires:
 
-1. **Bảo vệ đăng ký yếu tố mới:** yêu cầu phiên hợp lệ và xác thực gần đây ở mức phù hợp; xác nhận việc thêm thiết bị/khóa mới qua kênh đã đáng tin khi cần.
-2. **Bảo vệ khôi phục:** dùng mã khôi phục một lần hoặc thủ tục phục hồi danh tính được kiểm soát, giới hạn số lần thử, ghi audit và thông báo thay đổi quan trọng.
-3. **Phản ứng sự cố:** khóa hoặc gỡ authenticator bị mất, thu hồi phiên/refresh token liên quan, xem xét vô hiệu access token còn hạn bằng cơ chế có sẵn.
-4. **Giám sát bất thường:** phát hiện đăng ký authenticator mới, đăng nhập từ thiết bị chưa biết, refresh token reuse, MFA fatigue và chuyển hướng OTP.
-5. **Chống leo thang quyền:** không cho phép cookie/token được đánh cắp tự thêm yếu tố mới chỉ vì phiên còn hoạt động; yêu cầu step-up dựa trên bằng chứng mới và chính sách phù hợp.
+1. **Protecting new factor enrollment:** require a valid session and sufficiently recent authentication at the appropriate level; confirm new device/key additions via an already trusted channel when needed.
+2. **Protecting recovery:** use single-use recovery codes or controlled identity recovery procedures, limit attempts, write audit logs, and notify on critical changes.
+3. **Incident response:** lock or remove lost authenticators, revoke associated sessions/refresh tokens, and address unexpired access tokens via available mechanisms.
+4. **Anomaly monitoring:** detect new authenticator registrations, logins from unknown devices, refresh token reuse, MFA fatigue, and OTP relaying.
+5. **Preventing privilege escalation:** do not allow a stolen cookie/token to self-enroll a new factor solely because the session is active; require step-up based on fresh evidence and proper policy.
 
-Không nên lưu mã OTP, shared secret TOTP, mã khôi phục chưa được bảo vệ hoặc token nguyên dạng vào log/analytics. Hệ thống cần thiết kế luồng hỗ trợ người dùng mất authenticator mà vẫn giữ tiêu chuẩn chứng minh danh tính phù hợp.
+Do not store OTP codes, TOTP shared secrets, unprotected recovery codes, or raw tokens in logs/analytics. Systems should design support workflows for users who lose authenticators while maintaining appropriate identity-proofing standards.
 
-## 13. Authentication factor trong service-to-service: một trường hợp khác
+## 13. Authentication Factors in Service-to-Service: A Different Case
 
-Khi `inventory-service` gọi `pricing-api` theo OAuth 2.0 **Client Credentials grant**, thường **không có người dùng nhập mật khẩu, OTP hoặc vân tay**. Authorization server xác thực **client/workload** bằng secret được bảo vệ, mTLS, private-key JWT hoặc workload identity/managed identity, rồi cấp access token với audience và scope phù hợp.
+When `inventory-service` calls `pricing-api` using OAuth 2.0 **Client Credentials grant**, there is typically **no human entering a password, OTP, or fingerprint**. The authorization server authenticates the **client/workload** using a protected secret, mTLS, private-key JWT, or workload identity/managed identity, and issues an access token with the appropriate audience and scopes.
 
 ```mermaid
 sequenceDiagram
     participant I as inventory-service
     participant AS as Authorization server
     participant P as pricing-api
-    I->>AS: client_credentials + xác thực workload
+    I->>AS: client_credentials + workload authentication
     AS-->>I: Access token (aud=pricing-api, scope=prices.read)
     I->>P: GET /prices + access token
-    P->>P: Xác minh token, scope, service identity và policy
-    P-->>I: Giá được phép truy cập
+    P->>P: Verify token, scope, service identity, and policy
+    P-->>I: Permitted prices
 ```
 
-Đây là **xác thực client/workload**, không có `auth_time` của người dùng vừa thực hiện MFA. Không nên giả định mọi token đều đại diện cho user hay rằng `sub` luôn là user ID. Nếu backend hành động **thay mặt người dùng** và giao dịch đòi assurance người dùng, cần thiết kế delegation/token exchange/on-behalf-of hợp lệ, truyền thông tin chủ thể/assurance đáng tin và thực thi chính sách tương ứng. Không chuyển nguyên token dành cho API A sang API B nếu audience không hợp lệ.
+This is **client/workload authentication**, with no `auth_time` of a human who just performed MFA. Do not assume every token represents a user or that `sub` is always a user ID. If a backend acts **on behalf of a user** and the transaction requires user assurance, design valid delegation/token exchange/on-behalf-of flows, propagate trusted subject/assurance info, and enforce corresponding policies. Do not forward a token meant for API A directly to API B when the audience is invalid.
 
-Khóa hoặc chứng chỉ dùng để xác thực workload cũng là credential quan trọng: quản lý bằng secret manager hoặc workload identity, xoay vòng, hạn chế quyền và không commit vào source code, CI logs hoặc container image.
+Keys or certificates used for workload authentication are also critical credentials: manage via a secret manager or workload identity, rotate, restrict permissions, and never commit to source code, CI logs, or container images.
 
-## 14. Ba tình huống phân tích thiết kế
+## 14. Three Design Analysis Scenarios
 
-### Tình huống A: Có MFA mà vẫn mất tài khoản
+### Scenario A: Account takeover despite MFA
 
-Nhân viên đã đăng nhập bằng mật khẩu + TOTP. Browser nhận session cookie. Một lỗ hổng XSS cho phép mã độc gọi endpoint đổi địa chỉ email ngay trong phiên đã xác thực. Vì kẻ tấn công **đang dùng ngữ cảnh phiên hợp lệ**, việc có MFA trước đó không đủ để ngăn thao tác. Cần sửa XSS, phân quyền, xác thực lại cho thay đổi quan trọng, xác nhận giao dịch và thu hồi phiên có dấu hiệu bị chiếm.
+An employee logged in with password + TOTP. The browser received a session cookie. An XSS vulnerability allowed malicious script to call the email-change endpoint right inside the authenticated session. Because the attacker **is operating within a valid session context**, prior MFA alone is insufficient to block the operation. Fix XSS, enforce authorization, require re-authentication for critical changes, confirm transactions, and revoke sessions showing signs of compromise.
 
-### Tình huống B: Token mới nhưng assurance đã cũ
+### Scenario B: Fresh token, stale assurance
 
-Mobile app được cấp refresh token sau khi người dùng đăng nhập bằng passkey. Sáu giờ sau, app refresh access token thành công rồi yêu cầu chuyển tiền. API không được suy ra người dùng vừa xác thực bằng passkey từ `iat` của access token. Nó cần kiểm tra context tin cậy và yêu cầu step-up/re-auth nếu vượt giới hạn độ mới của giao dịch.
+A mobile app was issued a refresh token after the user logged in with a passkey. Six hours later, the app successfully refreshes an access token and requests a money transfer. The API must not infer from the access token's `iat` that the user just authenticated with a passkey. It must check trusted context and demand step-up/re-auth if the transaction's freshness limit is exceeded.
 
-### Tình huống C: Có scope nhưng vẫn thiếu quyền
+### Scenario C: Has scope, still lacks permission
 
-API nhận JWT access token đã ký đúng với `aud=orders-api`, `scope=orders.read`, `acr` đạt yêu cầu. Client gửi `GET /orders/42`, nhưng đơn 42 thuộc tenant khác. API phải trả từ chối (thường 403 hoặc 404 để tránh tiết lộ sự tồn tại). **MFA tốt và token hợp lệ không bỏ qua kiểm tra owner/tenant**.
+An API receives a properly signed JWT access token with `aud=orders-api`, `scope=orders.read`, and qualifying `acr`. The client sends `GET /orders/42`, but order 42 belongs to a different tenant. The API must reject it (typically 403 or 404 to avoid disclosing existence). **Strong MFA and a valid token do not bypass owner/tenant checks.**
 
-## 15. Checklist khi thiết kế authentication và token
+## 15. Checklist When Designing Authentication and Tokens
 
-Trước khi triển khai sản phẩm, nên xác định rõ:
+Before deploying to production, clearly verify:
 
-1. **Yếu tố:** đăng nhập dựa trên các authentication factor nào? Có thật sự độc lập? Chống phishing đến đâu? Cơ chế khôi phục có làm suy yếu yêu cầu MFA không?
-2. **Bên xác thực:** thành phần nào kiểm tra factors, bảo vệ đăng ký authenticator và ghi sự kiện xác thực? Ai được phép phát hành `acr`, `amr`, `auth_time`?
-3. **Phiên/token:** browser/app/service nhận session cookie, ID token, access token hay refresh token? Ai kiểm tra từng loại? Chúng được lưu ở đâu và hết hạn lúc nào?
-4. **Ranh giới tin cậy:** API kiểm tra issuer, audience, loại token, chữ ký/introspection, thời gian, scope và quyền owner/tenant chưa? Có tin nhầm header/claims tự khai từ client không?
-5. **Step-up:** tác vụ nào cần xác thực mạnh hơn hoặc mới hơn? OP và API dùng chính sách assurance nào và chứng minh kết quả đạt yêu cầu ra sao?
-6. **Kết thúc phiên:** logout, khóa tài khoản, đổi yếu tố hoặc nghi ngờ lộ token sẽ làm gì với session, refresh token và access token còn hạn?
-7. **Phòng thủ sau đăng nhập:** XSS, CSRF, token theft/replay, refresh reuse, session fixation và lạm quyền theo đối tượng đã có kiểm soát phù hợp chưa?
+1. **Factors:** Which authentication factors does login rely on? Are they genuinely independent? How phishing-resistant are they? Do recovery paths weaken the MFA requirement?
+2. **Authenticating party:** Which component checks factors, protects authenticator enrollment, and records authentication events? Who is allowed to assert `acr`, `amr`, and `auth_time`?
+3. **Sessions/tokens:** Do browsers/apps/services receive session cookies, ID tokens, access tokens, or refresh tokens? Who validates each type? Where are they stored and when do they expire?
+4. **Trust boundaries:** Does the API verify issuer, audience, token type, signature/introspection, timestamps, scope, and owner/tenant permissions? Does it mistakenly trust self-reported client headers/claims?
+5. **Step-up:** Which operations require stronger or fresher authentication? Which assurance policy do the OP and API share, and how is compliance proven?
+6. **Session termination:** What happens on logout, account lock, factor change, or suspected token compromise to sessions, refresh tokens, and unexpired access tokens?
+7. **Post-login defenses:** Are XSS, CSRF, token theft/replay, refresh reuse, session fixation, and object-level privilege abuse adequately controlled?
 
-Quy tắc cần ghi nhớ: **authentication factor chứng minh danh tính hoặc quyền kiểm soát tài khoản tại thời điểm xác thực; token/session được phát hành sau đó duy trì một quan hệ tin cậy có giới hạn.** Bảo mật API đòi cả hai lớp: hiểu **lần xác thực nào đã xảy ra** và xác minh **credential hiện tại được cấp cho ai, để làm gì, trên tài nguyên nào, đến khi nào**.
+Rule to remember: **authentication factors prove identity or account control at the time of authentication; tokens/sessions issued afterward maintain a bounded trust relationship.** API security requires both layers: understanding **which authentication event occurred** and verifying **to whom the current credential was issued, for what purpose, on which resource, and until when**.
 
-## Tài liệu tham khảo
+## References
 
 - [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html) – ID token, `auth_time`, `acr`, `amr`, `max_age`, `prompt`, `acr_values`.
-- [RFC 8176 – Authentication Method Reference Values](https://www.rfc-editor.org/rfc/rfc8176) – Giá trị và ngữ nghĩa `amr`.
-- [RFC 6749 – The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749) – Các vai trò, grant và access token.
-- [RFC 7636 – Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636) – Bảo vệ authorization code.
-- [RFC 8252 – OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252) – Luồng OAuth cho mobile/native app.
-- [RFC 9068 – JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) – Hợp đồng JWT access token.
-- [RFC 9470 – OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470) – Tín hiệu step-up từ resource server.
-- [RFC 9449 – OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449) – Ràng buộc token với khóa người gửi.
-- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700) – Các thực hành bảo mật OAuth hiện hành.
-- [W3C Web Authentication: WebAuthn](https://www.w3.org/TR/webauthn-3/) – Xác thực bằng public-key credential và authenticator.
+- [RFC 8176 – Authentication Method Reference Values](https://www.rfc-editor.org/rfc/rfc8176) – `amr` values and semantics.
+- [RFC 6749 – The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749) – Roles, grants, and access tokens.
+- [RFC 7636 – Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636) – Protecting authorization codes.
+- [RFC 8252 – OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252) – OAuth flows for mobile/native apps.
+- [RFC 9068 – JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) – JWT access token contract.
+- [RFC 9470 – OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470) – Step-up signaling from resource servers.
+- [RFC 9449 – OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449) – Binding tokens to sender keys.
+- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700) – Current OAuth security practices.
+- [W3C Web Authentication: WebAuthn](https://www.w3.org/TR/webauthn-3/) – Authentication using public-key credentials and authenticators.

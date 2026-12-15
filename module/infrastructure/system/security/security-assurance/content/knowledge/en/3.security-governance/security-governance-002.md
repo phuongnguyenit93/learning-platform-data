@@ -1,399 +1,399 @@
-# Vai trò lãnh đạo trong quản trị bảo mật và security assurance
+# Leadership's Role in Security Governance and Security Assurance
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao lãnh đạo chịu trách nhiệm định hướng, giám sát và quyết định rủi ro bảo mật, ngay cả khi hoạt động triển khai được giao cho đội kỹ thuật.
-2. Phân biệt trách nhiệm của hội đồng quản trị/ban điều hành, lãnh đạo công nghệ, người phụ trách bảo mật, chủ sở hữu rủi ro, kiểm toán và các nhóm thực thi.
-3. Thiết lập mục tiêu bảo mật, mức chấp nhận rủi ro, ưu tiên đầu tư và cơ chế ra quyết định dựa trên bằng chứng.
-4. Hiểu cách lãnh đạo bảo trợ chương trình **security assurance liên tục**: từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, xử lý phát hiện và đánh giá lại.
-5. Áp dụng cơ chế phân quyền quyết định, báo cáo, xử lý ngoại lệ và giám sát vào một tình huống triển khai hệ thống thực tế.
+1. Explain why leadership is accountable for directing, overseeing, and deciding on security risks, even when implementation is delegated to technical teams.
+2. Distinguish the responsibilities of the board/executive management, technology leadership, security leadership, risk owners, audit, and execution teams.
+3. Establish security objectives, risk acceptance thresholds, investment priorities, and evidence-based decision mechanisms.
+4. Understand how leadership sponsors a **continuous security assurance** program: from risk analysis, requirements, and security controls to testing, audits, finding remediation, and re-evaluation.
+5. Apply decision delegation, reporting, exception handling, and oversight mechanisms to a real-world system deployment scenario.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, security assurance là hoạt động tạo lập và đánh giá bằng chứng để có cơ sở tin cậy rằng hệ thống đáp ứng các mục tiêu bảo mật trong **phạm vi và điều kiện đã xác định**. Để hoạt động này có giá trị, lãnh đạo phải trả lời được: *Hệ thống cần được bảo vệ đến mức nào? Ai chịu trách nhiệm? Bằng chứng thế nào được xem là đủ? Ai có quyền chấp nhận rủi ro còn lại? Khi điều kiện thay đổi, ai bảo đảm kết luận được xem xét lại?*
+Within the **SECURITY_SECURITY_ASSURANCE** module, security assurance is the activity of generating and evaluating evidence to establish confidence that a system meets its security objectives within a **defined scope and conditions**. For this activity to have value, leadership must be able to answer: *How strongly must the system be protected? Who is accountable? What evidence counts as sufficient? Who has authority to accept residual risk? When conditions change, who ensures conclusions are revisited?*
 
-Đó là cốt lõi của **vai trò lãnh đạo trong quản trị bảo mật** (*security governance leadership*).
+That is the core of **security governance leadership**.
 
-## 2. Lãnh đạo là một phần của hệ thống kiểm soát bảo mật
+## 2. Leadership is part of the security control system
 
-Một công ty có thể sở hữu công cụ quét lỗ hổng, hệ thống giám sát, cơ chế mã hóa và đội bảo mật giỏi nhưng vẫn thất bại nếu:
+A company may possess vulnerability scanners, monitoring platforms, encryption mechanisms, and a skilled security team, yet still fail if:
 
-- Lãnh đạo không quyết định mức rủi ro nào được chấp nhận và mức nào phải xử lý.
-- Nhóm phát triển được thúc đẩy phát hành nhanh nhưng không có thời gian sửa lỗ hổng nghiêm trọng.
-- Không ai được giao quyền yêu cầu ngừng phát hành khi bằng chứng assurance không đạt.
-- Rủi ro được nêu trong báo cáo nhưng không có người chịu trách nhiệm, thời hạn và ngân sách.
-- Nhóm kiểm thử bị yêu cầu tự phê duyệt chính hệ thống mình đã xây dựng khi mức rủi ro vượt quá thẩm quyền.
-- Một ngoại lệ bảo mật được chấp nhận vô thời hạn mà không được tái đánh giá.
+- Leadership fails to decide which risks are acceptable and which must be remediated.
+- Engineering teams are pushed to ship fast without time allocated to fix critical vulnerabilities.
+- No one is granted authority to block a release when assurance evidence fails.
+- Risks appear in reports without an accountable owner, deadline, or budget.
+- Testing teams are pressured to sign off on the very systems they built when risk exceeds their authority.
+- A security exception is accepted indefinitely without re-evaluation.
 
-Đây là những điểm yếu về **quản trị và quyết định**, không chỉ về kỹ thuật.
+These are **governance and decision-making** weaknesses, not merely technical ones.
 
-Cần phân biệt ba tầng hoạt động:
+Three operating tiers must be distinguished:
 
-| Tầng | Trả lời câu hỏi | Ví dụ |
+| Tier | Question answered | Examples |
 | --- | --- | --- |
-| **Governance — quản trị** | Vì sao phải bảo vệ, mục tiêu là gì, ai chịu trách nhiệm, rủi ro nào chấp nhận được? | Phê duyệt định hướng bảo mật, khẩu vị rủi ro, cơ chế giám sát |
-| **Management — quản lý** | Biến định hướng thành chương trình, nguồn lực, trách nhiệm và quy trình như thế nào? | Lập kế hoạch assurance, ưu tiên dự án, chọn chỉ số, quản lý phát hiện |
-| **Execution — thực thi** | Controls hoạt động thế nào và có bằng chứng gì? | Thiết kế phân quyền, code review, kiểm thử, giám sát, khắc phục |
+| **Governance** | Why protect, what are the goals, who is accountable, what risks are acceptable? | Approving security direction, risk appetite, oversight mechanisms |
+| **Management** | How is direction turned into programs, resources, responsibilities, and processes? | Planning assurance, prioritizing projects, selecting metrics, managing findings |
+| **Execution** | How do controls operate and what evidence exists? | Designing authorization, code reviews, testing, monitoring, remediation |
 
-Các tầng này liên thông. Lãnh đạo không nhất thiết trực tiếp viết rule firewall hoặc chạy pentest, nhưng phải bảo đảm những hoạt động cần thiết **được thực hiện, có bằng chứng và được dùng để ra quyết định**.
+These tiers interconnect. Leadership does not necessarily write firewall rules or run penetration tests directly, yet must ensure necessary activities **are performed, backed by evidence, and used to drive decisions**.
 
-Một nguyên tắc nền tảng: **Có thể giao việc và phân quyền thực hiện; trách nhiệm giải trình ở cấp được giao quyền quản trị không vì thế mà biến mất.** Quyền quyết định cụ thể vẫn phải tuân theo cơ cấu tổ chức và chính sách đã phê duyệt.
+A foundational principle: **Execution tasks and implementation authority can be delegated; accountability at the assigned governance level does not disappear.** Specific decision-making rights must still adhere to organizational structure and approved policies.
 
-## 3. Các vai trò lãnh đạo và ranh giới trách nhiệm
+## 3. Leadership roles and responsibility boundaries
 
-Cùng một công ty có thể có tên chức danh khác nhau. Bảng sau mô tả **chức năng**, không áp đặt một sơ đồ tổ chức cố định:
+The same company may use different job titles. The table below describes **functions**, rather than imposing a fixed org chart:
 
-| Vai trò | Trách nhiệm đối với security assurance | Quyền quyết định hoặc giới hạn |
+| Role | Responsibility for security assurance | Decision authority or limits |
 | --- | --- | --- |
-| **Hội đồng quản trị/cơ quan quản trị**, nếu có | Giám sát mức rủi ro tổng thể, đặt kỳ vọng về quản trị, yêu cầu báo cáo các rủi ro trọng yếu | Giám sát và phê duyệt theo điều lệ; thường không duyệt từng test case |
-| **Ban điều hành/CEO và lãnh đạo đơn vị** | Chuyển mục tiêu kinh doanh thành ưu tiên bảo mật, cấp nguồn lực, thiết lập cơ chế chịu trách nhiệm | Quyết định ưu tiên và việc xử lý rủi ro trong thẩm quyền |
-| **CISO/Head of Security** | Đề xuất chiến lược và chính sách, thiết kế chương trình assurance, tư vấn rủi ro, theo dõi chất lượng bằng chứng | Có thể khuyến nghị chặn release hoặc escalations; quyền phê duyệt rủi ro phụ thuộc chính sách |
-| **CTO/CIO/Head of Engineering** | Bảo đảm kiến trúc, sản phẩm, hạ tầng và quy trình phát triển thực hiện các yêu cầu kiểm soát | Chịu trách nhiệm năng lực triển khai, bảo trì và khắc phục thuộc phạm vi công nghệ |
-| **Product/Service Owner** | Xác định mức tác động nghiệp vụ, phạm vi, yêu cầu, thời điểm phát hành; phối hợp xử lý rủi ro | Có thể là risk owner nếu được chỉ định và đủ thẩm quyền |
-| **Risk Owner** | Sở hữu một rủi ro cụ thể: quyết định phương án xử lý, theo dõi rủi ro còn lại, trình phê duyệt ngoại lệ | Chỉ chấp nhận rủi ro khi nằm trong quyền hạn được tổ chức giao |
-| **Engineering Lead/Platform Lead** | Triển khai controls, lưu dấu vết thay đổi, khắc phục phát hiện, bảo đảm vận hành | Quyết định kỹ thuật trong phạm vi tiêu chuẩn và ngân sách đã duyệt |
-| **Security Assessor/QA/AppSec** | Xác minh yêu cầu và hiệu lực controls, đánh giá bằng chứng, nêu phát hiện và giới hạn kiểm thử | Đưa kết luận kiểm chứng; không tự động là người chấp nhận rủi ro kinh doanh |
-| **Internal Audit/đơn vị đánh giá độc lập** | Kiểm tra độc lập hiệu quả quản trị, quy trình và một phần hiệu lực controls theo kế hoạch audit | Báo cáo phát hiện và kiến nghị; không sở hữu việc sửa thay nhóm được kiểm toán |
+| **Board / governing body**, if present | Oversee overall risk posture, set governance expectations, require reporting on critical risks | Oversight and approvals per charter; typically does not approve individual test cases |
+| **Executive leadership / CEO and unit heads** | Translate business goals into security priorities, allocate resources, establish accountability | Decides priorities and risk treatment within delegated authority |
+| **CISO / Head of Security** | Propose strategy and policies, design assurance program, advise on risk, monitor evidence quality | May recommend blocking releases or escalating; risk approval authority depends on policy |
+| **CTO / CIO / Head of Engineering** | Ensure architecture, products, infrastructure, and development processes execute control requirements | Accountable for implementation, maintenance, and remediation capacity within technology scope |
+| **Product / Service Owner** | Define business impact, scope, requirements, release timing; coordinate risk treatment | May serve as risk owner if designated and authorized |
+| **Risk Owner** | Own a specific risk: decide treatment options, monitor residual risk, submit exceptions for approval | May accept risk only within organizationally delegated authority |
+| **Engineering Lead / Platform Lead** | Implement controls, maintain change trails, remediate findings, ensure operations | Technical decisions within approved standards and budgets |
+| **Security Assessor / QA / AppSec** | Verify requirements and control effectiveness, evaluate evidence, report findings and test limits | Issues verification conclusions; not automatically the business risk acceptor |
+| **Internal Audit / independent review unit** | Independently inspect governance, processes, and selected control effectiveness per audit plan | Reports findings and recommendations; does not own fixing defects on behalf of audited teams |
 
-**CISO không đồng nghĩa với “người chịu mọi rủi ro bảo mật”.** Một rủi ro có thể thuộc chủ sở hữu dịch vụ, nghiệp vụ thanh toán hoặc đơn vị dữ liệu; CISO tư vấn về bản chất kỹ thuật, mức phơi nhiễm và năng lực kiểm soát. Quyền chấp nhận rủi ro phải được giao rõ ràng, kèm giới hạn thẩm quyền.
+**CISO does not mean "the person who absorbs every security risk."** A risk may belong to a service owner, payment operations, or a data unit; the CISO advises on technical nature, exposure, and control capability. Risk acceptance authority must be explicitly delegated with clear authority limits.
 
-**Audit không thay công việc quản lý.** Người đánh giá độc lập cần đủ khách quan để nêu ra phát hiện, còn ban điều hành và các risk owner phải bảo đảm phát hiện được xử lý.
+**Audit does not replace management's job.** Independent assessors need sufficient objectivity to raise findings, while executives and risk owners must ensure those findings are addressed.
 
-### 3.1. Sơ đồ trách nhiệm trong một tổ chức có nhiều bộ phận
+### 3.1. Responsibility diagram in a multi-team organization
 
 ```mermaid
 flowchart TB
-    GOV["Cấp quản trị: giám sát mục tiêu và rủi ro trọng yếu"]
-    EXE["Ban điều hành: chiến lược, nguồn lực, quyền quyết định"]
-    SEC["CISO / bộ phận bảo mật: chính sách, tư vấn, assurance"]
-    OWN["Service & Risk Owners: trách nhiệm rủi ro sản phẩm"]
-    ENG["Engineering / Platform / Operations: triển khai và vận hành"]
-    ASM["AppSec / QA / assessor: kiểm chứng và bằng chứng"]
-    AUD["Internal Audit: đánh giá độc lập"]
+    GOV["Governing body: oversee objectives and critical risks"]
+    EXE["Executive leadership: strategy, resources, decision authority"]
+    SEC["CISO / security function: policy, advisory, assurance"]
+    OWN["Service & Risk Owners: product risk accountability"]
+    ENG["Engineering / Platform / Operations: implementation and operation"]
+    ASM["AppSec / QA / assessors: verification and evidence"]
+    AUD["Internal Audit: independent evaluation"]
     GOV --> EXE
     EXE --> SEC
     EXE --> OWN
     OWN --> ENG
-    SEC -. "tiêu chí, tư vấn, thách thức" .-> OWN
+    SEC -. "criteria, advisory, challenge" .-> OWN
     SEC -. "assurance plan" .-> ASM
-    ENG -- "hiện vật, kết quả" --> ASM
-    ASM -- "phát hiện, giới hạn" --> OWN
-    OWN -- "quyết định, ngoại lệ" --> EXE
-    AUD -. "kết quả giám sát độc lập" .-> GOV
-    AUD -. "kiến nghị" .-> EXE
+    ENG -- "artifacts, results" --> ASM
+    ASM -- "findings, limits" --> OWN
+    OWN -- "decisions, exceptions" --> EXE
+    AUD -. "independent oversight results" .-> GOV
+    AUD -. "recommendations" .-> EXE
 ```
 
-Sơ đồ chỉ là ví dụ. Ở công ty nhỏ, một người có thể kiêm nhiều vai trò. Khi đó cần **bù đắp xung đột lợi ích**: phân quyền phê duyệt rõ hơn, review chéo, tư vấn bên ngoài cho rủi ro cao hoặc đưa quyết định vượt ngưỡng lên cấp cao hơn.
+This diagram is illustrative only. In a small company, one person may hold multiple roles. In such cases, **compensate for conflicts of interest**: clarify approval boundaries, enforce peer review, bring in external advisors for high risks, or escalate above-threshold decisions to a higher tier.
 
-## 4. Trách nhiệm thứ nhất: Đặt định hướng và mục tiêu bảo mật
+## 4. First responsibility: Set security direction and objectives
 
-Lãnh đạo bắt đầu từ **mục tiêu kinh doanh và nghĩa vụ phải đáp ứng**: bảo vệ tài sản nào, mất mát nào gây hậu quả lớn, hoạt động nào phải tiếp tục khi có sự cố, loại dữ liệu nào cần kiểm soát nghiêm ngặt.
+Leadership starts from **business objectives and mandatory obligations**: which assets to protect, what losses cause severe consequences, which operations must continue during an incident, and which data types require strict controls.
 
-Ví dụ với nền tảng xử lý thanh toán:
+Example for a payment processing platform:
 
-- Mục tiêu kinh doanh: thực hiện thanh toán đúng và cung cấp dịch vụ ổn định.
-- Mục tiêu bảo mật: chỉ chủ thể được ủy quyền thực hiện giao dịch; giao dịch không bị sửa trái phép; khóa bí mật và dữ liệu nhạy cảm được bảo vệ; sự cố có thể phát hiện và điều tra.
-- Rủi ro cần lãnh đạo quan tâm: truy cập trái quyền, gian lận giao dịch, lộ khóa, lỗi tích hợp nhà cung cấp, thời gian gián đoạn kéo dài.
-- Nhu cầu bằng chứng: kiểm thử phân quyền, integrity, khôi phục, giám sát và hiệu lực kiểm soát trong bản phát hành thực tế.
+- Business objective: execute payments accurately and deliver reliable service.
+- Security objective: only authorized principals execute transactions; transactions cannot be tampered with; cryptographic keys and sensitive data are protected; incidents can be detected and investigated.
+- Risks leadership must care about: unauthorized access, transaction fraud, key exposure, vendor integration errors, prolonged outages.
+- Evidence needs: testing of authorization, integrity, recovery, monitoring, and control effectiveness in actual releases.
 
-Mục tiêu phải được thể hiện bằng **yêu cầu có thể kiểm chứng**, ví dụ:
+Objectives must be expressed as **verifiable requirements**, for example:
 
-| Câu nói chung chung | Yêu cầu có thể đánh giá |
+| Vague statement | Evaluable requirement |
 | --- | --- |
-| “Ứng dụng phải an toàn” | Các endpoint giao dịch phải xác thực và kiểm tra quyền trên từng đối tượng ở phía server |
-| “Không bị mất dữ liệu” | Sao lưu và khôi phục phải đáp ứng mục tiêu phục hồi do tổ chức phê duyệt, được diễn tập và lưu kết quả |
-| “Có giám sát bảo mật” | Các hành vi nhạy cảm được ghi nhận theo chính sách và có kịch bản thử khả năng phát hiện/cảnh báo |
-| “Nhà cung cấp đáng tin” | Các phụ thuộc quan trọng có đánh giá rủi ro, nghĩa vụ kiểm soát, phương án dự phòng và lịch tái đánh giá |
+| "The application must be secure" | Transaction endpoints must enforce server-side authentication and object-level authorization |
+| "No data loss" | Backups and restores must meet approved recovery objectives, be drilled, and retain results |
+| "Security monitoring in place" | Sensitive actions are logged per policy with scenarios tested for detection/alerting capability |
+| "Reliable vendors" | Critical dependencies undergo risk assessment, control obligations, contingency plans, and reassessment schedules |
 
-Vai trò của lãnh đạo là phê duyệt ưu tiên, phân bổ trách nhiệm và yêu cầu bằng chứng cho những mục tiêu đó. **Mọi mục tiêu không có chủ sở hữu và tiêu chí kiểm chứng dễ trở thành khẩu hiệu.**
+Leadership's role is to approve priorities, assign accountability, and demand evidence for those objectives. **Any objective without an owner and verification criteria easily becomes a slogan.**
 
-## 5. Trách nhiệm thứ hai: Xác lập khẩu vị và giới hạn rủi ro
+## 5. Second responsibility: Establish risk appetite and risk limits
 
-**Khẩu vị rủi ro (*risk appetite*)** là mức và loại rủi ro tổ chức sẵn sàng chấp nhận để đạt mục tiêu. **Giới hạn/khả năng chịu rủi ro (*risk tolerance*)** cụ thể hóa ranh giới vận hành hoặc ngưỡng cần hành động, phù hợp với khẩu vị rủi ro đã xác định.
+**Risk appetite** is the amount and type of risk an organization is willing to accept to achieve its objectives. **Risk tolerance** specifies operational boundaries or action triggers aligned with defined risk appetite.
 
-Lãnh đạo cần chuyển các phát biểu định hướng thành cơ chế vận hành. Các ví dụ sau chỉ mang tính minh họa, không phải ngưỡng chuẩn áp dụng cho mọi doanh nghiệp:
+Leadership must translate directional statements into operational mechanisms. The following examples are illustrative only, not standard thresholds for every enterprise:
 
-| Tuyên bố lãnh đạo | Cách chuyển thành quyết định assurance |
+| Leadership statement | Translation into assurance decisions |
 | --- | --- |
-| Không chấp nhận giao dịch trái quyền đối với tài sản tiền tệ | Bắt buộc kiểm thử authorization trên đối tượng, kiểm thử âm tính và xem xét phát hiện trọng yếu trước release |
-| Không chấp nhận mất khả năng khôi phục dịch vụ trọng yếu kéo dài ngoài mục tiêu đã duyệt | Xác lập RTO/RPO theo phân tích tác động nghiệp vụ; diễn tập khôi phục và đối chiếu kết quả |
-| Chấp nhận rủi ro có giới hạn cho một tính năng thử nghiệm | Khoanh vùng người dùng, dữ liệu, thời hạn thử nghiệm và quyền phê duyệt; đo mức phơi nhiễm thực tế |
-| Không duy trì vô thời hạn ngoại lệ chưa xử lý | Mọi ngoại lệ có chủ sở hữu, nguyên nhân, biện pháp giảm thiểu, thời hạn và mốc tái duyệt |
+| Zero tolerance for unauthorized transactions on monetary assets | Mandate object-level authorization tests, negative tests, and critical finding review prior to release |
+| Unacceptable to lose recovery capability for critical services beyond approved targets | Establish RTO/RPO from business impact analysis; run recovery drills and reconcile outcomes |
+| Accept bounded risk for an experimental feature | Scope users, data, trial duration, and approval authority; measure actual exposure |
+| Do not maintain unresolved exceptions indefinitely | Every exception has an owner, rationale, mitigations, expiration date, and re-review milestone |
 
-Lãnh đạo phải giải quyết những điểm khó: **rủi ro nào cần tránh, giảm thiểu, chuyển giao một phần hoặc chấp nhận**. Mua bảo hiểm hoặc thuê bên cung cấp dịch vụ có thể chuyển một phần tổn thất hay nghĩa vụ theo hợp đồng nhưng không tự loại bỏ rủi ro và trách nhiệm giám sát của tổ chức.
+Leadership must resolve tough trade-offs: **which risks to avoid, mitigate, partially transfer, or accept**. Purchasing insurance or hiring a service provider may contractually transfer part of a loss or operational duty, but does not automatically eliminate risk or the organization's oversight accountability.
 
-Khi mô tả rủi ro, tránh chỉ dựa vào điểm CVSS hoặc một nhãn “High”. Mức độ ưu tiên cần xem cả tính khai thác được, tài sản bị tác động, khả năng phơi nhiễm, controls hiện có, tác động nghiệp vụ và các nghĩa vụ bắt buộc.
+When characterizing risk, avoid relying solely on a CVSS score or a single "High" label. Prioritization must consider exploitability, affected assets, exposure, existing controls, business impact, and mandatory obligations.
 
-### 5.1. Đặt ranh giới quyền chấp nhận rủi ro
+### 5.1. Setting boundaries on risk acceptance authority
 
-Một chính sách phân quyền nên trả lời rõ:
+A delegation policy should clearly answer:
 
-1. Ai được phê duyệt ngoại lệ theo từng loại và mức độ rủi ro?
-2. Khi nào bắt buộc có tư vấn từ CISO, bảo mật, pháp chế hoặc đơn vị liên quan?
-3. Khi nào phải báo cáo hoặc trình ban điều hành/cấp quản trị?
-4. Phương án khắc phục, biện pháp bù trừ, thời hạn và điều kiện thu hồi ngoại lệ là gì?
-5. Ai kiểm tra mức rủi ro còn lại và việc thực hiện cam kết sau phê duyệt?
+1. Who can approve exceptions for each risk category and severity?
+2. When is consultation with the CISO, security, legal, or relevant units mandatory?
+3. When must an item be reported or escalated to executive leadership / governing body?
+4. What are the remediation plan, compensating controls, duration, and exception revocation conditions?
+5. Who verifies residual risk and post-approval commitment execution?
 
-**Không dùng chữ ký chấp nhận rủi ro như cách xóa phát hiện khỏi hệ thống theo dõi.** Ngoại lệ vẫn phải xuất hiện trong hồ sơ assurance, có thời hạn và được giám sát.
+**Never use risk acceptance sign-off as a way to delete findings from tracking systems.** Exceptions must remain visible in assurance records, stay time-bound, and be actively monitored.
 
-## 6. Trách nhiệm thứ ba: Cấp nguồn lực và xác lập ưu tiên
+## 6. Third responsibility: Allocate resources and set priorities
 
-Không thể yêu cầu bảo mật nghiêm ngặt nếu đội ngũ không có ngân sách, công cụ, năng lực hoặc thời gian cần thiết. Lãnh đạo phải quyết định cách phân bổ nguồn lực theo **tác động của rủi ro** thay vì chỉ theo số lượng phát hiện.
+Strict security cannot be demanded if teams lack the budget, tools, skills, or time required. Leadership must allocate resources based on **risk impact** rather than raw finding counts alone.
 
-Các hạng mục thường cần đầu tư:
+Areas typically requiring investment:
 
-- Năng lực thiết kế bảo mật, threat modeling và review kiến trúc trước khi code.
-- Kiểm thử tự động trong CI/CD, kiểm thử tích hợp, DAST, kiểm tra phụ thuộc và cấu hình, đánh giá độc lập khi cần.
-- Khả năng quản lý danh tính, phân quyền, secrets, khóa, bản vá và tài sản.
-- Hệ thống logging, giám sát, xử lý sự cố và diễn tập khôi phục.
-- Năng lực thu thập, bảo vệ, lưu giữ và truy xuất bằng chứng assurance.
-- Thời gian xử lý technical debt bảo mật và nâng cấp controls đã lạc hậu.
-- Đào tạo phù hợp với vai trò: kỹ sư, owner nghiệp vụ, người phê duyệt, vận hành và người đánh giá.
+- Secure design capability, threat modeling, and architecture reviews prior to coding.
+- Automated CI/CD testing, integration testing, DAST, dependency and configuration scanning, and independent assessments when needed.
+- Capabilities for identity management, authorization, secrets, keys, patching, and asset inventory.
+- Logging, monitoring, incident handling, and recovery drill infrastructure.
+- Capabilities to collect, protect, retain, and retrieve assurance evidence.
+- Time to address security technical debt and upgrade aging controls.
+- Role-appropriate training: engineers, business owners, approvers, operations, and assessors.
 
-Ví dụ, nếu nhóm sản phẩm có 10 ngày để phát hành nhưng còn phát hiện về truy cập trái quyền trên API, lãnh đạo không chỉ hỏi “có thể bỏ qua lần này không?”. Các lựa chọn đáng cân nhắc gồm dời ngày phát hành, giảm phạm vi tính năng, bổ sung người sửa lỗi, đặt biện pháp giảm thiểu được xác minh hoặc trình rủi ro lên đúng cấp phê duyệt. Quyết định phải gắn với bằng chứng và giới hạn thực tế.
+For example, if a product team has 10 days to ship yet has an open API authorization flaw, leadership should not merely ask "can we skip it this once?" Viable options include delaying the release, scoping down the feature, adding engineers to fix it, deploying verified mitigations, or escalating the risk to the proper approval authority. Decisions must be grounded in evidence and practical constraints.
 
-## 7. Trách nhiệm thứ tư: Bảo trợ chương trình security assurance
+## 7. Fourth responsibility: Sponsor the security assurance program
 
-Một chương trình assurance có hiệu quả khi lãnh đạo bảo đảm **chuỗi truy vết từ mục tiêu đến quyết định**:
+An assurance program is effective when leadership ensures **end-to-end traceability from objectives to decisions**:
 
 ```mermaid
 flowchart LR
-    O["Mục tiêu bảo mật"] --> R["Rủi ro và kịch bản đe dọa"]
-    R --> Q["Yêu cầu bảo mật"]
+    O["Security objectives"] --> R["Risks and threat scenarios"]
+    R --> Q["Security requirements"]
     Q --> C["Security controls"]
-    C --> T["Kiểm chứng / thử nghiệm / audit"]
-    T --> E["Bằng chứng và giới hạn"]
-    E --> D["Quyết định và rủi ro còn lại"]
-    D --> M["Giám sát, khắc phục, tái đánh giá"]
+    C --> T["Verification / testing / audit"]
+    T --> E["Evidence and limitations"]
+    E --> D["Decisions and residual risk"]
+    D --> M["Monitoring, remediation, reassessment"]
     M --> R
 ```
 
-Điều mà lãnh đạo cần yêu cầu **không phải** hàng trăm trang kết quả công cụ, mà là những kết luận rõ ràng và có thể kiểm chứng:
+What leadership needs to require is **not** hundreds of pages of tool output, but clear, verifiable conclusions:
 
-- **Claim:** Chúng ta khẳng định điều gì về mức độ an toàn của hệ thống?
-- **Argument:** Tại sao các controls và phương pháp đánh giá hỗ trợ khẳng định đó?
-- **Evidence:** Báo cáo kiểm thử, review, cấu hình, log, diễn tập và hồ sơ nào chứng minh?
-- **Scope/limits:** Đã đánh giá phiên bản, môi trường, luồng nghiệp vụ nào; điều gì chưa đánh giá?
-- **Findings:** Vấn đề tồn đọng ảnh hưởng claim và rủi ro còn lại ra sao?
-- **Decision:** Ai cho phép phát hành/tiếp tục vận hành và trong điều kiện nào?
-- **Reassessment trigger:** Thay đổi nào khiến phải đánh giá lại?
+- **Claim:** What are we asserting about the system's security posture?
+- **Argument:** Why do the controls and assessment methods support that claim?
+- **Evidence:** Which test reports, reviews, configs, logs, drills, and records prove it?
+- **Scope/limits:** Which version, environment, and business flows were assessed; what remains unassessed?
+- **Findings:** How do open issues affect the claim and residual risk?
+- **Decision:** Who authorizes release or continued operation, and under what conditions?
+- **Reassessment trigger:** Which changes require re-evaluation?
 
-### 7.1. Mẫu báo cáo ngắn lãnh đạo có thể sử dụng
+### 7.1. Concise briefing template for leadership
 
-| Nội dung lãnh đạo cần biết | Ví dụ minh họa với hệ thống chuyển tiền |
+| What leadership needs to know | Illustrative example for a money transfer system |
 | --- | --- |
-| Mục tiêu và phạm vi | Bản phát hành API chuyển tiền, build X, môi trường staging tương đương production theo các điểm đã xác minh |
-| Rủi ro trọng yếu | R-01: truy cập trái quyền; R-02: xử lý trùng giao dịch |
-| Controls đã triển khai | CTRL-01: object-level authorization; CTRL-02: idempotency |
-| Bằng chứng | Review thiết kế, test người dùng đúng/sai quyền, test retry đồng thời, kết quả kiểm tra cấu hình |
-| Giới hạn | Chưa diễn tập sự cố mất message broker cùng lúc với database failover |
-| Phát hiện cần xử lý | Trường hợp retry có thể tạo bản ghi đôi trong một nhánh lỗi |
-| Hành động và owner | Engineering sửa nhánh lỗi; QA/AppSec kiểm chứng; owner cập nhật rủi ro |
-| Quyết định cần xin | Chặn tính năng mới, giảm phạm vi phát hành hoặc xem xét phương án giảm rủi ro phù hợp |
+| Objective and scope | Money transfer API release, build X, staging environment matching production on verified points |
+| Critical risks | R-01: unauthorized access; R-02: duplicate transaction processing |
+| Deployed controls | CTRL-01: object-level authorization; CTRL-02: idempotency |
+| Evidence | Design review, authorized/unauthorized user tests, concurrent retry tests, config check results |
+| Limitations | Have not drilled message broker outage simultaneous with database failover |
+| Findings requiring action | Retry scenario can create duplicate records in an error branch |
+| Action and owner | Engineering fixes error branch; QA/AppSec verifies; owner updates risk status |
+| Decision requested | Block new feature, reduce release scope, or evaluate suitable risk mitigation options |
 
-Một lãnh đạo không cần đọc từng log để giám sát, nhưng phải có cơ chế **truy xuống bằng chứng gốc** nếu phát hiện trọng yếu gây tranh luận. Báo cáo tổng hợp không nên che mất giả định và phạm vi chưa được thử.
+A leader does not need to read every log line to provide oversight, but must have a mechanism to **drill down to underlying evidence** if a critical finding is contested. Summary reports must never obscure assumptions or untested scope.
 
-## 8. Trách nhiệm thứ năm: Thiết lập cấu trúc trách nhiệm và tính độc lập
+## 8. Fifth responsibility: Establish accountability structures and independence
 
-Một vấn đề assurance phổ biến là người xây hệ thống đồng thời viết test, tự chấm đạt và tự chấp nhận mọi phát hiện. Điều này làm suy yếu tính khách quan, đặc biệt với hệ thống rủi ro cao.
+A common assurance failure occurs when the system builder also writes the tests, marks them passing, and accepts all findings. This undermines objectivity, especially for high-risk systems.
 
-Một cách tổ chức tham khảo là phân biệt:
+A reference organizational approach distinguishes:
 
-- **Tuyến thực thi và sở hữu rủi ro:** quản lý nghiệp vụ, product, engineering, vận hành; xây, chạy và duy trì controls.
-- **Tuyến hỗ trợ/challenge rủi ro:** security, risk, compliance; ban hành khung kiểm soát, hỗ trợ và giám sát việc đánh giá rủi ro.
-- **Đánh giá độc lập:** internal audit hoặc assessor độc lập đánh giá hiệu quả quản trị và controls theo phạm vi được giao.
+- **Execution and risk ownership line:** business management, product, engineering, operations; build, run, and maintain controls.
+- **Risk support / challenge line:** security, risk, compliance; issue control frameworks, support, and oversee risk assessments.
+- **Independent assessment:** internal audit or independent assessors evaluating governance and control effectiveness within their assigned scope.
 
-Mô hình này thường được gọi là **Three Lines Model**; việc bố trí cụ thể tùy cơ cấu, quy mô và mức độc lập cần thiết. Điểm quan trọng là tránh để **một người vừa sở hữu rủi ro vượt thẩm quyền, vừa là người duy nhất kết luận bằng chứng đạt và phê duyệt chấp nhận**.
+This is often called the **Three Lines Model**; concrete implementation depends on structure, size, and required independence. The key principle is avoiding having **one person simultaneously own an above-threshold risk, act as sole judge of passing evidence, and approve acceptance**.
 
-### 8.1. Ví dụ ma trận RACI
+### 8.1. Example RACI matrix
 
-Trong bảng, **R** là người thực hiện, **A** là người chịu trách nhiệm cuối cho công việc/quyết định trong phạm vi được giao, **C** là người được tham vấn, **I** là người nhận thông tin. Một hoạt động nên có **một đầu mối A rõ ràng**. Bảng sau chỉ là mô hình tham khảo; quyền thực tế phải tuân theo phân quyền của tổ chức.
+In this table, **R** is the executor, **A** is ultimately accountable for the work/decision within delegated scope, **C** is consulted, and **I** is informed. Each activity should have **one clear A focal point**. The table below is a reference model only; actual authority must follow organizational delegation.
 
-| Hoạt động | Ban điều hành | Risk/Service Owner | CISO/Security | Engineering | Assessor/QA | Audit |
+| Activity | Executive leadership | Risk/Service Owner | CISO/Security | Engineering | Assessor/QA | Audit |
 | --- | --- | --- | --- | --- | --- | --- |
-| Phê duyệt định hướng và khung phân quyền | **A** | C | **R** | C | I | I |
-| Đánh giá rủi ro một dịch vụ | I | **A/R** | C | C | C | I |
-| Xây dựng controls trong code/hạ tầng | I | **A** | C | **R** | C | I |
-| Thực hiện kiểm thử và lập evidence | I | **A** | C | C | **R** | I |
-| Xử lý phát hiện thuộc dịch vụ | I | **A** | C | **R** | C | I |
-| Chấp nhận rủi ro vượt ngưỡng của service owner | **A** | R | C | C | C | I |
-| Audit độc lập theo nhiệm vụ được giao | I | C | C | C | C | **A/R** |
+| Approve direction and delegation framework | **A** | C | **R** | C | I | I |
+| Assess risk of a service | I | **A/R** | C | C | C | I |
+| Build controls in code/infrastructure | I | **A** | C | **R** | C | I |
+| Execute testing and compile evidence | I | **A** | C | C | **R** | I |
+| Remediate service findings | I | **A** | C | **R** | C | I |
+| Accept risk above service owner threshold | **A** | R | C | C | C | I |
+| Independent audit per assigned mandate | I | C | C | C | C | **A/R** |
 
-**Lưu ý về hàng audit:** theo mô hình tổ chức, bộ phận audit có thể báo cáo trực tiếp lên cơ quan quản trị; tính độc lập và quyền ban hành ý kiến không nên bị phụ thuộc vào người sở hữu control đang được kiểm tra.
+**Note on the audit row:** depending on governance structure, audit may report directly to the governing body; independence and authority to issue opinions should not depend on the owners of the controls under review.
 
-RACI giúp tránh khoảng trống trách nhiệm, nhưng không thay được **chính sách quyền hạn**. Nếu quy định yêu cầu cấp phê duyệt khác, ma trận phải cập nhật cho phù hợp.
+RACI prevents accountability gaps, but cannot replace a **delegation of authority policy**. If regulations or policies require a different approval tier, the matrix must be updated accordingly.
 
-## 9. Trách nhiệm thứ sáu: Bảo đảm quyết định phát hành có bằng chứng
+## 9. Sixth responsibility: Ensure release decisions are backed by evidence
 
-Một quyết định “go/no-go” liên quan bảo mật cần dựa vào rủi ro còn lại, mức quan trọng của hệ thống, độ tin cậy của bằng chứng và chính sách của tổ chức. Lãnh đạo phải thiết lập trước **tiêu chí kiểm soát phát hành** (*release gates*), tránh thay đổi tiêu chí theo áp lực tiến độ.
+A security "go/no-go" decision must consider residual risk, system criticality, evidence reliability, and organizational policy. Leadership must establish **release gates** ahead of time, avoiding shifting criteria under schedule pressure.
 
-Các câu hỏi cần được trả lời trước quyết định:
+Questions to answer before deciding:
 
-1. Release candidate cụ thể là phiên bản nào, cấu hình nào, môi trường nào?
-2. Các mục tiêu bảo mật bắt buộc và yêu cầu ưu tiên cao đã được kiểm chứng chưa?
-3. Các phát hiện quan trọng còn mở có ảnh hưởng đến mục tiêu nào?
-4. Đã xác minh bản sửa và kết quả kiểm thử lại trên phiên bản mục tiêu chưa?
-5. Mức rủi ro còn lại có nằm trong giới hạn đã được phê duyệt không?
-6. Có biện pháp giảm thiểu và giám sát phù hợp khi phát hành có điều kiện không?
-7. Ai đưa ra khuyến nghị chuyên môn, ai là người ra quyết định và ai chịu trách nhiệm theo dõi?
+1. Which exact release candidate version, configuration, and environment are under review?
+2. Have mandatory security objectives and high-priority requirements been verified?
+3. Which objectives are affected by open critical findings?
+4. Have fixes and re-test results been verified on the target release version?
+5. Does residual risk fall within approved limits?
+6. Are appropriate mitigations and monitoring in place for a conditional release?
+7. Who provides specialist advice, who makes the decision, and who is accountable for follow-up?
 
-Các kết quả khả dĩ:
+Possible outcomes:
 
-| Quyết định | Điều kiện điển hình | Điều lãnh đạo phải lưu |
+| Decision | Typical conditions | What leadership must record |
 | --- | --- | --- |
-| **Cho phép phát hành** | Bằng chứng đáp ứng tiêu chí, rủi ro còn lại trong giới hạn | Scope, version, evidence, người phê duyệt |
-| **Phát hành có điều kiện** | Ngoại lệ hợp lệ được cấp có thẩm quyền chấp nhận, có giảm thiểu và thời hạn | Lý do, tác động, compensating controls, owner, ngày tái đánh giá |
-| **Chặn phát hành** | Bằng chứng chưa đủ, control trọng yếu thất bại hoặc rủi ro ngoài thẩm quyền/ngưỡng | Phát hiện, việc cần làm, tiêu chí để xem xét lại |
+| **Approve release** | Evidence meets criteria; residual risk within limits | Scope, version, evidence, approver |
+| **Conditional release** | Valid exception accepted by authorized party, with mitigations and expiration | Rationale, impact, compensating controls, owner, reassessment date |
+| **Block release** | Insufficient evidence, critical control failure, or risk outside authority/threshold | Findings, required actions, criteria for reconsideration |
 
-Một phát hiện có thể là *false positive*; cần xác minh và lưu lý do phân loại. Ngược lại, việc công cụ không tìm thấy lỗi không chứng minh hệ thống an toàn trong mọi kịch bản.
+A finding may be a *false positive*; verify and record the classification rationale. Conversely, a tool finding no bugs does not prove the system is secure across all scenarios.
 
-## 10. Trách nhiệm thứ bảy: Chỉ đạo khắc phục và ngoại lệ
+## 10. Seventh responsibility: Direct remediation and exceptions
 
-Lãnh đạo chịu trách nhiệm xây dựng cơ chế để phát hiện bảo mật dẫn tới **thay đổi thực tế**, thay vì chỉ xuất hiện trong báo cáo.
+Leadership is accountable for building mechanisms ensuring security findings lead to **real changes**, rather than merely appearing in reports.
 
 ```mermaid
 flowchart TD
-    A["Phát hiện từ test, audit, giám sát, sự cố"] --> B["Xác minh, phân loại tác động"]
-    B --> C["Giao risk owner, người sửa và hạn xử lý"]
-    C --> D{"Có thể khắc phục trong giới hạn chấp nhận?"}
-    D -- "Có" --> E["Sửa / triển khai control / giảm thiểu"]
-    D -- "Chưa" --> F["Escalate, phương án giảm thiểu và quyết định rủi ro"]
+    A["Findings from tests, audits, monitoring, incidents"] --> B["Verify and classify impact"]
+    B --> C["Assign risk owner, implementer, and due date"]
+    C --> D{"Remediable within acceptable limits?"}
+    D -- "Yes" --> E["Fix / implement control / mitigate"]
+    D -- "Not yet" --> F["Escalate, mitigation options, and risk decision"]
     F --> E
-    E --> G["Kiểm chứng lại trên bản build hoặc môi trường mục tiêu"]
-    G --> H{"Bằng chứng đạt?"}
-    H -- "Không" --> C
-    H -- "Có" --> I["Cập nhật risk register, evidence, assurance case"]
-    I --> J["Đóng phát hiện hoặc theo dõi ngoại lệ còn hiệu lực"]
+    E --> G["Re-verify on target build or environment"]
+    G --> H{"Evidence passes?"}
+    H -- "No" --> C
+    H -- "Yes" --> I["Update risk register, evidence, assurance case"]
+    I --> J["Close finding or track active exception"]
 ```
 
-Một phát hiện nên có tối thiểu: ID, mô tả kịch bản và tác động, risk/requirement/control liên quan, mức độ ưu tiên, người chịu trách nhiệm, hướng xử lý, thời hạn, trạng thái, bằng chứng sửa và retest, kết luận về rủi ro còn lại.
+A finding record should include at minimum: ID, scenario and impact description, linked risk/requirement/control, priority, accountable owner, treatment plan, due date, status, fix and re-test evidence, and residual risk conclusion.
 
-Một **ngoại lệ bảo mật** có thể hợp lệ khi không thể sửa ngay nhưng đủ điều kiện xử lý theo chính sách. Hồ sơ ngoại lệ cần:
+A **security exception** may be valid when immediate remediation is impossible but policy criteria are met. An exception record requires:
 
-- Tài sản, phiên bản, nhóm người dùng và thời hạn áp dụng.
-- Mức rủi ro còn lại cùng căn cứ đánh giá; các nghĩa vụ không thể miễn trừ.
-- Lý do trì hoãn, lựa chọn thay thế, tác động của việc không phát hành.
-- Controls bù trừ, cách đo hiệu lực và cơ chế giám sát.
-- Người đề xuất, người đánh giá chuyên môn, người có thẩm quyền phê duyệt.
-- Ngày hết hạn, điều kiện thu hồi, việc phải làm và ngày tái đánh giá.
+- Affected assets, versions, user groups, and effective duration.
+- Residual risk level and assessment basis; non-waivable obligations.
+- Reason for delay, alternatives considered, and impact of not releasing.
+- Compensating controls, effectiveness measurement, and monitoring mechanisms.
+- Requestor, specialist reviewer, and authorized approver.
+- Expiration date, revocation conditions, required actions, and reassessment date.
 
-**Chấp nhận rủi ro không đồng nghĩa khẳng định control đã đạt.** Bản ghi assurance vẫn phải nói rõ phần nào chưa được chứng minh hoặc chưa đạt.
+**Accepting risk does not mean declaring the control passed.** Assurance records must still state clearly what remains unproven or failing.
 
-## 11. Trách nhiệm thứ tám: Giám sát chương trình liên tục
+## 11. Eighth responsibility: Oversee the program continuously
 
-Lãnh đạo cần đảm bảo security assurance được vận hành như một chương trình **liên tục trong phát triển và vận hành**, với nhịp kiểm soát gắn từng loại quyết định.
+Leadership must ensure security assurance operates as a **continuous program across development and operations**, with control cadences matched to each decision type.
 
-| Nhịp/tình huống | Người chủ trì gợi ý | Đầu vào | Quyết định và đầu ra |
+| Cadence / trigger | Suggested lead | Inputs | Decisions and outputs |
 | --- | --- | --- | --- |
-| Pull request / thay đổi hằng ngày | Tech lead / Engineering | Review code, security tests, thay đổi control | Yêu cầu sửa, kiểm thử bổ sung hoặc cho phép merge |
-| Chu kỳ release | Service owner + assessor | Claim, evidence, các phát hiện và ngoại lệ | Release gate và quyết định rõ người chịu trách nhiệm |
-| Định kỳ theo mức rủi ro | CISO/Security + risk owners | Risk register, xu hướng lỗ hổng, control health | Điều chỉnh ưu tiên và kế hoạch khắc phục |
-| Họp điều hành | Ban điều hành | Các rủi ro trọng yếu, nhu cầu nguồn lực, ngoại lệ vượt thẩm quyền | Đầu tư, xử lý xung đột ưu tiên, escalations |
-| Báo cáo cấp quản trị | Cơ quan quản trị | Tình hình rủi ro chiến lược, sự cố lớn, hiệu quả chương trình | Chỉ đạo giám sát và điều chỉnh định hướng |
-| Sau sự cố hoặc thay đổi lớn | Incident lead, service/risk owner | Điều tra, nguyên nhân gốc, controls thất bại | Kế hoạch sửa, kiểm chứng lại, cập nhật risk appetite nếu cần |
-| Theo kế hoạch audit | Audit/assessor độc lập | Bằng chứng mẫu, chính sách, hiệu lực controls | Phát hiện độc lập và yêu cầu khắc phục |
+| Pull request / daily changes | Tech lead / Engineering | Code review, security tests, control changes | Request fixes, additional tests, or approve merge |
+| Release cycle | Service owner + assessor | Claims, evidence, open findings, and exceptions | Release gate and decision with clear owner |
+| Periodic by risk level | CISO/Security + risk owners | Risk register, vulnerability trends, control health | Adjust priorities and remediation plans |
+| Executive meeting | Executive leadership | Critical risks, resource needs, above-authority exceptions | Investments, priority conflict resolution, escalations |
+| Governing body reporting | Governing body | Strategic risk posture, major incidents, program efficacy | Oversight direction and strategic adjustments |
+| Post-incident or major change | Incident lead, service/risk owner | Investigation, root cause, failed controls | Fix plan, re-verification, update risk appetite if needed |
+| Per audit plan | Audit / independent assessor | Sampled evidence, policies, control effectiveness | Independent findings and remediation demands |
 
-Tần suất và đối tượng tham gia phải phù hợp quy mô doanh nghiệp. Với dịch vụ rủi ro cao, một tuần có thể chứa nhiều quyết định phát hành; với một hoạt động ít thay đổi, các mốc định kỳ có thể thưa hơn. **Không sử dụng một lịch cố định để thay thế trigger theo sự kiện**: lỗ hổng mới có khả năng khai thác hoặc sự cố lớn có thể đòi hỏi đánh giá ngay.
+Frequency and participants must fit enterprise scale. For high-risk services, a single week may involve multiple release decisions; for low-change operations, periodic checkpoints may be less frequent. **Never use a fixed calendar to substitute for event-driven triggers**: a newly exploitable vulnerability or major incident may require immediate reassessment.
 
-### 11.1. Lãnh đạo cần nhìn thấy thay đổi nào làm kết luận assurance hết hiệu lực?
+### 11.1. Which changes must leadership recognize as invalidating assurance conclusions?
 
-- Thay đổi cấu hình production ngoài quy trình, quyền truy cập đặc quyền hoặc chính sách phân quyền.
-- Cập nhật dependency, image container, nhà cung cấp xác thực hoặc cơ chế quản lý secret.
-- API/luồng nghiệp vụ mới đi qua trust boundary hay xử lý dữ liệu nhạy cảm.
-- Có bằng chứng control không hoạt động: alert không phát, backup không phục hồi, test security regression thất bại.
-- Xuất hiện mối đe dọa hoặc kỹ thuật khai thác liên quan trực tiếp tới phạm vi đã đánh giá.
-- Chuyển dữ liệu/hệ thống sang môi trường khác hoặc ngừng dịch vụ.
+- Out-of-process production config changes, privileged access changes, or authorization policy changes.
+- Dependency updates, container image updates, identity provider changes, or secrets management changes.
+- New APIs or business flows crossing trust boundaries or handling sensitive data.
+- Evidence of failing controls: alerts not firing, backups failing restore, failing security regression tests.
+- Emerging threats or exploit techniques directly relevant to the assessed scope.
+- Data/system migrations to other environments or service decommissioning.
 
-Khi một trigger xuất hiện, người sở hữu hệ thống phối hợp với security xác định **claim nào bị ảnh hưởng, bằng chứng nào cần cập nhật và quyền quyết định nào phải kích hoạt lại**.
+When a trigger occurs, the system owner collaborates with security to identify **which claims are affected, which evidence requires updating, and which decision authorities must re-engage**.
 
-## 12. Đo hiệu quả lãnh đạo bằng kết quả, không phải số báo cáo
+## 12. Measure leadership effectiveness by outcomes, not report counts
 
-KPI/KRI phục vụ giám sát nếu có định nghĩa nhất quán và tạo ra **quyết định tiếp theo**. Một số chỉ số có ích:
+KPIs/KRIs support oversight when defined consistently and linked to **subsequent decisions**. Useful indicators include:
 
-| Chỉ số hoặc tín hiệu | Câu hỏi lãnh đạo cần đặt | Giới hạn khi diễn giải |
+| Metric or signal | Question leadership should ask | Interpretation caveats |
 | --- | --- | --- |
-| Độ bao phủ rủi ro có owner, control và evidence | Bao nhiêu rủi ro trọng yếu được quản lý và kiểm chứng? | Một liên kết tồn tại không có nghĩa evidence đạt chất lượng |
-| Bằng chứng còn hiệu lực với bản production hiện tại | Có đang quyết định dựa trên kiểm thử của phiên bản cũ không? | “Mới” chưa chắc phù hợp phạm vi hoặc thiết kế |
-| Số và tuổi phát hiện tồn đọng theo mức tác động | Các rủi ro lớn có bị bỏ qua không? | Số lượng tăng đôi khi do phát hiện tốt hơn |
-| Tỷ lệ phát hiện được kiểm thử lại trước khi đóng | Quy trình remediation có thực sự xác nhận hiệu quả không? | Cần đối chiếu cả chất lượng và độ phủ retest |
-| Ngoại lệ quá hạn, vượt thẩm quyền | Có rủi ro nào mất kiểm soát quyết định không? | Giảm số ngoại lệ bằng cách bỏ ghi nhận là tín hiệu sai |
-| Kết quả diễn tập phát hiện, ứng phó, khôi phục | Controls vận hành có hoạt động khi bị thử không? | Thời gian phản ứng nhanh không chứng minh kiểm soát được toàn bộ tác động |
-| Xu hướng thay đổi rủi ro còn lại | Đầu tư có thực sự giảm phơi nhiễm không? | Cần xem cả thay đổi hệ thống và đe dọa |
+| Risk coverage with owner, control, and evidence | How many critical risks are actively managed and verified? | Having a link recorded does not guarantee evidence quality |
+| Evidence currency against live production | Are decisions relying on tests from outdated versions? | "Recent" does not automatically match current scope or design |
+| Open finding count and age by impact | Are major risks being neglected? | Rising counts sometimes reflect better detection |
+| Percentage of findings re-tested prior to closure | Does remediation genuinely confirm effectiveness? | Must inspect re-test quality and coverage |
+| Overdue or out-of-authority exceptions | Are any risks slipping outside decision control? | Lowering exception counts by not logging them is a false signal |
+| Detection, response, and recovery drill results | Do operational controls work when tested? | Fast response time does not prove full impact containment |
+| Residual risk trend | Do investments actually reduce exposure? | Must account for system and threat changes |
 
-Đặt chỉ tiêu cứng, thiếu bối cảnh có thể tạo hành vi sai: hạ severity để “đạt KPI”, không ghi nhận rủi ro hoặc đóng ticket khi chưa retest. Lãnh đạo phải khuyến khích **báo cáo trung thực và phát hiện sớm**, kể cả khi số lỗi được ghi nhận tăng trong giai đoạn cải thiện kiểm thử.
+Setting rigid, context-free targets can drive perverse behaviors: downgrading severity to "hit KPIs," omitting risks, or closing tickets without re-testing. Leadership must encourage **honest reporting and early detection**, even when logged defect counts rise during testing improvements.
 
-### 12.1. Câu hỏi tại mỗi kỳ review
+### 12.1. Questions for every review cycle
 
-1. Rủi ro nào đang tăng và vì sao?
-2. Control nào đã mất hiệu lực hoặc có bằng chứng quá hạn?
-3. Các findings trọng yếu đang bị chặn bởi quyết định, nguồn lực hay phụ thuộc nào?
-4. Ngoại lệ nào sắp hết hạn hoặc có điều kiện cần xác minh lại?
-5. Phát hiện nào lặp lại do nguyên nhân hệ thống trong thiết kế hoặc quy trình?
-6. Chúng ta cần thay đổi chính sách, năng lực con người hay kiến trúc ở đâu?
+1. Which risks are increasing and why?
+2. Which controls have lost effectiveness or have expired evidence?
+3. Which decisions, resources, or dependencies are blocking critical findings?
+4. Which exceptions are nearing expiration or have conditions requiring re-verification?
+5. Which findings recur due to systemic causes in design or process?
+6. Where must we change policy, people capabilities, or architecture?
 
-Chất lượng chương trình assurance được phản ánh qua khả năng **ra quyết định tốt hơn và sửa những điểm yếu có ảnh hưởng**, không phải độ dày của báo cáo.
+Assurance program quality is reflected in the ability to **make better decisions and fix impactful weaknesses**, not the thickness of reports.
 
-## 13. Văn hóa bảo mật và hành vi của lãnh đạo
+## 13. Security culture and leadership behavior
 
-Lãnh đạo tạo văn hóa bằng hành vi thực tế:
+Leadership shapes culture through observable behavior:
 
-- **Làm gương:** sử dụng các quy trình xác thực, phê duyệt và quản lý dữ liệu đúng chuẩn, kể cả khi bận.
-- **Khuyến khích báo cáo sớm:** nhóm phát triển không bị trừng phạt chỉ vì phát hiện lỗi sớm hoặc báo đúng về rủi ro.
-- **Bảo vệ quyền nêu ý kiến chuyên môn:** assessor có thể nói “chưa đủ bằng chứng” mà không bị yêu cầu sửa kết luận để phù hợp mục tiêu tiến độ.
-- **Cân bằng tốc độ và rủi ro:** ưu tiên loại bỏ lỗi trọng yếu từ thiết kế; có lộ trình xử lý nợ kỹ thuật.
-- **Đầu tư kỹ năng:** hỗ trợ nhóm học secure coding, threat modeling, điều tra sự cố và cách đọc bằng chứng.
-- **Phối hợp liên chức năng:** kỹ thuật, pháp chế, dữ liệu, procurement, bảo mật, vận hành và nghiệp vụ cùng tham gia khi rủi ro vượt biên giới bộ phận.
-- **Học sau sự cố:** tập trung phân tích điều kiện và cơ chế thất bại, sau đó giao hành động cụ thể thay vì chỉ tìm cá nhân để quy trách nhiệm.
+- **Lead by example:** follow authentication, approval, and data-handling procedures properly, even when busy.
+- **Encourage early reporting:** engineering teams are not punished simply for catching defects early or accurately reporting risks.
+- **Protect independent professional judgment:** assessors can state "insufficient evidence" without being pressured to alter conclusions to meet schedule targets.
+- **Balance velocity and risk:** prioritize eliminating critical flaws in design; maintain a roadmap for technical debt.
+- **Invest in skills:** support teams learning secure coding, threat modeling, incident investigation, and reading evidence.
+- **Cross-functional collaboration:** engineering, legal, data, procurement, security, operations, and business engage together when risks cross departmental boundaries.
+- **Post-incident learning:** focus on analyzing failure conditions and mechanisms, then assign concrete actions rather than merely seeking individuals to blame.
 
-Cũng cần phân biệt **an toàn tâm lý để báo cáo lỗi** với việc bỏ qua trách nhiệm nghề nghiệp hoặc cố tình vi phạm quy định. Một nền văn hóa tốt có cả minh bạch, quyền phản biện và quy tắc xử lý trách nhiệm rõ ràng.
+Also distinguish **psychological safety for reporting defects** from ignoring professional responsibility or intentional policy violations. A healthy culture combines transparency, the right to challenge, and clear accountability rules.
 
-## 14. Lãnh đạo với bên thứ ba và hệ sinh thái
+## 14. Leadership, third parties, and the ecosystem
 
-Nhiều hệ thống phụ thuộc cloud, thư viện, nhà cung cấp xác thực, thanh toán hoặc đơn vị vận hành thuê ngoài. Lãnh đạo phải đưa các phụ thuộc này vào phạm vi quản trị rủi ro và assurance.
+Many systems depend on cloud providers, libraries, identity providers, payment processors, or outsourced operators. Leadership must bring these dependencies into risk governance and assurance scope.
 
-Những câu hỏi điển hình:
+Typical questions:
 
-- Dịch vụ bên ngoài hỗ trợ luồng nghiệp vụ nào và có thể gây ra tác động gì nếu bị gián đoạn hoặc lộ dữ liệu?
-- Ai đánh giá an toàn nhà cung cấp trước khi ký hợp đồng và khi thay đổi phạm vi sử dụng?
-- Có bằng chứng nào về controls mà nhà cung cấp vận hành, và bằng chứng đó có giới hạn gì?
-- Ai sở hữu controls ở phía khách hàng, ví dụ cấu hình IAM, logging, mạng và quản lý khóa?
-- Khi có sự cố, nhà cung cấp phải thông báo, phối hợp, bảo toàn bằng chứng và hỗ trợ khắc phục theo thỏa thuận nào?
-- Có phương án dự phòng hoặc chấm dứt sử dụng an toàn khi rủi ro không còn chấp nhận được không?
+- Which business flows does the external service support, and what impact occurs upon outage or data exposure?
+- Who assesses vendor security prior to contract signing and upon scope changes?
+- What evidence exists for vendor-operated controls, and what are its limitations?
+- Who owns customer-side controls, such as IAM configuration, logging, networking, and key management?
+- During an incident, what notification, collaboration, evidence preservation, and remediation SLAs bind the vendor?
+- Are contingency plans or safe exit paths ready if risk becomes unacceptable?
 
-Báo cáo chứng nhận hoặc audit của nhà cung cấp có thể hữu ích, nhưng phải xem **phạm vi, kỳ đánh giá, hệ thống nằm ngoài phạm vi và trách nhiệm còn lại của tổ chức**. Không thể chuyển giao hoàn toàn công tác quản trị bảo mật chỉ bằng việc mua dịch vụ.
+Vendor certifications or audit reports can be helpful, yet leadership must inspect **scope, assessment period, out-of-scope systems, and remaining organizational responsibilities**. Security governance cannot be completely outsourced merely by purchasing a service.
 
-## 15. Tình huống xuyên suốt: Phát hành tính năng chuyển tiền định kỳ
+## 15. End-to-end scenario: Releasing a scheduled money transfer feature
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Một nhóm Java/Spring Boot dự kiến phát hành chức năng chuyển tiền định kỳ. Ban điều hành đặt mục tiêu tăng số lượng người sử dụng. Dịch vụ có API, database giao dịch, message broker và hệ thống xác thực tập trung.
+A Java/Spring Boot team plans to release a scheduled money transfer feature. Executive leadership has set a goal to grow active users. The service comprises an API, a transactional database, a message broker, and centralized authentication.
 
-Rủi ro quan trọng của phiên bản mới:
+Key risks in the new release:
 
-- **R-01:** API cho phép người dùng thay đổi lịch chuyển tiền của tài khoản khác nếu chỉ đoán được ID.
-- **R-02:** khi message broker gửi lại event, tác vụ có thể chuyển tiền hai lần.
-- **R-03:** log không có đủ dấu vết để xác định người khởi tạo hoặc phê duyệt thay đổi lịch chuyển tiền.
+- **R-01:** the API allows users to modify another account's transfer schedule simply by guessing an ID.
+- **R-02:** when the message broker redelivers an event, the job may execute a transfer twice.
+- **R-03:** logs lack sufficient audit trail to identify who initiated or approved a schedule change.
 
-Risk owner và lãnh đạo công nghệ thống nhất phải kiểm chứng object-level authorization, idempotency và audit trail trước release; bộ phận bảo mật tư vấn phương pháp và yêu cầu evidence.
+The risk owner and technology leadership agree that object-level authorization, idempotency, and audit trails must be verified prior to release; the security function advises on methodology and evidence requirements.
 
-### 15.2. Nhóm kiểm thử gửi phát hiện
+### 15.2. Testing team submits findings
 
-Assessor cung cấp bằng chứng: kịch bản Bob sửa lịch của Alice bị từ chối đúng, nhưng một trường hợp retry đồng thời tạo giao dịch trùng. Báo cáo ghi build, môi trường, bước tái hiện, tác động và kết quả; mức ưu tiên được đánh giá theo rủi ro thực tế.
+The assessor provides evidence: the scenario where Bob modifies Alice's schedule is properly denied, yet a concurrent retry scenario produces duplicate transactions. The report records build, environment, reproduction steps, impact, and results; priority is evaluated based on actual risk.
 
-**Vai trò lãnh đạo ở đây không phải bảo kỹ sư “cố gắng sửa sớm”.** Cần đưa ra quyết định cụ thể về phạm vi phát hành, thời hạn và nguồn lực:
+**Leadership's role here is not to tell engineers "try to fix it soon."** Specific decisions on release scope, timeline, and resources are needed:
 
-1. Service/Risk Owner xác định tác động nghiệp vụ và cùng Engineering xác nhận kịch bản.
-2. Engineering Lead đề xuất sửa idempotency, bổ sung integration tests và đánh giá ảnh hưởng tới lịch triển khai.
-3. CISO/Security làm rõ mức rủi ro còn lại, độ tin cậy của evidence và đề xuất điều kiện đảm bảo.
-4. Người có thẩm quyền xét các phương án: dời phát hành, chỉ phát hành phần không phụ thuộc tính năng mới hoặc phương án kiểm soát rủi ro khác được phê duyệt.
-5. QA/AppSec **kiểm thử lại** trên release candidate mới. Chỉ sau đó mới đánh giá việc đóng phát hiện.
-6. Quyết định được lưu cùng phiên bản, bằng chứng, người phê duyệt, ngoại lệ (nếu có) và điều kiện theo dõi.
+1. The Service/Risk Owner defines business impact and confirms the scenario with Engineering.
+2. The Engineering Lead proposes an idempotency fix, adds integration tests, and assesses impact on deployment schedule.
+3. The CISO/Security clarifies residual risk, evidence reliability, and proposes assurance conditions.
+4. The authorized decision maker weighs options: delay release, ship only parts independent of the new feature, or adopt another approved risk-control option.
+5. QA/AppSec **re-tests** on the new release candidate. Only then is finding closure evaluated.
+6. The decision is recorded alongside version, evidence, approver, exceptions (if any), and monitoring conditions.
 
-Không thể lấy thành công của test phân quyền R-01 để kết luận R-02 đã đạt. Nếu rủi ro R-02 vượt thẩm quyền hoặc mức chấp nhận, phải **escalate** và tuân thủ cơ chế release gate đã định.
+Passing the R-01 authorization test cannot be used to conclude R-02 passed. If R-02 risk exceeds authority or tolerance, it must be **escalated** and follow defined release gates.
 
-### 15.3. Mẫu biên bản quyết định có thể kiểm chứng
+### 15.3. Verifiable decision record template
 
-Ví dụ cấu trúc YAML dưới đây chỉ là **mẫu hồ sơ minh họa**; những ô đặt trong dấu ngoặc nhọn cần được điền bằng dữ liệu và bằng chứng thực của hệ thống:
+The YAML structure below is an **illustrative record template only**; fields in angle brackets must be populated with real system data and evidence:
 
 ```yaml
 decision_id: SEC-DEC-EXAMPLE
@@ -427,53 +427,53 @@ reassessment_triggers:
   - "<relevant-system-or-risk-change>"
 ```
 
-Một quyết định có điều kiện cần thêm kiểm soát hạn xử lý và ngày đánh giá lại. Dấu phê duyệt chỉ có giá trị khi người ký **thực sự có thẩm quyền** và bằng chứng tương ứng với chính bản phát hành được xét.
+A conditional decision requires additional deadline tracking and a reassessment date. An approval sign-off is valid only when the signer **genuinely holds authority** and the evidence corresponds to the exact release being evaluated.
 
-### 15.4. Khi đã lên production
+### 15.4. Once in production
 
-Nếu hệ thống nhận cảnh báo giao dịch trùng hoặc có thay đổi retry behavior từ message broker, service owner phải kích hoạt đánh giá lại. Lãnh đạo giám sát thời gian phát hiện và xử lý, xem xét có cần rollback hoặc tạm vô hiệu hóa tính năng theo phương án ứng phó được phê duyệt. Chương trình assurance tiếp tục cho tới khi phát hiện được xác minh xử lý và claim được cập nhật.
+If the system receives duplicate-transaction alerts or if the message broker's retry behavior changes, the service owner must trigger a reassessment. Leadership monitors time to detect and resolve, and considers whether to roll back or temporarily disable the feature per the approved response plan. The assurance program continues until the finding is verified fixed and claims are updated.
 
-## 16. Những sai lầm lãnh đạo cần tránh
+## 16. Leadership mistakes to avoid
 
-| Sai lầm | Hệ quả | Hành động đúng hướng |
+| Mistake | Consequence | Right course of action |
 | --- | --- | --- |
-| “CISO chịu trách nhiệm tất cả” | Đơn vị sở hữu sản phẩm không nhận trách nhiệm rủi ro | Gán risk owner ở đúng nghiệp vụ và quy định vai trò CISO tư vấn/challenge |
-| Chỉ yêu cầu giấy chứng nhận tuân thủ | Có thể bỏ sót lỗi nghiệp vụ và tình huống kỹ thuật cụ thể | Gắn yêu cầu với risk scenarios, controls và bằng chứng thực nghiệm |
-| Coi việc mua công cụ là chương trình assurance | Báo cáo nhiều nhưng không ai kết luận hoặc xử lý | Thiết lập mục tiêu, scope, owner, gate và quy trình remediation |
-| Phát hành theo deadline bất kể evidence | Vượt mức chấp nhận rủi ro đã duyệt | Thực thi release gate và cơ chế escalation rõ ràng |
-| Dùng một kết quả pentest cũ cho mọi release | Bằng chứng không còn phù hợp phiên bản và cấu hình | Xác định tác động thay đổi và kiểm chứng lại claims liên quan |
-| Chấp nhận ngoại lệ không thời hạn | Rủi ro tồn tại lâu dài và không ai giám sát | Hạn xử lý, compensating control, thời điểm tái duyệt và quyền thu hồi |
-| Đánh giá đội ngũ bằng số lượng lỗi bằng 0 | Che giấu vấn đề hoặc điều chỉnh severity cho đẹp số | Ưu tiên đo mức giảm rủi ro, độ tin cậy evidence và hiệu quả xử lý |
-| Để chính người tạo control duyệt mọi ngoại lệ | Thiếu tính độc lập khi mức tác động cao | Review chéo hoặc độc lập theo mức rủi ro |
-| Không đầu tư vận hành sau release | Controls có thể hỏng mà không được nhận biết | Giám sát control health, diễn tập, patching, reassessment |
+| "The CISO is responsible for everything" | Product-owning units avoid taking risk accountability | Assign risk owners in the appropriate business line; define CISO as advisor/challenger |
+| Demanding compliance certificates only | May miss business logic flaws and specific technical scenarios | Tie requirements to risk scenarios, controls, and empirical evidence |
+| Treating tool purchases as an assurance program | High volume of reports with no one concluding or remediating | Establish objectives, scope, owners, gates, and remediation workflows |
+| Shipping by deadline regardless of evidence | Breaches approved risk tolerance | Enforce release gates and clear escalation mechanisms |
+| Reusing an old pentest report for every release | Evidence no longer matches current version and config | Assess change impact and re-verify affected claims |
+| Accepting indefinite exceptions | Risk persists long-term with no oversight | Mandate deadlines, compensating controls, re-review dates, and revocation authority |
+| Evaluating teams by zero-defect counts | Hides issues or manipulates severity for prettier numbers | Prioritize measuring risk reduction, evidence credibility, and remediation effectiveness |
+| Letting the control builder approve all exceptions | Lacks independence when impact is high | Require peer or independent review based on risk level |
+| Underinvesting in post-release operations | Controls can degrade unnoticed | Monitor control health, run drills, patch, and reassess |
 
-## 17. Checklist dành cho người lãnh đạo
+## 17. Leadership checklist
 
-Trước một quyết định quan trọng, người lãnh đạo có thể sử dụng các câu hỏi sau như **điểm kiểm tra**, không phải thay thế cho kế hoạch đánh giá chuyên môn:
+Before a major decision, leaders can use these questions as **checkpoints**, not as a replacement for specialist assessment plans:
 
-- [ ] Đã xác định dịch vụ, dữ liệu, phiên bản, môi trường và các phụ thuộc nằm trong phạm vi chưa?
-- [ ] Mục tiêu bảo mật quan trọng có liên kết với rủi ro và yêu cầu có thể kiểm chứng không?
-- [ ] Mỗi rủi ro trọng yếu có owner và thẩm quyền quyết định rõ không?
-- [ ] Đã xác định khẩu vị rủi ro, tiêu chí kiểm chứng và điều kiện phát hành trước khi đánh giá chưa?
-- [ ] Controls quan trọng đã có bằng chứng thực thi và kiểm thử có giới hạn được mô tả rõ chưa?
-- [ ] Người đánh giá có đủ năng lực và mức độc lập phù hợp với rủi ro chưa?
-- [ ] Các phát hiện còn mở, rủi ro còn lại và phương án giảm thiểu đã được tổng hợp trung thực chưa?
-- [ ] Những phát hiện được khai báo đã sửa có bằng chứng retest trên bản phù hợp chưa?
-- [ ] Quyết định chấp nhận/ngoại lệ có người phê duyệt đúng quyền, thời hạn và trigger đánh giá lại chưa?
-- [ ] Có ngân sách, lịch, telemetry và chủ sở hữu cho giám sát, khắc phục, audit sau phát hành chưa?
+- [ ] Have the in-scope services, data, versions, environments, and dependencies been identified?
+- [ ] Are key security objectives linked to risks and verifiable requirements?
+- [ ] Does every critical risk have a clear owner and decision-making authority?
+- [ ] Were risk appetite, verification criteria, and release conditions defined prior to assessment?
+- [ ] Do critical controls have implementation and testing evidence with clearly documented limitations?
+- [ ] Do assessors possess sufficient competence and independence commensurate with the risk?
+- [ ] Have open findings, residual risks, and mitigation options been summarized candidly?
+- [ ] Do findings marked fixed have re-test evidence on the matching release version?
+- [ ] Do risk acceptance/exception decisions have an authorized approver, expiration date, and reassessment triggers?
+- [ ] Are budget, schedule, telemetry, and owners established for post-release monitoring, remediation, and audits?
 
-## 18. Câu hỏi và bài tập vận dụng
+## 18. Practice questions and exercises
 
-1. **Quyền quyết định:** Một tech lead muốn phát hành API dù có phát hiện truy cập trái quyền. CTO cho rằng “CISO sẽ chịu trách nhiệm”. Hãy chỉ rõ các trách nhiệm và thông tin phải có trước quyết định.
-2. **RACI:** Lập ma trận RACI cho một hệ thống lưu thông tin cá nhân. Chỉ rõ người sở hữu rủi ro, người triển khai mã hóa/phân quyền, người đánh giá hiệu lực và người chấp nhận rủi ro còn lại.
-3. **Bằng chứng:** Báo cáo cho thấy “100% security scan pass” nhưng không chỉ ra release candidate và phạm vi. Người lãnh đạo nên yêu cầu thêm những dữ liệu nào?
-4. **Ưu tiên đầu tư:** Một đội có thể đầu tư thêm vào công cụ SAST hoặc bổ sung bài kiểm thử phân quyền theo đối tượng. Những yếu tố rủi ro nào giúp lựa chọn?
-5. **Ngoại lệ:** Xây một hồ sơ xin ngoại lệ cho một control chưa triển khai: mô tả tác động, phương án bù trừ, hạn, owner, cấp phê duyệt, bằng chứng còn thiếu và điều kiện thu hồi.
-6. **Vận hành:** Một nhà cung cấp xác thực thay đổi quy trình xác nhận token. Nêu những claim và controls có thể bị ảnh hưởng, người cần được thông báo và điều kiện phải retest.
-7. **Văn hóa:** Một nhóm không báo cáo lỗi sớm vì sợ bị phạt KPI. Hãy đề xuất thay đổi trong cách lãnh đạo đánh giá hiệu quả mà vẫn duy trì trách nhiệm sửa lỗi.
+1. **Decision authority:** A tech lead wants to ship an API despite an unauthorized-access finding. The CTO says "the CISO will take responsibility." Identify the accountabilities and information required before deciding.
+2. **RACI:** Build a RACI matrix for a system storing personal data. Clearly identify the risk owner, encryption/authorization implementer, effectiveness assessor, and residual risk acceptor.
+3. **Evidence:** A report shows "100% security scan pass" without specifying the release candidate or scope. What additional data should leadership demand?
+4. **Investment priority:** A team can invest either in additional SAST tooling or in object-level authorization test suites. What risk factors guide the choice?
+5. **Exceptions:** Draft an exception request record for an unimplemented control: describe impact, compensating controls, deadline, owner, approval tier, missing evidence, and revocation conditions.
+6. **Operations:** An identity provider changes its token validation flow. Identify potentially affected claims and controls, who must be notified, and conditions requiring re-testing.
+7. **Culture:** A team hides early bugs out of fear of KPI penalties. Propose changes to how leadership measures performance while preserving defect-fixing accountability.
 
-## 19. Tổng kết
+## 19. Summary
 
-Trong quản trị bảo mật, **lãnh đạo định nghĩa mục tiêu và giới hạn rủi ro, giao trách nhiệm, cung cấp nguồn lực, yêu cầu bằng chứng, phê duyệt đúng thẩm quyền và giám sát kết quả**. Đội kỹ thuật xây controls và đánh giá, nhưng chất lượng assurance phụ thuộc vào việc tổ chức có biến kết quả đó thành quyết định và hành động nhất quán hay không.
+In security governance, **leadership defines objectives and risk limits, assigns accountability, provides resources, demands evidence, approves within proper authority, and oversees outcomes**. Technical teams build controls and run assessments, yet assurance quality depends on whether the organization turns those results into consistent decisions and actions.
 
-Một chương trình security assurance trưởng thành giúp lãnh đạo trả lời được ở từng thời điểm: **Chúng ta đã chứng minh điều gì, bằng chứng còn giá trị không, phần nào chưa được chứng minh, rủi ro còn lại do ai sở hữu, và cần làm gì tiếp theo?**
+A mature security assurance program enables leadership to answer at any point in time: **What have we proven, is the evidence still valid, what remains unproven, who owns the residual risk, and what must happen next?**

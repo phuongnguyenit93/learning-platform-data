@@ -1,151 +1,151 @@
-# Review API: Đánh giá thiết kế giao diện lập trình trong Security Design Review
+# API Review: Evaluating Programming Interface Design in Security Design Review
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **API security design review** là gì và khác biệt với code review, contract linting, penetration testing và API gateway configuration review.
-2. Xác định **đúng phạm vi** một cuộc review: API inventory, actors, resources, actions, credentials, data flows, trust boundaries và các đường truy cập thay thế.
-3. Thực hiện review theo **rủi ro và abuse cases**, đặc biệt với BOLA/IDOR, broken function-level authorization, tenant isolation, dữ liệu nhạy cảm và business logic.
-4. Đánh giá API contract: methods, paths, request/response schemas, status codes, versioning, pagination, filtering, idempotency, errors và backward compatibility.
-5. Thiết kế xác thực, ủy quyền, service identity, delegation, session/token lifecycle và enforcement khi API đi qua nhiều services.
-6. Xem xét input validation, injection/SSRF, file upload, deserialization, webhooks, GraphQL, gRPC và API nội bộ theo mô hình đe dọa.
-7. Thiết kế các giới hạn tài nguyên, chống lạm dụng, quota/rate limiting, retry, timeout và failure handling phù hợp từng operation.
-8. Đánh giá confidentiality, privacy, data minimization, auditability, logging, secrets và shared responsibility.
-9. Viết **security review findings, risk–control–evidence mapping, acceptance criteria và verification plan** có thể kiểm chứng.
-10. Áp dụng vào nền tảng đa tenant Java/Spring Boot có API báo cáo, chuyển tiền, background worker, object storage và payment provider; tạo hồ sơ review để quyết định phát hành.
+1. Explain what **API security design review** is and how it differs from code review, contract linting, penetration testing, and API gateway configuration review.
+2. Define the **proper scope** of a review: API inventory, actors, resources, actions, credentials, data flows, trust boundaries, and alternative access paths.
+3. Conduct reviews based on **risk and abuse cases**, especially for BOLA/IDOR, broken function-level authorization, tenant isolation, sensitive data, and business logic.
+4. Evaluate API contracts: methods, paths, request/response schemas, status codes, versioning, pagination, filtering, idempotency, errors, and backward compatibility.
+5. Design authentication, authorization, service identity, delegation, session/token lifecycles, and enforcement when APIs span multiple services.
+6. Examine input validation, injection/SSRF, file uploads, deserialization, webhooks, GraphQL, gRPC, and internal APIs against threat models.
+7. Design resource limits, anti-abuse safeguards, quotas/rate limiting, retries, timeouts, and failure handling suited to each operation.
+8. Evaluate confidentiality, privacy, data minimization, auditability, logging, secrets, and shared responsibility.
+9. Write verifiable **security review findings, risk–control–evidence mappings, acceptance criteria, and verification plans**.
+10. Apply these practices to a multi-tenant Java/Spring Boot platform featuring reporting APIs, money transfers, background workers, object storage, and payment providers; produce a review record to support release decisions.
 
-Bài thuộc chương **Security design review** của module **SECURITY_SECURITY_ASSURANCE**. Module có mục tiêu xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật: từ phân tích rủi ro, xác định yêu cầu và security controls đến kiểm thử, audit, xử lý phát hiện và tổ chức assurance liên tục trong phát triển/vận hành. Đối với API, mục đích không chỉ là đánh dấu “dùng HTTPS” hay “có JWT” mà là trả lời:
+This lesson belongs to the **Security design review** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module aims to establish an **evidence-based** approach for assessing whether a system satisfies security objectives: from risk analysis, defining requirements and security controls, to testing, auditing, finding remediation, and organizing continuous assurance across development/operations. For APIs, the purpose is not merely checking off "uses HTTPS" or "has JWT," but answering:
 
-> **Ai có thể gọi API nào, tác động tới tài nguyên nào, qua trust boundary nào, với kết quả và side effects ra sao — và có bằng chứng nào xác nhận thiết kế đã giải quyết những rủi ro đó?**
+> **Who can invoke which API, affecting which resource, across which trust boundary, with what outcomes and side effects—and what evidence confirms the design addresses those risks?**
 
-## 2. Review API là gì?
+## 2. What Is API Review?
 
-**API design review** là hoạt động có cấu trúc nhằm đánh giá **giao kèo truy cập và hành vi dự kiến** của một API trước khi, hoặc đồng thời với, việc triển khai. Security design review tập trung vào các quyết định có thể tạo hoặc loại bỏ attack paths, ví dụ:
+**API design review** is a structured activity evaluating the **access contract and intended behavior** of an API prior to or concurrently with implementation. Security design review focuses on decisions that create or eliminate attack paths, such as:
 
-- API công khai hoặc chỉ dành cho internal workloads?
-- Caller phải được xác thực theo cách nào; token được phát hành cho audience nào?
-- Caller có thể hành động trên resource nào, trong tenant nào?
-- Có thể yêu cầu trả về fields PII mà business process không cần không?
-- API gọi sang database, broker, payment provider hoặc object storage như thế nào?
-- Nếu timeout sau khi side effect đã xảy ra, caller có được retry mà gây giao dịch lặp?
-- Có thể tải file bằng URL đã phát hành sau khi permission bị thu hồi không?
-- Khi policy engine hoặc dependency không hoạt động, API fail safe hay fail open?
-- Audit/event nào cần có để truy vết quyết định và chứng minh enforcement?
-- API version cũ, alternate endpoint hoặc bypass path có cùng chính sách không?
+- Is the API public or restricted to internal workloads?
+- How must callers be authenticated; for which audience are tokens issued?
+- On which resources, within which tenant, can the caller act?
+- Can the caller request PII fields unnecessary for the business process?
+- How does the API interact with databases, brokers, payment providers, or object storage?
+- If a timeout occurs after side effects take place, can callers retry and cause duplicate transactions?
+- Can files be downloaded using issued URLs after permissions are revoked?
+- When the policy engine or a dependency fails, does the API fail safely or fail open?
+- What audits/events are required to trace decisions and prove enforcement?
+- Do legacy API versions, alternate endpoints, or bypass paths enforce the same policies?
 
-Một review thiết kế tốt phát hiện **vấn đề trước khi trở thành code**, giúp giảm chi phí sửa và tránh tình huống mỗi team tự chọn một cách phân quyền hoặc xử lý lỗi khác nhau.
+A thorough design review uncovers **issues before they become code**, reducing rework costs and preventing teams from inventing inconsistent authorization or error-handling approaches.
 
-### 2.1. Review API không chỉ là REST
+### 2.1. API Review Is Not Just REST
 
-Trong bài này, API bao gồm:
+In this lesson, APIs encompass:
 
 - REST/HTTP JSON.
 - GraphQL.
 - gRPC.
 - WebSocket/event streaming subscriptions.
 - Internal service-to-service APIs.
-- Webhooks/callbacks từ đối tác.
+- Partner webhooks/callbacks.
 - Admin/control-plane APIs.
-- Asynchronous command/event interfaces qua broker.
-- APIs của cloud, KMS, SaaS và third-party providers.
+- Asynchronous command/event interfaces over brokers.
+- Cloud, KMS, SaaS, and third-party provider APIs.
 
-Không phải các giao thức đều có cùng method/response format, nhưng yêu cầu bảo vệ **subject, resource, action, data, trust boundary và side effect** vẫn áp dụng.
+While protocols differ in method/response formats, the obligation to protect **subjects, resources, actions, data, trust boundaries, and side effects** still holds.
 
-### 2.2. Review quyết định thiết kế, không chỉ phát hiện lỗi cú pháp
+### 2.2. Reviewing Design Decisions, Not Just Syntax
 
-Một OpenAPI schema hợp lệ không chứng minh API bảo mật. Ví dụ `GET /transactions/{id}` có syntax đúng nhưng vẫn có thể thiếu object-level authorization. Một `POST /payments` có body hợp lệ vẫn có thể tạo hai khoản thanh toán nếu retry. Một webhook dùng TLS vẫn có thể chấp nhận thông điệp giả vì không xác minh nguồn gửi.
+A valid OpenAPI schema does not prove an API is secure. For instance, `GET /transactions/{id}` may have valid syntax yet lack object-level authorization. `POST /payments` may have a valid body yet create duplicate charges on retries. A webhook over TLS may still accept forged messages if sender authenticity is unverified.
 
-Review phải xem **semantics**, policy, state transitions và assurance evidence.
+Reviews must examine **semantics**, policies, state transitions, and assurance evidence.
 
-## 3. Security design review khác gì code review, API testing và audit?
+## 3. How Does Security Design Review Differ from Code Review, API Testing, and Auditing?
 
-| Hoạt động | Câu hỏi chính | Artifact thông thường | Giới hạn |
+| Activity | Primary Question | Typical Artifacts | Limitations |
 | --- | --- | --- | --- |
-| **API security design review** | Hợp đồng, trust model và controls có giải quyết rủi ro không? | OpenAPI/AsyncAPI, DFD, threat model, ADR, policy matrix | Chưa chứng minh runtime implementation |
-| **Code review** | Code có hiện thực đúng thiết kế và invariants không? | Pull request, diff, test references | Có thể bỏ sót quyết định kiến trúc chưa nêu |
-| **Contract/schema linting** | Định dạng/schema có theo quy ước không? | Lint rules, OpenAPI validation | Không tự hiểu business authorization |
-| **SAST/SCA** | Có patterns dễ lỗi hoặc dependencies rủi ro? | Scan/SBOM reports | Hạn chế với business logic và cross-service flow |
-| **DAST/API security testing** | Hệ thống chạy có các hành vi không an toàn? | Test results, traffic/response evidence | Bị giới hạn bởi test data, endpoints, credentials |
-| **Penetration testing** | Kịch bản tấn công có thể khai thác đường nào? | Findings, reproduction, impact | Không thay governance liên tục |
-| **Assurance/audit** | Controls được thiết kế và vận hành hiệu lực trong phạm vi nào? | Claims, mapped evidence, conclusions | Không tự động chứng minh toàn hệ thống |
+| **API security design review** | Do the contract, trust model, and controls mitigate risks? | OpenAPI/AsyncAPI, DFD, threat model, ADR, policy matrix | Does not prove runtime implementation |
+| **Code review** | Does code realize the design and invariants accurately? | Pull requests, diffs, test references | May miss unstated architectural decisions |
+| **Contract/schema linting** | Do formats/schemas follow conventions? | Lint rules, OpenAPI validation | Cannot understand business authorization |
+| **SAST/SCA** | Are there vulnerable patterns or risky dependencies? | Scan/SBOM reports | Limited on business logic and cross-service flows |
+| **DAST/API security testing** | Does the running system exhibit unsafe behavior? | Test results, traffic/response evidence | Bounded by test data, endpoints, and credentials |
+| **Penetration testing** | Which paths can attack scenarios practically exploit? | Findings, reproductions, impact | Does not replace continuous governance |
+| **Assurance/audit** | Within what scope are controls designed and operated effectively? | Claims, mapped evidence, conclusions | Does not automatically prove the whole system |
 
-Một dấu `Approved` ở design review chỉ chứng minh **quyết định review trong scope**, không có nghĩa API đã được triển khai, kiểm thử, hoặc release an toàn.
+An `Approved` mark in design review confirms only the **scoped review decision**, not that the API has been implemented, tested, or is safe to release.
 
-### 3.1. Kiểm tra tại những thời điểm nào?
+### 3.1. When Should Reviews Be Triggered?
 
-Review nên được kích hoạt khi:
+Reviews should be triggered when:
 
-- Thiết kế API mới, nhất là public, privileged, cross-tenant hoặc liên quan dữ liệu nhạy cảm.
-- Thêm action mới: export, approve, delete, assign-role, change-beneficiary, sign, decrypt.
-- Chuyển endpoint từ internal sang external hoặc thay trust boundary.
-- Đổi authentication mechanism, scopes, token delegation hoặc workload identity.
-- Đổi data schema/PII fields, filter/aggregation, response semantics.
-- Đổi business state machine, async jobs, idempotency hoặc payment integration.
-- Thêm webhook/callback, GraphQL, gRPC, streaming hoặc provider.
-- Thay rate limits, caches, redirects, CORS hoặc mTLS termination.
-- Tạo admin/debug/support endpoint hoặc emergency access.
-- Đổi API gateway policy/IAM, object storage permissions hoặc secrets.
-- Có incident, vulnerability finding, audit gap hoặc threat model mới.
+- Designing new APIs, especially public, privileged, cross-tenant, or sensitive-data APIs.
+- Adding new actions: export, approve, delete, assign-role, change-beneficiary, sign, decrypt.
+- Exposing internal endpoints externally or altering trust boundaries.
+- Changing authentication mechanisms, scopes, token delegation, or workload identities.
+- Modifying data schemas/PII fields, filters/aggregations, or response semantics.
+- Changing business state machines, async jobs, idempotency, or payment integrations.
+- Adding webhooks/callbacks, GraphQL, gRPC, streaming, or providers.
+- Changing rate limits, caches, redirects, CORS, or mTLS termination.
+- Creating admin/debug/support endpoints or emergency access.
+- Changing API gateway policies/IAM, object storage permissions, or secrets.
+- Following an incident, vulnerability finding, audit gap, or updated threat model.
 
-Không nhất thiết phải mở security committee cho mọi thay đổi tài liệu. Review **theo mức rủi ro**, với tiêu chí scope và reviewer rõ.
+Not every documentation edit needs a security committee. Review **proportionate to risk**, with clear scope and reviewer criteria.
 
-## 4. Phạm vi và đầu ra của một API design review
+## 4. Scope and Outputs of an API Design Review
 
-Trước khi đánh giá, cần xác định:
+Before evaluating, define:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Element | Question | Example |
 | --- | --- | --- |
-| **Owner** | Ai chịu trách nhiệm thiết kế và control? | Transfer API owner |
-| **Consumers** | Browser/mobile, partner, worker, admin hay SaaS? | Customer app và reconciliation worker |
-| **Resources** | Dữ liệu và đối tượng nào được bảo vệ? | Transfer, account, report, export job |
+| **Owner** | Who owns the design and controls? | Transfer API owner |
+| **Consumers** | Browser/mobile, partners, workers, admins, or SaaS? | Customer app and reconciliation worker |
+| **Resources** | Which data and objects are protected? | Transfers, accounts, reports, export jobs |
 | **Operations** | Read, create, approve, export, delete, subscribe? | `POST /transfers/{id}/approve` |
-| **Deployment** | Gateway, ingress, cluster, region, tenant? | Production edge và internal mesh |
-| **Contract** | Schema, methods, versions, events và errors? | OpenAPI/AsyncAPI revision |
-| **Identity** | Credential type, issuer, audience, workload ID? | OIDC access token và mTLS |
-| **Policy** | Permission/relationship/context được áp dụng? | Tenant-scoped approval |
-| **Data flow** | Đi qua database, broker, vendor, object store? | API → queue → worker → provider |
-| **Risk** | Threat scenarios, impact và exposure? | BOLA, replay, double-payment |
-| **Tests** | How to prove controls? | Cross-tenant và concurrent retry |
-| **Exceptions** | Legacy route hoặc provider hạn chế gì? | Pending webhook replay mitigation |
+| **Deployment** | Gateway, ingress, cluster, region, tenant? | Production edge and internal mesh |
+| **Contract** | Schemas, methods, versions, events, and errors? | OpenAPI/AsyncAPI revision |
+| **Identity** | Credential type, issuer, audience, workload ID? | OIDC access token and mTLS |
+| **Policy** | Which permissions/relationships/contexts apply? | Tenant-scoped approval |
+| **Data flow** | Does it cross databases, brokers, vendors, object stores? | API → queue → worker → provider |
+| **Risk** | Threat scenarios, impact, and exposure? | BOLA, replay, double-payment |
+| **Tests** | How to prove controls? | Cross-tenant and concurrent retry |
+| **Exceptions** | Any legacy route or provider limitations? | Pending webhook replay mitigation |
 
-### 4.1. Deliverables tối thiểu
+### 4.1. Minimum Deliverables
 
-Một đợt review nên tạo được:
+A review cycle should produce:
 
-1. Phạm vi APIs và versions, inventory các entry points.
-2. Diagram request/data flow và các trust boundaries.
-3. Business/security invariants hoặc security requirements IDs.
-4. Mô hình identity, authorization và data exposure.
-5. Risk/abuse-case register có mitigation.
-6. Review của API contract và error/failure semantics.
-7. Quyết định design, trade-offs và những giả định.
-8. Acceptance tests và evidence sẽ cần khi build/deploy.
-9. Findings, remediation owners, deadlines và exceptions.
-10. Review decision có version, scope, reviewer và residual-risk owner.
+1. Scope of APIs and versions; inventory of entry points.
+2. Request/data flow diagrams and trust boundaries.
+3. Business/security invariants or security requirement IDs.
+4. Identity, authorization, and data exposure model.
+5. Risk/abuse-case register with mitigations.
+6. Review of the API contract and error/failure semantics.
+7. Design decisions, trade-offs, and assumptions.
+8. Acceptance tests and evidence required during build/deploy.
+9. Findings, remediation owners, deadlines, and exceptions.
+10. Review decision recording version, scope, reviewer, and residual-risk owner.
 
-Nếu chỉ có một checklist chung “authentication/authorization/TLS: Yes” thì khó chứng minh review đã bao phủ đúng operations và nguy cơ.
+A generic checklist saying "authentication/authorization/TLS: Yes" cannot demonstrate that the review covered actual operations and hazards.
 
-## 5. Inventory API và attack surface
+## 5. API Inventory and Attack Surface
 
-Không thể đánh giá API chưa được nhận diện. Inventory nên bao gồm:
+Unidentified APIs cannot be evaluated. The inventory should cover:
 
-- Public endpoints, authenticated user endpoints và privileged routes.
-- Internal APIs, gRPC methods, GraphQL operations và subscriptions.
-- Webhooks, callbacks, SSO routes và inbound partner endpoints.
+- Public endpoints, authenticated user endpoints, and privileged routes.
+- Internal APIs, gRPC methods, GraphQL operations, and subscriptions.
+- Webhooks, callbacks, SSO routes, and inbound partner endpoints.
 - Upload/download/export, report generation, pagination/search.
 - Batch/bulk/admin/support/maintenance/health endpoints.
-- Debug/legacy/deprecated routes và alternative paths.
+- Debug/legacy/deprecated routes and alternative paths.
 - Broker topics, command handlers, async jobs, DLQ/replay.
-- API gateways, service mesh, load balancers và direct service addresses.
-- Cloud control plane và third-party access tokens.
-- Dev/staging/prod, regions và tenants.
+- API gateways, service meshes, load balancers, and direct service addresses.
+- Cloud control planes and third-party access tokens.
+- Dev/staging/prod, regions, and tenants.
 
-### 5.1. Inventory là dữ liệu, không phải bằng chứng enforcement
+### 5.1. Inventory Is Data, Not Proof of Enforcement
 
-Một catalog có endpoints nhưng không ghi **version, authentication mode, resource scope, owner và runtime exposure** không đủ.
+A catalog listing endpoints without **version, authentication mode, resource scope, owner, and runtime exposure** is insufficient.
 
-Gợi ý entry:
+Suggested entry:
 
 ```yaml
 api_inventory_entry:
@@ -168,17 +168,17 @@ api_inventory_entry:
   evidence_refs: ["<review-id>", "<test-plan-id>"]
 ```
 
-Đây là mẫu minh họa; không chứa tài khoản, token hoặc thông tin khách hàng thật.
+This is an illustrative template containing no real accounts, tokens, or customer information.
 
-### 5.2. Shadow APIs và deprecated versions
+### 5.2. Shadow APIs and Deprecated Versions
 
-API có thể vẫn chạy trên URL cũ dù tài liệu không còn liệt kê. Review cần xác định version ẩn, direct deployment path, endpoint hỗ trợ vận hành và routes tự sinh bởi framework. Không suy ra “không được document” nghĩa là “không reachable”.
+APIs may remain reachable on old URLs even after disappearing from documentation. Reviews must check for hidden versions, direct deployment paths, operations-support endpoints, and framework-generated routes. Never infer "undocumented" means "unreachable."
 
-## 6. Trust boundaries và Data Flow Diagram
+## 6. Trust Boundaries and Data Flow Diagrams
 
-Trust boundary là ranh giới mà mức tin cậy, quyền hoặc chủ sở hữu bảo vệ thay đổi: Internet → gateway, user → service, service → database, workload → vendor, API → broker, storage → download client.
+Trust boundaries mark where trust levels, privileges, or protection owners change: `Internet → gateway`, `user → service`, `service → database`, `workload → vendor`, `API → broker`, `storage → download client`.
 
-Ví dụ nền tảng chuyển tiền:
+Money transfer platform example:
 
 ```mermaid
 flowchart LR
@@ -195,108 +195,108 @@ flowchart LR
     W --> SIEM
 ```
 
-### 6.1. Đặt câu hỏi ở mỗi boundary
+### 6.1. Questions to Ask at Each Boundary
 
-- **Caller:** danh tính nào hiện diện trước/sau boundary?
-- **Credential:** token/certificate nào được kiểm tra, audience có đúng không?
-- **Policy:** chủ thể được phép thực hiện action và resource scope nào?
-- **Data:** thông tin nhạy cảm nào đi qua, có minimization và encryption?
-- **Side effects:** database/queue/provider nào được phép thay đổi?
-- **Failure:** timeout/retry/replay/partial result có ảnh hưởng quyền và integrity?
-- **Observation:** có logs chứng minh authentication decision và enforcement?
-- **Bypass:** có direct path không đi qua cùng PEP/controls?
+- **Caller:** which identity is present before/after the boundary?
+- **Credential:** which token/certificate is checked, and is the audience right?
+- **Policy:** which actions and resource scopes is the subject permitted to execute?
+- **Data:** what sensitive information crosses, with what minimization and encryption?
+- **Side effects:** which databases/queues/providers may be mutated?
+- **Failure:** can timeouts/retries/replays/partial results compromise authorization or integrity?
+- **Observation:** do logs prove authentication decisions and enforcement?
+- **Bypass:** is there a direct path skipping the same PEP/controls?
 
-### 6.2. TLS termination làm thay đổi boundary
+### 6.2. TLS Termination Alters Boundaries
 
-Browser thấy HTTPS không chứng minh gateway → backend được mã hóa. Nếu TLS terminate ở gateway rồi HTTP nội bộ, phải nêu trust assumption, data classes, risk treatment và controls. Không gọi đó là “end-to-end TLS” nếu chỉ có đoạn client → gateway.
+HTTPS seen by the browser does not prove `gateway → backend` is encrypted. If TLS terminates at the gateway followed by internal HTTP, state the trust assumptions, data classes, risk treatment, and controls. Never call this "end-to-end TLS" if only `client → gateway` is encrypted.
 
-### 6.3. Đừng coi private network là authorization
+### 6.3. Never Treat a Private Network as Authorization
 
-Dù call chỉ từ subnet nội bộ, một workload compromise có thể gọi API admin. Network segmentation giảm exposure, **không thay thế xác thực máy/service và resource authorization** khi mục tiêu yêu cầu.
+Even if calls originate from an internal subnet, a compromised workload can invoke internal admin APIs. Network segmentation reduces exposure, **but does not replace machine/service authentication and resource authorization** when objectives require them.
 
-## 7. Risk-based review và mô hình lạm dụng
+## 7. Risk-Based Review and Abuse Modeling
 
-Review nên bắt đầu bằng mục tiêu bảo vệ và khả năng lạm dụng, không chỉ đọc từng mục checklist.
+Reviews should begin with protection objectives and abuse possibilities rather than mechanically reading checklist items.
 
-Một phương pháp:
+One approach:
 
-1. Liệt kê assets/dữ liệu và business impact.
-2. Liệt kê actors hợp lệ, đối tác, compromised account, workload bị chiếm.
-3. Xác định access paths/trust boundaries.
-4. Chọn abuse cases có khả năng và tác động đáng kể.
-5. Đối chiếu controls trong thiết kế.
-6. Xác định assumptions, unknowns và residual risks.
-7. Viết negative/failure tests để kiểm chứng.
-8. Ghi review finding/decision trước khi code.
+1. List assets/data and business impacts.
+2. List legitimate actors, partners, compromised accounts, and compromised workloads.
+3. Map access paths/trust boundaries.
+4. Select abuse cases with meaningful likelihood and impact.
+5. Cross-check controls in the design.
+6. Identify assumptions, unknowns, and residual risks.
+7. Write negative/failure tests to verify.
+8. Record review findings/decisions before coding.
 
-### 7.1. Ví dụ abuse cases
+### 7.1. Sample Abuse Cases
 
-| ID | Attacker/caller | Mục tiêu | Security invariant |
+| ID | Attacker / Caller | Goal | Security Invariant |
 | --- | --- | --- | --- |
-| API-R01 | User tenant A có token hợp lệ | Đọc transfer B | Không đọc resource ngoài tenant |
-| API-R02 | User role viewer | Gọi approve API | Chỉ approver đúng quyền/state được approve |
-| API-R03 | Nhân viên lập lệnh | Tự approve lệnh mình tạo | Maker–checker separation |
-| API-R04 | Client retry sau timeout | Tạo payment lặp | Một logical payment cho một intent |
-| API-R05 | Partner gửi webhook cũ | Replay trạng thái hoàn tất | Callback integrity + replay controls |
-| API-R06 | User có export role | Lấy fields PII ngoài purpose | Field/purpose authorization |
-| API-R07 | Compromised internal pod | Gọi internal admin API | Workload identity + action permission |
-| API-R08 | Caller dùng direct object URL | Bypass export check | Download scope và expiry |
-| API-R09 | Client gửi URL nội bộ | Khai thác SSRF | Outbound destination policy |
-| API-R10 | Crawler tạo queries đắt | Exhaust service | Cost/rate/resource limits |
+| API-R01 | Tenant A user with valid token | Read Transfer B | No reading resources outside tenant |
+| API-R02 | Viewer-role user | Call approve API | Only approvers with right permission/state approve |
+| API-R03 | Transfer creator | Self-approve own transfer | Maker–checker separation |
+| API-R04 | Client retries after timeout | Create duplicate payment | One logical payment per intent |
+| API-R05 | Partner sends stale webhook | Replay completed state | Callback integrity + replay controls |
+| API-R06 | User with export role | Extract PII fields beyond purpose | Field/purpose authorization |
+| API-R07 | Compromised internal pod | Call internal admin API | Workload identity + action permission |
+| API-R08 | Caller uses direct object URL | Bypass export check | Download scope and expiry |
+| API-R09 | Client submits internal URL | Exploit SSRF | Outbound destination policy |
+| API-R10 | Crawler runs expensive queries | Exhaust service | Cost/rate/resource limits |
 
-### 7.2. Bản đồ STRIDE theo quyết định API
+### 7.2. Mapping STRIDE to API Decisions
 
 - **Spoofing:** issuer/audience validation, service identity, webhook authenticity.
 - **Tampering:** input integrity, payload signing, version/state validation.
-- **Repudiation:** audit actor/action/resource/outcome và integrity.
-- **Information disclosure:** BOLA, excessive response, logs, caches, object URLs.
+- **Repudiation:** actor/action/resource/outcome auditing and integrity.
+- **Information disclosure:** BOLA, excessive responses, logs, caches, object URLs.
 - **Denial of service:** quotas, concurrency, query cost, payload size, timeouts.
 - **Elevation of privilege:** function-level authorization, role changes, cross-tenant, confused deputy.
 
-STRIDE là công cụ gợi ý; review vẫn cần **business logic abuse cases** vì không phải mọi rủi ro bắt nguồn từ network primitive.
+STRIDE is a prompting tool; reviews still require **business logic abuse cases** because not all risks stem from network primitives.
 
-## 8. Authentication: người gọi API là ai?
+## 8. Authentication: Who Is Calling the API?
 
-Authentication design review cần trả lời:
+Authentication design review must answer:
 
-- API dành cho browser cookie session, mobile, partner, machine-to-machine hay workload?
-- Identity Provider nào phát hành credential và mô hình federation ra sao?
-- Access token có đúng token type, issuer, audience, expiry và signature không?
-- Public/private clients xử lý token và refresh như thế nào?
-- Session/token bị compromise, revoke, expire hay refresh replay thì sao?
-- Partner/client chứng minh sở hữu credential như thế nào?
-- Service-to-service identity có tách biệt workload, environment và purpose?
-- Có kênh internal “trusted” không có authentication không?
+- Is the API for browser cookie sessions, mobile, partners, machine-to-machine, or workloads?
+- Which Identity Provider issues credentials and what is the federation model?
+- Are access tokens verified for token type, issuer, audience, expiry, and signature?
+- How do public/private clients handle tokens and refreshes?
+- What happens if a session/token is compromised, revoked, expired, or refresh-replayed?
+- How do partners/clients prove possession of credentials?
+- Are service-to-service identities separated by workload, environment, and purpose?
+- Are there unauthenticated "trusted" internal channels?
 
-### 8.1. OAuth 2.0/OIDC: phân định đúng vai trò
+### 8.1. OAuth 2.0/OIDC: Clarifying Roles
 
-- **OIDC** hỗ trợ xác thực danh tính trên nền OAuth 2.0.
-- **OAuth 2.0** là framework ủy quyền cho client nhận access token theo grant/scopes.
-- **Access token** được resource server xác minh để dùng API theo audience/scope.
-- **ID token** dành cho authentication context của client; không được mặc định sử dụng làm API authorization token.
-- **Scopes** có thể giới hạn chức năng, nhưng không thay thế kiểm tra owner/tenant/resource.
+- **OIDC** provides identity authentication on top of OAuth 2.0.
+- **OAuth 2.0** is an authorization framework granting clients access tokens by grant/scopes.
+- **Access tokens** are verified by resource servers for API calls based on audience/scopes.
+- **ID tokens** convey authentication context to the client; they should not be used by default as API authorization tokens.
+- **Scopes** constrain functionality but do not replace owner/tenant/resource checks.
 
-Thiết kế nên nêu rõ loại token nào dùng ở endpoint, cách xác minh và vòng đời. JWT phải được kiểm tra bằng thư viện cấu hình đúng; không chỉ decode payload rồi tin claims.
+Designs should specify which token type each endpoint expects, how it is verified, and its lifecycle. JWTs must be validated using properly configured libraries—never just decoded to trust claims.
 
-### 8.2. Token validation acceptance criteria
+### 8.2. Token Validation Acceptance Criteria
 
-Ví dụ requirement:
+Sample requirement:
 
-> API protected action phải từ chối access token có issuer, audience, signature, validity hoặc algorithm ngoài policy; token hợp lệ vẫn phải qua authorization trên action và resource cụ thể.
+> Protected API actions must reject access tokens with non-compliant issuer, audience, signature, validity, or algorithm; valid tokens must still pass action- and resource-specific authorization.
 
-Test case cần có expired, wrong issuer, wrong audience, tampered signature, missing scope, revoked/disabled principal, và **valid token with unauthorized object**.
+Test cases must include expired, wrong issuer, wrong audience, tampered signature, missing scope, revoked/disabled principal, and **valid token with unauthorized object**.
 
-### 8.3. Cookies và CSRF
+### 8.3. Cookies and CSRF
 
-Nếu browser tự động gửi authentication cookie, review cần xét CSRF protection, SameSite/Secure/HttpOnly, session lifecycle và cross-origin handling. Không kết luận “REST JSON không có CSRF” chỉ vì dùng JSON: quyết định phụ thuộc **credential transport và khả năng browser tạo request**.
+If browsers automatically transmit authentication cookies, reviews must assess CSRF protection, SameSite/Secure/HttpOnly, session lifecycle, and cross-origin handling. Never conclude "REST JSON has no CSRF" solely because JSON is used: exposure depends on **credential transport and browser request capabilities**.
 
-### 8.4. Client credentials và service identity
+### 8.4. Client Credentials and Service Identities
 
-Machine client sử dụng client credentials hoặc workload identity phải có scope/audience đúng, lifetime/rotation và quản lý key/secret phù hợp. Một service certificate hợp lệ không cho phép tự động gọi mọi method của backend.
+Machine clients using client credentials or workload identities need proper scopes/audiences, lifetimes/rotation, and key/secret management. A valid service certificate does not automatically authorize invoking every backend method.
 
-## 9. Authorization: ai được làm gì với resource nào?
+## 9. Authorization: Who Can Do What with Which Resource?
 
-Một công thức thiết kế:
+A design formula:
 
 ```text
 AuthorizationDecision =
@@ -309,138 +309,138 @@ AuthorizationDecision =
   )
 ```
 
-**Authentication chỉ là tiền đề.** API design review cần xét:
+**Authentication is only a prerequisite.** API design review must evaluate:
 
-- Function-level permission: ai được gọi action?
-- Object-level permission: ai được đọc/sửa resource cụ thể?
-- Tenant ownership: subject và resource thuộc tenant nào?
+- Function-level permission: who can invoke the action?
+- Object-level permission: who can read/modify the specific resource?
+- Tenant ownership: which tenant do the subject and resource belong to?
 - Relationship: assignment, membership, creator, approver?
-- Attribute/context: data classification, transaction state, session assurance?
-- Field-level: response fields, filtering, masking, export?
-- Delegated access: API đang làm thay user hay service?
-- Admin/support/emergency: scoped exception và separation of duties?
+- Attributes/context: data classification, transaction state, session assurance?
+- Field-level: response fields, filtering, masking, exports?
+- Delegated access: is the API acting for a user or a service?
+- Admin/support/emergency: scoped exceptions and separation of duties?
 
-### 9.1. BOLA/IDOR với URL có ID
+### 9.1. BOLA/IDOR on Parameterized URLs
 
-`GET /v1/transfers/{transferId}` có thể trả transfer của tenant khác nếu chỉ xác thực token và gọi database `findById`. Review phải nêu:
+`GET /v1/transfers/{transferId}` can return another tenant's transfer if the code only validates the token and calls `findById` on the database. Reviews must require:
 
-> Chỉ subject có relationship/tenant entitlement với resource được trả đúng dữ liệu; ID do client gửi không được dùng như bằng chứng sở hữu. Với resource ngoài scope, API phải từ chối trước data disclosure và side effects.
+> Only subjects holding an entitled relationship/tenant membership with the resource receive the data; client-supplied IDs must never serve as proof of ownership. For out-of-scope resources, the API must deny prior to data disclosure or side effects.
 
 ### 9.2. Broken Function-Level Authorization
 
-Ẩn nút “Approve” trên giao diện không chặn client gửi `POST /v1/transfers/{id}/approve`. Review phải xác định quyền tại server cho action chứ không dựa vào visibility của UI.
+Hiding an "Approve" button in the UI does not stop clients from calling `POST /v1/transfers/{id}/approve`. Reviews must enforce action permissions server-side rather than relying on UI visibility.
 
-### 9.3. Policy enforcement ở đâu?
+### 9.3. Where Is Policy Enforced?
 
-Các điểm có thể bao gồm:
+Enforcement points may include:
 
-- API gateway: authentication và coarse scopes.
+- API gateway: authentication and coarse scopes.
 - Application/service: business authorization, ownership/state.
-- Database: tenant predicate/row-level security khi phù hợp.
-- Worker: trusted job authorization và re-evaluation.
-- Storage: object ACL, scoped download URL.
-- Third-party integration: credential privileges và business state.
+- Database: tenant predicates/row-level security where appropriate.
+- Worker: trusted job authorization and re-evaluation.
+- Storage: object ACLs, scoped download URLs.
+- Third-party integration: credential privileges and business state.
 
-Nếu chỉ có gateway, direct worker, batch, gRPC hoặc object store có thể bypass. Design review phải phân bổ controls theo **mọi đường có khả năng gây side effect hoặc disclosure**.
+Enforcing only at the gateway leaves direct workers, batches, gRPC, or object stores open to bypass. Design review must distribute controls across **all paths capable of causing side effects or disclosure**.
 
-## 10. Tenant isolation: đọc, tìm kiếm, export và cache
+## 10. Tenant Isolation: Reads, Searches, Exports, and Caches
 
-Multi-tenant API có nhiều điểm disclosure hơn endpoint `GET by ID`.
+Multi-tenant APIs have more disclosure points than `GET by ID` endpoints.
 
-| API pattern | Rủi ro | Design question |
+| API Pattern | Risk | Design Question |
 | --- | --- | --- |
-| `GET /reports/{id}` | BOLA | Resource tenant/owner được kiểm tra server-side? |
-| `GET /reports?tenant=X` | Filter manipulation | Tenant có lấy từ trusted entitlement? |
-| `GET /reports/count` | Metadata leak | Count/aggregation có tenant filter? |
-| `POST /reports/batch` | Một item vượt scope | Có per-item authorization/batch semantics? |
-| `POST /reports/exports` | Export PII | Purpose, action, fields và async enforcement? |
-| `GET /exports/{id}/download` | Ticket replay/cross-user | Binding, expiry, revocation và object ACL? |
-| `GET /analytics` | Aggregation leak | Data grouping có che tenant/PII? |
-| Cache `report:{id}` | Cross-user cache leak | Cache có authz binding/validation? |
-| Subscription `tenant-events` | Streaming leak | Subscribe và từng event có scope đúng? |
+| `GET /reports/{id}` | BOLA | Is resource tenant/owner verified server-side? |
+| `GET /reports?tenant=X` | Filter manipulation | Is tenant derived from trusted entitlements? |
+| `GET /reports/count` | Metadata leak | Do counts/aggregations enforce a tenant filter? |
+| `POST /reports/batch` | One item out of scope | Is there per-item authorization/batch semantics? |
+| `POST /reports/exports` | PII export | Purpose, action, fields, and async enforcement? |
+| `GET /exports/{id}/download` | Ticket replay/cross-user | Binding, expiry, revocation, and object ACL? |
+| `GET /analytics` | Aggregation leak | Does data grouping conceal tenants/PII? |
+| Cache `report:{id}` | Cross-user cache leak | Does cache have authz binding/validation? |
+| Subscription `tenant-events` | Streaming leak | Are subscriptions and individual events scoped properly? |
 
-### 10.1. Không tin tenant ID do client cung cấp
+### 10.1. Do Not Trust Client-Supplied Tenant IDs
 
-Một request có header `X-Tenant-ID` hoặc path tenant ID có thể dùng để chọn context, nhưng phải xác minh **đã được cấp quyền trên tenant đó**. Không tự suy từ string header thành quyền.
+A request with an `X-Tenant-ID` header or path tenant ID may select context, yet the backend must verify **the caller is entitled to that tenant**. Never infer authorization from a raw header string.
 
-### 10.2. Bulk operation và partial authorization
+### 10.2. Bulk Operations and Partial Authorization
 
-Thiết kế phải quy định: nếu 100 records gồm 99 thuộc tenant A và 1 thuộc B, API **all-or-nothing** hay cho phép partial trong scope? Cách nào cũng cần quyết định rõ, kết quả không tiết lộ record B, và không tạo unauthorized side effects.
+Designs must specify: if 100 records contain 99 from Tenant A and 1 from B, is the API **all-or-nothing** or partial within scope? Either way, make an explicit choice, ensure results disclose nothing about Record B, and avoid unauthorized side effects.
 
 ### 10.3. Caching
 
-Cache key chứa tenant chưa đủ nếu cùng tenant có nhiều roles/field permissions. Có thể cache raw data rồi áp dụng authorization khi trả, hoặc cache scoped data với policy-aware invalidation. Review cần kiểm tra **mức chia sẻ cache, token/permission revocation và versioning**.
+A cache key containing tenant alone is insufficient when the same tenant has multiple roles/field permissions. Either cache raw data and apply authorization upon retrieval, or cache scoped data with policy-aware invalidation. Reviews must verify **cache sharing granularity, token/permission revocation, and versioning**.
 
-## 11. Thiết kế REST contract: resource, method và semantics
+## 11. REST Contract Design: Resources, Methods, and Semantics
 
-Một API design review nên kiểm tra:
+An API design review should check:
 
-- Resource naming và operation intent.
-- Method safety/idempotency: `GET` không được tạo side effects nghiệp vụ; `PUT`/`DELETE` có semantics rõ; `POST` có thể cần idempotency.
-- Path/query/body parameters và quy tắc conflict/precedence.
-- Content types, size limits và supported encodings.
-- Schema validation và unknown field handling.
-- API versioning, deprecation và compatibility.
-- Pagination/filter/sort và query cost.
-- Response projection, sensitive fields và cache headers.
-- Error/status codes, retryability và correlation IDs.
-- Authz requirements cho mỗi action và alternative route.
+- Resource naming and operation intent.
+- Method safety/idempotency: `GET` must not cause business side effects; `PUT`/`DELETE` have clear semantics; `POST` may require idempotency.
+- Path/query/body parameters and conflict/precedence rules.
+- Content types, size limits, and supported encodings.
+- Schema validation and unknown-field handling.
+- API versioning, deprecation, and compatibility.
+- Pagination/filtering/sorting and query cost.
+- Response projections, sensitive fields, and cache headers.
+- Error/status codes, retryability, and correlation IDs.
+- Authz requirements for every action and alternate route.
 
-### 11.1. HTTP method không tự quyết định bảo mật
+### 11.1. HTTP Methods Do Not Guarantee Security
 
-`GET` được coi là safe method theo HTTP semantics, nhưng endpoint mang tên “get” vẫn có thể trigger payment hoặc thay status nếu thiết kế sai. Thiết kế phải nêu **effect thật** và hạn chế các hành động state-changing qua safe methods.
+`GET` is a safe method by HTTP semantics, yet an endpoint named "get" can still trigger payments or mutate status if misdesigned. Designs must declare **actual effects** and prevent state-changing actions over safe methods.
 
-### 11.2. Response error semantics
+### 11.2. Response Error Semantics
 
-- `401` thường cho authentication thiếu/không hợp lệ.
-- `403` thường cho authorization denied.
-- `404` có thể được dùng để không tiết lộ resource tồn tại theo policy.
-- `409` có thể cho business state/version conflict.
-- `429` cho rate limit.
-- `202` cho accepted asynchronous processing.
+- `401` typically for missing/invalid authentication.
+- `403` typically for denied authorization.
+- `404` may be used to hide resource existence per policy.
+- `409` for business state/version conflicts.
+- `429` for rate limits.
+- `202` for accepted asynchronous processing.
 
-Không áp đặt một status code duy nhất cho mọi system; phải đảm bảo API contract nhất quán và **không suy đoán resource existence qua lỗi**, không tạo side effects trước deny.
+Do not mandate one status code across every system; ensure the API contract is consistent, **prevents resource-existence inference via errors**, and produces no side effects before denial.
 
-### 11.3. Versioning không được làm sống lại lỗ hổng
+### 11.3. Versioning Must Not Resurrect Vulnerabilities
 
-Khi `/v2` thêm authorization mới, `/v1` vẫn chạy có thể còn lỗi. Review cần version inventory, compatibility, consumer migration, deprecation deadline và evidence cả đường cũ/đường mới trong kỳ hoạt động.
+When `/v2` adds new authorization, a still-running `/v1` may stay vulnerable. Reviews require a version inventory, compatibility rules, consumer migration, deprecation deadlines, and evidence covering both legacy and new paths while active.
 
-## 12. Request schema, validation và anti-injection
+## 12. Request Schemas, Validation, and Anti-Injection
 
-Review request schema theo:
+Review request schemas for:
 
-1. **Type & shape:** integer, decimals, enum, UUID, object nesting.
+1. **Type & shape:** integers, decimals, enums, UUIDs, object nesting.
 2. **Bounds:** length, count, file size, pagination, recursion depth.
-3. **Meaning:** state transitions, currency, amount, owner, tenant, date/zone.
-4. **Source trust:** field nào client được phép quyết định?
+3. **Meaning:** state transitions, currency, amount, owner, tenant, date/timezone.
+4. **Source trust:** which fields is the client allowed to set?
 5. **Normalization:** Unicode, paths, URLs, canonical representation.
-6. **Downstream sinks:** SQL, shell, template, LDAP, search, logs, redirects.
-7. **Unknown fields:** reject/ignore và compatibility implications.
-8. **Multipart/mixed content:** file type/magic, scanning, content disposition.
-9. **Error behavior:** không lộ internal parser/SQL stack.
-10. **Security tests:** boundary, invalid schema, tampered fields, attacker-controlled inputs.
+6. **Downstream sinks:** SQL, shell, templates, LDAP, search, logs, redirects.
+7. **Unknown fields:** reject/ignore and compatibility implications.
+8. **Multipart/mixed content:** file types/magic bytes, scanning, content disposition.
+9. **Error behavior:** never leak internal parser/SQL stacks.
+10. **Security tests:** boundaries, invalid schemas, tampered fields, attacker-controlled inputs.
 
-### 12.1. Input validation khác authorization
+### 12.1. Input Validation Differs from Authorization
 
-Một `tenantId` là UUID hợp lệ về cú pháp nhưng không chứng minh caller được truy cập tenant đó. `reportId` đúng định dạng vẫn có thể là ID của người khác.
+A `tenantId` that is a syntactically valid UUID does not prove the caller can access that tenant. A well-formed `reportId` can still belong to someone else.
 
-### 12.2. Mass assignment / overposting
+### 12.2. Mass Assignment / Overposting
 
-Nếu API nhận request body rồi map thẳng lên database entity, client có thể gửi `isAdmin`, `approved`, `ownerId`, `status` hoặc `tenantId`. Thiết kế phải **allowlist mutable fields theo action**, tách DTO/command schema và không cho client tự quyết định security-sensitive state.
+If an API binds request bodies directly onto database entities, clients can submit `isAdmin`, `approved`, `ownerId`, `status`, or `tenantId`. Designs must **allowlist mutable fields per action**, separate DTO/command schemas, and prevent clients from setting security-sensitive states.
 
-### 12.3. Query và injection
+### 12.3. Queries and Injection
 
-Parameterized SQL là control triển khai; ở cấp thiết kế yêu cầu không để client kiểm soát query language/identifier ngoài allowlist đã định nghĩa. Với sort/filter, cho phép field name trong danh sách cho phép và ràng buộc tenant ở tất cả query paths. Cần xét SSRF nếu API nhận URL; xem phần webhook/integrations.
+Parameterized SQL is an implementation control; at the design level, require that clients never control query languages/identifiers outside a defined allowlist. For sorting/filtering, permit only allowlisted field names and bind tenant scope across all query paths. Check SSRF if the API accepts URLs; see webhooks/integrations.
 
-### 12.4. File upload
+### 12.4. File Uploads
 
-Đặt giới hạn loại nội dung, kích thước, số file, thời gian xử lý, nơi lưu, tên/đường dẫn, AV/sandbox nếu risk yêu cầu, và quyền tải lại. Không tin filename/MIME do client tự khai làm căn cứ đủ.
+Set limits on content type, size, file count, processing duration, storage location, naming/paths, AV/sandboxing if risk warrants, and download permissions. Never trust client-supplied filenames or MIME types as sufficient proof.
 
-## 13. Response schema, dữ liệu nhạy cảm và privacy
+## 13. Response Schemas, Sensitive Data, and Privacy
 
-Thiết kế response phải hỏi **“caller có cần field này cho mục đích này không?”**.
+Response designs must ask **"does the caller need this field for this purpose?"**
 
-Ví dụ một DTO gồm:
+Example DTO:
 
 ```json
 {
@@ -454,34 +454,34 @@ Ví dụ một DTO gồm:
 }
 ```
 
-Nếu endpoint dành cho customer, `internalRiskNotes` có thể không được phép; nếu dành reconciliation, email/financial fields vẫn cần purpose/field-level policy. Không nên serialize nguyên entity rồi hy vọng @JsonIgnore bảo vệ mọi use case.
+If an endpoint serves customers, `internalRiskNotes` may be disallowed; if serving reconciliation, email/financial fields still require purpose/field-level policies. Avoid serializing whole entities hoping `@JsonIgnore` covers every use case.
 
-### 13.1. Data minimization
+### 13.1. Data Minimization
 
-Review phải xác định:
+Reviews must identify:
 
-- PII, financial, secret hoặc regulated data classes.
-- Field nào phục vụ chức năng, field nào chỉ internal.
-- Response types khác nhau theo actor/action.
-- Mask/redact và field projection rules.
-- Pagination/export/search có lộ nhiều hơn single-object API?
-- Caching/CDN, browser history, telemetry có giữ plaintext?
-- Retention/deletion, downstream processing và provider copies.
-- Cross-border/cross-tenant transfers khi có ràng buộc áp dụng.
+- PII, financial, secret, or regulated data classes.
+- Which fields serve functional purposes vs. internal-only fields.
+- Distinct response types per actor/action.
+- Masking/redaction and field projection rules.
+- Whether pagination/export/search exposes more than single-object APIs.
+- Whether caches/CDNs, browser history, or telemetry retain plaintext.
+- Retention/deletion, downstream processing, and provider copies.
+- Cross-border/cross-tenant transfers where restrictions apply.
 
-### 13.2. HTTP caching và data leakage
+### 13.2. HTTP Caching and Data Leakage
 
-Dữ liệu nhạy cảm có thể bị cache trong browser/proxy/CDN nếu headers và cache keys không phù hợp. API review phải chọn chính sách cache theo data class, auth context và threat model; không mặc định `Cache-Control: public` cho dữ liệu cá nhân hóa.
+Sensitive data can be cached in browsers/proxies/CDNs if headers and cache keys are misconfigured. API reviews must choose cache policies by data class, auth context, and threat model; never default to `Cache-Control: public` for personalized data.
 
-### 13.3. Error body không được là kho thông tin nội bộ
+### 13.3. Error Bodies Must Not Be Internal Data Dumps
 
-Không trả stack trace, SQL errors, internal URLs, token claims đầy đủ, key references nhạy cảm hoặc policy reasoning quá chi tiết. Dùng correlation ID và error code ổn định, giữ chi tiết kỹ thuật trong log được kiểm soát.
+Never return stack traces, SQL errors, internal URLs, full token claims, sensitive key references, or overly detailed policy reasoning. Use correlation IDs and stable error codes, keeping technical details inside controlled logs.
 
-## 14. API workflow, state machine và business invariants
+## 14. API Workflows, State Machines, and Business Invariants
 
-Các lỗ hổng nghiêm trọng có thể tồn tại dù authentication, TLS và schema đều tốt.
+Severe vulnerabilities can exist even when authentication, TLS, and schemas are solid.
 
-Ví dụ payment:
+Payment example:
 
 ```text
 DRAFT
@@ -491,61 +491,61 @@ DRAFT
   -> COMPLETED / FAILED / UNKNOWN
 ```
 
-Review cần mô tả:
+Reviews must describe:
 
-- Actor nào tạo từng transition?
-- Có thể tự approve không (maker–checker)?
-- Điều kiện amount/beneficiary có bị sửa sau approval?
-- Thao tác nào cần approval lại?
-- Khi request đến đồng thời, ai thắng?
-- Có thể gọi `execute` trên transfer đã hủy hoặc hoàn tất?
-- External provider timeout được diễn giải thế nào?
-- Callback có thay đổi trạng thái vượt quyền không?
-- Audit log nào chứng minh được việc chuyển trạng thái hợp lệ?
+- Which actor triggers each transition?
+- Can creators self-approve (maker–checker)?
+- Can amount/beneficiary terms change after approval?
+- Which edits require re-approval?
+- When concurrent requests arrive, who wins?
+- Can `execute` be called on a canceled or completed transfer?
+- How are external provider timeouts interpreted?
+- Can callbacks alter states beyond authorized transitions?
+- Which audit logs prove valid state transitions?
 
-### 14.1. Security invariant mẫu
+### 14.1. Sample Security Invariant
 
-> Một transfer chỉ có thể chuyển từ `PENDING_APPROVAL` sang `APPROVED` khi actor có quyền đúng tenant/limit, không là creator, và bản snapshot được duyệt khớp dữ liệu sẽ được execute.
+> A transfer can transition from `PENDING_APPROVAL` to `APPROVED` only when the actor holds permissions for the right tenant/limit, is not the creator, and the approved snapshot matches the data to be executed.
 
-### 14.2. State thuộc resource authorization
+### 14.2. State Belongs to Resource Authorization
 
-Permission `APPROVE_TRANSFER` không đủ nếu transfer đã `CANCELLED` hoặc reviewer muốn phê duyệt giao dịch vượt hạn mức. Authorization còn phụ thuộc **resource state, relationship và policy context**.
+Holding `APPROVE_TRANSFER` is insufficient if the transfer is already `CANCELLED` or the reviewer attempts to approve beyond their limit. Authorization also depends on **resource state, relationships, and policy context**.
 
-### 14.3. TOCTOU và concurrency
+### 14.3. TOCTOU and Concurrency
 
-Nếu API kiểm tra quyền/trạng thái rồi thực thi sau một khoảng thời gian mà không khóa hoặc kiểm tra lại, state có thể thay đổi. Thiết kế có thể dùng transaction, optimistic version, conditional update và state revalidation. Không mặc định thêm một `if` trong controller sẽ giải quyết race conditions.
+If an API checks privileges/state and executes later without locking or rechecking, state can change in between. Designs can use transactions, optimistic versioning, conditional updates, and state revalidation. Never assume adding an `if` statement in a controller solves race conditions.
 
-## 15. Idempotency, retries và double-processing
+## 15. Idempotency, Retries, and Double-Processing
 
-Một operation tạo side effect (payment, job export, role change) cần thiết kế cho retry.
+Operations producing side effects (payments, export jobs, role changes) must be designed for retries.
 
-### 15.1. Tại sao?
+### 15.1. Why?
 
-Client gửi `POST /transfers/{id}/execute`, server đã gửi payment nhưng mạng timeout trước response. Client retry; nếu không có idempotency và reconciliation, giao dịch có thể bị thực hiện hai lần.
+A client sends `POST /transfers/{id}/execute`; the server sends the payment, then the network times out before the response returns. The client retries; without idempotency and reconciliation, the transaction can execute twice.
 
-### 15.2. Questions cho API design review
+### 15.2. Questions for API Design Review
 
-- Client gửi idempotency key ở đâu và phạm vi gì?
-- Key gắn với subject, tenant, action và canonical payload?
-- Key trùng với payload khác được xử lý thế nào?
-- Duplicate requests đồng thời có atomic protection?
-- Key retention/TTL được quy định theo business risk?
-- Retry trả cùng result, in-progress status hay conflict?
-- Nếu external provider đã nhận nhưng response mất, làm sao lookup/reconcile?
-- Outbox/queue consumer có xử lý at-least-once và duplicate event?
-- “Exactly once” là **logical business guarantee có điều kiện** hay tuyên bố không chứng minh được?
+- Where does the client send the idempotency key, and what is its scope?
+- Is the key bound to subject, tenant, action, and canonical payload?
+- How is reusing the same key with a different payload handled?
+- Do concurrent duplicate requests have atomic protection?
+- Is key retention/TTL defined according to business risk?
+- Do retries return the original result, an in-progress status, or a conflict?
+- If the external provider accepted the request but the response was lost, how is it looked up/reconciled?
+- Do outbox/queue consumers handle at-least-once delivery and duplicate events?
+- Is "exactly once" a **conditional logical business guarantee** or an unproven claim?
 
-### 15.3. Requirement mẫu
+### 15.3. Sample Requirement
 
-> **API-IDEMP-001:** Lệnh execute payment phải nhận diện cùng một business intent theo một idempotency scope được xác minh; concurrent/replayed requests trong phạm vi đó không được tạo hơn một logical payment. Tình trạng không xác định ở provider phải được đối soát trước khi thử lại.
+> **API-IDEMP-001:** Payment execute commands must identify the same business intent within a verified idempotency scope; concurrent/replayed requests within that scope must never create more than one logical payment. Indeterminate provider states must be reconciled before retrying.
 
-### 15.4. Giao dịch phải có trạng thái UNKNOWN khi cần
+### 15.4. Transactions Must Support an UNKNOWN State When Needed
 
-`timeout` không chứng minh `payment failed`. Không dùng auto-retry mù chỉ vì HTTP status/error dễ diễn giải; thiết kế nên có trạng thái pending/unknown, reconciliation và audit.
+A `timeout` does not prove `payment failed`. Never blindly auto-retry solely because HTTP status/errors look retriable; designs need pending/unknown states, reconciliation, and auditing.
 
-## 16. Asynchronous API và job authorization
+## 16. Asynchronous APIs and Job Authorization
 
-Ví dụ `POST /reports/{id}/exports` trả `202 Accepted` với `jobId`; worker tạo file và trả download ticket.
+Example: `POST /reports/{id}/exports` returns `202 Accepted` with `jobId`; a worker generates the file and issues a download ticket.
 
 ```mermaid
 sequenceDiagram
@@ -571,197 +571,197 @@ sequenceDiagram
     API-->>U: Scoped result/ticket or denial
 ```
 
-### 16.1. Design questions
+### 16.1. Design Questions
 
-- Producer nào có thể enqueue?
-- Worker chứng minh producer/job authenticity ra sao?
-- Job chứa trusted authorization context nào, có TTL và integrity protection không?
-- Job đã tạo lúc user có quyền nhưng chạy sau revocation được xử lý thế nào?
-- Worker service identity có quyền đọc dữ liệu mọi tenant không?
-- Job ID có phải opaque và không cho enumeration không?
-- Status endpoint có tiết lộ PII/đối tượng tenant khác?
-- File/object được bảo vệ ở storage hay chỉ bằng URL frontend?
-- Ticket có expiry, scope và revocation semantics rõ không?
-- Retry, crash, DLQ replay có tạo duplicate files hoặc external effects không?
-- Khi deny trước enqueue, có chắc không tạo job/object không?
+- Which producers can enqueue jobs?
+- How does the worker verify producer/job authenticity?
+- Which trusted authorization context does the job hold, and does it have TTL and integrity protection?
+- How is a job created while authorized handled if executed after revocation?
+- Does the worker service identity hold permissions to read all tenants' data?
+- Are job IDs opaque and immune to enumeration?
+- Do status endpoints leak PII/other tenants' objects?
+- Are files/objects protected at storage rather than merely via frontend URLs?
+- Do tickets carry clear expiry, scope, and revocation semantics?
+- Can retries, crashes, or DLQ replays produce duplicate files or external effects?
+- When denied prior to enqueueing, is it guaranteed no job/object is created?
 
-### 16.2. Confused deputy
+### 16.2. Confused Deputy
 
-Một worker với database quyền rộng có thể bị lợi dụng nếu caller kiểm soát `tenantId` hoặc `objectKey` trong job. Requirement phải ràng buộc **delegation context**, trusted producer, authorization khi thực thi và least privilege tại storage/database.
+A worker with broad database rights can be abused if callers control `tenantId` or `objectKey` in jobs. Requirements must enforce **delegation context**, trusted producers, execution-time authorization, and least privilege at storage/databases.
 
-## 17. Webhook/callback và external integrations
+## 17. Webhooks/Callbacks and External Integrations
 
-Webhook là **inbound API từ bên ngoài**, không được tin chỉ vì partner có tên tuổi.
+Webhooks are **inbound APIs from external parties** and must never be trusted merely because a partner is well-known.
 
-### 17.1. Threat scenarios
+### 17.1. Threat Scenarios
 
-- Attacker giả mạo event “payment completed”.
-- Event cũ bị replay để tái kích hoạt business state.
-- Endpoint webhook bị flood.
-- Partner key bị compromise và chưa rotate.
-- Webhook payload khai báo tenant/transaction không khớp resource.
-- Redirect/URL callback bị lợi dụng cho SSRF.
-- Timing/race giữa callback và internal state.
-- Thiếu reconciliation nếu webhook delivery thất bại.
+- Attacker forges a "payment completed" event.
+- Old event replayed to re-trigger a business state.
+- Webhook endpoint flooded.
+- Partner key compromised and unrotated.
+- Webhook payload asserts a tenant/transaction mismatching the resource.
+- Callback URL/redirects abused for SSRF.
+- Timing/races between callbacks and internal state.
+- Missing reconciliation when webhook delivery fails.
 
-### 17.2. Thiết kế xác minh nguồn
+### 17.2. Designing Origin Verification
 
-Có thể áp dụng signature/HMAC trên **exact request bytes theo provider contract**, timestamp/nonce/delivery ID, integrity, key rotation, body size limit và replay cache. Không tự suy một “chữ ký đúng” chứng minh event hợp lệ về **business state**; vẫn cần đối chiếu transaction ID, tenant, amount, currency và expected transition.
+Apply signature/HMAC verification over **exact request bytes per provider contract**, timestamp/nonce/delivery IDs, integrity, key rotation, body size limits, and replay caches. Never infer a "valid signature" proves the event is valid for **business state**; still reconcile transaction ID, tenant, amount, currency, and expected state transition.
 
-### 17.3. HMAC và key management
+### 17.3. HMAC and Key Management
 
-HMAC chỉ xác minh bên có shared secret, không phân biệt hai bên cùng giữ key là ai. Cần bảo vệ secret, rotation, per-provider segregation, error handling và logs không lộ key. Nếu provider dùng asymmetric signature, cần trust root/key rollover đúng.
+HMAC verifies only possession of a shared secret, without distinguishing which party holding the key sent it. Protect secrets, rotation, per-provider segregation, error handling, and logs that avoid leaking keys. If providers use asymmetric signatures, handle trust roots and key rollovers properly.
 
-### 17.4. Outbound SSRF và egress
+### 17.4. Outbound SSRF and Egress
 
-API cho khách hàng cấu hình webhook destination cần policy về scheme, host, ports, redirects, DNS resolution, private/link-local/metadata endpoints, network egress, credentials và revalidation. Không chỉ dùng regex “URL bắt đầu với https” làm defense. Với hệ thống cho phép URLs tùy chọn, nên kết hợp application checks và network-level egress restrictions.
+APIs letting customers configure webhook destinations require policies on schemes, hosts, ports, redirects, DNS resolution, private/link-local/metadata endpoints, network egress, credentials, and revalidation. Never rely solely on regex checks like "URL starts with https" as defense. For user-configurable URLs, combine application checks with network-level egress restrictions.
 
-## 18. Transport security, network boundaries và API exposure
+## 18. Transport Security, Network Boundaries, and API Exposure
 
-- TLS tại public endpoints theo baseline được duyệt.
-- Hostname/certificate chain validation cho outbound calls.
-- mTLS/workload identity ở service-to-service khi risk yêu cầu.
-- Không truyền access tokens qua URL/query/log.
-- Không tự động fallback từ secure connection sang plaintext.
-- Bảo vệ private keys/secrets và vòng đời rotation.
-- Kiểm soát gateway → backend, proxy → service và multi-region hops.
-- Cấu hình forwarded headers, trusted proxies và client IP parsing đúng.
-- API nội bộ/admin không được public chỉ vì route chưa document.
-- Network policy/egress restrictions hạn chế blast radius.
+- TLS on public endpoints per approved baseline.
+- Hostname/certificate chain validation for outbound calls.
+- mTLS/workload identity for service-to-service where risk warrants.
+- Never pass access tokens in URLs/queries/logs.
+- Never silently downgrade from secure connections to plaintext.
+- Protect private keys/secrets and rotation lifecycles.
+- Govern gateway → backend, proxy → service, and multi-region hops.
+- Configure forwarded headers, trusted proxies, and client IP parsing accurately.
+- Internal/admin APIs must never be exposed publicly just because routes are undocumented.
+- Network policies/egress restrictions limit blast radius.
 
-### 18.1. CORS không phải authorization
+### 18.1. CORS Is Not Authorization
 
-CORS là cơ chế browser kiểm soát cross-origin web requests; một non-browser client vẫn có thể gửi request trực tiếp. Không dùng CORS allowlist để thay authentication/authorization. Nếu dùng credentialed CORS, phải đánh giá allowed origins, credentials, browser behavior và caching.
+CORS is a browser mechanism governing cross-origin web requests; non-browser clients can still send requests directly. Never use CORS allowlists as a substitute for authentication/authorization. When using credentialed CORS, review allowed origins, credentials, browser behaviors, and caching.
 
-### 18.2. API gateway không bảo đảm object permissions
+### 18.2. API Gateways Do Not Guarantee Object Permissions
 
-Gateway có thể kiểm tra token và coarse scopes, nhưng không biết chính xác report thuộc tenant nào. Thiết kế cần authorization có **resource context** tại layer phù hợp, cộng data query/worker/storage controls.
+Gateways can check tokens and coarse scopes, yet do not know which tenant owns a specific report. Designs require **resource-context** authorization at the proper layer, plus data-query/worker/storage controls.
 
-### 18.3. Proxy trust và client IP
+### 18.3. Proxy Trust and Client IP
 
-Không tin `X-Forwarded-For` hoặc `Forwarded` do client tự gửi nếu không có trusted proxy chain và sanitize rõ. Đặc biệt khi dùng IP cho quotas/risk decisions, nguồn client IP phải được xác định đáng tin.
+Never trust client-sent `X-Forwarded-For` or `Forwarded` headers without a trusted proxy chain and explicit sanitization. Especially when IP drives quotas or risk decisions, client IP sources must be trustworthy.
 
-## 19. Rate limiting, quotas và chống resource exhaustion
+## 19. Rate Limiting, Quotas, and Preventing Resource Exhaustion
 
-Rate limiting không chỉ là cấu hình “100 requests/giây”.
+Rate limiting is more than configuring "100 requests/second."
 
-Review cần trả lời:
+Reviews must answer:
 
-- Giới hạn theo **user, client, tenant, IP, token, endpoint hay business resource**?
-- Có nhiều keys khi distributed/rotating IP không?
-- Request nào tiêu tốn nhiều CPU, database, KMS, provider quota hoặc tiền?
-- Bulk/export/search/pagination có bound chặt không?
-- GraphQL queries có depth/complexity/cost limits?
-- Một account có thể tạo vô hạn async jobs không?
-- Quotas được chia giữa tenants/partners như thế nào?
-- `429` có Retry-After và backoff hợp lý?
-- Các legitimate high-volume workflows được phục vụ an toàn thế nào?
-- Mức rate limit có thể bị bypass qua multiple nodes/regions?
-- Rate limit được giám sát và phân biệt với authorization?
+- Are limits scoped per **user, client, tenant, IP, token, endpoint, or business resource**?
+- Can distributed/rotating IPs span multiple keys?
+- Which requests consume heavy CPU, database, KMS, provider quotas, or cost?
+- Are bulk/export/search/pagination operations tightly bounded?
+- Do GraphQL queries enforce depth/complexity/cost limits?
+- Can one account spawn unlimited async jobs?
+- How are quotas partitioned across tenants/partners?
+- Do `429` responses carry sensible Retry-After and backoff?
+- How are legitimate high-volume workflows safely accommodated?
+- Can rate limits be bypassed across multiple nodes/regions?
+- Are rate limits monitored and kept distinct from authorization?
 
-### 19.1. Quota không tự giải quyết BOLA
+### 19.1. Quotas Do Not Solve BOLA
 
-Giới hạn số request có thể giảm blast radius nhưng không biến truy cập trái quyền thành hợp lệ. Deny đối tượng không có quyền vẫn phải được kiểm tra ngay cả khi caller chưa vượt quota.
+Limiting request counts shrinks blast radius but does not legitimize unauthorized access. Denying unauthorized objects must still execute even when callers remain well below quota.
 
-### 19.2. Resource cost là một phần của API contract
+### 19.2. Resource Cost Is Part of the API Contract
 
-Nếu client gửi `pageSize=1000000` hoặc GraphQL nested query sâu, hệ thống có thể quá tải. Thiết kế cần upper bounds, cost accounting, pagination/safe defaults và quotas dựa rủi ro.
+If clients send `pageSize=1000000` or deeply nested GraphQL queries, systems can overload. Designs need upper bounds, cost accounting, safe pagination defaults, and risk-based quotas.
 
-## 20. Error handling, failure modes và tính nhất quán
+## 20. Error Handling, Failure Modes, and Consistency
 
-| Failure scenario | Rủi ro | Thiết kế/điều kiện nghiệm thu |
+| Failure Scenario | Risk | Design / Acceptance Criterion |
 | --- | --- | --- |
-| IdP không sẵn sàng | Chấp nhận identity không xác minh | Không cấp quyền mới mặc định |
-| Policy engine timeout | API fail open | Deny/restricted mode theo risk |
-| DB timeout sau update | Client retry trùng | Idempotency và transaction outcome reconciliation |
-| Provider trả timeout | Payment có thể đã chạy | UNKNOWN state/lookup thay vì blind retry |
-| Broker duplicate event | Worker lặp side effects | Deduplication và invariant tests |
-| Export storage lỗi | URL/file partial có thể lộ | Không publish incomplete artifact |
-| Signed URL hết hạn | Download behavior không rõ | Expiry/refresh qua authorization |
-| Attribute/cache stale | Role/tenant đã đổi | Revocation bounds và version-aware invalidation |
-| Certificate hết hạn | Service ngắt hoặc bypass TLS | Renewal, alert và reject invalid trust |
-| Audit pipeline hỏng | Mất chứng cứ | Alert/gap record/buffering theo policy |
-| Một region chạy policy cũ | Quyền không nhất quán | Drift detection và staged rollout |
-| Data schema migration lỗi | Resource ownership lệch | Backward/forward compatible validations |
+| IdP unavailable | Accepting unverified identities | No new privileges granted by default |
+| Policy engine timeout | API fails open | Deny/restricted mode per risk |
+| DB timeout after update | Duplicate client retries | Idempotency and transaction outcome reconciliation |
+| Provider returns timeout | Payment may have run | UNKNOWN state/lookup instead of blind retry |
+| Broker duplicate event | Worker repeats side effects | Deduplication and invariant tests |
+| Export storage fails | Partial URL/file leaks | Never publish incomplete artifacts |
+| Signed URL expires | Ambiguous download behavior | Expiry/refresh via authorization |
+| Stale attributes/cache | Changed roles/tenants | Revocation bounds and version-aware invalidation |
+| Expired certificate | Outage or TLS bypass | Renewal, alerts, and reject invalid trust |
+| Audit pipeline breaks | Loss of evidence | Alerts/gap records/buffering per policy |
+| One region runs old policy | Inconsistent permissions | Drift detection and staged rollouts |
+| Data schema migration fails | Ownership mismatch | Backward/forward-compatible validations |
 
-### 20.1. “Fail closed” vẫn cần xem availability
+### 20.1. "Fail Closed" Still Requires Considering Availability
 
-Với payment/PII export hoặc privileged operations, không thể xác minh điều kiện bắt buộc thì thường không được cho phép. Với public metadata có thể tồn tại restricted mode được duyệt. Review nên nêu **điều kiện, business impact, owner và test**, không gắn cùng một fallback cho mọi operation.
+For payment/PII exports or privileged actions, inability to verify mandatory conditions typically prohibits execution. For public metadata, an approved restricted mode may exist. Reviews should state **conditions, business impact, owners, and tests**, rather than applying one fallback blindly to all operations.
 
-### 20.2. Retry contracts
+### 20.2. Retry Contracts
 
-Trình bày rõ actions nào client được retry, status nào retryable, idempotency scope, backoff/jitter, deadline và những tình huống phải đối soát. HTTP 500/503/timeout không tự cho biết server chưa thực hiện side effect.
+Clearly specify which actions clients may retry, retryable statuses, idempotency scope, backoff/jitter, deadlines, and situations requiring reconciliation. HTTP 500/503/timeout does not prove the server did not execute side effects.
 
-## 21. Logging, audit và khả năng điều tra
+## 21. Logging, Auditing, and Investigation Readiness
 
-API cần tạo evidence đủ để giải thích **ai muốn làm gì trên resource nào, policy quyết định gì và kết quả thực thi ra sao**.
+APIs must generate sufficient evidence to explain **who intended to do what on which resource, what policy decided, and what execution outcome occurred**.
 
-Các metadata hữu ích:
+Useful metadata:
 
-- Correlation/request ID và trace context.
-- Subject reference (opaque ID) và client/workload identity.
-- Action, resource type và opaque resource reference.
-- Tenant reference nếu phù hợp và được bảo vệ.
+- Correlation/request ID and trace context.
+- Subject reference (opaque ID) and client/workload identity.
+- Action, resource type, and opaque resource reference.
+- Tenant reference where applicable and protected.
 - Policy ID/version, decision, reason code.
-- Authentication class/method khi cần, không phải raw credential.
-- Enforcement outcome và side effect/job reference.
+- Authentication class/method when needed—never raw credentials.
+- Enforcement outcome and side-effect/job reference.
 - Status code, latency, error category.
 - Timestamp/region/environment/build ID.
 - Approved emergency/exception reference.
 
-### 21.1. Không ghi dữ liệu bí mật để “đủ audit”
+### 21.1. Never Log Confidential Data to "Complete Audits"
 
-Không ghi raw JWT, cookie, password, API key, private key, payment payload, customer contact hoặc body PII vào logs theo mặc định. Ghi metadata tối thiểu có giá trị chứng minh, redaction và access controls.
+Never log raw JWTs, cookies, passwords, API keys, private keys, payment payloads, customer contacts, or PII bodies by default. Log minimal evidence-worthy metadata with redaction and access controls.
 
-### 21.2. Decision không đồng nghĩa enforcement
+### 21.2. Decision Does Not Equal Enforcement
 
-Log “Policy Engine: DENY” có thể đúng nhưng worker đã tạo file trước khi nhận decision. Để chứng minh cần **decision + enforcement + resource state**. API design review nên đặt yêu cầu telemetry tại điểm tạo side effects.
+A log entry "Policy Engine: DENY" may be true even though a worker created the file before receiving the decision. Proof requires **decision + enforcement + resource state**. API design reviews should place telemetry requirements at side-effect execution points.
 
-### 21.3. Audit event provenance
+### 21.3. Audit Event Provenance
 
-Audit logs cần retention, integrity/immutability phù hợp, timestamp/source, access control và gap detection. Nếu nhân viên có quyền sửa policy đồng thời xóa audit logs, assurance yếu ngay cả khi API response đúng.
+Audit logs require appropriate retention, integrity/immutability, timestamps/sources, access control, and gap detection. If staff authorized to edit policies can also delete audit logs, assurance is weak even when API responses look right.
 
-## 22. Quản trị API versions, dependencies và vòng đời contract
+## 22. Governing API Versions, Dependencies, and Contract Lifecycles
 
-Một API hoạt động nhiều năm cần review khả năng thay đổi mà không tạo cửa hậu.
+An API operating over years needs reviews of how it evolves without opening backdoors.
 
-- **Versioning:** cùng một requirement được enforce cho versions còn hỗ trợ.
-- **Deprecation:** sunset/consumer migration và khả năng chặn route cũ.
-- **Schema compatibility:** tránh client gửi field mới điều khiển security state ngoài schema cũ.
-- **Generated SDK:** credentials và retry behavior của SDK không làm lộ token hoặc duplicate action.
-- **Documentation:** OpenAPI/AsyncAPI cần mô tả authentication, errors và sensitivity, nhưng không để documentation tự trở thành bằng chứng runtime.
-- **Feature flags:** không mở route/skip auth trong production do fallback.
-- **Test contracts:** consumer-driven contract tests phải đi cùng security tests.
-- **Dependencies:** API gateway plugins, serializers, auth libraries, brokers và SDK có version/support status.
-- **Policy ownership:** ai approve thay scopes, audience, tenant boundaries và data fields?
+- **Versioning:** enforce equivalent requirements across all supported versions.
+- **Deprecation:** sunsetting/consumer migration and capability to block legacy routes.
+- **Schema compatibility:** prevent clients from sending new fields controlling security state outside older schemas.
+- **Generated SDKs:** SDK credentials and retry behavior must not leak tokens or duplicate actions.
+- **Documentation:** OpenAPI/AsyncAPI should describe auth, errors, and sensitivity, without treating docs as runtime proof.
+- **Feature flags:** never open routes/skip auth in production via fallback defaults.
+- **Test contracts:** consumer-driven contract tests must pair with security tests.
+- **Dependencies:** API gateway plugins, serializers, auth libraries, brokers, and SDKs must track versions/support status.
+- **Policy ownership:** who approves changes to scopes, audiences, tenant boundaries, and data fields?
 
-### 22.1. Backward compatibility không biện minh giữ đường trái quyền
+### 22.1. Backward Compatibility Does Not Justify Keeping Unauthorized Paths
 
-Nếu client cũ không cung cấp credential đủ mạnh, cần migration plan, restricted capability hoặc termination theo risk decision. “Không thể breaking change” không là lý do tự bỏ authorization.
+If legacy clients cannot supply strong enough credentials, build a migration plan, restricted capability, or termination per risk decision. "Cannot make a breaking change" is never grounds to drop authorization.
 
-### 22.2. Managed gateway và shared responsibility
+### 22.2. Managed Gateways and Shared Responsibility
 
-Gateway/cloud provider có thể hỗ trợ TLS, rate limiting, token validation và logs. Nhưng tổ chức vẫn chịu trách nhiệm **đặc tả object-level access, tenant scopes, API data handling, worker authorization và policy wiring**. Provider attestation không tự chứng minh custom policies trong tenant đã được cấu hình đúng.
+Gateways/cloud providers can assist with TLS, rate limiting, token validation, and logs. Yet the organization remains responsible for **specifying object-level access, tenant scopes, API data handling, worker authorization, and policy wiring**. Provider attestations do not prove tenant-specific custom policies are configured correctly.
 
-## 23. GraphQL: review schema, resolver và query cost
+## 23. GraphQL: Reviewing Schemas, Resolvers, and Query Costs
 
-GraphQL đưa nhiều thao tác vào một endpoint và cho phép client chọn fields/nested relationships. Điều này mở rộng bề mặt đánh giá so với API REST với response cố định.
+GraphQL consolidates many operations behind one endpoint and lets clients select fields/nested relationships. This widens the evaluation surface compared with fixed-response REST APIs.
 
-### 23.1. Những câu hỏi đặc thù
+### 23.1. Specific Questions
 
-- API có phân biệt operations `query`, `mutation` và `subscription` không?
-- Mỗi **resolver** có đánh giá authorization theo object/action, kể cả nested fields?
-- Parent object được xem không đồng nghĩa children đều được phép.
-- Có giới hạn query depth, breadth, aliases, complexity, pagination và execution cost?
-- Input queries có thể tạo N+1 DB calls hoặc fan-out tới provider?
-- Introspection/schema discovery có policy phù hợp environment/use case?
-- Batching/persisted queries có giới hạn, audit và authorization?
-- Error extensions có lộ stack, resolver paths, schema/private fields không?
-- Federation schema/gateway có vượt tenant boundary ở downstream services?
-- Subscription có kiểm tra quyền khi đăng ký và khi emit events?
-- Có phân biệt authenticated client với object-level permission ở từng resolver không?
+- Does the API separate `query`, `mutation`, and `subscription` operations?
+- Does each **resolver** evaluate object/action authorization, including nested fields?
+- Viewing a parent object does not mean all child fields/objects are permitted.
+- Are query depth, breadth, aliases, complexity, pagination, and execution cost bounded?
+- Can input queries trigger N+1 DB calls or fan-out to providers?
+- Does introspection/schema discovery align with environment/use-case policies?
+- Do batching/persisted queries enforce limits, auditing, and authorization?
+- Can error extensions leak stack traces, resolver paths, schemas, or private fields?
+- Can federated schemas/gateways cross tenant boundaries at downstream services?
+- Do subscriptions enforce permissions both at subscribe time and when emitting events?
+- Is client authentication distinguished from per-resolver object-level permissions?
 
-### 23.2. Ví dụ object-level authz
+### 23.2. Object-Level Authz Example
 
 ```graphql
 query {
@@ -774,53 +774,53 @@ query {
 }
 ```
 
-Ngay cả khi caller được xem report status, họ có thể không được đọc `customer.email`. Review phải yêu cầu **field-level policy tại resolver và data access**; không dựa vào việc UI thông thường không chọn field này.
+Even when callers may view report status, they may lack permission to read `customer.email`. Reviews must require **field-level policies at resolvers and data access**, rather than relying on regular UI queries omitting that field.
 
-### 23.3. Deep nesting và DoS
+### 23.3. Deep Nesting and DoS
 
-Một GraphQL query sâu có thể kích hoạt nhiều DB/service calls. Design review yêu cầu budget/cost model, maximum nesting/pagination, concurrency, timeouts và resource isolation theo tenant/client. Tắt introspection có thể giảm schema discovery ở một số bối cảnh nhưng **không thay authorization hay query-cost controls**.
+A deeply nested GraphQL query can trigger numerous DB/service calls. Design review requires budget/cost models, maximum nesting/pagination, concurrency limits, timeouts, and per-tenant/client resource isolation. Disabling introspection reduces schema discovery in some contexts, yet **does not replace authorization or query-cost controls**.
 
-## 24. gRPC, WebSocket và streaming API
+## 24. gRPC, WebSockets, and Streaming APIs
 
 ### 24.1. gRPC
 
-Review cần kiểm tra:
+Reviews must verify:
 
-- Identity và authorization metadata ở mỗi RPC, không chỉ initial connection.
-- mTLS/peer identity nếu dùng, cùng method-level/resource-level policy.
-- Unary khác streaming: mỗi stream có quyền gì, có thể tiếp tục sau revoke không?
-- Protobuf schema evolution, defaults, unknown fields, enum handling.
-- Message size, stream limits, deadlines, cancellation và backpressure.
-- Error mapping có lộ metadata/sensitive info không?
-- Reflection service có exposure policy phù hợp?
-- Client/server interceptors có thực sự chạy trên mọi protected methods?
-- Retry semantics theo idempotency và deadlines.
+- Identity and authorization metadata on every RPC, not just initial connections.
+- mTLS/peer identity where used, combined with method-level/resource-level policies.
+- Unary vs. streaming: what permissions govern each stream, and can streams continue post-revocation?
+- Protobuf schema evolution, defaults, unknown fields, and enum handling.
+- Message sizes, stream limits, deadlines, cancellation, and backpressure.
+- Whether error mappings expose metadata/sensitive info.
+- Whether reflection services follow proper exposure policies.
+- Whether client/server interceptors genuinely execute on all protected methods.
+- Retry semantics aligned with idempotency and deadlines.
 
-Một gRPC channel được xác thực không đồng nghĩa mọi RPC sau đó được phép truy cập mọi tenant.
+An authenticated gRPC channel does not automatically grant subsequent RPCs access to every tenant.
 
-### 24.2. WebSocket và server-sent events
+### 24.2. WebSocket and Server-Sent Events
 
-Một kết nối thành công là **session admission**, không cấp quyền vô hạn cho mọi message/topic.
+A successful handshake is **session admission**, not unlimited permission across all messages/topics.
 
-Yêu cầu cần nêu:
+Requirements must specify:
 
-- Ai được subscribe/publish topic nào?
-- Có kiểm tra resource scope khi nhận mỗi command và khi phát event?
-- Tenant/channel IDs trong message có được xác minh server-side?
-- Quyền thay đổi trong khi kết nối kéo dài xử lý thế nào?
-- Có giới hạn message size, tần suất, fan-out và buffer?
-- Reconnection và token expiration/rotation semantics?
-- Có chống cross-tenant event leakage khi dùng broker chung?
+- Who can subscribe/publish to which topic?
+- Is resource scope checked on each incoming command and each emitted event?
+- Are tenant/channel IDs inside messages verified server-side?
+- How are permission changes handled during long-lived connections?
+- Are message sizes, frequencies, fan-out, and buffers bounded?
+- What are reconnection and token expiration/rotation semantics?
+- Is cross-tenant event leakage prevented on shared brokers?
 
-### 24.3. Async event schema review
+### 24.3. Async Event Schema Review
 
-Event mang dữ liệu mật cần fields/provenance đủ để consumer xác minh nguồn và purpose, đồng thời hạn chế PII. Một message queue không phải trusted authorization boundary chỉ vì broker nằm trong cluster.
+Events carrying confidential data require sufficient fields/provenance for consumers to verify origin and purpose while minimizing PII. A message queue is not a trusted authorization boundary merely because the broker runs inside the cluster.
 
-## 25. OpenAPI: đặc tả contract để review và test
+## 25. OpenAPI: Specifying Contracts for Review and Testing
 
-Một contract machine-readable giúp reviewer và QA nhìn rõ entry points, HTTP semantics, authentication schema, body/response, status/error semantics. Tuy nhiên, OpenAPI không tự biểu đạt trọn vẹn object-level business policies; cần bổ sung requirement IDs, policy matrix và acceptance tests.
+A machine-readable contract helps reviewers and QA clearly inspect entry points, HTTP semantics, authentication schemes, bodies/responses, and status/error semantics. However, OpenAPI cannot fully express object-level business policies; supplement it with requirement IDs, policy matrices, and acceptance tests.
 
-### 25.1. Ví dụ OpenAPI rút gọn cho export report
+### 25.1. Abbreviated OpenAPI Example for Report Export
 
 ```yaml
 openapi: 3.1.0
@@ -911,37 +911,37 @@ components:
       bearerFormat: JWT
 ```
 
-Đây là **API contract minh họa**, dùng domain giả, không phải production configuration. `bearerFormat: JWT` chỉ mang tính mô tả; resource server vẫn phải xác minh token thực tế và quyết định authorization. Enum `purpose` từ client chỉ biểu đạt requested purpose, không tự chứng minh purpose đã được phê duyệt.
+This is an **illustrative API contract** using a fictional domain, not a production configuration. `bearerFormat: JWT` is descriptive only; the resource server must still validate actual tokens and make authorization decisions. The `purpose` enum from the client indicates only the requested purpose, not proof that the purpose is approved.
 
-### 25.2. Điều OpenAPI không tự chứng minh
+### 25.2. What OpenAPI Does Not Prove on Its Own
 
-- Token có đúng issuer/audience/expiry/signature không?
-- Resource thuộc đúng tenant, owner, purpose và state không?
-- Idempotency key có lưu/kiểm soát atomically hay không?
-- Permission được revoke có tác dụng với worker và ticket không?
-- File tạo ra có được bảo vệ ở object storage không?
-- Error body có tiết lộ data qua implementation không?
-- Endpoint legacy có hành vi tương tự không?
-- Contract có khớp runtime build/policy revision không?
+- Whether tokens have valid issuer/audience/expiry/signature.
+- Whether resources belong to the right tenant, owner, purpose, and state.
+- Whether idempotency keys are stored/checked atomically.
+- Whether revoked permissions affect workers and tickets.
+- Whether generated files are protected in object storage.
+- Whether error bodies leak data through implementation defects.
+- Whether legacy endpoints share equivalent behavior.
+- Whether the contract matches the running build/policy revision.
 
-Review phải chuyển mô tả hợp đồng thành **requirements và evidence plan**, không chỉ chạy linter.
+Reviews must convert contract descriptions into **requirements and evidence plans**, rather than merely running linters.
 
-### 25.3. Contract review checklist
+### 25.3. Contract Review Checklist
 
-- [ ] Operation ID duy nhất, owner và data classification rõ?
-- [ ] Có authentication scheme hợp lệ và public routes được đánh dấu chủ đích?
-- [ ] Mỗi operation có authorization requirement ID?
-- [ ] Request schema có limits, allowed fields và unknown-field behavior?
-- [ ] Response chỉ chứa fields được phép theo action?
-- [ ] Có async/idempotency/retry/error semantics khi có side effects?
-- [ ] Có rate limiting/cost bounds cho paths đắt?
-- [ ] Có deprecation/versioning và backward-compatibility policy?
-- [ ] Có alternate paths, worker/webhook/object access được map?
-- [ ] Có acceptance tests cho misuse và dependency failures?
+- [ ] Unique operation IDs, clear owners, and data classifications?
+- [ ] Valid authentication schemes and public routes intentionally marked?
+- [ ] Every operation linked to an authorization requirement ID?
+- [ ] Request schemas enforce bounds, allowed fields, and unknown-field behavior?
+- [ ] Responses include only action-permitted fields?
+- [ ] Async/idempotency/retry/error semantics specified when side effects exist?
+- [ ] Rate limiting/cost bounds defined for expensive paths?
+- [ ] Deprecation/versioning and backward-compatibility policies defined?
+- [ ] Alternate paths, workers/webhooks/object access mapped?
+- [ ] Acceptance tests defined for misuse and dependency failures?
 
-## 26. Security Design Review workflow cho API
+## 26. Security Design Review Workflow for APIs
 
-Quy trình theo risk và evidence:
+Risk- and evidence-based workflow:
 
 ```mermaid
 flowchart TD
@@ -959,172 +959,172 @@ flowchart TD
     E -. "Change trigger" .-> I
 ```
 
-### 26.1. Stage 1 — Intake và triage
+### 26.1. Stage 1 — Intake and Triage
 
-Input nên có:
+Inputs should include:
 
-- API owner và business use case.
-- Người dùng/workload/third parties.
-- Assets, data classification và operation list.
-- Proposed OpenAPI/AsyncAPI/GraphQL/gRPC schema.
-- Existing threat model/architecture nếu có.
-- New trust boundaries và dependencies.
-- Security-relevant changes compared with current version.
-- Mức impact và release schedule.
-- Existing security requirements, risk owners và exceptions.
+- API owner and business use case.
+- Users/workloads/third parties.
+- Assets, data classifications, and operation list.
+- Proposed OpenAPI/AsyncAPI/GraphQL/gRPC schemas.
+- Existing threat models/architectures if available.
+- New trust boundaries and dependencies.
+- Security-relevant changes compared with the current version.
+- Impact level and release schedule.
+- Existing security requirements, risk owners, and exceptions.
 
-Triage mức rủi ro theo exposure, impact, novelty và uncertainty, không dựa chủ yếu vào LOC hoặc số endpoints.
+Triage risk by exposure, impact, novelty, and uncertainty—not primarily by LOC or endpoint counts.
 
-### 26.2. Stage 2 — Review cuộc tấn công khả dĩ
+### 26.2. Stage 2 — Review Plausible Attacks
 
-Cho từng operation, hỏi:
+For each operation, ask:
 
-1. Ai được phép và **ai không**?
-2. Resource nào, owner/tenant nào?
-3. Nếu client đổi ID, action, role, amount, source/destination?
-4. Nếu bypass gateway qua internal port, storage URL hoặc worker?
-5. Nếu access token bị lộ hoặc credential đã revoke?
-6. Nếu gọi lại, gọi đồng thời hoặc sai thứ tự?
-7. Nếu callback giả, chậm hoặc duplicate?
-8. Nếu request rất lớn, nested hoặc gây expensive query?
-9. Nếu dependency hỏng giữa state transitions?
-10. Nếu log/cache/error/response tiết lộ dữ liệu?
+1. Who is allowed and **who is not**?
+2. Which resource, and which owner/tenant?
+3. What if the client alters ID, action, role, amount, or source/destination?
+4. What if callers bypass the gateway via internal ports, storage URLs, or workers?
+5. What if an access token is exposed or credentials are revoked?
+6. What if requests repeat, arrive concurrently, or arrive out of order?
+7. What if callbacks are forged, delayed, or duplicated?
+8. What if requests are huge, deeply nested, or trigger expensive queries?
+9. What if dependencies fail mid-state-transition?
+10. What if logs/caches/errors/responses leak data?
 
-### 26.3. Stage 3 — Review controls và trade-offs
+### 26.3. Stage 3 — Review Controls and Trade-Offs
 
-Controls cần giải quyết nguyên nhân; không lấy rate limit để thay authorization, lấy TLS để thay webhook authenticity, hoặc lấy ẩn button để thay function-level permission.
+Controls must address root causes; never substitute rate limiting for authorization, TLS for webhook authenticity, or hidden UI buttons for function-level permissions.
 
-### 26.4. Stage 4 — Kết luận design review
+### 26.4. Stage 4 — Design Review Conclusion
 
-Có thể phân trạng thái:
+Statuses can be categorized as:
 
-- **Approved for implementation:** thiết kế đủ căn cứ và required controls/tests rõ.
-- **Approved with conditions:** còn actions/verification gates bắt buộc trước release.
-- **Needs changes:** có finding blocking cần sửa thiết kế.
-- **Insufficient information:** thiếu data flow/resource model/policy/source.
-- **Risk exception:** người có thẩm quyền chấp nhận một gap có scope và expiry.
+- **Approved for implementation:** design has sufficient basis and required controls/tests are clear.
+- **Approved with conditions:** mandatory actions/verification gates remain prior to release.
+- **Needs changes:** blocking findings require design revision.
+- **Insufficient information:** missing data flows/resource models/policies/sources.
+- **Risk exception:** an authorized authority accepts a scoped, time-bounded gap.
 
-Một design reviewer không tự thay thế risk owner chấp nhận ngoại lệ; một design approval không tự giải phóng release gate.
+A design reviewer does not replace the risk owner in accepting exceptions; design approval does not automatically clear release gates.
 
-## 27. Review findings: ghi rõ vấn đề để xử lý
+## 27. Review Findings: Writing Actionable Issues
 
-Một finding hiệu quả cần:
+An effective finding contains:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 | --- | --- |
-| Finding ID | Định danh và liên kết tới API/review |
+| Finding ID | Identifier and link to API/review |
 | Affected operations | Paths, methods, gRPC/GraphQL fields, versions |
 | Threat scenario | Actor, preconditions, misuse path |
 | Violated requirement | Security invariant/control objective |
 | Consequence | Confidentiality/integrity/availability/privacy/business |
 | Exposure/likelihood | Internet/partner/internal, prerequisites |
 | Severity and priority | Methodology + rationale |
-| Proposed treatment | Design change/compensating controls |
+| Proposed treatment | Design changes/compensating controls |
 | Owner | Service/data/security/risk owner |
 | Verification | Tests, evidence, pass criteria |
 | State | Open, redesign, ready-for-retest, closed, accepted |
-| Limits | Paths/regions/versions không được kiểm tra |
+| Limits | Unexamined paths/regions/versions |
 
-### 27.1. Ví dụ finding BOLA
+### 27.1. Example BOLA Finding
 
-> **API-FIND-001 — Blocking:** `GET /v1/reports/{reportId}` dự kiến chỉ kiểm tra role `REPORT_VIEW` nhưng không xác minh tenant/ownership của report. Subject tenant A có thể yêu cầu report B nếu đoán được ID. Requirement bị ảnh hưởng: `AUTHZ-TEN-001`. Yêu cầu thiết kế policy server-side theo subject/resource/action, query ràng buộc tenant và kiểm tra direct export/storage/worker paths. Verification cần token tenant A hợp lệ, report B thực sự tồn tại và kiểm tra denial/no disclosure.
+> **API-FIND-001 — Blocking:** `GET /v1/reports/{reportId}` is planned to check only the `REPORT_VIEW` role without verifying report tenant/ownership. A Tenant A subject can request Report B if they guess the ID. Affected requirement: `AUTHZ-TEN-001`. Requires server-side policy by subject/resource/action, tenant-bound queries, and checks on direct export/storage/worker paths. Verification requires a valid Tenant A token, an actually existing Report B, and checks for denial/no disclosure.
 
-### 27.2. Finding severity theo risk thực tế
+### 27.2. Risk-Based Finding Severity
 
-Một object-level leak có thể có impact lớn nếu dữ liệu PII/tài chính; nhưng cần xét population, exposure và attacker prerequisites. Không chỉ gán severity tự động vì tên category. Một “API chưa có HTTPS” trong môi trường khác nhau có thể có risk khác nhau, nhưng phải được mô tả trung thực.
+An object-level leak can have high impact when data is PII/financial, yet population, exposure, and attacker prerequisites must be weighed. Never assign severity mechanically by category name alone. An "API without HTTPS" carries different risks across environments, yet must be described candidly.
 
-### 27.3. Đóng finding khác việc giải thích
+### 27.3. Closing Findings vs. Explaining Them Away
 
-“Đã thêm `@PreAuthorize`” hoặc “Gateway có policy” không đủ đóng finding nếu resource/tenant check hoặc bypass paths chưa được kiểm thử. Đóng finding khi có evidence về mitigation, tests và đúng build/policy scope.
+"Added `@PreAuthorize`" or "Gateway has a policy" cannot close a finding if resource/tenant checks or bypass paths remain untested. Close findings only with mitigation evidence, tests, and matching build/policy scope.
 
-## 28. Ma trận Risk → Requirement → Control → Evidence
+## 28. Risk → Requirement → Control → Evidence Matrix
 
-| Risk ID | Security requirement | Design control | Verification/evidence |
+| Risk ID | Security Requirement | Design Control | Verification / Evidence |
 | --- | --- | --- | --- |
-| API-R01 BOLA | User chỉ đọc object có entitlement | Object authorization và tenant query | Token A → object B negative test |
-| API-R02 BFLA | Mỗi protected action cần permission riêng | Action-level policy, admin restrictions | Viewer gọi approve/role-change denied |
-| API-R03 SoD | Maker không tự approve | Maker-checker relation/state | Self-approve và state-transition tests |
-| API-R04 Double payment | Một logical payment cho intent | Scoped idempotency, outbox, reconcile | Concurrent/retry/provider timeout tests |
-| API-R05 Fake webhook | Chỉ nhận events thật đúng state | Signature/HMAC, timestamp, replay check | Invalid/tampered/duplicate webhook tests |
-| API-R06 Excessive PII | Trả đúng fields theo purpose | DTO/projection/field policy | Sensitive-field response tests |
-| API-R07 Service lateral movement | Workload không gọi action ngoài scope | Workload IAM, mTLS, authorization | Wrong service identity/permission tests |
-| API-R08 Direct download bypass | File chỉ tải trong authorized scope | Ticket binding, expiry, object ACL | Cross-user URL, expired/revoked tests |
-| API-R09 SSRF | Không gọi vào destinations bị cấm | Destination/effective IP + egress policy | Redirect/DNS/private-IP tests |
-| API-R10 Resource exhaustion | Giới hạn cost theo tenant/client | Quota/rate/size/depth/backpressure | Burst/oversize/deep-query tests |
-| API-R11 Stale token | Quyền thay đổi được enforce trong bound | Short lifetime/revocation/revalidation | Role-change latency test |
-| API-R12 Fail-open PDP | Không permit khi không thể xác minh | Safe failure/restricted mode | Policy outage/timeout tests |
-| API-R13 Version bypass | Supported versions enforce policy tương đương | Version inventory/deprecation | v1/v2/legacy path matrix |
-| API-R14 Secret disclosure | Không đưa secrets vào API/logs | Secure credential handling/redaction | Log/trace/response inspection |
-| API-R15 Inconsistent gateway/backends | Backend không bỏ qua policy | Service/resource PEP + config trace | Direct backend/worker test |
-| API-R16 Over-posting | Client không sửa privileged fields | Allowlisted input DTO + state logic | Inject `isAdmin`/`status`/`tenantId` |
-| API-R17 Audit gap | Quyết định và side effects được trace | Decision + enforcement telemetry | Correlated event verification |
-| API-R18 Schema drift | Runtime đúng approved contract | Contract tests/runtime version mapping | Diff against deployed spec |
+| API-R01 BOLA | Users read only entitled objects | Object authorization and tenant queries | Token A → Object B negative test |
+| API-R02 BFLA | Each protected action needs distinct permission | Action-level policy, admin restrictions | Viewer calling approve/role-change denied |
+| API-R03 SoD | Makers cannot self-approve | Maker–checker relationship/state | Self-approve and state-transition tests |
+| API-R04 Double payment | One logical payment per intent | Scoped idempotency, outbox, reconcile | Concurrent/retry/provider timeout tests |
+| API-R05 Fake webhook | Accept only authentic events matching state | Signature/HMAC, timestamp, replay check | Invalid/tampered/duplicate webhook tests |
+| API-R06 Excessive PII | Return only purpose-appropriate fields | DTO/projection/field policy | Sensitive-field response tests |
+| API-R07 Service lateral movement | Workloads cannot call out-of-scope actions | Workload IAM, mTLS, authorization | Wrong service identity/permission tests |
+| API-R08 Direct download bypass | Files downloadable only within authorized scope | Ticket binding, expiry, object ACL | Cross-user URL, expired/revoked tests |
+| API-R09 SSRF | Block calls to prohibited destinations | Destination/effective IP + egress policy | Redirect/DNS/private-IP tests |
+| API-R10 Resource exhaustion | Bound costs per tenant/client | Quotas/rate/size/depth/backpressure | Burst/oversize/deep-query tests |
+| API-R11 Stale token | Permission changes enforced within bounds | Short lifetime/revocation/revalidation | Role-change latency test |
+| API-R12 Fail-open PDP | Never permit when unable to verify | Safe failure/restricted mode | Policy outage/timeout tests |
+| API-R13 Version bypass | Supported versions enforce equivalent policy | Version inventory/deprecation | v1/v2/legacy path matrix |
+| API-R14 Secret disclosure | Exclude secrets from APIs/logs | Secure credential handling/redaction | Log/trace/response inspection |
+| API-R15 Gateway/backend mismatch | Backends never skip policy | Service/resource PEP + config trace | Direct backend/worker test |
+| API-R16 Over-posting | Clients cannot edit privileged fields | Allowlisted input DTO + state logic | Inject `isAdmin`/`status`/`tenantId` |
+| API-R17 Audit gap | Decisions and side effects are traceable | Decision + enforcement telemetry | Correlated event verification |
+| API-R18 Schema drift | Runtime matches approved contract | Contract tests/runtime version mapping | Diff against deployed spec |
 
-Matrix cần giữ traceability IDs ổn định. Một API operation có thể liên quan nhiều risks; một risk có thể cần nhiều controls. **Độ phủ phải được đánh giá theo paths, data classes và actors**, không theo số lượng hàng trong bảng.
+The matrix must maintain stable traceability IDs. One API operation can map to multiple risks; one risk can require multiple controls. **Coverage must be evaluated by paths, data classes, and actors**, not by table row counts.
 
-## 29. Positive, negative, abuse và failure test matrix
+## 29. Positive, Negative, Abuse, and Failure Test Matrix
 
-Design review nên xác định test oracles **trước triển khai**, để QA và dev có thể chứng minh control.
+Design reviews should define test oracles **before implementation**, enabling QA and devs to prove controls.
 
-| ID | Tình huống | Kết quả mong muốn |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| API-T01 | User đúng tenant/permission truy cập report được giao | Permit, đúng fields |
-| API-T02 | Token hợp lệ tenant A đọc report tồn tại tenant B | Deny, không tiết lộ dữ liệu/metadata |
-| API-T03 | User chỉ có view role gọi export/approve | Deny, không job/side effect |
-| API-T04 | Token expired/wrong issuer/wrong audience/bad signature | Authentication reject |
-| API-T05 | Token đúng nhưng subject disabled/revoked | Từ chối trong bound policy |
-| API-T06 | Client thêm `tenantId`, `isAdmin`, `approved` vào body | Không nâng quyền/đổi state |
-| API-T07 | Batch chứa record ngoài scope | All-or-nothing/partial theo policy, không leak |
-| API-T08 | External client gọi direct internal/admin route | Bị chặn theo boundary |
-| API-T09 | GET report count/search có tenant filter sai | Không leak totals/records |
-| API-T10 | Export URL bị dùng bởi identity khác | Từ chối theo binding policy |
-| API-T11 | URL hết hạn hoặc quyền bị revoke | Behavior đúng policy và evidence |
-| API-T12 | Job được replay/đổi tenant trong message | Worker reject hoặc deduplicate |
-| API-T13 | Webhook signature/timestamp sai | Reject, không cập nhật state |
-| API-T14 | Webhook hợp lệ nhưng duplicate/out-of-order | Idempotent/state-safe |
-| API-T15 | POST execute bị retry đồng thời | Một logical payment |
-| API-T16 | Provider timeout sau khi nhận request | UNKNOWN/reconcile, không blind duplicate |
-| API-T17 | Maker tự approve | Deny, state không đổi |
-| API-T18 | Amount thay sau approval | Reapproval/deny trước execute |
-| API-T19 | PDP unavailable | Không unsafe permit |
-| API-T20 | Proxy/gateway policy khác service | Không bypass resource policy |
-| API-T21 | Request body/file/pageSize quá lớn | Bound/reject, availability maintained |
-| API-T22 | Query depth/GraphQL cost vượt policy | Reject/limit, không tài nguyên quá tải |
-| API-T23 | Outbound URL chuyển sang private IP/redirect | Không SSRF |
-| API-T24 | Cookie authenticated request từ origin không được phép | CSRF/CORS behavior đúng threat model |
-| API-T25 | Wrong client cert hoặc TLS hostname | Không có insecure fallback |
-| API-T26 | Error body/log khi invalid input | Không có secrets, stack/PII |
-| API-T27 | Role thay trong session dài | Enforce/re-evaluate trong bound |
-| API-T28 | Multi-region policy versions khác | Drift được phát hiện, không unsafe permit |
-| API-T29 | Worker crash sau object creation | Không publish partial/unauthorized export |
-| API-T30 | GraphQL nested field không được phép | Field-level deny/redaction theo contract |
-| API-T31 | gRPC stream tiếp tục sau revocation | Hành vi theo session/revalidation policy |
-| API-T32 | API v1 legacy có cùng resource | Không bypass v2 security requirements |
+| API-T01 | Valid tenant/permission user accesses assigned report | Permit, accurate fields |
+| API-T02 | Valid Tenant A token reads existing Tenant B report | Deny, no data/metadata disclosed |
+| API-T03 | View-only user invokes export/approve | Deny, no job/side effect |
+| API-T04 | Expired/wrong-issuer/wrong-audience/bad-signature token | Authentication reject |
+| API-T05 | Valid token but disabled/revoked subject | Denied within policy bounds |
+| API-T06 | Client injects `tenantId`, `isAdmin`, `approved` in body | No privilege escalation/state mutation |
+| API-T07 | Batch contains out-of-scope record | All-or-nothing/partial per policy, no leak |
+| API-T08 | External client calls direct internal/admin route | Blocked at boundary |
+| API-T09 | GET report count/search with wrong tenant filter | No totals/records leaked |
+| API-T10 | Export URL used by another identity | Denied per binding policy |
+| API-T11 | URL expired or permissions revoked | Behavior matches policy with evidence |
+| API-T12 | Job replayed or tenant tampered in message | Worker rejects or deduplicates |
+| API-T13 | Invalid webhook signature/timestamp | Reject, no state update |
+| API-T14 | Valid webhook but duplicate/out-of-order | Idempotent/state-safe |
+| API-T15 | Concurrent retries on POST execute | Single logical payment |
+| API-T16 | Provider times out after accepting request | UNKNOWN/reconcile, no blind duplicate |
+| API-T17 | Maker attempts self-approval | Deny, state unchanged |
+| API-T18 | Amount modified after approval | Re-approval/deny before execute |
+| API-T19 | PDP unavailable | No unsafe permit |
+| API-T20 | Proxy/gateway policy diverges from service | No bypass of resource policy |
+| API-T21 | Oversized request body/file/pageSize | Bounded/rejected, availability maintained |
+| API-T22 | Query depth/GraphQL cost exceeds policy | Rejected/limited, no resource exhaustion |
+| API-T23 | Outbound URL targets private IP/redirect | No SSRF |
+| API-T24 | Cookie-authenticated request from disallowed origin | CSRF/CORS behavior matches threat model |
+| API-T25 | Wrong client cert or TLS hostname | No insecure fallback |
+| API-T26 | Error bodies/logs on invalid input | No secrets, stack traces/PII |
+| API-T27 | Role changes during long-lived session | Enforced/re-evaluated within bounds |
+| API-T28 | Divergent multi-region policy versions | Drift detected, no unsafe permit |
+| API-T29 | Worker crashes after object creation | No partial/unauthorized export published |
+| API-T30 | Unauthorized GraphQL nested field | Field-level deny/redaction per contract |
+| API-T31 | gRPC stream continues after revocation | Behavior matches session/revalidation policy |
+| API-T32 | Legacy v1 API shares same resource | Does not bypass v2 security requirements |
 
-### 29.1. Test oracle và tính đúng của setup
+### 29.1. Test Oracles and Setup Validity
 
-Một test “tenant B không đọc được report A” chỉ có giá trị nếu:
+A test asserting "Tenant B cannot read Report A" is meaningful only if:
 
-- Identity B đã authenticated đúng, token còn hiệu lực.
-- Report A thực sự tồn tại.
-- B có cùng function-level role nhưng thiếu đúng resource entitlement.
-- Request đến đúng path, không bị authn chặn trước.
-- Kết quả không leak report hoặc side effects.
-- Test được chạy trên đúng build/config/policy version.
+- Identity B is properly authenticated with a valid token.
+- Report A actually exists.
+- B holds the same function-level role yet lacks specific resource entitlement.
+- The request reaches the right path without failing authn beforehand.
+- Outputs leak neither report data nor side effects.
+- The test runs against the exact build/config/policy version.
 
-Nếu test dùng token hết hạn hoặc report không tồn tại, response 401/404 **không chứng minh object-level authorization**.
+If the test uses an expired token or nonexistent report, a `401`/`404` response **does not prove object-level authorization**.
 
-### 29.2. Assert no side effects
+### 29.2. Assert No Side Effects
 
-Đối với denied request, hãy kiểm tra database state, queue, object storage, outgoing provider calls và audit trace. Trả 403 sau khi đã enqueue export hoặc gửi payment vẫn là lỗi.
+For denied requests, inspect database state, queues, object storage, outbound provider calls, and audit traces. Returning `403` after already enqueueing an export or sending a payment is still a defect.
 
-### 29.3. Failure injection
+### 29.3. Failure Injection
 
-KMS/IdP/PDP/broker/database/provider outages không được tự tạo fallback yếu. Review cần định nghĩa thời điểm safe failure, retry, timeout và cách quan sát drift/degraded behavior. Không dùng production payment thật để tạo tình huống kiểm thử nếu có môi trường sandbox/fixtures an toàn.
+KMS/IdP/PDP/broker/database/provider outages must never silently introduce weak fallbacks. Reviews must define safe-failure windows, retries, timeouts, and observability for drift/degraded behavior. Never use live production payments for test scenarios when safe sandboxes/fixtures exist.
 
-## 30. YAML: mẫu hồ sơ API design review
+## 30. YAML: Sample API Design Review Record
 
-Mẫu sau là **evidence manifest học tập**, không phải review thật hoặc cấu hình tự động có hiệu lực.
+The template below is an **educational evidence manifest**, not a live review or automatically effective configuration.
 
 ```yaml
 api_design_review:
@@ -1215,95 +1215,95 @@ api_design_review:
     - "Security finding, incident or policy update"
 ```
 
-### 30.1. Mẫu có thể kiểm chứng thế nào?
+### 30.1. How to Make the Template Verifiable
 
-Trong dự án thật cần thay placeholder bằng ID/link an toàn và bổ sung:
+In real projects, replace placeholders with safe IDs/links and add:
 
-- Test reports với command, preconditions, actual results.
-- Build/image digest và deployed environment.
+- Test reports with commands, preconditions, and actual results.
+- Build/image digests and deployed environments.
 - Runtime gateway/PEP policy versions.
-- Evidence về access enforcement và side effects.
-- Findings closure có retest và owner approval.
-- Scope/exclusions và privacy-safe artifact handling.
+- Evidence of access enforcement and side effects.
+- Finding closures with retests and owner approvals.
+- Scope/exclusions and privacy-safe artifact handling.
 
-**Không ghi raw keys, credentials, access tokens, PII hoặc full customer payload vào manifest.**
+**Never record raw keys, credentials, access tokens, PII, or full customer payloads in manifests.**
 
-## 31. Claim–Argument–Evidence cho API security design
+## 31. Claim–Argument–Evidence for API Security Design
 
-Ví dụ claim:
+Example claim:
 
-> **CLAIM-API-AUTHZ:** Report export API bảo vệ dữ liệu theo tenant/resource/action và không có đường được review nào cho phép export ngoài authorized scope.
+> **CLAIM-API-AUTHZ:** The report export API protects data by tenant/resource/action and no reviewed path permits exports outside authorized scope.
 
 **Argument:**
 
-1. API catalog liệt kê ingress, report API, worker và download paths.
-2. Resource/tenant metadata lấy từ nguồn server-side đáng tin.
-3. Identity được xác minh trước authorization.
-4. Service kiểm tra action, tenant/owner/field policy.
-5. Worker xác minh trusted job context và reauthorization conditions.
-6. Object storage giới hạn download scope/expiry.
-7. Negative tests cho valid token cross-tenant, role-only, direct URL, revoked ticket và replay.
-8. Decision và enforcement telemetry đối chiếu được với resource state.
+1. API catalog lists ingress, report API, worker, and download paths.
+2. Resource/tenant metadata originates from trusted server-side sources.
+3. Identity is verified before authorization.
+4. Service enforces action, tenant/owner/field policies.
+5. Worker verifies trusted job context and reauthorization conditions.
+6. Object storage restricts download scope/expiry.
+7. Negative tests cover valid cross-tenant tokens, role-only access, direct URLs, revoked tickets, and replays.
+8. Decision and enforcement telemetry reconcile with resource state.
 
-**Planned evidence ở design stage:** approved API contract, DFD, policy matrix, risk/abuse-case mapping và test design.
+**Planned evidence at design stage:** approved API contract, DFD, policy matrix, risk/abuse-case mapping, and test design.
 
-**Actual evidence để kết luận runtime:** code/config review, integration/security tests, gateway/storage/worker settings, build/deployment references và logs/runtime retest.
+**Actual evidence for runtime conclusions:** code/config reviews, integration/security tests, gateway/storage/worker settings, build/deployment references, and runtime logs/retests.
 
-**Assumptions:** API inventory đầy đủ, identity source đáng tin, không có bypass routes chưa khai báo.
+**Assumptions:** complete API inventory, trusted identity source, no undeclared bypass routes.
 
-**Limitations:** có thể chưa kiểm thử legacy endpoint hoặc provider behavior; không suy rộng kết luận vượt phạm vi.
+**Limitations:** legacy endpoints or provider behaviors may remain untested; do not overgeneralize conclusions beyond scope.
 
-### 31.1. Phân biệt mức độ assurance
+### 31.1. Distinguishing Assurance Levels
 
-| Mức | Điều thực sự có | Không được tuyên bố |
+| Level | What Actually Exists | What Cannot Be Claimed |
 | --- | --- | --- |
-| Proposed | API concept và risks sơ bộ | Controls đã hoạt động |
-| Reviewed design | Contract, DFD, requirements và review | Runtime secure |
-| Implemented | Code/config đã phát triển | Đã kiểm tra đường lỗi/bypass |
-| Tested in scope | Tests trên build và environment nêu rõ | Mọi đường/tenant/region đều an toàn |
-| Operating evidence | Runtime config/logs và kiểm tra theo kỳ | Không có rủi ro còn lại |
-| Accepted exception | Gap có risk owner/scope/expiry | Control đạt và không còn finding |
+| Proposed | API concept and initial risks | Controls are operating |
+| Reviewed design | Contract, DFD, requirements, and review | Runtime is secure |
+| Implemented | Code/config developed | Failure/bypass paths tested |
+| Tested in scope | Tests on stated build and environment | All paths/tenants/regions are safe |
+| Operating evidence | Runtime configs/logs and periodic checks | Zero residual risk |
+| Accepted exception | Gap with risk owner/scope/expiry | Control passes and finding is gone |
 
-Một review approval tốt nên ghi **điều kiện trước release** và trách nhiệm kiểm chứng sau implementation.
+A solid review approval documents **pre-release conditions** and post-implementation verification duties.
 
-## 32. Case study: Review API cho nền tảng chuyển tiền đa tenant
+## 32. Case Study: Reviewing APIs for a Multi-Tenant Money Transfer Platform
 
-### 32.1. Thiết kế được đề xuất
+### 32.1. Proposed Design
 
-Hệ thống có:
+System components:
 
-- Browser/mobile và nhân viên đối soát.
+- Browser/mobile clients and reconciliation staff.
 - Java/Spring Boot Transfer API.
-- PostgreSQL và Redis cache.
-- Kafka/RabbitMQ-like broker cho export/payment jobs.
-- Payment provider nhận execute requests và gửi callback.
-- Object storage chứa báo cáo đã xuất.
-- Identity provider và policy service.
-- API gateway, service mesh và central audit.
+- PostgreSQL and Redis cache.
+- Kafka/RabbitMQ-like broker for export/payment jobs.
+- Payment provider accepting execute requests and sending callbacks.
+- Object storage holding exported reports.
+- Identity provider and policy service.
+- API gateway, service mesh, and central auditing.
 
-Đội phát triển muốn thêm:
+The engineering team plans to add:
 
-- `POST /v1/reports/{reportId}/exports`: khởi tạo export.
-- `GET /v1/exports/{jobId}`: trạng thái.
+- `POST /v1/reports/{reportId}/exports`: initiate export.
+- `GET /v1/exports/{jobId}`: check status.
 - `GET /v1/exports/{jobId}/download`: download ticket.
-- `POST /v1/transfers/{id}/approve`: duyệt transfer.
-- `POST /v1/transfers/{id}/execute`: gửi payment.
-- `POST /v1/webhooks/payments`: callback provider.
+- `POST /v1/transfers/{id}/approve`: approve transfer.
+- `POST /v1/transfers/{id}/execute`: send payment.
+- `POST /v1/webhooks/payments`: provider callback.
 
-### 32.2. Findings đầu tiên
+### 32.2. Initial Findings
 
-| Finding | Nguy cơ | Review decision |
+| Finding | Hazard | Review Decision |
 | --- | --- | --- |
-| F-01 Gateway chỉ kiểm tra `REPORT_EXPORT` role | Cross-tenant export qua report ID | Blocking |
-| F-02 Worker tin `tenantId` trong message | Confused deputy/foreign tenant | Blocking |
-| F-03 Download ticket không gắn actor/expiry rõ | URL replay/copy | Blocking |
-| F-04 Payment execute không có idempotency scope | Duplicate payment | Blocking |
-| F-05 Callback chỉ dựa IP allowlist | Fake/replay event nếu nguồn không chắc | Needs redesign |
-| F-06 Export trả toàn bộ customer details | Excessive data disclosure | Requires classification/field policy |
-| F-07 Không có policy khi PDP timeout | Fail-open/availability ambiguity | Blocking |
-| F-08 Version legacy có direct report download | Authorization bypass | Scope investigation required |
+| F-01 Gateway checks only `REPORT_EXPORT` role | Cross-tenant export via report ID | Blocking |
+| F-02 Worker trusts `tenantId` in message | Confused deputy/foreign tenant | Blocking |
+| F-03 Download ticket lacks clear actor/expiry binding | URL replay/copying | Blocking |
+| F-04 Payment execute lacks idempotency scope | Duplicate payments | Blocking |
+| F-05 Callback relies solely on IP allowlist | Spoofed/replayed events if source uncertain | Needs redesign |
+| F-06 Export returns full customer details | Excessive data disclosure | Requires classification/field policy |
+| F-07 Missing policy for PDP timeouts | Fail-open/availability ambiguity | Blocking |
+| F-08 Legacy version has direct report download | Authorization bypass | Scope investigation required |
 
-### 32.3. Kiến trúc đề xuất sau review
+### 32.3. Revised Architecture After Review
 
 ```mermaid
 flowchart TD
@@ -1322,141 +1322,141 @@ flowchart TD
     W --> AUD
 ```
 
-**Thiết kế kiểm soát tương ứng:**
+**Corresponding control design:**
 
-1. Tenant/owner/role/field-level policy tại service; database queries ràng buộc tenant.
-2. Job envelope có authorized scope và integrity, producer/consumer identity rõ.
-3. Worker recheck tại execution theo contract; không tin tự khai tenant.
-4. Private storage và download ticket có subject/resource/expiry/risk semantics.
-5. Export chỉ chứa approved fields, policy purpose và data retention.
-6. Atomic state transitions, idempotency/reconciliation với provider.
-7. Callback signature/timestamp/delivery ID cùng business-state validation.
-8. Safe failure cho operations nhạy cảm khi IdP/PDP không xác minh được.
-9. Negative/failure/concurrency tests và release provenance.
-10. Version inventory/retirement plan cho legacy route.
+1. Tenant/owner/role/field-level policies in the service; tenant-bound database queries.
+2. Job envelopes carry authorized scope and integrity, with clear producer/consumer identities.
+3. Worker rechecks at execution per contract; never trusts self-asserted tenants.
+4. Private storage and download tickets enforce subject/resource/expiry/risk semantics.
+5. Exports include only approved fields, policy purpose, and data retention.
+6. Atomic state transitions, idempotency/reconciliation with the provider.
+7. Callback signature/timestamp/delivery IDs paired with business-state validation.
+8. Safe failure for sensitive operations when IdP/PDP cannot verify.
+9. Negative/failure/concurrency tests and release provenance.
+10. Version inventory/retirement plan for legacy routes.
 
-### 32.4. Kịch bản abuse tiêu biểu
+### 32.4. Representative Abuse Scenario
 
-Một employee tenant A được phép export của tenant A. Họ thay `reportId` thành ID của tenant B. Gateway xác nhận token và role `REPORT_EXPORT` hợp lệ; nếu API chỉ enqueue job mà không kiểm tra resource tenant, worker có thể export dữ liệu B.
+An employee in Tenant A is authorized to export Tenant A data. They swap `reportId` to an ID owned by Tenant B. The gateway confirms a valid token and `REPORT_EXPORT` role; if the API simply enqueues the job without checking report tenant ownership, the worker can export B's data.
 
-**Chặn tại hai điểm:**
+**Blocked at two points:**
 
-- API chỉ enqueue sau khi có authorization theo report/tenant/action.
-- Worker xác minh job context và resource scope, không xử lý payload vượt quyền.
+- The API enqueues only after authorization by report/tenant/action.
+- The worker verifies job context and resource scope, refusing out-of-scope payloads.
 
-File được lưu private, download ticket cũng xác minh caller. Nếu worker fail mà export job còn pending, system không tự mở quyền bypass để hoàn thành.
+Files remain private, and download tickets verify the caller. If the worker fails while the export job stays pending, the system never opens a bypass path to finish it.
 
-### 32.5. Kịch bản retry payment
+### 32.5. Payment Retry Scenario
 
-Client execute transfer, provider nhận request nhưng response timeout. API nghĩ thất bại và gửi lại lệnh mới.
+A client executes a transfer; the provider receives the request, yet the response times out. The API assumes failure and submits a new command.
 
-Design review yêu cầu:
+Design review requires:
 
-- Idempotency key gắn transfer, tenant, operation, payload và provider contract.
-- DB state transitions đúng transaction/locking strategy.
-- Outbox/worker at-least-once nhưng logical idempotency.
-- Provider lookup/reconciliation khi outcome unknown.
+- Idempotency key bound to transfer, tenant, operation, payload, and provider contract.
+- DB state transitions with sound transaction/locking strategies.
+- At-least-once outbox/worker paired with logical idempotency.
+- Provider lookup/reconciliation when outcome is unknown.
 - Audit fields: original intent, external ref, retry sequence, outcome.
-- Failure tests cho provider timeout, duplicate callback và worker crash.
+- Failure tests for provider timeouts, duplicate callbacks, and worker crashes.
 
-### 32.6. Quyết định review
+### 32.6. Review Decision
 
-Nếu F-01 tới F-04 vẫn mở, kết luận design là **NEEDS CHANGES**, không approve release chỉ vì deadline. Có thể tiếp tục phát triển các phần khác, nhưng API nhạy cảm phải có controls/acceptance evidence được phê duyệt trước release.
+While F-01 through F-04 remain open, the design outcome is **NEEDS CHANGES**—never approve release merely for deadlines. Work can continue on other components, yet sensitive APIs must have approved controls/acceptance evidence prior to release.
 
-### 32.7. Evidence để đóng findings
+### 32.7. Evidence to Close Findings
 
-- Updated DFD, authorization matrix và contract revision.
-- Policy owner approval và traceability IDs.
-- Tests đúng valid token/real resource/cross-tenant contexts.
-- Worker forged/replayed job tests và no-side-effect checks.
-- Concurrent execute, provider timeout, callback tamper/replay tests.
-- Storage direct URL/revocation tests và data minimization inspection.
-- CI reports, image digest, deployed configuration/policy version.
-- Runtime decision/enforcement logs có provenance.
-- Explicit limitations: untested legacy paths hoặc provider behavior.
-- Residual risk owner và plan khi chưa xử lý được tất cả.
+- Updated DFD, authorization matrix, and contract revision.
+- Policy owner approvals and traceability IDs.
+- Tests using valid tokens/real resources/cross-tenant contexts.
+- Worker forged/replayed job tests and no-side-effect assertions.
+- Concurrent execution, provider timeout, and callback tamper/replay tests.
+- Direct storage URL/revocation tests and data minimization inspection.
+- CI reports, image digests, and deployed configuration/policy versions.
+- Runtime decision/enforcement logs with provenance.
+- Explicit limitations: untested legacy paths or provider behavior.
+- Residual risk owners and plans where not everything is mitigated.
 
-## 33. Evidence package và chất lượng bằng chứng
+## 33. Evidence Packages and Evidence Quality
 
-Không nên thu một chồng screenshot rồi gọi là assurance. Một evidence package nên có:
+Do not collect a stack of screenshots and call it assurance. An evidence package should include:
 
-| Artifact | Được dùng để chứng minh | Không tự chứng minh |
+| Artifact | Used to Prove | Does Not Prove on Its Own |
 | --- | --- | --- |
 | API contract | Declared operations/schemas/auth schemes | Runtime enforcement |
-| DFD và trust-boundary review | Thiết kế paths/trust assumptions | Inventory đầy đủ thực tế |
-| Threat/abuse-case mapping | Rủi ro và requirements đã xét | Mọi lỗ hổng đã được tìm |
-| Authorization matrix | Rule được phê duyệt | API/worker áp dụng đúng |
-| Design decision/ADR | Trade-off và owners | Config/build đã triển khai |
-| Code review | Implementation đã được xem | Không có bypass ở runtime |
-| Negative/failure tests | Hành vi đã thử trong scope | Mọi input/tình huống |
-| Gateway/IAM/storage export | Chính sách được cấu hình | Tất cả data copy đều bảo vệ |
-| Runtime traces | Hành vi thực tế trong kỳ | Mọi thời điểm/region |
+| DFD and trust-boundary review | Designed paths/trust assumptions | Complete real-world inventory |
+| Threat/abuse-case mapping | Examined risks and requirements | All vulnerabilities found |
+| Authorization matrix | Approved rules | Correct API/worker enforcement |
+| Design decisions/ADRs | Trade-offs and owners | Config/build deployed |
+| Code review | Implementation inspected | No runtime bypasses |
+| Negative/failure tests | Tested behavior within scope | All inputs/situations |
+| Gateway/IAM/storage exports | Configured policies | All data copies protected |
+| Runtime traces | Actual behavior in period | All times/regions |
 | Vendor assurance | Provider control scope | Custom tenant policies |
-| Incident/finding records | Gap/remediation/retest history | Control hiện tại tự động đạt |
+| Incident/finding records | Gap/remediation/retest history | Current controls pass automatically |
 
-### 33.1. Metadata cho evidence
+### 33.1. Metadata for Evidence
 
-Evidence ID, claim/control ID, service, environment, region, protocol, operation, actor/tenant, tested build, API/policy/config version, collected-at UTC, source/collector, method, result, exclusions, integrity/provenance và reviewer/owner.
+Evidence ID, claim/control ID, service, environment, region, protocol, operation, actor/tenant, tested build, API/policy/config version, collected-at UTC, source/collector, method, result, exclusions, integrity/provenance, and reviewer/owner.
 
-### 33.2. Evidence freshness
+### 33.2. Evidence Freshness
 
-Thay đổi version API, auth policy, data schema, gateway, worker, provider hoặc trust boundary có thể làm evidence trước đó không còn áp dụng. Design review cần xác định **trigger để đánh giá lại**, không chỉ lịch đánh giá theo quý.
+Changes to API versions, auth policies, data schemas, gateways, workers, providers, or trust boundaries can invalidate prior evidence. Design reviews must define **re-evaluation triggers**, not solely quarterly schedules.
 
-### 33.3. Evidence confidentiality
+### 33.3. Evidence Confidentiality
 
-Logs và test reports có thể chứa authorization topology, identifiers, PII hoặc secrets. Nên lưu ở kho được kiểm soát, dùng test data giả, redaction và retention hợp lý; không biến việc chứng minh security thành đường lộ dữ liệu.
+Logs and test reports can reveal authorization topology, identifiers, PII, or secrets. Store them in access-controlled repositories using synthetic test data, redaction, and appropriate retention; never turn security verification into a data leak path.
 
-## 34. Design effectiveness và operating effectiveness
+## 34. Design Effectiveness vs. Operating Effectiveness
 
-### 34.1. Design effectiveness
+### 34.1. Design Effectiveness
 
-Đánh giá liệu kiến trúc **nếu được triển khai đúng** có thể đạt objectives:
+Evaluates whether the architecture **if implemented properly** can meet objectives:
 
-- Inventory entry points và trust boundaries đủ.
-- Identity, tenant, action, resource, ownership rõ.
-- Controls thích hợp với threat scenarios.
-- Authn/authz enforcement không có bypass rõ.
-- Data minimization, SSRF, webhook, quotas, state/idempotency được xử lý.
-- Failure/revocation/backward compatibility có thiết kế.
-- Testability và auditability đầy đủ.
-- Owners, exception semantics và release gates rõ.
+- Complete inventory of entry points and trust boundaries.
+- Clear identity, tenant, action, resource, and ownership.
+- Controls suited to threat scenarios.
+- Authn/authz enforcement without obvious bypasses.
+- Data minimization, SSRF, webhooks, quotas, state/idempotency addressed.
+- Failure/revocation/backward compatibility designed.
+- Adequate testability and auditability.
+- Clear owners, exception semantics, and release gates.
 
-### 34.2. Operating effectiveness
+### 34.2. Operating Effectiveness
 
-Cần evidence hệ thống vận hành trong kỳ:
+Requires evidence of system operation over a period:
 
-- Deployed image/build và contract/policy version tương ứng.
+- Deployed image/build and matching contract/policy versions.
 - Runtime gateway/service/storage/worker configurations.
-- Authorization tests với valid actor/resource, including direct paths.
-- Negative/failure/concurrency results ở môi trường nêu rõ.
-- Audit decision + actual enforcement và data state.
-- Access/secret/cert reviews, provider integration tests.
-- Monitoring drift, incident handling, findings/remediation/retest.
+- Authorization tests with valid actors/resources, including direct paths.
+- Negative/failure/concurrency results in stated environments.
+- Audit decisions + actual enforcement and data state.
+- Access/secret/certificate reviews, provider integration tests.
+- Drift monitoring, incident handling, findings/remediation/retests.
 
-### 34.3. Đừng suy luận quá mức
+### 34.3. Do Not Over-Infer
 
-OpenAPI tài liệu hóa `403` không chứng minh backend trả đúng `403`; service trả `403` không chứng minh worker chưa tạo job. Design review là **bằng chứng về thiết kế và yêu cầu kiểm tra tiếp**, không phải khẳng định runtime assurance cuối cùng.
+OpenAPI documenting `403` does not prove the backend returns `403`; a service returning `403` does not prove a worker did not enqueue a job. Design review provides **evidence of design and requirements for follow-up checks**, not final runtime assurance claims.
 
-## 35. Metrics cho chương trình API design review
+## 35. Metrics for an API Design Review Program
 
-| Metric | Đo điều gì? | Giới hạn |
+| Metric | What It Measures | Limitations |
 | --- | --- | --- |
-| Tỷ lệ exposed APIs có inventory/owner | Visibility | Shadow/legacy APIs có thể bị thiếu |
-| Tỷ lệ high-risk API changes được design review | Governance coverage | Approval hình thức không bảo đảm chất lượng |
-| Tỷ lệ protected operations có resource/action policy | Requirements coverage | Policy được document không chắc enforce |
-| Tỷ lệ APIs có DFD và data classification | Threat/asset coverage | DFD có thể lỗi thời |
-| Tỷ lệ abuse cases mapped tới controls/tests | Test planning | Chỉ số không nói test đúng |
-| Tỷ lệ high-risk findings đóng có retest | Remediation validity | Retest phải dùng đúng actor/resource |
-| Tỷ lệ API versions có deprecation/owner | Lifecycle | Chưa chứng minh runtime không còn route cũ |
-| PEP/alternate-path coverage | Enforcement completeness | Phải xác minh direct DB/worker/storage |
-| Revocation latency by action | Session/workload controls | Phải xét multi-region/caches |
-| Retry/duplicate-payment incidents | Business integrity | Ít reports không đồng nghĩa không có lỗi |
-| API quota/cost limit violations | Abuse/resilience | Có thể gồm legitimate bursts |
-| Evidence freshness và build alignment | Assurance quality | Evidence mới nhưng sai scope vẫn yếu |
-| Exceptions quá hạn | Residual risk | Accepted risk không đồng nghĩa control pass |
-| Production incidents do API design gaps | Feedback loop | Attribution và reporting bias |
+| % of exposed APIs with inventory/owner | Visibility | Shadow/legacy APIs may be missing |
+| % of high-risk API changes design-reviewed | Governance coverage | Perfunctory approvals lack quality |
+| % of protected operations with resource/action policy | Requirements coverage | Documented policy may not be enforced |
+| % of APIs with DFD and data classification | Threat/asset coverage | DFDs may be outdated |
+| % of abuse cases mapped to controls/tests | Test planning | Metric does not verify test accuracy |
+| % of high-risk findings closed with retest | Remediation validity | Retests must use valid actors/resources |
+| % of API versions with deprecation/owner | Lifecycle | Does not prove legacy routes are gone |
+| PEP/alternate-path coverage | Enforcement completeness | Must verify direct DB/worker/storage |
+| Revocation latency by action | Session/workload controls | Must account for multi-region/caches |
+| Retry/duplicate-payment incidents | Business integrity | Low reports do not guarantee zero defects |
+| API quota/cost limit violations | Abuse/resilience | May include legitimate bursts |
+| Evidence freshness and build alignment | Assurance quality | Fresh evidence with wrong scope remains weak |
+| Overdue exceptions | Residual risk | Accepted risk does not equal passing control |
+| Production incidents from API design gaps | Feedback loop | Attribution and reporting bias |
 
-### 35.1. Định nghĩa mẫu số
+### 35.1. Defining the Denominator
 
 ```text
 High-risk API Design Review Coverage =
@@ -1466,164 +1466,164 @@ High-risk API Design Review Coverage =
   All identified high-risk API changes
 ```
 
-Nếu bỏ direct commits, legacy APIs hoặc unregistered webhooks khỏi mẫu số, kết quả có thể bị thổi phồng.
+Excluding direct commits, legacy APIs, or unregistered webhooks from the denominator artificially inflates the metric.
 
-### 35.2. Chỉ số không nên là mục tiêu duy nhất
+### 35.2. Metrics Must Not Be the Sole Goal
 
-“100% APIs có Swagger”, “0 findings”, “100% auth enabled” đều có thể phản ánh compliance hình thức. Nên kết hợp coverage với chất lượng sample, negative tests, escaped defects và monitoring.
+"100% APIs have Swagger," "0 findings," and "100% auth enabled" can all reflect checkbox compliance. Combine coverage with sample quality, negative tests, escaped defects, and monitoring.
 
-## 36. Roles & Responsibilities trong API review
+## 36. Roles & Responsibilities in API Reviews
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
 | **API/Product Owner** | Business semantics, actor/action/resource, version lifecycle |
-| **Security Architect/AppSec** | Threat model, trust boundaries, review findings và controls |
-| **Identity/IAM Owner** | Token/client/workload identity, access governance |
-| **Data/Privacy Owner** | Classification, purpose, field-level access và retention |
+| **Security Architect/AppSec** | Threat model, trust boundaries, review findings, and controls |
+| **Identity/IAM Owner** | Token/client/workload identities, access governance |
+| **Data/Privacy Owner** | Classification, purpose, field-level access, and retention |
 | **Platform/Gateway Team** | TLS termination, routing, rate limits, policy delivery |
-| **Application Engineering** | Service-level authz, data-layer scope, state logic, implementation |
-| **SRE/Operations** | Failure behavior, observability, rollout/rollback và runtime evidence |
-| **QA/Security Testing** | Negative/failure/concurrency test strategy và oracles |
-| **Vendor/Integration Owner** | Webhooks, provider tokens, limits và shared responsibility |
-| **Risk Owner** | Chấp nhận ngoại lệ có scope/expiry, quyết định residual risk |
-| **Independent Assessor/Audit** | Review evidence và design/operating effectiveness theo scope |
+| **Application Engineering** | Service-level authz, data-layer scoping, state logic, implementation |
+| **SRE/Operations** | Failure behavior, observability, rollout/rollback, and runtime evidence |
+| **QA/Security Testing** | Negative/failure/concurrency test strategies and oracles |
+| **Vendor/Integration Owner** | Webhooks, provider tokens, limits, and shared responsibility |
+| **Risk Owner** | Accepting scoped/time-bounded exceptions, residual-risk decisions |
+| **Independent Assessor/Audit** | Reviewing evidence and design/operating effectiveness within scope |
 
-Cần có **reviewer phù hợp chuyên môn** và independent challenge cho critical changes. Không coi số người nhấn approve là chỉ báo đủ.
+Ensure **appropriately skilled reviewers** and independent challenge for critical changes. Do not treat raw approval click counts as sufficient assurance.
 
-## 37. Sai lầm thường gặp khi Review API
+## 37. Common Mistakes When Reviewing APIs
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ review OpenAPI syntax | Bỏ sót tenant/state/side effects | Review semantics và abuse cases |
-| Có JWT nên coi đã phân quyền | BOLA/BFLA | Subject–action–resource policy |
-| CORS được xem như authz | Non-browser clients bypass | Authentication/authorization thực |
-| Tin `X-Tenant-ID` từ client | Cross-tenant access | Server-side trusted attributes |
-| Ẩn nút Approve trên UI | Direct API gọi được | Server action-level permissions |
-| Chỉ có gateway auth | Worker/storage/internal bypass | Multi-layer enforcement và path inventory |
-| GET dùng làm state change | CSRF, caching/prefetch side effects | Safe method semantics |
-| Không xét old API versions | Legacy bypass | Version audit/migration |
-| HTTP 403 là proof | Side effect có thể đã xảy ra | Resource-state assertions |
-| Không có valid token trong negative tests | Authn failure che authz gap | Correct preconditions |
-| Trả full entity rồi hide một số field | Excessive data exposure | DTO/data minimization |
-| Cho client cập nhật `approved`/`isAdmin` | Mass assignment | Allowed fields/action controls |
-| Retry mọi timeout | Duplicate payment | Idempotency + reconciliation |
-| Bỏ qua queue replay | Duplicate/unauthorized worker effects | Scoped job identity và dedupe |
-| Chỉ allowlist webhook IP | Fake/replay provider events | Authenticated payload + replay controls |
-| Dựa vào TLS cho webhook authenticity | Endpoint security không chứng minh sender | Signature/HMAC/mTLS theo contract |
-| URL bắt đầu https là SSRF-safe | Redirect/DNS/private network attack | Destination + egress rules |
-| Không limit GraphQL cost | Resource exhaustion | Cost/depth/complexity budgets |
-| Disable introspection là đủ | Không giải quyết resolver BOLA | Per-field/resource authorization |
-| gRPC channel identity là toàn quyền | Unauthorized RPC actions | Method/resource policy |
-| Rate limit thay authz | Ít request trái quyền vẫn lộ | Deny unauthorized always |
-| Logs raw token/payload để điều tra | Tạo disclosure mới | Minimal, protected audit metadata |
-| Design approval = runtime verified | Assurance claim quá mức | Build/config/test/runtime trace |
-| “Emergency” bỏ tất cả gates | Hotfix tạo control bypass | Minimum checks, owner, post-review |
-| Chỉ đo số API reviewed | Coverage có thể sai | Inventory + sample quality + tests |
+| Reviewing only OpenAPI syntax | Misses tenant/state/side effects | Review semantics and abuse cases |
+| Having JWT treated as full authorization | BOLA/BFLA | Subject–action–resource policies |
+| Treating CORS as authz | Non-browser clients bypass | Real authentication/authorization |
+| Trusting client `X-Tenant-ID` | Cross-tenant access | Server-side trusted attributes |
+| Hiding Approve button in UI | Direct API remains callable | Server action-level permissions |
+| Gateway auth only | Worker/storage/internal bypass | Multi-layer enforcement and path inventory |
+| Using GET for state changes | CSRF, caching/prefetch side effects | Safe method semantics |
+| Ignoring old API versions | Legacy bypass | Version audits/migrations |
+| HTTP 403 treated as proof | Side effects may already have occurred | Resource-state assertions |
+| Negative tests missing valid tokens | Authn failure masks authz gaps | Proper preconditions |
+| Returning full entity then hiding fields | Excessive data exposure | DTO/data minimization |
+| Letting clients update `approved`/`isAdmin` | Mass assignment | Allowlisted fields/action controls |
+| Retrying every timeout | Duplicate payments | Idempotency + reconciliation |
+| Ignoring queue replays | Duplicate/unauthorized worker effects | Scoped job identities and deduplication |
+| Allowlisting webhook IPs only | Spoofed/replayed provider events | Authenticated payloads + replay controls |
+| Relying on TLS for webhook authenticity | Endpoint security does not prove sender | Signature/HMAC/mTLS per contract |
+| Treating `https://` prefix as SSRF-safe | Redirect/DNS/private network attacks | Destination + egress rules |
+| Unlimited GraphQL query costs | Resource exhaustion | Cost/depth/complexity budgets |
+| Treating disabled introspection as enough | Fails to fix resolver BOLA | Per-field/resource authorization |
+| gRPC channel identity granted full trust | Unauthorized RPC actions | Method/resource policies |
+| Rate limiting in place of authz | Low-rate unauthorized requests still leak | Always deny unauthorized access |
+| Logging raw tokens/payloads for debugging | Creates new disclosure paths | Minimal, protected audit metadata |
+| Equating design approval with runtime verified | Overstated assurance claims | Build/config/test/runtime traces |
+| "Emergency" bypassing all gates | Hotfixes introduce control bypasses | Minimum checks, owners, post-reviews |
+| Counting reviewed APIs only | Coverage can be misleading | Inventory + sample quality + tests |
 
-## 38. Checklist tổng hợp cho reviewer
+## 38. Comprehensive Reviewer Checklist
 
-### 38.1. Scope và design artifacts
+### 38.1. Scope and Design Artifacts
 
-- [ ] API entry points, versions, protocols, consumers và owners đã được inventory?
-- [ ] Public, partner, internal, admin, async và legacy routes đã được xét?
-- [ ] Data classes, resource owner/tenant và business objectives được xác định?
-- [ ] DFD/trust boundaries bao phủ gateway, service, data, queue, storage và vendor?
-- [ ] Threat scenarios/abuse cases có actors, preconditions và impacts?
-- [ ] Security requirement IDs và exception references rõ?
-- [ ] Reviewer/owner/risk authority phù hợp mức độ rủi ro?
+- [ ] API entry points, versions, protocols, consumers, and owners inventoried?
+- [ ] Public, partner, internal, admin, async, and legacy routes examined?
+- [ ] Data classes, resource owners/tenants, and business objectives identified?
+- [ ] DFDs/trust boundaries cover gateway, service, data, queue, storage, and vendors?
+- [ ] Threat scenarios/abuse cases specify actors, preconditions, and impacts?
+- [ ] Security requirement IDs and exception references clear?
+- [ ] Reviewers/owners/risk authority proportionate to risk level?
 
-### 38.2. Authentication và authorization
+### 38.2. Authentication and Authorization
 
-- [ ] Đúng token type, issuer, audience, signature, expiry và trust?
-- [ ] Human/workload/client identities có lifecycle và permission scope?
-- [ ] Server-side object/action/tenant/relationship checks được thiết kế?
-- [ ] Không tin `tenantId`/role/owner do client tự khai?
-- [ ] Có field/purpose permissions và least privilege?
-- [ ] Admin/support/delegation/emergency paths có scope, expiry, audit?
-- [ ] Authorization được áp dụng trước side effects?
-- [ ] Direct API, worker, broker, storage, GraphQL/gRPC và streaming paths không bypass?
-- [ ] Revocation, session/token cache và policy stale behavior đã xác định?
+- [ ] Correct token type, issuer, audience, signature, expiry, and trust?
+- [ ] Human/workload/client identities have lifecycles and permission scopes?
+- [ ] Server-side object/action/tenant/relationship checks designed?
+- [ ] Client-asserted `tenantId`/roles/owners never trusted?
+- [ ] Field/purpose permissions and least privilege applied?
+- [ ] Admin/support/delegation/emergency paths have scope, expiry, and auditing?
+- [ ] Authorization enforced before side effects?
+- [ ] Direct API, worker, broker, storage, GraphQL/gRPC, and streaming paths cannot bypass?
+- [ ] Revocation, session/token caches, and stale policy behaviors defined?
 
-### 38.3. Contract, dữ liệu và business workflow
+### 38.3. Contracts, Data, and Business Workflows
 
-- [ ] Methods, status codes, error contracts và versioning đúng semantics?
-- [ ] Request schemas ràng buộc size, type, enum, nested depth và allowed fields?
-- [ ] Không có mass assignment, injection hoặc SSRF paths chưa xử lý?
-- [ ] Response và errors không lộ fields/metadata nhạy cảm?
-- [ ] Pagination/search/export/aggregation có tenant và cost restrictions?
-- [ ] HTTP caching, CDN và download tickets có scope thích hợp?
-- [ ] State machine/SoD và concurrency invariants được mô tả?
-- [ ] Idempotency, retry, timeout và UNKNOWN-provider state rõ?
-- [ ] Webhook signature/integrity/replay và key rotation được thiết kế?
-- [ ] Async jobs có trusted producer, delegated scope và reauthorization khi cần?
+- [ ] Methods, status codes, error contracts, and versioning semantically sound?
+- [ ] Request schemas constrain size, types, enums, nesting depth, and allowed fields?
+- [ ] No unaddressed mass assignment, injection, or SSRF paths?
+- [ ] Responses and errors omit sensitive fields/metadata?
+- [ ] Pagination/search/export/aggregations enforce tenant and cost restrictions?
+- [ ] HTTP caching, CDNs, and download tickets properly scoped?
+- [ ] State machines/SoD and concurrency invariants described?
+- [ ] Idempotency, retries, timeouts, and UNKNOWN-provider states clear?
+- [ ] Webhook signature/integrity/replay and key rotation designed?
+- [ ] Async jobs have trusted producers, delegated scopes, and reauthorization when needed?
 
-### 38.4. Availability, privacy và operations
+### 38.4. Availability, Privacy, and Operations
 
-- [ ] TLS/trust/termination đã được xem trên các relevant hops?
-- [ ] Quotas/rate/depth/CPU/DB/provider cost controls theo risk?
-- [ ] Fail-safe/restricted mode khi IdP/PDP/broker/storage/provider lỗi?
-- [ ] Logs giảm thiểu PII/secrets nhưng vẫn hỗ trợ traceability?
-- [ ] Audit decision gắn enforcement và side effects?
-- [ ] Rollout/rollback, feature flag, multi-region drift và deprecation rõ?
-- [ ] Cloud/vendor shared responsibility được phân định?
+- [ ] TLS/trust/termination examined on relevant hops?
+- [ ] Quotas/rate/depth/CPU/DB/provider cost controls aligned with risk?
+- [ ] Fail-safe/restricted modes defined when IdP/PDP/broker/storage/providers fail?
+- [ ] Logs minimize PII/secrets while supporting traceability?
+- [ ] Audit decisions linked to enforcement and side effects?
+- [ ] Rollout/rollback, feature flags, multi-region drift, and deprecation clear?
+- [ ] Cloud/vendor shared responsibilities clearly delineated?
 
-### 38.5. Evidence và decision
+### 38.5. Evidence and Decisions
 
-- [ ] Findings ghi ID, scenario, impact, severity, owner, remediation?
-- [ ] Positive/negative/failure/concurrency acceptance tests được định nghĩa?
-- [ ] Negative tests có subject hợp lệ và protected resource thực sự tồn tại?
-- [ ] Tests kiểm tra no unauthorized DB/queue/storage/provider effects?
-- [ ] Evidence có provenance, integrity, scope, build/config/policy version?
-- [ ] Review kết luận design, không tự nhận runtime assurance?
-- [ ] Conditions trước release, exceptions, expiry và residual-risk owner rõ?
-- [ ] Re-review triggers cho API, dữ liệu, identity, third party và threats rõ?
+- [ ] Findings document ID, scenario, impact, severity, owner, remediation?
+- [ ] Positive/negative/failure/concurrency acceptance tests defined?
+- [ ] Negative tests use valid subjects and genuinely existing protected resources?
+- [ ] Tests verify no unauthorized DB/queue/storage/provider effects?
+- [ ] Evidence carries provenance, integrity, scope, build/config/policy versions?
+- [ ] Review concludes on design without claiming runtime assurance?
+- [ ] Pre-release conditions, exceptions, expiries, and residual-risk owners clear?
+- [ ] Re-review triggers clear for API, data, identity, third-party, and threat changes?
 
-Checklist là **công cụ hỗ trợ reviewer**, không thay thế threat modeling hoặc đánh giá chính xác cho một nghiệp vụ cụ thể.
+Checklists are **reviewer aids**, not substitutes for threat modeling or rigorous assessment of a specific business domain.
 
-## 39. Bài tập vận dụng
+## 39. Applied Exercises
 
-**Bài 1 — Scope.** Một API chỉ được nhóm dev gọi là “internal” nhưng có direct ingress address. Lập inventory, trust boundaries, identity requirements và evidence để xác nhận exposure.
+**Exercise 1 — Scope.** An API is called "internal" by devs yet has a direct ingress address. Create an inventory, trust boundaries, identity requirements, and evidence to verify exposure.
 
-**Bài 2 — BOLA.** `GET /v1/reports/{id}` kiểm tra `REPORT_VIEW` nhưng không so resource tenant. Viết finding, remediation controls và negative test với token hợp lệ tenant B, report tồn tại tenant A.
+**Exercise 2 — BOLA.** `GET /v1/reports/{id}` checks `REPORT_VIEW` without comparing resource tenant. Write a finding, remediation controls, and a negative test using a valid Tenant B token and existing Tenant A report.
 
-**Bài 3 — BFLA.** UI ẩn nút approve cho người thường. Viết API security requirement chặn direct `POST /approve` và kiểm tra không đổi state.
+**Exercise 3 — BFLA.** UI hides the approve button for regular users. Write an API security requirement blocking direct `POST /approve` and verifying state remains unchanged.
 
-**Bài 4 — GraphQL.** User được xem report status nhưng không được xem `customer.email` qua nested resolver. Đặc tả field-level policy, test query và masking/deny semantics.
+**Exercise 4 — GraphQL.** Users may view report status yet not `customer.email` via a nested resolver. Specify field-level policy, test queries, and masking/deny semantics.
 
-**Bài 5 — gRPC.** Service A có mTLS đúng nhưng gọi method admin của service B. Xác định chứng cứ identity, method permission và tests cho workload trái quyền.
+**Exercise 5 — gRPC.** Service A has valid mTLS yet calls an admin method on Service B. Define identity evidence, method permissions, and tests for unauthorized workloads.
 
-**Bài 6 — WebSocket.** Session sau login được phép subscribe tenant A, sau đó quyền bị revoke. Thiết kế reauthorization trigger, event filtering, disconnect semantics và test.
+**Exercise 6 — WebSocket.** A session post-login is permitted to subscribe to Tenant A, then permissions are revoked. Design reauthorization triggers, event filtering, disconnect semantics, and tests.
 
-**Bài 7 — Mass assignment.** API nhận JSON chuyển tiền có field `approved=true`. Thiết kế allowlisted command DTO, state transition và negative test.
+**Exercise 7 — Mass assignment.** A money-transfer JSON API receives field `approved=true`. Design an allowlisted command DTO, state transitions, and negative tests.
 
-**Bài 8 — Idempotency.** Hai request execute với cùng key nhưng khác amount; quy định scope, conflict response, atomic processing và evidence concurrency.
+**Exercise 8 — Idempotency.** Two execute requests arrive with the same key yet different amounts; define scope, conflict response, atomic processing, and concurrency evidence.
 
-**Bài 9 — Timeout.** Provider đã nhận payment nhưng response bị mất. Thiết kế state UNKNOWN, lookup/reconciliation, retry policy và abuse/failure tests.
+**Exercise 9 — Timeout.** A provider accepted a payment yet the response was lost. Design the UNKNOWN state, lookup/reconciliation, retry policy, and abuse/failure tests.
 
-**Bài 10 — Async authorization.** Export job chạy 30 phút sau khi user bị thu hồi permission. Viết requirement về delegated scope, recheck policy, TTL, worker identity và no-side-effect evidence.
+**Exercise 10 — Async authorization.** An export job runs 30 minutes after a user's permissions are revoked. Write requirements for delegated scope, recheck policy, TTL, worker identity, and no-side-effect evidence.
 
-**Bài 11 — Signed download.** Ticket bị chia sẻ cho user khác và hết hạn. Xây risk, binding, expiry/revocation policy và test matrix.
+**Exercise 11 — Signed download.** A ticket is shared with another user and expires. Establish risks, binding, expiry/revocation policy, and a test matrix.
 
-**Bài 12 — SSRF.** Customer cấu hình webhook destination trỏ qua redirect tới metadata endpoint. Thiết kế application validation và network egress controls, theo dõi DNS/redirect behavior.
+**Exercise 12 — SSRF.** A customer configures a webhook destination redirecting to a metadata endpoint. Design application validation and network egress controls, monitoring DNS/redirect behavior.
 
-**Bài 13 — Rate limiting.** API export làm tăng chi phí KMS/provider. Đề xuất per-tenant/client/action quotas, resource-cost accounting, backpressure và observability.
+**Exercise 13 — Rate limiting.** An export API drives up KMS/provider costs. Propose per-tenant/client/action quotas, resource-cost accounting, backpressure, and observability.
 
-**Bài 14 — CSRF/CORS.** Một SPA dùng cookie-based authentication và cross-origin requests. Giải thích CORS khác CSRF/authz và thiết kế controls dựa credential transport.
+**Exercise 14 — CSRF/CORS.** An SPA uses cookie-based authentication and cross-origin requests. Explain how CORS differs from CSRF/authz and design controls based on credential transport.
 
-**Bài 15 — OpenAPI.** Review spec cho `POST /exports` thiếu authentication description, body bounds, `429` và idempotency. Bổ sung items cần và giải thích điều gì vẫn phải kiểm chứng runtime.
+**Exercise 15 — OpenAPI.** Review a `POST /exports` spec missing authentication descriptions, body bounds, `429`, and idempotency. Add needed items and explain what still requires runtime verification.
 
-**Bài 16 — Privacy.** Một response API chứa email, full account number và internal risk notes. Thiết kế data classification, field-level permission, masking và response contract.
+**Exercise 16 — Privacy.** An API response contains email, full account number, and internal risk notes. Design data classification, field-level permissions, masking, and the response contract.
 
-**Bài 17 — Legacy version.** `/v2` có tenant authz nhưng `/v1` public. Xây version inventory, deprecation plan, release gate và abuse tests.
+**Exercise 17 — Legacy version.** `/v2` enforces tenant authz while `/v1` is public. Build a version inventory, deprecation plan, release gate, and abuse tests.
 
-**Bài 18 — Claim–Argument–Evidence.** Soạn assurance claim cho “mọi protected export đều bị giới hạn theo tenant và action”, mô tả chứng cứ design vs operating và limitations.
+**Exercise 18 — Claim–Argument–Evidence.** Draft an assurance claim for "every protected export is scoped by tenant and action," distinguishing design vs. operating evidence and limitations.
 
-**Bài 19 — Review findings.** Một review phát hiện fake webhook và worker replay. Viết hai findings đủ scenario, severity rationale, owner, remediation, retest và residual risk.
+**Exercise 19 — Review findings.** A review uncovers forged webhooks and worker replays. Write two complete findings with scenario, severity rationale, owner, remediation, retest, and residual risk.
 
-**Bài 20 — Decision.** API mới có threat model và contract review nhưng chưa có runtime test cho direct object storage access. Chọn design decision và viết release conditions, tránh kết luận quá mức.
+**Exercise 20 — Decision.** A new API has a threat model and contract review yet lacks runtime tests for direct object storage access. Select a design decision and write release conditions without overclaiming.
 
-## 40. Kết luận
+## 40. Conclusion
 
-**Review API** trong **Security design review** là hoạt động kiểm chứng có hệ thống các giả định và quyết định thiết kế về **actors, API operations, protected resources, trust boundaries, authentication, authorization, data handling, workflow state, concurrency, integrations và failure behavior**. Một contract đúng cú pháp, một token hợp lệ, gateway có TLS hay security scanner pass không tự chứng minh API an toàn. Đặc biệt cần đánh giá **BOLA/BFLA, tenant isolation, excessive data exposure, async confused deputy, duplicate side effects, callback authenticity, alternate access paths và resource exhaustion**.
+**API review** within **Security design review** systematically challenges design assumptions and decisions across **actors, API operations, protected resources, trust boundaries, authentication, authorization, data handling, workflow states, concurrency, integrations, and failure behaviors**. A syntactically valid contract, valid token, TLS-enabled gateway, or passing scanner does not prove an API secure. Pay particular attention to **BOLA/BFLA, tenant isolation, excessive data exposure, async confused deputy, duplicate side effects, callback authenticity, alternate access paths, and resource exhaustion**.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, kết luận đáng tin phải nối **risk/abuse case → security objective/requirement → API contract và architecture → controls tại các enforcement boundaries → negative/failure/concurrency tests → evidence đúng build, policy, environment → findings/remediation và residual risk**. Review thiết kế đưa ra cơ sở và điều kiện để triển khai; verification thực thi và evidence vận hành mới hỗ trợ kết luận rằng controls hoạt động trong phạm vi xác định. Khi thêm operation, đổi data fields, versions, trust boundaries, identities hoặc providers, cần xem xét lại thiết kế và bằng chứng để duy trì security assurance liên tục.
+In **SECURITY_SECURITY_ASSURANCE**, credible conclusions link **risks/abuse cases → security objectives/requirements → API contracts and architectures → controls at enforcement boundaries → negative/failure/concurrency tests → evidence tied to builds, policies, and environments → findings/remediation and residual risk**. Design reviews establish the basis and conditions for implementation; execution verification and operational evidence are what support concluding that controls operate within the defined scope. Whenever operations, data fields, versions, trust boundaries, identities, or providers change, revisit the design and evidence to maintain continuous security assurance.

@@ -1,163 +1,163 @@
-# Recovery codes và bảo vệ đường khôi phục
+# Recovery codes and protecting recovery paths
 
-Recovery codes cung cấp một đường xác thực dự phòng khi người dùng không còn dùng được OTP hoặc authenticator chính. Chúng giúp tránh mất quyền truy cập chỉ vì điện thoại hỏng, khóa bảo mật bị mất hoặc thiết bị không sẵn sàng.
+Recovery codes provide a fallback authentication path when a user can no longer use their primary OTP or authenticator. They prevent account lockout simply because a phone broke, a security key was lost, or a device is unavailable.
 
-Đường dự phòng cũng là một đường vào tài khoản. Nếu mã bị lưu lộ, được cấp lại quá dễ hoặc được đặt sai vị trí trong authentication flow, nó có thể làm yếu chính sách MFA của cả hệ thống. Vì vậy, cần quản lý recovery codes như credential: có quy trình cấp, lưu, sử dụng, tiêu thụ, thay bộ và thu hồi rõ ràng.
+A fallback path is also a path into the account. If codes are stored insecurely, re-issued too easily, or placed improperly in an authentication flow, they can weaken MFA across the whole system. Therefore, recovery codes must be managed as credentials: with clear issuance, storage, usage, consumption, regeneration, and revocation processes.
 
-Bài học sử dụng các khả năng quản trị Keycloak và thiết kế bảo mật chung, không phụ thuộc Java, Spring hoặc framework ứng dụng.
+This lesson uses Keycloak administrative capabilities and general security design, independent of Java, Spring, or application frameworks.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt recovery authentication code với TOTP, mật khẩu và liên kết reset.
-- Cấu hình recovery codes như phương án dự phòng trong nhóm yếu tố thứ hai.
-- Hướng dẫn người dùng lưu mã và biết mã nào cần dùng.
-- Bảo vệ việc tạo lại hoặc xóa credential recovery.
-- Thiết kế cách xử lý sau khi dùng mã hoặc khi nghi lộ bộ mã.
-- Kiểm thử dùng một lần, dùng sai thứ tự, tạo lại, cạn mã và xử lý đồng thời.
+- Distinguish recovery authentication codes from TOTP, passwords, and reset links.
+- Configure recovery codes as a fallback option inside the second-factor group.
+- Guide users on storing codes and identifying which code is needed.
+- Protect regeneration or deletion of recovery credentials.
+- Design post-use actions and suspected-compromise handling for a code set.
+- Test single-use behavior, out-of-order entry, regeneration, code exhaustion, and concurrency.
 
-## 2. Recovery codes trong Keycloak là gì?
+## 2. What are recovery codes in Keycloak?
 
-Keycloak cung cấp **Recovery Authentication Codes**: một bộ mã dùng một lần do hệ thống sinh. Tài liệu hiện hành mô tả các mã được yêu cầu và tiêu thụ theo thứ tự. Khi giao diện yêu cầu mã số 1, người dùng cần nhập mã tương ứng, không phải một mã tùy ý còn chưa sử dụng.
+Keycloak provides **Recovery Authentication Codes**: a system-generated set of single-use codes. Current documentation describes codes being requested and consumed sequentially. When the UI asks for code #1, the user must enter that corresponding code, not an arbitrary unused code.
 
-Ví dụ khái niệm, không phải mã có thể dùng thật:
+Conceptual example, not real usable codes:
 
 ```text
-Bộ recovery của user
-#1: [BÍ MẬT ĐÃ CHE]
-#2: [BÍ MẬT ĐÃ CHE]
-#3: [BÍ MẬT ĐÃ CHE]
+User's recovery set
+#1: [REDACTED SECRET]
+#2: [REDACTED SECRET]
+#3: [REDACTED SECRET]
 ...
 ```
 
-Các mã được dùng như một phương thức yếu tố thứ hai thông qua execution **Recovery Authentication Code Form**. Chúng thường dự phòng cho OTP hoặc WebAuthn khi phương thức đó không sẵn sàng. [Hướng dẫn recovery codes của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_recovery-codes).
+Codes act as a second-factor method via the **Recovery Authentication Code Form** execution. They typically serve as backup for OTP or WebAuthn when that method is unavailable. [Keycloak recovery codes guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_recovery-codes).
 
-### 2.1. Phân biệt các loại bí mật
+### 2.1. Distinguishing secret types
 
-| Loại | Đặc điểm |
-| --- | --- |
-| Mật khẩu | Bí mật được dùng lại theo vòng đời chính sách |
-| TOTP | Mã được tạo từ một secret và thời gian trên ứng dụng authenticator |
-| Recovery authentication code | Mã trong bộ đã được cấp, dùng một lần theo cơ chế của Keycloak |
-| Email reset link | Liên kết/action token có ngữ cảnh, thời hạn và quy trình riêng |
-| Passkey | Credential khóa công khai, không phải chuỗi recovery để chép vào form |
+| Type | Characteristics |
+|---|---|
+| Password | Reusable secret governed by policy lifecycle |
+| TOTP | Code computed from a secret and time in an authenticator app |
+| Recovery authentication code | Code from an issued set, single-use per Keycloak's mechanism |
+| Email reset link | Link/action token with its own context, lifetime, and workflow |
+| Passkey | Public-key credential, not a recovery string to copy into a form |
 
-Không nhập recovery code vào ô mật khẩu hoặc OTP chỉ vì chúng đều là chuỗi ký tự. Phải chọn đúng phương thức và dùng đúng màn hình mà flow cung cấp.
+Do not enter a recovery code into password or OTP fields just because all of them are strings. Users must select the right method and use the screen provided by the flow.
 
-### 2.2. Khôi phục yếu tố thứ hai khác khôi phục toàn bộ tài khoản
+### 2.2. Second-factor recovery differs from full account recovery
 
-Một recovery code đặt sau mật khẩu giúp khi người dùng còn yếu tố đầu tiên nhưng mất phương thức thứ hai. Nó không mặc nhiên giải quyết việc quên mật khẩu, mất email, mất mọi thiết bị hoặc tài khoản bị khóa vì một chính sách khác.
+A recovery code placed after password helps when the user still has the first factor but lost the second method. It does not automatically resolve forgotten passwords, lost email access, loss of all devices, or accounts locked by another policy.
 
-Khái niệm account recovery rộng hơn còn bao gồm các phương án như mã đã lưu, mã được cấp khi cần, người liên hệ khôi phục hoặc xác minh danh tính lại. Không nên coi việc bật một authenticator dự phòng là đã hoàn thành mọi yêu cầu khôi phục tài khoản. [NIST SP 800-63B về account recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#sec4).
+Broader account recovery encompasses options such as stored codes, on-demand codes, recovery contacts, or identity re-proofing. Enabling a backup authenticator does not fulfill all account recovery requirements by itself. [NIST SP 800-63B on account recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#sec4).
 
-## 3. Mô hình rủi ro của recovery codes
+## 3. Risk model of recovery codes
 
-Recovery code là một bí mật có thể được sao chép. Người có mật khẩu đúng và mã dự phòng còn hợp lệ có thể đi qua đường mà chính sách cho phép.
+A recovery code is a copyable secret. Anyone holding the valid password and an unused recovery code can traverse whichever path policy permits.
 
-Các tình huống cần xét:
+Scenarios to examine:
 
-| Tình huống | Rủi ro |
-| --- | --- |
-| Lưu mã cùng chỗ với mật khẩu | Một lần lộ nơi lưu có thể làm lộ cả hai phần |
-| Chỉ lưu trên điện thoại đang dùng OTP | Mất điện thoại có thể mất cả phương thức chính lẫn dự phòng |
-| Gửi bộ mã vào email/chat hỗ trợ | Tạo thêm nhiều bản sao và người có thể đọc |
-| Chụp ảnh mã rồi đồng bộ vào thư viện ảnh chung | Bộ mã có thể xuất hiện trên thiết bị/tài khoản khác |
-| Tạo lại bằng một phiên không đủ tin cậy | Kẻ chiếm phiên có thể cấp bộ mã mà họ kiểm soát |
-| Đặt recovery ở nhánh có thể hoàn tất một mình | Có thể làm mất yêu cầu xác thực nền |
-| Không thu hồi bộ nghi lộ | Kẻ giữ bản sao tiếp tục có cơ hội dùng mã còn hiệu lực |
+| Scenario | Risk |
+|---|---|
+| Storing codes in the same place as password | Compromising one store exposes both factors |
+| Storing only on the phone running OTP | Losing the phone loses both primary and backup methods |
+| Sending codes in support email/chat | Creates multiple copies and extra people who can read them |
+| Taking a photo synced to shared cloud albums | Code set can appear on other devices or accounts |
+| Regenerating via an untrusted session | Session hijacker can mint a code set they control |
+| Placing recovery in a standalone branch | Can defeat baseline authentication requirements |
+| Failing to revoke a suspected leaked set | Anyone holding a copy retains usable codes |
 
-Recovery codes dạng nhập lại cũng không có cùng tính ràng buộc origin như WebAuthn/passkey. Một trang giả có thể dụ người dùng tiết lộ mã. Không gán cho đường này nhãn chống phishing chỉ vì nó là phương án dự phòng của passkey.
+Manually typed recovery codes also lack the origin binding of WebAuthn/passkeys. A fake site can trick a user into disclosing codes. Never label this path phishing-resistant merely because it backs up passkeys.
 
-## 4. Định nghĩa chính sách trước khi bật
+## 4. Defining policy before enabling
 
-Một chính sách cần trả lời:
-
-```text
-Ai được có recovery codes?
-Mã thay thế phương thức nào?
-Yếu tố xác thực nào vẫn phải có trước khi dùng mã?
-Hành động nào được phép sau recovery?
-Ai được tạo lại/xóa bộ mã?
-Người dùng cần làm gì khi bộ mã bị lộ hoặc sắp hết?
-Nếu mất mọi credential thì quy trình hỗ trợ là gì?
-```
-
-Ví dụ cho cổng người học:
+A policy must answer:
 
 ```text
-Mật khẩu đúng + OTP hoặc recovery code hợp lệ
-→ có thể đăng nhập theo chính sách thông thường.
-
-Hành động cần phương thức chống phishing cụ thể
-→ recovery code không tự được coi là tương đương.
-
-Sau khi mất thiết bị chính
-→ cần khôi phục phương thức chính và đánh giá các phiên liên quan.
+Who is eligible for recovery codes?
+Which methods do codes back up?
+Which authentication factors are still required before using a code?
+Which actions are permitted after recovery?
+Who may regenerate or delete a code set?
+What must users do if the set is exposed or running low?
+What is the support procedure if all credentials are lost?
 ```
 
-Đây là ví dụ chính sách nghiệp vụ, không phải hành vi tự động của mọi realm Keycloak.
+Example for a learner portal:
 
-## 5. Điều kiện tính năng và required action
+```text
+Correct password + valid OTP or recovery code
+→ can log in under normal policy.
 
-### 5.1. Kiểm tra phiên bản và feature
+Actions requiring a specific phishing-resistant method
+→ recovery code does not automatically count as equivalent.
 
-Recovery codes có trạng thái hỗ trợ và cách kích hoạt khác nhau ở các bản Keycloak. Tài liệu feature hiện hành liệt kê `recovery-codes`, nhưng một môi trường cụ thể có thể đã tắt tính năng hoặc đang dùng bản cũ.
+After losing primary device
+→ restore primary method and review related sessions.
+```
 
-Kiểm tra đúng cấu hình server và tài liệu của phiên bản. Không bật toàn bộ nhóm preview chỉ để làm xuất hiện một phương thức khi phiên bản đang dùng đã có cơ chế hỗ trợ rõ ràng. [Tài liệu feature của Keycloak](https://www.keycloak.org/server/features).
+This is a business policy example, not automatic behavior in every Keycloak realm.
 
-### 5.2. Bật Recovery Authentication Codes required action
+## 5. Feature prerequisites and required action
 
-Trong Admin Console:
+### 5.1. Check version and feature state
+
+Recovery codes have varying support status and activation across Keycloak versions. Current feature documentation lists `recovery-codes`, though specific environments may disable the feature or run older versions.
+
+Verify actual server configuration and version documentation. Do not enable an entire preview group just to surface one method when your running version already has clear supported behavior. [Keycloak features documentation](https://www.keycloak.org/server/features).
+
+### 5.2. Enable Recovery Authentication Codes required action
+
+In the Admin Console:
 
 ```text
 Authentication → Required actions → Recovery Authentication Codes
 ```
 
-Bật **Enabled** theo phạm vi triển khai. **Default Action** có ý nghĩa yêu cầu phù hợp cho user mới; nó khác việc chỉ bật để phương thức khả dụng.
+Set **Enabled** per deployment scope. **Default Action** applies appropriate requirements to new users; it differs from merely enabling the action for availability.
 
-Cần phân biệt:
+Distinguish:
 
-- Action được bật để có thể thực hiện.
-- Action được gán cho một user cụ thể.
-- Action được áp dụng mặc định cho user mới.
-- User đã hoàn tất việc tạo và lưu bộ mã.
+- Action enabled so it can be executed.
+- Action assigned to a specific user.
+- Action applied by default to new users.
+- User actually completing generation and saving the codes.
 
-Một action có trạng thái Enabled không chứng minh mọi user hiện tại đã có recovery codes.
+An Enabled action does not prove every existing user already has recovery codes.
 
-### 5.3. Tích hợp với Configure OTP
+### 5.3. Integration with Configure OTP
 
-Keycloak có cấu hình **Add recovery codes** trên required action Configure OTP để kết hợp onboarding theo khả năng phiên bản.
+Keycloak provides an **Add recovery codes** setting on the Configure OTP required action to combine onboarding per version capabilities.
 
-Cần thử cả user mới và user đã có OTP từ trước. Không giả định đổi một switch sẽ tự buộc mọi tài khoản cũ hoàn tất việc lưu mã ở lần sử dụng kế tiếp nếu chưa xác định cơ chế áp dụng.
+Test both new users and users who already have OTP. Do not assume toggling a switch forces all legacy accounts to save codes on their next login without verifying the trigger mechanism.
 
 ### 5.4. Warning Threshold
 
-Required action recovery có cấu hình ngưỡng cảnh báo về số mã còn lại theo tài liệu. Khi số mã dưới ngưỡng, Account Console có thể nhắc user tạo bộ mới.
+The recovery required action includes a documented warning threshold for remaining codes. When remaining codes fall below threshold, Account Console can prompt the user to generate a new set.
 
-Đây là thông báo hỗ trợ vòng đời credential, không phải cơ chế tự chứng minh người dùng đã cất bộ mới ở nơi an toàn.
+This is a credential-lifecycle prompt, not proof that the user safely stored the new set.
 
-## 6. Đặt recovery ở đúng nhóm trong authentication flow
+## 6. Placing recovery in the right authentication flow group
 
-Một quan hệ logic phổ biến:
+A common logical structure:
 
 ```text
-Đăng nhập bằng mật khẩu
-├── Xác thực nền                         Required
-└── Nhóm yếu tố thứ hai                  Required
+Password login
+├── Baseline authentication              Required
+└── Second-factor group                  Required
     ├── OTP                              Alternative
     └── Recovery Authentication Code     Alternative
 ```
 
-Mục tiêu là giữ yêu cầu nền, rồi cho phép một trong những phương thức thứ hai được chính sách chấp nhận.
+The goal is preserving the baseline factor, then allowing one of the policy-accepted second factors.
 
-Trong Browser flow mặc định của những bản Keycloak tương ứng, Recovery Authentication Code Form có thể đã tồn tại bên trong Browser - Conditional 2FA ở trạng thái Disabled. Cần chuyển requirement theo cấu trúc được tài liệu hóa và kiểm thử flow thực tế.
+In default Browser flows of applicable Keycloak versions, Recovery Authentication Code Form may already sit inside `Browser - Conditional 2FA` as Disabled. Switch requirements according to documented structure and test the actual flow.
 
-Nếu đang thay đổi flow đang vận hành, nên thực hiện trên bản sao có alias rõ ràng, kiểm tra trước rồi gắn vào đúng binding/override.
+When modifying an active flow, duplicate it with a clear alias, test thoroughly, and then bind/override it properly.
 
-### 6.1. Không đặt recovery song song với toàn bộ việc đăng nhập
+### 6.1. Do not place recovery alongside the entire login
 
-Một cấu trúc như sau có thể không diễn đạt mục tiêu “yếu tố thứ hai dự phòng”:
+A structure like this may fail to express "backup second factor":
 
 ```text
 Root
@@ -165,153 +165,153 @@ Root
 └── Recovery Authentication Code Form   Alternative
 ```
 
-Không suy ra việc đặt hai authenticator cùng cấp Alternative tạo thành mật khẩu cộng recovery code. Cần xét requirement, các phần tử cha và ngữ cảnh user của từng bước.
+Never assume placing two sibling authenticators as Alternative forms password plus recovery code. Evaluate container requirements, parent elements, and user context at each step.
 
-### 6.2. Conditional 2FA không tự buộc user chưa có credential
+### 6.2. Conditional 2FA does not force unenrolled users
 
-Nếu subflow chỉ chạy khi user đã cấu hình một phương thức thứ hai, user chưa có OTP lẫn recovery code có thể được bỏ qua nhánh theo cấu trúc mặc định đó.
+If a subflow runs only when a user has a configured second factor, users with neither OTP nor recovery codes can skip the branch under that default structure.
 
-Nếu chính sách bắt buộc MFA, phải có hành vi enrollment hoặc từ chối rõ ràng. Việc thêm recovery vào nhánh conditional không tự làm mọi user bắt buộc có MFA.
+If policy mandates MFA, provide explicit enrollment or rejection behavior. Adding recovery into a conditional branch does not automatically make MFA mandatory for every user.
 
-### 6.3. Recovery không tự thay thế mọi đường IdP/SSO
+### 6.3. Recovery does not automatically cover every IdP/SSO path
 
-Một OTP/recovery group trong nhánh form không mặc nhiên áp dụng sau cookie SSO hoặc trên mọi đường broker. Cần xác định phạm vi chính sách và flow có hiệu lực.
+An OTP/recovery group inside a form branch does not automatically execute after Cookie SSO or across every broker path. Determine exact policy scope and effective flows.
 
-Việc tích hợp recovery vào nhóm 2FA, lựa chọn Try Another Way và các bước setup được mô tả trong [hướng dẫn Recovery Authentication Codes của Keycloak](https://www.keycloak.org/2025/10/recovery-codes). Khi triển khai, ưu tiên đối chiếu thêm tài liệu phiên bản hiện tại.
+Integrating recovery into 2FA groups, Try Another Way selection, and setup steps are covered in [Keycloak's Recovery Authentication Codes guide](https://www.keycloak.org/2025/10/recovery-codes). Prioritize cross-checking current-version documentation during deployment.
 
-## 7. Cấp và lưu bộ mã cho người dùng
+## 7. Issuing and storing code sets for users
 
-### 7.1. Cấp trong một ngữ cảnh đã xác minh
+### 7.1. Issuing within a verified context
 
-User có thể được gán required action hoặc tự khởi động thiết lập từ Account Console nếu tính năng/flow đã cho phép.
+Users can be assigned the required action or initiate setup from Account Console when features/flows allow.
 
-Trước khi cấp hoặc tạo lại, cần chính sách tái xác thực phù hợp. Một phiên mở sẵn từ lâu không nên luôn có quyền tạo credential dự phòng mới mà không có kiểm tra cần thiết.
+Before issuing or regenerating, apply appropriate re-authentication policies. An old open session should not always be allowed to mint fresh backup credentials without required verification.
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Xác thực user theo chính sách quản lý credential.
-2. Khởi động Recovery Authentication Codes setup.
-3. Keycloak sinh và hiển thị bộ mã.
-4. User lưu bằng cách phù hợp.
-5. User xác nhận đã lưu và hoàn tất setup.
-6. Kiểm tra trạng thái credential đã được tạo.
+1. Authenticate user per credential-management policy.
+2. Start Recovery Authentication Codes setup.
+3. Keycloak generates and displays the code set.
+4. User saves codes via an appropriate method.
+5. User confirms storage and completes setup.
+6. Verify created credential state.
 
-### 7.2. Checkbox không phải bằng chứng đã sao lưu tốt
+### 7.2. A checkbox is not proof of good backup
 
-Keycloak cung cấp lựa chọn in, tải xuống hoặc sao chép và có xác nhận đã lưu trước khi hoàn tất. Tuy nhiên, user có thể đánh dấu mà chưa thật sự lưu ở một nơi khả dụng khi mất thiết bị.
+Keycloak offers print, download, or copy options and a storage confirmation step before completion. Still, users may check the box without actually storing codes somewhere accessible when a device is lost.
 
-Hướng dẫn onboarding cần giải thích ngắn gọn:
-
-```text
-Giữ bộ mã riêng tư.
-Để có thể truy cập khi mất phương thức chính.
-Không gửi mã cho người hỗ trợ.
-Khi dùng, chọn đúng mã số giao diện yêu cầu.
-```
-
-Không yêu cầu user gửi một mã thật để “kiểm tra đã lưu”. Một bài thử có kiểm soát có thể tiêu thụ một mã trên realm/tài khoản thử nghiệm rồi ghi nhận chỉ số mã, không ghi bí mật.
-
-### 7.3. Không dựa vào khả năng xem lại toàn bộ mã
-
-Giao diện setup cần được xem như thời điểm người dùng phải cất bộ mã. Không xây quy trình hỗ trợ dựa trên giả định quản trị viên có thể đọc lại nguyên bộ bí mật từ giao diện hoặc database rồi gửi cho user.
-
-Nếu user không còn bản lưu, hướng xử lý là tạo/thay credential bằng quy trình đã xác minh phù hợp, không trích xuất bí mật từ hệ thống.
-
-## 8. Lưu trữ an toàn và khả năng phục hồi
-
-| Cách lưu | Điều cần cân nhắc |
-| --- | --- |
-| Bản in | Tránh người khác nhìn thấy, máy in dùng chung và vị trí dễ mất |
-| Kho mật khẩu/bí mật được bảo vệ | Kiểm tra quyền truy cập, khả năng khôi phục và rủi ro tập trung credential |
-| Tệp tải xuống | Tệp có thể nằm dạng dễ đọc trong Downloads, bản sao lưu hoặc thư mục chia sẻ |
-| Clipboard | Có thể bị ứng dụng khác, lịch sử clipboard hoặc đồng bộ thiết bị lưu lại |
-| Ảnh chụp | Có thể bị đồng bộ lên thư viện ảnh, thư mục chia sẻ hoặc tài khoản khác |
-
-Một nơi lưu được bảo vệ và có thể phục hồi giúp cân bằng bảo mật với tính khả dụng. Không có lựa chọn nào an toàn chỉ vì nó mang tên “offline” hay “cloud”.
-
-Nếu mật khẩu và toàn bộ mã nằm cùng một kho, cần xem ảnh hưởng khi kho đó bị lộ. Nếu mã chỉ nằm trên thiết bị đang dùng OTP, cần xem việc mất thiết bị làm mất cả hai đường.
-
-Không đưa bộ mã vào email, ticket, chat nhóm, tài liệu nội bộ dùng chung hoặc ảnh chụp màn hình để hướng dẫn. Ví dụ và báo cáo chỉ nên dùng placeholder đã che.
-
-## 9. Sử dụng mã khi mất phương thức chính
-
-Một tình huống bình thường:
+Onboarding guidance should explain briefly:
 
 ```text
-User còn nhớ mật khẩu
-→ đăng nhập bằng mật khẩu
-→ không có điện thoại OTP
-→ chọn Try Another Way
-→ chọn Recovery Authentication Code
-→ nhập mã số được Keycloak yêu cầu
-→ tiếp tục theo kết quả flow
+Keep codes private.
+Store them somewhere accessible if you lose your primary device.
+Never send codes to support staff.
+When using them, enter the exact code number requested on screen.
 ```
 
-Không cần xóa OTP của user chỉ để làm xuất hiện phương thức recovery nếu flow đã hỗ trợ đúng.
+Never ask users to submit a real code to "verify they saved it." A controlled test can consume a code on a test realm/account and record only the code index—never the secret.
 
-### 9.1. Mã phải khớp vị trí được yêu cầu
+### 7.3. Do not rely on viewing the full code set later
 
-Một danh sách có nhiều mã không có nghĩa tất cả đều có thể được nhập tùy thứ tự. Keycloak mô tả cơ chế tuần tự: sau khi mã hiện tại được tiêu thụ, lần sau yêu cầu mã tiếp theo.
+Treat setup as the moment the user must save the codes. Never build support workflows assuming administrators can read the full set back from the UI or database and send it to the user.
 
-User nên đánh dấu cục bộ mã đã dùng theo cách không làm lộ danh sách. Giao diện server là nguồn xác định mã nào được yêu cầu; một bản in cũ có thể có dấu đánh dấu chưa cập nhật sau một lần thử không rõ kết quả.
+If a user loses their saved copy, resolve it by generating/replacing credentials through a verified procedure—not extracting secrets from the system.
 
-### 9.2. Một mã không dùng lại
+## 8. Secure storage and recoverability
 
-Sau khi được chấp nhận và tiêu thụ, cùng mã đó phải bị từ chối khi cố dùng lại. Đây là thuộc tính cần kiểm thử, bao gồm trường hợp hai request hoặc hai tab gửi đồng thời.
+| Storage option | Considerations |
+|---|---|
+| Printed copy | Guard against shoulder-surfing, shared printers, and misplacement |
+| Protected password/secret vault | Check access controls, vault recovery, and single-point-of-failure risk |
+| Downloaded file | Plaintext files can linger in Downloads, backups, or synced folders |
+| Clipboard | Can persist in other apps, clipboard history, or device sync |
+| Screenshot | Can sync to photo libraries, shared folders, or other accounts |
 
-Không tạo một cơ chế ứng dụng riêng tự chấp nhận lại mã vì người dùng nói “lần trước ứng dụng bị lỗi”. Nếu Keycloak đã tiêu thụ mã nhưng bước sau bị lỗi, mã có thể không còn dùng được dù user chưa vào trang ứng dụng.
+A protected, recoverable location balances security and availability. No option is safe simply because it is labeled "offline" or "cloud."
 
-### 9.3. Khi không rõ kết quả
+If the password and entire recovery set live in the same vault, weigh the blast radius if that vault is compromised. If codes live only on the phone running OTP, losing that phone destroys both paths.
 
-Nếu bị mất mạng sau khi gửi mã, không giả định server chưa xử lý. Bắt đầu lại theo ngữ cảnh được hỗ trợ và xem chỉ số mã được yêu cầu tiếp theo.
+Never paste code sets into emails, tickets, team chat, shared internal docs, or tutorial screenshots. Examples and reports should use redacted placeholders only.
 
-Không gửi thử hàng loạt những mã còn lại. Nếu danh sách không còn nhất quán hoặc user không chắc đã bảo vệ được bí mật, dùng quy trình phục hồi/tạo lại phù hợp.
+## 9. Using codes when the primary method is lost
 
-## 10. Điều cần làm sau một lần recovery
-
-Dùng được mã có thể chỉ là tạm lấy lại khả năng đăng nhập. Tổ chức cần xác định bước tiếp theo tùy nguyên nhân:
-
-| Nguyên nhân | Hành động cần cân nhắc |
-| --- | --- |
-| Điện thoại hết pin tạm thời | Không nhất thiết xóa authenticator chính; ghi nhận mã đã dùng |
-| Mất điện thoại chứa OTP | Khôi phục/thay credential chính và đánh giá thiết bị/phiên liên quan |
-| Nghi lộ cả bộ recovery | Thay hoặc thu hồi bộ mã, đánh giá quyền truy cập đã phát sinh |
-| Nghi tài khoản bị chiếm | Xử lý credential, phiên, offline access và thông tin khôi phục theo sự cố |
-| Gần hết mã | Tạo bộ mới trong ngữ cảnh đã xác minh, bảo đảm đã lưu |
-
-Không giả định Keycloak tự ép mọi bước xử lý sự cố chỉ vì user dùng Recovery Authentication Code Form. Nếu nghiệp vụ cần hạn chế một số hành động sau recovery hoặc buộc hoàn tất credential chính, phải có thiết kế và tích hợp được kiểm chứng.
-
-Một mã recovery không tự làm user được quyền bỏ các kiểm tra nghiệp vụ, scope hoặc mức xác thực đặc thù tại API.
-
-## 11. Tạo lại và thu hồi bộ mã
-
-### 11.1. Tạo lại là một thay đổi credential
-
-User có thể tạo lại recovery codes qua khả năng quản lý tài khoản/required action được cung cấp. Hoạt động này cần được bảo vệ tương tự việc thêm hoặc thay credential.
-
-Sau khi bộ mới được hoàn tất và có hiệu lực, cần xác minh bộ cũ không còn được chấp nhận theo hành vi thay bộ. Không coi một bản mã cũ vẫn nằm trên giấy là phương án dự phòng còn hợp lệ.
-
-Cần kiểm thử riêng việc:
+A normal scenario:
 
 ```text
-Bắt đầu tạo lại nhưng hủy
-Tải lại trang khi đang setup
-Hoàn tất setup bộ mới
-Dùng một mã chưa dùng của bộ cũ
-Dùng mã đúng của bộ mới
+User remembers password
+→ logs in with password
+→ does not have OTP phone
+→ selects Try Another Way
+→ selects Recovery Authentication Code
+→ enters the numbered code requested by Keycloak
+→ proceeds per flow outcome
 ```
 
-Không giả định trạng thái đã được thay ngay khi trang sinh mã xuất hiện hoặc chưa thay chỉ vì user chưa vào ứng dụng. Căn cứ vào thao tác hoàn tất và kết quả xác minh ở bản triển khai.
+There is no need to delete the user's OTP just to surface the recovery option if the flow is configured properly.
 
-### 11.2. Cạn mã
+### 9.1. Code must match the requested index
 
-Warning Threshold giúp nhắc trước khi hết. Cần kiểm thử mã cuối cùng và việc hệ thống yêu cầu/tạo bộ mới trong luồng tương ứng của phiên bản.
+Having a list of codes does not mean any code can be entered in any order. Keycloak documents sequential consumption: once the current code is consumed, the next login requests the next index.
 
-Tổ chức không nên chờ đến lúc user đã mất mọi phương thức và không còn mã mới bắt đầu nghĩ về đường khôi phục.
+Users should mark off used codes locally without exposing the list. The server UI is the source of truth for which index is expected; an old printed sheet might have outdated checkmarks after an ambiguous attempt.
 
-### 11.3. Thu hồi credential bằng quản trị
+### 9.2. Single-use codes cannot be reused
 
-Quản trị viên có thể kiểm tra metadata credential của đúng user:
+Once accepted and consumed, retrying the same code must fail. Test this property explicitly, including two concurrent requests or browser tabs submitting simultaneously.
+
+Never build custom application logic that accepts a code again because a user claims "the app crashed last time." If Keycloak consumed the code before a downstream error occurred, that code may be spent even though the user never reached the application page.
+
+### 9.3. When outcome is uncertain
+
+If network connectivity drops after submitting a code, do not assume the server never processed it. Restart within supported context and inspect which code index is requested next.
+
+Do not brute-try remaining codes sequentially. If the list gets out of sync or the user doubts secret confidentiality, use an appropriate recovery or regeneration procedure.
+
+## 10. What to do after a recovery login
+
+Using a code may only restore temporary login capability. Organizations must define next steps by cause:
+
+| Cause | Actions to consider |
+|---|---|
+| Phone battery temporarily dead | Not necessary to delete primary authenticator; note code used |
+| Lost phone containing OTP | Recover/replace primary credential and inspect related devices/sessions |
+| Suspected exposure of recovery set | Replace or revoke set; audit resulting access |
+| Suspected account compromise | Handle credentials, sessions, offline access, and recovery contacts per incident |
+| Running low on codes | Generate fresh set in verified context; ensure safe storage |
+
+Do not assume Keycloak enforces post-recovery cleanup automatically just because the user went through Recovery Authentication Code Form. If business rules restrict actions after recovery or require restoring a primary credential, build and verify that integration explicitly.
+
+A recovery code does not grant users bypass rights around business checks, scopes, or specific assurance rules at APIs.
+
+## 11. Regenerating and revoking code sets
+
+### 11.1. Regeneration is a credential change
+
+Users can regenerate recovery codes via supported account management or required actions. Protect this operation just like adding or replacing any credential.
+
+Once a new set is completed and active, verify the old set is no longer accepted per replacement behavior. Never treat an old paper printout as a still-valid fallback.
+
+Test specifically:
+
+```text
+Start regeneration then cancel
+Reload page mid-setup
+Complete new set setup
+Try an unused code from the old set
+Try the expected code from the new set
+```
+
+Do not assume state switched the moment the generation screen appeared or stayed unchanged just because the user hasn't returned to the app. Base conclusions on completion actions and observed server behavior.
+
+### 11.2. Exhausting codes
+
+Warning Threshold notifies ahead of exhaustion. Test the final code and how your version prompts for or generates a replacement set.
+
+Organizations should never wait until a user loses all primary methods and runs out of codes before designing recovery.
+
+### 11.3. Administrative credential revocation
+
+Administrators can inspect credential metadata for the exact user:
 
 ```http
 GET /admin/realms/training/users/USER_ID/credentials HTTP/1.1
@@ -320,7 +320,7 @@ Authorization: Bearer ADMIN_ACCESS_TOKEN
 Accept: application/json
 ```
 
-Sau khi xác định chính xác credential recovery cần xử lý, API xóa credential có dạng:
+After identifying the exact recovery credential to act on, deletion takes the form:
 
 ```http
 DELETE /admin/realms/training/users/USER_ID/credentials/CREDENTIAL_ID HTTP/1.1
@@ -328,68 +328,68 @@ Host: sso.example.test
 Authorization: Bearer ADMIN_ACCESS_TOKEN
 ```
 
-`CREDENTIAL_ID` là ID credential nội bộ, không phải số thứ tự mã như `#1`. Không xóa mọi credential của user để thu hồi riêng bộ recovery.
+`CREDENTIAL_ID` is the internal credential ID, not a code index like `#1`. Never delete all user credentials just to revoke recovery codes.
 
-Các endpoint credential được mô tả trong [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html). Tác nhân quản trị phải có quyền phù hợp; metadata không phải lý do để sao chép bí mật vào log.
+Credential endpoints are documented in [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html). Administrative actors must hold proper privileges; metadata is no excuse to copy secrets into logs.
 
-### 11.4. Thu hồi mã và kết thúc phiên là hai phạm vi
+### 11.4. Revoking codes and ending sessions are separate scopes
 
-Xóa hoặc thay bộ recovery không tự chứng minh mọi phiên đã được tạo bằng bộ cũ đều kết thúc, hoặc mọi access token đã bị thu hồi ngay. Nếu nghi mã từng bị dùng trái phép, cần đánh giá các phiên/token đã phát sinh và xử lý riêng theo mục tiêu sự cố.
+Deleting or replacing a recovery set does not prove existing sessions created with old codes terminated, nor that access tokens were revoked immediately. If unauthorized code usage is suspected, evaluate existing sessions/tokens and act separately per incident goals.
 
-## 12. Bảo vệ quy trình hỗ trợ khi người dùng không còn mã
+## 12. Protecting support workflows when users have no codes left
 
-Nếu user mất cả authenticator chính lẫn bộ recovery, đây là một tình huống khôi phục tài khoản cần xác minh phù hợp, không phải một request “tắt MFA giúp tôi” được chấp nhận chỉ vì biết email.
+If a user loses both primary authenticators and recovery codes, this is an account recovery case requiring proper verification—not a "turn off MFA for me" request granted merely because someone knows an email address.
 
-Một quy trình hỗ trợ cần có:
+A support procedure needs:
 
-1. Xác định chính xác realm và user mục tiêu.
-2. Thu thập bằng chứng theo chính sách đã định, tránh chỉ dựa vào thông tin công khai.
-3. Phân biệt người yêu cầu thật với tình huống chiếm email hoặc chiếm phiên.
-4. Giới hạn quyền của người hỗ trợ và phạm vi credential có thể thay.
-5. Thực hiện hành động cấp lại/khôi phục đã được cho phép.
-6. Thông báo phù hợp và ghi audit không chứa bí mật.
-7. Xác minh user thiết lập lại phương thức chính, dự phòng và các phiên liên quan.
+1. Precise identification of target realm and user.
+2. Evidence collection per policy, avoiding reliance on public facts alone.
+3. Distinguishing genuine requesters from email or session hijackers.
+4. Scoped support permissions limiting which credentials may be replaced.
+5. Authorized re-issuance/recovery action.
+6. Appropriate notifications and secret-free audit logging.
+7. Verification that the user re-establishes primary methods, backups, and reviews related sessions.
 
-Không yêu cầu user đọc recovery code cho nhân viên hỗ trợ qua điện thoại hay gửi cả bộ mã trong ticket. Nhân viên hỗ trợ cần xác minh quy trình, không trở thành nơi nhận và giữ credential của user.
+Never ask users to read recovery codes over the phone or paste code sets into tickets. Support staff verify procedures—they must not collect and hold user credentials.
 
-Nếu tổ chức cần bước chờ hoặc phê duyệt bổ sung cho tài khoản có đặc quyền, phải thiết kế trước và truyền đạt rõ. Không tự bịa một ngoại lệ cấp bách để bỏ toàn bộ kiểm tra khi nhận yêu cầu gấp.
+If privileged accounts require waiting periods or extra approvals, design them beforehand and communicate clearly. Never invent an ad hoc emergency exception to skip all verification under urgency.
 
-## 13. Giới hạn thử, chống phishing và chính sách mức xác thực
+## 13. Attempt limits, phishing resistance, and assurance level policies
 
-### 13.1. Chặn đoán mã
+### 13.1. Blocking code guessing
 
-Cần bật và kiểm thử brute-force detection/rate limiting phù hợp. Recovery code vẫn là một bí mật được nhập vào hệ thống; không dựa vào việc nó “dài” để bỏ mọi giới hạn thử.
+Enable and test appropriate brute-force detection/rate limiting. Recovery codes remain entered secrets; never drop attempt limits just because codes look "long."
 
-Kiểm tra các bộ đếm thật sự được áp dụng cho execution recovery ở phiên bản đang chạy, nhất là khi phối hợp nhiều bước thành công/thất bại trong flow.
+Verify which counters actually apply to the recovery execution in your running version, especially across multi-step flow successes and failures.
 
-### 13.2. Không gán cùng tính chất cho mọi yếu tố thứ hai
+### 13.2. Do not assign identical properties to every second factor
 
-Mật khẩu cộng recovery code có thể là một đường dự phòng được tổ chức chấp nhận. Nhưng nếu một hành động yêu cầu phương thức chống phishing hoặc ràng buộc thiết bị cụ thể, đường mã nhập lại không tự đáp ứng cùng tính chất.
+Password plus recovery code can be an acceptable fallback path. Yet if an operation demands a phishing-resistant or device-bound method, typed codes do not inherently provide those properties.
 
-Nếu dùng ACR/LoA, cách gán mức phải phản ánh chính sách thực tế. Không gán một mức có ý nghĩa “hardware-backed, phishing-resistant” cho cả đường recovery chỉ để các phương thức Alternative trông tương đương trên giao diện.
+When using ACR/LoA, level assignment must reflect real policy. Never assign a level meaning "hardware-backed, phishing-resistant" to recovery paths merely so Alternative methods look interchangeable in UI.
 
-### 13.3. Kiểm tra tại tài nguyên
+### 13.3. Resource-side enforcement
 
-API vẫn phải kiểm tra token/ngữ cảnh tin cậy, quyền nghiệp vụ và yêu cầu mức/độ mới. Không tin một tham số do frontend tự gắn như `usedRecovery=false`.
+APIs must still validate trusted token/context, business permissions, and level/recency requirements. Never trust a frontend-supplied flag like `usedRecovery=false`.
 
-Nếu nghiệp vụ cần biết phương thức recovery đã được dùng, phải thiết kế nguồn dữ liệu tin cậy và kiểm chứng khả năng cung cấp của Keycloak/tích hợp. Không mặc định một custom claim như vậy có sẵn trong mọi token.
+If business logic needs to know whether recovery was used, design a trusted data source and verify Keycloak/integration support. Do not assume such a custom claim exists automatically in every token.
 
-## 14. Quan sát và vòng đời dữ liệu
+## 14. Observability and data lifecycle
 
-Các sự kiện hữu ích gồm:
+Useful events include:
 
 ```text
-Đã yêu cầu tạo recovery credential
-Đã hoàn tất setup hoặc thay bộ
-Đã dùng recovery authentication
-Thất bại lặp lại khi dùng recovery
-Credential recovery bị xóa
-Hành động hỗ trợ cấp lại quyền truy cập
+Recovery credential generation requested
+Setup or replacement completed
+Recovery authentication used
+Repeated recovery failures
+Recovery credential deleted
+Support action re-granting access
 ```
 
-Cần kiểm tra phiên bản và cấu hình sự kiện thực tế; danh sách trên là nhu cầu quan sát, không phải lời hứa mọi event có sẵn với cùng tên.
+Check actual version and event settings; this list reflects observability needs, not a guarantee of identical built-in event names.
 
-Một bản ghi nghiệp vụ có thể như sau:
+A business audit record could resemble:
 
 ```json
 {
@@ -402,56 +402,56 @@ Một bản ghi nghiệp vụ có thể như sau:
 }
 ```
 
-Không ghi giá trị mã, ảnh chụp bộ mã, password, OTP secret hoặc token vào event. Cần giới hạn cả công cụ phân tích phiên, ghi hình màn hình và cơ chế hỗ trợ từ xa trên trang hiển thị bí mật.
+Never log code values, code screenshots, passwords, OTP secrets, or tokens. Also restrict session replay, screen recording, and remote support tools on pages displaying secrets.
 
-### 14.1. Thông báo thay đổi
+### 14.1. Change notifications
 
-Thông báo về tạo lại hoặc thay đổi credential giúp user phát hiện việc họ không thực hiện. Tuy nhiên, đừng gửi chính bộ recovery codes trong thông báo đó.
+Notifying users about regeneration or credential changes helps spot unauthorized actions. Never include the recovery codes themselves inside those notifications.
 
-Tần suất và kênh thông báo phải tránh việc một tác nhân lạm dụng gây spam. Đồng thời, việc đổi địa chỉ nhận thông báo cũng là thay đổi bảo mật cần được bảo vệ.
+Notification frequency and channels must prevent abuse as spam floods. Likewise, changing notification addresses is a security-sensitive change needing protection.
 
-### 14.2. Sao lưu và phục hồi hệ thống
+### 14.2. Backups and system restores
 
-Khôi phục một snapshot cũ có thể đưa trạng thái credential về quá khứ. Nhóm vận hành cần xem xét hệ quả đối với mã đã tiêu thụ hoặc bộ đã bị thu hồi sau thời điểm backup.
+Restoring an old snapshot can revert credential state into the past. Operations must evaluate consequences for codes already consumed or sets revoked after the backup timestamp.
 
-Không tự sửa trực tiếp dữ liệu credential để “đồng bộ lại số thứ tự”. Phục hồi cần có quy trình đánh giá trạng thái bí mật và thu hồi/thay credential phù hợp.
+Never manually edit credential data to "resync indices." Recovery requires reviewing secret state and revoking/replacing credentials appropriately.
 
-## 15. Ma trận kiểm thử
+## 15. Test matrix
 
-| Ca | Điều cần kiểm chứng |
-| --- | --- |
-| User có OTP và recovery | Đường OTP bình thường và Try Another Way đều đúng |
-| User chỉ có OTP | Không giả định đã được cấp recovery nếu chưa setup |
-| User chưa có cả hai | Không được bỏ MFA ngoài ý muốn do conditional false |
-| Mã đúng số thứ tự | Được chấp nhận theo flow và bị tiêu thụ |
-| Mã đã dùng | Bị từ chối khi thử lại |
-| Mã chưa dùng nhưng sai thứ tự | Xử lý đúng cơ chế Keycloak; không coi mọi mã đều thay thế được nhau |
-| Hai tab cùng gửi một mã | Không tạo khả năng dùng lại thành công ngoài thuộc tính một lần |
-| Response mất sau khi gửi mã | Có thể xác định mã tiếp theo cần dùng mà không replay mù |
-| Flow lỗi sau bước recovery | Không suy ra mã chắc chắn chưa được tiêu thụ |
-| Setup bị hủy hoặc tải lại | Không tạo trạng thái bí mật/credential ngoài dự kiến |
-| Thay bộ mã | Bộ cũ bị vô hiệu theo hành vi đã xác minh, bộ mới hoạt động |
-| Còn ít mã hoặc dùng mã cuối | Cảnh báo và tạo lại theo bản triển khai |
-| Thu hồi credential | Không dùng được credential cũ ở lần xác thực mới |
-| Phiên tồn tại trước thu hồi | Ghi nhận và xử lý theo chính sách phiên/token riêng |
-| Nhân viên hỗ trợ không đủ quyền | Không được xóa/cấp lại credential trái phạm vi |
-| Đăng nhập IdP hoặc cookie SSO | Xác minh phạm vi recovery/MFA thật sự được áp dụng |
+| Case | What to verify |
+|---|---|
+| User with OTP and recovery | Normal OTP and Try Another Way both work |
+| User with OTP only | Do not assume recovery exists without setup |
+| User with neither | MFA not unintentionally skipped via conditional false |
+| Code matching requested index | Accepted by flow and consumed |
+| Already-used code | Rejected on retry |
+| Unused code out of order | Handled per Keycloak mechanism; codes not treated as interchangeable |
+| Two tabs submitting same code | Cannot succeed twice past single-use guarantee |
+| Response lost after submitting code | Next expected code determinable without blind replay |
+| Flow fails after recovery step | Do not assume code stayed unconsumed |
+| Setup canceled or reloaded | No unexpected credential/secret state left behind |
+| Replace code set | Old set invalidated per verified behavior; new set works |
+| Low remaining codes or last code | Warning and regeneration match deployed version |
+| Revoke credential | Old credential unusable in fresh authentication |
+| Pre-revocation active sessions | Tracked and handled per separate session/token policy |
+| Under-privileged support agent | Cannot delete/re-issue credentials outside scope |
+| IdP login or SSO cookie | Actual recovery/MFA scope verified as applied |
 
-Dùng tài khoản và mã thử nghiệm do nhóm kiểm soát. Báo cáo chỉ ghi số thứ tự hoặc mã định danh giao dịch đã che, không ghi giá trị bí mật.
+Use team-controlled test accounts and codes. Reports should record only masked indices or transaction IDs, never secret values.
 
-## 16. Bài thực hành hoàn chỉnh
+## 16. End-to-end lab exercise
 
-Trong realm thử nghiệm:
+In a test realm:
 
-1. Kiểm tra feature, required action và Browser flow có hiệu lực.
-2. Chuẩn bị nhánh mật khẩu cùng nhóm OTP/recovery theo chính sách.
-3. Bật Recovery Authentication Codes action và các tùy chọn onboarding cần dùng.
-4. Tạo bộ mã cho user thử nghiệm và lưu vào nơi thử được kiểm soát.
-5. Đăng xuất rồi đăng nhập bằng mật khẩu và mã được yêu cầu.
-6. Thử dùng lại mã đó và thử một mã sai thứ tự.
-7. Tạo lại bộ mã, kiểm tra bộ cũ và bộ mới.
-8. Thử tình huống mất phương thức chính và khôi phục phương thức chính sau khi vào được tài khoản.
-9. Thử xóa đúng credential recovery, đồng thời quan sát các phiên đang có.
-10. Xác minh audit và thông báo không chứa mã thật.
+1. Inspect feature state, required action, and effective Browser flow.
+2. Prepare password branch plus OTP/recovery group per policy.
+3. Enable Recovery Authentication Codes action and needed onboarding options.
+4. Generate a code set for a test user and store it in a controlled test location.
+5. Log out, then log in using password and the requested recovery code.
+6. Retry that code and try an out-of-order code.
+7. Regenerate the set; test both old and new sets.
+8. Simulate losing the primary method and restoring it after regaining access.
+9. Delete the exact recovery credential while observing active sessions.
+10. Verify audit logs and notifications contain no real codes.
 
-Một đường khôi phục đáng tin cậy phải giúp người dùng hợp lệ quay lại mà vẫn giữ được điều kiện xác thực phù hợp. Điều đó đòi hỏi cấu hình flow đúng, cấp và lưu bí mật có kiểm soát, thuộc tính dùng một lần được kiểm thử và một quy trình thay/thu hồi không làm xuất hiện đường vào yếu hơn chính sách.
+A trustworthy recovery path helps legitimate users regain access while preserving required authentication conditions. That demands proper flow layout, controlled secret issuance and storage, verified single-use consumption, and replacement/revocation workflows that introduce no weaker entry paths than policy permits.

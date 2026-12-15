@@ -1,140 +1,140 @@
-# Orphan account: tài khoản mồ côi trong vòng đời IAM
+# Orphan accounts in the IAM lifecycle
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong quản lý danh tính và quyền truy cập (IAM), cấp tài khoản đúng lúc mới chỉ giải quyết đầu vào. Tổ chức còn phải biết tài khoản thuộc về ai, ai chịu trách nhiệm cho nó, vì sao nó được phép tồn tại và khi nào quyền truy cập phải kết thúc.
+In identity and access management (IAM), provisioning accounts on time solves only the entry side. Organizations must also know who an account belongs to, who is accountable for it, why it is allowed to exist, and when access must end.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết orphan account và phân biệt với tài khoản không hoạt động, tài khoản chưa liên kết danh tính và tài khoản có quyền thừa.
-- Đối soát tài khoản ứng dụng với nguồn danh tính và thông tin chủ sở hữu.
-- Xử lý tài khoản nghi mồ côi theo mức rủi ro, có bằng chứng và khả năng phục hồi phù hợp.
-- Ngăn tái diễn bằng quy trình joiner–mover–leaver, kiểm tra cấp phát và quản lý danh tính workload.
+- Recognize orphan accounts and distinguish them from inactive accounts, uncorrelated accounts, and accounts with excess privileges.
+- Reconcile application accounts against identity sources and ownership metadata.
+- Handle suspected orphan accounts according to risk level, with evidence and appropriate recoverability.
+- Prevent recurrence through joiner–mover–leaver workflows, provisioning checks, and workload identity governance.
 
-Các nguyên tắc áp dụng cho tài khoản nhân viên, nhà thầu, quản trị viên, đối tác và tài khoản phục vụ hệ thống. Cách xác định chủ thể hợp lệ khác nhau giữa từng loại.
+These principles apply to employee, contractor, administrator, partner, and system accounts. How a valid principal is determined differs by type.
 
-## 1. Orphan account là gì?
+## 1. What is an orphan account?
 
-**Orphan account**, hay **tài khoản mồ côi**, là tài khoản còn tồn tại trong một hệ thống nhưng không còn liên kết hợp lệ với chủ thể hoặc trách nhiệm quản lý cần thiết để duy trì nó theo chính sách vòng đời danh tính.
+An **orphan account** is an account still existing in a system that no longer has a valid link to a principal or the management accountability required to maintain it under identity lifecycle policy.
 
-Hai tình huống thường gặp là:
+Two common scenarios are:
 
-1. Tài khoản của một người vẫn tồn tại sau khi quan hệ làm việc hoặc quyền sử dụng hệ thống đã kết thúc.
-2. Tài khoản dùng cho dịch vụ, tự động hóa hoặc mục đích đặc biệt không còn có cá nhân hoặc nhóm chịu trách nhiệm hợp lệ.
+1. A person's account still exists after their employment relationship or system usage rights have ended.
+2. An account used for a service, automation, or special purpose no longer has a valid accountable individual or team.
 
-Ví dụ, một nhà thầu đã kết thúc hợp đồng nhưng tài khoản cục bộ trong ứng dụng hỗ trợ khách hàng vẫn đăng nhập được. Một ví dụ khác là tài khoản triển khai do kỹ sư cũ tạo ra vẫn được pipeline sử dụng, nhưng không còn nhóm nào quản lý thông tin xác thực và quyền của tài khoản đó.
+For example, a contractor's contract ended, yet their local account in the customer support application can still sign in. Another example is a deployment account created by a former engineer that a pipeline still uses, while no team manages its credentials and permissions.
 
-Không thể kết luận tài khoản mồ côi chỉ từ việc thiếu một trường dữ liệu. Thiếu `owner_id` có thể là lỗi đồng bộ; không có bản ghi nhân sự có thể là điều bình thường với tài khoản đối tác hoặc workload. Cần xác định loại tài khoản, nguồn dữ liệu có thẩm quyền và cơ sở cho phép tài khoản tiếp tục tồn tại.
+You cannot conclude an account is orphaned solely from a missing data field. A missing `owner_id` may be a sync bug; having no HR record may be normal for partner or workload accounts. Determine the account type, authoritative data source, and basis allowing the account to continue existing.
 
-> Tài khoản mồ côi không nhất thiết còn bật, và tài khoản đang hoạt động không nhất thiết có chủ sở hữu hợp lệ. Trạng thái đăng nhập và tính hợp lệ của vòng đời là hai thuộc tính cần kiểm tra riêng.
+> An orphan account is not necessarily enabled, and an active account does not necessarily have a valid owner. Login state and lifecycle validity are two attributes that must be checked separately.
 
-### Danh tính, tài khoản và quyền truy cập
+### Identity, account, and access permissions
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Danh tính | Chủ thể mà tổ chức nhận diện và quản lý | Một nhân viên hoặc một workload |
-| Tài khoản | Bản ghi đại diện cho chủ thể trong một hệ thống | Tài khoản IdP, tài khoản CRM, database user |
-| Quyền truy cập | Những hành động chủ thể được phép thực hiện | Xem hồ sơ, xuất dữ liệu, triển khai ứng dụng |
-| Chủ sở hữu chịu trách nhiệm | Người hoặc nhóm quản lý tính hợp lệ, mục đích và việc rà soát tài khoản | Quản lý nhân sự, nhóm vận hành dịch vụ |
-| Nguồn có thẩm quyền | Nguồn được chỉ định để quyết định một thuộc tính vòng đời | Hệ thống nhân sự cho nhân viên; danh mục dịch vụ cho workload |
+| Identity | Principal recognized and managed by the organization | An employee or a workload |
+| Account | Record representing a principal inside a system | IdP account, CRM account, database user |
+| Access permission | Actions the principal is permitted to perform | View records, export data, deploy apps |
+| Accountable owner | Person or team managing validity, purpose, and account reviews | People manager, service operations team |
+| Authoritative source | Designated source deciding a lifecycle attribute | HR system for employees; service catalog for workloads |
 
-Một người có thể có nhiều tài khoản. Khóa tài khoản chính ở IdP không chứng minh rằng mọi tài khoản ứng dụng của người đó đã được xử lý.
+One person may have multiple accounts. Locking the primary account at the IdP does not prove every application account for that person has been handled.
 
-Với tài khoản cá nhân, người sử dụng và người phê duyệt thường là hai vai trò khác nhau. Với tài khoản dịch vụ, nên phân biệt chủ thể kỹ thuật đang chạy với nhóm chịu trách nhiệm về vòng đời của nó.
+For personal accounts, the user and approver are typically different roles. For service accounts, separate the running technical principal from the team accountable for its lifecycle.
 
-## 2. Phân biệt với các trạng thái dễ nhầm
+## 2. Distinguishing easily confused states
 
-| Trạng thái | Dấu hiệu chính | Có chắc là orphan account không? | Hướng kiểm tra |
+| State | Primary signal | Definitely an orphan account? | Check direction |
 |---|---|---|---|
-| Inactive account | Không có hoạt động trong khoảng thời gian quy định | Không; có thể là tài khoản dự phòng hợp lệ | Kiểm tra nhu cầu, lịch sử và chính sách không hoạt động |
-| Stale account | Dấu hiệu sử dụng hoặc quản lý đã lâu không được cập nhật | Không; đây là tín hiệu cần rà soát | Kiểm tra xác thực, hoạt động API, chủ sở hữu và lần rà soát gần nhất |
-| Uncorrelated account | Chưa ánh xạ được tài khoản với danh tính trong hệ thống quản trị | Chưa đủ bằng chứng | Tìm lỗi ánh xạ, nguồn ngoài nhân sự hoặc tài khoản cục bộ hợp lệ |
-| Orphan account | Quan hệ với chủ thể hoặc trách nhiệm quản lý cần thiết không còn hợp lệ | Có khi đã xác minh theo chính sách | Thu hồi hoặc khôi phục quản lý hợp lệ |
-| Excessive privilege | Chủ thể vẫn hợp lệ nhưng có nhiều quyền hơn nhu cầu | Không nhất thiết | Rà soát vai trò, thuộc tính và quyền hiệu lực |
-| Disabled account | Bị chặn một số hoặc toàn bộ cách sử dụng theo cơ chế hệ thống | Không thể suy ra chỉ từ trạng thái này | Xác minh phiên, token, khóa và tài nguyên liên quan |
+| Inactive account | No activity within a specified period | No; may be a valid standby account | Check need, history, and inactivity policy |
+| Stale account | Usage or management signals have not updated in a long time | No; this is a signal requiring review | Check authentication, API activity, owner, and last review |
+| Uncorrelated account | Not yet mapped to an identity in the governance system | Insufficient evidence | Check mapping bugs, non-HR sources, or valid local accounts |
+| Orphan account | Link to principal or required management accountability is no longer valid | Yes once verified per policy | Revoke or restore valid governance |
+| Excessive privilege | Principal remains valid yet holds more rights than needed | Not necessarily | Review roles, attributes, and effective permissions |
+| Disabled account | Blocked from some or all usage via a system mechanism | Cannot deduce solely from this state | Verify sessions, tokens, keys, and related resources |
 
-Một tài khoản không đăng nhập bằng giao diện trong 90 ngày vẫn có thể gọi API mỗi giờ. Ngược lại, tài khoản có hoạt động hôm qua vẫn có thể thuộc về người đã nghỉ việc từ tuần trước.
+An account with no UI logins for 90 days can still call APIs every hour. Conversely, an account active yesterday may still belong to someone who left last week.
 
-MFA giúp tăng độ tin cậy của việc xác thực, nhưng không chứng minh người đó còn được phép sử dụng tài khoản. Tương tự, RBAC và ABAC chỉ hiệu quả khi đầu vào vòng đời, tư cách thành viên nhóm và thuộc tính chủ thể được cập nhật đúng.
+MFA increases authentication confidence, yet does not prove the person is still permitted to use the account. Similarly, RBAC and ABAC are only effective when lifecycle inputs, group memberships, and principal attributes are properly updated.
 
-## 3. Vì sao tài khoản trở thành mồ côi?
+## 3. Why do accounts become orphaned?
 
-### 3.1. Luồng nghỉ việc không đến được mọi hệ thống
+### 3.1. Offboarding flows fail to reach every system
 
-Quy trình leaver khóa tài khoản IdP nhưng bỏ sót ứng dụng cũ, cơ sở dữ liệu, máy chủ hoặc dịch vụ SaaS do phòng ban tự mua.
+The leaver process locks the IdP account but misses legacy apps, databases, servers, or department-purchased SaaS services.
 
-SSO tập trung một phần đường đăng nhập. Ứng dụng vẫn có thể duy trì mật khẩu cục bộ, phiên riêng hoặc token được cấp trước đó. Mức độ thu hồi thực tế phụ thuộc từng hệ thống.
+SSO centralizes part of the login path. Applications may still retain local passwords, separate sessions, or previously issued tokens. Actual revocation depends on each system.
 
-### 3.2. Kết nối cấp phát gặp lỗi
+### 3.2. Provisioning connectors fail
 
-Yêu cầu vô hiệu hóa được gửi nhưng connector hết quyền, dịch vụ đích lỗi hoặc thông điệp nằm trong hàng đợi lỗi. Hệ thống nguồn ghi nhận đã hoàn tất bước gửi, trong khi tài khoản đích chưa thay đổi.
+A disable request is dispatched, yet the connector's credentials expired, the target service errored, or messages sit in a dead-letter queue. The source system records dispatch completion while the target account stays unchanged.
 
-Vì vậy, cần phân biệt **đã yêu cầu thu hồi** với **đã quan sát và xác minh trạng thái thu hồi tại đích**.
+Therefore, distinguish **revocation requested** from **target revocation state observed and verified**.
 
-### 3.3. Tài khoản ngoài quy trình chuẩn
+### 3.3. Accounts created outside standard workflows
 
-Quản trị viên tạo tài khoản trực tiếp, nhóm dự án mở tài khoản dùng chung hoặc nhà cung cấp tạo quyền hỗ trợ tạm thời. Những tài khoản này không đi qua quy trình cấp phát nên không được hệ thống vòng đời theo dõi đầy đủ.
+Admins create accounts directly, project teams open shared accounts, or vendors create temporary support access. Because these accounts bypass provisioning workflows, the lifecycle system does not track them completely.
 
-### 3.4. Định danh đối chiếu không ổn định
+### 3.4. Unstable correlation identifiers
 
-Đối chiếu bằng email có thể sai khi người dùng đổi tên, đổi miền email hoặc địa chỉ cũ được cấp lại. Một người tái gia nhập cũng có thể có quan hệ làm việc mới cần phê duyệt quyền lại.
+Matching by email fails when users change names, change email domains, or old addresses are recycled. A rehired person may also enter a new employment relationship requiring fresh permission approvals.
 
-Nên lưu mã định danh bất biến trong phạm vi nguồn, kèm định danh nguồn và quan hệ cấp phát. Không tự ghép tài khoản vào người mới chỉ vì hai bản ghi có cùng địa chỉ email.
+Store immutable identifiers within source scope, alongside source identifier and provisioning correlation. Never automatically attach an account to a new person solely because two records share an email address.
 
-### 3.5. Danh tính phi con người mất người chịu trách nhiệm
+### 3.5. Non-human identities lose accountable owners
 
-Tài khoản dịch vụ có thể còn phục vụ nghiệp vụ sau khi người tạo rời tổ chức. Nếu chủ sở hữu duy nhất là cá nhân đó, việc rà soát quyền, xoay khóa và xử lý sự cố dễ bị bỏ trống.
+Service accounts can keep serving business operations after their creator leaves the organization. If that individual was the sole owner, permission reviews, key rotation, and incident response are easily neglected.
 
-Trong trường hợp này, không nên chỉ dựa vào trạng thái nhân sự để ngắt tài khoản đang phục vụ sản xuất. Cần xác định workload, phụ thuộc, nhóm chịu trách nhiệm thay thế và cách giảm rủi ro trong lúc chuyển giao.
+In such cases, do not rely solely on HR status to cut off a production-serving account. Identify the workload, dependencies, replacement accountable team, and how to reduce risk during handoff.
 
-### 3.6. Thay đổi tổ chức làm mất quan hệ quản lý
+### 3.6. Organizational changes sever governance links
 
-Sáp nhập, tách nhóm, chuyển ứng dụng, kết thúc dự án và thay nhà cung cấp có thể để lại tài khoản chưa có bên tiếp nhận. Luồng mover vì vậy cũng cần rà soát trách nhiệm quản lý, không chỉ thay chức danh hoặc nhóm quyền.
+Mergers, team splits, app transfers, project closures, and vendor changes can leave accounts without a receiving owner. Mover flows must therefore review management accountability too, not merely update titles or permission groups.
 
-## 4. Rủi ro của tài khoản mồ côi
+## 4. Risks of orphan accounts
 
-Rủi ro phụ thuộc quyền, khả năng truy cập, tài nguyên và thời gian tài khoản tồn tại ngoài sự quản lý hợp lệ.
+Risk depends on permissions, reachability, owned resources, and how long an account exists outside valid governance.
 
-- **Truy cập trái phép kéo dài:** người đã rời tổ chức hoặc người nắm thông tin xác thực vẫn có thể sử dụng tài khoản.
-- **Quyền quản trị bị bỏ quên:** tài khoản cũ còn thuộc nhóm quản trị, còn quyền đặc biệt hoặc có thể nhận vai trò khác.
-- **Mất trách nhiệm giải trình:** khó xác định ai phải giải thích một thay đổi, phê duyệt quyền hay xử lý cảnh báo.
-- **Lộ dữ liệu qua kênh phụ:** API key, SSH key, personal access token hoặc phiên ứng dụng vẫn hoạt động sau khi đường đăng nhập chính bị chặn.
-- **Gián đoạn khi dọn dẹp:** xóa tài khoản chưa kiểm tra có thể làm hỏng job, thay đổi quyền sở hữu tài liệu hoặc mất khả năng truy xuất bằng chứng.
+- **Prolonged unauthorized access:** departed individuals or credential holders can keep using the account.
+- **Forgotten admin rights:** old accounts remain in admin groups, retain special privileges, or can assume other roles.
+- **Loss of accountability:** hard to determine who must explain a change, approve permissions, or handle alerts.
+- **Data exposure via side channels:** API keys, SSH keys, personal access tokens, or app sessions continue working after the primary login path is blocked.
+- **Cleanup disruptions:** deleting unverified accounts can break jobs, alter document ownership, or lose evidence traceability.
 
-Một tài khoản đã bị khóa nhưng còn sở hữu kho mã nguồn hoặc tài liệu quan trọng vẫn cần xử lý vòng đời tài nguyên. Tuy nhiên, không nên đánh đồng rủi ro đó với tài khoản quản trị đang đăng nhập được.
+A locked account that still owns source repositories or critical documents still needs resource lifecycle handling. However, do not equate that risk with an active admin account that can still sign in.
 
-## 5. Chuẩn bị dữ liệu để phát hiện
+## 5. Preparing data for detection
 
-### 5.1. Xác định nguồn có thẩm quyền theo loại chủ thể
+### 5.1. Identify authoritative sources per principal type
 
-Không tồn tại một nguồn duy nhất phù hợp với mọi tài khoản.
+No single source fits every account.
 
-| Loại tài khoản | Nguồn hoặc bằng chứng chính | Thông tin cần theo dõi |
+| Account type | Primary source or evidence | Details to track |
 |---|---|---|
-| Nhân viên | Nguồn nhân sự được tổ chức chỉ định | Mã nhân sự, quan hệ làm việc, thời điểm hiệu lực |
-| Nhà thầu, đối tác | Danh mục đối tác hoặc hợp đồng và người bảo trợ | Thời hạn, mục đích, người bảo trợ còn hợp lệ |
-| Tài khoản quản trị cá nhân | Danh tính cá nhân kết hợp phê duyệt đặc quyền | Người sử dụng, vai trò quản trị, thời hạn được cấp |
-| Tài khoản dịch vụ | Danh mục dịch vụ hoặc workload | Mục đích kỹ thuật, nhóm sở hữu, phụ thuộc, lịch rà soát |
-| Tài khoản khẩn cấp | Hồ sơ quản lý truy cập khẩn cấp | Người hoặc nhóm giữ trách nhiệm, cơ chế kiểm soát, lần kiểm tra |
-| Tài khoản hỗ trợ nhà cung cấp | Phê duyệt hỗ trợ và hồ sơ nhà cung cấp | Phạm vi, thời gian cho phép, người bảo trợ |
+| Employee | Organization-designated HR source | Employee ID, employment relationship, effective dates |
+| Contractor, partner | Partner or contract catalog and sponsor | Expiration, purpose, active sponsor validity |
+| Personal admin account | Personal identity combined with privilege approval | User, admin roles, approved duration |
+| Service account | Service or workload catalog | Technical purpose, owning team, dependencies, review schedule |
+| Emergency account | Emergency access governance records | Accountable person/team, control mechanisms, test history |
+| Vendor support account | Support approvals and vendor records | Scope, allowed window, sponsor |
 
-Tài khoản khẩn cấp có thể cố ý độc lập với một phần hạ tầng SSO. Nó vẫn cần chủ sở hữu, kiểm soát sử dụng và rà soát; mục đích đặc biệt không phải lý do miễn quản lý vòng đời.
+Emergency accounts may intentionally stay independent of parts of SSO infrastructure. They still need owners, usage controls, and reviews; special purpose is no exemption from lifecycle management.
 
-### 5.2. Lập inventory tài khoản tại hệ thống đích
+### 5.2. Build a target-system account inventory
 
-Tối thiểu cần thu thập:
+At minimum, collect:
 
-- Định danh hệ thống và định danh tài khoản tại đích.
-- Loại tài khoản, trạng thái và các phương thức truy cập được phép.
-- Định danh nguồn, mã chủ thể và mã quan hệ làm việc nếu có.
-- Chủ sở hữu hoặc người bảo trợ; mục đích và thời hạn phê duyệt.
-- Nhóm, vai trò và quyền hiệu lực quan trọng.
-- Dấu thời gian thu thập, trạng thái đầy đủ và nguồn của dữ liệu.
-- Hoạt động gần nhất có thể quan sát, cùng giới hạn của phép đo đó.
+- System identifier and target account identifier.
+- Account type, status, and permitted access methods.
+- Source identifier, principal ID, and engagement/employment ID if applicable.
+- Owner or sponsor; purpose and approval expiration.
+- Groups, roles, and key effective permissions.
+- Collection timestamp, completeness status, and data source.
+- Most recent observable activity, along with measurement limitations.
 
-Thông tin về khóa, token và ứng dụng được ủy quyền nên được kiểm kê ở mức metadata cần thiết. Không đưa giá trị bí mật của mật khẩu, khóa hay token vào báo cáo đối soát.
+Metadata on keys, tokens, and authorized apps should be inventoried as needed. Never place secret values of passwords, keys, or tokens into reconciliation reports.
 
-Một mô hình bản ghi minh họa:
+Illustrative record model:
 
 ```json
 {
@@ -153,50 +153,50 @@ Một mô hình bản ghi minh họa:
 }
 ```
 
-Các giá trị trên là dữ liệu giả. Khóa tài khoản nên bao gồm ít nhất `system_id` và `account_id`; không giả định tên đăng nhập duy nhất trên mọi hệ thống.
+These values are synthetic. Account keys should include at least `system_id` and `account_id`; do not assume usernames are unique across all systems.
 
-### 5.3. Kiểm tra chất lượng dữ liệu trước khi kết luận
+### 5.3. Check data quality before concluding
 
-Một bản xuất nhân sự rỗng do lỗi phân trang không có nghĩa toàn bộ nhân viên đã rời tổ chức. Tương tự, thiếu bản ghi chủ sở hữu trong một lần đồng bộ có thể là dữ liệu đến chậm.
+An empty HR export caused by a pagination bug does not mean every employee left the organization. Likewise, a missing owner record in one sync run may simply reflect delayed data.
 
-Trước khi đối soát, cần kiểm tra:
+Before reconciling, check:
 
-- Đã đọc hết phân trang, đúng phạm vi và đủ quyền truy vấn chưa?
-- Nguồn có báo hoàn tất lần đồng bộ không?
-- Dữ liệu mới đến mức nào so với ngưỡng mà tổ chức chấp nhận?
-- Có mức giảm số lượng bất thường hoặc lỗi ánh xạ diện rộng không?
-- Thời gian có cùng quy ước múi giờ và thời điểm hiệu lực không?
-- Nguồn đang gửi toàn bộ snapshot hay chỉ gửi thay đổi tăng dần?
+- Did queries read all pages, right scope, and with sufficient permissions?
+- Did the source report sync completion?
+- How fresh is the data relative to organizationally accepted thresholds?
+- Are there abnormal drops in record counts or widespread mapping errors?
+- Do timestamps follow consistent timezone and effective-time conventions?
+- Is the source sending a full snapshot or incremental deltas?
 
-Việc một tài khoản không xuất hiện trong một lô thay đổi tăng dần không chứng minh tài khoản đó đã bị xóa. Khi dữ liệu không đạt điều kiện chất lượng, dừng kết luận tự động dựa trên sự vắng mặt và phát cảnh báo lỗi nguồn.
+An account missing from an incremental delta batch does not prove it was deleted. When data fails quality checks, halt automated absence-based conclusions and alert on source failures.
 
-## 6. Đối soát để tìm tài khoản nghi mồ côi
+## 6. Reconciling to find suspected orphan accounts
 
-### 6.1. Quy tắc tạo ứng viên
+### 6.1. Candidate-generation rules
 
-Có thể dùng các tín hiệu sau để tạo danh sách cần điều tra:
+Use the following signals to generate an investigation list:
 
-| Tín hiệu | Vì sao cần kiểm tra | Điều cần xác minh thêm |
+| Signal | Why check | What else to verify |
 |---|---|---|
-| Không tìm thấy chủ thể tương ứng | Có thể là tài khoản ngoài quy trình hoặc liên kết bị mất | Chất lượng snapshot, nguồn danh tính khác, lịch sử cấp phát |
-| Quan hệ làm việc đã kết thúc | Quyền sử dụng có thể đã hết | Thời điểm hiệu lực, các quan hệ còn hợp lệ, phê duyệt riêng |
-| Người bảo trợ không còn hợp lệ | Tài khoản đối tác có thể không còn bên chịu trách nhiệm | Người bảo trợ mới và nhu cầu truy cập còn được phê duyệt |
-| Chủ sở hữu workload không còn tồn tại | Mất trách nhiệm quản lý tài khoản dịch vụ | Dịch vụ có còn chạy và nhóm nào tiếp nhận |
-| Yêu cầu thu hồi quá hạn | Thu hồi tại đích có thể thất bại | Trạng thái đích, hàng đợi, lỗi connector và lịch sử thử lại |
-| Tài khoản không có trong sổ cấp phát | Có thể được tạo trực tiếp | Phê duyệt thủ công, tài khoản hệ thống tích hợp sẵn |
+| No matching principal found | May be an out-of-band account or broken link | Snapshot quality, other identity sources, provisioning history |
+| Employment/engagement ended | Usage rights may have expired | Effective times, other active relationships, separate approvals |
+| Sponsor no longer valid | Partner account may lack an accountable party | New sponsor and still-approved access need |
+| Workload owner no longer exists | Lost governance accountability on service account | Whether the service still runs and which team takes over |
+| Overdue revocation request | Target revocation may have failed | Target status, queues, connector errors, and retry history |
+| Account absent from provisioning ledger | May have been created directly | Manual approvals, built-in system accounts |
 
-Nên biểu diễn rõ các trạng thái như `CANDIDATE`, `CONFIRMED_ORPHAN`, `LEGITIMATE_EXCEPTION` và `DATA_QUALITY_ISSUE`. Đây là các trạng thái minh họa cho hồ sơ xử lý, không phải trạng thái tiêu chuẩn chung của mọi nền tảng IAM.
+Explicitly represent states such as `CANDIDATE`, `CONFIRMED_ORPHAN`, `LEGITIMATE_EXCEPTION`, and `DATA_QUALITY_ISSUE`. These are illustrative case-management states, not universal standard names across every IAM platform.
 
-### 6.2. Ví dụ truy vấn đối soát
+### 6.2. Example reconciliation query
 
-Giả sử dữ liệu đã được chuẩn hóa thành:
+Suppose data is normalized into:
 
-- `account_inventory`: inventory tài khoản của một snapshot tại hệ thống đích.
-- `identity_relationships`: các quan hệ làm việc đã chuẩn hóa, có thời điểm hiệu lực.
-- `validated_accounts`: tập tài khoản được xác nhận có phê duyệt riêng còn hiệu lực và đúng phạm vi.
-- `reconciliation_inputs`: mốc dữ liệu của lượt đối soát đã qua kiểm tra độ đầy đủ và độ mới.
+- `account_inventory`: snapshot account inventory at target systems.
+- `identity_relationships`: normalized employment/engagement relationships with effective windows.
+- `validated_accounts`: accounts confirmed to hold valid, properly scoped separate approvals.
+- `reconciliation_inputs`: dataset markers for the reconciliation run that passed completeness and freshness checks.
 
-Truy vấn SQL dưới đây chỉ tạo **ứng viên** cho tài khoản nhân viên và nhà thầu còn bật. Các tham số do lượt đối soát cung cấp; không ghép giá trị đầu vào trực tiếp vào chuỗi SQL.
+The SQL query below generates only **candidates** for enabled employee and contractor accounts. Parameters are supplied by the reconciliation run; never concatenate raw inputs directly into SQL strings.
 
 ```sql
 SELECT
@@ -240,230 +240,230 @@ WHERE a.snapshot_id = :target_snapshot_id
   );
 ```
 
-Trong mô hình minh họa, `ready` chỉ được thiết lập sau khi xác minh snapshot nguồn và snapshot đích tương ứng với lượt chạy. Nó không đơn thuần có nghĩa là truy vấn đã thực thi thành công.
+In this illustrative model, `ready` is set only after verifying source and target snapshots corresponding to the run. It does not merely mean the query executed without SQL errors.
 
-Truy vấn kiểm tra sự tồn tại của một quan hệ còn hợp lệ để tránh kết luận từ một bản ghi hợp đồng cũ đã kết thúc. Tuy nhiên, khi tài khoản được cấp riêng cho một hợp đồng hoặc nhiệm vụ, phải đối chiếu thêm `engagement_id` và phạm vi quyền. Một hợp đồng mới không tự động hợp thức hóa quyền từ hợp đồng cũ.
+The query checks for any active relationship to avoid false positives from ended past contracts. However, when an account is provisioned specifically for one engagement or assignment, also match `engagement_id` and permission scope. A new contract does not automatically validate permissions from an old contract.
 
-Các giới hạn khác cần giữ rõ:
+Other boundaries to keep clear:
 
-- Không có liên kết chủ thể sẽ tạo tín hiệu điều tra, không đủ để tự động xóa tài khoản.
-- Tài khoản dịch vụ và tài khoản khẩn cấp phải đi qua quy tắc riêng.
-- Truy vấn không tìm hết tài khoản đã khóa nhưng còn tài nguyên, phiên hoặc thông tin xác thực cần xử lý.
-- Có quan hệ làm việc hợp lệ chỉ xác nhận một phần vòng đời; không chứng minh mọi quyền hiện tại đều cần thiết.
+- Lacking a principal link generates an investigation signal, insufficient to auto-delete the account.
+- Service accounts and emergency accounts must follow separate rules.
+- The query does not surface all already-locked accounts that still retain resources, sessions, or credentials needing cleanup.
+- Having a valid employment relationship confirms only part of the lifecycle; it does not prove every current permission is needed.
 
-### 6.3. Kết hợp sự kiện với đối soát định kỳ
+### 6.3. Combining events with periodic reconciliation
 
-Sự kiện nghỉ việc hỗ trợ thu hồi nhanh. Đối soát định kỳ giúp tìm phần bị bỏ sót, bao gồm ứng dụng không có connector, tài khoản tạo trực tiếp và tác vụ thu hồi thất bại.
+Offboarding events enable rapid revocation. Periodic reconciliation catches what slipped through, including apps without connectors, directly created accounts, and failed revocation jobs.
 
-Cần xử lý sự kiện gửi lặp và đến sai thứ tự. Ví dụ, sự kiện cập nhật hồ sơ cũ không được vô tình bật lại tài khoản đã bị chặn bởi một quyết định nghỉ việc mới hơn. Thiết kế nên dùng phiên bản hoặc thời điểm hiệu lực của sự kiện, cùng kiểm tra trạng thái hiện tại.
+Handle duplicate and out-of-order events. For example, an older profile update event must not accidentally re-enable an account blocked by a newer departure decision. Designs should use event versions or effective times alongside current state checks.
 
-## 7. Phân loại rủi ro và chọn hành động
+## 7. Classifying risk and choosing actions
 
-Không nên áp dụng một quy tắc “không tìm thấy owner thì xóa” cho mọi tài khoản.
+Do not apply a blanket "no owner found, delete" rule to every account.
 
-| Tình huống | Ưu tiên xử lý | Hành động ban đầu phù hợp |
+| Scenario | Priority | Appropriate initial action |
 |---|---|---|
-| Người đã nghỉ việc, tài khoản quản trị còn dùng được | Rất cao | Chặn truy cập ngay theo quy trình leaver; thu hồi đặc quyền và xác minh tại đích |
-| Tài khoản có hoạt động bất thường sau thời điểm chấm dứt quyền | Rất cao | Cô lập truy cập và phối hợp quy trình ứng phó sự cố |
-| Nhà thầu hết hạn, tài khoản dữ liệu còn bật | Cao | Xác minh thời điểm hiệu lực và phê duyệt; chặn khi đã xác nhận hết quyền |
-| Tài khoản dịch vụ thiếu nhóm sở hữu, đang chạy job sản xuất | Cao, đồng thời có rủi ro gián đoạn | Xác định phụ thuộc, chỉ định người chịu trách nhiệm tạm thời và giảm quyền khả thi |
-| Tài khoản cũ đã khóa, còn sở hữu tài liệu | Theo mức nhạy cảm của tài nguyên | Giữ trạng thái chặn, chuyển giao tài nguyên và hoàn tất lưu giữ |
-| Nhiều tài khoản đồng thời mất liên kết sau lỗi đồng bộ | Ưu tiên kiểm tra nguồn | Dừng quyết định hàng loạt dựa trên dữ liệu thiếu và sửa nguyên nhân thu thập |
+| Departed person, admin account still usable | Very high | Block access immediately per leaver workflow; revoke privileges and verify at target |
+| Account showing anomalous activity after access end time | Very high | Isolate access and coordinate with incident response |
+| Expired contractor, data-access account still enabled | High | Verify effective date and approvals; block once expiration is confirmed |
+| Service account lacking owning team, running prod jobs | High, alongside outage risk | Identify dependencies, assign interim owner, reduce privileges where feasible |
+| Old locked account still owning documents | Based on resource sensitivity | Keep blocked, transfer resources, complete retention |
+| Many accounts losing links simultaneously after sync failure | Prioritize source inspection | Halt bulk decisions based on incomplete data and fix collection root cause |
 
-Mức ưu tiên còn phụ thuộc dữ liệu truy cập được, khả năng đăng nhập từ bên ngoài, quyền cấp quyền cho người khác và dấu hiệu thông tin xác thực bị lộ.
+Priority also depends on reachable data, external login exposure, privilege-granting powers, and signs of compromised credentials.
 
-Với sự kiện chấm dứt quyền đã được xác nhận, không chờ hết một “thời gian ân hạn” chỉ để xem tài khoản có hoạt động hay không. Khoảng chờ điều tra phù hợp hơn với trường hợp chưa rõ danh tính hoặc lỗi dữ liệu, và cần có biện pháp kiểm soát tương ứng.
+For confirmed access-termination events, do not wait out a "grace period" just to see if the account shows activity. Investigation wait windows fit unclear identity cases or data errors, and require corresponding controls.
 
-## 8. Quy trình xử lý có kiểm chứng
+## 8. Verified handling workflow
 
 ```mermaid
 flowchart TD
-    A["Phát hiện tín hiệu hoặc nhận sự kiện vòng đời"] --> B{"Nguồn và bằng chứng đủ tin cậy?"}
-    B -- "Chưa đủ" --> C["Kiểm tra nguồn, ánh xạ và người chịu trách nhiệm"]
+    A["Detect signal or receive lifecycle event"] --> B{"Source and evidence sufficiently reliable?"}
+    B -- "Insufficient" --> C["Check source, mapping, and accountable party"]
     C --> B
-    B -- "Đủ" --> D{"Quyền sử dụng còn hợp lệ?"}
-    D -- "Có" --> E["Sửa liên kết hoặc ghi phê duyệt có thời hạn"]
-    D -- "Không" --> F["Chặn truy cập theo rủi ro và quy trình"]
-    F --> G["Thu hồi phiên, token, khóa và quyền liên quan"]
-    G --> H["Xử lý tài nguyên, phụ thuộc và lưu giữ"]
-    H --> I["Xác minh tại hệ thống đích và đóng hồ sơ"]
+    B -- "Sufficient" --> D{"Usage rights still valid?"}
+    D -- "Yes" --> E["Fix link or record time-bound approval"]
+    D -- "No" --> F["Block access per risk and workflow"]
+    F --> G["Revoke related sessions, tokens, keys, and permissions"]
+    G --> H["Handle resources, dependencies, and retention"]
+    H --> I["Verify on target system and close case"]
     E --> I
 ```
 
-Khi có bằng chứng đủ mạnh về truy cập trái phép, cô lập theo quy trình sự cố có thể diễn ra song song với điều tra nguồn. Việc chưa hoàn tất đối soát không phải lý do trì hoãn hành động ứng phó đã có căn cứ.
+When strong evidence of unauthorized access exists, incident-response containment can run in parallel with source investigation. Incomplete reconciliation is no excuse to delay justified containment actions.
 
-### Bước 1: Lập hồ sơ bằng chứng
+### Step 1: Build an evidence dossier
 
-Ghi nhận tài khoản, hệ thống, loại chủ thể, nguồn dữ liệu, thời điểm phát hiện, quyền quan trọng, tín hiệu và người xử lý.
+Record account, system, principal type, data source, detection time, critical permissions, signal, and handler.
 
-Không chỉ ghi “không có owner”. Nên ghi cụ thể: “Nhóm sở hữu đã giải thể; không có nhóm kế nhiệm trong danh mục dịch vụ; lần rà soát trước đã quá hạn”.
+Do not write just "no owner." Record specifics: "Owning team dissolved; no successor team in service catalog; previous review overdue."
 
-### Bước 2: Xác minh tính hợp lệ
+### Step 2: Verify validity
 
-Kiểm tra vòng đời chủ thể và quyền sử dụng của tài khoản:
+Check principal lifecycle and account usage eligibility:
 
-- Chủ thể còn quan hệ hợp lệ nào áp dụng cho tài khoản này không?
-- Có thay đổi mã định danh, chuyển tổ chức hoặc tái gia nhập không?
-- Tài khoản có phải là tài khoản kỹ thuật, khẩn cấp hoặc tài khoản do hệ thống tạo sẵn không?
-- Nguồn có đang thiếu dữ liệu, chậm cập nhật hoặc sai ánh xạ không?
-- Nếu có ngoại lệ, ai phê duyệt, đến khi nào và phạm vi nào được phép?
+- Does the principal still hold any valid relationship covering this account?
+- Were there identifier changes, org transfers, or rehires?
+- Is this a technical, emergency, or built-in system account?
+- Is the source missing data, lagging updates, or mis-mapping?
+- If an exception exists, who approved it, until when, and with what scope?
 
-Việc một người nhận trách nhiệm trên danh nghĩa chưa đủ để giữ nguyên mọi quyền. Cần xác nhận nhu cầu nghiệp vụ và quyền tối thiểu cần duy trì.
+Someone claiming nominal responsibility is insufficient to keep all rights as-is. Confirm business need and minimum permissions to maintain.
 
-### Bước 3: Chặn các đường truy cập
+### Step 3: Block access paths
 
-Tùy hệ thống, việc thu hồi có thể bao gồm:
+Depending on the system, revocation may include:
 
-- Vô hiệu hóa tài khoản tại IdP và tại ứng dụng có tài khoản cục bộ.
-- Gỡ nhóm, vai trò và quyền trực tiếp còn hiệu lực.
-- Kết thúc phiên ứng dụng, phiên quản trị và phiên truy cập từ xa.
-- Thu hồi refresh token, API key, personal access token và SSH key liên quan.
-- Xử lý quyền ủy quyền hoặc thông tin xác thực khác do tài khoản kiểm soát.
-- Thu hồi hoặc xoay bí mật dùng chung nếu chủ thể cũ từng biết chúng, theo phạm vi phụ thuộc.
+- Disabling accounts at the IdP and in apps with local accounts.
+- Removing active groups, roles, and direct permissions.
+- Terminating application, administrative, and remote-access sessions.
+- Revoking related refresh tokens, API keys, personal access tokens, and SSH keys.
+- Handling delegated grants or other credentials controlled by the account.
+- Revoking or rotating shared secrets if the former principal knew them, scoped by dependencies.
 
-Không mặc định rằng một thao tác bao phủ toàn bộ danh sách. Access token có thể tiếp tục được chấp nhận đến khi hết hạn nếu bên nhận chỉ xác minh token cục bộ và không có cơ chế kiểm tra trạng thái thu hồi phù hợp. Ngược lại, một số hệ thống có thể vô hiệu hóa phiên hoặc kiểm tra lại trạng thái chủ thể sớm hơn. Phải xác minh theo đường truy cập thực tế.
+Do not assume one action covers the entire list. Access tokens can remain accepted until expiration if recipients validate tokens locally without checking revocation status. Conversely, some systems may invalidate sessions or re-check principal status sooner. Verify against actual access paths.
 
-Đối với liên kết danh tính qua SSO, đăng xuất khỏi IdP cũng không bảo đảm mọi phiên ứng dụng đã chấm dứt. Tương tự, gửi yêu cầu vô hiệu hóa qua cơ chế cấp phát không chứng minh mọi khóa đã được thu hồi.
+For SSO identity federation, logging out of the IdP also does not guarantee all app sessions ended. Likewise, sending a disable request via provisioning does not prove every key was revoked.
 
-### Bước 4: Chuyển giao tài nguyên và xử lý phụ thuộc
+### Step 4: Transfer resources and handle dependencies
 
-Tài khoản có thể sở hữu tài liệu, repository, dashboard, lịch chạy, đối tượng cơ sở dữ liệu hoặc cấu hình tích hợp.
+Accounts may own documents, repositories, dashboards, schedules, database objects, or integration configurations.
 
-Cần xác định tài nguyên nào phải bàn giao, lưu giữ hoặc loại bỏ. Với workload, kiểm tra job theo lịch, chu kỳ xử lý cuối tháng và các kết nối ít sử dụng; chỉ quan sát một khoảng ngắn không đủ để kết luận không có phụ thuộc.
+Determine which resources must be handed off, retained, or removed. For workloads, check scheduled jobs, month-end cycles, and rarely used connections; short observation windows are insufficient to conclude zero dependencies exist.
 
-Nếu chuyển sang danh tính kỹ thuật mới, cấp đúng quyền cần thiết, kiểm tra hoạt động rồi thu hồi danh tính cũ. Tránh sao chép toàn bộ quyền cũ mà không đánh giá.
+When migrating to a new technical identity, grant only needed permissions, verify operation, and then revoke the old identity. Avoid copying all old rights without evaluation.
 
-### Bước 5: Lưu giữ rồi xóa theo chính sách
+### Step 5: Retain then delete per policy
 
-Vô hiệu hóa là biện pháp kiểm soát truy cập; xóa là hành động kết thúc vòng đời bản ghi. Thời điểm thực hiện hai việc này có thể khác nhau.
+Disabling is an access control; deletion is a record-lifecycle termination action. Their timing may differ.
 
-Chỉ xóa sau khi đã xử lý tài nguyên, phụ thuộc, yêu cầu lưu giữ và nhu cầu bảo toàn bằng chứng. Các yêu cầu này do chính sách áp dụng quy định; không có một số ngày chờ chung cho mọi tổ chức.
+Delete only after handling resources, dependencies, retention rules, and evidence-preservation needs. These requirements are dictated by applicable policy; no single waiting-day count fits every organization.
 
-Không cấp lại ngay tên đăng nhập, địa chỉ email hoặc định danh ngoài nếu việc tái sử dụng có thể khiến quyền cũ hoặc liên kết tài nguyên gắn nhầm sang người mới.
+Do not immediately reassign usernames, email addresses, or external identifiers if reuse could misattach old permissions or resource links to a new person.
 
-### Bước 6: Xác minh tại đích
+### Step 6: Verify at targets
 
-Hồ sơ chỉ được đóng khi đạt tiêu chí xác minh tương ứng:
+Cases close only when corresponding verification criteria are met:
 
-- Tài khoản hoặc đường truy cập cần chặn đã bị chặn tại hệ thống đích.
-- Các nhóm quyền, phiên và thông tin xác thực liên quan đã được xử lý trong phạm vi được xác định.
-- Tài nguyên và phụ thuộc có người tiếp nhận hoặc quyết định xử lý.
-- Kết quả, giới hạn xác minh và người chịu trách nhiệm được lưu lại.
+- Target accounts or paths needing blocking are blocked at the target system.
+- Related permission groups, sessions, and credentials have been handled within defined scope.
+- Resources and dependencies have a successor or disposition decision.
+- Outcomes, verification limits, and accountable owners are recorded.
 
-Dùng API trạng thái, inventory mới, nhật ký thu hồi và kiểm tra truy cập được ủy quyền khi phù hợp. Nếu có token chưa thể vô hiệu hóa ngay, cần ghi nhận thời điểm hết hiệu lực và biện pháp hạn chế cho giai đoạn còn lại; không đánh dấu đã thu hồi hoàn toàn khi còn đường truy cập chưa được kiểm soát.
+Use status APIs, fresh inventories, revocation logs, and authorized access tests where appropriate. If a token cannot be invalidated immediately, record its expiration time and interim mitigations; never mark revocation complete while unmitigated access paths remain.
 
-## 9. Ví dụ xuyên suốt
+## 9. End-to-end example
 
-Giả sử hợp đồng của nhà thầu Lan kết thúc tại thời điểm T0. Lan có ba tài khoản:
+Suppose contractor Lan's contract ends at time T0. Lan holds three accounts:
 
-| Hệ thống | Trạng thái tại T0 | Vấn đề |
+| System | State at T0 | Issue |
 |---|---|---|
-| IdP | Đã vô hiệu hóa | Chỉ xác nhận tài khoản nguồn đã bị chặn |
-| CRM | Tài khoản cục bộ vẫn bật và còn token API | Luồng thu hồi tại ứng dụng thất bại |
-| Kho mã nguồn | Tài khoản bị chặn, còn sở hữu một tích hợp | Cần xử lý tài nguyên và trách nhiệm quản lý |
+| IdP | Disabled | Only confirms the source account was blocked |
+| CRM | Local account still enabled with API token | App revocation flow failed |
+| Source repository | Account blocked, still owns an integration | Resources and management accountability need handling |
 
-Bộ đối soát phát hiện tài khoản CRM vẫn bật trong khi quan hệ hợp đồng đã hết hiệu lực. Sau khi xác nhận dữ liệu hợp đồng và snapshot CRM đầy đủ, nhóm IAM thực hiện:
+Reconciliation detects the CRM account remains enabled while the contract ended. After confirming contract data and a complete CRM snapshot, the IAM team performs:
 
-1. Vô hiệu hóa tài khoản CRM, xử lý token và phiên theo cơ chế của ứng dụng.
-2. Xác minh trạng thái tại CRM; kiểm tra hoạt động sau T0 để xác định có cần quy trình sự cố hay không.
-3. Sửa lỗi connector, thực hiện lại yêu cầu thu hồi theo cách không gây tác dụng phụ khi chạy lặp.
-4. Chuyển tích hợp ở kho mã nguồn sang danh tính workload do nhóm vận hành sở hữu.
-5. Kiểm tra tích hợp với quyền tối thiểu, thu hồi thông tin xác thực cũ và lưu bằng chứng.
-6. Giữ hoặc xóa các bản ghi tài khoản theo chính sách sau khi hoàn tất chuyển giao.
+1. Disable the CRM account, handling tokens and sessions via the app's mechanisms.
+2. Verify status in CRM; check activity after T0 to determine if incident response is needed.
+3. Fix the connector error and rerun the revocation request idempotently.
+4. Migrate the source-repo integration to a workload identity owned by the operations team.
+5. Test the integration with minimal permissions, revoke old credentials, and save evidence.
+6. Retain or delete account records per policy once handoff finishes.
 
-Nếu chỉ nhìn IdP, quy trình có vẻ đã hoàn thành. Đối soát tại ứng dụng cho thấy vẫn còn tài khoản chưa được thu hồi đúng vòng đời.
+Looking only at the IdP made the workflow look finished. Application-level reconciliation revealed an account not yet properly revoked per lifecycle.
 
-Nếu Lan quay lại với hợp đồng mới, việc cấp quyền phải dựa vào quan hệ mới và phê duyệt hiện tại. Không khôi phục toàn bộ quyền lịch sử chỉ vì tên người dùng không thay đổi.
+If Lan returns under a new contract, permission grants must rely on the new relationship and current approvals. Never restore all historical permissions merely because the person's name stayed the same.
 
-## 10. Ngăn tái diễn từ thiết kế vòng đời
+## 10. Preventing recurrence via lifecycle design
 
-### Cấp phát phải tạo được mối liên kết có thể truy vết
+### Provisioning must create traceable links
 
-Mỗi tài khoản cần có loại, nguồn, định danh chủ thể và căn cứ cấp phát. Với workload, cần thêm dịch vụ, nhóm chịu trách nhiệm và phạm vi sử dụng.
+Every account requires type, source, principal ID, and provisioning justification. Workloads additionally require service, accountable team, and usage scope.
 
-Nhóm sở hữu cũng có vòng đời. Cần có người kế nhiệm hoặc quy trình chuyển giao khi nhóm giải thể; chuyển từ một cá nhân sang một tên nhóm không có thành viên không giải quyết được vấn đề.
+Owning teams also have lifecycles. Require a successor or handoff workflow when teams dissolve; shifting ownership from an individual to an empty group name solves nothing.
 
-### Joiner–mover–leaver phải theo dõi đến kết quả tại đích
+### Joiner–mover–leaver must track to target outcomes
 
-- **Joiner:** cấp quyền từ phê duyệt, lưu liên kết tài khoản và thời hạn cần thiết.
-- **Mover:** rà soát lại quyền cũ, thay đổi người bảo trợ hoặc trách nhiệm quản lý.
-- **Leaver:** phát sự kiện theo thời điểm hiệu lực, thu hồi tại các hệ thống và xác minh hoàn tất.
+- **Joiner:** grant rights from approvals, store account links and necessary expirations.
+- **Mover:** re-review old rights, update sponsors or management accountability.
+- **Leaver:** emit events at effective time, revoke across systems, and verify completion.
 
-Tác vụ cần có retry, xử lý lỗi, khả năng chạy lặp an toàn và cảnh báo quá hạn. Một thông điệp đã được gửi không thay thế được bằng chứng trạng thái cuối cùng.
+Jobs need retries, error handling, idempotency, and overdue alerts. A dispatched message never replaces final-state evidence.
 
-### Giảm ngoại lệ dài hạn
+### Reduce long-term exceptions
 
-Tài khoản đối tác và hỗ trợ nên có ngày kết thúc. Quyền quản trị nên được giới hạn theo nhu cầu và thời gian khi nền tảng hỗ trợ.
+Partner and support accounts should have end dates. Administrative privileges should be need- and time-bounded where platforms support it.
 
-Ngoại lệ hợp lệ cần có lý do, bên phê duyệt, người chịu trách nhiệm, phạm vi và ngày rà soát hoặc hết hạn. Danh sách miễn kiểm tra vĩnh viễn dễ trở thành nơi tích tụ tài khoản mồ côi.
+Valid exceptions need justification, approver, accountable owner, scope, and review or expiration date. Permanent exemption lists quickly become orphan-account accumulation zones.
 
-### Quản lý workload như một chủ thể riêng
+### Manage workloads as distinct principals
 
-Khi phù hợp, sử dụng danh tính workload do nền tảng quản lý và thông tin xác thực có thời hạn ngắn để giảm phụ thuộc vào tài khoản cá nhân và bí mật lâu dài.
+Where appropriate, use platform-managed workload identities and short-lived credentials to reduce reliance on personal accounts and long-lived secrets.
 
-Dù không có mật khẩu lâu dài, workload vẫn cần người chịu trách nhiệm, quyền tối thiểu và cơ chế kết thúc vòng đời. Công nghệ xác thực không thay thế trách nhiệm quản lý.
+Even without long-lived passwords, workloads still need accountable owners, minimal permissions, and lifecycle termination mechanisms. Authentication technology does not replace governance accountability.
 
-### Kiểm kê cả hệ thống ngoài luồng SSO
+### Inventory systems outside SSO
 
-Danh sách ứng dụng SSO không phải inventory đầy đủ. Cần biết các hệ thống có tài khoản cục bộ, dịch vụ đám mây, cơ sở dữ liệu và tích hợp do phòng ban tự quản lý.
+An SSO application list is not a full inventory. Know systems with local accounts, cloud services, databases, and department-managed integrations.
 
-Rà soát quyền định kỳ nên hiển thị đủ ngữ cảnh để người duyệt xác nhận nhu cầu. Một danh sách chỉ gồm tên đăng nhập và nút “giữ lại” khó giúp phát hiện mất trách nhiệm quản lý.
+Periodic access reviews should surface enough context for reviewers to confirm need. A list showing only usernames and a "Keep" button rarely uncovers lost management accountability.
 
-## 11. Đo lường hiệu quả
+## 11. Measuring effectiveness
 
-Chỉ đếm số tài khoản đã xóa có thể tạo động cơ xử lý vội. Cần đo cả chất lượng phát hiện, mức bao phủ và kết quả kiểm soát.
+Counting only deleted accounts creates incentives for hasty cleanup. Measure detection quality, coverage, and control outcomes as well.
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Độ bao phủ kiểm kê | Số hệ thống trong phạm vi có inventory đạt yêu cầu chia cho tổng số hệ thống đã biết trong phạm vi |
-| Số ứng viên chưa xác minh | Khối lượng tín hiệu còn cần điều tra, tách khỏi số đã xác nhận |
-| Số tài khoản mồ côi đã xác nhận | Đếm theo cặp hệ thống–tài khoản, có mốc thời gian và phạm vi rõ ràng |
-| Thời gian chặn truy cập sau khi hết quyền | Từ thời điểm quyết định hết quyền có hiệu lực đến khi xác minh các đường truy cập trong phạm vi đã bị chặn |
-| Tỷ lệ thu hồi quá hạn | Tác vụ thu hồi chưa hoàn tất đúng hạn chia cho số tác vụ đến hạn trong kỳ |
-| Tỷ lệ ứng viên do lỗi dữ liệu | Phản ánh vấn đề thu thập, ánh xạ và chất lượng quy tắc |
-| Tỷ lệ tái diễn | Tài khoản hoặc nguyên nhân đã xử lý nhưng tiếp tục xuất hiện trở lại |
+| Inventory coverage | Systems in scope with acceptable inventories divided by total known systems in scope |
+| Unverified candidates | Volume of signals still needing investigation, separate from confirmed orphans |
+| Confirmed orphan accounts | Counted per system–account pair, with clear timestamp and scope |
+| Time to block access after right ends | From effective access-end time until scoped paths are verified blocked |
+| Overdue revocation rate | Revocation tasks unfinished on time divided by tasks due in the period |
+| Candidate rate from data errors | Reflects collection, mapping, and rule quality issues |
+| Recurrence rate | Previously resolved accounts or causes reappearing |
 
-Nếu tính tỷ lệ tài khoản mồ côi tại một thời điểm:
+When computing orphan rate at a point in time:
 
 ```text
-Tỷ lệ tài khoản mồ côi đã xác nhận
-  = Số tài khoản mồ côi đã xác nhận còn tồn tại trong phạm vi
-    / Tổng số tài khoản đã kiểm kê trong cùng phạm vi
+Confirmed orphan account rate
+  = Remaining confirmed orphan accounts in scope
+    / Total inventoried accounts in the same scope
 ```
 
-Cần công bố rõ có tính tài khoản đã khóa hay không, nguồn nào chưa đủ dữ liệu và kỳ quan sát. Inventory thiếu có thể khiến tỷ lệ trông thấp hơn thực tế.
+Explicitly disclose whether locked accounts are included, which sources lack sufficient data, and the observation period. Incomplete inventories can make rates appear lower than reality.
 
-Nên tách tài khoản đặc quyền và tài khoản truy cập dữ liệu nhạy cảm. Một tài khoản quản trị còn dùng được có thể cần ưu tiên hơn nhiều tài khoản đã bị khóa.
+Separate privileged accounts and accounts accessing sensitive data. One usable admin account may outweigh many already-locked accounts in priority.
 
-## 12. Những sai lầm cần tránh
+## 12. Mistakes to avoid
 
-- **Xóa hàng loạt sau một phép đối chiếu không tìm thấy bản ghi:** có thể biến lỗi đồng bộ thành sự cố diện rộng.
-- **Dùng lần đăng nhập cuối làm tiêu chí duy nhất:** bỏ sót hoạt động API, job nền và phiên còn hiệu lực.
-- **Cho rằng khóa IdP đã chấm dứt mọi truy cập:** cần xác minh ứng dụng, phiên và thông tin xác thực phụ thuộc.
-- **Chỉ xử lý tài khoản người dùng:** tài khoản dịch vụ và tài khoản hỗ trợ cũng có thể mất chủ sở hữu.
-- **Gán owner mới rồi đóng hồ sơ ngay:** chưa giải quyết quyền thừa, bí mật cũ và tính hợp lệ của mục đích.
-- **Bật lại tài khoản để thử một phụ thuộc chưa rõ:** có thể phục hồi cả quyền truy cập trái phép; ưu tiên điều tra cấu hình và phương án chuyển giao có kiểm soát.
-- **Đồng nhất xóa với hoàn tất:** tài nguyên, bằng chứng hoặc thông tin xác thực ngoài tài khoản có thể còn phải xử lý.
-- **Chỉ dọn danh sách hiện tại:** nếu không sửa nguồn gây ra lỗi, tài khoản mồ côi sẽ tiếp tục phát sinh.
+- **Bulk deleting after one failed match:** can turn a sync bug into a widespread outage.
+- **Using last login as the sole criterion:** misses API activity, background jobs, and active sessions.
+- **Assuming IdP lock ends all access:** verify apps, sessions, and dependent credentials.
+- **Handling only human user accounts:** service accounts and support accounts can also lose owners.
+- **Assigning a new owner and closing immediately:** leaves excess rights, stale secrets, and unvalidated purpose unresolved.
+- **Re-enabling accounts to test unclear dependencies:** can restore unauthorized access; prefer inspecting configs and controlled migration.
+- **Equating deletion with completion:** resources, evidence, or external credentials may still require handling.
+- **Cleaning only the current list:** without fixing root causes, orphan accounts keep reappearing.
 
-## 13. Checklist áp dụng
+## 13. Operational checklist
 
-### Khi phát hiện một tài khoản nghi mồ côi
+### Upon detecting a suspected orphan account
 
-- [ ] Biết loại tài khoản và nguồn có thẩm quyền tương ứng.
-- [ ] Xác nhận dữ liệu đủ mới, đủ phạm vi và đã thu thập hoàn tất.
-- [ ] Đối chiếu bằng định danh ổn định, có kiểm tra thời điểm hiệu lực.
-- [ ] Kiểm tra các quan hệ, phê duyệt và ngoại lệ áp dụng cho chính tài khoản đó.
-- [ ] Đánh giá quyền hiệu lực, đường truy cập và tài nguyên liên quan.
-- [ ] Phân biệt lỗi dữ liệu, ứng viên điều tra và tài khoản mồ côi đã xác nhận.
+- [ ] Know the account type and its authoritative source.
+- [ ] Confirm data is sufficiently fresh, scoped, and completely collected.
+- [ ] Match via stable identifiers while checking effective timestamps.
+- [ ] Check relationships, approvals, and exceptions applying to that specific account.
+- [ ] Assess effective permissions, access paths, and related resources.
+- [ ] Distinguish data errors, investigation candidates, and confirmed orphan accounts.
 
-### Khi đóng hồ sơ
+### Upon closing a case
 
-- [ ] Hành động phù hợp với tính hợp lệ của chủ thể và mức rủi ro.
-- [ ] Đã xác minh kết quả thu hồi tại đích, bao gồm các đường truy cập liên quan.
-- [ ] Tài nguyên và workload có phương án chuyển giao hoặc kết thúc.
-- [ ] Ngoại lệ còn lại có chủ sở hữu, giới hạn và thời hạn rõ ràng.
-- [ ] Bằng chứng xử lý và các giới hạn chưa giải quyết được được ghi nhận.
-- [ ] Nguyên nhân gốc có người phụ trách và được theo dõi để ngăn tái diễn.
+- [ ] Action matches principal validity and risk level.
+- [ ] Target revocation outcomes verified, including related access paths.
+- [ ] Resources and workloads have handoff or termination plans.
+- [ ] Remaining exceptions have clear owners, limits, and deadlines.
+- [ ] Handling evidence and unresolved limits documented.
+- [ ] Root cause assigned an owner and tracked to prevent recurrence.
 
-Quản lý tài khoản mồ côi là việc duy trì mối liên kết có thể kiểm chứng giữa tài khoản, chủ thể, trách nhiệm quản lý và quyền truy cập trong suốt vòng đời. Kết quả cần đạt là mỗi tài khoản có lý do tồn tại hợp lệ, và khi lý do đó kết thúc, quyền truy cập được thu hồi thực sự.
+Orphan account management is maintaining a verifiable link among accounts, principals, management accountability, and access permissions throughout the lifecycle. The goal is that every account has a valid reason to exist, and when that reason ends, access is genuinely revoked.

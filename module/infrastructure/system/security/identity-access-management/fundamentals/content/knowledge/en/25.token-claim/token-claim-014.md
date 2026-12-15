@@ -1,30 +1,30 @@
-# Không tin claim chưa kiểm chứng
+# Never Trust Unverified Claims
 
-Một **claim** là thông tin được một bên khẳng định về chủ thể hoặc ngữ cảnh của token, chẳng hạn người dùng là ai, token dành cho API nào hoặc người gọi có phạm vi quyền gì. Khi claim đi vào ứng dụng từ một request, ứng dụng chưa thể coi khẳng định đó là sự thật chỉ vì đọc được nó.
+A **claim** is a statement asserted by a party about a subject or token context—such as who the user is, which API the token is intended for, or what permission scope the caller holds. When a claim arrives in an application from a request, the application cannot treat that assertion as truth merely because it can read it.
 
-Nguyên tắc quan trọng của IAM là: **chỉ sử dụng claim cho xác thực và phân quyền sau khi token đã được kiểm chứng theo đúng nguồn tin cậy, loại token và ngữ cảnh sử dụng**. Ngay cả sau bước đó, ứng dụng vẫn phải đánh giá chính sách để quyết định thao tác cụ thể có được phép hay không.
+A core IAM principle is: **only use claims for authentication and authorization after the token has been verified against the right trust source, token type, and usage context**. Even after that step, the application must still evaluate policy to decide whether the specific operation is allowed.
 
-Ví dụ, API thanh toán nhận được một token có trường `role` mang giá trị `ADMIN`. Câu hỏi đầu tiên không phải là “ADMIN được làm gì?”, mà là “ai đã phát hành thông tin này, token có bị thay đổi không và nó có thực sự dành cho API thanh toán không?”. Bỏ qua các câu hỏi đó có thể biến dữ liệu do người gọi tự cung cấp thành đặc quyền quản trị.
+For example, a payments API receives a token with a `role` field holding `ADMIN`. The first question is not "what can ADMIN do?"—it is "who issued this information, has the token been modified, and is it actually intended for the payments API?" Skipping those questions can turn caller-supplied data into administrative privileges.
 
-## 1. Đọc được dữ liệu chưa tạo ra sự tin cậy
+## 1. Reading Data Does Not Establish Trust
 
-Với một JWT được ký theo dạng JWS compact thường gặp, công cụ có thể giải mã Base64url phần header và payload để hiển thị JSON. Việc đó không yêu cầu biết khóa ký và không chứng minh chữ ký hợp lệ.
+With a common JWS compact-signed JWT, tools can Base64url-decode the header and payload to display JSON. Doing so requires no knowledge of the signing key and does not prove the signature is valid.
 
-Ba việc sau có mục đích khác nhau:
+Three actions serve different purposes:
 
-| Việc thực hiện | Điều thu được | Chưa đủ để kết luận |
+| Action performed | What is obtained | Insufficient to conclude |
 |---|---|---|
-| Decode hoặc parse token | Đọc cấu trúc và giá trị dữ liệu | Dữ liệu do bên đáng tin cậy phát hành |
-| Kiểm chứng token theo hợp đồng | Xác minh các điều kiện để chấp nhận token trong ngữ cảnh đã cấu hình | Người gọi được phép thực hiện mọi thao tác |
-| Đánh giá quyền truy cập | Quyết định đối với hành động và tài nguyên cụ thể | Quyền đó đúng cho mọi tài nguyên hoặc mọi thời điểm khác |
+| Decode or parse token | Reads structure and data values | Data was issued by a trusted party |
+| Verify token per contract | Confirms conditions to accept token in configured context | Caller may perform every operation |
+| Evaluate access rights | Decides for a specific action and resource | Permission holds for other resources or other times |
 
-Một trang web giải mã JWT có thể hiển thị payload rất đẹp nhưng không biết API của tổ chức phải chấp nhận issuer nào, audience nào hay quyền nào. Không đưa token production vào công cụ công khai chỉ để xem claim; token có thể là thông tin xác thực và chứa dữ liệu cá nhân.
+A JWT decoding website can render a clean payload yet has no idea which issuers, audiences, or permissions an organization's API must accept. Never paste production tokens into public tools just to inspect claims; tokens can be credentials and contain personal data.
 
-Chữ ký cũng không tự mã hóa payload. Với token chỉ được ký mà không mã hóa, việc người cầm token đọc được claims là bình thường. Bảo vệ tính toàn vẹn và bảo vệ bí mật dữ liệu là hai yêu cầu cần được thiết kế riêng.
+Signing also does not automatically encrypt the payload. For tokens that are signed without encryption, it is normal for any holder to read the claims. Protecting integrity and protecting data confidentiality are two separate requirements that must be designed separately.
 
-## 2. Ví dụ claim giả mạo trong API thanh toán
+## 2. Example of Forged Claims in a Payments API
 
-Giả sử API nhận một payload có hình dạng sau:
+Suppose the API receives a payload shaped like this:
 
 ```json
 {
@@ -36,57 +36,57 @@ Giả sử API nhận một payload có hình dạng sau:
 }
 ```
 
-Đây là dữ liệu minh họa, chưa phải một token hoàn chỉnh. Người gọi có thể tự viết JSON chứa mọi giá trị trên. Hình dạng đúng và tên issuer quen thuộc không chứng minh người gọi có quan hệ với issuer đó.
+This is illustrative data, not a complete token. A caller can write JSON containing all those values themselves. Proper shape and a familiar issuer name do not prove the caller has any relationship with that issuer.
 
-Nếu API chỉ decode, lấy `role` rồi mở chức năng hoàn tiền, nó đã bỏ qua ranh giới tin cậy. Một người không có khóa phát hành vẫn có thể tạo dữ liệu trông như tài khoản quản trị; chính API là bên làm cho dữ liệu đó có hiệu lực.
+If the API merely decodes it, reads `role`, and unlocks refund features, it has bypassed the trust boundary. Someone without the issuing key can craft data resembling an administrator account; the API itself is what makes that forged data effective.
 
-Nếu payload của một token đã ký bị thay đổi, cơ chế xác minh tính toàn vẹn phải phát hiện và từ chối nó. Tuy nhiên, ứng dụng còn phải kiểm tra đúng nguồn phát hành và mục đích token: một token có chữ ký hợp lệ của hệ thống thử nghiệm vẫn không được mặc nhiên dùng tại API production.
+If the payload of a signed token is modified, the integrity verification mechanism must detect and reject it. However, the application must also check the right issuing source and token purpose: a token validly signed by a test environment must still not be accepted by default at a production API.
 
-Trong ví dụ này, `role` và `tenant_id` là claims riêng của hợp đồng ứng dụng. Không có quy tắc JWT chung nào khiến mọi field tên `role` trở thành vai trò nội bộ hoặc khiến giá trị `ADMIN` ở mọi issuer có cùng đặc quyền.
+In this example, `role` and `tenant_id` are custom claims of the application contract. No universal JWT rule turns every field named `role` into an internal role or gives `ADMIN` across all issuers the same privileges.
 
-## 3. Xây dựng ngữ cảnh kiểm chứng trước khi xử lý request
+## 3. Building the Verification Context Before Processing Requests
 
-API cần biết những điều kiện chấp nhận từ cấu hình hoặc nguồn quản trị đã được tin cậy. Không để token tự đặt ra toàn bộ tiêu chí mà nó phải vượt qua.
+The API must know acceptance criteria from trusted configuration or managed sources. Never let the token itself dictate the full set of criteria it must pass.
 
-Với API thanh toán, một hợp đồng triển khai có thể xác định:
+For the payments API, a deployment contract might specify:
 
 ```text
-Issuer được chấp nhận: identity production của tổ chức
-Audience kỳ vọng: API thanh toán production
-Loại token: access token theo profile đã thỏa thuận
-Thuật toán và loại khóa: tập được cấu hình cho issuer đó
-Nguồn khóa: nguồn được quản lý và gắn với issuer
-Claims bắt buộc: theo profile và chính sách của API
-Quy tắc quyền: scope, tenant và chính sách của thao tác thanh toán
+Accepted issuer: organization's production identity provider
+Expected audience: production payments API
+Token type: access token per agreed profile
+Algorithms and key types: set configured for that issuer
+Key source: managed source bound to the issuer
+Required claims: per profile and API policy
+Permission rules: scope, tenant, and payment operation policies
 ```
 
-Đây là ví dụ cấu hình quản trị, không phải một schema tiêu chuẩn. Nó cần được thiết lập trước khi request không tin cậy được đánh giá.
+This is an example of managed configuration, not a standard schema. It must be established before untrusted requests are evaluated.
 
-Thực hành kiểm chứng JWT phải ràng buộc thuật toán, khóa, issuer, audience và loại token phù hợp; đồng thời chống việc dùng token của ngữ cảnh này thay cho ngữ cảnh khác. Các nguyên tắc nền tảng được trình bày trong [RFC 8725, mục 3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
+JWT validation practice must bind algorithm, key, issuer, audience, and appropriate token type, while preventing tokens from one context from substituting into another. Foundational principles are presented in [RFC 8725, Section 3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
 
-Trong hệ thống nhiều issuer, đôi khi bộ xác minh cần đọc trước `iss` hoặc `kid` để chọn cấu hình. Dữ liệu đọc trước đó chỉ là gợi ý tra cứu trong tập cấu hình được cho phép. Nó chưa được dùng để tạo principal, chọn tenant được cấp quyền hoặc bật chức năng nghiệp vụ.
+In multi-issuer systems, the verifier sometimes needs to inspect `iss` or `kid` upfront to select configuration. That pre-read data is strictly a lookup hint within the allowed configuration set. It must not yet be used to create a principal, choose an authorized tenant, or enable business features.
 
-Ví dụ, giá trị `iss` không có trong danh sách đối tác không được biến thành URL mà API tự truy cập để đăng ký một nhà phát hành mới. Tương tự, `kid` không phải đường dẫn file hay câu lệnh truy vấn do người gọi được quyền điều khiển.
+For instance, an `iss` value absent from the approved partner list must never become a URL the API fetches to register a new issuer. Likewise, `kid` is not a file path or query string under caller control.
 
-## 4. Một luồng xử lý có ranh giới rõ ràng
+## 4. A Processing Flow with Clear Boundaries
 
 ```mermaid
 flowchart TD
-    A[Nhận token từ request] --> B[Kiểm tra định dạng và giới hạn đầu vào]
-    B --> C[Chọn cấu hình từ nguồn tin cậy]
-    C --> D[Xác minh mật mã và điều kiện token]
-    D --> E{Đạt mọi kiểm tra bắt buộc?}
-    E -- Không --> F[Từ chối, không tạo principal]
-    E -- Có --> G[Tạo ngữ cảnh từ claims đã kiểm chứng]
-    G --> H[Đánh giá quyền với hành động và tài nguyên]
-    H --> I{Chính sách cho phép?}
-    I -- Không --> J[Từ chối thao tác]
-    I -- Có --> K[Thực hiện thao tác]
+    A[Receive token from request] --> B[Validate format and input bounds]
+    B --> C[Select config from trusted source]
+    C --> D[Verify cryptography and token conditions]
+    D --> E{All required checks pass?}
+    E -- No --> F[Reject; do not create principal]
+    E -- Yes --> G[Build context from verified claims]
+    G --> H[Evaluate permissions for action and resource]
+    H --> I{Policy permits?}
+    I -- No --> J[Deny operation]
+    I -- Yes --> K[Execute operation]
 ```
 
-Luồng minh họa có thể được thư viện hoặc middleware triển khai bằng một lời gọi cấp cao. Không cần tự viết từng phép kiểm tra mật mã. Điều cần bảo đảm là kết quả không hoàn chỉnh không được đưa đến phần xử lý nghiệp vụ.
+The illustrative flow can be implemented by a library or middleware via a high-level call. You do not need to write each cryptographic check by hand. What must be guaranteed is that incomplete results never reach business logic.
 
-Một cách thể hiện bằng mã giả:
+One way to express this in pseudocode:
 
 ```text
 handleRequest(request):
@@ -98,111 +98,111 @@ handleRequest(request):
     return executeAction(resource)
 ```
 
-Nếu `verify` thất bại, luồng kết thúc theo cơ chế xử lý lỗi. Không bắt ngoại lệ rồi tiếp tục bằng `decode(rawToken)`. Cũng không để mapper nhận một JSON tùy ý với tên biến `verifiedToken` mà không có bảo đảm nó đã đi qua bộ xác minh.
+If `verify` fails, the flow terminates via error handling. Never catch the exception and continue using `decode(rawToken)`. Also do not let the mapper accept arbitrary JSON in a variable named `verifiedToken` without ensuring it passed through the verifier.
 
-Một thiết kế kiểu dữ liệu có thể tách `RawToken`, `UnverifiedClaims` và `VerifiedAccessToken`. Đây là biện pháp thiết kế phần mềm để giảm dùng nhầm dữ liệu, không phải cơ chế mật mã thay thế cho việc kiểm chứng token.
+Type design can separate `RawToken`, `UnverifiedClaims`, and `VerifiedAccessToken`. This is a software design safeguard against misusing data, not a cryptographic substitute for verifying tokens.
 
-## 5. Những điều kiện cần được kiểm chứng
+## 5. Conditions That Must Be Verified
 
-Tập kiểm tra phụ thuộc vào loại token và profile. Những nhóm điều kiện thường gặp gồm:
+The check set depends on token type and profile. Common condition groups include:
 
-| Nhóm kiểm tra | Ý nghĩa đối với API thanh toán |
+| Check group | Meaning for the payments API |
 |---|---|
-| Tính toàn vẹn và xác thực nguồn | Chữ ký hoặc cơ chế bảo vệ phù hợp được xác minh bằng khóa tin cậy |
-| Issuer | Token đến từ nhà phát hành được API chấp nhận |
-| Audience | Token có bên nhận phù hợp với API đang xử lý |
-| Loại token | Không dùng nhầm ID token, access token hay token cho một nghiệp vụ khác |
-| Thời gian | Token còn trong khoảng được sử dụng theo các điều kiện áp dụng |
-| Cấu trúc claims | Field bắt buộc có mặt và có kiểu, giá trị phù hợp |
-| Ánh xạ danh tính | Subject được xử lý trong ngữ cảnh issuer tương ứng |
-| Trạng thái bổ sung | Thu hồi hoặc ràng buộc sử dụng khác được kiểm tra nếu hợp đồng yêu cầu |
+| Integrity and source authenticity | Signature or appropriate protection verified with trusted keys |
+| Issuer | Token originates from an issuer accepted by the API |
+| Audience | Token's intended recipient matches the handling API |
+| Token type | Avoids mixing up ID tokens, access tokens, or single-purpose tokens |
+| Time | Token is within its validity window under applicable conditions |
+| Claim structure | Required fields are present with valid types and values |
+| Identity mapping | Subject is resolved within the corresponding issuer context |
+| Additional state | Revocation or other usage bindings checked if contract requires |
 
-Trong JWT, `exp`, `nbf` và `iat` có chức năng khác nhau. `exp` giới hạn thời điểm chấp nhận; `nbf` xác định thời điểm bắt đầu được dùng; `iat` mô tả thời điểm phát hành và không tự thay thế hạn dùng. Claims thời gian này sử dụng NumericDate, với đơn vị giây, không phải timestamp mili giây thông thường. Xem [RFC 7519, mục 2 và 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
+In JWTs, `exp`, `nbf`, and `iat` have distinct functions. `exp` bounds the acceptance deadline; `nbf` defines when usage may begin; `iat` records issuance time and does not replace expiration. These time claims use NumericDate in seconds, not typical millisecond timestamps. See [RFC 7519, Sections 2 and 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
 
-Không có nghĩa mọi claim đăng ký trong RFC 7519 đều bắt buộc trong mọi JWT. Profile ứng dụng xác định trường nào cần có. Ví dụ, API dùng JWT access token theo RFC 9068 phải áp dụng yêu cầu của profile đó, gồm kiểm tra kiểu token, issuer, audience, chữ ký và hạn dùng. Xem [RFC 9068, mục 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
+This does not mean every claim registered in RFC 7519 is mandatory in every JWT. The application profile defines which fields are required. For instance, an API using JWT access tokens per RFC 9068 must enforce that profile's requirements, including token type, issuer, audience, signature, and expiration checks. See [RFC 9068, Section 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
 
-Với ví dụ API thanh toán, nếu hợp đồng bắt buộc có tenant nhưng claim bị thiếu hoặc sai kiểu, ứng dụng phải xử lý như dữ liệu không đáp ứng hợp đồng. Không thay tenant thiếu bằng tenant mặc định có quyền rộng; không thay role thiếu bằng role quản trị để giữ chức năng hoạt động.
+In the payments API example, if the contract requires tenant and that claim is missing or wrong-typed, the application must treat it as non-conforming data. Never replace a missing tenant with a broad-privilege default tenant; never replace a missing role with an admin role just to keep features working.
 
-Độ lệch đồng hồ cho phép cũng cần được cấu hình có giới hạn. Không tăng khoảng chấp nhận đến mức một token hết hạn lâu vẫn được dùng chỉ để giảm thông báo lỗi.
+Allowed clock skew must also be configured with bounded limits. Never widen acceptance windows until long-expired tokens remain usable merely to reduce error alerts.
 
-## 6. Khóa xác minh không được do token tự quyết định
+## 6. Verification Keys Must Not Be Chosen by the Token Itself
 
-Giả sử token khai báo một URL trông như nguồn khóa công khai. Nếu API tải khóa từ mọi URL do token đưa vào rồi xác minh bằng khóa đó, người gửi có thể cung cấp cả nội dung và khóa khiến phép xác minh khớp. Kết quả khớp như vậy không thiết lập được trust với issuer production mà API thực sự muốn tin.
+Suppose a token declares a URL looking like a public key source. If the API downloads keys from any URL supplied in a token and verifies with that key, a sender can supply both content and key so verification passes. Such a match does not establish trust with the production issuer the API actually intends to trust.
 
-Thiết kế cần gắn issuer với cấu hình khóa đã được chấp nhận. Header `kid` giúp chọn khóa trong ngữ cảnh đó, không chứng minh bản thân khóa đáng tin cậy. Tự động đi theo `jku` hoặc `x5u` tùy ý còn có thể làm máy chủ truy cập địa chỉ không mong muốn; cảnh báo này nằm trong [RFC 8725, mục 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.10).
+Designs must tie issuers to approved key configurations. The `kid` header helps select a key within that context; it does not prove the key itself is trustworthy. Automatically following arbitrary `jku` or `x5u` URLs can also cause the server to fetch unintended addresses; this warning appears in [RFC 8725, Section 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.10).
 
-Trong vận hành API thanh toán, quy trình đổi khóa nên được thử trước. Khi gặp `kid` mới, bộ xác minh có thể làm mới tập khóa từ nguồn đã cấu hình theo cơ chế được giới hạn. Không chuyển sang chấp nhận token không kiểm tra chữ ký vì chưa tìm thấy khóa.
+In payments API operations, key rotation procedures should be tested beforehand. When encountering a new `kid`, the verifier can refresh the key set from the configured source under bounded rules. Never fall back to accepting unverified tokens just because a key was not found.
 
-Thuật toán cũng cần phù hợp với loại khóa và chính sách đã chọn. Trong một kết nối yêu cầu access token có chữ ký, API không được chấp nhận `alg: none` theo ý người gửi. Không dùng public key của cơ chế bất đối xứng như một shared secret cho cơ chế MAC chỉ vì header yêu cầu như vậy.
+Algorithms must also match the key type and chosen policy. On a connection requiring signed access tokens, the API must never accept `alg: none` at the sender's request. Never treat an asymmetric public key as a shared secret for MAC just because the header requests it.
 
-Nếu dùng shared secret cho một cơ chế được phép, secret phải được quản lý đúng ranh giới. Không đặt nó trong mã JavaScript công khai để mọi trình duyệt đều có thể xác minh; bên có shared secret cũng có khả năng tạo giá trị xác thực tương ứng.
+If using a shared secret for a permitted mechanism, manage that secret within proper boundaries. Never place it in public JavaScript code where every browser can inspect it; any party holding a shared secret can also forge valid MACs.
 
-## 7. Claim đã kiểm chứng vẫn cần đúng thẩm quyền và ngữ nghĩa
+## 7. Verified Claims Still Require Proper Authority and Semantics
 
-Chữ ký hợp lệ cho biết dữ liệu được bảo vệ bởi khóa phù hợp. Nó không tự chứng minh mọi thuộc tính trong đó là căn cứ cấp quyền đúng với nghiệp vụ của API.
+A valid signature indicates data was protected by the right key. It does not prove every attribute inside is valid authorization grounds for the API's business logic.
 
-Giả sử tổ chức cho người dùng tự chỉnh hồ sơ, trong đó có một field tên `job_title`. Authorization server đưa field đó vào token có chữ ký hợp lệ. Nếu API thấy `job_title = Finance Director` rồi cấp quyền phê duyệt hoàn tiền, API đã nhầm thuộc tính tự khai với quyết định phân quyền đã được phê duyệt.
+Suppose an organization lets users self-edit their profile, including a field named `job_title`. The authorization server includes that field in a validly signed token. If the API sees `job_title = Finance Director` and grants refund-approval permission, the API has mistaken a self-asserted attribute for an approved authorization decision.
 
-Ví dụ này chỉ ra hai câu hỏi khác nhau:
+This example highlights two distinct questions:
 
-- Claim có thuộc token đã được kiểm chứng không?
-- Nguồn quản trị của claim có được phép quyết định quyền đang xét không?
+- Does the claim belong to a verified token?
+- Is the authoritative source of that claim permitted to govern the permission in question?
 
-Với các quyền nhạy cảm, hợp đồng cần chỉ rõ claims nào đến từ dữ liệu do quản trị viên hoặc hệ thống phân quyền kiểm soát. Đội IAM cần biết ai được sửa nguồn dữ liệu, quy trình phê duyệt và tác động đến token được phát hành.
+For sensitive permissions, the contract must specify which claims originate from administrator-controlled data or authorization systems. The IAM team must know who may edit source data, the approval workflow, and its effect on issued tokens.
 
-Ngay cả với role có nguồn hợp lệ, API thanh toán vẫn phải xét tenant, phạm vi dữ liệu, trạng thái giao dịch và hạn mức. Token có role nhân viên tài chính tại tenant 7 không tự cho phép duyệt khoản hoàn tiền của tenant 8.
+Even with a validly sourced role, the payments API must still evaluate tenant, data scope, transaction status, and monetary limits. A token with a finance-staff role in tenant 7 does not allow approving refunds in tenant 8.
 
-Một hợp đồng ánh xạ cũng cần xác định quan hệ issuer–subject. Hai issuer có thể phát `sub = user-42` cho hai người khác nhau. Không hợp nhất danh tính hoặc đặc quyền chỉ bằng việc so sánh chuỗi subject giống nhau.
+A mapping contract must also define the issuer–subject relationship. Two issuers can issue `sub = user-42` for two different people. Never merge identities or privileges solely by matching identical subject strings.
 
-## 8. Không chuyển trust sai qua frontend hoặc gateway
+## 8. Do Not Misplace Trust Through Frontends or Gateways
 
-Frontend có thể đọc thông tin token phục vụ giao diện theo thiết kế của ứng dụng, nhưng người dùng kiểm soát môi trường chạy client. Việc frontend ẩn hoặc hiện nút quản trị không thay thế quyết định ở API.
+A frontend may read token info for UI rendering per application design, yet the user controls the client execution environment. Showing or hiding an admin button in the frontend never replaces API-side decisions.
 
-Trong ví dụ, màn hình có thể hiện nút “Hoàn tiền” theo context phiên đã nhận. Khi request hoàn tiền đến API, API vẫn kiểm chứng thông tin xác thực và áp dụng chính sách. Không nhận field `isAdmin: true` trong body rồi coi đó là bằng chứng người gọi đã được frontend kiểm tra.
+In the example, the screen may display a "Refund" button based on the received session context. When the refund request reaches the API, the API still verifies credentials and applies policy. Never accept an `isAdmin: true` field in the request body as proof the caller was vetted by the frontend.
 
-Với gateway, một thành phần tin cậy có thể xác minh token và chuyển tiếp ngữ cảnh danh tính. Dịch vụ phía sau chỉ được tin ngữ cảnh đó khi kiến trúc bảo đảm nguồn gửi, tính toàn vẹn và việc loại bỏ dữ liệu giả mạo từ bên ngoài. Header tên `X-User-Role` không tự đáng tin chỉ vì gateway cũng dùng cùng tên.
+With a gateway, a trusted component may verify tokens and forward identity context. Downstream services should only trust that context when the architecture guarantees sender identity, integrity, and stripping of spoofed external headers. A header named `X-User-Role` is not automatically trustworthy just because the gateway uses that same name.
 
-Hãy xét tình huống client gọi trực tiếp dịch vụ phía sau và tự gửi header quyền. Nếu dịch vụ chấp nhận được đường gọi đó như một request nội bộ, việc xác minh đúng ở gateway không còn bảo vệ luồng này. Ranh giới mạng và cách xác thực giữa các thành phần phải khớp với mô hình trust đã thiết kế.
+Consider what happens if a client calls a downstream service directly and supplies its own permission header. If the service accepts that call as an internal request, accurate verification at the gateway no longer protects the flow. Network boundaries and inter-service authentication must match the designed trust model.
 
-## 9. Token opaque và thông tin từ introspection
+## 9. Opaque Tokens and Introspection Results
 
-Không phải access token nào cũng có claims cho API tự đọc. Với token opaque, API dùng cơ chế xác minh hoặc tra cứu đã thỏa thuận; không tự chuyển một chuỗi bất kỳ thành JSON rồi đoán quyền.
+Not every access token carries readable claims for the API. With opaque tokens, the API uses an agreed verification or lookup mechanism; never turn an arbitrary string into JSON and guess permissions.
 
-OAuth Token Introspection cho phép resource server truy vấn trạng thái và thông tin token tại authorization server. Phản hồi có trường `active` và có thể có scope cùng các thuộc tính liên quan. Endpoint, kênh truyền và quyền gọi phải được bảo vệ; đây là một trao đổi có trust, không phải JSON do client cung cấp. Xem [RFC 7662, mục 2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2).
+OAuth Token Introspection allows a resource server to query token status and details at the authorization server. The response includes `active` and may include scope and related attributes. The endpoint, transport, and caller authorization must be protected; this is a trusted exchange, not client-provided JSON. See [RFC 7662, Section 2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2).
 
-Nếu client gửi thêm một object trông giống phản hồi introspection với `active: true`, object đó không có giá trị tương đương kết quả API nhận từ endpoint tin cậy. Việc kiểm tra phải liên hệ với đúng token của request hiện tại, không dùng lại nhầm kết quả của token khác.
+If a client attaches an object resembling an introspection response with `active: true`, that object carries none of the authority of a response received from the trusted endpoint. Validation must apply to the exact token of the current request, without reusing another token's result by mistake.
 
-Cache kết quả tra cứu cũng tạo ra độ trễ khi trạng thái thay đổi. Thời gian cache, thời hạn token và nhu cầu thu hồi phải được thiết kế cùng nhau. Khi dịch vụ tra cứu không khả dụng, không thay kết quả lỗi bằng bộ quyền mặc định để tiếp tục thao tác nhạy cảm.
+Caching lookup results also introduces delay when status changes. Cache duration, token lifetime, and revocation requirements must be designed together. When the lookup service is unavailable, never substitute a default permission set to continue sensitive operations.
 
-## 10. Kiểm chứng không có nghĩa là quyền luôn còn mới
+## 10. Verification Does Not Mean Permissions Are Always Fresh
 
-Một token có chữ ký đúng và còn hạn có thể chứa role được cấp trước khi người dùng chuyển bộ phận. Nếu API chỉ kiểm chứng token tại chỗ, nó không tự biết quyền trong hệ thống nguồn vừa bị thay đổi.
+A token with a valid signature that is unexpired can contain a role granted before a user transferred departments. If the API only verifies tokens locally, it does not automatically know permissions in the source system just changed.
 
-Ví dụ, lúc 09:00 Mai nhận token cho phép yêu cầu hoàn tiền; lúc 09:05 quyền đó bị gỡ. Hệ thống cần xác định access token đã cấp sẽ còn được chấp nhận trong bao lâu và thao tác có cần đánh giá trạng thái hiện tại thêm hay không. Đó là vấn đề vòng đời quyền, không phải lỗi mà phép kiểm tra chữ ký tự giải quyết được.
+For example, at 09:00 Mai receives a token allowing refund requests; at 09:05 that permission is removed. The system must determine how long issued access tokens will remain accepted and whether the operation requires evaluating current state additionally. That is a permission-lifecycle problem, not an error signature verification can solve on its own.
 
-Tương tự, việc cầm một bearer token hợp lệ không luôn chứng minh người đang gửi là chủ thể ban đầu. Bảo vệ token khỏi bị đánh cắp, giới hạn quyền, thời hạn và các cơ chế ràng buộc khi được áp dụng vẫn cần được xem xét trong thiết kế IAM.
+Likewise, holding a valid bearer token does not always prove the sender is the original subject. Protecting tokens from theft, scoping privileges, bounding lifetimes, and sender-binding mechanisms when applicable must still be addressed in IAM design.
 
-Khi cần thay đổi quyền có hiệu lực nhanh, đội thiết kế phải chọn cơ chế thu hồi, tra cứu hoặc đánh giá chính sách phù hợp và hiểu độ trễ của nó. Không coi `jti` có mặt là bằng chứng token chưa bị phát lại hoặc đã được kiểm tra thu hồi; field định danh chỉ hữu ích khi có cơ chế sử dụng nó.
+When permission changes must take effect quickly, the design team must pick an appropriate revocation, lookup, or policy evaluation mechanism and understand its latency. Never treat the presence of `jti` as proof a token has not been replayed or has been checked for revocation; an identifier field only helps when a mechanism actually uses it.
 
-## 11. Các tình huống kiểm chứng khi tích hợp
+## 11. Verification Scenarios During Integration
 
-Những tình huống sau áp dụng cho API thanh toán minh họa và cần được điều chỉnh theo profile thực tế:
+The following scenarios apply to the illustrative payments API and must be adapted to the actual profile:
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| Thay role trong payload nhưng giữ chữ ký cũ | Bị từ chối ở bước kiểm chứng token |
-| Token có chữ ký đúng của issuer không được tin | Không tạo principal được chấp nhận tại API |
-| Issuer đúng nhưng audience của API khác | Bị từ chối theo hợp đồng bên nhận |
-| ID token được gửi vào endpoint yêu cầu access token | Không chấp nhận vì hình dạng JWT tương tự |
-| Hết hạn hoặc chưa đến thời điểm được dùng | Bị xử lý theo điều kiện thời gian và độ lệch được cấu hình |
-| Claim bắt buộc thiếu hoặc có kiểu sai | Không ánh xạ thành quyền mặc định rộng hơn |
-| Header chỉ nguồn khóa tùy ý | Không tự tải và tin nguồn do người gửi chọn |
-| Không lấy được khóa xác minh mới | Không bỏ qua xác minh để tiếp tục |
-| Token đúng nhưng dữ liệu thuộc tenant khác | Bị từ chối tại lớp chính sách tài nguyên |
-| Client tự gửi role qua body hoặc header | Không được xem như context đã kiểm chứng |
-| Claim quyền lấy từ thuộc tính hồ sơ tự chỉnh | Không dùng làm căn cứ cấp đặc quyền ngoài hợp đồng |
-| Quyền vừa bị gỡ trong hệ thống nguồn | Hiệu ứng khớp thiết kế vòng đời token và đánh giá quyền |
+| Role altered in payload while keeping old signature | Rejected at token verification step |
+| Token validly signed by an untrusted issuer | Does not establish an accepted principal at the API |
+| Correct issuer but audience belongs to another API | Rejected per recipient contract |
+| ID token sent to an endpoint requiring an access token | Not accepted merely due to similar JWT shape |
+| Expired or not yet valid | Handled per time conditions and configured skew |
+| Required claim missing or wrong type | Not mapped to broader default permissions |
+| Header specifies an arbitrary key source | Does not automatically fetch and trust sender-chosen source |
+| Unable to fetch new verification keys | Does not bypass verification to continue |
+| Valid token but data belongs to another tenant | Denied at the resource policy layer |
+| Client supplies role via body or header | Not treated as verified context |
+| Permission claim sourced from self-editable profile attribute | Not used as basis for out-of-contract privilege |
+| Permission just removed in source system | Effect matches token lifecycle and authorization design |
 
-Nhật ký nên phân biệt lỗi định dạng, lỗi kiểm chứng và từ chối quyền bằng mã lý do nội bộ thích hợp. Không ghi toàn bộ token, secret hoặc claims nhạy cảm vào log thông thường. Thông tin trả cho client cũng không cần tiết lộ mọi chi tiết cấu hình khóa hay danh tính nội bộ.
+Logs should distinguish format errors, verification failures, and permission denials using appropriate internal reason codes. Never log full tokens, secrets, or sensitive claims in routine logs. Client error responses also do not need to reveal key-configuration details or internal identities.
 
-Một thiết kế đáng tin cậy giữ được chuỗi trách nhiệm rõ ràng: nguồn nào có quyền phát thông tin, thành phần nào kiểm chứng nó, cách thông tin được ánh xạ vào danh tính và chính sách nào cho phép thao tác. Claim chỉ trở thành đầu vào cấp quyền sau khi đi qua chuỗi đó, không phải ngay khi một thư viện đọc được JSON.
+A reliable design maintains a clear chain of responsibility: which source is authorized to assert facts, which component verifies them, how facts map into identity, and which policy permits the operation. Claims become authorization inputs only after passing through that chain, never the moment a library parses JSON.

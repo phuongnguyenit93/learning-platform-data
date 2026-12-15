@@ -1,327 +1,327 @@
-# Phân biệt chế độ phát triển với cấu hình sản xuất
+# Distinguishing Development Mode from Production Configuration
 
-Keycloak có chế độ giúp khởi động nhanh để học và phát triển, nhưng một lần đăng nhập thành công trong chế độ đó chưa chứng minh hệ thống đã sẵn sàng phục vụ thực tế. Môi trường sản xuất cần địa chỉ công bố ổn định, dữ liệu bền vững, bảo vệ kết nối, quản trị có kiểm soát và khả năng phục hồi khi thành phần gặp lỗi.
+Keycloak has a mode for starting quickly to learn and develop, but a successful login in that mode does not prove the system is ready for production traffic. A production environment requires stable published addresses, durable storage, connection protection, controlled administration, and resilience when components fail.
 
-Bài học phân biệt lệnh chạy ở chế độ phát triển với một cấu hình sản xuất hoàn chỉnh. Người học sẽ biết thành phần nào được đơn giản hóa trong lab, vì sao không nên giữ nguyên các lựa chọn đó khi đưa hệ thống lên mạng dùng chung và cách chuyển từng bước sang môi trường kiểm chứng gần thực tế.
+This lesson distinguishes running in development mode from a complete production configuration. Learners will see which components are simplified in a lab, why those choices should not remain when moving onto shared networks, and how to transition step by step toward a realistic verification environment.
 
-## 1. Chế độ chạy và môi trường triển khai là hai khái niệm
+## 1. Run mode and deployment environment are two concepts
 
-**Chế độ chạy** là cách Keycloak khởi động với một tập hành vi và yêu cầu cấu hình. **Môi trường triển khai** là toàn bộ hệ thống xung quanh: proxy, database, secret, mạng, giám sát và quy trình vận hành.
+**Run mode** is how Keycloak starts with a set of behaviors and configuration requirements. **Deployment environment** is the entire surrounding system: proxies, databases, secrets, networking, monitoring, and operational procedures.
 
-Một số hệ quả quan trọng:
+Several important consequences follow:
 
-- Môi trường có tên `production` vẫn có thể chạy nhầm bằng `start-dev`.
-- Môi trường staging có thể và nên chạy theo cách đủ gần cấu hình sản xuất để kiểm tra những thuộc tính cần thiết.
-- Chạy bằng `start` chưa tự tạo database dự phòng, sao lưu hoặc phân quyền đúng cho client.
-- Bổ sung HTTPS vào một lab chạy chế độ phát triển không tự hoàn tất mọi yêu cầu sản xuất.
+- An environment named `production` can still be launched accidentally using `start-dev`.
+- A staging environment can and should run close enough to production configuration to verify necessary properties.
+- Running with `start` does not automatically create a standby database, backups, or correct client authorization.
+- Adding HTTPS to a lab running in development mode does not automatically satisfy all production requirements.
 
 ```mermaid
 flowchart LR
-    Dev[Lab: ưu tiên hiểu và thử nhanh]
-    Stage[Staging: cấu hình gần sản xuất]
-    Prod[Sản xuất: phục vụ và vận hành có cam kết]
-    Dev -->|Cố định địa chỉ, dữ liệu và cấu hình| Stage
-    Stage -->|Kiểm chứng tải, lỗi và phục hồi| Prod
+    Dev[Lab: prioritizes learning and quick iteration]
+    Stage[Staging: production-like configuration]
+    Prod[Production: committed service and operations]
+    Dev -->|Stabilize addresses, storage, and config| Stage
+    Stage -->|Verify load, failures, and recovery| Prod
 ```
 
-Mục đích của lab là quan sát được một cơ chế. Mục đích của staging là kiểm chứng mô hình triển khai. Mục đích của sản xuất còn bao gồm duy trì dịch vụ và kiểm soát thay đổi trong thời gian dài.
+The purpose of a lab is to observe a mechanism. The purpose of staging is to verify the deployment model. The purpose of production also includes sustaining service availability and controlling change over the long term.
 
-## 2. `start-dev` thuận tiện ở điểm nào?
+## 2. Where is `start-dev` convenient?
 
-Keycloak cung cấp lệnh `start-dev` cho phát triển. Chế độ này đơn giản hóa việc khởi động, thường với các mặc định phù hợp cho một node, HTTP và lưu trữ phát triển theo phiên bản đang dùng.
+Keycloak provides the `start-dev` command for development. This mode simplifies startup, typically with defaults suited to a single node, HTTP, and development storage depending on the version in use.
 
-Ví dụ với bản phân phối dạng archive trên Windows:
+Example with an archive distribution on Windows:
 
 ```powershell
 .\bin\kc.bat start-dev --http-host=127.0.0.1 --http-port=8080
 ```
 
-Trên hệ thống dùng shell kiểu Unix:
+On systems using a Unix-style shell:
 
 ```bash
 ./bin/kc.sh start-dev --http-host=127.0.0.1 --http-port=8080
 ```
 
-Các lệnh chỉ minh họa việc chạy một tiến trình lab trên loopback. Cần thực hiện trong đúng thư mục phân phối đã chuẩn bị và không chạy đè lên một instance đang dùng cùng tài nguyên.
+These commands only illustrate running a lab process on loopback. Run them inside the prepared distribution directory and avoid overwriting an instance sharing the same resources.
 
-Giới hạn ở `127.0.0.1` giúp dịch vụ lab không vô tình lắng nghe trên mọi giao diện mạng của máy cá nhân. Nếu cần truy cập từ một máy khác, phải thiết kế phạm vi mạng và bảo vệ kết nối có chủ đích, thay vì chỉ mở cổng cho toàn bộ mạng.
+Restricting to `127.0.0.1` prevents the lab service from unintentionally listening on every network interface of a personal machine. If access from another machine is needed, intentionally design the network scope and transport protection instead of exposing the port across the entire network.
 
-### 2.1. Những đơn giản hóa phải được nhận diện
+### 2.1. Simplifications that must be recognized
 
-Tùy phiên bản, chế độ phát triển có thể ưu tiên:
+Depending on the version, development mode may prioritize:
 
-- Cho phép HTTP để bắt đầu nhanh.
-- Kiểm tra hoặc xác định hostname linh hoạt hơn cấu hình sản xuất.
-- Dùng database phát triển đi kèm khi chưa cấu hình database ngoài.
-- Dùng cách quản lý cache thuận tiện cho một node.
-- Tối ưu trải nghiệm sửa giao diện hoặc thử cấu hình thay vì tạo một bản triển khai cố định.
+- Allowing HTTP for a quick start.
+- More permissive hostname checking or resolution than production configurations.
+- Using an embedded development database when no external database is configured.
+- Using cache handling convenient for a single node.
+- Optimizing UI editing or configuration experimentation rather than creating an immutable deployment.
 
-Không nên dùng bài học như bảng cam kết mặc định cho mọi phiên bản. Khi thực hành, cần đọc cấu hình hiệu lực và thông báo khởi động của chính phiên bản đã chọn.
+Do not treat this lesson as a default guarantee table across all releases. When practicing, read the effective configuration and startup messages of the exact version chosen.
 
-Database phát triển cũng không đồng nghĩa với “mọi thứ chỉ nằm trong RAM”. Một chế độ lưu file có thể giữ dữ liệu qua restart nếu file còn tồn tại, nhưng điều đó không khiến nó trở thành thiết kế database sản xuất phù hợp.
+The development database also does not equate to "everything lives only in RAM." A file-based mode can persist data across restarts while the file exists, but that does not make it an appropriate production database design.
 
-## 3. `start` có ý nghĩa gì?
+## 3. What does `start` mean?
 
-Lệnh `start` dùng để khởi động theo chế độ sản xuất. Nó cần được kết hợp với các cấu hình cần thiết của triển khai: database, hostname, HTTPS hoặc mô hình TLS tại proxy và những thiết lập vận hành khác.
+The `start` command starts Keycloak in production mode. It must be combined with required deployment configurations: database, hostname, HTTPS or proxy TLS model, and other operational settings.
 
-Ví dụ về hình thức lệnh:
+Example command form:
 
 ```text
-kc start <các tùy chọn đã được cấu hình và kiểm chứng>
+kc start <configured and verified options>
 ```
 
-Đây là mô tả dạng lệnh, không phải một cấu hình có thể sao chép rồi coi là hoàn chỉnh.
+This is a command-pattern description, not a copy-paste configuration to treat as complete.
 
-Trong một môi trường thiếu hostname hoặc cấu hình HTTPS phù hợp, server có thể từ chối khởi động hoặc yêu cầu bổ sung cấu hình theo phiên bản. Khi đó, cần đọc đúng nguyên nhân và cấu hình thành phần còn thiếu. Đổi lại thành `start-dev` chỉ để vượt qua kiểm tra không giải quyết yêu cầu của triển khai thực tế.
+In an environment lacking a hostname or appropriate HTTPS setup, the server may refuse to start or require additional configuration depending on the version. When that happens, read the exact cause and configure the missing component. Switching back to `start-dev` just to bypass validation does not satisfy real deployment requirements.
 
-### 3.1. `start --optimized` không phải một cấp độ bảo mật
+### 3.1. `start --optimized` is not a security tier
 
-Một quy trình triển khai có thể chuẩn bị trước bản build hoặc image với các tùy chọn ở thời điểm build, rồi khởi động bằng `start --optimized` theo cách được phiên bản hỗ trợ.
+A deployment pipeline may pre-prepare a build or image with build-time options, then start with `start --optimized` as supported by the version.
 
-Ý nghĩa chính là sử dụng bản đã chuẩn bị và tránh thực hiện lại một số công việc build trong lúc khởi động. Cờ này không tự:
+Its primary purpose is using the pre-built artifact and avoiding repeating certain build steps at startup. This flag does not by itself:
 
-- Mã hóa kết nối.
-- Giới hạn quyền quản trị.
-- Tạo bản sao database.
-- Bảo vệ client secret.
-- Kiểm tra đúng audience trong API.
+- Encrypt connections.
+- Restrict admin privileges.
+- Create database replicas.
+- Protect client secrets.
+- Validate audience properly in APIs.
 
-Tính an toàn và khả năng vận hành đến từ toàn bộ cấu hình, không phải tên một cờ khởi động.
+Security and operability come from the complete configuration, not from a startup flag name.
 
-## 4. So sánh theo từng thành phần
+## 4. Component-by-component comparison
 
-| Thành phần | Lab phát triển thường đơn giản hóa | Cấu hình sản xuất cần xác định |
+| Component | Development lab often simplifies | Production config must define |
 | --- | --- | --- |
-| Địa chỉ công bố | Đổi giữa localhost, IP và hostname để thử | Hostname và issuer ổn định, nhất quán với client và API |
-| HTTPS | Có thể dùng HTTP trên phạm vi lab phù hợp | Kết nối được bảo vệ theo topology và ranh giới tin cậy |
-| Database | Database phát triển hoặc dữ liệu dễ tạo lại | Database được hỗ trợ, dung lượng và khả năng phục hồi phù hợp |
-| Cache và cụm | Một node, ít yêu cầu phối hợp | Topology, khám phá node, kết nối cụm và hành vi mất node |
-| Secret | Credential tạm cho máy cá nhân | Kho secret, quyền truy cập, luân chuyển và truy vết |
-| Quản trị | Có thể dùng cùng địa chỉ lab | Phạm vi tiếp cận quản trị được kiểm soát |
-| Tài khoản | User giả, mật khẩu lab | Quy trình vòng đời danh tính, MFA và khôi phục |
-| Quan sát | Xem log bằng tay | Chỉ số, cảnh báo, sự kiện và quy trình điều tra |
-| Triển khai | Chạy trực tiếp hoặc dựng lại tùy lúc | Phiên bản cố định, cấu hình lặp lại được, kiểm soát thay đổi |
-| Phục hồi | Có thể tạo lại realm để học | Backup, restore và mục tiêu phục hồi đã kiểm chứng |
+| Published address | Switching between localhost, IP, and hostname to test | Stable hostname and issuer consistent with clients and APIs |
+| HTTPS | May use HTTP within an appropriate lab scope | Connections protected per topology and trust boundaries |
+| Database | Development DB or easily recreated data | Supported database, capacity, and appropriate recovery |
+| Cache and clustering | Single node, minimal coordination | Topology, node discovery, cluster communication, and node-loss behavior |
+| Secrets | Temporary credentials for a personal machine | Secret store, access control, rotation, and auditability |
+| Administration | May use the same lab address | Controlled administrative reachability |
+| Accounts | Synthetic users, lab passwords | Identity lifecycle workflows, MFA, and recovery |
+| Observability | Manual log inspection | Metrics, alerts, events, and investigation workflows |
+| Deployment | Run directly or rebuild anytime | Pinned versions, repeatable config, change control |
+| Recovery | Can recreate realm to study | Verified backups, restores, and recovery objectives |
 
-Các cột không có nghĩa lab phải bỏ qua mọi biện pháp bảo vệ. Có thể bổ sung từng thuộc tính sản xuất vào lab để học đúng một vấn đề, chẳng hạn TLS hoặc database failover.
+These columns do not imply a lab must omit all protections. You can introduce individual production attributes into a lab to study a specific topic such as TLS or database failover.
 
-## 5. Hostname và issuer phải chuyển từ tùy tiện sang ổn định
+## 5. Hostnames and issuers must move from ad-hoc to stable
 
-Trong lab, người học có thể mở Keycloak bằng `localhost`, IP hoặc một tên `.test`. Nhưng client OIDC và resource server dựa vào issuer như một định danh tin cậy.
+In a lab, a learner might open Keycloak via `localhost`, an IP, or a `.test` name. However, OIDC clients and resource servers rely on the issuer as a trusted identifier.
 
-Ví dụ:
+For example:
 
 ```text
 Lab:
 https://id.auth-lab.test:8443/realms/learning-lab
 
-Sản xuất:
+Production:
 https://identity.example.com/realms/workforce
 ```
 
-Hai issuer là hai giá trị khác nhau. Chuyển môi trường cần cập nhật hợp đồng của ứng dụng theo kế hoạch, không chỉ đổi địa chỉ proxy phía trước.
+The two issuers are distinct values. Promoting across environments requires updating the application's contract according to plan, not merely swapping a front-end proxy address.
 
-Cần kiểm tra:
+Verify:
 
-- Metadata discovery công bố đúng issuer.
-- Authorization endpoint và token endpoint dùng địa chỉ bên ngoài đúng.
-- Redirect URI được đăng ký chính xác cho từng môi trường.
-- API chỉ tin những issuer dự kiến và đúng audience của mình.
-- Không có địa chỉ container hoặc cổng nội bộ xuất hiện ngoài thiết kế.
+- Discovery metadata advertises the right issuer.
+- Authorization and token endpoints use the right external addresses.
+- Redirect URIs are registered accurately for each environment.
+- APIs trust only expected issuers and their own exact audience.
+- No container addresses or internal ports appear outside the design.
 
-Không sửa API thành chấp nhận mọi issuer có cùng tên miền gốc để tránh cập nhật cấu hình. Với hệ thống nhiều realm, mỗi issuer được phép phải có một quyết định tin cậy rõ ràng.
+Do not change an API to accept any issuer sharing the same root domain just to avoid updating configuration. In multi-realm systems, every permitted issuer must represent an explicit trust decision.
 
-## 6. HTTPS trong sản xuất phụ thuộc topology
+## 6. HTTPS in production depends on topology
 
-Có hai mô hình phổ biến:
+There are two common models:
 
-### 6.1. Keycloak trực tiếp phục vụ HTTPS
+### 6.1. Keycloak serves HTTPS directly
 
-Keycloak sử dụng chứng chỉ và khóa riêng trên listener HTTPS. Triển khai phải quản lý cách cung cấp secret, gia hạn chứng chỉ và quyền đọc khóa riêng.
+Keycloak uses a certificate and private key on its HTTPS listener. Deployment must manage secret delivery, certificate renewal, and private-key read permissions.
 
-### 6.2. Reverse proxy kết thúc TLS
+### 6.2. Reverse proxy terminates TLS
 
-Client kết nối HTTPS tới reverse proxy. Proxy chuyển tiếp tới Keycloak qua một chặng mạng được bảo vệ theo thiết kế; chặng đó có thể dùng TLS lại hoặc một cơ chế phù hợp với ranh giới tin cậy của tổ chức.
+Clients connect over HTTPS to the reverse proxy. The proxy forwards requests to Keycloak over a network hop protected by design; that hop may re-encrypt with TLS or use another mechanism fitting the organization's trust boundaries.
 
-Trong trường hợp cho phép HTTP giữa proxy và backend, cần cấu hình có chủ đích và hạn chế nguồn kết nối. Điều này khác với việc mở Keycloak HTTP trực tiếp ra Internet.
+If HTTP is permitted between the proxy and backend, it must be intentionally configured and restrict source connections. That differs completely from exposing HTTP Keycloak directly to the Internet.
 
-Các yêu cầu chung:
+Common requirements:
 
-- Keycloak hiểu đúng hostname và scheme công khai.
-- Chỉ tin header chuyển tiếp từ proxy được phép.
-- Proxy xử lý các header do người gọi bên ngoài cung cấp theo chính sách an toàn.
-- Không có đường gọi thẳng backend để bỏ qua kiểm soát biên.
-- Chứng chỉ và tên đích được xác minh ở những chặng sử dụng TLS.
+- Keycloak knows the exact public hostname and scheme.
+- Only trust forwarded headers from authorized proxies.
+- The proxy sanitizes headers supplied by external callers per security policy.
+- No direct path reaches the backend bypassing edge controls.
+- Certificates and target names are verified on hops using TLS.
 
-Một lệnh `start` kết hợp với cấu hình proxy sai vẫn có thể tạo redirect sai, cookie không đúng hoặc lỗi issuer. Phải kiểm tra hành vi bên ngoài, không chỉ trạng thái tiến trình đã chạy.
+A `start` command combined with misconfigured proxy settings can still produce wrong redirects, invalid cookies, or issuer errors. External behavior must be tested, not merely whether the process is running.
 
-## 7. Dữ liệu bền vững cần một thiết kế riêng
+## 7. Durable data requires a dedicated design
 
-Lab có thể chấp nhận tạo lại user và client. Sản xuất thường không thể chấp nhận mất dữ liệu đó sau khi thay container hoặc ổ đĩa gặp lỗi.
+A lab can accept recreating users and clients. Production usually cannot afford losing that data after container replacement or disk failure.
 
-### 7.1. Chọn database được hỗ trợ
+### 7.1. Choose a supported database
 
-Sử dụng một loại database và phiên bản được Keycloak hỗ trợ cho bản triển khai đã chọn. Những yếu tố cần tính gồm:
+Use a database type and version supported by Keycloak for the chosen release. Factors to plan include:
 
-- Độ trễ đọc và ghi.
-- Dung lượng dữ liệu và tốc độ tăng trưởng.
-- Tổng connection pool của mọi node.
-- Khả năng failover và thời gian gián đoạn chấp nhận được.
-- Tính tương thích khi nâng cấp schema.
+- Read and write latency.
+- Data volume and growth rate.
+- Total connection pool size across all nodes.
+- Failover capability and acceptable downtime.
+- Schema upgrade compatibility.
 
-Chuyển từ database phát triển sang database ngoài là một công việc quản lý dữ liệu. Không giả định đổi một biến cấu hình sẽ tự chuyển toàn bộ realm, user và credential đúng cách.
+Moving from a development database to an external database is a data-management task. Do not assume flipping a configuration variable automatically migrates all realms, users, and credentials properly.
 
-### 7.2. Volume không thay thế backup
+### 7.2. Volumes do not replace backups
 
-Một volume bền vững có thể giúp dữ liệu sống qua lần thay tiến trình, nhưng vẫn có thể bị hỏng, xóa nhầm hoặc mã hóa bởi sự cố. Backup cần độc lập với trạng thái chạy hiện tại và phải được kiểm tra phục hồi.
+A persistent volume can help data survive process replacements, but it can still be corrupted, accidentally deleted, or encrypted by an incident. Backups must be independent of live running state and must be restore-tested.
 
-Kế hoạch phục hồi còn cần xét:
+Recovery planning must also account for:
 
-- Cấu hình triển khai.
-- Secret kết nối và credential hệ thống.
-- Kho khóa bên ngoài nếu được sử dụng.
-- Phiên bản phần mềm tương thích với dữ liệu.
-- Những phụ thuộc như LDAP hoặc identity provider bên ngoài.
+- Deployment configuration.
+- Connection secrets and system credentials.
+- External key stores if used.
+- Software version compatible with the data.
+- Dependencies such as LDAP or external identity providers.
 
-Bản export realm có thể phục vụ một mục đích cấu hình nhất định, nhưng không mặc nhiên là bản sao lưu đầy đủ của database và mọi trạng thái cần phục hồi.
+A realm export can serve a specific configuration purpose, but it is not by default a complete backup of the database and all recoverable state.
 
-## 8. Một node chạy được chưa chứng minh cụm chịu lỗi
+## 8. One running node does not prove a fault-tolerant cluster
 
-Trong lab một node, trạng thái có thể chỉ cần được xử lý trong một tiến trình. Khi có nhiều node, cần thiết kế việc dùng chung database, khám phá thành viên và giao tiếp cache/cluster.
+In a single-node lab, state only needs handling within one process. With multiple nodes, shared database usage, member discovery, and cache/cluster communication must be designed.
 
-Các node không được dùng database độc lập rồi kỳ vọng load balancer sẽ hợp nhất danh tính của chúng. Cụm cũng cần tài nguyên dự phòng để các node còn lại tiếp nhận tải khi một node mất.
+Nodes must not use independent databases while expecting a load balancer to unify their identities. The cluster also needs spare capacity so remaining nodes can absorb traffic when one node fails.
 
-Sticky session có thể giảm một số chi phí truy cập trạng thái qua mạng, nhưng không thay thế việc bảo toàn và truy cập trạng thái đúng topology.
+Sticky sessions can reduce some cross-network state-access overhead, but do not replace preserving and accessing state properly across the topology.
 
-Khả năng sống sót của phiên phụ thuộc từng loại phiên và chế độ lưu trữ:
+Session survivability depends on session type and storage mode:
 
-- Phiên được lưu bền vững có thể có khả năng khôi phục theo thiết kế.
-- Trạng thái chỉ tồn tại trong bộ nhớ có thể mất khi không còn bản sao.
-- Authentication session đang diễn ra và user session đã hoàn tất có thể có hành vi khác nhau.
+- Persisted sessions may support recovery as designed.
+- In-memory-only state may be lost when no replica remains.
+- In-progress authentication sessions and completed user sessions may behave differently.
 
-Không dùng một lần restart lab để kết luận mọi phiên trong sản xuất sẽ luôn tồn tại hoặc luôn bị xóa. Cần kiểm tra đúng phiên bản và cấu hình sẽ triển khai.
+Do not use a single lab restart to conclude all production sessions will always survive or always be cleared. Verify against the exact version and configuration being deployed.
 
-## 9. Credential và danh tính phải tách theo môi trường
+## 9. Credentials and identities must be separated by environment
 
-Không chuyển nguyên các giá trị lab sang sản xuất:
+Do not carry lab values directly into production:
 
 ```text
-Mật khẩu quản trị thử nghiệm
-Client secret đã xuất hiện trong ví dụ hoặc lịch sử terminal
-Khóa ký của một môi trường chia sẻ không được kiểm soát
-Tài khoản người dùng giả
-Token hoặc cookie được lưu để debug
+Test admin passwords
+Client secrets that appeared in examples or terminal history
+Signing keys from an uncontrolled shared environment
+Synthetic user accounts
+Tokens or cookies saved for debugging
 ```
 
-Credential khởi tạo quản trị chỉ giải quyết bước bắt đầu vận hành. Sau đó cần quản lý người sở hữu, quyền hạn, MFA, khả năng khôi phục và thu hồi quyền theo quy trình của tổ chức.
+Bootstrap admin credentials only solve the start of operations. Thereafter, ownership, privileges, MFA, recovery capability, and access revocation must follow organizational procedures.
 
-Đối với tự động hóa, mỗi công cụ nên có danh tính và quyền phù hợp. Một service account tạo user không mặc nhiên cần toàn quyền quản trị nền tảng.
+For automation, each tool should have an identity and permissions fitting its role. A service account that creates users does not by default need full platform-wide admin rights.
 
-Trong cấu hình và pipeline:
+In configuration and pipelines:
 
-- Lấy secret từ cơ chế được phép.
-- Hạn chế người và workload có quyền đọc.
-- Tránh ghi secret vào log, image hoặc kho mã nguồn.
-- Có cách luân chuyển mà không phải thay đổi thủ công không kiểm soát trên mọi node.
+- Retrieve secrets from an authorized mechanism.
+- Restrict which humans and workloads can read them.
+- Avoid writing secrets into logs, images, or source repositories.
+- Maintain a way to rotate them without uncontrolled manual edits across every node.
 
-## 10. Quyền của client và user cũng phải được kiểm chứng
+## 10. Client and user permissions must also be verified
 
-Chế độ sản xuất không tự sửa một client có wildcard redirect quá rộng hoặc một API bỏ qua kiểm tra audience.
+Production mode does not automatically fix a client with overly broad wildcard redirects or an API that skips audience validation.
 
-Trước khi triển khai, xem lại các đối tượng danh tính:
+Before deployment, review identity objects:
 
-| Đối tượng | Câu hỏi kiểm tra |
+| Object | Verification question |
 | --- | --- |
-| Client trình duyệt | Có dùng Authorization Code và PKCE phù hợp không? |
-| Client giữ secret | Secret có nằm ở backend được kiểm soát không? |
-| Client máy gọi máy | Có danh tính và quyền đúng chức năng không? |
-| Redirect URI | Có giới hạn ở địa chỉ thực sự thuộc ứng dụng không? |
-| Web Origins | Có đúng origin cần thiết thay vì mở rộng để hết lỗi không? |
-| User và group | Ai được cấp quyền, bằng quy trình nào và thu hồi thế nào? |
-| API | Có kiểm tra issuer, audience, thời hạn và quyền tài nguyên không? |
-| Admin | Có giới hạn phạm vi mạng, quyền và yêu cầu xác thực phù hợp không? |
+| Browser client | Does it use Authorization Code and appropriate PKCE? |
+| Confidential client | Does the secret reside on a controlled backend? |
+| Machine-to-machine client | Does it have an identity and permissions matching its function? |
+| Redirect URI | Is it limited to addresses actually owned by the application? |
+| Web Origins | Does it contain only necessary origins rather than widened to silence errors? |
+| Users and groups | Who grants permissions, via what workflow, and how are they revoked? |
+| API | Does it validate issuer, audience, expiration, and resource permissions? |
+| Admin | Are network scope, roles, and authentication requirements appropriately restricted? |
 
-Các thiết lập này cần được kiểm tra ở từng môi trường. Client dùng cho lab không nên trở thành client tích hợp mọi ứng dụng của tổ chức chỉ vì đã đăng nhập thành công một lần.
+These settings must be verified in every environment. A client used for a lab should not become the single client integrating every enterprise application simply because it succeeded once.
 
-## 11. Tạo một môi trường staging có giá trị
+## 11. Build a valuable staging environment
 
-Staging nên tương đồng với sản xuất ở những thuộc tính cần kiểm chứng. Không nhất thiết có cùng số người dùng hay cùng công suất, nhưng phải đủ đại diện cho các ràng buộc quan trọng.
+Staging should mirror production on the attributes that need verification. It does not necessarily need the same user count or capacity, but must sufficiently represent key constraints.
 
-Một kế hoạch chuyển từ lab có thể theo thứ tự:
+A promotion plan from a lab can follow this order:
 
-1. **Cố định phiên bản.** Chọn bản Keycloak và image cụ thể đã kiểm tra, tránh phụ thuộc một nhãn thay đổi tùy thời điểm.
-2. **Chuẩn hóa cấu hình.** Tách giá trị thay đổi theo môi trường khỏi mã và ghi nhận cách cung cấp secret.
-3. **Thiết lập database.** Dùng loại database, kết nối và quy trình schema tương ứng với kế hoạch triển khai.
-4. **Cố định URL công khai.** Hoàn thiện hostname, HTTPS, proxy và metadata discovery.
-5. **Tách quản trị.** Kiểm tra mọi đường vào Admin Console, Admin REST API và backend.
-6. **Thiết lập cụm nếu cần.** Kiểm tra topology và mất node với tải đại diện.
-7. **Bổ sung quan sát.** Có log, metric và cảnh báo giúp phân biệt lỗi ứng dụng, database và nguồn danh tính bên ngoài.
-8. **Diễn tập phục hồi.** Khôi phục dữ liệu vào môi trường phù hợp và xác nhận đăng nhập cùng các phụ thuộc.
+1. **Pin versions.** Select a specific tested Keycloak release and image, avoiding dependence on a mutable tag.
+2. **Standardize configuration.** Separate environment-specific values from code and document secret provisioning.
+3. **Establish the database.** Use the database type, connection setup, and schema workflow matching the deployment plan.
+4. **Lock down public URLs.** Finalize hostname, HTTPS, proxy, and discovery metadata.
+5. **Isolate administration.** Check every path into the Admin Console, Admin REST API, and backend.
+6. **Set up clustering if needed.** Test topology and node loss under representative load.
+7. **Add observability.** Have logs, metrics, and alerts that distinguish application errors, database errors, and external identity provider failures.
+8. **Rehearse recovery.** Restore data into an appropriate environment and verify logins alongside dependencies.
 
-Không dùng dữ liệu sản xuất chưa được phép hoặc chưa xử lý phù hợp chỉ để staging “giống thật”. Dữ liệu giả vẫn có thể mô phỏng nhiều dạng tải và luồng nghiệp vụ cần kiểm chứng.
+Do not use unauthorized or unsanitized production data just to make staging "realistic." Synthetic data can still simulate many load patterns and business flows that need verification.
 
-## 12. Bài tập quan sát sự khác nhau
+## 12. Exercise to observe the differences
 
-Thực hiện trên một môi trường lab riêng, có thể tạo lại và không dùng chung database với hệ thống đang phục vụ.
+Perform this on a dedicated lab environment that can be recreated and does not share a database with live services.
 
-### Phần A: ghi nhận lab phát triển
+### Part A: Document the development lab
 
-Khởi động một instance bằng `start-dev` theo phạm vi kết nối đã chọn. Ghi lại:
+Start an instance with `start-dev` within the chosen connection scope. Record:
 
-- Lệnh và cấu hình khởi động.
-- Địa chỉ và cổng đang lắng nghe.
-- Loại lưu trữ đang dùng.
-- URL được trả về trong discovery.
-- Cảnh báo khởi động liên quan đến mục đích phát triển.
+- Startup command and configuration.
+- Listening address and port.
+- Storage type in use.
+- URLs returned in discovery.
+- Startup warnings related to development usage.
 
-Không ghi password hoặc token vào báo cáo.
+Do not record passwords or tokens in the report.
 
-### Phần B: lập cấu hình sản xuất cho cùng mục tiêu đăng nhập
+### Part B: Build a production-mode configuration for the same sign-in goal
 
-Dừng instance lab trước khi thay đổi cách chạy. Chuẩn bị một bộ cấu hình riêng cho chế độ sản xuất và chỉ dùng dữ liệu dành cho thử nghiệm.
+Stop the lab instance before changing run modes. Prepare a separate configuration for production mode using test-only data.
 
-Đối chiếu những gì cần thêm: database, hostname, TLS hoặc proxy, secret, health/readiness và cách lưu cấu hình. Nếu tiến trình không khởi động, dùng lỗi để xác định yêu cầu còn thiếu thay vì tắt dần mọi kiểm tra.
+List what had to be added: database, hostname, TLS or proxy, secrets, health/readiness, and configuration storage. If the process refuses to start, use the error to identify missing requirements rather than gradually disabling checks.
 
-### Phần C: quan sát từ phía client
+### Part C: Observe from the client side
 
-Khi môi trường mới đã hoạt động:
+Once the new environment is up:
 
-1. Gọi discovery bằng HTTP client có xác minh chứng chỉ.
-2. Kiểm tra issuer và các endpoint.
-3. Đăng nhập bằng user thử nghiệm qua client đã đăng ký.
-4. Kiểm tra redirect và token response.
-5. Kiểm tra API từ chối token sai issuer hoặc audience theo hợp đồng.
-6. Kiểm tra nguồn mạng không được phép không truy cập được quản trị hoặc backend.
+1. Call discovery using an HTTP client with certificate verification enabled.
+2. Check the issuer and endpoints.
+3. Sign in as a test user through a registered client.
+4. Check redirects and the token response.
+5. Verify the API rejects tokens with the wrong issuer or audience per contract.
+6. Verify unauthorized network sources cannot reach administrative or backend endpoints.
 
-Bài tập không kết thúc ở trạng thái “container đang chạy”. Kết quả cần là một luồng đã kiểm chứng từ địa chỉ công khai đến xử lý danh tính đúng cấu hình.
+The exercise does not end at "container is running." The result must be a verified flow from public addresses to properly configured identity processing.
 
-## 13. Dấu hiệu của một cấu hình chưa sẵn sàng sản xuất
+## 13. Signs of a configuration not ready for production
 
-Những dấu hiệu cần xử lý gồm:
+Warning signs to address include:
 
-- Lệnh triển khai vẫn dùng `start-dev`.
-- Địa chỉ công bố thay đổi theo cách người gọi truy cập.
-- Database phát triển được giữ chỉ vì chưa có thời gian thiết kế lưu trữ.
-- Backend, metrics hoặc giao tiếp cụm mở cho phạm vi rộng ngoài nhu cầu.
-- Credential mặc định hoặc credential lab còn được sử dụng.
-- Không biết tổng số kết nối database khi tăng replica.
-- Chưa từng thử phục hồi từ backup.
-- Không biết phiên và token đã cấp sẽ ra sao khi mất node hoặc database failover.
-- API chấp nhận token chỉ sau khi giải mã JSON mà không xác minh đầy đủ.
-- Tắt kiểm tra chứng chỉ, issuer hoặc redirect để giải quyết lỗi tích hợp.
+- Deployment commands still use `start-dev`.
+- Published addresses change depending on how the caller connects.
+- The development database was kept merely because there wasn't time to design storage.
+- Backends, metrics, or cluster communications are exposed more broadly than necessary.
+- Default credentials or lab credentials are still in use.
+- Total database connection counts when scaling replicas are unknown.
+- Restoring from backup has never been tested.
+- Behavior of active sessions and issued tokens during node loss or database failover is unknown.
+- APIs accept tokens after merely decoding JSON without full verification.
+- Certificate, issuer, or redirect checks were disabled to resolve integration errors.
 
-Mỗi dấu hiệu tương ứng với một thiếu sót cụ thể cần giải quyết. Việc thêm CPU hoặc chuyển tên môi trường thành `prod` không thay đổi các thuộc tính đó.
+Each sign points to a concrete gap that must be resolved. Adding CPU or renaming an environment to `prod` does not change those properties.
 
-## 14. Tiêu chí nhận biết sự chuyển đổi đã đúng hướng
+## 14. Criteria for recognizing the transition is on track
 
-Người học cần giải thích được:
+Learners should be able to explain:
 
-- Vì sao `start-dev` phù hợp với một số mục tiêu lab.
-- Lệnh chạy chế độ sản xuất đang nhận cấu hình từ đâu.
-- Hostname, issuer và ranh giới TLS nào đã được thống nhất.
-- Dữ liệu và secret được lưu, sao lưu, phục hồi thế nào.
-- Cụm phản ứng ra sao khi một node mất.
-- Ai có quyền quản trị và ai có thể tiếp cận endpoint quản trị.
-- Bằng chứng nào xác nhận đăng nhập, cấp token và xác minh API đúng.
+- Why `start-dev` fits certain lab goals.
+- Where the production-mode command receives its configuration.
+- Which hostname, issuer, and TLS boundaries have been agreed upon.
+- How data and secrets are stored, backed up, and recovered.
+- How the cluster responds when a node is lost.
+- Who holds administrative rights and who can reach administrative endpoints.
+- What evidence confirms sign-in, token issuance, and API validation work properly.
 
-Sự khác biệt quan trọng nằm ở những giả định đã được thay bằng cấu hình và bằng chứng vận hành. Lab giúp hiểu cơ chế; cấu hình sản xuất cần làm cho cơ chế đó hoạt động ổn định, có thể phục hồi và được kiểm soát trong điều kiện thực tế.
+The critical difference lies in replacing assumptions with verified configuration and operational evidence. A lab helps you understand the mechanics; a production configuration must keep those mechanics running reliably, recoverably, and under control in real-world conditions.

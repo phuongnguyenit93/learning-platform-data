@@ -1,142 +1,142 @@
-# Ảnh container cùng quyền chạy tối thiểu
+# Container Images and Least-Privilege Execution
 
-Một image Keycloak được kiểm chứng cần đi cùng một cách chạy có giới hạn quyền. Image có nguồn rõ ràng nhưng chạy privileged vẫn tạo bề mặt lớn; container chạy non-root nhưng chứa credential production trong layer vẫn làm lộ bí mật khi image bị đọc.
+A verified Keycloak image needs to be paired with a least-privilege execution model. An image with a clear origin that runs as privileged still creates a large attack surface; a container running non-root that embeds production credentials in an image layer still leaks secrets when the image is read.
 
-Mục tiêu là biết chính xác artifact nào đang chạy, process được phép truy cập gì và những quyền nào thực sự cần cho chức năng danh tính. Việc giảm quyền phải được kiểm thử với startup, đăng nhập, MFA, token và tác vụ vận hành liên quan.
+The goal is to know the exact artifact running, what the process is allowed to access, and which permissions are genuinely required for identity functions. Privilege reduction must be tested against startup, login, MFA, tokens, and related operational tasks.
 
-Bài học mở đầu chương **Triển khai Kubernetes**, tập trung vào image, security context, filesystem, ServiceAccount và ranh giới quyền của workload Keycloak. Nội dung áp dụng cho nền tảng danh tính chung, không phụ thuộc ngôn ngữ hay framework của các ứng dụng tích hợp.
+This lesson opens the **Kubernetes Deployment** chapter, focusing on the image, security context, filesystem, ServiceAccount, and permission boundaries of a Keycloak workload. The content applies to a general identity platform, independent of the language or framework of integrated applications.
 
-## 1. Phân biệt các lớp quyền
+## 1. Distinguishing Permission Layers
 
-| Lớp | Quyết định điều gì? | Ví dụ |
+| Layer | What It Governs | Examples |
 |---|---|---|
-| Nội dung image | Mã, provider, theme và công cụ có trong artifact | Phiên bản Keycloak, extension đã đóng gói |
-| Linux process | UID/GID, capability, syscall và filesystem | Non-root, bỏ capability không cần |
-| Kubernetes workload | Volume, host namespace, cấu hình container | Không mount host filesystem, không privileged |
-| Kubernetes API | Workload được gọi API nào | ServiceAccount và RBAC |
-| Mạng | Workload đi tới và nhận từ đâu | Proxy, database, LDAP/IdP theo thiết kế |
-| Credential ứng dụng | Quyền tại hệ thống ngoài | Tài khoản database, SMTP, kho khóa |
-| Keycloak realm | Quyền danh tính/nghiệp vụ | Admin role, client scope, service account role |
+| Image contents | Code, providers, themes, and tools in the artifact | Keycloak version, packaged extensions |
+| Linux process | UID/GID, capabilities, syscalls, and filesystem | Non-root, dropping unnecessary capabilities |
+| Kubernetes workload | Volumes, host namespaces, container configuration | No host filesystem mount, non-privileged |
+| Kubernetes API | Which APIs the workload may call | ServiceAccount and RBAC |
+| Network | Where the workload sends traffic to and receives traffic from | Proxy, database, LDAP/IdP per design |
+| Application credentials | Permissions at external systems | Database account, SMTP, keystore |
+| Keycloak realm | Identity/business permissions | Admin roles, client scopes, service account roles |
 
-Các lớp bổ sung cho nhau. Tắt token ServiceAccount không làm mất credential database đã cấp cho process. Chạy UID không đặc quyền không tự giới hạn các role mà một Keycloak admin có.
+These layers complement each other. Disabling the ServiceAccount token does not remove database credentials granted to the process. Running an unprivileged UID does not by itself restrict the roles held by a Keycloak admin.
 
-## 2. Chọn image có nguồn và phiên bản rõ
+## 2. Selecting an Image with Clear Provenance and Version
 
-Một quy trình phù hợp bắt đầu bằng bản phân phối được chọn, phiên bản cụ thể và nguồn artifact được kiểm soát. Nếu tổ chức tự xây image, cần biết base image, provider và cách build.
+A sound workflow starts with a chosen distribution, a specific version, and a controlled artifact source. If the organization builds the image itself, it must know the base image, providers, and build method.
 
-Nên nhận diện image bằng digest của artifact đã kiểm chứng thay vì chỉ một tag có thể được ghi đè:
+Images should be identified by the digest of a verified artifact rather than only a tag that can be overwritten:
 
 ```text
-registry.example.com/iam/keycloak@sha256:<digest-da-duoc-kiem-chung>
+registry.example.com/iam/keycloak@sha256:<verified-digest>
 ```
 
-Đây là mẫu reference; phải thay placeholder bằng digest thật trước khi triển khai.
+This is a reference pattern; replace the placeholder with a real digest before deploying.
 
-Digest giúp xác định nội dung, nhưng không tự chứng minh nguồn đó đáng tin hoặc artifact không có lỗi bảo mật. Cần kết hợp kiểm tra nguồn, quy trình build, dependency và bằng chứng kiểm thử.
+A digest helps identify contents, but does not by itself prove the source is trustworthy or that the artifact has no security flaws. It must be combined with source verification, build pipeline controls, dependency checks, and test evidence.
 
-### Kiểm kê thành phần bổ sung
+### Inventorying Additional Components
 
-Provider và theme chạy trong hoặc ảnh hưởng trực tiếp tới trang/hành vi của hệ thống danh tính. Với mỗi thành phần, cần có:
+Providers and themes run inside or directly affect the pages and behavior of the identity system. For each component, maintain:
 
-- Chủ sở hữu và mục đích sử dụng.
-- Phiên bản, nguồn và dependency.
-- Tương thích với phiên bản Keycloak.
-- Quy trình cập nhật và kiểm thử.
-- Quyền đưa artifact mới vào image/registry.
+- Owner and intended purpose.
+- Version, origin, and dependencies.
+- Compatibility with the Keycloak version.
+- Update and testing process.
+- Authorization to introduce new artifacts into the image/registry.
 
-Không tải provider hoặc script tùy ý từ Internet mỗi lần pod khởi động. Điều đó làm artifact đang chạy phụ thuộc vào một nguồn có thể thay đổi ngoài pipeline.
+Do not download arbitrary providers or scripts from the Internet every time a pod starts. Doing so makes the running artifact depend on a source that can change outside the pipeline.
 
-## 3. Chuẩn bị image trước, chạy optimized khi phù hợp
+## 3. Pre-Building the Image and Running Optimized When Appropriate
 
-Keycloak có những build options và runtime options khác nhau. Chuẩn bị server trong pipeline giúp hạn chế công việc thay đổi artifact khi pod khởi động.
+Keycloak has distinct build options and runtime options. Preparing the server in the pipeline limits work that mutates the artifact at pod startup.
 
-Một image đã được build phù hợp có thể khởi động theo mô hình:
+A properly built image can start using the pattern:
 
 ```text
 start --optimized
 ```
 
-Điều này giả định artifact đã được chuẩn bị bằng đúng phiên bản, tập build options và provider. Nó không tự tối ưu hoặc sửa một image thiếu thành phần.
+This assumes the artifact has already been prepared with the exact version, set of build options, and providers. It does not automatically optimize or fix an image missing components.
 
-Các provider cần có trước bước build tương ứng. Không chép thêm vào container đang chạy rồi coi đó là phát hành hoàn chỉnh; thay đổi phải tạo một artifact mới có thể kiểm thử và truy vết.
+Providers must be present before the corresponding build step. Do not copy additional files into a running container and treat that as a complete release; changes must produce a new, testable, and traceable artifact.
 
-### Không đưa secret vào image
+### Keeping Secrets Out of the Image
 
-Tránh đóng gói:
+Avoid packaging:
 
-- Mật khẩu database, client secret và token.
-- Credential quản trị tạm thời.
-- Private key production ngoài thiết kế quản lý khóa.
-- Database dump hoặc realm export chứa dữ liệu nhạy cảm.
-- Credential dùng để tải artifact từ kho riêng.
+- Database passwords, client secrets, and tokens.
+- Temporary administrative credentials.
+- Production private keys outside the key management design.
+- Database dumps or realm exports containing sensitive data.
+- Credentials used to fetch artifacts from private repositories.
 
-Xóa file ở layer sau không bảo đảm nó biến mất khỏi image history/cache. Build argument, log pipeline và build context cũng không mặc nhiên là kênh bí mật an toàn.
+Deleting a file in a later layer does not guarantee it disappears from image history/cache. Build arguments, pipeline logs, and build contexts are also not inherently secure secret channels.
 
-## 4. Non-root là điều kiện đầu tiên, không phải toàn bộ thiết kế
+## 4. Non-Root Is the First Condition, Not the Entire Design
 
-`runAsNonRoot: true` thể hiện yêu cầu process không chạy UID 0. Có thể chỉ định UID/GID số khi đã xác nhận image hỗ trợ chúng.
+`runAsNonRoot: true` expresses the requirement that the process does not run as UID 0. Numeric UID/GID values can be specified once image support for them is confirmed.
 
-Cần phân biệt:
+Distinguish between:
 
-- Process non-root trong container.
-- Container runtime có chạy rootless hay không.
-- Cách user namespace ánh xạ UID với host.
+- A non-root process inside the container.
+- Whether the container runtime itself runs rootless.
+- How user namespaces map UIDs to the host.
 
-Chúng là những cơ chế khác nhau. Không thấy UID 0 trong container không đủ để suy ra mọi quan hệ với host đã được loại bỏ.
+These are different mechanisms. Not seeing UID 0 inside the container is not enough to conclude that all host relationships have been eliminated.
 
-### Không chọn UID tùy ý mà bỏ qua quyền file
+### Do Not Choose an Arbitrary UID While Ignoring File Permissions
 
-Image có thể có artifact hoặc thư mục runtime với ownership cụ thể. Đổi UID/GID có thể khiến server không đọc được cấu hình, không ghi được dữ liệu tạm hoặc không truy cập được volume cần thiết.
+An image may have artifacts or runtime directories with specific ownership. Changing UID/GID may prevent the server from reading configuration, writing temporary data, or accessing required volumes.
 
-Giải pháp là chuẩn bị quyền đúng trong image/volume và kiểm thử. Không xử lý mặc định bằng `chmod 777`, chạy root hoặc thêm một init container toàn quyền để sửa mọi thư mục.
+The solution is to prepare proper permissions in the image/volume and test them. Do not default to `chmod 777`, running as root, or adding an over-privileged init container to fix every directory.
 
-Với volume, `fsGroup` có thể hỗ trợ quyền nhóm theo cơ chế storage/nền tảng, nhưng tác dụng và chi phí cần được kiểm tra. Nó không phải một lệnh tự động sửa mọi ownership của image.
+For volumes, `fsGroup` can help with group permissions via storage/platform mechanisms, though its effect and overhead must be verified. It is not a command that automatically fixes all image ownership.
 
-## 5. Capability, privilege escalation và seccomp
+## 5. Capabilities, Privilege Escalation, and Seccomp
 
-### Bỏ capability không cần
+### Dropping Unnecessary Capabilities
 
-Một container có thể có capability Linux dù không chạy privileged. Với workload Keycloak thông thường, cần đánh giá việc bỏ toàn bộ capability rồi chỉ bổ sung nếu có nhu cầu cụ thể được chứng minh.
+A container can hold Linux capabilities even without running as privileged. For a typical Keycloak workload, evaluate dropping all capabilities and only adding back what is specifically justified.
 
-Không cấp capability quản trị mạng hoặc hệ thống chỉ vì một cổng/volume chưa được cấu hình đúng. Server ứng dụng không cần được quản trị host để phục vụ đăng nhập.
+Do not grant network or system administration capabilities simply because a port or volume was misconfigured. An application server does not need host administration privileges to serve logins.
 
-### Chặn privilege escalation
+### Blocking Privilege Escalation
 
-`allowPrivilegeEscalation: false` hạn chế những đường tăng quyền theo cơ chế của runtime. Nó không thu hồi quyền đã được cấp sẵn cho process hoặc credential ứng dụng.
+`allowPrivilegeEscalation: false` restricts privilege-escalation paths per runtime mechanisms. It does not revoke permissions already held by the process or application credentials.
 
-### Dùng seccomp phù hợp
+### Using an Appropriate Seccomp Profile
 
-`seccompProfile: RuntimeDefault` dùng profile mặc định của runtime thay vì để process không bị giới hạn syscall theo cách đó. Phạm vi thực tế phụ thuộc runtime/nền tảng.
+`seccompProfile: RuntimeDefault` applies the runtime's default profile instead of leaving process syscalls unrestricted by seccomp. Actual scope depends on the runtime and platform.
 
-Nếu một extension không hoạt động, xác định thao tác bị chặn và lý do. Không chuyển sang profile không hạn chế hoặc privileged chỉ để tránh chẩn đoán.
+If an extension fails to work, identify the blocked operation and reason. Do not switch to an unconfined profile or privileged mode just to avoid diagnosing it.
 
-Các admission policy như chuẩn Pod Security ở mức phù hợp có thể giúp ngăn manifest đi ngược ý định, nhưng vẫn cần kiểm thử chức năng của workload.
+Admission policies such as Pod Security Standards at an appropriate level can help prevent manifests from violating intent, though workload functionality must still be tested.
 
-## 6. Filesystem chỉ đọc và đường ghi có giới hạn
+## 6. Read-Only Filesystem and Bounded Write Paths
 
-`readOnlyRootFilesystem: true` giúp ngăn process tùy ý ghi vào root filesystem của image. Các mount writable vẫn có thể ghi; cần giới hạn chúng theo nhu cầu.
+`readOnlyRootFilesystem: true` prevents processes from arbitrarily writing to the image's root filesystem. Writable mounts remain writable and must be constrained to actual needs.
 
-Keycloak/provider có thể cần đường tạm hoặc dữ liệu runtime tùy phiên bản và cấu hình. Xác định các đường cần thiết trong bài kiểm thử thay vì mở quyền ghi cho toàn bộ image.
+Keycloak or providers may require temporary paths or runtime data depending on version and configuration. Identify required paths during testing rather than opening write permissions across the entire image.
 
-Nguyên tắc:
+Principles:
 
-- Giữ artifact server, provider và theme bất biến khi chạy.
-- Chỉ mount writable ở đường cần thiết.
-- Đặt ngân sách dung lượng cho dữ liệu tạm/ephemeral storage.
-- Không dùng writable mount đè toàn `/opt/keycloak` để che lỗi quyền nhỏ.
-- Không lưu database production vào filesystem tạm của pod.
+- Keep server artifacts, providers, and themes immutable at runtime.
+- Mount writable storage only at required paths.
+- Set capacity budgets for temporary/ephemeral storage.
+- Do not overlay all of `/opt/keycloak` with a writable mount to mask minor permission errors.
+- Do not store a production database in pod ephemeral filesystem storage.
 
-Một `emptyDir` có thể phù hợp với dữ liệu tạm được phép mất khi pod bị thay. Nó không thay thế database hoặc backup cho dữ liệu cần lưu bền.
+An `emptyDir` can be suitable for temporary data that may be lost when a pod is replaced. It does not replace a database or backups for durable data.
 
-### Những đường ví dụ cần kiểm chứng
+### Example Paths to Verify
 
-Các đường như `/tmp` hoặc một phần thư mục dữ liệu runtime có thể cần được mount writable trong mô hình cụ thể. Không khẳng định một tập đường giống nhau cho mọi image/provider.
+Paths such as `/tmp` or parts of runtime data directories may need writable mounts in a specific model. Do not assume the same set of paths applies to every image or provider.
 
-Nếu startup đang cố build lại server, mở thêm quyền ghi có thể chỉ che việc image chưa được chuẩn bị đúng. Phải phân biệt nhu cầu runtime hợp lệ với artifact build thiếu.
+If startup is attempting to rebuild the server, opening additional write permissions may only mask an improperly prepared image. Valid runtime needs must be distinguished from missing build-time preparation.
 
-## 7. Ví dụ PodSpec với ý định hạn chế quyền
+## 7. Example PodSpec with Least-Privilege Intent
 
-Đoạn dưới là phần cấu hình để ghép vào manifest workload đã chuẩn bị. Nó không phải một deployment production hoàn chỉnh. UID/GID `1000`, các mount writable và ngân sách tài nguyên là ví dụ phải được xác nhận với image thật.
+The snippet below is a configuration fragment to merge into an already prepared workload manifest. It is not a complete production deployment. UID/GID `1000`, writable mounts, and resource budgets are examples that must be validated against the real image.
 
 ```yaml
 spec:
@@ -195,114 +195,114 @@ spec:
         sizeLimit: 256Mi
 ```
 
-Điều kiện đi kèm:
+Accompanying conditions:
 
-- Thay image placeholder bằng reference thật đã kiểm chứng.
-- ServiceAccount được tạo riêng, không có RoleBinding ngoài nhu cầu.
-- Database, hostname, secret, TLS/proxy, probe và mạng được cấu hình riêng.
-- Image đã có các lựa chọn build-time cần thiết và hỗ trợ optimized startup.
-- Dữ liệu dưới các mount ví dụ đã được phân loại là dữ liệu runtime phù hợp để mất theo vòng đời pod.
-- Sizing được đo lại với tải và khả năng phụ thuộc của môi trường.
+- Replace the image placeholder with a real, verified reference.
+- Create a dedicated ServiceAccount without unnecessary RoleBindings.
+- Configure database, hostname, secrets, TLS/proxy, probes, and networking separately.
+- Ensure the image includes the necessary build-time options and supports optimized startup.
+- Classify data under the example mounts as runtime data suitable to be lost with the pod lifecycle.
+- Re-measure sizing against actual load and environment dependency capacity.
 
-Không coi việc manifest được admission chấp nhận là bằng chứng Keycloak hoạt động đúng. Ngược lại, một lỗi quyền cần được giải thích trước khi nới cấu hình.
+Do not treat admission acceptance of the manifest as proof that Keycloak works properly. Conversely, any permission error must be explained before relaxing the configuration.
 
-## 8. ServiceAccount và RBAC chỉ cấp khi cần
+## 8. ServiceAccount and RBAC Only When Needed
 
-Nhiều workload Keycloak không cần gọi Kubernetes API trong quá trình phục vụ. Nếu cơ chế triển khai/discovery đang dùng không yêu cầu token API, không tự mount token vào pod.
+Many Keycloak workloads do not need to call the Kubernetes API while serving traffic. If the deployment or discovery mechanism does not require an API token, do not auto-mount one into the pod.
 
-`automountServiceAccountToken: false` giảm một credential không cần thiết. Nếu một thành phần thật sự cần API, xác định đúng tài nguyên, namespace, thao tác và cơ chế token phù hợp thay vì cấp `cluster-admin`.
+`automountServiceAccountToken: false` eliminates an unnecessary credential. If a component genuinely needs API access, identify the exact resources, namespace, verbs, and appropriate token mechanism instead of granting `cluster-admin`.
 
-Ví dụ, discovery dựa trên database hoặc DNS không tự có nhu cầu đọc mọi Secret qua Kubernetes API. Một hướng discovery khác có thể có yêu cầu riêng; phải kiểm tra đúng cơ chế.
+For example, discovery based on the database or DNS does not inherently require reading every Secret via the Kubernetes API. Another discovery mechanism may have its own requirements; verify the actual mechanism in use.
 
-### Quyền của người vận hành cũng quan trọng
+### Operator and Administrator Permissions Also Matter
 
-Người có thể `exec`, sửa PodSpec, thay image hoặc mount Secret có thể tiếp cận credential hay thay mã chạy trong workload. Quyền đọc Secret trực tiếp không phải đường duy nhất tới bí mật.
+Anyone who can `exec`, edit a PodSpec, swap images, or mount Secrets can access credentials or alter code running in the workload. Direct Secret read permissions are not the only path to secrets.
 
-Giới hạn các quyền sửa workload, chạy container bổ sung và thao tác chẩn đoán ở namespace danh tính. Audit cần xác định ai đã thực hiện thay đổi, không chỉ ai đăng nhập Admin Console.
+Restrict permissions to modify workloads, run ephemeral/additional containers, and perform diagnostic operations in the identity namespace. Auditing must identify who made infrastructure changes, not only who logged into the Admin Console.
 
-## 9. Secret mount và biến môi trường
+## 9. Secret Mounts and Environment Variables
 
-Secret runtime cần được cấp qua hệ thống được quản lý, không chép vào image. Với mỗi secret, xác định:
+Runtime secrets must be provisioned via a managed system, never baked into the image. For each secret, determine:
 
-- Container nào thực sự cần đọc.
-- File/biến nào chứa giá trị.
-- UID/GID nào đọc được.
-- Cách process nhận giá trị mới sau rotation.
-- Công cụ log/debug nào có thể vô tình xuất nội dung.
+- Which container actually needs read access.
+- Which file or variable holds the value.
+- Which UID/GID can read it.
+- How the process receives the new value after rotation.
+- Which logging/debugging tools might accidentally expose the contents.
 
-File secret read-only không có nghĩa mọi container trong pod đều cần được mount cùng file. Sidecar và init container cũng phải được cấp quyền theo nhiệm vụ.
+Read-only secret files do not mean every container in the pod needs the same file mounted. Sidecars and init containers must also be scoped strictly to their roles.
 
-Mode file cần phù hợp ownership thực tế. Một file chỉ owner đọc nhưng owner là root có thể làm process non-root không dùng được. Hãy chọn quyền đủ hẹp và hoạt động được, thay vì tăng lên quyền đọc cho mọi bên mà không kiểm tra.
+File modes must align with actual ownership. A file readable only by owner when owned by root may be unusable by a non-root process. Choose permissions that are both narrow and functional rather than granting world-read access without checking.
 
-Biến môi trường cũng có thể bị lộ qua chẩn đoán, dump hoặc quyền truy cập process. Không in toàn bộ environment để chứng minh secret đã được nạp.
+Environment variables can also leak through diagnostics, dumps, or process inspection privileges. Do not print the entire environment to prove a secret was loaded.
 
-## 10. Không dùng quyền host ngoài nhu cầu
+## 10. No Host Privileges Beyond What Is Needed
 
-Workload Keycloak thông thường không cần:
+A typical Keycloak workload does not need:
 
-- Chia sẻ PID/IPC namespace của host.
-- Truy cập container runtime socket.
-- Mount root filesystem của host.
-- Chạy privileged.
-- Sử dụng host network chỉ để đi tới database hoặc nhận ingress.
+- Sharing host PID/IPC namespaces.
+- Access to the container runtime socket.
+- Mounting the host root filesystem.
+- Running as privileged.
+- Using host networking solely to reach the database or receive ingress traffic.
 
-Nếu một thành phần nền tảng đặc biệt yêu cầu quyền rộng, phải tách rõ đó là thành phần nào và vì sao, không truyền toàn bộ quyền sang server danh tính.
+If a specialized platform component requires broad privileges, isolate which component needs it and why—never propagate full privileges to the identity server.
 
-Một sidecar có quyền cao hoặc mount nhạy cảm vẫn mở rộng phạm vi của pod. Đánh giá toàn PodSpec, không chỉ container có tên `keycloak`.
+An over-privileged sidecar or sensitive mount still expands the pod's blast radius. Evaluate the entire PodSpec, not just the container named `keycloak`.
 
-## 11. Quyền mạng và quyền ứng dụng vẫn phải giới hạn
+## 11. Network and Application Permissions Must Still Be Bounded
 
-Non-root không ngăn process dùng database credential để đọc dữ liệu được cấp hoặc kết nối tới một dịch vụ ngoài mà mạng cho phép.
+Running non-root does not prevent a process from using database credentials to read authorized data or connecting to an external service permitted by the network.
 
-Thiết kế mạng nên giới hạn:
+Network design should restrict:
 
-- Inbound từ ingress/proxy và thành phần quản trị được chọn.
-- Truyền thông cluster giữa đúng thành viên.
-- Health/metrics từ nguồn vận hành phù hợp.
-- Egress tới database, DNS, LDAP, IdP, SMTP hoặc kho khóa thực sự cần.
+- Inbound traffic from selected ingress/proxies and administrative components.
+- Inter-cluster communication between legitimate cluster members.
+- Health/metrics scraping from appropriate operational sources.
+- Egress strictly to required database, DNS, LDAP, IdP, SMTP, or keystore endpoints.
 
-Cách biểu diễn chính sách phụ thuộc CNI và nền tảng. Không giả định mọi NetworkPolicy đều hỗ trợ giới hạn theo hostname ngoài giống một firewall có khả năng đó.
+How policies are expressed depends on the CNI and platform. Do not assume every NetworkPolicy supports external hostname restrictions the same way an application-aware firewall does.
 
-Credential database và provider cũng phải có quyền riêng phù hợp. Một container đã giảm quyền Linux vẫn có thể gây ảnh hưởng lớn nếu giữ một tài khoản database superuser.
+Database and provider credentials must also follow least privilege. A hardened Linux container can still cause major damage if it holds a database superuser account.
 
-## 12. Tài nguyên và dung lượng tạm là phần của kiểm soát
+## 12. Resources and Ephemeral Storage Are Part of Control
 
-CPU, memory và ephemeral storage không chỉ ảnh hưởng hiệu năng; chúng giới hạn mức tiêu thụ và cách hệ thống suy giảm.
+CPU, memory, and ephemeral storage affect not only performance; they bound consumption and how the system degrades.
 
-Cần đo:
+Measure:
 
-- Startup và mức dùng ổn định.
-- Login/token ở tải mục tiêu, gồm các loại credential quan trọng.
-- Cache lạnh, rollout và node mới tham gia.
-- Tệp tạm/log và provider tùy chỉnh.
-- Hành vi khi gần limit hoặc phụ thuộc chậm.
+- Startup and steady-state consumption.
+- Login/token issuance at target load, including heavy credential types.
+- Cold caches, rollouts, and new nodes joining.
+- Temporary/log files and custom providers.
+- Behavior near limits or when dependencies slow down.
 
-Limit quá thấp có thể gây throttling hoặc bị kết thúc do thiếu bộ nhớ. Limit quá rộng có thể cho một workload chiếm tài nguyên của môi trường. Chọn theo bằng chứng và kế hoạch dung lượng, không chỉ sao chép con số minh họa.
+Limits set too low can cause throttling or OOM termination. Limits set too high can allow one workload to starve the environment. Choose based on empirical measurements and capacity planning rather than copying illustrative numbers.
 
-Nếu mount dữ liệu tạm vào bộ nhớ, phải tính tác động vào ngân sách bộ nhớ của môi trường tương ứng. Không coi `emptyDir` là dung lượng miễn phí.
+If temporary data is backed by memory (`emptyDir` with `Memory`), account for its impact on the environment's memory budget. Do not treat `emptyDir` as free storage.
 
-## 13. Chuỗi cung ứng và quyền thay artifact
+## 13. Supply Chain and Artifact Modification Rights
 
-Một người sửa được image hoặc provider có thể thay hành vi hệ thống danh tính mà không cần role quản trị realm. Vì vậy, quyền build/push/promote image là quyền đặc biệt quan trọng.
+Someone who can modify the image or providers can alter identity system behavior without needing realm admin roles. Therefore, build, push, and image promotion permissions are high-privilege controls.
 
-Các lớp cần đánh giá gồm:
+Layers to evaluate include:
 
-- Review thay đổi Dockerfile, provider và theme.
-- Quyền đọc/ghi registry.
-- Kiểm tra dependency/lỗ hổng với quy trình xử lý kết quả.
-- Thông tin thành phần và nguồn build khi tổ chức áp dụng.
-- Chính sách chỉ triển khai artifact đã được chấp nhận.
-- Cập nhật định kỳ và khả năng quay lại artifact tương thích.
+- Code review for Dockerfile, provider, and theme changes.
+- Registry read/write permissions.
+- Dependency/vulnerability scanning with a triage and remediation workflow.
+- Build provenance and SBOM metadata where adopted by the organization.
+- Policy ensuring only approved artifacts can be deployed.
+- Periodic updates and ability to roll back to compatible artifacts.
 
-Không biến một kết quả scanner “không thấy lỗi” thành bảo đảm image an toàn. Nó không xác minh mọi logic provider hoặc cấu hình quyền runtime.
+Do not treat a scanner result showing "no findings" as a guarantee that the image is secure. It does not verify custom provider logic or runtime permission configurations.
 
-Image rollback cũng cần xét database/schema và runtime configuration. Chạy lại image cũ không tự hoàn tác migration hoặc làm credential cũ trở nên an toàn.
+Image rollbacks must also account for database schemas and runtime configuration. Re-running an older image does not automatically revert schema migrations or make compromised credentials safe again.
 
-## 14. Kiểm chứng quyền hiệu lực
+## 14. Verifying Effective Permissions
 
-Cần xem cả manifest được gửi lên và pod thực tế sau admission/mutation. Một controller, sidecar injector hoặc policy có thể thêm container/volume hoặc thay cấu hình.
+Inspect both the submitted manifest and the actual pod after admission and mutation. A controller, sidecar injector, or policy engine can add containers/volumes or modify settings.
 
-Có thể đọc riêng các trường không nhạy cảm bằng công cụ Kubernetes, ví dụ:
+Non-sensitive fields can be inspected individually using Kubernetes tools, for example:
 
 ```bash
 kubectl get pod <pod-name> -n <namespace> \
@@ -315,79 +315,79 @@ kubectl get pod <pod-name> -n <namespace> \
   -o jsonpath='{.spec.automountServiceAccountToken}'
 ```
 
-Các lệnh trên quan sát cấu hình pod, chưa thay thế mọi bằng chứng runtime. Cần kết hợp trạng thái process/runtime, sự kiện và bài kiểm thử được phép. Không thêm shell hoặc công cụ mạnh vào image production chỉ để một lệnh chẩn đoán thuận tiện hơn.
+These commands inspect pod configuration and do not replace runtime evidence. Combine them with process/runtime state, events, and authorized tests. Do not add a shell or heavy tooling to production images solely to make a diagnostic command easier.
 
-Nếu cần `exec` hoặc container chẩn đoán, dùng quyền và phạm vi có kiểm soát, bảo vệ output và gỡ quyền/tài nguyên tạm sau khi dùng.
+If `exec` or a diagnostic container is needed, use controlled permissions and scope, protect outputs, and remove temporary permissions or resources afterward.
 
-## 15. Ma trận kiểm thử
+## 15. Verification Matrix
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 |---|---|
-| Startup bằng user đã chọn | Thành công với image/volume được chuẩn bị đúng |
-| Ghi vào artifact server/provider | Không được phép ngoài thiết kế |
-| Ghi vào đường runtime đã chọn | Hoạt động trong quyền và dung lượng được cấp |
-| Login/MFA/token/logout cần thiết | Không bị giảm quyền làm hỏng flow |
-| Provider tùy chỉnh | Không đòi quyền host/capability ngoài nhu cầu đã đánh giá |
-| Secret mount | Đúng container/UID đọc được, bên không cần không được cấp |
-| Kubernetes API | Workload không có token/quyền ngoài yêu cầu |
-| Mạng | Không có inbound/egress ngoài phạm vi đã chốt |
-| Tái tạo pod | Không mất dữ liệu cần lưu bền và không cần sửa tay filesystem |
-| Rotation secret | Process nhận giá trị mới theo cơ chế đã kiểm chứng |
-| Overload/đầy dữ liệu tạm | Hành vi có giới hạn, không làm ghi tràn ngoài mục tiêu |
-| Pod sau mutation | Mọi container/init/sidecar giữ đúng ý định bảo vệ |
+| Startup as chosen user | Succeeds with properly prepared image and volumes |
+| Writing to server/provider artifacts | Denied outside design |
+| Writing to designated runtime paths | Works within granted permissions and capacity |
+| Required login/MFA/token/logout flows | Not broken by privilege reduction |
+| Custom providers | Do not require host privileges or extra capabilities beyond reviewed needs |
+| Secret mounts | Readable only by target container/UID; uninvolved containers lack access |
+| Kubernetes API | Workload holds no unneeded tokens or permissions |
+| Network | No inbound/egress outside approved scope |
+| Pod recreation | No durable data lost and no manual filesystem fixes needed |
+| Secret rotation | Process picks up new values via verified mechanism |
+| Overload / ephemeral storage full | Bounded behavior without spilling writes beyond target |
+| Post-mutation pod | All containers/init/sidecars preserve security intent |
 
-Không thực hiện phép thử bằng credential hoặc dữ liệu thật ngoài phạm vi được phép. Với quyền ghi và API, có thể dùng tài nguyên kiểm thử cô lập và kiểm tra kết quả mà không xuất secret.
+Do not test with production credentials or real data outside authorized scope. For write and API permissions, use isolated test resources and verify outcomes without printing secrets.
 
-## 16. Chẩn đoán lỗi mà không mở toàn quyền
+## 16. Diagnosing Errors Without Opening Full Privileges
 
-### Pod bị từ chối vì non-root
+### Pod Rejected Because of Non-Root
 
-Kiểm tra metadata user của image và UID/GID đã khai báo. Chuẩn bị image hỗ trợ user không đặc quyền; không bỏ yêu cầu non-root chỉ để pod được tạo.
+Inspect image user metadata and declared UID/GID. Prepare the image to support an unprivileged user; do not remove the non-root requirement just to let the pod schedule.
 
-### Server không đọc được file cấu hình hoặc secret
+### Server Cannot Read Configuration or Secret Files
 
-Kiểm tra owner, group, mode và mount thực tế. `fsGroup` hoặc quyền của volume có thể khác kỳ vọng; sửa đúng phạm vi thay vì cho mọi user đọc.
+Check owner, group, mode, and actual mount paths. `fsGroup` or volume permissions may differ from expectations; fix the exact scope instead of making files world-readable.
 
-### Server báo filesystem chỉ đọc
+### Server Reports Read-Only Filesystem
 
-Xác định chính xác đường và lý do ghi. Nếu là build hoặc cài provider lúc startup, sửa pipeline. Nếu là dữ liệu runtime hợp lệ, cấp mount writable giới hạn và kiểm thử dung lượng.
+Identify the exact path and write reason. If it is trying to build or install providers at startup, fix the pipeline. If it is valid runtime data, provide a bounded writable mount and test capacity.
 
-### Chỉ hoạt động khi thêm capability hoặc privileged
+### Works Only When Adding Capabilities or Privileged Mode
 
-Xác định thao tác nào thật sự cần quyền và thành phần nào thực hiện. Với server danh tính thông thường, đó có thể là dấu hiệu image hoặc tích hợp đang làm công việc không nên xảy ra trong runtime.
+Identify which operation actually requires privilege and which component triggers it. For a standard identity server, this often indicates the image or an integration is doing work that should not occur at runtime.
 
-### Pod có token API dù đã định không cấp
+### Pod Has an API Token Despite Opting Out
 
-Kiểm tra PodSpec thực tế, ServiceAccount, volume projection và các thành phần được inject. Xác định container nào cần gì và sửa nguồn cấu hình tạo credential không cần thiết.
+Inspect the effective PodSpec, ServiceAccount, projected volumes, and injected components. Determine which container requires what and fix the configuration source generating the unwanted credential.
 
-### Tái tạo pod làm mất cấu hình/dữ liệu
+### Pod Recreation Loses Configuration or Data
 
-Kiểm tra dữ liệu đó có đang được giữ trong filesystem ephemeral hay không. Không giải quyết bằng cách giữ pod cũ sống mãi; chuyển dữ liệu cần lưu bền về đúng tầng và bổ sung backup/restore.
+Check whether that data is stored in an ephemeral filesystem. Do not solve this by keeping the old pod alive indefinitely; move durable data to the appropriate tier and add backup/restore.
 
-## 17. Ví dụ triển khai cho nền tảng học tập
+## 17. Learning Platform Deployment Example
 
-Đội nền tảng xây image với Keycloak và các provider cần dùng, chạy bước chuẩn bị server trong pipeline và phát hành theo digest. Credential database/SMTP được cấp ở runtime.
+The platform team builds an image with Keycloak and required providers, runs the server preparation step in the pipeline, and publishes by digest. Database and SMTP credentials are injected at runtime.
 
-Trong môi trường thử, workload dùng non-root, bỏ capability, không cho tăng quyền và root filesystem chỉ đọc. Bài kiểm thử phát hiện provider tùy chỉnh muốn ghi tệp vào thư mục artifact.
+In the test environment, the workload runs non-root, drops capabilities, blocks privilege escalation, and uses a read-only root filesystem. Testing reveals a custom provider attempting to write files into the artifact directory.
 
-Nhóm xác định đó là dữ liệu runtime, chỉnh provider/cấu hình theo khả năng hỗ trợ để dùng đường được cấp riêng và đặt ngân sách dung lượng. Không đổi toàn container sang root hoặc writable chỉ để lỗi biến mất.
+The team classifies this as runtime data, adjusts the provider/configuration as supported to write to a dedicated path, and sets a storage budget. They do not switch the entire container to root or writable just to make the error disappear.
 
-Cơ chế discovery được chọn không cần Kubernetes API nên pod không tự mount token ServiceAccount. Nhóm cũng kiểm tra sidecar giám sát không vô tình nhận database secret.
+The chosen discovery mechanism does not need the Kubernetes API, so the pod does not auto-mount a ServiceAccount token. The team also verifies that the monitoring sidecar does not inadvertently receive database secrets.
 
-Sau khi login, MFA, token, restart và rotation đều được kiểm chứng, cùng artifact được promote với runtime configuration phù hợp môi trường production.
+Once login, MFA, tokens, restarts, and rotation are verified, the exact same artifact is promoted with production-appropriate runtime configuration.
 
-## 18. Tiêu chí hoàn thành
+## 18. Completion Criteria
 
-Một image và quyền chạy tối thiểu có đủ cơ sở vận hành khi:
+An image and least-privilege execution setup have sufficient operational basis when:
 
-- Artifact có nguồn/phiên bản cụ thể và tập provider được kiểm kê.
-- Secret không nằm trong image layer, build log hoặc artifact ngoài ý định.
-- Process chạy non-root, không có capability/privilege escalation ngoài nhu cầu.
-- Seccomp và policy nền tảng phù hợp được áp dụng.
-- Filesystem writable được giới hạn, dữ liệu cần lưu bền nằm đúng tầng.
-- ServiceAccount/RBAC và token API chỉ được cấp khi cần.
-- Mọi container/init/sidecar được đánh giá cùng workload chính.
-- Mạng, credential ứng dụng và quyền vận hành bổ sung cho giới hạn Linux.
-- Có bằng chứng startup và các flow danh tính hoạt động đúng sau hardening.
+- The artifact has a specific provenance/version and an inventoried set of providers.
+- Secrets do not reside in image layers, build logs, or unintended artifacts.
+- Processes run non-root without unneeded capabilities or privilege escalation.
+- Seccomp and appropriate platform policies are enforced.
+- Writable filesystems are bounded and durable data lives in the proper tier.
+- ServiceAccount/RBAC and API tokens are granted only when needed.
+- Every container, init container, and sidecar is evaluated alongside the main workload.
+- Network, application credentials, and operator permissions complement Linux-level restrictions.
+- Startup and core identity flows are proven functional after hardening.
 
-Quyền tối thiểu là tập quyền đủ để Keycloak thực hiện nhiệm vụ đã xác định, cùng khả năng chứng minh những quyền khác không cần được giữ. Image bất biến và runtime được giới hạn giúp các replica có thể được tái tạo mà không dựa vào sửa tay hoặc đặc quyền tạm thời.
+Least privilege is the set of permissions sufficient for Keycloak to perform its defined role, backed by proof that other permissions do not need to be retained. Immutable images and restricted runtimes allow replicas to be recreated without manual fixes or temporary privileges.

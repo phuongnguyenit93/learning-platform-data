@@ -1,169 +1,169 @@
-# Parallelism: độ song song trong password hashing và memory hardness
+# Parallelism: parallelism in password hashing and memory hardness
 
-## 1. Vì sao độ song song quan trọng khi bảo vệ mật khẩu?
+## 1. Why does parallelism matter when protecting passwords?
 
-Giả sử một dịch vụ lưu mật khẩu bằng thuật toán hash nhanh như SHA-256. Khi database bị lộ, kẻ tấn công có thể chạy hàng nghìn hoặc hàng triệu phép thử mật khẩu **độc lập** trên nhiều lõi CPU, GPU hay phần cứng chuyên dụng. Giới hạn số lần đăng nhập ở API không làm chậm các phép thử đó vì chúng diễn ra trên bản sao dữ liệu.
+Suppose a service stores passwords using a fast hash algorithm such as SHA-256. When the database is leaked, an attacker can run thousands or millions of **independent** password guesses across multiple CPU cores, GPUs, or specialized hardware. Login attempt limits on the API do not slow down those guesses because they run on a copy of the data.
 
-**Memory hardness** là đặc tính khiến mỗi phép tính cần lượng bộ nhớ đáng kể và có các phụ thuộc truy cập dữ liệu; việc mở rộng sang nhiều phép tính đồng thời đòi hỏi thêm dung lượng và băng thông bộ nhớ, chứ không chỉ tăng số đơn vị tính toán. Đó là một lý do Argon2id và scrypt hữu ích khi bảo vệ mật khẩu trước dò đoán ngoại tuyến.
+**Memory hardness** is a property where each computation requires substantial memory and has data-access dependencies; scaling to many concurrent computations demands extra memory capacity and bandwidth rather than merely adding compute units. That is one reason Argon2id and scrypt are useful for protecting passwords against offline guessing.
 
-Nhưng **memory-hard không có nghĩa là không thể chạy song song**. Argon2id còn có một tham số tên là `p`, thường gọi là *parallelism*. Vì vậy cần phân biệt rõ: «một phép hash dùng nhiều lane xử lý» và «kẻ tấn công thử nhiều mật khẩu cùng lúc» là hai khái niệm khác nhau.
+However, **memory-hard does not mean non-parallelizable**. Argon2id also has a parameter called `p`, usually referred to as *parallelism*. Therefore, we must clearly distinguish: "one hash using multiple processing lanes" and "an attacker testing many passwords simultaneously" are two different concepts.
 
-Bài thuộc chương **Memory hardness** của mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Ta sẽ làm rõ độ song song ở từng tầng, cách hiểu tham số `m`, `t`, `p` của Argon2id, so sánh với bcrypt, scrypt, PBKDF2, rồi thực hành lựa chọn chi phí và nâng cấp hash phù hợp với hạ tầng xác thực.
+This lesson belongs to the **Memory hardness** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. We will clarify parallelism at each layer, how to interpret Argon2id's `m`, `t`, and `p` parameters, compare with bcrypt, scrypt, and PBKDF2, and practice choosing cost settings and upgrading hashes for authentication infrastructure.
 
-## 2. Ba loại song song cần phân biệt
+## 2. Three types of parallelism to distinguish
 
-| Tầng | Đối tượng chạy đồng thời | Ai quyết định? | Ý nghĩa bảo mật và vận hành |
+| Layer | Concurrent unit | Who controls it? | Security and operational meaning |
 | --- | --- | --- | --- |
-| **Bên trong một phép hash** | Nhiều *lane* của một lần tính Argon2id | Tham số `p` và cách cài đặt thư viện | Có thể khai thác nhiều lõi để giảm độ trễ một phép hash, nhưng vẫn dùng tài nguyên của cùng một phép xác minh |
-| **Giữa các yêu cầu đăng nhập** | Nhiều tác vụ xác minh mật khẩu của nhiều tài khoản | Ứng dụng, hàng đợi, thread pool, giới hạn đồng thời | Tác động trực tiếp đến tải CPU/RAM, thời gian chờ và khả năng chịu DoS |
-| **Giữa các ứng viên tấn công** | Nhiều mật khẩu đoán thử trên bản sao hash | Kẻ tấn công và phần cứng của họ | Quyết định năng suất dò đoán ngoại tuyến; cần xem giới hạn bộ nhớ và băng thông |
+| **Inside a single hash** | Multiple *lanes* within one Argon2id calculation | Parameter `p` and library implementation | Can utilize multiple cores to reduce latency of one hash, yet still consumes resources for that single verification |
+| **Across login requests** | Multiple password verification tasks across accounts | Application, queues, thread pools, concurrency caps | Directly impacts CPU/RAM load, wait times, and DoS resilience |
+| **Across attack candidates** | Many candidate passwords tested on a hash dump | The attacker and their hardware | Determines offline guessing throughput; memory and bandwidth constraints must be assessed |
 
-Ví dụ hệ thống chọn Argon2id với `p=4`:
+Suppose a system chooses Argon2id with `p=4`:
 
-- **Một** lời gọi tạo hoặc kiểm tra hash có thể sử dụng tối đa nhiều lane xử lý của **cùng phép tính** theo đặc tả.
-- **Mười** yêu cầu đăng nhập đồng thời tạo ra mười phép xác minh riêng; không phải một phép tính với `p=40`.
-- Kẻ tấn công có thể chạy **nhiều nghìn ứng viên độc lập** theo năng lực hạ tầng, bất kể `p` của mỗi phép hash là bao nhiêu. Họ vẫn phải tính đúng thuật toán và tham số đã lưu cho từng ứng viên.
+- **One** call to create or verify a hash can utilize up to multiple processing lanes for **that single computation** per the specification.
+- **Ten** concurrent login requests spawn ten separate verifications; they do not merge into one computation with `p=40`.
+- An attacker can execute **many thousands of independent candidates** according to their infrastructure capacity, regardless of each hash's `p` value. They still must compute the stored algorithm and parameters for each candidate.
 
-Một sơ đồ khái niệm:
+A conceptual diagram:
 
 ```mermaid
 flowchart TD
-    A["Một password hash mục tiêu"] --> B["Nhiều mật khẩu ứng viên độc lập"]
-    B --> C["Phép thử 1: Argon2id(m, t, p)"]
-    B --> D["Phép thử 2: Argon2id(m, t, p)"]
-    B --> E["Phép thử N: Argon2id(m, t, p)"]
-    C --> F["Mỗi phép thử có các lane nội bộ"]
+    A["One target password hash"] --> B["Many independent candidate passwords"]
+    B --> C["Attempt 1: Argon2id(m, t, p)"]
+    B --> D["Attempt 2: Argon2id(m, t, p)"]
+    B --> E["Attempt N: Argon2id(m, t, p)"]
+    C --> F["Each attempt has internal lanes"]
     D --> F
     E --> F
-    F --> G["Tranh chấp dung lượng, băng thông RAM và năng lực xử lý"]
+    F --> G["Contention over capacity, RAM bandwidth, and compute"]
 ```
 
-Sơ đồ không ngụ ý các phép thử phải được triển khai bằng cùng số thread vật lý: thư viện và nền tảng phần cứng có thể lập lịch các lane khác nhau.
+This diagram does not imply attempts must be scheduled using the exact same number of physical threads: libraries and hardware platforms can schedule lanes differently.
 
-## 3. Vì sao memory hardness hạn chế khả năng mở rộng song song?
+## 3. Why does memory hardness constrain parallel scaling?
 
-Với hash mật mã nhanh, mỗi phép tính thường cần ít bộ nhớ và rất nhiều phép thử độc lập có thể được thực hiện bằng phần cứng có năng lực tính toán cao. Với **Argon2id/scrypt**, mỗi phép thử còn phải xử lý vùng nhớ đáng kể. Nếu muốn chạy thêm phép thử đồng thời, kẻ tấn công phải giải quyết cả:
+With fast cryptographic hashes, each computation typically needs very little memory and huge numbers of independent attempts can run on high-compute hardware. With **Argon2id/scrypt**, each attempt must also process a significant working memory region. To run more concurrent attempts, an attacker must address all of:
 
-1. **Dung lượng RAM/VRAM:** mỗi phép thử cần một vùng nhớ làm việc tương ứng với thuật toán và cấu hình.
-2. **Băng thông bộ nhớ:** nhiều phép thử cùng đọc/ghi vùng nhớ, có thể khiến bộ nhớ chứ không phải CPU trở thành nút thắt.
-3. **Độ trễ và phụ thuộc dữ liệu:** không phải mọi bước đều có thể tự do sắp xếp hay bỏ qua mà không trả chi phí.
-4. **Giá phần cứng và điện năng:** bộ nhớ đủ lớn, đủ nhanh và khả năng truy cập đồng thời cũng là tài nguyên có chi phí.
+1. **RAM/VRAM capacity:** each attempt requires a working memory region corresponding to the algorithm and configuration.
+2. **Memory bandwidth:** many concurrent attempts reading/writing memory can make memory rather than CPU the bottleneck.
+3. **Latency and data dependencies:** not all steps can be freely reordered or skipped without paying a penalty.
+4. **Hardware and power costs:** memory that is large enough, fast enough, and concurrently accessible is also a costly resource.
 
-Đây là sự **tăng chi phí kinh tế của việc dò đoán**, không phải bằng chứng GPU/ASIC bất lực trước thuật toán memory-hard. Kẻ tấn công có thể phân tán trên nhiều máy, khai thác đặc điểm phần cứng và đánh đổi thời gian với bộ nhớ theo những cách nhất định.
+This represents **increasing the economic cost of guessing**, not proof that GPUs/ASICs are helpless against memory-hard algorithms. Attackers can distribute across many machines, exploit hardware characteristics, and trade off time against memory in certain ways.
 
-### Ví dụ giới hạn theo dung lượng bộ nhớ
+### Memory capacity bound example
 
-Giả sử một cấu hình Argon2id sử dụng khoảng **64 MiB bộ nhớ làm việc cho mỗi phép tính**. Một thiết bị có **8 GiB bộ nhớ khả dụng chỉ dành cho các phép tính này** có giới hạn dung lượng lý thuyết khoảng:
+Suppose an Argon2id configuration uses roughly **64 MiB of working memory per computation**. A device with **8 GiB of available memory dedicated solely to these computations** has a theoretical capacity limit of approximately:
 
 ```text
-8 GiB / 64 MiB = 128 phép tính đồng thời
+8 GiB / 64 MiB = 128 concurrent computations
 ```
 
-**128 không phải thông lượng thực tế.** Hệ điều hành, thư viện, dữ liệu phụ trợ, giới hạn CPU, băng thông bộ nhớ, khả năng phân bổ bộ nhớ và cơ chế lập lịch khiến số phiên đồng thời hiệu quả có thể thấp hơn đáng kể. Một phép tính chạy xong trong bao lâu cũng không suy ra được từ phép chia dung lượng này.
+**128 is not actual throughput.** The OS, libraries, auxiliary data, CPU limits, memory bandwidth, allocator overhead, and scheduling can make the effective concurrency considerably lower. Nor can how long a single computation takes be deduced from this capacity division.
 
-Nếu tăng chi phí bộ nhớ của **mỗi phép hash** từ 64 MiB lên 128 MiB trong khi giữ nguyên khả năng cung cấp bộ nhớ của thiết bị, giới hạn theo *dung lượng* giảm đi một nửa. Nhưng thời gian thực và tốc độ thử/giây **không bắt buộc** giảm đúng một nửa: còn phụ thuộc mức sử dụng băng thông, CPU và thuật toán.
+If the memory cost **per hash** increases from 64 MiB to 128 MiB while the device's memory supply stays constant, the *capacity-based* limit halves. Yet actual wall-clock time and attempts/second **do not necessarily** halve: that still depends on bandwidth utilization, CPU, and the algorithm.
 
-**Kết luận kỹ thuật:** để đánh giá độ khó dò đoán ngoại tuyến phải nhìn **chi phí cho một ứng viên và mức song song có thể đạt được**, thay vì chỉ hỏi «hash mất bao nhiêu mili-giây trên laptop của tôi?».
+**Engineering conclusion:** evaluating offline guessing difficulty requires examining **per-candidate cost and achievable parallelism**, rather than merely asking "how many milliseconds does one hash take on my laptop?".
 
-## 4. Hiểu chính xác `m`, `t` và `p` trong Argon2id
+## 4. Understanding `m`, `t`, and `p` accurately in Argon2id
 
-Argon2id kết hợp các chiến lược truy cập bộ nhớ của họ Argon2 để làm password hashing. Ba tham số chính:
+Argon2id combines memory-access strategies of the Argon2 family for password hashing. Three main parameters:
 
-| Tham số | Đơn vị và ý nghĩa | Hiểu sai thường gặp |
+| Parameter | Unit and meaning | Common misconception |
 | --- | --- | --- |
-| `m` — *memory cost* | Lượng bộ nhớ cho **toàn bộ một phép hash**, thường khai báo bằng KiB | «`p=4` thì phải nhân `m` lên bốn lần» |
-| `t` — *time cost* | Số lượt đi qua cấu trúc bộ nhớ (*passes*) | «`t=3` đồng nghĩa đúng ba giây» |
-| `p` — *parallelism* | Số *lane* làm việc trong cấu trúc Argon2, tạo khả năng xử lý song song | «`p=4` khiến hash an toàn gấp bốn hoặc phục vụ gấp bốn số lượt đăng nhập» |
+| `m` — *memory cost* | Memory footprint for **one complete hash operation**, usually declared in KiB | "`p=4` means `m` must be multiplied by four" |
+| `t` — *time cost* | Number of passes over the memory structure (*passes*) | "`t=3` means exactly three seconds" |
+| `p` — *parallelism* | Number of working *lanes* in the Argon2 structure, enabling parallel processing | "`p=4` makes the hash four times safer or serves four times as many logins" |
 
-Trong cấu trúc Argon2, bộ nhớ được chia cho các lane; những phần việc độc lập trong từng giai đoạn có thể được xử lý song song, còn các phụ thuộc giữa giai đoạn tạo ràng buộc đồng bộ. **`m` chỉ tổng bộ nhớ của phép hash, không phải số MiB cấp riêng cho mỗi lane.**
+In Argon2's structure, memory is partitioned across lanes; independent work within each slice can execute in parallel, while cross-stage dependencies enforce synchronization constraints. **`m` indicates total memory for the hash call, not MiB allocated per lane.**
 
-Ví dụ hai cấu hình minh họa:
+Two illustrative configurations:
 
 ```text
 A: Argon2id(memory_cost=65536 KiB, time_cost=3, parallelism=1)
 B: Argon2id(memory_cost=65536 KiB, time_cost=3, parallelism=4)
 ```
 
-Cả A và B đều yêu cầu khoảng **64 MiB cho một phép hash** theo tham số `m`. B có bốn lane, **không tự biến thành 256 MiB**. Trong thực tế, bộ nhớ tổng của tiến trình còn phụ thuộc phần overhead thư viện và các thread được dùng.
+Both A and B require roughly **64 MiB for one hash call** per parameter `m`. B has four lanes; **it does not automatically become 256 MiB**. In practice, total process memory also depends on library overhead and active threads.
 
-Một định dạng hash có thể chứa:
+A hash string format may contain:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=4$[salt-base64]$[hash-base64]
 ```
 
-Đây chỉ là **minh họa cấu trúc PHC**, không phải chuỗi hash hoàn chỉnh để xác minh. Salt là dữ liệu ngẫu nhiên riêng cho từng hash; tham số `m`, `t`, `p` và salt được lưu công khai cùng hash. Người xác minh phải sử dụng **chính tham số lịch sử trong bản ghi** trước khi cân nhắc nâng cấp hash.
+This is purely an **illustration of the PHC structure**, not a complete hash string for verification. The salt is random data unique to each hash; `m`, `t`, `p`, and the salt are stored publicly alongside the hash. The verifier must use **the exact historical parameters from the record** before considering a hash upgrade.
 
-### Tăng `p` có giúp hay làm yếu hệ thống?
+### Does increasing `p` help or weaken the system?
 
-Không thể trả lời chỉ bằng số `p`.
+This cannot be answered solely from the number `p`.
 
-- Trên máy có nhiều lõi và đủ băng thông RAM, tăng `p` **có thể** giảm độ trễ của **một** phép hash vì một phần công việc được xử lý song song.
-- Tăng `p` cũng có thể tăng số thread/lõi bận cho **mỗi** phép xác minh, làm giảm số yêu cầu đăng nhập có thể xử lý đồng thời và gây tranh chấp bộ nhớ.
-- Khi CPU hoặc băng thông bộ nhớ đã bão hòa, tăng `p` có thể **không cải thiện** hoặc thậm chí làm xấu độ trễ/throughput.
-- Với kẻ tấn công, các lane của một phép hash cũng có thể được tính song song. Tăng `p` **không phải** một phép tăng bảo mật tuyến tính theo `p`.
-- `p` là tham số thuật toán ảnh hưởng đến kết quả hash. Khi đổi cấu hình, cần lưu và xác minh theo tham số của hash cũ; không được thay `p` trong metadata rồi giả định verifier vẫn hợp lệ.
+- On a machine with multiple cores and sufficient RAM bandwidth, raising `p` **can** lower latency for **a single** hash because part of the work runs in parallel.
+- Raising `p` can also increase busy threads/cores per **each** verification, reducing how many login requests can run concurrently and causing memory contention.
+- Once CPU or memory bandwidth is saturated, increasing `p` may yield **no improvement** or even degrade latency/throughput.
+- For an attacker, lanes of a single hash can also be computed in parallel. Increasing `p` **is not** a linear security multiplier by `p`.
+- `p` is an algorithmic parameter affecting the hash output. When changing configurations, stored hashes must be verified using their old parameters; you cannot alter `p` in metadata and expect the verifier to still succeed.
 
-Vì thế, không nên coi `p=1` luôn nhanh hơn, `p=4` luôn an toàn hơn, hay `p=8` luôn sử dụng tám lõi hiệu quả. Hãy đo thực tế với cấu hình `m`, `t` và `p` **cùng nhau**.
+Therefore, do not assume `p=1` is always faster, `p=4` is always safer, or `p=8` always utilizes eight cores efficiently. Measure in reality with `m`, `t`, and `p` **together**.
 
-## 5. So sánh ý nghĩa parallelism giữa các thuật toán
+## 5. Comparing the meaning of parallelism across algorithms
 
-Các thuật toán password hashing đều nhằm nâng chi phí đoán mật khẩu, nhưng cách kiểm soát tài nguyên khác nhau.
+Password hashing algorithms all aim to raise password-guessing cost, though their resource controls differ.
 
-| Thuật toán | Điều chỉnh chi phí | Liên quan đến song song | Nhận xét |
+| Algorithm | Cost tuning | Relation to parallelism | Notes |
 | --- | --- | --- | --- |
-| **Argon2id** | `m`, `t`, `p` | `p` là số lane trong **một** phép hash; `m` là tổng bộ nhớ của phép đó | Thường được ưu tiên cho hệ thống mới khi thư viện và hạ tầng hỗ trợ |
-| **scrypt** | `N`, `r`, `p` | `p` điều khiển số phần tính toán độc lập; cách phân bổ bộ nhớ/thread phụ thuộc triển khai | Memory-hard; tham số `p` của scrypt **không đồng nghĩa** `p` của Argon2 |
-| **bcrypt** | `cost`, thường ở dạng số mũ số vòng làm việc | Một phép băm không có tham số lane như Argon2; **nhiều ứng viên khác nhau** vẫn có thể chạy đồng thời | Chú ý giới hạn đầu vào thường gặp 72 byte và chi phí thực tế của thư viện |
-| **PBKDF2-HMAC** | `iterations` cùng PRF/HMAC | Mỗi phép dẫn xuất có các bước phụ thuộc; **các mật khẩu ứng viên độc lập vẫn song song được** | Tăng chi phí CPU nhưng không memory-hard như Argon2id/scrypt |
-| **SHA-256 trực tiếp** | Không có work factor chuyên cho password hashing | Rất thuận lợi cho tính toán quy mô lớn | Không dùng độc lập để lưu mật khẩu, dù có thêm salt |
+| **Argon2id** | `m`, `t`, `p` | `p` is the lane count inside **one** hash; `m` is that hash's total memory | Often preferred for new systems when supported by libraries and infrastructure |
+| **scrypt** | `N`, `r`, `p` | `p` controls the number of independent computational chunks; memory/thread allocation depends on implementation | Memory-hard; scrypt's `p` parameter **does not mean the same thing** as Argon2's `p` |
+| **bcrypt** | `cost`, usually exponential round count | One hash has no lane parameter like Argon2; **different candidates** can still run concurrently | Watch the common 72-byte input limit and actual library costs |
+| **PBKDF2-HMAC** | `iterations` with PRF/HMAC | Each derivation has sequential dependent steps; **independent candidate passwords remain parallelizable** | Increases CPU cost but is not memory-hard like Argon2id/scrypt |
+| **Direct SHA-256** | No dedicated password-hashing work factor | Very favorable for large-scale parallel computation | Do not use standalone for password storage, even with a salt |
 
-Với scrypt, `N` và `r` chi phối mạnh lượng bộ nhớ/công việc của mỗi phần tính toán, còn `p` tăng tổng công việc có thể được xử lý bằng các phần độc lập. **Không sao chép cùng một bộ số `N,r,p` thành `m,t,p` của Argon2**: tên tham số giống nhau không bảo đảm cùng đơn vị hoặc hiệu quả.
+In scrypt, `N` and `r` heavily govern memory/work per computational chunk, while `p` increases total work that can be processed via independent chunks. **Never copy a set of `N,r,p` numbers into Argon2's `m,t,p`**: identical parameter names do not guarantee identical units or effects.
 
-Với bcrypt hoặc PBKDF2, việc thiếu tham số `p` **không** làm kẻ tấn công phải thử từng mật khẩu nối tiếp. Họ có thể chạy các phép thử **độc lập** trên nhiều lõi hoặc máy. Vì vậy khác biệt quan trọng không chỉ là một phép hash có hỗ trợ nhiều thread, mà là **tài nguyên tối thiểu để thử nhiều ứng viên cùng lúc**.
+With bcrypt or PBKDF2, lacking a `p` parameter **does not** force an attacker to test passwords serially. They can run **independent** attempts across many cores or machines. Hence the critical distinction is not just whether one hash supports multiple threads, but **the minimum resources needed to test many candidates concurrently**.
 
-### Salt và pepper không thay thế memory hardness
+### Salt and pepper do not replace memory hardness
 
-- **Salt** cần ngẫu nhiên và riêng cho từng hash; giúp chống việc các tài khoản dùng cùng mật khẩu có cùng digest và giảm hiệu quả bảng tính sẵn. Salt không làm mỗi phép thử hash nhanh trở nên memory-hard.
-- **Pepper**, nếu có, là secret nằm ngoài database. Nó có thể bảo vệ tình huống chỉ lộ hash mà chưa lộ secret, nhưng đòi hỏi quản lý khóa và xoay vòng. Nếu pepper bị lộ, chi phí của KDF và chất lượng mật khẩu vẫn là tuyến phòng vệ chính.
-- **MFA** và rate limit bảo vệ luồng đăng nhập trực tuyến; chúng không trực tiếp làm chậm phép thử offline trên database đã bị sao chép.
+- **Salt** must be random and unique per hash; it prevents accounts with the same password from sharing identical digests and reduces the effectiveness of precomputed tables. Salt does not make a fast hash memory-hard.
+- **Pepper**, if present, is a secret kept outside the database. It can protect in cases where only hashes leak without the secret, though it requires key management and rotation. If the pepper leaks, KDF cost and password quality remain the primary lines of defense.
+- **MFA** and rate limits protect the online login flow; they do not directly slow offline attempts against a copied database.
 
-## 6. Chọn tham số để đáp ứng cả bảo mật và tải đăng nhập
+## 6. Choosing parameters to satisfy both security and login load
 
-Một hệ thống cần trả lời **hai câu hỏi đồng thời**:
+A system must answer **two questions simultaneously**:
 
-1. Mỗi ứng viên mật khẩu sẽ khiến kẻ tấn công phải chi bao nhiêu CPU/bộ nhớ/băng thông?
-2. Khi nhiều người dùng xác minh đồng thời, máy chủ có đủ RAM/CPU để phục vụ mà không tự gây từ chối dịch vụ?
+1. How much CPU/memory/bandwidth will each password candidate cost an attacker?
+2. When many users verify concurrently, does the server have enough RAM/CPU to serve them without self-inflicted denial of service?
 
-### 6.1. Quy trình benchmark thực tế
+### 6.1. Practical benchmarking workflow
 
-1. **Chọn thuật toán và thư viện đã được duy trì.** Với hệ thống mới, thường xem xét Argon2id trước; tham khảo khuyến nghị bảo mật hiện hành để có mức chi phí xuất phát.
-2. **Giữ `m` và `t` cố định, so sánh `p`** ở một vài giá trị có ý nghĩa, ví dụ 1, 2, 4. Đo thời gian hash và verify trên phần cứng đích; không suy đoán rằng tăng `p` sẽ cải thiện tuyến tính.
-3. **Thử thay đổi `m`/`t` cùng `p`** để tìm cấu hình cân bằng giữa chi phí ngoại tuyến và độ trễ chấp nhận được. Kiểm tra cả cấu hình tối thiểu áp dụng cho các máy yếu hơn trong cụm.
-4. **Đo ở tải đồng thời thực tế**: độ trễ p50/p95/p99, throughput xác minh/giây, bộ nhớ đỉnh, băng thông bộ nhớ, CPU, hàng đợi và tỷ lệ timeout.
-5. **Kiểm tra tình huống lạm dụng**: nhiều đăng nhập sai, bot gửi yêu cầu song song hoặc đầu vào cực dài. Bảo đảm quota, giới hạn kích thước input, giới hạn công việc đồng thời và giám sát hoạt động đúng.
-6. **Ghi lại cấu hình trong hash** và có lộ trình nâng cấp cho tài khoản cũ. Đánh giá lại định kỳ khi phần cứng hoặc mô hình rủi ro thay đổi.
+1. **Select a maintained algorithm and library.** For new systems, usually evaluate Argon2id first; consult current security guidance for baseline costs.
+2. **Hold `m` and `t` fixed and compare `p`** across a few meaningful values, such as 1, 2, 4. Measure hash and verify timings on target hardware; do not assume raising `p` improves linearly.
+3. **Experiment with changing `m`/`t` alongside `p`** to find a balance between offline cost and acceptable latency. Check minimum configurations on weaker nodes in the cluster as well.
+4. **Measure under realistic concurrent load**: p50/p95/p99 latency, verifications/second throughput, peak memory, memory bandwidth, CPU, queues, and timeout rates.
+5. **Test abuse scenarios**: bursts of failed logins, parallel bot requests, or extremely long inputs. Ensure quotas, input size limits, concurrency limits, and monitoring work properly.
+6. **Store configuration inside the hash** and maintain an upgrade path for legacy accounts. Re-evaluate periodically when hardware or threat models change.
 
-Đừng chỉ benchmark **một phép hash đơn lẻ** trên máy phát triển rồi dùng kết quả đó làm cấu hình sản xuất. Một giá trị `p` giảm độ trễ đơn lẻ đôi khi lại làm giảm thông lượng đăng nhập của cả cụm vì các lời gọi cùng tranh lõi CPU hoặc băng thông RAM.
+Never benchmark only **a single isolated hash** on a development machine and use that result as the production configuration. A `p` value that reduces single-call latency can sometimes reduce total cluster login throughput because calls contend for CPU cores or RAM bandwidth.
 
-### 6.2. Giới hạn đồng thời trên máy chủ
+### 6.2. Server-side concurrency limits
 
-Ví dụ một dịch vụ đặt `m=64 MiB` cho mỗi phép xác minh. Nếu cho phép 100 phép chạy đồng thời trên một nút, riêng vùng nhớ làm việc lý thuyết đã khoảng **6,25 GiB**, chưa tính RAM của ứng dụng, cache, kết nối và overhead thư viện.
+Suppose a service sets `m=64 MiB` per verification. If 100 concurrent calls are allowed on one node, the theoretical working set alone is roughly **6.25 GiB**, before counting application RAM, caches, connections, and library overhead.
 
-Một giới hạn sơ bộ về số phép hash đồng thời là:
+A preliminary limit on concurrent hash operations is:
 
 ```text
 max_concurrent_by_memory
     <= floor(memory_budget_for_hashes / memory_per_hash)
 ```
 
-Đây chỉ là **giới hạn dung lượng**. Còn phải đo CPU, số lane/thread, băng thông và độ trễ để đặt hạn mức thấp hơn khi cần. Nếu `p` tăng, tổng RAM định mức cho **mỗi** phép Argon2id vẫn do `m` quy định, nhưng nhu cầu thực thi song song trên CPU có thể tăng.
+This is only a **capacity limit**. You must still measure CPU, lane/thread counts, bandwidth, and latency to set a lower cap if required. When `p` increases, nominal total RAM for **each** Argon2id call stays governed by `m`, but parallel CPU execution demand may rise.
 
-Các cơ chế hữu ích gồm: hàng đợi giới hạn kích thước, semaphore/thread pool cho tác vụ KDF, rate limit theo IP/tài khoản và giám sát. Nếu hệ thống không có chỗ xử lý, nên trả lỗi dịch vụ phù hợp hoặc điều tiết an toàn; không âm thầm chuyển sang hash nhanh hơn hay giảm tham số bảo mật để tăng tốc đăng nhập.
+Useful mechanisms include: bounded queues, a semaphore/thread pool for KDF tasks, rate limiting by IP/account, and monitoring. If capacity is full, return an appropriate service error or throttle safely; never silently switch to a faster hash or weaken security parameters to speed up logins.
 
-## 7. Thực hành Python: so sánh `p=1`, `p=2` và `p=4`
+## 7. Python practice: comparing `p=1`, `p=2`, and `p=4`
 
-Ví dụ dùng thư viện `argon2-cffi` để đo thời gian tạo và xác minh **một** password hash với cùng `m`, `t` nhưng `p` khác nhau. Thư viện tự sinh salt ngẫu nhiên, đồng thời đóng gói thuật toán, tham số và salt vào chuỗi hash.
+This example uses `argon2-cffi` to time creating and verifying **one** password hash with the same `m` and `t` but varying `p`. The library generates a random salt automatically and packs algorithm, parameters, and salt into the hash string.
 
 ```python
 from statistics import median
@@ -177,7 +177,7 @@ SAMPLE = "chi-la-mat-khau-demo-khong-su-dung-thuc-te"
 def benchmark_one_parallelism(p: int, repeats: int = 3) -> dict:
     hasher = PasswordHasher(
         time_cost=3,
-        memory_cost=65536,  # KiB = 64 MiB cho TOÀN BỘ phép hash
+        memory_cost=65536,  # KiB = 64 MiB for the ENTIRE hash call
         parallelism=p,
         hash_len=32,
         salt_len=16,
@@ -205,17 +205,17 @@ for lanes in (1, 2, 4):
     print(benchmark_one_parallelism(lanes))
 ```
 
-**Cách đọc kết quả:**
+**How to interpret results:**
 
-- Các giá trị thời gian được **đo trên máy chạy mã**, không phải benchmark có thể suy ra trước. Kết quả có thể khác trên máy thật, máy ảo, container, CPU chia sẻ hoặc cấu hình thư viện khác.
-- Ba lần đo chỉ để minh họa. Khi chọn tham số sản xuất, cần đo nhiều lượt sau warm-up, kiểm tra cả độ trễ cao, RAM và các request đồng thời.
-- Chỉ đo và in **thời gian**, không in mật khẩu, hash thực hay token nhạy cảm vào log vận hành.
-- `p=4` có thể nhanh hơn hoặc không nhanh hơn `p=1` trên một máy; bài thử này **chưa chứng minh** cấu hình nào chống brute force ngoại tuyến tốt hơn hoặc chịu tải đồng thời tốt hơn.
-- Không chạy thử tải nặng tùy tiện trên máy chủ sản xuất; dùng môi trường staging có giới hạn tài nguyên.
+- Timing values are **measured on the machine running the code**, not a predetermined benchmark. Results can differ on bare metal, VMs, containers, shared CPUs, or different library builds.
+- Three iterations are only illustrative. When selecting production parameters, run many iterations after warm-up and check tail latency, RAM, and concurrent requests.
+- Measure and print only **timings**, never log passwords, real hashes, or sensitive tokens into operational logs.
+- `p=4` may or may not be faster than `p=1` on a given machine; this test **does not yet prove** which configuration resists offline brute force better or handles concurrent load better.
+- Do not run heavy load tests casually on production servers; use a resource-capped staging environment.
 
-### Xác minh hash cũ và nâng cấp khi đổi tham số
+### Verifying legacy hashes and upgrading when parameters change
 
-Tham số `p` là một phần của metadata hash đã lưu. Khi thay đổi cấu hình đang áp dụng, hãy **xác minh bằng thuật toán và tham số lịch sử trước**, rồi chỉ rehash khi mật khẩu người dùng vừa nhập được xác minh đúng:
+The `p` parameter is part of the stored hash metadata. When changing the active configuration, **verify using the historical algorithm and parameters first**, and rehash only when the user-entered password verifies successfully:
 
 ```python
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -233,65 +233,65 @@ def verify_and_upgrade(
     stored_hash: str, candidate_password: str
 ) -> tuple[bool, str | None]:
     try:
-        # verify() đọc m, t, p và salt từ stored_hash.
+        # verify() reads m, t, p, and salt from stored_hash.
         current.verify(stored_hash, candidate_password)
     except (VerificationError, InvalidHashError):
         return False, None
 
     if current.check_needs_rehash(stored_hash):
-        # Sinh salt mới, lưu tham số m/t/p của cấu hình hiện tại.
+        # Generate new salt and store current m/t/p parameters.
         return True, current.hash(candidate_password)
     return True, None
 ```
 
-Nếu có hash mới, backend cần cập nhật bản ghi bằng transaction hoặc điều kiện «hash cũ vẫn bằng giá trị đã xác minh» để tránh ghi đè một lần đổi mật khẩu đồng thời. Các tài khoản cũ lưu bcrypt, PBKDF2 hoặc scrypt cần bộ xác minh tương thích theo định dạng lịch sử, rồi chuyển sang định dạng mới sau khi xác thực thành công hoặc đặt lại mật khẩu.
+If a new hash is produced, the backend should update the record inside a transaction or with the condition "old hash still equals the verified value" to avoid overwriting a concurrent password change. Legacy accounts stored with bcrypt, PBKDF2, or scrypt require a compatible verifier for their historical format, then transition to the new format after successful authentication or password reset.
 
-**Không thể lấy một chuỗi hash cũ và sửa trực tiếp `p=1` thành `p=4`** để nâng cấp. Thay đổi tham số làm thay đổi phép tính; để tạo hash mới đúng phải có mật khẩu gốc ở thời điểm đăng nhập hoặc reset hợp lệ.
+**You cannot take an old hash string and directly edit `p=1` to `p=4`** to upgrade it. Changing a parameter alters the computation; generating a valid new hash requires the original password at login or a legitimate reset.
 
-## 8. Những cách hiểu sai và hậu quả
+## 8. Misconceptions and consequences
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Claim | True or false? | Explanation |
 | --- | --- | --- |
-| «`p=4` nghĩa là một hash dùng RAM gấp bốn `p=1` nếu giữ nguyên `m`» | **Sai** | `m` là tổng bộ nhớ định mức cho một phép Argon2id; các lane chia phần bộ nhớ này |
-| «`p=4` luôn làm hash chạy nhanh gấp bốn» | **Sai** | Phụ thuộc lõi CPU, bộ nhớ, đồng bộ, thư viện và tải đồng thời |
-| «Tăng `p` cũng là tăng khả năng chịu ngoại tuyến gấp bốn» | **Sai** | Kẻ tấn công có thể khai thác lane song song; phải đánh giá tài nguyên thực và tham số tổng thể |
-| «Memory-hard nghĩa là GPU không thể crack» | **Sai** | GPU/ASIC vẫn chạy được, nhưng có thêm chi phí bộ nhớ và băng thông |
-| «Một request có `p=4` tương đương bốn request `p=1`» | **Sai** | Một phép hash nhiều lane khác với bốn phép hash độc lập |
-| «Rate limit chặn được chương trình đang thử hash đã lấy từ database» | **Sai** | Rate limit của dịch vụ chỉ tác động các request trực tuyến |
-| «Salt riêng giải quyết được vấn đề chạy song song hàng loạt» | **Chưa đủ** | Salt giảm chia sẻ kết quả giữa các bản ghi, nhưng từng ứng viên vẫn có thể được thử với salt đã biết |
-| «Tăng `m` vô hạn là phương án an toàn nhất» | **Sai** | Chi phí cao quá mức có thể gây DoS và làm dịch vụ không phục vụ được người dùng |
+| "`p=4` means one hash uses four times as much RAM as `p=1` if `m` stays unchanged" | **False** | `m` is the nominal total memory for one Argon2id call; lanes share this memory budget |
+| "`p=4` always makes hashing four times faster" | **False** | Depends on CPU cores, memory, synchronization, library, and concurrent load |
+| "Increasing `p` also increases offline resistance fourfold" | **False** | Attackers can exploit parallel lanes too; evaluate actual resources and overall parameters |
+| "Memory-hard means GPUs cannot crack" | **False** | GPUs/ASICs can still run it, though they incur extra memory and bandwidth costs |
+| "One request with `p=4` equals four requests with `p=1`" | **False** | One multi-lane hash differs from four independent hash calls |
+| "Rate limiting stops a tool testing hashes stolen from the database" | **False** | Service rate limits only govern online requests |
+| "Unique salts solve the large-scale parallel guessing problem" | **Insufficient** | Salts prevent sharing outputs across records, but each candidate can still be tested against its known salt |
+| "Raising `m` infinitely is the safest approach" | **False** | Excessive cost can trigger DoS and prevent the service from serving legitimate users |
 
-### Phân tích tình huống
+### Scenario analysis
 
-Một máy chủ xác thực có 8 lõi CPU, RAM giới hạn cho khối xác minh và nhiều lượt đăng nhập vào đầu giờ làm việc. Nhóm phát triển chọn Argon2id với `m=65536 KiB`, `t=3` và tăng `p` từ 1 lên 8 vì cho rằng «sử dụng nhiều lõi hơn sẽ vừa nhanh vừa an toàn hơn».
+An authentication server has 8 CPU cores, limited RAM for the verification tier, and heavy login traffic at the start of the workday. The development team chooses Argon2id with `m=65536 KiB`, `t=3` and raises `p` from 1 to 8 assuming "using more cores will be both faster and more secure."
 
-Điểm cần đánh giá trước khi triển khai:
+Points to evaluate before deploying:
 
-1. **Độ trễ một hash** có giảm không khi tăng `p` trên chính CPU, thư viện và môi trường triển khai?
-2. **Thông lượng khi nhiều request đồng thời** có tăng hay các phép xác minh giành cùng tám lõi và gây hàng đợi dài hơn?
-3. Mỗi lần verify vẫn cần khoảng **64 MiB theo `m`**, vậy RAM, băng thông bộ nhớ và overhead có đủ cho số request được phép chạy đồng thời?
-4. Nếu bot tạo nhiều lượt đăng nhập sai, giới hạn song song, rate limit và cơ chế từ chối khi quá tải hoạt động thế nào?
-5. Khi cấu hình `p` thay đổi, các hash đã lưu sẽ được xác minh và **nâng cấp** ra sao mà không khóa người dùng?
+1. Does **single-hash latency** actually decrease when raising `p` on that exact CPU, library, and deployment environment?
+2. Does **throughput under concurrent requests** increase, or do verifications fight over the same eight cores and build longer queues?
+3. Each verification still needs roughly **64 MiB per `m`**, so are RAM, memory bandwidth, and overhead sufficient for the permitted concurrency?
+4. If bots generate many failed logins, how do concurrency caps, rate limits, and overload shedding behave?
+5. When the `p` configuration changes, how will stored hashes be verified and **upgraded** without locking out users?
 
-**Đáp án định hướng:** không có cơ sở kết luận `p=8` tối ưu chỉ từ số lõi CPU. Cần benchmark cả tác vụ đơn lẻ và tải đồng thời, chọn `m,t,p` theo rủi ro và năng lực thật, giới hạn số công việc KDF chạy cùng lúc, rồi nâng cấp hash dần sau lần đăng nhập hợp lệ.
+**Guided answer:** there is no basis to conclude `p=8` is optimal purely from CPU core count. You must benchmark both single tasks and concurrent load, choose `m,t,p` according to risk and real capacity, cap concurrent KDF jobs, and gradually upgrade hashes after valid logins.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-check questions
 
-1. Trong Argon2id, `p` là số lane của một phép tính hay số request đăng nhập mà ứng dụng chấp nhận cùng lúc?
-2. Nếu `m=65536 KiB` và `p=4`, mỗi hash cần 64 MiB hay 256 MiB bộ nhớ định mức?
-3. Tại sao memory hardness làm tấn công quy mô lớn đắt hơn nhưng không khiến GPU bất lực?
-4. Vì sao đo latency của một phép verify không đủ để chọn `p` cho hệ thống có nhiều đăng nhập đồng thời?
-5. `p` của scrypt có thể được hiểu và đặt bằng cùng con số `p` của Argon2id mà không kiểm tra khác biệt không?
-6. Một hệ thống dùng bcrypt hoặc PBKDF2 không có tham số lane có ngăn được kẻ tấn công kiểm tra nhiều mật khẩu ứng viên song song không?
-7. Vì sao tăng cost quá cao có thể làm chính dịch vụ gặp vấn đề từ chối dịch vụ?
-8. Khi chuyển `p=1` sang `p=2` cho hash mới, tại sao không thể chỉ sửa metadata của hash đã lưu?
-9. Salt, pepper, rate limit và MFA đóng vai trò gì khác với memory hardness?
+1. In Argon2id, is `p` the number of lanes in one computation or the number of concurrent login requests the app accepts?
+2. If `m=65536 KiB` and `p=4`, does each hash require 64 MiB or 256 MiB of nominal memory?
+3. Why does memory hardness make large-scale attacks more expensive without rendering GPUs powerless?
+4. Why is measuring the latency of a single verify call insufficient to pick `p` for a system with high login concurrency?
+5. Can scrypt's `p` be interpreted and set to the same numeric value as Argon2id's `p` without checking differences?
+6. Does a system using bcrypt or PBKDF2 without a lane parameter stop an attacker from checking many candidate passwords in parallel?
+7. Why can setting the cost too high cause denial-of-service issues for the service itself?
+8. When migrating `p=1` to `p=2` for new hashes, why can't you just edit the metadata of stored hashes?
+9. What distinct roles do salt, pepper, rate limiting, and MFA play compared to memory hardness?
 
-**Điểm cần ghi nhớ:** **parallelism** xuất hiện ở ba tầng: các lane trong một password hash, nhiều lần xác minh trên máy chủ, và nhiều mật khẩu ứng viên mà kẻ tấn công thử cùng lúc. Argon2id dùng `m` cho **tổng bộ nhớ mỗi phép hash**, `t` cho số lượt và `p` cho số lane; tăng `p` không tương đương tăng RAM tuyến tính hay tự tăng độ an toàn. Muốn chống dò đoán ngoại tuyến, phải kết hợp thuật toán memory-hard có salt riêng, tham số được benchmark, mật khẩu khó đoán và quy trình nâng cấp hash. Để bảo vệ dịch vụ trực tuyến, cần thêm giới hạn đồng thời, rate limit, MFA và quản lý phiên an toàn.
+**Key takeaway:** **parallelism** appears at three layers: lanes inside one password hash, multiple verifications on the server, and multiple candidate passwords tested concurrently by an attacker. Argon2id uses `m` for **total memory per hash**, `t` for passes, and `p` for lanes; raising `p` does not equate to linear RAM scaling or automatic security gains. To resist offline guessing, combine a memory-hard algorithm with per-record salts, benchmarked parameters, hard-to-guess passwords, and a hash-upgrade workflow. To protect the online service, add concurrency caps, rate limits, MFA, and secure session management.
 
-### Tài liệu tham khảo
+### References
 
-- IETF, [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106.html) — cấu trúc lane, các tham số `m,t,p` và mục tiêu memory hardness.
-- IETF, [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — các tham số `N,r,p` và thiết kế scrypt.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — chọn thuật toán, salt, pepper, work factor và điều chỉnh chi phí.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — hướng dẫn lưu trữ và xác minh mật khẩu.
+- IETF, [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106.html) — lane structure, `m,t,p` parameters, and memory-hardness goals.
+- IETF, [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — `N,r,p` parameters and scrypt design.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — algorithm selection, salts, peppers, work factors, and cost tuning.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — password storage and verification guidance.

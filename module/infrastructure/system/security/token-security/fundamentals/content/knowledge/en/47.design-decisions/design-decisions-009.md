@@ -1,38 +1,38 @@
-# Chọn token exchange hay relay
+# Choosing token exchange vs. relay
 
-Khi một service nhận request có access token rồi gọi service khác, đội phát triển phải quyết định nên **relay token hiện có** hay **đổi token sang một token mới dành cho dịch vụ đích**. Hai cách đều có thể đúng, nhưng giải quyết các ranh giới tin cậy khác nhau. Relay giữ nguyên credential và ngữ cảnh quyền của token ban đầu; token exchange yêu cầu Authorization Server phát hành credential mới theo audience, scope và chính sách ủy quyền của luồng gọi.
+When a service receives a request with an access token and then calls another service, the development team must decide whether to **relay the existing token** or **exchange it for a new token intended for the target service**. Both approaches can be valid, yet they address different trust boundaries. Relay preserves the original token's credential and permission context; token exchange asks the Authorization Server to issue a new credential governed by the call flow's audience, scope, and delegation policy.
 
-Bài học thuộc chương **Quyết định thiết kế** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung giúp chọn cách truyền danh tính và quyền giữa các service trong OAuth 2.0/OIDC, giảm quyền quá mức, tránh confused deputy, bảo vệ access token và giữ được ngữ cảnh người dùng hoặc workload khi đi qua nhiều tầng.
+This lesson belongs to the **Design decisions** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. The content helps you choose how to pass identity and permissions between services in OAuth 2.0/OIDC, reduce excessive permissions, avoid confused deputy issues, protect access tokens, and preserve user or workload context across multiple tiers.
 
-## 1. Bối cảnh: service gọi service
+## 1. Context: service calling service
 
-Giả sử người dùng gọi `orders-api` để xem đơn hàng. Để dựng chi tiết đơn, `orders-api` cần gọi `inventory-api` lấy trạng thái tồn kho.
+Suppose a user calls `orders-api` to view an order. To assemble the order details, `orders-api` needs to call `inventory-api` to retrieve stock status.
 
-Có hai lựa chọn chính:
+There are two primary options:
 
-- **Token relay:** `orders-api` chuyển tiếp access token nhận từ client sang `inventory-api`. Service đích xác minh chính token đó và quyết định có chấp nhận hay không.
-- **Token exchange:** `orders-api` gửi access token hiện tại đến Authorization Server theo Token Exchange grant. Authorization Server kiểm tra quyền đổi token và cấp một access token mới dành cho `inventory-api` với quyền được giới hạn theo policy.
+- **Token relay:** `orders-api` forwards the access token received from the client to `inventory-api`. The target service verifies that same token and decides whether to accept it.
+- **Token exchange:** `orders-api` sends the current access token to the Authorization Server under the Token Exchange grant. The Authorization Server checks exchange authorization and issues a new access token intended for `inventory-api` with permissions constrained by policy.
 
-Token relay đơn giản hơn, ít phụ thuộc vào Authorization Server trong mỗi lần gọi. Token exchange tạo được ranh giới quyền rõ hơn cho service đích, nhưng thêm bước cấp token, độ trễ, dependency và yêu cầu quản lý cache/lifetime.
+Token relay is simpler with fewer per-call dependencies on the Authorization Server. Token exchange establishes clearer permission boundaries for the target service, though it adds a token-issuance step, latency, a dependency, and cache/lifetime management requirements.
 
-## 2. Phân biệt hai mô hình
+## 2. Distinguishing the two models
 
-| Tiêu chí | Token relay | Token exchange |
+| Criterion | Token relay | Token exchange |
 | --- | --- | --- |
-| Token gửi tới service đích | Token ban đầu, giữ nguyên | Token mới do Authorization Server phát hành |
-| Audience | Phải bao gồm service đích theo hợp đồng token | Có thể yêu cầu audience/resource cụ thể |
-| Scope | Giữ nguyên scope của token ban đầu | Có thể thu hẹp theo scope được phép |
-| Subject | Giữ nguyên subject | Có thể giữ subject hoặc ánh xạ theo policy |
-| Actor/service gọi thay mặt user | Thường không được biểu đạt rõ bằng một token riêng | Có thể biểu đạt bằng actor token/claim theo RFC 8693 và policy issuer |
-| Phụ thuộc Authorization Server lúc gọi | Không cần exchange mỗi lần | Cần exchange khi chưa có token phù hợp trong cache |
-| Độ phức tạp | Thấp hơn | Cao hơn: grant, policy, cache, audit và failure handling |
-| Rủi ro chính | Token quá rộng bị lan truyền qua nhiều service | Exchange policy sai có thể cấp quyền vượt quá hoặc sai subject/actor |
+| Token sent to target service | Original token, kept unchanged | New token issued by the Authorization Server |
+| Audience | Must include the target service per token contract | Can request a specific audience/resource |
+| Scope | Retains the original token's scope | Can downscope to permitted scopes |
+| Subject | Retains subject | Can retain subject or map per policy |
+| Actor/service calling on behalf of user | Usually not explicitly expressed as a separate token | Can be expressed via actor token/claim per RFC 8693 and issuer policy |
+| Authorization Server dependency at call time | No exchange needed per call | Needs exchange when no matching token is cached |
+| Complexity | Lower | Higher: grant, policy, caching, audit, and failure handling |
+| Primary risk | Overly broad token propagates across many services | Misconfigured exchange policy can grant excessive permissions or wrong subject/actor |
 
-Điểm quan trọng: token exchange không tự động làm hệ thống an toàn. Nó chỉ hữu ích khi Authorization Server thực sự kiểm tra ai được đổi token nào, cho audience nào và với quyền gì. Nếu exchange endpoint cấp token tùy tiện hoặc cho phép giữ nguyên toàn bộ quyền, lợi ích của việc đổi token sẽ giảm đáng kể.
+Key point: token exchange does not automatically make a system secure. It is only effective when the Authorization Server genuinely checks who is permitted to exchange which token, for which audience, and with which permissions. If the exchange endpoint issues tokens indiscriminately or preserves all permissions, the benefit of exchanging tokens drops substantially.
 
-## 3. Token relay hoạt động như thế nào?
+## 3. How does token relay work?
 
-Trong mô hình relay, service trung gian lấy access token từ security context đã xác minh và gửi nguyên token trong header Authorization đến service đích:
+In the relay model, the intermediary service retrieves the access token from the verified security context and sends the unmodified token in the `Authorization` header to the target service:
 
 ~~~mermaid
 sequenceDiagram
@@ -40,24 +40,24 @@ sequenceDiagram
     participant Orders as orders-api
     participant Inventory as inventory-api
     Client->>Orders: HTTPS + Bearer access token
-    Orders->>Orders: Xác minh token và quyền trên orders
-    Orders->>Inventory: HTTPS + cùng access token
-    Inventory->>Inventory: Xác minh issuer, audience, scope và quyền
-    Inventory-->>Orders: Kết quả tồn kho
-    Orders-->>Client: Kết quả đơn hàng
+    Orders->>Orders: Verify token and permissions on orders
+    Orders->>Inventory: HTTPS + same access token
+    Inventory->>Inventory: Verify issuer, audience, scope, and permissions
+    Inventory-->>Orders: Stock result
+    Orders-->>Client: Order result
 ~~~
 
-Relay phù hợp khi:
+Relay is suitable when:
 
-- Access token được phát hành có audience bao gồm service đích hoặc resource server được thiết kế để chấp nhận token đó.
-- Token chỉ chứa scope cần thiết cho cả service trung gian và service đích.
-- Service trung gian được phép chuyển tiếp token theo hợp đồng bảo mật.
-- Service đích có thể xác minh token độc lập và kiểm tra quyền trên tài nguyên của chính nó.
-- Hệ thống chấp nhận cùng một credential đi qua các tầng trong một trust boundary đã được xác định.
+- The issued access token has an audience that includes the target service, or resource servers are designed to accept that token.
+- The token contains only scopes needed for both the intermediary service and target service.
+- The intermediary service is permitted to forward the token per the security contract.
+- The target service can verify the token independently and check permissions on its own resources.
+- The system accepts passing the same credential across tiers within a defined trust boundary.
 
-Relay không có nghĩa service trung gian được bỏ qua kiểm tra quyền. `orders-api` vẫn phải xác minh token và quyền trên đơn hàng; `inventory-api` tiếp tục xác minh token và quyền trên dữ liệu tồn kho. Mỗi service phải chịu trách nhiệm cho tài nguyên của mình.
+Relay does not mean the intermediary service skips permission checks. `orders-api` must still verify the token and permissions on orders; `inventory-api` continues verifying the token and permissions on inventory data. Each service remains responsible for its own resources.
 
-### Ví dụ HTTP relay
+### HTTP relay example
 
 ~~~http
 GET /internal/inventory/items/sku-42 HTTP/1.1
@@ -66,19 +66,19 @@ Authorization: Bearer <the-same-access-token>
 Accept: application/json
 ~~~
 
-Token trong ví dụ phải là access token dành cho `inventory-api` theo hợp đồng issuer. Không relay ID token, refresh token, authorization code hoặc session cookie của browser như thể chúng là access token cho API. Không chuyển token vào query string hoặc URL.
+The token in the example must be an access token intended for `inventory-api` per the issuer contract. Never relay ID tokens, refresh tokens, authorization codes, or browser session cookies as if they were API access tokens. Never pass tokens in query strings or URLs.
 
-## 4. Token exchange hoạt động như thế nào?
+## 4. How does token exchange work?
 
-OAuth 2.0 Token Exchange được mô tả trong RFC 8693. Một client đã được Authorization Server cho phép có thể gửi subject token, tùy chọn actor token và thông tin token mong muốn để xin một token mới.
+OAuth 2.0 Token Exchange is described in RFC 8693. A client authorized by the Authorization Server can send a subject token, an optional actor token, and desired token parameters to request a new token.
 
-Trong ví dụ:
+In the example:
 
-- `subject_token` đại diện cho người dùng đang được ủy quyền.
-- `actor_token` có thể đại diện cho service đang hành động thay mặt subject.
-- `audience` hoặc `resource` xác định nơi token mới sẽ được sử dụng theo khả năng của issuer.
-- `scope` yêu cầu quyền cần thiết cho thao tác ở service đích.
-- Authorization Server quyết định có cấp token hay không và phát hành token theo policy.
+- `subject_token` represents the user being delegated for.
+- `actor_token` can represent the service acting on behalf of the subject.
+- `audience` or `resource` specifies where the new token will be used per issuer capabilities.
+- `scope` requests the permissions needed for the operation at the target service.
+- The Authorization Server decides whether to grant the token and issues it according to policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -87,19 +87,19 @@ sequenceDiagram
     participant AS as Authorization Server
     participant Inventory as inventory-api
     Client->>Orders: HTTPS + access token A
-    Orders->>Orders: Xác minh token A và quyền
+    Orders->>Orders: Verify token A and permissions
     Orders->>AS: Token Exchange: subject token A, actor orders-api, audience inventory-api
-    AS->>AS: Kiểm tra subject, actor, audience, scope và policy
-    AS-->>Orders: Access token B dành cho inventory-api
+    AS->>AS: Check subject, actor, audience, scope, and policy
+    AS-->>Orders: Access token B for inventory-api
     Orders->>Inventory: HTTPS + access token B
-    Inventory->>Inventory: Xác minh token B và quyền
-    Inventory-->>Orders: Kết quả tồn kho
-    Orders-->>Client: Kết quả đơn hàng
+    Inventory->>Inventory: Verify token B and permissions
+    Inventory-->>Orders: Stock result
+    Orders-->>Client: Order result
 ~~~
 
-### Ví dụ Token Exchange request
+### Token Exchange request example
 
-Request minh họa theo RFC 8693:
+Illustrative request per RFC 8693:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -115,9 +115,9 @@ audience=inventory-api&
 scope=inventory:read
 ~~~
 
-Đây là ví dụ minh họa; cách xác thực client, tên audience/resource, scope và việc có cần actor token phụ thuộc cấu hình Authorization Server. Không gửi client secret trong URL hoặc log. Subject token cần được gửi qua HTTPS và không được ghi lại dưới dạng rõ.
+This is an illustrative example; client authentication method, audience/resource naming, scope, and whether an actor token is needed depend on Authorization Server configuration. Never send client secrets in URLs or logs. The subject token must be sent over HTTPS and must not be logged in plaintext.
 
-Response có thể chứa access token mới, loại token, thời hạn và loại token đã phát hành:
+The response can contain the new access token, token type, expiration, and issued token type:
 
 ~~~json
 {
@@ -129,199 +129,199 @@ Response có thể chứa access token mới, loại token, thời hạn và lo�
 }
 ~~~
 
-Token mới cần có audience phù hợp với `inventory-api`. Resource Server vẫn phải xác minh chữ ký hoặc introspection, issuer, audience, thời hạn, loại token và quyền. Client không được tự sửa claim hoặc tự tạo token mới từ payload cũ.
+The new token must have an audience matching `inventory-api`. The Resource Server must still verify signature or introspection, issuer, audience, expiration, token type, and permissions. Clients must never alter claims themselves or mint new tokens from old payloads.
 
-## 5. Cách biểu đạt subject và actor
+## 5. Expressing subject and actor
 
-Trong luồng service-to-service có người dùng, cần phân biệt:
+In user-context service-to-service flows, distinguish:
 
-- **Subject:** người dùng hoặc principal mà hành động đang được thực hiện thay mặt.
-- **Actor:** service/client thực sự thực hiện request ở bước hiện tại.
-- **Client:** OAuth client đã xác thực với Authorization Server.
-- **Resource server:** service nhận token và quyết định có phục vụ request hay không.
+- **Subject:** the user or principal on whose behalf the action is being performed.
+- **Actor:** the service/client actually making the request at the current step.
+- **Client:** the OAuth client authenticated with the Authorization Server.
+- **Resource server:** the service receiving the token and deciding whether to serve the request.
 
-Ví dụ `user-123` gọi `orders-api`, rồi `orders-api` gọi `inventory-api` thay mặt người dùng. Subject vẫn là `user-123`; actor có thể là `orders-api`. Nếu chỉ relay token, service đích có thể biết subject nhưng không luôn có bằng chứng chuẩn hóa về service nào đang acting. Network identity, mTLS hoặc metadata riêng có thể bổ sung thông tin nhưng phải được xác minh.
+For example, `user-123` calls `orders-api`, then `orders-api` calls `inventory-api` on behalf of the user. The subject remains `user-123`; the actor can be `orders-api`. If you only relay the token, the target service may know the subject, yet not always have standardized proof of which service is acting. Network identity, mTLS, or custom metadata can supplement this information, provided they are verified.
 
-RFC 8693 định nghĩa các khái niệm subject token và actor token. Issuer có thể phát hành token có claim biểu đạt actor theo profile/chính sách tương ứng. Không tự giả định mọi access token đều có claim actor, hoặc mọi Authorization Server đều triển khai đầy đủ các tính năng của RFC 8693.
+RFC 8693 defines the concepts of subject tokens and actor tokens. The issuer can issue tokens carrying an actor claim per the corresponding profile/policy. Do not assume every access token contains an actor claim, or that every Authorization Server implements all features of RFC 8693.
 
-Nếu service gọi API bằng chính danh tính workload và không cần đại diện người dùng, hãy cân nhắc Client Credentials grant thay vì token exchange. Nếu cần giữ cả ngữ cảnh user lẫn service acting, token exchange có thể phù hợp hơn, với policy xác minh subject và actor tường minh.
+If a service calls an API using its own workload identity without needing to represent a user, consider the Client Credentials grant instead of token exchange. If both user context and acting service context must be preserved, token exchange may be more appropriate, with policies explicitly verifying subject and actor.
 
-## 6. Quyết định dựa trên audience và scope
+## 6. Deciding based on audience and scope
 
-Audience là ranh giới quan trọng. Token có audience dành cho `orders-api` không mặc nhiên được dùng cho `inventory-api` chỉ vì hai service cùng hệ thống hoặc cùng issuer.
+Audience is a critical boundary. A token with an audience intended for `orders-api` is not automatically valid for `inventory-api` merely because both services are in the same system or share an issuer.
 
-| Tình huống | Quyết định thường phù hợp |
+| Situation | Typically suitable decision |
 | --- | --- |
-| Token đã được phát hành cho cả orders và inventory, scope vừa đủ, cùng trust boundary | Có thể relay |
-| Token chỉ dành cho orders, inventory yêu cầu audience riêng | Token exchange hoặc xin token riêng cho inventory |
-| Token có scope rộng hơn nhiều so với thao tác downstream | Exchange để xin scope hẹp hơn |
-| Service đích cần phân biệt user và service đang acting | Exchange với subject/actor context nếu policy hỗ trợ |
-| Service chỉ cần danh tính workload, không cần user context | Client Credentials grant |
-| API đích không tin issuer của token đầu vào | Exchange qua issuer/trust broker được API đích tin cậy, nếu policy cho phép |
-| API đích chấp nhận token opaque và token được introspect đúng resource | Có thể relay nếu audience/ủy quyền phù hợp |
+| Token already issued for both orders and inventory, scope just enough, same trust boundary | Relay can be used |
+| Token is only for orders; inventory requires its own audience | Token exchange or obtain a separate token for inventory |
+| Token has much broader scope than the downstream operation | Exchange to request narrower scope |
+| Target service needs to distinguish user and acting service | Exchange with subject/actor context if policy supports |
+| Service only needs workload identity, no user context | Client Credentials grant |
+| Target API does not trust the incoming token's issuer | Exchange via an issuer/trust broker trusted by target API, if policy permits |
+| Target API accepts opaque tokens and token is introspected per resource | Relay can be used if audience/delegation align |
 
-Không nên giải quyết audience mismatch bằng cách bỏ qua audience validation hoặc thêm mọi service vào audience của mọi token. Điều đó làm giảm khả năng giới hạn token theo resource và tăng tác động nếu token bị đánh cắp.
+Do not solve an audience mismatch by skipping audience validation or adding every service to every token's audience. That weakens resource-scoped token confinement and increases blast radius if a token is stolen.
 
-Nếu dùng RFC 8707 Resource Indicators, client có thể chỉ định resource đích trong request cấp token. Khả năng hỗ trợ và cách kết hợp với token exchange tùy Authorization Server. Hãy định nghĩa rõ audience và resource theo hợp đồng issuer, tránh dùng chúng như hai tên thay thế mà không kiểm tra semantics.
+If using RFC 8707 Resource Indicators, clients can specify the target resource in token requests. Support and interaction with token exchange depend on the Authorization Server. Clearly define `audience` and `resource` per the issuer contract, avoiding treating them as interchangeable names without checking semantics.
 
-## 7. Decision matrix: khi nào chọn cách nào?
+## 7. Decision matrix: when to choose which?
 
-| Câu hỏi | Nếu câu trả lời là Có | Hướng chọn |
+| Question | If the answer is Yes | Recommended direction |
 | --- | --- | --- |
-| Token đầu vào đã dành cho service đích? | Có | Relay có thể đủ |
-| Scope hiện tại chỉ vừa đủ cho downstream? | Có | Relay có thể đủ |
-| Cần giảm quyền hoặc giới hạn token theo resource? | Có | Token exchange |
-| Cần giữ subject nhưng ghi nhận actor service rõ ràng? | Có | Token exchange có actor context |
-| Service đích thuộc trust boundary/issuer khác? | Có | Exchange hoặc federation được thiết kế rõ |
-| Authorization Server hỗ trợ policy exchange đáng tin cậy? | Không | Không thể giả định exchange; xem lại kiến trúc/trust model |
-| Downstream chỉ cần workload identity? | Có | Client Credentials thường phù hợp |
-| Nhiều service cần token chung cho cùng resource và quyền? | Có | Relay có thể giảm độ phức tạp |
+| Is the incoming token already intended for the target service? | Yes | Relay may suffice |
+| Is the current scope just right for downstream? | Yes | Relay may suffice |
+| Need to reduce permissions or confine token per resource? | Yes | Token exchange |
+| Need to preserve subject while explicitly recording acting service? | Yes | Token exchange with actor context |
+| Does target service belong to another trust boundary/issuer? | Yes | Exchange or explicitly designed federation |
+| Does Authorization Server support trusted exchange policy? | No | Cannot assume exchange; revisit architecture/trust model |
+| Does downstream only need workload identity? | Yes | Client Credentials is usually suitable |
+| Do multiple services need a shared token for the same resource and permissions? | Yes | Relay can reduce complexity |
 
-Một quy tắc thực tế:
+A practical rule:
 
-- **Relay** khi token đã đúng resource, quyền vừa đủ và service trung gian được phép chuyển tiếp.
-- **Exchange** khi cần một token mới với audience, scope, lifetime, issuer hoặc actor context khác.
-- **Client Credentials** khi downstream chỉ cần danh tính workload và không cần ủy quyền thay mặt user.
+- **Relay** when the token already targets the right resource, has just-enough permissions, and the intermediary service is authorized to forward it.
+- **Exchange** when a new token is needed with a different audience, narrower scope, shorter lifetime, different issuer, or explicit actor context.
+- **Client Credentials** when downstream only needs workload identity and does not need delegation on behalf of a user.
 
-Nếu cả relay và exchange đều khả thi, so sánh chi phí vận hành với mức giảm quyền thực tế. Không chọn exchange chỉ vì nó có vẻ hiện đại hơn; cũng không chọn relay chỉ để giảm một network call nếu điều đó làm token có quyền quá rộng lan qua nhiều service.
+If both relay and exchange are feasible, weigh operational cost against actual privilege reduction. Do not choose exchange just because it seems more modern; equally, do not choose relay just to save one network call if it spreads overly broad tokens across many services.
 
-## 8. Threat model và lỗi thiết kế thường gặp
+## 8. Threat model and common design mistakes
 
-### 8.1. Relay token có quyền quá rộng
+### 8.1. Relaying overly broad tokens
 
-Token được cấp cho gateway hoặc frontend có scope lớn và audience nhiều API. Khi relay qua các service, mỗi service có thể dùng toàn bộ quyền của token. Nếu một service bị compromise, attacker có thể dùng token đó để gọi các API khác trong cùng audience.
+Tokens issued to a gateway or frontend carry large scopes and multi-API audiences. When relayed across services, every service can exercise the token's full permissions. If one service is compromised, an attacker can use that token to call other APIs within the same audience.
 
-Giảm rủi ro bằng audience/resource cụ thể, scope tối thiểu, lifetime ngắn, network policy và exchange khi downstream cần quyền hẹp hơn.
+Mitigate by using specific audiences/resources, minimal scopes, short lifetimes, network policies, and exchange when downstream needs narrower permissions.
 
-### 8.2. Confused deputy trong token exchange
+### 8.2. Confused deputy in token exchange
 
-Service trung gian có quyền gọi exchange endpoint và yêu cầu token cho một audience bất kỳ. Nếu Authorization Server không kiểm tra service đó có được phép đổi subject token sang resource đích hay không, attacker có thể lợi dụng service như một deputy để xin quyền vượt quá.
+An intermediary service has permission to call the exchange endpoint and request tokens for arbitrary audiences. If the Authorization Server fails to verify whether that service is permitted to exchange the subject token for the target resource, an attacker can exploit the service as a deputy to acquire excessive permissions.
 
-Authorization Server phải kiểm tra ít nhất:
+The Authorization Server must check at least:
 
-- Client/actor đã xác thực và được phép sử dụng grant.
-- Subject token hợp lệ, issuer và loại token được chấp nhận.
-- Actor có quyền hành động thay mặt subject trong ngữ cảnh yêu cầu.
-- Audience/resource đích thuộc tập resource được phép.
-- Scope yêu cầu là tập con quyền có thể cấp trong policy.
-- Quan hệ tenant, delegation, consent và các giới hạn khác còn hiệu lực.
+- Client/actor is authenticated and authorized to use the grant.
+- Subject token is valid, with an accepted issuer and token type.
+- Actor is authorized to act on behalf of the subject in the requested context.
+- Target audience/resource belongs to the permitted resource set.
+- Requested scope is a subset of permissions grantable under policy.
+- Tenant, delegation, consent relationships, and other bounds remain valid.
 
-### 8.3. Exchange nhưng không thu hẹp quyền
+### 8.3. Exchanging without narrowing permissions
 
-Nếu token mới giữ nguyên scope rộng, audience rộng và thời hạn dài, exchange chỉ thêm một bước mà không giảm blast radius. Hãy kiểm tra token được phát hành có thực sự khác về audience/scope/lifetime/actor context và được policy giới hạn hay không.
+If the new token keeps the same broad scopes, broad audience, and long lifetime, exchange merely adds an extra step without reducing blast radius. Verify that the issued token genuinely differs in audience/scope/lifetime/actor context and is constrained by policy.
 
-### 8.4. Dùng sai loại token
+### 8.4. Using the wrong token type
 
-Không relay ID token hoặc refresh token đến Resource Server. Với token exchange, phải dùng subject token type mà Authorization Server hỗ trợ và xác minh đúng loại. Token mới phải là access token dành cho API đích nếu đó là mục đích của request.
+Never relay ID tokens or refresh tokens to Resource Servers. For token exchange, use a subject token type supported by the Authorization Server and verify its exact type. The new token must be an access token intended for the target API if that is the request's purpose.
 
-### 8.5. Tin claim do service trung gian tự khai
+### 8.5. Trusting self-asserted claims from intermediary services
 
-Không chấp nhận subject, tenant, actor hoặc role do service gửi trong header/body như bằng chứng ủy quyền. Những thông tin đó phải đến từ token đã xác minh, mTLS/workload identity tin cậy hoặc policy store có thẩm quyền. Header nội bộ có thể bị giả mạo nếu ingress không xóa giá trị client tự gửi.
+Never accept subject, tenant, actor, or roles sent by a service in headers/bodies as authorization proof. Those details must come from a verified token, trusted mTLS/workload identity, or an authoritative policy store. Internal headers can be spoofed if ingress does not strip client-supplied values.
 
-### 8.6. Ghi token vào log hoặc trace
+### 8.6. Logging or tracing tokens
 
-Relay và exchange đều có bearer credential đi qua nhiều thành phần. Không ghi raw Authorization header, subject token, actor token, exchanged token hoặc refresh token vào log, tracing baggage, exception hay analytics. Dùng request ID và fingerprint HMAC được kiểm soát nếu cần correlation.
+Both relay and exchange pass bearer credentials through multiple components. Never write raw Authorization headers, subject tokens, actor tokens, exchanged tokens, or refresh tokens into logs, tracing baggage, exceptions, or analytics. Use request IDs and controlled HMAC fingerprints if correlation is needed.
 
-## 9. Lifetime, cache và thu hồi
+## 9. Lifetime, caching, and revocation
 
-### Với relay
+### With relay
 
-Token có lifetime và thời điểm hết hạn do issuer quyết định. Service trung gian không thể tự kéo dài token. Nếu token gần hết hạn, request downstream có thể thất bại; không tự retry vô hạn hoặc tiếp tục dùng token đã hết hạn.
+The token's lifetime and expiration timestamp are determined by the issuer. The intermediary service cannot extend the token itself. If the token is close to expiring, downstream requests may fail; do not retry indefinitely or continue using expired tokens.
 
-Cache token ở service trung gian không cần thiết nếu chỉ relay token theo request. Nếu có lưu tạm, phải giới hạn memory, tránh persistence và không ghi log. Không dùng token của request trước cho request khác nếu không chứng minh được cùng subject, client, audience, tenant và quyền.
+Caching tokens at an intermediary service is unnecessary when simply relaying a token per request. If temporarily held, confine to memory, avoid persistence, and never log. Never reuse a prior request's token for another request without proving identical subject, client, audience, tenant, and permissions.
 
-### Với exchange
+### With exchange
 
-Token mới có thể có lifetime ngắn hơn token subject. Cache exchanged token giúp giảm số lần gọi Authorization Server, nhưng cache key phải bao gồm các yếu tố quyết định quyền:
+The new token can have a shorter lifetime than the subject token. Caching exchanged tokens reduces Authorization Server calls, but the cache key must include all factors governing permissions:
 
-- Subject token fingerprint hoặc phiên/subject đã xác minh.
+- Subject token fingerprint or verified session/subject.
 - Actor/client identity.
-- Audience/resource đích.
-- Scope set đã được cấp.
-- Tenant/authorization context nếu có.
-- Token type, issuer và các ràng buộc proof-of-possession.
+- Target audience/resource.
+- Granted scope set.
+- Tenant/authorization context if applicable.
+- Token type, issuer, and proof-of-possession bindings.
 
-Không cache chỉ theo client ID hoặc audience nếu token phụ thuộc subject/tenant. Không trả exchanged token cho request có subject hoặc quyền khác.
+Never cache solely by client ID or audience if the token depends on subject/tenant. Never return an exchanged token for a request with a different subject or permissions.
 
-Khi refresh token hoặc session gốc bị thu hồi, exchanged token có thể vẫn còn hiệu lực đến thời điểm hết hạn nếu Authorization Server và Resource Server không có cơ chế thu hồi liên kết. Cần quyết định cách truyền trạng thái revoke: introspection, token family linkage, denylist, authorization version hoặc lifetime ngắn. Đặt cache TTL không vượt quá thời gian còn lại của token và policy thu hồi.
+When the original refresh token or session is revoked, exchanged tokens may remain valid until their expiration if the Authorization Server and Resource Server lack linked revocation mechanisms. Decide how to propagate revocation status: introspection, token family linkage, denylist, authorization versioning, or short lifetimes. Set cache TTL no longer than the token's remaining lifetime and revocation policy.
 
-## 10. Vận hành khi Authorization Server không khả dụng
+## 10. Operating when the Authorization Server is unavailable
 
-Relay không cần gọi Token Exchange Endpoint trong đường đi của mỗi request, nên có thể giảm dependency vào Authorization Server ở thời điểm gọi downstream. Tuy vậy, Resource Server vẫn cần xác minh token theo cơ chế của nó: JWT offline validation có thể tiếp tục khi JWKS đã cache hợp lệ, trong khi opaque token introspection có thể phụ thuộc Authorization Server.
+Relay does not need to call the Token Exchange Endpoint on every request path, which can reduce runtime dependence on the Authorization Server during downstream calls. Nevertheless, Resource Servers still need to verify tokens per their mechanism: offline JWT validation can continue when JWKS is validly cached, whereas opaque token introspection may depend on the Authorization Server.
 
-Token exchange phụ thuộc Authorization Server khi cần token mới. Khi endpoint exchange lỗi:
+Token exchange depends on the Authorization Server when a new token is needed. When the exchange endpoint fails:
 
-- Không tự fallback sang relay nếu token ban đầu không có audience hoặc scope phù hợp.
-- Có thể dùng exchanged token còn hiệu lực trong cache nếu cache key và policy vẫn hợp lệ.
-- Trả lỗi tạm thời khi không thể lấy token phù hợp; không cấp quyền rộng hơn để duy trì availability.
-- Dùng timeout, circuit breaker và bulkhead cho exchange call.
-- Quan sát exchange latency, failure rate, cache hit ratio và số token còn lại trong cache.
+- Do not automatically fall back to relay if the original token lacks the appropriate audience or scope.
+- Valid exchanged tokens already in cache can be used if the cache key and policy remain valid.
+- Return a temporary error when an appropriate token cannot be obtained; never grant broader permissions to maintain availability.
+- Use timeouts, circuit breakers, and bulkheads for exchange calls.
+- Monitor exchange latency, failure rates, cache hit ratios, and remaining cached tokens.
 
-Nếu thiết kế cho phép fallback relay, điều kiện fallback phải được xác định trước, ví dụ token ban đầu đã được cấp cho downstream và có quyền tương đương. Không quyết định fallback chỉ vì exchange endpoint đang lỗi.
+If the design permits relay fallback, fallback conditions must be pre-defined—for example, the original token was already issued for the downstream with equivalent permissions. Never decide to fall back just because the exchange endpoint is failing.
 
-## 11. Kiểm thử quyết định relay/exchange
+## 11. Testing relay/exchange decisions
 
-Một test suite cần kiểm tra cả đường cho phép và đường từ chối:
+A test suite must verify both allow and deny paths:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Relay token có audience và scope đúng cho API đích | API đích xác minh token và xử lý theo quyền |
-| Relay token chỉ có audience của service trung gian | API đích từ chối, thường là `401 invalid_token` |
-| Relay ID token hoặc refresh token đến API | Từ chối |
-| Token exchange với subject token hợp lệ, actor được phép, audience và scope hợp lệ | Authorization Server cấp token đích đúng policy |
-| Exchange yêu cầu audience ngoài danh sách được phép | Từ chối |
-| Exchange yêu cầu scope rộng hơn quyền subject/actor | Từ chối hoặc chỉ cấp tập con theo policy |
-| Subject token hết hạn hoặc bị thu hồi | Exchange bị từ chối |
-| Actor token/client không được phép exchange | Từ chối |
-| Subject thuộc tenant A nhưng request xin token cho tenant B | Từ chối nếu không có delegation hợp lệ |
-| Exchanged token được gửi tới API sai audience | API từ chối |
-| Cache key bỏ qua subject hoặc tenant | Test phải phát hiện token của principal khác bị tái sử dụng |
-| Authorization Server unavailable và relay token không phù hợp | Không fallback sang token rộng; trả lỗi tạm thời |
-| Token được revoke sau exchange | Kiểm tra propagation/revoke behavior theo policy |
+| Relay token with right audience and scope for target API | Target API verifies token and processes per permissions |
+| Relay token having only intermediary service's audience | Target API rejects, typically `401 invalid_token` |
+| Relay ID token or refresh token to API | Rejected |
+| Token exchange with valid subject token, allowed actor, valid audience and scope | Authorization Server issues target token per policy |
+| Exchange requesting audience outside allowlist | Rejected |
+| Exchange requesting scope broader than subject/actor rights | Rejected or grants only allowed subset per policy |
+| Subject token expired or revoked | Exchange rejected |
+| Actor token/client not permitted to exchange | Rejected |
+| Subject belongs to tenant A but request asks token for tenant B | Rejected without valid delegation |
+| Exchanged token sent to API with wrong audience | API rejects |
+| Cache key omits subject or tenant | Test must catch another principal's token being reused |
+| Authorization Server unavailable and relay token unsuitable | No fallback to broad token; return temporary error |
+| Token revoked after exchange | Verify propagation/revocation behavior per policy |
 
-Integration test nên xác minh:
+Integration tests should verify:
 
-1. Token đầu vào được xác thực trước khi relay hoặc exchange.
-2. Token exchange request được xác thực client và gửi qua HTTPS.
-3. Authorization Server thực thi audience/scope/delegation policy.
-4. Service đích xác minh token mới như một Resource Server độc lập.
-5. Log, trace và error response không làm lộ token.
+1. Incoming tokens are authenticated before relay or exchange.
+2. Token exchange requests authenticate the client and are sent over HTTPS.
+3. The Authorization Server enforces audience/scope/delegation policies.
+4. The target service verifies the new token as an independent Resource Server.
+5. Logs, traces, and error responses do not leak tokens.
 
-## 12. Checklist quyết định kiến trúc
+## 12. Architecture decision checklist
 
-- [ ] Đã xác định subject, actor, OAuth client và resource server ở từng hop.
-- [ ] Token relay chỉ dùng access token dành cho đúng downstream audience.
-- [ ] Scope của token relay vừa đủ cho tất cả service nhận token.
-- [ ] Không relay ID token, refresh token hoặc authorization code.
-- [ ] Token exchange endpoint xác thực client/actor và kiểm tra delegation.
-- [ ] Audience/resource và scope của exchanged token bị giới hạn theo policy.
-- [ ] Không tin subject, actor, tenant hoặc role do request tự khai.
-- [ ] Token mới có lifetime phù hợp và không rộng hơn quyền cần thiết.
-- [ ] Cache key phân biệt subject, actor, audience, scope và tenant khi có.
-- [ ] Có chính sách revoke/propagation cho exchanged token.
-- [ ] Có timeout, circuit breaker và hành vi rõ ràng khi Authorization Server lỗi.
-- [ ] Không fallback sang relay nếu token ban đầu không phù hợp.
-- [ ] Có audit event cho subject, actor, client, audience, scope và quyết định exchange.
-- [ ] Không log raw token hoặc Authorization header.
-- [ ] Có integration test cho audience mismatch, scope escalation, tenant mismatch và token replay.
+- [ ] Identified subject, actor, OAuth client, and resource server at each hop.
+- [ ] Token relay uses only access tokens intended for the right downstream audience.
+- [ ] Relayed token scopes are just sufficient for all services receiving the token.
+- [ ] Never relay ID tokens, refresh tokens, or authorization codes.
+- [ ] Token exchange endpoint authenticates clients/actors and checks delegation.
+- [ ] Audience/resource and scope of exchanged tokens are constrained by policy.
+- [ ] Never trust self-asserted subject, actor, tenant, or role from requests.
+- [ ] New tokens have appropriate lifetimes and no broader permissions than needed.
+- [ ] Cache keys distinguish subject, actor, audience, scope, and tenant where applicable.
+- [ ] Revocation/propagation policy exists for exchanged tokens.
+- [ ] Timeouts, circuit breakers, and clear behavior exist when Authorization Server fails.
+- [ ] No fallback to relay if the original token is unsuitable.
+- [ ] Audit events capture subject, actor, client, audience, scope, and exchange decision.
+- [ ] Raw tokens or Authorization headers are never logged.
+- [ ] Integration tests cover audience mismatch, scope escalation, tenant mismatch, and token replay.
 
-## 13. Tình huống tổng hợp
+## 13. Synthesis scenario
 
-`orders-api` nhận access token có `aud=orders-api` và `scope=orders:read`. Khi cần lấy tồn kho, service gọi `inventory-api`. Token ban đầu không có audience của inventory.
+`orders-api` receives an access token with `aud=orders-api` and `scope=orders:read`. When it needs stock data, the service calls `inventory-api`. The initial token lacks inventory's audience.
 
-**Không được relay token đó như thể inventory đã được cấp quyền.** Có hai hướng thiết kế:
+**Do not relay that token as if inventory were already authorized.** There are two design paths:
 
-1. Thay đổi authorization request ban đầu để issuer cấp token có audience và scope phù hợp cho cả hai resource, nếu mô hình trust và quyền cho phép; khi đó relay có thể đáp ứng.
-2. Dùng Token Exchange: `orders-api` xác thực với Authorization Server, gửi subject token và actor context, yêu cầu audience `inventory-api` cùng scope `inventory:read`. Authorization Server xác minh user được đọc tồn kho trong tenant tương ứng và `orders-api` được phép acting thay mặt user. Token mới chỉ cấp quyền đã duyệt.
+1. Modify the initial authorization request so the issuer grants a token with appropriate audience and scope for both resources, if the trust model and permissions permit; relay can then work.
+2. Use Token Exchange: `orders-api` authenticates to the Authorization Server, submits the subject token and actor context, and requests audience `inventory-api` with scope `inventory:read`. The Authorization Server verifies that the user may read inventory in that tenant and `orders-api` is permitted to act on the user's behalf. The new token grants only the approved permissions.
 
-Nếu inventory chỉ cần biết `orders-api` đang gọi như một workload và không cần user context, có thể dùng Client Credentials với scope workload phù hợp. Lựa chọn phụ thuộc vào việc API đích cần ủy quyền theo user, theo service hay cả hai.
+If inventory only needs to know `orders-api` is calling as a workload and needs no user context, Client Credentials with appropriate workload scope can be used. The choice depends on whether the target API requires authorization by user, by service, or both.
 
-**Điều cần nhớ:** relay giữ nguyên token nên chỉ đúng khi token ban đầu đã dành cho downstream và quyền vừa đủ. Token exchange tạo token mới nên phù hợp khi cần đổi audience, thu hẹp scope hoặc biểu đạt delegation/actor. Quyết định phải xuất phát từ trust boundary, quyền thực tế và policy của Authorization Server.
+**Key takeaway:** relay preserves the token, so it is valid only when the original token already targets downstream with just-enough permissions. Token exchange mints a new token, so it fits when changing audience, narrowing scope, or expressing delegation/actor is required. Decisions must stem from trust boundaries, actual permissions, and Authorization Server policy.
 
-## 14. Tài liệu chuẩn tham khảo
+## 14. Standard reference documents
 
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693.html): subject token, actor token, requested token type, audience và token exchange grant.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707.html): chỉ định resource đích khi xin access token.
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): cách sử dụng và bảo vệ Bearer access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): khuyến nghị bảo mật OAuth 2.0 hiện đại.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): profile xác minh JWT access token tại Resource Server.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693.html): subject token, actor token, requested token type, audience, and token exchange grant.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707.html): specifying target resources when requesting access tokens.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): usage and protection of Bearer access tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): modern OAuth 2.0 security recommendations.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): profile for verifying JWT access tokens at Resource Servers.

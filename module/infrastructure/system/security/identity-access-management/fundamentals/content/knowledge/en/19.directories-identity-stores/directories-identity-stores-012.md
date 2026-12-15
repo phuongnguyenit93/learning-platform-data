@@ -1,323 +1,323 @@
 # Identity store availability
 
-## 1. Khả dụng của kho danh tính là khả dụng cho thao tác nào?
+## 1. Identity store availability is availability for which operations?
 
-Một nền tảng học tập có thể vẫn mở được trang chủ trong khi học viên không đăng nhập được, giảng viên không tải được nhóm quyền và quản trị viên không đình chỉ được tài khoản. Nói “hệ thống vẫn chạy” chưa mô tả đúng tình trạng IAM.
+A learning platform may still load its homepage while learners cannot log in, instructors cannot load permission groups, and administrators cannot suspend accounts. Saying "the system is still running" does not accurately describe IAM status.
 
-**Identity store availability** là khả năng cung cấp dữ liệu và thao tác liên quan đến danh tính khi hệ thống cần, trong thời gian và với các điều kiện đúng đắn đã xác định.
+**Identity store availability** is the ability to provide identity-related data and operations when the system needs them, within defined time bounds and correctness conditions.
 
-Một kho danh tính trả lời nhanh nhưng trả quyền đã bị thu hồi từ lâu không đáp ứng yêu cầu của một hành động cần quyền hiện hành. Ngược lại, một lần từ chối mật khẩu sai đúng chính sách không phải sự cố khả dụng chỉ vì người dùng không đăng nhập thành công.
+An identity store that answers fast yet returns permissions revoked long ago fails the requirements of an action needing current permissions. Conversely, rejecting a wrong password per policy is not an availability incident just because the user failed to log in.
 
-Trong bài này, identity store có thể là directory, database tài khoản hoặc dịch vụ cung cấp trạng thái danh tính. Không giả định mọi kho đều có cùng giao thức, mô hình replication hoặc cơ chế failover.
+In this lesson, an identity store can be a directory, an account database, or a service providing identity status. Do not assume every store has the same protocol, replication model, or failover mechanism.
 
-Mục tiêu là thiết kế khả dụng có phạm vi: biết đường nào cần dữ liệu hiện hành, đường nào có thể tiếp tục bằng bằng chứng còn hiệu lực, khi nào phải dừng và làm sao khôi phục mà không làm sống lại quyền đã thu hồi.
+The goal is scoped availability design: knowing which paths need current data, which paths can proceed with still-valid evidence, when to stop, and how to recover without resurrecting revoked permissions.
 
-## 2. Phân biệt những dữ liệu thường bị gọi chung là identity store
+## 2. Distinguishing data types often lumped together as "identity store"
 
-| Loại dữ liệu | Ví dụ | Hậu quả khi không truy cập được |
+| Data type | Examples | Consequence when unreachable |
 | --- | --- | --- |
-| Hồ sơ | Tên hiển thị, ngôn ngữ | Có thể hiển thị nhãn dự phòng hoặc dữ liệu đã cache theo chính sách |
-| Liên kết danh tính | Mapping issuer/subject về tài khoản nội bộ | Có thể không nhận diện được đúng tài khoản đăng nhập |
-| Credential và trạng thái xác thực | Dữ liệu verifier hoặc binding authenticator | Không hoàn thành được một số luồng xác thực |
-| Trạng thái tài khoản | Active, disabled, deleted | Không biết yêu cầu hiện tại còn được phép tiếp tục không |
-| Membership và quyền | Tenant, nhóm, role, căn cứ cấp quyền | Không đánh giá được hoặc chỉ có dữ liệu cũ để đánh giá |
-| Phiên và thu hồi | Session, grant, mốc vô hiệu hóa | Có thể không xác minh được hiệu lực hiện tại |
-| Bằng chứng và assurance | Kết quả proofing, ngữ cảnh xác thực | Không đủ căn cứ cho hành động có yêu cầu riêng |
+| Profile | Display name, language | Can display fallback labels or cached data per policy |
+| Identity link | Issuer/subject mapping to internal account | May fail to recognize the right login account |
+| Credentials and auth status | Verifier data or authenticator bindings | Cannot complete certain authentication flows |
+| Account status | Active, disabled, deleted | Unknown whether current request may proceed |
+| Membership and permissions | Tenants, groups, roles, grant basis | Cannot evaluate or have only stale data to evaluate |
+| Sessions and revocations | Sessions, grants, invalidation markers | May fail to verify current validity |
+| Evidence and assurance | Proofing results, authentication context | Insufficient basis for actions with specific requirements |
 
-Những dữ liệu này có thể ở nhiều thành phần khác nhau. Bổ sung một replica cho database user không tự làm dịch vụ MFA, DNS, kho khóa ký hay session store sẵn sàng.
+These data types can sit across multiple components. Adding a replica to the user database does not automatically make MFA services, DNS, signing key stores, or session stores available.
 
-Cũng cần phân biệt kho danh tính với nguồn có thẩm quyền. HR có thể tạm dừng mà user store vẫn phục vụ đăng nhập; điều còn thiếu là cập nhật nhân sự mới. Nhưng nếu một nguồn bắt buộc phải được hỏi ở mỗi lần đăng nhập, sự cố của nó nằm trực tiếp trên đường phục vụ người dùng.
+One must also distinguish the identity store from authoritative sources. HR can pause temporarily while the user store keeps serving logins; what is missing is new HR updates. Yet if a source must be queried on every login, its outage sits directly on the user serving path.
 
-Không gọi mọi dữ liệu cũ là “cache vô hại”. Tên hiển thị cũ và trạng thái đình chỉ cũ có hậu quả khác nhau.
+Do not call all stale data "harmless cache." A stale display name and a stale suspension status carry different consequences.
 
-## 3. Đo khả dụng theo hành vi người dùng và kết quả đúng
+## 3. Measuring availability by user behavior and accurate outcomes
 
-### 3.1. SLI, SLO và độ trễ
+### 3.1. SLIs, SLOs, and latency
 
-SLI là chỉ báo định lượng mức dịch vụ; SLO là mục tiêu cho chỉ báo đó. Availability thường được đo từ các request hợp lệ được xử lý đúng, còn latency cho biết thời gian đáp ứng. [Google SRE — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/).
+An SLI is a quantitative indicator of service level; an SLO is the target for that indicator. Availability is typically measured from valid requests handled properly, while latency indicates response time. [Google SRE — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/).
 
-Đối với IAM, nên định nghĩa rõ thao tác và thế nào là một kết quả tốt. Ví dụ minh họa:
+For IAM, clearly define the operation and what constitutes a good outcome. Illustrative example:
 
 ```text
-Thao tác:
-  kiểm tra trạng thái tài khoản cho một request hợp lệ.
+Operation:
+  check account status for a valid request.
 
-Kết quả tốt:
-  trả kết luận đúng theo hợp đồng dữ liệu trong ngân sách thời gian.
+Good outcome:
+  return accurate conclusion per data contract within time budget.
 
-Kết quả hợp lệ:
-  tài khoản đang hoạt động;
-  tài khoản bị đình chỉ;
-  không tồn tại, nếu nguồn xác nhận có thẩm quyền.
+Valid conclusions:
+  account active;
+  account suspended;
+  non-existent, if source confirms authoritatively.
 
-Lỗi dịch vụ:
-  timeout, lỗi nội bộ hoặc không xác định được kết quả cần thiết.
+Service error:
+  timeout, internal error, or unable to determine required conclusion.
 ```
 
-Một kết luận `DISABLED` đúng vẫn có thể là thao tác kiểm tra thành công. Một response HTTP 200 nhưng không có kết luận đáng tin không nên được tính như đã phục vụ đúng.
+An accurate `DISABLED` conclusion can still be a successful check operation. An HTTP 200 response lacking a trustworthy conclusion should not be counted as served properly.
 
-### 3.2. Tách các đường phục vụ
+### 3.2. Separating serving paths
 
-Các SLI hữu ích có thể gồm:
+Useful SLIs may include:
 
-- Độ trễ và tỷ lệ lỗi của đăng nhập mới.
-- Độ trễ tra cứu mapping danh tính.
-- Khả năng kiểm tra phiên hiện có.
-- Khả năng ghi hoặc đọc trạng thái thu hồi.
-- Khả năng cập nhật membership.
-- Độ trễ từ lúc gỡ quyền đến lúc quyền hết tác dụng.
-- Khả năng thực hiện thao tác quản trị khẩn cấp.
+- Latency and error rate of new logins.
+- Identity mapping lookup latency.
+- Ability to verify existing sessions.
+- Ability to write or read revocation state.
+- Ability to update memberships.
+- Latency from removing permissions until permissions cease taking effect.
+- Ability to execute emergency administrative operations.
 
-Không lấy tỷ lệ đọc hồ sơ thành công để che việc mọi request đăng nhập đang timeout. Cũng không loại các request bị load shedding khỏi số liệu chỉ để availability trông đẹp hơn nếu người dùng hợp lệ thực sự không được phục vụ.
+Do not use profile-read success rates to mask all login requests timing out. Also do not exclude load-shed requests from metrics just to make availability look better when legitimate users are genuinely unserved.
 
-### 3.3. Error budget phải có đơn vị
+### 3.3. Error budgets must have units
 
-Một SLO minh họa là 99,9% trong cửa sổ 30 ngày. Nếu tính theo thời gian, phần không khả dụng tương ứng 0,1% × 30 ngày, tức 43,2 phút.
+An illustrative SLO is 99.9% over a 30-day window. If calculated by time, the unavailability allowance equals 0.1% × 30 days, or 43.2 minutes.
 
-Nếu SLI tính theo request, error budget là số request lỗi được phép trong tổng request đủ điều kiện, không tự chuyển thành cùng một số phút. Một đợt lỗi ngắn ở giờ cao điểm có thể tiêu tốn nhiều request hơn một đợt dài lúc ít tải.
+If the SLI is request-based, the error budget is the count of failed requests allowed out of total eligible requests, which does not automatically translate to the same number of minutes. A brief burst of errors during peak hours can burn more requests than a longer outage during low load.
 
-Các con số ở đây dùng để minh họa cách tính, không phải mục tiêu bắt buộc cho mọi hệ thống IAM.
+These numbers illustrate calculation methods, not mandatory targets for every IAM system.
 
-Ngoài tỷ lệ và độ trễ, cần giữ các chỉ báo tính đúng đắn, độ mới và thu hồi. “Không có outage” không phải kết luận phù hợp nếu hệ thống vẫn cho user đã bị đình chỉ tiếp tục có quyền ngoài giới hạn cam kết.
+Beyond rates and latency, retain indicators for correctness, freshness, and revocation. "Zero outages" is not an appropriate conclusion if the system lets suspended users keep permissions past committed limits.
 
-## 4. Vẽ dependency thực sự trước khi thêm máy chủ
+## 4. Map real dependencies before adding servers
 
-Một luồng đăng nhập có thể phụ thuộc vào:
+A login flow may depend on:
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> E["Cổng ứng dụng"]
-    E --> I["Dịch vụ xác thực"]
+    U["User"] --> E["Application portal"]
+    E --> I["Authentication service"]
     I --> D["Identity store"]
-    I --> M["MFA hoặc nguồn xác thực ngoài"]
-    I --> K["Khóa và dịch vụ ký"]
+    I --> M["MFA or external auth source"]
+    I --> K["Keys and signing service"]
     I --> S["Session / grant store"]
-    D --> N["DNS, mạng và trust"]
+    D --> N["DNS, network, and trust"]
 ```
 
-Đây là sơ đồ logic. Những dependency dùng chung như secret manager, nguồn thời gian hoặc hạ tầng lưu trữ cũng cần được xét theo triển khai.
+This is a logical diagram. Shared dependencies such as secret managers, time sources, or storage infrastructure must also be considered per deployment.
 
-Hai instance identity service cùng truy cập một database, một endpoint DNS và một credential bị rotation sai vẫn có thể lỗi đồng thời. Số lượng process không thể hiện hết khả năng chịu lỗi.
+Two identity service instances accessing one database, one DNS endpoint, and one mis-rotated credential can still fail simultaneously. Process count does not capture full fault tolerance.
 
-Nếu một đường yêu cầu mọi dependency cùng thành công, availability đầu cuối phụ thuộc toàn chuỗi. Trong mô hình đơn giản với các thành phần độc lập và cùng cửa sổ đo, có thể ước lượng bằng tích các xác suất thành công. Điều kiện độc lập hiếm khi đúng hoàn toàn khi các thành phần chung mạng, vùng lỗi hoặc cấu hình.
+If a path requires all dependencies to succeed together, end-to-end availability depends on the entire chain. In a simple model with independent components and the same measurement window, one can estimate using the product of success probabilities. Independence rarely holds completely when components share networks, failure zones, or configuration.
 
-Không dùng công thức lý tưởng để kết luận chắc chắn kiến trúc đã đạt SLO. Cần đo đường phục vụ và kiểm tra các lỗi có nguyên nhân chung.
+Do not use an ideal formula to conclude the architecture is guaranteed to meet its SLO. Measure real serving paths and examine common-cause failures.
 
-Các câu hỏi cần trả lời gồm: lỗi nào làm mất toàn bộ tenant, lỗi nào chỉ ảnh hưởng một vùng, thành phần nào được dùng chung, và đường quản trị có phụ thuộc đúng thành phần mà nó cần sửa không?
+Questions to answer include: which faults take out an entire tenant, which affect only one zone, which components are shared, and does the administrative path depend on the exact component it needs to repair?
 
-## 5. Những dạng lỗi thường gặp
+## 5. Common failure modes
 
-| Dạng lỗi | Ví dụ trong hệ thống danh tính |
+| Failure mode | Examples in identity systems |
 | --- | --- |
-| Lỗi process hoặc node | Dịch vụ bị dừng, cạn bộ nhớ |
-| Lỗi vùng hoặc mạng | Instance còn chạy nhưng client không tới được |
-| Quá tải | Pool kết nối, CPU hoặc hàng đợi bị chiếm hết |
-| Cấu hình | Base DN sai, endpoint sai, schema mapping không tương thích |
-| Trust và secret | Chứng thư hết hạn, truststore thiếu, service credential đổi chưa đồng bộ |
-| Dữ liệu hoặc index | Truy vấn chậm, index hỏng, migration gây khóa kéo dài |
-| Replication | Replica còn trả trạng thái cũ hoặc không theo kịp nguồn ghi |
-| Dependency | DNS, KMS, session store hoặc MFA không sẵn sàng |
-| Triển khai lỗi | Mọi node cùng nhận một phiên bản có lỗi |
-| Tác động độc hại | Dò credential, truy vấn tốn tài nguyên hoặc phá dữ liệu |
+| Process or node failure | Service stopped, out of memory |
+| Zone or network failure | Instance running yet clients cannot reach it |
+| Overload | Connection pools, CPU, or queues exhausted |
+| Configuration | Wrong base DN, wrong endpoint, incompatible schema mapping |
+| Trust and secrets | Expired certificates, missing truststore, unsynchronized service credential change |
+| Data or indexes | Slow queries, corrupted indexes, long-locking migrations |
+| Replication | Replicas returning stale state or unable to keep up with writer |
+| Dependencies | DNS, KMS, session store, or MFA unavailable |
+| Bad rollout | All nodes simultaneously receive a buggy version |
+| Malicious load | Credential stuffing, expensive queries, or data corruption |
 
-Một readiness endpoint chỉ trả “process còn sống” không chứng minh luồng danh tính hoạt động. Ngược lại, nếu mọi pod đều tự báo không ready chỉ vì một dependency dùng chung lỗi, hệ thống có thể mất luôn những chức năng còn có thể phục vụ.
+A readiness endpoint returning only "process alive" does not prove identity flows work. Conversely, if every pod marks itself unready just because one shared dependency fails, the system can lose functions it could still serve.
 
-Cần thiết kế health check theo vai trò của instance và khả năng phục vụ. Liveness chủ yếu giúp nhận biết process cần khởi động lại; readiness giúp quyết định instance có nhận loại tải phù hợp không. Không làm probe nặng đến mức chính nó gây thêm tải cho store.
+Design health checks around instance role and serving capability. Liveness mainly detects processes needing restarts; readiness helps decide whether an instance should take suitable traffic. Avoid making probes so heavy that they overload the store themselves.
 
-Một probe đăng nhập thử bằng tài khoản riêng có thể đo đường thực, nhưng phải giới hạn tần suất, bảo vệ secret và tránh tạo tác dụng phụ như khóa tài khoản hoặc gửi MFA liên tục.
+A synthetic login probe using a dedicated account can test the real path, yet must limit frequency, protect secrets, and avoid side effects like locking accounts or spamming MFA.
 
-## 6. Replication, failover và trạng thái danh tính
+## 6. Replication, failover, and identity state
 
-### 6.1. Nhiều bản sao không tự bảo đảm dữ liệu mới
+### 6.1. Multiple copies do not guarantee fresh data
 
-Replication giúp duy trì bản sao nhưng các chế độ có đánh đổi về độ trễ, khả năng mất dữ liệu và thời điểm đọc được thay đổi.
+Replication maintains copies, yet modes carry trade-offs in lag, potential data loss, and when changes become readable.
 
-Ví dụ, tài liệu PostgreSQL mô tả cửa sổ mất dữ liệu của log shipping bất đồng bộ khi primary hỏng trước khi dữ liệu được truyền đi. Không suy ra mọi standby đã có mọi commit của primary. [PostgreSQL — Log-Shipping Standby Servers](https://www.postgresql.org/docs/current/warm-standby.html).
+For example, PostgreSQL documentation describes the data-loss window of asynchronous log shipping when the primary fails before data is transmitted. Do not assume every standby already holds every primary commit. [PostgreSQL — Log-Shipping Standby Servers](https://www.postgresql.org/docs/current/warm-standby.html).
 
-Trong IAM, một thay đổi chưa đến replica có thể là:
+In IAM, changes that have not yet reached a replica may be:
 
 ```text
-Tài khoản đã bị đình chỉ.
-Một session đã bị thu hồi.
-Credential đã được thay.
-Một group đặc quyền đã bị gỡ.
+Account was suspended.
+A session was revoked.
+Credential was rotated.
+A privileged group was removed.
 ```
 
-Việc một replica trả lời được không đủ để chọn nó cho hành động yêu cầu trạng thái hiện hành.
+The fact that a replica can answer is insufficient to pick it for actions requiring current state.
 
-### 6.2. Tách khả dụng đọc và khả dụng ghi
+### 6.2. Separating read availability and write availability
 
-Một topology có thể tiếp tục đọc khi nguồn ghi lỗi nhưng chưa thể ghi thay đổi. Khi đó:
+A topology may continue reading when the write source fails while being unable to write changes. In that case:
 
-- Hiển thị một số hồ sơ có thể tiếp tục.
-- Cấp tài khoản mới có thể phải chờ hoặc thất bại rõ ràng.
-- Đổi credential không được báo thành công nếu chưa ghi bền theo hợp đồng.
-- Gỡ quyền cần một điểm thực thi có hiệu lực, không chỉ ghi vào hàng đợi.
-- Các request cần xác nhận trạng thái mới nhất có thể phải dừng.
+- Displaying some profiles can continue.
+- Provisioning new accounts may have to wait or fail clearly.
+- Changing credentials must not report success unless durably written per contract.
+- Removing permissions needs an effective enforcement point, not just writing to a queue.
+- Requests requiring latest-state confirmation may have to stop.
 
-Không biến response “đã nhận yêu cầu” thành “quyền đã bị thu hồi”. Nếu thao tác bất đồng bộ, cần trạng thái và tiêu chí hoàn tất có thể kiểm chứng.
+Do not turn a "request accepted" response into "permissions revoked." If operations are asynchronous, verifiable states and completion criteria are required.
 
-### 6.3. Failover cần kiểm soát quyền ghi
+### 6.3. Failover requires write-authority control
 
-Sau khi nghi primary lỗi, không tự cho mọi replica nhận ghi độc lập. Nếu hai phía cùng nhận thay đổi mà không có cơ chế phù hợp, trạng thái có thể phân kỳ: một phía khóa tài khoản, phía khác tiếp tục cấp credential hoặc quyền.
+When suspecting the primary failed, do not let every replica accept writes independently. If both sides accept changes without an appropriate mechanism, state can diverge: one side locks an account while another continues issuing credentials or permissions.
 
-Cơ chế bầu chọn, fencing và quản lý writer phụ thuộc sản phẩm. Cần đảm bảo writer cũ không tiếp tục được coi là có thẩm quyền sau khi writer mới được đưa vào phục vụ.
+Election, fencing, and writer-management mechanisms depend on the product. Ensure the old writer is no longer treated as authoritative once the new writer enters service.
 
-Cấu hình quorum hoặc số lượng node không tự chứng minh linearizability cho mọi loại thao tác. Phải hiểu hợp đồng của giao thức, dữ liệu được đọc và chính sách xử lý partition.
+Quorum configuration or node counts do not automatically prove linearizability for every operation type. Protocol contracts, read data, and partition-handling policies must be understood.
 
-### 6.4. Chuyển vùng vẫn phải đúng miền tin cậy
+### 6.4. Cross-region failover must preserve the right trust domain
 
-Một vùng dự phòng cần có dữ liệu, khóa, cấu hình tenant, trust và chính sách phù hợp. Chuyển sang endpoint bất kỳ trả lời nhanh hơn có thể làm sai nguồn danh tính.
+A standby region needs matching data, keys, tenant configs, trust, and policies. Switching to an arbitrary faster-responding endpoint can select the wrong identity source.
 
-Không failover một user chưa tìm thấy sang một directory khác rồi nhận người cùng email hoặc username như cùng tài khoản. Mapping vẫn cần namespace và định danh ổn định của nguồn.
+Do not fail over an unfound user to another directory and accept someone with the same email or username as the same account. Mapping still requires source namespaces and stable identifiers.
 
-## 7. RTO, RPO và khả năng khôi phục
+## 7. RTO, RPO, and recoverability
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 | --- | --- |
-| RTO — Recovery Time Objective | Cần khôi phục chức năng trong khoảng thời gian mục tiêu nào? |
-| RPO — Recovery Point Objective | Mức mất dữ liệu tối đa chấp nhận được tính theo thời điểm khôi phục là bao nhiêu? |
-| High availability | Khi một số thành phần lỗi, chức năng có thể tiếp tục theo hợp đồng nào? |
-| Disaster recovery | Khi môi trường hoặc dữ liệu gặp sự cố lớn, hệ thống được phục hồi ra sao? |
-| Durability | Dữ liệu đã được chấp nhận có được giữ bền theo cam kết không? |
+| RTO — Recovery Time Objective | Within what target duration must functions be restored? |
+| RPO — Recovery Point Objective | What is the maximum acceptable data loss measured by recovery point? |
+| High availability | When some components fail, under what contract can functions continue? |
+| Disaster recovery | When environment or data suffers major disruption, how is the system recovered? |
+| Durability | Is accepted data durably retained per commitments? |
 
-Replication không thay thế backup. Xóa nhầm hoặc ghi sai có thể được nhân bản sang mọi replica. Backup cũng không tự thay thế HA nếu việc restore mất nhiều thời gian hơn mục tiêu gián đoạn cho phép.
+Replication does not replace backups. Accidental deletions or bad writes can replicate to every replica. Backups also do not replace HA if restoring takes longer than permitted disruption targets.
 
-Một kế hoạch phục hồi identity store cần xét cả dữ liệu bảo mật: mapping, trạng thái đình chỉ, credential, session hoặc mốc thu hồi, khóa mã hóa cần để đọc dữ liệu và các phiên bản cấu hình liên quan.
+An identity store recovery plan must also account for security data: mappings, suspension states, credentials, sessions or revocation positions, encryption keys needed to read data, and related configuration versions.
 
-Đặc biệt, restore snapshot cũ có thể làm sống lại trạng thái `ACTIVE`, membership hoặc credential đã bị thu hồi sau snapshot. Khôi phục dữ liệu cần đi cùng đối soát các thay đổi bảo mật và quyết định về phiên, không chỉ làm dịch vụ database mở cổng trở lại.
+In particular, restoring an old snapshot can resurrect `ACTIVE` state, memberships, or credentials revoked after the snapshot. Data recovery must go hand in hand with reconciling security changes and session decisions, not just reopening database ports.
 
-Thử nghiệm restore phải xác nhận dữ liệu dùng được, quyền truy cập phù hợp và các thành phần phụ thuộc hoạt động; một file backup tồn tại chưa chứng minh RTO hoặc RPO đã đạt.
+Restore testing must verify data usability, appropriate access permissions, and working dependencies; an existing backup file does not prove RTO or RPO are achieved.
 
-## 8. Timeout, deadline và retry không làm tăng tải vô hạn
+## 8. Timeouts, deadlines, and retries without unbounded load
 
-Một identity store chậm có thể giữ nhiều thread và connection của dịch vụ gọi. Khi client retry đồng loạt, tải mới chồng lên tải chưa hoàn tất.
+A slow identity store can hold many threads and connections of calling services. When clients retry in unison, new load piles onto unfinished load.
 
-Timeout, backoff, jitter và tính an toàn khi retry cần được thiết kế cùng nhau; lỗi hoặc timeout không chứng minh thao tác trước chưa có tác dụng. [Amazon Builders’ Library — Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
+Timeouts, backoff, jitter, and retry safety must be designed together; errors or timeouts do not prove prior operations had no effect. [Amazon Builders' Library — Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
 
-Một ngân sách minh họa:
+An illustrative budget:
 
 ```text
-Deadline của request đăng nhập: 2 giây.
+Login request deadline: 2 seconds.
 
-Bên trong:
-  có ngân sách cho kết nối, TLS và đọc phản hồi;
-  còn thời gian cho xử lý ứng dụng;
-  retry, nếu được phép, phải nằm trong deadline còn lại.
+Inside:
+  budgets for connect, TLS, and reading response;
+  remaining time for application processing;
+  retries, if permitted, must fit within remaining deadline.
 ```
 
-Đặt timeout 2 giây ở cả ba tầng rồi mỗi tầng retry nhiều lần không bảo đảm request kết thúc trong 2 giây.
+Setting 2-second timeouts at all three layers and retrying multiple times at each layer does not guarantee the request finishes within 2 seconds.
 
-Cần phân loại thao tác:
+Operations must be classified:
 
-| Thao tác | Điều cần xét trước retry |
+| Operation | What to consider before retrying |
 | --- | --- |
-| Đọc hồ sơ | Có thể đọc lặp, nhưng vẫn có tải và yêu cầu độ mới |
-| Kiểm tra password | Có thể tác động bộ đếm thất bại hoặc chống dò |
-| Xác minh OTP dùng một lần | Kết quả có thể đã bị tiêu thụ |
-| Đổi password | Timeout có thể xảy ra sau khi thay đổi đã được áp dụng |
-| Thêm group hoặc cấp quyền | Cần cơ chế xử lý lặp và trạng thái hiện hành |
-| Refresh token có rotation | Request đầu có thể đã làm token cũ không còn dùng được |
+| Reading profile | Can re-read, yet still adds load and has freshness requirements |
+| Checking password | Can affect failure counters or anti-guessing controls |
+| Verifying one-time OTP | Outcome may already have been consumed |
+| Changing password | Timeout can happen after the change already applied |
+| Adding group or granting permission | Needs duplicate handling and current state checks |
+| Refresh token with rotation | First request may already have invalidated the old token |
 
-Không retry credential bị kết luận sai như một lỗi mạng. Không để frontend, gateway, service và SDK mỗi nơi tự retry mà không có ngân sách chung.
+Do not retry a credential rejected as invalid as if it were a network error. Do not let frontend, gateway, service, and SDK each retry independently without a shared budget.
 
-Các con số thời gian cần được chọn từ yêu cầu đường phục vụ và số liệu thực tế. Không sao chép một timeout mẫu rồi coi nó phù hợp với mọi directory, địa điểm và cơ chế xác thực.
+Time values must be chosen from serving-path requirements and real metrics. Do not copy a sample timeout and assume it fits every directory, location, and authentication mechanism.
 
-## 9. Cô lập lỗi và kiểm soát quá tải
+## 9. Fault isolation and overload control
 
-Một store đang chậm không nên được phép chiếm hết tài nguyên của mọi chức năng trong ứng dụng.
+A slow store should not be allowed to exhaust resources for every function in the application.
 
-Những cơ chế có thể dùng gồm:
+Mechanisms that can be used include:
 
-- Pool kết nối có giới hạn và thời gian chờ rõ ràng.
-- Giới hạn request đồng thời vào một dependency.
-- Hàng đợi có kích thước và deadline, tránh nhận nhiều việc hơn khả năng phục vụ.
-- Quota theo tenant hoặc nhóm client để một nguồn tải không làm mọi tenant mất dịch vụ.
-- Circuit breaker để tạm ngừng các lời gọi có xác suất thất bại cao khi dependency đang có sự cố.
-- Tách tải tương tác khỏi tác vụ batch hoặc đồng bộ lớn.
-- Giảm tải những việc không thiết yếu theo chính sách được xác định trước.
+- Bounded connection pools with explicit wait timeouts.
+- Concurrency limits per dependency.
+- Bounded-size, deadline-aware queues to avoid accepting more work than capacity allows.
+- Per-tenant or per-client-group quotas so one load source does not take down all tenants.
+- Circuit breakers to pause calls with high failure probability while a dependency is degraded.
+- Isolating interactive load from batch or large sync jobs.
+- Shedding non-essential work per predefined policy.
 
-Xử lý quá tải có thể bao gồm phục vụ chức năng giảm bớt hoặc từ chối một phần tải để bảo vệ hệ thống. [Google SRE — Handling Overload](https://sre.google/sre-book/handling-overload/).
+Overload handling can include serving degraded functionality or rejecting part of the load to protect the system. [Google SRE — Handling Overload](https://sre.google/sre-book/handling-overload/).
 
-Đối với IAM, “giảm bớt” không có nghĩa bỏ kiểm tra authorization hoặc MFA. Có thể tạm dừng đồng bộ ảnh đại diện, nhưng không vì store chậm mà cho phép cấp đặc quyền không có căn cứ.
+For IAM, "degrading" does not mean skipping authorization or MFA checks. You can pause avatar syncing, yet never grant unsubstantiated privileges just because the store is slow.
 
-Circuit breaker mở chỉ cho biết đường gọi đang được bảo vệ khỏi tải tiếp. Nó không chứng minh tài khoản hoạt động, user có quyền hoặc dependency chắc chắn đã chết. Tầng quyết định vẫn phải chọn kết quả đúng cho từng thao tác.
+An open circuit breaker only signals that the call path is being protected from further load. It does not prove the account is active, the user has permissions, or the dependency is definitely dead. The decision layer still must choose the right outcome for each operation.
 
-Khi dependency phục hồi, không dồn toàn bộ backlog và retry vào cùng lúc. Cần giới hạn tốc độ phục hồi, thử một phần tải và theo dõi độ trễ, pool và hàng đợi.
+When a dependency recovers, do not slam all backlogs and retries at once. Ramp recovery rates, probe partial load, and monitor latency, pools, and queues.
 
-Cũng cần giữ năng lực cho quản trị và thu hồi khẩn cấp. Nếu tác vụ xuất danh sách toàn bộ user dùng hết connection của mọi đường gọi, hệ thống có thể không còn tài nguyên để đình chỉ một tài khoản đang bị chiếm quyền.
+Capacity must also be reserved for emergency administration and revocation. If full-user-list exports consume every connection across all paths, the system may have no resources left to suspend a compromised account.
 
-## 10. Chế độ suy giảm có kiểm soát
+## 10. Controlled graceful degradation
 
-### 10.1. Phân biệt thiếu dữ liệu với một kết luận phủ định
+### 10.1. Distinguish missing data from a negative conclusion
 
 ```text
-Nguồn xác nhận:
-  tài khoản bị đình chỉ.
+Source confirms:
+  account is suspended.
 
-Nguồn không phản hồi:
-  chưa có kết luận mới từ nguồn.
+Source unresponsive:
+  no fresh conclusion from source yet.
 
-Nguồn xác nhận:
-  không có tài khoản trong phạm vi có thẩm quyền.
+Source confirms:
+  no account within authoritative scope.
 ```
 
-Ba trường hợp không được gộp thành một giá trị `null` rồi fallback giống nhau. Nếu nguồn hiện hành đã xác nhận `DISABLED`, không dùng cache `ACTIVE` để đảo ngược kết luận.
+Three cases must not collapse into one `null` value with identical fallback. If the current source confirmed `DISABLED`, do not use an `ACTIVE` cache to invert the conclusion.
 
-Một kết quả không tìm thấy cũng cần đúng ngữ nghĩa của adapter. Search directory thiếu quyền nhìn thấy hoặc bị giới hạn không phải một kết luận “không tồn tại” có thẩm quyền.
+A not-found result also requires exact adapter semantics. A directory search lacking visibility permissions or hitting size limits is not an authoritative "does not exist" conclusion.
 
-### 10.2. Ma trận theo hành động
+### 10.2. Per-action matrix
 
-| Hành động | Hành vi minh họa khi nguồn bắt buộc đang lỗi |
+| Action | Illustrative behavior when mandatory source is failing |
 | --- | --- |
-| Hiển thị tên trên trang đang mở | Dùng nhãn dự phòng hoặc cache hồ sơ theo quyền xem |
-| Đọc một chức năng đã có phiên | Chỉ tiếp tục nếu bằng chứng và chính sách cho phép trạng thái hiện có |
-| Đăng nhập mới cần verifier ở nguồn | Trả lỗi tạm thời khi chưa xác thực được |
-| Step-up bắt buộc | Không coi outage là đã hoàn thành step-up |
-| Đổi credential hoặc kênh recovery | Không ghi nhận thành công khi điều kiện và kết quả chưa xác định |
-| Cấp quyền quản trị | Không mặc định cho phép vì không đọc được policy hoặc trạng thái |
-| Thu hồi quyền | Ghi nhận đúng phần đã thực hiện và phần chưa có hiệu lực; áp dụng xử lý khẩn đã thiết kế |
+| Display name on an open page | Use fallback label or profile cache per view permissions |
+| Read a function with an existing session | Continue only if evidence and policy permit existing state |
+| New login needing source verifier | Return temporary error when unable to authenticate |
+| Mandatory step-up | Do not treat outage as completed step-up |
+| Change credentials or recovery channel | Do not record success when conditions and outcome are undetermined |
+| Grant administrative permissions | Do not allow by default because policies or states cannot be read |
+| Revoke permissions | Record accurately what executed vs. what has not taken effect; apply designed emergency handling |
 
-Ma trận là ví dụ ra quyết định, không phải một chính sách chung buộc mọi ứng dụng phải chấp nhận cùng mức stale data.
+The matrix is a decision-making example, not a universal policy forcing every application to accept the same level of stale data.
 
-### 10.3. Snapshot được chấp nhận phải có phạm vi
+### 10.3. Accepted snapshots must be scoped
 
-Một snapshot dùng cho quyết định truy cập có thể cần:
+A snapshot used for access decisions may require:
 
 ```text
-subject, tenant và context liên quan
-kết luận về trạng thái hoặc quyền cụ thể
-nguồn và phiên bản dữ liệu
-mốc xác nhận có ý nghĩa về độ mới
-phiên bản chính sách
-hạn sử dụng và điều kiện thu hồi
+subject, tenant, and relevant context
+specific status or permission conclusion
+data source and version
+meaningful freshness confirmation timestamp
+policy version
+expiration and revocation conditions
 ```
 
-Không lấy cache hồ sơ rồi suy ra user có mọi quyền trước đây. Không dùng cache của tenant A cho tenant B.
+Do not take a profile cache and infer the user retains all previous permissions. Do not use tenant A's cache for tenant B.
 
-Đặc biệt, `cachedAt` mới không có nghĩa dữ liệu nguồn mới. Copy một bản stale giữa hai tầng cache không được đặt lại tuổi bằng chứng. Độ trễ replica và độ trễ đồng bộ phải được tính vào yêu cầu độ mới theo hợp đồng.
+Specifically, a recent `cachedAt` does not mean fresh source data. Copying a stale entry across two cache tiers must not reset the evidence age. Replica lag and sync lag must be factored into freshness requirements per contract.
 
-### 10.4. Giữ đúng giới hạn của phiên
+### 10.4. Maintain exact session bounds
 
-Một phiên đang hợp lệ có thể giúp ứng dụng tiếp tục một số tương tác mà không xác thực lại ở mỗi request, nhưng vẫn có điều kiện kết thúc và tái xác thực. [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
+A valid session can let an application continue certain interactions without re-authenticating on every request, yet still has termination and re-authentication conditions. [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
 
-Không tự kéo dài hạn phiên hoặc token chỉ vì identity store đang lỗi. Khi phiên đã đến thời điểm cần tái xác thực, khả năng đọc một cache quyền cũ không thay yêu cầu tái xác thực.
+Do not automatically extend session or token lifetimes just because the identity store is down. Once a session reaches its re-authentication deadline, being able to read a stale permission cache does not replace the re-authentication requirement.
 
-Nếu hành động đòi thu hồi có hiệu lực tức thời hoặc trạng thái hiện hành không được phép stale, chế độ cache minh họa dưới đây không phù hợp. Chức năng ấy phải dùng đường kiểm tra đáp ứng yêu cầu hoặc dừng khi không có đủ căn cứ.
+If an action demands immediate revocation or prohibits stale current state, the bounded cache mode illustrated below is unsuitable. That function must use a check path meeting requirements or stop when lacking sufficient grounds.
 
-## 11. Java: quyết định đọc với snapshot có giới hạn
+## 11. Java: read decision with bounded snapshot
 
-Ví dụ dùng Java 17 trở lên và thư viện chuẩn. Chính sách giả định cho phép route `GET /me/progress` dùng snapshot được xác nhận tối đa 120 giây trước, khi nguồn tạm không truy cập được.
+The example uses Java 17+ and standard library only. A hypothetical policy permits route `GET /me/progress` to use a snapshot confirmed at most 120 seconds ago when the source is temporarily unreachable.
 
-Đây là lựa chọn có chủ đích của ví dụ, không phải mặc định an toàn cho mọi dữ liệu. Việc chấp nhận cửa sổ này phải được xác định trước; nó có nghĩa thay đổi chưa được nhận biết trong cửa sổ có thể chưa tác động tới quyết định.
+This is an intentional choice of the example, not a safe default for all data. Accepting this window must be defined upfront; it means changes not yet observed within the window might not yet affect decisions.
 
-Các tiền điều kiện:
+Preconditions:
 
-- `SessionEvidence` được server tạo từ phiên đã xác minh; client không được tự gửi `verified = true`.
-- `StateSnapshot` đến từ đường dữ liệu có thẩm quyền hoặc cache được bảo vệ.
-- `observedAt` giữ mốc xác nhận đúng nghĩa, không bị đặt lại khi sao chép cache.
-- Quyền `mayReadOwnProgress` chỉ nói về chức năng đọc dữ liệu của chính actor trong tenant đó.
-- Truy vấn tài nguyên sau quyết định vẫn dùng subject và tenant của server, không lấy owner tùy ý từ client.
+- `SessionEvidence` is created by the server from a verified session; clients cannot supply `verified = true`.
+- `StateSnapshot` comes from an authoritative data path or protected cache.
+- `observedAt` preserves the true confirmation timestamp, never reset when copying caches.
+- `mayReadOwnProgress` permission speaks only to reading the actor's own data in that tenant.
+- Resource queries after the decision still use the server's subject and tenant, not an arbitrary owner from the client.
 
 ```java
 import java.time.Duration;
@@ -464,7 +464,7 @@ public final class IdentityStoreAvailabilityDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Online: ALLOW
@@ -474,208 +474,208 @@ Disabled overrides active cache: DENY
 Not found does not use cache: DENY
 ```
 
-Chương trình minh họa quyết định của một route đã được định nghĩa, không triển khai client database, xác minh token hoặc cơ chế thu hồi phân tán.
+The program illustrates the decision logic of one defined route; it does not implement database clients, token verification, or distributed revocation mechanisms.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-1. `UNAVAILABLE` khác `NOT_FOUND` và khác một tài khoản đã bị đình chỉ.
-2. Một phản hồi nguồn hiện hành không hợp lệ hoặc không đủ dữ liệu không làm code tự quay lại cache tích cực để bỏ qua vấn đề.
-3. Độ mới được kiểm tra ở cả nhánh live và cache theo hợp đồng của ví dụ; một response vừa nhận nhưng mang mốc cũ vẫn bị từ chối sử dụng.
-4. Code không biết có thay đổi mới nào chưa tới snapshot. Giới hạn tuổi chỉ bảo vệ trong mô hình chấp nhận stale data đã nêu.
-5. Hết hạn phiên hoặc tới hạn tái xác thực không được vượt qua bằng cache.
-6. Không dùng hàm này cho đổi recovery, cấp role hay thao tác khác chỉ vì chúng có cùng subject.
+1. `UNAVAILABLE` differs from `NOT_FOUND` and differs from a suspended account.
+2. An invalid or incomplete current source response does not cause the code to fall back to a positive cache to ignore the issue.
+3. Freshness is checked on both the live and cache branches per the example's contract; a freshly received response carrying a stale timestamp is still rejected from use.
+4. The code does not know whether newer changes have not yet reached the snapshot. Age limits protect only within the stated stale-data acceptance model.
+5. Session expiration or re-authentication deadlines cannot be bypassed using caches.
+6. Do not reuse this function for changing recovery channels, granting roles, or other actions just because they share the same subject.
 
-Nếu chính sách yêu cầu biết chắc tài khoản chưa bị thu hồi tại thời điểm request, phải dùng cơ chế cho phép kiểm tra điều kiện đó. Một snapshot 30 giây tuổi vẫn không chứng minh không có thay đổi trong 30 giây vừa qua.
+If policy requires knowing for certain the account has not been revoked at request time, a mechanism enabling that condition check must be used. A 30-second-old snapshot still does not prove no change happened in the past 30 seconds.
 
-## 12. Quan sát được cả nguồn và chức năng suy giảm
+## 12. Observing both the source and degraded functionality
 
-Một hệ thống có thể phục vụ một số request từ cache trong khi origin đã lỗi. Cần giữ hai góc nhìn:
+A system can serve some requests from cache while the origin is failing. Keep two perspectives:
 
 ```text
-Khả dụng của chức năng:
-  người dùng có thực hiện được thao tác trong hợp đồng không?
+Functional availability:
+  can users perform the operation within contract?
 
-Sức khỏe của nguồn:
-  store đang phản hồi đúng, đủ mới và trong thời gian yêu cầu không?
+Source health:
+  is the store responding accurately, sufficiently fresh, and within required time?
 ```
 
-Nếu chỉ nhìn request thành công ở frontend, sự cố origin có thể bị che cho đến khi cache hết hạn cùng lúc.
+Looking only at frontend request successes can mask an origin outage until caches expire simultaneously.
 
-Những chỉ báo cần lựa chọn theo hệ thống gồm:
+Indicators to choose per system include:
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 | --- | --- |
-| Request | Tỷ lệ lỗi nguồn, timeout, độ trễ p95/p99 |
-| Tài nguyên | Connection đang dùng/chờ, thread, CPU, hàng đợi |
-| Replication | Lag, writer hiện tại, lỗi áp dụng thay đổi |
-| Dữ liệu bảo mật | Độ trễ thu hồi, trạng thái chưa đối soát |
-| Cache | Tuổi dữ liệu, tỷ lệ dùng fallback, số quyết định bị chặn vì stale |
-| Chế độ suy giảm | Tenant/chức năng bị ảnh hưởng, thời gian duy trì |
-| Phục hồi | Backlog, tốc độ xử lý, tỷ lệ lỗi khi đưa tải trở lại |
+| Requests | Source error rates, timeouts, p95/p99 latency |
+| Resources | Active/waiting connections, threads, CPU, queues |
+| Replication | Lag, current writer, change-apply errors |
+| Security data | Revocation latency, unreconciled state |
+| Cache | Data age, fallback usage rate, decisions blocked due to staleness |
+| Degraded mode | Affected tenants/functions, duration sustained |
+| Recovery | Backlog, processing speed, error rate as load returns |
 
-Tỷ lệ cache hit cao không chứng minh trạng thái bảo mật còn mới. HTTP response 2xx từ một endpoint health cũng không phản ánh toàn bộ luồng đăng nhập.
+High cache hit rates do not prove security state is fresh. HTTP 2xx responses from a health endpoint also do not reflect the entire login flow.
 
-Có thể kết hợp kiểm tra từ bên ngoài đường phục vụ với telemetry nội bộ. Synthetic request cần có tài khoản và dữ liệu riêng, giới hạn tải và tránh kích hoạt tác vụ nhạy cảm không cần thiết.
+External path checks can be combined with internal telemetry. Synthetic requests need dedicated accounts and data, bounded load, and avoidance of triggering unnecessary sensitive operations.
 
-Cảnh báo cần gắn với tác động và thời gian tiêu tốn error budget; đồng thời phải có cảnh báo riêng cho vi phạm tính đúng đắn như thu hồi quyền quá chậm. Không đợi tỷ lệ lỗi cao mới quan tâm đến việc một replica đang trả quyền cũ.
+Alerts must tie to impact and error-budget burn; simultaneously maintain separate alerts for correctness violations such as overly slow permission revocation. Do not wait for high error rates before caring that a replica is serving stale permissions.
 
-Log và trace có thể ghi nguồn, loại thao tác, nhóm kết quả, correlation ID, policy version và trạng thái dùng fallback. Không ghi password, token dùng được hoặc toàn bộ hồ sơ danh tính.
+Logs and traces can record source, operation type, result category, correlation ID, policy version, and fallback usage status. Do not log passwords, usable tokens, or full identity profiles.
 
-Cũng không đặt subject identifier làm nhãn metric cho mọi request nếu điều đó tạo số lượng series quá lớn hoặc làm lộ dữ liệu không cần thiết. Cần chọn độ chi tiết phù hợp với chẩn đoán và quyền truy cập telemetry.
+Also do not place subject identifiers as metric labels on every request if doing so causes excessive series cardinality or leaks unnecessary data. Choose granularity fitting diagnostics and telemetry access permissions.
 
-## 13. Khôi phục dịch vụ theo trạng thái đáng tin cậy
+## 13. Restoring service to a trustworthy state
 
-Khi store bắt đầu trả lời trở lại, chưa nên lập tức coi mọi thao tác đã trở về bình thường.
+When the store begins answering again, do not immediately treat all operations as back to normal.
 
-Một trình tự phục hồi minh họa:
+An illustrative recovery sequence:
 
-1. Xác định thành phần nào đã hỏng và nguồn dữ liệu nào đang có thẩm quyền.
-2. Xác nhận endpoint, trust, writer và trạng thái replication.
-3. Kiểm tra các thay đổi bảo mật quan trọng trong thời gian sự cố.
-4. Xác nhận cache, mapping và policy version còn tương thích.
-5. Đưa một phần tải trở lại và quan sát lỗi, độ trễ, pool.
-6. Xử lý backlog có giới hạn và bỏ qua tác vụ đã bị thay thế theo quy tắc nghiệp vụ.
-7. Đối soát các thao tác có kết quả chưa xác định.
-8. Chỉ đóng chế độ suy giảm khi các điều kiện hoàn tất đã đạt.
+1. Identify which component failed and which data source is currently authoritative.
+2. Confirm endpoints, trust, writer, and replication status.
+3. Review critical security changes during the outage.
+4. Confirm caches, mappings, and policy versions remain compatible.
+5. Restore partial load and observe errors, latency, and pools.
+6. Process backlogs in a bounded way and skip superseded tasks per business rules.
+7. Reconcile operations with undetermined outcomes.
+8. Close degraded mode only when completion criteria are met.
 
-Đối với một request đổi credential đã timeout, cần biết nó có được áp dụng chưa. Không tự ghi lại password cũ hoặc chạy lại lệnh thay đổi bằng snapshot trước sự cố để làm hệ thống “đồng nhất”.
+For a timed-out credential change request, find out whether it applied. Do not rewrite an old password or rerun a change command from a pre-outage snapshot just to make systems "consistent."
 
-Một tác vụ cấp group đã nằm trong hàng đợi từ trước không được thực thi nếu tài khoản nay đã bị đình chỉ và chính sách hiện hành không còn cho phép. Phục hồi backlog phải hiểu trạng thái và phiên bản hiện tại.
+A queued group-grant task must not execute if the account is now suspended and current policy no longer allows it. Backlog recovery must understand current states and versions.
 
-Nếu phát hiện khôi phục từ bản sao cũ, cần xem lại session, grant và các marker thu hồi liên quan. Khôi phục được bảng user nhưng thiếu dữ liệu kiểm soát phiên có thể làm đường phục vụ hoạt động với trạng thái không đúng.
+If recovery from an old backup copy is detected, review related sessions, grants, and revocation markers. Restoring the user table while missing session-control data can make serving paths operate with wrong state.
 
-Rollback deployment cũng cần tương thích dữ liệu. Không mặc định binary cũ có thể đọc mọi schema sau migration, hoặc rollback cấu hình sẽ tự hoàn tác những cập nhật danh tính đã thực hiện.
+Deployment rollbacks also require data compatibility. Do not assume old binaries can read every post-migration schema, or that rolling back config will automatically undo executed identity updates.
 
-## 14. Đường quản trị khẩn cấp và break-glass
+## 14. Emergency administration paths and break-glass
 
-Nếu quyền quản trị hệ thống identity chỉ có thể được cấp qua chính store đang lỗi, đội vận hành có thể mất khả năng phục hồi. Kiến trúc cần xem xét dependency của đường quản trị, không chỉ của user thường.
+If identity system administration permissions can only be granted through the very store that is failing, operations teams can lose the ability to recover. Architectures must inspect dependencies of the administrative path, not just regular users.
 
-Một cơ chế emergency access có thể được chuẩn bị trước với:
+An emergency access mechanism can be prepared in advance with:
 
-- Danh tính và phạm vi quản trị chuyên biệt, được bảo vệ phù hợp.
-- Giới hạn người được sử dụng và điều kiện kích hoạt.
-- Credential hoặc bằng chứng không phụ thuộc hoàn toàn vào thành phần cần sửa, nếu mô hình rủi ro cho phép.
-- Ghi nhận actor, thời gian, lý do và hành động.
-- Thời hạn, phê duyệt và đối soát sau sử dụng theo chính sách.
-- Kiểm tra định kỳ để biết cơ chế vẫn dùng được khi cần.
+- Dedicated administrative identities and scope, appropriately protected.
+- Limits on authorized users and activation conditions.
+- Credentials or evidence not completely dependent on the component needing repair, if risk models permit.
+- Recording of actor, timestamp, reason, and actions.
+- Time bounds, approvals, and post-use reconciliation per policy.
+- Periodic testing to verify the mechanism still works when needed.
 
-Đường này cần có quyền vừa đủ để phục hồi và cần bảo vệ khỏi bị dùng như đăng nhập quản trị thông thường. Không tạo một fallback vô điều kiện cho mọi user khi directory không trả lời.
+This path needs just enough permission to recover and must be protected from use as routine admin login. Do not create an unconditional fallback for every user when the directory stops answering.
 
-Không đưa password admin dùng chung vào ứng dụng rồi thử nó khi xác thực nguồn lỗi. Cách đó làm thay đổi hoàn toàn mô hình quyền kiểm soát tài khoản và biến outage thành điều kiện mở một đường truy cập mạnh.
+Do not embed a shared admin password into the application and try it when source authentication fails. That completely alters account control models and turns an outage into a condition opening a powerful access path.
 
-Nếu tổ chức chưa có cơ chế emergency access được chuẩn bị và phê duyệt, xử lý sự cố cần theo đường vận hành có thẩm quyền hiện hành. Một handler bắt exception trong code không phải nơi tự cấp quyền khẩn cấp.
+If the organization lacks a prepared, approved emergency access mechanism, incident response must follow existing authoritative operational channels. An exception-catching handler in code is not the place to self-grant emergency privileges.
 
-## 15. Ví dụ xuyên suốt: identity store lỗi trong giờ học
+## 15. End-to-end scenario: identity store outage during class hours
 
-Giả sử nền tảng đã xác định trước:
+Suppose the platform has predefined:
 
 ```text
-Nội dung công khai:
-  không cần tra cứu identity store theo từng lần đọc.
+Public content:
+  does not require identity store lookup per read.
 
-Route đọc tiến độ của chính mình:
-  cần phiên còn hợp lệ;
-  có thể dùng snapshot đủ điều kiện tối đa 120 giây.
+Read own progress route:
+  requires valid session;
+  may use eligible snapshot up to 120 seconds old.
 
-Đăng nhập mới:
-  cần hoàn tất xác thực với nguồn được cấu hình.
+New login:
+  requires completing authentication with configured source.
 
-Đổi recovery hoặc cấp đặc quyền:
-  cần các kiểm tra hiện hành và xác thực tương ứng;
-  không dùng fallback đọc tiến độ.
+Change recovery or grant privileges:
+  requires current checks and corresponding authentication;
+  never uses progress-read fallback.
 ```
 
-Timeline minh họa, các mốc dùng cùng một múi giờ:
+Illustrative timeline, timestamps in the same time zone:
 
-| Thời điểm | Sự kiện | Kết quả theo chính sách ví dụ |
+| Time | Event | Outcome per example policy |
 | --- | --- | --- |
-| 08:59:30 | Xác nhận snapshot đủ điều kiện cho S1 | Lưu mốc và scope, giữ nguyên tuổi khi copy cache |
-| 09:00:00 | Origin bắt đầu timeout | Mở xử lý sự cố và giới hạn tải dependency |
-| 09:00:30 | S1 đọc tiến độ bằng phiên còn hợp lệ | Có thể dùng snapshot 60 giây tuổi nếu mọi điều kiện khác đạt |
-| 09:00:40 | S1 muốn đổi recovery | Không dùng quyền fallback của route đọc để cho phép thay đổi |
-| 09:01:31 | S1 tiếp tục đọc, chưa có snapshot mới | Snapshot 121 giây tuổi không còn đáp ứng giới hạn |
-| 09:02:00 | Origin phục hồi và xác nhận S1 bị đình chỉ | Không dùng cache ACTIVE cũ để tiếp tục cho phép |
-| Sau phục hồi | Xử lý các request và tác vụ còn chờ | Kiểm tra trạng thái hiện tại, không tự thực hiện mọi việc cũ |
+| 08:59:30 | Eligible snapshot confirmed for S1 | Saves timestamp and scope, preserves age on cache copy |
+| 09:00:00 | Origin starts timing out | Opens incident handling and limits dependency load |
+| 09:00:30 | S1 reads progress via valid session | May use 60-second-old snapshot if all other conditions pass |
+| 09:00:40 | S1 attempts to change recovery | Cannot use read-route fallback permission to allow change |
+| 09:01:31 | S1 continues reading, no fresh snapshot | 121-second-old snapshot no longer meets limit |
+| 09:02:00 | Origin recovers and confirms S1 suspended | Does not use old ACTIVE cache to keep allowing access |
+| Post-recovery | Process pending requests and jobs | Checks current state, does not blindly execute all old items |
 
-Người chưa đăng nhập có thể vẫn xem nội dung công khai, trong khi đăng nhập mới tạm không hoàn tất. Người có phiên hợp lệ cũng không được kéo dài phiên vượt hạn hoặc dùng nó cho tác vụ cần step-up chưa thực hiện.
+Unauthenticated users can still view public content, while new logins temporarily fail to complete. Users with valid sessions also cannot extend sessions past limits or use them for actions requiring uncompleted step-up.
 
-Ví dụ cho thấy khả dụng có thể khác nhau theo chức năng. Việc công bố rõ trạng thái giúp người dùng hiểu thao tác nào tạm bị ảnh hưởng mà không nhận thông báo sai như “mật khẩu không đúng” cho lỗi nguồn.
+The example shows availability can differ by function. Communicating status clearly helps users understand which operations are temporarily affected without receiving misleading messages like "incorrect password" for a source error.
 
-## 16. Kiểm chứng khả năng chịu lỗi
+## 16. Verifying fault tolerance
 
-Thiết kế HA cần được kiểm chứng trong môi trường và phạm vi được phép. Những tình huống dưới đây là kế hoạch thử nghiệm minh họa, không phải thao tác đã chạy.
+HA designs must be verified in authorized environments and scopes. The scenarios below are illustrative test plans, not executed operations.
 
-| Tình huống thử | Điều cần quan sát |
+| Test scenario | What to observe |
 | --- | --- |
-| Một node dừng | Đường phục vụ có chuyển tiếp đúng và giữ đủ năng lực không? |
-| DNS hoặc routing lỗi | Các instance có thật sự độc lập hay cùng mất nguồn? |
-| Store phản hồi rất chậm | Deadline, pool và hàng đợi có giữ được giới hạn không? |
-| Tải login tăng mạnh | Có cô lập tenant và giữ đường quản trị cần thiết không? |
-| Replica stale | Hành động yêu cầu dữ liệu mới có bị chặn đúng không? |
-| Gỡ quyền trong lúc partition | Cửa sổ hiệu lực cũ có nằm trong chính sách không? |
-| Rotation credential/chứng thư | Các đường phục vụ có chuyển đổi được và phát hiện trust lỗi không? |
-| Backup restore | Mapping, trạng thái và dữ liệu thu hồi có được phục hồi đúng không? |
-| Origin trở lại | Retry và backlog có gây quá tải lần hai không? |
-| Kết quả ghi không xác định | Hệ thống có đối soát trước khi retry hoặc báo thành công không? |
+| One node stops | Does serving path fail over properly and keep sufficient capacity? |
+| DNS or routing failure | Are instances truly independent or do they lose the source together? |
+| Store responds very slowly | Do deadlines, pools, and queues hold their bounds? |
+| Login load spikes | Are tenants isolated and critical admin paths preserved? |
+| Stale replica | Are actions requiring fresh data properly blocked? |
+| Permission removed during partition | Does stale-effect window stay within policy? |
+| Credential/certificate rotation | Do serving paths switch cleanly and detect bad trust? |
+| Backup restore | Are mappings, statuses, and revocation data restored accurately? |
+| Origin returns | Do retries and backlogs cause a secondary overload? |
+| Undetermined write outcome | Does the system reconcile before retrying or reporting success? |
 
-Thử “node chết” chưa đủ nếu nguyên nhân thực tế có thể là cấu hình sai đồng loạt, thiếu trust anchor hoặc dữ liệu bị ghi nhầm. Cần bao phủ lỗi logic và lỗi dữ liệu bên cạnh lỗi máy chủ.
+Testing "node dead" is insufficient when real causes can be simultaneous misconfiguration, missing trust anchors, or bad data writes. Logic failures and data failures must be covered alongside server failures.
 
-Tiêu chí đạt nên là hành vi cụ thể: kết thúc trong deadline, không vượt quyền, không làm sống lại credential cũ, phục hồi đúng dữ liệu và đạt mục tiêu đã định. Việc dashboard trở lại màu xanh là một tín hiệu, chưa thay bằng chứng của các đường phục vụ.
+Pass criteria should be concrete behaviors: completing within deadlines, no privilege escalation, no resurrection of old credentials, accurate data recovery, and meeting defined objectives. A dashboard turning green is a signal, not yet proof across serving paths.
 
-## 17. Tình huống tự luyện
+## 17. Self-practice scenarios
 
-### Tình huống A: database user có ba replica nhưng login vẫn lỗi
+### Scenario A: user database has three replicas yet login still fails
 
-Nguồn MFA dùng chung không phản hồi.
+A shared MFA source stops responding.
 
-**Kết quả mong muốn:** phân tích toàn bộ dependency của đăng nhập. Ba replica không khắc phục một thành phần bắt buộc khác trên đường xác thực; không coi MFA lỗi là đã vượt qua yếu tố đó.
+**Expected outcome:** analyze all login dependencies. Three replicas do not fix another mandatory component on the authentication path; never treat MFA failures as having passed that factor.
 
-### Tình huống B: cache còn ACTIVE, nguồn trả DISABLED
+### Scenario B: cache still ACTIVE, source returns DISABLED
 
-Một request live xác nhận tài khoản đã bị đình chỉ, trong khi cache 20 giây tuổi còn ghi active.
+A live request confirms the account was suspended, while a 20-second-old cache still records active.
 
-**Kết quả mong muốn:** tôn trọng kết luận hiện hành. Không dùng fallback để làm ngược một kết quả phủ định đã được xác nhận.
+**Expected outcome:** respect the current conclusion. Never use fallback to override a confirmed negative result.
 
-### Tình huống C: cache còn hạn nhưng phiên hết hạn
+### Scenario C: cache still valid yet session expired
 
-Snapshot quyền mới được lấy, session đã đến hạn phải tái xác thực và nguồn đang lỗi.
+A fresh permission snapshot was fetched, the session reached its re-authentication deadline, and the source is failing.
 
-**Kết quả mong muốn:** cache không kéo dài session. Chuyển sang yêu cầu xác thực phù hợp hoặc báo chức năng tạm không thể tiếp tục theo luồng đã thiết kế.
+**Expected outcome:** caches do not extend sessions. Transition to an appropriate authentication prompt or report the function temporarily cannot continue per designed flow.
 
-### Tình huống D: replication làm mất một lệnh thu hồi
+### Scenario D: replication drops a revocation command
 
-Primary hỏng trước khi một thay đổi thu hồi đến bản sao được chọn phục hồi.
+Primary fails before a revocation change reaches the standby chosen for recovery.
 
-**Kết quả mong muốn:** xử lý theo RPO và quy trình đối soát dữ liệu bảo mật. Không tuyên bố tất cả session đã bị thu hồi chỉ vì một primary trước đó từng trả thành công.
+**Expected outcome:** handle per RPO and security data reconciliation procedures. Do not claim all sessions were revoked solely because a prior primary once returned success.
 
-### Tình huống E: timeout sau đổi password
+### Scenario E: timeout after password change
 
-Client không biết kết quả cuối cùng của lần đổi credential.
+The client does not know the final outcome of a credential change.
 
-**Kết quả mong muốn:** kiểm tra kết quả bằng cơ chế được thiết kế và giữ ràng buộc của yêu cầu. Không tự retry vô hạn hoặc khôi phục password cũ từ cache.
+**Expected outcome:** check outcome via designed mechanisms and preserve request constraints. Do not infinitely retry or restore the old password from cache.
 
-### Tình huống F: lỗi nguồn bị biến thành user không tồn tại
+### Scenario F: source error turned into non-existent user
 
-Adapter trả `null` cho cả timeout và không tìm thấy.
+The adapter returns `null` for both timeout and not found.
 
-**Kết quả mong muốn:** sửa hợp đồng kết quả để phân biệt không thể kết luận với kết luận phủ định có thẩm quyền. Tầng quyết định không nên bị buộc đoán trạng thái từ một giá trị mơ hồ.
+**Expected outcome:** fix the result contract to distinguish inconclusive from authoritative negative conclusions. Decision layers should not be forced to guess state from an ambiguous value.
 
-### Tình huống G: service phục hồi nhưng tiếp tục quá tải
+### Scenario G: service recovers yet stays overloaded
 
-Mọi client retry và backlog chạy đồng thời.
+All client retries and backlogs run simultaneously.
 
-**Kết quả mong muốn:** điều tiết tốc độ hồi phục, giới hạn concurrency và xử lý lặp an toàn. Khả năng mở kết nối trở lại không có nghĩa nguồn đủ sức nhận mọi tải bị dồn.
+**Expected outcome:** pace recovery rate, bound concurrency, and handle duplicates safely. Accepting new connections again does not mean the source has capacity for the entire queued backlog.
 
-### Tình huống H: snapshot được copy qua nhiều tầng
+### Scenario H: snapshot copied across multiple tiers
 
-Mỗi cache mới đặt lại `cachedAt`, khiến dữ liệu cũ trông luôn mới.
+Each new cache resets `cachedAt`, making stale data always appear fresh.
 
-**Kết quả mong muốn:** giữ mốc nguồn và ngữ nghĩa freshness xuyên suốt. Mốc lưu cục bộ có thể hữu ích cho vận hành nhưng không được thay mốc của bằng chứng mà policy dùng.
+**Expected outcome:** preserve source timestamp and freshness semantics end-to-end. Local storage timestamps can help operations, yet must not replace the timestamp of the evidence used by policy.
 
-## 18. Những quyết định cần chốt trong thiết kế
+## 18. Decisions to lock down in design
 
-Một thiết kế identity store availability cần xác định thao tác nào là thiết yếu, dependency nào bắt buộc, độ trễ nào được chấp nhận và dữ liệu phải mới đến mức nào.
+An identity store availability design must define which operations are essential, which dependencies are mandatory, what latency is acceptable, and how fresh data must be.
 
-Với từng dạng lỗi, phải biết đường phục vụ tiếp tục bằng căn cứ nào, khi nào trả lỗi tạm thời, khi nào yêu cầu xác thực lại và khi nào từ chối. Fallback chỉ có ý nghĩa khi phạm vi, tuổi dữ liệu và rủi ro của nó đã được định nghĩa.
+For each failure mode, know on what basis serving paths continue, when to return temporary errors, when to require re-authentication, and when to deny. Fallback is meaningful only when its scope, data age, and risks have been defined.
 
-Khả dụng còn bao gồm khả năng ghi thay đổi bảo mật, thu hồi quyền và phục hồi dữ liệu đúng. Một kho danh tính có nhiều node chỉ là một phần của giải pháp; mục tiêu cuối cùng là duy trì các hành vi IAM cần thiết với dữ liệu và quyền vẫn có căn cứ.
+Availability also includes the ability to write security changes, revoke permissions, and recover data accurately. An identity store with multiple nodes is only part of the solution; the ultimate goal is sustaining required IAM behaviors with grounded data and permissions.

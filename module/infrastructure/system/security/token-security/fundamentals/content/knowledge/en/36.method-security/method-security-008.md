@@ -1,56 +1,56 @@
-# Kiểm tra object ownership
+# Checking object ownership
 
-Khi một người dùng đã đăng nhập và có quyền gọi một API, họ vẫn chưa đương nhiên được phép thao tác trên mọi dữ liệu mà API đó quản lý. Hệ thống còn phải xác định người dùng có quyền trên **đúng đối tượng** được yêu cầu hay không. Kiểm tra quan hệ sở hữu đối tượng (*object ownership check*) là một cách phổ biến để thực hiện bước phân quyền này.
+Once a user has logged in and is permitted to call an API, they are not automatically allowed to operate on all data that the API manages. The system must also determine whether the user has permission on the **exact object** being requested. An *object ownership check* is a common way to perform this authorization step.
 
-Ví dụ, hai người dùng đều có scope `documents:read`. Người dùng A được đọc tài liệu của A; người dùng B được đọc tài liệu của B. Scope cho biết cả hai có thể thực hiện hành động đọc tài liệu, còn quan hệ sở hữu xác định tài liệu cụ thể nào mỗi người được đọc. Nếu chỉ kiểm tra đăng nhập hoặc scope, B có thể đổi `documentId` trong URL để thử đọc tài liệu của A. Đây là một dạng lỗi **Broken Object Level Authorization (BOLA)**, thường được khai thác thông qua IDOR (*Insecure Direct Object Reference*).
+For example, two users both have the `documents:read` scope. User A is allowed to read A's documents; User B is allowed to read B's documents. The scope indicates that both may perform the document-reading action, while ownership determines which specific documents each person may read. If only login status or scope is checked, B could swap `documentId` in the URL to try reading A's document. This is a form of **Broken Object Level Authorization (BOLA)**, often exploited through IDOR (*Insecure Direct Object Reference*).
 
-## 1. Object ownership nằm ở đâu trong mô hình bảo mật token?
+## 1. Where does object ownership fit in the token security model?
 
-Một quyết định phân quyền cho tài nguyên thường cần kết hợp danh tính, hành động và đối tượng:
+A resource authorization decision typically combines identity, action, and object:
 
-| Thành phần | Câu hỏi cần trả lời | Nguồn dữ liệu thường dùng |
+| Component | Question to answer | Common data source |
 |---|---|---|
-| Danh tính (*subject/actor*) | Ai đang gửi yêu cầu? | `sub` của access token đã được xác minh và ánh xạ sang tài khoản nội bộ |
-| Quyền hành động | Người đó có được đọc, sửa hay xóa loại tài nguyên này không? | `scope`, authority hoặc role |
-| Đối tượng (*resource*) | Yêu cầu đang nhắm tới bản ghi nào? | ID trong route hoặc tham số đã được kiểm tra định dạng |
-| Quan hệ sở hữu | Đối tượng có thuộc về người đó không? | Quan hệ hiện tại trong cơ sở dữ liệu hoặc dịch vụ quản lý quyền |
+| Identity (*subject/actor*) | Who is sending the request? | Verified access token `sub` mapped to an internal account |
+| Action permission | Is that person allowed to read, edit, or delete this resource type? | `scope`, authority, or role |
+| Object (*resource*) | Which record is the request targeting? | Format-validated ID from the route or parameter |
+| Ownership relationship | Does the object belong to that person? | Current relationship in the database or authorization service |
 
-JWT và opaque token cung cấp cách mang hoặc tra cứu thông tin xác thực khác nhau, nhưng cả hai đều phải tạo ra một danh tính đã được xác minh trước khi ứng dụng dùng danh tính đó để phân quyền. Với JWT, resource server kiểm tra chữ ký, issuer (`iss`), audience (`aud`), thời hạn (`exp`, `nbf`) và thuật toán được phép. Với opaque token, resource server thường kiểm tra trạng thái token qua introspection hoặc cơ chế xác minh tương ứng. Không được lấy payload JWT chỉ bằng cách decode rồi coi các claim là đáng tin cậy.
+JWTs and opaque tokens provide different ways of carrying or looking up credentials, but both must produce a verified identity before the application uses that identity for authorization. For JWTs, the resource server checks the signature, issuer (`iss`), audience (`aud`), expiration (`exp`, `nbf`), and allowed algorithms. For opaque tokens, the resource server typically checks token status via introspection or an equivalent verification mechanism. Never simply decode a JWT payload and treat its claims as trustworthy.
 
-Sau bước xác thực, `sub` nhận diện chủ thể của token. Ứng dụng nên ánh xạ cặp issuer và subject sang một ID tài khoản nội bộ ổn định nếu hệ thống có nhiều identity provider. Không nên dùng email hoặc tên hiển thị làm khóa sở hữu nếu các giá trị đó có thể thay đổi hoặc không duy nhất.
+After authentication, `sub` identifies the token's subject. The application should map the issuer and subject pair to a stable internal account ID if the system has multiple identity providers. Avoid using email or display name as an ownership key if those values can change or are not unique.
 
-`scope` và role biểu diễn quyền ở mức hành động hoặc nhóm chức năng. Chẳng hạn, `documents:read` cho biết chủ thể có thể yêu cầu đọc tài liệu. Nó không có nghĩa chủ thể được đọc mọi tài liệu trong hệ thống. Quyền sở hữu phải được kiểm tra riêng cho từng đối tượng. Với Spring Security Resource Server, scope thường được chuyển thành authority có tiền tố `SCOPE_`, ví dụ `SCOPE_documents:read`.
+`scope` and roles represent permissions at the action or functional-group level. For instance, `documents:read` indicates the subject may request to read documents. It does not mean the subject may read every document in the system. Ownership must be checked separately for each object. With Spring Security Resource Server, scopes are typically converted into authorities prefixed with `SCOPE_`, such as `SCOPE_documents:read`.
 
-Access token được gửi đến resource server để truy cập API. Refresh token được dùng tại token endpoint để xin access token mới; không dùng refresh token làm bearer token cho API nghiệp vụ. Dù access token là JWT hay opaque token, ứng dụng vẫn cần kiểm tra quyền đối với đối tượng ở phía máy chủ.
+Access tokens are sent to the resource server to access APIs. Refresh tokens are used at the token endpoint to obtain new access tokens; do not use refresh tokens as bearer tokens for business APIs. Whether the access token is a JWT or an opaque token, the application still needs server-side object-level authorization.
 
-**Quan hệ sở hữu có thể thay đổi theo thời gian.** Vì vậy, với dữ liệu có thể chuyển chủ sở hữu, thành viên nhóm hoặc tenant, cơ sở dữ liệu hay dịch vụ phân quyền hiện tại nên là nguồn quyết định. Một claim `owner_id` nằm trong JWT có thể đã cũ nếu tài liệu được chuyển cho người khác sau khi token được phát hành. Chỉ dùng claim đó làm căn cứ khi mô hình nghiệp vụ bảo đảm quan hệ bất biến trong suốt thời hạn token và rủi ro đã được đánh giá rõ.
+**Ownership relationships can change over time.** Therefore, for data whose owner, group membership, or tenant can change, the current database or authorization service should be the source of truth. An `owner_id` claim inside a JWT may be stale if the document was transferred to someone else after the token was issued. Only rely on such a claim when the business model guarantees the relationship is immutable for the lifetime of the token and the risk has been explicitly assessed.
 
-## 2. Xác định chính sách sở hữu
+## 2. Defining an ownership policy
 
-Một quy tắc sở hữu cơ bản có dạng:
+A basic ownership rule has the form:
 
 ```text
 actor.accountId == resource.ownerId
 ```
 
-Quy tắc này phải được kết hợp với quyền thực hiện hành động. Ví dụ, để đổi tên tài liệu, người gọi cần có quyền `documents:write` và phải là chủ sở hữu tài liệu. Việc là chủ sở hữu không tự động cấp mọi quyền nếu nghiệp vụ còn giới hạn theo trạng thái tài liệu, loại thao tác hoặc tenant.
+This rule must be combined with permission to perform the action. For example, to rename a document, the caller needs the `documents:write` permission and must be the document's owner. Being the owner does not automatically grant every permission if the business rules also restrict by document state, operation type, or tenant.
 
-Trong ứng dụng nhiều tenant, kiểm tra thường cần bao gồm cả tenant và chủ sở hữu:
+In a multi-tenant application, checks typically need to include both tenant and owner:
 
 ```text
 actor.tenantId == resource.tenantId
 AND actor.accountId == resource.ownerId
 ```
 
-Nếu ứng dụng hỗ trợ chia sẻ, cộng tác viên hoặc quản trị viên, hãy mô tả các nhánh đó thành chính sách riêng, ví dụ `owner OR activeCollaborator OR tenantAdminWithPermission`. Không nên biến mọi người có role `USER` thành chủ sở hữu, hoặc cấp quyền quản trị toàn cục chỉ để xử lý một trường hợp ngoại lệ.
+If the application supports sharing, collaborators, or administrators, model those branches as explicit policies, such as `owner OR activeCollaborator OR tenantAdminWithPermission`. Do not turn everyone with the `USER` role into an owner, or grant global admin privileges just to handle an exception case.
 
-Mặc định nên từ chối khi không xác định được danh tính nội bộ, không tìm thấy quan hệ sở hữu hoặc dịch vụ phân quyền gặp lỗi. Đây là nguyên tắc *fail closed*: lỗi kiểm tra quyền không được biến thành quyền truy cập.
+By default, deny when the internal identity cannot be resolved, no ownership relationship is found, or the authorization service fails. This is the *fail closed* principle: an authorization check failure must never turn into granted access.
 
-## 3. Thực hiện bằng Spring Security Method Security
+## 3. Implementing with Spring Security Method Security
 
-Method security đặt kiểm tra quyền tại ranh giới phương thức nghiệp vụ. Nhờ vậy, quy tắc có thể được áp dụng khi phương thức được gọi từ controller hoặc từ một thành phần Spring khác, miễn là lời gọi đi qua security proxy.
+Method security places permission checks at the business method boundary. As a result, rules can be enforced whether the method is called from a controller or from another Spring component, provided the call passes through the security proxy.
 
-### Bật method security
+### Enabling method security
 
 ```java
 @Configuration
@@ -59,18 +59,18 @@ public class MethodSecurityConfig {
 }
 ```
 
-`@EnableMethodSecurity` bật các annotation như `@PreAuthorize` và `@PostAuthorize`. Cần bảo đảm cấu hình này nằm trong application context đang chạy ứng dụng.
+`@EnableMethodSecurity` enables annotations such as `@PreAuthorize` and `@PostAuthorize`. Ensure this configuration is active in the running application context.
 
-### Chuẩn hóa danh tính thành tài khoản nội bộ
+### Normalizing identity to an internal account
 
-Ví dụ dưới đây giả định bước xác thực đã chuyển JWT hoặc opaque token hợp lệ thành principal chứa ID tài khoản nội bộ. Cách chuẩn hóa này giúp chính sách sở hữu không phụ thuộc vào định dạng token.
+The example below assumes the authentication step has converted a valid JWT or opaque token into a principal containing an internal account ID. This normalization decouples ownership policies from token format.
 
 ```java
 public record AccountPrincipal(UUID accountId) {
 }
 ```
 
-Một resolver lấy ID tài khoản từ `Authentication` và từ chối principal không hợp lệ:
+A resolver extracts the account ID from `Authentication` and rejects invalid principals:
 
 ```java
 @Component
@@ -93,11 +93,11 @@ public class CurrentActorResolver {
 }
 ```
 
-Ứng dụng phải cấu hình JWT authentication converter hoặc opaque-token authentication provider để tạo principal này sau khi xác minh token và ánh xạ identity. Nếu đang dùng `JwtAuthenticationToken` mặc định, resolver có thể đọc issuer và subject từ JWT rồi tra cứu tài khoản nội bộ; không được tự tin vào `ownerId` do client gửi lên.
+The application must configure a JWT authentication converter or opaque-token authentication provider to build this principal after verifying the token and mapping the identity. If using the default `JwtAuthenticationToken`, the resolver can read issuer and subject from the JWT and look up the internal account; never trust a client-supplied `ownerId`.
 
-### Kiểm tra quan hệ sở hữu
+### Checking ownership relationships
 
-Repository nên cung cấp truy vấn thể hiện trực tiếp điều kiện sở hữu:
+The repository should provide queries that directly express the ownership condition:
 
 ```java
 public interface DocumentRepository extends JpaRepository<Document, UUID> {
@@ -108,7 +108,7 @@ public interface DocumentRepository extends JpaRepository<Document, UUID> {
 }
 ```
 
-Bean phân quyền kết hợp danh tính đã xác thực với dữ liệu sở hữu hiện tại:
+An authorization bean combines the verified identity with current ownership data:
 
 ```java
 @Component("documentAuthorization")
@@ -128,7 +128,7 @@ public class DocumentAuthorization {
 }
 ```
 
-Sau đó gắn chính sách vào phương thức nghiệp vụ:
+Then attach the policy to the business method:
 
 ```java
 @Service
@@ -151,11 +151,11 @@ public class DocumentService {
 }
 ```
 
-Trong ví dụ, `CurrentActorService` là adapter của ứng dụng để lấy cùng ID tài khoản nội bộ từ security context. `@P("documentId")` giúp Spring Security tham chiếu tham số ổn định trong SpEL; nếu dùng `#documentId` mà không có annotation, cần cấu hình biên dịch giữ tên tham số bằng `-parameters` và bảo đảm Spring có thể khám phá tên đó.
+In the example, `CurrentActorService` is an application adapter retrieving the same internal account ID from the security context. `@P("documentId")` lets Spring Security reference the parameter reliably in SpEL; if using `#documentId` without the annotation, configure compilation to retain parameter names with `-parameters` and verify Spring can discover them.
 
-`@PreAuthorize` thực hiện hai kiểm tra trước khi vào thân phương thức: authority cho phép đọc tài liệu và bean `documentAuthorization` xác nhận người gọi sở hữu tài liệu. Khi một trong hai điều kiện sai, phương thức bị từ chối. Với phương thức ghi, dùng authority tương ứng như `SCOPE_documents:write` và kiểm tra quyền sở hữu trước khi cập nhật hoặc xóa.
+`@PreAuthorize` performs two checks before entering the method body: the authority permitting document reads, and the `documentAuthorization` bean confirming the caller owns the document. If either condition is false, the method is denied. For write methods, use the corresponding authority such as `SCOPE_documents:write` and check ownership before updating or deleting.
 
-Nếu có quyền ngoại lệ, hãy thể hiện tường minh trong biểu thức, ví dụ:
+If exception permissions exist, express them explicitly in the expression, for example:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_documents:read') and "
@@ -163,28 +163,28 @@ Nếu có quyền ngoại lệ, hãy thể hiện tường minh trong biểu th�
         + "or hasAuthority('documents:read:any'))")
 ```
 
-Authority `documents:read:any` phải được cấp bởi chính sách quản trị đã xác minh, có phạm vi phù hợp với tenant và nghiệp vụ. Không suy ra quyền này chỉ từ một trường do client truyền lên.
+The `documents:read:any` authority must be granted by a verified administrative policy properly scoped to the tenant and business domain. Never infer this permission solely from a field sent by the client.
 
-### Luồng quyết định
+### Decision flow
 
 ```mermaid
 flowchart TD
-    A[Request mang access token] --> B{Token hợp lệ?}
-    B -- Không --> U[401 Unauthorized]
-    B -- Có --> C[Tạo Authentication và xác định actor]
-    C --> D{Có authority cho hành động?}
-    D -- Không --> F[403 Forbidden]
-    D -- Có --> E[Tra cứu quan hệ sở hữu hiện tại]
-    E --> G{Actor có quyền trên object?}
-    G -- Không --> F
-    G -- Có --> H[Thực thi phương thức nghiệp vụ]
+    A[Request carries access token] --> B{Valid token?}
+    B -- No --> U[401 Unauthorized]
+    B -- Yes --> C[Create Authentication and resolve actor]
+    C --> D{Has authority for action?}
+    D -- No --> F[403 Forbidden]
+    D -- Yes --> E[Look up current ownership relationship]
+    E --> G{Actor has permission on object?}
+    G -- No --> F
+    G -- Yes --> H[Execute business method]
 ```
 
-## 4. Giữ kiểm tra quyền nhất quán với thao tác dữ liệu
+## 4. Keeping permission checks consistent with data operations
 
-Kiểm tra ở annotation là một lớp bảo vệ quan trọng, nhưng thao tác đọc hoặc ghi vẫn nên ràng buộc với actor ở truy vấn dữ liệu. Ví dụ `findByIdAndOwnerId` chỉ trả về bản ghi khi ID và chủ sở hữu cùng khớp. Điều này giảm nguy cơ một đoạn code khác vô tình tải bản ghi chỉ bằng ID rồi trả dữ liệu ra ngoài.
+Annotation checks are an important protective layer, yet read or write operations should still bind to the actor in data queries. For example, `findByIdAndOwnerId` only returns a record when both ID and owner match. This reduces the risk of another code path accidentally loading a record by ID alone and returning its data.
 
-Với cập nhật nhạy cảm, kiểm tra quyền và thao tác ghi có thể bị tách thành hai thời điểm. Nếu quyền sở hữu thay đổi giữa hai thời điểm, một kiểm tra trước đó có thể không còn đúng (*time-of-check to time-of-use*, TOCTOU). Có thể giảm rủi ro bằng cách dùng transaction phù hợp và câu lệnh cập nhật có điều kiện sở hữu:
+For sensitive updates, permission checks and write operations can be separated in time. If ownership changes between the two points, an earlier check may no longer hold (*time-of-check to time-of-use*, TOCTOU). You can reduce this risk using appropriate transactions and ownership-conditioned update statements:
 
 ```sql
 UPDATE document
@@ -193,77 +193,77 @@ WHERE id = :documentId
   AND owner_id = :actorId;
 ```
 
-Ứng dụng kiểm tra số hàng bị tác động. Nếu không có hàng nào được cập nhật, tài liệu không tồn tại hoặc actor không còn là chủ sở hữu theo điều kiện truy vấn. Với dữ liệu có yêu cầu đồng thời cao, cân nhắc thêm optimistic locking hoặc cơ chế khóa phù hợp với nghiệp vụ.
+The application checks the number of affected rows. If zero rows were updated, the document does not exist or the actor is no longer the owner under the query condition. For high-concurrency data, consider adding optimistic locking or locking mechanisms suited to the business logic.
 
-Không nên tải bản ghi theo ID, trả nó về controller rồi mới kiểm tra quyền ở giao diện. Kiểm tra phải diễn ra ở server-side service hoặc tầng truy cập dữ liệu có kiểm soát. Nếu cùng tài nguyên có nhiều lối vào như REST, GraphQL, tác vụ nền, batch hoặc message consumer, mọi lối vào đều phải đi qua chính sách tương ứng.
+Do not load a record by ID, return it to the controller, and only then check permissions in the UI. Checks must occur in a server-side service or a controlled data-access layer. If the same resource has multiple entry points—such as REST, GraphQL, background jobs, batch processes, or message consumers—every entry point must enforce the corresponding policy.
 
-## 5. Những lỗi triển khai thường gặp
+## 5. Common implementation mistakes
 
-| Cách làm sai | Vì sao nguy hiểm | Cách xử lý |
+| Incorrect practice | Why it is dangerous | Remediation |
 |---|---|---|
-| Chỉ kiểm tra người dùng đã đăng nhập | Người dùng hợp lệ vẫn có thể truy cập object của người khác | Kết hợp quyền hành động với kiểm tra object-level |
-| Chỉ kiểm tra role hoặc scope | Quyền chức năng không xác định quyền trên từng bản ghi | Tra cứu quan hệ sở hữu hoặc quyền chia sẻ hiện tại |
-| Dùng `ownerId` trong request body làm actor | Client có thể thay giá trị để giả làm chủ sở hữu | Lấy actor từ `Authentication` đã được xác minh |
-| Tin claim `owner_id` trong token có thể thay đổi theo thời gian | Claim có thể cũ sau khi chuyển quyền sở hữu | Đọc quan hệ hiện tại từ nguồn dữ liệu có thẩm quyền |
-| Decode JWT nhưng bỏ qua xác minh chữ ký và claims | Kẻ tấn công có thể tự tạo payload giả | Dùng resource server hoặc thư viện xác minh token đúng chuẩn |
-| Chỉ kiểm tra ở controller | Đường gọi khác có thể bỏ qua controller | Đặt chính sách ở method/service hoặc tầng dữ liệu dùng chung |
-| Dùng `@PostAuthorize` cho thao tác ghi | Phương thức có thể đã tạo side effect trước khi bị từ chối | Ưu tiên `@PreAuthorize` cho hành động có side effect |
-| Gọi phương thức được bảo vệ bằng `this.someMethod()` trong cùng bean | Lời gọi nội bộ có thể không đi qua proxy method security | Tách bean hoặc gọi qua proxy Spring phù hợp |
-| Cho phép truy cập khi dịch vụ phân quyền lỗi | Lỗi hạ tầng biến thành quyền truy cập ngoài ý muốn | Fail closed và ghi log phục vụ điều tra |
+| Checking only that the user is logged in | Valid users can still access others' objects | Combine action permissions with object-level checks |
+| Checking only role or scope | Functional permissions do not establish per-record permissions | Query current ownership or sharing permissions |
+| Using `ownerId` in the request body as the actor | Clients can change the value to impersonate the owner | Derive the actor from the verified `Authentication` |
+| Trusting a mutable `owner_id` claim inside the token | The claim can become stale after ownership transfer | Read current relationships from an authoritative data source |
+| Decoding JWT while skipping signature and claims verification | Attackers can forge arbitrary payloads | Use a proper resource server or token verification library |
+| Checking only at the controller | Other call paths may bypass the controller | Place policies on shared method/service or data layers |
+| Using `@PostAuthorize` for write operations | The method may already have caused side effects before denial | Prefer `@PreAuthorize` for actions with side effects |
+| Calling a protected method via `this.someMethod()` in the same bean | Internal calls can bypass the method-security proxy | Extract to a separate bean or invoke via the proper Spring proxy |
+| Allowing access when the authorization service errors | Infrastructure failures turn into unintended access | Fail closed and log for investigation |
 
-`@PostAuthorize` vẫn có ích cho một số phương thức chỉ đọc khi cần kiểm tra object trả về qua `returnObject`, nhưng phương thức đã phải tải đối tượng trước khi kiểm tra. Không dùng cách này để bảo vệ thao tác ghi hoặc hành động có side effect.
+`@PostAuthorize` remains useful for certain read-only methods when inspecting the returned object via `returnObject`, though the method must have already loaded the object before the check runs. Do not use this approach to guard write operations or actions with side effects.
 
-## 6. Phản hồi lỗi và chống dò tìm tài nguyên
+## 6. Error responses and preventing resource enumeration
 
-Thông thường, token thiếu, sai chữ ký, hết hạn hoặc không dành cho API hiện tại dẫn đến `401 Unauthorized`. Khi danh tính đã xác thực nhưng thiếu scope hoặc không có quyền trên object, ứng dụng trả `403 Forbidden`.
+Typically, a missing, wrongly signed, expired, or mis-targeted token leads to `401 Unauthorized`. When the identity is authenticated but lacks the scope or object permission, the application returns `403 Forbidden`.
 
-Một số hệ thống chọn trả `404 Not Found` khi object không tồn tại **hoặc** người gọi không được phép nhìn thấy nó. Cách này giảm khả năng kẻ tấn công dò ID để xác nhận tài nguyên của người khác. Dù chọn `403` hay `404`, hãy áp dụng nhất quán cho các endpoint tương đương và tránh làm lộ dữ liệu qua nội dung lỗi, log trả về client hoặc khác biệt xử lý không cần thiết.
+Some systems choose to return `404 Not Found` when an object does not exist **or** the caller is not allowed to see it. This reduces an attacker's ability to probe IDs to confirm the existence of others' resources. Whether choosing `403` or `404`, apply it consistently across comparable endpoints and avoid leaking data through error bodies, client-visible logs, or unnecessary behavioral differences.
 
-Không trả entity nội bộ hoặc thông tin chủ sở hữu trong thông báo lỗi. Log phía server nên ghi actor nội bộ, hành động, resource ID, kết quả quyết định và correlation ID theo chính sách bảo vệ dữ liệu; không ghi access token, refresh token hay bí mật xác thực.
+Never return internal entities or owner details in error messages. Server-side logs should record the internal actor, action, resource ID, decision outcome, and correlation ID in accordance with data protection policies; never log access tokens, refresh tokens, or authentication secrets.
 
-## 7. Object ownership và token bị đánh cắp
+## 7. Object ownership and stolen tokens
 
-Object ownership giới hạn tài nguyên mà một danh tính có thể truy cập, nhưng **không tự ngăn được việc sử dụng token bị đánh cắp**. Nếu kẻ tấn công lấy được access token hợp lệ của chủ sở hữu, resource server vẫn nhìn thấy cùng subject và có thể cho phép các thao tác thuộc quyền của chủ sở hữu.
+Object ownership limits which resources an identity can access, but **does not by itself prevent the use of a stolen token**. If an attacker obtains the owner's valid access token, the resource server still sees the same subject and may allow operations belonging to the owner.
 
-Vì vậy, cần kết hợp kiểm tra ownership với các biện pháp bảo vệ vòng đời token:
+Therefore, combine ownership checks with token lifecycle protections:
 
-- Chỉ truyền token qua TLS; tránh đưa token vào URL, log, telemetry hoặc thông báo lỗi.
-- Lưu access token và đặc biệt refresh token trong nơi lưu trữ phù hợp với nền tảng; hạn chế JavaScript truy cập token trong ứng dụng web khi có thể dùng cookie `HttpOnly`, `Secure`, `SameSite` và cơ chế chống CSRF phù hợp.
-- Giữ access token có thời hạn ngắn hợp lý; xoay vòng refresh token, phát hiện việc tái sử dụng refresh token và thu hồi phiên khi có dấu hiệu xâm nhập.
-- Dùng introspection hoặc cơ chế thu hồi phù hợp khi cần vô hiệu hóa token trước thời điểm hết hạn. Với JWT tự chứa, cân nhắc thời hạn ngắn và chiến lược thu hồi như denylist theo `jti` khi yêu cầu nghiệp vụ đòi hỏi.
-- Với hệ thống có rủi ro cao, cân nhắc sender-constrained token như DPoP hoặc mTLS để giảm khả năng bearer token bị dùng lại từ thiết bị khác.
-- Không cache quyết định ownership quá lâu nếu quyền có thể thay đổi; vô hiệu hóa cache khi chuyển chủ sở hữu, thay đổi membership hoặc thu hồi quyền.
+- Transmit tokens only over TLS; avoid placing tokens in URLs, logs, telemetry, or error messages.
+- Store access tokens and especially refresh tokens in platform-appropriate storage; restrict JavaScript access to tokens in web applications when `HttpOnly`, `Secure`, `SameSite` cookies and proper CSRF protections can be used.
+- Keep access tokens reasonably short-lived; rotate refresh tokens, detect refresh token reuse, and revoke sessions upon signs of compromise.
+- Use introspection or suitable revocation mechanisms when tokens must be invalidated before expiration. For self-contained JWTs, consider short lifetimes and revocation strategies such as a `jti` denylist when business requirements demand it.
+- For high-risk systems, consider sender-constrained tokens such as DPoP or mTLS to reduce the likelihood of bearer tokens being reused from another device.
+- Do not cache ownership decisions for too long if permissions can change; invalidate caches on ownership transfers, membership changes, or permission revocations.
 
-Khi tài liệu được chuyển từ A sang B, truy vấn ownership hiện tại phải từ chối A và cho phép B ngay theo chính sách mới, kể cả access token của A chưa hết hạn. Đây là lý do quan hệ sở hữu thay đổi nên được kiểm tra từ dữ liệu nghiệp vụ hiện tại thay vì chỉ dựa trên claim được phát hành trước đó.
+When a document is transferred from A to B, the current ownership query must deny A and allow B immediately under the new policy, even if A's access token has not expired. This is why mutable ownership relationships should be checked against current business data rather than relying solely on previously issued claims.
 
-## 8. Kiểm thử chính sách ownership
+## 8. Testing ownership policies
 
-Nên kiểm thử cả lớp method security và truy vấn dữ liệu, dùng token hoặc `Authentication` giả lập có danh tính rõ ràng. Ma trận tối thiểu:
+Test both the method security layer and data queries, using mock tokens or `Authentication` objects with explicit identities. Minimum test matrix:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Token hợp lệ, có scope phù hợp, actor là owner | Cho phép |
-| Token hợp lệ, có scope nhưng actor không phải owner | Từ chối |
-| Actor là owner nhưng thiếu scope của hành động | Từ chối |
-| Không có xác thực hoặc principal không ánh xạ được tài khoản | Từ chối; lớp HTTP xác thực thường trả 401 |
-| Client sửa `ownerId` trong request body | Không thay đổi actor; từ chối nếu actor thật không có quyền |
-| Tài liệu đã chuyển từ A sang B | A bị từ chối, B được phép theo policy hiện tại |
-| Tài liệu thuộc tenant khác | Từ chối nếu actor không có quyền trong tenant đó |
-| Collaborator hoặc administrator được cấp quyền rõ ràng | Chỉ cho phép đúng hành động và phạm vi đã cấp |
-| Repository hoặc dịch vụ kiểm tra quyền gặp lỗi | Từ chối an toàn, không mặc định cho phép |
+| Valid token, matching scope, actor is owner | Allowed |
+| Valid token, matching scope, but actor is not owner | Denied |
+| Actor is owner, but missing action scope | Denied |
+| Unauthenticated or principal does not map to an account | Denied; HTTP authentication layer typically returns 401 |
+| Client modifies `ownerId` in request body | Does not alter actor; denied if real actor lacks permission |
+| Document transferred from A to B | A is denied, B is allowed under current policy |
+| Document belongs to another tenant | Denied if actor lacks permission in that tenant |
+| Collaborator or explicitly authorized administrator | Allowed only for the granted action and scope |
+| Repository or authorization service fails | Safely denied, never default to allow |
 
-Với Spring Security Test, có thể dùng `@WithMockUser` cho kiểm thử role/authority đơn giản, hoặc dựng JWT authentication/principal phù hợp để kiểm tra ánh xạ `issuer + subject` sang tài khoản nội bộ. Cần có integration test gọi qua Spring proxy để chứng minh `@PreAuthorize` thực sự được áp dụng; unit test gọi trực tiếp bean phân quyền không thay thế được kiểm thử đó.
+With Spring Security Test, `@WithMockUser` can be used for simple role/authority checks, or you can construct appropriate JWT authentications/principals to test mapping `issuer + subject` to an internal account. Integration tests invoking through the Spring proxy are needed to prove `@PreAuthorize` is actually applied; unit tests calling the authorization bean directly do not replace those tests.
 
-## 9. Checklist khi triển khai
+## 9. Implementation checklist
 
-- [ ] Token được xác minh đầy đủ trước khi tạo `Authentication`: chữ ký hoặc introspection, issuer, audience, thời hạn và trạng thái.
-- [ ] Actor được lấy từ principal đã xác thực và ánh xạ sang ID tài khoản nội bộ ổn định.
-- [ ] Scope/authority kiểm soát hành động; ownership kiểm soát đối tượng cụ thể.
-- [ ] Quan hệ sở hữu, tenant và quyền chia sẻ được kiểm tra từ nguồn dữ liệu có thẩm quyền.
-- [ ] Method security được bật; phương thức được gọi qua Spring proxy và không bị bỏ qua do self-invocation.
-- [ ] Truy vấn đọc/ghi ràng buộc với actor để giảm lỗi IDOR và rủi ro TOCTOU.
-- [ ] Mọi đường vào của cùng nghiệp vụ đều áp dụng chính sách nhất quán.
-- [ ] Kiểm thử owner, non-owner, thiếu scope, chuyển quyền, tenant khác và lỗi dịch vụ phân quyền.
-- [ ] Token không xuất hiện trong log; cơ chế lưu trữ, hết hạn, refresh, thu hồi và chống replay phù hợp với rủi ro.
+- [ ] Tokens are fully verified before creating `Authentication`: signature or introspection, issuer, audience, expiration, and status.
+- [ ] Actor is derived from the verified principal and mapped to a stable internal account ID.
+- [ ] Scope/authority controls the action; ownership controls the specific object.
+- [ ] Ownership relationships, tenant, and sharing permissions are checked against an authoritative data source.
+- [ ] Method security is enabled; methods are invoked through Spring proxies and not bypassed by self-invocation.
+- [ ] Read/write queries are bound to the actor to reduce IDOR vulnerabilities and TOCTOU risks.
+- [ ] All entry points to the same business capability apply consistent policies.
+- [ ] Tests cover owner, non-owner, missing scope, ownership transfer, cross-tenant, and authorization service failure.
+- [ ] Tokens never appear in logs; storage, expiration, refresh, revocation, and anti-replay mechanisms match the risk profile.
 
-Object ownership là lớp phân quyền ở cấp tài nguyên. Khi kết hợp danh tính token đã được xác minh, quyền hành động phù hợp và quan hệ sở hữu hiện tại, ứng dụng có thể ngăn người dùng hợp lệ truy cập dữ liệu của người khác ngay cả khi họ biết hoặc đoán được ID của đối tượng.
+Object ownership is the resource-level authorization layer. When combining a verified token identity, appropriate action permissions, and current ownership relationships, an application can prevent legitimate users from accessing others' data even when they know or guess an object's ID.

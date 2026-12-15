@@ -1,186 +1,186 @@
-# Recovery progress indicator — Hiển thị tiến độ khôi phục tài khoản
+# Recovery progress indicator — Displaying account recovery progress
 
-## 1. Tiến độ phải giúp người dùng quyết định bước tiếp theo
+## 1. Progress must help users decide the next step
 
-Recovery progress indicator là thành phần cho biết người dùng đang ở đâu trong luồng khôi phục tài khoản, việc gì đã hoàn tất và điều gì cần xảy ra tiếp theo.
+A recovery progress indicator is a component that tells users where they are in the account recovery flow, what has been completed, and what needs to happen next.
 
-Người đang mất mật khẩu, MFA, passkey hoặc thiết bị xác thực thường không biết yêu cầu của mình đã được nhận chưa. Nếu chỉ thấy biểu tượng xoay, họ có thể gửi nhiều yêu cầu, dùng nhầm mã cũ, đóng trang khi còn cần thao tác hoặc tin rằng tài khoản đã an toàn quá sớm.
+People who have lost a password, MFA, passkey, or authentication device often do not know whether their request has been received. If they only see a spinner, they may submit multiple requests, mistakenly use an old code, close the page when interaction is still needed, or assume the account is already safe prematurely.
 
-Một chỉ báo tiến độ hữu ích cần trả lời:
+A useful progress indicator needs to answer:
 
-1. Yêu cầu đã được hệ thống tiếp nhận hay chưa?
-2. Hệ thống đang xử lý hay đang chờ người dùng?
-3. Bước nào đã hoàn tất trong phạm vi được phép công bố?
-4. Người dùng cần làm gì và có thể rời trang hay không?
-5. Nếu thời gian chờ kéo dài, họ có lựa chọn nào?
+1. Has the request been accepted by the system?
+2. Is the system processing or waiting on the user?
+3. Which steps have completed within the scope permitted to be disclosed?
+4. What does the user need to do, and can they leave the page?
+5. If the wait takes a long time, what options do they have?
 
-Giá trị của thành phần này nằm ở độ tin cậy của thông tin và khả năng hành động. Một thanh chạy mượt nhưng không phản ánh trạng thái thật có thể khiến người dùng đưa ra quyết định sai.
+The value of this component lies in the trustworthiness of the information and actionability. A smooth progress bar that does not reflect the real state can cause users to make wrong decisions.
 
-**Ví dụ:** Sau khi người dùng gửi mã recovery, máy chủ mới chỉ đưa yêu cầu vào hàng đợi. Giao diện nên hiển thị “Đã nhận thông tin, đang chờ xử lý” nếu đó là trạng thái thực tế. Nó chưa được đánh dấu “Xác minh thành công”.
+**Example:** After the user submits a recovery code, the server has only placed the request in a queue. The UI should display “Information received, pending processing” if that is the actual state. It must not yet be marked “Verification successful”.
 
-## 2. Phân biệt tiến độ, thời gian và quyền truy cập
+## 2. Distinguishing progress, time, and access authorization
 
-Ba khái niệm này có liên quan nhưng không thay thế nhau:
+These three concepts are related but do not replace one another:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Tiến độ xử lý | Những phần công việc đã hoàn tất | Tài liệu đã được tiếp nhận, đang chờ xét duyệt |
-| Thời gian | Mốc hoặc khoảng chờ của một bước | Có thể yêu cầu gửi lại sau thời điểm được chỉ định |
-| Quyền truy cập | Những hành động người dùng được phép thực hiện | Được thiết lập mật khẩu mới nhưng chưa có session đăng nhập đầy đủ |
+| Processing progress | Which parts of the work have completed | Documents accepted, awaiting review |
+| Time | Deadline or waiting period of a step | Can request a resend after the specified time |
+| Access authorization | Which actions the user is permitted to perform | Allowed to set a new password but does not yet have a full sign-in session |
 
-Đi đến bước cuối trên giao diện không cấp quyền thực hiện hành động cuối. Máy chủ vẫn phải xác minh điều kiện của từng yêu cầu.
+Reaching the final step in the UI does not grant permission to execute the final action. The server must still verify the conditions of each request.
 
-Tương tự, một đồng hồ đếm ngược về không chỉ cho biết một mốc thời gian đã tới theo cách tính của giao diện. Nó không chứng minh xác minh đã hoàn tất hoặc yêu cầu recovery đã được chấp thuận.
+Similarly, a countdown timer reaching zero only indicates that a point in time has arrived according to the UI's calculation. It does not prove verification is complete or that the recovery request has been approved.
 
-Khi xác định nhãn “Hoàn tất”, cần nêu rõ đối tượng hoàn tất:
+When defining a “Completed” label, clearly state what was completed:
 
-- Hoàn tất tải tài liệu.
-- Hoàn tất xác minh một bằng chứng.
-- Hoàn tất thay mật khẩu hoặc gắn phương thức xác thực mới.
-- Hoàn tất toàn bộ luồng khôi phục theo điều kiện của dịch vụ.
+- Completed uploading documents.
+- Completed verifying one piece of evidence.
+- Completed changing the password or attaching a new authentication method.
+- Completed the entire recovery flow according to the service's conditions.
 
-Không dùng cùng một dấu tích xanh với cùng một câu “Thành công” cho tất cả các trường hợp trên.
+Do not use the same green checkmark with the same “Success” message for all of the cases above.
 
-## 3. Chọn hình thức theo loại công việc
+## 3. Choosing the format based on the type of work
 
-Không phải bước nào cũng có thể biểu diễn bằng phần trăm.
+Not every step can be represented by a percentage.
 
-| Hình thức | Phù hợp khi | Giới hạn cần giải thích |
+| Format | Suitable when | Limitation to explain |
 | --- | --- | --- |
-| Danh sách bước | Người dùng cần hiểu các giai đoạn chính | Số bước không cho biết thời lượng mỗi bước |
-| Thanh tiến độ có giá trị | Có tổng công việc và lượng đã hoàn tất đo được | Cần nêu rõ thanh đang đo việc gì |
-| Chỉ báo đang xử lý không có phần trăm | Công việc đang diễn ra nhưng chưa biết tổng hoặc thời lượng | Phải có mô tả trạng thái và hướng xử lý khi chờ lâu |
-| Mốc thời gian hoặc đồng hồ chờ | Có một thời điểm thật do máy chủ xác định | Phải phân biệt hết hạn, được gửi lại và khoảng chờ bảo vệ |
-| Dòng thời gian sự kiện | Recovery kéo dài hoặc có nhiều lần bổ sung | Chỉ công bố thông tin phù hợp với quyền xem của người nhận |
+| Step list | Users need to understand the major stages | Number of steps does not indicate how long each step takes |
+| Value-based progress bar | Total work and completed amount are measurable | Must state clearly what the bar is measuring |
+| Indeterminate processing indicator | Work is in progress without known total or duration | Must include a status description and guidance when waiting long |
+| Timestamp or wait timer | There is a real timestamp determined by the server | Must distinguish expiration, resend availability, and protective wait period |
+| Event timeline | Recovery spans a long period or has multiple additions | Only disclose information matching the recipient's view permissions |
 
-Một luồng có thể kết hợp các hình thức: danh sách bước cho toàn hành trình, thanh phần trăm cho việc tải tệp và thông báo chờ cho bước xử lý thủ công.
+A flow can combine formats: a step list for the overall journey, a percentage bar for file upload, and a waiting notice for manual processing.
 
-Nếu phần trăm tải tệp đạt 100%, nhãn nên nói “Đã gửi xong dữ liệu tải lên; đang chờ máy chủ xác nhận” khi máy chủ chưa xác nhận tiếp nhận. Sau đó mới có thể chuyển sang “Tài liệu đã được tiếp nhận”.
+If a file upload reaches 100%, the label should say “Upload data sent; waiting for server confirmation” when the server has not yet confirmed intake. Only then can it transition to “Documents accepted”.
 
-Không biến số bước hoàn tất thành “mức độ tài khoản đã an toàn”. Bước thứ ba trong bốn bước không đồng nghĩa tài khoản đã an toàn 75%.
+Do not turn the number of completed steps into “how secure the account is”. Step three out of four does not mean the account is 75% secure.
 
-## 4. Lấy trạng thái nghiệp vụ từ máy chủ
+## 4. Deriving business state from the server
 
-Giao diện không nên tự suy tiến độ từ số lần nhấp nút, số màn hình đã đi qua hoặc thời gian đã trôi.
+The UI should not infer progress from button clicks, number of screens visited, or elapsed time.
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
-| Trạng thái nội bộ | Ý nghĩa | Nội dung có thể trình bày trong ngữ cảnh được cấp quyền |
+| Internal state | Meaning | Content that can be presented in an authorized context |
 | --- | --- | --- |
-| ACCEPTED | Yêu cầu đã được tiếp nhận | “Đã nhận yêu cầu.” |
-| AWAITING_USER | Cần người dùng cung cấp bước tiếp theo | “Nhập mã để tiếp tục.” |
-| VERIFYING | Đang xử lý bằng chứng đã gửi | “Đang kiểm tra thông tin bạn đã gửi.” |
-| WAITING_REVIEW | Đang chờ xử lý thủ công | “Yêu cầu đang chờ được xem xét.” |
-| WAITING_PERIOD | Đang trong khoảng chờ theo chính sách | “Bạn có thể tiếp tục từ thời điểm được hiển thị.” |
-| READY_FOR_CHANGE | Đã đáp ứng điều kiện để thực hiện thay đổi cụ thể | “Bạn có thể thiết lập phương thức mới.” |
-| APPLYING_CHANGE | Đang áp dụng thay đổi | “Đang lưu thay đổi bảo mật.” |
-| COMPLETED | Đạt điều kiện hoàn tất đã định nghĩa | “Đã khôi phục phương thức truy cập. Hãy đăng nhập lại.” |
-| EXPIRED | Giao dịch hoặc quyền tiếp tục đã hết hạn | “Yêu cầu này đã hết hạn.” |
-| CANCELLED | Máy chủ xác nhận yêu cầu bị hủy | “Yêu cầu đã được hủy.” |
-| UNABLE_TO_COMPLETE | Luồng này không thể tiếp tục theo kết quả xử lý | “Chưa thể hoàn tất bằng phương thức này.” |
+| ACCEPTED | Request has been accepted | “Request received.” |
+| AWAITING_USER | User needs to provide the next step | “Enter the code to continue.” |
+| VERIFYING | Submitted evidence is being processed | “Checking the information you submitted.” |
+| WAITING_REVIEW | Waiting for manual processing | “Your request is awaiting review.” |
+| WAITING_PERIOD | In a policy-mandated waiting period | “You can continue starting at the displayed time.” |
+| READY_FOR_CHANGE | Conditions met to perform a specific change | “You can set up a new method.” |
+| APPLYING_CHANGE | Applying the change | “Saving security changes.” |
+| COMPLETED | Defined completion conditions reached | “Access method restored. Please sign in again.” |
+| EXPIRED | Transaction or continuation authorization expired | “This request has expired.” |
+| CANCELLED | Server confirmed request was cancelled | “Request cancelled.” |
+| UNABLE_TO_COMPLETE | Flow cannot proceed based on processing result | “Unable to complete using this method.” |
 
-Đây là schema minh họa, không phải tập trạng thái bắt buộc cho mọi dịch vụ. Một màn hình chưa xác thực có thể chỉ được thấy trạng thái công khai tổng quát, thay vì toàn bộ những trạng thái trong bảng.
+This is an illustrative schema, not a mandatory set of states for every service. An unauthenticated screen may only be allowed to see a general public status rather than all the states in the table.
 
-Luồng có thể có nhánh và vòng bổ sung:
+The flow can have branches and supplemental loops:
 
 ~~~mermaid
 flowchart TD
-    A[Đã tiếp nhận] --> B[Cần người dùng thao tác]
-    B --> C[Đang xác minh]
-    C --> D[Chờ xem xét hoặc khoảng chờ]
-    C --> E[Được phép thực hiện thay đổi]
+    A[Accepted] --> B[User action required]
+    B --> C[Verifying]
+    C --> D[Waiting for review or delay period]
+    C --> E[Authorized to make change]
     D --> B
     D --> E
-    E --> F[Đang áp dụng thay đổi]
-    F --> G[Hoàn tất trong phạm vi đã định nghĩa]
-    B --> H[Hết hạn hoặc hủy]
+    E --> F[Applying change]
+    F --> G[Completed within defined scope]
+    B --> H[Expired or cancelled]
     D --> H
 ~~~
 
-Việc quay lại bước bổ sung không nhất thiết là mất toàn bộ tiến độ. Nội dung có thể nói “Cần thêm thông tin để tiếp tục xác minh”, đồng thời giữ phần đã hoàn tất nếu máy chủ vẫn công nhận phần đó.
+Returning to an additional step does not necessarily mean losing all progress. The content can say “Additional information is needed to continue verification”, while preserving what was already completed if the server still recognizes it.
 
-Không công bố các trạng thái nội bộ nhạy cảm như điểm rủi ro, điều kiện phát hiện gian lận hay chi tiết kiểm tra mà người dùng không cần biết để hành động.
+Do not disclose sensitive internal states such as risk scores, fraud detection conditions, or check details that users do not need to know in order to act.
 
-## 5. Danh sách bước nên phản ánh hành trình có nhánh
+## 5. Step lists should reflect branching journeys
 
-Một danh sách bước minh họa cho recovery sau khi mất MFA:
+An illustrative step list for recovery after losing MFA:
 
-1. Chọn phương thức khôi phục.
-2. Xác minh quyền sở hữu.
-3. Thiết lập phương thức xác thực mới.
-4. Hoàn tất và đăng nhập lại.
+1. Choose recovery method.
+2. Verify ownership.
+3. Set up new authentication method.
+4. Finish and sign in again.
 
-Trong giai đoạn hai, có thể phát sinh nhập mã, chờ duyệt hoặc bổ sung thông tin. Không cần biến mỗi công việc nội bộ thành một bước mới trên đầu trang.
+During stage two, code entry, review waiting, or adding information may arise. There is no need to turn every internal sub-task into a new top-level step on the page.
 
-Nếu số bước chưa cố định, câu “Đang xác minh quyền sở hữu” có thể phù hợp hơn “Bước 2/3”. Nếu tổng số bước thay đổi, phải giải thích lý do theo nhu cầu của người dùng, không làm thanh tiến độ nhảy lùi một cách khó hiểu.
+If the number of steps is not fixed, a phrase like “Verifying ownership” may fit better than “Step 2/3”. If the total step count changes, explain the reason based on the user's needs rather than making the progress bar jump backward confusingly.
 
-Một bước được đánh dấu hoàn tất khi máy chủ xác nhận điều kiện hoàn tất của bước đó. Chẳng hạn:
+A step is marked completed when the server confirms the completion condition of that step. For example:
 
-- Gửi yêu cầu kiểm tra mã chưa phải là mã đã hợp lệ.
-- Nhận quyền đặt mật khẩu chưa phải là mật khẩu đã được lưu.
-- Tạo công việc thu hồi session chưa phải là mọi session đã bị thu hồi.
-- Gửi email thành công tới nhà cung cấp chưa chứng minh chủ tài khoản đã đọc.
+- Sending a code check request does not mean the code is valid yet.
+- Receiving permission to set a password does not mean the password has been saved yet.
+- Creating a session revocation job does not mean every session has been revoked yet.
+- Successfully handing off an email to a provider does not prove the account owner has read it.
 
-Các bước tương lai nên có nhãn rõ nhưng không tạo cảm giác có thể bỏ qua. Nếu cho phép quay lại, máy chủ cần quyết định dữ liệu đã xác minh còn hiệu lực hay phải xác minh lại.
+Future steps should have clear labels without creating the impression that they can be skipped. If going back is allowed, the server must decide whether already-verified data remains valid or must be re-verified.
 
-Nút “Quay lại” cũng cần phân biệt với “Hủy yêu cầu”. Quay về màn hình trước không tự đảo ngược một thay đổi bảo mật đã có hiệu lực.
+A “Back” button also needs to be distinguished from “Cancel request”. Returning to the previous screen does not automatically undo a security change that has already taken effect.
 
-## 6. Thời gian chờ cần có ý nghĩa cụ thể
+## 6. Wait times need specific meaning
 
-Một màn hình recovery có thể chứa nhiều loại thời gian:
+A recovery screen may contain several types of time values:
 
-| Loại thời gian | Mục đích | Khi tới mốc |
+| Type of time | Purpose | When the milestone is reached |
 | --- | --- | --- |
-| Hạn dùng mã hoặc liên kết | Giới hạn quyền sử dụng một bằng chứng | Cần phản hồi theo kết quả kiểm tra của máy chủ |
-| Thời điểm được gửi lại | Hạn chế lạm dụng thao tác gửi mã | Máy chủ quyết định có cho gửi lại hay không |
-| Khoảng chờ bảo vệ | Trì hoãn một thay đổi nhạy cảm theo chính sách | Còn phải kiểm tra các điều kiện tiếp tục |
-| Ước lượng xử lý | Giúp người dùng chuẩn bị kỳ vọng | Không tự chuyển yêu cầu sang thành công |
-| Thời điểm cập nhật gần nhất | Cho biết độ mới của thông tin hiển thị | Không chứng minh nhân viên đang trực tiếp xem hồ sơ |
+| Code or link expiration | Limit how long a piece of evidence can be used | Must respond according to server check results |
+| Resend availability time | Limit abuse of code-sending actions | Server decides whether resending is allowed |
+| Protective waiting period | Delay a sensitive change per policy | Continuation conditions still need to be checked |
+| Processing estimate | Help users set expectations | Does not automatically transition the request to success |
+| Last updated timestamp | Show freshness of displayed information | Does not prove staff is actively viewing the case right now |
 
-Mốc tính thời gian nên do máy chủ cung cấp. Giao diện có thể dùng serverTime và một đồng hồ đơn điệu để hiển thị khoảng chờ trong phiên, rồi đồng bộ lại khi tải lại hoặc kết nối trở lại. Thay đồng hồ hệ điều hành hay mở lại trang không được kéo dài thời hạn thật.
+Timestamps for calculation should be provided by the server. The UI can use `serverTime` and a monotonic clock to display the wait within the session, then re-synchronize on reload or reconnect. Changing the OS clock or reopening the page must not extend the real deadline.
 
-Một câu có ích khi chờ xử lý thủ công:
+A helpful statement when waiting for manual review:
 
-> Yêu cầu đang chờ được xem xét. Bạn chưa cần gửi thêm thông tin. Có thể đóng trang và kiểm tra lại bằng cách đã được hướng dẫn.
+> Your request is awaiting review. You do not need to send anything else right now. You may close this page and check back using the instructions provided.
 
-Chỉ sử dụng câu này nếu người dùng thực sự có cách quay lại và việc đóng trang không làm mất phương thức tiếp tục duy nhất.
+Only use this statement if the user actually has a way to return and closing the page does not lose the sole continuation method.
 
-Nếu có ước lượng đáng tin, hãy ghi “Thời gian xử lý dự kiến…” và trình bày cách xử lý khi vượt khoảng dự kiến. Nếu không có cơ sở, không tự tạo số phút hoặc vị trí hàng đợi.
+If there is a reliable estimate, write “Estimated processing time…” and explain what to do if the estimate is exceeded. If there is no basis for an estimate, do not invent a number of minutes or a queue position.
 
-Không để bộ đếm liên tục trở về cùng một con số sau mỗi lần refresh. Người dùng cần thấy cùng một mốc thời gian của cùng một giao dịch.
+Do not let a timer continually reset to the same number on every refresh. Users need to see the same deadline for the same transaction.
 
-## 7. Tách tình trạng kết nối khỏi tình trạng recovery
+## 7. Separating connection status from recovery status
 
-Lỗi mạng không tự chứng minh yêu cầu recovery thất bại. Một thao tác có thể đã được máy chủ thực hiện dù trình duyệt không nhận được phản hồi.
+A network error does not by itself prove the recovery request failed. An operation may have been executed by the server even though the browser never received the response.
 
-Nên phân biệt hai lớp:
+Two layers should be distinguished:
 
-- **Trạng thái nghiệp vụ gần nhất:** điều máy chủ đã xác nhận về giao dịch.
-- **Trạng thái quan sát:** giao diện hiện có lấy được bản cập nhật mới hay không.
+- **Latest business state:** what the server has confirmed about the transaction.
+- **Observation state:** whether the UI can currently fetch a fresh update.
 
-Ví dụ:
+Example:
 
-> Lần cập nhật gần nhất: đang xác minh. Hiện chưa kết nối được để lấy trạng thái mới. Chúng tôi chưa xác định được kết quả tiếp theo.
+> Last update: verifying. Currently unable to connect for a new status. We have not determined the next outcome yet.
 
-Câu này chính xác hơn “Khôi phục thất bại, hãy gửi lại” khi chỉ có một lỗi timeout.
+This statement is more accurate than “Recovery failed, please submit again” when only a timeout error occurred.
 
-Với polling hoặc luồng cập nhật sự kiện, cần xác định:
+For polling or event update streams, define:
 
-- Tần suất cập nhật phù hợp với trạng thái và thời gian chờ dự kiến.
-- Backoff và giới hạn khi kết nối lỗi hoặc bị giới hạn tốc độ.
-- Cách lấy snapshot mới khi mở lại trang.
-- Cách dừng quan sát khi giao dịch kết thúc hoặc quyền xem hết hạn.
-- Cách phân biệt giao dịch cũ và một lần recovery mới.
+- Update frequency appropriate to the state and expected wait time.
+- Backoff and limits when connections fail or are rate-limited.
+- How to fetch a fresh snapshot when reopening the page.
+- How to stop observing when the transaction ends or view permissions expire.
+- How to distinguish an old transaction from a new recovery attempt.
 
-Đọc trạng thái phải là thao tác quan sát. Nó không được tiêu thụ mã dùng một lần, tự gửi lại OTP, gia hạn giao dịch hoặc tự hoàn tất một thay đổi.
+Reading status must be a read-only observation operation. It must not consume a one-time code, automatically resend an OTP, extend the transaction, or automatically complete a change.
 
-Khi tab ẩn hoặc thiết bị mất mạng, số lần polling có thể giảm. Việc này không làm tiến trình trên máy chủ bị “tạm dừng” trừ khi nghiệp vụ thật sự định nghĩa như vậy.
+When a tab is hidden or a device goes offline, the polling rate can decrease. This does not “pause” progress on the server unless the business logic actually defines it that way.
 
-## 8. Đồng bộ khi phản hồi đến chậm hoặc có nhiều tab
+## 8. Synchronizing when responses arrive late or across multiple tabs
 
-Hai phản hồi có thể đến theo thứ tự khác với thứ tự máy chủ tạo ra chúng. Nếu giao diện áp dụng mọi phản hồi ngay khi nhận được, người dùng có thể thấy “Hoàn tất” rồi quay về “Đang xử lý”.
+Two responses can arrive in a different order than the server generated them. If the UI applies every response as soon as it arrives, the user might see “Completed” and then revert to “Processing”.
 
-Một snapshot hiển thị có thể mang mã phiên bản tăng theo từng giao dịch:
+A display snapshot can carry a monotonically increasing version number per transaction:
 
 ~~~json
 {
@@ -196,82 +196,82 @@ Một snapshot hiển thị có thể mang mã phiên bản tăng theo từng gi
 }
 ~~~
 
-Các tên trường và giá trị chỉ minh họa hợp đồng dữ liệu, không phải cấu hình đang được ghi vào module.
+Field names and values only illustrate the data contract, not configuration written into the module.
 
-Giao diện cần liên kết phản hồi với đúng giao dịch đang hiển thị và bỏ qua phiên bản cũ hơn của giao dịch đó. Không so sánh phiên bản của hai lần recovery khác nhau như thể chúng thuộc cùng một chuỗi.
+The UI needs to bind responses to the exact transaction being displayed and ignore older versions of that transaction. Do not compare versions from two different recovery attempts as if they belonged to the same sequence.
 
-Một trường hợp xử lý:
+A handling case:
 
-1. Tab A nhận snapshot phiên bản 15 và hiển thị đang chờ duyệt.
-2. Tab B thực hiện bước bổ sung, máy chủ chuyển sang phiên bản 16.
-3. Tab A lấy trạng thái mới và cập nhật sang phiên bản 16.
-4. Một phản hồi phiên bản 15 đến muộn không được ghi đè phiên bản 16.
+1. Tab A receives snapshot version 15 and displays waiting for review.
+2. Tab B performs an additional step; the server advances to version 16.
+3. Tab A fetches the latest state and updates to version 16.
+4. A late-arriving version 15 response must not overwrite version 16.
 
-Việc ngăn nút bấm lặp trên trình duyệt giúp giảm nhầm lẫn nhưng không đủ để ngăn thực hiện nghiệp vụ hai lần. Các thao tác thay đổi vẫn cần cơ chế chống lặp phù hợp và kiểm tra trạng thái ở máy chủ.
+Preventing duplicate button clicks in the browser reduces confusion but is not enough to prevent executing a business action twice. Mutating operations still need proper idempotency mechanisms and server-side state checks.
 
-allowedActions giúp giao diện biết lựa chọn nào nên được trình bày. Sửa mảng này trên trình duyệt không tạo thêm quyền; máy chủ phải tự kiểm tra khi nhận từng hành động.
+`allowedActions` helps the UI know which choices should be presented. Modifying this array in the browser does not create extra permissions; the server must independently validate each incoming action.
 
-canLeavePage cũng là một cam kết về trải nghiệm. Chỉ trả về true khi có cơ chế tiếp tục thật sự phù hợp với giao dịch. Không dùng giá trị này nếu rời trang làm mất một bí mật mà hệ thống không thể cấp lại an toàn.
+`canLeavePage` is also an experience commitment. Only return `true` when there is a continuation mechanism truly suitable for the transaction. Do not use this value if leaving the page loses a secret that the system cannot safely re-issue.
 
-## 9. Công bố tiến độ mà không làm lộ tài khoản
+## 9. Disclosing progress without exposing the account
 
-Trang theo dõi recovery có thể trở thành công cụ dò tài khoản nếu nó trả thông tin chi tiết chỉ dựa trên email hoặc một mã hồ sơ dễ đoán.
+A recovery tracking page can become an account enumeration tool if it returns detailed information based solely on an email or a guessable case ID.
 
-Cần tách hai mức quan sát:
+Two observation levels must be separated:
 
-| Ngữ cảnh | Thông tin có thể cung cấp theo thiết kế |
+| Context | Information that can be provided by design |
 | --- | --- |
-| Người dùng mới gửi định danh trên trang công khai | Phản hồi tổng quát không xác nhận tài khoản tồn tại |
-| Người có quyền theo dõi giao dịch recovery cụ thể | Trạng thái của giao dịch trong phạm vi quyền được cấp |
-| Người đã xác minh đủ điều kiện cho bước nhạy cảm | Hướng dẫn và hành động tiếp theo tương ứng với quyền đó |
+| User just submitted an identifier on a public page | Generic response that does not confirm account existence |
+| User authorized to track a specific recovery transaction | Status of the transaction within granted permissions |
+| User verified enough to qualify for a sensitive step | Instructions and next actions corresponding to that authorization |
 
-Phản hồi công khai có thể là:
+A public response can be:
 
-> Nếu thông tin phù hợp với tài khoản có thể khôi phục, chúng tôi sẽ gửi hướng dẫn qua kênh đã đăng ký.
+> If the information matches a recoverable account, we will send instructions via the registered channel.
 
-Không chuyển sang “Đang xác minh MFA của tài khoản này” chỉ vì vài giây đã trôi qua. Thông tin về cách xác thực cũng có thể làm lộ rằng tài khoản tồn tại.
+Do not switch to “Verifying this account's MFA” simply because a few seconds have passed. Information about verification methods can also reveal that the account exists.
 
-OWASP khuyến nghị phản hồi nhất quán cho yêu cầu quên mật khẩu và tránh khác biệt thời gian làm lộ sự tồn tại của tài khoản. Nguyên tắc đó cần được xem xét cho cả các phản hồi tiến độ công khai, không chỉ nút gửi yêu cầu đầu tiên. Xem [Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+OWASP recommends consistent responses for forgot-password requests and avoiding timing differences that reveal account existence. That principle should be considered for public progress responses as well, not just the initial submit button. See [Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-Quyền theo dõi nên được ràng buộc với một giao dịch và có giới hạn thích hợp. Nó không mặc nhiên cho phép đặt mật khẩu, gỡ MFA hoặc tạo session đầy đủ. Mã tham chiếu dùng khi liên hệ hỗ trợ cũng không nên tự mang quyền xem thông tin nhạy cảm.
+Tracking permissions should be bound to a single transaction with appropriate limits. They do not implicitly allow setting a password, removing MFA, or creating a full session. A reference ID used when contacting support should also not by itself carry permission to view sensitive information.
 
-Không đưa bí mật theo dõi, OTP hoặc token recovery vào log, hệ thống phân tích hay URL chuyển tới bên thứ ba. Nếu cơ chế tiếp tục dùng liên kết mang quyền, cần kiểm soát rò rỉ và thời hạn của chính liên kết đó; không coi việc có một URL là đủ an toàn.
+Do not place tracking secrets, OTPs, or recovery tokens in logs, analytics systems, or URLs sent to third parties. If the continuation mechanism uses a privileged link, control leakage and expiration of that link itself; do not assume having a URL is secure enough.
 
-Nội dung tiến độ chỉ nên nêu chi tiết giúp người dùng hành động. Câu “Cần thêm một bước xác minh” thường phù hợp hơn việc công khai ngưỡng điểm gian lận hoặc quy tắc thiết bị đang được áp dụng.
+Progress content should only mention details that help the user act. “One more verification step is needed” is usually more appropriate than disclosing fraud score thresholds or device rules being applied.
 
-## 10. Hỗ trợ người dùng trình đọc màn hình
+## 10. Supporting screen reader users
 
-Thông tin tiến độ cần được nhận biết bằng văn bản và ngữ nghĩa giao diện, thay vì chỉ bằng màu hoặc chuyển động.
+Progress information needs to be perceivable through text and UI semantics, rather than only through color or motion.
 
-Theo giải thích của W3C về WCAG 2.2 SC 4.1.3, các thông báo trạng thái thuộc phạm vi tiêu chí cần có cách xác định bằng chương trình để công nghệ hỗ trợ có thể trình bày mà không phải chuyển focus tới chúng. Xem [Understanding Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html).
+According to W3C's explanation of WCAG 2.2 SC 4.1.3, status messages within the scope of the criterion need a programmatic way to be determined so assistive technologies can present them without moving focus to them. See [Understanding Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html).
 
-Một ví dụ danh sách bước:
+An example step list:
 
 ~~~html
 <section aria-labelledby="recovery-heading">
-  <h2 id="recovery-heading">Tiến độ khôi phục tài khoản</h2>
+  <h2 id="recovery-heading">Account recovery progress</h2>
 
-  <ol aria-label="Các giai đoạn khôi phục">
-    <li>Chọn phương thức — đã hoàn tất</li>
-    <li aria-current="step">Xác minh quyền sở hữu — đang xử lý</li>
-    <li>Thiết lập phương thức mới — chưa bắt đầu</li>
-    <li>Hoàn tất và đăng nhập lại — chưa bắt đầu</li>
+  <ol aria-label="Recovery stages">
+    <li>Choose method — completed</li>
+    <li aria-current="step">Verify ownership — in progress</li>
+    <li>Set up new method — not started</li>
+    <li>Finish and sign in again — not started</li>
   </ol>
 
   <p id="recovery-status" role="status" aria-atomic="true">
-    Đang kiểm tra thông tin bạn đã gửi. Bạn chưa cần nhập thêm.
+    Checking the information you submitted. You do not need to enter more yet.
   </p>
 </section>
 ~~~
 
-Vùng thông báo nên được tạo trước khi có thay đổi cần công bố. Khi trạng thái chuyển từ chờ sang cần nhập mã, cập nhật thông điệp có nghĩa thay vì chỉ thay một con số.
+The status region should be created in the DOM before any changes need to be announced. When the state transitions from waiting to needing a code, update with a meaningful message rather than merely changing a number.
 
-Không thông báo lại cùng một câu ở mỗi lần polling. Một bộ đếm cập nhật từng giây cũng không nên làm trình đọc màn hình liên tục đọc lại. Có thể công bố những thay đổi quan trọng như được phép gửi lại hoặc mã đã hết hạn, trong khi vẫn giữ thời gian trực quan cho người cần xem.
+Do not re-announce the exact same sentence on every polling cycle. A timer updating every second should also not cause screen readers to read repeatedly. Important transitions such as resend becoming available or a code expiring can be announced, while keeping visual time for those who need to see it.
 
-Với thanh tiến độ đo được, một ví dụ riêng cho tải tệp:
+For a measurable progress bar, a separate example for file upload:
 
 ~~~html
-<p id="upload-label">Tiến độ tải tài liệu lên</p>
+<p id="upload-label">Document upload progress</p>
 
 <div role="progressbar"
      aria-labelledby="upload-label"
@@ -281,66 +281,66 @@ Với thanh tiến độ đo được, một ví dụ riêng cho tải tệp:
   42%
 </div>
 
-<p>Đây là tiến độ gửi tệp, chưa phải kết quả xác minh.</p>
+<p>This is file transfer progress, not the verification result.</p>
 ~~~
 
-WAI-ARIA định nghĩa progressbar và các thuộc tính giá trị liên quan. Khi tiến độ không xác định, không đặt aria-valuenow thành một phần trăm giả. Thanh tiến độ cần tên truy cập và thông tin phù hợp với việc nó đang đo. Xem [WAI-ARIA: progressbar](https://www.w3.org/TR/wai-aria-1.2/#progressbar).
+WAI-ARIA defines `progressbar` and related value attributes. When progress is indeterminate, do not set `aria-valuenow` to a fake percentage. A progress bar needs an accessible name and information accurate to what it is measuring. See [WAI-ARIA: progressbar](https://www.w3.org/TR/wai-aria-1.2/#progressbar).
 
-Các thành phần chỉ báo tiến độ không tự tạo thành một vùng thông báo liên tục. Khi cần thông báo thay đổi, sử dụng cơ chế phù hợp và tránh đọc quá nhiều thông tin lặp lại.
+Progress indicator components do not automatically form a continuous live announcement region. When changes need to be announced, use an appropriate mechanism and avoid reading too much repetitive information.
 
-Nếu một bước mới tạo ra biểu mẫu, cần quản lý tiêu đề và focus để người dùng tìm được việc tiếp theo. Không tự chuyển focus về chỉ báo mỗi khi máy chủ trả snapshot mới.
+If a new step produces a form, manage headings and focus so the user can find the next task. Do not automatically pull focus back to the indicator every time the server returns a new snapshot.
 
-Ngoài ra, cần có nhãn trạng thái bằng chữ, thứ tự đọc hợp lý, độ tương phản phù hợp và phương án giảm chuyển động. Một biểu tượng xanh hoặc hiệu ứng thanh chạy không đủ để mô tả thành công, lỗi hay chờ xử lý.
+In addition, text status labels, logical reading order, sufficient contrast, and reduced-motion support are needed. A green icon or an animated bar is not enough to describe success, error, or waiting.
 
-## 11. Viết thông điệp đi cùng hành động cụ thể
+## 11. Writing messages paired with concrete actions
 
-Mỗi trạng thái nên đi cùng một lời giải thích và lựa chọn phù hợp. Chỉ đưa ra thao tác mà dịch vụ thật sự hỗ trợ.
+Each state should come with an explanation and suitable options. Only offer operations the service actually supports.
 
-| Trạng thái | Thông điệp minh họa | Hành động phù hợp |
+| State | Illustrative message | Appropriate action |
 | --- | --- | --- |
-| Đang chờ người dùng nhập mã | “Nhập mã để tiếp tục xác minh.” | Nhập mã; xem cách dùng phương thức khác nếu được phép |
-| Máy chủ đang xử lý | “Đang kiểm tra thông tin bạn đã gửi.” | Chờ; xem trợ giúp |
-| Đang chờ xét duyệt | “Yêu cầu đang chờ được xem xét. Bạn chưa cần gửi thêm.” | Xem hướng dẫn quay lại nếu có |
-| Mất kết nối cập nhật | “Chưa lấy được trạng thái mới. Kết quả trước đó vẫn được hiển thị bên dưới.” | Thử kết nối lại |
-| Giao dịch hết hạn | “Yêu cầu này đã hết hạn. Hãy bắt đầu lại để nhận hướng dẫn mới.” | Bắt đầu giao dịch mới theo chính sách |
-| Thay đổi đang được lưu | “Đang lưu thay đổi bảo mật. Chưa xác nhận hoàn tất.” | Chờ kết quả hoặc tra cứu lại cùng giao dịch |
-| Hoàn tất phạm vi recovery | “Đã hoàn tất khôi phục. Hãy đăng nhập lại bằng phương thức vừa thiết lập.” | Đi tới luồng đăng nhập thông thường |
+| Waiting for user to enter code | “Enter the code to continue verification.” | Enter code; view how to use another method if permitted |
+| Server is processing | “Checking the information you submitted.” | Wait; view help |
+| Waiting for review | “Your request is awaiting review. You do not need to send anything else.” | View return instructions if available |
+| Update connection lost | “Unable to fetch new status yet. Previous result is still shown below.” | Try reconnecting |
+| Transaction expired | “This request has expired. Start over to receive new instructions.” | Start a new transaction per policy |
+| Change is being saved | “Saving security change. Completion not yet confirmed.” | Wait for result or look up the same transaction again |
+| Recovery scope completed | “Recovery complete. Please sign in again with the newly configured method.” | Go to normal sign-in flow |
 
-Nếu người dùng nhấn “Hủy”, giao diện có thể tạm hiển thị “Đang yêu cầu hủy”. Chỉ chuyển sang “Đã hủy” khi máy chủ xác nhận. Nếu thay đổi đã hoàn tất trước yêu cầu hủy, cần hiển thị kết quả thực tế và hướng dẫn phù hợp, thay vì giả vờ đã đảo ngược.
+If the user clicks “Cancel”, the UI can temporarily show “Requesting cancellation”. Only transition to “Cancelled” when the server confirms it. If the change already completed before the cancellation request, display the actual outcome and appropriate instructions instead of pretending it was reversed.
 
-Tránh để nút “Thử lại” có nghĩa không rõ. “Tải lại trạng thái” khác với “Gửi lại mã” và “Bắt đầu yêu cầu mới”. Mỗi hành động có thể có tác động, giới hạn và yêu cầu xác minh khác nhau.
+Avoid having a “Retry” button with an unclear meaning. “Reload status” differs from “Resend code” and “Start new request”. Each action can have different impacts, limits, and verification requirements.
 
-## 12. Ví dụ xuyên suốt: mất điện thoại chứa MFA
+## 12. End-to-end example: losing a phone containing MFA
 
-Minh còn nhớ mật khẩu nhưng không thể sử dụng điện thoại có ứng dụng xác thực. Dịch vụ cho phép một quy trình recovery theo điều kiện đã xác định.
+Minh still remembers his password but cannot use the phone that holds his authenticator app. The service allows a recovery flow under defined conditions.
 
-**Chọn phương thức:** Minh thấy các giai đoạn chính và lựa chọn được phép. Chọn một phương thức chỉ chuyển giao diện tới bước tương ứng; chưa được đánh dấu xác minh thành công.
+**Choose method:** Minh sees the main stages and permitted options. Selecting a method only moves the UI to the corresponding step; it is not marked as verification succeeded yet.
 
-**Gửi bằng chứng:** Minh gửi thông tin cần thiết. Khi máy chủ xác nhận tiếp nhận, màn hình chuyển sang “Đang kiểm tra thông tin”. Nếu có tải tài liệu, thanh tải 100% được tách khỏi giai đoạn xác minh.
+**Submit evidence:** Minh submits the required information. When the server confirms intake, the screen changes to “Checking information”. If documents are uploaded, the 100% upload bar is kept separate from the verification stage.
 
-**Chờ xử lý:** Yêu cầu cần xét duyệt. Màn hình hiển thị điều đã được xác nhận, thời điểm cập nhật và cách quay lại. Nếu không có ước lượng đáng tin, không xuất hiện một thanh 90% đứng yên.
+**Waiting for processing:** The request needs review. The screen shows what has been confirmed, the update timestamp, and how to return. If there is no reliable estimate, a frozen 90% bar is not shown.
 
-**Mất mạng:** Minh thấy thông báo chưa lấy được trạng thái mới. Ứng dụng không tự gửi lại bằng chứng và không tạo yêu cầu recovery thứ hai chỉ vì polling lỗi.
+**Network loss:** Minh sees a notice that the new status could not be fetched yet. The app does not automatically re-submit evidence and does not create a second recovery request just because polling failed.
 
-**Được phép thay đổi:** Máy chủ xác nhận Minh có thể thiết lập MFA mới. Giao diện chuyển sang giai đoạn tương ứng. Quyền đó có phạm vi và thời hạn riêng; không tự biến thành quyền truy cập mọi chức năng của tài khoản.
+**Authorized to change:** The server confirms Minh can set up new MFA. The UI transitions to the corresponding stage. That authorization has its own scope and expiration; it does not automatically become access to every function of the account.
 
-**Áp dụng thay đổi:** Minh hoàn tất thiết lập. Máy chủ xác nhận phương thức mới đã được gắn. Nếu còn công việc bảo vệ bắt buộc chưa xong, màn hình mô tả trạng thái còn lại và giới hạn truy cập thực tế.
+**Applying change:** Minh completes setup. The server confirms the new method has been attached. If mandatory protection tasks are still unfinished, the screen describes the remaining state and actual access restrictions.
 
-**Kết thúc:** Khi điều kiện hoàn tất của luồng đã đạt, giao diện hướng dẫn đăng nhập lại. Những tuyên bố như đã thu hồi mọi session chỉ xuất hiện khi cơ chế của dịch vụ thực sự xác nhận điều đó.
+**Completion:** Once the completion conditions of the flow are met, the UI guides signing in again. Claims such as all sessions being revoked appear only when the service's mechanism actually confirms that.
 
-Nếu lúc này một tab cũ nhận phản hồi “Đang chờ duyệt” đến muộn, phiên bản trạng thái ngăn nó ghi đè kết quả mới. Khi quyền theo dõi hết hạn, tab cũ dừng cập nhật và hướng dẫn tiếp tục bằng cách phù hợp.
+If at this point an old tab receives a late “Awaiting review” response, the state version prevents it from overwriting the new result. When tracking permissions expire, the old tab stops updating and directs continuation appropriately.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hệ quả | Cách thiết kế phù hợp hơn |
+| Mistake | Consequence | Better design approach |
 | --- | --- | --- |
-| Tăng phần trăm theo đồng hồ dù không có dữ liệu | Người dùng tin vào tiến độ giả | Dùng trạng thái có ý nghĩa hoặc phần trăm đo được |
-| Đồng nhất timeout với recovery thất bại | Người dùng tạo yêu cầu lặp hoặc bỏ qua kết quả đã có | Tra cứu lại giao dịch và nêu giới hạn thông tin hiện tại |
-| Hiển thị “đang xử lý” khi chờ người dùng | Người dùng chờ vô ích | Nêu rõ cần nhập mã hay thực hiện bước nào |
-| Tải lại trang là mất toàn bộ tiến độ | Gây thao tác lặp và nhầm mã | Khôi phục snapshot theo quyền tiếp tục hợp lệ |
-| Đếm ngược về không là cho phép bỏ bước | Giao diện trở thành đường vượt kiểm soát | Máy chủ quyết định điều kiện của từng hành động |
-| Mọi lần polling đều công bố lại qua trình đọc màn hình | Gây gián đoạn liên tục | Chỉ công bố thay đổi có ý nghĩa |
-| Tiến độ công khai làm lộ MFA hoặc tài khoản tồn tại | Tăng khả năng dò thông tin | Tách phản hồi công khai và trạng thái có kiểm soát truy cập |
-| Một dấu tích xanh đại diện cho cả recovery và toàn bộ bảo vệ tài khoản | Tạo cảm giác an toàn quá sớm | Nêu rõ phạm vi công việc đã hoàn tất |
+| Increasing percentage by timer without real data | Users trust fake progress | Use meaningful states or measurable percentages |
+| Equating timeout with failed recovery | Users create duplicate requests or miss an existing outcome | Re-query the transaction and state current information limits |
+| Showing “processing” when waiting on the user | Users wait pointlessly | State clearly whether to enter a code or perform a step |
+| Refreshing the page loses all progress | Causes repeated actions and wrong codes | Restore snapshot according to valid continuation permissions |
+| Countdown hitting zero unlocks skipping a step | UI becomes a control bypass | Server decides conditions for every action |
+| Every polling cycle re-announces via screen reader | Causes constant interruption | Only announce meaningful changes |
+| Public progress leaks MFA or account existence | Increases enumeration risk | Separate public responses from access-controlled status |
+| One green checkmark represents both recovery and full account protection | Creates a premature sense of safety | State clearly the scope of completed work |
 
-Chỉ báo tiến độ đáng tin cần nối được trạng thái thật, thông điệp dễ hiểu và hành động tiếp theo. Trong khôi phục tài khoản, sự rõ ràng đó giúp người dùng tiếp tục đúng cách mà vẫn giữ nguyên các điều kiện xác minh và kiểm soát truy cập.
+A trustworthy progress indicator needs to connect real state, understandable messages, and the next action. In account recovery, that clarity helps users proceed properly while preserving verification conditions and access controls.

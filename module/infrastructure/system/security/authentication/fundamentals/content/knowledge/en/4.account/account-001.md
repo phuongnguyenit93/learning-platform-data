@@ -1,48 +1,48 @@
-# Account là gì?
+# What Is an Account?
 
-**Account (tài khoản)** là một bản ghi logic mà hệ thống dùng để **đại diện, quản lý và duy trì trạng thái của một chủ thể** theo thời gian. Account thường có **định danh nội bộ ổn định**, các phương thức đăng nhập, thuộc tính hồ sơ, trạng thái hoạt động và các quan hệ để xác định quyền truy cập. Account có thể gắn với người dùng, một tổ chức hoặc một dịch vụ; không nhất thiết tương ứng với đúng một con người.
+An **account** is a logical record that a system uses to **represent, manage, and maintain the state of a subject** over time. An account typically has a **stable internal identifier**, sign-in methods, profile attributes, operational status, and relationships used to determine access permissions. An account may belong to a user, an organization, or a service; it does not necessarily correspond to exactly one human being.
 
-Trong hệ thống xác thực danh tính (*authentication*), account là **đối tượng được liên kết với kết quả xác thực**. Người dùng chứng minh quyền kiểm soát credential (mật khẩu, passkey, MFA, chứng chỉ hoặc phương thức của nhà cung cấp danh tính); máy chủ xác định credential thuộc account nào; sau đó có thể cấp phiên/token mang ngữ cảnh account để xử lý các yêu cầu tiếp theo. **Account không đồng nghĩa với credential, phiên đăng nhập hay quyền truy cập.**
+In an identity authentication system (*authentication*), an account is the **object linked to the authentication outcome**. A user proves control over a credential (password, passkey, MFA, certificate, or identity provider method); the server determines which account the credential belongs to; and it may then issue a session or token carrying the account context to process subsequent requests. **An account is not synonymous with a credential, a sign-in session, or access permissions.**
 
-Ví dụ: Minh có một account trên ứng dụng học tập StudyHub. Minh đăng nhập bằng passkey trên điện thoại hoặc mật khẩu kèm TOTP trên máy tính. Hai phương thức đăng nhập khác nhau, nhưng hồ sơ, khóa học và quyền của Minh vẫn gắn với **cùng một account ID**.
+For example, Minh has an account on the StudyHub learning application. Minh signs in using a passkey on a phone or a password plus TOTP on a computer. The two sign-in methods are different, yet Minh's profile, courses, and permissions remain tied to the **same account ID**.
 
-## 1. Account nằm ở đâu trong bức tranh authentication?
+## 1. Where does an account fit in the authentication picture?
 
-| Khái niệm | Vai trò chính | Ví dụ trong StudyHub |
+| Concept | Primary Role | Example in StudyHub |
 | --- | --- | --- |
-| **Chủ thể (subject)** | Thực thể thực hiện hành động hoặc được hệ thống nói đến. | Minh; một tác vụ nền tự động. |
-| **Danh tính (identity)** | Tập thuộc tính, định danh và quan hệ mô tả chủ thể trong một ngữ cảnh. | Tên hiển thị, mã học viên, tổ chức. |
-| **Account** | Đối tượng hệ thống quản lý ổn định, làm điểm neo cho credential và trạng thái. | Account có ID nội bộ acc_7f32… |
-| **Identifier** | Giá trị dùng để tham chiếu, tra cứu hoặc phân biệt account. | Account ID, username, email. |
-| **Credential / authenticator** | Bằng chứng hoặc phương tiện chứng minh quyền kiểm soát account. | Password verifier, public key của passkey, khóa bảo mật. |
-| **Authentication** | Kiểm tra bằng chứng để xác định chủ thể đang yêu cầu là ai trong hệ thống. | Kiểm tra chữ ký WebAuthn hợp lệ. |
-| **Session / token** | Duy trì hoặc chuyển ngữ cảnh xác thực giữa các request. | Cookie phiên ngẫu nhiên, access token cho API. |
-| **Authorization** | Quyết định chủ thể được phép thực hiện thao tác nào. | Giảng viên được sửa bài giảng mình sở hữu. |
+| **Subject** | The entity performing an action or referenced by the system. | Minh; an automated background job. |
+| **Identity** | The set of attributes, identifiers, and relationships describing a subject in a context. | Display name, student ID, organization. |
+| **Account** | A stably managed system object serving as an anchor for credentials and state. | Account with internal ID acc_7f32… |
+| **Identifier** | A value used to reference, look up, or distinguish an account. | Account ID, username, email. |
+| **Credential / authenticator** | Evidence or a mechanism proving control over an account. | Password verifier, passkey public key, security key. |
+| **Authentication** | Verifying evidence to determine who the requesting subject is within the system. | Verifying a valid WebAuthn signature. |
+| **Session / token** | Maintaining or carrying authenticated context across requests. | Random session cookie, API access token. |
+| **Authorization** | Deciding which operations a subject is permitted to perform. | An instructor is allowed to edit lectures they own. |
 
-Các quan hệ trên không phải một đối một tuyệt đối: một người có thể có nhiều account; một account có thể có nhiều credential; credential có thể bị thay thế mà account không đổi; một account có nhiều session đồng thời; một tổ chức có nhiều account thành viên.
+These relationships are not strictly one-to-one: one person can have multiple accounts; one account can have multiple credentials; a credential can be replaced without changing the account; one account can have multiple concurrent sessions; an organization can have many member accounts.
 
-### 1.1. Account không phải email hay mật khẩu
+### 1.1. An account is not an email or a password
 
-Email thường được dùng làm **tên đăng nhập, kênh liên hệ hoặc kênh khôi phục**, nhưng có thể thay đổi, mất quyền kiểm soát hoặc được tái sử dụng. Mật khẩu là một **credential** có thể đổi, bị thu hồi hoặc rò rỉ. Vì vậy cả email lẫn mật khẩu đều không nên là khóa định danh cốt lõi cho dữ liệu lâu dài.
+An email is often used as a **username, contact channel, or recovery channel**, but it can change, lose control, or be reused. A password is a **credential** that can be changed, revoked, or leaked. Therefore, neither email nor password should serve as the core identifier key for long-lived data.
 
-Ví dụ: Minh đổi email từ minh@old.example sang minh@new.example. Khi bảng điểm, khóa học và lịch sử thanh toán tham chiếu **account ID bất biến**, dữ liệu vẫn thuộc đúng tài khoản sau khi cập nhật và xác minh email mới.
+For example, Minh changes email from minh@old.example to minh@new.example. When gradebooks, courses, and payment history reference an **immutable account ID**, the data still belongs to the correct account after updating and verifying the new email.
 
-### 1.2. Account không chứng minh danh tính ngoài đời
+### 1.2. An account does not prove real-world identity
 
-Việc tạo account hoặc xác minh quyền truy cập hộp thư **không mặc nhiên chứng minh tên thật, tuổi hay tư cách pháp lý**. Hệ thống cần bảo đảm danh tính ngoài đời như ngân hàng có thể áp dụng bước **identity proofing** riêng. Ứng dụng học tập có thể chấp nhận account đăng ký bằng email mà không suy diễn email đã xác minh là bằng chứng danh tính pháp lý.
+Creating an account or verifying access to a mailbox **does not inherently prove a real name, age, or legal standing**. Systems that require real-world identity assurance, such as banks, can apply a separate **identity proofing** step. A learning application can accept accounts registered via email without assuming a verified email is proof of legal identity.
 
-## 2. Mô hình quan hệ của một account
+## 2. Relational model of an account
 
-Một account tối thiểu thường có **ID nội bộ, trạng thái và dấu thời gian**. Các dữ liệu khác nên phân tách theo trách nhiệm để có thể thay đổi và thu hồi độc lập.
+At a minimum, an account typically has an **internal ID, status, and timestamps**. Other data should be separated by responsibility so they can be changed and revoked independently.
 
 ~~~mermaid
 erDiagram
-    ACCOUNT ||--o{ CREDENTIAL : "có"
-    ACCOUNT ||--o{ IDENTIFIER : "được tìm bằng"
-    ACCOUNT ||--o{ EXTERNAL_IDENTITY : "liên kết"
-    ACCOUNT ||--o{ SESSION : "có"
-    ACCOUNT ||--o{ MEMBERSHIP : "tham gia"
-    ORGANIZATION ||--o{ MEMBERSHIP : "gồm"
+    ACCOUNT ||--o{ CREDENTIAL : "has"
+    ACCOUNT ||--o{ IDENTIFIER : "found by"
+    ACCOUNT ||--o{ EXTERNAL_IDENTITY : "links"
+    ACCOUNT ||--o{ SESSION : "has"
+    ACCOUNT ||--o{ MEMBERSHIP : "joins"
+    ORGANIZATION ||--o{ MEMBERSHIP : "includes"
     ACCOUNT {
       uuid account_id PK
       string status
@@ -79,18 +79,18 @@ erDiagram
     }
 ~~~
 
-Đây là mô hình minh họa, không bắt buộc mọi hệ thống có tất cả các bảng như vậy. Một số điểm cần lưu ý:
+This is an illustrative model; not every system is required to have all of these tables. Several points to note:
 
-- **Account ID** do hệ thống cấp, ổn định, không phụ thuộc email hoặc tên hiển thị, và không phải bí mật bảo mật.
-- **Identifier** có thể là username, email hoặc số điện thoại. Cần quy tắc chuẩn hóa, tính duy nhất trong phạm vi phù hợp và trạng thái xác minh.
-- **Credential** được gắn với account qua quy trình ghi danh an toàn. Dữ liệu lưu trữ tùy loại: password verifier, public key và metadata của passkey, thông tin MFA; không lưu mật khẩu rõ hoặc private key passkey của người dùng.
-- **External identity** cần lưu cặp **issuer + subject** đáng tin cậy từ nhà cung cấp danh tính; email do IdP trả về không thay thế cặp này.
-- **Session** có vòng đời riêng. Đổi credential, tạm ngưng account và thu hồi session là các thao tác khác nhau nhưng có thể kéo theo nhau theo chính sách.
-- **Membership / role** cung cấp ngữ cảnh phân quyền. Một account có thể có vai trò khác nhau trong các tổ chức hoặc tenant.
+- **Account ID** is issued by the system, is stable, does not depend on email or display name, and is not a security secret.
+- **Identifier** can be a username, email, or phone number. It requires normalization rules, uniqueness within the appropriate scope, and verification status.
+- **Credential** is attached to an account through a secure enrollment workflow. Stored data depends on the type: password verifier, passkey public key and metadata, MFA information; do not store plaintext passwords or the user's passkey private key.
+- **External identity** must store a trusted **issuer + subject** pair from the identity provider; an email returned by the IdP does not replace this pair.
+- **Session** has its own lifecycle. Changing a credential, suspending an account, and revoking sessions are distinct operations, though policy may trigger one from another.
+- **Membership / role** provides authorization context. An account may hold different roles across organizations or tenants.
 
-### 2.1. Ví dụ mô hình dữ liệu tối giản
+### 2.1. Minimal data model example
 
-Đoạn SQL minh họa cách tách account khỏi email và credential. Đây **chưa phải schema production** vì chưa thể hiện đầy đủ audit, chính sách phiên, quản lý bí mật và các ràng buộc nghiệp vụ.
+The SQL snippet illustrates how to separate an account from email and credentials. This is **not yet a production schema** because it does not fully represent auditing, session policies, secret management, and business constraints.
 
 ~~~sql
 CREATE TABLE accounts (
@@ -113,145 +113,145 @@ CREATE TABLE account_credentials (
     credential_id UUID PRIMARY KEY,
     account_id UUID NOT NULL REFERENCES accounts(account_id),
     credential_type VARCHAR(40) NOT NULL,
-    -- Dữ liệu xác minh được bảo vệ, định dạng tùy loại credential.
+    -- Protected verification data; format depends on credential type.
     verifier_reference TEXT NOT NULL,
     enrolled_at TIMESTAMP WITH TIME ZONE NOT NULL,
     revoked_at TIMESTAMP WITH TIME ZONE
 );
 ~~~
 
-Trước khi áp dụng thực tế, cần quyết định **email có duy nhất toàn hệ thống hay theo tenant**, cách xử lý email chưa xác minh, Unicode/case folding, việc đổi email và unique constraint/transaction để tránh hai request đồng thời nhận cùng một identifier. Không nên mặc định bỏ dấu chấm hoặc dấu cộng trong mọi địa chỉ email: quy tắc phụ thuộc nhà cung cấp.
+Before applying this in practice, you must decide **whether email is globally unique or unique per tenant**, how unverified emails are handled, Unicode/case folding, email changes, and unique constraints/transactions to prevent two concurrent requests from claiming the same identifier. Do not strip dots or plus signs by default for all email addresses: those rules depend on the provider.
 
-## 3. Những loại account thường gặp
+## 3. Common types of accounts
 
-| Loại | Mục đích | Điểm cần lưu ý |
+| Type | Purpose | Key Considerations |
 | --- | --- | --- |
-| **User account** | Gắn hoạt động và dữ liệu với người sử dụng. | Có thể có nhiều credential, thiết bị và phương thức khôi phục. |
-| **Guest / temporary account** | Cho dùng một phần chức năng trước đăng ký đầy đủ. | Giới hạn quyền, dữ liệu và tuổi thọ; kiểm soát khi chuyển thành account chính thức. |
-| **Service account / workload identity** | Cho tiến trình, job hoặc API gọi dịch vụ khác. | Dùng danh tính máy, credential ngắn hạn hoặc mTLS phù hợp; không tái sử dụng mật khẩu người dùng. |
-| **Admin account** | Cho thao tác quản trị nhạy cảm. | Phân quyền tối thiểu, xác thực lại cho hành động quan trọng, ghi audit. |
-| **Organization / tenant account** | Đại diện tổ chức hoặc phạm vi gói dịch vụ ở một số sản phẩm. | Phân biệt với user account và membership của từng thành viên. |
+| **User account** | Associates activities and data with an end user. | May have multiple credentials, devices, and recovery methods. |
+| **Guest / temporary account** | Allows using a subset of features before full registration. | Restrict permissions, data, and lifetime; enforce controls when converting to a full account. |
+| **Service account / workload identity** | For processes, jobs, or APIs calling other services. | Use machine identity, short-lived credentials, or appropriate mTLS; do not reuse user passwords. |
+| **Admin account** | For sensitive administrative operations. | Least privilege, re-authentication for critical actions, audit logging. |
+| **Organization / tenant account** | Represents an organization or service plan scope in some products. | Distinguish from user accounts and individual member memberships. |
 
-Tên gọi phụ thuộc domain. Trong ứng dụng đa tenant, **“account”** đôi khi còn có nghĩa **khách hàng tổ chức** hoặc **hợp đồng sử dụng dịch vụ**. Phải làm rõ trước khi chọn cấu trúc dữ liệu: account dùng để đăng nhập có thể khác đối tượng thanh toán hoặc tenant.
+Terminology depends on the domain. In multi-tenant applications, **“account”** can sometimes mean an **organizational customer** or a **service subscription**. Clarify this before choosing data structures: an account used for signing in may differ from a billing entity or tenant.
 
-## 4. Vòng đời của account
+## 4. Account lifecycle
 
-Account không chỉ có hai trạng thái “đã tạo” và “đã xóa”. Cần mô tả **ai được phép chuyển trạng thái, yêu cầu bằng chứng gì và tác động đến credential/session ra sao**.
+An account does not merely have two states, “created” and “deleted”. You must define **who is permitted to transition states, what evidence is required, and how it affects credentials and sessions**.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PENDING: Bắt đầu đăng ký
-    PENDING --> ACTIVE: Hoàn thành yêu cầu kích hoạt
-    PENDING --> CLOSED: Hủy hoặc quá hạn
-    ACTIVE --> SUSPENDED: Tạm khóa theo chính sách
-    SUSPENDED --> ACTIVE: Xem xét và khôi phục hợp lệ
-    ACTIVE --> CLOSED: Đóng tài khoản hợp lệ
-    SUSPENDED --> CLOSED: Đóng theo quy trình
-    CLOSED --> [*]: Lưu trữ / xóa dữ liệu theo chính sách
+    [*] --> PENDING: Start registration
+    PENDING --> ACTIVE: Complete activation requirements
+    PENDING --> CLOSED: Canceled or expired
+    ACTIVE --> SUSPENDED: Suspended by policy
+    SUSPENDED --> ACTIVE: Valid review and restoration
+    ACTIVE --> CLOSED: Valid account closure
+    SUSPENDED --> CLOSED: Closed per procedure
+    CLOSED --> [*]: Archive / delete data per policy
 ~~~
 
-State machine này là ví dụ. Độ bảo đảm để kích hoạt có thể khác nhau theo sản phẩm. **SUSPENDED là trạng thái quản trị/nghiệp vụ của account**; còn tạm hạn chế đăng nhập vì nhiều lần thử sai có thể là chính sách riêng có thời hạn, không nhất thiết biến account thành SUSPENDED.
+This state machine is an example. The assurance level required for activation may vary by product. **SUSPENDED is an administrative/business state of an account**; meanwhile, a temporary sign-in restriction after repeated failed attempts may be a separate time-bound policy that does not necessarily turn the account into SUSPENDED.
 
-### 4.1. Đăng ký và kích hoạt
+### 4.1. Registration and activation
 
-1. Nhận thông tin tối thiểu, kiểm tra dữ liệu, hạn chế lộ việc một email đã có account hay chưa nếu tạo rủi ro.
-2. Cấp **account ID nội bộ**, đặt trạng thái như PENDING.
-3. Xác minh kênh liên hệ nếu yêu cầu. Link hoặc mã xác minh cần khó đoán, có hạn sử dụng, giới hạn thử và không dùng lại.
-4. Ghi danh credential an toàn: mật khẩu lưu với KDF chuyên dụng và salt, passkey đăng ký qua WebAuthn, MFA bổ sung theo chính sách.
-5. Kích hoạt account khi đủ điều kiện; chỉ cấp phiên đã xác thực đầy đủ khi hoàn tất luồng tương ứng.
+1. Collect minimal information, validate input, and limit exposing whether an email already has an account if doing so creates risk.
+2. Issue an **internal account ID** and set a status such as PENDING.
+3. Verify the contact channel if required. Verification links or codes must be unpredictable, time-limited, attempt-limited, and single-use.
+4. Enroll credentials securely: passwords stored with a dedicated KDF and salt, passkeys registered via WebAuthn, additional MFA according to policy.
+5. Activate the account once requirements are met; only issue a fully authenticated session upon completing the corresponding flow.
 
-Kiểm soát cả **lạm dụng đăng ký** như tạo hàng loạt, spam email xác minh và chiếm identifier. Rate limiting nên cân nhắc nhiều tín hiệu để vừa giảm lạm dụng vừa tránh khóa nhầm người dùng hợp lệ.
+Also control **registration abuse** such as bulk account creation, verification email spam, and identifier squatting. Rate limiting should consider multiple signals to both reduce abuse and avoid locking out legitimate users.
 
-### 4.2. Sử dụng thường ngày
+### 4.2. Everyday usage
 
-Khi đăng nhập, dịch vụ xác thực kiểm tra credential và các điều kiện MFA, sau đó ánh xạ thành **account ID**. Mỗi request tiếp theo cần đánh giá **trạng thái account**, phiên/token và quyền trên tài nguyên theo chính sách. Xác thực thành công không có nghĩa account sẽ hoạt động mãi mãi hoặc được phép làm mọi việc.
+During sign-in, the authentication service checks the credential and MFA conditions, then maps to an **account ID**. Each subsequent request must evaluate **account status**, session/token validity, and resource permissions according to policy. A successful authentication does not mean the account remains active forever or is allowed to do everything.
 
-Ví dụ khi StudyHub nhận request sửa bài giảng, server phải kiểm tra account còn hoạt động, session hợp lệ, membership trong tổ chức liên quan và quyền sửa **bài giảng cụ thể**. Chỉ kiểm tra token có chữ ký hợp lệ là chưa đủ.
+For example, when StudyHub receives a request to edit a lecture, the server must verify that the account is still active, the session is valid, the membership in the relevant organization holds, and the permission to edit **that specific lecture** exists. Checking only that a token has a valid signature is insufficient.
 
-### 4.3. Thay đổi credential và thuộc tính nhạy cảm
+### 4.3. Changing credentials and sensitive attributes
 
-Đổi mật khẩu, thêm passkey, xóa MFA, đổi email khôi phục hoặc liên kết IdP mới đều có thể thay đổi **ai kiểm soát account trong tương lai**. Những thao tác này cần xác thực lại gần thời điểm thay đổi với mức bảo đảm phù hợp, kiểm tra quyền, thông báo qua kênh tin cậy và ghi sự kiện bảo mật. Với thay đổi quan trọng, cần quyết định việc thu hồi hoặc đánh giá lại các session đang hoạt động.
+Changing a password, adding a passkey, removing MFA, changing a recovery email, or linking a new IdP can all alter **who controls the account in the future**. These operations require recent re-authentication at an appropriate assurance level, permission checks, notifications over a trusted channel, and security event logging. For critical changes, decide whether to revoke or re-evaluate active sessions.
 
-### 4.4. Tạm ngưng, khôi phục và đóng account
+### 4.4. Suspension, restoration, and account closure
 
-Tạm ngưng có thể do chính sách, yêu cầu chủ account hoặc dấu hiệu chiếm quyền. Cần xác định phiên đã cấp có bị vô hiệu hóa ngay không, token tự xác minh còn hiệu lực bao lâu và hệ thống nào kiểm tra trạng thái. Khôi phục account từ SUSPENDED phải theo quy trình xác minh và phê duyệt tương ứng, không chỉ đổi cờ trạng thái.
+Suspension may be triggered by policy, account owner request, or signs of compromise. Determine whether issued sessions are invalidated immediately, how long self-verifying tokens remain valid, and which systems check account status. Restoring an account from SUSPENDED must follow an appropriate verification and approval workflow, not merely flipping a status flag.
 
-Đóng account cần chính sách về thời gian lưu dữ liệu, quan hệ sở hữu, thu hồi credential/session và quy định pháp lý áp dụng. **Soft delete** có thể hỗ trợ khôi phục hoặc lưu bằng chứng giao dịch; điều đó không có nghĩa account đã đóng vẫn được đăng nhập hoặc dùng token cũ.
+Account closure requires policies covering data retention periods, ownership relationships, credential/session revocation, and applicable legal regulations. **Soft delete** can support recovery or preserve transaction evidence; that does not mean a closed account may still sign in or use old tokens.
 
-## 5. Account tham gia luồng xác thực như thế nào?
+## 5. How does an account participate in an authentication flow?
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Trình duyệt
-    participant A as Dịch vụ xác thực
+    participant U as User
+    participant C as Browser
+    participant A as Authentication Service
     participant DB as Account / credential store
-    participant API as API StudyHub
+    participant API as StudyHub API
 
-    U->>C: Chọn đăng nhập
-    C->>A: Gửi yêu cầu xác thực qua HTTPS
-    A->>DB: Tìm credential, account và trạng thái
-    DB-->>A: Bản ghi phục vụ xác minh
-    A->>A: Kiểm chứng credential / MFA cần thiết
-    A->>DB: Kiểm tra account, ghi nhận sự kiện
-    A-->>C: Cấp session hoặc token phù hợp
-    C->>API: Gửi request với session / token
-    API->>API: Kiểm tra phiên/token, trạng thái và quyền
-    API-->>C: Kết quả truy cập tài nguyên
+    U->>C: Choose to sign in
+    C->>A: Send authentication request over HTTPS
+    A->>DB: Look up credential, account, and status
+    DB-->>A: Records for verification
+    A->>A: Verify required credential / MFA
+    A->>DB: Check account, record event
+    A-->>C: Issue appropriate session or token
+    C->>API: Send request with session / token
+    API->>API: Verify session/token, status, and permissions
+    API-->>C: Resource access result
 ~~~
 
-Sơ đồ đã giản lược các bước giao thức. Với passkey, authenticator ký challenge và server kiểm tra chữ ký; với OIDC, người dùng có thể được chuyển hướng tới nhà cung cấp danh tính ngoài. Điểm chung là **hệ thống chỉ tạo ngữ cảnh account sau khi kiểm tra đầy đủ bằng chứng và các ràng buộc liên quan**.
+This diagram simplifies protocol steps. With passkeys, the authenticator signs a challenge and the server verifies the signature; with OIDC, the user may be redirected to an external identity provider. The common principle is that **the system creates an account context only after thoroughly verifying evidence and associated constraints**.
 
-### Ví dụ: Một account, nhiều cách đăng nhập
+### Example: One account, multiple sign-in methods
 
 ~~~text
 Account: acc_7f32...
 Status: ACTIVE
-Email: minh@study.example (đã xác minh)
+Email: minh@study.example (verified)
 Credential A: password verifier + TOTP
-Credential B: passkey trên thiết bị của Minh
+Credential B: passkey on Minh's device
 External identity: (issuer=https://idp.school.example, sub=opaque-123)
-Sessions: trình duyệt laptop; ứng dụng di động
-Memberships: learner của tổ chức X
+Sessions: laptop browser; mobile app
+Memberships: learner in organization X
 ~~~
 
-Giả sử Minh mất điện thoại. Khi thu hồi passkey trên thiết bị đó, **account ID và dữ liệu học tập không đổi**; credential dự phòng hợp lệ vẫn có thể giúp Minh đăng nhập nếu hệ thống cho phép. Nhưng xóa passkey hay thay MFA phải là thao tác được xác thực/khôi phục an toàn. Nếu mất tất cả phương thức, account cần **quy trình recovery** phù hợp thay vì bỏ qua xác thực.
+Suppose Minh loses the phone. When revoking the passkey on that device, the **account ID and learning data remain unchanged**; a valid backup credential can still let Minh sign in if system policy permits. However, deleting a passkey or changing MFA must be a securely authenticated or recovered operation. If all methods are lost, the account needs an appropriate **recovery workflow** rather than bypassing authentication.
 
-## 6. Account và liên kết danh tính từ bên ngoài
+## 6. Accounts and external identity linking
 
-Đăng nhập qua hệ thống SSO đặt ra câu hỏi: **account nội bộ nào tương ứng với danh tính được bên ngoài xác thực?**
+Signing in via an SSO system raises the question: **which internal account corresponds to the externally authenticated identity?**
 
-Trong OpenID Connect (OIDC), ứng dụng kiểm tra ID token và ngữ cảnh luồng theo giao thức, gồm issuer, audience, chữ ký, thời hạn và nonce khi áp dụng. Hệ thống sau đó ánh xạ **cặp issuer + sub** đáng tin cậy sang account nội bộ. Sub chỉ có ý nghĩa trong phạm vi issuer; không giả định cùng một chuỗi sub ở hai issuer luôn cùng người.
+In OpenID Connect (OIDC), the application validates the ID token and flow context according to the protocol, including issuer, audience, signature, expiration, and nonce where applicable. The system then maps the trusted **issuer + sub pair** to an internal account. `sub` is meaningful only within the scope of its `issuer`; do not assume the same `sub` string across two issuers always refers to the same person.
 
-| Tình huống | Cách xử lý an toàn |
+| Scenario | Safe Handling |
 | --- | --- |
-| Cặp issuer + subject đã liên kết account A | Đăng nhập vào A theo chính sách ứng dụng. |
-| Chưa có liên kết | Áp dụng quy trình tạo account hoặc liên kết đã thiết kế. |
-| Email trong claim trùng email account B | **Không tự động liên kết chỉ dựa vào email.** Cần bằng chứng kiểm soát B và luồng liên kết an toàn. |
-| Người dùng gắn thêm IdP | Yêu cầu phiên có độ bảo đảm phù hợp hoặc xác thực lại, kiểm tra tính duy nhất và ghi audit. |
-| IdP không còn đáng tin | Dừng sử dụng liên kết theo chính sách; xử lý phiên, account và phương thức dự phòng phù hợp. |
+| Issuer + subject pair already linked to account A | Sign in to A according to application policy. |
+| No existing link | Apply the designed account creation or linking workflow. |
+| Email claim matches email of account B | **Do not auto-link based solely on email.** Require proof of control over B and a secure linking flow. |
+| User attaches an additional IdP | Require a session with sufficient assurance or re-authentication, check uniqueness, and record audit logs. |
+| IdP is no longer trusted | Stop using the link per policy; handle existing sessions, account state, and fallback methods appropriately. |
 
-**OAuth 2.0 khác OIDC:** OAuth 2.0 chủ yếu tập trung vào ủy quyền truy cập; chỉ thấy access token không đủ để kết luận danh tính account. OIDC bổ sung lớp xác thực và cách diễn giải danh tính từ OpenID Provider. Dù đăng nhập liên kết, **ứng dụng vẫn phải kiểm tra quyền truy cập tài nguyên trong ngữ cảnh của mình**.
+**OAuth 2.0 differs from OIDC:** OAuth 2.0 focuses primarily on access delegation; merely seeing an access token is insufficient to conclude account identity. OIDC adds an authentication layer and identity interpretation from an OpenID Provider. Even with federated sign-in, **the application must still check resource access permissions in its own context**.
 
-## 7. Ranh giới tin cậy và những rủi ro của account
+## 7. Trust boundaries and account risks
 
-Quản lý account đi qua các ranh giới: người dùng ↔ trình duyệt, trình duyệt ↔ dịch vụ xác thực, dịch vụ ↔ kho credential, ứng dụng ↔ IdP và người dùng ↔ bộ phận hỗ trợ/khôi phục. Những ranh giới này xác định nơi cần kiểm chứng yêu cầu và kiểm soát thay đổi.
+Account management crosses several boundaries: user ↔ browser, browser ↔ authentication service, service ↔ credential store, application ↔ IdP, and user ↔ support/recovery teams. These boundaries define where requests must be verified and changes controlled.
 
-| Rủi ro | Sai lầm thiết kế | Nguyên tắc phòng vệ |
+| Risk | Design Mistake | Defense Principle |
 | --- | --- | --- |
-| **Account enumeration** | API cho biết email nào có account hoặc thời gian phản hồi quá khác biệt. | Thông báo phù hợp ngữ cảnh, giảm tín hiệu rò rỉ; giới hạn yêu cầu. |
-| **Account takeover** | Chỉ cần biết email đã thêm được credential hay đổi số điện thoại. | Xác thực lại, chống CSRF, kiểm tra quyền, thông báo thay đổi nhạy cảm. |
-| **Credential stuffing** | Không giới hạn thử mật khẩu rò rỉ và không theo dõi bất thường. | Rate limiting đa tín hiệu, phát hiện lạm dụng, MFA/passkey theo rủi ro. |
-| **Phishing / replay** | OTP hoặc token không ràng buộc giao dịch, challenge dùng lại. | Phương thức chống phishing như WebAuthn, challenge ngắn hạn, chống replay. |
-| **Liên kết sai account** | Gộp account OIDC theo email trùng hoặc tin IdP không mong đợi. | Kiểm tra giao thức, issuer + subject và thủ tục liên kết có xác thực. |
-| **Broken access control** | API tin account ID, tenant ID hoặc role do client gửi. | Lấy danh tính từ phiên/token đã xác minh, kiểm tra quyền ở server. |
-| **Session hijacking** | Token/cookie lộ hoặc vẫn hợp lệ sau khi khóa account. | Bảo vệ cookie, chống XSS/CSRF, timeout, thu hồi và đánh giá trạng thái. |
-| **Recovery bypass** | Đường quên mật khẩu yếu hơn toàn bộ yêu cầu đăng nhập. | Token khôi phục một lần, giới hạn thử, bằng chứng phù hợp. |
-| **Cross-tenant leakage** | Account thuộc tổ chức X xem được dữ liệu tổ chức Y. | Kiểm tra membership và tài nguyên mỗi lần truy cập; không chỉ role toàn cục. |
+| **Account enumeration** | API reveals which emails have accounts or exhibits noticeably different response times. | Context-appropriate messages, reduce leakage signals; rate limit requests. |
+| **Account takeover** | Knowing only an email allows adding a credential or changing a phone number. | Re-authentication, CSRF protection, permission checks, sensitive change notifications. |
+| **Credential stuffing** | No limits on trying leaked passwords and no anomaly monitoring. | Multi-signal rate limiting, abuse detection, risk-based MFA/passkey. |
+| **Phishing / replay** | OTP or token not bound to transaction, or reusable challenges. | Phishing-resistant methods like WebAuthn, short-lived challenges, replay protection. |
+| **Incorrect account linking** | Merging OIDC accounts by matching email or trusting unexpected IdPs. | Protocol validation, issuer + subject matching, authenticated linking procedure. |
+| **Broken access control** | API trusts account ID, tenant ID, or role sent by the client. | Derive identity from verified session/token; enforce permissions server-side. |
+| **Session hijacking** | Token/cookie exposed or remains valid after locking the account. | Protect cookies, prevent XSS/CSRF, timeouts, revocation, and status evaluation. |
+| **Recovery bypass** | Forgot-password path is weaker than overall sign-in requirements. | Single-use recovery tokens, attempt limits, appropriate evidence. |
+| **Cross-tenant leakage** | An account in organization X can view data in organization Y. | Check membership and resource on every access; do not rely solely on global roles. |
 
-### 7.1. API không được tin account ID người gọi tự gửi
+### 7.1. APIs must not trust a caller-supplied account ID
 
-Ví dụ API nhận GET /accounts/{accountId}/profile. Nếu server chỉ tìm dữ liệu theo accountId trong URL, người dùng đã đăng nhập có thể thử ID khác và đọc hồ sơ sai. Server phải xác định **account thực của caller** từ phiên/token hợp lệ, sau đó kiểm tra quyền đối với accountId được yêu cầu.
+For example, an API receives `GET /accounts/{accountId}/profile`. If the server simply looks up data using `accountId` from the URL, an authenticated user could try other IDs and read the wrong profiles. The server must identify the **caller's actual account** from a valid session or token, then verify permissions for the requested `accountId`.
 
 ~~~text
 request GET /accounts/acc_B/profile
@@ -262,58 +262,58 @@ request GET /accounts/acc_B/profile
   return selectedProfileFields
 ~~~
 
-Đây là mã giả mô tả phân quyền, chưa phải xử lý hoàn chỉnh. Quy tắc “chỉ được xem hồ sơ của mình” hoặc “giảng viên được xem hồ sơ học viên trong lớp” phải do nghiệp vụ xác định và kiểm tra phía server.
+This is pseudocode illustrating authorization, not a complete implementation. Rules such as “may only view own profile” or “instructors may view student profiles in their class” must be defined by business logic and enforced server-side.
 
-## 8. Các bất biến nên giữ khi thiết kế account
+## 8. Invariants to preserve when designing accounts
 
-**Bất biến** là điều kiện hệ thống phải đảm bảo ngay cả khi có request đồng thời, lỗi mạng hoặc thao tác chạy lại.
+An **invariant** is a condition the system must guarantee even under concurrent requests, network failures, or retried operations.
 
-1. **Account ID ổn định** và client không thể sửa ID để chiếm dữ liệu account khác.
-2. **Identifier hoặc liên kết danh tính ánh xạ theo quy tắc rõ ràng.** Tính duy nhất phải được bảo vệ ở lớp dữ liệu khi thích hợp, không chỉ kiểm tra trước lúc ghi.
-3. **Chỉ quy trình có xác thực và phân quyền thích hợp được thêm, xóa hoặc thay credential.**
-4. **Credential đã thu hồi không thể tạo phiên mới.** Account bị vô hiệu hóa cần kiểm soát cả session và token đã phát hành theo chính sách.
-5. **Trạng thái account, xác thực và quyền là ba kiểm tra riêng.** Account ACTIVE không chứng minh request có credential hợp lệ; session hợp lệ không cấp quyền trên mọi tài nguyên.
-6. **Khôi phục account không trở thành cửa sau dễ bị chiếm quyền** qua email, support hoặc thiết bị dự phòng.
-7. **Thay đổi nhạy cảm có audit phù hợp** (người yêu cầu, phương thức xác thực, thời gian, kết quả) mà không ghi password, secret MFA, private key hoặc token thô trong log.
+1. **Account IDs are stable** and clients cannot modify an ID to claim another account's data.
+2. **Identifiers or identity links map according to explicit rules.** Uniqueness must be enforced at the data layer where appropriate, not only checked before writing.
+3. **Only properly authenticated and authorized workflows may add, remove, or replace credentials.**
+4. **Revoked credentials cannot create new sessions.** Disabled accounts must have both sessions and issued tokens controlled according to policy.
+5. **Account status, authentication, and authorization are three separate checks.** An ACTIVE account does not prove a request carries a valid credential; a valid session does not grant access to every resource.
+6. **Account recovery must not become an easy backdoor for takeover** via email, support, or backup devices.
+7. **Sensitive changes produce appropriate audit records** (requester, authentication method, timestamp, outcome) without logging raw passwords, MFA secrets, private keys, or tokens.
 
-Một bất biến quan trọng là **hệ thống không âm thầm làm người dùng mất phương thức khôi phục cuối cùng**. Có thể chặn xóa credential cuối cùng hoặc yêu cầu quy trình thay thế an toàn; lựa chọn phụ thuộc chính sách sản phẩm.
+An important invariant is that **the system never silently causes a user to lose their last recovery method**. You may block removing the final credential or require a safe replacement flow; the choice depends on product policy.
 
-## 9. Bài thực hành: Thiết kế account cho StudyHub
+## 9. Hands-on exercise: Designing accounts for StudyHub
 
-**Yêu cầu giả định:** StudyHub hỗ trợ học viên, giảng viên, quản trị viên và một worker tạo báo cáo tự động. Học viên có thể đăng nhập bằng mật khẩu + MFA hoặc passkey. Giảng viên có thể liên kết IdP trường học. Người dùng có thể thuộc nhiều tổ chức với vai trò khác nhau.
+**Hypothetical requirements:** StudyHub supports learners, instructors, administrators, and an automated report-generation worker. Learners can sign in with password + MFA or a passkey. Instructors can link a school IdP. Users may belong to multiple organizations with different roles.
 
-### Bước 1: Vẽ mô hình
+### Step 1: Draw the model
 
-Tạo lược đồ với Account, Identifier, Credential, ExternalIdentity, Session, Organization và Membership. Xác định khóa chính, khóa ngoại, ràng buộc duy nhất. Giải thích vì sao email không thay account ID, và vì sao role nên gắn với membership khi quyền khác nhau theo tổ chức.
+Create a schema with Account, Identifier, Credential, ExternalIdentity, Session, Organization, and Membership. Define primary keys, foreign keys, and unique constraints. Explain why email does not replace account ID, and why role should be attached to membership when permissions differ per organization.
 
-### Bước 2: Mô tả ba luồng
+### Step 2: Describe three flows
 
-- **Đăng ký:** tạo account PENDING, xác minh kênh liên hệ, ghi danh credential, kích hoạt.
-- **Đăng nhập:** kiểm chứng credential/MFA, kiểm tra trạng thái, cấp phiên an toàn, đánh giá quyền khi gọi API.
-- **Khôi phục:** xác minh bằng chứng thay thế, thu hồi/đăng ký lại credential, xem xét session còn lại và thông báo bảo mật.
+- **Registration:** create a PENDING account, verify contact channel, enroll credential, activate.
+- **Sign-in:** verify credential/MFA, check account status, issue a secure session, evaluate permissions when calling APIs.
+- **Recovery:** verify alternative evidence, revoke/re-enroll credentials, review remaining sessions, and send security notifications.
 
-Với mỗi luồng, đánh dấu **chủ thể hành động, thành phần quyết định, trust boundary, tài sản cần bảo vệ**, và điểm có thể bị phishing, replay hoặc lạm dụng.
+For each flow, mark the **acting subject, decision-making component, trust boundaries, assets to protect**, and points susceptible to phishing, replay, or abuse.
 
-### Bước 3: Viết tiêu chí chấp nhận
+### Step 3: Write acceptance criteria
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Minh thay email đã xác minh | Account ID và lịch sử học tập không đổi; email mới cần xác minh theo chính sách. |
-| Minh thêm passkey từ phiên bị đánh cắp nhưng không đáp ứng xác thực lại | Server từ chối thay đổi credential. |
-| Hai request đồng thời đòi liên kết cùng external identity | Kết quả tuân theo ràng buộc duy nhất; không ghép ngầm hai account. |
-| Account ACTIVE nhưng không có session hợp lệ truy cập API | Server từ chối. |
-| Học viên tổ chức A đọc tài nguyên riêng của B | Server từ chối theo quyền và tenant. |
-| Credential đã thu hồi dùng để đăng nhập | Không cấp phiên mới. |
-| Account bị tạm ngưng nhưng token cũ chưa hết hạn | Hệ thống áp dụng chính sách kiểm tra trạng thái/thu hồi; ghi rõ giới hạn nếu token tự xác minh. |
-| Link khôi phục đã dùng được gửi lại | Link không còn hiệu lực. |
-| Worker có danh tính hợp lệ gọi API quản trị người dùng | Bị từ chối nếu không có quyền tương ứng. |
+| Minh changes verified email | Account ID and learning history remain unchanged; new email requires verification per policy. |
+| Minh adds a passkey from a stolen session without satisfying re-authentication | Server rejects the credential change. |
+| Two concurrent requests attempt to link the same external identity | Result obeys unique constraint; two accounts are not silently merged. |
+| ACTIVE account without a valid session accesses API | Server denies access. |
+| Learner in organization A reads private resource of B | Server denies access based on permissions and tenant. |
+| Revoked credential is used to sign in | No new session is issued. |
+| Account is suspended while an old token has not expired | System enforces status/revocation check policy; document limitations if tokens are self-verifying. |
+| Previously used recovery link is re-submitted | Link is no longer valid. |
+| Worker with a valid identity calls user-administration API | Denied if lacking the corresponding permissions. |
 
-### Bước 4: Tự giải thích thiết kế
+### Step 4: Explain your design
 
-Trình bày: (1) **Account giữ trạng thái gì?** (2) **Credential chứng minh điều gì?** (3) **Ai có quyền đổi credential?** (4) **Vì sao session hợp lệ vẫn phải kiểm tra quyền?** (5) **Nếu account bị đóng hoặc IdP ngừng được tin cậy, điều gì xảy ra với phiên và liên kết danh tính?**
+Explain: (1) **What state does Account hold?** (2) **What does a Credential prove?** (3) **Who has permission to change credentials?** (4) **Why must a valid session still undergo authorization checks?** (5) **If an account is closed or an IdP ceases to be trusted, what happens to sessions and identity links?**
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-**Account là đối tượng quản lý liên tục của hệ thống**, không phải mật khẩu hay email dùng để đăng nhập. Credential được ghi danh để chứng minh quyền kiểm soát account; authentication kiểm chứng credential; session/token mang ngữ cảnh đã xác thực; authorization quyết định tài nguyên nào được truy cập. Thiết kế an toàn cần **ID ổn định, liên kết danh tính chính xác, vòng đời rõ, kiểm soát thay đổi credential, quản lý phiên và đường khôi phục đáng tin cậy**.
+**An account is a persistent system-managed object**, not a password or email used for signing in. Credentials are enrolled to prove control over an account; authentication verifies credentials; sessions/tokens carry the authenticated context; authorization decides which resources may be accessed. Secure design requires **stable IDs, accurate identity linking, clear lifecycles, controlled credential changes, session management, and reliable recovery paths**.
 
-Khi học tiếp **mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản**, hãy luôn hỏi: *credential này chứng minh quyền kiểm soát account nào, trước thành phần nào, với mức bảo đảm nào, và hệ thống xử lý thế nào nếu credential bị mất hoặc bị chiếm quyền?*
+As you continue studying **passwords, MFA, passkeys, certificates, tokens, sessions, identity federation, and account recovery**, always ask: *which account does this credential prove control over, before which component, at what assurance level, and how does the system handle it if the credential is lost or compromised?*

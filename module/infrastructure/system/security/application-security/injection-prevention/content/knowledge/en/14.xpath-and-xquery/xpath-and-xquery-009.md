@@ -1,44 +1,44 @@
-# XPath error response: xử lý lỗi an toàn khi tìm kiếm XML bằng XPath và XQuery
+# XPath Error Response: Safe Error Handling When Querying XML with XPath and XQuery
 
-> **Chương:** XPath và XQuery  
-> **Bài học:** XPath error response  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — học về injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi. Phạm vi gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** XPath and XQuery  
+> **Lesson:** XPath error response  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — studying injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax. Scope covers SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **lỗi cú pháp/biên dịch XPath**, **lỗi đánh giá biểu thức**, **kết quả không khớp** và **lỗi phân quyền**.
-2. Giải thích vì sao thông báo XPath/XQuery quá chi tiết có thể giúp suy luận **cấu trúc truy vấn, tài liệu XML, namespace hoặc hành vi hệ thống**.
-3. Nhận biết **error-based XPath injection** và phân biệt lỗi ứng dụng thông thường với bằng chứng thực sự của injection.
-4. Thiết kế API trả lỗi **ổn định, tối thiểu, không lộ truy vấn và dữ liệu**, nhưng vẫn đủ thông tin cho vận hành nội bộ.
-5. Dùng **biến XPath/XQuery có binding** hoặc API truy vấn có cấu trúc thay vì ghép text người dùng vào biểu thức.
-6. Xây dựng test bao gồm input đặc biệt, lỗi parser, lỗi runtime, tình huống không có kết quả, timeout, phân quyền và giới hạn tài nguyên.
+1. Distinguish **XPath syntax/compilation errors**, **expression evaluation errors**, **no-match results**, and **authorization failures**.
+2. Explain why overly detailed XPath/XQuery error messages allow inferring **query structure, XML layout, namespaces, or system behavior**.
+3. Recognize **error-based XPath injection** and separate ordinary application bugs from true injection evidence.
+4. Design API error responses that are **consistent, minimal, and free of query/data leaks**, while retaining enough detail for internal operations.
+5. Use **bound XPath/XQuery variables** or structured query APIs instead of concatenating user text into expressions.
+6. Build tests covering special inputs, parser errors, runtime errors, empty results, timeouts, authorization, and resource limits.
 
-## 1. XPath error response là gì?
+## 1. What is an XPath error response?
 
-**XPath** là ngôn ngữ chọn và đánh giá các node/giá trị trong cấu trúc XML. **XQuery** là ngôn ngữ truy vấn và chuyển đổi dữ liệu XML rộng hơn, thường dùng XPath expressions trong cú pháp của nó. Những ngôn ngữ này được xử lý bởi parser và evaluator theo phiên bản/capability của từng thư viện.
+**XPath** is a language for selecting and evaluating nodes/values in XML structures. **XQuery** is a broader XML query and transformation language that commonly embeds XPath expressions within its syntax. These languages are handled by parsers and evaluators according to each library's version and capabilities.
 
-Ví dụ một biểu thức XPath tìm user có username là `alice`:
+Example of an XPath expression looking up a user whose username is `alice`:
 
 ```xpath
 /directory/user[username = 'alice']
 ```
 
-Khi dùng biểu thức trong chương trình, có thể xảy ra nhiều kết quả:
+When a program executes such an expression, several outcomes can occur:
 
-- **Thành công, có kết quả:** XPath hợp lệ và tìm được node.
-- **Thành công, không có kết quả:** XPath hợp lệ nhưng không khớp node nào.
-- **Lỗi cú pháp hoặc phân giải namespace:** biểu thức không hợp lệ theo grammar/không gian tên.
-- **Lỗi đánh giá:** sai kiểu, thiếu ngữ cảnh, lỗi gọi hàm, thao tác tài nguyên hoặc lỗi runtime tùy XPath/XQuery engine.
-- **Lỗi ứng dụng/ủy quyền:** người dùng không được phép đọc tài liệu, vùng dữ liệu hoặc đối tượng được truy vấn.
-- **Lỗi vận hành:** timeout, dữ liệu XML hỏng, dịch vụ tài liệu không khả dụng hoặc tài nguyên bị giới hạn.
+- **Success, with results:** the XPath is valid and locates matching nodes.
+- **Success, no match:** the XPath is valid, yet matches zero nodes.
+- **Syntax or namespace-resolution error:** the expression violates grammar or namespace declarations.
+- **Evaluation error:** type mismatch, missing context, function failure, resource error, or runtime exception depending on the XPath/XQuery engine.
+- **Application/authorization failure:** the user is not permitted to read the queried document, region, or object.
+- **Operational failure:** timeout, corrupted XML, unavailable document service, or resource limit exceeded.
 
-**XPath error response** là cách tầng XML engine, tầng ứng dụng và tầng HTTP/API **biểu diễn, phân loại và trả về những tình huống đó**. Đây là chủ đề bảo mật vì một ngoại lệ từ parser/evaluator có thể chứa biểu thức truy vấn, đường dẫn XML, tên node, hàm, stack trace hoặc chi tiết implementation mà client không cần biết.
+**XPath error response** refers to how the XML engine layer, application layer, and HTTP/API layer **represent, classify, and return these outcomes**. It is a security topic because an exception from the parser or evaluator can contain the query expression, XML paths, node names, functions, stack traces, or implementation details that clients have no need to see.
 
-Không phải mọi lỗi XPath đều là injection. Nhưng nếu đầu vào điều khiển **cú pháp được engine parse**, thông tin lỗi có thể đóng vai trò **kênh phản hồi** giúp người có ý đồ xấu hiểu query và điều chỉnh input.
+Not every XPath error indicates injection. Yet whenever input controls **syntax parsed by the engine**, error details can act as a **feedback channel** helping an adversary understand the query and refine inputs.
 
-## 2. Từ nguồn dữ liệu đến phản hồi lỗi: ranh giới tin cậy
+## 2. From data source to error response: trust boundaries
 
 ```text
 HTTP input / file / DB / queue / external XML
@@ -49,8 +49,8 @@ HTTP input / file / DB / queue / external XML
              +---------+----------+
              |                    |
              v                    v
-       Ghép input vào       Query cố định +
-       XPath/XQuery text    bind biến giá trị
+       Concatenate input     Fixed query +
+       into XPath/XQuery     bind value variables
              |                    |
              v                    v
           XPath parser         XPath parser
@@ -63,29 +63,29 @@ HTTP input / file / DB / queue / external XML
           +------------+-------------+
           |            |             |
           v            v             v
-      Có kết quả    Không khớp    Exception/error
+       Matches      No match    Exception/error
           |            |             |
           +------------+-------------+
                        |
                        v
                  API response
-          - Có lộ expression?
-          - Có lộ stack trace?
-          - Có tạo error oracle?
-          - Có giữ kiểm tra quyền?
+          - Leaks expression?
+          - Leaks stack trace?
+          - Creates error oracle?
+          - Preserves access checks?
 ```
 
-Ba ranh giới cần bảo vệ độc lập:
+Three boundaries must be protected independently:
 
-1. **Input → ngôn ngữ truy vấn:** dữ liệu không được trở thành XPath/XQuery code ngoài hợp đồng.
-2. **Engine exception → response công khai:** thông báo cho client không được lộ thông tin nội bộ ngoài nhu cầu.
-3. **Kết quả truy vấn → tài nguyên thuộc quyền:** việc truy vấn hợp lệ và có kết quả không tự chứng minh caller được quyền xem dữ liệu.
+1. **Input → query language:** data must never become out-of-contract XPath/XQuery code.
+2. **Engine exception → public response:** client-facing messages must not expose unnecessary internal details.
+3. **Query results → authorized resources:** a valid query returning matches does not prove the caller is allowed to view that data.
 
-Che thông báo lỗi chỉ giải quyết một phần ranh giới thứ hai; **không sửa injection tại ranh giới thứ nhất**. Tương tự, bind biến XPath vẫn không thay thế phân quyền tại ranh giới thứ ba.
+Hiding error messages addresses only part of the second boundary; **it does not fix injection at the first boundary**. Likewise, binding XPath variables does not replace authorization at the third boundary.
 
-## 3. Cơ chế XPath injection dẫn đến lỗi và phản hồi bất thường
+## 3. How XPath injection leads to errors and anomalous responses
 
-Xét API tra cứu user trong XML bằng Python và `lxml`:
+Consider an API looking up users in XML via Python and `lxml`:
 
 ```xml
 <directory>
@@ -100,7 +100,7 @@ Xét API tra cứu user trong XML bằng Python và `lxml`:
 </directory>
 ```
 
-Cách viết có nguy cơ:
+Risky implementation:
 
 ```python
 def find_user_unsafe(tree, username):
@@ -110,105 +110,105 @@ def find_user_unsafe(tree, username):
     return tree.xpath(expression)
 ```
 
-Với input `alice`, expression tạo thành:
+With input `alice`, the expression becomes:
 
 ```xpath
 /directory/user[username = 'alice']
 ```
 
-Nhưng đây là **nối chuỗi trực tiếp**. Nếu input chứa dấu nháy hoặc cấu trúc XPath khác, query có thể:
+Yet this uses **direct string concatenation**. If the input contains quotes or other XPath constructs, the query can:
 
-- **Trở nên sai cú pháp** và ném exception.
-- **Vẫn hợp lệ nhưng đổi ý nghĩa điều kiện**.
-- **Đánh giá một biểu thức ngoài ý định** của tác giả API.
+- **Become syntactically invalid** and throw an exception.
+- **Remain valid while changing the condition's meaning**.
+- **Evaluate an expression unintended** by the API author.
 
-Ví dụ minh họa giới hạn trên dữ liệu học tập, nếu input được tạo thành:
+As a bounded educational illustration on sample data, if input contains:
 
 ```text
 ' or '1'='1
 ```
 
-thì biểu thức sau phép nối có dạng:
+then the concatenated expression becomes:
 
 ```xpath
 /directory/user[username = '' or '1'='1']
 ```
 
-Điều kiện phía sau dấu `or` là đúng, nên trong XPath 1.0 evaluator thông thường predicate có thể chọn mọi `user` thay vì đúng người được yêu cầu. Đây là ví dụ **thay đổi ngữ nghĩa biểu thức**, không nhất thiết phải gây lỗi parser.
+The condition after `or` evaluates to true, so in a typical XPath 1.0 evaluator the predicate can match every `user` instead of only the requested one. This illustrates **altering expression semantics** without necessarily triggering a parser error.
 
-Ngược lại, một giá trị chỉ chứa dấu nháy không cân bằng có thể làm biểu thức lỗi. Nếu ứng dụng trả nguyên văn thông báo lỗi, caller có thêm thông tin về cách input đã được chèn vào query.
+Conversely, a value containing an unmatched quote can break expression syntax. If the application returns the exception message verbatim, the caller gains insight into how input was embedded into the query.
 
-**Kết luận:** lỗi parser hoặc kết quả bất thường có thể là dấu hiệu của một sink dễ bị injection; **phòng vệ gốc** vẫn là không nối dữ liệu vào expression. Không thể chỉ dựa vào việc ứng dụng trả thông báo lỗi ít chi tiết để kết luận đã an toàn.
+**Conclusion:** parser errors or anomalous results can signal an injectable sink; **the root defense** remains keeping data out of expression syntax. Never rely solely on terse error messages to conclude an endpoint is safe.
 
-## 4. Error-based XPath injection là gì?
+## 4. What is error-based XPath injection?
 
-**Error-based XPath injection** mô tả việc lợi dụng **khác biệt thông báo lỗi hoặc phản hồi thất bại** để suy luận về cú pháp query, cấu trúc XML hoặc hành vi của evaluator. Nó tương tự cách đánh giá kênh lỗi trong SQL injection, nhưng grammar và capabilities khác.
+**Error-based XPath injection** describes leveraging **differences in error messages or failure responses** to infer query syntax, XML structure, or evaluator behavior. It parallels error channels in SQL injection, though grammar and capabilities differ.
 
-Một phản hồi quá chi tiết có thể tiết lộ:
+An overly verbose response can disclose:
 
-- **Biểu thức XPath/XQuery hoàn chỉnh** mà ứng dụng đã tạo.
-- **Tên element/attribute**, prefix namespace, đường dẫn và tên collection/tài liệu.
-- **Loại hàm hoặc phiên bản engine** không được hỗ trợ, từ đó hé lộ implementation.
-- **Thông tin vị trí ký tự lỗi** và đoạn token mà parser đang đọc.
-- **Stack trace**, tên lớp/thư viện, đường dẫn file của application server.
-- **Thông báo phân biệt dữ liệu hiện hữu và không hiện hữu**, nếu ứng dụng trả lỗi khác nhau theo kết quả.
+- **The complete XPath/XQuery expression** built by the application.
+- **Element/attribute names**, namespace prefixes, paths, and document/collection names.
+- **Unsupported function types or engine versions**, revealing the underlying implementation.
+- **Character error offsets** and the token stream the parser was reading.
+- **Stack traces**, class/library names, and application server file paths.
+- **Messages distinguishing existing vs. non-existing data**, if the application throws different errors depending on results.
 
-Tuy nhiên, không phải engine nào cũng có hàm phát sinh lỗi chứa dữ liệu, và **một exception không tự động làm lộ nội dung XML**. Cần đánh giá **nội dung response thực tế**, đường dữ liệu và quyền truy cập.
+However, not every engine provides functions that raise data-bearing errors, and **an exception does not automatically dump XML content**. Always assess **actual response content**, data flows, and access privileges.
 
-### 4.1. Error oracle và boolean oracle khác nhau
+### 4.1. Error oracles vs. boolean oracles
 
-Một *error oracle* là kênh quan sát cho biết query có rơi vào một lớp lỗi nhất định hay không. Nó có thể xuất hiện dù API không in nguyên thông báo parser, ví dụ:
+An *error oracle* is an observable channel indicating whether a query hit a particular error class. It can exist even if the API never prints parser text verbatim, for example:
 
-- Query hợp lệ trả `200`, query lỗi cú pháp trả `500`.
-- Hai loại lỗi khác nhau có mã, body hoặc độ dài phản hồi khác biệt.
-- Một nhánh lỗi thực hiện redirect/logging khác nhau có thể tạo dấu hiệu quan sát được.
+- Valid queries return `200`, while syntax errors return `500`.
+- Two error categories return distinct status codes, bodies, or response lengths.
+- One error branch performs a different redirect or logging side effect that is externally observable.
 
-Một *boolean oracle* có thể chỉ dựa vào **có/không có kết quả**; một *timing oracle* dựa vào sự khác nhau về thời gian xử lý. **Ẩn stack trace không đồng nghĩa loại bỏ mọi kênh suy luận** nếu query construction vẫn cho dữ liệu đổi cú pháp hoặc điều kiện.
+A *boolean oracle* relies simply on **presence vs. absence of results**; a *timing oracle* relies on differences in processing latency. **Hiding stack traces does not eliminate inference channels** if query construction still lets data alter syntax or predicates.
 
-## 5. Phân loại lỗi để tránh xử lý nhầm
+## 5. Classifying errors to prevent mishandling
 
-Một pipeline XML nên phân loại lỗi **ở đúng tầng** thay vì bắt tất cả exception và trả cùng một nội dung không kiểm soát.
+An XML pipeline should classify errors **at the right layer** instead of catching every exception and returning one uncontrolled message.
 
-| Tình huống | Ví dụ | Ý nghĩa | Xử lý khuyến nghị |
+| Scenario | Example | Meaning | Recommended Handling |
 |---|---|---|---|
-| **Input validation error** | Username ngoài độ dài, sai kiểu | Request không đúng hợp đồng | `400` với thông báo hợp đồng ngắn |
-| **XPath syntax/static error** | Dấu ngoặc sai; namespace chưa khai báo trong biểu thức | Query/thiết lập không hợp lệ | Nếu query do server định nghĩa: lỗi nội bộ; không lộ expression |
-| **XPath dynamic/evaluation error** | Lỗi kiểu hoặc lỗi ngữ cảnh khi đánh giá | Lỗi ở runtime evaluator | Log an toàn, xử lý như lỗi nội bộ |
-| **XML parse error** | Tài liệu XML đầu vào không well-formed | Dữ liệu tài liệu không hợp lệ | Tách lỗi import/tài liệu, không trộn với injection |
-| **No match** | XPath hợp lệ nhưng không có user | Kết quả nghiệp vụ bình thường | Empty result/`404`/`401` theo use case |
-| **Authorization failure** | User không được đọc tài liệu/tenant | Không có quyền | `403` hoặc phản hồi không tiết lộ sự tồn tại |
-| **Timeout/resource limit** | Truy vấn quá lâu, tài liệu quá lớn | Vấn đề tải hoặc giới hạn | Thất bại có kiểm soát, không retry vô hạn |
-| **Engine/dependency failure** | XML DB không sẵn sàng | Lỗi vận hành | Phản hồi lỗi chung; correlation ID để điều tra |
+| **Input validation error** | Username exceeds length, wrong type | Request violates API contract | `400` with brief contract error message |
+| **XPath syntax/static error** | Mismatched brackets; undeclared namespace in expression | Invalid query or configuration | For server-defined queries: internal error; never leak expression |
+| **XPath dynamic/evaluation error** | Type error or runtime context error | Evaluator runtime failure | Log safely, handle as internal error |
+| **XML parse error** | Input XML document is not well-formed | Invalid document payload | Separate import/document errors; do not conflate with injection |
+| **No match** | Valid XPath matching zero users | Normal business outcome | Empty result / `404` / `401` per use case |
+| **Authorization failure** | User lacks access to document/tenant | Insufficient permissions | `403` or non-disclosing response hiding existence |
+| **Timeout / resource limit** | Query runs too long, document too large | Load or quota violation | Fail cleanly without unbounded retries |
+| **Engine/dependency failure** | XML DB unavailable | Operational outage | Generic error response; correlation ID for investigation |
 
-Các mã HTTP trên là **gợi ý thiết kế**, không phải ánh xạ chuẩn của XPath. API cần hợp đồng nhất quán theo chức năng. Ví dụ ở màn hình đăng nhập, thường nên trả cùng một lỗi xác thực chung nếu không tìm thấy username hoặc mật khẩu sai, tránh tiết lộ sự tồn tại tài khoản.
+The HTTP status codes above are **design suggestions**, not a fixed standard for XPath. APIs need consistent feature-level contracts. On a login screen, for instance, return the same generic authentication failure whether the username is missing or the password is wrong, avoiding user enumeration.
 
-Nếu biểu thức XPath là **hằng số do server kiểm soát**, một `XPathSyntaxError` phát sinh do chuỗi username có dấu nháy có thể cho thấy query đang bị dựng không đúng cách. Không nên coi đó là “input không hợp lệ, người dùng hãy bỏ dấu nháy” rồi giữ nguyên cơ chế nối chuỗi.
+If an XPath expression is a **server-controlled constant**, an `XPathSyntaxError` triggered by an apostrophe in a username indicates the query is being built improperly. Never treat it as "invalid user input, ask the user to remove quotes" while leaving string concatenation in place.
 
-## 6. Lỗi tĩnh, lỗi động và phiên bản XPath/XQuery
+## 6. Static errors, dynamic errors, and XPath/XQuery versions
 
-Không nên cho rằng mọi XML engine hỗ trợ cùng một tập hàm và cú pháp.
+Do not assume every XML engine shares the same functions and syntax.
 
-- **XPath 1.0:** biểu thức node-set, string, number, boolean với các quy tắc chuyển kiểu riêng.
-- **XPath 2.0/3.x:** có hệ kiểu và biểu thức mở rộng, tập hợp lỗi tĩnh/động phong phú hơn.
-- **XQuery:** thêm binding biến, FLWOR, module và chức năng liên quan truy vấn XML; quyền truy cập collection/document tùy engine.
-- **Processor riêng:** có extension functions, namespaces, collations, document lookup hoặc khả năng truy cập tài nguyên khác nhau.
+- **XPath 1.0:** node-set, string, number, and boolean expressions with specific type coercion rules.
+- **XPath 2.0/3.x:** expanded type system and expressions, with a richer set of static and dynamic errors.
+- **XQuery:** adds variable bindings, FLWOR, modules, and XML querying capabilities; collection/document access varies by engine.
+- **Engine specifics:** extension functions, namespaces, collations, document lookups, and resource capabilities differ across processors.
 
-Trong hệ sinh thái XPath/XQuery 2.0+, một số mã lỗi được chuẩn hóa, ví dụ:
+In the XPath/XQuery 2.0+ ecosystem, certain error codes are standardized, for example:
 
-| Ví dụ mã lỗi | Ý nghĩa thường gặp | Cần lưu ý |
+| Example Error Code | Common Meaning | Caution |
 |---|---|---|
-| `XPST0003` | Lỗi cú pháp tĩnh | Không đồng nghĩa có injection; có thể do query code sai |
-| `XPTY0004` | Lỗi kiểu trong ngữ cảnh đánh giá | Có thể do dữ liệu hoặc biểu thức không tương thích |
-| `XPDY0002` | Dynamic context/giá trị ngữ cảnh chưa được cung cấp | Phụ thuộc expression và processor |
-| Mã lỗi vendor-specific | Lỗi engine, function, truy cập tài liệu, timeout | Không nên lộ nguyên mã và diagnostic cho client mặc định |
+| `XPST0003` | Static syntax error | Does not automatically mean injection; may be a bug in query code |
+| `XPTY0004` | Type error in evaluation context | May stem from incompatible data or expression types |
+| `XPDY0002` | Dynamic context / context item missing | Depends on expression and processor |
+| Vendor-specific codes | Engine, function, document-access, or timeout errors | Never expose raw codes and diagnostics to default clients |
 
-Một số tên mã và thời điểm phát sinh có thể khác nhau giữa engine/phiên bản. **Không dùng mã lỗi làm cơ chế xác thực** hoặc giả định cùng mã lỗi chứng minh cùng nguyên nhân trên mọi thư viện.
+Exact code names and raise timing vary across engines and versions. **Never use error codes as an authentication mechanism** or assume identical codes imply the same root cause across libraries.
 
-Giá trị của phân loại là giúp **người vận hành debug** và **test xác nhận luồng lỗi** trong khi response công khai vẫn tối thiểu.
+The value of classification is helping **operators debug** and **tests verify error paths** while keeping public responses minimal.
 
-## 7. Mẫu phản hồi không an toàn: lộ biểu thức và đường dẫn
+## 7. Unsafe response pattern: leaking expressions and file paths
 
-Một handler lỗi dạng sau dễ làm rò rỉ thông tin:
+An error handler like the following readily leaks sensitive details:
 
 ```python
 try:
@@ -222,20 +222,20 @@ except Exception as exc:
     }, 500
 ```
 
-Vấn đề:
+Problems:
 
-1. `str(exc)` có thể chứa chi tiết parser hoặc engine.
-2. `expression` tiết lộ query, cấu trúc XML, field và đôi khi literal chứa thông tin người dùng.
-3. `xml_path` lộ vị trí file nội bộ.
-4. Thông báo gợi ý vị trí predicate có thể làm dễ việc suy luận cách query được ghép.
-5. `except Exception` không phân biệt lỗi lập trình, lỗi parser, lỗi IO và lỗi quyền.
-6. Nếu client điều khiển `expression`, đưa nguyên chuỗi vào log/HTML response còn có thể tạo **log injection hoặc XSS ở sink tiếp theo**.
+1. `str(exc)` can expose parser or engine internals.
+2. `expression` reveals the query, XML structure, fields, and potentially literals holding user data.
+3. `xml_path` leaks internal filesystem layout.
+4. Hints pointing near the predicate make it easier to infer how the query was assembled.
+5. `except Exception` fails to separate programming bugs, parser errors, IO errors, and permission errors.
+6. If clients influence `expression`, echoing it verbatim into logs or HTML responses can trigger **log injection or XSS at downstream sinks**.
 
-Đây là lỗi **information disclosure qua error response**. Ngay cả khi không có XPath injection, nó có thể làm lộ cấu trúc nội bộ không cần thiết.
+This is **information disclosure via error responses**. Even without XPath injection, it exposes internal architecture unnecessarily.
 
-## 8. Phản hồi API an toàn hơn: thông báo ổn định và mã tương quan
+## 8. Safer API responses: consistent messages and correlation IDs
 
-Ví dụ response chung cho lỗi XPath nội bộ:
+Example generic response for an internal XPath error:
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -245,15 +245,15 @@ Cache-Control: no-store
 {
   "error": {
     "code": "INTERNAL_QUERY_ERROR",
-    "message": "Không thể hoàn thành yêu cầu.",
+    "message": "Unable to complete request.",
     "requestId": "srv-opaque-8f31"
   }
 }
 ```
 
-`requestId` ở đây là ví dụ định danh **do server tạo** để người vận hành liên hệ log nội bộ; không dùng dữ liệu tự do từ client làm ID tin cậy hoặc nội dung log không escape.
+Here, `requestId` is an illustrative **server-generated** identifier allowing operators to correlate internal logs; never trust free-form client input as a correlation ID or log it unescaped.
 
-Đối với **input sai hợp đồng**, có thể trả:
+For **contract-violating input**, return:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -262,26 +262,26 @@ Content-Type: application/json
 {
   "error": {
     "code": "INVALID_SEARCH_INPUT",
-    "message": "Giá trị tìm kiếm không đúng định dạng."
+    "message": "Search value format is invalid."
   }
 }
 ```
 
-Trong response công khai, tránh trả:
+In public responses, avoid returning:
 
-- Raw XPath/XQuery expression hoặc filter do server tạo.
-- Tên file, đường dẫn filesystem, XPath library class hoặc stack trace.
-- XML node, thuộc tính, document URI hoặc kết quả phân tích chứa dữ liệu nhạy cảm.
-- Diagnostic chi tiết thể hiện predicate nào đúng/sai khi caller không có quyền biết.
-- Nội dung mật khẩu/token, dữ liệu XML hoặc nguyên giá trị input nếu không cần.
+- Raw XPath/XQuery expressions or server-generated filters.
+- Filenames, filesystem paths, XPath library classes, or stack traces.
+- XML nodes, attributes, document URIs, or parser diagnostics containing sensitive data.
+- Detailed diagnostics revealing which predicate branch passed or failed when the caller lacks permission to know.
+- Passwords/tokens, XML contents, or verbatim input strings unnecessarily.
 
-**Nguyên tắc:** response thông báo điều gì đã xảy ra ở mức **hợp đồng API**, còn chi tiết engine nằm trong kênh vận hành có phân quyền.
+**Principle:** responses communicate what happened at the **API contract level**, while engine diagnostics remain in permission-restricted operational channels.
 
-## 9. Phòng vệ gốc: bind biến XPath thay vì ghép literal
+## 9. Root defense: bind XPath variables instead of concatenating literals
 
-Ẩn lỗi là cần thiết nhưng chưa đủ. Nếu API chỉ nhận username, giải pháp tốt nhất là **XPath expression cố định** và **bind username như một giá trị**.
+Hiding errors is necessary yet insufficient. When an API accepts a username, the best defense is a **fixed XPath expression** with **username bound as a value**.
 
-### 9.1. Python lxml: biến XPath
+### 9.1. Python lxml: XPath variables
 
 ```python
 from lxml import etree
@@ -300,9 +300,9 @@ def find_user(tree: etree._ElementTree, username: str):
     )
 ```
 
-Trong `lxml`, biến `$wanted` được truyền qua keyword argument, không phải chèn vào source XPath bằng dấu nháy. Giá trị `"a'b"` hoặc `"a*b"` là **một string để so sánh**, không tạo thêm token trong expression.
+In `lxml`, `$wanted` is passed via a keyword argument rather than inserted between quotes in XPath source. Values like `"a'b"` or `"a*b"` remain **a single comparison string** and never introduce extra tokens into the expression.
 
-Nếu cùng một XPath được sử dụng lặp lại, có thể **biên dịch expression cố định**:
+If the same XPath runs repeatedly, **compile the fixed expression**:
 
 ```python
 from lxml import etree
@@ -315,11 +315,11 @@ def find_user_compiled(tree, username):
     return FIND_USER(tree, wanted=username)
 ```
 
-Kiểm tra thread-safety/cách sử dụng compiled object và vòng đời tree theo tài liệu của engine đang dùng. Điểm bảo vệ là **source expression do ứng dụng định nghĩa**, còn `username` được bind tại nơi evaluator tiêu thụ.
+Verify thread-safety and tree/compiled-object lifetimes in your engine's documentation. The core safeguard is that **the application defines the expression source**, while `username` is bound at evaluation time.
 
-### 9.2. Vì sao không tự quote bằng dấu nháy?
+### 9.2. Why not quote manually?
 
-Một đoạn code như sau không có được thuộc tính an toàn của binding:
+Code like the following lacks the security properties of binding:
 
 ```python
 expression = (
@@ -327,15 +327,15 @@ expression = (
 )
 ```
 
-XPath 1.0 không có cơ chế escape chuỗi literal giống mọi ngôn ngữ khác. Một số thư viện có hàm xây XPath literal an toàn (ví dụ dùng `concat(...)` khi nội dung chứa cả hai loại dấu nháy), nhưng rất dễ dùng sai ngữ cảnh.
+XPath 1.0 lacks string literal escaping rules shared across other languages. While some libraries offer safe XPath literal builders (e.g., using `concat(...)` when strings contain both quote types), they are easy to misuse across contexts.
 
-**Ưu tiên variable binding** nếu engine hỗ trợ. Chỉ dùng literal builder được kiểm chứng nếu bắt buộc phải tạo expression động, và kiểm thử đúng phiên bản XPath/query processor; không thay thế bằng `replace("'", ...)` tự viết.
+**Prefer variable binding** whenever the engine supports it. Only use a verified literal builder if dynamic expression generation is unavoidable, and test against your exact XPath/query processor version—never substitute custom `replace("'", ...)` calls.
 
 ## 10. Java JAXP: XPathVariableResolver
 
-Java JAXP cung cấp `XPathVariableResolver` để ánh xạ tên biến trong XPath sang giá trị do chương trình cung cấp. Đây không phải SQL prepared statement, nhưng đạt mục tiêu **không ghép dữ liệu người dùng vào source XPath**.
+Java JAXP provides `XPathVariableResolver` to map XPath variable names to program-supplied values. While not a SQL prepared statement, it achieves the goal of **keeping user data out of XPath source**.
 
-Ví dụ đơn giản, giả định `Document` đã được parse bằng XML parser cấu hình an toàn và đúng nguồn tài liệu:
+Simple example assuming `Document` was parsed with a safely configured XML parser from an authorized source:
 
 ```java
 import javax.xml.namespace.QName;
@@ -376,20 +376,20 @@ public final class DirectoryXPath {
 }
 ```
 
-Đặc điểm:
+Key characteristics:
 
-1. `expr` có cấu trúc cố định; `username` không được nối vào text.
-2. Biến `$wanted` được resolver cung cấp như một **giá trị** tại lúc đánh giá.
-3. Dữ liệu quá dài/null bị từ chối theo contract; dấu nháy trong username không phải lỗi cú pháp XPath.
-4. Nếu XPath engine không hỗ trợ một tính năng/kiểu trả về, ứng dụng phải fail closed và log an toàn.
-5. `XPath` và resolver không nên chia sẻ tùy tiện giữa request có username khác nhau; tránh state/race condition. Ví dụ tạo instance cục bộ cho mỗi lời gọi.
-6. Code giả định XML `Document` là dữ liệu có quyền được tìm kiếm; việc parse XML và quyền trên tài liệu vẫn cần xử lý riêng.
+1. `expr` has a fixed structure; `username` is never concatenated into text.
+2. `$wanted` is supplied as a **value** by the resolver at evaluation time.
+3. Overlong or null values are rejected by contract; quotes in `username` never trigger XPath syntax errors.
+4. If the XPath engine lacks support for a feature or return type, fail closed and log safely.
+5. Never share `XPath` and mutable resolvers carelessly across requests with different usernames; avoid shared-state race conditions. The example creates per-call instances.
+6. The code assumes the XML `Document` is authorized for search; XML parsing and document permissions still require separate handling.
 
-Với JAXP, lỗi có thể được biểu diễn bằng `XPathExpressionException` hoặc exception liên quan provider. Không in `exception.getMessage()` nguyên văn vào HTTP response.
+In JAXP, failures surface as `XPathExpressionException` or provider-related exceptions. Never print `exception.getMessage()` verbatim into HTTP responses.
 
-## 11. XQuery: external variables thay vì chèn chuỗi
+## 11. XQuery: external variables instead of string insertion
 
-Một XQuery engine hỗ trợ khai báo và **bind biến bên ngoài** có thể giữ query cố định:
+An XQuery engine supporting declarations and **external-variable binding** keeps the query fixed:
 
 ```xquery
 declare variable $wanted external;
@@ -399,9 +399,9 @@ where $u/username = $wanted
 return $u
 ```
 
-Ứng dụng truyền giá trị `wanted` bằng binding API của **processor cụ thể**. API này khác giữa Saxon, BaseX, eXist-db, XML database driver hoặc những engine khác; không có một lời gọi Java/Python duy nhất áp dụng cho tất cả.
+The application passes `wanted` using the **specific processor's** binding API. This API differs across Saxon, BaseX, eXist-db, XML database drivers, and other engines; no single Java/Python call applies universally.
 
-Tránh xây query:
+Avoid building queries like:
 
 ```text
 "for $u in /directory/user where $u/username = '"
@@ -409,21 +409,21 @@ Tránh xây query:
 "' return $u"
 ```
 
-Bên cạnh binding, còn phải kiểm soát:
+Alongside binding, also control:
 
-- Document/collection nào caller được quyền truy cập.
-- URI resolver, extension function và khả năng truy cập file/network tùy engine.
-- Namespace, module import, function được phép và execution limits.
-- Nếu query sử dụng update extensions, đặc quyền sửa dữ liệu có được cấp đúng hay không.
-- Trường hợp engine hỗ trợ dynamic evaluation từ string: **không nhận code/query string tùy ý từ client** khi sản phẩm chỉ cần một bộ lọc.
+- Which documents/collections the caller is authorized to access.
+- URI resolvers, extension functions, and file/network access depending on the engine.
+- Namespaces, module imports, allowed functions, and execution limits.
+- Whether update extensions exist and whether data-modification privileges are properly restricted.
+- When engines support dynamic string evaluation: **never accept arbitrary code/query strings from clients** when the product only needs a filter.
 
-**Binding giá trị** giữ ranh giới cú pháp nhưng không tự động giới hạn quyền của engine hoặc dữ liệu được đưa vào context.
+**Binding values** preserves the syntax boundary, yet does not automatically restrict engine privileges or context data.
 
-## 12. Nếu API cần biểu thức XPath động, dùng allowlist cấu trúc
+## 12. When an API needs dynamic XPath, use structural allowlists
 
-Có sản phẩm cần cho người dùng chọn trường tìm kiếm, ví dụ `username` hoặc `department`. Không nhất thiết phải nhận **biểu thức XPath nguyên văn**.
+Some products let users choose a search field, such as `username` or `department`. There is no need to accept **raw XPath expressions**.
 
-Contract có thể là:
+The contract can be:
 
 ```json
 {
@@ -432,7 +432,7 @@ Contract có thể là:
 }
 ```
 
-Server map field sang một XPath expression **cố định**:
+The server maps `field` to a **fixed** XPath expression:
 
 ```python
 from lxml import etree
@@ -456,37 +456,37 @@ def search_users(tree, field, value):
     return ALLOWED_EXPRESSIONS[field](tree, wanted=value)
 ```
 
-Chỉ các expression do server định nghĩa mới được thực thi. Field không được phép (ví dụ `passwordHash`, `internalNote`) không trở thành cú pháp XPath dù tên XML element ấy tồn tại.
+Only server-defined expressions execute. Disallowed fields (such as `passwordHash` or `internalNote`) never become XPath syntax even if those XML elements exist.
 
-Nếu cần điều kiện phức tạp hơn, xây **DSL/AST có giới hạn** về field, operator, AND/OR, số node và độ sâu; sau đó ánh xạ sang query builder hoặc expression template có bind value. Không đưa trực tiếp `req.body.xpath` hoặc `queryExpression` từ client vào evaluator chỉ vì một XML parser “đã parse thành công”.
+When more complex conditions are needed, design a **bounded DSL/AST** restricting fields, operators, AND/OR combinations, node counts, and depth, then compile it via a query builder or expression templates with bound values. Never pass client `req.body.xpath` or `queryExpression` straight to an evaluator merely because an XML parser "parsed cleanly."
 
-## 13. Không trộn validation error và XPath engine error
+## 13. Do not conflate validation errors with XPath engine errors
 
-Một trong những lỗi vận hành phổ biến là biến mọi exception thành **HTTP 400** với message nguyên văn, khiến request có khả năng làm hỏng expression bị hiểu như “người dùng nhập sai”.
+A frequent operational mistake is turning every exception into **HTTP 400** with the raw message, causing requests that break expression syntax to be misclassified as "user entered invalid input."
 
-Phân loại thích hợp:
+Proper classification:
 
 **Input validation (client error):**
 
-- Sai kiểu, thiếu trường bắt buộc, độ dài vượt giới hạn.
-- Field, operator, mode tìm kiếm nằm ngoài enum.
-- Dữ liệu không đúng schema nghiệp vụ được công bố.
+- Wrong type, missing required field, length out of bounds.
+- Field, operator, or search mode outside allowed enums.
+- Data violating the published business schema.
 
-**XPath engine error (server error khi query do server kiểm soát):**
+**XPath engine error (server error when queries are server-controlled):**
 
-- Biểu thức được lập trình viên khai báo sai cú pháp.
-- Namespace resolver thiếu prefix do cấu hình hoặc refactor.
-- Expression tham chiếu function không được processor hỗ trợ.
-- Dynamic context hoặc variable resolver được khởi tạo sai.
-- Engine không thể đánh giá expression vì dữ liệu/tài nguyên nội bộ bất thường.
+- Syntax error in a developer-authored expression.
+- Missing namespace prefix in resolver due to misconfiguration or refactoring.
+- Expression calling a function unsupported by the processor.
+- Misconfigured dynamic context or variable resolver.
+- Engine failure evaluating an expression due to anomalous internal data/resources.
 
-Nếu input chỉ là một biến string, việc nhận `O'Reilly` hoặc dấu ngoặc không nên làm expression **sai cú pháp**. Khi sự cố đó xảy ra, nên xem lại cách xây query, không chỉ đề nghị user đổi dữ liệu.
+When input is strictly a string variable, receiving `O'Reilly` or brackets should never cause a **syntax error** in the expression. If that happens, fix how the query is constructed rather than telling users to change their data.
 
-**Không có kết quả** lại là một tình huống thứ ba; nó có thể là kết quả bình thường của search chứ không phải lỗi cú pháp hay lỗi service.
+**No matches** is a third distinct outcome; it is a normal search result, not a syntax error or service failure.
 
-## 14. Ví dụ Python: xử lý lỗi tập trung, không lộ nội bộ
+## 14. Python example: centralized error handling without internal leakage
 
-Ví dụ dùng `lxml` kết hợp với một handler HTTP giả định. Các lớp `ClientInputError` và `ServiceQueryError` là exception ứng dụng do dự án tự định nghĩa.
+Example using `lxml` with a hypothetical HTTP handler. `ClientInputError` and `ServiceQueryError` are custom application exceptions.
 
 ```python
 import logging
@@ -509,7 +509,7 @@ def query_users(tree, username: str, request_id: str):
     try:
         return FIND_USER(tree, wanted=username)
     except (etree.XPathError, ValueError, TypeError) as exc:
-        # Không log raw expression/username/exception message.
+        # Never log raw expressions, usernames, or raw exception messages.
         logger.error(
             "xpath_query_failed request_id=%s exception_type=%s",
             request_id,
@@ -535,19 +535,19 @@ def endpoint_search(tree, payload, request_id):
         }, 500
 ```
 
-Trong ví dụ:
+In this example:
 
-- Mã `request_id` phải do server sinh/kiểm soát; payload phải là object theo schema trước khi gọi `payload.get`.
-- Query expression cố định; input là một biến.
-- Khi engine lỗi, client không thấy `exc` hoặc `FIND_USER.path`.
-- Log ghi loại lỗi và request ID; nếu hệ thống cần debug sâu hơn, kênh riêng phải có quyền truy cập, retention và masking thích hợp.
-- Đoạn minh họa không tự hoàn thiện authentication, authorization, response schema hay timeout của framework thực tế.
+- `request_id` must be server-generated/controlled; `payload` must already be validated as an object before calling `payload.get`.
+- The query expression is fixed; input is a variable.
+- On engine failure, clients never see `exc` or `FIND_USER.path`.
+- Logs record only the exception class and request ID; deeper debugging channels must enforce access control, retention, and masking.
+- This snippet omits real-framework authentication, authorization, response schemas, and timeouts.
 
-**Chú ý:** `ValueError` có thể phát sinh do những code paths khác nhau; một ứng dụng thực tế nên bắt exception đủ hẹp theo boundary của engine và không nuốt mọi exception ngoài dự kiến. Dữ liệu nhạy cảm có thể xuất hiện cả ở traceback/debug collector, nên cần quản trị error monitoring phù hợp.
+**Caution:** `ValueError` can arise from multiple code paths; production code should catch narrow exceptions right at the engine boundary and never swallow unexpected errors. Sensitive data can also surface in tracebacks or debug collectors, so govern error-monitoring tools carefully.
 
-## 15. Lỗi parser XML khác lỗi XPath
+## 15. XML parser errors differ from XPath errors
 
-Đôi khi một ứng dụng nhận **XML document** từ bên ngoài và truy vấn nó bằng XPath. Khi đó có **hai parser khác nhau**:
+Sometimes an application receives an **XML document** externally and queries it with XPath. That involves **two distinct parsers**:
 
 ```text
 XML bytes
@@ -565,15 +565,15 @@ XPath parser (expression)
 XPath evaluator (tree + variables)
 ```
 
-- **XML parse error:** XML không well-formed, encoding/DTD/entity không hợp lệ, tài liệu quá lớn.
-- **XPath expression error:** string truy vấn XPath sai hoặc namespace/context không được cấu hình đúng.
-- **No match:** expression hợp lệ nhưng không tìm ra node.
+- **XML parse error:** non-well-formed XML, invalid encoding/DTD/entities, oversized document.
+- **XPath expression error:** malformed XPath query string or misconfigured namespace/context.
+- **No match:** valid expression finding zero nodes.
 
-Không trả nguyên thông báo lỗi từ bất kỳ parser nào cho client khi nó chứa đường dẫn nội bộ hoặc snippet dữ liệu nhạy cảm.
+Never return raw error messages from either parser to clients when they contain internal paths or sensitive data snippets.
 
-### 15.1. Cấu hình XML parser an toàn khi input không tin cậy
+### 15.1. Safe XML parser configuration for untrusted input
 
-Với `lxml`, có thể tạo parser hạn chế entity/network/DTD:
+In `lxml`, construct a parser restricting entities, network, and DTDs:
 
 ```python
 from lxml import etree
@@ -585,40 +585,40 @@ parser = etree.XMLParser(
     huge_tree=False
 )
 
-# Ví dụ; cần giới hạn kích thước bytes trước khi parse.
+# Example; enforce byte size limits prior to parsing.
 tree = etree.ElementTree(
     etree.fromstring(xml_bytes, parser=parser)
 )
 ```
 
-Cần áp **giới hạn byte, depth/nodes và timeout/tài nguyên** ở tầng phù hợp. Cấu hình chính xác phụ thuộc parser/phiên bản, và một số loại XML (ví dụ DTD processing) có chính sách khác. Với Java JAXP cũng phải cấu hình chống XXE và fail closed nếu XML parser không hỗ trợ tính năng bảo vệ bắt buộc.
+Apply **byte limits, depth/node limits, and timeouts/resource caps** at appropriate layers. Exact configuration depends on the parser/version, and some workflows (e.g., DTD processing) have distinct policies. In Java JAXP, also configure XXE protections and fail closed if required security features are unsupported.
 
-**XXE (XML External Entity)** và **XPath injection** là hai lớp lỗi khác nhau. Vô hiệu hóa external entity không sửa biểu thức XPath đang ghép chuỗi; bind XPath variable cũng không tự chặn XXE nếu XML parser không an toàn.
+**XXE (XML External Entity)** and **XPath injection** are separate flaw classes. Disabling external entities does not fix string-concatenated XPath expressions; binding XPath variables does not stop XXE on an unsafe XML parser.
 
-## 16. Không có kết quả không phải lỗi, nhưng cũng có thể tiết lộ thông tin
+## 16. No matches is not an error, yet it can still disclose information
 
-Nếu endpoint có chức năng tìm user:
+If an endpoint searches for users:
 
 ```xpath
 /directory/user[username = $wanted]
 ```
 
-thì tập node rỗng là **kết quả hợp lệ**. Tuy nhiên, việc công khai “user tồn tại” hoặc “không tồn tại” có thể không phù hợp với mọi chức năng.
+an empty node-set is a **valid result**. However, revealing whether "user exists" or "does not exist" may violate requirements for certain workflows.
 
-Ví dụ:
+Examples:
 
-- **Directory công khai:** kết quả rỗng có thể trả danh sách trống.
-- **Trang quản lý tài khoản:** có thể trả `404` nếu quyền xem đối tượng đã được kiểm tra; một số ứng dụng cần che cả việc đối tượng có tồn tại hay không.
-- **Màn hình đăng nhập:** thường dùng lỗi xác thực chung cho username không tồn tại hoặc mật khẩu sai, tránh user enumeration.
-- **Khôi phục mật khẩu:** nên dùng thông báo trung lập như “Nếu thông tin phù hợp, hướng dẫn sẽ được gửi” và không lộ tồn tại tài khoản qua mã lỗi/metadata.
+- **Public directory:** an empty result can return an empty list.
+- **Account management page:** may return `404` once object access permissions are checked; some applications must conceal object existence entirely.
+- **Login screen:** typically returns a generic authentication error for both missing usernames and wrong passwords to prevent user enumeration.
+- **Password recovery:** use neutral messaging like "If the information matches, instructions will be sent" and avoid leaking account existence via error codes or metadata.
 
-Không cố tình tạo parser error cho trường hợp không có kết quả. Điều đó làm khó vận hành, làm sai contract và có thể tạo một error oracle mới.
+Never deliberately manufacture a parser error for the no-match case. That complicates operations, breaks contracts, and can introduce a new error oracle.
 
-Việc trả cùng body không bảo đảm các kênh khác (thời gian, email gửi, rate limit, redirect) hoàn toàn giống nhau; cần đánh giá threat model và test hành vi quan sát được.
+Returning identical response bodies does not guarantee side channels (timing, outbound emails, rate limits, redirects) match; assess your threat model and test observable behavior.
 
-## 17. Lỗi phân quyền: XPath đúng nhưng dữ liệu ngoài phạm vi
+## 17. Authorization errors: valid XPath returning out-of-scope data
 
-Một expression được bind đúng vẫn có thể truy vấn vào XML document chứa nhiều tenant:
+Even a properly bound expression can query an XML document containing multiple tenants:
 
 ```xml
 <directory>
@@ -631,15 +631,15 @@ Một expression được bind đúng vẫn có thể truy vấn vào XML docume
 </directory>
 ```
 
-Nếu ứng dụng chạy:
+If the application runs:
 
 ```xpath
 /directory/tenant/user[username = $wanted]
 ```
 
-nó có thể tìm entry của nhiều tenant nếu `tree` chứa toàn bộ dữ liệu. Đây không nhất thiết là injection; đó có thể là **lỗi thiếu giới hạn đối tượng**.
+it can locate entries across tenants if `tree` contains all data. That is not necessarily injection; it can be a **missing object-scoping flaw**.
 
-Một phương án là **chọn tài liệu/cây thuộc tenant đã xác thực** trước khi query hoặc bind một tenant ID **được lấy từ authorization context**, ví dụ:
+One approach is **selecting the XML tree/document belonging to the authenticated tenant** prior to querying, or binding a tenant ID **sourced from the authorization context**, for example:
 
 ```python
 query = etree.XPath(
@@ -653,40 +653,40 @@ nodes = query(
 )
 ```
 
-Điều kiện tenant chỉ đúng nếu `authorized_tenant_id` được kiểm tra quyền và dữ liệu XML đó dùng cấu trúc tin cậy. Một user không được quyền không nên tự đặt `tenant` trong body rồi được ứng dụng tin.
+The tenant constraint holds only if `authorized_tenant_id` is authorization-checked and the XML data uses a trusted structure. Never trust an unauthorized user supplying `tenant` in the request body.
 
-Khi trả lỗi, không để `FORBIDDEN_DOCUMENT`, tên tenant hay đường dẫn tài liệu giúp caller suy luận nội dung mà họ không có quyền biết, nếu chính sách yêu cầu che sự tồn tại.
+When returning errors, do not emit `FORBIDDEN_DOCUMENT`, tenant names, or document paths that let callers infer data they lack permission to know when policy requires hiding existence.
 
-## 18. Resource errors và khả năng suy luận qua thời gian
+## 18. Resource errors and timing inference
 
-Một query có cú pháp hợp lệ vẫn có thể tốn tài nguyên:
+A syntactically valid query can still be resource-intensive:
 
-- Biểu thức tìm kiếm trên cây XML lớn.
-- Các phép lọc và tìm kiếm lồng nhau.
-- Nhiều lần evaluate hoặc chuyển kiểu dữ liệu.
-- Extension function có chi phí cao, nếu engine cho phép.
-- Tải tài liệu hoặc collection từ nguồn chậm.
-- XQuery join, sequence construction hoặc thao tác collection lớn.
+- Broad searches across massive XML trees.
+- Nested filters and repeated traversals.
+- Repeated evaluations or type conversions.
+- Expensive extension functions, if enabled by the engine.
+- Loading documents or collections from slow sources.
+- XQuery joins, sequence construction, or large collection operations.
 
-Một request khiến query chậm bất thường có thể gây **denial of service** hoặc tạo **timing side channel**. Không nên nhầm phản hồi chậm với bằng chứng chắc chắn của injection: dữ liệu, index/XML DB, network và cache cũng ảnh hưởng thời gian.
+A request causing unusually slow queries can trigger **denial of service** or create a **timing side channel**. Do not automatically equate slow responses with injection: data volume, XML DB indexes, network latency, and caches also affect timing.
 
-Phòng vệ:
+Defenses:
 
-1. Không nhận arbitrary XPath/XQuery source từ client nếu chức năng không cần.
-2. Giới hạn query templates/DSL và số điều kiện.
-3. Giới hạn kích thước tài liệu, số node và số kết quả trả về.
-4. Dùng timeout ở engine nếu hỗ trợ và timeout ở request/network.
-5. Đặt quota và rate limit phù hợp với tài khoản, tenant và endpoint.
-6. Không retry tự động vô hạn khi evaluator lỗi hoặc quá thời gian.
-7. Theo dõi latency, số lần evaluator exception và loại query template **bằng ID nội bộ**, không log raw input nhạy cảm.
+1. Refuse arbitrary client-supplied XPath/XQuery source unless required by the feature.
+2. Bound query templates/DSLs and condition counts.
+3. Limit document size, node count, and returned results.
+4. Enforce engine timeouts where supported alongside request/network timeouts.
+5. Apply quotas and rate limits per account, tenant, and endpoint.
+6. Avoid infinite automatic retries when evaluators fail or time out.
+7. Monitor latency, evaluator exception rates, and query template **internal IDs**, without logging raw sensitive inputs.
 
-Một thông báo timeout chung là lớp kiểm soát thông tin; nó không sửa nguyên nhân câu query có capability quá rộng.
+A generic timeout error limits information leakage; it does not fix why a query had overly broad capabilities.
 
-## 19. Namespace và context errors có thể tiết lộ cấu trúc XML
+## 19. Namespace and context errors can expose XML structure
 
-XPath dùng namespace trong XML document. Một expression tham chiếu prefix chưa được đăng ký có thể làm evaluator báo lỗi, kể cả khi XML hoàn toàn hợp lệ.
+XPath uses namespaces in XML documents. An expression referencing an unregistered prefix can cause the evaluator to throw an error even when the XML is completely valid.
 
-Ví dụ tài liệu:
+Example document:
 
 ```xml
 <d:directory xmlns:d="urn:example:directory">
@@ -694,7 +694,7 @@ Ví dụ tài liệu:
 </d:directory>
 ```
 
-Biểu thức XPath cần resolver/namespace mapping:
+The XPath expression needs a resolver/namespace mapping:
 
 ```python
 from lxml import etree
@@ -707,63 +707,63 @@ query = etree.XPath(
 nodes = query(tree, wanted="alice")
 ```
 
-Nếu thiếu `namespaces`, engine có thể phát sinh exception kiểu prefix chưa xác định. Đây thường là **lỗi cấu hình/query của server**, không phải dữ liệu username bị injection.
+If `namespaces` is omitted, the engine can throw an undefined-prefix exception. That is typically a **server configuration/query bug**, not username injection.
 
-Tránh gửi cho client thông báo gồm namespace URI nội bộ, expression hoặc danh sách prefix. Khi debug, giữ ánh xạ namespace trong cấu hình/version quản lý, test template trước khi triển khai, và log loại lỗi an toàn.
+Avoid sending internal namespace URIs, expressions, or prefix lists to clients. During debugging, store namespace mappings in version-controlled configuration, test templates pre-deployment, and log error categories safely.
 
-Không lấy namespace URI/prefix tùy ý từ request rồi tự đưa vào XPath nếu use case không yêu cầu; chính sách lựa chọn namespace là **quyền điều khiển cấu trúc**, khác với binding giá trị.
+Never pull arbitrary namespace URIs/prefixes from requests into XPath unless explicitly required; namespace selection is **structural control**, distinct from value binding.
 
-## 20. XQuery error response: thêm rủi ro từ truy cập tài nguyên
+## 20. XQuery error responses: added risks from resource access
 
-So với XPath thuần, một số XQuery engine có thể được triển khai cùng XML database, collection API, document lookup, module import hoặc extension functions. Điều này làm lỗi có khả năng chứa thêm thông tin:
+Compared to standalone XPath, XQuery engines may run alongside XML databases, collection APIs, document lookups, module imports, or extension functions. Errors can therefore expose even more internal context:
 
-- URI/tên collection hoặc tài liệu được truy cập.
-- Tên module hoặc function namespace.
-- Kiểu dữ liệu và lỗi truy cập index/storage.
-- Quyền truy cập collection hoặc kết nối downstream.
-- Chi tiết query plan và runtime, tùy processor/configuration.
+- Accessed collection/document URIs or names.
+- Module or function namespace names.
+- Data types and index/storage access errors.
+- Collection access permissions or downstream connections.
+- Query plans and runtime details depending on processor/configuration.
 
-Một phản hồi không an toàn có thể đưa nguyên exception vendor ra client. Cách an toàn:
+An unsafe error handler can dump raw vendor exceptions straight to the client. Safer practices:
 
-- Chỉ expose **mã lỗi ứng dụng** được công bố.
-- Cấu hình XQuery engine chạy bằng **principal ít quyền**, hạn chế module/resource resolver.
-- Dùng external variables hoặc query builders, không evaluate query source do client tự viết.
-- Bảo vệ XML document/collection theo quyền người dùng và tenant.
-- Chỉ bật extension functions cần thiết và kiểm tra capability của engine.
-- Phân loại lỗi nội bộ theo template/processor phiên bản đã biết, nhưng không đưa raw query text lên response.
+- Expose only published **application error codes**.
+- Run the XQuery engine under a **least-privilege principal**, restricting module/resource resolvers.
+- Use external variables or query builders; never evaluate client-authored query source.
+- Protect XML documents/collections by user and tenant permissions.
+- Enable only essential extension functions and audit engine capabilities.
+- Classify internal failures by known template/processor version without exposing raw query text in responses.
 
-Vì XQuery implementations rất khác nhau, phải xác minh API binding, các chức năng IO, error codes và security configuration theo đúng **engine/phiên bản thực tế**. Không suy một ví dụ Saxon, BaseX hoặc eXist-db là mặc nhiên chạy giống nhau trên engine khác.
+Because XQuery implementations vary widely, verify binding APIs, IO functions, error codes, and security configuration for your **exact engine and version**. Never assume a Saxon, BaseX, or eXist-db example behaves identically on another engine.
 
-## 21. Kiểm thử error response có hệ thống
+## 21. Systematic testing of error responses
 
-Bộ test nên đo **hành vi thực tế của API** chứ không chỉ assert một exception đã bị catch.
+Test suites should measure **actual API behavior** rather than merely asserting that an exception was caught.
 
-### 21.1. Ma trận kiểm thử
+### 21.1. Testing matrix
 
-| Test case | Kỳ vọng an toàn |
+| Test Case | Safe Expectation |
 |---|---|
-| Username string hợp lệ có kết quả | Tìm đúng node trong phạm vi quyền |
-| Username hợp lệ nhưng không có kết quả | Trả trạng thái nghiệp vụ, không phải XPath syntax error |
-| Username chứa dấu nháy đơn | Biểu thức cố định không đổi; giá trị được bind |
-| Username chứa dấu nháy kép | Không thay cú pháp XPath; được so sánh như string |
-| Username chứa `[`, `]`, `(`, `)`, `/` | Không tự tạo predicate/path mới |
-| Username là string trông giống XPath | Không được evaluator hiểu như source code |
-| Username quá dài/sai kiểu/null | `400` hoặc lỗi validation có mã ổn định |
-| Field tìm kiếm ngoài allowlist | Bị từ chối trước khi evaluate |
-| Expression cố định có lỗi cú pháp do regression | Lỗi nội bộ được log an toàn; response không lộ expression |
-| Prefix namespace trong query chưa đăng ký | Không lộ namespace URI/stack trace cho client |
-| Tree XML không well-formed khi import | Xử lý theo luồng lỗi XML parse riêng |
-| Parser XML nhận external entity | Bị từ chối/không resolve theo chính sách XXE |
-| Query hợp lệ nhưng truy cập dữ liệu tenant khác | Không lộ dữ liệu ngoài quyền |
-| Engine timeout hoặc tài liệu quá lớn | Thất bại có kiểm soát, không retry vô hạn |
-| XQuery extension/module bất hợp lệ | Không lộ tài nguyên/tên file nội bộ |
-| Hai lỗi engine khác nhau | Không trả diagnostic quá chi tiết hoặc khác biệt không cần thiết |
-| Cấu hình query từ DB/queue được đọc lại | Không dùng raw XPath/XQuery string không tin cậy |
-| Log/monitoring nhận input có xuống dòng hoặc markup | Không có log injection/XSS; dữ liệu được cấu trúc và giới hạn |
-| Login tìm username không tồn tại | Không vô tình tiết lộ tài khoản qua thông báo lỗi |
-| Error response có correlation ID | ID do server kiểm soát, có thể tìm trong log được phép |
+| Valid username string with match | Finds the right node within authorized scope |
+| Valid username with no match | Returns business status, not an XPath syntax error |
+| Username with single quote | Fixed expression unchanged; value is bound |
+| Username with double quote | Does not alter XPath syntax; compared as string |
+| Username with `[`, `]`, `(`, `)`, `/` | Never creates new predicates or paths |
+| XPath-like username string | Never interpreted by evaluator as source code |
+| Overlong/mistyped/null username | `400` or stable validation error code |
+| Search field outside allowlist | Rejected prior to evaluation |
+| Fixed expression has syntax regression | Internal error logged safely; response hides expression |
+| Unregistered namespace prefix in query | Never exposes namespace URIs or stack traces to clients |
+| Non-well-formed XML on import | Handled by dedicated XML parse error flow |
+| XML parser receives external entity | Rejected / not resolved per XXE policy |
+| Valid query targeting another tenant | Never leaks out-of-scope data |
+| Engine timeout or oversized document | Controlled failure without infinite retries |
+| Invalid XQuery extension/module | Never exposes internal resources or filenames |
+| Two distinct engine errors | Avoids overly verbose or unnecessarily divergent diagnostics |
+| Query config reloaded from DB/queue | Never executes untrusted raw XPath/XQuery strings |
+| Logs/monitoring receive newlines or markup | No log injection/XSS; structured and bounded logging |
+| Login checking nonexistent username | Never leaks account existence via error messages |
+| Error response with correlation ID | Server-controlled ID searchable in authorized logs |
 
-### 21.2. Unit test: bind value chứ không dựng lại expression
+### 21.2. Unit test: bind values instead of rebuilding expressions
 
 ```python
 from lxml import etree
@@ -791,110 +791,110 @@ def test_no_match_is_not_parser_failure():
     assert len(search("does-not-exist")) == 0
 ```
 
-Test xác minh các string có ký tự XPath được xử lý như **giá trị tìm kiếm**, không làm expression đổi nghĩa hoặc lỗi cú pháp.
+This test verifies that strings containing XPath characters are treated as **search values**, never altering expression meaning or raising syntax errors.
 
-Không xem bộ test nhỏ này thay thế kiểm thử với XML schema, namespace, evaluator, dữ liệu thật và quyền thực tế.
+Do not treat this small test as a substitute for testing with real XML schemas, namespaces, evaluators, data, and permissions.
 
-### 21.3. Test HTTP error contract
+### 21.3. Testing the HTTP error contract
 
-Với một server có endpoint tìm user, cần test:
+For a server exposing a user lookup endpoint, verify:
 
-- Nếu input sai kiểu, response có status/mã lỗi đúng nhưng **không chứa** raw expression, stack trace, file path hoặc XML content.
-- Nếu cố tình đưa template XPath sai trong test/staging, response thuộc lớp lỗi nội bộ, có request ID và log tương quan.
-- Không có nhánh “khi bind lỗi thì nối string rồi thử lại”.
-- Một người dùng không được phép không thể phân biệt dữ liệu nhạy cảm bằng thông báo chi tiết ngoài chính sách.
-- Thời gian phản hồi và kích thước body không tạo khác biệt không cần thiết trong những luồng nhạy cảm.
+- When input has the wrong type, the response carries the right status/error code and **excludes** raw expressions, stack traces, file paths, or XML content.
+- If a broken XPath template is intentionally injected in test/staging, the response falls into the internal-error class with a request ID and correlated log entry.
+- There is no fallback branch like "if binding fails, concatenate strings and retry."
+- Unauthorized users cannot infer sensitive data from overly detailed out-of-policy error messages.
+- Response latency and body sizes avoid unnecessary differences on sensitive paths.
 
-Trong production, không cố tình gửi payload phá hoại hoặc stress test hệ thống khi chưa được cấp phép; dùng môi trường test và quota phù hợp.
+In production, never intentionally send destructive payloads or stress-test systems without authorization; use dedicated test environments and appropriate quotas.
 
-## 22. Quy trình điều tra lỗi XPath/XQuery trong codebase
+## 22. Process for investigating XPath/XQuery errors in a codebase
 
-Khi một endpoint xuất hiện lỗi XPath lạ, có thể theo trình tự:
+When an endpoint exhibits strange XPath errors, follow this sequence:
 
-1. **Xác định source:** request path/query/body, import XML, DB, message queue, external feed hay kết quả agent.
-2. **Xác định sink:** `tree.xpath(expr)`, `etree.XPath(expr)`, `XPath.compile(expr)`, `XPath.evaluate`, XQuery evaluator hoặc XML DB query API.
-3. **Đọc cách tạo expression:** hằng cố định, variable binding, AST/builder hay phép nối/interpolation text đầu vào?
-4. **Phân loại lỗi:** XML parse, XPath static/evaluation, no match, authorization, dependency hoặc resource exhaustion.
-5. **Xem response và log:** có raw query, snippet XML, namespace, path, lỗi vendor hoặc secret bị lộ ra client không?
-6. **Kiểm tra quyền:** tài liệu/collection/tenant có đúng phạm vi người gọi không? Engine được chạy với quyền nào?
-7. **Sửa gốc:** bind biến hoặc chuyển sang expression template/DSL hữu hạn, bỏ nhánh ghép chuỗi.
-8. **Sửa kênh lỗi:** công bố mã ứng dụng ổn định, log có request ID, hạn chế dữ liệu nhạy cảm và quyền xem.
-9. **Thêm test hồi quy:** input đặc biệt, query invalid do server, no match, wrong tenant, namespace và timeout.
-10. **Quan sát sau triển khai:** tỷ lệ XPath parser exception cần giảm; nếu tăng, phân tích bằng kênh nội bộ mà không khôi phục debug response công khai.
+1. **Identify sources:** request path/query/body, XML uploads, DB, message queues, external feeds, or agent outputs.
+2. **Identify sinks:** `tree.xpath(expr)`, `etree.XPath(expr)`, `XPath.compile(expr)`, `XPath.evaluate`, XQuery evaluators, or XML DB query APIs.
+3. **Inspect expression construction:** fixed constants, variable binding, AST/builders, or concatenation/interpolation of input text?
+4. **Classify errors:** XML parse, XPath static/evaluation, no match, authorization, dependency, or resource exhaustion.
+5. **Inspect responses and logs:** are raw queries, XML snippets, namespaces, paths, vendor errors, or secrets exposed to clients?
+6. **Verify permissions:** are documents/collections/tenants scoped to the caller? Under what privileges does the engine run?
+7. **Fix root cause:** bind variables or migrate to finite expression templates/DSLs, removing string-concatenation paths.
+8. **Fix error channel:** expose stable application error codes, log with request IDs, and restrict sensitive data and log access.
+9. **Add regression tests:** special inputs, server-broken queries, no-match, wrong tenant, namespaces, and timeouts.
+10. **Monitor post-deployment:** XPath parser exception rates should drop; if they spike, investigate internally without re-enabling public debug responses.
 
-Một regex tìm `xpath(` hoặc `compile(` chỉ giúp **khởi đầu review**. Wrapper/helper và stored XPath expressions có thể giấu sink; ngược lại, việc dùng XPath với expression hằng và binding đúng không phải lỗ hổng chỉ vì có lời gọi evaluator.
+A regex search for `xpath(` or `compile(` is only a **starting point for review**. Wrappers/helpers and stored XPath expressions can conceal sinks; conversely, using XPath with constant expressions and proper binding is not a flaw merely because an evaluator is called.
 
-## 23. Case study: API tra cứu XML cho hệ thống đa tenant
+## 23. Case study: XML lookup API for a multi-tenant system
 
-### Bối cảnh
+### Context
 
-Một dịch vụ lưu thông tin hồ sơ trong XML, cho user tìm tài khoản theo `username`. Phiên bản cũ ghép username vào XPath; khi có dấu nháy, evaluator ném lỗi. HTTP handler trả thẳng `str(exception)` và raw expression ra client.
+A service stores profile records in XML and lets users search accounts by `username`. An older version concatenated `username` into XPath; when quotes appeared, the evaluator threw exceptions. The HTTP handler returned `str(exception)` and the raw expression straight to the client.
 
-### Điểm yếu
+### Weaknesses
 
 ```text
-username từ client
+username from client
      |
      v
-Ghép vào predicate của XPath
+Concatenated into XPath predicate
      |
-     +----> Query hợp lệ nhưng bị đổi ý nghĩa
+     +----> Query valid but meaning altered
      |
-     +----> Query sai cú pháp
+     +----> Query syntactically invalid
                      |
                      v
-          Exception chứa chi tiết parser
+          Exception contains parser details
                      |
                      v
-          API trả raw XPath và diagnostic
+          API returns raw XPath and diagnostics
 ```
 
-Một caller có thể quan sát loại lỗi để hiểu cách expression được hình thành. Nếu XML tree chứa nhiều tenant, còn có rủi ro đọc nhầm phạm vi.
+A caller could observe error types to deduce how the expression was built. If the XML tree held multiple tenants, there was also risk of reading across scopes.
 
-### Thay đổi thiết kế
+### Design changes
 
-1. **Hợp đồng API:** chỉ nhận username string, có giới hạn độ dài; không nhận raw XPath.
-2. **Query cố định:** `/directory/tenant[@id=$tenant]/user[username=$wanted]`.
-3. **Bind biến:** `tenant` từ authorization context, `wanted` từ input đã được kiểm tra kiểu.
-4. **Quyền:** XML tree/document được xác định theo tenant; không để caller tự quyết định collection hay file path ngoài scope.
-5. **Error handling:** trả `INVALID_SEARCH_INPUT` cho sai hợp đồng, `INTERNAL_QUERY_ERROR` cho lỗi evaluator do server; không trả raw expression.
-6. **Observability:** log template ID, exception class, request ID; không log username/đường dẫn XML nhạy cảm nếu không có cơ sở quyền và nhu cầu rõ.
-7. **Giới hạn:** size/time limit, projection dữ liệu cần thiết, timeout và rate limit.
-8. **Test:** username có dấu nháy, biểu thức trông giống XPath, username không tồn tại, tenant khác, query template sai, XML parser error và engine timeout.
+1. **API contract:** accept only a length-bounded username string; never accept raw XPath.
+2. **Fixed query:** `/directory/tenant[@id=$tenant]/user[username=$wanted]`.
+3. **Variable binding:** `tenant` from authorization context, `wanted` from type-checked input.
+4. **Permissions:** XML tree/document scoped per tenant; callers never choose out-of-scope collections or file paths.
+5. **Error handling:** return `INVALID_SEARCH_INPUT` for contract errors and `INTERNAL_QUERY_ERROR` for server evaluator failures; never return raw expressions.
+6. **Observability:** log template ID, exception class, and request ID; avoid logging usernames or sensitive XML paths without clear justification and authorization.
+7. **Limits:** size/time limits, projection of only necessary fields, timeouts, and rate limits.
+8. **Tests:** quoted usernames, XPath-like strings, nonexistent usernames, other tenants, broken query templates, XML parser errors, and engine timeouts.
 
-### Kết quả mong muốn
+### Expected outcomes
 
-- Giá trị đặc biệt không biến thành cú pháp XPath.
-- Không có parser error chỉ vì username chứa dấu nháy hợp lệ.
-- Lỗi engine nội bộ không phơi bày query/XML.
-- Truy vấn đúng phạm vi tenant và kết quả phù hợp hợp đồng.
-- Người vận hành vẫn đủ thông tin để gắn response với log nội bộ.
+- Special values never become XPath syntax.
+- Valid usernames containing quotes never cause parser errors.
+- Internal engine errors never disclose queries or XML.
+- Queries enforce tenant scope and contract-compliant outputs.
+- Operators retain sufficient context to correlate responses with internal logs.
 
-Đây là ví dụ phân tách **ba mục tiêu bảo mật**: tránh injection, kiểm soát thông tin qua error response và giới hạn quyền dữ liệu.
+This demonstrates separating **three security goals**: preventing injection, controlling information leakage through error responses, and scoping data permissions.
 
-## 24. Checklist triển khai XPath error response an toàn
+## 24. Safe XPath error response implementation checklist
 
-- [ ] Đã xác định nơi XPath/XQuery source được biên dịch và đánh giá trong ứng dụng.
-- [ ] Input người dùng không được ghép vào expression string; dùng XPath variable binding hoặc query builder/DSL có giới hạn.
-- [ ] Nếu có field/operator/path động, chỉ dùng expression template/allowlist do server định nghĩa.
-- [ ] Kiểm tra kiểu, độ dài, schema, giá trị null/missing trước khi truy vấn.
-- [ ] Phân biệt rõ **no match**, **validation error**, **XPath/XQuery engine error**, **XML parse error** và **authorization error**.
-- [ ] Không trả raw query, namespace URI nhạy cảm, file path, XML node, stack trace hay exception message vendor ra response công khai.
-- [ ] Error response có mã ổn định, thông báo ngắn và request ID do server quản lý khi cần.
-- [ ] Error logging không chứa secret/raw XML; có kiểm soát access, retention và output encoding ở log viewer.
-- [ ] Không fallback sang nối chuỗi khi XPath variable binding hoặc parser lỗi.
-- [ ] XML parser xử lý dữ liệu không tin cậy có cấu hình chống XXE và giới hạn tài nguyên phù hợp.
-- [ ] Dữ liệu/tài liệu/collection được lọc theo quyền caller/tenant, không dựa vào tính hợp lệ của biểu thức.
-- [ ] Các nhánh login/khôi phục tài khoản không tiết lộ sự tồn tại của user qua lỗi hoặc metadata không cần thiết.
-- [ ] Engine có giới hạn thời gian, kích thước XML, số node và số kết quả; timeout có xử lý hợp đồng.
-- [ ] XQuery extension functions/module import/resource resolution bị hạn chế theo quyền thực tế.
-- [ ] Có test input với dấu nháy, ngoặc, ký tự path, Unicode, expression-like string và namespace.
-- [ ] Có integration test parser/evaluator và XML/XQuery engine/phiên bản tương ứng production.
-- [ ] Test lỗi server không lộ thông tin và không nhầm lỗi syntax do code với validation của người dùng.
-- [ ] Review cả source dữ liệu đã lưu trong DB, job, queue, cấu hình nhập từ hệ thống khác và nội dung do AI tạo.
+- [ ] Identified everywhere XPath/XQuery source is compiled and evaluated in the application.
+- [ ] User input is never concatenated into expression strings; uses XPath variable binding or a bounded query builder/DSL.
+- [ ] Dynamic fields/operators/paths use only server-defined expression templates/allowlists.
+- [ ] Types, lengths, schemas, and null/missing values are validated before querying.
+- [ ] Clear separation among **no match**, **validation errors**, **XPath/XQuery engine errors**, **XML parse errors**, and **authorization errors**.
+- [ ] Public responses never return raw queries, sensitive namespace URIs, file paths, XML nodes, stack traces, or vendor exception messages.
+- [ ] Error responses carry stable codes, concise messages, and server-managed request IDs when needed.
+- [ ] Error logs avoid secrets/raw XML and enforce access controls, retention limits, and output encoding in log viewers.
+- [ ] Never falls back to string concatenation if XPath variable binding or parsing fails.
+- [ ] XML parsers handling untrusted data enforce XXE protections and appropriate resource limits.
+- [ ] Data/documents/collections are scoped by caller/tenant permissions rather than relying on expression validity.
+- [ ] Login/recovery flows never leak user existence through errors or unnecessary metadata.
+- [ ] Engines enforce execution time, XML size, node count, and result limits, with contract-defined timeout handling.
+- [ ] XQuery extension functions, module imports, and resource resolution are restricted per actual privileges.
+- [ ] Tests cover inputs with quotes, brackets, path characters, Unicode, expression-like strings, and namespaces.
+- [ ] Integration tests target parser/evaluator and XML/XQuery engine versions matching production.
+- [ ] Tests verify server errors do not leak details and server syntax bugs are not misreported as user validation errors.
+- [ ] Audited stored data sources in DBs, jobs, queues, imported configs, and AI-generated content.
 
-## 25. Tổng kết
+## 25. Summary
 
-**XPath error response** là điểm giao giữa cách ứng dụng chạy XPath/XQuery và cách nó công khai lỗi cho caller. Một lỗi cú pháp có thể chỉ là sai cấu hình, nhưng nếu dữ liệu ngoài được ghép vào expression thì phản hồi lỗi có thể trở thành **error oracle** hoặc làm lộ biểu thức, cấu trúc XML và thông tin triển khai.
+**XPath error responses** sit at the intersection of how an application runs XPath/XQuery and how it surfaces failures to callers. A syntax error may simply stem from misconfiguration, yet if external data was concatenated into the expression, error responses can become an **error oracle** or leak queries, XML structure, and implementation details.
 
-Phòng vệ bền vững gồm **không ghép dữ liệu thành XPath/XQuery**, bind biến hoặc dùng expression có cấu trúc do server kiểm soát; **phân loại no match, validation, engine error và authorization**; trả thông báo công khai tối thiểu, đồng thời log an toàn có correlation ID. Cuối cùng, XML parser, resource limits, quyền trên tài liệu/tenant và kiểm thử integration cần được xử lý độc lập. Một API không an toàn chỉ vì nó ẩn stack trace; nó an toàn hơn khi **dữ liệu không thể trở thành truy vấn tùy ý, lỗi không tiết lộ nội bộ và kết quả không vượt quyền người gọi**.
+Sustainable defense requires **never concatenating data into XPath/XQuery**, binding variables or using server-controlled structured expressions; **separating no-match, validation, engine errors, and authorization**; and returning minimal public messages paired with safe correlation-ID logging. Finally, XML parsers, resource limits, document/tenant authorization, and integration tests must all be handled independently. An API is not safe merely because it hides stack traces; it is safer when **data cannot become arbitrary queries, errors never leak internals, and results never exceed caller permissions**.

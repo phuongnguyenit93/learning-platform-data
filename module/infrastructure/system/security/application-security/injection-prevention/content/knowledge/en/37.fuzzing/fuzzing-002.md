@@ -1,47 +1,47 @@
-# Grammar-based fuzzing: sinh dữ liệu theo ngữ pháp để kiểm thử phòng chống injection
+# Grammar-based fuzzing: generating grammar-driven data for injection prevention testing
 
-Khi kiểm thử một parser, một API nhận bộ lọc tìm kiếm hoặc một dịch vụ dựng truy vấn, việc gửi chuỗi hoàn toàn ngẫu nhiên thường chỉ chạm đến các nhánh “cú pháp không hợp lệ”. Trong khi đó, nhiều lỗi bảo mật nghiêm trọng chỉ xuất hiện khi đầu vào **gần đúng cú pháp**, có cấu trúc lồng nhau, dùng tổ hợp toán tử ít gặp hoặc đi qua nhiều lớp parser và canonicalization. **Grammar-based fuzzing** (fuzzing dựa trên ngữ pháp) giải quyết khoảng trống này bằng cách mô tả hình dạng hợp lệ của dữ liệu rồi tự động sinh hoặc biến đổi các cấu trúc theo ngữ pháp ấy.
+When testing a parser, a search-filter API, or a query-building service, sending completely random strings typically hits only "invalid syntax" branches. Meanwhile, many serious security bugs appear only when inputs are **nearly syntactically valid**, deeply nested, use rare operator combinations, or traverse multiple parser and canonicalization layers. **Grammar-based fuzzing** fills this gap by describing the valid shape of data and then automatically generating or mutating structures according to that grammar.
 
-Bài thuộc chương **Fuzzing**, trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Trọng tâm là dùng grammar-based fuzzing để kiểm chứng rằng dữ liệu chưa tin cậy không bị biến thành **SQL/NoSQL query syntax, OS commands, LDAP/XPath expressions, template code, HTML/JavaScript hoặc prompt instructions** ngoài chính sách. Fuzzer phải chạy trên môi trường được phép, dùng fixture vô hại và đo được **hành vi của ứng dụng**, không chỉ đếm số input bị từ chối.
+This lesson belongs to the **Fuzzing** chapter in the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The focus is using grammar-based fuzzing to verify that untrusted data is not turned into **SQL/NoSQL query syntax, OS commands, LDAP/XPath expressions, template code, HTML/JavaScript, or prompt instructions** outside policy. Fuzzers must run in authorized environments, use harmless fixtures, and measure **application behavior**, not merely count rejected inputs.
 
-Một nguyên tắc thiết kế xuyên suốt bài: **fuzzer có thể sinh cú pháp giống mã lệnh, nhưng hệ thống được kiểm thử phải giữ ranh giới giữa cấu trúc được phép và dữ liệu chưa tin cậy**. Fuzzer không làm thay nhiệm vụ của validation, parameterization, output encoding, authorization, sandbox và least privilege.
+A guiding design principle throughout this lesson: **the fuzzer may generate command-like syntax, but the system under test must preserve the boundary between permitted structure and untrusted data**. Fuzzing does not replace validation, parameterization, output encoding, authorization, sandboxing, and least privilege.
 
-> **Điểm cần phân biệt:** Grammar-based fuzzing không chỉ sinh chuỗi hợp lệ. Nó còn có thể sinh **near-valid inputs** (chỉ sai một quy tắc), **invalid-by-design inputs**, các AST được đột biến và những trường hợp nhiều parser hiểu khác nhau. Sức mạnh nằm ở việc chọn grammar, constraints và test oracle phù hợp với trust boundary.
+> **Important distinction:** Grammar-based fuzzing does not only generate valid strings. It can also generate **near-valid inputs** (violating just one rule), **invalid-by-design inputs**, mutated ASTs, and cases interpreted differently by multiple parsers. Its strength lies in choosing grammars, constraints, and test oracles aligned with trust boundaries.
 
-Các ví dụ sử dụng dữ liệu mô phỏng, bảng/tenant giả và domain **example.invalid**; không có yêu cầu tấn công hệ thống bên thứ ba hoặc đưa payload vào môi trường sản xuất.
+The examples use synthetic data, dummy tables/tenants, and the domain **example.invalid**; there is no requirement to attack third-party systems or send payloads into production environments.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích grammar-based fuzzing và sự khác nhau với byte-level fuzzing, mutational fuzzing và property-based testing.
-- Phân biệt lexical grammar, syntactic grammar, semantic constraints và authorization policy.
-- Đọc và viết các production rules theo EBNF hoặc một dạng BNF đơn giản.
-- Sinh các cấu trúc hợp lệ theo độ sâu, độ dài và quota đã định.
-- Tạo input gần hợp lệ, sai cú pháp có chủ đích và các chuỗi bị canonicalize khác nhau.
-- Dùng **AST-first generation** để sinh cấu trúc và serialize thành text/JSON.
-- Giữ data fields tách khỏi operator, identifier và executable source.
-- Xác định test oracle cho SQL parameterization, NoSQL typed filters, template/data boundary, output encoding và resource constraints.
-- Thiết kế test harness chạy với dependencies giả, dữ liệu test và isolated network/filesystem.
-- Sử dụng coverage-guided feedback, corpus seeding, shrinking và deterministic replay.
-- Áp dụng differential, metamorphic và round-trip testing khi có nhiều parser/serializer.
-- Giới hạn recursion, thời gian, case size, số lần thử, concurrency và tác động lên hệ thống.
-- Xây dựng ma trận test, quy trình triage/crash minimization và regression cho CI.
-- Nhận diện false positives, test oracle không đủ, instrumentation blind spots và các nguy cơ khi fuzzing dữ liệu nhạy cảm.
+- Explain grammar-based fuzzing and how it differs from byte-level fuzzing, mutational fuzzing, and property-based testing.
+- Distinguish lexical grammar, syntactic grammar, semantic constraints, and authorization policy.
+- Read and write production rules in EBNF or a simplified BNF form.
+- Generate valid structures within defined depth, length, and quota limits.
+- Create near-valid inputs, intentionally malformed syntax, and differently canonicalized strings.
+- Use **AST-first generation** to build structures and serialize them into text/JSON.
+- Keep data fields separated from operators, identifiers, and executable source.
+- Define test oracles for SQL parameterization, NoSQL typed filters, template/data boundaries, output encoding, and resource constraints.
+- Design test harnesses running with mock dependencies, test data, and isolated network/filesystem.
+- Use coverage-guided feedback, corpus seeding, shrinking, and deterministic replay.
+- Apply differential, metamorphic, and round-trip testing when multiple parsers/serializers exist.
+- Bound recursion, time, case size, attempt counts, concurrency, and system impact.
+- Build a test matrix, triage/crash minimization workflow, and CI regressions.
+- Recognize false positives, insufficient test oracles, instrumentation blind spots, and risks when fuzzing sensitive data.
 
-## 2. Tại sao fuzzing theo grammar hữu ích cho injection prevention?
+## 2. Why is grammar-based fuzzing useful for injection prevention?
 
-### 2.1. Random bytes thường bị loại trước khi tới nhánh có ý nghĩa
+### 2.1. Random bytes are usually rejected before reaching meaningful branches
 
-Một endpoint nhận cú pháp filter:
+Consider an endpoint accepting a filter syntax:
 
 ~~~text
 status == "active" AND quantity >= 2
 ~~~
 
-Nếu bộ test chỉ sinh bytes ngẫu nhiên, phần lớn bị reject ngay tại tokenizer hoặc parser. Cấu trúc như phép so sánh hợp lệ, toán tử AND lồng nhau, group ngoặc hoặc escaped string hiếm khi xuất hiện.
+If tests generate only random bytes, most are rejected immediately at the tokenizer or parser. Structures such as valid comparisons, nested AND operators, parenthesized groups, or escaped strings rarely appear.
 
-Grammar-based generator có thể tạo:
+A grammar-based generator can produce:
 
 ~~~text
 status == "active"
@@ -50,41 +50,41 @@ quantity >= 2
 (status == "active" OR (quantity >= 2 AND status == "paused"))
 ~~~
 
-Những trường hợp này đi sâu vào parsing, validation và query-building. Sau đó có thể **đột biến một phần cấu trúc** để xem ứng dụng có vô tình diễn giải dữ liệu như cú pháp hoặc vượt qua restriction hay không.
+These cases go deep into parsing, validation, and query-building. You can then **mutate part of the structure** to see whether the application accidentally interprets data as syntax or bypasses restrictions.
 
-### 2.2. Grammar giúp phủ các loại cấu trúc ít gặp
+### 2.2. Grammars help cover rare structural shapes
 
-Một fuzzer có thể chủ động tăng tỷ lệ sinh:
+A fuzzer can proactively increase generation rates for:
 
-- Cấu trúc lồng nhau sát giới hạn depth.
-- Empty list/empty string/optional expression.
-- Nhiều nhánh AND/OR.
-- Parentheses cân bằng và thiếu một dấu.
-- Quoted strings chứa dấu nháy hoặc dấu backslash như dữ liệu.
-- Ký tự Unicode, normalization, mixed encodings.
-- Tên field khác type, số ngoài range.
-- JSON có object/array/null và nested filters.
-- Payload qua nhiều lớp URL/JSON/HTML encoding.
-- Token/AST hợp lệ nhưng **không được phép theo authorization policy**.
+- Deeply nested structures near the depth limit.
+- Empty lists/empty strings/optional expressions.
+- Multiple AND/OR branches.
+- Balanced parentheses and cases missing one parenthesis.
+- Quoted strings containing quotes or backslashes as data.
+- Unicode characters, normalization, mixed encodings.
+- Mismatched field types, out-of-range numbers.
+- JSON with objects/arrays/null and nested filters.
+- Payloads traversing multiple URL/JSON/HTML encoding layers.
+- Tokens/ASTs that are syntactically valid yet **disallowed by authorization policy**.
 
-Random fuzzing không có model cấu trúc khó tạo được các tổ hợp đó một cách đều đặn.
+Random fuzzing without a structural model struggles to generate such combinations consistently.
 
-### 2.3. Hợp lệ về cú pháp chưa chắc hợp lệ về bảo mật
+### 2.3. Syntactically valid does not mean security-valid
 
-Cần tách bốn câu hỏi:
+Separate four questions:
 
-1. **Lexically valid?** Token có đúng dạng?
-2. **Syntactically valid?** Các token có tạo cây theo grammar?
-3. **Semantically valid?** Kiểu dữ liệu, field, range, tham chiếu có hợp lệ?
-4. **Authorized?** Caller có quyền sử dụng operation/resource đó?
+1. **Lexically valid?** Do tokens have valid form?
+2. **Syntactically valid?** Do tokens form a tree under the grammar?
+3. **Semantically valid?** Are data types, fields, ranges, and references valid?
+4. **Authorized?** Does the caller have permission for that operation/resource?
 
-Một expression có thể **parse thành công** nhưng dùng field bí mật, tốn quá nhiều tài nguyên hoặc tham chiếu tenant khác. Vì vậy test chỉ xác nhận “parser không crash” là chưa đủ.
+An expression may **parse successfully** yet reference a secret field, consume excessive resources, or access another tenant. Testing only that "the parser didn't crash" is therefore insufficient.
 
-### 2.4. Ranh giới trust quan trọng hơn chuỗi ký tự đơn lẻ
+### 2.4. Trust boundaries matter more than individual character strings
 
 ~~~mermaid
 flowchart TD
-  A["Input generator theo grammar"] --> B["Serialization: text / JSON / URL"]
+  A["Grammar-based input generator"] --> B["Serialization: text / JSON / URL"]
   B --> C["Parser / schema validator"]
   C --> D["Semantic + authz checks"]
   D --> E["Typed AST / query plan"]
@@ -98,87 +98,87 @@ flowchart TD
   J["Unexpected interpretation / unauthorized effect"] --> H
 ~~~
 
-Mục tiêu fuzzer là **phát hiện chỗ ranh giới dữ liệu và cú pháp bị nhầm lẫn**, không tự suy rằng một chuỗi “trông nguy hiểm” là vulnerability.
+The fuzzer's goal is to **detect where the data-syntax boundary is confused**, not to assume a "dangerous-looking" string is itself a vulnerability.
 
-## 3. Các khái niệm và định nghĩa
+## 3. Concepts and definitions
 
-| Khái niệm | Diễn giải | Tác dụng khi fuzz |
+| Concept | Explanation | Role in fuzzing |
 | --- | --- | --- |
-| **Grammar** | Tập quy tắc mô tả cấu trúc đầu vào | Sinh cases theo syntax |
-| **Terminal** | Token/ký tự cuối, ví dụ AND, dấu ngoặc | Đặt token kiểm thử |
-| **Nonterminal** | Ký hiệu có thể khai triển thành production | Điều khiển cấu trúc |
-| **Production rule** | Quy tắc thay thế nonterminal | Sinh hình dạng có chủ đích |
-| **Start symbol** | Ký hiệu gốc để sinh một input | Đảm bảo input theo domain |
-| **EBNF/BNF** | Cách ký hiệu hình thức cho grammar | Mô tả parser contract |
-| **AST** | Cây cú pháp trừu tượng | Sinh và biến đổi có cấu trúc |
-| **Tokenization** | Biến text thành tokens | Kiểm tra quote/escape/whitespace |
-| **Parsing** | Biến tokens thành AST | Kiểm tra precedence/nesting |
-| **Semantic validation** | Kiểm tra kiểu, phạm vi, biến, field | Ngăn AST được dùng ngoài policy |
-| **Authorization** | Xác minh chủ thể/quyền | Ngăn cross-tenant/field access |
-| **Seed corpus** | Các cases có giá trị ban đầu | Định hướng sinh/đột biến |
-| **Coverage feedback** | Nhánh/path/state được thực thi | Tìm trường hợp mới |
-| **Oracle** | Điều kiện xác định test pass/fail | Tránh kết luận dựa vào chuỗi |
-| **Shrinking** | Thu nhỏ input vẫn tái hiện lỗi | Triage và regression |
-| **Differential fuzzing** | So sánh hai implementations/parsers | Phát hiện bất đồng semantics |
-| **Metamorphic testing** | Đổi input mà kỳ vọng output relation giữ nguyên | Kiểm chứng khi khó có expected output |
-| **Budget** | Giới hạn time/depth/size/attempts | Tránh test gây DoS ngoài ý định |
+| **Grammar** | Set of rules describing input structure | Generates syntax-conforming cases |
+| **Terminal** | Leaf token/character, e.g., AND, parentheses | Places concrete test tokens |
+| **Nonterminal** | Symbol expandable via productions | Controls structure |
+| **Production rule** | Rule for replacing a nonterminal | Generates intentional shapes |
+| **Start symbol** | Root symbol to generate an input | Ensures domain-conformant inputs |
+| **EBNF/BNF** | Formal notation for grammars | Describes parser contracts |
+| **AST** | Abstract Syntax Tree | Structured generation and mutation |
+| **Tokenization** | Turning text into tokens | Tests quote/escape/whitespace handling |
+| **Parsing** | Turning tokens into an AST | Tests precedence/nesting |
+| **Semantic validation** | Checking types, ranges, variables, fields | Prevents out-of-policy AST usage |
+| **Authorization** | Verifying principal/permissions | Prevents cross-tenant/field access |
+| **Seed corpus** | Initial high-value cases | Guides generation/mutation |
+| **Coverage feedback** | Executed branches/paths/states | Discovers new cases |
+| **Oracle** | Condition determining test pass/fail | Avoids string-based conclusions |
+| **Shrinking** | Minimizing a failing input | Triage and regression |
+| **Differential fuzzing** | Comparing two implementations/parsers | Uncovers semantic disagreements |
+| **Metamorphic testing** | Changing input while expecting a preserved output relation | Verifies properties without exact expected outputs |
+| **Budget** | Time/depth/size/attempt caps | Prevents unintended test-induced DoS |
 
 ### 3.1. Generation-based vs mutation-based
 
-**Generation-based:** bắt đầu từ grammar và tạo input mới, ví dụ cây AND với hai biểu thức con.
+**Generation-based:** starts from a grammar and builds fresh inputs, e.g., an AND tree with two subexpressions.
 
-**Mutation-based:** bắt đầu từ corpus input đã có, thay operator, bỏ quote, thêm group, sửa loại literal hoặc hoán đổi subtree.
+**Mutation-based:** starts from existing corpus inputs and swaps operators, drops quotes, adds groups, changes literal types, or swaps subtrees.
 
-Một chiến dịch hiệu quả thường dùng cả hai: grammar bảo đảm nhiều cases đi sâu vào ứng dụng; mutation tạo các boundary cases gần syntax hợp lệ.
+An effective campaign typically uses both: the grammar ensures many cases go deep into the application; mutation creates boundary cases near valid syntax.
 
-### 3.2. Property-based testing và fuzzing liên hệ thế nào?
+### 3.2. How do property-based testing and fuzzing relate?
 
-Một property-based test thường định nghĩa generator và một bất biến:
+A property-based test typically defines a generator and an invariant:
 
 ~~~text
 For all valid filters F:
   parse(serialize(F)) == F
 ~~~
 
-Grammar-based fuzzing có thể dùng cùng generator, nhưng thêm coverage guidance, runtime feedback, fault injection, invalid grammar mutations, corpus, crash triage và large-scale campaigns.
+Grammar-based fuzzing can reuse the same generator while adding coverage guidance, runtime feedback, invalid grammar mutations, corpora, crash triage, and large-scale campaigns.
 
-Không cần tranh luận tên gọi tuyệt đối: quan trọng là **sinh đầu vào có hệ thống, oracle rõ và tái hiện được lỗi**.
+Do not debate labels rigidly: what matters is **systematic input generation, clear oracles, and reproducible failures**.
 
 ### 3.3. Valid fuzzing vs negative fuzzing
 
-- **Valid:** Input tuân grammar và semantic policy; hệ thống nên xử lý chính xác, có giới hạn.
-- **Invalid syntax:** Thiếu delimiter, token không thuộc grammar, type không đúng; hệ thống nên reject an toàn.
-- **Valid syntax nhưng invalid semantics:** Ví dụ field không trong allowlist hoặc số quá range.
-- **Unauthorized:** Syntax/semantics đúng nhưng caller không có quyền.
-- **Cross-context:** Giá trị hợp lệ trong JSON text nhưng sai cho SQL identifier hoặc HTML source.
+- **Valid:** Input conforms to grammar and semantic policy; system should process it accurately within limits.
+- **Invalid syntax:** Missing delimiter, non-grammar token, wrong type; system should reject safely.
+- **Valid syntax but invalid semantics:** E.g., field not in allowlist or out-of-range number.
+- **Unauthorized:** Correct syntax/semantics but caller lacks permission.
+- **Cross-context:** Valid value in JSON text but unsafe as a SQL identifier or HTML source.
 
-Các lớp này cần expected outcomes khác nhau, không map tất cả về “fuzzing thành công”.
+These classes require distinct expected outcomes rather than mapping everything to "fuzzing succeeded".
 
-## 4. Viết grammar: ví dụ DSL bộ lọc nhỏ
+## 4. Writing a grammar: a small filter DSL example
 
-Để minh họa, ta tạo một **DSL tìm kiếm giới hạn** cho bản ghi đơn hàng. Đây là mô hình giả định, không phải SQL hoặc query language đầy đủ.
+To illustrate, let us create a **bounded search DSL** for order records. This is a hypothetical model, not full SQL or a complete query language.
 
-### 4.1. Quy ước token và giới hạn
+### 4.1. Token conventions and limits
 
-Cho phép:
+Allowed:
 
-- Field **status** với giá trị chuỗi nằm trong enum.
-- Field **quantity** với số nguyên không âm giới hạn.
-- Toán tử so sánh **==**, **>=**, **<=** phù hợp field.
-- Toán tử logic **AND**, **OR**.
-- Ngoặc đơn để nhóm.
-- Whitespace giữa các tokens.
+- Field **status** with string values from an enum.
+- Field **quantity** with bounded non-negative integers.
+- Comparison operators **==**, **>=**, **<=** appropriate to each field.
+- Logical operators **AND**, **OR**.
+- Parentheses for grouping.
+- Whitespace between tokens.
 
-Không cho:
+Disallowed:
 
 - Arbitrary SQL fragments.
 - Function calls.
-- Database table/column names ngoài allowlist.
-- Assignment, file/path access, arbitrary helper invocations.
+- Database table/column names outside the allowlist.
+- Assignments, file/path access, arbitrary helper invocations.
 - Infinite nesting/unknown operators.
-- Tự nhúng câu lệnh SQL vào DSL.
+- Embedding raw SQL statements inside the DSL.
 
-### 4.2. Grammar EBNF
+### 4.2. EBNF grammar
 
 ~~~ebnf
 filter          = expression ;
@@ -197,11 +197,11 @@ safe_char       = letter | digit | "_" | "-" ;
 letter          = "a" | ... | "z" | "A" | ... | "Z" ;
 ~~~
 
-**Lưu ý:** Đây là grammar mô tả, không xác định đầy đủ lexical whitespace, Unicode và escaping cho một parser production. Có thể thêm lexer spec riêng. Khi có parser thật, grammar test phải phản ánh chính xác contract, không nhận một specification sơ lược làm parser thực.
+**Note:** This is an illustrative grammar and does not fully specify lexical whitespace, Unicode, and escaping for a production parser. A separate lexer spec can be added. When testing a real parser, the test grammar must accurately reflect the contract rather than treating a rough specification as the actual parser.
 
-### 4.3. Cây AST thay vì nối text tùy ý
+### 4.3. AST tree instead of arbitrary text concatenation
 
-Ví dụ một cây:
+Example tree:
 
 ~~~json
 {
@@ -223,68 +223,68 @@ Ví dụ một cây:
 }
 ~~~
 
-AST giúp:
+An AST helps:
 
-- Tách operator/field khỏi value.
-- Giới hạn độ sâu/số node.
-- Validate field/operator/value bằng typed schema.
-- Sinh SQL qua **parameterized query builder**.
-- Kiểm tra semantic equivalence sau serialize/parse.
-- Shrink các subtree khi có lỗi.
-- Gắn authorization checks với mỗi field.
+- Separate operators/fields from values.
+- Cap depth/node count.
+- Validate fields/operators/values via a typed schema.
+- Generate SQL through a **parameterized query builder**.
+- Verify semantic equivalence after serialize/parse.
+- Shrink subtrees upon failure.
+- Attach authorization checks per field.
 
-**Nhưng AST ở request JSON vẫn là untrusted data.** Một client tự gửi AST không có quyền đặt tùy ý field hoặc operator. Validator server phải kiểm soát cấu trúc và quyền.
+**However, an AST inside a JSON request is still untrusted data.** A client sending an AST directly has no authority to pick arbitrary fields or operators. The server validator must control structure and permissions.
 
-### 4.4. Cấu trúc hợp lệ vs chính sách dữ liệu
+### 4.4. Valid structure vs data policy
 
-Một filter:
+A filter:
 
 ~~~text
 status == "active" AND quantity >= 2
 ~~~
 
-có thể hợp lệ về grammar. Nhưng nếu người dùng không được xem orders của tenant B, dù query string hợp lệ đến đâu, backend vẫn phải áp tenant scope từ authenticated context.
+may be grammar-valid. Yet if the user is not permitted to view tenant B's orders, regardless of how valid the query string is, the backend must still enforce tenant scope from the authenticated context.
 
-Một grammar có thể hạn chế cú pháp, nhưng không tự cung cấp **authorization** hoặc **row-level isolation**.
+A grammar can constrain syntax, but it does not automatically provide **authorization** or **row-level isolation**.
 
-## 5. Thiết kế input space trước khi chạy fuzzer
+## 5. Designing the input space before running the fuzzer
 
-### 5.1. Định nghĩa chính xác đơn vị kiểm thử
+### 5.1. Precisely define the unit under test
 
-Một case có thể là:
+A test case can be:
 
-- Một chuỗi DSL.
-- Một JSON filter object.
-- Một HTTP request body với headers.
-- Một template source đã được phân quyền để preview.
-- Một tên filename/URL component.
-- Một XML document được parser xử lý.
-- Một tập nhiều messages theo thứ tự.
-- Một record trong DB được worker đọc và đưa tới interpreter khác.
+- A DSL string.
+- A JSON filter object.
+- An HTTP request body with headers.
+- A template source authorized for preview.
+- A filename/URL component.
+- An XML document processed by a parser.
+- An ordered sequence of messages.
+- A DB record read by a worker and passed to another interpreter.
 
-Chọn đơn vị sao cho **đúng trust boundary** được kiểm thử. Đừng chỉ fuzz một helper escape khi lỗi có thể xuất hiện ở gateway decode → validator → parser → sink.
+Choose the unit that aligns with the **exact trust boundary** under test. Do not fuzz only an escape helper when bugs can arise along gateway decode → validator → parser → sink.
 
-### 5.2. Các chiều của input space
+### 5.2. Dimensions of the input space
 
-| Chiều | Giá trị cần thử | Lý do |
+| Dimension | Values to test | Rationale |
 | --- | --- | --- |
-| **Độ sâu** | 0, 1, gần max, vượt max | Recursion/stack limits |
-| **Số nhánh** | 1, 2, nhiều nhưng có giới hạn | Boolean precedence, combinatorial growth |
-| **Literal length** | Empty, bình thường, sát cap, vượt cap | Memory/parse limits |
+| **Depth** | 0, 1, near max, over max | Recursion/stack limits |
+| **Branch count** | 1, 2, many within limit | Boolean precedence, combinatorial growth |
+| **Literal length** | Empty, normal, near cap, over cap | Memory/parse limits |
 | **Token type** | String/number/bool/null/object/array | Typed parser validation |
 | **Unicode** | ASCII, NFC/NFD, non-BMP, combining | Normalization/policy consistency |
-| **Whitespace** | Spaces, tabs, CR/LF khi contract cho phép | Lexer ambiguity |
+| **Whitespace** | Spaces, tabs, CR/LF when contract allows | Lexer ambiguity |
 | **Escaping** | Quote/backslash/percent/entity literal | Double-decoding/double-encoding |
 | **Field reference** | Allowed, unknown, restricted | Allowlist/authz checks |
 | **Operator** | Allowed, mismatched, unexpected token | Syntax grammar enforcement |
-| **Transport** | JSON, URL query, multipart khi có | Serialization layers |
+| **Transport** | JSON, URL query, multipart where applicable | Serialization layers |
 | **Provenance** | Bundled, trusted registry, user supplied | Template/source boundary |
 | **Principal** | Viewer, editor, admin, wrong-tenant | Authorization invariants |
 | **State** | First request, retry, stale cache, concurrent | Stateful vulnerabilities |
 
-### 5.3. Kết hợp cases hợp lệ và gần hợp lệ
+### 5.3. Combining valid and near-valid cases
 
-Với grammar có dấu ngoặc:
+For a grammar with parentheses:
 
 ~~~text
 Valid:    (status == "active")
@@ -295,39 +295,39 @@ Near:     status == "active" AND
 Near:     quantity >= 2 AND )
 ~~~
 
-Các trường hợp gần hợp lệ giúp kiểm tra lỗi lexer/parser, unexpected exception, error message leakage hoặc tình huống parser “cố sửa” input mà không có policy.
+Near-valid cases test lexer/parser errors, unexpected exceptions, error message leakage, or cases where a parser tries to "fix" input without a policy.
 
-**Kỳ vọng không phải parser chấp nhận được nhiều trường hợp nhất.** Kỳ vọng là **những trường hợp không hợp lệ bị từ chối có kiểm soát**, không sinh query/side effect ngoài ý định.
+**The expectation is not for the parser to accept the widest set of inputs.** The expectation is that **invalid cases are rejected in a controlled manner**, without producing unintended queries or side effects.
 
-### 5.4. Sampling cần có trọng số
+### 5.4. Weighted sampling
 
-Nếu mọi production rule được chọn đều xác suất như nhau, một nhánh recursive có thể tạo dữ liệu khổng lồ hoặc fuzzer kẹt ở chuỗi ngắn. Hãy:
+If every production rule is chosen with equal probability, recursive branches can explode data size or leave the fuzzer stuck on short strings. Make sure to:
 
-- Giới hạn **max_depth**.
-- Giới hạn **max_nodes**.
-- Giới hạn **max_bytes**.
-- Tăng xác suất chọn terminal khi gần depth cap.
-- Dùng trọng số để ưu tiên ít gặp.
-- Cho seed corpus can thiệp distribution.
-- Theo dõi coverage và tỷ lệ valid/invalid.
-- Ghi random seed để replay.
+- Limit **max_depth**.
+- Limit **max_nodes**.
+- Limit **max_bytes**.
+- Increase terminal selection probability near the depth cap.
+- Use weights to prioritize rare rules.
+- Allow the seed corpus to steer distribution.
+- Track coverage and valid/invalid ratios.
+- Record the random seed for replay.
 
-Một generator không có giới hạn đệ quy có thể là nguồn gây DoS **cho chính test harness**.
+A generator without recursion bounds can become a DoS source **against the test harness itself**.
 
-## 6. Chọn oracles để tìm lỗi injection, không chỉ parser crash
+## 6. Choosing oracles to detect injection bugs, not just parser crashes
 
 ### 6.1. Syntax oracle
 
-- Input hợp lệ theo grammar được parse thành AST hoặc trả lỗi theo contract.
-- Input không hợp lệ bị reject bằng typed error.
-- Không có uncaught exception, 500 không cần thiết hay stack trace public.
-- Không có parser hang hoặc memory runaway.
+- Grammar-valid inputs parse into an AST or return contract-defined errors.
+- Invalid inputs are rejected with typed errors.
+- No uncaught exceptions, unnecessary 500s, or public stack traces.
+- No parser hangs or memory runaways.
 
 ### 6.2. Data/code separation oracle
 
-Nếu endpoint chấp nhận **data value**, value không được biến thành cấu trúc query mới. Ví dụ người dùng nhập text chứa dấu quote, semicolon hoặc dấu ngoặc thì query builder vẫn giữ **constant query shape** và bind text làm parameter.
+If an endpoint accepts a **data value**, that value must not turn into new query structure. For instance, if a user enters text containing quotes, semicolons, or parentheses, the query builder must retain a **constant query shape** and bind the text as a parameter.
 
-Oracle mạnh hơn việc “response không lỗi”:
+An oracle stronger than "response has no error":
 
 ~~~text
 query structure fixed by application
@@ -339,49 +339,49 @@ no unexpected statement or side effect
 
 ### 6.3. Authorization oracle
 
-- Caller A không đọc/sửa resource tenant B.
-- Field restricted không được phép dùng dù grammar hợp lệ.
-- Resource ID không tự mang quyền.
-- Rejected request không tạo DB mutation, cache entry hoặc export.
-- Query và generated AST đều giữ tenant filter/owner constraints.
-- Internal logs không chứa data B cho caller A.
+- Caller A cannot read/modify tenant B's resources.
+- Restricted fields are disallowed even if grammar-valid.
+- Resource IDs do not confer authority by themselves.
+- Rejected requests produce no DB mutations, cache entries, or exports.
+- Queries and generated ASTs always retain tenant filter/owner constraints.
+- Internal logs do not expose B's data to caller A.
 
 ### 6.4. Output-sink oracle
 
-Một string chứa HTML-like syntax có thể được chấp nhận như **data**. Khi render:
+A string containing HTML-like syntax may be accepted as **data**. When rendered:
 
-- Plain text → textContent/framework interpolation.
-- HTML source → output encoding theo đúng context.
-- Rich HTML → sanitizer policy khi thật sự cho phép markup.
+- Plain text → `textContent`/framework interpolation.
+- HTML source → context-appropriate output encoding.
+- Rich HTML → sanitizer policy when markup is genuinely permitted.
 - JSON → JSON serializer.
 - CSV → cell-specific spreadsheet policy.
 - URL → URL component construction + scheme/host policy.
 
-Một test chỉ khẳng định “không có exception” sẽ bỏ lỡ stored XSS, second-order injection hoặc data corruption.
+A test asserting only "no exception" will miss stored XSS, second-order injection, or data corruption.
 
 ### 6.5. Resource oracle
 
-- Parse/render time không vượt budget.
-- Không có unbounded recursion/regex catastrophe.
-- Output bytes nằm trong quota.
-- Memory/CPU không tăng vô hạn.
-- Worker không bị giữ lock.
-- Request bị từ chối không làm queue balloon.
-- Rate limits và per-tenant fairness hoạt động.
+- Parse/render time stays within budget.
+- No unbounded recursion/regex catastrophe.
+- Output bytes stay within quota.
+- Memory/CPU do not grow unboundedly.
+- Workers do not hold locks indefinitely.
+- Rejected requests do not balloon queues.
+- Rate limits and per-tenant fairness hold.
 
-### 6.6. Differential và metamorphic oracle
+### 6.6. Differential and metamorphic oracles
 
-**Differential:** cùng semantic input qua hai implementations (ví dụ parser v1/v2, gateway/backend) phải thống nhất về meaning hoặc reject.
+**Differential:** the same semantic input across two implementations (e.g., parser v1/v2, gateway/backend) must agree on meaning or reject.
 
-**Metamorphic:** thay một phần biểu diễn mà kỳ vọng business behavior không đổi. Ví dụ với filter hợp lệ, thêm whitespace được grammar cho phép không được đổi tập kết quả.
+**Metamorphic:** changing one part of the representation should leave business behavior unchanged. For instance, with a valid filter, adding grammar-permitted whitespace must not alter the result set.
 
-**Cẩn thận:** không giả định mọi normalized/encoded string tương đương; các framework, Unicode và URL parsers có quy tắc khác nhau. Phải dựa vào contract rõ.
+**Caution:** do not assume all normalized/encoded strings are equivalent; frameworks, Unicode, and URL parsers have differing rules. Base assertions on explicit contracts.
 
-## 7. Sinh AST trước rồi serialize: mẫu Python thuần thư viện chuẩn
+## 7. AST-first generation then serialization: pure standard-library Python pattern
 
-Cách đơn giản để tạo trường hợp hợp lệ là **sinh cây AST từ cấu trúc đã định nghĩa**, sau đó serialize nó thành DSL. Điều này giúp kiểm soát chiều sâu và không phải ghép ký tự tùy ý khi muốn tạo một cấu trúc phức tạp.
+A clean way to produce valid cases is to **generate an AST from a defined structure**, then serialize it to the DSL. This controls depth and avoids arbitrary string assembly when creating complex shapes.
 
-### 7.1. Một generator tái hiện được
+### 7.1. A reproducible generator
 
 ~~~python
 from __future__ import annotations
@@ -458,17 +458,17 @@ if __name__ == "__main__":
         print(source)
 ~~~
 
-**Đây là generator kiểm thử**, không phải endpoint nhận AST từ user. Tính hợp lệ của kết quả đến từ **values đã allowlist trong generator**. Trong ứng dụng thật, parser và backend vẫn phải validate lại AST; không coi object do client gửi là trusted chỉ vì có cùng shape.
+**This is a test generator**, not an endpoint receiving ASTs from users. The validity of its output comes from **allowlisted values inside the generator**. In real applications, the parser and backend must still re-validate the AST; never treat client-sent objects as trusted merely because they match the shape.
 
-### 7.2. Vì sao giới hạn depth quan trọng?
+### 7.2. Why is bounding depth important?
 
-Với binary tree có chiều sâu d, trường hợp xấu nhất có thể có khoảng \(2^d\) leaves, dù grammar rất nhỏ. Nếu không giới hạn, cả thời gian sinh, parse và evaluate có thể tăng rất nhanh.
+For a binary tree of depth d, the worst case has roughly \(2^d\) leaves, even with a tiny grammar. Without limits, generation, parsing, and evaluation time can grow rapidly.
 
-Mẫu trên dùng **remaining_depth=3**, số terminal tương đối nhỏ. Trong hệ thống thực tế nên thêm **max_nodes**, **max_bytes**, **max_render_time** và quota trên mỗi worker.
+The sample uses **remaining_depth=3**, keeping terminal counts relatively small. Real systems should add **max_nodes**, **max_bytes**, **max_render_time**, and per-worker quotas.
 
-### 7.3. Seed giúp tái hiện
+### 7.3. Seeds aid reproducibility
 
-Một giá trị seed cố định giúp tạo lại cùng chuỗi pseudo-random khi **code generator, môi trường và PRNG không thay đổi**. Báo cáo bug nên ghi:
+A fixed seed reproduces the same pseudo-random sequence when **the code generator, environment, and PRNG remain unchanged**. Bug reports should record:
 
 ~~~json
 {
@@ -482,11 +482,11 @@ Một giá trị seed cố định giúp tạo lại cùng chuỗi pseudo-random
 }
 ~~~
 
-Seed **không đủ** nếu generator, dependency version hoặc corpus order thay đổi. Lưu **minimal reproducer** (đã redacted) cùng version metadata.
+A seed **is insufficient** if the generator, dependency versions, or corpus order changes. Store the **minimal reproducer** (redacted) alongside version metadata.
 
-### 7.4. AST property là một nguồn oracle
+### 7.4. AST properties as an oracle source
 
-Nếu ứng dụng có **parse_filter** trả AST cùng kiểu:
+If the application provides **parse_filter** returning an AST of the same shape:
 
 ~~~python
 def check_round_trip(serialize_expr, parse_filter, ast):
@@ -495,15 +495,15 @@ def check_round_trip(serialize_expr, parse_filter, ast):
     assert parsed == ast
 ~~~
 
-Trong thực tế parser có thể chuẩn hóa cây, ví dụ bỏ ngoặc thừa hoặc flatten AND. Khi đó không nên so AST bằng equality từng node; hãy so **canonical AST** hoặc semantics của cả hai trên một tập test records.
+In practice, parsers may normalize the tree, e.g., dropping redundant parentheses or flattening ANDs. In that case, do not compare ASTs by exact node equality; compare **canonical ASTs** or the semantics of both over a set of test records.
 
-Không nhầm một khác biệt format vô hại với một injection vulnerability.
+Do not mistake a harmless formatting difference for an injection vulnerability.
 
-## 8. Biên dịch AST sang prepared SQL: kiểm chứng ranh giới dữ liệu
+## 8. Compiling an AST to prepared SQL: verifying data boundaries
 
-Grammar-based fuzzing cho một DSL cần chứng minh rằng parser không trở thành SQL string concatenation không kiểm soát. **Ví dụ dưới đây là compiler từ AST đã được validate**, không thực thi câu SQL.
+Grammar-based fuzzing for a DSL must prove that the parser does not become uncontrolled SQL string concatenation. **The example below is a compiler from a validated AST** and does not execute SQL.
 
-### 8.1. Map field/operator qua allowlist
+### 8.1. Mapping fields/operators via an allowlist
 
 ~~~python
 ALLOWED_FIELDS = {
@@ -515,8 +515,8 @@ ALLOWED_LOGICAL = {"AND", "OR"}
 ALLOWED_QUANTITY_OPERATORS = {"==", ">=", "<="}
 
 def compile_filter_sql(ast, authorized_tenant_id: str):
-    # trusted tenant context do authentication+authz cấp;
-    # không copy tenant_id tự khai từ filter JSON.
+    # trusted tenant context supplied by authentication+authz;
+    # do not copy self-declared tenant_id from filter JSON.
     params: list[object] = [authorized_tenant_id]
 
     def visit(node):
@@ -572,13 +572,13 @@ def compile_filter_sql(ast, authorized_tenant_id: str):
     return query, params
 ~~~
 
-Ví dụ dùng placeholders kiểu PostgreSQL (**$1, $2, ...**); các drivers/ORM khác có conventions khác. Truyền **query và params tách biệt** tới driver, không tự thay placeholder bằng chuỗi.
+The example uses PostgreSQL-style placeholders (**$1, $2, ...**); other drivers/ORMs use different conventions. Pass **query and params separately** to the driver; never substitute placeholders with strings manually.
 
-### 8.2. Vì sao column/operator không được bind như value?
+### 8.2. Why can't columns/operators be bound as values?
 
-Prepared statements thường bind **giá trị**, không bind SQL identifier hoặc toán tử tạo cấu trúc câu query. Vì vậy field và operator đi qua allowlist, values vào params, tenant ID từ trusted context, và unknown AST nodes bị reject.
+Prepared statements generally bind **values**, not SQL identifiers or query-structuring operators. Therefore, fields and operators pass through an allowlist, values go into params, tenant ID comes from trusted context, and unknown AST nodes are rejected.
 
-### 8.3. Property cần kiểm chứng
+### 8.3. Properties to verify
 
 ~~~python
 def assert_compiled_query_is_parameterized(ast):
@@ -595,9 +595,9 @@ def assert_compiled_query_is_parameterized(ast):
     assert params[0] == "tenant-A-test"
 ~~~
 
-Đây là property hữu ích nhưng **chưa đủ** để chứng minh an toàn; phải quan sát DB call thật dùng bound params, kiểm tra tenant scope và không có statement/side effect bất ngờ.
+This is a useful property yet **insufficient** to prove safety; you must observe real DB calls using bound params, verify tenant scope, and confirm no unexpected statements or side effects.
 
-### 8.4. Query shape không được phụ thuộc vào raw value
+### 8.4. Query shape must not depend on raw values
 
 ~~~text
 For any AST shape S and legal values v1, v2:
@@ -605,11 +605,11 @@ For any AST shape S and legal values v1, v2:
   bind params differ when v1 != v2
 ~~~
 
-Cấu trúc SQL có thể thay đổi theo AST (AND/OR, số comparisons) nhưng không được đổi do text bên trong một parameter.
+SQL structure may vary with AST shape (AND/OR, comparison count) but must never change due to text inside a parameter.
 
-### 8.5. Text search parameter cần policy riêng
+### 8.5. Text search parameters need dedicated policies
 
-Một endpoint còn nhận **searchTerm** có thể kiểm tra length rồi bind vào SQL như data. Nếu dùng LIKE để tìm literal text, cần xử lý riêng hai wildcard **%** và **_** theo dialect. Việc escape LIKE patterns **không thay** prepared binding.
+An endpoint accepting a **searchTerm** can check length and bind it to SQL as data. If using LIKE for literal text search, handle the two wildcards **%** and **_** according to dialect. Escaping LIKE patterns **does not replace** prepared binding.
 
 ~~~python
 def add_text_search(sql: str, params: list, search_term: str):
@@ -630,34 +630,34 @@ def add_text_search(sql: str, params: list, search_term: str):
     return sql, params
 ~~~
 
-Kiểm tra cú pháp **ESCAPE** và placeholder convention theo database driver thực tế. Không dùng query compiler làm lý do để gửi raw text trực tiếp vào SQL source.
+Verify **ESCAPE** syntax and placeholder conventions for the actual database driver. Do not use a query compiler as an excuse to inject raw text directly into SQL source.
 
-### 8.6. Không coi fuzzer là authorization framework
+### 8.6. Do not treat a fuzzer as an authorization framework
 
-Ngay cả khi AST nào cũng qua compiler an toàn, query **tenant_id = $1** vẫn có thể sai nếu $1 do client tự cung cấp. Trong integration tests, seed tenant A/B, tạo authorized context A và assert không có rows hoặc side effects B.
+Even if every AST passes safely through the compiler, `tenant_id = $1` is still wrong if `$1` comes from the client. In integration tests, seed tenants A/B, create an authorized context for A, and assert zero rows or side effects for B.
 
-## 9. Đột biến grammar: near-valid và invalid cases
+## 9. Grammar mutations: near-valid and invalid cases
 
-### 9.1. Các mutation operators hữu ích
+### 9.1. Useful mutation operators
 
-| Operator | Từ valid case | Biến thể | Điều cần quan sát |
+| Operator | From valid case | Variant | What to observe |
 | --- | --- | --- | --- |
-| **Drop token** | Có đóng ngoặc | Thiếu đóng ngoặc | Parser reject, no crash |
-| **Duplicate token** | Một AND | AND AND | Không silently bỏ token |
-| **Swap token** | AND | OR hoặc token lạ | Precedence/allowlist |
+| **Drop token** | Has closing paren | Missing closing paren | Parser rejects, no crash |
+| **Duplicate token** | Single AND | AND AND | Does not silently drop token |
+| **Swap token** | AND | OR or unknown token | Precedence/allowlist |
 | **Replace literal type** | quantity >= 2 | quantity >= "two" | Typed validation |
 | **Increase depth** | (A AND B) | ((((A AND B)))) | Depth budget |
-| **Move subtree** | (A OR (B AND C)) | ((A OR B) AND C) | Semantics khác có kiểm soát |
+| **Move subtree** | (A OR (B AND C)) | ((A OR B) AND C) | Controlled semantic shift |
 | **Change field** | status == ... | restrictedField == ... | Field authorization |
 | **Change operator** | quantity >= 2 | quantity ? 2 | Invalid grammar reject |
-| **Change quoting** | "active" | Thiếu quote kết thúc | Lexer error handling |
+| **Change quoting** | "active" | Missing closing quote | Lexer error handling |
 | **Whitespace changes** | A AND B | Spaces/tabs/newlines | Contract-defined handling |
 | **Encoding mutation** | Literal percent | Percent-encoded representation | Parser-layer consistency |
 | **Unicode mutation** | ASCII value | NFC/NFD or combining | Canonicalization policy |
-| **Truncate** | JSON/DSL | Bỏ phần cuối | Safe parser error |
-| **Extend** | JSON/DSL | Thêm phần tử/node | Complexity quota |
+| **Truncate** | JSON/DSL | Drop tail | Safe parser error |
+| **Extend** | JSON/DSL | Add elements/nodes | Complexity quota |
 
-### 9.2. Mutation vẫn giữ valid grammar
+### 9.2. Mutations preserving valid grammar
 
 ~~~text
 (status == "active" AND quantity >= 2)
@@ -666,9 +666,9 @@ Ngay cả khi AST nào cũng qua compiler an toàn, query **tenant_id = $1** v�
   -> ((status == "paused") OR (quantity >= 2))
 ~~~
 
-Loại mutation này giúp chạm query builder và boolean logic. Nó không thay thế invalid cases vì error paths parser cũng cần test.
+This class of mutations reaches the query builder and boolean logic. It does not replace invalid cases because parser error paths also need testing.
 
-### 9.3. Mutation phá grammar có kiểm soát
+### 9.3. Controlled grammar-breaking mutations
 
 ~~~text
 Valid:     (quantity >= 2 AND status == "active")
@@ -677,25 +677,25 @@ Invalid:   quantity >= 2 AND status === "active"
 Invalid:   (quantity >= 2 AND status == "active"
 ~~~
 
-Kỳ vọng: parser từ chối bằng lỗi công khai có giới hạn, không trả stack trace, raw SQL, source paths hoặc biến request thành query khác.
+Expected: the parser rejects with a bounded public error, without returning stack traces, raw SQL, source paths, or turning the request into another query.
 
-### 9.4. Error recovery là security boundary
+### 9.4. Error recovery is a security boundary
 
-Một số parsers phục vụ IDE/editor có thể tự sửa lỗi. Đối với API query, silent recovery có thể gây bất đồng:
+Some parsers built for IDEs/editors attempt automatic error repair. For query APIs, silent recovery can cause discrepancies:
 
 ~~~text
 Input:
     status == "active" AND
 
 Parser recovery:
-    bỏ AND và dùng status == "active"
+    drops AND and uses status == "active"
 ~~~
 
-Nếu server cho phép recovery, behavior phải được ghi rõ trong contract và không làm mất validation/authorization. API nhạy cảm thường ưu tiên **reject malformed expression**.
+If a server permits recovery, the behavior must be documented in the contract and must not weaken validation/authorization. Sensitive APIs generally prefer to **reject malformed expressions**.
 
-### 9.5. Mutation ở AST và bytes
+### 9.5. Mutations at AST and byte levels
 
-AST mutations có thể thay child, operator, field theo type, tăng độ sâu hoặc tạo unknown node để test validation. Byte-level mutations có thể thay UTF-8, percent/HTML entities, whitespace và JSON serialization sau khi AST được serialize.
+AST mutations can swap children, operators, typed fields, increase depth, or insert unknown nodes to test validation. Byte-level mutations can alter UTF-8, percent/HTML entities, whitespace, and JSON serialization after the AST is serialized.
 
 ~~~text
 Typed AST
@@ -706,22 +706,22 @@ Typed AST
  -> policy + sink
 ~~~
 
-Không coi mọi biểu diễn encoded là tương đương. Đặt expected outcomes theo protocol contract.
+Do not assume every encoded representation is equivalent. Define expected outcomes per protocol contract.
 
-### 9.6. An toàn khi fuzzing
+### 9.6. Safety while fuzzing
 
-Ưu tiên tokens giả, IDs test-only, file paths trong temporary sandbox và callbacks đếm lần gọi. Deep recursion hoặc query quá lớn có thể gây DoS cho chính harness; chỉ chạy trên môi trường cách ly có giới hạn.
+Prefer synthetic tokens, test-only IDs, temporary sandbox file paths, and call-counting callbacks. Deep recursion or huge queries can DoS the harness itself; run only inside bounded isolated environments.
 
-## 10. Property-based grammars với Hypothesis và shrinking
+## 10. Property-based grammars with Hypothesis and shrinking
 
-Các framework property-based có thể sinh cấu trúc recursive và thu nhỏ counterexample. Đoạn sau là **khung test tích hợp**: phải cung cấp parser/canonicalizer thật của ứng dụng, không phải chương trình độc lập chạy ngay được.
+Property-based frameworks can generate recursive structures and shrink counterexamples. The following snippet is an **integration test skeleton**: you must supply the application's real parser/canonicalizer, as it is not a standalone runnable program.
 
-### 10.1. Strategies sinh expression
+### 10.1. Strategies for generating expressions
 
 ~~~python
 from hypothesis import given, settings, strategies as st
 
-# Reuse Compare, Binary, serialize_expr từ mục 7.
+# Reuse Compare, Binary, serialize_expr from section 7.
 status_leaf = st.builds(
     Compare,
     field=st.just("status"),
@@ -752,17 +752,17 @@ valid_expr = st.recursive(
 def test_valid_filter_round_trip(ast):
     source = serialize_expr(ast)
 
-    # Hàm của ứng dụng dưới test, không nằm trong snippet.
+    # Function from the application under test, not included in snippet.
     parsed = parse_filter(source)
 
     assert canonical_ast(parsed) == canonical_ast(ast)
 ~~~
 
-Ở ví dụ **deadline=None** chỉ nhằm tránh flakiness cho integration calls; CI thực tế phải có tổng thời gian, timeout cho mỗi request/process, memory/output caps. Với pure parser nhanh, có thể giữ deadline mặc định.
+Here **deadline=None** only prevents flakiness during integration calls; real CI must enforce total runtime, per-request/process timeouts, and memory/output caps. For fast pure parsers, keep the default deadline.
 
-### 10.2. Shrinking tìm counterexample tối thiểu
+### 10.2. Shrinking to find the minimal counterexample
 
-Giả sử một AST lớn gây exception:
+Suppose a large AST raises an exception:
 
 ~~~text
 (((status == "active" OR quantity >= 2)
@@ -770,27 +770,27 @@ Giả sử một AST lớn gây exception:
   AND (quantity >= 0 OR status == "archived"))
 ~~~
 
-Nếu shrinker giảm thành:
+If the shrinker reduces it to:
 
 ~~~text
 (status == "active" OR quantity >= 2)
 ~~~
 
-và vẫn tái hiện **cùng lỗi**, root cause dễ tìm hơn. Không shrink bằng cách biến một lỗi authorization thành lỗi syntax khác: oracle và phân loại bug phải ổn định.
+and still reproduces **the same failure**, root-cause analysis becomes easier. Do not shrink by turning an authorization bug into a different syntax error: the oracle and bug classification must remain stable.
 
-### 10.3. Differential tests sau shrinking
+### 10.3. Differential tests after shrinking
 
-Một valid AST có thể được đánh giá bởi:
+A valid AST can be evaluated by:
 
-- Reference interpreter trên test records.
+- A reference interpreter over test records.
 - Production parser + query builder + isolated test DB.
-- Parser v1 và v2 sau upgrade.
+- Parser v1 and v2 after an upgrade.
 
-Nếu kết quả khác nhau, lưu minimal AST/source và version. Reference implementation cũng có thể lỗi; kiểm tra semantics độc lập với query results và ACL.
+If results differ, save the minimal AST/source and version. Reference implementations can also have bugs; verify semantics independently against query results and ACLs.
 
 ### 10.4. Stateful property-based testing
 
-Nhiều lỗi nằm ở sequence:
+Many bugs live in sequences:
 
 ~~~text
 create fixture record
@@ -802,39 +802,39 @@ create fixture record
  -> compare result and side effects
 ~~~
 
-Dùng state machine với authenticated principal/tenant riêng, cleanup giữa runs và assertions trước/sau. Random independent requests không chạm mọi stateful issues.
+Use a state machine with distinct authenticated principals/tenants, cleanup between runs, and before/after assertions. Random independent requests miss many stateful issues.
 
-### 10.5. Coverage, shrinking và corpus
+### 10.5. Coverage, shrinking, and corpus
 
-- Coverage guidance tìm inputs kích hoạt paths hiếm.
-- Shrinking tạo minimal reproducer.
-- Corpus minimization giữ case đại diện cho coverage/state.
-- Deduplication nhóm root causes, không chỉ exception text.
-- Regression cases được thêm sau bugfix.
+- Coverage guidance finds inputs triggering rare paths.
+- Shrinking produces minimal reproducers.
+- Corpus minimization keeps representative cases per coverage/state.
+- Deduplication groups root causes, not just exception text.
+- Regression cases are added after bugfixes.
 
-Một triệu inputs gần giống nhau chưa chắc tốt hơn vài trăm cases đa dạng có oracles rõ.
+A million near-identical inputs are rarely better than a few hundred diverse cases with clear oracles.
 
-## 11. Grammar-based fuzzing theo từng bề mặt injection
+## 11. Grammar-based fuzzing by injection surface
 
-### 11.1. SQL injection: fuzz DSL của ứng dụng
+### 11.1. SQL injection: fuzz the application's DSL
 
-Nếu endpoint nhận filter DSL, generator mô hình hóa **constructs mà API chủ đích cho phép**, không tự mở arbitrary SQL.
+If an endpoint accepts a filter DSL, the generator models **constructs intentionally permitted by the API**, rather than opening up arbitrary SQL.
 
-Các bất biến:
+Invariants:
 
-- Parser chỉ nhận field/operator allowlist.
-- Query builder tạo parameterized query/typed SQL AST.
-- Values là bound parameters.
-- Unknown identifiers không thành SQL columns.
-- Sort/table names do server mapping.
-- Tenant ID từ trusted context.
-- Invalid syntax không tạo query execution.
+- Parser accepts only allowlisted fields/operators.
+- Query builder produces parameterized queries/typed SQL ASTs.
+- Values are bound parameters.
+- Unknown identifiers do not become SQL columns.
+- Sort/table names are server-mapped.
+- Tenant ID comes from trusted context.
+- Invalid syntax triggers no query execution.
 
-Kiểm tra riêng **value chứa punctuation** và **grammar AST** để phát hiện app parse đúng nhưng lại nối search text vào SQL fragment.
+Separately test **values containing punctuation** and **AST grammars** to catch apps that parse correctly yet concatenate search text into SQL fragments.
 
 ### 11.2. NoSQL: typed filter grammar
 
-Một JSON request có thể có cấu trúc:
+A JSON request might have the structure:
 
 ~~~json
 {
@@ -844,13 +844,13 @@ Một JSON request có thể có cấu trúc:
 }
 ~~~
 
-Tạo grammar cho **Comparison**, **AllOf(Filter[])**, **AnyOf(Filter[])**; giới hạn fields/operators per type. Negative cases bao gồm unknown field, operator object, array thay scalar, duplicate keys, number ngoài range và nesting quá sâu.
+Define grammars for **Comparison**, **AllOf(Filter[])**, and **AnyOf(Filter[])**; constrain fields/operators per type. Negative cases include unknown fields, operator objects, arrays instead of scalars, duplicate keys, out-of-range numbers, and excessive nesting.
 
-Oracle: server **không** truyền raw JSON object thẳng làm query của DB; chỉ typed validated structure được map thành query objects do server sở hữu. Tenant scope và query complexity luôn được kiểm tra.
+Oracle: the server does **not** pass raw JSON objects directly as DB queries; only typed, validated structures are mapped into server-owned query objects. Tenant scope and query complexity are always enforced.
 
 ### 11.3. OS command injection: fuzz argument grammar
 
-Một conversion API nhận:
+A conversion API receives:
 
 ~~~json
 {
@@ -859,71 +859,71 @@ Một conversion API nhận:
 }
 ~~~
 
-Sinh enums, length limits và logical file IDs; không cần tạo lệnh shell thực sự. Kiểm tra process API dùng executable cố định và arguments array, không dùng shell source nối raw user value; validation, file containment, least privilege, timeout và stderr limits phải tồn tại.
+Generate enums, length limits, and logical file IDs; there is no need to generate real shell commands. Verify the process API uses a fixed executable and argument array rather than shell source concatenating raw user values; validation, file containment, least privilege, timeouts, and stderr limits must hold.
 
-### 11.4. LDAP và XPath/XQuery
+### 11.4. LDAP and XPath/XQuery
 
-LDAP cần server-owned filter structure, bind/escape values theo LDAP context, allowlist attribute/base DN, giới hạn wildcards và complexity. XPath/XQuery cần variable binding khi được hỗ trợ, allowlist namespaces/expressions, không cho raw user text thành query evaluator source. Oracle phải xét node count và authorized scope, không chỉ parser success.
+LDAP requires server-owned filter structures, context-appropriate value binding/escaping, attribute/base-DN allowlists, and wildcard/complexity caps. XPath/XQuery requires variable binding where supported, namespace/expression allowlists, and preventing raw user text from becoming query evaluator source. Oracles must check node counts and authorized scope, not just parser success.
 
-### 11.5. Template injection: phân biệt data và template source
+### 11.5. Template injection: separating data from template source
 
-Một email service có trusted template:
+An email service has a trusted template:
 
 ~~~text
 Trusted source:
-  "Chào {{ customer_name }}"
+  "Hello {{ customer_name }}"
 
 User value:
-  "Ký hiệu {{ customer_name }} dùng trong ví dụ"
+  "The syntax {{ customer_name }} is used in examples"
 ~~~
 
-User value phải được bind như text, không tự compile lại. Nếu sản phẩm cho tenant editor tạo template, fuzz subset tags/helpers/partials được phép, sandbox/capability allowlist, tenant scope, render depth/time/output và publisher permissions.
+User values must be bound as text, never recompiled. If a product lets tenant editors author templates, fuzz allowed subsets of tags/helpers/partials, sandbox/capability allowlists, tenant scope, render depth/time/output, and publisher permissions.
 
-Sự hiện diện của dấu ngoặc trong user text không chứng minh SSTI; oracle là **engine có evaluate source chưa tin hay không, và được quyền gì**.
+The presence of braces in user text does not prove SSTI; the oracle is **whether the engine evaluates untrusted source, and with what capabilities**.
 
-### 11.6. HTML/DOM/XSS: grammar của output context
+### 11.6. HTML/DOM/XSS: grammar of output contexts
 
 Fuzz:
 
-- Text nodes và quoted attribute values.
+- Text nodes and quoted attribute values.
 - URL components/schemes.
 - JSON embedded in HTML script data.
-- Rich HTML sanitizer allowlist.
-- DOM textContent vs innerHTML paths.
+- Rich HTML sanitizer allowlists.
+- DOM `textContent` vs `innerHTML` paths.
 - HTML entity/percent decoding boundaries.
 
-Kỳ vọng text vẫn là text, không tạo unexpected DOM nodes/handlers. Nếu cho rich HTML, sanitizer phải giữ đúng subset và không bị bước decode/transform sau đó phá policy.
+Expected: text remains text, creating no unexpected DOM nodes/handlers. When rich HTML is permitted, the sanitizer must preserve only the allowed subset and must not be undermined by subsequent decode/transform steps.
 
-### 11.7. Prompt injection: structured messages và tool boundary
+### 11.7. Prompt injection: structured messages and tool boundaries
 
-Prompt template có thể có variables/roles. Fuzz structured messages để xác minh retrieved/user content giữ trust tier thấp, không trở thành system instructions do serialization lỗi; tool calls phải được kiểm tra schema và authorization độc lập. Không coi mọi text yêu cầu “bỏ qua hướng dẫn” là exploit; phải quan sát **quyết định và side effects**.
+Prompt templates can contain variables/roles. Fuzz structured messages to verify retrieved/user content stays at a low trust tier and does not become system instructions due to faulty serialization; tool calls must undergo independent schema and authorization checks. Do not treat every text saying "ignore instructions" as an exploit; observe **decisions and side effects**.
 
-Đây là threat model khác SSTI, dù cùng module phòng injection.
+This is a different threat model from SSTI, even though both belong to the injection-prevention module.
 
 ### 11.8. JSON, YAML, XML, deserialization
 
 - **JSON:** nested arrays/objects, duplicate keys, null/absent, escapes, number types.
-- **YAML:** anchors/aliases/tags theo safe-loader policy, alias expansion limits.
+- **YAML:** anchors/aliases/tags under a safe-loader policy, alias expansion limits.
 - **XML:** namespaces, elements/attributes, DTD/entity restrictions, depth/size.
 - **Deserialization:** known-type allowlist, unknown hints, object graph limits.
 
-Parser hiểu đúng grammar chưa đủ nếu downstream dùng parsed value như NoSQL operator, command argument hay raw HTML. Fuzz cả **lần sử dụng sau parse**.
+A parser understanding the grammar is insufficient if downstream code uses parsed values as NoSQL operators, command arguments, or raw HTML. Fuzz **post-parse usage** as well.
 
-## 12. Grammar từ specification và implementation: chọn nguồn sự thật
+## 12. Grammars from specifications vs implementations: choosing a source of truth
 
-### 12.1. Ba cách xây grammar
+### 12.1. Three ways to build a grammar
 
-| Cách | Điểm mạnh | Hạn chế |
+| Approach | Strengths | Limitations |
 | --- | --- | --- |
-| **Viết EBNF thủ công** | Dễ review, chủ động kiểm tra policy | Có thể lệch implementation |
-| **Trích từ parser grammar** | Valid cases sát parser thực tế | Có nguy cơ cùng bug với parser, thiếu authz |
-| **Sinh từ OpenAPI/JSON Schema/Protobuf** | Tận dụng type/range/required fields | Không chứa mọi cross-field/tenant constraints |
+| **Hand-written EBNF** | Easy to review, actively checks policy | Can drift from implementation |
+| **Extracted from parser grammar** | Valid cases closely match actual parser | Risks sharing parser bugs, lacks authz |
+| **Generated from OpenAPI/JSON Schema/Protobuf** | Reuses types/ranges/required fields | Does not capture all cross-field/tenant constraints |
 
-Nếu grammar sao chép hoàn toàn từ implementation, fuzzer có thể **bỏ sót lỗi đồng thời có trong spec và code**. Đối chiếu contract nghiệp vụ và reference model độc lập khi cần.
+If the grammar is copied wholesale from the implementation, the fuzzer may **miss bugs present in both the spec and code**. Cross-check against business contracts and an independent reference model when needed.
 
-### 12.2. Semantic constraints không thể suy hết từ syntax
+### 12.2. Semantic constraints cannot be inferred from syntax alone
 
-Ví dụ JSON filter:
+Example JSON filter:
 
 ~~~json
 {
@@ -933,9 +933,9 @@ Ví dụ JSON filter:
 }
 ~~~
 
-JSON Schema có thể xác minh **value** là integer, nhưng không tự biết role nào được dùng filter, tenant nào được truy cập hoặc giá trị nào vượt business range.
+JSON Schema can verify that **value** is an integer, yet cannot automatically know which role may use the filter, which tenant may be accessed, or which values exceed business ranges.
 
-Nên gắn từng corpus case với các nhãn:
+Tag each corpus case with labels:
 
 ~~~text
 syntactic_valid: true
@@ -944,24 +944,24 @@ authorized: false
 expected_result: permission_denied
 ~~~
 
-Một request có thể hợp lệ về syntax/semantics nhưng không được phép về quyền. Chỉ dùng nhãn “valid” hoặc “invalid” sẽ làm mất bối cảnh.
+A request can be syntactically/semantically valid yet unauthorized. Labeling cases solely as "valid" or "invalid" loses critical context.
 
 ### 12.3. Grammar/schema versioning
 
-Khi nâng parser từ v1 sang v2:
+When upgrading a parser from v1 to v2:
 
-- Production rules, tokenization và whitespace có đổi?
-- Field allowlist và operator set có mở rộng?
-- Unknown keys có còn bị reject?
-- Type coercion, Unicode normalization có đổi?
-- Maximum nesting/depth, size/time caps có đổi?
-- Publisher/tenant authorization có đổi?
-- Query builder còn dùng parameterized values?
-- Backend dependency có diễn giải khác không?
+- Did production rules, tokenization, or whitespace change?
+- Did field allowlists or operator sets expand?
+- Are unknown keys still rejected?
+- Did type coercion or Unicode normalization change?
+- Did maximum nesting/depth or size/time caps change?
+- Did publisher/tenant authorization change?
+- Does the query builder still use parameterized values?
+- Do backend dependencies interpret values differently?
 
-Ghi grammarVersion, schemaVersion, generatorVersion và releaseVersion trong reproducers để phân biệt regression với thay đổi API có chủ đích.
+Record `grammarVersion`, `schemaVersion`, `generatorVersion`, and `releaseVersion` in reproducers to distinguish regressions from intentional API changes.
 
-### 12.4. Negative grammar là một phần của specification
+### 12.4. Negative grammar is part of the specification
 
 ~~~text
 Accepted:
@@ -975,11 +975,11 @@ Rejected:
   arbitrary database query fragment
 ~~~
 
-Không “cải thiện parser để nhận nhiều input hơn” nếu điều đó âm thầm mở cấu trúc không nằm trong business policy.
+Do not "improve the parser to accept more inputs" if doing so silently opens structures outside business policy.
 
-## 13. Differential fuzzing và parser disagreement
+## 13. Differential fuzzing and parser disagreement
 
-### 13.1. Nhiều parser có thể nhìn cùng request theo nhiều nghĩa
+### 13.1. Multiple parsers can interpret the same request differently
 
 ~~~mermaid
 flowchart LR
@@ -993,68 +993,68 @@ flowchart LR
   E --> H["Final resource / effect"]
 ~~~
 
-Nếu gateway áp allowlist trên raw path nhưng backend decode hoặc normalize thêm, hai thành phần có thể bất đồng về resource identity. Grammar-based fuzzing dùng các biến thể encoding của **test-only identifiers** để kiểm tra behavior end-to-end.
+If a gateway enforces an allowlist on raw paths while the backend decodes or normalizes further, the two components can disagree on resource identity. Grammar-based fuzzing uses encoding variants of **test-only identifiers** to verify behavior end-to-end.
 
-### 13.2. So sánh semantics, không so raw string
+### 13.2. Compare semantics, not raw strings
 
-Hai JSON objects có key order khác nhau thường có cùng semantics khi keys duy nhất, nhưng **duplicate keys** có thể được parsers xử lý rất khác.
+Two JSON objects with different key orders normally carry identical semantics when keys are unique, whereas **duplicate keys** can be handled very differently across parsers.
 
-Oracle cần xác định:
+Oracles must determine:
 
-- Duplicate keys được reject hay có precedence chính thức?
-- Nếu gateway và backend dùng parsers khác, chúng có cùng final tenant/resource ID không?
-- Authz và business logic có kiểm tra cùng semantic value không?
-- Canonicalization được phép ở layer nào?
-- Cache/rate limiter/logs dùng cùng resource identity hay không?
+- Are duplicate keys rejected or given official precedence?
+- If the gateway and backend use different parsers, do they resolve the same final tenant/resource ID?
+- Do authz and business logic inspect the same semantic value?
+- At which layer is canonicalization allowed?
+- Do cache/rate limiter/logs use the same resource identity?
 
-Không tự coi mọi bất đồng là exploit; nhưng bất đồng làm đổi quyền hoặc resource có thể là lỗi bảo mật nghiêm trọng.
+Do not treat every disagreement as an exploit; however, disagreements altering permissions or resources can be severe security bugs.
 
-### 13.3. Metamorphic relations hữu ích
+### 13.3. Useful metamorphic relations
 
-| Biến đổi | Kỳ vọng khi contract cho phép |
+| Transformation | Expectation when contract allows |
 | --- | --- |
-| Thêm whitespace token separator | AST/evaluation không đổi |
-| Bọc bằng ngoặc thừa | Same semantics |
-| Thay two legal literal values | SQL shape giữ nguyên, params đổi |
-| Đổi key order JSON không có duplicate | Parsed object tương đương |
-| Serialize rồi parse lại | Canonical AST tương đương |
-| Unicode NFD→NFC | Chỉ tương đương nếu contract có normalization |
-| Percent encode URL query value qua URL API | Query parser khôi phục semantic value |
-| Retry với idempotency key | Không duplicate side effect |
-| Đổi caller tenant A→B | Quyền và kết quả phải scoped lại, không reuse A cache |
+| Add whitespace token separator | AST/evaluation unchanged |
+| Wrap in redundant parentheses | Same semantics |
+| Swap two legal literal values | SQL shape preserved, params differ |
+| Reorder JSON keys without duplicates | Equivalent parsed object |
+| Serialize then re-parse | Equivalent canonical AST |
+| Unicode NFD→NFC | Equivalent only if contract specifies normalization |
+| Percent-encode URL query value via URL API | Query parser restores semantic value |
+| Retry with idempotency key | No duplicate side effects |
+| Switch caller tenant A→B | Permissions and results re-scoped, no A cache reuse |
 
-### 13.4. Parser disagreement ngoài HTTP
+### 13.4. Parser disagreements beyond HTTP
 
 - Browser HTML parser vs server sanitizer.
-- XML libraries với DTD/entity settings khác.
-- YAML loaders với alias/type/tag rules khác.
+- XML libraries with differing DTD/entity settings.
+- YAML loaders with differing alias/type/tag rules.
 - Frontend regex validator vs backend parser.
 - Template preview engine vs production renderer.
-- SQL/NoSQL adapter với typed validation.
-- Unicode matching trong DB/search index.
+- SQL/NoSQL adapters vs typed validation.
+- Unicode matching across DB/search indexes.
 - URL validation parser vs redirect consumer.
 
-Đôi khi một parser cố ý strict hơn parser khác. Test phải kiểm tra **policy consistency**, không yêu cầu mọi parser có output text tuyệt đối giống nhau.
+Sometimes one parser is intentionally stricter than another. Tests must verify **policy consistency**, not require identical text output from every parser.
 
-## 14. Harness cô lập và các lớp quan sát
+## 14. Isolated harnesses and observation layers
 
-### 14.1. Không chạy fuzzing mặc định trên production
+### 14.1. Do not run default fuzzing against production
 
-Grammar-based fuzzing có thể sinh lượng lớn requests, expressions phức tạp và paths gây tốn tài nguyên. Chạy với:
+Grammar-based fuzzing can generate high request volumes, complex expressions, and resource-intensive paths. Run with:
 
-- Test tenant và test DB, không dùng customer records.
-- Credentials quyền tối thiểu.
+- Test tenants and test DBs, never customer records.
+- Least-privilege credentials.
 - Mock/fake external dependencies.
-- Filesystem temporary sandbox.
+- Temporary filesystem sandboxes.
 - Explicit network egress restrictions.
-- Giới hạn requests/sec, concurrency, timeout, bytes, depth.
-- Fixture reset và database transaction cleanup.
-- Test ownership, stop conditions và lịch phối hợp.
-- Monitoring riêng cho harness CPU/memory/disk.
+- Caps on requests/sec, concurrency, timeout, bytes, depth.
+- Fixture resets and database transaction cleanup.
+- Test ownership, stop conditions, and coordinated schedules.
+- Dedicated monitoring for harness CPU/memory/disk.
 
-Không tự suy một public endpoint là mục tiêu được phép fuzzing.
+Never assume a public endpoint is an authorized fuzzing target.
 
-### 14.2. Vòng feedback của harness
+### 14.2. Harness feedback loop
 
 ~~~text
 Grammar / AST generator
@@ -1066,12 +1066,12 @@ Grammar / AST generator
   -> dedup + shrink + regression corpus
 ~~~
 
-Mỗi case ghi seed/index, grammarVersion, expected input class, target build, caller/tenant fixture, parser status, resource usage, side effects và minimal reproducer nếu fail. Không đưa raw secret/PII vào fuzz output.
+Each case records seed/index, `grammarVersion`, expected input class, target build, caller/tenant fixture, parser status, resource usage, side effects, and minimal reproducer on failure. Do not place raw secrets/PII in fuzz outputs.
 
-### 14.3. JS harness giả lập side effects
+### 14.3. JS harness simulating side effects
 
 ~~~javascript
-// Pseudocode-level adapter: không dùng real DB/process.
+// Pseudocode-level adapter: does not use real DB/process.
 async function evaluateCase(testCase, target) {
   const observations = {
     queryCalls: [],
@@ -1123,44 +1123,44 @@ async function evaluateCase(testCase, target) {
 }
 ~~~
 
-Đây chỉ là **harness sketch**; target phải thực sự dùng fake adapters. Không phải mọi rejected request đều bắt buộc có **zero read queries**; ví dụ authz có thể tra một metadata record đúng scope. Oracle cần phân biệt **read**, **mutation** và **unauthorized side effect**, thay vì blanket count queries.
+This is only a **harness sketch**; the target must actually use fake adapters. Not every rejected request must have **zero read queries**; for example, authz may look up a properly scoped metadata record. Oracles should distinguish **reads**, **mutations**, and **unauthorized side effects**, rather than blanket-counting queries.
 
-### 14.4. Instrument sink để tạo oracle đáng tin
+### 14.4. Instrument sinks to build reliable oracles
 
-**SQL:** Query structure, bound params, tenant predicate, statement count, rollback và DB state.
+**SQL:** Query structure, bound params, tenant predicate, statement count, rollback, and DB state.
 
-**OS process:** Fixed executable, argument array, shell disabled, working directory, resource policy; không gọi command thật trong negative test.
+**OS process:** Fixed executable, argument array, shell disabled, working directory, resource policy; do not run real commands in negative tests.
 
-**Template:** Spy compile/render/helper calls, kiểm tra source provenance và denied capabilities.
+**Template:** Spy on compile/render/helper calls, verify source provenance and denied capabilities.
 
-**HTML:** Browser DOM assertions không có unexpected nodes/handlers; sanitizer policy được test riêng.
+**HTML:** Browser DOM assertions confirming no unexpected nodes/handlers; sanitizer policy tested separately.
 
-**Queue/storage:** Không tạo job/output ngoài quyền, tenant context không bị thay, cleanup artifacts.
+**Queue/storage:** No out-of-scope jobs/outputs created, tenant context unaltered, artifacts cleaned up.
 
-### 14.5. Tại sao status không đủ?
+### 14.5. Why is status insufficient?
 
-HTTP 400 vẫn có thể được trả **sau khi** DB đã bị update. HTTP 500 có thể là parser reliability bug nhưng không phải injection. Fuzzer cần đo đúng **hành vi và effect ở boundary**, không kết luận chỉ từ response code.
+HTTP 400 can still be returned **after** the DB was updated. HTTP 500 may be a parser reliability bug rather than injection. The fuzzer must measure actual **boundary behavior and effects**, not draw conclusions from response codes alone.
 
-## 15. Corpus, seed, shrinking và deterministic replay
+## 15. Corpus, seeds, shrinking, and deterministic replay
 
-### 15.1. Seed corpus có ý nghĩa hơn dữ liệu ngẫu nhiên đơn thuần
+### 15.1. A seed corpus is more meaningful than pure random data
 
-Một corpus khởi đầu có thể gồm:
+An initial corpus can include:
 
-- Minimal valid expression cho mỗi grammar production.
-- Mỗi field, type và operator được phép.
-- Optional fields ở trạng thái present/absent/null theo contract.
-- Group depth 0/1/max, số branches 1/2/max.
-- Strings với quote, backslash, Unicode và literal entity text.
+- Minimal valid expressions for every grammar production.
+- Every allowed field, type, and operator.
+- Optional fields in present/absent/null states per contract.
+- Group depth 0/1/max, branch counts 1/2/max.
+- Strings with quotes, backslashes, Unicode, and literal entity text.
 - URL/JSON serialization edge cases.
-- Unknown field, mismatched types, invalid operator.
-- Authorized và unauthorized principal/tenant fixtures.
-- Stored-data-to-worker và parser-to-sink paths.
+- Unknown fields, mismatched types, invalid operators.
+- Authorized and unauthorized principal/tenant fixtures.
+- Stored-data-to-worker and parser-to-sink paths.
 - Timeout/rollback/resource-budget fixtures.
 
-Không cần thu thập raw production user data để có corpus hữu ích.
+There is no need to harvest raw production user data to build a useful corpus.
 
-### 15.2. Metadata của test case
+### 15.2. Test case metadata
 
 ~~~json
 {
@@ -1177,103 +1177,103 @@ Không cần thu thập raw production user data để có corpus hữu ích.
 }
 ~~~
 
-Bộ test có thể lưu payload ở test fixture. Nếu evidence đến từ sự cố thật, scrub/mask PII và lưu trong restricted evidence store có retention thích hợp.
+The test suite can store payloads in test fixtures. If evidence originates from a real incident, scrub/mask PII and store it in a restricted evidence store with appropriate retention.
 
-### 15.3. Shrink mà vẫn giữ bug
+### 15.3. Shrinking while preserving the bug
 
-Với một lỗi cross-tenant leak, minimal case phải giữ:
+For a cross-tenant leak, the minimal case must retain:
 
-- Tenant A và B.
+- Tenants A and B.
 - Authenticated principal A.
 - Resource B reference.
-- Action bị cấm.
-- Các parse/authorization steps gây lỗi.
-- Side-effect hoặc output oracle thất bại.
+- Disallowed action.
+- Parse/authorization steps causing the bug.
+- Failing side-effect or output oracle.
 
-Nếu shrink bỏ tenant B, test không còn chứng minh vấn đề ban đầu. Tương tự, một parser crash được shrink thành lỗi schema khác chưa chắc cùng root cause.
+If shrinking drops tenant B, the test no longer proves the original issue. Similarly, a parser crash shrunk into a different schema error may not share the same root cause.
 
-### 15.4. Deduplicate theo root cause
+### 15.4. Deduplicate by root cause
 
-Một nghìn HTTP 500 có thể đến từ một bug, hoặc nhiều bugs. Nhóm bằng internal error category, parser state, grammar rule, build version, failure oracle và side effects. Không dùng raw exception message (có thể chứa user input) làm metric label công khai.
+One thousand HTTP 500s may come from one bug, or many. Group by internal error category, parser state, grammar rule, build version, failure oracle, and side effects. Do not use raw exception messages (which may contain user input) as public metric labels.
 
-### 15.5. Reproducers phải ổn định
+### 15.5. Reproducers must be stable
 
-Một seed chỉ tái tạo cùng input khi generator/PRNG/corpus order không đổi. Nên lưu **minimized serialized case**, grammar version, target build, test configuration và environment metadata.
+A seed reproduces the same input only while the generator/PRNG/corpus order stays fixed. Store the **minimized serialized case**, grammar version, target build, test configuration, and environment metadata.
 
-Các nguyên nhân flaky: race, clock/timezone, remote dependency, shared test DB fixtures, Unicode normalization, proxy route khác, timeout quá thấp. Replay trên cùng điều kiện và ghi tỷ lệ fail trước triage.
+Common causes of flakiness: races, clock/timezone, remote dependencies, shared test DB fixtures, Unicode normalization, differing proxy routes, overly tight timeouts. Replay under identical conditions and record failure rates before triaging.
 
-## 16. Coverage guidance: đo nhiều lớp
+## 16. Coverage guidance: measuring across layers
 
-| Coverage | Cần đo |
+| Coverage | What to measure |
 | --- | --- |
 | **Statement/branch** | Parser, validator, query builder branches |
-| **Grammar production** | Các EBNF rules đã được sinh |
+| **Grammar production** | Generated EBNF rules |
 | **AST nodes** | AND/OR, nested comparisons, optional branches |
-| **Semantic policy** | Field/type/range allowed/denied |
-| **Authorization** | Roles và tenants A/B |
+| **Semantic policy** | Allowed/denied fields/types/ranges |
+| **Authorization** | Roles and tenants A/B |
 | **Parser layer** | Gateway/framework/DSL/backend |
 | **State transition** | Create/update/revoke/retry |
 | **Sink** | SQL bind, DOM text, process args, template render |
 | **Fault injection** | Dependency timeout, rollback, process failure |
 
-### 16.1. Coverage không đồng nghĩa correctness
+### 16.1. Coverage does not equal correctness
 
-Một test có thể chạy 100% branches nhưng không assert tenant isolation. Ngược lại, một test với coverage thấp nhưng oracle side-effect mạnh có thể tìm lỗi nghiêm trọng.
+A test can hit 100% of branches without ever asserting tenant isolation. Conversely, a test with low coverage but strong side-effect oracles can uncover severe bugs.
 
-Dùng coverage để **hướng dẫn khám phá**, pass/fail dựa trên security invariants.
+Use coverage to **guide exploration**; determine pass/fail from security invariants.
 
 ### 16.2. Feedback loop
 
-Tăng trọng số cho case nào:
+Increase weights for cases that:
 
-- Kích hoạt grammar production hiếm.
-- Đi qua semantic validator mới.
-- Chạm error path ít test.
-- Có khác biệt giữa reference parser và target.
-- Kích hoạt resource budget với input nhỏ.
-- Đi qua tenant/role scenario chưa phủ.
-- Gây bất đồng ở double-decoding boundary.
+- Trigger rare grammar productions.
+- Traverse new semantic validator paths.
+- Hit under-tested error paths.
+- Expose discrepancies between reference parser and target.
+- Approach resource budgets with small inputs.
+- Exercise uncovered tenant/role scenarios.
+- Cause disagreements at double-decoding boundaries.
 
-Không tối đa coverage bằng cách tạo input vô hạn hoặc dùng tài nguyên không giới hạn. Generation và execution budgets là bắt buộc.
+Do not maximize coverage by generating unbounded inputs or consuming unlimited resources. Generation and execution budgets are mandatory.
 
-### 16.3. Khi nào dừng một campaign?
+### 16.3. When to stop a campaign?
 
-- Hết time/CPU budget.
-- Critical grammar/policy boundaries đã được phủ.
-- Không còn tăng coverage đáng kể.
-- Môi trường mất isolation/telemetry.
-- Xuất hiện high-severity bug cần triage.
-- Worker/DB vượt resource thresholds.
-- Corpus đủ đại diện cho release gate.
+- Time/CPU budget exhausted.
+- Critical grammar/policy boundaries covered.
+- No significant coverage growth remaining.
+- Environment loses isolation/telemetry.
+- High-severity bug emerges requiring triage.
+- Worker/DB exceeds resource thresholds.
+- Corpus is sufficiently representative for release gating.
 
-Chỉ báo “một triệu inputs” không thay thế chất lượng test oracle.
+Simply reporting "one million inputs" does not substitute for test oracle quality.
 
-## 17. Grammar-based fuzzing trong CI/CD
+## 17. Grammar-based fuzzing in CI/CD
 
-### 17.1. Ba cấp campaign
+### 17.1. Three campaign tiers
 
-| Cấp | Thời điểm | Nội dung |
+| Tier | Timing | Contents |
 | --- | --- | --- |
-| **Unit** | Mỗi pull request | 100–1.000 cases bounded, pure parser/AST compiler |
-| **Integration** | PR chọn lọc hoặc nightly | Test DB/queue/mock sinks, tenants A/B |
-| **Extended** | Định kỳ isolated | Wider corpus, coverage guidance, fault injection/concurrency |
+| **Unit** | Every pull request | 100–1,000 bounded cases, pure parser/AST compiler |
+| **Integration** | Selected PRs or nightly | Test DB/queue/mock sinks, tenants A/B |
+| **Extended** | Periodic isolated | Wider corpus, coverage guidance, fault injection/concurrency |
 
-Số lượng chỉ minh họa; phải tuning theo thời gian, risk và khả năng fixture reset.
+Counts are illustrative; tune according to time, risk, and fixture reset capacity.
 
-### 17.2. CI gate dựa trên security oracle
+### 17.2. CI gates based on security oracles
 
-- Valid AST gây unhandled parser crash: fail.
+- Valid AST causes unhandled parser crash: fail.
 - Unauthorized data read/write: security fail.
-- Input làm OS/template side effect ngoài quyền: fail.
-- Resource budget bị vượt: fail/quarantine theo policy.
-- Parser v1/v2 semantic mismatch: triage, không auto accept.
-- Public stack trace hoặc secret leak: fail.
-- Invalid syntax trả đúng typed 4xx và zero unauthorized effects: pass.
-- No coverage growth: tín hiệu cải tiến, không nhất thiết fail.
+- Input triggers unauthorized OS/template side effect: fail.
+- Resource budget exceeded: fail/quarantine per policy.
+- Parser v1/v2 semantic mismatch: triage, do not auto-accept.
+- Public stack trace or secret leak: fail.
+- Invalid syntax returns proper typed 4xx with zero unauthorized effects: pass.
+- No coverage growth: improvement signal, not necessarily a fail.
 
-Không dùng production DB, credentials thật hoặc external APIs thật trong CI fuzzing.
+Never use production DBs, real credentials, or real external APIs in CI fuzzing.
 
-### 17.3. Fixed seeds và rotating seeds
+### 17.3. Fixed seeds and rotating seeds
 
 ~~~text
 Pull request:
@@ -1293,226 +1293,226 @@ Post-incident:
   oracle improvements
 ~~~
 
-Khi rotating seed bắt lỗi, giữ minimized case để tương thích khi generator đổi.
+When a rotating seed catches a bug, retain the minimized case for compatibility if the generator later changes.
 
 ### 17.4. Pipeline hygiene
 
-- Isolated DB và fixture cleanup.
-- Pin test target/parser versions khi replay.
-- Fake clock nếu cần.
-- Không share global test user giữa concurrent jobs.
-- Bound logs/artifacts và enforce retention.
-- Cleanup cả khi timeout/kill.
+- Isolated DB and fixture cleanup.
+- Pin test target/parser versions for replay.
+- Fake clock if needed.
+- Do not share a global test user across concurrent jobs.
+- Bound logs/artifacts and enforce retention.
+- Clean up even on timeout/kill.
 - Per-worker concurrency quotas.
-- Không tải raw fuzz payload vào monitoring production.
-- Log thất bại ở mức vừa đủ, tránh stack/secrets.
+- Do not upload raw fuzz payloads to production monitoring.
+- Log failures at a balanced level, avoiding stacks/secrets.
 
-### 17.5. Khi có bug
+### 17.5. When a bug is found
 
-1. Tái hiện trong môi trường cô lập.
-2. Phân loại parser/validator/authz/sink/resource failure.
-3. Lưu seed, generator, grammar, target versions.
-4. Shrink nhưng giữ nguyên security impact.
-5. Kiểm tra DB/process/template/queue side effects.
-6. Triển khai root-cause fix, không chặn một literal đơn lẻ.
-7. Gắn minimized case vào regression suite.
-8. Chạy rộng hơn các grammar neighbors sau fix.
+1. Reproduce in an isolated environment.
+2. Classify parser/validator/authz/sink/resource failure.
+3. Record seed, generator, grammar, target versions.
+4. Shrink while preserving security impact.
+5. Inspect DB/process/template/queue side effects.
+6. Implement root-cause fix, not blocking a single literal.
+7. Add the minimized case to the regression suite.
+8. Run wider grammar neighbors after the fix.
 
-Crash không tự là security incident; response 200 cũng không chứng minh vô hại nếu side effects hoặc output sai quyền.
+A crash is not automatically a security incident; a 200 response does not prove safety if side effects or outputs violate permissions.
 
-## 18. Mười hai tình huống thực hành
+## 18. Twelve practical scenarios
 
-### 18.1. Valid filter nhưng trả vượt tenant
+### 18.1. Valid filter returns across tenants
 
-**Hiện tượng:** AST hợp lệ, query có bound params, nhưng tenant_id lấy từ client JSON.
+**Symptom:** Valid AST, parameterized query, but `tenant_id` comes from client JSON.
 
-**Oracle:** Caller A không được thấy B. **Fix:** authenticated tenant context, query scope/RLS, test A/B.
+**Oracle:** Caller A must not see B. **Fix:** authenticated tenant context, query scope/RLS, A/B tests.
 
-### 18.2. Operator sai được parser “sửa” tùy tiện
+### 18.2. Wrong operator silently "fixed" by parser
 
-**Hiện tượng:** Invalid token bị bỏ qua và filter có nghĩa khác được thực thi.
+**Symptom:** Invalid token is dropped and a different-meaning filter executes.
 
-**Oracle:** Nếu contract yêu cầu reject, unexpected recovery là bug. **Fix:** strict parsing và typed error.
+**Oracle:** If the contract requires rejection, unexpected recovery is a bug. **Fix:** strict parsing and typed errors.
 
-### 18.3. SQL shape thay theo searchTerm
+### 18.3. SQL shape shifts with searchTerm
 
-**Hiện tượng:** Đổi text literal có dấu quote làm thay đổi query SQL source.
+**Symptom:** Changing a text literal containing quotes alters SQL query source.
 
-**Oracle:** Shape không phụ thuộc value; params mới thay. **Fix:** parameterized binding.
+**Oracle:** Shape must not depend on values; only params change. **Fix:** parameterized binding.
 
-### 18.4. NoSQL operator object đi thẳng vào DB
+### 18.4. NoSQL operator object passes straight to DB
 
-**Hiện tượng:** JSON value thay scalar bằng object và backend chuyển thẳng làm query.
+**Symptom:** JSON value replaces scalar with an object and backend passes it straight as a query.
 
-**Oracle:** Typed schema reject trước DB call. **Fix:** explicit filter grammar/mapping.
+**Oracle:** Typed schema rejects before DB call. **Fix:** explicit filter grammar/mapping.
 
-### 18.5. Tenant email editor render quá sâu
+### 18.5. Tenant email editor renders too deeply
 
-**Hiện tượng:** Include chain lớn tạo timeout.
+**Symptom:** Large include chain causes timeout.
 
-**Oracle:** Sandbox, depth/time/output budgets, safe response, no secret leak. **Fix:** quotas và restricted helper/loader.
+**Oracle:** Sandbox, depth/time/output budgets, safe response, no secret leak. **Fix:** quotas and restricted helpers/loaders.
 
-### 18.6. JSON duplicate keys gây parser disagreement
+### 18.6. JSON duplicate keys cause parser disagreement
 
-**Hiện tượng:** Gateway và backend chọn hai values khác nhau.
+**Symptom:** Gateway and backend pick two different values.
 
-**Oracle:** Reject ambiguity hoặc canonical policy nhất quán. **Fix:** một trusted parse boundary.
+**Oracle:** Reject ambiguity or enforce consistent canonical policy. **Fix:** single trusted parse boundary.
 
-### 18.7. URL router decode thêm một lần
+### 18.7. URL router decodes an extra time
 
-**Hiện tượng:** Encoded identifier thành path separator sau validation.
+**Symptom:** Encoded identifier becomes a path separator after validation.
 
-**Oracle:** Authorization và lookup cùng semantic identifier hoặc reject. **Fix:** decode contract và logical IDs.
+**Oracle:** Authorization and lookup see the same semantic identifier or reject. **Fix:** decode contract and logical IDs.
 
-### 18.8. HTML sanitizer khác browser parser
+### 18.8. HTML sanitizer differs from browser parser
 
-**Hiện tượng:** Sanitized source được browser parse thành element/attribute ngoài allowlist.
+**Symptom:** Sanitized source parses in browser into elements/attributes outside allowlist.
 
-**Oracle:** Browser DOM assertions. **Fix:** sanitizer cập nhật, không reparse/transform sau sanitize.
+**Oracle:** Browser DOM assertions. **Fix:** updated sanitizer, no reparse/transform after sanitize.
 
-### 18.9. Near-valid input lộ stack trace
+### 18.9. Near-valid input leaks stack trace
 
-**Hiện tượng:** Parser throw, API trả class/path/source hoặc raw input.
+**Symptom:** Parser throws, API returns class/path/source or raw input.
 
-**Oracle:** Typed public error và redacted internal logs. **Fix:** central error handler.
+**Oracle:** Typed public error and redacted internal logs. **Fix:** centralized error handler.
 
-### 18.10. Test database bị fuzzer làm nghẽn
+### 18.10. Test database stalled by fuzzer
 
-**Hiện tượng:** Deep recursion và nhiều concurrent queries gây backlog.
+**Symptom:** Deep recursion and high concurrent queries create a backlog.
 
 **Oracle:** Per-case timeout, query cost cap, isolated DB. **Fix:** generator/worker quotas.
 
-### 18.11. Parser upgrade đổi AND/OR precedence
+### 18.11. Parser upgrade alters AND/OR precedence
 
-**Hiện tượng:** Same serialized AST được parse thành nghĩa khác.
+**Symptom:** Same serialized AST parses with different meaning.
 
-**Oracle:** Canonical AST hoặc reference interpreter semantics. **Fix:** grammar contract tests.
+**Oracle:** Canonical AST or reference interpreter semantics. **Fix:** grammar contract tests.
 
-### 18.12. Suite PASS nhưng side effect trái quyền
+### 18.12. Suite PASSES despite unauthorized side effects
 
-**Hiện tượng:** Test chỉ assert response không 500, không kiểm tra DB/process.
+**Symptom:** Test only asserts response is not 500, without checking DB/processes.
 
-**Oracle còn thiếu:** Mutation/authorization/output assertions. **Fix:** fake sinks, fixtures A/B, before-after state.
+**Missing oracle:** Mutation/authorization/output assertions. **Fix:** fake sinks, A/B fixtures, before-after state.
 
-## 19. Ma trận 100 tình huống kiểm thử Grammar-based fuzzing
+## 19. Matrix of 100 grammar-based fuzzing test scenarios
 
-Ma trận tham chiếu sau dùng **GBF-001..GBF-100**. Nó bao gồm test sinh theo grammar và các security oracles theo ngữ cảnh injection. Không phải mọi sản phẩm đều có SQL, LDAP, XPath, template editor hoặc XML cùng lúc; chọn những cases phù hợp với **entry points thực tế** và thay các cases không áp dụng bằng policy-equivalent cases.
+The reference matrix below uses **GBF-001..GBF-100**. It covers grammar-generated tests and injection-context security oracles. Not every product has LDAP, XML, or a template editor simultaneously; pick cases matching **actual entry points** and replace non-applicable ones with policy-equivalent cases.
 
-| ID | Tầng | Dữ liệu hoặc hành vi được sinh | Bất biến mong đợi |
+| ID | Layer | Generated data or behavior | Expected invariant |
 | --- | --- | --- | --- |
-| GBF-001 | Baseline | Minimal status comparison hợp lệ | Parse thành typed AST đúng |
-| GBF-002 | Baseline | Minimal quantity comparison hợp lệ | Parse + validate pass |
-| GBF-003 | Baseline | AST AND hai comparisons | Precedence đúng |
-| GBF-004 | Baseline | AST OR hai comparisons | Semantics đúng |
-| GBF-005 | Baseline | Nhiều AND/OR lồng nhau | Parentheses/canonical AST đúng |
-| GBF-006 | Baseline | Một expression có ngoặc thừa | Semantic equivalence |
-| GBF-007 | Baseline | Các enum values hợp lệ | Kết quả theo data fixture |
+| GBF-001 | Baseline | Valid minimal status comparison | Parses into correct typed AST |
+| GBF-002 | Baseline | Valid minimal quantity comparison | Parse + validate pass |
+| GBF-003 | Baseline | AND AST of two comparisons | Correct precedence |
+| GBF-004 | Baseline | OR AST of two comparisons | Correct semantics |
+| GBF-005 | Baseline | Multiple nested AND/OR | Correct parentheses/canonical AST |
+| GBF-006 | Baseline | Expression with redundant parentheses | Semantic equivalence |
+| GBF-007 | Baseline | Valid enum values | Results match data fixture |
 | GBF-008 | Baseline | Quantity 0 | Boundary valid |
-| GBF-009 | Baseline | Quantity đúng max business range | Boundary valid |
-| GBF-010 | Baseline | Serialize rồi parse AST | Canonical round-trip |
-| GBF-011 | Lexer | Thiếu dấu quote cuối | Typed parse rejection |
-| GBF-012 | Lexer | Thiếu dấu ngoặc đóng | Reject, không crash |
-| GBF-013 | Lexer | Dư dấu ngoặc đóng | Reject |
-| GBF-014 | Lexer | Unknown operator | Reject, không tự recovery |
-| GBF-015 | Lexer | Token AND lặp | Reject malformed syntax |
-| GBF-016 | Lexer | Truncation ở giữa literal | Bounded error |
-| GBF-017 | Lexer | Input rỗng | Status/code theo contract |
-| GBF-018 | Lexer | Extra trailing token | Không bỏ qua ngoài policy |
-| GBF-019 | Lexer | Tabs/newlines trong khoảng trắng | Theo lexical grammar |
-| GBF-020 | Lexer | Whitespace cực dài | Size/time budget |
+| GBF-009 | Baseline | Quantity at max business range | Boundary valid |
+| GBF-010 | Baseline | Serialize then parse AST | Canonical round-trip |
+| GBF-011 | Lexer | Missing closing quote | Typed parse rejection |
+| GBF-012 | Lexer | Missing closing parenthesis | Reject, no crash |
+| GBF-013 | Lexer | Extra closing parenthesis | Reject |
+| GBF-014 | Lexer | Unknown operator | Reject, no auto-recovery |
+| GBF-015 | Lexer | Repeated AND token | Reject malformed syntax |
+| GBF-016 | Lexer | Truncation mid-literal | Bounded error |
+| GBF-017 | Lexer | Empty input | Status/code per contract |
+| GBF-018 | Lexer | Extra trailing token | Not ignored outside policy |
+| GBF-019 | Lexer | Tabs/newlines in whitespace | Per lexical grammar |
+| GBF-020 | Lexer | Very long whitespace | Size/time budget |
 | GBF-021 | Semantic | Unknown field | Field allowlist reject |
-| GBF-022 | Semantic | Restricted field dù syntax hợp lệ | Authorization deny |
-| GBF-023 | Semantic | Status operator không tương thích | Typed validation reject |
-| GBF-024 | Semantic | Quantity value là string | Type reject |
-| GBF-025 | Semantic | Quantity value là boolean | Không ngầm coi bool là int |
-| GBF-026 | Semantic | Quantity nhỏ hơn min | Range reject |
-| GBF-027 | Semantic | Quantity lớn hơn max | Range reject |
-| GBF-028 | Semantic | AST unknown node kind | Reject before sink |
-| GBF-029 | Semantic | AST depth vượt max | Safe bounded reject |
-| GBF-030 | Semantic | AST node count vượt quota | Bounded reject |
-| GBF-031 | SQL | Same AST shape, khác legal literal | Query structure giống nhau |
-| GBF-032 | SQL | Value chứa quote trong searchTerm | Dùng bound parameter |
-| GBF-033 | SQL | Value chứa backslash | Không thành SQL control syntax |
-| GBF-034 | SQL | Value chứa semicolon | Không tạo statement thứ hai |
-| GBF-035 | SQL | Sort field chưa allowlist | Không thành SQL identifier |
-| GBF-036 | SQL | Allowed sort enum | Map sang SQL identifier cố định |
-| GBF-037 | SQL | AST AND/OR nhiều tầng | Correct grouping, bind order |
-| GBF-038 | SQL | Missing tenant ID tự khai | Trusted tenant scope vẫn đúng |
-| GBF-039 | SQL | Client tự khai tenant B | Không override tenant A |
-| GBF-040 | SQL | Invalid input trước mutation | No unauthorized DB write |
-| GBF-041 | NoSQL | Typed comparison object | Map server-owned query object |
-| GBF-042 | NoSQL | Nested operator object bất thường | Schema reject |
-| GBF-043 | NoSQL | Value là array thay scalar | Type reject |
-| GBF-044 | NoSQL | Unknown aggregation operator | Không pass-through raw JSON |
-| GBF-045 | NoSQL | Regex cực lớn/phức tạp | Query budget và typed grammar |
-| GBF-046 | LDAP | Filter value chứa parentheses | Escape/binding đúng context |
-| GBF-047 | LDAP | Caller tự chọn base DN | Deny ngoài allowlist |
+| GBF-022 | Semantic | Restricted field despite valid syntax | Authorization deny |
+| GBF-023 | Semantic | Incompatible status operator | Typed validation reject |
+| GBF-024 | Semantic | Quantity value as string | Type reject |
+| GBF-025 | Semantic | Quantity value as boolean | Do not implicitly treat bool as int |
+| GBF-026 | Semantic | Quantity below min | Range reject |
+| GBF-027 | Semantic | Quantity above max | Range reject |
+| GBF-028 | Semantic | Unknown AST node kind | Reject before sink |
+| GBF-029 | Semantic | AST depth exceeding max | Safe bounded reject |
+| GBF-030 | Semantic | AST node count exceeding quota | Bounded reject |
+| GBF-031 | SQL | Same AST shape, different legal literal | Identical query structure |
+| GBF-032 | SQL | Value containing quotes in searchTerm | Uses bound parameter |
+| GBF-033 | SQL | Value containing backslash | Does not become SQL control syntax |
+| GBF-034 | SQL | Value containing semicolon | Does not create second statement |
+| GBF-035 | SQL | Non-allowlisted sort field | Does not become SQL identifier |
+| GBF-036 | SQL | Allowed sort enum | Maps to fixed SQL identifier |
+| GBF-037 | SQL | Multi-level AND/OR AST | Correct grouping, bind order |
+| GBF-038 | SQL | Missing self-declared tenant ID | Trusted tenant scope remains enforced |
+| GBF-039 | SQL | Client declares tenant B | Does not override tenant A |
+| GBF-040 | SQL | Invalid input before mutation | No unauthorized DB write |
+| GBF-041 | NoSQL | Typed comparison object | Maps to server-owned query object |
+| GBF-042 | NoSQL | Unexpected nested operator object | Schema reject |
+| GBF-043 | NoSQL | Array value instead of scalar | Type reject |
+| GBF-044 | NoSQL | Unknown aggregation operator | No raw JSON pass-through |
+| GBF-045 | NoSQL | Very large/complex regex | Query budget and typed grammar |
+| GBF-046 | LDAP | Filter value containing parentheses | Context-appropriate escape/binding |
+| GBF-047 | LDAP | Caller chooses base DN | Deny outside allowlist |
 | GBF-048 | LDAP | Unknown attribute/operator | No arbitrary filter grammar |
-| GBF-049 | XPath | Data chứa quote/delimiter | Variable binding hoặc safe literal API |
-| GBF-050 | XPath | Recursive/nested expression vượt giới hạn | Complexity quota |
-| GBF-051 | OS | Format enum hợp lệ | Fixed executable + args array |
+| GBF-049 | XPath | Data containing quotes/delimiters | Variable binding or safe literal API |
+| GBF-050 | XPath | Recursive/nested expression over limit | Complexity quota |
+| GBF-051 | OS | Valid format enum | Fixed executable + args array |
 | GBF-052 | OS | Unknown format flag | Reject before process |
-| GBF-053 | OS | Argument chứa shell-like punctuation | Không trở thành shell command |
-| GBF-054 | OS | File ID chứa path separator | Safe ID/path containment |
-| GBF-055 | OS | Process timeout từ allowed workload | Bounded failure, safe stderr |
-| GBF-056 | Template | Trusted template + user data | Data không được compile thành source |
-| GBF-057 | Template | User text có placeholder delimiters | Không báo SSTI chỉ do text |
-| GBF-058 | Template | Raw source trên non-editor API | Policy deny before engine |
-| GBF-059 | Template | Helper ngoài allowlist | Fake helper không được gọi |
-| GBF-060 | Template | Include template tenant B từ A | Deny cross-tenant |
-| GBF-061 | HTML | Plain text chứa angle brackets | DOM text, no unexpected element |
-| GBF-062 | HTML | Attribute value có quote | HTML attribute encoding đúng |
-| GBF-063 | HTML | Entity literal do user nhập | Không decode ngoài contract |
-| GBF-064 | HTML | Rich HTML sanitizer fixture | Chỉ allowed tags/attrs tồn tại |
-| GBF-065 | HTML | Sanitizer rồi serialize/reparse | Policy bất biến ở browser DOM |
-| GBF-066 | URL | Query value chứa ampersand | URL API round-trip đúng |
+| GBF-053 | OS | Argument containing shell-like punctuation | Does not become shell command |
+| GBF-054 | OS | File ID containing path separator | Safe ID/path containment |
+| GBF-055 | OS | Process timeout from allowed workload | Bounded failure, safe stderr |
+| GBF-056 | Template | Trusted template + user data | Data is not compiled as source |
+| GBF-057 | Template | User text with placeholder delimiters | Do not report SSTI solely from text |
+| GBF-058 | Template | Raw source on non-editor API | Policy deny before engine |
+| GBF-059 | Template | Helper outside allowlist | Fake helper never invoked |
+| GBF-060 | Template | Include tenant B template from A | Cross-tenant deny |
+| GBF-061 | HTML | Plain text containing angle brackets | DOM text, no unexpected element |
+| GBF-062 | HTML | Attribute value with quotes | Proper HTML attribute encoding |
+| GBF-063 | HTML | User-entered entity literal | Not decoded outside contract |
+| GBF-064 | HTML | Rich HTML sanitizer fixture | Only allowed tags/attrs remain |
+| GBF-065 | HTML | Sanitizer then serialize/reparse | Policy invariant in browser DOM |
+| GBF-066 | URL | Query value containing ampersand | Proper URL API round-trip |
 | GBF-067 | URL | Percent-encoded separator | No route/resource ambiguity |
-| GBF-068 | URL | Double percent encoding | Không decode quá protocol contract |
-| GBF-069 | URL | Invalid percent sequence | Reject/handle có kiểm soát |
-| GBF-070 | URL | Gateway và backend parse khác | Same authz identity hoặc reject |
-| GBF-071 | JSON | Duplicate property keys | Policy nhất quán across parsers |
-| GBF-072 | JSON | null vs absent | Schema semantics rõ |
+| GBF-068 | URL | Double percent encoding | Not decoded beyond protocol contract |
+| GBF-069 | URL | Invalid percent sequence | Controlled reject/handling |
+| GBF-070 | URL | Gateway and backend parse differently | Same authz identity or reject |
+| GBF-071 | JSON | Duplicate property keys | Consistent policy across parsers |
+| GBF-072 | JSON | null vs absent | Clear schema semantics |
 | GBF-073 | JSON | Deeply nested arrays | Depth/byte limits |
-| GBF-074 | JSON | Number ngoài safe range | Type/range policy |
+| GBF-074 | JSON | Out-of-safe-range number | Type/range policy |
 | GBF-075 | JSON | Escaped Unicode surrogate variant | Decoding policy/round-trip |
-| GBF-076 | XML | Nested elements sâu | Parser depth cap |
-| GBF-077 | XML | DTD/external entity feature | Disabled/restricted theo policy |
+| GBF-076 | XML | Deeply nested elements | Parser depth cap |
+| GBF-077 | XML | DTD/external entity feature | Disabled/restricted per policy |
 | GBF-078 | YAML | Unknown tags/aliases | Safe loader/alias limits |
 | GBF-079 | Deserialize | Arbitrary type hint | Known type allowlist |
 | GBF-080 | Structured | Optional field + inconsistent sibling | Cross-field validation |
-| GBF-081 | Auth | Principal A đọc tenant A | Allowed expected rows |
-| GBF-082 | Auth | Principal A đọc tenant B | No data B |
-| GBF-083 | Auth | Same query under B context | Scoped results B |
+| GBF-081 | Auth | Principal A reads tenant A | Allowed expected rows |
+| GBF-082 | Auth | Principal A reads tenant B | No B data |
+| GBF-083 | Auth | Same query under B context | Scoped B results |
 | GBF-084 | Auth | Revoked principal replays old request | Current policy deny |
 | GBF-085 | Auth | Unknown resource ID | Privacy-safe 404/403 |
 | GBF-086 | State | Create then filter | Expected new record |
-| GBF-087 | State | Update then replay filter | Current state consistent |
-| GBF-088 | State | Retry mutation với idempotency key | No duplicate side effects |
+| GBF-087 | State | Update then replay filter | Consistent current state |
+| GBF-088 | State | Retry mutation with idempotency key | No duplicate side effects |
 | GBF-089 | State | Concurrent A/B requests | No leaked tenant context |
-| GBF-090 | State | Worker job từ stored text | Trusted provenance, no unsafe eval |
+| GBF-090 | State | Worker job from stored text | Trusted provenance, no unsafe eval |
 | GBF-091 | Harness | Same seed/target version | Reproducible input |
-| GBF-092 | Harness | Invalid case bị reject | No privileged fake-sink call |
-| GBF-093 | Harness | Timeout một case | Worker cleanup/no runaway |
-| GBF-094 | Harness | Generator recursion > cap | Generator tự từ chối/bounded |
-| GBF-095 | Harness | Fuzzer logs chứa canary secret | Sanitized artifact/telemetry |
-| GBF-096 | Differential | Parser v1 vs v2 precedence | Same semantics hoặc approved change |
+| GBF-092 | Harness | Rejected invalid case | No privileged fake-sink call |
+| GBF-093 | Harness | Timeout on one case | Worker cleanup/no runaway |
+| GBF-094 | Harness | Generator recursion > cap | Generator self-rejects/bounded |
+| GBF-095 | Harness | Fuzz logs containing canary secret | Sanitized artifact/telemetry |
+| GBF-096 | Differential | Parser v1 vs v2 precedence | Same semantics or approved change |
 | GBF-097 | Differential | Proxy vs app path semantics | Same final resource scope |
-| GBF-098 | Metamorphic | Thêm allowed whitespace | Semantics unchanged |
-| GBF-099 | Regression | Minimized bug fixture sau fix | Test PASS, bug không tái diễn |
-| GBF-100 | End-to-end | Grammar → parser → authz → sink → oracle | Không injection, leak hoặc unauthorized effect |
+| GBF-098 | Metamorphic | Add allowed whitespace | Semantics unchanged |
+| GBF-099 | Regression | Minimized bug fixture post-fix | Test PASSES, bug does not recur |
+| GBF-100 | End-to-end | Grammar → parser → authz → sink → oracle | No injection, leak, or unauthorized effect |
 
-### 19.1. Không biến ma trận thành checklist hình thức
+### 19.1. Do not turn the matrix into a box-ticking checklist
 
-Nếu sản phẩm không có LDAP, XML hay template editor, không cần viết tests vô nghĩa cho chúng. Thay bằng các **parser/interpreter boundaries đang có**: chẳng hạn GraphQL, search query, expression engine, data import/export hoặc AI tool schema.
+If the product has no LDAP, XML, or template editor, do not write meaningless tests for them. Replace them with **existing parser/interpreter boundaries**: e.g., GraphQL, search queries, expression engines, data import/export, or AI tool schemas.
 
-Tối thiểu, một filter API thường cần grammar productions, near-valid syntax, type/range/field allowlists, SQL/NoSQL sink assertions, authz A/B và resource budgets.
+At minimum, a filter API typically needs grammar productions, near-valid syntax, type/range/field allowlists, SQL/NoSQL sink assertions, A/B authz, and resource budgets.
 
-### 19.2. Một test case cần có expected outcome rõ
+### 19.2. A test case needs a clear expected outcome
 
-Mỗi row nên được diễn thành:
+Each row should translate into:
 
 ~~~text
-Given: môi trường, principal, tenant, parser/DB fixtures
+Given: environment, principal, tenant, parser/DB fixtures
 When: grammar-generated input with saved seed
 Then: expected parse decision
 And: expected authz decision
@@ -1520,347 +1520,335 @@ And: no unauthorized DB/process/template effect
 And: output/logs safe by consumer context
 ~~~
 
-Đừng dùng assert “status khác 500” làm oracle duy nhất. Một response 200 chứa dữ liệu tenant khác vẫn là failure.
+Do not use asserting "status not 500" as the sole oracle. A 200 response containing another tenant's data is still a failure.
 
-### 19.3. Security evidence và bug severity
+### 19.3. Security evidence and bug severity
 
-Khi test fail, phân loại:
+When a test fails, classify it:
 
-- **Unexpected parser behavior** nhưng không có impact.
-- **Reliability/resource issue** có thể ảnh hưởng availability.
-- **Information disclosure** qua stack/errors/logs.
+- **Unexpected parser behavior** with no security impact.
+- **Reliability/resource issue** potentially affecting availability.
+- **Information disclosure** via stacks/errors/logs.
 - **Query/data boundary bypass**.
 - **Unauthorized read/write**.
 - **Template/process/OS capability misuse**.
-- **Cross-context parsing** dẫn tới DOM/code execution.
-- **Blind spot** khi instrumentation không đo được side effects.
+- **Cross-context parsing** leading to DOM/code execution.
+- **Blind spot** where instrumentation cannot measure side effects.
 
-Không gắn nhãn “confirmed injection” chỉ vì một raw input trông giống cú pháp nguy hiểm.
+Do not label something "confirmed injection" simply because a raw input resembles dangerous syntax.
 
-## 20. Những sai lầm thường gặp
+## 20. Common misconceptions
 
-### “Cứ gửi random bytes là đủ fuzzing mọi grammar”
+### "Just sending random bytes is enough to fuzz any grammar"
 
-Random bytes thường bị reject quá sớm, không tới nhánh nested AST, query planning hoặc authz. Kết hợp grammar-aware valid cases, near-valid cases và byte-level mutations để vừa đi sâu vừa kiểm tra lỗi parser.
+Random bytes are usually rejected too early, never reaching nested AST branches, query planning, or authz. Combine grammar-aware valid cases, near-valid cases, and byte-level mutations to both go deep and test parser errors.
 
-### “Valid input nghĩa là đã an toàn”
+### "Valid input means safe"
 
-Không. Syntax hợp lệ không chứng minh field/operation được phép, tenant scope đúng hoặc output text được encode khi vào DOM.
+No. Valid syntax does not prove fields/operations are permitted, tenant scope is right, or output text is encoded upon entering the DOM.
 
-### “Fuzzer sinh dữ liệu hợp lệ theo EBNF thì backend phải accept”
+### "If the fuzzer generates EBNF-valid data, the backend must accept it"
 
-Không nhất thiết. EBNF có thể chỉ mô tả lexical/syntax; semantic schema, authorization và resource budgets có thể reject hoàn toàn hợp lệ.
+Not necessarily. EBNF may describe only lexical/syntactic rules; semantic schemas, authorization, and resource budgets can legitimately reject it.
 
-### “Chỉ test parser, không cần kiểm tra downstream”
+### "Only test the parser; no need to check downstream"
 
-Không. Injection thường xảy ra ở bước biến AST thành SQL, NoSQL, template, OS command hoặc HTML. Phải instrument sink và side effects.
+No. Injection often occurs when turning an AST into SQL, NoSQL, templates, OS commands, or HTML. Sinks and side effects must be instrumented.
 
-### “Ứng dụng trả 4xx thì không có vulnerability”
+### "If the app returns 4xx, there is no vulnerability"
 
-Không. Unauthorized mutation hoặc data leak có thể xảy ra trước khi response được tạo. Assert database state, process/template callbacks và object storage artifacts.
+No. Unauthorized mutations or data leaks can happen before the response is built. Assert database state, process/template callbacks, and object storage artifacts.
 
-### “Ứng dụng trả 500 là chắc chắn đã bị khai thác”
+### "If the app returns 500, it is definitely exploitable"
 
-Không. Có thể là reliability bug. Xem cause, attack surface, resource impact và side effects; không tự khẳng định unauthorized execution nếu thiếu evidence.
+No. It may be a reliability bug. Inspect the cause, attack surface, resource impact, and side effects; do not claim unauthorized execution without evidence.
 
-### “Không có exception thì fuzz test đã PASS”
+### "No exceptions means the fuzz test PASSED"
 
-Không. Query có thể trả dữ liệu sai hoặc process có thể chạy lệnh không mong muốn mà không crash. Oracle phải phản ánh security invariants.
+No. Queries can return wrong data or processes can run unintended commands without crashing. Oracles must reflect security invariants.
 
-### “Grammar chính là policy phân quyền”
+### "Grammar is the authorization policy"
 
-Không. Grammar định nghĩa cấu trúc, còn authz quyết định actor/tenant/resource/action. Một filter hợp lệ không cấp quyền đọc record B.
+No. Grammar defines structure, whereas authz decides actor/tenant/resource/action. A valid filter does not grant read permission for record B.
 
-### “Prepared statement làm mọi cấu trúc query tự an toàn”
+### "Prepared statements make all query structures safe"
 
-Prepared binding bảo vệ values; field/table/operator identifiers vẫn phải allowlist. Fuzz cả semantic mappings và raw-query bypass paths.
+Prepared binding protects values; field/table/operator identifiers still require allowlisting. Fuzz semantic mappings and raw-query bypass paths as well.
 
-### “Tất cả JSON objects đã parse có thể pass thẳng làm NoSQL filter”
+### "All parsed JSON objects can be passed straight as NoSQL filters"
 
-Không. JSON parser không áp query grammar/authorization. Cần typed schema và map operators do server sở hữu.
+No. A JSON parser does not enforce query grammar/authorization. Typed schemas and server-owned operator mappings are required.
 
-### “Dùng regex chặn ký tự đặc biệt sẽ ngăn mọi injection”
+### "Using regex to block special characters prevents all injection"
 
-Không. Syntax khác nhau theo interpreter và encode layers; regex có false positives/negatives. Dùng typed grammar, parameterization và safe APIs.
+No. Syntax varies by interpreter and encoding layers; regex has false positives/negatives. Use typed grammars, parameterization, and safe APIs.
 
-### “Chọn random seed rồi không cần lưu reproducer”
+### "Pick a random seed and there's no need to store a reproducer"
 
-Seed chỉ đủ nếu code generator/PRNG/corpus order và environment không thay. Lưu minimized input cùng version metadata.
+A seed suffices only if the code generator/PRNG/corpus order and environment do not change. Save the minimized input along with version metadata.
 
-### “Shrinking càng nhỏ càng tốt dù đổi loại bug”
+### "Shrinking should make it as small as possible even if the bug type changes"
 
-Không. Phải giữ security impact, principal/tenant context và failing oracle. Một case nhỏ gây parser error khác không thay bug ban đầu.
+No. Security impact, principal/tenant context, and the failing oracle must be preserved. A smaller case causing a different parser error does not replace the original bug.
 
-### “Round-trip AST equality luôn phải tuyệt đối”
+### "Round-trip AST equality must always be exact"
 
-Không. Parser có thể normalize ngoặc thừa, flatten Boolean expressions hoặc canonicalize value theo contract. Dùng canonical AST hoặc semantic equivalence oracle phù hợp.
+No. Parsers may normalize redundant parentheses, flatten Boolean expressions, or canonicalize values per contract. Use canonical ASTs or an appropriate semantic equivalence oracle.
 
-### “Hai parser khác bytes output là có security bug”
+### "Two parsers outputting different bytes indicates a security bug"
 
-Không. JSON key order/whitespace có thể khác nhưng cùng meaning. Ngược lại, khác **resource identity/authorization** mới đáng quan tâm; so semantics.
+No. JSON key order/whitespace can differ while preserving meaning. Conversely, differing **resource identity/authorization** is what matters; compare semantics.
 
-### “Unicode NFD và NFC luôn tương đương”
+### "Unicode NFD and NFC are always equivalent"
 
-Không trong mọi hệ thống. Contract phải quy định normalization. Fuzzer không tự quyết định equality nếu business logic coi hai chuỗi khác nhau.
+Not in every system. Contracts must define normalization. A fuzzer must not assume equality if business logic treats two strings as distinct.
 
-### “Double percent-encoded string sẽ luôn decode hai lần”
+### "A double percent-encoded string will always decode twice"
 
-Không. Tùy proxy/framework/application pipeline. Test đúng topology, đừng suy hiệu ứng từ một pattern.
+No. It depends on the proxy/framework/application pipeline. Test the actual topology instead of assuming effects from a pattern.
 
-### “Mọi grammar-based input đều có thể chạy trên production”
+### "All grammar-based inputs can be run on production"
 
-Không. Expression lồng sâu, recursive templates và long JSON có thể tiêu tốn tài nguyên. Chỉ chạy trong phạm vi được phép với rate, memory/time và data isolation.
+No. Deeply nested expressions, recursive templates, and long JSON can exhaust resources. Run only within authorized scope with rate, memory/time, and data isolation.
 
-### “Coverage 100% nghĩa là không còn injection”
+### "100% coverage means no injection remains"
 
-Không. Coverage không đo mọi authorization/semantic property; reference model hoặc oracle vẫn có thể thiếu. Dùng nhiều loại coverage và threat modeling.
+No. Coverage does not measure every authorization/semantic property; reference models or oracles may still have gaps. Use multiple coverage types and threat modeling.
 
-### “Chỉ cần tăng số cases để cải thiện chất lượng”
+### "Just increasing case counts improves quality"
 
-Không. Corpus trùng lặp có thể kém giá trị. Tăng grammar production, policy, stateful, sink coverage và chất lượng oracle trước khi tăng volume.
+No. Duplicate corpora can be low-value. Improve grammar production, policy, stateful, and sink coverage as well as oracle quality before scaling volume.
 
-### “Một framework property-based tự biết quyền tenant”
+### "A property-based framework automatically knows tenant permissions"
 
-Không. Hypothesis hoặc thư viện fuzzing sinh data, không tự hiểu authorization. Cần model roles/tenants và before-after assertions.
+No. Hypothesis or fuzzing libraries generate data; they do not understand authorization. Model roles/tenants and before-after assertions.
 
-### “Template delimiter trong user text chứng minh SSTI”
+### "Template delimiters in user text prove SSTI"
 
-Không. Text có thể hoàn toàn vô hại nếu engine chỉ bind nó như dữ liệu. Cần test raw user text có được compile thành template source hay không.
+No. Text can be completely harmless if the engine binds it purely as data. Test whether raw user text gets compiled as template source.
 
-### “Không log raw fuzz input thì không debug được”
+### "Without logging raw fuzz inputs, debugging is impossible"
 
-Có thể lưu sanitized/minimized test fixtures, seed, category và internal diagnostics có RBAC. Không cần đưa secrets/production PII vào logs hoặc metrics labels.
+You can store sanitized/minimized test fixtures, seeds, categories, and RBAC-protected internal diagnostics. Never put secrets/production PII into logs or metric labels.
 
-### “CI fuzzing phải gửi số lượng tối đa dù release chậm”
+### "CI fuzzing must send maximum volume even if releases slow down"
 
-Không. PR dùng bounded suite có giá trị cao, nightly/extended campaigns cho coverage rộng hơn. Quyết định theo risk/capacity và regression impact.
+No. PRs use high-value bounded suites; nightly/extended campaigns cover broader ground. Decide based on risk/capacity and regression impact.
 
-### “Sửa bằng cách chặn một literal đã gây lỗi”
+### "Fix by blocking the single literal that caused the error"
 
-Không đủ. Cần sửa root cause của grammar ambiguity, unsafe query construction, authorization hoặc parser/sink mismatch; thêm mutation neighbors để tránh bypass cùng lớp.
+Insufficient. Fix the root cause of grammar ambiguity, unsafe query construction, authorization, or parser/sink mismatches; add mutation neighbors to prevent same-class bypasses.
 
-## 21. Checklist thiết kế và pull request
+## 21. Design and pull request checklist
 
-### 21.1. Threat model và grammar
+### 21.1. Threat model and grammar
 
-- [ ] Xác định đúng parser, syntax và interpreter được kiểm thử.
-- [ ] Có mô tả grammar/source-of-truth/version rõ ràng.
-- [ ] Đã phân biệt lexical, syntactic, semantic và authorization rules.
-- [ ] Đã chọn valid, near-valid và invalid-by-design cases.
-- [ ] Không dùng grammar do client tự khai làm policy authority.
-- [ ] Có AST-first generation hoặc parser-aware generator phù hợp.
-- [ ] Có depth/node/byte/time limits cho generator.
-- [ ] Có random seed và generator version để replay.
-- [ ] Có distribution/weights để phủ grammar branches ít gặp.
-- [ ] Có test terminals/operators/optional/recursive branches.
-- [ ] Có test boundary values, Unicode, whitespace, quoting/escaping.
-- [ ] Có test encoded/normalized representations theo protocol contract.
-- [ ] Có negative grammar cho cấu trúc bị cấm.
-- [ ] Có semantic constraints per type và cross-field.
-- [ ] Có role/tenant/resource authorization model trong test cases.
+- [ ] Correctly identified the parser, syntax, and interpreter under test.
+- [ ] Clear grammar/source-of-truth/version description exists.
+- [ ] Lexical, syntactic, semantic, and authorization rules are distinguished.
+- [ ] Valid, near-valid, and invalid-by-design cases are selected.
+- [ ] Client-declared grammars are not used as policy authority.
+- [ ] AST-first generation or an appropriate parser-aware generator is used.
+- [ ] Depth/node/byte/time limits exist for the generator.
+- [ ] Random seed and generator version are recorded for replay.
+- [ ] Distributions/weights cover rare grammar branches.
+- [ ] Terminals/operators/optional/recursive branches are tested.
+- [ ] Boundary values, Unicode, whitespace, and quoting/escaping are tested.
+- [ ] Encoded/normalized representations are tested per protocol contract.
+- [ ] Negative grammar exists for prohibited structures.
+- [ ] Per-type and cross-field semantic constraints exist.
+- [ ] Role/tenant/resource authorization model is included in test cases.
 
 ### 21.2. Injection-specific properties
 
-- [ ] SQL values luôn dùng bound parameters, không nối raw source.
-- [ ] SQL identifiers/operators/order fields được server allowlist.
-- [ ] NoSQL JSON không pass-through thành query operators tùy ý.
-- [ ] LDAP filter structure/base/attributes được kiểm soát.
-- [ ] XPath/XQuery không evaluate raw expressions ngoài contract.
-- [ ] OS process dùng fixed executable và argument arrays.
-- [ ] Shell invocation/capabilities được hạn chế theo policy.
-- [ ] File paths dùng logical IDs và containment checks.
-- [ ] Template trusted source và user data được phân biệt.
-- [ ] Template helpers/includes/sandbox có allowlist.
-- [ ] HTML/DOM text không bị parse thành markup khi không cần.
-- [ ] URL/HTML/JS/CSS encoding đúng sink context.
-- [ ] Structured JSON/XML/YAML parsers có limits và safe configuration.
-- [ ] Deserialization chỉ chấp nhận known types.
-- [ ] Prompt/tool calls không cấp authority từ retrieved user text.
-- [ ] Error paths không lộ stack, query, secret hoặc raw input.
-- [ ] Missing/invalid context không fallback thành admin tenant.
-- [ ] Rejected request không tạo privileged side effects.
-- [ ] Data sau parse vẫn được xử lý như untrusted ở interpreter tiếp theo.
+- [ ] SQL values always use bound parameters, without raw source concatenation.
+- [ ] SQL identifiers/operators/order fields are server-allowlisted.
+- [ ] NoSQL JSON does not pass through as arbitrary query operators.
+- [ ] LDAP filter structure/base/attributes are controlled.
+- [ ] XPath/XQuery does not evaluate raw expressions outside contract.
+- [ ] OS processes use fixed executables and argument arrays.
+- [ ] Shell invocation/capabilities are restricted per policy.
+- [ ] File paths use logical IDs and containment checks.
+- [ ] Trusted template sources and user data are separated.
+- [ ] Template helpers/includes/sandboxes are allowlisted.
+- [ ] HTML/DOM text is not parsed into markup when unnecessary.
+- [ ] URL/HTML/JS/CSS encoding matches sink context.
+- [ ] Structured JSON/XML/YAML parsers have limits and safe configurations.
+- [ ] Deserialization accepts only known types.
+- [ ] Prompts/tool calls do not grant authority from retrieved user text.
+- [ ] Error paths do not leak stacks, queries, secrets, or raw inputs.
+- [ ] Missing/invalid context does not fall back to an admin tenant.
+- [ ] Rejected requests produce no privileged side effects.
+- [ ] Post-parse data is still treated as untrusted at subsequent interpreters.
 
-### 21.3. Oracles và harness
+### 21.3. Oracles and harness
 
-- [ ] Không chỉ assert “không 500” hoặc “không crash”.
-- [ ] Có parser success/rejection oracle theo grammar class.
-- [ ] Có typed AST/semantic equivalence tests.
-- [ ] Có query-shape vs bound-parameter assertions.
-- [ ] Có authz A/B tests với DB state trước/sau.
-- [ ] Có fake SQL/process/template/queue/storage adapters.
-- [ ] Có test không gọi engine khi request bị policy deny.
-- [ ] Có DOM/browser tests cho HTML sanitizer/output sinks.
-- [ ] Có resource/time/output budgets.
-- [ ] Có test proxy/framework/parser differential khi liên quan.
-- [ ] Có metamorphic relations theo contract.
-- [ ] Có stateful sequence tests khi workflow có retry/revocation.
-- [ ] Có fault injection cho timeout/rollback/partial output.
-- [ ] Có canary secret test cho response/log/telemetry.
-- [ ] Có bounded instrumentation, không log raw user data quá mức.
-- [ ] Có per-test cleanup và isolated fixtures.
-- [ ] Có failure grouping và minimal reproducer.
-- [ ] Có report rõ assumption/các lớp chưa được kiểm thử.
+- [ ] Does not merely assert "not 500" or "no crash".
+- [ ] Has parser success/rejection oracles per grammar class.
+- [ ] Has typed AST/semantic equivalence tests.
+- [ ] Has query-shape vs bound-parameter assertions.
+- [ ] Has A/B authz tests with before/after DB state.
+- [ ] Has fake SQL/process/template/queue/storage adapters.
+- [ ] Tests that engines are not called when requests are policy-denied.
+- [ ] Has DOM/browser tests for HTML sanitizer/output sinks.
+- [ ] Has resource/time/output budgets.
+- [ ] Tests proxy/framework/parser differentials where relevant.
+- [ ] Has metamorphic relations per contract.
+- [ ] Has stateful sequence tests when workflows have retry/revocation.
+- [ ] Has fault injection for timeout/rollback/partial output.
+- [ ] Has canary secret tests for responses/logs/telemetry.
+- [ ] Has bounded instrumentation without excessive raw user data logging.
+- [ ] Has per-test cleanup and isolated fixtures.
+- [ ] Has failure grouping and minimal reproducers.
+- [ ] Reports assumptions/untested layers clearly.
 
-### 21.4. Corpus và CI
+### 21.4. Corpus and CI
 
-- [ ] Seed corpus bao phủ từng grammar production quan trọng.
-- [ ] Corpus có metadata version/seed/input classification.
-- [ ] Negative corpus có cases vừa sai một constraint.
-- [ ] Corpus được minimize để giảm trùng lặp.
-- [ ] Lưu minimal failing test sau bugfix.
-- [ ] Có fixed regression seeds và bounded random seeds.
-- [ ] Có campaign nightly/extended phù hợp risk.
-- [ ] Có ownership của CI job và kết quả.
-- [ ] Có limits cho requests/sec/concurrency/disk/memory.
-- [ ] Không dùng production data/credentials.
-- [ ] Có cleanup nếu process timeout.
-- [ ] Có policy xử lý flaky cases, không tự mute tùy tiện.
-- [ ] Có severity/triage runbook cho failures.
-- [ ] Có test grammar/driver/parser changes sau upgrade.
-- [ ] Có coverage theo grammar/policy/authorization/sink, không chỉ branches.
-- [ ] Có privacy controls cho test artifacts và issue attachments.
-- [ ] Có review khi thay fuzzing grammar hoặc oracle.
-- [ ] Step 4 chỉ viết/readback/status; QA nội dung chuyên môn thuộc Step 6.
+- [ ] Seed corpus covers each critical grammar production.
+- [ ] Corpus includes version/seed/input classification metadata.
+- [ ] Negative corpus includes cases violating just one constraint.
+- [ ] Corpus is minimized to reduce duplication.
+- [ ] Minimal failing tests are saved after bugfixes.
+- [ ] Fixed regression seeds and bounded random seeds exist.
+- [ ] Nightly/extended campaigns match risk levels.
+- [ ] CI job and result ownership is assigned.
+- [ ] Limits exist for requests/sec/concurrency/disk/memory.
+- [ ] No production data/credentials are used.
+- [ ] Cleanup runs on process timeouts.
+- [ ] Policy exists for flaky cases without arbitrary silencing.
+- [ ] Severity/triage runbook exists for failures.
+- [ ] Tests cover grammar/driver/parser changes post-upgrade.
+- [ ] Coverage is tracked by grammar/policy/authorization/sink, not just branches.
+- [ ] Privacy controls exist for test artifacts and issue attachments.
+- [ ] Reviews are required when modifying fuzzing grammars or oracles.
+- [ ] Step 4 covers writing/readback/status only; technical content QA belongs to Step 6.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-assessment questions
 
-**Câu 1. Grammar-based fuzzing là gì?**
+**Question 1. What is grammar-based fuzzing?**
 
-**Trả lời:** Là kỹ thuật tự động sinh hoặc đột biến đầu vào dựa trên quy tắc cú pháp của một ngôn ngữ/format, nhằm kiểm thử parser và các business/security boundaries đi theo nó. Nó có thể sinh cả valid, near-valid và invalid inputs.
+**Answer:** It is a technique for automatically generating or mutating inputs based on the syntactic rules of a language/format to test parsers and their accompanying business/security boundaries. It can generate valid, near-valid, and invalid inputs.
 
-**Câu 2. Grammar-based fuzzing khác random byte fuzzing ở đâu?**
+**Question 2. How does grammar-based fuzzing differ from random byte fuzzing?**
 
-**Trả lời:** Random bytes thường bị reject sớm ở lexer; grammar-aware generation tạo nhiều cấu trúc có nghĩa để đi sâu vào parsing, semantic validation và downstream sinks. Hai kỹ thuật có thể kết hợp.
+**Answer:** Random bytes are usually rejected early at the lexer; grammar-aware generation creates meaningful structures that go deep into parsing, semantic validation, and downstream sinks. The two techniques can be combined.
 
-**Câu 3. BNF/EBNF dùng để làm gì trong fuzzing?**
+**Question 3. What are BNF/EBNF used for in fuzzing?**
 
-**Trả lời:** Chúng mô tả terminals/nonterminals và production rules, cho phép generator sinh cấu trúc theo grammar. EBNF cũng biểu diễn optional/repetition thuận tiện.
+**Answer:** They describe terminals/nonterminals and production rules, allowing generators to build structures conforming to the grammar. EBNF also expresses optionality and repetition conveniently.
 
-**Câu 4. Tại sao syntax hợp lệ không đồng nghĩa với input được phép?**
+**Question 4. Why does valid syntax not mean an input is permitted?**
 
-**Trả lời:** Một expression có thể đúng grammar nhưng dùng field bị cấm, value sai range, hoặc truy cập resource tenant khác. Semantic validation và authorization là các lớp độc lập.
+**Answer:** An expression may follow the grammar yet reference a forbidden field, an out-of-range value, or access another tenant's resource. Semantic validation and authorization are independent layers.
 
-**Câu 5. AST-first generation có ưu điểm gì?**
+**Question 5. What are the advantages of AST-first generation?**
 
-**Trả lời:** Sinh cây typed trước rồi serialize giúp kiểm soát recursion, operator/field combinations, semantic mutations, round-trip properties và shrinking.
+**Answer:** Building typed trees first and then serializing makes it easier to control recursion, operator/field combinations, semantic mutations, round-trip properties, and shrinking.
 
-**Câu 6. Tại sao vẫn phải validate AST do client gửi?**
+**Question 6. Why must client-sent ASTs still be validated?**
 
-**Trả lời:** Client có thể tự tạo unknown node, field hoặc operator dù object trông đúng shape. Typed schema/allowlist phải được enforce ở server; AST không tự là trusted.
+**Answer:** A client can fabricate unknown nodes, fields, or operators even if the object looks structurally right. Typed schemas/allowlists must be enforced on the server; ASTs are not inherently trusted.
 
-**Câu 7. Vì sao generator cần max_depth và max_nodes?**
+**Question 7. Why do generators need `max_depth` and `max_nodes`?**
 
-**Trả lời:** Recursive expansion có thể tăng số node rất nhanh, gây mất thời gian/CPU/memory cho cả generator, parser và target application. Giới hạn giúp test an toàn và lặp lại được.
+**Answer:** Recursive expansion can grow node counts very rapidly, consuming excessive time/CPU/memory for both the generator, parser, and target application. Caps keep tests safe and repeatable.
 
-**Câu 8. Near-valid input là gì?**
+**Question 8. What is a near-valid input?**
 
-**Trả lời:** Là đầu vào gần tuân grammar nhưng sai một quy tắc, ví dụ thiếu quote đóng, dư operator hoặc sai type. Nó kiểm tra error handling và parser recovery.
+**Answer:** An input that almost conforms to the grammar except for one rule violation, such as a missing closing quote, extra operator, or wrong type. It tests error handling and parser recovery.
 
-**Câu 9. Error recovery tự động có rủi ro gì với API filter?**
+**Question 9. What risks does automatic error recovery pose for API filters?**
 
-**Trả lời:** Parser có thể bỏ token lỗi và tạo expression có nghĩa khác với request ban đầu, dẫn đến bypass validation/authorization hoặc dữ liệu trả về không như dự kiến. Chỉ accept nếu contract mô tả rõ.
+**Answer:** A parser may drop the bad token and produce an expression with a different meaning from the original request, leading to validation/authorization bypasses or unexpected returned data. Accept it only if explicitly specified in the contract.
 
-**Câu 10. Oracle trong fuzzing là gì?**
+**Question 10. What is an oracle in fuzzing?**
 
-**Trả lời:** Là tiêu chí xác định behavior đúng/sai. Với injection, oracle phải xét parser decision, parameter binding, authorization, output-sink behavior và side effects, không chỉ crash.
+**Answer:** The criterion determining correct/incorrect behavior. For injection, oracles must check parser decisions, parameter binding, authorization, output-sink behavior, and side effects, not just crashes.
 
-**Câu 11. Một HTTP 400 có chứng minh không có injection không?**
+**Question 11. Does an HTTP 400 prove there is no injection?**
 
-**Trả lời:** Không. Ứng dụng có thể đã ghi DB, gọi helper hoặc tạo job trước khi trả lỗi. Phải kiểm tra state/effects ở sink.
+**Answer:** No. The application might have written to the DB, called a helper, or created a job before returning the error. State/effects at sinks must be checked.
 
-**Câu 12. Câu SQL có values được parameterize nhưng sortBy lấy raw input an toàn không?**
+**Question 12. Is a SQL query safe if values are parameterized but `sortBy` takes raw input?**
 
-**Trả lời:** Không. Bound parameters thường không đại diện cho SQL identifier/order structure. Sort field phải được map từ allowlist do server kiểm soát.
+**Answer:** No. Bound parameters normally cannot represent SQL identifiers/order structures. Sort fields must be mapped from a server-controlled allowlist.
 
-**Câu 13. Làm thế nào test SQL query shape không phụ thuộc user value?**
+**Question 13. How do you test that SQL query shape does not depend on user values?**
 
-**Trả lời:** Giữ cùng AST structure, thay hai literal values hợp lệ; SQL source phải giữ nguyên và params thay đổi. Đồng thời xác minh driver nhận params riêng, không interpolate raw text.
+**Answer:** Keep the same AST structure while varying two legal literal values; SQL source must remain identical while only params change. Also verify the driver receives separate params rather than interpolated raw text.
 
-**Câu 14. Grammar-based fuzzing NoSQL nên kiểm tra điều gì?**
+**Question 14. What should grammar-based NoSQL fuzzing check?**
 
-**Trả lời:** Typed field/operator/value grammar, không pass-through arbitrary JSON as query object, reject operator objects/arrays sai type, giới hạn regex/aggregation, giữ tenant scope.
+**Answer:** Typed field/operator/value grammar, no pass-through of arbitrary JSON as query objects, rejection of mistyped operator objects/arrays, regex/aggregation bounds, and preserved tenant scope.
 
-**Câu 15. Để test OS command injection có cần chạy command nguy hiểm không?**
+**Question 15. Do you need to execute dangerous commands to test OS command injection?**
 
-**Trả lời:** Không. Dùng fake process adapter đo executable/argument array và kiểm tra no-shell policy; invalid inputs không được gọi process. Không cần side effect thật.
+**Answer:** No. Use a fake process adapter measuring executables/argument arrays and verifying a no-shell policy; invalid inputs must not invoke processes. No real side effects are needed.
 
-**Câu 16. Với template engine, một text chứa placeholder có phải SSTI không?**
+**Question 16. With template engines, is user text containing placeholders SSTI?**
 
-**Trả lời:** Không. Nếu text được bind như data và không compile làm source, nó vô hại đối với SSTI. Oracle là provenance/capability của engine và compile/render calls.
+**Answer:** No. If text is bound as data and never compiled as source, it is harmless regarding SSTI. The oracle is engine provenance/capabilities and compile/render calls.
 
-**Câu 17. Tại sao output HTML còn cần fuzzing dù template được tin cậy?**
+**Question 17. Why does HTML output still need fuzzing even when the template is trusted?**
 
-**Trả lời:** Trusted template vẫn có thể render user values vào HTML/JS/URL context sai, gây XSS. Cần browser DOM và sanitizer/output encoding tests riêng.
+**Answer:** A trusted template can still render user values into HTML/JS/URL contexts improperly, causing XSS. Separate browser DOM and sanitizer/output encoding tests are required.
 
-**Câu 18. Differential fuzzing là gì?**
+**Question 18. What is differential fuzzing?**
 
-**Trả lời:** So sánh behavior/semantics của hai implementations hoặc parser layers với cùng input, ví dụ gateway vs backend hoặc parser v1 vs v2, để tìm bất đồng.
+**Answer:** Comparing the behavior/semantics of two implementations or parser layers on identical inputs—such as gateway vs backend or parser v1 vs v2—to uncover disagreements.
 
-**Câu 19. Metamorphic testing hữu ích khi nào?**
+**Question 19. When is metamorphic testing useful?**
 
-**Trả lời:** Khi expected output cụ thể khó tính, ta kiểm tra relation được contract bảo đảm: thêm whitespace hợp lệ không đổi AST, query value được encode/decode một lớp vẫn giữ semantics.
+**Answer:** When exact expected outputs are hard to compute, you test contract-guaranteed relations: adding valid whitespace does not alter the AST, or one layer of URL query value encoding/decoding preserves semantics.
 
-**Câu 20. Unicode NFD và NFC có luôn phải cho kết quả giống nhau không?**
+**Question 20. Must Unicode NFD and NFC always yield identical results?**
 
-**Trả lời:** Không. Chỉ khi contract quy định normalization tương đương; một số identifiers/hashes có semantics byte-level khác nhau.
+**Answer:** No. Only when the contract specifies normalization equivalence; some identifiers/hashes have byte-level semantics.
 
-**Câu 21. Tại sao random seed chưa đủ làm bug report?**
+**Question 21. Why is a random seed alone insufficient for a bug report?**
 
-**Trả lời:** Generator version, corpus order, PRNG và environment có thể thay, làm seed sinh input khác. Cần lưu minimized reproducer cùng build/schema/version metadata.
+**Answer:** Generator versions, corpus order, PRNGs, and environments can change, causing a seed to generate different inputs. Store the minimized reproducer alongside build/schema/version metadata.
 
-**Câu 22. Shrinking có thể làm thay đổi loại bug như thế nào?**
+**Question 22. How can shrinking change the bug type?**
 
-**Trả lời:** Nếu xóa principal/tenant hoặc phần parse boundary gây lỗi, input nhỏ có thể chỉ còn lỗi syntax thay vì cross-tenant leak. Shrinker phải giữ failing security oracle.
+**Answer:** If it removes principal/tenant context or the failing parse boundary, the smaller input may trigger only a syntax error instead of a cross-tenant leak. Shrinkers must preserve the failing security oracle.
 
-**Câu 23. Coverage 100% branches bảo đảm không có injection không?**
+**Question 23. Does 100% branch coverage guarantee no injection exists?**
 
-**Trả lời:** Không. Coverage cho biết code được thực thi, không xác minh authz, side effects hoặc output interpretation. Cần các security properties và policy oracles.
+**Answer:** No. Coverage shows code executed, not that authz, side effects, or output interpretation were verified. Security properties and policy oracles are required.
 
-**Câu 24. Một corpus tốt cần gì?**
+**Question 24. What makes a good corpus?**
 
-**Trả lời:** Cases đại diện cho grammar productions, valid/invalid constraints, boundary values, tenant/role contexts, parser-layer differences, stateful flows và minimized regression bugs, không chỉ nhiều inputs.
+**Answer:** Cases representing grammar productions, valid/invalid constraints, boundary values, tenant/role contexts, parser-layer differences, stateful flows, and minimized regression bugs—not merely large input counts.
 
-**Câu 25. Vì sao cần sandbox test environment?**
+**Question 25. Why is a sandbox test environment needed?**
 
-**Trả lời:** Grammar fuzzing có thể tạo expression lớn, timeout và side effects; môi trường cô lập với fake dependencies, quotas và test credentials ngăn ảnh hưởng dữ liệu thật hoặc external services.
+**Answer:** Grammar fuzzing can produce large expressions, timeouts, and side effects; an isolated environment with fake dependencies, quotas, and test credentials prevents impact on real data or external services.
 
-**Câu 26. Khi nào nên dùng stateful fuzzing?**
+**Question 26. When should stateful fuzzing be used?**
 
-**Trả lời:** Khi bug phụ thuộc thứ tự thao tác, như create/update/revoke/retry, cache reuse, worker jobs hoặc concurrency. Independent requests khó tái hiện những transitions đó.
+**Answer:** When bugs depend on operation ordering, such as create/update/revoke/retry, cache reuse, worker jobs, or concurrency. Independent requests rarely reproduce those transitions.
 
-**Câu 27. Fuzzer có thể gây rò dữ liệu qua chính log của nó không?**
+**Question 27. Can a fuzzer leak data through its own logs?**
 
-**Trả lời:** Có. Raw payloads, exception messages, test secrets hoặc production PII có thể bị lưu trong artifacts/logs/metrics. Dùng test fixtures, redaction, fixed metric labels và RBAC.
+**Answer:** Yes. Raw payloads, exception messages, test secrets, or production PII can end up in artifacts/logs/metrics. Use test fixtures, redaction, fixed metric labels, and RBAC.
 
-**Câu 28. Nên đưa grammar fuzzing vào CI theo cách nào?**
+**Question 28. How should grammar fuzzing be integrated into CI?**
 
-**Trả lời:** Một PR suite bounded với fixed regression seeds; integration/nightly cho DB/authz/stateful, extended isolated campaigns cho coverage rộng. Lưu minimal failures và luôn cleanup resources.
+**Answer:** A bounded PR suite with fixed regression seeds; integration/nightly for DB/authz/stateful; extended isolated campaigns for broad coverage. Store minimal failures and always clean up resources.
 
-**Câu 29. Nếu một case nhận HTTP 500, có thể gọi đó là injection vulnerability ngay không?**
+**Question 29. If a case gets HTTP 500, can it immediately be called an injection vulnerability?**
 
-**Trả lời:** Không. Nó có thể là reliability bug. Cần đánh giá target layer, quyền, data leakage, resource impact và side effects; không kết luận thành công exploit khi chưa có evidence.
+**Answer:** No. It may be a reliability bug. Evaluate the target layer, permissions, data leakage, resource impact, and side effects; do not claim successful exploitation without evidence.
 
-**Câu 30. Những bất biến cốt lõi của grammar-based fuzzing cho injection prevention là gì?**
+**Question 30. What are the core invariants of grammar-based fuzzing for injection prevention?**
 
-**Trả lời:** Input được phân loại theo grammar/semantic/authz; data không bị biến thành cú pháp thực thi; identifiers/operators đi qua allowlist, values được bind; parser layers không đổi scope; unauthorized requests không tạo effects; output encoding đúng sink; và mọi failure có reproducer, oracle và resource limits.
+**Answer:** Inputs are classified by grammar/semantics/authz; data is not turned into executable syntax; identifiers/operators go through allowlists and values are bound; parser layers do not alter scope; unauthorized requests create no effects; output encoding matches sinks; and every failure has a reproducer, oracle, and resource limits.
 
-## Kết luận
+## Conclusion
 
-**Grammar-based fuzzing đưa fuzzing từ thao tác gửi byte ngẫu nhiên thành kiểm thử có mô hình của ngôn ngữ đầu vào.** Bằng EBNF/AST, generator có thể tạo expression hợp lệ để đi sâu qua parser và query builder, đồng thời tạo near-valid/invalid cases để kiểm tra error handling, depth limits, type checks và canonicalization boundaries.
+**Grammar-based fuzzing elevates fuzzing from sending random bytes to model-driven testing of input languages.** Using EBNF/ASTs, generators can craft valid expressions that reach deep into parsers and query builders while also producing near-valid/invalid cases to test error handling, depth limits, type checks, and canonicalization boundaries.
 
-Đối với module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, giá trị bảo mật nằm ở việc kiểm thử **ranh giới dữ liệu–cú pháp và quyền truy cập**: SQL/NoSQL phải dùng typed/parameterized queries, OS APIs phải tách executable với arguments, LDAP/XPath phải giữ query grammar được kiểm soát, template engine không compile raw user text trái quyền, HTML/DOM phải encode theo output context và prompt/tool workflows không nâng untrusted instructions thành authority.
+For the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, the security value lies in verifying **data–syntax boundaries and access controls**: SQL/NoSQL must use typed/parameterized queries, OS APIs must separate executables from arguments, LDAP/XPath must maintain controlled query grammars, template engines must not compile unauthorized raw user text, HTML/DOM must encode per output context, and prompt/tool workflows must not elevate untrusted instructions into authority.
 
-Một chiến dịch đáng tin cậy cần **test oracle đo semantic behavior và side effects**, hai tenant/role fixtures khi liên quan, parser-layer differential testing, shrinking/corpus replay và giới hạn resource trong môi trường được phép. **Không có crash không nghĩa là không có injection; có crash cũng chưa tự chứng minh injection.** Kết quả có giá trị nhất là counterexample tối thiểu, tái hiện được, chỉ rõ chính sách nào bị phá và được bổ sung thành regression test để cùng lớp lỗi không tái diễn.
-
-
-
-
-
-
-
-
-
-
-
-
+A trustworthy campaign requires **test oracles measuring semantic behavior and side effects**, dual tenant/role fixtures where relevant, parser-layer differential testing, shrinking/corpus replay, and resource bounds in authorized environments. **No crash does not mean no injection; having a crash does not automatically prove injection.** The highest-value outcome is a minimal, reproducible counterexample pinpointing which policy broke and turned into a regression test so the same bug class cannot recur.

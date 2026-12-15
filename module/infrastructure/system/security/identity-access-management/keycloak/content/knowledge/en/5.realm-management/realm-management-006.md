@@ -1,64 +1,64 @@
-# Yêu cầu HTTPS và thiết lập bảo mật của realm
+# HTTPS Requirements and Realm Security Settings
 
-## 1. Một realm an toàn cần nhiều lớp kiểm soát
+## 1. A Secure Realm Requires Multiple Layers of Control
 
-Keycloak quản lý mật khẩu, phiên SSO, mã xác thực, token và các hành động khôi phục tài khoản. Khi thiết lập một realm, cần bảo vệ cả đường truyền, cách trình duyệt xử lý trang đăng nhập và cách hệ thống phản ứng trước các hành vi đăng nhập bất thường.
+Keycloak manages passwords, SSO sessions, authentication codes, tokens, and account recovery actions. When configuring a realm, you must protect the transport path, how browsers handle login pages, and how the system responds to anomalous login behavior.
 
-Các thiết lập không nằm ở cùng một lớp:
+Settings do not reside at the same layer:
 
-| Lớp | Ví dụ | Phạm vi trách nhiệm |
+| Layer | Examples | Scope of Responsibility |
 |---|---|---|
-| Hạ tầng kết nối | Chứng chỉ TLS, listener HTTPS, reverse proxy | Tạo và bảo vệ các chặng kết nối |
-| Chính sách realm | Require SSL/HTTPS, chính sách đăng nhập, chống brute force | Quy định điều kiện chấp nhận và xử lý trong realm |
-| Client | Redirect URI, Web Origins, luồng được phép | Giới hạn từng tích hợp |
-| Ứng dụng và API | Kiểm tra token, quyền tài nguyên, cookie phiên ứng dụng | Bảo vệ các hệ thống sử dụng Keycloak |
+| Connection infrastructure | TLS certificates, HTTPS listeners, reverse proxies | Establish and protect transport hops |
+| Realm policies | Require SSL/HTTPS, login policies, brute-force protection | Define acceptance and handling conditions within the realm |
+| Client | Redirect URIs, Web Origins, allowed flows | Constrain each integration |
+| Applications and APIs | Token validation, resource permissions, app session cookies | Protect systems consuming Keycloak |
 
-Bật yêu cầu HTTPS của realm không tự tạo chứng chỉ TLS. Một chứng chỉ hợp lệ cũng không tự cấu hình chống brute force hoặc giới hạn redirect URI. Bài học tập trung các thiết lập của realm và cách phối hợp chúng với hạ tầng, không phụ thuộc một ngôn ngữ hay framework ứng dụng.
+Enabling a realm's HTTPS requirement does not automatically create a TLS certificate. Nor does a valid certificate automatically configure brute-force protection or restrict redirect URIs. This lesson focuses on realm settings and how they coordinate with infrastructure, independent of any specific application language or framework.
 
-## 2. HTTPS bảo vệ điều gì trong luồng đăng nhập?
+## 2. What Does HTTPS Protect in a Login Flow?
 
-Trong một luồng OIDC thông thường, dữ liệu nhạy cảm xuất hiện ở nhiều chặng:
+In a typical OIDC flow, sensitive data appears across multiple hops:
 
 ```text
-Trình duyệt → Keycloak: thông tin xác thực và cookie
-Trình duyệt → ứng dụng: kết quả quay về callback
-Ứng dụng/client → Keycloak: đổi code, làm mới token
+Browser → Keycloak: credentials and cookies
+Browser → Application: callback response
+Application/Client → Keycloak: code exchange, token refresh
 Client → API: access token
 ```
 
-TLS giúp bảo vệ bí mật và tính toàn vẹn của dữ liệu trên chặng truyền, đồng thời cho bên gọi xác minh danh tính dịch vụ đích. Thiếu TLS trên một chặng quan trọng có thể làm lộ thông tin xác thực dù những chặng khác đã dùng HTTPS.
+TLS helps protect confidentiality and integrity in transit, while allowing the caller to verify the identity of the target service. Missing TLS on one critical hop can expose credentials even when other hops use HTTPS.
 
-Realm có chính sách yêu cầu kết nối bảo mật cho các thao tác liên quan, nhưng thiết kế phải xét toàn luồng. Callback ứng dụng, API hoặc SMTP không tự được bảo vệ chỉ vì realm đã bật Require SSL.
+A realm has policies requiring secure connections for relevant operations, but design must consider the entire flow. Application callbacks, APIs, or SMTP are not automatically protected just because the realm enabled Require SSL.
 
-Không chữa lỗi chứng chỉ bằng cách tắt kiểm tra hostname hoặc chấp nhận mọi chứng chỉ ở phía client. Khi đó dữ liệu có thể được mã hóa với một đầu bên kia chưa được xác minh.
+Never work around certificate errors by disabling hostname verification or accepting all certificates on the client side. Doing so allows data to be encrypted to an unverified endpoint.
 
-## 3. Phân biệt TLS thực tế và chính sách `sslRequired`
+## 3. Distinguishing Actual TLS from the `sslRequired` Policy
 
-### 3.1. TLS là khả năng của endpoint và đường mạng
+### 3.1. TLS Is a Capability of Endpoints and Network Paths
 
-Để có endpoint HTTPS, cần thành phần thực sự thực hiện TLS:
+To provide an HTTPS endpoint, a component must actually terminate or handle TLS:
 
-- Keycloak trực tiếp giữ chứng chỉ và khóa rồi phục vụ HTTPS.
-- Hoặc reverse proxy/load balancer kết thúc TLS ở phía người dùng.
-- Hoặc proxy kết thúc TLS rồi thiết lập một chặng TLS khác đến Keycloak.
+- Keycloak holds the certificate and key directly and serves HTTPS.
+- Or a reverse proxy/load balancer terminates TLS on the user-facing side.
+- Or a proxy terminates TLS and establishes another TLS hop to Keycloak.
 
-Chứng chỉ, khóa riêng, cổng lắng nghe, DNS và trust của các bên gọi là cấu hình hạ tầng/máy chủ. Chúng không được tạo chỉ bằng cách sửa một field trong realm.
+Certificates, private keys, listening ports, DNS, and caller trust are infrastructure/server configurations. They are not created merely by changing a field in a realm.
 
-### 3.2. `sslRequired` là điều kiện chính sách của realm
+### 3.2. `sslRequired` Is a Realm Policy Condition
 
-Trong cấu hình realm, trường thường được biểu diễn là `sslRequired`; trên giao diện có thể xuất hiện dưới tên Require SSL hoặc một nhãn tương đương.
+In realm configuration, this field is typically represented as `sslRequired`; in the UI it may appear as Require SSL or an equivalent label.
 
-Ba lựa chọn quen thuộc là:
+Three familiar options are:
 
-| Lựa chọn | Ý nghĩa tổng quát | Điều cần lưu ý |
+| Option | General Meaning | Notes to Keep in Mind |
 |---|---|---|
-| `none` | Realm không yêu cầu kết nối bảo mật theo cơ chế này | Chỉ phù hợp những tình huống phát triển được giới hạn rõ; không tự bảo vệ dữ liệu truyền qua HTTP |
-| `external` | Yêu cầu kết nối bảo mật với các yêu cầu được phân loại là bên ngoài | Cần hiểu cách Keycloak xác định ngữ cảnh và địa chỉ yêu cầu, nhất là sau proxy |
-| `all` | Yêu cầu kết nối bảo mật cho mọi yêu cầu thuộc phạm vi kiểm tra của chính sách | Phải chuẩn bị HTTPS và ngữ cảnh proxy đúng trước khi áp dụng |
+| `none` | The realm does not enforce secure connections via this check | Suitable only for clearly bounded development scenarios; does not protect HTTP traffic |
+| `external` | Requires secure connections for requests classified as external | Requires understanding how Keycloak determines request context and address, especially behind proxies |
+| `all` | Requires secure connections for all requests within the policy check scope | Proper HTTPS and proxy context must be ready before applying |
 
-Tên và vị trí trên giao diện có thể thay đổi theo phiên bản. Khi dùng API/export, các giá trị chuỗi thường có dạng chữ thường như trong bảng; cần đối chiếu schema và hành vi của phiên bản đang triển khai.
+UI names and locations may vary by version. In APIs/exports, string values are usually lowercase as shown in the table; verify the schema and behavior of your deployed version.
 
-Ví dụ biểu diễn một lựa chọn:
+Example representing one choice:
 
 ```json
 {
@@ -66,306 +66,306 @@ Ví dụ biểu diễn một lựa chọn:
 }
 ```
 
-Đoạn JSON chỉ minh họa field, không phải toàn bộ cấu hình realm hoặc một hướng dẫn thay thế mọi field khác bằng một payload mới.
+This JSON snippet illustrates the field only, not a full realm configuration or an instruction to replace other fields with a minimal payload.
 
-### 3.3. Chính sách này không phải bộ chuyển hướng HTTP toàn cục
+### 3.3. This Policy Is Not a Global HTTP Redirector
 
-Không hiểu `all` là “mọi URL HTTP đều tự trả 301 sang HTTPS”. Tùy endpoint và lớp kiểm tra, yêu cầu không phù hợp có thể bị từ chối, và một số tài nguyên không phải phép thử thích hợp cho chính sách đăng nhập.
+Do not interpret `all` as "every HTTP URL automatically returns a 301 to HTTPS". Depending on the endpoint and check layer, non-compliant requests may be rejected, and certain resources are not valid tests for login policy.
 
-Nếu muốn ép toàn bộ truy cập công khai sang HTTPS hoặc chặn HTTP, cần cấu hình listener/proxy tương ứng. Việc một file tĩnh hoặc metadata còn trả lời qua một đường HTTP không đủ để kết luận các thao tác xác thực cũng được phép theo cùng cách.
+If you want to force all public access to HTTPS or block HTTP, configure the listener/proxy accordingly. Observing a static file or metadata still responding over an HTTP path is not sufficient to conclude authentication operations are allowed the same way.
 
-Ngược lại, chỉ thấy proxy redirect HTTP sang HTTPS chưa chứng minh realm đã được cấu hình đúng. Hai lớp phải được kiểm tra riêng.
+Conversely, seeing a proxy redirect HTTP to HTTPS does not prove the realm is configured properly. Both layers must be verified independently.
 
-## 4. Vì sao lựa chọn `external` cần được hiểu cẩn thận?
+## 4. Why the `external` Option Needs Careful Understanding
 
-Keycloak có thể phân loại một số địa chỉ loopback hoặc mạng riêng là không thuộc nhóm external theo cơ chế của phiên bản triển khai. Không nên diễn giải điều đó thành một quy tắc nghiệp vụ rằng “mọi người trong công ty đều an toàn khi dùng HTTP”.
+Keycloak may classify certain loopback or private network addresses as non-external under the deployed version's mechanism. This should not be interpreted as a business rule stating "everyone inside the company is safe using HTTP".
 
-Địa chỉ mà Keycloak nhìn thấy có thể là:
+The address Keycloak sees may be:
 
-- Địa chỉ người dùng khi truy cập trực tiếp.
-- Địa chỉ proxy nếu không dùng cơ chế chuyển tiếp phù hợp.
-- Địa chỉ được lấy từ header chuyển tiếp nếu hệ thống được cấu hình tin nguồn đó.
+- The user's address when accessed directly.
+- The proxy's address if proper forwarding mechanisms are not configured.
+- The address extracted from forwarding headers if the system is configured to trust that source.
 
-Nếu mọi yêu cầu công khai đều đến Keycloak qua một proxy có địa chỉ riêng, cách cấu hình proxy ảnh hưởng trực tiếp ngữ cảnh mà máy chủ đánh giá. Không dựa vào mặc định hoặc đoán từ sơ đồ mạng.
+If all public requests reach Keycloak through a proxy with a private IP, how the proxy is configured directly affects the context evaluated by the server. Do not rely on defaults or guess from network diagrams.
 
-Với một dịch vụ danh tính công khai có chủ đích chỉ chấp nhận HTTPS, nên có chính sách rõ ràng ở cả lớp ingress và realm thay vì dựa vào giả định về địa chỉ “nội bộ”. Những yêu cầu cách ly đặc biệt cần kiểm tra theo đúng phiên bản và đường truy cập thực tế.
+For a public identity service intended to accept HTTPS only, enforce explicit policies at both the ingress layer and the realm rather than relying on assumptions about "internal" addresses. Special isolation requirements must be tested against the exact version and actual traffic path.
 
-## 5. Phối hợp với reverse proxy mà không tin header tùy ý
+## 5. Coordinating with a Reverse Proxy Without Trusting Arbitrary Headers
 
-### 5.1. Một mô hình kết thúc TLS phổ biến
+### 5.1. A Common TLS Termination Topology
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant P as Reverse proxy tin cậy
+    participant B as Browser
+    participant P as Trusted Reverse Proxy
     participant K as Keycloak
-    B->>P: HTTPS đến sso.example.vn
-    P->>P: Xác minh tuyến, xử lý header đầu vào
-    P->>K: Chuyển tiếp theo cấu hình nội bộ
-    Note over P,K: Ngữ cảnh scheme/host được chuyển qua cơ chế đã cấu hình
-    K->>K: Đánh giá URL công khai và chính sách realm
-    K-->>P: Phản hồi xác thực
-    P-->>B: Phản hồi qua HTTPS
+    B->>P: HTTPS to sso.example.vn
+    P->>P: Verify route, sanitize/process incoming headers
+    P->>K: Forward per internal configuration
+    Note over P,K: Scheme/host context passed via configured mechanism
+    K->>K: Evaluate public URL and realm policy
+    K-->>P: Authentication response
+    P-->>B: Response over HTTPS
 ```
 
-Nếu proxy gọi HTTP ở chặng nội bộ, Keycloak có thể cần được cấu hình để hiểu yêu cầu gốc là HTTPS theo cơ chế proxy được hỗ trợ. Điều này không có nghĩa chặng nội bộ tự được mã hóa; mô hình bảo vệ chặng đó phải được quyết định riêng.
+If the proxy calls HTTP on the internal hop, Keycloak may need configuration to understand the original request was HTTPS via a supported proxy mode. This does not mean the internal hop is automatically encrypted; protection of that hop must be decided separately.
 
-`sslRequired=all` không đo trực tiếp rằng từng byte trên mọi chặng vật lý đều đã đi qua TLS. Nó đánh giá yêu cầu trong ngữ cảnh mà máy chủ có được. Do đó, độ tin cậy của cấu hình proxy là một phần của chính sách.
+`sslRequired=all` does not directly measure whether every byte across every physical hop traversed TLS. It evaluates requests in the context available to the server. Hence, the trustworthiness of proxy configuration is part of the policy.
 
-### 5.2. Header chuyển tiếp phải có nguồn tin cậy
+### 5.2. Forwarding Headers Must Come from Trusted Sources
 
-Các header như `Forwarded` hoặc `X-Forwarded-*` có thể mô tả scheme, host và địa chỉ phía trước. Chúng chỉ có ý nghĩa bảo mật khi:
+Headers such as `Forwarded` or `X-Forwarded-*` can describe the upstream scheme, host, and address. They carry security meaning only when:
 
-- Keycloak được cấu hình dùng đúng cơ chế header của triển khai.
-- Proxy xử lý hoặc ghi lại header theo chính sách, không giữ nguyên dữ liệu giả mạo từ client ngoài.
-- Chỉ các đường và nguồn được dự kiến có thể tiếp cận listener nội bộ phù hợp.
-- Cấu hình nguồn proxy tin cậy được áp dụng theo khả năng của phiên bản.
+- Keycloak is configured to use the deployment's exact header mechanism.
+- The proxy strips or overwrites headers per policy rather than passing spoofed values from external clients verbatim.
+- Only intended paths and sources can reach the corresponding internal listener.
+- Trusted proxy source settings are applied per version capabilities.
 
-Không cho phép một yêu cầu HTTP trực tiếp tự khai `X-Forwarded-Proto: https` rồi được đối xử như kết nối đã được bảo vệ. Cũng không dựng liên kết đăng nhập/khôi phục từ một hostname tùy ý do client gửi.
+Never allow a direct HTTP request to self-declare `X-Forwarded-Proto: https` and be treated as a secured connection. Nor should login/recovery links be constructed from an arbitrary hostname supplied by a client.
 
-### 5.3. Hostname công khai phải nhất quán
+### 5.3. Public Hostname Must Be Consistent
 
-Ví dụ địa chỉ công bố:
+Example published address:
 
 ```text
 https://sso.example.vn/realms/learning
 ```
 
-Keycloak cần công bố issuer, endpoint và liên kết phù hợp địa chỉ đó. Nếu người dùng truy cập HTTPS nhưng callback hoặc email được tạo thành `http://keycloak-internal:8080/...`, cần sửa cấu hình hostname/proxy, không hạ chính sách realm để che lỗi.
+Keycloak must publish issuers, endpoints, and links matching that address. If users access via HTTPS yet callbacks or emails are generated as `http://keycloak-internal:8080/...`, fix the hostname/proxy configuration rather than weakening realm policy to mask the error.
 
-Thử nghiệm phải bao gồm trình duyệt và các backend đổi code/token. Trình duyệt tin một CA không đảm bảo mọi backend cũng đã tin CA đó.
+Testing must include both browsers and backends exchanging codes/tokens. A browser trusting a CA does not guarantee every backend trusts that CA.
 
-## 6. Chuẩn bị trước khi bật yêu cầu HTTPS mạnh hơn
+## 6. Preparation Before Tightening HTTPS Requirements
 
-Một thay đổi `sslRequired` có thể làm đăng nhập dừng hoạt động nếu HTTPS chưa sẵn sàng. Quy trình nên kiểm tra theo thứ tự:
+A change to `sslRequired` can break login if HTTPS is not ready. Check in order:
 
-1. Hostname công khai đã được xác định và DNS hoạt động từ các nơi cần truy cập.
-2. Endpoint HTTPS phục vụ chứng chỉ đúng tên, còn hạn và chuỗi tin cậy phù hợp.
-3. Reverse proxy và các nguồn được tin đã được cấu hình đúng.
-4. Metadata và redirect do Keycloak tạo phù hợp URL công khai.
-5. Client ứng dụng có callback HTTPS đúng môi trường.
-6. Backend và các công cụ quản trị được phép có thể truy cập qua đường an toàn.
-7. Đã có cách khôi phục cấu hình theo quy trình vận hành nếu thay đổi sai.
+1. The public hostname is defined and DNS resolves from all required callers.
+2. The HTTPS endpoint serves a certificate with matching name, valid dates, and proper trust chain.
+3. Reverse proxies and trusted sources are configured properly.
+4. Metadata and redirects generated by Keycloak match the public URL.
+5. Application clients have environment-appropriate HTTPS callbacks.
+6. Backends and authorized admin tools can connect over a secure path.
+7. A recovery procedure per operational process is ready if a change goes wrong.
 
-Cách khôi phục không nên là công bố một cổng quản trị không bảo vệ cho mọi nguồn. Cần một đường quản trị được kiểm soát, quyền tối thiểu và thủ tục rõ ràng.
+The recovery plan must not be exposing an unprotected admin port to all sources. Maintain a controlled administrative path, least privilege, and clear procedures.
 
-Phải kiểm tra realm đang chọn. Thay `learning` không phải thay `master`; ngược lại, làm mất đường đăng nhập realm quản trị có thể ảnh hưởng khả năng sửa cấu hình các realm khác bằng giao diện.
+Check the selected realm. Modifying `learning` is not modifying `master`; conversely, losing the login path to the admin realm can impact the ability to fix other realms via the UI.
 
-## 7. Các header bảo vệ trang của realm
+## 7. Realm Page Protection Headers
 
-Nhiều thiết lập header nằm trong khu vực Security Defenses hoặc phần tương đương của realm. Các header giúp trình duyệt xử lý tài liệu an toàn hơn, nhưng không thay thế xác thực hoặc phân quyền.
+Many header settings reside under Security Defenses or an equivalent realm section. Headers help browsers handle documents more safely, but they do not replace authentication or authorization.
 
-| Header/nhóm | Mục đích | Điểm cần đánh giá |
+| Header/Group | Purpose | Points to Evaluate |
 |---|---|---|
-| `Content-Security-Policy` | Giới hạn nguồn và hành vi nội dung theo directive | Phải phù hợp trang đăng nhập, theme và tích hợp thực tế |
-| `X-Frame-Options` hoặc CSP `frame-ancestors` | Giảm việc nhúng trang trái phép và clickjacking | Kiểm tra các flow có iframe được hỗ trợ |
-| `X-Content-Type-Options` | Giảm suy đoán loại nội dung sai | Cần MIME type đúng cho tài nguyên |
-| `Strict-Transport-Security` | Chỉ dẫn trình duyệt ưu tiên HTTPS cho hostname theo chính sách | Có hiệu lực ở cấp host, cần kiểm soát thời hạn và phạm vi |
-| `Referrer-Policy` | Giới hạn thông tin referrer gửi tiếp | Đánh giá URL và trang có thể chứa dữ liệu nhạy cảm |
+| `Content-Security-Policy` | Restricts content sources and behavior via directives | Must fit actual login pages, themes, and integrations |
+| `X-Frame-Options` or CSP `frame-ancestors` | Reduces unauthorized framing and clickjacking | Verify flows with supported iframes |
+| `X-Content-Type-Options` | Reduces incorrect MIME sniffing | Requires accurate MIME types for assets |
+| `Strict-Transport-Security` | Instructs browsers to prefer HTTPS for the hostname per policy | Host-scoped; control max-age and scope |
+| `Referrer-Policy` | Limits referrer information sent onward | Assess URLs and pages that may contain sensitive data |
 
-Không sao chép một chuỗi header từ hệ thống khác mà chưa kiểm tra. Một chính sách quá rộng có thể không bảo vệ như mong muốn; một chính sách không phù hợp có thể làm hỏng trang đăng nhập.
+Do not copy a header string from another system without testing. An overly broad policy may fail to protect as intended; an incompatible policy can break login pages.
 
-### 7.1. CSP cần tương thích với nội dung thật
+### 7.1. CSP Must Be Compatible with Actual Content
 
-Một theme hoặc trang xác thực có thể dùng script, style và tài nguyên theo cơ chế riêng. Việc tự đặt `script-src 'self'` mà không hiểu nonce/hash và cách trang được tạo có thể làm mã hợp lệ không chạy.
+A theme or authentication page may use scripts, styles, and assets through specific mechanisms. Setting `script-src 'self'` without understanding nonces/hashes and how pages are rendered can prevent legitimate code from running.
 
-Nên bắt đầu từ cấu hình được bản phân phối hỗ trợ, xác định nguồn nào thật sự cần và kiểm chứng từng flow. Khi thêm tài nguyên ngoài, phải xét cả sự phụ thuộc và quyền mà trình duyệt cấp cho nguồn đó.
+Start from the distribution's supported configuration, identify genuinely needed sources, and test each flow. When adding external resources, evaluate both dependencies and privileges browsers grant to that origin.
 
-Không mở `*`, cho phép script tùy ý hoặc bỏ toàn bộ chính sách chỉ để làm một tài nguyên tải được. Xem lỗi cụ thể trong Console và Network, rồi sửa theo nhu cầu đã xác định.
+Do not open `*`, allow arbitrary scripts, or remove the entire policy just to make one asset load. Inspect specific errors in Console and Network, then adjust for verified needs.
 
-### 7.2. Chống nhúng trang và các luồng có iframe
+### 7.2. Anti-Framing and Iframe Flows
 
-Trang nhập mật khẩu cần được bảo vệ khỏi clickjacking. Một tích hợp có chức năng kiểm tra SSO trong iframe có thể dùng endpoint và điều kiện khác trang đăng nhập thông thường.
+Password entry pages must be protected against clickjacking. An integration checking SSO in an iframe may use different endpoints and conditions than regular login pages.
 
-Không vì một luồng iframe thất bại mà cho phép mọi website nhúng mọi trang Keycloak. Cần xác định endpoint, origin và cơ chế được client/Keycloak hỗ trợ, đồng thời xét hạn chế cookie của trình duyệt.
+Do not allow every website to embed all Keycloak pages because one iframe flow failed. Identify exact endpoints, origins, and mechanisms supported by client/Keycloak, while accounting for browser cookie restrictions.
 
-### 7.3. HSTS có phạm vi host, không có phạm vi realm path
+### 7.3. HSTS Is Host-Scoped, Not Realm-Path-Scoped
 
-Giả sử hai realm cùng được công bố dưới:
+Suppose two realms are published under:
 
 ```text
 https://sso.example.vn/realms/a
 https://sso.example.vn/realms/b
 ```
 
-HSTS được trình duyệt lưu theo hostname, không chỉ theo đường dẫn `/realms/a`. Vì vậy, không thể coi một giá trị HSTS như chính sách hoàn toàn độc lập cho riêng realm A khi các realm dùng cùng host.
+HSTS is stored by browsers per hostname, not solely per `/realms/a` path. Therefore, an HSTS setting cannot be treated as completely independent for realm A alone when realms share a host.
 
-`includeSubDomains`, nếu dùng, mở rộng tác động đến các hostname con theo quy tắc HSTS. Thời hạn dài và các cơ chế preload cần được đánh giá ở cấp quản trị miền, không thử tùy tiện trong một realm rồi xem là thay đổi cục bộ.
+`includeSubDomains`, if used, extends impact to subdomains per HSTS rules. Long max-ages and preload mechanisms must be evaluated at the domain governance level, not tested casually in one realm and assumed to be local.
 
-HSTS chỉ có ý nghĩa theo điều kiện trình duyệt tiếp nhận chính sách qua HTTPS và các quy tắc liên quan. Nó không sửa chứng chỉ sai, không bảo vệ một backend không dùng trình duyệt và không thay thế thiết kế TLS.
+HSTS only applies when browsers receive the policy over HTTPS under relevant rules. It does not fix bad certificates, protect non-browser backends, or replace TLS design.
 
-### 7.4. Xác định nơi sở hữu header
+### 7.4. Define Header Ownership
 
-Proxy cũng có thể thêm hoặc sửa security header. Nếu Keycloak và proxy cùng đặt các giá trị khác nhau, kết quả có thể khó hiểu và một số header có cách kết hợp riêng.
+Proxies can also add or modify security headers. If both Keycloak and the proxy set different values, results can be confusing and some headers combine in specific ways.
 
-Cần quy định nơi sở hữu từng header rồi kiểm tra phản hồi cuối cùng mà trình duyệt nhận được. Không chỉ đọc cấu hình trong Admin Console và giả định đó là giá trị duy nhất trên đường truyền.
+Define where each header is owned, then inspect the final response received by the browser. Do not read only Admin Console settings and assume those are the sole values on the wire.
 
-## 8. Chống brute force trong realm
+## 8. Brute-Force Protection in a Realm
 
-Chức năng chống brute force xử lý các chuỗi đăng nhập sai theo chính sách cấu hình. Tùy phiên bản, có thể có lựa chọn tạm thời, tăng thời gian chờ, đặt lại bộ đếm hoặc khóa lâu dài.
+Brute-force protection handles sequences of failed logins according to configured policy. Depending on version, options may include temporary lockouts, increasing wait times, counter resets, or permanent lockouts.
 
-Các nhóm thông số cần hiểu gồm:
+Parameter groups to understand include:
 
-- Điều kiện để bắt đầu phản ứng sau các lần thất bại.
-- Khoảng chờ ban đầu và cách tăng thời gian chờ.
-- Giới hạn tối đa của thời gian chờ.
-- Cách xử lý những lần thử quá gần nhau.
-- Thời gian hoặc điều kiện đặt lại bộ đếm.
-- Phạm vi khóa và cách người quản trị khôi phục.
+- Thresholds to trigger a response after failures.
+- Initial wait time and how wait times escalate.
+- Maximum wait time cap.
+- How rapid consecutive attempts are handled.
+- Time or conditions to reset counters.
+- Lockout scope and how administrators recover accounts.
 
-Không chọn giá trị chỉ để làm một màn hình thử nghiệm nhanh. Chính sách phải cân bằng chống đoán mật khẩu với nguy cơ kẻ tấn công cố tình làm người dùng hợp lệ bị khóa.
+Do not pick values just to make a quick demo screen pass. Policy must balance password-guessing defense against attackers intentionally locking out legitimate users.
 
-### Brute force protection không thay thế các lớp khác
+### Brute-Force Protection Does Not Replace Other Layers
 
-Chức năng này không bao phủ mọi hình thức lạm dụng. Một hệ thống còn có thể cần giới hạn tốc độ ở ingress, kiểm soát tải, MFA và phát hiện các mẫu phân tán trên nhiều tài khoản/địa chỉ.
+This feature does not cover every form of abuse. A system may still need ingress rate limiting, load controls, MFA, and detection of distributed patterns across multiple accounts/addresses.
 
-Không giả định rằng bật một công tắc realm sẽ giới hạn mọi endpoint quản trị, gửi email hoặc API theo cùng một cách. Cần hiểu phạm vi thực tế của cơ chế và giám sát những hành trình khác.
+Do not assume enabling one realm toggle limits all admin endpoints, email sending, or APIs in the same way. Understand the mechanism's actual scope and monitor other journeys.
 
-### Kiểm thử trong phạm vi nhỏ
+### Testing on a Small Scale
 
-Dùng một tài khoản lab riêng, một chính sách đã ghi nhận và số lần thử có kiểm soát. Tránh thử nhiều lần trên tài khoản quản trị hoặc realm đang có người dùng thật.
+Use a dedicated lab account, a documented policy, and the minimal number of attempts needed. Avoid testing repeated failures against admin accounts or realms with real users.
 
-Khi gặp thông báo đăng nhập thất bại, người dùng cuối không nhất thiết được biết chi tiết “không có tài khoản” hay “tài khoản bị khóa”. Thông tin đủ để điều tra nên nằm trong sự kiện/log có quyền truy cập phù hợp, giảm việc lộ danh sách tài khoản.
+Upon failed login messages, end users do not necessarily need to know specifically whether "account does not exist" or "account is locked". Details sufficient for investigation should appear in events/logs with proper access controls, reducing account enumeration.
 
-## 9. Các chính sách đăng nhập và khôi phục cần đi cùng
+## 9. Login and Recovery Policies That Must Accompany It
 
-Bảo vệ đường truyền chưa đủ nếu quy trình cấp hoặc khôi phục tài khoản yếu. Khi rà soát realm, cần xem các lựa chọn liên quan nhau:
+Transport protection is insufficient if account provisioning or recovery workflows are weak. When reviewing a realm, examine interrelated settings:
 
-| Nhóm | Câu hỏi cần trả lời |
+| Group | Questions to Answer |
 |---|---|
-| Tự đăng ký | Có cho phép đăng ký công khai không, ai kiểm soát dữ liệu và quyền ban đầu? |
-| Email | Địa chỉ email có cần được xác minh, SMTP có hoạt động và liên kết có đúng hostname? |
-| Quên mật khẩu | Ai có thể khởi tạo, thông điệp có làm lộ tài khoản, token có hạn dùng phù hợp không? |
-| Chính sách mật khẩu | Có phù hợp rủi ro và nguồn credential đang sử dụng không? |
-| MFA/credential mạnh | Flow nào yêu cầu, cách đăng ký và khôi phục có bảo đảm cùng mức tin cậy không? |
-| Remember Me | Tác động đến thiết bị dùng chung và tuổi thọ phiên là gì? |
-| Liên kết IdP | Điều kiện tin email, liên kết tài khoản và MFA từ nguồn ngoài là gì? |
-| Phiên và token | Idle/max lifetime và tuổi thọ token có phù hợp hành trình không? |
+| Self-registration | Is public registration allowed; who controls data and initial permissions? |
+| Email | Does email need verification, does SMTP work, and do links use the right hostname? |
+| Forgot password | Who can initiate it, do messages leak accounts, and do tokens expire appropriately? |
+| Password policy | Does it match the risks and credential sources in use? |
+| MFA/strong credentials | Which flows require it; do enrollment and recovery maintain the same assurance? |
+| Remember Me | What is the impact on shared devices and session lifespans? |
+| IdP linking | What are the conditions for trusting email, account linking, and upstream MFA? |
+| Sessions and tokens | Do idle/max lifetimes and token lifespans match journeys? |
 
-Không bật quên mật khẩu qua email mà chưa kiểm tra SMTP và an toàn của liên kết. Cũng không coi việc bật xác minh email là bằng chứng mọi địa chỉ do IdP ngoài đưa vào đều đạt cùng tiêu chuẩn nếu mapping/chính sách tin cậy chưa được xác định.
+Do not enable email password recovery without testing SMTP and link security. Nor treat enabling email verification as proof that all addresses supplied by external IdPs meet the same standard unless mapping/trust policies are defined.
 
-Các thay đổi role, flow hoặc phiên có thể không tự viết lại token đã phát hành. Khi cần hiệu lực thu hồi nhanh, phải đánh giá cả cơ chế xác minh phía ứng dụng/API và chính sách token.
+Changes to roles, flows, or sessions may not rewrite already-issued tokens. When rapid revocation effect is needed, evaluate both app/API verification mechanisms and token policies.
 
-## 10. Thiết lập realm không thay thế bảo mật client
+## 10. Realm Settings Do Not Replace Client Security
 
-Một realm yêu cầu HTTPS vẫn có thể chứa một client cấu hình sai. Cần kiểm tra riêng:
+A realm requiring HTTPS can still contain a misconfigured client. Check separately:
 
-- Redirect URI được phép có cụ thể và đúng môi trường không?
-- Web Origins có giới hạn theo nhu cầu thật không?
-- Client dùng public hay confidential theo khả năng giữ bí mật?
-- Luồng được bật có đúng mục đích, có bật thừa các khả năng không dùng không?
-- Authorization Code và PKCE được triển khai phù hợp với client không?
-- Client secret/khóa được giữ và luân chuyển thế nào?
+- Are allowed Redirect URIs specific and environment-accurate?
+- Are Web Origins restricted to actual needs?
+- Does the client use public or confidential mode according to its ability to keep secrets?
+- Are enabled flows fit for purpose without leaving unused capabilities on?
+- Are Authorization Code and PKCE implemented properly for the client?
+- How are client secrets/keys stored and rotated?
 
-CORS, redirect URI và realm Require SSL trả lời những câu hỏi khác nhau. Mở `Web Origins` không hợp lệ hóa callback, còn bật HTTPS không ngăn một callback được cho phép quá rộng trở thành điểm rò rỉ kết quả đăng nhập.
+CORS, redirect URIs, and realm Require SSL answer different questions. Opening `Web Origins` does not validate callbacks, and enabling HTTPS does not stop an overly broad callback from leaking login results.
 
-Ở API, tiếp tục kiểm tra issuer, audience, thời gian và quyền tài nguyên. Security header của trang Keycloak không thay cho những kiểm tra đó.
+At the API, continue checking issuer, audience, timestamps, and resource permissions. Security headers on Keycloak pages do not substitute for those checks.
 
-## 11. Bài thực hành trên realm lab
+## 11. Hands-On Exercise in a Lab Realm
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-Dùng realm riêng, ví dụ `security-lab`, và một tài khoản người dùng thử nghiệm. Không thay đổi realm quản trị chính chỉ để quan sát lỗi.
+Use a dedicated realm, such as `security-lab`, and a test user account. Do not modify the primary admin realm just to observe errors.
 
-Trước khi chuyển sang yêu cầu HTTPS mạnh hơn, môi trường phải có một đường HTTPS lab hoạt động:
+Before switching to stricter HTTPS requirements, the environment must have a working lab HTTPS path:
 
 ```text
 https://sso-lab.example.test
 ```
 
-Tên trên là ví dụ; người học cần có phân giải tên và chứng chỉ phù hợp trong môi trường của mình. Nếu lab hiện chỉ có HTTP trên localhost, hãy chuẩn bị TLS/proxy trước. Không bật `all` rồi mong cấu hình đó tự tạo HTTPS.
+The name above is illustrative; learners need working name resolution and an appropriate certificate in their environment. If the lab currently only has HTTP on localhost, set up TLS/proxy first. Do not set `all` and expect that setting to create HTTPS by itself.
 
-Ghi lại:
+Record:
 
 ```text
-Realm đang chọn
-Giá trị sslRequired hiện tại
-Hostname công khai
-Thành phần kết thúc TLS
-Cơ chế proxy/header đang dùng
-Các security header trước thay đổi
-Cách khôi phục cấu hình của đúng lab
+Selected realm
+Current sslRequired value
+Public hostname
+TLS termination component
+Proxy/header mechanism in use
+Security headers prior to changes
+How to restore configuration for this lab
 ```
 
-### 11.2. Áp dụng và kiểm chứng HTTPS
+### 11.2. Applying and Verifying HTTPS
 
-Trong Admin Console, chọn đúng realm rồi tìm trường Require SSL/HTTPS tương ứng. Áp dụng giá trị theo mục tiêu lab sau khi các điều kiện chuẩn bị đã đạt.
+In the Admin Console, select the right realm and locate the Require SSL/HTTPS field. Apply the target lab value once preparatory conditions are met.
 
-Thực hiện một luồng đăng nhập hợp lệ qua HTTPS, chẳng hạn mở Account Console của realm. Quan sát authorization request và việc trở về client.
+Run a valid login flow over HTTPS, such as opening the realm's Account Console. Observe the authorization request and return to the client.
 
-Sau đó kiểm tra hành vi HTTP theo mô hình lab:
+Then check HTTP behavior per your lab topology:
 
-- Nếu proxy redirect HTTP, ghi nhận phản hồi của proxy và URL cuối cùng.
-- Nếu HTTP bị chặn ở ingress, ghi nhận việc không đến được thao tác xác thực.
-- Nếu đang kiểm tra chính sách realm trên một đường lab được kiểm soát, quan sát thao tác xác thực bị xử lý thế nào khi ngữ cảnh không đáp ứng HTTPS.
+- If a proxy redirects HTTP, record the proxy response and final URL.
+- If HTTP is blocked at ingress, record that authentication operations cannot be reached.
+- If testing realm policy on a controlled lab path, observe how authentication operations are handled when the context does not meet HTTPS.
 
-Không chỉ thử trang metadata hoặc tài nguyên tĩnh rồi suy ra toàn bộ chính sách đăng nhập. Không mở đường nội bộ ra ngoài để tạo phép thử trên hệ thống thật.
+Do not test only metadata or static assets and extrapolate to the entire login policy. Do not expose internal listeners externally to run tests against real systems.
 
-### 11.3. Kiểm tra header trình duyệt
+### 11.3. Checking Browser Headers
 
-Mở DevTools, giữ log qua điều hướng và xem phản hồi của các trang đăng nhập thực tế. Ghi lại các security header cuối cùng.
+Open DevTools, preserve logs across navigations, and inspect responses of actual login pages. Record the final security headers.
 
-Kiểm tra:
+Check:
 
-1. Giá trị có đúng nơi sở hữu đã thống nhất không?
-2. Có giá trị trùng hoặc mâu thuẫn do proxy thêm không?
-3. Console có báo CSP chặn tài nguyên cần thiết không?
-4. Đăng nhập, MFA, required action và logout có còn hoạt động không?
-5. Callback và liên kết email có đúng hostname/scheme không?
+1. Do values match the agreed owner?
+2. Are there duplicate or conflicting values added by the proxy?
+3. Does the Console report CSP blocking required resources?
+4. Do login, MFA, required actions, and logout still work?
+5. Do callbacks and email links use the right hostname/scheme?
 
-Không đưa cookie, mật khẩu, authorization code hoặc token vào ảnh chụp/log chia sẻ.
+Never include cookies, passwords, authorization codes, or tokens in shared screenshots/logs.
 
-### 11.4. Kiểm thử chống brute force có giới hạn
+### 11.4. Limited Brute-Force Testing
 
-Trên tài khoản lab riêng, chọn một cấu hình thử đã biết và thực hiện số lần đăng nhập sai tối thiểu cần để quan sát phản ứng. Xem sự kiện ở phía quản trị rồi xác nhận cách tài khoản hoạt động sau khoảng chờ hoặc thao tác khôi phục đã định.
+On a dedicated lab account, pick a known test policy and perform the minimum failed logins needed to observe the reaction. Inspect admin events, then confirm how the account behaves after the configured wait period or recovery action.
 
-Không dùng số lần thử lớn hoặc tự động bắn yêu cầu. Mục tiêu của bài là hiểu chính sách và bằng chứng, không gây tải lên hệ thống.
+Do not use high attempt counts or automated request blasting. The goal is understanding policy and evidence, not stressing the system.
 
-## 12. Chẩn đoán theo triệu chứng
+## 12. Diagnosing by Symptom
 
-| Triệu chứng | Điểm cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Báo cần HTTPS sau khi đổi realm | Đường truy cập thật, TLS đã có chưa, ngữ cảnh scheme sau proxy |
-| Trình duyệt mở được nhưng backend đổi code lỗi TLS | Trust store/CA, hostname, chuỗi chứng chỉ và thời gian của backend |
-| Redirect chuyển sang HTTP hoặc hostname nội bộ | Hostname công khai và cấu hình proxy/header |
-| HTTP vẫn được dùng ở một đường không mong muốn | Ingress/listener, listener nội bộ bị lộ và chính sách realm trên đúng thao tác |
-| Trang đăng nhập trắng hoặc script không chạy | CSP, theme, MIME type và header bị proxy sửa |
-| Iframe SSO không hoạt động | Endpoint/cơ chế được hỗ trợ, frame policy, SameSite và giới hạn cookie của trình duyệt |
-| HSTS ảnh hưởng realm khác cùng host | Phạm vi host của HSTS và nơi thiết lập header |
-| Người dùng hợp lệ không đăng nhập được sau các lần sai | Brute force policy, bộ đếm, trạng thái khóa và sự kiện xác thực |
-| Khôi phục mật khẩu không hoàn tất | SMTP, hostname liên kết, hạn dùng và required action |
+| Reports HTTPS required after realm change | Actual access path, whether TLS exists, scheme context behind proxy |
+| Browser opens fine but backend fails TLS on code exchange | Trust store/CA, hostname, certificate chain, and backend clock |
+| Redirect goes to HTTP or internal hostname | Public hostname and proxy/header configuration |
+| HTTP still works on an unexpected path | Ingress/listener, exposed internal listener, and realm policy on exact operation |
+| Blank login page or scripts fail to run | CSP, theme, MIME types, and headers modified by proxy |
+| Iframe SSO fails | Supported endpoint/mechanism, frame policy, SameSite, and browser cookie limits |
+| HSTS affects other realms on the same host | Host scope of HSTS and where headers are set |
+| Legitimate user cannot log in after failures | Brute-force policy, counters, lock state, and auth events |
+| Password recovery does not complete | SMTP, link hostname, expiration, and required actions |
 
-Không giải quyết lỗi bằng cách đồng thời hạ `sslRequired`, mở CORS, bỏ CSP và giảm MFA. Cần xác định lớp gây lỗi rồi sửa đúng cấu hình, vì mỗi cơ chế bảo vệ một ranh giới khác nhau.
+Do not resolve errors by simultaneously lowering `sslRequired`, opening CORS, removing CSP, and weakening MFA. Identify the failing layer and fix the exact configuration, because each mechanism protects a different boundary.
 
-## 13. Thay đổi có kiểm soát và phạm vi ảnh hưởng
+## 13. Controlled Changes and Impact Scope
 
-Một thay đổi bảo mật realm nên có người sở hữu, lý do và tiêu chí kiểm chứng. Với hệ thống nhiều realm, cần xác định đâu là chính sách riêng và đâu là phần dùng chung ở proxy/hostname.
+A realm security change should have an owner, rationale, and verification criteria. In multi-realm systems, distinguish realm-specific policies from parts shared at the proxy/hostname level.
 
-Ví dụ:
+For example:
 
-| Thay đổi | Phạm vi cần đánh giá |
+| Change | Scope to Evaluate |
 |---|---|
-| `sslRequired` của một realm | Flow xác thực và tích hợp của realm đó, ngữ cảnh proxy liên quan |
-| Chứng chỉ của hostname chung | Mọi realm và client gọi qua hostname đó |
-| HSTS trên hostname chung | Trình duyệt truy cập hostname và có thể cả các miền con theo chính sách |
-| CSP/theme của một realm | Các trang và flow dùng cấu hình đó |
-| Chính sách brute force | Người dùng và hoạt động xác thực thuộc phạm vi cơ chế |
-| Cấu hình proxy tin cậy | Mọi yêu cầu qua listener/đường triển khai bị tác động |
+| `sslRequired` of one realm | Auth flows and integrations of that realm, related proxy context |
+| Certificate on shared hostname | All realms and clients calling via that hostname |
+| HSTS on shared hostname | Browsers accessing the hostname and potentially subdomains per policy |
+| CSP/theme of one realm | Pages and flows using that configuration |
+| Brute-force policy | Users and authentication activity within mechanism scope |
+| Trusted proxy configuration | All requests passing through affected listeners/deployment paths |
 
-Trước thay đổi, lưu cấu hình cần thiết theo quy trình an toàn; không tạo một bản export chứa bí mật rồi chia sẻ như tài liệu thông thường. Sau thay đổi, kiểm chứng đăng nhập, MFA, callback, token, khôi phục và quản trị theo phạm vi liên quan.
+Before changing, back up necessary configuration safely; never create an export containing secrets and share it like ordinary documentation. Afterward, verify login, MFA, callbacks, tokens, recovery, and administration within affected scope.
 
-Khả năng quay lại phải được chuẩn bị theo đúng lớp. Sửa realm không hoàn tác chứng chỉ ở proxy; đổi header ở proxy không sửa một flow xác thực đã bị cấu hình sai. Nếu có sự cố, sử dụng đường quản trị đã kiểm soát và ghi lại thay đổi khắc phục.
+Rollback capability must be prepared at the right layer. Editing a realm will not undo a proxy certificate; changing a proxy header will not fix a misconfigured authentication flow. If an incident occurs, use the controlled admin path and log corrective changes.
 
-## 14. Tiêu chí hoàn thành cấu hình
+## 14. Configuration Completion Criteria
 
-Một realm đáp ứng mục tiêu bảo mật khi có thể chứng minh:
+A realm meets security goals when you can demonstrate:
 
-- Đường HTTPS hoạt động với hostname và chuỗi tin cậy đúng.
-- Chính sách Require SSL phù hợp, không dựa vào header giả mạo hoặc giả định sai về proxy.
-- URL công bố, callback và liên kết hành động dùng địa chỉ dự kiến.
-- Các security header cuối cùng có chủ sở hữu rõ và tương thích với flow hợp lệ.
-- Chống brute force, đăng ký, khôi phục và MFA được chọn theo rủi ro, có cách quan sát và vận hành.
-- Client và API vẫn thực hiện các kiểm tra thuộc trách nhiệm của mình.
-- Thay đổi có thể được kiểm chứng và khôi phục mà không mở một đường truy cập thiếu bảo vệ.
+- HTTPS path operates with accurate hostname and trust chain.
+- Require SSL policy is appropriate, without relying on spoofed headers or wrong proxy assumptions.
+- Published URLs, callbacks, and action links use intended addresses.
+- Final security headers have clear owners and are compatible with legitimate flows.
+- Brute-force protection, registration, recovery, and MFA match risk levels, with observability and operational procedures.
+- Clients and APIs still perform checks within their responsibility.
+- Changes can be verified and rolled back without opening an unprotected access path.
 
-Require SSL là một thành phần của kiến trúc bảo mật realm. Khi kết hợp đúng với TLS, proxy, header trình duyệt và chính sách tài khoản, nó giúp Keycloak duy trì một ranh giới xác thực đáng tin cậy cho các ứng dụng dùng chung nền tảng danh tính.
+Require SSL is one piece of realm security architecture. Combined properly with TLS, proxies, browser headers, and account policies, it helps Keycloak maintain a trustworthy authentication boundary for applications sharing the identity platform.

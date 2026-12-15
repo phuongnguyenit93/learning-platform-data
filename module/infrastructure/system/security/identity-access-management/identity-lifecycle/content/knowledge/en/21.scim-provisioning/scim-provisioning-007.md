@@ -1,96 +1,96 @@
-# Deactivate operation trong SCIM provisioning và vòng đời danh tính IAM
+# Deactivate Operation in SCIM Provisioning and IAM Identity Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **deactivate** trong SCIM provisioning và phân biệt việc vô hiệu account với **disable tại IdP**, thu hồi quyền, xóa resource, thu hồi token và chấm dứt session.
-2. Hiểu chính xác rằng **SCIM 2.0 không định nghĩa một HTTP method tên `DEACTIVATE`**; hệ thống thường biểu diễn hành động này bằng cập nhật thuộc tính **`User.active=false`** qua `PATCH` hoặc `PUT` nếu service provider hỗ trợ.
-3. Xây dựng yêu cầu SCIM hợp lệ, dùng đúng `User.id` tại đích, phân biệt `id`, `externalId`, `userName` và xác minh kết quả bằng **readback**.
-4. Thiết kế workflow theo nguồn có thẩm quyền và thời điểm hiệu lực của mô hình **Joiner–Mover–Leaver (JML)**, ngăn sự kiện cũ vô tình kích hoạt lại account đã bị vô hiệu.
-5. Xử lý lỗi connector, request lặp, cập nhật đồng thời, API bất đồng bộ, response không chắc chắn và giới hạn năng lực của SCIM server.
-6. Phối hợp với IdP, SSO, OAuth/OIDC, SAML, RBAC/ABAC, PAM và hệ thống ứng dụng để giảm **residual access** sau Leaver.
-7. Ghi audit, phân loại ngoại lệ, đo latency và đối soát trạng thái thực tế mà không tuyên bố hoàn tất khi mới gửi API request.
+1. Explain **deactivate** in SCIM provisioning and distinguish account deactivation from **IdP disabling**, permission revocation, resource deletion, token revocation, and session termination.
+2. Understand accurately that **SCIM 2.0 does not define an HTTP method named `DEACTIVATE`**; systems normally represent this action by updating **`User.active=false`** via `PATCH` or `PUT` when supported by the service provider.
+3. Construct valid SCIM requests using the right target `User.id`, distinguish `id`, `externalId`, `userName`, and verify results via **readback**.
+4. Design workflows driven by authoritative sources and effective timestamps in **Joiner–Mover–Leaver (JML)**, preventing stale events from accidentally reactivating disabled accounts.
+5. Handle connector errors, duplicate requests, concurrent updates, asynchronous APIs, uncertain responses, and SCIM server capability limits.
+6. Coordinate with IdP, SSO, OAuth/OIDC, SAML, RBAC/ABAC, PAM, and application systems to reduce **residual access** after Leaver.
+7. Log audits, classify exceptions, measure latency, and reconcile actual state without declaring completion immediately upon dispatching an API request.
 
-## 1. Deactivate trong SCIM provisioning là gì?
+## 1. What Is Deactivate in SCIM Provisioning?
 
-**SCIM (System for Cross-domain Identity Management)** là giao thức quản trị identity/resource giữa các domain hoặc nền tảng. Một mô hình phổ biến gồm **provisioning client** tại IdP/IAM/IGA và **SCIM service provider** ở ứng dụng SaaS hoặc hệ thống đích.
+**SCIM (System for Cross-domain Identity Management)** is a protocol for managing identities/resources across domains or platforms. A common architecture pairs a **provisioning client** in an IdP/IAM/IGA with a **SCIM service provider** in a SaaS app or target system.
 
-Trong quá trình **deprovisioning**, IAM có thể muốn account của một người **không còn được hoạt động tại ứng dụng**, nhưng vẫn giữ bản ghi cần thiết cho kiểm toán, chuyển giao tài sản số hoặc retention. Nhiều hệ thống hỗ trợ hành vi này bằng cách cập nhật **`User.active` thành `false`**.
+During **deprovisioning**, IAM may want a person's account to **stop functioning in an application** while retaining records needed for auditing, digital asset handover, or retention. Many systems support this by updating **`User.active` to `false`**.
 
-**Điểm cốt lõi:** trong SCIM 2.0, `deactivate` là **ý định nghiệp vụ**, không phải một verb/method riêng của HTTP hay một SCIM operation được chuẩn hóa tên `Deactivate`. Có thể thực hiện cập nhật qua `PATCH` hoặc `PUT` đối với resource `User`, với điều kiện endpoint và thuộc tính được service provider hỗ trợ.
+**Core point:** in SCIM 2.0, `deactivate` is a **business intent**, not a dedicated HTTP verb/method or a standardized SCIM operation named `Deactivate`. Updates can be performed via `PATCH` or `PUT` on the `User` resource, provided the endpoint and attribute are supported by the service provider.
 
-Ví dụ tình huống: HRIS xác nhận hợp đồng của Bình kết thúc lúc 18:00. IAM xác định `identityId`, tìm đúng SCIM User account của Bình trong ứng dụng CRM, yêu cầu `active=false`, đọc lại trạng thái và tiếp tục kiểm tra phiên CRM, token, role và quyền đăng nhập local. **Chỉ thành công về mặt cập nhật SCIM không bảo đảm mọi đường truy cập CRM đã chấm dứt.**
+Scenario example: HRIS confirms Binh's contract ends at 18:00. IAM identifies `identityId`, locates Binh's exact SCIM User account in the CRM app, requests `active=false`, reads back state, and proceeds to inspect CRM sessions, tokens, roles, and local logins. **SCIM update success alone does not guarantee all CRM access paths have stopped.**
 
-### 1.1. Vì sao không xóa ngay User?
+### 1.1. Why Not Delete the User Immediately?
 
-Vô hiệu account có thể phù hợp khi tổ chức cần:
+Deactivating an account can be appropriate when the organization needs to:
 
-- Ngăn người đã nghỉ hoặc hết hạn hợp đồng tiếp tục truy cập.
-- Giữ dấu vết ai từng sở hữu tài liệu, tạo yêu cầu hoặc phê duyệt giao dịch.
-- Bảo toàn dữ liệu và audit theo retention/legal hold.
-- Chuyển ownership tài nguyên sang người/nhóm có thẩm quyền.
-- Đối soát quyền còn sót lại trước khi thực hiện các bước cleanup khác.
-- Hỗ trợ vòng đời tái tuyển dụng theo chính sách, **không tự khôi phục quyền cũ**.
+- Block departed employees or expired contractors from continuing access.
+- Preserve trails of who owned documents, created requests, or approved transactions.
+- Retain data and audit logs under retention/legal hold requirements.
+- Transfer resource ownership to authorized people/groups.
+- Reconcile remaining permissions before executing further cleanup steps.
+- Support rehire lifecycles per policy, **without automatically restoring old permissions**.
 
-Một service provider có thể hỗ trợ deactivate, delete hoặc cả hai, với semantics cụ thể khác nhau. Không được suy đoán rằng `active=false` đồng nghĩa tài khoản đã bị xóa, dữ liệu đã được ẩn hoặc mọi phiên đã bị thu hồi.
+A service provider may support deactivate, delete, or both, with distinct semantics. Never assume `active=false` means the account was deleted, data was hidden, or all sessions were revoked.
 
-### 1.2. Các thao tác dễ nhầm
+### 1.2. Easily Confused Operations
 
-| Khái niệm | Mục tiêu | Điều cần phân biệt |
+| Concept | Goal | Key Distinction |
 |---|---|---|
-| **Deactivate SCIM User** | Yêu cầu resource User không còn active ở đích | Thường là cập nhật `active=false`, semantics tùy sản phẩm |
-| **Disable IdP account** | Chặn xác thực thông qua IdP | Không tự khóa local account của mọi SaaS |
-| **Revoke app entitlement** | Gỡ group, role hoặc permission | Một User có thể còn active nhưng không có quyền ứng dụng |
-| **Remove Group membership** | Loại User khỏi SCIM/IdP group | Không tự thu hồi direct role, token hoặc local session |
-| **Delete SCIM User** | Xóa User resource bằng `DELETE` khi hỗ trợ | Có thể ảnh hưởng dữ liệu/ownership/retention |
-| **Revoke token/session** | Chặn credential/phiên đã cấp | Cần cơ chế riêng của IdP, app hoặc API issuer |
-| **Suspend theo chính sách** | Khóa tạm vì nghỉ phép hoặc sự cố | Có thể khác Leaver về hiệu lực và điều kiện kích hoạt lại |
-| **Transfer ownership** | Chuyển dữ liệu/tài nguyên nghiệp vụ | Không được chuyển giao nguyên password/secret/token cũ |
+| **Deactivate SCIM User** | Requests target User resource become inactive | Usually updates `active=false`; semantics vary by product |
+| **Disable IdP account** | Blocks authentication through the IdP | Does not automatically lock local accounts in every SaaS |
+| **Revoke app entitlement** | Removes groups, roles, or permissions | A User may remain active yet hold zero app rights |
+| **Remove Group membership** | Removes User from SCIM/IdP group | Does not automatically revoke direct roles, tokens, or local sessions |
+| **Delete SCIM User** | Deletes User resource via `DELETE` when supported | May affect data/ownership/retention |
+| **Revoke token/session** | Cuts issued credentials/sessions | Requires dedicated mechanisms in IdP, app, or API issuer |
+| **Suspend per policy** | Temporary lock for leave of absence or incident | May differ from Leaver in effective basis and reactivation rules |
+| **Transfer ownership** | Transfers business data/resources | Must never transfer old passwords/secrets/tokens as-is |
 
-**Deactivate không phải một từ đồng nghĩa với hoàn tất toàn bộ Leaver.** Nó là một thao tác quan trọng trên một account/resource tại một hệ thống đích.
+**Deactivate is not synonymous with completing the entire Leaver process.** It is one critical operation on one account/resource in one target system.
 
-## 2. Mô hình SCIM 2.0 liên quan đến deactivation
+## 2. The SCIM 2.0 Model Related to Deactivation
 
-SCIM 2.0 được mô tả bởi hai tài liệu cơ bản:
+SCIM 2.0 is specified by two foundational documents:
 
-- **RFC 7643 — SCIM Core Schema:** định nghĩa các resource như `User` và `Group`, cùng thuộc tính của chúng.
-- **RFC 7644 — SCIM Protocol:** định nghĩa cách dùng HTTP để truy vấn, tạo, cập nhật, xóa resource, cũng như lọc, phân trang và các yêu cầu giao thức liên quan.
+- **RFC 7643 — SCIM Core Schema:** defines resources such as `User` and `Group`, along with their attributes.
+- **RFC 7644 — SCIM Protocol:** defines how to use HTTP to query, create, update, and delete resources, plus filtering, pagination, and related protocol requirements.
 
-Một resource `User` có thể có các thuộc tính như `id`, `userName`, `name`, `emails`, `externalId`, `active` và metadata tùy việc hỗ trợ của service provider.
+A `User` resource may include attributes such as `id`, `userName`, `name`, `emails`, `externalId`, `active`, and metadata depending on service provider support.
 
-### 2.1. Ý nghĩa của `active`
+### 2.1. Meaning of `active`
 
-`active` là thuộc tính Boolean biểu thị trạng thái quản trị của User. Trong thực tế, `active=false` thường được dùng để chỉ account đã bị vô hiệu hoặc không còn được phép truy cập. Tuy nhiên, **SCIM không bắt buộc mọi sản phẩm phải triển khai giống nhau cách biến trạng thái này thành chặn login, giới hạn session, thu hồi entitlement hay giữ dữ liệu**.
+`active` is a Boolean attribute representing a User's administrative state. In practice, `active=false` commonly denotes a disabled account no longer permitted access. However, **SCIM does not require every product to translate this flag identically into login blocking, session limits, entitlement revocation, or data retention**.
 
-Cần xác minh với service provider:
+Verify with the service provider:
 
-1. Có hỗ trợ thuộc tính `active` và cho phép ghi không?
-2. Khi đặt `false`, ứng dụng chặn phương thức xác thực nào: SSO, local login, API token?
-3. Có hiệu lực ngay hay qua job bất đồng bộ?
-4. Account disabled có giữ Group membership và role không?
-5. Có giữ dữ liệu và ownership không?
-6. Có API hoặc log để đọc lại status và xác minh quyền thực tế không?
-7. Khi `active=true` trở lại, những credential/role cũ có thể hoạt động lại không?
+1. Is the `active` attribute supported and writable?
+2. When set to `false`, which authentication paths does the app block: SSO, local login, API tokens?
+3. Does it take effect immediately or via an asynchronous job?
+4. Does a disabled account retain Group memberships and roles?
+5. Are data and ownership preserved?
+6. Are APIs or logs available to read back status and verify actual access?
+7. If `active=true` is set later, can old credentials/roles reactivate?
 
-Nếu hệ thống không hỗ trợ `active` hoặc không thực thi hành vi mong muốn, phải sử dụng connector/API/biện pháp thay thế được phê duyệt, không giả vờ rằng SCIM deactivate đã thành công.
+If a system does not support `active` or does not enforce the desired behavior, use approved alternative connectors/APIs/controls rather than pretending SCIM deactivate succeeded.
 
-### 2.2. Nhận diện đúng resource đích
+### 2.2. Identifying the Exact Target Resource
 
-| Thuộc tính | Vai trò | Lưu ý |
+| Attribute | Role | Notes |
 |---|---|---|
-| `identityId` nội bộ | Định danh xuyên các hệ thống IAM | Không phải thuộc tính bắt buộc hoặc ID đường dẫn của SCIM server |
-| `personId`/`contractorId` | Khóa nguồn HR/hợp đồng | Không tự dùng làm `User.id` |
-| `User.id` | Định danh resource do SCIM service provider cấp | Dùng trong `/Users/{id}` tại chính đích đó |
-| `externalId` | Định danh do provisioning client cung cấp để correlation | Phải biết nguồn, tenant và cách client gán |
-| `userName` | Tên đăng nhập/định danh của resource User | Có thể đổi hoặc không đủ duy nhất giữa các tenant |
-| `meta.version` | Metadata phiên bản resource nếu được đích hỗ trợ | Có thể dùng cùng `ETag/If-Match` khi hỗ trợ |
-| `targetTenantId` | Phạm vi directory/ứng dụng | Không được bỏ qua khi mapping nhiều tenant |
-| `accountPurpose` | Mục đích account như standard, admin | Một identity có thể có nhiều account |
+| Internal `identityId` | Cross-system IAM identifier | Not a mandatory SCIM attribute or server path ID |
+| `personId`/`contractorId` | HR/contract source key | Do not blindly use as `User.id` |
+| `User.id` | Resource ID assigned by the SCIM service provider | Used in `/Users/{id}` at that exact target |
+| `externalId` | Provisioning client-supplied ID for correlation | Must know source, tenant, and client assignment rules |
+| `userName` | Username/identifier of the User resource | Can change or lack uniqueness across tenants |
+| `meta.version` | Resource version metadata if supported by target | Can pair with `ETag/If-Match` when supported |
+| `targetTenantId` | Directory/application scope | Never omit in multi-tenant mappings |
+| `accountPurpose` | Account purpose such as standard, admin | One identity can hold multiple accounts |
 
-**Không dùng email để tự suy ra ID resource đích.** Email có thể đổi, được tái sử dụng hoặc trùng giữa hệ thống. Một yêu cầu deactivate nhắm nhầm `User.id` có thể khóa tài khoản của người khác.
+**Never use email to guess the target resource ID.** Emails change, get recycled, or collide across systems. A deactivate request aimed at the wrong `User.id` can lock someone else's account.
 
-### 2.3. Ví dụ User resource
+### 2.3. Example User Resource
 
 ```json
 {
@@ -112,13 +112,13 @@ Nếu hệ thống không hỗ trợ `active` hoặc không thực thi hành vi 
 }
 ```
 
-Dữ liệu trên là **minh họa**, không phải object thật hoặc contract bắt buộc của nhà cung cấp. `externalId` chỉ đáng tin cho correlation nếu provisioning client đã quản lý mapping đó nhất quán. `meta.version` là giá trị giả định và không phải mọi server đều hỗ trợ version.
+The data above is **illustrative**, not a real object or mandatory vendor contract. `externalId` is trustworthy for correlation only if the provisioning client manages that mapping consistently. `meta.version` is a synthetic value, and not all servers support versioning.
 
-## 3. Cách deactivate bằng SCIM PATCH
+## 3. How to Deactivate Using SCIM PATCH
 
-**PATCH** phù hợp khi muốn thay đổi một số thuộc tính của resource mà không cần gửi lại toàn bộ User. SCIM PATCH có media type `application/scim+json` và schema dành cho thông điệp PatchOp.
+**PATCH** fits when modifying select attributes of a resource without resending the entire User. SCIM PATCH uses the `application/scim+json` media type and the PatchOp message schema.
 
-### 3.1. Yêu cầu cập nhật `active=false`
+### 3.1. Request to Update `active=false`
 
 ```http
 PATCH /scim/v2/Users/scim-user-8021 HTTP/1.1
@@ -141,21 +141,21 @@ Accept: application/scim+json
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `PATCH /Users/{id}` nhắm tới đúng User resource.
-- `schemas` khai báo loại thông điệp SCIM PatchOp, **không phải schema User**.
-- `Operations` chứa phép `replace` cho đường dẫn thuộc tính `active`.
-- `false` phải là **Boolean JSON**, không phải chuỗi `"false"`.
-- Credential trong `Authorization` phải được bảo vệ và giới hạn quyền; ví dụ dùng `<redacted>` để không đưa secret vào tài liệu.
+- `PATCH /Users/{id}` targets the exact User resource.
+- `schemas` declares the SCIM PatchOp message type, **not the User schema**.
+- `Operations` contains a `replace` operation for the `active` attribute path.
+- `false` must be a **JSON Boolean**, not the string `"false"`.
+- The credential in `Authorization` must be protected and least-privileged; the example uses `<redacted>` to avoid putting secrets in docs.
 
-Không có body `{"operation":"DEACTIVATE"}` được SCIM 2.0 định nghĩa sẵn cho mục đích này. Các API của nhà cung cấp có thể có extension riêng nhưng cần phân biệt với chuẩn chung.
+There is no built-in SCIM 2.0 body like `{"operation":"DEACTIVATE"}` defined for this purpose. Vendor APIs may offer proprietary extensions, which must be distinguished from the common standard.
 
-### 3.2. Phản hồi API và readback
+### 3.2. API Response and Readback
 
-Nếu PATCH được hỗ trợ và xử lý thành công, service provider có thể trả resource đã cập nhật hoặc phản hồi thành công không có body theo giao thức/triển khai tương ứng. **Không được mặc định response 2xx là bằng chứng mọi quyền truy cập đã bị thu hồi**.
+If PATCH is supported and processed successfully, the service provider may return the updated resource or a bodyless success status per protocol/implementation. **Never assume a 2xx response proves all access has been revoked.**
 
-Ví dụ đọc lại:
+Readback example:
 
 ```http
 GET /scim/v2/Users/scim-user-8021 HTTP/1.1
@@ -164,7 +164,7 @@ Authorization: Bearer <redacted>
 Accept: application/scim+json
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 ```json
 {
@@ -182,11 +182,11 @@ Kết quả minh họa:
 }
 ```
 
-**Đọc lại `active=false`** giúp xác nhận trạng thái resource. Để xác nhận **không còn truy cập thực tế**, vẫn cần kiểm tra app-local account/session/token hoặc quyền API theo kiến trúc ứng dụng.
+**Reading back `active=false`** confirms resource state. To confirm **zero effective access**, still check app-local accounts/sessions/tokens or API permissions per application architecture.
 
-### 3.3. Dùng `If-Match` khi cần kiểm soát cập nhật đồng thời
+### 3.3. Using `If-Match` for Concurrent Update Control
 
-Nếu service provider hỗ trợ entity tag (ETag), connector có thể sử dụng cơ chế điều kiện để giảm nguy cơ ghi đè trạng thái từ một snapshot cũ:
+If the service provider supports entity tags (ETags), the connector can use conditional requests to reduce the risk of overwriting state from a stale snapshot:
 
 ```http
 PATCH /scim/v2/Users/scim-user-8021 HTTP/1.1
@@ -209,15 +209,15 @@ If-Match: W/"v12"
 }
 ```
 
-`If-Match` chỉ có tác dụng khi server hỗ trợ và thực thi kiểm tra phiên bản đúng. Nếu phiên bản không khớp, ứng dụng có thể từ chối request bằng **HTTP 412 Precondition Failed**. Khi đó nên đọc lại resource, kiểm tra nguồn lifecycle mới nhất rồi quyết định retry theo policy.
+`If-Match` works only when the server supports and properly enforces version checks. If the version mismatches, the app may reject the request with **HTTP 412 Precondition Failed**. Re-read the resource, check the latest lifecycle source, and decide retry per policy.
 
-**Không tự bỏ `If-Match` để ép ghi thành công** khi có xung đột thực sự. Trước khi retry phải phân biệt thay đổi hợp lệ của hệ thống khác với sự kiện cũ đang cố ghi đè trạng thái mới.
+**Never drop `If-Match` to force a write** on a genuine conflict. Before retrying, distinguish a valid change from another system from an old event trying to overwrite newer state.
 
-## 4. Có thể deactivate bằng PUT không?
+## 4. Can You Deactivate Using PUT?
 
-SCIM Protocol cũng hỗ trợ **PUT** để cập nhật resource. Tuy nhiên, **PUT có ngữ nghĩa thay thế resource** và cần cẩn trọng với các attribute chưa được đưa vào payload, schema bắt buộc, thuộc tính chỉ đọc, extension và ngữ nghĩa của service provider.
+The SCIM Protocol also supports **PUT** to update a resource. However, **PUT carries resource-replacement semantics** and requires care with omitted attributes, required schemas, read-only attributes, extensions, and service provider rules.
 
-Ví dụ cấu trúc minh họa (không được gửi ngay vào production):
+Illustrative structural example (do not send directly to production):
 
 ```http
 PUT /scim/v2/Users/scim-user-8021 HTTP/1.1
@@ -240,22 +240,22 @@ If-Match: W/"v12"
 }
 ```
 
-**Cảnh báo:** payload trên chỉ để minh họa định dạng. Trong triển khai thật, không tự gửi một resource rút gọn bằng PUT nếu chưa hiểu các thuộc tính khác (email, phone, extension, role, enterprise schema) sẽ được giữ, thay hoặc xóa thế nào. Cần lấy resource hiện tại, giữ các trường phải bảo toàn và tuân thủ schema/mutability của đích.
+**Warning:** the payload above only illustrates format. In real deployments, never blindly send an abbreviated resource via PUT without knowing how other attributes (email, phone, extensions, roles, enterprise schema) will be preserved, replaced, or deleted. Fetch the current resource, preserve fields that must stay intact, and adhere to target schema/mutability.
 
-| Tiêu chí | PATCH | PUT |
+| Criterion | PATCH | PUT |
 |---|---|---|
-| Phạm vi thay đổi | Chỉ đường dẫn/thuộc tính được chỉ định | Thay thế/cập nhật resource theo semantics của PUT |
-| Với deactivate | Thường rõ ràng: thay `active` | Cần giữ các thuộc tính khác đúng yêu cầu |
-| Nguy cơ ghi đè trường không liên quan | Thấp hơn nếu implementation đúng | Cao hơn nếu gửi resource thiếu dữ liệu |
-| Hỗ trợ | Phải kiểm tra SCIM service provider | Phải kiểm tra SCIM service provider |
-| Concurrency | Có thể kết hợp `If-Match` nếu hỗ trợ | Có thể kết hợp `If-Match` nếu hỗ trợ |
-| Readback | Luôn quan trọng | Luôn quan trọng |
+| Scope of change | Only specified paths/attributes | Replaces/updates resource per PUT semantics |
+| For deactivate | Usually clear: replace `active` | Must keep all other required attributes accurately |
+| Risk of overwriting unrelated fields | Lower when properly implemented | Higher if sending an incomplete resource |
+| Support | Must verify SCIM service provider | Must verify SCIM service provider |
+| Concurrency | Can combine with `If-Match` if supported | Can combine with `If-Match` if supported |
+| Readback | Always critical | Always critical |
 
-**Ưu tiên PATCH để sửa một thuộc tính nếu service provider hỗ trợ đúng.** Không chuyển từ PATCH lỗi sang PUT mù chỉ nhằm đạt phản hồi 2xx.
+**Prefer PATCH to change a single attribute if properly supported by the service provider.** Do not switch from a failing PATCH to a blind PUT merely to get a 2xx response.
 
-## 5. Deactivate, Delete và Remove Membership khác nhau
+## 5. Deactivate, Delete, and Remove Membership Differ
 
-### 5.1. `active=false` không phải DELETE
+### 5.1. `active=false` Is Not DELETE
 
 ```http
 DELETE /scim/v2/Users/scim-user-8021 HTTP/1.1
@@ -263,53 +263,53 @@ Host: provision.example.org
 Authorization: Bearer <redacted>
 ```
 
-Đây là ví dụ **DELETE User resource**, không phải phương thức deactivate. Nếu ứng dụng xử lý DELETE bằng xóa cứng, xóa mềm hoặc quy tắc sản phẩm riêng, tác động lên dữ liệu và lịch sử có thể lớn hơn nhiều.
+This is an example **DELETE User resource**, not a deactivation method. If the app handles DELETE via hard delete, soft delete, or custom product rules, the impact on data and history can be far greater.
 
-Một chính sách Leaver có thể quy định:
+A Leaver policy may specify:
 
-1. Disable account để chặn truy cập đúng mốc.
-2. Thu hồi session, credential và quyền độc lập.
-3. Bàn giao dữ liệu/tài nguyên nghiệp vụ hợp lệ.
-4. Thực hiện retention/legal hold.
-5. Xóa/ẩn danh resource sau thời hạn hoặc sự kiện được phê duyệt, nếu cần.
+1. Disable the account to cut off access on time.
+2. Revoke sessions, credentials, and standalone permissions.
+3. Transfer valid business data/resources.
+4. Enforce retention/legal hold.
+5. Delete/anonymize the resource after the retention window or approved event, if needed.
 
-Không dùng DELETE thay cho deactivate khi chưa được owner dữ liệu, ứng dụng và chính sách retention cho phép.
+Never substitute DELETE for deactivate without approval from data owners, application owners, and retention policies.
 
-### 5.2. Group membership có thể còn sau deactivate
+### 5.2. Group Memberships May Persist After Deactivation
 
-Một `User.active=false` có thể vẫn là member của các Group tại ứng dụng. Điều đó có thể hợp lệ nếu app giữ membership để audit, **nhưng rủi ro xuất hiện khi account được re-enable**.
+A `User.active=false` user may remain a member of Groups inside the app. That can be acceptable if the app retains memberships for auditing, **yet risk emerges if the account is re-enabled**.
 
-Ví dụ:
+Example:
 
 ```text
 User: scim-user-8021
 active: false
 
-Group memberships còn được lưu:
+Retained group memberships:
   - finance-readers
   - expense-approvers
   - legacy-report-exporters
 ```
 
-Nếu rehire workflow đổi lại `active=true` mà không đánh giá nhóm, những role nhạy cảm có thể hoạt động trở lại. Do đó IAM phải có chính sách riêng về **gỡ group/role/entitlement khi Leaver và recertification trước khi khôi phục**.
+If a rehire workflow flips `active=true` without reviewing groups, sensitive roles can reactivate immediately. IAM must therefore enforce explicit policies for **removing groups/roles/entitlements on Leaver and recertifying before restoration**.
 
-### 5.3. Phân biệt direct và inherited access
+### 5.3. Distinguishing Direct and Inherited Access
 
-Một account có thể nhận quyền từ:
+An account can obtain permissions from:
 
 - SCIM `Group.members`;
-- group đồng bộ từ IdP/directory;
-- role được gán trực tiếp tại ứng dụng;
-- ACL cho tài nguyên hoặc dự án cụ thể;
-- nhóm lồng nhau nếu app hỗ trợ;
-- personal API token hoặc service credential;
-- local/admin account riêng với ID khác.
+- groups synced from IdP/directory;
+- roles directly assigned inside the application;
+- ACLs on specific resources or projects;
+- nested groups if supported by the app;
+- personal API tokens or service credentials;
+- separate local/admin accounts with different IDs.
 
-Không được xem danh sách `Group.members` là danh mục đầy đủ của mọi quyền. **Deprovisioning cần kiểm tra effective access** tại từng lớp liên quan.
+Never treat `Group.members` as the exhaustive inventory of all access. **Deprovisioning must inspect effective access** at each relevant layer.
 
-## 6. Deactivate trong kiến trúc IdP, SSO và SCIM
+## 6. Deactivate in IdP, SSO, and SCIM Architecture
 
-IdP thường chịu trách nhiệm xác thực; SCIM client đồng bộ trạng thái account đến ứng dụng; SP/RP hoặc ứng dụng đích quyết định thực thi quyền.
+The IdP typically handles authentication; the SCIM client syncs account state to apps; the SP/RP or target app enforces authorization.
 
 ```mermaid
 flowchart LR
@@ -318,7 +318,7 @@ flowchart LR
     IDP["IdP / Directory<br/>disable account, revoke session"]
     SCIM["SCIM Client / Connector"]
     APP["SCIM Service Provider<br/>User.active=false"]
-    API["App-local login / API<br/>session, token, role"]
+    API["App-local login / API<br/>sessions, tokens, roles"]
     AUD["Audit / Reconciliation"]
     HR --> IAM
     IAM --> IDP
@@ -332,104 +332,104 @@ flowchart LR
     API --> AUD
 ```
 
-### 6.1. Disable IdP account không tự deactivate mọi app User
+### 6.1. Disabling an IdP Account Does Not Auto-Deactivate Every App User
 
-Một tổ chức có thể vô hiệu account ở IdP, nhưng ứng dụng SaaS vẫn giữ `User.active=true` vì:
+An organization may disable an IdP account while a SaaS app retains `User.active=true` because:
 
-- Connector SCIM chưa chạy hoặc thất bại.
-- Chỉ dùng SAML/OIDC SSO mà không có SCIM.
-- App có local login độc lập.
-- Mapping `identityId → User.id` bị sai.
-- Một tenant chưa được tích hợp.
-- App không dùng trạng thái IdP để chặn session đã tạo.
+- The SCIM connector has not run or failed.
+- Only SAML/OIDC SSO is configured without SCIM.
+- The app allows standalone local login.
+- The `identityId → User.id` mapping was wrong.
+- A tenant was never integrated.
+- The app does not use IdP status to terminate existing sessions.
 
-Vì thế, một Leaver workflow thường phải **disable IdP và deactivation ở ứng dụng đích**, cùng những đường truy cập ngoài hai hệ thống đó.
+Therefore, a Leaver workflow normally requires **disabling the IdP account and deactivating at the target app**, plus addressing paths outside both systems.
 
-### 6.2. Deactivate SCIM User không tự vô hiệu mọi token/session
+### 6.2. Deactivating a SCIM User Does Not Auto-Invalidate All Tokens/Sessions
 
-Một ứng dụng có thể vẫn chấp nhận:
+An application may continue honoring:
 
-- Cookie phiên ứng dụng tạo trước khi `active` đổi.
-- Access token tự xác minh bằng chữ ký đến khi `exp`.
-- Refresh token nếu issuer chưa revoke.
-- Personal access token độc lập với User.active.
-- Tài khoản local hoặc account đặc quyền riêng.
-- Credential hoặc API key được lưu ở dịch vụ khác.
+- App session cookies created before `active` changed.
+- Self-contained signature-verified access tokens until `exp`.
+- Refresh tokens if the issuer has not revoked them.
+- Personal access tokens independent of `User.active`.
+- Separate local accounts or privileged accounts.
+- Credentials or API keys stored in another service.
 
-Nếu ứng dụng kiểm tra `active` trực tiếp trong mỗi request thì tác động có thể nhanh hơn. Nếu chỉ kiểm tra khi login, session cũ có thể tiếp tục cho truy cập. **Hành vi phải kiểm chứng dựa trên ứng dụng thực tế**, không suy từ SCIM response.
+If an app checks `active` on every request, the effect is faster. If checked only at login, old sessions continue working. **Verify actual behavior in the target application**, never infer it from the SCIM response.
 
-### 6.3. SSO không phải SCIM
+### 6.3. SSO Is Not SCIM
 
-| Thành phần | Nhiệm vụ | Không tự bảo đảm |
+| Component | Responsibility | Does Not Guarantee by Itself |
 |---|---|---|
-| **IdP** | Xác thực và quản lý credential/session tại IdP | Account SaaS đã deactivate |
-| **SAML/OIDC SSO** | Truyền kết quả xác thực tới SP/RP | Xóa app-local session, gỡ entitlement |
-| **SCIM** | Tạo/cập nhật User và Group ở đích | Authentication, MFA recovery, token revocation |
-| **RBAC/ABAC** | Quyết định quyền thực tế theo role/attribute/context | Provisioning/disable User đã thành công |
-| **PAM** | Quản trị quyền/session đặc biệt | Account thường bao phủ mọi account admin |
-| **App-local API** | Quản lý token, role, session và dữ liệu riêng | Tự đồng bộ về IAM nếu không tích hợp |
+| **IdP** | Authentication and credential/session management at IdP | SaaS accounts deactivated |
+| **SAML/OIDC SSO** | Passes authentication result to SP/RP | Clearing app-local sessions, removing entitlements |
+| **SCIM** | Creates/updates Users and Groups at target | Authentication, MFA recovery, token revocation |
+| **RBAC/ABAC** | Enforces effective permissions by role/attribute/context | User provisioning/disabling succeeded |
+| **PAM** | Governs privileged access/sessions | Regular accounts cover all admin accounts |
+| **App-local API** | Manages app-specific tokens, roles, sessions, and data | Auto-syncing back to IAM without integration |
 
-### 6.4. Revoke theo rủi ro, không chờ timeout tự nhiên khi cần gấp
+### 6.4. Risk-Based Revocation Instead of Waiting for Natural Timeouts
 
-Nếu policy yêu cầu thu hồi nhanh, không thể chỉ gửi `active=false` rồi đợi mọi token hết hạn. Có thể cần ứng dụng hỗ trợ session revocation, token introspection, denylist, logout liên thông hoặc kiểm tra lifecycle/authorization gần thời điểm request.
+If policy requires rapid revocation, you cannot simply send `active=false` and wait for every token to expire. The application may need session revocation, token introspection, denylists, federated logout, or near-request lifecycle/authorization checks.
 
-Không phải mọi ứng dụng hỗ trợ những cơ chế này. Với hệ thống không thể revoke tức thì, cần **ngoại lệ, giới hạn cửa sổ tồn dư, monitoring và biện pháp thay thế** được owner phê duyệt.
+Not every app supports these mechanisms. For systems incapable of instant revocation, document **exceptions, residual window limits, monitoring, and compensating controls** approved by owners.
 
-## 7. Sự kiện JML làm nguồn kích hoạt deactivation
+## 7. JML Events Triggering Deactivation
 
 ### 7.1. Joiner
 
-Trong Joiner, IAM có thể pre-provision User với `active=false` để chuẩn bị dữ liệu trước ngày người mới có quyền sử dụng. Đến mốc bắt đầu, account chỉ được kích hoạt nếu nguồn nhân sự, identity proofing và approval hợp lệ.
+During Joiner, IAM may pre-provision Users with `active=false` to stage data before the start date. At the start timestamp, the account is activated only if HR source, identity proofing, and approvals are valid.
 
-**Không tự biến account pre-provisioned thành active chỉ vì User đã tồn tại.**
+**Never automatically flip pre-provisioned accounts to active merely because the User already exists.**
 
 ### 7.2. Mover
 
-Khi người dùng chuyển vai trò, không phải lúc nào cũng deactivate toàn bộ account. Thường cần tính lại role/group/entitlement:
+When a user changes roles, you do not always deactivate the entire account. Usually you recompute roles/groups/entitlements:
 
-- Gỡ quyền ứng dụng không còn phù hợp.
-- Có thể deactivate một **account chuyên biệt** không còn nhu cầu.
-- Giữ account cơ sở của người vẫn đang active.
-- Không xóa dữ liệu hoặc credential chung nếu gây gián đoạn workflow khác.
-- Đối soát quyền cũ trong app-local role và session.
+- Remove app permissions no longer justified.
+- Possibly deactivate a **specialized account** no longer needed.
+- Keep the baseline account for an active person.
+- Avoid deleting shared data or credentials that break other workflows.
+- Reconcile stale permissions in app-local roles and sessions.
 
-Ví dụ Lan chuyển từ Sales sang Finance: account CRM có thể bị deactivate nếu không còn dùng; account HR Portal vẫn active. Vì vậy quyết định phải ở mức **identity × target account × mục đích**, không chỉ “người đổi phòng ban → active=false mọi nơi”.
+For example, Lan moves from Sales to Finance: the CRM account may be deactivated if unneeded, while the HR Portal stays active. Decisions must happen at the **identity × target account × purpose** level, not “person changed department → active=false everywhere.”
 
 ### 7.3. Leaver
 
-Leaver là sự kiện trọng tâm cho deactivation. HRIS hoặc nguồn quản lý nhà thầu gửi event có thời điểm hiệu lực; IAM phải:
+Leaver is the central deactivation event. HRIS or contractor management emits an event with an effective timestamp; IAM must:
 
-1. Kiểm tra nguồn có thẩm quyền, identity correlation và version.
-2. Xác định toàn bộ account cần xử lý, kể cả app-local và privileged account.
-3. Tính desired state cho từng ứng dụng.
-4. Disable IdP và dùng SCIM/connector để deactivate User ở đích.
-5. Thu hồi Group/role, token/session/credential theo policy.
-6. Readback từ các hệ thống đích, quản lý ngoại lệ.
-7. Bàn giao dữ liệu và retention theo quy trình riêng.
+1. Verify authoritative source, identity correlation, and version.
+2. Identify all accounts to process, including app-local and privileged accounts.
+3. Compute desired state per application.
+4. Disable IdP and use SCIM/connectors to deactivate target Users.
+5. Revoke Groups/roles, tokens/sessions/credentials per policy.
+6. Read back from target systems and manage exceptions.
+7. Handle data handover and retention via separate workflows.
 
-**Không phụ thuộc vào việc người nghỉ đã trả thiết bị vật lý** mới deactivate account nếu mốc cắt quyền đã có hiệu lực.
+**Never wait for physical device return** to deactivate accounts once the access cutoff time takes effect.
 
-### 7.4. Nhà thầu và guest
+### 7.4. Contractors and Guests
 
-Nhà thầu có thể hết hợp đồng nhưng chưa có hồ sơ trong HRIS nhân viên. Nguồn có thẩm quyền có thể là contractor management system hoặc sponsor. Quy trình phải kiểm tra expiry và scope thật, không giữ account active chỉ vì bản ghi HR trống.
+A contractor's agreement may expire without a standard employee HRIS record. The authoritative source may be a contractor management system or sponsor. Workflows must verify real expiration and scope rather than keeping accounts active because an HR table lacks an entry.
 
-Guest được mời qua B2B hoặc identity federation có thể cần quy trình revoke riêng; không tự coi `active=false` tại một User resource là đã vô hiệu tài khoản ở IdP của đối tác.
+Guests invited via B2B or identity federation may need separate revocation flows; never assume `active=false` on one User resource disables the account in the partner's IdP.
 
 ### 7.5. Rehire
 
-Khi một người quay lại tổ chức, cần xác minh:
+When a person returns to the organization, verify:
 
-- Có phải cùng identity theo policy và bằng chứng không?
-- Account cũ đang disabled hay đã xóa?
-- Có session/token/credential cũ còn tồn tại không?
-- Role và Group còn lưu có phù hợp vị trí mới không?
-- Identity proofing/MFA và ngày hiệu lực đã đáp ứng chưa?
+- Is it the exact same identity per policy and evidence?
+- Is the old account disabled or deleted?
+- Do old sessions/tokens/credentials remain?
+- Do retained roles and Groups fit the new position?
+- Are identity proofing/MFA and effective date satisfied?
 
-**Không tự gửi `active=true` dựa vào email hoặc event Joiner cũ mà chưa xét policy hiện tại.** Rehire là một workflow cấp quyền mới, không phải undo mù thao tác deactivate.
+**Never blindly send `active=true` based on email or an old Joiner event without evaluating current policy.** Rehire is a fresh provisioning workflow, not a blind undo of deactivate.
 
-## 8. Ví dụ event và desired state của Leaver
+## 8. Example Leaver Event and Desired State
 
-Ví dụ nguồn HRIS:
+Example HRIS source:
 
 ```json
 {
@@ -443,9 +443,9 @@ Ví dụ nguồn HRIS:
 }
 ```
 
-Đây là **event nghiệp vụ minh họa**, không phải schema chuẩn SCIM. HR gửi thông tin quan hệ nhân sự; IAM tính account mục tiêu theo policy.
+This is an **illustrative business event**, not a standard SCIM schema. HR sends employment relationship data; IAM computes target accounts per policy.
 
-Bản ghi điều phối:
+Orchestration record:
 
 ```json
 {
@@ -463,30 +463,30 @@ Bản ghi điều phối:
 }
 ```
 
-`targetScimUserId` phải đến từ mapping đã được xác minh hoặc discovery/correlation đáng tin. Một trường trạng thái nội bộ `READY_TO_APPLY` **không phải SCIM field**.
+`targetScimUserId` must come from a verified mapping or trusted discovery/correlation. An internal state field like `READY_TO_APPLY` **is not a SCIM field**.
 
-### 8.1. Không đồng nhất thời điểm event và thời điểm hiệu lực
+### 8.1. Do Not Equate Event Time with Effective Time
 
-Một Leaver event có thể được gửi ngày 01/12 nhưng có hiệu lực ngày 15/12. IAM có thể chuẩn bị account inventory và kiểm tra connector trước; việc deactivate account tương tác phải theo **mốc được chính sách phê duyệt**.
+A Leaver event might be submitted on 01/12 with an effective date of 15/12. IAM can stage account inventories and test connectors early; interactive account deactivation must follow **policy-approved timestamps**.
 
-Trường hợp chấm dứt khẩn cấp có thể yêu cầu thu hồi ngay. Nếu ngày kết thúc thay đổi, workflow phải nhận version mới nhất thay vì áp lệnh cũ không còn đúng.
+Urgent terminations may require immediate revocation. If the end date changes, the workflow must adopt the latest version instead of executing outdated commands.
 
-### 8.2. Trạng thái account có thể độc lập với sự tồn tại resource
+### 8.2. Account State Can Be Independent of Resource Existence
 
-Một User `active=false` vẫn có thể được truy vấn trong SCIM và vẫn giữ `id`, `userName`, metadata, dữ liệu cần retention. Vì vậy:
+An `active=false` User can still be queried in SCIM and retain `id`, `userName`, metadata, and retention-bound data. Thus:
 
 ```text
 Resource exists: true
 SCIM User.active: false
 IdP account state: disabled
-Application access: cần kiểm chứng riêng
-Session/token revocation: cần kiểm chứng riêng
-Business data retention: chính sách riêng
+Application access: must verify separately
+Session/token revocation: must verify separately
+Business data retention: separate policy
 ```
 
-Một hệ thống kiểm kê chỉ tìm User active có thể **không thấy User disabled và báo nhầm "missing account"**. Khi reconcile, cần hiểu bộ lọc và dữ liệu thực.
+An inventory job querying only active Users can **miss disabled Users and falsely report "missing account."** Reconciliation must understand filters and actual data.
 
-## 9. Thiết kế workflow deactivate end-to-end
+## 9. Designing an End-to-End Deactivate Workflow
 
 ```mermaid
 sequenceDiagram
@@ -499,68 +499,68 @@ sequenceDiagram
     participant AUD as Audit & Reconciliation
 
     HR->>IAM: Leaver event, personId, version, effectiveAt
-    IAM->>IAM: Correlation và kiểm tra lifecycle mới nhất
-    IAM->>IAM: Tính desired active=false theo target policy
-    IAM->>IDP: Disable account và revoke phiên IdP theo policy
-    IAM->>C: Deactivate task với target User.id
+    IAM->>IAM: Correlate and check latest lifecycle state
+    IAM->>IAM: Compute desired active=false per target policy
+    IAM->>IDP: Disable account and revoke IdP sessions per policy
+    IAM->>C: Deactivate task with target User.id
     C->>SP: PATCH /Users/{id} active=false
-    SP-->>C: HTTP result hoặc lỗi
+    SP-->>C: HTTP result or error
     C-->>IAM: Requested/applied/error
-    IAM->>SP: GET /Users/{id} để readback active
-    SP-->>IAM: User.active=false hoặc trạng thái khác
-    IAM->>APP: Revoke app session/token/role khi hỗ trợ
-    APP-->>IAM: Bằng chứng hoặc exception
-    IAM->>AUD: Account, credential, entitlement, result
+    IAM->>SP: GET /Users/{id} to read back active
+    SP-->>IAM: User.active=false or other status
+    IAM->>APP: Revoke app sessions/tokens/roles when supported
+    APP-->>IAM: Evidence or exception
+    IAM->>AUD: Account, credentials, entitlements, outcome
 ```
 
-Trình tự thật có thể chạy song song để đáp ứng thời hạn thu hồi; sơ đồ chỉ là luồng logic.
+Actual execution may run steps in parallel to meet revocation SLAs; the diagram shows the logical flow.
 
-### 9.1. Các bước triển khai
+### 9.1. Implementation Steps
 
-1. **Nhận event có thẩm quyền:** xác thực nguồn, xử lý event ID, version, effective timestamp và loại nhân sự.
-2. **Correlation:** xác nhận HR person/source ID → identity ID → target User.id trong đúng tenant.
-3. **Đọc actual state:** kiểm tra User tồn tại, trạng thái active, metadata phiên bản và khả năng API.
-4. **Tính desired state:** xác nhận account còn cần active hay phải disabled; tránh dùng trạng thái cũ.
-5. **Thực thi có kiểm soát:** PATCH `active=false` (hoặc phương thức được hỗ trợ đúng).
-6. **Đọc lại:** dùng GET/API đích, có kiểm tra snapshot freshness và eventual consistency.
-7. **Xử lý các đường truy cập khác:** session, refresh/access token, local auth, group, privileged account, credential.
-8. **Đối soát:** actual access phải tương ứng desired access trong phạm vi kiểm chứng.
-9. **Audit:** lưu kết quả, lỗi, correlation ID, owner, deadline và ngoại lệ.
+1. **Receive authoritative event:** authenticate source, process event ID, version, effective timestamp, and worker type.
+2. **Correlation:** resolve HR person/source ID → identity ID → target User.id in the right tenant.
+3. **Read actual state:** check User existence, active status, version metadata, and API capabilities.
+4. **Compute desired state:** confirm whether account should stay active or be disabled; avoid stale states.
+5. **Execute with controls:** PATCH `active=false` (or supported equivalent method).
+6. **Read back:** use GET/target API, checking snapshot freshness and eventual consistency.
+7. **Handle remaining access paths:** sessions, refresh/access tokens, local auth, groups, privileged accounts, credentials.
+8. **Reconcile:** actual access must match desired access within verification scope.
+9. **Audit:** record outcome, errors, correlation ID, owner, deadline, and exceptions.
 
-### 9.2. Trạng thái workflow nên tách lớp
+### 9.2. Separate Workflow States Across Layers
 
-| Trạng thái nội bộ minh họa | Diễn giải |
+| Illustrative Internal State | Interpretation |
 |---|---|
-| `WAITING_EFFECTIVE_TIME` | Chưa đến mốc hiệu lực |
-| `READY_TO_DEACTIVATE` | Đã xác minh policy và mapping |
-| `DEACTIVATE_REQUESTED` | Đã gửi yêu cầu đến connector/server |
-| `PATCH_APPLIED` | Đích báo đã xử lý cập nhật |
-| `SCIM_STATE_VERIFIED` | Readback xác nhận `active=false` |
-| `ACCESS_REVOKE_PENDING` | App session, token hoặc entitlement chưa xong |
-| `ACCESS_REVOKED_VERIFIED` | Đã xác nhận những kênh truy cập trong phạm vi |
-| `RETRYABLE_ERROR` | Timeout/429/5xx hoặc lỗi tạm có thể retry |
-| `CORRELATION_REVIEW` | Không rõ account đích đúng người |
-| `POLICY_REVIEW` | Nguồn JML, thời điểm hoặc ngoại lệ mâu thuẫn |
-| `EXCEPTION_OPEN` | Chưa xử lý đủ, có owner và biện pháp giảm rủi ro |
-| `DEPROVISIONED_VERIFIED` | Hoàn tất các yêu cầu deprovision theo policy |
+| `WAITING_EFFECTIVE_TIME` | Effective time not yet reached |
+| `READY_TO_DEACTIVATE` | Policy and mapping verified |
+| `DEACTIVATE_REQUESTED` | Request dispatched to connector/server |
+| `PATCH_APPLIED` | Target reported processing the update |
+| `SCIM_STATE_VERIFIED` | Readback confirmed `active=false` |
+| `ACCESS_REVOKE_PENDING` | App sessions, tokens, or entitlements incomplete |
+| `ACCESS_REVOKED_VERIFIED` | In-scope access channels verified closed |
+| `RETRYABLE_ERROR` | Timeout/429/5xx or transient retryable failure |
+| `CORRELATION_REVIEW` | Unclear whether target account matches the right person |
+| `POLICY_REVIEW` | Conflicting JML source, timing, or exception |
+| `EXCEPTION_OPEN` | Incomplete handling; has owner and risk mitigation |
+| `DEPROVISIONED_VERIFIED` | All deprovisioning policy requirements satisfied |
 
-Không nên dùng một Boolean `deactivated=true` để che khuất các phần chưa xác minh. **SCIM_STATE_VERIFIED** và **DEPROVISIONED_VERIFIED** là hai tiêu chí khác nhau.
+Never hide unverified parts behind a single Boolean `deactivated=true`. **SCIM_STATE_VERIFIED** and **DEPROVISIONED_VERIFIED** are two distinct criteria.
 
-## 10. Idempotency và xử lý event trùng
+## 10. Idempotency and Duplicate Event Handling
 
-SCIM client có thể gặp các tình huống sau:
+A SCIM client may encounter:
 
-- HR phát lại một Leaver event.
-- Message queue gửi duplicate khi consumer retry.
-- Connector gửi PATCH nhưng timeout trước khi đọc phản hồi.
-- Worker thứ hai cùng lúc xử lý cùng User.
-- App đã bị admin vô hiệu thủ công trước khi IAM chạy.
+- HR re-emitting a Leaver event.
+- Message queues delivering duplicates during consumer retries.
+- Connector sending PATCH and timing out before reading the response.
+- A second worker processing the same User concurrently.
+- An app admin manually disabling the account before IAM runs.
 
-Cập nhật `active=false` nhiều lần thường hướng tới **cùng desired state**, nhưng không nên giả định mọi hiệu ứng phụ hoặc audit của server đều hoàn toàn idempotent. Giải pháp đáng tin là **đọc actual state, so sánh với desired state và chỉ thực thi thay đổi còn cần thiết**, cùng correlation/job ID.
+Updating `active=false` repeatedly generally converges toward **the same desired state**, yet never assume every server side effect or audit log is purely idempotent. A reliable design **reads actual state, compares against desired state, and executes only necessary changes** alongside correlation/job IDs.
 
-### 10.1. Khóa điều phối
+### 10.1. Orchestration Keys
 
-Một khóa logic có thể gồm:
+A logical key may include:
 
 ```text
 identityId
@@ -572,9 +572,9 @@ sourceLifecycleVersion
 desiredStateVersion
 ```
 
-Không nhất thiết đưa tất cả khóa này vào URL SCIM; chúng giúp IAM quản lý công việc, chống duplicate và replay.
+Not all of these keys appear in the SCIM URL; they help IAM manage work, prevent duplicates, and stop replays.
 
-### 10.2. Pseudocode xử lý
+### 10.2. Processing Pseudocode
 
 ```text
 function deactivateTargetAccount(event, target):
@@ -617,39 +617,39 @@ function deactivateTargetAccount(event, target):
     recordAuditAndExceptions()
 ```
 
-Đây là **pseudocode**, không phải implementation sản phẩm. Hệ thống thật cần transaction, concurrency control, phân quyền API, retry backoff, version guard và xử lý trường hợp resource không tồn tại.
+This is **pseudocode**, not a production implementation. Real systems need transactions, concurrency control, API authorization, retry backoff, version guards, and handling for missing resources.
 
-### 10.3. Khi PATCH timeout nhưng đã được xử lý
+### 10.3. When PATCH Times Out After Being Processed
 
-Giả sử request gửi lúc 17:00 và connection timeout sau 10 giây. Không thể kết luận phía server đã xử lý hay chưa.
+Suppose a request goes out at 17:00 and times out after 10 seconds. You cannot conclude whether the server processed it.
 
-Hướng xử lý:
+Handling:
 
-1. Đọc lại User bằng target ID đáng tin.
-2. Nếu `active=false`, xác minh kết quả và tiếp tục revoke quyền/token.
-3. Nếu `active=true` và policy còn hiệu lực, retry theo giới hạn.
-4. Nếu không đọc được, để trạng thái `UNKNOWN/RETRYABLE_ERROR`, không khẳng định thành công.
-5. Không tạo account mới để “sửa” một thao tác deactivate thất bại.
-6. Không bỏ qua event version nếu có cập nhật lifecycle mới hơn.
+1. Re-read the User using the trusted target ID.
+2. If `active=false`, verify the outcome and proceed to revoke permissions/tokens.
+3. If `active=true` and policy still applies, retry within limits.
+4. If unreadable, keep `UNKNOWN/RETRYABLE_ERROR`; never claim success.
+5. Never create a new account to “fix” a failed deactivation.
+6. Never ignore event versions if a newer lifecycle update arrived.
 
-## 11. Lỗi HTTP/SCIM và cách xử lý
+## 11. HTTP/SCIM Errors and Handling
 
-| Phản hồi | Ý nghĩa thường gặp | Hành động phù hợp |
+| Response | Common Meaning | Appropriate Action |
 |---|---|---|
-| **200** với User đã cập nhật | Server trả resource sau thao tác | Kiểm tra nội dung; readback nếu cần xác nhận state |
-| **204** không body | Server xử lý request mà không trả resource | GET lại User để xác nhận |
-| **400** | Request/attribute/patch path không hợp lệ | Kiểm tra schema, body, type Boolean, năng lực server |
-| **401** | Connector chưa xác thực hợp lệ | Kiểm tra credential/token connector, không suy account đã bị vô hiệu |
-| **403** | Connector thiếu quyền hoặc bị từ chối | Escalate quyền/ủy quyền API đúng |
-| **404** | ID resource không tìm thấy trong phạm vi đích | Kiểm tra ID, tenant, soft delete, inventory; không tự coi là deactivated |
-| **409** | Xung đột dữ liệu hoặc uniqueness tùy ngữ cảnh | Đọc lỗi SCIM, kiểm tra mapping/concurrency |
-| **412** | `If-Match`/precondition không còn đúng | Đọc version mới, kiểm tra lifecycle và retry an toàn |
-| **429** | Rate limited | Backoff theo chính sách và `Retry-After` khi có |
-| **5xx / timeout** | Lỗi server/kết nối, kết quả chưa chắc | Retry có giới hạn, readback, theo dõi exception |
+| **200** with updated User | Server returns resource after operation | Inspect payload; readback if needed to confirm state |
+| **204** no body | Server processed request without returning resource | GET User again to confirm |
+| **400** | Invalid request/attribute/patch path | Check schema, body, Boolean type, server capabilities |
+| **401** | Connector lacks valid authentication | Check connector credential/token; do not infer account is disabled |
+| **403** | Connector lacks permission or denied | Escalate API rights/authorization properly |
+| **404** | Resource ID not found in target scope | Check ID, tenant, soft delete, inventory; do not assume deactivated |
+| **409** | Data or uniqueness conflict depending on context | Read SCIM error, check mapping/concurrency |
+| **412** | `If-Match`/precondition no longer matches | Read new version, check lifecycle, retry safely |
+| **429** | Rate limited | Back off per policy and `Retry-After` if present |
+| **5xx / timeout** | Server/network error, uncertain outcome | Bounded retry, readback, track exceptions |
 
-Một số lỗi SCIM có thể mang schema `Error`, `status`, `detail`, `scimType`. Cần bảo vệ nội dung lỗi: không đưa token hoặc dữ liệu cá nhân nhạy cảm vào log/ticket.
+Some SCIM errors carry the `Error` schema, `status`, `detail`, and `scimType`. Protect error contents: never put tokens or sensitive PII into logs or tickets.
 
-### 11.1. Ví dụ SCIM Error
+### 11.1. SCIM Error Example
 
 ```json
 {
@@ -662,105 +662,105 @@ Một số lỗi SCIM có thể mang schema `Error`, `status`, `detail`, `scimTy
 }
 ```
 
-Đây là ví dụ lỗi minh họa, không phải phản hồi bắt buộc từ mọi server. Nếu `active` không thể PATCH, không nên thử sửa `userName` hoặc xóa resource để “đạt deactivation” mà chưa đánh giá chính sách.
+This is an illustrative error example, not a mandatory response from all servers. If `active` cannot be PATCHed, do not try altering `userName` or deleting the resource to “achieve deactivation” without policy evaluation.
 
-### 11.2. 404 không luôn là hoàn tất
+### 11.2. 404 Is Not Always Completion
 
-Nếu User không tồn tại trong đích, có thể là:
+If the User does not exist at the target, possibilities include:
 
-- User đã bị xóa theo policy từ trước.
-- Connector đang truy vấn sai tenant hoặc endpoint.
-- Mapping target User.id bị sai hoặc stale.
-- App vừa di chuyển account sang tenant khác.
-- Resource đang tạm không quan sát được do lỗi hệ thống.
-- User vốn chưa từng được provision.
+- User was previously deleted per policy.
+- Connector is querying the wrong tenant or endpoint.
+- Target User.id mapping is wrong or stale.
+- App recently migrated the account to another tenant.
+- Resource is temporarily unobservable due to a system error.
+- User was never provisioned originally.
 
-Cần so sánh với **desired existence** và lịch sử provisioning. Đối với Leaver, account không tồn tại có thể phù hợp, nhưng chỉ khi có bằng chứng đúng scope và các đường truy cập khác đã được kiểm chứng.
+Compare against **desired existence** and provisioning history. For Leaver, a nonexistent account can be valid, but only with evidence of accurate scope and verification of other access paths.
 
-## 12. Concurrency, version và race condition
+## 12. Concurrency, Versions, and Race Conditions
 
-### 12.1. Sự kiện Joiner cũ đến sau Leaver
+### 12.1. Stale Joiner Arriving After Leaver
 
 ```text
-09:00  Joiner event (version 11) đề nghị active=true.
-11:00  Leaver event (version 12) xác nhận active=false.
-11:01  SCIM PATCH active=false đã được xác minh.
-11:02  Worker cũ retry Joiner version 11.
+09:00  Joiner event (version 11) proposes active=true.
+11:00  Leaver event (version 12) confirms active=false.
+11:01  SCIM PATCH active=false verified.
+11:02  Old worker retries Joiner version 11.
 ```
 
-Nếu không kiểm tra version/lifecycle mới nhất, worker cũ có thể gửi `active=true` và **kích hoạt lại quyền trái chính sách**.
+Without checking the latest version/lifecycle, the old worker can send `active=true` and **reactivate permissions against policy**.
 
-Cách phòng ngừa:
+Prevention:
 
-- So sánh source version hoặc cơ chế thứ tự sự kiện đáng tin.
-- Tính lại desired state từ nguồn mới nhất trước mỗi write.
-- Ngăn event cũ thay thế quyết định mới.
-- Dùng khóa/transaction và idempotency phù hợp.
-- Kiểm tra callback async không được ghi đè trạng thái cuối mới hơn.
-- Đối soát các account Leaver vẫn còn active.
+- Compare source versions or rely on dependable event ordering.
+- Recompute desired state from the latest source before every write.
+- Block stale events from superseding newer decisions.
+- Use appropriate locking/transactions and idempotency.
+- Ensure async callbacks cannot overwrite newer final state.
+- Reconcile Leaver accounts that remain active.
 
-### 12.2. Mover đổi quyền trong lúc Leaver đang xử lý
+### 12.2. Mover Changing Permissions While Leaver Runs
 
-Một người có thể có thay đổi phòng ban ngay trước khi hợp đồng kết thúc. Deactivate account vẫn cần ưu tiên theo trạng thái Leaver có hiệu lực, không thể bị ghi đè bởi job Mover đang bổ sung group.
+Someone might transfer departments right before their contract ends. Account deactivation must take precedence per effective Leaver state, never overridden by a Mover job adding groups.
 
-**Lifecycle guard nên là điều kiện xuyên suốt mọi provisioning workflow**: trước create, activate, add group và re-enable đều phải xác minh identity còn đủ điều kiện.
+**Lifecycle guards should span every provisioning workflow**: before creating, activating, adding groups, or re-enabling, verify the identity still qualifies.
 
-### 12.3. Cập nhật chồng lấn từ admin thủ công
+### 12.3. Overlapping Manual Admin Updates
 
-Nếu admin vừa thay email, group hoặc account state ở app, một PUT gửi payload cũ có thể vô tình ghi đè thay đổi. PATCH `active=false` giúp giảm bề mặt ảnh hưởng, nhưng vẫn cần:
+If an admin just updated email, group, or account status inside the app, a PUT from an old payload can erase those changes. PATCH `active=false` narrows the blast radius, yet you still need:
 
-- Dùng ETag/If-Match nếu hỗ trợ.
-- Readback sau ghi.
-- Audit actor và lý do thay đổi.
-- Quy định ai là source of truth của `active`.
-- Phát hiện drift và sửa quyền ngoài luồng theo policy.
+- ETag/If-Match when supported.
+- Post-write readback.
+- Auditing actor and change reason.
+- Defining who is the source of truth for `active`.
+- Detecting drift and correcting out-of-band permissions per policy.
 
-## 13. Quyền bảo mật của SCIM connector
+## 13. SCIM Connector Security Privileges
 
-Connector thường có khả năng thay đổi nhiều account trong ứng dụng. Nếu credential bị lộ hoặc policy sai, ảnh hưởng có thể rất lớn.
+Connectors typically hold authority to modify many accounts in an application. If credentials leak or policy errs, the impact can be severe.
 
-### 13.1. Các kiểm soát tối thiểu
+### 13.1. Minimum Controls
 
-- Xác thực client với server bằng phương thức được nhà cung cấp hỗ trợ và phê duyệt.
-- Bảo vệ đường truyền bằng TLS và kiểm tra endpoint.
-- Cấp quyền API tối thiểu đủ đọc/cập nhật resource cần quản lý.
-- Quản lý credential/token connector trong secret manager; không hard-code hoặc log.
-- Phân tách môi trường production/test và tenant để tránh xử lý nhầm.
-- Ghi correlation ID giữa event HR → IAM job → request SCIM → trạng thái ứng dụng.
-- Có rate limit, retry backoff, kill switch và kiểm soát bulk operations.
-- Cảnh báo nếu số lượng deactivation tăng đột biến hoặc tác động tới account đặc quyền.
+- Authenticate client to server using a vendor-supported and approved mechanism.
+- Protect transport with TLS and endpoint verification.
+- Grant least-privilege API scopes sufficient to read/update managed resources.
+- Manage connector credentials/tokens in a secret manager; never hard-code or log them.
+- Isolate production/test environments and tenants to avoid cross-wiring.
+- Log correlation IDs connecting HR event → IAM job → SCIM request → app state.
+- Enforce rate limits, retry backoff, kill switches, and bulk operation controls.
+- Alert on sudden spikes in deactivations or impacts on privileged accounts.
 
-### 13.2. Chống khóa nhầm trên diện rộng
+### 13.2. Preventing Widespread Accidental Lockouts
 
-Một lỗi mapping hoặc dữ liệu nguồn có thể khiến IAM gửi hàng loạt `active=false` cho người vẫn đang làm việc.
+A mapping bug or bad source data could cause IAM to dispatch mass `active=false` calls for active workers.
 
-Cần có guardrails theo risk:
+Apply risk-based guardrails:
 
-1. Xác thực danh sách nguồn HR và mốc hiệu lực.
-2. Kiểm tra số lượng account bị ảnh hưởng trước batch lớn.
-3. Phát hiện spike bất thường so với lịch sử.
-4. Có quy trình phê duyệt thay đổi policy diện rộng.
-5. Giới hạn tốc độ/batch và khả năng dừng.
-6. Ghi lại desired/actual state để phân tích và khắc phục.
-7. Không tự đảo trạng thái hàng loạt sau lỗi mà chưa xác nhận chính xác ai còn đủ điều kiện.
+1. Validate HR source lists and effective timestamps.
+2. Check affected account counts before large batches.
+3. Detect abnormal spikes against historical baselines.
+4. Require change-approval workflows for broad policy updates.
+5. Limit batch rates and support pausing.
+6. Record desired/actual state for analysis and recovery.
+7. Never mass-flip states back after an error without verifying exactly who remains eligible.
 
-### 13.3. IdP admin và service account
+### 13.3. IdP Admins and Service Accounts
 
-SCIM deactivation của **human User** không đồng nghĩa phải disable tất cả **service principal/workload identity** mà người đó từng tạo. Dịch vụ có thể còn chạy và có owner đội nhóm khác.
+SCIM deactivation of a **human User** does not mean disabling every **service principal/workload identity** that person ever created. Services may still run under other team owners.
 
-Khi người quản lý workload nghỉ việc:
+When a workload manager leaves:
 
-- Thu hồi quyền quản trị cá nhân.
-- Chuyển service ownership cho đội còn chịu trách nhiệm.
-- Rotate secret/certificate theo mức rủi ro.
-- Kiểm tra dependency trước khi vô hiệu service principal.
-- Ưu tiên managed identity hoặc federation thay cho secret lâu dài khi khả thi.
+- Revoke personal admin rights.
+- Transfer service ownership to an accountable team.
+- Rotate secrets/certificates per risk.
+- Check dependencies before disabling service principals.
+- Prefer managed identities or federation over long-lived secrets when feasible.
 
-Không gửi `active=false` mù lên User resource của service account nếu sản phẩm mô hình hóa non-human identity khác biệt và không có chính sách tương ứng.
+Never blindly send `active=false` to a service account's User resource if the product models non-human identities differently or lacks a corresponding policy.
 
-## 14. Deactivate và RBAC/ABAC
+## 14. Deactivate and RBAC/ABAC
 
-Một hệ thống an toàn nên xét trạng thái account tại điểm authorization chứ không chỉ group trong token.
+A secure system should evaluate account state at the authorization point rather than trusting group claims inside a token alone.
 
 ```text
 ALLOW(principal, action, resource) WHEN
@@ -771,94 +771,94 @@ ALLOW(principal, action, resource) WHEN
     AND request.context.meetsPolicy
 ```
 
-Đây là pseudocode. Một User vẫn còn role `FinanceApprover` trong app nhưng `active=false` phải bị từ chối theo cách ứng dụng thực thi policy. Nếu app không tham chiếu trạng thái active cho các API token cũ, cần cơ chế thu hồi riêng.
+This is pseudocode. A User who still retains role `FinanceApprover` inside an app while `active=false` must be denied per the app's policy enforcement. If the app ignores active status for legacy API tokens, a separate revocation mechanism is mandatory.
 
-### 14.1. Kết hợp ABAC và quyền có thời hạn
+### 14.1. Combining ABAC and Time-Bound Permissions
 
-Ngoài group/role, ứng dụng có thể xét:
+Beyond groups/roles, an application may evaluate:
 
-- `employmentStatus` đã được IAM/HR xác minh.
-- Thời điểm hiệu lực hợp đồng.
-- Tenant/pháp nhân.
-- Resource owner và phạm vi dự án.
-- Thiết bị và MFA assurance.
-- Loại hành động nhạy cảm.
+- IAM/HR-verified `employmentStatus`.
+- Contract effective dates.
+- Tenant/legal entity.
+- Resource owner and project scope.
+- Device and MFA assurance.
+- Sensitivity of the action type.
 - Session/token validity.
 
-**Không lấy thuộc tính lifecycle do client tự gửi** làm căn cứ cấp quyền. Claims và dữ liệu policy cần đến từ nguồn được tin cậy, có kiểm soát độ tươi và cơ chế revoke.
+**Never rely on client-supplied lifecycle attributes** as authorization grounds. Claims and policy data must come from trusted sources with freshness controls and revocation mechanisms.
 
-### 14.2. Least privilege, SoD và privileged access
+### 14.2. Least Privilege, SoD, and Privileged Access
 
-Leaver deactivation nên kích hoạt rà soát:
+Leaver deactivation should trigger reviews of:
 
-- Privileged account riêng trong IdP/PAM.
-- Group có quyền admin hoặc approval.
-- JIT/JEA session đã cấp.
-- Role trực tiếp không quản lý qua SCIM.
-- Khóa VPN/SSH/API và quyền thiết bị.
-- Shared credential mà người nghỉ từng có thể biết.
+- Separate privileged accounts in IdP/PAM.
+- Groups carrying admin or approval rights.
+- Issued JIT/JEA sessions.
+- Direct roles not managed via SCIM.
+- VPN/SSH/API keys and device permissions.
+- Shared credentials the departed person might have known.
 
-Không dùng cùng một SCIM User record làm bằng chứng cho mọi account đặc quyền nếu các hệ thống thực tế quản lý principal riêng.
+Never use one SCIM User record as proof for all privileged accounts when systems manage separate principals.
 
-## 15. Reconciliation: desired state và actual state
+## 15. Reconciliation: Desired State vs. Actual State
 
-Một trạng thái an toàn cần được xác minh bằng **đọc từ hệ thống đích** và, khi khả thi, kiểm tra quyền/phiên thực sự.
+A safe state must be verified by **reading from the target system** and, where feasible, testing actual permissions/sessions.
 
-### 15.1. Ma trận quyết định
+### 15.1. Decision Matrix
 
-| Desired state | Actual SCIM state | Ý nghĩa | Xử lý |
+| Desired State | Actual SCIM State | Meaning | Handling |
 |---|---|---|---|
-| `active=false` | `active=false` | Resource đã về trạng thái mong muốn | Kiểm tra session/token/role liên quan |
-| `active=false` | `active=true` | Deactivation chưa có hiệu lực ở SCIM | Patch/retry hoặc escalation |
-| `active=false` | Không tìm thấy User, inventory đáng tin | Có thể đã bị xóa hoặc chưa provision | Xác minh mapping, account khác và quyền tồn dư |
-| `active=false` | Không đọc được do 401/403/5xx | UNKNOWN | Khắc phục connector, không báo verified |
-| `active=false` | Mapping mơ hồ nhiều account | Rủi ro disable nhầm | Manual review, xử lý đường truy cập chắc chắn xác định |
-| `active=true` | `active=false` | Account có thể bị khóa sai hoặc chưa tới hiệu lực | Kiểm tra policy, approval trước khi re-enable |
-| Leaver đã hiệu lực | App-local token vẫn dùng được | Residual access | Revoke, runtime deny hoặc exception có SLA |
-| `active=false` | `active=false` nhưng Group vẫn chứa User | Tùy retention/policy | Đánh giá group revoke và rủi ro rehire |
+| `active=false` | `active=false` | Resource reached desired state | Check related sessions/tokens/roles |
+| `active=false` | `active=true` | Deactivation not effective in SCIM yet | Patch/retry or escalate |
+| `active=false` | User not found, reliable inventory | May have been deleted or never provisioned | Verify mapping, other accounts, and residual access |
+| `active=false` | Unreadable due to 401/403/5xx | UNKNOWN | Fix connector; do not report verified |
+| `active=false` | Ambiguous mapping across multiple accounts | Risk of wrong disable | Manual review; cut clearly identified access paths |
+| `active=true` | `active=false` | Account wrongly locked or pre-effective | Check policy and approval before re-enabling |
+| Leaver effective | App-local token still works | Residual access | Revoke, runtime deny, or SLA-bound exception |
+| `active=false` | `active=false` yet Group still holds User | Depends on retention/policy | Evaluate group removal and rehire risk |
 
-### 15.2. Các lớp xác minh
+### 15.2. Verification Layers
 
-1. **SCIM_REQUEST_ACCEPTED:** request hợp lệ được server nhận.
-2. **SCIM_STATE_VERIFIED:** resource ở server phản ánh `active=false`.
-3. **APP_ACCESS_REVOKED_VERIFIED:** các đường truy cập ở ứng dụng nằm trong phạm vi đã được kiểm chứng/thu hồi.
-4. **JML_DEPROVISION_VERIFIED:** các account, nhóm, credential, data handover và ngoại lệ được xử lý theo chính sách tổ chức.
+1. **SCIM_REQUEST_ACCEPTED:** valid request received by server.
+2. **SCIM_STATE_VERIFIED:** server resource reflects `active=false`.
+3. **APP_ACCESS_REVOKED_VERIFIED:** in-scope app access paths verified/revoked.
+4. **JML_DEPROVISION_VERIFIED:** accounts, groups, credentials, data handover, and exceptions handled per org policy.
 
-Không dùng trạng thái cấp 1 để thay thế cấp 4. Với hệ thống không hỗ trợ kiểm chứng app-local session, cần ghi rõ **giới hạn bằng chứng** và biện pháp giảm rủi ro.
+Never substitute level 1 for level 4. For systems unable to verify app-local sessions, explicitly document **evidence limits** and risk mitigations.
 
-### 15.3. Reconciliation loop
+### 15.3. Reconciliation Loop
 
 ```mermaid
 flowchart TD
     A["HR / IAM: desired User.active"]
     B["Identity-account correlation"]
-    C["GET /Users/{id} tại SCIM target"]
-    D{"Có bằng chứng actual đầy đủ?"}
+    C["GET /Users/{id} at SCIM target"]
+    D{"Sufficient actual evidence?"}
     E{"actual.active == desired?"}
-    F["PATCH active theo policy"]
+    F["PATCH active per policy"]
     G["GET readback"]
-    H["Xử lý session, token, role, app-local access"]
+    H["Handle sessions, tokens, roles, app-local access"]
     I["Audit + verified/exception"]
     X["UNKNOWN / connector incident"]
     Y["Manual mapping review"]
     A --> B
-    B -->|"Mapping rõ"| C
-    B -->|"Mơ hồ"| Y
+    B -->|"Clear mapping"| C
+    B -->|"Ambiguous"| Y
     C --> D
-    D -->|"Không"| X
-    D -->|"Có"| E
-    E -->|"Có"| H
-    E -->|"Không"| F
+    D -->|"No"| X
+    D -->|"Yes"| E
+    E -->|"Yes"| H
+    E -->|"No"| F
     F --> G
     G --> H
     H --> I
 ```
 
-Đối soát cần phân biệt **snapshot stale**, eventual consistency và truy vấn nhầm tenant. Một GET trả User cũ ngay sau PATCH có thể do sync delay, nhưng phải có thời hạn và retry policy; không chờ vô hạn.
+Reconciliation must distinguish **stale snapshots**, eventual consistency, and querying the wrong tenant. A GET returning the old User right after PATCH may reflect sync lag, but must have a bounded timeout and retry policy—never wait forever.
 
-## 16. Audit và khả năng truy vết
+## 16. Auditing and Traceability
 
-Một bản ghi audit minh họa:
+Illustrative audit record:
 
 ```json
 {
@@ -881,128 +881,128 @@ Một bản ghi audit minh họa:
 }
 ```
 
-Đây là **schema nội bộ minh họa**, không phải cấu trúc chuẩn audit của SCIM. Trong hệ thống thật nên lưu timestamps, actor/service principal, target response metadata, retry count, evidence reference và owner exception.
+This is an **illustrative internal schema**, not a standard SCIM audit format. In real systems, record timestamps, actor/service principal, target response metadata, retry counts, evidence references, and exception owners.
 
-**Không ghi Bearer token, cookie phiên, password, private key, refresh/access token hoặc dữ liệu HR ngoài mục đích tối thiểu vào log.**
+**Never log Bearer tokens, session cookies, passwords, private keys, refresh/access tokens, or HR data beyond minimum purpose.**
 
-### 16.1. Những câu hỏi audit phải trả lời được
+### 16.1. Questions Audits Must Answer
 
-- Ai hoặc hệ thống nào quyết định account phải inactive?
-- Event nguồn nào, phiên bản nào và thời gian hiệu lực?
-- Account User.id nào, ở tenant/hệ thống nào được thay đổi?
-- Client sử dụng quyền gì, job/correlation ID nào?
-- API trả lỗi hay thành công, có retry không?
-- GET readback tại đích trả giá trị gì?
-- Có session/token/role hoặc app-local login chưa thu hồi không?
-- Ai duyệt ngoại lệ và hạn xử lý?
-- Có sự kiện cũ nào cố re-enable User không?
-- Nếu rehire xảy ra, ai phê duyệt kích hoạt và quyền mới?
+- Who or which system decided the account must be inactive?
+- Which source event, version, and effective timestamp triggered it?
+- Which `User.id` in which tenant/system was modified?
+- What permissions and job/correlation ID did the client use?
+- Did the API return an error or success, and were there retries?
+- What value did target GET readback return?
+- Are any sessions/tokens/roles or app-local logins unrevoked?
+- Who approved exceptions and what are the deadlines?
+- Did any stale event attempt to re-enable the User?
+- If rehire occurred, who approved activation and new permissions?
 
-Audit phải tách **lệnh được gửi**, **trạng thái resource** và **quyền truy cập thực tế**.
+Audits must separate **dispatched command**, **resource state**, and **effective access**.
 
-## 17. Chỉ số vận hành deactivation
+## 17. Deactivation Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **SCIM deactivation request count** | Lượng yêu cầu vô hiệu theo target và khoảng thời gian |
-| **SCIM readback success rate** | Tỷ lệ request có readback `active=false` đúng |
-| **Deactivation latency** | Từ mốc policy hiệu lực tới khi SCIM state được xác minh |
-| **Leaver end-to-end revocation latency** | Từ mốc Leaver tới khi quyền truy cập ở đích được xử lý |
-| **Stale active account count** | Account Leaver còn `active=true` |
-| **Connector error rate** | Tỷ lệ 401/403/404/412/429/5xx theo nguyên nhân |
-| **Retry and timeout rate** | Trạng thái không chắc chắn cần đọc lại/retry |
-| **Correlation ambiguity rate** | User mapping mơ hồ, nguy cơ disable nhầm |
-| **Unexpected reactivation count** | Account bị re-enable trái policy sau deactivation |
-| **Local session residual count** | Phiên/token còn hiệu lực ngoài desired state |
-| **Deprovision exception age** | Thời gian các sai lệch còn mở |
-| **App capability coverage** | Phần ứng dụng hỗ trợ SCIM active và kiểm chứng quyền thực tế |
+| **SCIM deactivation request count** | Volume of deactivation requests by target and time window |
+| **SCIM readback success rate** | Rate of requests with accurate `active=false` readback |
+| **Deactivation latency** | From policy effective time until SCIM state is verified |
+| **Leaver end-to-end revocation latency** | From Leaver cutoff until target access is handled |
+| **Stale active account count** | Leaver accounts still `active=true` |
+| **Connector error rate** | Rate of 401/403/404/412/429/5xx by root cause |
+| **Retry and timeout rate** | Uncertain states requiring re-reads/retries |
+| **Correlation ambiguity rate** | Ambiguous user mappings risking wrong deactivation |
+| **Unexpected reactivation count** | Accounts re-enabled against policy after deactivation |
+| **Local session residual count** | Sessions/tokens remaining valid outside desired state |
+| **Deprovision exception age** | Duration open discrepancies remain unresolved |
+| **App capability coverage** | Share of apps supporting SCIM active and actual access checks |
 
-KPI cần xác định **mẫu số, mốc thời gian, phạm vi app, cửa sổ đồng bộ, trạng thái verified và giới hạn telemetry**. Một hệ thống có 100% PATCH 2xx nhưng token còn hoạt động sau Leaver không được coi là đã kiểm soát hết residual access.
+KPIs must define **denominators, time boundaries, app scope, sync windows, verified states, and telemetry limits**. A system showing 100% 2xx PATCHes while tokens still work after Leaver has not controlled residual access.
 
-### 17.1. Cảnh báo ưu tiên
+### 17.1. Priority Alerts
 
-- HR đã Leaver nhưng SCIM User còn active quá SLA.
-- `active=false` đã xác minh nhưng ứng dụng vẫn chấp nhận session/token đáng lẽ bị chặn.
-- Một account Leaver chuyển từ `active=false` về `true` không có event được ủy quyền.
-- Connector có lỗi 401/403 hàng loạt dẫn đến bỏ sót deactivation.
-- Nhiều user bị deactivate bất thường do thay đổi policy/mapping.
-- Một target tenant không được xử lý trong batch Leaver.
-- HTTP 412 xuất hiện lặp lại vì các workflow ghi đè nhau.
-- API trả thành công nhưng readback không hội tụ quá thời hạn cho phép.
+- HR marked Leaver yet SCIM User remains active beyond SLA.
+- `active=false` verified yet the app still accepts sessions/tokens that should be blocked.
+- A Leaver account flips from `active=false` back to `true` without an authorized event.
+- Connector suffers mass 401/403 errors causing missed deactivations.
+- Unusually many users deactivated due to policy/mapping changes.
+- A target tenant was skipped during a Leaver batch.
+- Repeated HTTP 412 errors from workflows overwriting each other.
+- API returns success yet readback fails to converge within SLA.
 
-Mọi cảnh báo cần được gắn severity, owner, case ID và runbook; không tự tạo vòng lặp PATCH vô hạn khi nguyên nhân là policy sai.
+Every alert must carry severity, owner, case ID, and runbook; never spawn infinite PATCH loops when the root cause is bad policy.
 
-## 18. Tình huống thực hành: SCIM trả thành công nhưng Leaver vẫn truy cập CRM
+## 18. Practical Scenario: SCIM Reports Success Yet Leaver Still Accesses CRM
 
-**Bối cảnh:** Nhân viên Lan nghỉ việc lúc 17:00. HRIS phát Leaver event hợp lệ. IAM disable account IdP, rồi SCIM client gửi PATCH `active=false` đến CRM và nhận HTTP 204. Lúc 17:02, GET SCIM User trả `active=false`.
+**Context:** Employee Lan leaves at 17:00. HRIS emits a valid Leaver event. IAM disables the IdP account, then the SCIM client sends PATCH `active=false` to CRM and receives HTTP 204. At 17:02, GET SCIM User returns `active=false`.
 
-Tuy nhiên, kiểm tra Security phát hiện:
+However, Security discovers:
 
-- Lan vẫn mở CRM qua một app-local session lập trước 17:00.
-- Một personal access token của CRM vẫn gọi API thành công.
-- Group `crm-exporters` vẫn giữ Lan làm member để lưu lịch sử.
-- Một job đồng bộ Joiner cũ có thể gửi `active=true` theo event version thấp hơn.
-- Một account admin riêng của Lan trong CRM chưa có trong mapping IAM.
+- Lan still uses CRM via an app-local session created before 17:00.
+- A CRM personal access token still calls the API successfully.
+- Group `crm-exporters` retains Lan as a member for historical audit.
+- An old Joiner sync job could send `active=true` under a lower event version.
+- A separate CRM admin account for Lan is missing from IAM mappings.
 
-### 18.1. Câu hỏi
+### 18.1. Questions
 
-1. HTTP 204 chứng minh điều gì và chưa chứng minh điều gì?
-2. GET trả `active=false` có đủ để đóng toàn bộ Leaver không?
-3. Cần xử lý app-local session và personal access token như thế nào?
-4. Có nên DELETE User để bảo đảm không còn quyền không?
-5. Group membership còn lưu có thể gây rủi ro gì khi rehire?
-6. Làm sao ngăn job Joiner cũ tự re-enable account?
-7. Account admin riêng cần được tìm và xử lý ra sao?
-8. Audit cần ghi những trạng thái nào để tránh báo cáo sai?
+1. What does HTTP 204 prove, and what does it not prove?
+2. Is GET returning `active=false` enough to close the entire Leaver case?
+3. How should app-local sessions and personal access tokens be handled?
+4. Should the User be DELETED to guarantee zero access?
+5. What risk can retained Group memberships pose on rehire?
+6. How do you stop an old Joiner job from auto-re-enabling the account?
+7. How should the separate admin account be located and handled?
+8. Which states must audit record to avoid misleading reports?
 
-### 18.2. Hướng giải
+### 18.2. Solution Approach
 
-**Bước 1 — Tách hai mức thành công.** HTTP 204 cho thấy request PATCH được server xử lý thành công theo giao thức. GET `active=false` cho biết SCIM resource phản ánh desired administrative status. Cả hai **chưa chứng minh CRM đã chặn mọi session/token**.
+**Step 1 — Separate two levels of success.** HTTP 204 shows the server processed the PATCH request per protocol. GET `active=false` shows the SCIM resource reflects desired administrative status. Neither **proves CRM blocked all sessions/tokens**.
 
-**Bước 2 — Xử lý truy cập còn tồn tại.** App owner cần revoke app-local session và personal access token bằng API/quy trình của CRM. Nếu không thể revoke ngay, phải dùng biện pháp giảm rủi ro, theo dõi và ghi ngoại lệ có SLA.
+**Step 2 — Address remaining access.** The app owner must revoke app-local sessions and personal access tokens via CRM APIs/procedures. If immediate revocation is impossible, apply compensating controls, monitoring, and SLA-bound exceptions.
 
-**Bước 3 — Không dùng DELETE mù.** Việc xóa User có thể ảnh hưởng dữ liệu, audit và ownership. Chỉ DELETE khi chính sách retention/đích cho phép; không dùng như mẹo thay cho session revocation.
+**Step 3 — Avoid blind DELETE.** Deleting the User can impact data, audit, and ownership. Use DELETE only when allowed by retention/target policy, never as a workaround for session revocation.
 
-**Bước 4 — Đánh giá Group còn lưu.** Giữ group vì audit không nhất thiết sai nếu app không cho truy cập, nhưng việc re-enable có thể hồi sinh role cũ. Cần gỡ/review group theo policy và tính lại quyền nếu có rehire.
+**Step 4 — Evaluate retained Groups.** Keeping groups for audit isn't inherently wrong if access is blocked, yet re-enabling could revive old roles. Remove/review groups per policy and recompute permissions on rehire.
 
-**Bước 5 — Guard theo version.** Trước khi gửi bất kỳ PATCH `active=true`, workflow phải kiểm tra source event mới nhất và lifecycle hiện tại. Bỏ qua Joiner version cũ hoặc yêu cầu tái đánh giá.
+**Step 5 — Version guards.** Before sending any PATCH `active=true`, workflows must check the latest source event and current lifecycle state. Discard stale Joiner versions or require re-evaluation.
 
-**Bước 6 — Bổ sung account inventory.** Tìm account admin riêng dựa trên mapping có bằng chứng và xử lý theo PAM/app owner. Không kết luận một `User.id` là toàn bộ principal của Lan.
+**Step 6 — Expand account inventory.** Locate separate admin accounts via evidence-backed mappings and handle through PAM/app owners. Never assume one `User.id` covers all of Lan's principals.
 
-**Bước 7 — Kiểm toán trung thực.** Báo `SCIM_STATE_VERIFIED` nhưng `ACCESS_REVOKE_PENDING` cho đến khi session/token/admin account đã được xác minh thu hồi. Các ngoại lệ còn mở phải có owner và thời hạn.
+**Step 7 — Honest auditing.** Report `SCIM_STATE_VERIFIED` alongside `ACCESS_REVOKE_PENDING` until sessions/tokens/admin accounts are verified revoked. Open exceptions must have owners and deadlines.
 
-### 18.3. Câu hỏi đúng/sai
+### 18.3. True/False Questions
 
-1. “SCIM 2.0 có HTTP method chuẩn tên DEACTIVATE.”
-2. “Cập nhật `User.active=false` qua PATCH là cách phổ biến để biểu diễn deactivation.”
-3. “`false` trong JSON nên gửi dưới dạng chuỗi `"false"`.”
-4. “`/Users/{id}` sử dụng ID resource ở SCIM server đích, không tự dùng email.”
-5. “PUT có thể gây ghi đè thuộc tính khác nếu không kiểm soát toàn bộ resource.”
-6. “HTTP 2xx luôn chứng minh mọi app session và API key đã hết hiệu lực.”
-7. “`active=false` có thể giữ User resource và dữ liệu theo chính sách.”
-8. “SCIM Group membership còn lưu có thể tạo rủi ro khi re-enable.”
-9. “Gỡ một Group là đủ cho mọi Leaver có account đặc quyền riêng.”
-10. “Event Joiner cũ cần được kiểm tra version để không re-enable sau Leaver.”
-11. “HTTP 401/403 chứng minh account ở đích không tồn tại.”
-12. “Sau timeout PATCH, readback giúp phân biệt request đã thực thi hay chưa.”
-13. “Rehire nên khôi phục nguyên mọi role và token cũ.”
-14. “Deactivation ở IdP và SCIM User có thể là hai thao tác cần kiểm chứng riêng.”
-15. “Khi app không hỗ trợ session revoke, cần báo giới hạn và quản lý residual access.”
-16. “If-Match/ETag có thể hỗ trợ kiểm soát cập nhật đồng thời khi server hỗ trợ.”
+1. “SCIM 2.0 has a standard HTTP method named DEACTIVATE.”
+2. “Updating `User.active=false` via PATCH is a common way to express deactivation.”
+3. “`false` in JSON should be sent as the string `"false"`.”
+4. “`/Users/{id}` uses the target SCIM server's resource ID, not blindly email.”
+5. “PUT can overwrite other attributes if you fail to manage the entire resource.”
+6. “HTTP 2xx always proves all app sessions and API keys have expired.”
+7. “`active=false` can retain the User resource and data per policy.”
+8. “Retained SCIM Group memberships can create risk on re-enable.”
+9. “Removing one Group suffices for every Leaver with separate privileged accounts.”
+10. “Old Joiner events must be version-checked so they do not re-enable after Leaver.”
+11. “HTTP 401/403 proves the target account does not exist.”
+12. “After a PATCH timeout, readback helps tell whether the request executed.”
+13. “Rehire should restore all prior roles and tokens intact.”
+14. “Deactivation in the IdP and SCIM User may be two operations requiring separate verification.”
+15. “When an app lacks session revocation, report the limitation and manage residual access.”
+16. “If-Match/ETag can help control concurrent updates when supported by the server.”
 
-**Đáp án:** 1 Sai; 2 Đúng; 3 Sai; 4 Đúng; 5 Đúng; 6 Sai; 7 Đúng; 8 Đúng; 9 Sai; 10 Đúng; 11 Sai; 12 Đúng; 13 Sai; 14 Đúng; 15 Đúng; 16 Đúng.
+**Answers:** 1 False; 2 True; 3 False; 4 True; 5 True; 6 False; 7 True; 8 True; 9 False; 10 True; 11 False; 12 True; 13 False; 14 True; 15 True; 16 True.
 
-## 19. Những nguyên tắc cần ghi nhớ
+## 19. Key Principles to Remember
 
-1. **Deactivate là ý định nghiệp vụ**; SCIM 2.0 thường thực hiện bằng cập nhật `User.active=false`, không có HTTP method riêng tên `DEACTIVATE`.
-2. **PATCH cập nhật riêng thuộc tính** thường thuận lợi cho deactivate; PUT cần kiểm soát đầy đủ tài nguyên và tác dụng lên các trường khác.
-3. **ID chính xác là điều kiện tiên quyết:** `User.id` thuộc SCIM target, `externalId` là client-defined, email không phải mapping đáng tin tuyệt đối.
-4. **Deactivation, DELETE, gỡ Group, revoke token và disable IdP là các việc khác nhau** với bằng chứng hoàn tất riêng.
-5. **SCIM active=false có semantics triển khai phụ thuộc ứng dụng.** Phải kiểm tra login local, session, token và quyền thực tế sau cập nhật.
-6. **Joiner/Mover/Leaver quyết định desired state và mốc hiệu lực**; account pre-provisioned có thể inactive, Mover không nhất thiết deactivate mọi account, Leaver cần xử lý nhanh theo policy.
-7. **Chống stale event và race condition** bằng version guard, idempotency, conditional update khi hỗ trợ và readback.
-8. **Gỡ quyền tồn dư và xử lý account đặc quyền/service credential** không được bỏ qua vì một SCIM User đã disabled.
-9. **Audit ghi rõ request, applied, SCIM state verified và access verified**; không tuyên bố deprovision hoàn tất khi còn exception.
-10. **Rehire cần tính quyền lại**, không tự bật account và phục hồi role/group/credential từ snapshot cũ.
+1. **Deactivate is a business intent**; SCIM 2.0 normally implements it by updating `User.active=false`, with no dedicated HTTP method named `DEACTIVATE`.
+2. **PATCH updating individual attributes** is generally preferable for deactivate; PUT requires full control over the resource and side effects on other fields.
+3. **Accurate IDs are a prerequisite:** `User.id` belongs to the SCIM target, `externalId` is client-defined, and email is not an infallibly reliable mapping.
+4. **Deactivation, DELETE, Group removal, token revocation, and IdP disabling are distinct actions** with separate completion evidence.
+5. **SCIM active=false enforcement semantics depend on the application.** Verify local logins, sessions, tokens, and actual permissions after updating.
+6. **Joiner/Mover/Leaver determine desired state and effective timestamps**; pre-provisioned accounts may stay inactive, Mover does not always deactivate every account, and Leaver demands prompt policy-driven execution.
+7. **Prevent stale events and race conditions** with version guards, idempotency, conditional updates when supported, and readbacks.
+8. **Never skip removing residual access and handling privileged/service credentials** just because a SCIM User is disabled.
+9. **Audits must distinguish requested, applied, SCIM state verified, and access verified**; never declare deprovisioning complete while exceptions remain.
+10. **Rehire requires recomputing permissions**, never blindly flipping the account on and restoring roles/groups/credentials from old snapshots.
 
-Deactivation qua SCIM giúp quản lý vòng đời tài khoản nhất quán giữa **IAM/IGA, IdP và các ứng dụng đích**, nhưng chỉ thực sự bảo vệ tổ chức khi được phối hợp với thu hồi phiên, token, RBAC/ABAC, kiểm toán và kiểm chứng quyền còn hiệu lực. Nhờ đó mô hình **Joiner–Mover–Leaver** có thể giảm account mồ côi và **quyền truy cập tồn dư** mà vẫn bảo toàn dữ liệu cần thiết.
+Deactivation via SCIM enables consistent account lifecycle management across **IAM/IGA, IdPs, and target applications**, yet only genuinely protects the organization when paired with session/token revocation, RBAC/ABAC, auditing, and verification of remaining effective permissions. That way, the **Joiner–Mover–Leaver** model reduces orphan accounts and **residual access** while preserving necessary records.

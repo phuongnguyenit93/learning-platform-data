@@ -1,99 +1,99 @@
 # Data completeness
 
-## 1. Tình huống mở đầu: dữ liệu “thiếu” có thật sự là lỗi?
+## 1. Opening scenario: is "missing" data actually an error?
 
-Một nền tảng học trực tuyến cần phát hành báo cáo **số học viên hoàn thành khóa học theo quý**. Bảng `learners` không có ngày sinh và số điện thoại của nhiều học viên. Bảng `assessment_results` có một số bản ghi chưa có `score` vì bài chưa được chấm. Trong khi đó, báo cáo `completion_summary` có ít dòng hơn số sự kiện `course_completed` đã được phát bởi dịch vụ học tập.
+An online learning platform needs to publish a quarterly report of **learners completing courses**. The `learners` table lacks birth dates and phone numbers for many learners. The `assessment_results` table has some records without `score` because the assignments have not been graded yet. Meanwhile, the `completion_summary` report has fewer rows than the `course_completed` events emitted by the learning service.
 
-Nhóm phát triển nhận ba yêu cầu:
+The development team receives three requests:
 
-1. “Bổ sung tất cả số điện thoại và ngày sinh để hồ sơ đầy đủ 100%”.
-2. “Điền điểm 0 cho mọi `score = NULL` để hết thiếu dữ liệu”.
-3. “Đối soát sự kiện hoàn thành, bảo đảm báo cáo không làm rơi học viên hợp lệ”.
+1. "Backfill all phone numbers and birth dates so profiles are 100% complete."
+2. "Fill score 0 for every `score = NULL` so there is no missing data."
+3. "Reconcile completion events to ensure the report does not drop eligible learners."
 
-Hai yêu cầu đầu có thể **làm tăng rủi ro bảo vệ dữ liệu và làm sai kết quả**. Nếu số điện thoại/ngày sinh không cần cho đăng ký hoặc thống kê, sự vắng mặt của chúng có thể là **minimization đúng**. Nếu bài chưa chấm, điểm chưa tồn tại là trạng thái nghiệp vụ hợp lệ; điền 0 sẽ biến “chưa biết” thành “đã chấm, được 0 điểm”.
+The first two requests can **increase data protection risk and distort results**. If phone numbers/birth dates are unneeded for enrollment or statistics, their absence may reflect **proper minimization**. If an assignment is ungraded, a non-existent score is a valid business state; filling 0 turns "unknown" into "graded with 0 points."
 
-Yêu cầu thứ ba mới trực tiếp chạm tới rủi ro **data completeness**: có đủ các kết quả **đáng lẽ phải có** để báo cáo trung thực không? Một sự kiện có thể bị mất, bị loại sai ở phép lọc, đến muộn, bị nhân đôi, hoặc chưa đủ điều kiện tính hoàn thành. Chỉ đếm số ô `NULL` không thể trả lời.
+Only the third request directly touches **data completeness** risk: are all the results **expected to be present** actually included for a truthful report? An event may have been dropped, wrongly filtered out, delayed, duplicated, or not yet met completion criteria. Simply counting `NULL` cells cannot answer that.
 
-**Data completeness (độ đầy đủ dữ liệu)** là mức độ các bản ghi, trường, quan hệ, sự kiện hoặc khoảng thời gian **được kỳ vọng và cần thiết cho một mục đích xác định** thực sự hiện diện ở dạng có thể sử dụng. “Đầy đủ” luôn cần **tập kỳ vọng, thời điểm đánh giá, trạng thái nghiệp vụ và tiêu chuẩn chấp nhận**.
+**Data completeness** is the degree to which records, fields, relationships, events, or time periods **expected and required for a defined purpose** are actually present in usable form. "Complete" always requires an **expected set, evaluation timestamp, business state, and acceptance criteria**.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, bài **Data completeness** thuộc chương **Accuracy và chất lượng**. Nó hỗ trợ thiết kế chính sách kiểm kê, phân loại và tối thiểu hóa dữ liệu từ xác định mục đích đến kiểm soát chia sẻ, masking, retention, xóa, log, bản sao và dữ liệu kiểm thử trong toàn vòng đời.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, the **Data completeness** lesson belongs to the **Accuracy and quality** chapter. It supports designing policies for inventory, classification, and minimization—from purpose definition to controlling sharing, masking, retention, deletion, logs, copies, and test data across the lifecycle.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **data completeness**, **accuracy**, **validity**, **consistency**, **freshness**, **uniqueness** và **integrity**.
-2. Định nghĩa tập dữ liệu **được kỳ vọng** theo mục đích, điều kiện và thời điểm, thay vì áp yêu cầu “mọi trường đều phải có”.
-3. Nhận biết **missing**, **not applicable**, **not collected intentionally**, **not yet available**, **withheld**, **deleted by policy**, **invalid** và **unknown**.
-4. Tính và diễn giải tỷ lệ đầy đủ của field, record, event, entity, thời kỳ và quan hệ theo mẫu số phù hợp.
-5. Thiết kế **conditional requiredness**, data contracts, quality rules, quality gates và quy trình xử lý dữ liệu đến muộn.
-6. Đối soát pipeline nguồn–đích, CDC/event streams, aggregation, export và lineage mà không nhân bản dữ liệu cá nhân không cần thiết.
-7. Xây SQL, Java/Spring Boot và DataFrame checks có xét trạng thái nghiệp vụ, quyền và kiểm soát truy cập.
-8. Bảo vệ quyền riêng tư khi đo chất lượng, không “chữa thiếu” bằng cưỡng ép thu thêm dữ liệu hoặc tạo giá trị giả.
-9. Lập kế hoạch điều tra, đo lường và kiểm thử completeness đối với báo cáo học tập, dữ liệu hỗ trợ và dữ liệu dẫn xuất.
+1. Distinguish **data completeness**, **accuracy**, **validity**, **consistency**, **freshness**, **uniqueness**, and **integrity**.
+2. Define the **expected dataset** by purpose, conditions, and time, rather than demanding "every field must be populated."
+3. Recognize **missing**, **not applicable**, **not collected intentionally**, **not yet available**, **withheld**, **deleted by policy**, **invalid**, and **unknown**.
+4. Calculate and interpret completeness rates for fields, records, events, entities, periods, and relationships using proper denominators.
+5. Design **conditional requiredness**, data contracts, quality rules, quality gates, and late-arriving data handling.
+6. Reconcile source–target pipelines, CDC/event streams, aggregations, exports, and lineage without duplicating unnecessary personal data.
+7. Build SQL, Java/Spring Boot, and DataFrame checks accounting for business states, permissions, and access control.
+8. Protect privacy when measuring quality, without "curing missingness" by forcing extra collection or fabricating dummy values.
+9. Plan investigation, measurement, and testing of completeness for learning reports, support data, and derived data.
 
-## 2. Data completeness có nghĩa gì trong chất lượng dữ liệu?
+## 2. What does data completeness mean in data quality?
 
-### 2.1. Không đồng nghĩa với các chiều chất lượng khác
+### 2.1. Not synonymous with other quality dimensions
 
-| Chiều chất lượng | Câu hỏi chính | Ví dụ trong nền tảng học tập |
+| Quality dimension | Key question | Example in the learning platform |
 | --- | --- | --- |
-| **Completeness** | Dữ liệu cần có đã hiện diện đủ chưa? | Mọi kết quả cuối kỳ đủ điều kiện đều xuất hiện trong báo cáo? |
-| **Accuracy** | Giá trị có phản ánh sự thật/nguồn có thẩm quyền không? | Điểm 86 có đúng điểm đã chấm? |
-| **Validity** | Giá trị có tuân thủ kiểu, cấu trúc và quy tắc không? | `score` là số hợp lệ trong thang điểm? |
-| **Consistency** | Các bản/nguồn có mâu thuẫn không? | Trạng thái học viên ở dịch vụ báo cáo khớp dịch vụ đào tạo? |
-| **Uniqueness** | Có trùng lặp không? | Một kết quả cuối có bị đếm hai lần do retry? |
-| **Timeliness/Freshness** | Dữ liệu có sẵn đủ kịp thời với thời điểm cần không? | Báo cáo khóa học đã cập nhật các kết quả cuối trước giờ chốt? |
-| **Integrity** | Dữ liệu và quan hệ có được bảo toàn khỏi mất/sửa trái phép không? | Bản ghi không bị thay kết quả hoặc thiếu bản ghi sau truyền? |
-| **Lineage/Traceability** | Có biết nguồn, phép biến đổi và phiên bản không? | Có truy được số tổng hợp về kỳ, nguồn và rule version? |
+| **Completeness** | Is all required data present? | Do all eligible final results appear in the report? |
+| **Accuracy** | Does the value reflect reality or an authoritative source? | Is score 86 the actual graded score? |
+| **Validity** | Does the value conform to type, structure, and rules? | Is `score` a valid number within the grading scale? |
+| **Consistency** | Do records/sources contradict one another? | Does learner status in reporting match the training service? |
+| **Uniqueness** | Are there duplicates? | Was a final result counted twice due to retries? |
+| **Timeliness/Freshness** | Is data available soon enough for when it is needed? | Did the course report update final results before cutoff? |
+| **Integrity** | Are data and relationships protected from unauthorized loss/modification? | Were records altered in score or dropped in transit? |
+| **Lineage/Traceability** | Are source, transformations, and version known? | Can aggregate counts be traced to period, source, and rule version? |
 
-Một trường `score=100` có thể **present** nhưng không **accurate** nếu thực tế là 80. Ngược lại, một số 80 đúng trong nguồn nhưng không đi tới báo cáo sẽ tạo vấn đề **record completeness** ở đích. Một email đúng định dạng không chứng minh địa chỉ tồn tại hoặc đã được phép thu thập.
+A `score=100` field can be **present** yet not **accurate** if the real score is 80. Conversely, a true score of 80 in the source that fails to reach the report creates a **record completeness** problem at the target. A properly formatted email does not prove the address exists or was authorized for collection.
 
-### 2.2. “Đầy đủ theo yêu cầu” thay vì “đầy đủ mọi thứ”
+### 2.2. "Complete per requirements" rather than "everything populated"
 
-Một đơn đăng ký khóa học có thể chỉ cần `account_ref` và `course_id`. Nếu giao dịch thanh toán chỉ dùng phương thức qua nhà cung cấp, ứng dụng có thể chỉ cần `payment_reference` và `payment_status`, không cần thu số thẻ. Một hồ sơ hỗ trợ kỹ thuật có thể cần `ticket_ref` và `safe_error_code`, không cần sao chép request body hoặc mật khẩu.
+A course enrollment form may only need `account_ref` and `course_id`. If payment uses an external provider flow, the app may only need `payment_reference` and `payment_status`, without collecting card numbers. A technical support record may need `ticket_ref` and `safe_error_code`, without copying request bodies or passwords.
 
-Trong những tình huống này, **không có các trường không cần thiết là trạng thái đúng**. Completeness phải được thiết kế cùng **purpose limitation và data minimization**, không dùng KPI “100% số điện thoại” để ép người dùng cung cấp dữ liệu không có căn cứ.
+In these scenarios, **the absence of unnecessary fields is the right state**. Completeness must be designed alongside **purpose limitation and data minimization**, rather than using a "100% phone number coverage" KPI to coerce users into providing unjustified data.
 
-### 2.3. Đơn vị đánh giá có thể khác nhau
+### 2.3. Units of evaluation can differ
 
-Độ đầy đủ có thể được đo ở nhiều cấp:
+Completeness can be measured at multiple levels:
 
-- **Field/attribute:** trường bắt buộc có giá trị thích hợp trên bản ghi đủ điều kiện hay không.
-- **Record:** đối tượng/sự kiện kỳ vọng có bản ghi ở nguồn hoặc đích hay không.
-- **Entity:** bộ thuộc tính cần thiết của một thực thể có đủ cho trạng thái hiện tại không.
-- **Relationship:** liên kết giữa bản ghi có tồn tại khi quy trình yêu cầu không.
-- **Dataset:** tập nguồn/partition/tenant/kỳ dữ liệu có đủ phạm vi đã công bố không.
-- **Pipeline:** các bản ghi hợp lệ từ nguồn có đến đích đúng cửa sổ xử lý không.
-- **Temporal:** có đủ chu kỳ, ngày, giờ hoặc snapshot cần cho mục đích không.
-- **Lineage/governance metadata:** có đủ nguồn, owner, nhãn, version và purpose để sử dụng/chia sẻ an toàn không.
+- **Field/attribute:** whether a required field holds a proper value on eligible records.
+- **Record:** whether an expected object/event has a record at the source or target.
+- **Entity:** whether the required set of attributes for an entity is sufficient for its current state.
+- **Relationship:** whether links between records exist when the workflow requires them.
+- **Dataset:** whether source sets/partitions/tenants/periods cover the declared scope.
+- **Pipeline:** whether valid source records reach the target within the processing window.
+- **Temporal:** whether required cycles, days, hours, or snapshots are present for the purpose.
+- **Lineage/governance metadata:** whether source, owner, label, version, and purpose are sufficient for safe use/sharing.
 
-Không nên cộng các tỷ lệ ở những cấp khác nhau thành một con số chung mà không định nghĩa trọng số và điều kiện.
+Do not combine rates across different levels into a single overall number without defining weights and conditions.
 
-## 3. Trạng thái thiếu dữ liệu: không được quy về một NULL
+## 3. Missingness states: do not collapse everything into a single NULL
 
-### 3.1. Bảng trạng thái và hành động
+### 3.1. State and action table
 
-| Trạng thái | Ý nghĩa | Hướng xử lý có thể phù hợp |
+| State | Meaning | Potentially appropriate handling |
 | --- | --- | --- |
-| `PRESENT` | Có giá trị thuộc trường/phạm vi đang xét | Kiểm tra validity, accuracy riêng |
-| `MISSING_REQUIRED` | Thiếu dữ liệu lẽ ra phải có | Cảnh báo, retry, sửa nguồn, quality gate |
-| `NOT_APPLICABLE` | Field không áp dụng cho bản ghi này | Loại khỏi mẫu số completeness |
-| `NOT_COLLECTED_BY_DESIGN` | Cố ý không thu theo minimization | Không coi là lỗi |
-| `NOT_YET_AVAILABLE` | Chưa đến thời điểm phát sinh | Chờ milestone, không điền giá trị giả |
-| `WITHHELD_BY_POLICY` | Có dữ liệu ở nguồn nhưng consumer không được quyền nhận | Không đòi ép bên nhận thu thêm |
-| `DELETED_BY_POLICY` | Dữ liệu đã xóa do retention/quyền phù hợp | Không tái thu hoặc restore trái phép để đạt chỉ tiêu |
-| `REDACTED/MASKED` | Biểu diễn đã giảm nội dung theo quyền | Đánh giá completeness trên view hợp lệ, không đòi raw |
-| `INVALID` | Có chuỗi/giá trị nhưng không đạt quy tắc | Ghi nhận vấn đề validity; tùy rule có thể xem là unusable |
-| `UNKNOWN` | Chưa xác định đủ nguyên nhân | Phân loại nguyên nhân trước khi sửa |
-| `LOST_IN_TRANSIT` | Nguồn có, đường truyền/đích không có | Đối soát pipeline, replay có kiểm soát |
-| `ARRIVED_LATE` | Đến sau cửa sổ chốt | Quy tắc bổ sung, cập nhật/restate và audit |
+| `PRESENT` | Value exists in the field/scope under review | Check validity and accuracy separately |
+| `MISSING_REQUIRED` | Missing data that ought to be present | Alert, retry, fix at source, quality gate |
+| `NOT_APPLICABLE` | Field does not apply to this record | Exclude from completeness denominator |
+| `NOT_COLLECTED_BY_DESIGN` | Intentionally uncollected per minimization | Do not treat as a defect |
+| `NOT_YET_AVAILABLE` | Occurrence time not yet reached | Wait for milestone, do not fill fake values |
+| `WITHHELD_BY_POLICY` | Data exists at source, but consumer lacks permission | Do not demand recipient collect more |
+| `DELETED_BY_POLICY` | Data deleted per retention/rights appropriately | Do not re-collect or restore unlawfully to meet metrics |
+| `REDACTED/MASKED` | Content-reduced representation per permissions | Evaluate completeness on authorized view, not raw |
+| `INVALID` | String/value present but fails rules | Log validity issue; depending on rule, treat as unusable |
+| `UNKNOWN` | Cause not yet sufficiently determined | Classify cause before fixing |
+| `LOST_IN_TRANSIT` | Present at source, missing in transit/target | Pipeline reconciliation, controlled replay |
+| `ARRIVED_LATE` | Arrived after closing window | Backfill/restate rules and audit |
 
-Không nhất thiết hệ thống phải dùng đúng các enum này; đây là mô hình hỗ trợ học và quản trị. Quan trọng là **không biến các trạng thái khác nhau thành một giá trị mặc định duy nhất**.
+Systems do not necessarily have to use these exact enums; this is a learning and governance model. What matters is **not collapsing distinct states into a single default value**.
 
-### 3.2. Phân biệt NULL, empty, zero và not present
+### 3.2. Distinguish NULL, empty, zero, and not present
 
-Giả sử:
+Suppose:
 
 ```json
 {
@@ -105,114 +105,114 @@ Giả sử:
 }
 ```
 
-- `score = null` có thể hợp lệ vì chưa chấm.
-- `attemptCount = 0` là thông tin **có giá trị**, không phải giá trị thiếu.
-- `feedback = ""` có thể nghĩa là chưa có nhận xét, hoặc vi phạm rule nếu bài đã chấm và feedback bắt buộc.
-- Nếu key `certificateIssuedAt` không tồn tại, có thể vì chưa được cấp chứng chỉ; cần quy tắc rõ thay vì tự coi lỗi.
+- `score = null` may be valid because grading is pending.
+- `attemptCount = 0` is **meaningful information**, not a missing value.
+- `feedback = ""` may mean no comments yet, or a rule violation if graded and feedback is mandatory.
+- If the `certificateIssuedAt` key does not exist, it may be because no certificate has been issued yet; clear rules are needed rather than assuming an error.
 
-**Không làm:** `COALESCE(score, 0)` trong mọi phép tính điểm nếu `NULL` nghĩa là chưa chấm; giá trị 0 thật sẽ không thể phân biệt với chưa có kết quả.
+**Do not:** run `COALESCE(score, 0)` in all score calculations if `NULL` means ungraded; a genuine 0 becomes indistinguishable from no result yet.
 
 ### 3.3. Missing not at random
 
-Dữ liệu thiếu có thể **không ngẫu nhiên**. Ví dụ:
+Missing data can be **non-random**. For example:
 
-- Người học bỏ qua bước khảo sát không bắt buộc.
-- Học viên mạng yếu thường thiếu sự kiện video đã xem.
-- Người dùng từ chối một loại theo dõi có thể không có analytics identifier.
-- Người dùng bị giới hạn quyền truy cập không được gửi thông tin vào BI export.
+- Learners skip optional surveys.
+- Learners on weak networks frequently drop video-watched events.
+- Users opting out of a tracking category lack an analytics identifier.
+- Access-restricted users are excluded from BI exports.
 
-Vì vậy, tính toán từ các bản ghi còn lại có thể bị **selection bias**; không mặc định phần thiếu có cùng phân bố với phần có. Phân tích nguyên nhân thiếu và trách nhiệm dữ liệu là phần quan trọng của completeness.
+Therefore, calculations over remaining records can suffer **selection bias**; never assume missing records share the same distribution as present ones. Analyzing missingness causes and data accountability is a vital part of completeness.
 
-### 3.4. Không lấy tính đầy đủ làm lý do phá quyền
+### 3.4. Do not use completeness as an excuse to bypass permissions
 
-Nếu báo cáo dành cho giảng viên không có email người học vì chính sách field-level access, nhóm reporting không được kết luận “thiếu email, hãy mở quyền SELECT” khi mục đích chỉ là điểm số. Completeness của **authorized view** phải đo trên **contract của view đó**, không so với toàn bộ schema nguồn.
+If an instructor report omits learner emails due to field-level access policy, the reporting team must not conclude "missing email—grant SELECT permission" when the purpose is solely scores. Completeness of an **authorized view** must be measured against **that view's contract**, not compared to the full source schema.
 
-## 4. Định nghĩa mẫu số đúng: những gì thực sự được kỳ vọng
+## 4. Defining the right denominator: what is actually expected
 
-### 4.1. Tỷ lệ đầy đủ theo field
+### 4.1. Field completeness rate
 
-Với một trường `f` trong tập bản ghi đủ điều kiện `E`, định nghĩa:
-
-\[
-C_f = \frac{\#\{r \in E : f(r)\ \text{hiện diện và dùng được theo quy tắc}\}}{\#E}
-\]
-
-Trong đó:
-
-- `E` là tập bản ghi field **phải có** ở trạng thái/mục đích hiện tại.
-- “Hiện diện và dùng được” cần được định nghĩa: `NOT NULL` có thể chưa đủ khi chuỗi rỗng, khoảng trắng hoặc giá trị sentinel bị coi là thiếu.
-- Các bản ghi `NOT_APPLICABLE` hoặc cố ý không thu vì policy phải **được xử lý theo contract**, không tự đưa vào mẫu số như lỗi.
-- Nếu `#E = 0`, tỷ lệ là **not applicable/undefined**, không tự gán 100% hay 0%.
-
-**Ví dụ:** Có 240 bài nộp đã `FINALIZED` và trong đó 235 bài có `score` hợp lệ theo rule. `C_score = 235/240 ≈ 97,92%`. 60 bài đang `PENDING` không nằm trong mẫu số của rule “bài đã chấm phải có điểm”.
-
-### 4.2. Completeness theo record
+For a field `f` across eligible records `E`, define:
 
 \[
-C_{\text{record}}=\frac{\#\text{đơn vị kỳ vọng có bản ghi hợp lệ ở đích}}{\#\text{đơn vị kỳ vọng}}
+C_f = \frac{\#\{r \in E : f(r)\ \text{is present and usable per rules}\}}{\#E}
 \]
 
-Đơn vị cần rõ: học viên, lần nộp, sự kiện unique, chứng chỉ, hay tổ hợp `(tenant, course, term, learner)`. **Đếm số hàng** có thể đánh lừa khi có bản ghi trùng: đích có 100 hàng dù thiếu 10 sự kiện và nhận trùng 10 sự kiện khác.
+Where:
 
-### 4.3. Completeness theo tập thuộc tính bắt buộc
+- `E` is the set of records where the field **must exist** in the current state/purpose.
+- "Present and usable" must be defined: `NOT NULL` may be insufficient when empty strings, whitespace, or sentinel values count as missing.
+- Records that are `NOT_APPLICABLE` or intentionally uncollected per policy must be **handled per contract**, not automatically placed in the denominator as errors.
+- If `#E = 0`, the ratio is **not applicable/undefined**—do not automatically assign 100% or 0%.
 
-Nếu một record có tập field bắt buộc theo trạng thái `R(r)`, có thể đo:
+**Example:** Out of 240 `FINALIZED` submissions, 235 have a valid `score` per rules. `C_score = 235/240 ≈ 97.92%`. The 60 `PENDING` submissions are excluded from the denominator for the rule "graded submissions must have a score."
+
+### 4.2. Record-level completeness
 
 \[
-C_{\text{required fields}} = \frac{\sum_r \#\{f\in R(r):f(r)\text{ dùng được}\}}{\sum_r \#R(r)}
+C_{\text{record}}=\frac{\#\text{expected units with a valid record at target}}{\#\text{expected units}}
 \]
 
-Đây là tỷ lệ **ô yêu cầu** được đáp ứng, không phải tỷ lệ record hoàn chỉnh. Một bản ghi thiếu một field trong mười field có thể được 90% ở mức cell nhưng vẫn **không hợp lệ để phát hành chứng chỉ** nếu field đó là trường then chốt.
+Units must be clear: learner, submission, unique event, certificate, or `(tenant, course, term, learner)` tuple. **Row counts** can mislead when duplicates exist: a target can have 100 rows while missing 10 events and receiving 10 duplicates of others.
 
-### 4.4. Completeness theo kỳ / time window
+### 4.3. Completeness across required attribute sets
 
-Ví dụ hệ thống phát triển báo cáo hằng ngày. Có 30 ngày kỳ vọng, nhưng pipeline không sinh báo cáo cho 2 ngày. `28/30` là tỷ lệ **coverage của các ngày** (nếu mỗi ngày đều phải có output), chưa chứng minh đầy đủ record **bên trong** 28 ngày.
+If a record has a state-dependent set of required fields `R(r)`, one can measure:
 
-### 4.5. Đặt ngưỡng theo tầm quan trọng và nghĩa vụ
+\[
+C_{\text{required fields}} = \frac{\sum_r \#\{f\in R(r):f(r)\text{ is usable}\}}{\sum_r \#R(r)}
+\]
 
-| Dữ liệu | Có thể cần quy tắc chất lượng |
+This is the rate of **required cells** satisfied, not the rate of complete records. A record missing one of ten fields might score 90% at cell level yet remain **invalid for certificate issuance** if that field is critical.
+
+### 4.4. Period / time-window completeness
+
+Suppose a system generates daily reports. Across 30 expected days, the pipeline fails to produce reports for 2 days. `28/30` measures **day coverage** (if every day requires output), without proving record completeness **within** those 28 days.
+
+### 4.5. Set thresholds by criticality and obligations
+
+| Data | Potential quality rule |
 | --- | --- |
-| `certificate_ref` của chứng chỉ đã `ISSUED` | Không thể thiếu đối với record được phép công bố |
-| `score` của bài `FINALIZED` | Phải có theo workflow; thiếu có thể chặn cấp chứng chỉ |
-| Số sự kiện completion cho đối soát cuối kỳ | Ngưỡng theo SLA, cửa sổ trễ, chứng cứ và đối soát |
-| `phone` trong tài khoản học trực tuyến | Có thể hoàn toàn optional nếu không dùng |
-| `birth_date` của học viên | Không được ép thu chỉ để tăng “độ đầy đủ” |
-| `tracking_id` của người không chọn analytics | Không có chủ đích; không coi thiếu theo rule phân tích không được phép |
+| `certificate_ref` of an `ISSUED` certificate | Cannot be missing for records permitted to be published |
+| `score` of a `FINALIZED` submission | Must be present per workflow; absence can block certificate issuance |
+| Completion event count for term-end reconciliation | Thresholds per SLA, lateness window, evidence, and reconciliation |
+| `phone` in an online learning account | Can be completely optional if unused |
+| `birth_date` of a learner | Must not be forced just to increase "completeness" |
+| `tracking_id` of users opting out of analytics | Intentionally absent; not treated as missing under disallowed analytics rules |
 
-Không áp một ngưỡng 100% cho tất cả dữ liệu. Ngược lại, với trạng thái mang hiệu lực pháp lý/nghiệp vụ quan trọng, một field bắt buộc thiếu ở một record cũng có thể chặn hành động cụ thể.
+Do not apply a single 100% threshold to all data. Conversely, for states with significant legal/business effect, even a single missing required field on one record can block a specific action.
 
-## 5. Conditional completeness: bắt buộc khi nào?
+## 5. Conditional completeness: when is it required?
 
-### 5.1. Rule theo state machine
+### 5.1. State-machine-based rules
 
-Một bản ghi kết quả học tập có thể đi qua:
+A learning result record may transition through:
 
 ```mermaid
 flowchart LR
-    D["DRAFT / chưa nộp"] --> S["SUBMITTED"]
+    D["DRAFT / unsubmitted"] --> S["SUBMITTED"]
     S --> G["GRADING"]
     G --> F["FINALIZED"]
-    F --> C["CERTIFIED nếu đủ điều kiện"]
+    F --> C["CERTIFIED if eligible"]
     G --> R["RETURNED_FOR_REVISION"]
     R --> S
 ```
 
-Các yêu cầu field thay đổi theo trạng thái:
+Field requirements change by state:
 
 | Field | `DRAFT` | `SUBMITTED` | `GRADING` | `FINALIZED` | `CERTIFIED` |
 | --- | --- | --- | --- | --- | --- |
-| `learner_ref` | Khi đã tạo record | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc |
-| `submission_ref` | Có thể chưa có | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc |
-| `submitted_at` | Chưa áp dụng | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc |
-| `score` | Chưa áp dụng | Chưa áp dụng | Có thể chưa có | Bắt buộc | Bắt buộc |
-| `finalized_at` | Chưa áp dụng | Chưa áp dụng | Chưa áp dụng | Bắt buộc | Bắt buộc |
-| `certificate_ref` | Chưa áp dụng | Chưa áp dụng | Chưa áp dụng | Có thể chưa có | Bắt buộc |
+| `learner_ref` | Once record created | Required | Required | Required | Required |
+| `submission_ref` | May not exist yet | Required | Required | Required | Required |
+| `submitted_at` | Not applicable | Required | Required | Required | Required |
+| `score` | Not applicable | Not applicable | May not exist yet | Required | Required |
+| `finalized_at` | Not applicable | Not applicable | Not applicable | Required | Required |
+| `certificate_ref` | Not applicable | Not applicable | Not applicable | May not exist yet | Required |
 
-Đây là workflow minh họa. Tổ chức cần định nghĩa trạng thái, trường bắt buộc, ngoại lệ và transition thực tế. Không dùng bảng này để ép thu thông tin cá nhân không liên quan.
+This is an illustrative workflow. Organizations must define actual states, required fields, exceptions, and transitions. Do not use this table to force collection of unrelated personal data.
 
-### 5.2. Required-if thay cho required-always
+### 5.2. Required-if instead of required-always
 
-Rule ví dụ:
+Example rules:
 
 ```text
 IF result.status = FINALIZED
@@ -227,48 +227,48 @@ THEN score IS NOT REQUIRED
 
 IF notification_channel = EMAIL AND delivery_requested = TRUE
 THEN approved_contact_route MUST BE AVAILABLE
-     -- Không nhất thiết gửi email raw cho service caller.
+     -- Not necessarily sending raw email to the service caller.
 ```
 
-“Available” không nhất thiết là có giá trị gốc ở mọi service. Một notification service có thể thực hiện gửi qua `account_ref` mà consumer không được quyền đọc địa chỉ email.
+"Available" does not necessarily mean raw values exist in every service. A notification service can deliver via `account_ref` without the caller being authorized to read the email address.
 
-### 5.3. Rule bắt buộc phải khớp quyền
+### 5.3. Required rules must align with permissions
 
-Nếu chủ thể chỉ được xem bản tổng hợp, họ không được yêu cầu dữ liệu nguồn có thêm identifier để đạt completeness cho report. Rule được áp tại **stage có quyền xử lý** rồi đưa ra kết quả kiểm tra hoặc aggregate an toàn, không chuyển raw PII đến bộ phận không được phép.
+If a principal may only view aggregates, they must not demand source datasets add identifiers to achieve report completeness. Rules are evaluated at a **stage authorized to process**, emitting check results or safe aggregates without transferring raw PII to unauthorized units.
 
-### 5.4. Optional field có thể đầy đủ theo thiết kế
+### 5.4. Optional fields can be complete by design
 
-Một hồ sơ không có `secondaryPhone` khi người dùng không cung cấp có thể hoàn toàn phù hợp. KPI nên đo:
+A profile lacking `secondaryPhone` when the user did not supply one can be entirely compliant. KPIs should measure:
 
-- `optional_field_coverage` nếu có mục đích kinh doanh cụ thể và quyền sử dụng hợp lệ;
-- **không** gọi “chất lượng lỗi 40%” như thể mọi người phải cung cấp thêm dữ liệu.
+- `optional_field_coverage` if there is a specific business purpose and valid usage permission;
+- **never** label it a "40% quality failure" as if everyone ought to supply more data.
 
-Đừng dùng màu đỏ/cảnh báo cưỡng ép trong UI để khiến người dùng tiết lộ trường không cần thiết.
+Do not use coercive red indicators/warnings in UI to pressure users into revealing unnecessary fields.
 
-## 6. Đo completeness mà không làm mất tính đúng
+## 6. Measuring completeness without sacrificing correctness
 
-### 6.1. Missing value khác invalid value
+### 6.1. Missing value differs from invalid value
 
-Ví dụ:
+Examples:
 
-| Giá trị | Missing? | Valid? | Ghi chú |
+| Value | Missing? | Valid? | Notes |
 | --- | --- | --- | --- |
-| `score = NULL` khi `PENDING` | Không theo rule conditional | N/A | Trạng thái hợp lệ |
-| `score = NULL` khi `FINALIZED` | Có | Không đủ để cấp kết quả | Cần điều tra |
-| `score = 0` khi `FINALIZED` | Không | Có thể valid | Không thay 0 bằng NULL |
-| `score = 120` với thang 0–100 | Không | Không | Lỗi validity, có thể xem “unusable” nếu định nghĩa |
-| `email = ""` trong trường optional | Không bắt buộc | Tùy contract | Không ép thu |
-| `course_id = ""` ở bản ghi final | Có thể thiếu theo rule | Không | Chuỗi rỗng không phải ID hợp lệ |
-| `learner_ref = "L-101"` nhưng tham chiếu sai | Present | Có thể sai referential integrity | Đếm present không đủ |
+| `score = NULL` when `PENDING` | No per conditional rule | N/A | Valid state |
+| `score = NULL` when `FINALIZED` | Yes | Insufficient to publish result | Needs investigation |
+| `score = 0` when `FINALIZED` | No | Potentially valid | Do not replace 0 with NULL |
+| `score = 120` on 0–100 scale | No | No | Validity error; may count as "unusable" if defined |
+| `email = ""` in optional field | Not required | Per contract | Do not coerce collection |
+| `course_id = ""` on finalized record | Potentially missing per rule | No | Empty string is not a valid ID |
+| `learner_ref = "L-101"` pointing wrongly | Present | Potentially bad referential integrity | Presence count is insufficient |
 
-Nên báo cáo riêng **missingness** và **invalidity** để không đánh tráo nguyên nhân. Có thể thêm metric “usable completeness” khi định nghĩa rõ gồm cả điều kiện validity.
+Report **missingness** and **invalidity** separately to avoid conflating root causes. A "usable completeness" metric can be added when clearly defined to include validity conditions.
 
-### 6.2. Không thay NULL bằng giá trị nghiệp vụ giả
+### 6.2. Do not replace NULL with fake business values
 
-Các anti-pattern:
+Anti-patterns:
 
 ```sql
--- Sai trong nhiều workflow: biến chưa chấm thành điểm 0.
+-- Wrong in many workflows: turns ungraded into score 0.
 SELECT COALESCE(score, 0) AS score
 FROM assessment_results;
 ```
@@ -279,35 +279,35 @@ if completed_at is missing then completed_at = now()
 if birth_date is missing then birth_date = "2000-01-01"
 ```
 
-Những cách này có thể tăng tỷ lệ `NOT NULL` nhưng **làm giảm accuracy, đánh lừa audit hoặc gây tác động sai tới người học**. Nếu cần default, phải có ngữ nghĩa chính thức và được phê duyệt (ví dụ `attempt_count=0` khi chưa có lần thử), không dùng để “làm đẹp” metric.
+These practices may raise `NOT NULL` rates yet **degrade accuracy, mislead audits, or harm learners**. If a default is needed, it must carry formal approved semantics (e.g., `attempt_count=0` before any attempt), not be used to "pretty up" metrics.
 
-### 6.3. Imputation chỉ cho trường hợp có căn cứ
+### 6.3. Imputation only where justified
 
-Trong phân tích thống kê, đôi khi có thể sử dụng **imputation** (ước lượng giá trị thiếu) với phương pháp, giả định và kiểm thử bias rõ ràng. Dữ liệu ước lượng **không trở thành dữ liệu quan sát thật**; cần gắn cờ `imputed` và không dùng imputed score để tự cấp chứng chỉ hoặc xác nhận căn cứ pháp lý.
+In statistical analysis, **imputation** (estimating missing values) may sometimes be used with transparent methodology, assumptions, and bias testing. Estimated values **do not become true observed data**; flag them as `imputed` and never use imputed scores to auto-issue certificates or substantiate legal bases.
 
-Ở luồng nghiệp vụ có tác động trực tiếp, thiếu thông tin bắt buộc thường nên dẫn tới **pending/review/retry**, không điền đại bằng mẫu trung bình.
+In operational workflows with direct impact, missing required info should generally lead to **pending/review/retry**, not filling averages.
 
-## 7. Thiết kế data completeness contract
+## 7. Designing a data completeness contract
 
-### 7.1. Thành phần một rule chất lượng
+### 7.1. Components of a quality rule
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `rule_id` | Định danh ổn định cho rule |
-| `owner` | Người chịu trách nhiệm nghiệp vụ/chất lượng |
-| `purpose_id` | Mục đích khiến field/record được kỳ vọng |
-| `source/target` | Dataset, stream, version và vị trí |
-| `eligible_population` | Những bản ghi nào phải được đánh giá |
-| `expected_fields` | Trường nào được yêu cầu theo trạng thái |
-| `missing_semantics` | Quy định `NULL`, blank, not applicable, withheld |
+| `rule_id` | Stable identifier for the rule |
+| `owner` | Person/role accountable for business/quality |
+| `purpose_id` | Purpose making the field/record expected |
+| `source/target` | Dataset, stream, version, and location |
+| `eligible_population` | Which records must be evaluated |
+| `expected_fields` | Which fields are required per state |
+| `missing_semantics` | Defines `NULL`, blank, not applicable, withheld |
 | `completeness_unit` | Cell, record, entity, event, period, relationship |
-| `time_window` | Khi nào đo và chờ dữ liệu đến muộn bao lâu |
-| `threshold` | Mức chấp nhận, lý do và hậu quả khi không đạt |
+| `time_window` | When to measure and how long to wait for late data |
+| `threshold` | Acceptance level, rationale, and failure consequence |
 | `severity/action` | Monitor, review, retry, quarantine, block publish |
-| `data_categories` | Nhãn và độ nhạy cảm của dữ liệu dùng để kiểm tra |
-| `evidence_retention` | Lưu gì để chứng minh rule đã chạy mà không lộ raw data |
+| `data_categories` | Labels and sensitivity of data used in checks |
+| `evidence_retention` | What to store to prove checks ran without exposing raw data |
 
-### 7.2. YAML rule minh họa
+### 7.2. Illustrative YAML rule
 
 ```yaml
 data_completeness_contract:
@@ -350,11 +350,11 @@ data_completeness_contract:
     - data_access_scope_changed
 ```
 
-Đây là **hợp đồng khái niệm** cho học tập, không phải cấu hình sẵn có của một thư viện cụ thể. Giá trị `required_completeness: 1.0` được minh họa cho việc **không cấp kết quả cuối khi thiếu trường then chốt**; không nên áp ngưỡng 100% cho mọi dataset hoặc mọi mục đích.
+This is a **conceptual contract** for learning, not ready-to-run config for a specific library. The `required_completeness: 1.0` value illustrates **not issuing final results when key fields are missing**; do not apply a 100% threshold to every dataset or purpose.
 
-### 7.3. Contract phải định nghĩa điều không được thu
+### 7.3. Contracts must define what must not be collected
 
-Một rule chất lượng tốt không chỉ liệt kê required fields mà còn ghi các field **không cần hoặc không được phép thu vì purpose này**, để ngăn completeness metric trở thành động lực tăng thu thập.
+A good quality rule not only lists required fields but also records fields **unneeded or disallowed for this purpose**, preventing completeness metrics from incentivizing over-collection.
 
 ```yaml
 course_completion_reporting:
@@ -379,13 +379,13 @@ course_completion_reporting:
     - support_notes
 ```
 
-`learner_ref` có thể cần ở vùng xử lý hạn chế để khử trùng lặp, nhưng không thuộc output. Một job muốn xuất thêm email phải có **mục đích và quyền riêng**, không viện dẫn “completeness reporting” để mở field.
+`learner_ref` may be needed in a restricted processing zone for deduplication, yet omitted from outputs. A job wishing to export emails must have a **separate purpose and permission**, never citing "completeness reporting" to add fields.
 
-## 8. SQL: kiểm tra field completeness theo điều kiện
+## 8. SQL: checking conditional field completeness
 
-### 8.1. Đếm bản ghi eligible và bản ghi thiếu
+### 8.1. Counting eligible and missing records
 
-Ví dụ PostgreSQL hoặc hệ SQL có cú pháp `FILTER`:
+PostgreSQL example or SQL dialect supporting `FILTER`:
 
 ```sql
 SELECT
@@ -407,9 +407,9 @@ WHERE tenant_id = :verified_tenant_id
   AND course_id IN (:server_authorized_course_ids);
 ```
 
-Các tham số `verified_tenant_id` và `server_authorized_course_ids` phải đến từ authorization đáng tin. Nếu một tập course rỗng, query runner phải xử lý riêng theo quy tắc deny/empty, không bỏ điều kiện.
+`verified_tenant_id` and `server_authorized_course_ids` must come from trusted authorization. If the course set is empty, the query runner must handle it explicitly per deny/empty rules rather than dropping the filter.
 
-### 8.2. Tính tỷ lệ, xử lý mẫu số 0
+### 8.2. Calculating ratios, handling a zero denominator
 
 ```sql
 WITH eligible AS (
@@ -444,9 +444,9 @@ SELECT
 FROM summary;
 ```
 
-Query minh họa giả định quyền truy vấn đã kiểm tra phạm vi tenant và kỳ. Nếu job cho nhiều tenant, cần áp thêm scope khóa học/đơn vị ngay tại source. `NULL` khi mẫu số bằng 0 có nghĩa **không có tập hợp đủ điều kiện để đánh giá**, không phải 0% hoặc 100%.
+This illustrative query assumes query permissions have verified tenant and term scope. For multi-tenant jobs, enforce course/unit scope directly at the source. `NULL` when the denominator is 0 means **no eligible population exists to evaluate**, not 0% or 100%.
 
-### 8.3. Chuỗi rỗng không đồng nghĩa có nội dung
+### 8.3. Empty strings do not mean content is present
 
 ```sql
 SELECT
@@ -461,9 +461,9 @@ WHERE grading_status = 'FINALIZED'
   AND tenant_id = :verified_tenant_id;
 ```
 
-Phép `TRIM` chỉ là một kiểm tra cơ bản. Nếu giá trị `"N/A"`, `"UNKNOWN"` hoặc `"-"` được dùng như placeholder, contract phải xác định khi nào chúng bị xem là thiếu, không loại tùy ý mọi giá trị hợp lệ.
+`TRIM` is only a basic check. If values like `"N/A"`, `"UNKNOWN"`, or `"-"` are used as placeholders, the contract must specify when they count as missing without arbitrarily excluding valid values.
 
-### 8.4. Tách missing và invalid
+### 8.4. Separating missing and invalid
 
 ```sql
 SELECT
@@ -478,14 +478,14 @@ WHERE grading_status = 'FINALIZED'
   AND term_id = :approved_term_id;
 ```
 
-Đây là ví dụ thang điểm 0–100. Nếu tổ chức dùng thang điểm khác hoặc rubric với giá trị đặc biệt, phải chỉnh rule phù hợp. **Không nhập nhằng lỗi thiếu với lỗi sai giá trị.**
+This example assumes a 0–100 scale. If an organization uses another scale or rubric with special values, adjust the rule accordingly. **Never conflate missing errors with invalid-value errors.**
 
-### 8.5. Constraints ở nguồn
+### 8.5. Constraints at the source
 
-Một số ràng buộc có thể mã hóa bằng database constraints:
+Some invariants can be encoded as database constraints:
 
 ```sql
--- PostgreSQL minh họa; cú pháp và hiệu lực tùy DBMS.
+-- Illustrative PostgreSQL; syntax and enforcement depend on DBMS.
 ALTER TABLE assessment_results
 ADD CONSTRAINT finalized_requires_score
 CHECK (
@@ -498,25 +498,25 @@ CHECK (
 );
 ```
 
-Đây không phải câu lệnh nên chạy trên production ngay: cần khảo sát dữ liệu hiện có, schema, giao dịch, migration và trạng thái. Ràng buộc tại database giúp chặn một lớp sai, nhưng không tự chứng minh record completeness ở pipeline hoặc số liệu báo cáo.
+This is not a statement to run immediately in production: existing data, schemas, transactions, migrations, and states must be inspected first. Database constraints block one class of errors, yet do not by themselves prove record completeness in pipelines or report counts.
 
-## 9. Record completeness: muốn biết thiếu record phải có expected set
+## 9. Record completeness: finding missing records requires an expected set
 
-### 9.1. Vì sao đếm source và target chưa đủ?
+### 9.1. Why counting source and target rows is not enough
 
-Giả sử source có 1.000 event và target có 1.000 hàng. Có thể target **thiếu 20 event** và **nhận trùng 20 event khác**. So sánh `COUNT(*)` vẫn là 1.000/1.000, nhưng sự đầy đủ theo khóa event không đạt.
+Suppose the source has 1,000 events and the target has 1,000 rows. The target might be **missing 20 events** while **receiving 20 duplicates of others**. Comparing `COUNT(*)` still yields 1,000/1,000, yet completeness by event key fails.
 
-Cần xác định:
+Define:
 
-- Đơn vị expected: `event_id`, `assessment_ref` hoặc khóa nghiệp vụ duy nhất.
-- Điều kiện eligible: status, kỳ, tenant, không bị hủy hoặc xóa hợp lệ.
-- Snapshot/watermark: dữ liệu source đã đóng cửa sổ chưa?
-- Duplicate/retraction: một event bị replay hoặc hủy có còn được tính không?
+- Expected unit: `event_id`, `assessment_ref`, or unique business key.
+- Eligibility condition: status, period, tenant, not cancelled or lawfully deleted.
+- Snapshot/watermark: has the source window closed?
+- Duplicate/retraction: should a replayed or retracted event still be counted?
 
-### 9.2. Đối soát bằng khóa nguồn–đích
+### 9.2. Reconciling via source–target keys
 
 ```sql
--- Truy vấn minh họa: chỉ dùng khóa cần cho đối soát.
+-- Illustrative query: uses only keys needed for reconciliation.
 WITH expected AS (
     SELECT DISTINCT event_id
     FROM source_completion_events
@@ -542,11 +542,11 @@ LEFT JOIN observed AS o
   ON e.event_id = o.event_id;
 ```
 
-Lưu ý: query này đo **expected events được thấy ở target**, không đếm event ngoài tập expected. Cần thêm kiểm tra `unexpected/orphan` bằng chiều join ngược khi cần. Cột `event_time` ở target phải có ngữ nghĩa đủ tương đương (event time không phải processing time), nếu không cần thay logic window cho chính xác.
+Note: this query measures **expected events seen at target**, not events outside the expected set. Add an `unexpected/orphan` check via reverse join where needed. Target `event_time` must share equivalent semantics (event time, not processing time); otherwise adjust window logic accurately.
 
-### 9.3. Đối soát khi không được phép sao chép định danh cá nhân
+### 9.3. Reconciling when copying personal identifiers is disallowed
 
-Một hệ thống có thể làm việc đối soát trong vùng quyền hạn chế, rồi chỉ đưa ra:
+A system can reconcile inside a restricted zone, then emit only:
 
 ```json
 {
@@ -559,36 +559,36 @@ Một hệ thống có thể làm việc đối soát trong vùng quyền hạn 
 }
 ```
 
-Số liệu giả lập. Không cần gửi danh sách `learner_id` hoặc raw event payload lên dashboard công khai. Nếu cần truy nguyên hai khóa thiếu, thực hiện tại vùng điều tra có quyền, audit và retention phù hợp.
+Simulated figures. No need to push `learner_id` lists or raw event payloads onto public dashboards. If tracing the two missing keys is needed, do so inside an investigation zone with proper permissions, auditing, and retention.
 
-### 9.4. Chọn nguồn kỳ vọng độc lập
+### 9.4. Choosing an independent expected source
 
-Nếu cả “expected” và “observed” đều lấy từ **cùng bảng target**, phép đo không phát hiện mất dữ liệu ở trước target. Một expected set có thể đến từ nguồn nghiệp vụ có thẩm quyền, outbox đáng tin, ledger hoặc manifest partition — nhưng phải đánh giá chính các nguồn đó có thể thiếu hoặc trùng không.
+If both "expected" and "observed" come from **the same target table**, the measurement cannot detect data lost before the target. An expected set can come from an authoritative business source, reliable outbox, ledger, or partition manifest—though you must still evaluate whether those sources themselves can drop or duplicate records.
 
-Không có “bộ đếm hoàn hảo” tự nhiên. Cần công khai **giả định và điểm mù** của phép đo.
+There is no naturally "perfect counter." Disclose **assumptions and blind spots** of the measurement.
 
-### 9.5. Completeness và uniqueness là cặp kiểm tra
+### 9.5. Completeness and uniqueness are a paired check
 
-Một kiểm tra tốt thường báo:
+A good check typically reports:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `expected_unique` | Đơn vị nguồn hợp lệ được kỳ vọng |
-| `observed_unique` | Đơn vị đích duy nhất |
-| `matched_unique` | Số đơn vị kỳ vọng được tìm thấy |
-| `missing_unique` | Có ở nguồn nhưng không có ở đích |
-| `unexpected_unique` | Có ở đích nhưng không thuộc tập nguồn kỳ vọng |
-| `duplicate_count` | Số bản ghi dư do trùng khóa/ingest |
-| `late_count` | Đến muộn so với SLA |
-| `excluded_by_policy_count` | Số bị loại có căn cứ/chính sách, báo riêng |
+| `expected_unique` | Expected valid source units |
+| `observed_unique` | Unique target units |
+| `matched_unique` | Expected units found |
+| `missing_unique` | In source but missing at target |
+| `unexpected_unique` | At target but not in expected source set |
+| `duplicate_count` | Extra records due to duplicate keys/ingestion |
+| `late_count` | Arrived late relative to SLA |
+| `excluded_by_policy_count` | Records excluded with valid basis/policy, reported separately |
 
-Không xem mọi record “không ở target” là lỗi mất dữ liệu nếu chính sách retention, xóa hoặc lọc theo purpose đã loại nó một cách có chủ đích.
+Do not treat every record "absent from target" as a data-loss defect if retention, deletion, or purpose filtering excluded it intentionally.
 
-## 10. Completeness qua pipeline ETL/CDC/event-driven
+## 10. Completeness across ETL/CDC/event-driven pipelines
 
-### 10.1. Một event không đơn giản là một hàng báo cáo
+### 10.1. An event is not simply a report row
 
-Trong hệ thống event-driven:
+In event-driven systems:
 
 ```mermaid
 flowchart LR
@@ -598,53 +598,53 @@ flowchart LR
     CONSUMER --> DB[("Reporting store")]
     DB --> AGG["Aggregate/quality gate"]
     AGG --> REPORT["Published report"]
-    CONSUMER --> DLQ[("DLQ / retries có quyền")]
-    OUTBOX --> REC["Reconciliation theo manifest/keys"]
+    CONSUMER --> DLQ[("Authorized DLQ / retries")]
+    OUTBOX --> REC["Reconciliation by manifest/keys"]
     DB --> REC
 ```
 
-Một sự kiện có thể bị duplicate do retry, bị từ chối vì schema, đến trễ, mất vì pipeline lỗi, hoặc bị thu hồi bởi sự kiện khác. Completeness cần đo **đúng tập event hợp lệ đã chốt**, không đơn giản yêu cầu số hàng mọi tầng bằng nhau.
+An event may be duplicated by retries, rejected due to schema, delayed, lost due to pipeline errors, or retracted by another event. Completeness must measure the **settled set of valid events**, not simply demand equal row counts at every layer.
 
-### 10.2. Time window, watermark và eventual consistency
+### 10.2. Time windows, watermarks, and eventual consistency
 
-Tại thời điểm báo cáo 09:00, có thể một sự kiện lúc 08:58 còn đang nằm trong queue và chưa tới đích. Nếu SLA cho phép độ trễ 10 phút, kiểm tra lúc 09:00 có thể đánh dấu **pending**, không tuyên bố lỗi.
+At report time 09:00, an 08:58 event may still sit in a queue en route to the target. If the SLA allows 10-minute latency, checking at 09:00 can mark it **pending**, not declare an error.
 
-Cần định nghĩa:
+Define:
 
-- `event_time` so với `ingest_time`.
-- Cửa sổ nghiệp vụ, ví dụ quý/kỳ.
-- Watermark hoặc thời điểm chốt nguồn.
+- `event_time` vs. `ingest_time`.
+- Business window, e.g., quarter/term.
+- Watermark or source close timestamp.
 - Allowed lateness.
-- Quy tắc reopen/restate nếu có late event.
-- Version của báo cáo và lịch sử điều chỉnh.
+- Reopen/restate rules if late events arrive.
+- Report versions and adjustment history.
 
-Một báo cáo xuất sớm có thể là **tạm thời (provisional)**; nếu đóng kỳ, cần tuyên bố mốc chốt và cơ chế sửa số liệu khi đối soát phát hiện phần thiếu.
+An early report may be **provisional**; when closing a period, declare cutoff milestones and restatement procedures when reconciliation uncovers missing items.
 
-### 10.3. Retry và idempotency
+### 10.3. Retries and idempotency
 
-Retry có thể tăng tính đầy đủ khi có lỗi tạm, nhưng nếu xử lý không idempotent sẽ tạo bản ghi trùng và sai số lượng. Có thể dùng `event_id`/`business_key` và trạng thái ứng dụng để loại duplicate. Việc lưu dedup key phải được xem xét theo nhãn, purpose và retention; không cần đưa toàn payload cá nhân vào log chỉ để debug retry.
+Retries can improve completeness during transient failures, yet non-idempotent handling creates duplicates and inflated counts. Use `event_id`/`business_key` and application state to deduplicate. Storing dedup keys must be reviewed for labels, purpose, and retention; never dump full personal payloads into logs just to debug retries.
 
-### 10.4. DLQ không phải “dữ liệu đã hoàn thành”
+### 10.4. DLQs are not "completed data"
 
-Một bản ghi trong dead-letter queue có thể là:
+A record in a dead-letter queue may be:
 
-- **Đã đến ingress**, nhưng **chưa có mặt ở reporting store**.
-- Đã bị từ chối vì không hợp lệ.
-- Chưa thể giải mã theo schema.
+- **Received at ingress**, yet **absent from the reporting store**.
+- Rejected as invalid.
+- Undecodable under the schema.
 
-Không đánh dấu hoàn tất chỉ vì record tồn tại trong một queue khác. Cần chủ sở hữu, nguyên nhân lỗi, retry/triage có kiểm soát, hạn lưu và bằng chứng đóng. Đồng thời không lưu vô hạn DLQ chứa PII để đạt “100% giữ dữ liệu”.
+Do not mark processing complete merely because the record exists in another queue. Assign an owner, error reason, controlled retry/triage, retention limit, and closure evidence. Also do not retain DLQs containing PII indefinitely in pursuit of "100% data retention."
 
-### 10.5. Event retractions và deletion
+### 10.5. Event retractions and deletion
 
-Một sự kiện `course_completed` có thể bị sửa/thu hồi khi chấm lại. Completeness của báo cáo **trạng thái cuối** không yêu cầu “mọi event lịch sử vẫn được tính”; phải áp đúng semantics của event bù trừ hoặc phiên bản dữ liệu. Xóa theo chính sách cũng có thể làm một bản ghi không còn tồn tại hợp lệ. Mọi phép đối soát phải biết những thay đổi này để không yêu cầu khôi phục dữ liệu không nên giữ.
+A `course_completed` event may be corrected/retracted upon regrading. Completeness of a **final-state** report does not require "every historical event still counted"; apply proper compensating-event or data-versioning semantics. Policy-driven deletion may also cause a record to legitimately cease existing. All reconciliations must recognize these transitions so they do not demand restoring data that should not be kept.
 
-## 11. Completeness của quan hệ và dữ liệu tham chiếu
+## 11. Completeness of relationships and reference data
 
 ### 11.1. Referenced record missing
 
-Một bản ghi `assessment_results` có `course_id` trỏ tới khóa học đã được xóa sai hoặc chuyển môi trường. Bản thân `course_id` không `NULL` nhưng quan hệ không còn đầy đủ.
+An `assessment_results` record has a `course_id` pointing to a course that was wrongly deleted or moved across environments. `course_id` itself is not `NULL`, yet the relationship is incomplete.
 
-Ví dụ kiểm tra orphan trong phạm vi hợp lệ:
+Example orphan check within valid scope:
 
 ```sql
 SELECT COUNT(*) AS orphan_result_count
@@ -657,30 +657,30 @@ WHERE r.tenant_id = :verified_tenant_id
   AND r.grading_status = 'FINALIZED';
 ```
 
-Truy vấn phải phân biệt khóa thực sự bị mất với **bản ghi bị ẩn do quyền/retention** hoặc do khóa có version. Nếu `courses` có soft-delete hợp lệ, có thể cần nguồn tham chiếu phù hợp để giải quyết chất lượng lịch sử mà không mở lại dữ liệu cá nhân.
+The query must distinguish truly lost keys from **records hidden by permissions/retention** or versioned keys. If `courses` has valid soft-deletes, an appropriate reference source may be needed to resolve historical quality without reopening personal data.
 
-### 11.2. Completeness của quan hệ theo workflow
+### 11.2. Workflow-based relationship completeness
 
-| Quan hệ kỳ vọng | Khi nào cần | Đầu ra lỗi nếu không có |
+| Expected relationship | When required | Error outcome if absent |
 | --- | --- | --- |
-| Enrollment → Course | Khi đăng ký đã được xác nhận | Enrollment orphan |
-| Assessment → Learner ref | Khi bài nộp được chấp nhận | Không thể gắn kết quả đúng người |
-| Finalized result → Grading rule version | Khi phát hành điểm cuối | Không thể giải trình điểm |
-| Issued certificate → Verified issuance record | Khi chứng chỉ có hiệu lực | Chứng chỉ thiếu bằng chứng phát hành |
-| Payment completed → Ledger reference | Khi trạng thái thanh toán được ghi nhận | Không thể đối soát |
-| Deleted source → Deletion event/lineage handling | Khi hoàn tất xóa | Có nguy cơ bản sao xuất hiện lại |
+| Enrollment → Course | Once enrollment is confirmed | Orphan enrollment |
+| Assessment → Learner ref | Once submission is accepted | Cannot attribute result to right person |
+| Finalized result → Grading rule version | Upon releasing final score | Cannot explain/audit score |
+| Issued certificate → Verified issuance record | While certificate is valid | Certificate lacks issuance evidence |
+| Payment completed → Ledger reference | Once payment status is recorded | Cannot reconcile |
+| Deleted source → Deletion event/lineage handling | Upon deletion completion | Risk of copies resurfacing |
 
-Không phải mọi quan hệ cần join raw PII để kiểm tra. Có thể dùng khóa tham chiếu và kết quả aggregate ở vùng được phép.
+Not every relationship requires joining raw PII to verify. Use reference keys and aggregates within authorized zones.
 
-### 11.3. Schema optional và ref integrity
+### 11.3. Optional schemas and referential integrity
 
-Không nên biến mọi quan hệ optional thành foreign key bắt buộc chỉ để hết cảnh báo. Ví dụ người học có thể chưa có chứng chỉ vì chưa hoàn thành. Foreign key và business constraints cần phản ánh trạng thái và semantics.
+Do not turn every optional relationship into a mandatory foreign key just to silence warnings. For instance, a learner may lack a certificate simply because they have not finished yet. Foreign keys and business constraints must reflect actual state and semantics.
 
-## 12. Data contracts ở đầu vào API và Spring Boot
+## 12. Data contracts at API input and Spring Boot
 
-### 12.1. Request bắt buộc theo mục đích
+### 12.1. Purpose-scoped required requests
 
-Một API đăng ký khóa học có thể yêu cầu `courseId` và xác định `accountId` từ security context, không cần bắt client gửi email/phone. Ví dụ:
+A course enrollment API may require `courseId` and derive `accountId` from the security context, without forcing clients to send email/phone. Example:
 
 ```java
 package com.example.learning.enrollment;
@@ -692,11 +692,11 @@ public record EnrollInCourseRequest(
 ) {}
 ```
 
-`@NotBlank` ở đây kiểm tra `courseId`, **không** yêu cầu dữ liệu cá nhân không liên quan. Server phải xác minh người gọi có quyền đăng ký và course tồn tại/mở; validation không thay authorization hoặc consistency.
+Here `@NotBlank` validates `courseId`, **not** unrelated personal data. The server must verify the caller has enrollment permission and the course exists/is open; validation does not replace authorization or consistency.
 
-### 12.2. Conditional validation theo trạng thái
+### 12.2. State-based conditional validation
 
-Một command chuyển kết quả sang `FINALIZED` cần điểm và rule version:
+A command transitioning a result to `FINALIZED` requires score and rule version:
 
 ```java
 package com.example.learning.grading;
@@ -738,15 +738,15 @@ final class GradeTransitionValidator {
 }
 ```
 
-Đây là ví dụ về **requiredness theo trạng thái**, chưa có authorization, kiểm tra thang điểm, chuyển trạng thái hợp lệ, đồng bộ thời gian, idempotency hoặc persistence transaction. Dự án Spring Boot thật cần tích hợp service, security context và database constraints thích hợp.
+This illustrates **state-based requiredness**; it omits authorization, score-range checks, valid state transitions, clock synchronization, idempotency, or persistence transactions. Real Spring Boot projects must integrate appropriate services, security contexts, and database constraints.
 
-### 12.3. Không tin input từ caller cho quality gate
+### 12.3. Do not trust caller input for quality gates
 
-`status=FINALIZED` do client gửi không tự chứng minh kết quả đã được giảng viên chấm. Chuyển trạng thái cần quyền hợp lệ, kiểm tra workflow, nguồn sự thật và điều kiện bắt buộc. Không để caller điền `score=0` chỉ để qua validator nếu không có kết quả thật.
+Client-sent `status=FINALIZED` does not prove an instructor graded the submission. State transitions require valid authority, workflow checks, authoritative sources, and required conditions. Do not let callers fill `score=0` just to pass validation when no real score exists.
 
-### 12.4. API response completeness và field-level access
+### 12.4. API response completeness and field-level access
 
-Một endpoint cho giảng viên có thể chỉ trả:
+An instructor endpoint might return only:
 
 ```json
 {
@@ -757,25 +757,25 @@ Một endpoint cho giảng viên có thể chỉ trả:
 }
 ```
 
-Với contract này, **thiếu email trong response không phải defect**. Kiểm tra completeness đầu ra chỉ đối chiếu các trường được phép và cần thiết. Trường `learnerDisplayCode` có thể liên kết người học, nên vẫn phải giới hạn role/course/tenant.
+Under this contract, **the absence of email in the response is not a defect**. Output completeness checks only verify authorized and required fields. `learnerDisplayCode` can still link to a learner, so restrict role/course/tenant access accordingly.
 
-## 13. Completeness trong aggregation và báo cáo
+## 13. Completeness in aggregations and reporting
 
-### 13.1. Đừng nhầm incomplete data với incomplete computation
+### 13.1. Do not confuse incomplete data with incomplete computation
 
-Một báo cáo `completed_count` có thể thiếu vì:
+A `completed_count` report can be short because:
 
-- Một nguồn event chưa vào pipeline.
-- Query lọc sai `term_id`/`course_id`.
-- Đếm nhầm attempt thay vì học viên duy nhất.
-- Join làm mất record do `INNER JOIN` với bảng tham chiếu bị thiếu.
-- Grouping làm bỏ nhóm có giá trị `NULL` hoặc chưa có dữ liệu.
-- Báo cáo được chạy trước mốc chốt.
-- Người tạo report chỉ có quyền xem một số khóa nên kết quả bị giới hạn.
+- A source event has not entered the pipeline yet.
+- The query filtered `term_id`/`course_id` wrongly.
+- Counting attempts instead of unique learners.
+- An `INNER JOIN` with a missing reference table dropped records.
+- Grouping dropped groups with `NULL` or zero-data entries.
+- The report ran before cutoff.
+- The report runner only had permission to view certain courses, restricting results.
 
-Đặc biệt, **row-level authorization** có thể cố ý loại dữ liệu ngoài scope. Report đúng cho actor A không nhất thiết chứa mọi khóa học của toàn hệ thống.
+Specifically, **row-level authorization** may intentionally exclude out-of-scope data. A correct report for actor A need not contain every course across the entire system.
 
-### 13.2. Mẫu báo cáo hoàn thành theo kỳ
+### 13.2. Term completion report pattern
 
 ```sql
 WITH authorized_results AS (
@@ -799,90 +799,90 @@ FROM authorized_results
 GROUP BY course_id;
 ```
 
-Giả định `is_effective_result` được quản trị để mỗi học viên chỉ có một kết quả hiệu lực/khóa/kỳ. Nếu có bản ghi hoàn thành bị thiếu ở nguồn, query có logic đúng vẫn cho báo cáo thiếu. Cần đối soát với nguồn có thẩm quyền hoặc manifest kỳ.
+Assumes `is_effective_result` is governed so each learner has at most one effective result per course/term. If completion records are missing at the source, a logically sound query still yields an undercounted report. Reconcile against authoritative sources or term manifests.
 
-### 13.3. Không công bố “100% complete” nếu chỉ có một phía
+### 13.3. Do not declare "100% complete" from one side alone
 
-Một data warehouse có thể tính `COUNT(*)` của chính nó, thấy không có `NULL` và tuyên bố complete. Điều đó **không chứng minh** dữ liệu nguồn đã vào đầy đủ, không bỏ học viên khi join, hay đã phản ánh các thay đổi sau kỳ. Cần các checks khác nhau cho:
+A data warehouse can count its own `COUNT(*)`, find zero `NULL`s, and claim completeness. That **does not prove** all source data arrived, no learners were dropped in joins, or post-term edits are reflected. Separate checks are needed for:
 
-1. Completeness field trong record đã có.
-2. Completeness record từ expected set.
-3. Completeness của thời kỳ/partition.
-4. Completeness của phép biến đổi (không lọc nhầm).
-5. Completeness của quyền/metadata để người nhận có thể sử dụng đúng.
+1. Field completeness in existing records.
+2. Record completeness against the expected set.
+3. Period/partition completeness.
+4. Transformation completeness (no erroneous filtering).
+5. Permission/metadata completeness so recipients can use data properly.
 
-### 13.4. Completeness và suppression để bảo vệ riêng tư
+### 13.4. Completeness and privacy-preserving suppression
 
-Một báo cáo public có thể **cố ý ẩn nhóm quá nhỏ** để tránh suy luận cá nhân. Không gọi những hàng bị suppress là lỗi pipeline; báo cáo nên thể hiện rõ **coverage, suppressed_count hoặc status phù hợp** trong phạm vi được phép, không tự mở PII để lấp khoảng trống.
+A public report may **intentionally suppress very small groups** to prevent individual inference. Do not label suppressed rows as pipeline errors; reports should indicate **coverage, suppressed_count, or appropriate status** within allowed scope rather than exposing PII to fill gaps.
 
-Nếu chỉ một nhà kiểm định được phép nhận chi tiết hơn, thiết kế contract và kênh riêng thay vì bỏ suppression trên website công khai.
+If an auditor is authorized to receive finer detail, design a separate contract and channel instead of removing suppression on public sites.
 
-## 14. Quality gate: cảnh báo, chặn hay xuất bản tạm?
+## 14. Quality gates: warn, block, or publish provisionally?
 
-### 14.1. Bốn hành động phổ biến
+### 14.1. Four common actions
 
-| Hành động | Khi nào hợp lý? | Điểm cần tránh |
+| Action | When appropriate? | What to avoid |
 | --- | --- | --- |
-| **MONITOR** | Field ít quan trọng, biến động đã biết | Bỏ qua lâu dài lỗi tăng dần |
-| **WARN/REVIEW** | Chưa chắc là lỗi hoặc sắp đến mốc chốt | Gán trạng thái FAILED sớm |
-| **RETRY/RECONCILE** | Có pipeline lag, batch thiếu, mạng lỗi | Retry không idempotent tạo duplicate |
-| **BLOCK/PENDING** | Thiếu điều kiện bắt buộc để cấp chứng chỉ hoặc quyết định có tác động cao | Lấp dữ liệu giả để vượt gate |
+| **MONITOR** | Low-criticality fields, known fluctuations | Long-term ignoring of rising errors |
+| **WARN/REVIEW** | Uncertain if error or approaching cutoff | Prematurely marking FAILED |
+| **RETRY/RECONCILE** | Pipeline lag, missing batch, network errors | Non-idempotent retries creating duplicates |
+| **BLOCK/PENDING** | Missing mandatory conditions for certificates or high-impact decisions | Filling dummy data to pass gate |
 
-Không có một ngưỡng phù hợp cho mọi sản phẩm. Ngưỡng phải đến từ mục đích, mức tác động và khả năng khắc phục.
+No single threshold fits every product. Thresholds must derive from purpose, impact severity, and remediability.
 
-### 14.2. Ví dụ state machine của một batch
+### 14.2. Example batch state machine
 
 ```mermaid
 flowchart TD
     B["Batch received"] --> C["Validate schema + authorized scope"]
     C --> D{"Contract valid?"}
-    D -->|"Không"| Q["QUARANTINE / REVIEW"]
-    D -->|"Có"| E["Check expected keys + field completeness"]
+    D -->|"No"| Q["QUARANTINE / REVIEW"]
+    D -->|"Yes"| E["Check expected keys + field completeness"]
     E --> F{"Data complete by watermark?"}
-    F -->|"Chưa đến hạn"| P["PENDING / RETRY"]
-    F -->|"Thiếu bắt buộc"| Q
-    F -->|"Đạt"| G["Aggregate + validate output"]
+    F -->|"Not yet due"| P["PENDING / RETRY"]
+    F -->|"Missing required"| Q
+    F -->|"Pass"| G["Aggregate + validate output"]
     G --> H{"Disclosure + policy pass?"}
-    H -->|"Không"| Q
-    H -->|"Có"| I["Publish approved version + audit"]
+    H -->|"No"| Q
+    H -->|"Yes"| I["Publish approved version + audit"]
     P --> E
 ```
 
-Sơ đồ minh họa; một triển khai phải quản lý số lần retry, giới hạn thời gian, idempotency và quyền xử lý ở mọi nhánh. Nếu dữ liệu cần loại vì policy, không nên giữ vô hạn ở quarantine.
+Illustrative diagram; implementations must manage retry counts, timeouts, idempotency, and processing permissions across every branch. If data must be dropped by policy, do not retain it indefinitely in quarantine.
 
-### 14.3. Grace period và watermark
+### 14.3. Grace periods and watermarks
 
-Một pipeline thường nhận dữ liệu trễ. Chỉ đo tỉ lệ thiếu ở mốc `T` mà không biết nguồn đã chốt hay chưa dễ tạo **false alarm**. Có thể định nghĩa:
+Pipelines frequently receive late data. Measuring missing rates at time `T` without knowing whether the source has closed easily triggers **false alarms**. Define:
 
-- `expected_until`: kỳ dữ liệu được kỳ vọng.
-- `source_commit_watermark`: mốc nguồn xác nhận đã xử lý.
-- `target_applied_watermark`: mốc đích đã nhận.
-- `allowed_lateness`: ngưỡng thời gian chờ.
-- `report_state`: `PROVISIONAL`, `FINALIZED` hoặc `REVISED`.
+- `expected_until`: expected data period.
+- `source_commit_watermark`: point confirmed processed by source.
+- `target_applied_watermark`: point received by target.
+- `allowed_lateness`: wait window threshold.
+- `report_state`: `PROVISIONAL`, `FINALIZED`, or `REVISED`.
 
-Thông tin watermark phải lấy từ hệ thống có thẩm quyền, không chỉ giờ máy client.
+Watermark information must come from authoritative systems, not client machine clocks.
 
-### 14.4. Đặt trách nhiệm khi gate không đạt
+### 14.4. Assign accountability when a gate fails
 
-Một gate báo thiếu hai record nên tạo **case có owner và hành động**: dữ liệu bị lọc sai, event lỗi schema, khôi phục từ nguồn có quyền, hay yêu cầu owner xác nhận không còn kỳ vọng. Không “sửa” bằng cách sửa số lượng expected cho khớp target mà không có bằng chứng.
+A gate reporting two missing records should open a **case with owner and action**: wrong filtering, schema error, recovery from authorized source, or owner confirming the records are no longer expected. Never "fix" it by altering expected counts to match the target without evidence.
 
-## 15. PySpark/DataFrame: đếm thiếu mà không mở rộng dữ liệu xử lý
+## 15. PySpark/DataFrame: counting missingness without expanding processed data
 
-### 15.1. Chọn đúng cột phục vụ quality check
+### 15.1. Selecting only columns needed for quality checks
 
-Một job Spark đọc bảng kết quả chứa cả thông tin hồ sơ. Phép đo completeness của điểm cuối chỉ cần:
+A Spark job reads a results table that also contains profile info. Measuring final-score completeness only needs:
 
-- `tenant_id`, `term_id`, `course_id` để xác định scope.
-- `grading_status` và `finalized_at` để xác định trạng thái, điều kiện.
-- `final_score`, `grading_rule_version` để kiểm tra bắt buộc.
+- `tenant_id`, `term_id`, `course_id` to establish scope.
+- `grading_status` and `finalized_at` to determine state and conditions.
+- `final_score`, `grading_rule_version` to check mandatory fields.
 
-Không cần email, số điện thoại, nội dung bài làm hoặc giấy tờ xác minh.
+Email, phone number, submission body, and verification documents are unneeded.
 
 ```python
 from pyspark.sql import functions as F
 
-# verified_tenant_id, approved_term_id và authorized_course_ids
-# phải do hệ thống quyền đáng tin xác định trước.
+# verified_tenant_id, approved_term_id, and authorized_course_ids
+# must be established beforehand by a trusted authorization system.
 source = spark.read.parquet("approved://assessment-results")
 
 eligible = (
@@ -928,57 +928,57 @@ result = summary.withColumn(
 )
 ```
 
-Đường `approved://` và các biến là placeholder; ví dụ chưa phải một chương trình chạy độc lập. Cần kiểm tra engine, dataset schema, role của job và output destination. `select` làm hẹp schema trung gian, nhưng `where` vẫn xử lý các cột điều kiện. Nếu reader phải parse file rộng, việc chọn cột logic chưa chứng minh không có dữ liệu khác được đọc ở tầng vật lý.
+`approved://` paths and variables are placeholders; this example is not a standalone runnable program. Verify engine, dataset schema, job role, and output destination. `select` narrows the logical intermediate schema, while `where` still processes predicate columns. If the reader parses wide files, logical column projection alone does not prove other data wasn't read at the physical layer.
 
-### 15.2. Không tạo bảng quality chứa toàn bản ghi cá nhân
+### 15.2. Do not create quality tables containing full personal records
 
-Một anti-pattern:
+Anti-pattern:
 
 ```python
-# Không nên xuất toàn hồ sơ chỉ để kiểm tra missing score.
+# Do not export full profiles just to inspect missing scores.
 bad_quality_dump = source.where(F.col("final_score").isNull())
 bad_quality_dump.write.mode("overwrite").parquet("public://quality-errors")
 ```
 
-Kết quả có thể chứa mọi trường nguồn, kể cả dữ liệu nhạy cảm. Một cách khác:
+The output can carry all source fields, including sensitive data. Alternatives:
 
-- Tổng hợp `eligible_count`, `missing_count` theo course/term.
-- Nếu cần danh sách record lỗi để sửa, tạo **reference-only error queue** ở vùng hạn chế với quyền, mục đích và TTL.
-- Không đưa raw source rows vào dashboard có audience rộng.
-- Review sự cần thiết của từng field trong bảng lỗi.
+- Aggregate `eligible_count` and `missing_count` by course/term.
+- If a list of defective records is needed for remediation, create a **reference-only error queue** in a restricted zone with permissions, purpose, and TTL.
+- Do not surface raw source rows on broad-audience dashboards.
+- Review the necessity of every field in error tables.
 
-### 15.3. Kiểm tra query plan và vị trí cache
+### 15.3. Inspect query plans and cache locations
 
-Nếu Spark lưu cache DataFrame nguồn trước projection, nó có thể giữ nhiều field không liên quan. Với dữ liệu nhạy cảm, cân nhắc:
+If Spark caches a source DataFrame before projection, it may retain many irrelevant fields. For sensitive data, consider:
 
-1. Chỉ đọc dataset được phép.
-2. Lọc scope và chọn các cột cần trước cache/checkpoint khi logic cho phép.
-3. Xem `explain` và thực thi thực tế để đánh giá column pruning/predicate pushdown.
-4. Bảo vệ shuffle spill, temporary files và logs.
-5. Đặt thời hạn dọn dữ liệu sau khi quality check.
+1. Reading only authorized datasets.
+2. Filtering scope and selecting needed columns before caching/checkpointing where logic allows.
+3. Inspecting `explain` and physical execution for column pruning/predicate pushdown.
+4. Protecting shuffle spills, temporary files, and logs.
+5. Setting retention limits to purge data after quality checks.
 
-**Quality monitoring bản thân cũng là xử lý dữ liệu**; kiểm tra chất lượng không phải ngoại lệ cho việc sao chép toàn production.
+**Quality monitoring itself is data processing**; quality checks are not an exemption to copy all of production.
 
-## 16. Data completeness trong nguồn không cấu trúc
+## 16. Data completeness in unstructured sources
 
-### 16.1. Tài liệu và tệp có thể thiếu “phần”, không thiếu cột
+### 16.1. Documents and files can miss "parts", not columns
 
-Với PDF, DOCX, ảnh, âm thanh và video:
+For PDFs, DOCX, images, audio, and video:
 
-- Một file tồn tại nhưng thiếu trang.
-- Metadata ghi có 12 trang, thực tế chỉ parse được 10.
-- Có một appendix không được lưu cùng bản chính.
-- Ảnh thiếu phần crop quan trọng.
-- OCR không trích được một trang đã quét.
-- Bản transcript chỉ có một phần thời lượng.
-- File ZIP còn thiếu một tệp trong manifest.
-- Một tài liệu có tệp đính kèm nhưng pipeline xuất bản bỏ qua attachment.
+- A file exists yet is missing pages.
+- Metadata says 12 pages, yet only 10 parse.
+- An appendix was not stored alongside the main document.
+- An image crops out an essential region.
+- OCR fails to extract text from a scanned page.
+- A transcript covers only part of the duration.
+- A ZIP archive is missing a file listed in its manifest.
+- A document has attachments, yet the publishing pipeline drops them.
 
-“Có file” không đồng nghĩa “có đầy đủ nội dung cần cho mục đích”. Tuy nhiên, việc **không đưa metadata nhạy cảm hoặc attachment không cần thiết vào bản công bố** có thể là minimization hợp lệ, không phải lỗi completeness của public artifact.
+"File exists" does not equal "contains all content needed for the purpose." Conversely, **omitting sensitive metadata or unneeded attachments from a published copy** can be valid minimization, not a completeness defect of the public artifact.
 
 ### 16.2. Manifest-based completeness
 
-Một workflow nhận 10 tài liệu xác minh có manifest được phê duyệt. Có thể kiểm tra:
+A workflow receives 10 verification documents with an approved manifest. Checks can look like:
 
 ```yaml
 document_ingest_manifest:
@@ -998,32 +998,32 @@ document_ingest_manifest:
   audit_policy_ref: restricted-document-quality-evidence
 ```
 
-Đây là schema khái niệm. **Không thêm giấy tờ xác minh danh tính chỉ để “đạt đủ số lượng”** khi purpose không cần và chưa có căn cứ. Manifest nên mô tả loại tài sản mong đợi, không sao chép nội dung cá nhân.
+This is a conceptual schema. **Do not add identity verification documents just to "hit the count"** when the purpose does not require them and lacks a basis. Manifests should describe expected asset types, not copy personal content.
 
-### 16.3. Checksum chỉ chứng minh một khía cạnh
+### 16.3. Checksums only prove one aspect
 
-Checksum/hash có thể giúp so sánh file nhận với file đã gửi hoặc phát hiện hỏng byte. Nhưng:
+Checksums/hashes help compare a received file with a sent file or detect byte corruption. However:
 
-- Hash khớp không chứng minh file nguồn có đủ trang/tài liệu.
-- Có đủ byte không chứng minh nội dung chính xác.
-- File bị redact có thể khác nguồn một cách **có chủ đích**.
-- Hash không thay signature, provenance hoặc authorization khi cần xác thực nguồn.
+- Matching hashes do not prove the source file has all pages/documents.
+- Intact bytes do not prove content accuracy.
+- A redacted file can differ from the source **by design**.
+- Hashes do not replace signatures, provenance, or authorization when source authentication is needed.
 
-Completeness của nội dung, integrity của truyền tải và quyền chia sẻ là các yêu cầu khác nhau.
+Content completeness, transit integrity, and sharing permissions are distinct requirements.
 
-### 16.4. OCR và parser “bỏ trống” có thể cần review, không cần thu thêm PII
+### 16.4. OCR and parser "blanks" may need review, not extra PII collection
 
-Khi OCR chỉ nhận được 80% vùng chữ trong một tài liệu hợp lệ, cần báo phạm vi không đọc được và xác minh bằng người có quyền nếu nghiệp vụ yêu cầu. Không tự gửi ảnh/tài liệu tới dịch vụ bên thứ ba chưa được phê duyệt chỉ để tăng tỷ lệ OCR completeness.
+When OCR captures only 80% of text regions in a valid document, report the unreadable range and verify via an authorized human if business requires. Never unilaterally send photos/documents to unapproved third-party services just to boost OCR completeness rates.
 
-## 17. Data completeness và data minimization: tưởng mâu thuẫn nhưng bổ trợ
+## 17. Data completeness and data minimization: seemingly conflicting yet complementary
 
-### 17.1. “Đủ cho mục đích” là giao điểm
+### 17.1. "Sufficient for purpose" is the intersection
 
-**Data minimization** đặt câu hỏi: *Những gì có thể không cần thu, dùng, lưu hoặc chia sẻ?*
+**Data minimization** asks: *What can we avoid collecting, using, storing, or sharing?*
 
-**Data completeness** đặt câu hỏi: *Với phần dữ liệu cần thiết và được phép đó, có đủ để thực hiện công việc chính xác không?*
+**Data completeness** asks: *For the data that is necessary and authorized, is enough present to do the job accurately?*
 
-Hai nguyên tắc có thể biểu diễn:
+Both principles can be expressed as:
 
 ```text
 Required and authorized data
@@ -1037,40 +1037,40 @@ Minimization obligation
       telemetry, output, copies and retention
 ```
 
-Một hệ thống tốt không **thiếu trường quan trọng để cấp chứng chỉ** và cũng không **bắt ngày sinh/điện thoại để tính số hoàn thành**.
+A well-designed system neither **lacks critical fields to issue certificates** nor **forces birth date/phone to count completions**.
 
-### 17.2. Ba ví dụ không nên “điền đầy”
+### 17.2. Three cases not to "fill in"
 
-| Trường hợp | Sai lầm | Cách phù hợp |
+| Case | Mistake | Proper approach |
 | --- | --- | --- |
-| Đăng ký học không cần số điện thoại | Bắt buộc nhập vì hồ sơ chưa đủ | Để optional hoặc không thu nếu không có purpose |
-| Học viên chưa nộp bài | Tự sinh `submitted_at=now()` | Dùng trạng thái chưa nộp |
-| Báo cáo tổng hợp không có email | Gắn email vào output để “đủ schema” | Giữ output theo data contract tối thiểu |
+| Course enrollment not needing phone | Making it required because profiles look "incomplete" | Keep optional or uncollected if no purpose |
+| Learner has not submitted yet | Auto-generating `submitted_at=now()` | Use unsubmitted state |
+| Aggregate report lacking email | Adding email to output to "satisfy schema" | Keep output aligned with minimal data contract |
 
-### 17.3. Retention và completeness không đồng nghĩa
+### 17.3. Retention and completeness are not synonymous
 
-Khi bản ghi đã được xóa hợp lệ theo retention, mục đích ban đầu không đương nhiên yêu cầu khôi phục nó để giữ dataset “đầy đủ theo lịch sử”. Có thể có nghĩa vụ lưu một số record/audit, nhưng đó là **quyết định chính sách riêng**, phải nêu rõ phạm vi.
+Once records are validly deleted per retention, the original purpose does not automatically require restoring them to keep datasets "historically complete." Certain records/audits may carry retention obligations, which are **explicit policy decisions** with defined scope.
 
-Đối với báo cáo đã chốt:
+For closed reports:
 
-- Xác định liệu chỉ số tổng hợp còn được phép giữ.
-- Xác định dữ liệu cá nhân có phải được xóa/khử định danh khi hết mục đích.
-- Quản lý version/restate nếu deletion làm thay đổi cách tính.
-- Không tự sửa số liệu báo cáo bằng cách khôi phục bản ghi đã xóa trái phép.
+- Determine whether aggregate metrics may still be retained.
+- Determine whether personal data must be deleted/de-identified once purpose ends.
+- Manage versions/restatements if deletions change calculations.
+- Never alter report numbers by unlawfully restoring deleted records.
 
-### 17.4. Masking/redaction và completeness của authorized view
+### 17.4. Masking/redaction and completeness of authorized views
 
-Một tài liệu được phép public sau redaction có thể không còn tên hay thông tin cá nhân trong bản cuối. **Bản công bố vẫn complete theo contract public** nếu đã có đủ nội dung được phép công khai. Đừng đo bằng cách so số trường của bản public với nguồn private.
+A document approved for public release after redaction may lack names or personal details in the final version. **The published copy remains complete under the public contract** if all permitted public content is present. Never measure it by comparing field counts of the public copy against the private source.
 
-### 17.5. Không dùng KPI để thúc đẩy thu thập quá mức
+### 17.5. Do not use KPIs to incentivize over-collection
 
-Một chỉ tiêu “100% người học có phone, DOB và device fingerprint” có thể xung đột với minimization và mục đích thực tế. Nếu cần kênh hỗ trợ, có thể cung cấp lựa chọn liên lạc, không nhất thiết bắt đủ mọi thông tin để đánh giá chất lượng.
+A target like "100% of learners have phone, DOB, and device fingerprint" can conflict with minimization and real purpose. If support channels are needed, offer contact options rather than mandating every detail for quality metrics.
 
-## 18. Completeness, quyền truy cập và tính riêng tư của phép đo
+## 18. Completeness, access control, and measurement privacy
 
-### 18.1. Nguyên tắc phân quyền
+### 18.1. Access-control principles
 
-Một người kiểm tra báo cáo có thể cần biết:
+A report reviewer may only need to see:
 
 ```json
 {
@@ -1083,32 +1083,32 @@ Một người kiểm tra báo cáo có thể cần biết:
 }
 ```
 
-Không cần tự động nhận tên/email/điểm của năm học viên đó. Người phụ trách sửa dữ liệu có thể được cấp **tham chiếu tối thiểu** đến các record liên quan trong vùng kiểm soát, không phải xuất cả bảng dữ liệu cho nhóm quality.
+They do not automatically need names/emails/scores of those five learners. Staff responsible for remediation can receive **minimal references** to relevant records inside a controlled zone, rather than exporting entire data tables to the quality team.
 
-### 18.2. Quality metrics cũng có thể suy luận cá nhân
+### 18.2. Quality metrics can also allow individual inference
 
-Nếu dashboard công khai nói “Lớp C-ONE có một học viên duy nhất chưa hoàn thành”, người xem có thể suy ra thông tin riêng tư. Độ hạt báo cáo chất lượng phải phù hợp với audience:
+If a public dashboard says "Class C-ONE has a single incomplete learner", viewers may infer private facts. Quality report granularity must match its audience:
 
-- Tổng hợp ở lớp/kỳ khi nhóm đủ lớn.
-- Gộp hoặc suppress nhóm nhỏ theo chính sách.
-- Chỉ người có quyền mới drill-down tới record.
-- Không cho public export các ID lỗi hoặc payload.
-- Xét khả năng kết hợp các bộ lọc để suy ra thông tin.
+- Aggregate at class/term level when groups are sufficiently large.
+- Combine or suppress small groups per policy.
+- Only authorized personnel drill down to records.
+- Do not allow public exports of defective IDs or payloads.
+- Consider filter combinations that could reveal information.
 
-Không có một ngưỡng nhóm an toàn chung cho mọi dataset; cần review theo rủi ro thực tế.
+There is no universal safe group-size threshold for every dataset; review based on real risk.
 
-### 18.3. Không đánh tráo withheld với missing
+### 18.3. Do not conflate withheld with missing
 
-Khi API của giảng viên không có `email` vì policy, quality checker phía giảng viên phải biết **field đó không thuộc contract**. Nếu không, hệ thống có thể gửi alert sai cho owner và thúc ép mở quyền.
+When an instructor API omits `email` by policy, instructor-side quality checkers must know **that field is outside the contract**. Otherwise, the system may fire false alerts to owners and pressure them into opening access.
 
-Với dữ liệu đã bị masking, completeness có thể đo:
+For masked data, completeness can be measured:
 
-1. Tại nguồn có thẩm quyền, bởi job được phép xử lý raw value.
-2. Trên view đã masking, theo yêu cầu của view.
+1. At the authoritative source, by jobs authorized to process raw values.
+2. On the masked view, against the view's requirements.
 
-Hai kết quả này khác nhau và không được đặt cùng nhãn “source data missing”.
+These two results differ and must not share the label "source data missing."
 
-### 18.4. Log sự kiện lỗi vừa đủ
+### 18.4. Log error events proportionally
 
 ```json
 {
@@ -1122,98 +1122,98 @@ Hai kết quả này khác nhau và không được đặt cùng nhãn “source
 }
 ```
 
-Không đưa full raw rows, điểm, email hoặc credential vào telemetry. Những tham chiếu vẫn có thể liên kết tới dataset nhạy cảm nên audit log phải có quyền, retention và chính sách riêng.
+Do not put full raw rows, scores, emails, or credentials into telemetry. References can still link to sensitive datasets, so audit logs require their own permissions, retention, and policies.
 
-## 19. Dữ liệu xóa, bản sao, restore và tính đầy đủ vòng đời
+## 19. Deleted data, copies, restores, and lifecycle completeness
 
-### 19.1. “Completeness của xóa” là một vấn đề khác
+### 19.1. "Deletion completeness" is a separate problem
 
-Trong quản trị vòng đời, cũng có câu hỏi: **đã xử lý đủ mọi bản sao phải xóa chưa?** Đây không phải cùng KPI với “tỷ lệ trường có giá trị”.
+In lifecycle governance, there is also the question: **have all copies targeted for deletion been handled?** This is not the same KPI as "percentage of populated fields."
 
-Các nơi có thể cần xác minh:
+Places that may require verification:
 
-- Bảng nguồn, partition và version.
-- Cache, search index, preview.
-- Object store, export CSV/PDF, file chia sẻ.
-- Queue/retry/DLQ.
-- Logs/APM được phép giữ ở mức nào.
-- Warehouse/feature store/test clone.
-- Backup, snapshot và quy trình restore.
-- Các bên nhận hoặc processor được phép chia sẻ.
+- Source tables, partitions, and versions.
+- Caches, search indexes, previews.
+- Object stores, CSV/PDF exports, shared files.
+- Queues/retries/DLQs.
+- Logs/APM to the extent retention permits.
+- Warehouses/feature stores/test clones.
+- Backups, snapshots, and restore procedures.
+- Authorized recipients or processors.
 
-Một người xóa hồ sơ ở bảng nguồn nhưng bỏ cache và bản export có thể hoàn tất thao tác SQL mà **chưa hoàn tất mục tiêu xử lý bản sao**.
+Deleting a record from the source table while skipping caches and exports completes the SQL statement yet **leaves copy-disposal goals incomplete**.
 
-### 19.2. Xóa theo policy không phải missing defect
+### 19.2. Policy deletion is not a missing defect
 
-Nếu một học viên yêu cầu xóa dữ liệu theo quyền hợp lệ và các điều kiện áp dụng, một snapshot báo cáo lịch sử có thể không còn raw learner row. Quality rule phải phân biệt **đã xóa có chủ đích** với **rơi record do pipeline lỗi**. Không tái nhập dữ liệu từ backup chỉ vì reconciliation thấy “hàng thiếu”.
+If a learner requests deletion under valid rights and applicable conditions, a historical report snapshot may lack that raw learner row. Quality rules must distinguish **intentional deletion** from **records dropped by pipeline failure**. Never re-import records from backups merely because reconciliation flags "missing rows."
 
-### 19.3. Restore có thể tạo “đầy đủ giả”
+### 19.3. Restores can create "false completeness"
 
-Một backup cũ có đủ hồ sơ trước khi xóa, nhưng restore nguyên bản có thể:
+An old backup holds records from before deletion, yet restoring it verbatim can:
 
-- Tái tạo dữ liệu đã phải xóa.
-- Tái mở quyền hoặc label cũ.
-- Ghi đè trạng thái chấm điểm/điều chỉnh.
-- Tạo bản ghi duplicate so với event mới.
+- Recreate data that had to be deleted.
+- Reopen old permissions or labels.
+- Overwrite grading states/adjustments.
+- Create duplicates relative to newer events.
 
-Sau restore, cần reconcile với các thay đổi **sau snapshot**: retention/deletion events, label changes, corrections, approvals và state transitions. Không dùng số hàng nhiều hơn để kết luận restore “tốt hơn”.
+After a restore, reconcile against **post-snapshot changes**: retention/deletion events, label changes, corrections, approvals, and state transitions. Never use higher row counts to conclude a restore is "better."
 
-### 19.4. Dữ liệu kiểm thử
+### 19.4. Test data
 
-Để test completeness, có thể tạo synthetic records với:
+To test completeness, create synthetic records with:
 
-- Trạng thái `PENDING` có `score=NULL`.
-- `FINALIZED` có score hợp lệ và bị thiếu.
-- Event duplicate và event đến muộn.
-- Một record bị xóa có chủ đích.
+- `PENDING` status and `score=NULL`.
+- `FINALIZED` with valid score and with missing score.
+- Duplicate events and late events.
+- An intentionally deleted record.
 - Missing FK, unknown schema version.
-- Bài nộp của người học khác tenant.
-- Bản ghi chỉ có các field đã masking theo quyền.
+- Submissions from a learner in another tenant.
+- Records containing only fields masked per permissions.
 
-Không cần sao chép toàn bộ production chỉ để tạo các trường hợp thiếu. Nếu tình huống đặc biệt cần dữ liệu thật, phải có mục đích/ủy quyền, scope và retention; nhãn `test` không làm dữ liệu bớt nhạy cảm.
+There is no need to copy all of production just to create missing-data cases. If exceptional cases require real data, ensure justified purpose/authorization, scope, and retention; a `test` tag does not make data less sensitive.
 
-## 20. Root-cause analysis khi phát hiện thiếu dữ liệu
+## 20. Root-cause analysis when missing data is detected
 
-### 20.1. Phân loại nguyên nhân trước khi sửa
+### 20.1. Classify root causes before fixing
 
-| Nhóm nguyên nhân | Dấu hiệu | Hành động |
+| Root cause category | Signs | Action |
 | --- | --- | --- |
-| Field chưa tới trạng thái bắt buộc | `score=NULL` khi `GRADING` | Không sửa nếu đúng workflow |
-| Thiếu bắt buộc ở nguồn | `FINALIZED` không có score | Triage tại domain service, chặn phát hành |
-| Schema drift | Cột đổi tên, consumer không map | Cập nhật contract/validation, replay có quyền |
-| Event lost | Outbox có event nhưng target thiếu | Đối soát key, retry/replay kiểm soát |
-| Duplicate/reordering | Count target lớn hoặc trạng thái sai | Idempotency, version/order handling |
-| Late arrival | Event time đúng nhưng ingest trễ | Watermark/allowed lateness, restatement |
-| Filter/join sai | Mất record sau query transform | Review row scope, join type, predicate |
-| Permission/redaction | Field không hiện với user này | Đánh giá authorized view, không mở quyền vô cớ |
-| Legitimate deletion | Record đã xóa theo retention | Loại khỏi expected set nếu policy chỉ định |
-| Data entry error | Blank ID hoặc trạng thái sai | Sửa tại nguồn có audit, không sinh giá trị giả |
-| Parser/OCR incomplete | File có trang nhưng extract thiếu | Review vùng xử lý, parser và tài liệu |
-| Source manifest sai | Expected set chứa event không phải hợp lệ | Sửa nguồn kỳ vọng có bằng chứng |
+| Field not yet at required state | `score=NULL` when `GRADING` | Do not edit if workflow-valid |
+| Missing required at source | `FINALIZED` lacks score | Triage in domain service, block release |
+| Schema drift | Column renamed, consumer fails mapping | Update contract/validation, authorized replay |
+| Event lost | Event in outbox, missing at target | Key reconciliation, controlled retry/replay |
+| Duplicate/reordering | Target count high or wrong state | Idempotency, version/ordering handling |
+| Late arrival | Valid event time, delayed ingestion | Watermark/allowed lateness, restatement |
+| Wrong filter/join | Records dropped after query transform | Review row scope, join type, predicate |
+| Permission/redaction | Field hidden from this user | Evaluate authorized view, do not open access arbitrarily |
+| Legitimate deletion | Record deleted per retention | Exclude from expected set if policy specifies |
+| Data entry error | Blank ID or wrong status | Fix at source with audit, never fabricate values |
+| Parser/OCR incomplete | File has pages yet extraction misses items | Review processing zone, parser, and document |
+| Wrong source manifest | Expected set includes invalid events | Fix expected source with evidence |
 
-### 20.2. Quy trình triage
+### 20.2. Triage workflow
 
 ```mermaid
 flowchart TD
-    A["Completeness alert"] --> B["Kiểm tra purpose, rule, window, eligible set"]
-    B --> C{"Missing có thật hay intentional?"}
-    C -->|"Optional / not-yet / withheld / deleted"| D["Phân loại lại theo contract; không ép thu"]
-    C -->|"Thiếu bắt buộc"| E["Truy lineage, source, pipeline, transform"]
-    E --> F{"Nguồn có record hợp lệ?"}
-    F -->|"Có"| G["Kiểm tra ingest, schema, lag, filter, join"]
-    F -->|"Không"| H["Domain owner xử lý thiếu tại nguồn"]
-    G --> I["Khắc phục/replay có quyền, idempotent"]
+    A["Completeness alert"] --> B["Check purpose, rule, window, eligible set"]
+    B --> C{"Actually missing or intentional?"}
+    C -->|"Optional / not-yet / withheld / deleted"| D["Reclassify per contract; do not force collection"]
+    C -->|"Missing required"| E["Trace lineage, source, pipeline, transform"]
+    E --> F{"Valid record exists at source?"}
+    F -->|"Yes"| G["Check ingest, schema, lag, filter, join"]
+    F -->|"No"| H["Domain owner resolves gap at source"]
+    G --> I["Remediate/replay authorized and idempotent"]
     H --> I
-    I --> J["Chạy lại check + kiểm tra accuracy/uniqueness"]
-    J --> K["Cập nhật kết quả, audit, policy và test"]
+    I --> J["Rerun checks + verify accuracy/uniqueness"]
+    J --> K["Update results, audit, policy, and tests"]
     D --> K
 ```
 
-Đối với pipeline nhạy cảm, việc replay/backfill có thể đưa dữ liệu cá nhân vào môi trường mới; cần giới hạn quyền, bản sao, retention và output. Không cấp quyền `SELECT *` cho mọi bộ phận chỉ vì điều tra cần biết hai record nào thiếu.
+For sensitive pipelines, replay/backfill can introduce personal data into new environments; limit permissions, copies, retention, and outputs. Do not grant `SELECT *` to every team just because investigating two missing records is needed.
 
-### 20.3. Bằng chứng nhưng không nhân bản payload
+### 20.3. Evidence without duplicating payloads
 
-Một ticket chất lượng có thể chứa:
+A quality ticket can contain:
 
 ```yaml
 quality_incident:
@@ -1231,64 +1231,64 @@ quality_incident:
   retention_policy_ref: quality-incident-evidence-lifecycle
 ```
 
-Không đính kèm bảng điểm/PII thô trong ticket. Nếu cần sửa record cụ thể, lưu reference trong công cụ quản trị có quyền và truy vết ai truy cập.
+Do not attach raw grade sheets/PII in tickets. If specific records need fixing, keep references in an authorized governance tool and audit access.
 
-## 21. Case study xuyên suốt: báo cáo học viên hoàn thành bị thiếu
+## 21. End-to-end case study: missing learners in completion report
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Nền tảng học tập sử dụng:
+A learning platform uses:
 
-- `enrollment-service` quản lý đăng ký khóa.
-- `assessment-service` lưu bài chấm.
-- `completion-service` xác định người hoàn thành.
-- Event broker/CDC chuyển các sự kiện.
-- `reporting-service` tạo số liệu theo quý.
-- `certificate-service` cấp chứng chỉ khi đủ điều kiện.
-- Data governance catalog ghi purpose, category, label và lineage.
+- `enrollment-service` managing course enrollments.
+- `assessment-service` storing graded submissions.
+- `completion-service` determining completers.
+- An event broker/CDC propagating events.
+- `reporting-service` generating quarterly metrics.
+- `certificate-service` issuing certificates upon eligibility.
+- A data governance catalog tracking purpose, category, label, and lineage.
 
-Ban học vụ yêu cầu báo cáo số người hoàn thành khóa theo `course_id` và `term_id`, không cần tên, email, điện thoại hay tài liệu xác minh.
+Academic administration requests a report of completion counts by `course_id` and `term_id`, without needing names, emails, phones, or verification documents.
 
-### 21.2. Contract và tập kỳ vọng
+### 21.2. Contract and expected set
 
-Tổ chức quy định một kết quả hoàn thành hợp lệ khi:
+The organization defines a valid completion when:
 
-1. Học viên đăng ký hợp lệ vào khóa/kỳ.
-2. Quy tắc hoàn thành đã xác minh điều kiện tại thời điểm chốt.
-3. Kết quả cuối có version và mốc thời gian hợp lệ.
-4. Các trường hợp bị thu hồi/hủy được xử lý theo quy định.
+1. The learner holds a valid enrollment in the course/term.
+2. Completion rules verified eligibility at closing time.
+3. The final result has a valid version and timestamp.
+4. Revoked/cancelled cases are handled per rules.
 
-Một expected set được tạo từ nguồn có thẩm quyền của completion service tại snapshot được phê duyệt; tập target được lấy từ reporting store. Không coi mọi `course_completed` event thô là một người khác nhau.
+An expected set is generated from the completion service's authoritative source at an approved snapshot; the target set is taken from the reporting store. Do not treat every raw `course_completed` event as a distinct individual.
 
-### 21.3. Kết quả kiểm tra ví dụ
+### 21.3. Example check results
 
-Giả sử kỳ báo cáo đã được chốt:
+Suppose the reporting period has closed:
 
-| Chỉ số | Giá trị giả lập |
+| Metric | Simulated value |
 | --- | ---: |
-| Kết quả unique hợp lệ được kỳ vọng ở nguồn | 1.200 |
-| Kết quả unique ở đích khớp với nguồn | 1.196 |
-| Đơn vị kỳ vọng thiếu tại đích | 4 |
-| Bản ghi duplicate ở đích (ngoài unique) | 3 |
-| Event target ngoài tập kỳ vọng | 2 |
-| Event đến sau mốc SLA | 6 |
+| Expected valid unique results at source | 1,200 |
+| Unique target results matching source | 1,196 |
+| Expected units missing at target | 4 |
+| Duplicate records at target (beyond unique) | 3 |
+| Target events outside expected set | 2 |
+| Events arriving after SLA | 6 |
 
-Khi đó tỷ lệ **matched completeness** là `1196/1200 ≈ 99,67%`. **Không** thay bằng `(1196+3)/1200` hoặc dùng tổng số hàng đích để làm tỷ lệ, vì ba bản duplicate không lấp bốn đơn vị thiếu. Hai event ngoài expected set cần điều tra riêng; sáu event trễ có thể chồng lên nhóm khác và **không được cộng trừ tùy tiện** nếu chưa xét giao tập.
+The **matched completeness** rate is `1196/1200 ≈ 99.67%`. **Never** substitute `(1196+3)/1200` or use total target rows as the rate, because three duplicates do not fill four missing units. Two events outside the expected set need separate investigation; six late events may overlap other groups and **must not be arbitrarily added/subtracted** without evaluating set intersections.
 
-### 21.4. Đánh giá rủi ro
+### 21.4. Risk assessment
 
-| Rủi ro | Hệ quả có thể |
+| Risk | Potential consequence |
 | --- | --- |
-| Thiếu event hoàn thành | Báo cáo đếm thiếu học viên |
-| Duplicate | Báo cáo đếm dư nếu không dùng unique key |
-| Late events | Báo cáo đúng ở thời điểm khác, gây mâu thuẫn snapshot |
-| Thiếu score của bản ghi `FINALIZED` | Cấp chứng chỉ sai hoặc chặn học viên đúng |
-| Scope sai | Đếm học viên tenant/khóa không được phép |
-| Chèn PII vào log chất lượng | Tạo bản sao ngoài mục đích và rủi ro lộ |
-| Fill NULL bằng 0 | Làm sai phân bố điểm và trạng thái chấm |
-| Restore snapshot cũ | Tái đưa dữ liệu đã xóa hoặc trạng thái cũ |
+| Missing completion event | Report undercounts learners |
+| Duplicate | Report overcounts if not keyed uniquely |
+| Late events | Report accurate at a different point, causing snapshot mismatch |
+| Missing score on `FINALIZED` record | Wrongful certificate issuance or blocking eligible learners |
+| Wrong scope | Counting learners from unauthorized tenants/courses |
+| Inserting PII into quality logs | Out-of-purpose copies and exposure risk |
+| Filling NULL with 0 | Distorts score distributions and grading states |
+| Restoring old snapshot | Reintroduces deleted data or stale states |
 
-### 21.5. Thiết kế workflow đối soát
+### 21.5. Reconciliation workflow design
 
 ```mermaid
 sequenceDiagram
@@ -1297,51 +1297,51 @@ sequenceDiagram
     participant R as Reporting store
     participant Q as Quality gate
     participant P as Publication
-    O->>S: Chốt expected set và watermark
-    O->>R: Chốt target snapshot cùng phạm vi
-    Q->>S: Lấy reference/manifest được phép
+    O->>S: Lock expected set and watermark
+    O->>R: Lock target snapshot with same scope
+    Q->>S: Fetch authorized references/manifest
     S-->>Q: Expected unique keys
-    Q->>R: Đối soát unique keys trong vùng tin cậy
+    Q->>R: Reconcile unique keys in trusted zone
     R-->>Q: Matched, missing, extra, duplicate counts
-    Q->>Q: Kiểm tra trễ, policy exclusions và rule version
-    alt Có missing bắt buộc
-        Q-->>O: REVIEW_REQUIRED với bằng chứng tối thiểu
-        O->>S: Điều tra nguồn / retry / correction có quyền
-    else Đạt gate
-        Q-->>P: Bản tổng hợp đã được review
+    Q->>Q: Check lateness, policy exclusions, and rule version
+    alt Missing required items
+        Q-->>O: REVIEW_REQUIRED with minimal evidence
+        O->>S: Investigate source / authorized retry / correction
+    else Gate passed
+        Q-->>P: Reviewed aggregate
         P-->>O: Publish approved report version
     end
 ```
 
-Không có đường nào tự động chuyển raw user profile sang dashboard. Bộ đối soát có thể dùng `learner_ref` trong vùng hạn chế rồi chỉ phát counts, trạng thái và quality run reference.
+There is no path automatically forwarding raw user profiles to dashboards. The reconciler can use `learner_ref` in a restricted zone and emit only counts, statuses, and quality run references.
 
-### 21.6. Phân tích nguyên nhân thực tế
+### 21.6. Practical root-cause analysis
 
-Giả sử bốn đơn vị thiếu xuất phát từ:
+Suppose the four missing units stem from:
 
-- Hai event bị kẹt ở DLQ vì consumer chưa hỗ trợ schema mới.
-- Một event đến muộn hơn watermark.
-- Một bản ghi bị loại do join với bảng `courses` theo khóa không bao gồm tenant.
+- Two events stuck in DLQ because the consumer lacked support for a new schema.
+- One event arriving past the watermark.
+- One record dropped by joining `courses` on a key missing tenant.
 
-Quy trình:
+Steps:
 
-1. Xác minh mỗi event nằm trong expected set theo snapshot chốt.
-2. Cập nhật schema consumer có kiểm soát.
-3. Replay hai event có `event_id` và idempotency; xác minh không tạo thêm duplicate.
-4. Áp quy tắc late arrival/restate cho một event đến muộn.
-5. Sửa join key có `tenant_id` và thêm regression test.
-6. Đối soát lại kết quả, kiểm tra uniqueness/accuracy.
-7. Phát hành version cập nhật của báo cáo và lưu audit thay đổi.
+1. Verify each event belongs to the expected set per the closed snapshot.
+2. Update the consumer schema under change control.
+3. Replay the two events with `event_id` and idempotency; verify no duplicates created.
+4. Apply late-arrival/restatement rules for the delayed event.
+5. Fix the join key to include `tenant_id` and add a regression test.
+6. Re-reconcile results and verify uniqueness/accuracy.
+7. Publish an updated report version and audit the change.
 
-Các nguyên nhân là **giả định cho tình huống đào tạo**, không phải kết luận từ số liệu tổng ở bảng; điều tra thật phải dựa trên lineage/log/schema được phép.
+These causes are **hypothetical for the training scenario**, not deduced from the summary counts in the table; real investigations must rely on authorized lineage/logs/schemas.
 
-### 21.7. Trường hợp một hồ sơ chủ đích không còn tồn tại
+### 21.7. Case where a record intentionally no longer exists
 
-Giả sử nguồn expected set còn chứa một bản đã được xóa hợp lệ trước khi tạo snapshot. Đây có thể là **lỗi định nghĩa expected set hoặc đồng bộ trạng thái xóa**, không nên replay hồ sơ đã xóa trái quy định. Owner phải xem nghĩa vụ lưu, cách điều chỉnh manifest và output aggregate, không chỉ tăng số lượng bản ghi.
+Suppose the expected source set still includes a record validly deleted before snapshot creation. This may be an **expected-set definition or deletion-sync bug**, not a reason to replay deleted records unlawfully. Owners must review retention obligations, manifest adjustments, and aggregate outputs rather than simply bumping record counts.
 
-### 21.8. Kết quả report phát hành
+### 21.8. Published report output
 
-Một output có thể là:
+Output may look like:
 
 ```json
 {
@@ -1357,68 +1357,68 @@ Một output có thể là:
 }
 ```
 
-Số liệu hoàn toàn giả lập, không suy từ 1.200 kết quả ở bảng đối soát (vì bảng có thể gồm nhiều khóa khác). Trước khi `VALIDATED` phải thực sự qua gate, kiểm tra cả nhóm nhỏ và quyền người nhận. **QualityStatus không được tự đặt bởi client**.
+Numbers are entirely simulated, not derived from the 1,200 reconciliation table (which may span other courses). Passing the gate, checking small groups, and verifying recipient permissions must occur before `VALIDATED`. **QualityStatus must never be self-asserted by the client.**
 
-### 21.9. Không cần thu thêm gì để giải quyết vấn đề này?
+### 21.9. What does not need to be collected to solve this?
 
-Không cần:
+No need to:
 
-- Yêu cầu học viên nhập ngày sinh hoặc phone.
-- Xuất hồ sơ xác minh hay tài liệu bài nộp.
-- Bật log raw HTTP request ở mọi service.
-- Sao chép toàn database sang môi trường test.
-- Đưa tên người học lên dashboard công khai.
-- Thay điểm thiếu bằng 0.
+- Ask learners for birth dates or phone numbers.
+- Export verification records or submission documents.
+- Turn on raw HTTP request logging across all services.
+- Copy the entire database to test environments.
+- Display learner names on public dashboards.
+- Replace missing scores with 0.
 
-Cần tập trung sửa **hợp đồng sự kiện, nguồn kỳ vọng, phép đối soát, join, retry, watermark và tính đúng nghiệp vụ**.
+Focus on fixing **event contracts, expected sources, reconciliation logic, joins, retries, watermarks, and business correctness**.
 
-## 22. Kiểm thử chấp nhận và regression tests
+## 22. Acceptance and regression testing
 
-### 22.1. Bộ ca thử
+### 22.1. Test suite
 
-| Case | Điều kiện | Kỳ vọng |
+| Case | Condition | Expectation |
 | --- | --- | --- |
-| Bài `PENDING` có `score=NULL` | Chưa tới lúc chấm | Không bị coi thiếu bắt buộc |
-| Bài `FINALIZED` có `score=NULL` | Thiếu field yêu cầu | Fail/review gate theo policy |
-| Bài `FINALIZED` có `score=0` hợp lệ | Điểm thực sự bằng 0 | Được tính là present, không tự thay |
-| `score=120` thang 0–100 | Có giá trị nhưng ngoài phạm vi | Lỗi validity, không nhầm missing |
-| Chuỗi ID chỉ có dấu cách | Field bắt buộc | Xem là thiếu/invalid theo contract |
-| Field optional phone vắng mặt | Không có purpose bắt buộc | Không bị phạt completeness |
-| Không có event trong cửa sổ đã chốt | Expected set rỗng hợp lệ | Ratio N/A, không tự gán 100% |
-| Source 100 IDs, target 100 hàng nhưng có duplicate | Hai đơn vị thiếu | Detect qua unique-key reconciliation |
-| Late event trước mốc SLA | Chưa tới watermark | PENDING, không phát false alert |
-| Late event sau mốc chốt | Cần restate/exception | Theo quy tắc versioning |
-| Event trong DLQ | Chưa áp dụng vào target | Vẫn tính thiếu ở target, triage riêng |
-| Event bị thu hồi/hủy | Thay expected theo rule version | Không đếm như hoàn thành hiện tại |
-| Missing FK | Orphan reference | Báo quan hệ thiếu hoặc mất hiệu lực |
-| API trả thiếu email do authorization | View chỉ có progress | Không coi lỗi dữ liệu nguồn |
-| Data deletion hợp lệ | Source record không còn | Không replay trái policy |
-| Schema mới chưa có mapping | Consumer không nhận field | Gate và review schema drift |
-| Job báo cáo chỉ đọc vài cột | Không cần PII | Không tải full profile/log raw |
-| Quality dashboard nhóm một người | Có nguy cơ suy luận | Giới hạn audience hoặc suppress |
-| Restore backup cũ | Có deletion/label changes mới hơn | Không tái xuất dữ liệu cũ trái policy |
-| Test failure/exception | Có canary PII/secret | Log/event quality không chứa giá trị thô |
+| `PENDING` submission with `score=NULL` | Not yet graded | Not treated as missing required |
+| `FINALIZED` submission with `score=NULL` | Missing required field | Gate fails/reviews per policy |
+| `FINALIZED` submission with valid `score=0` | Actual score is zero | Counted as present, unaltered |
+| `score=120` on 0–100 scale | Value present yet out of range | Validity error, not confused with missing |
+| Whitespace-only ID string | Required field | Treated as missing/invalid per contract |
+| Optional phone field absent | No mandatory purpose | No completeness penalty |
+| Zero events in closed window | Valid empty expected set | Ratio N/A, not auto-set to 100% |
+| Source 100 IDs, target 100 rows with duplicates | Two units missing | Detected via unique-key reconciliation |
+| Late event before SLA | Watermark not yet reached | PENDING, no false alert |
+| Late event after cutoff | Needs restatement/exception | Follows versioning rules |
+| Event in DLQ | Not yet applied at target | Still counted missing at target, triaged separately |
+| Retracted/cancelled event | Changes expected per rule version | Excluded from current completions |
+| Missing FK | Orphan reference | Reports missing or invalidated relationship |
+| API omits email due to authorization | View only shows progress | Not treated as source data defect |
+| Valid data deletion | Source record gone | Not replayed against policy |
+| New schema lacking mapping | Consumer rejects/misses field | Gate and schema-drift review |
+| Report job reads only a few columns | No PII needed | Does not load full profile/raw logs |
+| Quality dashboard group of one learner | Inference risk | Restrict audience or suppress |
+| Restoring old backup | Newer deletion/label changes exist | Does not re-expose old data against policy |
+| Failure/exception test | Contains canary PII/secret | Quality logs/events contain no raw values |
 
-### 22.2. Positive và negative tests
+### 22.2. Positive and negative tests
 
-**Positive tests** xác nhận:
+**Positive tests** confirm:
 
-- Trường cần thiết có mặt khi đúng milestone.
-- Tổng hợp đủ bản ghi nguồn được phê duyệt.
-- Điểm và trạng thái đúng theo workflow.
-- Dữ liệu đến trễ được xử lý đúng phiên bản báo cáo.
-- Quyền và view minimization vẫn phục vụ use case.
+- Required fields are present at the right milestone.
+- Aggregations include all approved source records.
+- Scores and statuses align with workflow.
+- Late data is handled in the proper report version.
+- Permissions and view minimization still serve the use case.
 
-**Negative tests** xác nhận:
+**Negative tests** confirm:
 
-- Không chấp nhận `FINALIZED` thiếu score.
-- Không biến `NULL` thành điểm 0.
-- Không lấy duplicate thay thế record thiếu.
-- Không coi dữ liệu bị mask/xóa theo policy là lỗi cần khôi phục.
-- Không đưa email/password/token vào quality dashboard hoặc log.
-- Không đánh dấu full completeness khi expected source chưa chốt.
+- `FINALIZED` without score is rejected.
+- `NULL` is not converted to score 0.
+- Duplicates do not mask missing records.
+- Policy-masked/deleted data is not treated as an error to restore.
+- Emails/passwords/tokens never enter quality dashboards or logs.
+- Full completeness is not claimed before the expected source closes.
 
-### 22.3. Pseudocode property-based tests
+### 22.3. Property-based test pseudocode
 
 ```text
 for each generatedAssessment:
@@ -1439,11 +1439,11 @@ assert qualityMetrics do not contain:
     email, phone, password, token, submissionBody
 ```
 
-Các câu là **pseudocode**, không phải thư viện có sẵn. Phép xác minh `downstreamCount <= 1` tùy kiến trúc: có thể còn nhiều delivery attempts trong audit, nhưng **một state ứng dụng được áp dụng**. Không xóa dấu vết retry hợp lệ chỉ để ép số lượng bản ghi vật lý bằng một.
+These statements are **pseudocode**, not an off-the-shelf library. Verifying `downstreamCount <= 1` depends on architecture: multiple delivery attempts may exist in audits, while **one application state change is applied**. Do not erase valid retry traces just to force physical log rows to one.
 
-### 22.4. Test canary và quyền
+### 22.4. Canary and permission tests
 
-Dùng fixture giả:
+Use synthetic fixtures:
 
 ```json
 {
@@ -1455,107 +1455,107 @@ Dùng fixture giả:
 }
 ```
 
-Kiểm tra:
+Verify:
 
-1. Gate phát hiện score thiếu theo rule.
-2. Ticket và audit ghi **tham chiếu**, không chứa canary email/secret.
-3. Dashboard chung chỉ thấy count/quality status, không full record.
-4. Người có quyền điều tra truy cập đúng record trong vùng hạn chế.
-5. Export của rule chất lượng không tự thêm field mới ngoài schema.
+1. Gate detects missing score per rule.
+2. Tickets and audits log **references**, without canary email/secret.
+3. General dashboards show only counts/quality status, not full records.
+4. Authorized investigators access the exact record in a restricted zone.
+5. Quality-rule exports do not add unapproved fields beyond the schema.
 
-Chỉ dùng dữ liệu giả lập; không xuất bảng production để test thiếu field.
+Use synthetic data only; never export production tables just to test missing fields.
 
-## 23. Đo lường và SLO chất lượng dữ liệu
+## 23. Data quality measurement and SLOs
 
-### 23.1. Metrics theo mục đích
+### 23.1. Purpose-scoped metrics
 
-| Chỉ số | Công thức/ý nghĩa | Cảnh báo diễn giải |
+| Metric | Formula/meaning | Interpretation caveat |
 | --- | --- | --- |
-| `required_field_completeness` | Present required cells / eligible required cells | Phụ thuộc requiredness/state |
-| `complete_record_ratio` | Eligible records có đủ mọi field bắt buộc / eligible records | Không phải trung bình của từng field |
-| `matched_record_completeness` | Matched expected unique keys / expected unique keys | Cần expected source độc lập |
-| `unexpected_record_count` | Target keys ngoài expected set | Có thể là lag/version mismatch, không chắc sai |
-| `duplicate_application_count` | Số apply trùng ở trạng thái đích | Phân biệt retry log với state |
-| `late_arrival_count` | Event tới sau SLA | Có thể trùng nhóm missing tại thời điểm chốt |
-| `period_coverage` | Kỳ/batch có output / kỳ/batch được kỳ vọng | Không bảo đảm mỗi batch đủ hàng |
-| `referential_missing_count` | Liên kết cần có bị thiếu | Cần xét soft delete/version/authorization |
-| `schema_contract_coverage` | Stream có contract/owner/purpose đã kiểm chứng | Có contract chưa bảo đảm dữ liệu đầy đủ |
-| `policy_excluded_count` | Bản ghi cố ý không tham gia vì quyền/mục đích | Không được che dấu mất dữ liệu thật |
-| `quality_gate_blocked_count` | Số lần chặn phát hành vì lỗi chất lượng | Có thể tăng khi bộ kiểm tra tốt hơn |
-| `time_to_reconcile` | Độ trễ từ phát hiện đến xử lý | Không thay căn cứ sửa chính xác |
+| `required_field_completeness` | Present required cells / eligible required cells | Depends on requiredness/state |
+| `complete_record_ratio` | Eligible records with all required fields / eligible records | Not the average of individual fields |
+| `matched_record_completeness` | Matched expected unique keys / expected unique keys | Requires independent expected source |
+| `unexpected_record_count` | Target keys outside expected set | May be lag/version mismatch, not necessarily wrong |
+| `duplicate_application_count` | Duplicate state applications at target | Distinguish retry logs from state |
+| `late_arrival_count` | Events arriving past SLA | May overlap missing counts at closing time |
+| `period_coverage` | Periods/batches with output / expected periods/batches | Does not guarantee each batch has all rows |
+| `referential_missing_count` | Missing required links | Account for soft deletes/versions/authorization |
+| `schema_contract_coverage` | Streams with verified contract/owner/purpose | Having a contract does not ensure data completeness |
+| `policy_excluded_count` | Records intentionally excluded due to permissions/purpose | Must not mask real data loss |
+| `quality_gate_blocked_count` | Releases blocked due to quality errors | May rise when checks improve |
+| `time_to_reconcile` | Lag from detection to resolution | Does not substitute for accurate remediation basis |
 
-### 23.2. Không công bố một “điểm chất lượng” duy nhất thiếu bối cảnh
+### 23.2. Do not publish a single context-free "quality score"
 
-Ví dụ 98% completeness có thể tốt cho tín hiệu RUM lấy mẫu hợp lệ nhưng **không đủ** để cấp chứng chỉ cuối kỳ nếu hai bản bị thiếu field bắt buộc. Một metric phải nêu:
+For instance, 98% completeness may suffice for validly sampled RUM telemetry, yet be **insufficient** for issuing end-of-term certificates if two records miss mandatory fields. Metrics must state:
 
-- Population và mẫu số.
+- Population and denominator.
 - Field/record/unit.
-- Mục đích và trạng thái.
-- Tập quyền và version.
-- Cửa sổ thời gian/watermark.
-- Ngưỡng và hậu quả khi không đạt.
-- Số lượng không áp dụng/bị loại theo policy.
+- Purpose and state.
+- Permission set and version.
+- Time window/watermark.
+- Threshold and failure consequences.
+- Counts not applicable or policy-excluded.
 
-Không dùng phép trung bình gộp che một lỗi quan trọng chỉ vì dataset lớn.
+Do not use grand averages to hide a critical defect behind a large dataset.
 
-### 23.3. Sampling ảnh hưởng phép đo completeness
+### 23.3. Sampling affects completeness measurement
 
-Nếu telemetry được lấy mẫu 10%, số lượng event nhận được chỉ phản ánh **mẫu**, không thể trực tiếp kết luận có 90% sự kiện bị mất. Cần phân biệt:
+If telemetry is sampled at 10%, received event counts reflect only **the sample**, and cannot directly imply 90% event loss. Distinguish:
 
-- **Intentional sampling** theo chính sách vận hành.
-- **Missing due to failure** ngoài thiết kế.
-- **Aggregation** ở nguồn thay vì raw events.
+- **Intentional sampling** per operational policy.
+- **Missing due to failure** outside design.
+- **Aggregation** at source instead of raw events.
 
-Với nguồn có mẫu, completeness có thể đo **đủ sample theo thiết kế** hoặc **coverage theo mục tiêu thống kê**, không đo bằng yêu cầu 100% raw events nếu chính sách không thu chúng.
+For sampled sources, completeness can measure **sufficient sample per design** or **statistical target coverage**, rather than demanding 100% raw events when policy does not collect them.
 
-### 23.4. Dữ liệu đến muộn và tính nhất quán báo cáo
+### 23.4. Late data and reporting consistency
 
-Một SLO có thể gồm:
+An SLO might include:
 
-- “Báo cáo `FINALIZED` chỉ phát khi đã qua watermark và gate”.
-- “Dữ liệu quá trễ được xử lý qua quy trình restatement”.
-- “Các rule lỗi quan trọng có owner nhận và xử lý có bằng chứng”.
-- “Không phát raw PII trong quality monitoring”.
+- "`FINALIZED` reports are released only after passing watermark and gate."
+- "Overly late data is handled via restatement procedures."
+- "Critical rule failures have assigned owners and documented resolution."
+- "No raw PII emitted in quality monitoring."
 
-Không đưa ra ngưỡng độ trễ chung nếu chưa biết hạ tầng, nghiệp vụ và nghĩa vụ. Mục tiêu là **đo đúng cái được kỳ vọng**.
+Do not specify universal latency numbers without knowing infrastructure, business needs, and obligations. The goal is **measuring exactly what is expected**.
 
-## 24. Phát triển tổ chức và trách nhiệm giải trình
+## 24. Organizational evolution and accountability
 
-### 24.1. Ai chịu trách nhiệm?
+### 24.1. Who is responsible?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Domain/data owner | Định nghĩa đối tượng kỳ vọng, required fields và quyết định nghiệp vụ |
-| Data steward/governance | Taxonomy, quality contracts, metadata, lineage, retention |
-| Engineering producer | Emit record/event đủ contract và đúng trạng thái |
-| Data engineering/consumer | Ingest, dedup, validate, reconcile, backfill có quyền |
-| Security | Quyền, integrity/audit, bảo vệ log/bản sao và xử lý sự cố |
-| Privacy/legal theo phạm vi | Đánh giá mục đích thu thập, field nhạy cảm và nghĩa vụ lưu/xóa |
-| SRE/operations | SLO, queue lag, DLQ, runtime, alerts và phục hồi |
-| Reporting/BI owner | Định nghĩa chỉ số, watermark, disclosure và trạng thái báo cáo |
-| QA/reviewer | Kiểm thử rule, contract, nguồn–đích, negative/positive cases |
+| Domain/data owner | Define expected objects, required fields, and business decisions |
+| Data steward/governance | Taxonomies, quality contracts, metadata, lineage, retention |
+| Engineering producer | Emit records/events conforming to contracts and states |
+| Data engineering/consumer | Ingest, dedup, validate, reconcile, authorized backfills |
+| Security | Permissions, integrity/audit, log/copy protection, incident response |
+| Privacy/legal in scope | Review collection purpose, sensitive fields, and retention/deletion obligations |
+| SRE/operations | SLOs, queue lag, DLQs, runtime, alerts, and recovery |
+| Reporting/BI owner | Metric definitions, watermarks, disclosure, and report statuses |
+| QA/reviewer | Test rules, contracts, source–target, negative/positive cases |
 
-Không để nhóm làm dashboard tự thay định nghĩa `completed` hoặc mở thêm trường PII để giải quyết sự cố mà không qua owner/policy.
+Do not let dashboard teams unilaterally change the definition of `completed` or add PII fields to resolve incidents without owner/policy approval.
 
-### 24.2. Kiểm soát khi thay đổi
+### 24.2. Change controls
 
-Các trigger cần review:
+Review triggers:
 
-- Trường mới, trường đổi tên hoặc đổi kiểu.
-- Thay state machine, rule điểm hoặc định nghĩa hoàn thành.
-- Thay khóa định danh event/record.
-- Thay join, filter, partition, window, watermark.
-- Thay mục đích, người nhận, xuất bản public hoặc retention.
-- Bật sampling hoặc xóa raw events.
-- Thay provider/SDK/parser hoặc data ingestion.
-- Thay quyền/label/source ownership.
-- Phát hiện dữ liệu thiếu, nguồn conflict hoặc sai số.
+- New fields, renamed fields, or type changes.
+- Changes to state machines, grading rules, or completion definitions.
+- Changes to event/record identifier keys.
+- Changes to joins, filters, partitions, windows, or watermarks.
+- Changes to purpose, recipients, public release, or retention.
+- Enabling sampling or deleting raw events.
+- Changing providers/SDKs/parsers or data ingestion paths.
+- Changing permissions/labels/source ownership.
+- Detecting missing data, source conflicts, or numerical discrepancies.
 
-Mỗi trigger cần xác định rule nào bị ảnh hưởng, mức độ kiểm thử lại và trách nhiệm phê duyệt.
+Each trigger requires identifying affected rules, re-testing scope, and approval responsibilities.
 
-### 24.3. Bằng chứng kỹ thuật
+### 24.3. Technical evidence
 
-Một quality run có thể lưu:
+A quality run can store:
 
 ```yaml
 quality_run:
@@ -1575,109 +1575,104 @@ quality_run:
   evidence_retention_ref: quality-run-evidence-lifecycle
 ```
 
-Một quality run như vậy chứng minh **kết quả đã đo**, chưa chứng minh mọi giả định về expected set hoặc nguồn là đúng. Cần giữ version và bằng chứng tối thiểu đủ tái lập kiểm tra theo quyền.
+Such a quality run proves **the measured result**, not that every assumption about the expected set or source is true. Retain versions and minimal evidence sufficient to reproduce checks under proper permissions.
 
-## 25. Những nhầm lẫn thường gặp
+## 25. Common pitfalls
 
-| Nhầm lẫn | Vì sao sai? | Cách hiểu phù hợp |
+| Pitfall | Why is it wrong? | Appropriate understanding |
 | --- | --- | --- |
-| “Hồ sơ thiếu phone là dữ liệu kém chất lượng.” | Phone có thể không cần cho purpose | Đánh giá requiredness theo use case |
-| “Mọi field phải non-null để đạt 100%.” | Optional, not-applicable và not-yet có lý do hợp lệ | Conditional completeness |
-| “NULL score = điểm 0.” | Chưa chấm khác điểm thật bằng 0 | Giữ trạng thái và giá trị riêng |
-| “Bảng nguồn và đích cùng COUNT(*) là đủ.” | Duplicate có thể che missing | Đối soát unique expected keys |
-| “Target không NULL thì source đầy đủ.” | Có thể mất record trước target | Expected manifest/ledger có thẩm quyền |
-| “Dữ liệu được masking là không đầy đủ.” | Authorized view có contract khác | Đo theo quyền/mục đích |
-| “Cần mở quyền PII cho đội chất lượng.” | Có thể đo counts trong vùng có quyền | Ít field và dữ liệu dẫn xuất an toàn |
-| “Hash ID xong có thể public bảng lỗi.” | Hash có thể liên kết/dò | Nhãn, quyền và đánh giá suy luận |
-| “Imputation biến giá trị thiếu thành đúng.” | Ước lượng không là quan sát thật | Gắn cờ, xem mục đích và thiên lệch |
-| “Tất cả event DLQ đều được xem là đã ingest thành công.” | Chưa chắc đã apply vào target | Tách ingress và applied state |
-| “Mọi event trễ là mất dữ liệu.” | Có grace period/watermark | Đo theo SLA và trạng thái |
-| “Chỉ cần lưu mọi raw log để điều tra thiếu record.” | Tạo bản sao dữ liệu rộng và rủi ro cao | Reference, count và nguồn điều tra hạn chế |
-| “Restore backup làm dataset đầy đủ hơn.” | Có thể tái tạo dữ liệu đã xóa hoặc trạng thái cũ | Reconcile hậu snapshot |
-| “Xóa hợp lệ là lỗi record completeness.” | Expected set phải xét retention | Loại theo policy với chứng cứ |
-| “Một tỷ lệ 99% là đủ cho mọi quyết định.” | Mức tác động phụ thuộc field/trạng thái | Ngưỡng theo use case và severity |
-| “Đếm completeness theo raw event sampled là 10%.” | Sampling có chủ đích không phải lỗi | Định nghĩa đơn vị được kỳ vọng |
-| “Kiểm tra không có lỗi chứng minh không thiếu dữ liệu.” | Rule/nguồn kỳ vọng có thể sai hoặc thiếu | Kiểm tra coverage, giả định và lineage |
+| "A profile missing phone is poor quality data." | Phone may not be needed for the purpose | Assess requiredness by use case |
+| "Every field must be non-null for 100%." | Optional, not-applicable, and not-yet have valid reasons | Define conditional requiredness and denominator |
+| "Replacing NULL with 0 fixes missing data." | Turns ungraded into score 0, corrupting accuracy | Preserve semantics, use explicit statuses |
+| "Source and target both have 1,000 rows so nothing is missing." | Target may drop 5 records and duplicate 5 others | Reconcile unique keys against expected set |
+| "Missing ratio 0/0 equals 100%." | No eligible population to measure | Return N/A or undefined |
+| "Teacher API lacks email—missing data bug." | Field excluded by field-level access policy | Measure completeness per authorized view contract |
+| "Record deleted by retention must be restored to complete report." | Conflicts with deletion policy and purpose limits | Distinguish policy deletion from pipeline loss |
+| "Record sitting in DLQ counts as already received." | Not yet applied in reporting store | Count as missing at target, triage DLQ |
+| "Dump all defective records into public table to fix quickly." | Exposes personal data outside scope | Aggregate counts + restricted reference queues |
+| "Force users to enter DOB to complete profile." | Violates minimization and purpose limitation | Do not collect unjustified fields |
+| "Checksum matches so PDF has all content." | Only verifies byte match with sent file | Check manifest, pages, and OCR extraction |
+| "An 80% complete dataset is always unusable." | Depends on purpose, criticality, and missingness cause | Set thresholds and gates by impact |
 
-## 26. Bài tập vận dụng
+## 26. Applied exercise
 
-Một hệ thống Spring Boot quản lý học viên, điểm và chứng chỉ. Bảng `assessment_results` có `learner_ref`, `course_ref`, `term_ref`, `grading_status`, `final_score`, `finalized_at`, `grading_rule_version`. Các dịch vụ phát `course_completed` events sang reporting store qua Kafka/CDC. Nhóm phân tích muốn báo cáo số hoàn thành theo khóa/kỳ; hệ thống bảo vệ email, phone và hồ sơ xác minh theo nhãn dữ liệu.
+A Spring Boot system manages learners, scores, and certificates. The `assessment_results` table has `learner_ref`, `course_ref`, `term_ref`, `grading_status`, `final_score`, `finalized_at`, `grading_rule_version`. Services emit `course_completed` events to a reporting store via Kafka/CDC. Analytics wants a report of completion counts by course/term; the system protects email, phone, and verification records via data labels.
 
-### Yêu cầu
+### Requirements
 
-1. Định nghĩa completeness cho ba trường hợp: form đăng ký khóa, kết quả `FINALIZED` và báo cáo hoàn thành cuối kỳ.
-2. Giải thích tại sao thiếu `phone` trong tài khoản có thể không phải lỗi.
-3. Phân biệt `NULL`, chuỗi rỗng, giá trị 0, field không tồn tại và field bị masking.
-4. Lập ma trận required fields theo `DRAFT/SUBMITTED/GRADING/FINALIZED/CERTIFIED`.
-5. Tính tỷ lệ field completeness nếu 240 bản `FINALIZED` có 235 bản đủ trường bắt buộc; nêu cách xử lý mẫu số 0.
-6. Viết SQL đếm thiếu `final_score` và `grading_rule_version`, giới hạn tenant/kỳ theo quyền.
-7. Nêu vì sao `COALESCE(final_score, 0)` không phải cách sửa hợp lệ mặc định.
-8. Thiết kế nguồn expected set để biết bản ghi nào phải có ở reporting.
-9. Giải thích vì sao source/target cùng 1.000 hàng vẫn có thể thiếu record.
-10. Viết truy vấn dùng `LEFT JOIN` đối soát unique event IDs.
-11. Phân biệt `missing_unique`, `duplicate_count`, `unexpected_unique` và `late_count`.
-12. Xác định cách watermark/allowed lateness ảnh hưởng thời điểm phát cảnh báo.
-13. Thiết kế xử lý khi consumer chưa hiểu schema mới và event đang ở DLQ.
-14. Nêu cách tránh việc retry làm tăng `completed_count`.
-15. Viết hợp đồng YAML cho rule thiếu điểm theo `FINALIZED`.
-16. Thiết kế validation trong Spring Boot cho transition sang `FINALIZED`.
-17. Thiết kế Spark/DataFrame job chỉ đo cột cần và không cache full profile.
-18. Mô tả khi nào một tài liệu PDF tồn tại nhưng vẫn thiếu nội dung cần cho nghiệp vụ.
-19. Nêu vì sao một báo cáo tổng hợp có một học viên trong nhóm cần review trước public.
-20. Thiết kế quality dashboard chỉ gồm counts/status, không chứa raw PII.
-21. Xử lý tình huống dữ liệu đã xóa hợp lệ nhưng reconciliation vẫn đòi replay.
-22. Tạo negative tests cho việc thêm field `privateAssessmentNote` vào entity.
-23. Đề xuất ít nhất ba metrics chất lượng và cách tránh diễn giải sai.
-24. Lập quy trình điều tra hai record thiếu sau khi nguồn đã chốt kỳ.
-25. Nêu tiêu chí chặn cấp chứng chỉ và khi nào có thể phát báo cáo provisional.
+1. Define completeness for three cases: course enrollment form, `FINALIZED` result, and term-end completion report.
+2. Explain why a missing `phone` on an account may not be an error.
+3. Distinguish `NULL`, empty string, value 0, absent field, and masked field.
+4. Build a required-fields matrix across `DRAFT/SUBMITTED/GRADING/FINALIZED/CERTIFIED`.
+5. Compute field completeness if 235 of 240 `FINALIZED` records have all required fields; explain zero-denominator handling.
+6. Write SQL counting missing `final_score` and `grading_rule_version`, restricted by authorized tenant/term.
+7. Explain why `COALESCE(final_score, 0)` is not a valid default fix.
+8. Design an expected-set source to know which records must exist in reporting.
+9. Explain why source and target both having 1,000 rows can still mean missing records.
+10. Write a query using `LEFT JOIN` to reconcile unique event IDs.
+11. Distinguish `missing_unique`, `duplicate_count`, `unexpected_unique`, and `late_count`.
+12. Determine how watermarks/allowed lateness affect alert timing.
+13. Design handling when consumers do not understand a new schema and events sit in DLQ.
+14. Explain how to prevent retries from inflating `completed_count`.
+15. Write a YAML contract for the missing-score rule under `FINALIZED`.
+16. Design Spring Boot validation for transitioning to `FINALIZED`.
+17. Design a Spark/DataFrame job reading only needed columns without caching full profiles.
+18. Describe when a PDF document exists yet still lacks content required by business.
+19. Explain why an aggregate report with one learner in a group needs review before public release.
+20. Design a quality dashboard containing only counts/statuses, without raw PII.
+21. Handle cases where data was lawfully deleted yet reconciliation still demands replay.
+22. Create negative tests for adding `privateAssessmentNote` to an entity.
+23. Propose at least three quality metrics and how to avoid misinterpretation.
+24. Establish an investigation workflow for two missing records after the source closes a term.
+25. State criteria to block certificate issuance and when provisional reports can be released.
 
-### Đáp án định hướng
+### Guided answer
 
-Một câu trả lời tốt không chỉ liệt kê field `NOT NULL`. Nó phải:
+A strong answer does more than list `NOT NULL` fields. It must:
 
-- Xác định **mục đích và population đủ điều kiện**.
-- Phân biệt thiếu bắt buộc với không thu có chủ đích.
-- Không điền giá trị giả làm mất accuracy.
-- Dùng nguồn kỳ vọng có thẩm quyền và so khớp **unique keys**.
-- Xử lý late events, duplicate, correction và deletion hợp lệ.
-- Đảm bảo quality job/telemetry không sao chép thông tin cá nhân thừa.
-- Có quality gate và trách nhiệm owner phù hợp mức tác động.
+- Define **purpose and eligible population**.
+- Distinguish mandatory gaps from intentional non-collection.
+- Avoid filling fake values that break accuracy.
+- Use an authoritative expected source and match **unique keys**.
+- Handle late events, duplicates, corrections, and lawful deletions.
+- Ensure quality jobs/telemetry do not copy excessive personal info.
+- Include quality gates and owner accountability proportional to impact.
 
-### Checklist triển khai Data completeness
+### Data completeness implementation checklist
 
-- [ ] Đã mô tả use case và kết quả nghiệp vụ cần đạt.
-- [ ] Đã xác định field/record/relationship/period nào thực sự được kỳ vọng.
-- [ ] Có phân biệt required, conditional, optional, not applicable và withheld.
-- [ ] Không yêu cầu thêm dữ liệu cá nhân không cần để đạt KPI completeness.
-- [ ] Có thống nhất ngữ nghĩa `NULL`, blank, zero, absent và sentinel values.
-- [ ] Đã định nghĩa mẫu số là **eligible population** theo trạng thái và thời điểm.
-- [ ] Khi mẫu số bằng 0, kết quả là N/A/undefined, không tự đặt 100%.
-- [ ] Tách missingness khỏi invalidity, inaccuracy, inconsistency và duplicate.
-- [ ] Có data contract với owner, purpose, scope, version và threshold.
-- [ ] Quy tắc requiredness theo workflow được bảo vệ ở API/service/DB khi phù hợp.
-- [ ] Không tự điền score, thời gian hoặc định danh giả để vượt gate.
-- [ ] Đã xác định nguồn expected set đáng tin, độc lập với target khi cần.
-- [ ] So khớp unique keys, không dựa riêng vào số hàng tổng.
-- [ ] Có kiểm tra extra/unexpected, duplicate, late và policy exclusions.
-- [ ] Có watermark, grace period và version/restatement rõ ràng.
-- [ ] Retry/replay có idempotency và quyền nguồn phù hợp.
-- [ ] Có xem xét schema drift, filter, join, RLS và giới hạn quyền.
-- [ ] Quality job chỉ đọc các cột phục vụ rule; không tải full profile mặc định.
-- [ ] Quality dashboard và logs không lộ email, token, nội dung bài làm hay PII thừa.
-- [ ] Drill-down tới record lỗi được phân quyền theo nhiệm vụ.
-- [ ] Có xem xét dữ liệu dẫn xuất, nhóm nhỏ và khả năng suy luận khi chia sẻ.
-- [ ] Đã kiểm kê temp/cache/DLQ/exports/backup/test và policy retention/xóa.
-- [ ] Không replay dữ liệu đã xóa hợp lệ chỉ để tăng số record.
-- [ ] Có positive/negative tests cho field completeness, event completeness, schema drift và quyền.
-- [ ] Có quy trình owner triage, kiểm chứng nguyên nhân, sửa và đối soát lại.
-- [ ] Có bằng chứng về nguồn, rule version, snapshot, thời điểm chốt và mức độ tin cậy.
+- [ ] Described use case and business outcome to achieve.
+- [ ] Identified which fields/records/relationships/periods are actually expected.
+- [ ] Distinguished required, conditional, optional, not applicable, and withheld.
+- [ ] Refrained from requiring extra personal data just to meet completeness KPIs.
+- [ ] Agreed on semantics for `NULL`, blank, zero, absent, and sentinel values.
+- [ ] Defined denominator as **eligible population** by state and time.
+- [ ] When denominator is 0, result is N/A/undefined rather than auto-setting 100%.
+- [ ] Separated missingness from invalidity, inaccuracy, inconsistency, and duplicates.
+- [ ] Defined data contracts with owner, purpose, scope, version, and threshold.
+- [ ] Workflow requiredness rules enforced at API/service/DB where appropriate.
+- [ ] No fake scores, timestamps, or identifiers filled to bypass gates.
+- [ ] Identified trustworthy expected-set source, independent from target when needed.
+- [ ] Reconciled unique keys rather than relying solely on total row counts.
+- [ ] Checked for extra/unexpected, duplicate, late, and policy exclusions.
+- [ ] Clear watermarks, grace periods, and versioning/restatement rules.
+- [ ] Retries/replays have idempotency and proper source permissions.
+- [ ] Accounted for schema drift, filters, joins, RLS, and access limits.
+- [ ] Quality jobs read only rule-relevant columns; never load full profiles by default.
+- [ ] Quality dashboards and logs do not leak emails, tokens, submission contents, or excess PII.
+- [ ] Drill-down to defective records is role-authorized by assignment.
+- [ ] Assessed derived data, small groups, and inference risks when sharing.
+- [ ] Inventoried temp/cache/DLQ/exports/backups/tests and retention/deletion policies.
+- [ ] Never replay validly deleted data just to increase record counts.
+- [ ] Positive/negative tests cover field completeness, event completeness, schema drift, and permissions.
+- [ ] Owner triage, root-cause verification, remediation, and re-reconciliation process exists.
+- [ ] Evidence maintained for source, rule version, snapshot, closing time, and confidence level.
 
-## 27. Ghi nhớ
+## 27. Takeaways
 
-**Data completeness không phải “mọi ô dữ liệu đều được điền”.** Nó là mức độ **những dữ liệu cần và được phép có cho mục đích cụ thể** đã thực sự hiện diện, đúng trạng thái, đúng phạm vi và đúng thời điểm. Một trường không cần thu có thể để trống một cách hoàn toàn hợp lệ; một record cần cho báo cáo nhưng bị mất trên pipeline vẫn là thiếu, dù không có ô `NULL` nào trong đích.
+**Data completeness is not "every data cell is populated."** It is the degree to which **data needed and authorized for a specific purpose** is actually present, in the right state, right scope, and right point in time. A field not needing collection can be left blank completely validly; a record needed for reporting that is lost in the pipeline remains missing even with zero `NULL` cells at the target.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, thực hành đúng là **xác định purpose và eligible population → thiết kế requiredness theo trạng thái → lập data contract và expected set → đo missing/late/duplicate/extra chính xác → kiểm soát row/field permission, minimization và data lineage → quality gate có owner → xử lý/reconcile với audit → quản trị retention, xóa, log, bản sao và dữ liệu test**.
+In `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, proper practice is: **define purpose and eligible population → design state-based requiredness → establish data contracts and expected sets → measure missing/late/duplicate/extra accurately → enforce row/field permissions, minimization, and data lineage → owner-backed quality gates → remediate/reconcile with audit → govern retention, deletion, logs, copies, and test data**.
 
-Mục tiêu không phải thu nhiều nhất, mà là **đủ dữ liệu thật để ra quyết định đúng, không phát sinh dữ liệu thừa và không làm giả “độ đầy đủ” bằng cách điền giá trị hoặc phục hồi bản đã phải xóa**.
+The goal is not collecting the most data, but having **enough real data for right decisions, generating no superfluous data, and never faking "completeness" by fabricating values or restoring records meant to be deleted**.
 
-**Tài liệu tham khảo định hướng:** các khái niệm data quality dimensions (completeness, accuracy, validity, consistency, timeliness), data contracts và reconciliation trong quản trị dữ liệu; OWASP Authorization, API Security và Logging Cheat Sheets về quyền, field-level protection và logging; NIST Privacy Framework về minimization và quản trị mục đích; NIST SP 800-53 về kiểm soát truy cập, integrity, audit và xử lý thông tin; tài liệu chính thức của Spring Boot/Jakarta Bean Validation, SQL DBMS, Spark và event platform đang dùng để kiểm chứng syntax và semantics. Những schema, số liệu, SQL, Java, PySpark và sơ đồ trong bài phục vụ học tập; triển khai thực tế phải dựa trên data contract, mô hình nghiệp vụ, phiên bản công nghệ và nghĩa vụ áp dụng.
+**Guiding references:** data quality dimensions (completeness, accuracy, validity, consistency, timeliness), data contracts, and reconciliation in data governance; OWASP Authorization, API Security, and Logging Cheat Sheets on permissions, field-level protection, and logging; NIST Privacy Framework on minimization and purpose governance; NIST SP 800-53 on access control, integrity, audit, and information processing; official documentation of the Spring Boot/Jakarta Bean Validation, SQL DBMS, Spark, and event platforms in use to verify syntax and semantics. Schemas, numbers, SQL, Java, PySpark, and diagrams in this lesson are for learning; production deployments must rely on actual data contracts, business models, technology versions, and applicable obligations.

@@ -1,30 +1,30 @@
-# Directory schema trong IAM: Cấu trúc thuộc tính, object class và quản lý vòng đời danh tính
+# Directory Schema in IAM: Attribute Structure, Object Classes, and Identity Lifecycle Management
 
-**Directory schema** là tập quy tắc xác định **đối tượng nào được lưu trong directory, mỗi đối tượng có những thuộc tính nào, kiểu dữ liệu và quy tắc so sánh ra sao, và thuộc tính nào bắt buộc hoặc tùy chọn**. Trong các directory sử dụng LDAP (*Lightweight Directory Access Protocol*), schema giúp ứng dụng, quản trị viên và hệ thống đồng bộ thống nhất ý nghĩa của user, group, thiết bị, tổ chức và những quan hệ định danh.
+A **directory schema** is the set of rules defining **which objects can be stored in a directory, which attributes each object has, what data types and comparison rules apply, and which attributes are mandatory or optional**. In directories using LDAP (*Lightweight Directory Access Protocol*), the schema ensures applications, administrators, and synchronization systems agree on the meaning of users, groups, devices, organizations, and identity relationships.
 
-Schema là phần nền của **directory service**, nhưng không phải toàn bộ mô hình quản lý truy cập. Schema có thể nói thuộc tính `member` là danh sách DN thành viên của một nhóm, song **không tự chứng minh** thành viên đó được phép truy cập một API nhạy cảm; quyết định này còn phụ thuộc ánh xạ nhóm–role, RBAC/ABAC, chính sách ứng dụng, thời điểm và ngữ cảnh.
+The schema is foundational to a **directory service**, yet it is not the entire access management model. A schema may declare that the `member` attribute lists member DNs of a group, yet **does not prove** those members are authorized to access a sensitive API; that decision also depends on group-to-role mappings, RBAC/ABAC, application policies, timing, and context.
 
-Bài thuộc chương **Directory service** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Nội dung liên kết directory schema với dữ liệu nhân sự (HR), IdP, SSO, SCIM, cấp phát/thu hồi tài khoản và mô hình **Joiner–Mover–Leaver (JML)**. Mục tiêu là thiết kế dữ liệu định danh đủ chính xác để provision, tìm kiếm, đối soát và kiểm toán, đồng thời giảm quyền truy cập tồn dư khi người dùng chuyển vai trò hoặc rời tổ chức.
+This lesson belongs to the **Directory service** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. It connects directory schemas with HR data, IdP, SSO, SCIM, account provisioning/deprovisioning, and the **Joiner–Mover–Leaver (JML)** model. The goal is to design identity data accurate enough for provisioning, lookup, reconciliation, and auditing while reducing residual access when users change roles or leave the organization.
 
-Sau bài học, bạn có thể phân biệt **DIT, entry, DN/RDN, attribute type và object class**; đọc mô hình `MUST`/`MAY`; thiết kế user/group entry; giải thích những khác biệt giữa LDAP chung và Active Directory; phân tích tác động của schema lên đồng bộ SCIM và vòng đời IAM; và xác định quy trình mở rộng/migration schema an toàn.
+After this lesson, you will be able to distinguish **DIT, entry, DN/RDN, attribute type, and object class**; read `MUST`/`MAY` models; design user/group entries; explain differences between generic LDAP and Active Directory; analyze schema impacts on SCIM sync and IAM lifecycles; and define safe schema extension and migration processes.
 
-## 1. Directory, schema và DIT khác nhau thế nào?
+## 1. How Do Directory, Schema, and DIT Differ?
 
-**Directory** là dịch vụ lưu và tra cứu thông tin định danh theo một mô hình cấu trúc. **Directory Information Tree (DIT)** là cây phân cấp các **entry**. **Schema** xác định những loại entry và thuộc tính nào được phép. **Directory ACL/chính sách ứng dụng** quyết định ai được đọc/sửa dữ liệu và dữ liệu đó được sử dụng để cấp quyền như thế nào.
+A **directory** is a service storing and looking up identity data under a structural model. The **Directory Information Tree (DIT)** is the hierarchical tree of **entries**. The **schema** defines which entry types and attributes are permitted. **Directory ACLs/application policies** govern who can read/edit data and how that data is used to grant access.
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Directory service** | Hệ thống lưu, tìm kiếm và phục vụ dữ liệu directory | LDAP directory, Active Directory |
-| **DIT** | Tổ chức entry thành cây | `dc=example,dc=org` có nhánh `ou=People`, `ou=Groups` |
-| **Entry** | Một đối tượng dữ liệu tại vị trí trong cây | Bản ghi nhân viên, nhóm truy cập hoặc organizational unit |
-| **Distinguished Name (DN)** | Tên phân biệt vị trí entry trong cây | `uid=an.nguyen,ou=People,dc=example,dc=org` |
-| **Relative Distinguished Name (RDN)** | Thành phần dùng để đặt tên entry tương đối với parent | `uid=an.nguyen` |
-| **Attribute** | Tên thuộc tính cùng một hoặc nhiều giá trị | `mail: an.nguyen@example.org`, `cn: An Nguyen` |
-| **Object class** | Tập quy tắc/đặc điểm entry thuộc loại nào | `inetOrgPerson`, `groupOfNames` |
-| **Schema** | Định nghĩa attribute types, object classes và các quy tắc dữ liệu | `cn` có syntax và matching rule; `person` yêu cầu `cn`, `sn` |
-| **Access control** | Bảo vệ thao tác đọc, sửa, tìm kiếm và xác thực | Helpdesk được xem một số thuộc tính nhưng không được sửa role đặc quyền |
+| **Directory service** | System storing, searching, and serving directory data | LDAP directory, Active Directory |
+| **DIT** | Organizes entries into a tree | `dc=example,dc=org` with `ou=People`, `ou=Groups` branches |
+| **Entry** | A data object at a position in the tree | Employee record, access group, or organizational unit |
+| **Distinguished Name (DN)** | Name distinguishing the entry's position in the tree | `uid=an.nguyen,ou=People,dc=example,dc=org` |
+| **Relative Distinguished Name (RDN)** | Component naming the entry relative to its parent | `uid=an.nguyen` |
+| **Attribute** | Attribute name paired with one or more values | `mail: an.nguyen@example.org`, `cn: An Nguyen` |
+| **Object class** | Rule set specifying what kind of entity an entry represents | `inetOrgPerson`, `groupOfNames` |
+| **Schema** | Defines attribute types, object classes, and data rules | `cn` has syntax and matching rules; `person` requires `cn`, `sn` |
+| **Access control** | Protects read, modify, search, and authentication operations | Helpdesk can view certain attributes but cannot edit privileged roles |
 
-Một cây ví dụ:
+An example tree:
 
 ```text
 dc=example,dc=org
@@ -38,56 +38,56 @@ dc=example,dc=org
     └── uid=svc-report-sync
 ```
 
-Đây chỉ là **cách bố trí DIT minh họa**; không phải mọi directory đều có cùng nhánh. Một hệ thống có thể sử dụng `cn=` cho user, OU theo tổ chức hoặc cấu trúc khác. **Đừng suy ra vai trò hoặc quyền từ vị trí OU một cách mặc định**: quyền phải được tính từ chính sách và ánh xạ được quản trị.
+This is only an **illustrative DIT layout**; not every directory uses the same branches. A system may use `cn=` for users, OUs by organization, or another structure. **Never infer roles or permissions from OU placement by default**: permissions must be calculated from governed policies and mappings.
 
-### DN có phải ID bất biến của người dùng không?
+### Is the DN an Immutable User ID?
 
-**Không nên mặc định DN là khóa danh tính bất biến.** Khi entry bị đổi RDN hoặc di chuyển sang một OU khác, DN có thể thay đổi. Ví dụ từ `uid=an.nguyen,ou=People,...` sang `uid=an.nguyen,ou=Contractors,...` sau một quy trình thay đổi. Nếu ứng dụng liên kết tài khoản bằng DN mà không có cơ chế xử lý rename/move, nó có thể tạo tài khoản trùng hoặc làm đứt liên kết.
+**Never assume a DN is an immutable identity key.** When an entry changes its RDN or moves to another OU, its DN can change—for example, from `uid=an.nguyen,ou=People,...` to `uid=an.nguyen,ou=Contractors,...` after a lifecycle change. If an application binds accounts by DN without handling renames/moves, it can create duplicate accounts or break links.
 
-Trong thiết kế IAM, nên dùng **khóa định danh ổn định** do hệ thống có thẩm quyền cung cấp, đồng thời lưu ánh xạ đến các account trong IdP/ứng dụng. Một số directory cung cấp ID riêng như `entryUUID` trong những triển khai LDAP hoặc `objectGUID` trong Active Directory; **chúng không phải thuộc tính phổ quát của mọi LDAP server** và cần hiểu phạm vi, hành vi khi đồng bộ/migration.
+In IAM design, use a **stable identifier** provided by an authoritative system while storing mappings to IdP/app accounts. Some directories provide their own IDs such as `entryUUID` in certain LDAP implementations or `objectGUID` in Active Directory; **they are not universal attributes across all LDAP servers**, and you must understand their scope and behavior during sync/migration.
 
-## 2. Thành phần của LDAP schema
+## 2. Components of an LDAP Schema
 
-LDAP schema thường mô tả các loại định nghĩa như **attribute types**, **object classes**, **syntaxes**, **matching rules** và một số quy tắc bổ sung tùy khả năng directory. Các định nghĩa chuẩn sử dụng **Object Identifier (OID)** để định danh, bên cạnh tên dễ đọc như `cn` hoặc `inetOrgPerson`.
+An LDAP schema typically describes definitions including **attribute types**, **object classes**, **syntaxes**, **matching rules**, and additional server-dependent rules. Standard definitions use an **Object Identifier (OID)** alongside human-readable names like `cn` or `inetOrgPerson`.
 
-### 2.1. Attribute type — loại thuộc tính
+### 2.1. Attribute Type
 
-Một attribute type xác định **ý nghĩa, cú pháp, cách so sánh và giới hạn** của thuộc tính. Những yếu tố quan trọng:
+An attribute type specifies the **meaning, syntax, comparison behavior, and constraints** of an attribute. Important elements include:
 
-| Thuộc tính schema | Mục đích | Ví dụ/ý nghĩa |
+| Schema element | Purpose | Example/meaning |
 | --- | --- | --- |
-| **OID** | Định danh duy nhất cho định nghĩa trong namespace thích hợp | Một OID đã được chuẩn hóa hoặc phân bổ cho tổ chức |
-| **NAME** | Tên thuộc tính dễ sử dụng trong truy vấn/entry | `cn`, `sn`, `mail`, `uid` |
-| **DESC** | Giải thích ý nghĩa thuộc tính | Mô tả mã nhân sự hay địa chỉ thư |
-| **SYNTAX** | Dạng giá trị hợp lệ và cách xử lý | Directory String, Integer, Boolean, Distinguished Name |
-| **EQUALITY** | Quy tắc so sánh bằng | Case-insensitive với một thuộc tính chuỗi được khai báo phù hợp |
-| **SUBSTR** | Quy tắc tìm kiếm theo chuỗi con nếu hỗ trợ | Tra tên có chứa một chuỗi |
-| **ORDERING** | Quy tắc so sánh thứ tự nếu có | So sánh số hoặc chuỗi theo matching rule |
-| **SINGLE-VALUE** | Giới hạn một giá trị trong một entry | Một thuộc tính mã nhân sự chỉ một giá trị theo thiết kế |
-| **USAGE** | Phân loại thuộc tính ứng dụng hoặc thuộc tính vận hành | Một số thuộc tính do server tự quản lý |
+| **OID** | Unique identifier for the definition in an appropriate namespace | Standardized OID or one allocated to the organization |
+| **NAME** | Friendly attribute name used in queries/entries | `cn`, `sn`, `mail`, `uid` |
+| **DESC** | Explains the attribute's meaning | Describes employee ID or email address |
+| **SYNTAX** | Valid value format and processing rules | Directory String, Integer, Boolean, Distinguished Name |
+| **EQUALITY** | Equality matching rule | Case-insensitive for appropriately declared string attributes |
+| **SUBSTR** | Substring search rule if supported | Searching names containing a substring |
+| **ORDERING** | Ordering comparison rule if defined | Comparing numbers or strings per matching rule |
+| **SINGLE-VALUE** | Limits an attribute to one value within an entry | An employee ID attribute holding only one value by design |
+| **USAGE** | Classifies application attributes vs. operational attributes | Some attributes are server-managed |
 
-**Syntax khác matching rule.** Một thuộc tính có thể có kiểu chuỗi nhưng quy tắc so sánh có phân biệt hay không phân biệt chữ hoa/chữ thường, tùy định nghĩa. Nếu áp quy tắc tìm kiếm bằng cách so chuỗi thô trong ứng dụng rồi coi đó là hành vi chuẩn của LDAP, kết quả có thể sai.
+**Syntax differs from matching rules.** An attribute may have a string syntax while comparisons are case-sensitive or case-insensitive depending on its definition. Applying raw application-side string comparisons and assuming that matches LDAP behavior can lead to bugs.
 
-**SINGLE-VALUE không có nghĩa giá trị duy nhất trên toàn directory.** Thuộc tính đơn trị chỉ giới hạn số giá trị **trong một entry**, không tự cấm hai entry khác nhau cùng có `employeeNumber` hoặc `mail`. Kiểm soát duy nhất toàn hệ thống cần thiết kế riêng theo khả năng server và chính sách enrollment.
+**`SINGLE-VALUE` does not mean globally unique across the directory.** A single-valued attribute limits only the count of values **within a single entry**, rather than preventing two distinct entries from sharing the same `employeeNumber` or `mail`. Global uniqueness requires separate enforcement per server capability and enrollment policy.
 
-### 2.2. Object class — loại đối tượng
+### 2.2. Object Class
 
-Object class mô tả tập thuộc tính và quan hệ kế thừa giữa các loại entry. Trong LDAP, cần phân biệt:
+Object classes describe attribute sets and inheritance relationships between entry types. In LDAP, distinguish:
 
-| Loại object class | Vai trò | Ví dụ và lưu ý |
+| Object class kind | Role | Examples and notes |
 | --- | --- | --- |
-| **STRUCTURAL** | Xác định loại thực thể chính của entry trong cấu trúc directory | `person`, `organizationalPerson`, `inetOrgPerson`, `groupOfNames` |
-| **AUXILIARY** | Bổ sung nhóm thuộc tính cho entry theo thiết kế schema | Một auxiliary class chuyên biệt được cho phép cho mục đích phù hợp |
-| **ABSTRACT** | Là lớp nền để các class khác kế thừa | `top` là ví dụ quen thuộc |
+| **STRUCTURAL** | Defines the primary entity type of an entry in the directory structure | `person`, `organizationalPerson`, `inetOrgPerson`, `groupOfNames` |
+| **AUXILIARY** | Supplements an entry with extra attribute groups per schema design | A specialized auxiliary class permitted for a specific purpose |
+| **ABSTRACT** | Base class inherited by other classes | `top` is a familiar example |
 
-Một entry thông thường có **chuỗi kế thừa structural class hợp lệ**, và có thể có các auxiliary class được directory cho phép. Không thể tùy ý gắn hai class structural không có quan hệ hợp lệ rồi mong server chấp nhận. Các quy tắc chi tiết phụ thuộc schema và những ràng buộc bổ sung được server triển khai.
+A normal entry has a **valid structural class inheritance chain** and may include directory-permitted auxiliary classes. You cannot arbitrarily attach two unrelated structural classes and expect the server to accept the entry. Exact rules depend on the schema and additional constraints implemented by the server.
 
-Hai nhóm thuộc tính của object class:
+Two attribute groups on an object class:
 
-- **`MUST`**: thuộc tính bắt buộc đối với entry thuộc class đó, bao gồm những yêu cầu kế thừa.
-- **`MAY`**: thuộc tính có thể có nếu được phép và đáp ứng syntax/constraint, nhưng không bắt buộc.
+- **`MUST`**: mandatory attributes for entries of that class, including inherited requirements.
+- **`MAY`**: optional attributes permitted if meeting syntax/constraints, though not required.
 
-Ví dụ trong chuỗi class người dùng:
+Example in a user class chain:
 
 ```text
 top (ABSTRACT)
@@ -96,23 +96,23 @@ top (ABSTRACT)
           └── inetOrgPerson (STRUCTURAL)
 ```
 
-Theo các định nghĩa chuẩn quen thuộc, `person` yêu cầu `cn` (*common name*) và `sn` (*surname*). `inetOrgPerson` kế thừa những yêu cầu này và bổ sung các thuộc tính tùy chọn phục vụ dữ liệu con người. **Entry là `inetOrgPerson` vẫn phải thỏa điều kiện của các lớp cha**.
+Under common standard definitions, `person` requires `cn` (*common name*) and `sn` (*surname*). `inetOrgPerson` inherits those requirements and adds optional attributes for people data. **An `inetOrgPerson` entry must still satisfy all parent class requirements.**
 
-### 2.3. Schema không tự định nghĩa chính sách nghiệp vụ
+### 2.3. Schema Does Not Define Business Policy
 
-Schema có thể cho phép thuộc tính `mail`, nhưng không đảm bảo:
+A schema may allow the `mail` attribute, yet does not guarantee:
 
-1. Email đó đã được xác minh thuộc đúng người.
-2. Email đó là duy nhất trong mọi hệ thống của tổ chức.
-3. Người có email đó được cấp quyền CRM hay quyền quản trị.
-4. Giá trị cập nhật đúng thời điểm từ HRIS.
-5. Quy trình Leaver sẽ tự hủy tất cả phiên SSO.
+1. That the email has been verified to belong to the right person.
+2. That the email is unique across all organizational systems.
+3. That the person holding that email is granted CRM or admin permissions.
+4. That the value updated on time from HRIS.
+5. That a Leaver workflow will automatically revoke all SSO sessions.
 
-Những điều trên thuộc về **quản trị dữ liệu, quy tắc đồng bộ, xác thực, chính sách IAM và đối soát**. Đừng nhầm tính hợp lệ ở mức schema với việc danh tính hoặc quyền đã được chứng minh hợp lệ.
+These belong to **data governance, sync rules, authentication, IAM policies, and reconciliation**. Never confuse schema-level validity with verified identity or valid authorization.
 
-## 3. Ví dụ directory entry: User và Group
+## 3. Directory Entry Examples: User and Group
 
-LDIF (*LDAP Data Interchange Format*) thường được dùng để biểu diễn entry khi học tập, trao đổi dữ liệu hoặc thực hiện thao tác quản trị phù hợp. Dưới đây là ví dụ **giả định**, không chứa mật khẩu:
+LDIF (*LDAP Data Interchange Format*) is commonly used to represent entries for learning, data interchange, or appropriate administrative operations. Below is a **hypothetical** example containing no passwords:
 
 ```ldif
 dn: uid=an.nguyen,ou=People,dc=example,dc=org
@@ -128,17 +128,17 @@ mail: an.nguyen@example.org
 employeeNumber: EMP-0102
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `dn` cho biết vị trí entry trong DIT; các parent entry phải tồn tại theo mô hình server.
-- `objectClass` mô tả chuỗi class cần được server chấp nhận.
-- `cn` và `sn` đáp ứng các thuộc tính bắt buộc từ lớp `person`.
-- `uid`, `mail` và `employeeNumber` là thông tin có thể được sử dụng cho tìm kiếm/đồng bộ khi schema cho phép.
-- **Không có mật khẩu trong LDIF này**; cơ chế quản lý credential phụ thuộc IdP/directory và chính sách, không nên trộn với ví dụ cấp phát dữ liệu định danh.
+- `dn` indicates the entry's position in the DIT; parent entries must exist per the server model.
+- `objectClass` specifies the class chain that must be accepted by the server.
+- `cn` and `sn` satisfy mandatory attributes from the `person` class.
+- `uid`, `mail`, and `employeeNumber` are fields usable for lookup/sync when permitted by schema.
+- **No password appears in this LDIF**; credential management depends on IdP/directory and policies, and should not be conflated with identity data provisioning examples.
 
-Tên được viết dạng ASCII để ví dụ LDIF ngắn và dễ đọc. **Tên tiếng Việt thực có dấu phải được bảo toàn ở nguồn dữ liệu**; khi xuất LDIF cần dùng cách biểu diễn/encoding hợp lệ theo định dạng LDIF, không tùy tiện loại bỏ dấu rồi biến đó thành tên pháp lý.
+Names are written in ASCII here to keep the LDIF example concise and readable. **Real Vietnamese names with diacritics must be preserved in source data**; when exporting LDIF, use valid LDIF representation/encoding rather than arbitrarily stripping diacritics and treating that as the legal name.
 
-Một group dùng `groupOfNames`:
+A group using `groupOfNames`:
 
 ```ldif
 dn: cn=crm-readers,ou=Groups,dc=example,dc=org
@@ -148,309 +148,309 @@ cn: crm-readers
 member: uid=an.nguyen,ou=People,dc=example,dc=org
 ```
 
-Trong schema LDAP thông dụng, `groupOfNames` yêu cầu `cn` và `member`; `member` chứa **DN của entry thành viên**, không phải username trần. Ví dụ trên cần parent `ou=Groups` và user DN tồn tại trong môi trường thực tế. Các directory khác có thể dùng nhóm với cấu trúc khác hoặc có quy tắc đặc biệt cho nhóm rỗng.
+In common LDAP schemas, `groupOfNames` requires `cn` and `member`; `member` holds the **DN of the member entry**, not a bare username. The example above requires parent `ou=Groups` and the user DN to exist in a real environment. Other directories may model groups differently or have special rules for empty groups.
 
-**Group không tự đồng nghĩa với role ứng dụng.** Nếu ứng dụng CRM ánh xạ `crm-readers` thành `customer.read`, chính sách ánh xạ đó phải được phê duyệt và kiểm thử. Nếu group bị cấp thêm quyền rộng ở ứng dụng, schema không ngăn việc cấp quá mức.
+**A group is not automatically an application role.** If the CRM application maps `crm-readers` to `customer.read`, that mapping policy must be approved and tested. If the group is granted broader permissions in the application, the schema will not prevent over-privileging.
 
-### Vì sao DN không nên là khóa tích hợp duy nhất?
+### Why Shouldn't DN Be the Sole Integration Key?
 
-Nếu người dùng đổi RDN từ `uid=an.nguyen` sang `uid=an.nguyen2`, tham chiếu `member` theo DN có thể phải được cập nhật hoặc được server duy trì theo khả năng hỗ trợ. Không nên giả định mọi directory và connector tự sửa mọi tham chiếu, cache hoặc quyền ở ứng dụng đích khi entry được rename/move.
+If a user's RDN changes from `uid=an.nguyen` to `uid=an.nguyen2`, `member` references by DN may need updating or server-side maintenance as supported. Do not assume every directory and connector automatically updates all references, caches, or target app rights when an entry is renamed or moved.
 
-Để đồng bộ bền vững, cần **định danh bất biến** và cơ chế xử lý thay đổi DN, đồng thời đối soát thành viên nhóm ở đích sau các thao tác cập nhật.
+For resilient synchronization, use **immutable identifiers** and mechanisms to handle DN changes, while reconciling group members at targets after updates.
 
-## 4. Các thuộc tính quan trọng trong vòng đời định danh
+## 4. Key Attributes in the Identity Lifecycle
 
-Một schema phục vụ IAM cần thiết kế ranh giới dữ liệu rõ ràng: thuộc tính nào được HR làm nguồn có thẩm quyền, thuộc tính nào do IdP cấp, thuộc tính nào chỉ phục vụ ứng dụng, và thuộc tính nào tuyệt đối không được tự suy ra.
+An IAM-ready schema needs clear data boundaries: which attributes have HR as the authoritative source, which are issued by the IdP, which serve applications only, and which must never be inferred automatically.
 
-| Thuộc tính / định danh | Mục đích thường gặp | Lưu ý vòng đời và bảo mật |
+| Attribute / identifier | Common purpose | Lifecycle and security notes |
 | --- | --- | --- |
-| `cn`, `givenName`, `sn`, `displayName` | Hiển thị/tìm kiếm tên | Có thể thay đổi; không dùng làm khóa liên kết bất biến |
-| `uid` hoặc login name | Tên đăng nhập trong một số directory | Có thể đổi hoặc bị trùng giữa các namespace; cần chính sách riêng |
-| `mail` | Liên lạc hoặc đăng nhập nếu hệ thống cấu hình | Có thể đổi, có alias; không dùng làm chứng minh sở hữu account |
-| `employeeNumber` | Tham chiếu hồ sơ nhân sự khi có | Kiểm tra namespace HR, tính ổn định, tái tuyển dụng và quyền xem |
-| `manager` | Quan hệ quản lý nếu schema hỗ trợ | DN của người quản lý có thể đổi; HR phải xác nhận quan hệ |
-| `member` / thành viên nhóm | Quan hệ nhóm trong schema có hỗ trợ | Cần đối soát cấp và thu hồi theo JML, tránh lồng nhóm ngoài ý muốn |
-| ID nội bộ của IAM | Khóa ổn định liên kết chủ thể giữa các hệ thống | Không nhất thiết là thuộc tính LDAP chuẩn; có thể lưu trong hệ thống IAM |
-| ID kỹ thuật của directory | Liên kết entry ổn định theo năng lực server | Ví dụ `entryUUID` hay `objectGUID` tùy sản phẩm; cần kiểm tra khi migration |
-| Trạng thái quan hệ nhân sự | Căn cứ kích hoạt/ngừng quyền | Có thể được đồng bộ qua thuộc tính riêng; không tự tồn tại trong mọi schema |
-| Phân loại worker/đơn vị | Điều kiện RBAC/ABAC | Phải có nguồn có thẩm quyền và kiểm soát thay đổi |
+| `cn`, `givenName`, `sn`, `displayName` | Display/name search | Can change; never use as an immutable correlation key |
+| `uid` or login name | Login name in some directories | Can change or collide across namespaces; needs explicit policy |
+| `mail` | Contact or login if configured | Can change or have aliases; not proof of account ownership |
+| `employeeNumber` | Reference to HR record if present | Check HR namespace, stability, rehires, and read permissions |
+| `manager` | Reporting relationship if schema supports it | Manager's DN can change; HR must confirm the relationship |
+| `member` / group members | Group relationship in supporting schemas | Must reconcile grants and revocations per JML; avoid unintended nesting |
+| Internal IAM ID | Stable key linking a subject across systems | Not necessarily a standard LDAP attribute; may live in IAM |
+| Directory technical ID | Stable entry linkage per server capability | E.g., `entryUUID` or `objectGUID` by product; check during migrations |
+| Employment relationship status | Basis for enabling/stopping access | May sync via dedicated attribute; not natively in every schema |
+| Worker/unit classification | RBAC/ABAC conditions | Must have an authoritative source and change control |
 
-**Không phải thuộc tính nào trong bảng cũng tồn tại với đúng tên trên mọi directory.** Active Directory, directory LDAP thông thường và cloud IdP có thể dùng schema hoặc tên/semantics khác nhau. Việc tạo thuộc tính có tên giống nhưng không rõ ý nghĩa có thể dẫn tới ghép sai và cấp quyền ngoài ý muốn.
+**Not every attribute in this table exists under the exact same name across all directories.** Active Directory, standard LDAP directories, and cloud IdPs may use different schemas or names/semantics. Creating similarly named attributes with unclear semantics can cause mis-linking and unintended grants.
 
-### Thuộc tính có tính định danh và thuộc tính có thể thay đổi
+### Identifying Attributes vs. Mutable Attributes
 
-Nên phân tách:
+Separate cleanly:
 
-- **Khóa ổn định:** `identityId` nội bộ và định danh nguồn đã được xác minh, dùng để liên kết lâu dài.
-- **Thuộc tính hiển thị:** tên, email, số điện thoại, tên đăng nhập; có thể đổi theo chính sách.
-- **Thuộc tính nghiệp vụ:** phòng ban, người quản lý, trạng thái hợp đồng, ngày hiệu lực; thay đổi qua sự kiện HR.
-- **Thuộc tính phân quyền:** role, entitlement, group membership và phê duyệt; cần kiểm soát nguồn quyền.
-- **Thuộc tính kỹ thuật:** ID entry, timestamp thay đổi hoặc trạng thái replication nếu nền tảng cung cấp; dùng cho đồng bộ và kiểm toán.
+- **Stable keys:** internal `identityId` and verified source identifiers used for durable correlation.
+- **Display attributes:** name, email, phone, login name; mutable per policy.
+- **Business attributes:** department, manager, contract status, effective dates; changed via HR events.
+- **Authorization attributes:** roles, entitlements, group memberships, approvals; require strict source control.
+- **Technical attributes:** entry ID, modification timestamps, or replication metadata if platform-provided; used for sync and auditing.
 
-Một email trùng người hoặc đổi tên công việc **không được biến thành thao tác ghép hai danh tính khác nhau**. Việc ghép account xuyên HRIS, directory, IdP và SCIM cần khóa tin cậy và quy trình giải quyết xung đột.
+A matching email or job title change **must never turn into merging two distinct identities**. Linking accounts across HRIS, directory, IdP, and SCIM requires trusted keys and conflict resolution workflows.
 
-## 5. Matching rule, normalization và tra cứu chính xác
+## 5. Matching Rules, Normalization, and Accurate Lookups
 
-Schema không chỉ quy định dữ liệu có “kiểu chuỗi” hay “kiểu DN”. Nó còn quy định **cách so sánh** với các matching rule tương ứng. Điều này ảnh hưởng lớn đến đăng nhập, tìm kiếm, phát hiện trùng username và đối soát.
+A schema defines not only whether data is a "string type" or "DN type." It also defines **how comparisons work** via matching rules. This heavily impacts logins, searches, duplicate username detection, and reconciliation.
 
-### 5.1. So sánh chuỗi và quy tắc duy nhất
+### 5.1. String Comparison and Uniqueness Rules
 
-Giả sử một ứng dụng cho phép tạo username `An.Nguyen` trong khi directory tìm kiếm `uid` theo một matching rule không phân biệt hoa/thường. Nếu lớp cấp username lại cho rằng `an.nguyen` là tên khác, hai tiến trình có thể tạo xung đột khi provision.
+Suppose an application allows creating username `An.Nguyen` while the directory searches `uid` using a case-insensitive matching rule. If the username provisioning layer treats `an.nguyen` as a distinct name, two processes can collide during provisioning.
 
-Quy tắc thiết kế:
+Design rules:
 
-1. Xác định **matching rule thật** của thuộc tính và của các hệ thống đích.
-2. Chuẩn hóa giá trị theo chính sách được thống nhất, đặc biệt với Unicode, dấu và khoảng trắng.
-3. Kiểm tra duy nhất trong **đúng namespace** và thực thi ràng buộc nguyên tử nếu nền tảng hỗ trợ.
-4. Không dùng phép so sánh chuỗi đơn giản bên ứng dụng làm “nguồn sự thật” thay thế quy tắc directory.
-5. Theo dõi collision và đưa các trường hợp không thể xác định duy nhất sang xử lý ngoại lệ.
+1. Determine the **actual matching rules** of the attribute and target systems.
+2. Normalize values under an agreed policy, especially for Unicode, diacritics, and whitespace.
+3. Check uniqueness within the **proper namespace** and enforce atomic constraints where supported.
+4. Do not treat naive application-side string comparisons as the "source of truth" overriding directory rules.
+5. Monitor collisions and route non-unique cases to exception handling.
 
-**Schema không tự bảo đảm uniqueness giữa các entry**, ngay cả khi một thuộc tính `SINGLE-VALUE`. Một thuộc tính `uid` có thể cần quy tắc gán và cơ chế kiểm tra duy nhất của tổ chức, chứ không thể dựa hoàn toàn vào cú pháp của attribute type.
+**Schema does not guarantee uniqueness across entries**, even when an attribute is `SINGLE-VALUE`. An attribute like `uid` requires organizational allocation rules and uniqueness checks rather than relying solely on attribute type syntax.
 
-### 5.2. LDAP filter và an toàn dữ liệu đầu vào
+### 5.2. LDAP Filters and Input Safety
 
-Khi truy vấn directory theo dữ liệu người dùng nhập, **không nối trực tiếp chuỗi không đáng tin vào LDAP filter**. Các ký tự như `*`, `(`, `)`, `\\` và NUL có ngữ nghĩa đặc biệt. Cần dùng cơ chế escape đúng theo cú pháp LDAP filter (ví dụ quy tắc RFC 4515) và thư viện tin cậy.
+When querying a directory with user-entered data, **never concatenate untrusted strings directly into an LDAP filter**. Characters like `*`, `(`, `)`, `\`, and NUL carry special syntactic meaning. Escape properly per LDAP filter syntax (e.g., RFC 4515 rules) using a trusted library.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
-Không an toàn:
+Unsafe:
     filter = "(uid=" + rawUserInput + ")"
 
-An toàn hơn:
+Safer:
     escaped = ldapFilterEscape(rawUserInput)
     filter = "(uid=" + escaped + ")"
     searchWithBoundParametersOrTrustedLdapLibrary(filter)
 ```
 
-Đoạn trên là giả mã, không phải tên hàm chuẩn của mọi SDK. **Escape giá trị trong LDAP filter khác với escape thành phần DN/RDN**: không được dùng nhầm hai cơ chế.
+The snippet above is pseudocode, not standard function names across all SDKs. **Escaping values in LDAP filters differs from escaping DN/RDN components**: never mix the two mechanisms.
 
-### 5.3. Tối ưu truy vấn và index
+### 5.3. Query Optimization and Indexing
 
-Những thuộc tính dùng thường xuyên để tìm người dùng, kiểm tra account hoặc nhóm có thể cần **index** theo khả năng directory. Nhưng index là quyết định vận hành, không phải chỉ định tính hợp lệ của schema. Index không phù hợp có thể làm tăng chi phí ghi và replication; thiếu index có thể làm truy vấn chậm hoặc gây tải cao.
+Attributes frequently used to find users, verify accounts, or inspect groups may need **indexes** as supported by the directory. Yet indexing is an operational decision, not a schema validity indicator. Poor indexing increases write and replication costs; missing indexes slow queries or overload servers.
 
-Trong thiết kế, cân nhắc tần suất đọc/ghi, kích thước nhóm, độ phân tán, giới hạn truy vấn và cách filter thực tế hoạt động. Không lập danh sách index chỉ vì mọi thuộc tính đều có vẻ hữu ích.
+In design, weigh read/write ratios, group sizes, cardinality, query limits, and how real filters execute. Never index every attribute simply because it looks useful.
 
-## 6. Group schema, membership và phân quyền RBAC
+## 6. Group Schemas, Membership, and RBAC Authorization
 
-Nhóm trong LDAP có thể được biểu diễn bằng **DN thành viên**, các giá trị `memberUid` hoặc cách riêng của từng nền tảng. Đây là điểm dễ tạo lỗi khi di chuyển giữa directory hoặc đồng bộ sang IdP.
+Groups in LDAP can be represented by **member DNs**, `memberUid` values, or platform-specific models. This is a frequent source of bugs when migrating directories or syncing to an IdP.
 
-| Cách biểu diễn | Đặc điểm | Rủi ro khi tích hợp |
+| Representation | Characteristics | Integration risks |
 | --- | --- | --- |
-| `groupOfNames` với `member` | Thành viên thường là DN | Rename/move entry và tham chiếu DN phải được xử lý đúng |
-| `groupOfUniqueNames` với `uniqueMember` | Thành viên dựa trên DN và định dạng theo schema | Phải hiểu syntax/matching rule, không thay bằng username thô |
-| `posixGroup` với `memberUid` | Mô hình nhóm hay gặp trong môi trường POSIX/NSS | Thường dùng login name thay vì DN; mapping tới IAM cần kiểm chứng |
-| AD group với `member` | Quan hệ nhóm trong Active Directory | Nhiều chi tiết như membership nesting, scope và thuộc tính liên quan là đặc thù AD |
-| Nhóm động theo filter/policy | Thành viên được suy ra từ điều kiện, tùy sản phẩm | Không nhất thiết thấy toàn bộ thành viên dưới dạng giá trị `member` lưu tĩnh |
+| `groupOfNames` with `member` | Members are typically DNs | Entry renames/moves and DN references must be handled properly |
+| `groupOfUniqueNames` with `uniqueMember` | DN-based members formatted per schema | Must understand syntax/matching rules; never substitute bare usernames |
+| `posixGroup` with `memberUid` | Group model common in POSIX/NSS environments | Often uses login names instead of DNs; IAM mapping requires verification |
+| AD group with `member` | Group relationships in Active Directory | Many details like nesting, scope, and related attributes are AD-specific |
+| Filter/policy-based dynamic groups | Members derived from conditions, per product | May not appear entirely as statically stored `member` values |
 
-**Không được giả định `memberOf` là thuộc tính có thể ghi phổ quát của mọi LDAP server**. Ở nhiều hệ thống, nó là thuộc tính phản chiếu/backlink hoặc do tính năng/plugin cung cấp, và chính quan hệ thành viên được cập nhật từ group. Khi tích hợp, phải xác minh **hệ thống nào sở hữu thay đổi thành viên**.
+**Never assume `memberOf` is a universally writable attribute across all LDAP servers.** On many systems, it is a reflected/backlink attribute or provided by a feature/plugin, while actual membership is updated on the group object. When integrating, verify **which system owns membership updates**.
 
-### Nested group và quyền hiệu lực
+### Nested Groups and Effective Permissions
 
-Giả sử `crm-admins` là thành viên của `all-operations`. Nếu ứng dụng coi mọi thành viên `all-operations` có quyền dữ liệu nhạy cảm, việc gán một nhóm con có thể mở rộng quyền ngoài dự kiến.
+Suppose `crm-admins` is a member of `all-operations`. If an application treats everyone in `all-operations` as authorized for sensitive data, nesting a child group can unexpectedly widen access.
 
-Quy trình đối soát cần phân biệt:
+Reconciliation workflows must distinguish:
 
-- **Direct membership:** entry xuất hiện trực tiếp trong group.
-- **Inherited/transitive membership:** quyền phát sinh qua nhóm lồng nhau theo quy tắc của sản phẩm.
-- **Application mapping:** nhóm directory được ánh xạ thành role hoặc entitlement tại ứng dụng.
-- **Effective access:** hành động thực tế sau khi API áp RBAC/ABAC và các điều kiện khác.
+- **Direct membership:** entry explicitly appears in the group.
+- **Inherited/transitive membership:** access arising through nested groups per product rules.
+- **Application mapping:** directory group mapped to an application role or entitlement.
+- **Effective access:** actual allowed actions after APIs apply RBAC/ABAC and other conditions.
 
-Một directory entry hợp lệ theo schema **không đồng nghĩa tập quyền hiệu lực đã được kiểm tra**. Cần phát hiện quyền thừa do nested group, cấp thủ công hoặc chính sách ứng dụng sai.
+A schema-valid directory entry **does not mean effective permissions have been verified**. Excess access from nested groups, manual grants, or faulty app policies must still be detected.
 
-## 7. Directory schema và chuỗi Joiner–Mover–Leaver
+## 7. Directory Schema and the Joiner–Mover–Leaver Chain
 
-### 7.1. Joiner: tạo entry đúng class và đúng danh tính
+### 7.1. Joiner: Creating Entries with the Right Class and Identity
 
-Khi HRIS gửi sự kiện nhân viên mới đã được duyệt, IAM phải kiểm tra **nguồn, ID nhân sự, trạng thái và thời điểm có hiệu lực** trước khi tạo directory entry. Quy trình:
+When HRIS emits an approved new-hire event, IAM must validate the **source, HR ID, status, and effective time** before creating a directory entry. Workflow:
 
-1. Xác minh bản ghi HR và identity ID ổn định; không ghép chỉ bằng tên/email.
-2. Chọn **đúng object class** và những thuộc tính `MUST` bắt buộc theo schema directory đích.
-3. Sinh RDN/username theo quy tắc cho phép; tránh xung đột trong namespace và không đặt thông tin nhạy cảm vào login name.
-4. Provision các thuộc tính được phép từ nguồn có thẩm quyền; không tự bịa `manager`, trạng thái hoặc role.
-5. Chuẩn bị account trong IdP/directory và chỉ mở đăng nhập theo thời điểm hợp lệ.
-6. Cấp nhóm và quyền ứng dụng theo RBAC/ABAC, phê duyệt và điều kiện SoD.
-7. Đọc lại entry, account, group và kết quả cấp quyền tại các ứng dụng đích.
+1. Verify the HR record and stable identity ID; never match solely by name/email.
+2. Select the **right object class** and required `MUST` attributes per the target directory schema.
+3. Generate RDN/username per allowed rules; avoid namespace collisions and exclude sensitive info from login names.
+4. Provision permitted attributes from authoritative sources; never fabricate `manager`, status, or roles.
+5. Stage the account in the IdP/directory and enable sign-in only at the valid effective time.
+6. Grant groups and app permissions per RBAC/ABAC, approvals, and SoD constraints.
+7. Read back the entry, account, groups, and target application provisioning results.
 
-**Ví dụ lỗi schema:** connector gửi entry kiểu `person` nhưng thiếu `sn`. LDAP server có thể từ chối vì vi phạm thuộc tính bắt buộc; không nên giải quyết bằng cách điền một họ giả cố định mà không đánh giá dữ liệu và quy tắc nghiệp vụ. Cần xác định đầu vào thiếu, chuyển xử lý ngoại lệ và sửa nguồn hoặc mapping hợp lệ.
+**Schema error example:** a connector submits a `person` entry missing `sn`. The LDAP server may reject it for violating a mandatory attribute; never work around this by filling in a fake constant surname without reviewing data and business rules. Identify missing inputs, route to exception handling, and fix the source or valid mapping.
 
-### 7.2. Mover: thay đổi thuộc tính mà không làm đứt định danh
+### 7.2. Mover: Updating Attributes Without Breaking Identity Linkage
 
-Khi nhân viên chuyển phòng ban hoặc có người quản lý mới, HR cập nhật những thuộc tính nghiệp vụ liên quan. Nếu hệ thống tự di chuyển entry sang OU theo bộ phận, **DN có thể thay đổi**, và mọi công cụ phụ thuộc DN phải xử lý rename/move đúng.
+When an employee transfers departments or gets a new manager, HR updates the relevant business attributes. If a system automatically moves entries across OUs by department, **the DN may change**, and every DN-dependent tool must handle renames/moves cleanly.
 
-Đồng thời, IAM cần:
+At the same time, IAM must:
 
-- Tính lại role/entitlement theo trạng thái và thời điểm mới.
-- Gỡ nhóm/quyền cũ không còn căn cứ; cấp quyền mới theo phê duyệt.
-- Kiểm tra group membership, kể cả các nhóm lồng nhau và quyền cấp trực tiếp ngoài directory.
-- Cân nhắc thứ tự gỡ/cấp khi có xung đột SoD, không để người dùng đồng thời tạo và duyệt giao dịch trái chính sách.
-- Đối soát dữ liệu directory với IdP, SCIM và ứng dụng sau khi đồng bộ.
+- Recalculate roles/entitlements per new state and timestamp.
+- Remove old groups/rights lacking a valid basis; grant approved new rights.
+- Inspect group memberships, including nested groups and direct grants outside the directory.
+- Consider revocation/grant ordering on SoD conflicts so users never hold conflicting create-and-approve rights simultaneously.
+- Reconcile directory data against IdP, SCIM, and applications after synchronization.
 
-**Không nên thay đổi identity ID khi Mover** chỉ vì tên hiển thị, email, OU hoặc chức danh thay đổi. Khóa ổn định giúp duy trì lịch sử, quyền sở hữu và bằng chứng kiểm toán.
+**Never change the identity ID on a Mover** simply because display name, email, OU, or title changes. Stable keys preserve history, ownership, and audit evidence.
 
-### 7.3. Leaver: schema hợp lệ không bảo đảm account đã vô hiệu hóa
+### 7.3. Leaver: Valid Schema Does Not Guarantee Account Deactivation
 
-Khi hợp đồng kết thúc, sự kiện Leaver có thẩm quyền phải dẫn tới **chặn đăng nhập mới, thu hồi quyền và xử lý các đường truy cập tồn dư** theo chính sách.
+When a contract ends, an authoritative Leaver event must lead to **blocking new logins, revoking permissions, and handling residual access paths** per policy.
 
-Directory có thể cung cấp các thuộc tính/trạng thái riêng để disable account; **không có một thuộc tính disable chuẩn phổ quát cho mọi directory LDAP**. Ví dụ Active Directory sử dụng cơ chế trạng thái account đặc thù của AD; một ứng dụng LDAP khác có thể dùng phương thức khóa do sản phẩm hỗ trợ. Không nên thêm thuộc tính tùy tiện `isDisabled=true` rồi giả định IdP/ứng dụng tự hiểu và từ chối đăng nhập.
+Directories may provide specific attributes/states to disable accounts; **there is no single universal standard disable attribute across all LDAP directories**. For instance, Active Directory uses AD-specific account status mechanisms, whereas another LDAP server may use a product-supported locking method. Never invent an arbitrary `isDisabled=true` attribute and assume the IdP/apps automatically understand and reject logins.
 
-Các bước cần kiểm chứng:
+Steps to verify:
 
-1. Entry/account đích được gắn đúng `identityId` và sự kiện `effectiveAt`.
-2. Đường xác thực ở IdP/directory bị chặn theo chính sách.
-3. Group membership, app role và entitlement không còn căn cứ được thu hồi.
-4. Tài khoản đích qua SCIM/API, tài khoản local và các quyền trực tiếp được xử lý.
-5. Session, refresh token, access token và credential liên quan được đánh giá theo khả năng thu hồi của từng hệ thống.
-6. Dữ liệu công việc và audit được giữ theo chính sách mà không mở lại quyền truy cập của Leaver.
+1. Target entry/account correlates with the right `identityId` and `effectiveAt` event.
+2. Authentication paths at the IdP/directory are blocked per policy.
+3. Group memberships, app roles, and entitlements without a valid basis are revoked.
+4. Target accounts via SCIM/APIs, local accounts, and direct permissions are handled.
+5. Sessions, refresh tokens, access tokens, and related credentials are evaluated per each system's revocation support.
+6. Business data and audits are retained per policy without reopening Leaver access.
 
-**Xóa entry khỏi directory không chứng minh mọi quyền đã được thu hồi.** Ứng dụng có thể đã cache group, có session độc lập hoặc dùng token tự chứa còn hạn. Ngược lại, giữ entry ở trạng thái vô hiệu hóa để phục vụ đối soát không có nghĩa người nghỉ việc vẫn được phép đăng nhập.
+**Deleting a directory entry does not prove all permissions are revoked.** Apps may have cached groups, hold independent sessions, or accept unexpired self-contained tokens. Conversely, retaining a disabled entry for reconciliation does not mean the departed worker can still sign in.
 
-### 7.4. Rehire: tài khoản cũ và danh tính mới phải được phân biệt đúng
+### 7.4. Rehire: Old Accounts and New Identities Must Be Properly Distinguished
 
-Người từng nghỉ việc quay lại cần được đối chiếu bằng ID nguồn và quy trình xác minh hợp lệ. Có tổ chức tái sử dụng identity/account; có tổ chức tạo account mới theo chính sách. Trong cả hai trường hợp, **không phục hồi mọi group, role, quyền đặc quyền, phiên hoặc credential cũ** chỉ vì `uid` hoặc email giống lần làm việc trước.
+A returning former worker must be matched using source IDs and valid verification workflows. Some organizations reuse the identity/account; others create a new account per policy. In both cases, **never restore all prior groups, roles, privileged rights, sessions, or credentials** simply because `uid` or email matches the previous engagement.
 
-Đặc biệt, một DN cũ có thể được tái sử dụng nếu entry đã bị xóa và namespace cho phép. Vì vậy, **DN/username không phải bằng chứng hai lần sử dụng là cùng một chủ thể**.
+In particular, an old DN can be reused if the entry was deleted and the namespace allows it. Therefore, **DN/username is never proof that two uses belong to the same subject**.
 
-## 8. Active Directory và LDAP chung: không thể coi là một schema
+## 8. Active Directory vs. Generic LDAP: Cannot Be Treated as One Schema
 
-**LDAP** là giao thức/mô hình directory, còn **Microsoft Active Directory Domain Services (AD DS)** là một triển khai directory có schema, thuộc tính và quy tắc bảo mật riêng. Một thuộc tính quen thuộc của AD không mặc nhiên có trong OpenLDAP hoặc server khác.
+**LDAP** is a protocol/directory model, whereas **Microsoft Active Directory Domain Services (AD DS)** is a directory implementation with its own schema, attributes, and security rules. A familiar AD attribute does not automatically exist in OpenLDAP or other servers.
 
-| Nội dung | LDAP directory theo schema phổ biến | AD DS |
+| Aspect | Common-schema LDAP directory | AD DS |
 | --- | --- | --- |
-| **User entry** | Có thể dùng `inetOrgPerson` theo RFC/triển khai | Có object class `user` và các lớp/thuộc tính đặc thù; có hỗ trợ các class khác tùy cấu hình |
-| **Khóa kỹ thuật** | Có thể có `entryUUID` hoặc ID riêng do server cung cấp | `objectGUID` và những ID đặc thù khác |
-| **Tên đăng nhập** | `uid` hoặc schema/thuộc tính được chọn | `sAMAccountName`, `userPrincipalName` và những thuộc tính liên quan |
-| **Trạng thái account** | Phụ thuộc server/IdP và cơ chế khóa hỗ trợ | Có các trạng thái/bit điều khiển như `userAccountControl` theo cách AD xử lý |
-| **Group** | Có thể dùng `groupOfNames`, `posixGroup`, v.v. | AD group có scope/type, nested membership và cơ chế riêng |
-| **Thành viên nhóm phản chiếu** | `memberOf` không phải thuộc tính writable ở mọi LDAP server | `memberOf` thường là backlink trong mô hình AD, với các lưu ý về cách đọc |
-| **Schema extension** | Phụ thuộc quyền schema và cấu hình server | Thay đổi schema forest có ảnh hưởng rộng, phải theo quy trình AD |
+| **User entry** | May use `inetOrgPerson` per RFC/deployment | Has `user` object class and specific classes/attributes; supports others per config |
+| **Technical key** | May have `entryUUID` or server-issued ID | `objectGUID` and other AD-specific IDs |
+| **Login name** | `uid` or chosen schema/attribute | `sAMAccountName`, `userPrincipalName`, and related attributes |
+| **Account status** | Depends on server/IdP and supported locking mechanism | Control states/bits such as `userAccountControl` as handled by AD |
+| **Groups** | May use `groupOfNames`, `posixGroup`, etc. | AD groups with scope/type, nested membership, and specific mechanisms |
+| **Reflected membership** | `memberOf` is not writable across all LDAP servers | `memberOf` is typically a backlink in AD's model, with read caveats |
+| **Schema extension** | Depends on schema rights and server configuration | Forest-wide schema changes have broad impact and follow AD procedures |
 
-**Không copy một đoạn LDIF của LDAP generic sang AD rồi coi là tương đương.** Trong triển khai thực cần biết schema server, những thuộc tính bắt buộc, cách provision account, kiểm soát ACL, quan hệ group và cơ chế replication. Ví dụ thuộc tính `userAccountControl` có ngữ nghĩa ở AD; ứng dụng kết nối một LDAP server khác không có nghĩa sẽ hiểu hoặc thực thi những bit đó.
+**Do not copy a generic LDAP LDIF into AD and treat them as equivalent.** Real implementations require knowing the server schema, mandatory attributes, account provisioning methods, ACL controls, group relationships, and replication mechanisms. For example, `userAccountControl` carries AD semantics; an app connecting to a different LDAP server will not understand or enforce those bits.
 
-## 9. Directory schema khác SCIM schema thế nào?
+## 9. How Does Directory Schema Differ from SCIM Schema?
 
-**SCIM 2.0** là giao thức quản lý danh tính liên hệ thống, thường trao đổi tài nguyên **User**, **Group** và các thuộc tính theo biểu diễn JSON. **LDAP schema** mô tả entry/object class/attribute type trong directory. Hai hệ thống có thể biểu diễn cùng một người nhưng **không đồng nhất về tên trường, quyền sở hữu dữ liệu hay ngữ nghĩa**.
+**SCIM 2.0** is a cross-system identity management protocol typically exchanging **User**, **Group**, and attribute resources in JSON. **LDAP schema** describes entries/object classes/attribute types inside a directory. Both systems can represent the same person, yet **differ in field names, data ownership, and semantics**.
 
-| Ý tưởng dữ liệu | LDAP / directory có thể biểu diễn | SCIM có thể biểu diễn | Điểm cần kiểm tra |
+| Data concept | Directory / LDAP representation | SCIM representation | Checks needed |
 | --- | --- | --- | --- |
-| Tên đăng nhập | `uid`, `userPrincipalName` hoặc thuộc tính khác | `userName` | Namespace, chuẩn hóa, rename và uniqueness |
-| Tên hiển thị | `cn`, `displayName`, `givenName`, `sn` | `name`, `displayName` | Cấu trúc họ tên, Unicode, dữ liệu nguồn |
-| Email | `mail` hoặc thuộc tính có liên quan | `emails` (có thể nhiều giá trị) | Loại, chính/phụ, xác minh và cập nhật |
-| Account ID | ID kỹ thuật directory | SCIM `id` do service provider quản lý | Không ghép bằng email hoặc tự suy `id` |
-| ID liên kết của client | Thuộc tính ID/ánh xạ do thiết kế lựa chọn | SCIM `externalId` do client cung cấp | Nguồn sở hữu và tính ổn định |
-| Thành viên group | `member`, `memberUid` hoặc mô hình riêng | `Group.members` | Định danh thành viên, nested groups, quyền cập nhật |
-| Trạng thái hoạt động | Cơ chế disable theo directory/IdP | `active` khi đích hỗ trợ | `active=false` có thực sự chặn đăng nhập/session không? |
+| Login name | `uid`, `userPrincipalName`, or other attribute | `userName` | Namespace, normalization, rename, and uniqueness |
+| Display name | `cn`, `displayName`, `givenName`, `sn` | `name`, `displayName` | Name structure, Unicode, source data |
+| Email | `mail` or related attribute | `emails` (multi-valued possible) | Type, primary/secondary, verification, and updates |
+| Account ID | Directory technical ID | SCIM `id` managed by service provider | Never match by email or guess `id` |
+| Client link ID | Design-chosen ID/mapping attribute | SCIM `externalId` supplied by client | Owning source and stability |
+| Group members | `member`, `memberUid`, or custom model | `Group.members` | Member IDs, nested groups, update rights |
+| Active status | Directory/IdP disable mechanism | `active` when supported by target | Does `active=false` actually block login/sessions? |
 
-**Không phải có cùng tên thuộc tính là có cùng ý nghĩa.** Ví dụ `userName` trong SCIM và `uid` ở LDAP có thể có cách chuẩn hóa/giới hạn khác nhau; `SCIM id` do phía đích cấp không phải lúc nào cũng bằng `entryUUID`; và nhóm SCIM không nhất thiết chứa toàn bộ những nhóm hệ thống IdP đang dùng.
+**Sharing a similar attribute name does not mean sharing the same semantics.** For example, SCIM `userName` and LDAP `uid` may differ in normalization/constraints; target-issued `SCIM id` rarely equals `entryUUID`; and SCIM groups do not necessarily cover all groups used by the IdP.
 
-### Luồng đồng bộ có kiểm soát
+### Controlled Synchronization Flow
 
 ```mermaid
 flowchart LR
-    HR[HRIS - nguồn nhân sự] --> IGA[IAM / Identity governance]
-    IGA --> MAP[Mapping và kiểm tra schema]
+    HR[HRIS - HR source] --> IGA[IAM / Identity governance]
+    IGA --> MAP[Mapping and schema validation]
     MAP --> DIR[LDAP / AD Directory]
     MAP --> IDP[Identity Provider]
-    IDP --> SSO[SSO / phiên người dùng]
+    IDP --> SSO[SSO / user sessions]
     MAP --> SCIM[SCIM / API provisioning]
-    SCIM --> APP[Ứng dụng đích]
-    DIR --> REC[Đối soát desired vs observed]
+    SCIM --> APP[Target applications]
+    DIR --> REC[Desired vs observed reconciliation]
     APP --> REC
     REC --> IGA
 ```
 
-Thực tế một IdP có thể đọc trực tiếp directory hoặc làm hệ thống trung gian; chiều đồng bộ phụ thuộc kiến trúc và **nguồn có thẩm quyền của từng thuộc tính**. Không nên để ứng dụng đích ghi ngược `employmentStatus` hoặc `manager` vào HR mà thiếu cơ chế phê duyệt, vì dữ liệu sai có thể lan thành quyền sai.
+In practice, an IdP may read the directory directly or act as an intermediary; sync direction depends on architecture and the **authoritative source per attribute**. Target applications must not write `employmentStatus` or `manager` back to HR without approval controls, as corrupted data can propagate into erroneous permissions.
 
-## 10. Schema extension: khi nào nên tạo thuộc tính hoặc object class riêng?
+## 10. Schema Extensions: When to Create Custom Attributes or Object Classes?
 
-Tổ chức có thể cần lưu một thuộc tính không nằm trong schema chuẩn, chẳng hạn **mã liên kết IAM** hoặc **phân loại nghiệp vụ đặc thù**. Tuy nhiên, **mở rộng schema là thay đổi cấu trúc có ảnh hưởng rộng**: entry, connector, replication, truy vấn, index, công cụ quản trị và các ứng dụng đang đọc dữ liệu đều có thể chịu tác động.
+An organization may need to store an attribute outside the standard schema, such as an **IAM correlation key** or **custom business classification**. However, **extending a schema is a high-impact structural change**: entries, connectors, replication, queries, indexes, admin tools, and reading applications can all be affected.
 
-Trước khi tạo một attribute type mới, cần hỏi:
+Before creating a new attribute type, ask:
 
-1. Có thuộc tính chuẩn hoặc extension đã được nhà cung cấp hỗ trợ với **ngữ nghĩa phù hợp** chưa?
-2. Dữ liệu thật sự nên nằm trong directory, hay chỉ cần lưu tại IAM/HRIS để tránh mở rộng dữ liệu cá nhân không cần thiết?
-3. Thuộc tính có **nguồn có thẩm quyền** rõ không; ai được ghi/sửa và ai chỉ được đọc?
-4. Có cần đơn trị/đa trị, syntax và matching rule nào; có cần index không?
-5. Có bắt buộc mọi entry đều có giá trị hay chỉ một số loại? Nếu thiếu dữ liệu HR thì Joiner có bị từ chối hàng loạt không?
-6. Thuộc tính có dữ liệu nhạy cảm không; có được đưa vào search filter, log hoặc SCIM ra SaaS bên ngoài không?
-7. Thay đổi được triển khai, kiểm thử, giám sát và **khôi phục/bù trừ** như thế nào khi gặp lỗi?
+1. Is there already a standard or vendor-supported extension attribute with the **right semantics**?
+2. Should the data really live in the directory, or remain in IAM/HRIS to avoid unnecessary personal data sprawl?
+3. Does the attribute have a clear **authoritative source**; who can write/edit it and who is read-only?
+4. Should it be single-valued or multi-valued, with which syntax and matching rules, and does it need indexing?
+5. Is it mandatory on all entries or only certain types? If HR data is missing, will Joiners fail en masse?
+6. Does the attribute contain sensitive data; will it appear in search filters, logs, or outbound SCIM to external SaaS?
+7. How will the change be rolled out, tested, monitored, and **rolled back/compensated** if errors occur?
 
-### 10.1. OID và tên phải được quản trị
+### 10.1. OIDs and Names Must Be Governed
 
-Trong LDAP schema, **OID định danh định nghĩa**; tổ chức không nên tùy ý chọn một OID của đơn vị khác hoặc đặt trùng với định nghĩa đã tồn tại. Với extension riêng, cần sử dụng **nhánh OID được phân bổ hợp lệ cho tổ chức**, quản lý registry nội bộ, tài liệu schema và phiên bản.
+In an LDAP schema, **OIDs identify definitions**; an organization must never pick another entity's OID or collide with existing definitions. For custom extensions, use a **valid OID branch allocated to the organization**, maintaining an internal registry, schema documentation, and versioning.
 
-Ví dụ mô tả **ý tưởng** cho một thuộc tính (không phải đoạn schema dùng ngay để triển khai):
+Conceptual example describing an attribute (not ready-to-deploy schema code):
 
 ```text
 Attribute type: iamSourceIdentityKey
-Mục đích: liên kết entry với identity ID do IAM quản lý
-Syntax: Directory String theo chính sách đã chọn
-Cardinality: một giá trị trên mỗi entry thuộc phạm vi quy định
-Equality rule: phù hợp định dạng ID ổn định
+Purpose: link entry to the IAM-managed identity ID
+Syntax: Directory String per chosen policy
+Cardinality: single value per entry within defined scope
+Equality rule: suited for stable ID format
 Owner: IAM platform
-Được ghi bởi: connector IAM có phân quyền
-Được đọc bởi: thành phần cần đối soát/provisioning
-OID: phải được cấp từ namespace OID hợp lệ của tổ chức
+Written by: authorized IAM connector
+Read by: components needing reconciliation/provisioning
+OID: must be allocated from the organization's valid OID namespace
 ```
 
-**Không thêm thuộc tính `iamSourceIdentityKey` vào một entry production chỉ vì bài học nêu tên đó.** Muốn dùng thật phải có định nghĩa attribute type và object class/extension được server cho phép, quy tắc dữ liệu, ACL và kế hoạch migration đã phê duyệt.
+**Do not add `iamSourceIdentityKey` to production entries merely because this lesson mentions that name.** Actual use requires an attribute type and object class/extension definition permitted by the server, data rules, ACLs, and an approved migration plan.
 
-### 10.2. Tránh gắn mọi dữ liệu HR vào directory
+### 10.2. Avoid Dumping All HR Data into the Directory
 
-Directory thường phục vụ tra cứu danh tính và hỗ trợ xác thực/ủy quyền. Không cần đưa số định danh cá nhân, ngày sinh, hồ sơ lương hoặc mọi thay đổi nhân sự vào directory chỉ để “dự phòng tích hợp”. Dữ liệu càng nhiều, càng nhiều ứng dụng có thể truy cập sai nếu ACL thiếu chặt chẽ.
+Directories generally serve identity lookup and authentication/authorization support. There is no need to place national IDs, birthdates, payroll records, or every HR change into the directory merely to "future-proof integrations." The more data stored, the more applications can misread it if ACLs are loose.
 
-Nên áp **data minimization**: chỉ đồng bộ thuộc tính cần cho use case rõ ràng, phân quyền truy cập theo nhóm hệ thống, có lịch giữ/xóa dữ liệu và cơ chế audit phù hợp.
+Apply **data minimization**: synchronize only attributes required for clear use cases, restrict access by system role, enforce retention/deletion schedules, and maintain appropriate audits.
 
-## 11. Quy trình thay đổi schema an toàn
+## 11. Safe Schema Change Process
 
 ```mermaid
 flowchart TD
-    A[Đề xuất thuộc tính/class và mục đích] --> B[Đánh giá nguồn dữ liệu, bảo mật, quyền riêng tư]
-    B --> C[Kiểm tra chuẩn hiện có, OID và tương thích]
-    C --> D[Thiết kế syntax, MUST/MAY, matching, ACL]
-    D --> E[Kiểm thử trên môi trường riêng]
-    E --> F{Entry và connector có tương thích?}
-    F -- Không --> G[Sửa mapping hoặc thiết kế]
+    A[Propose attribute/class and purpose] --> B[Assess data source, security, privacy]
+    B --> C[Check existing standards, OID, compatibility]
+    C --> D[Design syntax, MUST/MAY, matching, ACL]
+    D --> E[Test in isolated environment]
+    E --> F{Entries and connectors compatible?}
+    F -- No --> G[Fix mapping or design]
     G --> E
-    F -- Có --> H[Phê duyệt thay đổi và kế hoạch triển khai]
-    H --> I[Triển khai theo trình tự và giám sát]
-    I --> J[Migrate/backfill dữ liệu có kiểm soát]
-    J --> K[Đối soát IAM, IdP, SCIM và quyền đích]
-    K --> L[Đóng thay đổi với bằng chứng]
+    F -- Yes --> H[Approve change and rollout plan]
+    H --> I[Deploy sequentially and monitor]
+    I --> J[Controlled data migration/backfill]
+    J --> K[Reconcile IAM, IdP, SCIM, target access]
+    K --> L[Close change with evidence]
 ```
 
-**Bước 1 — Đánh giá trước khi đổi:** xác định entry nào chịu ảnh hưởng, ứng dụng nào đọc/ghi thuộc tính, replication có chịu tải không, và thao tác dự kiến có làm lỗi Joiner/Mover/Leaver hay không.
+**Step 1 — Pre-change assessment:** identify affected entries, reading/writing applications, replication load impact, and whether planned changes could break Joiner/Mover/Leaver flows.
 
-**Bước 2 — Kiểm thử schema và dữ liệu:** dùng entry hợp lệ, thiếu `MUST`, giá trị sai syntax, giá trị trùng, Unicode, DN rename, nhóm lồng nhau và kết quả tìm kiếm. Kiểm thử hành vi chính xác trên **server mục tiêu**, không chỉ dựa vào một môi trường LDAP tương tự.
+**Step 2 — Schema and data testing:** test valid entries, missing `MUST` attributes, invalid syntax values, duplicates, Unicode, DN renames, nested groups, and search results. Test exact behavior against the **target server**, not merely a similar LDAP environment.
 
-**Bước 3 — Triển khai có trình tự:** cập nhật schema khi cần trước khi connector bắt đầu gửi thuộc tính mới; triển khai mapping có kiểm soát, ghi phiên bản và theo dõi lỗi. Thay đổi schema có thể khó hoàn tác trực tiếp, nhất là khi dữ liệu đã được viết hoặc schema đã lan qua replication. Kế hoạch phục hồi có thể là **ngừng dùng thuộc tính mới hoặc sửa dữ liệu/mapping**, không phải luôn xóa định nghĩa schema ngay lập tức.
+**Step 3 — Phased rollout:** update schemas where needed before connectors start sending new attributes; deploy mappings under change control, version them, and monitor errors. Schema changes can be hard to revert directly once data is written or schemas replicate. Recovery plans may involve **stopping use of the new attribute or fixing data/mappings**, rather than immediately deleting schema definitions.
 
-**Bước 4 — Migration và backfill:** điền dữ liệu cho entry cũ từ nguồn tin cậy, có batch, giới hạn tốc độ, đối soát và khả năng khởi chạy lại an toàn. Không sinh ID mới cho cùng chủ thể mỗi lần retry.
+**Step 4 — Migration and backfill:** populate existing entries from trusted sources with batching, rate limits, reconciliation, and safe restarts. Never generate new IDs for the same subject on retries.
 
-**Bước 5 — Xác minh đầu cuối:** kiểm tra IdP, SCIM, ứng dụng đích, group/role, session và quyền hiệu lực. Một thay đổi schema có thể triển khai thành công ở directory nhưng làm connector bỏ qua trường mới hoặc gỡ nhầm membership nếu mapping sai.
+**Step 5 — End-to-end verification:** verify IdP, SCIM, target applications, groups/roles, sessions, and effective permissions. A schema update may deploy cleanly in the directory yet cause a connector to drop fields or wrongly remove memberships if mappings break.
 
-### Đừng biến schema migration thành một sự kiện Leaver giả
+### Do Not Turn a Schema Migration into a False Leaver Event
 
-Ví dụ hệ thống HRIS vừa đổi tên một thuộc tính. Nếu IAM không đọc được giá trị `employmentStatus` sau migration và mặc định mọi tài khoản không có trạng thái `ACTIVE` đều là Leaver, có thể xảy ra **khóa hàng loạt tài khoản hợp lệ**. Cần phân biệt **dữ liệu thiếu hoặc lỗi tích hợp** với **sự kiện chấm dứt có thẩm quyền**.
+Suppose HRIS renames an attribute. If IAM cannot read `employmentStatus` post-migration and defaults every account lacking `ACTIVE` to Leaver, **mass lockouts of valid accounts** can occur. Distinguish **missing data or integration errors** from **authoritative termination events**.
 
-Tùy rủi ro, hệ thống nên chặn thay đổi tự động hàng loạt khi snapshot không đầy đủ, cảnh báo và đối chiếu nguồn. Đồng thời phải giữ đường xử lý **Leaver khẩn cấp đã xác thực** không phụ thuộc vào batch đang lỗi.
+Depending on risk, systems should block bulk automated changes on incomplete snapshots, raise alerts, and verify sources. Meanwhile, keep the **verified emergency Leaver** path independent of broken batch jobs.
 
-## 12. Schema validation và đối soát dữ liệu đầu cuối
+## 12. Schema Validation and End-to-End Data Reconciliation
 
-**Schema validation** trả lời liệu entry có hợp lệ theo định nghĩa directory hay không. **Account reconciliation** trả lời liệu entry/account và quyền thực tế có khớp với trạng thái mong đợi theo IAM hay không. Cả hai đều cần thiết.
+**Schema validation** answers whether an entry is valid per directory definitions. **Account reconciliation** answers whether entries/accounts and actual permissions match IAM's expected state. Both are required.
 
-| Kiểm tra | Câu hỏi | Kết quả ví dụ |
+| Check | Question | Example outcome |
 | --- | --- | --- |
-| **Schema validity** | Entry có đúng object class, `MUST` và syntax không? | `inetOrgPerson` có `cn`/`sn` hợp lệ |
-| **Identity mapping** | Entry có liên kết đúng HR person ID/identity ID không? | Không ghép nhầm hai người cùng tên |
-| **Data freshness** | Thuộc tính đã được cập nhật theo sự kiện mới nhất chưa? | `department` phản ánh Mover đã có hiệu lực |
-| **Uniqueness policy** | Username/ID có xung đột theo namespace không? | Không cấp cùng login cho hai danh tính độc lập |
-| **Access policy** | Nhóm/role/ABAC có còn hợp lệ không? | Người chuyển bộ phận không giữ quyền sửa tài chính |
-| **Directory replication** | Thay đổi đã có thể quan sát trên các replica liên quan chưa? | Connector không đọc một bản sao quá cũ |
-| **Target state** | SCIM/API đích có nhận và áp kết quả không? | SaaS user bị disabled đúng sau Leaver |
-| **Effective access** | Phiên/token/API còn cho thao tác trái quyền không? | Đăng nhập mới bị chặn, token cũ được xử lý theo chính sách |
+| **Schema validity** | Does the entry satisfy object class, `MUST`, and syntax rules? | `inetOrgPerson` has valid `cn`/`sn` |
+| **Identity mapping** | Is the entry linked to the exact HR person ID/identity ID? | Never mis-link two people with the same name |
+| **Data freshness** | Are attributes updated per the latest event? | `department` reflects an effective Mover |
+| **Uniqueness policy** | Do usernames/IDs collide within namespace? | Never issue the same login to two separate identities |
+| **Access policy** | Are groups/roles/ABAC still valid? | Transferred user no longer retains finance edit access |
+| **Directory replication** | Are changes observable on relevant replicas? | Connectors do not read overly stale copies |
+| **Target state** | Did SCIM/target APIs accept and apply the result? | SaaS user disabled properly after Leaver |
+| **Effective access** | Do sessions/tokens/APIs still permit forbidden actions? | New logins blocked; old tokens handled per policy |
 
-### Pseudocode đối soát tham khảo
+### Reference Reconciliation Pseudocode
 
 ```text
 reconcileDirectoryIdentity(identityId, asOf):
@@ -479,112 +479,112 @@ reconcileDirectoryIdentity(identityId, asOf):
     recordAuditWithoutSecrets()
 ```
 
-Đây là **giả mã học thuật**, không phải mã production. Từng hệ thống cần xét giao dịch, retry, idempotency, phân trang, replica, quyền truy vấn, xung đột và cách lưu audit. Không được tự động xóa entry chỉ vì hệ thống đọc thiếu dữ liệu trong một chu kỳ.
+This is **academic pseudocode**, not production code. Real systems must account for transactions, retries, idempotency, pagination, replicas, query permissions, conflicts, and audit storage. Never auto-delete entries simply because a cycle returned incomplete reads.
 
-## 13. Các lỗi thiết kế Directory schema thường gặp
+## 13. Common Directory Schema Design Mistakes
 
-| Lỗi | Hậu quả trong IAM | Cách khắc phục |
+| Mistake | Consequence in IAM | Remediation |
 | --- | --- | --- |
-| Dùng email hoặc DN làm khóa bất biến | Ghép nhầm account, đứt liên kết khi rename/move | Dùng ID ổn định và mapping có kiểm chứng |
-| Nhầm `SINGLE-VALUE` với `UNIQUE` toàn directory | Cấp trùng username/HR ID | Kiểm tra duy nhất theo namespace, tạo atomically nếu có thể |
-| Thiếu thuộc tính `MUST` | LDAP add/modify thất bại, Joiner bị kẹt | Kiểm tra schema và chất lượng dữ liệu nguồn trước khi provision |
-| Ghi thuộc tính không được class cho phép | Connector bị từ chối hoặc sinh lỗi khó tìm | Thiết kế class/extension và mapping theo schema thật |
-| Cho mọi ứng dụng ghi thuộc tính HR | Chức danh/trạng thái sai lan thành quyền sai | Phân quyền theo source of truth và ACL |
-| Coi `memberOf` là writable ở mọi hệ thống | Cập nhật membership thất bại hoặc lệch | Kiểm tra loại group và thuộc tính sở hữu quan hệ |
-| Gỡ quyền chỉ bằng group ở IdP | Bỏ sót quyền trực tiếp, session và account local | Đối soát entitlement và truy cập tại từng đích |
-| Dựa vào OU để quyết định role đặc quyền | Chuyển entry vô tình cấp quyền cao | Role catalog, phê duyệt, SoD và ABAC theo chính sách |
-| Đọc kết quả LDAP chưa hết phân trang | Tưởng account đã mất hoặc danh sách user trống | Kiểm tra completeness, pagination, quyền truy vấn |
-| Cấu trúc schema mới không có migration | Entry cũ thiếu dữ liệu, connector lỗi | Backfill/rollout theo phiên bản và readback |
-| Dùng tài khoản bind quyền quá rộng | Lộ PII, bị sửa group đặc quyền | Least privilege, TLS, audit và phân tách tài khoản |
-| Lưu password/token trong thuộc tính/log | Lộ thông tin xác thực, tăng tác động sự cố | Dùng cơ chế credential chuyên biệt, không log secret |
-| Xóa entry để “hoàn tất” Leaver | Mất liên kết audit, vẫn có session/token còn hạn | Chặn account, thu hồi quyền, giữ dữ liệu đúng chính sách và đối soát |
+| Using email or DN as an immutable key | Mis-linked accounts, broken links on rename/move | Use stable IDs and verified mappings |
+| Confusing `SINGLE-VALUE` with directory-wide `UNIQUE` | Duplicate usernames/HR IDs | Enforce namespace uniqueness, create atomically where possible |
+| Missing `MUST` attributes | LDAP add/modify fails, Joiners get stuck | Validate schemas and source data quality before provisioning |
+| Writing attributes disallowed by the class | Connector rejected or obscure errors | Design classes/extensions and mappings per real schema |
+| Letting every app write HR attributes | Wrong titles/statuses propagate into wrong access | Enforce write ACLs by source of truth |
+| Treating `memberOf` as universally writable | Membership updates fail or drift | Verify group type and attribute owning relationships |
+| Revoking rights only via IdP groups | Misses direct grants, sessions, and local accounts | Reconcile entitlements and access at each target |
+| Basing privileged roles on OUs | Moving entries accidentally grants high privileges | Role catalogs, approvals, SoD, and policy-based ABAC |
+| Reading incomplete LDAP pages | Falsely assumes accounts vanished or user lists are empty | Verify completeness, pagination, and query permissions |
+| Rolling out new schema without migration | Old entries lack data; connectors fail | Versioned backfill/rollout and readback |
+| Over-privileged bind accounts | PII leaks, privileged groups altered | Least privilege, TLS, audits, and account separation |
+| Storing passwords/tokens in attributes/logs | Exposed credentials, amplified breach blast radius | Use dedicated credential mechanisms; never log secrets |
+| Deleting entries to "complete" Leaver | Lost audit links, unexpired tokens/sessions remain | Block accounts, revoke access, retain per policy, and reconcile |
 
-## 14. Bảo vệ directory và schema khỏi thay đổi trái phép
+## 14. Protecting Directories and Schemas from Unauthorized Changes
 
-Directory thường là nguồn dữ liệu quan trọng đối với IdP và các ứng dụng. Nếu một tài khoản có thể sửa `member` của nhóm đặc quyền hoặc thay thuộc tính phân quyền, kẻ tấn công có thể nâng quyền mà **không cần sửa mã ứng dụng**.
+The directory is often a critical data source for the IdP and applications. If an account can modify `member` of a privileged group or alter authorization attributes, an attacker can escalate privileges **without touching application code**.
 
-Những kiểm soát cần có:
+Necessary controls:
 
-- **Least privilege cho LDAP bind/service account:** chỉ cho đọc/ghi đúng thuộc tính và nhánh cần thiết; không dùng credential quản trị directory cho tác vụ tìm kiếm thông thường.
-- **Bảo vệ kết nối:** TLS phù hợp và xác thực server; không gửi mật khẩu bind hay dữ liệu nhạy cảm qua kết nối không được bảo vệ.
-- **Tách quyền sửa schema khỏi quyền sửa entry:** số người được thay object class/attribute definition nên rất hạn chế, qua quy trình phê duyệt.
-- **Phân quyền theo thuộc tính:** thông tin HR nhạy cảm và membership đặc quyền cần ACL riêng; không để mọi ứng dụng đọc toàn bộ entry chỉ vì chúng cần email.
-- **Phòng LDAP injection:** escape filter và DN theo đúng ngữ cảnh; giới hạn truy vấn, số kết quả và quyền tìm kiếm.
-- **Giám sát thay đổi:** ghi nhận người hoặc connector nào sửa group, manager, account status và attribute mapping; cảnh báo thay đổi bất thường.
-- **Bảo vệ replica và bản sao lưu:** kiểm soát quyền truy cập, tính toàn vẹn, thời gian giữ và quy trình khôi phục.
-- **Nguyên tắc bảo mật dữ liệu:** giảm dữ liệu cá nhân lưu trong directory, quản lý mục đích sử dụng và thời hạn theo quy định.
+- **Least privilege for LDAP bind/service accounts:** allow reading/writing only needed attributes and branches; never use directory admin credentials for routine lookups.
+- **Connection protection:** proper TLS and server authentication; never send bind passwords or sensitive data over unprotected links.
+- **Separate schema-edit rights from entry-edit rights:** restrict object class/attribute definition edits to very few people through an approval workflow.
+- **Attribute-level ACLs:** sensitive HR fields and privileged memberships need dedicated ACLs; do not let every app read entire entries just because it needs email.
+- **LDAP injection prevention:** escape filters and DNs per context; constrain queries, result sizes, and search permissions.
+- **Change monitoring:** log which user or connector modifies groups, managers, account statuses, and attribute mappings; alert on anomalies.
+- **Protect replicas and backups:** control access, integrity, retention, and recovery workflows.
+- **Data security principles:** minimize personal data stored in the directory and govern purpose and retention per regulation.
 
-**Schema hợp lệ không phải hàng rào bảo mật đầy đủ**. Nếu ACL cho một account kỹ thuật tự thêm mình vào nhóm `finance-approvers`, server có thể coi entry group vẫn hợp lệ theo schema. Ngăn nâng quyền đòi hỏi **quyền ghi chặt chẽ, kiểm soát phê duyệt, xác minh thay đổi và đối soát quyền hiệu lực**.
+**A valid schema is not a complete security boundary.** If ACLs allow a technical account to add itself to `finance-approvers`, the server may view the group entry as schema-valid. Preventing privilege escalation requires **strict write permissions, approval controls, change verification, and effective-access reconciliation**.
 
-## 15. Tình huống xuyên suốt: Nhân viên đổi bộ phận, đổi DN và nghỉ việc
+## 15. End-to-End Scenario: Employee Changes Department, Changes DN, and Leaves
 
-Giả sử doanh nghiệp có nhân viên `identityId=iam-1042`, HR `EMP-0102` và user ở directory `uid=an.nguyen,ou=People,dc=example,dc=org`. Vai trò ban đầu là chăm sóc khách hàng, có nhóm `crm-readers` và một số quyền theo ứng dụng.
+Suppose an enterprise has employee `identityId=iam-1042`, HR `EMP-0102`, and directory user `uid=an.nguyen,ou=People,dc=example,dc=org`. Initial role is customer support, with group `crm-readers` and certain app permissions.
 
-| Giai đoạn | Sự kiện | Trạng thái directory cần kiểm tra | Trạng thái quyền cần kiểm tra |
+| Stage | Event | Directory state to verify | Permission state to verify |
 | --- | --- | --- | --- |
-| **Joiner** | HR duyệt ngày bắt đầu | Entry `inetOrgPerson` hợp lệ, `cn`/`sn` đủ, identity mapping đúng | Account IdP và nhóm cơ sở được cấp đúng thời điểm |
-| **Mover** | Nhân viên sang kiểm toán | Thay đổi thuộc tính nghiệp vụ, có thể đổi DN/OU theo chính sách | Thu hồi `crm.update`, cấp `audit.read`; tránh role cũ tồn dư |
-| **Rename** | Nhân viên đổi tên hiển thị | Cập nhật `cn` và thuộc tính liên quan; giữ ID ổn định, kiểm tra các DN reference | Không tạo người dùng mới hoặc gán sai quyền |
-| **Leaver** | HR chấm dứt quan hệ lúc 17:00 | Account bị disable bằng cơ chế phù hợp directory/IdP; entry có thể được lưu để kiểm toán | Gỡ group/role, SCIM deprovision, xử lý phiên/token và account cục bộ |
-| **Rehire** | Nhân viên quay lại với vai trò khác | Xác minh cùng chủ thể bằng nguồn đáng tin; đánh giá account cũ/mới | Tính lại quyền từ vai trò hiện tại, không phục hồi đặc quyền cũ |
+| **Joiner** | HR approves start date | Valid `inetOrgPerson` entry, complete `cn`/`sn`, accurate identity mapping | IdP account and baseline groups granted at proper time |
+| **Mover** | Employee moves to audit | Business attributes updated; possible DN/OU change per policy | Revoke `crm.update`, grant `audit.read`; avoid residual old roles |
+| **Rename** | Employee changes display name | Update `cn` and related attributes; preserve stable ID, check DN references | Do not create new user or assign wrong permissions |
+| **Leaver** | HR ends relationship at 17:00 | Account disabled via directory/IdP mechanism; entry may remain for audit | Remove groups/roles, SCIM deprovision, handle sessions/tokens and local accounts |
+| **Rehire** | Employee returns in a new role | Verify same subject via trusted source; evaluate old/new accounts | Recalculate permissions from current role; never restore old privileges |
 
-### Lỗi A — Mover làm đổi DN, nhóm cũ vẫn trỏ đến DN cũ
+### Failure A — Mover Changes DN, Old Group Still Points to Old DN
 
-IAM di chuyển entry sang OU mới nhưng một connector không cập nhật tham chiếu `member`. Ứng dụng có thể thấy user mất nhóm hợp lệ hoặc một tham chiếu cũ trở thành mồ côi. Cần đối soát **mapping theo identity ID, member DN, nhóm lồng nhau và entitlement đích** sau khi thay đổi. Không sửa bằng cách tạo thêm một entry trùng tên để “khớp group”.
+IAM moves the entry to a new OU, yet a connector fails to update `member` references. Applications may see the user lose valid groups or leave orphaned references behind. Reconcile **mappings by identity ID, member DNs, nested groups, and target entitlements** after changes. Never fix by creating a duplicate-named entry just to "match the group."
 
-### Lỗi B — Leaver chỉ bị xóa khỏi directory, CRM vẫn có phiên
+### Failure B — Leaver Only Deleted from Directory, CRM Keeps Session
 
-Quản trị viên xóa entry `uid=an.nguyen` và báo hoàn tất offboarding. Tuy nhiên CRM giữ session đã xác thực, còn ứng dụng cục bộ có role cấp trực tiếp. Cần thực thi **account deprovisioning** tại IdP và từng ứng dụng, xem xét phiên/token theo khả năng hệ thống và đối soát quyền thực tế. Thao tác xóa entry chỉ giải quyết một phần và có thể làm mất khả năng tra cứu lịch sử.
+An administrator deletes `uid=an.nguyen` and marks offboarding complete. However, CRM retains an authenticated session, and a local app holds directly assigned roles. Execute **account deprovisioning** in the IdP and every app, handle sessions/tokens per system capability, and reconcile actual permissions. Entry deletion solves only part of the problem and can erase historical lookup links.
 
-### Lỗi C — Đổi schema trạng thái làm connector hiểu nhầm hàng loạt
+### Failure C — Status Schema Change Causes Bulk Connector Misinterpretation
 
-Đội IAM đổi thuộc tính trạng thái từ một kiểu chuỗi sang quy tắc biểu diễn khác nhưng không cập nhật mapping. Một connector không đọc được trường mới và suy rằng mọi nhân viên đã rời tổ chức. Cần ngăn thao tác hàng loạt dựa trên dữ liệu không đầy đủ, khôi phục luồng mapping đúng và kiểm tra danh sách thay đổi trước khi thực thi.
+The IAM team changes a status attribute from one string format to another representation without updating mappings. A connector fails to read the new field and concludes every employee has left. Block bulk automated actions on incomplete data, restore proper mappings, and inspect change lists before execution.
 
-## 16. Checklist trước khi dùng directory schema cho IAM
+## 16. Pre-Adoption Checklist for Directory Schemas in IAM
 
-1. Đã xác định server mục tiêu, schema hiện hành, object class và các thuộc tính `MUST`/`MAY` chưa?
-2. Entry có cấu trúc DIT, DN/RDN và quyền quản trị phù hợp không?
-3. Có ID danh tính ổn định, tránh phụ thuộc hoàn toàn vào email, username hoặc DN có thể đổi không?
-4. Quy tắc syntax, equality/matching, Unicode và uniqueness ở từng namespace đã được kiểm thử chưa?
-5. Group có mô hình membership rõ ràng; có hiểu quyền kế thừa và ứng dụng mapping ra role không?
-6. Các thuộc tính HR được đồng bộ từ đúng nguồn có thẩm quyền và có `effectiveAt`/phiên bản đáng tin không?
-7. IdP, SSO, SCIM và ứng dụng đích có ánh xạ đúng user/group/account ID không?
-8. Mover và rename có giữ đúng liên kết account, cập nhật DN references và thu hồi quyền cũ không?
-9. Leaver có disable account, gỡ role, xử lý phiên/token và đối soát đích thay vì chỉ xóa entry không?
-10. Schema extension có OID hợp lệ, owner, data classification, ACL, migration và kế hoạch phục hồi không?
-11. Có kiểm tra LDAP injection, phân quyền bind, TLS, giới hạn tìm kiếm, bảo vệ log và secret không?
-12. Có thể chứng minh **desired state** khớp **observed state**, và biết khi nào dữ liệu quan sát không đầy đủ không?
+1. Have the target server, active schema, object classes, and `MUST`/`MAY` attributes been identified?
+2. Do entries have suitable DIT structure, DNs/RDNs, and administrative rights?
+3. Is there a stable identity ID avoiding sole reliance on mutable emails, usernames, or DNs?
+4. Have syntax, equality/matching rules, Unicode, and namespace uniqueness been tested?
+5. Do groups have a clear membership model; are inherited rights and app role mappings understood?
+6. Are HR attributes synced from the right authoritative source with trustworthy `effectiveAt`/versions?
+7. Do IdP, SSO, SCIM, and target applications map user/group/account IDs accurately?
+8. Do Mover and rename flows preserve account links, update DN references, and revoke old permissions?
+9. Do Leaver flows disable accounts, remove roles, handle sessions/tokens, and reconcile targets rather than merely deleting entries?
+10. Do schema extensions have valid OIDs, owners, data classification, ACLs, migrations, and rollback plans?
+11. Are LDAP injection, bind permissions, TLS, search limits, log protection, and secret protection verified?
+12. Can you prove **desired state** matches **observed state**, and recognize when observed data is incomplete?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Thuộc tính `employeeNumber` có `SINGLE-VALUE` có tự bảo đảm không có hai user dùng cùng mã nhân viên không?
+**Question 1.** Does making `employeeNumber` `SINGLE-VALUE` automatically guarantee no two users share the same employee ID?
 
-**Trả lời:** Không. `SINGLE-VALUE` chỉ giới hạn số giá trị trong **một entry**. Uniqueness giữa các entry đòi hỏi chính sách và cơ chế kiểm tra/ràng buộc riêng theo hệ thống.
+**Answer:** No. `SINGLE-VALUE` limits only the number of values within **a single entry**. Cross-entry uniqueness requires dedicated organizational policy and system enforcement/constraints.
 
-**Câu 2.** Một `inetOrgPerson` có `uid` và `mail` nhưng thiếu `sn`. Vì sao LDAP add có thể thất bại?
+**Question 2.** An `inetOrgPerson` has `uid` and `mail` but lacks `sn`. Why might LDAP add fail?
 
-**Trả lời:** Vì `inetOrgPerson` kế thừa class `person`, nơi `sn` và `cn` là các thuộc tính bắt buộc. Entry phải thỏa những ràng buộc được kế thừa.
+**Answer:** Because `inetOrgPerson` inherits from `person`, where `sn` and `cn` are mandatory attributes. Entries must satisfy inherited constraints.
 
-**Câu 3.** Vì sao không nên dùng DN làm khóa định danh bất biến duy nhất trong IAM?
+**Question 3.** Why should DNs never serve as the sole immutable identifier key in IAM?
 
-**Trả lời:** DN biểu diễn vị trí/tên entry và có thể thay đổi khi rename hoặc move. Cần ID ổn định cùng ánh xạ account, đặc biệt khi Mover hoặc đổi cấu trúc DIT.
+**Answer:** A DN represents an entry's position/name and can change on rename or move. Stable IDs and account mappings are needed, especially during Movers or DIT restructuring.
 
-**Câu 4.** Cập nhật `memberOf` trực tiếp trên user có phải phương pháp chung cho mọi LDAP server không?
+**Question 4.** Is updating `memberOf` directly on a user a universal approach across all LDAP servers?
 
-**Trả lời:** Không. `memberOf` có thể là thuộc tính phản chiếu hoặc do plugin cung cấp; quan hệ thực có thể được quản lý bằng thuộc tính `member` phía group hoặc cơ chế khác. Phải theo hành vi của directory cụ thể.
+**Answer:** No. `memberOf` may be a reflected attribute or plugin-provided; actual membership may be managed via the group's `member` attribute or another mechanism. Follow the specific directory's behavior.
 
-**Câu 5.** Directory cho phép thuộc tính `department=finance` có nghĩa user được quyền phê duyệt thanh toán không?
+**Question 5.** Does the directory allowing `department=finance` mean the user is authorized to approve payments?
 
-**Trả lời:** Không. Giá trị hợp lệ theo schema chưa được xác minh là đủ căn cứ cấp quyền. IAM cần nguồn HR đáng tin, role/entitlement mapping, phê duyệt, SoD và kiểm tra RBAC/ABAC tại ứng dụng.
+**Answer:** No. An unverified schema-valid value is insufficient basis for permissions. IAM needs trusted HR sources, role/entitlement mappings, approvals, SoD, and RBAC/ABAC checks in applications.
 
-**Câu 6.** Đã xóa user entry khỏi LDAP thì có chắc Leaver không còn access token hoặc phiên SaaS đang dùng không?
+**Question 6.** If a user entry is deleted from LDAP, is it certain the Leaver has no active access tokens or SaaS sessions?
 
-**Trả lời:** Không. Phiên, token và account ứng dụng có thể hoạt động độc lập. Cần deprovisioning và kiểm chứng trên từng đường truy cập.
+**Answer:** No. Sessions, tokens, and application accounts can operate independently. Deprovisioning and verification across every access path are required.
 
-**Câu 7.** SCIM `active=false` và một thuộc tính khóa tài khoản của AD có phải cùng một schema và đảm bảo giống hệt nhau không?
+**Question 7.** Are SCIM `active=false` and an AD account-lock attribute identical in schema and guarantees?
 
-**Trả lời:** Không. SCIM và AD có mô hình, thuộc tính và khả năng thực thi khác nhau. Cần kiểm tra mapping và hành vi xác thực/phiên ở từng sản phẩm.
+**Answer:** No. SCIM and AD have different models, attributes, and enforcement capabilities. Mappings and authentication/session behavior must be checked per product.
 
-## Kết luận
+## Conclusion
 
-**Directory schema là hợp đồng cấu trúc dữ liệu của directory service**, xác định attribute types, object classes, syntax, matching rule và những ràng buộc như `MUST`/`MAY`. Trong IAM, schema giúp lưu và đồng bộ người dùng, nhóm cùng những thuộc tính cần thiết, nhưng **không tự bảo đảm dữ liệu có thẩm quyền, quyền truy cập chính xác hoặc phiên đã được thu hồi**. Thiết kế tốt phải dùng ID ổn định thay vì phụ thuộc DN/email có thể đổi, kiểm soát nguồn thuộc tính và membership, phân biệt schema LDAP với AD/SCIM, quản trị schema extension có kiểm thử và bảo vệ ACL. Kết hợp với IdP, SSO, RBAC/ABAC, đối soát và luồng **Joiner–Mover–Leaver**, directory schema trở thành nền tảng đáng tin để cấp đúng quyền khi gia nhập, điều chỉnh khi thay đổi vai trò và thu hồi đầy đủ khi quan hệ kết thúc.
+**A directory schema is the structural data contract of a directory service**, defining attribute types, object classes, syntaxes, matching rules, and constraints like `MUST`/`MAY`. In IAM, schemas help store and sync users, groups, and required attributes, yet **do not guarantee authoritative data, accurate permissions, or revoked sessions**. Good design uses stable IDs instead of mutable DNs/emails, governs attribute and membership sources, distinguishes LDAP schemas from AD/SCIM, manages tested schema extensions, and enforces ACLs. Combined with IdP, SSO, RBAC/ABAC, reconciliation, and **Joiner–Mover–Leaver** workflows, the directory schema becomes a reliable foundation for granting accurate access at onboarding, adjusting during role changes, and revoking completely upon departure.

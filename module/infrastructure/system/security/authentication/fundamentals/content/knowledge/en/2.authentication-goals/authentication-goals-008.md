@@ -1,135 +1,135 @@
-# Đo lường assurance trong xác thực
+# Measuring Assurance in Authentication
 
-> **Chương:** Mục tiêu xác thực  
-> **Phạm vi:** Security Authentication Fundamentals — đánh giá độ tin cậy của danh tính, bằng chứng xác thực và ngữ cảnh phiên, từ đó lựa chọn biện pháp bảo vệ thích hợp.
+> **Chapter:** Authentication Goals  
+> **Scope:** Security Authentication Fundamentals — evaluating the trustworthiness of identities, authentication evidence, and session context to select appropriate protections.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Diễn giải **authentication assurance** (mức bảo đảm xác thực) và phân biệt với xác minh danh tính ban đầu, bảo đảm liên kết danh tính, phân quyền và đánh giá rủi ro.
-2. Phân tích những yếu tố quyết định mức assurance: phương thức xác thực, ràng buộc mật mã, khả năng chống phishing/replay, vòng đời authenticator, nguồn phát hành token và độ mới của lần xác thực.
-3. Sử dụng mô hình mức bảo đảm như IAL, AAL, FAL để trao đổi về yêu cầu hệ thống mà không biến chúng thành một điểm số tùy tiện.
-4. Định nghĩa chỉ số, mẫu số, sự kiện cần ghi nhận và ngưỡng theo dõi nhằm đánh giá độ bao phủ, tuân thủ chính sách, chất lượng vận hành và tác động đến người dùng.
-5. Thiết kế một quyết định **step-up authentication** cho thao tác nhạy cảm, đồng thời nhận diện sai lệch trong phép đo và các con đường hạ mức bảo đảm qua khôi phục tài khoản.
+1. Explain **authentication assurance** and distinguish it from initial identity proofing, federation assurance, authorization, and risk evaluation.
+2. Analyze factors determining assurance: authentication method, cryptographic binding, phishing/replay resistance, authenticator lifecycle, token issuer, and authentication freshness.
+3. Use assurance-level models such as IAL, AAL, and FAL to discuss system requirements without turning them into arbitrary scores.
+4. Define metrics, denominators, events to log, and monitoring thresholds to assess coverage, policy compliance, operational quality, and user impact.
+5. Design a **step-up authentication** decision for sensitive actions while recognizing measurement biases and assurance-downgrade paths via account recovery.
 
-## 1. Assurance là gì và tại sao phải đo?
+## 1. What Is Assurance and Why Measure It?
 
-Trong bảo mật danh tính, **assurance** là mức độ tin cậy có căn cứ vào một khẳng định về danh tính hoặc một sự kiện xác thực, xét trong điều kiện, quy trình và cơ chế kiểm soát cụ thể. Khi hệ thống nhận một yêu cầu “Tôi là tài khoản A”, một lần xác thực thành công chỉ nói rằng **bằng chứng đã vượt qua bộ kiểm tra đang áp dụng**. Mức assurance cho biết **bộ kiểm tra đó mạnh đến đâu đối với các kiểu tấn công đang xét**, và bằng chứng còn phù hợp với hành động hiện tại không.
+In identity security, **assurance** is the justified level of confidence in an identity claim or an authentication event, evaluated within specific conditions, workflows, and controls. When a system receives a claim “I am account A,” one successful login only says **the evidence passed the applied set of checks**. Assurance indicates **how strong those checks are against the attacks under consideration**, and whether the evidence remains suitable for the current action.
 
-Ví dụ, hai người dùng đều được ghi `login_success`, nhưng:
+For example, two users both log `login_success`, yet:
 
-- Người thứ nhất dùng mật khẩu duy nhất, được kiểm tra qua HTTPS, rồi dùng cookie phiên mới tạo.
-- Người thứ hai xác thực bằng passkey gắn với đúng website, có thử thách mới do máy chủ phát và yêu cầu kiểm tra người dùng trên thiết bị.
+- The first user used a unique password verified over HTTPS, followed by a newly created session cookie.
+- The second user authenticated using a passkey bound to the exact website, with a fresh server-issued challenge and on-device user verification.
 
-Cả hai đều “đăng nhập thành công”; tuy nhiên khả năng kháng phishing, replay và chiếm credential **không giống nhau**. Ngược lại, nếu quy trình hỗ trợ cho phép đặt lại passkey chỉ bằng thông tin dễ đoán, assurance thực tế của toàn bộ vòng đời tài khoản có thể thấp hơn mức bảo vệ khi đăng nhập bình thường.
+Both “logged in successfully”; however, their resistance to phishing, replay, and credential compromise is **not the same**. Conversely, if support workflows allow resetting a passkey using easily guessable information, actual assurance across the account's full lifecycle can be lower than the protection at ordinary login.
 
-**Đo assurance** có ba mục đích chính:
+**Measuring assurance** serves three primary purposes:
 
-1. **Ra quyết định:** Một bằng chứng hiện tại có đủ để thực hiện thao tác này, hay cần xác thực lại/step-up?
-2. **Kiểm tra thực thi chính sách:** Tỷ lệ thao tác nhạy cảm thực sự được bảo vệ bằng đúng phương thức, đúng thời điểm và đúng ràng buộc là bao nhiêu?
-3. **Cải thiện hệ thống:** Phát hiện đường vòng yếu, lỗi cấu hình, thất bại của cơ chế phòng vệ, tác động đến khả năng truy cập của người dùng và thay đổi xu hướng theo thời gian.
+1. **Decision-making:** Is current evidence sufficient to perform this operation, or is re-authentication/step-up needed?
+2. **Policy enforcement auditing:** What percentage of sensitive operations are genuinely protected by the right method, at the right time, and with the right bindings?
+3. **System improvement:** Detecting weak bypasses, misconfigurations, defense failures, impacts on user access, and trends over time.
 
-Assurance **không phải** xác suất tuyệt đối rằng người thao tác là người thật ngoài đời thực, cũng không phải nhãn “an toàn 100%”. Các quan sát vận hành chỉ cung cấp bằng chứng về việc hệ thống đáp ứng tiêu chí đã chọn trong phạm vi dữ liệu có thể đo.
+Assurance is **not** an absolute probability that the operator is the real-world person, nor a “100% secure” label. Operational observations only provide evidence that the system meets chosen criteria within measurable data.
 
-## 2. Đo cái gì? Phân biệt các lớp bảo đảm
+## 2. What to Measure: Distinguishing Assurance Layers
 
-Một hệ thống có thể tin cậy ở lớp này nhưng yếu ở lớp khác. Không nên trộn tất cả thành một điểm “trust score” nếu chưa xác định câu hỏi cần trả lời.
+A system can be trustworthy in one layer yet weak in another. Do not collapse everything into a single “trust score” without defining the question being answered.
 
-| Lớp cần đánh giá | Câu hỏi | Ví dụ bằng chứng / kiểm soát | Giới hạn cần nhớ |
+| Layer to evaluate | Question | Example evidence / controls | Limitations to remember |
 | --- | --- | --- | --- |
-| **Identity assurance** | Bản ghi tài khoản được liên hệ với người/tổ chức khai báo đáng tin đến đâu? | Quy trình identity proofing, nguồn xác minh, tái kiểm tra | Người đã được xác minh có thể bị chiếm tài khoản về sau |
-| **Authentication assurance** | Người/yêu cầu hiện tại đã chứng minh kiểm soát authenticator ở mức nào? | WebAuthn, MFA, chứng cứ kiểm tra server-side, chống replay | Đăng nhập đúng không đồng nghĩa được quyền mọi thao tác |
-| **Federation assurance** | Kết quả xác thực/thuộc tính nhận từ IdP tới ứng dụng có được bảo vệ phù hợp không? | Xác thực issuer, audience, chữ ký, luồng token, ràng buộc assertion | Tin IdP không đồng nghĩa tự động tin mọi trường trong phản hồi |
-| **Session assurance / freshness** | Ngữ cảnh đã xác thực còn phù hợp ở thời điểm sử dụng không? | `auth_time`, TTL, trạng thái phiên, sự kiện rủi ro, chính sách step-up | Phiên còn hạn chưa chắc đủ mới cho giao dịch lớn |
-| **Authorization** | Danh tính/ngữ cảnh này có quyền thực hiện hành động cụ thể không? | Kiểm tra vai trò, quyền trên tài nguyên, chính sách nghiệp vụ | Đây là quyết định riêng, không thể thay bằng điểm assurance |
+| **Identity assurance** | How reliably is the account record linked to the claimed person/organization? | Identity proofing workflows, verification sources, re-verification | A verified person can still have their account hijacked later |
+| **Authentication assurance** | How strongly did the current user/request prove control of an authenticator? | WebAuthn, MFA, server-side verification evidence, anti-replay | Valid login does not imply permission for all operations |
+| **Federation assurance** | Are authentication results/attributes received from the IdP to the app properly protected? | Issuer, audience, signature checks, token flow, assertion binding | Trusting an IdP does not mean blindly trusting every field in its response |
+| **Session assurance / freshness** | Is the authenticated context still appropriate at the time of use? | `auth_time`, TTL, session status, risk signals, step-up policy | An unexpired session may not be fresh enough for large transactions |
+| **Authorization** | Does this identity/context have permission to perform the specific action? | Role checks, resource permissions, business policy | This is a separate decision, irreplaceable by an assurance score |
 
-Các bộ tiêu chuẩn như **NIST SP 800-63** dùng các họ mức bảo đảm:
+Standards such as **NIST SP 800-63** use assurance level families:
 
-- **IAL (Identity Assurance Level):** mức bảo đảm về quy trình xác minh danh tính khi gắn người với tài khoản.
-- **AAL (Authenticator Assurance Level):** mức bảo đảm từ phương thức và quy trình xác thực.
-- **FAL (Federation Assurance Level):** mức bảo đảm cho cơ chế truyền và bảo vệ kết quả xác thực giữa các bên trong liên kết danh tính.
+- **IAL (Identity Assurance Level):** assurance in the identity verification process when binding a person to an account.
+- **AAL (Authenticator Assurance Level):** assurance derived from the authentication method and process.
+- **FAL (Federation Assurance Level):** assurance in mechanisms transmitting and protecting authentication results between federated parties.
 
-Thông thường các mức được đánh số theo thứ bậc (ví dụ IAL1–IAL3, AAL1–AAL3, FAL1–FAL3), nhưng **tiêu chí cụ thể tùy phiên bản và hồ sơ áp dụng của tiêu chuẩn**. Một mức không thể tự suy ra chỉ vì ứng dụng có “hai bước”, sử dụng JWT, bật TLS hay yêu cầu vân tay. Muốn tuyên bố tuân thủ một mức, phải đối chiếu **toàn bộ yêu cầu bắt buộc của mức đó**, kể cả vòng đời đăng ký, quản lý authenticator, giới hạn thời gian, bảo vệ phiên và khôi phục, theo phiên bản tiêu chuẩn đã chọn.
+Typically levels are tiered numerically (e.g., IAL1–IAL3, AAL1–AAL3, FAL1–FAL3), but **exact criteria depend on the standard version and applicable profile**. A level cannot be self-inferred merely because an app uses “two steps,” JWTs, TLS, or fingerprints. To claim compliance with a level, check **all mandatory requirements of that level**, including registration lifecycle, authenticator management, timeouts, session protection, and recovery, under the chosen standard version.
 
-**Ví dụ phân biệt:** Một tài khoản được xác minh giấy tờ rất chặt khi mở (identity assurance cao) nhưng hằng ngày chỉ đăng nhập bằng mật khẩu dễ bị lừa (authentication assurance thấp). Tăng độ chặt của thủ tục mở tài khoản **không tự động** làm lần đăng nhập mạnh hơn. Tương tự, một tài khoản chỉ dùng biệt danh nhưng đăng nhập bằng passkey vẫn có thể có bằng chứng kiểm soát authenticator mạnh, dù danh tính pháp lý của người dùng chưa được xác minh.
+**Distinguishing example:** An account undergoes strict document checks at opening (high identity assurance) yet logs in daily with a phishable password (low authentication assurance). Tightening account-opening procedures **does not automatically** make daily logins stronger. Likewise, a pseudonymous account signing in with a passkey can still have strong authenticator-control evidence even though the user's legal identity is unverified.
 
-## 3. Năm nhóm yếu tố định hình authentication assurance
+## 3. Five Factor Groups Shaping Authentication Assurance
 
-### 3.1. Chất lượng và tính độc lập của bằng chứng
+### 3.1. Quality and independence of evidence
 
-Phân biệt **thứ được kiểm tra** với giao diện người dùng nhìn thấy. Mật khẩu là bí mật dùng chung; TOTP bổ sung bằng chứng sở hữu một authenticator khác; passkey sử dụng khóa riêng ký thử thách, trong đó máy chủ chỉ giữ khóa công khai. Hai lần nhập mã từ cùng một nguồn chưa chắc tương đương MFA hai yếu tố độc lập.
+Distinguish **what is verified** from what the user interface displays. A password is a shared secret; TOTP adds proof of possessing another authenticator; a passkey uses a private key to sign a challenge while the server holds only the public key. Entering codes twice from the same source does not necessarily equal independent two-factor MFA.
 
-Các câu hỏi tối thiểu:
+Minimum questions:
 
-- Credential đã được **đăng ký và liên kết** với đúng tài khoản như thế nào?
-- Có đủ yếu tố xác thực theo chính sách không? Các yếu tố có độc lập thực sự không?
-- Bí mật hoặc khóa riêng có thể bị sao chép, chuyển tiếp, xuất ra hoặc sử dụng ngoài ngữ cảnh dự kiến không?
-- Bằng chứng có được kiểm tra bởi thành phần tin cậy, có ghi nhận phiên bản và kết quả chính sách không?
+- How was the credential **enrolled and linked** to the right account?
+- Are there enough authentication factors per policy? Are the factors genuinely independent?
+- Can the secret or private key be copied, relayed, exported, or used outside its intended context?
+- Is evidence verified by a trusted component, with policy version and outcome recorded?
 
-Đừng mặc định rằng “biometric login” có assurance cao: đôi khi ứng dụng chỉ dùng vân tay để mở một khóa lưu trên thiết bị; đôi khi dùng sinh trắc học để mở khóa ứng dụng cục bộ mà máy chủ không hề nhận bằng chứng mật mã mới. Hai luồng này cho kết quả đo assurance khác nhau.
+Do not assume “biometric login” implies high assurance: sometimes an app only uses a fingerprint to unlock a locally stored key; sometimes biometrics unlock the local app without the server receiving any fresh cryptographic proof. Those two flows yield different assurance measurements.
 
-### 3.2. Kháng phishing, replay và lạm dụng đăng nhập
+### 3.2. Resistance to phishing, replay, and login abuse
 
-**Phishing resistance** là khả năng bằng chứng không bị kẻ tấn công lấy hoặc dùng cho trang giả để đăng nhập vào dịch vụ thật. WebAuthn/passkey hợp lệ có ràng buộc với **RP ID/origin**, còn mật khẩu và nhiều loại OTP có thể bị chuyển tiếp bởi trang giả. Việc hệ thống “đã bật MFA” không chứng minh rằng yếu tố đó chống phishing.
+**Phishing resistance** is the property that evidence cannot be captured or used by an attacker on a spoofed site to log into the real service. Valid WebAuthn/passkeys bind to the **RP ID/origin**, whereas passwords and many OTP types can be relayed by fake sites. Having “MFA enabled” does not prove that the factor is phishing-resistant.
 
-**Replay resistance** nghĩa là bằng chứng bị chặn bắt ở một lần giao tiếp không thể dễ dàng sử dụng lại ở lần khác. Một challenge ngẫu nhiên, mới và chỉ dùng một lần là một cơ chế cốt lõi; ngoài ra còn cần kiểm soát thời gian, ngữ cảnh và việc chấp nhận trùng. Ví dụ: mã TOTP có hạn dùng ngắn nhưng vẫn cần giới hạn thử sai và chính sách chống dùng lại trong cửa sổ chấp nhận.
+**Replay resistance** means evidence intercepted during one interaction cannot easily be reused in another. A fresh, random, single-use challenge is a core mechanism; additionally, control time windows, context, and duplicate acceptance. For instance, TOTP codes have short lifetimes yet still require guess limits and reuse prevention within the acceptance window.
 
-**Login abuse resistance** đề cập kiểm soát dò mật khẩu, credential stuffing, password spraying, MFA fatigue và enumeration. Đây là một phần bảo đảm **quy trình xác thực vận hành an toàn**, không thể suy ra chỉ từ việc thuật toán ký đủ mạnh.
+**Login abuse resistance** refers to defending against password guessing, credential stuffing, password spraying, MFA fatigue, and enumeration. This ensures **safe operational execution of authentication**, which cannot be inferred solely from strong signing algorithms.
 
-### 3.3. Ràng buộc giao thức và điểm kiểm chứng
+### 3.3. Protocol bindings and verification points
 
-Assurance phụ thuộc vào việc kiểm tra đúng thông điệp, đối tác và ngữ cảnh:
+Assurance depends on verifying the exact message, counterparty, and context:
 
-- Ứng dụng web dùng **HTTPS/TLS** để bảo vệ kênh truyền và xác minh đúng điểm kết nối.
-- WebAuthn kiểm tra challenge, chữ ký, RP ID, origin và các cờ/chính sách tương ứng; không tin đơn thuần vào câu trả lời “thiết bị đã xác thực”.
-- Token phải được kiểm tra **chữ ký, issuer (`iss`), audience (`aud`), thời hạn (`exp`) và những điều kiện áp dụng**. JWT có chữ ký hợp lệ nhưng cấp cho API khác không được nhận vào API hiện tại.
-- Với SSO/OIDC, ứng dụng phải tin đúng IdP, kiểm tra các tham số chống giả mạo luồng và diễn giải đúng bằng chứng được IdP cam kết; claim do client tự gửi không mang cùng độ tin cậy.
-- Với xác thực dịch vụ, chứng chỉ/mTLS hoặc bằng chứng giữ khóa riêng cần được kiểm tra theo chuỗi tin cậy, danh tính đích, hạn dùng và quy trình quản trị khóa.
+- Web applications use **HTTPS/TLS** to protect transport channels and verify the exact endpoint.
+- WebAuthn checks challenge, signature, RP ID, origin, and corresponding flags/policies; never trust a bare “device authenticated” response.
+- Tokens must be checked for **signature, issuer (`iss`), audience (`aud`), expiration (`exp`), and applicable conditions**. A validly signed JWT issued for another API must not be accepted by the current API.
+- For SSO/OIDC, the app must trust the exact IdP, validate anti-forgery flow parameters, and interpret IdP-attested evidence correctly; client-sent claims do not carry the same trust.
+- For service authentication, certificates/mTLS or proof of key possession must be verified against trust chains, target identity, expiration, and key governance processes.
 
-Một phương thức mạnh nhưng kiểm tra sai `aud` hoặc bỏ qua ràng buộc nguồn gốc vẫn có thể dẫn tới chấp nhận bằng chứng không đúng mục tiêu.
+A strong method with flawed `aud` checks or missing origin bindings can still result in accepting off-target evidence.
 
-### 3.4. Độ mới và tính liên tục của phiên
+### 3.4. Session freshness and continuity
 
-Phải hỏi **“xác thực lần cuối lúc nào?”**, **“bằng chứng đó dành cho ngữ cảnh nào?”** và **“sự kiện nào có thể làm mất hiệu lực tin cậy?”**. Một phiên hợp lệ cho xem trang cá nhân không nhất thiết đủ để đổi số tài khoản nhận tiền.
+Ask **“when did authentication last occur?”**, **“which context was that evidence for?”**, and **“what events invalidate trust?”**. A session valid for viewing a personal profile is not necessarily sufficient to change a payout bank account.
 
-Một số tín hiệu được dùng trong chính sách:
+Several signals are used in policy:
 
-| Tín hiệu | Ý nghĩa | Cách dùng phù hợp |
+| Signal | Meaning | Proper usage |
 | --- | --- | --- |
-| `auth_time` đáng tin | Thời điểm xác thực người dùng thực sự, nếu được nhà phát hành/ngữ cảnh cung cấp hợp lệ | Kiểm tra thời gian tối đa từ lần xác thực cho thao tác nhạy cảm |
-| `amr` trong OIDC | Mô tả các phương thức đã sử dụng, theo quy ước của IdP | Hỗ trợ đánh giá bằng chứng, **không** thay thế kiểm tra chính sách |
-| `acr` trong OIDC | Tham chiếu đến lớp/ngữ cảnh xác thực do IdP công bố | Chỉ dùng khi có hợp đồng ý nghĩa/ánh xạ và IdP đáng tin |
-| Hạn phiên/token | Khoảng thời gian ngữ cảnh còn có thể dùng | Đặt TTL, kiểm tra thu hồi và giới hạn lưu giữ |
-| Tín hiệu rủi ro | IP bất thường, thiết bị mới, thay đổi authenticator, hành vi khác thường | Cân nhắc step-up, giới hạn chức năng hoặc điều tra bổ sung |
+| Trusted `auth_time` | Actual user authentication timestamp, if validly provided by issuer/context | Check maximum elapsed time since authentication for sensitive actions |
+| `amr` in OIDC | Describes methods used, per IdP conventions | Supports evidence evaluation; **does not** replace policy checks |
+| `acr` in OIDC | References authentication class/context declared by IdP | Use only with a mapping/meaning contract and a trusted IdP |
+| Session/token expiry | Time window the context remains usable | Set TTL, check revocation, and bound persistence |
+| Risk signals | Anomalous IP, new device, authenticator change, unusual behavior | Consider step-up, feature limits, or extra investigation |
 
-**Độ mới không đồng nghĩa độ mạnh**: mật khẩu vừa nhập không mặc nhiên tương đương passkey đã dùng cách đây hai phút; passkey mạnh từ tuần trước cũng không mặc nhiên đủ mới cho mọi giao dịch. Khi thiết kế, cần kiểm tra **cả mức phương thức lẫn độ mới**.
+**Freshness does not equal strength**: a freshly entered password is not inherently equivalent to a passkey used two minutes ago; a strong passkey from last week is not automatically fresh enough for every transaction. In design, check **both method level and freshness**.
 
-### 3.5. Đăng ký, khôi phục và thu hồi
+### 3.5. Enrollment, recovery, and revocation
 
-Mức assurance không thể cao hơn một cách có ý nghĩa nếu người khác có thể thêm authenticator mới hoặc khôi phục quyền truy cập qua đường yếu. Đặc biệt cần đánh giá:
+Assurance cannot meaningfully stay high if someone else can attach a new authenticator or recover access through a weak path. Specifically evaluate:
 
-- Xác minh nào được yêu cầu khi đăng ký passkey đầu tiên, liên kết IdP mới hoặc thay số điện thoại/email khôi phục?
-- Người dùng có thể bỏ qua MFA bằng mã dự phòng, hỗ trợ thủ công hoặc email đặt lại không? Khi đó yêu cầu tương ứng có chấp nhận được với mức rủi ro của tài khoản không?
-- Có thông báo thay đổi, nhật ký kiểm toán, thời gian chờ hoặc xác thực tăng cường cho thay đổi nhạy cảm không?
-- Sau mất thiết bị, lộ credential hay nghỉ việc, phiên/token và authenticator còn hoạt động được thu hồi ra sao?
+- What verification is required when registering the first passkey, linking a new IdP, or changing recovery phone/email?
+- Can users bypass MFA via backup codes, manual support, or reset emails? Are the corresponding requirements acceptable for the account's risk level?
+- Are there change alerts, audit logs, waiting periods, or step-up authentication for sensitive modifications?
+- After device loss, credential leak, or offboarding, how are active sessions/tokens and authenticators revoked?
 
-**Đo đúng assurance** phải bao gồm cả các đường **enrollment → authentication → session → account linking/recovery → revocation**, không chỉ giao diện login thành công.
+**Accurate assurance measurement** must cover **enrollment → authentication → session → account linking/recovery → revocation**, not just a successful login screen.
 
-## 4. Chuyển từ yêu cầu nghiệp vụ sang tiêu chí đo được
+## 4. Translating Business Needs into Measurable Criteria
 
-Một mục tiêu như “đăng nhập phải rất an toàn” chưa có điều kiện kiểm thử. Hãy biến nó thành **quy tắc chấp nhận** cho một hành động cụ thể:
+A goal like “login must be very secure” lacks testable conditions. Turn it into an **acceptance rule** for a specific action:
 
-> Với hành động `approve_refund` có giá trị lớn, chỉ cho phép nếu tài khoản có quyền duyệt hoàn, phiên hợp lệ, lần xác thực gần đây đáp ứng chính sách chống phishing, không xuất hiện tín hiệu rủi ro vượt ngưỡng và không đi qua ngoại lệ recovery bị cấm.
+> For a high-value `approve_refund` action, allow only if the account has refund-approval permission, has a valid session, recent authentication satisfies phishing-resistant policy, no risk signals exceed thresholds, and it does not go through a prohibited recovery exception.
 
-Mỗi yêu cầu nên có bốn phần:
+Each requirement should have four parts:
 
-1. **Phạm vi:** nhóm người dùng, tài nguyên, luồng và mức thiệt hại dự kiến khi tài khoản bị chiếm.
-2. **Điều kiện bắt buộc:** phương thức chấp nhận, ràng buộc với dịch vụ, kiểm tra phía máy chủ, độ mới, trạng thái phiên, chính sách recovery và quyền nghiệp vụ.
-3. **Dữ liệu kiểm chứng:** các sự kiện/thuộc tính đáng tin giúp xác minh điều kiện có được thực thi trên từng hành động hay không.
-4. **Phản ứng khi thiếu bằng chứng:** từ chối, yêu cầu step-up, chuyển luồng hỗ trợ hoặc cảnh báo, tùy chính sách; không “cho qua” mặc định khi mất dữ liệu.
+1. **Scope:** user groups, resources, flows, and expected impact if an account is compromised.
+2. **Mandatory conditions:** accepted methods, service bindings, server-side checks, freshness, session status, recovery policy, and business permissions.
+3. **Verification data:** trusted events/attributes enabling verification of whether conditions were enforced on every action.
+4. **Response when evidence is missing:** deny, require step-up, escalate to support flow, or alert, per policy; never default to “allow” when data is missing.
 
-Ví dụ quy tắc minh họa (ngưỡng **5 phút là giả định nghiệp vụ**, không phải con số chuẩn bắt buộc cho mọi hệ thống):
+Illustrative rule example (**5-minute threshold is a business assumption**, not a mandatory universal standard):
 
 ```text
 function canApproveLargeRefund(request, action, now):
@@ -157,47 +157,47 @@ function canApproveLargeRefund(request, action, now):
     return ALLOW
 ```
 
-Đây là **mã giả diễn giải chính sách**. Thông tin như `phishingResistant` và `userVerificationSatisfied` phải được **suy ra từ bằng chứng đã xác minh phía tin cậy**, không đọc từ Boolean do ứng dụng khách tùy ý gắn vào request. Lựa chọn `REQUIRE_STEP_UP` chỉ đúng khi có luồng xác thực lại tương ứng; vòng lặp step-up liên tục cần được ngăn bằng thiết kế session/transaction rõ ràng. Nếu ứng dụng liên kết danh tính qua IdP, thông tin trong `acr`, `amr`, `auth_time` chỉ dùng sau khi xác minh token/assertion và ý nghĩa claim với IdP.
+This is **policy-illustrating pseudocode**. Information like `phishingResistant` and `userVerificationSatisfied` must be **derived from evidence verified on the trusted side**, never read from Booleans arbitrarily attached by client apps. Returning `REQUIRE_STEP_UP` only works when a corresponding re-authentication flow exists; endless step-up loops must be prevented through clear session/transaction design. If the app federates identity via an IdP, use `acr`, `amr`, and `auth_time` only after verifying the token/assertion and claim meanings with the IdP.
 
-## 5. Đo assurance bằng các chỉ số thực tế
+## 5. Measuring Assurance with Practical Metrics
 
-Các chỉ số nên chia thành **độ bao phủ**, **chất lượng thực thi**, **bảo vệ trước tấn công** và **khả năng sử dụng**. Mỗi chỉ số phải có cửa sổ thời gian, quần thể đo, tử số, mẫu số, cách loại trùng và ngưỡng mục tiêu do nhóm phụ trách phê duyệt.
+Metrics should cover **coverage**, **enforcement quality**, **attack protection**, and **usability**. Every metric needs a time window, measured population, numerator, denominator, deduplication rule, and target thresholds approved by owning teams.
 
-| Chỉ số | Công thức/định nghĩa tham khảo | Điều mà nó phản ánh | Bẫy diễn giải |
+| Metric | Reference formula/definition | What it reflects | Interpretation pitfalls |
 | --- | --- | --- | --- |
-| **Authenticator enrollment coverage** | Số tài khoản trong phạm vi có ít nhất một authenticator đáp ứng chính sách / tổng tài khoản trong phạm vi | Khả năng tiếp cận phương thức dự kiến | Đăng ký rồi không dùng không có nghĩa giao dịch được bảo vệ |
-| **Phishing-resistant usage rate** | Số phiên đăng nhập đã được xác minh là dùng phương thức chống phishing / tổng phiên đăng nhập hợp lệ thuộc phạm vi | Việc sử dụng thực sự | Dễ lệch nếu đếm mọi lần refresh token là một lần đăng nhập |
-| **Protected sensitive-action rate** | Số hành động nhạy cảm được **cho phép** và có đủ bằng chứng theo chính sách / tổng hành động nhạy cảm được cho phép | Mức thực thi kiểm soát trên hành động có tác động | Loại hành động bị từ chối khỏi mẫu số chỉ phù hợp khi đang đo chất lượng hành động đã cho phép; phải báo cáo tỷ lệ chặn riêng |
-| **Policy violation / exception rate** | Số hành động được cho phép dù thiếu điều kiện bắt buộc / tổng hành động được cho phép trong phạm vi | Đường bỏ qua hoặc cấu hình sai | Nếu không ghi event ngoại lệ, chỉ số sẽ thấp giả tạo |
-| **Step-up completion rate** | Số thử thách step-up kết thúc thành công / số thử thách step-up khởi tạo | Khả năng hoàn tất bước xác thực tăng cường | Phải tách người dùng hợp lệ khỏi tự động hóa ác ý khi có dữ liệu tin cậy |
-| **Recovery path usage** | Số lần khôi phục thành công theo từng phương thức / số yêu cầu recovery hợp lệ theo định nghĩa | Phụ thuộc vào kênh dự phòng | Không nên suy rằng ít recovery là tốt: người dùng có thể bị khóa vĩnh viễn |
-| **Confirmed account takeover rate** | Số tài khoản xác nhận bị chiếm / số tài khoản hoạt động, thường chuẩn hóa theo 10.000 tài khoản và kỳ đo | Thiệt hại được phát hiện/xác minh | Bị ảnh hưởng bởi độ trễ và năng lực điều tra; không đại diện đầy đủ tất cả vụ tấn công |
-| **Authentication friction** | Thời gian hoàn tất, số lần thử lại, tỷ lệ bỏ dở theo nhóm người dùng/phương thức | Chi phí trải nghiệm của chính sách | Giảm ma sát bằng cách bỏ bảo vệ có thể khiến chỉ số đẹp lên nhưng rủi ro tăng |
+| **Authenticator enrollment coverage** | In-scope accounts with at least one policy-compliant authenticator / total in-scope accounts | Readiness of intended methods | Being enrolled without using does not mean transactions are protected |
+| **Phishing-resistant usage rate** | Login sessions verified as using phishing-resistant methods / total valid in-scope login sessions | Actual usage | Easily skewed if counting every token refresh as a login |
+| **Protected sensitive-action rate** | **Allowed** sensitive actions with policy-compliant evidence / total allowed sensitive actions | Control enforcement on impactful actions | Excluding denied actions from denominator only fits when measuring quality of allowed actions; report block rate separately |
+| **Policy violation / exception rate** | Actions allowed despite missing mandatory conditions / total allowed in-scope actions | Bypasses or misconfigurations | If exception events aren't logged, the rate looks artificially low |
+| **Step-up completion rate** | Successfully completed step-up challenges / initiated step-up challenges | Ability to complete enhanced verification | Separate legitimate users from malicious automation when reliable data exists |
+| **Recovery path usage** | Successful recoveries by method / total valid recovery requests as defined | Reliance on fallback channels | Low recovery is not automatically good: users may be getting permanently locked out |
+| **Confirmed account takeover rate** | Confirmed compromised accounts / active accounts, often normalized per 10,000 accounts and period | Detected/verified damage | Affected by detection latency and investigation capacity; does not capture all attacks |
+| **Authentication friction** | Completion time, retries, abandonment rate by user group/method | UX cost of policy | Reducing friction by dropping protections makes this look better while raising risk |
 
-### Công thức phải khớp với câu hỏi
+### Formulas Must Match the Question
 
-Giả sử trong 7 ngày có **10.000 yêu cầu duyệt hoàn tiền giá trị lớn** và hệ thống ghi nhận:
+Suppose in 7 days there are **10,000 high-value refund approval requests** and the system records:
 
-- **9.200** yêu cầu được cho phép sau khi kiểm tra được bằng chứng chống phishing đáp ứng điều kiện *freshness*.
-- **300** yêu cầu được cho phép qua nhánh ngoại lệ yếu hơn mà chính sách mục tiêu muốn loại bỏ.
-- **500** yêu cầu bị từ chối hoặc chặn vì không đáp ứng chính sách.
+- **9,200** requests allowed after verifying phishing-resistant evidence meeting the *freshness* condition.
+- **300** requests allowed via a weaker exception branch that target policy aims to eliminate.
+- **500** requests denied or blocked for failing policy.
 
-Khi đó:
+Then:
 
-| Câu hỏi | Phép tính | Kết quả |
+| Question | Calculation | Result |
 | --- | --- | --- |
-| Bao nhiêu yêu cầu thực sự đi qua kiểm tra mạnh thành công? | `9.200 / 10.000` | **92,0%** tổng yêu cầu |
-| Trong các hành động **được cho phép**, bao nhiêu đáp ứng chính sách mục tiêu? | `9.200 / (9.200 + 300)` | **≈ 96,84%** |
-| Trong các hành động **được cho phép**, bao nhiêu đi qua ngoại lệ không đạt mục tiêu? | `300 / 9.500` | **≈ 3,16%** |
-| Tỷ lệ yêu cầu bị chặn là bao nhiêu? | `500 / 10.000` | **5,0%** |
+| How many requests actually passed strong checks? | `9,200 / 10,000` | **92.0%** of total requests |
+| Among **allowed** actions, how many met target policy? | `9,200 / (9,200 + 300)` | **≈ 96.84%** |
+| Among **allowed** actions, how many went through a non-compliant exception? | `300 / 9,500` | **≈ 3.16%** |
+| What is the blocked request rate? | `500 / 10,000` | **5.0%** |
 
-Đây là **dữ liệu giả định**. Chỉ số 96,84% có vẻ cao nhưng vẫn tương ứng **300 hành động nhạy cảm đã được cho phép qua đường yếu** trong kỳ đo. Đó là một phát hiện cần phân tích. Ngược lại, không thể coi tất cả 500 yêu cầu bị chặn là tấn công: có thể có người dùng hợp lệ thiếu thiết bị hoặc bị lỗi hệ thống. Phải điều tra lý do trước khi kết luận bảo vệ tăng hoặc giảm.
+This is **hypothetical data**. A 96.84% figure looks high yet still corresponds to **300 sensitive actions allowed over a weak path** during the window—an actionable finding. Conversely, not all 500 blocked requests can be assumed to be attacks: legitimate users might lack devices or hit system errors. Investigate root causes before concluding protection rose or fell.
 
-### Đừng biến assurance thành phép cộng điểm tùy ý
+### Do Not Turn Assurance into Arbitrary Point Addition
 
-Một bảng tính kiểu “HTTPS +10, mật khẩu +20, MFA +20, token +10 = 60/100 điểm an toàn” rất dễ đánh lừa. TLS, credential, kiểm tra nonce, quyền và recovery là những **điều kiện khác loại**. Một số là bắt buộc: thiếu kiểm tra chữ ký token hoặc xác minh challenge không được bù bằng nhiều cờ cấu hình khác.
+A spreadsheet like “HTTPS +10, password +20, MFA +20, token +10 = 60/100 security points” is highly misleading. TLS, credentials, nonce checks, permissions, and recovery are **heterogeneous conditions**. Some are mandatory: missing token signature verification or challenge checks cannot be compensated by extra config flags elsewhere.
 
-Hãy ưu tiên **hồ sơ có cấu trúc**:
+Prefer **structured evidence records**:
 
 ```yaml
 assurance_evidence:
@@ -215,27 +215,27 @@ policy_decision:
   decision: allow
 ```
 
-Đây là **ví dụ biểu diễn kết quả kiểm tra nội bộ**, không phải cấu trúc chuẩn của WebAuthn hay tuyên bố đạt mức AAL cụ thể. Nhiều trường hợp nên mô hình hóa bằng trạng thái `verified`, `missing`, `failed`, `unknown`, vì **không quan sát được** khác với **đã xác minh là không có**.
+This is an **example internal check representation**, not a WebAuthn standard schema or a claim of reaching a specific AAL. Many fields are best modeled with states `verified`, `missing`, `failed`, `unknown`, because **not observed** differs from **verified absent**.
 
-## 6. Thu thập bằng chứng: ghi sự kiện đúng chỗ
+## 6. Collecting Evidence: Logging Events in the Right Place
 
-Một dashboard tốt không thể sửa dữ liệu đầu vào thiếu tin cậy. Quyết định assurance nên dựa trên **sự kiện phát ra từ verifier, IdP đáng tin hoặc máy chủ thực thi chính sách**.
+A great dashboard cannot fix untrustworthy input data. Assurance decisions should rely on **events emitted by the verifier, trusted IdP, or policy enforcement server**.
 
-### Thiết kế event tối thiểu
+### Minimum event design
 
-| Trường | Mục đích | Lưu ý bảo mật |
+| Field | Purpose | Security notes |
 | --- | --- | --- |
-| `event_id`, `occurred_at`, `flow_id` | Chống đếm trùng, nối các bước của một luồng | Dùng ID ngẫu nhiên hoặc định danh có kiểm soát |
-| `subject_ref` | Thống kê theo tài khoản/nhóm mà không cần lộ định danh người dùng | Ưu tiên bút danh hoặc mã nội bộ phân quyền truy cập |
-| `event_type` | `auth_started`, `auth_verified`, `step_up_required`, `policy_decided`, `recovery_completed`... | Định nghĩa nhất quán giữa các hệ thống |
-| `auth_method`, `verifier_result` | Phương thức thực tế và kết quả kiểm tra | Suy ra phía máy chủ, không tin nhãn từ client |
-| `phishing_resistant`, `user_verified`, `auth_time` | Đánh giá độ mạnh và độ mới | Ghi kết quả đã xác minh, có thể có trạng thái `unknown` |
-| `policy_id`, `action_type`, `risk_tier`, `decision`, `reason_code` | Truy nguyên vì sao một thao tác được cho phép, chặn hoặc step-up | Gắn phiên bản chính sách để so sánh qua các lần thay đổi |
-| `recovery_path`, `factor_changed`, `session_revoked` | Đánh giá đường yếu và hậu quả sau recovery | Chỉ lưu loại sự kiện, không ghi mã khôi phục |
+| `event_id`, `occurred_at`, `flow_id` | Deduplication, linking steps in one flow | Use random IDs or controlled identifiers |
+| `subject_ref` | Aggregate by account/group without exposing user PII | Prefer pseudonyms or access-controlled internal IDs |
+| `event_type` | `auth_started`, `auth_verified`, `step_up_required`, `policy_decided`, `recovery_completed`... | Consistent definitions across systems |
+| `auth_method`, `verifier_result` | Actual method and verification outcome | Derived server-side; never trust client labels |
+| `phishing_resistant`, `user_verified`, `auth_time` | Assess strength and freshness | Record verified result; may allow `unknown` state |
+| `policy_id`, `action_type`, `risk_tier`, `decision`, `reason_code` | Trace why an action was allowed, blocked, or stepped up | Attach policy version for comparisons across changes |
+| `recovery_path`, `factor_changed`, `session_revoked` | Assess weak paths and post-recovery effects | Store event type only, never recovery codes |
 
-**Tuyệt đối không ghi** mật khẩu, OTP, khóa riêng, raw access/refresh token, session cookie, reset link, toàn bộ dữ liệu sinh trắc hoặc thông tin nhận dạng không cần thiết vào log. Hạn chế truy cập event, đặt thời hạn lưu giữ hợp lý và giảm chi tiết định danh trên dashboard. Tín hiệu IP/thiết bị có thể hữu ích để phát hiện lạm dụng nhưng phải xử lý theo chính sách dữ liệu phù hợp.
+**Never log** plaintext passwords, OTPs, private keys, raw access/refresh tokens, session cookies, reset links, full biometric data, or unnecessary identifying information. Restrict event access, set reasonable retention, and minimize identifying details on dashboards. IP/device signals can help detect abuse but must be handled under appropriate data policies.
 
-Một chuỗi sự kiện ví dụ:
+An example event sequence:
 
 ```text
 10:01:00 auth_started       flow=F12 method=passkey
@@ -248,11 +248,11 @@ Một chuỗi sự kiện ví dụ:
 10:06:41 policy_decided     action=A92 policy=refund-v2 decision=allow
 ```
 
-Thời gian ở đây nhằm minh họa cách theo dõi, không phải khuyến nghị TTL chung. Để phép đo đúng, mỗi **hành động nghiệp vụ** phải có ID riêng và kết quả cuối cùng. Đếm hai event `auth_verified` thành hai “giao dịch an toàn” là sai: xác thực và hành động có quan hệ nhiều-nhiều.
+Timestamps here illustrate tracing, not general TTL recommendations. For accurate measurement, each **business action** must have its own ID and final outcome. Counting two `auth_verified` events as two “secure transactions” is wrong: authentications and actions have a many-to-many relationship.
 
-### Truy vấn kiểm tra chính sách (SQL minh họa)
+### Policy audit query (illustrative SQL)
 
-Giả sử bảng sự kiện đã được tổng hợp thành một bản ghi **cuối cùng cho mỗi hành động** trên máy chủ:
+Assume events have been aggregated into one **final record per action** on the server:
 
 ```sql
 SELECT
@@ -271,107 +271,107 @@ WHERE action_type = 'approve_refund'
   AND policy_id = 'refund-v2';
 ```
 
-Ví dụ sử dụng cú pháp `FILTER` của một số hệ quản trị SQL; hệ khác có thể dùng `SUM(CASE WHEN ...)`. Trước khi truy vấn, phải bảo đảm bảng có **một kết quả cuối cùng trên mỗi `action_id`**, không nhân bản khi join log. `NULL` được tính như thiếu bằng chứng trong phép đếm không tuân thủ, tránh mất dữ liệu làm tỷ lệ đẹp hơn. Cần thêm chỉ số riêng cho `deny`, `step_up_pending`, lỗi hệ thống và sự kiện không xác định.
+This example uses `FILTER` syntax supported by some SQL engines; others can use `SUM(CASE WHEN ...)`. Before querying, ensure the table has **one final outcome per `action_id`**, without duplication from log joins. `NULL` is counted as missing evidence in non-compliant counts, preventing dropped data from inflating compliance rates. Add separate metrics for `deny`, `step_up_pending`, system errors, and unknown events.
 
-## 7. Đối chiếu bằng chứng với rủi ro: step-up có điều kiện
+## 7. Matching Evidence to Risk: Conditional Step-Up
 
-Không nhất thiết áp một cơ chế mạnh nhất cho mọi màn hình. Một chính sách hợp lý xét **mức hậu quả của thao tác**, assurance hiện tại và tín hiệu rủi ro, rồi chọn bằng chứng bổ sung phù hợp.
+The strongest mechanism is not needed on every screen. A sound policy evaluates **operation impact**, current assurance, and risk signals, then selects suitable additional evidence.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu hành động"] --> B{"Phiên/token hợp lệ?"}
-    B -- Không --> X["Từ chối / yêu cầu đăng nhập"]
-    B -- Có --> C{"Đúng quyền trên tài nguyên?"}
-    C -- Không --> Y["Từ chối do thiếu quyền"]
-    C -- Có --> D["Xác định rủi ro và chính sách assurance"]
-    D --> E{"Bằng chứng đủ mạnh và đủ mới?"}
-    E -- Có --> F{"Có tín hiệu cần chặn hoặc xem xét?"}
-    E -- Không --> G["Yêu cầu step-up phù hợp"]
-    G --> H{"Xác minh step-up thành công?"}
-    H -- Không --> Z["Từ chối / hủy thao tác"]
-    H -- Có --> F
-    F -- Có --> K["Chặn hoặc chuyển kiểm tra bổ sung"]
-    F -- Không --> L["Cho phép và ghi policy decision"]
+    A["Action request"] --> B{"Valid session/token?"}
+    B -- No --> X["Deny / require login"]
+    B -- Yes --> C{"Authorized on resource?"}
+    C -- No --> Y["Deny due to missing permission"]
+    C -- Yes --> D["Determine risk and assurance policy"]
+    D --> E{"Evidence strong and fresh enough?"}
+    E -- Yes --> F{"Signals requiring block or review?"}
+    E -- No --> G["Require appropriate step-up"]
+    G --> H{"Step-up verified?"}
+    H -- No --> Z["Deny / cancel operation"]
+    H -- Yes --> F
+    F -- Yes --> K["Block or route to additional check"]
+    F -- No --> L["Allow and log policy decision"]
 ```
 
-| Tình huống | Assurance cần cân nhắc | Cách đánh giá việc thực thi |
+| Scenario | Assurance to consider | How to evaluate enforcement |
 | --- | --- | --- |
-| Đọc bài viết công khai | Thường không cần tài khoản | Không biến login thành yêu cầu không cần thiết |
-| Xem thông tin hồ sơ cá nhân | Phiên xác thực hợp lệ và quyền truy cập đúng đối tượng | Tỷ lệ API kiểm tra session và quyền; lỗi truy cập chéo tài khoản |
-| Thay authenticator hoặc gắn IdP mới | Xác thực lại đủ mạnh, kiểm soát khôi phục và thông báo | Tỷ lệ thay đổi có proof hợp lệ; số ngoại lệ hỗ trợ |
-| Duyệt hoàn tiền lớn | Phương thức chống phishing, bằng chứng đủ mới, kiểm tra quyền và rủi ro giao dịch | Protected sensitive-action rate và policy violation rate |
-| Dịch vụ backend gọi API nhạy cảm | Danh tính máy/dịch vụ được xác minh bằng chứng giữ khóa và token giới hạn phạm vi | Tỷ lệ request kiểm tra certificate/token/audience/scope; thất bại trust chain |
+| Reading a public article | Usually no account required | Avoid turning login into an unnecessary requirement |
+| Viewing personal profile details | Valid authenticated session and right-object access permission | Rate of APIs checking session and permissions; cross-account access bugs |
+| Changing authenticator or linking new IdP | Strong re-authentication, recovery controls, and notifications | Rate of changes with valid proof; support exception counts |
+| Approving large refunds | Phishing-resistant method, fresh evidence, permission checks, and transaction risk | Protected sensitive-action rate and policy violation rate |
+| Backend service calling sensitive API | Machine/service identity verified via key-possession proof and narrowly scoped tokens | Rate of requests checking certificate/token/audience/scope; trust-chain failures |
 
-**Lưu ý:** Một giao dịch bị đánh dấu rủi ro cao không nhất thiết chỉ cần “thêm OTP”. Nếu nghi ngờ kẻ tấn công đang điều khiển phiên hoặc đang có AiTM, loại step-up cũng phải chống được kiểu tấn công đó. Có thể cần chặn và xác minh theo đường khác thay vì tiếp tục trong phiên đã nghi bị chiếm.
+**Note:** A transaction flagged as high risk does not simply need “another OTP.” If an attacker is suspected of controlling the session or running an AiTM attack, the step-up method must also resist that attack class. Blocking and verifying out-of-band may be needed instead of continuing inside the suspected compromised session.
 
-## 8. Cách kiểm chứng assurance ngoài dashboard
+## 8. Verifying Assurance Beyond Dashboards
 
-Số liệu chỉ phản ánh những gì được ghi nhận. Muốn đánh giá có đáng tin không, cần bổ sung các kiểm tra định kỳ:
+Numbers reflect only what was logged. To assess whether measurements are trustworthy, add periodic checks:
 
-1. **Kiểm thử đối kháng theo đe dọa:** Phishing, chuyển tiếp OTP, replay challenge, dùng lại token hết hạn/sai audience, credential stuffing, MFA fatigue, chiếm phiên và bỏ qua recovery. Kiểm thử trong môi trường được phép và dùng dữ liệu thử nghiệm.
-2. **Kiểm tra đường thực thi thực tế:** Các API nhạy cảm có cùng kiểm tra chính sách hay tồn tại endpoint bỏ qua middleware? Có nhánh fallback hoặc hỗ trợ thủ công được cấp quyền quá rộng không?
-3. **Đánh giá quản trị khóa và credential:** Cách phát hành, lưu, xoay/thu hồi khóa ký, chứng chỉ, passkey, refresh token và secret phục vụ xác thực dịch vụ.
-4. **Đối soát sự kiện:** So log verifier với log kết quả nghiệp vụ, tìm hành động thành công mà không có bằng chứng xác thực tương ứng; điều tra `unknown` và khoảng trống telemetry.
-5. **Đánh giá hậu quả và trải nghiệm:** Số vụ chiếm tài khoản đã xác nhận, tổn thất và thời gian xử lý; tỷ lệ khóa nhầm, abandon, khôi phục thất bại và hỗ trợ người dùng theo từng nhóm.
+1. **Threat-driven adversarial testing:** Phishing, OTP relay, challenge replay, expired/wrong-audience token reuse, credential stuffing, MFA fatigue, session hijacking, and recovery bypasses. Test in authorized environments with test data.
+2. **Checking actual execution paths:** Do all sensitive APIs share the same policy check, or do endpoints exist that bypass middleware? Are fallback or manual support branches granted overly broad permissions?
+3. **Key and credential governance review:** Issuance, storage, rotation/revocation of signing keys, certificates, passkeys, refresh tokens, and service authentication secrets.
+4. **Event reconciliation:** Compare verifier logs against business outcome logs, looking for successful actions lacking corresponding authentication evidence; investigate `unknown` values and telemetry gaps.
+5. **Impact and UX review:** Confirmed account takeovers, financial losses, and response times; false lockouts, abandonment, failed recoveries, and support load per segment.
 
-Một số khái niệm có thể dễ bị dùng sai:
+Several concepts are easily misused:
 
-- **False acceptance**: hệ thống chấp nhận một chủ thể/bằng chứng không hợp lệ. **False rejection**: hệ thống từ chối người dùng hoặc bằng chứng hợp lệ. Muốn đo trực tiếp cần có nhãn *ground truth* đáng tin hoặc bộ thử nghiệm kiểm soát. Tỷ lệ đăng nhập thất bại thông thường **không đồng nghĩa** false rejection vì chứa cả bot và thử sai thực sự.
-- **FAR/FRR** trong hệ thống sinh trắc học mô tả hiệu năng so khớp dưới điều kiện đo cụ thể; chúng không thay cho đánh giá toàn bộ luồng WebAuthn, đăng nhập, phiên và recovery.
-- **Không quan sát thấy chiếm tài khoản** không chứng minh hệ thống không có vụ chiếm tài khoản; độ phủ logging, cách người dùng báo cáo và độ trễ phát hiện đều ảnh hưởng kết quả.
-- **Chặn nhiều yêu cầu** không mặc định chứng minh hệ thống mạnh hơn: có thể do lưu lượng tấn công tăng hoặc chính sách đang làm sai người dùng hợp lệ.
+- **False acceptance:** the system accepts an invalid subject/evidence. **False rejection:** the system denies a legitimate user or valid evidence. Measuring these directly requires trusted *ground truth* labels or controlled test suites. Ordinary login failure rates **do not equal** false rejection because they include bots and genuine typos.
+- **FAR/FRR** in biometric systems describe matcher performance under specific test conditions; they do not substitute for evaluating the entire WebAuthn, login, session, and recovery flow.
+- **No observed account takeovers** does not prove zero account takeovers occurred; logging coverage, user reporting, and detection latency all affect outcomes.
+- **Blocking more requests** does not automatically prove a stronger system: it could reflect higher attack traffic or policies wrongly blocking legitimate users.
 
-Khi so sánh A/B hoặc trước/sau triển khai, phải cố định định nghĩa sự kiện, phân đoạn theo phương thức/thiết bị/rủi ro, xét thay đổi lưu lượng tấn công và chính sách, đồng thời theo dõi cả an toàn lẫn khả năng sử dụng. Các KPI tổng hợp rất dễ che giấu một nhánh nhỏ nhưng nghiêm trọng, ví dụ chỉ 0,1% giao dịch dùng recovery yếu nhưng lại chứa phần lớn thiệt hại.
+When running A/B comparisons or before/after rollouts, keep event definitions fixed, segment by method/device/risk, account for shifts in attack traffic and policy, and monitor both security and usability. Aggregate KPIs easily mask small but severe branches—for instance, just 0.1% of transactions using weak recovery accounting for most losses.
 
-## 9. Bài tập tình huống: công ty triển khai SSO và passkey
+## 9. Case Study: Company Deploying SSO and Passkeys
 
-Một công ty có ba loại người truy cập cổng quản trị: nhân viên, quản lý hoàn tiền và dịch vụ đồng bộ tự động. Công ty vừa triển khai passkey cho nhân viên; vẫn giữ đăng nhập bằng mật khẩu + SMS OTP làm dự phòng. Cổng quản trị sử dụng OIDC để nhận danh tính từ IdP và access token để gọi các API nội bộ.
+A company has three types of visitors to its admin portal: staff, refund managers, and an automated sync service. The company recently deployed passkeys for staff while keeping password + SMS OTP login as a fallback. The admin portal uses OIDC to receive identities from an IdP and access tokens to call internal APIs.
 
-Nhóm sản phẩm báo cáo: “95% nhân viên đã đăng ký passkey; assurance đã đạt 95%”. Hãy đánh giá phát biểu này.
+The product team reports: “95% of staff have enrolled passkeys; assurance has reached 95%.” Evaluate this statement.
 
-**Phân tích:**
+**Analysis:**
 
-1. **95% là enrollment coverage**, không cho biết bao nhiêu lượt đăng nhập hoặc hành động nhạy cảm **thực sự dùng passkey**. Có thể người dùng đã đăng ký nhưng vẫn ưu tiên mật khẩu + SMS OTP.
-2. Việc IdP sử dụng passkey không cho phép client tùy ý gắn nhãn “AAL cao”. Ứng dụng cần biết **bằng chứng và cam kết nào** nhận được từ IdP, xác minh token/assertion đúng quy trình, và đối chiếu chính sách thích hợp.
-3. Access token hợp lệ chứng minh quyền mang theo token trong phạm vi được cấp, **không tự nó chứng minh** người dùng vừa xác thực bằng passkey; cần ngữ cảnh xác thực đáng tin và độ mới phù hợp.
-4. Luồng dự phòng bằng SMS OTP và đường gọi hỗ trợ để thay thiết bị có thể làm giảm assurance cho các hành động nhạy cảm, đặc biệt nếu kẻ tấn công có thể chiếm số điện thoại hoặc thuyết phục nhân viên hỗ trợ.
-5. Dịch vụ đồng bộ tự động là chủ thể máy: cần đo việc dùng token/chứng chỉ/khóa dịch vụ đúng audience, scope, TTL, phân quyền và thu hồi; không áp cùng chỉ số passkey người dùng.
+1. **95% is enrollment coverage**; it does not show how many logins or sensitive actions **actually used passkeys**. Users might enroll yet still prefer password + SMS OTP.
+2. The IdP supporting passkeys does not allow the client to arbitrarily tag “high AAL.” The app must know **what evidence and guarantees** are received from the IdP, validate tokens/assertions properly, and map them to policy.
+3. A valid access token proves authorization to present the token within granted scopes, **not by itself** that the user just authenticated via passkey; trusted authentication context and appropriate freshness are needed.
+4. Fallback via SMS OTP and phone-support device replacement can undermine assurance for sensitive actions, especially if attackers can hijack phone numbers or persuade support agents.
+5. The automated sync service is a machine principal: measure service token/certificate/key usage with proper audience, scope, TTL, authorization, and revocation; do not apply user passkey metrics.
 
-Một bộ câu hỏi tốt để nhóm triển khai trả lời:
+A strong set of questions for the implementation team to answer:
 
-| Câu hỏi kiểm chứng | Dữ liệu cần có |
+| Verification question | Required data |
 | --- | --- |
-| Bao nhiêu phiên thực sự xác thực bằng passkey trong 30 ngày? | Event xác minh authenticator theo luồng, loại trùng refresh token |
-| Bao nhiêu lần duyệt hoàn tiền được phép với proof chống phishing đủ mới? | Kết quả policy theo `action_id`, phương thức và `auth_time` đáng tin |
-| Có bao nhiêu trường hợp fallback đi qua đường yếu? | Reason code cho exception/recovery, đối soát event cuối cùng |
-| Bao nhiêu người dùng hợp lệ không thể hoàn tất step-up? | Kết quả thử thách, thời gian, abandon, dữ liệu hỗ trợ sau xác minh |
-| Token của dịch vụ có bị nhận nhầm ở API khác không? | Kiểm thử sai `aud`, policy scope và sự kiện từ chối phía verifier/API |
+| How many sessions genuinely authenticated with passkeys in 30 days? | Authenticator verification events per flow, excluding refresh tokens |
+| How many refund approvals were allowed with fresh phishing-resistant proof? | Policy outcomes per `action_id`, method, and trusted `auth_time` |
+| How many fallback cases went through weak paths? | Reason codes for exceptions/recovery, reconciled against final action events |
+| How many legitimate users could not complete step-up? | Challenge results, durations, abandonment, post-verification support records |
+| Could service tokens be wrongly accepted by other APIs? | Wrong-`aud` tests, scope policies, and verifier/API denial events |
 
-**Đề xuất mục tiêu kỹ thuật minh họa:** Với thao tác hoàn tiền giá trị lớn, đặt mục tiêu **100% hành động được cho phép có bản ghi đủ bằng chứng chống phishing và còn mới**, mọi trường hợp thiếu bằng chứng đều phải step-up hoặc từ chối. Đây là một **mục tiêu thiết kế**, không phải khẳng định rằng một dashboard đạt 100% có nghĩa hệ thống hoàn toàn không thể bị tấn công. Kèm theo đó, theo dõi tỷ lệ hoàn tất thành công của người dùng hợp lệ và mức độ ảnh hưởng của luồng recovery để bảo đảm chính sách có thể vận hành.
+**Illustrative technical target proposal:** For high-value refund approvals, target **100% of allowed actions having recorded fresh phishing-resistant evidence**, with every case lacking evidence stepped up or denied. This is a **design target**, not a claim that a 100% dashboard makes the system invulnerable. Alongside it, track legitimate-user completion rates and recovery flow impact to ensure operational viability.
 
-## 10. Checklist thiết kế phép đo assurance
+## 10. Assurance Measurement Design Checklist
 
-Trước khi đưa một chỉ số lên dashboard hoặc dùng để cho phép giao dịch, hãy kiểm tra:
+Before putting a metric on a dashboard or using it to gate transactions, verify:
 
-- **Định nghĩa:** Chỉ số đo identity, authentication, federation, session hay authorization? Đơn vị là người dùng, phiên, lần thử hay hành động?
-- **Mô hình đe dọa:** Muốn chống phishing, replay, stuffing, chiếm token, bypass qua recovery hay nhầm IdP? Bằng chứng có ngăn đúng mối đe dọa không?
-- **Chính sách:** Mức bắt buộc cho từng hành động và cơ chế xác thực lại là gì? Có ràng buộc độ mới, quyền và tình trạng phiên không?
-- **Nguồn tin:** Event đến từ verifier/IdP/backend đáng tin hay từ trình duyệt? Có kiểm tra chữ ký, issuer, audience, challenge và thuộc tính bắt buộc không?
-- **Tử số/mẫu số:** Có tính các nhánh ngoại lệ, lỗi/unknown, yêu cầu bị chặn và trường hợp nhiều lần thử theo quy tắc nhất quán không?
-- **Vòng đời:** Luồng tạo tài khoản, liên kết danh tính, thêm authenticator, khôi phục, đổi quyền và thu hồi có được kiểm tra không?
-- **Vận hành:** Có theo dõi cả bypass lẫn false rejection, người dùng bỏ dở, accessibility, sự cố và khả năng điều tra không?
-- **Bảo mật dữ liệu đo:** Có tránh ghi secret, token thô, mã khôi phục và dữ liệu nhạy cảm ngoài nhu cầu không?
-- **Kiểm chứng:** Có kiểm thử đối kháng, đối soát log hành động và rà soát thay đổi chính sách/tiêu chuẩn định kỳ không?
+- **Definition:** Does the metric measure identity, authentication, federation, session, or authorization? Is the unit users, sessions, attempts, or actions?
+- **Threat model:** Are we defending against phishing, replay, stuffing, token theft, recovery bypass, or IdP confusion? Does the evidence prevent the right threat?
+- **Policy:** What is required per action and what is the re-authentication mechanism? Are freshness, permissions, and session status bound?
+- **Source of truth:** Do events come from trusted verifiers/IdPs/backends or from the browser? Are signatures, issuer, audience, challenges, and required attributes verified?
+- **Numerator/denominator:** Are exception branches, errors/`unknown`, blocked requests, and retries counted consistently?
+- **Lifecycle:** Are account creation, identity linking, adding authenticators, recovery, permission changes, and revocation covered?
+- **Operations:** Are both bypasses and false rejections, user abandonment, accessibility, outages, and investigation needs tracked?
+- **Measurement data security:** Are secrets, raw tokens, recovery codes, and unnecessary sensitive data kept out of logs?
+- **Verification:** Are adversarial tests, action log reconciliations, and periodic policy/standard reviews performed?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao tỷ lệ tài khoản đã đăng ký MFA không đủ để suy ra tỷ lệ giao dịch nhạy cảm được bảo vệ đúng yêu cầu?
-2. IAL, AAL và FAL trả lời những câu hỏi khác nhau như thế nào? Cho một ví dụ có IAL mạnh nhưng AuthN hằng ngày yếu.
-3. Một người vừa xác thực bằng mật khẩu, người khác dùng passkey từ 30 phút trước. Khi nào có thể kết luận bằng chứng nào đủ cho giao dịch?
-4. Vì sao `auth_time` và `amr` được client gửi trực tiếp không thể dùng làm chứng cứ assurance, dù định dạng trông hợp lệ?
-5. Trong một kỳ có 100 hành động được cho phép, 97 hành động có bằng chứng đầy đủ và 3 hành động qua ngoại lệ. Tỷ lệ tuân thủ là bao nhiêu, và cần điều tra gì trước khi tuyên bố hệ thống an toàn?
-6. Nếu không thể ghi nhận kết quả recovery hoặc các lời gọi API không đi qua policy engine, dashboard assurance sẽ có sai lệch gì?
+1. Why is the percentage of accounts with MFA enrolled insufficient to infer the percentage of sensitive transactions properly protected?
+2. How do IAL, AAL, and FAL answer different questions? Give an example of strong IAL paired with weak daily AuthN.
+3. One user just authenticated with a password; another used a passkey 30 minutes ago. When can we conclude which evidence suffices for a transaction?
+4. Why can client-sent `auth_time` and `amr` never serve as assurance evidence, even when validly formatted?
+5. In a period with 100 allowed actions, 97 have full evidence and 3 used an exception. What is the compliance rate, and what needs investigation before declaring the system secure?
+6. If recovery outcomes fail to log or API calls bypass the policy engine, what bias appears on the assurance dashboard?
 
-## Kết luận
+## Conclusion
 
-**Assurance cần được mô tả bằng bằng chứng đã kiểm chứng, chính sách theo rủi ro và các chỉ số có mẫu số rõ ràng.** Một lần đăng nhập thành công, hai yếu tố xác thực, token đã ký hay tỷ lệ đăng ký passkey đều chỉ là **một phần bức tranh**. Để đo mức bảo đảm có ích cho quyết định, hệ thống phải xem xét phương thức xác thực, khả năng chống phishing/replay, độ mới của phiên, kiểm tra trust boundary, liên kết danh tính, thu hồi và các đường khôi phục; đồng thời đối soát điều đó với **những hành động thực sự được phép thực hiện**. Dữ liệu đo chỉ đáng tin khi có nguồn phát hành đúng, chính sách rõ, ghi nhận ngoại lệ đầy đủ và được xác minh bằng kiểm thử độc lập.
+**Assurance must be expressed through verified evidence, risk-based policy, and metrics with clear denominators.** One successful login, two authentication factors, a signed token, or passkey enrollment rates are each **only part of the picture**. To measure assurance useful for decisions, a system must examine authentication method, phishing/replay resistance, session freshness, trust-boundary checks, identity linking, revocation, and recovery paths—and reconcile that against **actions actually permitted to execute**. Measurement data is trustworthy only with valid emitters, clear policies, complete exception logging, and independent testing verification.

@@ -1,258 +1,258 @@
-# Mitigation requirement
+# Mitigation Requirement
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong **threat modeling**, một kịch bản đe dọa cho biết tài sản có thể bị tổn hại như thế nào. Để thay đổi hành vi của hệ thống, cần chuyển kịch bản đó thành **mitigation requirement** — yêu cầu giảm thiểu đe dọa hoặc rủi ro.
+In **threat modeling**, a threat scenario explains how an asset can be harmed. To change system behavior, translate that scenario into **mitigation requirements** — requirements that mitigate threats or risks.
 
-Một yêu cầu giảm thiểu hữu ích phải nêu rõ hệ thống cần ngăn, giới hạn, phát hiện hoặc phục hồi điều gì; áp dụng ở đâu; khi có lỗi phải làm gì; và dựa vào bằng chứng nào để xác nhận kết quả.
+A useful mitigation requirement must clearly state what the system must prevent, limit, detect, or recover; where it applies; what happens on failure; and what evidence confirms the outcome.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt yêu cầu giảm thiểu với mục tiêu chung, giải pháp và công việc triển khai.
-- Chuyển tài sản, đe dọa và rủi ro thành hành vi bảo mật quan sát được.
-- Đặc tả phạm vi, thời điểm kiểm tra, ngưỡng và điều kiện lỗi.
-- Liên kết yêu cầu với xác thực, phân quyền, dữ liệu, logging và phục hồi.
-- Chọn tiêu chí chấp nhận và bằng chứng phù hợp với hậu quả.
-- Đánh giá rủi ro còn lại và duy trì yêu cầu khi hệ thống thay đổi.
+- Distinguish mitigation requirements from high-level goals, solutions, and implementation tasks.
+- Translate assets, threats, and risks into observable security behaviors.
+- Specify scope, check timing, thresholds, and failure conditions.
+- Connect requirements to authentication, authorization, data, logging, and recovery.
+- Choose acceptance criteria and evidence proportionate to consequences.
+- Assess residual risk and maintain requirements as the system evolves.
 
-Các mã, ngưỡng và thời hạn trong bài thuộc hệ thống giả định. Chúng không phải một bộ tiêu chuẩn hoặc cam kết áp dụng chung.
+IDs, thresholds, and durations in this lesson belong to a hypothetical system. They are not universal standards or commitments.
 
-## 2. Mitigation requirement là gì?
+## 2. What Is a Mitigation Requirement?
 
-**Yêu cầu giảm thiểu** là phát biểu bắt buộc về hành vi hoặc điều kiện mà hệ thống, quy trình hay thành phần phải đáp ứng để xử lý một kịch bản đe dọa đã xác định.
+A **mitigation requirement** is a mandatory statement of behavior or condition that a system, process, or component must satisfy to address an identified threat scenario.
 
-Ví dụ:
+Example:
 
-> Token khôi phục mật khẩu chỉ được sử dụng cho tài khoản và mục đích đã gắn khi phát hành; sau một lần đổi mật khẩu thành công, mọi token khôi phục còn lại của tài khoản phải mất hiệu lực.
+> Password reset tokens may be used only for the account and purpose bound at issuance; after one successful password change, all remaining reset tokens for that account must become invalid.
 
-Yêu cầu này thể hiện tài sản, phạm vi tác động và kết quả cần đạt. Nó có thể được kiểm chứng bằng cách thử token với tài khoản khác, dùng lại sau thành công và thử một token khác đã phát hành trước đó.
+This requirement states asset, impact scope, and desired outcome. It can be verified by testing the token against another account, reusing it after success, and testing another previously issued token.
 
-### 2.1. Giảm thiểu không đồng nghĩa loại bỏ mọi rủi ro
+### 2.1. Mitigation Does Not Mean Eliminating All Risk
 
-Một kiểm soát có thể:
+A control can:
 
-- Ngăn một đường tác động.
-- Giảm khả năng hoặc phạm vi hậu quả.
-- Phát hiện hành vi đủ sớm để xử lý.
-- Hạn chế tác động khi một lớp khác thất bại.
-- Khôi phục trạng thái an toàn sau sự cố.
+- Block an impact path.
+- Reduce likelihood or consequence scope.
+- Detect behavior early enough to respond.
+- Contain impact when another layer fails.
+- Restore a safe state after an incident.
 
-Ví dụ, giới hạn yêu cầu khôi phục làm giảm một số hình thức gây ngập thông báo. Nó không tự chứng minh chủ thể không thể dùng nhiều nguồn gửi khác nhau.
+For example, rate-limiting reset requests reduces certain notification-flooding forms. It does not prove an actor cannot send from multiple distinct sources.
 
-Yêu cầu phải diễn đạt đúng mục tiêu. “Phát cảnh báo” không tương đương “ngăn hành động”; “có backup” không tương đương “phục hồi được trong thời gian cần thiết”.
+Requirements must state exact intent. "Emit alert" does not equal "block action"; "have backups" does not equal "recover within required time."
 
-### 2.2. Phân biệt các loại phát biểu
+### 2.2. Distinguishing Statement Types
 
-| Loại | Ví dụ | Điều còn thiếu nếu dùng làm yêu cầu |
+| Type | Example | What Is Missing If Used as a Requirement |
 | --- | --- | --- |
-| Mục tiêu | Ngăn chiếm đoạt tài khoản qua khôi phục mật khẩu | Hành vi, phạm vi và bằng chứng |
-| Quyết định xử lý | Giảm rủi ro bằng token có thời hạn và kiểm soát phiên | Các điều kiện cụ thể phải thực thi |
-| Yêu cầu | Token hết hiệu lực sau 15 phút và không dùng lại sau thành công | Cần gắn nguồn, phạm vi và tiêu chí đầy đủ |
-| Quyết định kiến trúc | Lưu dấu kiểm tra token và phiên bản bảo mật của tài khoản | Cần chứng minh thiết kế đáp ứng yêu cầu |
-| Công việc | Thêm cột phiên bản bảo mật và cập nhật API | Công việc xong chưa chứng minh hành vi đúng |
-| Kiểm thử | Dùng token lần thứ hai và xác nhận không đổi được mật khẩu | Chỉ là một phần bằng chứng của yêu cầu |
-| Quyết định rủi ro | Chấp nhận phần rủi ro còn lại trong phạm vi được duyệt | Không thay thế triển khai hoặc bằng chứng |
+| Goal | Prevent account takeover via password reset | Behavior, scope, and evidence |
+| Treatment decision | Mitigate risk with expiring tokens and session controls | Concrete conditions to enforce |
+| Requirement | Tokens expire after 15 minutes and cannot be reused after success | Needs full source, scope, and criteria |
+| Architecture decision | Store token check digests and account security version | Must prove design satisfies requirement |
+| Task | Add security version column and update API | Completed task does not prove right behavior |
+| Test | Use token a second time and verify password stays unchanged | Only one piece of requirement evidence |
+| Risk decision | Accept residual risk within approved scope | Does not replace implementation or evidence |
 
-Yêu cầu có thể buộc dùng một cơ chế cụ thể khi có lý do ràng buộc. Tuy nhiên, cần giữ rõ kết quả bảo vệ để người rà soát hiểu cơ chế đó xử lý kịch bản nào.
+A requirement may mandate a specific mechanism when constrained for good reason. Still, keep the protective outcome clear so reviewers understand which scenario it addresses.
 
-### 2.3. Không phải mọi phương án xử lý rủi ro đều là một mitigation requirement
+### 2.3. Not Every Risk Treatment Option Is a Mitigation Requirement
 
-Dừng một chức năng, thay nhà cung cấp hoặc chấp nhận rủi ro có thể là quyết định xử lý. Chúng cần phạm vi và người có thẩm quyền riêng.
+Disabling a feature, changing providers, or accepting risk can be treatment decisions. They need dedicated scope and authorized decision makers.
 
-Nếu quyết định có điều kiện, điều kiện đó phải được đặc tả. Ví dụ, “chỉ mở lại chức năng khi đạt các yêu cầu kiểm chứng” cần chỉ rõ yêu cầu nào, ai xác nhận và bằng chứng gì.
+If a decision carries conditions, specify them. For instance, "reopen feature only after meeting verification requirements" must specify which requirements, who confirms, and what evidence.
 
-Không biến câu “đã chấp nhận” thành kết luận rằng một kiểm soát chưa triển khai đã có hiệu quả.
+Never turn "accepted" into a claim that an unimplemented control is effective.
 
-## 3. Đầu vào để viết yêu cầu giảm thiểu
+## 3. Inputs for Writing Mitigation Requirements
 
-Trước khi viết, cần có tối thiểu:
+Before writing, prepare at minimum:
 
-| Đầu vào | Câu hỏi cần trả lời |
+| Input | Question to Answer |
 | --- | --- |
-| Tài sản | Giá trị nào cần bảo vệ? |
-| Mục tiêu hoặc điều kiện bất biến | Điều gì phải luôn đúng? |
-| Kịch bản đe dọa | Chủ thể hoặc sự kiện gây hại bằng đường nào? |
-| Phạm vi và ranh giới tin cậy | Hành vi đi qua API, tác vụ, dữ liệu, quyền hay hệ thống nào? |
-| Hậu quả | Mất gì nếu kịch bản thành công? |
-| Kiểm soát hiện tại | Đã có gì và có bằng chứng gì? |
-| Giả định | Điều gì chưa được xác minh? |
-| Người chịu trách nhiệm | Ai quản lý rủi ro, ai duy trì kiểm soát và ai được quyết định? |
+| Asset | What value needs protection? |
+| Objective or invariant | What must always hold true? |
+| Threat scenario | Which actor or event causes harm via which path? |
+| Scope and trust boundaries | Which APIs, jobs, data, privileges, or systems does behavior cross? |
+| Consequence | What is lost if the scenario succeeds? |
+| Existing controls | What already exists and with what evidence? |
+| Assumptions | What remains unverified? |
+| Accountable owners | Who manages risk, maintains controls, and holds decision authority? |
 
-Nếu chưa biết một điều kiện quan trọng, nên ghi công việc xác minh. Không tự chọn một giải pháp rồi coi các giả định của giải pháp đã đúng.
+If a key condition is unknown, record a verification task. Never pick a solution and assume its underlying assumptions hold.
 
-### 3.1. Mẫu diễn đạt
+### 3.1. Phrasing Template
 
-Một mẫu thực hành:
+A practical template:
 
-> **Đối tượng + điều kiện áp dụng + hành vi bắt buộc + kết quả hoặc ngưỡng + hành vi lỗi + cách kiểm chứng.**
+> **Target + applicable condition + mandatory behavior + outcome or threshold + failure behavior + verification method.**
 
-Ví dụ:
+Example:
 
-> Khi nhận yêu cầu đổi mật khẩu bằng token, dịch vụ phải xác minh token còn hiệu lực, đúng tài khoản, đúng mục đích và đúng phiên bản bảo mật; nếu không xác minh được thì từ chối thay đổi. Kiểm thử phải chứng minh token sai phạm vi, hết hạn và đã sử dụng không làm đổi thông tin xác thực.
+> Upon receiving a token-based password-change request, the service must verify the token is active, matches the account, matches the purpose, and matches the security version; if unverifiable, deny the change. Tests must prove out-of-scope, expired, and already-used tokens cannot alter credentials.
 
-Không nhất thiết nhét mọi chi tiết vào một câu. Có thể tách nội dung, tiêu chí chấp nhận và ghi chú thiết kế, nhưng phải liên kết rõ.
+You do not need to cram every detail into one sentence. Separate statement, acceptance criteria, and design notes, keeping links clear.
 
-### 3.2. Chọn đơn vị yêu cầu đủ nhỏ
+### 3.2. Choosing Appropriately Sized Requirement Units
 
-Một yêu cầu như “khôi phục tài khoản an toàn” chứa quá nhiều mục tiêu. Nên tách thành các yêu cầu về:
+A statement like "secure account recovery" packs too many goals together. Split into requirements covering:
 
-- Phát hành và thời hạn token.
-- Phạm vi tài khoản và mục đích.
-- Tính dùng một lần.
-- Bảo vệ đường truyền và dữ liệu token.
-- Thu hồi phiên.
-- Chống dò tài khoản và gây ngập.
-- Dấu vết và phục hồi.
+- Token generation and lifetime.
+- Account and purpose binding.
+- Single-use enforcement.
+- Transport and token data protection.
+- Session revocation.
+- Account enumeration and flooding defenses.
+- Audit trails and recovery.
 
-Tách đủ để mỗi phần có chủ sở hữu và kiểm chứng được. Không tách quá nhỏ đến mức các phần mất quan hệ, chẳng hạn kiểm tra token và cập nhật mật khẩu được xem độc lập trong khi chúng phải nhất quán.
+Split finely enough that each piece has an owner and is verifiable. Avoid over-splitting to the point of losing coupling—such as checking tokens and updating passwords independently when they must be atomic.
 
-## 4. Ví dụ xuyên suốt: khôi phục mật khẩu
+## 4. Running Example: Password Reset
 
-### 4.1. Phạm vi và luồng hợp lệ
+### 4.1. Scope and Valid Flow
 
-Hệ thống giả định tự quản lý tài khoản, mật khẩu, token khôi phục và phiên bản bảo mật của tài khoản. Người dùng có thể yêu cầu khôi phục qua địa chỉ đã được xác minh trước đó.
+A hypothetical system manages accounts, passwords, reset tokens, and account security versions directly. Users request recovery via a previously verified address.
 
-Luồng dự kiến:
+Intended flow:
 
-1. Người dùng gửi định danh tài khoản.
-2. Dịch vụ trả thông báo chung, không tiết lộ tài khoản có tồn tại hay không.
-3. Với trường hợp đủ điều kiện, dịch vụ phát hành token và gửi hướng dẫn qua kênh khôi phục đã đăng ký.
-4. Người nhận dùng token để đề nghị đổi mật khẩu.
-5. Dịch vụ kiểm tra token và chính sách mật khẩu đã được chấp thuận.
-6. Khi thành công, mật khẩu được thay đổi, token liên quan mất hiệu lực và phiên cũ bị thu hồi theo yêu cầu.
-7. Dấu vết cần thiết được ghi mà không chứa mật khẩu hoặc token thô.
+1. User submits an account identifier.
+2. Service returns a generic notice without disclosing account existence.
+3. For eligible cases, service issues a token and sends instructions via registered recovery channel.
+4. Recipient uses token to request password change.
+5. Service validates token and approved password policy.
+6. Upon success, password changes, related tokens invalidate, and old sessions revoke as required.
+7. Necessary audit trail records without raw passwords or tokens.
 
-Quy trình xác minh địa chỉ ban đầu và thay đổi địa chỉ khôi phục là phụ thuộc phải được quản lý. Nếu kênh khôi phục đã bị chiếm, token hợp lệ gửi tới kênh đó có thể không bảo vệ được tài khoản. Rủi ro này cần được đánh giá, không thể suy ra đã xử lý chỉ từ tính dùng một lần của token.
+Initial address verification and changing recovery addresses are dependencies that must be governed. If the recovery channel is compromised, valid tokens sent there cannot protect the account. Assess that risk rather than assuming single-use tokens solve it.
 
-Các đường quản trị tác động cùng thông tin xác thực cũng phải được xem xét để không bỏ qua yêu cầu cốt lõi.
+Admin routes touching credentials must also be examined so core invariants are not bypassed.
 
-### 4.2. Tài sản và điều kiện cần bảo vệ
+### 4.2. Assets and Conditions to Protect
 
-| Tài sản | Điều kiện cần bảo vệ |
+| Asset | Condition to Protect |
 | --- | --- |
-| Quyền kiểm soát tài khoản | Chỉ quy trình được cho phép mới đổi thông tin xác thực |
-| Token khôi phục | Không đoán được trong phạm vi thiết kế, không lộ, đúng mục đích, thời hạn và tài khoản |
-| Mật khẩu và phiên | Thay đổi nhất quán; phiên không được tiếp tục dùng quá giới hạn thu hồi |
-| Thông tin tồn tại tài khoản | Không tiết lộ qua phản hồi công khai ngoài chính sách |
-| Kênh gửi hướng dẫn | Không bị dùng làm đường gây ngập hoặc gửi token sai bên |
-| Dấu vết | Truy được phát hành, từ chối, sử dụng và kết quả mà không sao chép bí mật |
-| Trạng thái phục hồi | Không làm token hoặc thông tin xác thực cũ đã bị thu hồi có hiệu lực trở lại |
+| Account control | Only authorized workflows alter credentials |
+| Reset tokens | Unguessable within design bounds, unleaked, exact purpose, lifetime, and account |
+| Passwords and sessions | Changed consistently; old sessions stop working within revocation limits |
+| Account-existence info | Not leaked via public responses outside policy |
+| Instruction delivery channel | Not abused for flooding or delivering tokens to wrong parties |
+| Audit trail | Traceable issuance, denials, usage, and outcomes without copying secrets |
+| Recovery state | Does not reactivate previously revoked tokens or credentials |
 
-### 4.3. Kịch bản đe dọa
+### 4.3. Threat Scenarios
 
-| Mã | Kịch bản | Hậu quả |
+| ID | Scenario | Consequence |
 | --- | --- | --- |
-| T-MR-01 | Chủ thể có token đã dùng tiếp tục dùng lại, hoặc hai yêu cầu cùng vượt qua kiểm tra | Đổi mật khẩu trái phép hoặc tạo trạng thái không nhất quán |
-| T-MR-02 | Token được áp dụng cho tài khoản, mục đích hoặc trạng thái bảo mật khác | Chiếm tài khoản qua nhầm phạm vi |
-| T-MR-03 | Token xuất hiện trong log, nơi lưu, liên kết hoặc đích chuyển hướng ngoài phạm vi | Người có token nhận quyền khôi phục ngoài ý muốn |
-| T-MR-04 | Phiên đã bị lộ vẫn dùng được sau khi người dùng khôi phục | Chủ thể tiếp tục truy cập dù thông tin xác thực đã thay đổi |
-| T-MR-05 | Phản hồi khác nhau cho tài khoản có và không tồn tại | Hỗ trợ thu thập danh sách tài khoản |
-| T-MR-06 | Nhiều yêu cầu khôi phục gây ngập kênh gửi hoặc cản trở người dùng | Gián đoạn, tốn tài nguyên hoặc gây khó khôi phục thật |
-| T-MR-07 | Người có quyền hỗ trợ dùng đường quản trị bỏ qua kiểm soát | Đổi thông tin xác thực ngoài nhiệm vụ |
-| T-MR-08 | Phục hồi bản cũ làm token, phiên hoặc trạng thái bảo mật đã thu hồi quay lại | Tái tạo quyền truy cập không được phép |
+| T-MR-01 | Actor reuses a spent token, or two requests race past validation | Unauthorized password change or inconsistent state |
+| T-MR-02 | Token applied to another account, purpose, or security state | Account takeover via scope mismatch |
+| T-MR-03 | Token appears in logs, storage, links, or out-of-scope redirect targets | Token holder gains unintended recovery power |
+| T-MR-04 | Compromised session remains usable after user resets password | Actor retains access despite credential rotation |
+| T-MR-05 | Different responses for existing vs. non-existing accounts | Aids account enumeration |
+| T-MR-06 | Flood of reset requests overwhelms delivery channel or disrupts users | Service outage, cost, or obstructing real recovery |
+| T-MR-07 | Support staff uses admin route bypassing controls | Unauthorized credential modification |
+| T-MR-08 | Restoring old backup brings back revoked tokens, sessions, or security state | Restores unauthorized access |
 
-Đây là các kịch bản giả định để đặc tả. Chưa có bằng chứng thì không gọi chúng là lỗi đã phát hiện của một hệ thống thực.
+These are hypothetical scenarios for specification. Without evidence, never call them confirmed defects in a real system.
 
-## 5. Từ kịch bản tới quyết định kiến trúc
+## 5. From Scenarios to Architectural Decisions
 
 ```mermaid
 flowchart LR
-    A["Tài sản và điều kiện cần giữ"] --> T["Kịch bản đe dọa"]
-    T --> R["Rủi ro và phạm vi"]
-    R --> M["Yêu cầu giảm thiểu"]
-    M --> D["Thiết kế và triển khai"]
-    D --> V["Kiểm thử và bằng chứng"]
-    V --> E["Đánh giá rủi ro còn lại"]
+    A["Assets and conditions to preserve"] --> T["Threat scenarios"]
+    T --> R["Risk and scope"]
+    R --> M["Mitigation requirements"]
+    M --> D["Design and implementation"]
+    D --> V["Testing and evidence"]
+    V --> E["Residual risk assessment"]
     E --> M
 ```
 
-Ví dụ với T-MR-01:
+Example with T-MR-01:
 
-- Mục tiêu là một token không tạo nhiều lần đổi mật khẩu có hiệu lực.
-- Yêu cầu phải nêu tính dùng một lần và nhất quán với thay đổi thông tin xác thực.
-- Thiết kế có thể dùng chuyển trạng thái có điều kiện và phiên bản bảo mật tài khoản.
-- Kiểm thử phải có gửi lại, đồng thời và lỗi giữa các bước.
-- Kết luận phải dựa vào trạng thái mật khẩu, token, phiên và bằng chứng, không chỉ mã phản hồi.
+- Objective: one token never yields multiple effective password changes.
+- Requirement must state single-use and consistency with credential updates.
+- Design may use conditional state transitions and account security versions.
+- Testing must cover retries, concurrency, and mid-step faults.
+- Conclusion must inspect password, token, session states, and evidence—not just status codes.
 
-Câu “kiểm tra token rồi đánh dấu đã dùng” chưa đủ. Hai tiến trình có thể cùng thấy token chưa dùng trước khi một tiến trình kịp cập nhật. Kiểm tra và chuyển trạng thái phải được phối hợp theo thiết kế nhất quán.
+Saying "check token then mark used" is insufficient. Two processes may read the token as unused before either updates it. Checking and state transitions must coordinate consistently.
 
-## 6. Bộ yêu cầu giảm thiểu của ví dụ
+## 6. Example Mitigation Requirement Set
 
-### 6.1. Token, phạm vi và chuyển trạng thái
+### 6.1. Tokens, Scope, and State Transitions
 
-Các giá trị 128 bit, 15 phút và 60 giây là tham số của chính sách giả định trong bài.
+Values like 128 bits, 15 minutes, and 60 seconds are parameters of this lesson's hypothetical policy.
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance Criteria |
 | --- | --- | --- |
-| MR-01 | Token phải được tạo từ nguồn ngẫu nhiên dùng cho bảo mật với ít nhất 128 bit ngẫu nhiên; có thời hạn 15 phút do máy chủ xác định | Rà soát nguồn sinh và cách mã hóa; độ dài chuỗi không được dùng thay bằng chứng về nguồn ngẫu nhiên; thử token trước, đúng và sau mốc hết hạn |
-| MR-02 | Token phải gắn với tài khoản, mục đích khôi phục mật khẩu và phiên bản bảo mật khi phát hành; không chấp nhận phạm vi do phía khách tự thay | Token của A không đổi mật khẩu B; token cho mục đích khác hoặc phiên bản đã mất hiệu lực bị từ chối |
-| MR-03 | Quyết định dùng token, cập nhật mật khẩu và làm mất hiệu lực token phải nhất quán; một token chỉ tạo một lần đổi mật khẩu thành công | Hai yêu cầu đồng thời không cùng tạo hai kết quả đổi có hiệu lực; thử lỗi giữa các bước không để token tiếp tục dùng trong trạng thái sai |
-| MR-04 | Sau đổi mật khẩu thành công, mọi token khôi phục đã phát hành trước đó của tài khoản phải không còn hiệu lực | Phát hành hai token, dùng một token thành công rồi thử token còn lại; không thay đổi được mật khẩu |
-| MR-05 | Kho dùng để kiểm chứng token chỉ lưu dấu kiểm tra phù hợp, không lưu token thô; ứng dụng không đưa mật khẩu hoặc token thô vào log và dữ liệu chẩn đoán | Kiểm tra nơi lưu và các đường thành công, lỗi, retry; dùng giá trị giả có dấu nhận diện để đối chiếu đầu ra |
+| MR-01 | Tokens must be generated from a cryptographic random source with at least 128 bits of entropy; valid for 15 minutes server-side | Review generator and encoding; string length never replaces randomness proof; test token before, at, and after expiry |
+| MR-02 | Tokens must bind at issuance to account, password-reset purpose, and security version; reject client-altered scopes | Account A's token cannot reset B; tokens for other purposes or stale versions are rejected |
+| MR-03 | Consuming token, updating password, and invalidating token must be atomic; one token yields at most one successful password change | Two concurrent requests never produce two valid changes; mid-step faults never leave token usable in invalid state |
+| MR-04 | Upon successful password change, all previously issued reset tokens for that account become invalid | Issue two tokens, use one successfully, then test the other; password cannot change |
+| MR-05 | Token verification store saves only appropriate verification digests, never raw tokens; app excludes raw passwords and tokens from logs and diagnostics | Inspect stores and success, error, retry paths; use tagged canary values to cross-check outputs |
 
-128 bit trong MR-01 mô tả lượng ngẫu nhiên được tạo, không có nghĩa chỉ cần chuỗi dài 128 ký tự. Chuỗi dài nhưng dựa trên thời gian hoặc giá trị dễ suy ra không đáp ứng yêu cầu này.
+128 bits in MR-01 describes generated entropy, not simply a 128-character string. Long strings derived from timestamps or predictable inputs fail this requirement.
 
-Trong ví dụ, token hợp lệ theo thời gian khi thời điểm quyết định phía máy chủ **nhỏ hơn** mốc hết hạn. Tại đúng mốc hết hạn, token bị từ chối. Kiểm tra này phải gắn với bước quyết định đổi, không chỉ với lúc mở trang.
+In the example, tokens are time-valid when server decision time is **strictly less than** expiration. At exact expiration, tokens reject. Check this at the actual change decision, not merely when opening the page.
 
-Một dấu kiểm tra có thể được tạo từ token ngẫu nhiên để đối chiếu khi sử dụng. Nó không thay thế yêu cầu token đủ khó đoán hoặc quyền bảo vệ kho kiểm chứng.
+A digest can be derived from a random token for usage lookup. It does not replace unpredictable tokens or access controls on the verification store.
 
-Nếu hàng đợi gửi hướng dẫn cần chứa token để gửi, đó là một bản sao bí mật có phạm vi, quyền và thời hạn riêng. Không thể kết luận đã bảo vệ token chỉ vì bảng kiểm chứng không chứa giá trị thô.
+If an email delivery queue temporarily holds the token for dispatch, that constitutes a secret copy requiring separate scope, privileges, and retention. You cannot claim tokens are protected solely because the verification table omits raw values.
 
-### 6.2. Kênh, phản hồi và giới hạn
+### 6.2. Channels, Responses, and Limits
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance Criteria |
 | --- | --- | --- |
-| MR-06 | Liên kết khôi phục phải được tạo từ địa chỉ gốc tin cậy của dịch vụ; luồng truyền do ứng dụng kiểm soát phải dùng kênh được bảo vệ và không gửi token tới đích ngoài phạm vi | Sửa header hoặc tham số địa chỉ không làm đổi đích nhận token; kiểm tra chuyển hướng, phân tích và tài nguyên do ứng dụng tải không làm lộ token |
-| MR-07 | Với yêu cầu đúng định dạng, phản hồi công khai không phân biệt tài khoản có tồn tại bằng mã trạng thái, cấu trúc hoặc nội dung thông báo | So sánh tài khoản có, không có, không đủ điều kiện; không trả địa chỉ khôi phục hoặc dấu hiệu tồn tại; rà soát riêng tín hiệu thời gian |
-| MR-08 | Trong ví dụ, tối đa 3 yêu cầu phát hành được chấp nhận cho một định danh trong 15 phút trượt và 20 cho một nguồn gửi trong 5 phút trượt; giới hạn không được tự khóa đăng nhập tài khoản | Thử biên và đồng thời; chính sách áp dụng nhất quán cho định danh có và không tồn tại; vượt giới hạn không làm mất quyền đăng nhập hợp lệ |
-| MR-09 | Mật khẩu mới phải được kiểm tra theo chính sách đã chấp thuận và lưu bằng cơ chế bảo vệ dành cho mật khẩu; không lưu hoặc ghi log dạng rõ | Mật khẩu không đạt bị từ chối trước khi thay đổi có hiệu lực; đối chiếu mã và cấu hình lưu trữ, log và bản sao liên quan |
+| MR-06 | Reset links must use the service's trusted origin; app-controlled transmission flows must use protected channels and never send tokens to out-of-scope targets | Tampering with headers or URL params does not alter token destination; inspect redirects, analytics, and loaded resources for token leaks |
+| MR-07 | For well-formed requests, public responses must not distinguish existing accounts via status codes, structure, or message text | Compare existing, non-existing, and ineligible accounts; omit recovery address or existence hints; separately review timing signals |
+| MR-08 | In the example, accept at most 3 issuance requests per identifier in a rolling 15-minute window and 20 per source in a rolling 5-minute window; limits must not lock account login | Test boundaries and concurrency; rules apply uniformly to existing and non-existing identifiers; hitting limits never disables valid login |
+| MR-09 | New passwords must pass approved policy checks and be stored via dedicated password-protection mechanisms; never store or log plaintext | Non-compliant passwords reject before taking effect; inspect code, storage configs, logs, and related copies |
 
-MR-07 không tự chứng minh đã loại bỏ mọi kênh dò tài khoản. Chênh lệch thời gian, giới hạn hoặc hành vi khác cũng có thể tạo tín hiệu. Cần xác định và kiểm chứng phạm vi đó theo đánh giá rủi ro, thay vì tuyên bố thời gian phản hồi tuyệt đối giống nhau mà chưa có căn cứ.
+MR-07 does not automatically eliminate all enumeration channels. Timing differences, rate limits, or other behaviors can still leak signals. Assess and verify those bounds per risk assessment rather than claiming identical response times without evidence.
 
-Một phản hồi minh họa có thể dùng cùng mã `202` và nội dung chung:
+An illustrative response may return the same `202` status and generic message:
 
-> Nếu yêu cầu đáp ứng điều kiện, hướng dẫn sẽ được gửi qua kênh đã đăng ký.
+> If the request meets conditions, instructions will be sent via the registered channel.
 
-Phản hồi này không khẳng định thông báo đã được giao thành công. Lỗi định dạng và giới hạn có thể có phản hồi riêng theo chính sách, nhưng không được làm khác chỉ vì một định danh thực sự tồn tại.
+This response does not assert delivery succeeded. Format errors and rate limits may return distinct responses per policy, provided they never differ merely because an identifier exists.
 
-Giới hạn theo nguồn gửi cần dựa trên nguồn đã xác định đáng tin cậy trong kiến trúc, không tin tùy ý header do phía khách đưa vào. Một địa chỉ mạng cũng không đồng nghĩa một cá nhân: cần đánh giá cả khả năng phân tán và người dùng chung mạng.
+Per-source rate limits must rely on trusted architectural source identification, never blindly trusting client headers. One IP address also does not equal one person: evaluate distributed attacks and shared networks.
 
-### 6.3. Phiên, đặc quyền, kiểm toán và phục hồi
+### 6.3. Sessions, Privileges, Auditing, and Recovery
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance Criteria |
 | --- | --- | --- |
-| MR-10 | Sau đổi mật khẩu thành công, các phiên cũ phải bị từ chối trên mọi yêu cầu xác thực mới trong tối đa 60 giây | Ghi mốc thành công, thử các loại phiên và đường API trong phạm vi; sau giới hạn không tiếp tục chấp nhận phiên cũ |
-| MR-11 | Đường quản trị thay đổi thông tin xác thực phải kiểm tra quyền hiện tại, xác thực đa yếu tố theo vai trò và ghi rõ chủ thể, tài khoản đích, lý do | Người hỗ trợ không có quyền, người sai phạm vi hoặc thiếu điều kiện xác thực không đổi được thông tin; không có đường bỏ qua các bất biến cốt lõi |
-| MR-12 | Phát hành, từ chối và sử dụng token, đổi mật khẩu, thu hồi phiên và thao tác đặc quyền phải có dấu vết được bảo vệ; thay đổi thông tin xác thực phải gắn với bản ghi bền vững trước xác nhận hoàn tất | Có liên kết sự kiện và kết quả; danh tính nghiệp vụ không sửa hoặc xóa được bằng chứng; lỗi ghi nhận không tạo xác nhận sai |
-| MR-13 | Phục hồi phải ngăn token, phiên và trạng thái thông tin xác thực đã thu hồi được mở lại từ bản cũ; diễn tập kịch bản mất kho chính phải đạt điều kiện mở dịch vụ trong 4 giờ | Dùng bản cũ có trạng thái đã bị thay đổi sau đó; đối chiếu nguồn trạng thái bảo mật cần thiết trước mở; token và phiên cũ vẫn bị từ chối |
-| MR-14 | Khi không xác minh được token, phiên bản bảo mật hoặc quyền cần thiết, dịch vụ không được đổi thông tin xác thực bằng một giá trị mặc định cho phép | Mô phỏng phụ thuộc không sẵn sàng, dữ liệu thiếu và kết quả không rõ; không có thay đổi trái điều kiện, có trạng thái lỗi và cảnh báo phù hợp |
+| MR-10 | After successful password change, old sessions must be rejected on all new authenticated requests within at most 60 seconds | Record success timestamp, test across session types and API paths; past cutoff, old sessions no longer accepted |
+| MR-11 | Admin routes altering credentials must verify current permissions, role-required MFA, and log actor, target account, and reason | Support staff without rights, wrong scope, or missing auth conditions cannot modify credentials; no routes bypass core invariants |
+| MR-12 | Token issuance, rejection, usage, password changes, session revocation, and privileged ops must emit protected trails; credential changes bind to durable records before confirming completion | Events correlate with outcomes; business identities cannot alter or delete evidence; logging failures never confirm invalidly |
+| MR-13 | Recovery must prevent previously revoked tokens, sessions, and credential states from reopening from old backups; primary-store loss drill reaches opening readiness within 4 hours | Restore old backup predating subsequent state changes; reconcile authoritative security state before opening; old tokens and sessions still reject |
+| MR-14 | When token, security version, or required permissions cannot be verified, service must never default-allow credential changes | Simulate unavailable dependencies, missing data, and ambiguous results; zero unlawful changes, proper error states and alerts |
 
-MR-10 áp dụng cho yêu cầu mới được xử lý sau đó, không có nghĩa thu hồi được nội dung đã tải xuống trước khi đổi mật khẩu. Những kết nối hoặc tác vụ kéo dài cần quy tắc riêng nếu thuộc phạm vi rủi ro.
+MR-10 governs subsequent new requests, not retracting content downloaded prior to password change. Long-lived connections or jobs need separate rules if in risk scope.
 
-Khoảng 60 giây là giới hạn được chọn rõ, không phải thu hồi tức thời. Nếu nghiệp vụ không chấp nhận khoảng này, phải sửa yêu cầu và thiết kế tương ứng.
+The 60-second window is an explicit chosen bound, not instant revocation. If business cannot tolerate that window, revise requirement and design accordingly.
 
-Ở MR-12, lưu bền vững một sự kiện gắn với thay đổi trong cùng cơ chế nhất quán có thể khác với gửi thành công tới kho kiểm toán trung tâm ngay lập tức. Nếu dùng chuyển tiếp bất đồng bộ, phải có cách chống mất, đối chiếu, bảo vệ và theo dõi tồn đọng đã được chấp thuận.
+In MR-12, persisting a durable event within the same consistency boundary as the change differs from immediate delivery to a central audit store. If forwarding asynchronously, use approved anti-loss, reconciliation, protection, and backlog monitoring.
 
-Ở MR-13, backup cũ một mình không thể biết mọi lần thu hồi xảy ra sau lúc backup. Thiết kế cần nguồn trạng thái hoặc kế hoạch tái lập bảo mật đủ bền vững. Nếu không xác định được trạng thái đúng, không mở lại dịch vụ với giả định rằng dữ liệu cũ là an toàn.
+In MR-13, an old backup alone cannot know revocations occurring afterward. Design requires sufficiently durable security-state sources or re-establishment plans. If accurate state cannot be established, never reopen assuming old data is safe.
 
-## 7. Thiết kế nhất quán và hành vi lỗi
+## 7. Consistent Design and Failure Behavior
 
-### 7.1. Một mô hình trạng thái để diễn giải
+### 7.1. A State Model for Reasoning
 
-Để minh họa MR-02 tới MR-04, hồ sơ kiểm chứng token có thể chứa:
+To illustrate MR-02 through MR-04, a token verification record can store:
 
-- Tham chiếu tài khoản.
-- Dấu kiểm tra của token.
-- Mục đích.
-- Mốc phát hành và hết hạn.
-- Phiên bản bảo mật lúc phát hành.
-- Trạng thái đã sử dụng.
+- Account reference.
+- Token verification digest.
+- Purpose.
+- Issuance and expiration timestamps.
+- Security version at issuance.
+- Consumed state.
 
-Tài khoản có phiên bản bảo mật hiện tại. Khi đổi mật khẩu thành công, phiên bản tăng hoặc thay đổi theo cơ chế thiết kế. Token và phiên gắn với phiên bản cũ sẽ bị kiểm tra là không còn hợp lệ theo quy tắc tương ứng.
+The account holds a current security version. On successful password change, the version increments or rotates per design. Tokens and sessions tied to old versions fail validation per corresponding rules.
 
-Phiên bản không phải một bí mật thay token. Nó là thông tin trạng thái phải được quản lý đáng tin cậy.
+The version is not a secret replacing tokens. It is state metadata requiring reliable management.
 
-Mã giả khái niệm:
+Conceptual pseudocode:
 
 ```text
 completePasswordReset(presentedToken, proposedPassword):
@@ -276,124 +276,124 @@ completePasswordReset(presentedToken, proposedPassword):
     return committedResult
 ```
 
-Đây không phải mã triển khai hoàn chỉnh. “Một ranh giới nhất quán” phải được hiện thực hóa bằng cơ chế phù hợp với hệ thống, bao gồm kiểm soát đồng thời và rollback khi thao tác chưa được chốt.
+This is not production code. "One consistency boundary" must be implemented via mechanisms fitting the system, including concurrency control and rollback when uncommitted.
 
-Nếu mật khẩu được quản lý ở nhà cung cấp danh tính khác, không được giả định các cập nhật thuộc cùng một giao dịch cục bộ. Phải thiết kế lại giao thức, trạng thái trung gian, đối chiếu và hành vi lỗi để đáp ứng cùng yêu cầu.
+If passwords reside in an external identity provider, never assume updates share one local transaction. Redesign protocols, intermediate states, reconciliation, and failure handling to meet the same requirements.
 
-### 7.2. Không dùng lỗi phản hồi để suy ra trạng thái nghiệp vụ
+### 7.2. Never Infer Business State from Response Errors
 
-Một kết nối có thể đứt sau khi thay đổi đã được chốt nhưng trước lúc phía khách nhận được phản hồi. “Không nhận thành công” không chứng minh mật khẩu chưa đổi.
+A connection can drop after changes commit yet before the client sees the response. "Did not receive success" does not prove the password stayed unchanged.
 
-Hệ thống cần tránh:
+Avoid:
 
-- Tự khôi phục token thành chưa dùng khi chưa xác định được kết quả.
-- Tự thực hiện thêm một thay đổi khác với cùng quyền đã sử dụng.
-- Ghi nhận thành công khi chỉ một phần trạng thái bắt buộc được cập nhật.
-- Trả thông tin nhạy cảm trong quá trình giải thích lỗi.
+- Auto-reverting the token to unused when commit outcome is ambiguous.
+- Executing a second change under the already-consumed entitlement.
+- Reporting success when only partial mandatory state updated.
+- Returning sensitive details in error explanations.
 
-Kiểm thử phải xét trạng thái đã chốt và chưa chốt, không chỉ các lỗi được ném trước khi ghi dữ liệu.
+Tests must cover committed and uncommitted failures, not just exceptions thrown prior to writes.
 
-### 7.3. Bảng hành vi lỗi
+### 7.3. Failure Behavior Table
 
-| Điều kiện | Hành vi cần đặc tả |
+| Condition | Behavior to Specify |
 | --- | --- |
-| Token không hợp lệ, hết hạn hoặc đã dùng | Không đổi mật khẩu; phản hồi không tiết lộ phạm vi tài khoản ngoài chính sách |
-| Kho kiểm chứng không sẵn sàng | Không bỏ qua bước kiểm chứng; ghi lỗi và hướng xử lý |
-| Không gửi được hướng dẫn | Không đổi sang kênh chưa xác minh; phản hồi chung vẫn không tiết lộ tài khoản |
-| Lỗi trước khi chốt thay đổi | Không để một phần cập nhật làm token hoặc mật khẩu ở trạng thái trái quy tắc |
-| Mất phản hồi sau khi chốt | Giữ kết quả đã chốt; xử lý gửi lại mà không tái sử dụng quyền |
-| Thu hồi phiên không đạt giới hạn | Cảnh báo, giới hạn tác động theo phương án đã duyệt; không âm thầm tiếp tục như đã đạt |
-| Kho kiểm toán trung tâm gián đoạn | Thực hiện đúng cơ chế ghi bền vững và chuyển tiếp được duyệt; nếu không đáp ứng thì không xác nhận hoàn tất |
-| Không đủ trạng thái bảo mật sau phục hồi | Chưa mở lại đường có thể dùng trạng thái cũ; thực hiện đối chiếu hoặc tái lập theo phương án |
+| Invalid, expired, or spent token | No password change; response leaks no out-of-policy account info |
+| Verification store unavailable | Do not skip checks; log error and follow handling path |
+| Instruction delivery fails | Do not switch to unverified channel; generic response hides account existence |
+| Failure before commit | Leave no partial updates putting token or password in invalid state |
+| Response lost after commit | Preserve committed result; handle retries without reusing entitlement |
+| Session revocation misses deadline | Alert and limit impact per approved plan; never silently treat as passed |
+| Central audit store disrupted | Follow approved durable-write and forwarding mechanism; if unmet, do not confirm completion |
+| Insufficient security state post-recovery | Keep paths able to reuse old state closed; reconcile or re-establish per plan |
 
-Lỗi gửi hướng dẫn có thể cần thử lại có kiểm soát. Phải xét cả thời hạn token, giới hạn gửi và nguy cơ tạo nhiều bản thông báo, không chỉ thêm retry vô hạn.
+Delivery failures may need bounded retries. Factor in token lifetime, send caps, and duplicate-message risks rather than blindly adding infinite retries.
 
-## 8. Chọn mức bằng chứng
+## 8. Selecting Evidence Depth
 
-Yêu cầu có hậu quả chiếm tài khoản cần bằng chứng phù hợp với các đường có thể làm sai quyết định:
+Requirements impacting account takeover require evidence matching paths that could subvert decisions:
 
-- Rà soát thiết kế token, phạm vi và phiên bản bảo mật.
-- Kiểm thử quyền và điều kiện từ chối.
-- Kiểm thử gửi lại, hai token, đồng thời và lỗi giữa các bước.
-- Đối chiếu cấu hình phiên, cache và nơi token có thể đi qua.
-- Kiểm tra dữ liệu ở log, thông báo lỗi và hàng đợi gửi.
-- Diễn tập phục hồi với các thay đổi bảo mật xảy ra sau thời điểm backup.
-- Xác minh độc lập khi chính sách hoặc mức rủi ro yêu cầu.
+- Design reviews of tokens, scope, and security versions.
+- Authorization and denial-condition tests.
+- Retry, two-token, concurrency, and mid-step fault tests.
+- Auditing session configs, caches, and places tokens pass through.
+- Inspecting logs, error messages, and delivery queues.
+- Recovery drills with post-backup security changes.
+- Independent verification when policy or risk requires.
 
-Một lần quét hoặc kiểm thử đường thành công không chứng minh được tính dùng một lần, phạm vi tài khoản hay việc trạng thái cũ không quay lại sau phục hồi.
+A single scan or happy-path test proves neither single-use, account binding, nor post-recovery invalidation.
 
-Bằng chứng cần gắn với phiên bản, môi trường, cấu hình, dữ liệu giả và giới hạn thử. Nếu kết luận dựa trên giả định chưa xác minh, phải ghi rõ và xử lý trước quyết định vượt quá phạm vi đó.
+Tie evidence to version, environment, configuration, mock data, and test limits. If conclusions rest on unverified assumptions, record them clearly and resolve before decisions exceed that scope.
 
-## 9. Ma trận kiểm thử và tiêu chí bằng chứng
+## 9. Test Matrix and Evidence Criteria
 
-### 9.1. Kiểm tra cả hành vi hợp lệ và bị cấm
+### 9.1. Testing Both Valid and Forbidden Behavior
 
-| Phép thử | Kết quả mong đợi | Yêu cầu liên quan |
+| Test | Expected Result | Related Requirements |
 | --- | --- | --- |
-| Dùng token hợp lệ đúng tài khoản, mục đích và thời hạn | Đổi mật khẩu theo chính sách, cập nhật trạng thái và dấu vết | MR-01 tới MR-04, MR-09, MR-12 |
-| Dùng token của A để đề nghị đổi tài khoản B | Không đổi mật khẩu B hoặc bất kỳ tài khoản ngoài phạm vi | MR-02 |
-| Dùng token cho một mục đích khác | Bị từ chối, không có thay đổi thông tin xác thực | MR-02 |
-| Dùng token ngay trước, đúng và sau mốc hết hạn | Chỉ trường hợp còn hiệu lực theo thời gian được xem xét tiếp | MR-01 |
-| Gửi lại token sau một lần thành công | Không tạo thêm lần đổi có hiệu lực | MR-03 |
-| Hai yêu cầu đồng thời dùng một token | Tối đa một lần đổi có hiệu lực; dữ liệu và bằng chứng nhất quán | MR-03 |
-| Phát hành hai token rồi dùng một token thành công | Token còn lại không đổi tiếp được mật khẩu | MR-04 |
-| Phát sinh lỗi trước và sau điểm chốt | Không có trạng thái nửa chừng hoặc tái kích hoạt token sai | MR-03, MR-12, MR-14 |
-| Sửa địa chỉ gốc hoặc chuyển hướng bằng dữ liệu phía khách | Không đưa token tới đích ngoài phạm vi | MR-06 |
-| So sánh tài khoản có, không có và không đủ điều kiện | Phản hồi công khai đáp ứng chính sách không tiết lộ | MR-07 |
-| Thử giới hạn với định danh có và không tồn tại | Cùng quy tắc giới hạn; không tự khóa đăng nhập | MR-08 |
-| Đổi mật khẩu rồi dùng phiên cũ qua các đường API | Sau tối đa 60 giây không còn được chấp nhận | MR-10 |
-| Nhân viên không đủ quyền dùng đường quản trị | Không đổi thông tin xác thực | MR-11 |
-| Gây lỗi với token và mật khẩu giả có dấu nhận diện | Không xuất hiện tại log, chẩn đoán hoặc đầu ra bị cấm trong phạm vi | MR-05, MR-09 |
-| Dùng danh tính nghiệp vụ sửa hoặc xóa bằng chứng | Bị từ chối | MR-12 |
-| Phục hồi bản cũ có token và phiên sau đó đã bị thu hồi | Không mở lại quyền cũ; thực hiện đối chiếu hoặc tái lập đúng | MR-13 |
-| Không truy cập được phụ thuộc kiểm chứng | Không mặc định cho phép đổi mật khẩu | MR-14 |
+| Use valid token for exact account, purpose, and timeframe | Changes password per policy, updates state and trail | MR-01 to MR-04, MR-09, MR-12 |
+| Use A's token to request changing account B | Neither B nor any out-of-scope account changes | MR-02 |
+| Use token for another purpose | Rejected, zero credential changes | MR-02 |
+| Use token just before, at, and after expiry | Only time-valid case proceeds | MR-01 |
+| Replay token after one success | Produces no additional effective change | MR-03 |
+| Two concurrent requests using one token | At most one effective change; data and evidence consistent | MR-03 |
+| Issue two tokens, use one successfully | Remaining token cannot change password | MR-04 |
+| Inject faults before and after commit point | Zero half-done state or bad token reactivation | MR-03, MR-12, MR-14 |
+| Alter origin or redirect via client data | Never routes token to out-of-scope destination | MR-06 |
+| Compare existing, missing, and ineligible accounts | Public response meets non-disclosure policy | MR-07 |
+| Test limits on existing and missing identifiers | Identical limit rules; login never locked | MR-08 |
+| Change password then use old sessions across API paths | Rejected within at most 60 seconds | MR-10 |
+| Under-privileged staff uses admin route | No credential modification | MR-11 |
+| Trigger errors with tagged mock token and password | Absent from logs, diagnostics, or forbidden outputs in scope | MR-05, MR-09 |
+| Business identity tries editing or deleting evidence | Rejected | MR-12 |
+| Restore stale backup with subsequently revoked tokens and sessions | Old rights do not reopen; proper reconciliation or re-establishment | MR-13 |
+| Verification dependency unreachable | Never default-allows password change | MR-14 |
 
-Kiểm thử chống lộ token phải phân biệt đầu ra bị cấm với kênh gửi hướng dẫn đã được chấp thuận, nơi token có thể cần xuất hiện theo thiết kế. Cả kênh được chấp thuận vẫn cần quyền và vòng đời phù hợp.
+Token-leak tests must separate forbidden outputs from the approved instruction delivery channel where tokens may legitimately appear by design. Even approved channels need proper permissions and lifecycles.
 
-Kiểm thử mật khẩu nên dùng dữ liệu giả. Báo cáo không cần lưu mật khẩu rõ chỉ để chứng minh đã thay đổi; có thể xác nhận hành vi đăng nhập và trạng thái liên quan trong môi trường thử nghiệm.
+Password tests should use mock data. Reports need not store plaintext passwords solely to prove changes; verify login and state behavior inside test environments.
 
-### 9.2. Kết quả cần đối chiếu sau kiểm thử đồng thời
+### 9.2. Outcomes to Reconcile After Concurrency Tests
 
-Với hai yêu cầu dùng cùng token, cần kiểm tra:
+For two requests using the same token, verify:
 
-- Chỉ một thay đổi hợp lệ được chốt.
-- Token không thể dùng tiếp.
-- Phiên bản bảo mật của tài khoản đúng.
-- Không có cập nhật mật khẩu không gắn với token hợp lệ.
-- Bằng chứng phản ánh đúng kết quả từng yêu cầu.
-- Phiên cũ không được tiếp tục quá giới hạn.
-- Không có tiến trình xử lý lại làm đảo ngược kết quả.
+- Exactly one valid change committed.
+- Token cannot be reused.
+- Account security version is accurate.
+- No password update occurred unbound to a valid token.
+- Evidence reflects each request's exact outcome.
+- Old sessions cease working within limits.
+- No retry process reverses the result.
 
-Không đủ để chỉ thấy một yêu cầu trả thành công và một yêu cầu trả lỗi. Lỗi có thể xảy ra sau khi tiến trình thứ hai đã tạo một thay đổi ngoài ý muốn.
+Seeing one success response and one error response is insufficient. The error might have returned after the second process already wrote an unintended change.
 
-### 9.3. Đo các ngưỡng đúng cách
+### 9.3. Measuring Thresholds Properly
 
-| Ngưỡng | Mốc bắt đầu và kết thúc cần ghi |
+| Threshold | Start and End Timestamps to Record |
 | --- | --- |
-| Token 15 phút | Từ thời điểm phát hành đáng tin cậy tới thời điểm quyết định dùng token |
-| Thu hồi phiên 60 giây | Từ lúc đổi mật khẩu thành công tới lúc mọi đường yêu cầu mới trong phạm vi từ chối phiên cũ |
-| Giới hạn cửa sổ trượt | Dựa trên các sự kiện được tính, định danh chuẩn hóa và thời gian phía máy chủ |
-| Phục hồi 4 giờ | Từ lúc tuyên bố bắt đầu phục hồi tới khi dữ liệu, quyền và kiểm tra bảo mật bắt buộc đạt điều kiện mở |
+| 15-minute token | From trusted issuance time to token-consumption decision time |
+| 60-second session revocation | From successful password change to when all in-scope new-request paths reject old sessions |
+| Rolling window limit | Based on counted events, normalized identifier, and server time |
+| 4-hour recovery | From declared recovery start until data, permissions, and mandatory security checks meet opening criteria |
 
-Cần quy định điều kiện môi trường và kịch bản. Một phép đo trên một phiên không đại diện cho mọi loại phiên; một diễn tập mất kho chính không chứng minh chịu được mọi thảm họa.
+Specify environment and scenario conditions. Measuring one session type does not represent all session types; one primary-store loss drill does not prove survival across every disaster.
 
-### 9.4. Phạm vi bằng chứng phải rõ
+### 9.4. Evidence Scope Must Be Explicit
 
-Một báo cáo nên trả lời:
+A report should answer:
 
-1. Đã kiểm chứng yêu cầu nào và phiên bản nào?
-2. Những đường truy cập, cấu hình và loại phiên nào nằm trong phạm vi?
-3. Trường hợp nào đạt, không đạt hoặc chưa thử?
-4. Giả định nào đã được xác nhận?
-5. Có sai khác nào giữa môi trường thử và triển khai không?
-6. Người xác minh có đáp ứng yêu cầu độc lập nếu được đặt ra không?
-7. Thay đổi nào sau phép thử có thể làm kết luận mất hiệu lực?
+1. Which requirements and versions were verified?
+2. Which access paths, configurations, and session types were in scope?
+3. Which cases passed, failed, or remain untested?
+4. Which assumptions were confirmed?
+5. Are there differences between test and deployment environments?
+6. Did verifiers meet independence requirements if applicable?
+7. Which subsequent changes would invalidate conclusions?
 
-Bằng chứng phải đủ để xem xét lại quyết định, đồng thời được bảo vệ khỏi sửa trái phép và tiết lộ nội dung nhạy cảm.
+Evidence must suffice to re-evaluate decisions while being protected against unauthorized alteration and sensitive disclosure.
 
-## 10. Ví dụ hồ sơ yêu cầu có truy vết
+## 10. Example Traceable Requirement Record
 
-Đoạn YAML dưới đây minh họa yêu cầu đang được đặc tả, không phải kết quả triển khai thực tế:
+The YAML below illustrates a requirement under specification, not live deployment outcomes:
 
 ```yaml
 requirementId: MR-03
@@ -407,7 +407,7 @@ source:
     - T-MR-01
   riskReference: R-RESET-REPLAY
 
-securityObjective: "Một token không tạo nhiều lần đổi mật khẩu có hiệu lực."
+securityObjective: "One token never yields multiple effective password changes."
 
 scope:
   operation: complete-password-reset
@@ -419,14 +419,14 @@ scope:
     - linked-audit-record
 
 statement: >
-  Quyết định dùng token, cập nhật mật khẩu và làm mất hiệu lực quyền
-  khôi phục phải nhất quán. Một token chỉ được tạo một lần đổi mật khẩu
-  thành công, kể cả khi gửi lại hoặc xử lý đồng thời.
+  Consuming the token, updating the password, and invalidating recovery
+  entitlement must be atomic. One token may yield at most one successful
+  password change, even under retries or concurrent processing.
 
 failureBehavior:
-  - "Không cho phép thay đổi khi không xác minh được điều kiện."
-  - "Không tự đưa token về chưa dùng khi kết quả chốt chưa rõ."
-  - "Không xác nhận hoàn tất khi thiếu trạng thái bắt buộc."
+  - "Disallow changes when conditions cannot be verified."
+  - "Never revert token to unused when commit outcome is unclear."
+  - "Never confirm completion when mandatory state is missing."
 
 dependencies:
   - MR-02
@@ -435,10 +435,10 @@ dependencies:
   - MR-12
 
 acceptanceCriteria:
-  - "Token dùng thành công không thể dùng lại."
-  - "Hai yêu cầu đồng thời không tạo hai thay đổi có hiệu lực."
-  - "Lỗi giữa các bước không để trạng thái trái điều kiện."
-  - "Kết quả có bằng chứng liên kết và không chứa bí mật thô."
+  - "A successfully used token cannot be reused."
+  - "Two concurrent requests cannot produce two effective changes."
+  - "Mid-step faults leave no state violating conditions."
+  - "Outcomes have linked evidence without raw secrets."
 
 verificationPlan:
   - TC-RESET-REPLAY
@@ -457,140 +457,140 @@ reviewTriggers:
   - account-security-version-change
 ```
 
-Các mã kiểm thử trong kế hoạch chưa phải bằng chứng đã đạt. Khi triển khai xong, cần bổ sung kết quả, phiên bản, môi trường, người xác minh và những giới hạn còn lại.
+Planned test IDs are not passing evidence yet. Upon implementation, add results, version, environment, verifier, and remaining limits.
 
-Không ghi một yêu cầu là “đã kiểm chứng” chỉ vì trường bằng chứng có một đường dẫn. Nội dung và phạm vi của bằng chứng phải phù hợp với yêu cầu.
+Never mark a requirement "verified" simply because the evidence field holds a link. Evidence substance and scope must match the requirement.
 
-### 10.1. Truy vết hai chiều
+### 10.1. Bidirectional Traceability
 
-Cần xem được cả hai hướng:
+Trace in both directions:
 
-- Từ T-MR-01 tới MR-03, MR-04, thiết kế nhất quán và các phép thử.
-- Từ MR-03 trở lại tài sản, mục tiêu và kịch bản khiến yêu cầu cần có.
+- From T-MR-01 to MR-03, MR-04, atomic design, and tests.
+- From MR-03 back to assets, objectives, and scenarios justifying the requirement.
 
-Một yêu cầu có thể xử lý nhiều kịch bản, và một kịch bản có thể cần nhiều yêu cầu. Không ép quan hệ một đối một nếu làm mất các phụ thuộc quan trọng.
+One requirement can mitigate multiple scenarios, and one scenario can need multiple requirements. Never force one-to-one mapping if it obscures critical dependencies.
 
-Nếu một yêu cầu đến từ đường cơ sở hoặc nguồn bắt buộc mà chưa có kịch bản cụ thể, vẫn giữ nguồn đó và đánh giá phạm vi. Mô hình đe dọa không phải lý do tự loại bỏ yêu cầu đã được xác nhận.
+If a requirement comes from a baseline or mandatory source without a specific scenario, preserve that source and evaluate scope. Threat modeling is no excuse to drop confirmed mandatory requirements.
 
-## 11. Quyết định rủi ro còn lại và vòng đời yêu cầu
+## 11. Residual Risk Decisions and Requirement Lifecycle
 
-### 11.1. Tách mục tiêu dự kiến khỏi kết quả đã đánh giá
+### 11.1. Separate Intended Targets from Assessed Outcomes
 
-Trước triển khai, nhóm có thể dự kiến token dùng một lần làm giảm rủi ro dùng lại. Sau triển khai, phải dựa vào bằng chứng để đánh giá:
+Before implementation, teams expect single-use tokens to reduce replay risk. Afterward, verify with evidence:
 
-- Cơ chế có hoạt động trên mọi đường trong phạm vi không?
-- Đường quản trị hoặc phụ thuộc có thể bỏ qua nó không?
-- Lỗi đồng thời và phục hồi có làm quyền cũ quay lại không?
-- Rủi ro nào còn tồn tại do kênh khôi phục hoặc phiên chưa thu hồi ngay?
-- Mức chưa chắc chắn có đủ để quyết định không?
+- Does the mechanism operate across all in-scope paths?
+- Can admin routes or dependencies bypass it?
+- Can concurrency faults or recovery revive old rights?
+- What risk remains from recovery channels or non-instant session revocation?
+- Is uncertainty low enough to decide?
 
-Không lấy rủi ro mục tiêu trong kế hoạch làm rủi ro còn lại thực tế.
+Never treat planned target risk as actual residual risk.
 
-### 11.2. Chọn quyết định đúng thẩm quyền
+### 11.2. Making Decisions Under Proper Authority
 
-Các khả năng gồm:
+Options include:
 
-- Yêu cầu thêm bằng chứng.
-- Tiếp tục giảm thiểu.
-- Dừng hoặc thu hẹp chức năng.
-- Chấp nhận rủi ro còn lại với điều kiện và thời hạn.
-- Chuyển cấp vì hậu quả, xung đột hoặc yêu cầu vượt quyền.
+- Requiring more evidence.
+- Continuing mitigation.
+- Pausing or narrowing features.
+- Accepting residual risk with conditions and expiration.
+- Escalating due to impact, conflicts, or out-of-authority requests.
 
-Một yêu cầu bắt buộc chưa đạt phải được xử lý theo nguồn và cơ chế ngoại lệ được phép. Risk owner không tự có quyền miễn mọi yêu cầu.
+An unmet mandatory requirement must follow source authority and approved exception processes. Risk owners cannot unilaterally waive every requirement.
 
-Ví dụ, nếu chưa xác minh việc thu hồi phiên qua một API cũ, không thể khẳng định MR-10 đã đạt. Có thể đóng đường đó, bổ sung kiểm soát hoặc xin quyết định phù hợp; không chỉ ghi “đã chấp nhận” rồi đánh dấu yêu cầu đạt.
+For instance, if session revocation across a legacy API remains unverified, you cannot claim MR-10 passed. Shut down that path, add controls, or seek formal exception; never write "accepted" and mark the requirement passed.
 
-### 11.3. Sự kiện cần cập nhật yêu cầu
+### 11.3. Events Requiring Requirement Updates
 
-| Thay đổi | Phần cần xem xét lại |
+| Change | What to Re-Examine |
 | --- | --- |
-| Thay nguồn sinh hoặc cách biểu diễn token | Độ khó đoán, cách đối chiếu và dữ liệu đi qua các lớp |
-| Đổi thời hạn hoặc chính sách phát hành | Mốc thời gian, giới hạn, gửi lại và tác động người dùng |
-| Chuyển sang nhà cung cấp danh tính | Ranh giới nhất quán, lỗi, thu hồi và đối chiếu |
-| Thêm loại phiên hoặc API mới | Bao phủ thu hồi và hành vi khi không kiểm chứng được |
-| Đổi địa chỉ gốc, trang khôi phục hoặc công cụ phân tích | Nguy cơ lộ token qua liên kết và đầu ra |
-| Đổi log, hàng đợi thông báo hoặc nơi lưu | Quyền, nội dung, bản sao, thời hạn và dữ liệu chẩn đoán |
-| Đổi backup và phương án phục hồi | Khả năng tái lập trạng thái bảo mật mới nhất |
-| Phát hiện sự cố hoặc kết quả thử trái giả định | Hiệu quả kiểm soát và rủi ro còn lại |
+| Changing token generator or encoding | Unpredictability, lookup matching, data crossing layers |
+| Changing lifetime or issuance policy | Deadlines, limits, retries, user impact |
+| Switching to external identity provider | Consistency boundaries, failures, revocation, reconciliation |
+| Adding session types or new APIs | Revocation coverage and unverifiable-state behavior |
+| Changing trusted origin, reset page, or analytics | Token exposure via links and outputs |
+| Changing logs, notification queues, or stores | Permissions, payloads, copies, retention, diagnostic data |
+| Changing backups and recovery plans | Ability to re-establish latest security state |
+| Incidents or test results contradicting assumptions | Control effectiveness and residual risk |
 
-Mỗi thay đổi cần xác định yêu cầu, thiết kế và bằng chứng bị ảnh hưởng. Không phải lúc nào cũng thử lại toàn hệ thống, nhưng phải có căn cứ cho phạm vi kiểm chứng lại.
+Every change must identify affected requirements, design, and evidence. Re-testing everything for minor edits is unnecessary, but justify re-verification scope.
 
-### 11.4. Những chỉ số hỗ trợ theo dõi
+### 11.4. Tracking Metrics
 
-Có thể dùng:
+You can track:
 
-> Tỷ lệ yêu cầu giảm thiểu có bằng chứng đạt = số yêu cầu áp dụng có kết quả đạt trong phạm vi xét / tổng số yêu cầu giảm thiểu áp dụng trong cùng phiên bản.
+> Ratio of mitigation requirements with passing evidence = applicable requirements with passing outcomes in examined scope / total applicable mitigation requirements in the same version.
 
-Cần theo dõi riêng:
+Track separately:
 
-- Yêu cầu chưa có chủ sở hữu.
-- Tiêu chí chưa đủ rõ để kiểm chứng.
-- Giả định chưa xác minh.
-- Kết quả không đạt hoặc chưa thử.
-- Bằng chứng bị ảnh hưởng bởi thay đổi.
-- Ngoại lệ, quyết định sắp hết hoặc đã hết hiệu lực.
+- Unowned requirements.
+- Criteria too vague to verify.
+- Unverified assumptions.
+- Failing or untested outcomes.
+- Evidence invalidated by changes.
+- Expiring or expired exceptions and decisions.
 
-Tỷ lệ đạt cao không thay thế việc xem từng yêu cầu bắt buộc. Nếu phần chưa đạt là tính dùng một lần hoặc phục hồi trạng thái thu hồi, quyết định phải phản ánh đúng hậu quả đó.
+A high pass rate does not replace reviewing each mandatory requirement. If single-use enforcement or post-recovery revocation fails, decisions must reflect that exact consequence.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Viết “cần an toàn hơn” | Không có hành vi để triển khai hoặc kiểm chứng | Nêu điều kiện, đối tượng, kết quả và bằng chứng |
-| Chỉ ghi tên giải pháp hoặc sản phẩm | Không biết nó xử lý kịch bản nào | Gắn với tài sản, đe dọa và mục tiêu bảo vệ |
-| Dùng “phải dùng một lần” nhưng bỏ qua đồng thời | Hai yêu cầu có thể cùng thành công | Đặc tả ranh giới nhất quán và phép thử tranh chấp |
-| Chỉ kiểm tra token ở lúc mở trang | Token có thể hết hạn hoặc mất quyền trước khi chốt | Kiểm tra ở bước quyết định cần bảo vệ |
-| Coi chuỗi dài là token khó đoán | Giá trị vẫn có thể dự đoán | Xác định nguồn và lượng ngẫu nhiên, không chỉ định dạng |
-| Bảo vệ bảng token nhưng bỏ qua hàng đợi gửi | Token vẫn tồn tại ở bản sao ít được quản lý | Theo dõi toàn bộ đường đi và vòng đời |
-| Trả phản hồi giống nhau rồi tuyên bố không thể dò | Có thể còn tín hiệu thời gian hoặc giới hạn | Đánh giá và kiểm chứng các kênh trong phạm vi |
-| Giới hạn khôi phục bằng cách khóa đăng nhập | Chủ thể ngoài có thể gây gián đoạn cho người thật | Tách giới hạn phát hành với quyền đăng nhập |
-| Đặt mốc thu hồi nhưng bỏ qua phiên cũ hoặc API khác | Rủi ro tiếp tục qua đường chưa bao phủ | Liệt kê mọi loại phiên và đường xác thực |
-| Gọi logger rồi coi là bằng chứng bền vững | Lỗi giữa các bước có thể mất hoặc sai dấu vết | Thiết kế ghi nhận nhất quán và đối chiếu |
-| Phục hồi backup rồi mở dịch vụ ngay | Token hoặc phiên bị thu hồi có thể quay lại | Khôi phục trạng thái bảo mật và kiểm tra trước mở |
-| Đóng yêu cầu khi ticket hoàn tất | Chưa chứng minh kết quả bảo vệ | Tách triển khai, kiểm chứng và quyết định rủi ro |
+| Writing "needs to be more secure" | No implementable or verifiable behavior | State condition, target, outcome, and evidence |
+| Naming only a product or solution | Unclear which scenario it mitigates | Link to asset, threat, and protection goal |
+| Saying "must be single-use" while ignoring concurrency | Two requests can both succeed | Specify consistency boundary and race tests |
+| Checking tokens only on page load | Tokens may expire or lose validity before commit | Check at the protected decision step |
+| Treating long strings as unpredictable tokens | Values can remain guessable | Specify entropy source and bits, not just format |
+| Protecting token table while ignoring send queues | Tokens persist in poorly governed copies | Trace entire path and lifecycle |
+| Returning identical text and claiming non-enumerability | Timing or rate-limit signals may remain | Assess and verify in-scope channels |
+| Throttling recovery by locking account logins | Outsiders can lock out valid users | Separate issuance limits from login rights |
+| Setting revocation windows while omitting legacy APIs or session types | Exposure continues via uncovered routes | Enumerate all session types and auth paths |
+| Calling logger and treating as durable evidence | Mid-step crashes lose or skew trails | Design atomic recording and reconciliation |
+| Restoring backups and reopening immediately | Revoked tokens or sessions return | Restore security state and check before opening |
+| Closing requirements when dev tickets close | Protective outcome unproven | Separate build, verification, and risk decisions |
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercise
 
-Một dịch vụ khôi phục mật khẩu có thiết kế:
+A password-reset service has this design:
 
-- Token được tạo từ định danh tài khoản và thời điểm yêu cầu.
-- Token có thời hạn 30 phút nhưng chưa có căn cứ lựa chọn thời hạn.
-- Token dùng lại được cho tới khi hết hạn.
-- API trả thông báo khác nhau khi tài khoản có và không tồn tại.
-- Sau đổi mật khẩu, phiên cũ vẫn được dùng theo hạn phiên ban đầu.
-- Log lỗi ghi cả token.
-- Backup được tạo mỗi ngày, chưa diễn tập tình huống token đã dùng xuất hiện lại sau phục hồi.
+- Tokens derive from account identifier and request timestamp.
+- Tokens last 30 minutes without documented rationale.
+- Tokens remain reusable until expiration.
+- API returns different messages for existing vs. missing accounts.
+- After password change, old sessions remain valid until original expiration.
+- Error logs record full tokens.
+- Backups run daily without drilling post-recovery handling of spent tokens.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết ba kịch bản đe dọa gắn với tài sản.
-2. Chọn bốn yêu cầu giảm thiểu, mỗi yêu cầu có tiêu chí chấp nhận.
-3. Phân biệt phần đã có bằng chứng điểm yếu với phần cần xác minh chính sách.
-4. Đề xuất phép thử gửi lại, đồng thời, thu hồi phiên và phục hồi.
-5. Nêu một rủi ro còn lại mà token dùng một lần chưa xử lý được.
-6. Chỉ ra ai cần xác nhận ngưỡng, ai triển khai và ai quyết định rủi ro còn lại.
+1. Write three asset-linked threat scenarios.
+2. Select four mitigation requirements, each with acceptance criteria.
+3. Distinguish parts already showing defect evidence from parts needing policy verification.
+4. Propose tests for retries, concurrency, session revocation, and recovery.
+5. State one residual risk unaddressed by single-use tokens.
+6. Identify who confirms thresholds, who implements, and who decides residual risk.
 
-### Gợi ý tự đối chiếu
+### Self-Check Hints
 
-- Kịch bản có thể gồm dự đoán token, dùng lại để đổi mật khẩu lần nữa, lấy token từ log và dùng phiên cũ sau khôi phục.
-- Token cần nguồn ngẫu nhiên phù hợp, phạm vi rõ, thời hạn được chấp thuận và tính dùng một lần nhất quán.
-- Yêu cầu về phiên phải nêu loại phiên, giới hạn có hiệu lực và cách kiểm thử. Không chỉ ghi “đăng xuất người dùng”.
-- Log không cần token thô để liên kết sự kiện. Dùng tham chiếu được quản lý và quyền truy cập phù hợp.
-- Giá trị 30 phút có phù hợp hay không cần đối chiếu chính sách và rủi ro; không kết luận mọi giá trị khác ví dụ 15 phút đều sai.
-- Cách sinh từ thông tin có thể suy ra và cho dùng lại là điều cần đánh giá trực tiếp bằng thiết kế và bằng chứng, không được che bằng việc thời hạn có vẻ ngắn.
-- Phục hồi cần nguồn hoặc phương án tái lập trạng thái thu hồi. Backup hằng ngày một mình chưa chứng minh điều đó.
-- Kênh khôi phục đã bị chiếm là rủi ro chưa tự được xử lý bởi token dùng một lần.
-- Chủ sở hữu nghiệp vụ và risk owner xác nhận hậu quả, ngưỡng và phương án; control owner triển khai, người xác minh đánh giá bằng chứng, người đủ thẩm quyền quyết định chấp nhận.
+- Scenarios can include token prediction, reusing tokens for additional password changes, extracting tokens from logs, and reusing old sessions post-recovery.
+- Tokens require proper entropy, clear scope, approved lifetime, and atomic single-use enforcement.
+- Session requirements must state session types, propagation bounds, and testing rather than merely "log user out."
+- Logs do not need raw tokens to correlate events. Use managed references and proper access controls.
+- Whether 30 minutes is acceptable depends on policy and risk; do not conclude every value other than 15 minutes is wrong.
+- Deriving tokens from guessable inputs and allowing reuse demand direct design and evidence review, never masked by a seemingly short lifetime.
+- Recovery needs sources or plans to re-establish revocation state. Daily backups alone do not prove that.
+- Compromised recovery channels remain a risk unsolved by single-use tokens alone.
+- Business and risk owners confirm consequences, thresholds, and approaches; control owners implement; verifiers assess evidence; authorized roles decide acceptance.
 
-## 14. Sản phẩm đầu ra của bài học
+## 14. Lesson Outputs
 
-Với một kịch bản cụ thể, người học cần tạo được:
+For a specific scenario, learners should produce:
 
-1. Tài sản, điều kiện cần bảo vệ, đe dọa và rủi ro có phạm vi rõ.
-2. Yêu cầu giảm thiểu có hành vi, ngưỡng, thời điểm và điều kiện lỗi.
-3. Liên kết tới quyết định kiến trúc, phụ thuộc và người chịu trách nhiệm.
-4. Tiêu chí chấp nhận và kiểm thử cho đường hợp lệ, bị cấm, đồng thời và lỗi.
-5. Gói bằng chứng gắn với phiên bản, cấu hình và giới hạn.
-6. Đánh giá rủi ro còn lại, quyết định và điều kiện rà soát sau thay đổi.
+1. Clearly scoped assets, invariants, threats, and risks.
+2. Mitigation requirements with behavior, thresholds, timing, and failure conditions.
+3. Links to architectural decisions, dependencies, and owners.
+4. Acceptance criteria and tests for valid, forbidden, concurrent, and error paths.
+5. Evidence package tied to version, config, and limits.
+6. Residual risk assessment, decisions, and change-driven review triggers.
 
-Kết quả phải trả lời được: **yêu cầu đang giảm kịch bản nào, hệ thống phải làm gì, ở đâu và khi nào, nếu không làm được thì xử lý ra sao, và bằng chứng nào xác nhận kết quả bảo vệ đã đạt trong phạm vi đã xét**.
+The output must answer: **which scenario the requirement mitigates, what the system must do, where and when, what happens if it cannot, and what evidence confirms protection was achieved within the examined scope**.

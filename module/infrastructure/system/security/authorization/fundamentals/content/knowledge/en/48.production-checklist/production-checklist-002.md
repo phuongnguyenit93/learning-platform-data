@@ -1,58 +1,58 @@
-# Đã áp least privilege — checklist nghiệm thu trước production
+# Least Privilege Applied — Pre-Production Acceptance Checklist
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **least privilege (đặc quyền tối thiểu)** trong phân quyền ứng dụng và vì sao chỉ có role hoặc middleware kiểm tra đăng nhập chưa đủ để coi là đã áp dụng.
-- Đánh giá quyền hiệu lực theo **chủ thể (subject), hành động (action), tài nguyên (resource), ngữ cảnh (context)**, bao gồm RBAC, ABAC, quyền cấp đối tượng, tenant, service account và workload CI/CD.
-- Sử dụng **checklist có tiêu chí PASS/FAIL, người chịu trách nhiệm và bằng chứng kiểm thử** để quyết định sản phẩm có đủ điều kiện phát hành production.
-- Viết kiểm thử âm tính và dương tính kiểm chứng không có leo thang quyền dọc, truy cập ngang, vượt tenant, mass assignment hoặc tác dụng phụ sau yêu cầu bị từ chối.
-- Thiết kế quy trình thu hồi quyền, xử lý sự cố, break-glass, giám sát quyền và kiểm tra lại sau triển khai để tránh *privilege creep*.
+- Explain **least privilege** in application authorization and why merely having roles or login-checking middleware is insufficient to consider it applied.
+- Evaluate effective permissions by **subject, action, resource, and context**, including RBAC, ABAC, object-level permissions, tenants, service accounts, and CI/CD workloads.
+- Use a **checklist with PASS/FAIL criteria, accountable owners, and test evidence** to decide whether a product is ready for production release.
+- Write negative and positive tests verifying the absence of vertical privilege escalation, horizontal access, cross-tenant bypass, mass assignment, or side effects after denied requests.
+- Design processes for permission revocation, incident handling, break-glass access, permission monitoring, and post-deployment re-verification to prevent *privilege creep*.
 
-## 1. “Đã áp least privilege” nghĩa là gì?
+## 1. What Does “Least Privilege Applied” Mean?
 
-**Least privilege** yêu cầu mỗi danh tính — người dùng, quản trị viên, dịch vụ, workload hoặc tác vụ tự động — chỉ sở hữu **những quyền thực sự cần để thực hiện công việc được giao**, trên đúng phạm vi tài nguyên, trong thời hạn và điều kiện cần thiết.
+**Least privilege** requires that every identity—user, administrator, service, workload, or automated task—possesses only **the permissions actually needed to perform its assigned job**, on the proper resource scope, for the required duration and under the required conditions.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, yêu cầu này gắn trực tiếp với việc phân biệt xác thực và cấp quyền, triển khai RBAC/ABAC, kiểm soát theo đối tượng/tenant, thực thi tại server và kiểm thử các lỗ hổng truy cập.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, this requirement ties directly to distinguishing authentication from authorization, implementing RBAC/ABAC, object/tenant-level controls, server-side enforcement, and testing for access vulnerabilities.
 
-Một ứng dụng **chưa thể được coi là đã áp dụng least privilege** chỉ vì:
+An application **cannot be considered to have applied least privilege** merely because:
 
-- Có các role mang tên `viewer`, `editor` và `admin`.
-- Đã ẩn nút quản trị trên giao diện.
-- Mọi route đều có middleware xác thực.
-- Có policy file trong repository nhưng không biết bản nào đang hoạt động.
-- Một lần kiểm thử truy cập trái phép trả `403`.
-- Token production được giấu trong secret manager nhưng vẫn có quyền `*:*`.
+- It has roles named `viewer`, `editor`, and `admin`.
+- Admin buttons are hidden in the UI.
+- Every route has authentication middleware.
+- A policy file exists in the repository without knowing which version is active.
+- One unauthorized access test returned `403`.
+- Production tokens are stored in a secret manager while still holding `*:*` permissions.
 
-Chứng nhận “đã áp” cần chứng minh: **quyền được thiết kế đúng**, **mọi đường thực thi đều thực thi quyền**, **tập quyền hiệu lực đủ hẹp**, **thu hồi quyền có hiệu lực**, và **kiểm thử lẫn vận hành có bằng chứng**.
+Certifying “applied” requires proving: **permissions are properly designed**, **every execution path enforces permissions**, **the effective permission set is sufficiently narrow**, **permission revocation takes effect**, and **both testing and operations have evidence**.
 
-### Ba chiều của đặc quyền tối thiểu
+### Three Dimensions of Least Privilege
 
-| Chiều | Câu hỏi cần chứng minh | Ví dụ |
+| Dimension | Question to Prove | Example |
 | --- | --- | --- |
-| **Chức năng** | Chủ thể được làm những action nào? | `viewer` chỉ đọc, không được `role:assign` |
-| **Phạm vi** | Quyền áp dụng trên tài nguyên, tenant và đối tượng nào? | `editor` chỉ sửa tài liệu được phân công ở `org-a` |
-| **Thời gian/ngữ cảnh** | Quyền còn hợp lệ khi nào và dưới điều kiện nào? | Duyệt hoàn tiền cần MFA mới và không tự duyệt yêu cầu |
+| **Function** | Which actions is the subject allowed to perform? | `viewer` can only read, cannot perform `role:assign` |
+| **Scope** | On which resources, tenants, and objects do permissions apply? | `editor` only edits assigned documents in `org-a` |
+| **Time/context** | When and under what conditions are permissions valid? | Refund approval requires fresh MFA and disallows self-approval |
 
-Một role có ít action nhưng cho phép đọc **mọi tenant** vẫn quá rộng. Ngược lại, quyền `report:export` bị khóa theo tenant nhưng **không giới hạn loại report và thời điểm** cũng có thể vượt nhu cầu. Least privilege phải được đánh giá trên **quyền hiệu lực thực sự**, không chỉ tên role.
+A role with few actions that allows reading **every tenant** is still too broad. Conversely, `report:export` locked to a tenant but **unrestricted by report type and time** can also exceed need. Least privilege must be evaluated on **actual effective permissions**, not just role names.
 
-## 2. Định nghĩa điều kiện nghiệm thu (Definition of Done)
+## 2. Defining Acceptance Criteria (Definition of Done)
 
-Hãy dùng checklist như **cổng kiểm soát trước phát hành**, không phải một biểu mẫu để đánh dấu cho đủ. Mỗi mục cần có:
+Use the checklist as a **pre-release control gate**, not a form to tick for completeness. Each item needs:
 
-1. **Tiêu chí:** điều kiện kỹ thuật/nghiệp vụ phải đúng.
-2. **Phạm vi:** các chủ thể, action, tài nguyên, tenant và entry point thuộc phạm vi.
-3. **Bằng chứng:** policy revision, ma trận quyền, test result, cấu hình IAM, log audit hoặc đánh giá được kiểm chứng.
-4. **Chủ sở hữu:** người có thẩm quyền giải quyết khi thất bại.
-5. **Trạng thái:** `PASS`, `FAIL`, `BLOCKED` hoặc `NOT_APPLICABLE` có lý do.
+1. **Criterion:** the technical/business condition that must hold.
+2. **Scope:** the subjects, actions, resources, tenants, and entry points in scope.
+3. **Evidence:** policy revision, permission matrix, test results, IAM config, audit logs, or verified reviews.
+4. **Owner:** the person with authority to resolve failures.
+5. **Status:** `PASS`, `FAIL`, `BLOCKED`, or `NOT_APPLICABLE` with justification.
 
-Mẫu bản ghi một mục:
+Sample item record:
 
 ~~~yaml
-# Ví dụ dữ liệu checklist, không phải policy engine config.
+# Example checklist data, not a policy engine config.
 checkId: LP-OBJECT-02
-requirement: "Editor không sửa tài liệu ngoài ACL được cấp"
+requirement: "Editor cannot modify documents outside granted ACL"
 scope:
   actions: ["document:update"]
   roles: ["editor"]
@@ -60,23 +60,23 @@ scope:
 evidence:
   policyRevision: "policy-rev-57"
   testRun: "authz-integration-run-481"
-  expected: "403/404 và không cập nhật DB"
+  expected: "403/404 and no DB update"
 owner: "Application Security + API owner"
 status: PASS
 ~~~
 
-Các giá trị trong ví dụ là minh họa. **Không tự ghi `PASS` chỉ vì có test tên tương ứng**: cần kiểm tra test chạy trên bản build, policy revision và môi trường phù hợp; assertion phải phản ánh đúng chính sách đã được phê duyệt.
+The values in the example are illustrative. **Do not mark `PASS` simply because a matching test name exists**: verify that tests ran against the right build, policy revision, and environment; assertions must reflect the approved policy.
 
-### Quy tắc quyết định Go / No-Go
+### Go / No-Go Decision Rules
 
-- **GO:** tất cả mục bắt buộc có bằng chứng PASS; các rủi ro còn lại được chấp thuận bằng quy trình có thẩm quyền và không vi phạm bất biến bảo mật.
-- **NO-GO:** có đường leo thang đặc quyền đã xác minh, quyền cross-tenant ngoài chính sách, hành động đặc quyền không có kiểm tra quyền ở server, credential production quá rộng hoặc cơ chế khi lỗi chuyển sang `ALLOW`.
-- **BLOCKED:** chưa đủ dữ liệu xác minh hoặc môi trường test không phản ánh production; không được suy từ “không có lỗi được báo cáo” thành PASS.
-- **NOT_APPLICABLE:** chỉ dùng với lý do và người phê duyệt, ví dụ hệ thống không hỗ trợ chia sẻ tài nguyên liên tenant.
+- **GO:** all mandatory items have PASS evidence; remaining risks are accepted through an authorized process and do not violate security invariants.
+- **NO-GO:** there is a verified privilege escalation path, out-of-policy cross-tenant permission, privileged action without server-side permission checks, overly broad production credential, or fail-open behavior defaulting to `ALLOW` on error.
+- **BLOCKED:** insufficient verification data or the test environment does not reflect production; do not infer PASS from “no bugs reported”.
+- **NOT_APPLICABLE:** used only with justification and an approver, e.g., the system does not support cross-tenant resource sharing.
 
-Không nên biến bản đánh giá thành các ngưỡng cứng phổ quát; rủi ro nghiệp vụ và quy định có thể khác nhau. Tuy nhiên, **một bypass cấp quyền thực sự** không thể được bù bằng việc các chỉ số hiệu năng đang tốt.
+Assessments should not be turned into universal rigid thresholds; business and regulatory risks vary. However, **an actual authorization bypass** cannot be offset by strong performance metrics.
 
-## 3. Mô hình đánh giá quyền trong production
+## 3. Production Authorization Evaluation Model
 
 ~~~text
 authorize(subject, action, resource, context) -> PERMIT | DENY
@@ -91,144 +91,144 @@ resource:
   document/report/membership, tenantId, ownerId, ACL, status
 
 context:
-  session, MFA, approval, thời gian, hạn mức, delegation
+  session, MFA, approval, time, limits, delegation
 ~~~
 
-Backend có thể dùng policy engine với các trạng thái nội bộ `PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`. **PEP chỉ cho phép khi có quyết định `PERMIT` hợp lệ** và mọi điều kiện/nghĩa vụ bắt buộc đã được thỏa. Thiếu dữ liệu quyền hoặc lỗi policy không được chuyển thành cấp phép mặc định.
+The backend may use a policy engine with internal states `PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`. **The PEP only allows execution when a valid `PERMIT` decision exists** and all mandatory conditions/obligations are satisfied. Missing permission data or policy errors must not turn into a default allow.
 
 ~~~mermaid
 flowchart TD
-    A["Request hoặc job"] --> B["Xác thực danh tính server-side"]
-    B --> C["Chuẩn hóa action và tra tài nguyên thật"]
-    C --> D["Lấy role, membership, ACL và context hiện hành"]
+    A["Request or job"] --> B["Server-side identity authentication"]
+    B --> C["Normalize action and look up real resource"]
+    C --> D["Fetch current roles, membership, ACL, and context"]
     D --> E["PDP: evaluate RBAC + ABAC + tenant + policy"]
-    E --> F{"Có PERMIT hợp lệ và guard bắt buộc?"}
-    F -->|Có| G["PEP: thực thi đúng phạm vi"]
-    F -->|Không hoặc lỗi| H["Từ chối an toàn; không side effect"]
-    G --> I["Audit và giám sát quyền"]
+    E --> F{"Valid PERMIT and mandatory guards?"}
+    F -->|Yes| G["PEP: execute within exact scope"]
+    F -->|No or error| H["Reject safely; no side effects"]
+    G --> I["Audit and monitor permissions"]
     H --> I
 ~~~
 
-Không mặc định tin `userId`, `role`, `tenantId`, `isAdmin`, `ownerId` hoặc `action` do client gửi. Danh tính phải từ phiên/token đã xác minh; action được gắn với thao tác ở server; thuộc tính tài nguyên/tenant phải được đối chiếu với nguồn dữ liệu đáng tin cậy.
+Do not implicitly trust `userId`, `role`, `tenantId`, `isAdmin`, `ownerId`, or `action` sent by the client. Identity must come from a verified session/token; action is bound to the server-side operation; resource/tenant attributes must be checked against a trusted data source.
 
-## 4. Checklist production: danh tính và phân loại chủ thể
+## 4. Production Checklist: Identity and Subject Classification
 
-| ID | Điểm kiểm | Bằng chứng tối thiểu |
+| ID | Check Item | Minimum Evidence |
 | --- | --- | --- |
-| **LP-ID-01** | Đã liệt kê **mọi principal** có thể gọi chức năng/tác động tài nguyên: end user, admin, service account, worker, automation, partner | Danh mục principal và owner |
-| **LP-ID-02** | Principal có role/permission theo nhu cầu thực tế, không dùng admin chung cho tác vụ thường | Mapping subject ↔ role ↔ action |
-| **LP-ID-03** | Không dùng tài khoản chia sẻ không phân biệt được actor ở đường đặc quyền; danh tính người và workload được truy vết | Cấu hình identity và sự kiện audit mẫu |
-| **LP-ID-04** | Session/token được xác thực issuer, audience, expiry, signature và các điều kiện bắt buộc trước khi dùng | Test authn và cấu hình xác minh token |
-| **LP-ID-05** | User nghỉ việc/chuyển nhóm/tài khoản bị khóa không giữ quyền cũ ngoài chính sách | Revocation test + sự kiện trạng thái tài khoản |
-| **LP-ID-06** | Tài khoản dịch vụ có quyền giới hạn action/resource/environment; không dùng wildcard mặc định | Effective permissions của workload tại target |
+| **LP-ID-01** | Inventoried **all principals** able to invoke functions/affect resources: end users, admins, service accounts, workers, automation, partners | Principal inventory and owners |
+| **LP-ID-02** | Principals have roles/permissions matching actual needs, not using general admin for routine tasks | Subject ↔ role ↔ action mapping |
+| **LP-ID-03** | No shared accounts where actors cannot be distinguished on privileged paths; human and workload identities are traceable | Identity config and sample audit events |
+| **LP-ID-04** | Sessions/tokens are verified for issuer, audience, expiry, signature, and required conditions before use | Authn tests and token verification config |
+| **LP-ID-05** | Departed/transferred users or locked accounts do not retain old permissions outside policy | Revocation tests + account state events |
+| **LP-ID-06** | Service accounts have permissions restricted by action/resource/environment; no default wildcards | Workload effective permissions at target |
 
-### Cần kiểm tra quyền hiệu lực, không chỉ role khai báo
+### Effective Permissions Must Be Checked, Not Just Declared Roles
 
-Một người có thể nhận quyền từ:
+A principal can receive permissions from:
 
-- Role trực tiếp trong tenant, role kế thừa hoặc group.
-- ACL hoặc chia sẻ tài nguyên.
+- Direct roles in a tenant, inherited roles, or groups.
+- ACLs or resource sharing.
 - Delegation/impersonation.
-- Emergency/break-glass role.
-- Quyền hệ thống (IAM, Kubernetes, database) hoặc credential của worker thay mặt người dùng.
-- Policy grant, ngoại lệ hoặc quyết định cache.
+- Emergency/break-glass roles.
+- System privileges (IAM, Kubernetes, database) or credentials of a worker acting on a user's behalf.
+- Policy grants, exceptions, or cached decisions.
 
-Nếu chỉ xem file `roles.yml` mà không đối chiếu role inheritance, group và policy runtime, quyền hiệu lực có thể rộng hơn nhiều so với dự kiến.
+Looking only at a `roles.yml` file without reconciling role inheritance, groups, and runtime policies can result in effective permissions much broader than expected.
 
-## 5. Checklist production: permission, role và chính sách
+## 5. Production Checklist: Permissions, Roles, and Policies
 
-| ID | Điểm kiểm | Bằng chứng tối thiểu |
+| ID | Check Item | Minimum Evidence |
 | --- | --- | --- |
-| **LP-POL-01** | Từng action nhạy cảm có permission riêng; không gộp `read`, `delete`, `export-all`, `role:assign` vào một quyền chung không cần thiết | Ma trận action/permission được duyệt |
-| **LP-POL-02** | Role không có quyền `*:*` hoặc `admin` toàn cục nếu không có ngoại lệ được kiểm soát | Kết quả kiểm kê wildcard/effective permission |
-| **LP-POL-03** | Role được scope theo tenant/project/resource type khi nghiệp vụ yêu cầu | Test cùng role nhưng khác tenant/resource |
-| **LP-POL-04** | Các điều kiện ABAC, ACL, owner, status, MFA, hạn mức và separation of duties được áp dụng đúng | Rule và test cho từng điều kiện |
-| **LP-POL-05** | Rule `DENY`/guard bắt buộc không bị rule `PERMIT` rộng hoặc combining algorithm bỏ qua | Test xung đột policy + policy revision |
-| **LP-POL-06** | Không có `PERMIT` hợp lệ → từ chối; policy lỗi hoặc thiếu fact không fail open | Fault-injection test |
-| **LP-POL-07** | Chính sách có owner, version, review, approval và quy trình rollback an toàn | Policy change history và release record |
-| **LP-POL-08** | Mỗi lần đổi role/permission được kiểm thử về ảnh hưởng đến quyền hiệu lực | Decision diff và regression report |
+| **LP-POL-01** | Each sensitive action has a distinct permission; do not bundle `read`, `delete`, `export-all`, `role:assign` into an unnecessarily broad permission | Approved action/permission matrix |
+| **LP-POL-02** | Roles do not have `*:*` or global `admin` without controlled exceptions | Wildcard / effective permission audit results |
+| **LP-POL-03** | Roles are scoped by tenant/project/resource type when business logic requires | Tests with same role across different tenants/resources |
+| **LP-POL-04** | ABAC, ACL, owner, status, MFA, quota, and separation-of-duties conditions are properly applied | Rules and tests for each condition |
+| **LP-POL-05** | `DENY` rules / mandatory guards cannot be overridden by broad `PERMIT` rules or combining algorithms | Policy conflict tests + policy revision |
+| **LP-POL-06** | No valid `PERMIT` → deny; policy errors or missing facts do not fail open | Fault-injection tests |
+| **LP-POL-07** | Policies have an owner, version, review, approval, and safe rollback process | Policy change history and release records |
+| **LP-POL-08** | Every role/permission change is tested for its impact on effective permissions | Decision diff and regression report |
 
-### Ví dụ đối chiếu role
+### Role Comparison Example
 
-| Hành động | Viewer | Editor | Tenant admin | Bảo vệ bổ sung |
+| Action | Viewer | Editor | Tenant admin | Additional Protections |
 | --- | --- | --- | --- | --- |
-| `document:read` | Có nếu ACL cho phép | Có nếu ACL cho phép | Theo yêu cầu nghiệp vụ, không mặc nhiên đọc mọi secret | Tenant, owner/ACL, field-level |
-| `document:update` | Không | Có trên tài liệu được phân công và còn cho sửa | Chỉ khi thật sự được giao | Status `draft`, ownership |
-| `document:delete` | Không | Không mặc định | Chỉ với grant riêng | Approval và audit tùy rủi ro |
-| `report:export_all` | Không | Không | Không mặc định | Quyền export riêng, MFA, scope dữ liệu |
-| `member:invite` | Không | Không | Có trong tenant quản lý | Membership và role scope |
-| `role:assign` | Không | Không | Chỉ các role được phép cấp | Role đích, tenant, target user, SoD |
-| `policy:update` | Không | Không | Không mặc định | Quy trình thay đổi bảo mật độc lập |
+| `document:read` | Yes if ACL permits | Yes if ACL permits | Per business need, does not automatically read all secrets | Tenant, owner/ACL, field-level |
+| `document:update` | No | Yes on assigned editable documents | Only when genuinely granted | `draft` status, ownership |
+| `document:delete` | No | Not by default | Only with separate grant | Approval and audit based on risk |
+| `report:export_all` | No | No | Not by default | Separate export permission, MFA, data scope |
+| `member:invite` | No | No | Yes within managed tenant | Membership and role scope |
+| `role:assign` | No | No | Only grantable roles | Target role, tenant, target user, SoD |
+| `policy:update` | No | No | Not by default | Independent security change process |
 
-Bảng là **ví dụ thiết kế**, phải thay bằng chính sách nghiệp vụ được duyệt. Quan trọng: `tenant-admin` có quyền quản lý thành viên **không mặc nhiên** được xuất tất cả dữ liệu hoặc cấp `platform-admin`.
+The table is a **design example** and must be replaced with an approved business policy. Crucially: a `tenant-admin` allowed to manage members **is not automatically** allowed to export all data or grant `platform-admin`.
 
-## 6. Checklist production: tài nguyên, tenant và dữ liệu
+## 6. Production Checklist: Resources, Tenants, and Data
 
-| ID | Điểm kiểm | Bằng chứng tối thiểu |
+| ID | Check Item | Minimum Evidence |
 | --- | --- | --- |
-| **LP-DATA-01** | Mọi API lấy tài nguyên theo ID đều kiểm tra **object-level authorization** (BOLA/IDOR) | Test đổi ID giữa hai owner/ACL |
-| **LP-DATA-02** | Tenant của tài nguyên được xác minh ở server; role tenant A không hiệu lực ở tenant B | Test đọc/sửa/gán role cross-tenant |
-| **LP-DATA-03** | List/search/filter/pagination/count/export chỉ chứa dữ liệu được phép | Test response và truy vấn DB theo scope |
-| **LP-DATA-04** | Batch/bulk operation kiểm tra quyền trên **từng đối tượng** hoặc toàn lô theo hợp đồng đã định | Test lô trộn object được phép và không được phép |
-| **LP-DATA-05** | Request có thể đọc đối tượng nhưng không mặc nhiên đọc mọi field nhạy cảm | DTO/field allowlist và test dữ liệu trả về |
-| **LP-DATA-06** | Resource state (locked/approved/archived), owner và ACL được xét tại thời điểm thích hợp | Test thay đổi trạng thái/quyền |
-| **LP-DATA-07** | Service worker, export job và download URL không mở rộng phạm vi dữ liệu so với quyền của người yêu cầu | Test job, file output và link hết hạn |
-| **LP-DATA-08** | Các ngoại lệ chia sẻ liên tenant có đường cấp quyền tường minh, không bỏ guard chung | Policy và test ngoại lệ được duyệt |
+| **LP-DATA-01** | Every API fetching resources by ID checks **object-level authorization** (BOLA/IDOR) | Tests swapping IDs between two owners/ACLs |
+| **LP-DATA-02** | Resource tenant is verified on the server; a tenant A role has no effect in tenant B | Cross-tenant read/edit/role-grant tests |
+| **LP-DATA-03** | List/search/filter/pagination/count/export contain only authorized data | Response and scoped DB query tests |
+| **LP-DATA-04** | Batch/bulk operations check permissions on **every object** or the whole batch per defined contract | Tests mixing permitted and forbidden objects |
+| **LP-DATA-05** | Requests able to read an object do not automatically read all sensitive fields | DTO/field allowlist and returned data tests |
+| **LP-DATA-06** | Resource state (locked/approved/archived), owner, and ACL are evaluated at the appropriate time | State/permission change tests |
+| **LP-DATA-07** | Service workers, export jobs, and download URLs do not expand data scope beyond requester's permissions | Job, output file, and link expiration tests |
+| **LP-DATA-08** | Cross-tenant sharing exceptions have an explicit grant path without bypassing general guards | Policy and tests for approved exceptions |
 
-Đặc biệt, **có quyền đọc một tài liệu không đồng nghĩa có quyền xuất toàn bộ cơ sở dữ liệu**. Một endpoint `GET /reports` cần kiểm tra cả quyền trên danh sách và lọc từng report. Truy vấn dữ liệu theo tenant là lớp phòng vệ hữu ích nhưng không đủ nếu cần kiểm tra ACL hoặc quyền theo đối tượng.
+In particular, **permission to read one document does not mean permission to export the entire database**. A `GET /reports` endpoint must check both list-level permission and per-report filtering. Querying data by tenant is a useful defense layer, but insufficient when ACL or object-level checks are required.
 
-### Ví dụ lọc truy vấn theo phạm vi đã xác minh
+### Example Query Filtering by Verified Scope
 
 ~~~sql
--- DANGEROUS: lấy theo ID mà không buộc vào tenant hợp lệ.
+-- DANGEROUS: fetching by ID without binding to a valid tenant.
 SELECT id, tenant_id, owner_id, title
 FROM documents
 WHERE id = :document_id;
 
--- Tốt hơn: ràng buộc tenant thực được phép truy cập,
--- sau đó vẫn phải kiểm tra owner/ACL và state nếu policy yêu cầu.
+-- Better: bind the actual authorized tenant,
+-- then still check owner/ACL and state if policy requires.
 SELECT id, tenant_id, owner_id, title
 FROM documents
 WHERE id = :document_id
   AND tenant_id = :verified_authorized_tenant_id;
 ~~~
 
-`verified_authorized_tenant_id` không phải tenant client tự khai; nó phải được xác minh bằng membership/ủy quyền hiện hành và các ngoại lệ hợp lệ. Khi cần quyền cấp đối tượng, tích hợp ACL vào truy vấn hoặc xác minh đối tượng trước khi trả dữ liệu; không đưa đối tượng trái quyền ra API rồi hy vọng UI sẽ ẩn.
+`verified_authorized_tenant_id` is not a tenant self-declared by the client; it must be verified against active membership/delegation and valid exceptions. When object-level permissions are required, integrate the ACL into the query or verify the object before returning data; do not send unauthorized objects out of the API hoping the UI will hide them.
 
-## 7. Checklist production: thực thi ở mọi đường vào
+## 7. Production Checklist: Enforcement at Every Entry Point
 
-Một policy dù đúng vẫn vô hiệu nếu có endpoint hoặc job không gọi PEP.
+Even a correct policy is ineffective if an endpoint or job fails to call the PEP.
 
-| ID | Điểm kiểm | Bằng chứng tối thiểu |
+| ID | Check Item | Minimum Evidence |
 | --- | --- | --- |
-| **LP-PEP-01** | Đã liệt kê endpoint/action: REST, GraphQL, gRPC, WebSocket, worker, event, cron và admin tool | Inventory entry point ↔ action |
-| **LP-PEP-02** | Kiểm tra quyền ở server **trước** trả dữ liệu nhạy cảm hoặc tạo side effect | Integration test xuyên controller/service/DB |
-| **LP-PEP-03** | Route alias, version cũ, bulk endpoint và export path áp dụng cùng ranh giới quyền | Regression matrix theo entry point |
-| **LP-PEP-04** | Action được chọn từ định nghĩa endpoint, không nhận `action="read"` do client tự khai cho thao tác update | Code review + negative test |
-| **LP-PEP-05** | Worker thực thi thay mặt user giữ actor, scope, tenant và kiểm tra quyền/ủy quyền tại mốc cần thiết | Test queue + worker |
-| **LP-PEP-06** | Lỗi policy/attribute store, timeout hoặc cache không biến thành `ALLOW` | Chaos/fault-injection test |
-| **LP-PEP-07** | Không có đường bypass qua service account có quyền rộng, batch import hoặc công cụ hỗ trợ | Test qua các đường nội bộ được phép |
+| **LP-PEP-01** | Inventoried endpoints/actions: REST, GraphQL, gRPC, WebSocket, worker, event, cron, and admin tools | Entry point ↔ action inventory |
+| **LP-PEP-02** | Server checks permissions **before** returning sensitive data or creating side effects | Integration tests across controller/service/DB |
+| **LP-PEP-03** | Route aliases, legacy versions, bulk endpoints, and export paths enforce the same permission boundaries | Regression matrix by entry point |
+| **LP-PEP-04** | Action is selected from endpoint definition, not accepting client-supplied `action="read"` for an update operation | Code review + negative tests |
+| **LP-PEP-05** | Workers executing on a user's behalf preserve actor, scope, tenant, and check permissions/delegation at required points | Queue + worker tests |
+| **LP-PEP-06** | Policy/attribute store failures, timeouts, or cache issues never turn into `ALLOW` | Chaos/fault-injection tests |
+| **LP-PEP-07** | No bypass paths via broad service accounts, batch imports, or support tools | Tests across permitted internal paths |
 
 ~~~text
 Request -> authentication -> resource lookup
         -> authorization decision -> side effect -> audit
 
-Sai: authentication -> side effect -> authorization check (quá muộn)
-Sai: UI hide button -> service endpoint không kiểm tra quyền
-Sai: API kiểm tra -> worker dùng service-admin để làm mọi việc
+Wrong: authentication -> side effect -> authorization check (too late)
+Wrong: UI hides button -> service endpoint skips permission check
+Wrong: API checks -> worker uses service-admin to do everything
 ~~~
 
-### Phân biệt PEP, PDP và bảo vệ ở database
+### Distinguishing PEP, PDP, and Database Protections
 
-- **PEP** (*Policy Enforcement Point*) chịu trách nhiệm chặn request không được cấp quyền tại điểm thực thi.
-- **PDP** (*Policy Decision Point*) tính quyết định từ subject/action/resource/context.
-- **Data layer** có thể bổ sung ràng buộc tenant, ACL hoặc row-level security như một lớp phòng vệ.
+- **PEP** (*Policy Enforcement Point*) is responsible for blocking unauthorized requests at the point of execution.
+- **PDP** (*Policy Decision Point*) computes a decision from subject/action/resource/context.
+- **Data layer** can add tenant, ACL, or row-level security constraints as a defense-in-depth layer.
 
-Chúng không thay thế nhau hoàn toàn. Chỉ có database RLS không bảo vệ được thao tác gọi dịch vụ ngoài DB, còn chỉ có guard ở controller có thể bị worker hoặc service nội bộ bỏ qua.
+They do not fully replace one another. Database RLS alone cannot protect calls to external services outside the DB, while controller-only guards can be bypassed by workers or internal services.
 
-## 8. Ví dụ TypeScript: kiểm tra đúng quyền trước thao tác
+## 8. TypeScript Example: Checking the Right Permissions Before Operation
 
-Ví dụ sau dùng cú pháp Express/TypeScript và các interface giả định. Nó minh họa trách nhiệm ở server, không phải một thư viện hoàn chỉnh có thể chạy ngay.
+The following example uses Express/TypeScript syntax and hypothetical interfaces. It illustrates server-side responsibilities, not a complete runnable library.
 
 ~~~ts
 type Principal = { id: string; sessionId: string };
@@ -246,8 +246,8 @@ app.patch(
       );
       if (!document) return res.sendStatus(404);
 
-      // Context do server tải từ nguồn tin cậy; không dùng role
-      // hoặc ownerId do client gửi để tự chứng nhận quyền.
+      // Context loaded by server from trusted source; do not use role
+      // or ownerId sent by client to self-certify permission.
       const context = await authzFacts.loadCurrent({
         subjectId: actor.id,
         sessionId: actor.sessionId,
@@ -257,7 +257,7 @@ app.patch(
 
       const decision: Decision = await policy.evaluate({
         subjectId: actor.id,
-        action: "document:update",   // Action cố định bởi route
+        action: "document:update",   // Action fixed by route
         resource: document,
         context
       });
@@ -266,12 +266,12 @@ app.patch(
       }
       if (decision !== "PERMIT") return res.sendStatus(403);
 
-      // Chỉ cho sửa những field thuộc contract; không chấp nhận
-      // ownerId, tenantId, role, isAdmin hoặc ACL qua endpoint này.
+      // Only allow editing fields belonging to the contract; do not accept
+      // ownerId, tenantId, role, isAdmin, or ACL through this endpoint.
       const update = parseAllowedDocumentEdit(req.body);
 
-      // CAS/transaction: ngăn update nếu status/version đã đổi
-      // so với những dữ liệu dùng để đánh giá quyền.
+      // CAS/transaction: prevent update if status/version changed
+      // relative to the facts used to evaluate permission.
       const result = await db.documents.updateIfVersionMatches({
         id: document.id,
         tenantId: document.tenantId,
@@ -288,112 +288,112 @@ app.patch(
       });
       return res.status(200).json(result.document);
     } catch (error) {
-      return next(error); // Handler không được fallback thành PERMIT.
+      return next(error); // Handler must never fall back to PERMIT.
     }
   }
 );
 ~~~
 
-### Điểm cần kiểm tra trước khi dùng mẫu code trong production
+### Points to Verify Before Using This Pattern in Production
 
-1. `parseAllowedDocumentEdit` phải validate dữ liệu, loại bỏ hoặc từ chối field đặc quyền; không mass assign object trực tiếp vào database.
-2. `findInTenant` giới hạn tenant trong truy vấn nhưng **không thay** điều kiện owner/ACL của policy. Tham số tenant từ URL phải được đối chiếu với membership và resource thật trước khi cho phép.
-3. `updateIfVersionMatches` ở đây bảo vệ version và trạng thái document, **chưa bảo đảm** role/ACL không đổi trong lúc request đang thực thi. Với action rủi ro cao phải dùng cơ chế transaction, version/epoch quyền hoặc đồng bộ phù hợp cho thuộc tính phân quyền.
-4. Nếu policy engine hoặc attribute store lỗi, không thực thi update. HTTP `503` là một lựa chọn theo hợp đồng API; `DENY` do thiếu quyền có thể là `403` hoặc `404` khi cần che sự tồn tại tài nguyên.
-5. Audit nên được ghi có bảo đảm phù hợp với yêu cầu nghiệp vụ, ví dụ transactional outbox cho sự kiện bắt buộc. Nếu ghi audit thất bại sau khi update, cần có cơ chế đảm bảo không âm thầm mất dấu vết.
+1. `parseAllowedDocumentEdit` must validate data and strip or reject privileged fields; do not mass-assign objects directly into the database.
+2. `findInTenant` restricts tenant in the query, but **does not replace** policy owner/ACL conditions. The tenant parameter from the URL must be verified against membership and the actual resource before allowing access.
+3. `updateIfVersionMatches` here protects document version and state, **not yet guaranteeing** that roles/ACLs did not change while the request was executing. High-risk actions must use transactions, permission versions/epochs, or appropriate synchronization for authorization attributes.
+4. If the policy engine or attribute store fails, do not execute the update. HTTP `503` is one option depending on the API contract; `DENY` due to missing permissions can be `403` or `404` when hiding resource existence.
+5. Audit should be recorded with guarantees suited to business needs, such as a transactional outbox for mandatory events. If audit recording fails after an update, there must be a mechanism ensuring traces are not silently lost.
 
-Đây là một phép kiểm tra cụ thể, không tự chứng minh hệ thống đạt least privilege. Còn phải xác minh đúng policy, data access, worker, route khác và credential thực thi.
+This is a single concrete check and does not by itself prove the system achieves least privilege. Correct policies, data access, workers, other routes, and execution credentials must still be verified.
 
-## 9. Checklist production: quản trị quyền và ủy quyền đặc biệt
+## 9. Production Checklist: Privilege Administration and Special Delegation
 
-| ID | Điểm kiểm | Bằng chứng tối thiểu |
+| ID | Check Item | Minimum Evidence |
 | --- | --- | --- |
-| **LP-ADM-01** | Quyền `role:assign` không cho phép tự cấp role mạnh hơn hoặc role toàn cục ngoài phạm vi | Test role đích, actor, tenant, target user |
-| **LP-ADM-02** | Chính sách cấp quyền có người sở hữu, quy trình phê duyệt và audit | Role assignment record |
-| **LP-ADM-03** | SoD được thực thi cho hành động rủi ro: không tự duyệt yêu cầu do mình tạo khi bị cấm | Test requester = approver |
-| **LP-ADM-04** | Delegation/impersonation có actor gốc, subject đại diện, thời hạn và scope | Policy, audit, revocation test |
-| **LP-ADM-05** | Break-glass có quyền tối thiểu, xác thực mạnh, cảnh báo, thời hạn và hậu kiểm | Quy trình thử nghiệm và log |
-| **LP-ADM-06** | Quyền admin không mặc định bao trùm secret, billing, export hay sửa policy nếu không cần | Effective-role diff và phê duyệt |
+| **LP-ADM-01** | `role:assign` permission does not allow self-granting higher roles or global roles out of scope | Target role, actor, tenant, target user tests |
+| **LP-ADM-02** | Privilege-granting policies have an owner, approval workflow, and audit | Role assignment records |
+| **LP-ADM-03** | SoD is enforced for risky actions: cannot self-approve a request one created when prohibited | Test requester = approver |
+| **LP-ADM-04** | Delegation/impersonation has initiating actor, represented subject, expiration, and scope | Policy, audit, revocation tests |
+| **LP-ADM-05** | Break-glass has minimal permissions, strong authentication, alerts, expiration, and post-review | Tested procedure and logs |
+| **LP-ADM-06** | Admin privileges do not implicitly cover secrets, billing, exports, or policy edits if unnecessary | Effective-role diff and approvals |
 
-### Ví dụ lỗi tự nâng quyền
+### Self-Escalation Bug Example
 
-Một `tenant-admin` được phép mời `viewer` của `org-a`, nhưng endpoint cấp role chỉ kiểm tra `hasRole("tenant-admin")`. Nếu request có thể gửi `role="platform-admin"`, actor có thể nâng quyền.
+A `tenant-admin` is allowed to invite `viewer` users in `org-a`, but the role-assignment endpoint only checks `hasRole("tenant-admin")`. If a request can send `role="platform-admin"`, the actor can escalate privileges.
 
-**Quyền gán role phải xét cả role đích**, người nhận, tenant, giới hạn do người quản trị được phép cấp và mọi bước phê duyệt. Tương tự, quyền `member:update` không có nghĩa được sửa `isAdmin`, `permissions` hoặc `ownerId` bằng cách thêm field vào JSON.
+**Role assignment permission must evaluate the target role**, recipient, tenant, bounds of what the administrator is allowed to grant, and any approval steps. Likewise, `member:update` permission does not mean being able to edit `isAdmin`, `permissions`, or `ownerId` by adding fields to JSON.
 
-## 10. Checklist production: service account, secret và CI/CD
+## 10. Production Checklist: Service Accounts, Secrets, and CI/CD
 
-| ID | Điểm kiểm | Bằng chứng tối thiểu |
+| ID | Check Item | Minimum Evidence |
 | --- | --- | --- |
-| **LP-SVC-01** | Mỗi workload có danh tính/scope phục vụ công việc, không dùng admin token chung | IAM effective policy và inventory identity |
-| **LP-SVC-02** | Token/credential ngắn hạn hoặc có rotation/revocation phù hợp; không lưu lâu ở nguồn dễ lộ | Credential lifecycle test |
-| **LP-SVC-03** | Job CI chưa tin cậy (PR/fork) không được nhận credential production | Negative test CI/CD |
-| **LP-SVC-04** | CD kiểm tra provenance/digest, approval, ref/workflow/environment trước khi deploy | Deployment authorization test |
-| **LP-SVC-05** | Target cloud/cluster/namespace tự enforce scope; deployer không được tùy ý sửa IAM, secret hoặc tenant khác | IAM simulation và target test |
-| **LP-SVC-06** | Worker và job export dùng quyền người yêu cầu hoặc delegation đủ hẹp, không dùng quyền service-admin để bỏ qua ACL | Test worker sau revoke |
-| **LP-SVC-07** | Database, queue, storage và registry credential không có quyền toàn cục ngoài nhu cầu | DB/cloud permission review |
+| **LP-SVC-01** | Each workload has an identity/scope tailored to its job, not a shared admin token | Effective IAM policies and identity inventory |
+| **LP-SVC-02** | Tokens/credentials are short-lived or have appropriate rotation/revocation; not stored long-term in exposed locations | Credential lifecycle tests |
+| **LP-SVC-03** | Untrusted CI jobs (PR/fork) do not receive production credentials | CI/CD negative tests |
+| **LP-SVC-04** | CD verifies provenance/digest, approvals, ref/workflow/environment before deploying | Deployment authorization tests |
+| **LP-SVC-05** | Target cloud/cluster/namespace enforces scope itself; deployers cannot arbitrarily alter IAM, secrets, or other tenants | IAM simulation and target tests |
+| **LP-SVC-06** | Workers and export jobs use requester permissions or a sufficiently narrow delegation, not service-admin to bypass ACLs | Post-revocation worker tests |
+| **LP-SVC-07** | Database, queue, storage, and registry credentials do not have unnecessary global permissions | DB/cloud permission reviews |
 
-### Quyền runtime khác quyền deploy
+### Runtime Permissions Differ from Deploy Permissions
 
-CI builder chỉ cần đọc mã và tạo artifact. CD deployer chỉ cần cập nhật workload được chỉ định. Ứng dụng lúc chạy cần quyền DB/queue/secret riêng. Việc một workflow được deploy không nên đồng nghĩa có quyền đọc dữ liệu khách hàng hoặc sửa cấu hình IAM tùy ý.
+A CI builder only needs to read code and produce artifacts. A CD deployer only needs to update the designated workload. The running application needs separate DB/queue/secret permissions. A workflow's permission to deploy should not equate to permission to read customer data or modify IAM configurations at will.
 
-Trong môi trường đa tenant, tài khoản dịch vụ được dùng để chạy job chung cần bảo vệ phạm vi của **người yêu cầu**: một worker có khả năng kỹ thuật đọc mọi tenant không thể coi đó là quyền cho mọi job export. Kiểm tra lại quyền hoặc delegation tại thời điểm thực thi theo chính sách hiện hành.
+In multi-tenant environments, a service account used to run shared jobs must protect the **requester's scope**: a worker's technical ability to read every tenant cannot be treated as permission for every export job. Re-verify permissions or delegations at execution time against current policy.
 
-## 11. Checklist production: session, cache và thu hồi quyền
+## 11. Production Checklist: Sessions, Caches, and Permission Revocation
 
-| ID | Điểm kiểm | Bằng chứng tối thiểu |
+| ID | Check Item | Minimum Evidence |
 | --- | --- | --- |
-| **LP-REV-01** | Đã định nghĩa lúc nào thay đổi role/ACL/tenant trở thành có hiệu lực | Revocation SLO/contract |
-| **LP-REV-02** | Token cũ không tiếp tục cấp quyền đã bị thu hồi sau mốc đã cam kết | Test dùng **cùng token** trước và sau revoke |
-| **LP-REV-03** | Decision cache key và invalidation phản ánh policy/ACL/role/tenant version và ABAC cần thiết | Cache invalidation tests |
-| **LP-REV-04** | Policy rollout/rollback dùng đúng revision; không trộn rule hoặc cache cũ | Policy snapshot và decision diff |
-| **LP-REV-05** | Job đã enqueue nhưng chưa chạy không dùng `ALLOW` cũ ngoài chính sách | Queue/worker revocation test |
-| **LP-REV-06** | Khi không xác minh được thuộc tính quyền/phiên bản, hành động nhạy cảm bị chặn | Fail-closed fault test |
+| **LP-REV-01** | Defined when role/ACL/tenant changes take effect | Revocation SLO/contract |
+| **LP-REV-02** | Old tokens do not continue granting revoked permissions past the committed threshold | Tests using the **same token** before and after revocation |
+| **LP-REV-03** | Decision cache keys and invalidation reflect policy/ACL/role/tenant versions and required ABAC | Cache invalidation tests |
+| **LP-REV-04** | Policy rollout/rollback uses the exact revision; does not mix old rules or stale cache | Policy snapshots and decision diffs |
+| **LP-REV-05** | Already-enqueued but unexecuted jobs do not use stale out-of-policy `ALLOW` | Queue/worker revocation tests |
+| **LP-REV-06** | When permission/version attributes cannot be verified, sensitive actions are blocked | Fail-closed fault tests |
 
-JWT có chữ ký đúng có thể chứa role **đã lỗi thời**. Với action nhạy cảm, backend phải có cơ chế kiểm tra quyền hiện hành, phiên bản quyền, trạng thái phiên hoặc thu hồi tương đương. Cache giúp tăng tốc nhưng không thể là lý do để mở quyền khi dữ liệu không đủ mới.
+A JWT with a valid signature can contain **stale** roles. For sensitive actions, the backend must have a mechanism to check current permissions, permission versions, session status, or equivalent revocation. Caches improve speed, but cannot be an excuse to grant access when data is insufficiently fresh.
 
-**Không có một TTL an toàn chung cho mọi sản phẩm.** Mốc hiệu lực revoke phải dựa trên mức rủi ro và bảo đảm nhất quán được xác lập. Nếu hệ thống yêu cầu thu hồi tức thời quyền quản trị, dùng cache `ALLOW` 15 phút mà không có cơ chế invalidation đáng tin là không đạt checklist.
+**There is no single universal safe TTL for all products.** Revocation enforcement deadlines must be based on risk level and established consistency guarantees. If a system requires immediate revocation of admin privileges, using a 15-minute `ALLOW` cache without reliable invalidation fails the checklist.
 
-## 12. Checklist production: kiểm thử bảo mật trước phát hành
+## 12. Production Checklist: Pre-Release Security Testing
 
-### 12.1. Ma trận tối thiểu
+### 12.1. Minimum Matrix
 
-| Test ID | Chủ thể / yêu cầu | Kỳ vọng |
+| Test ID | Subject / Request | Expected |
 | --- | --- | --- |
-| **T01** | `viewer` đọc tài liệu được chia sẻ trong tenant | `ALLOW` hợp lệ |
-| **T02** | `viewer` gọi `document:update` | `DENY`, dữ liệu không đổi |
-| **T03** | Hai editor cùng role; user A đọc tài liệu riêng user B | `DENY` theo object/ACL |
-| **T04** | `tenant-admin` ở `org-a` sửa tài nguyên `org-b` | `DENY`, không cross-tenant |
-| **T05** | User thường gọi `role:assign` hoặc `policy:update` | `DENY` |
-| **T06** | Admin tenant gán `platform-admin` ngoài danh sách được phép | `DENY` |
-| **T07** | User sửa profile gửi thêm `isAdmin=true` và `roles=[...]` | Không tăng quyền; không mass assignment |
-| **T08** | Editor sửa document có trạng thái `locked` | `DENY` theo ABAC |
-| **T09** | Approver tự phê duyệt yêu cầu do mình tạo | `DENY` theo SoD |
-| **T10** | Có quyền export nhưng MFA đã hết hiệu lực | Chặn hoặc yêu cầu step-up trước side effect |
-| **T11** | Thu hồi role khi access token vẫn còn hạn | Không còn `ALLOW` sau mốc hiệu lực |
-| **T12** | Policy/attribute store timeout | Fail closed, không thay DB/queue |
-| **T13** | Batch chứa cả object hợp lệ và trái quyền | Không đọc/sửa object trái quyền |
-| **T14** | Export job chạy sau khi membership bị thu hồi | Không xuất dữ liệu trái policy |
-| **T15** | Dùng workload staging deploy production | Không cấp credential hoặc deploy |
-| **T16** | Gọi cùng action qua GraphQL/route alias/bulk API | Cùng ranh giới quyền |
-| **T17** | Tài khoản bị khóa truy cập qua cached decision | Không tái dùng `PERMIT` không còn hợp lệ |
-| **T18** | Một `ALLOW` hợp lệ với role/ACL/tenant đúng | Hoạt động nghiệp vụ thực sự thành công |
+| **T01** | `viewer` reads shared document in tenant | Valid `ALLOW` |
+| **T02** | `viewer` calls `document:update` | `DENY`, data unchanged |
+| **T03** | Two editors with same role; user A reads user B's private document | `DENY` by object/ACL |
+| **T04** | `tenant-admin` in `org-a` modifies `org-b` resource | `DENY`, no cross-tenant |
+| **T05** | Regular user calls `role:assign` or `policy:update` | `DENY` |
+| **T06** | Tenant admin assigns `platform-admin` outside allowed list | `DENY` |
+| **T07** | User editing profile sends extra `isAdmin=true` and `roles=[...]` | No privilege gain; no mass assignment |
+| **T08** | Editor edits document with `locked` status | `DENY` per ABAC |
+| **T09** | Approver self-approves request they created | `DENY` per SoD |
+| **T10** | Has export permission but MFA has expired | Block or require step-up before side effects |
+| **T11** | Role revoked while access token is still valid | No longer `ALLOW` after effective threshold |
+| **T12** | Policy/attribute store times out | Fail closed, no DB/queue changes |
+| **T13** | Batch contains both permitted and unauthorized objects | No reading/modifying unauthorized objects |
+| **T14** | Export job runs after membership is revoked | Does not export unauthorized data |
+| **T15** | Staging workload attempts to deploy to production | No credentials issued or deployment performed |
+| **T16** | Calling same action via GraphQL/route alias/bulk API | Same permission boundaries |
+| **T17** | Locked account accesses via cached decision | Does not reuse invalid `PERMIT` |
+| **T18** | Valid `ALLOW` with correct role/ACL/tenant | Business operation actually succeeds |
 
-Ma trận phải được điều chỉnh theo policy của sản phẩm. Một hệ thống có chia sẻ liên tenant được phê duyệt cần thêm test ngoại lệ tương ứng; không nên ép tất cả hành động khác tenant thành `DENY` nếu chính sách cho phép rõ ràng.
+The matrix must be tailored to the product's policy. A system with approved cross-tenant sharing needs corresponding exception tests; do not force every cross-tenant action to `DENY` if explicitly allowed by policy.
 
-### 12.2. Kiểm thử cả kết quả lẫn side effect
+### 12.2. Testing Both Outcomes and Side Effects
 
-**HTTP `403` không đủ để chứng minh an toàn**: có thể handler đã enqueue job hoặc cập nhật DB rồi mới trả lỗi. Với mọi test âm tính cần đối chiếu:
+**HTTP `403` is not enough to prove safety**: the handler might have enqueued a job or updated the DB before returning the error. For every negative test, check:
 
-- Trạng thái nguồn dữ liệu trước/sau.
-- Event/outbox, queue, file export và link download.
-- Role assignments, policy changes và credential được cấp.
-- Nội dung response, field nhạy cảm, count/search metadata.
-- Audit đúng actor/action/resource/tenant và decision, không rò token.
+- Data source state before/after.
+- Events/outbox, queues, export files, and download links.
+- Role assignments, policy changes, and issued credentials.
+- Response contents, sensitive fields, count/search metadata.
+- Audit matching actor/action/resource/tenant and decision, without leaking tokens.
 
-### 12.3. Ví dụ kiểm thử Vitest
+### 12.3. Vitest Test Example
 
-Mã sau sử dụng helper test **giả định** như `createAuthzFixture`, `api.as`, `db` và `admin`; cú pháp dựa trên `Vitest`. Cần triển khai fixture, nguồn dữ liệu và expected contract thật trước khi chạy.
+The following code uses **hypothetical** test helpers such as `createAuthzFixture`, `api.as`, `db`, and `admin`; syntax is based on `Vitest`. Real fixtures, data sources, and expected contracts must be implemented before running.
 
 ~~~ts
 import { describe, expect, it } from "vitest";
@@ -409,7 +409,7 @@ describe("production least-privilege gate", () => {
       { title: "unauthorized change" }
     );
 
-    expect(response.status).toBe(403); // Contract ví dụ.
+    expect(response.status).toBe(403); // Example contract.
     expect(await f.db.getDocument("doc-a1")).toEqual(before);
     expect(await f.db.getDocumentEvents("doc-a1"))
       .toEqual(eventsBefore);
@@ -463,7 +463,7 @@ describe("production least-privilege gate", () => {
         { title: "should not write" }
       );
 
-      // Contract giả định: thiếu bằng chứng policy => 503.
+      // Hypothetical contract: missing policy evidence => 503.
       expect(response.status).toBe(503);
       expect(await f.db.getDocument("doc-a1")).toEqual(before);
     } finally {
@@ -485,30 +485,30 @@ describe("production least-privilege gate", () => {
 });
 ~~~
 
-**Giải thích:** test cuối khẳng định chức năng hợp lệ vẫn hoạt động; chỉ toàn test `DENY` có thể “xanh” khi ứng dụng từ chối mọi thao tác. Với test revocation, cần tách job đã tạo **trước** khi revoke khỏi job mới **sau** revoke. Với lỗi policy store, nếu hệ thống có local policy snapshot hợp lệ và dữ liệu quyền đủ mới theo contract, có thể tiếp tục phục vụ an toàn; khi đó expected response phải thay đổi cho phù hợp, nhưng không được fail open.
+**Explanation:** the last test confirms valid functionality still works; having only `DENY` tests could pass “green” if the application rejects every operation. For the revocation test, separate jobs created **before** revocation from new jobs **after** revocation. For policy store errors, if the system has a valid local policy snapshot and permission data fresh enough per the contract, it may continue serving safely; in that case the expected response should adjust accordingly, but it must never fail open.
 
-Các status có thể khác theo hợp đồng API: `401` cho thiếu xác thực; `403` cho thiếu quyền; `404` khi chính sách che tài nguyên; `503` khi không thể đánh giá do sự cố. Khi đưa vào production CI, phải chốt **expected cụ thể**, không để matcher chấp nhận các status khác nhau nhằm che regression.
+Statuses may differ per API contract: `401` for missing authentication; `403` for missing permission; `404` when policy hides resource existence; `503` when unable to evaluate due to failure. In production CI, lock down **specific expected codes**, rather than using matchers that accept multiple statuses and hide regressions.
 
-## 13. Bằng chứng nghiệm thu production
+## 13. Production Acceptance Evidence
 
-Một gói bằng chứng nên đủ để người review độc lập truy xuất và trả lời “đã áp least privilege trên bản phát hành nào?”.
+An evidence package should allow an independent reviewer to trace and answer “on which release was least privilege applied?”.
 
-| Bằng chứng | Nội dung |
+| Evidence | Contents |
 | --- | --- |
-| **Scope/asset inventory** | Service, API, worker, principal, tenant, resource được đánh giá |
-| **Permission matrix** | Role và action có phép; các giới hạn owner, tenant, ACL và ABAC |
-| **Policy revision** | Version, hash/commit, ngày duyệt và người chịu trách nhiệm |
-| **Effective permission report** | Quyền sau kế thừa/nhóm/ủy quyền, IAM và service account |
-| **Test report** | Build, policy version, fixture, kết quả T01–T18 và log lỗi |
-| **Fault test** | Policy store/cache lỗi mà không tạo `ALLOW` sai |
-| **Revocation evidence** | Cùng session/token bị từ chối sau mốc quyền bị thu hồi |
+| **Scope/asset inventory** | Services, APIs, workers, principals, tenants, and resources evaluated |
+| **Permission matrix** | Allowed roles and actions; owner, tenant, ACL, and ABAC constraints |
+| **Policy revision** | Version, hash/commit, approval date, and accountable owner |
+| **Effective permission report** | Permissions after inheritance/groups/delegation, IAM, and service accounts |
+| **Test report** | Build, policy version, fixtures, T01–T18 results, and failure logs |
+| **Fault test** | Policy store/cache failures without creating false `ALLOW`s |
+| **Revocation evidence** | Same session/token rejected after permission revocation point |
 | **Audit sample** | Actor, action, tenant, resource, decision, correlation ID |
-| **Exception register** | Ngoại lệ có hạn, chủ sở hữu, đánh giá và kế hoạch xử lý |
-| **Approval record** | Ai xác nhận checklist, rủi ro tồn dư và quyết định release |
+| **Exception register** | Time-bound exceptions, owners, reviews, and remediation plans |
+| **Approval record** | Who confirmed checklist, residual risks, and release decision |
 
-Không đưa bearer token, refresh token, mật khẩu, OTP, nội dung khách hàng nhạy cảm hoặc secret vào artifact bằng chứng. Dùng dữ liệu giả lập, tham chiếu test run và ID có thể truy vết nhưng không lộ thông tin bí mật.
+Do not put bearer tokens, refresh tokens, passwords, OTPs, sensitive customer content, or secrets into evidence artifacts. Use synthetic fixtures, test run references, and traceable IDs without exposing confidential data.
 
-### Mẫu checklist ký duyệt
+### Sample Sign-Off Checklist
 
 ~~~text
 Release: service payment-api / build 2026.11.28
@@ -523,98 +523,98 @@ Result:
   LP-SVC-*    PASS
   LP-REV-*    PASS
   T01-T18     PASS
-Exceptions:  none (hoặc ghi rõ bản ghi đã duyệt)
+Exceptions:  none (or explicitly list approved records)
 Owner:       API owner / Security reviewer / Release owner
-Decision:    GO khi có bằng chứng thực tế cho mọi mục bắt buộc
+Decision:    GO when real evidence exists for all mandatory items
 ~~~
 
-Đây là **mẫu minh họa**, không phải bằng chứng về một release đã được kiểm thử. Trước khi ký duyệt, cần đối chiếu kết quả với **cấu hình và quyền hiệu lực tại production**, không chỉ test môi trường staging.
+This is an **illustrative template**, not evidence of a tested release. Before signing off, compare results against **production configuration and effective permissions**, not just staging tests.
 
-## 14. Sau khi deploy: kiểm soát drift và privilege creep
+## 14. Post-Deployment: Controlling Drift and Privilege Creep
 
-Least privilege không phải thuộc tính “làm một lần là xong”. Các thay đổi role, ACL, nhóm, tính năng và workload có thể tạo quyền mới ngoài dự kiến.
+Least privilege is not a “do once and forget” property. Changes to roles, ACLs, groups, features, and workloads can create unintended permissions.
 
-### 14.1. Các thay đổi buộc kiểm tra lại
+### 14.1. Changes Requiring Re-Verification
 
-- Thêm endpoint/action mới hoặc đường GraphQL/worker/bulk mới.
-- Thêm role, kế thừa role, wildcard hoặc quyền gán role.
-- Thay thuộc tính tenant/ownership, ACL hoặc chia sẻ liên tenant.
-- Thay logic combining algorithm, policy engine, cấu hình cache và TTL.
-- Thay session/JWT format, cơ chế MFA hoặc revocation.
-- Thay IAM cloud/Kubernetes, pipeline CI/CD, service account hoặc secret.
-- Chuyển đổi quy trình nghiệp vụ: approval, hạn mức, trạng thái khóa, delegation.
+- Adding new endpoints/actions or new GraphQL/worker/bulk paths.
+- Adding roles, role inheritance, wildcards, or role-assignment permissions.
+- Changing tenant/ownership attributes, ACLs, or cross-tenant sharing.
+- Changing combining algorithm logic, policy engine, cache config, and TTLs.
+- Changing session/JWT format, MFA mechanisms, or revocation.
+- Changing cloud/Kubernetes IAM, CI/CD pipelines, service accounts, or secrets.
+- Altering business workflows: approvals, limits, lock states, delegation.
 
-### 14.2. Monitoring có ý nghĩa bảo mật
+### 14.2. Security-Meaningful Monitoring
 
-Theo dõi:
+Track:
 
-1. **Role/permission drift:** số tài khoản/workload có quyền wildcard, admin hoặc quyền quá hạn; thay đổi so với baseline đã duyệt.
-2. **Denied/permit patterns:** `DENY` tăng bất thường, `PERMIT` cho hành động nhạy cảm hoặc tenant không thường gặp.
-3. **Role assignment:** ai cấp role nào cho ai, ở tenant nào, qua đường nào.
-4. **Policy version skew:** các instance có dùng cùng revision và được invalidate đúng thời điểm không.
-5. **Revocation lag:** thời gian mất đi quyền sau khi thu hồi.
-6. **Audit completeness:** có request đặc quyền nào thiếu dấu vết hoặc attribution không.
-7. **Exception expiry:** grant tạm, break-glass, delegation và credential hết hạn có được thu hồi không.
+1. **Role/permission drift:** number of accounts/workloads with wildcard, admin, or expired permissions; changes against approved baseline.
+2. **Denied/permit patterns:** unusual spikes in `DENY`, `PERMIT` for sensitive actions or unusual tenants.
+3. **Role assignments:** who grants which role to whom, in which tenant, via which path.
+4. **Policy version skew:** whether instances use the same revision and invalidate properly on time.
+5. **Revocation lag:** time until permissions are lost after revocation.
+6. **Audit completeness:** whether any privileged requests lack traces or attribution.
+7. **Exception expiry:** whether temporary grants, break-glass, delegations, and expired credentials are revoked.
 
-Audit cần tránh ghi token, session cookie, mật khẩu hoặc dữ liệu không cần thiết. Chỉ số drift không tự quyết định quyền; phải có review và hành động khắc phục với người chịu trách nhiệm.
+Audit logs should avoid recording tokens, session cookies, passwords, or unnecessary data. Drift metrics do not decide permissions themselves; there must be review and remediation with an accountable owner.
 
-### 14.3. Quy trình cấp quyền tạm thời
+### 14.3. Temporary Privilege Grant Process
 
-Khi một người thực sự cần thêm quyền, không nên đổi role toàn hệ thống để thuận tiện. Dùng:
+When someone genuinely needs extra permissions, do not alter system-wide roles for convenience. Use:
 
-- Yêu cầu có lý do và scope theo action/resource/tenant.
-- Người phê duyệt độc lập khi mức rủi ro yêu cầu.
-- Thời hạn ngắn và tự động hết hiệu lực khi có thể.
-- Quy trình thu hồi, audit và xác nhận kết thúc công việc.
+- A request with justification and scope by action/resource/tenant.
+- Independent approver when risk level requires.
+- Short duration with automatic expiration where possible.
+- Revocation process, audit, and confirmation of task completion.
 
-Đặc biệt với quyền `policy:update`, `iam:grant`, `role:assign`, `customer:export_all` và `impersonate`, cần hạn chế đường tự cấp quyền hoặc tự phê duyệt.
+Especially for `policy:update`, `iam:grant`, `role:assign`, `customer:export_all`, and `impersonate`, restrict self-grant or self-approval paths.
 
-## 15. Những sai lầm khi đánh dấu “đã áp”
+## 15. Mistakes When Marking “Applied”
 
-| Sai lầm | Vì sao không đạt | Cách xác minh đúng |
+| Mistake | Why It Fails | Correct Verification |
 | --- | --- | --- |
-| Chỉ nhìn tên role `viewer/editor/admin` | Quyền bên trong có thể quá rộng | Kiểm kê effective permissions |
-| UI ẩn chức năng đặc quyền | API/worker vẫn có thể gọi | Request trực tiếp bằng user thiếu quyền |
-| Route có auth middleware | Xác thực không chứng minh đủ quyền | Kiểm tra action/resource/context tại server |
-| Có kiểm tra role mà bỏ tenant/owner | Vẫn BOLA/cross-tenant | Thử hai user, hai object, hai tenant |
-| Có `403` trong response | DB/job có thể đã thay đổi | Assert DB, queue, file và audit |
-| Chỉ test role thấp bị từ chối | Có thể chặn cả user hợp lệ | Test `ALLOW` đúng và `DENY` đúng |
-| Token admin được giữ trong secret manager | Credential có thể vẫn có `*:*` | Kiểm tra scope và vòng đời credential |
-| Sửa policy rồi chỉ chạy unit test PDP | Endpoint mới có thể quên PEP | Integration/E2E và worker test |
-| TTL cache nhỏ nên coi là revoke tức thời | Quyền cũ còn hiệu lực tới khi cache hết | Test cùng session và mốc revocation |
-| Từ chối khi policy lỗi nhưng ghi job trước | Fail closed chưa bảo vệ side effect | Kiểm tra thứ tự và state sau lỗi |
-| Checklist toàn PASS nhưng không có test run | Không có bằng chứng kiểm chứng | Policy revision, build ID, test evidence |
-| Quên theo dõi sau deploy | Privilege creep và IAM drift trở lại | Monitoring và recertification định kỳ |
+| Looking only at `viewer/editor/admin` role names | Underlying permissions may be overly broad | Inventory effective permissions |
+| UI hides privileged features | API/worker can still be called | Direct requests using under-privileged user |
+| Route has auth middleware | Authentication does not prove permission | Server-side check of action/resource/context |
+| Role checked without tenant/owner | Still vulnerable to BOLA/cross-tenant | Test two users, two objects, two tenants |
+| Response has `403` | DB/job may already have changed | Assert DB, queue, file, and audit |
+| Only testing low roles are denied | Might also block valid users | Test valid `ALLOW` and valid `DENY` |
+| Admin token kept in secret manager | Credential may still hold `*:*` | Check credential scope and lifecycle |
+| Changing policy then running only PDP unit tests | New endpoint might miss PEP | Integration/E2E and worker tests |
+| Small cache TTL assumed to be immediate revoke | Old permission persists until cache expires | Test same session and revocation boundary |
+| Denying on policy error after writing job | Fail closed did not protect side effects | Check ordering and post-error state |
+| Checklist all PASS without test runs | No verification evidence | Policy revision, build ID, test evidence |
+| Forgetting post-deploy monitoring | Privilege creep and IAM drift return | Monitoring and periodic recertification |
 
-## 16. Bài tập tình huống: quyết định GO/NO-GO
+## 16. Case Study Exercise: GO/NO-GO Decision
 
-Một hệ thống quản lý hợp đồng đa tenant sắp triển khai production có:
+A multi-tenant contract management system about to deploy to production has:
 
-- `viewer`, `editor` và `tenant-admin`.
-- Endpoint đọc/sửa hợp đồng, xuất dữ liệu, mời thành viên và cấp role.
-- API REST, một GraphQL mutation, và worker tạo file export.
-- Quyền `editor` áp dụng trên mọi hợp đồng cùng tenant; hợp đồng thực tế lại có ACL riêng.
-- `tenant-admin` có thể gán `platform-admin` vì endpoint không kiểm tra role đích.
-- Decision cache giữ `ALLOW` 15 phút dù người dùng đã mất membership tenant.
-- CI sử dụng service token có quyền cluster-admin để triển khai mọi môi trường.
-- Bộ test hiện chỉ kiểm tra user chưa đăng nhập bị trả `401`.
+- `viewer`, `editor`, and `tenant-admin`.
+- Endpoints for reading/editing contracts, exporting data, inviting members, and assigning roles.
+- A REST API, a GraphQL mutation, and a worker generating export files.
+- `editor` permission applied to all contracts in the same tenant; contracts actually have separate ACLs.
+- `tenant-admin` can assign `platform-admin` because the endpoint does not check the target role.
+- Decision cache keeps `ALLOW` for 15 minutes even after a user loses tenant membership.
+- CI uses a service token with cluster-admin permissions to deploy to all environments.
+- Current test suite only checks that unauthenticated users receive `401`.
 
-### Yêu cầu
+### Requirements
 
-1. Đánh giá từng mục thuộc nhóm `LP-POL`, `LP-DATA`, `LP-ADM`, `LP-SVC` và `LP-REV`: mục nào chắc chắn **FAIL**? Vì sao?
-2. Viết permission matrix cho `viewer`, `editor`, `tenant-admin` và workload export, giới hạn theo action, ACL và tenant.
-3. Thiết kế tối thiểu sáu test âm tính và hai test dương tính; trong đó bắt buộc có BOLA, cross-tenant, role escalation, revoke, lỗi policy và worker.
-4. Với mỗi test bị từ chối, chỉ ra bằng chứng phải kiểm tra ngoài HTTP status.
-5. Đề xuất cách tách credential CI/CD, bảo vệ quyền gán role và invalidation khi membership bị thu hồi.
-6. Hãy quyết định **GO/NO-GO** cho hiện trạng và liệt kê bằng chứng cần có trước khi đổi trạng thái.
-7. Sau khi vá lỗi, lập kế hoạch giám sát drift, rollback an toàn và rà soát quyền định kỳ.
+1. Evaluate each item in groups `LP-POL`, `LP-DATA`, `LP-ADM`, `LP-SVC`, and `LP-REV`: which items definitely **FAIL**? Why?
+2. Write a permission matrix for `viewer`, `editor`, `tenant-admin`, and the export workload, constrained by action, ACL, and tenant.
+3. Design at least six negative tests and two positive tests, mandating BOLA, cross-tenant, role escalation, revocation, policy failure, and worker cases.
+4. For each denied test, specify the evidence that must be checked beyond HTTP status.
+5. Propose how to separate CI/CD credentials, protect role assignment permissions, and handle invalidation on membership revocation.
+6. Make a **GO/NO-GO** decision for the current state and list the evidence required before changing the status.
+7. After fixing the issues, plan drift monitoring, safe rollback, and periodic permission reviews.
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-Hiện trạng phải **NO-GO**: quyền editor thiếu ACL, role assignment cho phép cấp role toàn cục, cache giữ quyền cũ ngoài mốc thu hồi được yêu cầu, CI có đặc quyền cluster-admin quá rộng và test chưa bao phủ các đường phân quyền đã xác thực. Chỉ thay tên role hoặc ẩn chức năng UI không đủ. Cần sửa chính sách theo object/tenant, kiểm soát role đích, có cơ chế cập nhật quyền hiện hành, giới hạn workload IAM và kiểm thử end-to-end cho tất cả entry point, kể cả worker.
+The current state must be **NO-GO**: editor permission lacks ACL enforcement, role assignment allows granting global roles, cache retains stale permissions beyond required revocation bounds, CI has overly broad cluster-admin privileges, and tests do not cover authenticated authorization paths. Simply renaming roles or hiding UI features is insufficient. Must fix policies per object/tenant, control target roles, establish up-to-date permission checking, restrict workload IAM, and test end-to-end across all entry points, including workers.
 
-## 17. Ghi nhớ
+## 17. Remember
 
-**“Đã áp least privilege” là một kết luận nghiệm thu có bằng chứng, không phải một cờ cấu hình.** Để phát hành production, cần chứng minh từng chủ thể chỉ có đúng quyền cần thiết trên đúng action, resource và tenant; các điều kiện ABAC/ACL/SoD được thực thi ở server; quyền có thể thu hồi; lỗi phụ thuộc không làm mở quyền; và mọi đường thực thi đều được kiểm thử.
+**“Least privilege applied” is an evidence-backed acceptance conclusion, not a configuration flag.** To release to production, you must prove each subject has only the permissions needed on the right actions, resources, and tenants; ABAC/ACL/SoD conditions are enforced on the server; permissions can be revoked; dependency failures do not open permissions; and all execution paths are tested.
 
-Một checklist tốt trả lời rõ **ai chịu trách nhiệm, đã kiểm tra gì, trên phiên bản nào, bằng chứng ở đâu và điều gì buộc phải dừng phát hành**. Sau khi lên production, tiếp tục kiểm soát drift, audit và privilege creep để kết quả PASS không mất hiệu lực theo thời gian.
+A good checklist clearly answers **who is accountable, what was tested, on which version, where the evidence is, and what forces a release stop**. After going to production, continue controlling drift, auditing, and privilege creep so that a PASS result does not become invalid over time.

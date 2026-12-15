@@ -1,121 +1,121 @@
-# Metric key lookup: giám sát tra cứu khóa HMAC an toàn và có ý nghĩa
+# Key Lookup Metrics: Safe and Meaningful Monitoring of HMAC Key Resolution
 
-## 1. Bối cảnh: vì sao phải đo key lookup?
+## 1. Context: Why Measure Key Lookup?
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` tập trung vào xác thực HTTP request bằng **HMAC sử dụng shared secret**. Client và server thỏa thuận cách tạo **canonical request** từ method, URI/query, các header và/hoặc body digest; server phải kiểm tra chữ ký, timestamp/nonce chống replay, vòng đời/key rotation, hành vi proxy/gateway và cuối cùng tách **authentication** khỏi **authorization**.
+The `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module focuses on HTTP request authentication using **shared-secret HMAC**. Client and server agree on how to construct a **canonical request** from the method, URI/query, headers, and/or body digest; the server must verify the signature, anti-replay timestamp/nonce, lifecycle/key rotation, proxy/gateway behavior, and finally separate **authentication** from **authorization**.
 
-Một bước quan trọng ở phía verifier là **key lookup**: dùng một key identifier do request cung cấp để tìm metadata/key material ứng viên trong registry, secret store hoặc cache. Sau bước tìm kiếm, verifier còn phải kiểm **key có được phép sử dụng ở thời điểm hiện tại không**, tính/chứng thực HMAC, kiểm freshness và nonce; chỉ khi tất cả hợp lệ mới tạo `Authentication` đã xác thực.
+A critical verifier step is **key lookup**: using a key identifier provided by the request to locate candidate metadata/key material in a registry, secret store, or cache. After lookup, the verifier must also check whether the **key is currently permitted for use**, compute/verify the HMAC, and check freshness and nonces; only when everything passes is an authenticated `Authentication` created.
 
-Nếu key lookup chậm hoặc lỗi, API HMAC có thể tăng latency, trả nhiều `401`/`503` hoặc không thể xác thực request. Nếu key lookup vẫn trả key đã bị thu hồi do cache cũ, hệ thống có thể chấp nhận chữ ký không còn được phép. Vì vậy cần giám sát key lookup **nhưng không được biến hệ thống metrics thành nơi lưu key ID, shared secret hoặc dữ liệu request**.
+If key lookup is slow or failing, HMAC APIs can suffer elevated latency, return numerous `401`/`503` responses, or fail to authenticate requests. If key lookup continues serving a revoked key due to a stale cache, the system may accept disallowed signatures. Therefore, key lookup must be monitored **without turning the metrics system into storage for key IDs, shared secrets, or request payloads**.
 
-Bài thuộc chương **Monitoring**, với đề bài trực tiếp **Metric key lookup**. Sau bài học, người học có thể:
+This lesson belongs to the **Monitoring** chapter, focusing specifically on **Key Lookup Metrics**. After this lesson, learners will be able to:
 
-1. Định nghĩa rõ một lần tra khóa, kết quả lookup và những trạng thái **không** phải kết quả xác thực HMAC.
-2. Thiết kế counter, timer/histogram, cache metric, policy-revision metric với nhãn có cardinality được kiểm soát.
-3. Đo bằng Micrometer trong Spring Boot/Spring Security, gồm cách đo đồng bộ ở Servlet và bất đồng bộ ở WebFlux.
-4. Viết truy vấn PromQL và cảnh báo cho lỗi registry, latency, cache, rotation hoặc key bị revoke nhưng vẫn được chấp nhận.
-5. Phân biệt dấu hiệu lỗi key lookup với chữ ký sai, nonce replay, canonicalization lệch hoặc thiếu quyền.
-6. Kiểm thử instrumentation, giới hạn dữ liệu nhạy cảm và tính đúng đắn khi retry/concurrency.
+1. Clearly define a single key lookup, lookup outcomes, and states that are **not** HMAC authentication outcomes.
+2. Design counters, timers/histograms, cache metrics, and policy-revision metrics with controlled-cardinality labels.
+3. Instrument using Micrometer in Spring Boot/Spring Security, covering both synchronous Servlet and asynchronous WebFlux models.
+4. Write PromQL queries and alerts for registry errors, latency, caching, rotation, or revoked keys still being accepted.
+5. Distinguish key lookup error signals from bad signatures, nonce replays, canonicalization drift, or missing permissions.
+6. Test instrumentation, sensitive-data boundaries, and correctness under retries/concurrency.
 
-> Các tên metric và threshold trong bài là **hợp đồng quan sát minh họa**, không phải tên có sẵn bắt buộc của Spring Security. Micrometer và Prometheus có quy tắc chuyển đổi tên/đơn vị: phải kiểm tra đầu ra thực của registry/actuator ở phiên bản triển khai.
+> Metric names and thresholds in this lesson are an **illustrative observability contract**, not mandatory built-in Spring Security names. Micrometer and Prometheus have name/unit conversion rules: verify actual registry/actuator output on your deployed version.
 
-## 2. Key lookup nằm ở đâu trong authentication pipeline?
+## 2. Where Does Key Lookup Sit in the Authentication Pipeline?
 
 ```mermaid
 flowchart TD
-    A["HTTP request đến SecurityFilterChain/WebFilterChain"] --> B["Parse và validate key ID từ header"]
-    B --> C{"Key ID có format hợp lệ?"}
-    C -- "Không" --> D["Authentication rejected / 401"]
-    C -- "Có" --> E["Key resolver: cache → registry/vault"]
+    A["HTTP request enters SecurityFilterChain/WebFilterChain"] --> B["Parse and validate key ID from header"]
+    B --> C{"Key ID format valid?"}
+    C -- "No" --> D["Authentication rejected / 401"]
+    C -- "Yes" --> E["Key resolver: cache → registry/vault"]
     E --> F{"Lookup outcome"}
     F -- "NOT_FOUND" --> D
-    F -- "ERROR" --> G["Fail closed / 5xx theo policy"]
-    F -- "FOUND" --> H{"Key state, scope, thời gian hiệu lực?"}
-    H -- "Không hợp lệ" --> D
-    H -- "Hợp lệ" --> I["Tái tạo canonical request; kiểm HMAC"]
-    I --> J{"Signature, timestamp, nonce hợp lệ?"}
-    J -- "Không" --> D
-    J -- "Có" --> K["Tạo Authentication đã xác thực"]
-    K --> L{"Có quyền route/resource/tenant?"}
-    L -- "Không" --> M["403 Forbidden"]
-    L -- "Có" --> N["Controller / service"]
+    F -- "ERROR" --> G["Fail closed / 5xx per policy"]
+    F -- "FOUND" --> H{"Key state, scope, validity window?"}
+    H -- "Invalid" --> D
+    H -- "Valid" --> I["Reconstruct canonical request; verify HMAC"]
+    I --> J{"Signature, timestamp, nonce valid?"}
+    J -- "No" --> D
+    J -- "Yes" --> K["Create authenticated Authentication"]
+    K --> L{"Authorized for route/resource/tenant?"}
+    L -- "No" --> M["403 Forbidden"]
+    L -- "Yes" --> N["Controller / service"]
 ```
 
-Các loại trạng thái này cần **được đếm riêng**:
+These state categories must **be counted separately**:
 
-| Thao tác | Kết quả có thể có | Chứng minh được điều gì? |
+| Operation | Possible Outcomes | What Does It Prove? |
 | --- | --- | --- |
-| Parse key ID | `VALID_FORMAT` / `INVALID_FORMAT` | Chỉ chứng minh header có format được chấp nhận |
-| Key lookup | `FOUND` / `NOT_FOUND` / `ERROR` | Có hoặc không có bản ghi metadata ứng viên; chưa có danh tính đã xác thực |
-| Key policy | `ACCEPTABLE` / `REVOKED` / `EXPIRED` / `NOT_ACTIVE` / `SCOPE_DENIED` | Key có được phép dùng để verify request hiện tại không |
-| HMAC signature | `VALID` / `INVALID` | Các thành phần **được ký** có khớp secret/canonical bytes không |
-| Timestamp/nonce | `FRESH` / `REPLAY` / `OUT_OF_WINDOW` / `STORE_ERROR` | Request có thỏa điều kiện chống replay không |
-| Authorization | `GRANTED` / `DENIED` | Client đã xác thực có được phép thao tác không |
+| Parse key ID | `VALID_FORMAT` / `INVALID_FORMAT` | Proves only that the header has an acceptable format |
+| Key lookup | `FOUND` / `NOT_FOUND` / `ERROR` | Candidate metadata record exists or not; no authenticated identity yet |
+| Key policy | `ACCEPTABLE` / `REVOKED` / `EXPIRED` / `NOT_ACTIVE` / `SCOPE_DENIED` | Whether the key is permitted to verify the current request |
+| HMAC signature | `VALID` / `INVALID` | Whether **signed** components match the secret/canonical bytes |
+| Timestamp/nonce | `FRESH` / `REPLAY` / `OUT_OF_WINDOW` / `STORE_ERROR` | Whether the request satisfies anti-replay conditions |
+| Authorization | `GRANTED` / `DENIED` | Whether the authenticated client is permitted to act |
 
-**FOUND không có nghĩa HMAC thành công.** Verifier có thể tìm thấy key nhưng signature sai, key đã revoke, timestamp quá hạn hoặc nonce trùng. Một client có HMAC hợp lệ còn có thể bị từ chối **403** vì thiếu authority. Đừng dùng `key_lookup_found_total` làm tử số cho tỷ lệ authentication success.
+**FOUND does not mean HMAC succeeded.** The verifier may locate the key yet find a bad signature, a revoked key, an expired timestamp, or a duplicate nonce. A client with a valid HMAC can also be denied **`403`** for lacking authority. Never use `key_lookup_found_total` as the numerator for authentication success rate.
 
-### 2.1. Quy tắc an toàn về thông tin trước lookup
+### 2.1. Pre-Lookup Information Safety Rules
 
-`X-Hmac-Key-Id` hoặc `X-Client-Id` trong HTTP request **chưa phải principal đáng tin**. Attacker cũng có thể gửi một key ID tùy ý. Hãy:
+`X-Hmac-Key-Id` or `X-Client-Id` in an HTTP request is **not yet a trusted principal**. Attackers can send arbitrary key IDs. Therefore:
 
-- Giới hạn độ dài, bảng ký tự và số lượng header key ID trước khi gọi registry.
-- Từ chối duplicate/ambiguous security headers theo hợp đồng ký; không âm thầm dùng giá trị đầu tiên.
-- Không log hoặc gắn **candidate key ID** trực tiếp vào metric label, trace span attribute hay request log.
-- Không phân biệt công khai “key không tồn tại” với “key bị revoke” nếu sự khác biệt làm lộ registry; response lỗi xác thực nên đủ chung theo API contract.
-- Cân nhắc rate limit và chi phí lookup trước request có signature sai, tránh cho người ngoài dùng registry như một dịch vụ enumeration/DoS.
+- Enforce length, character set, and header count limits on key IDs before querying the registry.
+- Reject duplicate/ambiguous security headers per the signing contract; never silently pick the first value.
+- Do not log or attach the **candidate key ID** directly to metric labels, trace span attributes, or request logs.
+- Do not publicly distinguish "key not found" from "key revoked" if doing so exposes registry state; authentication error responses should stay generic per the API contract.
+- Consider rate limiting and lookup costs before verifying requests with bad signatures, preventing outsiders from using the registry as an enumeration/DoS vector.
 
-## 3. Định nghĩa chuẩn cho metric key lookup
+## 3. Standard Definitions for Key Lookup Metrics
 
-### 3.1. Một lần lookup được tính như thế nào?
+### 3.1. How Is a Lookup Counted?
 
-Trước khi chọn metric, phải thống nhất đơn vị đo:
+Before picking metrics, agree on the unit of measurement:
 
-**Logical key lookup:** Một lần HMAC verifier yêu cầu resolver tìm một key candidate cho request. Resolver có thể trả ngay từ cache hoặc phải đọc registry. Nếu một request dùng nhiều key candidates theo hợp đồng versioned, có thể có nhiều lookup; cần kiểm đếm theo định nghĩa đã công bố.
+**Logical key lookup:** One request from the HMAC verifier asking the resolver for a candidate key for a request. The resolver may return immediately from cache or call the registry. If a request tries multiple key candidates under a versioned contract, multiple lookups may occur; count per the published definition.
 
-**Physical store lookup:** Một lần gọi thật đến secret store/database/KMS, có thể bao gồm retry, cache miss hoặc fallback. Số physical calls có thể lớn hơn hoặc nhỏ hơn số logical lookup tùy caching/batching.
+**Physical store lookup:** One actual call to the secret store/database/KMS, which may include retries, cache misses, or fallbacks. Physical call count can be higher or lower than logical lookups depending on caching/batching.
 
-**Authentication attempt:** Một lần request đi vào quy trình xác thực HMAC. Nó có thể bị từ chối trước lookup (header malformed) hoặc có nhiều store calls. Không lấy tổng lookup làm mẫu số cho toàn bộ authentication attempts nếu hai loại đơn vị chưa được đối chiếu.
+**Authentication attempt:** One request entering the HMAC authentication pipeline. It may be rejected before lookup (malformed header) or trigger multiple store calls. Do not use total lookups as the denominator for all authentication attempts without reconciling the two units.
 
-Ví dụ, 1.000 HTTP requests có thể gồm 100 request thiếu header, 900 logical lookup, 200 cache miss và 220 physical registry calls do một số retry. Đây là **bốn bộ đếm khác nhau**, không phải sự mâu thuẫn.
+For example, 1,000 HTTP requests might yield 100 missing-header rejections, 900 logical lookups, 200 cache misses, and 220 physical registry calls due to retries. These are **four distinct counters**, not a contradiction.
 
-### 3.2. Bộ metric tối thiểu
+### 3.2. Minimum Metric Suite
 
-| Tên metric logic | Loại | Ý nghĩa | Nhãn nên giới hạn |
+| Logical Metric Name | Type | Meaning | Recommended Bounded Labels |
 | --- | --- | --- | --- |
-| `hmac.key.lookup.attempts` | Counter | Số lần logical lookup có outcome cuối cùng | `outcome=found/not_found/error/cancelled`, `stage=logical` |
-| `hmac.key.lookup.duration` | Timer/Histogram | Thời gian từ bắt đầu tới kết thúc một logical lookup | `outcome`, `stage` (nhãn bounded) |
-| `hmac.key.store.calls` | Counter | Số lần gọi thật đến key registry/secret store | `backend`, `outcome` |
-| `hmac.key.store.duration` | Timer | Độ trễ physical registry call | `backend`, `outcome` |
+| `hmac.key.lookup.attempts` | Counter | Logical lookups reaching a terminal outcome | `outcome=found/not_found/error/cancelled`, `stage=logical` |
+| `hmac.key.lookup.duration` | Timer/Histogram | Time from start to end of a logical lookup | `outcome`, `stage` (bounded labels) |
+| `hmac.key.store.calls` | Counter | Actual calls to key registry/secret store | `backend`, `outcome` |
+| `hmac.key.store.duration` | Timer | Physical registry call latency | `backend`, `outcome` |
 | `hmac.key.cache.accesses` | Counter | Cache hit/miss/negative-hit | `result=hit/miss/negative_hit`, `cache_tier` |
-| `hmac.key.cache.evictions` | Counter | Eviction bởi TTL/size/invalidation | `reason` có allowlist |
-| `hmac.key.state.rejections` | Counter | Lookup đã thấy key nhưng policy không cho dùng | `reason=revoked/expired/not_active/retiring_expired/scope_denied` |
-| `hmac.key.policy.refresh.errors` | Counter | Không tải/áp dụng được key-policy revision | `source` cố định theo cấu hình |
-| `hmac.key.policy.applied.revision` | Gauge | Revision hiện đang được verifier/gateway áp dụng | `component`, `region` low-cardinality |
-| `hmac.key.policy.refresh.age` | Gauge | Số giây kể từ lần áp dụng policy thành công gần nhất | `component`, `region` |
+| `hmac.key.cache.evictions` | Counter | Evictions by TTL/size/invalidation | Allowlisted `reason` |
+| `hmac.key.state.rejections` | Counter | Lookup found key but policy disallows use | `reason=revoked/expired/not_active/retiring_expired/scope_denied` |
+| `hmac.key.policy.refresh.errors` | Counter | Failed to load/apply key-policy revision | Config-fixed `source` |
+| `hmac.key.policy.applied.revision` | Gauge | Revision currently applied by verifier/gateway | Low-cardinality `component`, `region` |
+| `hmac.key.policy.refresh.age` | Gauge | Seconds since last successful policy application | `component`, `region` |
 
-**Đừng gắn tất cả mọi dimension cho mọi metric.** Một histogram có nhiều tổ hợp nhãn, bucket và replica có thể rất tốn tài nguyên. Với route/operation, chỉ thêm các route template đã xác định có số lượng hữu hạn, không thêm raw URI/query.
+**Do not attach every dimension to every metric.** A histogram with many label combinations, buckets, and replicas can consume huge resources. For routes/operations, only add a finite list of defined route templates—never raw URIs/queries.
 
-### 3.3. Ý nghĩa outcome
+### 3.3. Outcome Meanings
 
-| `outcome` | Điều kiện kết thúc | HTTP cuối cùng không nhất thiết là |
+| `outcome` | Terminal Condition | Final HTTP Is NOT Necessarily |
 | --- | --- | --- |
-| `found` | Resolver trả một key metadata/material ứng viên | 200; HMAC/authorization còn có thể thất bại |
-| `not_found` | Registry xác nhận không tìm thấy key candidate | 403; request thường chưa được xác thực, nên thường là 401 |
-| `error` | Không thể lấy kết luận đáng tin do timeout/outage/lỗi hệ thống | 401 cho “invalid signature”; nên fail closed và phân loại hạ tầng |
-| `cancelled` | Reactive subscription bị cancel trước khi hoàn tất kết luận | Không có HTTP status chắc chắn; có thể client disconnect |
+| `found` | Resolver returns candidate key metadata/material | 200; HMAC/authorization can still fail |
+| `not_found` | Registry confirms no candidate key found | 403; request is usually unauthenticated, so typically 401 |
+| `error` | Cannot reach reliable verdict due to timeout/outage/system error | 401 for "invalid signature"; fail closed and classify as infra |
+| `cancelled` | Reactive subscription cancelled before completion | No certain HTTP status; possibly client disconnect |
 
-`error` **không** phải “key bị revoke”: key có thể tìm thấy thành công nhưng bị từ chối bởi key-state policy. Tách hai trường hợp giúp phân biệt sự cố key registry với việc client sử dụng key cũ.
+`error` is **not** "key revoked": a key can be found successfully and then denied by key-state policy. Separating both helps distinguish key registry outages from clients using old keys.
 
-Nếu một hệ thống muốn giảm bớt nhãn, có thể dùng chỉ ba outcome trong synchronous resolver (`found/not_found/error`); reactive cancellation cần định nghĩa riêng. Không tạo label mới bằng cách gọi `exception.getMessage()` hoặc bất kỳ chuỗi nào do request gửi.
+If a system prefers fewer labels, a synchronous resolver can use just three outcomes (`found/not_found/error`); reactive cancellation needs a separate definition. Never create new labels by calling `exception.getMessage()` or using any request-supplied string.
 
-## 4. Cardinality và bí mật: cách chọn nhãn metric
+## 4. Cardinality and Secrets: Choosing Metric Labels
 
-### 4.1. Vì sao không dùng keyId làm tag?
+### 4.1. Why Not Use `keyId` as a Tag?
 
-Đây là đoạn instrumentation **không an toàn**:
+This instrumentation is **unsafe**:
 
 ```java
-// KHÔNG LÀM: keyId lấy trực tiếp từ header do người gọi điều khiển.
+// DO NOT DO THIS: keyId comes directly from a caller-controlled header.
 registry.counter(
     "hmac.key.lookup.attempts",
     "key_id", request.getHeader("X-Hmac-Key-Id"),
@@ -123,56 +123,56 @@ registry.counter(
 ).increment();
 ```
 
-Một attacker có thể gửi hàng trăm nghìn key ID khác nhau, khiến time-series database tạo số lượng series lớn, tiêu tốn CPU/RAM/disk và làm dashboard/alert khó dùng. Ngoài vấn đề cardinality, tên key có thể tiết lộ cấu trúc tenant, client hoặc lịch key rotation.
+An attacker can send hundreds of thousands of distinct key IDs, forcing the time-series database to create massive series counts, exhausting CPU/RAM/disk and crippling dashboards/alerts. Beyond cardinality, key names can leak tenant structures, client names, or rotation schedules.
 
-**Hash key ID không phải cách giải quyết cardinality**: dù được băm, mỗi key ID mới thường vẫn tạo một label value mới. Việc dùng hash không có khóa còn có thể bị dò ngược đối với không gian key ID nhỏ. Nếu thật sự cần đối chiếu key version, dùng **audit event với quyền truy cập hạn chế**, opaque reference được kiểm soát và retention riêng; không nhét từng key vào Prometheus label.
+**Hashing the key ID does not solve cardinality**: even hashed, every new key ID generally creates a new label value. Unkeyed hashes can also be reversed over small key-ID spaces. If key-version correlation is truly needed, use **restricted-access audit events** with controlled opaque references and separate retention; never stuff individual keys into Prometheus labels.
 
-### 4.2. Nhãn nên và không nên dùng
+### 4.2. Labels to Use vs. Avoid
 
-| Nhãn | Có nên dùng? | Giải thích |
+| Label | Should Use? | Explanation |
 | --- | --- | --- |
-| `outcome` | Có | Enum hữu hạn từ server |
-| `stage` | Có nếu thật cần | `logical` / `registry` / `cache` do code cấu hình |
-| `backend` | Có ở quy mô nhỏ | `cache`, `database`, `vault`; không gắn hostname/URL bí mật |
-| `region` | Có nếu danh sách cố định | Hữu ích khi so propagations/revision giữa vùng |
-| `route_template` | Cân nhắc | Chỉ dùng các route đã công bố, không dùng raw path |
-| `key_id` / `secret_ref` | **Không** | Có thể là dữ liệu nhạy cảm, cardinality lớn và do caller điều khiển |
-| `client_id` / `tenant_id` | Tránh mặc định | Cardinality/nhạy cảm; chỉ dùng cohort cố định nếu được review |
-| `nonce` / `signature` / `body_hash` | **Tuyệt đối không** | Dữ liệu xác thực, replay/correlation hoặc payload-derived |
-| `http_request_uri` / `query` | **Không** | Chuỗi tùy ý, dữ liệu nhạy cảm, cardinality không giới hạn |
-| `exception_message` | **Không** | Có thể chứa secret, endpoint, key và input tùy ý |
-| `trace_id` / `request_id` | Không làm label | Mỗi request tạo series mới; dùng tracing/exemplar nếu được kiểm soát |
+| `outcome` | Yes | Server-side finite enum |
+| `stage` | Yes if truly needed | Config-driven `logical` / `registry` / `cache` |
+| `backend` | Yes at small scale | `cache`, `database`, `vault`; no secret hostnames/URLs |
+| `region` | Yes if fixed list | Useful for comparing propagation/revisions across regions |
+| `route_template` | Consider | Published routes only, never raw paths |
+| `key_id` / `secret_ref` | **No** | Potentially sensitive, high cardinality, caller-controlled |
+| `client_id` / `tenant_id` | Avoid by default | Cardinality/sensitivity; only fixed cohorts if reviewed |
+| `nonce` / `signature` / `body_hash` | **Never** | Auth material, replay/correlation, or payload-derived |
+| `http_request_uri` / `query` | **No** | Arbitrary strings, sensitive data, unbounded cardinality |
+| `exception_message` | **No** | Can contain secrets, endpoints, keys, and arbitrary inputs |
+| `trace_id` / `request_id` | Not as labels | New series per request; use tracing/exemplars if controlled |
 
-Tham số `clientId` trong object `Authentication` cũng không tự làm nó phù hợp làm metric label. Principal đã được xác thực có thể dùng trong audit có kiểm soát, nhưng không nên đưa nguyên dạng vào metrics công khai cho toàn bộ đội vận hành.
+Even `clientId` inside an `Authentication` object does not automatically make it suitable as a metric label. Authenticated principals can appear in controlled audits, yet should not be pushed verbatim into public metrics visible to the entire ops team.
 
-### 4.3. Giới hạn quyền truy cập metrics endpoint
+### 4.3. Restricting Access to Metrics Endpoints
 
-`/actuator/prometheus` hoặc endpoint scrape tương đương không phải API public. Giới hạn mạng và quyền truy cập vào endpoint/collector, không đưa secret/key ID vào metric name/help/labels, và không biến việc expose endpoint thành đường đi bypass SecurityFilterChain của API HMAC.
+`/actuator/prometheus` or equivalent scrape endpoints are not public APIs. Restrict network and authorization access to endpoints/collectors, keep secrets/key IDs out of metric names/help/labels, and never let endpoint exposure create a bypass around the HMAC API's `SecurityFilterChain`.
 
-Metrics không phải một kênh chứng thực client. Một kết quả `found` được ghi trong counter không bao giờ được dùng để tạo `Authentication` hoặc cấp `GrantedAuthority`.
+Metrics are not a client authentication channel. A `found` result recorded in a counter must never be used to create an `Authentication` or grant `GrantedAuthority`.
 
-## 5. Micrometer trong Spring MVC: đo lookup đúng phạm vi
+## 5. Micrometer in Spring MVC: Measuring Lookup Within Scope
 
-Micrometer được Spring Boot dùng cho observability. Ví dụ sau đo **một logical lookup đồng bộ**, tương ứng Servlet/Spring MVC, với nhãn được sinh **chỉ từ các giá trị cố định của code**.
+Micrometer powers Spring Boot observability. This example measures **one synchronous logical lookup**, suited to Servlet/Spring MVC, deriving labels **solely from fixed constants in code**.
 
-### 5.1. Hợp đồng key repository
+### 5.1. Key Repository Contract
 
 ```java
 import java.util.Optional;
 
-// Dự án định nghĩa class/interface riêng chứa metadata và material nội bộ.
-// Không override toString() để in shared secret hoặc key material.
+// Project defines its own class/interface holding internal metadata and material.
+// Do not override toString() to print shared secrets or key material.
 interface HmacKeyMaterial {}
 
 interface HmacKeyRepository {
-    // candidateKeyId là input chưa đáng tin: phải validate giới hạn trước đó.
+    // candidateKeyId is untrusted input: validate bounds beforehand.
     Optional<HmacKeyMaterial> findById(String candidateKeyId);
 }
 ```
 
-Repository có thể đọc cache/registry; chỉ caller đã qua validation mới được gọi method này. HmacKeyMaterial ở đây chỉ là một **interface placeholder** cho ví dụ, không phải API của Spring Security. Key material thực tế phải được giữ trong thành phần có quyền truy cập hạn chế và không đưa vào log, exception message hay meter tags.
+The repository may read a cache/registry; only callers passing validation should invoke this method. `HmacKeyMaterial` here is a **placeholder interface** for the example, not a Spring Security API. Real key material must reside in restricted-access components and never enter logs, exception messages, or meter tags.
 
-### 5.2. Instrumented resolver
+### 5.2. Instrumented Resolver
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -220,29 +220,29 @@ public final class MeteredHmacKeyResolver {
 }
 ```
 
-Điểm thiết kế:
+Design notes:
 
-- `Timer.Sample` bắt đầu **trước** khi gọi repository, dừng trong `finally` nên bao gồm cả thời gian tìm thấy, không tìm thấy và lỗi.
-- Biến `outcome` chỉ nhận `error/found/not_found` do code xác lập; không ghi `candidateKeyId`, secret hoặc exception message.
-- Repository ném runtime exception thì `outcome=error`, exception được truyền tiếp cho tầng xử lý lỗi. Verifier **không được fallback “key không thấy” rồi cho qua** khi store lỗi.
-- Đoạn này chỉ đo **lookup**; không bao gồm canonicalization, HMAC CPU, timestamp, nonce store và authorization. Các bước đó cần metric riêng.
-- Nếu repository đã bao gồm cache, timer là độ trễ **resolver tổng thể**. Muốn biết cache và backing store riêng, instrument thêm từng tầng thay vì diễn giải timer này là thời gian database.
+- `Timer.Sample` starts **before** calling the repository and stops in `finally`, capturing found, not-found, and error timings.
+- `outcome` only takes `error/found/not_found` set by code; it never records `candidateKeyId`, secrets, or exception messages.
+- If the repository throws a runtime exception, `outcome=error` and the exception propagates to error handling. The verifier **must not fall back to "key not found" and let requests pass** on store failures.
+- This snippet measures **lookup only**; it excludes canonicalization, HMAC CPU, timestamps, nonce stores, and authorization. Those steps require separate metrics.
+- If the repository embeds caching, the timer reflects **overall resolver** latency. To observe cache and backing store individually, instrument each layer rather than misreading this timer as database latency.
 
-**Điểm cần chú ý:** Để metrics không gây exception ngoài ý muốn làm thay đổi logic xác thực, cần vận hành `MeterRegistry`/exporter đúng cách và có test cho instrumentation. Nếu metrics infrastructure không hoạt động, hệ thống không được chuyển thành “allow” hoặc bỏ qua bước xác minh HMAC.
+**Important note:** To prevent unexpected metrics exceptions from altering authentication logic, operate `MeterRegistry`/exporters cleanly and test instrumentation. If metrics infrastructure breaks, the system must never flip to "allow" or skip HMAC verification.
 
-### 5.3. Tách key-state rejection khỏi lookup outcome
+### 5.3. Separating Key-State Rejection from Lookup Outcome
 
-Sau khi `find(...)` trả material, verifier có thể kiểm metadata:
+After `find(...)` returns material, the verifier can check metadata:
 
 ```java
-// Ví dụ thuật toán, các hàm/key metadata do ứng dụng tự định nghĩa.
+// Algorithmic example; metadata functions/models are application-defined.
 Optional<HmacKeyMaterial> candidate = keyResolver.find(keyId);
 
 if (candidate.isEmpty()) {
     throw new BadCredentialsException("Invalid HMAC credentials");
 }
 
-// keyPolicy là thành phần của ứng dụng đọc metadata tin cậy từ registry.
+// keyPolicy is an application component reading trusted metadata from registry.
 if (keyPolicy.isRevoked(candidate.get())) {
     meters.counter(
         "hmac.key.state.rejections",
@@ -251,34 +251,34 @@ if (keyPolicy.isRevoked(candidate.get())) {
     throw new BadCredentialsException("Invalid HMAC credentials");
 }
 
-// Nếu key chưa bị revoke, tiếp tục kiểm các trạng thái khác,
-// canonical request, HMAC signature, timestamp và nonce.
+// If key is not revoked, continue checking other states,
+// canonical request, HMAC signature, timestamp, and nonce.
 ```
 
-Đoạn này chỉ minh họa **điểm phát metric khi key thật sự bị revoke**: trong chương trình đầy đủ, nhánh `revoked` phải được bao bởi điều kiện kiểm metadata. Không bao giờ tăng counter `revoked` cho mọi key tìm thấy hoặc vì chữ ký không khớp. Phân loại `revoked/expired/retiring_expired/not_active/scope_denied` cần dựa trên policy server chứ không phải header do client tuyên bố.
+This snippet illustrates **where to emit the metric when a key is genuinely revoked**: in a full program, the `revoked` branch sits inside metadata validation. Never increment `revoked` for every found key or for signature mismatches. Classification into `revoked/expired/retiring_expired/not_active/scope_denied` must rely on server policy, not client-asserted headers.
 
-### 5.4. Histogram: phục vụ p95/p99 mà không tạo quá nhiều series
+### 5.4. Histograms: Supporting p95/p99 Without Too Many Series
 
-`Timer` thường xuất số lần đo và tổng duration; để Prometheus có `_bucket` dùng với `histogram_quantile`, phải **bật histogram/SLO buckets** một cách có chủ đích, ví dụ trên timer có số lượng tag hữu hạn:
+`Timer` normally exports sample counts and total duration; to get Prometheus `_bucket` series for `histogram_quantile`, intentionally **enable histogram/SLO buckets** on timers with finite tags:
 
 ```java
 Timer.builder("hmac.key.lookup.duration")
     .description("Duration of a logical HMAC key lookup")
     .tag("stage", "logical")
-    .tag("outcome", "found") // Ví dụ một tổ hợp tag.
+    .tag("outcome", "found") // Example for one tag combination.
     .publishPercentileHistogram()
     .register(meters);
 ```
 
-Trong ứng dụng thật, cấu hình histogram bằng `MeterFilter` hoặc cấu hình Micrometer/Actuator dùng chung để tránh đăng ký cùng meter với histogram settings mâu thuẫn. Histogram làm tăng số series theo bucket × tag combinations × instances; dùng khi có nhu cầu p95/p99 hoặc alert latency thực sự.
+In real applications, configure histograms via `MeterFilter` or shared Micrometer/Actuator config to avoid registering the same meter with conflicting histogram settings. Histograms multiply series by buckets × tag combinations × instances; enable them when p95/p99 queries or latency alerts genuinely need them.
 
-## 6. Spring WebFlux: đo lookup không chặn event loop
+## 6. Spring WebFlux: Measuring Lookups Without Blocking the Event Loop
 
-Spring WebFlux dùng reactive pipeline; `ReactiveSecurityContextHolder` truyền authentication qua **Reactor Context**, không dựa vào `ThreadLocal` để giữ danh tính qua các thread. Key lookup nên dùng reactive driver/client khi có thể.
+Spring WebFlux uses reactive pipelines; `ReactiveSecurityContextHolder` propagates authentication through **Reactor Context**, rather than relying on `ThreadLocal` across threads. Key lookups should use reactive drivers/clients whenever possible.
 
-Nếu resolver gọi một SDK đồng bộ trên Netty event loop, ngay cả code có metric tốt cũng có thể gây latency toàn dịch vụ. Không gọi `block()` trong authentication `WebFilter`. Nếu không thể thay SDK blocking, cô lập bằng scheduler phù hợp, giới hạn concurrency và đo riêng thời gian queue/chờ nếu cần.
+If a resolver calls a synchronous SDK on the Netty event loop, even well-metered code can stall the entire service. Never call `block()` inside an authentication `WebFilter`. When blocking SDKs cannot be replaced yet, isolate them on an appropriate scheduler, cap concurrency, and measure queue/wait times separately if needed.
 
-### 6.1. Instrument Mono theo từng subscription
+### 6.1. Instrumenting `Mono` Per Subscription
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -287,7 +287,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import reactor.core.publisher.Mono;
 
 interface ReactiveHmacKeyRepository {
-    // Mono.empty() nghĩa là không tìm thấy, Mono.error() là lỗi.
+    // Mono.empty() means not found, Mono.error() means error.
     Mono<HmacKeyMaterial> findById(String candidateKeyId);
 }
 
@@ -338,37 +338,37 @@ public final class MeteredReactiveHmacKeyResolver {
 }
 ```
 
-`Mono.defer(...)` khởi tạo `Timer.Sample` **khi có subscription**. `doOnSuccess(null)` thể hiện Mono hoàn tất rỗng, còn `doOnError` là lỗi store. `doFinally` ghi metric một lần trên đường kết thúc, bao gồm **cancel** nếu client disconnect/đường downstream huỷ subscription.
+`Mono.defer(...)` initializes `Timer.Sample` **upon subscription**. `doOnSuccess(null)` captures empty completion, while `doOnError` captures store failures. `doFinally` records metrics once on any termination signal, including **cancel** if the client disconnects or downstream cancels the subscription.
 
-Nếu có `retry(...)` hoặc nhiều subscription, mỗi lần subscription mới có thể tạo **một lần lookup thực tế** và được đếm thêm. Điều đó đúng khi metric được định nghĩa là *per lookup attempt*, nhưng khác với số HTTP requests. Không sử dụng `subscribe()` riêng trong WebFilter chỉ để cập nhật metric và không gọi `block()` để “đợi counter”.
+If `retry(...)` or multiple subscriptions occur, each new subscription triggers **an actual lookup** and increments again. That is accurate when the metric is defined *per lookup attempt*, though it differs from HTTP request counts. Never call standalone `subscribe()` inside a `WebFilter` just to update metrics, and never call `block()` to "wait for a counter."
 
-Nhãn `cancelled` không đồng nghĩa lookup thất bại vì credentials. Khi đo latency và error ratio, có thể phân tích cancellation riêng hoặc sử dụng cửa sổ/nhóm kết quả được định nghĩa rõ.
+The `cancelled` label does not mean lookup failed due to credentials. When measuring latency and error ratios, analyze cancellations separately or use well-defined windows/outcome subsets.
 
-### 6.2. Vì sao không lấy Reactive SecurityContext làm nguồn label?
+### 6.2. Why Not Use Reactive SecurityContext as a Label Source?
 
-Khi lookup diễn ra, request **chưa xác thực** và Reactor Context chưa chắc đã chứa principal đáng tin. Kể cả sau khi verifier tạo `Authentication`, không nên lấy principal/tenant làm tag vì cardinality và privacy. Reactive authentication chỉ dùng để quyết định quyền; metrics nên được phân loại bằng thông tin **hạ tầng và policy cố định**.
+When lookup runs, the request is **not yet authenticated** and Reactor Context holds no trusted principal yet. Even after the verifier constructs `Authentication`, avoid using principal/tenant as tags due to cardinality and privacy. Reactive authentication serves authorization decisions; metrics should classify using **infrastructure and fixed policy metadata**.
 
-## 7. Đo cache hit/miss, negative caching và stale key
+## 7. Measuring Cache Hits/Misses, Negative Caching, and Stale Keys
 
-Key lookup thường có cache tại verifier hoặc gateway. Cache cải thiện độ trễ nhưng có thể kéo dài thời gian một key **REVOKED** vẫn được chấp nhận nếu invalidation không hoạt động.
+Key lookups commonly use caches at the verifier or gateway. Caching improves latency but can extend how long a **`REVOKED`** key remains accepted if invalidation fails.
 
-### 7.1. Bộ metric cache
+### 7.1. Cache Metric Suite
 
-| Metric | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | How to Interpret |
 | --- | --- | --- |
-| `hmac.key.cache.accesses{result="hit"}` | Request được trả từ cache tích cực | Hiệu quả caching; chưa chứng minh key còn hợp lệ |
-| `hmac.key.cache.accesses{result="miss"}` | Phải truy backing store | Nếu tăng đột ngột có thể gây load registry |
-| `hmac.key.cache.accesses{result="negative_hit"}` | Cache trả kết quả “không tồn tại” | Có thể là traffic probing hoặc negative cache còn lưu kết quả cũ |
-| `hmac.key.cache.evictions{reason="ttl"}` | Cache entry hết hạn | Theo dõi TTL/invalidation |
-| `hmac.key.cache.evictions{reason="revocation"}` | Xóa entry theo sự kiện revoke | Chứng tỏ có tín hiệu invalidate, chưa đủ chứng minh mọi node đã cập nhật |
-| `hmac.key.policy.applied.revision` | Revision policy đã áp dụng | Dùng kiểm consistency giữa nodes/gateway |
-| `hmac.key.policy.refresh.age` | Tuổi của lần áp dụng policy gần nhất | Cảnh báo stale policy / mất đồng bộ |
+| `hmac.key.cache.accesses{result="hit"}` | Served from positive cache | Cache efficiency; does not prove key is still valid |
+| `hmac.key.cache.accesses{result="miss"}` | Had to query backing store | Sudden spikes can load the registry |
+| `hmac.key.cache.accesses{result="negative_hit"}` | Cache returned "not found" | May reflect probing traffic or stale negative cache |
+| `hmac.key.cache.evictions{reason="ttl"}` | Cache entry expired | Track TTL/invalidation behavior |
+| `hmac.key.cache.evictions{reason="revocation"}` | Entry removed on revoke event | Shows invalidation signal arrived, not that every node updated |
+| `hmac.key.policy.applied.revision` | Applied policy revision | Check consistency across nodes/gateways |
+| `hmac.key.policy.refresh.age` | Age since last policy application | Alert on stale policies / desynchronization |
 
-Lưu ý phân biệt **cache hit** với **lookup found**: cache có thể chứa negative entry; hoặc cache hit tìm thấy key record nhưng key-state policy vẫn từ chối.
+Be sure to separate **cache hit** from **lookup found**: a cache can store negative entries, or a cache hit can return a key record that key-state policy still rejects.
 
-### 7.2. Cache hit ratio đúng mẫu số
+### 7.2. Cache Hit Ratio with the Right Denominator
 
-Giả sử chỉ có kết quả `hit`, `miss` và `negative_hit`, tỷ lệ positive cache hit có thể được định nghĩa:
+Assuming outcomes are strictly `hit`, `miss`, and `negative_hit`, the positive cache hit ratio is:
 
 ```text
 positive_hit_ratio =
@@ -378,66 +378,66 @@ positive_hit_ratio =
    cache_accesses(result="negative_hit"))
 ```
 
-Hãy ghi rõ **negative_hit** có được tính là hit hay không. Nếu mục đích là giảm call backing store, positive + negative hit đều là các lần không phải gọi store; nếu mục đích là tìm key hợp lệ, cần xem negative hit riêng. Không báo “cache hit 99%” mà không công bố định nghĩa.
+Explicitly document whether **`negative_hit`** counts as a hit. If the goal is reducing backing-store calls, positive + negative hits both avoid store calls; if the goal is resolving valid keys, examine negative hits separately. Never report "99% cache hit" without publishing the definition.
 
-### 7.3. Negative cache và key rotation
+### 7.3. Negative Caching and Key Rotation
 
-Một key vừa được stage/activate có thể từng bị tra khi chưa tồn tại. Nếu backend cache `not_found` quá lâu, client đã đổi sang key mới sẽ liên tục nhận 401 dù registry đã cập nhật. Ngược lại, cache chứa key cũ sau revoke có thể gây chấp nhận không đúng.
+A newly staged/activated key may have been queried before existing. If the backend caches `not_found` for too long, clients switching to the new key suffer persistent 401s even after the registry updates. Conversely, caching an old key past revocation causes false accepts.
 
-Biện pháp:
+Safeguards:
 
-1. Có TTL/invalidations theo key-state policy; không giữ negative cache vô hạn.
-2. Khi activation/revoke, phát revision/invalidation có thể theo dõi, hoặc chọn policy đọc lại registry đủ chặt.
-3. Data plane phải **fail closed** nếu không thể xác định trạng thái key khi chính sách đòi thông tin mới nhất.
-4. Có metric về **revision lag, refresh errors và old-key acceptance sau revoke**; chỉ nhìn cache hit ratio không phát hiện được lỗi bảo mật.
-5. Không dùng reset toàn bộ cache một cách thiếu kiểm soát nếu nó gây “cache stampede” và quá tải key registry.
+1. Enforce TTLs/invalidations aligned with key-state policy; never retain negative caches indefinitely.
+2. On activation/revocation, emit trackable revisions/invalidations, or enforce tight registry re-read policies.
+3. The data plane must **fail closed** if key freshness cannot be verified when policy demands current state.
+4. Instrument **revision lag, refresh errors, and old-key acceptance after revocation**; cache hit ratios alone miss security bugs.
+5. Avoid uncontrolled full-cache flushes that trigger "cache stampedes" and overload the key registry.
 
-## 8. Metric key lookup trong key rotation
+## 8. Key Lookup Metrics During Key Rotation
 
-Key rotation thường có khoảng overlap được định nghĩa giữa key version cũ và mới. Key ID chỉ dùng để chọn secret ứng viên; mỗi version phải có trạng thái, owner/scope, thời điểm hiệu lực và thời hạn chấp nhận rõ.
+Key rotation typically defines an overlap window between old and new key versions. Key IDs only select candidate secrets; each version needs explicit status, owner/scope, effective time, and acceptance deadline.
 
-### 8.1. Các kịch bản cần quan sát
+### 8.1. Scenarios to Observe
 
-| Thời điểm | Tín hiệu quan sát | Có thể diễn giải |
+| Timing | Observed Signal | Possible Interpretation |
 | --- | --- | --- |
-| Trước activation | `not_found`/`not_active` cho key mới trong môi trường test | Client bắt đầu dùng key quá sớm, hoặc registry chưa phát hành |
-| Ngay sau activation | `not_found` tăng trên một vùng | Negative cache cũ hoặc propagation lag |
-| Trong overlap | Cả hai version được verifier chấp nhận theo policy | Thông thường nếu cùng key family/scope và chưa hết hạn |
-| Khi bắt đầu retirement | Traffic client chưa chuyển hết | Cần rollout/nhắc client; không tự gia hạn khi vượt policy |
-| Sau revoke | `revoked` rejection tăng | Client cũ tiếp tục sử dụng key; kết quả đúng nếu verifier từ chối |
-| Sau revoke nhưng vẫn có authn success bằng key cũ | Tín hiệu nghiêm trọng | Cache/policy chưa áp dụng, đường bypass hoặc lỗi triển khai |
-| Registry/secret store error | `outcome="error"` và store latency cao | Hạ tầng lookup gặp vấn đề, không nên quy cho client |
+| Before activation | `not_found`/`not_active` for new key in test env | Client started using new key early, or registry has not published it |
+| Right after activation | `not_found` rises in one region | Stale negative cache or propagation lag |
+| During overlap | Both versions accepted by verifier per policy | Normal if same key family/scope and unexpired |
+| Entering retirement | Client traffic not yet migrated | Needs rollout/client outreach; do not auto-extend past policy |
+| After revocation | `revoked` rejections climb | Old clients still using old key; healthy if verifier rejects |
+| After revocation yet old key still authenticates | Critical signal | Stale cache/policy, bypass path, or deployment bug |
+| Registry/secret store error | `outcome="error"` and high store latency | Lookup infrastructure issue; do not blame clients |
 
-Một lần key lookup `found` cho một key đã revoke **không phải sự cố** nếu key-state policy từ chối sau đó; sự cố là verifier vẫn xác thực thành công bằng key bị revoke. Do đó cần kết hợp:
+A `found` lookup on a revoked key **is not an incident** if key-state policy subsequently rejects it; the incident is when the verifier still authenticates requests using the revoked key. Combine:
 
-- Metric lookup và cache.
-- Metric `hmac.key.state.rejections`.
-- Event key lifecycle/audit với `rotation_id`/`config_revision`.
-- Authentication success/rejection (không chứa raw key ID).
-- Telemetry revision được áp dụng trên verifier/gateway.
+- Lookup and cache metrics.
+- `hmac.key.state.rejections` metrics.
+- Key lifecycle/audit events with `rotation_id`/`config_revision`.
+- Authentication success/rejection metrics (without raw key IDs).
+- Applied policy revision telemetry on verifiers/gateways.
 
-### 8.2. Không đưa raw key ID vào metric để theo dõi rollout
+### 8.2. Do Not Put Raw Key IDs in Metrics to Track Rollouts
 
-Đội vận hành có thể muốn biết key v2/v3 đang được sử dụng bao nhiêu. Chỉ dùng nhãn **version cohort hữu hạn và được kiểm soát từ registry sau khi xác thực**, ví dụ `key_generation=current/retiring` nếu privacy và cardinality được review; không dùng `X-Hmac-Key-Id` do client gửi.
+Operations teams often want to know how much traffic uses v2 vs. v3. Use only a **finite, controlled version cohort from the registry post-authentication**, such as `key_generation=current/retiring` after privacy and cardinality review; never use client-supplied `X-Hmac-Key-Id`.
 
-Với yêu cầu điều tra từng key version cụ thể, ưu tiên **audit stream riêng** có opaque reference, retention và quyền truy cập phù hợp. Không biến Prometheus thành kho nhật ký từng key.
+For investigating specific key versions, rely on a **separate audit stream** with opaque references, retention, and strict access controls. Do not turn Prometheus into a per-key log store.
 
-### 8.3. Proxy/gateway làm thay đổi kết luận, không chỉ lookup
+### 8.3. Proxies/Gateways Change Verdicts, Not Just Lookups
 
-Gateway có thể rewrite path, normalize header hoặc body. Khi lookup `found` nhưng signature không khớp, nguyên nhân có thể là:
+Gateways may rewrite paths, normalize headers, or alter bodies. When lookup is `found` yet signatures fail to match, causes may include:
 
-- Client ký external URI nhưng verifier dùng internal URI.
-- Gateway gộp/loại signed headers.
-- Body được decompress hoặc JSON reserialize.
-- Canonicalization version giữa các bên lệch.
+- Client signed external URI while verifier uses internal URI.
+- Gateway merged or stripped signed headers.
+- Body was decompressed or JSON-reserialized.
+- Canonicalization versions drifted between parties.
 
-Lúc đó metric `key_lookup_found` vẫn bình thường, còn `hmac.authentication.rejected{reason="signature_invalid"}` tăng. Đừng kết luận registry lỗi hoặc rotation thất bại chỉ vì tổng 401 tăng. Cần test vectors ký theo hợp đồng qua proxy thật.
+In that case, `key_lookup_found` remains normal while `hmac.authentication.rejected{reason="signature_invalid"}` spikes. Do not conclude the registry is broken or rotation failed merely because total 401s climbed. Send contract-signed test vectors through the real proxy.
 
-## 9. Prometheus/PromQL: dashboard và cảnh báo theo SLI
+## 9. Prometheus/PromQL: Dashboards and SLI-Based Alerting
 
-Giả sử dùng Prometheus registry và counter Micrometer `hmac.key.lookup.attempts` được xuất thành `hmac_key_lookup_attempts_total`; timer `hmac.key.lookup.duration` được xuất thành `hmac_key_lookup_duration_seconds_count`, `_sum` và khi bật histogram là `_bucket`. Hãy **xác nhận tên thực ở endpoint scrape** trước khi đưa truy vấn vào production.
+Assuming a Prometheus registry exports Micrometer counter `hmac.key.lookup.attempts` as `hmac_key_lookup_attempts_total`, and timer `hmac.key.lookup.duration` as `hmac_key_lookup_duration_seconds_count`, `_sum`, and `_bucket` (when histograms are enabled). **Confirm actual names at the scrape endpoint** before deploying production queries.
 
-### 9.1. Tốc độ lookup theo kết quả
+### 9.1. Lookup Rate by Outcome
 
 ```promql
 sum by (outcome) (
@@ -445,9 +445,9 @@ sum by (outcome) (
 )
 ```
 
-Dashboard hiển thị `found`, `not_found`, `error` và `cancelled` riêng. `not_found` tăng có thể là client dùng key ID cũ, negative-cache issue hoặc probing — không tự kết luận là key registry outage.
+Dashboards display `found`, `not_found`, `error`, and `cancelled` separately. Rising `not_found` may indicate clients using stale key IDs, negative-cache issues, or probing—do not automatically assume a key registry outage.
 
-### 9.2. Error ratio của lookup
+### 9.2. Lookup Error Ratio
 
 ```promql
 sum(increase(hmac_key_lookup_attempts_total{
@@ -460,9 +460,9 @@ clamp_min(
 )
 ```
 
-Đây là tỷ lệ **lỗi hạ tầng lookup**, khác tỷ lệ 401 hoặc `not_found`. Với traffic thấp, một lỗi có thể khiến tỷ lệ cao; nên đi kèm điều kiện lượng mẫu tối thiểu để tránh cảnh báo nhiễu.
+This is the **lookup infrastructure error ratio**, distinct from 401 or `not_found` rates. At low traffic, a single error yields a high ratio; pair with a minimum sample gate to avoid noisy alerts.
 
-Ví dụ điều kiện alert minh họa (ngưỡng phải được hiệu chỉnh theo SLO):
+Illustrative alert condition (thresholds must be tuned to SLOs):
 
 ```promql
 (
@@ -479,11 +479,11 @@ and
 sum(increase(hmac_key_lookup_attempts_total{stage="logical"}[5m])) > 100
 ```
 
-Khi phân vùng theo region/service, tính tử và mẫu số cùng bộ nhãn, không lấy error count của một region chia toàn bộ requests của mọi region. Nên dùng alert `for` phù hợp và kết hợp tình trạng secret store.
+When partitioning by region/service, compute numerator and denominator over identical label sets rather than dividing one region's errors by all regions' requests. Use an appropriate `for` clause and correlate with secret store health.
 
-### 9.3. Latency p95
+### 9.3. p95 Latency
 
-Chỉ dùng được khi timer đã bật Prometheus histogram buckets:
+Valid only when Prometheus histogram buckets are enabled on the timer:
 
 ```promql
 histogram_quantile(
@@ -494,13 +494,13 @@ histogram_quantile(
 )
 ```
 
-Đơn vị của metric Prometheus timer thường là **giây**. Đừng nhập ngưỡng millisecond trực tiếp cho giá trị bằng giây; ví dụ 0,050 tương ứng 50 ms. P95 tại tổng cụm là lượng đo đã gộp theo bucket, **không phải trung bình của p95 từng instance**.
+Prometheus timer units are typically **seconds**. Never enter millisecond thresholds against second values; e.g., `0.050` represents 50 ms. Cluster-wide p95 aggregates across buckets, **never averaging per-instance p95s**.
 
-Nếu lookup có phân phối hai đỉnh do cache hit rất nhanh và miss rất chậm, cần xem histogram/timer của **physical store call** và cache miss riêng, không chỉ một p95 logical tổng thể.
+If lookups exhibit a bimodal distribution from fast cache hits and slow misses, inspect histograms/timers for **physical store calls** and cache misses separately rather than relying solely on overall logical p95.
 
-### 9.4. Cache hit ratio
+### 9.4. Cache Hit Ratio
 
-Với metrics `hmac_key_cache_accesses_total` và các giá trị `result` cố định:
+With `hmac_key_cache_accesses_total` and fixed `result` values:
 
 ```promql
 sum(rate(hmac_key_cache_accesses_total{result="hit"}[5m]))
@@ -511,64 +511,64 @@ clamp_min(
 )
 ```
 
-Truy vấn này đo **positive-hit fraction** nếu `result` chỉ gồm hit/miss/negative_hit và counter chỉ tăng một lần trên một cache access. Nếu cache có nhiều tier, chọn tier cần đo thay vì cộng nhiều lần cùng request từ L1 và L2.
+This measures the **positive-hit fraction** provided `result` only contains `hit`/`miss`/`negative_hit` and increments once per cache access. With multi-tier caches, pick the target tier rather than summing L1 and L2 counts for the same request.
 
-### 9.5. Một dashboard hữu ích nên có gì?
+### 9.5. What Should a Useful Dashboard Include?
 
-| Panel | Giá trị vận hành |
+| Panel | Operational Value |
 | --- | --- |
-| Key lookup QPS theo outcome | Nhận biết khối lượng và sự thay đổi hành vi client |
-| Lookup error ratio + dependency health | Phát hiện key registry/secret store outage |
-| Logical lookup p50/p95/p99 | Phát hiện slowdown ảnh hưởng xác thực |
-| Physical store p95, timeouts, retries | Tìm nguyên nhân nằm ở registry/vault |
-| Cache hit/miss/eviction/negative-hit | Hiểu hiệu suất và rủi ro stale cache |
-| Key-policy applied revision + age | Phát hiện node/gateway cập nhật chậm khi rotation |
-| Authentication 401 theo reason, authz 403 riêng | Phân biệt lỗi xác thực và thiếu quyền |
-| Rotation audit timeline | Đối chiếu deploy, activation, revoke với biến động metric |
+| Key lookup QPS by outcome | Reveals volume and client behavior shifts |
+| Lookup error ratio + dependency health | Detects key registry/secret store outages |
+| Logical lookup p50/p95/p99 | Spots slowdowns impacting authentication |
+| Physical store p95, timeouts, retries | Isolates latency inside registry/vault |
+| Cache hit/miss/eviction/negative-hit | Tracks efficiency and stale-cache risks |
+| Key-policy applied revision + age | Detects nodes/gateways lagging during rotation |
+| Authn 401 by reason, authz 403 separately | Distinguishes auth errors from missing permissions |
+| Rotation audit timeline | Correlates deploys, activations, and revocations with metrics |
 
-## 10. Alert playbook: phát hiện và xử lý đúng nguyên nhân
+## 10. Alert Playbook: Detecting and Resolving Root Causes
 
-### 10.1. Key lookup errors tăng
+### 10.1. Rising Key Lookup Errors
 
-**Tín hiệu:** `outcome=error` và latency store tăng; có thể kèm HTTP 5xx. Kiểm dependency saturation, DNS/TLS, pool connection, circuit breaker, retry storm và lỗi secret store.
+**Signal:** `outcome=error` and store latency rise; possibly accompanied by HTTP 5xx. Inspect dependency saturation, DNS/TLS, connection pools, circuit breakers, retry storms, and secret store errors.
 
-**Hành động:** Bảo đảm verifier **fail closed**, không biến store outage thành `Optional.empty()` rồi gắn nhãn `not_found`, và không tắt kiểm chữ ký để giữ availability. Giảm retry đồng loạt, cô lập vùng lỗi và kiểm điều kiện hồi phục trước khi mở lại traffic.
+**Action:** Ensure the verifier **fails closed**, never converts store outages into `Optional.empty()` labeled `not_found`, and never disables signature checks to preserve availability. Throttle synchronized retries, isolate failing regions, and verify recovery before reopening traffic.
 
-### 10.2. Not found tăng ngay sau rotation
+### 10.2. Rising `not_found` Right After Rotation
 
-**Tín hiệu:** `not_found` hoặc `negative_hit` tăng ở một region, trong khi registry có key mới ACTIVE.
+**Signal:** `not_found` or `negative_hit` jumps in one region while the registry holds an `ACTIVE` new key.
 
-**Hành động:** Kiểm distribution/activation revision, negative cache TTL, key ID mapping và gateway/edge có forward đúng header hay không. Xác minh bằng test fixture với secret giả; không dump raw key ID và signature vào metrics/log.
+**Action:** Check distribution/activation revisions, negative cache TTLs, key ID mappings, and whether gateways/edges forward headers accurately. Verify using test fixtures with dummy secrets; never dump raw key IDs and signatures into metrics/logs.
 
-### 10.3. Rejected key state tăng sau revoke
+### 10.3. Rising Key-State Rejections After Revocation
 
-**Tín hiệu:** `hmac.key.state.rejections{reason="revoked"}` hoặc `retiring_expired` tăng; authn 401 tăng.
+**Signal:** `hmac.key.state.rejections{reason="revoked"}` or `retiring_expired` climbs; authn 401s climb.
 
-**Hành động:** Đối chiếu thời điểm key transition với lịch rollout client; nếu request thực sự dùng key cũ sau deadline, đây là từ chối **đúng**. Không vội nới cửa sổ chấp nhận vì loạt 401, đặc biệt khi revoke do nghi compromise.
+**Action:** Compare key transition timing against client rollout schedules; if requests genuinely use the old key past deadline, those rejections are **correct**. Resist extending acceptance windows just to silence 401s, especially when revoking due to suspected compromise.
 
-### 10.4. Key bị revoke vẫn có request xác thực thành công
+### 10.4. Revoked Key Still Authenticating Requests
 
-**Tín hiệu:** Authentication success từ key version đã revoke theo dữ liệu tin cậy, revision của node cũ hơn control plane.
+**Signal:** Authentication successes from a key version marked revoked in trusted truth, with node revisions lagging the control plane.
 
-**Hành động:** Ưu tiên như một sự cố bảo mật; kiểm stale cache và policy propagation, key registry truth, các gateway tự xác minh HMAC, đường truy cập bypass, clock/effective time và hiệu lực của cơ chế revoke. Metric lookup `found` tự nó **không chứng minh** đã có authn success bằng key cấm.
+**Action:** Treat as a high-priority security incident; inspect stale caches and policy propagation, key registry truth, gateways performing their own HMAC verification, bypass paths, clock/effective times, and revocation enforcement. A `found` lookup metric alone **does not prove** prohibited keys succeeded in authentication.
 
-### 10.5. Lookup bình thường nhưng 401 tăng
+### 10.5. Lookups Normal Yet 401s Climb
 
-**Tín hiệu:** `found` ổn định, store latency thấp, signature/timestamp/nonce rejection tăng.
+**Signal:** `found` steady, store latency low, signature/timestamp/nonce rejections rising.
 
-**Hành động:** Kiểm canonical request giữa client/gateway/backend, clock skew, duplicate headers, raw body digest, nonce store và phiên bản giao thức. Đừng thay key hoặc bật debug log secret chỉ vì lookup metrics không giải thích được 401.
+**Action:** Inspect canonical requests across client/gateway/backend, clock skew, duplicate headers, raw body digests, nonce stores, and protocol versions. Never rotate keys or enable debug secret logging simply because lookup metrics do not explain 401s.
 
-### 10.6. HMAC thành công nhưng 403 tăng
+### 10.6. HMAC Succeeds Yet 403s Climb
 
-**Tín hiệu:** Authentication success vẫn cao, authorization denial tăng.
+**Signal:** Authentication successes remain high while authorization denials climb.
 
-**Hành động:** Kiểm thay đổi authorities, tenant scopes, policy deploy và mapping client→role. Đây không phải `key lookup error`. Một key đang ACTIVE và chữ ký hợp lệ **không** tự cấp quyền tạo/xóa resource.
+**Action:** Inspect authority changes, tenant scopes, policy deploys, and client→role mappings. This is not a `key lookup error`. An `ACTIVE` key and valid signature **do not** automatically grant resource creation/deletion rights.
 
-## 11. Kiểm thử instrumentation và dữ liệu riêng tư
+## 11. Testing Instrumentation and Data Privacy
 
-### 11.1. Unit test với SimpleMeterRegistry
+### 11.1. Unit Testing with `SimpleMeterRegistry`
 
-Ví dụ dưới đây dựa trên `MeteredHmacKeyResolver` ở mục 5 và các interface giả đã khai báo:
+Example based on `MeteredHmacKeyResolver` in Section 5 and declared placeholder interfaces:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -616,66 +616,66 @@ class MeteredHmacKeyResolverTest {
 }
 ```
 
-Test này xác nhận counter/labels trong một resolver giả, **không** chứng minh HMAC signature đúng. Test integration phải kiểm verifier dùng key material thật từ fixture, tính HMAC trên canonical request và áp nonce/key-state policy.
+This test verifies counters/labels on a stubbed resolver and **does not** prove HMAC signature correctness. Integration tests must verify the verifier uses real key material from fixtures, computes HMAC over canonical requests, and enforces nonce/key-state policies.
 
-### 11.2. Ma trận kiểm thử metric
+### 11.2. Metric Test Matrix
 
-| Tình huống | Metric lookup | Metric liên quan | Kỳ vọng bảo mật |
+| Scenario | Lookup Metric | Related Metrics | Security Expectation |
 | --- | --- | --- | --- |
-| Key tìm thấy, chữ ký hợp lệ | `found +1` | Authn success, authorization tùy quyền | Chỉ xác thực khi mọi điều kiện qua |
-| Key không tồn tại | `not_found +1` | Authn rejected | Không gắn principal từ key ID tự khai báo |
-| Key ID sai format | Không gọi lookup nếu chặn từ parser | Header-validation rejection | Không tạo series theo input |
-| Key tìm thấy nhưng đã revoke | `found +1` | `state_rejections{revoked} +1` | Không cho key bị revoke xác thực |
-| Key đang RETIRING nhưng quá deadline | `found +1` | `retiring_expired +1` | Từ chối ngoài overlap |
-| Signature sai nhưng key tìm thấy | `found +1` | `signature_invalid +1` | Không tạo Authentication |
-| Timestamp quá hạn/nonce replay | Lookup tùy thứ tự verifier | Timestamp/replay rejection | 401, không authn success |
-| Registry timeout/network error | `error +1`, timer kết thúc | Dependency error/5xx | Fail closed |
-| Reactive publisher bị cancel | `cancelled +1` | HTTP client disconnect | Không tự coi là 401 |
-| Cache hit | `found` hoặc `not_found` theo result | `cache hit/negative_hit` | Cache không bypass key-state check |
-| Cache miss với retry store | Một logical lookup | Nhiều physical calls | Không nhầm attempt và HTTP request |
-| Activation key mới | `found` theo policy mới | Policy revision, audit activation | Client dùng key mới khi hợp lệ |
-| Revoke key cũ trên 2 instance | Lookup có thể `found` | Revision/applied và state rejection | Cả hai node từ chối key cũ |
-| Proxy đổi URI/header đã ký | Lookup có thể `found` | Signature rejection | Không tự sửa key để bỏ qua mismatch |
-| HMAC hợp lệ nhưng thiếu authority | Lookup `found` | Authn success + authz denied | 403, không ghi lookup error |
-| Thử hàng nghìn key ID khác nhau | `not_found` tăng, số label vẫn hữu hạn | Rate limit/security alert | Không bùng cardinality |
+| Key found, valid signature | `found +1` | Authn success, authorization per permissions | Authenticates only when all checks pass |
+| Key does not exist | `not_found +1` | Authn rejected | Never attach principal from self-claimed key ID |
+| Malformed key ID | Lookup skipped if blocked by parser | Header-validation rejection | No series created from input |
+| Key found but revoked | `found +1` | `state_rejections{revoked} +1` | Revoked key cannot authenticate |
+| Key `RETIRING` past deadline | `found +1` | `retiring_expired +1` | Rejected outside overlap |
+| Wrong signature, key found | `found +1` | `signature_invalid +1` | No `Authentication` created |
+| Expired timestamp / nonce replay | Lookup per verifier order | Timestamp/replay rejection | 401, no authn success |
+| Registry timeout/network error | `error +1`, timer finishes | Dependency error/5xx | Fail closed |
+| Reactive publisher cancelled | `cancelled +1` | HTTP client disconnect | Not treated automatically as 401 |
+| Cache hit | `found` or `not_found` per result | `cache hit/negative_hit` | Cache never bypasses key-state checks |
+| Cache miss with store retries | One logical lookup | Multiple physical calls | Do not confuse attempts with HTTP requests |
+| New key activation | `found` under new policy | Policy revision, activation audit | Clients use new key when eligible |
+| Old key revoked across 2 instances | Lookup may be `found` | Revision/applied and state rejection | Both nodes reject old key |
+| Proxy alters signed URI/header | Lookup may be `found` | Signature rejection | Never auto-adjust keys to ignore mismatches |
+| Valid HMAC lacking authority | Lookup `found` | Authn success + authz denied | 403, not recorded as lookup error |
+| Thousands of distinct key IDs tried | `not_found` climbs, labels stay finite | Rate limit/security alert | Zero cardinality explosion |
 
-### 11.3. Test histogram, Prometheus và cardinality
+### 11.3. Testing Histograms, Prometheus, and Cardinality
 
-Ngoài `SimpleMeterRegistry`, cần có test môi trường thật với Prometheus registry:
+Beyond `SimpleMeterRegistry`, run realistic environment tests with a Prometheus registry:
 
-1. Khởi tạo hàng nghìn candidate key IDs khác nhau và xác nhận **số lượng time series không tăng theo key ID**; chỉ các nhãn thuộc allowlist được xuất.
-2. Kiểm `hmac_key_lookup_attempts_total`, `hmac_key_lookup_duration_seconds_count`/`_sum` và `_bucket` (khi đã bật histogram) xuất đúng tên/đơn vị.
-3. Gây lỗi store và xác nhận `outcome=error`, timer vẫn ghi; không biến lỗi store thành `not_found`.
-4. Kiểm việc retry store tạo đúng **số physical calls** và một logical outcome cuối theo instrumentation đã quy định.
-5. Gửi reactive cancellation và bảo đảm `doFinally` ghi đúng một lần per subscription.
-6. Kiểm disabled/exporter-down không làm cho verifier cho qua signature hoặc làm lộ secret.
-7. Kiểm metric labels, HELP strings, exemplars, exception logs và trace attributes không chứa `SECRET_SENTINEL_DO_NOT_EXPORT`, `KEY_ID_SENTINEL`, nonce hoặc raw body.
+1. Send thousands of distinct candidate key IDs and verify **time-series counts do not grow with key IDs**; only allowlisted labels are exported.
+2. Verify `hmac_key_lookup_attempts_total`, `hmac_key_lookup_duration_seconds_count`/`_sum`, and `_bucket` (if enabled) export with expected names and units.
+3. Inject store failures and confirm `outcome=error` with recorded timers; never convert store failures into `not_found`.
+4. Verify store retries produce the right **physical call count** and one terminal logical outcome per instrumentation rules.
+5. Trigger reactive cancellation and confirm `doFinally` records once per subscription.
+6. Verify disabled/down exporters never cause the verifier to accept signatures or leak secrets.
+7. Verify metric labels, HELP strings, exemplars, exception logs, and trace attributes never contain `SECRET_SENTINEL_DO_NOT_EXPORT`, `KEY_ID_SENTINEL`, nonces, or raw bodies.
 
-### 11.4. Kiểm thử end-to-end với Spring Security
+### 11.4. End-to-End Testing with Spring Security
 
-Với Servlet dùng `MockMvc`, WebFlux dùng `WebTestClient`, nên dựng HMAC test vector có fixed secret giả, timestamp kiểm soát, nonce store kiểm thử và quyền rõ ràng. Gửi request ký chính xác qua filter chain rồi assert:
+Use `MockMvc` for Servlet and `WebTestClient` for WebFlux, constructing HMAC test vectors with fixed dummy secrets, controlled timestamps, test nonce stores, and explicit permissions. Send properly signed requests through the filter chain and assert:
 
-- Key lookup `found`, verifier signature/timestamp/nonce PASS, principal đúng và `hasAuthority(...)` hoạt động.
-- Signature sai, key hết hạn hoặc nonce lặp trả lỗi xác thực (thường 401); **không** ghi authn success.
-- HMAC đúng nhưng thiếu quyền trả **403**, không tăng `outcome=error` của lookup.
-- Key registry outage trả lỗi fail-closed theo policy; không được thay bằng `permitAll()` hoặc tạo Authentication giả.
-- Cùng request đi qua gateway có thể đổi path, header hoặc body; test tách lỗi canonicalization khỏi key lookup.
+- Key lookup `found`, verifier signature/timestamp/nonce PASS, right principal, and `hasAuthority(...)` works.
+- Bad signatures, expired keys, or duplicate nonces return authentication errors (typically 401); **never** record authn success.
+- Valid HMAC lacking permission returns **403** without incrementing lookup `outcome=error`.
+- Key registry outages fail closed per policy; never substitute `permitAll()` or forge an `Authentication`.
+- Requests traversing a gateway that may alter paths, headers, or bodies; tests separate canonicalization faults from key lookup.
 
-Không chỉ dùng `@WithMockUser` vì nó có thể dựng authentication test mà không qua key lookup hoặc HMAC verifier.
+Do not rely solely on `@WithMockUser`, as it constructs test authentication bypassing key lookup and the HMAC verifier.
 
-## 12. Quy trình triển khai và checklist vận hành
+## 12. Implementation Workflow and Operational Checklist
 
-1. **Chốt phạm vi metric:** Một logical lookup, một physical store call và một authentication attempt là ba đơn vị khác nhau.
-2. **Định nghĩa outcome hữu hạn:** `found`, `not_found`, `error` và `cancelled` nếu reactive; đừng biến status key/replay/authority thành lookup outcome mơ hồ.
-3. **Giới hạn input trước lookup:** Key ID/header format, độ dài, duplicate values và rate limit; không gọi registry với input vô hạn.
-4. **Instrument ranh giới resolver:** Counter + timer cho từng lookup, thể hiện lỗi trong `finally`/`doFinally`; không catch rồi nuốt lỗi store.
-5. **Instrument cache/store riêng:** Hit/miss/negative-hit, store latency, timeout, retry, evictions và chính sách invalidation.
-6. **Không dùng nhãn nhạy cảm hoặc không giới hạn:** Không key ID, secret, client ID do request khai báo, nonce, signature, raw URI/query/body, exception message.
-7. **Đo key-state và propagation:** Revoke/expire/retiring policy, revision/age tại verifier và gateway; nhất là trong rotation hoặc emergency revoke.
-8. **Tách authentication và authorization:** Lookup `found` không chứng minh HMAC hợp lệ; HMAC hợp lệ chưa bảo đảm client có quyền resource/tenant.
-9. **Bật histogram có cân nhắc:** Kiểm đơn vị, label cardinality, memory của bucket và truy vấn p95/p99; hiệu chỉnh ngưỡng theo SLO.
-10. **Bảo vệ kênh metrics:** Giới hạn truy cập scrape endpoint, telemetry pipeline, retention và sự an toàn của trace/log liên quan.
-11. **Kiểm thử từ unit đến gateway:** Từ `SimpleMeterRegistry` đến Prometheus và HTTP integration, gồm replay, cache cũ, rotation, proxy rewrite, lỗi registry và concurrent load.
-12. **Xây alert gắn với playbook:** Error ratio cao khác not_found cao; 401 do HMAC sai khác 403 do thiếu quyền; kiểm rollout revision trước khi đổi key thêm lần nữa.
+1. **Lock metric scope:** A logical lookup, physical store call, and authentication attempt are three distinct units.
+2. **Define finite outcomes:** `found`, `not_found`, `error`, and `cancelled` if reactive; never fold key status/replay/authority into ambiguous lookup outcomes.
+3. **Bound inputs before lookup:** Validate key ID/header format, length, duplicate values, and rate limits; never query the registry with unbounded inputs.
+4. **Instrument the resolver boundary:** Counter + timer per lookup, capturing errors in `finally`/`doFinally`; never catch and swallow store errors.
+5. **Instrument cache/store separately:** Hits/misses/negative-hits, store latency, timeouts, retries, evictions, and invalidation policies.
+6. **Exclude sensitive or unbounded labels:** No key IDs, secrets, request-claimed client IDs, nonces, signatures, raw URIs/queries/bodies, or exception messages.
+7. **Track key state and propagation:** Revoked/expired/retiring policies, applied revisions/age at verifiers and gateways—especially during rotation or emergency revocation.
+8. **Separate authentication and authorization:** A `found` lookup does not prove a valid HMAC; a valid HMAC does not guarantee resource/tenant access.
+9. **Enable histograms deliberately:** Verify units, label cardinality, bucket memory, and p95/p99 queries; calibrate thresholds to SLOs.
+10. **Protect metrics channels:** Restrict access to scrape endpoints, telemetry pipelines, retention, and related traces/logs.
+11. **Test from unit to gateway:** From `SimpleMeterRegistry` to Prometheus and HTTP integration, covering replays, stale caches, rotation, proxy rewrites, registry errors, and concurrent load.
+12. **Pair alerts with playbooks:** High error ratios differ from high `not_found`; 401s from bad HMACs differ from 403s from missing permissions; verify rollout revisions before rotating keys yet again.
 
-**Điểm cần nhớ:** **Metric key lookup** đo **khả năng tìm và lấy key ứng viên**, chứ không chứng minh một request đã được xác thực hoặc được cấp quyền. Một hệ thống HMAC an toàn phải đo được tốc độ, latency, cache và lỗi key registry mà không lộ key ID/shared secret; đồng thời liên hệ các tín hiệu đó với key rotation, trạng thái revoke, canonical request, timestamp/nonce và authorization. Chỉ khi hiểu rõ ranh giới từng phép đo, dashboard và alert mới phản ánh đúng rủi ro bảo mật thay vì tạo nhiễu vận hành.
+**Key takeaway:** **Key lookup metrics** measure the **ability to find and retrieve candidate keys**, not whether a request was authenticated or authorized. A secure HMAC system measures lookup rates, latencies, caching, and registry errors without leaking key IDs or shared secrets, while correlating those signals with key rotation, revocation states, canonical requests, timestamps/nonces, and authorization. Only when each measurement boundary is clearly understood do dashboards and alerts reflect real security risk rather than operational noise.

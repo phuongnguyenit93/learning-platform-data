@@ -1,158 +1,158 @@
-# Chữ ký số, mã xác thực thông điệp và mã hóa bảo vệ những gì?
+# What Do Digital Signatures, Message Authentication Codes, and Encryption Protect?
 
-Trong **Security – JSON Web Token (JWT)**, việc một token được **ký**, được **kiểm tra MAC** hoặc được **mã hóa** quyết định những loại rủi ro mà token có thể chống lại. Ba cơ chế này thường được nhắc cùng nhau nhưng không thể thay thế nhau: chữ ký số và mã xác thực thông điệp chủ yếu chứng minh **tính toàn vẹn và nguồn gốc theo một quan hệ tin cậy**, còn mã hóa chủ yếu bảo vệ **tính bí mật**. Một số cách mã hóa hiện đại đồng thời bảo vệ tính toàn vẹn, nhưng bản thân việc giải mã thành công không luôn chứng minh ai là người gửi.
+In **Security – JSON Web Token (JWT)**, whether a token is **signed**, **MAC-verified**, or **encrypted** determines which types of risks the token can defend against. These three mechanisms are frequently mentioned together, yet they cannot replace one another: digital signatures and message authentication codes primarily prove **integrity and origin under a trust relationship**, whereas encryption primarily protects **confidentiality**. Some modern encryption schemes simultaneously protect integrity, but successful decryption alone does not always prove who the sender is.
 
-Bài học thuộc chương **Nền tảng tin cậy**, trình bày các khái niệm bảo mật áp dụng cho JWT, API và hệ thống phân tán nói chung, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson belongs to the **Trust Fundamentals** chapter, presenting security concepts applicable to JWT, APIs, and distributed systems in general, independent of programming language or framework.
 
-## 1. Trước hết, xác định thuộc tính cần bảo vệ
+## 1. First, Identify the Property That Needs Protection
 
-| Thuộc tính | Câu hỏi đặt ra | Rủi ro điển hình |
+| Property | Question Raised | Typical Risk |
 | --- | --- | --- |
-| **Toàn vẹn dữ liệu (integrity)** | Dữ liệu có bị sửa đổi trái phép so với nội dung được bảo vệ không? | Kẻ tấn công đổi claim quyền từ đọc thành ghi |
-| **Xác thực nguồn gốc (origin authentication)** | Dữ liệu có được tạo/phát hành bởi một bên nắm khóa tin cậy không? | Kẻ lạ tự tạo token rồi tự xưng là hệ thống định danh |
-| **Bí mật (confidentiality)** | Bên không có quyền có đọc được nội dung hay không? | Người có token nhìn thấy email, thông tin cá nhân hoặc dữ liệu nghiệp vụ trong payload |
-| **Chống phát lại (replay resistance)** | Thông điệp từng hợp lệ có bị dùng lại trái phép không? | Kẻ trộm dùng lại bearer token chưa hết hạn |
-| **Phân quyền (authorization)** | Chủ thể được phép làm gì trên tài nguyên cụ thể? | Token hợp lệ của Alice được dùng để xem hóa đơn của Bob |
+| **Data integrity** | Has the data been modified without authorization relative to the protected content? | An attacker changes a permission claim from read to write |
+| **Origin authentication** | Was the data created/issued by a party holding a trusted key? | An outsider crafts a token and claims to be the identity system |
+| **Confidentiality** | Can an unauthorized party read the content? | Anyone holding the token sees email, personal info, or business data in the payload |
+| **Replay resistance** | Can a previously valid message be reused without authorization? | A thief reuses an unexpired bearer token |
+| **Authorization** | What is the principal permitted to do on a specific resource? | Alice's valid token is used to view Bob's invoice |
 
-Chữ ký, MAC và mã hóa chỉ giải quyết những thuộc tính nhất định trong bảng. Chúng **không tự động** quyết định quyền truy cập, thời hạn hiệu lực, đối tượng nhận token, hay việc người gửi hiện tại có thật sự là chủ thể trong token.
+Signatures, MACs, and encryption address only specific properties in the table. They do **not automatically** determine access permissions, validity periods, token recipients, or whether the current sender is truly the subject named in the token.
 
-### Bảng đối chiếu nhanh
+### Quick Comparison Table
 
-| Cơ chế | Toàn vẹn | Xác thực nguồn gốc | Bí mật | Ai xác minh hoặc đọc được? |
+| Mechanism | Integrity | Origin Authentication | Confidentiality | Who Can Verify or Read? |
 | --- | --- | --- | --- | --- |
-| **Chữ ký số** | Có, nếu kiểm chứng thành công | Có, với điều kiện khóa công khai được gắn đúng bên ký đáng tin | **Không** | Bất kỳ ai có khóa công khai phù hợp có thể kiểm chứng |
-| **MAC**, ví dụ HMAC | Có, nếu đối chiếu MAC thành công | Có, trong **nhóm bên giữ cùng khóa bí mật**; không phân biệt được thành viên nào đã tạo MAC | **Không** | Chỉ bên biết khóa bí mật dùng chung mới kiểm tra được |
-| **Mã hóa không xác thực** | Không được bảo đảm | Không được bảo đảm | Có, nếu thuật toán, khóa và cách sử dụng an toàn | Bên giữ khóa giải mã phù hợp có thể đọc |
-| **Mã hóa có xác thực (AEAD)** | Có, cho ciphertext và associated data được xác thực | Chứng minh bên tạo được thông điệp hợp lệ biết/kiểm soát khóa thích hợp; **không luôn xác định danh tính người gửi** | Có | Bên có khóa giải mã hợp lệ có thể đọc và kiểm tra |
+| **Digital signature** | Yes, if verification succeeds | Yes, provided the public key is properly bound to a trusted signer | **No** | Anyone with the appropriate public key can verify |
+| **MAC**, e.g. HMAC | Yes, if MAC comparison succeeds | Yes, within the **group holding the same secret key**; cannot distinguish which member created the MAC | **No** | Only parties knowing the shared secret key can verify |
+| **Unauthenticated encryption** | Not guaranteed | Not guaranteed | Yes, if algorithm, key, and usage are secure | Parties holding the appropriate decryption key can read |
+| **Authenticated encryption (AEAD)** | Yes, for ciphertext and authenticated associated data | Proves the creator of a valid message knows/controls the appropriate key; **does not always identify the sender** | Yes | Parties with the valid decryption key can read and verify |
 
-Lưu ý: “có” trong bảng giả định thuật toán an toàn, khóa không bị lộ và việc xác minh được thực hiện đúng. Không phải mọi phép biến đổi tên là “mã hóa” đều tạo ra sự bảo vệ tương đương.
+Note: "Yes" in the table assumes a secure algorithm, uncompromised keys, and proper verification. Not every transformation named "encryption" provides equivalent protection.
 
-## 2. Chữ ký số: bảo vệ tính toàn vẹn và nguồn phát hành có thể kiểm chứng
+## 2. Digital Signatures: Protecting Integrity and Verifiable Issuing Origin
 
-### 2.1. Cách hoạt động
+### 2.1. How They Work
 
-Chữ ký số thường dựa trên **mật mã bất đối xứng**:
+Digital signatures are typically based on **asymmetric cryptography**:
 
-1. Bên phát hành có **khóa riêng (private key)** và tạo chữ ký trên thông điệp theo thuật toán được chọn.
-2. Bên nhận dùng **khóa công khai (public key)** tương ứng để xác minh chữ ký.
-3. Nếu xác minh thành công, bên nhận có cơ sở cho rằng thông điệp không bị chỉnh sửa sau khi được ký bởi bên nắm khóa riêng phù hợp.
-4. Để kết luận thông điệp đến từ **bên phát hành A**, bên nhận còn phải xác định khóa công khai đó thực sự thuộc về A hoặc được A ủy quyền.
+1. The issuer holds a **private key** and creates a signature over the message using the selected algorithm.
+2. The recipient uses the corresponding **public key** to verify the signature.
+3. If verification succeeds, the recipient has grounds to believe the message was not modified after being signed by the holder of the matching private key.
+4. To conclude that the message came from **issuer A**, the recipient must also determine that the public key genuinely belongs to A or is authorized by A.
 
 ~~~mermaid
 flowchart LR
-    A["Bên phát hành"] --> B["Thông điệp + khóa riêng"]
-    B --> C["Tạo chữ ký"]
-    C --> D["Thông điệp + chữ ký"]
-    D --> E["Bên nhận: khóa công khai tin cậy"]
-    E --> F{"Xác minh chữ ký"}
-    F -- "Hợp lệ" --> G["Tiếp tục kiểm tra ngữ cảnh và chính sách"]
-    F -- "Không hợp lệ" --> H["Từ chối"]
+    A["Issuer"] --> B["Message + private key"]
+    B --> C["Create signature"]
+    C --> D["Message + signature"]
+    D --> E["Recipient: trusted public key"]
+    E --> F{"Verify signature"}
+    F -- "Valid" --> G["Continue checking context and policy"]
+    F -- "Invalid" --> H["Reject"]
 ~~~
 
-Nếu kẻ tấn công thay đổi một phần thông điệp thuộc phạm vi đã ký mà không có khả năng tạo chữ ký hợp lệ mới, kết quả kiểm chứng phải thất bại. Việc chỉ giải mã hoặc đọc thông điệp không phải là xác minh chữ ký.
+If an attacker modifies part of the message within the signed scope without the ability to generate a new valid signature, verification must fail. Merely decoding or reading the message is not signature verification.
 
-**Chữ ký số bảo vệ:**
+**Digital signatures protect:**
 
-- Tính toàn vẹn của các byte/thành phần nằm trong phạm vi được ký.
-- Tính xác thực của bên ký **khi** khóa xác minh được ràng buộc với bên phát hành tin cậy và khóa riêng được bảo vệ.
-- Khả năng bên thứ ba kiểm chứng mà **không cần giữ khóa riêng**; hữu ích khi nhiều API cần xác minh token từ một bên phát hành.
+- The integrity of the bytes/components within the signed scope.
+- Signer authenticity **when** the verification key is bound to a trusted issuer and the private key is protected.
+- Third-party verification **without needing to hold the private key**; useful when multiple APIs need to verify tokens from a single issuer.
 
-**Chữ ký số không tự bảo vệ:**
+**Digital signatures do not by themselves protect:**
 
-- Tính bí mật: nội dung được ký vẫn có thể đọc được.
-- Khả năng chống dùng lại thông điệp đã ký: một chữ ký đúng vẫn đúng khi bị phát lại.
-- Tính đúng đắn về nghiệp vụ: một token ký hợp lệ vẫn có thể chứa dữ liệu cũ, sai mục đích hoặc quyền đã bị thu hồi.
-- Việc người đang trình token chính là chủ thể ghi trong token: bearer token bị đánh cắp vẫn mang chữ ký hợp lệ.
+- Confidentiality: signed content remains readable.
+- Resistance against reuse of a signed message: a valid signature remains valid when replayed.
+- Business correctness: a validly signed token can still contain stale data, the wrong purpose, or revoked permissions.
+- That the presenter of the token is the subject stated in the token: a stolen bearer token still carries a valid signature.
 
-Chữ ký có thể đóng góp vào khả năng **quy trách nhiệm/không thể chối bỏ (non-repudiation)** trong một hệ thống có quản lý danh tính, khóa, bằng chứng và quy trình phù hợp. **Không được xem một chữ ký hợp lệ là bằng chứng pháp lý tuyệt đối** về hành vi của một cá nhân: khóa riêng có thể bị lộ, bị sử dụng trái phép hoặc không gắn chắc với danh tính mong đợi.
+Signatures can contribute to **accountability / non-repudiation** in a system with proper identity, key, evidence, and process management. **A valid signature must not be treated as absolute legal proof** of an individual's action: a private key may be leaked, used without authorization, or not strongly bound to the expected identity.
 
-### 2.2. Ví dụ về token ký bất đối xứng
+### 2.2. Example of an Asymmetrically Signed Token
 
-Một nhà phát hành sử dụng **RS256** để ký JWT. Các API biết khóa công khai đáng tin của nhà phát hành và dùng khóa đó để xác minh. API có thể xác minh token mà không có quyền tạo thêm token với chữ ký của nhà phát hành. Điều này hỗ trợ phân tách quyền giữa **bên phát hành** và **bên chỉ được kiểm chứng**.
+An issuer uses **RS256** to sign JWTs. APIs know the issuer's trusted public key and use it to verify. An API can verify tokens without having the ability to mint new tokens with the issuer's signature. This supports separation of privilege between the **issuer** and **verification-only parties**.
 
-Nhưng nếu API lấy khóa công khai từ một URL tùy ý do token chưa được tin cậy đề xuất, kẻ tấn công có thể hướng API tới khóa công khai của chính mình. Thuật toán chữ ký đúng vẫn không cứu được **chuỗi tin cậy khóa sai**.
+However, if the API fetches the public key from an arbitrary URL suggested by an untrusted token, an attacker can point the API to their own public key. A sound signature algorithm still cannot save a **broken key trust chain**.
 
-## 3. MAC: toàn vẹn và xác thực bên giữ khóa bí mật dùng chung
+## 3. MAC: Integrity and Authentication Among Holders of a Shared Secret Key
 
-**Message Authentication Code (MAC)** là một giá trị xác thực được tính từ thông điệp và một **khóa bí mật**. Ví dụ phổ biến là **HMAC**, sử dụng hàm băm kết hợp với khóa theo cấu trúc được xác định rõ.
+A **Message Authentication Code (MAC)** is an authentication value computed from a message and a **secret key**. A common example is **HMAC**, which uses a hash function combined with a key in a well-defined construction.
 
-**HMAC khác với một hàm băm thuần túy.** Khi gửi dữ liệu kèm giá trị băm thông thường, kẻ tấn công có thể sửa dữ liệu rồi tính lại hash. Nếu không có nguồn hash đáng tin độc lập, bên nhận không thể biết dữ liệu đã bị giả mạo. HMAC thêm yếu tố **khóa bí mật** vào quá trình xác thực; người không biết khóa không thể tự tạo MAC hợp lệ trên nội dung đã sửa, với giả định thuật toán an toàn.
+**HMAC differs from a plain hash function.** When sending data with an ordinary hash value, an attacker can alter the data and recompute the hash. Without an independent trusted hash source, the recipient cannot tell the data was forged. HMAC introduces a **secret key** into the authentication process; someone who does not know the key cannot generate a valid MAC on modified content, assuming a secure algorithm.
 
 ~~~text
-tag = MAC(khoa_bi_mat, thong_diep)
-xac_minh = so_sanh(tag_nhan_duoc, MAC(khoa_bi_mat, thong_diep_nhan_duoc))
+tag = MAC(secret_key, message)
+verify = compare(received_tag, MAC(secret_key, received_message))
 ~~~
 
-Trong thực tế nên dùng thư viện mật mã tin cậy cùng cơ chế so sánh an toàn về thời gian, thay vì tự ghép chuỗi hoặc tự thiết kế thuật toán MAC.
+In practice, use a trusted cryptographic library with constant-time comparison rather than concatenating strings manually or inventing a custom MAC algorithm.
 
-### 3.1. MAC giải quyết điều gì?
+### 3.1. What Does MAC Solve?
 
-Nếu chỉ Alice và dịch vụ X biết khóa MAC K, và K được giữ kín, việc kiểm tra MAC thành công có thể cho dịch vụ X tin rằng thông điệp không bị thay đổi ngoài nhóm bên được cấp K. Tuy nhiên, **dịch vụ X cũng có K**, nên chính dịch vụ X cũng có thể tự tạo MAC trên bất kỳ thông điệp nào. Vì vậy MAC thường **không cung cấp bằng chứng cho bên thứ ba** rằng chính Alice đã tạo thông điệp.
+If only Alice and service X know the MAC key K, and K is kept secret, a successful MAC check lets service X trust that the message was not altered outside the group granted K. However, **service X also has K**, so service X itself can generate a MAC on any message. Therefore, MAC generally **does not provide proof to a third party** that Alice specifically created the message.
 
-| Tiêu chí | Chữ ký số | MAC |
+| Criterion | Digital Signature | MAC |
 | --- | --- | --- |
-| Tạo giá trị bảo vệ | Khóa riêng | Khóa bí mật dùng chung |
-| Kiểm chứng | Khóa công khai | Cùng khóa bí mật dùng chung |
-| Bên chỉ kiểm chứng có thể tạo giá trị hợp lệ mới? | Không, nếu không có khóa riêng | **Có**, vì bên kiểm chứng cũng biết khóa MAC |
-| Nhiều bên kiểm chứng | Có thể phân phối khóa công khai | Phải chia sẻ bí mật cho các bên kiểm chứng |
-| Chứng minh nguồn cho bên thứ ba độc lập | Có thể hỗ trợ khi có hạ tầng tin cậy phù hợp | Không phân biệt được ai trong nhóm có cùng bí mật đã tạo MAC |
-| Có che giấu nội dung? | Không | Không |
+| Generating the protection value | Private key | Shared secret key |
+| Verification | Public key | Same shared secret key |
+| Can a verifier-only party create new valid values? | No, without the private key | **Yes**, because the verifier also knows the MAC key |
+| Multiple verifiers | Public key can be distributed | Secret must be shared among verifying parties |
+| Proving origin to an independent third party | Can be supported with proper trust infrastructure | Cannot distinguish who in the shared-secret group created the MAC |
+| Conceals content? | No | No |
 
-### 3.2. HMAC trong JWT
+### 3.2. HMAC in JWT
 
-Một JWT ở dạng JWS có thể sử dụng thuật toán **HS256** để tạo và kiểm tra MAC. Khi đó bên phát hành token và bên xác minh token đều phải sở hữu **khóa bí mật tương ứng**.
+A JWT in JWS form can use the **HS256** algorithm to create and verify a MAC. In that case, both the token issuer and the token verifier must possess the **corresponding secret key**.
 
-Ví dụ: nếu ba API cùng có khóa HS256 để xác minh access token, về khả năng mật mã **cả ba API đều có thể tạo token có MAC hợp lệ** bằng khóa đó. Việc này có thể không phù hợp nếu thiết kế yêu cầu các API chỉ được xác minh mà tuyệt đối không được phát hành token.
+For example, if three APIs share the HS256 key to verify access tokens, cryptographically **all three APIs can create tokens with a valid MAC** using that key. This may be inappropriate if the design requires APIs only to verify and strictly forbids them from issuing tokens.
 
-MAC phù hợp khi các bên cần có quan hệ tin cậy chung, quản lý được phạm vi chia sẻ khóa và rủi ro một bên bị xâm nhập. Khóa HMAC cần đủ ngẫu nhiên và đủ mạnh theo thuật toán; không lấy mật khẩu dễ đoán làm khóa trực tiếp.
+MAC fits when parties share a mutual trust relationship, where key-sharing scope and the risk of one party's compromise are manageable. HMAC keys must be sufficiently random and strong for the algorithm; do not use guessable passwords directly as keys.
 
-## 4. Mã hóa: bảo vệ người không có khóa khỏi đọc nội dung
+## 4. Encryption: Protecting Content From Being Read by Keyless Parties
 
-**Encryption** biến bản rõ (*plaintext*) thành bản mã (*ciphertext*) để người không có khóa giải mã thích hợp khó khôi phục nội dung. Mục tiêu cốt lõi là **tính bí mật**.
+**Encryption** transforms *plaintext* into *ciphertext* so that parties without the appropriate decryption key cannot easily recover the content. The core goal is **confidentiality**.
 
-### 4.1. Mã hóa đối xứng và bất đối xứng
+### 4.1. Symmetric and Asymmetric Encryption
 
-| Loại | Cách hoạt động ở mức khái niệm | Ứng dụng điển hình |
+| Type | Conceptual Operation | Typical Application |
 | --- | --- | --- |
-| **Mã hóa đối xứng** | Bên mã hóa và giải mã dùng cùng khóa bí mật hoặc các khóa liên quan theo giao thức | Bảo vệ lượng dữ liệu lớn; phần nội dung bên trong JWE |
-| **Mã hóa khóa công khai** | Có thể mã hóa cho bên sở hữu khóa riêng tương ứng với khóa công khai nhận | Trao đổi/bọc khóa nội dung hoặc truyền thông điệp tới người nhận cụ thể |
-| **Mã hóa lai (hybrid)** | Dùng cơ chế khóa công khai/thỏa thuận khóa để thiết lập khóa nội dung, rồi dùng mật mã đối xứng để bảo vệ payload | Cách tổ chức phổ biến của nhiều cấu hình JWE |
+| **Symmetric encryption** | Encrypting and decrypting parties use the same secret key or protocol-related keys | Protecting large volumes of data; the content inside JWE |
+| **Public-key encryption** | Can encrypt for the party holding the private key matching the recipient's public key | Key exchange/wrapping or transmitting messages to a specific recipient |
+| **Hybrid encryption** | Uses public-key/key-agreement mechanisms to establish a content key, then uses symmetric crypto to protect the payload | Common organization of many JWE configurations |
 
-Việc nội dung đã được mã hóa **không đủ** để khẳng định không thể bị sửa. Một số kiểu mã hóa không xác thực có thể bị tác động lên ciphertext, khiến plaintext sau giải mã bị thay đổi hoặc gây lỗi có thể khai thác.
+The fact that content is encrypted is **not sufficient** to assert it cannot be modified. Some unauthenticated encryption modes allow manipulation of ciphertext, causing decrypted plaintext to change or triggering exploitable errors.
 
-### 4.2. Mã hóa có xác thực (AEAD)
+### 4.2. Authenticated Encryption (AEAD)
 
-**Authenticated Encryption with Associated Data (AEAD)**, ví dụ **AES-GCM** hoặc **ChaCha20-Poly1305** khi triển khai theo giao thức phù hợp, cung cấp đồng thời:
+**Authenticated Encryption with Associated Data (AEAD)**, such as **AES-GCM** or **ChaCha20-Poly1305** when deployed per an appropriate protocol, simultaneously provides:
 
-- **Bí mật** của plaintext được mã hóa.
-- **Toàn vẹn/xác thực mật mã** đối với ciphertext và phần dữ liệu liên kết (*associated data*, AAD) được bảo vệ.
-- Tín hiệu kiểm tra thất bại nếu bản mã, tag hoặc AAD được bảo vệ không khớp.
+- **Confidentiality** of the encrypted plaintext.
+- **Cryptographic integrity/authenticity** for the ciphertext and the protected *associated data* (AAD).
+- A verification failure signal if the ciphertext, tag, or protected AAD does not match.
 
-AAD thường **được xác thực nhưng không được mã hóa**. Nghĩa là người quan sát vẫn có thể đọc AAD, nhưng không thể tự ý thay đổi nó và tạo tag hợp lệ nếu không có khả năng mật mã cần thiết.
+AAD is typically **authenticated but not encrypted**. That means observers can still read the AAD, yet cannot arbitrarily alter it and produce a valid tag without the required cryptographic capability.
 
-AEAD **không tự cho biết cá nhân hoặc tổ chức nào là người gửi**. Chẳng hạn nếu bất kỳ ai đều có thể tạo thông điệp được mã hóa tới người nhận bằng khóa công khai của người đó, người nhận giải mã thành công không vì thế mà xác nhận được thông điệp xuất phát từ một bên phát hành cụ thể. Phải xét cơ chế quản lý khóa và có thể cần thêm chữ ký.
+AEAD **does not by itself tell which individual or organization is the sender**. For example, if anyone can create a message encrypted to a recipient using the recipient's public key, successful decryption by the recipient does not confirm the message originated from a specific issuer. Key management must be considered, and a signature may be needed.
 
-Khi dùng AEAD, cần tôn trọng điều kiện của thuật toán về **nonce/IV**, khóa và tag. Ví dụ, tái sử dụng nonce với cùng khóa trong AES-GCM có thể phá vỡ bảo đảm bảo mật rất nghiêm trọng. Không tự thiết kế quy trình ghép mã hóa và MAC hoặc tự xây định dạng mật mã.
+When using AEAD, algorithm requirements regarding **nonce/IV**, keys, and tags must be respected. For instance, reusing a nonce with the same key in AES-GCM can severely break security guarantees. Never design custom encryption-plus-MAC compositions or custom cryptographic formats.
 
-### 4.3. Mã hóa nội dung không giống bảo vệ kết nối
+### 4.3. Content Encryption Is Not the Same as Transport Protection
 
-TLS bảo vệ dữ liệu **trong từng kết nối** với các bên đầu cuối của kết nối đó. Khi thông điệp đi qua gateway, proxy, hàng đợi hoặc được lưu để xử lý về sau, nội dung có thể đã được giải mã tại một điểm trung gian được tin cậy. Mã hóa trực tiếp payload/token theo phạm vi người nhận có thể giúp duy trì bí mật qua các bước trung gian, tùy thiết kế.
+TLS protects data **within each connection** with the endpoints of that connection. When a message passes through a gateway, proxy, queue, or is stored for later processing, its content may already have been decrypted at a trusted intermediary. Encrypting the payload/token directly for the intended recipient scope can help maintain confidentiality across intermediate hops, depending on the design.
 
-Ngược lại, mã hóa nội dung không thay thế TLS: metadata kết nối, việc xác thực endpoint và khả năng chống tấn công trên đường truyền vẫn cần được xử lý riêng.
+Conversely, content encryption does not replace TLS: connection metadata, endpoint authentication, and protection against in-transit attacks still need separate handling.
 
-## 5. Trong JWT, JWS và JWE tương ứng cơ chế nào?
+## 5. In JWT, Which Mechanisms Correspond to JWS and JWE?
 
-JWT là **định dạng mang các claims**. Cách bảo vệ claims phụ thuộc vào việc JWT được biểu diễn bằng **JWS** (chữ ký hoặc MAC) hay **JWE** (mã hóa). Cả hai cùng thuộc họ chuẩn JOSE, nhưng giải quyết những mục tiêu khác nhau.
+JWT is a **format for carrying claims**. How the claims are protected depends on whether the JWT is represented as **JWS** (signature or MAC) or **JWE** (encryption). Both belong to the JOSE family of standards, yet solve different goals.
 
-### 5.1. JWS: ký hoặc MAC, không giữ bí mật payload
+### 5.1. JWS: Signature or MAC, Does Not Keep Payload Confidential
 
-JWS Compact Serialization thường có **ba phần**, ngăn bởi dấu chấm:
+JWS Compact Serialization typically has **three parts**, separated by dots:
 
 ~~~text
 BASE64URL(protected_header).BASE64URL(payload).BASE64URL(signature_or_mac)
 ~~~
 
-Ví dụ về header và claims **ở dạng đã giải mã để minh họa**, không phải một JWT hợp lệ có chữ ký thực:
+Example of header and claims **in decoded form for illustration**, not a real valid signed JWT:
 
 ~~~json
 {
@@ -171,27 +171,27 @@ Ví dụ về header và claims **ở dạng đã giải mã để minh họa**,
 }
 ~~~
 
-Trong JWS Compact, phần protected header và payload tham gia vào dữ liệu được ký/MAC theo quy tắc của JWS. Kẻ tấn công sửa `scope` thành `payment:write` mà không tạo được chữ ký/MAC hợp lệ sẽ khiến việc xác minh thất bại.
+In JWS Compact, the protected header and payload are included in the signed/MACed input per JWS rules. An attacker changing `scope` to `payment:write` without generating a valid signature/MAC will cause verification to fail.
 
-**Điều không được hiểu sai:** Base64url là cách biểu diễn nhị phân thành chuỗi ký tự. Bất kỳ ai có JWS thông thường đều có thể giải mã Base64url để **đọc payload**, cho dù không thể giả mạo chữ ký. Ký không đồng nghĩa với mã hóa.
+**What must not be misunderstood:** Base64url is a way of encoding binary data into a character string. Anyone with an ordinary JWS can Base64url-decode it to **read the payload**, even if they cannot forge the signature. Signing does not mean encrypting.
 
-- **RS256**, **ES256** hoặc các thuật toán chữ ký phù hợp là ví dụ về JWS dùng khóa ký riêng và khóa kiểm chứng công khai.
-- **HS256** là ví dụ về JWS dùng HMAC với khóa bí mật chung.
-- Header `alg` mô tả thuật toán dùng với JWS nhưng là **dữ liệu đầu vào chưa đáng tin** trước khi chính sách xác minh và nguồn khóa được kiểm tra.
+- **RS256**, **ES256**, or suitable signature algorithms are examples of JWS using a private signing key and public verification key.
+- **HS256** is an example of JWS using HMAC with a shared secret key.
+- The `alg` header describes the algorithm used with JWS, yet is **untrusted input** before verification policy and key source are checked.
 
-JWS Compact cho JWT thường được nhắc như “signed JWT”, nhưng tiêu chuẩn JOSE có cả trường hợp **unsecured JWT**. Một hệ thống yêu cầu xác thực mật mã cần chủ động từ chối token không được bảo vệ, thay vì mặc định mọi JWT đều đã ký.
+JWS Compact for JWT is often referred to as a "signed JWT", yet JOSE standards also include **unsecured JWT**. A system requiring cryptographic authentication must actively reject unprotected tokens rather than assuming all JWTs are signed.
 
-### 5.2. JWE: mã hóa nội dung, đồng thời dùng kiểm tra toàn vẹn phù hợp
+### 5.2. JWE: Encrypting Content While Using Appropriate Integrity Checks
 
-JWE Compact Serialization có **năm phần**:
+JWE Compact Serialization has **five parts**:
 
 ~~~text
 BASE64URL(protected_header).BASE64URL(encrypted_key).BASE64URL(iv).BASE64URL(ciphertext).BASE64URL(authentication_tag)
 ~~~
 
-Trong một số chế độ quản lý khóa, phần `encrypted_key` có thể rỗng nhưng vị trí của nó trong năm phần vẫn tồn tại.
+In certain key management modes, the `encrypted_key` part may be empty, though its position among the five parts remains.
 
-Ví dụ protected header của một cấu hình JWE:
+Example protected header of a JWE configuration:
 
 ~~~json
 {
@@ -201,38 +201,38 @@ Ví dụ protected header của một cấu hình JWE:
 }
 ~~~
 
-Đây là ví dụ cú pháp và tên thuật toán, **không phải cấu hình bắt buộc** cho mọi hệ thống. Trường `alg` của JWE mô tả cách quản lý/thỏa thuận khóa, còn `enc` xác định thuật toán bảo vệ nội dung. Thuật toán và nguồn khóa được phép phải do chính sách bên nhận quyết định.
+This is an example of syntax and algorithm names, **not a mandatory configuration** for every system. JWE's `alg` field describes how the key is managed/agreed, while `enc` specifies the content encryption algorithm. Allowed algorithms and key sources must be determined by recipient policy.
 
-Đối với JWE với AEAD phù hợp:
+For JWE with an appropriate AEAD:
 
-- Claims trong **ciphertext** không hiển thị ở dạng rõ khi thiếu khóa giải mã.
-- Ciphertext, tag và protected header/AAD được xác thực theo cấu trúc JWE.
-- **Protected header vẫn đọc được**, dù được kiểm tra toàn vẹn; không đưa bí mật vào header.
-- **Giải mã thành công chưa đủ để xác thực bên phát hành danh tính** nếu bất kỳ ai có thể tạo một JWE hợp lệ tới người nhận. Người nhận phải kiểm tra claims, ngữ cảnh và quan hệ tin cậy sau giải mã, đồng thời dùng chữ ký nếu cần chứng thực bên phát hành.
+- Claims in the **ciphertext** are not visible in plaintext without the decryption key.
+- The ciphertext, tag, and protected header/AAD are authenticated according to the JWE structure.
+- **The protected header remains readable**, even though its integrity is checked; do not place secrets in the header.
+- **Successful decryption alone is not enough to authenticate the identity of the issuer** if anyone can construct a valid JWE for the recipient. The recipient must validate claims, context, and trust relationships after decryption, and use a signature if issuer authentication is needed.
 
-### 5.3. Cần vừa xác thực bên phát hành vừa giữ bí mật nội dung?
+### 5.3. Need Both Issuer Authentication and Content Confidentiality?
 
-Một phương án là **ký trước, mã hóa sau**: tạo JWS chứa claims, rồi mã hóa JWS đó thành JWE. Người nhận giải mã JWE, xác minh JWS bên trong, rồi mới xử lý claims theo chính sách.
+One approach is **sign first, encrypt second**: create a JWS containing the claims, then encrypt that JWS into a JWE. The recipient decrypts the JWE, verifies the inner JWS, and only then processes the claims according to policy.
 
 ~~~mermaid
 flowchart TD
-    A["Claims gốc"] --> B["Phát hành JWS: ký/MAC"]
-    B --> C["Mã hóa JWS thành JWE"]
-    C --> D["Truyền hoặc lưu JWE"]
-    D --> E["Bên nhận giải mã và xác thực JWE"]
-    E --> F["Xác minh JWS bên trong"]
-    F --> G{"Issuer, audience, thời hạn, quyền và ngữ cảnh hợp lệ?"}
-    G -- "Có" --> H["Tiếp tục xử lý yêu cầu"]
-    G -- "Không" --> I["Từ chối"]
+    A["Original claims"] --> B["Issue JWS: sign/MAC"]
+    B --> C["Encrypt JWS into JWE"]
+    C --> D["Transmit or store JWE"]
+    D --> E["Recipient decrypts and authenticates JWE"]
+    E --> F["Verify inner JWS"]
+    F --> G{"Issuer, audience, expiration, permissions, and context valid?"}
+    G -- "Yes" --> H["Continue processing request"]
+    G -- "No" --> I["Reject"]
 ~~~
 
-Trong các hệ thống dùng JWT lồng nhau (*nested JWT*), cần quy định rõ loại token và thứ tự kiểm tra; với trường hợp ký rồi mã hóa, header ngoài có thể sử dụng `cty: "JWT"` theo quy tắc của chuẩn để báo nội dung là JWT lồng nhau. Không tự động xem JWE ngoài là bằng chứng về bên phát hành JWS trong.
+In systems using *nested JWTs*, token types and verification order must be clearly specified; for sign-then-encrypt, the outer header may use `cty: "JWT"` per the standard to indicate the content is a nested JWT. Do not automatically treat the outer JWE as proof of the inner JWS's issuer.
 
-Mã hóa bổ sung độ phức tạp quản lý khóa, kiểm tra và vận hành. Nếu payload không chứa thông tin bí mật cần ẩn khỏi bên cầm token, JWS kết hợp TLS và claims tối thiểu có thể đã phù hợp. Quyết định cuối cùng phải dựa trên mô hình đe dọa và yêu cầu bảo vệ dữ liệu.
+Encryption adds key management, verification, and operational complexity. If the payload contains no secret information that must be hidden from the token holder, JWS combined with TLS and minimal claims may already be appropriate. The final decision must be based on the threat model and data protection requirements.
 
-## 6. Cùng một tình huống, cơ chế bảo vệ khác nhau cho kết quả khác nhau
+## 6. Same Scenario, Different Protection Mechanisms Yield Different Outcomes
 
-Xét một token chứa các claims:
+Consider a token containing these claims:
 
 ~~~json
 {
@@ -242,123 +242,123 @@ Xét một token chứa các claims:
 }
 ~~~
 
-| Tình huống | Chữ ký số trên JWT | MAC trên JWT | JWE với AEAD |
+| Scenario | Digital Signature on JWT | MAC on JWT | JWE with AEAD |
 | --- | --- | --- | --- |
-| Kẻ tấn công đọc được token trên thiết bị client | Payload **vẫn đọc được** | Payload **vẫn đọc được** | Payload được che giấu nếu không có khóa giải mã |
-| Kẻ tấn công sửa `scope` thành `invoice:write` | Xác minh chữ ký phải thất bại | Kiểm tra MAC phải thất bại | Kiểm tra tag/giải mã xác thực phải thất bại |
-| API chỉ muốn **xác minh**, không được tự phát hành | Có thể chỉ giữ khóa công khai | API có khóa MAC nên về kỹ thuật có thể tạo MAC | Chỉ khả năng giải mã không tự chứng thực issuer |
-| Token bị đánh cắp nhưng chưa hết hạn | Vẫn có thể bị phát lại | Vẫn có thể bị phát lại | Vẫn có thể bị phát lại nếu hệ thống chấp nhận bearer token đó |
-| `alice` cố truy cập hóa đơn của Bob | Vẫn cần phân quyền trên hóa đơn | Vẫn cần phân quyền trên hóa đơn | Vẫn cần phân quyền trên hóa đơn |
+| Attacker reads token on client device | Payload **remains readable** | Payload **remains readable** | Payload is concealed without the decryption key |
+| Attacker changes `scope` to `invoice:write` | Signature verification must fail | MAC check must fail | Tag check / authenticated decryption must fail |
+| API only wants to **verify**, not issue | Can hold only the public key | API has the MAC key so technically it can create MACs | Decryption capability alone does not authenticate the issuer |
+| Token is stolen before expiration | Can still be replayed | Can still be replayed | Can still be replayed if the system accepts that bearer token |
+| `alice` tries to access Bob's invoice | Invoice authorization is still required | Invoice authorization is still required | Invoice authorization is still required |
 
-### Ví dụ 1 — Sai lầm “JWT đã ký thì payload an toàn”
+### Example 1 — Fallacy: "A Signed JWT Means the Payload Is Safe"
 
-Nhà phát hành đưa số định danh cá nhân hoặc thông tin sức khỏe vào JWS vì cho rằng ba phần của token đã được “mã hóa Base64”. Người cầm token chỉ cần giải mã Base64url để thấy nội dung. Giải pháp là **hạn chế claims nhạy cảm** và, khi có yêu cầu rõ ràng phải ẩn nội dung, áp dụng mã hóa phù hợp với các bên được phép giải mã.
+An issuer puts personal identification numbers or health data into a JWS because they think the three token parts are "Base64-encrypted". Anyone holding the token simply Base64url-decodes it to see the content. The solution is to **minimize sensitive claims** and, when there is an explicit requirement to hide content, apply encryption tailored to parties permitted to decrypt.
 
-### Ví dụ 2 — Sai lầm “Có khóa công khai là có quyền cấp token”
+### Example 2 — Fallacy: "Having the Public Key Grants Token-Issuance Authority"
 
-API nhận khóa công khai của một nhà phát hành dùng RS256 để xác minh JWT. Khóa công khai không cho API tạo chữ ký có thể kiểm chứng như nhà phát hành. Nếu hệ thống trao cả khóa riêng cho API chỉ cần xác minh, ranh giới phân quyền quản lý khóa đã bị mở rộng không cần thiết.
+An API receives the public key of an RS256 issuer to verify JWTs. The public key does not allow the API to create verifiable signatures like the issuer. If the system hands out the private key to an API that only needs to verify, the key-management privilege boundary has been unnecessarily expanded.
 
-### Ví dụ 3 — Sai lầm “Tất cả hệ thống cùng biết HMAC thì issuer được cô lập”
+### Example 3 — Fallacy: "If All Systems Share HMAC, the Issuer Is Isolated"
 
-Trong HS256, mọi bên giữ cùng khóa HMAC đều có thể tạo MAC hợp lệ. Khi một dịch vụ xác minh bị xâm nhập và làm lộ khóa, kẻ tấn công có thể tạo token có MAC đúng trong phạm vi khóa bị lộ. Nếu cần nhiều bên chỉ xác minh độc lập, chữ ký bất đối xứng thường tạo ra ranh giới tin cậy rõ ràng hơn.
+In HS256, every party holding the same HMAC key can create valid MACs. When one verifying service is compromised and leaks the key, an attacker can mint tokens with valid MACs within the scope of that leaked key. If multiple parties need to verify independently, asymmetric signatures generally establish a clearer trust boundary.
 
-### Ví dụ 4 — Sai lầm “Giải mã được JWE chứng tỏ do đối tác gửi”
+### Example 4 — Fallacy: "Decrypting a JWE Proves It Came From a Partner"
 
-Bên nhận công bố khóa công khai để đối tác mã hóa dữ liệu gửi tới. Một người khác cũng biết khóa công khai có thể tạo một JWE được mã hóa tới bên nhận. Nếu yêu cầu chứng minh nội dung **do đối tác cụ thể phát hành**, cần xác thực nguồn phát hành riêng, chẳng hạn xác minh JWS bên trong hoặc cơ chế xác thực kênh/đối tác với thuộc tính tin cậy thích hợp.
+A recipient publishes a public key so a partner can encrypt data sent to them. Someone else who also knows the public key can create a JWE encrypted to the recipient. If proving that content was **issued by a specific partner** is required, separate origin authentication is needed, such as verifying an inner JWS or channel/partner authentication with appropriate trust properties.
 
-### Ví dụ 5 — Sai lầm “Chữ ký hợp lệ là đủ để chấp nhận”
+### Example 5 — Fallacy: "A Valid Signature Is Enough to Accept"
 
-Token được ký đúng, nhưng có `aud` dành cho API khác, `exp` đã quá hạn, hoặc người dùng hiện không được phép đọc tài nguyên. Cơ chế mật mã vẫn hoàn thành phần việc của nó; **kiểm tra claims và chính sách phân quyền** phải quyết định từ chối.
+A token is properly signed, yet has an `aud` intended for another API, an expired `exp`, or a user not currently permitted to read the resource. Cryptography still did its part; **claims validation and authorization policy** must decide to reject it.
 
-### Ví dụ 6 — Sai lầm “Mã hóa làm token không thể bị sử dụng lại”
+### Example 6 — Fallacy: "Encryption Prevents a Token From Being Reused"
 
-Một JWE còn hạn bị sao chép từ thiết bị và phát lại. Người nhận có thể giải mã, xác thực tag và thấy claims hợp lệ. Muốn chống phát lại cần thiết kế thêm thời hạn sử dụng, ràng buộc bên gửi, số định danh dùng một lần hoặc trạng thái thu hồi theo tính chất giao thức; không thể trông chờ vào mã hóa.
+An unexpired JWE is copied from a device and replayed. The recipient can decrypt it, verify the tag, and see valid claims. Preventing replay requires designing usage lifetimes, sender binding, single-use identifiers, or revocation state depending on protocol characteristics; encryption cannot be relied upon for this.
 
-## 7. Bảo vệ phần nào của token và phần nào của hệ thống?
+## 7. Which Part of the Token and Which Part of the System Are Protected?
 
-Câu hỏi “bảo vệ gì?” luôn phải đi cùng câu hỏi **“bảo vệ phạm vi byte, kênh và quan hệ tin cậy nào?”**.
+The question "what is protected?" must always be paired with **"which byte scope, channel, and trust relationship are protected?"**.
 
-| Đối tượng | Cơ chế thích hợp | Giới hạn cần nhận thức |
+| Target | Appropriate Mechanism | Limits to Recognize |
 | --- | --- | --- |
-| Header và claims của JWS | Chữ ký/MAC JWS và xác minh bằng khóa tin cậy | Không giấu claims; token có thể bị phát lại |
-| Claims cần giữ bí mật đối với người không có khóa | JWE/mã hóa nội dung phù hợp | Độ an toàn phụ thuộc quản lý khóa, thuật toán và bên giải mã |
-| Yêu cầu HTTP đi trên mạng | TLS, xác thực bên đầu cuối và kiểm tra phù hợp | TLS không tự kiểm tra quyền trên tài nguyên hoặc tính đúng của payload ứng dụng |
-| Body HTTP cần bảo đảm nguồn gốc xuyên nhiều trung gian | Cơ chế ký/xác thực thông điệp ở tầng ứng dụng phù hợp | Chữ ký trên **JWT** không mặc nhiên bao phủ body HTTP |
-| Dữ liệu lưu trong kho | Kiểm soát truy cập và mã hóa dữ liệu lưu trữ khi phù hợp | Mã hóa token không đồng nghĩa dữ liệu trong cơ sở dữ liệu đã được bảo vệ |
-| Quyết định cấp quyền | Kiểm tra chính sách, scope, vai trò, quan hệ sở hữu và ngữ cảnh | Không thể suy ra quyền từ việc token có chữ ký hoặc giải mã thành công |
+| JWS header and claims | JWS signature/MAC and verification with a trusted key | Does not hide claims; token can be replayed |
+| Claims that must remain secret from keyless parties | JWE / appropriate content encryption | Security depends on key management, algorithm, and decrypting parties |
+| HTTP requests over the network | TLS, endpoint authentication, and appropriate checks | TLS does not automatically check resource permissions or correctness of the application payload |
+| HTTP body needing origin guarantees across intermediaries | Appropriate application-layer message signing/authentication | A signature on a **JWT** does not implicitly cover the HTTP body |
+| Data at rest in storage | Access control and encryption at rest where appropriate | Encrypting a token does not mean database records are protected |
+| Access grant decisions | Policy, scope, role, ownership, and context checks | Permissions cannot be inferred merely from a valid signature or successful decryption |
 
-Đặc biệt, chữ ký của một access token không ký luôn cả đường dẫn URL, phương thức HTTP, body yêu cầu, kết quả trả về hoặc dữ liệu lưu ở hệ thống khác. Nếu cần ràng buộc token với một thông điệp cụ thể, phải thiết kế cơ chế bảo vệ thông điệp đó ở phạm vi phù hợp.
+In particular, an access token's signature does not sign the URL path, HTTP method, request body, returned response, or data stored in another system. If a token needs to be bound to a specific message, protection for that message must be designed at the appropriate scope.
 
-## 8. Quản lý khóa và quy tắc xác minh là một phần của bảo đảm bảo mật
+## 8. Key Management and Verification Rules Are Part of the Security Guarantee
 
-Các cơ chế mật mã chỉ có ý nghĩa khi bên nhận biết mình đang tin **khóa nào, của ai, cho mục đích gì**.
+Cryptographic mechanisms are meaningful only when the recipient knows **which key, belonging to whom, for what purpose** it is trusting.
 
-1. **Thiết lập nguồn khóa tin cậy:** khóa công khai xác minh JWS phải gắn với bên phát hành được phép; khóa giải mã JWE phải thuộc đúng người nhận; khóa HMAC chỉ phân phối cho những bên được phép cùng nắm bí mật.
-2. **Ràng buộc thuật toán với cấu hình:** chỉ chấp nhận tập thuật toán đã cho phép cho loại token và khóa tương ứng. Không tin thuật toán chỉ vì header token tự tuyên bố; tránh nhầm lẫn thuật toán bất đối xứng và HMAC.
-3. **Xử lý metadata khóa như dữ liệu chưa tin cậy:** `kid` có thể giúp chọn khóa trong tập khóa tin cậy, **không cấp quyền** tải hoặc tin khóa tùy ý. Không tự động theo các URL tham chiếu khóa từ header chưa xác minh nếu không có chính sách chặt chẽ.
-4. **Tách trách nhiệm phát hành và xác minh:** với chữ ký bất đối xứng, chỉ bên được phép phát hành giữ khóa riêng; các bên nhận chỉ cần khóa công khai. Với MAC, chấp nhận có chủ đích việc bên xác minh sở hữu khả năng tạo MAC.
-5. **Bảo vệ vòng đời khóa:** tạo khóa đủ mạnh, lưu an toàn, giới hạn truy cập, luân chuyển định kỳ hoặc khi có sự cố, và có chiến lược xử lý token ký bằng khóa cũ trong thời gian chuyển đổi.
-6. **Tuân thủ điều kiện nonce/IV và tag:** với mã hóa có xác thực, không tái sử dụng nonce trái quy tắc, không bỏ qua lỗi xác thực tag, không giải mã rồi sử dụng nội dung trước khi xác thực hoàn tất.
-7. **Kiểm tra claims sau khi mật mã hợp lệ:** issuer, audience, thời hạn, loại token, quyền và đối tượng tài nguyên phải đúng hợp đồng; không coi dữ liệu đã ký là dữ liệu luôn còn hiệu lực.
-8. **Không tự thiết kế mật mã:** dùng thư viện được duy trì, thuật toán chuẩn và hồ sơ tương thích với hệ thống; tránh thuật toán lạc hậu và chế độ mã hóa không xác thực khi yêu cầu bảo mật bao gồm toàn vẹn.
+1. **Establish trusted key sources:** public keys verifying JWS must be bound to an authorized issuer; JWE decryption keys must belong to the proper recipient; HMAC keys must be distributed only to parties authorized to share the secret.
+2. **Bind algorithms to configuration:** accept only an allowlisted set of algorithms for the corresponding token type and key. Do not trust an algorithm simply because the token header declares it; avoid confusing asymmetric and HMAC algorithms.
+3. **Treat key metadata as untrusted data:** `kid` can help select a key from a trusted key set, **not authorize** loading or trusting arbitrary keys. Do not automatically follow key reference URLs from unverified headers without strict policy.
+4. **Separate issuance and verification responsibilities:** with asymmetric signatures, only authorized issuers hold the private key; recipients only need the public key. With MAC, deliberately accept that verifiers also possess the ability to create MACs.
+5. **Protect the key lifecycle:** generate sufficiently strong keys, store them securely, restrict access, rotate periodically or on incident, and maintain a strategy for handling tokens signed with old keys during transition.
+6. **Respect nonce/IV and tag conditions:** with authenticated encryption, never reuse nonces improperly, never ignore tag verification failures, and never decrypt and use content before authentication completes.
+7. **Validate claims after cryptography succeeds:** issuer, audience, expiration, token type, permissions, and target resource must satisfy the contract; do not treat signed data as perpetually valid.
+8. **Do not design custom cryptography:** use maintained libraries, standard algorithms, and compatible profiles; avoid obsolete algorithms and unauthenticated encryption modes when security requirements include integrity.
 
-### Luồng đánh giá tại bên nhận
+### Evaluation Flow at the Recipient
 
 ~~~mermaid
 flowchart TD
-    A["Nhận token"] --> B{"Đúng loại token/hồ sơ được phép?"}
-    B -- "Không" --> X["Từ chối"]
-    B -- "Có" --> C{"JWS hay JWE, có lồng nhau?"}
-    C --> D["Áp dụng cơ chế xác minh/giải mã được cấu hình"]
-    D --> E{"Mật mã và nguồn khóa hợp lệ?"}
-    E -- "Không" --> X
-    E -- "Có" --> F["Kiểm tra issuer, audience, thời hạn và mục đích"]
-    F --> G{"Claims hợp lệ theo hợp đồng?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Đánh giá phân quyền trên hành động/tài nguyên"]
-    H --> I{"Cho phép?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Thực thi"]
+    A["Receive token"] --> B{"Allowed token type/profile?"}
+    B -- "No" --> X["Reject"]
+    B -- "Yes" --> C{"JWS or JWE, nested?"}
+    C --> D["Apply configured verification/decryption mechanism"]
+    D --> E{"Cryptography and key source valid?"}
+    E -- "No" --> X
+    E -- "Yes" --> F["Validate issuer, audience, expiration, and purpose"]
+    F --> G{"Claims valid per contract?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Evaluate authorization on action/resource"]
+    H --> I{"Allowed?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Execute"]
 ~~~
 
-Luồng này minh họa nguyên tắc, không phải API kiểm chứng dùng được cho mọi JWT. Ví dụ, JWT dưới dạng JWE chứa JWS phải **xác minh JWS sau khi giải mã JWE**; token có nhiều lớp cần kiểm tra đầy đủ từng lớp theo hợp đồng.
+This flow illustrates principles, not a verification API applicable to every JWT. For instance, a JWT as a JWE containing a JWS must **verify the JWS after decrypting the JWE**; multi-layered tokens require fully validating every layer per contract.
 
-## 9. Chọn cơ chế theo yêu cầu thực tế
+## 9. Choosing Mechanisms Based on Practical Requirements
 
-| Yêu cầu | Lựa chọn thường cân nhắc | Vì sao |
+| Requirement | Commonly Considered Option | Why |
 | --- | --- | --- |
-| API cần xác minh access token do một bên phát hành duy nhất cấp, payload không chứa bí mật | JWS dùng chữ ký bất đối xứng, kết hợp TLS và kiểm tra claims | API kiểm chứng được bằng khóa công khai mà không sở hữu khóa phát hành |
-| Hai thành phần cùng thuộc một miền tin cậy muốn xác thực thông điệp bằng bí mật chung | MAC/HMAC được chuẩn hóa | Bảo vệ toàn vẹn và xác thực trong nhóm biết bí mật, với giả định chia sẻ khóa được chấp nhận |
-| Token cần che claims khỏi bên không phải người nhận | JWE với thuật toán bảo vệ nội dung có xác thực | Cung cấp tính bí mật cùng kiểm tra toàn vẹn ciphertext |
-| Phải vừa ẩn claims vừa kiểm chứng issuer độc lập | JWS được ký rồi bọc trong JWE, cùng chính sách xác minh từng lớp | Tách yêu cầu tin bên phát hành khỏi yêu cầu chỉ người nhận được đọc |
-| Chỉ cần bảo vệ token trong quá trình truyền giữa client và API | TLS, cách lưu token an toàn và token với claims tối thiểu | Bảo vệ kết nối; JWE chỉ cần thêm khi có yêu cầu bí mật ngoài phạm vi kết nối |
-| Cần quyết định có cho phép truy cập dữ liệu khách hàng cụ thể không | Phân quyền ở API/tài nguyên | Chữ ký, MAC và mã hóa đều không thay thế chính sách truy cập |
+| API needs to verify access tokens issued by a single issuer; payload holds no secrets | JWS using asymmetric signatures, combined with TLS and claims validation | API can verify using the public key without possessing the issuing key |
+| Two components in the same trust domain want to authenticate messages using a shared secret | Standardized MAC/HMAC | Protects integrity and authenticity within the secret-sharing group, assuming key sharing is acceptable |
+| Token must hide claims from non-recipients | JWE with authenticated content encryption | Provides confidentiality along with ciphertext integrity verification |
+| Must both hide claims and independently verify the issuer | Signed JWS wrapped inside JWE, with per-layer verification policy | Separates trusting the issuer from restricting who can read |
+| Only need to protect tokens in transit between client and API | TLS, secure token storage, and tokens with minimal claims | Protects the connection; JWE is only needed when confidentiality is required beyond the transport |
+| Need to decide whether access to a specific customer's data is permitted | Authorization at the API/resource | Signatures, MACs, and encryption do not replace access policies |
 
-Không có thuật toán “tốt nhất” cho mọi tình huống. Tiêu chí chọn phải xuất phát từ việc **ai được phát hành**, **ai được kiểm chứng**, **ai được đọc**, **ai có thể giữ khóa bí mật**, và **bằng chứng nào cần duy trì qua các ranh giới hệ thống**.
+There is no single "best" algorithm for every scenario. Selection criteria must stem from **who may issue**, **who may verify**, **who may read**, **who can hold secret keys**, and **what evidence must be preserved across system boundaries**.
 
-## 10. Tự kiểm tra nhận thức
+## 10. Comprehension Self-Check
 
-Hãy xác định cơ chế nào giải quyết vấn đề và cơ chế nào còn thiếu:
+Determine which mechanism solves the problem and which is missing:
 
-| Câu hỏi | Kết luận |
+| Question | Conclusion |
 | --- | --- |
-| JWS ký bằng RS256 được xác minh đúng; người có token có đọc được payload không? | **Có.** Chữ ký không che giấu payload. |
-| API xác minh JWS dùng HS256 có thể tự tạo token hợp lệ nếu giữ cùng khóa không? | **Có.** MAC là cơ chế dùng khóa bí mật chung. |
-| Một JWE dùng AES-GCM bị thay ciphertext; người nhận có nên trả plaintext ra ứng dụng không? | **Không.** Phải xác minh thành công tag; sai tag thì từ chối. |
-| Nhận JWE mã hóa tới khóa công khai của API có chứng minh đối tác X là người gửi không? | **Không tự động.** Có thể cần chữ ký hoặc cơ chế xác thực nguồn phát hành riêng. |
-| Chữ ký JWT có chứng minh người cầm bearer token chính là chủ thể ghi trong token không? | **Không.** Token có thể bị đánh cắp và sử dụng lại. |
-| JWT có MAC hợp lệ, nhưng quyền trên tài nguyên đã bị thu hồi; có nên chấp nhận không? | **Không**, nếu chính sách hiện hành yêu cầu từ chối. MAC không đồng nghĩa phân quyền. |
-| Có cần bảo vệ khóa công khai xác minh JWS khỏi bị đọc trộm như khóa riêng không? | **Không cần giữ bí mật**, nhưng phải bảo vệ tính đúng đắn và mối liên kết với issuer. |
+| A JWS signed with RS256 is properly verified; can someone holding the token read the payload? | **Yes.** A signature does not conceal the payload. |
+| Can an API verifying an HS256 JWS create a valid token itself if it holds the same key? | **Yes.** MAC is a shared-secret mechanism. |
+| A JWE using AES-GCM has its ciphertext modified; should the recipient return the plaintext to the application? | **No.** The tag must verify successfully; on tag mismatch, reject. |
+| Does receiving a JWE encrypted to the API's public key prove partner X was the sender? | **Not automatically.** A signature or separate origin-authentication mechanism may be required. |
+| Does a JWT signature prove that the bearer token presenter is the subject recorded in the token? | **No.** A token can be stolen and reused. |
+| A JWT has a valid MAC, yet permissions on the resource were revoked; should it be accepted? | **No**, if current policy requires rejection. A MAC does not equal authorization. |
+| Does a public key used to verify JWS need to be protected from being read like a private key? | **It does not need secrecy**, yet its correctness and binding to the issuer must be protected. |
 
-## 11. Kết luận cốt lõi
+## 11. Key Takeaways
 
-- **Chữ ký số**: bảo vệ toàn vẹn và có thể xác thực nguồn ký nhờ cặp khóa riêng/công khai cùng chuỗi tin cậy; **không che giấu** dữ liệu.
-- **MAC/HMAC**: bảo vệ toàn vẹn và xác thực trong **nhóm biết chung khóa bí mật**; bên kiểm chứng cũng có khả năng tạo MAC; **không che giấu** dữ liệu.
-- **Mã hóa**: bảo vệ **bí mật nội dung**; muốn chống sửa đổi cần dùng cơ chế xác thực thích hợp như AEAD; giải mã thành công **không tự chứng minh danh tính issuer**.
-- **JWS** áp dụng chữ ký/MAC cho token; **JWE** áp dụng mã hóa và kiểm tra toàn vẹn phù hợp; khi cần cả bí mật và xác thực issuer, có thể dùng JWT lồng nhau và kiểm chứng đầy đủ từng lớp.
-- **Không cơ chế nào trong ba cơ chế tự thay thế** việc quản lý khóa đúng cách, kiểm tra claims, chống đánh cắp/phát lại token hoặc quyết định phân quyền trên tài nguyên.
+- **Digital signature**: protects integrity and can authenticate signing origin via a private/public key pair and trust chain; **does not conceal** data.
+- **MAC/HMAC**: protects integrity and authenticity within **the group sharing the secret key**; verifiers also have the capability to create MACs; **does not conceal** data.
+- **Encryption**: protects **content confidentiality**; resisting tampering requires an authenticated mechanism such as AEAD; successful decryption **does not by itself prove issuer identity**.
+- **JWS** applies signatures/MACs to tokens; **JWE** applies encryption and appropriate integrity checks; when both confidentiality and issuer authentication are needed, nested JWTs can be used with full per-layer verification.
+- **None of the three mechanisms by themselves replaces** proper key management, claims validation, theft/replay defenses, or resource-level authorization decisions.
 
-### Tiêu chuẩn và tài liệu tham chiếu
+### Standards and References
 
 - [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)

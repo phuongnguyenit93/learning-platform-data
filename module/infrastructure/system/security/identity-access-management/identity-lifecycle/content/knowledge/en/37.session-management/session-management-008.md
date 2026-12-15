@@ -1,56 +1,56 @@
-# Concurrent session: quản lý nhiều phiên đồng thời trong IAM Identity Lifecycle
+# Concurrent Sessions: Managing Multiple Simultaneous Sessions in the IAM Identity Lifecycle
 
-> **Chương: Session management.** **Concurrent session** là tình huống một danh tính có **nhiều phiên đăng nhập hoặc phiên truy cập còn hiệu lực tại cùng một thời điểm**, có thể qua các trình duyệt, thiết bị, ứng dụng, mạng hoặc kênh quản trị khác nhau. Quản lý concurrent session quyết định **bao nhiêu phiên được tồn tại, loại nào được tính, phiên nào phải bị chặn hoặc kết thúc khi vượt ngưỡng**, đồng thời bảo đảm hạn chế đó **thực sự được cưỡng chế** tại IdP, ứng dụng và Resource Server. Trong quản lý vòng đời danh tính IAM, phiên đồng thời liên quan trực tiếp tới **Joiner–Mover–Leaver (JML)**, IdP/SSO, OIDC/SAML, SCIM, RBAC/ABAC/PBAC, PAM, service identities, kiểm toán và giảm quyền truy cập tồn dư.
+> **Chapter: Session management.** A **concurrent session** is a situation in which one identity holds **multiple valid login or access sessions at the same time**, potentially across different browsers, devices, applications, networks, or administrative channels. Concurrent session management determines **how many sessions may exist, which types count, and which sessions must be blocked or terminated when thresholds are exceeded**, while ensuring those limits are **genuinely enforced** at the IdP, applications, and Resource Servers. In IAM identity lifecycle management, concurrent sessions connect directly to **Joiner–Mover–Leaver (JML)**, IdP/SSO, OIDC/SAML, SCIM, RBAC/ABAC/PBAC, PAM, service identities, auditing, and reducing residual access.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa concurrent session và phân biệt **IdP session, RP/application session, browser session, token, token family, thiết bị và kết nối mạng**.
-2. Thiết kế chính sách **số phiên tối đa, phạm vi đếm, eviction, ưu tiên phiên đặc quyền, thiết bị đáng tin, idle/absolute timeout và thời hạn token**.
-3. Giải thích vì sao **chặn đăng nhập mới ở IdP** không mặc nhiên chấm dứt mọi phiên ứng dụng, token và PAM session đã phát.
-4. Triển khai cơ chế **tạo, gia hạn, thay thế và kết thúc phiên an toàn** trong ứng dụng phân tán; xử lý race, timeout, retry, cache và nhiều tab.
-5. Phân tích rủi ro **session fixation, cookie theft, token replay, session hijack, share account, impossible travel và session sprawl**, nhưng không coi nhiều phiên luôn là dấu hiệu tấn công.
-6. Xử lý **JML, chuyển vai trò, đình chỉ, thu hồi account, thiết bị mất kiểm soát, privileged access/JIT** và không để phiên cũ tiếp tục dùng quyền trái policy.
-7. Áp dụng cách đánh giá riêng cho **non-human identities, service accounts, workload tokens và long-lived credentials** thay vì dùng cứng giới hạn phiên của User.
-8. Xây dựng pseudocode, ma trận kiểm thử, giám sát và bằng chứng **desired–observed–effective session access**.
+1. Define concurrent sessions and distinguish **IdP sessions, RP/application sessions, browser sessions, tokens, token families, devices, and network connections**.
+2. Design policies covering **maximum session counts, counting scopes, eviction, privileged-session priority, trusted devices, idle/absolute timeouts, and token lifetimes**.
+3. Explain why **blocking new logins at the IdP** does not automatically terminate all previously issued app sessions, tokens, and PAM sessions.
+4. Implement **safe session creation, renewal, replacement, and termination** in distributed apps; handle races, timeouts, retries, caches, and multiple tabs.
+5. Analyze risks including **session fixation, cookie theft, token replay, session hijacking, account sharing, impossible travel, and session sprawl**, without treating multiple sessions as inherently malicious.
+6. Handle **JML, role transitions, suspensions, account revocations, lost devices, and privileged access/JIT** so old sessions cannot continue using out-of-policy permissions.
+7. Apply separate evaluation models for **non-human identities, service accounts, workload tokens, and long-lived credentials** rather than forcing human User session caps onto them.
+8. Build pseudocode, test matrices, monitoring, and **desired–observed–effective session access** evidence.
 
-## 1. Concurrent session là gì?
+## 1. What Is a Concurrent Session?
 
-Giả sử nhân viên Lan đã đăng nhập vào cổng công việc trên laptop ở văn phòng. Lan sau đó mở ứng dụng trên điện thoại và đăng nhập thêm trên máy tính bảng để xử lý công việc. Cả ba nơi đều có thể sở hữu **phiên hoặc token riêng còn hợp lệ**. Đó là ví dụ thông thường về **concurrent sessions**, không mặc nhiên là lạm dụng.
+Suppose employee Lan logs in to the work portal on an office laptop. Lan then opens the app on a mobile phone and logs in again on a tablet to handle work. All three places may hold **separate valid sessions or tokens**. That is an everyday example of **concurrent sessions**, not automatically abuse.
 
-Trong trường hợp khác, một quản trị viên có một phiên PAM thao tác production và đồng thời có một phiên từ trình duyệt lạ. Nếu chính sách chỉ cho **một phiên admin hoạt động** hoặc đòi quản trị viên phải dùng thiết bị được quản lý, hệ thống phải có khả năng **phát hiện và cưỡng chế** điều kiện tương ứng.
+In another case, an administrator holds a PAM session modifying production alongside a session from an unfamiliar browser. If policy allows only **one active admin session** or requires administrators to use managed devices, the system must be able to **detect and enforce** those rules.
 
-### Những khái niệm không được đánh đồng
+### Concepts That Must Not Be Equated
 
-| Đối tượng | Nó đại diện cho | Có phải một concurrent session? |
+| Object | What It Represents | Is It a Concurrent Session? |
 | --- | --- | --- |
-| **IdP/SSO session** | Phiên xác thực của một User tại Identity Provider. | Có, nếu policy đang đếm phiên IdP. |
-| **RP/application session** | Phiên của User trong một ứng dụng cụ thể. | Có, nhưng khác IdP session; một SSO login có thể tạo nhiều RP sessions. |
-| **Browser tab** | Một giao diện trình duyệt. | **Không nhất thiết**; nhiều tab có thể chia sẻ cùng cookie và cùng app session. |
-| **Device** | Laptop, điện thoại, kiosk, managed endpoint. | Không đồng nghĩa session; một device có thể chứa nhiều phiên và nhiều User. |
-| **Access token** | Chứng cứ quyền truy cập cho một Resource Server theo audience/scope/expiry. | Không đồng nghĩa phiên; một session có thể phát nhiều access tokens. |
-| **Refresh token/token family** | Cơ chế xin access token mới theo policy. | Không nhất thiết là login session, nhưng ảnh hưởng số phiên còn tái cấp token được. |
-| **HTTP/TCP/WebSocket connection** | Một kết nối vận chuyển hoặc ứng dụng. | Có thể thuộc một session; không đếm mọi connection thành một login. |
-| **PAM/JIT privileged session** | Phiên/khoảng quyền đặc quyền tại broker hoặc target. | Có, nhưng phạm vi rủi ro khác session User thông thường. |
-| **Service-to-service credential** | Token/khóa/certificate của máy hoặc workload. | Cần chính sách workload riêng; không nên dùng số browser sessions làm thước đo. |
+| **IdP/SSO session** | A User's authentication session at the Identity Provider. | Yes, if policy counts IdP sessions. |
+| **RP/application session** | A User's session within a specific application. | Yes, though distinct from the IdP session; one SSO login can spawn many RP sessions. |
+| **Browser tab** | One browser UI tab. | **Not necessarily**; multiple tabs often share the same cookie and app session. |
+| **Device** | Laptop, phone, kiosk, managed endpoint. | Not synonymous with a session; one device can hold multiple sessions and Users. |
+| **Access token** | Authorization credential for a Resource Server per audience/scope/expiry. | Not synonymous with a session; one session can mint many access tokens. |
+| **Refresh token/token family** | Mechanism to obtain fresh access tokens per policy. | Not strictly a login session, yet affects how many sessions can keep minting tokens. |
+| **HTTP/TCP/WebSocket connection** | A transport or application connection. | Can belong to a session; do not count every connection as a login. |
+| **PAM/JIT privileged session** | Elevated privilege session/window at a broker or target. | Yes, carrying a different risk profile from routine User sessions. |
+| **Service-to-service credential** | Machine/workload token/key/certificate. | Needs dedicated workload policy; never measure via browser session counts. |
 
-### Từ khóa quan trọng: “còn hiệu lực” khác “đang hoạt động”
+### Key Distinction: "Usable" Differs from "Active"
 
-Một phiên có thể:
+A session may be:
 
-- **Active/usable:** token/session hiện có thể được chấp nhận khi gọi tài nguyên.
-- **Idle:** không có hành động gần đây nhưng chưa hết hạn, vẫn có thể sử dụng.
-- **Suspended/restricted:** được lưu nhưng không được thực hiện những hành động theo chính sách.
-- **Revoked/terminated:** lẽ ra không còn được sử dụng, cần kiểm chứng tại điểm thực thi.
-- **Expired:** đã quá thời hạn, không còn hợp lệ nếu mọi bên cưỡng chế expiry đúng.
-- **Unknown:** hệ thống không có đủ dữ liệu để kết luận, chẳng hạn session của app không tích hợp.
+- **Active/usable:** token/session can currently be accepted when calling resources.
+- **Idle:** no recent action yet unexpired, still usable.
+- **Suspended/restricted:** retained in storage yet barred from policy-restricted actions.
+- **Revoked/terminated:** should no longer be usable; requires verification at enforcement points.
+- **Expired:** past lifetime; unusable if all parties enforce expiry properly.
+- **Unknown:** system lacks data to decide, such as sessions on unintegrated apps.
 
-Định nghĩa **concurrent** phải nêu rõ **đếm phiên có thể dùng được, phiên có trạng thái ACTIVE trong registry, hay phiên có hoạt động gần đây**. Ba tập có thể khác nhau; một báo cáo “2 active sessions” chưa chứng minh chỉ còn hai con đường truy cập hiệu lực.
+A **concurrent** policy must specify whether it counts **usable sessions, `ACTIVE` registry records, or recently active sessions**. Those three sets can differ; a report stating "2 active sessions" does not prove only two effective access paths exist.
 
-## 2. Cấu trúc một session và các ID cần phân biệt
+## 2. Structure of a Session and IDs to Distinguish
 
-Một session có thể được biểu diễn trong kho ứng dụng bằng bản ghi logic:
+A session can be represented in an application store as a logical record:
 
 ~~~json
 {
@@ -72,23 +72,23 @@ Một session có thể được biểu diễn trong kho ứng dụng bằng b�
 }
 ~~~
 
-Đây là **schema nội bộ minh họa**, không phải định dạng chuẩn của OAuth, OIDC, SCIM hay một nhà cung cấp IdP. Session ID và các trường có thể khác; không lưu cookie bí mật, refresh token nguyên vẹn hay private key trong log hoặc bảng phân tích.
+This is an **illustrative internal schema**, not an OAuth, OIDC, SCIM, or IdP vendor standard. Session IDs and fields vary; never record secret cookies, raw refresh tokens, or private keys in logs or analytics tables.
 
-### Những chiều xác định phạm vi session
+### Dimensions Defining Session Scope
 
-| Chiều | Câu hỏi | Lý do |
+| Dimension | Question | Reason |
 | --- | --- | --- |
-| **Identity** | Session thuộc người hay workload nào? | Đếm đúng một chủ thể dù có alias/admin account. |
-| **Account** | Nó xuất phát từ account IdP/local nào? | Điều tra đăng nhập và liên kết với quản lý account. |
-| **Client/RP** | Ứng dụng nào tạo session? | Hạn 2 phiên ở Finance không nhất thiết giới hạn HR portal. |
-| **Tenant** | Phiên thuộc tổ chức/pháp nhân nào? | Tránh gộp session giữa tenant không liên quan. |
-| **Device** | Thiết bị nào và trust state hiện hành? | Có thể giới hạn một phiên cho mỗi thiết bị hoặc chặn thiết bị mất. |
-| **Privilege tier** | Standard, sensitive, privileged? | Chính sách admin thường chặt hơn. |
-| **Authentication assurance** | MFA/step-up mới nhất khi nào? | Quyền nhạy cảm có thể yêu cầu reauth. |
-| **Token/session linkage** | Token family, session handle và các RP sessions liên quan? | Thu hồi đúng đường thay vì khóa nhầm mọi nơi. |
-| **Lifecycle/policy version** | Quyết định dựa trên trạng thái HR/IGA/IdP nào? | Chặn retry cấp lại phiên sau Mover/Leaver. |
+| **Identity** | Which person or workload owns the session? | Count accurately per subject despite aliases/admin accounts. |
+| **Account** | Which IdP/local account initiated it? | Login investigations and account governance. |
+| **Client/RP** | Which application created the session? | A 2-session cap in Finance need not restrict HR portal. |
+| **Tenant** | Which org/legal entity owns the session? | Avoid merging sessions across unrelated tenants. |
+| **Device** | Which device and current trust state? | Can cap one session per device or block lost devices. |
+| **Privilege tier** | Standard, sensitive, privileged? | Admin policies are normally tighter. |
+| **Authentication assurance** | When was the latest MFA/step-up? | Sensitive privileges may demand fresh reauth. |
+| **Token/session linkage** | Related token families, session handles, and RP sessions? | Revoke the right paths without locking everything indiscriminately. |
+| **Lifecycle/policy version** | Which HR/IGA/IdP state backed the decision? | Block retries from issuing sessions after Mover/Leaver. |
 
-### Một danh tính có thể có nhiều session ở nhiều lớp
+### One Identity Can Hold Sessions Across Multiple Layers
 
 ~~~text
 IAM identity: IAM:ID-LAN-2041
@@ -103,48 +103,48 @@ IAM identity: IAM:ID-LAN-2041
     PAM session: pam-operator-003
 ~~~
 
-Một IdP session có thể sinh nhiều RP sessions; một RP session có thể phát nhiều token. **Không đếm mỗi access token thành một phiên đăng nhập** hoặc kết luận xóa một token sẽ làm tất cả phiên cùng mất hiệu lực.
+One IdP session can spawn multiple RP sessions; one RP session can mint multiple tokens. **Do not count every access token as a separate login session** or assume deleting one token kills every session.
 
-## 3. Vì sao cần chính sách concurrent session?
+## 3. Why Do We Need Concurrent Session Policies?
 
-### Mục tiêu bảo mật
+### Security Goals
 
-1. **Hạn chế session sprawl:** giảm số điểm có thể sử dụng account khi token/thiết bị bị lộ.
-2. **Phát hiện truy cập bất thường:** session mới từ thiết bị/địa điểm trái thói quen, token replay hoặc dùng account chung.
-3. **Bảo vệ quyền đặc quyền:** ngăn một admin có nhiều phiên quản trị ngoài kiểm soát hoặc sử dụng đồng thời trên những context xung đột.
-4. **Thu hồi có mục tiêu:** cho phép User xem/chấm dứt các phiên cụ thể sau báo mất device.
-5. **Bảo đảm JML:** không để session cũ vượt qua thay đổi trạng thái nhân sự hoặc thu hồi role.
-6. **Kiểm soát tài nguyên:** giới hạn tiêu thụ session tại ứng dụng có chi phí cao, khi chính sách và nhu cầu hợp lý.
-7. **Đáp ứng yêu cầu tổ chức:** bảo vệ ứng dụng nhạy cảm, terminal/kiosk và quản trị production.
+1. **Curb session sprawl:** reduce the number of places an account stays usable when tokens/devices leak.
+2. **Detect anomalous access:** fresh sessions from unfamiliar devices/locations, token replay, or shared accounts.
+3. **Protect privileges:** prevent an admin from keeping unchecked parallel admin sessions or conflicting contexts.
+4. **Targeted revocation:** allow Users to inspect and close specific sessions after losing a device.
+5. **Enforce JML:** prevent old sessions from outliving HR status shifts or role removals.
+6. **Control resources:** cap session consumption on costly apps when policy and capacity warrant.
+7. **Satisfy organizational controls:** protect sensitive apps, kiosks/terminals, and production administration.
 
-### Mục tiêu trải nghiệm và tính liên tục
+### UX and Continuity Goals
 
-Việc ép mọi người **chỉ có một phiên trên toàn bộ hệ thống** có thể gây phiền toái và thậm chí rủi ro vận hành:
+Forcing everyone to **hold at most one session system-wide** creates friction and even operational hazards:
 
-- User phải chuyển laptop/điện thoại liên tục, mỗi login đá phiên trước.
-- Một hệ thống SSO có thể ngắt các ứng dụng đang chạy dù nghiệp vụ cần đa thiết bị.
-- Các app không hỗ trợ session revoke ngay sẽ có kết quả không đồng nhất.
-- Tài khoản dịch vụ dùng chung bởi nhiều replica có thể ngừng hoạt động nếu áp “max sessions = 1” máy móc.
+- Users constantly switching between laptop and phone keep kicking out their other session.
+- An SSO layer may break running apps even when business workflows require multi-device use.
+- Apps lacking instant session revocation behave inconsistently.
+- Service accounts shared across replicas fail if a mechanical `"max sessions = 1"` rule is applied.
 
-**Cần lựa chọn chính sách theo rủi ro, kiểu principal, ứng dụng, session và môi trường**, không coi giới hạn một phiên là best practice chung cho tất cả trường hợp.
+**Tailor policies by risk, principal type, application, session type, and environment**, rather than treating a single-session cap as universal best practice.
 
-## 4. Những kiểu concurrent session policy phổ biến
+## 4. Common Concurrent Session Policy Patterns
 
-| Kiểu policy | Ví dụ | Lợi ích | Điều cần cân nhắc |
+| Policy Pattern | Example | Benefit | Considerations |
 | --- | --- | --- | --- |
-| **Unlimited, monitored** | Cho phép nhiều phiên tiêu chuẩn, có alert bất thường. | Linh hoạt nhiều thiết bị. | Cần bảo vệ token và quản lý phiên tốt. |
-| **Max N sessions per identity** | Tối đa 3 phiên web có thể dùng trong tenant B. | Giảm số phiên tồn tại. | Xử lý vượt ngưỡng và cách đếm session/token. |
-| **One session per client/app** | Một phiên quản trị cho app ProductionConsole. | Chặt theo ứng dụng rủi ro. | RP session phải thực thi độc lập với IdP. |
-| **One session per device** | Thiết bị chỉ giữ một phiên cho cùng identity/client. | Tránh duplicate session không cần thiết. | Nhiều browser profiles có thể tạo phiên khác nhau. |
-| **Device-aware max N** | Cho laptop và phone, chặn unmanaged device. | Phân biệt thiết bị có trust. | Device identity phải xác thực, không tin header tự khai. |
-| **Privilege-tier policy** | Standard 5, admin 1, break-glass theo runbook. | Dồn bảo vệ vào high risk. | Phải xác định session tier khi role thay đổi. |
-| **Risk-adaptive policy** | Phân quyền session theo risk, IP/device, step-up. | Giảm ma sát cho User bình thường. | Rủi ro false positive và nguồn risk stale. |
-| **Named/kiosk session policy** | Session ngắn, luôn logout khi đổi User. | Giảm lưu quyền trên máy chia sẻ. | Thiết bị phải chặn session reuse và lưu bí mật. |
-| **PAM-mediated exclusivity** | Chỉ một operator session cho một resource nhạy cảm. | Audit và kiểm soát thao tác admin. | Không mặc nhiên chặn direct SSH/cloud session ngoài PAM. |
+| **Unlimited, monitored** | Allow multiple standard sessions with anomaly alerts. | Multi-device flexibility. | Requires strong token security and session inventory. |
+| **Max N sessions per identity** | At most 3 usable web sessions in tenant B. | Bounds live session footprint. | Handling limit breaches and session/token counting rules. |
+| **One session per client/app** | One admin session for ProductionConsole. | Strict on high-risk apps. | RP session must enforce independently of IdP. |
+| **One session per device** | Device keeps one session per identity/client. | Avoids redundant duplicate sessions. | Multiple browser profiles can create separate sessions. |
+| **Device-aware max N** | Allow laptop and phone; block unmanaged devices. | Distinguishes trusted devices. | Device identity must be verified, not self-asserted headers. |
+| **Privilege-tier policy** | Standard 5, admin 1, break-glass per runbook. | Focuses friction on high risk. | Must re-evaluate tier when roles change. |
+| **Risk-adaptive policy** | Gate sessions by risk, IP/device, step-up. | Reduces friction for normal Users. | Risk of false positives and stale risk signals. |
+| **Named/kiosk session policy** | Short sessions; always log out on User switch. | Reduces leftover access on shared terminals. | Device must prevent session reuse and secret persistence. |
+| **PAM-mediated exclusivity** | Only one operator session on a critical resource. | Audits and controls admin changes. | Does not auto-block direct SSH/cloud sessions outside PAM. |
 
-### Phạm vi đếm cần rõ ràng
+### Counting Scope Must Be Explicit
 
-Một quy tắc kiểu “maxSessions=2” là thiếu ngữ cảnh. Cần ghi rõ:
+A rule saying `"maxSessions=2"` lacks context. Specify clearly:
 
 ~~~yaml
 policyId: FINANCE-CONCURRENT-SESSION-V4
@@ -162,19 +162,19 @@ absoluteTimeoutHours: 12
 requiredDeviceTrust: MANAGED_FOR_SENSITIVE_ACTIONS
 ~~~
 
-Đây là **schema mô phỏng**, không phải định dạng cấu hình chuẩn IdP hay SaaS. Nếu một hệ thống chỉ đếm cookie session ở một node, phải nói đúng phạm vi, không khẳng định nó đã thực thi cho toàn ứng dụng cluster.
+This is a **simulated schema**, not a standard IdP or SaaS config format. If a system counts cookie sessions only on a single node, report that exact scope rather than claiming cluster-wide enforcement.
 
-### Vì sao “identity” nên dùng khóa ổn định?
+### Why Should "Identity" Use a Stable Key?
 
-Lan có thể có normal account và admin account, địa chỉ email thay đổi hoặc account tại nhiều issuer/tenant. Với chính sách **per person**, phải resolve về một **IAM identity ổn định**. Ngược lại, chính sách **per application account** có thể chủ ý đếm riêng từng account. Cần mô tả chính sách để tránh vừa **đếm thiếu** vừa **khóa nhầm User khác**.
+Lan may hold both a standard account and an admin account, change email addresses, or hold accounts across issuers/tenants. For **per-person** policies, resolve to a **stable IAM identity**. Conversely, **per-application-account** policies deliberately count each account separately. Document the scope to avoid both **undercounting** and **locking out the wrong User**.
 
-## 5. IdP session, RP session và token: ai chịu trách nhiệm?
+## 5. IdP Sessions, RP Sessions, and Tokens: Who Is Responsible?
 
-Một hệ thống SSO thường có ít nhất **ba nơi** ảnh hưởng đến concurrent sessions:
+An SSO environment typically has at least **three layers** affecting concurrent sessions:
 
-1. **Identity Provider (IdP):** duy trì phiên xác thực/SSO và cung cấp protocol login.
-2. **Relying Party/Service Provider (RP/SP):** duy trì phiên ứng dụng, cookie hoặc session backend sau khi xác thực thành công.
-3. **Resource Server/API:** xác minh access token và cưỡng chế quyền tại endpoint; có thể độc lập với cookie/IdP session.
+1. **Identity Provider (IdP):** maintains authentication/SSO sessions and serves protocol logins.
+2. **Relying Party/Service Provider (RP/SP):** maintains application sessions, cookies, or backend sessions after authentication succeeds.
+3. **Resource Server/API:** validates access tokens and enforces endpoint permissions; may be independent of cookies/IdP sessions.
 
 ~~~mermaid
 flowchart LR
@@ -192,32 +192,32 @@ flowchart LR
     P -.-> B
 ~~~
 
-### Ví dụ giới hạn ở IdP chưa đủ
+### Example Where Limiting at the IdP Is Not Enough
 
-IdP giới hạn User tối đa hai SSO sessions. User đã đăng nhập Finance RP, rồi IdP kết thúc một phiên SSO cũ. **Finance RP có thể vẫn giữ cookie còn hạn**, nếu nó không thực thi logout/back-channel hoặc không kiểm trạng thái phiên hiện hành. Vì vậy kết quả chính xác là **IdP session đã bị kết thúc**, không tự tuyên bố **mọi ứng dụng đã ngắt**.
+The IdP limits a User to at most two SSO sessions. The User logs into Finance RP, then the IdP terminates an older SSO session. **Finance RP may still hold an unexpired cookie** unless it handles back-channel logout or checks current session validity. Thus the accurate statement is **the IdP session terminated**, not **every application disconnected**.
 
-### OAuth 2.0 và OIDC
+### OAuth 2.0 and OIDC
 
-- **OIDC** cung cấp cơ chế xác thực và thông tin về user/session tùy profile; ID token không mặc định là **session registry** duy nhất.
-- **OAuth 2.0 access token** dùng để gọi Resource Server theo scope/audience/expiry; nó không đồng nghĩa một login session.
-- **Refresh token** có thể cho phép client xin access token mới; revocation/rotation và token family semantics tùy Authorization Server.
-- **RFC 7009** định nghĩa token revocation endpoint, nhưng hiệu quả với các loại token và tài nguyên phụ thuộc triển khai.
-- **RFC 7662** mô tả token introspection giúp Resource Server lấy trạng thái token khi mô hình hỗ trợ; không bắt buộc mọi API phải introspect mọi JWT.
-- Logout OIDC có các kiểu **RP-Initiated, Front-Channel, Back-Channel, Session Management**, nhưng **mức hỗ trợ và phạm vi ngắt phiên** khác nhau.
+- **OIDC** provides authentication and user/session info per profile; ID tokens are not by default the sole **session registry**.
+- **OAuth 2.0 access tokens** authorize Resource Server calls per scope/audience/expiry; they do not equal login sessions.
+- **Refresh tokens** let clients obtain fresh access tokens; revocation/rotation and token-family semantics depend on the Authorization Server.
+- **RFC 7009** defines a token revocation endpoint, yet its impact on various token types and resources depends on implementation.
+- **RFC 7662** defines token introspection so Resource Servers can query token status where supported; APIs are not required to introspect every JWT.
+- OIDC logout supports **RP-Initiated, Front-Channel, Back-Channel, and Session Management**, with varying **adoption and termination reach**.
 
-Không suy rằng `max concurrent OIDC sessions = 2` tự động có nghĩa toàn bộ access tokens ở tất cả API được thu hồi khi User mở session thứ ba.
+Never infer that `max concurrent OIDC sessions = 2` automatically revokes all access tokens across all APIs when a User opens a third session.
 
 ### SAML 2.0
 
-SAML SP thường lập **local application session** sau khi nhận assertion, có thể dùng `SessionIndex` cho cơ chế Single Logout tùy IdP/SP. **SAML SLO không đảm bảo thành công ở mọi SP**; các SP offline, direct sessions hoặc không hỗ trợ SLO cần xử lý riêng.
+SAML SPs typically establish a **local application session** upon consuming an assertion, optionally using `SessionIndex` for Single Logout depending on IdP/SP support. **SAML SLO is not guaranteed to succeed across every SP**; offline SPs, direct sessions, and non-SLO apps need separate handling.
 
-### Khi app không hỗ trợ global logout
+### When an App Does Not Support Global Logout
 
-Nếu một SaaS không có API liệt kê/revoke session hoặc back-channel logout tương thích, tổ chức phải công bố **giới hạn kiểm soát**, dựa vào TTL, giảm scope, disable account/role và monitoring/compensating controls phù hợp. Không ghi “global single-session policy enforced” nếu thực tế chỉ IdP thực hiện.
+If a SaaS app lacks session listing/revocation APIs or compatible back-channel logout, disclose the **control limitation** and rely on TTLs, narrowed scopes, account/role disablement, and monitoring/compensating controls. Never claim "global single-session policy enforced" when only the IdP enforces it.
 
-## 6. Cơ chế đếm và tạo session: phải chống đua tranh
+## 6. Counting and Creating Sessions: Must Prevent Races
 
-Một giới hạn concurrent session có thể bị vượt qua nếu hai login xảy ra gần như cùng lúc:
+A concurrent session cap can be bypassed if two logins occur nearly simultaneously:
 
 ~~~text
 Limit N = 2
@@ -230,35 +230,35 @@ Both create new sessions
 Final usable sessions = 3 -> policy violated
 ~~~
 
-Đây là race **check-then-act**. Kiểm tra count rồi insert session thành hai thao tác riêng không atomic là **không đủ**.
+This is a **check-then-act** race. Reading the count and inserting a session as two non-atomic steps is **insufficient**.
 
-### Nguyên tắc server-side
+### Server-Side Principles
 
-1. Xác thực và resolve đúng IAM identity/tenant/client/device trước khi đếm.
-2. Xác định **counter key** phù hợp policy, không lấy từ giá trị tự khai của client.
-3. Làm sạch hoặc bỏ qua session **đã thực sự hết hạn/thu hồi theo nguồn có thẩm quyền**, không dựa vào dấu “không thấy hoạt động”.
-4. Dùng **transaction, lock theo key, optimistic concurrency/version hoặc atomic store operation** để reserve/create session.
-5. Khi đã cấp session nhưng response thất bại, retry cần **idempotency** để tránh tạo trùng.
-6. Khi phiên bị thay thế, thay đổi registry/epoch và **thông báo/kiểm tra tại các RP/Resource Server** phù hợp.
-7. Đảm bảo các node cluster đọc/ghi nhất quán theo mức bảo đảm đã công bố.
-8. Kiểm thử tình huống simultaneous logins, retry, failover và stale cache.
+1. Authenticate and resolve the exact IAM identity/tenant/client/device before counting.
+2. Compute a policy-aligned **counter key**, never trusting client-supplied values.
+3. Clean up or exclude sessions **genuinely expired/revoked per authoritative sources**, not merely idle-looking records.
+4. Use **transactions, per-key locks, optimistic concurrency/versioning, or atomic store operations** to reserve/create sessions.
+5. When a session is committed yet the response fails, retries need **idempotency** to prevent duplicates.
+6. When a session is replaced, update the registry/epoch and **notify/check at relevant RPs/Resource Servers**.
+7. Ensure cluster nodes read/write consistently with published guarantees.
+8. Test simultaneous logins, retries, failovers, and stale caches.
 
-### Hạn chế của bộ đếm cục bộ
+### Limitations of Local Counters
 
-Nếu app có ba instances nhưng mỗi instance giữ session list trong RAM, giới hạn **N=2 ở từng instance** có thể thành sáu phiên thực tế. Sticky session/load balancer không tự sửa được vấn đề policy toàn cục. Cần **shared session registry** hoặc cơ chế cưỡng chế phân tán được thiết kế rõ.
+If an app runs three instances keeping session lists in local RAM, a limit of **N=2 per instance** allows six real sessions. Sticky sessions on load balancers do not solve global policy enforcement. A **shared session registry** or explicit distributed enforcement mechanism is needed.
 
-## 7. Khi vượt giới hạn: Reject, Replace hay cho phép ngoại lệ?
+## 7. On Exceeding the Limit: Reject, Replace, or Allow Exceptions?
 
-| Chính sách | Hành vi | Trường hợp có thể phù hợp | Rủi ro |
+| Policy | Behavior | Suitable Use Cases | Risks |
 | --- | --- | --- | --- |
-| **Reject new** | Giữ các phiên cũ, từ chối tạo phiên mới. | Admin/high-risk session hoặc bảo vệ phiên hợp lệ khỏi bị đá. | Người dùng mất device có thể bị lockout nếu không có flow revoke/recovery. |
-| **Replace oldest** | Kết thúc phiên có thời điểm tạo sớm nhất rồi nhận mới. | Trải nghiệm đa thiết bị tiêu chuẩn khi tổ chức chấp nhận. | Attacker đăng nhập mới có thể đẩy phiên hợp lệ ra ngoài. |
-| **Replace least recently used** | Kết thúc phiên ít dùng gần đây. | Giảm tác động lên phiên hoạt động. | Timestamp có thể stale/được cập nhật bởi background traffic. |
-| **Let user select** | Hiển thị phiên/thiết bị và yêu cầu chọn để đóng. | User có nhiều thiết bị và đủ khả năng xác minh. | Không tin lựa chọn từ client nếu thiếu authn/session binding. |
-| **Step-up/reauth before replace** | Yêu cầu xác minh mạnh trước khi tạo phiên mới hoặc đẩy phiên cũ. | Ứng dụng nhạy cảm, nguy cơ takeover. | Cần luồng khả dụng khi mất device MFA. |
-| **Policy exception có thời hạn** | Cho phép vượt N theo thẩm quyền và audit. | Support/recovery trường hợp đặc biệt. | Không được trở thành bypass vĩnh viễn. |
+| **Reject new** | Keep existing sessions; reject new login. | Admin/high-risk sessions or protecting live work from eviction. | Users losing a device may lock themselves out without recovery/revocation flows. |
+| **Replace oldest** | Terminate the earliest-created session, then admit the new one. | Standard multi-device UX when acceptable to the org. | An attacker logging in can kick out the legitimate user. |
+| **Replace least recently used** | Terminate the least recently active session. | Minimizes disruption to active work. | Timestamps may be stale or skewed by background traffic. |
+| **Let user select** | Display active sessions/devices and require choosing one to close. | Multi-device Users able to authenticate the choice. | Never trust client selection without authn/session binding. |
+| **Step-up/reauth before replace** | Require strong verification before opening a new session or evicting an old one. | Sensitive apps at takeover risk. | Needs fallback when the MFA device is lost. |
+| **Time-bound policy exception** | Permit exceeding N with proper authority and audit. | Special support/recovery cases. | Must never turn into a permanent bypass. |
 
-### Ví dụ thay thế phiên cũ
+### Replacing Oldest Session Example
 
 ~~~text
 Before:
@@ -277,27 +277,27 @@ Required:
   Token/session artifacts from S1 are revoked or bounded appropriately.
 ~~~
 
-**S1 đánh dấu REVOKED trong registry** là một phần công việc; nếu app hoặc Resource Server vẫn chấp nhận cookie/access token cũ, chính sách chưa được thực thi đầy đủ. Cần công bố **revocation latency** hoặc giới hạn của hệ thống.
+**Marking S1 `REVOKED` in the registry** is only part of the job; if the app or Resource Server still accepts the old cookie/access token, the policy is not fully enforced. State **revocation latency** or system bounds clearly.
 
-### Không để phiên mới chưa tin cậy chiếm chỗ ngay
+### Do Not Let Untrusted New Logins Evict Live Sessions Immediately
 
-Một chính sách **replace-oldest** có thể tạo **denial-of-service** nếu attacker có credential và liên tục đăng nhập để đá phiên người thật. Với quyền nhạy cảm, cân nhắc step-up, device trust, anomaly detection, notification và rate limiting trước khi thay phiên. Nên ghi lại thiết bị/địa chỉ/timestamps đủ phục vụ điều tra, tránh lộ dữ liệu nhạy cảm.
+A **replace-oldest** policy can enable **denial-of-service** if an attacker holding credentials repeatedly logs in to evict the legitimate user. For sensitive access, combine step-up, device trust, anomaly detection, notifications, and rate limiting before replacing sessions. Log devices/IPs/timestamps adequately for investigation without exposing secrets.
 
-## 8. Session lifecycle: idle timeout, absolute timeout và rolling expiration
+## 8. Session Lifecycle: Idle Timeout, Absolute Timeout, and Rolling Expiration
 
-Hạn phiên đồng thời chỉ có nghĩa khi định nghĩa **khi nào phiên hết hiệu lực**. Một session registry không dọn các phiên đã hết hạn sẽ khiến User bị từ chối đăng nhập dù không còn phiên dùng được; ngược lại, dọn quá sớm có thể đếm thiếu.
+Concurrent session caps are meaningful only when **session expiration** is well defined. Failing to purge expired sessions from a registry locks Users out even with zero usable sessions left; purging too early undercounts.
 
-| Thuật ngữ | Ý nghĩa | Sai lầm phổ biến |
+| Term | Meaning | Common Mistake |
 | --- | --- | --- |
-| **Idle timeout** | Hết hạn sau khoảng không có activity được tính theo policy. | Background polling vô tình làm session không bao giờ idle. |
-| **Absolute timeout** | Hạn tối đa tính từ khi tạo/authn hoặc thời điểm chính sách định. | Sliding TTL làm session tồn tại vô thời hạn. |
-| **Sliding/rolling expiration** | Gia hạn idle/session TTL khi có hoạt động hợp lệ. | Gia hạn mà không kiểm absolute expiry/risk/JML. |
-| **Authentication freshness** | Khoảng từ lần xác thực đủ mức gần nhất. | User có session nhưng không đủ reauthentication cho admin. |
-| **Access token lifetime** | Thời điểm token hết hạn được API chấp nhận. | Coi token expiry là kết thúc mọi RP session. |
-| **Refresh token lifetime** | Khoảng có thể xin token mới theo policy. | Cho refresh token sống sau Leaver/account disable. |
-| **Privileged activation TTL** | Khoảng JIT/PAM role được phép dùng. | Kết thúc role nhưng admin session/credential còn quyền. |
+| **Idle timeout** | Expires after a period lacking policy-counted activity. | Background polling accidentally keeps sessions from ever idling. |
+| **Absolute timeout** | Hard maximum lifetime from creation/authn or policy milestone. | Sliding TTL makes sessions live forever. |
+| **Sliding/rolling expiration** | Extends idle/session TTL on valid activity. | Extending without checking absolute expiry/risk/JML. |
+| **Authentication freshness** | Elapsed time since sufficiently strong authentication. | User has a session yet lacks fresh reauthentication for admin. |
+| **Access token lifetime** | When APIs stop accepting a specific token. | Treating token expiry as ending all RP sessions. |
+| **Refresh token lifetime** | Window during which new tokens can be requested per policy. | Letting refresh tokens survive Leaver/account disablement. |
+| **Privileged activation TTL** | Window JIT/PAM role remains active. | Ending role while admin session/credential retains rights. |
 
-### Ví dụ tính thời hạn
+### Lifetime Calculation Example
 
 ~~~text
 session.createdAt       = 08:00
@@ -312,47 +312,47 @@ At 08:55:
   session expired by idle, even though absolute expiry is 16:00.
 ~~~
 
-Khi client tiếp tục thực hiện request, API phải kiểm **session state, idle/absolute expiry và authorization policy**. Không dựa hoàn toàn vào việc browser đóng tab hoặc cookie biến mất để coi server session đã hết hạn.
+When a client sends subsequent requests, APIs must check **session state, idle/absolute expiry, and authorization policy**. Never rely solely on closing a browser tab or cookie disappearance to treat a server session as expired.
 
-### Hoạt động nào được cập nhật idle?
+### Which Activities Update Idle?
 
-Cần định nghĩa rõ: một request API do User chủ ý, heartbeat tự động, refresh token call hay WebSocket ping có được tính là activity không? Nếu mọi background ping được coi như thao tác, idle timeout có thể mất tác dụng. Ngược lại, nếu ứng dụng không ghi activity hợp lệ, User bị logout giữa khi đang làm việc. Thiết kế phụ thuộc rủi ro và UX, nhưng phải nhất quán và có kiểm thử.
+Define clearly: does an intentional User API call, automated heartbeat, refresh token call, or WebSocket ping count as activity? Counting every background ping defeats idle timeout. Failing to record legitimate work logs active Users out. Design depends on risk and UX, yet must be consistent and tested.
 
-## 9. Browser tabs, browser profiles và chia sẻ cookie
+## 9. Browser Tabs, Browser Profiles, and Cookie Sharing
 
-Nhiều hệ thống đếm phiên sai vì xem mỗi tab là một session, hoặc ngược lại cho rằng một device chỉ có một session.
+Many systems miscount sessions by equating every tab with a session, or assuming one device equals one session.
 
-### Các trường hợp thường gặp
+### Common Scenarios
 
-| Hành vi | Kết quả có thể xảy ra | Nên đếm thế nào? |
+| Behavior | Likely Result | How Should It Count? |
 | --- | --- | --- |
-| Mở Finance Portal trên hai tab cùng browser profile. | Hai tab chia sẻ cùng cookie session. | Thường là **một** RP session nếu cùng session ID. |
-| Mở ứng dụng bằng hai browser profiles riêng. | Mỗi profile có cookie jar độc lập. | Có thể tạo **hai** RP sessions. |
-| Mở cửa sổ ẩn danh rồi đăng nhập thêm. | Cookie jar riêng với phiên thông thường. | Có thể là phiên thứ hai; phải xử lý theo policy. |
-| SSO từ cùng device tới Finance và CRM. | Hai app tự tạo RP sessions khác nhau. | Đếm theo app hoặc theo policy cross-app đã định. |
-| Đăng nhập lại sau cookie loss nhưng phiên server cũ chưa expire. | Tạo phiên mới trong khi phiên cũ vẫn tồn. | Phải có cleanup/revoke flow; không coi cookie bị xóa là server session đã hết. |
-| Khôi phục tab hoặc browser sau khi crash. | Cookie session có thể vẫn hợp lệ. | Phụ thuộc server-side session và cookie lifetime, không chỉ UI. |
-| Cùng laptop có hai account nhân sự. | Hai identities và contexts riêng. | Không gộp User A, User B theo device ID duy nhất. |
+| Open Finance Portal in two tabs of same browser profile. | Both tabs share the same session cookie. | Normally **one** RP session if sharing the same session ID. |
+| Open the app in two separate browser profiles. | Each profile has an independent cookie jar. | Can create **two** RP sessions. |
+| Open an incognito window and log in again. | Separate cookie jar from regular window. | Likely a second session; govern per policy. |
+| SSO from same device to Finance and CRM. | Both apps create distinct RP sessions. | Count per app or per defined cross-app policy. |
+| Re-login after cookie loss while old server session unexpired. | Creates a new session while old session lingers. | Require cleanup/revocation flows; never assume missing cookie = expired server session. |
+| Restore tabs/browser after crash. | Session cookie may stay valid. | Depends on server-side session and cookie lifetime, not just UI. |
+| Same laptop used by two HR accounts. | Two separate identities and contexts. | Never merge User A and User B under a single device ID. |
 
-### Session cookie phải được bảo vệ
+### Session Cookies Must Be Protected
 
-Với session cookie dùng cho web, nên xem xét:
+For web session cookies, apply:
 
-- Cờ **Secure** để hạn chế truyền qua kết nối không được bảo vệ phù hợp.
-- Cờ **HttpOnly** để giảm khả năng script đọc cookie; nó không tự chặn mọi hành vi XSS.
-- **SameSite** phù hợp luồng ứng dụng và CSRF defense, không coi SameSite là toàn bộ bảo vệ CSRF.
-- Giới hạn **Domain/Path** và scope cookie theo ứng dụng; tránh chia sẻ rộng không cần.
-- **Session ID có độ ngẫu nhiên đủ mạnh**, không đoán được; lưu server-side theo cách an toàn.
-- **Rotate session ID** sau xác thực, nâng mức đặc quyền và những chuyển ngữ cảnh nhạy cảm để giảm session fixation.
-- Chống CSRF và XSS ở các điểm phù hợp; không hiển thị token/session ID trong URL, logs hoặc analytics.
+- **`Secure`** flag to restrict transmission to suitably protected channels.
+- **`HttpOnly`** flag to limit script reads of cookies; does not stop all XSS abuse.
+- **`SameSite`** matching app flows and CSRF defenses, without treating `SameSite` as complete CSRF protection.
+- Tight **`Domain`/`Path`** and app-scoped cookies; avoid overly broad sharing.
+- **High-entropy, unpredictable session IDs**, persisted safely server-side.
+- **Rotate session IDs** after authentication, privilege elevation, and sensitive context shifts to prevent session fixation.
+- Defend against CSRF and XSS at appropriate points; never expose tokens/session IDs in URLs, logs, or analytics.
 
-**Không tạo quy tắc “max tabs = max sessions”** nếu mọi tab dùng chung một session handle. Khi sản phẩm muốn giới hạn số thiết bị, cần mô hình device-aware chính xác thay vì suy từ tab hoặc IP.
+**Never create a rule "max tabs = max sessions"** when tabs share one session handle. To limit devices, build an accurate device-aware model rather than guessing from tabs or IPs.
 
-## 10. Token lifecycle, token family và giới hạn phiên
+## 10. Token Lifecycles, Token Families, and Session Limits
 
-Một phiên có thể có nhiều **access tokens** theo audience và thời điểm; refresh-token rotation có thể tạo các token mới nối tiếp. Vì vậy policy “2 sessions” nên đếm **session handles hoặc login grants** phù hợp, không đếm mỗi access token được phát.
+One session can spawn many **access tokens** across audiences and times; refresh-token rotation emits sequential tokens. Thus a `"2 sessions"` policy should count appropriate **session handles or login grants**, not every minted access token.
 
-### Vòng đời token minh họa
+### Illustrative Token Lifecycle
 
 ~~~text
 Login S1:
@@ -360,7 +360,7 @@ Login S1:
     RP app session rp-1
     Refresh token family F1
     Access token A1 exp 09:00
-    Access token A2 exp 09:10 (refresh từ F1)
+    Access token A2 exp 09:10 (refreshed from F1)
 
 Login S2:
     IdP session sid-2
@@ -368,67 +368,67 @@ Login S2:
     Refresh token family F2
 
 Policy max concurrent RP sessions = 2:
-    S1 và S2 => 2 sessions
-    A1 và A2 không mặc định làm thành 2 sessions riêng.
+    S1 and S2 => 2 sessions
+    A1 and A2 do not automatically count as 2 separate sessions.
 ~~~
 
-### Khi thay thế session S1
+### When Replacing Session S1
 
-1. Đánh dấu **RP session S1** revoked hoặc tăng version/epoch phù hợp.
-2. Vô hiệu **refresh token family F1** theo khả năng Authorization Server, để không tiếp tục phát token mới từ grant đó.
-3. Đánh giá và xử lý **access tokens A1, A2**: introspection/revocation/short TTL/central policy lookup hoặc cơ chế khác nếu hệ thống hỗ trợ.
-4. Thông báo logout tới những RP liên quan nếu IdP-level session bị kết thúc và có giao thức/khả năng tương thích.
-5. Kiểm tra WebSocket, background job, local session và token ngoại vi còn được dùng không.
-6. Ghi outcome theo từng nơi; không mặc định tất cả đã bị thu hồi khi một API trả thành công.
+1. Mark **RP session S1** revoked or increment the corresponding version/epoch.
+2. Invalidate **refresh token family F1** per Authorization Server capabilities so no new tokens issue from that grant.
+3. Evaluate and handle **access tokens A1, A2**: introspection/revocation/short TTL/central policy lookup or other supported mechanisms.
+4. Send logout notifications to related RPs if an IdP-level session ended and compatible protocols exist.
+5. Check whether WebSockets, background jobs, local sessions, or external tokens remain usable.
+6. Record outcomes per location; never assume all targets revoked merely because one API succeeded.
 
-### Refresh token reuse và session hijack
+### Refresh Token Reuse and Session Hijacking
 
-Một Authorization Server có thể hỗ trợ **refresh token rotation** và phát hiện reuse của token cũ để giảm rủi ro token theft. Tín hiệu reuse có thể dẫn tới revoke token family hoặc tăng step-up theo policy. Tuy nhiên không đồng nhất **hai refresh requests đồng thời hợp lệ** (ví dụ nhiều tab, network retry) với một vụ theft đã xác nhận; thiết kế client nên tránh gửi refresh đồng thời không cần thiết và server phải có semantics rõ cho reuse/race.
+An Authorization Server can support **refresh token rotation** and detect reuse of older tokens to mitigate token theft. Reuse signals may trigger family revocation or step-up per policy. However, do not equate **two valid concurrent refresh requests** (e.g., multiple tabs, network retries) with confirmed theft; clients should coordinate refreshes and servers need clear race/reuse semantics.
 
-### Token binding và proof-of-possession
+### Token Binding and Proof-of-Possession
 
-Với những môi trường hỗ trợ token binding hoặc proof-of-possession, việc sao chép bearer token sang nơi khác có thể khó hơn. Nhưng **nếu chính device hoặc process được ràng buộc bị compromise**, attacker vẫn có thể dùng quyền của nó. Cần kiểm tra device posture, audience, scope và resource authorization riêng.
+In environments supporting token binding or proof-of-possession, copying a bearer token elsewhere is harder. Yet **if the bound device or process itself is compromised**, an attacker can still wield its permissions. Keep checking device posture, audience, scope, and resource authorization separately.
 
-## 11. Session inventory và chức năng “Thiết bị/phiên đang đăng nhập”
+## 11. Session Inventory and "Logged-In Devices/Sessions" UI
 
-Một hệ thống phục vụ người dùng có thể cung cấp **danh sách phiên còn được quản lý** để phát hiện thiết bị lạ và chủ động kết thúc.
+A user-facing system may offer a **managed active-sessions list** to spot unfamiliar devices and close sessions proactively.
 
-### Trường nên hiển thị
+### Fields to Display
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Loại ứng dụng/kênh | Finance web, mobile, CRM, admin console. |
-| Thiết bị đã xác minh hoặc nhãn gợi ý | Nhận diện laptop/phone, không đánh đồng user-agent với device proof. |
-| Thời điểm tạo và hoạt động gần nhất | Giúp người dùng nhận biết phiên cũ, với độ mới được chỉ rõ. |
-| Khu vực mạng/tín hiệu đăng nhập | Phục vụ nhận diện bất thường, nhưng IP/location có thể sai. |
-| Trạng thái | Active, expired, revoked, pending, unknown theo hệ thống. |
-| Authentication tier | Standard hay privileged/step-up, không lộ bí mật. |
-| Current session marker | Tránh vô ý đăng xuất chính phiên đang dùng nếu không có dự định. |
-| Chức năng chấm dứt | Logout phiên cụ thể hoặc toàn bộ những phiên hệ thống thực sự quản lý được. |
+| App/channel type | Finance web, mobile, CRM, admin console. |
+| Verified device or hint label | Distinguish laptop/phone without equating User-Agent with device proof. |
+| Creation and last activity timestamps | Help Users recognize stale sessions, with freshness clarified. |
+| Network region / login signal | Aid anomaly spotting, noting IP/location can be inaccurate. |
+| Status | Active, expired, revoked, pending, unknown per system. |
+| Authentication tier | Standard vs. privileged/step-up, revealing no secrets. |
+| Current session marker | Prevent Users from accidentally logging out their active session unintentionally. |
+| Termination action | Log out a specific session or all manageable sessions. |
 
-### “Đăng xuất khỏi tất cả thiết bị” cần diễn đạt đúng
+### "Log Out of All Devices" Must Be Phrased Accurately
 
-Nếu chỉ có quyền revoke **IdP sessions**, giao diện không nên hứa “đã đăng xuất mọi ứng dụng và mọi API token” khi RP sessions, PAT hoặc SAML SP chưa thực hiện logout. Mô tả phạm vi chính xác như **“đã kết thúc các phiên tại tài khoản trung tâm; một số phiên ứng dụng có thể tiếp tục tới khi hết hạn/được xử lý”** khi điều đó đúng với triển khai.
+If the system can only revoke **IdP sessions**, the UI must not claim "logged out of all apps and API tokens" while RP sessions, PATs, or SAML SPs stay open. State scope accurately, e.g., **"ended sessions at your central account; some app sessions may stay active until expiry or separate handling"** when that matches implementation.
 
-### Bảo vệ endpoint quản lý session
+### Securing Session Management Endpoints
 
-Session management API cũng là mục tiêu tấn công:
+Session management APIs are themselves targets:
 
-- Một User chỉ được liệt kê/revoke session của chính mình trừ khi có authority helpdesk/security được cấp rõ.
-- Không tin sessionId do client đưa ra nếu chưa xác minh **ownership + tenant + current authn context**.
-- Chống **IDOR/BOLA**: session ID của người khác không được truy cập hay xóa tùy ý.
-- Các thao tác kết thúc toàn bộ phiên hoặc privileged session có thể yêu cầu **reauthentication/step-up**.
-- Dùng CSRF protection phù hợp cho thao tác từ web; chú ý khi revoke chính phiên đang xác thực.
-- Không trả refresh token, raw cookie, access token hoặc session secret trong API liệt kê.
-- Ghi audit actor, targeted session family, scope, status và kết quả thực tế.
+- A User may list/revoke only their own sessions unless explicitly holding helpdesk/security authority.
+- Never trust client-supplied `sessionId` without verifying **ownership + tenant + current authn context**.
+- Prevent **IDOR/BOLA**: never let one User inspect or delete another User's session IDs.
+- Closing all sessions or privileged sessions may require **reauthentication/step-up**.
+- Apply CSRF protection for web actions; handle revoking the caller's own active session cleanly.
+- Never return refresh tokens, raw cookies, access tokens, or session secrets in listing APIs.
+- Audit actor, targeted session family, scope, status, and actual outcome.
 
-### Self-service recovery khi mất thiết bị
+### Self-Service Recovery When a Device Is Lost
 
-Một người mất laptop có thể đăng nhập từ thiết bị còn đáng tin để revoke session trên laptop mất. Nếu chính phương thức MFA duy nhất nằm trong laptop thất lạc, phải có **account recovery có proofing an toàn**. Đừng để quy tắc max N ngăn mọi đường tự khôi phục; nhưng cũng không cho bypass MFA tùy ý để “giải phóng slot”.
+Someone losing a laptop may sign in from a trusted device to revoke the laptop session. If the sole MFA factor sat on the lost laptop, provide **secure proofed account recovery**. Never let max-N caps block safe recovery paths—yet never allow arbitrary MFA bypasses just to "free a slot."
 
-## 12. Cưỡng chế session đồng thời trong hệ thống phân tán
+## 12. Enforcing Concurrent Sessions in Distributed Systems
 
-Ứng dụng chạy nhiều instance cần thống nhất **nơi lưu session state, thuật toán đếm và kết quả thu hồi**.
+Multi-instance applications must align on **where session state lives, counting algorithms, and revocation outcomes**.
 
 ~~~mermaid
 flowchart TD
@@ -447,19 +447,19 @@ flowchart TD
     A --> V["Audit and verify active sessions"]
 ~~~
 
-### Những lựa chọn kho session
+### Session Store Options
 
-| Kiến trúc | Ưu điểm | Rủi ro và điều kiện |
+| Architecture | Pros | Risks and Conditions |
 | --- | --- | --- |
-| **Central relational DB** | Transaction, unique constraints, optimistic lock. | Throughput/latency, multi-region behavior và expiry cleanup. |
-| **Distributed key-value store** | Truy cập nhanh, TTL, atomic scripts/transactions tùy sản phẩm. | Replica lag, failover, tính nhất quán, key expiration race. |
-| **Single-region authoritative session service** | Dễ xác định thứ tự và global counters trong một vùng. | Điểm lỗi/latency; cần kế hoạch dự phòng. |
-| **Eventual-consistent multi-region registry** | Sẵn sàng và gần User. | Có thể vượt hạn N khi login đồng thời đa vùng. |
-| **Local in-memory session registry** | Đơn giản cho ứng dụng một node. | Không đủ để cưỡng chế giới hạn toàn cluster nếu nhiều instances. |
+| **Central relational DB** | Transactions, unique constraints, optimistic locks. | Throughput/latency, multi-region behavior, and expiry cleanup. |
+| **Distributed key-value store** | Fast access, TTLs, atomic scripts/transactions per product. | Replica lag, failover, consistency, key expiration races. |
+| **Single-region authoritative session service** | Easy ordering and global counters within one region. | Single failure/latency domain; needs fallback plan. |
+| **Eventual-consistent multi-region registry** | High availability and proximity to Users. | Can exceed N during simultaneous cross-region logins. |
+| **Local in-memory session registry** | Simple for single-node apps. | Cannot enforce cluster-wide caps across multiple instances. |
 
-Khi có nhiều vùng hoặc partition, cần quyết định rõ **ưu tiên strict concurrency limit hay availability**. Không thể quảng bá đồng thời “global exact max sessions” và “mọi vùng đều cho đăng nhập độc lập khi mất liên lạc” mà không có cơ chế phối hợp phù hợp.
+Across multiple regions or partitions, explicitly decide whether to **prioritize strict concurrency caps or availability**. You cannot simultaneously guarantee "strict global max sessions" and "every region admits logins independently during partitions" without coordinated protocols.
 
-### Counter key và dữ liệu nhạy cảm
+### Counter Keys and Sensitive Data
 
 ~~~text
 counterKey = (
@@ -477,11 +477,11 @@ Do NOT use:
     client-supplied device ID without proof
 ~~~
 
-Một policy per-human có thể cần cộng session của nhiều accounts liên kết; policy per-account thì không. Phạm vi phải là **quyết định có chủ ý**, được kiểm thử với admin aliases, tenant membership và các identity migration.
+A per-human policy may sum sessions across linked accounts; a per-account policy will not. Scoping must be an **explicit design choice**, tested across admin aliases, tenant memberships, and identity migrations.
 
-## 13. Pseudocode tạo session atomically
+## 13. Pseudocode: Atomic Session Creation
 
-Ví dụ dưới đây mô tả một **giao dịch logic**. Chi tiết transaction isolation, distributed locks, session key và TTL khác nhau theo công nghệ; không được copy nguyên xi như code production.
+The example below illustrates a **logical transaction**. Isolation levels, distributed locks, session keys, and TTLs vary by technology; never copy verbatim as production code.
 
 ~~~text
 startInteractiveSession(loginResult, client, device):
@@ -528,16 +528,16 @@ startInteractiveSession(loginResult, client, device):
     return issueSessionCookieOrHandle(newSession)
 ~~~
 
-### Các điểm dễ sai
+### Easy Mistakes
 
-1. **Không phát session cookie/refresh token trước khi commit quyền tạo session**, trừ khi có cách xử lý bù và kiểm soát token chưa active.
-2. Nếu hệ thống **reject new** thì không cần revoke phiên cũ; nhưng phải cung cấp recovery flow hợp lệ khi device mất.
-3. Nếu hệ thống **replace old**, việc cập nhật registry có thể atomic nhưng **revoke ở RP khác/Resource Server** thường là bất đồng bộ; phải ghi trạng thái propagation và kiểm tra.
-4. Nếu login response bị timeout nhưng transaction đã commit, retry phải nhận **cùng kết quả** hoặc sử dụng cơ chế ngăn duplicate sessions phù hợp.
-5. Không để một logout callback trễ của S1 kết thúc nhầm session mới S3 do dùng cùng cache key không có generation/session ID.
-6. Tính usable session phải rõ, đặc biệt các trạng thái **REVOKE_PENDING**, session token cũ và expiry.
+1. **Never issue session cookies/refresh tokens before committing session creation**, unless compensation and inactive-token guards exist.
+2. Under **reject new**, old sessions stay untouched, yet a valid recovery flow is essential if a device is lost.
+3. Under **replace old**, registry updates may be atomic while **revoking at other RPs/Resource Servers** runs asynchronously; track propagation status and verify.
+4. If a login response times out after commit, retries must return the **same outcome** or prevent duplicate sessions cleanly.
+5. Never let a delayed logout callback for S1 accidentally kill the new S3 session by sharing an unversioned/non-session-ID cache key.
+6. Define usable-session filtering explicitly, especially `REVOKE_PENDING`, stale session tokens, and expiration.
 
-### Kiểm tra phía API
+### API-Side Verification
 
 ~~~text
 authorizeRequest(sessionHandle, resource, action):
@@ -560,57 +560,57 @@ authorizeRequest(sessionHandle, resource, action):
     return PERMIT
 ~~~
 
-Đây là mô hình **server-side session state**. Với API chỉ chấp nhận self-contained JWT không có session lookup, cách cưỡng chế ngay sẽ khác (TTL, token introspection, denylist, session/version claims hoặc hỗ trợ revocation tại API). Không giả vờ pseudocode trên tự áp cho mọi resource server.
+This reflects a **server-side session state** model. For APIs accepting only self-contained JWTs without session lookup, immediate enforcement differs (TTLs, token introspection, denylists, session/version claims, or API-side revocation). Never pretend this pseudocode automatically covers all resource servers.
 
-## 14. Session security: fixation, hijacking, replay và chia sẻ tài khoản
+## 14. Session Security: Fixation, Hijacking, Replay, and Account Sharing
 
-Concurrent session policy có thể giảm một số rủi ro nhưng **không thay thế bảo vệ xác thực/token và kiểm tra quyền**.
+Concurrent session policies reduce certain risks yet **never replace authentication/token protection and authorization checks**.
 
-### Session fixation
+### Session Fixation
 
-Kẻ tấn công cố khiến nạn nhân xác thực bằng một session ID mà attacker biết trước. Nếu ứng dụng không **rotate session ID sau đăng nhập hoặc privilege elevation**, attacker có thể sử dụng ID cố định. Việc chỉ đặt **maxSessions=1** không giải quyết nguyên nhân này.
+An attacker tricks a victim into authenticating with a pre-known session ID. If the app fails to **rotate the session ID after login or privilege elevation**, the attacker uses that fixed ID. Merely setting **`maxSessions=1`** does not fix this.
 
-### Session hijacking/cookie theft
+### Session Hijacking / Cookie Theft
 
-Cookie hoặc token bị lấy qua malware, XSS, log rò rỉ, insecure storage hoặc thiết bị mất. Attacker có thể sử dụng **chính session hiện tại** của nạn nhân, nên số session trong registry **không tăng**. Một hệ thống báo “User có đúng một session” vẫn có thể đang bị chiếm.
+Cookies or tokens get stolen via malware, XSS, leaked logs, insecure storage, or lost devices. Attackers reuse the **victim's existing session**, so the registry's session count **does not increase**. A system reporting "User has exactly one session" can still be compromised.
 
-### Token replay
+### Token Replay
 
-Bearer token bị sao chép có thể được sử dụng lại trong khoảng hiệu lực nếu không có ràng buộc, revocation hoặc phát hiện bất thường. Hệ thống cần đánh giá **audience, scope, expiry, binding và context**; chỉ đếm login records không phát hiện mọi replay.
+Copied bearer tokens remain usable within their validity window unless constrained, revoked, or flagged by anomaly detection. Systems must evaluate **audience, scope, expiry, binding, and context**; counting login records alone misses replay.
 
-### Account sharing
+### Account Sharing
 
-Nhiều nhân viên dùng chung account có thể tạo sessions từ nhiều thiết bị. Nhưng có trường hợp một người hợp pháp có nhiều thiết bị hoặc VPN làm vị trí thay đổi. Dấu hiệu đồng thời từ nhiều nơi **không tự chứng minh account sharing**. Nên ưu tiên **named identities, MFA, credential hygiene và điều tra có bằng chứng**.
+Multiple people sharing one account can generate sessions across devices. Yet legitimate Users also use multiple devices or VPNs shifting apparent locations. Concurrent usage from multiple places **does not by itself prove account sharing**. Prioritize **named identities, MFA, credential hygiene, and evidence-based investigation**.
 
-### Session race abuse
+### Session Race Abuse
 
-Attacker liên tục đăng nhập để:
+Attackers repeatedly log in to:
 
-- Đẩy phiên hợp lệ của nạn nhân (khi policy replace-oldest).
-- Khiến User bị lockout bằng cách tạo đủ slot.
-- Dùng nhiều request đồng thời để vượt giới hạn nếu check-then-act yếu.
-- Tận dụng một phiên cũ chưa revoke khi phiên mới đã active.
+- Evict the victim's legitimate session (under replace-oldest policies).
+- Exhaust slots and lock out the User.
+- Exploit concurrent logins to exceed caps where check-then-act is weak.
+- Abuse an unrevoked old session after a new session activates.
 
-Rate limiting, login risk assessment, step-up, session ID rotation, atomic creation, revocation và per-action authorization giúp giảm rủi ro.
+Rate limiting, login risk scoring, step-up, session ID rotation, atomic creation, revocation, and per-action authorization mitigate these risks.
 
-### “Impossible travel” không phải bản án tự động
+### "Impossible Travel" Is Not an Automatic Verdict
 
-Hai session cùng User từ hai vùng địa lý khác nhau trong thời gian ngắn có thể gợi ý account compromise, nhưng VPN, mobile carrier routing, proxy hoặc độ sai của GeoIP cũng tạo cảnh báo giả. Dùng nó như **tín hiệu rủi ro kết hợp**, không làm căn cứ duy nhất thu hồi mọi tài khoản hoặc khóa sản xuất không có quy trình.
+Two sessions for the same User from distant geographies within a short span may suggest compromise, yet VPNs, mobile carrier routing, proxies, and GeoIP errors also cause false positives. Treat it as a **combined risk signal**, not sole grounds to kill all accounts or lock production unprocedurally.
 
-## 15. Session đồng thời trong Joiner
+## 15. Concurrent Sessions in Joiner
 
-Với **Joiner**, tài khoản có thể được pre-provision và tham gia IdP/SSO từ trước ngày bắt đầu, nhưng quyền truy cập nghiệp vụ phải tuân **startAt, role, tenant và chính sách kích hoạt**.
+For a **Joiner**, accounts may be pre-provisioned and enrolled in IdP/SSO prior to start date, yet business access must respect **`startAt`, roles, tenants, and activation policies**.
 
-### Những điểm cần kiểm soát
+### Controls
 
-- User mới được proofing và account mapping đúng HR identity, không tái dùng nhầm email/account cũ.
-- Các session được tạo trong luồng onboarding có thể chỉ được truy cập **portal chuẩn bị**, không mặc nhiên Finance/Production.
-- Nếu thiết bị được enrollment sớm, device trust không tự cho phép business access trước startAt.
-- Session registry phải mang **identityId và lifecycle sourceVersion**, không chỉ tên đăng nhập.
-- Nếu Joiner bị hủy tuyển dụng hoặc dời startAt, **tất cả session và token có business access** phải được chặn theo chính sách.
-- Mọi session mới sau ngày bắt đầu vẫn cần phân quyền least privilege và thiết bị đáp ứng policy.
+- New hires pass proofing and bind to the exact HR identity without accidentally reusing stale emails/accounts.
+- Sessions created during onboarding may access only an **onboarding preparation portal**, never automatically Finance or Production.
+- Early device enrollment does not grant business access before `startAt`.
+- Session registries must store **`identityId` and lifecycle `sourceVersion`**, not merely usernames.
+- If a Joiner is cancelled or `startAt` postponed, **all sessions and tokens carrying business access** must be blocked per policy.
+- Post-start sessions still require least-privilege authorization and compliant devices.
 
-### Ví dụ
+### Example
 
 ~~~text
 HR startAt = 2026-12-01 09:00 +07:00
@@ -626,9 +626,9 @@ Not permitted before startAt:
   production.admin
 ~~~
 
-**Một session hợp lệ cho onboarding không đồng nghĩa hợp lệ cho mọi resource**. Resource Server phải đánh giá action và lifecycle theo từng tài nguyên, không chỉ dựa trên biến `loggedIn=true`.
+**A valid onboarding session does not grant access to every resource.** Resource Servers must evaluate action and lifecycle per resource, never relying on `loggedIn=true` alone.
 
-### Hủy Joiner và job trễ
+### Cancelled Joiner and Delayed Jobs
 
 ~~~text
 v21 HR creates Joiner
@@ -641,55 +641,55 @@ Required:
   existing access restricted/revoked per current policy.
 ~~~
 
-## 16. Session đồng thời trong Mover
+## 16. Concurrent Sessions in Mover
 
-**Mover** thay đổi role, department, manager hoặc tenant. Một User có thể có nhiều session **được phát với quyền cũ**, trong khi IAM đang cấp quyền cho vai trò mới.
+**Mover** changes roles, departments, managers, or tenants. A User may hold several sessions **issued with old privileges** while IAM provisions permissions for the new role.
 
-### Ví dụ: Finance → Support
+### Example: Finance → Support
 
-| Thành phần | Trước Mover | Sau Mover mong muốn | Rủi ro |
+| Component | Before Mover | Desired After Mover | Risk |
 | --- | --- | --- | --- |
-| IAM desired roles | FinanceExporter | SupportReader | Quyền cũ không cần nữa. |
-| IdP Group | FinanceExporters | Đã rút Group | Token cũ vẫn chứa Group claim. |
-| Finance RP session | Còn active trên laptop | Không được finance.export | App không cập nhật role/cookie. |
-| Finance RP session | Còn active trên phone | Không được finance.export | Mỗi session có TTL khác. |
-| Support RP session | Chưa có | Tạo mới đúng scope | Có thể cấp mới trước khi thu hồi quyền cũ. |
-| PAM admin session | Đã mở khi còn role cũ | Không còn quyền role cũ nếu policy cấm | Privileged session có thể tồn tại ngoài Group. |
+| IAM desired roles | `FinanceExporter` | `SupportReader` | Old permissions no longer justified. |
+| IdP Group | `FinanceExporters` | Group removed | Old tokens still hold Group claim. |
+| Finance RP session | Active on laptop | Cannot `finance.export` | App fails to update role/cookie. |
+| Finance RP session | Active on phone | Cannot `finance.export` | Each session has its own TTL. |
+| Support RP session | None yet | Created with right scope | New role might open before old role closes. |
+| PAM admin session | Opened under old role | Loses old role rights if policy forbids | Privileged sessions may survive outside Groups. |
 
-### Mover không nhất thiết phải logout mọi session
+### Mover Does Not Always Require Logging Out Every Session
 
-Nếu ứng dụng hỗ trợ **authorization lookup cập nhật theo mỗi request**, User có thể tiếp tục session mà chỉ mất những hành động không còn được phép. Nhưng nếu quyền bị **snapshot vào token/cookie/role cache**, cần **thu hồi, reauthenticate, refresh claims hoặc chặn action** theo khả năng hệ thống.
+If apps support **fresh per-request authorization lookups**, Users can keep sessions while losing unauthorized actions. Yet if permissions were **snapshotted into tokens/cookies/role caches**, **revoke, reauthenticate, refresh claims, or block actions** per system capabilities.
 
-**Mục tiêu là xóa quyền không còn hợp lệ**, không nhất thiết buộc người dùng đăng nhập lại tất cả ứng dụng nếu kiểm soát runtime đủ tốt.
+**The goal is removing invalid effective access**, not necessarily forcing Users to re-login to every app if runtime controls suffice.
 
-### Toxic combination và phiên admin
+### Toxic Combinations and Admin Sessions
 
-Chuyển từ role tạo nhà cung cấp sang role release payment có thể tạo **SoD conflict** nếu session cũ còn capability VendorEditor trong khi session mới có PaymentReleaser. Nên:
+Moving from vendor creation to payment release can trigger a **SoD conflict** if an older session keeps `VendorEditor` while a newer session holds `PaymentReleaser`. Must:
 
-1. Tính desired permissions mới.
-2. Thu hồi hoặc cô lập quyền cũ trước khi/đồng thời cấp quyền mới, nếu cần tránh overlap.
-3. Kiểm tra **mọi RP sessions, tokens, PAM activations** có khả năng dùng quyền cũ.
-4. Revalidate authorization tại API theo transaction/resource, không chỉ role assignment.
-5. Theo dõi **verified revocation** và trạng thái PARTIAL_FAILURE.
+1. Compute new desired permissions.
+2. Revoke or isolate old privileges prior to/simultaneously with granting new ones where overlap must be avoided.
+3. Inspect **all RP sessions, tokens, and PAM activations** able to exercise old rights.
+4. Revalidate authorization at APIs per transaction/resource, not just role assignment.
+5. Track **verified revocation** and `PARTIAL_FAILURE` states.
 
-## 17. Session đồng thời trong Leaver
+## 17. Concurrent Sessions in Leaver
 
-**Leaver** là trường hợp cần phân biệt rõ **disable account**, **revoke credential** và **chấm dứt tất cả quyền còn hiệu lực**.
+**Leaver** requires clearly distinguishing **disabling accounts**, **revoking credentials**, and **ending all effective access**.
 
-### Các bước phối hợp
+### Coordinated Steps
 
-1. HR/nguồn hợp đồng phát sự kiện Leaver với identityId, effectiveAt và sourceVersion có thẩm quyền.
-2. IAM cập nhật eligibility; IdP chặn new sign-ins hoặc account access theo chính sách.
-3. Revoke **IdP sessions**, refresh grants và các token/session mà nền tảng hỗ trợ.
-4. Gửi logout/revocation tới các RP/SP đã tích hợp; đánh dấu kết quả từng hệ thống.
-5. SCIM/connector/API thu hồi role, Group và local account rights.
-6. PAM/PIM kết thúc privileged activation/session, credential checkout và quyền dùng secret theo policy.
-7. Đánh giá PAT, SSH keys, VPN sessions, device certificates và service credentials độc lập có thể bị người rời đi dùng.
-8. Kiểm tra effective authorization tại resource nhạy cảm, theo **revocation boundary** có thể đo.
-9. Không để retry của job cũ tạo lại session hoặc grant sau Leaver.
-10. Ghi tất cả đường chưa xác minh với owner, deadline và hành động containment.
+1. HR/contract source emits authoritative Leaver with `identityId`, `effectiveAt`, and `sourceVersion`.
+2. IAM updates eligibility; IdP blocks new sign-ins or account access per policy.
+3. Revoke **IdP sessions**, refresh grants, and supported tokens/sessions.
+4. Propagate logout/revocation to integrated RPs/SPs; record per-system outcomes.
+5. SCIM/connectors/APIs revoke roles, Groups, and local account rights.
+6. PAM/PIM terminates privileged activations/sessions, credential checkouts, and secret access per policy.
+7. Audit independent PATs, SSH keys, VPN sessions, device certs, and service credentials usable by the departing user.
+8. Verify effective authorization at sensitive resources within measurable **revocation boundaries**.
+9. Prevent retries of stale jobs from recreating sessions or grants post-Leaver.
+10. Document all unverified paths with owners, deadlines, and containment actions.
 
-### Sơ đồ xử lý
+### Processing Diagram
 
 ~~~mermaid
 flowchart TD
@@ -703,7 +703,7 @@ flowchart TD
     Q -->|No or unknown| F["PARTIAL_FAILURE<br/>owner, containment and retry"]
 ~~~
 
-### Không nhầm “account disabled” với “mọi session đã mất”
+### Never Confuse "Account Disabled" with "All Sessions Gone"
 
 ~~~text
 17:00 HR Leaver effective
@@ -716,47 +716,47 @@ If policy requires immediate denial:
   Leaver revocation is not yet VERIFIED.
 ~~~
 
-Trong hệ thống có **offline JWT validation** và không hỗ trợ cập nhật trạng thái tức thời, không nên hứa “thu hồi tức khắc ở mọi API” trừ khi có cơ chế cưỡng chế thực sự. Cần công bố và giảm độ trễ theo rủi ro.
+In systems using **offline JWT validation** without instant status updates, never promise "immediate revocation across all APIs" unless real enforcement exists. Disclose and minimize latency based on risk.
 
-### Ngăn session resurrect
+### Preventing Session Resurrection
 
-Nếu worker SSO hoặc refresh job có hàng đợi, một event Joiner cũ đến sau Leaver có thể **cấp lại token hoặc đánh dấu session ACTIVE**. Mỗi tác vụ issuance cần kiểm tra **lifecycle và session revocation epoch mới nhất** trước commit, với xử lý đua tranh phù hợp.
+If SSO workers or refresh jobs maintain queues, a stale Joiner event arriving after Leaver can **re-mint tokens or mark sessions ACTIVE**. Every issuance task must verify the **latest lifecycle and session revocation epoch** before committing, with proper race handling.
 
-## 18. Suspension, rehire, contractor và owner change
+## 18. Suspension, Rehire, Contractors, and Owner Changes
 
 ### Suspension
 
-Tùy chính sách, tài khoản có thể được giữ để bảo toàn chứng cứ hoặc quay lại công việc; nhưng các session cho quyền nhạy cảm có thể phải bị **revoke hoặc hạn chế** trong thời gian đình chỉ. Không mặc định suspension = Leaver trong mọi domain, cũng không mặc định session tiếp tục được dùng.
+Depending on policy, accounts may stay preserved for evidence or return to work, yet sessions granting sensitive access may require **revocation or restriction** during suspension. Never equate suspension with Leaver across every domain, nor assume sessions stay fully usable.
 
 ### Rehire
 
-Khi nhân viên được tuyển lại, identity liên kết lịch sử có thể được dùng theo quy trình proofing, nhưng **các session và token của hợp đồng cũ không tự hợp lệ trở lại**. Nên tạo session/credential mới theo role và policy hiện hành, không hạ guard chỉ vì User từng ACTIVE.
+When former employees return, historical identity links may be used after proofing, yet **sessions and tokens from prior contracts must never regain validity**. Issue fresh sessions/credentials under current roles and policies without relaxing guards just because the User used to be ACTIVE.
 
-### Contractor/vendor
+### Contractor/Vendor
 
-Nhà thầu có thể dùng nhiều thiết bị hoặc app sessions; giới hạn phải xét **sponsor, contract endAt, tenant/resource scope, partner IdP và session propagation**. Khi endAt có hiệu lực, các session liên quan không còn quyền dù partner IdP vẫn coi User là ACTIVE.
+Contractors may hold multiple devices or app sessions; caps must account for **sponsors, contract `endAt`, tenant/resource scopes, partner IdPs, and session propagation**. Once `endAt` takes effect, linked sessions lose permissions even if the partner IdP still considers the User ACTIVE.
 
-### Owner thay đổi
+### Owner Changes
 
-Khi một application/resource owner Mover/Leaver, người đó có thể mất authority quản lý sessions của người khác hoặc approve exception “thêm phiên”. Phải cập nhật **authority**, không chỉ đổi Group của User đang đăng nhập.
+When an application/resource owner Moves or Leaves, they lose authority to manage others' sessions or approve "extra session" exceptions. Update **authority**, not merely the logged-in User's Groups.
 
-### Account recovery
+### Account Recovery
 
-Nếu User nghi session compromise, quy trình recovery có thể yêu cầu **revoke toàn bộ sessions trong phạm vi, reset/bind authenticator, đánh giá thiết bị và phát credentials mới**. Một session cũ không nên được phục hồi tự động chỉ vì User hoàn tất reset password; điều này phụ thuộc thiết kế nhưng cần được xác định rõ.
+When a User suspects session compromise, recovery may require **revoking all in-scope sessions, resetting/binding authenticators, assessing devices, and issuing fresh credentials**. Old sessions should not auto-recover simply because a password reset finished; define design behavior explicitly.
 
-## 19. Concurrent session với privileged access, PAM/PIM và break-glass
+## 19. Concurrent Sessions with Privileged Access, PAM/PIM, and Break-Glass
 
-Một privileged session có thể gây ảnh hưởng lớn hơn session người dùng tiêu chuẩn. Giới hạn concurrent session cần tính **quyền đang được kích hoạt, điểm truy cập, action/resource và khả năng audit**, không chỉ số lần đăng nhập.
+Privileged sessions carry far greater blast radius than standard sessions. Concurrency caps must weigh **activated permissions, access points, actions/resources, and auditability**, not merely login counts.
 
-### Ba loại thời gian cần xem
+### Three Lifetimes to Watch
 
-| Loại | Ví dụ | Giới hạn của một mình nó |
+| Type | Example | Limitation Alone |
 | --- | --- | --- |
-| **PIM/PAM eligibility** | Lan được phép yêu cầu GlobalAdmin. | Không chứng minh quyền đang active; nhưng là khả năng cấp lại sau này. |
-| **Privileged role activation** | GlobalAdmin active 15 phút theo JIT. | Session cloud/SSH đã mở có thể sống lâu hơn activation nếu target không chặn. |
-| **Privileged session** | Một phiên PAM broker, RDP, SSH, console hoặc cloud API. | Không phải mọi direct sessions đều đi qua PAM. |
+| **PIM/PAM eligibility** | Lan is eligible to request `GlobalAdmin`. | Does not mean privilege is active; represents future activation ability. |
+| **Privileged role activation** | `GlobalAdmin` active 15 minutes via JIT. | Already-open cloud/SSH sessions may outlive activation unless target blocks. |
+| **Privileged session** | A PAM broker, RDP, SSH, console, or cloud API session. | Not all direct sessions go through PAM. |
 
-### Chính sách minh họa
+### Illustrative Policy
 
 ~~~yaml
 policyId: PROD-ADMIN-CONCURRENCY-V2
@@ -773,63 +773,63 @@ independentApproval: RISK_DEPENDENT
 sessionEvidence: REQUIRED_WHEN_SUPPORTED
 ~~~
 
-Đây là ví dụ chính sách, không phải file cấu hình PAM thực tế. Với quyền quản trị cần **đồng thời nhiều người để phối hợp xử lý sự cố**, không nên ép chỉ một session trên toàn hệ thống nếu điều đó làm mất tính khả dụng hoặc ngăn kiểm soát bốn mắt. Có thể đếm **một session mỗi operator**, thêm SoD và giới hạn tài nguyên.
+This is a policy example, not a live PAM config file. For incidents requiring **multiple admins coordinating simultaneously**, do not enforce a rigid global one-session cap if it harms availability or breaks four-eyes controls. Count **one session per operator**, pair with SoD, and scope resources.
 
-### Một người có nhiều admin accounts
+### One Person Holding Multiple Admin Accounts
 
-Một cá nhân có account thường và account admin riêng; giới hạn “một privileged session mỗi người” có thể cần **gom theo IAM human identity** chứ không theo admin username. Đồng thời, mỗi phiên phải ghi **actual actor/account, resource, role, justification và incident/request reference**.
+One individual may hold a standard account and separate admin accounts; a "one privileged session per person" cap may need to **aggregate by IAM human identity** rather than admin username. Simultaneously, log **actual actor/account, resource, role, justification, and incident/request reference**.
 
-### Break-glass là policy khác
+### Break-Glass Follows Separate Policy
 
-Emergency access có thể được kích hoạt khi SSO/PAM chính gặp lỗi. Không nên áp quy tắc **“IdP concurrency store không phản hồi → cho phép tất cả emergency sessions”**. Đường break-glass cần được chuẩn bị trước với custody, scope, TTL, alert và hậu kiểm; quy tắc đếm và giám sát có thể dùng **kênh độc lập**. Một số built-in emergency accounts không hỗ trợ revoke session như RP thông thường, nên phải công bố hạn chế.
+Emergency access activates when primary SSO/PAM fails. Never adopt **"IdP concurrency store unreachable → permit all emergency sessions."** Prepare break-glass paths beforehand with custody, scope, TTL, alerts, and post-incident audits; counting and monitoring can use an **independent channel**. Built-in emergency accounts often lack RP-style session revocation, so document limitations.
 
-### Step-up sau khi nâng quyền
+### Step-Up Upon Privilege Elevation
 
-Nếu User có session tiêu chuẩn trên nhiều thiết bị rồi kích hoạt quyền admin, nên xem **phạm vi session elevation**: quyền admin có được gắn cho **một session cụ thể** hay toàn account? Với quản trị nhạy cảm, ưu tiên session-bound elevation khi nền tảng hỗ trợ; không để mọi session cũ tự hưởng GlobalAdmin chỉ vì một phiên khác vừa được step-up.
+If a User holds standard sessions across multiple devices and elevates to admin on their laptop, evaluate **elevation scope**: does admin bind to **one specific session** or the entire account? For sensitive administration, prefer session-bound elevation where platforms support it; never let every old session inherit `GlobalAdmin` just because another session stepped up.
 
-## 20. Machine identity và workload: đồng thời không đồng nghĩa sai
+## 20. Machine Identities and Workloads: Concurrency Is Not Misuse
 
-Ứng dụng backend có thể chạy **10 replicas** cùng một workload identity để xử lý hàng đợi, mỗi replica nhận short-lived token và kết nối riêng. Việc yêu cầu “maxSessions=1” như User web có thể làm hỏng ứng dụng mà không đem lại kiểm soát an ninh thực chất.
+A backend app running **10 replicas** under one workload identity processes queues concurrently, each replica fetching short-lived tokens and opening connections. Imposing a web-style `"maxSessions=1"` breaks the application without delivering real security value.
 
-### Phân biệt non-human credentials
+### Distinguishing Non-Human Credentials
 
-| Dạng | Cách diễn giải concurrency | Kiểm soát chính |
+| Form | How Concurrency Works | Key Controls |
 | --- | --- | --- |
-| **Service account dùng password/API key** | Nhiều kết nối có thể dùng cùng credential; không có browser login session. | Owner, secret rotation, scope, rate/abuse monitoring, expiry. |
-| **Workload identity federation** | Mỗi instance xin token theo workload subject, trust và audience. | Trust conditions, workload attestation, token TTL/audience, namespace. |
-| **mTLS client certificate** | Một certificate có thể lập nhiều TLS connections. | Private key custody, PKI revoke, endpoint policy và instance identity. |
-| **Kubernetes service account** | Nhiều pods có thể chạy dưới một identity; token issuance phụ thuộc nền tảng. | Namespace, pod identity binding, RBAC và resource scope. |
-| **Machine-to-machine OAuth client credentials** | Mỗi token request có thể tạo token mới cho client. | Client authentication, audience, scope, token lifetime, rate limits. |
-| **Batch worker long-running job** | Một job giữ một hoặc nhiều connections trong thời gian dài. | Workload health, token refresh, no standing admin, monitoring. |
+| **Service account with password/API key** | Multiple connections share one credential; no browser login session. | Owner, secret rotation, scope, rate/abuse monitoring, expiry. |
+| **Workload identity federation** | Each instance requests tokens per workload subject, trust, and audience. | Trust conditions, workload attestation, token TTL/audience, namespace. |
+| **mTLS client certificate** | One certificate can establish multiple TLS connections. | Private key custody, PKI revocation, endpoint policy, instance identity. |
+| **Kubernetes service account** | Multiple pods run under one identity; token issuance varies by platform. | Namespace, pod identity binding, RBAC, resource scope. |
+| **Machine-to-machine OAuth client credentials** | Each token request can issue a fresh token for the client. | Client authn, audience, scope, token lifetime, rate limits. |
+| **Long-running batch worker** | One job holds one or more connections for hours. | Workload health, token refresh, no standing admin, monitoring. |
 
-### Không nhầm số token với số workload instances
+### Never Confuse Token Counts with Workload Instance Counts
 
-Một workload instance có thể lấy nhiều access tokens cho những audiences khác nhau. Ngược lại, nhiều instances có thể dùng cùng một service identity. Nếu cần hạn chế concurrency, nên định nghĩa mục tiêu:
+One workload instance may fetch access tokens for multiple audiences. Conversely, multiple instances may share one service identity. When capping concurrency, define the real target:
 
-- **Max active jobs** hay **max authenticated connections** của một service?
-- **Max tokens issued per window** để hạn chế issuance abuse?
-- **Max privileged operations in parallel** trên một resource nhạy cảm?
-- **One unique identity per workload instance** khi cần attribution?
+- **Max active jobs** or **max authenticated connections** for a service?
+- **Max tokens issued per window** to curb issuance abuse?
+- **Max parallel privileged operations** on a sensitive resource?
+- **One unique identity per workload instance** when attribution is needed?
 
-Đó là các chính sách **khác nhau**, không thể suy từ một bộ đếm login web.
+These are **different policies** and cannot be inferred from a web login counter.
 
-### Khi workload bị compromise
+### When a Workload Is Compromised
 
-Nếu một node có quyền xin token mới bị chiếm:
+If a node authorized to request new tokens is compromised:
 
-1. Xác định workload identity, token issuer, trust conditions, audience và affected host.
-2. Hạn chế/revoke **trust hoặc issuance path** khi cần, không chỉ revoke các token đã biết.
-3. Xử lý credentials bị lộ, active sessions và resource entitlements.
-4. Tạo instance/credential mới trên môi trường đáng tin với quyền tối thiểu.
-5. Kiểm tra token/connection cũ bị từ chối theo policy và workload hợp lệ vẫn hoạt động.
+1. Identify workload identity, token issuer, trust conditions, audience, and affected host.
+2. Restrict/revoke **trust or issuance paths** as needed, not just already-known tokens.
+3. Address exposed credentials, active sessions, and resource entitlements.
+4. Spin up clean instances/credentials in a trusted environment with least privilege.
+5. Verify old tokens/connections fail per policy while legitimate workloads keep running.
 
-**Service owner nghỉ việc** không tự chứng minh máy/service cần bị dừng. Chuyển owner, thu hồi quyền cá nhân của người rời đi, rotate shared secrets họ biết và đánh giá service grants.
+A **service owner departing** does not mean the machine/service must halt. Transfer ownership, revoke the departing human's personal access, rotate shared secrets they knew, and review service grants.
 
-## 21. Thiết bị mất kiểm soát và các phiên đồng thời
+## 21. Compromised/Lost Devices and Concurrent Sessions
 
-Khi một laptop bị mất hoặc nghi compromise, User có thể còn sessions trên điện thoại/desktop khác. Policy cần **thu hồi đúng đường bị ảnh hưởng**, không khóa mù mọi thiết bị khi evidence chỉ giới hạn ở một device.
+When a laptop is lost or suspected compromised, the User may still have sessions on a phone or desktop. Policy must **revoke the affected paths accurately**, avoiding blindly locking every device when evidence is confined to one device.
 
-### Ví dụ
+### Example
 
 ~~~text
 Human identity: IAM:ID-LAN-2041
@@ -847,31 +847,31 @@ Desired:
     Retain S2 only if device/account still trusted under policy
 ~~~
 
-### Device binding cần được chứng minh
+### Device Binding Must Be Proven
 
-Các trường từ browser như user-agent, deviceName hoặc custom header **có thể bị giả mạo**. Để dùng deviceRef trong quyết định an ninh, cần **verified device registration, cryptographic binding, posture attestation hoặc nguồn tin cậy tương đương**.
+Browser fields like `User-Agent`, `deviceName`, or custom headers **can be spoofed**. Relying on `deviceRef` in security decisions requires **verified device registration, cryptographic binding, posture attestation, or an equivalent trusted source**.
 
-### Khi không xác định session thuộc device nào
+### When Sessions Cannot Be Mapped to a Device
 
-Đừng tùy tiện gắn session vào thiết bị dựa trên IP/UA. Tùy độ nhạy, có thể:
+Never guess device bindings from IP/UA alone. Depending on sensitivity:
 
-- Yêu cầu reauthentication/step-up cho các session có khả năng bị ảnh hưởng.
-- Revoke toàn bộ session family/IdP sessions khi có bằng chứng credential bị lộ.
-- Chặn những hành động nhạy cảm cho tới khi device trust được tái xác minh.
-- Ghi rõ phần **UNKNOWN_DEVICE_BINDING** và quyết định containment.
+- Require reauthentication/step-up on potentially affected sessions.
+- Revoke entire session families/IdP sessions if credential compromise is evident.
+- Block sensitive actions until device trust is re-verified.
+- Explicitly log **`UNKNOWN_DEVICE_BINDING`** alongside containment actions.
 
-### Remote wipe không thay session revocation
+### Remote Wipe Does Not Replace Session Revocation
 
-Thiết bị offline có thể chưa nhận lệnh xóa. Một cookie/token có thể đã bị sao chép trước khi wipe. Phải bảo vệ tại **IdP, app, token issuer, API và PKI/PAM** phù hợp, đồng thời theo dõi trạng thái wipe riêng.
+Offline devices may not receive wipe commands promptly. Cookies/tokens may have been copied prior to wipe. Enforce protections at the **IdP, apps, token issuers, APIs, and PKI/PAM**, while tracking wipe status separately.
 
-## 22. Session policy trong RBAC, ABAC/PBAC và authorization runtime
+## 22. Session Policy in RBAC, ABAC/PBAC, and Runtime Authorization
 
-**RBAC** có thể quy định vai trò nào có quyền tạo session quản trị. **ABAC/PBAC** bổ sung thuộc tính identity, device, session, risk, thời gian và resource. Các policy này không thay thế việc kiểm tra **effective permission** tại API.
+**RBAC** governs which roles may create admin sessions. **ABAC/PBAC** incorporates identity, device, session, risk, time, and resource attributes. None of these replace verifying **effective permissions** at the API.
 
-### Pseudo-policy
+### Pseudo-Policy
 
 ~~~text
-PERMIT finance.export KHI
+PERMIT finance.export WHEN
     subject.lifecycleStatus == ACTIVE
     AND subject.hasCurrentEntitlement("FinanceExporter")
     AND subject.tenantId == resource.tenantId
@@ -886,40 +886,40 @@ PERMIT finance.export KHI
 ELSE: NO_PERMIT
 ~~~
 
-Mã giả này không phải cú pháp chuẩn của XACML hay một engine PBAC. **Kết quả Permit phải được PEP thực thi trước side effect**, không chỉ hiển thị trong giao diện hoặc bước login.
+This pseudocode is not XACML or a specific PBAC engine's syntax. **The Permit decision must be enforced by the PEP prior to side effects**, not merely checked in UI rendering or at login.
 
-### Thời điểm role thay đổi
+### When Roles Change Mid-Session
 
-Một phiên có thể còn valid nhưng **role bị thu hồi**. Nếu hệ thống chỉ kiểm role lúc login, User tiếp tục dùng quyền cũ. Các lựa chọn kiến trúc:
+A session can remain valid while a **role is revoked**. If the system checks roles only at login, the User keeps old privileges. Architectural options:
 
-1. Query current entitlement tại request hoặc cho những action nhạy cảm.
-2. Sử dụng session/permission version để làm cũ những token/session mang claims không hợp lệ.
-3. Phát token ngắn hạn và chặn refresh grant theo policy.
-4. Revoke/replace app session khi Mover/Leaver, chủ động logout và kiểm chứng.
+1. Query current entitlements per request or on sensitive operations.
+2. Use session/permission versions to stale-out tokens/sessions holding old claims.
+3. Issue short-lived tokens and block refresh grants per policy.
+4. Revoke/replace app sessions on Mover/Leaver, proactively log out, and verify.
 
-**Không có cách duy nhất phù hợp mọi ứng dụng**; cần đặt **revocation latency target** theo rủi ro và đo thực tế.
+**No single approach fits every app**; set **revocation latency targets** by risk and measure reality.
 
-### PDP lỗi và fail-open
+### PDP Failures and Fail-Open
 
-Nếu PIP không đọc được lifecycle hoặc session state, một API nhạy cảm không nên **mặc định Permit chỉ vì User từng login**. Cần xác định contract fail-safe và degraded-mode hợp lệ; với hoạt động low-risk/offline hoặc emergency, chính sách có thể khác nhưng **phải được thiết kế và phê duyệt trước**, không biến timeout thành cấp toàn quyền.
+If a PIP cannot read lifecycle or session state, a sensitive API must not **default to Permit merely because the User previously logged in**. Define valid fail-safe and degraded-mode contracts; low-risk/offline or emergency operations may have tailored policies, yet **must be pre-designed and approved**, never turning timeouts into blanket access.
 
-## 23. Logout và thu hồi xuyên ứng dụng: ma trận khả năng
+## 23. Cross-Application Logout and Revocation: Capability Matrix
 
-| Cơ chế/đối tượng | Thông thường xử lý gì | Điều không được mặc nhiên suy ra |
+| Mechanism / Artifact | What It Typically Handles | What Must Not Be Assumed |
 | --- | --- | --- |
-| **Local RP logout** | Hủy cookie/server session tại một ứng dụng. | Mọi IdP SSO session đã bị chấm dứt. |
-| **IdP logout** | Kết thúc session tại Identity Provider. | Mọi RP đều có back-channel logout hoạt động. |
-| **OIDC RP-Initiated Logout** | RP yêu cầu OP xử lý logout theo khả năng giao thức. | Mọi access token hoặc tất cả RP sessions được revoke. |
-| **OIDC Front-Channel Logout** | Thông báo logout qua user agent. | Browser luôn tải đủ các RP và xử lý khi offline. |
-| **OIDC Back-Channel Logout** | OP gửi logout token tới RP tương thích. | RP offline hoặc lỗi luôn xử lý thành công. |
-| **OIDC Session Management** | Cơ chế theo dõi thay đổi trạng thái session ở OP. | Thay thế mọi cơ chế revocation ở API. |
-| **SAML Single Logout** | Cố kết thúc các sessions có liên kết tại IdP/SP hỗ trợ. | Mọi SP/local account/API token cùng được ngắt. |
-| **OAuth token revocation** | Yêu cầu revoke token/grant phù hợp tại Authorization Server. | Mọi self-contained JWT đang lưu tại Resource Server không còn hiệu lực tức thì. |
-| **SCIM User active=false hoặc Group removal** | Cập nhật trạng thái account/membership ở target. | Cookie/session, PAT hoặc local role khác được tự thu hồi. |
-| **PAM session termination** | Kết thúc brokered privileged session. | Mọi direct SSH/cloud console sessions cùng bị ngắt. |
-| **Device trust revocation** | Chặn theo nguồn tin cậy thiết bị ở nơi áp policy. | Browser sessions từ device khác hoặc tokens không bind đã đổi. |
+| **Local RP logout** | Destroys cookie/server session in one app. | That all IdP SSO sessions ended. |
+| **IdP logout** | Ends session at Identity Provider. | That every RP has working back-channel logout. |
+| **OIDC RP-Initiated Logout** | RP asks OP to process logout per protocol capability. | That all access tokens or all RP sessions are revoked. |
+| **OIDC Front-Channel Logout** | Notifies logout via user agent. | That browser loads all RPs and succeeds when offline. |
+| **OIDC Back-Channel Logout** | OP sends logout token to compatible RPs. | That offline or failing RPs process it cleanly. |
+| **OIDC Session Management** | Tracks session state changes at OP. | Replaces API revocation mechanisms. |
+| **SAML Single Logout** | Attempts to close linked sessions at supporting IdP/SPs. | That all SPs, local accounts, or API tokens disconnect together. |
+| **OAuth token revocation** | Requests revoking matching tokens/grants at Authorization Server. | That self-contained JWTs cached at Resource Servers fail immediately. |
+| **SCIM `User active=false` or Group removal** | Updates account/membership status at target. | That cookies/sessions, PATs, or local roles auto-revoke. |
+| **PAM session termination** | Ends brokered privileged session. | That direct SSH/cloud console sessions disconnect too. |
+| **Device trust revocation** | Blocks via device trust sources where enforced. | That sessions on other devices or unbound tokens changed. |
 
-### Chuỗi logout không hoàn toàn tin cậy
+### Imperfect Logout Propagation Chain
 
 ~~~mermaid
 sequenceDiagram
@@ -941,36 +941,36 @@ sequenceDiagram
     API-->>U: Permit/Deny based on actual enforcement
 ~~~
 
-**Điểm mấu chốt:** Hệ thống cần theo dõi **delivery status và target verification** thay vì đồng nhất “gửi logout event” với “mọi phiên đã thực sự kết thúc”.
+**Key point:** Track **delivery status and target verification** instead of equating "sent logout event" with "all sessions genuinely terminated."
 
-### Session lifetime ở các lớp khác nhau
+### Varying Session Lifetimes Across Layers
 
-Một app session có absolute TTL 12 giờ, IdP session 8 giờ và access token 15 phút. Đăng xuất khỏi IdP ở giờ thứ 3 không nhất thiết chấm dứt app session ngay nếu RP không kiểm SSO state. Phải xem **chính sách từng lớp và cơ chế propagation**.
+An app session has a 12-hour absolute TTL, the IdP session 8 hours, and access tokens 15 minutes. Logging out of the IdP at hour 3 does not automatically stop the app session unless the RP checks SSO state. Account for **per-layer policies and propagation mechanisms**.
 
-## 24. Sự cố phân tán và tính nhất quán của concurrency policy
+## 24. Distributed Failures and Concurrency Policy Consistency
 
-### Những failure mode quan trọng
+### Key Failure Modes
 
-| Sự cố | Nguy cơ | Cách ứng xử/kiểm thử |
+| Incident | Risk | Handling / Testing |
 | --- | --- | --- |
-| Session store timeout lúc login | Bỏ kiểm giới hạn N để cho phép session mới. | Không tự bypass strict limit; dùng degraded-mode đã định hoặc báo retry. |
-| Session store timeout lúc API authorize | API tin session cũ dù đã Leaver. | Đánh giá hard guard/fail-safe theo resource risk. |
-| Replica lag giữa hai vùng | Cả hai vùng thấy còn slot, tạo vượt N. | Authority/atomicity theo phạm vi policy, phát hiện và reconcile split-brain. |
-| Network partition | Không xác định global active count. | Công bố trade-off availability/consistency, không hứa exact N nếu không thể. |
-| Logout event bị mất | RP session vẫn active. | Retry/backoff, idempotency, dead-letter, target readback. |
-| Duplicate logout callback | Xóa nhầm session mới dùng cùng key. | Session ID/generation, idempotent terminal state. |
-| Clock skew | Expiry được xét lệch giữa nodes. | Time source, bounded skew, conservative policy cho quyền nhạy cảm. |
-| Redis/database TTL cleanup trễ | Slot của session hết hạn vẫn bị chiếm. | Evaluate expiry trong transaction, không chỉ chờ background delete. |
-| Browser refresh nhiều lần | Nhiều login/grant records trùng. | Per-attempt idempotency và session reuse theo contract. |
-| Token refresh đồng thời từ nhiều tabs | Refresh reuse detection chặn User hợp lệ. | Client coordination và server semantics rõ; xử lý replay theo policy. |
-| Concurrency limit đổi từ 5 xuống 2 | Có 4 phiên đang active. | Chính sách áp dụng ngay/gradual revoke được định nghĩa; thông báo và bảo vệ admin. |
-| Resource Server không hỗ trợ revocation lookup | JWT cũ còn hạn. | TTL/compensating guard, xác minh window và ghi limitation. |
-| Session registry đầy hoặc bị tấn công | Login/authorization chậm hoặc bypass. | Capacity planning, rate limits, bounded storage, fail-safe. |
-| App offline khi User logout toàn bộ | Không nhận logout kịp. | Track missing ack, token/session TTL và reconcile sau phục hồi. |
+| Session store timeout at login | Skipping limit N and admitting new sessions. | Never silently bypass strict limits; use defined degraded mode or ask to retry. |
+| Session store timeout at API authorize | API trusts stale session despite Leaver. | Apply risk-aligned hard guards/fail-safes. |
+| Cross-region replica lag | Both regions see open slots and exceed N. | Define authority/atomicity per policy scope; detect and reconcile split-brain. |
+| Network partition | Global active count unknown. | Publish availability/consistency trade-offs; never promise exact N if impossible. |
+| Lost logout event | RP session stays active. | Retries/backoff, idempotency, dead-letter queues, target readback. |
+| Duplicate logout callback | Deletes a newer session sharing the same key. | Session ID/generation, idempotent terminal state. |
+| Clock skew | Nodes evaluate expiry inconsistently. | Trusted time, bounded skew, conservative policy on sensitive rights. |
+| Delayed Redis/DB TTL cleanup | Expired sessions still occupy slots. | Check expiry in transactions rather than waiting for background purges. |
+| Repeated browser refreshes | Duplicate login/grant records. | Per-attempt idempotency and session reuse per contract. |
+| Concurrent token refresh across tabs | Refresh reuse detection blocks valid Users. | Client coordination and clear server semantics; evaluate replay per policy. |
+| Concurrency cap drops from 5 to 2 | 4 sessions already active. | Define immediate vs. gradual revocation; notify and protect admins. |
+| Resource Server lacks revocation lookup | Old JWTs stay valid. | TTL/compensating guards, verify window, disclose limitation. |
+| Session registry full or attacked | Slow or bypassed login/authz. | Capacity planning, rate limits, bounded storage, fail-safes. |
+| App offline during global logout | Misses logout signal. | Track missing ACKs, token/session TTLs, reconcile on recovery. |
 
-### Cập nhật trạng thái cần đơn điệu khi thu hồi
+### Revocation State Updates Must Be Monotonic
 
-Nếu S1 đã REVOKED, một event heartbeat cũ hoặc login callback trễ **không được chuyển S1 về ACTIVE** chỉ vì nó tới sau. Có thể dùng **session generation, monotonic revocation epoch, event ordering và terminal state** theo từng session.
+Once S1 is `REVOKED`, a stale heartbeat or late login callback **must never flip S1 back to `ACTIVE`** just because it arrived later. Use **session generation, monotonic revocation epochs, event ordering, and terminal states** per session.
 
 ~~~text
 Session S1 stateVersion=42 REVOKED
@@ -981,23 +981,23 @@ Required:
     do not resurrect S1
 ~~~
 
-### Redistributed login after revocation
+### Re-Logging In After Revocation
 
-Một hệ thống có thể tạo session S3 mới sau khi S1 bị revoke và User đã hoàn tất xác thực. Cần kiểm tra **S3 có được cấp theo JML/policy hiện hành không**. Không có nghĩa mọi session mới sau một sự kiện revoke đều bị cấm; phân biệt **đăng nhập mới được phép** với **phục hồi session/token cũ bị thu hồi**.
+A system may allow creating a new session S3 after S1 was revoked and the User completes fresh authentication. Verify **S3 is permitted under current JML/policies**. Revoking one session does not forbid all future sessions; distinguish **permitted new logins** from **restoring revoked old sessions/tokens**.
 
-## 25. Thay đổi policy giới hạn phiên trong khi User đang online
+## 25. Changing Session Cap Policies While Users Are Online
 
-Một policy có thể giảm N từ 5 xuống 2 khi ứng dụng được phân loại rủi ro cao hơn. Những câu hỏi phải được quyết định:
+Suppose policy lowers N from 5 to 2 when an app is reclassified high-risk. Key decisions:
 
-1. **Áp dụng ngay hay ở lần đăng nhập tiếp theo?** Với sensitive resources có thể cần hành động ngay.
-2. **Chọn phiên bị kết thúc theo rule nào?** Oldest, least recently active, device trust hoặc manual user selection.
-3. **Có session privileged không thể bị thay theo rule phổ thông?** Phải tránh account lockout không kiểm soát và race ở PAM.
-4. **Những token/session đã cấp có bị revoke không?** Nếu API không hỗ trợ, phải nêu thời gian tồn dư.
-5. **User có được thông báo không?** Thông báo nên giúp nhận ra session lạ nhưng tránh tiết lộ thông tin nhạy cảm.
-6. **Bảo đảm rollback policy không tự khôi phục session đã revoke?** N tăng trở lại không có nghĩa S1 được resurrect.
-7. **Có ảnh hưởng tới service identities không?** Không dùng accidental per-human policy cho workload replicas.
+1. **Apply immediately or at next login?** Sensitive resources may need immediate action.
+2. **Which sessions get evicted?** Oldest, least recently active, untrusted devices, or manual user choice.
+3. **Are privileged sessions exempt from standard eviction?** Avoid unguarded admin lockouts and PAM races.
+4. **Are already-issued tokens/sessions revoked?** If APIs lack support, state the residual window.
+5. **Are Users notified?** Alerts should help spot strange sessions without leaking sensitive details.
+6. **Ensure policy rollbacks never auto-restore revoked sessions.** Raising N back up must not resurrect S1.
+7. **Does it affect service identities?** Never accidentally apply per-human caps to workload replicas.
 
-### Reconcile khi N giảm
+### Reconciling When N Decreases
 
 ~~~text
 Policy v4: max 5 sessions, usable = {S1,S2,S3,S4}
@@ -1010,32 +1010,32 @@ Evaluation:
     verify actual usable count or report partial failure
 ~~~
 
-Không được coi việc cập nhật một con số trong policy store là **đã giảm ngay số effective sessions**; phải thực hiện remediation và kiểm tra tại target.
+Updating a number in a policy store does not **immediately reduce effective sessions**; run remediation and verify at targets.
 
-## 26. Audit trail cho concurrent session
+## 26. Audit Trails for Concurrent Sessions
 
-Quản trị phiên cần chứng minh được **ai mở phiên, ở đâu, dựa trên policy nào, phiên nào đã bị kết thúc và quyền còn dùng được tới khi nào**. Không chỉ log số lượng sessions.
+Session governance must prove **who opened a session, where, under which policy, which session closed, and until when permissions remained usable**—not merely log raw counts.
 
-### Những dữ liệu quan trọng
+### Essential Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| **eventType và correlationId** | Nối login, session create, logout, revocation và API verification. |
-| **identityId/accountRef** | Xác định Human/Workload thật, không nhầm email alias. |
-| **sessionId hoặc session reference không bí mật** | Truy vết một phiên qua các hệ thống. |
-| **clientId, tenantId, applicationId** | Biết phạm vi chính sách đếm. |
-| **deviceRef và nguồn device trust** | Phân tích device bị mất/không đủ posture. |
-| **policyId/version, maxN và counterScope** | Giải thích vì sao phiên mới được tạo/từ chối/thay thế. |
-| **authentication method/assurance và authTime** | Phân biệt login thường với privileged step-up. |
-| **createdAt, lastActivityAt, idle/absolute endAt** | Xác minh expiry và mức độ stale. |
-| **stateVersion, sessionEpoch** | Điều tra race, event trễ và chặn session resurrect. |
-| **replacedSessionRef, reasonCode** | Biết session nào bị revoke khi quá giới hạn. |
-| **JML sourceVersion/effectiveAt** | Giải thích Mover/Leaver ảnh hưởng phiên. |
-| **revocation propagation/result** | Biết IdP, RP, PAM, API đã thực thi tới đâu. |
-| **verifiedAt và target evidence reference** | Chứng minh quyền thực tế đã được xử lý. |
-| **actor/authority** | Phân biệt self logout, helpdesk revoke và Security operation. |
+| **`eventType` and `correlationId`** | Links login, session creation, logout, revocation, and API checks. |
+| **`identityId`/`accountRef`** | Identifies the real Human/Workload without email-alias confusion. |
+| **Non-secret `sessionId` or reference** | Traces a session across systems. |
+| **`clientId`, `tenantId`, `applicationId`** | Shows counting policy scope. |
+| **`deviceRef` and trust source** | Investigates lost/non-compliant devices. |
+| **`policyId`/version, `maxN`, `counterScope`** | Explains why a session was admitted, denied, or evicted. |
+| **Auth method/assurance and `authTime`** | Distinguishes routine logins from privileged step-up. |
+| **`createdAt`, `lastActivityAt`, idle/absolute `endAt`** | Verifies expiration and staleness. |
+| **`stateVersion`, `sessionEpoch`** | Investigates races, late events, and blocks session resurrection. |
+| **`replacedSessionRef`, `reasonCode`** | Shows which session was revoked on cap breach. |
+| **JML `sourceVersion`/`effectiveAt`** | Explains Mover/Leaver effects on sessions. |
+| **Revocation propagation/result** | Tracks how far IdP, RP, PAM, and API enforcement reached. |
+| **`verifiedAt` and target evidence ref** | Proves effective permissions were addressed. |
+| **`actor`/`authority`** | Separates self-logout, helpdesk revoke, and Security ops. |
 
-### Ví dụ session creation event
+### Sample Session Creation Event
 
 ~~~json
 {
@@ -1056,7 +1056,7 @@ Quản trị phiên cần chứng minh được **ai mở phiên, ở đâu, d�
 }
 ~~~
 
-### Ví dụ revoke event
+### Sample Revocation Event
 
 ~~~json
 {
@@ -1078,92 +1078,92 @@ Quản trị phiên cần chứng minh được **ai mở phiên, ở đâu, d�
 }
 ~~~
 
-Hai ví dụ là **schema audit nội bộ để học**, không phải chuẩn bắt buộc của IdP/OIDC. **Không ghi raw session cookie, bearer access/refresh token, mật khẩu, private key, OTP hay MFA recovery secret** vào audit.
+Both examples are **educational internal audit schemas**, not mandatory IdP/OIDC formats. **Never write raw session cookies, bearer access/refresh tokens, passwords, private keys, OTPs, or MFA recovery secrets into audits.**
 
-### Privacy và retention
+### Privacy and Retention
 
-Session telemetry có thể chứa IP, device fingerprint, vị trí suy đoán, thời gian làm việc và thói quen cá nhân. Chỉ thu thập trong phạm vi bảo mật/công việc cần thiết, phân quyền người xem, giới hạn thời gian lưu, bảo vệ log chống sửa và tuân thủ quy định của tổ chức.
+Session telemetry can reveal IPs, device fingerprints, inferred locations, working hours, and personal patterns. Collect only what security/operations require, restrict viewer permissions, enforce retention caps, protect logs from tampering, and follow organizational policy.
 
-## 27. Chỉ số vận hành và bảo đảm kiểm soát
+## 27. Operational KPIs and Control Assurance
 
-| KPI/metric | Ý nghĩa | Cảnh báo diễn giải |
+| KPI / Metric | Meaning | Interpretation Caveat |
 | --- | --- | --- |
-| **Concurrent usable sessions per identity/app** | Số phiên được coi là usable trong phạm vi policy. | Phải nêu nguồn và độ phủ; không chỉ đếm cookie. |
-| **Limit enforcement violations** | Bao nhiêu lần actual count vượt ngưỡng N. | Nếu registry thiếu RP sessions, có thể đếm thiếu. |
-| **Atomic admission conflict rate** | Mức tranh chấp khi login cùng lúc. | Tỷ lệ tăng có thể do client retry hoặc tấn công. |
-| **Session creation/replacement failure rate** | Trải nghiệm login và tính nhất quán. | Không tối ưu thành công bằng cách bypass guard. |
-| **Logout propagation latency** | Từ revoke tới khi RP/SP xử lý. | Ack không đồng nghĩa API token đã mất quyền. |
-| **Effective revocation latency** | Từ quyết định thu hồi tới khi action bị Deny. | Cần xác định resource và cách test. |
-| **Stale sessions after Mover/Leaver** | Phiên có claims/role cũ còn dùng được. | Thước đo rủi ro quyền tồn dư. |
-| **Orphan session count** | Session không liên kết owner/identity hợp lệ. | Identity mapping lỗi có thể khiến kết quả không chắc. |
-| **Privileged session overlap time** | Khoảng hai hoặc nhiều admin sessions đồng thời trái policy. | Đếm cả direct sessions ngoài PAM. |
-| **Unknown device session rate** | Phiên không có device binding đáng tin. | Browser UA không đủ để gắn device. |
-| **Unverified session revocation** | Các session/token đã yêu cầu revoke nhưng chưa chứng minh. | Không tính như Verified Closed. |
-| **Token refresh reuse anomalies** | Các refresh bất thường/replay nghi vấn. | Có thể do retry hoặc tabs cạnh tranh, cần điều tra. |
-| **Policy/version drift across nodes** | Instance dùng session limits/guards khác nhau. | Có thể tạo bypass concurrency. |
-| **Session store availability and consistency** | Khả năng phục vụ và strictness policy. | Network partition có trade-off cần công bố. |
-| **User recovery success after lost device** | Người dùng lấy lại quyền hợp pháp an toàn. | Tránh làm recovery thành bypass authentication. |
+| **Concurrent usable sessions per identity/app** | Sessions considered usable within policy scope. | State sources and coverage; don't count cookies alone. |
+| **Limit enforcement violations** | How often actual count exceeded N. | Missing RP sessions from the registry undercounts violations. |
+| **Atomic admission conflict rate** | Contention during simultaneous logins. | Spikes may indicate client retries or attacks. |
+| **Session creation/replacement failure rate** | Login UX and consistency. | Never raise success rates by bypassing guards. |
+| **Logout propagation latency** | From revocation until RP/SP handles it. | Ack does not mean API tokens lost access. |
+| **Effective revocation latency** | From revocation decision until actions are Denied. | Specify target resources and test methods. |
+| **Stale sessions after Mover/Leaver** | Sessions retaining usable stale claims/roles. | Measures residual access risk. |
+| **Orphan session count** | Sessions unlinked from valid owners/identities. | Bad identity mapping makes counts unreliable. |
+| **Privileged session overlap time** | Intervals where 2+ admin sessions violate policy. | Include direct sessions outside PAM. |
+| **Unknown device session rate** | Sessions lacking trustworthy device binding. | Browser UA alone is not valid binding. |
+| **Unverified session revocations** | Sessions/tokens marked for revoke without confirmation. | Never report as Verified Closed. |
+| **Token refresh reuse anomalies** | Suspicious refreshes / suspected replay. | Could be retries or racing tabs; investigate. |
+| **Policy/version drift across nodes** | Instances running mismatched limits/guards. | Can enable concurrency bypasses. |
+| **Session store availability and consistency** | Serviceability and policy strictness. | Disclose partition trade-offs honestly. |
+| **User recovery success after lost device** | Users safely regaining legitimate access. | Avoid turning recovery into an auth bypass. |
 
-### Phân biệt completion và verification
+### Distinguishing Completion from Verification
 
-Giả sử Security yêu cầu logout 100 sessions. IdP báo đã revoke 100, RP A nhận 95 thông báo, RP B chỉ nhận 70; API không có bằng chứng về self-contained JWT. Khi đó **100% yêu cầu revoke đã được ghi nhận tại IdP** nhưng **không thể tuyên bố 100% quyền truy cập đã mất ở mọi RP/API**.
+Suppose Security triggers logout for 100 sessions. The IdP reports 100 revoked, RP A receives 95 notifications, RP B receives 70, and the API has no visibility into self-contained JWTs. That means **100% of revocation commands succeeded at the IdP**, NOT **100% of access ended across all RPs/APIs**.
 
-### Đặt SLO theo rủi ro
+### Risk-Aligned SLOs
 
-Một ứng dụng ít nhạy cảm có thể chấp nhận để token cũ hết hạn tự nhiên trong một khoảng được phê duyệt; tài nguyên quản trị production có thể yêu cầu cắt phiên ngay hoặc trong thời gian rất ngắn. Chỉ số **revocation latency** phải gắn **risk tier, expected boundary và actual verification**, không áp một con số toàn cầu không thực thi được.
+Low-sensitivity apps may tolerate letting old tokens expire naturally within an approved window; production admin resources may demand immediate termination or seconds-level cutoff. Tie **revocation latency** to **risk tiers, expected boundaries, and real verification**, rather than an unenforceable global target.
 
-## 28. Ma trận kiểm thử concurrent session
+## 28. Concurrent Session Testing Matrix
 
-Bộ test nên dùng **danh tính, thiết bị và tài nguyên thử nghiệm có quyền**, kiểm cả hành vi được phép và các tình huống bị từ chối. Khi test session hijack/replay, dùng token mô phỏng trong môi trường kiểm soát; không lấy cookie của người khác.
+Tests should use **authorized test identities, devices, and resources**, checking both allowed behaviors and denials. When testing session hijack/replay, use simulated tokens in controlled environments—never capture others' cookies.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| CS-01 | User có một session hợp lệ, limit N=2, đăng nhập thêm. | Tạo session thứ hai, registry/PEP đúng count. |
-| CS-02 | User có N phiên, policy REJECT_NEW. | Không tạo phiên mới; phiên cũ hợp lệ tiếp tục. |
-| CS-03 | User có N phiên, policy REPLACE_OLDEST. | Phiên cũ được chọn đúng, revoke có version và phiên mới active. |
-| CS-04 | Hai login đồng thời khi còn một slot. | Không vượt N nếu policy cam kết strict global limit. |
-| CS-05 | Ba node app mỗi node có local session store. | Phát hiện không thể cưỡng chế global limit nếu không shared registry. |
-| CS-06 | Network partition giữa hai regions. | Kết quả theo trade-off đã định; không silently bypass strict N. |
-| CS-07 | Login commit rồi response timeout, client retry. | Không sinh duplicate session do idempotency. |
-| CS-08 | Session hết idle nhưng chưa bị cleanup job xóa. | Không chiếm slot usable nếu policy coi đã expired. |
-| CS-09 | Absolute TTL đã hết dù User liên tục gọi API. | Không gia hạn quá absolute expiry. |
-| CS-10 | Background heartbeat liên tục. | Không vô hiệu idle policy trái định nghĩa user activity. |
-| CS-11 | Một User mở 5 tabs cùng cookie. | Không đếm thành 5 phiên nếu cùng session ID. |
-| CS-12 | Hai browser profiles trên cùng laptop. | Xử lý theo scope per-device/per-session đã định, không suy từ UA. |
-| CS-13 | Hai Human identities khác nhau trên shared kiosk. | Session ownership tách biệt; logout User A không xóa nhầm User B. |
-| CS-14 | User cố revoke session của User khác bằng sessionId. | API chặn IDOR/BOLA, không có side effect. |
-| CS-15 | Session cookie bị thay trước authentication. | Server rotate ID và chống fixation. |
-| CS-16 | Token bị replay trong cùng session handle. | Limit count không tự coi an toàn; kiểm binding/risk và policy. |
-| CS-17 | User có admin account và normal account liên kết. | Policy per-human xử lý đúng identity correlation. |
-| CS-18 | Role Standard nâng lên privileged. | Session elevation đúng scope và step-up; session khác không tự hưởng admin. |
-| CS-19 | PAM broker đóng session nhưng direct SSH còn mở. | Báo residual access/partial failure, không VERIFIED giả. |
-| CS-20 | IdP session bị logout nhưng RP cookie vẫn active. | Phát hiện gap, xử lý RP theo tích hợp và TTL. |
-| CS-21 | OIDC back-channel logout thất bại do RP offline. | Retry/track unverified, không coi mọi RP đã đóng. |
-| CS-22 | SAML SP không hỗ trợ Single Logout. | Nêu giới hạn, local session xử lý riêng. |
-| CS-23 | Revoke refresh token nhưng JWT access token còn hạn. | Kiểm Resource Server; không tự nói token đã mất quyền. |
-| CS-24 | Refresh token rotation gặp hai tab refresh đồng thời. | Hành vi rõ ràng, không làm lỗi hoặc flag compromise sai không kiểm soát. |
-| CS-25 | Joiner có onboarding session trước startAt. | Không dùng business entitlement trước ngày kích hoạt. |
-| CS-26 | Joiner bị hủy nhưng login job cũ retry. | Không tạo session business mới. |
-| CS-27 | Mover từ Finance sang Support, Finance app session vẫn hoạt động. | Không còn finance.export theo policy hiện hành. |
-| CS-28 | Mover tạo toxic privilege overlap giữa admin sessions. | Chặn/thu hồi quyền cũ hoặc áp DSoD/guard theo policy. |
-| CS-29 | Leaver có nhiều IdP/RP/PAM sessions. | Revoke/chặn theo boundary, readback từng nơi. |
-| CS-30 | Leaver đã block IdP nhưng JWT cũ được chấp nhận offline. | Test phát hiện residual access; không đánh dấu verified. |
-| CS-31 | Suspension có exception theo policy. | Thực thi đúng trạng thái hạn chế, không mặc định giữ toàn quyền. |
-| CS-32 | Rehire quay lại cùng identity nhưng session cũ từ lần trước. | Không tự hồi sinh session/refresh grants cũ. |
-| CS-33 | Contractor endAt qua, partner IdP vẫn ACTIVE. | Resource session không tiếp tục quyền trái contract policy. |
-| CS-34 | Laptop bị mất chỉ chứa S1/S3, phone giữ S2 tin cậy. | Revoke/contain sessions liên quan device, không xóa mù khi không cần. |
-| CS-35 | Client gửi deviceId giả để được cộng quota. | Không chấp nhận device context chưa chứng thực. |
-| CS-36 | Multi-replica workload xin token cho nhiều audiences. | Không áp session limit web của User máy móc. |
-| CS-37 | Workload host bị compromise nhưng federation vẫn phát token. | Chặn trust/issuance path và token scope theo incident. |
-| CS-38 | Policy max N giảm, một event cũ ghi ACTIVE cho S1 đã revoke. | Không resurrect session, có version guard. |
-| CS-39 | Session registry/PIP lỗi khi gọi admin API. | Không tự Permit đặc quyền theo fail-safe policy. |
-| CS-40 | Logout API trả success nhưng Resource Server vẫn commit action. | Test FAIL; hiệu quả ở PEP không đạt. |
-| CS-41 | User logout selected session của chính mình. | Chỉ session đó bị revoke, không lộ dữ liệu sessions khác. |
-| CS-42 | User yêu cầu logout all trong khi một RP không khả dụng. | Báo rõ pending/unverified và có retry/correlation. |
-| CS-43 | Tenant A, B có cùng email nhưng identities khác nhau. | Không đếm/gỡ chéo tenant khi policy không yêu cầu. |
-| CS-44 | Attacker tạo login mới để liên tục đá legitimate sessions. | Rate/step-up/risk control theo policy, có alert phù hợp. |
-| CS-45 | Logout callback trễ của S1 trùng key với S3 mới. | Không xóa nhầm S3; dùng generation/session ID. |
-| CS-46 | API session list trả raw refresh tokens. | Security test FAIL; chỉ trả metadata đủ dùng. |
+| CS-01 | User has 1 valid session, cap N=2, logs in again. | Second session created; registry/PEP reflect exact count. |
+| CS-02 | User has N sessions, `REJECT_NEW` policy. | New session rejected; valid old sessions keep working. |
+| CS-03 | User has N sessions, `REPLACE_OLDEST` policy. | Oldest selected accurately, versioned revoke runs, new session active. |
+| CS-04 | Two simultaneous logins compete for last slot. | Never exceeds N if strict global limit promised. |
+| CS-05 | Three app nodes each keep local session stores. | Reveals inability to enforce global limits without shared registry. |
+| CS-06 | Network partition between two regions. | Follows defined trade-off; never silently bypasses strict N. |
+| CS-07 | Login commits then response times out; client retries. | Idempotency prevents duplicate sessions. |
+| CS-08 | Session idle-expired yet not purged by cleanup job. | Does not occupy usable slot if policy treats as expired. |
+| CS-09 | Absolute TTL reached despite continuous API calls. | Never extends past absolute expiry. |
+| CS-10 | Continuous background heartbeats. | Does not defeat idle policy contrary to user-activity rules. |
+| CS-11 | User opens 5 tabs sharing one cookie. | Does not count as 5 sessions if sharing one session ID. |
+| CS-12 | Two browser profiles on the same laptop. | Handled per defined per-device/per-session scope, not UA guesses. |
+| CS-13 | Two Human identities on a shared kiosk. | Isolated session ownership; User A logout leaves User B intact. |
+| CS-14 | User tries revoking another User's session by `sessionId`. | API blocks IDOR/BOLA with zero side effects. |
+| CS-15 | Session cookie swapped before authentication. | Server rotates ID to stop fixation. |
+| CS-16 | Token replayed within same session handle. | Count cap alone is insufficient; binding/risk/policy enforced. |
+| CS-17 | User holds linked admin and standard accounts. | Per-human policy correlates identities accurately. |
+| CS-18 | Standard role elevates to privileged. | Elevation properly scoped and stepped-up; other sessions stay standard. |
+| CS-19 | PAM broker closes session while direct SSH stays open. | Reports residual access / partial failure, not fake VERIFIED. |
+| CS-20 | IdP session logged out while RP cookie stays active. | Gap detected; handled per RP integration and TTL. |
+| CS-21 | OIDC back-channel logout fails because RP is offline. | Retried and tracked unverified; never assumes all RPs closed. |
+| CS-22 | SAML SP lacks Single Logout support. | Limitation documented; local session handled separately. |
+| CS-23 | Refresh token revoked while JWT access token unexpired. | Resource Server checked; never falsely claims token died. |
+| CS-24 | Two tabs trigger refresh token rotation together. | Deterministic handling; no uncontrolled errors or false compromise flags. |
+| CS-25 | Joiner holds onboarding session before `startAt`. | Business entitlements blocked prior to activation date. |
+| CS-26 | Cancelled Joiner while stale login job retries. | No new business session created. |
+| CS-27 | Mover from Finance to Support; Finance session still open. | `finance.export` blocked per current policy. |
+| CS-28 | Mover creates toxic privilege overlap across admin sessions. | Old rights blocked/revoked or DSoD/guards enforced per policy. |
+| CS-29 | Leaver holds multiple IdP/RP/PAM sessions. | Revoked/blocked per boundary with per-target readback. |
+| CS-30 | Leaver blocked at IdP yet old JWT accepted offline. | Test flags residual access; not marked verified. |
+| CS-31 | Suspension with policy exception. | Enforces restricted state rather than keeping full access by default. |
+| CS-32 | Rehire returns with same identity and stale prior sessions. | Never resurrects old sessions/refresh grants. |
+| CS-33 | Contractor `endAt` passed while partner IdP remains ACTIVE. | Resource session loses access per contract policy. |
+| CS-34 | Laptop lost holding S1/S3 while phone holds trusted S2. | Device-linked sessions/tokens contained without blind mass wipe. |
+| CS-35 | Client spoofs `deviceId` header for extra quota. | Untrusted self-asserted device context rejected. |
+| CS-36 | Multi-replica workload requests tokens across audiences. | Never misapplies human web session limits. |
+| CS-37 | Workload host compromised while federation keeps minting. | Trust/issuance paths and token scopes blocked per incident. |
+| CS-38 | Cap N drops while stale event marks revoked S1 ACTIVE. | Version guard blocks resurrection. |
+| CS-39 | Session registry/PIP fails during admin API call. | Fail-safe policy refuses to automatically Permit privileges. |
+| CS-40 | Logout API returns success yet Resource Server commits action. | Test FAILS; PEP enforcement inadequate. |
+| CS-41 | User logs out one chosen session of their own. | Only that session revokes; other sessions' secrets stay private. |
+| CS-42 | User triggers logout-all while one RP is unreachable. | Reports pending/unverified clearly with retry/correlation. |
+| CS-43 | Tenants A and B share an email belonging to distinct identities. | No cross-tenant counting/eviction unless policy dictates. |
+| CS-44 | Attacker repeatedly logs in to evict legitimate sessions. | Rate/step-up/risk controls trigger with appropriate alerts. |
+| CS-45 | Late logout callback for S1 collides with key of new S3. | Never deletes S3; distinguished by generation/session ID. |
+| CS-46 | Session listing API returns raw refresh tokens. | Security test FAILS; return safe metadata only. |
 
 ### Given–When–Then
 
@@ -1216,282 +1216,282 @@ Feature: Concurrent session limits are consistent and lifecycle-aware
     Then the login session counter is not automatically incremented twice
 ~~~
 
-### Tiêu chí test PASS sâu hơn response code
+### PASS Criteria Beyond Status Codes
 
-- HTTP **403/401** chỉ đạt yêu cầu nếu **không có unauthorized side effect**.
-- Một session bị REVOKED ở registry chưa phải **effective denied** nếu app/token cũ còn được chấp nhận trái boundary.
-- Kiểm thử active count cần **các node/regions cùng lúc**, không chỉ happy path tuần tự.
-- Với admin sessions, cần kiểm tra **direct privileged access** ngoài broker và nguồn bằng chứng.
-- Với logout all, phải xác định **độ phủ ứng dụng/Resource Server** và trạng thái pending.
-- Sau Mover/Leaver, kiểm tra **quyền thực tế**, không chỉ số session hoặc tình trạng account trong IdP.
+- HTTP **403/401** passes only if **no unauthorized side effects** occurred.
+- Marking a session `REVOKED` in the registry is not **effective denied** if old apps/tokens still pass boundaries.
+- Test active counts across **simultaneous nodes/regions**, not just sequential happy paths.
+- For admin sessions, verify **direct privileged paths** outside brokers and evidence sources.
+- For logout-all, track **application/Resource Server coverage** and pending states.
+- After Mover/Leaver, test **effective permissions**, not merely registry counts or IdP account flags.
 
-## 29. Tình huống thực hành
+## 29. Practice Scenarios
 
-### Tình huống A — Ba tab nhưng chính sách chỉ cho hai phiên
+### Scenario A — Three Tabs Yet Policy Allows Two Sessions
 
-**Bối cảnh:** Lan đã đăng nhập Finance Portal trên laptop. Lan mở hai tab khác trong cùng browser profile. Hệ thống kiểm soát concurrent session gửi cảnh báo “3 phiên, vượt ngưỡng 2” dù cả ba tab dùng chung một session cookie.
+**Context:** Lan is logged into Finance Portal on a laptop and opens two more tabs in the same browser profile. The concurrency monitor alerts "3 sessions, exceeding threshold 2" even though all three tabs share one session cookie.
 
-**Câu hỏi:** Kiểm tra sai ở đâu?
+**Question:** Where is the counting logic wrong?
 
-**Gợi ý:** Hệ thống đang đếm **tab/page view** thay vì **login session thực sự**. Phải xác định RP sessionId ổn định và semantics của browser profile; một tab mới không mặc nhiên là một session.
+**Hint:** The system is counting **tabs/page views** rather than **actual login sessions**. Track stable RP `sessionId` and browser profile semantics; opening a tab does not inherently create a new session.
 
-### Tình huống B — Đăng nhập thứ ba đẩy một phiên đang sử dụng
+### Scenario B — Third Login Evicts an Active Session
 
-**Bối cảnh:** Policy max N=2, onLimit=REPLACE_OLDEST. Attacker biết mật khẩu của Minh, đăng nhập liên tục và khiến các phiên Minh đang sử dụng bị kết thúc.
+**Context:** Policy max N=2, `onLimit=REPLACE_OLDEST`. An attacker learns Minh's password and logs in repeatedly, forcing Minh's live sessions closed.
 
-**Câu hỏi:** Vì sao “replace oldest” có thể gây rủi ro?
+**Question:** Why is "replace oldest" risky here?
 
-**Gợi ý:** Nó có thể tạo **session denial-of-service** và che dấu takeover. Với ứng dụng nhạy cảm nên kết hợp MFA/step-up, device trust, login risk/rate limit, notifications và quy trình quản lý sessions phù hợp.
+**Hint:** It enables **session denial-of-service** and masks takeovers. Sensitive apps should combine MFA/step-up, device trust, login risk/rate limiting, alerts, and proper session controls.
 
-### Tình huống C — IdP chỉ còn hai phiên, Finance vẫn đăng nhập được
+### Scenario C — IdP Keeps Two Sessions Yet Finance Still Logs In
 
-**Bối cảnh:** IdP kết thúc SSO session cũ khi User đạt giới hạn, nhưng Finance Portal vẫn giữ local cookie session và không hỗ trợ back-channel logout.
+**Context:** The IdP closes an old SSO session when a User hits the cap, yet Finance Portal keeps its local cookie session and lacks back-channel logout support.
 
-**Câu hỏi:** Có được báo “toàn bộ hệ thống đã đảm bảo tối đa hai phiên” không?
+**Question:** Can we report "the entire system enforces max two sessions"?
 
-**Gợi ý:** Không. Giới hạn mới được chứng minh ở **IdP**, không tự áp tại Finance RP. Cần logout propagation, session lookup hoặc boundary của cookie/TTL, cùng cách báo cáo phạm vi đúng.
+**Hint:** No. Enforcement was proved only at the **IdP**, not at Finance RP. Address logout propagation, session lookups, or cookie/TTL bounds, and report scope accurately.
 
-### Tình huống D — Hai lần login cùng lúc vượt N
+### Scenario D — Two Concurrent Logins Exceed N
 
-**Bối cảnh:** User có N-1 sessions. Hai lần login đến hai nodes khác nhau; cả hai đọc count cũ rồi tạo phiên, khiến actual count=N+1.
+**Context:** A User holds N-1 sessions. Two logins hit different nodes concurrently; both read the old count and create sessions, yielding N+1.
 
-**Câu hỏi:** Cơ chế nào thiếu?
+**Question:** Which mechanism is missing?
 
-**Gợi ý:** Thiếu **atomic reservation/transaction/conditional version** theo counter scope. Phải kiểm thử đồng thời và phân tán, không chỉ tuần tự trên một node.
+**Hint:** Missing **atomic reservation/transactions/conditional versions** on the counter scope. Test under concurrency and distribution, not just sequentially on one node.
 
-### Tình huống E — Mover nhưng session chứa role cũ
+### Scenario E — Mover With Session Carrying Old Role
 
-**Bối cảnh:** Lan chuyển Finance sang Support. Group FinanceExporter đã bị rút khỏi IdP nhưng Finance API chấp nhận JWT còn hạn mang scope report.export.
+**Context:** Lan transfers from Finance to Support. The `FinanceExporter` group is removed at the IdP, yet the Finance API accepts an unexpired JWT carrying scope `report.export`.
 
-**Câu hỏi:** Làm sao hạn chế cửa sổ quyền cũ?
+**Question:** How do we shrink the stale-access window?
 
-**Gợi ý:** Tùy khả năng hệ thống, áp revocation/introspection, policy/entitlement lookup theo request, phiên bản quyền, token TTL ngắn, active session invalidation; đo **effective revocation latency** chứ không chỉ Group removal.
+**Hint:** Depending on system support, use revocation/introspection, per-request policy/entitlement lookups, entitlement versioning, short token TTLs, and active session invalidation; measure **effective revocation latency**, not just group removal.
 
-### Tình huống F — Leaver có PAT độc lập với SSO
+### Scenario F — Leaver Holds a PAT Independent of SSO
 
-**Bối cảnh:** Nhân viên nghỉ việc, IdP và SSO session đều bị thu hồi. Một PAT ứng dụng developer portal vẫn gọi API được.
+**Context:** An employee leaves; IdP and SSO sessions are revoked. Yet a developer-portal PAT still calls APIs.
 
-**Câu hỏi:** Điều kiện nào chưa đạt?
+**Question:** Which requirement failed?
 
-**Gợi ý:** Offboarding chưa bao phủ **credentials ngoài SSO**. Cần inventory PAT, API keys, app-local roles và xác minh quyền ở Resource Server. “0 sessions tại IdP” không phải “0 effective access”.
+**Hint:** Offboarding missed **out-of-band credentials outside SSO**. Inventory PATs, API keys, and app-local roles, and verify at Resource Servers. "0 IdP sessions" does not mean "0 effective access."
 
-### Tình huống G — Laptop mất nhưng điện thoại vẫn đáng tin
+### Scenario G — Laptop Lost While Phone Stays Trusted
 
-**Bối cảnh:** Minh có Finance sessions trên laptop và điện thoại. Laptop bị mất, nhưng chỉ laptop được đánh dấu compromised.
+**Context:** Minh holds Finance sessions on a laptop and a phone. The laptop is lost, with compromise indicators limited to the laptop.
 
-**Câu hỏi:** Có bắt buộc kết thúc mọi phiên của Minh?
+**Question:** Must every session of Minh be terminated?
 
-**Gợi ý:** Tùy phạm vi chứng cứ/credential. Tối thiểu revoke/contain **device-linked sessions và tokens**, đánh giá account compromise và bảo vệ recovery; có thể giữ phiên điện thoại nếu chính sách và thiết bị còn tin cậy.
+**Hint:** Depends on evidence/credential scope. At minimum revoke/contain **device-linked sessions and tokens**, assess account compromise, and protect recovery; the phone session may remain if policy and device trust hold.
 
-### Tình huống H — App mobile liên tục refresh token
+### Scenario H — Mobile App Refreshes Tokens Continuously
 
-**Bối cảnh:** Một mobile session nhận access tokens mới nhiều lần trong ngày. Hệ thống đếm mỗi token mới thành một “concurrent session” và từ chối User.
+**Context:** A mobile session fetches new access tokens several times a day. The system counts every new token as a "concurrent session" and locks the User out.
 
-**Câu hỏi:** Tại sao sai?
+**Question:** Why is that wrong?
 
-**Gợi ý:** Access-token issuance không đồng nghĩa một login/session mới. Nên đếm theo **login grant, RP session hoặc token family** như policy định nghĩa, không phải mọi access token.
+**Hint:** Access-token issuance does not create a new login session. Count **login grants, RP sessions, or token families** per policy, not every access token.
 
-### Tình huống I — Quyền admin được kích hoạt nhưng phiên khác cũng có admin
+### Scenario I — Admin Rights Activated Yet Another Session Gains Admin Too
 
-**Bối cảnh:** Lan đăng nhập bình thường trên phone và laptop, rồi step-up để kích hoạt ProductionAdmin trên laptop. Session điện thoại vô tình được nâng quyền do hệ thống chỉ kiểm một cờ admin trên User profile.
+**Context:** Lan holds normal sessions on phone and laptop, then steps up to activate `ProductionAdmin` on the laptop. The phone session inadvertently gains admin access because the system checks only a User-wide admin flag.
 
-**Câu hỏi:** Làm sao giới hạn?
+**Question:** How should privilege be scoped?
 
-**Gợi ý:** Khi hỗ trợ, gắn JIT/step-up vào **privileged session được xác minh**, resource scope và TTL, không chỉ user-wide global flag. Xác minh các phiên không tham gia không có thêm quyền admin.
+**Hint:** Where supported, bind JIT/step-up to the **verified privileged session**, resource scope, and TTL rather than a user-wide global flag. Verify non-participating sessions gain zero admin rights.
 
-### Tình huống J — PAM đóng nhưng SSH session còn mở
+### Scenario J — PAM Closes While SSH Session Stays Open
 
-**Bối cảnh:** Security kết thúc PAM broker session, nhưng một SSH session trực tiếp vào production server vẫn còn.
+**Context:** Security kills a PAM broker session, yet a direct SSH session into a production host remains live.
 
-**Câu hỏi:** Quyết định đã được thực thi đầy đủ chưa?
+**Question:** Is the revocation fully enforced?
 
-**Gợi ý:** Chưa nếu policy đòi ngắt mọi admin access. Phải kiểm các đường direct/broker, credential/session target và effective permissions, ghi PARTIAL_FAILURE cho đường chưa xử lý.
+**Hint:** No, if policy requires ending all admin access. Check direct/broker paths, target credentials/sessions, and effective permissions, marking `PARTIAL_FAILURE` for unhandled paths.
 
-### Tình huống K — SSO logout khi CRM không kết nối
+### Scenario K — SSO Logout When CRM Is Offline
 
-**Bối cảnh:** User yêu cầu “Log out everywhere”. OIDC logout tới CRM RP thất bại vì service offline.
+**Context:** A User triggers "Log out everywhere." OIDC logout to CRM RP fails because the service is offline.
 
-**Câu hỏi:** Giao diện và audit nên báo gì?
+**Question:** What should UI and audits report?
 
-**Gợi ý:** Xác nhận phần IdP và RP đã hoàn tất, đánh dấu CRM **pending/unverified** và theo dõi retry/TTL; không hứa mọi app đã logout khi không có evidence.
+**Hint:** Confirm what finished at IdP and reachable RPs, mark CRM **pending/unverified**, and track retries/TTLs; never promise all apps logged out without evidence.
 
-### Tình huống L — Workload nhiều replicas nhưng giới hạn một phiên
+### Scenario L — Multi-Replica Workload With Single-Session Cap
 
-**Bối cảnh:** Một service có 20 replicas, mỗi replica dùng workload federation để lấy access token. Security áp một policy maxSessions=1 vốn thiết kế cho browser User.
+**Context:** A service runs 20 replicas, each using workload federation to mint access tokens. Security applies `maxSessions=1` designed for browser Users.
 
-**Câu hỏi:** Lỗi thiết kế?
+**Question:** What is the design flaw?
 
-**Gợi ý:** Không phân biệt **Human interactive sessions** với **workload token issuance/connections**. Nên giới hạn theo audience, trust, resource action, jobs/instances hoặc rate riêng, tránh làm hỏng service hợp lệ.
+**Hint:** Conflating **Human interactive sessions** with **workload token issuance/connections**. Bound by audience, trust, resource actions, job/instance counts, or dedicated rate limits without breaking legitimate services.
 
-### Tình huống M — Token reuse do hai tab đồng thời
+### Scenario M — Token Reuse From Two Concurrent Tabs
 
-**Bối cảnh:** Hai tab cùng client gọi refresh token gần như cùng lúc. Server phát hiện token rotation reuse và revoke token family.
+**Context:** Two tabs of the same client call refresh nearly simultaneously. The server triggers refresh-token rotation reuse detection and revokes the token family.
 
-**Câu hỏi:** Có thể kết luận chắc chắn bị đánh cắp token không?
+**Question:** Can we conclude token theft with certainty?
 
-**Gợi ý:** Không. Có thể là race hợp lệ hoặc replay. Cần thiết kế client phối hợp refresh, server có semantics xử lý an toàn và đánh giá telemetry/binding trước khi gắn nhãn compromise.
+**Hint:** No. It could be a benign race or replay. Coordinate client refreshes, enforce safe server semantics, and examine telemetry/binding before declaring compromise.
 
-### Tình huống N — Rehire làm sống lại phiên cũ
+### Scenario N — Rehire Resurrects Old Session
 
-**Bối cảnh:** Nhân viên nghỉ tháng trước, tài khoản IdP được kích hoạt lại khi rehire. Một refresh token family cũ do lỗi hệ thống tiếp tục cấp token.
+**Context:** An employee left last month; their IdP account is re-enabled on rehire. Due to a bug, an old refresh token family resumes issuing tokens.
 
-**Câu hỏi:** Vì sao nguy hiểm?
+**Question:** Why is this dangerous?
 
-**Gợi ý:** Hồi sinh credentials thuộc **vòng đời employment cũ** mà không có approval, proofing và role mới. Cần session generation/epoch và quy trình cấp credentials mới.
+**Hint:** It revives credentials tied to a **prior employment lifecycle** without fresh approvals, proofing, and new roles. Enforce session generations/epochs and fresh credential issuance.
 
-### Tình huống O — Thiết bị bị giả mạo bằng header
+### Scenario O — Client Spoofs Device via Header
 
-**Bối cảnh:** App phân quota “hai session trên mỗi device” theo header deviceId do client tự gửi. Attacker thay deviceId qua mỗi lần login để tạo nhiều sessions.
+**Context:** An app allocates a quota of "two sessions per device" based on a client-sent `deviceId` header. An attacker changes `deviceId` on every login to open unlimited sessions.
 
-**Câu hỏi:** Giải pháp?
+**Question:** What is the fix?
 
-**Gợi ý:** Không tin device identifier do client tự khai. Dùng verified device registration/binding khi policy cần per-device; vẫn cần atomic counter theo identity/client.
+**Hint:** Never trust self-asserted client device identifiers. Use verified device registrations/bindings when enforcing per-device caps, backed by atomic identity/client counters.
 
-## 30. Các sai lầm triển khai thường gặp
+## 30. Common Implementation Mistakes
 
-1. **Đếm browser tabs là sessions.** Cùng session cookie có thể được dùng ở nhiều tab.
-2. **Đếm mỗi access token issuance là login.** Một token family có thể phát nhiều token.
-3. **Dùng IP hoặc user-agent làm stable device identity.** Dễ bị NAT/VPN/proxy hoặc spoofing làm sai.
-4. **Dùng email để gộp sessions xuyên tenant.** Email có thể đổi/trùng; phải có identity correlation theo chính sách.
-5. **Giới hạn N trong bộ nhớ từng node.** Cluster nhiều node có thể vượt giới hạn toàn cục.
-6. **Check count rồi insert không atomic.** Simultaneous logins có thể tạo N+1 sessions.
-7. **Không xử lý login retry/idempotency.** Timeout response có thể tạo session trùng.
-8. **Cho phép fail-open khi session registry lỗi.** API đặc quyền có thể bỏ qua revocation.
-9. **Thay session cũ mà không revoke token/session tại điểm dùng.** Registry sạch nhưng API vẫn Permit.
-10. **Chỉ logout IdP, coi mọi RP/API đã logout.** Local sessions và self-contained tokens có thể còn hiệu lực.
-11. **Chỉ gỡ SCIM Group, coi app session đã hết quyền.** SCIM không tự chuẩn hóa mọi session/logout.
-12. **Cho sliding TTL kéo dài vô tận.** Không tôn trọng absolute timeout/reauthentication.
-13. **Tính heartbeat nền là activity người dùng trong mọi trường hợp.** Idle timeout có thể mất ý nghĩa.
-14. **Không quay session ID sau login hoặc privilege elevation.** Tăng rủi ro fixation.
-15. **Hiển thị raw session token trong danh sách phiên.** Tạo nguy cơ chiếm phiên.
-16. **Không kiểm ownership ở API revoke session.** Tạo IDOR/BOLA và session disruption.
-17. **Áp giới hạn admin của User cho workload replicas.** Làm ngừng service hoặc tạo bypass không có lợi.
-18. **Chỉ nhìn login mới, bỏ qua token replay trên chính session cũ.** Có thể không tăng số sessions nhưng đã bị hijack.
-19. **Bỏ qua concurrent sessions khi Mover.** Quyền cũ nằm trong RP cookie hoặc JWT.
-20. **Chỉ disable account khi Leaver.** PAT, PAM session, app-local cookie và refresh grants còn hoạt động.
-21. **Cho rehire khôi phục session/token cũ.** Không gắn credential với vòng đời mới.
-22. **Tự đẩy session cũ khi login từ thiết bị lạ.** Có thể tạo DoS cho User thật.
-23. **Xóa sessions theo alias không đúng identity.** Khóa nhầm người hoặc bỏ sót admin account.
-24. **Dùng logout callback trễ cập nhật state mới.** Có thể xóa nhầm S3 hoặc hồi sinh S1.
-25. **Công bố “tất cả sessions đã thu hồi” từ một API 200/204.** Thiếu readback và effective verification.
-26. **Không phân biệt trạng thái UNKNOWN với REVOKED.** Số liệu sạch giả.
-27. **Không gắn policy version với audit.** Không giải thích được tại sao N=2 ở một thời điểm.
-28. **Không thiết kế recovery khi mất MFA/device.** Max N biến thành lockout khó phục hồi an toàn.
+1. **Counting browser tabs as sessions.** One session cookie serves many tabs.
+2. **Counting every access-token issuance as a login.** One token family mints many tokens.
+3. **Using IP or User-Agent as a stable device identity.** Easily broken by NAT/VPN/proxies or spoofing.
+4. **Using email to merge sessions across tenants.** Emails change or collide; correlate identities by policy.
+5. **Enforcing N only in single-node memory.** Multi-node clusters exceed the global limit.
+6. **Non-atomic check-count-then-insert.** Simultaneous logins create N+1 sessions.
+7. **Skipping login retry/idempotency handling.** Response timeouts create duplicate sessions.
+8. **Failing open when the session registry errors.** Privileged APIs bypass revocation.
+9. **Evicting old sessions without revoking downstream tokens/sessions.** Registry looks clean while APIs keep Permitting.
+10. **Logging out only the IdP and assuming all RPs/APIs logged out.** Local sessions and self-contained tokens remain valid.
+11. **Removing SCIM Groups and assuming app sessions lost access.** SCIM does not standardize session/logout handling.
+12. **Allowing infinite sliding TTLs.** Violates absolute timeouts and reauthentication.
+13. **Counting background heartbeats as human activity unconditionally.** Defeats idle timeout.
+14. **Not rotating session IDs after login or privilege elevation.** Increases fixation exposure.
+15. **Exposing raw session tokens in session-list APIs.** Creates hijacking vectors.
+16. **Omitting ownership checks in session revocation APIs.** Introduces IDOR/BOLA and session disruption.
+17. **Applying Human admin caps to workload replicas.** Breaks services or encourages unsafe workarounds.
+18. **Watching only new logins while ignoring token replay on existing sessions.** Session counts stay flat while hijacked.
+19. **Ignoring concurrent sessions during Mover.** Old roles stay inside RP cookies or JWTs.
+20. **Only disabling the account on Leaver.** PATs, PAM sessions, app-local cookies, and refresh grants stay alive.
+21. **Letting rehires restore old sessions/tokens.** Decouples credentials from the new lifecycle.
+22. **Automatically evicting old sessions from unrecognized devices.** Enables DoS against legitimate Users.
+23. **Deleting sessions using mismatched aliases.** Locks out wrong people or misses admin accounts.
+24. **Letting late logout callbacks mutate fresh state.** Can delete S3 or resurrect S1.
+25. **Reporting "all sessions revoked" from one HTTP 200/204.** Lacks readback and effective verification.
+26. **Failing to distinguish UNKNOWN from REVOKED.** Produces falsely clean dashboards.
+27. **Omitting policy versions from audits.** Cannot explain why N=2 applied at a given time.
+28. **Providing no MFA/device-loss recovery path.** Turns max-N caps into unsafe lockouts.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**1. Concurrent session là gì?**
+**1. What is a concurrent session?**
 
-Là nhiều phiên truy cập hoặc xác thực còn hợp lệ đồng thời trong **một phạm vi được định nghĩa** (identity, application, tenant, session category...). Không phải cứ nhiều tab là nhiều phiên.
+Multiple access or authentication sessions valid simultaneously within a **defined scope** (identity, application, tenant, session category, etc.). Multiple tabs do not automatically equal multiple sessions.
 
-**2. Một IdP session có thể tạo bao nhiêu RP sessions?**
+**2. How many RP sessions can one IdP session create?**
 
-Có thể tạo nhiều sessions ở các ứng dụng khác nhau, tùy SSO flow và cách RP quản lý. Không có quy tắc một-một bắt buộc.
+It can create multiple sessions across different apps depending on SSO flows and RP design; there is no mandatory one-to-one rule.
 
-**3. Có nên đếm mọi access token mới là một session?**
+**3. Should every new access token count as a separate session?**
 
-Không mặc định. Một session/refresh token family có thể phát nhiều access tokens; phải đếm theo mô hình mà policy định nghĩa.
+Not by default. One session/refresh-token family can mint many access tokens; count according to the policy's defined model.
 
-**4. Vì sao maxSessions=1 không tự ngăn session hijacking?**
+**4. Why doesn't `maxSessions=1` automatically prevent session hijacking?**
 
-Attacker có thể sử dụng **chính cookie/token của session đang tồn tại**, không làm tăng số session.
+An attacker can reuse **the existing session's cookie/token** without increasing the session count.
 
-**5. Hai tab cùng cookie có phải hai concurrent sessions không?**
+**5. Are two tabs sharing the same cookie two concurrent sessions?**
 
-Thông thường không nếu chúng chia sẻ đúng cùng một server session ID. Nếu mỗi tab tạo token/phiên riêng theo ứng dụng, cần xem mô hình thực tế.
+Normally no, when they share the exact same server session ID. If each tab opens its own app-managed token/session, inspect the real model.
 
-**6. Tại sao cần transaction/atomic reservation khi tạo phiên?**
+**6. Why are transactions/atomic reservations required during session creation?**
 
-Để tránh hai login cùng thấy còn slot rồi cùng tạo session và vượt giới hạn N.
+To stop two simultaneous logins from both seeing a free slot, creating sessions, and exceeding cap N.
 
-**7. REJECT_NEW và REPLACE_OLDEST khác nhau thế nào?**
+**7. How do `REJECT_NEW` and `REPLACE_OLDEST` differ?**
 
-REJECT_NEW giữ phiên cũ và từ chối mới; REPLACE_OLDEST revoke phiên được chọn trước khi chấp nhận mới theo chính sách. Cần xét rủi ro DoS và token revocation.
+`REJECT_NEW` preserves old sessions and blocks the new one; `REPLACE_OLDEST` revokes the selected older session before admitting the new one per policy. Weigh DoS risks and token revocation.
 
-**8. Idle timeout khác absolute timeout?**
+**8. How does idle timeout differ from absolute timeout?**
 
-Idle giới hạn thời gian không có hoạt động được tính; absolute là hạn tối đa độc lập với activity theo policy.
+Idle bounds periods without qualifying activity; absolute is a hard maximum cap independent of activity per policy.
 
-**9. Background heartbeat có luôn nên gia hạn idle session không?**
+**9. Should background heartbeats always extend idle sessions?**
 
-Không. Phải định nghĩa activity phù hợp để không vô hiệu idle timeout hoặc làm User bị logout bất hợp lý.
+No. Define qualifying activity carefully so you neither nullify idle timeout nor log active Users out unfairly.
 
-**10. Nếu IdP logout thành công, RP sessions có tự biến mất không?**
+**10. If IdP logout succeeds, do RP sessions vanish automatically?**
 
-Không mặc định. RP cần logout propagation, kiểm trạng thái hoặc session TTL; không phải mọi RP/SAML SP hỗ trợ đầy đủ.
+Not by default. RPs require logout propagation, status checks, or session TTLs; not every RP or SAML SP supports full SLO.
 
-**11. SCIM active=false có đảm bảo mọi cookie/PAT tại ứng dụng không còn quyền?**
+**11. Does SCIM `active=false` guarantee all app cookies/PATs lose access?**
 
-Không. Cần ứng dụng đích thực thi, thu hồi local sessions/credentials và kiểm tra quyền thực tế.
+No. Target apps must enforce it, revoke local sessions/credentials, and undergo effective-access verification.
 
-**12. Trong Mover, có nhất thiết logout mọi phiên không?**
+**12. On Mover, is logging out every session always mandatory?**
 
-Không nếu runtime authorization cập nhật và chặn đúng quyền cũ. Với token/role cache stale có thể cần reauthentication, session revocation hoặc quyền lookup phù hợp.
+No, if runtime authorization updates promptly and blocks old privileges. With stale token/role caches, reauthentication, session revocation, or fresh lookups may be needed.
 
-**13. Leaver có hai sessions và một PAT, IdP báo zero sessions có đủ chưa?**
+**13. A Leaver holds two sessions and a PAT; is "zero IdP sessions" enough?**
 
-Chưa. PAT và app-local tokens/sessions vẫn cần được kiểm kê và xử lý theo policy.
+No. PATs and app-local tokens/sessions still need inventory and policy handling.
 
-**14. Khi laptop bị mất, có nên luôn khóa tất cả thiết bị khác của User không?**
+**14. When a laptop is lost, must all other User devices always be locked?**
 
-Không nhất thiết. Xử lý theo phạm vi chứng cứ; nếu credential/account bị lộ rộng có thể cần revoke all, nếu device-specific thì thu hồi đúng đường liên quan.
+Not necessarily. Scope by evidence; broad credential compromise may warrant revoke-all, while device-specific incidents can target that device's paths.
 
-**15. Vì sao privileged session cần chính sách khác standard session?**
+**15. Why do privileged sessions need stricter policies than standard sessions?**
 
-Ảnh hưởng lớn hơn, có nguy cơ SoD/production changes; cần step-up, JIT, scope, TTL, PAM monitoring và kiểm các đường truy cập trực tiếp.
+Higher blast radius and SoD/production-change risks; require step-up, JIT, scoping, TTLs, PAM monitoring, and checking direct access paths.
 
-**16. MaxSessions=1 có phù hợp với service chạy 20 replicas không?**
+**16. Does `MaxSessions=1` fit a service running 20 replicas?**
 
-Không mặc định. Workload token/connection concurrency có ngữ nghĩa khác Human login sessions; cần hạn chế theo workload trust, scope, audience và mục tiêu vận hành.
+Not by default. Workload token/connection concurrency has different semantics from Human login sessions; bound by workload trust, scope, audience, and operational goals.
 
-**17. Một logout callback bị gửi trùng có được xóa session mới của User không?**
+**17. May a duplicate logout callback delete a User's newer session?**
 
-Không. Dùng session ID/generation và idempotent terminal state để callback cũ không tác động nhầm session mới.
+No. Use session IDs/generations and idempotent terminal states so stale callbacks never touch new sessions.
 
-**18. Session registry lỗi thì có được bỏ kiểm N cho admin API không?**
+**18. If the session registry fails, may N enforcement be skipped for admin APIs?**
 
-Không tự động. Cần fail-safe/degraded-mode đã được phê duyệt; timeout không phải bằng chứng cho phép admin action.
+Not automatically. Follow pre-approved fail-safe/degraded modes; store timeouts never authorize admin actions.
 
-**19. Vì sao số sessions tại registry khác effective access?**
+**19. Why do registry session counts differ from effective access?**
 
-Vì RP cookie, JWT offline, direct PAM sessions, PAT và resource policies có thể còn cho phép action dù registry đã revoke.
+Because RP cookies, offline JWTs, direct PAM sessions, PATs, and resource policies can keep allowing actions even after registry revocation.
 
-**20. Một decision “Verified logout” cần chứng minh gì?**
+**20. What must a "Verified logout" decision prove?**
 
-Trong phạm vi xác minh đã định, những phiên/token/đường truy cập bắt buộc đã bị chặn tại điểm thực thi; các đường chưa kiểm phải ghi pending/unknown, không gộp thành Verified.
+Within the defined verification scope, required sessions/tokens/paths were blocked at enforcement points; unchecked paths stay marked pending/unknown rather than Verified.
 
-## 32. Checklist vận hành và thiết kế
+## 32. Operations and Design Checklist
 
-Dùng checklist này khi chọn hoặc kiểm thử cơ chế concurrent session cho một ứng dụng IAM/SSO. Mỗi mục có thể đánh dấu đạt/chưa đạt/không áp dụng có lý do.
+Use this checklist when selecting or testing concurrent session controls for an IAM/SSO application. Mark each item pass/fail/not applicable with justification.
 
-| Hạng mục | Câu hỏi xác minh |
+| Item | Verification Question |
 | --- | --- |
-| **Phạm vi quota** | Counter theo identity, account, tenant, app, device hay privilege tier? |
-| **Định nghĩa session** | RP session, IdP session, PAM session hay token grant nào được tính? |
-| **Limit và UX** | Max N bao nhiêu và vì sao, cách xử lý vượt ngưỡng nào? |
-| **Concurrency atomicity** | Hai login đồng thời qua nhiều nodes/regions có vượt N không? |
-| **Idempotency** | Retry sau timeout có sinh duplicate sessions không? |
-| **Timeout policy** | Idle, absolute, authentication freshness có tách biệt không? |
-| **Cookie/session security** | Secure/HttpOnly/SameSite, rotate ID, CSRF/XSS guard? |
-| **Token handling** | Refresh token families, access token TTL, revocation/introspection/binding? |
-| **SSO propagation** | IdP/RP/SAML/OIDC logout capability được kiểm chứng ở từng app? |
-| **Authorization runtime** | API có kiểm JML, role, resource, tenant, session state khi cần? |
-| **JML guard** | Joiner pre-start, Mover role removal, Leaver/revoke và rehire có đúng? |
-| **PAM/privileged** | JIT, direct SSH/cloud sessions, SoD và session monitoring? |
-| **Device trust** | Mất device có thể revoke/contain session theo identity được xác minh? |
-| **Workload policy** | Service identities có thiết kế riêng, không áp quota browser sai? |
-| **Recovery** | User mất device/MFA có đường self-service/helpdesk proofing an toàn? |
-| **Audit và privacy** | Có session ref/actor/correlation/version không lộ bí mật và có retention? |
-| **Revocation verification** | Chứng minh quyền đã bị Deny và ghi partial failures/latency? |
-| **Incident resilience** | Store/PDP/IdP timeout và network partition có fail-safe contract rõ? |
-| **Policy rollout** | Thay đổi N/role/tenant có migration, version và kiểm thử race? |
+| **Quota scope** | Are counters scoped by identity, account, tenant, app, device, or privilege tier? |
+| **Session definition** | Which of RP sessions, IdP sessions, PAM sessions, or token grants are counted? |
+| **Limit and UX** | What is max N and why, and how are limit breaches handled? |
+| **Concurrency atomicity** | Can simultaneous logins across nodes/regions exceed N? |
+| **Idempotency** | Do timeout retries generate duplicate sessions? |
+| **Timeout policy** | Are idle, absolute, and authentication freshness separated? |
+| **Cookie/session security** | `Secure`/`HttpOnly`/`SameSite`, ID rotation, CSRF/XSS guards? |
+| **Token handling** | Refresh token families, access token TTLs, revocation/introspection/binding? |
+| **SSO propagation** | Are IdP/RP/SAML/OIDC logout capabilities verified per app? |
+| **Authorization runtime** | Do APIs check JML, roles, resources, tenants, and session state as needed? |
+| **JML guards** | Are Joiner pre-start, Mover role removal, Leaver/revoke, and rehire handled accurately? |
+| **PAM/privileged** | JIT, direct SSH/cloud sessions, SoD, and session monitoring? |
+| **Device trust** | Can device loss revoke/contain sessions mapped to verified identities? |
+| **Workload policy** | Do service identities have separate designs rather than unsuitable browser quotas? |
+| **Recovery** | Do Users losing a device/MFA have safe self-service/helpdesk proofed recovery? |
+| **Audit and privacy** | Are session ref/actor/correlation/version captured without leaking secrets, with retention? |
+| **Revocation verification** | Are denials verified and partial failures/latencies logged? |
+| **Incident resilience** | Are fail-safe contracts clear on store/PDP/IdP timeouts and network partitions? |
+| **Policy rollout** | Do changes to N/roles/tenants include migration, versioning, and race tests? |
 
-### Ví dụ tiêu chí nghiệm thu
+### Example Acceptance Criteria
 
 ~~~text
 Policy: max 2 Finance interactive sessions per IAM identity in tenant B
 
-ACCEPT nếu:
+ACCEPT if:
   1) Two simultaneous logins at N-1 never create 3 usable sessions.
   2) New session at N follows configured reject/replace behavior.
   3) RP session and IdP session scopes are named correctly.
@@ -1503,14 +1503,14 @@ ACCEPT nếu:
   9) Workload access is assessed under a different approved policy.
 ~~~
 
-**Hoàn thành STEP 4 của nội dung không đồng nghĩa đã kiểm thử một sản phẩm IAM cụ thể**. Các tiêu chí trên chỉ hướng dẫn thiết kế và kiểm chứng khi triển khai.
+**Completing this lesson does not mean a specific IAM product has been tested.** These criteria serve only as design and verification guidance during implementation.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Concurrent session** nghĩa là **nhiều phiên còn khả năng sử dụng đồng thời** trong phạm vi chính sách rõ ràng; **browser tab, device, IdP session, RP session, access token và refresh token family là những thực thể khác nhau**.
-- Cần xác định **counter scope, max N, reject/replace policy, idle/absolute timeout, authentication freshness và privilege tier**. Không áp “một phiên cho tất cả” máy móc cho Human Users và workloads.
-- Trong ứng dụng nhiều nodes, **atomic admission, idempotency, session ID/generation, shared authoritative state và kiểm soát event stale** giúp tránh vượt giới hạn hoặc hồi sinh phiên đã revoke.
-- **IdP logout không bảo đảm mọi RP/SP/API đã logout**; OIDC/SAML logout, SCIM, OAuth token revocation, PAM session termination có **phạm vi và giới hạn riêng**. Cần xem **session/token còn được Resource Server chấp nhận không**.
-- **Joiner** không được mở quyền nghiệp vụ sớm; **Mover** phải xử lý role/claims cũ ở các phiên đang sống; **Leaver** phải chặn issuance mới và thu hồi các đường còn hiệu lực; **rehire, contractor và thiết bị mất** cần policy theo trạng thái/nguồn có thẩm quyền.
-- **Privileged/JIT sessions** cần bảo vệ mạnh, SoD, scope và thời hạn; **machine/service identities** cần giới hạn theo workload, audience, credential/trust, không coi mọi access token hay kết nối là browser session.
-- **Desired–observed–effective session access, kiểm thử đồng thời, readback, revocation latency, audit không chứa bí mật và báo cáo PARTIAL_FAILURE/UNKNOWN trung thực** là nền tảng giảm quyền truy cập tồn dư xuyên suốt vòng đời danh tính IAM.
+- **Concurrent sessions** refer to **multiple simultaneously usable sessions** within a clear policy scope; **browser tabs, devices, IdP sessions, RP sessions, access tokens, and refresh token families are distinct entities**.
+- Define **counter scopes, max N, reject/replace rules, idle/absolute timeouts, authentication freshness, and privilege tiers**. Never force "one session for all" mechanically across Human Users and workloads.
+- In multi-node apps, **atomic admission, idempotency, session IDs/generations, shared authoritative state, and stale-event guards** prevent breaching caps or resurrecting revoked sessions.
+- **IdP logout does not guarantee all RPs/SPs/APIs logged out**; OIDC/SAML logout, SCIM, OAuth token revocation, and PAM termination each carry **separate scopes and limits**. Verify whether **sessions/tokens remain accepted by Resource Servers**.
+- **Joiners** must not access business rights early; **Movers** must clear stale roles/claims across living sessions; **Leavers** must block new issuance and revoke live paths; **rehires, contractors, and lost devices** need policies anchored to authoritative state.
+- **Privileged/JIT sessions** demand strong protections, SoD, scoping, and lifetimes; **machine/service identities** need bounds by workload, audience, credentials/trust, never treating every access token or connection like a browser session.
+- **Desired–observed–effective session access, concurrency testing, readback, revocation latency, secret-free audits, and honest `PARTIAL_FAILURE`/`UNKNOWN` reporting** form the foundation for reducing residual access across the IAM identity lifecycle.

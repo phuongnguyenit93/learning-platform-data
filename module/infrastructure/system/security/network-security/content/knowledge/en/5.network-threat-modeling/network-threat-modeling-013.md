@@ -1,370 +1,370 @@
-# Giới hạn của threat model
+# Limitations of a Threat Model
 
-> **Chương:** Threat modeling mạng  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Phạm vi kiến thức:** Phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, Wi-Fi, hạ tầng cloud, phân tích lưu lượng, giám sát xâm nhập và kiến trúc mạng an toàn.
+> **Chapter:** Network Threat Modeling  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Knowledge scope:** Network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, Wi-Fi, cloud infrastructure, traffic analysis, intrusion monitoring, and secure network architecture.
 
-## 1. Threat model có thể và không thể làm gì?
+## 1. What Can and Cannot a Threat Model Do?
 
-**Threat modeling (mô hình hóa mối đe dọa)** là quá trình xác định tài sản cần bảo vệ, hệ thống và luồng dữ liệu, ranh giới tin cậy, tác nhân đe dọa, khả năng bị tấn công và biện pháp xử lý rủi ro. Sản phẩm thường là sơ đồ hệ thống, các kịch bản tấn công, danh sách giả định, đánh giá rủi ro và kế hoạch kiểm soát.
+**Threat modeling** is the process of identifying assets to protect, systems and data flows, trust boundaries, threat actors, attack feasibility, and risk treatments. Outputs typically include system diagrams, attack scenarios, assumption lists, risk assessments, and control plans.
 
-Threat model giúp đội bảo mật **đặt đúng câu hỏi, chọn đúng biện pháp và giải thích quyết định**. Nhưng nó chỉ phản ánh **phạm vi, dữ liệu, giả định và thời điểm thực hiện**. Một mô hình được lập kỹ lưỡng vẫn không thể chứng minh rằng hệ thống an toàn tuyệt đối, mọi nguy cơ đã được nhận diện, mọi kiểm soát hoạt động đúng hay tương lai sẽ giống hiện tại.
+A threat model helps security teams **ask the right questions, select appropriate controls, and justify decisions**. Yet it reflects only **the scope, data, assumptions, and point in time when it was created**. Even a thorough model cannot prove that a system is 100% secure, that every risk was discovered, that every control works properly, or that the future will mirror today.
 
-Ví dụ: một sơ đồ viết “Internet → WAF → Application → Database (private)”. Từ đó chưa thể kết luận database thực sự không có public endpoint, rằng quyền cloud IAM không cho phép truy cập trực tiếp, hay mọi gói tin đều đi qua WAF. Các kết luận này cần **bằng chứng về cấu hình và kiểm chứng vận hành**.
+Example: a diagram reads "Internet → WAF → Application → Database (private)." From that alone, you cannot conclude the database genuinely lacks a public endpoint, that cloud IAM denies direct access, or that all packets traverse the WAF. Those claims require **configuration evidence and operational verification**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích giới hạn về phạm vi, tính đầy đủ, độ chính xác và độ mới của threat model.
-2. Nêu điểm mù của các kỹ thuật DFD, STRIDE, attack tree và MITRE ATT&CK khi áp dụng vào mạng.
-3. Phân biệt giả định, bằng chứng, biện pháp được đề xuất, kiểm soát được xác minh và rủi ro tồn dư.
-4. Phân tích giới hạn của mạng phân đoạn, firewall, VPN, IDS/IPS, DNS, Wi-Fi và cloud dưới góc nhìn threat model.
-5. Thiết lập phương pháp kiểm chứng và cập nhật mô hình khi hệ thống hoặc mối đe dọa thay đổi.
+1. Explain limitations regarding scope, completeness, accuracy, and freshness of a threat model.
+2. Identify blind spots of DFD, STRIDE, attack trees, and MITRE ATT&CK when applied to networks.
+3. Distinguish assumptions, evidence, proposed controls, verified controls, and residual risk.
+4. Analyze limitations of segmentation, firewalls, VPNs, IDS/IPS, DNS, Wi-Fi, and cloud from a threat-modeling perspective.
+5. Establish verification workflows and model update triggers when systems or threats evolve.
 
-## 2. Bốn nhóm giới hạn chính
+## 2. Four Major Limitation Categories
 
-| Nhóm giới hạn | Câu hỏi phải đặt | Hệ quả nếu bỏ qua |
+| Limitation group | Questions to ask | Consequence if ignored |
 |---|---|---|
-| **Phạm vi** | Mô hình bao gồm hệ thống, môi trường, người dùng và bên thứ ba nào? | Các đường tấn công nằm ngoài sơ đồ bị hiểu nhầm là không tồn tại. |
-| **Thông tin và giả định** | Inventory, kiến trúc, quyền truy cập và dữ liệu đầu vào đáng tin đến mức nào? | Mô hình suy luận hợp lý từ tiền đề sai và đưa ra kết luận sai. |
-| **Phương pháp và con người** | Công cụ phân tích và chuyên môn của nhóm có phát hiện được những tình huống cần quan tâm? | Bỏ sót lỗ hổng liên lớp, chuỗi tấn công hoặc rủi ro quy trình. |
-| **Thời gian và kiểm chứng** | Mô hình còn khớp hệ thống thực? Biện pháp bảo vệ đã được xác minh? | Cấu hình drift, thay đổi cloud và kiểm soát lỗi khiến kết luận cũ không còn đúng. |
+| **Scope** | Which systems, environments, users, and third parties does the model include? | Attack paths outside the diagram are mistaken for non-existent. |
+| **Information and assumptions** | How trustworthy are inventories, architectures, access rights, and inputs? | The model reasons soundly from false premises and reaches wrong conclusions. |
+| **Methods and people** | Do the team's analytical tools and expertise uncover the scenarios that matter? | Cross-layer flaws, chained attacks, or process risks are missed. |
+| **Time and verification** | Does the model still match the live system? Have safeguards been verified? | Config drift, cloud edits, and broken controls invalidate old conclusions. |
 
-**Giới hạn của mô hình** không phải lý do để ngừng threat modeling. Điều quan trọng là công khai những gì chưa biết, theo dõi phần rủi ro còn lại và nối mỗi kết luận quan trọng với bằng chứng.
+**Model limitations** are not a reason to skip threat modeling. What matters is surfacing unknowns openly, tracking residual risk, and anchoring every key conclusion to evidence.
 
-## 3. Giới hạn về phạm vi: ngoài hình vẽ không có nghĩa là ngoài rủi ro
+## 3. Scope Limitations: Off the Diagram Does Not Mean Out of Risk
 
-Để phân tích có trọng tâm, nhóm phải chọn phạm vi: ví dụ mạng VPC chạy ứng dụng nội bộ và luồng truy cập qua VPN. Tuy nhiên, một kịch bản tấn công có thể bắt đầu ở thành phần không nằm trong sơ đồ rồi đi qua nhiều vùng tin cậy.
+To stay focused, teams pick a boundary—such as a VPC running internal apps and VPN access flows. Yet an attack scenario can start on an unmapped component and traverse multiple trust zones.
 
-Những phạm vi dễ bị bỏ quên:
+Commonly forgotten scope items:
 
-- **Thiết bị đầu cuối:** máy làm việc bị nhiễm mã độc, token SSO bị chiếm, EDR/MDM không hoạt động.
-- **Mạng văn phòng và Wi-Fi:** SSID khách, IoT, VLAN, cổng switch, điểm truy cập giả mạo, chuyển tiếp ngang giữa các máy.
-- **Đường quản trị:** bastion, SSH/RDP, quản trị hypervisor, console cloud, tài khoản khẩn cấp.
-- **Hạ tầng hỗ trợ:** DNS, DHCP, IdP, NTP, CA, giám sát, sao lưu, CI/CD và các dịch vụ nhà cung cấp.
-- **Đường đi ngoài mong đợi:** IPv6 song song IPv4, NAT, split tunneling, route dự phòng, API public khác với đường vào ứng dụng chính.
-- **Quy trình vận hành:** cấp quyền tạm, rule “mở trong lúc xử lý sự cố”, chuyển giao ca trực, khôi phục thảm họa.
+- **Endpoints:** malware-infected laptops, stolen SSO tokens, disabled EDR/MDM.
+- **Office networks and Wi-Fi:** guest SSIDs, IoT, VLANs, switch ports, rogue APs, host-to-host lateral hops.
+- **Management paths:** bastions, SSH/RDP, hypervisor admin, cloud consoles, break-glass accounts.
+- **Supporting infrastructure:** DNS, DHCP, IdP, NTP, CAs, monitoring, backups, CI/CD, and provider services.
+- **Unexpected paths:** IPv6 alongside IPv4, NAT, split tunneling, backup routes, public APIs separate from main ingress.
+- **Operational processes:** temporary grants, "opened during incident" rules, shift handoffs, disaster recovery.
 
-Một bản threat model cần chỉ rõ **in scope**, **out of scope**, phụ thuộc liên quan và **người chịu trách nhiệm** đối với khoảng trống. Phần chưa khảo sát phải được ghi là *chưa đánh giá*, không tự nhận là *rủi ro thấp*.
+A threat model must state **in scope**, **out of scope**, relevant dependencies, and **owners accountable** for gaps. Unexamined areas must be marked *not assessed*, never assumed *low risk*.
 
-| Thành phần | Phạm vi ghi nhận | Bước tiếp theo |
+| Component | Recorded scope | Next step |
 |---|---|---|
-| VPC ứng dụng, subnet DB, firewall | Trong phạm vi | Lập luồng dữ liệu và ma trận truy cập. |
-| Nhà cung cấp DNS, IdP | Phụ thuộc bên ngoài | Xem bảo đảm dịch vụ, fallback và đường phụ thuộc. |
-| Laptop nhà thầu | Chưa có dữ liệu về posture | Phối hợp đội endpoint/IAM để xác minh. |
-| Hệ thống sao lưu quản trị | Ngoài đợt phân tích này | Giao owner và lên lịch đánh giá riêng. |
+| App VPC, DB subnet, firewall | In scope | Map data flows and access matrix. |
+| DNS and IdP providers | External dependency | Check SLAs, fallbacks, and dependency paths. |
+| Contractor laptops | No posture data yet | Coordinate with endpoint/IAM teams to verify. |
+| Admin backup system | Out of scope for this cycle | Assign owner and schedule separate review. |
 
-## 4. Giới hạn của sơ đồ và mức trừu tượng
+## 4. Diagram and Abstraction Limitations
 
-### 4.1. DFD không phải bản đồ mạng đầy đủ
+### 4.1. A DFD Is Not a Full Network Map
 
-**Data Flow Diagram (DFD)** thể hiện thực thể, tiến trình, kho dữ liệu, luồng dữ liệu và ranh giới tin cậy (*trust boundary*). Nó đặc biệt có ích để đặt câu hỏi về thông tin nhạy cảm và hành vi tại điểm vượt ranh giới.
+A **Data Flow Diagram (DFD)** depicts external entities, processes, data stores, data flows, and *trust boundaries*. It excels at prompting questions about sensitive data and boundary crossings.
 
-Tuy vậy, một DFD thường không biểu diễn đủ:
+However, a DFD typically omits enough detail on:
 
-1. **Data plane và control plane:** đường truyền ứng dụng không đồng nhất với luồng quản trị router, firewall, hypervisor, cloud control plane.
-2. **Định tuyến thực tế:** NAT, policy route, ECMP, đường đi/về bất đối xứng, đường dự phòng, tunnel hoặc chồng nhiều lớp network overlay.
-3. **Quy tắc truy cập thực tế:** thứ tự rule, rule kế thừa, default allow, security group, NACL, host firewall và quyền theo danh tính.
-4. **IPv4/IPv6:** hai họ địa chỉ có thể dùng chính sách khác nhau; ICMPv6/Neighbor Discovery cần thiết để mạng hoạt động.
-5. **Hệ thống biến động:** pod/container có IP tạm, workload tự mở rộng, instance được tạo/hủy và gán quyền theo nhãn.
-6. **Lớp liên kết và phụ thuộc ngoài:** broadcast/multicast, Wi-Fi, ARP/NDP, DNS, BGP hoặc các dịch vụ ngoài hệ thống.
+1. **Data plane vs. control plane:** application transport paths differ from management flows for routers, firewalls, hypervisors, and cloud control planes.
+2. **Actual routing:** NAT, policy routing, ECMP, asymmetric send/return paths, backup links, tunnels, or stacked network overlays.
+3. **Effective access rules:** rule ordering, inherited rules, default allows, security groups, NACLs, host firewalls, and identity-based rights.
+4. **IPv4/IPv6:** the two address families can carry separate policies; ICMPv6/Neighbor Discovery is required for connectivity.
+5. **Ephemeral systems:** pods/containers with dynamic IPs, autoscaling workloads, instances spun up/down with label-based permissions.
+6. **Link layer and external dependencies:** broadcast/multicast, Wi-Fi, ARP/NDP, DNS, BGP, or external services.
 
-Do đó, ranh giới trong sơ đồ là **một giả thuyết kiến trúc**. Muốn khẳng định phân đoạn đang ngăn truy cập trái phép, phải đối chiếu **route, ACL, firewall rule, quyền IAM, luồng thực tế và kiểm thử kết nối**.
+Thus, boundaries on a diagram are **architectural hypotheses**. Confirming segmentation actually blocks unauthorized access requires inspecting **routes, ACLs, firewall rules, IAM rights, live flows, and connectivity tests**.
 
-### 4.2. Quá đơn giản và quá chi tiết đều có hại
+### 4.2. Over-Simplification and Over-Detail Both Hurt
 
-Nếu gộp toàn bộ “Backend” vào một hộp, người phân tích dễ bỏ qua quản trị, sao lưu và giao diện nội bộ. Nếu vẽ mọi IP/cổng trong một sơ đồ duy nhất, mô hình có thể trở nên khó đọc và nhanh lỗi thời.
+Collapsing an entire "Backend" into one box hides management, backups, and internal interfaces. Drawing every IP/port on a single chart makes the model unreadable and rapidly obsolete.
 
-Nên dùng nhiều mức nhìn: **bức tranh kiến trúc** → **luồng dữ liệu hoặc nghiệp vụ quan trọng** → **chi tiết đường tấn công tại thành phần rủi ro cao**. Tài liệu cần xác định rõ mỗi mức trả lời câu hỏi nào, điều gì vẫn phải tra trong cấu hình kỹ thuật.
+Use layered views: **architecture overview** → **key data or business flows** → **attack-path detail on high-risk components**. Documentation should clarify which questions each level answers and which facts still live in technical configurations.
 
-## 5. Giới hạn của phương pháp phân tích
+## 5. Analytical Method Limitations
 
-Các khung phân tích giúp giảm bỏ sót, nhưng **không tự bảo đảm độ bao phủ hoàn toàn**.
+Frameworks reduce omissions, yet **never guarantee 100% coverage**.
 
-| Phương pháp | Giá trị | Giới hạn |
+| Method | Value | Limitations |
 |---|---|---|
-| **STRIDE** | Câu hỏi theo nhóm: giả mạo, sửa đổi, chối bỏ, lộ thông tin, từ chối dịch vụ và nâng quyền | Không tự khám phá đủ mọi đường tấn công, phụ thuộc bên thứ ba hoặc tình huống vận hành. |
-| **Attack tree** | Phân rã một mục tiêu gây hại thành bước và điều kiện | Phụ thuộc mục tiêu, nhánh và giả định của người lập; nhánh chưa nghĩ tới bị bỏ sót. |
-| **MITRE ATT&CK** | Ngôn ngữ chung mô tả hành vi đối thủ, hỗ trợ xác định telemetry và kiểm soát | Không phải danh sách đầy đủ mọi kỹ thuật hay thước đo chứng minh phòng vệ đủ. |
-| **Ma trận risk 3×3/5×5** | Hỗ trợ thảo luận và so thứ tự xử lý | Điểm số thường chủ quan; không mặc nhiên là xác suất hay tổn thất đã định lượng. |
+| **STRIDE** | Prompts across spoofing, tampering, repudiation, info disclosure, DoS, and elevation | Does not automatically uncover every attack path, third-party dependency, or operational edge case. |
+| **Attack trees** | Breaks a harmful goal into steps and preconditions | Bounded by the author's chosen goals, branches, and assumptions; unimagined branches are missed. |
+| **MITRE ATT&CK** | Shared language for adversary behaviors, aiding telemetry and control mapping | Not an exhaustive list of all techniques or proof that defenses suffice. |
+| **3×3 / 5×5 risk matrices** | Supports discussion and relative prioritization | Scores are often subjective; not measured statistical probabilities or quantified loss. |
 
-Ví dụ STRIDE trên VPN giúp nhận diện **Spoofing** khi tài khoản bị chiếm và **Elevation of Privilege** khi user đi tới subnet quản trị. Nhưng phân loại này **không tự chỉ ra** việc người dùng có thể bị lừa xác thực, quy trình cấp quyền khẩn cấp có ngoại lệ hay thiết bị đã được xác thực nhưng không còn đáng tin.
+For instance, applying STRIDE to a VPN surfaces **Spoofing** on stolen credentials and **Elevation of Privilege** when users reach management subnets. Yet the taxonomy **does not automatically reveal** social engineering of MFA prompts, emergency privilege exceptions, or an authenticated device that has become untrustworthy.
 
-**Thiên lệch đội ngũ** cũng tạo điểm mù. Chuyên gia mạng có thể chú ý route và firewall, nhóm ứng dụng chú ý API, đội IAM chú ý đặc quyền, SOC chú ý log, trong khi vận hành hiểu rõ các exception. Đánh giá chéo các luồng trọng yếu giúp phát hiện các phụ thuộc mà một nhóm chuyên môn khó nhìn thấy.
+**Team bias** also creates blind spots. Network engineers focus on routes and firewalls, app teams on APIs, IAM teams on privileges, SOC on logs, while ops knows the exceptions. Cross-functional reviews of critical flows uncover cross-layer dependencies hard for one specialty to spot.
 
-## 6. Giới hạn từ dữ liệu đầu vào và các giả định
+## 6. Input Data and Assumption Limitations
 
-Các giả định sau cần được kiểm chứng trước khi dùng để đóng rủi ro:
+Verify these assumptions before using them to close risks:
 
-- “Mọi truy cập vào ứng dụng đều qua VPN.”
-- “Tất cả máy chủ đều gửi log đầy đủ về SIEM.”
-- “Database chỉ có private IP nên Internet chắc chắn không thể tới.”
-- “Firewall đang áp dụng đúng rule trong tài liệu thiết kế.”
-- “Chỉ admin có quyền truy cập cổng quản trị.”
-- “Bảo vệ DNS áp dụng cho mọi thiết bị và mọi hình thức truy vấn.”
+- "All app access goes through VPN."
+- "All servers ship complete logs to SIEM."
+- "The database only has a private IP, so the Internet definitely cannot reach it."
+- "The firewall enforces the exact rules in design docs."
+- "Only admins can reach management ports."
+- "DNS protection covers every device and every query method."
 
-### Sổ giả định và bằng chứng
+### Assumption and Evidence Register
 
-| ID | Giả định | Nếu sai | Bằng chứng cần kiểm tra | Trạng thái |
+| ID | Assumption | If false | Evidence to check | Status |
 |---|---|---|---|---|
-| A-01 | DB không công khai | Có đường trực tiếp bỏ qua ứng dụng | Public endpoint, route table, SG/NACL, phép thử reachability | Chưa xác minh |
-| A-02 | Quản trị chỉ qua VPN + MFA | Có đường quản trị khác hoặc tài khoản không MFA | VPN policy, IdP, bastion, IAM, log access | Chưa xác minh |
-| A-03 | IDS quan sát đủ các luồng trọng yếu | Tấn công đi qua vùng không có sensor | Bản đồ sensor, traffic mirror/tap, kiểm thử cảnh báo | Chưa xác minh |
-| A-04 | Phân đoạn áp dụng cả IPv6 | IPv6 là đường truy cập ngoài chính sách | Cấu hình dual-stack và phép thử cho từng zone | Chưa xác minh |
+| A-01 | DB is non-public | Direct path bypasses application | Public endpoints, route tables, SGs/NACLs, reachability test | Unverified |
+| A-02 | Admin only via VPN + MFA | Alternate admin path or non-MFA account exists | VPN policy, IdP, bastion, IAM, access logs | Unverified |
+| A-03 | IDS sees all critical flows | Attacks traverse unmonitored zones | Sensor map, traffic mirror/tap, alert tests | Unverified |
+| A-04 | Segmentation covers IPv6 | IPv6 provides unpoliced access path | Dual-stack configs and per-zone tests | Unverified |
 
-Ghi **mức tin cậy**, **nguồn chứng cứ**, **ngày xác minh** và **owner** cho từng giả định rủi ro cao. Đánh giá dựa trên tài liệu cũ cần được phân biệt với bằng chứng lấy từ cấu hình đang chạy.
+Record **confidence level**, **evidence source**, **verification date**, and **owner** for every high-risk assumption. Distinguish assessments built on old docs from evidence pulled from live configurations.
 
-## 7. Giới hạn thời gian: mô hình có thể lỗi thời sau một lần thay đổi
+## 7. Time Limitations: A Model Can Age After One Change
 
-Threat model là ảnh chụp hệ thống tại một thời điểm. Trong thực tế, firewall được mở cổng tạm, route mới xuất hiện, quyền cloud IAM được thêm, nhà thầu có quyền VPN, hệ thống đổi DNS, ứng dụng triển khai thêm API hoặc mạng chuyển sang dual-stack.
+A threat model is a snapshot at a moment in time. In practice, temporary firewall ports open, new routes appear, cloud IAM grants expand, contractors receive VPN access, DNS changes, apps deploy new APIs, or networks enable dual-stack.
 
 ~~~mermaid
 flowchart TD
-    A[Ngày 1: Mô hình và chính sách được duyệt] --> B[Ngày 10: Thêm subnet vận hành]
-    B --> C[Ngày 11: Mở rule tạm để xử lý sự cố]
-    C --> D[Ngày 30: Rule chưa thu hồi]
-    D --> E[Mô hình vẫn mô tả truy cập tối thiểu]
-    E --> F[Nhận thức rủi ro lệch với hệ thống thật]
+    A[Day 1: Model and policies approved] --> B[Day 10: Ops subnet added]
+    B --> C[Day 11: Temp rule opened for incident]
+    C --> D[Day 30: Rule never revoked]
+    D --> E[Model still depicts minimal access]
+    E --> F[Risk perception diverges from live system]
 ~~~
 
-Đặt **sự kiện kích hoạt cập nhật** khi:
+Establish **update triggers** whenever:
 
-- Thêm luồng dữ liệu, đối tác, dịch vụ Internet-facing, API hoặc kênh quản trị.
-- Đổi subnet, firewall, router, VPN, DNS, Wi-Fi, mô hình truy cập từ xa hoặc cloud network policy.
-- Đổi danh tính, MFA, nhóm quyền, thiết bị đầu cuối được phép, service account.
-- Bật IPv6, tạo môi trường Kubernetes, chuyển cloud region hoặc thêm mạng hybrid.
-- Xuất hiện sự cố, lỗ hổng có ảnh hưởng thực tế, hành vi đối thủ mới hoặc phát hiện rule sai.
+- Adding data flows, partners, Internet-facing services, APIs, or admin channels.
+- Changing subnets, firewalls, routers, VPNs, DNS, Wi-Fi, remote access models, or cloud network policies.
+- Changing identities, MFA, permission groups, allowed endpoints, or service accounts.
+- Enabling IPv6, adding Kubernetes environments, shifting cloud regions, or adding hybrid links.
+- Experiencing incidents, impactful vulnerabilities, new adversary behaviors, or discovered rule errors.
 
-Rà soát định kỳ theo mức quan trọng cũng cần thiết, nhưng **lịch định kỳ không thay thế đánh giá ngay khi thay đổi lớn**. Chủ hệ thống phải biết ai khởi tạo rà soát và cách tìm sự khác biệt giữa sơ đồ với cấu hình thật.
+Periodic reviews scaled to criticality also help, yet **scheduled reviews do not replace immediate reassessment upon major changes**. System owners must know who triggers reviews and how to spot gaps between diagrams and live configurations.
 
-## 8. Chấm điểm rủi ro có giới hạn
+## 8. Limitations of Risk Scoring
 
-Khả năng xảy ra và tác động kinh doanh thường được xếp theo các mức “thấp/trung bình/cao” hoặc điểm 1–5. Một kết quả 4 × 5 = 20 trên ma trận 5×5 là **thứ bậc ưu tiên theo quy ước**, không tự có nghĩa xác suất khoa học hay giá trị thiệt hại tiền tệ.
+Likelihood and business impact are commonly rated "low/medium/high" or 1–5. A result of 4 × 5 = 20 on a 5×5 matrix is a **conventional priority rank**, not scientific probability or monetary loss.
 
-Các nguồn bất định:
+Sources of uncertainty:
 
-- Không biết chắc mục tiêu, năng lực và nguồn lực của đối thủ.
-- Thiếu thông tin về khả năng tiếp cận/khai thác lỗ hổng trên hệ thống cụ thể.
-- Tác động phụ thuộc dữ liệu, thời điểm, khôi phục, khách hàng và nghĩa vụ pháp lý.
-- Tấn công có thể kết hợp nhiều điểm yếu; rủi ro giữa IAM, mạng và log không độc lập.
-- Dữ liệu lịch sử sự cố có thể thiếu hoặc mang thiên lệch báo cáo.
+- Adversary goals, capabilities, and resources are uncertain.
+- Reachability/exploitability data on the exact target system may be incomplete.
+- Impact shifts with data, timing, recovery speed, customers, and legal duties.
+- Attacks chain multiple flaws; risks across IAM, network, and logs are not independent.
+- Historical incident records may be incomplete or suffer reporting bias.
 
-**CVSS** hỗ trợ biểu đạt mức nghiêm trọng kỹ thuật của lỗ hổng theo phương pháp chuẩn hóa, nhưng **không trực tiếp là xác suất bị tấn công** của tổ chức hay mức thiệt hại kinh doanh của hệ thống.
+**CVSS** expresses standardized technical severity of a vulnerability, yet **is not directly an organization's probability of attack** or a system's business loss.
 
-Thay vì chỉ ghi “Cao”, nên mô tả **kịch bản**, **đường tấn công**, **tài sản**, **hậu quả**, **điểm ưu tiên minh họa**, **mức tin cậy**, **chứng cứ**, **kiểm soát**, **rủi ro tồn dư** và **owner**.
+Rather than writing only "High," capture **scenario**, **attack path**, **asset**, **consequence**, **illustrative priority score**, **confidence**, **evidence**, **controls**, **residual risk**, and **owner**.
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative example |
 |---|---|
-| Kịch bản | Tài khoản VPN của nhà thầu bị chiếm, truy cập trái phép subnet quản trị. |
-| Đường đi | Thiết bị nhà thầu → VPN gateway → ACL → cổng quản trị. |
-| Tác động | Thay đổi cấu hình firewall, dừng dịch vụ hoặc truy cập thông tin nhạy cảm. |
-| Khả năng/tác động | Giả định 3/5 và 5/5, chỉ dùng để ưu tiên tương đối. |
-| Độ tin cậy | Thấp: chưa kiểm chứng rule và mức bảo vệ MFA của tài khoản nhà thầu. |
-| Bằng chứng cần có | ACL hiệu lực, role mapping, access log, thử kết nối bằng user giới hạn. |
-| Biện pháp | Phân đoạn quản trị, MFA chống phishing, quyền tối thiểu, EDR và giám sát. |
-| Rủi ro tồn dư | Thiết bị/tài khoản hợp lệ vẫn có thể bị xâm nhập hoặc lạm dụng. |
+| Scenario | Contractor VPN account compromised, unauthorized access to management subnet. |
+| Path | Contractor device → VPN gateway → ACL → management port. |
+| Impact | Firewall config modification, service outage, or sensitive data access. |
+| Likelihood/impact | Assumed 3/5 and 5/5, used solely for relative prioritization. |
+| Confidence | Low: rules and MFA protection on contractor accounts not yet verified. |
+| Required evidence | Effective ACLs, role mappings, access logs, test connection with limited user. |
+| Controls | Management segmentation, phishing-resistant MFA, least privilege, EDR, monitoring. |
+| Residual risk | Valid devices/accounts can still be compromised or abused. |
 
-Không nên hạ mức rủi ro chỉ vì một control xuất hiện trong tài liệu; cần bằng chứng triển khai và kết quả kiểm chứng tương ứng.
+Never downgrade risk merely because a control appears in documentation; require implementation evidence and matching verification results.
 
-## 9. “Có kiểm soát” trên sơ đồ khác với “kiểm soát hiệu quả”
+## 9. "Control Present on Diagram" Differs from "Effective Control"
 
-| Kiểm soát | Điều threat model dễ bỏ qua | Cách xác minh |
+| Control | What threat models easily miss | How to verify |
 |---|---|---|
-| **Phân đoạn mạng** | Route ngoại lệ, policy quá rộng, đường IPv6 hay quyền IAM bypass | Ma trận source/zone → destination → port/protocol; route, flow log và kiểm thử deny/allow. |
-| **Firewall / security group** | Thứ tự rule, default allow, exception lâu ngày, host firewall và kết nối chiều về | Cấu hình hiệu lực, lịch sử thay đổi, kiểm thử theo các đường truy cập. |
-| **VPN và xác thực** | VPN chỉ bảo vệ đường kết nối; endpoint đã xác thực vẫn có thể bị chiếm hoặc lạm dụng | MFA, device posture, quyền theo vai trò, log phiên, đường admin phụ. |
-| **IDS/IPS/NDR** | Luồng mã hóa, vị trí sensor sai, giới hạn hiệu năng, false positive/negative | Telemetry coverage và diễn tập kiểm chứng cảnh báo đầu cuối. |
-| **DNS protection** | Resolver thay thế, DoH/DoT đi ngoài chính sách, DNS cấu hình sai | Egress policy, resolver log, hành vi truy vấn ở client. |
-| **Wi-Fi** | Rogue AP, client isolation sai, VLAN không khớp, thiết bị IoT yếu | Cấu hình WPA-Enterprise/802.1X nếu áp dụng, VLAN và kiểm thử truy cập. |
-| **Cloud network** | Public endpoint, NACL/SG, service mesh, route/IAM thay đổi | Inventory từ API, policy-as-code, phát hiện drift và kiểm thử. |
-| **SIEM/SOC** | Không thu đủ nguồn log, mất event, cảnh báo không có người xử lý | Đối chiếu asset với telemetry, tạo sự kiện thử có kiểm soát, kiểm tra phản ứng. |
+| **Network segmentation** | Exception routes, overly broad policies, IPv6 paths, IAM bypasses | Matrix of source/zone → destination → port/protocol; routes, flow logs, deny/allow tests. |
+| **Firewalls / security groups** | Rule order, default allows, stale exceptions, host firewalls, return flows | Effective configs, change history, path connectivity tests. |
+| **VPN and authentication** | VPN protects only transit; authenticated endpoints can still be compromised or abused | MFA, device posture, role permissions, session logs, secondary admin paths. |
+| **IDS/IPS/NDR** | Encrypted flows, wrong sensor placement, throughput caps, false positives/negatives | Telemetry coverage and end-to-end alert verification drills. |
+| **DNS protection** | Alternate resolvers, off-policy DoH/DoT, DNS misconfiguration | Egress policies, resolver logs, client query behavior. |
+| **Wi-Fi** | Rogue APs, broken client isolation, VLAN mismatches, weak IoT devices | WPA-Enterprise/802.1X config if used, VLANs, access tests. |
+| **Cloud network** | Public endpoints, NACLs/SGs, service mesh, route/IAM changes | API inventories, policy-as-code, drift detection, testing. |
+| **SIEM/SOC** | Incomplete log sources, dropped events, unworked alerts | Reconcile assets with telemetry, inject controlled test events, verify response. |
 
-Một kiểm soát còn có thể làm gián đoạn mạng nếu áp dụng sai: chặn toàn bộ ICMP có thể gây vấn đề Path MTU Discovery; với IPv6, chặn ICMPv6 Neighbor Discovery hợp lệ có thể làm mất kết nối. Threat model phải xét **cả truy cập quá rộng lẫn cản trở lưu lượng điều khiển thiết yếu**.
+A control can also break networking if misapplied: blocking all ICMP breaks Path MTU Discovery; on IPv6, blocking legitimate ICMPv6 Neighbor Discovery breaks connectivity. Threat models must weigh **both overly broad access and blocking essential control traffic**.
 
-## 10. Giới hạn trước các đường tấn công kết hợp và đe dọa mới
+## 10. Limitations Against Chained Attacks and Novel Threats
 
-Đối thủ có thể nối các bước tưởng như độc lập:
+Adversaries can chain seemingly independent steps:
 
 ~~~text
-Lừa lấy thông tin đăng nhập
-  → lợi dụng ngoại lệ MFA hoặc thiết bị đã được tin cậy
-  → kết nối VPN bằng danh tính hợp lệ
-  → đi tới subnet bị cấp quyền quá rộng
-  → lợi dụng tài khoản quản trị hoặc API cloud
-  → lấy dữ liệu, làm gián đoạn hệ thống hoặc tắt giám sát
+Phish login credentials
+  → exploit MFA exception or already-trusted device
+  → connect to VPN with valid identity
+  → traverse overly permissive subnet
+  → abuse admin account or cloud API
+  → exfiltrate data, disrupt systems, or disable monitoring
 ~~~
 
-Nếu chỉ mô hình hóa **VPN**, có thể bỏ lỡ quyền cloud. Nếu chỉ xem **firewall**, có thể bỏ lỡ trạng thái danh tính. Nếu chỉ xem **ứng dụng**, có thể không tính kênh sao lưu và quản trị. Kết quả đúng tại một thành phần có thể **không đúng cho đường tấn công xuyên nhiều thành phần**.
+Modeling only **VPN** misses cloud permissions. Checking only **firewalls** misses identity state. Reviewing only the **application** overlooks backups and management channels. A conclusion true at one component can **fail across a multi-component attack path**.
 
-Threat model cũng không đoán chắc được lỗ hổng chưa công bố, biến thể khai thác mới, lỗi firmware, sự cố nhà cung cấp, thất bại nhiều dịch vụ cùng lúc hoặc hành vi sai sót trong vận hành. Các danh mục kỹ thuật không bao phủ chắc chắn mọi nguy cơ tương lai. Cần **phòng vệ nhiều lớp, khả năng phát hiện, ứng cứu và khôi phục** khi một giả định quan trọng bị phá vỡ.
+Nor can threat models reliably predict zero-day vulnerabilities, novel exploit variants, firmware bugs, vendor outages, simultaneous multi-service failures, or operator errors. Technical checklists cannot cover every future risk. Pair them with **defense in depth, detection, incident response, and recovery** when key assumptions break.
 
-## 11. Ví dụ: quản trị hạ tầng cloud từ văn phòng và máy từ xa
+## 11. Example: Managing Cloud Infrastructure from Office and Remote Machines
 
-Giả sử tổ chức có ứng dụng quản trị mạng trên cloud, nhân viên truy cập qua SSO/VPN, cơ sở dữ liệu nằm trong subnet riêng, DNS có nhà cung cấp ngoài và SOC nhận log. Đây chỉ là một **mô hình giả định phục vụ học tập**.
+Suppose an organization runs a cloud network-management app; employees connect via SSO/VPN, the database sits in a private subnet, DNS uses an external provider, and the SOC ingests logs. This is purely a **hypothetical learning model**.
 
 ~~~mermaid
 flowchart LR
-    H[Nhân viên và thiết bị] --> W[Wi-Fi / LAN]
+    H[Employees and devices] --> W[Wi-Fi / LAN]
     H --> I[Internet]
     W --> V[VPN / Identity]
     I --> V
     V --> F[Firewall / Cloud routes]
-    F --> A[Ứng dụng quản trị]
+    F --> A[Management application]
     A --> D[(Database)]
     A --> N[DNS / external services]
     A -. Audit logs .-> S[SOC / SIEM]
     F -. Network logs .-> S
 ~~~
 
-Sơ đồ thể hiện các trust boundary chính: **endpoint → mạng truy cập → vùng đã xác thực → cloud → dữ liệu**, kèm phụ thuộc DNS và SOC. Nhưng nó **chưa mô tả** kênh quản trị trực tiếp cloud, quyền service account, public endpoint hoặc cách truy cập subnet bằng IPv6.
+The diagram highlights major trust boundaries: **endpoint → access network → authenticated zone → cloud → data**, plus DNS and SOC dependencies. However, it **omits** direct cloud management channels, service account permissions, public endpoints, and IPv6 subnet paths.
 
-### Danh sách khoảng trống cần chuyển thành việc cụ thể
+### Gap List to Convert into Concrete Work
 
-| Điểm mù | Nguy cơ | Bằng chứng hoặc hành động |
+| Blind spot | Risk | Evidence or action |
 |---|---|---|
-| Chỉ vẽ VPN, quên public cloud management endpoint | Vượt qua VPN gateway | Kiểm kê endpoint, route và SG/NACL; thử reachability từ ngoài theo ủy quyền. |
-| Không đưa IAM/SSO vào mô hình | Danh tính quá quyền có thể bỏ qua giới hạn mạng | So role, nhóm quyền, chính sách truy cập và log cấp quyền. |
-| Coi SIEM “đã thu đủ log” | Không thấy đường bypass hoặc phản ứng chậm | Đối chiếu nguồn dữ liệu với inventory, phát sự kiện thử và kiểm tra cảnh báo. |
-| Chỉ đánh giá IPv4 | IPv6 có chính sách khác, tạo đường bất ngờ | Kiểm tra dual-stack và các luồng IPv6 hợp lệ/bị cấm. |
-| Không xem Wi-Fi khách và IoT | Có khả năng di chuyển ngang từ phân đoạn không tin cậy | So VLAN, isolation và kết quả kiểm thử theo SSID/role. |
-| Bỏ quên rule tạm lúc xử lý sự cố | Quyền mở rộng tồn tại không có ngày hết hạn | Rà soát change log, cơ chế expiration và owner của exception. |
-| Không tính DNS và kết nối ra ngoài | Bypass kiểm soát, rò dữ liệu hoặc lệ thuộc dịch vụ ngoài | So resolver policy, egress, DNS logs và phương án khi DNS lỗi. |
+| Drew VPN only, forgot public cloud management endpoints | Bypass VPN gateway | Inventory endpoints, routes, SGs/NACLs; authorized external reachability checks. |
+| Omitted IAM/SSO from model | Over-privileged identities bypass network limits | Audit roles, permission groups, access policies, and grant logs. |
+| Assumed SIEM "collects all logs" | Misses bypass paths or delays response | Reconcile data sources against inventory, emit test events, verify alerts. |
+| Checked only IPv4 | IPv6 has different policy, creating surprise paths | Inspect dual-stack and allowed/blocked IPv6 flows. |
+| Ignored guest Wi-Fi and IoT | Lateral movement risk from untrusted segments | Verify VLANs, isolation, and test outcomes per SSID/role. |
+| Forgot temporary incident rules | Expanded permissions linger with no expiry | Audit change logs, expiry rules, and exception owners. |
+| Ignored DNS and outbound links | Control bypass, data leaks, or external service failure | Inspect resolver policies, egress, DNS logs, and DNS failure plans. |
 
-Không nhất thiết mở rộng một threat model thành toàn bộ hệ sinh thái. Mỗi khoảng trống phải có **quyết định có chủ sở hữu**: điều tra ngay, chuyển sang mô hình liên quan, xác minh bằng kiểm thử hoặc chấp nhận rủi ro có căn cứ.
+A single threat model need not expand into the entire ecosystem. Each gap requires an **owner-backed decision**: investigate immediately, hand off to a related model, verify by testing, or formally accept risk with justification.
 
-## 12. Minh họa cách đánh giá rủi ro tồn dư
+## 12. Illustrating Residual Risk Assessment
 
-Một đội triển khai VPN, yêu cầu MFA và chặn subnet quản trị khỏi nhóm nhân viên thông thường. Họ muốn đổi rủi ro “Tài khoản VPN bị lạm dụng để chiếm thiết bị mạng” từ **cao** thành **thấp**.
+A team deploys VPN, enforces MFA, and blocks management subnets from regular employees. They want to downgrade the risk "VPN account abused to compromise network gear" from **high** to **low**.
 
-Trước khi đổi mức, cần trả lời:
+Before changing the rating, answer:
 
-1. **Control đã triển khai chưa?** Cấu hình thực tế có đúng thiết kế, áp dụng cả nhóm nhà thầu và tài khoản khẩn cấp?
-2. **Có đường phụ không?** Bằng cloud console, bastion, public IP hoặc IPv6 có thể bỏ qua gateway?
-3. **Control có đáp ứng kịch bản?** MFA có chống phishing, thiết bị có được quản lý, user có quyền tối thiểu?
-4. **Có bằng chứng vận hành?** Reachability test và log cho thấy luồng không được phép bị chặn, sự kiện bất thường có alert?
-5. **Control hỏng thì sao?** Có phân đoạn bổ sung, giám sát hoạt động admin, backup và kế hoạch khôi phục?
+1. **Are controls deployed?** Does live config match design, including contractor groups and emergency accounts?
+2. **Are there alternate paths?** Can cloud consoles, bastions, public IPs, or IPv6 bypass the gateway?
+3. **Do controls fit the scenario?** Is MFA phishing-resistant, are devices managed, and do users hold least privilege?
+4. **Is there operational evidence?** Do reachability tests and logs show denied unauthorized flows and alerts on anomalies?
+5. **What if controls fail?** Do extra segmentation, admin activity monitoring, backups, and recovery plans exist?
 
-Một kết luận có cơ sở có thể là: “Bề mặt truy cập đã giảm; rủi ro tồn dư tạm đánh giá **trung bình**, mức tin cậy **chưa cao**, chờ kiểm thử quyền nhà thầu và xác minh log.” Cách ghi này phản ánh phần đã biết và việc phải làm.
+A well-founded conclusion reads: "Access surface reduced; residual risk provisionally rated **medium** with **moderate-low confidence**, pending contractor privilege tests and log verification." This wording distinguishes known facts from remaining work.
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| **Identified** | Đã mô tả đe dọa và hậu quả | Có kịch bản tài khoản VPN bị chiếm. |
-| **Mitigated** | Có kiểm soát và bằng chứng giảm nguy cơ | ACL giới hạn quyền, MFA hiệu lực, bài kiểm thử truy cập đạt. |
-| **Residual risk** | Phần nguy cơ còn lại sau kiểm soát | Tài khoản hợp lệ vẫn có thể bị chiếm hoặc lạm dụng. |
-| **Not assessed** | Chưa đủ phạm vi/dữ liệu để đánh giá | Chưa xem đường quản trị ngoài VPN. |
+| **Identified** | Threat and impact described | Scenario of hijacked VPN account documented. |
+| **Mitigated** | Controls and evidence reduce risk | ACLs narrow access, MFA enforced, access tests pass. |
+| **Residual risk** | Risk remaining after controls | Valid accounts can still be compromised or abused. |
+| **Not assessed** | Insufficient scope/data to evaluate | Non-VPN management paths not yet reviewed. |
 
-**Not assessed không thể bị đổi thành low risk** nếu chưa có phân tích hoặc cơ sở chấp nhận rủi ro.
+**Not assessed cannot become low risk** without analysis or formal risk acceptance.
 
-## 13. Giảm giới hạn bằng quy trình xác minh liên tục
+## 13. Reducing Limitations Through Continuous Verification
 
-Threat modeling thuộc nhóm hoạt động **phân tích và ra quyết định**; kiểm thử, kiểm toán, capture, telemetry và vận hành là **bằng chứng thực nghiệm**. Nên kết hợp theo chu trình:
+Threat modeling belongs to **analysis and decision-making**; testing, audits, captures, telemetry, and operations provide **empirical evidence**. Combine them in a loop:
 
 ~~~mermaid
 flowchart LR
-    A[Inventory và bối cảnh] --> B[Luồng và trust boundary]
-    B --> C[Đe dọa, giả định, ưu tiên]
-    C --> D[Thiết kế kiểm soát]
-    D --> E[Triển khai]
-    E --> F[Kiểm thử và quan sát]
-    F --> G[Drift và rủi ro tồn dư]
+    A[Inventory and context] --> B[Flows and trust boundaries]
+    B --> C[Threats, assumptions, priority]
+    C --> D[Control design]
+    D --> E[Deployment]
+    E --> F[Testing and observation]
+    F --> G[Drift and residual risk]
     G --> B
 ~~~
 
-### Các lớp kiểm chứng nên sử dụng
+### Verification Layers to Use
 
-- **Cấu hình:** so sơ đồ với network inventory, route, firewall rule, security group/NACL, VPN, DNS, quyền cloud IAM và host firewall.
-- **Khả năng kết nối:** kiểm thử theo ma trận *source → destination → protocol/port → IPv4/IPv6 → expected allow/deny*, trên đúng zone và danh tính được cấp quyền.
-- **Giám sát:** xác minh sensor có nhìn thấy lưu lượng, alert có được phát hiện và người phụ trách có thể điều tra từ log.
-- **Kịch bản khôi phục:** kiểm tra backup/restore, phụ thuộc DNS/IdP, quyền khẩn cấp và xử lý khi VPN hay firewall lỗi.
-- **Vận hành:** gắn ticket và sự kiện thay đổi cấu hình với mục trong threat model; phát hiện và xử lý drift.
+- **Configuration:** reconcile diagrams against network inventories, routes, firewall rules, security groups/NACLs, VPN, DNS, cloud IAM permissions, and host firewalls.
+- **Reachability:** test a matrix of *source → destination → protocol/port → IPv4/IPv6 → expected allow/deny* from authorized zones and identities.
+- **Monitoring:** confirm sensors see traffic, alerts fire, and responders can investigate from logs.
+- **Recovery scenarios:** test backups/restores, DNS/IdP dependencies, break-glass rights, and behavior when VPN or firewalls fail.
+- **Operations:** link tickets and config-change events to threat model items; detect and resolve drift.
 
-Kiểm thử xâm nhập, diễn tập tabletop hoặc mô phỏng hành vi tấn công có kiểm soát có thể cung cấp bằng chứng cho những kịch bản ưu tiên, trong phạm vi được phép. **Một lần kiểm thử đạt không chứng minh hệ thống an toàn cho mọi đường tấn công và mọi thời điểm**.
+Penetration testing, tabletop exercises, or controlled adversary emulation can supply evidence for priority scenarios within authorized scope. **One passing test does not prove a system is safe against every attack path at every moment**.
 
-### Bản ghi đánh giá có thể kiểm toán
+### Auditable Assessment Record
 
 ~~~yaml
-# Minh họa hồ sơ threat model; không phải cấu hình thiết bị
+# Illustrative threat model record; not device configuration
 id: NET-TM-013-01
-asset: "Hệ thống quản trị hạ tầng mạng"
+asset: "Network infrastructure management system"
 trust_boundary: "VPN access -> Cloud management subnet"
-threat: "Tài khoản hợp lệ bị chiếm và đi ngang ngoài quyền"
-assumption: "Quyền quản trị được giới hạn theo danh tính và thiết bị"
+threat: "Valid account compromised and moving laterally beyond privileges"
+assumption: "Administrative privileges are restricted by identity and device"
 assumption_status: "needs_evidence"
 candidate_controls:
-  - "MFA và kiểm soát posture thiết bị"
-  - "Firewall giới hạn quyền tới subnet quản trị"
-  - "Ghi log và phát hiện truy cập bất thường"
+  - "MFA and device posture checks"
+  - "Firewall restricting access to management subnet"
+  - "Logging and anomalous access detection"
 validation:
-  - "Đối chiếu role và rule hiệu lực"
-  - "Kiểm thử reachability với user quyền thấp"
-  - "Kiểm tra log và alert"
+  - "Reconcile roles and effective rules"
+  - "Reachability tests with low-privilege user"
+  - "Verify logs and alerts"
 confidence: "medium"
 residual_risk: "pending_validation"
 owner: "Network Security + IAM"
-review_trigger: "Thay đổi VPN, IAM, route hoặc firewall"
+review_trigger: "Changes to VPN, IAM, routes, or firewall"
 ~~~
 
-Khi thay đổi mức rủi ro, cần thể hiện **bằng chứng mới**, **ngày cập nhật** và **người ra quyết định**. Các nhãn như *needs_evidence* và *pending_validation* giúp ngăn hiểu nhầm “đề xuất” là “đã xác minh”.
+When changing risk levels, capture **new evidence**, **update date**, and **decision maker**. Labels like *needs_evidence* and *pending_validation* stop "proposed" from being mistaken for "verified."
 
-### Phân công trách nhiệm
+### Accountability Split
 
-- **Chủ hệ thống:** xác định tài sản, tác động nghiệp vụ và phê duyệt ưu tiên/rủi ro tồn dư theo quy trình.
-- **Chủ kiểm soát:** triển khai, duy trì và cung cấp chứng cứ control hoạt động.
-- **Nhóm an ninh và kiến trúc:** dẫn dắt phân tích, chất vấn giả định, xem đường đi liên lớp.
-- **SOC và vận hành:** giám sát, ghi nhận thay đổi, phát hiện ngoại lệ và báo sự cố cần cập nhật mô hình.
+- **System owner:** identifies assets, business impact, and approves priorities/residual risk per process.
+- **Control owner:** implements, maintains, and supplies evidence that controls operate.
+- **Security and architecture team:** leads analysis, challenges assumptions, inspects cross-layer paths.
+- **SOC and operations:** monitors, records changes, spots exceptions, and flags incidents requiring model updates.
 
-## 14. Ngộ nhận phổ biến
+## 14. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Đã chạy đủ STRIDE là đủ mọi nguy cơ.” | Phương pháp định hướng câu hỏi, không đóng kín danh sách đe dọa. |
-| “Sơ đồ có firewall nghĩa là đã cách ly.” | Cần rule thực, route, IAM, IPv4/IPv6 và kiểm thử. |
-| “Threat model đã được duyệt nghĩa là hệ thống an toàn.” | Duyệt quyết định phân tích không tự xác nhận triển khai hay kết quả vận hành. |
-| “Điểm số 20/25 là xác suất chính xác.” | Thang điểm thường là tương đối và dựa trên giả định, không phải xác suất đo được. |
-| “Có IDS/IPS tức là mọi hành vi tấn công đều được phát hiện.” | Sensor có thể không nhìn thấy, không giải mã được, sai cấu hình hoặc bỏ sót sự kiện. |
-| “Không ghi trong tài liệu thì rủi ro thấp.” | Có thể chưa khảo sát; phải ghi là vùng chưa đánh giá. |
-| “Đã pentest đạt thì không cần cập nhật.” | Môi trường, quyền, nhà cung cấp và kỹ thuật tấn công tiếp tục thay đổi. |
-| “Đã có biện pháp thì rủi ro bằng không.” | Control có thể lỗi, bị vượt qua, hoặc chưa xử lý toàn bộ đường tấn công. |
+| "We ran STRIDE so every risk is covered." | The method guides questioning; it does not close the threat list. |
+| "Diagram shows a firewall so zones are isolated." | Requires live rules, routes, IAM, IPv4/IPv6, and testing. |
+| "Threat model approved means system is safe." | Approving analysis decisions does not verify deployment or operations. |
+| "A score of 20/25 is exact probability." | Scores are usually relative and assumption-driven, not measured odds. |
+| "Having IDS/IPS means every attack is detected." | Sensors may lack visibility, decryption, proper config, or miss events. |
+| "Not written in docs means low risk." | May simply be unexamined; mark as unassessed area. |
+| "Passed pentest so no updates needed." | Environments, permissions, vendors, and attack techniques keep changing. |
+| "Controls exist so risk is zero." | Controls can fail, be bypassed, or leave parts of the attack path uncovered. |
 
-## 15. Checklist rà soát một threat model mạng
+## 15. Network Threat Model Review Checklist
 
-- [ ] Có tài sản ưu tiên, mục tiêu bảo vệ và hậu quả nghiệp vụ được mô tả cụ thể.
-- [ ] Ghi rõ ranh giới đánh giá, thành phần ngoài phạm vi, phụ thuộc và người chịu trách nhiệm.
-- [ ] Tách luồng dữ liệu với đường quản trị và ranh giới tin cậy.
-- [ ] Xem cả Internet, VPN, LAN/Wi-Fi, DNS, cloud, IAM, endpoint và bên thứ ba liên quan.
-- [ ] Cân nhắc IPv4/IPv6, NAT, route, exception và đường đi ngoài dự kiến.
-- [ ] Có danh sách giả định, chứng cứ, mức tin cậy và ngày xác minh.
-- [ ] Dùng STRIDE/ATT&CK/attack tree như công cụ hỗ trợ, không coi là bảo đảm độ phủ.
-- [ ] Có owner, tình trạng triển khai, kế hoạch kiểm thử và điều kiện đóng cho rủi ro ưu tiên.
-- [ ] Kiểm tra độ phủ logging/IDS/IPS và khả năng khôi phục khi một control thất bại.
-- [ ] Phân biệt rõ identified, mitigated, residual risk và not assessed.
-- [ ] Có trigger cập nhật sau thay đổi, phiên bản mô hình và lịch rà soát theo mức quan trọng.
-- [ ] Không hạ rủi ro khi chưa có bằng chứng hoặc quyết định chấp nhận rủi ro phù hợp.
+- [ ] Priority assets, security objectives, and business impacts are concretely described.
+- [ ] Assessment boundaries, out-of-scope components, dependencies, and accountable owners are documented.
+- [ ] Data flows are separated from management paths and trust boundaries.
+- [ ] Relevant Internet, VPN, LAN/Wi-Fi, DNS, cloud, IAM, endpoints, and third parties are included.
+- [ ] IPv4/IPv6, NAT, routes, exceptions, and unintended paths are considered.
+- [ ] Assumptions, evidence, confidence levels, and verification dates are tracked.
+- [ ] STRIDE/ATT&CK/attack trees are used as aids, not guarantees of completeness.
+- [ ] Priority risks have owners, implementation status, test plans, and closure criteria.
+- [ ] Logging/IDS/IPS coverage and recovery when a control fails are verified.
+- [ ] Identified, mitigated, residual risk, and not assessed states are clearly separated.
+- [ ] Post-change update triggers, model versioning, and criticality-based review schedules exist.
+- [ ] Risk ratings are never lowered without supporting evidence or formal risk acceptance.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Nếu DFD không vẽ đường từ Internet đến database thì DB chắc chắn không thể truy cập công khai?**  
-Không. Cần đối chiếu endpoint, route, rule, IAM và phép thử reachability. Sơ đồ mô tả thiết kế, không chứng minh cấu hình thực.
+**1. If a DFD draws no path from the Internet to the database, is the DB guaranteed unreachable publicly?**  
+No. Reconcile endpoints, routes, rules, IAM, and reachability tests. Diagrams capture design intent, not live configuration proof.
 
-**2. Vì sao CVSS cao không tự đồng nghĩa với rủi ro kinh doanh cao trong mọi hệ thống?**  
-Vì mức phơi nhiễm, khả năng tiếp cận, biện pháp hiện hữu, dữ liệu liên quan và tác động nghiệp vụ đều phụ thuộc ngữ cảnh.
+**2. Why does a high CVSS score not automatically equal high business risk across every system?**  
+Because exposure, reachability, existing safeguards, involved data, and business impact all depend on context.
 
-**3. MFA đã triển khai thì rủi ro tài khoản VPN bị chiếm đã được loại bỏ chưa?**  
-Chưa. Cần xét phương thức MFA, thiết bị, token phiên, đường truy cập ngoại lệ, phân đoạn quyền và khả năng giám sát hành vi.
+**3. Once MFA is deployed, is VPN account takeover risk eliminated?**  
+No. Examine MFA methods, devices, session tokens, exception paths, privilege segmentation, and behavioral monitoring.
 
-**4. Khi cloud rule khác với threat model, xử lý thế nào?**  
-Xác minh chênh lệch, đánh giá ảnh hưởng, sửa cấu hình hoặc cập nhật mô hình theo quyết định hợp lệ và kiểm thử lại. Không ưu tiên sơ đồ cũ hơn bằng chứng hệ thống thật.
+**4. When live cloud rules differ from the threat model, how do you handle it?**  
+Verify the discrepancy, assess impact, fix the config or update the model via valid decision, and re-test. Never trust an outdated diagram over live system evidence.
 
-**5. Nếu một kỹ thuật tấn công không có trong checklist, có thể bỏ qua?**  
-Không. Xem tài sản và mục tiêu của đối thủ, bổ sung kịch bản nếu có liên quan, đánh giá rủi ro và cập nhật khả năng phát hiện.
+**5. If an attack technique is absent from a checklist, can it be ignored?**  
+No. Consider adversary goals and assets, add relevant scenarios, assess risk, and update detection coverage.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html): cách tiếp cận mô hình hóa và chu trình đánh giá.
-- [NIST SP 800-30 Rev. 1 — Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final): nguyên tắc phân tích rủi ro, giả định và sự bất định.
-- [NIST Cybersecurity Framework 2.0](https://www.nist.gov/cyberframework): quản trị rủi ro, bảo vệ, phát hiện, ứng phó và khôi phục.
-- [MITRE ATT&CK](https://attack.mitre.org/): cơ sở tri thức hành vi đối thủ để phân tích và xây dựng phạm vi giám sát.
-- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/): minh họa cách chuyển yêu cầu thành tiêu chí kiểm chứng ở lớp ứng dụng.
+- [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html): modeling approach and assessment lifecycle.
+- [NIST SP 800-30 Rev. 1 — Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final): principles of risk analysis, assumptions, and uncertainty.
+- [NIST Cybersecurity Framework 2.0](https://www.nist.gov/cyberframework): risk governance, protect, detect, respond, and recover.
+- [MITRE ATT&CK](https://attack.mitre.org/): adversary behavior knowledge base for analysis and monitoring scope.
+- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/): illustrates turning requirements into verifiable criteria at the application layer.
 
-**Ghi nhớ:** Threat model là **bản đồ hỗ trợ quyết định trong điều kiện thông tin không đầy đủ**. Mô hình có giá trị khi ghi rõ phạm vi và giả định, liên hệ được với bằng chứng cấu hình, thừa nhận rủi ro tồn dư và được cập nhật khi hạ tầng hoặc cách thức tấn công thay đổi.
+**Remember:** a threat model is a **decision-support map under incomplete information**. It delivers value when it explicitly documents scope and assumptions, ties into configuration evidence, acknowledges residual risk, and stays updated as infrastructure or attack methods evolve.

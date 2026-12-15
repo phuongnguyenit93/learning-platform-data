@@ -1,298 +1,298 @@
 # Retry budget
 
-## 1. Từ khả năng phục hồi đến nguy cơ khuếch đại sự cố
+## 1. From resilience to incident-amplification risk
 
-Trong chương **Availability và resilience**, retry budget là ngân sách giới hạn lượng công việc bổ sung mà hệ thống được phép tạo ra do thử lại. Mục tiêu là cho phép phục hồi trước lỗi tạm thời mà vẫn bảo vệ tài nguyên, dịch vụ phụ thuộc và khả năng phục vụ của các yêu cầu khác.
+In the **Availability and resilience** chapter, a retry budget is a cap limiting the additional work a system may generate through retries. The goal is enabling recovery from transient errors while protecting resources, dependent services, and serving capacity for other requests.
 
-Retry có thể giúp một yêu cầu vượt qua lỗi kết nối ngắn. Tuy nhiên, khi dịch vụ phụ thuộc đang quá tải, việc nhiều client đồng loạt thử lại có thể làm tình hình xấu hơn: request mới tiếp tục đến, retry tạo thêm tải, độ trễ tăng, timeout tăng và lại sinh thêm retry. Đây là vòng phản hồi cần được kiểm soát bằng yêu cầu bảo mật đo được.
+Retries can help a request get past a brief connection glitch. However, when a dependent service is overloaded, many clients retrying simultaneously can worsen the situation: new requests keep arriving, retries add load, latency rises, timeouts increase, and still more retries spawn. This is a feedback loop requiring control via measurable security requirements.
 
-Một yêu cầu như “hệ thống phải tự retry khi lỗi” chưa đủ. Cần trả lời: retry ở đâu, cho loại lỗi nào, tối đa bao nhiêu, dùng chung ngân sách với ai, trong thời hạn nào và dừng bằng cách nào khi ngân sách hết.
+A requirement like "the system must auto-retry on errors" is insufficient. You must answer: where retries happen, for which errors, how many at most, sharing budgets with whom, within what time limit, and how they stop when budgets exhaust.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt giới hạn số lần thử của một thao tác với ngân sách retry của một nhóm lưu lượng.
-- Chọn đại lượng, phạm vi và thuật toán ngân sách có thể kiểm chứng.
-- Kết hợp retry budget với deadline, backoff, idempotency và các giới hạn tài nguyên.
-- Liên kết rủi ro khuếch đại tải với yêu cầu kiến trúc, logging và ca kiểm thử.
+- Distinguish per-operation attempt limits from retry budgets for a traffic group.
+- Choose verifiable quantities, scopes, and budget algorithms.
+- Combine retry budgets with deadlines, backoff, idempotency, and resource limits.
+- Link load-amplification risks to architectural requirements, logging, and test cases.
 
-Các ngưỡng và thời gian trong bài là **ví dụ cho hệ thống giả định**, cần hiệu chỉnh theo đo tải, mô hình đe dọa và mục tiêu phục vụ của hệ thống thực tế.
+Thresholds and durations in this lesson are **examples for a hypothetical system**, and must be calibrated to load measurements, threat models, and service targets of the actual system.
 
-## 2. Thống nhất thuật ngữ và cách đếm
+## 2. Standardizing terminology and counting
 
-Một **thao tác logic** là công việc mà caller muốn hoàn thành, chẳng hạn tạo một báo cáo hoặc lấy số dư. Một thao tác có thể phát sinh nhiều **lần thực hiện**, còn gọi là attempt.
+A **logical operation** is work a caller wants completed, such as generating a report or fetching a balance. One operation can produce multiple **executions**, also called attempts.
 
-Trong phạm vi một lời gọi tới một dịch vụ phụ thuộc:
+Within a call to a dependent service:
 
-- **Initial attempt:** lần gọi đầu của thao tác tại ranh giới đang xét.
-- **Retry attempt:** lần gọi bổ sung để thực hiện lại thao tác sau một kết quả hoặc tình trạng được chính sách cho phép thử lại.
-- **Hedged attempt:** lần gọi bổ sung được gửi khi lần trước vẫn đang chạy, với hy vọng một bản sao hoàn thành sớm hơn.
-- **Retry budget:** giới hạn dùng chung cho các lần gọi bổ sung trong một phạm vi đã chọn.
-- **Per-operation attempt limit:** số attempt tối đa của riêng một thao tác, gồm hoặc không gồm initial attempt tùy hợp đồng; tài liệu phải nói rõ.
+- **Initial attempt:** the first call of the operation at the boundary under review.
+- **Retry attempt:** an additional call re-executing the operation after an outcome or state permitted by retry policy.
+- **Hedged attempt:** an additional call sent while a previous attempt still runs, hoping one copy finishes sooner.
+- **Retry budget:** a shared cap on additional calls across a chosen scope.
+- **Per-operation attempt limit:** maximum attempts for a single operation, including or excluding the initial attempt per contract; documentation must state explicitly.
 
-Ví dụ, “tối đa 3 attempt” thường được đặc tả thành 1 lần đầu và tối đa 2 lần retry. Cụm “retry 3 lần” có thể được hiểu thành tổng cộng 4 attempt. Không dùng hai cách diễn đạt này thay thế nhau.
+For example, "max 3 attempts" is typically specified as 1 initial call plus at most 2 retries. Saying "retry 3 times" can mean 4 total attempts. Do not use these two phrasings interchangeably.
 
-Trong bài, khi tính ngân sách, **lần gọi bổ sung** bao gồm retry và hedging nếu có. Điều này ngăn một triển khai chuyển sang hedging để tạo cùng loại tải nhưng né cơ chế đếm retry.
+In this lesson, when budgeting, **additional calls** include both retries and hedging if present. This prevents implementations from switching to hedging to generate identical load while dodging retry counters.
 
-Cần định nghĩa ranh giới đếm: bài này xét các lần gọi ứng dụng từ service A sang dependency B. Kết nối TCP được thiết lập lại nhưng chưa phát sinh lời gọi ứng dụng không mặc nhiên được tính là một retry ứng dụng; tài nguyên kết nối vẫn cần giới hạn riêng.
+Counting boundaries must be defined: this lesson examines application-level calls from service A to dependency B. Re-established TCP connections that have not issued an application call are not automatically counted as application retries; connection resources still require separate limits.
 
-## 3. Vì sao giới hạn retry cho từng request chưa đủ?
+## 3. Why per-request retry limits are not enough
 
-### 3.1. Nhiều thao tác cùng retry
+### 3.1. Many operations retrying together
 
-Giả sử có 1.000 thao tác ban đầu và mỗi thao tác được phép retry 2 lần. Nếu mọi thao tác đều thất bại, dependency có thể nhận:
+Suppose 1,000 initial operations each allow 2 retries. If all fail, the dependency can receive:
 
 ```text
-1.000 initial attempts + 2.000 retry attempts = 3.000 attempts
+1,000 initial attempts + 2,000 retry attempts = 3,000 attempts
 ```
 
-Giới hạn 2 retry/thao tác vẫn cho phép tổng tải tăng gấp 3. Khi dependency đã suy giảm năng lực, phần tải bổ sung này có thể ngăn nó phục hồi.
+A cap of 2 retries/operation still lets total load triple. When a dependency already suffers degraded capacity, that extra load can prevent recovery.
 
-Một ngân sách chung cho phép nói: “Dù mỗi thao tác có thể retry tối đa 2 lần, toàn bộ nhóm lưu lượng chỉ được phát thêm một lượng retry có cận.” Hai giới hạn bổ sung cho nhau.
+A shared budget lets us state: "Although each operation may retry at most 2 times, the entire traffic group may generate only a bounded amount of retries." Both limits complement each other.
 
-### 3.2. Retry ở nhiều tầng
+### 3.2. Multi-layer retries
 
-Xét chuỗi:
+Consider the chain:
 
 ```text
 Client -> API -> Service -> Dependency
 ```
 
-Nếu có ba tầng retry độc lập và mỗi tầng cho phép tối đa 3 attempt cho một lời gọi mà nó quản lý, một thao tác gốc có thể tạo tới:
+If three layers retry independently and each permits up to 3 attempts per call it manages, one root operation can generate up to:
 
 ```text
-3 × 3 × 3 = 27 attempts tới tầng cuối
+3 × 3 × 3 = 27 attempts reaching the bottom layer
 ```
 
-Đây là trường hợp xấu nhất khi các lần gọi đều đi tới tầng cuối và các tầng bên ngoài vẫn còn điều kiện thử lại. Con số không có nghĩa mọi thao tác đều tạo 27 attempt, nhưng cho thấy giới hạn cục bộ có thể nhân lên.
+This is the worst case when calls reach the bottom layer and outer layers still meet retry conditions. The number does not mean every operation generates 27 attempts, yet shows how local limits multiply.
 
-Các retry ẩn trong SDK, proxy, service mesh hoặc consumer xử lý lại message cũng phải được nhận diện. Đặt ngân sách ở một lớp không tự kiểm soát các lần gửi phát sinh bên trong lớp khác.
+Hidden retries in SDKs, proxies, service meshes, or message-reprocessing consumers must also be inventoried. Setting a budget at one layer does not automatically control extra sends spawned inside another layer.
 
-### 3.3. Góc nhìn mô hình đe dọa
+### 3.3. Threat modeling perspective
 
-Rủi ro không chỉ xuất phát từ client có lỗi. Một tác nhân có thể cố ý tạo thao tác đắt tài nguyên, gây lỗi lặp lại, thay danh tính hoặc khai thác đường retry thiếu kiểm soát để làm tăng chi phí.
+Risks do not arise solely from buggy clients. An actor can intentionally issue expensive operations, trigger repeated failures, swap identities, or exploit uncontrolled retry paths to drive up costs.
 
-| Rủi ro | Tác động | Yêu cầu kiểm soát cần xem xét |
+| Risk | Impact | Control requirements to consider |
 |---|---|---|
-| Nhiều caller retry đồng loạt | Tăng tải lên dependency đang suy yếu | Ngân sách chung, backoff, jitter và giới hạn đồng thời |
-| Retry lồng nhau qua nhiều tầng | Khuếch đại số lần gọi cuối chuỗi | Chốt tầng sở hữu retry; kiểm soát attempt xuyên tầng |
-| Timeout sau khi tạo tác dụng phụ | Tạo đơn hàng, thanh toán hoặc job trùng | Idempotency, đối soát và quy tắc lỗi được retry |
-| Tenant A gây nhiều retry | Chiếm phần phục hồi của tenant B | Ngân sách theo tenant và cận chung cho dependency |
-| Thay key hoặc restart để lấy ngân sách mới | Vượt cận tải đã thiết kế | Khóa ổn định, trạng thái dùng chung và quy tắc khởi động |
-| Request mới được dùng để tạo thêm tín dụng retry | Ngân sách tăng theo tải tấn công | Admission control, rate limit và điều kiện cấp tín dụng |
+| Many callers retry concurrently | Increases load on weakened dependency | Shared budget, backoff, jitter, and concurrency limits |
+| Nested retries across layers | Amplifies bottom-of-chain call counts | Lock down retry-owning layer; track cross-layer attempts |
+| Timeouts after creating side effects | Duplicate orders, payments, or jobs | Idempotency, reconciliation, and retry-eligible error rules |
+| Tenant A triggers heavy retries | Consumes Tenant B's recovery headroom | Per-tenant budgets plus shared dependency ceiling |
+| Swapping keys or restarting to get fresh budget | Breaches designed load bounds | Stable keys, shared state, and startup rules |
+| New requests used to mint more retry credits | Budget scales up with attack traffic | Admission control, rate limits, and credit-granting rules |
 
-Một retry budget không giới hạn lượng request ban đầu. Nếu initial traffic đã vượt năng lực hệ thống, vẫn cần cơ chế kiểm soát tiếp nhận riêng.
+A retry budget does not cap initial request volume. If initial traffic already exceeds system capacity, separate intake controls remain necessary.
 
-## 4. Chọn mô hình ngân sách và công thức đo
+## 4. Selecting budget models and measurement formulas
 
-### 4.1. Định nghĩa tỷ lệ một cách tường minh
+### 4.1. Defining ratios explicitly
 
-Trong một khoảng quan sát, đặt:
+Over an observation interval, let:
 
-- `O`: số initial attempt đủ điều kiện được tiếp nhận tại ranh giới đã chọn.
-- `R`: số lần gọi bổ sung đã được phát.
-- `A = O + R`: tổng attempt trong phạm vi đó.
+- `O`: eligible initial attempts admitted at the chosen boundary.
+- `R`: additional calls actually dispatched.
+- `A = O + R`: total attempts within that scope.
 
-Nếu chính sách nói “retry tối đa 10% initial attempts”, tỷ lệ cần đo là:
+If policy states "retries at most 10% of initial attempts," the ratio to measure is:
 
 ```text
-retry_ratio = R / O, khi O > 0
+retry_ratio = R / O, when O > 0
 ```
 
-Đây khác với `R / A`. Khi `R = 0,1 × O`, tỷ lệ retry trên tổng attempt xấp xỉ 9,09%. Tài liệu và dashboard cần dùng cùng mẫu số.
+This differs from `R / A`. When `R = 0.1 × O`, retries over total attempts are roughly 9.09%. Documentation and dashboards must use the same denominator.
 
-Khi `O = 0`, không được chia cho 0 hoặc tự hiểu tỷ lệ bằng 0. Hãy thể hiện trạng thái không có mẫu số và báo riêng số retry tuyệt đối. Ngân sách burst hoặc tín dụng còn lại vẫn có thể cho phép retry trong lúc không có initial attempt mới.
+When `O = 0`, never divide by zero or default the ratio to 0. Display a missing-denominator state and report absolute retry counts separately. Burst budgets or leftover credits may still allow retries when no new initial attempts arrive.
 
-### 4.2. Mô hình cửa sổ quan sát
+### 4.2. Observation window models
 
-Một thiết kế có thể đặt cận retry dựa trên initial attempts trong cửa sổ gần nhất. Khi chọn cách này, phải chốt:
+A design may cap retries against initial attempts in a recent window. When choosing this, lock down:
 
-- Fixed window hay sliding window, độ dài và quy ước biên.
-- Có phần ngân sách tối thiểu hoặc burst cho lưu lượng thấp hay không.
-- Làm tròn phần trăm ra số attempt như thế nào.
-- Tính cả initial attempt thất bại hay chỉ các lần thành công.
-- Cách xử lý khi lượng initial traffic giảm mạnh.
+- Fixed window vs. sliding window, duration, and boundary rules.
+- Whether a minimum or burst budget exists for low-traffic periods.
+- How percentages round to attempt counts.
+- Whether failed initial attempts count or only successful ones.
+- Handling when initial traffic drops sharply.
 
-Ví dụ, giới hạn “10 retry trong mỗi phút theo mốc cố định” có thể cho 10 retry ở cuối phút và 10 retry ở đầu phút kế tiếp. Nó không đồng nghĩa với tối đa 10 retry trong mọi khoảng 60 giây liên tiếp.
+For example, "10 retries per fixed clock minute" can allow 10 retries at the end of one minute and 10 right at the start of the next. It does not mean at most 10 retries in any consecutive 60-second span.
 
-Nếu ngân sách chỉ được cấp từ lần gọi thành công, dependency lỗi kéo dài sẽ làm cạn tín dụng nhanh hơn. Nếu cấp từ mọi initial attempt được tiếp nhận, chính sách sẽ có hành vi khác trong sự cố. Đây là lựa chọn cần được đặc tả, không phải chi tiết có thể bỏ qua.
+If budgets accrue only from successful calls, prolonged dependency failures drain credits faster. If accruing from every admitted initial attempt, outage behavior differs. This choice must be specified rather than omitted.
 
-### 4.3. Mô hình bucket tín dụng theo initial attempt
+### 4.3. Initial-attempt credit bucket model
 
-Bài dùng mô hình minh họa sau:
+This lesson uses the following illustrative model:
 
-- Dung lượng bucket tối đa là `Bmax` đơn vị retry.
-- Số dư ban đầu là `B0`, với `0 <= B0 <= Bmax`.
-- Mỗi initial attempt đủ điều kiện cấp `β` đơn vị tín dụng.
-- Mỗi lần gọi bổ sung tiêu thụ 1 đơn vị.
-- Không tự nạp tín dụng theo thời gian.
-- Số dư không được âm; tín dụng vượt `Bmax` bị bỏ.
+- Maximum bucket capacity is `Bmax` retry units.
+- Initial balance is `B0`, where `0 <= B0 <= Bmax`.
+- Each eligible initial attempt grants `β` credit units.
+- Each additional call consumes 1 unit.
+- Credits do not refill over time automatically.
+- Balances cannot go negative; credits above `Bmax` are discarded.
 
-Quy tắc logic:
+Logical rules:
 
 ```text
-initial attempt đủ điều kiện:
+eligible initial attempt:
     credits = min(Bmax, credits + β)
 
-retry hoặc hedged attempt:
-    chỉ được cấp phép nếu credits >= 1
+retry or hedged attempt:
+    permitted only if credits >= 1
     credits = credits - 1
 ```
 
-Với cập nhật nguyên tử và không có nguồn tín dụng khác, trong khoảng `(t1, t2]`:
+With atomic updates and no other credit sources, over interval `(t1, t2]`:
 
 ```text
 R(t1, t2) <= credits(t1) + β × O(t1, t2)
          <= Bmax + β × O(t1, t2)
 ```
 
-Phần burst khiến tỷ lệ trong một cửa sổ ngắn có thể vượt `β`. Vì vậy, không mô tả bucket này thành “mọi cửa sổ đều có retry_ratio <= β”.
+The burst term means ratios over short windows can exceed `β`. Therefore, do not describe this bucket as "every window has `retry_ratio <= β`."
 
-Ví dụ: `Bmax = 20`, `B0 = 20`, `β = 0,1`. Sau khi bucket cạn, 100 initial attempt mới chỉ cấp đủ tín dụng cho tối đa 10 lần gọi bổ sung. Từ lúc khởi tạo, nếu có 1.000 initial attempt, cận trên là:
+Example: `Bmax = 20`, `B0 = 20`, `β = 0.1`. Once the bucket drains, 100 new initial attempts grant credits for at most 10 additional calls. From initialization, given 1,000 initial attempts, the upper bound is:
 
 ```text
-R <= 20 + 0,1 × 1.000 = 120
-A <= 1.000 + 120 = 1.120
+R <= 20 + 0.1 × 1,000 = 120
+A <= 1,000 + 120 = 1,120
 ```
 
-Cận trên không bảo đảm toàn bộ 120 retry đều có thể phát: tín dụng có thể bị bỏ khi bucket đầy, hoặc thao tác bị chặn vì deadline, số attempt hay giới hạn tài nguyên khác.
+This upper bound does not guarantee all 120 retries can fire: credits can spill when the bucket is full, or operations can be stopped by deadlines, attempt caps, or other resource limits.
 
-Mô hình này cũng không tự dàn đều retry theo thời gian. Nếu cần cận số retry/giây hoặc burst tức thời nhỏ hơn, phải kết hợp thêm rate limit hoặc cơ chế điều phối.
+This model also does not automatically smooth retries over time. If retries/second caps or smaller instantaneous bursts are needed, pair with rate limits or pacing mechanisms.
 
-### 4.4. Trường hợp chi phí không đồng đều
+### 4.4. Unequal operation costs
 
-Một retry truy vấn nhỏ và một retry xuất báo cáo lớn có thể khác nhau hàng trăm lần về chi phí. Khi cần, có thể tính ngân sách theo điểm công việc thay vì số attempt.
+Retrying a tiny lookup vs. retrying a massive report export can differ hundreds of times in cost. When needed, budget in work points rather than attempt counts.
 
-Khi đó công thức, cách cấp tín dụng và metric phải cùng đơn vị chi phí. Không trộn `R` đo bằng số request với tín dụng đo bằng điểm CPU mà vẫn dùng công thức tỷ lệ request. Chi phí phải do server xác định hoặc kiểm chứng, không tin trực tiếp số do client khai.
+Then formulas, credit grants, and metrics must share the same cost unit. Never mix `R` counted in requests with credits counted in CPU points while keeping a request-ratio formula. Costs must be determined or verified server-side, never trusting client-declared numbers directly.
 
-## 5. Điều kiện để một attempt được phép retry
+## 5. Conditions permitting an attempt to retry
 
-Có tín dụng không đồng nghĩa với được phép thực hiện lại mọi thao tác. Một retry chỉ được phát khi đồng thời thỏa các điều kiện sau:
+Having credits does not automatically allow repeating every operation. A retry may fire only when all of these hold simultaneously:
 
-1. Kết quả trước đó thuộc nhóm được chính sách cho phép retry.
-2. Ngữ nghĩa nghiệp vụ cho phép thực hiện lại an toàn hoặc có cơ chế chống tác dụng phụ trùng.
-3. Thao tác chưa bị hủy và còn đủ deadline.
-4. Chưa vượt giới hạn attempt của chính thao tác.
-5. Dependency không bị chặn bởi chính sách sức khỏe hoặc circuit breaker.
-6. Các giới hạn tốc độ, đồng thời và ngân sách retry đều cho phép.
+1. Prior outcome falls in the policy-permitted retry category.
+2. Business semantics permit safe repetition or duplicate-effect prevention exists.
+3. Operation has not been canceled and sufficient deadline remains.
+4. Operation has not reached its own attempt cap.
+5. Dependency is not blocked by health policies or circuit breakers.
+6. Rate, concurrency, and retry-budget limits all permit.
 
-### 5.1. Phân loại lỗi và tác dụng phụ
+### 5.1. Classifying errors and side effects
 
-| Tình huống | Cách đánh giá |
+| Situation | How to evaluate |
 |---|---|
-| Đứt kết nối trước khi gửi lời gọi ứng dụng | Có thể thử lại nếu transport xác định được trạng thái; vẫn chịu giới hạn kết nối và deadline |
-| Timeout sau khi gửi request | Kết quả nghiệp vụ có thể chưa xác định; phải xét idempotency hoặc đối soát |
-| Lỗi phụ thuộc tạm thời | Chỉ retry nếu hợp đồng thao tác cho phép và còn điều kiện tài nguyên |
-| Bị rate limit | Tôn trọng hướng dẫn chờ; không dùng retry để vượt giới hạn |
-| Sai dữ liệu đầu vào, thiếu quyền hoặc credential không hợp lệ | Không lặp lại nguyên request một cách mù quáng |
-| Caller đã hủy hoặc deadline đã hết | Dừng; không tạo thêm attempt |
-| Dependency thông báo không nên thử lại | Dừng theo hợp đồng, không bỏ qua chỉ vì còn tín dụng |
+| Connection dropped before sending app call | May retry if transport confirms state; still subject to connection limits and deadlines |
+| Timeout after sending request | Business outcome may be undetermined; require idempotency or reconciliation |
+| Transient dependency failure | Retry only if operation contract allows and resource conditions hold |
+| Rate limited | Honor wait guidance; never use retries to bypass limits |
+| Bad input data, missing permissions, or invalid credentials | Never blindly repeat the exact request |
+| Caller canceled or deadline expired | Stop; spawn no more attempts |
+| Dependency advises do-not-retry | Stop per contract; do not override solely because credits exist |
 
-Không quyết định retry chỉ dựa vào một mã HTTP mà bỏ qua ngữ nghĩa thao tác. Ví dụ, mất phản hồi sau khi tạo đơn hàng không chứng minh đơn hàng chưa tồn tại. Gửi lại một thao tác tạo mới thiếu idempotency có thể tạo trùng.
+Do not decide retries purely from an HTTP status code while ignoring operation semantics. For example, losing a response after creating an order does not prove the order does not exist. Resending a non-idempotent creation can create duplicates.
 
-Idempotency cần có phạm vi khóa, ràng buộc với tenant và nội dung, thời hạn hiệu lực và cách xử lý hai request đồng thời. Một idempotency key do client gửi không tự bảo đảm an toàn nếu server không thực thi hợp đồng đó.
+Idempotency needs key scopes, binding to tenant and payload, validity windows, and concurrent-request handling. A client-sent idempotency key guarantees no safety unless the server enforces that contract.
 
-### 5.2. Retry budget và các cơ chế phục hồi khác
+### 5.2. Retry budgets and other resilience mechanisms
 
-| Cơ chế | Câu hỏi nó trả lời |
+| Mechanism | Question it answers |
 |---|---|
-| Per-operation attempt limit | Một thao tác được thử tổng cộng bao nhiêu lần? |
-| Retry budget | Cả nhóm lưu lượng được tạo thêm bao nhiêu công việc do thử lại? |
-| Backoff và jitter | Khi đã đủ điều kiện, lần thử tiếp theo nên diễn ra lúc nào? |
-| Deadline | Toàn bộ thao tác còn bao nhiêu thời gian hữu ích? |
-| Rate limit | Có thể đưa vào bao nhiêu request hoặc đơn vị công việc theo thời gian? |
-| Concurrency limit | Có thể có bao nhiêu attempt đang chiếm tài nguyên? |
-| Circuit breaker | Khi dependency có dấu hiệu hỏng, có nên tiếp tục gọi bình thường không? |
-| Idempotency | Thực hiện lại có tạo thêm tác dụng phụ ngoài ý muốn không? |
+| Per-operation attempt limit | How many total times may one operation try? |
+| Retry budget | How much extra retry work may the entire traffic group generate? |
+| Backoff and jitter | Once eligible, when should the next attempt run? |
+| Deadline | How much useful time remains for the whole operation? |
+| Rate limit | How many requests or work units may enter over time? |
+| Concurrency limit | How many attempts may hold resources simultaneously? |
+| Circuit breaker | When a dependency appears broken, should normal calls continue? |
+| Idempotency | Does repeating create unintended extra side effects? |
 
-Một retry budget cạn không nhất thiết làm initial attempt bị từ chối. Initial traffic vẫn được kiểm soát bởi admission control, chính sách sức khỏe và năng lực còn lại. Phải tách nguyên nhân từ chối để không quy mọi lỗi thành “hết retry”.
+An exhausted retry budget does not necessarily reject initial attempts. Initial traffic remains governed by admission control, health policies, and remaining capacity. Separate rejection reasons so not every error gets blamed on "out of retries."
 
-Các lần thăm dò phục hồi của circuit breaker cần ngân sách riêng hoặc quy tắc tính vào ngân sách hiện có. Nếu có ngoại lệ, phải chốt cận tốc độ, số probe đồng thời và chủ thể được phát. Không tạo một nhánh retry không giới hạn dưới tên “health check” hoặc “probe”.
+Circuit breaker recovery probes need dedicated budgets or rules counting against existing budgets. If exceptions exist, lock down rate bounds, concurrent probes, and authorized issuers. Never create an unbounded retry path labeled "health check" or "probe."
 
-## 6. Chọn phạm vi ngân sách và chủ thể tin cậy
+## 6. Choosing budget scopes and trusted principals
 
-Một khóa ngân sách có thể gồm:
+A budget key may contain:
 
 ```text
 (policy_version, caller_service, dependency_group, operation_class, tenant_scope)
 ```
 
-Mỗi thành phần cần có nguồn xác định và quy tắc chuẩn hóa. Không dùng URL tùy ý, request ID hoặc API key có thể thay liên tục để tạo bucket mới cho cùng một chủ thể bảo vệ.
+Each component requires a deterministic source and normalization rules. Never use arbitrary URLs, request IDs, or rapidly rotatable API keys to spin up fresh buckets for the same protected principal.
 
-### 6.1. Tách và kết hợp ngân sách
+### 6.1. Splitting and combining budgets
 
-- Ngân sách theo dependency ngăn lỗi của dependency B tiêu thụ hết khả năng thử lại khi gọi dependency C.
-- Ngân sách theo nhóm thao tác tách các luồng có chi phí và ưu tiên khác nhau.
-- Ngân sách theo tenant hạn chế một tenant chiếm toàn bộ phần retry.
-- Ngân sách chung cho dependency tạo cận tổng khi có nhiều tenant hoặc nhiều caller.
+- Per-dependency budgets stop dependency B failures from exhausting retry capacity for calling dependency C.
+- Per-operation-class budgets separate flows with distinct costs and priorities.
+- Per-tenant budgets prevent one tenant from consuming all retry capacity.
+- Shared dependency budgets establish aggregate caps across multiple tenants or callers.
 
-Nếu yêu cầu cả ngân sách tenant lẫn ngân sách chung, retry phải đáp ứng cả hai. Một tập ngân sách riêng lẻ cho hàng nghìn tenant không thay thế cận tải tổng.
+If both tenant and shared budgets are required, retries must satisfy both. Thousands of isolated tenant budgets do not replace an aggregate load cap.
 
-Cũng cần xác định công bằng khi tranh tín dụng. Một bucket chung đơn thuần có thể bị một caller tiêu thụ hết ngay khi được nạp. Nếu cần phần phục hồi tối thiểu cho luồng quan trọng, phải đặc tả cơ chế phân bổ hoặc ưu tiên thay vì suy ra từ sự tồn tại của bucket.
+Define fairness when competing for credits. A plain shared bucket can be drained by one caller as soon as credits arrive. If critical flows need minimum recovery capacity, specify allocation or priority rules rather than inferring them from a bucket's existence.
 
-### 6.2. Khi nào một initial attempt được cấp tín dụng?
+### 6.2. When does an initial attempt grant credits?
 
-Trong mô hình minh họa, chỉ initial attempt được admission control cho phép và ghi nhận tại ranh giới gửi xuống dependency mới đủ điều kiện cấp tín dụng. Việc ghi nhận phải chống lặp cho cùng một lần cấp tín dụng.
+In the illustrative model, only initial attempts permitted by admission control and recorded at the outbound boundary toward the dependency qualify to grant credits. Recording must deduplicate each credit-grant event.
 
-Không cấp tín dụng cho:
+Do not grant credits for:
 
-- Request không xác thực hoặc không đủ quyền khi luồng yêu cầu xác thực, phân quyền.
-- Request bị từ chối trước khi được tiếp nhận để gọi dependency.
-- Một retry tự đổi nhãn thành “initial”.
-- Cùng một sự kiện được gửi lại nhiều lần do lỗi mạng hoặc xử lý lại telemetry.
+- Unauthenticated or unauthorized requests where flows require authentication/authorization.
+- Requests rejected before admission to call the dependency.
+- A retry re-labeling itself as "initial."
+- The same event delivered repeatedly via network glitches or telemetry reprocessing.
 
-Tín dụng phải được ghi nhận tại điểm thực thi đáng tin, không suy ra từ một header `isRetry=false` do caller không đáng tin tự khai. Request mới hợp lệ vẫn có thể làm tăng tín dụng; vì thế rate limit và chính sách tiếp nhận initial traffic là thành phần bắt buộc khi rủi ro tải đòi hỏi.
+Credits must be recorded at a trusted enforcement point, never inferred from an untrusted caller-supplied `isRetry=false` header. Valid new requests still grow credits; thus rate limits and initial-traffic intake policies are mandatory when load risks demand them.
 
-Nếu một thiết kế cấp tín dụng ở thời điểm hoàn thành thay vì lúc tiếp nhận, cần viết lại công thức và các ca kiểm thử tương ứng. Không trộn hai mốc đếm trên dashboard và bộ thực thi.
+If a design grants credits at completion rather than intake, rewrite formulas and test cases to match. Never mix the two counting points across dashboards and enforcers.
 
-### 6.3. Tầng sở hữu retry và fan-out
+### 6.3. Retry-owning layer and fan-out
 
-Với một đường gọi, nên xác định rõ tầng nào chịu trách nhiệm retry cho từng loại lỗi. Các retry tự động ở SDK hoặc proxy phải được tắt, giới hạn hoặc đưa vào cùng cách đếm có thể quan sát.
+For a call path, explicitly designate which layer owns retries per error type. Auto-retries in SDKs or proxies must be disabled, capped, or integrated into the same observable permitting mechanism.
 
-Một request gốc có thể fan-out thành nhiều lời gọi khác nhau. Những lời gọi cần thiết để thực hiện công việc ban đầu không phải tất cả đều là retry. Tuy nhiên, chúng vẫn tạo tải; cần mô hình hóa fan-out và ngân sách công việc ban đầu riêng.
+One root request can fan out into many distinct calls. Calls required for initial work are not all retries. Yet they still create load; model fan-out and initial-work budgets separately.
 
-Ngược lại, retry toàn bộ thao tác cha có thể tạo lại tất cả các nhánh fan-out. Cận theo từng dependency không tự bảo đảm cận số attempt cho một request gốc.
+Conversely, retrying an entire parent operation can re-trigger every fan-out branch. Per-dependency caps do not automatically bound total attempts for one root request.
 
-Nếu truyền “số attempt còn lại” qua các tầng, phải xử lý hai vấn đề:
+If propagating "remaining attempts" across layers, solve two issues:
 
-1. Ngữ cảnh phải có tính toàn vẹn và được xác minh tại ranh giới tin cậy.
-2. Hai nhánh song song không được cùng sử dụng toàn bộ ngân sách còn lại như thể chúng sở hữu độc lập.
+1. Context needs integrity and verification at trust boundaries.
+2. Two parallel branches must not each spend the entire remaining budget as if holding it exclusively.
 
-Có thể cần phân chia ngân sách cho từng nhánh hoặc một cơ chế cấp phép dùng chung. Chỉ thêm một header chứa số nguyên không giải quyết được việc dùng ngân sách hai lần.
+Split budgets per branch or use shared permitting. Simply passing a header with an integer does not prevent spending the budget twice.
 
-## 7. Backoff, deadline và vòng đời một retry
+## 7. Backoff, deadlines, and the lifecycle of a retry
 
-### 7.1. Đợi đúng lúc, không chỉ đợi đủ lâu
+### 7.1. Wait at the right time, not just long enough
 
-Một ví dụ exponential backoff với full jitter cho retry thứ `k`, bắt đầu từ `k = 1`:
+An example of exponential backoff with full jitter for the `k`-th retry, starting at `k = 1`:
 
 ```text
 upper_bound(k) = min(backoff_cap, base_delay × 2^(k - 1))
 jitter_delay(k) = random_uniform(0, upper_bound(k))
 ```
 
-Nếu dependency công bố thời gian tối thiểu trước khi thử lại, lịch gửi không được sớm hơn mốc đó:
+If the dependency publishes a minimum wait before retrying, scheduling must not fire earlier than that bound:
 
 ```text
-delay = max(jitter_delay, thời_gian_chờ_tối_thiểu_còn_lại)
+delay = max(jitter_delay, remaining_minimum_wait_time)
 ```
 
-Đây là ví dụ chính sách, không phải công thức bắt buộc cho mọi hệ thống. Cần chốt cách giới hạn giá trị, cách xử lý hướng dẫn chờ không hợp lệ và hành vi khi thời gian chờ vượt deadline.
+This is a policy example, not a mandatory formula for every system. Lock down value bounds, handling of invalid wait directives, and behavior when wait times exceed deadlines.
 
-Jitter giảm nguy cơ đồng bộ các lần retry, nhưng không tạo cận tổng số retry. Ngược lại, retry budget không tự ngăn mọi attempt cùng dồn vào một thời điểm.
+Jitter reduces synchronized retry waves, yet sets no cap on total retries. Conversely, retry budgets do not stop all attempts from bunching up at the same instant.
 
-### 7.2. Deadline và timeout của từng attempt
+### 7.2. Deadlines and per-attempt timeouts
 
-Gọi `Dremaining` là thời gian còn lại của thao tác. Trước khi lên lịch retry, cần kiểm tra:
+Let `Dremaining` be the operation's remaining time. Before scheduling a retry, verify:
 
 ```text
 Dremaining >= delay + minimum_useful_attempt_time + processing_margin
 ```
 
-Đến thời điểm thực sự phát attempt, phải kiểm tra lại deadline và trạng thái hủy. Timeout của attempt không được vượt phần deadline còn lại sau khi trừ chi phí cần thiết để xử lý kết quả.
+When actually dispatching the attempt, re-check the deadline and cancellation state. Attempt timeout must not exceed remaining deadline minus overhead needed to process outcomes.
 
-Không chỉ giới hạn timeout riêng của từng attempt rồi để tổng thời gian vô hạn. Một caller đã hết nhu cầu mà service vẫn tiếp tục retry sẽ tạo công việc mồ côi và giữ tài nguyên không cần thiết.
+Never cap only individual attempt timeouts while leaving total duration unbounded. A caller that has already lost interest while a service keeps retrying spawns orphan work and holds unnecessary resources.
 
-### 7.3. Mã giả cho điểm quyết định
+### 7.3. Pseudocode for the decision point
 
 ```text
 on_attempt_result(operation, result):
@@ -320,151 +320,151 @@ on_attempt_result(operation, result):
         dispatch_next_attempt_with_bounded_timeout(operation)
 ```
 
-Mã giả thể hiện thứ tự logic, chưa thay thế thiết kế đồng thời và xử lý lỗi thực tế. Một lần tiêu thụ thành công phải gắn với nhiều nhất một lần phát attempt; không được dùng cùng giấy phép cho hai nhánh gửi.
+This pseudocode expresses logical order, not real concurrency design and error handling. One successful consumption must map to at most one dispatched attempt; never use the same permit for two send branches.
 
-Kiểm tra ngân sách sát thời điểm phát giúp tránh giữ tín dụng trong suốt thời gian backoff. Không tạo task chờ, timer hoặc queue vô hạn cho các retry đã lên lịch; các tài nguyên này cũng cần cận và phải được giải phóng khi hủy.
+Checking the budget close to dispatch avoids holding credits idle during backoff. Never spawn unbounded waiting tasks, timers, or queues for scheduled retries; these resources also need caps and must be freed on cancellation.
 
-Trong ví dụ này, nếu đã tiêu thụ tín dụng rồi bị hủy trước khi gửi, tín dụng không được hoàn lại. Đây là lựa chọn bảo thủ: giảm khả năng tận dụng nhưng không tạo thêm tải. Nếu thiết kế có hoàn lại, việc hoàn phải xảy ra nhiều nhất một lần và chỉ khi chứng minh attempt chưa được phát.
+In this example, if credit is consumed and then canceled before sending, credit is not refunded. This is a conservative choice: lower utilization, zero extra load. If a design supports refunds, refund at most once and only upon proving the attempt never fired.
 
-Khi đã gửi nhưng mất phản hồi, không tự hoàn tín dụng. Kết quả chưa xác định không đồng nghĩa với dependency chưa chịu tải.
+When already sent and the response drops, do not auto-refund credits. Undetermined outcomes do not mean the dependency took no load.
 
-## 8. Tính đúng trong hệ thống phân tán và khi có sự cố
+## 8. Correctness in distributed systems and under faults
 
-### 8.1. Cấp và tiêu thụ tín dụng phải nguyên tử
+### 8.1. Credit grants and consumption must be atomic
 
-Nếu hai replica cùng đọc “còn 1 tín dụng” rồi đều gửi retry, ngân sách đã bị vượt. Quyết định đọc, kiểm tra và trừ phải được thực thi nguyên tử trong phạm vi ngân sách đã cam kết.
+If two replicas both read "1 credit left" and both send retries, the budget is breached. Reading, checking, and debiting must execute atomically across the committed budget scope.
 
-Tương tự, một sự kiện initial attempt được xử lý hai lần có thể cấp hai lần tín dụng. Thiết kế cần định danh sự kiện, chống lặp hoặc một ranh giới cập nhật có tính chất tương đương.
+Similarly, one initial-attempt event processed twice can grant double credits. Designs need event IDs, deduplication, or equivalent update boundaries.
 
-Có thể dùng đơn vị số nguyên nhỏ để biểu diễn tín dụng phân số. Ví dụ, với `β = 0,1`, mỗi initial attempt cấp 1 đơn vị nhỏ và mỗi retry tốn 10 đơn vị nhỏ. Cần chốt quy tắc làm tròn, giới hạn số và hành vi khi đổi tham số.
+Small integer units can represent fractional credits. For example, with `β = 0.1`, each initial attempt grants 1 micro-unit and each retry costs 10 micro-units. Specify rounding rules, numeric limits, and behavior when parameters change.
 
-### 8.2. Ngân sách cục bộ và ngân sách chung
+### 8.2. Local budgets vs. shared budgets
 
-Nếu mỗi replica có `B0 = 20` và có 10 replica, tổng tín dụng khởi tạo có thể là 200. Thêm replica hoặc restart có thể tiếp tục cấp thêm nếu trạng thái chỉ nằm trong bộ nhớ từng process.
+If each replica has `B0 = 20` and 10 replicas run, initial total credits can reach 200. Adding replicas or restarting can keep minting fresh credits if state lives only in per-process memory.
 
-Nếu yêu cầu `B0 = 20` cho toàn bộ một nhóm dependency, con số đó phải được chia sẻ hoặc phân bổ từ một nguồn chung. Không mô tả 20 tín dụng/replica thành 20 tín dụng toàn hệ thống.
+If requiring `B0 = 20` for an entire dependency group, that figure must be shared or sliced from a single common source. Never describe 20 credits/replica as 20 credits system-wide.
 
-Các lựa chọn triển khai có thể gồm:
+Implementation choices can include:
 
-- Kho trạng thái chung với thao tác cấp phép nguyên tử.
-- Chia phần ngân sách cho replica từ một tổng ngân sách đã được trừ trước.
-- Ngân sách cục bộ với cận tổng được chứng minh và được yêu cầu cho phép.
+- Shared state store with atomic permitting operations.
+- Slicing budgets to replicas from a pre-deducted total budget.
+- Local budgets with a proven aggregate ceiling permitted by requirements.
 
-Khi cấp ngân sách theo phần, phải chốt vòng đời phần đã cấp, xử lý mất replica và thời điểm tái sử dụng. Thu hồi tín dụng trong khi replica cũ vẫn còn quyền tiêu thụ có thể tạo quyền chi tiêu trùng.
+When slicing budgets, lock down slice lifecycles, replica-loss handling, and safe reuse timing. Reclaiming credits while an old replica still holds spend rights can allow duplicate spending.
 
-Metric tổng hợp chậm có thể dùng để quan sát nhưng không đủ làm bộ thực thi chính xác nếu yêu cầu không chấp nhận vượt ngưỡng. Sai số phân tán, nếu được phép, phải có cận và điều kiện áp dụng rõ ràng.
+Slow aggregated metrics work for observation yet fail as accurate enforcers when requirements forbid overshoots. Distributed error margins, if allowed, need explicit bounds and applicability conditions.
 
-### 8.3. Kết quả không chắc chắn và chế độ lỗi
+### 8.3. Uncertain outcomes and failure modes
 
-Một caller có thể timeout khi xin tín dụng sau khi kho đã trừ thành công. Trong mô hình bảo thủ, caller không gửi retry nếu chưa xác định được giấy phép. Không xin lại rồi gửi hai lần dựa trên hai kết quả đến muộn.
+A caller can time out requesting credit after the store successfully deducted it. Under conservative models, callers send no retry if permits remain undetermined. Never re-request and send twice on two late responses.
 
-Nếu có mã cấp phép để đối soát, cần quy định hạn dùng, thao tác tiêu thụ và chống dùng lại. Nếu không có cơ chế đó, chấp nhận mất một phần tín dụng thường dễ bảo toàn cận tải hơn việc hoàn lại dựa trên phỏng đoán.
+If using permit IDs for reconciliation, specify expirations, consumption steps, and replay prevention. Without that, losing some credits better preserves load ceilings than guessing refunds.
 
-Ví dụ chính sách lỗi cho dependency đắt tài nguyên:
+Example failure policy for expensive dependencies:
 
-> Khi không thể xác định ngân sách, không phát retry mới. Initial attempt vẫn chịu admission control và chính sách sức khỏe hiện hành. Các attempt đang chạy giữ timeout và cơ chế hủy đã định nghĩa.
+> When budgets cannot be determined, dispatch no new retries. Initial attempts remain governed by admission control and active health policies. Running attempts keep defined timeouts and cancellation mechanics.
 
-Chính sách khác có thể dùng ngân sách dự phòng được cấp trước, nhưng phải nêu cận tổng và thời hạn. Không âm thầm chuyển sang “mỗi replica tự cho thêm 20 retry” mà vẫn tuyên bố giữ nguyên cận toàn hệ thống.
+Another policy may use pre-allocated fallback budgets, yet must state aggregate ceilings and durations. Never silently switch to "each replica self-grants 20 extra retries" while claiming the system-wide bound holds.
 
-### 8.4. Hết hạn trạng thái, khởi động và thay đổi cấu hình
+### 8.4. State expiration, startup, and configuration changes
 
-Bucket trong mô hình này không tự nạp theo thời gian. Tuy nhiên, tín dụng còn lại có thể được giữ lâu nếu không có quy tắc hết hạn. Cần xác định:
+Buckets in this model do not time-refill. Yet leftover credits could linger indefinitely without expiration rules. Specify:
 
-- Trạng thái giữ bao lâu khi không có lưu lượng.
-- Khởi tạo lại dùng số dư nào và sự kiện nào được phép khởi tạo.
-- Restart, eviction hoặc đổi phiên bản policy có làm mất hay cấp lại tín dụng không.
-- Khi giảm `Bmax`, số dư được cắt xuống thế nào.
-- Khi thay `β`, tham số mới có hiệu lực từ mốc nào.
-- Ai được đổi cấu hình, cấp ngoại lệ và kiểm tra dấu vết thay đổi.
+- How long state persists without traffic.
+- Which balance initializes on reset and which events may initialize.
+- Whether restarts, evictions, or policy-version swaps wipe or re-grant credits.
+- When lowering `Bmax`, how balances clamp down.
+- When changing `β`, from which point new parameters take effect.
+- Who may alter configs, grant exceptions, and audit change trails.
 
-Nếu bất kỳ reset nào cũng cấp lại `B0`, cận công thức phải cộng thêm tín dụng do reset. Muốn giữ cận cũ, phải ngăn việc cấp lại ngoài các sự kiện khởi tạo đã cho phép.
+If every reset re-grants `B0`, bound formulas must add reset-granted credits. To keep original bounds, prevent re-grants outside authorized initialization events.
 
-## 9. Ví dụ đặc tả yêu cầu bảo mật: gọi dịch vụ báo cáo
+## 9. Security requirement specification example: calling the report service
 
-### 9.1. Bối cảnh và rủi ro
+### 9.1. Context and risk
 
-Service A gọi dependency B để lấy trạng thái xử lý báo cáo. Luồng đọc được hợp đồng xác nhận là không tạo tác dụng phụ nghiệp vụ. Rủi ro `R-RB-01` là khi B chậm hoặc lỗi, A tạo nhiều lần thử bổ sung khiến B khó phục hồi và làm cạn connection pool của A.
+Service A calls dependency B to fetch report processing status. Read flows are confirmed by contract to cause no business side effects. Risk `R-RB-01` is that when B slows or fails, A spawns many extra attempts, hindering B's recovery and exhausting A's connection pool.
 
-Ví dụ chọn một ngân sách chung tại ranh giới A gọi B cho nhóm thao tác `report-status-read`. Retry tự động khác trong SDK hoặc proxy trên đường này phải được vô hiệu hoặc đưa vào cùng cơ chế cấp phép.
+This example chooses one shared budget at the A-to-B boundary for the `report-status-read` operation group. Other auto-retries in SDKs or proxies along this path must be disabled or integrated into the same permitting mechanism.
 
-### 9.2. Tập yêu cầu minh họa
+### 9.2. Illustrative requirement set
 
-| ID | Yêu cầu |
+| ID | Requirement |
 |---|---|
-| SEC-RB-01 | Ngân sách cho `report-status-read` áp dụng chung trên mọi replica A trong phạm vi triển khai, có `Bmax = 20`, `B0 = 20`, `β = 0,1`. Không có nạp theo thời gian. |
-| SEC-RB-02 | Chỉ initial attempt được tiếp nhận tại ranh giới gọi B mới cấp tín dụng, nhiều nhất một lần cho mỗi sự kiện hợp lệ. Retry, request bị từ chối trước ranh giới và telemetry gửi lặp không cấp tín dụng. |
-| SEC-RB-03 | Mỗi retry hoặc hedged attempt phải tiêu thụ 1 tín dụng trước khi phát. Các thao tác cấp và trừ bảo toàn cận `R <= B0 + β × O` từ lúc khởi tạo, nếu không có reset hoặc tín dụng bổ sung được phép. |
-| SEC-RB-04 | Mỗi thao tác có tối đa 3 attempt, gồm 1 initial attempt và tối đa 2 lần bổ sung. Deadline toàn thao tác là 1.500 ms; timeout mỗi attempt không vượt 400 ms hoặc thời gian còn lại cho phép, tùy giá trị nào nhỏ hơn. |
-| SEC-RB-05 | Chỉ retry các lỗi tạm thời có trong danh sách chính sách cho nhóm thao tác. Không retry khi caller đã hủy, thiếu quyền, sai đầu vào hoặc không còn ít nhất 100 ms hữu ích cho attempt và 20 ms xử lý kết quả. |
-| SEC-RB-06 | Dùng full jitter với base delay 100 ms và cap 500 ms. Nếu B cung cấp thời gian chờ tối thiểu hợp lệ thì không gửi sớm hơn; nếu không vừa deadline thì dừng. |
-| SEC-RB-07 | Khi hết tín dụng hoặc không xác định được giấy phép, không phát attempt bổ sung. Trả kết quả lỗi theo hợp đồng API với nguyên nhân kết thúc nội bộ có thể phân biệt. |
-| SEC-RB-08 | Restart hoặc autoscaling không cấp lại `B0`; eviction hoặc mất trạng thái không được tự tạo một bucket đầy. Nếu chưa khôi phục được trạng thái tin cậy, dừng retry mới. |
-| SEC-RB-09 | Tại ranh giới A gọi B, tổng initial và retry chịu giới hạn không quá 50 attempt đang chạy đồng thời. Cấp phép retry không miễn trừ giới hạn này hoặc giới hạn tốc độ khác. |
-| SEC-RB-10 | Mỗi lần phát attempt được gắn với thao tác logic và số thứ tự attempt nội bộ; dữ liệu quan sát phân biệt initial, retry, hedging và lý do dừng. |
-| SEC-RB-11 | Thay đổi ngưỡng, reset hoặc ngoại lệ phải được phân quyền, ghi người thực hiện, lý do, phạm vi, thời điểm và thời hạn nếu có. Tín dụng cấp thêm phải được ghi nhận trong kiểm chứng cận. |
+| SEC-RB-01 | The budget for `report-status-read` applies collectively across all A replicas in deployment scope, with `Bmax = 20`, `B0 = 20`, `β = 0.1`. No time-based refill. |
+| SEC-RB-02 | Only initial attempts admitted at the B-call boundary grant credits, at most once per eligible event. Retries, pre-boundary rejections, and replayed telemetry grant zero credits. |
+| SEC-RB-03 | Every retry or hedged attempt consumes 1 credit prior to dispatch. Grant and debit operations preserve `R <= B0 + β × O` from initialization, absent authorized resets or extra credits. |
+| SEC-RB-04 | Each operation executes at most 3 attempts: 1 initial plus up to 2 additional. Overall deadline is 1,500 ms; per-attempt timeout never exceeds 400 ms or remaining allowable time, whichever is smaller. |
+| SEC-RB-05 | Retry only transient errors listed in the operation-group policy. Never retry when caller canceled, lacks permissions, sent bad input, or lacks at least 100 ms useful attempt time plus 20 ms result processing. |
+| SEC-RB-06 | Use full jitter with 100 ms base delay and 500 ms cap. If B supplies valid minimum wait times, never send earlier; stop if it misses the deadline. |
+| SEC-RB-07 | When credits exhaust or permits cannot be determined, dispatch no additional attempts. Return errors per API contract with distinguishable internal stop reasons. |
+| SEC-RB-08 | Restarts or autoscaling do not re-grant `B0`; eviction or state loss never auto-creates a full bucket. Until trustworthy state recovers, halt new retries. |
+| SEC-RB-09 | At the A-to-B boundary, combined initial and retry attempts face a cap of at most 50 concurrent running attempts. Retry permits grant no exemption from this or other rate limits. |
+| SEC-RB-10 | Every dispatched attempt links to its logical operation and internal sequence number; observability separates initial, retry, hedging, and stop reasons. |
+| SEC-RB-11 | Threshold edits, resets, or exceptions require authorization, recording actor, rationale, scope, timestamp, and expiration if any. Extra granted credits are tracked in bound checks. |
 
-“Danh sách lỗi tạm thời” trong SEC-RB-05 phải được nhóm thiết kế cụ thể hóa theo hợp đồng với B, ví dụ lỗi kết nối có trạng thái xác định và nhóm lỗi phụ thuộc có thể thử lại. Không suy ra rằng mọi timeout hoặc mọi phản hồi lỗi server đều an toàn cho mọi loại thao tác.
+The "transient error list" in SEC-RB-05 must be concretized by design against B's contract—such as confirmed-state connection errors and retry-safe dependency failures. Never assume all timeouts or server error codes are safe for every operation type.
 
-Vì ví dụ dùng thao tác đọc, cách đánh giá an toàn khác với tạo báo cáo, chuyển tiền hoặc gửi OTP. Khi tái sử dụng mẫu, phải đánh giá lại ngữ nghĩa và yêu cầu idempotency.
+Because this example uses read operations, safety evaluation differs from report creation, money transfer, or OTP sends. When reusing this pattern, re-evaluate operation semantics and idempotency requirements.
 
-### 9.3. Liên kết với kiến trúc và rủi ro
+### 9.3. Linking to architecture and risks
 
-| Rủi ro hoặc mục tiêu | Yêu cầu | Quyết định kiến trúc cần chứng minh | Bằng chứng |
+| Risk or objective | Requirements | Architectural decision to prove | Evidence |
 |---|---|---|---|
-| R-RB-01: Retry làm tăng tải trong sự cố | SEC-RB-01, 02, 03 | Bộ cấp phép chung, cấp tín dụng chống lặp | Số attempt thực phát và lịch sử tín dụng |
-| Một thao tác giữ tài nguyên quá lâu | SEC-RB-04, 05, 06 | Deadline truyền xuyên lời gọi, timeout có cận, hủy timer | Timeline từng thao tác và thử hủy |
-| Nhiều replica cùng tiêu thụ số dư cuối | SEC-RB-03, 08 | Cập nhật nguyên tử, trạng thái sống qua restart | Kiểm thử tranh chấp và restart |
-| Retry vượt giới hạn connection pool | SEC-RB-09 | Admission control cho mọi attempt | Mức đồng thời cực đại và số lần bị chặn |
-| Không điều tra được nguyên nhân dừng | SEC-RB-10 | Metric, trace và reason code thống nhất | Đối chiếu bộ đếm với sự kiện gửi |
-| Reset cấu hình làm mất cận ngân sách | SEC-RB-08, 11 | Quyền reset và audit; công thức có tín dụng bổ sung | Thử quyền thay đổi và kiểm tra cận sau reset |
+| R-RB-01: Retries amplify outage load | SEC-RB-01, 02, 03 | Shared permiter, deduplicated credit grants | Actual dispatched attempts and credit history |
+| One operation holds resources too long | SEC-RB-04, 05, 06 | Cross-call deadline propagation, bounded timeouts, timer cleanup | Per-operation timelines and cancel tests |
+| Multiple replicas spend last credit concurrently | SEC-RB-03, 08 | Atomic updates, state surviving restarts | Contention and restart tests |
+| Retries breach connection pool cap | SEC-RB-09 | Admission control across all attempts | Peak concurrency and block counts |
+| Unable to investigate stop causes | SEC-RB-10 | Unified metrics, traces, and reason codes | Reconciling counters with dispatch events |
+| Config resets break budget bounds | SEC-RB-08, 11 | Reset permissions and audits; bound formula includes added credits | Permission-edit tests and post-reset bound checks |
 
-## 10. Tiêu chí kiểm thử và bằng chứng
+## 10. Test criteria and evidence
 
-### 10.1. Ma trận kiểm chứng
+### 10.1. Verification matrix
 
-| Ca kiểm thử | Thiết lập và kích thích | Kết quả mong đợi |
+| Test case | Setup and stimulus | Expected outcome |
 |---|---|---|
-| T01 — Số dư có cận | Kiểm thử bộ cấp phép với 20 tín dụng, không có sự kiện cấp thêm; xin 21 giấy phép retry | Chỉ 20 lần thành công, số dư không âm |
-| T02 — Cấp tín dụng | Từ số dư 0, ghi nhận 100 initial attempt đủ điều kiện rồi xin giấy phép | Cấp được 10 giấy phép; không có nạp theo thời gian |
-| T03 — Trần bucket | Số dư đang là 20; ghi thêm nhiều initial attempt | Số dư vẫn không vượt 20; không tích lũy tín dụng ngoài bucket |
-| T04 — Tranh tín dụng cuối | Chỉ còn 1 tín dụng; 50 caller qua nhiều replica đồng thời xin giấy phép | Nhiều nhất 1 caller được phép phát retry |
-| T05 — Cận tổng | Từ khởi tạo, tạo 1.000 initial attempt và các lỗi cho phép retry, xen kẽ theo lịch kiểm thử, không reset | Tổng retry thực phát không vượt 120, dù từng thao tác còn attempt |
-| T06 — Chống cấp lặp | Gửi cùng sự kiện initial attempt nhiều lần | Chỉ được cấp tín dụng một lần |
-| T07 — Không tự cấp tín dụng | Phát retry và các request bị admission control từ chối | Các sự kiện này không tăng tín dụng |
-| T08 — Deadline | Lịch backoff hoặc thời gian chờ từ B không vừa deadline | Không phát retry ngoài thời gian hữu ích; có lý do dừng rõ ràng |
-| T09 — Giới hạn từng thao tác | Ngân sách còn nhiều, B tiếp tục trả lỗi được retry | Không có attempt thứ 4 cho cùng thao tác |
-| T10 — Mất trạng thái | Restart replica, thêm replica hoặc làm kho trạng thái không truy cập được | Không nhận thêm tín dụng khởi tạo; không phát retry thiếu giấy phép |
-| T11 — Hủy | Hủy thao tác trong thời gian backoff và sát thời điểm phát | Timer được dọn; không phát attempt khi đã quan sát hủy trước dispatch |
-| T12 — Tác dụng phụ | Với luồng ghi có idempotency, làm mất phản hồi sau khi dependency đã xử lý | Không tạo thêm kết quả nghiệp vụ ngoài hợp đồng idempotency |
-| T13 — Retry ẩn | Bật tracing tại mọi điểm gửi, gây lỗi ở SDK hoặc proxy | Mọi lần gọi bổ sung thuộc phạm vi đều có giấy phép; phát hiện cấu hình gửi ngoài kiểm soát |
-| T14 — Giới hạn đồng thời | Nhiều thao tác initial và retry cùng tới ranh giới A gọi B | Không vượt 50 attempt đang chạy |
-| T15 — Bỏ qua cách đếm | Đổi header, request ID, key client hoặc tên endpoint tương đương | Không tạo ngân sách mới trái phạm vi; tín dụng không tăng do nhãn do client tự khai |
+| T01 — Bounded balance | Test permiter with 20 credits, zero extra grants; request 21 retry permits | Only 20 succeed; balance never negative |
+| T02 — Credit grants | Starting at 0, record 100 eligible initial attempts then request permits | Grants 10 permits; zero time-based refill |
+| T03 — Bucket cap | Balance at 20; record many more initial attempts | Balance never exceeds 20; zero off-bucket credit hoarding |
+| T04 — Racing last credit | Only 1 credit remains; 50 callers across replicas concurrently request permit | At most 1 caller allowed to dispatch retry |
+| T05 — Aggregate ceiling | From start, run 1,000 initial attempts and retryable failures on schedule, no resets | Actual dispatched retries never exceed 120, even if operations still have attempts left |
+| T06 — Deduplicated grants | Send identical initial-attempt event repeatedly | Credits granted only once |
+| T07 — No self-crediting | Dispatch retries and admission-rejected requests | These events grant zero credits |
+| T08 — Deadlines | Backoff or B-dictated wait exceeds deadline | Zero retries outside useful time; clear stop reason |
+| T09 — Per-op cap | Budget plentiful; B keeps returning retryable errors | Zero 4th attempts for the same operation |
+| T10 — State loss | Restart replicas, add replicas, or make state store unreachable | Zero fresh startup credits; zero unpermitted retries dispatched |
+| T11 — Cancellation | Cancel operation during backoff and right before dispatch | Timers cleaned; zero attempts fired once cancel observed pre-dispatch |
+| T12 — Side effects | On an idempotent write flow, drop response post-dependency processing | Zero extra business outcomes outside idempotency contract |
+| T13 — Hidden retries | Trace all egress points; inject errors in SDK or proxy | Every in-scope additional call has a permit; catches unbudgeted retry configs |
+| T14 — Concurrency limit | Initial and retry operations arrive together at A-to-B boundary | Never exceed 50 active attempts |
+| T15 — Counting bypass | Vary headers, request IDs, client keys, or equivalent endpoint names | Creates no out-of-scope budget; credits never grow from client-declared labels |
 
-T01–T04 có thể kiểm thử trực tiếp bộ cấp phép bằng trạng thái và đồng hồ kiểm soát được. Các ca tích hợp phải đối chiếu giấy phép với sự kiện gửi thật, không chỉ số lần một hàm retry được gọi.
+T01–T04 can unit-test the permiter directly with controlled state and clocks. Integration cases must reconcile permits with real send events, not merely how often a retry helper ran.
 
-Với T05, 120 là cận trên chứ không phải số retry bắt buộc đạt. Nếu tín dụng bị bỏ khi bucket đầy, hoặc deadline, attempt limit và giới hạn đồng thời chặn trước, số thực tế có thể thấp hơn.
+In T05, 120 is an upper bound rather than a required target count. If credits spill on a full bucket, or deadlines, attempt caps, and concurrency caps intervene first, actual counts can be lower.
 
-T12 là kiểm thử cần bổ sung khi áp dụng chính sách cho thao tác ghi; nó không biến ví dụ đọc trạng thái ở phần trước thành một thao tác ghi.
+T12 is a mandatory additional test when applying policies to write operations; it does not turn the prior status-read example into a write operation.
 
-### 10.2. Lỗi tại các điểm không chắc chắn
+### 10.2. Failures at uncertainty points
 
-Cần có kịch bản gây lỗi ở những khoảng sau:
+Include fault scenarios targeting these intervals:
 
-- Kho đã trừ tín dụng nhưng caller chưa nhận kết quả.
-- Caller có giấy phép nhưng bị hủy trước khi gửi.
-- Request đã gửi nhưng kết quả chưa về.
-- Một sự kiện cấp tín dụng được phát lại sau reconnect.
-- Replica cũ vẫn chạy trong khi một phần ngân sách được thu hồi và cấp cho replica khác.
-- Cấu hình đổi giữa lúc initial attempt và retry tiếp theo.
-- Backoff của nhiều thao tác kết thúc gần như đồng thời sau một đợt lỗi.
+- Store deducted credit yet caller never received response.
+- Caller received permit yet canceled before sending.
+- Request sent yet response has not arrived.
+- A credit-grant event replayed after reconnect.
+- Old replica still runs while part of its budget gets reclaimed and given to another replica.
+- Configuration changes between an initial attempt and its next retry.
+- Backoffs for many operations expire almost simultaneously after an error wave.
 
-Để kết luận đạt, cần ghi phạm vi policy, số replica, trạng thái đầu, lịch sự kiện và nguồn đếm. Nếu cho phép sai số, phải so sánh với cận sai số đã phê duyệt. Cụm “phần lớn retry đã bị chặn” không chứng minh yêu cầu về ngân sách.
+To declare pass, record policy scope, replica counts, initial states, event schedules, and counting sources. Where error bounds are permitted, compare against approved error bounds. "Most retries were blocked" does not prove budget requirements.
 
-Đo riêng độ trễ và tài nguyên khi bật kiểm soát. Một ngân sách đúng về số học nhưng tạo hàng triệu timer chờ hoặc khóa nóng tại kho trạng thái vẫn có thể gây rủi ro availability.
+Separately measure latency and resource costs when controls are active. A mathematically sound budget spawning millions of wait timers or hot state-store locks can still introduce availability risks.
 
-## 11. Logging, metric và xử lý vận hành
+## 11. Logging, metrics, and operational handling
 
-Các chỉ số tối thiểu nên phân biệt:
+Minimum metrics should distinguish:
 
 ```text
 initial_attempts_admitted_total
@@ -478,73 +478,73 @@ attempts_in_flight
 scheduled_retry_tasks
 ```
 
-Đây là ví dụ tên metric. Chỉ dùng nhãn có tập giá trị được kiểm soát như dependency group, operation class và reason code. Không gắn request ID, user ID hoặc tenant ID có số lượng không giới hạn vào mọi nhãn metric.
+These are example metric names. Use only controlled value sets for labels like dependency group, operation class, and reason code. Never attach unbounded request IDs, user IDs, or tenant IDs to all metric labels.
 
-Dữ liệu chi tiết có thể ghi ở log hoặc trace với chính sách truy cập và lưu giữ phù hợp:
+Detailed data belongs in logs or traces with suitable access and retention policies:
 
-- Request hoặc operation reference nội bộ.
-- Dependency, policy ID và phiên bản.
-- Loại attempt, số thứ tự và lý do retry.
-- Thời gian chờ, deadline còn lại và timeout được áp dụng.
-- Quyết định ngân sách và lý do dừng.
-- Kết quả attempt, độ trễ và trạng thái hủy.
+- Internal request or operation reference.
+- Dependency, policy ID, and version.
+- Attempt type, sequence number, and retry reason.
+- Wait time, remaining deadline, and applied timeout.
+- Budget decision and stop reason.
+- Attempt outcome, latency, and cancellation state.
 
-Không ghi credential, bearer token, OTP hoặc payload nhạy cảm chỉ để chứng minh retry. Một log storm trong sự cố có thể làm cạn chính tài nguyên cần bảo vệ, nên phải chốt sampling, tổng hợp và cận lưu lượng log.
+Never log credentials, bearer tokens, OTPs, or sensitive payloads solely to prove retries. Log storms during outages can exhaust the exact resources under protection, so lock down sampling, aggregation, and log volume ceilings.
 
-### 11.1. Đọc số liệu đúng phạm vi
+### 11.1. Reading numbers in the right scope
 
-Dashboard phải nêu rõ tỷ lệ đang là `R/O` hay `R/(O+R)`, cửa sổ quan sát và phạm vi dependency. Với bucket có burst, so sánh tỷ lệ ngắn hạn trực tiếp với `β` có thể báo sai.
+Dashboards must state clearly whether ratios are `R/O` or `R/(O+R)`, observation windows, and dependency scopes. With burst buckets, directly comparing short-window ratios against `β` can trigger false alarms.
 
-Cận kiểm chứng trong một khoảng cần tính cả số dư đầu khoảng:
+Verification bounds over an interval must include starting balances:
 
 ```text
 R_interval <= credits_at_interval_start + β × O_interval
 ```
 
-Nếu không biết số dư đầu khoảng, có thể dùng `Bmax` làm cận bảo thủ. Nếu có reset, cấp ngoại lệ hoặc cơ chế hoàn tín dụng, phải tính các nguồn đó theo chính sách tương ứng.
+If starting interval balance is unknown, `Bmax` serves as a conservative bound. Where resets, exception grants, or credit refunds exist, include those sources per policy.
 
-Giấy phép đã cấp có thể nhiều hơn retry thực phát khi caller bị hủy sau lúc tiêu thụ. Cần giữ riêng hai đại lượng để giải thích chênh lệch. Không lấy số retry thành công làm số retry đã tạo tải.
+Issued permits can exceed dispatched retries when callers cancel after consumption. Keep both figures separate to explain differences. Never treat successful retry counts as load-generating retry counts.
 
-Hủy hedged attempt thua cuộc cũng không chứng minh phía server đã ngừng mọi công việc. Tải quan sát tại dependency và thời gian giữ tài nguyên vẫn cần được đo.
+Canceling losing hedged attempts also does not prove the server halted all work. Dependency-observed load and resource hold times still need measurement.
 
-### 11.2. Các tín hiệu cần phản ứng
+### 11.2. Signals requiring action
 
-- Retry tăng cùng timeout và độ trễ dependency: kiểm tra vòng khuếch đại tải.
-- Ngân sách thường xuyên cạn: kiểm tra lỗi phụ thuộc, ngưỡng quá thấp, policy sai hoặc retry không hữu ích.
-- Retry thành công rất thấp: cân nhắc loại lỗi được phép retry và thời gian chờ.
-- Số retry thực phát vượt số giấy phép: điều tra retry ẩn hoặc lỗi ranh giới quan sát.
-- Tín dụng tăng khi không có initial attempt đủ điều kiện: điều tra reset, cấp lặp hoặc định danh không ổn định.
-- Số task chờ tăng dù số retry phát thấp: kiểm tra backoff queue và cơ chế hủy.
+- Retries rising alongside timeouts and dependency latency: check for load-amplification loops.
+- Budgets exhausting frequently: check dependency faults, overly tight thresholds, misconfigured policies, or futile retries.
+- Very low retry success rate: review retry-eligible error types and wait intervals.
+- Dispatched retries exceeding issued permits: investigate hidden retries or observation-boundary bugs.
+- Credits rising with zero eligible initial attempts: investigate resets, duplicate grants, or unstable identifiers.
+- Pending task counts climbing despite low dispatched retries: check backoff queues and cancellation mechanics.
 
-Không tự tăng ngân sách chỉ để giảm cảnh báo hết tín dụng. Cần xem dependency có năng lực xử lý phần tải bổ sung hay không và những thao tác nào đang tạo retry.
+Never raise budgets solely to silence low-credit alerts. Check whether dependencies can handle extra load and which operations generate retries.
 
-Với hàng đợi bất đồng bộ, xử lý lại message cũng cần mô hình tương tự: giới hạn số lần phát lại, tuổi tối đa của công việc, ngân sách chung và cơ chế chuyển sang hàng đợi lỗi khi không thể tiếp tục. Replay thủ công hoặc redelivery không được tự biến mọi công việc cũ thành nguồn tín dụng mới ngoài thiết kế.
+With asynchronous queues, message reprocessing requires a parallel model: redelivery caps, max work age, shared budgets, and dead-letter routing when unable to proceed. Manual replays or redeliveries must never turn old work into unbudgeted credit sources.
 
-## 12. Các lỗi đặc tả thường gặp
+## 12. Common specification mistakes
 
-| Đặc tả hoặc cách hiểu | Hệ quả | Cách sửa |
+| Phrasing or assumption | Consequence | How to fix |
 |---|---|---|
-| “Mỗi request được retry 3 lần” | Không rõ tổng attempt; không có cận cho cả nhóm | Nêu tổng attempt và ngân sách dùng chung |
-| “Retry tối đa 10%” | Không rõ mẫu số, cửa sổ và burst | Nêu công thức, đơn vị và trạng thái khởi tạo |
-| “Có backoff nên tải đã an toàn” | Retry vẫn có thể rất nhiều hoặc đồng loạt | Kết hợp ngân sách, jitter và cận tài nguyên |
-| “Timeout nghĩa là chưa xử lý” | Tạo tác dụng phụ trùng | Xác định trạng thái chưa biết, idempotency và đối soát |
-| “Ngân sách mỗi process là ngân sách toàn hệ thống” | Tổng tăng theo replica và restart | Dùng phạm vi thực thi đúng với cam kết |
-| “SDK tự retry nên không cần đếm” | Ngân sách ứng dụng không phản ánh tải thật | Đưa mọi điểm gửi bổ sung vào chính sách |
-| “Hedging không phải retry nên được miễn” | Tạo đường phát tải bổ sung ngoài cận | Định nghĩa nhóm additional attempts và ngoại lệ có cận |
-| “Cứ thất bại thì hoàn tín dụng” | Dependency đã chịu tải nhưng ngân sách không giảm | Chỉ hoàn theo bằng chứng chưa phát, nhiều nhất một lần |
-| “Đổi version policy thì tạo bucket đầy” | Reset trở thành nguồn cấp thêm ngoài công thức | Quy định chuyển trạng thái và audit tín dụng bổ sung |
-| “Còn tín dụng thì phải retry” | Retry cả khi hết deadline, caller hủy hoặc lỗi vĩnh viễn | Kiểm tra đồng thời mọi điều kiện cần |
+| "Each request may retry 3 times" | Total attempts unclear; no group-wide ceiling | Specify total attempts and shared budgets |
+| "Max 10% retries" | Denominator, window, and burst unclear | State formula, units, and initial state |
+| "We have backoff so load is safe" | Retries can still be huge or synchronized | Combine budgets, jitter, and resource ceilings |
+| "Timeout means unprocessed" | Creates duplicate side effects | Define unknown states, idempotency, and reconciliation |
+| "Per-process budget is system-wide" | Totals grow with replicas and restarts | Match enforcement scope to commitments |
+| "SDK auto-retries need no counting" | App budgets misrepresent true load | Bring all extra send points under policy |
+| "Hedging isn't retrying so it's exempt" | Creates unbudgeted load path | Define additional-attempts group and bounded exceptions |
+| "Refund credits on every failure" | Dependency took load yet budget never shrinks | Refund at most once only upon proof never sent |
+| "Policy version bump creates full bucket" | Resets become off-formula credit mints | Define state migration and audit extra credits |
+| "Credits left means must retry" | Retries past deadlines, caller cancels, or permanent errors | Check all necessary conditions simultaneously |
 
-## 13. Bài tập áp dụng
+## 13. Practice exercise
 
-Bạn phụ trách một service gửi yêu cầu tạo báo cáo sang một dependency xử lý bất đồng bộ. Dependency đôi khi nhận job thành công nhưng phản hồi bị mất. Hãy viết bản đặc tả gồm:
+You own a service sending report-creation requests to an asynchronous dependency. The dependency occasionally accepts jobs successfully yet responses drop. Write a specification covering:
 
-1. Rủi ro làm tăng tải và rủi ro tạo job trùng; chỉ ra tài nguyên bị ảnh hưởng.
-2. Ranh giới initial attempt, retry, redelivery và thao tác đối soát.
-3. Phạm vi ngân sách, công thức, trạng thái ban đầu và điều kiện cấp tín dụng.
-4. Tổng attempt, deadline, backoff, quy tắc retry và hợp đồng idempotency.
-5. Hành vi khi hết ngân sách, mất kho trạng thái, restart hoặc caller hủy.
-6. Ít nhất một ca kiểm thử đồng thời, một ca mất phản hồi và một ca reset cấu hình.
-7. Chuỗi truy vết từ rủi ro tới yêu cầu, quyết định kiến trúc và bằng chứng kiểm thử.
+1. Load-amplification risks and duplicate-job risks; list affected resources.
+2. Boundaries of initial attempts, retries, redeliveries, and reconciliation actions.
+3. Budget scope, formula, initial state, and credit-granting conditions.
+4. Total attempts, deadlines, backoff, retry rules, and idempotency contract.
+5. Behavior on budget exhaustion, state-store loss, restarts, or caller cancellation.
+6. At least one concurrency test, one lost-response test, and one config-reset test.
+7. Traceability chain from risks to requirements, architectural decisions, and test evidence.
 
-Tự kiểm tra: một nhóm triển khai độc lập có xác định được **khi nào được phát attempt tiếp theo**, và một nhóm kiểm thử độc lập có chứng minh được **tổng tải bổ sung không vượt cận đã cam kết** hay không? Nếu vẫn phải đoán cách đếm, phạm vi hoặc nguồn tín dụng, yêu cầu chưa đủ cụ thể.
+Self-check: can an independent implementation team determine **when the next attempt may fire**, and can an independent test team prove **total extra load never exceeds committed bounds**? If counting rules, scopes, or credit sources must be guessed, requirements remain underspecified.

@@ -1,86 +1,86 @@
-# Dự án thực hành: Tự động provision account theo sự kiện HR
+# Hands-on Project: Automated Account Provisioning from HR Events
 
-> **Chương:** Dự án thực hành  
-> **Chủ đề:** Tự động provision account  
-> **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` — quản lý vòng đời danh tính IAM theo Joiner–Mover–Leaver, từ xác minh, tạo tài khoản, cấp quyền tới rà soát, điều chỉnh và thu hồi khi thay đổi vai trò; liên kết IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán.  
-> **Độ khó:** Trung cấp | **Thời lượng:** 120–180 phút | **Yêu cầu:** Python 3.10+, SQLite (thư viện chuẩn).
+> **Chapter:** Hands-on Project  
+> **Topic:** Automate Account Provisioning  
+> **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` — IAM identity lifecycle management following Joiner–Mover–Leaver, from verification, account creation, and permission assignment to review, adjustment, and revocation upon role changes; connecting IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing.  
+> **Difficulty:** Intermediate | **Duration:** 120–180 minutes | **Requirements:** Python 3.10+, SQLite (standard library).
 
-## 1. Bối cảnh và yêu cầu đầu ra
+## 1. Context and Expected Outcomes
 
-Công ty có hệ thống HR làm nguồn dữ liệu nhân sự, một dịch vụ IAM và nhiều ứng dụng nội bộ. Khi nhân viên mới gia nhập, tổ chức muốn **tự động tạo tài khoản ở đúng các ứng dụng, vào đúng ngày bắt đầu làm việc, với quyền tối thiểu đã được phê duyệt**. Nếu thao tác thủ công từng ứng dụng, quy trình dễ chậm, bỏ sót người, tạo trùng tài khoản hoặc cấp thừa quyền.
+A company has an HR system as its personnel data source, an IAM service, and multiple internal applications. When a new employee joins, the organization wants to **automatically create accounts in the right applications, on the right start date, with approved least-privilege permissions**. Doing this manually in each application is slow, risks missing people, creates duplicate accounts, or grants excessive permissions.
 
-Dự án này xây một **pipeline provisioning theo sự kiện**: sự kiện Joiner đã xác minh từ HR được nhận vào IAM; IAM tạo identity ổn định và các job theo chính sách; worker tự xử lý từng ứng dụng, chịu lỗi độc lập, lưu ACK và đối soát kết quả. Các ca lỗi mạng, mất ACK, sự kiện gửi lặp và ngày bắt đầu trong tương lai phải được xử lý an toàn.
+This project builds an **event-driven provisioning pipeline**: a verified Joiner event from HR is ingested by IAM; IAM creates a stable identity and policy-derived jobs; workers process each application independently, tolerate failures, store ACKs, and reconcile results. Network errors, lost ACKs, duplicate events, and future start dates must all be handled safely.
 
-Bài tập tập trung vào **tự động hóa cấp phát account trên nhiều hệ thống**, là bước vận hành tiếp theo sau thiết kế identity và cấu hình provisioning. Không có kết nối IdP thật, HTTP thật, token thật hay tài khoản thật; toàn bộ provider và dữ liệu HR được giả lập trong một lab cục bộ.
+The exercise focuses on **automating account provisioning across multiple systems**, the operational step following identity design and provisioning configuration. There is no real IdP connection, real HTTP traffic, real tokens, or real accounts; all providers and HR data are simulated in a local lab.
 
-Sau khi làm xong, bạn cần có khả năng:
+Upon completion, you should be able to:
 
-1. Chuyển một Joiner đã được phê duyệt thành identity + nhiều job cấp phát trong một giao dịch.
-2. Tính danh sách ứng dụng và quyền theo ma trận **RBAC**; dùng trạng thái hiệu lực và tenant như ràng buộc **ABAC**.
-3. Giải thích luồng tự động `WAITING_START → QUEUED → DONE/RETRY/BLOCKED`, và ý nghĩa từng trạng thái.
-4. Chứng minh retry sau lỗi 503 hoặc mất ACK **không tạo account trùng**.
-5. Theo dõi account theo từng ứng dụng, so sánh dữ liệu mong muốn với kết quả thực tế, nhận diện quyền dư.
-6. Nêu bước tích hợp SCIM, IdP/SSO và kế hoạch mở rộng Mover–Leaver, bao gồm tài khoản dịch vụ.
+1. Convert an approved Joiner into an identity + multiple provisioning jobs within a single transaction.
+2. Compute target applications and permissions from an **RBAC** matrix; use effective status and tenant as **ABAC** constraints.
+3. Explain the automated flow `WAITING_START → QUEUED → DONE/RETRY/BLOCKED` and the meaning of each state.
+4. Demonstrate that retrying after a 503 error or lost ACK **does not create duplicate accounts**.
+5. Track accounts per application, compare desired state against actual state, and identify excess permissions.
+6. Outline SCIM and IdP/SSO integration steps and an expansion plan for Mover–Leaver, including service accounts.
 
-## 2. Thiết kế tự động hóa
+## 2. Automation Design
 
 ```mermaid
 flowchart TD
-    A["HR gửi Joiner đã xác minh"] --> B["IAM kiểm tra nguồn, duyệt, schema"]
-    B --> C{"Hợp lệ và policy có mapping?"}
-    C -- "Không" --> X["Reject: không tạo identity/job"]
-    C -- "Có" --> D["Một transaction: identity + inbox + outbox"]
-    D --> E["Worker theo lịch / queue"]
-    E --> F{"Đến ngày start_date?"}
-    F -- "Chưa" --> G["WAITING_START"]
-    F -- "Đã" --> H["Cấp phát từng ứng dụng"]
+    A["HR sends verified Joiner"] --> B["IAM checks source, approval, schema"]
+    B --> C{"Valid and policy has mapping?"}
+    C -- "No" --> X["Reject: do not create identity/job"]
+    C -- "Yes" --> D["Single transaction: identity + inbox + outbox"]
+    D --> E["Scheduled / queue worker"]
+    E --> F{"start_date reached?"}
+    F -- "No" --> G["WAITING_START"]
+    F -- "Yes" --> H["Provision per application"]
     H --> I["IdP / API / SCIM adapter"]
-    I --> J{"Có ACK và remote_id?"}
-    J -- "Có" --> K["DONE"]
-    J -- "Lỗi tạm thời / mất ACK" --> L["RETRY + đối soát"]
-    J -- "Xung đột ownership" --> M["BLOCKED: xử lý thủ công"]
+    I --> J{"ACK and remote_id received?"}
+    J -- "Yes" --> K["DONE"]
+    J -- "Transient error / lost ACK" --> L["RETRY + reconciliation"]
+    J -- "Ownership conflict" --> M["BLOCKED: manual handling"]
     L --> E
     K --> N["Metrics, audit, reconciliation"]
     M --> N
 ```
 
-Tạo account là một thao tác phân tán. Giao dịch lưu identity/outbox trên IAM **không thể bao trùm** commit ở IdP hoặc SaaS. Bởi vậy hệ thống dùng **transactional outbox**, retry có kiểm soát, khóa tương quan và reconciliation. Yêu cầu có thể được gửi ít nhất một lần nhưng phải giảm tối đa khả năng nhân đôi tác dụng cấp phát (*effectively-once provisioning*).
+Creating accounts is a distributed operation. The transaction saving identity/outbox in IAM **cannot span** commits at the IdP or SaaS apps. Therefore, the system uses a **transactional outbox**, controlled retries, correlation keys, and reconciliation. Requests may be delivered at-least-once while minimizing duplicate provisioning side effects (*effectively-once provisioning*).
 
-### 2.1. Ma trận ứng dụng và quyền
+### 2.1. Application and Permission Matrix
 
-| Phòng ban | Chức danh | Ứng dụng và quyền |
+| Department | Job Title | Applications and Permissions |
 |---|---|---|
 | Engineering | Developer | `work-portal: portal:read`; `source-control: repo:read` |
 | Support | Agent | `work-portal: portal:read`; `ticket-system: ticket:read` |
 | Finance | Analyst | `work-portal: portal:read`; `finance-ledger: ledger:read` |
 
-Các quyền chỉ để mô phỏng và đều ở mức đọc. Không nhận danh sách `requested_groups` hay `admin` từ sự kiện HR. Quyền nhạy cảm, đặc quyền và tài khoản dịch vụ cần workflow riêng có owner/phê duyệt.
+Permissions are for simulation only and are all read-level. Do not accept `requested_groups` or `admin` lists from HR events. Sensitive permissions, privileged access, and service accounts require separate workflows with owners/approvals.
 
-### 2.2. Từ định danh đến account
+### 2.2. From Identity to Accounts
 
-| Khóa | Nguồn | Vai trò |
+| Key | Source | Role |
 |---|---|---|
-| `event_id` | HR/event bus | Chống lặp thông điệp; phát hiện cùng ID nhưng thay nội dung |
-| `employee_id` | HR | Khóa nhân sự, làm `externalId` cho provider |
-| `identity_id` | IAM | UUID nội bộ ổn định dù email, vai trò thay đổi |
-| `work_email` | HR/IdP | Thuộc tính đăng nhập, có thể thay đổi; không làm khóa định danh bền vững |
-| `remote_id` | Ứng dụng đích | ID account do mỗi provider cấp, cần giữ cùng `app_id` và `tenant_id` |
-| `tenant_id` | Tổ chức | Ranh giới để không truy vấn và tạo nhầm account khác tenant |
+| `event_id` | HR / event bus | Deduplicates messages; detects same ID with altered content |
+| `employee_id` | HR | Personnel key, used as `externalId` for providers |
+| `identity_id` | IAM | Stable internal UUID even if email or role changes |
+| `work_email` | HR / IdP | Login attribute, mutable; not used as a durable identity key |
+| `remote_id` | Target application | Account ID issued by each provider, stored alongside `app_id` and `tenant_id` |
+| `tenant_id` | Organization | Boundary preventing cross-tenant queries and account creation |
 
-Một người có một identity trong IAM nhưng có nhiều account đích. Một account đã tạo tại provider không có nghĩa IAM đã nhận ACK; một identity đã có không có nghĩa tài khoản đích đã tồn tại hoặc có thể đăng nhập SSO.
+One person has one identity in IAM but multiple target accounts. An account created at a provider does not mean IAM received the ACK; an existing identity does not mean target accounts exist or can log in via SSO.
 
-## 3. Chuẩn bị và sự kiện đầu vào
+## 3. Preparation and Input Event
 
-Tạo thư mục riêng cho lab:
+Create a dedicated lab directory:
 
 ```text
 auto-account-provision/
 ├── auto_provision.py
 ├── joiner-3001.json
-└── auto-provision.sqlite     # tự tạo khi chạy
+└── auto-provision.sqlite     # auto-created when run
 ```
 
-Lưu file `joiner-3001.json`:
+Save `joiner-3001.json`:
 
 ```json
 {
@@ -99,11 +99,11 @@ Lưu file `joiner-3001.json`:
 }
 ```
 
-Ngày trong quá khứ giúp chạy lab ở thời điểm nào cũng được. Miền `example.test` và mã nhân viên là dữ liệu giả. Các cờ xác minh/phê duyệt trong JSON **chỉ mang ý nghĩa mô phỏng**; production phải xác thực kênh HR, phê duyệt và quyền nguồn, không tin boolean từ client.
+A past date lets you run the lab at any time. The `example.test` domain and employee IDs are dummy data. The verification/approval flags in the JSON **are for simulation only**; production must authenticate the HR channel, approvals, and source permissions rather than trusting client-supplied booleans.
 
-## 4. Mã nguồn pipeline provisioning
+## 4. Provisioning Pipeline Source Code
 
-Tạo file `auto_provision.py` như dưới đây. Chương trình dùng SQLite để mô phỏng cùng lúc identity registry, outbox, audit và các ứng dụng đích. Mỗi job được xử lý độc lập và có trạng thái riêng, còn cặp giao dịch provider/ACK được tách ra để mô phỏng mất xác nhận.
+Create `auto_provision.py` as shown below. The program uses SQLite to simulate the identity registry, outbox, audit log, and target applications simultaneously. Each job is processed independently with its own state, while the provider/ACK transaction pair is split to simulate lost acknowledgments.
 
 ```python
 import argparse
@@ -206,7 +206,7 @@ def audit(conn, action, reference, detail):
 
 def validate(raw):
     if not isinstance(raw, dict) or set(raw) != FIELDS:
-        raise ValueError("INVALID_SCHEMA: thiếu hoặc thừa trường")
+        raise ValueError("INVALID_SCHEMA: missing or extra fields")
     e = raw.copy()
     for field in FIELDS - {"hr_verified", "manager_approved"}:
         if not isinstance(e[field], str) or not e[field].strip():
@@ -245,7 +245,7 @@ def ingest(conn, path):
     waiting = dt.date.fromisoformat(e["start_date"]) > today_utc()
     state = "WAITING_START" if waiting else "QUEUED"
 
-    # Ingest một sự kiện và tạo toàn bộ job trong một transaction.
+    # Ingest one event and create all jobs in a single transaction.
     with conn:
         old = conn.execute(
             "SELECT payload_sha256 FROM inbox WHERE event_id=?",
@@ -262,7 +262,7 @@ def ingest(conn, path):
             (e["tenant_id"], e["employee_id"]),
         ).fetchone()
         if same_person:
-            raise ValueError("IDENTITY_EXISTS: cần Mover/Leaver")
+            raise ValueError("IDENTITY_EXISTS: Mover/Leaver required")
 
         identity_id = "sub-" + uuid.uuid4().hex
         conn.execute(
@@ -295,7 +295,7 @@ def ingest(conn, path):
 
 
 def provider_upsert(conn, job):
-    """Mock provider; origin_event_id là metadata riêng, không phải SCIM core."""
+    """Mock provider; origin_event_id is custom metadata, not SCIM core."""
     existing = conn.execute(
         """SELECT * FROM remote_accounts
            WHERE app_id=? AND tenant_id=? AND external_id=?""",
@@ -309,7 +309,7 @@ def provider_upsert(conn, job):
                 json.loads(job["scopes_json"])
         )
         if not matches:
-            raise ValueError("REMOTE_CONFLICT: tài khoản khác ownership/policy")
+            raise ValueError("REMOTE_CONFLICT: account has different ownership/policy")
         return existing["remote_id"], "REUSED"
 
     remote_id = "remote-" + uuid.uuid4().hex
@@ -349,7 +349,7 @@ def run_worker(conn, as_of, fail_app, lose_ack_app):
                 (job["id"],),
             )
 
-        # Lỗi tạm thời: app chưa thực hiện yêu cầu.
+        # Transient error: app has not processed the request.
         if fail_app == job["app_id"] and not failed_once:
             failed_once = True
             with conn:
@@ -362,7 +362,7 @@ def run_worker(conn, as_of, fail_app, lose_ack_app):
             print(f"RETRY_503: job={job['id']} app={job['app_id']}")
             continue
 
-        # Commit ở provider (giả lập) độc lập với ACK của IAM.
+        # Commit at (mock) provider independently of IAM's ACK.
         try:
             with conn:
                 remote_id, mode = provider_upsert(conn, job)
@@ -390,7 +390,7 @@ def run_worker(conn, as_of, fail_app, lose_ack_app):
             print(f"ACK_LOST: job={job['id']} remote_id={remote_id}")
             continue
 
-        # ACK được IAM ghi sau khi provider đã hoàn tất.
+        # ACK recorded by IAM after the provider completes.
         with conn:
             conn.execute(
                 """UPDATE jobs SET state='DONE', attempts=attempts+1,
@@ -486,7 +486,7 @@ def main():
     p = sub.add_parser("ingest")
     p.add_argument("file")
     p = sub.add_parser("run")
-    p.add_argument("--as-of", help="YYYY-MM-DD; chỉ để test lab")
+    p.add_argument("--as-of", help="YYYY-MM-DD; for lab testing only")
     p.add_argument("--fail-app", default="")
     p.add_argument("--lose-ack-app", default="")
     p = sub.add_parser("status")
@@ -539,9 +539,9 @@ if __name__ == "__main__":
 ```
 
 
-## 5. Thực hành luồng provisioning bình thường
+## 5. Practicing the Normal Provisioning Flow
 
-Chạy từ thư mục lab nơi chứa các file vừa tạo:
+Run from the lab directory containing the newly created files:
 
 ```bash
 python auto_provision.py init
@@ -550,14 +550,14 @@ python auto_provision.py status EMP-003001 --tenant tenant-a
 python auto_provision.py report
 ```
 
-**Kết quả mong đợi sau khi ingest:**
+**Expected results after ingest:**
 
-- Lệnh `ingest` báo `INGESTED: evt-300101 jobs=2 state=QUEUED`.
-- Một `identity_id` duy nhất có dạng `sub-...`.
-- Hai job ứng dụng ở trạng thái `QUEUED`: `source-control` và `work-portal`.
-- Mỗi job có `attempts=0`, `remote_id=null`; chưa có account đích.
+- `ingest` outputs `INGESTED: evt-300101 jobs=2 state=QUEUED`.
+- A single `identity_id` of the form `sub-...`.
+- Two application jobs in `QUEUED` state: `source-control` and `work-portal`.
+- Each job has `attempts=0`, `remote_id=null`; no target accounts exist yet.
 
-Chạy worker và kiểm tra kết quả:
+Run the worker and inspect the results:
 
 ```bash
 python auto_provision.py run
@@ -568,32 +568,32 @@ python auto_provision.py reconcile
 python auto_provision.py report
 ```
 
-| Quan sát | Kết quả đúng |
+| Observation | Correct Output |
 |---|---|
-| Job `source-control` | `DONE`, `attempts=1`, có `remote_id` |
-| Job `work-portal` | `DONE`, `attempts=1`, có `remote_id` khác |
+| Job `source-control` | `DONE`, `attempts=1`, has `remote_id` |
+| Job `work-portal` | `DONE`, `attempts=1`, has a different `remote_id` |
 | Account `source-control` | `external_id=EMP-003001`, `scopes=["repo:read"]` |
 | Account `work-portal` | `external_id=EMP-003001`, `scopes=["portal:read"]` |
-| Tổng remote account | **2** |
-| Reconciliation | Cả hai job đều `OK` |
+| Total remote accounts | **2** |
+| Reconciliation | Both jobs `OK` |
 
-Chạy lại `python auto_provision.py run`: không có job chờ, không tạo thêm account. Gửi lại sự kiện:
+Run `python auto_provision.py run` again: no pending jobs, no additional accounts created. Resubmit the event:
 
 ```bash
 python auto_provision.py ingest joiner-3001.json
 ```
 
-Phải nhận `EVENT_REPLAY_IGNORED`. Nếu giữ `event_id` nhưng sửa `full_name`, chương trình báo `EVENT_CONFLICT` và không sửa identity hay account.
+You should see `EVENT_REPLAY_IGNORED`. If you keep `event_id` but modify `full_name`, the program reports `EVENT_CONFLICT` and leaves identities and accounts unchanged.
 
-Trong lab, người học gọi `run` để quan sát. Production dùng scheduler, message consumer hoặc queue worker **tự xử lý** khi có job mới hay đến hạn retry.
+In the lab, learners invoke `run` to observe behavior. Production uses schedulers, message consumers, or queue workers that **automatically process** new jobs or scheduled retries.
 
-## 6. Thử lỗi riêng từng ứng dụng và mất ACK
+## 6. Testing Per-Application Failures and Lost ACKs
 
-Để chạy thí nghiệm từ đầu, có thể tạo thư mục lab mới chứa hai file mã/JSON. Hoặc xóa duy nhất file `auto-provision.sqlite` trong thư mục lab cá nhân sau khi đã đóng chương trình, rồi chạy `init` và `ingest` lại. Không dùng thao tác xóa trên dữ liệu công ty.
+To run experiments from scratch, create a new lab folder containing the two script/JSON files, or delete only `auto-provision.sqlite` in your personal lab folder after closing the program, then re-run `init` and `ingest`. Never perform delete operations on company data.
 
-### 6.1. Một provider báo lỗi tạm thời
+### 6.1. One Provider Reports a Transient Error
 
-Với database lab mới:
+With a fresh lab database:
 
 ```bash
 python auto_provision.py init
@@ -603,16 +603,16 @@ python auto_provision.py status EMP-003001 --tenant tenant-a
 python auto_provision.py report
 ```
 
-| Ứng dụng | Kết quả |
+| Application | Result |
 |---|---|
-| `source-control` | `RETRY`, `last_error=MOCK_HTTP_503`, `attempts=1`, chưa có account |
-| `work-portal` | `DONE`, `attempts=1`, account đã được tạo |
+| `source-control` | `RETRY`, `last_error=MOCK_HTTP_503`, `attempts=1`, no account yet |
+| `work-portal` | `DONE`, `attempts=1`, account created |
 
-Ứng dụng thứ nhất lỗi không làm rollback công việc đã hoàn tất ở ứng dụng thứ hai. Production cần phân loại lỗi: `429` và `5xx` thường được retry theo backoff; schema sai, thiếu phê duyệt hoặc xung đột ownership phải chuyển điều tra.
+Failure in the first application does not roll back completed work in the second application. Production must classify errors: `429` and `5xx` are usually retried with backoff; invalid schemas, missing approvals, or ownership conflicts must be routed for investigation.
 
-### 6.2. Provider đã tạo account nhưng IAM mất phản hồi
+### 6.2. Provider Created Account but IAM Lost the Response
 
-Tiếp tục từ trạng thái mục 6.1:
+Continuing from the state in Section 6.1:
 
 ```bash
 python auto_provision.py run --lose-ack-app source-control
@@ -620,13 +620,13 @@ python auto_provision.py status EMP-003001 --tenant tenant-a
 python auto_provision.py remote EMP-003001 --tenant tenant-a --app source-control
 ```
 
-Kết quả cần quan sát:
+Results to observe:
 
-- Job `source-control` còn `RETRY`, `attempts=2`, `last_error=MOCK_ACK_LOST`, trường `remote_id` **trên job** vẫn `null`.
-- App đã có account `source-control` với một `remote_id` và scope `repo:read`.
-- Job `work-portal` vẫn `DONE`, không bị chạy lại.
+- Job `source-control` remains `RETRY`, `attempts=2`, `last_error=MOCK_ACK_LOST`, and `remote_id` **on the job** is still `null`.
+- The app already has a `source-control` account with a `remote_id` and scope `repo:read`.
+- Job `work-portal` remains `DONE` and is not re-executed.
 
-Ghi lại `remote_id` của account. Sau đó:
+Note the account's `remote_id`. Then run:
 
 ```bash
 python auto_provision.py run
@@ -637,15 +637,15 @@ python auto_provision.py report
 python auto_provision.py audit
 ```
 
-Worker phải in `PROVISIONED_REUSED` cho `source-control`. Job chuyển `DONE`, `attempts=3` và nhận **đúng remote_id đã có**. Tổng account vẫn bằng hai.
+The worker must print `PROVISIONED_REUSED` for `source-control`. The job transitions to `DONE`, `attempts=3`, and records **the exact existing remote_id**. Total accounts remain two.
 
-**Điểm thiết kế:** Sau timeout, client không biết provider đã commit hay chưa. Gọi lại tạo User vô điều kiện có thể gây duplicate. Worker phải tìm/tương quan account theo khóa nhân sự bền vững, tenant, ứng dụng và ownership trước khi tạo.
+**Design Point:** After a timeout, the client does not know whether the provider committed. Unconditionally re-calling User creation can cause duplicates. The worker must query/correlate the account by durable personnel key, tenant, application, and ownership before creating.
 
-`origin_event_id` trong mock được dùng để chứng minh nguồn tạo; đó **không phải thuộc tính chuẩn** của SCIM User. Hệ thống thật cần bảng ánh xạ đáng tin cậy từ HR identity đến connector/tenant/remote ID.
+`origin_event_id` in the mock is used to prove creation provenance; it is **not a standard attribute** of SCIM User. Real systems need a reliable mapping table from HR identity to connector/tenant/remote ID.
 
-## 7. Chờ đúng ngày bắt đầu
+## 7. Waiting for the Exact Start Date
 
-Tạo `joiner-future.json` bằng cách sao chép `joiner-3001.json`, rồi thay đồng thời:
+Create `joiner-future.json` by copying `joiner-3001.json`, then simultaneously changing:
 
 ```text
 event_id        = evt-300102
@@ -655,7 +655,7 @@ approval_ticket = IAM-2026-3002
 start_date      = 2035-01-01
 ```
 
-Thực hiện:
+Execute:
 
 ```bash
 python auto_provision.py ingest joiner-future.json
@@ -664,9 +664,9 @@ python auto_provision.py run
 python auto_provision.py remote EMP-003002 --tenant tenant-a --app source-control
 ```
 
-Khi ngày hiện tại chưa tới 01/01/2035, cả hai job ở `WAITING_START`, `attempts=0` và app trả `REMOTE_ACCOUNT_NOT_FOUND`. Đã được duyệt không có nghĩa được cấp phát sớm.
+Before 2035-01-01, both jobs remain in `WAITING_START`, `attempts=0`, and the app returns `REMOTE_ACCOUNT_NOT_FOUND`. Being approved does not mean early provisioning is permitted.
 
-Có thể **giả lập ngày hiệu lực trong lab** mà không chỉnh đồng hồ hệ thống:
+You can **simulate the effective date in the lab** without modifying the system clock:
 
 ```bash
 python auto_provision.py run --as-of 2035-01-01
@@ -674,12 +674,12 @@ python auto_provision.py status EMP-003002 --tenant tenant-a
 python auto_provision.py remote EMP-003002 --tenant tenant-a --app source-control
 ```
 
-Khi worker xử lý vào ngày giả lập, job hoàn tất. `--as-of` là cờ thử nghiệm, không được mở cho client không tin cậy trên production. Cần đồng hồ tin cậy, scheduler và chính sách múi giờ. Nếu HR đổi ngày hoặc thu hồi phê duyệt trước khi nhân viên vào làm, một luồng cập nhật có kiểm soát phải hủy/dời job chờ.
+When the worker processes on the simulated date, the jobs complete. `--as-of` is a testing flag and must never be exposed to untrusted clients in production. A trusted clock, scheduler, and timezone policy are required. If HR changes the date or revokes approval before the employee starts, a controlled update flow must cancel or reschedule pending jobs.
 
 
-## 8. Đối soát giữa dữ liệu mong muốn và dữ liệu thực tế
+## 8. Reconciling Desired State Against Actual State
 
-Sau khi các job hoàn thành, dùng:
+After jobs complete, run:
 
 ```bash
 python auto_provision.py reconcile
@@ -687,33 +687,33 @@ python auto_provision.py report
 python auto_provision.py audit
 ```
 
-`reconcile` so sánh với mọi job `DONE`: account có còn tồn tại, `remote_id` có đúng, tên đăng nhập có khớp registry và quyền thực tế có bằng quyền đã duyệt.
+`reconcile` checks every `DONE` job: whether the account still exists, `remote_id` matches, username matches the registry, and actual permissions equal approved permissions.
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý phù hợp |
+| Symptom | Possible Cause | Appropriate Handling |
 |---|---|---|
-| `MISSING_REMOTE_ACCOUNT` | Admin xóa account trong khi IAM vẫn ghi DONE | Xác định nguyên nhân, phê duyệt khôi phục nếu identity còn hợp lệ |
-| `REMOTE_ID_DRIFT` | Account bị tái tạo hoặc mapping sai | Kiểm tra ownership và nguồn trước khi cập nhật mapping |
-| `USERNAME_DRIFT` | Email đổi ngoài luồng Mover hoặc HR chưa đồng bộ | Đối chiếu bản HR mới nhất, không ghi lùi phiên bản |
-| `PERMISSION_DRIFT` | App bị thêm quyền trực tiếp hoặc mất quyền | So sánh policy, xử lý quyền thừa/thiếu theo ownership |
-| Account mồ côi | Có account ở app nhưng không có identity/job tương ứng | Xác minh chủ sở hữu và quy trình cô lập/thu hồi |
+| `MISSING_REMOTE_ACCOUNT` | Admin deleted the account while IAM still marks DONE | Determine root cause, approve restoration if identity is still valid |
+| `REMOTE_ID_DRIFT` | Account recreated or mapping corrupted | Verify ownership and source before updating mapping |
+| `USERNAME_DRIFT` | Email changed outside Mover flow or HR out of sync | Cross-check latest HR record, do not overwrite with stale versions |
+| `PERMISSION_DRIFT` | App permission added directly or stripped | Compare against policy, handle excess/missing permissions by ownership |
+| Orphan account | Account exists at app without corresponding identity/job | Verify owner and follow quarantine/revocation workflow |
 
-Lab hiện chỉ đối soát các job đã `DONE` và không tự sửa database đích. Một reconciler thực tế cần quét thêm account mồ côi, job `RETRY/BLOCKED` quá hạn, session còn hoạt động sau Leaver và trạng thái actual ở từng SaaS. Khi phát hiện drift, không được tự xóa mọi quyền lạ một cách mù quáng: có thể có nhóm được hệ thống khác quản lý hoặc quyền tạm thời đã phê duyệt. Cần chính sách ownership và audit.
+The lab currently reconciles only `DONE` jobs and does not auto-remediate the target database. A real reconciler must also scan for orphan accounts, overdue `RETRY/BLOCKED` jobs, active sessions after Leaver, and actual states across each SaaS app. When drift is detected, do not blindly delete every unfamiliar permission: there may be groups managed by another system or approved temporary permissions. Ownership policies and auditing are required.
 
-### Chỉ số vận hành nên theo dõi
+### Operational Metrics to Track
 
-- Tổng job theo trạng thái: `QUEUED`, `WAITING_START`, `RETRY`, `BLOCKED`, `DONE`.
-- Độ trễ từ thời điểm HR phê duyệt hoặc ngày hiệu lực tới khi từng ứng dụng nhận ACK.
-- Số job thất bại/quá hạn, số lần retry, lỗi theo connector.
-- Tỷ lệ provisioning thành công, số account lệch quyền, orphan account, account không có owner.
-- Thời gian thu hồi quyền/phiên sau Mover–Leaver và tỷ lệ đối soát thành công.
+- Total jobs by state: `QUEUED`, `WAITING_START`, `RETRY`, `BLOCKED`, `DONE`.
+- Latency from HR approval or effective date until each application receives an ACK.
+- Failed/overdue job counts, retry counts, errors by connector.
+- Provisioning success rate, accounts with permission drift, orphan accounts, unowned accounts.
+- Time to revoke permissions/sessions after Mover–Leaver and reconciliation success rate.
 
-Báo cáo nội bộ của lab chỉ đếm trạng thái; dashboard production cần có ngưỡng cảnh báo, đo theo tenant/app và lưu vết sự cố.
+The lab's internal report only counts states; production dashboards need alerting thresholds, breakdowns by tenant/app, and incident tracking.
 
-## 9. Chuyển adapter giả lập sang SCIM và IdP thật
+## 9. Transitioning from Mock Adapters to Real SCIM and IdP
 
-### 9.1. Tạo User vào ứng dụng đích
+### 9.1. Creating Users in Target Applications
 
-Khi job đã đến hạn, connector SCIM 2.0 có thể gửi yêu cầu mẫu:
+When a job becomes due, a SCIM 2.0 connector can send a template request:
 
 ```http
 POST /scim/v2/Users HTTP/1.1
@@ -733,9 +733,9 @@ Accept: application/scim+json
 }
 ```
 
-`<access-token>` là placeholder. `externalId` do phía IAM cấp để tương quan với HR; `id` trong phản hồi do service provider cấp và phải lưu bền vững. Tenant được giới hạn bằng connector/endpoint và authorization context, không tự giả định `tenant_id` là trường core chuẩn của SCIM User. Mỗi ứng dụng có thể dùng API riêng nếu không hỗ trợ SCIM.
+`<access-token>` is a placeholder. `externalId` is supplied by IAM to correlate with HR; `id` in the response is issued by the service provider and must be stored durably. Tenant scope is enforced by the connector/endpoint and authorization context—do not assume `tenant_id` is a standard SCIM User core field. Each application may use its own proprietary API if it does not support SCIM.
 
-### 9.2. Tìm User đã có sau timeout hoặc ACK lost
+### 9.2. Finding an Existing User After Timeout or Lost ACK
 
 ```http
 GET /scim/v2/Users?filter=externalId%20eq%20%22EMP-003001%22 HTTP/1.1
@@ -744,11 +744,11 @@ Authorization: Bearer <access-token>
 Accept: application/scim+json
 ```
 
-Với provider hỗ trợ filter, kiểm tra `ListResponse` gồm `Resources` và `totalResults`. Trước khi nhận một account đã có làm kết quả retry, phải đối chiếu tenant, account ownership, bản HR đã duyệt và remote ID đã lưu. Nếu không tìm thấy, mới cân nhắc POST. Nếu nhiều kết quả hoặc account không khớp, chặn và điều tra. Provider có thể có quy tắc filter và uniqueness khác nhau; phải kiểm tra tài liệu/khả năng tích hợp.
+For providers supporting filters, inspect the `ListResponse` including `Resources` and `totalResults`. Before accepting an existing account as the result of a retry, verify tenant, account ownership, approved HR record, and stored remote ID. Only if not found should you consider POST. If multiple results or an unmatched account appear, block and investigate. Providers may have different filtering and uniqueness rules; verify integration documentation and capabilities.
 
-### 9.3. Gán quyền qua Group hoặc API chuyên biệt
+### 9.3. Assigning Permissions via Groups or Dedicated APIs
 
-Sau khi xác định `Group.id` và `User.id`, có thể dùng SCIM Group Patch:
+After determining `Group.id` and `User.id`, SCIM Group Patch can be used:
 
 ```http
 PATCH /scim/v2/Groups/<group-id> HTTP/1.1
@@ -770,130 +770,130 @@ Content-Type: application/scim+json
 }
 ```
 
-Các giá trị trong dấu ngoặc nhọn góc là placeholder ID tài nguyên thực tế, không gửi nguyên văn. `repo:read` hay `portal:read` trong lab là **quyền mong muốn theo RBAC**; phải ánh xạ vào nhóm hoặc API phân quyền cụ thể. Không phải mọi provider hỗ trợ SCIM Groups, ETag, cùng filter hoặc cùng phương thức PATCH.
+Values in angle brackets are placeholders for actual resource IDs; do not send them literally. `repo:read` or `portal:read` in the lab represent **RBAC-desired permissions**; they must be mapped to specific groups or authorization APIs. Not all providers support SCIM Groups, ETags, identical filters, or identical PATCH syntax.
 
-### 9.4. Ranh giới với SSO và ABAC
+### 9.4. Boundary with SSO and ABAC
 
-Provisioning/SCIM quản lý account và nhóm quyền. SSO dùng OIDC/SAML để xác thực và cấp phiên đăng nhập. **SCIM báo thành công không bảo đảm SSO đã an toàn hoặc ứng dụng đã áp dụng hết quyền.** API ứng dụng vẫn cần kiểm tra token/phiên hợp lệ, issuer, audience, chữ ký, hạn sử dụng, tenant, MFA và quyền được phép trên tài nguyên.
+Provisioning/SCIM manages accounts and permission groups. SSO uses OIDC/SAML to authenticate and issue login sessions. **A successful SCIM call does not guarantee SSO is secure or that the application has applied all permissions.** Application APIs still need to verify valid tokens/sessions, issuer, audience, signature, expiration, tenant, MFA, and authorized permissions on the resource.
 
 ```text
-ALLOW khi và chỉ khi:
-  identity đang ở trạng thái cho phép và đã đến ngày hiệu lực
-  AND session/token đã xác minh, còn hạn và thỏa điều kiện MFA
-  AND tenant của phiên khớp tenant tài nguyên
-  AND quyền RBAC/ABAC tại ứng dụng cho phép thao tác
-  AND không vi phạm chính sách phân tách nhiệm vụ (SoD)
-Ngược lại: DENY
+ALLOW if and only if:
+  identity is in an allowed state and effective date has arrived
+  AND session/token is verified, unexpired, and satisfies MFA conditions
+  AND session tenant matches resource tenant
+  AND RBAC/ABAC permissions at the application allow the operation
+  AND no violation of Separation of Duties (SoD) policy
+Otherwise: DENY
 ```
 
-Bên cạnh đó, `ELIGIBLE` trên IAM chỉ là trạng thái nhân sự đã đến ngày hiệu lực; trạng thái `DONE` của từng job chứng minh worker đã ghi ACK, nhưng chưa chắc mọi ứng dụng downstream đồng bộ ngay.
+Additionally, `ELIGIBLE` in IAM only means the employee has reached their effective date; a job's `DONE` status proves the worker recorded an ACK, not necessarily that every downstream app has propagated changes immediately.
 
-## 10. Mở rộng sang Mover, Leaver và tài khoản dịch vụ
+## 10. Expanding to Mover, Leaver, and Service Accounts
 
-Pipeline hiện chỉ nhận Joiner. Để vận hành toàn bộ vòng đời, cần xử lý sự kiện có version từ HR và ngăn sự kiện cũ ghi đè trạng thái mới:
+The pipeline currently handles only Joiner. To operate the full lifecycle, versioned events from HR must be processed while preventing stale events from overwriting newer states:
 
 ```mermaid
 flowchart TD
-    A["Sự kiện HR JOINER / MOVER / LEAVER"] --> B["Xác thực nguồn + version"]
-    B --> C["Tính desired state theo policy"]
-    C --> D{"Loại sự kiện"}
-    D -- "JOINER" --> E["Tạo account sau start_date"]
-    D -- "MOVER" --> F["Thu hồi quyền cũ + cấp quyền mới"]
-    D -- "LEAVER" --> G["Disable + revoke session/token/key"]
-    E --> H["Outbox theo app + retry"]
+    A["HR JOINER / MOVER / LEAVER event"] --> B["Verify source + version"]
+    B --> C["Compute desired state per policy"]
+    C --> D{"Event type"}
+    D -- "JOINER" --> E["Create account after start_date"]
+    D -- "MOVER" --> F["Revoke old permissions + grant new permissions"]
+    D -- "LEAVER" --> G["Disable + revoke sessions/tokens/keys"]
+    E --> H["Outbox per app + retry"]
     F --> H
     G --> H
-    H --> I["Đối soát, audit, access review"]
+    H --> I["Reconciliation, audit, access review"]
 ```
 
-| Luồng | Điều kiện bắt buộc |
+| Flow | Mandatory Conditions |
 |---|---|
-| **Joiner** | HR đã xác minh, duyệt hợp lệ, cấp đúng ngày, quyền tối thiểu, tránh duplicate |
-| **Mover** | Tính chênh lệch quyền cũ/mới, thu hồi role cũ trước hoặc đồng thời cấp role mới, giữ phiên bản HR |
-| **Leaver** | Chặn SSO, revoke session/refresh token/key, disable account, gỡ nhóm ở mọi app và kiểm tra kết quả |
-| **Service account** | Có owner, mục đích, scope và expiry riêng; luân phiên credential, không tạo qua Joiner nhân sự |
-| **Access review** | Đối chiếu quyền thực tế với role, owner, thời hạn và phê duyệt, loại bỏ quyền tồn dư |
+| **Joiner** | HR-verified, validly approved, provisioned on exact date, least privilege, duplicate prevention |
+| **Mover** | Compute diff between old/new permissions, revoke old roles before or concurrently with granting new roles, maintain HR version |
+| **Leaver** | Block SSO, revoke sessions/refresh tokens/keys, disable account, remove groups across all apps, and verify results |
+| **Service account** | Dedicated owner, purpose, scope, and expiry; rotate credentials, never create via employee Joiner |
+| **Access review** | Compare actual permissions against roles, owners, expirations, and approvals; remove residual permissions |
 
-Một tình huống quan trọng: Leaver đến khi job Joiner còn `RETRY`. Worker bắt buộc kiểm tra trạng thái lifecycle **mới nhất** trước mỗi lần cấp phát; job cũ phải bị hủy hoặc đánh dấu superseded. Nếu không, nhân viên đã nghỉ có thể được kích hoạt lại tài khoản khi worker retry. Hệ thống nên ưu tiên deny tại điểm thực thi truy cập, đồng thời thu hồi downstream bất đồng bộ và đối soát sau đó.
+A critical scenario: Leaver arrives while a Joiner job is still in `RETRY`. The worker must check the **latest** lifecycle state before every provisioning attempt; stale jobs must be cancelled or marked superseded. Otherwise, a departed employee could have their account reactivated when the worker retries. Systems should prioritize denying at the access enforcement point while revoking asynchronously downstream and reconciling afterward.
 
 
-## 11. Bộ kiểm thử âm và điều kiện biên
+## 11. Negative Test Suite and Boundary Conditions
 
-Tạo bản sao JSON mẫu cho từng tình huống. Khi muốn tạo một identity **mới**, đổi đồng thời `event_id`, `employee_id`, `work_email` và `approval_ticket`. Khi cố ý kiểm tra replay/xung đột, giữ ID sự kiện ban đầu.
+Create copies of the sample JSON for each scenario. When creating a **new** identity, change `event_id`, `employee_id`, `work_email`, and `approval_ticket` simultaneously. When intentionally testing replay/conflict, retain the original event ID.
 
-| Ca kiểm thử | Thao tác | Kết quả bắt buộc |
+| Test Case | Action | Required Result |
 |---|---|---|
-| Joiner hợp lệ | `ingest` rồi `run` | Hai job DONE, hai account đúng scope |
-| Replay nguyên vẹn | `ingest` lại JSON cũ | `EVENT_REPLAY_IGNORED`, không có job mới |
-| Event ID xung đột | Giữ `event_id`, đổi `full_name` | `EVENT_CONFLICT` |
-| HR chưa xác minh | `hr_verified=false`, ID mới | `NOT_VERIFIED_OR_APPROVED` |
-| Quản lý chưa duyệt | `manager_approved=false`, ID mới | `NOT_VERIFIED_OR_APPROVED` |
-| Tự xin quyền admin | Thêm `"requested_groups": ["admin"]` | `INVALID_SCHEMA`, không tạo account |
-| Role ngoài chính sách | `job_title="Administrator"`, ID mới | `NO_APPROVED_ROLE_MAPPING` |
-| Tenant không được hỗ trợ | `tenant_id="tenant-x"` | `INVALID_TENANT` |
-| Cùng nhân sự, event mới | Đổi `event_id`, giữ `employee_id` cùng tenant | `IDENTITY_EXISTS` |
-| Email trùng trong tenant | Employee mới, giữ email cũ | Unique constraint từ chối, giao dịch rollback |
-| Ngày bắt đầu tương lai | `start_date="2035-01-01"`, ID mới | `WAITING_START`, chưa có remote account |
-| Một app lỗi trước commit | `run --fail-app source-control` | Một job RETRY, job app khác DONE |
-| ACK mất sau commit | `run --lose-ack-app source-control` | Account đích đã có, job RETRY |
-| Retry mất ACK | `run` lần tiếp theo | `PROVISIONED_REUSED`, remote ID không đổi |
-| Chạy lại sau DONE | `run` khi không có job chờ | Không tăng số account |
-| Đối soát thường | `reconcile` sau DONE | Hai job OK |
+| Valid Joiner | `ingest` then `run` | Two DONE jobs, two accounts with correct scopes |
+| Intact replay | Re-`ingest` old JSON | `EVENT_REPLAY_IGNORED`, no new jobs |
+| Conflicting Event ID | Keep `event_id`, change `full_name` | `EVENT_CONFLICT` |
+| HR unverified | `hr_verified=false`, new IDs | `NOT_VERIFIED_OR_APPROVED` |
+| Manager unapproved | `manager_approved=false`, new IDs | `NOT_VERIFIED_OR_APPROVED` |
+| Self-request admin | Add `"requested_groups": ["admin"]` | `INVALID_SCHEMA`, no account created |
+| Out-of-policy role | `job_title="Administrator"`, new IDs | `NO_APPROVED_ROLE_MAPPING` |
+| Unsupported tenant | `tenant_id="tenant-x"` | `INVALID_TENANT` |
+| Same employee, new event | Change `event_id`, keep `employee_id` in same tenant | `IDENTITY_EXISTS` |
+| Duplicate email in tenant | New employee, keep old email | Unique constraint rejects, transaction rolls back |
+| Future start date | `start_date="2035-01-01"`, new IDs | `WAITING_START`, no remote account yet |
+| One app fails before commit | `run --fail-app source-control` | One job RETRY, other app's job DONE |
+| Lost ACK after commit | `run --lose-ack-app source-control` | Target account exists, job stays RETRY |
+| Retry after lost ACK | Subsequent `run` | `PROVISIONED_REUSED`, remote ID unchanged |
+| Re-run after DONE | `run` when no pending jobs | Account count does not increase |
+| Normal reconciliation | `reconcile` after DONE | Both jobs OK |
 
-Một test chỉ được chấm **PASS** nếu kết quả nghiệp vụ và tác dụng phụ đều đúng. Chẳng hạn, với payload xin admin, phải kiểm tra không xuất hiện account hoặc job mới; với timeout, cần đối chiếu `remote_id` trước và sau retry. Cần giữ lại output `audit` để chứng minh trình tự: nhận yêu cầu, lỗi, provider tạo/reuse, ACK.
+A test is marked **PASS** only if both the business outcome and side effects are correct. For instance, with the admin-request payload, you must verify no new account or job appeared; with timeouts, compare `remote_id` before and after retry. Retain `audit` output to prove the sequence: request accepted, error, provider created/reused, ACK.
 
-### Những trường hợp cần thiết kế bổ sung
+### Scenarios Requiring Additional Design
 
-Mã lab triển khai một worker chạy tuần tự. Hệ thống thật còn phải kiểm thử hai worker cùng claim job, sự kiện Mover/Leaver đến sai thứ tự, IdP trả `409`, `412`, `429`, batch có 10.000 người, điều kiện retry đến hạn và account đã được tạo ngoài IAM. Những điều này đòi hỏi cơ chế đồng bộ, lịch chạy, phân quyền connector và xử lý xung đột rõ ràng; không suy ra rằng mock đã chứng minh đầy đủ tính an toàn production.
+The lab code implements a single sequential worker. A real system must also test two workers claiming the same job, out-of-order Mover/Leaver events, IdP returning `409`, `412`, `429`, batches of 10,000 users, retry scheduling, and accounts created outside IAM. These require explicit concurrency control, scheduling, connector authorization, and conflict resolution; never assume a mock fully proves production safety.
 
-## 12. Chuyển từ bản lab sang hệ thống vận hành
+## 12. Transitioning from Lab to Operational Systems
 
-| Vấn đề | Thiết kế cần bổ sung |
+| Area | Additional Design Needed |
 |---|---|
-| **Nguồn HR** | Webhook/queue có chữ ký hoặc mTLS, kiểm tra nguồn, phê duyệt và replay ở tầng giao vận |
-| **Thứ tự sự kiện** | Version/sequence HR; ngăn Joiner cũ tái kích hoạt sau Leaver hoặc ghi đè Mover |
-| **Nhiều worker** | Claim job bằng lease/lock, timeout, concurrency limit, transaction và khóa duy nhất ở provider |
-| **Retry** | Backoff tăng dần, jitter, giới hạn số lần, hàng đợi lỗi, tuân thủ `Retry-After` |
-| **SCIM và API** | Kiểm tra `ServiceProviderConfig`, filter, pagination, ETag/`If-Match`, lỗi `409/412/429/5xx` |
-| **Quyền truy cập** | Ma trận RBAC tối thiểu, ABAC theo trạng thái/tenant/MFA, SoD, phê duyệt quyền cao |
-| **Secrets** | TLS, secret manager, scope token tối thiểu, credential rotation, không ghi secret vào log |
-| **Metrics** | Tỷ lệ cấp phát thành công, tuổi job, số job RETRY/BLOCKED, độ trễ theo app và tenant |
-| **Reconciliation** | So HR–IAM–IdP–SaaS, nhận diện account mồ côi và quyền tồn dư |
-| **Thu hồi** | Disable user, revoke session/token/key, gỡ membership, xác nhận downstream đã áp dụng |
-| **Kiểm toán và riêng tư** | Actor, nguồn, ticket, event ID, remote ID, thời điểm UTC; bảo vệ tính toàn vẹn và hạn chế lưu PII |
+| **HR source** | Signed or mTLS webhook/queue, verify source, approvals, and transport-level replay protection |
+| **Event ordering** | HR version/sequence; prevent stale Joiners from reactivating after Leaver or overwriting Mover |
+| **Multiple workers** | Job claiming via lease/lock, timeouts, concurrency limits, transactions, and provider-side unique constraints |
+| **Retries** | Exponential backoff, jitter, retry caps, dead-letter queue, honor `Retry-After` |
+| **SCIM and APIs** | Inspect `ServiceProviderConfig`, filtering, pagination, ETag/`If-Match`, `409/412/429/5xx` handling |
+| **Access control** | Least-privilege RBAC matrix, ABAC on state/tenant/MFA, SoD, high-privilege approvals |
+| **Secrets** | TLS, secret manager, least-privilege token scopes, credential rotation, never log secrets |
+| **Metrics** | Provisioning success rate, job age, RETRY/BLOCKED counts, latency by app and tenant |
+| **Reconciliation** | Compare HR–IAM–IdP–SaaS, detect orphan accounts and residual access |
+| **Revocation** | Disable user, revoke sessions/tokens/keys, remove memberships, confirm downstream propagation |
+| **Auditing and privacy** | Actor, source, ticket, event ID, remote ID, UTC timestamp; protect integrity and minimize PII |
 
-Không nên retry vô hạn lỗi vĩnh viễn. Một account đích có cùng email nhưng không cùng `externalId`, hoặc một role không có mapping được duyệt, phải được đưa sang trạng thái xử lý ngoại lệ. Tự động hóa có nghĩa là hệ thống **thi hành chính sách và phê duyệt đã xác thực** nhất quán, chứ không bỏ qua các bước kiểm soát.
+Do not retry permanent errors indefinitely. A target account with the same email but a different `externalId`, or a role without an approved mapping, must be routed to exception handling. Automation means the system consistently **enforces verified policies and approvals**, not bypassing control steps.
 
-## 13. Bài nộp và thang đánh giá
+## 13. Deliverables and Grading Rubric
 
-Nộp trong một thư mục lab hoặc báo cáo kỹ thuật:
+Submit in a lab directory or technical report:
 
-1. File `auto_provision.py`, `joiner-3001.json` và các file JSON kiểm thử chỉ chứa dữ liệu giả.
-2. Kết quả lệnh `ingest`, `run`, `status`, `remote`, `report`, `reconcile` và `audit` cho luồng hợp lệ.
-3. Bảng kết quả mục 11 với **đầu vào, thao tác, kết quả thực tế, PASS/FAIL và lý do**.
-4. Bằng chứng mất ACK: ghi lại remote ID trước và sau khi retry, chứng minh tổng account không đổi.
-5. Một sơ đồ mô tả luồng HR → IAM/outbox → scheduler/worker → SCIM/API → IdP/app → access review.
-6. Đoạn giải thích 200–300 từ: khi người dùng chuyển Finance sang Engineering, làm sao thu hồi `ledger:read` và cấp `repo:read` mà không để lại quyền truy cập tồn dư?
+1. Files `auto_provision.py`, `joiner-3001.json`, and test JSON files containing dummy data only.
+2. Outputs of `ingest`, `run`, `status`, `remote`, `report`, `reconcile`, and `audit` for the valid flow.
+3. Table of results from Section 11 with **input, action, actual result, PASS/FAIL, and reasoning**.
+4. Lost ACK evidence: record the remote ID before and after retry, proving total account count remains unchanged.
+5. A diagram describing the flow HR → IAM/outbox → scheduler/worker → SCIM/API → IdP/app → access review.
+6. A 200–300 word explanation: when a user transfers from Finance to Engineering, how do you revoke `ledger:read` and grant `repo:read` without leaving residual access?
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Hợp đồng đầu vào, phê duyệt và identity duy nhất | 20 |
-| Tạo identity + outbox trong một giao dịch; phân phối đa ứng dụng | 20 |
-| Lịch bắt đầu, tenant và quyền tối thiểu | 15 |
-| Retry độc lập, mất ACK, không tạo duplicate | 20 |
-| Đối soát, audit, hiểu SCIM/SSO và Mover–Leaver | 20 |
-| Minh chứng tái hiện được | 5 |
-| **Tổng** | **100** |
+| Input contract, approval, and unique identity | 20 |
+| Identity + outbox creation in one transaction; multi-app delivery | 20 |
+| Start schedule, tenant isolation, and least privilege | 15 |
+| Independent retries, lost ACK handling, no duplicates | 20 |
+| Reconciliation, auditing, SCIM/SSO and Mover–Leaver understanding | 20 |
+| Reproducible evidence | 5 |
+| **Total** | **100** |
 
-**Điều kiện đạt:** Một Joiner hợp lệ tạo đúng một identity và đúng các account theo ma trận; nhân viên chưa đến ngày bắt đầu chưa có account; gửi lặp/retry không nhân đôi; sự cố một provider không ngăn provider khác; mọi công việc có trạng thái và dấu vết kiểm toán kiểm chứng được.
+**Passing criteria:** A valid Joiner creates exactly one identity and the exact accounts defined in the matrix; employees before their start date have no accounts; replays/retries do not duplicate accounts; failure of one provider does not block others; every job has verifiable state and audit trail.
 
-### Câu hỏi thảo luận mở rộng
+### Extended Discussion Questions
 
-1. Nếu worker dừng ngay sau khi provider commit nhưng trước khi ghi ACK, nên truy vấn những khóa nào để khôi phục an toàn?
-2. Hai worker cùng xử lý một job: dùng lease, transaction và unique constraint thế nào để chống race condition?
-3. Nếu `employee_id` của HR có thể tái sử dụng, bạn cần bổ sung loại ID bền vững nào?
-4. Khi phê duyệt Joiner bị thu hồi trước ngày bắt đầu, hệ thống nào chịu trách nhiệm hủy job?
-5. Nếu ứng dụng hỗ trợ SSO nhưng không hỗ trợ SCIM, làm sao tự động cấp phát/đối soát account?
-6. Nếu Leaver đến trong lúc job Joiner đang RETRY, điều kiện nào ngăn worker cấp phát lại quyền đã thu hồi?
+1. If a worker crashes immediately after the provider commits but before writing the ACK, which keys should be queried to recover safely?
+2. Two workers process the same job simultaneously: how do leases, transactions, and unique constraints prevent race conditions?
+3. If HR's `employee_id` can be reused, what additional durable ID must you introduce?
+4. When a Joiner approval is revoked before the start date, which system is responsible for cancelling the job?
+5. If an application supports SSO but does not support SCIM, how can account provisioning and reconciliation be automated?
+6. If a Leaver arrives while a Joiner job is in RETRY, what condition prevents the worker from re-provisioning revoked permissions?
 
-Bài thực hành hoàn thành khi pipeline thể hiện **cấp phát tự động đúng chính sách, đúng thời điểm, đúng ứng dụng** và người học chứng minh được **khôi phục sự cố, không nhân đôi account, theo dõi quyền dư**.
+This hands-on project is complete when the pipeline demonstrates **automated provisioning according to policy, timing, and target applications**, and you prove **failure recovery, zero account duplication, and residual permission tracking**.

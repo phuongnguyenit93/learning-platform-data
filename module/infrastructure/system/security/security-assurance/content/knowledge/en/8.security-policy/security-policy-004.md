@@ -1,307 +1,307 @@
-# Chính sách mã hóa: đặt yêu cầu, quản lý khóa và chứng minh hiệu quả bảo vệ
+# Encryption Policy: Setting Requirements, Key Management, and Proving Protective Effectiveness
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **chính sách mã hóa (encryption policy)** trong hệ thống quản trị bảo mật, phân biệt chính sách với tiêu chuẩn kỹ thuật, hướng dẫn triển khai và bằng chứng kiểm soát.
-2. Xác định **dữ liệu nào cần được mã hóa, ở trạng thái nào, qua ranh giới tin cậy nào**, dựa trên phân loại dữ liệu và đánh giá rủi ro.
-3. Phân biệt bảo vệ dữ liệu **khi truyền, khi lưu trữ và khi xử lý**, cùng giới hạn thực tế của từng cơ chế.
-4. Đặt yêu cầu có thể kiểm chứng cho **thuật toán, giao thức, mã hóa có xác thực, quản lý khóa và kiểm soát truy cập**.
-5. Mô tả vòng đời khóa: tạo, sử dụng, phân quyền, lưu trữ, luân chuyển, thu hồi, khôi phục và hủy, kể cả trong hệ thống cloud hoặc có nhà cung cấp.
-6. Thiết kế **security controls, kiểm thử, audit, xử lý phát hiện và bằng chứng** để đánh giá chính sách được thực thi liên tục.
-7. Đánh giá ngoại lệ, rủi ro còn lại và tình huống mã hóa không đủ bảo đảm mục tiêu nghiệp vụ.
+1. Explain an **encryption policy** in a security governance system, distinguishing policy from technical standards, implementation guides, and control evidence.
+2. Identify **which data must be encrypted, in which state, and across which trust boundaries**, based on data classification and risk assessment.
+3. Distinguish protection of data **in transit, at rest, and in use**, along with the practical limitations of each mechanism.
+4. Establish verifiable requirements for **algorithms, protocols, authenticated encryption, key management, and access control**.
+5. Describe the key lifecycle: creation, usage, authorization, storage, rotation, revocation, recovery, and destruction, including in cloud or third-party environments.
+6. Design **security controls, testing, auditing, finding handling, and evidence** to assess continuous policy enforcement.
+7. Evaluate exceptions, residual risk, and situations where encryption alone cannot guarantee business objectives.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, chính sách mã hóa là một phần của chuỗi **mục tiêu bảo mật → phân tích rủi ro → yêu cầu → security controls → triển khai → kiểm thử/audit → bằng chứng và khắc phục**. Kết luận “dữ liệu đã được mã hóa” chỉ đáng tin khi nêu rõ **dữ liệu nào, ở đâu, bằng cơ chế nào, ai quản lý khóa, kẻ tấn công được giả định có quyền gì, và bằng chứng nào xác minh điều đó**.
+In the **SECURITY_SECURITY_ASSURANCE** module, an encryption policy forms part of the chain **security objectives → risk analysis → requirements → security controls → implementation → testing/audit → evidence and remediation**. Concluding "data is encrypted" is credible only when specifying **which data, where, via which mechanism, who manages keys, what attacker capabilities are assumed, and what evidence verifies it**.
 
-## 1. Chính sách mã hóa là gì và cần giải quyết điều gì?
+## 1. What Is an Encryption Policy and What Must It Solve?
 
-**Chính sách mã hóa** là tập hợp nguyên tắc và yêu cầu được tổ chức phê duyệt nhằm bảo vệ thông tin bằng kỹ thuật mật mã trong phạm vi xác định. Chính sách xác lập **điều bắt buộc**, **trách nhiệm**, **ngoại lệ**, **cách chứng minh tuân thủ** và **chu kỳ rà soát**. Tiêu chuẩn kỹ thuật và quy trình triển khai cụ thể hóa chính sách thành lựa chọn thuật toán, cấu hình, thao tác và bài kiểm thử.
+An **encryption policy** is an organizationally approved set of principles and requirements to protect information using cryptographic techniques within a defined scope. Policy establishes **mandatory obligations**, **accountabilities**, **exceptions**, **compliance verification methods**, and **review cycles**. Technical standards and implementation procedures operationalize the policy into algorithm selections, configurations, operations, and tests.
 
-Ví dụ:
+Example:
 
-- **Chính sách:** “Dữ liệu khách hàng được phân loại nhạy cảm phải được bảo vệ khi truyền qua ranh giới mạng và khi lưu trữ ở những hệ thống thuộc phạm vi áp dụng.”
-- **Tiêu chuẩn:** “Các kết nối này dùng bộ giao thức và mật mã đã được nhóm bảo mật phê duyệt; không cho phép phiên bản giao thức hoặc cipher suite bị loại bỏ theo baseline hiện hành.”
-- **Quy trình:** “Nhóm nền tảng cấp chứng thư, cấu hình mTLS giữa các dịch vụ được xác định, luân chuyển khóa và kiểm tra hết hạn.”
-- **Kiểm soát:** “Ingress/gateway từ chối kết nối không đạt cấu hình; storage bật chế độ mã hóa và khóa nằm trong dịch vụ quản lý khóa với quyền giới hạn.”
-- **Bằng chứng:** “Kết quả kiểm tra cấu hình, handshake test, quyền KMS, kiểm thử giải mã trái quyền, bản ghi thay đổi và thông tin bản triển khai.”
+- **Policy:** "Customer data classified as sensitive must be protected in transit across network boundaries and at rest across in-scope systems."
+- **Standard:** "These connections must use protocol suites and ciphers approved by the security team; protocol versions or cipher suites deprecated by the active baseline are prohibited."
+- **Procedure:** "The platform team issues certificates, configures mTLS between designated services, rotates keys, and monitors expiration."
+- **Control:** "Ingress/gateway rejects non-compliant connections; storage enables encryption and keys reside in a key management service with restricted permissions."
+- **Evidence:** "Configuration check outputs, handshake tests, KMS permissions, unauthorized-decryption tests, change records, and deployment metadata."
 
-Một chính sách viết “mọi dữ liệu đều phải được mã hóa bằng công nghệ mạnh” thiếu thông tin cần thiết để **thực hiện và đánh giá**: “mọi dữ liệu” gồm những gì, công nghệ nào đã được phê duyệt, ai chịu trách nhiệm, cách xử lý tương thích, ai duyệt ngoại lệ và kiểm thử ra sao?
+A policy stating "all data must be encrypted with strong technology" lacks information needed for **execution and assessment**: what does "all data" include, which technologies are approved, who is accountable, how compatibility is handled, who approves exceptions, and how is it tested?
 
-### 1.1. Mã hóa bảo vệ được gì, không bảo vệ được gì?
+### 1.1. What Does Encryption Protect, and What Does It Not?
 
-Mã hóa chuyển **plaintext** thành **ciphertext** dưới quyền kiểm soát của khóa; bên có khóa hoặc khả năng giải mã phù hợp mới đọc được nội dung. Khi dùng cơ chế **mã hóa có xác thực (authenticated encryption)** đúng cách, hệ thống còn có thể phát hiện thay đổi trái phép đối với ciphertext và dữ liệu ngữ cảnh được xác thực.
+Encryption transforms **plaintext** into **ciphertext** under key control; only a party holding the key or authorized decryption capability can read the contents. When **authenticated encryption** is properly used, systems can also detect unauthorized tampering with ciphertext and authenticated context data.
 
-Tuy vậy:
+However:
 
-- Mã hóa **không thay thế authorization**: một API có quyền giải mã nhưng kiểm tra đối tượng sai vẫn có thể tiết lộ dữ liệu cho người không được phép.
-- Mã hóa **không chứng minh dữ liệu đúng nghiệp vụ**: một giao dịch được mã hóa hợp lệ vẫn có thể chứa số tiền hoặc người nhận sai.
-- Mã hóa **không tự bảo vệ endpoint đã bị chiếm quyền**: dữ liệu có thể bị đọc khi đang ở bộ nhớ hoặc sau khi ứng dụng giải mã.
-- Mã hóa **không tự tạo khả năng sẵn sàng**: mất khóa giải mã có thể khiến backup không thể sử dụng.
-- Mã hóa **không mặc nhiên xác thực người phát hành**: cần xác định mô hình khóa, đối tượng xác thực và ngữ cảnh; chữ ký số, MAC hay chứng thư có mục đích khác nhau.
-- Mã hóa **không giải quyết việc thu thập hoặc giữ dữ liệu quá mức**: tối thiểu hóa và xóa dữ liệu vẫn cần được quản lý.
+- Encryption **does not replace authorization**: an API authorized to decrypt yet lacking proper object-level checks can still expose data to unauthorized users.
+- Encryption **does not validate business correctness**: a validly encrypted transaction can still carry an incorrect amount or recipient.
+- Encryption **does not protect a compromised endpoint**: data can be read in memory or after the application decrypts it.
+- Encryption **does not automatically ensure availability**: losing decryption keys can render backups unusable.
+- Encryption **does not inherently authenticate the issuer**: key models, authenticated principals, and context must be defined; digital signatures, MACs, and certificates serve distinct purposes.
+- Encryption **does not solve over-collection or excessive retention**: data minimization and deletion still require governance.
 
-Vì vậy, chính sách mã hóa phải gắn với **mô hình đe dọa và các kiểm soát bổ trợ** như quản lý quyền, phân tách nhiệm vụ, logging, chống lặp, khôi phục và giám sát.
+Therefore, encryption policy must align with a **threat model and complementary controls** such as access control, segregation of duties, logging, anti-replay, recovery, and monitoring.
 
-### 1.2. Thuật ngữ cần dùng chính xác
+### 1.2. Terms to Use Precisely
 
-| Thuật ngữ | Ý nghĩa trong chính sách |
+| Term | Meaning in Policy |
 |---|---|
-| **Plaintext / ciphertext** | Dữ liệu trước/sau phép mã hóa; ciphertext thường vẫn kèm metadata như nonce, key ID, version |
-| **Encryption / decryption** | Mã hóa/giải mã bằng một cơ chế và khóa được quy định |
-| **AEAD** | Mã hóa có xác thực: bảo vệ tính bí mật và cho phép kiểm tra tính toàn vẹn/xác thực theo mô hình khóa |
-| **Nonce / IV** | Giá trị phục vụ thuật toán, có yêu cầu về tính duy nhất/không dự đoán được tùy chế độ; thường không phải bí mật |
-| **AAD** | Dữ liệu ngữ cảnh được xác thực nhưng không mã hóa, ví dụ tenant ID hoặc record ID |
-| **DEK (data encryption key)** | Khóa mã hóa trực tiếp dữ liệu |
-| **KEK (key encryption key)** | Khóa dùng để bảo vệ/bọc khóa khác trong mô hình quản lý khóa |
-| **KMS / HSM** | Dịch vụ quản lý khóa / mô-đun phần cứng chuyên dụng; mức bảo đảm phụ thuộc cấu hình, quyền và khả năng được dùng |
-| **Key rotation / rekey / re-encryption** | Chuyển khóa đang dùng, thay khóa hoặc mã hóa lại dữ liệu; không phải lúc nào cũng đồng nghĩa |
-| **Cryptographic agility** | Khả năng cập nhật thuật toán, thư viện, khóa và phiên bản mà vẫn bảo toàn truy cập dữ liệu hợp lệ |
+| **Plaintext / ciphertext** | Data before/after encryption; ciphertext often carries metadata such as nonce, key ID, and version |
+| **Encryption / decryption** | Encrypting/decrypting using a specified mechanism and key |
+| **AEAD** | Authenticated Encryption with Associated Data: protects confidentiality and enables integrity/authenticity checks under the key model |
+| **Nonce / IV** | Algorithm input with uniqueness/unpredictability requirements depending on mode; usually not secret |
+| **AAD** | Contextual data authenticated without encryption, e.g., tenant ID or record ID |
+| **DEK (data encryption key)** | Key that directly encrypts data |
+| **KEK (key encryption key)** | Key used to protect/wrap other keys in a key hierarchy |
+| **KMS / HSM** | Key management service / dedicated hardware security module; assurance depends on configuration, permissions, and usage |
+| **Key rotation / rekey / re-encryption** | Switching active keys, replacing keys, or re-encrypting data; not always synonymous |
+| **Cryptographic agility** | Ability to update algorithms, libraries, keys, and versions while preserving authorized data access |
 
-## 2. Cấu trúc của một chính sách mã hóa có thể thực thi
+## 2. Structure of an Enforceable Encryption Policy
 
-Một chính sách nên được kiểm soát phiên bản, có người phê duyệt và kết nối tới những tiêu chuẩn chi tiết. Các thành phần thường cần có:
+A policy should be version-controlled, formally approved, and linked to detailed standards. Common sections include:
 
-| Phần | Câu hỏi quản trị phải trả lời |
+| Section | Governance Question to Answer |
 |---|---|
-| **Mục đích và mục tiêu** | Dữ liệu hoặc giao dịch cần bảo vệ khỏi kiểu tổn thất nào? |
-| **Phạm vi** | Đơn vị, ứng dụng, môi trường, tài khoản, nhà cung cấp và dữ liệu nào áp dụng? |
-| **Phân loại dữ liệu** | Những mức phân loại nào bắt buộc cơ chế bảo vệ nào? |
-| **Yêu cầu khi truyền/lưu/xử lý** | Ranh giới nào cần mã hóa, khi nào phải giải mã, có điểm ngoại lệ nào? |
-| **Baseline mật mã** | Ai phê duyệt thuật toán, chế độ, giao thức, tham số và lịch loại bỏ cấu hình yếu? |
-| **Quản lý khóa** | Ai có quyền tạo, dùng, thay, khôi phục, thu hồi, hủy và audit khóa? |
-| **Chủ sở hữu** | Data owner, system owner, key/control owner, security assurance và risk owner phối hợp thế nào? |
-| **Xác minh và giám sát** | Chứng cứ nào cần lưu, test nào bắt buộc và ai kiểm tra hiệu quả? |
-| **Ngoại lệ, khắc phục và chuyển cấp** | Khi không đáp ứng chính sách, ai đánh giá/duyệt ngoại lệ, thời hạn và kiểm soát bù trừ ra sao? |
-| **Duy trì** | Chính sách được rà soát theo chu kỳ/sự kiện nào, ai xác nhận áp dụng trên bản đang chạy? |
+| **Purpose and objectives** | What types of data or transaction losses are we protecting against? |
+| **Scope** | Which units, apps, environments, accounts, vendors, and data are covered? |
+| **Data classification** | Which classification tiers mandate which protection mechanisms? |
+| **In-transit/at-rest/in-use rules** | Which boundaries require encryption, where is decryption allowed, and what exceptions exist? |
+| **Cryptographic baseline** | Who approves algorithms, modes, protocols, parameters, and deprecation schedules? |
+| **Key management** | Who may create, use, rotate, recover, revoke, destroy, and audit keys? |
+| **Ownership** | How do data owners, system owners, key/control owners, security assurance, and risk owners coordinate? |
+| **Verification and monitoring** | What evidence must be retained, which tests are mandatory, and who verifies effectiveness? |
+| **Exceptions, remediation, escalation** | When policy cannot be met, who assesses/approves exceptions, expiration, and compensating controls? |
+| **Maintenance** | On what cadence or events is policy reviewed, and who confirms enforcement on live deployments? |
 
-**Ngôn ngữ quy phạm** nên rõ: “phải” cho yêu cầu bắt buộc; “nên” cho khuyến nghị có thể điều chỉnh. Không nhầm một ví dụ về thuật toán trong tài liệu học với **baseline đã được tổ chức chính thức phê duyệt**.
+**Normative language** should be crisp: "must" for mandatory requirements; "should" for adaptable recommendations. Never confuse an illustrative algorithm in study material with an **officially approved organizational baseline**.
 
-## 3. Xác định phạm vi mã hóa từ dữ liệu và kịch bản rủi ro
+## 3. Scoping Encryption from Data and Risk Scenarios
 
-### 3.1. Bắt đầu bằng phân loại thông tin
+### 3.1. Start with Information Classification
 
-Trước khi chọn thuật toán, xác định **giá trị dữ liệu, nguồn tạo, nơi lưu, người được truy cập, thời hạn tồn tại và hậu quả nếu lộ hoặc bị sửa**.
+Before choosing algorithms, determine **data value, origin, storage locations, authorized consumers, lifespan, and consequences of disclosure or tampering**.
 
-| Loại dữ liệu | Kịch bản rủi ro ví dụ | Yêu cầu mã hóa cần xem xét |
+| Data Category | Example Risk Scenario | Encryption Requirements to Consider |
 |---|---|---|
-| Thông tin khách hàng nhạy cảm | Bản backup bị sao chép hoặc object storage bị truy cập ngoài quyền | Mã hóa tại nơi lưu/bản sao, chính sách quyền giải mã, quản lý khóa riêng phù hợp |
-| Dữ liệu thanh toán trong giao tiếp | Kẻ thứ ba quan sát/sửa payload khi đi qua mạng | Kênh được xác thực và bảo vệ mật mã tới endpoint đáng tin |
-| Lệnh và trạng thái đã được duyệt | Nội dung bị sửa sau khi duyệt nhưng vẫn được thực thi | AEAD/MAC/chữ ký khi cần bảo vệ thông điệp **và** kiểm tra bất biến nghiệp vụ |
-| Mật khẩu người dùng | Database tài khoản bị lộ | Dùng **hàm băm mật khẩu chuyên dụng có salt và tham số phù hợp**; thường không dùng mã hóa có thể đảo ngược để lưu mật khẩu |
-| Access token, API secret | Secret bị ghi vào log, file cấu hình hoặc artifact | Kho secret có kiểm soát quyền, bảo vệ lúc lưu/truyền, tránh lộ qua log; thu hồi |
-| Dữ liệu công khai | Kẻ tấn công sửa tài liệu tải về | Bảo vệ tính toàn vẹn và nguồn gốc; có thể cần chữ ký số hoặc HTTPS dù không cần giấu nội dung |
-| Audit log chứa thông tin nhạy cảm | Log bị sao chép hoặc chỉnh sửa để che giấu hành vi | Bảo vệ bí mật, toàn vẹn và quyền quản trị log; lưu tách quyền |
+| Sensitive customer info | Backups copied or object storage accessed outside authorized paths | Encryption at rest/copies, decryption access policy, appropriate dedicated key management |
+| Payment data in communication | Third party observes/modifies payloads in transit | Authenticated, cryptographically protected channel to trusted endpoints |
+| Approved instructions and state | Contents altered after approval yet still executed | AEAD/MAC/signatures for message protection **plus** business-invariant checks |
+| User passwords | Account database leaked | Dedicated **salted password hash with appropriate cost**; generally avoid reversible encryption for passwords |
+| Access tokens, API secrets | Secrets logged to files, configs, or artifacts | Access-controlled secret store, transit/rest protection, prevent log leaks; revocation |
+| Public data | Attacker tampers with downloadable files | Integrity and origin protection; may need digital signatures or HTTPS even without secrecy |
+| Audit logs with sensitive details | Logs copied or edited to conceal activity | Confidentiality, integrity, and log-admin access controls; segregated storage privileges |
 
-Ví dụ trên không đồng nghĩa mọi tài sản đều phải dùng cùng một thuật toán hoặc khóa. **Phân loại dữ liệu phải dẫn tới quy tắc cụ thể cho từng luồng và bản sao**, không chỉ gắn nhãn lên database chính.
+These examples do not imply every asset must share the same algorithm or key. **Data classification must drive specific rules for every flow and copy**, not just tags on the primary database.
 
-### 3.2. Theo dõi vòng đời dữ liệu
+### 3.2. Trace the Data Lifecycle
 
-Đối với hồ sơ khách hàng, hãy lần theo:
+For customer records, trace:
 
 ```mermaid
 flowchart LR
-    A["Người dùng / đối tác"] -->|"Dữ liệu trên kênh truyền"| B["API Gateway"]
-    B -->|"Dữ liệu vào ứng dụng"| C["Business Service"]
+    A["User / partner"] -->|"Data in transit"| B["API Gateway"]
+    B -->|"Data entering app"| C["Business Service"]
     C --> D[("Primary DB")]
     C --> Q["Queue / DLQ"]
     C --> L[("Logs & traces")]
     D --> K[("Backup / snapshot")]
     C --> E["Report/export"]
-    E --> V["Đối tác/SaaS"]
+    E --> V["Partner/SaaS"]
 ```
 
-Các câu hỏi cần trả lời tại từng điểm:
+Questions to answer at each point:
 
-1. **Khi truyền:** Kênh nào được bảo vệ, nơi nào kết thúc TLS và có đoạn nội bộ hoặc đoạn tới vendor nào ngoài phạm vi?
-2. **Khi lưu:** Dữ liệu ở DB, đĩa, object storage, cache, queue/DLQ, export, log, backup và môi trường test có được áp chính sách phù hợp?
-3. **Khi sử dụng:** Ứng dụng được giải mã trong bộ nhớ ở đâu, quyền nào cho phép giải mã và plaintext có vô tình bị ghi ra log/telemetry?
-4. **Khi kết thúc vòng đời:** Khóa và bản sao được thu hồi/xóa/giữ theo chính sách nào, có dữ liệu phải phục hồi hay lưu theo nghĩa vụ không?
-5. **Tại ranh giới tin cậy:** Dữ liệu chuyển sang tài khoản, vùng, tổ chức hoặc dịch vụ nào, ai chịu trách nhiệm bảo vệ?
+1. **In transit:** Which channels are protected, where does TLS terminate, and are any internal segments or vendor hops out of scope?
+2. **At rest:** Are DBs, disks, object storage, caches, queues/DLQs, exports, logs, backups, and non-prod environments covered by appropriate policy?
+3. **In use:** Where does the application decrypt in memory, which roles may decrypt, and might plaintext leak into logs/telemetry?
+4. **End of lifecycle:** How are keys and copies revoked/deleted/retained per policy, and are there recovery or legal retention mandates?
+5. **At trust boundaries:** Which accounts, regions, organizations, or services receive data, and who owns protection there?
 
-**Sai lầm thường gặp:** Chỉ xác nhận “DB encrypted at rest” rồi bỏ qua object storage chứa file export hoặc snapshot lưu ở tài khoản khác. Chính sách phải bám **đường đi và bản sao** của tài sản.
+**Common mistake:** Confirming "DB encrypted at rest" while overlooking object storage holding export files or snapshots copied to another account. Policy must follow **every path and copy** of the asset.
 
-## 4. Yêu cầu mã hóa khi truyền (data in transit)
+## 4. Data-in-Transit Encryption Requirements
 
-Mục tiêu là bảo vệ nội dung giao tiếp khỏi bị đọc hoặc sửa bởi các tác nhân có thể quan sát/can thiệp vào **đường truyền trong phạm vi mô hình đe dọa**; đồng thời xác minh đúng endpoint.
+The primary goal is protecting communication contents from reading or tampering by actors able to observe/intercept **paths within the threat model**, while authenticating the right endpoint.
 
-### 4.1. Thiết lập yêu cầu cụ thể
+### 4.1. Setting Specific Requirements
 
-- Sử dụng giao thức và bộ mật mã **được tổ chức phê duyệt** cho giao tiếp có dữ liệu nhạy cảm; ưu tiên các cấu hình hiện đại như TLS 1.3 khi các hệ thống hỗ trợ.
-- Nếu cần tương thích với TLS 1.2, chỉ sử dụng cấu hình đã được đánh giá và được chấp thuận; loại bỏ các phiên bản/cipher suite yếu theo baseline hiện hành.
-- Xác minh chứng thư và tên endpoint; không bỏ qua kiểm tra certificate hoặc hostname trong mã ứng dụng.
-- Khi mô hình đe dọa yêu cầu xác thực cả hai phía, cân nhắc **mTLS** với chính sách định danh service và quản lý chứng thư.
-- Xác định rõ điểm **kết thúc và tái thiết lập TLS**: client → load balancer → gateway → service → database → provider là nhiều đoạn cần đánh giá riêng.
-- Với message/webhook có thể đi qua nhiều hệ thống trung gian, cân nhắc **xác minh thông điệp ở lớp ứng dụng** (ví dụ HMAC hoặc chữ ký số) và chống replay nếu kênh truyền đơn lẻ không đủ.
-- Quản lý vòng đời chứng thư, tự động theo dõi hết hạn và thử nghiệm luân chuyển để tránh gián đoạn.
+- Use protocols and cipher suites **approved by the organization** for communications carrying sensitive data; prefer modern configurations like TLS 1.3 where supported.
+- Where TLS 1.2 compatibility is needed, permit only evaluated, approved configurations; disable weak protocol versions/ciphers per current baseline.
+- Verify certificates and endpoint hostnames; never disable certificate or hostname verification in application code.
+- Where the threat model requires mutual authentication, consider **mTLS** with service identity policies and certificate management.
+- Explicitly map **TLS termination and re-encryption points**: client → load balancer → gateway → service → database → provider spans multiple segments needing separate evaluation.
+- For messages/webhooks traversing intermediaries, consider **application-layer message verification** (e.g., HMAC or digital signatures) and anti-replay if transport encryption alone is insufficient.
+- Manage certificate lifecycles, automate expiration tracking, and test rotation to prevent outages.
 
-**Không nên** mặc định rằng kênh nội bộ, service mesh hoặc VPN luôn là ranh giới tin cậy đủ mạnh. Cần kiểm tra đường thực tế, định danh endpoint, quyền mạng và hoạt động khi lỗi cấu hình.
+**Do not** assume internal networks, service meshes, or VPNs automatically form strong enough trust boundaries. Inspect actual routes, endpoint identities, network permissions, and misconfiguration failure modes.
 
-### 4.2. Điểm kết thúc TLS quyết định phạm vi bảo vệ
+### 4.2. TLS Termination Defines Protection Scope
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
     U["Client"] -->|"TLS"| LB["Load balancer<br/>TLS termination"]
-    LB -->|"Kết nối nội bộ"| API["Application API"]
-    API -->|"Kết nối DB"| DB[("Database")]
+    LB -->|"Internal connection"| API["Application API"]
+    API -->|"DB connection"| DB[("Database")]
     API -->|"HTTPS"| PSP["Payment provider"]
 ```
 
-Nhận định “client kết nối HTTPS” **chỉ chứng minh một đoạn** được bảo vệ. Đối với `LB → API`, `API → DB` và `API → provider` phải có yêu cầu, cấu hình và bằng chứng riêng. Nếu một đoạn được phép không mã hóa vì rủi ro được đánh giá là chấp nhận được, ngoại lệ và phạm vi mạng phải được ghi rõ; không tự coi nó an toàn chỉ vì “nội bộ”.
+Stating "clients connect over HTTPS" **proves protection for only one segment**. `LB → API`, `API → DB`, and `API → provider` require separate requirements, configurations, and evidence. If an internal segment is permitted unencrypted due to accepted risk, document the exception and network boundaries—never treat it as safe merely because it is "internal."
 
-### 4.3. Kiểm thử cần thực hiện
+### 4.3. Required Testing
 
-| Kiểm thử | Kết quả mong đợi | Bằng chứng |
+| Test | Expected Outcome | Evidence |
 |---|---|---|
-| Bắt tay bằng giao thức/cipher bị cấm | Kết nối bị từ chối | Kết quả scanner/handshake với endpoint và thời điểm |
-| Chứng thư hết hạn hoặc hostname không khớp | Client từ chối endpoint không hợp lệ | Integration test và cấu hình client |
-| Kiểm tra đường sau TLS termination | Đoạn nội bộ tuân theo yêu cầu đã ban hành | Sơ đồ network, gateway/service policy, cấu hình thực tế |
-| Service không có chứng thư hợp lệ khi mTLS bắt buộc | Không được tạo kết nối đáng tin | Test âm, policy, log handshake |
-| Hệ thống phát hành chứng thư mới | Không mất xác thực hợp lệ hoặc vượt ngưỡng gián đoạn | Kết quả rotation drill, cảnh báo và runbook |
+| Handshake with banned protocol/cipher | Connection rejected | Scanner/handshake output with endpoint and timestamp |
+| Expired certificate or hostname mismatch | Client rejects invalid endpoint | Integration tests and client configuration |
+| Inspect path after TLS termination | Internal segment meets issued requirements | Network diagrams, gateway/service policies, live configs |
+| Service lacks valid cert when mTLS required | Trusted connection cannot be established | Negative tests, policies, handshake logs |
+| New certificate issuance | No loss of valid auth or outage above threshold | Rotation drill results, alerts, and runbook |
 
-## 5. Yêu cầu mã hóa khi lưu trữ (data at rest)
+## 5. Data-at-Rest Encryption Requirements
 
-Mục tiêu chính thường là bảo vệ dữ liệu khi thiết bị, bản sao lưu, storage hoặc snapshot bị truy cập/thu thập **ngoài quyền của người có khóa hoặc quyền giải mã**.
+The main objective is typically protecting data if hardware, backups, storage, or snapshots are accessed/acquired **outside the authority of key holders or authorized decryptors**.
 
-### 5.1. Các lớp mã hóa khác nhau
+### 5.1. Distinct Encryption Layers
 
-| Lớp | Bảo vệ được trong trường hợp nào? | Giới hạn cần đánh giá |
+| Layer | What Does It Protect Against? | Limitations to Assess |
 |---|---|---|
-| **Full-disk / volume encryption** | Thiết bị hoặc volume bị lấy/copy ngoài luồng truy cập hợp lệ | Khi volume đã được mở khóa, ứng dụng/tài khoản có quyền vẫn có thể đọc dữ liệu |
-| **Storage/service-managed encryption** | Bảo vệ dữ liệu được lưu qua dịch vụ với khóa/chế độ của nhà cung cấp | Phải hiểu quyền quản trị storage, KMS, export, replication và trách nhiệm khách hàng |
-| **Database TDE** | Mã hóa trang/bản dữ liệu trên lưu trữ theo cơ chế DB | Thường không bảo vệ trước truy vấn SQL hợp lệ của account quá quyền |
-| **Application/field-level encryption** | Có thể hạn chế phạm vi plaintext được phép lộ cho những thành phần không có quyền giải mã | Phức tạp hóa tìm kiếm, indexing, rotation và xử lý nghiệp vụ; cần quản lý khóa/AAD kỹ |
-| **Client-side/end-to-end encryption** | Có thể ngăn server trung gian đọc nội dung nếu thiết kế khóa thực sự đặt ngoài server | Giảm khả năng xử lý phía server, backup/khôi phục và hỗ trợ người dùng; metadata vẫn có thể lộ |
+| **Full-disk / volume encryption** | Physical theft or out-of-band volume copying | Once unlocked, authorized apps/accounts can still read data |
+| **Storage/service-managed encryption** | Protects stored data via provider keys/modes | Must understand storage admin permissions, KMS, exports, replication, and customer responsibilities |
+| **Database TDE** | Encrypts storage pages/files via DB engine | Typically does not block valid SQL queries by over-privileged accounts |
+| **Application/field-level encryption** | Limits plaintext exposure to components lacking decryption keys | Complicates search, indexing, rotation, and business logic; requires careful key/AAD management |
+| **Client-side/end-to-end encryption** | Prevents intermediate servers from reading content if keys truly stay off-server | Reduces server-side processing, backup/recovery, and user support; metadata can still leak |
 
-Không chọn mã hóa chỉ vì muốn “nhiều lớp càng tốt”: cần chỉ ra **tác nhân nào có thể đọc được dữ liệu ở mỗi lớp**. Ví dụ, field-level encryption thực hiện giải mã ngay trong API vẫn không ngăn API bị chiếm quyền đọc plaintext sau giải mã. Cần phân quyền, giám sát và giảm đặc quyền.
+Do not layer encryption simply because "more layers is better": identify **which actor can read data at each layer**. For example, field-level encryption decrypted inside the API still will not stop a compromised API from reading plaintext post-decryption. Combine with authorization, monitoring, and least privilege.
 
-### 5.2. Đừng bỏ quên bản sao và metadata
+### 5.2. Do Not Overlook Copies and Metadata
 
-Cần áp dụng chính sách tới:
+Apply policy across:
 
-- Bản backup, snapshot, bản sao đa vùng và dữ liệu thử phục hồi.
-- Object storage, file export, attachment, cache, search index, log và message queue.
-- Dữ liệu trên thiết bị đầu cuối hoặc thiết bị di động do tổ chức kiểm soát, khi thuộc phạm vi áp dụng.
-- Các bản dữ liệu đưa tới nhà thầu/đối tác và môi trường không phải production.
-- Metadata nhạy cảm như tenant ID, định danh tài khoản hoặc thông tin giao dịch, nếu metadata tự nó tạo rủi ro.
+- Backups, snapshots, multi-region replicas, and restore-test datasets.
+- Object storage, file exports, attachments, caches, search indices, logs, and message queues.
+- Organization-controlled endpoints or mobile devices when in scope.
+- Data sent to contractors/partners and non-production environments.
+- Sensitive metadata such as tenant IDs, account identifiers, or transaction hints if metadata itself poses risk.
 
-Mã hóa không thay thế **quy tắc retention và xóa dữ liệu**. Khi xóa một bản dữ liệu, phải xem có bản sao, backup, key version và nghĩa vụ lưu trữ nào còn hiệu lực.
+Encryption does not replace **retention and deletion rules**. When deleting a record, account for remaining copies, backups, key versions, and retention obligations.
 
-### 5.3. Khi dữ liệu đang được xử lý (data in use)
+### 5.3. Data in Use
 
-Phần lớn hệ thống thông thường phải giải mã dữ liệu trong bộ nhớ để tính toán. Chính sách cần quy định **ai/tiến trình nào được giải mã, dùng dữ liệu trong phạm vi nào và giảm thời gian/phạm vi lộ plaintext ra sao**.
+Most conventional systems decrypt data in memory for computation. Policy must define **which actors/processes may decrypt, within what scope data may be used, and how plaintext exposure in duration and scope is minimized**.
 
-Các biện pháp có thể gồm: phân quyền chương trình, tách process, giới hạn debug dump, không ghi secrets vào log, giảm dữ liệu nhạy cảm trong bộ nhớ, kiểm soát admin, và đánh giá các công nghệ confidential computing nếu thực sự phù hợp với mô hình đe dọa. Không nên tuyên bố “mã hóa dữ liệu khi xử lý” chỉ vì bật TLS và mã hóa đĩa.
+Controls may include process permissions, process isolation, limiting debug dumps, keeping secrets out of logs, minimizing in-memory sensitive lifetimes, admin controls, and evaluating confidential computing where genuinely warranted by the threat model. Never claim "data-in-use encryption" merely because TLS and disk encryption are enabled.
 
-## 6. Thuật toán, chế độ mã hóa và quản lý thay đổi mật mã
+## 6. Algorithms, Modes, and Managing Cryptographic Change
 
-Chính sách thường chỉ định **ai có quyền phê duyệt baseline mật mã**; tiêu chuẩn kỹ thuật chỉ định thuật toán, kích thước khóa, chế độ, giao thức và thông số phù hợp với hệ thống cụ thể.
+Policy typically designates **who approves the cryptographic baseline**; technical standards specify algorithms, key sizes, modes, protocols, and parameters suited to concrete systems.
 
-### 6.1. Ví dụ về nguyên tắc lựa chọn
+### 6.1. Selection Principles (Examples)
 
-- Ưu tiên **cơ chế được phân tích rộng rãi, thư viện được bảo trì và cấu hình đã được phê duyệt**; không tự thiết kế thuật toán hoặc giao thức mã hóa.
-- Đối với mã hóa đối xứng có yêu cầu bảo vệ tính toàn vẹn ciphertext, cân nhắc AEAD như **AES-GCM** hoặc **ChaCha20-Poly1305** theo điều kiện triển khai và baseline.
-- Nếu dùng AES-GCM, phải bảo đảm **nonce/IV không bị tái sử dụng với cùng khóa** và xác minh tag; cách sinh, giới hạn số lần dùng khóa và quản lý nonce là một phần của yêu cầu thiết kế.
-- Tránh lựa chọn có tính lỗi thời hoặc dễ cấu hình sai như ECB; không dùng mã hóa không xác thực khi bài toán đòi hỏi phát hiện sửa đổi mà thiếu cơ chế kiểm tra phù hợp.
-- Mỗi ciphertext cần có thông tin định dạng để xác định **phiên bản dữ liệu, key ID/version và cách diễn giải nonce/AAD**, nhưng không được tiết lộ khóa.
-- Thiết lập cơ chế thay thế thuật toán và khóa khi xuất hiện điểm yếu, thay đổi yêu cầu hoặc cần chuyển nền tảng.
+- Prefer **widely analyzed mechanisms, maintained libraries, and approved configurations**; never invent custom algorithms or cryptographic protocols.
+- For symmetric encryption needing ciphertext integrity, consider AEAD such as **AES-GCM** or **ChaCha20-Poly1305** per deployment conditions and baseline.
+- When using AES-GCM, guarantee **nonces/IVs are never reused under the same key** and verify authentication tags; generation, key-usage limits, and nonce management belong in design requirements.
+- Avoid obsolete or error-prone choices like ECB; avoid unauthenticated encryption where tampering detection is needed without a sound verification mechanism.
+- Each ciphertext should carry format metadata identifying **data version, key ID/version, and nonce/AAD interpretation** without disclosing keys.
+- Establish mechanisms to replace algorithms and keys when weaknesses emerge, requirements shift, or platforms migrate.
 
-**Lưu ý:** Cùng tên một thuật toán không tạo bảo đảm như nhau nếu nonce, khóa, chế độ, tham số, thư viện hoặc cách xử lý lỗi khác nhau. Đánh giá an toàn phải xét **toàn bộ cách dùng**.
+**Note:** Identical algorithm names provide unequal guarantees if nonces, keys, modes, parameters, libraries, or error handling differ. Security evaluations must examine **the complete usage**.
 
-### 6.2. Phân biệt encryption, hashing, MAC và signature
+### 6.2. Distinguishing Encryption, Hashing, MAC, and Signatures
 
-| Cơ chế | Mục đích phù hợp | Không tự bảo đảm |
+| Mechanism | Appropriate Purpose | Does Not Guarantee by Itself |
 |---|---|---|
-| **Mã hóa (encryption)** | Giữ bí mật dữ liệu đối với bên không có quyền giải mã | Đúng quyền truy cập nghiệp vụ sau khi server giải mã |
-| **AEAD** | Giữ bí mật và phát hiện sửa đổi payload/AAD theo mô hình khóa | Chống replay ở cấp nghiệp vụ, tính đúng của người nhập dữ liệu |
-| **Hash mật mã** | So sánh dữ liệu với digest chuẩn đáng tin, phát hiện sai lệch | Chống người có thể sửa cả dữ liệu lẫn digest |
-| **HMAC/MAC** | Xác minh thông điệp được tạo bởi bên giữ khóa bí mật chung và không bị sửa | Xác định duy nhất người gửi khi nhiều bên chia sẻ khóa |
-| **Chữ ký số** | Cho phép xác minh thông điệp bằng public key và nguồn khóa ký tin cậy | Nội dung nghiệp vụ luôn đúng, khóa riêng chưa từng bị lộ |
-| **Password hashing chuyên dụng** | Lưu giá trị kiểm tra mật khẩu theo cách chống đoán tốt hơn hash nhanh thông thường | Giải mã để lấy lại mật khẩu gốc; đây cũng không phải mục tiêu |
+| **Encryption** | Keep data confidential from parties lacking decryption authority | Correct business permissions after server-side decryption |
+| **AEAD** | Maintain confidentiality and detect payload/AAD tampering under the key model | Business-level anti-replay or correctness of user-entered values |
+| **Cryptographic hash** | Compare data against a trusted digest to detect corruption | Defense against an attacker able to alter both data and digest |
+| **HMAC/MAC** | Verify a message was produced by a shared-secret holder without tampering | Unique sender attribution when multiple parties share the key |
+| **Digital signature** | Allow verification via public key and trusted signing-key source | Valid business content or proof the private key was never leaked |
+| **Dedicated password hashing** | Store password verifiers resistant to guessing compared to fast general hashes | Decryption back to the original password (nor is that a goal) |
 
-Đối với mật khẩu, chính sách nên yêu cầu **hàm băm mật khẩu chuyên dụng**, salt độc lập cho từng mật khẩu và tham số được quản trị phù hợp (ví dụ Argon2id khi môi trường cho phép; giải pháp được chấp nhận khác theo ràng buộc tổ chức). Không lưu mật khẩu bằng mã hóa có thể đảo ngược chỉ để “giữ bí mật”, trừ khi có một trường hợp đặc biệt được đánh giá rõ và không thể dùng cơ chế xác minh phù hợp hơn.
+For passwords, policy should require **dedicated password hashing**, unique per-password salts, and governed parameters (e.g., Argon2id where supported; other accepted choices per organizational constraints). Never store passwords with reversible encryption merely to "keep them secret," unless an explicitly evaluated edge case cannot use a better verification scheme.
 
-### 6.3. Cơ chế “crypto agility”
+### 6.3. Cryptographic Agility
 
-Tổ chức cần dự liệu khả năng **thuật toán bị loại bỏ, khóa phải thu hồi hoặc thư viện phải cập nhật**. Thiết kế nên có:
+Organizations must plan for **deprecated algorithms, revoked keys, or mandatory library updates**. Designs should include:
 
-1. Phiên bản định dạng ciphertext và cơ chế xác định khóa đúng khi giải mã.
-2. Hỗ trợ chuyển từ key version cũ sang mới với kế hoạch xử lý dữ liệu lịch sử.
-3. Cách đánh giá tương thích với service, client, backup và đối tác.
-4. Thử nghiệm rollback/khôi phục khi thay đổi thuật toán, đồng thời giới hạn khả năng hạ cấp cấu hình sang phiên bản không an toàn.
-5. Inventory các vị trí dùng mật mã để biết nơi cần hành động khi có cảnh báo mới.
+1. Versioned ciphertext formats and deterministic key lookup during decryption.
+2. Support for transitioning from old to new key versions with a plan for historical data.
+3. Compatibility evaluation across services, clients, backups, and partners.
+4. Rollback/recovery testing during algorithm transitions while preventing unsafe downgrade configurations.
+5. An inventory of cryptographic usage sites so teams know where to act on new advisories.
 
-Không nên mặc định **“đã rotate key” đồng nghĩa mọi dữ liệu cũ đã được mã hóa bằng khóa mới**. Điều đó phụ thuộc kiểu rotation và key hierarchy.
+Never assume **"key rotated" equals all historical data is now encrypted under the new key**. That depends on rotation type and key hierarchy.
 
-## 7. Quản lý khóa: trọng tâm của chính sách mã hóa
+## 7. Key Management: The Core of Encryption Policy
 
-Một cơ chế mã hóa mạnh vẫn thất bại nếu khóa bị đặt công khai, người không đúng quyền có thể gọi API giải mã hoặc tổ chức không thể phục hồi khóa khi cần.
+Strong cryptography fails if keys are exposed publicly, unauthorized callers can invoke decryption APIs, or the organization cannot recover keys when needed.
 
-### 7.1. Vòng đời khóa
+### 7.1. Key Lifecycle
 
 ```mermaid
 flowchart LR
-    A["Tạo khóa từ nguồn<br/>ngẫu nhiên phù hợp"] --> B["Cấp phát/ghi nhận<br/>chủ sở hữu và mục đích"]
-    B --> C["Lưu/bảo vệ khóa<br/>và hạn chế quyền"]
-    C --> D["Sử dụng + audit<br/>các thao tác nhạy cảm"]
-    D --> E["Luân chuyển / thay thế<br/>theo chính sách hoặc sự kiện"]
-    E --> F["Ngừng dùng để mã hóa mới;<br/>duy trì giải mã khi cần"]
-    F --> G["Thu hồi, hủy hoặc lưu<br/>theo nghĩa vụ/khả năng khôi phục"]
-    D --> H["Nghi lộ khóa:<br/>ứng phó và đánh giá phạm vi"]
+    A["Generate key from suitable<br/>random source"] --> B["Provision / record<br/>owner and purpose"]
+    B --> C["Store / protect key<br/>and restrict access"]
+    C --> D["Use + audit<br/>sensitive operations"]
+    D --> E["Rotate / replace<br/>per policy or event"]
+    E --> F["Retire from new encryption;<br/>retain decrypt if needed"]
+    F --> G["Revoke, destroy, or archive<br/>per obligations/recovery"]
+    D --> H["Suspected compromise:<br/>respond and scope impact"]
     H --> E
 ```
 
-**Tạo khóa:** Dùng nguồn ngẫu nhiên và cơ chế phù hợp; không tạo khóa từ mật khẩu đơn giản hoặc hằng số trong mã nguồn. Key ID không phải bí mật, nhưng **key material** và quyền dùng khóa phải được bảo vệ.
+**Generation:** Use proper random sources and mechanisms; never derive keys from simple passwords or hardcoded constants. Key IDs are not secret, yet **key material** and key-usage permissions must be protected.
 
-**Lưu và sử dụng:** Ưu tiên dịch vụ quản lý khóa hoặc HSM khi phù hợp yêu cầu; hạn chế chủ thể có quyền quản trị, bọc khóa, giải mã và xuất khóa. Kiểm soát **cả quyền cấu hình policy và quyền dùng dữ liệu**, vì người sửa policy có thể tự cấp quyền.
+**Storage and usage:** Prefer KMS or HSM when aligned with requirements; restrict who can administer, wrap, decrypt, and export keys. Control **both policy-configuration permissions and data-use permissions**, since anyone able to edit key policies can grant themselves access.
 
-**Luân chuyển:** Có thể được kích hoạt bởi sự kiện như nghi lộ, thay người có quyền, thay đổi tiêu chuẩn, tuổi khóa hoặc đánh giá rủi ro. Chu kỳ định kỳ cần dựa trên yêu cầu được ban hành, khả năng vận hành và đặc tính thuật toán; không mặc định mỗi 30/90 ngày phù hợp mọi khóa.
+**Rotation:** Triggered by events like suspected compromise, personnel changes, standard updates, key age, or risk review. Scheduled rotation intervals must reflect published requirements, operational capability, and algorithm properties—never assume 30/90 days fits every key.
 
-**Thu hồi và hủy:** Cần phân biệt ngừng mã hóa dữ liệu mới với khóa phải còn tồn tại để giải mã backup hoặc hồ sơ được phép giữ lại. Hủy khóa quá sớm có thể gây mất dữ liệu không thể phục hồi.
+**Revocation and destruction:** Distinguish retiring a key from new encryption versus keeping it available to decrypt backups or retained records. Destroying keys prematurely can cause permanent data loss.
 
-**Khôi phục:** Phải có kế hoạch sao lưu/khôi phục khóa hoặc key hierarchy theo chính sách và kiểm tra trên dữ liệu đại diện. Bản backup được mã hóa mà khóa không thể truy xuất sẽ không đáp ứng mục tiêu phục hồi.
+**Recovery:** Maintain policy-compliant key backup/recovery or hierarchy plans and test them on representative data. Encrypted backups whose keys are irretrievable fail recovery objectives.
 
-### 7.2. Mã hóa theo lớp khóa (envelope encryption)
+### 7.2. Envelope Encryption
 
-Thay vì mã hóa mọi dữ liệu trực tiếp bằng một master key, một mô hình thường dùng:
+Instead of encrypting all data directly with one master key, a common pattern is:
 
 ```mermaid
 flowchart TD
-    K["KMS/HSM giữ KEK<br/>và policy sử dụng"] -->|"Bọc/mở bọc DEK"| W["Encrypted DEK<br/>được lưu cùng metadata"]
-    G["DEK dùng cho một phạm vi dữ liệu"] -->|"AEAD encryption"| C["Ciphertext + nonce + tag + AAD context"]
-    K -. "Không cần xuất KEK ra ứng dụng" .-> G
-    W -. "Dùng khi cần giải mã hợp lệ" .-> G
+    K["KMS/HSM holds KEK<br/>and usage policy"] -->|"Wrap/unwrap DEK"| W["Encrypted DEK<br/>stored with metadata"]
+    G["DEK used for a data scope"] -->|"AEAD encryption"| C["Ciphertext + nonce + tag + AAD context"]
+    K -. "KEK need not leave KMS/HSM" .-> G
+    W -. "Used on valid decryption" .-> G
 ```
 
-- **DEK** mã hóa dữ liệu; có thể cấp theo tập bản ghi, đối tượng hoặc phạm vi bảo mật được chọn.
-- **KEK** bảo vệ DEK; có thể được giữ trong KMS/HSM với chính sách giới hạn quyền.
-- Hệ thống lưu **wrapped DEK** và metadata cần thiết, không lưu plaintext DEK lâu dài hay ghi nó vào log.
-- **Rewrap** thay khóa bọc DEK có thể khác với **re-encryption** toàn bộ dữ liệu bằng DEK mới. Khi nghi lộ DEK, chỉ rewrap không loại bỏ khả năng giải mã của bên đã có DEK.
-- Phân quyền dùng KEK/DEK và quyền đọc ciphertext phải được đánh giá cùng nhau: kẻ có cả hai khả năng có thể đọc plaintext.
+- **DEKs** encrypt data and may be scoped per record set, object, or chosen security boundary.
+- **KEKs** protect DEKs and can stay inside KMS/HSM with restrictive access policies.
+- Systems store **wrapped DEKs** and needed metadata, never persisting plaintext DEKs long-term or writing them to logs.
+- **Rewrapping** a DEK under a new KEK differs from **re-encrypting** all data with a new DEK. If a DEK leaked, rewrapping alone does not strip decryption ability from anyone holding that DEK.
+- Permissions on KEKs/DEKs and read access to ciphertext must be evaluated together: any actor holding both can obtain plaintext.
 
-Mô hình khóa phụ thuộc yêu cầu cách ly tenant, khối lượng dữ liệu, hiệu năng, khả năng khôi phục và vùng quản trị. Không tồn tại một cách phân chia DEK/KEK tối ưu cho mọi hệ thống.
+Key models depend on tenant isolation, data volume, performance, recovery needs, and administrative boundaries. No single DEK/KEK split fits every system.
 
-### 7.3. Cần ghi gì vào hồ sơ khóa?
+### 7.3. What Belongs in a Key Inventory Record?
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| **Key ID/version** | Nhận diện khóa đúng và theo dõi rotation |
-| **Mục đích** | Mã hóa dữ liệu gì, môi trường nào, không được dùng sai mục đích |
-| **Key owner / custodian** | Người chịu trách nhiệm chính sách và vận hành |
-| **Thuật toán/độ dài/chế độ** | Cấu hình được phê duyệt |
-| **Phạm vi và vùng quản trị** | Tenant, account, region, service, tập dữ liệu |
-| **Quyền sử dụng/quản lý** | Ai có quyền encrypt, decrypt, wrap, rotate, revoke, update policy |
-| **Ngày tạo, dùng, chuyển, ngừng và hủy** | Truy vết vòng đời |
-| **Phụ thuộc khôi phục** | Backup/dữ liệu lịch sử còn cần phiên bản khóa nào |
-| **Bằng chứng** | Access review, KMS policy, key use logs, rotation drill, restore test |
+| **Key ID/version** | Identify the right key and track rotation |
+| **Purpose** | Which data and environment it encrypts; prohibit misuse across purposes |
+| **Key owner / custodian** | Accountability for policy and operations |
+| **Algorithm/length/mode** | Approved configuration |
+| **Scope and governance boundary** | Tenant, account, region, service, dataset |
+| **Usage/management permissions** | Who may encrypt, decrypt, wrap, rotate, revoke, or update policy |
+| **Timestamps (created, active, rotated, retired, destroyed)** | Lifecycle traceability |
+| **Recovery dependencies** | Which backups/historical datasets still depend on which key versions |
+| **Evidence** | Access reviews, KMS policies, key-use logs, rotation drills, restore tests |
 
-**Không đưa key material thực vào asset register, ticket, ảnh chụp cấu hình hoặc báo cáo audit.** Chứng minh quản lý khóa bằng policy, định danh, kết quả test có thể kiểm chứng và log đã loại bỏ thông tin nhạy cảm.
+**Never place real key material into asset registers, tickets, config screenshots, or audit reports.** Evidence key management via policies, identifiers, verifiable test outputs, and sanitized logs.
 
-## 8. Ví dụ Java: mã hóa có xác thực bằng AES-GCM
+## 8. Java Example: Authenticated Encryption with AES-GCM
 
-Ví dụ dưới đây minh họa **mã hóa một payload nhỏ** với khóa AES đã được cấp hợp lệ, nonce mới và AAD để ràng buộc ngữ cảnh. Đây là **mẫu giáo dục**, chưa phải một thư viện mã hóa production hoàn chỉnh.
+The example below illustrates **encrypting a small payload** using an already-provisioned AES key, a fresh nonce, and AAD for context binding. This is an **educational sample**, not a complete production cryptography library.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -318,7 +318,7 @@ public final class EncryptedRecord {
 
     public record Payload(byte[] nonce, byte[] ciphertext) {}
 
-    // key được cấp từ hệ thống quản lý khóa; không hardcode hoặc ghi log.
+    // key is provisioned from a key management system; never hardcode or log it.
     public static Payload encrypt(byte[] plaintext, SecretKey key,
                                   String tenantId, String recordId)
             throws GeneralSecurityException {
@@ -329,7 +329,7 @@ public final class EncryptedRecord {
         cipher.init(Cipher.ENCRYPT_MODE, key,
                     new GCMParameterSpec(TAG_BITS, nonce));
         cipher.updateAAD(context(tenantId, recordId));
-        // Provider JCA thông thường trả ciphertext với authentication tag.
+        // Standard JCA providers return ciphertext concatenated with the authentication tag.
         return new Payload(nonce, cipher.doFinal(plaintext));
     }
 
@@ -340,13 +340,13 @@ public final class EncryptedRecord {
         cipher.init(Cipher.DECRYPT_MODE, key,
                     new GCMParameterSpec(TAG_BITS, input.nonce()));
         cipher.updateAAD(context(tenantId, recordId));
-        // Sai khóa, nonce, AAD hoặc ciphertext/tag phải dẫn đến thất bại.
+        // Wrong key, nonce, AAD, or modified ciphertext/tag must fail decryption.
         return cipher.doFinal(input.ciphertext());
     }
 
     private static byte[] context(String tenantId, String recordId) {
-        // Định dạng đơn giản để minh họa; production cần mã hóa
-        // chuẩn, có phiên bản và phân biệt trường không nhập nhằng.
+        // Simplified format for illustration; production needs canonical,
+        // versioned, unambiguous field encoding.
         return ("record-v1:" + tenantId.length() + ":" + tenantId
                 + ":" + recordId.length() + ":" + recordId)
                 .getBytes(StandardCharsets.UTF_8);
@@ -354,63 +354,63 @@ public final class EncryptedRecord {
 }
 ```
 
-**Những điều ví dụ minh họa:**
+**What this example illustrates:**
 
-- Dùng primitive AES-GCM được cung cấp bởi thư viện chuẩn, có xác thực tag, thay vì tự xây thuật toán.
-- Dùng **nonce mới cho lần mã hóa**; bên giải mã cần nhận đúng nonce và cùng AAD.
-- Nếu payload bị sửa, tag không hợp lệ hoặc AAD khác, phải coi giải mã thất bại và **không sử dụng plaintext không được xác thực**.
-- AAD có thể ràng buộc dữ liệu với tenant/record ID, nhưng phải xác định chính xác nguồn đáng tin và cách định danh ở phía server.
+- Uses standard-library AES-GCM with tag verification rather than rolling custom cryptography.
+- Generates a **fresh nonce per encryption**; decryption requires the matching nonce and identical AAD.
+- If the payload is altered, the tag is invalid, or AAD differs, decryption fails and **unauthenticated plaintext is never used**.
+- AAD binds ciphertext to tenant/record IDs, provided those IDs come from trusted server-side sources.
 
-**Các nghĩa vụ còn thiếu nếu triển khai thực tế:**
+**Missing obligations for real production use:**
 
-1. **Bảo đảm nonce không bao giờ bị tái sử dụng với cùng khóa.** Việc sinh nonce ngẫu nhiên 96 bit trong ví dụ chỉ phù hợp trong giới hạn sử dụng đã đánh giá; hệ thống khối lượng lớn cần quản lý giới hạn và chiến lược nonce/key lifecycle thích hợp. GCM có thể mất bảo đảm nghiêm trọng khi reuse nonce với cùng khóa.
-2. **Quản lý và phân phối khóa qua KMS/secret system**, đặt giới hạn quyền encrypt/decrypt, chọn phạm vi khóa, lưu key version và thử rotation/recovery.
-3. **Dùng định dạng AAD/ciphertext chuẩn có version**, bao gồm mã hóa độ dài byte (không chỉ độ dài ký tự) và định nghĩa canonicalization rõ ràng khi có nhiều hệ thống/ngôn ngữ.
-4. **Không tự tin dữ liệu đầu vào** chỉ vì giải mã thành công; cần validation, authorization, state machine, idempotency và chính sách dữ liệu riêng.
-5. **Không để lộ plaintext/khóa trong log hoặc exception**; xử lý lỗi giải mã theo chính sách, không cho client lợi dụng thông tin lỗi.
-6. **Thử nghiệm thay đổi key/algorithm và khả năng phục hồi** trước khi dùng cho dữ liệu quan trọng; bảo vệ tính toàn vẹn metadata và gắn key ID/nonce/AAD với đúng phiên bản.
+1. **Guarantee nonces are never reused with the same key.** Generating random 96-bit nonces works only within evaluated invocation bounds; high-volume systems need invocation tracking and appropriate nonce/key lifecycle strategies. GCM suffers catastrophic loss of guarantees upon nonce reuse with the same key.
+2. **Manage and distribute keys via KMS/secrets systems**, enforce encrypt/decrypt permissions, define key scoping, persist key versions, and test rotation/recovery.
+3. **Use canonical, versioned AAD/ciphertext encoding**, encoding byte lengths (not just character lengths) and defining unambiguous serialization across systems and languages.
+4. **Do not blindly trust input data** merely because decryption succeeded; enforce validation, authorization, state machines, idempotency, and data policies.
+5. **Prevent plaintext or keys from leaking into logs or exceptions**; handle decryption errors per policy without giving clients oracle signals.
+6. **Test key/algorithm rotation and recovery** before protecting critical data; protect metadata integrity and link key ID/nonce/AAD to the right version.
 
-**Đặc biệt:** AES-GCM giúp phát hiện ciphertext bị sửa trái phép trong phạm vi khóa, nhưng **không ngăn một chủ thể có quyền encrypt tạo một ciphertext hợp lệ cho số tiền sai**. Tính toàn vẹn nghiệp vụ vẫn cần các bất biến, phân quyền và kiểm thử riêng.
+**Notably:** AES-GCM detects unauthorized ciphertext modification under a key, yet **cannot stop an actor authorized to encrypt from producing valid ciphertext for a wrong amount**. Business integrity still depends on invariants, authorization, and dedicated tests.
 
-## 9. Chuyển chính sách thành controls và bằng chứng assurance
+## 9. Translating Policy into Controls and Assurance Evidence
 
-### 9.1. Chuỗi truy vết cần có
+### 9.1. Required Traceability Chain
 
 ```mermaid
 flowchart TD
-    O["Mục tiêu: giữ bí mật và<br/>bảo vệ dữ liệu nhạy cảm"] --> R["Rủi ro và phạm vi<br/>dữ liệu/luồng"]
-    R --> P["Điều khoản chính sách<br/>và tiêu chuẩn áp dụng"]
-    P --> C["Security controls<br/>và control owner"]
-    C --> T["Kiểm thử, cấu hình thực tế<br/>và audit evidence"]
-    T --> D{"Đạt điều kiện?"}
-    D -- "Chưa" --> F["Finding, risk decision<br/>và khắc phục"]
+    O["Objective: maintain confidentiality and<br/>protect sensitive data"] --> R["Risks and scope of<br/>data/flows"]
+    R --> P["Policy clauses and<br/>applicable standards"]
+    P --> C["Security controls<br/>and control owners"]
+    C --> T["Tests, live configs,<br/>and audit evidence"]
+    T --> D{"Criteria met?"}
+    D -- "Not yet" --> F["Finding, risk decision,<br/>and remediation"]
     F --> C
-    D -- "Đạt" --> A["Assurance conclusion<br/>nêu phạm vi và giới hạn"]
-    A --> M["Giám sát thay đổi<br/>và kiểm tra lại"]
+    D -- "Met" --> A["Assurance conclusion<br/>stating scope and limits"]
+    A --> M["Monitor changes<br/>and re-verify"]
     M --> R
 ```
 
-**Một tuyên bố chính sách chưa phải bằng chứng.** Cần xác minh đã triển khai trên bản đang chạy, kiểm soát có phạm vi đúng và chứng cứ đủ để lặp lại hoặc kiểm tra độc lập.
+**A policy statement is not evidence.** Verify deployment on live systems, accurate control scoping, and reproducible or independently auditable proof.
 
-### 9.2. Ma trận yêu cầu – kiểm soát – bằng chứng
+### 9.2. Requirement – Control – Evidence Matrix
 
-| ID | Yêu cầu có thể kiểm tra | Kiểm soát và người thực hiện | Cách kiểm tra / bằng chứng |
+| ID | Verifiable Requirement | Control and Implementer | Verification Method / Evidence |
 |---|---|---|---|
-| **ENC-01** | Đường truyền chứa dữ liệu nhạy cảm dùng cấu hình TLS được phê duyệt và xác minh endpoint | Gateway/API owners, platform/network | Quét endpoint, cấu hình gateway và client, test certificate âm |
-| **ENC-02** | Dữ liệu lưu trữ nhạy cảm và các bản sao thuộc scope được mã hóa theo baseline | Storage/DB owners | Kiểm tra DB, object store, backup, log/export; báo cáo inventory và cấu hình |
-| **ENC-03** | Khóa không được hardcode/ghi log và chỉ chủ thể có quyền mới decrypt | Key custodian, IAM/KMS owner | Secret scan, kiểm thử truy cập trái quyền, KMS policy và key use log |
-| **ENC-04** | AEAD được sử dụng đúng, nonce không được reuse theo quy tắc và tag được kiểm tra | Application crypto/control owner | Code review, negative test sửa tag/nonce/AAD, test giới hạn/tải |
-| **ENC-05** | Khóa có vòng đời, rotation và khôi phục theo chính sách | KMS owner + service owner | Key inventory, access review, rotation/recovery drill, bản ghi thay đổi |
-| **ENC-06** | Ciphertext/secret không thể giải mã ở môi trường hoặc tenant sai quyền | Service/data owner | Test cross-tenant, cross-environment, negative authorization |
-| **ENC-07** | Khi nghi lộ khóa có runbook và cách giới hạn phạm vi ảnh hưởng | Security operations + key owner | Tabletop exercise, incident simulation, key revocation/rewrap test |
-| **ENC-08** | Dữ liệu và khóa của nhà cung cấp được quản lý theo phân chia trách nhiệm | Vendor manager + system owner | Hợp đồng, shared responsibility, vendor assurance có scope, cấu hình của khách hàng |
-| **ENC-09** | Những ngoại lệ có quyết định đúng thẩm quyền, thời hạn và kiểm soát bù trừ | Risk owner, người phê duyệt | Exception register, approval, theo dõi hạn, kiểm tra điều kiện |
+| **ENC-01** | Channels carrying sensitive data use approved TLS configs and verify endpoints | Gateway/API owners, platform/network | Endpoint scans, gateway/client configs, negative certificate tests |
+| **ENC-02** | Sensitive stored data and in-scope copies are encrypted per baseline | Storage/DB owners | Inspect DB, object stores, backups, logs/exports; inventory and config reports |
+| **ENC-03** | Keys are never hardcoded/logged and only authorized principals decrypt | Key custodian, IAM/KMS owner | Secret scans, unauthorized-access tests, KMS policies, and key-use logs |
+| **ENC-04** | AEAD is used properly, nonces are never reused per rules, and tags are verified | Application crypto/control owner | Code review, negative tampering tests (tag/nonce/AAD), load/bound checks |
+| **ENC-05** | Keys have lifecycle governance, rotation, and recovery per policy | KMS owner + service owner | Key inventory, access reviews, rotation/recovery drills, change records |
+| **ENC-06** | Ciphertext/secrets cannot be decrypted in wrong environments or tenants | Service/data owner | Cross-tenant, cross-environment, negative authorization tests |
+| **ENC-07** | Suspected key compromise has a runbook and blast-radius limits | Security operations + key owner | Tabletop exercises, incident simulations, key revocation/rewrap tests |
+| **ENC-08** | Vendor-held data and keys are governed per shared responsibility | Vendor manager + system owner | Contracts, shared responsibility matrix, scoped vendor assurance, customer configs |
+| **ENC-09** | Exceptions have authorized decisions, expirations, and compensating controls | Risk owner, approver | Exception register, approvals, expiry tracking, condition checks |
 
-Ma trận trên là **mẫu minh họa**. Tổ chức cần chuyển thành yêu cầu riêng cho từng phân loại dữ liệu, dịch vụ và tiêu chuẩn bắt buộc, với định nghĩa rõ điều kiện đạt/trượt.
+This matrix is an **illustrative template**. Organizations must tailor specific requirements per data classification, service, and mandatory standard, with unambiguous pass/fail criteria.
 
-### 9.3. Ví dụ hồ sơ chính sách cấu trúc
+### 9.3. Example Structured Policy Record
 
-YAML bên dưới là **mô hình học tập**, không phải cấu hình có thể áp thẳng lên KMS, máy chủ TLS hoặc dịch vụ cloud. Các thuật toán và quyết định thực tế phải do tổ chức đánh giá, phê duyệt và duy trì.
+The YAML below is a **learning model**, not a configuration ready to deploy directly to KMS, TLS servers, or cloud services. Real algorithms and decisions must be evaluated, approved, and maintained by the organization.
 
 ```yaml
 policy:
@@ -465,222 +465,222 @@ assurance:
   nextReview: 2026-12-15
 ```
 
-Một mục `evidence` chỉ là **tham chiếu**; auditor hoặc assurance reviewer cần xem được **kết quả kiểm tra, đối tượng, thời điểm, phiên bản, người thực hiện và giới hạn**. Việc ghi `useApprovedKms: true` trong hồ sơ cũng không chứng minh hệ thống đã sử dụng KMS đúng cách.
+An `evidence` identifier is only a **reference**; auditors or assurance reviewers must inspect the **actual test outputs, targets, timestamps, versions, executors, and limitations**. Writing `useApprovedKms: true` in a document does not prove KMS is used properly.
 
-### 9.4. Đánh giá chất lượng bằng chứng
+### 9.4. Evaluating Evidence Quality
 
-| Câu hỏi | Bằng chứng đủ chất lượng nên trả lời |
+| Question | What Quality Evidence Should Answer |
 |---|---|
-| **Đúng đối tượng?** | Tài sản, endpoint, bucket, DB, backup, tenant, vùng và môi trường nào? |
-| **Đúng phiên bản?** | Release/build/config nào đang được kiểm tra? Có tương ứng production không? |
-| **Đúng mối đe dọa?** | Ai bị ngăn đọc hoặc sửa dữ liệu, giả định quyền của attacker là gì? |
-| **Đúng kiểm soát?** | Chế độ mã hóa, quyền khóa, certificate verification và điều kiện từ chối đã được thử chưa? |
-| **Đủ mới?** | Cấu hình/khóa có thay sau ngày kiểm tra không? |
-| **Có thể kiểm chứng lại?** | Có procedure, test input, expected/actual result, log và ID liên kết không? |
-| **Độc lập phù hợp?** | Kết quả do chính người triển khai tự xác nhận hay có người đánh giá theo chính sách? |
-| **Giới hạn gì?** | Luồng, bản sao, nhà cung cấp hoặc secret cũ nào còn ngoài phạm vi? |
+| **Right target?** | Which asset, endpoint, bucket, DB, backup, tenant, region, and environment? |
+| **Right version?** | Which release/build/config was evaluated? Does it match production? |
+| **Right threat?** | Who is prevented from reading or altering data, and what attacker privilege is assumed? |
+| **Right control?** | Were cipher modes, key permissions, certificate verification, and denial paths tested? |
+| **Sufficiently fresh?** | Have configs or keys changed since the evaluation date? |
+| **Reproducible?** | Are procedures, test inputs, expected/actual outcomes, logs, and linked IDs included? |
+| **Properly independent?** | Did the implementer self-certify or did an independent reviewer evaluate per policy? |
+| **What limitations?** | Which flows, copies, vendors, or legacy secrets remain out of scope? |
 
-## 10. Phân vai: ai chịu trách nhiệm cho chính sách mã hóa?
+## 10. Roles: Who Is Accountable for Encryption Policy?
 
-Một tổ chức có thể thay tên các vai trò, nhưng **quyền ra quyết định và nghĩa vụ cung cấp bằng chứng phải được phân công rõ**.
+Organizations may use different titles, yet **decision authority and evidence obligations must be clearly assigned**.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibilities |
 |---|---|
-| **Security governance / policy owner** | Soạn/duy trì chính sách, chuẩn hóa yêu cầu, tổ chức phê duyệt và rà soát |
-| **Data / information owner** | Phân loại dữ liệu, xác định yêu cầu bảo vệ và nghĩa vụ lưu giữ/xóa |
-| **System owner** | Nhận diện các nơi hệ thống lưu/truyền/xử lý dữ liệu, điều phối controls và bằng chứng |
-| **Key owner / custodian** | Vận hành vòng đời khóa, quản lý quyền, rotation, recovery và báo cáo sử dụng khóa |
-| **Control owner (platform / application)** | Triển khai TLS, storage encryption, API encryption, secret management và test tương ứng |
-| **Risk owner** | Đánh giá tác động và rủi ro còn lại, lựa chọn phương án xử lý, chuyển cấp quyết định |
-| **Security assurance / QA** | Thiết kế hoặc thực hiện xác minh, kiểm tra tính đủ của bằng chứng, ghi findings |
-| **Internal audit** | Đánh giá độc lập chính sách, việc thực thi và hồ sơ ngoại lệ theo nhiệm vụ |
-| **Người có thẩm quyền chấp nhận rủi ro** | Phê duyệt giữ rủi ro còn lại theo hạn mức và điều kiện đã ban hành |
+| **Security governance / policy owner** | Draft/maintain policy, standardize requirements, coordinate approvals and reviews |
+| **Data / information owner** | Classify data, define protection requirements, and retention/deletion obligations |
+| **System owner** | Identify where systems store/transmit/process data, coordinate controls and evidence |
+| **Key owner / custodian** | Operate key lifecycle, manage permissions, rotation, recovery, and key-usage reporting |
+| **Control owner (platform / application)** | Implement TLS, storage encryption, API encryption, secret management, and corresponding tests |
+| **Risk owner** | Assess impact and residual risk, choose risk treatments, escalate decisions |
+| **Security assurance / QA** | Design or execute verification, assess evidence sufficiency, log findings |
+| **Internal audit** | Independently evaluate policy, enforcement, and exception records per mandate |
+| **Risk-acceptance authority** | Approve retaining residual risk within delegated limits and conditions |
 
-**Ví dụ thực tế:** Data owner xác định dữ liệu đơn hàng là nhạy cảm. System owner xác định dữ liệu xuất hiện ở DB, CSV và backup. Storage control owner bật encryption và cung cấp cấu hình. Key custodian quản lý quyền KMS. Security assurance kiểm thử liệu service account ngoài scope có thể decrypt. Risk owner quyết định cách xử lý phát hiện nếu vẫn có luồng chưa đạt. Không một người/nhóm nào tự động thay thế toàn bộ những vai trò còn lại.
+**Practical example:** The data owner classifies order data as sensitive. The system owner identifies that orders appear in DB, CSV exports, and backups. The storage control owner enables encryption and provides configs. The key custodian governs KMS permissions. Security assurance tests whether out-of-scope service accounts can decrypt. The risk owner decides how to handle findings if gaps remain. No single person or group automatically replaces all other roles.
 
-## 11. Ngoại lệ, rủi ro còn lại và xử lý phát hiện
+## 11. Exceptions, Residual Risk, and Handling Findings
 
-### 11.1. Ngoại lệ là quyết định có điều kiện
+### 11.1. Exceptions Are Conditional Decisions
 
-Đôi khi hệ thống legacy hoặc thiết bị đối tác chưa hỗ trợ cấu hình đã phê duyệt. Một ngoại lệ phải ghi rõ:
+Occasionally legacy systems or partner appliances cannot support approved configurations. An exception must document:
 
-1. **Yêu cầu nào không đáp ứng**, dữ liệu, hệ thống, môi trường và luồng nào bị ảnh hưởng.
-2. **Mô hình đe dọa và rủi ro còn lại**: ai có thể đọc/sửa dữ liệu trong điều kiện nào và hậu quả gì.
-3. **Các phương án đã cân nhắc**: nâng cấp, thay vendor, dừng chức năng, giảm phạm vi, bổ sung gateway/proxy được kiểm soát.
-4. **Kiểm soát bù trừ** có căn cứ: giới hạn mạng, giảm dữ liệu nhạy cảm, cô lập, tạm dừng tính năng, giám sát tăng cường.
-5. **Chủ sở hữu**, người có thẩm quyền phê duyệt, ngày hiệu lực và ngày hết hạn.
-6. **Kế hoạch khắc phục**, action owner, các mốc đánh giá và trigger tái mở.
-7. **Bằng chứng** để kiểm tra rằng những điều kiện của ngoại lệ thực sự được thực hiện.
+1. **Which requirement is unmet**, and which data, systems, environments, and flows are affected.
+2. **Threat model and residual risk**: who could read/modify data under what conditions, and with what impact.
+3. **Options evaluated**: upgrades, vendor replacement, feature deprecation, scope reduction, controlled gateway/proxy.
+4. **Justified compensating controls**: network segmentation, stripping sensitive fields, isolation, temporarily disabling features, enhanced monitoring.
+5. **Owner**, authorized approver, effective date, and expiration date.
+6. **Remediation plan**, action owner, review milestones, and reopening triggers.
+7. **Evidence** verifying that exception conditions are actually enforced.
 
-Ví dụ giả định: Một kết nối tới thiết bị legacy chỉ hỗ trợ giao thức chưa đạt baseline. System owner đề xuất hạn chế thiết bị trong mạng cô lập, chỉ gửi tập dữ liệu không nhạy cảm nếu có thể, giám sát truy cập, và kế hoạch thay thiết bị. Risk owner đánh giá rủi ro còn lại; cấp có thẩm quyền **có thể từ chối** ngoại lệ nếu vượt khẩu vị rủi ro. Việc “đã hoạt động nhiều năm” không phải căn cứ đủ để chấp nhận.
+Hypothetical example: A connection to a legacy device supports only a baseline-noncompliant protocol. The system owner proposes isolating the device on a segmented network, stripping sensitive fields if possible, monitoring access, and scheduling device replacement. The risk owner assesses residual risk; the authorized approver **may reject** the exception if it exceeds risk appetite. "It has run fine for years" is never sufficient grounds for acceptance.
 
-**Ràng buộc:** Tổ chức không thể dùng việc ký ngoại lệ nội bộ để bỏ qua yêu cầu pháp lý hoặc hợp đồng bắt buộc nếu không có quyền miễn trừ hợp lệ.
+**Constraint:** An organization cannot use internal exceptions to bypass mandatory legal or contractual obligations without valid external authorization.
 
-### 11.2. Khi phát hiện mã hóa sai cấu hình
+### 11.2. When Misconfigured Encryption Is Found
 
-Một finding về thiếu encryption hoặc lộ khóa cần đi qua:
+A finding of missing encryption or exposed keys must move through:
 
 ```mermaid
 flowchart LR
-    A["Phát hiện / alert / audit"] --> B["Xác định dữ liệu, khóa,<br/>scope và tác động"]
-    B --> C["Cô lập hoặc giảm<br/>rủi ro trước mắt"]
-    C --> D["Phân công fix,<br/>mốc và decision owner"]
-    D --> E["Sửa cấu hình/khóa,<br/>đánh giá dữ liệu lịch sử"]
-    E --> F["Retest + xác minh<br/>trên bản đang chạy"]
-    F --> G["Cập nhật residual risk,<br/>evidence và monitoring"]
+    A["Finding / alert / audit"] --> B["Identify data, keys,<br/>scope, and impact"]
+    B --> C["Isolate or reduce<br/>immediate risk"]
+    C --> D["Assign fix,<br/>milestones, and decision owner"]
+    D --> E["Fix config/keys,<br/>evaluate historical data"]
+    E --> F["Retest + verify<br/>on live deployment"]
+    F --> G["Update residual risk,<br/>evidence, and monitoring"]
 ```
 
-**Ví dụ:** Phát hiện một khóa giải mã có quyền quá rộng trong IAM. Chỉ thu hẹp quyền hôm nay chưa chứng minh dữ liệu đã không bị truy cập trước đó; cần xem KMS use log, phạm vi dữ liệu/phiên bản khóa, thời hạn lưu chứng cứ, dấu hiệu lạm dụng, và có cần thay khóa, re-encrypt hoặc thông báo theo quy trình hay không.
+**Example:** An overly broad IAM decryption permission is discovered on a key. Narrowing permissions today does not prove data went untouched earlier; inspect KMS use logs, affected data/key versions, evidence retention windows, abuse indicators, and whether key replacement, re-encryption, or notifications are required.
 
-### 11.3. Nghi ngờ khóa bị lộ
+### 11.3. Suspected Key Compromise
 
-Runbook cần quy định **ai kích hoạt sự cố, ai được phép khóa/rotate, cách cô lập quyền, cách xác định dữ liệu bị ảnh hưởng và cách khôi phục**. Tùy mô hình khóa, một khóa bị lộ có thể ảnh hưởng nhiều tenant hoặc nhiều năm dữ liệu; cần lập danh mục sử dụng khóa để xác định phạm vi.
+Runbooks must specify **who triggers the incident, who may disable/rotate keys, how permissions are isolated, how affected data is scoped, and how recovery proceeds**. Depending on key structure, one compromised key could span multiple tenants or years of records; maintain a key-usage inventory to determine blast radius.
 
-Các biện pháp có thể gồm: thu hồi hoặc giới hạn quyền, cấp khóa thay thế, buộc mã hóa lại những dữ liệu còn nhạy cảm khi cần, cập nhật tích hợp đối tác, kiểm tra log và thực hiện bước truyền thông/thông báo theo chính sách pháp lý. Cần đánh giá rủi ro phát sinh do **hủy khóa khi dữ liệu/backup vẫn cần khôi phục**.
+Measures may include revoking or restricting permissions, issuing replacement keys, re-encrypting still-sensitive data as needed, updating partner integrations, inspecting logs, and executing legal/policy notifications. Assess secondary risks from **destroying keys while backups/data still need recovery**.
 
-## 12. Kiểm thử và giám sát chính sách liên tục
+## 12. Continuous Policy Testing and Monitoring
 
-### 12.1. Kiểm thử trước phát hành và sau thay đổi
+### 12.1. Pre-Release and Post-Change Testing
 
-| Tình huống cần thử | Bài kiểm tra phù hợp |
+| Change Scenario | Appropriate Tests |
 |---|---|
-| Bật route/API mới | Kiểm tra TLS version, chứng thư, auth peer và đoạn kết thúc TLS |
-| Tạo bucket hoặc DB mới | Xác minh encryption, quyền đọc dữ liệu, quyền KMS, bản sao/backup |
-| Thêm tenant hoặc service account | Kiểm tra cross-tenant decrypt, quyền KMS, phân tách môi trường |
-| Thay thuật toán/định dạng ciphertext | Test tương thích, dữ liệu cũ, migration và từ chối ciphertext không hợp lệ |
-| Luân chuyển khóa | Kiểm thử decrypt dữ liệu lịch sử, encrypt dữ liệu mới và khôi phục backup |
-| Thay thư viện crypto | Negative test sửa nonce/AAD/ciphertext/tag; kiểm tra không xử lý plaintext chưa xác thực |
-| Thêm vendor hoặc vùng cloud | Soát shared responsibility, quyền quản trị khóa, vùng lưu dữ liệu, evidence vendor |
-| Nghi lộ khóa | Thực hành giới hạn quyền, rotate/re-encrypt theo risk assessment, khôi phục có kiểm soát |
+| Enabling new route/API | Verify TLS version, certificates, peer auth, and TLS termination hops |
+| Creating new bucket or DB | Verify encryption, read permissions, KMS permissions, copies/backups |
+| Adding tenant or service account | Verify cross-tenant decryption fails, KMS permissions, environment isolation |
+| Changing algorithm/ciphertext format | Test compatibility, legacy data, migration, and rejection of invalid ciphertext |
+| Key rotation | Test decrypting historical data, encrypting new data, and backup restoration |
+| Upgrading crypto library | Negative tests tampering with nonce/AAD/ciphertext/tag; confirm unauthenticated plaintext is rejected |
+| Adding vendor or cloud region | Review shared responsibility, key governance, data residency, vendor evidence |
+| Suspected key compromise | Drill permission isolation, risk-based rotate/re-encrypt, controlled recovery |
 
-### 12.2. Chỉ số vận hành gợi ý
+### 12.2. Recommended Operational Metrics
 
-- Tỷ lệ **tài sản nhạy cảm và các bản sao** được nhận diện, có owner và có bằng chứng mã hóa phù hợp.
-- Số endpoint đang cho phép giao thức/cấu hình không đạt baseline, phân theo mức rủi ro.
-- Số **certificate/key sắp hết hạn**, đã hết hạn hoặc thiếu người quản lý.
-- Tỷ lệ KMS key được rà soát quyền đúng kỳ và số trường hợp quyền decrypt quá rộng.
-- Số phát hiện **hardcoded secret, secret trong log/artifact** và thời gian khắc phục.
-- Số ngoại lệ mã hóa **quá hạn hoặc không có điều kiện kiểm soát bù trừ**.
-- Tỷ lệ dữ liệu quan trọng có **rotation và restore test** được xác minh; các trường hợp không thể giải mã dữ liệu lịch sử.
-- Tỷ lệ security controls có bằng chứng **khớp với phiên bản production** sau release.
+- Percentage of **sensitive assets and copies** identified, assigned owners, and backed by valid encryption evidence.
+- Number of endpoints permitting non-baseline protocols/configs, segmented by risk severity.
+- Number of **expiring, expired, or unowned certificates/keys**.
+- Percentage of KMS keys reviewed on schedule and count of overly broad decrypt permissions.
+- Findings of **hardcoded secrets or secrets in logs/artifacts** and time to remediate.
+- Count of encryption exceptions **past expiration or lacking compensating controls**.
+- Percentage of critical datasets with verified **rotation and restore tests**; incidents of unreadable historical data.
+- Percentage of security controls whose evidence **matches live production versions** after release.
 
-Một dashboard hiển thị “100% encrypted” **có thể gây hiểu nhầm** nếu chỉ đo primary database mà bỏ qua file export và backup, hoặc không kiểm tra ai có quyền giải mã. Chỉ số phải có định nghĩa mẫu số, scope, người chịu trách nhiệm và nguồn dữ liệu.
+A dashboard reporting "100% encrypted" **can mislead** if it measures only the primary database while ignoring CSV exports and backups, or never checks who can decrypt. Metrics require defined denominators, scope, owners, and data sources.
 
-### 12.3. Khi nào cần rà soát lại chính sách?
+### 12.3. When Should Policy Be Reviewed?
 
-- Xuất hiện thuật toán/giao thức mới được phê duyệt hoặc cấu hình cũ bị loại khỏi baseline.
-- Có sự cố lộ khóa, mã hóa lỗi, mất khả năng phục hồi hoặc phát hiện audit nghiêm trọng.
-- Mở rộng xử lý dữ liệu nhạy cảm, triển khai dịch vụ ở vùng mới hoặc thêm nhà cung cấp.
-- Thay đổi mô hình quản trị khóa, IAM, CI/CD, ứng dụng hoặc môi trường.
-- Chứng thư hết hạn, thay trách nhiệm vận hành, hợp nhất/giải thể hệ thống.
-- Nghĩa vụ pháp lý, hợp đồng hoặc phân loại dữ liệu thay đổi.
+- Newly approved algorithms/protocols emerge or older configurations leave the baseline.
+- Key compromise, encryption failure, recovery loss, or major audit findings occur.
+- Sensitive data processing expands, new regions launch, or new vendors onboard.
+- Key governance models, IAM, CI/CD, applications, or environments change.
+- Certificates expire, operational ownership shifts, or systems merge/retire.
+- Legal, contractual, or data classification obligations change.
 
-Chính sách cần có lịch rà soát định kỳ **và** trigger theo sự kiện. Không nên đợi tới kỳ audit nếu hệ thống vừa đưa một loại dữ liệu nhạy cảm mới vào queue hoặc export.
+Policies need both scheduled reviews **and** event-driven triggers. Do not wait for the annual audit if an application just began writing sensitive records to a new queue or export.
 
-## 13. Tình huống tổng hợp: “Đã mã hóa DB” nhưng dữ liệu vẫn bị lộ
+## 13. Comprehensive Scenario: "DB Encrypted" Yet Data Still Exposed
 
-Một nền tảng thương mại điện tử lưu thông tin khách hàng và đơn hàng trong cơ sở dữ liệu có **encryption at rest**. Kết nối trình duyệt đến gateway dùng HTTPS. Sau một đợt đánh giá, nhóm ứng dụng báo cáo: “Mọi dữ liệu khách hàng đã được mã hóa.”
+An e-commerce platform stores customer and order data in a database with **encryption at rest**. Browser-to-gateway traffic uses HTTPS. After an assessment, the application team reports: "All customer data is encrypted."
 
-Nhóm security assurance phát hiện:
+Security assurance uncovers:
 
-1. Job báo cáo xuất **CSV chứa nhiều khách hàng** ra object storage; quyền tải link rộng và thời hạn link quá dài.
-2. Dịch vụ ghi **token và trường dữ liệu nhạy cảm** vào log debug.
-3. Service account của ứng dụng được phép gọi **decrypt trên nhiều key** hơn yêu cầu.
-4. Gateway dùng TLS, nhưng đoạn gateway → service chứa plaintext qua một mạng nội bộ chưa được đánh giá.
-5. Bản backup đã mã hóa, nhưng chưa có **restore test kết hợp khôi phục quyền truy cập khóa**.
+1. A reporting job exports **multi-customer CSVs** to object storage with broad link permissions and excessive link TTLs.
+2. Services write **tokens and sensitive fields** into debug logs.
+3. The application's service account is permitted to call **decrypt on more keys** than needed.
+4. The gateway uses TLS, yet the gateway → service hop carries plaintext over an unassessed internal network.
+5. Backups are encrypted, yet no **restore test combining key-access recovery** has ever run.
 
-### 13.1. Phân tích theo kịch bản rủi ro
+### 13.1. Risk Scenario Analysis
 
-| Tài sản/mục tiêu | Kịch bản | Giới hạn kiểm soát hiện tại | Bằng chứng cần thu |
+| Asset / Objective | Scenario | Current Control Limitation | Evidence Needed |
 |---|---|---|---|
-| Dữ liệu khách hàng / bí mật | Người ngoài quyền tải CSV | Mã hóa DB không bảo vệ đường export nếu ứng dụng đã giải mã | Cấu hình storage, quyền link, test tải trái quyền, retention |
-| Token và thông tin nhạy cảm / bí mật | Người có quyền đọc log lấy secret | TLS và TDE không ngăn giá trị plaintext bị ghi vào log | Kiểm thử redaction, secret scan, log access review |
-| Khóa giải mã / giới hạn quyền | Tài khoản ứng dụng decrypt dữ liệu ngoài phạm vi | Có KMS nhưng policy quá rộng | KMS policy, key use log, negative decrypt test |
-| Dữ liệu trên đường truyền | Người có vị trí mạng nội bộ đọc/sửa đoạn gateway → service | HTTPS từ client chỉ bảo vệ đến gateway | Sơ đồ luồng, cấu hình kết nối nội bộ, kết quả kiểm thử |
-| Khả năng phục hồi | Backup không thể mở vì thiếu key version hoặc quyền | “Encrypted backup exists” chưa chứng minh phục hồi | Restore drill, đối chiếu dữ liệu sau khôi phục, key recovery evidence |
+| Customer data / confidentiality | Unauthorized party downloads CSV | DB encryption does not protect exports once the app decrypts | Storage config, link permissions, unauthorized download tests, retention |
+| Tokens and sensitive info / confidentiality | Log reader extracts secrets | TLS and TDE do not stop plaintext from reaching logs | Redaction tests, secret scans, log access reviews |
+| Decryption keys / least privilege | App account decrypts out-of-scope data | KMS exists, yet policy is overly permissive | KMS policies, key-use logs, negative decrypt tests |
+| Data in transit | Internal network observer reads/alters gateway → service | Client HTTPS protects only up to the gateway | Flow diagrams, internal connection configs, test outputs |
+| Recoverability | Backups cannot open due to missing key version or permission | "Encrypted backup exists" does not prove recoverability | Restore drills, post-restore data checks, key recovery evidence |
 
-### 13.2. Cách khắc phục và ra quyết định
+### 13.2. Remediation and Decision-Making
 
-**System owner** điều phối inventory dữ liệu và đường đi. **Data owner** xác định mức nhạy cảm và yêu cầu lưu giữ. **Control owners** thực hiện chính sách quyền CSV, loại secret khỏi log, giảm quyền KMS và bảo vệ đoạn nội bộ theo baseline. **Risk owner** đánh giá mức rủi ro còn lại và chuyển cấp nếu cần ngoại lệ. **Security assurance** kiểm tra lại trên bản triển khai phù hợp.
+The **system owner** coordinates inventory of data and paths. The **data owner** confirms sensitivity and retention rules. **Control owners** enforce CSV access rules, strip secrets from logs, tighten KMS permissions, and secure internal segments per baseline. The **risk owner** evaluates residual risk and escalates if exceptions are needed. **Security assurance** re-verifies on the target deployment.
 
-Đối với CSV, việc chỉ bật server-side storage encryption **chưa bảo đảm người có link không đọc được**; cần kiểm tra quyền khi tải, TTL, tenant isolation và retention. Đối với khóa, cần phân biệt key ID có thể công khai và key material/quyền decrypt phải hạn chế. Đối với backup, phải kiểm tra khôi phục **cả ciphertext và khả năng sử dụng khóa hợp lệ**.
+For CSVs, server-side storage encryption **does not prevent a link holder from reading contents**; enforce download authorization, TTLs, tenant isolation, and retention. For keys, separate shareable key IDs from restricted key material and decrypt rights. For backups, verify restoring **both ciphertext and authorized key access**.
 
-### 13.3. Kết luận assurance có giới hạn rõ
+### 13.3. Clearly Bounded Assurance Conclusion
 
-Một kết luận phù hợp có thể là:
+An accurate conclusion might state:
 
-> **Claim:** Dữ liệu tại primary database được mã hóa theo cấu hình đã xác minh cho bản triển khai X.
+> **Claim:** Data in the primary database is encrypted per verified configuration for deployment X.
 >
-> **Evidence:** Cấu hình DB, quyền quản trị encryption, thông tin key version và kết quả đánh giá đúng môi trường.
+> **Evidence:** DB configuration, encryption admin permissions, key version metadata, and environment-matched assessment results.
 >
-> **Limitation:** Kết luận không bao gồm CSV export, log debug, đường gateway nội bộ, quyền KMS quá rộng hoặc khả năng khôi phục backup; các mục này đang có finding và kế hoạch kiểm chứng riêng.
+> **Limitation:** This conclusion excludes CSV exports, debug logs, internal gateway hops, overly broad KMS permissions, and backup recoverability; those items carry open findings and separate verification plans.
 
-Kết luận này có giá trị **trong phạm vi hẹp được bằng chứng hỗ trợ**. Muốn kết luận dữ liệu khách hàng được bảo vệ theo chính sách trên **toàn vòng đời**, cần khắc phục và tái kiểm chứng các đường đã bị bỏ sót.
+This conclusion holds **within the narrow scope backed by evidence**. To conclude customer data is protected across **its entire lifecycle**, the omitted paths must be remediated and re-verified.
 
-## 14. Các sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao chưa đủ? | Cách xử lý |
+| Mistake | Why Is It Insufficient? | How to Address It |
 |---|---|---|
-| Viết “mã hóa mạnh” mà không có baseline và owner | Không có tiêu chí để triển khai hay đánh giá | Chỉ định tiêu chuẩn phê duyệt, trách nhiệm và test |
-| Chỉ mã hóa primary DB | Bỏ qua queue, cache, log, CSV, backup, thiết bị và vendor | Theo dõi mọi bản sao và vòng đời dữ liệu |
-| Mặc định HTTPS bảo vệ mọi đường | TLS có điểm kết thúc và các đoạn kết nối riêng | Xác minh từng boundary/connection |
-| Tự xây thuật toán hoặc chọn mode không xác thực | Có thể lộ thông tin hoặc không phát hiện sửa đổi | Dùng thư viện đáng tin, AEAD và thiết kế nonce đúng |
-| Đặt khóa trong code, biến môi trường bị lộ hoặc log | Bên đọc code/artifact/log có thể giải mã | Dùng secret/KMS với quyền và kiểm soát truy cập phù hợp |
-| Bật KMS rồi mặc định “an toàn” | Policy có thể cho phép decrypt quá rộng | Kiểm tra phân quyền, IAM, key use log và test âm |
-| Rotate KEK rồi xem mọi dữ liệu cũ đã an toàn | Rewrap không đổi DEK đã bị lộ | Phân tích phạm vi khóa, re-encrypt khi cần |
-| Xóa khóa mà không kiểm tra dữ liệu lịch sử | Backup/dữ liệu có thể không khôi phục được | Kiểm thử restore, lưu giữ khóa theo nghĩa vụ |
-| Dùng hash nhanh cho mật khẩu | Dễ tạo điều kiện đoán offline hơn hàm chuyên dụng | Dùng password hashing với salt/chi phí phù hợp |
-| Coi ciphertext hợp lệ là giao dịch hợp lệ | Encryption không áp dụng quy tắc nghiệp vụ | Kiểm tra authorization, bất biến, chống replay |
-| Dùng screenshot “encrypted” làm toàn bộ evidence | Không đủ scope, owner, key access và hiệu quả | Thu evidence theo asset, môi trường, version và test |
-| Ngoại lệ không hết hạn | Rủi ro tồn tại vô thời hạn và thiếu theo dõi | Phê duyệt đúng quyền, có điều kiện/hạn/retest |
+| Writing "strong encryption" without baseline or owner | Provides no criteria for implementation or assessment | Designate approved standards, accountability, and tests |
+| Encrypting only the primary DB | Misses queues, caches, logs, CSVs, backups, devices, and vendors | Trace every copy and full data lifecycle |
+| Assuming HTTPS protects every hop | TLS terminates and hops vary | Verify each trust boundary and connection |
+| Rolling custom algorithms or unauthenticated modes | Risks data leakage or undetected tampering | Use trusted libraries, AEAD, and sound nonce design |
+| Putting keys in code, exposed env vars, or logs | Anyone reading code/artifacts/logs can decrypt | Use secret managers/KMS with tight access controls |
+| Enabling KMS and assuming "secure" | Policies may allow overly broad decryption | Inspect IAM permissions, key-use logs, and negative tests |
+| Rotating a KEK and treating all old data as safe | Rewrapping does not replace a compromised DEK | Scope key exposure and re-encrypt when necessary |
+| Deleting keys without checking historical data | Backups/records may become unrecoverable | Test restores and retain keys per obligations |
+| Using fast hashes for passwords | Enables much faster offline guessing than specialized KDFs | Use salted password hashing with tuned cost parameters |
+| Treating valid ciphertext as a valid transaction | Encryption does not enforce business rules | Check authorization, invariants, and anti-replay |
+| Submitting an "encrypted" screenshot as complete evidence | Lacks scope, owner, key permissions, and effectiveness | Collect evidence by asset, environment, version, and tests |
+| Non-expiring exceptions | Risk persists indefinitely without oversight | Enforce authorized approvals, conditions, deadlines, and retests |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Viết điều khoản chính sách có thể kiểm thử
+### Exercise 1 — Writing Testable Policy Clauses
 
-Một công ty vận hành Order API. Dữ liệu đơn hàng được lưu ở DB, đưa vào queue, xuất CSV, chuyển qua đối tác giao hàng và backup.
+A company operates an Order API. Order data is stored in a DB, queued, exported to CSV, sent to a shipping partner, and backed up.
 
-**Yêu cầu:** Viết ít nhất **năm điều khoản** gồm mã yêu cầu, tài sản, boundary, trách nhiệm và tiêu chí xác minh. Phải có yêu cầu cho dữ liệu khi truyền, khi lưu, khóa, log/secret và backup.
+**Prompt:** Write at least **five clauses** specifying requirement ID, asset, boundary, ownership, and verification criteria. Cover data in transit, at rest, keys, logs/secrets, and backups.
 
-**Gợi ý:** “ENC-xx: Bản CSV chứa dữ liệu nhạy cảm phải được bảo vệ tại storage, có kiểm soát truy cập và retention; test truy cập ngoài quyền phải thất bại” cụ thể hơn “file được mã hóa”.
+**Hint:** "ENC-xx: CSV files containing sensitive data must be protected in storage with access controls and retention; unauthorized access tests must fail" is far more concrete than "files are encrypted."
 
-### Bài tập 2 — Đánh giá lựa chọn kiểm soát
+### Exercise 2 — Evaluating Control Choices
 
-Dịch vụ API dùng TLS đến gateway, TDE ở DB, AES-GCM để mã hóa token khi lưu, nhưng key giải mã được đặt chung với code trong repository. Hệ thống có endpoint cho phép tài khoản support truy vấn token của tenant khác.
+An API uses TLS to the gateway, DB TDE, and AES-GCM for stored tokens, yet the decryption key sits in the code repository alongside source code. An endpoint lets support accounts query tokens from other tenants.
 
-**Yêu cầu:** Xác định những thuộc tính đã được bảo vệ một phần, **hai điểm yếu quan trọng không được xử lý bằng TDE/TLS**, ít nhất ba thay đổi về key management và authorization, và các bài kiểm thử chứng minh việc khắc phục.
+**Prompt:** Identify which properties are partially protected, **two critical weaknesses unaddressed by TDE/TLS**, at least three key-management and authorization changes, and tests proving remediation.
 
-**Gợi ý:** Một endpoint sai phân quyền có thể giải mã dữ liệu hợp lệ rồi trả cho sai người; mã hóa không thay thế kiểm tra quyền theo đối tượng.
+**Hint:** An endpoint with flawed authorization can validly decrypt data and return it to the wrong person; encryption never replaces object-level authorization.
 
-### Bài tập 3 — Rotation và khôi phục
+### Exercise 3 — Rotation and Recovery
 
-KMS key dùng để bọc nhiều DEK đã tới hạn thay thế. Tổ chức muốn hủy key version cũ ngay, trong khi backup ba năm trước vẫn phụ thuộc vào nó.
+A KMS key wrapping many DEKs reaches rotation age. The team wants to destroy the old key version immediately, though three-year-old backups depend on it.
 
-**Yêu cầu:** Phân biệt rewrap và re-encrypt, mô tả rủi ro khi hủy khóa sớm, đề xuất kế hoạch migration có test phục hồi và cách lưu bằng chứng đáp ứng chính sách.
+**Prompt:** Distinguish rewrapping from re-encryption, explain the risk of premature key destruction, propose a migration plan with restore tests, and describe how to record policy-compliant evidence.
 
-**Gợi ý:** Kiểm tra thực tế dữ liệu lịch sử có thể giải mã sau chuyển đổi; không nên coi “lệnh rotate thành công” là bằng chứng mọi backup vẫn phục hồi được.
+**Hint:** Actually test decrypting historical data after migration; never treat "rotation command succeeded" as proof every backup remains restorable.
 
-### Bài tập 4 — Viết kết luận audit không vượt bằng chứng
+### Exercise 4 — Writing Audit Conclusions Bounded by Evidence
 
-Bạn nhận được: ảnh chụp DB bật encryption, danh sách TLS certificate, một KMS policy và báo cáo scan endpoint công khai. Chưa có kết quả kiểm thử đường nội bộ, quyền decrypt của service account hoặc dữ liệu CSV export.
+You receive: a screenshot showing DB encryption enabled, a TLS certificate list, one KMS policy, and a public-endpoint scan report. You lack test results for internal hops, service-account decrypt permissions, or CSV exports.
 
-**Yêu cầu:** Viết một **claim có phạm vi phù hợp**, liệt kê các lỗ hổng bằng chứng, đề xuất tối thiểu bốn test âm/kiểm tra bổ sung, và nêu trách nhiệm của system owner, control owner và risk owner.
+**Prompt:** Write an **appropriately scoped claim**, list evidence gaps, propose at least four negative tests or supplemental checks, and state the responsibilities of the system owner, control owner, and risk owner.
 
-**Gợi ý:** Kết luận phải phân biệt **configuration exists** với **control works for the defined threat and scope**.
+**Hint:** Conclusions must separate **configuration exists** from **control works for the defined threat and scope**.
 
-## 16. Checklist triển khai và đánh giá chính sách mã hóa
+## 16. Encryption Policy Implementation and Assessment Checklist
 
-- **Phạm vi:** Đã xác định dữ liệu nhạy cảm, mục tiêu, bản sao, môi trường, vendor và data flows chưa?
-- **Kịch bản:** Có mô hình đe dọa cho việc quan sát đường truyền, sao chép storage, lạm quyền giải mã và mất khóa không?
-- **Yêu cầu:** Chính sách có phân biệt data in transit, at rest, in use và vòng đời dữ liệu không?
-- **Tiêu chuẩn:** Thuật toán/giao thức/chế độ và crypto library có nằm trong baseline được phê duyệt, có lộ trình thay thế không?
-- **Mật mã có xác thực:** Có kiểm tra nonce, AAD, tag và hành vi từ chối dữ liệu không hợp lệ khi phù hợp không?
-- **Khóa:** Có owner, phân quyền tối thiểu, rotation, thu hồi, lưu giữ/khôi phục và thử nghiệm thực tế không?
-- **Bản sao:** Backup, export, queue, DLQ, log, cache, artifact và test data có được rà soát không?
-- **Identity & authorization:** Có kiểm soát được ai có thể yêu cầu decrypt và tài sản nào họ được đọc không?
-- **Shared responsibility:** Kiểm soát vendor và bên sử dụng có người chịu trách nhiệm, evidence đúng scope chưa?
-- **Bằng chứng:** Có thể truy từ điều khoản chính sách tới control owner, cấu hình, bài kiểm thử, kết quả thực tế và bản phát hành không?
-- **Ngoại lệ:** Có người phê duyệt đúng thẩm quyền, phạm vi, hạn, kiểm soát bù trừ và kế hoạch khắc phục không?
-- **Liên tục:** Có giám sát drift, hết hạn, lộ khóa, thay đổi cấu hình, release và trigger tái đánh giá không?
+- **Scope:** Are sensitive data, objectives, copies, environments, vendors, and data flows identified?
+- **Scenarios:** Are threat models defined for transit eavesdropping, storage copying, decryption abuse, and key loss?
+- **Requirements:** Does policy distinguish data in transit, at rest, in use, and data lifecycle?
+- **Standards:** Do algorithms, protocols, modes, and crypto libraries match approved baselines with migration paths?
+- **Authenticated cryptography:** Are nonces, AAD, tags, and invalid-data rejection tested where applicable?
+- **Keys:** Are owners, least-privilege permissions, rotation, revocation, retention/recovery, and live drills established?
+- **Copies:** Have backups, exports, queues, DLQs, logs, caches, artifacts, and test data been reviewed?
+- **Identity & authorization:** Is it controlled who may request decryption and which assets they may read?
+- **Shared responsibility:** Are vendor and customer controls assigned owners with properly scoped evidence?
+- **Evidence:** Can each policy clause be traced to a control owner, config, test cases, actual outcomes, and release?
+- **Exceptions:** Are authorized approvers, scopes, deadlines, compensating controls, and remediation plans recorded?
+- **Continuous:** Are drift, expiration, key leaks, config changes, releases, and reassessment triggers monitored?
 
-**Điều cần ghi nhớ:** Chính sách mã hóa hiệu quả là một **cam kết có thể kiểm chứng** về tài sản, thuật toán và khóa, quyền sử dụng, vòng đời dữ liệu, kiểm soát vận hành và trách nhiệm quản trị. Trong **security assurance**, thành công không chỉ là “đã bật encryption”, mà là chứng minh **cơ chế bảo vệ đúng rủi ro, đúng phạm vi, hoạt động trên hệ thống đang chạy và có cách xử lý khi phát hiện khoảng trống**.
+**Key takeaway:** An effective encryption policy is a **verifiable commitment** spanning assets, algorithms and keys, usage authorization, data lifecycle, operational controls, and governance accountability. In **security assurance**, success is not merely "turning encryption on," but proving **protections address the right risks, cover the right scope, operate on live systems, and govern gaps properly when found**.

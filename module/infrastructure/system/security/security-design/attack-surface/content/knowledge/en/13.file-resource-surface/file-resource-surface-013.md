@@ -1,172 +1,172 @@
 # File ownership
 
-File ownership là tập hợp quy tắc xác định ai sở hữu một tệp hoặc tài nguyên, ai được đọc, ghi, thực thi, chia sẻ, chuyển giao và xóa tài nguyên đó. Trong hệ điều hành, ownership thường được biểu diễn bằng user ID, group ID, owner và access control list (ACL). Trong ứng dụng, ownership còn là quan hệ nghiệp vụ giữa một người dùng, tenant, nhóm hoặc dịch vụ với một file record hay object lưu trữ.
+File ownership is the set of rules defining who owns a file or resource and who is permitted to read, write, execute, share, transfer, and delete it. In operating systems, ownership is typically represented by user IDs, group IDs, owners, and access control lists (ACLs). In applications, ownership is also a business relationship linking a user, tenant, group, or service to a file record or stored object.
 
-Hai lớp ownership này liên quan nhưng không đồng nhất. Một file có thể thuộc về user hệ điều hành của tiến trình ứng dụng nhưng về nghiệp vụ lại thuộc về một khách hàng cụ thể. Ngược lại, một bản ghi database có thể ghi owner_id là người dùng A trong khi object trên cloud storage được cấp quyền công khai hoặc nằm trong bucket mà nhiều workload có thể đọc. Kiểm soát đúng một lớp không tự bảo đảm lớp còn lại an toàn.
+These two ownership layers are related yet distinct. A file may belong to an application process's OS user while business-wise belonging to a specific customer. Conversely, a database record may list `owner_id` as User A while the cloud storage object carries public permissions or sits in a bucket readable by multiple workloads. Controlling one layer properly does not automatically secure the other.
 
-Trong quản lý attack surface, file ownership cần được kiểm kê xuyên suốt từ lúc file được tạo, upload, xử lý, lưu trữ, chia sẻ, tải xuống, chuyển giao đến khi xóa hoặc hết thời hạn lưu. Các điểm yếu thường xuất hiện khi ứng dụng tin owner_id do client gửi, dùng quyền filesystem quá rộng, đặt file vào thư mục dùng chung, tạo đường dẫn từ input, hoặc không đồng bộ ownership giữa database và object storage.
+In attack surface management, file ownership must be inventoried from creation, upload, processing, storage, sharing, downloading, and transfer through deletion or retention expiry. Weaknesses commonly emerge when applications trust client-sent `owner_id`, use overly broad filesystem permissions, place files in shared directories, construct paths from inputs, or fail to synchronize ownership between databases and object storage.
 
-Bài học này hướng dẫn cách phân biệt ownership ở hệ điều hành và ứng dụng, thiết kế quyền tối thiểu, bảo vệ file upload/download, quản lý object storage và shared volume, xử lý symlink cùng race condition, kiểm soát chia sẻ và chuyển giao, quản lý vòng đời, audit và kiểm thử trong phạm vi được phê duyệt.
+This lesson explains how to distinguish OS and application ownership, design least privilege, protect uploads/downloads, manage object storage and shared volumes, handle symlinks and race conditions, control sharing and transfers, govern lifecycles, audit, and test within approved scope.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt file owner ở hệ điều hành với resource owner trong nghiệp vụ.
-- Giải thích UID, GID, mode bits, ACL và quyền sở hữu trên Windows.
-- Thiết kế ownership cho file upload, tài liệu, object storage và tài nguyên đa tenant.
-- Kiểm tra quyền ở server cho mọi thao tác đọc, ghi, chia sẻ và xóa.
-- Tránh IDOR và lỗi tin owner_id hoặc path do client cung cấp.
-- Áp dụng least privilege cho process, service account, container và shared volume.
-- Nhận diện rủi ro symlink, hardlink, path traversal và TOCTOU.
-- Thiết kế quy trình ownership transfer, collaboration, retention và deletion.
-- Kiểm thử ownership boundary, permission drift và truy cập chéo tenant.
-- Duy trì inventory có owner, ACL, storage location và bằng chứng rà soát.
+- Distinguish OS-level file owners from business resource owners.
+- Explain UID, GID, mode bits, ACLs, and Windows ownership permissions.
+- Design ownership for uploaded files, documents, object storage, and multi-tenant resources.
+- Enforce server-side permission checks across all read, write, share, and delete operations.
+- Prevent IDOR and errors from trusting client-provided `owner_id` or paths.
+- Apply least privilege to processes, service accounts, containers, and shared volumes.
+- Recognize risks from symlinks, hard links, path traversal, and TOCTOU.
+- Design workflows for ownership transfer, collaboration, retention, and deletion.
+- Test ownership boundaries, permission drift, and cross-tenant access.
+- Maintain inventories with owners, ACLs, storage locations, and review evidence.
 
-## 1. Hai lớp ownership cần quản lý
+## 1. Two layers of ownership to manage
 
-Từ “owner” có thể chỉ một danh tính ở tầng hệ điều hành hoặc chủ sở hữu nghiệp vụ của tài nguyên. Khi thiết kế hệ thống, cần ghi rõ đang nói tới lớp nào.
+The term "owner" can refer either to an OS-level identity or the business owner of a resource. When designing systems, explicitly specify which layer is meant.
 
 ### 1.1. Filesystem ownership
 
-Hệ điều hành gắn file và directory với một user hoặc group. Trên hệ thống Unix-like, metadata thường gồm UID, GID và mode bits; ACL có thể bổ sung quyền cho các user hoặc group cụ thể. Trên Windows, NTFS security descriptor chứa owner, group, DACL và có thể có SACL phục vụ audit.
+Operating systems bind files and directories to a user or group. On Unix-like systems, metadata typically includes UID, GID, and mode bits; ACLs can add rights for specific users or groups. On Windows, NTFS security descriptors store owner, group, DACL, and optionally SACL for auditing.
 
-Filesystem ownership quyết định tiến trình nào có thể truy cập file dựa trên danh tính và quyền của tiến trình. Ví dụ, tiến trình web chạy dưới service account webapp có thể đọc thư mục upload được cấp quyền, nhưng không nên có quyền ghi vào thư mục cấu hình hoặc thư mục chứa secret.
+Filesystem ownership determines which processes can access a file based on process identity and rights. For example, a web process running under service account `webapp` may read a permitted upload directory, yet must lack write permissions to config directories or secret stores.
 
 ### 1.2. Application/resource ownership
 
-Ứng dụng cần biết file nghiệp vụ thuộc về ai hoặc tổ chức nào. Quan hệ này thường được lưu trong database hoặc metadata service, ví dụ:
+Applications need to know which person or organization owns a business file. This relationship is usually stored in a database or metadata service, such as:
 
-- File được tạo bởi user A.
-- Tài liệu thuộc tenant T.
-- Nhóm Legal được quyền đọc nhưng không được sửa.
-- Một service account được phép xử lý file trong workflow.
-- Người dùng B được chia sẻ quyền tải xuống đến một thời điểm nhất định.
+- File created by User A.
+- Document belonging to Tenant T.
+- Legal group granted read rights without edit rights.
+- A service account permitted to process the file in a workflow.
+- User B granted download access until a specific timestamp.
 
-Application ownership là cơ sở để quyết định quyền theo nghiệp vụ. Nó cần được xác minh ở server trên từng thao tác. Giá trị owner_id trong request, URL, JSON, form hoặc metadata file không phải bằng chứng rằng người gửi có quyền sở hữu.
+Application ownership forms the basis for business authorization decisions. It must be verified server-side on every operation. An `owner_id` inside a request, URL, JSON payload, form, or file metadata is never proof that the sender holds ownership.
 
-### 1.3. Bảng phân biệt
+### 1.3. Comparison table
 
-| Khía cạnh | Filesystem ownership | Application ownership |
+| Aspect | Filesystem Ownership | Application Ownership |
 |---|---|---|
-| Danh tính | UID/GID, Windows SID, service account | User ID, tenant ID, group, service principal |
-| Nơi quản lý | Filesystem metadata, ACL, security descriptor | Database, authorization service, policy engine |
-| Quyết định | Process nào đọc/ghi/thực thi file | Principal nào xem, sửa, chia sẻ hoặc xóa tài nguyên |
-| Phạm vi | Host, volume, directory, object store policy | Tenant, project, workspace, business object |
-| Rủi ro | Quyền quá rộng, file bị thay thế, process compromise | IDOR, cross-tenant access, owner spoofing |
-| Bằng chứng | stat, ACL inspection, storage policy | Record ownership, membership, authorization decision |
+| Identity | UID/GID, Windows SID, service account | User ID, tenant ID, group, service principal |
+| Where managed | Filesystem metadata, ACL, security descriptor | Database, authorization service, policy engine |
+| Controls | Which processes read/write/execute the file | Which principals view, edit, share, or delete the resource |
+| Scope | Host, volume, directory, object store policy | Tenant, project, workspace, business object |
+| Risks | Overly broad permissions, file tampering, process compromise | IDOR, cross-tenant access, owner spoofing |
+| Evidence | `stat`, ACL inspection, storage policy | Record ownership, membership, authorization decision |
 
-Một ứng dụng an toàn phải kiểm tra cả hai lớp: process có đủ quyền hệ điều hành để thực hiện công việc, và người dùng hiện tại có quyền nghiệp vụ trên file đang yêu cầu hay không.
+A secure application must enforce both layers: the process holds sufficient OS permissions to execute its task, and the current user holds business permissions on the requested file.
 
-## 2. Mô hình ownership trong vòng đời file
+## 2. Ownership model across the file lifecycle
 
-Ownership không chỉ là một field được gán lúc tạo file. Nó thay đổi theo quy trình và có thể có nhiều vai trò: creator, owner, custodian, editor, reader, approver và administrator.
+Ownership is not merely a field assigned at file creation. It evolves across workflows and may involve multiple roles: creator, owner, custodian, editor, reader, approver, and administrator.
 
-Luồng tham chiếu:
+Reference flow:
 
 ~~~mermaid
 flowchart TD
-    A[User hoặc service yêu cầu tạo file] --> B[Authentication và authorization]
+    A[User or service requests file creation] --> B[Authentication and authorization]
     B --> C[Allocate internal file ID]
     C --> D[Create temporary object]
-    D --> E[Validate content và metadata]
-    E --> F[Store trong vùng cách ly]
-    F --> G[Commit metadata và ownership]
+    D --> E[Validate content and metadata]
+    E --> F[Store in isolation zone]
+    F --> G[Commit metadata and ownership]
     G --> H[Apply storage ACL/policy]
-    H --> I[File available theo quyền]
-    I --> J[Share, transfer hoặc update]
-    J --> K[Revalidate owner và permissions]
-    I --> L[Retention hoặc deletion]
-    L --> M[Revoke access và cleanup]
+    H --> I[File available per permissions]
+    I --> J[Share, transfer, or update]
+    J --> K[Revalidate owner and permissions]
+    I --> L[Retention or deletion]
+    L --> M[Revoke access and cleanup]
 ~~~
 
-Ở mỗi bước, hệ thống cần xác định:
+At every step, determine:
 
-- Ai khởi tạo hành động?
-- Ai là owner nghiệp vụ?
-- Process hoặc service account nào tạo object vật lý?
-- File được lưu ở đâu?
-- Quyền mặc định nào được áp dụng?
-- Khi có lỗi giữa các bước, metadata và object có thể lệch nhau không?
-- Ai có thể chuyển ownership hoặc thay đổi ACL?
-- Sự kiện nào khiến quyền bị thu hồi?
+- Who initiates the action?
+- Who is the business owner?
+- Which process or service account creates the physical object?
+- Where is the file stored?
+- Which default permissions apply?
+- If a step fails midway, can metadata and objects diverge?
+- Who can transfer ownership or alter ACLs?
+- Which events trigger permission revocation?
 
-Không để trạng thái trung gian trở thành file có thể truy cập công khai. File upload nên đi qua vùng quarantine hoặc trạng thái pending trước khi được công bố cho người dùng khác.
+Never let intermediate states become publicly accessible files. Uploaded files should pass through quarantine or pending states before being exposed to other users.
 
-## 3. UID, GID và mode bits trên Unix-like systems
+## 3. UID, GID, and mode bits on Unix-like systems
 
-Trên Linux và các hệ Unix-like, mỗi file có owner user ID và group ID. Mode bits xác định quyền đọc, ghi và thực thi cho owner, group và others.
+On Linux and Unix-like systems, each file has an owner user ID and group ID. Mode bits specify read, write, and execute permissions for owner, group, and others.
 
-Ví dụ:
+Example:
 
 ~~~text
 -rw-r----- 1 appuser document-readers 2048 Nov 28 10:00 report.pdf
 ~~~
 
-Trong ví dụ, appuser là owner; document-readers là group. Owner có quyền đọc/ghi, group có quyền đọc, others không có quyền. Thư mục có thêm ý nghĩa đặc biệt: quyền execute thường cho phép traverse/search directory; quyền read cho phép liệt kê tên entry; quyền write kết hợp execute cho phép tạo, xóa hoặc đổi tên entry theo điều kiện filesystem.
+In this example, `appuser` is owner and `document-readers` is group. Owner holds read/write, group holds read, and others hold none. Directories carry distinct meanings: execute typically allows traversing/searching the directory; read allows listing entry names; write combined with execute allows creating, deleting, or renaming entries subject to filesystem conditions.
 
-### 3.1. Ba nhóm quyền
+### 3.1. Three permission groups
 
-| Nhóm | Quyền đọc | Quyền ghi | Quyền thực thi |
+| Group | Read Permission | Write Permission | Execute Permission |
 |---|---|---|---|
-| Owner | Đọc nội dung file; với directory là liệt kê entry | Sửa file; với directory là tạo/xóa/đổi tên entry khi có execute | Chạy file; với directory là traverse/search |
-| Group | Tương tự owner nhưng áp dụng cho group | Tương tự owner | Tương tự owner |
-| Others | Áp dụng cho mọi principal còn lại | Có thể sửa nếu được cấp | Có thể chạy/traverse nếu được cấp |
+| Owner | Read file content; for directories, list entries | Modify file; for directories, create/delete/rename entries when execute is set | Run file; for directories, traverse/search |
+| Group | Same as owner, scoped to group | Same as owner | Same as owner |
+| Others | Applies to all remaining principals | Can modify if granted | Can run/traverse if granted |
 
-Quyền trên directory và file khác nhau. Một file có mode read-only vẫn có thể bị xóa nếu người dùng có quyền write và execute trên directory cha. Vì vậy, kiểm tra file mode riêng lẻ chưa đủ; phải rà soát cả directory chain, ACL, mount options và quyền của process.
+Directory and file permissions differ. A file marked read-only can still be deleted if a user holds write and execute permissions on the parent directory. Thus, checking file mode bits alone is insufficient; review the full directory chain, ACLs, mount options, and process privileges.
 
-### 3.2. Umask và quyền mặc định
+### 3.2. Umask and default permissions
 
-Umask loại bỏ một số quyền khỏi mode dự kiến khi process tạo file hoặc directory. Ứng dụng không nên giả định mọi file mới tự động có quyền an toàn; cần xác minh umask của service, container và môi trường chạy.
+`umask` masks out specific permissions from the requested mode when a process creates files or directories. Applications must not assume new files automatically get safe permissions; verify the `umask` of services, containers, and runtime environments.
 
-Ví dụ, một service tạo file upload với mode dự kiến 0666 nhưng umask khác nhau có thể tạo quyền cuối cùng khác nhau. Cấu hình quyền rõ ràng khi tạo file và kiểm tra sau khi lưu. Không dùng quyền rộng như 0777 để giải quyết lỗi truy cập.
+For instance, a service creating an uploaded file with requested mode `0666` can produce different final permissions under different `umask` settings. Explicitly set permissions at creation and verify post-save. Never apply broad modes like `0777` to work around access errors.
 
-### 3.3. Quyền directory và sticky bit
+### 3.3. Directory permissions and the sticky bit
 
-Thư mục tạm dùng chung như vùng staging có thể cần sticky bit để hạn chế việc người dùng xóa hoặc đổi tên file của người khác trong directory có quyền ghi chung. Sticky bit không thay thế ACL, ownership hoặc cách ly tenant. Với dữ liệu nhạy cảm, ưu tiên thư mục riêng theo workload hoặc theo principal thay vì dựa vào một thư mục dùng chung.
+Shared temporary directories such as staging areas may need the sticky bit to restrict users from deleting or renaming another user's files in a shared-write directory. The sticky bit does not replace ACLs, ownership, or tenant isolation. For sensitive data, prefer dedicated directories per workload or principal rather than relying on a shared directory.
 
-### 3.4. ACL
+### 3.4. ACLs
 
-POSIX ACL cho phép cấp quyền bổ sung cho user/group cụ thể ngoài owner/group/others. ACL có thể hữu ích khi cần chia sẻ tài liệu giữa nhóm mà không đổi group owner, nhưng làm chính sách phức tạp hơn.
+POSIX ACLs allow granting supplemental rights to specific users/groups beyond owner/group/others. ACLs help when sharing documents across groups without changing group ownership, though they add policy complexity.
 
-Cần kiểm tra:
+Verify:
 
-- ACL thực tế, không chỉ mode bits.
-- Default ACL trên directory ảnh hưởng file mới.
-- Mask giới hạn quyền hiệu lực của named user/group.
-- ACL có được giữ khi copy, archive, backup hoặc restore không.
-- Công cụ triển khai có vô tình thay đổi owner hoặc ACL không.
+- Actual ACLs, not mode bits alone.
+- Default ACLs on directories affecting newly created files.
+- Masks capping effective rights for named users/groups.
+- Whether ACLs survive copy, archive, backup, or restore operations.
+- Whether deployment tools unintentionally alter owners or ACLs.
 
-## 4. Ownership và ACL trên Windows
+## 4. Ownership and ACLs on Windows
 
-Trên Windows, NTFS sử dụng security descriptor để mô tả owner, group, Discretionary Access Control List (DACL) và tùy chọn System Access Control List (SACL).
+On Windows, NTFS uses security descriptors describing owner, group, Discretionary Access Control List (DACL), and optional System Access Control List (SACL).
 
-- Owner là SID được ghi trong security descriptor.
-- DACL quyết định principal nào được allow hoặc deny quyền.
-- SACL có thể quy định sự kiện truy cập cần audit.
-- Inheritance cho phép quyền từ directory cha truyền xuống file con.
-- ACE xác định principal, loại quyền và cờ inheritance.
+- Owner is the SID recorded in the security descriptor.
+- DACL dictates which principals are allowed or denied rights.
+- SACL specifies which access events generate audits.
+- Inheritance propagates permissions from parent directories down to child files.
+- ACEs define principal, access rights, and inheritance flags.
 
-Không nên suy luận quyền thực tế chỉ từ giao diện Properties. Cần kiểm tra effective access theo user/group token, inheritance, explicit deny và quyền được cấp qua group membership.
+Do not infer effective rights solely from the Properties UI. Verify effective access across user/group tokens, inheritance, explicit denies, and rights gained through group memberships.
 
-### 4.1. Những điểm cần rà soát
+### 4.1. Items to review
 
-- Thư mục upload có kế thừa quyền từ parent quá rộng không?
-- Người dùng có quyền Modify/Delete trên thư mục của tenant khác không?
-- Service account có Full Control trên cả ổ đĩa hoặc share không?
-- File mới có giữ ACL mong muốn sau khi copy hoặc move không?
-- Owner có thể thay đổi DACL để tự cấp thêm quyền không?
-- Audit có ghi nhận thao tác đọc, xóa hoặc thay đổi ACL trên tài liệu quan trọng không?
+- Do upload directories inherit overly broad parent permissions?
+- Do users hold Modify/Delete rights on another tenant's directories?
+- Do service accounts hold Full Control over an entire drive or share?
+- Do new files retain desired ACLs after copies or moves?
+- Can an owner alter the DACL to grant themselves extra rights?
+- Does auditing log read, delete, or ACL-change events on critical documents?
 
-Quyền owner trên Windows không đồng nghĩa với quyền truy cập toàn bộ nội dung theo mọi policy; DACL và quyền đặc biệt vẫn cần được đánh giá. Không dùng tài khoản Administrator cho tiến trình ứng dụng thông thường.
+Being an owner on Windows does not automatically grant full access to contents under every policy; DACLs and special privileges still require assessment. Never run ordinary application processes under Administrator accounts.
 
-## 5. Application ownership và authorization
+## 5. Application ownership and authorization
 
-Ứng dụng thường có file record chứa internal ID, owner ID, tenant ID, storage key, classification và trạng thái. Khi user yêu cầu file, server phải tải record từ nguồn dữ liệu tin cậy rồi kiểm tra quyền.
+Applications typically maintain file records holding internal ID, owner ID, tenant ID, storage key, classification, and state. When a user requests a file, the server must load the record from a trusted data source and verify permissions.
 
-### 5.1. Không tin owner_id từ client
+### 5.1. Do not trust client-sent owner_id
 
-Một request có thể gửi:
+A request may send:
 
 ~~~json
 {
@@ -176,23 +176,23 @@ Một request có thể gửi:
 }
 ~~~
 
-Server không được chấp nhận owner_id chỉ vì request có trường đó. Thay vào đó:
+The server must not accept `owner_id` merely because the request includes that field. Instead:
 
-1. Xác thực principal từ session hoặc access token.
-2. Tải file record bằng file_id.
-3. Lấy owner và tenant từ record phía server.
-4. Kiểm tra membership, ACL và trạng thái file.
-5. Kiểm tra quyền download trên đúng file.
-6. Tạo response hoặc signed URL có phạm vi phù hợp.
-7. Ghi audit event.
+1. Authenticate the principal from session or access token.
+2. Load the file record by `file_id`.
+3. Read owner and tenant from the server-side record.
+4. Check membership, ACL, and file state.
+5. Verify download permissions on that specific file.
+6. Construct the response or appropriately scoped signed URL.
+7. Record an audit event.
 
-Nếu client gửi owner_id để chọn tài nguyên, server phải so sánh với record và từ chối khi không khớp. Tốt hơn là không nhận owner_id như một tham số có thẩm quyền.
+If a client sends `owner_id` to filter or select resources, the server must compare it against the record and reject mismatches. Better yet, do not accept `owner_id` as an authoritative input parameter.
 
-### 5.2. IDOR và insecure direct object reference
+### 5.2. IDOR and insecure direct object reference
 
-IDOR xảy ra khi người dùng thay ID trong URL hoặc request để truy cập object của người khác mà server không kiểm tra quyền. ID khó đoán hoặc UUID không phải biện pháp authorization. Kẻ tấn công có thể lấy ID từ link chia sẻ, log, browser history, API response hoặc nguồn khác.
+IDOR occurs when a user changes an ID in a URL or request to access someone else's object because the server omits permission checks. Unguessable IDs or UUIDs are not authorization. Attackers can obtain IDs from share links, logs, browser history, API responses, or other leaks.
 
-Mọi thao tác phải kiểm tra quyền theo object:
+Every operation must check object-level permissions:
 
 - Read/download.
 - Preview.
@@ -201,450 +201,450 @@ Mọi thao tác phải kiểm tra quyền theo object:
 - Share/unshare.
 - Change owner.
 - Delete/restore.
-- Export hoặc tạo bản sao.
-- Xem metadata, version và audit history.
+- Export or duplicate.
+- View metadata, versions, and audit history.
 
-Kiểm tra quyền ở API layer và ở service xử lý tài nguyên; tránh chỉ ẩn nút trên giao diện.
+Enforce permission checks at both the API layer and the resource-handling service; never rely on hiding UI buttons.
 
-### 5.3. Owner và collaborator
+### 5.3. Owners and collaborators
 
-Một file có thể có owner chính cùng nhiều collaborator. Nên tách rõ vai trò:
+A file can have a primary owner plus multiple collaborators. Clearly distinguish roles:
 
-| Vai trò | Quyền tham chiếu |
+| Role | Reference Permissions |
 |---|---|
-| Owner | Quản lý file, chia sẻ, chuyển giao và xóa theo policy |
-| Editor | Sửa nội dung hoặc metadata được phép |
-| Commenter | Thêm nhận xét nhưng không sửa nội dung |
-| Viewer | Xem hoặc tải xuống theo policy |
-| Custodian | Quản lý lưu trữ, retention hoặc legal hold |
-| Administrator | Quản trị hệ thống theo nhiệm vụ và audit |
+| Owner | Manage file, share, transfer, and delete per policy |
+| Editor | Modify permitted content or metadata |
+| Commenter | Add comments without editing content |
+| Viewer | View or download per policy |
+| Custodian | Manage retention, archiving, or legal hold |
+| Administrator | System administration per duties and audit |
 
-Không mặc định collaborator có thể chuyển ownership hoặc cấp quyền tiếp. Quyền delegation cần được mô tả riêng.
+Do not assume collaborators can transfer ownership or re-share privileges onward. Delegation permissions must be modeled explicitly.
 
-## 6. Tenant ownership và ranh giới dữ liệu
+## 6. Tenant ownership and data boundaries
 
-Trong hệ thống multi-tenant, owner có thể là user hoặc tenant. Cần xác định quan hệ này rõ ràng để tránh file của tenant A được truy cập bởi user thuộc tenant B.
+In multi-tenant systems, owners may be users or tenants. Define this relationship clearly so Tenant A's files can never be accessed by users in Tenant B.
 
-Các nguyên tắc:
+Principles:
 
-- Gắn file record với tenant được xác định từ identity và context phía server.
-- Kiểm tra user còn là thành viên tenant tại thời điểm truy cập.
-- Kiểm tra quyền trên file và object cha như project/workspace.
-- Không dùng tenant ID do client tự gửi làm nguồn thẩm quyền.
-- Partition object key hoặc storage namespace theo tenant khi phù hợp.
-- Không để cache, search index hoặc export job bỏ qua tenant filter.
-- Kiểm tra background worker dùng service identity có phạm vi tenant đúng.
-- Audit mọi lần chuyển file giữa tenant.
+- Bind file records to the tenant derived from server-side identity and context.
+- Verify the user remains an active tenant member at access time.
+- Check permissions on both the file and parent objects such as project/workspace.
+- Never treat client-supplied tenant IDs as authoritative.
+- Partition object keys or storage namespaces by tenant where appropriate.
+- Ensure caches, search indexes, and export jobs never bypass tenant filters.
+- Verify background workers use service identities scoped to the proper tenant.
+- Audit all cross-tenant file transfers.
 
-Nếu một file được chia sẻ xuyên tenant, cần có quan hệ share rõ ràng, thời hạn, người cấp quyền, quyền được cấp và cơ chế thu hồi. Không thay owner tenant chỉ để cho phép truy cập tạm thời.
+If a file is shared across tenants, require an explicit share relationship with expiration, grantor, granted permissions, and revocation mechanism. Never change the owning tenant merely to grant temporary access.
 
-## 7. File upload và ownership lúc tạo
+## 7. File upload and ownership at creation
 
-Upload là thời điểm ownership được khởi tạo. Ứng dụng cần xác định người upload, owner nghiệp vụ, tenant, loại file, storage location và trạng thái kiểm duyệt.
+Upload is where ownership is initialized. The application must establish the uploader, business owner, tenant, file type, storage location, and moderation state.
 
-### 7.1. Không để client tự gán owner
+### 7.1. Never let clients assign owners
 
-Client có thể gửi file name, folder ID, tenant ID hoặc owner ID. Server cần:
+Clients may submit filenames, folder IDs, tenant IDs, or owner IDs. The server must:
 
-- Xác định principal từ phiên đã xác thực.
-- Xác minh quyền tạo file trong workspace/folder đích.
-- Xác định tenant từ context phía server.
-- Gán creator và owner theo quy tắc nghiệp vụ.
-- Sinh internal file ID và storage key riêng.
-- Ghi metadata vào database theo transaction hoặc workflow nhất quán.
-- Không dùng tên file gốc làm đường dẫn lưu trữ trực tiếp.
+- Identify the principal from the authenticated session.
+- Verify permission to create files in the target workspace/folder.
+- Determine tenant from server-side context.
+- Assign creator and owner per business rules.
+- Generate separate internal file IDs and storage keys.
+- Persist metadata in the database via consistent transactions or workflows.
+- Never use original filenames directly as storage paths.
 
-Nếu nghiệp vụ cho phép upload thay mặt người khác, cần quyền delegation riêng và audit ai thực hiện hành động thay mặt ai.
+If business logic permits uploading on behalf of someone else, require an explicit delegation permission and audit who acted on behalf of whom.
 
-### 7.2. Staging và quarantine
+### 7.2. Staging and quarantine
 
-File mới nên được lưu ở vùng cách ly có quyền truy cập hạn chế. Chỉ sau khi kiểm tra kích thước, định dạng, malware, nội dung và policy, file mới được chuyển sang vùng sẵn sàng.
+New files should reside in an isolated zone with restricted access. Only after checking size, format, malware, content, and policy should files move to the ready zone.
 
-Luồng tham chiếu:
+Reference flow:
 
-1. Xác thực người upload và quyền tạo file.
-2. Cấp upload ID và storage key ngẫu nhiên.
-3. Lưu bytes vào staging riêng.
-4. Kiểm tra file signature, MIME, kích thước, archive và malware theo policy.
-5. Chuẩn hóa metadata và tạo hash nội dung nếu cần.
-6. Commit file record với owner, tenant và classification.
-7. Chuyển object sang vùng lưu chính với ACL phù hợp.
-8. Đánh dấu trạng thái available sau khi mọi bước hoàn tất.
+1. Authenticate uploader and check file creation rights.
+2. Issue upload ID and random storage key.
+3. Write bytes into dedicated staging.
+4. Check file signature, MIME, size, archives, and malware per policy.
+5. Normalize metadata and compute content hashes if needed.
+6. Commit the file record with owner, tenant, and classification.
+7. Move the object to primary storage with appropriate ACLs.
+8. Mark status `available` only after all steps finish.
 
-Nếu xử lý thất bại, file phải ở trạng thái quarantine hoặc được dọn theo policy. Không để object chưa có record ownership trở thành tài nguyên công khai.
+If processing fails, keep the file quarantined or clean it up per policy. Never allow objects lacking ownership records to become public resources.
 
-### 7.3. Tên file và storage key
+### 7.3. Filenames and storage keys
 
-Tên file gốc là metadata hiển thị, không nên là storage key hoặc đường dẫn filesystem. Tên file có thể chứa separator, ký tự điều khiển, Unicode khó nhìn, tên trùng hoặc chuỗi gây lỗi ở hệ thống downstream.
+Original filenames are display metadata, not storage keys or filesystem paths. Filenames can hold separators, control characters, confusing Unicode, duplicate names, or strings breaking downstream systems.
 
-Dùng internal ID hoặc random key để lưu vật lý. Lưu original filename riêng, chuẩn hóa để hiển thị và encode theo ngữ cảnh HTML, header download hoặc log.
+Use internal IDs or random keys for physical storage. Store the original filename separately, normalize it for display, and encode appropriately for HTML, download headers, or logs.
 
-## 8. Quyền filesystem cho ứng dụng
+## 8. Filesystem permissions for applications
 
-Process chỉ cần quyền đọc/ghi đúng vùng lưu trữ phục vụ chức năng. Một lỗi phổ biến là chạy ứng dụng bằng root hoặc cấp quyền rộng cho toàn bộ thư mục dự án, host hoặc volume.
+Processes need read/write access solely to the storage zones supporting their functions. A common mistake is running apps as `root` or granting broad permissions across the entire project directory, host, or volume.
 
-### 8.1. Least privilege cho process
+### 8.1. Least privilege for processes
 
-- Chạy bằng service account riêng.
-- Không chạy root nếu không cần.
-- Chỉ cấp write vào upload/staging/work directory cần thiết.
-- Chỉ cấp read vào cấu hình và dữ liệu mà workload cần.
-- Không cấp write vào executable, thư viện, secret hoặc deployment artifact.
-- Tách quyền cho job xử lý file khỏi web request handler nếu phù hợp.
-- Không để một service account có quyền ghi/xóa toàn bộ tenant data nếu công việc chỉ cần một namespace.
-- Xác minh quyền thực tế sau deploy và sau restore.
+- Run under dedicated service accounts.
+- Never run as `root` unless strictly needed.
+- Grant write access solely to required upload/staging/work directories.
+- Grant read access solely to configs and data needed by the workload.
+- Deny write access to executables, libraries, secrets, or deployment artifacts.
+- Separate permissions of file-processing jobs from web request handlers where feasible.
+- Never give one service account write/delete rights over all tenant data if a task needs one namespace.
+- Verify effective permissions after deployments and restores.
 
-### 8.2. Tách vùng lưu trữ
+### 8.2. Separating storage zones
 
-Có thể tách:
+Separate:
 
-- Public assets: nội dung công khai đã kiểm duyệt, chỉ đọc từ runtime.
-- Private documents: file cần authorization từng request.
-- Upload staging: file chưa được kiểm tra, chỉ worker xử lý truy cập.
-- Processing workspace: thư mục tạm có quota và cleanup.
-- Archive/retention: dữ liệu đã đóng băng, quyền ghi hạn chế.
-- Secrets/configuration: vùng riêng không dùng chung với upload.
+- Public assets: vetted public content, read-only from runtime.
+- Private documents: files requiring per-request authorization.
+- Upload staging: uninspected files, accessible only by processing workers.
+- Processing workspaces: temporary directories with quotas and cleanup.
+- Archive/retention: frozen data with restricted write access.
+- Secrets/configuration: dedicated zones isolated from uploads.
 
-Không đặt file upload trong web root có thể được thực thi hoặc truy cập trực tiếp mà không qua authorization. Nếu cần public delivery, dùng storage/CDN path riêng với policy rõ ràng và không chứa tài liệu riêng tư.
+Never place uploaded files inside web roots where they could be executed or fetched directly bypassing authorization. When public delivery is needed, use dedicated storage/CDN paths with explicit policies and zero private documents.
 
-### 8.3. Mount options và container
+### 8.3. Mount options and containers
 
-Với volume Linux, cân nhắc mount options như nodev, nosuid và noexec cho vùng upload hoặc staging khi phù hợp với chức năng. Các option này giảm một số cách sử dụng file, nhưng không thay thế kiểm tra nội dung hoặc quyền truy cập.
+For Linux volumes, consider mount options such as `nodev`, `nosuid`, and `noexec` on upload or staging areas when compatible with functionality. These options block certain file abuses yet do not replace content validation or access controls.
 
-Container nên chạy non-root, dùng read-only root filesystem khi có thể, mount đúng volume và ánh xạ UID/GID rõ ràng. User namespace hoặc rootless container có thể thay đổi cách UID trong container được ánh xạ ra host. Cần kiểm tra quyền trên cả container và host volume.
+Containers should run non-root, use read-only root filesystems where possible, mount only required volumes, and map UIDs/GIDs explicitly. User namespaces or rootless containers can alter how container UIDs map to the host; verify permissions on both containers and host volumes.
 
 ## 9. Object storage ownership
 
-Object storage thường tổ chức dữ liệu theo account/project, bucket/container và object key. Mỗi nhà cung cấp có mô hình ACL, IAM policy, bucket policy và ownership control riêng. Không nên giả định object owner hoặc ACL có cùng semantics giữa các nền tảng.
+Object storage generally organizes data by account/project, bucket/container, and object key. Each provider defines its own ACL, IAM policy, bucket policy, and ownership control semantics. Never assume object owners or ACLs behave identically across providers.
 
-### 9.1. Các lớp quyền
+### 9.1. Permission layers
 
 - Cloud account/project owner.
 - Bucket/container policy.
-- Object-level ACL nếu nền tảng hỗ trợ.
-- IAM role của workload.
-- Access point hoặc endpoint policy.
-- KMS key policy nếu object được mã hóa bằng customer-managed key.
-- Signed URL hoặc delegated access token.
+- Object-level ACLs if supported by the platform.
+- Workload IAM role.
+- Access point or endpoint policy.
+- KMS key policy if objects use customer-managed encryption keys.
+- Signed URLs or delegated access tokens.
 
-Application ownership vẫn cần nằm trong metadata hoặc database có thẩm quyền. Object key không nên tự quyết định quyền. Một object nằm trong bucket private vẫn có thể bị đọc nếu IAM role quá rộng; một file record có owner đúng vẫn không an toàn nếu object public.
+Application ownership must still reside in authoritative metadata or databases. Object keys should never dictate permissions. An object inside a private bucket can still be read if an IAM role is overly broad; a file record with a valid owner is still exposed if the object is public.
 
-### 9.2. Thiết kế an toàn
+### 9.2. Safe design
 
-- Chặn public access mặc định ở account/bucket nếu nền tảng hỗ trợ.
-- Ưu tiên IAM policy và bucket policy rõ ràng.
-- Tách bucket hoặc prefix theo môi trường và loại dữ liệu.
-- Cấp quyền workload theo prefix hoặc resource cần thiết.
-- Không cấp quyền list toàn bucket nếu consumer chỉ cần get object cụ thể.
-- Bảo vệ KMS key và phân tách quyền encrypt/decrypt khi phù hợp.
-- Bật audit data access cho tài nguyên nhạy cảm.
-- Kiểm tra ACL legacy và quyền public ngoài ý muốn.
-- Quản lý signed URL ngắn hạn, method và object cụ thể.
+- Block public access by default at account/bucket level where supported.
+- Prefer explicit IAM and bucket policies.
+- Separate buckets or prefixes by environment and data classification.
+- Scope workload permissions to specific prefixes or resources.
+- Never grant bucket-wide `list` rights if consumers only need to `get` specific objects.
+- Protect KMS keys and separate encrypt/decrypt permissions when appropriate.
+- Enable data access auditing for sensitive resources.
+- Audit legacy ACLs and unintended public grants.
+- Issue short-lived signed URLs scoped to specific methods and objects.
 
-### 9.3. Signed URL
+### 9.3. Signed URLs
 
-Signed URL là capability tạm thời cho phép thực hiện một hành động trên object. Ai có URL có thể dùng nó trong thời hạn và quyền được ký. Vì vậy:
+A signed URL is a temporary capability permitting an action on an object. Anyone possessing the URL can exercise it within its signed lifetime and rights. Therefore:
 
-- Giới hạn thời gian hiệu lực.
-- Giới hạn method, bucket, object và content constraints.
-- Không ghi URL đầy đủ vào log, analytics hoặc ticket.
-- Không đưa URL vào trang có third-party resource có thể nhận referrer nếu không kiểm soát.
-- Có thể thu hồi bằng cách đổi policy/key hoặc xóa object tùy nền tảng.
-- Không dùng signed URL làm bằng chứng ownership lâu dài.
-- Trước khi cấp URL, server phải xác minh quyền của principal trên file record.
+- Limit validity duration.
+- Restrict method, bucket, object, and content constraints.
+- Never log full URLs in logs, analytics, or tickets.
+- Avoid placing URLs on pages with third-party resources that might receive referrers unchecked.
+- Support revocation via policy/key changes or object deletion depending on platform.
+- Never treat signed URLs as long-term proof of ownership.
+- Before issuing a URL, the server must verify the principal's permissions on the file record.
 
-## 10. Symlink, hardlink và path traversal
+## 10. Symlinks, hard links, and path traversal
 
-Filesystem có nhiều cách tham chiếu tới cùng dữ liệu. Nếu ứng dụng kiểm tra đường dẫn theo chuỗi rồi mở file sau đó, một tiến trình khác có thể thay đổi liên kết giữa hai thao tác.
+Filesystems offer multiple ways to reference the same data. If an application checks a path string and opens the file afterward, another process may swap a link in between.
 
-### 10.1. Symbolic link
+### 10.1. Symbolic links
 
-Symlink trỏ tới một path khác. Nếu ứng dụng tin path nằm trong thư mục upload mà không kiểm tra link resolution, attacker có thể làm thao tác đọc/ghi đi tới file ngoài vùng cho phép.
+Symlinks point to another path. If an application assumes a path lies inside the upload directory without verifying link resolution, attackers may redirect reads/writes to files outside the permitted zone.
 
-Biện pháp:
+Measures:
 
-- Dùng thư mục gốc cố định và API filesystem an toàn.
-- Hạn chế quyền tạo symlink trong vùng xử lý.
-- Kiểm tra đường dẫn đã resolve nằm trong root cho phép.
-- Với thao tác nhạy cảm, dùng file descriptor và cơ chế open an toàn chống follow symlink khi nền tảng hỗ trợ.
-- Không chỉ so sánh prefix chuỗi path vì canonicalization và separator có thể khác nhau.
-- Kiểm tra directory cha không bị user không tin cậy thay đổi.
+- Use fixed root directories and safe filesystem APIs.
+- Restrict symlink creation inside processing zones.
+- Verify resolved paths remain inside permitted roots.
+- For sensitive operations, use file descriptors and anti-symlink-follow open flags where supported.
+- Do not rely solely on string prefix comparisons, as canonicalization and separators can vary.
+- Ensure parent directories cannot be modified by untrusted users.
 
-### 10.2. Hardlink
+### 10.2. Hard links
 
-Hardlink tạo thêm tên cho cùng inode trên filesystem hỗ trợ. Nếu một file nhạy cảm có thể bị hardlink vào vùng mà ứng dụng xử lý hoặc xóa, có thể xảy ra tác động ngoài dự kiến. Kiểm soát quyền tạo link, vùng mount và quy trình xử lý file; không giả định mỗi path là một bản sao độc lập.
+Hard links add another name pointing to the same inode on supporting filesystems. If a sensitive file can be hard-linked into an area the application processes or deletes, unintended effects can follow. Control link creation permissions, mount boundaries, and file-handling workflows; never assume each pathname represents an independent copy.
 
 ### 10.3. Path traversal
 
-Path traversal xảy ra khi input làm đường dẫn thoát khỏi thư mục gốc dự kiến, ví dụ thông qua ../, separator thay thế hoặc encoding khác nhau. Dùng internal object ID thay vì nhận path tùy ý. Nếu nghiệp vụ bắt buộc nhận relative path, chuẩn hóa theo một quy tắc duy nhất, resolve trên filesystem và xác minh kết quả vẫn nằm trong root được phép.
+Path traversal occurs when inputs force paths outside the intended root—via `../`, alternative separators, or differing encodings. Use internal object IDs rather than accepting arbitrary paths. If business needs require relative paths, normalize under a single consistent rule, resolve on the filesystem, and confirm the result stays inside the permitted root.
 
 ### 10.4. TOCTOU
 
-Time-of-check to time-of-use xảy ra khi file hoặc quyền thay đổi giữa lúc kiểm tra và lúc sử dụng. Ví dụ, ứng dụng xác minh path an toàn rồi một tiến trình khác thay symlink trước khi open.
+Time-of-check to time-of-use occurs when files or permissions change between validation and use. For instance, an application confirms a path is safe, and another process swaps a symlink prior to `open`.
 
-Giảm rủi ro bằng cách dùng thao tác filesystem nguyên tử, file descriptor đã mở, directory handle tin cậy, exclusive create và quyền thư mục hạn chế. Tránh chuỗi kiểm tra exists rồi mở path nếu môi trường có thể bị tiến trình không tin cậy sửa đổi.
+Mitigate via atomic filesystem operations, open file descriptors, trusted directory handles, exclusive creation, and restricted directory permissions. Avoid `exists()`-then-`open()` patterns where untrusted processes can modify the environment.
 
-## 11. Quyền chia sẻ và chuyển ownership
+## 11. Sharing rights and ownership transfers
 
-Chia sẻ file là thay đổi authorization graph. Chuyển ownership là thay đổi chủ thể chịu trách nhiệm và thường ảnh hưởng đến retention, audit, billing, legal hold hoặc quản lý dữ liệu.
+Sharing a file alters the authorization graph. Transferring ownership alters accountability and often affects retention, auditing, billing, legal hold, or data governance.
 
-### 11.1. Chia sẻ
+### 11.1. Sharing
 
-Một share record nên xác định:
+A share record should define:
 
 - File ID.
-- Principal hoặc group được chia sẻ.
-- Quyền được cấp.
-- Người cấp quyền.
-- Thời điểm bắt đầu và hết hạn.
-- Có cho phép chia sẻ tiếp hay không.
-- Trạng thái thu hồi.
-- Phạm vi tenant/workspace.
-- Điều kiện step-up hoặc approval nếu file nhạy cảm.
+- Target principal or group.
+- Granted permissions.
+- Grantor.
+- Start and expiration timestamps.
+- Whether re-sharing is allowed.
+- Revocation status.
+- Tenant/workspace scope.
+- Step-up or approval conditions for sensitive files.
 
-Không dùng link khó đoán như biện pháp duy nhất để bảo vệ file. Nếu link là capability, cần giới hạn quyền, thời hạn, khả năng thu hồi và audit.
+Never rely solely on unguessable links to protect files. If links act as capabilities, cap permissions, lifetime, revocation, and auditing.
 
 ### 11.2. Ownership transfer
 
-Một quy trình chuyển owner có thể gồm:
+An ownership transfer workflow may include:
 
-1. Xác thực người yêu cầu.
-2. Kiểm tra người yêu cầu có quyền transfer.
-3. Kiểm tra owner mới là principal hợp lệ và có quyền nhận file.
-4. Kiểm tra tenant boundary, retention, legal hold và trạng thái file.
-5. Yêu cầu xác nhận hoặc phê duyệt bổ sung với dữ liệu nhạy cảm.
-6. Cập nhật owner và ACL trong một workflow nhất quán.
-7. Thu hồi quyền cũ không còn hợp lệ.
-8. Ghi audit trước/sau, người thực hiện và lý do.
-9. Thông báo các bên liên quan theo policy.
+1. Authenticate requester.
+2. Verify requester holds transfer permissions.
+3. Verify new owner is a valid principal eligible to receive the file.
+4. Check tenant boundaries, retention, legal hold, and file state.
+5. Require extra confirmation or approval for sensitive data.
+6. Update owner and ACLs in a consistent workflow.
+7. Revoke stale rights no longer valid.
+8. Audit before/after owners, actor, and reason.
+9. Notify relevant parties per policy.
 
-Nếu database update thành công nhưng storage ACL chưa cập nhật, file có thể có trạng thái quyền không nhất quán. Cần transaction, workflow có trạng thái pending hoặc cơ chế reconcile để tránh cửa sổ truy cập sai.
+If the database updates yet storage ACLs remain stale, the file enters an inconsistent permission state. Use transactions, pending-state workflows, or reconciliation to avoid incorrect access windows.
 
-### 11.3. Không cho owner tự nâng quyền vô hạn
+### 11.3. Prevent owners from infinitely escalating rights
 
-Owner có thể được phép chia sẻ hoặc mời collaborator, nhưng cần xác định có được cấp quyền cao hơn quyền của chính mình hay không. Quyền delegation không nên vượt quyền gốc và không được bỏ qua tenant policy hoặc classification.
+Owners may share or invite collaborators, yet policy must dictate whether they can grant privileges exceeding their own. Delegation must never exceed base permissions or bypass tenant policies and data classification.
 
-## 12. Versioning, backup và bản sao
+## 12. Versioning, backups, and copies
 
-Một file có thể tồn tại ở nhiều version, bản preview, thumbnail, export, backup hoặc bản sao được gửi sang hệ thống khác. Ownership và ACL cần áp dụng nhất quán cho các bản sao này.
+A file can exist across versions, previews, thumbnails, exports, backups, or copies sent to external systems. Ownership and ACLs must apply consistently across all copies.
 
-Cần xác định:
+Determine:
 
-- Version kế thừa owner và ACL hay có policy riêng.
-- Ai được khôi phục version cũ.
-- Thumbnail/preview có chứa dữ liệu nhạy cảm không.
-- Export job tạo file mới thuộc owner nào.
-- Backup có giữ metadata owner, ACL và retention không.
-- Restore có khôi phục quyền cũ đã bị thu hồi không.
-- Bản sao sang bucket hoặc tenant khác có cần approval không.
-- Khi xóa file, các bản dẫn xuất và index được xử lý thế nào.
+- Do versions inherit owner and ACLs or follow separate policies?
+- Who is allowed to restore older versions?
+- Do thumbnails/previews contain sensitive data?
+- Who owns new files created by export jobs?
+- Do backups retain owner metadata, ACLs, and retention?
+- Could restores revive previously revoked permissions?
+- Do copies into other buckets or tenants require approval?
+- When a file is deleted, how are derivatives and indexes handled?
 
-Backup thường cần quyền truy cập rất hạn chế và audit riêng. Không cho ứng dụng người dùng truy cập trực tiếp kho backup. Khi restore, phải reconcile ownership và ACL với chính sách hiện hành; không mặc định khôi phục quyền cũ là đúng.
+Backups typically require tightly restricted access and separate auditing. Never allow user applications direct access to backup stores. On restore, reconcile ownership and ACLs against current policy; never blindly assume historical permissions remain valid.
 
-## 13. File metadata và dữ liệu nhúng
+## 13. File metadata and embedded data
 
-Metadata của file có thể chứa thông tin người tạo, tổ chức, đường dẫn, thiết bị, phần mềm, thời điểm hoặc dữ liệu cá nhân. Metadata do client gửi không được dùng làm nguồn ownership có thẩm quyền.
+File metadata can reveal creators, organizations, paths, devices, software, timestamps, or personal data. Client-supplied metadata must never serve as an authoritative ownership source.
 
-Ví dụ:
+Examples:
 
-- EXIF trong ảnh.
-- Author/Company trong tài liệu văn phòng.
-- Owner/Creator field trong PDF.
-- Extended attributes trên filesystem.
-- Object metadata và custom tags trong cloud storage.
-- Filename, path và archive entry names.
+- EXIF in images.
+- Author/Company in office documents.
+- Owner/Creator fields in PDFs.
+- Extended attributes on filesystems.
+- Object metadata and custom tags in cloud storage.
+- Filenames, paths, and archive entry names.
 
-Ứng dụng nên tách metadata do client cung cấp khỏi metadata do server xác lập. Có thể lưu uploader, owner, tenant, storage key, hash và classification trong database có thẩm quyền. Nếu metadata được giữ để phục vụ nghiệp vụ, kiểm tra và encode khi hiển thị hoặc dùng trong truy vấn.
+Applications must separate client-supplied metadata from server-established metadata. Store uploader, owner, tenant, storage key, hash, and classification in an authoritative database. When metadata is retained for business use, validate and encode it upon display or querying.
 
-Trước khi chia sẻ file ra ngoài tổ chức, cân nhắc loại bỏ metadata không cần thiết như author name, local path hoặc GPS location theo chính sách dữ liệu.
+Before sharing files externally, consider stripping unneeded metadata such as author names, local paths, or GPS coordinates per data policy.
 
-## 14. File deletion và quyền xóa
+## 14. File deletion and delete permissions
 
-Xóa file là hành động nhạy cảm. Cần phân biệt xóa khỏi giao diện, soft delete, xóa object chính, xóa version và xóa vật lý theo lifecycle storage.
+Deleting a file is a sensitive action. Distinguish UI removal, soft delete, primary object deletion, version deletion, and physical purge per storage lifecycle.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ principal có quyền xóa mới thực hiện được.
-- Kiểm tra ownership/ACL trên file và container cha.
-- Kiểm tra retention, legal hold và quy định lưu trữ.
-- Thu hồi share link và signed URL khi có thể.
-- Xóa hoặc đánh dấu bản dẫn xuất, thumbnail, cache và search index theo policy.
-- Ghi audit event và lý do xóa.
-- Xử lý retry idempotent để không xóa nhầm object khác.
-- Có quy trình restore nếu dùng soft delete/versioning.
-- Xác định thời gian purge vật lý và trách nhiệm của backup.
+- Only principals holding delete rights may execute it.
+- Verify ownership/ACLs on the file and parent container.
+- Check retention, legal hold, and archival obligations.
+- Revoke share links and signed URLs where possible.
+- Delete or mark derivatives, thumbnails, caches, and search indexes per policy.
+- Record audit events and deletion reasons.
+- Make retries idempotent so unrelated objects are never mistakenly deleted.
+- Provide restore workflows if using soft deletes/versioning.
+- Define physical purge timelines and backup responsibilities.
 
-Không dựa vào tên file hoặc path do client gửi để xóa object. Dùng internal file ID, tải record từ server, kiểm tra quyền và lấy storage key từ metadata tin cậy.
+Never delete objects based on client-sent filenames or paths. Use internal file IDs, load authoritative server records, verify permissions, and fetch storage keys from trusted metadata.
 
-## 15. Quy trình xử lý file tạm và worker
+## 15. Temporary file handling and workers
 
-File tạm thường xuất hiện trong upload, antivirus scan, OCR, thumbnail generation, export và chuyển đổi định dạng. Chúng dễ bị bỏ quên hoặc có quyền rộng vì được tạo tự động.
+Temporary files frequently appear during uploads, antivirus scanning, OCR, thumbnailing, exports, and format conversions. They are easily overlooked or created with broad permissions because creation is automated.
 
-Cần:
+Ensure:
 
-- Tạo thư mục tạm riêng cho mỗi job hoặc worker.
-- Dùng tên ngẫu nhiên và exclusive create.
-- Áp dụng quyền tối thiểu ngay khi tạo.
-- Không dùng chung file path có thể đoán giữa các job.
-- Không để dữ liệu tenant này xuất hiện trong workspace tenant khác.
-- Dọn file khi job hoàn tất hoặc thất bại.
-- Đặt quota, thời hạn và giới hạn dung lượng.
-- Không thực thi file upload hoặc file chuyển đổi.
-- Bảo vệ output của converter như dữ liệu không tin cậy.
-- Ghi job ID và file reference thay vì đường dẫn hoặc nội dung nhạy cảm vào log.
+- Create dedicated temporary directories per job or worker.
+- Use random names and exclusive creation.
+- Apply least-privilege permissions immediately upon creation.
+- Avoid sharing predictable file paths across jobs.
+- Prevent Tenant A's data from entering Tenant B's workspace.
+- Clean up files on job completion or failure.
+- Enforce quotas, lifetimes, and size limits.
+- Never execute uploaded or converted files.
+- Treat converter outputs as untrusted data.
+- Log job IDs and file references rather than sensitive paths or contents.
 
-Worker nên dùng service identity riêng và chỉ truy cập file được giao. Nếu worker có thể đọc toàn bộ bucket hoặc volume, lỗi trong một job có thể làm lộ dữ liệu của nhiều tenant.
+Workers should use dedicated service identities and access only assigned files. If a worker can read an entire bucket or volume, a bug in one job can expose multiple tenants' data.
 
-## 16. Ownership drift và đồng bộ metadata
+## 16. Ownership drift and metadata synchronization
 
-Ownership drift xảy ra khi metadata ứng dụng, filesystem owner, storage ACL và policy cloud không còn khớp. Nguyên nhân có thể là deploy, copy, restore, migration, transfer hoặc thay đổi group membership.
+Ownership drift occurs when application metadata, filesystem owners, storage ACLs, and cloud policies diverge. Causes include deployments, copies, restores, migrations, transfers, or group membership changes.
 
-Ví dụ:
+Examples:
 
-- Database ghi owner là user A nhưng object ACL cho phép public read.
-- File được chuyển sang volume mới nhưng UID/GID mapping thay đổi.
-- Người dùng bị xóa khỏi tenant nhưng share ACL vẫn còn.
-- Ownership transfer cập nhật database nhưng chưa cập nhật storage policy.
-- Backup restore đưa ACL cũ trở lại.
-- Object được copy sang bucket khác nhưng giữ metadata hoặc ACL không phù hợp.
+- Database lists owner as User A, yet object ACL permits public read.
+- Files migrated to a new volume with altered UID/GID mappings.
+- User removed from a tenant while share ACLs remain intact.
+- Ownership transfer updates the database without updating storage policies.
+- Backup restore reintroduces legacy ACLs.
+- Object copied to another bucket carrying inappropriate metadata or ACLs.
 
-Cần duy trì quy trình reconciliation định kỳ:
+Maintain periodic reconciliation workflows:
 
-1. Lấy file record và owner/tenant từ nguồn metadata có thẩm quyền.
-2. Đọc storage location, owner, ACL hoặc bucket policy thực tế.
-3. So sánh với policy mong muốn.
-4. Phát hiện public access, quyền dư thừa, object orphan và owner mismatch.
-5. Xác định thay đổi hợp lệ qua audit/change record.
-6. Sửa drift theo workflow có phê duyệt và ghi nhận kết quả.
-7. Kiểm tra lại sau migration, restore và transfer.
+1. Fetch file records and owner/tenant from authoritative metadata.
+2. Read actual storage locations, owners, ACLs, or bucket policies.
+3. Compare against desired policy.
+4. Flag public exposure, excess rights, orphaned objects, and owner mismatches.
+5. Verify legitimate changes via audit/change records.
+6. Remediate drift via approved workflows and log outcomes.
+7. Re-verify after migrations, restores, and transfers.
 
-Không tự động sửa mọi sai khác nếu chưa hiểu tác động. Một ACL có thể được cấp tạm cho workflow hợp lệ; cần đối chiếu policy, trạng thái job và owner trước khi thu hồi.
+Do not blindly auto-revert every discrepancy without understanding impact. An ACL might be temporarily granted for a valid workflow; verify policy, job state, and owner before revoking.
 
-## 17. Logging và audit ownership
+## 17. Logging and auditing ownership
 
-Audit cần cho biết ai đã làm gì với file, khi nào, theo quyền nào và kết quả ra sao. Không ghi nội dung file hoặc secret vào log chỉ để tăng khả năng điều tra.
+Audits must show who did what to a file, when, under what permissions, and the outcome. Never log file contents or secrets merely to increase investigative detail.
 
-Các sự kiện nên ghi:
+Events to log:
 
 - File created/uploaded.
-- Owner hoặc tenant assigned.
+- Owner or tenant assigned.
 - File viewed/downloaded.
 - File updated/replaced/renamed/moved.
-- Share created/changed/revoked.
+- Share created/modified/revoked.
 - Ownership transferred.
-- ACL hoặc storage policy changed.
+- ACL or storage policy changed.
 - File deleted/restored/purged.
 - Access denied.
-- Signed URL issued hoặc revoked khi có thể.
-- Ownership reconciliation mismatch.
+- Signed URL issued or revoked where observable.
+- Ownership reconciliation mismatches.
 
-Trường audit tham chiếu:
+Reference audit fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Event ID | Định danh sự kiện |
-| Actor principal | Người hoặc service thực hiện |
-| Effective identity | Danh tính thay mặt nếu có delegation |
+| Event ID | Event identifier |
+| Actor principal | Performing user or service |
+| Effective identity | Delegated identity if acting on behalf of another |
 | File ID | Internal resource identifier |
-| Tenant/workspace | Phạm vi nghiệp vụ |
-| Action | Hành động |
-| Authorization result | Allow/deny và policy reference |
-| Previous/new owner | Thông tin transfer đã kiểm soát |
-| Storage reference | Bucket/object hoặc volume reference an toàn |
-| Timestamp | Thời điểm |
-| Correlation/job ID | Liên kết luồng xử lý |
-| Reason/change ticket | Lý do hoặc phê duyệt |
+| Tenant/workspace | Business scope |
+| Action | Operation performed |
+| Authorization result | Allow/deny and policy reference |
+| Previous/new owner | Controlled transfer details |
+| Storage reference | Safe bucket/object or volume reference |
+| Timestamp | Time of event |
+| Correlation/job ID | Links related processing steps |
+| Reason/change ticket | Justification or approval |
 
-Không ghi signed URL đầy đủ, session token, cloud credential, nội dung tài liệu hoặc dữ liệu cá nhân dư thừa. Bảo vệ audit log khỏi sửa/xóa bởi cùng principal có quyền quản lý file.
+Never log full signed URLs, session tokens, cloud credentials, document contents, or excess personal data. Protect audit logs from alteration/deletion by the same principals managing files.
 
-## 18. Kiểm thử file ownership trong phạm vi được duyệt
+## 18. Testing file ownership within approved scope
 
-Kiểm thử sử dụng tài khoản, tenant, file và storage namespace thử nghiệm. Không thay đổi quyền hoặc xóa file thật ngoài phạm vi được phê duyệt.
+Test using test accounts, tenants, files, and storage namespaces. Never alter permissions or delete real files outside approved scope.
 
 ### 18.1. Application authorization
 
-- User A tạo file và tải xuống thành công.
-- User B thay file ID trong request và phải bị từ chối nếu không có share.
-- User B sửa owner_id hoặc tenant_id trong payload và không được nhận thêm quyền.
-- User đã bị xóa khỏi tenant không thể truy cập file riêng tư theo policy.
-- Viewer không thể sửa, chia sẻ hoặc chuyển ownership.
-- Collaborator không thể cấp quyền vượt quyền được delegation.
-- API preview, thumbnail, export và version history đều kiểm tra quyền.
+- User A creates and successfully downloads a file.
+- User B swaps file IDs in requests and is denied unless explicitly shared.
+- User B modifies `owner_id` or `tenant_id` in payloads and gains zero extra rights.
+- Users removed from a tenant lose access to private files per policy.
+- Viewers cannot edit, share, or transfer ownership.
+- Collaborators cannot grant rights exceeding delegated permissions.
+- Preview, thumbnail, export, and version history APIs all check permissions.
 
 ### 18.2. Filesystem permissions
 
-- Xác minh service account chỉ ghi được vùng staging/work cần thiết.
-- Xác minh file upload không có quyền execute không cần thiết.
-- Kiểm tra directory cha, ACL và umask.
-- Xác minh process không chạy với quyền root/Administrator nếu không cần.
-- Kiểm tra container volume UID/GID mapping và mount options.
-- Kiểm tra worker không đọc được namespace ngoài phạm vi.
+- Confirm service accounts write only to required staging/work zones.
+- Confirm uploaded files lack unnecessary execute bits.
+- Inspect parent directories, ACLs, and `umask`.
+- Confirm processes do not run as `root`/Administrator unnecessarily.
+- Verify container volume UID/GID mappings and mount options.
+- Confirm workers cannot read out-of-scope namespaces.
 
-### 18.3. Path, symlink và race condition
+### 18.3. Paths, symlinks, and race conditions
 
-- Thử relative path và separator khác nhau trong dữ liệu thử nghiệm.
-- Xác minh đường dẫn sau resolve nằm trong root được phép.
-- Kiểm tra symlink không dẫn tới file ngoài vùng.
-- Kiểm tra thao tác mở file không có khoảng trống TOCTOU có thể bị khai thác.
-- Kiểm tra archive extraction không tạo file ngoài thư mục đích.
-- Kiểm tra file tạm được tạo độc lập và không ghi đè file của job khác.
+- Test relative paths and varying separators in test payloads.
+- Confirm resolved paths stay within permitted roots.
+- Verify symlinks do not reach files outside scope.
+- Verify file open operations avoid exploitable TOCTOU gaps.
+- Verify archive extraction creates no files outside destination directories.
+- Verify temporary files are isolated and cannot overwrite other jobs' files.
 
-### 18.4. Object storage và signed URL
+### 18.4. Object storage and signed URLs
 
-- Xác minh bucket/object không public ngoài policy.
-- Kiểm tra workload chỉ truy cập prefix cần thiết.
-- Signed URL hết hạn hoặc sai method/object phải bị từ chối.
-- User không có quyền không thể yêu cầu server cấp signed URL.
-- Kiểm tra object ACL không mâu thuẫn với file record.
-- Xác minh log không chứa signed URL hoặc credential.
+- Confirm buckets/objects are not public against policy.
+- Confirm workloads access only required prefixes.
+- Expired signed URLs or wrong methods/objects must be rejected.
+- Unauthorized users cannot request signed URLs from the server.
+- Confirm object ACLs do not conflict with file records.
+- Confirm logs contain no signed URLs or credentials.
 
-### 18.5. Transfer, deletion và lifecycle
+### 18.5. Transfers, deletion, and lifecycle
 
-- Chuyển owner bằng principal được phép và kiểm tra ACL mới.
-- Xác minh owner cũ mất quyền khi policy yêu cầu.
-- Kiểm tra transfer bị từ chối khi tenant boundary hoặc legal hold không phù hợp.
-- Xóa file và xác minh share, preview, cache và index được xử lý.
-- Restore file và kiểm tra quyền được reconcile theo policy hiện hành.
-- Kiểm tra orphan object và metadata mismatch được phát hiện.
+- Transfer ownership using an authorized principal and inspect updated ACLs.
+- Verify former owner loses access when policy dictates.
+- Verify transfers fail when tenant boundaries or legal holds forbid them.
+- Delete a file and verify shares, previews, caches, and indexes are handled.
+- Restore a file and verify permissions reconcile to current policy.
+- Verify orphaned objects and metadata mismatches are detected.
 
-### 18.6. Điều kiện dừng
+### 18.6. Stop conditions
 
-Dừng kiểm thử nếu phát hiện file thật của tenant khác, thay đổi ACL ngoài scope, signed URL production, dữ liệu không được phép hoặc hành vi xóa/mất dữ liệu không dự kiến. Ghi file ID thử nghiệm, principal, thời điểm, storage namespace và kết quả; không đưa nội dung file hoặc credential vào báo cáo. Báo đầu mối theo Rules of Engagement.
+Halt testing immediately upon encountering real files of another tenant, out-of-scope ACL edits, production signed URLs, unauthorized data, or unexpected file deletion/loss. Record test file ID, principal, timestamp, storage namespace, and outcome; never include file contents or credentials in reports. Notify the point of contact per Rules of Engagement.
 
-## 19. Ví dụ: cổng quản lý tài liệu đa tenant
+## 19. Example: multi-tenant document portal
 
-Một cổng tài liệu phục vụ nhiều doanh nghiệp. Nhân viên upload hợp đồng vào workspace của tenant; Legal team được quyền đọc, một số người được quyền sửa, và người quản trị tenant có thể chuyển ownership khi nhân viên rời tổ chức.
+A document portal serves multiple enterprises. Employees upload contracts into their tenant workspace; the Legal team holds read rights, selected users hold edit rights, and tenant admins can transfer ownership when staff depart.
 
-Thiết kế tham chiếu:
+Reference design:
 
-| Thành phần | Ownership/authority | Kiểm soát |
+| Component | Ownership/Authority | Controls |
 |---|---|---|
-| File record | Tenant và owner user trong database | Server gán từ identity/context đã xác minh |
-| Physical object | Workload identity hoặc service account | Không dùng client owner ID để tạo ACL |
-| Bucket/prefix | Cloud account và storage policy | Private by default, workload least privilege |
-| Upload staging | Upload service identity | Isolated prefix, quarantine và scan |
-| Workspace ACL | Owner, editor, viewer, custodian | Policy theo file và tenant |
-| Signed URL | Capability tạm thời | Cấp sau authorization, TTL ngắn và object cụ thể |
-| Version | Cùng file ID hoặc version record | Kế thừa/đánh giá ACL theo policy |
-| Audit | Security logging service | Append-only hoặc bảo vệ khỏi sửa đổi |
-| Backup | Backup service identity | Quyền riêng, retention và restore review |
+| File record | Tenant and owner user in database | Server-assigned from verified identity/context |
+| Physical object | Workload identity or service account | Never use client owner ID to construct ACLs |
+| Bucket/prefix | Cloud account and storage policy | Private by default, workload least privilege |
+| Upload staging | Upload service identity | Isolated prefix, quarantine, and scan |
+| Workspace ACL | Owner, editor, viewer, custodian | Per-file and per-tenant policies |
+| Signed URL | Temporary capability | Issued post-authorization, short TTL, single object |
+| Versions | Same file ID or version records | Inherit/evaluate ACL per policy |
+| Audit | Security logging service | Append-only or tamper-protected |
+| Backup | Backup service identity | Dedicated rights, retention, and restore review |
 
-Khi nhân viên rời tenant:
+When an employee leaves the tenant:
 
-1. Identity provider vô hiệu hóa tài khoản hoặc thu hồi membership.
-2. Authorization service cập nhật quyền hiện hành.
-3. Quy trình offboarding xác định file do nhân viên sở hữu và phân loại theo policy.
-4. File cần tiếp tục sử dụng được chuyển cho custodian hoặc manager có thẩm quyền.
-5. Share và signed URL cũ được thu hồi hoặc hết hiệu lực theo policy.
-6. Database ownership và storage policy được cập nhật nhất quán.
-7. Audit ghi actor, owner cũ, owner mới, lý do và approval reference.
-8. Reconciliation xác minh không còn quyền truy cập cũ hoặc object public ngoài ý muốn.
+1. Identity provider disables the account or revokes membership.
+2. Authorization service updates effective permissions.
+3. Offboarding workflow identifies employee-owned files and classifies per policy.
+4. Files needing continued use transfer to an authorized custodian or manager.
+5. Old shares and signed URLs are revoked or expire per policy.
+6. Database ownership and storage policies update consistently.
+7. Audit logs record actor, former owner, new owner, reason, and approval reference.
+8. Reconciliation confirms no legacy access or unintended public objects remain.
 
-Không chuyển ownership tự động cho một người bất kỳ chỉ vì họ là manager. Cần quy tắc xác định người nhận, approval và xử lý ngoại lệ như legal hold.
+Never transfer ownership automatically to an arbitrary person simply because they are a manager. Require explicit rules identifying recipients, approvals, and handling exceptions like legal holds.
 
-## 20. Mẫu hồ sơ kiểm soát file ownership
+## 20. File ownership control profile template
 
-YAML sau minh họa một file record và policy liên quan. Tên field cần được điều chỉnh theo schema thực tế.
+The YAML below illustrates a file record and related policy. Field names should be adapted to actual schemas.
 
 ~~~yaml
 file_resource:
@@ -704,78 +704,78 @@ file_resource:
     test_suite: file-ownership-security
 ~~~
 
-Các giá trị policy_defined là điểm cần xác định theo phân loại tài liệu, yêu cầu lưu trữ, legal hold và mô hình cộng tác. Ví dụ không thay thế cho việc kiểm tra ACL, IAM policy và semantics của storage provider.
+`policy_defined` values must be specified according to document classification, retention rules, legal hold, and collaboration models. This example does not replace inspecting actual ACLs, IAM policies, and storage provider semantics.
 
-## 21. Chỉ số giám sát
+## 21. Monitoring metrics
 
-Có thể theo dõi các chỉ số sau để phát hiện ownership drift và truy cập bất thường:
+Track the following metrics to detect ownership drift and anomalous access:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to Observe |
 |---|---|
-| File ownership coverage | Tỷ lệ file record có owner và tenant hợp lệ |
-| Owner/storage mismatch | Số file record không khớp storage ACL hoặc owner metadata |
-| Cross-tenant access denials | Số request bị từ chối do tenant boundary |
-| Public object findings | Object public hoặc bucket policy ngoài baseline |
-| Excessive filesystem permissions | File/directory có quyền rộng hơn policy |
-| Orphan object count | Object không có file record hoặc owner hợp lệ |
-| Ownership transfer events | Số lần transfer và tỷ lệ có approval/audit |
-| Share link exposure | Signed URL hoặc share capability bị phát hiện trong log |
-| Stale collaborator access | Share còn hiệu lực sau khi membership bị thu hồi |
-| Upload quarantine failures | File được công bố trước khi scan/validation hoàn tất |
-| Delete/restore reconciliation | Sai lệch sau xóa, restore hoặc backup recovery |
-| Service account privilege drift | Quyền filesystem/IAM tăng ngoài nhu cầu |
+| File ownership coverage | Percentage of file records with valid owner and tenant |
+| Owner/storage mismatch | File records mismatching storage ACLs or owner metadata |
+| Cross-tenant access denials | Requests rejected due to tenant boundary enforcement |
+| Public object findings | Public objects or bucket policies outside baseline |
+| Excessive filesystem permissions | Files/directories holding rights broader than policy |
+| Orphan object count | Objects lacking valid file records or owners |
+| Ownership transfer events | Transfer counts and percentage carrying approval/auditing |
+| Share link exposure | Signed URLs or share capabilities spotted in logs |
+| Stale collaborator access | Shares remaining valid after membership revocation |
+| Upload quarantine failures | Files published before scan/validation completion |
+| Delete/restore reconciliation | Discrepancies following deletions, restores, or backup recovery |
+| Service account privilege drift | Filesystem/IAM privileges expanding beyond needs |
 
-Xây dựng baseline theo tenant, ứng dụng, loại file và workload. Một đợt migration có thể tạo nhiều mismatch tạm thời; đối chiếu change record và trạng thái reconcile trước khi cảnh báo mức sự cố.
+Build baselines per tenant, application, file type, and workload. Migrations can cause temporary mismatches; verify change records and reconciliation status before escalating to incident severity.
 
-## 22. Sai lầm thường gặp
+## 22. Common mistakes
 
-**Đồng nhất filesystem owner với owner nghiệp vụ.** Process sở hữu file vật lý không có nghĩa user đó là chủ tài liệu. Quản lý hai lớp riêng và kiểm tra cả hai.
+**Equating filesystem owner with business owner.** A process owning the physical file does not mean a user owns the document. Manage both layers separately and enforce both.
 
-**Tin owner_id do client gửi.** Người dùng có thể giả mạo owner hoặc tenant. Lấy ownership từ database và identity context phía server.
+**Trusting client-sent `owner_id`.** Users can spoof owners or tenants. Derive ownership from server-side databases and identity contexts.
 
-**Cho rằng UUID ngăn IDOR.** ID khó đoán không thay thế authorization. Kiểm tra quyền trên từng object và action.
+**Assuming UUIDs prevent IDOR.** Unguessable IDs do not replace authorization. Verify permissions on every object and action.
 
-**Chỉ kiểm tra quyền file mà bỏ qua directory cha.** Người có quyền ghi directory có thể xóa hoặc thay entry dù file mode hạn chế. Rà soát toàn bộ directory chain và ACL.
+**Checking only file permissions while ignoring parent directories.** Users with directory write rights can delete or swap entries despite restrictive file modes. Audit the full directory chain and ACLs.
 
-**Chạy ứng dụng bằng root hoặc Administrator.** Một lỗi trong ứng dụng có thể tác động toàn host. Dùng service account và quyền tối thiểu.
+**Running apps as `root` or Administrator.** An application flaw can compromise the entire host. Use service accounts and least privilege.
 
-**Lưu file upload trong web root.** File có thể bị truy cập trực tiếp hoặc thực thi ngoài policy. Dùng private storage và download handler có authorization.
+**Storing uploaded files in web roots.** Files may be fetched directly or executed outside policy. Use private storage and authorized download handlers.
 
-**Dùng filename làm storage path.** Tên file có thể chứa separator, trùng hoặc ký tự đặc biệt. Dùng internal ID/storage key do server tạo.
+**Using filenames as storage paths.** Filenames can hold separators, collisions, or special characters. Use server-generated internal IDs/storage keys.
 
-**Kiểm tra path bằng string prefix.** Symlink, separator và canonicalization có thể làm kiểm tra sai. Resolve path và dùng API filesystem an toàn.
+**Validating paths with string prefixes.** Symlinks, separators, and canonicalization can bypass prefix checks. Resolve paths and use safe filesystem APIs.
 
-**Không kiểm soát symlink hoặc TOCTOU.** Path có thể đổi sau bước kiểm tra. Hạn chế quyền directory và dùng thao tác nguyên tử/file descriptor.
+**Neglecting symlinks or TOCTOU.** Paths can swap after validation. Restrict directory permissions and use atomic/file-descriptor operations.
 
-**Cho signed URL tồn tại quá lâu.** URL là capability có thể bị chia sẻ. Giới hạn thời hạn, method, object và không log URL.
+**Issuing overly long-lived signed URLs.** URLs are shareable capabilities. Cap lifetime, method, and object, and never log URLs.
 
-**Chỉ cập nhật owner trong database.** Storage ACL có thể vẫn cấp quyền cũ. Dùng workflow nhất quán và reconciliation.
+**Updating owners only in the database.** Storage ACLs may retain legacy grants. Use consistent workflows and reconciliation.
 
-**Quên bản sao, preview và backup.** File có thể còn trong cache hoặc version cũ. Quản lý toàn bộ bản dẫn xuất và lifecycle.
+**Forgetting copies, previews, and backups.** Files persist in caches or older versions. Govern all derivatives and lifecycles.
 
-**Không thu hồi collaborator sau khi rời tenant.** Membership thay đổi nhưng share record còn hiệu lực. Reconcile quyền theo identity lifecycle.
+**Failing to revoke collaborators upon tenant departure.** Memberships change while share records linger. Reconcile permissions with identity lifecycles.
 
-**Redrive file hoặc job mà không kiểm tra owner.** Dữ liệu cũ có thể được xử lý dưới tenant hoặc principal mới. Xác minh provenance và authorization lại.
+**Redriving files or jobs without re-checking owners.** Historical data might run under new tenants or principals. Re-verify provenance and authorization.
 
-## 23. Quy trình rà soát file ownership
+## 23. File ownership review workflow
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review can proceed in the following order:
 
-1. Liệt kê file service, upload endpoint, download/preview API, volume, bucket, share và backup.
-2. Xác định owner nghiệp vụ, tenant, creator, custodian, process identity và storage owner cho từng loại file.
-3. Vẽ luồng tạo, staging, validation, lưu, chia sẻ, xử lý, transfer, backup và xóa.
-4. Kiểm tra database ownership có phải nguồn thẩm quyền và client có thể ghi đè owner/tenant hay không.
-5. Rà soát authorization trên mọi thao tác object, bao gồm preview, version, export và signed URL.
-6. Kiểm tra UID/GID, NTFS ACL, umask, directory permissions, container mapping và service account.
-7. Rà soát object storage IAM, bucket policy, public access, KMS key và prefix scope.
-8. Kiểm tra filename, storage key, path traversal, symlink, hardlink, archive extraction và TOCTOU.
-9. Xác minh ownership transfer, share revocation, retention, legal hold, deletion và restore.
-10. So sánh metadata ứng dụng với storage ACL để phát hiện ownership drift và orphan object.
-11. Kiểm thử bằng file, principal và tenant thử nghiệm trong scope được duyệt.
-12. Ghi phát hiện, bằng chứng, Owner, mức ưu tiên và thời hạn khắc phục; cập nhật attack surface inventory.
+1. List file services, upload endpoints, download/preview APIs, volumes, buckets, shares, and backups.
+2. Identify business owner, tenant, creator, custodian, process identity, and storage owner per file type.
+3. Diagram creation, staging, validation, storage, sharing, processing, transfer, backup, and deletion flows.
+4. Verify database ownership is authoritative and clients cannot overwrite owner/tenant.
+5. Audit authorization across all object operations, including previews, versions, exports, and signed URLs.
+6. Inspect UID/GID, NTFS ACLs, `umask`, directory permissions, container mappings, and service accounts.
+7. Audit object storage IAM, bucket policies, public access, KMS keys, and prefix scopes.
+8. Inspect filenames, storage keys, path traversal, symlinks, hard links, archive extraction, and TOCTOU.
+9. Verify ownership transfer, share revocation, retention, legal hold, deletion, and restore workflows.
+10. Compare application metadata against storage ACLs to detect ownership drift and orphaned objects.
+11. Test using fixture files, test principals, and test tenants within approved scope.
+12. Record findings, evidence, owner, priority, and remediation deadlines; update the attack surface inventory.
 
-Mỗi file/resource surface cần có internal ID, owner, tenant, storage location, filesystem/service identity, ACL, classification, lifecycle, share policy, retention và bằng chứng kiểm thử. Khi các trường này được duy trì và đối chiếu định kỳ, tổ chức có thể kiểm soát ai thực sự sở hữu, ai được phép truy cập và file còn tồn tại ở những nơi nào.
+Every file/resource surface requires an internal ID, owner, tenant, storage location, filesystem/service identity, ACL, classification, lifecycle, share policy, retention, and test evidence. When these fields are maintained and reconciled periodically, organizations retain control over who truly owns files, who can access them, and every place copies reside.
 
-## Kết luận
+## Conclusion
 
-File ownership có hai lớp cần được kiểm soát đồng thời: quyền sở hữu và ACL ở hệ điều hành hoặc object storage, cùng quan hệ owner/tenant và authorization trong ứng dụng. Một file chỉ an toàn khi process có quyền tối thiểu, resource được gắn với owner có thẩm quyền, mọi thao tác kiểm tra quyền theo object, và storage policy không mở rộng quyền ngoài dự kiến. Cần quản lý upload staging, path và link an toàn, signed URL có thời hạn, transfer có audit, bản sao và backup theo lifecycle, đồng thời phát hiện ownership drift giữa database và storage. Khi inventory bao phủ toàn bộ vòng đời file, tổ chức có thể giảm IDOR, truy cập chéo tenant, lộ dữ liệu và thay đổi tài nguyên trái phép.
+File ownership has two layers requiring simultaneous control: ownership and ACLs at the OS or object storage layer, paired with owner/tenant relationships and authorization inside the application. A file is secure only when processes hold least privilege, resources bind to authoritative owners, every operation verifies object-level permissions, and storage policies grant no unintended access. Manage upload staging, safe paths and links, short-lived signed URLs, audited transfers, lifecycle-governed copies and backups, and detect ownership drift between databases and storage. When inventories cover the full file lifecycle, organizations reduce IDOR, cross-tenant access, data leakage, and unauthorized resource modification.

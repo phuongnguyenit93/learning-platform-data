@@ -1,155 +1,155 @@
-# Inventory hệ thống cũ trước khi migration PAM
+# Legacy System Inventory Before PAM Migration
 
-## 1. Inventory phải trả lời điều gì?
+## 1. What Must an Inventory Answer?
 
-Trong migration Privileged Access Management (PAM), inventory là quá trình xác định, đối chiếu và lưu bằng chứng về **các đường truy cập đặc quyền đang tồn tại trong hệ thống cũ**. Kết quả không chỉ là danh sách máy chủ hoặc số tài khoản đã nằm trong vault. Nó phải cho biết ai hoặc workload nào có thể sử dụng quyền gì, trên tài nguyên nào, thông qua credential và đường kết nối nào, dưới sự kiểm soát của ai.
+In Privileged Access Management (PAM) migration, inventory is the process of identifying, reconciling, and preserving evidence about **privileged access paths that currently exist in the legacy system**. The outcome is not just a list of servers or the number of accounts already stored in a vault. It must show who or which workload can use which privileges, on which resources, through which credentials and connection paths, and under whose control.
 
-Một máy chủ đã được đưa vào PAM vẫn có thể còn tài khoản quản trị cục bộ dùng chung, SSH key ngoài vault hoặc một đường kết nối trực tiếp chưa bị kiểm soát. Ngược lại, một credential đã được vault quản lý chưa chắc có thể luân chuyển an toàn nếu ứng dụng phụ thuộc vẫn dùng bản sao cũ.
+A server already onboarded into PAM may still have shared local administrative accounts, SSH keys outside the vault, or an uncontrolled direct connection path. Conversely, a credential already managed by a vault may not be safe to rotate if dependent applications still use an old copy.
 
-Bài học này xây dựng inventory phục vụ quyết định migration: đối tượng nào có thể chuyển trước, đối tượng nào cần làm rõ phụ thuộc và đối tượng nào phải chặn cho đến khi có owner hoặc phương án phục hồi. Đây là bước thu thập và xác minh hiện trạng; việc đưa account vào vault, đổi mật khẩu hay thu hồi quyền là các thay đổi cần được triển khai ở giai đoạn sau.
+This lesson builds an inventory to support migration decisions: which objects can be migrated first, which objects require dependency clarification, and which objects must be blocked until an owner or recovery plan is in place. This is the step of collecting and verifying the current state; onboarding accounts into the vault, changing passwords, or revoking privileges are changes to be implemented in a later phase.
 
-### Mục tiêu đầu ra
+### Output Objectives
 
-Sau khi thực hiện inventory, nhóm migration cần trả lời được:
+After completing the inventory, the migration team needs to be able to answer:
 
-- Có những tài nguyên và tài khoản đặc quyền nào trong phạm vi đã thống nhất?
-- Ai là người chịu trách nhiệm nghiệp vụ, vận hành và phê duyệt từng đối tượng?
-- Những người, ứng dụng và tác vụ nào đang sử dụng credential đó?
-- Quyền hiệu lực và đường truy cập thực tế khác tài liệu hiện có ở đâu?
-- Hệ thống PAM cũ đang quản lý những thành phần, policy và cơ chế tích hợp nào?
-- Những điều chưa biết là gì, được giao cho ai và có ảnh hưởng thế nào đến migration?
+- What resources and privileged accounts exist within the agreed scope?
+- Who is responsible for the business purpose, operations, and approval of each object?
+- Which people, applications, and tasks are using that credential?
+- Where do effective permissions and actual access paths differ from existing documentation?
+- Which components, policies, and integration mechanisms is the legacy PAM system managing?
+- What are the unknowns, who are they assigned to, and how do they affect the migration?
 
-Inventory là một sản phẩm có phiên bản và ngày chốt dữ liệu. Hạ tầng tiếp tục thay đổi trong lúc migration diễn ra, nên danh sách không có cơ chế cập nhật sẽ nhanh chóng mất giá trị.
+The inventory is a versioned artifact with a data cutoff date. Because infrastructure continues to change while migration is underway, a list without an update mechanism will quickly lose its value.
 
-## 2. Đơn vị kiểm kê: quan hệ truy cập, không chỉ từng đối tượng
+## 2. Inventory Unit: Access Relationships, Not Just Individual Objects
 
-Có thể biểu diễn một đường truy cập đặc quyền như sau:
+A privileged access path can be represented as follows:
 
 ```text
-Người hoặc workload
+Person or workload
         |
-        | được phép dùng
+        | permitted to use
         v
-Account hoặc role ---- có quyền ----> Tài nguyên
+Account or role ---- has privileges on ----> Resource
         |
-        | xác thực bằng
+        | authenticates with
         v
-Credential ---- được lưu/phân phối bởi ----> Vault hoặc cơ chế cũ
+Credential ---- stored/distributed by ----> Vault or legacy mechanism
         ^
-        | được lấy và sử dụng bởi
+        | retrieved and used by
         |
-Consumer ---- kết nối qua ----> Gateway / bastion / proxy / đường trực tiếp
+Consumer ---- connects via ----> Gateway / bastion / proxy / direct path
 ```
 
-Một account có thể có nhiều credential; một credential có thể bị nhiều consumer dùng chung. Quan hệ giữa các đối tượng thường quan trọng hơn tổng số đối tượng.
+One account may have multiple credentials; one credential may be shared by multiple consumers. Relationships between objects are often more important than the total count of objects.
 
-Ví dụ, account `svc_backup_prod` có thể xuất hiện trên tám máy chủ. Nếu đây là tám account cục bộ khác nhau, mỗi account có vòng đời riêng. Nếu đây là một identity tập trung được cấp quyền trên tám máy chủ, identity chỉ có một bản ghi nhưng có ít nhất tám quan hệ quyền. Không phân biệt hai trường hợp sẽ làm sai kế hoạch rotation và đánh giá phạm vi ảnh hưởng.
+For example, the account `svc_backup_prod` may appear on eight servers. If these are eight distinct local accounts, each account has its own lifecycle. If this is one centralized identity granted privileges on eight servers, the identity has only one record but at least eight privilege relationships. Failing to distinguish the two cases will distort the rotation plan and blast-radius assessment.
 
-### Các nhóm đối tượng tối thiểu
+### Minimum Object Groups
 
-| Nhóm | Nội dung cần kiểm kê | Câu hỏi quyết định |
+| Group | Content to Inventory | Decision Question |
 |---|---|---|
-| Tài nguyên đích | Máy chủ, thiết bị mạng, cơ sở dữ liệu, nền tảng cloud, cluster, ứng dụng quản trị | Quyền đặc biệt được thực thi ở đâu? |
-| Identity và account | Admin cá nhân, account dùng chung, service account, role, workload identity, break-glass | Chủ thể nào được cấp hoặc sử dụng quyền? |
-| Quyền và policy | Nhóm quản trị, role binding, sudo, quyền database, policy kích hoạt quyền | Quyền hiệu lực đến từ những quan hệ nào? |
-| Credential | Password, SSH key, certificate, token, API key, cơ chế cấp credential động | Credential được phát hành, giữ và thay đổi ra sao? |
-| Consumer | Service, scheduled job, pipeline, agent, script, ứng dụng, người vận hành | Ai sẽ bị ảnh hưởng khi cách lấy credential thay đổi? |
-| Đường truy cập | Gateway, session proxy, bastion, VPN, kết nối trực tiếp, console ngoài băng | Có thể đi vòng đường PAM dự kiến hay không? |
-| Control plane PAM cũ | Vault, connector, tài khoản quản trị PAM, identity máy dịch vụ, chứng thư, tích hợp | Migration phụ thuộc vào thành phần quản trị nào? |
-| Bằng chứng và vận hành | Log, session record, ticket, runbook, lịch sử rotation, backup, giám sát | Có thể chứng minh hiện trạng và phục hồi khi lỗi bằng gì? |
+| Target resources | Servers, network devices, databases, cloud platforms, clusters, management applications | Where are special privileges enforced? |
+| Identities and accounts | Individual admins, shared accounts, service accounts, roles, workload identities, break-glass accounts | Which principal is granted or uses privileges? |
+| Privileges and policies | Administrative groups, role bindings, sudo, database privileges, privilege activation policies | Which relationships produce effective permissions? |
+| Credentials | Passwords, SSH keys, certificates, tokens, API keys, dynamic credential issuance mechanisms | How are credentials issued, held, and changed? |
+| Consumers | Services, scheduled jobs, pipelines, agents, scripts, applications, operators | Who will be impacted when the way credentials are retrieved changes? |
+| Access paths | Gateways, session proxies, bastions, VPNs, direct connections, out-of-band consoles | Can the planned PAM path be bypassed? |
+| Legacy PAM control plane | Vaults, connectors, PAM admin accounts, service machine identities, certificates, integrations | Which management components does the migration depend on? |
+| Evidence and operations | Logs, session records, tickets, runbooks, rotation history, backups, monitoring | What can prove the current state and enable recovery on failure? |
 
-Không phải mọi secret đều là credential đặc quyền. Cần ghi rõ tiêu chí xác định đặc quyền theo từng loại tài nguyên, chẳng hạn khả năng thay đổi cấu hình bảo mật, quản lý người dùng, truy cập dữ liệu nhạy cảm hoặc thực thi lệnh quản trị. Tiêu chí này giúp tránh vừa bỏ sót workload identity mạnh, vừa đưa mọi secret ứng dụng vào cùng một nhóm rủi ro.
+Not every secret is a privileged credential. Criteria for defining privilege must be clearly documented for each resource type, such as the ability to modify security configurations, manage users, access sensitive data, or execute administrative commands. These criteria help avoid both missing powerful workload identities and placing every application secret into the same risk group.
 
-## 3. Chốt phạm vi và nguyên tắc thu thập
+## 3. Locking Scope and Collection Principles
 
-### 3.1. Phạm vi cần được mô tả rõ
+### 3.1. Scope Must Be Clearly Described
 
-Trước khi thu thập, xác định:
+Before collecting data, define:
 
-1. Môi trường: production, staging, development, disaster recovery và phòng lab nếu có liên hệ tin cậy.
-2. Đơn vị: công ty, chi nhánh, tenant, subscription, account cloud hoặc vùng quản trị.
-3. Công nghệ: hệ điều hành, cơ sở dữ liệu, thiết bị mạng, cloud, container và nền tảng ứng dụng.
-4. Loại identity: người dùng nội bộ, nhà cung cấp, account khẩn cấp và identity phi con người.
-5. Hệ thống PAM hiện hữu: sản phẩm cũ, vault tự xây dựng, password manager hoặc quy trình thủ công.
-6. Khoảng thời gian quan sát và thời điểm chốt snapshot.
-7. Ngoại lệ được loại khỏi đợt này, lý do và người chịu trách nhiệm rủi ro còn lại.
+1. Environments: production, staging, development, disaster recovery, and lab environments if trust relationships exist.
+2. Organizational units: company, subsidiary, tenant, subscription, cloud account, or administrative boundary.
+3. Technologies: operating systems, databases, network devices, cloud, containers, and application platforms.
+4. Identity types: internal users, vendors, emergency accounts, and non-human identities.
+5. Existing PAM systems: legacy products, homegrown vaults, password managers, or manual processes.
+6. Observation window and snapshot cutoff timestamp.
+7. Exclusions omitted from this phase, the reason, and the owner accountable for the remaining risk.
 
-Một hệ thống bị loại khỏi wave migration hiện tại vẫn có thể nằm trong inventory. Ví dụ, thiết bị chưa được connector mới hỗ trợ cần được ghi nhận như một ngoại lệ có owner, không bị xóa khỏi danh sách để làm tỷ lệ hoàn thành đẹp hơn.
+A system excluded from the current migration wave can still remain in the inventory. For example, a device not yet supported by the new connector must be recorded as an exception with an owner, rather than deleted from the list to make the completion rate look better.
 
-### 3.2. Ghi metadata, không tạo kho secret thứ hai
+### 3.2. Record Metadata, Do Not Create a Second Secret Store
 
-Inventory thường chứa thông tin nhạy cảm về cấu trúc hạ tầng, tài khoản mạnh và đường truy cập. Quyền đọc inventory cần được giới hạn theo nhiệm vụ; các bản xuất và bản chia sẻ cũng phải được quản lý.
+An inventory often contains sensitive information about infrastructure topology, powerful accounts, and access paths. Read access to the inventory must be restricted on a need-to-know basis; exports and shared copies must also be controlled.
 
-Đối với credential, ghi loại, vị trí tham chiếu, trạng thái quản lý và bằng chứng xác minh. Không đưa vào inventory:
+For credentials, record the type, reference location, management state, and verification evidence. Do not include in the inventory:
 
-- Mật khẩu dạng rõ.
-- Private key hoặc khóa giải mã.
-- Token có thể sử dụng trực tiếp.
-- Bản ghi session hoặc log chứa credential chưa được xử lý.
-- Bản xuất vault chứa secret chỉ để đếm số lượng.
+- Plaintext passwords.
+- Private keys or decryption keys.
+- Directly usable tokens.
+- Session recordings or logs containing unredacted credentials.
+- Vault exports containing secrets merely to count records.
 
-Một trường như `credential_ref: legacy-vault://safe-ops/account-042` là tham chiếu minh họa đến bản ghi được bảo vệ, không phải giá trị credential. Nếu tham chiếu chứa thông tin hạ tầng nhạy cảm, chính nó cũng cần kiểm soát truy cập.
+A field such as `credential_ref: legacy-vault://safe-ops/account-042` is an illustrative reference to a protected record, not the credential value. If the reference itself contains sensitive infrastructure information, it also requires access control.
 
-Với SSH key hoặc certificate, fingerprint có thể hỗ trợ đối chiếu mà không thu thập private key. Tuy nhiên, fingerprint chỉ nhận diện vật liệu khóa; nó không tự chứng minh ai đang dùng khóa hoặc toàn bộ nơi khóa được tin cậy.
+For SSH keys or certificates, fingerprints can assist reconciliation without collecting private keys. However, a fingerprint only identifies key material; it does not by itself prove who is using the key or every place where the key is trusted.
 
-### 3.3. Thu thập hiện trạng không đồng nghĩa được phép thay đổi
+### 3.3. Collecting Current State Does Not Mean Permission to Modify
 
-Ưu tiên nguồn metadata và cơ chế đọc đã được phê duyệt. Nếu cần truy vấn trực tiếp hệ thống đích, xác định trước tài khoản đọc, phạm vi, tần suất và tác động.
+Prioritize approved metadata sources and read mechanisms. If direct queries against target systems are needed, define the read account, scope, frequency, and impact in advance.
 
-Trong bước inventory, không tự động thử đăng nhập hàng loạt, đoán mật khẩu, đổi credential, bật rotation hoặc quét toàn mạng. Các thao tác đó có thể gây lockout, ảnh hưởng tải hoặc tạo thay đổi ngoài mục tiêu kiểm kê.
+During the inventory step, do not automatically attempt bulk logins, password guessing, credential changes, rotation activation, or full network scans. Those operations can cause lockouts, affect load, or create changes outside the inventory objective.
 
-Một phép thử đăng nhập thành công cũng chỉ chứng minh một đường xác thực tại thời điểm thử. Nó không chứng minh account có đúng toàn bộ quyền cần thiết, không có đường truy cập khác hoặc mọi consumer sẽ chịu được rotation.
+A successful login test also only proves one authentication path at the time of testing. It does not prove that the account has all required privileges, that no other access paths exist, or that every consumer will tolerate rotation.
 
-## 4. Mô hình dữ liệu đủ dùng cho migration
+## 4. A Fit-for-Purpose Data Model for Migration
 
-Không nên dồn mọi thứ vào một hàng rất dài mang tên “server”. Có thể dùng nhiều bảng hoặc các tập dữ liệu có liên kết ổn định.
+Do not cram everything into a very wide row named "server." Multiple tables or datasets with stable links can be used instead.
 
-### 4.1. Bộ dữ liệu lõi
+### 4.1. Core Datasets
 
-| Tập dữ liệu | Khóa gợi ý | Một số trường quan trọng |
+| Dataset | Suggested Key | Important Fields |
 |---|---|---|
-| Asset | `asset_id` | Loại tài nguyên, môi trường, định danh nguồn, độ quan trọng, owner, trạng thái vận hành |
-| Identity | `identity_id` | Loại identity, miền hoặc tenant, định danh bất biến nếu có, owner, trạng thái vòng đời |
-| Entitlement | `entitlement_id` | Identity, asset hoặc phạm vi tài nguyên, quyền, nguồn cấp quyền, điều kiện sử dụng |
-| Credential | `credential_id` | Identity liên quan, loại credential, tham chiếu bảo mật, khả năng rotation, ngày xác minh |
-| Consumer | `consumer_id` | Ứng dụng hoặc job, owner, môi trường, lịch chạy, cách lấy credential, yêu cầu khởi động lại |
-| Dependency | `dependency_id` | Consumer, credential hoặc identity, mục đích, mức ảnh hưởng, bằng chứng |
-| Access path | `path_id` | Điểm vào, thành phần trung gian, đích, giao thức, kiểm soát phiên, đường đi vòng |
-| Finding | `finding_id` | Thiếu sót, mức ưu tiên, người xử lý, hạn xử lý, trạng thái, liên kết bằng chứng |
+| Asset | `asset_id` | Resource type, environment, source identifier, criticality, owner, operational state |
+| Identity | `identity_id` | Identity type, domain or tenant, immutable identifier if available, owner, lifecycle state |
+| Entitlement | `entitlement_id` | Identity, asset or resource scope, privilege, grant source, usage conditions |
+| Credential | `credential_id` | Associated identity, credential type, security reference, rotation capability, verification date |
+| Consumer | `consumer_id` | Application or job, owner, environment, run schedule, credential retrieval method, restart requirement |
+| Dependency | `dependency_id` | Consumer, credential or identity, purpose, impact level, evidence |
+| Access path | `path_id` | Entry point, intermediary component, target, protocol, session control, bypass path |
+| Finding | `finding_id` | Gap, priority, assignee, due date, status, evidence link |
 
-Dùng khóa nội bộ ổn định và lưu các định danh nguồn kèm theo. Tên hiển thị, hostname và địa chỉ IP đều có thể thay đổi hoặc trùng giữa các môi trường.
+Use stable internal keys and store source identifiers alongside them. Display names, hostnames, and IP addresses can all change or collide across environments.
 
-Không ghép hai account chỉ vì cùng tên `admin`. Các account `admin` trên hai thiết bị độc lập có thể có credential và owner khác nhau. Ngược lại, hai cách viết của cùng một identity tập trung có thể cần được hợp nhất sau khi đối chiếu định danh nguồn.
+Do not merge two accounts just because they share the name `admin`. `admin` accounts on two independent devices may have different credentials and owners. Conversely, two spellings of the same centralized identity may need to be merged after reconciling source identifiers.
 
-### 4.2. Trường nguồn gốc và độ tin cậy
+### 4.2. Provenance and Confidence Fields
 
-Mỗi kết luận quan trọng nên có:
+Every important conclusion should include:
 
-- `source_system`: nguồn cung cấp thông tin.
-- `observed_at`: thời điểm dữ liệu được quan sát.
-- `collected_at`: thời điểm thu thập bản xuất hoặc kết quả truy vấn.
-- `evidence_ref`: tham chiếu đến bằng chứng được lưu có kiểm soát.
-- `verification_state`: chưa xác minh, đã đối chiếu hoặc còn mâu thuẫn.
-- `verified_by` và `verified_at`: người và thời điểm xác nhận khi có.
-- `next_review_at`: thời điểm cần kiểm tra lại nếu dữ liệu có thể thay đổi.
+- `source_system`: the source providing the information.
+- `observed_at`: the timestamp when the data was observed.
+- `collected_at`: the timestamp when the export or query result was collected.
+- `evidence_ref`: reference to evidence stored under access control.
+- `verification_state`: unverified, reconciled, or conflicting.
+- `verified_by` and `verified_at`: verifier and verification timestamp when available.
+- `next_review_at`: timestamp when re-verification is needed if data may change.
 
-Phân biệt thời điểm quan sát với thời điểm lấy bản xuất. Một file nhận hôm nay có thể được tạo từ snapshot đã cũ nhiều tuần.
+Distinguish observation time from export retrieval time. A file received today may have been generated from a snapshot that is weeks old.
 
-Có thể áp dụng các mức độ tin cậy theo quy ước nội bộ, ví dụ:
+Confidence levels can be applied by internal convention, for example:
 
-| Mức | Ý nghĩa minh họa | Cách dùng |
+| Level | Illustrative Meaning | Usage |
 |---|---|---|
-| Chưa xác minh | Chỉ có khai báo hoặc tài liệu chưa đối chiếu | Dùng làm đầu mối điều tra |
-| Đã đối chiếu | Hai nguồn độc lập phù hợp, hoặc nguồn đích phù hợp với xác nhận owner | Dùng cho thiết kế migration trong phạm vi bằng chứng |
-| Còn mâu thuẫn | Nguồn dữ liệu khác nhau hoặc phát hiện quan hệ chưa giải thích được | Mở finding và chặn quyết định phụ thuộc vào thông tin đó |
+| Unverified | Only self-reported or unreconciled documentation | Use as an investigation lead |
+| Reconciled | Two independent sources agree, or target source matches owner confirmation | Use for migration design within the scope of evidence |
+| Conflicting | Data sources disagree or an unexplained relationship is found | Open a finding and block decisions dependent on that information |
 
-Đây là quy ước của dự án, không phải thang đo bảo đảm tuyệt đối. Hai báo cáo lấy từ cùng một nguồn gốc không trở thành hai bằng chứng độc lập chỉ vì được xuất bằng hai công cụ.
+This is a project convention, not an absolute assurance scale. Two reports pulled from the same underlying source do not become two independent pieces of evidence simply because they were exported by two different tools.
 
-### 4.3. Tách trạng thái hiện tại khỏi trạng thái mong muốn
+### 4.3. Separate Current State from Desired State
 
-Inventory phải phản ánh điều đang tồn tại. Các mục tiêu như “chỉ cho phép JIT” hoặc “mọi phiên phải qua gateway mới” nên được ghi ở trường thiết kế đích riêng.
+The inventory must reflect what currently exists. Targets such as "allow JIT only" or "all sessions must go through the new gateway" should be recorded in separate target-design fields.
 
-Ví dụ:
+For example:
 
 ```yaml
 current_state:
@@ -163,176 +163,176 @@ migration_state:
   blocker_ref: FIND-017
 ```
 
-Nếu ghi ngay `access_mode: JIT` vì đó là mục tiêu migration, nhóm vận hành có thể hiểu sai rằng quyền thường trực đã được gỡ bỏ.
+If `access_mode: JIT` is recorded prematurely because that is the migration goal, operations teams may mistakenly assume standing privileges have already been removed.
 
-## 5. Nguồn dữ liệu và cách đối chiếu
+## 5. Data Sources and Reconciliation Methods
 
-Không có một nguồn duy nhất luôn đầy đủ. Mỗi nguồn phản ánh một phần hiện trạng và có giới hạn riêng.
+No single source is ever complete. Each source reflects part of the current state and has its own limitations.
 
-| Nguồn | Thông tin hữu ích | Giới hạn cần kiểm tra |
+| Source | Useful Information | Limitations to Check |
 |---|---|---|
-| CMDB hoặc danh mục tài sản | Owner, môi trường, mức quan trọng, vòng đời | Có thể thiếu tài sản mới, tài sản ngoài quy trình hoặc owner đã đổi |
-| Directory và nhà cung cấp identity | Identity, nhóm, role, quan hệ thành viên | Thành viên nhóm chưa mô tả hết quyền trên hệ thống đích |
-| Cấu hình và metadata trên đích | Account cục bộ, quyền, chính sách xác thực, key được tin cậy | Cần quyền đọc phù hợp; snapshot không phản ánh thay đổi sau đó |
-| Vault hoặc PAM cũ | Account đã onboard, safe, policy, connector, rotation | Không phản ánh đầy đủ credential nằm ngoài phạm vi quản lý |
-| Log xác thực và log phiên | Đường truy cập, thời điểm sử dụng, identity nguồn | Thiếu log hoặc thời gian lưu ngắn có thể làm sai kết luận |
-| Scheduler, service manager, pipeline | Consumer, lịch chạy, cách nhận secret | Cấu hình có thể tham chiếu gián tiếp qua biến hoặc secret store khác |
-| Tài liệu và phỏng vấn owner | Quy trình, trường hợp khẩn cấp, phụ thuộc ngầm | Cần xác nhận bằng nguồn kỹ thuật hoặc ghi rõ chưa xác minh |
-| Ticket và lịch sử thay đổi | Mục đích cấp quyền, ngoại lệ, thay đổi credential | Ticket đã đóng chưa chắc hiện trạng trên đích đã thay đổi tương ứng |
+| CMDB or asset catalog | Owner, environment, criticality, lifecycle | May miss new assets, out-of-process assets, or changed owners |
+| Directory and identity provider | Identities, groups, roles, memberships | Group membership does not fully describe privileges on target systems |
+| Configuration and metadata on targets | Local accounts, privileges, authentication policies, trusted keys | Requires appropriate read access; snapshots do not reflect subsequent changes |
+| Legacy vault or PAM | Onboarded accounts, safes, policies, connectors, rotation | Does not fully reflect credentials outside management scope |
+| Authentication and session logs | Access paths, usage timestamps, source identities | Missing logs or short retention windows can skew conclusions |
+| Schedulers, service managers, pipelines | Consumers, schedules, secret retrieval methods | Configurations may reference variables or other secret stores indirectly |
+| Documentation and owner interviews | Procedures, emergency cases, hidden dependencies | Needs confirmation from technical sources or explicit unverified marking |
+| Tickets and change history | Privilege grant purpose, exceptions, credential changes | A closed ticket does not guarantee target state changed accordingly |
 
-### 5.1. Các phép đối chiếu có giá trị
+### 5.1. Valuable Reconciliations
 
-**CMDB với hệ thống đích:** Có tài nguyên hoạt động nhưng không có trong CMDB không? Có tài nguyên được ghi là đã hủy nhưng vẫn phát sinh truy cập không?
+**CMDB vs. target systems:** Are there active resources missing from the CMDB? Are there resources marked decommissioned that still show access activity?
 
-**Directory với quyền trên đích:** Account không còn trong nhóm quản trị trung tâm có còn quyền cục bộ, role trực tiếp hoặc SSH key được tin cậy không?
+**Directory vs. target privileges:** Does an account no longer in a central admin group still retain local privileges, direct roles, or trusted SSH keys?
 
-**PAM cũ với cấu hình đích:** Account được vault ghi nhận có thực sự tồn tại và có trạng thái phù hợp không? Có account đặc quyền trên đích chưa được PAM ghi nhận không?
+**Legacy PAM vs. target configuration:** Does an account recorded by the vault actually exist and have the expected state? Are there privileged accounts on the target not yet recorded in PAM?
 
-**Credential với consumer:** Mỗi credential có các consumer đã biết nào? Có job theo tháng hoặc theo quý mà cửa sổ quan sát chưa bao phủ không?
+**Credentials vs. consumers:** Which known consumers exist for each credential? Are there monthly or quarterly jobs not covered by the observation window?
 
-**Đường truy cập dự kiến với log:** Có phiên trực tiếp từ mạng quản trị, console ngoài băng hoặc tài khoản của nhà cung cấp không đi qua cơ chế ghi phiên không?
+**Intended access paths vs. logs:** Are there direct sessions from the management network, out-of-band consoles, or vendor accounts bypassing session recording?
 
-### 5.2. Không có log không có nghĩa là không được dùng
+### 5.2. Absence of Logs Does Not Mean Unused
 
-Một account không phát sinh log trong 30 ngày có thể là account khẩn cấp, job cuối quý hoặc tài khoản chỉ dùng trong khôi phục sau sự cố. Nó cũng có thể thực sự không còn cần thiết.
+An account with no logs over 30 days may be an emergency account, a quarter-end job, or an account used only in disaster recovery. It might also genuinely be no longer needed.
 
-Phân loại ban đầu là “chưa quan sát thấy sử dụng trong khoảng thời gian xác định”, sau đó đối chiếu lịch công việc, owner và chức năng dự phòng. Không tự chuyển kết luận đó thành “an toàn để xóa”.
+Classify it initially as "no usage observed within the specified window," then cross-check against job schedules, owners, and contingency functions. Do not automatically convert that conclusion into "safe to delete."
 
-Tương tự, trường `last_rotation_at` trống có thể do chưa rotation, do nền tảng không xuất dữ liệu hoặc do mất lịch sử khi nâng cấp. Cần ghi điều chưa biết và nguồn thiếu, thay vì tự thay bằng một ngày phỏng đoán.
+Similarly, an empty `last_rotation_at` field may be due to never being rotated, a platform not exporting the data, or history lost during an upgrade. Record the unknown and the missing source rather than substituting a guessed date.
 
-## 6. Quy trình thực hiện inventory
+## 6. Inventory Execution Process
 
-### Bước 1 — Định nghĩa tiêu chí và trách nhiệm
+### Step 1 — Define Criteria and Responsibilities
 
-Thống nhất tiêu chí đặc quyền, các loại đối tượng, phạm vi môi trường và cấu trúc dữ liệu. Chỉ định người chịu trách nhiệm cho từng nguồn thu thập và từng nhóm tài sản.
+Agree on privilege criteria, object types, environment scope, and data structure. Assign owners for each collection source and each asset group.
 
-Nên phân biệt các vai trò:
+Roles should be distinguished:
 
-- Business owner chịu trách nhiệm về nhu cầu và ảnh hưởng nghiệp vụ.
-- Technical owner hiểu cấu hình, phụ thuộc và cách vận hành.
-- Người phê duyệt truy cập quyết định ai được sử dụng quyền.
-- Nhóm PAM chịu trách nhiệm nền tảng và cơ chế kiểm soát.
-- Người quản lý inventory điều phối đối chiếu và chất lượng bản ghi.
+- Business owner is accountable for business need and business impact.
+- Technical owner understands configuration, dependencies, and operations.
+- Access approver decides who is permitted to use privileges.
+- PAM team is responsible for the platform and control mechanisms.
+- Inventory manager coordinates reconciliation and record quality.
 
-Một người có thể giữ nhiều vai trò trong đơn vị nhỏ, nhưng các trách nhiệm vẫn phải được nêu rõ. Không mặc định nhóm PAM là owner nghiệp vụ của mọi service account.
+One person may hold multiple roles in a small unit, but responsibilities must still be stated explicitly. Do not default to treating the PAM team as the business owner of every service account.
 
-### Bước 2 — Thu thập baseline theo nguồn
+### Step 2 — Collect Baseline by Source
 
-Thu thập metadata từ nguồn đã được chấp thuận. Lưu phạm vi truy vấn, thời điểm, định danh snapshot và vị trí bằng chứng.
+Collect metadata from approved sources. Record query scope, timestamps, snapshot identifiers, and evidence locations.
 
-Ví dụ, bản xuất account từ vault cần ghi rõ đã bao phủ safe nào, có loại trừ safe lưu trữ hay không và có bỏ qua bản ghi mà người thu thập không có quyền nhìn thấy hay không.
+For example, a vault account export must state which safes were covered, whether archive safes were excluded, and whether records invisible to the collector were omitted.
 
-Khi một nguồn không truy cập được, ghi thành finding có owner và ảnh hưởng. Không thay một khu vực không thu thập được bằng số lượng bằng không.
+When a source is inaccessible, log a finding with an owner and impact. Do not replace an uncollected area with a count of zero.
 
-### Bước 3 — Chuẩn hóa và hợp nhất có kiểm soát
+### Step 3 — Normalize and Merge Under Control
 
-Chuẩn hóa cách biểu diễn môi trường, tenant, miền, loại credential và owner. Giữ lại giá trị gốc hoặc liên kết đến dữ liệu nguồn để có thể truy ngược.
+Standardize representations of environments, tenants, domains, credential types, and owners. Preserve original values or links to source data for traceability.
 
-Các nguyên tắc hợp nhất:
+Merge principles:
 
-1. Ưu tiên định danh ổn định do hệ thống nguồn cung cấp.
-2. Dùng tổ hợp phạm vi và định danh khi tên có thể trùng.
-3. Ghi lại alias đã được xác minh.
-4. Không tự hợp nhất các bản ghi còn mâu thuẫn.
-5. Phân biệt duplicate của bản ghi với việc credential thực sự bị dùng chung.
+1. Prioritize stable identifiers provided by the source system.
+2. Use a scope-and-identifier combination when names may collide.
+3. Record verified aliases.
+4. Do not automatically merge conflicting records.
+5. Distinguish record duplicates from credentials actually being shared.
 
-Hai bản ghi cùng fingerprint có thể cho thấy cùng khóa được dùng ở nhiều nơi; việc xóa một bản ghi duplicate không làm biến mất rủi ro tái sử dụng khóa trên các tài nguyên khác.
+Two records with the same fingerprint may indicate the same key is used in multiple places; deleting a duplicate record does not eliminate key-reuse risk on other resources.
 
-### Bước 4 — Lập quan hệ quyền và phụ thuộc
+### Step 4 — Map Privilege and Dependency Relationships
 
-Với mỗi identity đặc quyền, xác định quyền trực tiếp và quyền gián tiếp qua nhóm, role hoặc cơ chế nâng quyền. Ghi phạm vi tài nguyên, điều kiện cấp quyền và đường truy cập.
+For each privileged identity, identify direct privileges and indirect privileges via groups, roles, or elevation mechanisms. Record resource scope, grant conditions, and access paths.
 
-Với mỗi credential dùng bởi workload, xác định:
+For each credential used by workloads, identify:
 
-- Consumer cụ thể và owner.
-- Nơi consumer tham chiếu hoặc nhận credential.
-- Lịch chạy và khoảng gián đoạn chấp nhận được.
-- Cách tải lại credential: tự nhận bản mới, reload hay restart.
-- Những bản sao hoặc cache đã biết.
-- Khả năng kiểm thử sau thay đổi.
-- Người có thể quyết định rollback hoặc dừng dịch vụ.
+- Specific consumer and owner.
+- Where the consumer references or receives the credential.
+- Run schedule and acceptable disruption window.
+- Credential reload behavior: dynamic pickup, reload, or restart.
+- Known copies or caches.
+- Testability after changes.
+- Who can authorize rollback or service stop.
 
-Nếu chưa biết một credential có bao nhiêu consumer, ghi `dependency_state: incomplete`. Không dùng danh sách hiện có như thể đã được chứng minh đầy đủ.
+If the number of consumers for a credential is unknown, record `dependency_state: incomplete`. Do not treat the current list as proven complete.
 
-### Bước 5 — Đối chiếu với owner và nguồn kỹ thuật
+### Step 5 — Reconcile with Owners and Technical Sources
 
-Gửi owner tập bản ghi liên quan để xác nhận trách nhiệm, mục đích và phụ thuộc. Khi thông tin owner khác dữ liệu kỹ thuật, giữ cả hai dấu vết và mở finding.
+Send relevant record sets to owners to confirm accountability, purpose, and dependencies. When owner information differs from technical data, preserve both traces and open a finding.
 
-Ví dụ, owner cho biết script backup đã bỏ nhưng log còn cho thấy service account xác thực mỗi đêm. Việc xác nhận qua email không đủ để bỏ qua dấu hiệu đó. Cần tìm consumer còn hoạt động hoặc giải thích được nguồn log.
+For example, an owner states a backup script was retired, yet logs still show the service account authenticating nightly. Email confirmation alone is insufficient to dismiss that signal. The active consumer must be located or the log source explained.
 
-### Bước 6 — Phân loại readiness và rủi ro
+### Step 6 — Classify Readiness and Risk
 
-Sau đối chiếu, gắn trạng thái sẵn sàng theo tiêu chí đã thống nhất. Một bản ghi có thể đầy đủ về inventory nhưng vẫn chưa sẵn sàng migration vì connector mới chưa được kiểm thử.
+After reconciliation, assign readiness status according to agreed criteria. A record may be complete in inventory terms yet still not ready for migration because the new connector has not been tested.
 
-Các chiều đánh giá nên tách nhau:
+Assessment dimensions should be kept separate:
 
-- Mức đầy đủ của inventory.
-- Mức rủi ro hiện trạng.
-- Độ phức tạp của phụ thuộc.
-- Mức sẵn sàng kỹ thuật để migration.
-- Mức sẵn sàng vận hành và phê duyệt.
+- Inventory completeness.
+- Current-state risk level.
+- Dependency complexity.
+- Technical readiness for migration.
+- Operational and approval readiness.
 
-Trộn các chiều này thành một nhãn “xanh” duy nhất làm mất thông tin quan trọng. Một account rủi ro cao có thể cần xử lý sớm nhưng cũng có thể cần một đợt migration riêng do tác động lớn.
+Collapsing these dimensions into a single "green" label loses critical information. A high-risk account may need early handling, yet may also require a dedicated migration wave due to high impact.
 
-### Bước 7 — Chốt phiên bản và theo dõi phần thay đổi
+### Step 7 — Lock Version and Track Deltas
 
-Chốt snapshot với thời điểm rõ ràng, lưu danh sách finding chưa giải quyết và người chịu trách nhiệm. Trong khoảng từ chốt inventory đến cutover, tiếp tục ghi nhận account, quyền, credential và consumer mới hoặc đã thay đổi.
+Lock the snapshot with an explicit timestamp, storing open findings and their assignees. Between inventory cutoff and cutover, continue tracking new or changed accounts, privileges, credentials, and consumers.
 
-Ngay trước migration một wave, đối chiếu lại các bản ghi thuộc wave đó. Thời hạn kiểm tra lại phụ thuộc mức độ biến động và rủi ro của môi trường; không có một số ngày duy nhất phù hợp cho mọi hệ thống.
+Immediately prior to migrating a wave, re-verify the records belonging to that wave. The re-verification interval depends on the rate of change and risk of the environment; no single day count fits every system.
 
-## 7. Những phần dễ bỏ sót trong hệ thống cũ
+## 7. Areas Commonly Missed in Legacy Systems
 
-### 7.1. Account cục bộ và quyền gián tiếp
+### 7.1. Local Accounts and Indirect Privileges
 
-Nhóm quản trị trong directory chỉ là một phần của quyền thực tế. Cần kiểm kê cả account cục bộ, membership trên máy đích, nhóm lồng nhau, role trực tiếp và cơ chế nâng quyền.
+Administrative groups in a directory are only part of actual privileges. Local accounts, membership on target hosts, nested groups, direct roles, and privilege-elevation mechanisms must also be inventoried.
 
-Đối với hệ thống kiểu Unix, tên account và UID cần được hiểu trong phạm vi host hoặc nguồn identity tương ứng. Một người có quyền sudo thông qua nhiều rule có thể có quyền hiệu lực rộng hơn nhãn role trong danh mục.
+For Unix-like systems, account names and UIDs must be understood within their host or respective identity source scope. A user granted `sudo` through multiple rules may hold effective privileges broader than the role label in a catalog.
 
-Đối với database và ứng dụng, quyền quản trị có thể phát sinh từ ownership, role kế thừa hoặc khả năng cấp lại quyền. Không suy ra mức quyền chỉ từ tên role như `readonly` hoặc `operator`.
+For databases and applications, administrative privileges may arise from ownership, inherited roles, or privilege-granting capabilities. Do not infer privilege levels solely from role names such as `readonly` or `operator`.
 
-### 7.2. Credential của workload
+### 7.2. Workload Credentials
 
-Service account có thể được dùng trong service, scheduled task, agent, pipeline, file cấu hình, biến môi trường hoặc một secret store trung gian. Cần tìm quan hệ consumer thay vì chỉ tìm chuỗi tên account trong một kho cấu hình.
+A service account may be used in services, scheduled tasks, agents, pipelines, configuration files, environment variables, or an intermediate secret store. Consumer relationships must be searched rather than merely searching for the account-name string in a single configuration repository.
 
-Nếu nhiều ứng dụng dùng chung một credential, migration cần nhận diện toàn bộ nhóm phụ thuộc. Việc chuyển một ứng dụng sang cơ chế lấy secret mới chưa làm các consumer còn lại sẵn sàng cho rotation.
+If multiple applications share one credential, migration must identify the entire dependency group. Moving one application to a new secret-retrieval mechanism does not make the remaining consumers ready for rotation.
 
-Đối với credential động hoặc workload identity không dùng password dài hạn, vẫn cần kiểm kê nguồn phát hành, trust policy, quyền được cấp, lifetime, cách gia hạn và khả năng quan sát hoạt động.
+For dynamic credentials or workload identities without long-lived passwords, still inventory the issuing source, trust policy, granted privileges, lifetime, renewal mechanism, and activity visibility.
 
-### 7.3. SSH key, certificate và token
+### 7.3. SSH Keys, Certificates, and Tokens
 
-Với SSH, quan hệ cần biết là khóa công khai nào được tin cậy ở đâu, ai giữ hoặc sử dụng khóa tương ứng và có đường phân phối khóa nào khác. Một private key có thể được chia sẻ ngoài quy trình, nên người tạo ban đầu chưa chắc là consumer hiện tại duy nhất.
+For SSH, the necessary relationship to know is which public keys are trusted where, who holds or uses the corresponding private key, and whether alternative key distribution paths exist. A private key may be shared out of band, so the original creator is not necessarily the only current consumer.
 
-Với certificate, ghi issuer, subject hoặc identity được ánh xạ, phạm vi sử dụng, thời điểm hết hạn, owner gia hạn và trust store liên quan. Không cần thu private key để hoàn thành inventory metadata.
+For certificates, record issuer, mapped subject or identity, usage scope, expiration timestamp, renewal owner, and relevant trust stores. Private keys do not need to be collected to complete metadata inventory.
 
-Với API key và token, ghi issuer, scope, audience nếu áp dụng, thời hạn, cách thu hồi và consumer. Việc đổi mật khẩu của một account không mặc nhiên vô hiệu hóa mọi token, ticket hay phiên đã được phát hành trước đó.
+For API keys and tokens, record issuer, scope, audience if applicable, lifetime, revocation mechanism, and consumers. Changing an account's password does not automatically invalidate previously issued tokens, tickets, or sessions.
 
-### 7.4. Chính nền tảng PAM cũ
+### 7.4. The Legacy PAM Platform Itself
 
-Control plane PAM thường có quyền mạnh đến nhiều hệ thống khác. Inventory cần bao phủ:
+The PAM control plane typically holds strong privileges to many other systems. Inventory must cover:
 
-- Account quản trị PAM và cơ chế xác thực của chúng.
-- Connector hoặc agent identity.
-- Cơ chế phát hành, kiểm tra và rotation credential.
-- Gateway, session proxy và đường mạng giữa các thành phần.
-- Tích hợp với directory, IdP, MFA, ticketing và hệ thống log.
-- Chứng thư, trust store, nguồn thời gian và phân giải tên.
-- Backup, tài liệu recovery và người có quyền kích hoạt khôi phục.
-- Policy phê duyệt, thời hạn truy cập, ngoại lệ và lịch công việc.
-- Vị trí lưu session record, thời gian lưu thực tế và cách truy xuất bằng chứng.
+- PAM administrative accounts and their authentication mechanisms.
+- Connector or agent identities.
+- Credential issuance, verification, and rotation mechanisms.
+- Gateways, session proxies, and network paths between components.
+- Integrations with directories, IdPs, MFA, ticketing, and logging systems.
+- Certificates, trust stores, time sources, and name resolution.
+- Backups, recovery documentation, and personnel authorized to trigger recovery.
+- Approval policies, access durations, exceptions, and job schedules.
+- Session recording storage locations, actual retention periods, and evidence retrieval methods.
 
-Không mặc định có thể xuất mọi secret, khóa hoặc bản ghi phiên từ hệ thống cũ. Cần ghi nhận khả năng hỗ trợ và hạn chế kỹ thuật đã được xác minh. Một cơ chế dùng khóa không xuất được có thể đòi hỏi cấp mới credential hoặc thiết kế lại trust thay vì sao chép nguyên trạng.
+Do not assume every secret, key, or session record can be exported from the legacy system. Verified capabilities and technical limitations must be documented. A mechanism using non-exportable keys may require issuing new credentials or redesigning trust rather than copying as-is.
 
-### 7.5. Break-glass và truy cập của nhà cung cấp
+### 7.5. Break-Glass and Vendor Access
 
-Account khẩn cấp có thể ít được sử dụng nhưng rất quan trọng cho phục hồi. Cần xác định người chịu trách nhiệm, điều kiện kích hoạt, cách lấy credential khi IdP hoặc PAM gặp sự cố, cách ghi nhận sử dụng và quy trình xử lý sau kích hoạt.
+Emergency accounts may be used infrequently yet are critical for recovery. Identify accountable owners, activation conditions, how credentials are retrieved when the IdP or PAM fails, usage logging, and post-activation handling procedures.
 
-Nhà cung cấp có thể có account riêng, account dùng chung hoặc kết nối qua công cụ từ xa. Ghi rõ thời hạn, phạm vi, người bảo trợ nội bộ và đường truy cập. Không coi việc hợp đồng đã hết hạn là bằng chứng quyền trên đích đã được thu hồi.
+Vendors may have individual accounts, shared accounts, or connections via remote tools. Record duration, scope, internal sponsor, and access paths. Do not treat an expired contract as proof that target privileges have been revoked.
 
-## 8. Ví dụ inventory: credential backup trong môi trường cũ
+## 8. Inventory Example: Backup Credential in a Legacy Environment
 
-Giả sử một đơn vị đang chuyển từ vault cũ sang PAM mới. Danh mục ban đầu ghi nhận account `svc_backup_prod` trong vault và một máy backup trung tâm. Khi đối chiếu, nhóm phát hiện một job tạo báo cáo cũng sử dụng account này.
+Suppose an organization is migrating from a legacy vault to a new PAM. The initial catalog records account `svc_backup_prod` in the vault and one central backup server. During reconciliation, the team discovers a reporting job also uses this account.
 
-Dữ liệu minh họa sau chỉ chứa metadata:
+The following illustrative data contains metadata only:
 
 ```yaml
 inventory_snapshot:
@@ -403,138 +403,138 @@ migration:
   proposed_wave: wave-02-after-dependency-validation
 ```
 
-Các nhãn và trạng thái trong ví dụ là schema minh họa của dự án, không phải cú pháp cấu hình một sản phẩm PAM.
+The labels and states in the example are an illustrative project schema, not configuration syntax for a PAM product.
 
-### Cách đọc kết quả
+### How to Read the Result
 
-Account đã nằm trong vault, nhưng điều đó chỉ xác nhận một phần trạng thái quản lý credential. Nó chưa đủ điều kiện cho rotation tự động vì còn một consumer chưa được xác nhận cách nạp credential mới.
+The account is already in the vault, but that only confirms part of credential management state. It is not yet eligible for automated rotation because one consumer still lacks a confirmed mechanism for loading new credentials.
 
-Nhóm không cần đọc password để phát hiện điểm chặn này. Metadata từ scheduler, cấu hình tham chiếu và xác nhận owner đã đủ để hình thành finding.
+The team did not need to read the password to uncover this blocker. Metadata from the scheduler, configuration references, and owner confirmation were sufficient to establish the finding.
 
-Đường kết nối trực tiếp cần một quyết định thiết kế riêng. Với workload, không nhất thiết áp dụng cùng cơ chế session proxy như truy cập tương tác của con người. Cần lựa chọn kiểm soát phù hợp với giao thức, consumer và khả năng quan sát; inventory cung cấp bằng chứng cho quyết định đó.
+The direct connection path requires a dedicated design decision. For workloads, the same session proxy mechanism used for human interactive access does not necessarily apply. Controls suited to the protocol, consumer, and observability must be chosen; the inventory provides evidence for that decision.
 
-Bước tiếp theo là tìm đúng owner job tháng, xác định cơ chế reload, xây dựng phép kiểm thử trong môi trường phù hợp và hoàn thiện danh sách consumer. Chưa đổi credential hoặc vô hiệu hóa account trong lúc xử lý inventory.
+The next step is to locate the monthly job owner, determine the reload mechanism, build tests in an appropriate environment, and complete the consumer list. Do not change credentials or disable the account while resolving the inventory.
 
-## 9. Từ inventory sang quyết định migration
+## 9. From Inventory to Migration Decisions
 
-### 9.1. Một bộ tiêu chí readiness minh họa
+### 9.1. An Illustrative Readiness Criteria Set
 
-| Tiêu chí | Đủ điều kiện về mặt inventory | Ví dụ chưa đủ |
+| Criterion | Sufficient in Inventory Terms | Insufficient Example |
 |---|---|---|
-| Định danh | Asset và identity được phân biệt rõ trong đúng phạm vi | Hai account cùng tên chưa xác định có phải cùng identity |
-| Ownership | Có owner có khả năng xác nhận và phối hợp xử lý | Owner là tên nhóm đã giải thể |
-| Quyền | Các quyền liên quan được ghi cùng nguồn cấp và bằng chứng | Chỉ biết tên account, chưa biết quyền trên đích |
-| Consumer | Các phụ thuộc trong phạm vi đã được xác nhận hoặc có ngoại lệ được xử lý rõ | Account dùng chung chưa biết hết job |
-| Credential | Biết loại, vị trí tham chiếu và giới hạn quản lý | Chưa rõ có thể rotation hay cấp mới bằng cách nào |
-| Đường truy cập | Đã nhận diện các đường vào và phần chưa được kiểm soát | Chỉ khảo sát gateway, chưa xem đường trực tiếp |
-| Vận hành | Có người kiểm thử, tiêu chí thành công và đầu mối phục hồi | Không có owner chịu trách nhiệm khi ứng dụng lỗi |
-| Độ mới | Bản ghi được kiểm tra lại theo yêu cầu của wave | Snapshot cũ, có nhiều thay đổi chưa đối chiếu |
+| Identification | Asset and identity clearly distinguished within the right scope | Two accounts with the same name not yet determined to be the same identity |
+| Ownership | Owner capable of confirming and coordinating resolution | Owner is the name of a disbanded team |
+| Privileges | Relevant privileges recorded with grant source and evidence | Only account name known; target privileges unknown |
+| Consumers | In-scope dependencies confirmed or handled explicitly as exceptions | Shared account with unknown jobs remaining |
+| Credentials | Type, reference location, and management constraints known | Unclear how rotation or re-issuance can occur |
+| Access paths | Entry points and uncontrolled paths identified | Only gateway surveyed; direct paths not examined |
+| Operations | Tester, success criteria, and recovery contact identified | No owner accountable when application fails |
+| Freshness | Records re-verified according to wave requirements | Stale snapshot with many unreconciled changes |
 
-Các tiêu chí trên chỉ xác nhận dữ liệu đủ để lập kế hoạch. Việc cutover còn cần thiết kế, thử nghiệm, phê duyệt và quy trình thay đổi tương ứng.
+These criteria only confirm that data is sufficient for planning. Cutover still requires corresponding design, testing, approval, and change processes.
 
-### 9.2. Rủi ro không chỉ dựa trên mức quyền
+### 9.2. Risk Is Not Based Solely on Privilege Level
 
-Ưu tiên xử lý inventory dựa trên tổ hợp yếu tố:
+Prioritize inventory resolution based on a combination of factors:
 
-- Tác động khi credential bị lạm dụng.
-- Khả năng truy cập từ những vùng ít được kiểm soát.
-- Số người hoặc workload cùng dùng credential.
-- Mức quan sát và khả năng truy vết người sử dụng.
-- Số lượng và độ phức tạp của phụ thuộc.
-- Khả năng rotation, thu hồi và khôi phục.
-- Mức quan trọng nghiệp vụ và giới hạn gián đoạn.
-- Số khoảng trống dữ liệu còn ảnh hưởng đến quyết định.
+- Impact if the credential is abused.
+- Reachability from less-controlled zones.
+- Number of people or workloads sharing the credential.
+- Visibility and attribution to actual users.
+- Number and complexity of dependencies.
+- Ability to rotate, revoke, and recover.
+- Business criticality and disruption tolerance.
+- Number of data gaps still affecting decisions.
 
-Không nên chọn chỉ những account dễ chuyển rồi tuyên bố đã giảm phần lớn rủi ro. Cần trình bày đồng thời số lượng đã xử lý và các đối tượng rủi ro cao vẫn còn ngoài wave.
+Do not pick only easy-to-migrate accounts and claim most risk has been reduced. Report both the count processed and the high-risk objects still remaining outside waves.
 
-## 10. Đo mức hoàn thành mà không che khuất phần chưa biết
+## 10. Measuring Completion Without Hiding Unknowns
 
-Một chỉ số inventory phải nêu rõ đối tượng đo, mẫu số, thời điểm và tiêu chí được tính là hoàn thành.
+An inventory metric must state the measured object, denominator, timestamp, and criteria counted as complete.
 
-Ví dụ, trong phạm vi đã phát hiện tại snapshot:
+For example, within the discovered scope at snapshot time:
 
 ```text
-120 identity đặc quyền được phát hiện
- 96 identity có owner đã xác nhận
- 84 identity đã được đối chiếu quyền
- 72 identity đã hoàn tất cả owner, quyền và phụ thuộc theo tiêu chí dự án
+120 privileged identities discovered
+ 96 identities have confirmed owners
+ 84 identities have reconciled privileges
+ 72 identities have completed owner, privileges, and dependencies per project criteria
 ```
 
-Khi đó:
+Then:
 
-- Tỷ lệ có owner xác nhận: `96 / 120 = 80%`.
-- Tỷ lệ đã đối chiếu quyền: `84 / 120 = 70%`.
-- Tỷ lệ hoàn tất bộ tiêu chí inventory: `72 / 120 = 60%`.
+- Owner-confirmed rate: `96 / 120 = 80%`.
+- Privilege-reconciled rate: `84 / 120 = 70%`.
+- Full inventory-criteria completion rate: `72 / 120 = 60%`.
 
-Không suy ra rằng 72 identity là giao của hai nhóm đầu nếu chưa kiểm tra dữ liệu từng bản ghi. Con số 72 trong ví dụ là kết quả đánh giá độc lập trên bộ tiêu chí đầy đủ.
+Do not infer that the 72 identities are the intersection of the first two groups without checking record-level data. The number 72 in the example is the result of an independent evaluation against the full criteria set.
 
-Tất cả tỷ lệ trên đều lấy mẫu số là **identity đã phát hiện**, không chứng minh toàn bộ identity thực tế đã được tìm thấy. Nếu một vùng hệ thống chưa thu thập được dữ liệu, báo riêng khoảng trống phạm vi đó.
+All percentages above use **discovered identities** as the denominator, which does not prove all actual identities have been found. If a system area has not yet had data collected, report that scope gap separately.
 
-Một bảng điều hành hữu ích nên thể hiện đồng thời:
+A useful management dashboard should show simultaneously:
 
-1. Bao nhiêu nguồn hoặc vùng phạm vi đã thu thập thành công.
-2. Bao nhiêu đối tượng đã phát hiện.
-3. Bao nhiêu đối tượng có dữ liệu đủ và đã đối chiếu.
-4. Bao nhiêu finding còn mở, đặc biệt finding chặn migration.
-5. Bao nhiêu thay đổi mới phát sinh sau snapshot chưa được kiểm tra lại.
+1. How many sources or scope areas have been collected successfully.
+2. How many objects have been discovered.
+3. How many objects have complete and reconciled data.
+4. How many findings remain open, especially migration-blocking findings.
+5. How many new changes since the snapshot have not yet been re-verified.
 
-Khi phát hiện thêm đối tượng, tỷ lệ hoàn thành có thể giảm dù chất lượng inventory tăng. Đó là tín hiệu cần giải thích bằng thay đổi mẫu số, không phải lý do bỏ đối tượng mới ra khỏi báo cáo.
+When more objects are discovered, the completion rate may drop even though inventory quality increases. That is a signal to explain via the denominator change, not a reason to exclude newly discovered objects from reports.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Mistakes and How to Handle Them
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng bản xuất vault làm toàn bộ inventory | Bỏ sót account và credential ngoài vault | Đối chiếu với đích, directory, consumer và đường truy cập |
-| Gộp theo username hoặc IP | Nhầm identity và phạm vi rotation | Dùng định danh nguồn, phạm vi quản trị và khóa nội bộ ổn định |
-| Thu password để chứng minh credential tồn tại | Tạo thêm nơi lộ secret | Dùng tham chiếu và bằng chứng metadata phù hợp |
-| Coi account ít dùng là account bỏ đi | Làm hỏng tác vụ định kỳ hoặc khả năng recovery | Đối chiếu lịch chạy, owner và mục đích dự phòng |
-| Ghi mục tiêu tương lai vào trường hiện trạng | Thiết kế migration dựa trên thông tin sai | Tách current state, target state và readiness |
-| Xem owner khai báo là xác nhận đầy đủ | Phụ thuộc ngầm vẫn tồn tại | Đối chiếu với bằng chứng kỹ thuật và lưu mâu thuẫn |
-| Bỏ qua nền tảng PAM cũ | Thiếu connector, trust hoặc dữ liệu phục hồi lúc cutover | Kiểm kê control plane và tích hợp liên quan |
-| Chốt danh sách một lần rồi dùng nhiều tháng | Bỏ sót thay đổi trong thời gian migration | Theo dõi delta và kiểm tra lại từng wave |
-| Xóa duplicate mà không giữ quan hệ | Mất thông tin credential dùng chung | Hợp nhất bản ghi có truy vết, giữ đầy đủ dependency |
-| Dùng một tỷ lệ “đã xong” cho mọi chiều | Che rủi ro và khoảng trống phạm vi | Tách coverage, chất lượng dữ liệu và readiness |
+| Using vault export as the entire inventory | Misses accounts and credentials outside the vault | Reconcile against targets, directories, consumers, and access paths |
+| Merging by username or IP | Confuses identities and rotation scope | Use source identifiers, administrative scope, and stable internal keys |
+| Collecting passwords to prove credentials exist | Creates additional secret-exposure locations | Use references and appropriate metadata evidence |
+| Treating rarely used accounts as obsolete | Breaks periodic tasks or recovery capability | Cross-check schedules, owners, and contingency purposes |
+| Recording future targets in current-state fields | Migration design built on false data | Separate current state, target state, and readiness |
+| Treating owner claims as full confirmation | Hidden dependencies remain | Reconcile with technical evidence and record conflicts |
+| Ignoring the legacy PAM platform | Missing connectors, trust, or recovery data at cutover | Inventory control plane and related integrations |
+| Freezing the list once and using it for months | Misses changes during migration | Track deltas and re-verify per wave |
+| Deleting duplicates without keeping relationships | Loses shared-credential visibility | Merge records with traceability, preserving full dependencies |
+| Using one "done" percentage for all dimensions | Hides risks and scope gaps | Separate coverage, data quality, and readiness |
 
-## 12. Thực hành trên một phạm vi nhỏ
+## 12. Practice on a Small Scope
 
-Chọn một ứng dụng có tài khoản dịch vụ và một nhóm máy chủ đích trong môi trường được phép khảo sát. Không thu giá trị secret và không thực hiện thay đổi cấu hình.
+Select an application with a service account and a group of target servers in an authorized survey environment. Do not collect secret values and do not make configuration changes.
 
-### Nhiệm vụ
+### Tasks
 
-1. Mô tả phạm vi, nguồn dữ liệu và tiêu chí xác định quyền đặc biệt.
-2. Lập bản ghi asset, identity, credential metadata và consumer.
-3. Vẽ ít nhất một đường truy cập cùng các quan hệ quyền.
-4. Tìm một điểm có thể đối chiếu giữa hai nguồn khác nhau.
-5. Ghi một thông tin còn chưa biết dưới dạng finding, có owner và tác động.
-6. Đề xuất trạng thái readiness cùng lý do dựa trên bằng chứng.
-7. Xác định những thay đổi nào cần được theo dõi sau snapshot.
+1. Describe the scope, data sources, and criteria defining special privileges.
+2. Create asset, identity, credential metadata, and consumer records.
+3. Draw at least one access path along with privilege relationships.
+4. Identify one point reconcilable between two different sources.
+5. Record one unknown as a finding with an owner and impact.
+6. Propose a readiness status with evidence-based reasoning.
+7. Identify which changes need tracking after the snapshot.
 
-### Tình huống để tự kiểm tra cách làm
+### Scenario for Self-Checking Approach
 
-Một account dịch vụ có trong vault và không có log tương tác trong 45 ngày. Owner cho biết account dùng cho job cuối tháng, nhưng chưa tìm được cấu hình job. Mật khẩu được ghi nhận rotation lần cuối cách đây sáu tháng.
+A service account is in the vault and has no interactive logs for 45 days. The owner states the account is used for a month-end job, but the job configuration has not been located. The password was recorded as last rotated six months ago.
 
-Kết luận phù hợp ở thời điểm inventory là:
+Appropriate conclusions at inventory time are:
 
-- Account đã được phát hiện và có tham chiếu quản lý trong vault.
-- Chưa đủ bằng chứng để xác nhận các consumer và lịch sử sử dụng thực tế.
-- Chưa thể suy ra account không còn cần thiết từ việc thiếu log tương tác.
-- Cần kiểm tra nguồn log workload, scheduler, phạm vi retention và xác nhận kỹ thuật của owner.
-- Trạng thái sẵn sàng rotation cần phản ánh phụ thuộc chưa rõ; không đổi mật khẩu chỉ để kiểm tra xem ứng dụng nào bị lỗi.
+- The account has been discovered and has a management reference in the vault.
+- There is insufficient evidence to confirm consumers and actual usage history.
+- It cannot yet be inferred from the lack of interactive logs that the account is unnecessary.
+- Workload log sources, schedulers, retention scope, and technical confirmation from the owner must be checked.
+- Rotation readiness must reflect unknown dependencies; do not change the password just to test which application breaks.
 
-Kết quả thực hành đạt yêu cầu khi người khác có thể truy từ kết luận đến nguồn bằng chứng, nhận diện phần chưa biết và hiểu điều gì phải được giải quyết trước migration.
+The practice result meets requirements when someone else can trace from conclusions back to evidence sources, identify unknowns, and understand what must be resolved before migration.
 
-## 13. Bộ bàn giao inventory
+## 13. Inventory Deliverables
 
-Bộ bàn giao nên chứa các thành phần sau, dưới quyền truy cập phù hợp:
+Deliverables should contain the following components, under appropriate access control:
 
-- Phạm vi và tiêu chí xác định đặc quyền.
-- Snapshot có phiên bản, thời điểm chốt và định danh nguồn.
-- Các tập dữ liệu cùng quan hệ asset, identity, quyền, credential và consumer.
-- Danh sách đường truy cập và phần chưa được xác minh.
-- Xác nhận ownership và các mâu thuẫn còn mở.
-- Finding có mức ưu tiên, owner, hạn xử lý và ảnh hưởng đến migration.
-- Phân loại readiness cùng tiêu chí được áp dụng.
-- Danh sách thay đổi phát sinh sau snapshot và quy trình cập nhật.
-- Tham chiếu đến bằng chứng, không kèm giá trị credential.
+- Scope and criteria defining privilege.
+- Versioned snapshot with cutoff timestamp and source identifiers.
+- Datasets and relationships for assets, identities, privileges, credentials, and consumers.
+- List of access paths and unverified items.
+- Ownership confirmations and open conflicts.
+- Findings with priority, owner, due date, and migration impact.
+- Readiness classification with applied criteria.
+- Post-snapshot change list and update process.
+- References to evidence, without credential values.
 
-Giá trị của inventory nằm ở khả năng hỗ trợ quyết định có căn cứ. Một danh sách nhỏ, đúng phạm vi và chỉ rõ khoảng trống có ích hơn một danh sách lớn chứa nhiều kết luận không kiểm chứng. Khi biết đầy đủ các quan hệ và phần còn chưa biết, nhóm migration mới có cơ sở chọn wave, thiết kế kiểm soát và kiểm thử việc chuyển đổi PAM an toàn.
+The value of an inventory lies in its ability to support well-grounded decisions. A small, properly scoped list that clearly indicates gaps is more useful than a large list containing unverified conclusions. Only when relationships and unknowns are fully understood does the migration team have a solid basis to select waves, design controls, and safely test the PAM transition.

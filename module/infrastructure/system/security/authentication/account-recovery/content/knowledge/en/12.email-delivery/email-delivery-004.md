@@ -1,69 +1,69 @@
-# Recovery email retry policy — Chính sách thử gửi lại email khôi phục tài khoản
+# Recovery email retry policy
 
-## 1. Retry email khôi phục là một quyết định bảo mật
+## 1. Retrying a recovery email is a security decision
 
-Email khôi phục có thể không được gửi ngay vì mất kết nối, nhà cung cấp quá tải hoặc hệ thống tạm giới hạn lưu lượng. Thử lại giúp người dùng tiếp tục khôi phục khi họ mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Tuy nhiên, retry thiếu kiểm soát có thể tạo hàng loạt thư, gửi liên kết đã hết hạn hoặc làm lộ bí mật qua nhiều đường truyền.
+Recovery emails may fail to send immediately due to dropped connections, provider overload, or temporary rate limiting. Retrying helps users continue recovery when they have lost a password, MFA, passkey, or authenticator device. However, uncontrolled retries can generate mail floods, deliver expired links, or expose secrets across multiple transmission paths.
 
-**Recovery email retry policy** quy định khi nào hệ thống được thử gửi lại một thông điệp khôi phục, dùng lại thông điệp nào, chờ bao lâu, có bao nhiêu lần thử và dừng ở điều kiện nào. Chính sách phải bảo vệ cả khả năng giao thư lẫn hiệu lực của giao dịch khôi phục.
+**Recovery email retry policy** defines when the system may retry sending a recovery message, which message to reuse, how long to wait, how many attempts are allowed, and under what conditions to stop. The policy must protect both deliverability and the validity of the recovery transaction.
 
-Một lỗi gửi email không làm giảm yêu cầu xác minh danh tính. Hệ thống không được tự bỏ MFA, chấp nhận một địa chỉ nhận mới hoặc cấp phiên đăng nhập chỉ vì người dùng chưa nhận được thư. Email giao thành công cũng chỉ là kết quả vận chuyển; quyền khôi phục vẫn cần token hợp lệ và các bước bằng chứng do chính sách yêu cầu.
+An email delivery failure does not lower identity verification requirements. The system must not automatically bypass MFA, accept a new recipient address, or issue a login session just because the user has not received an email. Successful email delivery is only a transport outcome; recovery privileges still require a valid token and the proof steps required by policy.
 
-Sau bài học, người học có thể thiết kế retry hữu hạn, xử lý kết quả gửi chưa rõ, phối hợp hàng đợi với nhà cung cấp và ngăn retry trở thành nguồn spam hoặc quyền khôi phục kéo dài vô hạn.
+After this lesson, learners will be able to design bounded retries, handle unknown submission outcomes, coordinate queues with providers, and prevent retries from becoming a source of spam or indefinitely extended recovery privileges.
 
-## 2. Phân biệt retry kỹ thuật, gửi lại và phát token mới
+## 2. Distinguishing technical retry, resend, and issuing a new token
 
-Ba hành động thường bị gộp dưới nhãn gửi lại nhưng có ý nghĩa khác nhau:
+Three actions are often grouped under the label "resend", yet they carry different meanings:
 
-| Hành động | Ai kích hoạt? | Thông điệp và token | Chính sách cần áp dụng |
+| Action | Who triggers it? | Message and token | Policy to apply |
 | --- | --- | --- | --- |
-| Retry kỹ thuật | Bộ xử lý gửi sau một lỗi phù hợp | Cùng ý định giao thư và cùng token còn hiệu lực | Backoff, số lần thử, deadline và chống gửi trùng |
-| Người dùng yêu cầu gửi lại | Người dùng thao tác qua giao diện | Có thể tái sử dụng ý định còn chờ hoặc tạo ý định mới theo thiết kế | Cooldown, quyền trên giao dịch, hạn mức theo tài khoản và nguồn |
-| Phát hành token thay thế | Dịch vụ khôi phục quyết định | Token mới cùng quy tắc vô hiệu hóa token cũ | Quyền phát hành, vòng đời giao dịch và chống lạm dụng |
+| Technical retry | Dispatcher after an eligible failure | Same delivery intent and same still-valid token | Backoff, attempt limit, deadline, and duplicate prevention |
+| User-requested resend | User acting through the UI | May reuse a pending intent or create a new intent per design | Cooldown, transaction authorization, per-account and per-source rate limits |
+| Issuing replacement token | Recovery service decides | New token with rules invalidating the old token | Issuance authorization, transaction lifecycle, and anti-abuse |
 
-Retry kỹ thuật không nên tự sinh token mới mỗi lần gọi API email. Nếu làm vậy, một lỗi mạng có thể tạo nhiều quyền khôi phục, nhiều thời hạn khác nhau và nhiều email đến sai thứ tự. Token được phát hành bởi dịch vụ khôi phục; bộ gửi chỉ thực hiện đúng ý định giao thư đã được cấp.
+Technical retries must not automatically generate a new token on every email API call. Doing so turns a network glitch into multiple recovery privileges, differing expirations, and multiple emails arriving out of order. Tokens are issued by the recovery service; the dispatcher executes only the issued delivery intent.
 
-Người dùng bấm gửi lại cũng không được đặt bộ đếm lỗi về không, kéo dài giao dịch vô hạn hoặc vượt hạn mức đã dùng. Nếu một ý định đang chờ retry hợp lệ, hệ thống có thể gộp yêu cầu thay vì xếp thêm hàng loạt công việc giống nhau.
+A user clicking resend must also not reset the error counter to zero, extend the transaction indefinitely, or bypass consumed quotas. If an intent is already waiting for a valid retry, the system can coalesce requests instead of queuing dozens of identical jobs.
 
-Cần tách hai lớp retry trong vận chuyển:
+Two retry layers in transport must be separated:
 
-- Ứng dụng thử chuyển thông điệp cho nhà cung cấp hoặc máy chủ thư.
-- Nhà cung cấp đã nhận thông điệp tiếp tục thử giao tới máy chủ đích theo chính sách của họ.
+- The application attempts to hand off the message to the provider or mail server.
+- Once the provider has accepted the message, it continues attempting delivery to the destination server per its own policy.
 
-Khi lớp sau đã nhận trách nhiệm giao thư, ứng dụng không nên cứ thiếu sự kiện delivered là gửi thêm một bản mới. Hai lớp cùng thử lại không phối hợp sẽ nhân lưu lượng và số bản sao.
+Once the latter layer has taken responsibility for delivery, the application should not send a new copy just because a delivered event is missing. Two uncoordinated layers retrying independently will multiply traffic and duplicates.
 
-## 3. Hiểu đúng mức độ chắc chắn của kết quả gửi
+## 3. Properly understanding the certainty level of delivery outcomes
 
-Một vòng gửi có thể đạt các mức quan sát khác nhau:
+A delivery cycle can reach different levels of observability:
 
 ```text
-Ý định giao thư được ghi nhận
-    -> bộ gửi bắt đầu gọi nhà cung cấp
-    -> nhà cung cấp xác nhận đã tiếp nhận
-    -> có sự kiện giao hoặc lỗi giao ở bước sau
-    -> người nhận có thể đọc thư
-    -> người dùng thực hiện bằng chứng khôi phục hợp lệ
+Delivery intent is recorded
+    -> dispatcher begins calling provider
+    -> provider confirms acceptance
+    -> subsequent delivery or failure event occurs
+    -> recipient may read the message
+    -> user executes valid recovery proof
 ```
 
-Không bước nào ở đầu chuỗi tự chứng minh bước cuối đã xảy ra. Một callback delivered thường mô tả mức giao nhận theo hợp đồng nhà cung cấp; nó không bảo đảm thư nằm trong hộp thư chính, đã được người dùng đọc hoặc chính chủ tài khoản đã bấm liên kết. Sự kiện mở thư hay nhấp liên kết có thể do phần mềm quét tạo ra, nên không dùng làm bằng chứng xác thực.
+No step at the start of the chain proves the final step occurred. A delivered callback usually describes delivery per the provider's contract; it does not guarantee the message landed in the primary inbox, was read by the user, or that the legitimate account owner clicked the link. Email open or link click events can be triggered by scanners, so they must not be used as authentication proof.
 
-Một bảng phân loại lỗi minh họa:
+An illustrative error classification table:
 
-| Kết quả quan sát | Ý nghĩa cần kiểm tra | Hướng xử lý |
+| Observed outcome | Meaning to verify | Handling approach |
 | --- | --- | --- |
-| Xác nhận chưa tiếp nhận do lỗi tạm thời | Có thể thử lại cùng thông điệp | Retry hữu hạn với backoff và hạn mức |
-| Timeout hoặc mất kết nối sau khi có thể đã gửi dữ liệu | Chưa biết nhà cung cấp đã nhận hay chưa | Đối soát hoặc gọi lại bằng cơ chế idempotency được hỗ trợ |
-| Nhà cung cấp xác nhận đã tiếp nhận | Đã giao trách nhiệm tới lớp vận chuyển tiếp theo | Không tự gửi lại chỉ vì chưa thấy delivered |
-| Lỗi người nhận hoặc chính sách được phân loại là vĩnh viễn | Retry cùng điều kiện không có triển vọng hợp lý | Dừng tự động, áp dụng suppression hoặc xử lý vận hành phù hợp |
-| Sai thông tin xác thực API hoặc lỗi cấu hình người gửi | Vấn đề của tích hợp | Dừng vòng lặp gửi, cảnh báo và khắc phục cấu hình |
-| Giao dịch đã hủy, hoàn tất hoặc token đã dùng | Thông điệp không còn được phép tiếp tục | Không retry, không phát quyền thay thế tự động |
+| Confirmed unaccepted due to temporary error | May retry the same message | Bounded retry with backoff and quotas |
+| Timeout or connection loss after data may have been sent | Unknown whether the provider received it | Reconcile or call again using supported idempotency |
+| Provider confirms acceptance | Responsibility handed off to the next transport layer | Do not automatically resend just because delivered is missing |
+| Recipient or policy error classified as permanent | Retrying under the same conditions has no reasonable prospect | Stop automatic retries, apply suppression or appropriate operational handling |
+| Invalid API credentials or sender configuration error | Integration problem | Halt send loop, alert, and fix configuration |
+| Transaction canceled, completed, or token used | Message is no longer permitted to proceed | Do not retry, do not auto-issue replacement privileges |
 
-Việc ánh xạ mã lỗi phải dựa trên hợp đồng của kênh gửi. Mã HTTP của một API, mã trả lời SMTP và sự kiện bounce là ba nguồn thông tin khác nhau; không đưa tất cả vào một quy tắc như mọi lỗi khác thành công đều thử lại. Ngay cả lỗi tạm thời cũng không có nghĩa được retry vô hạn.
+Error code mapping must follow the sending channel's contract. An API's HTTP code, an SMTP reply code, and a bounce event are three distinct sources of information; do not lump everything into a rule like "retry everything except success". Even a temporary error does not mean retrying indefinitely.
 
-Một phản hồi lỗi máy chủ hoặc timeout có thể đến sau khi hệ thống bên kia đã nhận thông điệp. Bộ phân loại cần lưu được kết quả **chưa rõ**, thay vì ép mọi tình huống thành đã gửi hoặc chắc chắn chưa gửi.
+A server error response or timeout can arrive after the remote system already accepted the message. The classifier needs to store an **unknown** outcome rather than forcing every case into sent or definitely not sent.
 
-## 4. Một ý định giao thư ổn định cho nhiều lần thử
+## 4. A stable delivery intent across multiple attempts
 
-Một mô hình dữ liệu có thể gồm:
+A data model might include:
 
 ```text
 recoveryDelivery:
@@ -86,40 +86,40 @@ recoveryDelivery:
     leaseVersion
 ```
 
-`deliveryId` đại diện cho một ý định giao thư, không phải một lần gọi mạng. `attemptCount` đếm các lần đã bắt đầu thực hiện theo quy tắc rõ ràng, bao gồm lần có kết quả chưa rõ. Mỗi attempt có thể được ghi trong bản ghi con với thời điểm, loại lỗi và mã tương quan, không chứa token hoặc nội dung bí mật.
+`deliveryId` represents a delivery intent, not a single network call. `attemptCount` counts started execution attempts according to clear rules, including attempts with an unknown outcome. Each attempt can be recorded in a child record with timestamp, error type, and correlation ID, without containing tokens or secret content.
 
-Người nhận phải lấy từ kênh đủ điều kiện đã gắn với giao dịch. Retry không được âm thầm tra lại email hiện tại rồi gửi cùng token sang địa chỉ khác. Nếu liên kết kênh thay đổi hoặc kênh bị thu hồi, bộ gửi dừng và để dịch vụ khôi phục đánh giá lại. Một địa chỉ mới cần quy trình cấp quyền riêng, không được chấp nhận chỉ vì địa chỉ cũ giao thư thất bại.
+The recipient must come from the eligible channel bound to the transaction. Retries must not silently re-query the current email and send the same token to a different address. If the channel binding changes or the channel is revoked, the dispatcher stops and lets the recovery service re-evaluate. A new address requires its own authorization workflow, and must not be accepted just because delivery to the old address failed.
 
-Payload cần ổn định giữa các lần thử cùng một ý định: người nhận, mục đích, liên kết, phiên bản mẫu và khóa idempotency phải tuân theo cùng hợp đồng. Thay nội dung nhưng giữ một khóa mà nhà cung cấp coi là cùng yêu cầu có thể gây lỗi hoặc kết quả không như dự kiến.
+The payload must remain stable across attempts of the same intent: recipient, purpose, link, template version, and idempotency key must follow the same contract. Changing content while reusing a key that the provider treats as the same request can cause errors or unexpected results.
 
-### Lưu token để gửi và lưu token để xác minh là hai nhu cầu khác nhau
+### Storing tokens for sending vs. verifying are two different needs
 
-Nếu dịch vụ xác minh chỉ lưu bản băm token, bộ gửi không thể tái tạo token gốc từ bản băm đó. Cần thiết kế trước cách cung cấp lại cùng thông điệp cho retry, chẳng hạn lưu payload được mã hóa trong kho ngắn hạn và chỉ cấp quyền giải mã cho bộ gửi cần thiết.
+If the verification service stores only a token hash, the dispatcher cannot reconstruct the raw token from that hash. You must design ahead how the same message is provided for retries, such as storing an encrypted payload in a short-lived store and granting decryption rights only to the required dispatcher.
 
-Nội dung email, payload trong outbox, hàng đợi, kho lỗi và dữ liệu ở nhà cung cấp đều có thể chứa token bearer. Chúng cần phân quyền, mã hóa phù hợp và thời hạn lưu theo mục đích. Không đưa payload đầy đủ vào log để tiện retry, và không tự phát token mới mỗi khi không còn truy cập được payload cũ.
+Email bodies, outbox payloads, queues, error stores, and provider-side data may all contain bearer tokens. They require proper access controls, encryption, and purpose-scoped retention periods. Do not dump full payloads into logs for retry convenience, and do not auto-issue a new token whenever the old payload can no longer be accessed.
 
-### Ghi nhận ý định cùng giao dịch nghiệp vụ
+### Recording intent together with the business transaction
 
-Có thể ghi yêu cầu khôi phục, token và bản ghi outbox trong một giao dịch lưu trữ rồi mới để bộ gửi xử lý. Cách này tránh tình huống đã tạo token nhưng mất hoàn toàn công việc gửi, hoặc gửi email cho một yêu cầu chưa commit.
+You can write the recovery request, token, and outbox record inside a single storage transaction before letting the dispatcher process it. This avoids issuing a token while completely losing the send job, or sending an email for an uncommitted request.
 
-Outbox giúp chuyển giao công việc bền vững; nó không bảo đảm email chỉ được gửi đúng một lần. Nếu tiến trình chết sau khi nhà cung cấp đã nhận nhưng trước khi ghi lại kết quả, công việc vẫn có thể được xử lý lần nữa. Cần cơ chế idempotency và đối soát ở ranh giới hệ thống, không chỉ một cờ đã xử lý trong cơ sở dữ liệu nội bộ.
+An outbox ensures durable job handoff; it does not guarantee an email is sent exactly once. If a process dies after the provider accepted but before recording the result, the job may still be picked up again. Idempotency and reconciliation mechanisms are needed at the system boundary, not merely a processed flag in the internal database.
 
-## 5. Backoff, jitter, hạn mức và deadline
+## 5. Backoff, jitter, quotas, and deadlines
 
-Retry cần có cả giới hạn số lần lẫn giới hạn thời gian. Một chính sách minh họa có thể dùng:
+Retries need both an attempt-count limit and a time limit. An illustrative policy might use:
 
 ```text
-maxAttempts = 4                 # gồm cả lần gửi đầu tiên
-baseDelay = 5 giây
-maxDelay = 60 giây
-minimumSpacing = 2 giây
-maxSubmissionAge = 2 phút
-minimumUsefulWindow = 2 phút
+maxAttempts = 4                 # including the first send attempt
+baseDelay = 5 seconds
+maxDelay = 60 seconds
+minimumSpacing = 2 seconds
+maxSubmissionAge = 2 minutes
+minimumUsefulWindow = 2 minutes
 ```
 
-Các giá trị trên chỉ dùng để giải thích, không phải tiêu chuẩn bắt buộc cho mọi sản phẩm. Cần chọn theo thời hạn token, độ trễ kênh gửi, lưu lượng và mức rủi ro chấp nhận được.
+These values are for explanation only, not mandatory standards for every product. Choose them based on token lifetime, channel latency, traffic volume, and acceptable risk.
 
-Sau lần thất bại thứ n thuộc nhóm được phép retry:
+After the n-th failure in a retry-eligible group:
 
 ```text
 ceiling(n) = min(maxDelay, baseDelay * 2^(n - 1))
@@ -132,11 +132,11 @@ nextAttemptAt = max(
 )
 ```
 
-Backoff tăng thời gian chờ khi lỗi kéo dài. Jitter phân tán các lần thử để nhiều công việc không cùng dồn trở lại sau sự cố. Thời gian nhà cung cấp yêu cầu chờ, nếu có ý nghĩa theo hợp đồng, là một ràng buộc cần tôn trọng; không thử sớm hơn chỉ vì backoff nội bộ ngắn hơn.
+Backoff increases wait times when errors persist. Jitter spreads attempts out so many jobs do not slam back in at once after an outage. Provider-requested wait times, when meaningful per contract, are constraints to respect; do not retry earlier just because local backoff is shorter.
 
-Chỉ xét lịch trên khi trạng thái vẫn cho retry và số lần thử còn ngân sách. Tính toán cần giới hạn số mũ và kiểm tra cấu hình để tránh tràn số hoặc khoảng chờ âm.
+Only evaluate the schedule above when the state still allows retries and attempt budgets remain. Calculations must cap exponents and validate configuration to avoid integer overflow or negative wait times.
 
-Một deadline gửi minh họa:
+An illustrative submission deadline:
 
 ```text
 submissionDeadline = min(
@@ -146,55 +146,55 @@ submissionDeadline = min(
 )
 ```
 
-Không lên lịch nếu thời điểm thử tiếp theo cùng ngân sách timeout của lần gọi đã vượt deadline. Khi công việc thực sự chạy, phải kiểm tra lại thời gian, trạng thái yêu cầu, token, phiên bản và ngân sách; công việc có thể đã nằm trong hàng đợi lâu hơn dự kiến.
+Do not schedule if the next attempt time plus the call timeout budget already exceeds the deadline. When the job actually runs, re-check time, request state, token, version, and budgets; the job may have sat in the queue longer than expected.
 
-Khoảng đệm trước khi token hết hạn chỉ tăng cơ hội người dùng kịp thao tác; nó không bảo đảm độ trễ giao thư ở bên ngoài. Nhà cung cấp có thể vẫn giao một email sau hạn. Endpoint khôi phục phải từ chối token hết hạn, đã dùng hoặc bị thu hồi; retry không được kéo dài thời hạn token để làm cho thư đến muộn trở nên hợp lệ.
+The buffer before token expiration only improves the odds the user has time to act; it does not guarantee external delivery latency. Providers may still deliver an email after expiration. The recovery endpoint must reject expired, used, or revoked tokens; retries must not extend token validity to make late emails usable.
 
-## 6. Timeout chưa rõ kết quả và giới hạn của idempotency
+## 6. Uncertain timeout outcomes and limits of idempotency
 
-Giả sử ứng dụng gửi email, nhà cung cấp đã tiếp nhận nhưng phản hồi bị mất. Nếu ứng dụng coi timeout là chắc chắn chưa gửi và tạo thông điệp mới, người dùng có thể nhận hai thư. Nếu lần thử thứ hai còn phát token mới, họ có thể nhận hai liên kết với hiệu lực khác nhau.
+Suppose the application sends an email, the provider accepts it, but the response is lost. If the application treats the timeout as definitely unsent and creates a new message, the user may receive two emails. If the second attempt also issues a new token, they may receive two links with different lifetimes.
 
-Khi nhà cung cấp hỗ trợ idempotency cho thao tác gửi, cần dùng một khóa ổn định cho cùng ý định giao thư, trong phạm vi tài khoản nhà cung cấp phù hợp. Retry cùng payload và cùng khóa trong thời gian bảo đảm có thể giúp nhà cung cấp nhận ra đây là yêu cầu lặp.
+When a provider supports idempotency for send operations, use a stable key for the same delivery intent within the appropriate provider account scope. Retrying with the same payload and same key within the guaranteed window can help the provider recognize it as a duplicate request.
 
-Cần kiểm tra rõ các điều kiện của khả năng này trong tích hợp:
+Clearly verify the conditions of this capability in your integration:
 
-- Khóa có được hỗ trợ cho đúng API gửi đang dùng hay không.
-- Thời gian nhà cung cấp ghi nhớ khóa và giới hạn phạm vi của khóa.
-- Cách xử lý hai yêu cầu đồng thời hoặc cùng khóa nhưng payload khác nhau.
-- Khả năng truy vấn kết quả bằng khóa hoặc mã thông điệp nếu có.
-- Những lớp thư viện, proxy hoặc cơ chế failover nào có thể tạo thêm lần gọi.
+- Whether the key is supported for the exact send API being used.
+- How long the provider remembers the key and the key's scope limits.
+- How concurrent requests or identical keys with different payloads are handled.
+- Whether results can be queried by key or message ID if available.
+- Which library layers, proxies, or failover mechanisms could trigger extra calls.
 
-Một header do ứng dụng tự đặt không tạo tính idempotent nếu nhà cung cấp không xử lý nó. Tương tự, `Message-ID` của email có thể hỗ trợ tương quan nhưng không phải cam kết rằng hệ thống thư sẽ loại mọi bản sao.
+An application-invented header does not create idempotency if the provider does not process it. Similarly, an email `Message-ID` can assist correlation, but is not a guarantee that the mail system will deduplicate copies.
 
-Trạng thái chưa rõ có thể được xử lý theo thứ tự phù hợp với khả năng tích hợp:
+Unknown states can be handled in an order suited to integration capabilities:
 
 ```text
 UNKNOWN_ACCEPTANCE
-    -> đối soát bằng định danh tương quan, nếu có cơ chế tin cậy
-    -> hoặc thử cùng ý định bằng idempotency còn được bảo đảm
-    -> nếu vẫn không rõ: giữ trạng thái chưa xác định và dừng theo ngân sách
+    -> reconcile via correlation identifier, if a trusted mechanism exists
+    -> or retry the same intent using guaranteed idempotency
+    -> if still unknown: keep uncertain state and stop per budget
 ```
 
-Không đổi khóa chỉ vì đã timeout. Khi cửa sổ bảo đảm idempotency kết thúc, một lần gửi mới có thể trở thành một bản sao; chính sách phải quyết định rõ có chấp nhận rủi ro đó hay cần xử lý vận hành. Không tuyên bố khả năng giao email đúng một lần trong mọi trường hợp khi ranh giới nhà cung cấp không có bảo đảm tương ứng.
+Do not change the key simply because a timeout occurred. Once the idempotency guarantee window ends, a new submission may become a duplicate; policy must explicitly decide whether to accept that risk or handle it operationally. Do not claim exactly-once email delivery in all cases when the provider boundary offers no corresponding guarantee.
 
-Chuyển sang nhà cung cấp dự phòng cũng không tự giải quyết kết quả chưa rõ. Hai nhà cung cấp độc lập thường không chia sẻ kho chống trùng; cùng `deliveryId` ở hệ thống nội bộ không khiến họ biết lần gửi ở bên kia. Failover cần phân biệt trường hợp chắc chắn chưa được tiếp nhận với trường hợp có thể đã được tiếp nhận, đồng thời giữ ngân sách tổng và kiểm soát rủi ro gửi trùng.
+Switching to a backup provider does not automatically resolve uncertain outcomes either. Two independent providers usually do not share deduplication stores; the same internal `deliveryId` does not tell one provider about a send at the other. Failover must distinguish cases that were definitely not accepted from cases that may have been accepted, while maintaining total budgets and controlling duplicate risk.
 
-## 7. Bộ xử lý hàng đợi và trạng thái giao thư
+## 7. Queue workers and delivery states
 
-Có thể phân loại trạng thái nội bộ như sau:
+Internal states can be categorized as follows:
 
-| Trạng thái minh họa | Ý nghĩa |
+| Illustrative state | Meaning |
 | --- | --- |
-| `PENDING` | Ý định đã ghi nhận, chưa bắt đầu gửi |
-| `SENDING` | Một bộ xử lý đang thực hiện một lần gọi |
-| `RETRY_WAIT` | Có lỗi được phép thử lại và đã có lịch tiếp theo |
-| `UNKNOWN_ACCEPTANCE` | Chưa xác định nhà cung cấp đã tiếp nhận hay chưa |
-| `ACCEPTED` | Có xác nhận tiếp nhận; theo dõi kết quả giao bằng dữ liệu riêng |
-| `STOPPED` | Dừng vì hết ngân sách, deadline, thu hồi hoặc lỗi không thể retry |
+| `PENDING` | Intent recorded, sending not started |
+| `SENDING` | A worker is executing a call |
+| `RETRY_WAIT` | Retry-eligible error occurred and next attempt is scheduled |
+| `UNKNOWN_ACCEPTANCE` | Undetermined whether the provider accepted |
+| `ACCEPTED` | Acceptance confirmed; track delivery outcomes with separate data |
+| `STOPPED` | Stopped due to exhausted budget, deadline, revocation, or non-retryable error |
 
-Kết quả giao sau tiếp nhận như delivered, bounce hoặc complaint nên có thông tin riêng gắn với thông điệp và sự kiện tương ứng. Không coi mọi sự kiện đến sau là một bước tăng trạng thái đơn giản: bounce có thể đến sau accepted, còn sự kiện accepted bị giao trễ không được ghi đè kết quả giao đã biết.
+Post-acceptance delivery outcomes such as delivered, bounce, or complaint should have separate data tied to the corresponding message and event. Do not treat every arriving event as a simple monotonic state transition: a bounce can arrive after accepted, and a delayed accepted event must not overwrite a known delivery outcome.
 
-Luồng xử lý minh họa:
+Illustrative processing flow:
 
 ```text
 processDelivery(deliveryId):
@@ -220,87 +220,87 @@ processDelivery(deliveryId):
         persist STOPPED with an internal reason
 ```
 
-Việc giành công việc và giữ chỗ cho một lần thử cần nguyên tử để hai bộ xử lý không cùng vượt hạn mức. Cần kiểm tra quyền sở hữu hoặc phiên bản lease khi ghi kết quả, để một bộ xử lý cũ không ghi đè trạng thái mới. Không giữ một giao dịch cơ sở dữ liệu mở suốt lời gọi mạng dài chỉ để chờ email.
+Claiming a job and reserving an attempt must be atomic so two workers cannot both exceed limits. Ownership or lease versions must be checked when writing results so a stale worker cannot overwrite newer state. Never hold a database transaction open across a long network call just to wait on email.
 
-Lease có thể hết hạn khi lời gọi bên ngoài vẫn đang chạy. Phiên bản lease bảo vệ việc ghi nội bộ nhưng không tự ngăn bộ xử lý cũ tiếp tục gửi cho nhà cung cấp. Vì vậy, vẫn cần idempotency ở ranh giới gửi hoặc chính sách xử lý trùng phù hợp; không xem khóa hàng đợi là bảo đảm tuyệt đối về số thư được giao.
+A lease can expire while an external call is still running. Lease versions protect internal writes, but do not stop an old worker from continuing its call to the provider. Therefore, idempotency at the send boundary or an appropriate duplicate-handling policy is still needed; do not view queue locks as an absolute guarantee on delivered message count.
 
-Cần chỉ định lớp nào sở hữu retry. Nếu thư viện HTTP tự thử ba lần, bộ xử lý hàng đợi thử bốn lần và một proxy cũng thử lại, lưu lượng thực có thể lớn hơn bộ đếm hiển thị. Tắt các retry không cần thiết hoặc tích hợp chúng vào cùng ngân sách, timeout và mã tương quan. Việc nhận lại cùng một job không được khởi tạo một ngân sách hoàn toàn mới.
+Specify which layer owns retries. If the HTTP library retries three times on its own, the queue worker retries four times, and a proxy also retries, actual traffic can far exceed visible counters. Disable unnecessary retries or integrate them into a single budget, timeout, and correlation ID. Re-receiving the same job must not initialize a brand-new budget.
 
-Khi đã ghi nhận accepted, việc hàng đợi giao lại job phải trở thành thao tác không tạo thêm lần gửi. Khi đã stopped do token không còn hiệu lực, job cũ không được làm sống lại thông điệp chỉ vì một người vận hành khởi động lại bộ xử lý.
+Once accepted is recorded, queue redelivery of the job must become a no-op that creates no additional sends. Once stopped because a token is no longer valid, old jobs must not resurrect the message just because an operator restarts a worker.
 
-### Thay đổi bảo mật trong lúc đang gọi nhà cung cấp
+### Security changes while calling the provider
 
-Yêu cầu có thể bị hủy hoặc token bị dùng ngay sau lần kiểm tra cuối của bộ gửi. Không có một phép kiểm tra trước gửi nào tự thu hồi được email đã rời hệ thống. Cần dừng những công việc còn kiểm soát được, đồng thời bảo đảm endpoint khôi phục kiểm tra hiệu lực phía máy chủ ở thời điểm token được sử dụng.
+A request may be canceled or a token redeemed right after the dispatcher's last check. No pre-send check can recall an email that has already left the system. Stop jobs you still control while ensuring the recovery endpoint validates server-side validity at the time the token is redeemed.
 
-Một thư đã gửi nhưng không còn cấp quyền là kết quả cần được xử lý rõ trong giao diện. Không được kéo dài token hoặc tạo quyền mới để làm cho mọi thư đã gửi đều sử dụng được.
+A sent email that no longer grants privileges is an outcome the UI must handle clearly. Never extend tokens or mint new privileges just to make every sent email usable.
 
-## 8. Callback, suppression và hàng đợi lỗi
+## 8. Callbacks, suppression, and dead-letter queues
 
-Sự kiện từ nhà cung cấp phải được xác thực theo cơ chế của tích hợp, đối chiếu đúng tài khoản gửi, thông điệp và người nhận nội bộ. Cần chống xử lý lặp bằng định danh sự kiện phù hợp và xử lý việc đến sai thứ tự. Không tin một trường `delivered = true` do nguồn tùy ý gửi vào endpoint công khai.
+Provider events must be authenticated per the integration's mechanism and matched to the exact sending account, message, and internal recipient. Prevent duplicate processing with proper event identifiers and handle out-of-order arrivals. Never trust a `delivered = true` field sent by an arbitrary source to a public endpoint.
 
-Callback không được tự đánh dấu giao dịch khôi phục là đã xác minh, đổi mật khẩu, tắt MFA hoặc thu hồi phiên. Nó cung cấp dữ liệu vận hành về giao thư; bằng chứng sử dụng token là một luồng riêng.
+Callbacks must not automatically mark a recovery transaction as verified, change passwords, disable MFA, or revoke sessions. They supply operational delivery data; proof of token redemption is a separate flow.
 
-Đối với bounce hoặc complaint, hệ thống cần phân loại theo hợp đồng kênh gửi và chính sách suppression. Nếu địa chỉ đang bị chặn vì lý do phù hợp, retry liên tục hoặc đổi nhà cung cấp để né suppression sẽ làm vấn đề nặng hơn. Không tự xóa email khỏi tài khoản hoặc sửa đích nhận thư chỉ dựa vào một callback chưa được xác minh.
+For bounces or complaints, the system needs to classify them per the sending channel contract and suppression policy. If an address is blocked for a valid reason, retrying continuously or switching providers to evade suppression will worsen the problem. Do not automatically delete an email from an account or alter the destination based solely on an unverified callback.
 
-Lỗi cấu hình hoặc danh tính người gửi cần được xử lý như sự cố tích hợp. Tạm dừng gửi, sửa cấu hình và đánh giá lại các ý định còn đủ điều kiện sẽ phù hợp hơn việc để từng tài khoản tự thử vô hạn. Sau khi sửa, chỉ những công việc còn đúng trạng thái, thời hạn và ngân sách mới được xem xét tiếp.
+Configuration or sender identity errors should be treated as integration incidents. Pausing sends, fixing configuration, and re-evaluating still-eligible intents is better than letting individual accounts retry endlessly. After fixing, only jobs still matching state, time, and budget constraints are reconsidered.
 
-Hàng đợi lỗi giúp điều tra những công việc đã dừng. Nó không phải nơi giữ các token còn hoạt động vô thời hạn hoặc nơi cho phép phát lại mọi email bằng một nút bấm. Khi xử lý lại cần:
+Dead-letter queues help investigate stopped jobs. They are not storage for keeping active tokens indefinitely or a place to replay all emails with one button. When reprocessing:
 
-1. Xác định nguyên nhân và kết quả các lần gửi trước, nhất là trường hợp chưa rõ đã được tiếp nhận.
-2. Kiểm tra lại giao dịch, token, kênh, deadline, suppression và hạn mức.
-3. Phân biệt tiếp tục cùng ý định còn hợp lệ với việc cần một yêu cầu khôi phục mới có cấp quyền riêng.
-4. Ghi lịch sử thao tác; không đặt lại bộ đếm hoặc gia hạn token chỉ để công việc chuyển thành thành công.
+1. Identify the cause and results of prior attempts, especially cases where acceptance was unknown.
+2. Re-check transaction, token, channel, deadline, suppression, and quotas.
+3. Distinguish continuing the same still-valid intent from needing a new recovery request with separate authorization.
+4. Log operational history; never reset counters or extend tokens just to make a job succeed.
 
-Payload bí mật trong hàng đợi lỗi cần thời hạn lưu và bảo vệ tương tự hàng đợi chính. Sau khi không còn cần cho việc gửi, nên loại bỏ phần bí mật theo chính sách lưu giữ, giữ lại dữ liệu vận hành tối thiểu phục vụ đối soát.
+Secret payloads in dead-letter queues need retention limits and protections matching the main queue. Once no longer needed for sending, remove secrets per retention policy while keeping minimal operational data for reconciliation.
 
-## 9. Chống spam, chống dò tài khoản và phản hồi người dùng
+## 9. Anti-spam, anti-enumeration, and user responses
 
-Retry của một công việc riêng lẻ vẫn phải nằm trong hạn mức tổng. Cần phối hợp các chiều phù hợp như giao dịch, tài khoản sau khi tra cứu, kênh người nhận, nguồn truy cập, tenant và tài khoản nhà cung cấp. Một tài khoản có nhiều bí danh không được tự có nhiều ngân sách gửi chỉ vì đầu vào thay đổi.
+Retries of an individual job must still fit within global quotas. Coordinate across appropriate dimensions such as transaction, resolved account, recipient channel, access source, tenant, and provider account. An account with multiple aliases must not automatically get multiple send budgets just because inputs vary.
 
-Hạn mức nội bộ giúp gộp các lần thử về cùng chủ thể. Phản hồi công khai không nên để lộ rằng email tồn tại, đang bị suppression, vừa khôi phục thành công hoặc có một loại MFA cụ thể. Có thể phản hồi có điều kiện: “Nếu thông tin khớp với tài khoản đủ điều kiện, hướng dẫn sẽ được gửi qua kênh đã đăng ký.” Nội dung, mã phản hồi và thời gian xử lý cần được xem xét cùng nhau.
+Internal rate limits help group attempts under the same subject. Public responses should not leak whether an email exists, is suppressed, just recovered successfully, or has a specific MFA type. You can give a conditional response: "If the information matches an eligible account, instructions will be sent via the registered channel." Message copy, status codes, and response timing should be reviewed together.
 
-Ở ngữ cảnh người dùng đã có quyền quản lý đúng giao dịch, giao diện có thể biểu diễn đang xử lý và thời gian chờ hợp lý trước khi yêu cầu gửi lại. Nút gửi lại không nên tạo nhiều công việc khi người dùng bấm nhanh, tải lại trang hoặc thử lại sau mất mạng. Máy chủ phải thực thi cooldown và gộp yêu cầu, không chỉ vô hiệu hóa nút bằng JavaScript.
+In contexts where a user is already authorized to manage the right transaction, the UI can show progress and a reasonable wait time before requesting a resend. The resend button must not spawn multiple jobs when users click rapidly, reload the page, or retry after network loss. The server must enforce cooldowns and request coalescing, not just disable the button with JavaScript.
 
-Không hứa đã giao thư cho người dùng khi mới ghi nhận outbox hoặc accepted. Cũng không coi chưa thấy delivered là lý do tự gửi thêm liên tục. Hướng dẫn nên giúp người dùng chờ trong khoảng phù hợp, kiểm tra hộp thư và dùng luồng hỗ trợ hoặc phương thức đã đăng ký khác nếu chính sách cho phép.
+Do not promise the email has been delivered when only outbox or accepted is recorded. Nor treat missing delivered events as a reason to keep resending automatically. Guidance should help users wait an appropriate period, check mailboxes, and use support flows or other registered methods if policy allows.
 
-Không đề nghị chuyển token sang email mới chỉ vì thư chưa tới. Thay kênh khôi phục cần bằng chứng và quyền riêng; retry không được trở thành đường thay email của tài khoản.
+Never suggest forwarding tokens to a new email just because mail has not arrived. Changing a recovery channel requires separate proof and authorization; retries must not become a backdoor for changing account email addresses.
 
-## 10. Ví dụ: nhà cung cấp đã nhận nhưng phản hồi bị mất
+## 10. Example: provider accepted but response was lost
 
-Lan tạo yêu cầu `r-724` lúc 09:00. Token hết hạn lúc 09:10. Ý định giao thư `d-902` có tối đa bốn lần gọi, tuổi gửi tối đa hai phút và khoảng đệm sử dụng hai phút theo cấu hình minh họa ở trên. Deadline gửi được tính là 09:02, vì giới hạn tuổi gửi sớm hơn các mốc còn lại.
+Lan creates request `r-724` at 09:00. The token expires at 09:10. Delivery intent `d-902` has a maximum of four calls, a maximum submission age of two minutes, and a two-minute usage buffer under the illustrative configuration above. The submission deadline is calculated as 09:02, because the submission age limit is earlier than the other milestones.
 
-1. Bộ gửi dành một lần thử cho `d-902`, lấy payload ổn định và gọi nhà cung cấp với khóa idempotency `k-902`.
-2. Nhà cung cấp tiếp nhận thư, nhưng kết nối bị mất trước khi ứng dụng nhận được phản hồi. Hệ thống ghi kết quả chưa rõ, không phát token khác và không kết luận chắc chắn chưa gửi.
-3. Tích hợp hỗ trợ gọi lại bằng cùng khóa trong cửa sổ bảo đảm. Sau khoảng chờ phù hợp, bộ gửi dùng lại cùng payload và `k-902`, trong ngân sách đã quy định.
-4. Nhà cung cấp trả lại kết quả của cùng thông điệp `m-381`. Ứng dụng ghi accepted và dừng các lần gửi ở lớp ứng dụng cho ý định này.
-5. Callback delivered đến sau được xác thực và đối chiếu với `m-381`. Nó cập nhật dữ liệu vận chuyển, không tự xác minh tài khoản của Lan.
-6. Lan dùng liên kết. Máy chủ kiểm tra token còn hạn, chưa dùng, đúng giao dịch và đáp ứng chính sách trước khi cấp quyền khôi phục được phép.
+1. The dispatcher reserves an attempt for `d-902`, retrieves the stable payload, and calls the provider with idempotency key `k-902`.
+2. The provider accepts the email, but the connection drops before the application receives the response. The system records an unknown outcome, issues no other token, and does not assume it was definitely unsent.
+3. The integration supports calling again with the same key within the guaranteed window. After an appropriate wait, the dispatcher reuses the same payload and `k-902`, within the defined budget.
+4. The provider returns the result for the same message `m-381`. The application records accepted and stops application-layer sends for this intent.
+5. A later delivered callback is authenticated and matched to `m-381`. It updates transport data without verifying Lan's account.
+6. Lan uses the link. The server verifies the token is unexpired, unused, matches the transaction, and satisfies policy before granting permitted recovery privileges.
 
-Nếu thay vào đó hệ thống chưa có xác nhận tiếp nhận và chỉ khôi phục kết nối được lúc 09:03, ý định đã vượt deadline gửi. Bộ gửi dừng, không gửi một thư cũ bằng cách gia hạn token. Nếu Lan cần một yêu cầu mới, luồng khởi tạo hoặc gửi lại có kiểm soát sẽ quyết định việc đó.
+If instead the system still had no acceptance confirmation and only restored connectivity at 09:03, the intent would have passed the submission deadline. The dispatcher stops rather than sending an old message by extending the token. If Lan needs a new request, a controlled initiation or resend flow decides that.
 
-Nếu nhà cung cấp đã nhận từ trước nhưng giao email sau 09:10, token trong thư vẫn hết hạn. Không có chính sách retry nào bảo đảm tuyệt đối thời điểm thư tới; kiểm tra hiệu lực tại endpoint khôi phục là lớp bảo vệ cuối cùng.
+If the provider had accepted earlier but delivered the email after 09:10, the token in the message is still expired. No retry policy absolutely guarantees delivery arrival time; validity verification at the recovery endpoint is the final line of defense.
 
-## 11. Quan sát vận hành và các tình huống cần kiểm chứng
+## 11. Operational observability and scenarios to verify
 
-Các số liệu hữu ích gồm số ý định giao thư, số attempt trên mỗi ý định, tỷ lệ lỗi tạm thời, tỷ lệ kết quả chưa rõ, thời gian chờ hàng đợi, xác nhận accepted, sự kiện giao lỗi và số công việc dừng theo từng nguyên nhân. Cần phân biệt số lần ứng dụng gọi gửi với số thông điệp được nhà cung cấp tiếp nhận; hai số đó không phải lúc nào cũng bằng nhau.
+Useful metrics include delivery intent count, attempts per intent, temporary error rate, unknown outcome rate, queue wait time, accepted confirmations, delivery error events, and jobs stopped by reason. Distinguish application send calls from messages accepted by the provider; those two numbers are not always equal.
 
-Nhật ký nên có mã giao dịch, delivery, attempt, nhà cung cấp, mã tương quan và loại lỗi đã được lọc. Không ghi URL chứa token, nội dung thư đầy đủ hoặc thông tin xác minh nhạy cảm. Cảnh báo nên ưu tiên vấn đề có ý nghĩa như tăng timeout chưa rõ, backlog vượt deadline, lỗi xác thực nhà cung cấp hoặc tăng suppression, thay vì phát cảnh báo cho từng thư riêng lẻ.
+Logs should include transaction ID, delivery, attempt, provider, correlation ID, and sanitized error type. Do not log token-bearing URLs, full email bodies, or sensitive verification info. Alerts should prioritize meaningful issues such as rising unknown timeouts, backlogs exceeding deadlines, provider authentication failures, or rising suppressions, rather than alerting on every individual email.
 
-| Tình huống cần kiểm chứng | Hành vi mong đợi |
+| Scenario to verify | Expected behavior |
 | --- | --- |
-| Lỗi tạm thời được xác nhận chưa tiếp nhận | Cùng ý định được thử lại với backoff, jitter và ngân sách còn hiệu lực |
-| Timeout sau khi nhà cung cấp có thể đã nhận | Giữ trạng thái chưa rõ; đối soát hoặc dùng idempotency được bảo đảm |
-| Đã accepted nhưng chưa có delivered | Không tự tạo thêm lần gửi ở lớp ứng dụng chỉ vì thiếu callback |
-| Hai bộ xử lý cùng nhận một job | Giữ chỗ attempt nguyên tử; không vượt ngân sách do xử lý trùng |
-| Bộ xử lý chết hoặc lease hết hạn sau lời gọi gửi | Kết quả được đối soát; không giả định rằng chưa gửi |
-| Retry ngầm ở thư viện và hàng đợi | Số lần gọi thực được tính trong chính sách tổng |
-| Job chạy sau deadline hoặc token đã hết hạn | Dừng; không gia hạn token hoặc phát token thay thế tự động |
-| Yêu cầu bị hủy, hoàn tất hoặc kênh đã đổi | Không tiếp tục gửi quyền cũ sang trạng thái hoặc địa chỉ mới |
-| Lỗi cấu hình hoặc suppression còn hiệu lực | Dừng đúng nguyên nhân; không đổi nhà cung cấp chỉ để né kiểm soát |
-| Người dùng bấm gửi lại liên tục | Cooldown, gộp yêu cầu và hạn mức được thực thi phía máy chủ |
-| Callback giả, lặp hoặc đến sai thứ tự | Không làm sai trạng thái hoặc cấp quyền khôi phục |
-| Xử lý lại công việc từ hàng đợi lỗi | Kiểm tra lại quyền, thời hạn và kết quả gửi trước; không reset ngân sách tùy ý |
-| Email đến sau khi token hết hạn hoặc bị dùng | Endpoint khôi phục từ chối token theo trạng thái hiện tại |
-| Thiếu khả năng idempotency xuyên nhà cung cấp | Không tuyên bố giao đúng một lần; failover tuân theo chính sách rủi ro gửi trùng |
+| Temporary error confirmed unaccepted | Same intent is retried with backoff, jitter, and active budget |
+| Timeout after provider may have accepted | Keep unknown state; reconcile or use guaranteed idempotency |
+| Already accepted but no delivered event yet | Do not auto-create extra application sends just for missing callback |
+| Two workers pick up the same job | Atomic attempt reservation; no budget overrun from duplicate processing |
+| Worker dies or lease expires after send call | Outcome is reconciled; do not assume unsent |
+| Hidden retries in libraries and queues | Actual call counts are accounted for in total policy |
+| Job runs past deadline or token expired | Stop; do not extend token or auto-issue replacement token |
+| Request canceled, completed, or channel changed | Do not continue sending old privilege to new state or address |
+| Config error or active suppression | Stop for the right reason; do not switch providers just to evade controls |
+| User clicks resend repeatedly | Cooldowns, coalescing, and quotas enforced server-side |
+| Spoofed, duplicate, or out-of-order callbacks | Do not corrupt state or grant recovery privileges |
+| Reprocessing jobs from dead-letter queue | Re-check permissions, expiration, and prior send outcomes; do not reset budgets arbitrarily |
+| Email arrives after token expired or used | Recovery endpoint rejects token per current state |
+| Lack of cross-provider idempotency | Do not claim exactly-once delivery; failover obeys duplicate risk policy |
 
-Một chính sách retry an toàn giúp thông điệp còn giá trị được gửi lại trong phạm vi kiểm soát. Nó giữ nguyên ràng buộc tài khoản, kênh, token và ngân sách, đồng thời phản ánh trung thực những trường hợp chưa xác định được kết quả ở hệ thống bên ngoài.
+A safe retry policy helps still-valid messages be retried within controlled bounds. It preserves account, channel, token, and budget constraints while honestly reflecting uncertain outcomes at external systems.

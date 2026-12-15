@@ -1,514 +1,514 @@
 # Identification failure
 
-Identification failure là điểm yếu khiến hệ thống không xác định đúng principal, account, workload, tenant hoặc đối tượng đang tham gia một thao tác. Lỗi có thể xuất hiện khi tạo danh tính, tra cứu account, chuẩn hóa identifier, liên kết identity giữa nhiều hệ thống, xử lý account trùng, thay đổi email/phone, phục hồi account hoặc ánh xạ claim từ identity provider. Khi hệ thống gắn request với sai principal, attacker có thể mạo danh người khác, truy cập nhầm tenant, chiếm account đã tái sử dụng hoặc làm sai lệch audit.
+Identification failure is a weakness that prevents a system from accurately identifying the principal, account, workload, tenant, or object participating in an operation. Errors can arise when creating identities, looking up accounts, normalizing identifiers, linking identities across systems, handling duplicate accounts, changing email/phone numbers, recovering accounts, or mapping claims from an identity provider. When a system associates a request with the wrong principal, an attacker can impersonate someone else, access the wrong tenant, take over a recycled account, or corrupt audit attribution.
 
-Identification, authentication và authorization là ba bước liên quan nhưng khác nhau. Identification trả lời “đây là principal nào”; authentication xác minh requester kiểm soát authenticator của principal đó; authorization quyết định principal được làm gì trên resource. Một login thành công không chứng minh mapping identity chính xác, và một identifier hợp lệ không chứng minh người gửi request sở hữu identity đó.
+Identification, authentication, and authorization are three related yet distinct steps. Identification answers "which principal is this"; authentication verifies the requester controls an authenticator for that principal; authorization decides what the principal is permitted to do on a resource. A successful login does not prove the identity mapping is accurate, and a valid identifier does not prove the sender owns that identity.
 
-Trong attack surface, cần theo dõi identifier từ điểm nhập tới nơi được dùng để chọn account, tenant, session, credential, role hoặc resource. Mục tiêu là bảo đảm identifier duy nhất trong đúng namespace, được chuẩn hóa nhất quán, gắn với identity đã xác minh, có lifecycle rõ ràng và không thể bị requester tùy ý thay thế để chuyển sang principal khác.
+Within the attack surface, trace identifiers from their entry point to where they select an account, tenant, session, credential, role, or resource. The goal is to ensure identifiers are unique within the proper namespace, normalized consistently, bound to verified identities, governed by a clear lifecycle, and cannot be arbitrarily swapped by a requester to switch to another principal.
 
-## 1. Identification failure là gì?
+## 1. What is identification failure?
 
-Identification failure xảy ra khi hệ thống không thể xác định hoặc duy trì đúng danh tính của subject trong một hoạt động. Nguyên nhân có thể là identifier không duy nhất, mapping sai, dữ liệu định danh stale, normalization không nhất quán, account bị tái sử dụng, trust federation quá rộng hoặc logic lookup dựa trên input chưa được xác minh.
+Identification failure occurs when a system cannot accurately determine or preserve the identity of a subject in an activity. Causes may include non-unique identifiers, incorrect mappings, stale identifying data, inconsistent normalization, recycled accounts, overly broad federation trust, or lookup logic based on unverified input.
 
-Ví dụ:
+Examples:
 
-- Hai account có cùng email sau khi import hoặc migration.
-- Hệ thống bỏ dấu chấm hoặc đổi chữ hoa/thường theo quy tắc không phù hợp với identity provider.
-- Một account đã đóng được gán lại email/phone cho người mới nhưng record cũ vẫn còn.
-- API nhận tenant ID do client gửi rồi dùng trực tiếp để chọn identity context.
-- OIDC/SAML subject được ánh xạ bằng thuộc tính có thể thay đổi thay vì identifier ổn định.
-- Account recovery liên kết authenticator mới với sai account.
-- Service dùng chung một service account nên không xác định được workload thực tế.
+- Two accounts share the same email after an import or migration.
+- A system strips dots or changes letter casing using rules incompatible with the identity provider.
+- A closed account's email/phone is reassigned to a new person while the old record remains.
+- An API accepts a client-supplied tenant ID and uses it directly to select identity context.
+- An OIDC/SAML subject is mapped using a mutable attribute instead of a stable identifier.
+- Account recovery binds a new authenticator to the wrong account.
+- Services share a single service account, making it impossible to identify the actual workload.
 
-Lỗi identification có thể dẫn đến authentication bypass, account takeover, cross-tenant access, privilege confusion hoặc audit attribution sai. Cần phân tích đường dữ liệu và trust relationship để xác định chính xác điểm sai.
+Identification flaws can lead to authentication bypass, account takeover, cross-tenant access, privilege confusion, or inaccurate audit attribution. Trace data flows and trust relationships to pinpoint the exact point of failure.
 
-## 2. Phân biệt identification, authentication và authorization
+## 2. Distinguishing identification, authentication, and authorization
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Identification | Principal được nhắc tới là ai? | Account ID, subject identifier, workload identity |
-| Authentication | Requester chứng minh quyền kiểm soát identity bằng gì? | Password, passkey, certificate, token |
-| Authorization | Principal được phép thực hiện action nào? | Role, scope, resource policy |
-| Accountability | Có thể truy vết ai thực hiện hành động không? | Audit actor, session, correlation |
+| Identification | Which principal is being referenced? | Account ID, subject identifier, workload identity |
+| Authentication | With what does the requester prove control over the identity? | Password, passkey, certificate, token |
+| Authorization | Which actions is the principal permitted to perform? | Role, scope, resource policy |
+| Accountability | Can who performed the action be traced? | Audit actor, session, correlation |
 
-Một hệ thống có thể xác thực đúng password nhưng vẫn chọn sai account nếu lookup identifier sai. Ngược lại, hệ thống có thể xác định đúng account nhưng authorization bị lỗi. Khi phân loại weakness, ghi rõ bước nào thất bại và hậu quả phát sinh.
+A system can validate a password correctly yet still pick the wrong account if the identifier lookup is flawed. Conversely, it can identify the right account while authorization fails. When classifying a weakness, specify which step failed and the resulting consequence.
 
-## 3. Identifier không phải authenticator
+## 3. Identifiers are not authenticators
 
-Identifier thường được dùng để tìm một record hoặc principal; nó không phải bằng chứng sở hữu identity.
+Identifiers are typically used to locate a record or principal; they are not proof of identity ownership.
 
-Ví dụ identifier:
+Example identifiers:
 
 - Username, email address, phone number.
-- Immutable internal ID hoặc subject ID.
+- Immutable internal ID or subject ID.
 - Tenant ID, organization ID, project ID.
-- Service account name hoặc workload subject.
-- Device ID, certificate subject hoặc URI SAN.
-- External identity key từ IdP.
+- Service account name or workload subject.
+- Device ID, certificate subject, or URI SAN.
+- External identity key from an IdP.
 
-Authenticator hoặc proof có thể là password, passkey, private key, certificate, token hoặc factor khác. Không cho phép truy cập chỉ vì requester biết account ID, email hoặc username. Mọi thao tác nhạy cảm phải xác minh authenticator và authorization theo policy.
+Authenticators or proofs can be passwords, passkeys, private keys, certificates, tokens, or other factors. Never grant access merely because a requester knows an account ID, email, or username. Every sensitive operation must verify the authenticator and authorization per policy.
 
-## 4. Identity namespace và uniqueness
+## 4. Identity namespaces and uniqueness
 
-Identifier chỉ có ý nghĩa duy nhất trong một namespace được xác định. Username có thể duy nhất trong tenant nhưng không duy nhất trên toàn hệ thống; account number có thể trùng giữa hai hệ thống; external subject chỉ duy nhất trong phạm vi issuer.
+An identifier is unique only within a defined namespace. A username may be unique within a tenant yet not across the entire system; an account number may collide between two systems; an external subject is unique only within its issuer's scope.
 
-Thiết kế:
+Design:
 
-- Xác định namespace rõ ràng cho từng identifier.
-- Dùng immutable internal ID làm khóa liên kết chính.
-- Kết hợp issuer/tenant với external subject khi mapping federation.
-- Enforce uniqueness ở database hoặc identity store, không chỉ ở UI.
-- Quy định collision handling khi import/migration.
-- Không giả định email là globally unique hoặc immutable.
-- Không tái sử dụng ID đã bị xóa nếu có thể làm nhầm audit hoặc reference cũ.
+- Define clear namespaces for each identifier.
+- Use an immutable internal ID as the primary linkage key.
+- Combine issuer/tenant with external subject when mapping federation.
+- Enforce uniqueness at the database or identity store, not only in the UI.
+- Define collision handling during imports/migrations.
+- Do not assume emails are globally unique or immutable.
+- Do not reuse deleted IDs if doing so could confuse audits or old references.
 
-Một identifier có thể hợp lệ trong namespace A nhưng trỏ tới principal khác trong namespace B. Mọi lookup phải bao gồm context cần thiết.
+An identifier valid in namespace A may point to a different principal in namespace B. Every lookup must include the required context.
 
-## 5. Immutable ID và mutable attributes
+## 5. Immutable IDs and mutable attributes
 
-Email, phone, username, display name và department có thể thay đổi. Immutable subject/account ID được thiết kế để giữ liên kết ổn định trong vòng đời identity.
+Email, phone, username, display name, and department can change. Immutable subject/account IDs are designed to preserve stable links throughout the identity lifecycle.
 
-Nguyên tắc:
+Principles:
 
-- Dùng internal immutable ID làm primary key.
-- Lưu email/phone như attribute có trạng thái xác minh và lịch sử.
-- Lưu external issuer và subject khi liên kết identity federation.
-- Có mapping table rõ ràng giữa internal ID và external identity.
-- Không thay primary key khi user đổi email hoặc tên.
-- Giữ lịch sử thay đổi để audit và xử lý account merge.
-- Xác minh quyền sở hữu attribute trước khi dùng nó để recovery hoặc link account.
+- Use an internal immutable ID as the primary key.
+- Store email/phone as attributes with verification status and history.
+- Store external issuer and subject when linking federated identities.
+- Maintain a clear mapping table between internal IDs and external identities.
+- Do not change the primary key when a user updates their email or name.
+- Retain change history for auditing and account merge handling.
+- Verify attribute ownership before using it for recovery or account linking.
 
-Không dùng email làm khóa duy nhất chỉ vì nó thuận tiện cho login. Email có thể được đổi, tái cấp hoặc thuộc domain được quản lý bởi bên khác.
+Do not use email as the sole key merely because it is convenient for login. Emails can be changed, reassigned, or belong to domains managed by another party.
 
-## 6. Normalization và canonicalization
+## 6. Normalization and canonicalization
 
-Normalization biến identifier về dạng chuẩn trước khi so sánh hoặc lookup. Nếu các thành phần chuẩn hóa khác nhau, cùng một input có thể được hiểu thành hai identity hoặc nhiều input khác nhau có thể bị gộp thành một.
+Normalization converts identifiers into a standard form before comparison or lookup. If components normalize differently, the same input may be treated as two identities, or different inputs may collapse into one.
 
-Rà soát:
+Review:
 
-- Quy tắc chữ hoa/chữ thường có thống nhất giữa UI, API, database và IdP không?
-- Unicode normalization có được xác định không?
-- Có xử lý khoảng trắng, ký tự điều khiển và ký tự vô hình không?
-- Email local-part có bị lowercase hoặc biến đổi theo giả định không phù hợp không?
-- Phone number có chuẩn hóa country code và extension không?
-- Username có ký tự tương tự về hình dạng (confusable) không?
-- Database collation có khác với logic ứng dụng không?
+- Are case-folding rules consistent across UI, API, database, and IdP?
+- Is Unicode normalization defined?
+- Are whitespace, control characters, and invisible characters handled?
+- Is the email local-part lowercased or altered under invalid assumptions?
+- Are phone numbers normalized for country code and extensions?
+- Do usernames contain visually similar (confusable) characters?
+- Does database collation differ from application logic?
 
-Không áp dụng một quy tắc normalization chung cho mọi loại identifier. Tuân thủ semantics của từng namespace và lưu cả giá trị hiển thị lẫn canonical value khi cần. Tránh tự gộp hai identity chỉ vì chuỗi trông giống nhau.
+Do not apply one universal normalization rule to every identifier type. Follow each namespace's semantics and store both display and canonical values when needed. Avoid automatically merging two identities merely because strings look alike.
 
-## 7. Unicode, confusable và homoglyph
+## 7. Unicode, confusables, and homoglyphs
 
-Unicode cho phép nhiều ký tự có hình dạng gần giống nhau hoặc có nhiều cách biểu diễn. Attacker có thể đăng ký tên hiển thị gần giống người dùng thật, tạo nhầm lẫn trong giao diện hoặc lợi dụng các hệ thống so sánh không nhất quán.
+Unicode allows visually similar characters or multiple equivalent representations. Attackers can register display names resembling real users, causing UI confusion or exploiting inconsistent comparison systems.
 
-Biện pháp:
+Measures:
 
-- Chọn character repertoire phù hợp cho username và identifier.
-- Dùng Unicode normalization được xác định và kiểm thử.
-- Phát hiện ký tự confusable hoặc mixed-script theo policy.
-- Hiển thị domain/issuer và immutable ID trong màn hình quản trị nhạy cảm.
-- Không dùng display name làm bằng chứng identity.
-- Giữ nguyên dữ liệu gốc để audit khi cần.
-- Kiểm tra cách identifier được render trong log, email và approval UI.
+- Choose appropriate character repertoires for usernames and identifiers.
+- Use defined and tested Unicode normalization.
+- Detect confusable or mixed-script characters per policy.
+- Display domain/issuer and immutable IDs in sensitive administrative screens.
+- Never use display names as proof of identity.
+- Preserve raw input for auditing when needed.
+- Check how identifiers render in logs, emails, and approval UIs.
 
-Confusable detection hỗ trợ phát hiện lừa đảo nhưng không thay uniqueness, authentication hoặc review. Không tự động gộp account chỉ vì tên gần giống.
+Confusable detection helps spot spoofing but does not replace uniqueness, authentication, or review. Do not auto-merge accounts solely due to similar names.
 
-## 8. Account enumeration và thông tin phản hồi
+## 8. Account enumeration and response information
 
-Account enumeration xảy ra khi response hoặc timing cho phép attacker xác định identifier nào tồn tại. Enumeration có thể hỗ trợ phishing, credential stuffing, password spraying hoặc nhắm mục tiêu account đặc quyền.
+Account enumeration occurs when responses or timing allow an attacker to determine which identifiers exist. Enumeration can aid phishing, credential stuffing, password spraying, or targeting privileged accounts.
 
-Kiểm soát:
+Controls:
 
-- Dùng response phù hợp và nhất quán cho account không tồn tại, password sai hoặc account bị hạn chế.
-- Tránh tiết lộ quá nhiều chi tiết trong login, recovery và invitation flow.
-- Rate limit theo account, IP, device và risk signal.
-- Phát hiện pattern dò nhiều identifier.
-- Không để timing khác biệt rõ rệt giữa các nhánh lookup.
-- Giữ thông tin hỗ trợ chi tiết trong audit nội bộ có kiểm soát.
-- Cân bằng giữa privacy và khả năng người dùng khôi phục account hợp lệ.
+- Use appropriate, consistent responses for nonexistent accounts, wrong passwords, or restricted accounts.
+- Avoid disclosing excessive detail in login, recovery, and invitation flows.
+- Rate limit by account, IP, device, and risk signals.
+- Detect probing patterns across multiple identifiers.
+- Avoid noticeable timing differences across lookup branches.
+- Keep detailed troubleshooting info in controlled internal audits.
+- Balance privacy with legitimate users' ability to recover accounts.
 
-Thông báo chung không nên làm mất khả năng hỗ trợ người dùng. Có thể cung cấp hướng dẫn tiếp theo qua kênh đã xác minh mà không tiết lộ account có tồn tại cho requester chưa được xác thực.
+Generic messages should not prevent helping legitimate users. Provide next-step guidance via a verified channel without revealing account existence to unauthenticated requesters.
 
-## 9. Signup và identity proofing
+## 9. Signup and identity proofing
 
-Đăng ký account cần xác định requester có quyền tạo identity trong namespace hay không. Mức proofing phụ thuộc tác động của account và dữ liệu được truy cập.
+Account registration must verify whether the requester is authorized to create an identity in the namespace. Proofing strength depends on the impact of the account and accessible data.
 
-Rà soát:
+Review:
 
-- Email/phone được xác minh trước khi dùng cho recovery hoặc notification không?
-- Organization/tenant membership được xác minh bởi owner hay chỉ do requester khai?
-- Có chống invitation reuse và token enrollment replay không?
-- Có kiểm soát domain ownership và account claim không?
-- Có quy trình duyệt cho privileged identity hoặc vendor account không?
-- Duplicate identity được xử lý thế nào?
-- Có audit ai tạo, ai approve và nguồn invitation không?
+- Are email/phone verified before being used for recovery or notifications?
+- Is organization/tenant membership verified by an owner rather than solely self-asserted by the requester?
+- Are invitation reuse and enrollment token replay prevented?
+- Are domain ownership and account claims controlled?
+- Is there an approval process for privileged identities or vendor accounts?
+- How are duplicate identities handled?
+- Are creator, approver, and invitation source audited?
 
-Không coi việc user nhập email thuộc domain công ty là bằng chứng họ là nhân viên. Dùng nguồn authoritative hoặc quy trình sponsor/approval phù hợp.
+Do not treat entering an email in a company domain as proof of employment. Use authoritative sources or appropriate sponsor/approval workflows.
 
-## 10. Login identifier và account lookup
+## 10. Login identifiers and account lookup
 
-Login thường nhận username, email, phone hoặc external subject rồi tìm account tương ứng. Lookup phải rõ namespace và không cho input điều khiển truy vấn ngoài phạm vi.
+Login commonly accepts a username, email, phone, or external subject and looks up the corresponding account. Lookups must specify namespace and prevent input from altering queries outside scope.
 
-Kiểm soát:
+Controls:
 
-- Dùng parameterized query hoặc ORM an toàn.
-- Chuẩn hóa theo rule của identifier type.
-- Giới hạn lookup trong tenant/issuer context được xác minh.
-- Xử lý duplicate record theo trạng thái lỗi, không chọn tùy tiện record đầu tiên.
-- Không fallback sang match gần đúng cho authentication.
-- Không dùng display name hoặc alias mơ hồ làm khóa.
-- Ghi audit cho login attempt và account resolution outcome.
+- Use parameterized queries or safe ORMs.
+- Normalize according to the identifier type's rules.
+- Restrict lookups within verified tenant/issuer context.
+- Treat duplicate records as an error state rather than arbitrarily picking the first record.
+- Never fall back to fuzzy matching for authentication.
+- Do not use display names or ambiguous aliases as lookup keys.
+- Audit login attempts and account resolution outcomes.
 
-Nếu lookup trả nhiều record, hệ thống phải xử lý collision theo quy trình quản trị. Chọn record đầu tiên hoặc record mới nhất có thể liên kết authentication với sai principal.
+If a lookup returns multiple records, the system must handle the collision through a governance workflow. Picking the first or latest record can bind authentication to the wrong principal.
 
-## 11. Account linking và identity merge
+## 11. Account linking and identity merging
 
-Account linking kết nối nhiều identity provider hoặc phương thức đăng nhập với cùng một internal account. Merge gộp hai account record thành một. Đây là thao tác nhạy cảm vì có thể chuyển quyền, dữ liệu và lịch sử.
+Account linking connects multiple identity providers or sign-in methods to the same internal account. Merging combines two account records into one. These are sensitive operations because they can transfer privileges, data, and history.
 
-Yêu cầu:
+Requirements:
 
-- Xác thực cả account hiện tại và identity được liên kết.
-- Không chỉ dựa vào email trùng để link.
-- Có xác nhận người dùng qua session đã xác thực và step-up authentication.
-- Kiểm tra tenant, issuer và subject.
-- Đánh giá xung đột role, ownership và data classification.
-- Lưu audit before/after và actor.
-- Có quy trình rollback hoặc hỗ trợ khi link nhầm.
+- Authenticate both the existing account and the identity being linked.
+- Never link solely based on matching email.
+- Require user confirmation through an authenticated session and step-up authentication.
+- Verify tenant, issuer, and subject.
+- Evaluate conflicts in roles, ownership, and data classification.
+- Log before/after audit records and the acting actor.
+- Provide rollback or support procedures for mistaken links.
 
-Không cho phép người dùng link một external identity đã gắn với account khác mà không có quy trình giải quyết ownership. Merge phải bảo toàn provenance và tránh chuyển quyền ngầm.
+Do not allow users to link an external identity already bound to another account without an ownership resolution workflow. Merging must preserve provenance and avoid implicit privilege transfer.
 
-## 12. Email, phone và thuộc tính có thể tái sử dụng
+## 12. Reusable emails, phones, and attributes
 
-Email address và số điện thoại có thể được đổi chủ hoặc tái cấp. Nếu hệ thống dùng chúng làm identifier lâu dài, account cũ có thể bị gắn với người mới.
+Email addresses and phone numbers can change owners or be recycled. If a system uses them as long-term identifiers, an old account can become bound to a new person.
 
-Biện pháp:
+Measures:
 
-- Tách immutable account ID khỏi email/phone.
-- Xác minh quyền sở hữu trước khi thêm hoặc thay đổi attribute.
-- Yêu cầu re-authentication hoặc step-up cho thay đổi nhạy cảm.
-- Thông báo thay đổi qua kênh cũ đã xác minh khi phù hợp.
-- Thu hồi recovery method cũ và cập nhật session theo policy.
-- Có grace period hoặc review khi thay đổi recovery factor quan trọng.
-- Xử lý domain/email recycling và số điện thoại tái cấp.
+- Separate immutable account IDs from email/phone.
+- Verify ownership before adding or changing attributes.
+- Require re-authentication or step-up for sensitive changes.
+- Notify changes via previously verified channels where appropriate.
+- Revoke old recovery methods and update sessions per policy.
+- Apply a grace period or review when changing critical recovery factors.
+- Handle domain/email recycling and phone number reassignment.
 
-Email hiện tại không nhất thiết là email đã dùng khi account được tạo. Hệ thống cần quản lý lịch sử và trạng thái verification thay vì suy luận từ giá trị hiện tại.
+The current email is not necessarily the email used when the account was created. Systems must manage history and verification state rather than inferring from current values.
 
-## 13. Identifier lifecycle: create, change, disable và delete
+## 13. Identifier lifecycle: create, change, disable, and delete
 
-Identity có lifecycle; mỗi trạng thái cần quy tắc lookup và access rõ ràng.
+Identities have lifecycles; each state requires explicit lookup and access rules.
 
-| Trạng thái | Yêu cầu |
+| State | Requirement |
 |---|---|
-| Pending | Chưa được dùng cho quyền nhạy cảm trước khi proofing hoàn tất |
-| Active | Identifier được gắn với principal đã xác minh |
-| Suspended | Không cho authentication hoặc access theo policy |
-| Renamed | Giữ immutable ID và audit lịch sử alias |
-| Merged | Lưu mapping nguồn/đích và provenance |
-| Disabled | Thu hồi session, token và assignment liên quan |
-| Deleted/retired | Giữ tombstone hoặc reference cần thiết để ngăn reuse nhầm |
+| Pending | Must not be used for sensitive privileges before proofing completes |
+| Active | Identifier bound to a verified principal |
+| Suspended | Disallow authentication or access per policy |
+| Renamed | Preserve immutable ID and audit alias history |
+| Merged | Store source/target mapping and provenance |
+| Disabled | Revoke related sessions, tokens, and assignments |
+| Deleted/retired | Keep tombstones or necessary references to prevent accidental reuse |
 
-Không xóa record ngay khi user rời tổ chức nếu các hệ thống khác còn reference tới ID đó. Thiết kế retention và tombstone để tránh account mới vô tình nhận quyền hoặc lịch sử của account cũ.
+Do not immediately purge records when a user leaves if other systems still reference that ID. Design retention and tombstones so new accounts do not inadvertently inherit permissions or history of old accounts.
 
-## 14. Identifier reuse và stale reference
+## 14. Identifier reuse and stale references
 
-Identifier reuse xảy ra khi một giá trị từng thuộc principal A được gán cho principal B. Stale reference xảy ra khi hệ thống vẫn giữ mapping tới identity đã đổi hoặc ngừng hoạt động.
+Identifier reuse occurs when a value formerly belonging to principal A is assigned to principal B. Stale references occur when systems retain mappings to changed or deactivated identities.
 
-Rủi ro:
+Risks:
 
-- Email/username cũ được cấp cho người mới.
-- External subject thay đổi sau migration nhưng mapping cũ còn tồn tại.
-- Cache giữ account resolution cũ.
-- Foreign key hoặc ACL tham chiếu ID đã bị tái sử dụng.
-- Token cũ vẫn chứa claim được ánh xạ sang account mới.
+- Old email/username reassigned to a new person.
+- External subject changes after migration while old mapping persists.
+- Caches retain stale account resolution.
+- Foreign keys or ACLs reference a reused ID.
+- Old tokens carry claims mapped to a new account.
 
-Kiểm soát:
+Controls:
 
-- Không tái sử dụng immutable ID.
-- Quản lý alias và tombstone.
-- Version hóa identity mapping.
-- Invalidate cache khi thay đổi identity.
-- Kiểm tra token/session cũ sau merge, rename hoặc disable.
-- Có reconciliation giữa IdP, application và directory.
+- Never reuse immutable IDs.
+- Manage aliases and tombstones.
+- Version identity mappings.
+- Invalidate caches on identity changes.
+- Check old tokens/sessions after merges, renames, or disables.
+- Reconcile across IdP, applications, and directories.
 
-## 15. Federation mapping và external identity
+## 15. Federation mapping and external identities
 
-Federation liên kết identity giữa nhiều tổ chức hoặc hệ thống. Một external subject cần được ánh xạ đúng với internal principal trong đúng issuer và tenant.
+Federation links identities across organizations or systems. An external subject must map accurately to an internal principal within the right issuer and tenant.
 
-Rà soát:
+Review:
 
-- Issuer có được allowlist chính xác không?
-- Subject identifier có ổn định theo hợp đồng của IdP không?
-- Audience và client có đúng application không?
-- Claim nào được dùng để link account?
-- Email/UPN có thể thay đổi hoặc tái sử dụng không?
-- Tenant mapping có được kiểm tra server-side không?
-- Khi user bị disable ở IdP, application session và assignment được thu hồi thế nào?
-- Ai có thể thay federation configuration?
+- Is the issuer strictly allowlisted?
+- Is the subject identifier stable under the IdP's contract?
+- Do audience and client match the application?
+- Which claims are used to link accounts?
+- Can email/UPN change or be recycled?
+- Is tenant mapping verified server-side?
+- When a user is disabled at the IdP, how are application sessions and assignments revoked?
+- Who can modify federation configuration?
 
-Không dùng `email` hoặc display name làm federation key nếu issuer không bảo đảm tính ổn định và duy nhất. Thường cần cặp issuer + subject hoặc identifier bất biến được hai bên thống nhất.
+Do not use `email` or display name as the federation key if the issuer does not guarantee stability and uniqueness. Typically, an `issuer + subject` pair or an immutable mutually agreed identifier is required.
 
-## 16. OIDC subject và claim validation
+## 16. OIDC subject and claim validation
 
-Với OpenID Connect, client cần xác minh token và claim trước khi tạo hoặc tìm local account. Subject (`sub`) được định nghĩa trong phạm vi issuer; không nên so sánh `sub` giữa các issuer như cùng một namespace.
+With OpenID Connect, clients must validate tokens and claims before creating or looking up local accounts. Subject (`sub`) is defined within the issuer's scope; never compare `sub` across different issuers as the same namespace.
 
-Kiểm tra:
+Checks:
 
-- Signature và thuật toán được cho phép.
-- Issuer (`iss`) đúng cấu hình trust.
-- Audience (`aud`) đúng client.
-- Subject (`sub`) có mặt và được mapping theo issuer.
-- Expiry (`exp`) và thời điểm hợp lệ.
-- Nonce khớp request nếu dùng.
-- Tenant/organization claim có nguồn và semantics rõ.
-- Email verification claim chỉ được dùng theo policy của issuer.
+- Signature and allowed algorithms.
+- Issuer (`iss`) matching trusted configuration.
+- Audience (`aud`) matching the client.
+- Presence of subject (`sub`) and mapping scoped by issuer.
+- Expiry (`exp`) and validity timestamps.
+- Nonce matching the request if used.
+- Clear source and semantics for tenant/organization claims.
+- Email verification claims used strictly per issuer policy.
 
-Không tự động link account chỉ vì ID token chứa email giống account hiện có. Phải có quy trình xác minh ownership và chống account collision.
+Never automatically link accounts merely because an ID token contains an email matching an existing account. Ownership verification and collision protection workflows are mandatory.
 
-## 17. SAML NameID và attribute mapping
+## 17. SAML NameID and attribute mapping
 
-SAML assertion có thể mang NameID và attributes để xác định user. Format và persistence của NameID ảnh hưởng khả năng mapping qua thời gian.
+SAML assertions may carry `NameID` and attributes to identify users. The format and persistence of `NameID` affect mapping stability over time.
 
-Rà soát:
+Review:
 
-- Issuer, audience, recipient, destination và signature.
-- NameID format và tính ổn định.
-- Attribute mapping có namespace và source rõ không?
-- `InResponseTo`, thời hạn và replay protection được kiểm tra không?
-- Có xử lý account rename và duplicate attribute không?
-- Có thể bị XML Signature Wrapping hoặc parser ambiguity không?
-- Khi IdP thay đổi attribute, mapping cũ được reconcile thế nào?
+- Issuer, audience, recipient, destination, and signature.
+- `NameID` format and stability.
+- Whether attribute mappings have clear namespaces and sources.
+- Whether `InResponseTo`, timestamps, and replay protection are checked.
+- Handling of account renames and duplicate attributes.
+- Susceptibility to XML Signature Wrapping or parser ambiguity.
+- How old mappings are reconciled when the IdP changes attributes.
 
-Không lấy một attribute không ổn định làm primary key chỉ vì nó dễ đọc. Dùng thư viện SAML được duy trì và kiểm tra toàn bộ assertion theo protocol.
+Do not pick an unstable attribute as a primary key merely because it is human-readable. Use a maintained SAML library and validate the entire assertion per protocol.
 
-## 18. Tenant và organization identification
+## 18. Tenant and organization identification
 
-Trong hệ thống multi-tenant, tenant context xác định boundary dữ liệu và quyền. Nếu tenant được lấy từ header hoặc query parameter do client tự gửi mà không ràng buộc với authenticated identity, có thể xảy ra cross-tenant confusion.
+In multi-tenant systems, tenant context defines data and privilege boundaries. If tenant is taken from client-supplied headers or query parameters without binding to the authenticated identity, cross-tenant confusion can occur.
 
-Kiểm soát:
+Controls:
 
-- Derive tenant từ identity/session đã xác minh hoặc kiểm tra membership server-side.
-- Kiểm tra principal có membership active trong tenant.
-- Ràng buộc resource ownership với tenant context.
-- Không tin `tenant_id` trong payload như nguồn duy nhất.
-- Kiểm tra tenant khi token exchange và service-to-service delegation.
-- Giữ tenant context qua queue, cache và background job.
-- Không dùng default tenant khi lookup thất bại.
+- Derive tenant from the verified identity/session or check membership server-side.
+- Verify the principal holds an active membership in the tenant.
+- Bind resource ownership to tenant context.
+- Never trust `tenant_id` in payloads as the sole source.
+- Check tenant during token exchange and service-to-service delegation.
+- Preserve tenant context across queues, caches, and background jobs.
+- Never fall back to a default tenant when lookup fails.
 
-Một principal có thể thuộc nhiều tenant. Hệ thống cần xác định tenant đang được chọn trong session và xác minh quyền tại từng request.
+A principal may belong to multiple tenants. The system must identify the active session tenant and verify permissions on each request.
 
-## 19. Resource identifier và object ownership
+## 19. Resource identifiers and object ownership
 
-Resource ID giúp xác định object, nhưng không chứng minh requester sở hữu hoặc được phép truy cập object đó. Đây là nơi identification thường bị nhầm với authorization.
+Resource IDs identify objects, but do not prove the requester owns or is permitted to access those objects. This is where identification is frequently confused with authorization.
 
-Rà soát:
+Review:
 
-- Resource ID có global unique hay chỉ unique trong tenant?
-- Lookup có bao gồm tenant/owner context không?
-- Có thể thay ID trên URL/body để chọn object khác không?
-- Background job có giữ actor và tenant provenance không?
-- Cache key có bao gồm tenant và authorization context không?
-- Export/download link có gắn đúng principal và expiry không?
+- Are resource IDs globally unique or only unique within a tenant?
+- Do lookups include tenant/owner context?
+- Can changing an ID in the URL/body select another object?
+- Do background jobs preserve actor and tenant provenance?
+- Do cache keys include tenant and authorization context?
+- Are export/download links bound to the right principal and expiration?
 
-Không coi UUID khó đoán là authorization. Sau khi xác định resource, vẫn phải kiểm tra ownership và policy trên action cụ thể.
+Do not treat hard-to-guess UUIDs as authorization. After identifying the resource, ownership and policy must still be checked for the specific action.
 
-## 20. Service identity và workload identification
+## 20. Service identity and workload identification
 
-Workload identity cần phân biệt service, deployment, environment, namespace, cluster và tenant. Tên Pod hoặc hostname có thể thay đổi và không phải identity ổn định.
+Workload identities must distinguish service, deployment, environment, namespace, cluster, and tenant. Pod names or hostnames can change and are not stable identities.
 
-Thiết kế:
+Design:
 
-- Dùng identity platform cấp, có issuer và subject rõ.
-- Ràng buộc identity với service account, namespace, workload attributes hoặc deployment.
-- Tách dev/staging/prod và workload không liên quan.
-- Không dùng một service account cho nhiều ứng dụng.
-- Xác minh identity tại resource server.
-- Thu hồi mapping khi workload bị decommission.
-- Giữ audit về workload identity và version triển khai.
+- Use platform-issued identities with clear issuer and subject.
+- Bind identities to service accounts, namespaces, workload attributes, or deployments.
+- Separate dev/staging/prod and unrelated workloads.
+- Do not share one service account across multiple applications.
+- Verify identity at the resource server.
+- Revoke mappings when workloads are decommissioned.
+- Maintain audits of workload identities and deployed versions.
 
-Không dựa vào header `X-Service-Name` do client gửi để xác định workload. Dùng mTLS, signed token hoặc identity assertion được xác minh.
+Do not rely on client-sent `X-Service-Name` headers to identify workloads. Use verified mTLS, signed tokens, or identity assertions.
 
-## 21. Device identity và device enrollment
+## 21. Device identity and device enrollment
 
-Device ID có thể được dùng cho device trust, session risk hoặc access policy. Device identifier do app tự tạo hoặc có thể reset không nên được coi là bằng chứng mạnh về thiết bị.
+Device IDs can be used for device trust, session risk, or access policies. App-generated or resettable device identifiers should not be treated as strong proof of a device.
 
-Rà soát:
+Review:
 
-- Device được enrollment bằng quy trình nào?
-- Device certificate hoặc attestation được xác minh ra sao?
-- Device ID có thể clone hoặc reset không?
-- Ownership thay đổi hoặc thiết bị mất được xử lý thế nào?
-- Device record cũ có còn được coi là compliant không?
-- User có thể tự đăng ký thiết bị không giới hạn không?
-- Device identity có được gắn với user và organization đúng không?
+- By what process are devices enrolled?
+- How are device certificates or attestations verified?
+- Can device IDs be cloned or reset?
+- How are ownership changes or lost devices handled?
+- Can old device records still be treated as compliant?
+- Can users self-register unlimited devices?
+- Are device identities bound accurately to users and organizations?
 
-Device signal nên là một thuộc tính trong policy, không thay thế user authentication hoặc workload identity.
+Device signals should serve as policy attributes rather than replacing user authentication or workload identity.
 
-## 22. Directory, SCIM và identity synchronization
+## 22. Directories, SCIM, and identity synchronization
 
-Directory và SCIM đồng bộ user, group, attribute và lifecycle giữa IdP với ứng dụng. Mapping sai hoặc đồng bộ trễ có thể tạo duplicate account, giữ quyền cũ hoặc gán nhầm identity.
+Directories and SCIM synchronize users, groups, attributes, and lifecycles between IdPs and applications. Faulty mappings or sync delays can create duplicate accounts, retain old rights, or assign wrong identities.
 
-Kiểm soát:
+Controls:
 
-- Xác định source of truth cho từng attribute.
-- Dùng immutable external ID để correlate record.
-- Kiểm tra uniqueness và collision khi provision.
-- Xử lý disable/deprovision, không chỉ create/update.
-- Audit thay đổi group và role mapping.
-- Có retry/reconciliation khi sync lỗi.
-- Không để stale group membership duy trì quyền đặc quyền.
-- Giới hạn SCIM token theo application và operation.
+- Identify the source of truth for each attribute.
+- Use immutable external IDs to correlate records.
+- Check uniqueness and collisions during provisioning.
+- Handle disable/deprovision events, not only create/update.
+- Audit group and role mapping changes.
+- Implement retries/reconciliation on sync failures.
+- Prevent stale group memberships from retaining elevated privileges.
+- Scope SCIM tokens per application and operation.
 
-Không dùng email làm correlation key duy nhất nếu hệ thống nguồn có immutable identifier. Kiểm tra cách migration, rename và rehire được xử lý.
+Do not use email as the sole correlation key if the source system provides an immutable identifier. Verify how migrations, renames, and rehires are handled.
 
-## 23. Duplicate account và identity collision
+## 23. Duplicate accounts and identity collisions
 
-Duplicate account có thể hình thành qua import, signup nhiều lần, federation, migration hoặc account recovery. Collision có thể làm một credential xác thực vào record không đúng hoặc dữ liệu bị gộp nhầm.
+Duplicate accounts can arise from imports, repeated signups, federation, migrations, or account recovery. Collisions can authenticate credentials against the wrong record or merge data erroneously.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Phát hiện record trùng theo nhiều thuộc tính và namespace.
-2. Xác minh owner bằng nguồn authoritative hoặc proofing phù hợp.
-3. Kiểm tra role, resource ownership, session và credential của từng record.
-4. Chọn canonical account theo policy có audit.
-5. Chuyển dữ liệu/permission có kiểm soát.
-6. Revoke session và credential cũ.
-7. Giữ alias/tombstone và provenance.
-8. Kiểm tra downstream mapping và access review.
+1. Detect duplicate records across multiple attributes and namespaces.
+2. Verify ownership via authoritative sources or appropriate proofing.
+3. Inspect roles, resource ownership, sessions, and credentials of each record.
+4. Select the canonical account under an audited policy.
+5. Migrate data/permissions in a controlled manner.
+6. Revoke old sessions and credentials.
+7. Retain aliases/tombstones and provenance.
+8. Verify downstream mappings and access reviews.
 
-Không tự merge chỉ vì email hoặc tên giống nhau. Account có thể thuộc hai người khác nhau hoặc hai tenant độc lập.
+Never auto-merge purely because emails or names match. Accounts may belong to two different people or two independent tenants.
 
-## 24. Impersonation và confused identity
+## 24. Impersonation and confused identity
 
-Impersonation là cơ chế một principal hành động dưới danh nghĩa principal khác. Nó có thể hợp lệ cho support hoặc delegation nhưng phải thể hiện rõ actor gốc và subject được đại diện.
+Impersonation lets one principal act on behalf of another. It can be legitimate for support or delegation, but must clearly reflect both the original actor and the represented subject.
 
-Kiểm soát:
+Controls:
 
-- Chỉ cấp impersonation cho role và purpose cụ thể.
-- Yêu cầu approval hoặc justification khi nhạy cảm.
-- Giới hạn tenant, resource, action và thời gian.
-- Ghi cả actor lẫn effective subject trong audit.
-- Không cho client tự đặt header actor/subject.
-- Hiển thị rõ khi support đang impersonate user.
-- Có thể chấm dứt session và revoke delegation.
+- Grant impersonation only to specific roles and purposes.
+- Require approval or justification when sensitive.
+- Restrict tenant, resource, action, and duration.
+- Log both the actor and the effective subject in audits.
+- Never allow clients to supply actor/subject headers.
+- Clearly display in UI when support is impersonating a user.
+- Provide the ability to terminate sessions and revoke delegation.
 
-Audit chỉ ghi subject cuối cùng sẽ làm mất attribution. Cần giữ actor chain để phân biệt người dùng thực và administrator/service đang thay mặt.
+Auditing only the final subject loses attribution. Maintain the actor chain to distinguish the real user from an acting administrator/service.
 
-## 25. Error handling và account discovery
+## 25. Error handling and account discovery
 
-Thông báo lỗi có thể tiết lộ account state hoặc mapping. Ví dụ account disabled, pending, federated-only, locked hoặc không tồn tại có thể được phân biệt qua response.
+Error messages can disclose account state or mappings. For example, disabled, pending, federated-only, locked, or nonexistent states may be distinguishable through responses.
 
-Thiết kế:
+Design:
 
-- Chuẩn hóa response công khai cho các trạng thái nhạy cảm.
-- Không trả stack trace, internal ID hoặc directory path.
-- Giới hạn thông tin trong password reset và invitation flow.
-- Ghi chi tiết ở audit nội bộ có quyền truy cập phù hợp.
-- Giữ correlation ID để support tra cứu.
-- Kiểm tra timing và rate limit.
-- Không tiết lộ tenant membership cho requester chưa được xác thực.
+- Standardize public responses for sensitive states.
+- Never return stack traces, internal IDs, or directory paths.
+- Limit information in password reset and invitation flows.
+- Log details in internal audits with appropriate access controls.
+- Return correlation IDs for support lookups.
+- Check timing and rate limits.
+- Never expose tenant membership to unauthenticated requesters.
 
-Không làm response quá chung đến mức người dùng hợp lệ không thể hoàn tất recovery. Cung cấp hướng dẫn qua kênh đã xác minh.
+Do not make messages so vague that legitimate users cannot complete recovery. Provide guidance through verified channels.
 
-## 26. Logging và identity attribution
+## 26. Logging and identity attribution
 
-Log cần xác định đúng actor, subject, issuer, tenant và session. Nếu identifier bị thay đổi hoặc mapping sai, audit có thể quy hành động cho nhầm người.
+Logs must accurately identify actor, subject, issuer, tenant, and session. If identifiers are altered or mis-mapped, audits may attribute actions to the wrong person.
 
-Nên ghi:
+Log:
 
-- Immutable principal ID và issuer/namespace.
-- Actor và effective subject nếu có delegation.
-- Tenant/organization context đã xác minh.
-- Authentication method và session reference.
-- Identifier resolution result hoặc mapping version.
-- Resource ID, action và authorization decision.
+- Immutable principal ID and issuer/namespace.
+- Actor and effective subject if delegated.
+- Verified tenant/organization context.
+- Authentication method and session reference.
+- Identifier resolution result or mapping version.
+- Resource ID, action, and authorization decision.
 - Identity link/merge/rename/disable events.
-- Correlation ID, timestamp và source system.
+- Correlation ID, timestamp, and source system.
 
-Không log password, token, private key hoặc toàn bộ PII không cần thiết. Mask identifier ở nơi không cần hiển thị giá trị đầy đủ; bảo vệ log integrity và retention.
+Never log passwords, tokens, private keys, or unnecessary full PII. Mask identifiers where full values are unneeded; protect log integrity and retention.
 
-## 27. Privacy và minimization của identifier
+## 27. Privacy and identifier minimization
 
-Identifier có thể là dữ liệu cá nhân hoặc tiết lộ quan hệ tổ chức. Thu thập và sử dụng đúng mục đích giúp giảm rủi ro enumeration, correlation và tracking ngoài ý muốn.
+Identifiers can constitute personal data or reveal organizational relationships. Collecting and using them purposefully reduces enumeration, correlation, and unintended tracking risks.
 
-Biện pháp:
+Measures:
 
-- Chỉ thu thập identifier cần cho authentication, routing và audit.
-- Không dùng email/phone làm public identifier nếu không cần.
-- Dùng opaque internal ID cho URL hoặc external reference khi phù hợp.
-- Hạn chế ai có thể tra cứu mapping.
-- Tách dữ liệu hiển thị khỏi khóa liên kết nội bộ.
-- Có retention và deletion policy.
-- Pseudonymize identifier trong analytics và telemetry.
+- Collect only identifiers required for authentication, routing, and auditing.
+- Avoid using email/phone as public identifiers if unnecessary.
+- Use opaque internal IDs for URLs or external references when appropriate.
+- Restrict who can query identity mappings.
+- Separate display data from internal linkage keys.
+- Maintain retention and deletion policies.
+- Pseudonymize identifiers in analytics and telemetry.
 
-Opaque ID không thay authorization. Người dùng vẫn không được phép truy cập object chỉ vì họ đoán hoặc nhận được ID.
+Opaque IDs do not replace authorization. Users must still not access objects merely because they guess or obtain an ID.
 
-## 28. Identity migration và account recovery
+## 28. Identity migration and account recovery
 
-Migration và recovery thường thay đổi mapping hoặc authenticator, do đó có nguy cơ liên kết nhầm identity.
+Migrations and recovery often alter mappings or authenticators, risking misbound identities.
 
-Rà soát:
+Review:
 
-- Migration có giữ immutable ID và issuer provenance không?
-- Có collision report trước khi chuyển dữ liệu không?
-- Recovery có yêu cầu proof đủ mạnh cho account value không?
-- Ai được phép thay primary email, phone hoặc external identity?
-- Có revoke session/token cũ sau recovery không?
-- Có thông báo thay đổi qua kênh đã xác minh không?
-- Rollback có khôi phục mapping cũ mà không mở lại quyền đã thu hồi không?
+- Do migrations preserve immutable IDs and issuer provenance?
+- Are collision reports generated before migrating data?
+- Does recovery require proof strong enough for account value?
+- Who is authorized to change primary email, phone, or external identity?
+- Are old sessions/tokens revoked after recovery?
+- Are changes notified over verified channels?
+- Does rollback restore old mappings without reopening revoked privileges?
 
-Không dùng câu hỏi bảo mật hoặc email hiện tại làm proof duy nhất cho account có quyền cao. Recovery cần có assurance tương xứng với authentication ban đầu.
+Do not use security questions or current email as sole proof for high-privilege accounts. Recovery requires assurance commensurate with initial authentication.
 
-## 29. Threat modeling cho identification failure
+## 29. Threat modeling for identification failure
 
-Khi phân tích, lập bản đồ nguồn identifier và mọi nơi nó được dùng:
+When analyzing, map identifier sources and every place they are consumed:
 
-1. Xác định principal, namespace và authoritative identity source.
-2. Liệt kê identifier được nhận từ user, token, directory, API hoặc workload.
-3. Theo dõi normalization, lookup, mapping, cache và persistence.
-4. Xác định nơi identifier ảnh hưởng account, tenant, session, role hoặc resource.
-5. Kiểm tra collision, reuse, stale mapping và cross-issuer ambiguity.
-6. Xác định attacker có thể sửa identifier hoặc attribute nào.
-7. Đánh giá hậu quả nếu hệ thống chọn sai principal.
-8. Ghi control hiện tại, evidence và gap.
+1. Identify principals, namespaces, and authoritative identity sources.
+2. List identifiers accepted from users, tokens, directories, APIs, or workloads.
+3. Trace normalization, lookup, mapping, caching, and persistence.
+4. Identify where identifiers influence accounts, tenants, sessions, roles, or resources.
+5. Check collisions, reuse, stale mappings, and cross-issuer ambiguity.
+6. Determine which identifiers or attributes attackers can modify.
+7. Assess consequences if the system selects the wrong principal.
+8. Record existing controls, evidence, and gaps.
 
-Các threat scenario thường gặp: account enumeration, account linking takeover, tenant confusion, external subject collision, identifier reuse, recovery misbinding và workload identity spoofing.
+Common threat scenarios include account enumeration, account-linking takeover, tenant confusion, external subject collision, identifier reuse, recovery misbinding, and workload identity spoofing.
 
-## 30. Control design và prevention
+## 30. Control design and prevention
 
-Các lớp kiểm soát chính:
+Core control layers:
 
-- Immutable internal ID và namespace rõ ràng.
-- Uniqueness constraint tại data store.
-- Normalization theo loại identifier.
-- Identity proofing cho signup, recovery và privileged identity.
-- Issuer/subject/audience validation cho federation.
-- Server-side tenant membership và resource ownership check.
-- Secure account linking và merge workflow.
-- Lifecycle synchronization và stale mapping cleanup.
-- Rate limit và privacy-preserving error handling.
-- Audit mapping change và privileged identity operation.
+- Immutable internal IDs and explicit namespaces.
+- Uniqueness constraints at the data store.
+- Normalization per identifier type.
+- Identity proofing for signup, recovery, and privileged identities.
+- Issuer/subject/audience validation for federation.
+- Server-side tenant membership and resource ownership checks.
+- Secure account linking and merge workflows.
+- Lifecycle synchronization and stale mapping cleanup.
+- Rate limits and privacy-preserving error handling.
+- Auditing of mapping changes and privileged identity operations.
 
-Không chỉ sửa lookup function. Cần kiểm tra mọi consumer của identifier: API, background job, cache, search index, export, event consumer và integration.
+Do not fix only the lookup function. Inspect every consumer of identifiers: APIs, background jobs, caches, search indexes, exports, event consumers, and integrations.
 
-## 31. Inventory cho identity identifier và mapping
+## 31. Inventory for identity identifiers and mappings
 
-Inventory cần liên kết identifier với principal và nguồn phát hành mà không lưu authenticator.
+The inventory should link identifiers to principals and issuing sources without storing authenticators.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Principal | Immutable ID, type, status | Nhận diện nội bộ |
-| Namespace | Tenant, issuer, directory, domain | Xác định phạm vi uniqueness |
-| Identifier | Type, canonical form, verified state | Biết giá trị và trạng thái |
-| Source | IdP, HR, SCIM, application, device platform | Nguồn authoritative |
-| Mapping | External issuer/subject tới internal ID | Truy vết federation |
-| Lifecycle | Created, renamed, merged, disabled, retired | Theo dõi thay đổi |
-| Authentication | Allowed methods, assurance, session policy | Phân biệt proof |
-| Tenant | Membership và context source | Bảo vệ isolation |
-| Ownership | Identity owner, business owner, approver | Trách nhiệm |
-| Governance | Link/merge approval, recovery evidence | Kiểm soát |
-| Monitoring | Enumeration, collision, mapping drift | Phát hiện |
-| Evidence | Last verified, review date, audit reference | Xác minh |
+| Principal | Immutable ID, type, status | Internal identification |
+| Namespace | Tenant, issuer, directory, domain | Define uniqueness scope |
+| Identifier | Type, canonical form, verified state | Know value and verification status |
+| Source | IdP, HR, SCIM, application, device platform | Authoritative source |
+| Mapping | External issuer/subject to internal ID | Trace federation |
+| Lifecycle | Created, renamed, merged, disabled, retired | Track changes |
+| Authentication | Allowed methods, assurance, session policy | Distinguish proofs |
+| Tenant | Membership and context source | Protect isolation |
+| Ownership | Identity owner, business owner, approver | Accountability |
+| Governance | Link/merge approval, recovery evidence | Control |
+| Monitoring | Enumeration, collision, mapping drift | Detection |
+| Evidence | Last verified, review date, audit reference | Verification |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 identity_mapping_id: workforce-user-4821
@@ -541,161 +541,161 @@ governance:
   review_date: scheduled-date
 ```
 
-Các giá trị chỉ minh họa. Không lưu password, token hoặc authenticator trong inventory. Reference có thể trỏ tới record được bảo vệ; chỉ lưu identifier cần thiết và metadata xác minh.
+Values are illustrative only. Never store passwords, tokens, or authenticators in the inventory. References may point to protected records; store only needed identifiers and verification metadata.
 
-## 32. Kiểm thử identification failure có phạm vi
+## 32. Scoped testing for identification failure
 
-Kiểm thử phải xác định tenant, IdP, account, namespace và loại identifier nằm trong scope. Dùng account thử nghiệm, email/phone canary và synthetic federation claims.
+Testing must define the tenants, IdPs, accounts, namespaces, and identifier types in scope. Use test accounts, canary emails/phones, and synthetic federation claims.
 
-Kế hoạch nên ghi:
+The plan should record:
 
-- Application, tenant, issuer và directory trong scope.
-- Identifier types được kiểm tra.
-- Account lifecycle state và expected mapping.
-- Test lookup, normalization, collision, link/merge, recovery hoặc deprovision.
-- Không thử chiếm account người thật hoặc link identity production ngoài phê duyệt.
-- Không thu thập danh sách user thật để enumeration.
-- Giới hạn request và tránh làm khóa account.
-- Điều kiện dừng, owner, rollback và contact.
-- Evidence lưu mapping metadata, không lưu authenticator.
+- Applications, tenants, issuers, and directories in scope.
+- Identifier types tested.
+- Account lifecycle states and expected mappings.
+- Tests for lookup, normalization, collision, link/merge, recovery, or deprovisioning.
+- No attempts to take over real users' accounts or link production identities without approval.
+- No harvesting real user lists for enumeration.
+- Request rate limits to avoid locking out accounts.
+- Stop conditions, owners, rollback, and contacts.
+- Evidence stores mapping metadata, never authenticators.
 
-Các bước xác minh an toàn:
+Safe verification steps:
 
-1. Kiểm tra uniqueness constraint và namespace definition.
-2. Thử case/Unicode/whitespace normalization bằng test identifier.
-3. Xác minh duplicate record bị từ chối hoặc đưa vào quy trình review.
-4. Kiểm tra login/recovery không tiết lộ account state ngoài policy.
-5. Xác minh email/phone chưa verify không thể link hoặc reset account.
-6. Thử federation token với issuer/subject/audience sai trong sandbox.
-7. Kiểm tra tenant context không thể bị đổi bằng client input.
-8. Xác minh rename/disable/merge cập nhật session, cache và downstream mapping.
-9. Kiểm tra resource lookup vẫn áp dụng ownership/authorization sau identification.
-10. Xác minh audit giữ immutable principal, actor và mapping change.
-11. Sau khắc phục, lặp lại test và cập nhật inventory.
+1. Check uniqueness constraints and namespace definitions.
+2. Test case/Unicode/whitespace normalization using test identifiers.
+3. Verify duplicate records are rejected or routed to a review workflow.
+4. Check login/recovery does not expose account state outside policy.
+5. Verify unverified emails/phones cannot link or reset accounts.
+6. Test federation tokens with wrong issuer/subject/audience in a sandbox.
+7. Verify tenant context cannot be altered via client input.
+8. Verify rename/disable/merge updates sessions, caches, and downstream mappings.
+9. Verify resource lookups still enforce ownership/authorization after identification.
+10. Verify audits preserve immutable principal, actor, and mapping changes.
+11. After remediation, repeat tests and update the inventory.
 
-Không dò account thật hàng loạt, không link identity của người khác và không thay recovery factor production trong bài kiểm thử thông thường.
+Do not enumerate real accounts in bulk, link others' identities, or alter production recovery factors during routine testing.
 
-## 33. Ứng phó khi identity mapping bị sai hoặc bị chiếm
+## 33. Responding to mis-mapped or compromised identity mappings
 
-Khi phát hiện account collision, mapping sai hoặc identity bị liên kết trái phép, cần xác định principal và resource nào bị ảnh hưởng.
+When account collisions, faulty mappings, or unauthorized identity links are discovered, determine which principals and resources are affected.
 
-Quy trình:
+Procedure:
 
-1. Xác định internal ID, issuer, external subject, tenant và thời gian.
-2. Bảo toàn directory history, mapping audit, login event và account-link record.
-3. Tạm dừng mapping hoặc link path bị nghi ngờ theo runbook.
-4. Revoke session, refresh token và authenticator bị ảnh hưởng.
-5. Xác minh ownership bằng nguồn authoritative và proofing độc lập.
-6. Xác định resource, role, group và dữ liệu đã được truy cập qua mapping sai.
-7. Sửa mapping, tách hoặc merge account theo quy trình có approval.
-8. Thu hồi quyền được cấp nhầm và kiểm tra downstream cache/token.
-9. Kiểm tra persistence như external identity mới hoặc recovery method lạ.
-10. Thông báo và hỗ trợ chủ thể bị ảnh hưởng theo policy.
-11. Cập nhật detection, lifecycle và inventory.
+1. Identify internal ID, issuer, external subject, tenant, and timeframe.
+2. Preserve directory history, mapping audits, login events, and account-link records.
+3. Pause suspected mapping or linking paths per runbook.
+4. Revoke affected sessions, refresh tokens, and authenticators.
+5. Verify ownership using authoritative sources and independent proofing.
+6. Identify resources, roles, groups, and data accessed via the faulty mapping.
+7. Fix the mapping, split, or merge accounts through an approved workflow.
+8. Revoke erroneously granted rights and check downstream caches/tokens.
+9. Check for persistence such as newly added external identities or unfamiliar recovery methods.
+10. Notify and assist affected subjects per policy.
+11. Update detection, lifecycle, and inventory.
 
-Không chỉ đổi email hoặc username nếu internal mapping đã bị chiếm. Cần thu hồi session và credential dẫn xuất, xác minh ownership, kiểm tra quyền và bảo toàn audit.
+Do not merely change an email or username if the internal mapping was compromised. Revoke derived sessions and credentials, verify ownership, audit permissions, and preserve audit records.
 
-## 34. Ưu tiên rủi ro và chỉ số quản lý
+## 34. Risk prioritization and management metrics
 
-Ưu tiên dựa trên mức độ tin cậy của identity source, độ ổn định của identifier, tác động của mapping và khả năng chuyển account/tenant.
+Prioritize based on identity source trustworthiness, identifier stability, mapping impact, and ability to switch accounts/tenants.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment question |
 |---|---|
-| Identifier stability | Identifier có thể đổi hoặc tái sử dụng không? |
-| Namespace | Uniqueness được enforce trong phạm vi nào? |
-| Proofing | Ownership có được xác minh không? |
-| Federation | Issuer/subject/audience có ràng buộc không? |
-| Tenant | Tenant context có lấy từ identity đáng tin không? |
-| Lifecycle | Rename, merge, disable và delete có đồng bộ không? |
-| Recovery | Kẻ khác có thể gắn authenticator mới không? |
-| Enumeration | Response có tiết lộ account state không? |
-| Attribution | Audit có giữ actor và immutable principal ID không? |
-| Downstream | Cache, token và resource mapping có được cập nhật không? |
+| Identifier stability | Can the identifier change or be reused? |
+| Namespace | Within what scope is uniqueness enforced? |
+| Proofing | Is ownership verified? |
+| Federation | Are issuer/subject/audience bound? |
+| Tenant | Is tenant context derived from a trusted identity? |
+| Lifecycle | Are rename, merge, disable, and delete synchronized? |
+| Recovery | Can another party attach a new authenticator? |
+| Enumeration | Do responses disclose account state? |
+| Attribution | Do audits retain actor and immutable principal ID? |
+| Downstream | Are caches, tokens, and resource mappings updated? |
 
-Các trường hợp thường cần ưu tiên cao:
+Cases typically requiring high priority:
 
-- Email/phone là khóa identity duy nhất và có thể tái sử dụng.
-- Federation mapping dựa trên display name hoặc email không ổn định.
-- Duplicate account được xử lý bằng cách chọn record đầu tiên.
-- Tenant ID do client điều khiển mà không xác minh membership.
-- Account linking chỉ dựa vào email trùng.
-- Recovery có thể thay authenticator mà không proof đủ mạnh.
-- Disable account không revoke session/token hoặc group membership.
-- Resource lookup coi ID là bằng chứng quyền truy cập.
+- Reusable email/phone is the sole identity key.
+- Federation mapping relies on unstable display name or email.
+- Duplicate accounts are handled by picking the first record.
+- Client-controlled tenant ID without membership verification.
+- Account linking based solely on matching email.
+- Recovery allows changing authenticators without strong proof.
+- Disabling an account fails to revoke sessions/tokens or group memberships.
+- Resource lookup treats an ID as proof of access rights.
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ principal có immutable ID và namespace rõ | Đo identity integrity |
-| Số duplicate/collision chưa xử lý | Phát hiện mapping risk |
-| Tỷ lệ external mapping dùng issuer + stable subject | Đo federation quality |
-| Số account link/merge có approval và evidence | Đo governance |
-| Thời gian deprovision tới revoke session/assignment | Đo lifecycle |
-| Số enumeration anomaly và recovery abuse | Đo detection |
-| Tỷ lệ identifier có verified state và source | Đo proofing |
-| Số tenant mismatch bị chặn | Đo isolation |
-| Số stale mapping/cache sau rename hoặc disable | Đo consistency |
-| Tỷ lệ identity change có audit actor | Đo accountability |
+| Percentage of principals with immutable ID and clear namespace | Measures identity integrity |
+| Count of unresolved duplicates/collisions | Highlights mapping risk |
+| Percentage of external mappings using issuer + stable subject | Measures federation quality |
+| Percentage of account links/merges with approval and evidence | Measures governance |
+| Time from deprovision to session/assignment revocation | Measures lifecycle |
+| Enumeration anomaly and recovery abuse counts | Measures detection |
+| Percentage of identifiers with verified state and source | Measures proofing |
+| Count of blocked tenant mismatches | Measures isolation |
+| Stale mapping/cache counts after rename or disable | Measures consistency |
+| Percentage of identity changes with audited actor | Measures accountability |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không đánh giá identity integrity chỉ bằng số account duy nhất; cần kiểm tra mapping, namespace, lifecycle và nguồn xác minh.
+Each metric needs scope, denominator, data source, and cadence defined. Do not evaluate identity integrity solely by unique account counts; verify mappings, namespaces, lifecycles, and verification sources.
 
-## 35. Ví dụ thực hành: account linking sau khi đổi email
+## 35. Practical example: account linking after email change
 
-Một ứng dụng doanh nghiệp cho phép user đăng nhập bằng local account hoặc SSO. Local account được tạo bằng email làm khóa lookup. Sau khi nhân viên đổi email, IdP cập nhật email mới; một người khác sau này được cấp lại email cũ. Ứng dụng tự động link SSO identity với local account dựa trên email không phân biệt issuer và không yêu cầu xác nhận.
+An enterprise application lets users sign in via local accounts or SSO. Local accounts were created using email as the lookup key. After an employee changed emails, the IdP updated the new email; later, someone else was assigned the old email. The application automatically linked the SSO identity with the local account by email without distinguishing issuers or requiring confirmation.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation approach |
 |---|---|---|
-| Email là primary identity key | Email tái sử dụng có thể gắn sai account | Dùng immutable internal ID |
-| Link dựa trên email trùng | Account takeover qua identity collision | Yêu cầu xác minh ownership và approval |
-| Không lưu issuer/subject | External identity mapping mơ hồ | Dùng issuer + stable subject |
-| Session cũ vẫn tồn tại sau link | Credential cũ tiếp tục truy cập | Revoke session và refresh token |
-| Audit chỉ ghi email | Không truy vết được account thực | Ghi immutable principal và actor |
+| Email is the primary identity key | Recycled email binds the wrong account | Use an immutable internal ID |
+| Linking based on matching email | Account takeover via identity collision | Require ownership verification and approval |
+| Issuer/subject not stored | Ambiguous external identity mapping | Use issuer + stable subject |
+| Old sessions persist after link | Old credentials retain access | Revoke sessions and refresh tokens |
+| Audits only record email | Cannot trace the real account | Log immutable principal and actor |
 
-Nhóm chuyển sang internal immutable ID, lưu federation mapping theo issuer và stable subject, yêu cầu user đã xác thực cả hai account trước khi link và gửi thông báo qua kênh đã xác minh. Họ thêm collision review, revoke session sau link/merge và kiểm thử sandbox với email tái sử dụng. Kết quả xác nhận email trùng không thể tự động chuyển ownership.
+The team switched to internal immutable IDs, stored federation mappings by issuer and stable subject, required the user to authenticate both accounts before linking, and sent notifications over verified channels. They added collision review, session revocation after link/merge, and sandbox tests with recycled emails. Testing confirmed duplicate emails can no longer transfer ownership automatically.
 
-Ví dụ cho thấy identifier thuận tiện cho liên hệ không nên được dùng làm bằng chứng identity. Cần tách thuộc tính mutable khỏi principal ID và kiểm soát quy trình liên kết.
+This example shows that identifiers convenient for contact must not serve as proof of identity. Separate mutable attributes from principal IDs and tightly govern linking workflows.
 
-## 36. Sai lầm thường gặp
+## 36. Common mistakes
 
-- **Coi username/email là authenticator:** biết identifier không chứng minh quyền sở hữu.
-- **Dùng email làm primary key vĩnh viễn:** email có thể đổi hoặc tái cấp.
-- **So sánh subject giữa issuer khác nhau:** bỏ qua namespace của federation.
-- **Tự động link account theo email:** tạo account takeover khi collision hoặc recycling.
-- **Chọn record đầu tiên khi duplicate:** có thể xác thực vào sai principal.
-- **Chuẩn hóa mọi identifier giống nhau:** có thể gộp hai identity khác nhau.
-- **Tin tenant ID từ client:** cho phép tenant confusion.
-- **Chỉ disable account trong directory:** session/token hoặc downstream mapping vẫn tồn tại.
-- **Dùng display name làm khóa:** display name không ổn định và có thể trùng.
-- **Dựa vào UUID khó đoán để authorize:** identifier không thay authorization.
-- **Không giữ actor trong impersonation audit:** mất attribution.
-- **Phản hồi login/recovery quá chi tiết:** hỗ trợ account enumeration.
-- **Merge account không lưu provenance:** khó điều tra và rollback.
-- **Không reconcile SCIM/federation:** stale mapping và group membership tồn tại.
+- **Treating username/email as an authenticator:** knowing an identifier does not prove ownership.
+- **Using email as a permanent primary key:** emails can change or be reassigned.
+- **Comparing subjects across different issuers:** ignores federation namespaces.
+- **Auto-linking accounts by email:** enables account takeover during collisions or recycling.
+- **Picking the first record on duplicates:** can authenticate into the wrong principal.
+- **Normalizing all identifiers identically:** can merge two distinct identities.
+- **Trusting client-supplied tenant ID:** enables tenant confusion.
+- **Disabling accounts only in the directory:** sessions/tokens or downstream mappings persist.
+- **Using display name as a key:** display names are unstable and non-unique.
+- **Relying on hard-to-guess UUIDs for authorization:** identifiers do not replace authorization.
+- **Omitting actor in impersonation audits:** loses attribution.
+- **Overly detailed login/recovery responses:** aids account enumeration.
+- **Merging accounts without storing provenance:** complicates investigation and rollback.
+- **Failing to reconcile SCIM/federation:** stale mappings and group memberships persist.
 
-## 37. Checklist quản lý identification failure
+## 37. Identification failure management checklist
 
-- [ ] Identification, authentication và authorization được phân biệt rõ.
-- [ ] Identifier có namespace và uniqueness constraint.
-- [ ] Immutable internal ID được dùng làm khóa liên kết chính.
-- [ ] Email, phone, username và display name được coi là mutable attributes.
-- [ ] Normalization/canonicalization được định nghĩa theo từng loại identifier.
-- [ ] Unicode confusable và mixed-script được xử lý theo policy.
-- [ ] Login, signup và recovery hạn chế account enumeration.
-- [ ] Identity proofing phù hợp mức độ nhạy cảm của account.
-- [ ] Account linking/merge xác minh ownership và giữ provenance.
-- [ ] Identifier reuse, tombstone và stale reference có lifecycle policy.
-- [ ] Federation mapping gắn với issuer và stable subject.
-- [ ] OIDC/SAML validation đầy đủ trước khi map local identity.
-- [ ] Tenant context được xác minh server-side.
-- [ ] Resource ID không được coi là bằng chứng ownership hoặc authorization.
-- [ ] Workload/device identity có nguồn cấp và trust boundary rõ.
-- [ ] SCIM/directory sync xử lý create, update, disable và reconcile.
-- [ ] Impersonation ghi cả actor và effective subject.
-- [ ] Log giữ immutable principal, issuer, tenant và mapping event.
-- [ ] Privacy minimization và retention của identifier được xác định.
-- [ ] Kiểm thử dùng account/identifier canary và không dò account thật hàng loạt.
-- [ ] Incident response revoke session, credential và downstream mapping.
-- [ ] Inventory có source, owner, verified state, review date và evidence.
+- [ ] Identification, authentication, and authorization are clearly distinguished.
+- [ ] Identifiers have namespaces and uniqueness constraints.
+- [ ] Immutable internal IDs serve as primary linkage keys.
+- [ ] Email, phone, username, and display name are treated as mutable attributes.
+- [ ] Normalization/canonicalization is defined per identifier type.
+- [ ] Unicode confusables and mixed-script strings are handled per policy.
+- [ ] Login, signup, and recovery restrict account enumeration.
+- [ ] Identity proofing matches account sensitivity.
+- [ ] Account linking/merging verifies ownership and preserves provenance.
+- [ ] Identifier reuse, tombstones, and stale references have lifecycle policies.
+- [ ] Federation mappings bind to issuer and stable subject.
+- [ ] OIDC/SAML validation completes fully before mapping local identities.
+- [ ] Tenant context is verified server-side.
+- [ ] Resource IDs are never treated as proof of ownership or authorization.
+- [ ] Workload/device identities have clear issuing sources and trust boundaries.
+- [ ] SCIM/directory sync handles create, update, disable, and reconciliation.
+- [ ] Impersonation records both actor and effective subject.
+- [ ] Logs capture immutable principal, issuer, tenant, and mapping events.
+- [ ] Identifier privacy minimization and retention are defined.
+- [ ] Testing uses canary accounts/identifiers without bulk probing of real accounts.
+- [ ] Incident response revokes sessions, credentials, and downstream mappings.
+- [ ] Inventories track source, owner, verified state, review date, and evidence.
 
-Identification failure xảy ra khi hệ thống gắn một request, session hoặc resource với sai principal hoặc sai namespace. Khi tổ chức dùng identifier ổn định, xác minh nguồn và ownership, quản lý mapping/federation theo issuer, kiểm soát lifecycle và tenant context, đồng thời giữ audit có attribution, hệ thống giảm nguy cơ account collision, impersonation và cross-tenant confusion trong toàn bộ attack surface.
+Identification failure happens when a system binds a request, session, or resource to the wrong principal or namespace. When organizations use stable identifiers, verify sources and ownership, manage mappings/federation by issuer, govern lifecycles and tenant context, and maintain attributable audits, they reduce the risk of account collisions, impersonation, and cross-tenant confusion across the entire attack surface.

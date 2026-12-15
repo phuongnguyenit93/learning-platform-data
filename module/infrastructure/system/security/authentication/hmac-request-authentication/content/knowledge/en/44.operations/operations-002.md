@@ -1,79 +1,79 @@
-# Đăng ký client cho HMAC Request Authentication
+# Client Registration for HMAC Request Authentication
 
-## 1. Đăng ký client là bước vận hành gì?
+## 1. What Operational Step Is Client Registration?
 
-Trong dịch vụ `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, một **client** là ứng dụng hoặc hệ thống bên ngoài cần gửi HTTP request đã ký bằng **HMAC với shared secret**. Server kiểm tra chữ ký trên canonical request, thường bao gồm method, URI/query, một tập header và/hoặc body digest theo hợp đồng. Server còn kiểm tra timestamp và nonce để chống replay, xử lý key rotation, bảo đảm proxy/gateway không làm lệch dữ liệu được ký và tách riêng **xác thực** khỏi **phân quyền**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` service, a **client** is an external application or system that needs to send HTTP requests signed with **HMAC using a shared secret**. The server verifies the signature over a canonical request, typically covering the method, URI/query, a set of headers, and/or the body digest per the contract. The server also checks the timestamp and nonce against replay, handles key rotation, ensures proxies/gateways do not alter signed data, and separates **authentication** from **authorization**.
 
-**Đăng ký client (client registration/onboarding)** là quy trình tạo một danh tính tích hợp được quản lý, xác định chủ sở hữu và quyền được đề nghị, gắn chính sách chữ ký, phát hành credential, bàn giao bí mật an toàn, xác nhận khả năng tương thích rồi mới cho phép client truy cập môi trường cần thiết. Đây là hoạt động kéo dài qua cả vòng đời của một tích hợp: sau khi kích hoạt vẫn phải theo dõi, xoay khóa, giới hạn phạm vi, tạm ngừng hoặc thu hồi.
+**Client registration (onboarding)** is the process of creating a managed integration identity, establishing ownership and requested permissions, attaching a signing policy, issuing credentials, securely delivering the secret, confirming interoperability, and only then permitting the client to access the target environment. This is an ongoing activity across the entire lifecycle of an integration: after activation, it still requires monitoring, key rotation, scope restriction, suspension, or revocation.
 
-Ví dụ một đối tác vận chuyển muốn gọi `POST /v1/shipments` để tạo vận đơn. Việc họ gửi được HMAC đúng chứng minh request đến từ bên có secret và những byte được ký không bị đổi. Điều đó **chưa chứng minh** đối tác có quyền tạo vận đơn cho mọi tenant hay đọc dữ liệu của đối tác khác. Quyền thao tác phải được quản lý riêng theo principal, tenant, operation và resource.
+For example, a logistics partner wants to call `POST /v1/shipments` to create shipping orders. Sending a valid HMAC proves the request originated from a party holding the secret and that the signed bytes were not altered. That **does not prove** the partner is authorized to create shipments for every tenant or read another partner's data. Operational permissions must be managed separately by principal, tenant, operation, and resource.
 
-Mục tiêu của bài này là thiết kế một quy trình **Operations** có thể thực thi, kiểm tra và truy vết, từ yêu cầu đăng ký đến xác nhận client hoạt động an toàn.
+The goal of this lesson is to design an executable, testable, and traceable **Operations** workflow—from registration request to confirming the client operates securely.
 
-## 2. Những khái niệm phải tách bạch ngay từ đầu
+## 2. Concepts That Must Be Separated From the Start
 
-| Thành phần | Chức năng | Sai lầm thường gặp |
-| --- | --- | --- |
-| **Client ID** | Định danh tích hợp, ví dụ `logistics-partner-a`; thường có thể xuất hiện trong audit/management API. | Coi client ID tự khai là bằng chứng đã xác thực. |
-| **Key ID** (`kid`) | Định danh public của một secret cụ thể để server tra cứu; một client có thể có nhiều key trong lúc rotation. | Dùng key ID như mật khẩu hoặc cho phép key ID từ tenant khác ánh xạ sai principal. |
-| **Shared secret** | Byte bí mật dùng làm key HMAC; phải được giữ kín ở cả signer và verifier/key store. | Lưu plaintext trong Git, ticket, log, URL, chat hay chia sẻ cùng một secret cho nhiều client. |
-| **Signature contract/profile** | Phiên bản quy định thuật toán HMAC, canonicalization, signed fields, digest, encoding và định dạng signature. | Tự cho phép mọi thuật toán do client gửi hoặc sửa contract mà không thay version. |
-| **Principal** | Danh tính server thiết lập **sau khi HMAC hợp lệ** và kiểm tra credential. | Dùng tên tenant từ header chưa ký để quyết định danh tính đã xác thực. |
-| **Authorization policy** | Danh sách thao tác, tenant, resource, quota hoặc hạn chế mạng được phép. | Cấp tất cả quyền chỉ vì client có credential hợp lệ. |
-| **Replay state** | Trạng thái nonce đã sử dụng trong cửa sổ thời gian. | Coi timestamp hợp lệ là đủ; bỏ qua nonce hoặc chỉ lưu nonce trên từng replica. |
-| **Registration record** | Metadata quản lý chủ sở hữu, trạng thái, credential tham chiếu và lịch sử phê duyệt. | Nhúng toàn bộ shared secret vào bản ghi metadata có thể đọc rộng rãi. |
+| Component | Function | Common Mistake |
+|---|---|---|
+| **Client ID** | Integration identifier, e.g., `logistics-partner-a`; may appear in audit/management APIs. | Treating a self-asserted client ID as proof of authentication. |
+| **Key ID** (`kid`) | Public identifier of a specific secret for server lookup; a client may have multiple keys during rotation. | Using key ID as a password or letting a key ID from another tenant map to the wrong principal. |
+| **Shared secret** | Secret bytes used as the HMAC key; must remain confidential on both the signer and verifier/key store. | Storing plaintext in Git, tickets, logs, URLs, chat, or sharing one secret across clients. |
+| **Signature contract/profile** | Versioned specification of the HMAC algorithm, canonicalization, signed fields, digest, encoding, and signature format. | Allowing arbitrary client-chosen algorithms or changing the contract without bumping the version. |
+| **Principal** | Identity established by the server **after valid HMAC** and credential checks. | Using a tenant name from an unsigned header to determine the authenticated identity. |
+| **Authorization policy** | List of allowed operations, tenants, resources, quotas, or network restrictions. | Granting full access simply because a client holds a valid credential. |
+| **Replay state** | Record of nonces already used within the time window. | Treating a valid timestamp as sufficient; omitting nonces or storing nonces per replica only. |
+| **Registration record** | Metadata managing ownership, status, credential references, and approval history. | Embedding the full shared secret into broadly readable metadata records. |
 
-Mỗi môi trường `dev`, `staging`, `production` nên có **định danh và credential tách biệt**, policy rõ ràng và secret độc lập. Việc client hoạt động ở staging không mặc nhiên cho phép cùng key dùng trong production.
+Each environment (`dev`, `staging`, `production`) should have **separate identities and credentials**, explicit policies, and independent secrets. A client operating in staging does not imply the same key can be used in production.
 
-## 3. Quy trình đăng ký client từ yêu cầu đến kích hoạt
+## 3. Client Registration Workflow From Request to Activation
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu tích hợp] --> B[Thẩm định chủ sở hữu, môi trường, mục đích và phạm vi]
-    B --> C{Được phê duyệt?}
-    C -- Không --> X[Đóng yêu cầu, ghi lý do]
-    C -- Có --> D[Tạo client ID và chính sách quyền tối thiểu]
-    D --> E[Chọn HMAC profile / TTL / quota]
-    E --> F[Cấp key ID và secret riêng bằng CSPRNG]
-    F --> G[Bàn giao secret qua kênh bảo mật]
-    G --> H[Client ký golden vector và request thử]
-    H --> I{Contract/security test đạt?}
-    I -- Không --> J[Sửa cấu hình hoặc thu hồi key test]
+    A[Receive integration request] --> B[Verify owner, environment, purpose, and scope]
+    B --> C{Approved?}
+    C -- No --> X[Close request, log reason]
+    C -- Yes --> D[Create client ID and least-privilege permission policy]
+    D --> E[Select HMAC profile / TTL / quota]
+    E --> F[Provision key ID and unique secret via CSPRNG]
+    F --> G[Deliver secret over secure channel]
+    G --> H[Client signs golden vector and test requests]
+    H --> I{Contract/security tests pass?}
+    I -- No --> J[Fix configuration or revoke test key]
     J --> H
-    I -- Có --> K[Kích hoạt key / client theo change được phép]
-    K --> L[Giám sát, rotate, suspend, revoke]
+    I -- Yes --> K[Activate key / client per approved change]
+    K --> L[Monitor, rotate, suspend, revoke]
 ```
 
-### Bước 1 — Thu thập yêu cầu và xác minh chủ sở hữu
+### Step 1 — Gather Requirements and Verify Ownership
 
-Hồ sơ onboarding tối thiểu nên bao gồm: tên tích hợp, **đơn vị/người chịu trách nhiệm**, môi trường, hệ thống nguồn, mục đích xử lý dữ liệu, endpoint/HTTP method cần gọi, tenant được phục vụ, lưu lượng dự kiến, đầu mối nhận sự cố và quy trình thu hồi khẩn cấp. Xác minh rằng người yêu cầu có quyền đại diện cho bên tích hợp và có kênh nhận credential đã được phê duyệt.
+A minimum onboarding record should include: integration name, **responsible unit/owner**, environment, source system, data processing purpose, target endpoints/HTTP methods, served tenants, expected traffic, incident contact point, and emergency revocation procedure. Verify that the requester is authorized to represent the integrating party and has an approved credential-delivery channel.
 
-Đặt **một client ID cho một phạm vi tin cậy rõ ràng**: một workload/ứng dụng hoặc một tổ chức tích hợp theo kiến trúc đã chọn. Không tái sử dụng client ID giữa hai pháp nhân/tenant không cùng quyền quản lý chỉ để giảm số lượng bản ghi. Khi một đối tác có nhiều workload hoặc ranh giới trách nhiệm khác nhau, tách client/credential giúp thu hồi và điều tra chính xác hơn.
+Assign **one client ID per clear trust boundary**: one workload/application or one integrating organization depending on the chosen architecture. Do not reuse a client ID across two legal entities/tenants without shared governance just to reduce record count. When a partner has multiple workloads or distinct liability boundaries, separating clients/credentials makes revocation and investigation much more accurate.
 
-### Bước 2 — Phê duyệt phạm vi và nguyên tắc quyền tối thiểu
+### Step 2 — Approve Scope and Least-Privilege Principles
 
-Đội sở hữu API và đội phụ trách bảo mật/credential phê duyệt **các operation thực sự cần**. Ví dụ client giao vận chỉ cần `shipment:create` cho tenant `tenant-alpha`, không mặc định có `shipment:read-all`, quyền thay đổi policy, hoặc quyền truy cập tenant `tenant-beta`.
+The API-owning team and security/credential team approve **only the operations actually needed**. For example, a shipping client only needs `shipment:create` for `tenant-alpha`—not `shipment:read-all`, policy modification permissions, or access to `tenant-beta` by default.
 
-Nếu có hạn chế IP, mạng, thời gian hoặc quota, hãy xem chúng là **kiểm soát bổ sung**. Chúng không thay thế việc xác minh MAC và kiểm tra authorization. Đặc biệt, không lấy `X-Client-Id` hoặc `X-Tenant-Id` do request chưa xác thực khai báo làm danh tính đáng tin để cấp phép.
+Any IP, network, time, or quota restrictions should be treated as **supplementary controls**. They do not replace MAC verification and authorization checks. In particular, never use self-declared `X-Client-Id` or `X-Tenant-Id` headers on an unauthenticated request as a trusted identity for granting access.
 
-### Bước 3 — Chọn và cố định hợp đồng ký
+### Step 3 — Select and Lock the Signing Contract
 
-Hai phía phải thống nhất một **signature profile được đánh version**, chẳng hạn `hmac-v1` dùng `HmacSHA256`, trước khi phát hành client. Hợp đồng cần mô tả chính xác:
+Both sides must agree on a **versioned signature profile**, such as `hmac-v1` using `HmacSHA256`, before issuing client credentials. The contract must specify:
 
-1. **Request-target:** method, path gốc hay path sau gateway, quy tắc percent-encoding, sắp xếp query và xử lý tham số trùng.
-2. **Signed headers:** danh sách tên header bắt buộc, thứ tự, cách chuẩn hóa case/whitespace, cách xử lý header bị lặp. Header có tác động đến định tuyến, tenant, loại body hoặc phân quyền cần được bảo vệ theo thiết kế.
-3. **Body:** body bytes nào được hash, có/không giải nén, biểu diễn digest (hex/Base64), cách ký body rỗng, cách xử lý request streaming.
-4. **Thời gian và nonce:** đơn vị timestamp (ví dụ Unix seconds), sai lệch đồng hồ cho phép, format và entropy nonce, phạm vi uniqueness, cách xác định TTL replay store.
-5. **MAC:** thuật toán chính xác, cách encode secret/signature, tag length, canonical byte encoding, dấu xuống dòng và domain separator/version.
-6. **Lỗi và giới hạn:** header thiếu/sai, chữ ký không khớp, replay, key bị revoke, version không hỗ trợ, body quá lớn và response semantics.
+1. **Request-target:** method, original path vs post-gateway path, percent-encoding rules, query sorting, and duplicate parameter handling.
+2. **Signed headers:** required header names, ordering, case/whitespace normalization, and duplicate header handling. Headers affecting routing, tenant, body type, or authorization must be protected by design.
+3. **Body:** exact body bytes hashed, whether decompression applies, digest representation (hex/Base64), empty body signing, and streaming request handling.
+4. **Time and nonce:** timestamp unit (e.g., Unix seconds), allowed clock skew, nonce format and entropy, uniqueness scope, and replay store TTL calculation.
+5. **MAC:** exact algorithm, secret/signature encoding, tag length, canonical byte encoding, line endings, and domain separator/version.
+6. **Errors and limits:** missing/invalid headers, signature mismatch, replay, revoked key, unsupported version, oversized body, and response semantics.
 
-Đính kèm **golden vectors** độc lập: input HTTP/byte body, canonical bytes, body digest và signature kỳ vọng. Không xem “cùng trả về 401” là bằng chứng hai bên canonicalize giống nhau; phía client phải đối chiếu từng byte trước khi mở production.
+Attach independent **golden vectors**: HTTP inputs/body bytes, canonical bytes, body digest, and expected signature. Do not treat "both sides returning 401" as proof they canonicalize identically; the client must verify byte-for-byte parity before opening production.
 
-### Bước 4 — Cấp phát key và lưu bí mật đúng nơi
+### Step 4 — Provision Keys and Store Secrets Properly
 
-Server hoặc hệ thống cấp phát credential được ủy quyền phải sinh **secret riêng cho từng client/key** bằng bộ sinh ngẫu nhiên mật mã (CSPRNG); với HMAC-SHA-256, ví dụ một secret 32 byte ngẫu nhiên (256 bit) là lựa chọn thích hợp. Không dùng tên công ty, UUID có thể đoán, timestamp, mật khẩu do con người đặt hoặc `java.util.Random` làm HMAC secret.
+The server or authorized credential provisioning system must generate **a unique secret per client/key** using a cryptographic pseudorandom number generator (CSPRNG); for HMAC-SHA-256, a 32-byte (256-bit) random secret is an appropriate choice. Never use company names, predictable UUIDs, timestamps, human-chosen passwords, or `java.util.Random` as an HMAC secret.
 
-Ví dụ Java tạo secret dùng cho **thành phần cấp phát credential được tin cậy**:
+Java example for generating a secret in a **trusted credential-provisioning component**:
 
 ```java
 import java.security.SecureRandom;
@@ -83,31 +83,31 @@ public final class HmacSecretGenerator {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public static byte[] generateKeyBytes() {
-        byte[] key = new byte[32]; // 256 bit
+        byte[] key = new byte[32]; // 256 bits
         RANDOM.nextBytes(key);
         return key;
     }
 
     public static String encodeForSecureDelivery(byte[] key) {
-        // Chỉ encode để truyền/lưu trong secret manager; Base64 không mã hóa bảo mật.
+        // Encode solely for transport/storage in secret manager; Base64 is not encryption.
         return Base64.getUrlEncoder().withoutPadding().encodeToString(key);
     }
 }
 ```
 
-Trong quy trình cấp phát thực tế, tạo key ID riêng và lưu secret trong **secret manager/KMS hoặc kho khóa được kiểm soát truy cập**, tham chiếu bằng `secretRef`; không in secret ra console và không ghi vào audit event. Đảm bảo chỉ dịch vụ verifier có quyền đọc secret tương ứng. Nếu định dạng secret ở wire là Base64url, cả hai phía phải **decode về cùng 32 byte** trước khi dùng `Mac.init(...)`; không vô tình dùng UTF-8 của chuỗi Base64 làm key.
+In a real provisioning workflow, create a dedicated key ID and store the secret in a **secret manager/KMS or access-controlled key vault**, referenced via `secretRef`; never print the secret to the console or write it to audit events. Ensure only the verifier service has permission to read the corresponding secret. If the wire format of the secret is Base64url, both sides must **decode it back to the same 32 bytes** before passing it to `Mac.init(...)`; do not accidentally use the UTF-8 bytes of the Base64 string as the key.
 
-Khóa được gửi cho client **qua kênh bàn giao được xác thực, mã hóa và giới hạn người nhận**. Một thiết kế thường cho phép client nhận secret **một lần** khi cấp phát hoặc thông qua cơ chế xuất secret có kiểm soát; tránh cho quản trị viên xem lại plaintext bằng API thông thường. Nếu bên nhận làm mất secret, nên cấp lại key mới, thu hồi key cũ theo chính sách thay vì tạo chức năng “xem lại” tràn lan.
+Deliver the key to the client **through an authenticated, encrypted, recipient-restricted channel**. A common design lets the client retrieve the secret **once** at provisioning time or via controlled secret export, avoiding general admin APIs that allow re-viewing plaintext. If the recipient loses the secret, issue a new key and revoke the old one per policy rather than building widespread "view again" functionality.
 
-### Bước 5 — Kiểm tra kỹ thuật trước khi kích hoạt production
+### Step 5 — Technical Verification Before Production Activation
 
-Trên staging, client phải tự tạo chữ ký bằng secret test, đi qua **đường truy cập thực tế** có load balancer/gateway nếu production dùng gateway, rồi xác minh kết quả. Kiểm tra ít nhất: MAC đúng; MAC sai; body bị sửa; timestamp cũ/tương lai; nonce replay; header bị lặp; query/path có percent-encoding; key ID không thuộc client; profile không được phép; quyền tenant không đúng. Kiểm tra mốc rate limit và kích thước body/header trước khi cho client gửi tải thực.
+In staging, the client must generate signatures using its test secret, send requests over the **actual access path** including load balancer/gateway if production uses one, and verify the results. At minimum, test: valid MAC; invalid MAC; altered body; expired/future timestamp; nonce replay; duplicate headers; percent-encoded query/path; key ID belonging to another client; disallowed profile; and incorrect tenant permissions. Verify rate limits and body/header size bounds before allowing live traffic.
 
-Chỉ sau khi xác nhận client đáp ứng canonical contract và policy quyền, credential của môi trường tương ứng mới được **activate**. Phân biệt việc cho phép client authenticated với việc cho phép một API operation cụ thể.
+Only after confirming the client meets the canonical contract and permission policy should the corresponding environment's credential be **activated**. Separate allowing a client to authenticate from allowing a specific API operation.
 
-## 4. Registration record mẫu và trạng thái vòng đời
+## 4. Sample Registration Record and Lifecycle States
 
-Một registry có thể biểu diễn **metadata không chứa plaintext secret** như sau. Đây là **schema minh họa**, không phải format bắt buộc hay cấu hình sẵn có của Spring Security:
+A registry may represent **metadata without plaintext secrets** as follows. This is an **illustrative schema**, not a mandatory format or built-in Spring Security configuration:
 
 ```yaml
 clientId: logistics-partner-a
@@ -140,31 +140,31 @@ keys:
 approvalRef: change/EXAMPLE-1234
 ```
 
-Các mốc ngày, endpoint, scope, quota và tên key trên chỉ để làm rõ mô hình. **Thời hạn key và ngưỡng timestamp thực tế phải được định nghĩa trong chính sách của dịch vụ**; không lấy các số trong ví dụ làm chuẩn mặc định.
+The dates, endpoints, scopes, quotas, and key names above are solely to clarify the model. **Actual key lifetimes and timestamp thresholds must be defined in the service's security policy**; do not treat the example numbers as default standards.
 
-### 4.1. Trạng thái client và key phải được quản lý riêng
+### 4.1. Client State and Key State Must Be Managed Separately
 
-| Đối tượng | Trạng thái | Ý nghĩa |
-| --- | --- | --- |
-| Client | `PENDING_APPROVAL` | Chưa được phép nhận credential production hoặc thực hiện operation. |
-| Client | `REGISTERED` | Metadata đã tạo, còn chờ provision hoặc conformance test. |
-| Client | `ACTIVE` | Có thể được xác thực nếu có key active và policy cho phép. |
-| Client | `SUSPENDED` | Tạm khóa do sự cố, vi phạm quota hoặc yêu cầu nghiệp vụ. |
-| Client | `REVOKED` | Không còn được phép truy cập; phục hồi cần quy trình phê duyệt/cấp lại riêng. |
-| Key | `STAGED` | Key đã phát hành để chuẩn bị xoay, chưa được phép verify ở production hoặc chưa đến `notBefore`. |
-| Key | `ACTIVE` | Key nằm trong cửa sổ hiệu lực và được phép verify theo profile. |
-| Key | `RETIRING` | Key cũ được nhận trong cửa sổ overlap có hạn để client chuyển sang key mới. |
-| Key | `EXPIRED` / `REVOKED` | Không được dùng xác thực; `REVOKED` cũng có thể xảy ra trước ngày hết hạn. |
+| Entity | State | Meaning |
+|---|---|---|
+| Client | `PENDING_APPROVAL` | Not yet permitted to receive production credentials or execute operations. |
+| Client | `REGISTERED` | Metadata created, awaiting provisioning or conformance tests. |
+| Client | `ACTIVE` | Can be authenticated if an active key exists and policy permits. |
+| Client | `SUSPENDED` | Temporarily locked due to incident, quota breach, or business request. |
+| Client | `REVOKED` | Permanently barred from access; restoration requires a separate approval/re-issuance process. |
+| Key | `STAGED` | Key issued in preparation for rotation, not yet permitted for production verification or before `notBefore`. |
+| Key | `ACTIVE` | Key within its validity window and permitted for verification per profile. |
+| Key | `RETIRING` | Old key accepted during a bounded overlap window while the client migrates to the new key. |
+| Key | `EXPIRED` / `REVOKED` | Must not be used for authentication; `REVOKED` can occur before the expiration date. |
 
-Lưu ý: `REGISTERED` hoặc `ACTIVE` là trạng thái của **client**; chúng không tự khiến mọi key của client hợp lệ. Điều kiện nhận request là client hoạt động, key hoạt động/được phép trong khoảng thời gian, version và thuật toán được cho phép, signature đúng, timestamp/nonce đúng và không có ràng buộc bổ sung bị vi phạm.
+Note: `REGISTERED` or `ACTIVE` is the state of the **client**; it does not automatically make all of the client's keys valid. Request acceptance requires the client to be active, the key to be active/permitted within its time window, the version and algorithm to be allowed, the signature to match, timestamp/nonce checks to pass, and no additional constraints violated.
 
-### 4.2. Ràng buộc key ID → principal phải do server kiểm soát
+### 4.2. Key ID → Principal Binding Must Be Server-Controlled
 
-Hệ thống xác minh cần tra record theo key ID đã giới hạn độ dài và format, lấy **client/principal thật** từ registry hoặc key store, sau đó đối chiếu các trường do request khai báo với bản ghi có thẩm quyền. Nếu một client gửi `X-Client-Id: partner-b` nhưng ký bằng secret của partner A, request không được trở thành principal B. Không dùng secret “dùng chung toàn hệ thống” hoặc tự chấp nhận key trùng với nhiều principal; như vậy audit và thu hồi trở nên mơ hồ.
+The verification system must look up the record using a length- and format-bounded key ID, retrieve the **true client/principal** from the registry or key store, and cross-check any request-declared fields against the authoritative record. If a client sends `X-Client-Id: partner-b` while signing with partner A's secret, the request must never become principal B. Do not use a "system-wide shared secret" or allow one key to map to multiple principals; doing so makes auditing and revocation ambiguous.
 
-## 5. Minh họa handshake của client mới đăng ký
+## 5. Illustrating the Handshake of a Newly Registered Client
 
-Giả sử `hmac-v1` đã quy định header `X-HMAC-Key-Id`, `X-HMAC-Version`, `X-HMAC-Timestamp`, `X-HMAC-Nonce`, `X-Content-SHA256` và `X-HMAC-Signature`. Request có dạng:
+Suppose `hmac-v1` specifies headers `X-HMAC-Key-Id`, `X-HMAC-Version`, `X-HMAC-Timestamp`, `X-HMAC-Nonce`, `X-Content-SHA256`, and `X-HMAC-Signature`. A request looks like:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -180,66 +180,66 @@ X-HMAC-Signature: <base64url-hmac-of-canonical-request>
 {"orderId":"example-123","addressId":"addr-test-1"}
 ```
 
-Các giá trị trong dấu `<...>` là **placeholder**, không phải request đã ký hợp lệ. Để tính signature, client phải lấy byte body đúng như gửi, băm theo profile, dựng canonical request từ những trường hợp đồng quy định, rồi tính HMAC bằng secret đã decode. Signature không được tính trên JSON object sau khi serialize khác nhau giữa client và server, cũng không được bỏ các header quan trọng theo ngữ nghĩa mà contract yêu cầu ký.
+Values inside `<...>` are **placeholders**, not a validly signed request. To compute the signature, the client must take the exact body bytes as sent, hash them per profile, build the canonical request from the contract-specified fields, and compute the HMAC with the decoded secret. Signatures must not be computed over a JSON object that serializes differently between client and server, nor omit semantically significant headers required by the contract.
 
-Khi nhận request, verifier có thể thực hiện chuỗi bước sau:
+Upon receiving the request, the verifier can execute the following sequence:
 
 ```text
-1. Giới hạn kích thước method/path/query/header/body, parse format và version.
-2. Tra key ID có giới hạn; lấy principal, key state và policy từ registry.
-3. Kiểm tra key/profile/client còn được phép và timestamp trong cửa sổ.
-4. Tính lại body digest, dựng canonical bytes của đúng profile.
-5. Tính HMAC và so sánh MAC byte với hàm constant-time.
-6. Chỉ sau khi MAC hợp lệ, ghi nonce atomically vào replay store dùng chung.
-7. Tạo authenticated principal và đưa vào lớp authorization.
-8. Kiểm tra operation, resource, tenant và quota; sau đó mới xử lý nghiệp vụ.
+1. Enforce size limits on method/path/query/header/body, parse format and version.
+2. Look up bounded key ID; retrieve principal, key state, and policy from registry.
+3. Verify key/profile/client are still permitted and timestamp is within window.
+4. Recompute body digest, construct canonical bytes for the exact profile.
+5. Compute HMAC and compare MAC bytes using a constant-time function.
+6. Only after MAC is valid, record nonce atomically in the shared replay store.
+7. Construct authenticated principal and pass to the authorization layer.
+8. Check operation, resource, tenant, and quota; only then execute business logic.
 ```
 
-Đây là **luồng khái niệm**, thứ tự tối ưu cụ thể tùy vào giải pháp gateway, Servlet hoặc WebFlux. Không cho phép yêu cầu dùng `HmacSHA1` hay tên thuật toán tùy ý từ header nếu chưa có trong allowlist. MAC sai không được thử secret của tất cả client, thử nhiều profile để “cứu” request hoặc ghi nhận nonce như đã dùng. Việc ghi nonce atomically cần bao trùm các replica; TTL phải bao phủ toàn bộ cửa sổ còn có thể chấp nhận timestamp. Nếu key store hoặc nonce store thiết yếu bị lỗi, xác thực phải xử lý theo policy fail-closed đã công bố.
+This is a **conceptual flow**; the exact optimal order depends on the gateway, Servlet, or WebFlux implementation. Do not allow `HmacSHA1` or arbitrary algorithm names from headers unless present in the allowlist. On an invalid MAC, do not try every client's secret, try multiple profiles to "rescue" the request, or record the nonce as used. Atomic nonce recording must span all replicas; TTL must cover the entire window during which a timestamp could still be accepted. If an essential key store or nonce store fails, authentication must follow the published fail-closed policy.
 
-### Định nghĩa rõ phản hồi cho client
+### Clearly Define Client Responses
 
-| Điều kiện | Kết quả gợi ý | Lưu ý |
-| --- | --- | --- |
-| Chữ ký thiếu/sai, credential revoke, key/profile bị cấm | `401 Unauthorized` hoặc mã authentication được API quy định | Trả lỗi nhất quán, tránh tiết lộ key ID tồn tại hay không. |
-| Principal đã xác thực nhưng thiếu quyền tenant/operation | `403 Forbidden` | Không đánh đồng authentication với authorization. |
-| Request sai cú pháp HTTP/header cơ bản hoặc tham số vượt format | `400 Bad Request` | Có thể bị gateway từ chối sớm. |
-| Body vượt giới hạn đã công bố | `413 Content Too Large` | Cần giới hạn cả byte sau giải nén nếu hệ thống hỗ trợ nén. |
-| Vượt quota/giới hạn tốc độ | `429 Too Many Requests` | Phân biệt quota theo nguồn trước xác thực với quota theo principal sau xác thực. |
-| Secret provider/nonce store thiết yếu không khả dụng | Phản hồi lỗi có kiểm soát theo thiết kế, thường `503 Service Unavailable` | **Không** coi request đã authenticated; trả code cụ thể theo API contract. |
+| Condition | Suggested Result | Notes |
+|---|---|---|
+| Missing/invalid signature, revoked credential, disallowed key/profile | `401 Unauthorized` or API-defined authentication code | Return consistent errors; avoid leaking whether a key ID exists. |
+| Authenticated principal lacking tenant/operation permission | `403 Forbidden` | Do not conflate authentication with authorization. |
+| Malformed HTTP/header syntax or out-of-format parameters | `400 Bad Request` | May be rejected early at the gateway. |
+| Body exceeds published limit | `413 Content Too Large` | Must enforce limit on decompressed bytes if compression is supported. |
+| Exceeds quota/rate limit | `429 Too Many Requests` | Distinguish pre-auth source-based quotas from post-auth principal quotas. |
+| Essential secret provider/nonce store unavailable | Controlled error response per design, typically `503 Service Unavailable` | Do **not** treat request as authenticated; return specific code per API contract. |
 
-Không gửi lại shared secret, canonical request chứa dữ liệu nhạy cảm, full MAC hay thông tin nội bộ của key store trong body phản hồi lỗi.
+Never echo back the shared secret, canonical request containing sensitive data, full MAC, or internal key store details in error response bodies.
 
-## 6. Contract test và security test trước khi bàn giao
+## 6. Contract Tests and Security Tests Before Handover
 
-Những test dưới đây là **điều kiện chấp nhận đăng ký**, có thể dùng trong CI với fixed clock và test secret, rồi kiểm tra end-to-end qua gateway trước khi chuyển sang production:
+The tests below serve as **registration acceptance criteria** and can run in CI with a fixed clock and test secrets, followed by end-to-end verification through the gateway before switching to production:
 
-| ID | Kịch bản | Kỳ vọng |
-| --- | --- | --- |
-| C01 | Client đã đăng ký, key active, MAC đúng, nonce mới, timestamp hợp lệ | Được authenticated thành **đúng principal** đã bind với key. |
-| C02 | Đổi 1 byte body nhưng giữ `X-Content-SHA256`/signature cũ | Từ chối xác thực vì body digest/chữ ký không hợp lệ. |
-| C03 | Đổi method, path, query hoặc một header nằm trong signed fields | Từ chối chữ ký cũ; không có bypass do canonicalization. |
-| C04 | Đảo thứ tự query, percent-encoding, duplicate query/header | Kết quả theo **quy tắc profile** đã công bố, không tùy framework. |
-| C05 | Key ID chưa tồn tại hoặc key không thuộc client khai báo | Từ chối; không lộ danh tính/key qua thông báo khác biệt quá mức. |
-| C06 | Client `SUSPENDED`, key `EXPIRED` hoặc `REVOKED` với MAC đúng | Từ chối theo state/policy ngay cả khi tính toán MAC thành công. |
-| C07 | Timestamp quá cũ/tương lai hoặc ở đúng biên clock skew | Từ chối/chấp nhận theo hợp đồng bằng clock kiểm soát được. |
-| C08 | Phát lại **cùng request ký hợp lệ** 2 lần | Tối đa một lần authenticated trong replay window. |
-| C09 | 32 request cùng nonce đến nhiều replica đồng thời | Replay store ghi atomically; không nhiều request cùng được xác thực. |
-| C10 | Gửi MAC hợp lệ theo profile không được allowlist cho key | Từ chối, không tự downgrade hoặc fallback algorithm. |
-| C11 | Client A có MAC đúng nhưng truy cập tài nguyên tenant B | Authentication cho A, authorization từ chối resource B. |
-| C12 | Tách tenant bằng header do request gửi | Không thể đổi tenant bằng header chưa được MAC bảo vệ hoặc chưa đối chiếu policy. |
-| C13 | Thử request sau proxy/gateway thay đổi path/query/header/body | Hai phía ký/xác minh cùng canonical bytes hoặc từ chối theo contract. |
-| C14 | Rotation có key cũ và mới cùng active trong overlap | Cả hai theo chính sách tạm thời được verify; sau retirement key cũ bị từ chối. |
-| C15 | Không có nonce store hoặc key provider khi xử lý request | Không có request sai nào được coi authenticated; có lỗi/metric kiểm soát. |
-| C16 | Header/query/body quá lớn, key ID ngẫu nhiên với tải giới hạn | Có rate/size bounds, không làm tăng cache và tài nguyên vô hạn. |
+| ID | Scenario | Expectation |
+|---|---|---|
+| C01 | Registered client, active key, valid MAC, fresh nonce, valid timestamp | Authenticated as the **exact principal** bound to the key. |
+| C02 | Alter 1 byte of body while keeping old `X-Content-SHA256`/signature | Reject authentication due to invalid body digest/signature. |
+| C03 | Alter method, path, query, or a signed header | Reject old signature; no canonicalization bypass. |
+| C04 | Reorder query parameters, percent-encoding, duplicate query/headers | Outcome follows published **profile rules**, not framework defaults. |
+| C05 | Non-existent key ID or key not belonging to declared client | Reject; do not leak identity/key existence via overly distinct messages. |
+| C06 | `SUSPENDED` client, `EXPIRED` or `REVOKED` key with valid MAC | Reject per state/policy even when MAC computation succeeds. |
+| C07 | Expired/future timestamp or exact clock skew boundary | Reject/accept per contract using a controllable clock. |
+| C08 | Replay the **same validly signed request** twice | Authenticated at most once within the replay window. |
+| C09 | 32 concurrent requests with the same nonce across multiple replicas | Replay store writes atomically; multiple requests cannot all authenticate. |
+| C10 | Send valid MAC under a profile not allowlisted for the key | Reject; no automatic algorithm downgrade or fallback. |
+| C11 | Client A with valid MAC accessing tenant B's resources | Authenticates A; authorization denies resource B. |
+| C12 | Tenant separation via request-supplied header | Cannot switch tenants via a header unprotected by MAC or unchecked against policy. |
+| C13 | Send request through proxy/gateway that alters path/query/header/body | Both sides sign/verify identical canonical bytes or reject per contract. |
+| C14 | Rotation with old and new keys active during overlap | Both verify per temporary policy; old key rejected after retirement. |
+| C15 | Nonce store or key provider unavailable during request handling | No invalid request treated as authenticated; controlled error/metric emitted. |
+| C16 | Oversized header/query/body, random key IDs under bounded load | Size/rate bounds enforced; no unbounded cache or resource growth. |
 
-Test C08/C09 phải dùng **MAC đúng**; nếu dùng chữ ký giả, verifier từ chối từ bước MAC trước khi tới nonce và test sẽ không chứng minh replay protection. Test C11 dùng cả authentication assertion và authorization assertion để bảo đảm `403` không bị hiểu nhầm là lỗi HMAC. Khi đo tải, giữ nhóm traffic hợp lệ làm đối chứng và chỉ thực hiện trên môi trường được phép.
+Tests C08/C09 must use a **valid MAC**; if a dummy signature is used, the verifier rejects at the MAC step before reaching the nonce check and fails to prove replay protection. Test C11 asserts both authentication and authorization so that `403` is not mistaken for an HMAC error. During load testing, maintain a valid traffic control group and run only in authorized environments.
 
-### Mẫu biên bản kích hoạt
+### Sample Activation Sign-Off Record
 
 ```text
 Client ID: logistics-partner-a
-Environment: staging / production (chọn một)
+Environment: staging / production (select one)
 Owner/approver: <directory-ref-and-approval-id>
 Tenant & scopes: tenant-alpha / shipment:create
 Signature profile: hmac-v1 / HmacSHA256
@@ -255,92 +255,92 @@ Rotation/revocation contact: <on-call-or-owner-ref>
 Change/audit ID: <ticket-or-change-id>
 ```
 
-Biên bản tuyệt đối không lưu **plaintext shared secret**; chỉ tham chiếu an toàn và bằng chứng phê duyệt/kiểm thử.
+The sign-off record must never store the **plaintext shared secret**—only safe references and approval/test evidence.
 
-## 7. Vận hành sau đăng ký: rotation, suspension, revocation
+## 7. Post-Registration Operations: Rotation, Suspension, Revocation
 
-### 7.1. Key rotation có giai đoạn overlap được giới hạn
+### 7.1. Key Rotation With a Bounded Overlap Window
 
-Một lần xoay key không nên yêu cầu dừng toàn bộ client nếu hệ thống hỗ trợ nhiều key ID cho cùng principal. Quy trình điển hình:
+A key rotation should not require stopping the entire client if the system supports multiple key IDs for the same principal. Typical workflow:
 
-1. Sinh secret mới với `keyId` mới, lưu ở secret manager; chưa tự động thay đổi quyền đã phê duyệt.
-2. Phê duyệt cửa sổ overlap và thời điểm ngừng key cũ, kiểm tra profile/version cho key mới.
-3. Bàn giao key mới qua kênh bảo mật; client triển khai signer mới và thử trên staging.
-4. Kích hoạt key mới; trong cửa sổ overlap, verifier chỉ chấp nhận **hai key cụ thể** được policy cho phép.
-5. Theo dõi traffic theo key ID đã phân loại, kiểm tra request ký bằng key mới đi qua gateway và quyền tenant đúng.
-6. Đưa key cũ về `RETIRING`, hết overlap chuyển `REVOKED`/`EXPIRED`; thử bằng **MAC cũ đúng** để chứng minh bị chặn.
-7. Cập nhật audit và dọn tham chiếu secret theo retention policy; không xóa dữ liệu cần điều tra trước mốc lưu giữ.
+1. Generate a new secret with a new `keyId` and store it in the secret manager; do not automatically alter approved permissions.
+2. Approve the overlap window and old-key retirement time; verify profile/version for the new key.
+3. Deliver the new key via a secure channel; client deploys the new signer and tests in staging.
+4. Activate the new key; during the overlap window, the verifier accepts only the **two specific keys** permitted by policy.
+5. Monitor traffic classified by key ID; confirm requests signed with the new key traverse the gateway and enforce tenant permissions.
+6. Transition the old key to `RETIRING`, and at the end of overlap to `REVOKED`/`EXPIRED`; probe with a **valid old MAC** to prove it is blocked.
+7. Update audit records and purge secret references per retention policy; do not delete investigative data before retention expiry.
 
-**Không** để verifier thử lần lượt toàn bộ secret để tìm một MAC khớp: vừa khuếch đại chi phí vừa gây lỗi bind principal, làm khó chặn key đã revoke. Key ID được dùng để tra đúng record, rồi kiểm tra trạng thái, profile, principal và MAC một cách nhất quán.
+**Do not** let the verifier iterate through all secrets to find a matching MAC: this amplifies compute cost, causes principal-binding bugs, and makes blocking revoked keys harder. The key ID is used to look up the exact record, then state, profile, principal, and MAC are checked consistently.
 
-### 7.2. Tạm khóa và thu hồi
+### 7.2. Suspension and Revocation
 
-Nếu phát hiện credential lộ, client bị xâm nhập hoặc đơn vị đối tác kết thúc hợp đồng, vận hành cần có chức năng **suspend/revoke ngay**. Khi suspend, client không được authenticated dù signature có thể đúng. Khi revoke key, request dùng key đó bị từ chối trên **mọi replica**; cache cần có thời hạn/phương thức invalidation phù hợp để quyết định thu hồi phát huy hiệu lực trong thời gian công bố.
+If credential exposure, client compromise, or partner contract termination is detected, operations must have the capability to **suspend/revoke immediately**. When suspended, the client cannot authenticate even with a valid signature. When a key is revoked, requests using that key must be rejected across **all replicas**; caches need appropriate TTLs or invalidation mechanisms so revocation takes effect within the published window.
 
-Trong sự cố lộ secret, cần đánh giá thêm khả năng attacker đã tạo **request hợp lệ có nonce riêng** trước lúc khóa, truy vết theo principal/key ID và correlation ID, điều tra side effect nghiệp vụ, rotate credential và yêu cầu đối tác sửa nguyên nhân lộ. **Không** sửa status trở lại `ACTIVE` chỉ bằng một thao tác đơn giản nếu key đã bị đánh dấu compromised; cấp lại key mới sau thẩm định.
+In a secret-exposure incident, also assess whether an attacker may have forged **valid requests with fresh nonces** prior to locking, trace by principal/key ID and correlation ID, investigate business side effects, rotate credentials, and require the partner to fix the leak's root cause. **Do not** simply flip status back to `ACTIVE` if a key was marked compromised; issue a new key after review.
 
-### 7.3. Replay store và quota vận hành
+### 7.3. Replay Store and Operational Quotas
 
-Nonce cần đủ khó đoán và duy nhất theo hợp đồng, ví dụ ít nhất 128 bit entropy. Lưu trạng thái đã sử dụng trong kho dùng chung có thao tác ghi **nguyên tử** (`SET ... NX EX ...` hoặc cơ chế tương đương), với namespace thống nhất theo principal và chính sách chuyển key/profile. TTL không được ngắn hơn khoảng mà timestamp còn được chấp nhận, kể cả sai lệch clock hai phía.
+Nonces must be unpredictable and unique per contract, e.g., at least 128 bits of entropy. Store used state in a shared store with **atomic** writes (`SET ... NX EX ...` or equivalent), using a consistent namespace per principal and key/profile transition policy. TTL must not be shorter than the period during which a timestamp can still be accepted, including clock skew on both sides.
 
-Chỉ ghi nonce sau khi MAC được xác minh, nếu không request giả có thể chiếm nonce hợp lệ. Rate limit cần kết hợp **giới hạn theo nguồn trước xác thực** và **quota theo principal sau xác thực**; key ID trước xác thực có thể bị giả để làm cạn quota của người khác. Theo dõi memory/eviction của replay store, key lookup, timeouts và hành vi fail-closed.
+Record the nonce only after the MAC is verified; otherwise forged requests can occupy valid nonces. Rate limiting must combine **pre-authentication source-based limits** and **post-authentication principal-based quotas**; pre-auth key IDs can be spoofed to exhaust another client's quota. Monitor replay store memory/eviction, key lookups, timeouts, and fail-closed behavior.
 
-## 8. Quan sát, hỗ trợ tích hợp và điều tra lỗi
+## 8. Observability, Integration Support, and Error Investigation
 
-Dashboard cho một client nên có số request theo version/key state, tỷ lệ accepted/rejected, loại lỗi hữu hạn (`bad_mac`, `expired`, `replay`, `key_revoked`, `profile_denied`, `authorization_denied`), p95/p99, rate-limit, độ trễ key store và nonce store. Hạn chế cardinality metric: không dùng raw nonce, signature, toàn bộ query hoặc client-provided key ID chưa kiểm tra làm label không giới hạn. Không ghi secret hoặc body nhạy cảm vào log.
+A client dashboard should track requests by version/key state, accepted/rejected rates, bounded error categories (`bad_mac`, `expired`, `replay`, `key_revoked`, `profile_denied`, `authorization_denied`), p95/p99 latency, rate limits, and key store/nonce store latency. Bound metric cardinality: do not use raw nonces, signatures, full queries, or unverified client-provided key IDs as unbounded labels. Never write secrets or sensitive bodies to logs.
 
-Nếu client báo nhiều `401`, điều tra theo thứ tự đủ cụ thể để tránh vô tình mở bảo mật:
+If a client reports excessive `401` responses, investigate in a specific order to avoid accidentally weakening security:
 
-1. Kiểm tra trạng thái client/key, version được phép, hiệu lực `notBefore/expiresAt` và clock skew.
-2. Xác nhận client decode đúng secret được cấp, dùng đúng key ID và đúng thuật toán theo profile.
-3. So sánh body digest và **canonical bytes** trên fixture không nhạy cảm, gồm method, URI/query, signed headers, dấu xuống dòng và percent-encoding.
-4. Kiểm tra gateway có rewrite path/host/header hoặc thay đổi body trước khi verifier nhận dữ liệu không.
-5. Phân biệt `bad_mac`, `expired`, `replay` với `403 authorization_denied`: không nới whitelist tenant chỉ để giảm `401`.
-6. Kiểm tra key lookup cache, nonce store, quota và metric; lỗi hạ tầng không được tạo đường cho phép authentication khi chưa xác minh đủ.
+1. Check client/key status, allowed versions, `notBefore/expiresAt` validity, and clock skew.
+2. Confirm the client properly decoded the provisioned secret, uses the right key ID, and uses the profile's algorithm.
+3. Compare body digest and **canonical bytes** on a non-sensitive fixture, checking method, URI/query, signed headers, line endings, and percent-encoding.
+4. Check whether the gateway rewrites path/host/headers or alters the body before the verifier receives the data.
+5. Distinguish `bad_mac`, `expired`, and `replay` from `403 authorization_denied`: never widen tenant allowlists just to reduce `401` errors.
+6. Check key lookup caches, the nonce store, quotas, and metrics; infrastructure failures must never create a path allowing authentication without full verification.
 
-Hệ thống cần runbook hỗ trợ riêng cho lỗi “client ký đúng trên máy cục bộ nhưng sai sau gateway”, vì cùng tên path/header có thể bị proxy chuẩn hóa khác đi. Sửa hợp đồng hoặc vị trí xác minh có kiểm soát; không vô tình chấp nhận nhiều biến thể canonical không được đặc tả.
+Maintain a dedicated support runbook for "client signs fine locally but fails behind gateway," because proxies may normalize identical path/header strings differently. Adjust the contract or verification boundary in a controlled manner; never silently accept unspecified canonical variants.
 
-## 9. Các lỗi thiết kế khi đăng ký client
+## 9. Design Anti-Patterns During Client Registration
 
-| Anti-pattern | Hậu quả | Điều chỉnh |
-| --- | --- | --- |
-| Cấp một shared secret cho tất cả partner | Lộ một secret ảnh hưởng mọi client, không thu hồi theo chủ thể. | Credential riêng theo client và key ID riêng. |
-| Gửi secret qua ticket/email nhóm/log | Bí mật lan rộng ngoài đối tượng được phép. | Kênh bàn giao có xác thực, mã hóa, giới hạn quyền và audit. |
-| Xem đăng ký thành công nghĩa là full access | Client mới có thể đọc/sửa dữ liệu ngoài phạm vi. | Authorization policy theo tenant/resource/scope. |
-| Cho phép client tự chọn mọi algorithm/profile | Nguy cơ downgrade/algorithm confusion. | Allowlist profile theo key/principal, MAC ràng buộc version. |
-| Chỉ kiểm tra MAC, bỏ timestamp/nonce | Request hợp lệ có thể bị phát lại. | Timestamp window + atomic replay prevention. |
-| Xác định tenant từ header không ký | Attacker đổi tenant mà chữ ký vẫn hợp lệ. | Bind tenant vào principal và bảo vệ field ảnh hưởng quyết định. |
-| Kích hoạt production trước khi qua gateway test | Request thật bị từ chối do khác canonicalization, hoặc có bypass. | Golden vector và end-to-end test. |
-| Mất key thì “đọc lại” plaintext từ registry | Tăng diện lộ bí mật và khó audit. | Re-issue/rotate theo quy trình, secret manager kiểm soát. |
-| Cache key bị revoke vô hạn | Client bị thu hồi vẫn có thể được xác thực trên node cũ. | Expiry/invalidation và revoke test toàn cụm. |
-| Dùng `401` để đại diện cả lỗi phân quyền | Điều tra sai và dễ mở rộng quyền nhầm. | Tách authentication result và authorization result. |
+| Anti-Pattern | Consequence | Fix |
+|---|---|---|
+| Issuing one shared secret to all partners | One leak compromises every client; cannot revoke per entity. | Separate credentials per client and unique key IDs. |
+| Sending secrets via tickets/group emails/logs | Secret spreads beyond authorized recipients. | Authenticated, encrypted, access-restricted, audited delivery channel. |
+| Treating registration success as full access | New client can read/modify out-of-scope data. | Authorization policy per tenant/resource/scope. |
+| Letting clients choose any algorithm/profile | Downgrade/algorithm confusion risk. | Allowlist profiles per key/principal; MAC binds version. |
+| Checking MAC only, omitting timestamp/nonce | Valid requests can be replayed. | Timestamp window + atomic replay prevention. |
+| Determining tenant from unsigned header | Attacker swaps tenant while signature remains valid. | Bind tenant to principal and protect decision-impacting fields. |
+| Activating production before gateway tests pass | Live requests rejected for canonical mismatch, or bypassed. | Golden vectors and end-to-end tests. |
+| "Re-reading" plaintext from registry on lost key | Increases secret exposure surface and hurts auditability. | Re-issue/rotate per procedure; access-controlled secret manager. |
+| Caching revoked keys indefinitely | Revoked client still authenticates on stale nodes. | Cache expiry/invalidation and cluster-wide revocation tests. |
+| Using `401` for authorization errors too | Misleads investigation and risks misconfigured permissions. | Separate authentication results from authorization results. |
 
-## 10. Tình huống thực hành: onboard một đối tác vận chuyển
+## 10. Practical Scenario: Onboarding a Logistics Partner
 
-Một đối tác mới cần gọi API tạo vận đơn cho duy nhất `tenant-alpha`. API nằm sau gateway và có ba replica. Đội Operations cần:
+A new partner needs to call the shipment creation API exclusively for `tenant-alpha`. The API sits behind a gateway with three replicas. Operations must:
 
-1. Ghi rõ owner, môi trường staging/production, danh sách method/path và scope `shipment:create`. Phê duyệt tenant và quota.
-2. Tạo client ID và key ID riêng, phát hành secret 32 byte bằng CSPRNG, lưu secret trong kho được bảo vệ. Bàn giao cho đối tác qua kênh đã xác thực.
-3. Công bố profile HMAC có method/path/query, các header cần ký, body digest, timestamp, nonce và golden vectors. Yêu cầu client chứng minh signer khớp vector.
-4. Kiểm thử tích hợp qua gateway với body JSON: gửi request đúng, sửa byte body, đổi query và lặp nonce. Xác nhận `bad_mac`/`replay` không tạo principal.
-5. Gửi request đã ký đúng nhưng truy cập tenant khác: authentication có thể hợp lệ, nhưng authorization phải chặn và không có side effect.
-6. Sau khi đủ điều kiện, kích hoạt client/key production. Theo dõi lỗi theo profile/key state mà không thu thập raw signature/secret.
-7. Lập lịch key rotation, diễn tập revoke với MAC cũ đúng trên nhiều replica và kiểm tra chính sách cache invalidation.
+1. Record the owner, staging/production environments, method/path list, and `shipment:create` scope. Approve tenant and quota.
+2. Create a dedicated client ID and key ID, generate a 32-byte secret via CSPRNG, and store it in a protected vault. Deliver it to the partner over an authenticated channel.
+3. Publish the HMAC profile specifying method/path/query, signed headers, body digest, timestamp, nonce, and golden vectors. Require the partner to prove their signer matches the vectors.
+4. Run integration tests through the gateway with JSON bodies: send valid requests, alter body bytes, modify query strings, and repeat nonces. Confirm `bad_mac`/`replay` creates no principal.
+5. Send a validly signed request targeting another tenant: authentication may succeed, but authorization must block it with no side effects.
+6. Once criteria are met, activate the production client/key. Monitor errors by profile/key state without collecting raw signatures/secrets.
+7. Schedule key rotation, rehearse revocation using a valid old MAC across multiple replicas, and verify cache invalidation policy.
 
-**Câu hỏi tự đánh giá:** Nếu `X-HMAC-Key-Id` trỏ đến secret của A nhưng request tự khai `X-Client-Id: B`, server nên tạo principal nào? Vì sao chỉ kiểm tra HMAC mà bỏ nonce chưa đủ? Key rotation khác việc cấp thêm quyền API ở điểm nào? Khi proxy thay đổi `%2F` trong path, bạn cần đối chiếu dữ liệu nào trước khi điều chỉnh verifier?
+**Self-assessment questions:** If `X-HMAC-Key-Id` points to A's secret but the request declares `X-Client-Id: B`, which principal should the server create? Why is checking HMAC without a nonce insufficient? How does key rotation differ from granting additional API permissions? When a proxy transforms `%2F` in the path, what data must you compare before modifying the verifier?
 
-## 11. Checklist trước khi đóng hồ sơ đăng ký
+## 11. Checklist Before Closing a Registration Record
 
-- [ ] Danh tính client và chủ sở hữu đã được kiểm tra, có contact xử lý sự cố và audit/approval ID.
-- [ ] Môi trường, tenant, endpoint và permission scope tuân thủ quyền tối thiểu.
-- [ ] Mỗi key ID gắn đúng client/principal; secret được tạo bằng CSPRNG và lưu/bàn giao an toàn.
-- [ ] Signature profile được cố định theo version, có canonical contract và golden vectors.
-- [ ] Client đã kiểm chứng method, URI/query, signed headers và body digest qua đường gateway thực.
-- [ ] Server từ chối MAC sai, key lạ/revoked, timestamp không hợp lệ, replay và version không được phép.
-- [ ] Nonce store dùng chung có thao tác nguyên tử và TTL phù hợp; hạ tầng lỗi không làm fail-open.
-- [ ] Authorization được kiểm thử độc lập với authentication, gồm trường hợp khác tenant/resource.
-- [ ] Có giới hạn kích thước/rate và quota trước/sau xác thực, không lộ secret trong log/metrics.
-- [ ] Credential production chỉ được activate sau khi test đạt và có kế hoạch rotation/revocation.
-- [ ] Hồ sơ có bằng chứng bàn giao, cấu hình, người phê duyệt, thời điểm hiệu lực và kết quả nghiệm thu.
+- [ ] Client identity and owner verified, with incident contact and audit/approval ID recorded.
+- [ ] Environment, tenant, endpoints, and permission scopes adhere to least privilege.
+- [ ] Each key ID binds to the right client/principal; secret generated via CSPRNG and stored/delivered securely.
+- [ ] Signature profile is version-locked with a canonical contract and golden vectors.
+- [ ] Client has verified method, URI/query, signed headers, and body digest through the actual gateway path.
+- [ ] Server rejects invalid MAC, unknown/revoked key, invalid timestamp, replay, and disallowed version.
+- [ ] Shared nonce store uses atomic operations and proper TTL; infrastructure failures do not fail open.
+- [ ] Authorization is tested independently of authentication, including cross-tenant/resource cases.
+- [ ] Size/rate limits and pre/post-auth quotas are enforced; no secrets leaked in logs/metrics.
+- [ ] Production credentials are activated only after tests pass, with a rotation/revocation plan in place.
+- [ ] Record includes delivery proof, configuration, approver, effective timestamp, and acceptance results.
 
-Đăng ký client tốt tạo ra một **danh tính có thể quản lý và thu hồi**, một **hợp đồng HMAC có thể kiểm thử** và một **chính sách quyền có thể giải thích**. Chữ ký hợp lệ chỉ là một phần của quá trình: an toàn vận hành còn phụ thuộc vào secret lifecycle, chống replay, xử lý gateway, bảo vệ tài nguyên và khả năng ứng phó sự cố.
+Good client registration produces a **manageable and revocable identity**, a **testable HMAC contract**, and an **explainable permission policy**. A valid signature is only part of the equation: operational security equally depends on secret lifecycle, replay protection, gateway handling, resource protection, and incident response readiness.

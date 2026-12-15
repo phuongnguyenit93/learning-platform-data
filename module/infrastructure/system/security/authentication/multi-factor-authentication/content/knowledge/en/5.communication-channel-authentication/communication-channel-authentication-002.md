@@ -1,346 +1,346 @@
-# Xác minh qua email và điều kiện để xem là yếu tố độc lập
+# Email Verification and Conditions to Consider It an Independent Factor
 
-## 1. Mục tiêu và tình huống mở đầu
+## 1. Objectives and opening scenario
 
-Nhiều dịch vụ yêu cầu người dùng nhập mật khẩu, sau đó mở email để lấy mã sáu chữ số hoặc nhấp liên kết xác nhận. Giao diện có hai bước, nhưng **hai bước không tự động đồng nghĩa xác thực đa yếu tố (MFA)**. Câu hỏi quan trọng là: *quyền truy cập hộp thư có thật sự chứng minh một yếu tố độc lập với yếu tố ở bước trước không?*
+Many services ask users to enter a password, then open their email to retrieve a six-digit code or click a confirmation link. The interface has two steps, but **two steps do not automatically equal multi-factor authentication (MFA)**. The critical question is: *does mailbox access truly prove a factor independent from the factor in the previous step?*
 
-Ví dụ: một nhân viên dùng cùng mật khẩu cho tài khoản ứng dụng và hộp thư cá nhân. Khi ứng dụng gửi OTP qua email, người đã biết mật khẩu đó cũng có thể đăng nhập hộp thư và lấy OTP. Lớp “bảo vệ thứ hai” lúc này có thể **cùng phụ thuộc vào một bí mật bị lộ**.
+For example: an employee uses the same password for both their application account and personal mailbox. When the application sends an OTP via email, anyone who already knows that password can also sign into the mailbox and grab the OTP. The "second layer of protection" here may **depend on the exact same compromised secret**.
 
-Bài học thuộc chương **Xác thực qua kênh liên lạc** của chủ đề xác thực đa yếu tố. Đây là kiến thức **bảo mật chung**, áp dụng cho website, dịch vụ doanh nghiệp, tài khoản cá nhân và hệ thống trực tuyến; không gắn với ngôn ngữ lập trình cụ thể.
+This lesson belongs to the **Communication Channel Authentication** chapter of the multi-factor authentication topic. It covers **general security** knowledge applicable to websites, enterprise services, personal accounts, and online systems; it is not tied to any specific programming language.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **xác minh địa chỉ email**, **xác thực đăng nhập qua email**, **MFA** và **khôi phục tài khoản**.
-2. Phân tích khi nào email chỉ là kênh liên lạc và khi nào việc kiểm soát hộp thư mang lại bằng chứng bổ sung.
-3. Đánh giá **tính độc lập thực tế** giữa mật khẩu, hộp thư, thiết bị, phiên đăng nhập và nhà cung cấp danh tính.
-4. Nhận biết rủi ro email OTP, magic link, chuyển tiếp email, chiếm phiên và phishing.
-5. Đề xuất cách dùng email an toàn mà **không đánh giá quá mức khả năng bảo đảm MFA**.
+1. Distinguish between **email address verification**, **email-based sign-in**, **MFA**, and **account recovery**.
+2. Analyze when email is merely a communication channel and when mailbox control provides additional evidence.
+3. Evaluate **practical independence** across passwords, mailboxes, devices, login sessions, and identity providers.
+4. Identify risks of email OTPs, magic links, email forwarding, session hijacking, and phishing.
+5. Propose safe uses of email without **overstating its MFA assurance**.
 
-## 2. Trước hết, email có thể đảm nhiệm bốn vai trò khác nhau
+## 2. First, email can serve four different roles
 
-| Vai trò | Hành động điển hình | Điều đã được chứng minh | Điều **chưa** được chứng minh |
+| Role | Typical action | What has been proven | What has **not** been proven |
 |---|---|---|---|
-| **Xác minh địa chỉ (email verification)** | Nhấp liên kết khi đăng ký | Người thực hiện có khả năng truy cập thông điệp gửi tới địa chỉ đó vào thời điểm xác nhận | Danh tính pháp lý, sở hữu vĩnh viễn hộp thư, hay có MFA |
-| **Đăng nhập bằng email (email sign-in)** | Nhận magic link và mở để đăng nhập | Khả năng sử dụng liên kết/token được gửi tới hộp thư | Một yếu tố thứ hai độc lập, nếu không có kiểm tra khác |
-| **Bước bổ sung trong đăng nhập** | Nhập password rồi mã email OTP | Hai yêu cầu đã được đáp ứng | Hai **loại yếu tố khác nhau** hoặc mức bảo đảm MFA theo chuẩn |
-| **Khôi phục hoặc thay đổi tài khoản** | Dùng email để đặt lại password/gỡ phương tiện xác thực | Kiểm soát kênh khôi phục theo cơ chế đã thiết kế | Người đó chắc chắn là chủ tài khoản ban đầu |
+| **Address verification (email verification)** | Click a link during sign-up | The actor can access messages sent to that address at confirmation time | Legal identity, permanent mailbox ownership, or MFA |
+| **Email sign-in (email sign-in)** | Receive a magic link and open it to log in | Ability to use the link/token delivered to the mailbox | An independent second factor, absent other checks |
+| **Additional sign-in step** | Enter password then email OTP | Two checks were satisfied | Two **different factor types** or standard-compliant MFA assurance |
+| **Account recovery or modification** | Use email to reset password/remove authenticators | Control of the recovery channel per designed mechanism | That the person is definitely the original account owner |
 
-**Điểm mấu chốt:** Một địa chỉ email là **định danh/kênh liên lạc**, không phải bản thân một yếu tố xác thực. Khi một mã hoặc liên kết được gửi tới hộp thư, dịch vụ có thể kiểm tra **quyền truy cập kênh**. Muốn gọi đó là một yếu tố độc lập trong MFA phải đánh giá *hộp thư được bảo vệ bằng gì, và có thể bị truy cập qua đường chung với yếu tố trước hay không*.
+**Key point:** An email address is an **identifier/communication channel**, not an authentication factor itself. When a code or link is sent to a mailbox, the service can verify **channel access**. To call it an independent factor in MFA requires evaluating *what protects the mailbox, and whether it can be accessed through a path shared with the prior factor*.
 
-### 2.1. Phân biệt với OTP sinh từ ứng dụng xác thực
+### 2.1. Distinguishing from OTPs generated by an authenticator app
 
-- **TOTP app:** một authenticator giữ seed bí mật đã đăng ký, tự tạo mã từ thời gian và seed.
-- **Email OTP:** thường là mã ngẫu nhiên do dịch vụ tạo rồi gửi qua một hệ thống thư; người dùng đọc mã trong hộp thư.
-- **Magic link:** một liên kết mang token có thể được dịch vụ chấp nhận để hoàn tất một hành động như xác minh địa chỉ hoặc đăng nhập.
+- **TOTP app:** an authenticator holds a registered secret seed and independently computes codes from time and the seed.
+- **Email OTP:** usually a random code generated by the service and sent through a mail system; the user reads the code in the mailbox.
+- **Magic link:** a link carrying a token that the service can accept to complete an action such as verifying an address or signing in.
 
-Ba dạng đều có thể tạo ra thứ được gọi là “mã một lần”, nhưng **bí mật nền, kênh vận chuyển, vị trí xác minh và ranh giới tin cậy khác nhau**. Email OTP không tự biến hộp thư thành TOTP authenticator.
+All three can produce something called a "one-time code/link," but **the underlying secret, transport channel, verification location, and trust boundaries differ**. Email OTP does not automatically turn a mailbox into a TOTP authenticator.
 
-### 2.2. Xác thực khác phân quyền và khôi phục
+### 2.2. Authentication differs from authorization and recovery
 
-Việc xác minh một hộp thư không tự cho phép người đó truy cập mọi dữ liệu của tài khoản. **Authentication** xác minh quyền kiểm soát bằng chứng đã đăng ký; **authorization** quyết định quyền thao tác. Quy trình **recovery** có thể thay thông tin xác thực và vì thế phải được bảo vệ không kém mức rủi ro của tài khoản.
+Verifying a mailbox does not automatically grant that person access to all account data. **Authentication** verifies control over registered evidence; **authorization** decides action permissions. **Recovery** workflows can replace authentication credentials and therefore must be protected proportionally to the account's risk.
 
-## 3. Email thực sự kiểm tra điều gì?
+## 3. What does email actually check?
 
-Một website gửi mã đến `user@example.test`. Người nhập được mã có thể là:
+A website sends a code to `user@example.test`. The person entering the code could be:
 
-- Chủ hộp thư đang đăng nhập bằng mật khẩu mạnh và phương tiện xác thực bổ sung.
-- Người đã đăng nhập sẵn vào hộp thư trên trình duyệt hoặc điện thoại dùng chung.
-- Người được cấp quyền truy cập hộp thư qua tính năng ủy quyền hoặc một thư được tự động chuyển tiếp.
-- Kẻ tấn công đã chiếm tài khoản email, phiên cookie, quy tắc forwarding hoặc thiết bị.
+- The mailbox owner signed in with a strong password and an additional authenticator.
+- Someone already signed into the mailbox on a shared browser or phone.
+- Someone granted mailbox access via delegation or an automatically forwarded email.
+- An attacker who compromised the email account, session cookie, forwarding rules, or device.
 
-Website gửi mã thường **không thấy toàn bộ quá trình người đọc thư được xác thực với nhà cung cấp email**. Vì vậy, website không thể tự suy ra “người nhập mã đang sở hữu một thiết bị độc lập”, “người đó vừa xác thực sinh trắc” hay “đã có thêm một yếu tố sở hữu đạt chuẩn”.
+The website sending the code typically **cannot see the entire process of how the reader authenticated to the email provider**. Therefore, the website cannot automatically infer that "the person entering the code possesses an independent device," "that person just passed biometric verification," or "a compliant possession factor is present."
 
 ```mermaid
 flowchart TD
-    A[Dịch vụ A gửi mã hoặc liên kết] --> B[Hệ thống chuyển thư]
-    B --> C[Hộp thư của người dùng]
-    C --> D{Ai có thể truy cập hộp thư?}
-    D --> E[Chủ tài khoản đã xác thực]
-    D --> F[Phiên email còn mở trên thiết bị]
-    D --> G[Người được ủy quyền / chuyển tiếp thư]
-    D --> H[Người chiếm hộp thư / phiên]
-    E --> I[Đọc và nhập mã vào dịch vụ A]
+    A[Service A sends code or link] --> B[Mail delivery system]
+    B --> C[User's mailbox]
+    C --> D{Who can access the mailbox?}
+    D --> E[Authenticated account owner]
+    D --> F[Open email session on device]
+    D --> G[Delegate / mail forwarding]
+    D --> H[Mailbox / session hijacker]
+    E --> I[Reads and enters code into Service A]
     F --> I
     G --> I
     H --> I
 ```
 
-**Bằng chứng trực tiếp** mà dịch vụ A quan sát được là: *một token hợp lệ được nhận trong ngữ cảnh phù hợp*. Việc suy luận sâu hơn về danh tính và yếu tố độc lập cần **mô hình tin cậy và bằng chứng bổ sung**, không thể dựa chỉ vào địa chỉ email.
+The **direct evidence** observed by Service A is: *a valid token was received in the appropriate context*. Inferring deeper conclusions about identity and independent factors requires **a trust model and additional evidence**, not just an email address.
 
-### 3.1. Email không gắn mặc định với một thiết bị riêng
+### 3.1. Email is not tied by default to a dedicated device
 
-Hộp thư có thể truy cập từ nhiều thiết bị, trình duyệt, ứng dụng mail, API, tài khoản được ủy quyền hoặc hệ thống chuyển tiếp. Do đó **“nhận email” khác “chứng minh đang sở hữu một thiết bị đã được ràng buộc”**. Người dùng có thể đọc mã trên cùng thiết bị và cùng phiên trình duyệt dùng để nhập mật khẩu ứng dụng.
+A mailbox can be accessed from multiple devices, browsers, mail apps, APIs, delegated accounts, or forwarding systems. Thus **"receiving email" differs from "proving possession of a bound device."** A user can read the code on the very same device and browser session used to enter the application password.
 
-### 3.2. Email không tự mang tính chống phishing
+### 3.2. Email is not inherently phishing-resistant
 
-Mã email có thể được nhập vào trang giả và **chuyển tiếp ngay** cho website thật. Magic link cũng có thể bị lạm dụng nếu người dùng bị dụ mở liên kết sai ngữ cảnh hoặc token bị lộ. Thời hạn ngắn làm giảm thời gian lợi dụng, **không ràng buộc token với đúng website theo cách của WebAuthn/FIDO2**.
+An email code can be entered into a fake site and **relayed immediately** to the real website. A magic link can also be abused if the user is tricked into opening it in the wrong context or if the token leaks. Short expiration reduces the abuse window, but **does not bind the token to the legitimate website the way WebAuthn/FIDO2 does**.
 
-## 4. Điều kiện để đánh giá kênh email có độc lập hay không
+## 4. Conditions to evaluate whether the email channel is independent
 
-Trong mô hình MFA cơ bản, ta phân biệt **điều người dùng biết**, **thứ người dùng sở hữu/kiểm soát** và **đặc điểm sinh trắc**. Quyền truy cập email có thể cung cấp thêm bằng chứng **kiểm soát kênh liên lạc**, nhưng **không tự động được công nhận là một yếu tố sở hữu độc lập** trong mọi tiêu chuẩn.
+In the basic MFA model, we distinguish **something you know**, **something you have/control**, and **biometric characteristics**. Email access can provide additional evidence of **communication channel control**, but **is not automatically recognized as an independent possession factor** across standards.
 
-Hãy đặt sáu câu hỏi sau trước khi gắn nhãn “MFA” cho password + email OTP:
+Ask these six questions before labeling password + email OTP as "MFA":
 
-| Câu hỏi đánh giá | Tại sao cần hỏi? | Dấu hiệu rủi ro |
+| Assessment question | Why ask? | Risk indicators |
 |---|---|---|
-| **1. Hai bước dựa vào loại bằng chứng nào?** | Nhiều bước chưa chắc là nhiều yếu tố | Password và câu trả lời bảo mật; chỉ thêm mã email mà không rõ cơ sở kiểm soát |
-| **2. Hộp thư được mở bằng gì?** | Đánh giá xác thực thực tế của kênh | Mailbox chỉ dùng lại password ứng dụng, hoặc phiên bị chiếm |
-| **3. Có điểm xâm nhập chung không?** | Một sự cố có thể vượt qua cả hai bước | Cùng password, cùng kho bí mật, cùng thiết bị không được bảo vệ |
-| **4. Ai khác đọc được email?** | Bằng chứng không nhất thiết chỉ do chủ tài khoản kiểm soát | Shared mailbox, delegate, forwarding, thiết bị dùng chung |
-| **5. Kênh email có được ràng buộc và thay đổi an toàn?** | Kẻ tấn công có thể đổi kênh để nhận OTP | Chỉ cần password là đổi được email nhận mã |
-| **6. Tiêu chuẩn/chính sách có chấp nhận phương thức này không?** | Tính độc lập thực tế khác với mức bảo đảm được công nhận | Gọi email OTP là AAL2/MFA chống phishing mà không có cơ sở |
+| **1. What types of evidence do the two steps rely on?** | Multiple steps do not guarantee multiple factors | Password and security questions; adding an email code without clear control basis |
+| **2. What unlocks the mailbox?** | Assess actual authentication of the channel | Mailbox merely reuses the app password, or session is hijacked |
+| **3. Is there a single point of compromise?** | One incident can bypass both steps | Same password, same password vault, same unprotected device |
+| **4. Who else can read the email?** | Evidence is not necessarily controlled only by the account owner | Shared mailbox, delegate, forwarding, shared device |
+| **5. Is the email channel bound and changed securely?** | Attacker might change the channel to receive OTPs | Password alone is enough to change the OTP recipient email |
+| **6. Do standards/policies accept this method?** | Practical independence differs from recognized assurance levels | Calling email OTP AAL2/phishing-resistant MFA without basis |
 
-**Không có một điều kiện đơn giản như “đọc email trên điện thoại khác” để tự động biến email thành yếu tố độc lập đạt chuẩn.** Hai thiết bị riêng có thể giảm rủi ro dùng chung thiết bị, nhưng hộp thư vẫn có thể bị truy cập bằng cùng mật khẩu, một session bị lấy cắp hoặc một đường khôi phục yếu.
+**There is no simple condition like "reading email on another phone" that automatically turns email into a compliant independent factor.** Two separate devices may reduce shared-device risk, but the mailbox can still be accessed via the same password, a stolen session, or a weak recovery path.
 
-### 4.1. Hai tầng đánh giá phải giữ riêng
+### 4.1. Two evaluation layers must be kept separate
 
-**Tầng thực tế:** Quyền kiểm soát hộp thư có độc lập với password/dịch vụ đang bảo vệ không? Nếu người tấn công chiếm một bí mật hoặc một thiết bị, họ có thể lấy cả email OTP không?
+**Practical layer:** Is mailbox control independent from the password/service being protected? If an attacker compromises one secret or one device, can they also obtain the email OTP?
 
-**Tầng tuân thủ:** Một tiêu chuẩn bảo đảm xác thực có **công nhận email là out-of-band authenticator** cho cấp yêu cầu hay không? Chẳng hạn, hướng dẫn NIST SP 800-63B đặt ra các hạn chế nghiêm ngặt đối với email khi dùng làm cơ chế out-of-band authentication. Vì vậy, dù mailbox được bảo vệ tốt, **không tự tuyên bố email OTP đáp ứng MFA cấp bảo đảm cao**; cần đối chiếu phiên bản tiêu chuẩn và chính sách áp dụng.
+**Compliance layer:** Does an authentication assurance standard **recognize email as an out-of-band authenticator** for the required level? For example, NIST SP 800-63B guidance places strict restrictions on email when used as an out-of-band authentication mechanism. Therefore, even if the mailbox is well protected, **do not automatically claim email OTP satisfies high-assurance MFA**; check the applicable standard version and policy.
 
-Trường hợp một nhà cung cấp danh tính đã xác thực người dùng bằng phương thức mạnh rồi gửi **assertion liên kết qua giao thức federation đáng tin** là tình huống khác với việc dịch vụ gửi OTP tới một hộp thư rồi **suy đoán** mức xác thực của hộp thư. Không đánh đồng hai thiết kế.
+When an identity provider authenticates a user with a strong method and sends a **federated assertion over a trusted federation protocol**, that is different from a service sending an OTP to a mailbox and **guessing** the mailbox's authentication strength. Do not equate the two designs.
 
-## 5. Đánh giá sáu tình huống thực tế
+## 5. Evaluating six practical scenarios
 
-| Tình huống | Mức độc lập giữa các bước | Kết luận thận trọng |
+| Scenario | Independence between steps | Prudent conclusion |
 |---|---|---|
-| Đăng ký tài khoản, nhấp link email để xác minh địa chỉ | Không có yếu tố đăng nhập trước đó | **Xác minh kênh**, không phải MFA |
-| Nhập password ứng dụng rồi đọc email bằng **cùng password** được tái sử dụng | Phụ thuộc bí mật chung rõ ràng | Không nên coi là hai yếu tố độc lập |
-| Nhập password ứng dụng, mailbox đã đăng nhập sẵn **trên cùng thiết bị bị kiểm soát** | Phụ thuộc thiết bị/phiên có thể trùng | Tăng một bước, nhưng không đủ bằng chứng về yếu tố độc lập |
-| Nhập password ứng dụng, mailbox có passkey và kiểm tra người dùng cục bộ | Mailbox có thể được bảo vệ tốt hơn | **Chưa tự chứng minh** dịch vụ nhận OTP đã xác minh hai yếu tố theo tiêu chuẩn; cần xem luồng tin cậy/chính sách |
-| Đăng nhập chỉ bằng magic link gửi tới email | Một đường chứng minh quyền kiểm soát mailbox | **Passwordless không tự là MFA** |
-| Dùng email để đặt lại password, rồi email OTP cho lần đăng nhập tiếp theo | Cả khôi phục và xác thực phụ thuộc cùng mailbox | Mailbox bị chiếm có thể trở thành điểm lỗi chung |
+| Sign up for account, click email link to verify address | No prior sign-in factor | **Channel verification**, not MFA |
+| Enter app password then read email using **the same reused password** | Obvious shared-secret dependency | Must not be considered two independent factors |
+| Enter app password; mailbox already signed in **on the same compromised device** | Possible shared device/session dependency | Adds a step, but insufficient evidence of an independent factor |
+| Enter app password; mailbox has passkey and local user verification | Mailbox may be better protected | **Does not automatically prove** the OTP-receiving service verified two factors per standard; check trust flow/policy |
+| Sign in solely via magic link sent to email | One path proving mailbox control | **Passwordless is not automatically MFA** |
+| Use email to reset password, then email OTP for the next sign-in | Both recovery and authentication depend on the same mailbox | A compromised mailbox becomes a single point of failure |
 
-### Ví dụ A — Tài khoản diễn đàn
+### Example A — Forum account
 
-Người dùng vừa tạo tài khoản, dịch vụ gửi liên kết “Xác nhận email”. Nhấp thành công chứng minh có người truy cập đường dẫn trong thư. **Không thể suy ra** người đó đã được xác thực bằng hai yếu tố hoặc danh tính ngoài đời đã được kiểm tra.
+A user creates an account, and the service sends a "Confirm email" link. A successful click proves someone accessed the URL in the email. **It cannot be inferred** that the person authenticated with two factors or that real-world identity was verified.
 
-### Ví dụ B — Hệ thống công việc
+### Example B — Workplace system
 
-Ứng dụng yêu cầu password rồi gửi mã vào địa chỉ công việc. Nếu người dùng truy cập email qua cùng IdP, cùng thiết bị và phiên SSO, hai bước **có thể cùng bị ảnh hưởng** khi phiên IdP bị chiếm. Cần kiểm tra quan hệ phụ thuộc trước khi gọi email là lớp độc lập.
+An application requires a password and sends a code to the corporate email address. If the user accesses email via the same IdP, same device, and SSO session, both steps **can be affected together** if the IdP session is hijacked. Dependencies must be checked before calling email an independent layer.
 
-### Ví dụ C — Dịch vụ có mailbox được bảo vệ bằng security key
+### Example C — Service whose mailbox is protected by a security key
 
-Mailbox yêu cầu khóa FIDO2 và xác minh người dùng cục bộ. Đây là **một lớp bảo vệ rất có ích cho hộp thư**. Nhưng website thứ ba chỉ nhận mã qua email thường không biết chính xác khóa đó đã được sử dụng trong lần truy cập thư hiện tại hay chưa. Để có bảo đảm rõ, dịch vụ nên **yêu cầu trực tiếp** phương thức MFA được công nhận, hoặc tin vào một IdP qua giao thức federation có thông tin xác thực kiểm chứng được.
+The mailbox requires a FIDO2 key and local user verification. This is **a very useful protection layer for the mailbox**. However, a third-party website only receiving a code via email usually does not know whether that key was actually used during the current email access. For clear assurance, the service should **directly require** a recognized MFA method, or rely on an IdP via a federation protocol carrying verifiable authentication claims.
 
-### Ví dụ D — Hộp thư được chuyển tiếp
+### Example D — Forwarded mailbox
 
-Hộp thư chính có quy tắc tự chuyển tiếp mã tới một tài khoản phụ do người khác kiểm soát. Người đó có thể nhập email OTP mà **không cần đăng nhập vào hộp thư chính**. Điều này cho thấy “mã tới đúng địa chỉ” chưa bảo đảm người nhận cuối là chủ tài khoản.
+The primary mailbox has a rule automatically forwarding codes to a secondary account controlled by someone else. That person can enter the email OTP **without signing into the primary mailbox**. This shows "the code reached the right address" does not ensure the final recipient is the account owner.
 
-## 6. Mô hình phụ thuộc: tìm điểm lỗi chung
+## 6. Dependency modeling: finding single points of failure
 
-Đánh giá tính độc lập tốt nhất là **vẽ đường kiểm soát**, không chỉ đếm thiết bị hay bước đăng nhập.
+The best way to evaluate independence is to **map control paths**, not merely count devices or sign-in steps.
 
 ```mermaid
 flowchart TD
-    U[Người dùng đăng nhập dịch vụ A] --> P[Password của A]
+    U[User logs into Service A] --> P[Service A password]
     U --> O[Email OTP]
-    O --> M[Hộp thư B]
-    M --> MB[Mật khẩu / passkey / phiên email]
-    M --> FW[Quy tắc forwarding / delegate]
-    M --> REC[Khôi phục hộp thư B]
-    P --> X{Có chung bí mật, IdP, thiết bị hoặc recovery?}
+    O --> M[Mailbox B]
+    M --> MB[Email password / passkey / session]
+    M --> FW[Forwarding / delegate rules]
+    M --> REC[Mailbox B recovery]
+    P --> X{Shared secret, IdP, device, or recovery?}
     MB --> X
     FW --> X
     REC --> X
-    X -- Có --> R[Rủi ro điểm lỗi chung]
-    X -- Không rõ --> V[Chưa đủ bằng chứng về độc lập]
-    X -- Không thấy --> C[Cần kiểm tra chính sách và chuẩn MFA]
+    X -- Yes --> R[Single point of failure risk]
+    X -- Unclear --> V[Insufficient evidence of independence]
+    X -- None seen --> C[Must verify MFA policy and standards]
 ```
 
-Một **điểm lỗi chung** có thể nằm ở nhiều tầng:
+A **single point of failure** can exist at multiple layers:
 
-- **Bí mật:** dùng lại password hoặc cùng một kho mật khẩu bị lộ.
-- **Phiên:** email mở sẵn, cookie SSO hoặc token bị sao chép.
-- **Thiết bị:** malware có thể đọc cả mã gửi tới email và thông tin nhập vào ứng dụng.
-- **Danh tính liên kết:** cùng IdP có quyền reset hoặc cấp phiên cho cả hai dịch vụ.
-- **Quản trị/khôi phục:** một người có thể thay email nhận mã và vô hiệu hóa cơ chế khác mà không xác minh thêm.
-- **Chia sẻ:** mailbox được ủy quyền, dùng chung hoặc có forwarding không được giám sát.
+- **Secret:** reused passwords or the same compromised password vault.
+- **Session:** email left open, stolen SSO cookies or tokens.
+- **Device:** malware can read both codes sent to email and inputs entered into the app.
+- **Federated identity:** the same IdP has authority to reset or issue sessions for both services.
+- **Administration/recovery:** someone can change the OTP email address and disable other mechanisms without extra verification.
+- **Sharing:** mailbox is delegated, shared, or has unmonitored forwarding.
 
-Tồn tại một điểm lỗi chung **không nhất thiết tự động phủ nhận mọi cơ chế MFA khác**. Ví dụ hai authenticator đúng chuẩn cũng có thể bị ảnh hưởng nếu thiết bị có mã độc. Nhưng khi quyết định email OTP có phải **yếu tố độc lập**, phải tránh tuyên bố vượt quá **thứ thực sự được xác minh** và **mức bảo đảm mà chuẩn công nhận**.
+The existence of a single point of failure **does not automatically invalidate all other MFA mechanisms**. For instance, even two standard-compliant authenticators can be affected if a device has malware. However, when deciding whether email OTP is an **independent factor**, avoid claiming more than **what is actually verified** and **the assurance level recognized by standards**.
 
-## 7. Cơ chế email OTP và magic link cần được thiết kế thế nào?
+## 7. How should email OTP and magic link mechanisms be designed?
 
-Ngay cả khi email chỉ phục vụ xác minh địa chỉ, xác nhận thao tác hoặc hỗ trợ tài khoản, hệ thống vẫn phải bảo vệ mã và liên kết đúng cách.
+Even when email only serves address verification, action confirmation, or account support, the system must still protect codes and links properly.
 
-### 7.1. Dòng xử lý an toàn ở mức nguyên lý
+### 7.1. Secure processing flow at the principle level
 
 ```text
-Người dùng yêu cầu xác minh
-    -> dịch vụ tạo token ngẫu nhiên khó đoán
-    -> gắn token với tài khoản + mục đích + hạn sử dụng
-    -> gửi tới email đã xác định
-    -> người dùng cung cấp token qua dịch vụ thật
-    -> dịch vụ kiểm tra và tiêu thụ token đúng một lần
-    -> ghi nhận kết quả, không lộ token vào log
+User requests verification
+    -> service generates unpredictable random token
+    -> binds token to account + purpose + expiration
+    -> sends to identified email
+    -> user supplies token via legitimate service
+    -> service verifies and consumes token exactly once
+    -> records outcome without leaking token in logs
 ```
 
-Các yêu cầu cốt lõi:
+Core requirements:
 
-1. **Không thể đoán:** token được sinh từ bộ sinh ngẫu nhiên an toàn về mật mã. Nếu dùng mã ngắn như sáu chữ số, phải có **rate limiting** và giới hạn thử nghiêm ngặt; magic link nên dùng token có entropy đủ lớn.
-2. **Ràng buộc:** token gắn với **đúng tài khoản, đúng hành động** (xác minh email, đăng nhập hay khôi phục) và khi cần, đúng yêu cầu/phiên đã khởi tạo. Không cho dùng token xác minh email để đặt lại mật khẩu.
-3. **Thời hạn:** chỉ chấp nhận trong khoảng thời gian hợp lý; không để token vĩnh viễn hoặc các mã cũ còn dùng được không giới hạn.
-4. **Dùng một lần:** tiêu thụ token bằng cơ chế **nguyên tử** để hai yêu cầu đồng thời không cùng thành công.
-5. **Giới hạn gửi và thử:** chống đoán mã, spam, lạm dụng gửi lại, enumeration và gây khóa tài khoản hàng loạt.
-6. **Bảo vệ bí mật:** không log mã/token, không đưa vào analytics, crash reports hay ticket hỗ trợ; bảo vệ bản sao tạm thời và bản ghi verifier.
-7. **Kiểm tra đúng ngữ cảnh:** liên kết phải dẫn tới **tên miền hợp lệ**, không dùng open redirect; tránh để token rơi vào referrer khi tải tài nguyên bên thứ ba.
+1. **Unpredictable:** tokens are generated from a cryptographically secure random generator. If using a short code like six digits, strict **rate limiting** and attempt limits are mandatory; magic links should use tokens with sufficiently high entropy.
+2. **Binding:** the token is bound to the **exact account, exact action** (email verification, sign-in, or recovery), and when needed, the initiating request/session. Do not allow an email verification token to reset a password.
+3. **Expiration:** accept only within a reasonable time window; do not leave tokens permanent or old codes valid indefinitely.
+4. **Single-use:** consume the token using an **atomic** mechanism so two concurrent requests cannot both succeed.
+5. **Send and attempt limits:** protect against guessing, spam, resend abuse, enumeration, and mass account lockouts.
+6. **Secret protection:** do not log codes/tokens, do not include them in analytics, crash reports, or support tickets; protect temporary copies and verifier records.
+7. **Context validation:** links must point to a **valid domain**, avoiding open redirects; avoid leaking tokens via the `Referer` header when loading third-party resources.
 
-Với một token ngẫu nhiên dài dùng cho magic link, dịch vụ có thể lưu **bộ kiểm tra băm phù hợp** thay vì lưu token gốc và so khớp khi người dùng gửi lại. Với OTP ngắn, **chỉ băm không đủ ngăn dò ngoại tuyến khi database bị lộ**: cần thiết kế lưu trữ bảo vệ khóa, kiểm soát truy cập, giới hạn thời gian và truy vấn, không suy ra tính an toàn chỉ từ chữ “hash”.
+For a long random token used in a magic link, the service can store a **suitable hash verifier** instead of storing the raw token and match against it upon submission. For short OTPs, **hashing alone cannot prevent offline brute-forcing if the database leaks**: storage design requires key protection, access controls, time limits, and query limits—do not infer security merely from the word "hash."
 
-### 7.2. Các điểm đặc biệt của magic link
+### 7.2. Specific considerations for magic links
 
-- **Tự động mở liên kết:** một số hệ thống chống spam/kiểm tra email có thể truy cập link trước người dùng. Không nên để một request GET tự động **tiêu thụ token hoặc thay đổi bảo mật quan trọng** ngay lập tức; có thể cần bước xác nhận chủ động trong trình duyệt đúng ngữ cảnh.
-- **Đổi thiết bị/trình duyệt:** nếu link mở trên thiết bị khác với nơi khởi tạo yêu cầu, hệ thống cần chính sách rõ về việc liên kết yêu cầu với phiên hoặc xác minh lại.
-- **Liên kết chuyển tiếp:** người nhận được link chuyển tiếp có thể có quyền sử dụng token trong lúc còn hiệu lực; không thể mặc định người mở link là chủ mailbox.
-- **Đăng nhập vào đúng tài khoản:** hiển thị rõ dịch vụ/tài khoản và yêu cầu người dùng xác nhận khi phù hợp; tránh đăng nhập nhầm tài khoản do nhiều hộp thư đang mở.
+- **Automatic link opening:** some anti-spam/email inspection systems may fetch links before the user does. Do not let a GET request automatically **consume the token or perform critical security changes** immediately; an active confirmation step in a properly scoped browser context may be needed.
+- **Device/browser switching:** if the link is opened on a different device from where the request originated, the system needs a clear policy on binding the request to the session or re-verifying.
+- **Forwarded links:** anyone receiving a forwarded link may be able to use the token while it remains valid; you cannot assume the person opening the link is the mailbox owner.
+- **Signing into the right account:** clearly display the service/account and require user confirmation when appropriate; avoid signing into the wrong account when multiple mailboxes are open.
 
-### 7.3. Những điều email có thể làm tốt
+### 7.3. What email can do well
 
-Email vẫn là kênh hữu ích để **xác minh khả năng nhận thư**, thông báo tài khoản thay đổi, phát hiện hoạt động đáng ngờ hoặc gửi một số liên kết/OTP theo chính sách rủi ro thấp. Điều cần tránh là dùng giá trị đó để **tuyên bố sai rằng email OTP đáp ứng mọi yêu cầu MFA**.
+Email remains a useful channel for **verifying message receipt**, notifying about account changes, detecting suspicious activity, or sending certain links/OTPs under low-risk policies. What to avoid is using that utility to **falsely claim email OTP satisfies all MFA requirements**.
 
-## 8. Các đe dọa riêng của xác minh qua email
+## 8. Specific threats to email-based verification
 
-| Đe dọa | Đường khai thác | Hệ quả | Kiểm soát phù hợp |
+| Threat | Exploitation path | Consequence | Appropriate control |
 |---|---|---|---|
-| **Chiếm hộp thư** | Password email lộ, email session bị chiếm, mailbox bị lạm dụng | Kẻ tấn công lấy mã/link hoặc đổi kênh khôi phục | Bảo vệ email bằng xác thực chống phishing, cảnh báo đăng nhập và bảo vệ phiên |
-| **Dùng lại mật khẩu** | Password ứng dụng trùng password email | Một bí mật mở được cả hai đường | Mật khẩu độc lập, trình quản lý password; không coi email OTP là yếu tố độc lập |
-| **Phishing/AiTM** | Nạn nhân nhập email OTP vào trang giả | Mã được chuyển tiếp tới dịch vụ thật ngay lúc còn hiệu lực | Ưu tiên FIDO2/WebAuthn cho xác thực có yêu cầu chống phishing |
-| **Chuyển tiếp thư hoặc ủy quyền** | Quy tắc forwarding, shared mailbox, delegate | Người không phải chủ tài khoản đọc được mã | Kiểm soát forwarding/ủy quyền, audit quyền truy cập, cảnh báo thay đổi |
-| **Lộ magic link** | Link xuất hiện trong browser history, referrer, log, ảnh chụp hay email gửi nhầm | Token bị sử dụng trái phép trước khi hết hạn | Token ngẫu nhiên, một lần, ngắn hạn, đúng mục đích, tránh URL leak |
-| **Email scanner mở link** | Bộ lọc thư quét URL trước người dùng | Token bị tiêu thụ hoặc thao tác bị kích hoạt ngoài ý muốn | Không để GET tự xác nhận thao tác quan trọng; thêm bước xác nhận chủ động |
-| **Chiếm quy trình recovery** | Dùng email bị chiếm để reset password/gỡ MFA | Kẻ tấn công bỏ qua phương tiện mạnh ban đầu | Recovery có xác minh tương xứng rủi ro, thông báo, độ trễ/duyệt khi cần |
-| **Thay email nhận mã** | Tài khoản đang đăng nhập hoặc support thay email không có step-up | Mã tiếp theo chuyển tới kênh của kẻ tấn công | Reauthentication, xác nhận kênh cũ/mới và audit |
-| **Đoán/brute-force OTP** | Mã ngắn, không giới hạn lần thử | Token bị đoán dù mailbox an toàn | Rate limit, thời hạn, giới hạn retry và khóa theo ngữ cảnh |
-| **Rò rỉ thông tin tài khoản** | Form nói “email có tài khoản” và trả lỗi khác nhau | Dò danh sách người dùng hợp lệ | Thông báo phản hồi thống nhất, giới hạn yêu cầu, quan sát chống abuse |
+| **Mailbox compromise** | Exposed email password, hijacked email session, abused mailbox | Attacker obtains code/link or changes recovery channel | Protect email with phishing-resistant auth, sign-in alerts, and session protection |
+| **Password reuse** | App password matches email password | One secret unlocks both paths | Unique passwords, password managers; do not treat email OTP as independent |
+| **Phishing/AiTM** | Victim enters email OTP on fake site | Code is relayed to real service while still valid | Prioritize FIDO2/WebAuthn when phishing resistance is required |
+| **Mail forwarding or delegation** | Forwarding rules, shared mailbox, delegate | Non-owners read the code | Control forwarding/delegation, audit access, alert on changes |
+| **Magic link leakage** | Link appears in browser history, referrer, logs, screenshots, or misdirected email | Token used unauthorized before expiration | Random, single-use, short-lived, purpose-bound token; prevent URL leaks |
+| **Email scanner opening link** | Mail filters pre-fetch URLs | Token consumed or action triggered unintentionally | Do not auto-confirm critical actions on GET; add active confirmation |
+| **Recovery takeover** | Using compromised email to reset password/remove MFA | Attacker bypasses strong initial authenticators | Risk-proportional recovery verification, notifications, delays/approvals when needed |
+| **Changing OTP email** | Signed-in session or support changes email without step-up | Future codes routed to attacker's channel | Reauthentication, old/new channel notifications, and audit |
+| **OTP guessing/brute force** | Short code, unlimited attempts | Token guessed even if mailbox is secure | Rate limits, expiration, retry caps, and contextual lockouts |
+| **Account enumeration** | Form reveals "email has an account" via differing errors | Harvesting valid user lists | Uniform response messages, request throttling, anti-abuse monitoring |
 
-### 8.1. SPF, DKIM, DMARC không biến email thành MFA
+### 8.1. SPF, DKIM, and DMARC do not turn email into MFA
 
-Các cơ chế SPF/DKIM/DMARC hỗ trợ đánh giá **nguồn gửi và tính xác thực của thông điệp ở cấp miền**. Chúng không tự chứng minh người đang đọc thư là chủ tài khoản, không giải quyết mailbox bị chiếm và không đảm bảo mã OTP chống phishing. Mã hóa truyền thư giữa các mail server cũng không tự tạo bảo đảm **đầu cuối** về người nhận.
+SPF/DKIM/DMARC help evaluate **the sending source and message authenticity at the domain level**. They do not prove the person reading the message is the account owner, do not fix a compromised mailbox, and do not make OTPs phishing-resistant. Transport encryption between mail servers also does not create an **end-to-end** guarantee about the recipient.
 
-### 8.2. Rủi ro ở bước khôi phục thường lớn hơn bước nhập mã
+### 8.2. Risk at the recovery step often exceeds the code-entry step
 
-Giả sử dịch vụ dùng security key để đăng nhập, nhưng cho phép bất kỳ ai đọc được email khôi phục **gỡ khóa và đặt lại phương tiện xác thực** mà không có kiểm tra tương xứng. Khi đó hộp thư trở thành **đường vòng tới tài khoản**, làm suy yếu lợi ích của khóa bảo mật. Cần đánh giá toàn bộ vòng đời MFA: đăng ký, dùng, thay thế và khôi phục.
+Suppose a service uses a security key for sign-in, yet allows anyone who can read a recovery email to **remove the key and reset authenticators** without proportional checks. The mailbox then becomes a **backdoor into the account**, undermining the security key's benefit. You must evaluate the entire MFA lifecycle: enrollment, use, replacement, and recovery.
 
-## 9. Chọn email cho đúng mục đích
+## 9. Choosing email for the right purpose
 
-Một bảng quyết định thực tế:
+A practical decision table:
 
-| Mục tiêu | Email có phù hợp? | Lựa chọn/điều kiện |
+| Goal | Is email suitable? | Options/conditions |
 |---|---|---|
-| Xác minh địa chỉ liên lạc mới | **Có** | Link/token đúng địa chỉ, một lần và có hạn |
-| Thông báo tài khoản vừa đăng nhập/thay MFA | **Có** | Thông báo không chứa bí mật; có đường báo cáo rõ ràng |
-| Đăng nhập passwordless cho dịch vụ rủi ro thấp | **Có thể**, theo đánh giá rủi ro | Magic link an toàn, giới hạn phiên và recovery; **không tự là MFA** |
-| Bước bổ sung cho password khi chưa có phương tiện khác | **Có thể giảm một số rủi ro**, nhưng giới hạn lớn | Không gọi là MFA độc lập/đạt chuẩn nếu chưa chứng minh được |
-| MFA cho tài khoản quản trị hoặc dữ liệu rủi ro cao | **Không nên dựa vào email OTP** | Ưu tiên FIDO2/WebAuthn/passkey hoặc phương thức đáp ứng tiêu chuẩn áp dụng |
-| Phê duyệt thao tác nhạy cảm như chuyển tiền | **Không nên chỉ dựa email** | Step-up và xác nhận có ràng buộc với nội dung giao dịch |
-| Reset password/gỡ authenticator | Email có thể là **một tín hiệu/kênh** | Cần chính sách recovery, xác minh bổ sung khi cần, thông báo/audit |
+| Verify a new contact address | **Yes** | Address-specific, single-use, time-limited link/token |
+| Notify of recent sign-in/MFA change | **Yes** | Notifications contain no secrets; clear reporting path |
+| Passwordless sign-in for low-risk services | **Possible**, per risk assessment | Secure magic link, session and recovery limits; **not automatically MFA** |
+| Additional step after password when no other method exists | **May reduce some risk**, but major limits | Do not call it independent/compliant MFA without basis |
+| MFA for admin accounts or high-risk data | **Should not rely on email OTP** | Prefer FIDO2/WebAuthn/passkeys or methods meeting applicable standards |
+| Approving sensitive operations like fund transfers | **Should not rely solely on email** | Step-up and confirmation bound to transaction details |
+| Password reset/removing authenticator | Email can be **one signal/channel** | Needs recovery policy, extra verification when needed, notifications/audit |
 
-### 9.1. Khi nào nên chuyển sang phương tiện khác?
+### 9.1. When should you switch to another method?
 
-Nếu yêu cầu là **hai yếu tố độc lập**, hãy chọn một authenticator có cơ chế ràng buộc và bằng chứng rõ: ứng dụng TOTP đã đăng ký, khóa bảo mật, thẻ thông minh hoặc passkey có user verification thích hợp. TOTP có thể dùng làm MFA với password theo chính sách nhưng vẫn dễ bị **chuyển tiếp mã theo thời gian thực**; nếu cần chống phishing, ưu tiên **xác thực mật mã gắn với đúng website**, ví dụ WebAuthn được triển khai đúng.
+If the requirement is **two independent factors**, choose an authenticator with clear binding and evidence: a registered TOTP app, security key, smart card, or passkey with appropriate user verification. TOTP can serve as MFA with a password per policy, though it remains vulnerable to **real-time code relaying**; if phishing resistance is needed, prioritize **cryptographic authentication bound to the exact website**, such as properly implemented WebAuthn.
 
-Việc hộp thư có passkey mạnh là rất tốt để bảo vệ hộp thư. Để dịch vụ khác dựa vào mức xác thực đó, giải pháp rõ ràng hơn thường là **federation/SSO có chính sách và assertion được kiểm tra**, không phải suy đoán rằng mọi email nhận từ mailbox được bảo vệ mạnh đều là MFA.
+Having a strong passkey on the mailbox is great for protecting the mailbox. For another service to rely on that authentication strength, a clearer solution is usually **federation/SSO with verifiable policies and assertions**, rather than assuming every email received from a strongly protected mailbox equals MFA.
 
-## 10. Ba tình huống ứng dụng và cách xử lý
+## 10. Three application scenarios and how to handle them
 
-### Tình huống A — SaaS kiểm tra email khi đăng ký
+### Scenario A — SaaS checks email on sign-up
 
-**Bối cảnh:** Khách hàng tạo tài khoản SaaS, dịch vụ gửi liên kết xác nhận tới địa chỉ vừa nhập.
+**Context:** A customer creates a SaaS account, and the service sends a confirmation link to the entered address.
 
-**Đánh giá:** Đây là **xác minh khả năng truy cập địa chỉ email**, chưa phải xác thực đa yếu tố. Có thể triển khai bằng token mạnh, gắn với yêu cầu tạo tài khoản, hết hạn và tiêu thụ một lần. Không nên xem email đã xác minh là bằng chứng danh tính pháp lý hay trao ngay quyền quản trị nếu chưa có chính sách phê duyệt riêng.
+**Assessment:** This is **verifying access to an email address**, not multi-factor authentication. It can be implemented with a strong token bound to the account-creation request, with expiration and single-use consumption. A verified email must not be treated as legal identity proof or immediately granted admin privileges without a separate approval policy.
 
-### Tình huống B — Password + email OTP cho nhân viên
+### Scenario B — Password + email OTP for employees
 
-**Bối cảnh:** Nhân viên nhập password vào ứng dụng nội bộ, mã bổ sung được gửi tới hộp thư công ty. Hộp thư đăng nhập sẵn trên cùng máy tính; cả hai dịch vụ dùng chung IdP.
+**Context:** An employee enters a password into an internal app, and an additional code is sent to their corporate mailbox. The mailbox is already signed in on the same computer; both services share the same IdP.
 
-**Đánh giá:** Không nên kết luận đây là yếu tố độc lập chỉ vì giao diện có hai màn hình. Một phiên IdP hoặc thiết bị bị chiếm có thể mở cả ứng dụng lẫn email. Nếu hệ thống cần MFA với bảo đảm rõ, yêu cầu authenticator phù hợp **trực tiếp ở IdP** và chuyển kết quả xác thực qua cơ chế SSO/federation được tin cậy, thay vì dùng email OTP như bằng chứng suy diễn.
+**Assessment:** Do not conclude these are independent factors just because the UI has two screens. One compromised IdP session or device can open both the app and email. If the system needs MFA with clear assurance, require a suitable authenticator **directly at the IdP** and pass the authentication result via trusted SSO/federation, instead of using email OTP as inferred evidence.
 
-### Tình huống C — Mất điện thoại, dùng email để bỏ TOTP
+### Scenario C — Lost phone, using email to disable TOTP
 
-**Bối cảnh:** Người dùng mất điện thoại tạo TOTP. Hệ thống hỗ trợ gửi một link vào email để tắt TOTP ngay.
+**Context:** A user loses the phone generating TOTP. Support sends a link to email to immediately turn off TOTP.
 
-**Đánh giá:** Nếu mailbox bị chiếm, link có thể trở thành đường **gỡ MFA** mà kẻ tấn công không cần biết TOTP seed. Nên dùng authenticator dự phòng/recovery code đã cấp, xác minh danh tính theo rủi ro, ghi audit và thông báo thay đổi. Với quyền cao, cân nhắc quy trình hỗ trợ có phê duyệt hoặc thời gian chờ.
+**Assessment:** If the mailbox is compromised, the link becomes a path to **strip MFA** without knowing the TOTP seed. Use pre-issued backup authenticators/recovery codes, risk-based identity verification, audit logging, and change notifications. For high privileges, consider support workflows with approvals or waiting periods.
 
-**Bài học chung:** Email hữu ích trong **xác minh liên lạc** nhưng trở nên nguy hiểm nếu hệ thống coi việc đọc thư là bằng chứng danh tính tuyệt đối hoặc cho phép dùng một kênh yếu để tháo bỏ phương thức xác thực mạnh.
+**General lesson:** Email is useful for **contact verification**, but becomes dangerous if the system treats reading mail as absolute proof of identity or lets a weak channel remove strong authentication methods.
 
-## 11. Khi nghi hộp thư hoặc mã email bị lộ
+## 11. When mailbox or email code compromise is suspected
 
-**Ví dụ:** Người dùng nhận thông báo đổi mật khẩu của một dịch vụ dù không yêu cầu. Sau khi kiểm tra, họ phát hiện hộp thư có quy tắc chuyển tiếp mới tới một địa chỉ lạ.
+**Example:** A user receives a password-change notification for a service they did not request. Upon inspection, they find a new forwarding rule to an unfamiliar address in their mailbox.
 
-Một quy trình phản ứng hợp lý:
+A sound response workflow:
 
-1. **Không nhấp liên kết trong email đáng ngờ.** Mở dịch vụ và hộp thư từ địa chỉ/ứng dụng đáng tin, liên hệ hỗ trợ qua kênh chính thức.
-2. **Bảo vệ hộp thư trước:** kiểm tra phiên và thiết bị đang đăng nhập, quy tắc forwarding, ủy quyền truy cập, recovery email/số điện thoại và ứng dụng bên thứ ba được cấp quyền. Theo chính sách, thu hồi các phiên đáng ngờ và thay thông tin xác thực bị nghi lộ.
-3. **Kiểm tra các dịch vụ dựa vào email đó:** password reset đã thực hiện, magic link đã dùng, MFA bị gỡ, thay địa chỉ email, thêm authenticator và quyền mới được cấp.
-4. **Thu hồi token/phiên liên quan:** vô hiệu hóa link reset chưa dùng, kết thúc các phiên bất thường và bảo vệ tài khoản bằng phương tiện độc lập được duyệt.
-5. **Lưu bằng chứng và ngăn lặp lại:** bảo toàn audit logs trong phạm vi được phép, điều tra nguyên nhân ban đầu và siết quy trình recovery/thay email.
+1. **Do not click links in suspicious emails.** Open the service and mailbox from trusted addresses/apps, and contact support via official channels.
+2. **Secure the mailbox first:** inspect active sessions and devices, forwarding rules, delegated access, recovery email/phone numbers, and authorized third-party apps. Per policy, revoke suspicious sessions and replace credentials suspected of exposure.
+3. **Check services relying on that email:** completed password resets, used magic links, removed MFA, changed email addresses, added authenticators, and newly granted permissions.
+4. **Revoke related tokens/sessions:** invalidate unused reset links, terminate abnormal sessions, and secure the account with an approved independent method.
+5. **Preserve evidence and prevent recurrence:** preserve audit logs within permitted scope, investigate root cause, and tighten recovery/email-change workflows.
 
-Chỉ đổi mật khẩu của dịch vụ A **không đủ** nếu hộp thư vẫn bị chiếm; ngược lại, chỉ đổi password email cũng có thể **không thu hồi** những session của dịch vụ A đã được cấp trước đó.
+Simply changing the password on Service A is **insufficient** if the mailbox remains compromised; conversely, changing only the email password may **not revoke** Service A sessions issued earlier.
 
-Nếu có dấu hiệu email OTP bị chuyển tiếp qua trang phishing, mã có thể đã được dùng khi còn hạn. Không mặc định sự cố kết thúc chỉ vì **OTP đã hết hạn**: cần kiểm tra **phiên đã cấp và hành động sau đăng nhập**.
+If there are signs an email OTP was relayed through a phishing site, the code may have been used while still valid. Do not assume the incident ended just because **the OTP expired**: inspect **issued sessions and post-sign-in actions**.
 
-## 12. Bài tập tự kiểm tra có đáp án
+## 12. Self-check exercises with answers
 
-### Bài 1 — Đã xác minh email, có MFA chưa?
+### Exercise 1 — Email verified, is that MFA?
 
-**Đề:** Một website gửi link xác minh khi người dùng tạo tài khoản. Người dùng nhấp link và chưa đặt mật khẩu.
+**Prompt:** A website sends a verification link when a user creates an account. The user clicks the link and has not set a password yet.
 
-**Đáp án:** Chưa thể gọi là MFA. Dịch vụ mới xác nhận một mức **quyền truy cập địa chỉ liên lạc**, không có bằng chứng đã kiểm tra hai yếu tố độc lập.
+**Answer:** It cannot be called MFA. The service has only confirmed a level of **access to a contact address**, with no evidence of checking two independent factors.
 
-### Bài 2 — Mailbox dùng passkey thì email OTP thành yếu tố thứ hai?
+### Exercise 2 — If the mailbox uses a passkey, does email OTP become a second factor?
 
-**Đề:** Ứng dụng X dùng password rồi gửi mã vào hộp thư Y, trong khi Y có passkey. X có thể tự công bố đạt MFA chống phishing không?
+**Prompt:** App X uses a password and sends a code to mailbox Y, while Y has a passkey. Can X claim phishing-resistant MFA?
 
-**Đáp án:** Không. X chỉ thấy mã được nhập, không trực tiếp kiểm tra WebAuthn/passkey của Y hoặc nhận assertion bảo đảm xác thực đáng tin cậy. Mã gửi qua email vẫn có thể bị chuyển tiếp. Muốn bảo đảm mức xác thực, dùng authenticator phù hợp tại X hoặc cơ chế federation được kiểm chứng.
+**Answer:** No. X only sees a code entered; it does not directly verify Y's WebAuthn/passkey or receive a trusted authentication assertion. Codes sent via email can still be relayed. For assured authentication strength, use an appropriate authenticator at X or a verified federation mechanism.
 
-### Bài 3 — Hai thiết bị khác nhau
+### Exercise 3 — Two different devices
 
-**Đề:** Người dùng nhập password trên laptop và đọc email OTP trên điện thoại. Đây chắc chắn là hai yếu tố độc lập?
+**Prompt:** A user enters a password on a laptop and reads an email OTP on a phone. Are these definitely two independent factors?
 
-**Đáp án:** Không chắc. Hai thiết bị giúp giảm một số nguy cơ, nhưng hộp thư có thể được bảo vệ bằng password trùng, email session bị chiếm, hoặc có forwarding. Còn phải kiểm tra **loại yếu tố** và tiêu chuẩn áp dụng.
+**Answer:** Not necessarily. Two devices reduce some risks, but the mailbox could be protected by the same password, an email session could be hijacked, or forwarding could exist. You also must check **factor types** and applicable standards.
 
-### Bài 4 — Đăng nhập bằng magic link
+### Exercise 4 — Signing in with a magic link
 
-**Đề:** Website chỉ gửi magic link, không hỏi password. Có phải MFA vì vừa cần email vừa cần trình duyệt?
+**Prompt:** A website only sends a magic link without asking for a password. Is it MFA because it requires both email and a browser?
 
-**Đáp án:** Không. Trình duyệt là phương tiện hiển thị, không tự tạo yếu tố khác. Đây là một cách **đăng nhập không cần nhập password của website**, thường dựa vào quyền sử dụng token email. Không mặc định đáp ứng MFA.
+**Answer:** No. The browser is a display client and does not create a distinct factor. This is a way to **sign in without entering a website password**, typically relying on possession/use of an email token. It does not automatically satisfy MFA.
 
-### Bài 5 — Link khôi phục có quyền quá lớn
+### Exercise 5 — Recovery link with excessive power
 
-**Đề:** Một tài khoản có security key, nhưng chỉ một link được gửi tới email là đủ để tắt key và đăng nhập.
+**Prompt:** An account has a security key, yet a single link sent to email is enough to disable the key and sign in.
 
-**Đáp án:** Đây là **đường khôi phục yếu** có thể hạ mức bảo vệ. Cần quy trình xác minh phù hợp rủi ro, phương tiện dự phòng/recovery code, giới hạn thay đổi nhạy cảm, thông báo và audit.
+**Answer:** This is a **weak recovery path** that can downgrade protection. You need risk-appropriate verification, backup methods/recovery codes, limits on sensitive changes, alerts, and auditing.
 
-### Bài 6 — Email scanner dùng link trước người dùng
+### Exercise 6 — Email scanner uses the link before the user
 
-**Đề:** Link xác minh bị bộ lọc email mở tự động, token hết hạn dùng trước khi chủ tài khoản đọc thư.
+**Prompt:** A verification link is automatically opened by an email filter, exhausting the single-use token before the account owner reads the message.
 
-**Đáp án:** Không để request GET mở link tự động kích hoạt một thao tác quan trọng hoặc tiêu thụ token theo cách không thể kiểm soát. Thiết kế **bước xác nhận chủ động** trong phiên đáng tin, liên kết với yêu cầu thích hợp và xử lý việc mở lại an toàn.
+**Answer:** Do not let a GET request opening the link automatically trigger a critical action or consume the token uncontrollably. Design an **active confirmation step** in a trusted session bound to the appropriate request and handle re-opening safely.
 
-## 13. Checklist đánh giá email trong hệ thống xác thực
+## 13. Checklist for evaluating email in authentication systems
 
-- [ ] Phân biệt rõ **xác minh địa chỉ**, **đăng nhập**, **bước kiểm tra bổ sung** và **khôi phục tài khoản**.
-- [ ] Không tính địa chỉ email, số màn hình hay số thiết bị thành yếu tố xác thực mới.
-- [ ] Đã xác định các phụ thuộc chung giữa ứng dụng và mailbox: password, SSO, thiết bị, phiên, recovery.
-- [ ] Đã xem xét mailbox được ủy quyền, dùng chung, chuyển tiếp tự động hoặc đăng nhập qua API.
-- [ ] Không tự tuyên bố email OTP là **yếu tố độc lập, chống phishing hay đáp ứng AAL cụ thể** nếu chưa có cơ sở theo chuẩn áp dụng.
-- [ ] Token/mã được sinh an toàn, gắn đúng tài khoản và mục đích, có hạn, giới hạn thử và chỉ dùng một lần.
-- [ ] Magic link không lộ qua log/referrer/open redirect và không tự thực hiện thao tác quan trọng khi bị scanner mở.
-- [ ] Có bảo vệ chống enumeration và lạm dụng gửi email hàng loạt.
-- [ ] Đổi email nhận mã hoặc gỡ MFA cần kiểm tra lại theo rủi ro, thông báo và lưu dấu vết.
-- [ ] Hộp thư bị chiếm không được tự động trở thành quyền reset mọi phương tiện xác thực mạnh.
-- [ ] Phiên được cấp có thời hạn, khả năng thu hồi và giám sát hành động nhạy cảm.
-- [ ] Với tài khoản giá trị cao, ưu tiên authenticator **phishing-resistant** và một quy trình recovery tương xứng.
-- [ ] Người dùng có hướng dẫn nhận diện đúng dịch vụ và kênh báo cáo lừa đảo rõ ràng.
+- [ ] Clearly separate **address verification**, **sign-in**, **additional verification step**, and **account recovery**.
+- [ ] Do not count email addresses, screen counts, or device counts as new authentication factors.
+- [ ] Identify shared dependencies between the app and mailbox: passwords, SSO, devices, sessions, recovery.
+- [ ] Review delegated, shared, auto-forwarded, or API-accessed mailboxes.
+- [ ] Do not claim email OTP is an **independent, phishing-resistant, or AAL-compliant factor** without basis under applicable standards.
+- [ ] Tokens/codes are securely generated, bound to the exact account and purpose, time-limited, attempt-limited, and single-use.
+- [ ] Magic links do not leak via logs/referrer/open redirects and do not auto-execute critical actions when fetched by scanners.
+- [ ] Protections exist against enumeration and bulk email-sending abuse.
+- [ ] Changing the OTP email or removing MFA requires risk-based re-verification, alerts, and audit logging.
+- [ ] A compromised mailbox must not automatically grant authority to reset all strong authenticators.
+- [ ] Issued sessions have expiration, revocation capability, and monitoring of sensitive actions.
+- [ ] For high-value accounts, prioritize **phishing-resistant** authenticators and a proportional recovery process.
+- [ ] Users have clear guidance to recognize the genuine service and report phishing.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): định nghĩa authenticator, yếu tố, yêu cầu với xác thực ngoài luồng, phishing resistance và quản lý vòng đời xác thực. Đối chiếu đúng bản và mức bảo đảm cần tuân thủ.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): đánh giá các phương thức MFA, đường khôi phục, yếu tố và tình huống bị vượt qua.
-- [OWASP — Email Validation and Verification Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html): phân biệt kiểm tra định dạng và xác minh quyền truy cập địa chỉ email.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): token đặt lại mật khẩu, thông báo thống nhất, giới hạn thử và bảo vệ quy trình khôi phục.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực, xác minh lại và các hành động có rủi ro cao.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): cookie/token phiên, vòng đời phiên và thu hồi.
-- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): cơ chế challenge, chữ ký, origin và RP ID khi xây dựng xác thực chống phishing.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): definitions of authenticators, factors, out-of-band authentication requirements, phishing resistance, and authentication lifecycle management. Check the exact edition and assurance level required.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): evaluation of MFA methods, recovery paths, factors, and bypass scenarios.
+- [OWASP — Email Validation and Verification Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html): distinguishing format validation from verifying access to an email address.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): password reset tokens, uniform messages, attempt limits, and protecting recovery workflows.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication, re-authentication, and high-risk actions.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session cookies/tokens, session lifecycle, and revocation.
+- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): challenge, signature, origin, and RP ID mechanisms for building phishing-resistant authentication.
 
-**Tổng kết:** **Email là một kênh liên lạc có thể được xác minh quyền truy cập**, không mặc nhiên là một yếu tố MFA độc lập. Việc dịch vụ nhận đúng email OTP hoặc magic link chỉ chứng minh một token phù hợp đã được trình bày; nó **không tự chứng minh** người đó kiểm soát thiết bị riêng hay đã qua hai loại yếu tố. Để đánh giá độc lập, cần xem **bảo mật hộp thư, điểm lỗi chung, cơ chế ràng buộc, quy trình khôi phục và tiêu chuẩn áp dụng**. Dùng email đúng mục đích vẫn có ích, nhưng với xác thực rủi ro cao nên dựa vào phương thức được công nhận và có khả năng chống phishing.
+**Summary:** **Email is a communication channel whose access can be verified**, not by default an independent MFA factor. A service receiving a correct email OTP or magic link only proves a matching token was presented; it **does not automatically prove** the person controls a dedicated device or passed two factor types. To assess independence, examine **mailbox security, single points of failure, binding mechanisms, recovery workflows, and applicable standards**. Using email for appropriate purposes remains useful, but high-risk authentication should rely on recognized, phishing-resistant methods.

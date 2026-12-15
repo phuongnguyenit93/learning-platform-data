@@ -1,145 +1,145 @@
-# Evidence preservation: Bảo toàn chứng cứ trong ứng phó sự cố
+# Evidence Preservation: Preserving Evidence in Incident Response
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **evidence preservation** là gì và vai trò của nó trong **incident response** và **security assurance**.
-2. Phân biệt dữ liệu nguồn, bản sao thu thập, bản làm việc, kết quả phân tích, giả thuyết và kết luận điều tra.
-3. Lựa chọn thời điểm, thứ tự và phương pháp thu thập phù hợp với mức độ biến động của chứng cứ, nhu cầu containment và các giới hạn quyền hạn.
-4. Thiết lập **chain of custody**, ghi nhận provenance, bảo vệ tính toàn vẹn và kiểm tra bằng chứng qua các lần chuyển giao.
-5. Áp dụng nguyên tắc bảo toàn cho endpoint, server, IAM, cloud, Kubernetes, ứng dụng, mạng và dịch vụ bên thứ ba.
-6. Thiết kế phép thử và bằng chứng audit chứng minh quy trình bảo toàn hoạt động liên tục, đồng thời ghi rõ khoảng trống và rủi ro tồn dư.
+1. Explain what **evidence preservation** is and its role in **incident response** and **security assurance**.
+2. Distinguish source data, acquired copies, working copies, analysis outputs, hypotheses, and investigative conclusions.
+3. Choose collection timing, ordering, and methods suited to evidence volatility, containment needs, and authority limits.
+4. Establish **chain of custody**, record provenance, protect integrity, and verify evidence across handoffs.
+5. Apply preservation principles across endpoints, servers, IAM, cloud, Kubernetes, applications, networks, and third-party services.
+6. Design tests and audit evidence proving preservation procedures operate continuously, while documenting gaps and residual risks.
 
-## 1. Evidence preservation và vấn đề cần giải quyết
+## 1. Evidence Preservation and the Problem It Solves
 
-**Evidence preservation** là quá trình nhận diện, thu thập, ghi nhận, lưu giữ và bảo vệ dữ liệu có thể liên quan tới một sự cố sao cho người điều tra có thể kiểm chứng **nguồn gốc, tính toàn vẹn, thời gian, phạm vi và lịch sử xử lý** của dữ liệu đó.
+**Evidence preservation** is the process of identifying, collecting, recording, storing, and protecting data potentially relevant to an incident so investigators can verify its **provenance, integrity, timing, scope, and handling history**.
 
-Trong một sự cố, dữ liệu rất dễ bị thay đổi hoặc biến mất: tiến trình kết thúc, RAM bị ghi đè, container được tạo lại, log rotation xảy ra, tài khoản bị thu hồi, máy ảo bị hủy hoặc retention của dịch vụ SaaS hết hạn. Nếu không bảo toàn kịp thời, đội ứng phó có thể khôi phục dịch vụ nhưng không còn đủ dữ liệu để giải thích điều gì đã xảy ra và những tài sản nào bị ảnh hưởng.
+During an incident, data changes or disappears rapidly: processes exit, RAM is overwritten, containers respawn, log rotation runs, accounts are revoked, VMs are terminated, or SaaS service retention expires. Without timely preservation, responders may restore services yet lack sufficient data to explain what happened and which assets were affected.
 
-Trong mô-đun **SECURITY_SECURITY_ASSURANCE**, evidence preservation hỗ trợ cách đánh giá bảo mật có bằng chứng, từ phân tích rủi ro, security controls đến kiểm thử, audit, phản ứng và khắc phục. Một tuyên bố như “không thấy truy xuất dữ liệu trái phép” chỉ đáng tin khi phạm vi log, cách thu thập, thời điểm, độ đầy đủ và những điểm mù đã được ghi rõ.
+In the **SECURITY_SECURITY_ASSURANCE** module, evidence preservation underpins evidence-based security evaluation—from risk analysis and security controls to testing, auditing, response, and remediation. A statement such as "no unauthorized data access observed" is credible only when log scope, collection method, timeframe, completeness, and blind spots are explicitly documented.
 
-### 1.1. Chứng cứ phục vụ ba mục tiêu
+### 1.1. Evidence Serves Three Objectives
 
-- **Điều tra kỹ thuật:** tái dựng chuỗi sự kiện, xác định actor, quyền, hành động, tài sản và tác động.
-- **Điều hành ứng phó:** lựa chọn containment, eradication, recovery và kiểm tra sau khắc phục bằng thông tin đủ tin cậy.
-- **Assurance và audit:** để reviewer độc lập đánh giá kết luận, hiệu lực của controls, điểm yếu quy trình và việc xử lý findings.
+- **Technical investigation:** reconstruct event sequences, identify actors, privileges, actions, assets, and impacts.
+- **Response execution:** select containment, eradication, recovery, and post-remediation checks using sufficiently trustworthy data.
+- **Assurance and audit:** enable independent reviewers to evaluate conclusions, control effectiveness, process weaknesses, and finding remediation.
 
-Quy tắc bảo toàn chứng cứ cho mục đích pháp lý có thể khác giữa các khu vực pháp lý và thủ tục. Khi vụ việc liên quan tố tụng, nghĩa vụ thông báo hoặc yêu cầu của cơ quan chức năng, cần phối hợp với người phụ trách pháp lý và chuyên gia pháp chứng có thẩm quyền.
+Evidentiary rules for legal purposes can vary across jurisdictions and proceedings. When an incident involves litigation, notification obligations, or regulatory demands, coordinate with legal counsel and authorized forensic specialists.
 
-### 1.2. Khái niệm quan trọng
+### 1.2. Key Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Nguồn/original** | Vật hoặc hệ thống nơi dữ liệu đang tồn tại hoặc được phát sinh. | Đĩa vật lý, API audit, node, dịch vụ lưu log. |
-| **Potential evidence** | Dữ liệu có thể liên quan nhưng chưa xác định được giá trị điều tra. | Raw event về một lần thay đổi IAM. |
-| **Acquired copy** | Bản sao được thu bằng phương pháp có ghi nhận. | Disk image, export JSONL, memory dump. |
-| **Working copy** | Bản dùng để phân tích, lọc, giải nén, normalize hoặc redaction. | Timeline đã tương quan từ nhiều file log. |
-| **Provenance** | Thông tin cho biết dữ liệu bắt nguồn từ đâu và qua những bước nào. | Account, cluster, collector, API export, phiên bản parser. |
-| **Chain of custody** | Hồ sơ lưu dấu ai giữ, truy cập, chuyển giao hoặc thay đổi cách bảo quản chứng cứ. | Sổ bàn giao và audit truy cập kho lưu. |
-| **Integrity verification** | Kiểm tra bytes chứng cứ được lưu giữ không đổi ngoài các biến đổi có ghi nhận. | Hash SHA-256 trước và sau chuyển giao. |
-| **Finding** | Nhận định có căn cứ từ các hiện vật. | Principal P tạo role binding B lúc 10:03 UTC. |
-| **Hypothesis** | Lời giải thích cần thêm chứng cứ xác nhận hoặc bác bỏ. | Principal P có thể bị chiếm quyền. |
+| **Source / original** | The object or system where data exists or originates. | Physical disk, audit API, node, logging service. |
+| **Potential evidence** | Data possibly relevant whose investigative value is not yet established. | Raw event for a single IAM modification. |
+| **Acquired copy** | A copy collected via a documented method. | Disk image, JSONL export, memory dump. |
+| **Working copy** | Copy used for analysis, filtering, extraction, normalization, or redaction. | Correlated timeline built from multiple log files. |
+| **Provenance** | Metadata showing where data came from and which steps it passed through. | Account, cluster, collector, API export, parser version. |
+| **Chain of custody** | Record tracking who held, accessed, transferred, or altered preservation custody. | Handoff log and repository access audit. |
+| **Integrity verification** | Checking preserved evidence bytes remain unchanged aside from documented transforms. | SHA-256 hash before and after transfer. |
+| **Finding** | Conclusion substantiated by artifacts. | Principal P created role binding B at 10:03 UTC. |
+| **Hypothesis** | Explanation requiring further evidence to confirm or refute. | Principal P may be compromised. |
 
-**Không đồng nhất sự kiện, chứng cứ và kết luận.** Một audit record “principal P đọc object X” chưa chứng minh người sở hữu P trực tiếp thực hiện; một flow log “có kết nối egress” chưa xác nhận những bytes nào đã bị chuyển ra ngoài.
+**Do not equate events, evidence, and conclusions.** An audit record saying "principal P read object X" does not prove P's owner personally acted; a flow log showing "outbound connection" does not confirm which bytes were transferred out.
 
-## 2. Nguyên tắc bảo toàn chứng cứ
+## 2. Principles of Evidence Preservation
 
-| Nguyên tắc | Câu hỏi assurance | Cách bảo đảm |
+| Principle | Assurance Question | How to Ensure |
 |---|---|---|
-| **Authenticity/provenance** | Hiện vật đến từ hệ thống nào, bằng phương pháp và danh tính nào? | Nguồn, asset ID, người thu, API/export, thời gian, tool/version. |
-| **Integrity** | Nội dung có bị thay đổi sau acquisition không? | Hash, kiểm soát ghi, versioning/immutable storage khi phù hợp, kiểm tra lại. |
-| **Completeness** | Phạm vi thời gian, tài sản và dữ liệu bắt buộc có đầy đủ không? | Collection manifest, kiểm tra record count, pagination, lỗi và gap report. |
-| **Traceability** | Ai đã làm gì với chứng cứ, lúc nào và vì sao? | Custody record, command log, audit truy cập, change/ticket. |
-| **Confidentiality** | Dữ liệu cá nhân, credentials và thông tin nhạy cảm có bị lộ không? | RBAC, mã hóa, hạn chế export, bản báo cáo đã loại dữ liệu không cần. |
-| **Availability** | Chứng cứ có thể truy xuất và khôi phục khi cần không? | Retention, backup, diễn tập restore, kiểm tra khóa mã hóa. |
-| **Reproducibility** | Người khác có thể đánh giá lại phân tích không? | Bản raw, hash, phiên bản công cụ, query, rules và timeline. |
+| **Authenticity / provenance** | Which system emitted the artifact, via what method and identity? | Source, asset ID, collector, API/export, timestamps, tool/version. |
+| **Integrity** | Was content modified post-acquisition? | Hashes, write controls, versioning/immutable storage where suitable, re-checks. |
+| **Completeness** | Are required timeframes, assets, and data complete? | Collection manifests, record count checks, pagination, error and gap reports. |
+| **Traceability** | Who did what to the evidence, when, and why? | Custody records, command logs, access audits, changes/tickets. |
+| **Confidentiality** | Are personal data, credentials, and sensitive info exposed? | RBAC, encryption, export limits, data-minimized reporting copies. |
+| **Availability** | Can evidence be retrieved and restored when needed? | Retention, backups, restore drills, encryption key checks. |
+| **Reproducibility** | Can others re-evaluate the analysis? | Raw copies, hashes, tool versions, queries, rules, and timelines. |
 
-Không phải hiện vật nào cũng có thể được thu theo cách không thay đổi nguồn. **Live acquisition** (thu thập khi hệ thống đang chạy) có thể làm thay đổi RAM, atime, cache, process state hoặc log. Mục tiêu là giảm tác động và **ghi lại tác động đã biết**, thay vì tuyên bố không có tác động.
+Not every artifact can be collected without touching the source. **Live acquisition** (collecting from a running system) may alter RAM, atime, caches, process states, or logs. The goal is minimizing impact and **documenting known side effects**, rather than claiming zero impact.
 
-### 2.1. Hash có tác dụng gì và không có tác dụng gì?
+### 2.1. What Hashes Do and Do Not Do
 
-Hash mật mã như **SHA-256** giúp so sánh nội dung bytes của các bản sao. Nếu hai bản có cùng digest, có bằng chứng mạnh rằng nội dung của chúng giống nhau theo thuật toán được dùng.
+Cryptographic hashes such as **SHA-256** compare byte contents of copies. Matching digests provide strong evidence under that algorithm that byte contents are identical.
 
-Tuy nhiên, hash **không tự chứng minh** dữ liệu đã đúng từ nguồn: attacker có thể sửa log trước khi bạn thu; collector có thể loại mất record; export có thể thiếu trang dữ liệu; người có đặc quyền có thể thay cả file lẫn manifest hash trong cùng một kho. Vì vậy, hash phải đi cùng nguồn đáng tin, mô tả phương pháp, record count, quyền truy cập, audit và chain of custody.
+However, a hash **does not by itself prove** data was accurate at the source: an attacker may alter logs before collection; a collector may drop records; an export may miss paginated pages; a privileged actor could swap both file and hash manifest inside the same store. Thus hashes must pair with trusted sources, documented methods, record counts, access controls, audits, and chain of custody.
 
-Ví dụ trên Linux, với bản sao đã lưu trong kho được ủy quyền:
+Linux example on a copy stored in an authorized vault:
 
 ~~~bash
 sha256sum acquired-audit.jsonl > acquired-audit.jsonl.sha256
 sha256sum -c acquired-audit.jsonl.sha256
 ~~~
 
-Ví dụ trên Windows PowerShell:
+Windows PowerShell example:
 
 ~~~powershell
 Get-FileHash -LiteralPath '.\acquired-audit.jsonl' -Algorithm SHA256
 ~~~
 
-Ghi thêm thời điểm, tên file, kích thước, nơi lưu, danh tính người thực hiện và kết quả. Nếu giải nén, đổi encoding, sửa newline hoặc normalize JSON thì bytes sẽ khác; artifact dẫn xuất phải có **hash riêng** và liên kết về bản gốc. Không dùng ETag của cloud object như SHA-256 mặc định: ETag có thể có cách tính khác, nhất là khi tải lên nhiều phần.
+Also record timestamp, filename, size, storage location, executor identity, and result. Extracting, changing encoding, converting newlines, or normalizing JSON changes bytes; derived artifacts must have their **own hashes** linked back to the original. Do not treat cloud object ETags as SHA-256 by default: ETags may use different calculations, especially for multipart uploads.
 
-## 3. Ưu tiên theo độ biến động và mức rủi ro
+## 3. Prioritizing by Volatility and Risk Level
 
-**Order of volatility** là nguyên tắc ưu tiên dữ liệu dễ mất, nhưng không phải thứ tự cứng áp dụng cho mọi sự cố. Containment khẩn cấp có thể cần được thực hiện trước khi thu đủ RAM nếu tiếp tục chờ khiến dữ liệu khách hàng bị lấy cắp hoặc hệ thống bị phá hủy.
+**Order of volatility** prioritizes fragile data, yet is not a rigid order for every incident. Urgent containment may need to execute before full RAM capture if waiting lets customer data be stolen or systems destroyed.
 
-| Chứng cứ | Rủi ro mất | Hướng xử lý |
+| Evidence | Loss Risk | Handling Direction |
 |---|---|---|
-| RAM, process tree, kết nối đang mở, session/runtime state. | Rất cao khi shutdown, restart, terminate process. | Cân nhắc thu sớm bằng công cụ có thẩm quyền nếu an toàn và khả thi. |
-| Trạng thái pod/container, ephemeral storage, stdout/stderr chưa chuyển đi. | Cao khi pod thay thế, node restart hoặc log rotate. | Snapshot trạng thái và lấy từ collector tập trung sớm. |
-| Kubernetes Events, DNS cache, bảng kết nối và metadata ngắn hạn. | Cao theo TTL, retention hoặc hoạt động runtime. | Xác định nguồn, thời điểm, khả năng export. |
-| OS/application logs tại host. | Có thể mất do rotation, overwrite, malware. | Sao chép/raw export theo phương pháp được chấp thuận. |
-| Disk image, filesystem, database snapshot. | Có thể bị ghi/sửa; consistency khác nhau. | Snapshot/image, ghi phương pháp, độ nhất quán, hash và restore check. |
-| Cloud/IAM/SaaS audit tập trung. | Phụ thuộc cấu hình retention, account, region và API. | Đặt preservation/hold nếu cần, export raw và kiểm tra pagination. |
-| CI/CD, config, IAM/RBAC hiện tại. | State thay đổi nhanh; trạng thái hiện tại có thể che lịch sử. | Ghi snapshot hiện tại cùng audit thay đổi và version/digest. |
+| RAM, process trees, open sockets, session/runtime state. | Very high on shutdown, restart, process termination. | Consider early collection using authorized tools if safe and feasible. |
+| Pod/container state, ephemeral storage, unshipped stdout/stderr. | High on pod replacement, node restart, or log rotation. | Snapshot state and pull from central collectors early. |
+| Kubernetes Events, DNS caches, connection tables, short-lived metadata. | High per TTL, retention, or runtime activity. | Identify sources, timing, and export feasibility. |
+| Host-level OS/application logs. | Can be lost to rotation, overwrite, malware. | Copy/raw export per approved method. |
+| Disk images, filesystems, database snapshots. | Can be written/modified; consistency varies. | Snapshot/image, record method, consistency, hashes, and restore checks. |
+| Centralized cloud/IAM/SaaS audits. | Depends on retention config, accounts, regions, and APIs. | Place preservation/holds if needed, export raw, verify pagination. |
+| Current CI/CD, configs, IAM/RBAC. | State changes rapidly; current state can mask history. | Capture current snapshots alongside change audits and versions/digests. |
 
-### 3.1. Quyết định giữa containment và thu thập
+### 3.1. Deciding Between Containment and Collection
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện nghi vấn sự cố"] --> B["Xác định mức tác động đang diễn ra"]
-    B --> C{"Có cần ngăn thiệt hại ngay?"}
-    C -->|Có| D["Containment theo thẩm quyền"]
-    C -->|Chưa| E["Thu chứng cứ volatile ưu tiên"]
-    D --> F["Ghi lại chứng cứ có thể mất và dữ liệu còn lại"]
-    E --> G["Containment có kiểm soát"]
+    A["Suspected incident detected"] --> B["Determine level of ongoing impact"]
+    B --> C{"Need to stop damage immediately?"}
+    C -->|Yes| D["Contain within authority"]
+    C -->|Not yet| E["Collect volatile evidence first"]
+    D --> F["Record potentially lost evidence and remaining sources"]
+    E --> G["Controlled containment"]
     G --> F
-    F --> H["Kiểm tra integrity, lưu custody và điều tra"]
+    F --> H["Verify integrity, record custody, and investigate"]
 ~~~
 
-Các lựa chọn containment có mức tác động khác nhau. Chặn một kết nối egress có thể giữ máy chạy nhưng thay đổi traffic; thu hồi key làm mất khả năng tiếp tục quan sát phiên dùng key; tắt VM có thể làm mất RAM và ephemeral disk; xóa pod có thể xóa trạng thái runtime cùng log cục bộ.
+Containment choices carry different side effects. Blocking an egress connection keeps a machine running while changing traffic; revoking a key ends further observation of sessions using that key; stopping a VM loses RAM and ephemeral disks; deleting a pod erases runtime state and local logs.
 
-Một **decision record** tối thiểu gồm: sự cố, nguy cơ đang diễn ra, mục đích hành động, các lựa chọn, người quyết định, thời gian UTC, hệ thống bị ảnh hưởng, chứng cứ dự kiến mất và nguồn thay thế.
+A minimum **decision record** includes: incident, ongoing hazard, action intent, options, decision-maker, UTC time, affected systems, expected lost evidence, and alternate sources.
 
-Không trì hoãn biện pháp bảo vệ khẩn cấp vô hạn chỉ để có một bản sao pháp chứng hoàn hảo. Ngược lại, tránh những thao tác sửa chữa, reboot, cleanup hoặc xóa tài nguyên tùy tiện nếu có thể thu chứng cứ quan trọng mà không làm tăng rủi ro đáng kể.
+Do not delay urgent protective measures indefinitely merely for a perfect forensic copy. Conversely, avoid arbitrary repairs, reboots, cleanups, or resource deletions when key evidence can be captured without materially increasing risk.
 
-## 4. Chuẩn bị năng lực preservation trước sự cố
+## 4. Preparing Preservation Capability Before Incidents
 
-Trong incident response, chuẩn bị tốt quyết định khả năng có bằng chứng sau sự cố. Một chương trình tối thiểu cần:
+In incident response, good preparation determines whether evidence exists post-incident. A minimum program requires:
 
-1. **Inventory:** asset, owner, môi trường, cloud account, tenant, cluster, nguồn logging và vị trí lưu.
-2. **Evidence source map:** event nào được tạo, độ đầy đủ, retention, quyền export, cách snapshot, nguồn dự phòng.
-3. **Playbook theo loại sự cố:** identity compromise, malware, data leakage, ransomware, cloud privilege escalation, container compromise.
-4. **Quyền và phê duyệt:** ai được thu, xem, chuyển, bảo toàn lâu dài, xóa, yêu cầu vendor và đặt hold.
-5. **Công cụ được xác minh:** phiên bản collector, disk/memory acquisition, công cụ hash, nơi ghi log thao tác.
-6. **Kho bảo toàn:** phân quyền, mã hóa, retention, audit, backup, khả năng chống xóa/sửa khi cần.
-7. **Mẫu hồ sơ:** evidence register, chain of custody, acquisition checklist, timeline và findings.
-8. **Diễn tập và đánh giá:** trích xuất chứng cứ trước khi hết retention, kiểm tra hash, chuyển giao, restore và bàn giao giữa ca.
+1. **Inventory:** assets, owners, environments, cloud accounts, tenants, clusters, logging sources, and storage locations.
+2. **Evidence source map:** which events are generated, completeness, retention, export permissions, snapshot methods, backup sources.
+3. **Incident-type playbooks:** identity compromise, malware, data leakage, ransomware, cloud privilege escalation, container compromise.
+4. **Permissions and approvals:** who may collect, view, transfer, retain long-term, delete, request from vendors, and place holds.
+5. **Verified tools:** collector versions, disk/memory acquisition tools, hashing tools, where operator logs are stored.
+6. **Preservation vault:** access controls, encryption, retention, auditing, backups, and write-once/tamper-resistance where needed.
+7. **Record templates:** evidence register, chain of custody, acquisition checklist, timelines, and findings.
+8. **Drills and reviews:** extracting evidence before retention expires, checking hashes, handoffs, restores, and shift transitions.
 
-### 4.1. Ai chịu trách nhiệm?
+### 4.1. Who Is Responsible?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Incident commander / IR lead** | Quyết định mục tiêu điều tra, ưu tiên, containment và điều phối nguồn lực. |
-| **Forensic collector / responder** | Thu thập theo quy trình; ghi thời gian, công cụ, trạng thái, lỗi và hash. |
-| **Evidence custodian** | Giữ kho, custody record, quyền truy cập, retention và kiểm tra toàn vẹn. |
-| **Platform/cloud/asset owner** | Hỗ trợ truy xuất nguồn, snapshot và bối cảnh cấu hình với quyền phù hợp. |
-| **Security analyst** | Phân tích bản sao làm việc, nêu finding và độ tin cậy. |
-| **Legal/privacy/compliance** | Xác định nghĩa vụ bảo toàn, giới hạn xử lý dữ liệu, legal hold và kết thúc lưu. |
-| **Security assurance/audit** | Đánh giá tính truy vết, độ đầy đủ, tính độc lập và hiệu lực quy trình. |
+| **Incident commander / IR lead** | Set investigative goals, priorities, containment, and resource coordination. |
+| **Forensic collector / responder** | Collect per procedure; record timing, tools, states, errors, and hashes. |
+| **Evidence custodian** | Maintain vault, custody records, access permissions, retention, and integrity checks. |
+| **Platform/cloud/asset owner** | Support source access, snapshots, and config context with proper rights. |
+| **Security analyst** | Analyze working copies, state findings and confidence levels. |
+| **Legal/privacy/compliance** | Determine preservation duties, data-handling limits, legal holds, and retention end. |
+| **Security assurance/audit** | Assess traceability, completeness, independence, and process effectiveness. |
 
-Ở tổ chức nhỏ, một người có thể kiêm nhiệm nhiều vai trò, nhưng vẫn phải có bằng chứng về quyền thực hiện và phê duyệt các hành động quan trọng.
+In smaller organizations, one person may wear multiple hats, yet evidence of execution authority and approvals for critical actions must still exist.
 
-## 5. Quy trình thu thập và bảo toàn từ đầu đến cuối
+## 5. End-to-End Collection and Preservation Workflow
 
 ~~~mermaid
 flowchart LR
@@ -152,53 +152,53 @@ flowchart LR
     R --> L["Retain / release / improve"]
 ~~~
 
-### Bước 1 — Xác lập scope và câu hỏi điều tra
+### Step 1 — Establish Scope and Investigative Questions
 
-Lập mã sự cố, mô tả vấn đề, câu hỏi điều tra, khoảng thời gian, asset liên quan, owner, thẩm quyền thu thập và các nguồn cần lấy. Ví dụ: “kiểm tra liệu service account billing-prod có đọc object ngoài phạm vi trong 09:00–11:00 UTC hay không”.
+Assign incident ID, problem description, investigative questions, timeframe, related assets, owners, collection authority, and target sources. Example: "check whether service account `billing-prod` read out-of-scope objects during 09:00–11:00 UTC."
 
-Không giả định mọi nguồn đã được thu; danh sách phải ghi **bắt buộc / ưu tiên / không thể lấy**.
+Do not assume every source was collected; lists must specify **mandatory / priority / unobtainable**.
 
-### Bước 2 — Ưu tiên nguồn
+### Step 2 — Prioritize Sources
 
-Phân loại theo thời hạn tồn tại, giá trị điều tra, rủi ro tiếp tục tấn công, khả năng thu an toàn, chi phí và quyền truy cập. Quyết định lấy memory trước disk hoặc audit log trước network packet cần lý do phù hợp sự cố.
+Classify by lifespan, investigative value, ongoing attack risk, safe collection feasibility, cost, and access rights. Deciding to capture memory before disk or audit logs before network packets needs incident-appropriate rationale.
 
-### Bước 3 — Acquisition có kiểm soát
+### Step 3 — Controlled Acquisition
 
-Mỗi acquisition phải có:
+Each acquisition must capture:
 
-- Evidence ID và incident ID.
-- Source/asset/tenant/cluster/account, người hoặc service principal thực hiện.
-- Loại thu thập: raw export, logical copy, physical image, snapshot, memory acquisition, metadata collection.
-- Thời gian bắt đầu/kết thúc; timezone; phạm vi truy vấn chính xác.
-- Công cụ/phiên bản, lệnh hoặc API request, filter, pagination, kết quả, error và retry.
-- Dung lượng, record count, consistency và các phần bị thiếu.
-- Mọi thay đổi lên nguồn do thao tác thu thập gây ra.
+- Evidence ID and incident ID.
+- Source/asset/tenant/cluster/account, executing person or service principal.
+- Collection type: raw export, logical copy, physical image, snapshot, memory acquisition, metadata collection.
+- Start/end times; timezone; exact query scope.
+- Tool/version, commands or API requests, filters, pagination, results, errors, and retries.
+- Size, record count, consistency, and missing segments.
+- Any modifications to the source caused by collection itself.
 
-**Raw export** cần giữ như đã nhận từ nguồn khi khả thi. Phân tích, lọc trường, redaction, chuyển timezone hoặc normalize phải thực hiện ở bản dẫn xuất.
+**Raw exports** should be kept as received from the source whenever feasible. Analysis, field filtering, redaction, timezone conversion, or normalization must happen on derived copies.
 
-### Bước 4 — Kiểm tra và bảo toàn
+### Step 4 — Verify and Preserve
 
-Kiểm tra dữ liệu thu có thể đọc; đúng phạm vi; có record count/manifest; ghi lỗi. Tính hash trên acquired copy, lưu manifest có bảo vệ và chuyển artifact vào kho có quyền tối thiểu. Cân nhắc write-once/immutable storage theo nền tảng và nghĩa vụ retention.
+Verify collected data is readable, matches scope, includes record counts/manifests, and logs errors. Compute hashes on acquired copies, store protected manifests, and move artifacts into a least-privilege vault. Consider write-once/immutable storage per platform and retention obligations.
 
-Việc có hash không bảo đảm đầy đủ dữ liệu. Nếu export chỉ lấy trang đầu vì API phân trang, thì hash vẫn đúng cho **bản export thiếu**. Phải kiểm tra completeness riêng.
+Having a hash does not guarantee completeness. If an export fetched only the first page due to API pagination, the hash will still validate an **incomplete export**. Completeness must be checked separately.
 
-### Bước 5 — Chain of custody
+### Step 5 — Chain of Custody
 
-Ghi nhận mọi lần chuyển giao, truy cập phân tích đáng kể, thay đổi nơi lưu hoặc xử lý bản sao, với thời gian, người giao/nhận, mục đích, hình thức và kết quả integrity check. Sử dụng audit của kho và hệ thống quản lý chứng cứ để tăng khả năng kiểm chứng.
+Record every handoff, substantive analytical access, storage relocation, or copy handling, noting timestamp, transferor/recipient, purpose, method, and integrity check outcome. Use vault and evidence-management audit logs to strengthen verifiability.
 
-### Bước 6 — Phân tích và báo cáo
+### Step 6 — Analyze and Report
 
-Tạo bản làm việc có liên kết đến acquired copy, ghi parser/tool/version, query, filter, phương pháp correlation và mọi artifact dẫn xuất. Trong báo cáo, tách **sự kiện quan sát**, **suy luận**, **giả thuyết chưa xác minh** và **điểm mù dữ liệu**.
+Create working copies linked to acquired copies, recording parsers/tools/versions, queries, filters, correlation methods, and any derived artifacts. In reports, separate **observed events**, **inferences**, **unverified hypotheses**, and **data blind spots**.
 
-### Bước 7 — Lưu giữ, khắc phục và kết thúc
+### Step 7 — Retain, Remediate, and Close
 
-Chốt retention, owner, legal hold nếu có, quyền truy cập và ngày rà soát. Khi kết thúc nhu cầu giữ, áp dụng quy trình release/delete được phê duyệt và lưu audit. Không tự xóa chứng cứ ngay khi hệ thống đã phục hồi.
+Finalize retention, owners, legal holds if applicable, access permissions, and review dates. When retention needs end, execute approved release/deletion procedures with audit trails. Never delete evidence automatically the moment systems recover.
 
-## 6. Chain of custody và evidence manifest
+## 6. Chain of Custody and Evidence Manifest
 
-Một bản ghi custody cần trả lời: **ai đã quản lý artifact nào, khi nào, ở đâu, vì mục đích gì và tình trạng artifact lúc chuyển giao ra sao?**
+A custody record must answer: **who managed which artifact, when, where, for what purpose, and in what state was the artifact upon transfer?**
 
-### 6.1. Manifest minh họa
+### 6.1. Illustrative Manifest
 
 ~~~json
 {
@@ -223,7 +223,7 @@ Một bản ghi custody cần trả lời: **ai đã quản lý artifact nào, k
     "filename": "EV-0007-raw-audit.jsonl",
     "size_bytes": 542381,
     "hash_algorithm": "SHA-256",
-    "digest": "<sha256-duoc-tinh-khi-thu-thap>",
+    "digest": "<sha256-computed-at-collection>",
     "storage_reference": "evidence-vault/INC-2026-042/EV-0007"
   },
   "custody_events": [
@@ -238,55 +238,55 @@ Một bản ghi custody cần trả lời: **ai đã quản lý artifact nào, k
 }
 ~~~
 
-Các định danh và kích thước ở đây là ví dụ. **Digest phải được tính từ artifact thực**, không dùng giá trị trong mẫu. Với manifest có dữ liệu bí mật hoặc định danh người dùng, lưu theo phân loại dữ liệu tương ứng.
+Identifiers and sizes here are examples. **Digests must be computed from actual artifacts**, never sample values. Manifests containing secrets or user identifiers must be stored under corresponding data classifications.
 
-### 6.2. Các tình huống cần ghi bổ sung
+### 6.2. Additional Scenarios to Record
 
-- **Tệp nén hoặc chuyển định dạng:** lưu hash của bản gốc và bản dẫn xuất, công cụ, tham số, người thực hiện.
-- **Đổi môi trường lưu:** lưu nơi cũ/mới, người chuyển, thời gian và kiểm tra integrity trước/sau.
-- **Khôi phục backup:** lưu nguồn backup, phiên bản, thời gian restore, hash so khớp và lỗi nếu có.
-- **Tiếp nhận từ nhà cung cấp:** giữ ticket, danh tính bên cung cấp, cách chuyển, mô tả phạm vi, định dạng và giới hạn xác nhận của bên cung cấp.
-- **Dữ liệu không thể thu:** ghi lý do, thời điểm thất bại, nguyên nhân dự kiến và ảnh hưởng lên kết luận.
-- **Làm việc nhiều người:** mọi phân tích dùng bản working copy có ID, không sửa trực tiếp acquired copy.
+- **Compressed or converted files:** record hashes of both originals and derivatives, tools, parameters, and operators.
+- **Storage relocation:** record old/new locations, mover, timestamp, and before/after integrity checks.
+- **Backup restoration:** record backup source, version, restore time, matching hashes, and any errors.
+- **Receiving from vendors:** keep tickets, vendor identity, transfer method, scope description, format, and vendor verification limits.
+- **Uncollectable data:** record reason, failure time, expected cause, and impact on conclusions.
+- **Multi-analyst collaboration:** all analysis uses ID-tagged working copies; never alter acquired copies directly.
 
-## 7. Timestamp, timezone và chất lượng timeline
+## 7. Timestamps, Timezones, and Timeline Quality
 
-Chứng cứ thường đến từ các đồng hồ khác nhau. Cần giữ giá trị gốc, offset hoặc timezone và ghi mức không chắc chắn nếu đồng hồ nguồn lệch.
+Evidence often originates from different clocks. Preserve original values, offsets or timezones, and document uncertainty if source clocks drift.
 
-| Thời điểm | Nghĩa | Không nên hiểu nhầm |
+| Timestamp | Meaning | Do Not Misinterpret As |
 |---|---|---|
-| **event_time** | Khi nguồn ghi nhận hoạt động. | Không đồng nghĩa thời gian ingest hoặc export. |
-| **ingested_at** | Khi hệ thống tập trung nhận sự kiện. | Có thể trễ do queue, network, retry. |
-| **collected_at** | Khi điều tra viên xuất dữ liệu. | Không thể dùng thay thời điểm xảy ra hành vi. |
-| **snapshot_created_at** | Khi nền tảng đánh dấu tạo snapshot. | Không tự bảo đảm tính nhất quán ứng dụng. |
-| **file modified/accessed** | Timestamp do filesystem ghi. | Có thể đổi do thao tác đọc/copy, malware hoặc restore. |
-| **analysis_time** | Lúc công cụ phân tích xử lý dữ liệu. | Không phải thời điểm tấn công. |
+| **event_time** | When the source recorded the activity. | Not ingestion or export time. |
+| **ingested_at** | When the central system received the event. | May lag due to queues, networks, retries. |
+| **collected_at** | When the investigator exported the data. | Cannot substitute for when behavior occurred. |
+| **snapshot_created_at** | When the platform marked snapshot creation. | Does not automatically guarantee app consistency. |
+| **file modified/accessed** | Filesystem-recorded timestamps. | Can change via reads/copies, malware, or restores. |
+| **analysis_time** | When analysis tools processed the data. | Not the attack timestamp. |
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00:00 UTC  Storage audit ghi nhận GetObject
-10:03:15 UTC  SIEM nhận audit event
-10:04:05 UTC  Rule tạo security alert
-10:15:40 UTC  Responder xuất raw audit
+10:00:00 UTC  Storage audit records GetObject
+10:03:15 UTC  SIEM receives audit event
+10:04:05 UTC  Rule generates security alert
+10:15:40 UTC  Responder exports raw audit
 ~~~
 
-Trong ví dụ, **ingestion latency = 195 giây**, **detection latency = 245 giây** nếu cùng một chuẩn thời gian đáng tin. Thời điểm 10:15:40 là thời gian xuất chứng cứ, không được dùng như thời gian truy cập object. Nếu đồng hồ nguồn sai hoặc chỉ có timestamp client cung cấp, phải ghi **clock skew và độ tin cậy**, tránh sửa mất giá trị gốc.
+In this example, **ingestion latency = 195 seconds** and **detection latency = 245 seconds** assuming a reliable shared clock standard. `10:15:40` is evidence export time and must never serve as object access time. If source clocks are skewed or timestamps are client-supplied, record **clock skew and reliability** without overwriting original values.
 
-Khi timeline có khoảng trống, cần xác định log bị tắt, retention hết hạn, collector mất kết nối, parser loại record, nguồn không bao phủ asset hoặc có event bị lọc. Không diễn giải “không có log” thành “không có hành động”.
+When timelines show gaps, check for disabled logs, expired retention, disconnected collectors, dropped parser records, uncovered assets, or filtered events. Never read "no logs" as "no action."
 
-## 8. Bảo toàn chứng cứ theo từng môi trường
+## 8. Preserving Evidence Across Environments
 
-### 8.1. Endpoint và máy chủ
+### 8.1. Endpoints and Servers
 
-Các nhóm dữ liệu liên quan có thể gồm:
+Relevant data groups may include:
 
-- **Volatile:** RAM, process list/tree, loaded module, socket, session, DNS cache, service/process state.
-- **Host logs:** event log, auth log, system journal, EDR telemetry, audit và công cụ giám sát.
-- **Filesystem:** disk image, changed files, scheduled tasks, registry/autoruns, systemd/cron, file metadata.
-- **Identity/context:** user và group, privilege, logon session, remote administration, credential handling metadata.
+- **Volatile:** RAM, process lists/trees, loaded modules, sockets, sessions, DNS caches, service/process states.
+- **Host logs:** event logs, auth logs, system journals, EDR telemetry, audits, and monitoring agents.
+- **Filesystem:** disk images, changed files, scheduled tasks, registry/autoruns, systemd/cron, file metadata.
+- **Identity/context:** users and groups, privileges, logon sessions, remote admin, credential handling metadata.
 
-Ví dụ lệnh quan sát trên Linux, **chỉ khi có quyền và trong phạm vi được duyệt**:
+Linux observation commands, **only with authorization and within approved scope**:
 
 ~~~bash
 date -u '+%Y-%m-%dT%H:%M:%SZ'
@@ -296,7 +296,7 @@ ss -tunap
 findmnt
 ~~~
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 Get-Date -Format o
@@ -305,40 +305,40 @@ Get-NetTCPConnection | Select-Object LocalAddress,LocalPort,RemoteAddress,Remote
 Get-Service | Select-Object Name,Status,StartType
 ~~~
 
-Những lệnh này cung cấp **trạng thái quan sát tại thời điểm chạy**, không phải bộ bằng chứng forensic đầy đủ. Chúng có thể không hiển thị hết vì thiếu quyền, version OS khác hoặc tiến trình đã kết thúc. Ghi stdout/stderr, thời điểm, quyền chạy và lỗi. **Không chạy công cụ một cách tùy tiện trên máy đang nghi bị xâm nhập** khi việc chạy làm tăng nguy cơ hoặc phá trạng thái cần thu.
+These commands yield **runtime observation state at execution time**, not a complete forensic package. They may omit items due to missing privileges, OS differences, or exited processes. Capture stdout/stderr, timestamps, execution privilege, and errors. **Never run tools casually on a suspected compromised host** when doing so increases risk or destroys target state.
 
-Memory dump có thể chứa mật khẩu, token và PII; chỉ thu theo playbook và phân loại dữ liệu nhạy cảm. Disk image/snapshot cần ghi **physical hay logical**, phạm vi ổ/partition, consistency, encryption, công cụ acquisition, write blocker nếu có, hash và kết quả đọc lại. Chụp snapshot không đồng nghĩa thu được RAM.
+Memory dumps can contain passwords, tokens, and PII; capture only per playbook and sensitive data classification. Disk images/snapshots must document **physical vs. logical**, disk/partition scope, consistency, encryption, acquisition tool, write blockers if any, hashes, and read-back results. Taking a snapshot does not capture RAM.
 
-### 8.2. Cloud và IAM
+### 8.2. Cloud and IAM
 
-| Nguồn | Thông tin cần giữ | Bẫy thường gặp |
+| Source | Information to Retain | Common Traps |
 |---|---|---|
-| **Control-plane audit** | Actor, action, target, outcome, request ID, account/project, region và raw event. | Chỉ lấy một region hoặc một account; pagination thiếu. |
-| **IAM/SSO** | Đăng nhập, MFA, session, token issuance/revocation metadata, role/policy changes. | Nhầm tên hiển thị với principal ID bất biến. |
-| **VM/instance** | Instance ID, image, metadata, disk/snapshot, IAM role, network settings, runtime state khi có thể. | Stop/terminate làm mất RAM/ephemeral storage. |
-| **Object storage** | Object/key/version, access audit, bucket policy, ACL, retention/lifecycle. | Chỉ lấy bản hiện tại mà bỏ object version hoặc delete marker. |
-| **Cloud network** | Flow logs, firewall, DNS, NAT/proxy, route changes. | Aggregation, sampling, ingest delay; flow log không phải packet capture. |
-| **Managed DB** | Query/audit, snapshot, role changes, backup/transaction logs. | Snapshot không tự bảo đảm trạng thái ứng dụng nhất quán. |
-| **SaaS** | Admin activities, file sharing/export, sign-in, audit policy, connector health. | Provider có retention ngắn hoặc API giới hạn, cần yêu cầu giữ sớm. |
+| **Control-plane audit** | Actor, action, target, outcome, request ID, account/project, region, raw event. | Pulling only one region or account; missing pagination. |
+| **IAM/SSO** | Logins, MFA, sessions, token issue/revoke metadata, role/policy changes. | Confusing display names with immutable principal IDs. |
+| **VM/instance** | Instance ID, image, metadata, disks/snapshots, IAM roles, network settings, runtime state if feasible. | Stop/terminate loses RAM/ephemeral storage. |
+| **Object storage** | Object/key/version, access audits, bucket policies, ACLs, retention/lifecycle. | Pulling only current version and missing object versions or delete markers. |
+| **Cloud network** | Flow logs, firewalls, DNS, NAT/proxies, route changes. | Aggregation, sampling, ingest delays; flow logs are not packet captures. |
+| **Managed DB** | Queries/audits, snapshots, role changes, backup/transaction logs. | Snapshots do not guarantee application-consistent state. |
+| **SaaS** | Admin activities, file sharing/exports, sign-ins, audit policies, connector health. | Short provider retention or API limits; request holds early. |
 
-Khi chụp disk/cloud snapshot, ghi ID, account/region, thời điểm, mã hóa/KMS, principal có quyền truy cập, trạng thái nhất quán, object liên quan và cách restore. Nếu tài nguyên có nhiều volume hoặc DB đang ghi, đánh giá application-consistency; nhiều snapshot tạo gần nhau không mặc nhiên có cùng mốc trạng thái giao dịch.
+When taking disk/cloud snapshots, record ID, account/region, timestamp, encryption/KMS, principals with access, consistency state, related objects, and restore method. For multi-volume resources or active DBs, evaluate application consistency; snapshots taken seconds apart do not necessarily share a transactional point.
 
-**Nhà cung cấp cloud lưu một số dữ liệu dưới mô hình shared responsibility.** Tổ chức phải biết audit log nào cần bật, retention nào đang dùng, quyền xóa thuộc principal nào và có đủ phạm vi account/region cho câu hỏi điều tra không.
+**Cloud providers store certain data under a shared responsibility model.** Organizations must know which audit logs require enabling, active retention settings, which principals hold delete rights, and whether account/region coverage answers investigative questions.
 
-### 8.3. Kubernetes và container
+### 8.3. Kubernetes and Containers
 
-Container/pod có thể tồn tại ngắn, trong khi desired-state manifest thay đổi liên tục. Cần liên kết **cluster, namespace, pod UID, container ID, node, image digest, service account, RBAC, volume, deployment history**.
+Containers/pods can be short-lived while desired-state manifests shift constantly. Link **cluster, namespace, pod UID, container ID, node, image digest, service account, RBAC, volumes, and deployment history**.
 
-Những nguồn cần cân nhắc:
+Sources to consider:
 
-- Kubernetes API audit và admission events.
-- PodSpec hiện tại và historical manifest/commit.
-- Container stdout/stderr (hiện hành và trước đó nếu còn), log tập trung.
-- Node/container runtime, process/network state và metrics theo phạm vi cho phép.
-- Kubernetes Events, config changes, RoleBinding/ClusterRoleBinding, ephemeral container và lệnh exec.
-- Cloud/network flow, namespace labels, NetworkPolicy, CI/CD artifact và deployment logs.
+- Kubernetes API audits and admission events.
+- Current PodSpecs and historical manifests/commits.
+- Container stdout/stderr (current and previous if available), centralized logs.
+- Node/container runtime, process/network state, and metrics within allowed scope.
+- Kubernetes Events, config changes, RoleBindings/ClusterRoleBindings, ephemeral containers, and `exec` commands.
+- Cloud/network flows, namespace labels, NetworkPolicies, CI/CD artifacts, and deployment logs.
 
-Ví dụ xuất dữ liệu quan sát theo quyền được ủy quyền:
+Authorized observation export examples:
 
 ~~~bash
 kubectl --context <context> -n <namespace> get pod <pod> -o json > pod-snapshot.json
@@ -347,89 +347,89 @@ kubectl --context <context> -n <namespace> logs <pod> -c <container> --timestamp
 kubectl --context <context> -n <namespace> logs <pod> -c <container> --previous --timestamps > container-previous.log
 ~~~
 
-Các tên trong ngoặc nhọn phải được thay bằng giá trị hợp lệ. Đây là **lệnh minh họa**, chưa phải quy trình pháp chứng hoàn chỉnh. Ghi timestamp, cluster context, danh tính RBAC, kubectl/client/server version và thông báo lỗi. Tùy thời điểm, log trước đó có thể không còn, Kubernetes Events có thể đã hết TTL và pod cũ đã bị xóa. Khi lệnh lấy log trước đó không thành công, ghi **không thu được**, không kết luận container trước đó không hề chạy.
+Placeholders in angle brackets must be replaced with valid values. These are **illustrative commands**, not a complete forensic procedure. Record timestamps, cluster context, RBAC identity, kubectl/client/server versions, and error messages. Depending on timing, previous logs may be gone, Kubernetes Events may have passed TTL, and old pods may be deleted. When `--previous` fails, record **unobtainable**, never concluding the container never ran previously.
 
-Dữ liệu hiện tại của PodSpec không tự chứng minh cấu hình của pod đã bị xóa trong quá khứ. Cần đối chiếu admission audit, deployment history, image digest, commit và log ở nguồn độc lập.
+Current PodSpec data does not prove the config of a previously deleted pod. Cross-check admission audits, deployment history, image digests, commits, and independent log sources.
 
-Hạn chế dùng **kubectl exec** trực tiếp trong container nghi vấn nếu chưa có kế hoạch: nó có thể làm thay đổi trạng thái, kích hoạt xử lý của attacker hoặc khiến log điều tra lẫn với hành vi ban đầu.
+Avoid running **`kubectl exec`** directly inside suspected containers without a plan: it can alter state, trigger attacker responses, or mix investigative logs with original behavior.
 
-### 8.4. Mạng
+### 8.4. Network
 
-Nguồn gồm DNS, VPN, proxy, WAF, firewall, IDS/NDR, flow logs và packet capture. Một số điểm cần thận trọng:
+Sources include DNS, VPN, proxies, WAFs, firewalls, IDS/NDR, flow logs, and packet captures. Caveats:
 
-- Địa chỉ IP qua NAT/proxy không xác định chắc duy nhất người dùng.
-- TLS có thể che payload; một packet capture chỉ có metadata không đủ để kết luận nội dung file đã truyền.
-- Flow log thường tổng hợp, có delay hoặc sampling; không dùng sự vắng mặt event làm bằng chứng tuyệt đối không có lưu lượng.
-- Packet capture có thể lưu mật khẩu, session hoặc thông tin cá nhân; phải giới hạn thu thập, truy cập và retention.
-- Khi correlate với IdP, endpoint và cloud, cần đánh giá clock skew, NAT mapping, request ID và tính liên tục của phiên.
+- IP addresses behind NAT/proxies do not uniquely identify one user.
+- TLS obscures payloads; metadata-only packet captures cannot prove transmitted file contents.
+- Flow logs are typically aggregated, delayed, or sampled; never use missing events as absolute proof of zero traffic.
+- Packet captures can capture passwords, sessions, or personal data; restrict collection, access, and retention.
+- When correlating with IdP, endpoints, and cloud, account for clock skew, NAT mappings, request IDs, and session continuity.
 
-### 8.5. Database và ứng dụng
+### 8.5. Databases and Applications
 
-Thu các event nghiệp vụ cần thiết để trả lời câu hỏi, ví dụ actor nào xuất báo cáo, object nào được đọc, role nào thay đổi, truy vấn nào thành công, dữ liệu nào được cập nhật. Các nguồn hỗ trợ gồm API gateway, application audit, DB audit, backup, change data capture, transaction logs, CI/CD và feature flags.
+Collect business events needed to answer questions—e.g., which actor exported a report, which object was read, which role changed, which query succeeded, which data updated. Supporting sources include API gateways, application audits, DB audits, backups, change data capture, transaction logs, CI/CD, and feature flags.
 
-Phân biệt **request** với **outcome**. HTTP 200 ở gateway không chắc chứa toàn bộ dữ liệu mong đợi; query SELECT chưa chứng minh có exfiltration qua mạng. Cần kết hợp response, lượng dữ liệu, event nghiệp vụ, authorization và network context. Nếu log dùng account pooling, tìm cách liên kết principal thực với connection hoặc request ID.
+Distinguish **requests** from **outcomes**. Gateway HTTP 200 does not guarantee all expected data returned; a `SELECT` query does not prove network exfiltration. Combine responses, byte counts, business events, authorization, and network context. If logs use pooled accounts, tie true principals via connection or request IDs.
 
-## 9. Bảo vệ dữ liệu nhạy cảm trong quá trình forensic
+## 9. Protecting Sensitive Data During Forensics
 
-Evidence có thể chứa dữ liệu cá nhân, customer data, mã nguồn, nội dung thư, token, secret và dữ liệu tài chính. Mục tiêu bảo toàn không cho phép mở rộng quyền xem vô hạn.
+Evidence may contain personal data, customer data, source code, message contents, tokens, secrets, and financial data. Preservation goals never justify unlimited viewing permissions.
 
-Thiết kế ba khu vực:
+Design three zones:
 
-1. **Acquisition vault:** giữ raw evidence với quyền hạn chế, mã hóa, retention, audit và quy trình chain of custody.
-2. **Analysis workspace:** bản working copy theo quyền tối thiểu, theo dõi tool, query, transformation và liên kết acquisition ID.
-3. **Reporting package:** trích dẫn bằng chứng, timeline, kết luận và dữ liệu đã redacted theo nguyên tắc cần biết.
+1. **Acquisition vault:** stores raw evidence with restricted access, encryption, retention, auditing, and chain-of-custody workflows.
+2. **Analysis workspace:** least-privilege working copies tracking tools, queries, transforms, and links to acquisition IDs.
+3. **Reporting package:** excerpts, timelines, conclusions, and data redacted on a need-to-know basis.
 
-Nếu phát hiện credential trong raw artifact: hạn chế người xem, báo đúng kênh, rotate/revoke theo quy trình containment, ghi timestamp và ảnh hưởng lên hoạt động điều tra; không dán secret vào ticket/chat có quyền rộng.
+If credentials surface in raw artifacts: restrict viewers, report through proper channels, rotate/revoke per containment procedures, record timestamps and investigative impact; never paste secrets into broad-access tickets/chats.
 
-**Redaction thực hiện trên bản dẫn xuất** trong phạm vi được phép, kèm mô tả trường đã che và rule sử dụng. Không chỉnh trực tiếp acquired copy để “làm sạch” bằng chứng rồi đánh dấu là original.
+**Redaction applies to derived copies** within authorized bounds, documenting masked fields and rules used. Never edit an acquired copy directly to "sanitize" evidence and then label it original.
 
-Legal hold, retention và việc xóa sau vụ việc cần có **thẩm quyền, phạm vi, owner, ngày rà soát và audit**. Khi có yêu cầu bảo toàn hợp lệ, phối hợp pháp lý và quyền riêng tư để xử lý xung đột với lịch xóa dữ liệu thường lệ. Không mặc định cứ có sự cố thì phải giữ mọi dữ liệu mãi mãi.
+Legal holds, retention, and post-incident deletion require **authority, scope, owners, review dates, and audits**. When valid preservation demands arise, coordinate with legal and privacy to resolve conflicts with routine deletion schedules. Do not assume every incident mandates keeping all data forever.
 
-## 10. Tình huống thực tế: lạm dụng access key trên cloud
+## 10. Practical Scenario: Cloud Access Key Abuse
 
-**Bối cảnh:** SIEM cảnh báo một access key vừa được tạo cho principal có quyền đọc object storage của hệ thống hóa đơn. Sau đó có nhiều event GetObject. Đội IR chuẩn bị thu hồi key và dừng máy ảo nghi có liên quan.
+**Context:** SIEM alerts that an access key was just created for a principal authorized to read invoicing object storage. Multiple `GetObject` events follow. The IR team prepares to revoke the key and stop a suspected related VM.
 
-### 10.1. Câu hỏi cần trả lời
+### 10.1. Questions to Answer
 
-- Ai đã tạo key, theo session nào, quyền hiệu lực ra sao?
-- Key được dùng để gọi API nào, đối với object/version nào, có thành công không?
-- Dữ liệu có thực sự được truyền khỏi hệ thống không? Nếu có, bằng nguồn nào chứng minh?
-- Máy ảo có process đang dùng key không, và thao tác stop sẽ làm mất dữ liệu volatile nào?
-- Có dấu hiệu sửa/tắt logging hoặc xóa dấu vết không?
+- Who created the key, in which session, with what effective permissions?
+- Which APIs did the key call, on which objects/versions, and did they succeed?
+- Was data actually transmitted out of the system? If so, what source proves it?
+- Does the VM have processes actively using the key, and what volatile data will stopping it lose?
+- Are there signs of altering/disabling logging or erasing traces?
 
-### 10.2. Ưu tiên nguồn và lý do
+### 10.2. Source Prioritization and Rationale
 
-| Evidence ID | Nguồn | Điều cần lưu | Nguy cơ nếu chậm |
+| Evidence ID | Source | What to Retain | Risk If Delayed |
 |---|---|---|---|
-| EV-01 | IAM/IdP audit | Principal, session, MFA, tạo access key, role policy, request ID. | Retention và thay đổi state. |
-| EV-02 | Object access log | Thời điểm, object/version, outcome, actor, request ID, bytes nếu khả dụng. | Delay, hết retention, lọc sai. |
-| EV-03 | Runtime VM | RAM/process/socket, metadata key usage theo playbook. | Stop/restart làm mất volatile data. |
-| EV-04 | Disk snapshot | Image, config và artifacts liên quan. | Dữ liệu bị sửa/xóa hoặc không nhất quán. |
-| EV-05 | Network/proxy | Egress, DNS, NAT context, destination. | Rotation, sampling hoặc thiếu liên kết. |
-| EV-06 | SIEM/IR case | Alert raw, rule version, investigation/containment timeline. | Ticket chỉnh sửa, thiếu audit. |
-| EV-07 | CI/CD và secret manager | Thay đổi pipeline, deploy, secret access, phiên bản. | Artifact/log retention. |
+| EV-01 | IAM/IdP audit | Principal, session, MFA, key creation, role policy, request ID. | Retention and state changes. |
+| EV-02 | Object access log | Timestamp, object/version, outcome, actor, request ID, bytes if available. | Delay, retention expiry, filtering errors. |
+| EV-03 | VM runtime | RAM/processes/sockets, key-usage metadata per playbook. | Stop/restart destroys volatile data. |
+| EV-04 | Disk snapshot | Image, configs, and related artifacts. | Data altered/deleted or inconsistent. |
+| EV-05 | Network/proxy | Egress, DNS, NAT context, destinations. | Rotation, sampling, or missing correlation. |
+| EV-06 | SIEM/IR case | Raw alerts, rule versions, investigation/containment timeline. | Ticket edits, missing audits. |
+| EV-07 | CI/CD & secret manager | Pipeline changes, deploys, secret accesses, versions. | Artifact/log retention. |
 
-Nếu truy cập dữ liệu đang tiếp tục, thu hồi key khẩn cấp có thể cần ưu tiên; ghi quyết định và thu các nguồn còn lại. Không giữ credential đang bị lạm dụng chỉ vì chờ hoàn tất forensic.
+If data access is ongoing, urgent key revocation may take precedence; document the decision and collect remaining sources. Never leave an abused credential active solely waiting for forensics to finish.
 
-### 10.3. Timeline có dẫn nguồn
+### 10.3. Sourced Timeline
 
 ~~~text
-09:57:12 UTC  IdP: một session của principal P được tạo    [EV-01]
-10:01:06 UTC  IAM: access key K được tạo thành công         [EV-01]
-10:02:18 UTC  Storage: GetObject đến object X              [EV-02]
-10:02:21 UTC  Egress flow: kết nối từ host H                [EV-05]
-10:06:45 UTC  SIEM tạo alert                               [EV-06]
-10:11:30 UTC  Responder revoke key K                        [EV-06]
-10:14:03 UTC  Snapshot disk host H hoàn tất                 [EV-04]
+09:57:12 UTC  IdP: session created for principal P          [EV-01]
+10:01:06 UTC  IAM: access key K created successfully        [EV-01]
+10:02:18 UTC  Storage: GetObject on object X                [EV-02]
+10:02:21 UTC  Egress flow: connection from host H           [EV-05]
+10:06:45 UTC  SIEM generates alert                          [EV-06]
+10:11:30 UTC  Responder revokes key K                       [EV-06]
+10:14:03 UTC  Host H disk snapshot completes                [EV-04]
 ~~~
 
-**Quan sát trực tiếp:** các event được ghi nhận tại nguồn tương ứng trong thời gian đã kiểm tra.
+**Direct observations:** events recorded at respective sources during the inspected timeframe.
 
-**Suy luận có điều kiện:** một chuỗi hoạt động đáng nghi xảy ra gần nhau, có thể liên quan cùng credential/host.
+**Conditional inference:** a closely spaced sequence of suspicious activity possibly tied to the same credential/host.
 
-**Chưa thể kết luận:** người sở hữu P trực tiếp thực hiện, bytes nào chắc chắn bị đưa ra ngoài, mọi object đã bị đọc hay không, hoặc có hành động ngoài cửa sổ đã thu. Cần đối chiếu request ID, response status, object version, IAM session, NAT/egress, quality/coverage và clock skew.
+**Inconclusive:** whether principal P's owner acted directly, exact bytes exfiltrated, whether all objects were read, or activity outside the captured window. Must correlate request IDs, response statuses, object versions, IAM sessions, NAT/egress, data quality/coverage, and clock skew.
 
-### 10.4. Cấu trúc evidence package
+### 10.4. Evidence Package Structure
 
 ~~~text
 incidents/INC-2026-042/
@@ -460,100 +460,100 @@ incidents/INC-2026-042/
     remediation-and-retest.md
 ~~~
 
-Snapshot có thể là tài nguyên cloud có ID và chính sách riêng chứ không phải file tải xuống; metadata phải liên kết tới snapshot thực và cách truy xuất. Raw artifacts cần nằm trong kho có quyền phù hợp; đây chỉ là sơ đồ tổ chức minh họa.
+Snapshots may be cloud resources with their own IDs and policies rather than downloadable files; metadata must link to actual snapshots and retrieval procedures. Raw artifacts belong in repositories with proper permissions; this is an illustrative layout only.
 
-## 11. Security assurance cho quy trình bảo toàn chứng cứ
+## 11. Security Assurance for Evidence Preservation
 
-Quy trình evidence preservation phải được **thử nghiệm**, có tiêu chí và bằng chứng, thay vì chỉ có chính sách được phê duyệt.
+Evidence preservation procedures must be **tested** with criteria and evidence, rather than existing solely as approved policies.
 
-### 11.1. Ma trận claim → test → evidence
+### 11.1. Claim → Test → Evidence Matrix
 
-| Claim | Phép thử/tiêu chí chấp nhận | Bằng chứng |
+| Claim | Test / Acceptance Criteria | Evidence |
 |---|---|---|
-| **C1: Nguồn chứng cứ trọng yếu được nhận diện.** | Đối chiếu inventory với hệ thống đang vận hành, owner, retention, phương pháp export. | Source coverage report, gap register. |
-| **C2: Có thể thu trước khi dữ liệu biến mất.** | Diễn tập thu trong cửa sổ retention thực, kiểm tra lỗi API/pagination/time range. | Export log, record count, timeline, error report. |
-| **C3: Bản sao giữ nguyên qua chuyển giao.** | Hash acquisition và hash sau chuyển kho/restore khớp. | SHA-256 manifest, verification record và custody. |
-| **C4: Quyền truy cập và xóa được hạn chế.** | Tài khoản không được phép bị từ chối; truy cập hợp lệ có audit. | Policy, access-control test, audit truy cập. |
-| **C5: Reviewer tái dựng được cách thu.** | Từ evidence ID tìm được source, tool/version, người, thời gian, command/API, query và giới hạn. | Acquisition manifest, custody log, reviewer signoff. |
-| **C6: Có thể khôi phục dữ liệu cần thiết.** | Restore artifact mẫu, đối chiếu hash và khả năng đọc/diễn giải. | Restore log, hash check, retention/backup config. |
-| **C7: Quyết định containment có truy vết.** | Diễn tập một tình huống không thể thu hết volatile data; có decision record, gap và hành động tiếp theo. | Incident exercise report, decision log. |
-| **C8: Retention/hold được quản trị.** | Diễn tập đặt và gỡ hold trên dữ liệu thử, kiểm tra quyền và audit. | Hold record, approval, release log. |
+| **C1: Critical evidence sources are identified.** | Reconcile inventory with live systems, owners, retention, export methods. | Source coverage report, gap register. |
+| **C2: Collectable before data vanishes.** | Rehearse collection within real retention windows; check API/pagination/time-range errors. | Export logs, record counts, timelines, error reports. |
+| **C3: Copies stay intact across handoffs.** | Acquisition hashes match hashes after vault transfer/restore. | SHA-256 manifests, verification records, and custody. |
+| **C4: Access and deletion are restricted.** | Unauthorized accounts denied; authorized access audited. | Policies, access-control tests, access audits. |
+| **C5: Reviewers can reproduce collection.** | From evidence ID, locate source, tool/version, collector, time, command/API, query, limits. | Acquisition manifests, custody logs, reviewer sign-off. |
+| **C6: Needed data can be restored.** | Restore sample artifacts, verify hashes and readability/interpretability. | Restore logs, hash checks, retention/backup configs. |
+| **C7: Containment decisions are traceable.** | Drill a scenario where volatile data cannot be fully captured; decision record, gaps, and follow-up exist. | Incident exercise reports, decision logs. |
+| **C8: Retention/holds are governed.** | Drill placing and releasing holds on test data; check permissions and audits. | Hold records, approvals, release logs. |
 
-Kết quả test phải đánh dấu **PASS / FAIL / INCONCLUSIVE / NOT RUN**. Không đánh dấu PASS nếu API export thiếu một trang, hash không khớp, người nhận không thể truy xuất artifact hoặc không có chứng cứ cho thao tác chuyển giao.
+Test results must be marked **PASS / FAIL / INCONCLUSIVE / NOT RUN**. Never mark PASS if API exports missed a page, hashes mismatched, recipients could not retrieve artifacts, or transfer evidence is absent.
 
-### 11.2. Các chỉ số hữu ích
+### 11.2. Useful Metrics
 
-| Chỉ số | Phương pháp | Giới hạn |
+| Metric | Method | Limitations |
 |---|---|---|
-| **Source coverage** | Nguồn trọng yếu có playbook acquisition đã được thử / tổng nguồn trọng yếu. | Không tự chứng minh thực thi lúc sự cố thật. |
-| **Collection success rate** | Số lần acquisition đáp ứng yêu cầu / số lần thử hợp lệ. | Cần nêu rõ “đáp ứng” về scope, time range và errors. |
-| **Time to preservation** | Từ trigger/phê duyệt đến khi chứng cứ được đặt vào kho bảo toàn. | Cần tách thời gian phát hiện chậm khỏi acquisition. |
-| **Integrity pass rate** | Số artifact kiểm tra hash khớp / tổng artifact được kiểm tra. | Không đo tính xác thực nguồn hoặc completeness. |
-| **Custody completeness** | Artifact có đầy đủ trường bắt buộc / số artifact được audit. | Phụ thuộc tiêu chí và tính đại diện mẫu. |
-| **Restore success rate** | Bài thử restore qua kiểm tra hash và đọc dữ liệu / tổng bài thử hợp lệ. | Tùy loại artifact, khóa và công cụ đọc. |
-| **Unresolved evidence gaps** | Khoảng trống còn mở theo severity, owner và tuổi. | Ít gap được báo không chứng minh hệ thống không có điểm mù. |
+| **Source coverage** | Critical sources with tested acquisition playbooks / total critical sources. | Does not by itself prove execution during real incidents. |
+| **Collection success rate** | Acquisitions meeting requirements / valid attempts. | Must define "meeting" across scope, time range, and errors. |
+| **Time to preservation** | From trigger/approval until evidence lands in preservation vault. | Must separate slow detection from acquisition time. |
+| **Integrity pass rate** | Artifacts passing hash checks / total checked artifacts. | Does not measure source authenticity or completeness. |
+| **Custody completeness** | Artifacts with all mandatory fields / audited artifacts. | Depends on criteria and sample representativeness. |
+| **Restore success rate** | Restore tests passing hash and readability checks / valid attempts. | Varies by artifact type, keys, and reader tools. |
+| **Unresolved evidence gaps** | Open gaps by severity, owner, and age. | Few reported gaps do not prove zero blind spots. |
 
-Một dashboard “100% artifact có SHA-256” chỉ hỗ trợ kiểm soát integrity ở một giai đoạn; không tự chứng minh tất cả chứng cứ đã đầy đủ và đáng tin.
+A dashboard claiming "100% of artifacts have SHA-256" only supports integrity checks at one step; it does not prove all evidence is complete and trustworthy.
 
-### 11.3. Diễn tập kiểm chứng end-to-end
+### 11.3. End-to-End Verification Drill
 
-Giả lập một pod Kubernetes có kết nối outbound trái baseline và dự kiến bị rolling update trong 15 phút. Đội IR phải:
+Simulate a Kubernetes pod making out-of-baseline outbound connections and scheduled for rolling update in 15 minutes. The IR team must:
 
-1. Xác định đúng cluster, namespace, pod UID, container ID, node và source telemetry.
-2. Thu PodSpec, log hiện hành, audit liên quan và metadata runtime khả dụng.
-3. Ghi lệnh, giờ UTC, người, lỗi và nguồn nào volatile.
-4. Hash acquired artifacts, lưu kho, thực hiện chuyển giao và kiểm tra lại hash.
-5. Tạo timeline từ log có nguồn và giới hạn rõ.
-6. Lập decision record containment và cleanup trong sandbox.
-7. Để reviewer khác truy vết evidence ID tới nguồn và phương pháp.
+1. Identify exact cluster, namespace, pod UID, container ID, node, and telemetry sources.
+2. Capture PodSpec, current logs, related audits, and available runtime metadata.
+3. Record commands, UTC times, operators, errors, and which sources are volatile.
+4. Hash acquired artifacts, store in vault, execute handoff, and re-verify hashes.
+5. Build a sourced timeline with clear limitations.
+6. Draft containment and cleanup decision records in a sandbox.
+7. Have an independent reviewer trace evidence IDs back to sources and methods.
 
-Nếu container đã biến mất và log không còn, phải ghi nhận gap cùng ảnh hưởng đến kết luận; không tự tạo kết quả PASS.
+If the container vanished and logs are gone, record the gap and its impact on conclusions—never fabricate a PASS.
 
-## 12. Sai lầm phổ biến
+## 12. Common Mistakes
 
-1. **“Copy được file log là xong.”** Chưa chắc đúng nguồn, phạm vi, thời gian, completeness và custody.
-2. **“Hash khớp nghĩa là log hoàn toàn thật.”** Hash chứng minh tính nhất quán bytes sau acquisition, không chứng minh nguồn không bị sửa trước đó.
-3. **“SIEM có mọi chứng cứ.”** Có thể thiếu RAM, process, file, network hoặc log bị drop trước ingestion.
-4. **“Luôn phải lấy RAM trước containment.”** Cần cân bằng với thiệt hại đang tiếp diễn, safety và quyền quyết định.
-5. **“Cloud snapshot chứa toàn bộ trạng thái.”** RAM, ephemeral state, multi-volume consistency và các dịch vụ ngoài snapshot có thể thiếu.
-6. **“Thời gian export bằng thời gian tấn công.”** Phải phân biệt event, ingest, collection và analysis time.
-7. **“Không thấy log chứng minh không có hành vi.”** Có thể nguồn bị tắt, hết retention, parser lỗi hoặc không bao phủ toàn hệ thống.
-8. **“Có thể sửa bản raw để che PII rồi gọi là original.”** Redaction cần tạo bản dẫn xuất và giữ provenance phù hợp.
-9. **“Tất cả nhân viên bảo mật nên được đọc mọi evidence.”** Quyền rộng có thể làm rò rỉ secret và giảm độ tin cậy của custody.
-10. **“Đã recovery thì xóa chứng cứ ngay.”** Retention/hold và hậu kiểm có thể còn hiệu lực.
-11. **“Cloud provider lưu mọi audit mãi mãi.”** Retention, khu vực, quyền export và cấu hình audit khác nhau theo dịch vụ.
-12. **“GetObject và egress flow chứng minh toàn bộ dữ liệu bị lấy cắp.”** Cần nối chính xác actor, response, lượng bytes, object, destination và nguồn xác nhận.
+1. **"Copying a log file is enough."** Source, scope, timing, completeness, and custody may still be wrong.
+2. **"Matching hash means logs are 100% genuine."** Hashes prove byte consistency post-acquisition, not that sources were unaltered beforehand.
+3. **"SIEM holds all evidence."** RAM, processes, files, network, or pre-ingestion dropped logs may be missing.
+4. **"Always capture RAM before containment."** Must balance against ongoing damage, safety, and decision authority.
+5. **"Cloud snapshots hold complete state."** RAM, ephemeral state, multi-volume consistency, and external services may be missing.
+6. **"Export time equals attack time."** Separate event, ingest, collection, and analysis times.
+7. **"No logs seen proves no action occurred."** Sources may be disabled, expired, parser-broken, or lacking full coverage.
+8. **"You can edit raw files to mask PII and still call them original."** Redaction requires derived copies preserving proper provenance.
+9. **"All security staff should read all evidence."** Broad access risks leaking secrets and weakens custody trust.
+10. **"Once recovered, delete evidence right away."** Retention/holds and post-incident reviews may still apply.
+11. **"Cloud providers retain all audits forever."** Retention, regions, export rights, and audit settings vary by service.
+12. **"GetObject and egress flows prove full data theft."** Must accurately link actor, responses, byte counts, objects, destinations, and corroborating sources.
 
-## 13. Checklist triển khai Evidence preservation
+## 13. Evidence Preservation Implementation Checklist
 
-- [ ] Incident ID, câu hỏi điều tra, scope, thời gian và thẩm quyền thu thập được xác định.
-- [ ] Nguồn chứng cứ được lập danh mục kèm retention, owner, mức nhạy cảm và phương pháp thu.
-- [ ] Tính biến động và rủi ro containment đã được đánh giá; các quyết định có audit.
-- [ ] Acquisition có evidence ID, thời điểm UTC, danh tính, tool/version, command/API, kết quả và lỗi.
-- [ ] Lưu acquisition copy và làm việc trên bản dẫn xuất có provenance.
-- [ ] Có kiểm tra kích thước, record count, time range, pagination và completeness.
-- [ ] Artifact được hash; hash manifest được bảo vệ và kiểm tra sau chuyển giao/restore.
-- [ ] Chain of custody liên tục cho các lần chuyển giao/xử lý cần ghi nhận.
-- [ ] Kho evidence có RBAC, mã hóa, audit, retention và phương án khôi phục.
-- [ ] Timestamp gốc, timezone, clock skew, ingestion lag và giới hạn tương quan được giữ.
-- [ ] Có playbook phù hợp cho endpoint, cloud, Kubernetes, network, SaaS và ứng dụng.
-- [ ] Secrets và dữ liệu riêng tư được bảo vệ; reporting dùng dữ liệu tối thiểu cần thiết.
-- [ ] Kết luận phân biệt sự kiện quan sát, suy luận, giả thuyết và khoảng trống.
-- [ ] Findings có owner, hạn khắc phục và cơ chế xác minh lại.
-- [ ] Retention/hold, release và xóa hợp lệ có phê duyệt và audit.
-- [ ] Quy trình được diễn tập và có kết quả PASS/FAIL/INCONCLUSIVE kiểm chứng được.
+- [ ] Incident ID, investigative questions, scope, timeframe, and collection authority defined.
+- [ ] Evidence sources cataloged with retention, owners, sensitivity levels, and collection methods.
+- [ ] Volatility and containment risks assessed; decisions audited.
+- [ ] Acquisitions record evidence IDs, UTC times, identities, tools/versions, commands/APIs, outcomes, and errors.
+- [ ] Acquired copies preserved; analysis runs on provenance-linked derived copies.
+- [ ] Sizes, record counts, time ranges, pagination, and completeness verified.
+- [ ] Artifacts hashed; hash manifests protected and re-verified post-transfer/restore.
+- [ ] Continuous chain of custody maintained for required handoffs/handling.
+- [ ] Evidence vault enforces RBAC, encryption, auditing, retention, and recovery plans.
+- [ ] Original timestamps, timezones, clock skew, ingestion lag, and correlation limits preserved.
+- [ ] Playbooks suited to endpoints, cloud, Kubernetes, network, SaaS, and applications exist.
+- [ ] Secrets and personal data protected; reporting uses minimal necessary data.
+- [ ] Conclusions separate observed events, inferences, hypotheses, and gaps.
+- [ ] Findings have owners, remediation deadlines, and re-verification mechanisms.
+- [ ] Retention/holds, releases, and lawful deletions carry approvals and audits.
+- [ ] Procedures rehearsed with verifiable PASS/FAIL/INCONCLUSIVE results.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Tại sao SHA-256 đúng chưa đủ chứng minh file log xuất phát từ một nguồn đáng tin và đầy đủ?
-2. Một VM nghi bị xâm nhập đang truyền dữ liệu ra ngoài. Khi nào cần containment trước khi thu RAM, và cần ghi gì trong decision record?
-3. Nếu một pod cũ đã bị xóa, desired-state Deployment YAML có đủ để chứng minh quyền thực tế của container đó không? Cần nguồn bổ sung nào?
-4. Vì sao cần giữ event_time, ingested_at và collected_at riêng biệt?
-5. Nếu cloud audit export báo lỗi pagination nhưng những file đã tải đều có hash đúng, kết quả completeness cần đánh giá thế nào?
-6. Khi analyst tạo normalized CSV từ raw JSONL, hồ sơ provenance và custody cần bổ sung những thông tin gì?
-7. Những nguồn bổ sung nào giúp phân biệt một yêu cầu đọc object với dữ liệu chắc chắn đã truyền ra ngoài?
-8. Làm sao thử khả năng khôi phục và kiểm tra tính toàn vẹn của một cloud snapshot đã lưu?
-9. Vì sao immutable storage không giải quyết được việc thu sai nguồn hoặc bỏ sót log?
-10. Hãy thiết kế một bài diễn tập bảo toàn log SaaS có thời hạn retention ngắn, với tiêu chí PASS và bằng chứng cần giữ.
+1. Why is a valid SHA-256 insufficient to prove a log file came from a trusted, complete source?
+2. A suspected compromised VM is exfiltrating data externally. When should containment precede RAM capture, and what must go into the decision record?
+3. If an old pod was deleted, is the desired-state Deployment YAML enough to prove that container's actual privileges? What additional sources are needed?
+4. Why must `event_time`, `ingested_at`, and `collected_at` be kept separate?
+5. If a cloud audit export reports a pagination error yet downloaded files have valid hashes, how should completeness be rated?
+6. When an analyst builds a normalized CSV from raw JSONL, what details must be added to provenance and custody records?
+7. What additional sources help distinguish an object read request from confirmed external data transmission?
+8. How do you test recoverability and verify integrity of a stored cloud snapshot?
+9. Why does immutable storage not solve collecting from the wrong source or missing logs?
+10. Design a preservation drill for SaaS logs with short retention windows, including PASS criteria and evidence to retain.
 
-**Điểm cốt lõi:** Evidence preservation bảo vệ khả năng hiểu đúng và kiểm chứng một sự cố sau khi các hệ thống, phiên truy cập và dữ liệu volatile đã thay đổi. Chất lượng chứng cứ phụ thuộc vào **nguồn, phạm vi, thời điểm, phương pháp thu thập, integrity, custody, quyền truy cập và những giới hạn được ghi rõ**. Trong security assurance, các năng lực này phải được chuẩn bị, diễn tập và kiểm tra thường xuyên để kết luận điều tra và khắc phục dựa trên bằng chứng đáng tin.
+**Core takeaway:** Evidence preservation protects the ability to accurately understand and verify an incident after systems, sessions, and volatile data have changed. Evidence quality depends on **source, scope, timing, collection method, integrity, custody, access controls, and explicitly recorded limitations**. In security assurance, these capabilities must be prepared, drilled, and tested regularly so investigative and remediation conclusions rest on trustworthy evidence.

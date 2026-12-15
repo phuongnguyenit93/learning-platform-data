@@ -1,269 +1,269 @@
-# KMS dependency: thiết kế PAM sẵn sàng cao khi phụ thuộc dịch vụ quản lý khóa
+# KMS Dependency: Designing High-Availability PAM When Depending on a Key Management Service
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một hệ thống Privileged Access Management (PAM) có thể có nhiều vault node, nhiều session broker và cơ sở dữ liệu sao chép, nhưng vẫn không cấp được credential nếu mọi node cùng cần giải mã bằng một dịch vụ quản lý khóa đang gián đoạn. Đếm số máy chủ PAM không đủ để kết luận hệ thống đã có high availability (HA).
+A Privileged Access Management (PAM) system may have multiple vault nodes, multiple session brokers, and a replicated database, yet still fail to issue credentials if every node needs to decrypt using a key management service experiencing an outage. Counting PAM servers is not enough to conclude the system achieves high availability (HA).
 
-Bài học này phân tích **KMS dependency**: sự phụ thuộc của PAM vào Key Management Service (KMS) trong các thao tác bảo vệ dữ liệu và vận hành quyền đặc biệt. Trọng tâm là nhận diện đường phụ thuộc, xác định hành vi khi lỗi và thiết kế phục hồi mà vẫn giữ được ranh giới bảo mật.
+This lesson analyzes **KMS dependency**: PAM's reliance on a Key Management Service (KMS) during data protection and privileged access operations. The focus is identifying dependency paths, defining failure behavior, and designing recovery while preserving security boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chỉ ra thao tác PAM nào cần gọi KMS ngay và thao tác nào có thể tiếp tục với trạng thái hợp lệ đã có.
-- Phân biệt HA của vault với HA của khóa, quyền sử dụng khóa và các dịch vụ hỗ trợ KMS.
-- Đặt timeout, retry, circuit breaker và giới hạn cache theo từng thao tác.
-- Thiết kế failover, rotation và backup có kiểm chứng khả năng giải mã.
-- Xây dựng diễn tập mất KMS, mất quyền, mất vùng và phục hồi khóa.
+- Identify which PAM operations must call KMS immediately and which can continue with existing valid state.
+- Distinguish vault HA from key HA, key-usage permissions, and services supporting KMS.
+- Set per-operation timeouts, retries, circuit breakers, and cache bounds.
+- Design failover, rotation, and backups with verified decryption capability.
+- Build drills for KMS outage, permission loss, region loss, and key recovery.
 
-Các tên khóa, số liệu và sơ đồ trong bài là ví dụ thiết kế giả định, không phải mặc định của một sản phẩm. KMS ở đây có thể là dịch vụ managed hoặc nền tảng do tổ chức vận hành; tính năng sao chép khóa, chuyển vùng và quản lý phiên bản phải được xác minh trên triển khai thực tế.
+Key names, figures, and diagrams in this lesson are hypothetical design examples, not defaults of any single product. KMS here may be a managed service or an organization-operated platform; key replication, cross-region transfer, and version management features must be verified on the actual deployment.
 
-## 2. Hiểu đúng vai trò của KMS trong PAM
+## 2. Understanding the Role of KMS in PAM Correctly
 
-### 2.1. KMS, HSM và vault không phải cùng một thành phần
+### 2.1. KMS, HSM, and Vault Are Not the Same Component
 
-**Vault** quản lý secret, credential, policy và quy trình cấp quyền. **KMS** cung cấp giao diện quản lý và sử dụng khóa mật mã, chẳng hạn mã hóa, giải mã, bọc khóa hoặc mở khóa đã bọc. **Hardware Security Module (HSM)** là thành phần bảo vệ và thực hiện các thao tác mật mã trong một ranh giới phần cứng; một KMS có thể sử dụng HSM ở bên dưới.
+**Vault** manages secrets, credentials, policies, and authorization workflows. **KMS** provides interfaces to manage and use cryptographic keys, such as encrypting, decrypting, wrapping keys, or unwrapping wrapped keys. A **Hardware Security Module (HSM)** is a component protecting and executing cryptographic operations inside a hardware boundary; a KMS may use an HSM underneath.
 
-Ba khái niệm này mô tả các trách nhiệm khác nhau. Có HSM không tự giải quyết lỗi DNS, sai quyền truy cập KMS hay cạn quota API. Có KMS nhiều vùng cũng không tự bảo đảm rằng vault đã sao chép dữ liệu, workload có danh tính hợp lệ ở vùng dự phòng hoặc ứng dụng chọn đúng khóa.
+These three concepts describe distinct responsibilities. Having an HSM does not automatically solve DNS outages, wrong KMS access permissions, or API quota exhaustion. Having a multi-region KMS also does not guarantee the vault replicated data, workloads hold valid identities in the standby region, or the application selects the right key.
 
-Tùy kiến trúc, PAM có thể dùng KMS để:
+Depending on architecture, PAM may use KMS to:
 
-| Chức năng | Cách phụ thuộc có thể gặp | Hậu quả khi không thực hiện được |
+| Function | Common Dependency Pattern | Consequence When Unavailable |
 |---|---|---|
-| Khởi động hoặc mở trạng thái khóa của vault | Mở khóa gốc hoặc khóa trung gian | Node mới không đạt trạng thái phục vụ |
-| Đọc credential mã hóa | Mở DEK hoặc giải mã trực tiếp | Không cung cấp được credential mới |
-| Ghi secret hoặc kết quả rotation | Tạo, bọc hoặc sử dụng khóa | Không lưu được bản credential mới một cách an toàn |
-| Ghi bản ghi phiên, backup | Bọc khóa mã hóa cho đối tượng mới | Không hoàn thành được dữ liệu bảo vệ theo policy |
-| Ký dữ liệu hay bằng chứng | Gọi thao tác ký bằng khóa được quản lý | Không phát hành được đối tượng cần chữ ký |
-| Quản lý vòng đời khóa | Tạo phiên bản, đổi quyền, vô hiệu hóa | Ảnh hưởng hoạt động quản trị và phục hồi |
+| Startup or vault key unsealing | Unwrap root or intermediate key | New nodes fail to reach serving state |
+| Reading encrypted credentials | Unwrap DEK or decrypt directly | Cannot issue new credentials |
+| Writing secrets or rotation results | Generate, wrap, or use keys | Cannot securely persist new credential version |
+| Writing session recordings, backups | Wrap encryption keys for new objects | Cannot complete policy-mandated protected data |
+| Signing data or evidence | Call sign operation using managed key | Cannot issue objects requiring signatures |
+| Key lifecycle management | Create versions, change permissions, disable | Impacts administrative and recovery operations |
 
-Không phải sản phẩm PAM nào cũng dùng KMS cho tất cả các mục trên. Bản đồ phụ thuộc phải xuất phát từ luồng xử lý thực tế và được kiểm chứng bằng thử nghiệm, không dựa vào tên thành phần.
+Not every PAM product uses KMS for all items above. The dependency map must come from actual processing flows and be verified via testing, not assumed from component names.
 
-### 2.2. Envelope encryption và điểm KMS nằm trên đường xử lý
+### 2.2. Envelope Encryption and Where KMS Sits on the Critical Path
 
-Trong một thiết kế envelope encryption điển hình:
+In a typical envelope encryption design:
 
-1. Một Data Encryption Key (DEK) mã hóa dữ liệu secret.
-2. Một Key Encryption Key (KEK) do KMS quản lý bọc DEK.
-3. Vault lưu ciphertext, DEK đã bọc và metadata cần thiết.
-4. Khi đọc, một thành phần được cấp quyền gọi KMS để mở DEK.
-5. Thành phần đó dùng DEK để giải mã dữ liệu trong bộ nhớ theo phạm vi đã cho phép.
+1. A Data Encryption Key (DEK) encrypts the secret data.
+2. A Key Encryption Key (KEK) managed by KMS wraps the DEK.
+3. The vault stores ciphertext, the wrapped DEK, and necessary metadata.
+4. On read, an authorized component calls KMS to unwrap the DEK.
+5. That component uses the DEK to decrypt data in memory within the permitted scope.
 
 ~~~mermaid
 flowchart LR
-    U["Yêu cầu đọc credential"] --> P["PAM kiểm tra quyền và phê duyệt"]
-    P --> V["Đọc ciphertext và DEK đã bọc"]
-    V --> K["KMS: mở DEK"]
-    K --> M["DEK trong bộ nhớ được bảo vệ"]
-    M --> D["Giải mã credential"]
-    D --> B["Broker sử dụng credential cho phiên được phép"]
+    U["Credential read request"] --> P["PAM checks permissions and approval"]
+    P --> V["Read ciphertext and wrapped DEK"]
+    V --> K["KMS: unwrap DEK"]
+    K --> M["DEK in protected memory"]
+    M --> D["Decrypt credential"]
+    D --> B["Broker uses credential for authorized session"]
 ~~~
 
-KMS không nhất thiết nhận toàn bộ dữ liệu credential. Tuy nhiên, thao tác mở DEK có thể nằm trên đường xử lý bắt buộc của việc đọc dữ liệu.
+KMS does not necessarily receive the full credential payload. However, unwrapping the DEK may lie on the mandatory critical path of reading data.
 
-Một node PAM đã mở khóa không đồng nghĩa mọi secret đều có thể đọc khi KMS mất. Node có thể chỉ giữ một khóa trung gian, có thể cần KMS cho mỗi đối tượng hoặc có thể đã hết thời gian lưu DEK. Cần trả lời bằng dữ liệu quan sát: **thao tác nào gọi KMS, với tần suất nào, dùng loại khóa nào và còn tiếp tục được bao lâu khi mất kết nối?**
+An already-unsealed PAM node does not mean every secret remains readable if KMS is lost. The node might hold only an intermediate key, might require KMS per object, or might reach DEK cache expiration. Answer with observed data: **which operations call KMS, at what frequency, using which key type, and for how long can they continue upon disconnection?**
 
-## 3. Vẽ đầy đủ đồ thị phụ thuộc
+## 3. Mapping the Full Dependency Graph
 
-### 3.1. Phụ thuộc trực tiếp và phụ thuộc hỗ trợ
+### 3.1. Direct and Supporting Dependencies
 
-Đường gọi KMS thường cần nhiều điều kiện cùng đúng:
+A KMS call path usually requires multiple conditions to hold simultaneously:
 
 ~~~mermaid
 flowchart TD
-    P["PAM workload"] --> I["Danh tính và token hợp lệ"]
-    P --> D["DNS và định tuyến"]
-    P --> T["TLS, CA và thời gian hệ thống"]
-    P --> N["Đường mạng, proxy hoặc endpoint riêng"]
-    P --> E["Endpoint KMS"]
-    I --> A["Quyền sử dụng đúng khóa"]
+    P["PAM workload"] --> I["Valid identity and token"]
+    P --> D["DNS and routing"]
+    P --> T["TLS, CA, and system time"]
+    P --> N["Network path, proxy, or private endpoint"]
+    P --> E["KMS endpoint"]
+    I --> A["Permission to use the right key"]
     N --> E
-    E --> Q["Quota và năng lực xử lý"]
-    E --> K["Khóa, phiên bản và backend mật mã sẵn sàng"]
+    E --> Q["Quota and throughput capacity"]
+    E --> K["Key, version, and crypto backend ready"]
 ~~~
 
-Đây là đồ thị trách nhiệm, không phải khẳng định mọi sản phẩm có đúng các thành phần như nhau. Ví dụ, một triển khai dùng token ngắn hạn sẽ phụ thuộc vào khả năng cấp mới token; triển khai khác dùng chứng chỉ client sẽ có thêm vòng đời chứng chỉ tương ứng.
+This is a responsibility graph, not an assertion that every product has identical pieces. For instance, a deployment using short-lived tokens depends on token re-issuance capability; another using client certificates adds certificate lifecycle dependencies.
 
-Những lỗi dễ bị bỏ sót gồm:
+Easily missed failures include:
 
-- Token hiện tại còn dùng được, nhưng dịch vụ cấp token hỏng khiến node thất bại sau lần gia hạn tiếp theo.
-- KMS hoạt động bình thường, nhưng private endpoint hoặc tuyến mạng của vùng PAM bị lỗi.
-- Node mới không có trust store, quyền hoặc cấu hình khóa giống node đang chạy.
-- Tất cả node dùng chung một proxy, DNS resolver hoặc tài khoản dịch vụ bị vô hiệu hóa.
-- Key policy thay đổi, trong khi health check vẫn chỉ kiểm tra cổng TCP.
-- KMS còn hoạt động nhưng quota bị dùng hết bởi rotation, backup hoặc quá trình phục hồi.
-- Bản sao ciphertext đã đến vùng dự phòng nhưng khóa hoặc điều kiện truy cập khóa chưa có ở đó.
+- Current token still works, yet the token issuer is broken, causing nodes to fail at next renewal.
+- KMS itself is healthy, yet the PAM region's private endpoint or route failed.
+- A new node lacks the same trust store, permissions, or key config as running nodes.
+- All nodes share one proxy, DNS resolver, or disabled service account.
+- Key policy changes while health checks still probe only TCP ports.
+- KMS remains healthy, yet quota is exhausted by rotations, backups, or recovery bursts.
+- Ciphertext replicas reached the standby region, yet keys or key access conditions do not exist there.
 
-### 3.2. Tránh vòng phụ thuộc khi khởi động
+### 3.2. Avoiding Circular Dependencies at Startup
 
-Một vòng phụ thuộc nguy hiểm là:
+A dangerous circular dependency is:
 
 ~~~text
-PAM cần KMS để mở khóa vault
-KMS client cần credential đang được lưu trong vault đó
+PAM needs KMS to unseal/open the vault
+The KMS client needs a credential stored inside that same vault
 ~~~
 
-Khi cả hai cùng khởi động lại, không thành phần nào lấy được đầu vào cần thiết. Quy trình bootstrap phải có gốc tin cậy độc lập, được quản lý rõ ràng.
+When both restart together, neither component can obtain the input it needs. Bootstrap procedures must have an explicit, independently managed root of trust.
 
-Một lựa chọn có thể là workload identity do hạ tầng cung cấp, với quyền tối thiểu để sử dụng đúng khóa cần cho bootstrap. Một lựa chọn khác là cơ chế phục hồi được thiết kế và kiểm soát riêng. Không nên giải quyết vòng phụ thuộc bằng cách đặt credential quản trị KMS dài hạn vào file cấu hình không được bảo vệ.
+One option may be infrastructure-provided workload identity with least privilege to use only the key needed for bootstrap. Another option is a separately designed and controlled recovery mechanism. Do not resolve circular dependencies by placing long-lived KMS admin credentials in unprotected configuration files.
 
-Tài liệu bootstrap cần chỉ ra ai cấp danh tính, ai phê duyệt quyền, dữ liệu nào được dùng trước khi vault mở và bằng cách nào thu hồi đường truy cập đó. Tài khoản phục hồi cũng cần tránh phụ thuộc vào chính PAM đang mất khả năng phục vụ.
+Bootstrap documentation must identify who issues the identity, who approves privileges, which data is used before the vault opens, and how that access path is revoked. Recovery accounts must also avoid depending on the very PAM system currently out of service.
 
-## 4. Đặt mục tiêu sẵn sàng theo thao tác, không theo nhãn hệ thống
+## 4. Setting Availability Targets by Operation, Not by System Label
 
-### 4.1. Thời gian đáp ứng và ngân sách phụ thuộc
+### 4.1. Response Time and Dependency Budgets
 
-Với một thao tác đọc secret cần KMS, có thể ước lượng ngân sách độ trễ:
+For a secret read operation needing KMS, latency budget can be estimated as:
 
 ~~~text
-T_yêu_cầu =
-    T_xác_thực_và_policy
-  + T_đọc_vault
+T_request =
+    T_auth_and_policy
+  + T_vault_read
   + T_KMS
-  + T_xử_lý_và_trả_kết_quả
+  + T_processing_and_response
 ~~~
 
-Nếu thời hạn toàn yêu cầu là 2 giây, không thể cho mỗi lần gọi KMS timeout 2 giây rồi retry ba lần. Timeout, thời gian chờ kết nối, backoff và số lần thử đều phải nằm trong thời hạn còn lại của yêu cầu.
+If the total request deadline is 2 seconds, each KMS call cannot have a 2-second timeout with three retries. Timeouts, connection waits, backoff, and retry counts must all fit inside the remaining request budget.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative Budget |
 |---|---:|
-| Xác thực, policy và phê duyệt đã có | 250 ms |
-| Đọc dữ liệu vault | 150 ms |
-| Tổng thời gian cho KMS, gồm cả retry nếu có | 900 ms |
-| Giải mã, kiểm tra và trả kết quả | 200 ms |
-| Dự phòng cho dao động và hàng đợi | 500 ms |
-| Tổng | 2.000 ms |
+| Authentication, policy, and existing approval | 250 ms |
+| Vault data read | 150 ms |
+| Total time for KMS, including retries if any | 900 ms |
+| Decryption, validation, and response | 200 ms |
+| Buffer for jitter and queuing | 500 ms |
+| Total | 2,000 ms |
 
-Đây là phân bổ thiết kế cần đo lại bằng tải thực tế. Độ trễ p95 hoặc p99 của từng thành phần không cộng cơ học thành p95 hay p99 của toàn hệ thống; tương quan lỗi và hàng đợi có thể làm phần đuôi xấu hơn đáng kể.
+This is a design allocation requiring re-measurement under real load. Component p95 or p99 latencies do not add mechanically into system-wide p95 or p99; correlated failures and queuing can worsen the tail significantly.
 
-### 4.2. SLO phải thể hiện đúng khả năng phục vụ
+### 4.2. SLOs Must Reflect Actual Serving Capability
 
-Tách riêng ít nhất các luồng:
+Separate at least these flows:
 
-- Cấp credential mới cho một yêu cầu đã được phê duyệt.
-- Tạo phiên đặc quyền mới.
-- Duy trì và kiểm soát phiên đang hoạt động.
-- Rotation credential và lưu kết quả.
-- Khởi động hoặc thay thế node PAM.
-- Khôi phục vault từ backup.
+- Issuing new credentials for an approved request.
+- Creating a new privileged session.
+- Maintaining and controlling active sessions.
+- Rotating credentials and saving results.
+- Starting or replacing a PAM node.
+- Restoring the vault from backup.
 
-Một phiên SSH đang chạy có thể chưa cần KMS trong một khoảng thời gian, trong khi node vault mới không thể mở khóa. Báo cáo “PAM vẫn hoạt động” chỉ từ việc phiên cũ chưa rớt sẽ che khuất việc không thể cấp phiên mới hoặc thay thế node lỗi.
+A running SSH session might not need KMS for some time, while a new vault node cannot unseal. Reporting "PAM is still up" solely because old sessions have not dropped masks the inability to grant new sessions or replace failed nodes.
 
-Cũng không được tính mọi yêu cầu bị từ chối là thành công bảo mật rồi loại khỏi SLO. Một yêu cầu hợp lệ bị từ chối do dependency hỏng là lỗi khả dụng của luồng tương ứng; yêu cầu thật sự không được phép là kết quả policy bình thường. Cách phân loại phải được định nghĩa trước.
+Also do not count every rejected request as a security success and exclude it from SLOs. A valid request denied because a dependency failed is an availability failure of that flow; a genuinely unauthorized request is a normal policy outcome. Classification rules must be defined beforehand.
 
-### 4.3. RTO và RPO phải bao gồm khả năng giải mã
+### 4.3. RTO and RPO Must Include Decryption Capability
 
-RTO của PAM không chỉ là thời gian dựng lại cơ sở dữ liệu. Nó còn gồm thời gian có lại đường mạng KMS, danh tính, quyền dùng khóa và khả năng mở dữ liệu cần thiết.
+PAM RTO is not merely the time to rebuild a database. It also includes restoring KMS network paths, identities, key-usage permissions, and the ability to unwrap required data.
 
-RPO dữ liệu bằng không không bảo đảm phục hồi thành công nếu khóa tương ứng đã mất hoặc bị hủy. Với dữ liệu đã bọc khóa, điều kiện phục hồi tối thiểu là:
+Zero data RPO does not guarantee successful recovery if the corresponding key was lost or destroyed. For key-wrapped data, minimum recovery conditions are:
 
 ~~~text
-Có ciphertext đúng phiên bản
-AND có DEK đã bọc cùng metadata tương ứng
-AND còn khóa/phiên bản có thể mở DEK đó
-AND có quyền và đường truy cập thực hiện thao tác
+Correct version of ciphertext exists
+AND corresponding wrapped DEK and metadata exist
+AND key/version able to unwrap that DEK remains available
+AND permissions and access path exist to execute the operation
 ~~~
 
-Cơ chế sao lưu khóa phụ thuộc loại KMS/HSM và chính sách triển khai. Một số khóa không thể xuất ra ngoài. Khi đó phải thiết kế theo cơ chế khôi phục hoặc sao chép được hỗ trợ, không giả định sẽ luôn tạo được một bản sao khóa thủ công.
+Key backup mechanisms depend on KMS/HSM type and deployment policy. Some keys cannot be exported. In those cases, design around supported recovery or replication mechanisms rather than assuming a manual key copy can always be made.
 
-## 5. Phân loại sự cố trước khi quyết định retry hoặc failover
+## 5. Classifying Incidents Before Deciding to Retry or Fail Over
 
-Một chuỗi lỗi “decrypt failed” có thể xuất phát từ nhiều nguyên nhân với cách xử lý khác nhau.
+A "decrypt failed" error string can stem from multiple causes with different handling.
 
-| Nhóm lỗi | Ví dụ | Xử lý ưu tiên |
+| Error Class | Examples | Priority Handling |
 |---|---|---|
-| Mạng hoặc dịch vụ tạm thời | Mất kết nối, timeout, dịch vụ quá tải | Retry có giới hạn; kiểm tra sức khỏe đường gọi |
-| Hạn mức | Throttling, vượt quota | Giảm tải, backoff, ưu tiên luồng quan trọng |
-| Danh tính | Token hết hạn, không cấp mới được token | Kiểm tra luồng danh tính; tránh lặp vô hạn |
-| Phân quyền | Workload không còn quyền trên khóa | Xác minh thay đổi policy; không tự tăng quyền |
-| Trạng thái khóa | Khóa bị vô hiệu hóa hoặc đang trong quy trình hủy | Chặn thao tác liên quan; chuyển đúng người có thẩm quyền |
-| Sai dữ liệu hoặc ngữ cảnh | Nhầm khóa, thiếu context, ciphertext bị hỏng | Kiểm tra tính toàn vẹn và mapping; không đổi khóa ngẫu nhiên |
-| Cấu hình | Sai endpoint, vùng, trust store | Sửa theo cấu hình đã xác minh |
-| Lỗi ứng dụng | Dùng sai phiên bản hoặc bỏ mất metadata | Xử lý tính nhất quán; tránh retry gây thêm tải |
+| Transient network or service | Connection drop, timeout, overloaded service | Bounded retry; inspect call-path health |
+| Quota | Throttling, quota exceeded | Shed load, backoff, prioritize critical flows |
+| Identity | Token expired, unable to mint new token | Check identity flow; avoid infinite loops |
+| Authorization | Workload no longer has permission on key | Verify policy changes; do not auto-escalate privileges |
+| Key state | Key disabled or scheduled for deletion | Block affected operations; escalate to authorized owners |
+| Data or context mismatch | Wrong key, missing context, corrupted ciphertext | Check integrity and mapping; do not switch keys randomly |
+| Configuration | Wrong endpoint, region, trust store | Fix per verified configuration |
+| Application bug | Wrong version used or metadata dropped | Fix consistency; avoid load-amplifying retries |
 
-**Timeout không chứng minh thao tác chưa được thực hiện.** Với thao tác quản trị có thay đổi trạng thái, hệ thống phải có cách truy vấn lại hoặc đối chiếu trước khi gửi lại. Với thao tác đọc/giải mã, retry vẫn phải tuân thủ thời hạn và không tạo thêm bản ghi nhạy cảm.
+**A timeout does not prove an operation did not execute.** For state-mutating administrative operations, the system must query or reconcile before resending. For read/decrypt operations, retries must still obey deadlines and avoid emitting additional sensitive records.
 
-Thất bại do quyền hoặc khóa vô hiệu hóa không nên tự động kích hoạt chuyển sang một credential KMS mạnh hơn. Điều đó có thể làm mất tác dụng của một hành động thu hồi hợp lệ.
+Failures caused by revoked permissions or disabled keys must not automatically trigger fallback to a stronger KMS credential. Doing so could defeat an intentional revocation.
 
-## 6. Xác định hành vi khi KMS không dùng được
+## 6. Defining Behavior When KMS Is Unavailable
 
-### 6.1. Fail-closed không đồng nghĩa mọi luồng cùng dừng tức thì
+### 6.1. Fail-Closed Does Not Mean Everything Halts Instantly
 
-Fail-closed nghĩa là không cho phép một thao tác vượt qua kiểm soát bắt buộc chỉ vì thành phần phụ thuộc đang lỗi. Nó không tự quyết định rằng tất cả phiên đang chạy phải bị ngắt trong cùng một thời điểm.
+Fail-closed means not allowing an operation to bypass mandatory controls simply because a dependency failed. It does not automatically dictate that all running sessions must sever at the exact same moment.
 
-Cần định nghĩa riêng từng trường hợp:
+Define each case separately:
 
-| Thao tác | Có thể tiếp tục khi nào? | Khi không đủ điều kiện |
+| Operation | When Can It Continue? | When Conditions Are Unmet |
 |---|---|---|
-| Đọc credential mới | Có khóa trong cache hợp lệ, policy cho phép và mọi điều kiện cấp quyền còn hiệu lực | Từ chối hoặc trả lỗi tạm thời có kiểm soát |
-| Cấp phiên mới | Đủ xác thực, phê duyệt, credential và yêu cầu giám sát theo policy | Không tạo phiên thiếu kiểm soát bắt buộc |
-| Phiên đang chạy | Còn thời hạn và còn các kiểm soát mà phiên đó bắt buộc duy trì | Chuyển trạng thái, hạn chế hoặc chấm dứt theo policy |
-| Ghi dữ liệu mã hóa mới | Có cơ chế mã hóa và lưu bền vững hợp lệ | Không ghi plaintext thay thế |
-| Rotation | Có thể hoàn tất và lưu credential mới một cách an toàn | Hoãn trước điểm thay đổi hoặc xử lý trạng thái chưa xác định |
-| Khởi động node | Bootstrap và điều kiện mở khóa đều hợp lệ | Giữ node ngoài nhóm nhận yêu cầu |
+| Read new credential | Valid cached key exists, policy permits, all grant conditions remain active | Deny or return controlled transient error |
+| Grant new session | Auth, approval, credential, and monitoring requirements met per policy | Do not create session lacking mandatory controls |
+| Running session | Within lifetime and still meeting mandatory controls for that session | Transition state, restrict, or terminate per policy |
+| Write new encrypted data | Valid encryption and durable storage mechanism available | Do not write plaintext instead |
+| Rotation | Can complete and safely persist new credential | Defer before mutation point or handle uncertain state |
+| Node startup | Bootstrap and unseal conditions are valid | Keep node out of request-serving pool |
 
-Một cache DEK hợp lệ chỉ giải quyết nhu cầu mật mã tương ứng. Nó không thay thế xác thực, JIT/JEA, phê duyệt, thời hạn phiên hay kiểm tra tài khoản bị thu hồi.
+A valid DEK cache satisfies only the cryptographic need. It does not replace authentication, JIT/JEA, approvals, session deadlines, or account revocation checks.
 
-### 6.2. Trạng thái đã giải mã không tự bị thu hồi bởi KMS
+### 6.2. Decrypted State Is Not Automatically Revoked by KMS
 
-Vô hiệu hóa một khóa KMS có thể ngăn các lần sử dụng khóa tiếp theo tại KMS. Nó không tự xóa DEK đang nằm trong RAM, credential đã được cấp hay phiên đã đăng nhập vào hệ đích.
+Disabling a KMS key can prevent subsequent key uses at KMS. It does not automatically wipe DEKs sitting in RAM, already-issued credentials, or sessions already logged into target systems.
 
-Vì vậy, khi sự cố có yếu tố xâm nhập hoặc thu hồi quyền khẩn cấp, cần kết hợp:
+Therefore, when an incident involves suspected compromise or emergency revocation, combine:
 
-- Vô hiệu hóa hoặc hạn chế danh tính bị ảnh hưởng.
-- Xóa cache bằng cơ chế ứng dụng hỗ trợ và kiểm soát node liên quan.
-- Thu hồi lease, token hoặc credential theo khả năng của hệ đích.
-- Chấm dứt phiên đặc quyền theo policy.
-- Rotation và kiểm tra các đường truy cập khác.
+- Disabling or restricting affected identities.
+- Flushing caches via application-supported mechanisms and controlling affected nodes.
+- Revoking leases, tokens, or credentials per target system capabilities.
+- Terminating privileged sessions per policy.
+- Rotating credentials and checking alternate access paths.
 
-Không được hứa rằng TTL của cache khóa cũng là thời hạn tối đa của mọi quyền đã cấp. Hai thời hạn này có thể khác nhau và cần kiểm soát riêng.
+Never promise that key cache TTL equals the maximum lifetime of all issued privileges. Those two lifetimes may differ and require separate controls.
 
-## 7. Cache khóa: tăng khả dụng nhưng làm thay đổi mô hình rủi ro
+## 7. Key Caching: Increases Availability but Alters the Risk Model
 
-### 7.1. Phân biệt loại dữ liệu được cache
+### 7.1. Distinguishing Cached Data Types
 
-Cache DEK trong bộ nhớ, cache ciphertext, cache credential plaintext và cache kết quả phê duyệt có rủi ro khác nhau. Đánh giá một loại không thể thay thế đánh giá các loại còn lại.
+In-memory DEK caching, ciphertext caching, plaintext credential caching, and approval-decision caching carry different risks. Assessing one type cannot substitute for assessing the others.
 
-Ví dụ, cache ciphertext có thể giảm tải storage nhưng vẫn cần KMS để giải mã. Cache DEK có thể giảm số lần gọi KMS, song tăng thời gian khóa plaintext tồn tại trong tiến trình. Cache credential có thể duy trì khả năng đăng nhập ngay cả sau khi không còn gọi KMS, nhưng mở rộng phạm vi dữ liệu nhạy cảm phải bảo vệ.
+For example, caching ciphertext can reduce storage load while still requiring KMS to decrypt. Caching DEKs can reduce KMS calls, yet extends how long plaintext keys remain in process memory. Caching credentials can preserve login capability even without KMS calls, yet expands the sensitive data surface requiring protection.
 
-Bài học ưu tiên phân tích cache DEK vì nó nằm trực tiếp ở ranh giới KMS. Nếu sản phẩm PAM không hỗ trợ cache an toàn hoặc không cho cấu hình các giới hạn cần thiết, không tự xây cache plaintext để lấp chỗ trống.
+This lesson prioritizes DEK caching because it sits directly on the KMS boundary. If the PAM product does not support secure caching or configurable bounds, do not build an ad-hoc plaintext cache to fill the gap.
 
-### 7.2. Hợp đồng cache cần rõ ràng
+### 7.2. Explicit Cache Contracts
 
-Một cache khóa được thiết kế có chủ đích cần xác định:
+An intentionally designed key cache must specify:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Questions to Answer |
 |---|---|
-| Phạm vi | Khóa được dùng cho tenant, vault, đối tượng hoặc phiên bản nào? |
-| Cache key | Có phân biệt đúng định danh khóa, DEK đã bọc và ngữ cảnh mật mã không? |
-| Thời gian | TTL tối đa, thời điểm bắt đầu và điều kiện hết hạn là gì? |
-| Mức sử dụng | Có giới hạn số lần dùng hoặc lượng dữ liệu nếu thiết kế mật mã yêu cầu không? |
-| Thu hồi | Khi policy hoặc trạng thái khóa thay đổi, cache bị vô hiệu hóa bằng cách nào? |
-| Nơi lưu | Chỉ trong tiến trình hay có bản sao khác? Có nguy cơ vào swap, dump hoặc log không? |
-| Cô lập | Node, tenant và môi trường có dùng chung cache không? |
-| Khi đầy | Loại bỏ mục nào; có tạo đột biến gọi KMS không? |
-| Khi hết hạn | Có từ chối đúng lúc hay tự kéo dài vì KMS đang lỗi? |
-| Khi restart | Cold start cần bao nhiêu lời gọi KMS và có giới hạn tốc độ không? |
+| Scope | Which tenant, vault, object, or version may use the key? |
+| Cache key | Does it distinguish key ID, wrapped DEK, and cryptographic context accurately? |
+| Lifetime | What is the max TTL, start time, and expiration condition? |
+| Usage bounds | Are there operation-count or data-volume limits if cryptography requires? |
+| Invalidation | When policy or key state changes, how is the cache invalidated? |
+| Storage location | Process-only or copied elsewhere? Any risk of swap, dumps, or logs? |
+| Isolation | Do nodes, tenants, and environments share the cache? |
+| Eviction | Which entries are evicted when full; does it trigger a KMS burst? |
+| Expiration | Does it reject on time or auto-extend because KMS is failing? |
+| Restart | How many KMS calls does a cold start need, and is it rate-limited? |
 
-Không nên dùng cache key chỉ gồm alias dễ thay đổi. Cache phải giữ được mối liên hệ với đúng vật liệu khóa/phiên bản và ciphertext hoặc khóa đã bọc tương ứng. Nếu hệ thống sử dụng encryption context hoặc authenticated additional data, việc so khớp phải bảo toàn ngữ cảnh đó và không trộn dữ liệu giữa các phạm vi.
+Do not use cache keys consisting solely of mutable aliases. The cache must retain binding to exact key material/version and the corresponding ciphertext or wrapped key. If the system uses encryption context or additional authenticated data, matching must preserve that context and never mix data across scopes.
 
-Thông tin context thường không nên chứa secret; mức độ hiển thị của nó trong audit hoặc API cần được xác minh theo KMS thực tế.
+Context info should normally not contain secrets; its visibility in audits or APIs must be verified for the specific KMS.
 
-### 7.3. Không kéo dài TTL tùy tiện để “cứu” sự cố
+### 7.3. Do Not Arbitrarily Extend TTL to "Save" an Incident
 
-Giả sử TTL tối đa là 5 phút và một DEK đã ở cache 4 phút 50 giây khi mất KMS. Mục đó chỉ còn tối đa 10 giây theo hợp đồng hiện tại, không tự có thêm 5 phút.
+Suppose max TTL is 5 minutes and a DEK has been cached for 4 minutes 50 seconds when KMS drops. That entry has at most 10 seconds left under the current contract; it does not gain another 5 minutes.
 
-Thời gian tiếp tục phục vụ của toàn hệ thống cũng không bằng TTL tối đa: các mục có tuổi khác nhau, node có cache khác nhau, và yêu cầu có thể nhắm tới đối tượng chưa từng được mở khóa.
+Total system continuation time also does not equal max TTL: entries have varying ages, nodes have different caches, and requests may target objects never previously unwrapped.
 
-Nếu có chế độ degraded được phê duyệt trước, giới hạn của chế độ đó phải rõ và đo được. Không để mã xử lý lỗi tự gia hạn vô hạn, lấy khóa từ node khác không qua kiểm soát hoặc lưu cache ra đĩa để tránh cold start.
+If a pre-approved degraded mode exists, its bounds must be explicit and measurable. Never let error-handling code extend TTLs indefinitely, pull keys from peer nodes unchecked, or persist key caches to disk to avoid cold starts.
 
-Trong các runtime có cơ chế garbage collection, việc xóa tham chiếu không bảo đảm mọi bản sao khóa lập tức biến mất khỏi RAM. Giảm thời gian sống, hạn chế sao chép, quản lý core dump và dùng primitive bảo vệ bộ nhớ phù hợp vẫn là trách nhiệm của triển khai.
+In garbage-collected runtimes, clearing references does not guarantee all copies of a key immediately vanish from RAM. Minimizing lifetime, limiting copies, managing core dumps, and using appropriate memory-protection primitives remain implementation responsibilities.
 
-## 8. Timeout, retry, circuit breaker và hàng đợi
+## 8. Timeouts, Retries, Circuit Breakers, and Queues
 
-### 8.1. Retry theo thời hạn còn lại
+### 8.1. Retrying Within Remaining Time Budget
 
-Một cấu trúc xử lý khái niệm:
+A conceptual handling structure:
 
 ~~~text
 handle(request):
@@ -297,279 +297,279 @@ handle(request):
     return dependency_unavailable
 ~~~
 
-Đây là mã giả về thứ tự quyết định, không phải implementation dùng trực tiếp. Việc hoàn thành yêu cầu vẫn phải kiểm tra các điều kiện có thể hết hiệu lực trong lúc chờ theo policy của hệ thống. Không ghi DEK, credential hoặc toàn bộ phản hồi KMS vào log để chẩn đoán lỗi.
+This is pseudocode illustrating decision order, not a ready-to-use implementation. Completing the request must still check conditions that could expire while waiting per system policy. Never log DEKs, credentials, or full KMS responses for debugging.
 
-Nếu client library đã retry, lớp ứng dụng cần biết tổng số lần thử thực tế. Ba lớp mỗi lớp retry ba lần có thể nhân số lời gọi và kéo dài độ trễ vượt dự kiến.
+If the client library already retries, the application layer must know total actual attempts. Three layers each retrying three times can multiply calls and push latency far beyond expectations.
 
-### 8.2. Circuit breaker phải có phạm vi phù hợp
+### 8.2. Circuit Breakers Must Be Appropriately Scoped
 
-Circuit breaker giúp ngăn một dependency đang lỗi bị gọi liên tục. Tuy nhiên, nếu mọi lỗi của mọi khóa dùng chung một breaker, việc một khóa bị từ chối quyền có thể làm ngừng cả các tenant không liên quan.
+A circuit breaker stops continuously hammering a failing dependency. However, if errors across all keys share one breaker, a permission denial on one key could halt unrelated tenants.
 
-Có thể phân vùng breaker theo endpoint, vùng hoặc lớp thao tác, kết hợp xử lý lỗi theo khóa khi cần. Cách chia phải tránh cả hai cực: phạm vi quá rộng gây ảnh hưởng dây chuyền, hoặc quá nhỏ tạo quá nhiều trạng thái và vẫn làm quá tải dịch vụ.
+Breakers can be partitioned by endpoint, region, or operation class, paired with per-key error handling when needed. Partitioning must avoid both extremes: overly broad scope causing cascading impact, or overly granular scope creating excessive state and still overloading the service.
 
-Các lần thăm dò half-open cần có giới hạn. Khi dependency trở lại, không đồng loạt mở toàn bộ hàng đợi và làm dịch vụ sụp lần nữa.
+Half-open probes must be bounded. When the dependency returns, do not open the entire queue at once and knock the service back down.
 
-### 8.3. Hàng đợi là bộ đệm có giới hạn
+### 8.3. Queues Are Bounded Buffers
 
-Mỗi yêu cầu chờ cần có thời hạn, giới hạn dung lượng và quy tắc ưu tiên. Không đưa credential plaintext hoặc DEK vào một hàng đợi bền vững không được thiết kế để bảo vệ chúng.
+Every queued request needs a deadline, capacity limit, and priority rules. Never push plaintext credentials or DEKs into a durable queue not designed to protect them.
 
-Các công việc như backup hoặc rewrap có thể hoãn theo policy để nhường quota cho thao tác cấp quyền quan trọng. Tuy nhiên, việc hoãn không được âm thầm vượt thời hạn rotation bắt buộc. Khi không thể đồng thời đáp ứng các mục tiêu, hệ thống cần thể hiện trạng thái suy giảm và gọi đúng người xử lý.
+Jobs such as backups or rewraps can be deferred per policy to yield quota to critical authorization flows. However, deferral must not silently exceed mandatory credential rotation deadlines. When all goals cannot be met simultaneously, the system should surface degraded state and alert the right responders.
 
-## 9. Failover KMS trong kiến trúc nhiều vùng
+## 9. KMS Failover in Multi-Region Architectures
 
-### 9.1. Chuyển endpoint không đồng nghĩa chuyển được khóa
+### 9.1. Switching Endpoints Does Not Equal Transferring Keys
 
-Để một vùng dự phòng giải mã dữ liệu hiện có, phải đồng thời có:
+For a standby region to decrypt existing data, all of the following must be present simultaneously:
 
-1. Dữ liệu ciphertext và DEK đã bọc tương ứng.
-2. Khóa tương thích với dữ liệu đó theo cơ chế được hỗ trợ.
-3. Mapping đúng giữa dữ liệu và khóa/phiên bản.
-4. Danh tính workload và quyền sử dụng khóa tại vùng dự phòng.
-5. Đường mạng, DNS, TLS và quota đủ cho tải phục hồi.
-6. Chính sách ứng dụng cho phép thực hiện thao tác ở vùng đó.
+1. Ciphertext data and corresponding wrapped DEKs.
+2. Keys compatible with that data via a supported mechanism.
+3. Accurate mapping between data and keys/versions.
+4. Workload identity and key-usage permissions in the standby region.
+5. Network path, DNS, TLS, and quota sufficient for recovery load.
+6. Application policy permitting operations in that region.
 
-Hai khóa có cùng tên hoặc alias không có nghĩa là cùng vật liệu mật mã. Tạo một khóa mới rồi gắn alias cũ không làm khóa mới giải mã được DEK đã bọc bằng khóa cũ.
+Two keys sharing a name or alias do not share cryptographic material. Creating a new key and attaching the old alias will not let the new key decrypt DEKs wrapped by the old key.
 
-Không phải mọi KMS đều có cùng cơ chế multi-region. Có hệ thống hỗ trợ quan hệ khóa sao chép cụ thể; có hệ thống cần bọc DEK cho nhiều khóa; có hệ thống phải phục hồi qua quy trình HSM chuyên biệt. Thiết kế cần dựa trên khả năng được hỗ trợ và thử nghiệm giải mã thực tế.
+Not every KMS has the same multi-region mechanism. Some platforms support explicit replicated-key relationships; some require wrapping DEKs under multiple keys; some require recovery via specialized HSM procedures. Design must rest on supported capabilities and real decryption tests.
 
-### 9.2. Hai mô hình cần phân biệt
+### 9.2. Two Conceptual Models to Distinguish
 
-| Mô hình khái niệm | Điều kiện chính | Điểm phải kiểm chứng |
+| Conceptual Model | Key Requirement | What Must Be Verified |
 |---|---|---|
-| Khóa sao chép hoặc khóa liên vùng được nền tảng hỗ trợ | Cơ chế mật mã và quan hệ khóa tương thích | Trạng thái từng vùng, policy, quyền, dữ liệu và thời gian chuyển |
-| Nhiều bản DEK được bọc bằng các khóa độc lập | Mỗi đối tượng có đủ các envelope cần thiết | Ghi nhất quán, quản lý mapping, mở rộng ranh giới giải mã |
+| Platform-supported replicated or multi-region keys | Compatible crypto mechanism and key relationship | Per-region status, policies, permissions, data, and switchover time |
+| Multiple DEK copies wrapped by independent keys | Each object carries all required envelopes | Consistent writes, mapping management, expanded decryption boundary |
 
-Ở mô hình thứ hai, một secret có thể đi kèm một DEK được bọc riêng cho vùng A và vùng B. Điều này mở thêm đường giải mã, vì vậy phải đánh giá quyền và phạm vi xâm nhập, không chỉ lợi ích HA.
+In the second model, a secret may carry one DEK wrapped for region A and another for region B. This opens an additional decryption path, so permissions and compromise blast radius must be evaluated alongside HA benefits.
 
-Nếu policy yêu cầu dữ liệu mới phải phục hồi được ở cả hai vùng, ứng dụng không được báo ghi thành công chỉ sau khi tạo envelope vùng A. Nếu policy cho phép độ trễ bảo vệ vùng B, phải có trạng thái “chưa được bảo vệ đầy đủ”, hạn RPO rõ ràng và quy trình xử lý trước khi coi bản sao đó sẵn sàng cho DR.
+If policy requires new data to be recoverable in both regions, the application must not report write success after creating only region A's envelope. If policy allows lag on region B's protection, track a "not yet fully protected" state, an explicit RPO bound, and remediation before considering that replica DR-ready.
 
-### 9.3. Kịch bản chuyển vùng có kiểm soát
+### 9.3. Controlled Region-Switch Runbook
 
-Một runbook có thể gồm:
+A runbook might include:
 
-1. Phân loại lỗi: endpoint vùng A gián đoạn hay khóa/danh tính bị thu hồi vì an ninh.
-2. Xác minh vùng B có thể mở một đối tượng kiểm tra đã biết bằng đúng đường truy cập dự kiến.
-3. Kiểm tra dữ liệu được phép phục hồi và tình trạng rotation đang dở.
-4. Chọn đường xử lý vùng B theo policy đã duyệt, áp dụng giới hạn tốc độ.
-5. Đo tỷ lệ thành công, độ trễ, throttling và mức đầy hàng đợi.
-6. Dừng hoặc rollback chuyển vùng nếu xuất hiện lỗi mapping, thiếu dữ liệu hay nguy cơ cấp sai credential.
-7. Sau sự cố, xác minh điều kiện quay về và tránh làm hai vùng đồng thời ghi xung đột.
+1. Classify the outage: region A endpoint outage vs intentional security revocation of keys/identities.
+2. Verify region B can unwrap a known test object via the intended access path.
+3. Inspect recoverable data scope and in-flight rotations.
+4. Select region B processing path per approved policy, applying rate limits.
+5. Measure success rate, latency, throttling, and queue depth.
+6. Halt or roll back the switchover if mapping errors, missing data, or wrong-credential risks appear.
+7. Post-incident, verify return conditions and avoid two regions writing conflictingly.
 
-Một hành động thu hồi khóa có chủ đích không được coi như lỗi mạng để tự động đi vòng qua bằng khóa dự phòng. Ý nghĩa của thu hồi phải được thiết kế xuyên vùng ngay từ đầu.
+An intentional key revocation must never be treated as a network fault to automatically route around via a standby key. The meaning of revocation must be designed cross-region from the start.
 
-## 10. Vòng đời khóa và rotation credential là hai chuỗi khác nhau
+## 10. Key Lifecycle and Credential Rotation Are Separate Chains
 
-### 10.1. Không nhầm rotation KEK với rotation mật khẩu
+### 10.1. Do Not Confuse KEK Rotation with Password Rotation
 
-Rotation credential thay đổi bí mật được hệ đích chấp nhận, ví dụ mật khẩu tài khoản quản trị. Rotation KEK thay đổi khóa dùng để bảo vệ DEK hoặc dữ liệu. Một việc không tự thực hiện việc còn lại.
+Credential rotation changes the secret accepted by a target system, such as an administrative account password. KEK rotation changes the key protecting DEKs or data. Performing one does not automatically perform the other.
 
-Khi KMS tạo phiên bản khóa mới, dữ liệu cũ có thể vẫn cần phiên bản cũ để giải mã. Một số nền tảng tự lưu thông tin phiên bản trong ciphertext; nền tảng khác cần metadata bổ sung. Không xóa phiên bản cũ chỉ vì việc tạo phiên bản mới đã thành công.
+When KMS creates a new key version, historical data may still need older versions to decrypt. Some platforms embed version info inside ciphertext; others need extra metadata. Never delete old key versions solely because creating a new version succeeded.
 
-Rewrap là bọc lại DEK bằng khóa hoặc phiên bản khác. Tùy cơ chế, nó có thể không cần mã hóa lại toàn bộ dữ liệu, nhưng vẫn phải bảo toàn ciphertext, context và mapping. Thao tác đó tạo tải KMS và cần tiến độ có thể tiếp tục sau gián đoạn.
+Rewrapping means re-encrypting a DEK under another key or version. Depending on the mechanism, it may avoid re-encrypting all payload data, yet must still preserve ciphertext, context, and mapping. Rewrapping consumes KMS load and requires resumable progress tracking after interruptions.
 
-### 10.2. Rotation credential có điểm không thể chỉ retry mù
+### 10.2. Credential Rotation Has Points Where Blind Retries Fail
 
-Xét chuỗi thao tác:
+Consider the sequence:
 
 ~~~text
-Tạo credential mới
-    -> thay credential tại hệ đích
-    -> mã hóa và lưu credential mới vào vault
-    -> xác minh đăng nhập
-    -> công bố phiên bản đang hiệu lực
+Generate new credential
+    -> change credential on target system
+    -> encrypt and store new credential in vault
+    -> verify login
+    -> publish active version
 ~~~
 
-Nếu hệ đích đã nhận credential mới nhưng KMS lỗi trước khi vault lưu bền vững, PAM có thể mất thông tin đăng nhập hiện tại. Không có giao dịch nguyên tử mặc định giữa KMS, vault và một hệ đích bất kỳ.
+If the target accepted the new credential yet KMS fails before the vault persists durably, PAM may lose the current login credential. There is no default atomic transaction spanning KMS, the vault, and an arbitrary target system.
 
-Thiết kế quy trình cần xác định trước:
+Workflow design must predefine:
 
-- Bước nào có thể chuẩn bị và bảo vệ dữ liệu trước khi thay đổi hệ đích.
-- Khi nào được công bố một phiên bản credential là đang hiệu lực.
-- Cách ghi trạng thái công việc mà không để lộ secret.
-- Cách lưu an toàn credential mới trong giai đoạn chuyển tiếp nếu cần.
-- Cách xác minh hệ đích chấp nhận credential nào sau timeout.
-- Cơ chế idempotency hoặc đối chiếu mà hệ đích thực sự hỗ trợ.
-- Trường hợp nào cần tài khoản phục hồi độc lập hoặc can thiệp có kiểm soát.
+- Which steps can be prepared and protected before modifying the target.
+- When a credential version may be published as active.
+- How to log job progress without exposing secrets.
+- How to securely store the new credential during transition if needed.
+- How to verify which credential the target accepts after a timeout.
+- What idempotency or reconciliation mechanisms the target genuinely supports.
+- When an independent recovery account or controlled intervention is required.
 
-Không coi một thao tác “thay mật khẩu” bất kỳ là idempotent. Gửi lại có thể tạo một giá trị khác, tăng version hoặc làm thay đổi trạng thái ngoài dự kiến.
+Never treat an arbitrary "change password" operation as idempotent. Resending can generate a different value, increment versions, or cause unexpected state changes.
 
-Nếu chưa thay đổi hệ đích và KMS đang lỗi, hoãn rotation thường dễ kiểm soát hơn. Nếu đã vượt điểm thay đổi mà chưa biết kết quả, phải đưa công việc vào trạng thái cần đối chiếu; không tự trả về “rotation thành công” và cũng không tiếp tục cấp credential cũ chỉ vì nó còn trong cache.
+If the target has not been modified yet and KMS is failing, deferring rotation is usually easier to control. If past the mutation point with unknown outcome, place the job into reconciliation-required state; never falsely return "rotation succeeded" and never keep serving the old credential simply because it remains cached.
 
-## 11. Backup, xóa khóa và phục hồi
+## 11. Backups, Key Deletion, and Recovery
 
-### 11.1. Backup cần lưu mối liên hệ mật mã
+### 11.1. Backups Must Preserve Cryptographic Relationships
 
-Bản backup cần giữ đủ dữ liệu và metadata để phục hồi, ví dụ:
+Backups must preserve enough data and metadata to recover, such as:
 
-- Ciphertext và DEK đã bọc.
-- Định danh và thông tin phiên bản khóa khi cần.
-- Thông tin thuật toán, định dạng và context cần cho giải mã.
-- Phiên bản secret và mối liên hệ với credential ở hệ đích.
-- Thông tin kiểm tra tính toàn vẹn và manifest phù hợp.
+- Ciphertext and wrapped DEKs.
+- Key identifiers and version info where needed.
+- Algorithm, format, and context info needed for decryption.
+- Secret versions and their relation to target credentials.
+- Integrity checks and appropriate manifests.
 
-Không đưa khóa plaintext vào manifest để làm cho bản backup “tự giải mã được”. Với cơ chế envelope encryption, việc tách dữ liệu và quyền mở khóa là một phần ranh giới bảo vệ cần duy trì.
+Do not place plaintext keys inside the manifest to make backups "self-decrypting." Under envelope encryption, separating data from unwrap authority is part of the security boundary to preserve.
 
-Manifest cũng không thay thế việc kiểm tra restore. Một tập hợp file đọc được trên storage có thể vẫn thiếu key version cần thiết.
+Manifests also do not replace restore testing. A set of readable files on storage may still lack a required key version.
 
-### 11.2. Xóa khóa phải tính đến dữ liệu lịch sử
+### 11.2. Key Deletion Must Account for Historical Data
 
-Trước khi hủy một khóa hoặc phiên bản, cần kiểm kê không chỉ secret hiện tại mà cả:
+Before destroying a key or version, inventory not just current secrets, but also:
 
-- Backup còn thời hạn lưu giữ.
-- Bản ghi phiên và bằng chứng kiểm toán.
-- Bản sao DR chưa rewrap.
-- Snapshot cơ sở dữ liệu và dữ liệu lưu trữ lâu dài.
-- Các đối tượng đang trong quy trình chuyển khóa.
+- Backups still within retention.
+- Session recordings and audit evidence.
+- Un-rewrapped DR replicas.
+- Database snapshots and long-term archives.
+- Objects mid-key-migration.
 
-Nếu một khóa là đường giải mã duy nhất và đã bị hủy không thể phục hồi, tạo khóa mới cùng tên không khôi phục được dữ liệu. Vì vậy, quyền hủy khóa, kiểm soát phê duyệt và thời gian chờ nếu nền tảng hỗ trợ cần được thiết kế theo mức rủi ro.
+If a key is the sole decryption path and is permanently destroyed, creating a new key with the same name cannot recover the data. Therefore, key deletion permissions, approval controls, and waiting periods if supported must be designed according to risk.
 
-Khôi phục một snapshot cũ cũng có thể làm quay về metadata trỏ tới khóa cũ. Cần kiểm tra khả năng giải mã của đúng thời điểm backup, không chỉ đối tượng được tạo sau lần rotation gần nhất.
+Restoring an old snapshot can also revert metadata pointing to old keys. Test decryption capability at the exact backup point in time, not only on objects created after the latest rotation.
 
-### 11.3. Break-glass không phải plaintext fallback
+### 11.3. Break-Glass Is Not Plaintext Fallback
 
-Một cơ chế khẩn cấp phù hợp phải được thiết kế trước, có phạm vi, danh tính độc lập, kiểm soát phê duyệt, thời hạn và bằng chứng. Tùy hạ tầng, nó có thể phục hồi đường KMS hoặc dùng một đường quản trị hệ đích riêng đã được phê duyệt.
+A proper emergency mechanism must be pre-designed with scope, independent identity, approval controls, expiration, and evidence. Depending on infrastructure, it may restore the KMS path or use a separate approved target-management path.
 
-Cơ chế đó không được ngầm trở thành:
+That mechanism must never silently become:
 
-- Bản sao toàn bộ mật khẩu quản trị dạng plaintext.
-- Quyền quản trị KMS thường trực cấp cho mọi node PAM.
-- Tự tắt mã hóa khi dependency lỗi.
-- Cho phép đăng nhập mà không lưu được bằng chứng bắt buộc theo policy.
-- Bỏ qua một quyết định thu hồi đang có hiệu lực.
+- A plaintext copy of all administrative passwords.
+- Permanent KMS admin rights granted to every PAM node.
+- Auto-disabling encryption when a dependency fails.
+- Allowing logins without recording policy-mandated evidence.
+- Bypassing an active revocation decision.
 
-Bài diễn tập phải kiểm tra cả việc đóng đường khẩn cấp và rotation sau sử dụng, không chỉ kiểm tra mở được quyền.
+Drills must test closing the emergency path and rotating post-use credentials, not just opening access.
 
-## 12. Năng lực xử lý và tải phục hồi
+## 12. Throughput Capacity and Recovery Load
 
-### 12.1. Ước lượng nhu cầu gọi KMS
+### 12.1. Estimating KMS Call Demand
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
-Q_KMS = Q_đọc_cần_mở_khóa
-      + Q_ghi_và_bọc_khóa
+Q_KMS = Q_reads_requiring_unwrap
+      + Q_writes_and_wraps
       + Q_rotation
-      + Q_backup_và_rewrap
-      + Q_bootstrap_và_phục_hồi
+      + Q_backup_and_rewrap
+      + Q_bootstrap_and_recovery
 ~~~
 
-Nếu mỗi cache miss cần một lần mở DEK, có thể ước lượng:
+If each cache miss requires one DEK unwrap, estimate:
 
 ~~~text
-Q_đọc_cần_mở_khóa ≈ R_yêu_cầu_đọc × (1 - tỷ_lệ_cache_hit)
+Q_reads_requiring_unwrap ≈ R_read_requests × (1 - cache_hit_ratio)
 ~~~
 
-Công thức này chỉ đúng dưới các giả định đó; phải cộng thêm lời gọi nếu một yêu cầu mở nhiều khóa hoặc thực hiện thao tác khác.
+This formula holds only under those assumptions; add calls if a single request unwraps multiple keys or performs extra operations.
 
-Ví dụ, hệ thống có 200 yêu cầu đọc mỗi giây và cache hit 95% thì tải mở DEK ước tính là 10 lời gọi mỗi giây. Khi toàn bộ node restart, cache hit có thể gần 0%, khiến riêng tải đọc tăng tới khoảng 200 lời gọi mỗi giây trước cả retry, bootstrap và rotation.
+For example, if the system sees 200 read requests per second with a 95% cache hit ratio, estimated DEK unwrap load is 10 calls per second. When all nodes restart, cache hit drops near 0%, surging read load alone toward ~200 calls per second before counting retries, bootstrap, and rotation.
 
-Năng lực cần được kiểm tra theo quota thực tế của đúng khóa, danh tính, endpoint hoặc tài khoản, tùy cách nền tảng giới hạn. Con số tổng của dịch vụ không bảo đảm một workload được dùng toàn bộ phần đó.
+Capacity must be verified against actual quotas of the exact key, identity, endpoint, or account per platform limits. Service-wide totals do not guarantee one workload can consume all of it.
 
-### 12.2. Tránh thundering herd
+### 12.2. Avoiding Thundering Herds
 
-Để hạn chế việc nhiều node cùng gọi KMS sau phục hồi:
+To limit many nodes hitting KMS simultaneously upon recovery:
 
-- Khởi động và đưa node vào phục vụ theo từng nhóm.
-- Giới hạn số yêu cầu KMS đồng thời.
-- Gộp các yêu cầu đồng thời cần cùng một khóa nếu triển khai hỗ trợ an toàn.
-- Áp dụng backoff có jitter.
-- Điều tiết tác vụ nền như rewrap và backup.
-- Giới hạn hàng đợi và trả lỗi rõ khi hết ngân sách.
-- Dành năng lực cho luồng phục hồi và thao tác ưu tiên theo policy.
+- Start and admit nodes into service in staggered batches.
+- Limit concurrent KMS requests.
+- Coalesce concurrent requests needing the same key if implementation supports doing so safely.
+- Apply backoff with jitter.
+- Throttle background jobs such as rewrapping and backups.
+- Bound queues and fail clearly when budgets run out.
+- Reserve capacity for recovery flows and priority operations per policy.
 
-Không giảm tải bằng cách chia sẻ khóa plaintext giữa các node qua một kênh tự phát. Một thay đổi như vậy tạo thêm dependency và mở rộng ranh giới khóa cần đánh giá riêng.
+Do not shed load by sharing plaintext keys across nodes over an ad-hoc channel. Such a change adds new dependencies and widens key boundaries requiring separate assessment.
 
-Health check cũng tiêu thụ quota nếu thực hiện thao tác mật mã. Tần suất và phạm vi kiểm tra cần đủ phát hiện lỗi nhưng không tự tạo đợt quá tải.
+Health checks also consume quota if they perform cryptographic operations. Check frequency and scope must detect failures without creating self-inflicted overload.
 
-## 13. Quan sát và diễn tập
+## 13. Observability and Drills
 
-### 13.1. Chỉ số và bằng chứng cần thu thập
+### 13.1. Metrics and Evidence to Collect
 
-Theo dõi ít nhất:
+Monitor at minimum:
 
-| Tín hiệu | Ý nghĩa vận hành |
+| Signal | Operational Meaning |
 |---|---|
-| Tỷ lệ thành công của từng thao tác KMS | Phân biệt decrypt, wrap, ký và quản trị khóa |
-| Độ trễ và timeout | Nhận diện suy giảm trước khi mất hoàn toàn |
-| Throttling và số lần retry thực tế | Phát hiện tải khuếch đại |
-| Lỗi danh tính và quyền | Phân biệt mất khả dụng với quyết định truy cập |
-| Cache hit, miss, tuổi mục và hết hạn | Ước lượng cửa sổ tiếp tục phục vụ |
-| Node chưa mở khóa hoặc không ready | Phát hiện mất khả năng thay thế node |
-| Rotation chờ và trạng thái chưa xác định | Phát hiện nguy cơ sai credential |
-| Tuổi bản sao và độ bao phủ envelope vùng dự phòng | Đánh giá khả năng DR |
-| Thay đổi trạng thái khóa, quyền và cấu hình | Hỗ trợ điều tra nguyên nhân |
+| Success rate per KMS operation | Distinguish decrypt, wrap, sign, and key management |
+| Latency and timeouts | Spot degradation before total outage |
+| Throttling and actual retry counts | Detect load amplification |
+| Identity and permission errors | Separate unavailability from access decisions |
+| Cache hits, misses, entry age, expirations | Estimate remaining continuation window |
+| Unsealed vs sealed/unready nodes | Spot loss of node replacement capability |
+| Pending rotations and uncertain states | Spot credential skew risks |
+| Replica age and standby envelope coverage | Assess DR readiness |
+| Key state, permission, and config changes | Aid root-cause investigation |
 
-Liveness của tiến trình và readiness cho từng chức năng không nên bị nhập làm một. KMS tạm mất không nhất thiết là lý do restart tất cả node đang giữ trạng thái hợp lệ. Một restart diện rộng có thể làm mất cache và khiến tình hình xấu hơn.
+Process liveness and per-function readiness must not be collapsed into one. Temporary KMS loss is not necessarily a reason to restart every node holding valid state. Widespread restarts wipe caches and worsen the outage.
 
-Một canary có thể thử mở một đối tượng không nhạy cảm bằng cùng đường danh tính và khóa đại diện. Nhưng canary thành công không chứng minh mọi khóa, mọi tenant hoặc mọi policy đều hoạt động. Cần chọn độ bao phủ hợp lý và thể hiện giới hạn đó trong dashboard.
+A canary can test unwrapping a non-sensitive object via the representative identity and key path. Yet a passing canary does not prove every key, tenant, or policy works. Choose sensible coverage and show those limits on dashboards.
 
-Log chỉ nên chứa định danh tham chiếu, loại thao tác, mã lỗi đã phân loại, thời điểm và correlation ID phù hợp. Không ghi credential, DEK, token hay nội dung phiên nhạy cảm. Quyền xem log và thời hạn lưu cũng phải được quản lý.
+Logs should contain only reference IDs, operation types, classified error codes, timestamps, and correlation IDs. Never log credentials, DEKs, tokens, or sensitive session contents. Log read access and retention must also be governed.
 
-### 13.2. Ma trận diễn tập có tiêu chí đạt
+### 13.2. Drill Matrix with Pass Criteria
 
-Thực hiện trên môi trường được phép, với tài khoản và khóa thử nghiệm. Không vô hiệu hóa hoặc hủy khóa sản xuất để thử khả năng phục hồi.
+Execute in an authorized environment using test accounts and test keys. Never disable or destroy production keys to test recoverability.
 
-| Kịch bản | Quan sát bắt buộc | Tiêu chí đạt minh họa |
+| Scenario | Mandatory Observations | Illustrative Pass Criteria |
 |---|---|---|
-| Chặn đường gọi KMS | Cache, timeout, queue, phiên cũ/mới | Đúng hành vi từng luồng, không gia hạn cache trái policy |
-| Tăng độ trễ hoặc throttling | Retry thực tế, tải và thời hạn | Không vượt deadline, không khuếch đại tải ngoài giới hạn |
-| Thu hồi quyền của workload thử nghiệm | Phân loại lỗi và đường failover | Không tự tăng quyền hoặc đi vòng thu hồi |
-| Không cấp mới token | Thời điểm token hiện tại hết hạn | Phát hiện trước khi mọi node mất khả năng gọi |
-| Restart một node khi KMS mất | Bootstrap và readiness | Node lỗi không nhận yêu cầu; node khác không bị kéo restart |
-| Restart nhiều node có kiểm soát | Cold cache và quota | Tải phục hồi nằm trong ngân sách đã đo |
-| Mất vùng chính | Dữ liệu, khóa, quyền ở vùng dự phòng | Đạt RTO/RPO được chọn bằng thao tác giải mã thực tế |
-| Lỗi giữa rotation | Trạng thái hệ đích và vault | Không công bố thành công sai; đối chiếu được credential |
-| Restore backup từ trước rotation khóa | Mapping và phiên bản khóa lịch sử | Đọc lại được dữ liệu đúng điểm phục hồi |
-| Thu hồi phiên và xóa cache | Credential/phiên đã cấp | Thực thi đúng policy, không nhầm vô hiệu hóa KMS với thu hồi phiên |
+| Block KMS call path | Cache, timeouts, queues, old/new sessions | Right per-flow behavior; no out-of-policy cache extension |
+| Inject latency or throttling | Actual retries, load, deadlines | Within deadline; no unbounded load amplification |
+| Revoke test workload permission | Error classification and failover path | No auto-escalation or revocation bypass |
+| Block token re-issuance | When current tokens expire | Detected before all nodes lose call capability |
+| Restart one node during KMS outage | Bootstrap and readiness | Failed node takes no traffic; healthy peers not restarted |
+| Controlled multi-node restart | Cold cache and quota | Recovery load stays within measured budget |
+| Primary region loss | Data, keys, permissions in standby region | Meets chosen RTO/RPO via actual decryption test |
+| Failure mid-rotation | Target and vault state | No false success reported; credential reconciles cleanly |
+| Restore backup from pre-key-rotation | Mapping and historical key versions | Data readable at exact recovery point |
+| Session revocation and cache flush | Issued credentials/sessions | Policy enforced; KMS disablement not confused with session kill |
 
-Với mỗi bài thử, ghi thời điểm bắt đầu, thời điểm phát hiện, thời điểm thao tác người dùng bị ảnh hưởng, thời điểm phục hồi và bằng chứng. Một test “endpoint trả 200” không thay thế test “PAM giải mã đúng dữ liệu và chỉ cấp cho yêu cầu còn được phép”.
+For every drill, record start time, detection time, user-impact time, recovery time, and evidence. A test where "endpoint returned 200" does not replace testing "PAM decrypts real data accurately and grants only still-authorized requests."
 
-## 14. Tình huống thực hành: vault còn chạy nhưng không mở phiên mới
+## 14. Practice Scenario: Vault Alive, Yet New Sessions Fail
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một tổ chức vận hành ba vault node và hai session broker. Credential được mã hóa bằng DEK, DEK được KMS bọc. Cache DEK tối đa 5 phút. Quy trình rotation và backup cùng sử dụng quota KMS với luồng đọc.
+An organization operates three vault nodes and two session brokers. Credentials are encrypted with DEKs, and DEKs are wrapped by KMS. Max DEK cache TTL is 5 minutes. Rotation and backup workflows share KMS quota with read flows.
 
-Lúc 09:00, đường mạng đến endpoint KMS vùng A bị gián đoạn. Một số phiên đã mở tiếp tục chạy. Dashboard hạ tầng chỉ kiểm tra tiến trình nên vẫn hiển thị xanh. Lúc 09:02, hệ thống tự restart một vault node vì kiểm tra dependency thất bại. Node mới không mở khóa được. Đến 09:05, nhiều yêu cầu mở phiên bắt đầu thất bại do cache hết hạn.
+At 09:00, network connectivity to region A's KMS endpoint drops. Some open sessions continue running. Infrastructure dashboards check only processes and stay green. At 09:02, the system auto-restarts one vault node due to failed dependency probes. The restarted node cannot unseal. By 09:05, many new session requests start failing as cached entries expire.
 
-### 14.2. Phân tích
+### 14.2. Analysis
 
-Vấn đề không phải thiếu vault node. Cả cụm cùng phụ thuộc một đường KMS, còn cơ chế restart làm giảm số node có thể dùng trạng thái hợp lệ. Cache che bớt triệu chứng trong vài phút nhưng không thay thế dependency.
+The issue is not a shortage of vault nodes. The whole cluster shared one KMS path, while auto-restarts reduced the count of nodes holding valid state. Caches masked symptoms for a few minutes without replacing the dependency.
 
-Cần xác minh:
+Verify:
 
-1. Đây là lỗi mạng hay hành động thu hồi khóa/quyền có chủ đích.
-2. Những đối tượng nào còn DEK hợp lệ trong cache và còn bao nhiêu thời gian.
-3. Các phiên hiện có còn đáp ứng yêu cầu kiểm soát và ghi bằng chứng không.
-4. Có rotation nào đã đổi credential ở hệ đích nhưng chưa lưu xong không.
-5. Vùng B có đủ dữ liệu, khóa tương thích, quyền và quota hay chỉ có endpoint.
-6. Retry từ nhiều node và tác vụ nền đang tạo bao nhiêu tải.
+1. Is this a network fault or intentional security revocation of keys/permissions?
+2. Which objects still have valid DEKs in cache and how much time remains?
+3. Do active sessions still satisfy control and evidence requirements?
+4. Did any rotation change target credentials without finishing vault persistence?
+5. Does region B have complete data, compatible keys, permissions, and quota—or just an endpoint?
+6. How much load are multi-node retries and background jobs generating?
 
-Không thể kết luận mọi dữ liệu sẽ dùng được đến 09:05. Một đối tượng chưa có cache có thể thất bại ngay từ 09:00; một mục cache cũ có thể hết hạn sớm hơn.
+One cannot conclude everything works until 09:05. An uncached object fails immediately at 09:00; older cache entries expire earlier.
 
-### 14.3. Hướng xử lý theo hợp đồng đã định
+### 14.3. Handling Under the Defined Contract
 
-Trong sự cố, đội vận hành phân loại lỗi, ngừng vòng restart không phù hợp, điều tiết tác vụ nền và bảo đảm timeout/retry có giới hạn. Những yêu cầu không đủ điều kiện tiếp tục phải nhận lỗi rõ ràng; không cấp credential từ một bản sao ngoài kiểm soát.
+During the incident, operations classifies the error, halts counterproductive restart loops, throttles background tasks, and ensures bounded timeouts/retries. Requests ineligible to proceed receive explicit errors; never issue credentials from an uncontrolled copy.
 
-Nếu vùng B đã được kiểm chứng và policy cho phép, thực hiện chuyển vùng theo runbook, bắt đầu với tải giới hạn. Với rotation chưa xác định kết quả, đối chiếu hệ đích và vault trước khi công bố phiên bản đang hiệu lực. Nếu cần đường khẩn cấp, dùng đúng cơ chế đã được phê duyệt và ghi bằng chứng.
+If region B is verified and policy permits, execute region switchover per runbook starting with throttled load. For uncertain rotations, reconcile target and vault before publishing active versions. If emergency access is needed, follow the exact approved mechanism and record evidence.
 
-Sau khi phục hồi, xác minh đủ cả đọc credential, mở phiên, kiểm soát phiên, rotation, ghi dữ liệu và khả năng bootstrap node mới. Tăng dần tải và kiểm tra hàng đợi còn tồn, thay vì chỉ chờ KMS trả lời trở lại.
+Post-recovery, verify credential reads, session creation, session controls, rotations, encrypted writes, and new node bootstrapping. Ramp load gradually and drain residual queues rather than merely waiting for KMS to reply again.
 
-### 14.4. Bài tập thiết kế
+### 14.4. Design Exercise
 
-Hãy viết một hợp đồng vận hành ngắn cho hệ thống trên, trả lời bốn câu hỏi:
+Write a brief operational contract for the system above answering four questions:
 
-- Yêu cầu mở phiên mới được chờ tối đa bao lâu và được retry trong giới hạn nào?
-- Cache DEK hết hạn khi KMS lỗi sẽ dẫn đến hành vi nào?
-- Điều kiện chính xác để vùng B đủ khả năng tiếp quản là gì?
-- Rotation bị gián đoạn sau khi đổi mật khẩu hệ đích sẽ được nhận diện và đối chiếu ra sao?
+- How long may a new session request wait, and within what bounds may it retry?
+- What behavior follows DEK cache expiration during a KMS outage?
+- What exact conditions make region B eligible to take over?
+- How will a rotation interrupted after target password change be detected and reconciled?
 
-Một lời giải tốt phải nối được policy với trạng thái kỹ thuật đo được. “Có ba node”, “có cache” hoặc “đã bật multi-region” chưa phải điều kiện đủ.
+A strong answer ties policy to measurable technical state. "Has three nodes," "has caching," or "multi-region enabled" are not sufficient conditions.
 
-## 15. Các nguyên tắc cần giữ khi thiết kế
+## 15. Design Principles to Uphold
 
-KMS là một phần của đường cung cấp quyền đặc biệt, không chỉ là thành phần mã hóa nằm ngoài vận hành PAM. Mỗi thao tác cần biết mình dùng khóa nào, gọi dependency lúc nào và phản ứng ra sao khi dependency lỗi.
+KMS is part of the privileged access delivery path, not merely an encryption box outside PAM operations. Every operation must know which key it uses, when it calls the dependency, and how it reacts when the dependency fails.
 
-HA cần bao phủ cả dữ liệu, vật liệu khóa, danh tính, quyền, mạng và năng lực phục hồi. Cache có thể tạo một cửa sổ tiếp tục phục vụ được giới hạn; failover có thể tạo một đường giải mã khác đã kiểm chứng. Cả hai đều phải giữ đúng phạm vi truy cập và ý nghĩa của thu hồi.
+HA must cover data, key material, identities, permissions, networking, and recovery capacity. Caching provides a bounded continuation window; failover provides another verified decryption path. Both must preserve access boundaries and the semantics of revocation.
 
-Bằng chứng mạnh nhất là diễn tập end-to-end: phục hồi đúng dữ liệu, mở được bằng đúng khóa, chỉ cấp quyền còn hợp lệ, giữ được kiểm soát phiên và đối chiếu được các thao tác đang dở. Đó là cơ sở để xác nhận PAM sẵn sàng cao trước sự cố KMS.
+The strongest proof is end-to-end drills: restoring the right data, unwrapping with the right keys, granting only still-valid access, preserving session controls, and reconciling in-flight operations. That is the basis for confirming PAM is highly available against KMS failures.

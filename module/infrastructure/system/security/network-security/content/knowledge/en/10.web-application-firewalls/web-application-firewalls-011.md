@@ -1,191 +1,191 @@
-# TLS termination tại WAF: giải mã HTTPS để kiểm tra và bảo vệ ứng dụng
+# TLS Termination at the WAF: Decrypting HTTPS to Inspect and Protect Applications
 
-Một ứng dụng web công khai sử dụng HTTPS để bảo vệ dữ liệu giữa trình duyệt và máy chủ. Tuy nhiên, nếu toàn bộ request đều được mã hóa, **Web Application Firewall (WAF)** đặt trên đường đi sẽ kiểm tra nội dung HTTP như đường dẫn URL, query, header, cookie hay body bằng cách nào? Một giải pháp phổ biến là **kết thúc kết nối TLS (TLS termination) tại một điểm trung gian đáng tin cậy**, sau đó cho WAF phân tích HTTP đã được giải mã trước khi quyết định chuyển request tới ứng dụng.
+A public web application uses HTTPS to protect data between browsers and servers. However, if all requests are encrypted, how can a **Web Application Firewall (WAF)** placed in the path inspect HTTP content such as URL paths, queries, headers, cookies, or bodies? A common approach is **terminating the TLS connection (TLS termination) at a trusted intermediary**, allowing the WAF to analyze decrypted HTTP before deciding whether to forward requests to the application.
 
-Trong module **SECURITY_NETWORK_SECURITY**, TLS termination tại WAF liên kết nhiều lớp phòng vệ: firewall mạng kiểm soát IP/port, WAF kiểm soát request HTTP, TLS bảo vệ đường truyền, phân đoạn mạng giới hạn đường tới origin, VPN và xác thực bảo vệ kênh quản trị, còn IDS/IPS, log và giám sát cung cấp bằng chứng khi có tấn công. Thiết kế hiệu quả phải xem xét cả **bảo mật ở biên** lẫn **bảo mật trên đoạn từ WAF tới backend**.
+In the **SECURITY_NETWORK_SECURITY** module, TLS termination at the WAF connects multiple defense layers: network firewalls control IPs/ports, the WAF controls HTTP requests, TLS protects data in transit, network segmentation restricts origin paths, VPNs and authentication guard management channels, and IDS/IPS, logs, and monitoring provide evidence during attacks. Effective design must address both **perimeter security** and **security along the WAF-to-backend hop**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích TLS termination là gì, tại sao WAF thường cần thấy HTTP plaintext để kiểm tra nội dung.
-- Phân biệt **TLS offloading**, **TLS bridging/re-encryption** và **TLS passthrough** cùng giới hạn kiểm tra L7 của từng phương án.
-- Mô tả TLS handshake, vai trò của chứng chỉ, SNI, ALPN, TLS 1.2/1.3 và HTTP/2/HTTP/3 trong kiến trúc có WAF.
-- Thiết kế trust boundary, xác thực mTLS và đường truyền WAF–origin an toàn, ngăn truy cập trực tiếp bỏ qua WAF.
-- Vận hành chứng chỉ/khóa, phân tích lỗi TLS, đọc log WAF và kiểm thử false positive, origin reachability và hiệu năng.
+- Explain what TLS termination is and why a WAF typically needs plaintext HTTP to inspect content.
+- Distinguish **TLS offloading**, **TLS bridging/re-encryption**, and **TLS passthrough**, along with the L7 inspection limits of each option.
+- Describe the TLS handshake and the roles of certificates, SNI, ALPN, TLS 1.2/1.3, and HTTP/2/HTTP/3 in a WAF architecture.
+- Design trust boundaries, mTLS authentication, and a secure WAF–origin transport path preventing direct bypasses of the WAF.
+- Operate certificates/keys, troubleshoot TLS errors, read WAF logs, and test false positives, origin reachability, and performance.
 
-## 1. TLS termination và WAF là hai chức năng liên quan nhưng khác nhau
+## 1. TLS Termination and WAF Are Related Yet Distinct Functions
 
-**TLS termination** là thời điểm một đầu của phiên TLS giải mã dữ liệu nhận được, kiểm tra tính toàn vẹn/xác thực theo cơ chế TLS rồi chuyển dữ liệu đã giải mã cho tầng ứng dụng xử lý. Một proxy kết thúc TLS có thể đóng vai trò **TLS server đối với client** và đồng thời đóng vai trò **HTTP client/TLS client đối với origin**.
+**TLS termination** is the point where one endpoint of a TLS session decrypts received data, verifies integrity/authentication per TLS mechanics, and passes the decrypted stream to the application layer. A proxy terminating TLS can act as a **TLS server toward the client** while simultaneously acting as an **HTTP client/TLS client toward the origin**.
 
-**WAF** kiểm tra thông điệp HTTP/HTTPS ở tầng ứng dụng, ví dụ phương thức, path, query, header, cookie và request body trong phạm vi mà sản phẩm hỗ trợ. WAF có thể áp dụng tập luật cho tấn công ứng dụng, bot, tốc độ truy cập và những hành vi bất thường.
+A **WAF** inspects HTTP/HTTPS messages at the application layer—such as methods, paths, queries, headers, cookies, and request bodies within product limits. The WAF can enforce rule sets for application attacks, bots, request rates, and anomalous behaviors.
 
-Không phải mọi sản phẩm gọi là WAF đều tự giữ private key hay thực hiện handshake TLS:
+Not every product called a WAF holds private keys or executes TLS handshakes itself:
 
-- Trong mô hình **reverse proxy/CDN tích hợp WAF**, một thành phần ở biên nhận và kết thúc TLS, rồi module WAF kiểm tra request đã giải mã.
-- Trong mô hình **WAF gắn với load balancer/API gateway**, load balancer hoặc gateway có thể thực hiện TLS termination; dịch vụ WAF nhận ngữ cảnh HTTP thông qua tích hợp của nền tảng.
-- Trong mô hình **WAF chạy trong ứng dụng hoặc web server**, web server có thể kết thúc TLS rồi gọi engine WAF ở pipeline xử lý HTTP.
-- Một thiết bị **chỉ nhìn thấy ciphertext** của phiên TLS mà không có quyền giải mã hoặc ngữ cảnh HTTP tương ứng sẽ không thể kiểm tra đầy đủ nội dung request bằng luật HTTP truyền thống. Nó vẫn có thể dùng một số metadata/giao thức để giám sát hay lọc L3/L4.
+- In an **integrated reverse proxy/CDN WAF**, a perimeter component receives and terminates TLS, then the WAF module inspects the decrypted request.
+- In a **WAF attached to a load balancer/API gateway**, the load balancer or gateway typically handles TLS termination; the WAF service receives HTTP context through platform integration.
+- In an **application- or web-server-embedded WAF**, the web server terminates TLS and invokes the WAF engine inside the HTTP pipeline.
+- A device **seeing only TLS ciphertext** without decryption access or corresponding HTTP context cannot fully inspect request contents using traditional HTTP rules. It can still use certain metadata/protocol features for monitoring or L3/L4 filtering.
 
-Vì thế, “TLS termination **tại WAF**” trong bài này có nghĩa thực tế là **tại điểm biên nơi WAF được tích hợp và có quyền quan sát nội dung HTTP đã giải mã**. Thành phần sở hữu chứng chỉ/khóa và thành phần đánh giá luật HTTP có thể là hai module khác nhau.
+Therefore, “TLS termination **at the WAF**” in this lesson practically means **at the perimeter point where the WAF is integrated and authorized to observe decrypted HTTP content**. The component holding keys/certificates and the component evaluating HTTP rules may be two separate modules.
 
-### 1.1. Vì sao mã hóa TLS làm thay đổi khả năng quan sát?
+### 1.1. Why Does TLS Encryption Change Visibility?
 
-Với kết nối HTTPS thông thường:
+With a standard direct HTTPS connection:
 
 ```text
 Client  ─── TLS-encrypted HTTP ───> Origin
 ```
 
-Một thiết bị mạng đứng giữa chỉ quan sát được các trường mà giao thức và vị trí capture để lộ, chẳng hạn IP, port, thời điểm, kích thước packet và một phần metadata TLS. Nội dung HTTP sau khi handshake hoàn tất được bảo vệ bằng mã hóa và kiểm tra toàn vẹn.
+A passive middlebox observes only fields exposed by the protocol and capture point—such as IPs, ports, timing, packet sizes, and partial TLS metadata. HTTP payload after the handshake completes is protected by encryption and integrity checks.
 
-Nếu đưa một proxy có WAF vào đường đi:
+When placing a WAF-enabled proxy in the path:
 
 ```text
-Client ── TLS phiên A ──> Edge reverse proxy / TLS terminator
+Client ── TLS session A ──> Edge reverse proxy / TLS terminator
                                   |
                                   v
-                           HTTP đã giải mã
+                            Decrypted HTTP
                                   |
-                           WAF kiểm tra L7
+                          WAF L7 inspection
                                   |
                       Allow / Block / Challenge
                                   |
                                   v
-                        Proxy tới origin
+                           Proxy to origin
 ```
 
-Chỉ khi WAF được cấp HTTP ở dạng có thể phân tích, nó mới có thể đối chiếu các trường ứng dụng với rule. Việc giải mã tạo một **trust boundary mới**: thiết bị/tiến trình kết thúc TLS có thể tiếp cận nội dung nhạy cảm, nên phải được bảo vệ nghiêm ngặt.
+Only when the WAF receives analyzable HTTP can it match application fields against rules. Decryption creates a **new trust boundary**: the TLS-terminating device/process accesses sensitive content and must be tightly hardened.
 
-## 2. Một request HTTPS đi qua WAF theo từng bước
+## 2. Step-by-Step Walkthrough of an HTTPS Request Through a WAF
 
-Ví dụ người dùng truy cập `https://shop.example.test/orders`. Hệ thống dùng proxy ở biên tích hợp WAF và gửi lưu lượng tới API backend.
+Suppose a user visits `https://shop.example.test/orders`. The system runs an edge proxy integrated with a WAF and forwards traffic to an API backend.
 
 ```mermaid
 sequenceDiagram
-    participant C as Trình duyệt
+    participant C as Browser
     participant E as Edge TLS terminator
     participant W as WAF engine
     participant O as Origin API
 
-    C->>E: TCP/QUIC và bắt tay TLS
-    E-->>C: Chứng chỉ, đàm phán TLS thành công
-    C->>E: HTTPS request đã mã hóa
-    E->>W: HTTP request sau giải mã
-    W->>W: Chuẩn hóa và kiểm tra chính sách
-    alt Request bị chặn
+    C->>E: TCP/QUIC and TLS handshake
+    E-->>C: Certificate, TLS negotiation succeeds
+    C->>E: Encrypted HTTPS request
+    E->>W: Decrypted HTTP request
+    W->>W: Normalize and evaluate policy
+    alt Request blocked
         W-->>E: Block / Challenge / Rate limit
-        E-->>C: HTTP response của edge
-    else Request được cho phép
+        E-->>C: Edge HTTP response
+    else Request allowed
         W-->>E: Allow
-        E->>O: HTTP hoặc HTTPS phiên khác
-        O-->>E: Response của ứng dụng
-        E-->>C: Response qua TLS phiên client-edge
+        E->>O: HTTP or separate HTTPS session
+        O-->>E: Application response
+        E-->>C: Response over client–edge TLS session
     end
 ```
 
-Sơ đồ rút gọn: proxy và WAF có thể chạy chung tiến trình, WAF có thể kiểm tra nhiều giai đoạn của request/response, kết nối upstream có thể được tái sử dụng, và việc bị chặn có thể dẫn tới các response khác nhau theo sản phẩm. Không có nghĩa mỗi HTTP request bắt buộc mở một TCP/TLS connection mới.
+Simplified diagram: the proxy and WAF may share a process, the WAF may inspect multiple request/response phases, upstream connections may be pooled/reused, and blocks return product-specific responses. It does not imply every HTTP request opens a fresh TCP/TLS connection.
 
-### 2.1. Những ranh giới quan trọng
+### 2.1. Critical Boundaries
 
-| Ranh giới | Dữ liệu có thể quan sát | Biện pháp cần chú ý |
+| Boundary | Observable Data | Controls Requiring Attention |
 |---|---|---|
-| Client → Edge | Dữ liệu HTTPS được mã hóa trên đường truyền | Chứng chỉ hợp lệ, phiên bản TLS, cấu hình giao thức, chống DoS. |
-| Bên trong edge sau TLS termination | HTTP plaintext trong bộ nhớ/pipeline xử lý | Bảo vệ tiến trình, khóa, quyền đọc log, hạn chế dữ liệu nhạy cảm. |
-| WAF → Origin qua HTTP | HTTP plaintext trên đường nội bộ | Phân đoạn chặt, rủi ro nghe lén/sửa đổi trên đoạn này. |
-| WAF → Origin qua HTTPS | Một **phiên TLS thứ hai**, độc lập với client → edge | Xác minh chứng chỉ origin, tên host, trust store, mTLS nếu cần. |
-| Origin/API | Request đã đi qua WAF nếu đường đi được cưỡng chế | AuthN/AuthZ, input validation, log, quyền truy cập dữ liệu. |
+| Client → Edge | Encrypted HTTPS traffic in transit | Valid certificates, TLS versions, protocol settings, anti-DoS. |
+| Inside edge post-TLS termination | Plaintext HTTP in memory/processing pipeline | Process isolation, key security, log access controls, minimizing sensitive data. |
+| WAF → Origin over HTTP | Plaintext HTTP on internal link | Strict segmentation, eavesdropping/tampering risk on this segment. |
+| WAF → Origin over HTTPS | A **second TLS session**, independent of client → edge | Verify origin cert, hostname, trust store, mTLS if needed. |
+| Origin/API | Requests that traversed the WAF if path is enforced | AuthN/AuthZ, input validation, logs, data access controls. |
 
-Một request **đã được WAF cho phép** vẫn có thể bị từ chối tại API vì người dùng không có quyền. Ngược lại, WAF có thể bỏ sót tấn công mới hay request nằm ngoài phạm vi kiểm tra, nên ứng dụng vẫn cần cơ chế bảo mật riêng.
+A request **allowed by the WAF** can still be rejected by the API because the user lacks authorization. Conversely, a WAF may miss novel attacks or out-of-scope payloads, so the application still needs independent defenses.
 
-## 3. Ba mô hình TLS phổ biến khi triển khai WAF
+## 3. Three Common TLS Models When Deploying a WAF
 
-### 3.1. TLS offloading: giải mã ở edge, HTTP tới origin
+### 3.1. TLS Offloading: Decrypt at Edge, HTTP to Origin
 
 ```text
 Client ─── HTTPS/TLS ───> Edge + WAF ─── HTTP ───> Origin
-            mã hóa                          plaintext
+            encrypted                     plaintext
 ```
 
-Edge giữ chứng chỉ/khóa cần thiết để kết thúc TLS. Request HTTP được WAF xử lý rồi proxy chuyển HTTP tới origin. Mô hình này có thể giảm trách nhiệm TLS của backend hoặc tương thích với một số ứng dụng cũ, nhưng **đoạn edge–origin không được TLS bảo vệ**.
+The edge holds certificates/keys to terminate TLS. Processed HTTP requests are proxied over plaintext HTTP to the origin. This offloads TLS work from backends or accommodates legacy apps, yet **the edge–origin hop lacks TLS protection**.
 
-Nó chỉ phù hợp khi tổ chức đã đánh giá rủi ro của đường đi và có các cơ chế bảo vệ tương ứng. Một “mạng private” không tự chứng minh traffic ở đó không thể bị đọc hoặc sửa. Trong môi trường đa tenant, mạng chia sẻ, xuyên vùng mạng/cloud hoặc cần tuân thủ cao, nên cân nhắc mã hóa lại đến origin.
+Use it only after evaluating path risk and deploying compensating protections. A “private network” does not automatically prove traffic cannot be sniffed or altered. In multi-tenant, shared-network, cross-zone/cloud, or high-compliance environments, prefer re-encrypting to the origin.
 
-### 3.2. TLS bridging / re-encryption: hai phiên TLS độc lập
+### 3.2. TLS Bridging / Re-Encryption: Two Independent TLS Sessions
 
 ```text
 Client ── HTTPS/TLS A ──> Edge + WAF ── HTTPS/TLS B ──> Origin
-         chứng chỉ edge                 chứng chỉ origin
+           edge cert                     origin cert
               │                               │
-              └─ giải mã → WAF → mã hóa lại ──┘
+              └─ decrypt → WAF → re-encrypt ──┘
 ```
 
-Mô hình này còn được gọi là **TLS bridging**, **TLS re-encryption** hoặc một dạng **TLS offload + TLS tới backend**.
+This model is also called **TLS bridging**, **TLS re-encryption**, or **TLS offload + backend TLS**.
 
-- Phiên **A** do client và edge đàm phán. Trình duyệt kiểm tra chứng chỉ được edge cung cấp cho hostname public.
-- Edge giải mã request để WAF kiểm tra, rồi khởi tạo hoặc tái sử dụng phiên **B** tới origin.
-- Edge là **TLS client** của origin, phải kiểm tra chứng chỉ origin đúng tên, chain và chính sách tin cậy; có thể sử dụng **mTLS** nếu origin yêu cầu edge xuất trình client certificate.
-- Origin nhìn thấy kết nối tới từ edge/proxy hoặc nguồn phù hợp với cấu trúc mạng. **Chứng chỉ trình duyệt của phiên A không tự chuyển thành danh tính TLS trên phiên B.**
+- Session **A** is negotiated between client and edge. The browser verifies the edge certificate for the public hostname.
+- The edge decrypts for WAF inspection, then opens or reuses session **B** toward the origin.
+- The edge acts as a **TLS client** to the origin and must validate the origin certificate's hostname, chain, and trust policy; **mTLS** can be added if the origin demands an edge client certificate.
+- The origin sees connections arriving from the edge/proxy or expected network source. **Client certificates from session A do not automatically carry over as TLS identity on session B.**
 
-Đây thường là lựa chọn phù hợp khi cần kiểm tra L7 nhưng vẫn bảo vệ đường truyền giữa các thành phần. Tuy nhiên, **không còn một phiên TLS end-to-end duy nhất từ browser tới origin**: edge là điểm có thể đọc HTTP đã giải mã. Với yêu cầu mật mã buộc chỉ origin được đọc dữ liệu, phải thiết kế lại vị trí kiểm tra hoặc chấp nhận phạm vi kiểm tra WAF bị giới hạn.
+This is typically preferred when L7 inspection is needed alongside encrypted internal hops. However, **there is no single end-to-end TLS session from browser to origin**: the edge can read decrypted HTTP in the middle. If cryptographic requirements forbid any intermediary from reading plaintext, reposition inspection or accept reduced edge WAF inspection scope.
 
-### 3.3. TLS passthrough: giữ TLS từ client đến origin
+### 3.3. TLS Passthrough: Preserve TLS from Client to Origin
 
 ```text
 Client ───────── HTTPS/TLS ────────> Origin
                     │
-              Thiết bị trung gian
-              chỉ chuyển tiếp TCP/UDP
+             Intermediary device
+             forwards TCP/UDP only
 ```
 
-Thiết bị giữa đường không kết thúc TLS và không có quyền giải mã thì **không thể kiểm tra trực tiếp HTTP path, cookie, JSON body** bằng rule WAF truyền thống. Nó có thể lọc theo IP/port, tốc độ, một số metadata chưa mã hóa hoặc áp dụng chính sách transport/connection.
+An intermediary that neither terminates TLS nor holds decryption rights **cannot directly inspect HTTP paths, cookies, or JSON bodies** with traditional WAF rules. It can filter by IP/port, rates, unencrypted metadata, or apply transport/connection policies.
 
-Một số hệ thống cung cấp công nghệ nhận diện hoặc kiểm tra riêng ngoài luồng; cần xác minh khả năng thực tế trước khi coi chúng tương đương WAF L7.
+Some systems offer specialized out-of-band inspection or key-sharing technologies; verify real capabilities before equating them with inline L7 WAFs.
 
-### 3.4. Bảng so sánh
+### 3.4. Comparison Table
 
-| Tiêu chí | Offload HTTP tới origin | Bridge/Re-encrypt | Passthrough |
+| Criterion | Offload HTTP to Origin | Bridge / Re-Encrypt | Passthrough |
 |---|---|---|---|
-| TLS client kết thúc ở đâu? | Edge | Edge | Origin |
-| WAF tại edge nhìn thấy HTTP sau giải mã? | Có, nếu tích hợp đúng | Có, nếu tích hợp đúng | Không, trừ khi có cơ chế giải mã/quan sát khác |
-| Đường edge → origin được TLS bảo vệ? | Không | Có | Phiên TLS client–origin duy trì xuyên qua |
-| Ai quản lý chứng chỉ public? | Edge | Edge | Origin |
-| Cần xác minh chứng chỉ origin ở edge? | Không có phiên TLS tới origin | Có | Client xác minh chứng chỉ origin |
-| Khả năng thực thi rule HTTP ở edge | Cao theo tính năng WAF | Cao theo tính năng WAF | Giới hạn |
-| Rủi ro nổi bật | Plaintext ở đoạn nội bộ | Edge có quyền đọc dữ liệu; quản lý hai phiên/chứng chỉ | Không kiểm tra sâu nội dung HTTP ở edge |
+| Where does client TLS terminate? | Edge | Edge | Origin |
+| Does edge WAF see decrypted HTTP? | Yes, if properly integrated | Yes, if properly integrated | No, unless separate decryption/visibility exists |
+| Is edge → origin protected by TLS? | No | Yes | Single client–origin TLS session passes through |
+| Who manages public certificates? | Edge | Edge | Origin |
+| Must edge verify origin certificate? | No origin TLS session | Yes | Client verifies origin certificate |
+| Edge HTTP rule enforcement capability | High per WAF features | High per WAF features | Limited |
+| Prominent risk | Plaintext on internal link | Edge reads plaintext; managing two sessions/certs | No deep HTTP inspection at edge |
 
-**Chọn mô hình theo mục tiêu:** muốn kiểm tra WAF L7 cần thấy HTTP đã giải mã; muốn bảo vệ cả hai chặng mạng nên mã hóa lại; muốn chỉ origin được giải mã dữ liệu thì edge WAF mất khả năng kiểm tra đầy đủ nội dung.
+**Choose the model by goal:** L7 WAF inspection needs decrypted HTTP; protecting both network legs calls for re-encryption; keeping plaintext strictly limited to the origin strips deep HTTP inspection from an edge WAF.
 
-## 4. TLS handshake, chứng chỉ và tên miền ở WAF
+## 4. TLS Handshake, Certificates, and Hostnames at the WAF
 
-Để kết thúc TLS, edge phải có khả năng tham gia bắt tay TLS như server cho hostname được công bố. Với kết nối HTTPS công khai, edge thường sở hữu hoặc truy cập an toàn **private key và chứng chỉ server** cho hostname tương ứng.
+To terminate TLS, the edge must participate in the TLS handshake as a server for advertised hostnames. For public HTTPS, the edge typically holds or securely accesses **private keys and server certificates** for those hostnames.
 
-### 4.1. Đường đi của handshake
+### 4.1. Handshake Flow
 
-Một phiên TLS 1.3 thông thường có các thành phần khái niệm:
+A typical TLS 1.3 session involves these conceptual steps:
 
-1. Client gửi `ClientHello`, đề xuất phiên bản/giao thức, các thuật toán và thông tin cần cho bắt tay khóa; có thể bao gồm **SNI** và **ALPN**.
-2. Edge trả `ServerHello` với các lựa chọn được đàm phán; hai phía thiết lập khóa phiên theo TLS.
-3. Edge chứng minh danh tính máy chủ bằng chứng chỉ và các thông điệp handshake được bảo vệ theo giao thức.
-4. Client xác minh chứng chỉ với tên miền, chain CA tin cậy, thời hạn và các chính sách TLS liên quan.
-5. Sau khi handshake thành công, HTTP được gửi trong dữ liệu được mã hóa; edge giải mã để WAF có thể kiểm tra.
+1. Client sends `ClientHello`, proposing versions/protocols, cipher suites, and key-exchange data; often includes **SNI** and **ALPN**.
+2. Edge replies with `ServerHello` containing negotiated choices; both sides derive TLS session keys.
+3. Edge proves server identity via its certificate and protocol-protected handshake messages.
+4. Client verifies the certificate against hostname, trusted CA chain, validity period, and TLS policies.
+5. Once the handshake succeeds, HTTP travels encrypted; the edge decrypts so the WAF can inspect it.
 
-Sơ đồ trên rút gọn cơ chế TLS 1.3. Các bước TLS 1.2 khác ở một số chi tiết. Với TLS 1.3, nhiều thông điệp handshake sau `ServerHello`, gồm certificate, được mã hóa; một bản pcap ngoài đường truyền **không tự nhìn được đầy đủ chứng chỉ hoặc request HTTP**.
+This summarizes TLS 1.3 conceptually; TLS 1.2 differs in several details. In TLS 1.3, many post-`ServerHello` handshake messages—including certificates—are encrypted, so an external packet capture **does not automatically reveal certificates or HTTP requests**.
 
-### 4.2. SNI và ALPN quyết định điều gì?
+### 4.2. What Do SNI and ALPN Determine?
 
-**SNI (Server Name Indication)** trong TLS giúp client báo tên máy chủ mong muốn để edge chọn cấu hình/chứng chỉ phù hợp, ví dụ `shop.example.test`. **ALPN (Application-Layer Protocol Negotiation)** giúp hai bên đàm phán giao thức ứng dụng trên TLS, chẳng hạn HTTP/1.1 hay HTTP/2; QUIC cũng sử dụng TLS 1.3 theo cách của giao thức QUIC.
+**SNI (Server Name Indication)** in TLS lets the client indicate the desired hostname so the edge picks the matching config/certificate, e.g., `shop.example.test`. **ALPN (Application-Layer Protocol Negotiation)** negotiates the application protocol over TLS, such as HTTP/1.1 or HTTP/2; QUIC likewise embeds TLS 1.3 semantics.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- **SNI khác HTTP `Host` hoặc HTTP/2/3 `:authority`.** Chúng xuất hiện ở các giai đoạn khác nhau; thiết bị phải có chính sách định tuyến/vhost nhất quán để tránh truy cập nhầm site hay bypass policy.
-- SNI có thể không tồn tại trong mọi trường hợp; với **Encrypted ClientHello (ECH)** ở những môi trường có hỗ trợ, một phần thông tin tên máy chủ được che khỏi người quan sát bên ngoài.
-- Edge kết thúc TLS vẫn có khả năng xử lý yêu cầu cho hostname phù hợp với cấu hình và quyền giải mã; không thể suy diễn khả năng quan sát SNI của bên thứ ba bằng khả năng của endpoint TLS.
-- **ALPN phía client–edge và phía edge–origin là độc lập.** Ví dụ browser dùng HTTP/2 tới edge trong khi edge gửi HTTP/1.1 tới origin.
+- **SNI differs from HTTP `Host` or HTTP/2/3 `:authority`.** They occur at different stages; enforce consistent vhost/routing policies to prevent serving the wrong site or bypassing rules.
+- SNI is not always present; with **Encrypted ClientHello (ECH)** in supporting environments, hostname info is hidden from passive observers.
+- A TLS-terminating edge still handles requests for configured hostnames within its decryption authority; third-party passive visibility into SNI does not equal TLS endpoint visibility.
+- **Client–edge ALPN and edge–origin ALPN are independent.** A browser can speak HTTP/2 to the edge while the edge speaks HTTP/1.1 to the origin.
 
-Không nên dùng một mình SNI, Host hay path để **xác thực người dùng**; chúng là thành phần định tuyến/ngữ cảnh, không thay thế xác thực và phân quyền.
+Never use SNI, `Host`, or path alone to **authenticate users**; they are routing/context metadata, never substitutes for authentication and authorization.
 
-### 4.3. Chứng chỉ public và chứng chỉ origin có thể khác nhau
+### 4.3. Public Certificates and Origin Certificates Can Differ
 
-Trong mô hình bridge:
+In the bridge model:
 
 ```text
 Client -- TLS A --> edge.shop.example.test / shop.example.test
@@ -195,82 +195,82 @@ Client -- TLS A --> edge.shop.example.test / shop.example.test
                    origin.internal.example
 ```
 
-Public certificate cần hợp lệ cho hostname mà **client** truy cập. Origin certificate cần hợp lệ cho tên mà **edge dùng để xác minh origin**, có thể là hostname nội bộ khác. Origin có thể sử dụng CA nội bộ được tin cậy theo chính sách rõ ràng; **không nên tắt kiểm tra chứng chỉ** chỉ vì backend ở mạng private.
+The public certificate must be valid for the hostname **clients** access. The origin certificate must be valid for the name **the edge uses to verify the origin**, which may be an internal hostname. Origins may use an internal CA explicitly trusted by policy; **never disable certificate verification** merely because the backend sits on a private network.
 
-Một origin chỉ trình diện chứng chỉ self-signed không được tin cậy sẽ gây lỗi xác minh ở edge nếu không cấu hình trust đúng. Giải pháp là cấp chứng chỉ phù hợp hoặc tin cậy CA/certificate theo quy trình được phép, thay vì bỏ qua certificate validation.
+An origin presenting an untrusted self-signed certificate will fail edge validation unless trust is properly configured. Fix this by issuing proper certs or adding the internal CA/cert to the edge trust store via approved processes—never by disabling validation.
 
-## 5. Trust boundary khi TLS bị giải mã ở WAF
+## 5. Trust Boundaries When TLS Is Decrypted at the WAF
 
-Ngay cả khi hai chặng mạng đều dùng TLS, có một khoảng xử lý **HTTP plaintext bên trong edge**. Những thành phần có thể tiếp cận dữ liệu gồm tiến trình kết thúc TLS, module WAF, plugin, bộ nhớ, hệ thống logging hoặc công cụ debug tùy kiến trúc.
+Even when both network legs use TLS, there is an interval of **plaintext HTTP inside the edge**. Components potentially accessing that data include the TLS terminator, WAF module, plugins, memory, logging pipelines, or debug tools depending on architecture.
 
-### 5.1. Bảo vệ private key, session secrets và cấu hình TLS
+### 5.1. Protecting Private Keys, Session Secrets, and TLS Config
 
-- Giữ private key trong kho an toàn, KMS/HSM hoặc cơ chế quản lý khóa được sản phẩm hỗ trợ; giới hạn tài khoản và tiến trình có quyền sử dụng.
-- Không sao chép khóa/chứng chỉ vào repository, image container public, ticket hoặc log.
-- Có quy trình cấp, gia hạn, thu hồi/đổi khóa, theo dõi expiry và kiểm tra deployment thực tế.
-- Kiểm soát người có quyền thay chứng chỉ, thay TLS policy và gắn WAF vào ứng dụng; ghi audit log.
-- Duy trì phiên bản TLS/cipher phù hợp chính sách hiện hành, tránh giao thức lỗi thời; thử tương thích client trước khi siết cấu hình.
-- Bảo vệ hệ điều hành, container, proxy module và giao diện quản trị của edge; thiết bị edge có quyền nhìn thấy nội dung nên là tài sản nhạy cảm.
+- Store private keys in secure vaults, KMS/HSM, or product-supported key stores; restrict accounts and processes with access.
+- Never commit keys/certificates into repositories, public container images, tickets, or logs.
+- Maintain processes for issuance, renewal, revocation/rotation, expiry alerts, and deployment verification.
+- Control who can swap certificates, alter TLS policies, or detach WAFs from apps; maintain audit logs.
+- Enforce modern TLS versions/ciphers per current policy, retiring deprecated protocols; test client compatibility before tightening.
+- Harden the edge OS, containers, proxy modules, and admin plane; any edge decrypting traffic is a high-value asset.
 
-**Chứng chỉ hợp lệ không đồng nghĩa WAF hoạt động.** TLS có thể thành công dù module WAF bị tắt, rule chỉ ở chế độ quan sát (*count/log*) hoặc request đi vào listener khác không gắn WAF.
+**A valid certificate does not prove the WAF is active.** TLS succeeds even if the WAF module is disabled, rules are in observe mode (*count/log*), or traffic hits a separate listener lacking a WAF.
 
-### 5.2. Xác thực origin và ngăn bypass WAF
+### 5.2. Origin Authentication and Preventing WAF Bypass
 
-Một lỗ hổng kiến trúc thường gặp là `origin` vẫn truy cập công khai trực tiếp. Kẻ tấn công có thể gửi request trực tiếp đến origin IP/hostname, qua đó **bỏ qua toàn bộ WAF** dù trình duyệt thông thường đi qua CDN/WAF.
+A frequent architectural flaw is leaving the `origin` directly reachable publicly. Attackers can send requests straight to the origin IP/hostname, **bypassing the entire WAF** even though normal browsers route through the CDN/WAF.
 
 ```text
-Đường được thiết kế:
+Intended path:
 Internet → WAF/Edge → Origin
 
-Đường bypass ngoài ý muốn:
+Unintended bypass path:
 Internet ────────────→ Origin
 ```
 
-Cần kết hợp các kiểm soát phù hợp:
+Combine appropriate controls:
 
-1. Đặt origin trong mạng riêng khi có thể; hạn chế route và public exposure.
-2. Ở ingress firewall/SG origin, chỉ cho phép **nguồn thực tế của edge** hoặc cơ chế private connectivity được hỗ trợ.
-3. Xác thực edge tại origin bằng **mTLS** hoặc một cơ chế danh tính độc lập khi mức rủi ro yêu cầu; không coi danh sách IP thay cho xác thực.
-4. Nếu dùng CDN/proxy có IP thay đổi, quản lý nguồn tin cậy bằng danh sách/đối tượng do nhà cung cấp hỗ trợ và quy trình cập nhật an toàn.
-5. Kiểm thử request trực tiếp đến origin từ nguồn không được phép, không chỉ dựa vào DNS công khai không trỏ tới origin.
+1. Place origins in private networks when feasible; minimize routing and public exposure.
+2. On origin ingress firewalls/SGs, allow only **verified edge source ranges** or supported private connectivity.
+3. Authenticate the edge to the origin using **mTLS** or an independent identity mechanism when risk warrants; never rely on IP lists alone as authentication.
+4. If CDN/proxy IPs rotate, manage trusted sources using official provider lists/objects and automated safe updates.
+5. Test direct connections to the origin from unauthorized sources rather than relying solely on public DNS not pointing to the origin.
 
-Một header bí mật hoặc `X-Forwarded-For` **đơn độc** không phải biện pháp chống bypass đủ mạnh nếu nguồn bên ngoài có thể giả mạo hoặc đọc được giá trị. Không có một kiểm soát đơn lẻ bảo đảm origin không thể bị truy cập ngoài ý muốn.
+A secret header or `X-Forwarded-For` **alone** is not a robust anti-bypass defense if outsiders can spoof or discover it. No single control guarantees the origin cannot be reached inadvertently.
 
-### 5.3. Đường mạng giữa edge và origin
+### 5.3. Network Path Between Edge and Origin
 
-Khi edge và origin nằm ở những vùng mạng khác nhau, cần kiểm soát:
+When edge and origin reside in separate network zones, govern:
 
-- **Egress từ edge:** chỉ tới đúng backend/port và các dịch vụ hạ tầng cần thiết.
-- **Ingress vào origin:** chỉ từ edge hợp lệ; tránh allow toàn bộ VPC/subnet nếu không cần.
-- **DNS nội bộ và định tuyến:** đảm bảo tên origin phân giải về IP mong đợi, tránh public DNS vô tình chuyển qua Internet.
-- **TLS B:** kiểm tra hostname/certificate/CA, không sử dụng chế độ bỏ xác minh để “chữa” lỗi.
-- **Log/metrics:** có thể truy vết cả hai chặng bằng request ID và timestamp; không kỳ vọng cùng một TCP 5-tuple xuyên qua reverse proxy.
+- **Egress from edge:** permit only target backend hosts/ports and essential infrastructure services.
+- **Ingress to origin:** permit only approved edges; avoid allowing entire VPCs/subnets needlessly.
+- **Internal DNS and routing:** ensure origin names resolve to expected private IPs rather than hairpinning across the public Internet.
+- **TLS B:** enforce hostname/cert/CA checks; never disable verification to “fix” errors.
+- **Logs/metrics:** trace both hops via request IDs and timestamps; do not expect an identical TCP 5-tuple across a reverse proxy.
 
-Một **security group cho phép TCP/8443** không chứng minh origin được xác thực; nó chỉ cung cấp điều kiện reachability ở tầng mạng.
+A **security group permitting TCP/8443** does not prove origin authentication; it provides network-layer reachability only.
 
-## 6. mTLS trước và sau WAF: danh tính của ai được xác minh?
+## 6. mTLS Before and After the WAF: Whose Identity Is Verified?
 
-**Mutual TLS (mTLS)** cho phép cả hai phía xuất trình và xác minh chứng chỉ theo cấu hình. Khi edge kết thúc TLS, các phiên độc lập có danh tính khác nhau:
+**Mutual TLS (mTLS)** lets both sides present and verify certificates per configuration. When an edge terminates TLS, the two independent sessions carry distinct identities:
 
 ```text
 Client ── mTLS A ──> Edge/WAF ── mTLS B ──> Origin
-  danh tính client   chứng chỉ edge         danh tính proxy/edge
+  client identity    edge cert              proxy/edge identity
 ```
 
-Trong phiên A, edge có thể xác minh **client certificate**. Trong phiên B, origin thường chỉ thấy edge như một TLS client nếu edge sử dụng chứng chỉ riêng; origin **không tự nhìn thấy chứng chỉ client ở phiên A**.
+In session A, the edge verifies the **client certificate**. In session B, the origin normally sees only the edge as a TLS client using the edge's certificate; the origin **does not automatically see session A's client certificate**.
 
-Nếu ứng dụng cần danh tính client được xác minh tại edge, phải có cơ chế chuyển tiếp ngữ cảnh danh tính được bảo vệ:
+If the application needs edge-verified client identity, pass identity context over a protected channel:
 
-- Edge chỉ thêm các header định danh sau khi đã **xác minh chứng chỉ**, và xóa/ghi đè các header cùng tên do client gửi.
-- Origin chỉ tin header này qua **kênh đã xác thực từ edge** (ví dụ mTLS và giới hạn mạng); không tin header tùy ý từ Internet.
-- Với yêu cầu cao, dùng token/chữ ký hoặc cơ chế ủy quyền danh tính có thời hạn, ràng buộc audience và kiểm tra tại origin.
-- Phân biệt rõ chứng chỉ **client người dùng** với chứng chỉ **edge làm client tới origin**.
+- The edge injects identity headers only after **verifying the client certificate**, stripping/overwriting any same-named headers sent by clients.
+- The origin trusts those headers solely over an **authenticated edge channel** (e.g., mTLS plus network restrictions), never from arbitrary Internet connections.
+- For higher assurance, use signed tokens or short-lived delegated identity assertions with audience binding validated at the origin.
+- Clearly distinguish **end-user client certificates** from the **edge's client certificate toward the origin**.
 
-**WAF không thay hệ thống xác thực danh tính.** Rule nhận diện request đáng ngờ không chứng minh ai đang gửi request, cũng không quyết định người dùng có được xem dữ liệu hay không.
+**A WAF does not replace an identity system.** Rules flagging suspicious requests do not prove who sent them or authorize data access.
 
-### 6.1. `X-Forwarded-For`, `Forwarded` và `X-Forwarded-Proto`
+### 6.1. `X-Forwarded-For`, `Forwarded`, and `X-Forwarded-Proto`
 
-Proxy thường chuyển thông tin về client ban đầu qua các header như:
+Proxies often pass original client metadata via headers such as:
 
 ```http
 X-Forwarded-For: 192.0.2.10
@@ -278,25 +278,25 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: shop.example.test
 ```
 
-Đây chỉ là **ví dụ**, không phải bằng chứng có thể tin ngay. Client có thể tự gửi header trùng tên nếu edge không xử lý đúng. Trong chuỗi nhiều proxy, phải có **danh sách proxy tin cậy**, quy tắc loại bỏ/ghi đè header không đáng tin, và xác định đúng IP client dựa trên vị trí proxy.
+These are **examples only**, not inherently trustworthy. Clients can send identical headers if the edge fails to sanitize them. Across multi-proxy chains, maintain a **trusted proxy list**, strip/overwrite untrusted headers, and extract client IP properly based on proxy position.
 
-Nếu origin cho phép truy cập trực tiếp, một đối tượng bên ngoài có thể gửi `X-Forwarded-Proto: https` dù kết nối không được TLS bảo vệ; ứng dụng không được suy ra transport an toàn chỉ từ header đến từ nguồn bất kỳ.
+If the origin accepts direct connections, an outsider can send `X-Forwarded-Proto: https` over plain HTTP; applications must never infer transport security from headers arriving from untrusted sources.
 
-## 7. WAF đọc gì sau TLS termination?
+## 7. What Does the WAF Read After TLS Termination?
 
-Một WAF được tích hợp đúng vào pipeline HTTP có thể kiểm tra một số thuộc tính sau (tùy sản phẩm, cấu hình và giới hạn kích thước):
+A WAF properly integrated into the HTTP pipeline can inspect attributes such as these (depending on product, config, and size caps):
 
-| Thành phần HTTP | Ví dụ | Mục đích phòng vệ |
+| HTTP Component | Example | Defensive Purpose |
 |---|---|---|
-| Method | `GET`, `POST`, `PUT` | Phát hiện method ngoài danh sách nghiệp vụ, áp chính sách endpoint. |
-| Path và query | `/api/orders?id=123` | Phát hiện mẫu tấn công, kiểm soát URL nhạy cảm. |
-| Headers | `Host`, `Content-Type`, `User-Agent` | Kiểm tra định dạng, protocol anomalies, hành vi client. |
-| Cookies | Session cookie và thuộc tính liên quan | Áp luật/điều kiện hoặc ghi nhận tín hiệu rủi ro theo khả năng WAF. |
-| Request body | JSON, form fields, multipart | Tìm dấu hiệu injection hoặc payload bất thường trong phạm vi được parse. |
-| Source context | IP sau chuỗi proxy tin cậy, ASN, vị trí, danh tính edge có thể xác minh | Rate limit, allow/deny, bot/risk policies. |
-| Response (nếu hỗ trợ) | HTTP status, một số header/body | Chính sách/log/kiểm tra dữ liệu ở chiều trả lời; không phải WAF nào cũng kiểm tra toàn bộ. |
+| Method | `GET`, `POST`, `PUT` | Detect unexpected methods; enforce per-endpoint contracts. |
+| Path and query | `/api/orders?id=123` | Detect attack patterns; guard sensitive URLs. |
+| Headers | `Host`, `Content-Type`, `User-Agent` | Check format, protocol anomalies, client behavior. |
+| Cookies | Session cookies and attributes | Apply rules/conditions or risk signals per WAF capabilities. |
+| Request body | JSON, form fields, multipart | Scan for injection or anomalous payloads within parser limits. |
+| Source context | Trusted-proxy-verified IP, ASN, geo, edge-verified identity | Rate limiting, allow/deny, bot/risk policies. |
+| Response (if supported) | HTTP status, select headers/body | Response policy/logging/data checks; not every WAF inspects full responses. |
 
-Ví dụ một request bình thường:
+Example normal request:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -307,122 +307,122 @@ Authorization: Bearer <redacted>
 {"itemId":"SKU-123","quantity":2}
 ```
 
-Nếu WAF nhận HTTP sau giải mã, nó có thể đánh giá method, path, header và JSON trong giới hạn cấu hình. Tuy nhiên, ví dụ có `Authorization` nhắc rằng **log WAF không nên lưu token nguyên văn**. Quy tắc bảo mật nhật ký và masking phải được thiết kế ngay từ đầu.
+Receiving decrypted HTTP enables the WAF to evaluate method, path, headers, and JSON within configured bounds. Yet the presence of `Authorization` highlights that **WAF logs must not store raw tokens**. Design log-security and masking rules from the start.
 
-### 7.1. Bốn loại hành động thường gặp
+### 7.1. Four Common Action Types
 
-1. **Allow:** request qua lớp WAF để tiếp tục đến origin; không đồng nghĩa người dùng được ứng dụng cấp quyền.
-2. **Block:** WAF/edge từ chối và trả response phù hợp, thường có HTTP status do sản phẩm cấu hình.
-3. **Count/Log/Monitor:** chỉ ghi nhận khi rule khớp, request vẫn có thể đi tiếp; thích hợp đo false positive trước khi bật chặn.
-4. **Rate limit / Challenge / CAPTCHA:** điều tiết hoặc yêu cầu bước xác nhận theo tính năng sản phẩm. Các biện pháp này có thể ảnh hưởng API, ứng dụng di động hoặc client tự động.
+1. **Allow:** request clears the WAF toward the origin; does not imply application authorization.
+2. **Block:** WAF/edge rejects and responds, typically with a product-configured HTTP status.
+3. **Count/Log/Monitor:** records rule matches while letting requests continue; ideal for measuring false positives before blocking.
+4. **Rate limit / Challenge / CAPTCHA:** throttles or demands extra verification per product features. These can disrupt APIs, mobile apps, or automated clients.
 
-Kết quả thực tế phụ thuộc **thứ tự rule, phạm vi rule, action của group, ngoại lệ, host/path, giao thức và mode triển khai**. Không nên kết luận “đã có rule” nghĩa là request chắc chắn bị chặn.
+Actual outcomes depend on **rule ordering, rule scope, group actions, exceptions, host/path, protocol, and deployment mode**. Never assume “rule enabled” guarantees requests are blocked.
 
-### 7.2. Chuẩn hóa dữ liệu và parser consistency
+### 7.2. Data Normalization and Parser Consistency
 
-WAF và origin cần hiểu **cùng một request**. Các biểu diễn khác nhau như percent-encoding, Unicode normalization, duplicate headers, HTTP/2 → HTTP/1.1 conversion, chunked transfer và cách xử lý request body có thể tạo khác biệt giữa proxy/WAF và backend.
+The WAF and origin must interpret **the exact same request**. Variations in percent-encoding, Unicode normalization, duplicate headers, HTTP/2 → HTTP/1.1 translation, chunked transfers, and body parsing can cause proxy/WAF and backend divergence.
 
-Ví dụ hai thành phần diễn giải URL hoặc `Content-Length`/`Transfer-Encoding` không nhất quán có thể làm phát sinh **HTTP request smuggling/desynchronization** ở một số kiến trúc. Cần:
+For example, inconsistent URL or `Content-Length`/`Transfer-Encoding` handling across two components can enable **HTTP request smuggling/desynchronization** in some architectures. Mitigations:
 
-- Cập nhật proxy, WAF và web server; thống nhất cách chuẩn hóa/parse HTTP.
-- Từ chối request mơ hồ, header bất hợp lệ và các dạng framing đáng ngờ theo chính sách của nền tảng.
-- Kiểm chứng những đường HTTP/1.1, HTTP/2, HTTP/3 và các bước downgrade/proxy chuyển giao thức được hỗ trợ.
-- Tránh dùng rule đơn giản chỉ dựa vào một chuỗi văn bản như biện pháp duy nhất chống khai thác.
+- Patch proxies, WAFs, and web servers; align HTTP normalization/parsing behavior.
+- Reject ambiguous requests, malformed headers, and suspicious framing per platform capability.
+- Verify HTTP/1.1, HTTP/2, HTTP/3 paths and supported protocol downgrades/translations.
+- Avoid relying solely on naive string-matching rules against exploitation.
 
-### 7.3. Giới hạn kích thước request và định dạng payload
+### 7.3. Request Size Limits and Payload Formats
 
-WAF có thể giới hạn số byte của body được inspect hoặc chỉ hỗ trợ một số loại nội dung. Các luồng `multipart/form-data`, file upload lớn, JSON lồng sâu, GraphQL, streaming body, WebSocket upgrade hoặc gRPC có thể cần cấu hình/đường kiểm tra riêng.
+WAFs may cap inspected body bytes or support only specific content types. `multipart/form-data`, large uploads, deeply nested JSON, GraphQL, streamed bodies, WebSocket upgrades, or gRPC may require separate configs or inspection paths.
 
-Nếu chỉ kiểm tra một phần body, phần còn lại có thể nằm ngoài tầm nhìn của rule. Cần biết **WAF sẽ xử lý thế nào khi vượt giới hạn**: bỏ qua phần còn lại, cho qua, chặn, hoặc áp cách xử lý theo cấu hình. Không được mặc định một request đã “đi qua WAF” thì mọi byte đều được quét.
+If only a body prefix is inspected, trailing bytes evade body rules. Know **how the WAF behaves past its cap**: skip remainder, pass through, block, or apply configured handling. Never assume “went through WAF” means every byte was scanned.
 
-Đặc biệt, nếu ứng dụng tự mã hóa dữ liệu **bên trong** JSON payload, TLS termination chỉ giải mã lớp TLS; WAF vẫn không đọc được nội dung được mã hóa ở tầng ứng dụng trừ khi có cơ chế giải mã riêng được cho phép.
+Specifically, if the application encrypts fields **inside** a JSON payload, TLS termination decrypts only the TLS layer; the WAF still cannot read application-encrypted contents without authorized decryption integration.
 
-## 8. HTTP/2, HTTP/3 và những giao thức có ảnh hưởng đến WAF
+## 8. HTTP/2, HTTP/3, and Protocols Affecting the WAF
 
-### 8.1. Client–edge và edge–origin có thể dùng giao thức khác nhau
-
-```text
-Trình duyệt → Edge: HTTP/2 qua TLS 1.3 (TCP/443)
-Edge → Origin: HTTP/1.1 qua TLS 1.2 hoặc TLS 1.3 (TCP/8443)
-```
-
-Hoặc:
+### 8.1. Client–Edge and Edge–Origin Can Use Different Protocols
 
 ```text
-Trình duyệt → Edge: HTTP/3 qua QUIC (UDP/443)
-Edge → Origin: HTTP/2 qua TLS (TCP/443)
+Browser → Edge: HTTP/2 over TLS 1.3 (TCP/443)
+Edge → Origin:  HTTP/1.1 over TLS 1.2 or TLS 1.3 (TCP/8443)
 ```
 
-WAF vẫn có thể phân tích HTTP sau khi thành phần biên xử lý HTTP/2/HTTP/3 nếu nền tảng hỗ trợ. Cần chắc chắn traffic qua **mọi listener/giao thức được công bố** đều được gắn chính sách WAF. Nếu chỉ cấu hình WAF cho TCP/443 nhưng site cũng phục vụ HTTP/3 ở UDP/443 qua một stack khác, có thể tạo lỗ hổng giám sát hoặc khác biệt policy.
-
-### 8.2. HTTP/3 dùng QUIC chứ không dùng TLS record trên TCP
-
-QUIC sử dụng UDP và tích hợp TLS 1.3 handshake vào giao thức QUIC. Nói “TLS termination cho HTTP/3” là hợp lý về **vai trò đầu mối mật mã**, nhưng triển khai không giống hệt kết thúc một phiên TLS-over-TCP. Proxy ở edge phải hỗ trợ QUIC/HTTP/3 nếu muốn nhận kết nối này, và WAF cần tích hợp với HTTP stack tương ứng.
-
-Không thấy TCP SYN tới `443` không chứng minh site không hoạt động; client có thể đang dùng QUIC/UDP. Khi phân tích packet cần xem cả TCP `443`, UDP `443` và khả năng giao thức fallback.
-
-### 8.3. Session resumption và TLS 1.3 0-RTT
-
-Session resumption có thể giảm chi phí handshake. Với **TLS 1.3 early data (0-RTT)** trong trường hợp triển khai hỗ trợ, một số dữ liệu ứng dụng có thể được gửi sớm và có **rủi ro replay**; cần kiểm soát theo chính sách của edge và ứng dụng, nhất là các thao tác thay đổi trạng thái.
-
-Không phải WAF hoặc CDN nào cũng bật/nhận 0-RTT, và cách xử lý early data khác nhau. Phải xác minh hành vi thực tế, ngăn chấp nhận request không phù hợp và đảm bảo các kiểm soát ứng dụng quan trọng không dựa vào giả định rằng mọi request luôn theo handshake đầy đủ.
-
-### 8.4. WebSocket, gRPC và kết nối tồn tại lâu
-
-WebSocket có thể bắt đầu bằng HTTP upgrade (với HTTP/1.1) rồi chuyển sang luồng thông điệp khác. gRPC thường dùng HTTP/2 và có thể truyền streaming request/response. Nhiều WAF kiểm tra tốt **pha HTTP ban đầu** nhưng khả năng inspect từng thông điệp/stream về sau phụ thuộc sản phẩm. Cần test rõ tính năng được hỗ trợ, kích thước body, timeout và đường routing; không giả định mọi nội dung ứng dụng trên kênh lâu dài đều được WAF xem.
-
-## 9. Triển khai theo môi trường: CDN, cloud WAF và reverse proxy
-
-### 9.1. CDN/reverse proxy có WAF tích hợp
+Or:
 
 ```text
-Internet → CDN/Reverse proxy (TLS A + WAF + cache) → TLS B → Origin private
+Browser → Edge: HTTP/3 over QUIC (UDP/443)
+Edge → Origin:  HTTP/2 over TLS (TCP/443)
 ```
 
-Những nội dung cần thiết kế bao gồm: tên miền và chứng chỉ public tại edge, DNS trỏ tới edge, chế độ kết nối origin, origin certificate verification, cache policy, rule WAF, bot/rate limiting, log và bảo vệ origin trước truy cập trực tiếp.
+The WAF can still inspect HTTP once the edge decodes HTTP/2 or HTTP/3 if supported by the platform. Ensure traffic on **every advertised listener/protocol** attaches the WAF policy. Configuring the WAF solely on TCP/443 while serving HTTP/3 over UDP/443 on a separate stack creates monitoring gaps or policy skew.
 
-**Cache cũng ảnh hưởng quan sát:** request được edge đáp ứng từ cache có thể không tới origin. Một response `200` tại client không chứng minh origin nhận request đó. WAF có thể áp chính sách ở các giai đoạn khác nhau so với cache tùy nhà cung cấp; cần biết thứ tự pipeline của sản phẩm đang dùng.
+### 8.2. HTTP/3 Uses QUIC, Not TLS Records Over TCP
 
-### 9.2. AWS WAF gắn với dịch vụ nhận HTTP
+QUIC runs over UDP and integrates the TLS 1.3 handshake into the QUIC protocol. Speaking of “TLS termination for HTTP/3” makes sense in terms of **cryptographic endpoint role**, though implementation differs from terminating TLS-over-TCP. Edge proxies must support QUIC/HTTP/3 to accept these connections, and the WAF must hook into that HTTP stack.
 
-Trong kiến trúc AWS, **AWS WAF** có thể gắn với một số loại tài nguyên như CloudFront, Application Load Balancer hoặc API Gateway theo khả năng hỗ trợ. Các thành phần nhận HTTPS như CloudFront/ALB/API Gateway thường xử lý TLS; WAF đánh giá request HTTP thông qua **tích hợp với tài nguyên đó**. Vì vậy, phát biểu “AWS WAF tự nắm private key và terminate TLS” là không chính xác nếu không xét thành phần thực tế.
+Seeing no TCP SYN on `443` does not prove a site is down; clients may be using QUIC/UDP. When capturing packets, check TCP `443`, UDP `443`, and protocol fallback behavior.
 
-Ví dụ:
+### 8.3. Session Resumption and TLS 1.3 0-RTT
+
+Session resumption lowers handshake overhead. With **TLS 1.3 early data (0-RTT)** where enabled, initial application data arrives early and carries **replay risk**; enforce edge and application policies accordingly, especially for state-changing requests.
+
+Not every WAF or CDN supports 0-RTT, and early-data handling varies. Verify actual behavior, block unsafe early-data acceptance, and ensure critical application checks never assume every request completed a full round-trip handshake.
+
+### 8.4. WebSocket, gRPC, and Long-Lived Connections
+
+WebSockets initiate via HTTP upgrade (under HTTP/1.1) or stream setup before switching to frame streams. gRPC typically runs over HTTP/2 and supports streaming requests/responses. Many WAFs inspect the **initial HTTP phase** well while per-message/stream inspection depends on the product. Test supported features, body caps, timeouts, and routing explicitly; never assume long-lived channel messages are all WAF-inspected.
+
+## 9. Deployment Across Environments: CDN, Cloud WAF, and Reverse Proxy
+
+### 9.1. Integrated CDN/Reverse Proxy with WAF
+
+```text
+Internet → CDN/Reverse proxy (TLS A + WAF + cache) → TLS B → Private origin
+```
+
+Design decisions include: edge domain and public cert, DNS pointing to edge, origin connection mode, origin cert verification, cache policy, WAF rules, bot/rate limits, logging, and direct-origin protection.
+
+**Caching affects visibility:** edge cache hits may never reach the origin. A client `200` does not prove the origin saw that request. WAF evaluation may happen before or after cache lookups depending on vendor; learn your platform's exact pipeline order.
+
+### 9.2. AWS WAF Attached to HTTP-Receiving Services
+
+In AWS architectures, **AWS WAF** attaches to resources such as CloudFront, Application Load Balancer, or API Gateway where supported. HTTP-receiving services like CloudFront/ALB/API Gateway handle TLS; AWS WAF evaluates HTTP requests via **integration with those resources**. Thus, saying “AWS WAF holds private keys and terminates TLS itself” is inaccurate without naming the attached resource.
+
+Example:
 
 ```text
 Client ── HTTPS ──> CloudFront/ALB ── HTTP request metadata ──> AWS WAF evaluation
                              |
-                             +── HTTP hoặc HTTPS ──> Origin/Target
+                             +── HTTP or HTTPS ──> Origin/Target
 ```
 
-Các yêu cầu cần xác minh riêng: WAF Web ACL đã liên kết với đúng distribution/ALB/stage chưa, listener TLS/certificate thuộc dịch vụ nào, origin protocol policy là HTTP hay HTTPS, backend có chấp nhận traffic chỉ từ lớp được phép hay không, và có endpoint khác đi vòng WAF không.
+Verify explicitly: is the WAF Web ACL associated with the exact distribution/ALB/stage, which service holds the TLS listener/cert, is origin protocol policy HTTP or HTTPS, does the backend restrict traffic exclusively to that tier, and do any alternate endpoints bypass the WAF?
 
-### 9.3. Reverse proxy tự quản lý và WAF module
+### 9.3. Self-Managed Reverse Proxy and WAF Module
 
-Trong mô hình tự quản lý, NGINX, Apache hoặc reverse proxy khác có thể thực hiện TLS termination và HTTP proxying, đồng thời tích hợp WAF engine như ModSecurity theo module/cấu hình được triển khai. **Khả năng inspection và cú pháp kích hoạt WAF không tự xuất hiện chỉ vì reverse proxy đã bật HTTPS.**
+In self-managed setups, NGINX, Apache, or another proxy performs TLS termination and HTTP proxying while integrating a WAF engine like ModSecurity via a loaded module/config. **Inspection capabilities and WAF syntax do not appear automatically just because HTTPS is enabled on the reverse proxy.**
 
-Ví dụ NGINX bên dưới tập trung vào **hai phiên TLS** và xác minh chứng chỉ origin. Nó **chưa chứa cấu hình bật WAF engine/rule set**; phần đó phải được tích hợp riêng, đúng module và phiên bản thực tế:
+The NGINX example below focuses strictly on **two TLS sessions** and origin certificate verification. It **omits enabling a WAF engine/rule set**; integrate and verify that separately per your exact module and version:
 
 ```nginx
 server {
     listen 443 ssl;
     server_name app.example.test;
 
-    # Chứng chỉ của hostname public mà browser truy cập.
+    # Certificate for the public hostname accessed by browsers.
     ssl_certificate     /etc/nginx/tls/public-fullchain.pem;
     ssl_certificate_key /etc/nginx/tls/public-private.key;
     ssl_protocols TLSv1.2 TLSv1.3;
 
     location / {
-        # Bảo vệ cả chặng tới origin bằng TLS B.
+        # Protect the origin hop with TLS B as well.
         proxy_pass https://origin.internal.example:8443;
 
-        # Chỉ thiết lập header theo proxy tin cậy.
+        # Set forwarding headers only at a trusted proxy.
         proxy_set_header Host app.example.test;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $remote_addr;
 
-        # SNI và xác minh chứng chỉ origin.
+        # SNI and origin certificate verification.
         proxy_ssl_server_name on;
         proxy_ssl_name origin.internal.example;
         proxy_ssl_verify on;
@@ -432,68 +432,68 @@ server {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. Browser xác minh certificate public của `app.example.test`. NGINX giải mã phiên A.
-2. NGINX tạo TLS B tới `origin.internal.example:8443`; bật `proxy_ssl_verify on` để xác minh origin.
-3. `proxy_ssl_name` đặt tên dùng cho SNI/xác minh hostname origin trong ngữ cảnh cấu hình được hỗ trợ.
-4. `X-Forwarded-For $remote_addr` phản ánh IP của **peer trực tiếp nhìn từ NGINX**, không chắc là IP người dùng ban đầu nếu trước NGINX còn CDN/proxy. Muốn khôi phục client IP qua nhiều proxy, cần cấu hình danh sách proxy tin cậy và xử lý `real_ip`/headers thích hợp; không được tin header do client tự gửi.
-5. `Host app.example.test` là giá trị cố định trong ví dụ. Nếu một proxy phục vụ nhiều hostname, cần thiết kế định tuyến Host/SNI và giới hạn tên hợp lệ một cách rõ ràng.
-6. NGINX trên chỉ minh họa reverse proxy + TLS, **chưa có WAF inspection**. Phải bật module/tích hợp WAF đúng cách, áp rule phù hợp và kiểm tra log trước khi khẳng định được bảo vệ.
+1. Browsers verify the public certificate of `app.example.test`. NGINX decrypts session A.
+2. NGINX opens TLS B to `origin.internal.example:8443`, enabling `proxy_ssl_verify on` to validate the origin.
+3. `proxy_ssl_name` sets the hostname for origin SNI/certificate verification where supported.
+4. `X-Forwarded-For $remote_addr` reflects the **direct peer IP seen by NGINX**, which is not the end-user IP if a CDN/proxy sits ahead of NGINX. Recovering client IP across proxies requires configuring trusted proxies and `real_ip`/header rules properly; never trust client-supplied headers.
+5. `Host app.example.test` is hardcoded in this example. Multi-tenant/multi-host proxies need explicit Host/SNI routing and allowed-hostname enforcement.
+6. This NGINX snippet shows reverse proxy + TLS only, **not WAF inspection**. Load/enable the WAF module, attach rules, and check logs before claiming WAF protection.
 
-Các đường dẫn certificate là placeholder; ví dụ cần được điều chỉnh theo hệ điều hành, phiên bản NGINX, cách tải module, hạ tầng mạng, cấu hình origin và chính sách TLS. Không đưa private key thực vào giáo trình hoặc repository.
+Certificate paths are placeholders; adapt for OS, NGINX version, module loading, networking, origin config, and TLS policy. Never commit real private keys into tutorials or repositories.
 
-### 9.4. Ví dụ pipeline logic cho một chính sách WAF
+### 9.4. Logical Pipeline Example for a WAF Policy
 
 ```text
-TLS termination tại edge
+TLS termination at edge
       ↓
-Xác định site / Host / client context đáng tin
+Identify site / Host / trusted client context
       ↓
-Parse và chuẩn hóa HTTP request
+Parse and normalize HTTP request
       ↓
-Kiểm tra kích thước / định dạng / rule ứng dụng / rate limit
-      ├── Block hoặc Challenge → phản hồi từ edge + log
-      └── Allow → proxy qua HTTPS tới origin
+Check size / format / app rules / rate limits
+      ├── Block or Challenge → respond from edge + log
+      └── Allow → proxy over HTTPS to origin
                         ↓
                  Origin auth + validation
                         ↓
-                 Response trở lại client
+                 Response back to client
 ```
 
-Khi bật rule mới, nên bắt đầu bằng chế độ monitor/count trong phạm vi hợp lý để ước lượng false positive, sau đó bật block có kiểm soát, theo dõi tỷ lệ lỗi và chuẩn bị rollback.
+When enabling new rules, start in monitor/count mode over an appropriate window to gauge false positives, then enable controlled blocking, track error rates, and prepare rollbacks.
 
-## 10. Quản lý chứng chỉ và xoay vòng khóa
+## 10. Certificate Management and Key Rotation
 
-Việc TLS termination tại WAF tăng số điểm cần quản lý chứng chỉ:
+Terminating TLS at the WAF increases the number of certificates to manage:
 
-| Chứng chỉ/khóa | Được sử dụng ở đâu? | Cần kiểm tra |
+| Certificate / Key | Where Used? | What to Check |
 |---|---|---|
-| Public server certificate | Edge chứng minh hostname public trước browser | SAN đúng tên, chain, hạn dùng, private key, chế độ gia hạn. |
-| Origin server certificate | Origin chứng minh danh tính trước edge | SAN đúng tên mà edge xác minh, CA/trust chain, hạn dùng, SNI. |
-| Edge client certificate (nếu mTLS B) | Edge xác thực chính mình với origin | Danh tính proxy, phạm vi CA, hạn dùng và quyền thay cert. |
-| Client certificate (nếu mTLS A) | Client xác thực với edge | CA tin cậy, chính sách danh tính, thu hồi/expiry, ánh xạ danh tính ứng dụng. |
+| Public server certificate | Edge proves public hostname to browsers | Accurate SANs, chain, expiry, private key security, renewal automation. |
+| Origin server certificate | Origin proves identity to edge | SAN matching what edge verifies, CA/trust chain, expiry, SNI. |
+| Edge client certificate (if mTLS B) | Edge authenticates to origin | Proxy identity, CA scope, expiry, rotation permissions. |
+| Client certificate (if mTLS A) | Client authenticates to edge | Trusted CA, identity policy, revocation/expiry, app identity mapping. |
 
-### 10.1. Quy trình đổi chứng chỉ không gây gián đoạn ngoài ý muốn
+### 10.1. Zero-Downtime Certificate Rotation Workflow
 
-1. Kiểm kê **hostname, SAN, endpoint, listener, trust store, key owner, ngày hết hạn** của cả hai phiên TLS.
-2. Cấp/gia hạn chứng chỉ mới với chain phù hợp; kiểm tra quyền truy cập private key và cấu hình của proxy.
-3. Nếu thay CA cho origin hoặc mTLS, chuẩn bị giai đoạn **cùng tin cậy CA cũ và mới** khi phù hợp để tránh gián đoạn.
-4. Thử trên môi trường staging/canary, xác minh handshake A và B bằng client và log TLS.
-5. Triển khai theo cơ chế reload/rotate được sản phẩm hỗ trợ, kiểm tra các edge node/region có cấu hình nhất quán.
-6. Theo dõi lỗi handshake, cảnh báo expiry và độ trễ; xác nhận WAF rule vẫn được áp dụng sau deploy.
-7. Thu hồi/tắt khóa, CA hoặc cấu hình cũ theo quy trình, không để bản sao private key ở hệ thống không cần thiết.
+1. Inventory **hostnames, SANs, endpoints, listeners, trust stores, key owners, and expiry dates** for both TLS sessions.
+2. Issue/renew new certs with full chains; verify private key permissions and proxy config.
+3. When rotating CAs for origin or mTLS, stage a period **trusting both old and new CAs** where suitable to avoid outages.
+4. Test in staging/canary; verify both handshakes A and B via clients and TLS logs.
+5. Deploy via supported reload/rotate mechanisms; confirm consistent config across all edge nodes/regions.
+6. Monitor handshake errors, expiry alerts, and latency; verify WAF rules remain enforced post-deploy.
+7. Revoke/retire old keys, CAs, or configs per policy; leave no stray private key copies on unneeded systems.
 
-Một sự cố hay gặp là chứng chỉ public mới đã triển khai nhưng **edge–origin TLS B vẫn lỗi** vì trust store hoặc hostname không khớp. Đừng gộp mọi lỗi “SSL handshake failed” thành một lỗi duy nhất; phải xác định **phiên A hay phiên B** đang thất bại.
+A common failure occurs when a new public certificate deploys smoothly yet **edge–origin TLS B breaks** due to trust store or hostname mismatch. Never lump every “SSL handshake failed” alert together; isolate whether **session A or session B** failed.
 
-## 11. Quan sát và kiểm tra hai phiên TLS
+## 11. Observing and Verifying Both TLS Sessions
 
-### 11.1. Dùng OpenSSL kiểm tra certificate public
+### 11.1. Inspecting the Public Certificate with OpenSSL
 
-Trên máy được phép kiểm tra endpoint:
+From a machine authorized to test the endpoint:
 
 ```bash
-# Kiểm tra bắt tay, tên host và chuỗi chứng chỉ của phiên client-edge.
+# Check handshake, hostname, and certificate chain of the client–edge session.
 openssl s_client \
   -connect app.example.test:443 \
   -servername app.example.test \
@@ -502,14 +502,14 @@ openssl s_client \
   -showcerts
 ```
 
-Các mục cần quan sát gồm phiên bản TLS, chứng chỉ được trình diện, SAN/hostname, chuỗi tin cậy, thời hạn, mã lỗi xác minh và ALPN nếu công cụ/phiên được cấu hình hỗ trợ. Khi dùng CA doanh nghiệp, máy kiểm thử cần trust store thích hợp; bỏ xác minh chứng chỉ để “cho qua” chỉ che mất lỗi.
+Observe TLS version, presented certificate, SANs/hostname, trust chain, validity dates, verification exit code, and ALPN if configured. When using an enterprise CA, supply the appropriate trust store to the test host; skipping verification just hides errors.
 
-### 11.2. Kiểm tra origin từ mạng của edge
+### 11.2. Checking the Origin from the Edge Network
 
-Thực hiện ở môi trường **có đường mạng tới origin** và có quyền truy cập:
+Run from an environment with **network reachability to the origin** and authorization:
 
 ```bash
-# CA file là chứng chỉ CA tin cậy để xác minh chứng chỉ origin.
+# CA file is the trusted CA certificate for verifying the origin cert.
 openssl s_client \
   -connect origin.internal.example:8443 \
   -servername origin.internal.example \
@@ -518,245 +518,245 @@ openssl s_client \
   -verify_return_error
 ```
 
-Nếu origin yêu cầu **mTLS**, cần thêm đúng client certificate/key của edge theo quy trình an toàn để kiểm chứng, và phân biệt lỗi do server certificate với lỗi xác thực client certificate.
+If the origin enforces **mTLS**, supply the edge's client cert/key securely during verification and distinguish server-cert errors from client-cert auth errors.
 
-### 11.3. Dùng curl kiểm tra hostname, DNS và HTTP status
+### 11.3. Checking Hostname, DNS, and HTTP Status with `curl`
 
 ```bash
-# Xem TLS handshake/HTTP response từ endpoint public.
+# Inspect TLS handshake/HTTP response from public endpoint.
 curl -Iv https://app.example.test/health
 
-# Giữ nguyên hostname để dùng SNI/Host/verify cert nhưng thử một edge IP cụ thể.
-# 203.0.113.20 chỉ là địa chỉ ví dụ dành cho tài liệu.
+# Keep hostname for SNI/Host/cert checks while targeting a specific edge IP.
+# 203.0.113.20 is a documentation example IP only.
 curl --resolve app.example.test:443:203.0.113.20 \
   -I https://app.example.test/health
 ```
 
-`-I` gửi HTTP HEAD; một số ứng dụng không hỗ trợ HEAD giống GET, vì vậy hãy chọn method phù hợp. `--resolve` buộc mapping hostname → IP cho phép thử điểm edge nhưng **vẫn dùng hostname trong URL** khi xác minh TLS và định tuyến Host. Không thêm `-k` để bỏ kiểm tra chứng chỉ trong phép thử đánh giá bảo mật.
+`-I` sends HTTP HEAD; some apps treat HEAD differently from GET, so pick an appropriate method. `--resolve` overrides hostname → IP mapping to target a specific edge node while **retaining the URL hostname** for TLS verification and Host routing. Never pass `-k` to skip cert checks during security verification.
 
-### 11.4. Packet capture cho biết gì?
+### 11.4. What Do Packet Captures Show?
 
 ```bash
-# Tại client hoặc điểm quan sát phù hợp, xem TLS-over-TCP và QUIC/UDP.
+# At client or authorized sensor, observe TLS-over-TCP and QUIC/UDP.
 sudo tcpdump -ni eth0 'host 203.0.113.20 and (tcp port 443 or udp port 443)'
 
-# Trên edge, ghi lưu lượng tới origin nếu được phép và đúng interface.
+# On edge, capture traffic toward origin if authorized and on the right interface.
 sudo tcpdump -ni eth0 'host 10.0.2.15 and tcp port 8443'
 ```
 
-Trong mô hình re-encryption, capture ở **cả hai chặng mạng đều là ciphertext**, dù WAF ở edge có thể quan sát HTTP trong tiến trình của nó. Muốn biết WAF đã áp rule gì, dùng WAF log, request ID và metrics thay vì suy đoán từ ciphertext. Các địa chỉ, interface và port trong ví dụ phải thay theo môi trường được phép kiểm tra.
+Under re-encryption, captures on **both network legs show ciphertext**, even though the edge WAF inspects HTTP inside its process. To verify which rules the WAF applied, inspect WAF logs, request IDs, and metrics rather than guessing from ciphertext. Replace addresses, interfaces, and ports with those of your authorized test environment.
 
-### 11.5. Ghép log client–edge và edge–origin
+### 11.5. Correlating Client–Edge and Edge–Origin Logs
 
-| Nguồn log | Trường nên giữ | Giới hạn |
+| Log Source | Fields to Retain | Limitations |
 |---|---|---|
-| Edge TLS access/error | Timestamp, vhost, TLS version, handshake error, ALPN, connection ID | Không tự chỉ ra HTTP request đã bị rule WAF nào chặn. |
-| WAF event | Rule/group, action, URI/path đã xử lý, request ID, độ tin cậy của client IP, kích thước body được inspect | Log có thể bị masking/truncation và không chứa toàn bộ payload. |
-| Proxy upstream | Backend IP/name, status, connect/TLS time, response time, upstream error | Mỗi request có thể retry sang backend khác hoặc được trả từ cache. |
-| Origin application | Request ID, endpoint, auth decision, status, thời gian xử lý | Chỉ thấy request đã tới ứng dụng; request bị WAF block sẽ không có log origin tương ứng. |
-| Firewall/flow logs | Source/destination IP/port/protocol, allow/reject, time window | Không chứng minh TLS hay ứng dụng thành công. |
+| Edge TLS access/error | Timestamp, vhost, TLS version, handshake error, ALPN, connection ID | Does not itself show which WAF rule blocked an HTTP request. |
+| WAF event | Rule/group, action, normalized URI/path, request ID, client IP trust level, inspected body size | May be masked/truncated; omits full payloads. |
+| Proxy upstream | Backend IP/name, status, connect/TLS time, response time, upstream errors | Requests may retry across backends or hit cache. |
+| Origin application | Request ID, endpoint, auth decision, status, processing duration | Sees only requests reaching the app; edge-blocked requests leave no origin log. |
+| Firewall/flow logs | Source/destination IP/port/protocol, allow/reject, time window | Does not prove TLS or application success. |
 
-**Request ID/correlation ID** nên được tạo hoặc làm mới ở trusted edge rồi chuyển sang origin qua kênh tin cậy. Không cho client tùy ý đặt một ID có thể gây trùng/giả mạo mà không kiểm soát. Timestamp cần đồng bộ để đối chiếu. Che/redact token, cookie, dữ liệu thanh toán và thông tin cá nhân trước khi lưu hoặc chia sẻ log.
+Generate or refresh **request ID/correlation ID** at the trusted edge and pass it to the origin over a trusted channel. Never let clients inject arbitrary IDs prone to collisions or log spoofing. Synchronize clocks for cross-log matching, and mask/redact tokens, cookies, payment data, and PII before storing or sharing logs.
 
-## 12. Chẩn đoán sự cố TLS termination tại WAF
+## 12. Diagnosing TLS Termination Issues at the WAF
 
-Chẩn đoán theo **ranh giới nào đã hoạt động**:
+Troubleshoot by identifying **which boundary succeeded or failed**:
 
 ```mermaid
 flowchart TD
-    A["Client không dùng được HTTPS"] --> B{"TCP hoặc QUIC có tới edge?"}
-    B -- Không --> C["Xem DNS, routing, SG/firewall, listener, IPv4/IPv6"]
-    B -- Có --> D{"TLS A client-edge thành công?"}
-    D -- Không --> E["Xem SNI, public cert, chain, TLS version, ALPN"]
-    D -- Có --> F{"WAF có chặn/challenge request?"}
-    F -- Có --> G["Xem rule, action, false positive, policy scope"]
-    F -- Không --> H{"TLS B / route tới origin thành công?"}
-    H -- Không --> I["Xem origin cert/SNI/CA, mTLS, DNS, route/SG"]
-    H -- Có --> J["Xem HTTP status, origin auth, app log, timeout"]
+    A["Client cannot use HTTPS"] --> B{"Does TCP or QUIC reach edge?"}
+    B -- No --> C["Check DNS, routing, SG/firewall, listener, IPv4/IPv6"]
+    B -- Yes --> D{"Client–edge TLS A succeeds?"}
+    D -- No --> E["Check SNI, public cert, chain, TLS version, ALPN"]
+    D -- Yes --> F{"WAF blocks/challenges request?"}
+    F -- Yes --> G["Check rule, action, false positive, policy scope"]
+    F -- No --> H{"TLS B / route to origin succeeds?"}
+    H -- No --> I["Check origin cert/SNI/CA, mTLS, DNS, route/SG"]
+    H -- Yes --> J["Check HTTP status, origin auth, app logs, timeouts"]
 ```
 
-### 12.1. Bảng triệu chứng và phép kiểm chứng
+### 12.1. Symptom and Verification Table
 
-| Triệu chứng | Giả thuyết thường gặp | Bằng chứng cần kiểm tra |
+| Symptom | Common Hypothesis | Evidence to Inspect |
 |---|---|---|
-Browser báo certificate/hostname mismatch | Edge trình diện cert sai tên, SNI/vhost sai, chain thiếu | `openssl s_client`, SAN/chain, listener/cert binding, SNI. |
-TLS A handshake thất bại | Phiên bản/cipher không tương thích, public cert/identity, mTLS client không đạt | Client và edge TLS error logs, phiên bản, certificate policy. |
-TLS A tốt, edge trả `403` hoặc challenge | Rule WAF chặn, bot/geo/rate limit, hoặc auth ở edge | WAF event/action, request ID, matched rule và scope. |
-HTTP `502` từ edge | Không liên hệ được upstream, TLS B/transport failure hoặc upstream response không hợp lệ | Proxy upstream log, kết nối TCP, TLS B certificate/trust/hostname. |
-HTTP `504` từ edge | Upstream không phản hồi trong timeout | Upstream timing, app latency, route, health, timeout/retry policy. |
-Client gặp timeout trước TLS | DNS, firewall, route, edge overload hoặc QUIC/TCP khác dự kiến | Packet hai đầu, flow log, listener, health, IP/port/protocol. |
-Một số client dùng được, một số không | Phiên bản TLS/HTTP/3 khác nhau, IPv6, SNI, edge node/certificate không đồng bộ | Phân nhóm theo UA, ALPN, IP version, edge PoP/node và handshake log. |
-Origin thấy request nhưng app trả `401/403` | AuthN/AuthZ, header nhận diện client sai, policy ứng dụng | Log origin, token/identity validation, trusted proxy config. |
-Chỉ request body lớn thất bại | Giới hạn WAF/body buffering, proxy size/timeouts hoặc backend limit | Kích thước request, WAF inspection limit, `413/4xx`, upstream metrics. |
-Origin có request lạ nhưng WAF không ghi nhận | Truy cập origin trực tiếp, WAF chưa gắn đúng listener/policy, rule ở monitor mode | Path tới origin, SG/route, WAF association, edge logs. |
+| Browser shows certificate/hostname mismatch | Edge presents wrong cert, wrong SNI/vhost, missing chain | `openssl s_client`, SAN/chain, listener/cert binding, SNI. |
+| TLS A handshake fails | Incompatible version/cipher, bad public cert/identity, client mTLS failure | Client and edge TLS error logs, versions, cert policies. |
+| TLS A succeeds, edge returns `403` or challenge | WAF rule block, bot/geo/rate limit, or edge auth | WAF event/action, request ID, matched rule, and scope. |
+| HTTP `502` from edge | Upstream unreachable, TLS B/transport failure, or invalid upstream response | Proxy upstream logs, TCP connectivity, TLS B cert/trust/hostname. |
+| HTTP `504` from edge | Upstream timed out | Upstream timing, app latency, routing, health, timeout/retry policy. |
+| Client times out before TLS | DNS, firewall, routing, edge overload, or unexpected QUIC/TCP | Captures at both ends, flow logs, listeners, health, IP/port/protocol. |
+| Works for some clients, fails for others | TLS/HTTP/3 differences, IPv6, SNI, inconsistent edge nodes/certs | Group by UA, ALPN, IP version, edge PoP/node, and handshake logs. |
+| Origin sees request yet app returns `401/403` | AuthN/AuthZ failure, wrong client-identity header, app policy | Origin logs, token/identity checks, trusted proxy config. |
+| Only large request bodies fail | WAF/body buffer cap, proxy size/timeouts, or backend limit | Request size, WAF inspection cap, `413/4xx`, upstream metrics. |
+| Origin logs strange requests missing from WAF | Direct origin access, WAF detached from listener/policy, monitor mode | Origin paths, SG/routes, WAF associations, edge logs. |
 
-HTTP status **không phải bằng chứng duy nhất** về thành phần gây lỗi. `403` có thể do WAF, proxy hoặc origin; `502` có thể do nhiều lý do ở upstream; phải dùng response headers đáng tin, log và request ID để xác nhận nguồn phản hồi.
+HTTP status **is never sole proof** of the failing component. `403` can come from WAF, proxy, or origin; `502` has many upstream causes; use trusted response headers, logs, and request IDs to confirm the responder.
 
-### 12.2. Kiểm tra false positive khi bật rule
+### 12.2. Checking False Positives When Enabling Rules
 
-**False positive** là request hợp lệ bị nhận diện sai là nguy hiểm, dẫn tới chặn hoặc gây trải nghiệm không mong muốn. Ví dụ người dùng nhập nội dung có ký tự đặc biệt trong trường tìm kiếm, upload file lớn hoặc gọi API sử dụng định dạng đặc thù.
+A **false positive** occurs when a valid request is misclassified as malicious, causing blocks or degraded UX—for instance, searches with special characters, large uploads, or APIs using unusual formats.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Xác định request hợp lệ bị ảnh hưởng bằng request ID, path, method, thời gian và tác động nghiệp vụ.
-2. Tìm rule cụ thể đang khớp, trường HTTP nào bị kiểm tra, hành động là gì và dữ liệu đã được normalize ra sao.
-3. So với log ứng dụng/contract API và khả năng attacker lợi dụng đường tương tự.
-4. Thử thay đổi **hẹp**: giới hạn ngoại lệ theo endpoint, tham số, method hoặc rule; tránh tắt toàn bộ rule group cho cả website.
-5. Đưa rule/ngoại lệ qua staging/canary, theo dõi false positive và negative test; có phương án rollback.
-6. Ghi chủ sở hữu, lý do, thời hạn và theo dõi ngoại lệ để tránh “allow forever”.
+1. Identify affected valid requests via request ID, path, method, timestamp, and business impact.
+2. Find the exact matching rule, inspected HTTP field, action, and normalization applied.
+3. Cross-check app logs/API contracts and whether attackers could abuse that path.
+4. Trial a **narrow** adjustment: restrict exceptions to specific endpoint, parameter, method, or rule; avoid disabling entire rule groups site-wide.
+5. Stage rules/exceptions through staging/canary, monitoring false positives and negative tests; keep a rollback ready.
+6. Record owner, rationale, expiration, and track exceptions to prevent “allow forever.”
 
-Không nên dùng một rule allow đứng trước mọi kiểm tra cho toàn bộ path nhạy cảm chỉ vì có một request hợp lệ bị chặn.
+Never add an early allow rule ahead of all checks on sensitive paths just to fix one blocked valid request.
 
-## 13. Phân tích mối đe dọa quanh điểm TLS termination
+## 13. Threat Analysis Around the TLS Termination Point
 
-Điểm TLS termination là nơi tập trung quyền giải mã và định tuyến nên cũng là tài sản có giá trị với kẻ tấn công. Mô hình hóa các rủi ro:
+Because TLS termination concentrates decryption and routing power, it is a high-value target. Model the risks:
 
-| Mối đe dọa | Tác động có thể xảy ra | Biện pháp |
+| Threat | Potential Impact | Mitigation |
 |---|---|---|
-| Private key edge bị lộ | Giả mạo endpoint trong các điều kiện nhất định, xâm hại danh tính hoặc dịch vụ | KMS/HSM/kho khóa, least privilege, audit, rotation và quy trình ứng phó khóa lộ. |
-| HTTP plaintext trên edge–origin | Bị đọc/sửa nếu đoạn mạng không được bảo vệ | TLS re-encryption với xác minh certificate origin, mạng riêng và policy. |
-| Origin public cho truy cập trực tiếp | Bypass WAF, cache, rate limit và log ở edge | Giới hạn ingress origin, private connectivity, mTLS hoặc danh tính proxy. |
-| Giả mạo `X-Forwarded-For`/client cert header | Sai client identity, bypass rate limit/authorization | Trusted proxy config, xóa/ghi đè header không tin cậy, auth edge–origin. |
-| WAF/body parser khác backend | Request nguy hiểm đi qua do khác biệt parse hoặc inspect không hết | Đồng bộ parser, patch, body limits, negative testing, input validation ở app. |
-| Policy WAF không gắn mọi ingress path | Một hostname/port/protocol không được bảo vệ | Inventory listeners/ALPN/QUIC, kiểm tra WAF association và direct origin. |
-| TLS B không verify origin | Edge có thể kết nối tới endpoint giả hoặc sai tên | Bật verify, trust store/CA, SAN/SNI đúng, mTLS nếu cần. |
-| Rule WAF chặn nhầm | Ngừng dịch vụ hợp lệ, ảnh hưởng giao dịch | Monitor/count, tuning hẹp, canary và rollback. |
-| WAF/edge quá tải hoặc không sẵn sàng | Đứt luồng truy cập hoặc rơi vào chế độ bypass | Dự phòng, capacity planning, fail-open/fail-closed phù hợp rủi ro, monitoring. |
-| Log chứa dữ liệu nhạy cảm | Rò token, cookie, PII, thông tin thanh toán | Masking, hạn chế log body, RBAC, encryption at rest, retention. |
-| HTTP/3, WebSocket, gRPC bị kiểm tra không đầy đủ | Mất tầm nhìn với đường traffic mới | Xác minh sản phẩm, thử tất cả protocol/endpoint, bổ sung kiểm soát trong ứng dụng. |
+| Edge private key compromise | Endpoint impersonation under certain conditions, identity/service compromise | KMS/HSM/key vaults, least privilege, audits, rotation, key-compromise playbooks. |
+| Plaintext HTTP on edge–origin | Sniffing/tampering if network segment is exposed | TLS re-encryption with origin cert validation, private networks, and strict policies. |
+| Public origin accepts direct access | Bypasses WAF, caching, rate limits, and edge logging | Restrict origin ingress, private links, mTLS, or proxy identity. |
+| Spoofed `X-Forwarded-For`/client cert headers | Wrong client identity, rate-limit/authz bypass | Trusted proxy config, strip/overwrite untrusted headers, edge–origin auth. |
+| WAF/body parser differs from backend | Malicious payloads slip past due to parse/partial-inspect gaps | Align parsers, patch, enforce body limits, negative tests, app input validation. |
+| WAF policy missing on an ingress path | Unprotected hostname/port/protocol | Inventory listeners/ALPN/QUIC, verify WAF associations and direct origin. |
+| TLS B skips origin verification | Edge connects to spoofed or wrong endpoint | Enable verification, trust stores/CAs, right SAN/SNI, mTLS if needed. |
+| WAF rule misblocks traffic | Valid service outage, lost transactions | Monitor/count mode, narrow tuning, canary, and rollback. |
+| WAF/edge overloaded or down | Traffic outage or fallback bypass | Redundancy, capacity planning, risk-aligned fail-open/closed, monitoring. |
+| Logs expose sensitive data | Leaked tokens, cookies, PII, payment info | Masking, minimal body logging, RBAC, encryption at rest, retention. |
+| Incomplete HTTP/3, WebSocket, gRPC inspection | Blind spots on modern traffic paths | Verify product capabilities, test all protocols/endpoints, add app-layer checks. |
 
-**Fail-open** có thể duy trì khả năng phục vụ khi module WAF lỗi nhưng cho request đi qua mà không được kiểm tra như mong muốn; **fail-closed** tăng khả năng chặn khi kiểm soát không sẵn sàng nhưng có thể gây downtime. Hành vi hỗ trợ và cách cấu hình tùy nền tảng. Quyết định này phải dựa vào độ nhạy cảm dịch vụ và yêu cầu sẵn sàng, không áp chung cho mọi ứng dụng.
+**Fail-open** preserves availability when the WAF module fails while letting traffic pass uninspected; **fail-closed** preserves enforcement while risking downtime. Supported behaviors and settings vary by vendor. Base this decision on service sensitivity and availability SLAs rather than applying one rule blindly everywhere.
 
-### 13.1. WAF là lớp phòng vệ bổ sung, không sửa lỗi ứng dụng
+### 13.1. WAF Is a Complement, Not a Code Fix
 
-Một WAF có rule tốt vẫn có thể bỏ sót lỗi authorization (ví dụ người dùng A đọc được đơn hàng của B), truy vấn logic bất thường, lỗ hổng mới, dữ liệu mã hóa bên trong payload hoặc API không thuộc phạm vi bảo vệ. Cần duy trì:
+Even a well-tuned WAF misses authorization bugs (e.g., User A reading User B's order), anomalous logic, zero-days, payload-encrypted fields, or out-of-scope APIs. Maintain:
 
-- Kiểm tra quyền ở từng endpoint/đối tượng (authN, authZ).
-- Validation, output encoding, truy vấn tham số hóa và thiết kế API an toàn.
-- Quản lý session/token, secret, rate limit theo danh tính, chống lạm dụng nghiệp vụ.
-- Vá lỗi, kiểm thử ứng dụng, quản lý dependency và log kiểm toán.
-- Network segmentation, security group, VPN/mTLS và giám sát xâm nhập.
+- Endpoint/object permission checks (`authN`, `authZ`).
+- Validation, output encoding, parameterized queries, and secure API design.
+- Session/token hygiene, secret management, identity-based rate limits, anti-business-abuse controls.
+- Patching, app testing, dependency management, and audit logging.
+- Network segmentation, security groups, VPN/mTLS, and intrusion monitoring.
 
-WAF kiểm tra HTTP là cơ chế **giảm rủi ro** và tăng khả năng phát hiện, không phải một chứng nhận rằng mọi request được phép đều an toàn.
+HTTP inspection at the WAF **reduces risk** and boosts visibility; it is never a certificate that every permitted request is harmless.
 
-## 14. Bài thực hành: thiết kế và xác minh mô hình bridge
+## 14. Practice Lab: Designing and Verifying a Bridge Model
 
-**Bối cảnh:** Shop có tên miền public `shop.example.test`, API origin `origin.internal.example:8443`, WAF ở edge và database nằm trong vùng private. Yêu cầu: browser nhận HTTPS hợp lệ, WAF kiểm tra HTTP, edge–origin tiếp tục mã hóa, origin không thể truy cập từ Internet.
+**Context:** Shop uses public domain `shop.example.test`, origin API `origin.internal.example:8443`, an edge WAF, and a database in a private zone. Requirements: browsers get valid HTTPS, WAF inspects HTTP, edge–origin stays encrypted, and origin is unreachable from the Internet.
 
-### 14.1. Các quyết định phải ghi rõ
+### 14.1. Decisions to Document Explicitly
 
-| Hạng mục | Thiết kế minh họa | Kiểm chứng |
+| Item | Illustrative Design | Verification |
 |---|---|---|
-| DNS public | `shop.example.test` trỏ tới edge được quản lý | `dig`/DNS query và kết quả routing từ client. |
-| TLS A | Edge nhận HTTPS public với chứng chỉ hợp lệ | `openssl s_client`, `curl` không bỏ verify. |
-| WAF HTTP inspection | Policy gắn với đúng site/listener và protocol hỗ trợ | WAF log có request ID và action mong đợi. |
-| TLS B | HTTPS từ edge tới `origin.internal.example:8443` | Origin certificate validation với CA và SAN phù hợp. |
-| Origin reachability | Chỉ edge/trust network được kết nối tới origin | SG/firewall rules, thử từ nguồn hợp lệ và không hợp lệ. |
-| Forwarded identity | Header/tokens chỉ từ proxy tin cậy | Kiểm tra request giả header từ Internet không vượt policy. |
-| API security | Kiểm tra xác thực/phân quyền ở origin | Positive/negative tests cho user/role. |
-| Logging | Correlation ID xuyên edge–origin, dữ liệu nhạy cảm được mask | So log WAF, proxy và app mà không lộ token. |
-| Resilience | Nhiều edge/origin nếu yêu cầu, policy failure được phê duyệt | Kiểm tra failover, overload và rollback. |
+| Public DNS | `shop.example.test` points to managed edge | `dig`/DNS lookup and client routing traces. |
+| TLS A | Edge accepts public HTTPS with valid certificate | `openssl s_client`, `curl` without disabling verify. |
+| WAF HTTP inspection | Policy attached to exact site/listener and supported protocols | WAF logs show request ID and expected action. |
+| TLS B | HTTPS from edge to `origin.internal.example:8443` | Origin cert validation with matching CA and SAN. |
+| Origin reachability | Only edge/trusted network may reach origin | SG/firewall rules; probe from authorized and unauthorized sources. |
+| Forwarded identity | Headers/tokens trusted solely from trusted proxy | Verify Internet-forged headers cannot bypass policy. |
+| API security | AuthN/AuthZ enforced at origin | Positive/negative user and role tests. |
+| Logging | Edge–origin correlation ID; sensitive fields masked | Inspect WAF, proxy, and app logs without token leaks. |
+| Resilience | Multi-edge/origin if required; approved failure policy | Test failover, overload, and rollback. |
 
-### 14.2. Luồng kiểm thử tối thiểu
+### 14.2. Minimum Test Suite
 
-1. **Kết nối hợp lệ:** client truy cập HTTPS qua edge; TLS A và B thành công; API trả response đúng; WAF action là allow.
-2. **Rule WAF có hiệu lực:** trong môi trường staging, gửi một request thử nghiệm an toàn được thiết kế để khớp **rule kiểm thử riêng**; WAF ghi nhận/block đúng dự kiến, và origin không nhận request bị chặn.
-3. **Không có bypass:** một máy không thuộc danh sách nguồn tin cậy thử truy cập origin trực tiếp; kết nối bị từ chối theo policy ở điểm mạng phù hợp.
-4. **Xác minh chứng chỉ origin:** dùng một môi trường kiểm thử với CA/tên không hợp lệ để chắc chắn edge không âm thầm bỏ qua validation; khôi phục cấu hình đúng.
-5. **Kiểm thử false positive:** request nghiệp vụ hợp lệ có dấu đặc biệt, JSON body và upload phù hợp vẫn hoạt động.
-6. **Kiểm thử giao thức:** TCP/HTTPS, HTTP/2, HTTP/3/QUIC nếu bật, WebSocket/gRPC nếu sử dụng đều đi qua path được WAF quản lý.
-7. **Thất bại có kiểm soát:** đo lỗi/timeout khi origin không sẵn sàng, khi WAF policy thay đổi và khi rotate chứng chỉ; xác minh khả năng rollback.
+1. **Valid path:** client accesses HTTPS via edge; TLS A and B succeed; API responds cleanly; WAF action is allow.
+2. **Active WAF rule:** in staging, send a benign test request crafted to match a **dedicated test rule**; WAF logs/blocks as expected and origin never sees blocked requests.
+3. **No bypass:** an untrusted external host attempts direct origin access; connection is rejected at the network boundary per policy.
+4. **Origin cert validation:** in a test environment, present an invalid CA/name to prove the edge does not silently skip validation; restore valid config.
+5. **False-positive checks:** valid business requests with special characters, JSON bodies, and uploads succeed.
+6. **Protocol coverage:** TCP/HTTPS, HTTP/2, HTTP/3/QUIC if enabled, and WebSocket/gRPC if used all traverse WAF-governed paths.
+7. **Controlled failures:** measure errors/timeouts when origin is down, when WAF policies change, and during cert rotation; verify rollback.
 
-Không dùng payload tấn công thực tế vào hệ thống ngoài phạm vi được phép. Đối với negative test của WAF, ưu tiên rule kiểm thử được kiểm soát để có kết quả tái hiện mà không ảnh hưởng dữ liệu thật.
+Never send live attack payloads outside authorized scope. For negative WAF tests, prefer controlled test rules yielding reproducible outcomes without risking live data.
 
-### 14.3. Biên bản kết quả mẫu
+### 14.3. Sample Verification Log
 
-| Kiểm tra | Kỳ vọng | Quan sát cần lưu |
+| Check | Expectation | Observations to Record |
 |---|---|---|
 | Browser → Edge TLS | Pass | Hostname, TLS version, cert chain, timestamp. |
-| WAF nhận request | Pass | Request ID, matched policy scope, action. |
+| WAF receives request | Pass | Request ID, matched policy scope, action. |
 | Edge → Origin TLS | Pass | Origin SNI, cert chain, hostname verification, upstream status. |
-| Direct client → Origin | Deny | Firewall deny/route, IP nguồn thực tế. |
-| Staging WAF test rule | Block | Log rule ID, response từ edge, không có origin request tương ứng. |
-| Normal checkout/API request | Allow và hoàn thành | Log app, HTTP status và thời gian. |
-| Không lộ bí mật trong logs | Pass | Token/cookie redaction, quyền đọc, retention. |
+| Direct client → Origin | Deny | Firewall deny/route, actual source IP. |
+| Staging WAF test rule | Block | Rule ID log, edge response, zero matching origin requests. |
+| Normal checkout/API request | Allow and complete | App logs, HTTP status, and duration. |
+| No secrets leaked in logs | Pass | Token/cookie redaction, read permissions, retention. |
 
-## 15. Tình huống chẩn đoán để luyện suy luận
+## 15. Diagnostic Scenarios to Practice Reasoning
 
-### Tình huống A: Trình duyệt báo sai chứng chỉ, origin hoạt động bình thường
+### Scenario A: Browser Reports Bad Certificate While Origin Works Normally
 
-**Quan sát:** `openssl s_client` kết nối hostname public trả certificate không khớp `shop.example.test`; truy cập origin nội bộ bằng đúng tên của nó có TLS hợp lệ.
+**Observation:** `openssl s_client` against the public hostname returns a certificate mismatching `shop.example.test`; hitting the internal origin by its own name shows valid TLS.
 
-**Suy luận:** Vấn đề ở **TLS A**, có thể do edge vhost/SNI/cert binding sai, không phải chứng chỉ origin. Kiểm tra listener và certificate public của từng edge node. Không sửa trust store origin khi chưa có bằng chứng TLS B lỗi.
+**Reasoning:** The issue lies in **TLS A**, likely wrong edge vhost/SNI/cert binding, not the origin cert. Inspect listeners and public certs across every edge node. Never alter origin trust stores without evidence TLS B failed.
 
-### Tình huống B: TLS A thành công nhưng edge trả `502`
+### Scenario B: TLS A Succeeds Yet Edge Returns `502`
 
-**Quan sát:** Trình duyệt bắt tay TLS tới edge tốt; WAF log không có block, proxy error log ghi lỗi xác minh hostname origin trên kết nối upstream.
+**Observation:** Browser completes TLS handshake to edge; WAF logs show no block; proxy error logs report origin hostname verification failure upstream.
 
-**Suy luận:** TLS B bị lỗi khi edge xác minh origin, làm request không tới ứng dụng. Kiểm tra SNI, SAN, CA, hostname và endpoint origin; **không tắt `proxy_ssl_verify`** chỉ để che lỗi. Sau khi sửa, thử lại request, xem proxy log và xác nhận WAF vẫn áp đúng rule.
+**Reasoning:** TLS B failed when the edge verified the origin, preventing requests from reaching the app. Check origin SNI, SAN, CA, hostname, and endpoint; **never disable `proxy_ssl_verify`** just to hide the error. After fixing, retry, check proxy logs, and confirm WAF rules still apply.
 
-### Tình huống C: Request trực tiếp đến origin không xuất hiện trong WAF log
+### Scenario C: Direct Requests to Origin Never Appear in WAF Logs
 
-**Quan sát:** Từ một nguồn mạng bên ngoài, origin vẫn nhận request trên một public IP/port mà edge không xử lý; WAF log không có correlation ID tương ứng.
+**Observation:** From an external network, the origin still serves requests on a public IP/port bypassing the edge; WAF logs have no matching correlation IDs.
 
-**Suy luận:** Có đường truy cập **bypass WAF**. Cần đóng đường public không cần thiết, giới hạn ingress origin tới nguồn edge, áp TLS/mTLS backend theo yêu cầu và kiểm chứng từ nhiều điểm mạng.
+**Reasoning:** There is a **WAF bypass path**. Close unneeded public exposures, restrict origin ingress to edge sources, enforce backend TLS/mTLS per policy, and verify from multiple networks.
 
-### Tình huống D: Bật WAF thì giao dịch hợp lệ bị chặn
+### Scenario D: Enabling WAF Blocks Valid Transactions
 
-**Quan sát:** Các request gửi JSON hợp lệ tới một endpoint có `403` của edge; log WAF chỉ rõ rule id đang match trên một tham số chứa ký tự đặc biệt.
+**Observation:** Valid JSON requests to an endpoint get `403` from the edge; WAF logs show a specific rule ID matching a parameter with special characters.
 
-**Suy luận:** Nghi false positive. Cần xác minh logic ứng dụng, rule/action và phạm vi input; thử exclusion hẹp trong staging trước khi triển khai. Không vô hiệu hóa toàn bộ WAF cho ứng dụng.
+**Reasoning:** Suspected false positive. Verify app logic, rule/action, and input scope; trial a narrow exclusion in staging before deploying. Never disable the entire WAF for the application.
 
-### Tình huống E: Người dùng thấy 2xx nhưng origin không có log
+### Scenario E: Users Receive `2xx` While Origin Logs Show Nothing
 
-**Quan sát:** Client nhận `200`, không có request trùng thời điểm ở origin, nhưng edge cache log ghi cache hit.
+**Observation:** Client receives `200`, origin shows zero matching requests at that timestamp, yet edge cache logs record a cache hit.
 
-**Suy luận:** Response có thể được edge/CDN trả từ cache, không cần tới origin. Phân tích WAF policy gắn với request/cache path và kiểm chứng bypass/authorization của nội dung cache, nhất là trang cá nhân hóa; không quy ngay là mất log origin.
+**Reasoning:** Responses were likely served from edge/CDN cache without hitting origin. Inspect WAF policy ordering relative to cache paths and audit cache bypass/authorization, especially on personalized pages; do not immediately assume broken origin logging.
 
-### Tình huống F: mTLS client đã thành công tại edge nhưng API báo thiếu danh tính
+### Scenario F: Client mTLS Succeeds at Edge Yet API Reports Missing Identity
 
-**Quan sát:** Edge log xác nhận client certificate hợp lệ; API chỉ thấy chứng chỉ mTLS của edge, hoặc header danh tính bị loại.
+**Observation:** Edge logs confirm valid client cert; API sees only the edge's mTLS cert, or identity headers were stripped.
 
-**Suy luận:** TLS A và TLS B là hai phiên độc lập; client identity không tự truyền vào origin. Cần thiết kế chuyển tiếp danh tính đã được edge xác minh qua kênh tin cậy và kiểm tra chính sách của API.
+**Reasoning:** TLS A and TLS B are two independent sessions; client identity does not automatically traverse into the origin. Forward edge-verified identity over a trusted channel and check API policy.
 
-### Tình huống G: HTTP/3 bị lọt khỏi thống kê WAF
+### Scenario G: HTTP/3 Bypasses WAF Statistics
 
-**Quan sát:** Traffic TCP/443 có request log đầy đủ, nhưng request HTTP/3/QUIC dùng UDP/443 đi vào listener/cụm khác chưa được gắn cùng policy.
+**Observation:** TCP/443 traffic has complete request logs, while HTTP/3/QUIC over UDP/443 enters a separate listener/cluster lacking the same policy.
 
-**Suy luận:** Lỗ hổng phạm vi WAF theo giao thức/entrypoint. Rà soát hỗ trợ QUIC, endpoint, policy association, rule parity và cách client fallback; chỉ công bố HTTP/3 khi đảm bảo đường đi được quản lý.
+**Reasoning:** WAF coverage gap across protocols/entrypoints. Audit QUIC support, endpoints, policy attachments, rule parity, and client fallback; advertise HTTP/3 only once its path is fully governed.
 
-## 16. Những hiểu lầm cần tránh
+## 16. Misconceptions to Avoid
 
-| Nhận định | Điều cần hiểu đúng |
+| Claim | Accurate Understanding |
 |---|---|
-| “WAF tự thực hiện TLS handshake trong mọi sản phẩm.” | TLS termination có thể do CDN, ALB, reverse proxy hoặc web server thực hiện; WAF xử lý HTTP qua tích hợp. |
-| “Đã bật HTTPS nghĩa là WAF đọc được request.” | WAF chỉ đọc được HTTP khi có giải mã hoặc ngữ cảnh HTTP phù hợp và được gắn vào đúng pipeline. |
-| “TLS A và TLS B là một phiên TLS end-to-end.” | Đây là **hai phiên độc lập**; edge có thể đọc plaintext ở giữa. |
-| “Dùng TLS tới origin là đã an toàn dù bỏ verify certificate.” | Không xác minh certificate origin làm giảm khả năng chống kết nối tới endpoint giả/sai. |
-| “Chỉ cần che origin bằng DNS là không bypass WAF.” | Đường public tới origin có thể vẫn truy cập được qua IP; cần ingress policy và xác thực. |
-| “`X-Forwarded-For` luôn là IP thật.” | Header có thể bị giả mạo; phải có trusted proxy chain và cơ chế ghi đè/kiểm tra. |
-| “TLS termination cho phép WAF đọc cả payload mã hóa của ứng dụng.” | Giải mã TLS không giải mã thêm dữ liệu được app mã hóa bên trong body. |
-| “WAF kiểm tra toàn bộ body và mọi WebSocket/gRPC message.” | Khả năng body inspection, streaming và giao thức khác nhau theo nền tảng và giới hạn. |
-| “WAF block nghĩa là origin đã nhận request và từ chối.” | Request có thể bị chặn ngay tại edge, không hề tới origin. |
-| “Có `403` nghĩa là WAF chặn.” | WAF, proxy, auth layer hoặc origin đều có thể phát `403`. |
-| “WAF thay thế input validation và authorization.” | WAF là lớp phòng vệ bổ sung; ứng dụng vẫn chịu trách nhiệm bảo mật nghiệp vụ. |
-| “Bật HTTP/3 không ảnh hưởng WAF.” | HTTP/3 dùng QUIC/UDP và cần được hỗ trợ, đưa vào cùng phạm vi chính sách. |
+| “Every WAF performs TLS handshakes natively.” | TLS termination may happen in CDN, ALB, reverse proxy, or web server; WAF hooks into HTTP via integration. |
+| “Turning on HTTPS means the WAF reads requests.” | WAF reads HTTP only when decrypted or given HTTP context inside the right pipeline. |
+| “TLS A and TLS B form one end-to-end TLS session.” | They are **two independent sessions**; the edge reads plaintext in the middle. |
+| “TLS to origin is safe even with cert verification off.” | Skipping origin cert checks leaves the hop vulnerable to spoofing/misrouting. |
+| “Hiding the origin via DNS prevents WAF bypass.” | Public origin IPs may still be reachable directly; enforce ingress policies and auth. |
+| “`X-Forwarded-For` is always the real IP.” | Headers can be spoofed; require a trusted proxy chain and header overwriting/checks. |
+| “TLS termination lets the WAF read app-encrypted payloads.” | Decrypting TLS does not decrypt application-layer encryption inside the body. |
+| “WAF inspects full bodies and all WebSocket/gRPC messages.” | Body inspection, streaming, and protocol coverage vary by platform and configured caps. |
+| “WAF block means origin received and rejected the request.” | Requests can be blocked right at the edge without touching the origin. |
+| “`403` means the WAF blocked it.” | WAF, proxy, auth layer, or origin can all return `403`. |
+| “WAF replaces input validation and authorization.” | WAF is complementary; the app owns business security. |
+| “Enabling HTTP/3 doesn’t affect the WAF.” | HTTP/3 runs over QUIC/UDP and must be explicitly supported and covered by policies. |
 
-## 17. Checklist triển khai TLS termination tại WAF
+## 17. Checklist for Deploying TLS Termination at the WAF
 
-- [ ] Đã xác định **ai kết thúc TLS A**: CDN, reverse proxy, load balancer, gateway hay web server.
-- [ ] WAF thực sự được tích hợp vào pipeline HTTP của **mọi hostname, listener và giao thức** đang phục vụ.
-- [ ] Chứng chỉ public đúng tên, chain CA hợp lệ; private key được bảo vệ và có quy trình rotation.
-- [ ] TLS version/ALPN/HTTP/2/HTTP/3 được thiết kế có chủ đích; chỉ bật giao thức mà WAF và edge hỗ trợ đầy đủ.
-- [ ] Đã chọn rõ HTTP offload, HTTPS bridging hay passthrough; hiểu giới hạn kiểm tra và bảo mật từng mô hình.
-- [ ] Nếu dùng bridge, TLS B **xác minh certificate và hostname origin**, quản lý CA/SNI, cân nhắc mTLS backend.
-- [ ] Origin không được truy cập trực tiếp từ nguồn không có quyền; ingress policy, routing và DNS nội bộ đã được kiểm tra.
-- [ ] Client identity/IP và forwarded headers chỉ được tin sau khi qua proxy chain, transport và quy tắc xác thực phù hợp.
-- [ ] WAF rule có phạm vi/ưu tiên/action rõ ràng; biết mode block hay count và giới hạn body inspection.
-- [ ] Đã thử request hợp lệ và request kiểm thử bị chặn; kiểm tra false positive, cache, streaming, upload, WebSocket/gRPC nếu dùng.
-- [ ] Có correlation ID cho edge–origin, log TLS/WAF/proxy/app và masking dữ liệu nhạy cảm.
-- [ ] Có giám sát lỗi TLS A/B, `4xx/5xx`, backend latency, request block/challenge, cert expiry và capacity.
-- [ ] Có phương án khi WAF/edge lỗi (fail-open/fail-closed theo rủi ro), load balancing, canary và rollback.
-- [ ] Xác thực, phân quyền, input validation, giới hạn quyền mạng, bảo vệ dữ liệu và IDS/IPS vẫn hoạt động độc lập.
+- [ ] Identified **who terminates TLS A**: CDN, reverse proxy, load balancer, gateway, or web server.
+- [ ] WAF is integrated into the HTTP pipeline across **every advertised hostname, listener, and protocol**.
+- [ ] Public certificates have valid names and CA chains; private keys are protected and rotated.
+- [ ] TLS versions/ALPN/HTTP/2/HTTP/3 are deliberately designed; advertise only protocols fully supported by WAF and edge.
+- [ ] Explicitly chose HTTP offload, HTTPS bridging, or passthrough; understand inspection and security limits of the choice.
+- [ ] If bridging, TLS B **verifies origin certificate and hostname**, manages CAs/SNI, and considers backend mTLS.
+- [ ] Origin blocks direct unauthorized access; ingress policies, routing, and internal DNS are verified.
+- [ ] Client identity/IP and forwarded headers are trusted only across verified proxy chains, transports, and auth rules.
+- [ ] WAF rules have clear scope/priority/actions; know block vs. count modes and body inspection caps.
+- [ ] Tested valid requests and synthetic deny tests; verified false positives, caching, streaming, uploads, WebSocket/gRPC if used.
+- [ ] End-to-end edge–origin correlation IDs, TLS/WAF/proxy/app logs, and sensitive-data masking are active.
+- [ ] Monitoring tracks TLS A/B errors, `4xx/5xx`, backend latency, blocks/challenges, cert expiry, and capacity.
+- [ ] Failure strategy (fail-open/fail-closed per risk), load balancing, canary, and rollback plans exist.
+- [ ] Authentication, authorization, input validation, network restrictions, data protection, and IDS/IPS run independently.
 
-**Điểm cốt lõi:** TLS termination cho WAF quyền quan sát HTTP để áp dụng kiểm soát ở tầng ứng dụng, nhưng đồng thời tạo ra một điểm tin cậy nơi dữ liệu được giải mã. Kiến trúc an toàn phải bảo vệ khóa và edge, **mã hóa/xác thực lại chặng tới origin khi cần**, chống bypass, kiểm soát nguồn được phép và giữ đầy đủ biện pháp bảo mật bên trong ứng dụng.
+**Core takeaway:** TLS termination grants the WAF HTTP visibility to enforce application-layer controls, while creating a trusted boundary where traffic sits decrypted. A secure architecture safeguards keys and the edge, **re-encrypts and authenticates the origin hop where needed**, blocks bypasses, enforces source controls, and keeps comprehensive defenses inside the application.

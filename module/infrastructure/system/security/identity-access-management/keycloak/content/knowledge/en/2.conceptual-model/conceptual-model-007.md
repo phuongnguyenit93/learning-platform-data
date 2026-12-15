@@ -1,218 +1,218 @@
-# User session, client session và token
+# User Session, Client Session, and Token
 
-Một người dùng mở hai ứng dụng qua Keycloak, sau đó đóng một tab. Ứng dụng còn lại vẫn hoạt động. Vài phút sau access token hết hạn, nhưng ứng dụng lấy được token mới mà không yêu cầu nhập mật khẩu. Những hành vi này dễ hiểu khi tách rõ **user session**, **client session**, **phiên cục bộ của ứng dụng** và **token**.
+A user opens two applications through Keycloak and then closes one tab. The other application keeps working. A few minutes later the access token expires, yet the application obtains a new token without prompting for a password. These behaviors become straightforward once you separate **user session**, **client session**, **application local session**, and **token**.
 
-Session là trạng thái được một hệ thống quản lý theo vòng đời. Token là bằng chứng được phát hành và được bên nhận kiểm chứng cho một mục đích. Chúng liên quan nhưng không phải một đối tượng duy nhất, không có cùng thời hạn và không kết thúc theo một thao tác trong mọi kiến trúc.
+A session is state managed by a system with a lifecycle. A token is issued proof verified by a recipient for a specific purpose. They are related, not a single object; they do not share the same lifetime and do not end from a single action in every architecture.
 
-## 1. Bốn lớp cần phân biệt
+## 1. Four layers to distinguish
 
-| Thành phần | Được quản lý ở đâu? | Vai trò |
+| Component | Where is it managed? | Role |
 | --- | --- | --- |
-| User session/SSO session | Keycloak | Trạng thái đăng nhập người dùng tại realm, phục vụ SSO |
-| Client session tại Keycloak | Keycloak, gắn với user session và client | Trạng thái người dùng tham gia một client trong phiên đó |
-| Phiên ứng dụng | Ứng dụng, backend hoặc cơ chế client tương ứng | Trạng thái đăng nhập cục bộ và trải nghiệm trong ứng dụng |
-| Token | Được phát hành rồi lưu/trao đổi theo thiết kế client | Mang bằng chứng truy cập, kết quả xác thực hoặc khả năng xin token mới |
+| User session / SSO session | Keycloak | User login state in the realm, enabling SSO |
+| Client session at Keycloak | Keycloak, attached to user session and client | State of the user's participation in a specific client within that session |
+| Application session | Application, backend, or corresponding client mechanism | Local login state and experience within the application |
+| Token | Issued and stored/exchanged per client design | Carries access proof, authentication outcome, or capability to request new tokens |
 
-“Client session” trong mô hình Keycloak không đồng nghĩa cookie phiên của backend ứng dụng. Hai thành phần có thể cùng liên quan tới một lần đăng nhập, nhưng nằm ở những hệ thống khác nhau.
+"Client session" in the Keycloak model is not synonymous with an application backend's session cookie. Both components can relate to the same login event, yet reside in different systems.
 
-Tương tự, user session không phải bản ghi tài khoản người dùng. Một tài khoản có thể có nhiều phiên đồng thời trên các thiết bị hoặc ngữ cảnh trình duyệt khác nhau.
+Similarly, a user session is not the user account record. One account can have multiple concurrent sessions across different devices or browser contexts.
 
-## 2. Quan hệ giữa user session và client session
+## 2. Relationship between user session and client session
 
-Một phiên đăng nhập người dùng có thể gắn với nhiều client. Mô hình đơn giản:
+One user login session can be associated with multiple clients. A simple model:
 
 ```mermaid
 flowchart TD
-    U[Tài khoản Lan] --> S1[User session trên trình duyệt máy tính]
-    U --> S2[User session khác trên thiết bị khác]
-    S1 --> C1[Client session: cổng nhân sự]
-    S1 --> C2[Client session: ứng dụng hóa đơn]
-    C1 --> A1[Phiên cục bộ của cổng nhân sự]
-    C2 --> A2[Phiên cục bộ của ứng dụng hóa đơn]
-    C1 --> T1[Token được cấp cho luồng client tương ứng]
-    C2 --> T2[Token được cấp cho luồng client tương ứng]
+    U[Lan's account] --> S1[User session on desktop browser]
+    U --> S2[Another user session on another device]
+    S1 --> C1[Client session: HR portal]
+    S1 --> C2[Client session: invoice app]
+    C1 --> A1[HR portal local session]
+    C2 --> A2[Invoice app local session]
+    C1 --> T1[Tokens issued for respective client flow]
+    C2 --> T2[Tokens issued for respective client flow]
 ```
 
-Sơ đồ là mô hình quan hệ, không có nghĩa Keycloak trực tiếp lưu cookie ứng dụng hoặc mọi loại token theo cùng một cách.
+This diagram is a relationship model; it does not mean Keycloak directly stores application cookies or manages all token types identically.
 
-Trong SSO, Lan đăng nhập cổng nhân sự trước. Khi ứng dụng hóa đơn bắt đầu giao dịch đăng nhập riêng, Keycloak có thể dùng user session hiện có nếu nó đáp ứng yêu cầu. Ứng dụng hóa đơn vẫn phải hoàn tất giao thức và có trạng thái client/ứng dụng tương ứng.
+In SSO, Lan logs in to the HR portal first. When the invoice app starts its own login transaction, Keycloak can use the existing user session if it satisfies requirements. The invoice app still has to complete the protocol and maintain its own client/application state.
 
-Nhiều tab dùng cùng ngữ cảnh cookie có thể dùng chung trạng thái đăng nhập. Không nên đếm số tab rồi suy ra số user session hoặc client session; luồng, loại client và cách lưu trạng thái mới quyết định quan hệ thực tế.
+Multiple tabs sharing the same cookie context can share login state. Do not count browser tabs to deduce the number of user sessions or client sessions; the flow, client type, and state storage mechanism determine the real relationship.
 
-## 3. Token có mục đích riêng
+## 3. Tokens have distinct purposes
 
-| Loại | Đối tượng sử dụng chính | Mục đích | Không dùng để |
+| Type | Primary consumer | Purpose | Do not use for |
 | --- | --- | --- | --- |
-| Access token | Resource server/API, do client gửi tới | Chứng minh khả năng truy cập tài nguyên theo phạm vi được cấp | Thay mọi loại phiên hoặc bỏ qua kiểm tra quyền tài nguyên |
-| ID token | Client OIDC | Cung cấp kết quả xác thực và claim danh tính | Mặc định gọi mọi API nghiệp vụ |
-| Refresh token, khi được cấp | Client tại token endpoint | Yêu cầu token mới theo điều kiện của phiên và chính sách | Gửi tới API nghiệp vụ thay access token |
+| Access token | Resource server / API, sent by client | Proves authorization to access resources within granted scope | Replacing every session type or bypassing resource permission checks |
+| ID token | OIDC client | Provides authentication outcome and identity claims | Calling business APIs by default |
+| Refresh token, when issued | Client at token endpoint | Requests new tokens subject to session and policy conditions | Sending to business APIs instead of an access token |
 
-Một access token có thể tồn tại dưới dạng JWT mà API xác minh cục bộ. Khi đó API cần kiểm tra chữ ký, issuer, audience, thời hạn và các ràng buộc liên quan trước khi dùng claim. Giải mã payload không đồng nghĩa xác minh.
+An access token may exist as a JWT verified locally by an API. In that case, the API must verify signature, issuer, audience, expiration, and relevant constraints before using claims. Decoding the payload is not verification.
 
-ID token hết hạn cũng không tự động quyết định mọi phiên ứng dụng phải kết thúc ngay theo đúng thời điểm đó. Ứng dụng cần thiết kế vòng đời phiên và yêu cầu xác thực lại theo chính sách, trong khi sử dụng ID token đúng mục đích giao thức.
+An expired ID token also does not automatically dictate that every application session must terminate at that exact instant. Applications should design session lifecycles and re-authentication requirements by policy while using the ID token for its intended protocol purpose.
 
-Token không phải “ảnh trực tiếp” luôn cập nhật theo tài khoản. Ví dụ access token đã cấp có thể chứa role tại thời điểm phát hành. Nếu role thay đổi, dữ liệu trong chuỗi token cũ không tự được sửa lại.
+Tokens are not a "live view" that stays synchronized with the account. For example, an issued access token may contain roles from issuance time. If roles change, the old token string is not rewritten.
 
-## 4. Tạo phiên và phát hành token trong một lần đăng nhập
+## 4. Session creation and token issuance in a single login
 
-Một luồng OIDC Authorization Code thông thường có thể được đọc như sau:
+A typical OIDC Authorization Code flow can be read as follows:
 
-1. Client bắt đầu giao dịch đăng nhập.
-2. Keycloak xác thực người dùng hoặc sử dụng phiên SSO phù hợp.
-3. Keycloak quản lý user session và trạng thái client theo luồng áp dụng.
-4. Client nhận authorization code và đổi code tại token endpoint.
-5. Client kiểm chứng kết quả rồi tạo trạng thái ứng dụng của nó.
-6. Access token được gửi tới API có liên quan; refresh token được giữ theo thiết kế nếu luồng cấp nó.
+1. Client initiates the login transaction.
+2. Keycloak authenticates the user or uses an eligible SSO session.
+3. Keycloak manages the user session and client state according to the applied flow.
+4. Client receives the authorization code and exchanges it at the token endpoint.
+5. Client verifies the outcome and establishes its own application state.
+6. Access token is sent to relevant APIs; refresh token is retained per design if issued by the flow.
 
-Phiên đăng nhập đang thực hiện dở còn có trạng thái phục vụ quá trình xác thực. Không coi việc đã mở trang login là đã có user session đăng nhập thành công, và không đánh đồng timeout của trang login với thời hạn SSO sau đăng nhập.
+An in-progress login transaction also maintains authentication-session state. Do not treat opening the login page as having an authenticated user session, and do not equate the login-page timeout with the post-login SSO lifetime.
 
-## 5. Idle timeout, maximum lifespan và token expiry
+## 5. Idle timeout, maximum lifespan, and token expiry
 
-Ba loại thời gian trả lời ba câu hỏi khác nhau:
+Three timing concepts answer three different questions:
 
-- **Idle timeout**: phiên được phép không có hoạt động liên quan trong bao lâu?
-- **Maximum lifespan**: phiên được phép tồn tại tối đa bao lâu, kể cả có hoạt động?
-- **Token expiry**: token cụ thể này được chấp nhận tới thời điểm nào theo contract kiểm chứng?
+- **Idle timeout**: how long may a session go without relevant activity?
+- **Maximum lifespan**: what is the maximum duration a session may exist, even with ongoing activity?
+- **Token expiry**: until what timestamp is this specific token accepted under the verification contract?
 
-Với các phiên OIDC trong Keycloak, SSO có idle/max riêng; client session có thể có idle/max riêng và cấu hình theo client. Tài liệu chính thức giải thích các quan hệ và trường hợp kế thừa giá trị tại [Session and token timeouts](https://www.keycloak.org/docs/latest/server_admin/index.html#_timeouts).
+For OIDC sessions in Keycloak, SSO has its own idle/max settings; client sessions can have separate idle/max settings configurable per client. The official documentation explains these relationships and value-inheritance rules in [Session and token timeouts](https://www.keycloak.org/docs/latest/server_admin/index.html#_timeouts).
 
-Ví dụ chính sách lab, không phải giá trị mặc định hay khuyến nghị áp dụng chung:
+Illustrative lab policy—not default values or universal recommendations:
 
 ```text
 User session:
-    idle = 30 phút
-    max  = 8 giờ
+    idle = 30 minutes
+    max  = 8 hours
 
-Client session ứng dụng nhạy cảm:
-    idle = 10 phút
-    max  = 1 giờ
+Sensitive application client session:
+    idle = 10 minutes
+    max  = 1 hour
 
 Access token:
-    lifespan = 5 phút
+    lifespan = 5 minutes
 ```
 
-Ứng dụng nhạy cảm có thể không refresh được nữa khi client session của nó kết thúc, trong khi user session SSO vẫn còn. Khi bắt đầu một yêu cầu đăng nhập mới, Keycloak có thể dùng phiên SSO còn hợp lệ nếu chính sách cho phép; điều đó khác với việc refresh phiên client đã hết hạn.
+The sensitive application can no longer refresh once its client session ends, even while the SSO user session remains active. When initiating a new login request, Keycloak may still use the valid SSO session if policy allows; that differs from refreshing an expired client session.
 
-Các con số cần được đo và thử trong phiên bản đang triển khai. Không suy ra ranh giới chính xác chỉ từ phép cộng trên giấy vì còn có cấu hình áp dụng, đồng bộ thời gian và cơ chế quản lý trạng thái của môi trường.
+Actual numbers must be measured and tested in the deployed version. Do not derive exact boundaries merely from paper arithmetic because applied configurations, clock synchronization, and environment state management also play a role.
 
-## 6. “Có hoạt động” tại đâu?
+## 6. Where does "activity" happen?
 
-Một hiểu lầm phổ biến là mọi request tới API nghiệp vụ đều tự kéo dài idle timeout tại Keycloak. API có thể đang xác minh JWT cục bộ mà không trao đổi gì với Keycloak; server danh tính không nhìn thấy từng cú bấm trong ứng dụng.
+A common misconception is that every request to a business API automatically extends the idle timeout in Keycloak. The API may be verifying JWTs locally without communicating with Keycloak; the identity server does not see every click inside the application.
 
-Cần phân biệt:
+Distinguish:
 
-| Hoạt động | Hệ thống trực tiếp nhìn thấy |
+| Activity | Directly observed by |
 | --- | --- |
-| Người dùng gõ văn bản trên form chưa gửi | Trình duyệt/ứng dụng |
-| Gọi API bằng access token, API xác minh cục bộ | Ứng dụng và API |
-| Client gửi refresh request | Keycloak |
-| Bắt đầu yêu cầu đăng nhập mới tới Keycloak | Keycloak |
+| User typing into an unsubmitted form | Browser / application |
+| Calling an API with an access token verified locally | Application and API |
+| Client sending a refresh request | Keycloak |
+| Starting a new login request to Keycloak | Keycloak |
 
-Một cơ chế refresh nền có thể duy trì hoạt động theo cách khác với kỳ vọng “không thao tác bàn phím thì hết phiên”. Nếu yêu cầu nghiệp vụ là khóa ứng dụng sau thời gian người dùng không tương tác, ứng dụng cần thiết kế chính sách đó và gắn nó với phiên/token một cách nhất quán.
+A background refresh mechanism can keep activity alive differently from an expectation of "inactivity at the keyboard ends the session." If the business requirement is locking an application after user inactivity, the application must design that policy and align it consistently with sessions/tokens.
 
-Maximum lifespan giúp đặt giới hạn tồn tại tổng thể, nhưng không thay thế yêu cầu xác thực mới cho một hành động nhạy cảm. Thời điểm xác thực người dùng, mức xác thực và thời điểm refresh token là các khái niệm khác nhau.
+Maximum lifespan establishes an overall upper bound, but it does not replace fresh authentication requirements for a sensitive operation. Authentication timestamp, authentication level, and refresh token timestamp are distinct concepts.
 
-## 7. Refresh là giao dịch với token endpoint
+## 7. Refresh is a transaction with the token endpoint
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant K as Keycloak
     participant A as API
-    C->>A: Gọi API bằng access token
-    A-->>C: Kết quả khi token và quyền hợp lệ
-    C->>C: Phát hiện token sắp hết hạn hoặc cần token mới
-    C->>K: Refresh request với token hợp lệ và xác thực client khi áp dụng
-    K->>K: Kiểm tra token, client, phiên và chính sách
-    alt Còn đủ điều kiện
-        K-->>C: Token response mới
-        C->>C: Cập nhật dữ liệu token theo chính sách
-    else Không còn đủ điều kiện
-        K-->>C: Lỗi giao thức
-        C->>C: Kết thúc hoặc bắt đầu lại đăng nhập phù hợp
+    C->>A: Call API with access token
+    A-->>C: Result when token and permissions are valid
+    C->>C: Detect token nearing expiration or need new token
+    C->>K: Refresh request with valid token and client auth when applicable
+    K->>K: Validate token, client, session, and policy
+    alt Still eligible
+        K-->>C: New token response
+        C->>C: Update token data per policy
+    else No longer eligible
+        K-->>C: Protocol error
+        C->>C: End session or initiate appropriate re-login
     end
 ```
 
-Refresh thất bại có thể do token không còn dùng được, phiên hết hạn hoặc bị thu hồi, client không hợp lệ và các điều kiện khác. Client phải xử lý mã lỗi theo contract, không lặp vô hạn hoặc cố dùng refresh token như access token.
+Refresh can fail because the token is no longer usable, the session expired or was revoked, the client is invalid, or other policy conditions fail. The client must handle error codes according to the contract rather than looping infinitely or trying to use a refresh token as an access token.
 
-Nếu bật chính sách thay refresh token sau khi sử dụng, client phải cập nhật token mới và quản lý các request đồng thời. Hai tiến trình cùng dùng token cũ có thể gây lỗi theo chính sách reuse; cần điều phối refresh thay vì coi mọi lỗi là người dùng nhập sai mật khẩu.
+If refresh token rotation upon use is enabled, the client must store the new token and coordinate concurrent requests. Two processes using the old token simultaneously can trigger reuse-policy errors; refresh coordination is required rather than treating every error as a bad user password.
 
-Không phải mọi luồng đều được cấp refresh token. Đặc biệt, không áp mô hình phiên trình duyệt của người dùng lên một tiến trình máy với máy mà chưa xem luồng và cấu hình thực tế.
+Not every flow is issued a refresh token. In particular, do not apply a user browser-session model to a machine-to-machine process without checking the actual flow and configuration.
 
-## 8. Điều gì xảy ra khi một lớp kết thúc?
+## 8. What happens when one layer ends?
 
-| Sự kiện | Tác động cần hiểu | Điều không nên mặc định |
+| Event | Impact to understand | What should not be assumed |
 | --- | --- | --- |
-| Đóng tab | Mất giao diện đang mở; trạng thái lưu còn tùy thiết kế | Toàn bộ phiên Keycloak đã bị xóa |
-| Access token hết hạn | API cần từ chối token đó theo kiểm chứng thời hạn | Người dùng bắt buộc nhập mật khẩu lại ngay |
-| Phiên ứng dụng kết thúc | Ứng dụng không còn chấp nhận phiên cục bộ đó | Phiên SSO cũng đã kết thúc |
-| Client session hết hạn | Luồng duy trì token của client bị giới hạn theo chính sách | Tất cả client khác trong user session đều hết hạn |
-| User session kết thúc | Các liên hệ client và khả năng tiếp tục phiên bị tác động | Mọi JWT đã cấp lập tức bị mọi API từ chối |
-| Role người dùng bị thu hồi | Cấu hình quyền hiện tại thay đổi | Payload token cũ tự được cập nhật |
+| Closing a tab | Closes the open UI; persisted state depends on design | Entire Keycloak session was deleted |
+| Access token expires | API must reject that token under expiration checks | User must re-enter password immediately |
+| Application session ends | Application no longer accepts that local session | SSO session has also ended |
+| Client session expires | Client's token-maintenance flow is bounded per policy | Every other client in the user session has expired |
+| User session ends | Associated client links and session continuation are affected | Every issued JWT is immediately rejected by every API |
+| User role is revoked | Current permission configuration changes | Old token payload updates automatically |
 
-Bảng này giúp đọc đúng báo cáo lỗi “logout rồi vẫn vào được”. Cần xác định vào bằng phiên ứng dụng, đăng nhập lại nhờ SSO hay gọi API bằng token đã cấp; ba hiện tượng có nguyên nhân khác nhau.
+This table helps interpret "I logged out and can still get in" bug reports. Determine whether access occurs via the application session, re-login via SSO, or an API call with an already-issued token; the three symptoms have different root causes.
 
-## 9. Logout phải nối được các hệ thống giữ trạng thái
+## 9. Logout must connect stateful systems
 
-Một thiết kế logout nên mô tả:
+A logout design should specify:
 
-1. Ứng dụng xóa hoặc vô hiệu hóa phiên cục bộ nào.
-2. Có khởi tạo logout tại Keycloak theo giao thức không.
-3. Client khác được thông báo và xử lý kết thúc phiên bằng cơ chế nào.
-4. API chấp nhận token đã phát hành tới khi nào.
-5. IdP ngoài, nếu có, còn giữ phiên riêng hay không.
+1. Which local sessions the application clears or invalidates.
+2. Whether logout is initiated at Keycloak via protocol.
+3. How other clients are notified and handle session termination.
+4. Until when APIs accept already-issued tokens.
+5. Whether an external IdP, if any, retains its own session.
 
-Back-channel logout dùng giao tiếp trực tiếp từ bên cung cấp danh tính tới ứng dụng tham gia logout. Ứng dụng phải xác minh thông báo và ánh xạ nó tới trạng thái cần kết thúc; không chỉ đăng ký URL rồi giả định phiên backend tự biến mất. Cơ chế được định nghĩa tại [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html).
+Back-channel logout uses direct communication from the identity provider to participating applications. Applications must validate the notification and map it to the state to terminate; do not merely register a URL and assume backend sessions disappear by themselves. The mechanism is defined in [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html).
 
-Đối với JWT access token được kiểm chứng hoàn toàn cục bộ, chữ ký và thời hạn có thể vẫn hợp lệ sau khi phiên trung tâm kết thúc. Nếu yêu cầu thu hồi nhanh hơn thời hạn token, hệ thống cần cơ chế đáp ứng yêu cầu đó và kiểm tra tác động tới độ trễ, tải và khả năng sẵn sàng.
+For JWT access tokens validated purely locally, signatures and lifetimes may remain valid after the central session ends. If revocation faster than token lifetime is required, the system needs a mechanism to satisfy that requirement while evaluating impact on latency, load, and availability.
 
-## 10. Offline session là nhánh vòng đời riêng
+## 10. Offline sessions are a separate lifecycle branch
 
-Offline access phục vụ trường hợp ứng dụng cần làm việc thay người dùng khi người dùng không còn trực tuyến. Khi được cấp và cấu hình thích hợp, offline token có vòng đời theo chính sách offline, không đơn giản phụ thuộc các timeout SSO trực tuyến.
+Offline access serves cases where an application must act on behalf of a user when the user is no longer online. When granted and appropriately configured, offline tokens follow offline session policies rather than simply depending on online SSO timeouts.
 
-Do đó không nên diễn giải offline token là “refresh token không bao giờ hết hạn”. Nó có chính sách idle/max, điều kiện sử dụng, khả năng thu hồi và yêu cầu bảo vệ dữ liệu tương ứng cấu hình. Logout thông thường cũng không nên được coi là bằng chứng mọi quyền offline đã bị thu hồi.
+Therefore, an offline token should not be interpreted as a "refresh token that never expires." It has idle/max policies, usage conditions, revocation capabilities, and data-protection requirements matching its configuration. Standard logout should also not be treated as proof that every offline grant has been revoked.
 
-Nếu ứng dụng không có yêu cầu tác vụ offline, không xin thêm khả năng này chỉ để tránh xử lý hết phiên. Mọi khả năng kéo dài truy cập cần có chủ sở hữu, nơi lưu an toàn và quy trình thu hồi rõ ràng.
+If an application has no offline workload requirement, do not request this capability merely to avoid handling session expiration. Every long-lived access capability needs an owner, secure storage, and a clear revocation process.
 
-## 11. Kịch bản thời gian minh họa
+## 11. Illustrative timeline scenario
 
-Giả sử Lan đăng nhập ứng dụng A lúc 09:00, rồi dùng SSO vào B lúc 09:05. Hai ứng dụng có client session riêng. Các mốc sau chỉ mô tả logic, không dự đoán cấu hình mặc định:
+Suppose Lan logs in to app A at 09:00, then uses SSO into B at 09:05. Both applications have separate client sessions. The milestones below illustrate logic only, without predicting default configurations:
 
-| Thời điểm | Sự kiện | Điều cần quan sát |
+| Timestamp | Event | What to observe |
 | --- | --- | --- |
-| 09:00 | A hoàn tất đăng nhập | User session và trạng thái client A |
-| 09:05 | B hoàn tất đăng nhập qua SSO | Trạng thái client B gắn với phiên thích hợp |
-| 09:10 | Access token A hết hạn | A có refresh hợp lệ không; không suy từ phiên B |
-| 09:15 | Lan đóng tab B | Phiên B còn tại ứng dụng/Keycloak hay đã có cơ chế kết thúc? |
-| 09:20 | Quản trị viên kết thúc user session | Refresh mới được xử lý thế nào; ứng dụng có nhận logout không? |
-| 09:21 | Thử token A đã phát hành | API kiểm chứng cục bộ hay có kiểm tra trạng thái bổ sung? |
+| 09:00 | A completes login | User session and client A state |
+| 09:05 | B completes login via SSO | Client B state attached to the appropriate session |
+| 09:10 | A's access token expires | Can A refresh validly? Do not infer from B's session |
+| 09:15 | Lan closes tab B | Does B's session remain at app/Keycloak or is a termination mechanism triggered? |
+| 09:20 | Admin terminates user session | How are new refreshes handled; do apps receive logout? |
+| 09:21 | Test already-issued token on API | Does the API validate locally or perform additional state checks? |
 
-Một báo cáo kiểm thử đúng phải ghi riêng các kết quả này. Chỉ chụp màn hình “đã đăng xuất” ở một ứng dụng chưa chứng minh trạng thái của mọi client và API.
+A sound test report must record these outcomes separately. Taking a screenshot showing "logged out" in one application does not prove the state of every client and API.
 
-## 12. Cách chẩn đoán lỗi phiên mà không lộ bí mật
+## 12. Diagnosing session issues without exposing secrets
 
-Thu thập tối thiểu:
+Collect at minimum:
 
-- Realm, client và môi trường liên quan.
-- Thời điểm đăng nhập, refresh, logout và thời điểm lỗi.
-- Loại phiên đang kiểm tra: user session, client session hay phiên ứng dụng.
-- Issuer/audience mong đợi và lý do kiểm chứng token thất bại đã được kiểm soát.
-- Chính sách idle/max và thời hạn token áp dụng cho luồng.
-- Mã giao dịch hoặc mã tương quan phù hợp; tránh đưa token và credential vào log.
+- Relevant realm, client, and environment.
+- Timestamps of login, refresh, logout, and failure.
+- Session layer under inspection: user session, client session, or application session.
+- Expected issuer/audience and controlled reason for token verification failure.
+- Idle/max policies and token lifetimes applicable to the flow.
+- Appropriate transaction or correlation IDs; avoid putting tokens and credentials into logs.
 
-Với lỗi refresh sau một khoảng thời gian cố định, kiểm tra client max và SSO max. Với lỗi chỉ xuất hiện khi mở nhiều tab, kiểm tra điều phối refresh và dữ liệu giao dịch. Với logout không đồng bộ, kiểm tra thông báo logout và cách ứng dụng ánh xạ phiên.
+For refresh failures after a fixed interval, check client max and SSO max. For failures occurring only with multiple open tabs, inspect refresh coordination and transaction data. For unsynchronized logouts, inspect logout notifications and how applications map sessions.
 
-## 13. Thực hành kiểm chứng mô hình
+## 13. Hands-on exercise to verify the model
 
-Trong lab có hai client và một API:
+In a lab with two clients and one API:
 
-1. Đăng nhập client A rồi vào client B bằng cùng ngữ cảnh trình duyệt.
-2. Ghi nhận các phiên liên quan mà không sao chép token thô.
-3. Dùng thời hạn lab ngắn để quan sát access token hết hạn và refresh thành công.
-4. Đặt chính sách client B chặt hơn và quan sát tác động tới A.
-5. Thử logout cục bộ, sau đó thử logout qua Keycloak; phân biệt kết quả.
-6. Thử token cũ tại API trước và sau thời hạn theo cơ chế kiểm chứng đã thiết kế.
-7. Thay đổi một role rồi so sánh token mới với quyền trong token đã phát hành.
-8. Kiểm tra đường offline riêng nếu môi trường có yêu cầu và đã bật tính năng đó.
+1. Log in to client A, then access client B in the same browser context.
+2. Record the associated sessions without copying raw tokens.
+3. Use short lab lifetimes to observe access token expiration and successful refresh.
+4. Set tighter policies on client B and observe the impact on A.
+5. Try local logout, then try logout via Keycloak; distinguish the outcomes.
+6. Test an old token against the API before and after expiration under the designed verification mechanism.
+7. Modify a role, then compare a newly issued token against the permissions in an already-issued token.
+8. Test the offline path separately if the environment requires and enables that feature.
 
-Sau thực hành, người học cần giải thích được: **phiên nào còn, token nào còn hiệu lực, hệ thống nào biết về thay đổi và điểm nào thực thi quyền của request hiện tại**. Đây là cơ sở để thiết kế SSO và logout nhất quán khi số lượng ứng dụng tăng lên.
+After the exercise, learners should be able to explain: **which session remains active, which token remains valid, which system knows about the change, and which point enforces permissions for the current request**. This forms the foundation for designing consistent SSO and logout as the number of applications grows.

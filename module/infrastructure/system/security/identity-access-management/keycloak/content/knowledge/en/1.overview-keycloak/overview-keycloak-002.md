@@ -1,138 +1,138 @@
-# Vai trò identity provider, authorization server và identity broker
+# Identity Provider, Authorization Server, and Identity Broker Roles
 
-Một lần đăng nhập có thể khiến Keycloak đảm nhận nhiều vai trò. Với ứng dụng, Keycloak là nơi xác nhận danh tính và cấp token. Với hệ thống danh tính doanh nghiệp bên ngoài, Keycloak có thể là bên yêu cầu xác thực. Hiểu từng vai trò giúp xác định đúng nơi quản lý tài khoản, nơi phát hành token và nơi quyết định quyền truy cập.
+A single login can involve Keycloak taking on multiple roles. To an application, Keycloak is the party that verifies identity and issues tokens. To an external enterprise identity system, Keycloak can be the party requesting authentication. Understanding each role helps pinpoint where accounts are managed, where tokens are issued, and where access decisions are made.
 
-Xét một nền tảng đào tạo có cổng học viên `learning-portal`, API `course-api` và nhà cung cấp danh tính của doanh nghiệp `Corporate IdP`. Học viên cá nhân đăng nhập trực tiếp ở Keycloak; nhân viên công ty đăng nhập qua Corporate IdP. Cả hai nhóm đều sử dụng cùng cổng học viên và API. Bài học dùng tình huống này để phân biệt ba vai trò, độc lập với ngôn ngữ lập trình hoặc framework triển khai ứng dụng.
+Consider a training platform with a learner portal `learning-portal`, an API `course-api`, and an enterprise identity provider `Corporate IdP`. Individual learners log in directly at Keycloak; company employees log in via `Corporate IdP`. Both groups use the same learner portal and API. This lesson uses this scenario to distinguish the three roles, independent of programming language or application framework.
 
-## 1. Ba vai trò trả lời ba câu hỏi
+## 1. Three Roles Answering Three Questions
 
-| Vai trò | Câu hỏi chính | Kết quả mà bên sử dụng nhận được |
+| Role | Primary question | Output received by the consuming party |
 |---|---|---|
-| Identity provider — IdP | Người đang đăng nhập là ai? | Thông tin xác thực và các thuộc tính danh tính qua giao thức phù hợp |
-| Authorization server — AS | Client được cấp phương tiện truy cập tài nguyên nào? | Access token theo phạm vi, audience và chính sách đã cấu hình |
-| Identity broker | Làm sao dùng danh tính từ một IdP khác để đăng nhập vào hệ thống này? | Một quan hệ danh tính được liên kết và kết quả đăng nhập do broker cung cấp cho ứng dụng |
+| Identity provider — IdP | Who is the user logging in? | Authentication information and identity attributes over the appropriate protocol |
+| Authorization server — AS | Which resource access credentials is the client granted? | Access token according to configured scopes, audience, and policy |
+| Identity broker | How can an identity from another IdP be used to log into this system? | A linked identity relationship and a login result delivered by the broker to the application |
 
-Các tên gọi mô tả trách nhiệm trong một quan hệ giao thức. Chúng không bắt buộc tương ứng với ba máy chủ riêng. Một Keycloak realm có thể cung cấp đồng thời nhiều trách nhiệm.
+These names describe responsibilities within a protocol relationship. They do not necessarily correspond to three separate servers. A single Keycloak realm can fulfill multiple responsibilities simultaneously.
 
-OpenID Connect đặt lớp danh tính lên OAuth 2.0. Trong thuật ngữ OIDC, Keycloak là **OpenID Provider — OP**, còn ứng dụng đăng nhập là **Relying Party — RP**. OP cũng thực hiện vai trò authorization server của luồng OAuth liên quan. Vì vậy, hai tên IdP và authorization server có thể cùng chỉ một hệ thống nhưng đang nhấn mạnh hai chức năng khác nhau. [OpenID Connect Core — phần giới thiệu và thuật ngữ](https://openid.net/specs/openid-connect-core-1_0.html#Introduction).
+OpenID Connect layers identity on top of OAuth 2.0. In OIDC terminology, Keycloak is the **OpenID Provider — OP**, and the application logging users in is the **Relying Party — RP**. The OP also acts as the authorization server for the related OAuth flow. Therefore, the terms IdP and authorization server can refer to the same system while emphasizing two different functions. [OpenID Connect Core — Introduction and Terminology](https://openid.net/specs/openid-connect-core-1_0.html#Introduction).
 
-## 2. Keycloak là identity provider
+## 2. Keycloak as an Identity Provider
 
-Khi `learning-portal` cần đăng nhập người dùng, nó chuyển trình duyệt đến Keycloak. Keycloak thực hiện luồng xác thực được cấu hình, chẳng hạn mật khẩu và yếu tố thứ hai, hoặc tận dụng phiên đăng nhập hiện có. Ứng dụng nhận kết quả theo giao thức và kiểm tra kết quả đó trước khi tạo phiên ứng dụng.
+When `learning-portal` needs to log a user in, it redirects the browser to Keycloak. Keycloak executes the configured authentication flow, such as password and a second factor, or leverages an existing login session. The application receives the protocol result and validates it before establishing an application session.
 
-Trong OIDC, **ID token** truyền thông tin về sự kiện xác thực và danh tính đến client. Trong SAML, vai trò tương tự được thể hiện bằng assertion và các điều kiện của giao thức SAML. Không nên diễn giải SAML assertion như một loại access token OIDC.
+In OIDC, the **ID token** conveys information about the authentication event and identity to the client. In SAML, a similar role is represented by an assertion and SAML protocol conditions. You should not interpret a SAML assertion as a type of OIDC access token.
 
-Ví dụ, sau đăng nhập, cổng học viên biết người dùng có định danh ổn định nào và tên hiển thị nào. Việc cổng cho phép người đó sửa khóa học vẫn cần một quyết định phân quyền riêng. “Đã đăng nhập” chỉ xác nhận một điều kiện ban đầu.
+For example, after login, the learner portal knows which stable identifier and display name the user has. Whether the portal allows that person to edit a course still requires a separate authorization decision. "Logged in" only confirms an initial condition.
 
-Một hệ thống cung cấp danh tính cũng không nhất thiết là nơi lưu mật khẩu gốc. Keycloak có thể sử dụng nguồn người dùng được liên kết hoặc ủy thác việc đăng nhập cho IdP ngoài. Khi xác định trách nhiệm, hãy hỏi rõ: “Keycloak đang cung cấp danh tính **cho bên nào**, và dựa vào nguồn xác thực nào?”.
+An identity provider does not necessarily store the original password either. Keycloak can use a federated user source or delegate login to an external IdP. When defining responsibilities, ask clearly: "Keycloak is providing identity **to whom**, and based on which authentication source?"
 
-## 3. Keycloak là authorization server
+## 3. Keycloak as an Authorization Server
 
-OAuth 2.0 phân biệt resource owner, client, authorization server và resource server. Trong ví dụ này:
+OAuth 2.0 distinguishes the resource owner, client, authorization server, and resource server. In this example:
 
-| Thành phần ví dụ | Vai trò OAuth |
+| Example component | OAuth role |
 |---|---|
-| Học viên có dữ liệu học tập | Resource owner trong tình huống truy cập thay mặt người dùng |
+| Learner with study data | Resource owner in delegated user-access scenarios |
 | `learning-portal` | Client |
 | Keycloak | Authorization server |
 | `course-api` | Resource server |
 
-Authorization server cấp access token cho client theo grant và chính sách hợp lệ. Resource server tiếp nhận token khi client gọi API và thực thi việc bảo vệ tài nguyên. Đây là sự phân chia trách nhiệm được định nghĩa trong [RFC 6749 §1.1](https://www.rfc-editor.org/rfc/rfc6749#section-1.1).
+The authorization server issues access tokens to the client according to valid grants and policies. The resource server receives the token when the client calls the API and enforces resource protection. This separation of duties is defined in [RFC 6749 §1.1](https://www.rfc-editor.org/rfc/rfc6749#section-1.1).
 
-Không phải token nào cũng biểu diễn người dùng cuối. Trong truy cập giữa các dịch vụ, client có thể hoạt động bằng danh tính của chính nó theo grant được phép. API phải hiểu chủ thể và quyền của từng loại token thay vì mặc định mọi lời gọi đều là thao tác của học viên.
+Not every token represents an end user. In service-to-service access, a client can act under its own identity using an allowed grant. The API must understand the principal and permissions of each token type rather than assuming every call is a learner's action.
 
-### Access token và ID token có mục đích khác nhau
+### Access Tokens and ID Tokens Have Different Purposes
 
-| Thành phần | Mục đích | Bên sử dụng chính |
+| Artifact | Purpose | Primary consumer |
 |---|---|---|
-| ID token | Cung cấp kết quả xác thực cho client OIDC | Client đã yêu cầu đăng nhập |
-| Access token | Được trình khi truy cập tài nguyên được bảo vệ | Resource server tương ứng |
-| Refresh token | Yêu cầu token mới khi được cấp quyền sử dụng | Client và token endpoint |
+| ID token | Delivers the authentication result to the OIDC client | The client that requested login |
+| Access token | Presented when accessing protected resources | The corresponding resource server |
+| Refresh token | Requests new tokens when authorized | The client and the token endpoint |
 
-`learning-portal` dùng access token phù hợp để gọi `course-api`. API không chấp nhận ID token làm vé truy cập chỉ vì token đó có chữ ký hợp lệ. Với token dạng JWT, việc kiểm tra phải bao gồm các điều kiện phù hợp như issuer, audience, thời hạn và chữ ký; sau đó mới kiểm tra quyền cho thao tác cụ thể.
+`learning-portal` uses an appropriate access token to call `course-api`. The API does not accept an ID token as an access pass merely because it has a valid signature. For JWT tokens, validation must include appropriate conditions such as issuer, audience, expiration, and signature; only then should permissions for the specific operation be checked.
 
-Trong Keycloak, các endpoint discovery, authorization, token và khóa công khai đều gắn với realm. Ứng dụng có thể lấy metadata từ đường dẫn discovery để biết endpoint thực tế thay vì tự đoán địa chỉ. [Keycloak — các endpoint OIDC](https://www.keycloak.org/securing-apps/oidc-layers).
+In Keycloak, the discovery, authorization, token, and public key endpoints are all scoped to a realm. Applications can retrieve metadata from the discovery path to learn the actual endpoints rather than guessing addresses. [Keycloak — OIDC layers](https://www.keycloak.org/securing-apps/oidc-layers).
 
 ```text
 https://sso.example.com/realms/learning/.well-known/openid-configuration
 ```
 
-Địa chỉ này là ví dụ minh họa. Khi cấu hình môi trường thật, issuer mà ứng dụng và API tin cậy phải khớp với issuer do môi trường Keycloak công bố.
+This address is an illustrative example. When configuring a real environment, the issuer trusted by the application and API must match the issuer published by that Keycloak environment.
 
-### Quyền nghiệp vụ vẫn cần được thực thi
+### Business Permissions Still Need to Be Enforced
 
-Giả sử một token cho biết người dùng có role `instructor`. Yêu cầu `DELETE /courses/123` vẫn có thể bị từ chối nếu khóa học 123 thuộc tổ chức khác hoặc người dùng không phải người quản lý khóa học đó. Cấp token và quyết định trên một tài nguyên cụ thể là hai bước khác nhau.
+Suppose a token indicates the user has the `instructor` role. A `DELETE /courses/123` request can still be denied if course 123 belongs to another organization or the user is not an assigned manager of that course. Issuing a token and making a decision on a specific resource are two separate steps.
 
-Keycloak có thể cung cấp role, scope và các khả năng quản lý chính sách để hỗ trợ phân quyền. Ứng dụng/API cần tích hợp và thực thi chính sách phù hợp; chỉ cài Keycloak không làm cho mọi endpoint tự được bảo vệ.
+Keycloak can provide roles, scopes, and policy management capabilities to support authorization. The application/API must integrate and enforce the appropriate policy; merely installing Keycloak does not automatically protect every endpoint.
 
-## 4. Keycloak là identity broker
+## 4. Keycloak as an Identity Broker
 
-Trong mô hình broker, ứng dụng tiếp tục tích hợp với Keycloak, còn Keycloak thiết lập quan hệ tin cậy với IdP ngoài. Người dùng có thể chọn đăng nhập doanh nghiệp, sau đó Keycloak chuyển họ đến Corporate IdP. Sau khi xử lý phản hồi hợp lệ, Keycloak liên kết hoặc tạo quan hệ tài khoản theo luồng đã cấu hình. [Keycloak — Integrating identity providers](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker).
+In the broker model, applications continue integrating with Keycloak, while Keycloak establishes a trust relationship with an external IdP. Users can choose enterprise login, after which Keycloak redirects them to `Corporate IdP`. After processing a valid response, Keycloak links or creates the account relationship according to the configured flow. [Keycloak — Integrating identity providers](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker).
 
 ```mermaid
 sequenceDiagram
-    actor U as Nhân viên
+    actor U as Employee
     participant P as learning-portal
     participant K as Keycloak
     participant I as Corporate IdP
     participant A as course-api
-    U->>P: Mở trang cần đăng nhập
-    P->>K: Bắt đầu đăng nhập OIDC
-    K->>I: Chuyển đến IdP doanh nghiệp
-    I->>U: Xác thực theo chính sách doanh nghiệp
-    I-->>K: Trả kết quả xác thực
-    K->>K: Kiểm tra và xử lý liên kết danh tính
-    K-->>P: Hoàn tất luồng OIDC của ứng dụng
-    P->>A: Gọi API bằng access token của Keycloak
-    A->>A: Kiểm tra token và quyền trên tài nguyên
+    U->>P: Open page requiring login
+    P->>K: Start OIDC login
+    K->>I: Redirect to corporate IdP
+    I->>U: Authenticate per corporate policy
+    I-->>K: Return authentication result
+    K->>K: Validate and process identity linkage
+    K-->>P: Complete application OIDC flow
+    P->>A: Call API using Keycloak access token
+    A->>A: Validate token and resource permissions
 ```
 
-Sơ đồ rút gọn các bước chuyển hướng và trao đổi code/token để thể hiện trách nhiệm. Trong luồng OIDC Authorization Code, phần nhận code và đổi code lấy token phải tuân thủ cấu hình client, PKCE và yêu cầu của giao thức.
+The diagram condenses redirect and code/token exchange steps to highlight responsibilities. In the OIDC Authorization Code flow, receiving the code and exchanging it for tokens must comply with client configuration, PKCE, and protocol requirements.
 
-### Hai quan hệ tin cậy riêng
+### Two Separate Trust Relationships
 
-Với Corporate IdP, Keycloak đóng vai trò bên tích hợp đăng nhập: OIDC client/RP nếu dùng OIDC, hoặc service provider nếu dùng SAML. Với `learning-portal`, Keycloak là bên cung cấp đăng nhập. Do đó một lần đăng nhập đi qua hai quan hệ:
+With `Corporate IdP`, Keycloak acts as the login-integrating party: an OIDC client/RP if using OIDC, or a service provider if using SAML. With `learning-portal`, Keycloak is the login provider. Thus a single login traverses two relationships:
 
 ```text
-learning-portal  --tin cậy-->  Keycloak  --tin cậy-->  Corporate IdP
+learning-portal  --trusts-->  Keycloak  --trusts-->  Corporate IdP
 ```
 
-Thông thường, ứng dụng nhận token do Keycloak phát hành cho quan hệ phía ứng dụng. Token hoặc assertion mà Corporate IdP gửi cho Keycloak không tự trở thành token được `course-api` chấp nhận. Tính năng lấy token bên ngoài, nếu được cấu hình, là một khả năng riêng cần được thiết kế rõ ràng.
+Typically, the application receives tokens issued by Keycloak for the application-facing relationship. The token or assertion that `Corporate IdP` sends to Keycloak does not automatically become a token accepted by `course-api`. Retrieving external tokens, if configured, is a distinct capability that must be explicitly designed.
 
-Broker cũng có thể làm cầu nối giao thức: ứng dụng dùng OIDC với Keycloak trong khi Keycloak dùng SAML với IdP doanh nghiệp. Cần cấu hình và ánh xạ thuộc tính cho cả hai phía; không có sự tương đương tự động giữa mọi claim hoặc role.
+The broker can also bridge protocols: the application uses OIDC with Keycloak while Keycloak uses SAML with the enterprise IdP. Attributes must be configured and mapped on both sides; there is no automatic equivalence between every claim or role.
 
-## 5. Phân biệt brokering và user federation
+## 5. Distinguishing Brokering and User Federation
 
-Hai khái niệm này đều có thể liên quan đến danh tính bên ngoài nhưng mô tả cơ chế khác nhau:
+Both concepts can involve external identities, yet they describe different mechanisms:
 
-| Tình huống thiết kế | Cách hiểu |
+| Design situation | Interpretation |
 |---|---|
-| Trình duyệt được chuyển đến trang đăng nhập của IdP doanh nghiệp rồi quay lại Keycloak | Identity brokering |
-| Keycloak tích hợp một kho người dùng, ví dụ LDAP, để tìm kiếm hoặc xác thực người dùng theo cấu hình provider | User federation |
+| The browser is redirected to an enterprise IdP's login page and then returns to Keycloak | Identity brokering |
+| Keycloak integrates a user store, such as LDAP, to look up or authenticate users per provider configuration | User federation |
 
-Câu hỏi nhận diện hữu ích là: “Có một IdP độc lập trả kết quả xác thực qua giao thức đăng nhập không, hay Keycloak đang làm việc với nguồn lưu người dùng?”. Không nên dựa riêng vào việc dữ liệu nằm ở máy chủ khác để gọi mọi tích hợp là broker.
+A helpful diagnostic question is: "Is an independent IdP returning authentication results via a login protocol, or is Keycloak interacting with a user repository?" You should not label every integration a broker solely because the data resides on another server.
 
-## 6. Áp dụng vào thiết kế cổng học viên
+## 6. Applying This to the Learner Portal Design
 
-Giả sử có ba yêu cầu:
+Suppose there are three requirements:
 
-1. Học viên cá nhân đăng ký và đăng nhập trong hệ thống đào tạo.
-2. Nhân viên doanh nghiệp dùng tài khoản do công ty quản lý.
-3. `course-api` có một cơ chế kiểm tra token thống nhất.
+1. Individual learners register and log in within the training system.
+2. Enterprise employees use accounts managed by their company.
+3. `course-api` has a unified token validation mechanism.
 
-Một thiết kế minh họa là cho cả hai nhóm đi qua Keycloak. Nhóm cá nhân sử dụng luồng xác thực do Keycloak điều phối; nhóm doanh nghiệp được chuyển tới IdP đã liên kết. `course-api` tin cậy issuer của realm Keycloak đã chọn và chỉ nhận access token có audience thích hợp.
+One illustrative design routes both groups through Keycloak. Individual learners use an authentication flow orchestrated by Keycloak; enterprise employees are redirected to the linked IdP. `course-api` trusts the issuer of the chosen Keycloak realm and only accepts access tokens with the appropriate audience.
 
-Điểm cần quyết định trong thiết kế này là cách ánh xạ danh tính doanh nghiệp vào chủ thể nội bộ. Hai người có cùng email hiển thị chưa đủ chứng minh rằng họ là cùng một người. Khóa danh tính của bên ngoài cần xét cùng nhà cung cấp phát hành, đồng thời quy trình liên kết tài khoản phải có kiểm chứng phù hợp.
+A key design decision here is how enterprise identities map to internal principals. Two users sharing a displayed email is not sufficient proof that they are the same person. External identity keys must consider the issuing provider together with the subject, and the account-linking flow must perform proper verification.
 
-Tương tự, tên group `teachers` ở doanh nghiệp không tự mang nghĩa “được sửa mọi khóa học” trong nền tảng đào tạo. Có thể ánh xạ group đó thành tư cách giảng viên, rồi API tiếp tục giới hạn theo tổ chức và quan hệ sở hữu khóa học. Đây là lựa chọn chính sách của hệ thống ví dụ, không phải hành vi mặc định được bảo đảm bởi Keycloak.
+Similarly, an enterprise group named `teachers` does not automatically mean "allowed to edit all courses" in the training platform. You can map that group to an instructor status, and the API continues restricting access by organization and course ownership. This is a policy choice of the example system, not a default behavior guaranteed by Keycloak.
 
-## 7. Chẩn đoán theo đúng vai trò
+## 7. Diagnosing by Role
 
-| Hiện tượng | Câu hỏi cần kiểm tra trước |
+| Symptom | First question to check |
 |---|---|
-| Không đăng nhập được ngay trên trang Keycloak | Luồng xác thực, tài khoản và chính sách xác thực có hợp lệ không? |
-| Đăng nhập doanh nghiệp xong nhưng quay về Keycloak bị lỗi | Phản hồi IdP, callback, quan hệ tin cậy và liên kết tài khoản có đúng không? |
-| Cổng đã đăng nhập nhưng API từ chối token | Có gửi đúng access token, đúng issuer/audience và còn hiệu lực không? |
-| Token hợp lệ nhưng không sửa được khóa học | Chính sách role, scope, tenant và quyền trên khóa học quyết định thế nào? |
+| Cannot log in directly on Keycloak's page | Are the authentication flow, account, and authentication policy valid? |
+| Enterprise login completes but returning to Keycloak fails | Are the IdP response, callback, trust relationship, and account linkage configured correctly? |
+| Portal logged in, but the API rejects the token | Was the right access token sent, with the expected issuer/audience, and is it still valid? |
+| Token is valid, but course editing is denied | What do the role, scope, tenant, and course-level permission policies decide? |
 
-Khi mô tả một tích hợp, hãy chỉ ra rõ bốn điểm: ai xác thực người dùng, ai phát hành token cho ứng dụng, ứng dụng tin cậy issuer nào và ai thực thi quyền truy cập tài nguyên. Bốn câu trả lời đó cho biết chính xác Keycloak đang làm IdP, authorization server hay broker ở từng chặng.
+When describing an integration, clearly state four things: who authenticates the user, who issues tokens to the application, which issuer the application trusts, and who enforces resource access permissions. Those four answers tell you precisely whether Keycloak is acting as an IdP, authorization server, or broker at each stage.

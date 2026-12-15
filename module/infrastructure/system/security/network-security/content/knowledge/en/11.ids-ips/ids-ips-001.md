@@ -1,240 +1,240 @@
-# Intrusion Detection System (IDS): phát hiện xâm nhập trong hệ thống mạng
+# Intrusion Detection System (IDS): Detecting Intrusions in Network Systems
 
-**Intrusion Detection System (IDS)** là hệ thống giám sát những hoạt động trên mạng hoặc trên máy chủ để **phát hiện dấu hiệu tấn công, hành vi trái chính sách hoặc hoạt động bất thường**, sau đó tạo thông báo và bằng chứng cho quá trình điều tra. IDS giúp đội bảo mật nhận biết một số hoạt động mà firewall, VPN hoặc cơ chế xác thực chỉ kiểm soát theo những tiêu chí khác.
+An **Intrusion Detection System (IDS)** is a system that monitors activities on a network or host to **detect signs of attack, policy-violating behavior, or anomalous activity**, and then generates notifications and evidence for investigation. An IDS helps security teams identify certain activities that firewalls, VPNs, or authentication mechanisms only control according to other criteria.
 
-Trong chương **IDS và IPS** của học phần **SECURITY_NETWORK_SECURITY**, cần hiểu IDS như một **lớp phát hiện** bổ sung cho phân đoạn, firewall, VPN, kiểm soát truy cập, bảo vệ DNS, Wi-Fi và cloud. Nó không tự làm cho mạng an toàn: giá trị của IDS phụ thuộc vào **điểm quan sát, loại dữ liệu được thu thập, chất lượng detection rule, khả năng phân tích cảnh báo và quy trình ứng phó**.
+In the **IDS and IPS** chapter of the **SECURITY_NETWORK_SECURITY** module, an IDS should be understood as a **detection layer** that complements segmentation, firewalls, VPNs, access control, DNS protection, Wi-Fi, and the cloud. It does not make a network secure on its own: the value of an IDS depends on **observation points, the types of data collected, detection rule quality, alert analysis capabilities, and response procedures**.
 
-Bài học giúp người học phân biệt IDS với IPS, NIDS với HIDS, giải thích cách sensor xử lý sự kiện, lập kế hoạch bao phủ mạng, đọc và xác minh cảnh báo, giảm false positive, nhận biết false negative và tích hợp IDS vào kiến trúc phòng vệ nhiều lớp.
+This lesson helps learners distinguish IDS from IPS and NIDS from HIDS, explain how sensors process events, plan network coverage, read and verify alerts, reduce false positives, recognize false negatives, and integrate IDS into a defense-in-depth architecture.
 
-## 1. IDS giải quyết bài toán nào?
+## 1. What Problem Does an IDS Solve?
 
-Giả sử firewall cho phép các máy ứng dụng kết nối API nội bộ qua TCP/443. Chính sách này đúng với nghiệp vụ. Tuy nhiên một máy ứng dụng bị chiếm quyền vẫn có thể gửi những yêu cầu bất thường tới API qua **đường vốn được cho phép**. Firewall L3/L4 thường không biết yêu cầu đó có biểu hiện khai thác lỗ hổng, brute force hay chuyển dữ liệu bất thường hay không.
+Suppose a firewall allows application hosts to connect to an internal API over TCP/443. This policy is valid for business operations. However, a compromised application host can still send anomalous requests to the API over the **already-permitted path**. An L3/L4 firewall typically does not know whether such a request exhibits vulnerability exploitation, brute forcing, or unusual data transfer.
 
-IDS có thể theo dõi những tín hiệu phù hợp tại điểm có khả năng quan sát, ví dụ:
+An IDS can monitor relevant signals at points with sufficient visibility, for example:
 
-- Một nguồn mới liên tục thử kết nối tới nhiều cổng hoặc nhiều host trong thời gian ngắn.
-- Một luồng mạng có mẫu payload trùng chữ ký tấn công đã biết, nếu sensor nhìn được nội dung phù hợp.
-- Một host đột nhiên liên hệ tới máy quản trị không nằm trong dependency thông thường.
-- Dịch vụ có chuỗi lỗi xác thực tăng đột biến, nếu IDS tích hợp log liên quan.
-- Một workstation gửi truy vấn DNS với tần suất hoặc cấu trúc rất khác baseline.
-- Một máy chủ phát sinh kết nối outbound bất thường ngay sau sự kiện host đáng nghi.
+- A new source repeatedly attempting to connect to many ports or many hosts within a short time.
+- A network flow containing a payload pattern matching a known attack signature, if the sensor can inspect the relevant content.
+- A host suddenly contacting a management machine that is not in its normal dependency map.
+- A service experiencing a sharp spike in consecutive authentication failures, if the IDS integrates relevant logs.
+- A workstation sending DNS queries at a frequency or structure very different from its baseline.
+- A server initiating unusual outbound connections immediately after a suspicious host event.
 
-**IDS báo tín hiệu cần điều tra, không phải máy xác nhận tấn công tuyệt đối.** Dữ liệu của một sensor có thể thiếu hoặc bị méo bởi mã hóa, NAT, mất gói, cấu hình mirror và vị trí đặt sensor.
+**An IDS raises signals that require investigation, not an absolute attack confirmation machine.** A sensor's data may be incomplete or distorted by encryption, NAT, packet loss, mirror configuration, and sensor placement.
 
-### 1.1. Detection khác prevention
+### 1.1. Detection Differs from Prevention
 
-| Năng lực | IDS | IPS |
+| Capability | IDS | IPS |
 |---|---|---|
-| Mục tiêu chính | Phát hiện và cảnh báo hoạt động đáng ngờ | Phát hiện và có thể ngăn hoạt động theo chính sách |
-| Vị trí thường gặp | Ngoài luồng truyền, nhận traffic mirror/TAP; hoặc agent trên host | Trong đường truyền (inline) hoặc điểm enforcement |
-| Kết quả điển hình | Alert, event, metadata, packet evidence | Alert kèm drop, reject, reset, block hoặc action khác |
-| Tác động lên traffic | IDS thụ động thông thường không chặn gói | Quyết định chặn có thể làm thay đổi traffic thực |
-| Rủi ro vận hành | Bỏ sót, cảnh báo nhiễu, quá tải sensor | Tất cả rủi ro phát hiện và thêm nguy cơ chặn nhầm dịch vụ hợp lệ |
-| Điều kiện hiệu quả | Sensor nhìn thấy đủ dữ liệu, detection và triage tốt | Ngoài detection còn cần inline enforcement, hiệu năng và chính sách chặn phù hợp |
+| Primary goal | Detect and alert on suspicious activity | Detect and potentially block activity according to policy |
+| Typical placement | Out-of-band, receiving mirrored/TAP traffic; or an agent on a host | Inline in the traffic path or at an enforcement point |
+| Typical output | Alerts, events, metadata, packet evidence | Alerts along with drop, reject, reset, block, or other actions |
+| Impact on traffic | A passive IDS typically does not drop packets | Blocking decisions can alter live traffic |
+| Operational risks | Missed detections, alert noise, sensor overload | All detection risks plus the risk of mistakenly blocking legitimate services |
+| Conditions for effectiveness | Sensor sees sufficient data, good detection and triage | In addition to detection, requires inline enforcement, performance, and appropriate blocking policies |
 
-Một công cụ có thể hỗ trợ cả IDS lẫn IPS tùy **chế độ triển khai**. Đừng kết luận sensor đã chặn traffic chỉ vì tên sản phẩm có chữ IPS hoặc rule có mức cảnh báo cao. Cần kiểm tra **action đã thực thi** và vị trí đặt thiết bị.
+A tool may support both IDS and IPS depending on its **deployment mode**. Do not conclude that a sensor has blocked traffic just because the product name contains "IPS" or a rule has a high alert severity. You must check the **executed action** and the placement of the device.
 
-## 2. Nguyên lý hoạt động của IDS
+## 2. How an IDS Works
 
-Một IDS điển hình có bốn khâu: **thu thập → phân tích → tạo sự kiện/cảnh báo → xử lý kết quả**.
+A typical IDS has four stages: **collection → analysis → event/alert generation → result handling**.
 
 ~~~mermaid
 flowchart LR
-    T[Traffic / host events] --> S[Sensor thu thập]
-    S --> D[Decode / phân tích luồng]
+    T[Traffic / host events] --> S[Sensor collection]
+    S --> D[Decode / stream analysis]
     D --> E[Detection engine]
     R[Rules / baseline / intelligence] --> E
     E --> L[Event / alert]
     L --> C[Collector / SIEM]
-    C --> SOC[Phân tích và phản ứng]
+    C --> SOC[Analysis and response]
 ~~~
 
-**Thu thập:** NIDS lấy packet hoặc flow ở một điểm mạng; HIDS lấy event và trạng thái host. **Giải mã/chuẩn hóa:** hệ thống nhận biết protocol, session, IP, port, một số thông tin ứng dụng. **Phát hiện:** so với chữ ký, hành vi kỳ vọng, quy tắc phân tích hoặc dữ liệu threat intelligence. **Ghi nhận:** tạo event có thời gian, nguồn, đích, loại cảnh báo và bằng chứng. **Ứng phó:** người vận hành hoặc hệ thống tự động đánh giá mức độ và quyết định thao tác an toàn.
+**Collection:** NIDS captures packets or flows at a network point; HIDS collects host events and state. **Decoding/normalization:** the system identifies protocols, sessions, IPs, ports, and certain application details. **Detection:** compares against signatures, expected behavior, analytical rules, or threat intelligence data. **Recording:** creates events with timestamp, source, destination, alert type, and evidence. **Response:** operators or automated systems assess severity and decide on safe actions.
 
-Một cảnh báo có thể bị thiếu ở bất kỳ khâu nào: sensor không nhận packet, parser không nhận giao thức, payload đã mã hóa, rule chưa phù hợp, event không được gửi tới SIEM hoặc alert bị lọc sai.
+An alert can be missed at any stage: the sensor fails to receive packets, the parser fails to recognize the protocol, the payload is encrypted, the rule is unsuitable, the event is not forwarded to the SIEM, or the alert is filtered out incorrectly.
 
-### 2.1. IDS không có “khả năng nhìn thấy toàn mạng” theo mặc định
+### 2.1. An IDS Does Not Have "Network-Wide Visibility" by Default
 
-IDS là một **điểm quan sát cụ thể**. Một sensor trên đường Internet có thể thấy kết nối đến website public nhưng không thấy VM A nói chuyện trực tiếp với VM B trên cùng vSwitch; một sensor ở VLAN guest không tự nhận traffic của VLAN quản trị.
+An IDS is a **specific observation point**. A sensor on the Internet link may see connections to a public website, but it will not see VM A talking directly to VM B on the same vSwitch; a sensor on the guest VLAN will not automatically receive management VLAN traffic.
 
-Vì vậy thiết kế IDS bắt đầu bằng câu hỏi **“Đối thủ cần bị phát hiện đang đi qua đường nào, và sensor có thật sự thấy đường đó không?”**
+Therefore, IDS design starts with the question: **"Which path must the adversary to be detected traverse, and does the sensor actually see that path?"**
 
-## 3. Các loại IDS: NIDS, HIDS và cách kết hợp
+## 3. Types of IDS: NIDS, HIDS, and How They Combine
 
 ### 3.1. Network-based IDS (NIDS)
 
-**NIDS** phân tích lưu lượng từ mạng, thường tại TAP, cổng SPAN/mirror, virtual tap, cloud traffic mirroring hoặc điểm xuất flow phù hợp.
+A **NIDS** analyzes network traffic, typically at a TAP, SPAN/mirror port, virtual tap, cloud traffic mirroring point, or appropriate flow export point.
 
-Dữ liệu có thể gồm:
+Data may include:
 
-- Địa chỉ IP, TCP/UDP port, protocol và hướng kết nối.
-- TCP flags, session metadata, kích thước và thời gian.
-- DNS, HTTP không mã hóa hoặc protocol khác khi payload có thể quan sát.
-- Một số metadata TLS và thông tin chứng chỉ/handshake trong điều kiện phù hợp.
-- Chỉ báo payload hoặc mẫu giao thức đáng ngờ nếu parser và rule hỗ trợ.
+- IP addresses, TCP/UDP ports, protocols, and connection direction.
+- TCP flags, session metadata, sizes, and timing.
+- DNS, unencrypted HTTP, or other protocols when payloads are observable.
+- Certain TLS metadata and certificate/handshake details under suitable conditions.
+- Payload indicators or suspicious protocol patterns if supported by parsers and rules.
 
-**Ưu điểm:** quan sát một tập lưu lượng lớn mà không cần cài agent trên từng máy; thuận lợi tại ranh giới giữa các vùng. **Giới hạn:** khó quan sát traffic không đi qua điểm mirror, payload mã hóa, host activity không tạo gói hoặc luồng bị mất packet trước sensor.
+**Advantages:** observes a large volume of traffic without installing agents on every machine; well-suited at boundaries between zones. **Limitations:** struggles to observe traffic not passing the mirror point, encrypted payloads, host activity that does not generate packets, or flows experiencing packet drops before the sensor.
 
 ### 3.2. Host-based IDS (HIDS)
 
-**HIDS** chạy trên máy hoặc thu nhận nhật ký của host để phát hiện các thay đổi đáng ngờ:
+A **HIDS** runs on a machine or ingests host logs to detect suspicious changes:
 
-- Thay đổi file cấu hình, binary, service hoặc registry.
-- Sự kiện đăng nhập thất bại, quyền quản trị, chạy tiến trình mới.
-- Biến động quyền file, tài khoản hoặc tác vụ theo lịch.
-- Hoạt động truy cập tài nguyên mà host ghi nhận và chính sách đánh giá.
-- Log hệ điều hành, application và security agent.
+- Changes to configuration files, binaries, services, or the registry.
+- Failed login events, administrative privileges, and new process executions.
+- Changes in file permissions, accounts, or scheduled tasks.
+- Resource access activity recorded by the host and evaluated by policy.
+- Operating system, application, and security agent logs.
 
-**Ưu điểm:** có thể thấy hành vi trên endpoint và dữ liệu sau khi ứng dụng đã giải mã; gắn sự kiện với process, user hoặc file khi nguồn cung cấp. **Giới hạn:** phụ thuộc quyền agent, độ tin cậy máy bị theo dõi, tính đầy đủ của log và overhead cục bộ.
+**Advantages:** can see endpoint behavior and data after the application has decrypted it; correlates events with processes, users, or files when provided by the source. **Limitations:** depends on agent privileges, trustworthiness of the monitored host, log completeness, and local overhead.
 
-### 3.3. Network detection and response (NDR), EDR, SIEM
+### 3.3. Network Detection and Response (NDR), EDR, SIEM
 
-| Khái niệm | Trọng tâm | Quan hệ với IDS |
+| Concept | Focus | Relationship to IDS |
 |---|---|---|
-| **NIDS** | Phân tích lưu lượng mạng để phát hiện | Một loại IDS |
-| **HIDS** | Quan sát hành vi/sự kiện trên host | Một loại IDS |
-| **IPS** | Phát hiện và chặn tại điểm thực thi | Thường chia sẻ engine detection với IDS |
-| **NDR** | Phân tích telemetry mạng và có thể hỗ trợ điều tra/response | Có thể bao gồm chức năng NIDS, tương quan và phân tích hành vi |
-| **EDR** | Phát hiện/điều tra/response trên endpoint | Bổ sung thông tin tiến trình, file, user cho NIDS |
-| **SIEM** | Tập hợp, tìm kiếm, tương quan nhiều nguồn event | Tiếp nhận và kết hợp alert IDS với firewall/VPN/DNS/IAM |
-| **SOAR** | Điều phối quy trình xử lý và tự động hóa phản ứng | Có thể dùng alert IDS làm đầu vào, phải kiểm soát quyền/action |
+| **NIDS** | Analyzes network traffic for detection | A type of IDS |
+| **HIDS** | Observes behavior/events on a host | A type of IDS |
+| **IPS** | Detects and blocks at an enforcement point | Often shares a detection engine with IDS |
+| **NDR** | Analyzes network telemetry and may assist investigation/response | Can include NIDS capabilities, correlation, and behavioral analysis |
+| **EDR** | Detection/investigation/response on endpoints | Supplements NIDS with process, file, and user details |
+| **SIEM** | Collects, searches, and correlates multiple event sources | Receives and combines IDS alerts with firewall/VPN/DNS/IAM |
+| **SOAR** | Orchestrates handling workflows and automates responses | Can use IDS alerts as input; permissions/actions must be controlled |
 
-**Không đồng nhất IDS với SIEM:** một hệ thống SIEM có thể phát hiện dựa trên log; nhưng NIDS thường làm phân tích protocol/packet trước khi gửi alert. Trong thực tế có thể kết hợp để thu được nhiều lớp bằng chứng.
+**Do not equate IDS with SIEM:** a SIEM system can perform log-based detection, whereas a NIDS typically performs protocol/packet analysis before emitting alerts. In practice, they can be combined to obtain multiple layers of evidence.
 
-## 4. Phương pháp phát hiện xâm nhập
+## 4. Intrusion Detection Methods
 
-Một IDS hiện đại có thể kết hợp nhiều phương pháp. Mỗi cách có điểm mạnh và hạn chế.
+A modern IDS may combine multiple methods. Each approach has strengths and limitations.
 
-| Phương pháp | Nguyên lý | Điểm mạnh | Giới hạn |
+| Method | Principle | Strengths | Limitations |
 |---|---|---|---|
-| **Signature-based** | Match mẫu đã biết, rule protocol, chuỗi byte hoặc hành vi xác định | Có thể giải thích tín hiệu cụ thể, hiệu quả với mẫu đã biết | Dễ bỏ sót biến thể mới; cần cập nhật, có thể false positive |
-| **Anomaly-based** | So sánh hoạt động với baseline hoặc phân phối kỳ vọng | Có thể chỉ ra biến động chưa từng có | Baseline sai, thay đổi hợp lệ, thiếu dữ liệu gây nhiễu |
-| **Stateful protocol analysis** | Theo dõi trạng thái và kiểm tra hành vi giao thức | Phát hiện vi phạm trình tự hoặc format bất thường | Cần parser chính xác; giao thức mới/mã hóa làm giảm quan sát |
-| **Behavioral correlation** | Ghép nhiều event theo host, thời gian hoặc đường tấn công | Thấy chuỗi hoạt động thay vì một gói đơn lẻ | Phụ thuộc enrichment, đồng hồ và chất lượng dữ liệu |
-| **Threat intelligence matching** | So khớp địa chỉ, domain, hash hoặc indicator | Hữu ích khi indicator còn giá trị | IP/domain thay đổi, shared infrastructure, trùng hợp hợp lệ |
+| **Signature-based** | Matches known patterns, protocol rules, byte sequences, or defined behaviors | Can explain specific signals; effective for known patterns | Easily misses new variants; requires updates; can produce false positives |
+| **Anomaly-based** | Compares activity against a baseline or expected distribution | Can surface unprecedented variations | Bad baselines, legitimate changes, or missing data cause noise |
+| **Stateful protocol analysis** | Tracks state and checks protocol behavior | Detects sequence violations or malformed formats | Requires accurate parsers; new/encrypted protocols reduce visibility |
+| **Behavioral correlation** | Links multiple events by host, time, or attack path | Reveals sequences of activity rather than a single packet | Depends on enrichment, clock sync, and data quality |
+| **Threat intelligence matching** | Matches addresses, domains, hashes, or indicators | Useful while indicators remain valid | IPs/domains change; shared infrastructure; legitimate coincidences |
 
-### 4.1. Signature-based detection
+### 4.1. Signature-Based Detection
 
-Giả sử rule được thiết kế để cảnh báo khi thấy một **mẫu request HTTP đã biết** trong môi trường lab. Rule engine cần có khả năng giải mã HTTP và nhận đúng lưu lượng ở vị trí sensor. Nếu payload nằm bên trong TLS mà sensor không giải mã, chữ ký dựa trên nội dung HTTP không thể match chỉ từ ciphertext.
+Suppose a rule is designed to alert when seeing a **known HTTP request pattern** in a lab environment. The rule engine must be able to decode HTTP and receive the relevant traffic at the sensor location. If the payload is inside TLS and the sensor does not decrypt it, a signature based on HTTP content cannot match on ciphertext alone.
 
-Đặc điểm của rule cần ghi: **giao thức, hướng, trường kiểm tra, điều kiện, mức nghiêm trọng, lý do tạo alert, phạm vi áp dụng và dữ liệu cần quan sát**. Một chữ ký tốt nên có bối cảnh để tránh cảnh báo trên payload hợp lệ trông giống mẫu nguy hiểm.
+A rule specification should document: **protocol, direction, inspected field, condition, severity, rationale for alerting, applicability scope, and required observable data**. A good signature should include context to avoid alerting on legitimate payloads that resemble dangerous patterns.
 
-### 4.2. Anomaly detection
+### 4.2. Anomaly Detection
 
-Ví dụ một workstation bình thường chỉ truy cập DNS resolver và vài API công ty. Một ngày máy này liên tục kết nối nhiều host nội bộ chưa từng có tương tác. Hệ thống anomaly có thể đánh dấu hành vi, dù không có chữ ký exploit cụ thể.
+For example, a workstation normally accesses only the DNS resolver and a few corporate APIs. One day it repeatedly connects to many internal hosts it has never interacted with before. An anomaly system can flag the behavior even without a specific exploit signature.
 
-Tuy nhiên **bất thường không đồng nghĩa độc hại**: có thể là công cụ kiểm kê mới, triển khai agent, backup, thay đổi lịch làm việc hoặc cập nhật phần mềm. Cần kiểm tra asset owner, change window và baseline trước khi nâng mức cảnh báo.
+However, **anomalous does not mean malicious**: it could be a new inventory tool, agent rollout, backup, schedule change, or software update. Always check the asset owner, change window, and baseline before escalating severity.
 
-### 4.3. Stateful protocol analysis
+### 4.3. Stateful Protocol Analysis
 
-Khi IDS tái dựng phiên TCP, HTTP, DNS hoặc giao thức khác, engine có thể hiểu một số đặc điểm vượt khỏi từng packet riêng lẻ. Ví dụ IDS có thể báo trường giao thức bị định dạng sai, request không nhất quán hoặc chuỗi kết nối lạ.
+When an IDS reconstructs TCP, HTTP, DNS, or other protocol sessions, the engine can understand characteristics beyond individual packets. For instance, an IDS can flag malformed protocol fields, inconsistent requests, or unusual connection sequences.
 
-Việc **reassembly**, xử lý fragment, retransmission, out-of-order packet và phân biệt client/server ảnh hưởng mạnh tới detection. Mất packet ở SPAN/TAP hoặc bất đối xứng định tuyến có thể khiến parser không tạo được bối cảnh đúng.
+**Reassembly**, fragment handling, retransmissions, out-of-order packets, and client/server differentiation strongly affect detection. Packet loss at SPAN/TAP or asymmetric routing can prevent the parser from building the proper context.
 
-## 5. NIDS khác firewall ở đâu?
+## 5. How Does a NIDS Differ from a Firewall?
 
-Một firewall **stateful L3/L4** quyết định traffic có được đi qua điểm policy theo 5-tuple, zone, trạng thái và rule; một **NIDS** tìm bằng chứng hành vi bất thường trong các luồng được quan sát.
+A **stateful L3/L4 firewall** decides whether traffic may traverse a policy point based on 5-tuple, zone, state, and rules; a **NIDS** looks for evidence of anomalous behavior within observed flows.
 
-Ví dụ traffic từ App tới DB TCP/5432 được firewall cho phép vì nghiệp vụ cần. Nếu App bị chiếm quyền, NIDS có thể phát hiện các kiểu kết nối lạ hoặc thay đổi mức lưu lượng khi có khả năng quan sát đủ. Tuy nhiên quyền truy cập dữ liệu trong DB vẫn do **DB authentication/authorization** quyết định. IDS không thể thay thế DB audit, least privilege hoặc TLS.
+For example, traffic from App to DB on TCP/5432 is permitted by the firewall because the business requires it. If App is compromised, a NIDS may detect unusual connection patterns or traffic volume changes when visibility is sufficient. However, data access permissions inside the DB are still governed by **DB authentication/authorization**. An IDS cannot replace DB auditing, least privilege, or TLS.
 
-### 5.1. Một yêu cầu, nhiều lớp quyết định
+### 5.1. One Request, Multiple Decision Layers
 
 ~~~mermaid
 flowchart LR
     C[Client] --> FW[Firewall: Allow TCP/443?]
     FW --> APP[Service: TLS + Auth + Authorization]
-    FW -.Traffic copy.-> IDS[NIDS: Phân tích / Alert]
+    FW -.Traffic copy.-> IDS[NIDS: Analyze / Alert]
     IDS --> SIEM[SIEM / SOC]
     APP --> LOG[Application logs]
     LOG --> SIEM
 ~~~
 
-Khi firewall chặn nguồn ngay tại biên, sensor **đặt sau firewall** có thể không thấy những attempt bị chặn đó; phải lấy firewall deny log hoặc đặt sensor ở vị trí thích hợp. Khi firewall cho phép nhưng ứng dụng từ chối login, cần kết hợp log ứng dụng với alert mạng để tránh suy diễn.
+When a firewall blocks a source at the perimeter, a sensor **placed behind the firewall** will not see those blocked attempts; you must collect firewall deny logs or place a sensor at an appropriate point. When the firewall allows traffic but the application rejects login, application logs must be correlated with network alerts to avoid misinterpretation.
 
-## 6. Sensor NIDS được đặt ở đâu?
+## 6. Where Are NIDS Sensors Placed?
 
-**Placement (vị trí đặt sensor)** quyết định phạm vi quan sát. Những điểm thường gặp gồm:
+**Placement** determines the scope of observation. Common locations include:
 
-| Điểm đặt | Thấy được | Có thể bỏ sót |
+| Placement | What It Sees | What It May Miss |
 |---|---|---|
-| Trước firewall Internet | Một phần traffic đến/đi Internet, kể cả nhiều attempt bị chặn | Luồng nội bộ không đi qua biên, danh tính sau VPN |
-| Sau firewall Internet | Lưu lượng lọt qua firewall tại điểm quan sát | Traffic bị chặn trước đó, một số traffic sau NAT/proxy |
-| Giữa App và Data | East-west traffic qua ranh giới này | Host ↔ host cùng VLAN không đi qua gateway |
-| Sau VPN gateway | Lưu lượng sau giải mã tunnel nếu sensor đúng vị trí | Traffic trước VPN hoặc VPN khác |
-| Vùng DNS/Resolver | Truy vấn/response mà sensor quan sát được | DNS cache, DoH/DoT ngoài phạm vi, resolver khác |
-| Cloud traffic mirroring | Traffic tại NIC/điểm hỗ trợ mirror | Những nguồn không hỗ trợ mirror, traffic chưa được mirror, giới hạn cloud |
-| Host agent / endpoint | Process, local connection, log trên host | Traffic ở host khác nếu không có telemetry |
-| Kubernetes CNI/eBPF telemetry | Flow pod/workload theo datapath hỗ trợ | Traffic bypass datapath, hostNetwork hoặc phạm vi không thu thập |
+| In front of the Internet firewall | Portion of inbound/outbound Internet traffic, including many blocked attempts | Internal flows not crossing the edge; identity behind VPN |
+| Behind the Internet firewall | Traffic passing through the firewall at the observation point | Previously blocked traffic; some traffic behind NAT/proxy |
+| Between App and Data | East-west traffic crossing this boundary | Host ↔ host on the same VLAN not traversing the gateway |
+| Behind the VPN gateway | Post-decryption tunnel traffic if the sensor is properly placed | Pre-VPN traffic or other VPNs |
+| DNS/Resolver zone | Queries/responses observed by the sensor | Cached DNS, out-of-scope DoH/DoT, other resolvers |
+| Cloud traffic mirroring | Traffic at supported NICs/mirror points | Unsupported sources, unmirrored traffic, cloud limits |
+| Host agent / endpoint | Processes, local connections, host logs | Traffic on other hosts lacking telemetry |
+| Kubernetes CNI/eBPF telemetry | Pod/workload flows along supported datapaths | Traffic bypassing the datapath, hostNetwork, or uncollected scopes |
 
-### 6.1. SPAN/mirror, TAP và inline
+### 6.1. SPAN/Mirror, TAP, and Inline
 
-- **SPAN / port mirroring:** switch hoặc virtual switch gửi bản sao traffic từ port/VLAN nguồn tới cổng monitor. Thuận tiện nhưng có thể **drop traffic mirror khi quá tải** hoặc không giữ được đầy đủ một số thông tin frame.
-- **Network TAP:** thiết bị chuyên dụng sao chép luồng truyền để quan sát; khả năng, hướng và yêu cầu băng thông phụ thuộc phần cứng.
-- **Inline IPS:** thiết bị nằm trên đường truyền và có quyền drop/reset theo policy; không phải cách triển khai thụ động thông thường của IDS.
+- **SPAN / port mirroring:** a switch or virtual switch sends a copy of traffic from source ports/VLANs to a monitor port. Convenient, but can **drop mirrored traffic under overload** or fail to preserve certain frame information.
+- **Network TAP:** a dedicated device that duplicates the transmission stream for observation; capabilities, directionality, and bandwidth requirements depend on hardware.
+- **Inline IPS:** a device sitting in the traffic path with authority to drop/reset per policy; this is not the typical passive deployment of an IDS.
 
-**Không xem số gói IDS nhận được là số gói thật của đường truyền** nếu chưa kiểm tra packet loss, công suất mirror, offloading, MTU, encapsulation và thời gian. Cổng mirror 1 Gb/s không thể mặc định chứa trọn bản sao của nhiều luồng cộng lại vượt khả năng nhận.
+**Do not treat the number of packets received by an IDS as the true packet count on the link** without checking packet loss, mirror capacity, offloading, MTU, encapsulation, and timing. A 1 Gb/s mirror port cannot by default absorb full copies of multiple flows whose combined rate exceeds its capacity.
 
-### 6.2. East-west và cùng VLAN
+### 6.2. East-West and Same-VLAN Traffic
 
-Giả sử hai máy VM trong cùng subnet nói chuyện trực tiếp qua vSwitch. Firewall đặt giữa subnet và Internet không nhìn thấy luồng này; một NIDS ở firewall biên cũng không. Muốn có coverage, cân nhắc distributed sensor, host telemetry, CNI/eBPF flow logging hoặc mirroring đúng điểm.
+Suppose two VMs in the same subnet communicate directly over a vSwitch. A firewall placed between the subnet and the Internet does not see this flow; neither does a NIDS at the edge firewall. To achieve coverage, consider distributed sensors, host telemetry, CNI/eBPF flow logging, or properly scoped mirroring.
 
-Việc bổ sung NIDS **không tự tạo phân đoạn**. Firewall/ACL/microsegmentation phải chặn đường không cần thiết; IDS hỗ trợ phát hiện những hành vi bất thường còn lại.
+Adding a NIDS **does not create segmentation by itself**. Firewalls/ACLs/microsegmentation must block unnecessary paths; IDS helps detect remaining anomalous behaviors.
 
-### 6.3. Cloud và môi trường container
+### 6.3. Cloud and Container Environments
 
-Trong cloud, log mạng có thể được lấy từ firewall managed, VPC/VNet flow logs, mirror traffic hoặc workload agent. Flow log thường thiên về metadata và không tự có payload cho signature matching. Trong Kubernetes, NetworkPolicy được thực thi bởi CNI hỗ trợ, còn việc tạo alert và flow visibility tùy các sensor/datapath được triển khai.
+In the cloud, network logs can be gathered from managed firewalls, VPC/VNet flow logs, traffic mirroring, or workload agents. Flow logs generally provide metadata and do not automatically contain payloads for signature matching. In Kubernetes, NetworkPolicy is enforced by a supporting CNI, while alerting and flow visibility depend on the deployed sensors/datapaths.
 
-Cần biết cloud/account/region, VPC/VNet, cluster, interface và danh sách endpoint đã được cấp quyền thu thập. **Một cảm biến duy nhất trong cloud không bảo đảm nhìn thấy toàn bộ traffic giữa các workload.**
+You must know the cloud/account/region, VPC/VNet, cluster, interfaces, and list of authorized collection endpoints. **A single sensor in the cloud does not guarantee visibility into all traffic between workloads.**
 
-## 7. Ảnh hưởng của mã hóa đối với IDS
+## 7. Impact of Encryption on IDS
 
-Lưu lượng ngày nay thường dùng **TLS, mTLS, VPN IPsec, WireGuard hoặc MACsec**. Điều này bảo vệ dữ liệu trên đường truyền nhưng cũng giới hạn những gì NIDS ở điểm không giải mã có thể kiểm tra.
+Modern traffic commonly uses **TLS, mTLS, IPsec VPN, WireGuard, or MACsec**. This protects data in transit but limits what a NIDS at a non-decrypting point can inspect.
 
-| Tình huống | Sensor mạng có thể thấy | Có thể không thấy |
+| Scenario | What a Network Sensor May See | What It May Not See |
 |---|---|---|
-| HTTP không mã hóa | HTTP request/response và nội dung trong phạm vi capture | Request ở những đường không qua sensor |
-| HTTPS không giải mã | IP/port, thời gian, kích thước, hướng, một phần handshake metadata tùy phiên bản | URL/path/body và nội dung HTTP đã mã hóa |
-| IPsec/WireGuard tunnel | Metadata lớp ngoài của tunnel | IP/port bên trong và payload nếu sensor nằm trước giải mã |
-| Sau TLS termination | Traffic backend theo thiết kế kết nối phía sau | Nội dung nếu backend tiếp tục dùng TLS hoặc sensor không nằm đúng đường |
-| HIDS/EDR trên endpoint | Một số sự kiện sau giải mã, process và file theo khả năng agent | Toàn bộ packet ở các máy khác |
+| Unencrypted HTTP | HTTP requests/responses and content within capture scope | Requests on paths bypassing the sensor |
+| Undecrypted HTTPS | IP/port, timing, size, direction, partial handshake metadata depending on version | Encrypted HTTP URL/path/body and content |
+| IPsec/WireGuard tunnel | Outer tunnel metadata | Inner IP/port and payload if the sensor sits before decryption |
+| Behind TLS termination | Backend traffic depending on downstream connection design | Content if the backend uses another TLS layer or the sensor is off-path |
+| HIDS/EDR on endpoint | Some post-decryption events, processes, and files per agent capabilities | Full packets on other hosts |
 
-**TLS không làm IDS vô dụng**, vì nhiều tín hiệu hữu ích vẫn là flow metadata, hướng truyền, tần suất, DNS, kết nối mới và hành vi endpoint. Tuy nhiên các rule cần **payload cụ thể** có thể không hoạt động với dữ liệu chỉ là ciphertext. Những tuyên bố như “NIDS đọc được mọi HTTPS” là sai khi không có điều kiện giải mã phù hợp.
+**TLS does not render an IDS useless**, because many valuable signals remain in flow metadata, direction, frequency, DNS, new connections, and endpoint behavior. However, rules requiring **specific payloads** cannot operate on ciphertext alone. Claims such as "NIDS reads all HTTPS" are false without appropriate decryption conditions.
 
-### 7.1. IDS tại điểm TLS termination
+### 7.1. IDS at TLS Termination Points
 
-Một kiến trúc có reverse proxy có thể đặt cơ chế detection sau khi proxy kết thúc TLS, nếu quy trình và công nghệ cho phép quan sát HTTP request đã được giải mã. Cần xác định đường proxy → backend có mã hóa lại không, quyền truy cập nội dung và ảnh hưởng tới bảo vệ dữ liệu.
+An architecture with a reverse proxy can place detection mechanisms after the proxy terminates TLS, if processes and technology permit observing decrypted HTTP requests. You must determine whether the proxy → backend leg re-encrypts traffic, who has access to content, and the impact on data protection.
 
-Không nên bật giải mã hàng loạt chỉ để tăng coverage mà không xem xét yêu cầu bảo mật, riêng tư, hiệu năng và luồng vận hành. Trong nhiều trường hợp, **application logs, WAF và EDR** là nguồn phù hợp hơn để bổ sung thiếu hụt của NIDS.
+Do not enable bulk decryption solely to increase coverage without reviewing security, privacy, performance, and operational impact. In many cases, **application logs, WAF, and EDR** are better suited to fill NIDS visibility gaps.
 
-## 8. Những công cụ và kiểu triển khai thường gặp
+## 8. Common Tools and Deployment Models
 
-Có nhiều thành phần phục vụ giám sát xâm nhập:
+Several components support intrusion monitoring:
 
-- **Suricata:** engine nhận diện lưu lượng, hỗ trợ rule và tạo các sự kiện protocol/alert theo cấu hình. Có thể được triển khai ở chế độ IDS hoặc ở một số chế độ IPS.
-- **Snort:** engine phát hiện theo rule đối với lưu lượng mạng; hành vi thực tế phụ thuộc phiên bản và chế độ triển khai.
-- **Zeek:** nền tảng phân tích mạng và sinh log giàu ngữ cảnh theo giao thức/kết nối; thường được dùng làm **network security monitoring**, không nên đồng nhất mọi log Zeek với alert signature IDS.
-- **OSSEC/Wazuh và các agent host:** phục vụ một số bài toán phân tích log, file integrity và sự kiện hệ thống theo khả năng triển khai.
-- **IDS/NDR managed hoặc cloud-native:** có thể dùng flow telemetry, log dịch vụ, metadata hoặc những nguồn riêng của nền tảng để phát hiện bất thường.
+- **Suricata:** a traffic inspection engine that supports rules and generates protocol/alert events per configuration. Can be deployed in IDS mode or certain IPS modes.
+- **Snort:** a rule-based detection engine for network traffic; actual behavior depends on version and deployment mode.
+- **Zeek:** a network analysis platform generating rich contextual logs by protocol/connection; commonly used for **network security monitoring**—do not equate every Zeek log with an IDS signature alert.
+- **OSSEC/Wazuh and host agents:** address log analysis, file integrity, and system events according to deployment capabilities.
+- **Managed or cloud-native IDS/NDR:** may use flow telemetry, service logs, metadata, or platform-specific sources to detect anomalies.
 
-Tên công cụ không tự chứng minh khả năng thực tế: cần kiểm tra **sensor input, phiên bản, ruleset, scope, loại log, quyền, trạng thái decoder, tỷ lệ drop và đường truyền từ sensor đến SIEM**.
+A tool's name does not prove its actual capability: you must check **sensor input, version, ruleset, scope, log types, permissions, decoder status, drop rate, and the pipeline from sensor to SIEM**.
 
-### 8.1. IDS engine và dữ liệu đầu ra
+### 8.1. IDS Engine and Outputs
 
-Một NIDS dựa trên packet có thể sinh:
+A packet-based NIDS can generate:
 
-- **Alert:** trùng rule hoặc logic phát hiện.
-- **Flow/session:** thông tin 5-tuple, packets, bytes, duration, state.
-- **Protocol logs:** DNS query, HTTP host/URI khi nhìn được, TLS metadata, SSH handshake và các trường hỗ trợ.
+- **Alerts:** rule matches or detection logic triggers.
+- **Flows/sessions:** 5-tuple, packets, bytes, duration, state.
+- **Protocol logs:** DNS queries, HTTP host/URI when visible, TLS metadata, SSH handshakes, and supported fields.
 - **Stats/health:** uptime, capture loss, memory, decoder errors.
-- **File metadata:** thông tin file truyền qua giao thức nếu engine quan sát được, tùy cấu hình.
+- **File metadata:** details on files transferred over protocols if observed by the engine, depending on configuration.
 
-Đối với triage, **health/stats** quan trọng không kém alert: khi sensor mất 60% lưu lượng do quá tải, số alert giảm không chứng minh mạng an toàn hơn.
+For triage, **health/stats** are just as important as alerts: when a sensor drops 60% of traffic due to overload, fewer alerts do not prove the network is safer.
 
-## 9. Đọc một IDS alert
+## 9. Reading an IDS Alert
 
-Một alert có ích cần gắn **thời điểm, nguồn cảm biến, hành vi, đối tượng mạng, loại tín hiệu và bằng chứng hỗ trợ**.
+A useful alert must include **timestamp, sensor source, activity, network entities, signal type, and supporting evidence**.
 
-Ví dụ một bản ghi JSON **minh họa**, không phải dữ liệu thật và không phải schema bắt buộc của công cụ cụ thể:
+Example of an **illustrative** JSON record—not real data and not a mandatory schema for any specific tool:
 
 ~~~json
 {
@@ -249,7 +249,7 @@ Ví dụ một bản ghi JSON **minh họa**, không phải dữ liệu thật v
   "flow_id": "flow-9382",
   "alert": {
     "signature_id": "LAB-1001",
-    "signature": "Kết nối DB từ nguồn chưa nằm trong dependency map",
+    "signature": "DB connection from source not in dependency map",
     "category": "Policy anomaly",
     "severity": 2,
     "action": "alert"
@@ -261,38 +261,38 @@ Ví dụ một bản ghi JSON **minh họa**, không phải dữ liệu thật v
 }
 ~~~
 
-Cần đọc các trường theo đúng định nghĩa của công cụ. **Severity 2** trong ví dụ chỉ là số nội bộ, không mặc định có cùng thang đo giữa các vendor. **Action alert** chỉ cho biết cảnh báo được tạo, không chứng minh traffic đã bị chặn.
+Fields must be read according to the tool's exact definitions. **Severity 2** in the example is an internal number and does not default to the same scale across vendors. **Action alert** only indicates an alert was generated; it does not prove traffic was blocked.
 
-### 9.1. Những câu hỏi khi nhận alert
+### 9.1. Questions to Ask When Receiving an Alert
 
-1. **Sensor nào** phát hiện? Nó đứng trước/sau NAT, VPN, firewall, TLS termination nào?
-2. **Luồng gì**? 5-tuple, hướng kết nối, timestamp, session/flow ID, rule ID.
-3. **Detection dựa vào gì**? Payload, metadata, anomaly baseline hay threat intelligence?
-4. **Rule có thấy đủ dữ liệu không**? Có packet loss, parser error, traffic mã hóa hay bất đối xứng không?
-5. **Nguồn là ai**? Gắn IP với asset/user/workload từ DHCP, VPN, NAC, EDR hoặc cloud inventory đúng thời điểm.
-6. **Đích là gì**? Độ nhạy tài sản, vai trò máy chủ, service port thực tế.
-7. **Có dấu hiệu bổ sung không**? Firewall allow/deny, endpoint process, application log, DB auth, DNS, thay đổi cloud IAM.
-8. **Đã xảy ra tác động chưa**? Chỉ có attempt, kết nối thành công, đăng nhập thành công hay thao tác trên dữ liệu?
+1. **Which sensor** detected it? Is it before/after any NAT, VPN, firewall, or TLS termination?
+2. **What flow?** 5-tuple, connection direction, timestamp, session/flow ID, rule ID.
+3. **What is the detection based on?** Payload, metadata, anomaly baseline, or threat intelligence?
+4. **Did the rule see sufficient data?** Any packet loss, parser errors, encrypted traffic, or asymmetry?
+5. **Who is the source?** Map the IP to an asset/user/workload via DHCP, VPN, NAC, EDR, or cloud inventory at that exact time.
+6. **What is the destination?** Asset sensitivity, server role, actual service port.
+7. **Are there corroborating signals?** Firewall allow/deny, endpoint processes, application logs, DB auth, DNS, cloud IAM changes.
+8. **Has impact occurred?** Was it only an attempt, a successful connection, a successful login, or an operation on data?
 
-### 9.2. Quy tắc diễn giải thận trọng
+### 9.2. Principles for Cautious Interpretation
 
-Một alert về **“suspicious database connection”** không chứng minh database đã bị truy cập trái phép. Nó có thể là một luồng được cho phép và chính đáng nhưng chưa cập nhật dependency map; cũng có thể là một host đã bị chiếm. Phải kiểm tra rule, owner, lịch triển khai, endpoint và kết quả DB.
+An alert for **"suspicious database connection"** does not prove the database was accessed without authorization. It could be a permitted, legitimate flow missing from an outdated dependency map; or it could be a compromised host. You must check the rule, owner, deployment schedule, endpoint, and DB outcomes.
 
-## 10. False positive, false negative và chất lượng phát hiện
+## 10. False Positives, False Negatives, and Detection Quality
 
-IDS không thể nhận diện chính xác 100% mọi hoạt động. Hai nhóm lỗi cần hiểu:
+No IDS can classify 100% of activities accurately. Two error categories must be understood:
 
-- **False positive (FP):** báo nghi vấn dù sự kiện thực tế hợp lệ hoặc không đáp ứng định nghĩa tấn công đang xét.
-- **False negative (FN):** bỏ sót sự kiện thực sự cần phát hiện.
+- **False positive (FP):** flagging an alert even though the actual event is legitimate or does not meet the defined attack criteria.
+- **False negative (FN):** missing an event that truly needed to be detected.
 
-Bảng confusion matrix:
+Confusion matrix:
 
-| Thực tế / IDS | IDS báo alert | IDS không báo |
+| Ground Truth / IDS | IDS Alerts | IDS Does Not Alert |
 |---|---|---|
-| Có hoạt động cần phát hiện | **True positive (TP)** | **False negative (FN)** |
-| Không có hoạt động cần phát hiện | **False positive (FP)** | **True negative (TN)** |
+| Activity requiring detection present | **True positive (TP)** | **False negative (FN)** |
+| No activity requiring detection | **False positive (FP)** | **True negative (TN)** |
 
-Các chỉ số thường dùng:
+Common metrics:
 
 \[
 \text{Precision} = \frac{TP}{TP+FP}
@@ -306,117 +306,117 @@ Các chỉ số thường dùng:
 \text{False Positive Rate} = \frac{FP}{FP+TN}
 \]
 
-**Precision** phản ánh trong số alert đã tạo, tỷ lệ thật sự phù hợp với điều cần phát hiện. **Recall** thể hiện tỷ lệ sự kiện thật sự được phát hiện. Các chỉ số chỉ có nghĩa nếu có **bộ mẫu được gán nhãn đáng tin** và hiểu rõ định nghĩa “positive”.
+**Precision** reflects, out of all generated alerts, the proportion that truly matches what needs to be detected. **Recall** indicates the proportion of true events actually detected. Metrics are only meaningful with a **reliably labeled sample set** and a clear definition of "positive."
 
-### 10.1. Ví dụ tính precision
+### 10.1. Precision Calculation Example
 
-Giả sử đội SOC review 100 alert trong một đợt diễn tập có kết quả xác minh: **25 true positive và 75 false positive**. Khi đó:
+Suppose a SOC team reviews 100 alerts during an exercise with verified outcomes: **25 true positives and 75 false positives**. Then:
 
 \[
 \text{Precision} = \frac{25}{25+75} = 25\%
 \]
 
-Điều này không có nghĩa 75% lưu lượng mạng là vô hại, hay IDS bỏ sót bao nhiêu cuộc tấn công. Không có số **FN** từ một bộ dữ liệu được kiểm chứng thì chưa tính được recall.
+This does not mean 75% of network traffic is harmless, nor does it show how many attacks the IDS missed. Without the **FN** count from a verified dataset, recall cannot be calculated.
 
-### 10.2. Cảnh báo nhiều không đồng nghĩa phát hiện tốt
+### 10.2. More Alerts Do Not Equal Better Detection
 
-Một rule quá rộng có thể cảnh báo mọi kết nối DNS hoặc mọi failed login, làm analyst ngập cảnh báo. Rule quá hẹp có thể giảm false positive nhưng bỏ qua các biến thể mới. Cần đo bằng dữ liệu thật và kịch bản kiểm tra hợp lệ, chú ý:
+An overly broad rule may alert on every DNS connection or every failed login, flooding analysts. An overly narrow rule may reduce false positives but miss new variants. Evaluate using real data and valid test scenarios, paying attention to:
 
-- **Detection coverage:** có phát hiện được các hành vi quan trọng trong threat model không?
-- **Actionability:** alert có đủ IP/identity/context để ra quyết định không?
-- **Latency:** từ event đến triage mất bao lâu?
-- **Noise:** các alert lặp và false positive có làm người vận hành bỏ qua tín hiệu quan trọng không?
-- **Sensor health:** có mất packet, log ingest lỗi hoặc thay đổi cấu hình không?
+- **Detection coverage:** does it detect key behaviors in the threat model?
+- **Actionability:** does the alert have enough IP/identity/context to make decisions?
+- **Latency:** how long from event to triage?
+- **Noise:** do repeated alerts and false positives cause operators to miss important signals?
+- **Sensor health:** are there packet drops, log ingestion failures, or configuration changes?
 
-Không được tính một rule “đã triển khai” là coverage đạt yêu cầu khi sensor chưa được kiểm chứng nhận đúng luồng và parser phù hợp.
+Do not count a "deployed" rule as adequate coverage until the sensor is verified to receive the right flows and use appropriate parsers.
 
-## 11. Thiết kế một use case phát hiện
+## 11. Designing a Detection Use Case
 
-Một **detection use case** tốt mô tả giả thuyết rõ ràng, nguồn dữ liệu, logic, ngoại lệ hợp lệ và cách xác minh.
+A good **detection use case** states a clear hypothesis, data sources, logic, legitimate exceptions, and verification method.
 
-Ví dụ: **phát hiện một máy trong Staff VLAN cố truy cập nhiều máy quản trị không thuộc quyền của nó**.
+Example: **detecting a machine in the Staff VLAN attempting to access multiple management servers outside its privileges**.
 
-| Trường | Mô tả use case |
+| Field | Use Case Description |
 |---|---|
-| Mục tiêu | Phát hiện hành vi có thể liên quan lateral movement hoặc reconnaissance |
-| Tài sản bảo vệ | Máy chủ quản trị, jump host, controller |
-| Vị trí adversary | Workstation trong Staff VLAN hoặc host bị chiếm |
+| Goal | Detect behavior potentially related to lateral movement or reconnaissance |
+| Protected assets | Management servers, jump hosts, controllers |
+| Adversary position | Workstation in Staff VLAN or compromised host |
 | Telemetry | NIDS/flow + firewall deny + NAC/EDR inventory |
-| Logic | Một nguồn liên hệ nhiều đích quản trị bất thường trong thời gian xác định |
-| Điều kiện lọc | Loại trừ công cụ inventory được cấp phép trong đúng scope và lịch |
-| Cảnh báo | Source/asset owner, đích, ports, tần suất, rule và evidence |
-| Phản ứng | Xác minh change ticket, EDR, auth log; cô lập host nếu có đủ căn cứ và thẩm quyền |
-| Kiểm chứng | Tạo dữ liệu mô phỏng/lab được phép, xác định alert có phát và có đầy đủ trường |
+| Logic | One source contacting an unusual number of management destinations within a defined window |
+| Filtering conditions | Exclude authorized inventory tools within approved scope and schedule |
+| Alert | Source/asset owner, destinations, ports, frequency, rule, and evidence |
+| Response | Verify change ticket, EDR, auth logs; isolate host if sufficient evidence and authority exist |
+| Verification | Generate approved simulated/lab data; confirm alert fires with all required fields |
 
-Điều kiện **“nhiều”**, **“bất thường”** cần baseline và yêu cầu nghiệp vụ. Không gán một ngưỡng universal cho mọi VLAN và tổ chức.
+Terms like **"multiple"** and **"unusual"** require baselines and business context. Do not assign a universal threshold across all VLANs and organizations.
 
-### 11.1. Detection rule ở mức khái niệm
+### 11.1. Conceptual Detection Rule
 
 ~~~text
-INPUT: flow events từ Staff tới Management trong 5 phút
+INPUT: flow events from Staff to Management within 5 minutes
 
 GROUP BY: verified_source_asset
-MEASURE: số destination IP và destination port riêng biệt
-FILTER: bỏ những job kiểm kê đã phê duyệt đúng thời gian/scope
+MEASURE: distinct destination IP and destination port counts
+FILTER: exclude approved inventory jobs within schedule/scope
 
 IF:
-  số đích/cổng vượt baseline của vai trò máy
-  AND có một hoặc nhiều luồng vi phạm access policy
+  destination/port count exceeds machine role baseline
+  AND one or more flows violate access policy
 THEN:
-  tạo alert chứa flow IDs, thời gian và tài sản liên quan
+  generate alert containing flow IDs, timestamp, and related assets
 ~~~
 
-Đây là **pseudocode**, không phải rule có thể dán trực tiếp vào Suricata, Snort hay SIEM bất kỳ. Engine và schema quyết định cú pháp thực tế. Hãy giữ **logic và nguồn bằng chứng** tách khỏi ngôn ngữ cấu hình của sản phẩm.
+This is **pseudocode**, not a rule that can be pasted directly into Suricata, Snort, or any SIEM. The engine and schema dictate actual syntax. Keep **logic and evidence sources** separate from product configuration language.
 
-### 11.2. Những kịch bản nên bao phủ theo threat model
+### 11.2. Scenarios to Cover Based on Threat Model
 
-| Kịch bản | Tín hiệu mạng có thể dùng | Dữ liệu bổ sung |
+| Scenario | Usable Network Signals | Additional Data |
 |---|---|---|
-| Port scanning nội bộ | Nhiều SYN/connection attempt tới port/host khác nhau | Firewall deny, asset scanner allowlist |
-| Thử xác thực liên tục | Nhiều session/failed auth nếu nguồn ghi nhận | SSH/IdP/VPN/app auth logs |
-| Truy cập DB bất thường | Workload lạ tới DB port hoặc thay đổi flow baseline | DB authentication/audit, deployment ticket |
-| DNS bất thường | Tần suất, kích thước, cấu trúc tên hoặc resolver không chuẩn | Resolver logs, endpoint process, change baseline |
-| DDoS/traffic spike | Tăng flow/bytes/pps và tỷ lệ lỗi | Firewall counters, upstream, application latency |
-| Đường đi dữ liệu lạ | Egress lớn tới đích mới | Cloud logs, app/backup schedules, DLP nếu có |
-| Thay đổi chính sách bảo mật | Luồng mới sau chỉnh firewall/SG | Config audit, IAM, ticket |
-| Hành vi host bất thường | Kết nối mới liên quan tiến trình không quen thuộc | EDR/HIDS, process tree, file events |
+| Internal port scanning | Multiple SYN/connection attempts to different ports/hosts | Firewall denies, asset scanner allowlist |
+| Repeated authentication attempts | Multiple sessions/failed auths if captured by source | SSH/IdP/VPN/app auth logs |
+| Unusual DB access | Unfamiliar workload hitting DB port or flow baseline change | DB authentication/audit, deployment ticket |
+| Unusual DNS | Frequency, size, name structure, or non-standard resolver | Resolver logs, endpoint processes, change baseline |
+| DDoS/traffic spike | Spike in flows/bytes/pps and error rates | Firewall counters, upstream, application latency |
+| Unusual data paths | Large egress to new destinations | Cloud logs, app/backup schedules, DLP if available |
+| Security policy changes | New flows after firewall/SG edits | Config audit, IAM, tickets |
+| Unusual host behavior | New connections tied to unfamiliar processes | EDR/HIDS, process tree, file events |
 
-Nếu chỉ có metadata, detection phải được diễn đạt là **nghi vấn từ metadata**. Ví dụ DNS có tên dài bất thường không tự chứng minh data exfiltration; có nhiều giao thức và ứng dụng hợp lệ sinh chuỗi dài.
+If only metadata is available, detections must be phrased as **metadata-based suspicion**. For instance, unusually long DNS names do not by themselves prove data exfiltration; many legitimate protocols and applications generate long strings.
 
-## 12. IDS và phòng vệ nhiều lớp
+## 12. IDS and Defense in Depth
 
-NIDS phát hiện traffic bất thường có ý nghĩa nhất khi kết hợp với các lớp làm giảm attack surface.
+NIDS detection of anomalous traffic is most meaningful when paired with layers that reduce the attack surface.
 
-| Lớp phòng vệ | Chức năng | IDS bổ sung gì? |
+| Defense Layer | Function | What Does IDS Add? |
 |---|---|---|
-| Phân đoạn VLAN/subnet, microsegmentation | Giới hạn đường giao tiếp east-west | Cảnh báo luồng bất thường trong vùng hoặc thử vượt ranh giới được quan sát |
-| Firewall/ACL | Cho/chặn theo policy | Phát hiện hành vi nghi vấn trên luồng vẫn được phép |
-| VPN/ZTNA | Xác thực, mã hóa và cấp đường kết nối từ xa | Phát hiện kết nối khác baseline sau tunnel, khi sensor thấy được |
-| 802.1X/NAC | Kiểm soát thiết bị được tham gia mạng | Bổ sung nhận biết activity của endpoint đã được cho tham gia |
-| TLS/mTLS | Bảo vệ dữ liệu và xác thực kết nối/dịch vụ | Phân tích metadata và hành vi; cần HIDS/app log khi payload đã mã hóa |
-| DNS protection | Giới hạn resolver và tăng tin cậy phân giải | Theo dõi pattern DNS nếu log/capture phù hợp |
-| Cloud security group/NetworkPolicy | Giới hạn đường tới workload | Phát hiện luồng mới hoặc bất thường tại vùng cloud được thu thập |
-| EDR/HIDS | Quan sát tiến trình, file và hành vi host | Liên hệ network alert với thực thể/process tại endpoint |
-| SIEM/SOAR | Tương quan, điều tra, điều phối xử lý | Biến cảnh báo IDS thành tín hiệu có ngữ cảnh và quy trình |
+| VLAN/subnet segmentation, microsegmentation | Limits east-west communication paths | Alerts on unusual flows within a zone or attempts to cross observed boundaries |
+| Firewall/ACL | Allows/blocks by policy | Detects suspicious behavior on flows that remain permitted |
+| VPN/ZTNA | Authenticates, encrypts, and provides remote access paths | Detects off-baseline connections behind the tunnel, when visible to the sensor |
+| 802.1X/NAC | Controls devices allowed to join the network | Adds visibility into activity from admitted endpoints |
+| TLS/mTLS | Protects data and authenticates connections/services | Analyzes metadata and behavior; requires HIDS/app logs when payloads are encrypted |
+| DNS protection | Restricts resolvers and improves resolution trust | Monitors DNS patterns where logs/captures apply |
+| Cloud security group/NetworkPolicy | Restricts paths to workloads | Detects new or anomalous flows in collected cloud scopes |
+| EDR/HIDS | Observes processes, files, and host behavior | Links network alerts to entities/processes on the endpoint |
+| SIEM/SOAR | Correlates, investigates, orchestrates handling | Turns IDS alerts into contextual signals and workflows |
 
-Ví dụ sau khi một account VPN bị chiếm, IDS ở **sau VPN gateway** có thể nhận biết nguồn đó thử hàng loạt cổng nội bộ mà user thông thường không sử dụng. Nhưng kết luận “account bị chiếm” cần kết hợp IdP, MFA, VPN login, device posture và các log endpoint liên quan.
+For example, after a VPN account is compromised, an IDS **behind the VPN gateway** may observe that source probing numerous internal ports the user normally never touches. However, concluding "account compromised" requires combining IdP, MFA, VPN login, device posture, and relevant endpoint logs.
 
-## 13. Triển khai IDS trong mạng doanh nghiệp
+## 13. Deploying IDS in an Enterprise Network
 
-Một kiến trúc giả định:
+A hypothetical architecture:
 
 ~~~mermaid
 flowchart TD
-    INTERNET[Internet] --> EDGE[Firewall biên]
+    INTERNET[Internet] --> EDGE[Edge firewall]
     EDGE --> WEB[Public Web]
     EDGE --> VPN[VPN Gateway]
     VPN --> STAFF[Staff subnet]
-    STAFF --> IFW[Firewall nội bộ]
+    STAFF --> IFW[Internal firewall]
     WEB --> IFW
     IFW --> APP[App subnet]
     IFW --> DB[Data subnet]
-    EDGE -.Mirror.-> IDS1[NIDS biên]
-    IFW -.Mirror.-> IDS2[NIDS east-west]
+    EDGE -.Mirror.-> IDS1[Edge NIDS]
+    IFW -.Mirror.-> IDS2[East-west NIDS]
     APP --> HIDS[Host/EDR telemetry]
     IDS1 --> COL[Collector]
     IDS2 --> COL
@@ -424,234 +424,234 @@ flowchart TD
     COL --> SIEM[SIEM / SOC]
 ~~~
 
-**Giải thích:** sensor biên giúp phát hiện hoạt động từ mạng ngoài theo coverage, sensor east-west thấy những luồng giữa các zone đi qua firewall nội bộ, HIDS/EDR bổ sung hành vi endpoint. Firewall tự tạo deny/allow logs. SIEM liên kết sự kiện theo thời gian, source/destination, asset và danh tính.
+**Explanation:** the edge sensor helps detect external activity within its coverage, the east-west sensor sees inter-zone flows traversing the internal firewall, and HIDS/EDR adds endpoint behavior. Firewalls generate their own deny/allow logs. The SIEM links events by time, source/destination, asset, and identity.
 
-### 13.1. Các quyết định thiết kế cần ghi
+### 13.1. Design Decisions to Document
 
-1. **Tài sản trọng yếu:** DNS, VPN, ứng dụng, DB, management, cloud control plane, backup.
-2. **Threat model:** adversary ở Internet, Staff, Guest, VPN, App workload bị chiếm có những đường nào?
-3. **Điểm đặt:** sensor trước/sau firewall, sau VPN termination, tại East-West và cloud workload.
-4. **Phương pháp capture:** TAP, SPAN, port mirror, cloud mirror, endpoint agent hoặc flow logs.
-5. **Mức quan sát:** packet/payload, flow metadata, protocol event hay HIDS log.
-6. **Khả năng xử lý:** peak Mbps/Gbps, packets per second, buffer, CPU, disk, thời gian lưu.
-7. **Rule và update:** ai phê duyệt rule, giám sát thay đổi chữ ký, rollback khi false positive.
-8. **Dữ liệu:** sự kiện nào lưu, bảo vệ thông tin nhạy cảm và thời hạn giữ.
-9. **Đáp ứng:** alert nào vào SOC, mức ưu tiên, playbook, người xử lý.
-10. **Kiểm chứng:** bài test nào chứng minh sensor thấy đường mạng và phát đúng alert?
+1. **Critical assets:** DNS, VPN, applications, DBs, management, cloud control plane, backups.
+2. **Threat model:** what paths can an adversary take from the Internet, Staff, Guest, VPN, or a compromised App workload?
+3. **Placement:** sensors before/after firewalls, behind VPN termination, at East-West boundaries, and on cloud workloads.
+4. **Capture method:** TAP, SPAN, port mirror, cloud mirror, endpoint agent, or flow logs.
+5. **Observation level:** packet/payload, flow metadata, protocol events, or HIDS logs.
+6. **Processing capacity:** peak Mbps/Gbps, packets per second, buffers, CPU, disk, retention period.
+7. **Rules and updates:** who approves rules, signature change monitoring, rollback for false positives.
+8. **Data:** which events are stored, sensitive data protection, and retention limits.
+9. **Response:** which alerts go to SOC, priority levels, playbooks, assigned handlers.
+10. **Verification:** which tests prove sensors see the network paths and fire alerts accurately?
 
-### 13.2. Thất thoát packet và tải sensor
+### 13.2. Packet Loss and Sensor Load
 
-Sensor có thể mất gói khi tốc độ mirror lớn hơn cổng nhận, CPU decode quá tải, hệ điều hành không cấp buffer đủ, dung lượng lưu trữ bị đầy hoặc driver bị drop. Do đó cần theo dõi:
+A sensor can drop packets when the mirror rate exceeds the receiving port, decode CPU saturates, the OS fails to allocate enough buffers, storage fills up, or drivers drop frames. Therefore monitor:
 
-- **Packets captured / dropped** ở giao diện và engine.
-- Throughput/pps thực tế, nhất là giờ cao điểm.
+- **Packets captured / dropped** at the interface and engine.
+- Actual throughput/pps, especially during peak hours.
 - Decoder/parser errors, reassembly failures.
-- Alerts/flows per second, queue và độ trễ xử lý.
-- Sự cố mất nguồn log hoặc collector ingest trễ.
-- Thời điểm deploy rule, thay đổi SPAN/TAP hoặc mirror filter.
+- Alerts/flows per second, queue depth, and processing latency.
+- Log source outages or collector ingestion lag.
+- Timestamps of rule deployments, SPAN/TAP changes, or mirror filters.
 
-**Ít cảnh báo hơn sau một thay đổi không chứng minh hệ thống an toàn hơn** nếu sensor mới chỉ nhìn thấy một phần traffic.
+**Fewer alerts after a change do not prove the system is safer** if the new sensor only sees a fraction of traffic.
 
-## 14. Cách triage một cảnh báo IDS
+## 14. How to Triage an IDS Alert
 
-Triage là phân loại và xác minh nhanh để quyết định có cần điều tra sâu hay ứng phó.
+Triage is rapid classification and verification to decide whether deep investigation or response is needed.
 
-### Bước 1 — Xác định độ tin cậy nguồn
+### Step 1 — Assess Source Reliability
 
-Kiểm tra sensor ID, thời gian, trạng thái thiết bị, rule version, packet loss, health và kết nối log collector. Nếu sensor mất nhiều traffic, phải ghi rõ giới hạn của phân tích.
+Check sensor ID, timestamp, device status, rule version, packet loss, health, and log collector connectivity. If the sensor drops significant traffic, explicitly note the limitations of the analysis.
 
-### Bước 2 — Hiểu điều kiện tạo alert
+### Step 2 — Understand the Alert Trigger
 
-Đọc rule/signature, protocol, field được kiểm tra, mức nghiêm trọng và action. Phân biệt **phát hiện chữ ký nội dung** với **bất thường từ flow** hoặc **IOC match**. Xem rule có ngoại lệ nào không.
+Read the rule/signature, protocol, inspected field, severity, and action. Distinguish **content signature detection** from **flow anomalies** or **IOC matches**. Check whether the rule has any exceptions.
 
-### Bước 3 — Xác định tài sản và đường đi
+### Step 3 — Identify Assets and Path
 
-Đối chiếu 5-tuple, NAT, VLAN, VPN, cloud workload identity, DNS và asset inventory theo thời điểm. Xác định firewall/ACL nào kiểm soát đường này.
+Cross-reference the 5-tuple, NAT, VLAN, VPN, cloud workload identity, DNS, and asset inventory at that timestamp. Identify which firewall/ACL governs the path.
 
-### Bước 4 — Tìm bằng chứng độc lập
+### Step 4 — Seek Independent Evidence
 
-Ghép EDR/host logs, firewall logs, SSH/VPN/application/DB logs, DNS telemetry và cloud audit. Xem có kết nối thành công, quá trình xác thực hay hành động nghiệp vụ thực tế.
+Correlate EDR/host logs, firewall logs, SSH/VPN/application/DB logs, DNS telemetry, and cloud audits. Check for established connections, authentication events, or actual business actions.
 
-### Bước 5 — Đánh giá tác động và ưu tiên
+### Step 5 — Evaluate Impact and Priority
 
-Một alert mức trung bình tới máy chủ giữ secrets có thể cần ưu tiên cao hơn alert cùng chữ ký tới host lab, tùy ngữ cảnh. Xem exposure, khả năng xâm nhập thực tế, asset criticality, tín hiệu lặp và số nguồn độc lập.
+A medium alert targeting a secrets server may require higher priority than the same signature hitting a lab host, depending on context. Assess exposure, realistic exploitability, asset criticality, repetition, and number of independent signals.
 
-### Bước 6 — Hành động đúng thẩm quyền
+### Step 6 — Act Within Authority
 
-Các hành động có thể gồm tăng thu thập log, giám sát host, cô lập endpoint, điều chỉnh ACL, vô hiệu token hoặc khôi phục workload; phải chọn theo mức bằng chứng và quy trình phản ứng. **IDS thụ động không tự chặn traffic chỉ vì phát alert.** Nếu kết nối SOAR/EDR/firewall để phản ứng tự động, cần guardrails tránh false positive gây gián đoạn.
+Actions may include increasing log collection, host monitoring, endpoint isolation, ACL adjustments, token revocation, or workload recovery; choices must match evidence strength and response procedures. **A passive IDS does not block traffic simply by raising an alert.** If integrated with SOAR/EDR/firewalls for automated response, guardrails are needed to prevent false positives from causing outages.
 
-### Bước 7 — Đóng vòng phản hồi
+### Step 7 — Close the Feedback Loop
 
-Gắn nhãn sự kiện (true positive/false positive/needs more evidence), cập nhật rule, ngoại lệ giới hạn, inventory, playbook và kịch bản kiểm chứng. Tránh chỉ đóng alert mà không cập nhật chất lượng detection.
+Label the event (true positive/false positive/needs more evidence), update rules, scoped exceptions, inventory, playbooks, and verification scenarios. Avoid merely closing alerts without improving detection quality.
 
-## 15. Quy trình tạo và tuning detection rule
+## 15. Detection Rule Creation and Tuning Workflow
 
-Một rule hữu dụng cần đảm bảo **đúng mục tiêu, có khả năng quan sát, có thể kiểm chứng và có người chịu trách nhiệm**.
+A useful rule must ensure **clear targeting, observability, verifiability, and clear ownership**.
 
-### 15.1. Quy trình từ ý tưởng đến production
+### 15.1. Workflow from Idea to Production
 
-1. **Định nghĩa đối thủ và hành vi:** ví dụ một thiết bị Guest cố tiếp cận nhiều máy Management.
-2. **Xác định nguồn dữ liệu:** NIDS ở ranh giới Guest/Management, firewall deny log, NAC inventory.
-3. **Mô tả logic:** tập IP/zone, khoảng thời gian, số đích/cổng, điều kiện bổ sung.
-4. **Thiết lập baseline:** phân biệt công việc quản trị/scanner được phép và traffic nhân viên.
-5. **Kiểm thử bằng dữ liệu lab hoặc bản ghi đã được phê duyệt:** xác nhận alert có phát và không phát khi điều kiện không thỏa.
-6. **Triển khai ở chế độ theo dõi/tuning:** đánh giá tỉ lệ false positive, CPU và khối lượng alert.
-7. **Bật rule chính thức:** có owner, version, tài liệu điều kiện và runbook.
-8. **Theo dõi sau thay đổi:** đánh giá drift, packet loss, app deploy và hành vi mới.
-9. **Rà soát định kỳ:** loại bỏ rule không còn liên quan, điều chỉnh nguồn/dải theo policy.
+1. **Define adversary and behavior:** e.g., a Guest device attempting to reach multiple Management hosts.
+2. **Identify data sources:** NIDS at Guest/Management boundary, firewall deny logs, NAC inventory.
+3. **Describe logic:** IP/zone sets, time window, destination/port counts, additional conditions.
+4. **Establish baseline:** distinguish authorized admin/scanner tasks from employee traffic.
+5. **Test with lab data or approved recordings:** confirm the alert fires when conditions hold and stays silent otherwise.
+6. **Deploy in monitor/tuning mode:** evaluate false positive rate, CPU usage, and alert volume.
+7. **Enable rule officially:** assign owner, version, condition docs, and runbook.
+8. **Monitor post-change:** watch for drift, packet loss, app deployments, and new behaviors.
+9. **Review periodically:** retire obsolete rules, adjust ranges/sources per policy.
 
-### 15.2. Tuning không nên che lấp một vùng nguy hiểm
+### 15.2. Tuning Should Not Mask Dangerous Zones
 
-Nếu scanner hợp lệ thường chạy mỗi tối, có thể tạo ngoại lệ **chỉ cho scanner đã xác thực, đúng phạm vi đích và thời gian**. Không nên loại trừ toàn bộ Staff VLAN hoặc bỏ mọi alert liên quan SSH chỉ để giảm noise.
+If a legitimate scanner runs nightly, create an exception **strictly for the authenticated scanner, within its approved destination scope and schedule**. Do not exclude the entire Staff VLAN or suppress all SSH-related alerts just to cut noise.
 
-Tương tự, rule phát hiện TLS metadata không nên được coi đã kiểm tra **payload đã mã hóa**. Trong hồ sơ rule hãy ghi rõ giới hạn và vị trí sensor.
+Similarly, a rule inspecting TLS metadata must not be treated as inspecting **encrypted payloads**. Clearly document sensor placement and limitations in the rule record.
 
-## 16. Thực hành an toàn: quan sát và tạo luồng mẫu trên localhost
+## 16. Safe Practice: Observing and Generating Sample Flows on Localhost
 
-Mục tiêu thực hành là hiểu luồng dữ liệu đầu vào của IDS trong **môi trường người học tự quản lý**, không tiến hành scan hoặc thử khai thác hệ thống ngoài phạm vi cho phép.
+The goal of this exercise is to understand IDS input streams in a **self-managed learner environment**—do not scan or attempt to exploit systems outside authorized scope.
 
-Giả sử máy Linux hoặc máy ảo lab có Python 3, curl và tcpdump. Những công cụ này có thể chưa được cài; câu lệnh dưới đây chỉ là ví dụ để tự thực hành, **không phải đã chạy trong quá trình viết bài**.
+Assume a Linux machine or lab VM has Python 3, curl, and tcpdump. These tools may not be pre-installed; the commands below are illustrative examples for self-practice, **not commands executed while authoring this text**.
 
-### 16.1. Tạo dịch vụ thử nghiệm
+### 16.1. Spin Up a Test Service
 
-Mở terminal thứ nhất trong thư mục thử nghiệm **không chứa dữ liệu bí mật**:
+Open a first terminal in a test directory **containing no confidential data**:
 
 ~~~bash
 python3 -m http.server 8080 --bind 127.0.0.1
 ~~~
 
-Server HTTP đơn giản này lắng nghe **127.0.0.1:8080**, tức IPv4 loopback. Nó phục vụ file trong thư mục hiện hành, vì vậy không nên khởi chạy trong thư mục có dữ liệu riêng tư. Dừng server bằng **Ctrl+C** khi xong.
+This simple HTTP server listens on **127.0.0.1:8080**, the IPv4 loopback address. It serves files in the current directory, so never launch it in a directory holding private data. Stop the server with **Ctrl+C** when finished.
 
-### 16.2. Tạo một request hợp lệ
+### 16.2. Generate a Legitimate Request
 
-Trên terminal thứ hai:
+In a second terminal:
 
 ~~~bash
 curl -v http://127.0.0.1:8080/
 ~~~
 
-Quan sát server log và các thông tin request/response. Đây là request HTTP hợp lệ, **không phải hành vi tấn công**. Nếu IDS có rule hoặc parser nhận dạng HTTP, nó có thể sinh protocol event; không mặc nhiên tạo intrusion alert.
+Observe the server logs and request/response details. This is a legitimate HTTP request, **not an attack**. If an IDS has an HTTP-aware rule or parser, it may emit a protocol event; it will not automatically generate an intrusion alert.
 
-### 16.3. Đối chiếu với packet capture
+### 16.3. Correlate with Packet Capture
 
-Trên Linux, nếu có quyền và tên loopback interface là **lo**:
+On Linux, if permitted and the loopback interface is named **lo**:
 
 ~~~bash
 sudo tcpdump -i lo -nn -c 20 'tcp port 8080'
 ~~~
 
-Một số hệ điều hành/driver dùng interface khác cho loopback hoặc không hỗ trợ capture như ví dụ. NIDS muốn thấy luồng này phải **capture đúng giao diện loopback**, có rule/phân tích phù hợp và không bị lọc bỏ. Việc chỉ chạy một sensor trên Ethernet interface khác sẽ không nhất thiết thấy HTTP localhost.
+Some operating systems/drivers use a different interface name for loopback or do not support capture as shown. For a NIDS to see this flow, it must **capture on the loopback interface**, apply suitable rules/parsers, and not filter it out. Running a sensor solely on an Ethernet interface will not necessarily observe localhost HTTP traffic.
 
-**Quan sát quan trọng:**
+**Key observations:**
 
-- TCP có SYN, SYN-ACK và các packet truyền dữ liệu.
-- Request tới 127.0.0.1 không tự đi qua firewall biên hoặc switch trong LAN.
-- Một protocol parser có thể ghi HTTP metadata mà không có alert đe dọa.
-- Nếu chạy HTTPS thay vì HTTP, NIDS ở ngoài điểm giải mã thường không thấy nội dung request.
+- TCP exhibits SYN, SYN-ACK, and data transfer packets.
+- Requests to 127.0.0.1 do not traverse the edge firewall or LAN switches.
+- A protocol parser can record HTTP metadata without raising a threat alert.
+- If HTTPS is used instead of HTTP, a NIDS outside the decryption point generally cannot read the request content.
 
-### 16.4. Bài học về coverage
+### 16.4. Lessons on Coverage
 
-Thử nghiệm trên localhost giúp hiểu packet và request; để kiểm chứng NIDS giám sát một vùng mạng thật, cần một lab nhiều VM/vSwitch hoặc bản capture đã được phê duyệt, xác định rõ đường truyền, sensor input, rule, logging và kết quả mong đợi.
+Testing on localhost helps illustrate packets and requests; verifying a NIDS monitoring a real network segment requires a multi-VM/vSwitch lab or approved packet captures, explicitly defining traffic paths, sensor inputs, rules, logging, and expected outcomes.
 
-Không nên tự chạy quét cổng lớn hay tạo traffic gây tải cao để “thử IDS” trên mạng sản xuất khi chưa có kế hoạch và quyền kiểm tra. Có thể đánh giá detection bằng **PCAP mẫu được phép, replay trong lab cách ly hoặc sự kiện mô phỏng có kiểm soát**, đồng thời xem ảnh hưởng tới hệ thống vận hành.
+Do not run large port scans or generate high-load traffic to "test the IDS" on production networks without planning and authorization. Detection can be evaluated using **approved sample PCAPs, isolated lab replay, or controlled simulated events**, while observing operational impact.
 
-## 17. Kịch bản và bài tập phân tích
+## 17. Analysis Scenarios and Exercises
 
-### Tình huống A — IDS báo port scan từ máy quản trị
+### Scenario A — IDS Reports Port Scan from Management Machine
 
-NIDS báo một nguồn thử nhiều port tới các server. Firewall deny logs cũng tăng. Inventory cho biết nguồn là máy asset scanner chạy định kỳ đã được phê duyệt.
+NIDS reports a source probing multiple ports across servers. Firewall deny logs also spike. Inventory shows the source is an approved periodic asset scanner.
 
-**Câu hỏi:** có phải intrusion đã được xác nhận? Cần điều chỉnh điều gì?
+**Question:** is this a confirmed intrusion? What needs adjustment?
 
-**Gợi ý:** chưa. Phải kiểm tra scanner identity, lịch chạy, danh sách đích, owner và thay đổi scope. Nếu khớp công việc hợp lệ, phân loại false positive hoặc benign activity theo định nghĩa use case; tạo ngoại lệ **giới hạn theo điều kiện**. Nếu scanner thử tài sản ngoài phạm vi, cần điều tra tiếp.
+**Hint:** not yet. Verify scanner identity, schedule, target list, owner, and scope changes. If it matches authorized work, classify as a false positive or benign activity per use-case definition; create a **conditionally scoped** exception. If the scanner probed out-of-scope assets, investigate further.
 
-### Tình huống B — Firewall allow nhưng NIDS alert
+### Scenario B — Firewall Allows but NIDS Alerts
 
-Máy App kết nối DB TCP/5432 được phép theo firewall. NIDS lại báo nguồn lạ sử dụng cổng DB, nhưng nguồn thực tế là một instance mới vừa được triển khai.
+App hosts are permitted by the firewall to connect to DB on TCP/5432. NIDS alerts on an unfamiliar source using the DB port, which turns out to be a newly deployed instance.
 
-**Câu hỏi:** nên chặn ngay không?
+**Question:** should it be blocked immediately?
 
-**Gợi ý:** trước tiên xác minh deployment ticket, workload identity, đường App → DB, policy và DB auth. Nếu instance hợp lệ nhưng inventory chưa cập nhật thì cần sửa dependency map/detection. Nếu không hợp lệ, đánh giá ưu tiên và cô lập theo quy trình. NIDS alert tự nó không phải bằng chứng đã khai thác DB.
+**Hint:** first verify the deployment ticket, workload identity, App → DB path, policy, and DB auth. If the instance is legitimate but inventory is stale, update the dependency map/detection. If unauthorized, assess priority and isolate per procedure. A NIDS alert alone is not proof of DB exploitation.
 
-### Tình huống C — IDS không thấy payload HTTPS
+### Scenario C — IDS Cannot See HTTPS Payload
 
-Ứng dụng public dùng HTTPS; sensor NIDS ngoài reverse proxy chỉ nhận flow và TLS metadata, không phát alert cho rule tìm mẫu HTTP body.
+A public app uses HTTPS; a NIDS sensor outside the reverse proxy receives only flow and TLS metadata and fails to trigger a rule inspecting HTTP body patterns.
 
-**Câu hỏi:** vì sao rule không hoạt động?
+**Question:** why didn't the rule fire?
 
-**Gợi ý:** nội dung HTTP được TLS mã hóa trước khi tới điểm quan sát, rule dựa trên plaintext không có dữ liệu để so khớp. Cân nhắc WAF, reverse proxy access logs, application security monitoring hoặc điểm hợp pháp sau TLS termination. Không suy luận “không có alert nghĩa không có tấn công”.
+**Hint:** HTTP content is encrypted by TLS before reaching the observation point, leaving plaintext-based rules with no data to match. Consider WAF, reverse proxy access logs, application security monitoring, or a lawful post-TLS-termination point. Do not infer "no alerts means no attacks."
 
-### Tình huống D — IDS mất gói trong giờ cao điểm
+### Scenario D — IDS Drops Packets During Peak Hours
 
-Sau khi mở thêm mirroring của hai VLAN lên một cổng monitor, số alert giảm mạnh nhưng thống kê sensor cho thấy drop rate tăng.
+After mirroring two additional VLANs to a single monitor port, alert counts drop sharply while sensor stats show rising drop rates.
 
-**Câu hỏi:** có thể đánh giá mạng an toàn hơn không?
+**Question:** can we conclude the network is safer?
 
-**Gợi ý:** không. Việc mất packet có thể làm parser không tái dựng được session và bỏ lỡ chữ ký. Cần đánh giá throughput/pps, tốc độ cổng monitor, filter phù hợp, buffer, CPU, engine stats và khả năng chia sensor trước khi diễn giải thay đổi alert.
+**Hint:** no. Packet loss can prevent the parser from reassembling sessions and cause missed signatures. Evaluate throughput/pps, monitor port speed, appropriate filters, buffers, CPU, engine stats, and sensor splitting before interpreting alert volume changes.
 
-### Tình huống E — Lateral movement trong cùng subnet
+### Scenario E — Lateral Movement Within the Same Subnet
 
-Một host bị chiếm liên lạc với server quản trị nằm trong **cùng subnet**. Firewall liên VLAN không ghi traffic, NIDS ở gateway cũng không có alert.
+A compromised host communicates with an administrative server located in the **same subnet**. The inter-VLAN firewall logs no traffic, and the gateway NIDS emits no alerts.
 
-**Câu hỏi:** hệ thống thiếu những điểm quan sát nào?
+**Question:** what observation points is the system missing?
 
-**Gợi ý:** traffic có thể đi trực tiếp qua vSwitch/switch. Cần host firewall logs, EDR, distributed sensor, CNI flow telemetry hoặc mirroring phù hợp. Kết hợp phân đoạn ở mức workload vì IDS không tự chặn lưu lượng.
+**Hint:** traffic may travel directly across a vSwitch/switch. Host firewall logs, EDR, distributed sensors, CNI flow telemetry, or appropriate mirroring are needed. Pair with workload-level segmentation because an IDS does not block traffic on its own.
 
-### Tình huống F — NIDS tạo alert “DNS bất thường”
+### Scenario F — NIDS Raises "Unusual DNS" Alert
 
-Một workstation gửi nhiều truy vấn DNS với subdomain dài. Đây cũng có thể là hành vi của phần mềm cập nhật, kiểm thử hoặc hệ thống CDN.
+A workstation sends many DNS queries with long subdomains. This can also result from update software, testing tools, or CDN systems.
 
-**Câu hỏi:** cần bằng chứng gì?
+**Question:** what evidence is required?
 
-**Gợi ý:** xem resolver logs, domain ownership, tần suất so baseline, tiến trình trên host, traffic outbound tiếp theo, identity và lịch cập nhật. DNS query bất thường là tín hiệu cần điều tra, chưa chứng minh có kênh rò rỉ dữ liệu.
+**Hint:** examine resolver logs, domain ownership, frequency vs. baseline, host processes, subsequent outbound traffic, identity, and update schedules. Anomalous DNS queries are a signal to investigate, not proof of a data exfiltration channel.
 
-### Tình huống G — Một tài khoản VPN có hành vi mới
+### Scenario G — New Behavior from a VPN Account
 
-Sau khi đăng nhập VPN thành công, nguồn VPN truy cập hàng loạt cổng quản trị mà user đó thường không dùng. IDS sau VPN tunnel phát alert.
+After a successful VPN login, the VPN source accesses numerous administrative ports the user rarely uses. An IDS behind the VPN tunnel raises an alert.
 
-**Câu hỏi:** cần kết hợp những log nào?
+**Question:** which logs should be correlated?
 
-**Gợi ý:** VPN session/assigned IP, IdP/MFA, NAC/device posture, firewall allow/deny, EDR của máy client, log SSH/RDP của đích và thay đổi quyền. Đăng nhập VPN thành công không mặc định trao quyền quản trị.
+**Hint:** VPN session/assigned IP, IdP/MFA, NAC/device posture, firewall allow/deny, client machine EDR, target SSH/RDP logs, and privilege changes. A successful VPN login does not inherently grant administrative privileges.
 
-## 18. Lỗi triển khai IDS thường gặp
+## 18. Common IDS Deployment Mistakes
 
-1. **Chỉ đặt sensor ở Internet gateway:** bỏ lỡ east-west traffic giữa workload nội bộ.
-2. **Không tính mã hóa:** rule payload-based không thể đọc HTTP body bên trong TLS nếu sensor không được giải mã.
-3. **Mất packet nhưng không giám sát:** ít alert là hậu quả thiếu dữ liệu.
-4. **Chỉ đếm alert:** không đánh giá TP/FP/FN, coverage, chất lượng rule và công sức SOC.
-5. **Coi alert là tấn công thành công:** một dấu hiệu chỉ là một giả thuyết, cần kiểm chứng.
-6. **Lẫn lộn IDS và IPS:** IDS passive thông thường không chặn traffic.
-7. **Tuning quá rộng:** loại trừ cả VLAN hoặc cổng nhạy cảm chỉ để giảm noise.
-8. **Không ghép NAT/VPN/DHCP:** gán nhầm IP cho người dùng hoặc workload.
-9. **Không kiểm soát timezone:** timeline giữa IDS, firewall, VPN và EDR sai thứ tự.
-10. **Thiếu asset inventory:** không biết đích là lab hay database quan trọng.
-11. **Không version ruleset:** không xác định được logic nào tạo alert tại thời điểm sự kiện.
-12. **Không quan sát chính sensor:** capture pipeline có thể lỗi mà SOC không nhận biết.
-13. **Lưu bản ghi không an toàn:** telemetry chứa IP nội bộ, tên miền, identity và có thể metadata nhạy cảm.
-14. **Không kiểm chứng với traffic hợp lệ:** ruleset gây quá nhiều false positive hoặc bỏ sót behavior thực tế.
-15. **Bỏ qua cloud control plane:** thay đổi firewall/NetworkPolicy/IAM có thể tạo đường mới ngoài phạm vi cảm biến cũ.
+1. **Placing sensors only at the Internet gateway:** misses east-west traffic between internal workloads.
+2. **Ignoring encryption:** payload-based rules cannot read HTTP bodies inside TLS if the sensor lacks decryption.
+3. **Unmonitored packet loss:** fewer alerts are a symptom of missing data.
+4. **Counting alerts alone:** fails to evaluate TP/FP/FN, coverage, rule quality, and SOC effort.
+5. **Treating an alert as a successful attack:** a signal is only a hypothesis requiring verification.
+6. **Confusing IDS and IPS:** passive IDS does not normally block traffic.
+7. **Overly broad tuning:** excluding entire VLANs or sensitive ports just to cut noise.
+8. **Failing to map NAT/VPN/DHCP:** misattributing IPs to users or workloads.
+9. **Poor timezone control:** misaligned timelines across IDS, firewall, VPN, and EDR.
+10. **Missing asset inventory:** unable to tell whether a target is a lab box or a critical database.
+11. **Unversioned rulesets:** cannot determine which logic triggered an alert at incident time.
+12. **Not monitoring the sensor itself:** capture pipelines can fail without the SOC noticing.
+13. **Insecure log storage:** telemetry contains internal IPs, domain names, identities, and potentially sensitive metadata.
+14. **Not validating against legitimate traffic:** rulesets produce excessive false positives or miss real behavior.
+15. **Ignoring the cloud control plane:** firewall/NetworkPolicy/IAM changes can open new paths outside old sensor scopes.
 
-## 19. Checklist trước khi vận hành IDS
+## 19. Pre-Operation IDS Checklist
 
-- [ ] Xác định tài sản cần bảo vệ, adversary, vị trí tấn công và hành vi cần phát hiện.
-- [ ] Ghi rõ IDS theo mạng hay host và khả năng thực tế của mỗi sensor.
-- [ ] Xác định sensor thấy những đường north-south/east-west nào; có đường bypass không.
-- [ ] Đã kiểm chứng TAP/SPAN/cloud mirror/CNI capture và thống kê packet loss.
-- [ ] Đã hiểu phạm vi payload, metadata, mã hóa TLS/VPN và điểm termination.
-- [ ] Có logic detection cho các kịch bản quan trọng, có owner và bản version.
-- [ ] Phân biệt cảnh báo IDS với action thực thi của IPS/firewall.
-- [ ] Có baseline, điều kiện loại trừ hợp lệ và đánh giá false positive/false negative.
-- [ ] Có timestamp UTC/offset và đồng bộ thời gian, lưu event time và ingest time.
-- [ ] Có 5-tuple/flow ID/sensor ID/rule ID và đủ ngữ cảnh cho triage.
-- [ ] Kết hợp được firewall, VPN/NAC, DNS, EDR/HIDS, cloud IAM và ứng dụng khi cần.
-- [ ] SIEM/collector ingest đầy đủ, theo dõi log pipeline, parse errors và alert latency.
-- [ ] Có quyền truy cập, mã hóa, retention, audit và bảo vệ dữ liệu log.
-- [ ] Có runbook phân loại, điều tra, phản ứng và phục hồi phù hợp.
-- [ ] Đã test rule bằng dữ liệu/lab được phê duyệt, bao gồm test positive và negative.
-- [ ] Có lịch kiểm tra sau thay đổi mạng, ứng dụng, CNI, firewall và ruleset.
+- [ ] Identified protected assets, adversaries, attack vectors, and behaviors to detect.
+- [ ] Documented whether each IDS is network- or host-based and its actual capabilities.
+- [ ] Determined which north-south/east-west paths sensors see and whether bypass paths exist.
+- [ ] Verified TAP/SPAN/cloud mirror/CNI captures and packet loss statistics.
+- [ ] Understood payload scope, metadata, TLS/VPN encryption, and termination points.
+- [ ] Established detection logic for key scenarios with owners and versioning.
+- [ ] Distinguished IDS alerts from IPS/firewall enforcement actions.
+- [ ] Established baselines, legitimate exclusions, and false-positive/false-negative evaluations.
+- [ ] Enforced UTC/offset timestamps and time sync, storing both event time and ingest time.
+- [ ] Included 5-tuple/flow ID/sensor ID/rule ID and adequate context for triage.
+- [ ] Integrated firewall, VPN/NAC, DNS, EDR/HIDS, cloud IAM, and application logs where needed.
+- [ ] Confirmed SIEM/collector ingestion, monitoring log pipelines, parse errors, and alert latency.
+- [ ] Applied access control, encryption, retention, auditing, and log data protection.
+- [ ] Prepared appropriate triage, investigation, response, and recovery runbooks.
+- [ ] Tested rules with approved data/labs, including positive and negative tests.
+- [ ] Scheduled re-verification after network, application, CNI, firewall, and ruleset changes.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Intrusion Detection System** là một lớp **phát hiện có điều kiện**, cung cấp cảnh báo khi cảm biến nhìn thấy những hoạt động phù hợp với quy tắc, hành vi bất thường hoặc thông tin đe dọa. Hiệu quả IDS không chỉ phụ thuộc chữ ký mà còn vào **sensor placement, độ đầy đủ telemetry, khả năng xử lý packet/flow, mã hóa, chất lượng rule và năng lực triage của con người**.
+An **Intrusion Detection System** is a **conditional detection layer**, issuing alerts when sensors observe activity matching rules, anomalous behavior, or threat intelligence. IDS effectiveness depends not only on signatures but also on **sensor placement, telemetry completeness, packet/flow processing capacity, encryption, rule quality, and human triage capability**.
 
-Trong kiến trúc mạng an toàn, **firewall và phân đoạn** giới hạn đường truy cập, **VPN/NAC và xác thực** kiểm soát danh tính/kết nối, **TLS/mTLS** bảo vệ dữ liệu, còn **IDS cùng SIEM/EDR/DNS/cloud audit** phát hiện và giải thích các tín hiệu đáng ngờ. Khi triển khai đúng điểm, kiểm chứng thường xuyên và phản ứng dựa trên bằng chứng, IDS giúp giảm thời gian phát hiện, hỗ trợ điều tra và cải thiện phòng vệ mạng qua mỗi thay đổi.
+In a secure network architecture, **firewalls and segmentation** restrict access paths, **VPN/NAC and authentication** control identity and connectivity, **TLS/mTLS** protects data, and **IDS together with SIEM/EDR/DNS/cloud audits** detects and explains suspicious signals. When placed correctly, verified regularly, and acted upon using evidence, IDS reduces detection time, supports investigations, and strengthens network defense through every change.

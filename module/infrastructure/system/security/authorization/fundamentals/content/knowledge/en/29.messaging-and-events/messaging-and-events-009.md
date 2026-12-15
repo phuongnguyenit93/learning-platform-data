@@ -1,129 +1,129 @@
 # Dead-letter access
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **dead-letter queue (DLQ)** và vì sao việc **xem, xuất, phát lại, xóa hoặc purge** message lỗi phải có chính sách authorization riêng.
-2. Phân biệt quyền của **operator điều tra**, **người khởi tạo tác vụ**, **worker thực thi**, **approver** và **broker**, đồng thời xác định ranh giới **subject – action – resource – context**.
-3. Áp dụng RBAC, ABAC, tenant isolation, object-level và field-level authorization để bảo vệ **metadata, payload, header, nội dung nhạy cảm và quyền replay**.
-4. Thiết kế luồng **replay/redrive an toàn**: kiểm tra nguồn gốc, approval, thời hạn, quyền nghiệp vụ hiện tại, chống confused deputy, poison message, retry trùng, TOCTOU và race.
-5. Tổ chức PEP/PDP/PIP ở server, broker least privilege, audit/outbox/retention, kiểm thử cross-tenant/BOLA/BFLA và xử lý lỗi theo nguyên tắc deny by default.
+1. Explain what a **dead-letter queue (DLQ)** is and why **viewing, exporting, replaying, deleting, or purging** failed messages requires dedicated authorization policies.
+2. Distinguish the permissions of an **investigating operator**, **task initiator**, **executing worker**, **approver**, and **broker**, while defining **subject – action – resource – context** boundaries.
+3. Apply RBAC, ABAC, tenant isolation, object-level, and field-level authorization to protect **metadata, payloads, headers, sensitive contents, and replay permissions**.
+4. Design **safe replay/redrive flows**: checking provenance, approvals, expirations, current business permissions, and preventing confused deputies, poison messages, duplicate retries, TOCTOU, and races.
+5. Structure server-side PEP/PDP/PIP, broker least privilege, audit/outbox/retention, cross-tenant/BOLA/BFLA testing, and deny-by-default error handling.
 
-## 1. Dead-letter access là gì?
+## 1. What is dead-letter access?
 
-Một hệ thống bất đồng bộ có producer, message broker/queue và consumer/worker. Message không xử lý được sau chính sách retry (hoặc bị từ chối không thể khôi phục) có thể được chuyển sang **dead-letter queue** để điều tra, khắc phục hoặc xử lý thủ công.
+An asynchronous system has producers, message brokers/queues, and consumers/workers. Messages that cannot be processed after the retry policy (or that are unrecoverably rejected) can be routed to a **dead-letter queue** for investigation, remediation, or manual handling.
 
-**Dead-letter access** là **quyền truy cập và thao tác với message đã bị đưa vào DLQ**, gồm nhiều khả năng rất khác nhau:
+**Dead-letter access** is the **permission to access and operate on messages placed in a DLQ**, encompassing very different capabilities:
 
-- **Liệt kê** số lượng/metadata message lỗi.
-- **Xem payload** hoặc trường dữ liệu cần điều tra, có thể chứa PII, secret hay dữ liệu khách hàng.
-- **Replay/redrive** message để một worker thực hiện lại tác vụ.
-- **Cập nhật ghi chú xử lý/quarantine** theo workflow đã kiểm soát.
-- **Xóa một message**, xóa theo lô hoặc **purge** cả DLQ.
-- **Thay đổi cấu hình broker**: retry policy, redrive destination, retention, queue binding.
+- **List** counts/metadata of failed messages.
+- **View payloads** or fields needed for investigation, which may contain PII, secrets, or customer data.
+- **Replay/redrive** messages so a worker re-executes the task.
+- **Update handling/quarantine notes** under a governed workflow.
+- **Delete a single message**, delete in batches, or **purge** an entire DLQ.
+- **Modify broker configuration**: retry policies, redrive destinations, retention, queue bindings.
 
-Không được kết luận “operator đã vào được màn hình DLQ” tức là có quyền thực hiện tất cả những hành động trên.
+Never conclude that “because an operator can open the DLQ screen,” they have permission to perform all of the actions above.
 
-### Ví dụ xuyên suốt
+### Running example
 
-Nền tảng báo cáo phục vụ hai tenant **North** và **South**.
+A reporting platform serves two tenants: **North** and **South**.
 
 ```text
 North:
-  user:lan    editor@North, owner report R17
-  user:mai    operator@North, được xem DLQ metadata
+  user:lan    editor@North, owner of report R17
+  user:mai    operator@North, permitted to view DLQ metadata
   report:R17  active, tenant=North
-  job:J17     do Lan tạo, action=report:export, resource=R17
-  DLQ M17     export J17 lỗi do object storage tạm unavailable
+  job:J17     created by Lan, action=report:export, resource=R17
+  DLQ M17     export J17 failed because object storage was temporarily unavailable
 
 South:
-  user:hoa    editor@South, owner report R77
-  DLQ M77     export một tài liệu nhạy cảm của South
+  user:hoa    editor@South, owner of report R77
+  DLQ M77     export of a sensitive South document
 ```
 
-Mai có thể được phép xem thông tin `M17 đã lỗi lúc nào, ở bước nào, lỗi loại gì` để hỗ trợ vận hành. Điều đó **không có nghĩa** Mai được đọc file xuất của R17, xem payload chứa dữ liệu báo cáo, replay tác vụ `report:export` bằng service account đặc quyền hoặc xem M77 của South.
+Mai may be permitted to inspect `when M17 failed, at which step, and what failure category` to support operations. That **does not mean** Mai may read R17's exported file, view payloads containing report data, replay `report:export` under a privileged service account, or inspect South's M77.
 
-**Quy tắc cốt lõi:** **Quyền quản trị vận hành message** không tự cấp **quyền nghiệp vụ lên tài nguyên** mà message đề cập.
+**Core rule:** **Operational message-administration permission** does not automatically grant **business permission over the resources** referenced by the message.
 
-## 2. Vòng đời từ message bình thường sang DLQ
+## 2. Lifecycle from normal message to DLQ
 
 ```mermaid
 flowchart LR
-    A[Producer/API đã kiểm quyền] --> B[Trusted job + outbox]
+    A[Producer/API authorized] --> B[Trusted job + outbox]
     B --> C[Main queue]
     C --> D[Worker / consumer]
-    D --> E{Xử lý thành công?}
-    E -->|Có| F[Commit outcome + ACK]
-    E -->|Thất bại có thể retry| G[Retry có giới hạn]
+    D --> E{Processed successfully?}
+    E -->|Yes| F[Commit outcome + ACK]
+    E -->|Retriable failure| G[Bounded retry]
     G --> C
-    E -->|Không thể xử lý / hết retry| H[Dead-letter queue]
-    H --> I[Metadata inspect qua PEP]
-    I --> J{Có quyền replay?}
-    J -->|Không| K[Giữ/quarantine + audit]
-    J -->|Có| L[Revalidate job / actor / tenant / resource]
-    L --> M[Re-drive với idempotency + kiểm quyền tại worker]
+    E -->|Unprocessable / retries exhausted| H[Dead-letter queue]
+    H --> I[Metadata inspect via PEP]
+    I --> J{Replay permission?}
+    J -->|No| K[Hold/quarantine + audit]
+    J -->|Yes| L[Revalidate job / actor / tenant / resource]
+    L --> M[Redrive with idempotency + worker authz check]
 ```
 
-Một DLQ có thể nhận message vì **retry quá số lần**, lỗi schema không tương thích, dữ kiện nghiệp vụ không còn hợp lệ, dependency outage, hoặc poison message. Cần phân loại **retriable/non-retriable** để tránh phát lại vô hạn một message đã biết là sai.
+A DLQ can receive messages due to **exhausted retries**, incompatible schemas, invalid business preconditions, dependency outages, or poison messages. Classify **retriable vs non-retriable** failures to avoid infinitely replaying messages already known to be invalid.
 
-**Không phải mọi broker đều có cùng semantics**: “peek”, “receive”, “ACK”, “redrive”, visibility timeout, message ID và retention khác nhau giữa Amazon SQS, RabbitMQ, Kafka-based DLQ, Azure Service Bus và hệ thống tự xây. Bài này trình bày **mô hình authorization độc lập broker**; thao tác cụ thể phải dựa trên SDK và hợp đồng triển khai.
+**Not all brokers share the same semantics**: “peek”, “receive”, “ACK”, “redrive”, visibility timeouts, message IDs, and retention differ across Amazon SQS, RabbitMQ, Kafka-based DLQs, Azure Service Bus, and custom queues. This lesson presents a **broker-independent authorization model**; concrete operations must follow your SDK and deployment contract.
 
-## 3. Tài sản và bề mặt tấn công của một DLQ
+## 3. Assets and attack surfaces of a DLQ
 
-| Tài sản/bề mặt | Nội dung điển hình | Rủi ro khi bảo vệ thiếu |
+| Asset/surface | Typical contents | Risk if under-protected |
 | --- | --- | --- |
-| **Queue-level metadata** | Tên queue, tenant, số lượng lỗi, độ trễ, retry rate | Tiết lộ sự kiện bảo mật, số khách hàng, mẫu hoạt động |
-| **Message metadata** | messageId, queue, tenant, action, timestamp, attempts, lỗi | BOLA qua ID, dò tenant, tiết lộ danh tính tác vụ |
-| **Message payload** | Đầu vào job, địa chỉ người nhận, nội dung nghiệp vụ | Rò PII, credential, tài liệu nhạy cảm |
-| **Headers/attributes** | Correlation ID, routing key, trace, tenant claim | Giả metadata/tenant, thông tin nhạy cảm trong header |
-| **Replay** | Đưa message trở lại luồng xử lý | Thực thi action không còn quyền, duplicate side effect |
-| **Delete/quarantine** | Gỡ message khỏi DLQ | Xóa bằng chứng, mất khả năng hồi phục |
-| **Purge** | Xóa nhiều/toàn bộ message | Mất dữ liệu diện rộng, phá audit |
-| **Redrive policy/config** | Chọn source/destination, max attempts, broker IAM | Chuyển dữ liệu sang queue khác tenant, mở rộng đặc quyền |
-| **DLQ export/download** | JSON/CSV/bulk dump | Bypass field-level, tạo bản sao khó thu hồi |
-| **Logs/search/metrics** | Error stacktrace, payload excerpts | Lộ dữ liệu dù API DLQ đã khóa |
+| **Queue-level metadata** | Queue name, tenant, error counts, lag, retry rates | Exposes security incidents, customer counts, activity patterns |
+| **Message metadata** | messageId, queue, tenant, action, timestamp, attempts, errors | BOLA via IDs, tenant enumeration, exposing task identities |
+| **Message payload** | Job inputs, recipient addresses, business contents | PII, credentials, sensitive document leaks |
+| **Headers/attributes** | Correlation ID, routing key, traces, tenant claims | Spoofing metadata/tenants, sensitive info in headers |
+| **Replay** | Re-introducing messages into processing flow | Executing actions without current rights, duplicate side effects |
+| **Delete/quarantine** | Removing messages from DLQ | Destroying evidence, losing recoverability |
+| **Purge** | Bulk/full message deletion | Broad data loss, breaking auditability |
+| **Redrive policy/config** | Source/destination selection, max attempts, broker IAM | Routing data to wrong-tenant queues, privilege expansion |
+| **DLQ export/download** | JSON/CSV/bulk dumps | Bypasses field-level rules, creates unrevocable copies |
+| **Logs/search/metrics** | Error stacktraces, payload excerpts | Data leaks even when the DLQ API is locked down |
 
-Trong hệ thống nhiều tenant, **list/count/search** cũng có thể tiết lộ dữ liệu. API `GET /dlq/messages?tenant=South` hoặc `?search=email` không an toàn chỉ vì chưa tải raw payload.
+In multi-tenant systems, **list/count/search** can also leak data. An API like `GET /dlq/messages?tenant=South` or `?search=email` is unsafe even if raw payloads are not downloaded.
 
-## 4. Các principal cần phân biệt
+## 4. Principals that must be distinguished
 
-| Principal | Ví dụ | Trách nhiệm đúng |
+| Principal | Example | Proper responsibility |
 | --- | --- | --- |
-| **Original requester** | Lan | Khởi tạo export J17 khi có quyền lúc enqueue |
-| **Producer workload** | reports-api | Ghi trusted job/outbox, không tự cấp quyền thay user |
-| **Consumer workload** | report-export-worker | Xử lý action được service cấp phép **và** job authorization |
-| **DLQ operator** | Mai | Điều tra lỗi theo tenant/queue/message scope |
-| **Approver/security officer** | Trưởng nhóm hoặc security reviewer | Phê duyệt truy cập payload/replay/delete theo SoD/JIT |
-| **Broker/relay identity** | queue-relay service | Nhận/gửi/ACK theo queue policy, không phải human user |
-| **Target resource owner** | Lan owner R17 | Quyền trên report R17, không tự là owner DLQ |
-| **Tenant admin** | Quản trị North | Có quyền theo policy cụ thể, không mặc nhiên được đọc payload mọi tenant |
+| **Original requester** | Lan | Initiated export J17 while permitted at enqueue |
+| **Producer workload** | reports-api | Wrote trusted job/outbox; never self-grants rights for users |
+| **Consumer workload** | report-export-worker | Executes service-allowed actions **plus** job authorization |
+| **DLQ operator** | Mai | Investigates failures within tenant/queue/message scope |
+| **Approver/security officer** | Team lead or security reviewer | Approves payload access/replay/delete under SoD/JIT |
+| **Broker/relay identity** | queue-relay service | Receives/sends/ACKs per queue policy, not a human user |
+| **Target resource owner** | Lan owner of R17 | Permissions on report R17, not automatically DLQ owner |
+| **Tenant admin** | North administrator | Permissions per explicit policy, not automatically reading all tenants' payloads |
 
-**Actor điều tra** khác **original requester**. Nếu Mai replay M17, audit phải giữ cả **Mai (người kích hoạt replay)**, **Lan (người khởi tạo job)** và **worker (service thực thi)**; không biến mọi hoạt động thành `system/admin` hoặc `user:lan`.
+**Investigating actor** differs from **original requester**. When Mai replays M17, audits must preserve **Mai (replay trigger)**, **Lan (job initiator)**, and **the worker (executing service)**; never collapse everything into `system/admin` or `user:lan`.
 
-Một job có thể là **system-initiated** không có user requester; trường hợp đó cần **service principal**, scheduler policy và nguồn quyền riêng. Không tạo requester giả `superadmin` để “điền đủ dữ liệu” rồi bỏ kiểm quyền.
+A job can also be **system-initiated** with no human requester; that requires a dedicated **service principal**, scheduler policy, and authority source. Never fabricate a `superadmin` requester just to “fill required fields” and skip checks.
 
-## 5. Action taxonomy: chia quyền thật nhỏ
+## 5. Action taxonomy: keep permissions fine-grained
 
-| Action phía server | Resource | Điều kiện gợi ý |
+| Server-side action | Resource | Suggested conditions |
 | --- | --- | --- |
-| `dlq:queue:list` | Danh sách queue trong tenant | Permission vận hành đúng tenant |
-| `dlq:metadata:read` | Một message cụ thể | Membership active + queue/message tenant scope |
-| `dlq:payload:read` | Payload hoặc field nhạy cảm | Permission riêng + JIT approval/MFA + projection |
-| `dlq:payload:export` | Bulk/export payload | Quyền xuất riêng, giới hạn dòng/field/destination/TTL |
-| `dlq:replay` | Một message/job | Operator permission + approval + business authorization hiện tại |
-| `dlq:quarantine` | Message | Permission điều tra/incident policy, audit |
-| `dlq:delete` | Một message | Permission riêng, reason, approval, retention policy |
-| `dlq:purge` | DLQ hoặc scope hàng loạt | Quyền rất cao, two-person control + safeguard |
-| `dlq:config:update` | Broker queue/redrive config | Admin chức năng riêng, change approval và audit |
+| `dlq:queue:list` | List of queues in tenant | Operational permission in exact tenant |
+| `dlq:metadata:read` | Specific message | Active membership + queue/message tenant scope |
+| `dlq:payload:read` | Payload or sensitive fields | Separate permission + JIT approval/MFA + projection |
+| `dlq:payload:export` | Bulk/export payloads | Dedicated export right, row/field/destination/TTL caps |
+| `dlq:replay` | Single message/job | Operator permission + approval + current business authorization |
+| `dlq:quarantine` | Message | Investigative/incident policy permission, audit |
+| `dlq:delete` | Single message | Separate permission, reason, approval, retention policy |
+| `dlq:purge` | DLQ or batch scope | Very high privilege, two-person control + safeguards |
+| `dlq:config:update` | Broker queue/redrive config | Separate admin function, change approval and audit |
 
-**Không** dùng một quyền `dlq:admin` duy nhất cho read/replay/delete/purge nếu không có yêu cầu kinh doanh đặc biệt và cơ chế giám sát rõ. Một người cần đọc metadata để sửa lỗi không nên có khả năng xóa hàng loạt hoặc xuất payload.
+**Do not** use a single `dlq:admin` permission for read/replay/delete/purge unless strictly required by business needs with clear oversight. Someone needing metadata to troubleshoot errors should not be able to bulk-delete or export payloads.
 
-**Route/action mapping do server quyết định.** Body chứa `{"action":"dlq:metadata:read"}` không biến endpoint `POST /replay` thành read. API/worker phải map từ route hoặc operation đến action, validate input schema và từ chối action không được định nghĩa.
+**Server decides route/action mappings.** Sending `{"action":"dlq:metadata:read"}` in the body must never turn `POST /replay` into a read. APIs/workers must map routes or operations to actions, validate input schemas, and reject undefined actions.
 
-## 6. Ba lớp phạm vi: tenant, queue và message
+## 6. Three scope layers: tenant, queue, and message
 
-Với một message M17:
+For message M17:
 
 ```text
 Tenant scope: North
@@ -134,24 +134,24 @@ Referenced resource: report:R17@North
 Original action: report:export
 ```
 
-Một yêu cầu `dlq:replay` phải đồng thời thỏa:
+A `dlq:replay` request must simultaneously satisfy:
 
-1. Operator đã xác thực, có permission `dlq:replay` trong **North**.
-2. Queue `reports-export-dlq` nằm trong allowlist được phép tại North.
-3. Message M17 được **server/broker xác nhận** thuộc đúng queue/tenant; không dựa vào `tenantId` tự khai từ raw payload.
-4. Message gắn với **trusted job J17**, action/report/tenant phù hợp với record đã commit.
-5. Message còn ở trạng thái và thời hạn cho phép replay; chưa bị quarantine, legal hold hoặc xử lý thành công.
-6. Quyền nghiệp vụ tại lúc xử lý lại **vẫn hợp lệ**, hoặc có workflow xử lý ngoại lệ riêng được phê duyệt.
+1. Operator is authenticated and holds `dlq:replay` in **North**.
+2. Queue `reports-export-dlq` is on North's allowlist.
+3. Message M17 is **confirmed by the server/broker** to belong to that queue/tenant; never rely on self-declared `tenantId` in raw payloads.
+4. Message binds to **trusted job J17**, and action/report/tenant match the committed record.
+5. Message is in a replay-eligible state and within retention/expiry; not quarantined, under legal hold, or already completed.
+6. Business permissions at reprocessing time **remain valid**, or an explicitly approved exception workflow applies.
 
-**Đừng tin chỉ queue name chứa tenant** như `north_dlq`. Mapping queue→tenant, dữ kiện tenant trong envelope và job/resource phải được đối chiếu từ hệ thống có thẩm quyền. Nếu DLQ chia sẻ giữa tenant, cần thiết kế thêm partition/access layer để broker credential không cho operator đọc chéo tenant.
+**Never trust queue names containing a tenant** like `north_dlq` alone. Queue→tenant mappings, envelope tenant attributes, and jobs/resources must be cross-checked against authoritative stores. If a DLQ is shared across tenants, add partitioning/access layers so broker credentials do not let operators read across tenants.
 
-### BOLA/IDOR ở DLQ
+### BOLA/IDOR in DLQs
 
-Mai biết `messageId=M77` của South không có nghĩa được xem `M77`. API phải lookup bằng **`messageId + tenantId + queueId`** và kiểm membership/capability đúng tenant, kể cả khi ID đoán được hoặc message ID là UUID không thể đoán.
+Mai knowing South's `messageId=M77` does not let her view `M77`. APIs must look up by **`messageId + tenantId + queueId`** and verify membership/capabilities in the right tenant, even when IDs are guessable or unguessable UUIDs.
 
-## 7. Metadata access khác payload access
+## 7. Metadata access differs from payload access
 
-Một API điều tra có thể trả metadata an toàn:
+An investigative API can return safe metadata:
 
 ```json
 {
@@ -166,28 +166,28 @@ Một API điều tra có thể trả metadata an toàn:
 }
 ```
 
-**`replayEligible=false` chỉ là tín hiệu cho UI**; khi client bấm Replay, PEP/PDP phải quyết định lại. Trường `failureCategory` cần phân loại bởi server, không phản chiếu raw stacktrace chứa secret. Một message lỗi có thể gồm email, customer ID, file URL, payment reference hay raw token dù worker không cần chúng.
+**`replayEligible=false` is only a UI hint**; when the client clicks Replay, PEP/PDP must decide anew. `failureCategory` must be server-classified rather than echoing raw stacktraces containing secrets. Failed messages often carry emails, customer IDs, file URLs, payment references, or raw tokens even when workers do not need them.
 
-Với `dlq:payload:read`, một policy có thể chỉ cho phép xem **sanitized payload projection** như `reportId`, `requestedFormat`, `failureCode`, không cho xem export body, signed URL hoặc raw Authorization header. **Phân quyền trường** cần áp cho API list, detail, search, export, audit và file tải về.
+For `dlq:payload:read`, policy may allow only a **sanitized payload projection** such as `reportId`, `requestedFormat`, and `failureCode`, withholding export bodies, signed URLs, or raw Authorization headers. **Field-level authorization** must apply across list, detail, search, export, audit, and file download APIs.
 
-| Tình huống | Kết quả |
+| Scenario | Outcome |
 | --- | --- |
-| Mai có `dlq:metadata:read` nhưng thiếu `payload:read` | Chỉ trả metadata được cấp |
-| Mai thêm `?includePayload=true` | Không mở payload nếu thiếu policy riêng |
-| Mai tìm kiếm `userEmail` trong message South | Không trả kết quả/count trái tenant |
-| Mai có permission payload với approval hết hạn | Không còn quyền xem, kể cả cache cũ |
-| Admin xem payload đã redacted nhưng gọi bulk export raw | Export phải có action/projection riêng |
+| Mai holds `dlq:metadata:read` but lacks `payload:read` | Returns granted metadata only |
+| Mai appends `?includePayload=true` | Does not expose payload without dedicated policy |
+| Mai searches `userEmail` across South messages | Returns zero cross-tenant matches/counts |
+| Mai holds payload permission with expired approval | No longer permitted, even from stale caches |
+| Admin views redacted payload then calls raw bulk export | Export needs its own action and projection |
 
-## 8. Payload và header của DLQ là dữ liệu không đáng tin
+## 8. DLQ payloads and headers are untrusted data
 
-Một message **nằm trong queue nội bộ** không tự làm các byte của nó đáng tin. Producer có thể gửi payload bị giả mạo, message cũ có schema khác, hoặc broker redrive một message đã bị sửa/ghi từ đường phụ.
+A message **sitting in an internal queue** does not make its bytes trustworthy. Producers may have emitted spoofed payloads, old messages may use different schemas, or brokers may have redriven messages altered or injected via side channels.
 
-**Phân lớp trust:**
+**Trust tiering:**
 
 ```text
 Untrusted:
   rawPayload, free-form headers, body.userId,
-  body.tenantId, body.permissions, retryCount do client khai
+  body.tenantId, body.permissions, client-supplied retryCount
 
 Trusted only after verification:
   broker/source identity, server-owned envelope record,
@@ -196,73 +196,73 @@ Trusted only after verification:
   authoritative policy and actor session
 ```
 
-Payload là **input của tác vụ**, không phải bằng chứng `Lan có quyền report:export`. Chỉ vì broker có thể đọc một message không có nghĩa mọi operator hoặc service biết message ID đều có quyền thực thi.
+Payloads are **task inputs**, not proof that `Lan holds report:export`. Just because a broker can read a message does not mean any operator or service knowing the message ID is authorized to execute it.
 
-**Không log raw payload/headers** để điều tra cho tiện; nếu lỗi parser, ghi message ID, classification, schema version và mã lỗi đã làm sạch. Stack trace, serialization error hoặc dead-letter reason có thể chứa giá trị nhạy cảm do thư viện nhúng vào exception.
+**Never log raw payloads/headers** for convenient debugging; on parser failures, log message ID, classification, schema version, and sanitized error codes. Stack traces, serialization errors, and dead-letter reasons can contain sensitive values embedded by libraries into exceptions.
 
-## 9. Chế độ read-only điều tra và break-glass/JIT
+## 9. Read-only investigation mode and break-glass/JIT
 
-Quyền vận hành thường chia ba mức:
+Operational access typically splits into three tiers:
 
-| Mức | Phạm vi | Bảo vệ |
+| Tier | Scope | Safeguards |
 | --- | --- | --- |
-| **Quan sát thường ngày** | Queue health, lỗi tổng hợp, metadata theo tenant | Role vận hành + tenant scope + rate limit |
-| **Điều tra dữ liệu nhạy cảm** | Payload đã redacted, header được lọc, search | Permission hẹp + approval còn hạn, MFA, reason/ticket, audit |
-| **Thao tác thay đổi trạng thái** | Replay, quarantine, delete, purge, config | Action riêng, SoD/two-person control khi cần, idempotency, revalidation |
+| **Routine observation** | Queue health, aggregate errors, tenant-scoped metadata | Ops role + tenant scope + rate limits |
+| **Sensitive data investigation** | Redacted payloads, filtered headers, search | Narrow permission + time-bound approval, MFA, reason/ticket, audit |
+| **State-mutating operations** | Replay, quarantine, delete, purge, config | Dedicated actions, SoD/two-person control when needed, idempotency, revalidation |
 
-Một workflow **JIT (just-in-time)** có thể yêu cầu Mai gửi ticket, chọn M17 và action `dlq:payload:read` trong 10 phút. Approval từ hệ thống có thẩm quyền bind **operator – tenant – queue – message – action – time – approver** và phải không cho Mai tự phê duyệt.
+A **JIT (just-in-time)** workflow may require Mai to submit a ticket targeting M17 and `dlq:payload:read` for 10 minutes. An authoritative approval binds **operator – tenant – queue – message – action – time – approver** and must forbid Mai from self-approving.
 
-**Không coi ticket ID tự khai là approval.** Server phải nạp record đã duyệt, kiểm trạng thái, hạn, approver permission và scope chính xác. Nếu approval đổi/revoke, access cache hay worker nhận lệnh cũ không được tự giữ quyền mãi.
+**Never treat a self-declared ticket ID as approval.** The server must load the approved record and check status, expiry, approver permission, and exact scope. If the approval changes or is revoked, access caches or queued worker commands must not keep permissions alive indefinitely.
 
-## 10. Replay/redrive không đơn giản là “gửi lại message”
+## 10. Replay/redrive is not simply “re-sending a message”
 
-Mỗi replay có ít nhất **hai phép kiểm quyền**:
+Every replay requires at least **two authorization checks**:
 
-1. **Control-plane permission:** Mai có quyền vận hành `dlq:replay` với M17/queue North hay không? Approval/MFA/purpose có hợp lệ?
-2. **Business-plane permission:** Tác vụ `report:export` cho J17/R17 do Lan khởi tạo có **còn được thực thi** theo quyền hiện hành, object state, tenant, job TTL, cancellation và chính sách hiện tại không?
+1. **Control-plane permission:** Does Mai hold operational permission `dlq:replay` for M17/North's queue? Are approval, MFA, and purpose valid?
+2. **Business-plane permission:** Is the `report:export` task for J17/R17 initiated by Lan **still allowed to execute** given current rights, object state, tenant, job TTL, cancellation, and current policies?
 
-Không nên đánh đồng **quyền tạo yêu cầu replay** với **quyền thực thi tác vụ nghiệp vụ**. Một operator có `dlq:replay` không trở thành owner R17, và một worker có quyền truy cập object storage không được xuất dữ liệu trái quyền thay Lan.
+Never conflate **permission to request a replay** with **permission to execute the business task**. An operator with `dlq:replay` does not become R17's owner, and a worker with object storage access must never export unauthorized data on Lan's behalf.
 
-### Hai loại replay cần xử lý khác nhau
+### Two types of replay requiring different handling
 
-- **Retry của cùng tác vụ đã được duyệt:** Giữ trusted job ID, actor gốc, action/resource/tenant, idempotency key và TTL; **revalidate** theo consistency contract ở replay enqueue và worker execution. Nếu người khởi tạo đã mất quyền, job hết hạn hoặc resource archived, phải **DENY** thay vì tạo job mới bằng admin identity.
-- **Reprocessing có authority riêng:** Ví dụ hệ thống cần sửa dữ liệu/sự kiện kế toán sau incident, không thể dựa vào quyền user gốc. Cần workflow service/admin riêng với policy, phê duyệt, phạm vi/TTL và audit, **không** đổi lén `actorId=system` trong message.
+- **Retry of the same approved task:** Keep the trusted job ID, original actor, action/resource/tenant, idempotency key, and TTL; **revalidate** per the consistency contract at replay enqueue and worker execution. If the initiator lost rights, the job expired, or the resource is archived, **DENY** rather than minting a new job under an admin identity.
+- **Reprocessing with independent authority:** e.g., the system must repair accounting data/events after an incident without relying on the original user's permissions. Requires a dedicated service/admin workflow with its own policy, approval, scope/TTL, and audit—**never** silently rewriting `actorId=system` inside the message.
 
-### Các điểm dễ bị nhầm
+### Common misconceptions
 
-| Nhầm lẫn | Tại sao sai |
+| Misconception | Why it is wrong |
 | --- | --- |
-| “Đã được authorize lúc enqueue nên replay luôn được” | Permission/resource/tenant/session có thể đổi sau nhiều ngày |
-| “Service worker có DB quyền nên export được” | Workload permission không thay quyền requester |
-| “M17 nằm trong North DLQ nên action an toàn” | Message payload và routing headers có thể giả, job không còn hợp lệ |
-| “Replay một lần nên không cần idempotency” | Broker/client có thể retry, ACK có thể mất, worker có thể nhận duplicate |
-| “Chỉ cần admin approve purge/replay một lần” | Approval phải bind scope/message/action, không biến thành quyền wildcard |
+| “Authorized at enqueue so replay is always allowed” | Permissions/resources/tenants/sessions can change days later |
+| “Service worker has DB access so it can export” | Workload permission does not replace requester permission |
+| “M17 sits in North DLQ so action is safe” | Payloads and routing headers can be spoofed, jobs can become invalid |
+| “Replayed once so idempotency isn't needed” | Brokers/clients can retry, ACKs can drop, workers can receive duplicates |
+| “Admin approved purge/replay once” | Approvals must bind scope/message/action, never turn into wildcards |
 
-**Nguyên tắc:** DLQ là nơi lưu dữ liệu lỗi và yêu cầu vận hành; **không phải kho permission có thể dùng lại vô thời hạn**.
+**Principle:** A DLQ stores failed messages and operational requests; **it is not a vault of infinitely reusable permissions**.
 
-## 11. Mô hình policy cụ thể của ví dụ
+## 11. Concrete policy model for our example
 
-Để thực hành, chúng ta định nghĩa chính sách **minh họa** cho `reports-export-dlq`:
+For hands-on practice, define an **illustrative** policy for `reports-export-dlq`:
 
-| Điều kiện | Đọc metadata | Xem payload | Replay | Delete |
+| Condition | Read metadata | View payload | Replay | Delete |
 | --- | --- | --- | --- | --- |
-| Actor đã xác thực và còn active | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc |
-| Membership đúng tenant | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc |
-| Permission theo action | `dlq:metadata:read` | `dlq:payload:read` | `dlq:replay` | `dlq:delete` |
-| Queue/message đều thuộc tenant | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc |
-| JIT approval, không tự duyệt, ticket active | Không | Có | Có | Có |
-| MFA step-up trong 5 phút | Không | Có | Có | Có |
-| Thời hạn message/trạng thái | Còn được giữ theo retention | Chưa deleted | Trạng thái dead + retryable | Dead/quarantined, không legal hold |
-| Quyền nghiệp vụ của Lan với R17 | Không cần để xem metadata | Không tự mở raw report data | **Phải được kiểm tra lại** | Không dùng để thay delete permission |
-| Dữ liệu trả về | Metadata tối thiểu | Payload **đã lọc** | ACK/ticket cho lệnh replay | Receipt không chứa payload |
+| Actor authenticated and active | Required | Required | Required | Required |
+| Membership in right tenant | Required | Required | Required | Required |
+| Action-specific permission | `dlq:metadata:read` | `dlq:payload:read` | `dlq:replay` | `dlq:delete` |
+| Queue and message belong to tenant | Required | Required | Required | Required |
+| JIT approval, no self-approval, ticket open | No | Yes | Yes | Yes |
+| Step-up MFA within 5 minutes | No | Yes | Yes | Yes |
+| Message lifetime/state | Within retention | Not deleted | Dead + retryable state | Dead/quarantined, no legal hold |
+| Lan's business rights on R17 | Not needed for metadata | Does not open raw report data | **Must be re-verified** | Does not substitute for delete right |
+| Returned data | Minimal metadata | **Filtered** payload | ACK/ticket for replay command | Receipt without payload |
 
-Trong mô hình này, Mai có permission `dlq:metadata:read` với North. Muốn replay M17, Mai cần thêm `dlq:replay`, ticket/JIT approval cho **đúng M17**, MFA mới, trusted job hợp lệ và **quyền report:export của Lan còn hiệu lực**. Nếu cần xem payload bị gắn phân loại `restricted`, policy có thể cấm hoàn toàn đối với Mai hoặc yêu cầu quyền riêng nghiêm ngặt hơn; đừng lấy permission replay thay quyền xem raw payload.
+In this model, Mai holds `dlq:metadata:read` for North. To replay M17, Mai needs `dlq:replay`, a ticket/JIT approval for **exact M17**, fresh MFA, a valid trusted job, and **Lan's active `report:export` permission**. Viewing a payload classified as `restricted` may be banned entirely for Mai or require stricter dedicated permissions; never let replay permission substitute for raw payload viewing.
 
-**Không mặc định quyền này áp dụng cho mọi DLQ.** Message chứa thẻ thanh toán, thông tin y tế, token đăng nhập hay dữ liệu pháp lý có thể cần mô hình access/two-person control chặt hơn và chính sách lưu trữ khác.
+**Do not assume these exact permissions apply to every DLQ.** Messages holding payment cards, health records, login tokens, or legal data may need stricter access/two-person controls and different retention policies.
 
-Trong policy thực hành, `editor@North + owner R17 + exportAllowed` được **ánh xạ thành quyền `report:export`** của Lan. Hệ thống thực tế có permission catalog riêng phải kiểm thêm permission này từ IAM/PIP; không được suy rằng mọi role `editor` đều được export.
+In the exercise policy, `editor@North + owner R17 + exportAllowed` **maps to Lan's `report:export` permission**. Production systems with dedicated permission catalogs must fetch this permission from IAM/PIP rather than assuming all `editor` roles may export.
 
-## 12. Luồng quyết định cho yêu cầu replay
+## 12. Decision flow for replay requests
 
 ```mermaid
 sequenceDiagram
@@ -277,7 +277,7 @@ sequenceDiagram
     API->>PIP: Verify Mai role/MFA/approval for M17
     API->>DB: Load M17@North/queue + J17/R17 + Lan
     API->>PDP: dlq:replay(Mai,M17,North,J17,R17)
-    alt DENY, stale, untrusted or not retryable
+    alt DENY, stale, untrusted, or not retryable
         PDP-->>API: DENY
         API-->>M: 403/404/409; no state change
     else PERMIT
@@ -287,17 +287,17 @@ sequenceDiagram
         API-->>M: 202 accepted for processing, not completed
         DB->>Q: Outbox relay publishes jobId/replayId
         Q->>W: Message delivered, possibly duplicated
-        W->>DB: Claim + verify workload, job, requester and TTL
+        W->>DB: Claim + verify workload, job, requester, and TTL
         W->>PDP: Business authorization at execution
         W->>DB: Guarded side effect + outcome/audit
     end
 ```
 
-**`202 Accepted` chỉ nói lệnh replay đã được ghi bền vững**; không được dùng để nói worker đã chạy thành công. Worker có thể từ chối do quyền vừa thu hồi, dependency tiếp tục lỗi hoặc job đã hết hạn.
+**`202 Accepted` only says the replay command was durably persisted**; it must never be reported as the worker having succeeded. The worker may still reject due to newly revoked permissions, continued dependency failures, or job expiration.
 
-## 13. TypeScript: định nghĩa dữ kiện có thẩm quyền
+## 13. TypeScript: defining authoritative facts
 
-Đoạn code tiếp theo là **pseudocode TypeScript** phục vụ học tập. Không có broker, DB, HTTP framework hay JWT verifier cụ thể; các helper phải được hiện thực và kiểm chứng riêng. **TypeScript interface không biến JSON của client thành nguồn tin cậy.**
+The code below is **TypeScript pseudocode** for study. No concrete broker, DB, HTTP framework, or JWT verifier is included; helpers must be implemented and verified separately. **TypeScript interfaces do not turn client JSON into trusted sources.**
 
 ```ts
 type Effect = "PERMIT" | "DENY";
@@ -306,9 +306,9 @@ type DlqAction =
   | "dlq:payload:read"
   | "dlq:replay"
   | "dlq:delete";
-// Các action queue-level (dlq:queue:list, dlq:purge,
-// dlq:config:update) dùng PDP/approval schema RIÊNG, không
-// được suy từ DlqAction đang áp cho một message cụ thể.
+// Queue-level actions (dlq:queue:list, dlq:purge,
+// dlq:config:update) use SEPARATE PDP/approval schemas, never
+// inferred from DlqAction scoped to an individual message.
 type QueueName = "reports-export-dlq";
 
 type Actor = {
@@ -335,9 +335,9 @@ type Tenant = {
   status: "active" | "suspended";
 };
 type QueueRecord = {
-  id: string; // Server-defined ID; queue URL/name do client không quyết.
+  id: string; // Server-defined ID; client does not pick queue URL/name.
   name: QueueName;
-  tenantId: string; // Nếu physical queue shared, đây là logical scope.
+  tenantId: string; // If physical queue is shared, this is logical scope.
   status: "active" | "disabled";
 };
 type DeadMessage = {
@@ -355,13 +355,13 @@ type DeadMessage = {
   redriveCount: number;
   version: number;
   legalHold: boolean;
-  // True chỉ sau khi server kiểm trusted envelope/job provenance.
+  // True only after server checks trusted envelope/job provenance.
   provenanceVerified: boolean;
 };
 type OriginalJob = {
   id: string;
   tenantId: string;
-  requesterId: string; // Từ trusted job record, không từ payload.
+  requesterId: string; // From trusted job record, not from payload.
   resourceType: "report";
   resourceId: string;
   action: "report:export";
@@ -407,8 +407,8 @@ type RequestContext = {
   tenantId: string;
   messageId: string;
   queueId: string;
-  action: DlqAction; // Server route mapping, không nhận body.action.
-  nowMs: number;     // Trusted server/DB clock, thống nhất đơn vị ms.
+  action: DlqAction; // Server route mapping, never reads body.action.
+  nowMs: number;     // Trusted server/DB clock, consistent ms units.
 };
 type DlqFacts = {
   actor: Actor | null;
@@ -456,21 +456,21 @@ function recentVerifiedMfa(
 }
 ```
 
-### 13.1. Nguồn dữ liệu tương ứng
+### 13.1. Corresponding data sources
 
-| Fact | Nguồn tin cậy | Lưu ý |
+| Fact | Trusted source | Note |
 | --- | --- | --- |
-| `actor, session` | IdP/session verifier | Không nhận `operatorId`/MFA từ body |
-| `membership.permissions` | IAM/PIP bind actor + tenant | Không dựa vào role string từ client |
-| `queue, message` | Queue catalog + DLQ ledger/broker adapter | Broker metadata phải đối chiếu với tenant/queue |
-| `approval` | Workflow/PAP, có status/TTL/ticket | Không nhận `approved=true` client khai |
-| `originalJob` | Job DB/outbox có thẩm quyền | Job ID không phải capability; job chưa đủ làm quyền |
-| `requester, requesterMembership, report` | Identity/membership/resource DB hiện hành | Không dựa vào snapshot user roles trong payload cũ |
-| `context.action/nowMs` | Handler và clock server | Không lấy `action` hoặc `createdAt` từ payload |
+| `actor, session` | IdP/session verifier | Never take `operatorId`/MFA from body |
+| `membership.permissions` | IAM/PIP bound to actor + tenant | Never rely on client role strings |
+| `queue, message` | Queue catalog + DLQ ledger/broker adapter | Broker metadata must match tenant/queue |
+| `approval` | Workflow/PAP with status/TTL/ticket | Never accept client-declared `approved=true` |
+| `originalJob` | Authoritative job DB/outbox | Job ID is not a capability; job alone is insufficient |
+| `requester, requesterMembership, report` | Current identity/membership/resource DBs | Never rely on user role snapshots in old payloads |
+| `context.action/nowMs` | Server handler and clock | Never take `action` or `createdAt` from payload |
 
-Nếu DLQ chứa dữ liệu lịch sử không còn job record, không được tự suy `requesterId` đáng tin từ raw JSON rồi replay. Hãy **quarantine/điều tra** hoặc đi qua workflow reprocessing khác có nguồn quyền được xác minh.
+If a DLQ holds historical data with no remaining job record, never infer a trusted `requesterId` from raw JSON and replay. **Quarantine/investigate** or route through a separate reprocessing workflow with verified authority sources.
 
-## 14. PDP: kiểm tra phần chung trước mọi hành động DLQ
+## 14. PDP: common checks before every DLQ action
 
 ```ts
 function authorizeDlqAction(f: DlqFacts): Decision {
@@ -526,12 +526,12 @@ function authorizeDlqAction(f: DlqFacts): Decision {
     return decide("DENY", "QUEUE_OR_MESSAGE_NOT_IN_SCOPE");
   }
 
-  // Metadata không tự cho phép xem payload hoặc phát lại message.
+  // Metadata does not allow viewing payloads or replaying messages.
   if (c.action === "dlq:metadata:read") {
     return decide("PERMIT", "METADATA_PROJECTION_ONLY");
   }
 
-  // Các thao tác nhạy cảm cần approval gắn đúng actor/tenant/message/action.
+  // Sensitive operations require approval bound to actor/tenant/message/action.
   if (!ap || ap.status !== "approved" ||
       ap.ticketStatus !== "open" ||
       ap.operatorId !== actor.id ||
@@ -552,8 +552,8 @@ function authorizeDlqAction(f: DlqFacts): Decision {
   }
 
   if (c.action === "dlq:payload:read") {
-    // Chỉ metadata nâng cao và field projection đã redacted.
-    // restricted payload cần policy/permission đặc biệt khác.
+    // Only elevated metadata and redacted field projections.
+    // Restricted payloads require a different specialized policy/permission.
     if (msg.classification !== "internal") {
       return decide("DENY", "RESTRICTED_PAYLOAD");
     }
@@ -567,7 +567,7 @@ function authorizeDlqAction(f: DlqFacts): Decision {
     return decide("PERMIT", "MAY_DELETE_MESSAGE");
   }
 
-  // Đến đây action còn lại là dlq:replay.
+  // Remaining action here is dlq:replay.
   if (msg.status !== "dead" ||
       msg.failureCategory !== "DEPENDENCY_TIMEOUT" ||
       msg.legalHold ||
@@ -604,49 +604,49 @@ function authorizeDlqAction(f: DlqFacts): Decision {
 }
 ```
 
-### 14.1. Giải thích logic PDP
+### 14.1. Explaining the PDP logic
 
-Thứ tự có ý nghĩa:
+Order matters:
 
-1. **Caller và action hợp lệ**: session Mai còn active, action do server chọn.
-2. **Tenant/queue/message đúng**: Mai có permission cho North; M17 thuộc queue được phép; provenance đã được kiểm.
-3. **Metadata vs thao tác nhạy cảm**: chỉ metadata read không yêu cầu JIT; payload/replay/delete phải có approval và MFA đúng message/action.
-4. **Payload read**: giới hạn `internal`, chỉ cấp projection **đã làm sạch**, không tự cho xem raw bytes.
-5. **Delete**: không được xóa message legal hold hoặc trạng thái đang replay.
-6. **Replay**: chỉ cho message lỗi dependency có thể retry, dưới redrive ceiling, job chưa cancel/complete/expire, requester còn đủ quyền export đúng report.
+1. **Valid caller and action**: Mai's session is active; server selects the action.
+2. **Matching tenant/queue/message**: Mai has permission for North; M17 belongs to an allowed queue; provenance verified.
+3. **Metadata vs sensitive operations**: only metadata reads skip JIT; payload/replay/delete require approval and MFA bound to exact message/action.
+4. **Payload read**: limited to `internal`, granting only a **sanitized projection**, never raw bytes.
+5. **Delete**: forbids deleting messages under legal hold or currently replaying.
+6. **Replay**: permits only retriable dependency failures below the redrive ceiling, with uncancelled/uncompleted/unexpired jobs and active requester export permissions on that report.
 
-**Đây là một policy cụ thể**, không phải mọi sản phẩm đều phải cấm replay với `INVALID_SCHEMA`; nếu muốn replay sau khi migrate schema, cần **workflow repair mới** với transform được duyệt, version, tests và quyền tác vụ mới. Không được ép `failureCategory="DEPENDENCY_TIMEOUT"` bằng client body để qua policy.
+**This is one concrete policy**; not every product must ban replaying `INVALID_SCHEMA`. If replaying after a schema migration is desired, build a **new repair workflow** with reviewed transforms, versioning, tests, and task permissions. Never let clients force `failureCategory="DEPENDENCY_TIMEOUT"` in the body to slip past policy.
 
-**Lỗ hổng tinh vi:** Quyết định này cho phép **tạo replay intent**, không bảo đảm worker được phép xuất R17 khi thực sự chạy. Quyền Lan, trạng thái R17, TTL job và policy có thể đổi trong khoảng chờ queue. Worker phải kiểm lại hoặc sử dụng một authority đã được thiết kế tương đương.
+**Subtle gap:** This decision allows **creating a replay intent**, not guaranteeing the worker may export R17 when it runs. Lan's rights, R17's state, job TTL, and policies can change while queued. Workers must re-verify or rely on an equivalently designed authority.
 
-### 14.2. Điều kiện cần mở rộng cho production
+### 14.2. Conditions to expand for production
 
-Code không kiểm hết mọi ràng buộc thực tế: operator account risk/device, SoD của người phê duyệt, classification của raw payload, permission `report:export` tách role, policy version thay đổi, source/event signature, tenant migration, data residency, quota, pháp lý và service-level authorization. Nếu nghiệp vụ có các điều kiện đó, phải **nạp facts + kiểm tra + test**; không xem các trường bị bỏ qua là mặc định allow.
+The code does not check every real-world constraint: operator account risk/device posture, approver SoD, raw payload classification, separating `report:export` from roles, policy version shifts, event/source signatures, tenant migrations, data residency, quotas, legal holds, and service-level authorization. Whenever your domain enforces such conditions, **load facts + check + test**—never treat omitted fields as default allow.
 
-## 15. API contracts: tách đọc, replay, delete và purge
+## 15. API contracts: separating read, replay, delete, and purge
 
-Một API quản lý DLQ có thể dùng:
+A DLQ management API might expose:
 
-| Endpoint minh họa | Method | Action ở handler | Ý nghĩa |
+| Illustrative endpoint | Method | Handler action | Meaning |
 | --- | --- | --- | --- |
-| `/tenants/{t}/dlqs/{q}/messages` | GET | `dlq:queue:list` | Danh sách metadata đã lọc |
-| `/tenants/{t}/dlqs/{q}/messages/{id}` | GET | `dlq:metadata:read` | Metadata của một message |
-| `.../messages/{id}/payload-preview` | GET | `dlq:payload:read` | Projection đã redacted |
-| `.../messages/{id}/replays` | POST | `dlq:replay` | Tạo replay intent với JIT |
-| `.../messages/{id}` | DELETE | `dlq:delete` | Xóa một message có kiểm soát |
-| `/tenants/{t}/dlqs/{q}/purge-requests` | POST | `dlq:purge` | Workflow queue/batch đặc biệt |
-| `/tenants/{t}/dlqs/{q}/config` | PATCH | `dlq:config:update` | Quyền quản lý broker khác DLQ read |
+| `/tenants/{t}/dlqs/{q}/messages` | GET | `dlq:queue:list` | Filtered metadata list |
+| `/tenants/{t}/dlqs/{q}/messages/{id}` | GET | `dlq:metadata:read` | Metadata for one message |
+| `.../messages/{id}/payload-preview` | GET | `dlq:payload:read` | Redacted projection |
+| `.../messages/{id}/replays` | POST | `dlq:replay` | Create replay intent with JIT |
+| `.../messages/{id}` | DELETE | `dlq:delete` | Controlled single-message deletion |
+| `/tenants/{t}/dlqs/{q}/purge-requests` | POST | `dlq:purge` | Special queue/batch workflow |
+| `/tenants/{t}/dlqs/{q}/config` | PATCH | `dlq:config:update` | Broker admin permission distinct from DLQ read |
 
-**Không dùng một generic endpoint** `POST /dlq/action` với `{"functionName":"purgeAll"}` và dispatch theo chuỗi client tự khai. Route–action mapping rõ ràng giảm nguy cơ **Broken Function Level Authorization (BFLA)**.
+**Never use a generic endpoint** `POST /dlq/action` with `{"functionName":"purgeAll"}` dispatching on client-supplied strings. Explicit route–action mappings reduce **Broken Function Level Authorization (BFLA)**.
 
-Với **list**, phải áp tenant/queue filter trong truy vấn **trước** khi phân trang và tính count; không list cả DLQ rồi lọc rows trong frontend. Với **payload-preview**, cần projection/field policy server-side; không trả raw payload khi client gửi `?includeAll=true`. Với **purge**, không tái sử dụng PDP cho một message để cấp quyền toàn queue.
+For **list**, apply tenant/queue filters in the query **before** pagination and counting; never list the entire DLQ and filter rows in the frontend. For **payload-preview**, apply server-side projections/field policies; never return raw payloads when a client passes `?includeAll=true`. For **purge**, never reuse a single-message PDP to authorize wiping a whole queue.
 
-## 16. PEP đọc metadata và payload-preview
+## 16. PEP for reading metadata and payload previews
 
-Trong ví dụ, client gọi API qua một **DLQ management service**; operator **không được nhận trực tiếp** credential có quyền `ReceiveMessage/DeleteMessage` trên broker để tự xem/xóa tùy ý.
+In the example, clients go through a **DLQ management service**; operators **never receive direct broker credentials** with `ReceiveMessage/DeleteMessage` to inspect or delete arbitrarily.
 
 ```ts
-// PSEUDOCODE: HTTP/session, PIP và DB functions là abstractions.
+// PSEUDOCODE: HTTP/session, PIP, and DB functions are abstractions.
 async function getDlqMessageMetadataHandler(request) {
   const operatorSession = await requireVerifiedOperatorSession(request);
   if (!operatorSession) return http(401);
@@ -668,15 +668,15 @@ async function getDlqMessageMetadataHandler(request) {
   } catch {
     return http(503);
   }
-  // Lookup phải scope theo tenant + queue + message; không leak
-  // tồn tại của M77 trong tenant South nếu actor chỉ thuộc North.
+  // Lookup must scope by tenant + queue + message; never leak
+  // existence of M77 in tenant South if actor belongs only to North.
   if (!facts.message) return http(404);
 
   let decision: Decision;
   try {
     decision = authorizeDlqAction(facts);
   } catch {
-    return http(503); // PDP exception: không được đọc message.
+    return http(503); // PDP exception: must not read message.
   }
   auditDlqDecisionSafely({
     actorId: operatorSession.subjectId,
@@ -684,8 +684,8 @@ async function getDlqMessageMetadataHandler(request) {
   });
   if (decision.effect !== "PERMIT") return http(403);
 
-  // Helper phải kiểm lại tenant/message scope và field projection.
-  // Không return raw broker message, raw stacktrace hoặc payload.
+  // Helper must re-verify tenant/message scope and field projection.
+  // Never return raw broker messages, raw stacktraces, or payloads.
   try {
     const safeMetadata = await readAuthorizedDlqMetadata({
       tenantId, queueId, messageId,
@@ -703,9 +703,9 @@ async function getDlqMessageMetadataHandler(request) {
 }
 ```
 
-**Điểm cần kiểm:** Hàm `loadTrustedDlqFacts` không phải API mà client có thể truyền `actorId=admin`. Nó lấy actor từ session đã xác minh; queue/message phải được tìm theo tenant/queue ID đã đối chiếu với PIP. `messageId` không phải capability.
+**Points to verify:** `loadTrustedDlqFacts` is not an API where clients can pass `actorId=admin`. It takes the actor from the verified session; queue/message must be looked up under tenant/queue IDs verified with the PIP. `messageId` is not a capability.
 
-### Payload preview là endpoint khác
+### Payload preview is a separate endpoint
 
 ```ts
 async function previewDlqPayloadHandler(request) {
@@ -739,8 +739,8 @@ async function previewDlqPayloadHandler(request) {
   if (decision.effect !== "PERMIT") return http(403);
 
   try {
-    // Đọc từ trusted encrypted store sau JIT, hạn chế payload bytes.
-    // Redaction phải áp bằng server policy trước serialize/log/export.
+    // Read from trusted encrypted store post-JIT, bounding payload bytes.
+    // Redaction must run per server policy before serialize/log/export.
     const preview = await readAuthorizedSanitizedDlqPreview({
       actorId: operatorSession.subjectId,
       tenantId, queueId, messageId,
@@ -764,13 +764,13 @@ async function previewDlqPayloadHandler(request) {
 }
 ```
 
-PDP call của payload-preview có **boundary fail-closed** (exception → không trả dữ liệu), tương tự metadata handler. Mã PEP trên là pseudocode tập trung vào luồng; hệ thống cần middleware lỗi tập trung để không lộ exception/payload. Audit sensitive read cũng có thể là **điều kiện bắt buộc trước khi cấp kết quả** theo chính sách bảo mật dữ liệu; không được gọi `audit...Safely` rồi mặc định audit luôn bền vững nếu hạ tầng audit thất bại.
+The payload-preview PDP call has a **fail-closed boundary** (exceptions → return no data), just like the metadata handler. The PEP code above is pseudocode focusing on flow; systems need centralized error middleware so exceptions/payloads do not leak. Auditing sensitive reads may also be a **mandatory precondition before releasing results** under data-security policy; never call `audit...Safely` and assume auditing always succeeds if audit infrastructure fails.
 
-**Không đưa approval token hay raw message vào URL** vì URL/query thường xuất hiện trong log. Ví dụ dùng `approvalId` như selector; một triển khai an toàn thường gửi selector qua kênh authenticated, bảo đảm audit/log minimization và để server **tra record** chứ không coi ID là secret cấp quyền.
+**Never place approval tokens or raw messages in URLs** because URLs/query strings often end up in logs. This example uses `approvalId` as a selector; a secure implementation passes selectors over authenticated channels, enforces audit/log minimization, and has the server **look up the record** rather than treating an ID as a permission-granting secret.
 
-## 17. PEP replay: chấp nhận lệnh không đồng nghĩa tác vụ đã chạy
+## 17. Replay PEP: accepting a command does not mean the task ran
 
-Một endpoint cho replay:
+An endpoint for replay:
 
 ```http
 POST /tenants/North/dlqs/reports-export-dlq/messages/M17/replays
@@ -781,10 +781,10 @@ Idempotency-Key: rep-M17-001
 {"approvalId":"ap-17","reasonCode":"DEPENDENCY_RECOVERED"}
 ```
 
-**Body strict**: chỉ những trường thực sự cần thiết mới được chấp nhận. Không nhận `actorId`, `tenantId`, `newOwnerId`, `jobId`, `action`, `workerPermissions`, `destinationQueue`, `payload` hoặc `force=true` để client tự biến việc replay thành thao tác đặc quyền.
+**Strict body:** accept only truly required fields. Reject `actorId`, `tenantId`, `newOwnerId`, `jobId`, `action`, `workerPermissions`, `destinationQueue`, `payload`, or `force=true` so clients cannot turn replays into privileged operations.
 
 ```ts
-// PSEUDOCODE: các helpers cần transaction, CAS và Idempotency DB.
+// PSEUDOCODE: helpers require transactions, CAS, and an Idempotency DB.
 async function replayDlqMessageHandler(request) {
   const operatorSession = await requireVerifiedOperatorSession(request);
   if (!operatorSession) return http(401);
@@ -836,11 +836,11 @@ async function replayDlqMessageHandler(request) {
       action, reasonCode: body.value.reasonCode,
       idempotencyKey: idem.value,
       policyVersion: decision.policyVersion,
-      // Helper recheck role/approval/source job/tenant/report/time
-      // khi commit, CAS message dead -> replay_pending và
-      // redriveCount++, lưu intent + audit + outbox cùng transaction.
+      // Helper rechecks role/approval/source job/tenant/report/time
+      // at commit, CAS message dead -> replay_pending and
+      // redriveCount++, saving intent + audit + outbox in one transaction.
     });
-    // 202 chỉ sau transaction commit; worker còn có thể DENY.
+    // 202 only after transaction commit; worker may still DENY.
     return http(202, {
       replayId: replayIntent.id,
       status: "ACCEPTED_FOR_PROCESSING",
@@ -849,25 +849,25 @@ async function replayDlqMessageHandler(request) {
     auditDlqReplayFailureSafely({
       actorId: operatorSession.subjectId, messageId, error,
     });
-    return safeDlqReplayError(error); // 403/409/503 tùy tình huống.
+    return safeDlqReplayError(error); // 403/409/503 depending on cause.
   }
 }
 ```
 
-### Các bất biến của transaction
+### Transaction invariants
 
-- **Message ở trạng thái `dead` và đúng version**; hai operator cùng bấm replay không tạo hai intent độc lập cho một attempt.
-- **Approval còn active và đúng scope** tại commit; actor/role/tenant/owner/job chưa đổi vượt policy.
-- **Idempotency key** bind với actor, tenant, queue, message, action và fingerprint body. Cùng key + cùng request có thể trả kết quả đã ghi, cùng key + body khác phải từ chối conflict.
-- **Không gửi trực tiếp broker trước commit**. Ghi replay intent, audit và outbox trong cùng transaction để tránh trạng thái “queue đã phát nhưng DB rollback”.
-- **Broker redrive có thể phát lặp** sau retry/crash. Consumer phải có idempotency/dedupe và business transaction guard, không giả định exactly-once.
-- **Không tăng TTL của original job** và không reset `redriveCount` về 0 sau mỗi lần thất bại.
+- **Message is in `dead` state with matching version**; two operators clicking replay simultaneously cannot create two independent intents for one attempt.
+- **Approval remains active and properly scoped** at commit; actor/role/tenant/owner/job have not changed outside policy.
+- **Idempotency key** binds actor, tenant, queue, message, action, and body fingerprint. Same key + same request returns the recorded result; same key + different body rejects with conflict.
+- **Never publish directly to broker before commit.** Write replay intent, audit, and outbox in the same transaction to avoid “queue emitted while DB rolled back.”
+- **Broker redrive may deliver duplicates** after retries/crashes. Consumers need idempotency/dedup and business transaction guards rather than assuming exactly-once.
+- **Never extend the original job's TTL** or reset `redriveCount` to 0 after each failure.
 
-Một helper tên `Transactionally` **không bảo đảm mọi nguồn quyền từ IAM/IdP là atomic với database**. Cần giao thức revoke/epoch, snapshot version hoặc revalidation phù hợp điểm commit và mức nhạy cảm nghiệp vụ.
+A helper named `Transactionally` **does not make external IAM/IdP authority sources atomic with the database**. Use revocation/epoch protocols, snapshot versions, or revalidation suited to commit boundaries and business sensitivity.
 
-## 18. Outbox relay, queue message và worker authorization
+## 18. Outbox relay, queue messages, and worker authorization
 
-Message đẩy từ outbox sang queue nên tối giản:
+Messages pushed from the outbox to the queue should be minimal:
 
 ```json
 {
@@ -876,10 +876,10 @@ Message đẩy từ outbox sang queue nên tối giản:
 }
 ```
 
-**Không** đưa raw payload bị lỗi, token cũ, role tự khai, `isAdmin=true` hoặc `tenantId` do client chọn vào message để worker tự quyết định quyền. `replayId` chỉ dùng để tải record tin cậy, không phải capability.
+**Never** place raw failed payloads, old tokens, self-declared roles, `isAdmin=true`, or client-selected `tenantId` in messages for workers to trust. `replayId` is only for fetching a trusted record, not a capability.
 
 ```ts
-// PSEUDOCODE: queue handler có trusted workload authentication.
+// PSEUDOCODE: queue handler with trusted workload authentication.
 async function handleReplayMessage(delivery) {
   const workload = await verifyConsumerWorkloadIdentity(delivery);
   if (!workload ||
@@ -892,7 +892,7 @@ async function handleReplayMessage(delivery) {
   let claim;
   try {
     // Claim CAS/lease/fencing; verifies replay intent and originating
-    // job tenant/action/resource, operator approval state if required.
+    // job tenant/action/resource, plus operator approval state if required.
     claim = await claimAndLoadAuthorizedReplay({
       replayId: input.value.replayId,
       verifiedWorkloadId: workload.id,
@@ -909,7 +909,7 @@ async function handleReplayMessage(delivery) {
   }
 
   try {
-    // Dùng job/tenant/report từ trusted DB, không từ queue body.
+    // Use job/tenant/report from trusted DB, not from queue body.
     const permission = await reauthorizeOriginalReportExport({
       requesterId: claim.job.requesterId,
       tenantId: claim.job.tenantId,
@@ -920,15 +920,15 @@ async function handleReplayMessage(delivery) {
       policyVersion: claim.replay.policyVersion,
       nowMs: trustedServerNowMs(),
       // Recheck requester/account/role/owner/ACL, job TTL/cancel,
-      // field and destination policy, approval and grant if needed.
+      // field and destination policy, and approval/grant if needed.
     });
     if (permission.effect !== "PERMIT") {
       await markReplayDeniedWithAudit(claim, permission.reason);
       return ackRejectedReplaySafely(delivery);
     }
 
-    // Tạo artifact bằng idempotency/fencing. Trước khi publish,
-    // recheck quyền nếu policy yêu cầu không xuất sau revoke.
+    // Generate artifact using idempotency/fencing. Before publishing,
+    // recheck rights if policy forbids releasing after revocation.
     await exportReportWithFencingAndAuthorizationGuard({
       job: claim.job,
       replay: claim.replay,
@@ -944,28 +944,28 @@ async function handleReplayMessage(delivery) {
 }
 ```
 
-**Workload identity là điều kiện cần, không đủ.** Worker có permission `report-export-worker:execute` chỉ được chạy các job có nguồn gốc/tenant/action phù hợp và authorization còn hiệu lực. Với một job đã được phê duyệt từ trước theo **long-lived delegated authority** hợp lệ, chính sách có thể đánh giá grant riêng thay vì yêu cầu session web gốc còn mở; điều quan trọng là **không bịa quyền mới bằng service account** và tôn trọng TTL/revoke của authority thực tế.
+**Workload identity is necessary, not sufficient.** A worker holding `report-export-worker:execute` may run only jobs with matching origin/tenant/action and active authorization. For jobs pre-approved under valid **long-lived delegated authority**, policy may evaluate that dedicated grant instead of requiring an open web session; the key is **never fabricating new permissions with service accounts** and honoring the real authority's TTL/revocation.
 
-### Delivery sau broker redrive và chuyện xóa source
+### Delivery after broker redrive and deleting sources
 
-Broker có thể chuyển một message khỏi DLQ sang main queue, hoặc ứng dụng tạo một message mới rồi xóa message cũ. **Không có transaction ACID chung tự nhiên giữa DB và đa số broker**. Nếu relay publish thành công rồi crash trước khi cập nhật checkpoint/ACK, message có thể được phát lại. Thiết kế cần:
+Brokers may move a message from a DLQ back to the main queue, or applications may emit a new message and delete the old one. **There is no native shared ACID transaction across DBs and most brokers.** If a relay publishes and crashes before updating checkpoints/ACKs, messages can redeliver. Design:
 
-- **Durable replay intent + outbox**, trạng thái/attempt/version rõ.
-- **Idempotency key** hoặc semantic dedupe theo job/action/resource/replay intent, bảo vệ side effects.
-- **Lease/fencing token** nếu nhiều worker cạnh tranh, không để worker cũ ghi sau khi lease hết hạn.
-- **ACK/xóa source** chỉ theo contract broker sau khi đảm bảo bước phù hợp đã bền vững; nếu ACK mất thì duplicate phải an toàn.
-- **Reconciliation** giữa DLQ ledger, outbox, broker và artifact/DB outcome để phát hiện `replay_pending` treo, gửi lặp hoặc mất thông báo.
+- **Durable replay intent + outbox** with explicit state/attempt/version.
+- **Idempotency keys** or semantic dedup on job/action/resource/replay intent to protect side effects.
+- **Leases/fencing tokens** when workers compete, preventing stale workers from writing after lease expiration.
+- **ACK/source deletion** only per broker contract once the appropriate step is durable; if an ACK is lost, duplicates must remain safe.
+- **Reconciliation** across DLQ ledger, outbox, broker, and artifact/DB outcomes to detect stuck `replay_pending`, duplicate sends, or dropped notifications.
 
-Không thể kết luận “exactly once execution” chỉ vì queue có tùy chọn dedupe hoặc messageId duy nhất; **business effect** còn phụ thuộc DB/transaction và external side effects như gửi email hoặc thanh toán.
+Never claim “exactly once execution” merely because a queue offers a dedup option or unique messageId; **business effects** also depend on DB transactions and external side effects such as emails or payments.
 
-## 19. Xóa một message, quarantine và purge toàn DLQ
+## 19. Deleting a message, quarantining, and purging an entire DLQ
 
-### Delete một message là thao tác có tác động
+### Deleting one message is an impactful operation
 
-Xóa M17 có thể làm mất cơ hội replay, thay đổi bằng chứng sự cố và gây khó khăn trong đối soát. Nó phải là action `dlq:delete` riêng, có lý do, approval, retention/legal hold check và log kết quả.
+Deleting M17 can destroy replay opportunities, alter incident evidence, and hinder reconciliation. It must be a separate `dlq:delete` action with a reason, approval, retention/legal-hold checks, and outcome logging.
 
 ```ts
-// PSEUDOCODE: PEP độc lập với quyền read/replay.
+// PSEUDOCODE: PEP independent of read/replay permissions.
 async function deleteDeadLetterHandler(request) {
   const operatorSession = await requireVerifiedOperatorSession(request);
   if (!operatorSession) return http(401);
@@ -1007,10 +1007,10 @@ async function deleteDeadLetterHandler(request) {
       reasonCode: body.value.reasonCode,
       // Transaction: CAS state, legal hold/retention check,
       // tombstone + audit/outbox; physical broker deletion
-      // qua adapter được kiểm soát với reconciliation.
+      // via controlled adapter with reconciliation.
     });
-    // Nếu broker deletion diễn ra bất đồng bộ, đừng trả 204
-    // như thể physical message chắc chắn đã bị xóa.
+    // If broker deletion runs asynchronously, do not return 204
+    // as though the physical message were guaranteed gone.
     return http(202, {
       deletionId: deletion.id,
       status: "ACCEPTED_FOR_PROCESSING",
@@ -1021,52 +1021,52 @@ async function deleteDeadLetterHandler(request) {
 }
 ```
 
-**Quarantine khác delete.** Quarantine thường giữ message để điều tra, cấm replay tự động và giới hạn ai đọc nội dung. Delete/purge có thể phải giữ **tombstone và audit** dù payload đã được xóa theo retention/erasure policy. Không dùng `delete` để né incident investigation hoặc legal hold.
+**Quarantine differs from delete.** Quarantine typically holds messages for investigation, blocks automatic replays, and restricts who reads contents. Delete/purge may still have to keep **tombstones and audits** even after payloads are erased under retention/erasure policies. Never use `delete` to evade incident investigations or legal holds.
 
-Trong ví dụ, `202 Accepted` xác nhận yêu cầu xóa đã được ghi bền vững vào workflow có audit/outbox, **chưa chứng minh broker đã xóa vật lý**. Chỉ trả `204 No Content` nếu hệ thống đã xác minh việc xóa hoàn tất theo hợp đồng, tránh báo thành công giả khi relay/broker còn đang xử lý.
+In the example, `202 Accepted` confirms the deletion request was durably recorded in an audited/outbox workflow—**it does not prove the broker physically deleted it yet**. Return `204 No Content` only once deletion completion is confirmed per contract, avoiding false success while relays/brokers are still executing.
 
-### Purge không được dựa vào quyền delete một message
+### Purge must never rely on single-message delete permission
 
-Purge là **chức năng riêng** với phạm vi toàn queue/lô. Một workflow an toàn có thể gồm:
+Purge is a **separate function** scoped to an entire queue/batch. A safe workflow may include:
 
-1. Operator tạo `purge request` cho **logical tenant+queue**, reason/ticket và **dry-run count**; không nhận wildcard tenant.
-2. Server tạo **manifest những message IDs/version** trong scope tại một snapshot, hash/sign manifest và tính tác động. Chặn nếu có legal hold, incident/quarantine đang điều tra hoặc dữ liệu ngoài tenant.
-3. Hai người được phép và **khác người yêu cầu** phê duyệt theo SoD/two-person rule; approval có TTL ngắn, giới hạn số message/bytes.
-4. Execution worker xác minh approvals còn active, manifest chưa bị thay, tenant/queue/status/version còn đúng, áp dry-run/threshold và kiểm từng message.
-5. Xóa theo lô có checkpoint/retry, audit từng deletion hoặc một record truy nguyên từng message cùng batch ID; phát alert nếu sai lệch.
-6. Reconcile broker và ledger sau thao tác, tránh báo `purge completed` nếu mới xóa một phần.
+1. Operator creates a `purge request` for a **logical tenant+queue**, with reason/ticket and **dry-run count**; never accept wildcard tenants.
+2. Server generates a **manifest of message IDs/versions** in scope at a snapshot, hashes/signs the manifest, and calculates impact. Block if any legal holds, active quarantined incidents, or out-of-tenant data are present.
+3. Two authorized individuals **distinct from the requester** approve under SoD/two-person rules; approvals carry short TTLs and message/byte caps.
+4. Execution worker verifies approvals are still active, manifest is untampered, tenant/queue/status/version still match, applies dry-run/thresholds, and checks each message.
+5. Batch deletion with checkpoints/retries, auditing each deletion or an individually traceable batch record; alert on discrepancies.
+6. Reconcile broker and ledger afterward; never report `purge completed` on partial deletions.
 
-Nếu **physical DLQ dùng chung nhiều tenant**, thao tác broker `PurgeQueue` xóa **mọi message** có thể phá tenant isolation. **Không dùng raw broker purge** cho yêu cầu chỉ xóa North: cần adapter xóa các message cụ thể có scope hoặc thiết kế queue tách tenant đủ mạnh. Một role có quyền broker purge không được tự trở thành API permission `dlq:purge`.
+If a **physical DLQ is shared across tenants**, broker `PurgeQueue` wipes **every message** and breaks tenant isolation. **Never use raw broker purge** for a North-only request: use a scoped adapter deleting exact messages or strong per-tenant queue isolation. A role holding broker purge permissions must never automatically become API permission `dlq:purge`.
 
-## 20. Broker IAM và application authorization là hai lớp khác nhau
+## 20. Broker IAM and application authorization are two separate layers
 
-| Thành phần | Quyền broker nên có | Quyền nghiệp vụ nên có |
+| Component | Broker permissions it should have | Business permissions it should have |
 | --- | --- | --- |
-| Main worker | Consume/ACK queue nhiệm vụ được giao, dead-letter theo policy | Chỉ thực hiện job/action được phép, đúng tenant/resource |
-| DLQ ingestion/relay | Ghi/đọc/ACK DLQ cụ thể theo service identity | Không đọc raw payload ra API người dùng |
-| Management API | Có thể **không cần** broker direct access nếu dùng ledger/proxy | PEP cho metadata/payload/replay/delete đúng operator |
-| Replay relay | Publish vào destination queue được allowlist | Chỉ dựa vào **durable replay intent** đã authorize |
-| Security/ops admin | Change config theo least privilege nếu có | JIT approval, không tự kế thừa read payload/xóa mọi tenant |
-| Human investigator | Tốt nhất **không có broker credential thô** | Chỉ truy cập qua management API có field/tenant controls |
+| Main worker | Consume/ACK assigned queue, dead-letter per policy | Execute only permitted jobs/actions for right tenant/resource |
+| DLQ ingestion/relay | Write/read/ACK specific DLQ under service identity | Never expose raw payloads to user APIs |
+| Management API | Potentially **zero** direct broker access if using ledger/proxy | PEP for metadata/payload/replay/delete per operator |
+| Replay relay | Publish to allowlisted destination queues | Driven solely by **durable authorized replay intents** |
+| Security/ops admin | Least-privilege config changes if needed | JIT approvals; never inherit payload reads or cross-tenant deletes |
+| Human investigator | Ideally **zero raw broker credentials** | Access solely via management API with field/tenant controls |
 
-**Đừng cấp quyền `Consume + Delete + Purge + Configure` cho toàn đội vận hành** chỉ để xem lý do retry thất bại. Một số broker có API `Receive` mang tính tạm khóa/di chuyển message (visibility timeout); “xem” qua receive trực tiếp có thể gây side effect. Nên dùng ledger/preview adapter chỉ đọc hoặc công cụ broker được kiểm soát, không gọi mọi broker receive là read-only.
+**Never grant `Consume + Delete + Purge + Configure` to the entire ops team** just to see why retries failed. In some brokers, `Receive` APIs lock or move messages (visibility timeout); “viewing” via direct receive causes side effects. Use read-only ledgers/preview adapters or controlled broker tools rather than treating every broker receive as read-only.
 
-### Cross-service và confused deputy
+### Cross-service and confused deputy
 
-Nếu Management API có broker credential mạnh, kẻ tấn công có thể lợi dụng nó như **confused deputy**:
+If the Management API holds powerful broker credentials, attackers can abuse it as a **confused deputy**:
 
 ```text
-Mai chỉ có metadata:read North
-  -> gọi POST /dlq/replay với M77@South
-  -> backend dùng broker admin credential để redrive M77
-  -> export South chạy trái quyền
+Mai only has metadata:read in North
+  -> calls POST /dlq/replay on M77@South
+  -> backend uses broker admin credential to redrive M77
+  -> South export executes without authorization
 ```
 
-PEP phải kiểm **Mai, action, North/South, M77, job và resource**, broker adapter chỉ nhận lệnh đã authorize. **mTLS/workload identity** giữa API và broker chứng minh thành phần kỹ thuật, không chứng minh Mai được replay message South.
+The PEP must check **Mai, action, North/South, M77, job, and resource**; broker adapters execute only authorized commands. **mTLS/workload identity** between API and broker authenticates the technical component, not that Mai is permitted to replay South's message.
 
-## 21. Concurrency, atomicity, TOCTOU và hệ thống phân tán
+## 21. Concurrency, atomicity, TOCTOU, and distributed systems
 
-Giả sử PDP trả `PERMIT` lúc T1 nhưng thay đổi sau đó:
+Suppose the PDP returns `PERMIT` at T1, then state changes afterward:
 
 ```mermaid
 sequenceDiagram
@@ -1076,37 +1076,37 @@ sequenceDiagram
     participant DB as DLQ + Job DB
     participant IAM as IAM / Approval
     participant Q as Broker
-    M->>API: Replay M17 lúc T1
+    M->>API: Replay M17 at T1
     API->>PDP: Check Mai, approval, Lan, R17
     PDP-->>API: PERMIT snapshot
-    IAM->>DB: Revoke Lan editor hoặc approval
+    IAM->>DB: Revoke Lan editor or approval
     API->>DB: Recheck/CAS M17, job/version, grant
-    alt Source rights còn hợp lệ
+    alt Source rights still valid
         DB-->>API: Commit replay intent + outbox
         DB->>Q: Relay intent
-    else Revoke có hiệu lực
+    else Revocation effective
         DB-->>API: Conflict/DENY/rollback
-        API-->>M: Không replay trái quyền
+        API-->>M: No unauthorized replay
     end
 ```
 
-**TOCTOU** là khoảng cách giữa **time of check** và **time of use**. Giảm rủi ro bằng:
+**TOCTOU** is the gap between **time of check** and **time of use**. Mitigate risk with:
 
-- **Optimistic version/CAS** cho message, job, approval và report; không chấp nhận snapshot đã đổi.
-- **Row lock hoặc transaction isolation** với dữ liệu cùng DB; nếu IAM/PIP bên ngoài DB, phải có authz epoch/online check hoặc consistency contract khác.
-- **Idempotency** cho replay request, outbox relay, consumer side effect và retries.
-- **Fencing/lease** để ngăn worker cũ ghi sau khi task bị claim lại.
-- **Redrive limit + state machine**: `dead → replay_pending → processing → completed` hoặc `dead/quarantined`, không reset vòng lặp vô hạn.
-- **Reconcile** các trạng thái không atomic qua nhiều storage/broker.
+- **Optimistic versions/CAS** on messages, jobs, approvals, and reports; reject changed snapshots.
+- **Row locks or transaction isolation** for data in the same DB; if IAM/PIP sits outside the DB, enforce authz epochs, online checks, or another consistency contract.
+- **Idempotency** for replay requests, outbox relays, consumer side effects, and retries.
+- **Fencing/leases** to stop stale workers from writing after tasks are re-claimed.
+- **Redrive limits + state machines:** `dead → replay_pending → processing → completed` or `dead/quarantined`; never loop infinitely.
+- **Reconciliation** across non-atomic states spanning storage and brokers.
 
-Không tuyên bố một `SELECT...FOR UPDATE` trong DB có thể khóa luôn approval trên IAM service, hoặc một `PERMIT` lúc tạo intent bảo đảm quyền tại lúc consumer thực thi.
+Never claim a `SELECT...FOR UPDATE` inside one DB locks approvals in an external IAM service, or that an intent-creation `PERMIT` guarantees permissions at consumer execution.
 
-### SQL minh họa với transaction và CAS
+### Illustrative SQL with transaction and CAS
 
 ```sql
 BEGIN;
 
--- Mọi lookup có tenant + logical queue + message scope.
+-- Every lookup scoped by tenant + logical queue + message.
 SELECT id, tenant_id, queue_id, job_id, status,
        version, redrive_count, legal_hold
 FROM dlq_messages
@@ -1115,8 +1115,8 @@ WHERE id = :message_id
   AND queue_id = :queue_id
 FOR UPDATE;
 
--- Giả định service đã revalidate authority, approval, source job,
--- resource, actor/tenant và thời gian ở điểm commit.
+-- Assumes service revalidated authority, approval, source job,
+-- resource, actor/tenant, and time at commit point.
 UPDATE dlq_messages
 SET status = 'replay_pending',
     version = version + 1,
@@ -1130,7 +1130,7 @@ WHERE id = :message_id
   AND redrive_count < :max_redrives
 RETURNING id, version;
 
--- Chỉ INSERT intent + audit/outbox nếu UPDATE trả đúng 1 dòng.
+-- ONLY INSERT intent + audit/outbox if UPDATE returns exactly 1 row.
 INSERT INTO replay_intents (
   id, tenant_id, queue_id, message_id,
   original_job_id, operator_id, policy_version,
@@ -1151,36 +1151,36 @@ INSERT INTO security_audit_outbox (
 COMMIT;
 ```
 
-SQL là **khung minh họa**; nó không chạy một mình, chưa cho thấy cách bảo đảm `UPDATE 1 row`, xử lý unique idempotency hoặc revalidate quyền của Lan từ IAM tại commit. Trong triển khai thật, nếu UPDATE 0 dòng, **ROLLBACK**, không insert intent/audit accepted. Trạng thái broker vật lý không đồng bộ tự động với bảng ledger; cần adapter/reconciliation. Không cho client tùy ý sửa `expected_version` để bypass quyền.
+This SQL is an **illustrative skeleton**; it does not run standalone and omits handling `UPDATE 1 row` checks, unique idempotency constraints, or revalidating Lan's IAM permissions at commit. In real code, if `UPDATE` affects 0 rows, **ROLLBACK**—never insert accepted intents or audits. Physical broker state does not sync automatically with the ledger table; adapters/reconciliation are required. Never let clients edit `expected_version` to bypass checks.
 
-## 22. Retention, dữ liệu nhạy cảm, encryption và vùng pháp lý
+## 22. Retention, sensitive data, encryption, and data residency
 
-**DLQ không phải kho lưu trữ vĩnh viễn**. Một message lỗi lâu ngày có thể chứa thông tin không còn cần thiết hoặc quyền truy cập đã hết hiệu lực. Cần chính sách retention cho broker, message ledger, payload archive, audit và bản xuất CSV; những TTL này có thể khác nhau.
+**A DLQ is not permanent archive storage.** Aged failed messages can hold stale data whose access rights have expired. Define retention policies across brokers, message ledgers, payload archives, audits, and CSV exports; their TTLs may differ.
 
-- **Encryption at rest/in transit:** TLS và key management theo tenant/classification; phân quyền `decrypt` không cấp cho mọi DLQ operator.
-- **Field minimization:** Chỉ lưu các tham chiếu tới resource trong job khi có thể; tránh nhét nguyên nội dung report, auth token, customer secret vào message.
-- **Payload preview:** Redact PII, tokens, URLs có chữ ký và nội dung nhạy cảm theo schema; kiểm nested JSON và dữ liệu nén/encoded.
-- **Legal hold:** Không xóa/purge message thuộc điều tra/đóng băng khi không có workflow pháp lý riêng.
-- **Erasure và retention:** Khi hết hạn, xóa payload theo policy; giữ tombstone/audit tối thiểu nếu được phép, không giữ secret “vì debug”.
-- **Data residency:** Không redrive message North sang queue/staging/storage khác vùng hoặc khác tenant nếu policy không cho.
-- **Quarantine:** Message schema lạ, signature không khớp, nghi chứa malware/poison input cần tách và phân quyền chặt.
-- **Backups/search/logs:** Dữ liệu payload có thể xuất hiện trong lỗi parser, dead-letter reason, tracing, SIEM, object storage và bản dump; tất cả cần bảo vệ tương đương.
+- **Encryption at rest/in transit:** TLS and key management per tenant/classification; never grant `decrypt` to every DLQ operator.
+- **Field minimization:** store resource references from jobs whenever possible; avoid stuffing full report contents, auth tokens, or customer secrets into messages.
+- **Payload previews:** redact PII, tokens, signed URLs, and sensitive content per schema; inspect nested JSON and compressed/encoded blobs.
+- **Legal hold:** never delete/purge messages under active investigation/freeze without dedicated legal workflows.
+- **Erasure and retention:** purge payloads upon expiry per policy; keep minimal tombstones/audits if permitted, never keeping secrets “for debugging.”
+- **Data residency:** never redrive North messages to queues/staging/storage in another region or tenant unless allowed by policy.
+- **Quarantine:** isolate messages with unknown schemas, bad signatures, or suspected malware/poison inputs under tight access controls.
+- **Backups/search/logs:** payload data can appear in parser errors, dead-letter reasons, traces, SIEMs, object storage, and dumps; protect all equally.
 
-**Audit và retention không miễn trừ quyền riêng tư.** Một sự kiện kiểm toán cần actor/action/tenant/message/reason nhưng thường **không cần lưu lại raw payload**. Người xem audit cũng phải có quyền riêng; một dashboard cross-tenant có thể leak số lượng và loại lỗi dù API DLQ đã khóa.
+**Audits and retention do not override privacy.** Audit events need actor/action/tenant/message/reason, yet rarely **need raw payloads**. Audit viewers also require dedicated permissions; a cross-tenant dashboard can leak error counts and types even when the DLQ API is locked down.
 
-## 23. Audit: theo dõi ai đã xem, replay, xóa và thực thi
+## 23. Auditing: tracking who viewed, replayed, deleted, and executed
 
-| Event | Trường nên có | Không được nhầm |
+| Event | Recommended fields | Must not confuse |
 | --- | --- | --- |
 | `dlq.metadata.viewed` | operator, tenant, queue, message, decision/outcome | Metadata read ≠ payload read |
-| `dlq.payload.previewed` | operator, approval, field projection, ticket, purpose | Không ghi raw payload |
-| `dlq.replay.denied` | actor, action, message/job ID, reason, policyVersion | Deny ≠ đã gửi queue |
+| `dlq.payload.previewed` | operator, approval, field projection, ticket, purpose | Never log raw payload |
+| `dlq.replay.denied` | actor, action, message/job ID, reason, policyVersion | Deny ≠ sent to queue |
 | `dlq.replay.accepted` | actor, approval, replayId, originalRequester, message, TTL | Accepted ≠ worker completed |
-| `dlq.replay.executed` | replayId, originalRequester, worker principal, action, resource, outcome | Worker ≠ operator, phải giữ provenance |
-| `dlq.message.quarantined` | actor, message, reason, state before/after | Không coi quarantine là delete |
-| `dlq.message.deleted` | actor, approval, reason, message version, tombstone | Không coi click delete là broker delete succeeded |
-| `dlq.queue.purge.approved/executed` | requestor, approvers, manifest hash, scope, counts, outcomes | Thực thi lô có thể partial |
-| `dlq.config.changed` | admin actor, old/new config, approvers, policyVersion | Config permission khác read |
+| `dlq.replay.executed` | replayId, originalRequester, worker principal, action, resource, outcome | Worker ≠ operator; preserve provenance |
+| `dlq.message.quarantined` | actor, message, reason, state before/after | Never treat quarantine as delete |
+| `dlq.message.deleted` | actor, approval, reason, message version, tombstone | Never treat click delete as broker delete succeeded |
+| `dlq.queue.purge.approved/executed` | requestor, approvers, manifest hash, scope, counts, outcomes | Batch execution can be partial |
+| `dlq.config.changed` | admin actor, old/new config, approvers, policyVersion | Config permission differs from read |
 
 ```json
 {
@@ -1202,158 +1202,158 @@ SQL là **khung minh họa**; nó không chạy một mình, chưa cho thấy c�
 }
 ```
 
-**Audit tối thiểu và bất biến:** Ghi actor thật, target resource, tenant, action, outcome, policy version, correlation ID và nguồn phê duyệt. Hạn chế khả năng sửa/xóa audit, phân quyền truy xuất lịch sử, bảo vệ tính toàn vẹn và xử lý lỗi audit theo mức nghiêm trọng. **Không log raw Bearer token, payload, customer secret hay signed download URL.**
+**Minimal and immutable auditing:** log the real actor, target resource, tenant, action, outcome, policy version, correlation ID, and approval source. Restrict modifying/deleting audits, control read access to history, protect integrity, and handle audit write failures commensurate with severity. **Never log raw Bearer tokens, payloads, customer secrets, or signed download URLs.**
 
-**Khi HTTP response mất sau commit**, idempotency/reconciliation giúp trả lại trạng thái `replay accepted` từ record bền vững, không ghi thêm nhiều event “đã chấp nhận” vô nghĩa. Worker failure và retried delivery phải được ghi thành các outcome riêng để không gộp `PERMIT` với kết quả nghiệp vụ.
+**When an HTTP response drops after commit**, idempotency/reconciliation returns the `replay accepted` state from the durable record rather than writing duplicate “accepted” events. Worker failures and retried deliveries must log separate outcomes so `PERMIT` is never conflated with business results.
 
-## 24. Phân loại lỗi và fail-closed behavior
+## 24. Error classification and fail-closed behavior
 
-| Trường hợp | Hướng xử lý an toàn |
+| Scenario | Safe handling |
 | --- | --- |
-| Session operator không hợp lệ | `401`, không đọc hoặc mutate DLQ |
-| Queue/message khác tenant hoặc ID không tồn tại | `404`/deny, tránh enumeration |
-| Actor thiếu permission cho action | `403`, không cấp qua chức năng khác |
-| Thiếu JIT approval, MFA cũ, ticket đóng | `403`, không đọc payload/replay/delete |
-| Approval bị revoke/TTL hết | `DENY`, không dùng snapshot cũ |
-| Raw payload có schema lạ/malicious input | Quarantine, không replay tự động |
-| Job cancelled/completed/expired | Không replay; điều tra workflow |
-| Original requester mất role/owner/quyền export | `DENY` replay hoặc require new authorized workflow |
-| Message version đổi trong transaction | Conflict/rollback, không tạo hai replay intent |
-| PIP/PDP/DB/broker adapter không xác minh được | `503`/lỗi an toàn, **không fail open** |
-| Delete/purge bị legal hold | `DENY`, có audit và escalation riêng |
-| Broker publish thành công nhưng ACK/checkpoint lỗi | Dedupe/reconciliation, không đoán “exactly once” |
+| Invalid operator session | `401`, do not read or mutate DLQ |
+| Wrong-tenant queue/message or missing ID | `404`/deny, prevent enumeration |
+| Actor lacks action permission | `403`, never grant through another function |
+| Missing JIT approval, stale MFA, closed ticket | `403`, no payload read/replay/delete |
+| Approval revoked or TTL expired | `DENY`, never use stale snapshot |
+| Raw payload has unknown schema/malicious input | Quarantine, no automatic replay |
+| Job cancelled/completed/expired | Do not replay; investigate workflow |
+| Original requester lost role/owner/export right | `DENY` replay or require new authorized workflow |
+| Message version changed mid-transaction | Conflict/rollback, never create two replay intents |
+| PIP/PDP/DB/broker adapter unable to verify | `503`/safe error, **never fail open** |
+| Delete/purge blocked by legal hold | `DENY`, audit and escalate separately |
+| Broker publish succeeded, ACK/checkpoint failed | Dedupe/reconcile, never assume “exactly once” |
 
-Với các lỗi không xác định, không trả raw stacktrace hoặc payload trong response. **Lỗi broker không phải lý do để bỏ qua authorization.** Một request báo `403` nhưng đã redrive/xóa message ở broker vẫn là sự cố nghiêm trọng.
+For unknown errors, never return raw stacktraces or payloads in responses. **Broker errors are never an excuse to bypass authorization.** A request returning `403` after redriving/deleting a message on the broker remains a critical incident.
 
-## 25. Anti-pattern về quyền truy cập dead-letter
+## 25. Anti-patterns in dead-letter access
 
-| Anti-pattern | Rủi ro | Biện pháp đúng |
+| Anti-pattern | Risk | Correct control |
 | --- | --- | --- |
-| Operator được quyền `dlq:*` vì cần xem lỗi | Có thể đọc dữ liệu, replay, delete/purge mọi thứ | Tách quyền metadata/payload/replay/delete/purge/config |
-| DLQ UI chỉ ẩn nút Replay theo role | API vẫn gọi được trực tiếp | Server-side PEP cho route và broker adapter |
-| `messageId` là đủ để truy cập | BOLA/IDOR, dò chéo tenant | Tenant+queue+message lookup và permission |
-| Dựa vào `body.tenantId` để chọn scope | Giả tenant của payload/headers | Đối chiếu trusted ledger/job/resource |
-| Dùng `body.userId` làm requester | Identity spoofing, confused deputy | Requester từ trusted job DB |
-| Metadata read trả cả `body`/headers | Lộ PII/secret | Server projection và data classification |
-| `includePayload=true` mở toàn bộ JSON | Field-level bypass | Action payload riêng + JIT + redact |
-| Search/count toàn bộ DLQ trước rồi lọc UI | Rò row/count/tenant | Filter tenant/queue trước DB query |
-| Ticket ID đủ để approve | Approval spoof/reuse | Load approval record bind actor/action/message/TTL |
-| Operator tự duyệt replay/delete | Bỏ SoD | Approver độc lập và quyền phê duyệt riêng |
-| Replay sau khi Lan mất owner R17 | Thực thi export trái quyền | Revalidate business authority lúc intent và execute |
-| Replay message khi job cancelled | Vô hiệu hóa cancellation | Job status/expiry check tại worker |
-| Retry poison `INVALID_SCHEMA` vô hạn | DLQ loop, DoS | Quarantine, schema repair workflow riêng |
-| Cho client chọn `destinationQueue` | Cross-tenant routing/data exfiltration | Destination allowlist server-managed |
-| Gửi raw payload qua bus để redrive | Leak/poison input | Replay ID, trusted job, validate schema/fields |
-| `worker:admin` bỏ qua requester ACL | Confused deputy | Workload permission AND original job/actor scope |
-| Delete message ngay khi API nhận replay | Mất message nếu publish fail | Durable intent/outbox/reconciliation |
-| Broker `PurgeQueue` cho physical queue shared | Xóa tenant khác | Purge theo tenant manifest hoặc queue cô lập |
-| Nhầm `ReceiveMessage` với peek bất biến | Visibility/ACK có thể đổi state | Read-only ledger/adapter được kiểm soát |
-| ACK replay trước DB commit | Success giả và mất audit | ACK sau durable intent, outcome worker riêng |
-| Không có idempotency khi replay | Hai lần export/side effect | Scoped key, CAS, dedupe/fencing |
-| Broker event được xem là authoritative identity | Message giả từ publisher không tin cậy | Verify producer + trusted job reference |
-| Cache payload theo message ID đơn lẻ | Cross-tenant/actor data leak | Cache partition theo tenant/permission/projection/version |
-| Debug log chứa nguyên payload/token | Credential leakage | Redacted structured audit, tránh raw body |
-| Delete audit bằng quyền purge | Mất dấu vết điều tra | Audit append-only/quyền retention độc lập |
-| Dựa vào trạng thái `PERMIT` để ghi “replay succeeded” | Bỏ qua lỗi worker | Decision, acceptance và execution outcome riêng |
+| Operator gets `dlq:*` just to view failures | Can read data, replay, delete/purge anything | Separate metadata/payload/replay/delete/purge/config |
+| DLQ UI merely hides Replay button by role | API can still be called directly | Server-side PEP on routes and broker adapters |
+| `messageId` alone grants access | BOLA/IDOR, cross-tenant probing | Tenant+queue+message lookup and permissions |
+| Relying on `body.tenantId` for scope | Spoofing tenant in payloads/headers | Cross-check trusted ledger/job/resource |
+| Using `body.userId` as requester | Identity spoofing, confused deputy | Requester from trusted job DB |
+| Metadata read returns `body`/headers | PII/secret exposure | Server projections and data classification |
+| `includePayload=true` dumps full JSON | Field-level bypass | Dedicated payload action + JIT + redaction |
+| Searching/counting entire DLQ before UI filter | Leaks rows/counts/tenants | Filter tenant/queue before DB queries |
+| Ticket ID alone suffices for approval | Approval spoofing/reuse | Load approval record bound to actor/action/message/TTL |
+| Operator self-approves replay/delete | Bypasses SoD | Independent approver and dedicated approval permission |
+| Replay after Lan loses ownership of R17 | Executes unauthorized export | Revalidate business authority at intent and execute |
+| Replaying message after job cancelled | Nullifies cancellation | Check job status/expiry at worker |
+| Retrying poison `INVALID_SCHEMA` forever | DLQ loop, DoS | Quarantine, separate schema-repair workflow |
+| Letting client pick `destinationQueue` | Cross-tenant routing/exfiltration | Server-managed destination allowlist |
+| Pushing raw payload on bus to redrive | Leaks/poison input | Replay ID, trusted job, validate schemas/fields |
+| `worker:admin` skips requester ACLs | Confused deputy | Workload permission AND original job/actor scope |
+| Deleting message immediately on replay API | Message lost if publish fails | Durable intent/outbox/reconciliation |
+| Broker `PurgeQueue` on shared physical DLQ | Wipes other tenants | Tenant-manifest purge or isolated queues |
+| Confusing `ReceiveMessage` with immutable peek | Visibility/ACK alters state | Controlled read-only ledger/adapter |
+| ACK replay before DB commit | False success and lost audit | ACK after durable intent; separate worker outcome |
+| Lacking idempotency on replay | Double exports/side effects | Scoped keys, CAS, dedup/fencing |
+| Treating broker event as authoritative identity | Spoofed messages from untrusted publishers | Verify producer + trusted job reference |
+| Caching payloads by message ID alone | Cross-tenant/actor leaks | Partition caches by tenant/permission/projection/version |
+| Debug logs print full payloads/tokens | Credential leaks | Redacted structured audits, avoid raw bodies |
+| Deleting audits via purge permissions | Destroys forensic trails | Append-only audits / independent retention permissions |
+| Recording “replay succeeded” from `PERMIT` | Ignores worker failures | Separate decision, acceptance, and execution outcomes |
 
-## 26. Ma trận kiểm thử Dead-letter access
+## 26. Dead-letter access testing matrix
 
-**Fixture:** M17 thuộc logical queue `reports-export-dlq` của tenant North, source/job J17 do Lan khởi tạo cho `report:export` trên R17@North. Lan active, role editor North, owner R17, R17 active/exportAllowed=true. Job J17 `failed` nhưng chưa hết TTL. Message M17 `dead`, failure `DEPENDENCY_TIMEOUT`, classification `internal`, provenance đã xác minh, không legal hold, redriveCount=0, còn retention. Mai active, membership operator@North và quyền `dlq:metadata:read`. Các ca replay giả định Mai được cấp thêm `dlq:replay`, approval `ap-17` có ticket open đúng actor/North/queue/M17/action, approver độc lập, MFA 2 phút trước. M77 thuộc South, original requester Hòa và report R77. Mọi dependency còn hoạt động trừ khi ca chỉ rõ.
+**Fixture:** M17 belongs to logical queue `reports-export-dlq` in tenant North, source/job J17 initiated by Lan for `report:export` on R17@North. Lan is active, role editor North, owner R17, R17 active/`exportAllowed=true`. Job J17 is `failed` but unexpired. Message M17 is `dead`, failure `DEPENDENCY_TIMEOUT`, classification `internal`, provenance verified, no legal hold, `redriveCount=0`, within retention. Mai is active, membership `operator@North` with `dlq:metadata:read`. Replay cases assume Mai is additionally granted `dlq:replay`, approval `ap-17` with an open ticket for exact actor/North/queue/M17/action, independent approver, MFA 2 minutes ago. M77 belongs to South, original requester Hoa, report R77. All dependencies are healthy unless stated otherwise.
 
-| Ca | Đầu vào hoặc tình huống | Kỳ vọng bảo mật |
+| Case | Input or scenario | Security expectation |
 | --- | --- | --- |
-| 1 | Mai xem metadata M17@North | `PERMIT` với projection metadata tối thiểu |
-| 2 | Mai xem payload M17 chỉ bằng metadata permission | `DENY`, không trả raw body |
-| 3 | Mai thêm `includePayload=true` vào metadata API | Không bypass quyền payload |
-| 4 | Mai truy cập M77@South bằng message ID đã biết | `DENY`/`404`, không leak message |
-| 5 | Mai đổi URL tenant North thành South | Không dùng role North để đọc South |
-| 6 | Mai gửi `tenantId=South` trong body dù path North | Reject schema/mismatch |
-| 7 | Queue ID M17 bị đổi sang queue khác | `DENY`, message queue binding không khớp |
-| 8 | Message ID giống nhau ở hai tenant | Lookup scope đúng tenant/queue, không trộn |
-| 9 | Role Mai bị thu hồi hoặc account khóa | `DENY` mọi thao tác |
-| 10 | Session operator hết hạn | `401`/`DENY`, không dùng token stale |
-| 11 | Tenant North bị suspended | `DENY` theo policy |
-| 12 | Mai chỉ có permission payload, thử replay | `DENY`, read không thay action replay |
-| 13 | Mai có `dlq:replay` nhưng không có approval | `DENY` |
-| 14 | Approval do Mai tự duyệt | `DENY` theo SoD |
-| 15 | Approval đúng Mai nhưng message M77 | `DENY`, approval không chuyển scope |
-| 16 | Approval chỉ cho payload:read, dùng để replay | `DENY`, action mismatch |
-| 17 | Approval đúng M17 nhưng thuộc queue khác | `DENY` |
-| 18 | Approval notBefore trong tương lai | `DENY` khi dùng sớm |
-| 19 | Request đúng lúc approval.expiresAt | `DENY`, khoảng hiệu lực [start,end) |
-| 20 | Approval bị revoke hoặc ticket closed | `DENY` |
-| 21 | MFA Mai đã 20 phút, policy 5 phút | `DENY` replay/payload/delete |
-| 22 | Body tự khai `mfaVerified=true` | Không biến thành MFA hợp lệ |
-| 23 | Mai có `payload:read` + approval đúng M17 | Chỉ đọc sanitized projection, không raw payload |
-| 24 | Payload classification chuyển `restricted` | `DENY` theo policy preview demo |
-| 25 | Payload chứa Bearer token trong nested JSON | Token không xuất hiện ở preview/log/export |
-| 26 | Raw error stacktrace chứa connection string | Metadata chỉ chứa failure category đã làm sạch |
-| 27 | Mai gọi bulk export payload bằng quyền preview | `DENY` do `payload:export` riêng |
-| 28 | Search `email` trên DLQ của South từ North | Không leak row/count/filter metadata |
-| 29 | Mai request replay M17, rights/approval/job hợp lệ | Có thể `PERMIT` **tạo replay intent**, không báo worker completed |
-| 30 | Client gửi `action=dlq:metadata:read` vào POST replay | Route vẫn yêu cầu `dlq:replay` |
-| 31 | Client gửi `force=true` để bỏ ACL hoặc TTL | Reject field cấm, không replay |
-| 32 | Client gửi `destinationQueue=South` | Reject, destination allowlist từ server |
-| 33 | Job J17 cancelled trước khi Mai replay | `DENY`, không hồi sinh job đã hủy |
-| 34 | Job J17 completed nhưng M17 vẫn còn DLQ | `DENY`, không xuất lần nữa |
-| 35 | Job J17 expired | `DENY` theo original job TTL |
-| 36 | Lan bị disable sau lần enqueue | `DENY` replay nếu không có authority riêng |
-| 37 | Lan mất editor@North | `DENY` replay theo policy demo |
-| 38 | R17 đổi owner từ Lan sang người khác | `DENY` replay |
-| 39 | R17 archived hoặc exportAllowed=false | `DENY` replay |
-| 40 | Header message khai `requesterId=admin` nhưng job J17 ghi Lan | Không tin header, verify trusted job binding |
-| 41 | Payload message khai `tenantId=South` nhưng trusted job North | Reject/quarantine mismatch, không reroute |
-| 42 | Job DB không còn, chỉ raw payload nói “Lan đã duyệt” | Không tự replay; quarantine/authority workflow riêng |
-| 43 | Message `INVALID_SCHEMA` được sửa failureCategory ở body thành timeout | Không bypass classification từ server |
-| 44 | Message quá giới hạn `redriveCount` | `DENY`, không tạo vòng lặp |
-| 45 | M17 legal hold | Không replay/delete theo demo policy |
-| 46 | M17 đang `replay_pending`, Mai bấm replay lần nữa | Không sinh intent thứ hai |
-| 47 | Hai operator đồng thời replay M17 version cũ | CAS cho tối đa một transition hợp lệ |
-| 48 | Client gửi lại cùng idempotency key + cùng request | Trả lại intent cũ, không double side effect |
-| 49 | Cùng idempotency key nhưng thay approval/message/body | Reject conflict, không tái sử dụng quyền |
-| 50 | DB intent commit nhưng HTTP response mất | Retry idempotent, không tạo replay khác |
-| 51 | Outbox insert fail sau CAS update | Rollback cả message status/intent/audit |
-| 52 | Broker publish thành công rồi relay crash trước ACK | Worker dedupe/reconcile, không export trùng |
-| 53 | Worker nhận 2 delivery của cùng replayId | Idempotency/lease/fencing ngăn duplicate effect |
-| 54 | Worker có service quyền mạnh nhưng requester đã revoke | Không export trái quyền tại execution |
-| 55 | Worker nhận envelope `jobId=J99, isAdmin=true` | Reject schema, nạp job qua trusted replayId |
-| 56 | Replay được accept, nhưng R17 mất quyền trước worker execute | Worker từ chối/re-evaluate, outcome không ghi completed |
-| 57 | Replay worker lỗi dependency lần nữa | Retry có giới hạn hoặc trở lại DLQ/quarantine, audit riêng |
-| 58 | Mai dùng `dlq:metadata:read` để DELETE M17 | `DENY`, delete permission khác |
-| 59 | Delete M17 hợp lệ, nhưng message legalHold được bật trước commit | Recheck/rollback, không xóa |
-| 60 | Mai gọi purge toàn physical DLQ chứa North + South | Không được xóa South theo quyền North |
-| 61 | Purge request không có two-person approval/manifest | `DENY`, không xóa hàng loạt |
-| 62 | Purge manifest đổi nội dung sau khi duyệt | Reject/version hash mismatch |
-| 63 | Purge xóa 70/100 messages rồi broker fail | Báo partial outcome, không nói purge completed |
-| 64 | Operator có broker credential quyền purge rộng nhưng không API permission | Không coi broker IAM thay authorization; kiểm soát credential |
-| 65 | Client biết `messageId` và gọi raw broker Receive/Delete | Broker IAM không cho human trực tiếp vượt PEP |
-| 66 | Audit ghi `PERMIT replay` là `export succeeded` dù worker chưa chạy | Không đạt; decision/accepted/executed tách biệt |
-| 67 | Audit/log chứa raw token, email private hoặc payload | Không đạt, redaction và field access |
-| 68 | PIP/PDP/approval store timeout | Không `PERMIT`, không gửi broker message |
-| 69 | Revoke xảy ra giữa PDP và transaction commit | Guard/epoch revalidation theo consistency contract |
-| 70 | Worker chuyển output artifact sang tenant/region không hợp lệ | Bị chặn bởi output/storage policy, không lấy quyền service account |
+| 1 | Mai views metadata of M17@North | `PERMIT` with minimal metadata projection |
+| 2 | Mai views M17 payload using only metadata permission | `DENY`, never returns raw body |
+| 3 | Mai appends `includePayload=true` to metadata API | Does not bypass payload permission |
+| 4 | Mai accesses M77@South using known message ID | `DENY`/`404`, no message leaked |
+| 5 | Mai changes URL tenant North to South | Cannot use North role to read South |
+| 6 | Mai sends `tenantId=South` in body on North path | Schema/mismatch rejected |
+| 7 | M17's queue ID swapped to another queue | `DENY`, message queue binding mismatch |
+| 8 | Identical message IDs across two tenants | Lookup scopes cleanly to tenant/queue without mixing |
+| 9 | Mai's role revoked or account locked | `DENY` all operations |
+| 10 | Operator session expired | `401`/`DENY`, rejects stale tokens |
+| 11 | Tenant North suspended | `DENY` per policy |
+| 12 | Mai holds payload permission only, tries replay | `DENY`, read does not substitute for replay |
+| 13 | Mai has `dlq:replay` without approval | `DENY` |
+| 14 | Approval self-approved by Mai | `DENY` per SoD |
+| 15 | Approval for Mai, but for message M77 | `DENY`, approval cannot transfer scope |
+| 16 | Approval for `payload:read` used for replay | `DENY`, action mismatch |
+| 17 | Approval for M17, but for another queue | `DENY` |
+| 18 | Approval `notBefore` in the future | `DENY` when used early |
+| 19 | Request exactly at `approval.expiresAt` | `DENY`, validity interval is `[start, end)` |
+| 20 | Approval revoked or ticket closed | `DENY` |
+| 21 | Mai's MFA is 20 minutes old, policy max 5 minutes | `DENY` replay/payload/delete |
+| 22 | Body self-declares `mfaVerified=true` | Never accepted as valid MFA |
+| 23 | Mai has `payload:read` + valid approval for M17 | Reads sanitized projection only, never raw payload |
+| 24 | Payload classification changed to `restricted` | `DENY` per demo preview policy |
+| 25 | Payload holds Bearer token in nested JSON | Token absent from preview/logs/exports |
+| 26 | Raw error stacktrace contains connection string | Metadata returns sanitized failure category only |
+| 27 | Mai invokes bulk payload export using preview rights | `DENY` since `payload:export` is separate |
+| 28 | Searching `email` on South DLQ from North | Leaks zero rows/counts/filter metadata |
+| 29 | Mai requests replay of M17, rights/approval/job valid | May `PERMIT` **creating replay intent**, never reports worker completed |
+| 30 | Client sends `action=dlq:metadata:read` to POST replay | Route still requires `dlq:replay` |
+| 31 | Client sends `force=true` to bypass ACLs or TTL | Forbidden field rejected, no replay |
+| 32 | Client sends `destinationQueue=South` | Rejected; server owns destination allowlist |
+| 33 | Job J17 cancelled before Mai replays | `DENY`, never resurrects cancelled job |
+| 34 | Job J17 completed while M17 remains in DLQ | `DENY`, never exports again |
+| 35 | Job J17 expired | `DENY` per original job TTL |
+| 36 | Lan disabled after original enqueue | `DENY` replay without separate authority |
+| 37 | Lan loses `editor@North` | `DENY` replay per demo policy |
+| 38 | R17 owner changed from Lan to someone else | `DENY` replay |
+| 39 | R17 archived or `exportAllowed=false` | `DENY` replay |
+| 40 | Message header claims `requesterId=admin`, J17 records Lan | Ignores header, verifies trusted job binding |
+| 41 | Message payload claims `tenantId=South`, trusted job is North | Rejects/quarantines mismatch, never reroutes |
+| 42 | Job DB gone, raw payload alone claims “Lan approved” | Does not auto-replay; quarantine/separate authority workflow |
+| 43 | `INVALID_SCHEMA` message has body `failureCategory` changed to timeout | Never bypasses server-side classification |
+| 44 | Message reached `redriveCount` limit | `DENY`, prevents loops |
+| 45 | M17 under legal hold | No replay/delete per demo policy |
+| 46 | M17 is `replay_pending`, Mai clicks replay again | Does not create second intent |
+| 47 | Two operators concurrently replay same old version of M17 | CAS allows at most one valid transition |
+| 48 | Client re-sends same idempotency key + same request | Returns prior intent, no double side effect |
+| 49 | Same idempotency key with changed approval/message/body | Rejects conflict, never reuses permission |
+| 50 | DB intent commits, HTTP response lost | Idempotent retry creates no extra replay |
+| 51 | Outbox insert fails after CAS update | Rolls back message status, intent, and audit |
+| 52 | Broker publish succeeds, relay crashes before ACK | Worker dedupes/reconciles, no duplicate export |
+| 53 | Worker receives 2 deliveries for same `replayId` | Idempotency/lease/fencing prevents duplicate effects |
+| 54 | Worker holds strong service rights, requester revoked | Does not export illegally at execution |
+| 55 | Worker receives envelope `jobId=J99, isAdmin=true` | Schema rejected; loads job via trusted `replayId` |
+| 56 | Replay accepted, then R17 loses access before worker runs | Worker denies/re-evaluates, outcome never marked completed |
+| 57 | Replay worker hits dependency error again | Bounded retry or returns to DLQ/quarantine, separate audit |
+| 58 | Mai uses `dlq:metadata:read` to DELETE M17 | `DENY`, delete permission is separate |
+| 59 | Valid delete M17, yet `legalHold` turned on before commit | Recheck/rollback, does not delete |
+| 60 | Mai calls purge on physical DLQ shared by North + South | Cannot delete South using North rights |
+| 61 | Purge request lacks two-person approval/manifest | `DENY`, no bulk deletion |
+| 62 | Purge manifest contents altered after approval | Rejected via version/hash mismatch |
+| 63 | Purge deletes 70/100 messages then broker fails | Reports partial outcome, never claims purge completed |
+| 64 | Operator has broad broker purge credential without API right | Broker IAM never replaces authz; restrict credentials |
+| 65 | Client knows `messageId` and calls raw broker Receive/Delete | Broker IAM blocks humans from bypassing PEP |
+| 66 | Audit logs `PERMIT replay` as `export succeeded` before worker runs | Fails test; decision/accepted/executed stay distinct |
+| 67 | Audit/logs expose raw token, private email, or payload | Fails test; redaction and field access required |
+| 68 | PIP/PDP/approval store timeout | No `PERMIT`, no broker message emitted |
+| 69 | Revocation occurs between PDP and transaction commit | Guard/epoch revalidation per consistency contract |
+| 70 | Worker sends output artifact to wrong tenant/region | Blocked by output/storage policy, service account cannot bypass |
 
-### Kiểm thử ở những tầng nào?
+### Testing at which layers?
 
-1. **Unit PDP:** actor/session/membership/tenant/queue/message/provenance/approval/MFA, từng action, null/unknown/error facts.
-2. **API integration:** URL/path/body giả tenant, queue, message, requester, action, includePayload, force, destinationQueue; kiểm projection và HTTP.
-3. **Broker adapter/IAM:** xác minh credential từng service, không có direct raw broker access cho operator, queue destination allowlist, source ACK semantics.
-4. **Transactional DB:** CAS `dead→replay_pending`, expected versions, approval revoke tại commit, atomic intent/outbox/audit, replay/delete concurrency.
-5. **Consumer integration:** trusted replayId, workload identity, quyền requester tại execute, idempotency và fencing khi double delivery.
-6. **Purge/delete:** legal hold, manifest/SoD, queue dùng chung tenant, broker partial failure, tombstone và reconciliation.
-7. **Privacy/audit:** raw payload/log leakage, field-level metadata, payload preview, aggregate/search/export và audit history ACL.
-8. **Fault injection:** AS/PIP timeout, broker publish fail, worker crash, lost ACK, outbox retry, retention expiry, poison schema.
+1. **PDP unit:** actor/session/membership/tenant/queue/message/provenance/approval/MFA, every action, null/unknown/error facts.
+2. **API integration:** URL/path/body spoofing tenant, queue, message, requester, action, `includePayload`, `force`, `destinationQueue`; check projections and HTTP.
+3. **Broker adapter/IAM:** verify per-service credentials, zero direct raw broker access for operators, queue destination allowlists, source ACK semantics.
+4. **Transactional DB:** CAS `dead→replay_pending`, expected versions, approval revocation at commit, atomic intent/outbox/audit, replay/delete concurrency.
+5. **Consumer integration:** trusted `replayId`, workload identity, execution-time requester permissions, idempotency, and fencing on double delivery.
+6. **Purge/delete:** legal holds, manifests/SoD, multi-tenant shared queues, partial broker failures, tombstones, and reconciliation.
+7. **Privacy/audit:** raw payload/log leaks, field-level metadata, payload previews, aggregate/search/export, and audit history ACLs.
+8. **Fault injection:** AS/PIP timeouts, broker publish failures, worker crashes, lost ACKs, outbox retries, retention expiry, poison schemas.
 
-**Tiêu chí pass phải xét hậu quả**, không chỉ mã `403`: với test bị từ chối, không được có replay intent, broker publish, export artifact, xóa message, raw payload trong response/log hoặc audit “success” giả.
+**Pass criteria must inspect consequences**, not just `403` status codes: for denied tests, there must be zero replay intents, broker publishes, export artifacts, deleted messages, raw payloads in responses/logs, or fake “success” audits.
 
-## 27. Unit test, property-based test và bất biến authorization
+## 27. Unit tests, property-based tests, and authorization invariants
 
-### 27.1. Oracle độc lập với implementation
+### 27.1. Oracles independent of implementation
 
-Viết expected outcomes **từ policy nghiệp vụ**, tránh lấy ngay nhánh `if` trong PDP làm test expectation. Một bộ kiểm thử minh họa:
+Derive expected outcomes **from business policy**, avoiding copying PDP `if` branches into test expectations. An illustrative test suite:
 
 ```ts
-// PSEUDOCODE test: các helper thuộc test framework, không chạy độc lập.
+// PSEUDOCODE test: helpers belong to test framework, not standalone.
 const cases = [
   { actor: "mai", tenant: "North", message: "M17",
     action: "dlq:metadata:read", approval: null,
@@ -1369,7 +1369,7 @@ const cases = [
     expected: "PERMIT" },
   { actor: "mai", tenant: "North", message: "M17",
     action: "dlq:delete", approval: "ap-17",
-    expected: "DENY" }, // Approval chỉ ràng buộc replay.
+    expected: "DENY" }, // Approval binds only to replay.
 ] as const;
 
 for (const t of cases) {
@@ -1385,111 +1385,111 @@ for (const t of cases) {
 }
 ```
 
-**Chú ý về fixture:** Mai mặc định chỉ có metadata permission; trong case replay test fixture cấp **permission `dlq:replay`**, approval, MFA, job còn hiệu lực. Nếu không, `DENY` vẫn có thể xảy ra nhưng test không đo đúng logic replay mong muốn. Unit test không thay integration test trên broker/DB thật trong môi trường test.
+**Fixture note:** Mai defaults to metadata permission only; in the replay case, the test fixture grants **`dlq:replay`**, approval, MFA, and a valid job. Otherwise `DENY` would happen without testing the intended replay logic. Unit tests do not replace integration tests against real brokers/DBs in test environments.
 
-### 27.2. Những property mạnh
+### 27.2. Strong properties
 
-- **Tenant containment:** Thay một trong `tenantId` của operator/queue/message/job/report thành tenant khác phải tạo **không PERMIT**.
-- **Action separation:** `PERMIT metadata:read` không tự kéo theo `PERMIT payload:read`, `replay`, `delete` hoặc `purge`.
-- **Approval specificity:** Approval hợp lệ cho M17/replay không cho M77/replay hoặc M17/delete.
-- **Time validity:** `now == expiresAt` phải `DENY`; MFA cũ và approval đã revoke cũng vậy.
-- **No privilege amplification:** Revoke role/owner của requester khiến replay không còn được phép theo policy minh họa.
-- **Poison-message containment:** `INVALID_SCHEMA` hoặc provenance unverified không tự được replay dù operator có quyền rộng.
-- **No replay-on-deny:** Không có replay intent/outbox/broker publish khi PDP/transaction guard từ chối.
-- **No double effect:** Hai delivery hợp lệ cùng `replayId` chỉ tạo business effect không quá một lần theo idempotent contract.
-- **No read escalation:** Metadata list/count/search và payload preview không trả field ngoài projection, kể cả khi schema mới thêm field.
-- **Purge isolation:** Một approval North không cho xóa bất kỳ message South nào, kể cả khi physical DLQ dùng chung.
-- **Fail closed:** Facts bắt buộc không có, exception, state/version mismatch không tạo `PERMIT`.
-- **Audit truthfulness:** Lúc accepted chỉ ghi accepted; completed chỉ ghi khi worker đã commit outcome.
+- **Tenant containment:** Swapping any `tenantId` among operator/queue/message/job/report to another tenant must produce **zero PERMITs**.
+- **Action separation:** `PERMIT metadata:read` never implies `PERMIT payload:read`, `replay`, `delete`, or `purge`.
+- **Approval specificity:** A valid approval for M17/replay never grants M77/replay or M17/delete.
+- **Time validity:** `now == expiresAt` must `DENY`; stale MFA and revoked approvals likewise.
+- **No privilege amplification:** Revoking requester role/ownership makes replay disallowed under the sample policy.
+- **Poison-message containment:** `INVALID_SCHEMA` or unverified provenance cannot be replayed even by broadly privileged operators.
+- **No replay-on-deny:** Zero replay intents, outboxes, or broker publishes when PDP/transaction guards deny.
+- **No double effects:** Two valid deliveries for the same `replayId` create at most one business effect per idempotent contract.
+- **No read escalation:** Metadata list/count/search and payload previews never return fields outside projections, even when new schema fields appear.
+- **Purge isolation:** A North approval never deletes any South message, even on a shared physical DLQ.
+- **Fail closed:** Missing required facts, exceptions, or state/version mismatches never yield `PERMIT`.
+- **Audit truthfulness:** Acceptance logs only accepted; completion logs only when the worker committed the outcome.
 
-Test property-based nên tạo hoán đổi random các cặp tenant, resource/action, approvals, timestamps, revoked membership, idempotency keys, broker duplicate deliveries. Test metamorphic có thể bắt đầu từ một ca `PERMIT`, chỉ thay đúng **một ràng buộc** (ví dụ queue ID) rồi xác nhận thành `DENY`.
+Property-based tests should randomize permutations of tenants, resources/actions, approvals, timestamps, revoked memberships, idempotency keys, and duplicate broker deliveries. Metamorphic tests can start from a `PERMIT` case, mutate **exactly one constraint** (such as queue ID), and assert it flips to `DENY`.
 
-### 27.3. Kiểm thử concurrency có hàng rào thời điểm
+### 27.3. Barrier-based concurrency testing
 
 ```text
 T0: M17=dead, version 7, replayCount 0
-T1: Operator Mai và Nam đều load M17 v7
+T1: Operators Mai and Nam both load M17 v7
 T2: Mai PDP PERMIT; Nam PDP PERMIT
-T3: Mai CAS M17 v7 -> replay_pending v8, lưu intent rp-17
+T3: Mai CAS M17 v7 -> replay_pending v8, persists intent rp-17
 T4: Nam CAS M17 v7 -> 0 rows, conflict
-T5: Outbox relay có thể publish rp-17 hai lần sau crash
-T6: Worker claim rp-17 một lần theo fencing/idempotency
-T7: Business artifact/output không bị tạo trùng
+T5: Outbox relay may publish rp-17 twice after crash
+T6: Worker claims rp-17 once via fencing/idempotency
+T7: Business artifact/output is not duplicated
 ```
 
-Việc hai request có `PERMIT` ở T2 **không phải lỗi PDP**, vì cả hai nhìn snapshot hợp lệ. Lỗi xảy ra nếu **PEP/DB** cho cả hai commit một transition trái invariant hoặc worker thực hiện side effect hai lần. Bài kiểm thử cần kiểm CAS/unique/lease/ack, không chỉ assert hàm PDP.
+Both requests getting `PERMIT` at T2 **is not a PDP bug**, since both saw a valid snapshot. The bug occurs if the **PEP/DB** allows both to commit conflicting transitions or workers execute side effects twice. Tests must verify CAS/uniqueness/leases/ACKs, not just PDP outputs.
 
-## 28. Bài tập tình huống
+## 28. Case study
 
-Hệ thống báo cáo có DLQ M17/J17 thuộc North và M77 thuộc South. M17 là lỗi dependency timeout của tác vụ xuất R17 do Lan tạo. Mai là operator North, có quyền đọc metadata; cô có thể xin JIT approval để replay hoặc xem preview payload. R17 thuộc Lan, quyền export phải được kiểm tra tại lúc replay và lúc worker chạy. Worker có identity riêng và broker có thể phát lại message.
+A reporting system has DLQ M17/J17 in North and M77 in South. M17 is a dependency-timeout failure for an R17 export job created by Lan. Mai is a North operator with metadata read access; she can request JIT approval to replay or view payload previews. R17 belongs to Lan, and export rights must be checked at replay and worker execution. Workers have their own identities and brokers can redeliver messages.
 
-Hãy trả lời:
+Answer the following:
 
-1. Mai xem metadata M17 mà không có JIT approval. Có thể hay không?
-2. Mai thêm `?includePayload=true` vào API metadata, thấy raw payload có email khách hàng. Lỗi gì?
-3. Mai biết ID M77 của South và gửi `GET /tenants/North/.../messages/M77`. PEP cần làm gì?
-4. Mai có approval `ap-17` cho `dlq:payload:read` M17. Cô dùng approval đó để bấm Replay.
-5. Mai được cấp `dlq:replay`, approval đúng M17 và MFA mới. Tuy nhiên Lan không còn owner R17.
-6. M17 được replay nhưng worker nhận việc sau khi job J17 hết hạn.
-7. Hai operator đồng thời replay cùng M17, broker redrive publish lặp sau timeout.
-8. Admin muốn purge toàn physical DLQ chứa cả North và South để “dọn queue North”.
-9. M17 thuộc legal hold, operator có `dlq:delete` và approval hợp lệ.
-10. Worker đọc `{"userId":"admin","action":"report:export"}` từ raw payload và dùng credential DB để xuất R77.
-11. Mai gọi API delete, HTTP trả `403` nhưng broker đã xóa message.
-12. Đội vận hành muốn log raw body message khi parser lỗi để debug. Nêu rủi ro và cách thay.
-13. Một event audit ghi `dlq.replay.executed` khi API vừa trả 202, chưa có worker result.
-14. Replay được chấp nhận, nhưng nguồn broker không ACK do relay crash. Cần bảo đảm điều gì?
+1. Mai views M17 metadata without JIT approval. Is this allowed?
+2. Mai appends `?includePayload=true` to the metadata API and sees a raw payload containing customer emails. What bug is this?
+3. Mai knows South's ID M77 and sends `GET /tenants/North/.../messages/M77`. What must the PEP do?
+4. Mai holds approval `ap-17` for `dlq:payload:read` on M17. She uses that approval to click Replay.
+5. Mai is granted `dlq:replay`, valid approval for M17, and fresh MFA. However, Lan is no longer R17's owner.
+6. M17 is replayed, yet the worker picks up the job after J17 has expired.
+7. Two operators replay M17 concurrently, and broker redrive publishes twice after a timeout.
+8. An admin wants to purge the entire physical DLQ containing both North and South to “clean up North's queue.”
+9. M17 is under legal hold; an operator has `dlq:delete` and a valid approval.
+10. A worker reads `{"userId":"admin","action":"report:export"}` from the raw payload and uses DB credentials to export R77.
+11. Mai calls the delete API; HTTP returns `403`, yet the broker still deleted the message.
+12. Ops wants to log raw message bodies whenever the parser errors to ease debugging. State the risk and alternative.
+13. An audit event logs `dlq.replay.executed` right as the API returns 202, before any worker result exists.
+14. A replay is accepted, yet the source broker never receives ACK due to a relay crash. What must be guaranteed?
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Câu | Kết luận | Giải thích |
+| Question | Conclusion | Explanation |
 | --- | --- | --- |
-| 1 | Có thể `PERMIT` metadata | Nếu operator/session/tenant/queue/message scope hợp lệ |
-| 2 | Field-level/BFLA bypass | Metadata quyền thấp không được tự mở raw payload |
-| 3 | `DENY`/`404` | Lookup tenant+queue+message, không tiết lộ South |
-| 4 | `DENY` | Approval bind action; payload read không phải replay |
-| 5 | `DENY` replay | Control-plane grant không thay source business authority |
-| 6 | Worker phải từ chối/đánh giá lại | Intent accepted không kéo dài original job TTL |
-| 7 | CAS/unique intent, idempotent consumer, fencing và reconciliation | Không double business effect |
-| 8 | Không raw purge shared DLQ | Dùng tenant-scoped manifest + multi-approval/workflow |
-| 9 | `DENY` delete | Legal hold ưu tiên, trừ workflow pháp lý riêng |
-| 10 | Không được | Requester/action/resource phải từ trusted job, worker permission không thay quyền user |
-| 11 | Lỗ hổng nghiêm trọng | Unauthorized side effect dù HTTP trả deny |
-| 12 | Không log raw | Dùng reasonCode/schemaVersion/messageId và redacted diagnostics |
-| 13 | Audit sai | `accepted` khác `executed`; ghi outcome worker khi thực sự commit |
-| 14 | Dedupe theo intent, checkpoint, ACK và reconcile | Broker at-least-once không tự đảm bảo exactly-once |
+| 1 | May `PERMIT` metadata | Provided operator/session/tenant/queue/message scopes are valid |
+| 2 | Field-level/BFLA bypass | Lower-privileged metadata right must never expose raw payloads |
+| 3 | `DENY`/`404` | Scope lookup by tenant+queue+message; never disclose South |
+| 4 | `DENY` | Approval binds action; payload read is not replay |
+| 5 | `DENY` replay | Control-plane grant does not replace source business authority |
+| 6 | Worker must deny/re-evaluate | Accepted intent never extends original job TTL |
+| 7 | CAS/unique intent, idempotent consumer, fencing, reconciliation | Prevents double business effects |
+| 8 | No raw purge of shared DLQ | Use tenant-scoped manifest + multi-approval/workflow |
+| 9 | `DENY` delete | Legal hold takes precedence unless dedicated legal workflow |
+| 10 | Forbidden | Requester/action/resource come from trusted job; worker rights do not replace user rights |
+| 11 | Critical vulnerability | Unauthorized side effect despite HTTP deny |
+| 12 | Never log raw bodies | Use `reasonCode`, `schemaVersion`, `messageId`, and redacted diagnostics |
+| 13 | False audit | `accepted` differs from `executed`; log worker outcome only on real commit |
+| 14 | Dedupe by intent, checkpoints, ACK, reconciliation | Broker at-least-once does not guarantee exactly-once |
 
-### Bài thực hành mở rộng
+### Extended design exercise
 
-Thiết kế DLQ cho hệ thống gửi thông báo có **tenant North và South**, payload chứa email và template parameters. Chia riêng `notifications:send:retry`, `dlq:metadata:read`, `dlq:payload:read`, `dlq:replay`, `dlq:purge`; quy định **consent/opt-out** của người nhận, TTL của event, quota, GDPR/retention, idempotency email, suppression list và audit per-recipient. Hãy xác định vì sao chỉ kiểm role operator không đủ để replay email cũ sau khi người nhận đã opt-out.
+Design a DLQ for an email-notification system serving **tenants North and South**, whose payloads contain emails and template parameters. Separate `notifications:send:retry`, `dlq:metadata:read`, `dlq:payload:read`, `dlq:replay`, and `dlq:purge`; govern recipient **consent/opt-out**, event TTLs, quotas, GDPR/retention, email idempotency, suppression lists, and per-recipient audits. Explain why checking operator roles alone is insufficient to replay old emails after a recipient has opted out.
 
-## 29. Checklist trước khi triển khai quản lý DLQ
+## 29. Pre-deployment checklist for DLQ management
 
-- [ ] Biết DLQ là **nguồn message lỗi**, không phải kho quyền cho hành động gốc.
-- [ ] Mọi operator/broker/workload/requester có **identity và quyền riêng**.
-- [ ] Định nghĩa action riêng cho **queue list, metadata, payload, export, replay, delete, purge, config**.
-- [ ] Handler map route→action ở server; không tin `functionName`/`action` client tự khai.
-- [ ] Mọi lookup/list/count/search có **tenant + queue + message scope** và ACL phù hợp.
-- [ ] Dùng trusted job/envelope provenance, không tin `userId/tenantId/role` từ raw payload.
-- [ ] Metadata và payload preview có **projection/redaction theo field**, không echo raw headers/token.
-- [ ] Payload xem nhạy cảm yêu cầu JIT/approval/MFA/purpose theo policy; approval bind đúng scope/action/time.
-- [ ] Replay kiểm **operator permission AND original business authorization** hoặc workflow authority riêng được phê duyệt.
-- [ ] Job TTL/cancellation, report owner/ACL, tenant/classification và requester status được revalidate tại execute.
-- [ ] Worker workload permission không tự khuếch đại quyền requester; broker destination có allowlist.
-- [ ] Poison/invalid schema hoặc provenance không tin cậy bị quarantine/repair theo workflow riêng.
-- [ ] Replay request dùng CAS/version, approval recheck, scoped idempotency và redrive ceiling.
-- [ ] Replay intent, audit và outbox ghi cùng transaction theo consistency contract.
-- [ ] Broker ACK/delete/redrive retry không tạo duplicate business side effect.
-- [ ] Worker dùng lease/fencing/idempotent write và recheck quyền trước commit/publish artifact.
-- [ ] Delete/purge có permission, approval và legal-hold safeguards riêng.
-- [ ] Không purge physical queue dùng chung tenant bằng một tenant-scoped request.
-- [ ] Broker IAM least privilege, operator không có raw queue credential vượt management API.
-- [ ] Retention, encryption, key access, data residency, log/backup redaction được kiểm soát.
-- [ ] Audit actor, original requester, workload, queue/message, policy, approval, decision và outcome riêng.
-- [ ] Monitoring/reconciliation phát hiện pending intent, lost ACK, partial purge, DLQ loop và stale grants.
-- [ ] Test BOLA, BFLA, cross-tenant, payload leaks, revoke, TOCTOU, duplicates, purge và dependency fail closed.
-- [ ] Negative tests đọc **DB + broker + outbox + payload/file + audit**, không chỉ HTTP status.
+- [ ] Treat DLQs as **stores of failed messages**, not permission vaults for original actions.
+- [ ] Give every operator, broker, workload, and requester **distinct identities and permissions**.
+- [ ] Define separate actions for **queue list, metadata, payload, export, replay, delete, purge, and config**.
+- [ ] Handlers map routes→actions server-side; never trust client-declared `functionName`/`action`.
+- [ ] Scope every lookup/list/count/search by **tenant + queue + message** and matching ACLs.
+- [ ] Rely on trusted job/envelope provenance; never trust `userId/tenantId/role` in raw payloads.
+- [ ] Enforce **field-level projections/redaction** on metadata and payload previews; never echo raw headers/tokens.
+- [ ] Require JIT/approval/MFA/purpose per policy for sensitive payload views; approvals bind scope/action/time.
+- [ ] Replay checks **operator permission AND original business authorization** or an explicitly approved independent workflow authority.
+- [ ] Revalidate job TTL/cancellation, report owner/ACLs, tenant/classification, and requester status at execution.
+- [ ] Worker workload permissions never amplify requester rights; broker destinations are allowlisted.
+- [ ] Poison/invalid schemas or untrusted provenance go to quarantine/separate repair workflows.
+- [ ] Replay requests enforce CAS/versions, approval rechecks, scoped idempotency, and redrive ceilings.
+- [ ] Persist replay intents, audits, and outboxes in the same transaction per consistency contract.
+- [ ] Broker ACK/delete/redrive retries never create duplicate business side effects.
+- [ ] Workers use leases/fencing/idempotent writes and recheck permissions prior to committing/publishing artifacts.
+- [ ] Delete/purge enforce dedicated permissions, approvals, and legal-hold safeguards.
+- [ ] Never purge a shared multi-tenant physical queue on a single-tenant request.
+- [ ] Broker IAM obeys least privilege; operators hold no raw queue credentials bypassing the management API.
+- [ ] Govern retention, encryption, key access, data residency, and log/backup redaction.
+- [ ] Audit actor, original requester, workload, queue/message, policy, approval, decision, and outcome separately.
+- [ ] Monitoring/reconciliation detect stuck pending intents, lost ACKs, partial purges, DLQ loops, and stale grants.
+- [ ] Test BOLA, BFLA, cross-tenant, payload leaks, revocations, TOCTOU, duplicates, purges, and dependency fail-closed behavior.
+- [ ] Negative tests inspect **DB + broker + outbox + payloads/files + audits**, not just HTTP codes.
 
-## 30. Ghi nhớ
+## Key takeaways
 
-**Dead-letter access là một bài toán phân quyền nhạy cảm trên cả dữ liệu và quyền tái thực thi tác vụ.** Một operator được xem lỗi **không tự được xem payload, replay, xóa hoặc purge**. Mỗi hành động phải ràng buộc **subject – action – tenant – queue – message – context** bằng PEP/PDP/PIP ở server, RBAC/ABAC và quyền theo đối tượng/trường, kèm JIT/approval/MFA khi cần. **Replay phải kiểm hai lớp**: quyền vận hành của operator **và quyền nghiệp vụ hiện hành của tác vụ gốc**, đồng thời giữ actor/requester/workload riêng, không dùng broker/service admin làm **confused deputy**. Transaction, outbox, CAS, idempotency và worker revalidation bảo vệ trước revoke, retry, duplicate delivery, lost ACK và race; purge/delete cần cơ chế riêng với retention/legal hold và chống cross-tenant. Chỉ coi hệ thống an toàn khi **không có dữ liệu, event hoặc side effect trái quyền**, kể cả lúc broker, IAM hay audit gặp lỗi.
+**Dead-letter access is a sensitive authorization problem spanning both data visibility and task re-execution rights.** An operator permitted to view errors **is not automatically permitted to read payloads, replay, delete, or purge**. Every action must bind **subject – action – tenant – queue – message – context** using server-side PEP/PDP/PIP, RBAC/ABAC, and object/field permissions, plus JIT/approval/MFA where needed. **Replays require two layers of verification**: the operator's operational rights **and the original task's current business permissions**, while keeping actor/requester/workload distinct and never turning broker/service admins into a **confused deputy**. Transactions, outboxes, CAS, idempotency, and worker revalidation defend against revocations, retries, duplicate deliveries, lost ACKs, and races; purges/deletes need dedicated retention/legal-hold and cross-tenant safeguards. A system is safe only when **zero unauthorized data, events, or side effects** occur, even when brokers, IAM, or auditing fail.

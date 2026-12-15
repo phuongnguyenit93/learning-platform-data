@@ -1,200 +1,200 @@
 # Just-in-time provisioning
 
-## 1. Tạo tài khoản khi người dùng thực sự cần đăng nhập
+## 1. Creating accounts when users actually need to sign in
 
-Just-in-time provisioning, thường viết là JIT provisioning, là cách tạo tài khoản hoặc hồ sơ cục bộ tại hệ thống đích khi người dùng lần đầu đi qua một luồng xác thực được chấp nhận. Ứng dụng không nhất thiết phải có sẵn tài khoản của mọi người trong directory trước khi họ sử dụng dịch vụ.
+Just-in-time provisioning, commonly abbreviated as JIT provisioning, is a pattern that creates a local account or profile in a target system the first time a user goes through an accepted authentication flow. An application does not necessarily need pre-existing directory accounts for everyone before they use the service.
 
-Ví dụ, Lan đã có tài khoản doanh nghiệp tại identity provider (IdP), nhưng chưa từng dùng cổng học tập. Lần đầu Lan đăng nhập bằng SSO, cổng học tập xác minh giao dịch danh tính, kiểm tra điều kiện sử dụng rồi tạo hồ sơ cục bộ gắn với danh tính liên kết của Lan. Những lần sau, ứng dụng tìm lại hồ sơ đó thay vì tạo người dùng mới.
+For example, Lan already holds a corporate account at an identity provider (IdP), but has never used the learning portal. The first time Lan signs in via SSO, the learning portal verifies the identity transaction, checks usage eligibility, and creates a local profile linked to Lan's federated identity. On subsequent logins, the application looks up that profile rather than creating a new user.
 
-NIST SP 800-63C-4 mô tả JIT trong các mô hình provisioning của relying party (RP): tài khoản RP được tạo hoặc giải quyết từ giao dịch federation và được gắn với định danh liên kết tương ứng. Tài khoản RP cần được provision trước khi thiết lập phiên đã xác thực tại RP theo mô hình được chọn. [Nguồn: NIST SP 800-63C-4 — Provisioning Models](https://pages.nist.gov/800-63-4/sp800-63c.html).
+NIST SP 800-63C-4 describes JIT among relying party (RP) provisioning models: the RP account is created or resolved from the federation transaction and bound to the corresponding federated identifier. The RP account must be provisioned before establishing an authenticated session at the RP under the chosen model. [Source: NIST SP 800-63C-4 — Provisioning Models](https://pages.nist.gov/800-63-4/sp800-63c.html).
 
-JIT là một cách quản lý thời điểm tạo tài khoản. Nó không tự chứng minh người dùng được phép vào mọi tenant, có role quản trị hoặc được khôi phục sau khi bị đình chỉ.
+JIT is a way to manage *when* accounts are created. It does not by itself prove the user may enter every tenant, hold administrative roles, or be restored after suspension.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt authentication, SSO, provisioning và authorization.
-- Giải thích luồng tạo tài khoản lần đầu và xử lý tài khoản đã tồn tại.
-- Chọn khóa liên kết danh tính ổn định thay cho email hoặc tên hiển thị.
-- Định nghĩa mapping thuộc tính và quyền tạo tài khoản theo tenant.
-- Xử lý retry, đăng nhập đồng thời và các tác dụng phụ sau provisioning.
-- Ngăn JIT vô tình tái tạo hoặc bật lại tài khoản đã bị deprovision.
-- Hiểu vì sao JIT cần được kết hợp với cơ chế quản lý vòng đời ngoài thời điểm đăng nhập.
+- Distinguish authentication, SSO, provisioning, and authorization.
+- Explain the first-login account creation flow and handling of pre-existing accounts.
+- Choose stable identity correlation keys instead of emails or display names.
+- Define attribute mapping and per-tenant account creation permissions.
+- Handle retries, concurrent logins, and post-provisioning side effects.
+- Prevent JIT from accidentally re-creating or re-enabling deprovisioned accounts.
+- Understand why JIT must be paired with lifecycle management outside login time.
 
-Các schema, trạng thái và policy của ứng dụng dưới đây là thiết kế minh họa, không phải cấu hình mặc định của một sản phẩm cụ thể.
+The schemas, states, and application policies below are illustrative designs, not default configurations of a specific product.
 
-## 2. Phân biệt bốn việc xảy ra quanh lần đăng nhập đầu tiên
+## 2. Distinguishing four activities around the first login
 
-| Công việc | Câu hỏi chính | Kết quả ví dụ |
+| Activity | Primary question | Example outcome |
 | --- | --- | --- |
-| Authentication | Bên đang đăng nhập là ai theo cơ chế được tin cậy? | Danh tính liên kết đã được xác minh |
-| Federation/SSO | Ứng dụng nhận và kiểm chứng kết quả từ IdP thế nào? | Một giao dịch đăng nhập hợp lệ cho đúng RP |
-| Provisioning | Ứng dụng có hồ sơ và quan hệ tài khoản cần thiết chưa? | Tạo user, binding hoặc membership cục bộ |
-| Authorization | Chủ thể được thực hiện hành động nào trên tài nguyên nào? | Được đọc khóa học, chưa được quản trị tenant |
+| Authentication | Who is signing in according to a trusted mechanism? | Verified federated identity |
+| Federation/SSO | How does the app receive and validate IdP assertions? | A valid login transaction for the right RP |
+| Provisioning | Does the app have the required profile and account relationship? | Create local user, binding, or membership |
+| Authorization | Which actions may the subject perform on which resources? | Allowed to read courses, not yet tenant admin |
 
-SSO có thể thành công ở tầng giao thức nhưng ứng dụng vẫn từ chối tạo tài khoản vì tenant không cho JIT hoặc người dùng chưa được cấp phép sử dụng. Ngược lại, tài khoản được tạo trước bằng SCIM không có nghĩa người đó đã xác thực trong một phiên hiện tại.
+SSO can succeed at the protocol layer while the application still refuses to create an account because the tenant disallows JIT or the user is not permitted to use it. Conversely, an account pre-created via SCIM does not mean that person has authenticated in a current session.
 
-Một luồng JIT an toàn phải giữ rõ các bước này. Không dùng việc nhận một assertion có chữ ký từ một IdP bất kỳ làm điều kiện đủ để tạo tài khoản có quyền.
+A secure JIT flow must keep these steps distinct. Never treat receiving a signed assertion from an arbitrary IdP as sufficient condition to create a privileged account.
 
-### JIT provisioning khác JIT access
+### JIT provisioning vs. JIT access
 
-JIT access thường nói đến việc kích hoạt quyền trong thời gian ngắn theo yêu cầu, chẳng hạn quyền quản trị có phê duyệt. JIT provisioning trong bài này nói đến việc tạo hoặc thiết lập hồ sơ tài khoản khi cần sử dụng.
+JIT access usually refers to activating short-lived permissions on demand, such as approved administrative access. JIT provisioning in this lesson refers to creating or setting up an account profile when needed for use.
 
-Có thể triển khai JIT provisioning mà không cấp bất kỳ quyền đặc biệt nào. Cũng có thể có tài khoản đã tồn tại từ lâu nhưng quyền đặc quyền chỉ được kích hoạt theo mô hình JIT access. Không dùng cùng từ JIT để gộp hai quy trình thành một thao tác tự động nâng quyền.
+You can deploy JIT provisioning without granting any special privileges. You can also have long-existing accounts whose privileges activate only under a JIT access model. Do not use the same "JIT" term to merge both processes into an automatic privilege-elevation step.
 
-## 3. So sánh JIT với những cách cấp tài khoản khác
+## 3. Comparing JIT with other account-provisioning approaches
 
-| Cách làm | Khi nào tài khoản đích xuất hiện? | Ưu điểm trong ví dụ | Điểm cần quản lý |
+| Approach | When does the target account appear? | Advantages in the example | Points requiring governance |
 | --- | --- | --- | --- |
-| Tạo thủ công | Quản trị viên tạo trước | Có bước xét duyệt trực tiếp | Dễ chậm và sai khi số lượng lớn |
-| Import theo đợt | Trước đăng nhập, theo lịch | Có thể chuẩn bị tài khoản hàng loạt | Độ trễ, xử lý thay đổi và lỗi import |
-| Provisioning API hoặc SCIM | Theo sự kiện hoặc chu kỳ được thiết kế | Hỗ trợ vòng đời không phụ thuộc đăng nhập | Connector, mapping, correlation và reconciliation |
-| JIT | Trong luồng sử dụng đầu tiên được chấp nhận | Chỉ tạo hồ sơ cho người thực sự dùng | Độ trễ đăng nhập đầu, race condition và deprovisioning |
-| Ephemeral provisioning | Theo phiên hoặc giao dịch, không giữ cùng loại hồ sơ lâu dài | Giảm trạng thái lâu dài nếu nghiệp vụ phù hợp | Ngữ nghĩa tài khoản và liên kết phải theo contract |
+| Manual creation | Admin creates beforehand | Direct review step | Slow and error-prone at scale |
+| Batch import | Pre-login, on a schedule | Bulk account preparation | Latency, change handling, and import errors |
+| Provisioning API or SCIM | Event-driven or scheduled cycles | Supports lifecycle independent of login | Connectors, mapping, correlation, and reconciliation |
+| JIT | During the first accepted login flow | Creates profiles only for active users | First-login latency, race conditions, and deprovisioning |
+| Ephemeral provisioning | Per session or transaction, without retaining the same long-lived profile | Reduces persistent state if business fits | Account semantics and links must follow contract |
 
-JIT không đồng nghĩa “không có quản trị”. Việc bật JIT cho một connection là quyết định về ai có thể làm xuất hiện tài khoản trong ứng dụng. Cần xác định nguồn IdP, đối tượng được phép, tenant đích và dữ kiện bắt buộc.
+JIT does not mean "no governance." Enabling JIT on a connection decides who can cause accounts to materialize in the application. You must define the IdP source, eligible population, target tenant, and mandatory attributes.
 
-Một sản phẩm có thể hỗ trợ bật/tắt JIT, cập nhật thuộc tính khi đăng nhập hoặc dùng directory sync riêng. Chẳng hạn, tài liệu Clerk mô tả JIT cho SAML và phân biệt nó với đồng bộ danh tính không chờ sự kiện đăng nhập. Đây là khả năng của sản phẩm đó, không phải quy tắc rằng mọi nền tảng có cùng mặc định. [Nguồn: Clerk — JIT Provisioning during SAML SSO](https://clerk.com/docs/guides/configure/auth-strategies/enterprise-connections/jit-provisioning).
+A product may support toggling JIT, updating attributes on login, or separate directory sync. For example, Clerk documentation describes JIT for SAML and distinguishes it from identity synchronization that does not wait for login events. That reflects that product's capability, not a rule that all platforms share the same defaults. [Source: Clerk — JIT Provisioning during SAML SSO](https://clerk.com/docs/guides/configure/auth-strategies/enterprise-connections/jit-provisioning).
 
-## 4. Luồng JIT đầy đủ trong một ứng dụng
+## 4. Full JIT flow inside an application
 
 ```mermaid
 flowchart TD
-    A[Người dùng bắt đầu đăng nhập] --> B[Xác minh giao dịch với IdP đã cấu hình]
-    B --> C[Kiểm tra tenant, connection và điều kiện dùng ứng dụng]
-    C --> D[Tra binding bằng định danh ổn định]
-    D --> E{Đã có tài khoản liên kết?}
-    E -->|Có| F[Kiểm tra lifecycle và cập nhật thuộc tính được phép]
-    E -->|Chưa| G[Kiểm tra quyền JIT và chặn tái tạo sau thu hồi]
-    G --> H[Tạo tài khoản, binding và trạng thái truy cập nguyên tử]
-    F --> I[Kiểm tra điều kiện thiết lập phiên và quyền truy cập]
+    A[User initiates sign-in] --> B[Verify transaction with configured IdP]
+    B --> C[Check tenant, connection, and app eligibility]
+    C --> D[Look up binding via stable identifier]
+    D --> E{Linked account exists?}
+    E -->|Yes| F[Check lifecycle and update permitted attributes]
+    E -->|No| G[Check JIT permission and block post-revocation recreation]
+    G --> H[Atomically create account, binding, and access state]
+    F --> I[Check session setup conditions and access rights]
     H --> I
-    I --> J[Tạo phiên nếu đủ điều kiện]
-    H --> K[Outbox hoặc audit cho tác vụ sau commit]
+    I --> J[Issue session if eligible]
+    H --> K[Outbox or audit for post-commit tasks]
 ```
 
-Sơ đồ không có nhánh “chưa tìm thấy thì luôn tạo”. Một danh tính đã xác thực vẫn có thể không đủ điều kiện tạo tài khoản. Tương tự, nhánh đã tồn tại phải kiểm tra trạng thái cục bộ thay vì chỉ cập nhật rồi cho đăng nhập.
+The diagram has no "if not found, always create" branch. An authenticated identity may still be ineligible for account creation. Similarly, the existing-account branch must check local state rather than merely updating and letting the user in.
 
-### 4.1. Xác minh giao dịch trước khi tin thuộc tính
+### 4.1. Verify the transaction before trusting attributes
 
-Với OIDC hoặc SAML, dùng thư viện phù hợp và cấu hình đúng trust relationship. Những kiểm tra về nguồn phát hành, đối tượng nhận, thời hạn, liên kết với request và chống replay phải theo giao thức đang dùng.
+For OIDC or SAML, use suitable libraries and proper trust-relationship configurations. Checks on issuer, audience, lifetime, request binding, and replay protection must match the protocol in use.
 
-Không tự decode token hoặc parse XML rồi tạo user từ những trường đọc được. Dữ liệu có cấu trúc hợp lệ chưa phải kết quả xác thực hợp lệ.
+Never decode a token or parse XML on your own and create users from extracted fields. Syntactically valid data is not a valid authentication result.
 
-Một email hoặc domain người dùng nhập ở bước khám phá IdP có thể giúp chọn luồng đăng nhập, nhưng không phải chứng cứ rằng họ thuộc doanh nghiệp đó. Thẩm quyền tenant cần được xác lập qua cấu hình và giao dịch được kiểm chứng.
+An email or domain typed by the user during IdP discovery can help pick a login flow, but is not proof they belong to that enterprise. Tenant authority must be established via configuration and verified transactions.
 
-### 4.2. Kiểm tra eligibility riêng với việc xác thực
+### 4.2. Check eligibility separately from authentication
 
-Điều kiện tạo tài khoản trong ví dụ có thể gồm:
+Account-creation conditions in the example might include:
 
 ```text
-connection được tenant cấu hình và đang bật;
-issuer đúng với connection;
-danh tính được phép dùng ứng dụng này;
-tenant cho phép JIT trong workflow tương ứng;
-không có quyết định chặn hoặc thu hồi còn hiệu lực;
-các thuộc tính bắt buộc có nguồn được chấp nhận;
-các điều kiện nghiệp vụ cần thiết đã đạt.
+connection is configured for the tenant and enabled;
+issuer matches the connection;
+identity is permitted to use this application;
+tenant allows JIT in the corresponding workflow;
+no active block or revocation decision exists;
+mandatory attributes come from accepted sources;
+necessary business conditions are satisfied.
 ```
 
-Nếu ứng dụng có cơ chế mời, giấy phép sử dụng hoặc giới hạn đối tượng, JIT phải tuân theo những điều kiện đó. Không tạo quyền chỉ vì người dùng có thể đăng nhập vào IdP của một tổ chức lớn.
+If the application has invitations, seat licenses, or audience restrictions, JIT must obey them. Do not create access simply because a user can authenticate against a large organization's IdP.
 
-### 4.3. Tạo hồ sơ trước, cấp quyền theo policy
+### 4.3. Create the profile first, grant permissions per policy
 
-Ứng dụng có thể tạo tài khoản ở trạng thái chờ quyền hoặc chờ hoàn tất onboarding. Việc tạo hàng user không bắt buộc đồng nghĩa được vào màn hình nghiệp vụ ngay.
+An application can create the account in a state awaiting permissions or onboarding completion. Creating a user row need not grant immediate access to business screens.
 
-Nếu policy cho phép quyền cơ bản tự động, tập quyền đó cần được định nghĩa hẹp và có phạm vi tenant. Những quyền như quản trị, duyệt dữ liệu nhạy cảm hoặc quản lý thành viên không nên trở thành mặc định để làm lần đăng nhập đầu thuận tiện hơn.
+If policy permits automatic baseline access, that permission set must be narrowly defined and tenant-scoped. Rights like administration, viewing sensitive data, or managing members should never become defaults just to make first sign-in smoother.
 
-## 5. Correlation: liên kết đúng danh tính với đúng tài khoản
+## 5. Correlation: linking the right identity to the right account
 
-### 5.1. Giữ khóa liên kết ổn định
+### 5.1. Maintain a stable binding key
 
-Đối với OIDC, cặp `iss` và `sub` của ID Token là định danh ổn định mà RP có thể dựa vào theo ngữ nghĩa của chuẩn; email hoặc `preferred_username` không được bảo đảm là khóa duy nhất thay thế. [Nguồn: OpenID Connect Core, mục 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+For OIDC, the ID Token's `iss` and `sub` pair is the stable identifier RPs can rely on under the specification's semantics; email or `preferred_username` is not guaranteed as a unique substitute key. [Source: OpenID Connect Core, section 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Trong ứng dụng nhiều tenant, một khóa binding nội bộ có thể là:
+In a multi-tenant application, an internal binding key might be:
 
 ```text
 tenantId + connectionId + issuer + subject
 ```
 
-Các thành phần scope phải theo thiết kế tài khoản thực tế. Ví dụ trên chọn tài khoản nằm trong tenant; hệ thống có một principal toàn cục và nhiều membership tenant có thể dùng mô hình khác. Điều cần giữ là không mất namespace và ranh giới tin cậy.
+Scope components must follow the real account design. The example above isolates accounts within a tenant; systems with one global principal and multiple tenant memberships may model it differently. What must be preserved are namespaces and trust boundaries.
 
-Với SAML, cần thống nhất một định danh ổn định phù hợp giữa IdP và SP. Không dùng một định danh chỉ có tính chất tạm thời của phiên làm khóa tạo tài khoản lâu dài. Ngữ nghĩa NameID hoặc attribute định danh phải nằm trong contract của integration.
+For SAML, agree on an appropriate stable identifier between IdP and SP. Do not use a transient session-only identifier as a key to create long-lived accounts. Semantics of `NameID` or identifying attributes belong in the integration contract.
 
-### 5.2. Email là thuộc tính liên hệ, không phải phép chứng minh account linking
+### 5.2. Email is a contact attribute, not proof for account linking
 
-Hai identity provider có thể phát cùng email cho hai danh tính khác nhau. Email cũng có thể đổi hoặc được tái sử dụng theo vòng đời của nguồn.
+Two identity providers can issue the same email for two distinct identities. Emails can also change or be recycled over a source's lifecycle.
 
-Một lỗi nguy hiểm:
+A dangerous mistake:
 
 ```text
-Nhận email từ IdP mới.
-Tìm local user có cùng email.
-Tự gắn IdP mới vào local user đó.
-Cho đăng nhập bằng tài khoản đã có quyền.
+Receive email from new IdP.
+Look up local user with matching email.
+Auto-attach new IdP to that local user.
+Allow sign-in into the already-privileged account.
 ```
 
-Luồng này đã thực hiện account linking ngoài ý định. Ngay cả khi email được nguồn đánh dấu verified, vẫn cần policy liên kết phù hợp giữa các nguồn và tài khoản. Không lấy việc cùng chuỗi email làm bằng chứng đủ để nhận quyền của tài khoản khác.
+That flow performs unintended account linking. Even when an email is marked verified by the source, an explicit linking policy across sources and accounts is still needed. Do not treat a matching email string as sufficient proof to inherit another account's permissions.
 
-Nếu có tài khoản tạo thủ công từ trước, cần một luồng migration, account resolution hoặc linking được quản lý. Khi không xác định được đúng danh tính, nên dừng ở trạng thái cần xử lý thay vì đoán bằng tên.
+If manually created pre-existing accounts exist, implement a governed migration, account resolution, or linking workflow. When identity cannot be established reliably, pause in an action-required state rather than guessing by name.
 
-### 5.3. JIT và SCIM phải thống nhất correlation
+### 5.3. JIT and SCIM must agree on correlation
 
-Một user có thể đã được tạo bằng SCIM nhưng lần SSO đầu gửi một định danh khác với khóa mà ứng dụng đã lưu. JIT không thấy binding rồi tạo thêm user, gây hai hồ sơ cho cùng người hoặc lỗi vì username trùng.
+A user may have been pre-created by SCIM, yet first SSO login sends a different identifier than the key the app stored. JIT misses the binding and creates a second user, producing duplicate profiles or failing on unique username collisions.
 
-Cần thống nhất các trường tương quan giữa nguồn provisioning và nguồn authentication. `externalId` trong một integration, NameID trong SAML và `sub` trong OIDC không tự bằng nhau hoặc thay thế cho nhau nếu chưa có mapping.
+Align correlation fields across provisioning and authentication sources. An integration's `externalId`, SAML `NameID`, and OIDC `sub` do not automatically equal or substitute for each other without an explicit mapping.
 
-Một quyết định về correlation cần được kiểm chứng với người có sẵn tài khoản, người đổi email, nhiều tenant và thay đổi IdP. Không chỉ thử một user hoàn toàn mới trong môi trường trống.
+Correlation decisions must be tested with pre-existing users, email changes, multiple tenants, and IdP migrations—not solely with brand-new users in an empty environment.
 
-## 6. Mapping thuộc tính và nguồn có thẩm quyền
+## 6. Attribute mapping and authoritative sources
 
-### 6.1. Chỉ cập nhật trường mà nguồn được quản lý
+### 6.1. Update only fields the source is authorized to manage
 
-JIT có thể dùng thuộc tính đã được kiểm chứng để điền hồ sơ. Tuy nhiên, không nên ánh xạ nguyên payload vào entity người dùng.
+JIT may use verified claims to populate profiles. However, never map the raw payload wholesale onto the user entity.
 
-| Trường cục bộ | Nguồn trong ví dụ | Hành vi khi đăng nhập lại |
+| Local field | Source in the example | Behavior on subsequent logins |
 | --- | --- | --- |
-| Binding issuer/subject | Giao dịch danh tính và cấu hình connection | Không đổi tùy ý để khớp email mới |
-| Tên hiển thị doanh nghiệp | IdP theo mapping đã phê duyệt | Cập nhật nếu integration là chủ sở hữu trường |
-| Email công việc | Nguồn được cấu hình | Cập nhật theo contract, không dùng tự liên kết tài khoản |
-| Tùy chọn giao diện | Người dùng hoặc ứng dụng | Không ghi đè chỉ vì assertion không có trường đó |
-| Trạng thái đình chỉ cục bộ | Hệ thống quản trị lifecycle | Không tự bật lại khi IdP còn cho đăng nhập |
-| Role đặc quyền | Workflow cấp quyền hoặc mapping được phê duyệt | Không lấy tên role tùy ý từ payload |
-| Audit và lý do thu hồi | Hệ thống quản lý truy cập | Không cho claim bên ngoài ghi đè |
+| Issuer/subject binding | Identity transaction and connection config | Do not change arbitrarily to match a new email |
+| Enterprise display name | IdP per approved mapping | Update if the integration owns the field |
+| Work email | Configured source | Update per contract; do not auto-link accounts |
+| UI preferences | User or application | Do not overwrite just because assertion omits it |
+| Local suspension status | Lifecycle governance system | Do not auto-re-enable while IdP still allows login |
+| Privileged roles | Entitlement workflow or approved mapping | Never accept arbitrary role names from payload |
+| Audit and revocation reasons | Access governance system | Never let external claims overwrite |
 
-Một IdP được tin để xác thực không nhất thiết có thẩm quyền cấp mọi role hoặc bỏ mọi hạn chế cục bộ. Phạm vi tin cậy cần được xác định theo loại dữ kiện.
+An IdP trusted for authentication does not necessarily hold authority to assign every role or override every local restriction. Trust scope must be defined per claim type.
 
-### 6.2. Thuộc tính thiếu không có một nghĩa mặc định cho mọi trường
+### 6.2. Missing attributes carry no single default meaning across all fields
 
-Nếu một trường tùy chọn không được gửi, ứng dụng có thể giữ nguyên giá trị cục bộ theo contract. Nếu membership là tập đầy đủ do nguồn có thẩm quyền gửi, không có một membership cũ trong tập mới có thể mang nghĩa phải gỡ. Hai tình huống này khác nhau.
+If an optional field is omitted, the app may preserve the local value per contract. If memberships represent a complete set from an authoritative source, an old membership absent from the new set may mean removal. These two situations differ.
 
-Không dùng cùng một quy tắc “field thiếu thì xóa hết” hoặc “field thiếu thì giữ mọi quyền cũ” cho tất cả dữ liệu. Cần biết payload có đầy đủ không, trường nào do ai quản lý và phép cập nhật đang là merge hay replace.
+Do not apply one blanket rule like "missing field deletes everything" or "missing field keeps all old permissions" to all data. Know whether the payload is exhaustive, who owns each field, and whether updates are merge or replace.
 
-### 6.3. Không tích lũy role qua mọi lần đăng nhập
+### 6.3. Do not accumulate roles across logins
 
-Một đoạn logic chỉ union roles mới vào roles cũ có thể khiến người chuyển nhiệm vụ giữ quyền trước đây. Nếu IdP được chỉ định quản lý một tập assignment, luồng đồng bộ cần xử lý cả việc gỡ trong chính phạm vi nguồn đó.
+Logic that merely unions new roles into old roles lets role-changers keep prior access. If an IdP is designated to manage an assignment set, sync logic must handle removals within that source's exact scope.
 
-Ngược lại, không xóa role cục bộ hợp lệ do workflow khác cấp chỉ vì nó không xuất hiện trong assertion. Provenance và phạm vi quản lý giúp phân biệt các đường cấp quyền.
+Conversely, do not delete valid local roles granted by another workflow merely because they do not appear in the assertion. Provenance and management scope distinguish grant paths.
 
-Những cập nhật JIT tại thời điểm đăng nhập cũng không cung cấp bảo đảm liên tục giữa hai lần đăng nhập. Quyền thay đổi trong khoảng đó cần một cơ chế đáp ứng yêu cầu của ứng dụng.
+JIT updates at login time also provide no continuous guarantee between logins. Permission changes in between require mechanisms matching the application's requirements.
 
-## 7. Idempotency, transaction và đăng nhập đồng thời
+## 7. Idempotency, transactions, and concurrent logins
 
-### 7.1. Một người có thể gửi nhiều request đầu tiên cùng lúc
+### 7.1. A user can submit multiple first-login requests simultaneously
 
-Hai tab trình duyệt hoặc một lần retry có thể cùng đi tới bước chưa tìm thấy user:
+Two browser tabs or a retry can concurrently hit the "user not found" branch:
 
 ```text
-Request A: không thấy binding của Lan.
-Request B: không thấy binding của Lan.
-Request A: tạo local user U1.
-Request B: tạo local user U2.
+Request A: finds no binding for Lan.
+Request B: finds no binding for Lan.
+Request A: creates local user U1.
+Request B: creates local user U2.
 ```
 
-Nếu chỉ kiểm tra trước khi insert mà không có ràng buộc ở nơi ghi, cả hai có thể thành công. Cache hoặc read replica chưa cập nhật còn làm tăng khả năng này.
+Checking before inserting without a write-time constraint allows both to succeed. Caches or lagging read replicas heighten this risk.
 
-### 7.2. Ràng buộc duy nhất trên binding
+### 7.2. Unique constraints on bindings
 
-Một schema SQL tối giản cho mô hình một user thuộc một tenant:
+A minimal SQL schema for a single-tenant-per-user model:
 
 ```sql
 CREATE TABLE app_user (
@@ -217,64 +217,64 @@ CREATE TABLE federated_identity (
 );
 ```
 
-Đây là DDL minh họa, không phải migration dùng chung. Kiểu dữ liệu, độ dài, collation và cách so sánh định danh phải theo contract của nguồn; không tự hạ chữ hoặc cắt chuỗi issuer/subject để vừa một cột.
+This is illustrative DDL, not a drop-in migration. Data types, lengths, collations, and identifier comparisons must match the source's contract; never arbitrarily lowercase or truncate `issuer`/`subject` strings to fit a column.
 
-Ràng buộc duy nhất ngăn một external key gắn với hai binding cùng scope. Foreign key theo tenant trong ví dụ giúp tránh gắn binding tenant A vào user tenant B.
+The unique constraint prevents one external key from creating two bindings in the same scope. The tenant-scoped foreign key in the example prevents linking a tenant A binding to a tenant B user.
 
-Việc tạo user và binding cần nằm trong transaction phù hợp. Nếu insert binding bị conflict, transaction tạo user thừa phải được rollback hoặc xử lý theo thiết kế, rồi đọc lại binding đã thắng và kiểm tra lifecycle. Không bắt mọi lỗi database rồi coi là đã provision thành công.
+Creating the user and binding must sit inside an appropriate transaction. If inserting the binding hits a conflict, the transaction creating the extra user must roll back or handle per design, then re-read the winning binding and check its lifecycle. Never swallow all database errors and treat provisioning as succeeded.
 
-### 7.3. Các tác dụng phụ không nên chạy lặp ngoài ý định
+### 7.3. Side effects should not run repeatedly by accident
 
-Email chào mừng, cấp giấy phép, tạo workspace hoặc gán quyền bên ngoài có thể chạy hai lần nếu phát ngay trong mỗi callback đăng nhập. Nên xác định thao tác nào phải nguyên tử trong store, thao tác nào đi qua outbox và thao tác nào cần idempotency key riêng.
+Welcome emails, license assignments, workspace creation, or external role grants can fire twice if triggered directly inside every login callback. Decide which operations must be atomic in the store, which go through an outbox, and which require separate idempotency keys.
 
-Ví dụ, ghi user, binding và sự kiện tạo tài khoản trong cùng transaction; worker xử lý sự kiện sau commit. Outbox giảm nguy cơ mất sự kiện giữa database và hàng đợi, nhưng consumer vẫn phải xử lý retry và gửi trùng.
+For example, write user, binding, and account-creation event in the same transaction; a worker processes events post-commit. An outbox reduces event loss between database and queue, though consumers must still handle retries and duplicate deliveries.
 
-Không phát hành phiên ứng dụng có quyền sử dụng trước khi tài khoản và trạng thái truy cập cần thiết đã được ghi thành công. Nếu chỉ tạo hồ sơ chờ quyền, kết quả luồng phải phản ánh trạng thái đó.
+Do not issue an application session granting usage before the account and required access state are successfully persisted. If only a pending-access profile was created, the flow outcome must reflect that state.
 
-## 8. JIT không được đảo ngược deprovisioning
+## 8. JIT must not reverse deprovisioning
 
-### 8.1. Luồng tái tạo ngoài ý định
+### 8.1. Unintended re-creation flow
 
 ```text
-T0: Ứng dụng gỡ tài khoản Lan vì chấm dứt quyền truy cập.
-T1: IdP hoặc một luồng federation vẫn cho Lan đăng nhập.
-T2: JIT không tìm thấy local user.
-T3: JIT tạo user mới và cấp lại quyền mặc định.
+T0: Application removes Lan's account upon access termination.
+T1: IdP or a federation path still lets Lan authenticate.
+T2: JIT finds no local user.
+T3: JIT creates a new user and re-grants default permissions.
 ```
 
-Nếu hệ thống chỉ xóa hàng user mà không giữ hoặc nhận biết quyết định chặn tái tạo, JIT có thể đi vòng qua deprovisioning.
+If a system simply deletes the user row without retaining or recognizing a block decision, JIT can bypass deprovisioning.
 
-Giải pháp phụ thuộc mô hình dữ liệu: giữ lifecycle của binding, lưu quyết định chặn theo external key hoặc truy vấn nguồn eligibility có thẩm quyền trước khi tạo. Metadata chặn cần được bảo vệ và có vòng đời phù hợp; không nhất thiết giữ toàn bộ hồ sơ cá nhân chỉ để nhớ quyết định đó.
+Remedies depend on the data model: retain binding lifecycle state, store a block decision keyed by external identity, or query an authoritative eligibility source before creating. Blocking metadata must be protected and have its own lifecycle; keeping full personal profiles is not strictly required just to remember the block decision.
 
-### 8.2. Tài khoản đã tồn tại không được tự bật lại
+### 8.2. Pre-existing accounts must not auto-re-enable
 
-Nếu local account ở trạng thái `SUSPENDED` hoặc `DEPROVISIONED`, một lần SSO thành công không tự làm trạng thái chuyển thành `ACTIVE`. Tái kích hoạt cần workflow và điều kiện rõ ràng.
+If a local account is `SUSPENDED` or `DEPROVISIONED`, a successful SSO login must not transition its state to `ACTIVE`. Re-activation requires an explicit workflow and conditions.
 
-Một nhân viên quay lại làm việc cũng cần được xử lý theo policy rehire: có giữ tài khoản cũ không, có khôi phục dữ liệu không và quyền nào phải xét lại. Không tự phục hồi toàn bộ role trước đây chỉ vì email hoặc mã nhân sự giống nhau.
+Returning employees must also follow rehire policy: whether to retain old accounts, restore data, and which permissions require re-review. Never automatically restore all previous roles merely because email or employee ID matches.
 
-### 8.3. Cạnh tranh giữa JIT và sự kiện thu hồi
+### 8.3. Races between JIT and revocation events
 
-Một request JIT có thể đã kiểm tra eligibility trước khi sự kiện deprovision đến. Khi nó ghi sau đó, không được làm mất quyết định thu hồi mới hơn.
+A JIT request may check eligibility right before a deprovisioning event arrives. When it writes moments later, it must not overwrite the newer revocation decision.
 
-Cần quy tắc nhất quán cho lifecycle, version hoặc security epoch và các đường ghi. Một cách trong mô hình một store là để JIT và deprovisioning khóa cùng một khóa điều phối theo external identity, kiểm tra trạng thái mới trong transaction và không cho đường JIT ghi đè trạng thái cuối.
+Establish consistent rules for lifecycle, versions or security epochs, and write paths. One single-store approach has JIT and deprovisioning lock the same coordination key per external identity, re-read current state inside the transaction, and forbid the JIT path from overwriting terminal states.
 
-Khóa một bản ghi không tồn tại không tự tạo ra loại trừ trên mọi database. Adapter có thể cần một guard row có unique key hoặc cơ chế đồng bộ phù hợp. Nếu JIT và deprovisioning nằm ở hai hệ thống khác nhau, transaction cục bộ không đủ để tạo tính nguyên tử toàn cục; phải định nghĩa cửa sổ và giao thức xử lý tương ứng.
+Locking a non-existent row does not automatically provide mutual exclusion across every database. Adapters may need a guard row with a unique key or appropriate synchronization. When JIT and deprovisioning span two separate systems, local transactions do not create global atomicity; define windows and protocols accordingly.
 
-## 9. Ví dụ Java: lập kế hoạch JIT trước khi ghi
+## 9. Java example: planning JIT before writing
 
-### 9.1. Phạm vi của ví dụ
+### 9.1. Scope of the example
 
-Ví dụ Java 17 trở lên minh họa logic quyết định sau khi tầng federation đã xác minh giao dịch. Nó không xác minh JWT hoặc SAML, không tự thực hiện transaction và không cấp phiên đăng nhập.
+This Java 17+ example illustrates decision logic after the federation layer has verified the transaction. It does not validate JWTs or SAML, execute transactions, or issue login sessions.
 
-Thiết kế chọn:
+Design choices:
 
-- Chỉ connection và issuer được cấu hình cho tenant mới được dùng.
-- Eligibility phải đúng identity key và còn trong cửa sổ hiệu lực do nguồn quản lý cung cấp.
-- Tài khoản bị chặn không được JIT khôi phục.
-- Người dùng mới được tạo ở trạng thái chờ quyền, không có role quản trị mặc định.
-- Chỉ tên hiển thị được đưa vào profile plan; không tự liên kết bằng email.
+- Only connections and issuers configured for the tenant are accepted.
+- Eligibility must match the identity key and lie within the validity window supplied by the managed source.
+- Blocked accounts cannot be restored by JIT.
+- New users are created in a pending-access state without default admin roles.
+- Only display name enters the profile plan; no email-based auto-linking.
 
-### 9.2. Các kiểu dữ liệu
+### 9.2. Data types
 
 ```java
 import java.time.Instant;
@@ -359,11 +359,11 @@ record JitPlan(JitOutcome outcome, Map<String, String> managedProfile) {
 }
 ```
 
-Tên `VerifiedLogin` diễn đạt contract đầu vào, không phải bảo đảm được Java tự cung cấp. Nếu controller bind trực tiếp JSON của client vào record này, luồng đã vi phạm giả định trước khi planner chạy.
+The name `VerifiedLogin` expresses an input contract, not a guarantee enforced by Java itself. If a controller binds client JSON directly into this record, the flow already violated the assumption before the planner ran.
 
-`JitConnection` đến từ cấu hình server; `Eligibility` đến từ nguồn được quản lý. Các trường thời gian không được lấy từ đồng hồ client. Nếu thiếu hoặc không xác nhận được eligibility, hệ thống cần xử lý riêng với trường hợp biết chắc không được phép.
+`JitConnection` comes from server configuration; `Eligibility` comes from a managed source. Timestamps must never come from client clocks. Missing or unconfirmed eligibility must be handled distinctly from confirmed denial.
 
-### 9.3. Planner giữ việc tạo tài khoản tách khỏi quyền truy cập
+### 9.3. Planner separating account creation from access rights
 
 ```java
 final class JitPlanner {
@@ -426,113 +426,113 @@ final class JitPlanner {
 }
 ```
 
-Trong ví dụ, `creationEnabled=false` ngăn tạo tài khoản mới nhưng không tự có nghĩa chặn mọi user hiện có. Việc vô hiệu hóa cả connection là policy khác, cần được kiểm tra trước hoặc bổ sung vào cấu hình tương ứng.
+In the example, `creationEnabled=false` stops creating new accounts without automatically blocking existing users. Disabling an entire connection is a separate policy that should be checked earlier or added to configuration.
 
-`recreationBlocked` phải phản ánh quyết định được quản lý theo đúng identity key và đủ mới. Không để client tự đặt boolean này hoặc dùng cache cũ mà không đánh giá yêu cầu thu hồi.
+`recreationBlocked` must reflect a managed decision for the exact identity key and be sufficiently fresh. Never let clients supply this boolean or rely on stale caches without evaluating revocation requests.
 
-`USE_ACTIVE_ACCOUNT` chỉ cho phép đi tiếp tới bước kiểm tra và thiết lập phiên phù hợp. Nó không trả role, không cấp token và không chứng minh mọi hành động nghiệp vụ được cho phép. `CREATE_PENDING_ACCESS` còn rõ hơn: tài khoản mới chưa được dùng như tài khoản đã có quyền.
+`USE_ACTIVE_ACCOUNT` only permits proceeding to appropriate session checks and setup. It does not return roles, issue tokens, or prove all business actions are allowed. `CREATE_PENDING_ACCESS` is stricter: the new account cannot be used like an already-authorized account.
 
-Ví dụ không cập nhật profile tài khoản đã tồn tại. Nếu tích hợp yêu cầu cập nhật khi đăng nhập, cần thêm plan cho những trường do nguồn quản lý và kiểm tra version phù hợp, không serialize toàn bộ assertion vào entity.
+The example does not update profiles for existing accounts. If an integration requires login-time updates, add planning for source-owned fields and appropriate version checks—never serialize the whole assertion onto the entity.
 
-### 9.4. Áp dụng plan cần transaction và kiểm tra lại
+### 9.4. Applying the plan requires transactions and re-checks
 
-Một luồng ứng dụng có thể là:
+An application flow might be:
 
 ```text
-xác minh federation và nạp điều kiện được quản lý
-    -> bắt đầu transaction cục bộ
-    -> lấy trạng thái binding và quyết định chặn mới nhất cần thiết
-    -> lập hoặc kiểm tra lại plan
-    -> tạo user + binding + trạng thái truy cập + outbox khi được phép
+verify federation and load managed conditions
+    -> begin local transaction
+    -> read latest binding state and block decisions as needed
+    -> compute or re-verify plan
+    -> create user + binding + access state + outbox when allowed
     -> commit
-    -> tiếp tục luồng phiên hoặc hiển thị trạng thái chờ quyền
+    -> continue session flow or show pending-access screen
 ```
 
-Một plan được lập trước transaction có thể đã cũ khi được áp dụng. Các guard về lifecycle và tính duy nhất cần nằm tại nơi ghi thực sự. Nếu gặp conflict, đọc lại trạng thái hiện tại và đánh giá lại, không biến retry thành đường bỏ qua deprovisioning.
+A plan computed before the transaction may already be stale when applied. Lifecycle and uniqueness guards must sit at the actual write site. On conflict, re-read current state and re-evaluate; never turn retries into a path bypassing deprovisioning.
 
-Một bảng unique chỉ ngăn trùng key; nó không tự bảo đảm nguồn eligibility ngoài hệ thống chưa thay đổi. Thiết kế phải nêu rõ độ mới và bảo đảm của dữ kiện đó, thay vì tuyên bố một transaction đã làm toàn bộ federation trở nên nguyên tử.
+A unique table only prevents duplicate keys; it does not ensure external eligibility sources stayed unchanged. Designs must explicitly state freshness and guarantees of those inputs rather than claiming a local transaction made all of federation atomic.
 
-## 10. Trải nghiệm lần đăng nhập đầu và lỗi từng phần
+## 10. First-login experience and partial failures
 
-### 10.1. Không để mọi tác vụ ngoài hệ thống chặn lâu trong callback
+### 10.1. Do not block login callbacks on long external tasks
 
-Lần đầu đăng nhập có thể cần tạo workspace, gán license hoặc chuẩn bị dữ liệu. Nếu kéo mọi lời gọi mạng vào một transaction dài, hệ thống dễ bị timeout, lock kéo dài và trạng thái khó phục hồi.
+First login might require creating workspaces, assigning licenses, or preparing data. Pulling every network call into a long transaction invites timeouts, extended locks, and hard-to-recover states.
 
-Nên tách những điều kiện bắt buộc trước khi cho truy cập với tác vụ có thể hoàn tất sau. Nếu một tài nguyên bắt buộc chưa sẵn sàng, tài khoản có thể ở trạng thái pending và người dùng nhận thông báo phù hợp. Không báo thành công đầy đủ khi hệ thống mới tạo được một phần.
+Separate prerequisites required before access from tasks that can finish asynchronously. If a mandatory resource is not ready, the account can remain pending with appropriate user messaging. Never report full success when only part of the setup completed.
 
-### 10.2. Những lỗi cần phân biệt
+### 10.2. Errors to distinguish
 
-| Tình huống | Ý nghĩa | Hành vi trong thiết kế giả định |
+| Situation | Meaning | Behavior in hypothetical design |
 | --- | --- | --- |
-| Assertion không hợp lệ | Chưa xác thực được danh tính | Không provision từ payload đó |
-| Connection không được tenant cho phép | Thiếu trust context | Không tạo tài khoản tenant đích |
-| Eligibility được xác nhận là không cho phép | Không được dùng ứng dụng | Từ chối theo policy |
-| Nguồn eligibility timeout | Chưa biết kết luận | Không tự coi là được phép; cho retry có kiểm soát |
-| Tài khoản pending | Hồ sơ tồn tại, quyền chưa sẵn sàng | Không cấp quyền đầy đủ |
-| Tài khoản suspended/deprovisioned | Đang có hạn chế lifecycle | Không tự bật lại qua JIT |
-| Unique conflict đúng external key | Có request khác đã tạo binding | Đọc lại và kiểm tra trạng thái hiện tại |
-| Tác vụ sau commit lỗi | Tài khoản có thể đã tồn tại | Retry tác vụ theo ID, không tạo user mới |
-| Trùng email với tài khoản khác | Chưa chứng minh account linking | Không tự ghép; chuyển workflow phù hợp |
+| Invalid assertion | Identity not authenticated | Do not provision from that payload |
+| Connection disallowed by tenant | Missing trust context | Do not create target tenant account |
+| Confirmed ineligible | Not permitted to use app | Deny per policy |
+| Eligibility source timeout | Outcome unknown | Do not assume allowed; allow controlled retry |
+| Pending account | Profile exists, access unready | Do not grant full permissions |
+| Suspended/deprovisioned account | Lifecycle restriction active | Do not re-enable via JIT |
+| Unique conflict on same external key | Another request already created binding | Re-read and check current state |
+| Post-commit task fails | Account may already exist | Retry task by ID; do not create new user |
+| Email collides with another account | Account linking unproven | Do not auto-merge; route to appropriate workflow |
 
-Thông báo cho người dùng nên giúp xác định bước tiếp theo mà không tiết lộ tenant, trạng thái điều tra hoặc thông tin tài khoản của người khác. Reason code nội bộ cần đủ rõ cho vận hành và audit.
+User-facing messages should clarify next steps without leaking tenants, investigation statuses, or other people's account info. Internal reason codes must be clear enough for operations and auditing.
 
-### 10.3. Thiếu thuộc tính bắt buộc không được bổ sung bằng dữ liệu đoán
+### 10.3. Missing mandatory attributes must not be guessed
 
-Không tạo ID ổn định bằng tên hiển thị vì thiếu subject. Không tự chọn tenant mặc định nếu không xác định được tenant đã được cấp quyền. Một trường bắt buộc cho correlation hoặc scope thiếu thì luồng chưa có đủ dữ kiện để tạo tài khoản đúng.
+Do not fabricate stable IDs from display names when `subject` is missing. Do not pick a default tenant if the authorized tenant cannot be determined. When a field required for correlation or scope is absent, the flow lacks sufficient data to create the right account.
 
-Đối với trường chỉ phục vụ giao diện, có thể dùng một giá trị hiển thị trung tính theo thiết kế. Nhưng không để giá trị dự phòng đó trở thành khóa định danh hoặc căn cứ cấp quyền.
+For purely UI display fields, a neutral fallback display value may be used by design. Never let that fallback become an identifier key or a basis for granting access.
 
-## 11. JIT và deprovisioning phải hoạt động ngoài lần đăng nhập
+## 11. JIT and deprovisioning must operate outside login time
 
-### 11.1. Không đăng nhập thì không có sự kiện JIT để cập nhật
+### 11.1. Without logins, JIT has no events to update
 
-Nếu người dùng nghỉ việc và không quay lại ứng dụng, một cơ chế chỉ cập nhật lúc đăng nhập sẽ không nhận biết việc đó qua chính đường JIT. Local account, dữ liệu cá nhân và các context truy cập có thể còn tồn tại.
+If a user leaves the company and stops returning to the app, login-only update mechanisms will never detect the change via the JIT path. Local accounts, personal data, and access contexts may linger.
 
-Vì vậy JIT cần được kết hợp với cơ chế quản lý vòng đời phù hợp: provisioning API, SCIM, tín hiệu sự kiện, kiểm tra trạng thái hoặc reconciliation theo kiến trúc. NIST lưu ý RP có thể tích lũy tài khoản không còn dùng được từ IdP nếu không nhận thông tin chấm dứt, đồng thời mô tả việc đồng bộ trạng thái và thuộc tính. [Nguồn: NIST SP 800-63C-4 — Attribute Synchronization và Time-Based Removal](https://pages.nist.gov/800-63-4/sp800-63c.html).
+Therefore, JIT must pair with appropriate lifecycle management: provisioning APIs, SCIM, event signals, status checks, or reconciliation per architecture. NIST notes RPs can accumulate obsolete accounts from IdPs without termination notices, and describes synchronizing state and attributes. [Source: NIST SP 800-63C-4 — Attribute Synchronization and Time-Based Removal](https://pages.nist.gov/800-63-4/sp800-63c.html).
 
-### 11.2. SSO bị chặn không tự kết thúc mọi phiên cũ
+### 11.2. Blocking SSO does not automatically end all old sessions
 
-Một người không lấy được assertion mới có thể vẫn giữ session tại RP hoặc access token đã phát hành. Deprovisioning cần xác định các đối tượng phải xử lý: tài khoản cục bộ, membership, phiên, token, API key và job liên quan theo scope sự kiện.
+Someone unable to obtain a new assertion may still hold an RP session or issued access token. Deprovisioning must specify objects to handle: local accounts, memberships, sessions, tokens, API keys, and jobs tied to the event's scope.
 
-Không tuyên bố “người đó đã mất mọi truy cập” chỉ vì IdP đã tắt tài khoản. Cần bằng chứng các điểm thực thi thuộc phạm vi yêu cầu đã phản ánh trạng thái mới.
+Do not claim "that person lost all access" solely because the IdP disabled the account. Evidence is required that enforcement points within the request scope reflect the new state.
 
-### 11.3. JIT và SCIM có thể bổ sung nhau nhưng cần phân quyền sở hữu
+### 11.3. JIT and SCIM can complement each other with clear field ownership
 
-Một thiết kế có thể dùng JIT để tạo hồ sơ khi người dùng bắt đầu sử dụng, rồi dùng cơ chế đồng bộ ngoài luồng đăng nhập để nhận thay đổi và thu hồi. Một thiết kế khác yêu cầu chỉ tài khoản được SCIM tạo trước mới được đăng nhập, còn JIT create bị tắt.
+One design uses JIT to create profiles when users first arrive, then out-of-band sync to receive updates and revocations. Another requires accounts to be pre-created via SCIM before sign-in, with JIT creation disabled.
 
-SCIM là giao thức quản lý tài nguyên danh tính qua API, có những thao tác tạo và cập nhật được đặc tả riêng; nó không tự xác thực phiên đăng nhập của người được provision. [Nguồn: RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644.html).
+SCIM is an API protocol for managing identity resources with dedicated creation and update operations; it does not authenticate login sessions for provisioned users. [Source: RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644.html).
 
-Điều cần chốt là nguồn nào sở hữu trường nào và sự kiện nào thắng khi có cạnh tranh. Không để JIT cập nhật từ assertion cũ ghi đè một trạng thái disabled vừa được nguồn quản lý vòng đời gửi tới.
+What must be locked down is which source owns which fields and which event wins on contention. Never let JIT updating from a stale assertion overwrite a disabled status just delivered by the lifecycle governance source.
 
-## 12. Bảo vệ quyền và dữ liệu trong JIT
+## 12. Protecting permissions and data in JIT
 
-### 12.1. Giới hạn đối tượng được tạo
+### 12.1. Restricting who can be created
 
-Allowlist connection, ràng buộc tenant và eligibility giúp giới hạn việc tạo tài khoản ngoài ý định. Các ứng dụng mở đăng ký công khai có policy khác với ứng dụng chỉ dành cho nhân viên; không dùng cùng điều kiện cho cả hai mà không có quyết định rõ.
+Connection allowlists, tenant constraints, and eligibility limit unintended account creation. Open public-signup apps have different policies from employee-only apps; do not share identical rules across both without explicit decisions.
 
-Tài khoản service hoặc workload không nên được tạo theo cùng handler JIT dành cho người dùng nếu mô hình credential, chủ sở hữu và vòng đời khác nhau. Hãy xác định loại principal trước khi áp dụng chính sách.
+Service or workload accounts should not be created through user JIT handlers if credential models, owners, and lifecycles differ. Determine principal type before applying policy.
 
-### 12.2. Không tạo credential cục bộ không cần thiết
+### 12.2. Do not create unnecessary local credentials
 
-Nếu tài khoản chỉ dùng federation, không cần tự sinh một mật khẩu mặc định để điền đủ entity. Một đường đăng nhập cục bộ bị bật ngoài ý định có thể trở thành đường vượt chính sách SSO hoặc deprovisioning.
+If an account uses federation exclusively, do not auto-generate a default password just to populate an entity field. An unintentionally enabled local login path can bypass SSO policies or deprovisioning.
 
-Nếu cần cơ chế khôi phục hoặc đăng nhập thay thế, đó phải là chức năng được thiết kế với binding, quyền và vòng đời riêng. Không dùng JIT làm lý do tự thêm phương tiện xác thực dự phòng.
+If fallback or recovery login is needed, it must be a purposely designed feature with its own bindings, permissions, and lifecycle. Never use JIT as an excuse to attach backup authenticators implicitly.
 
-### 12.3. Tối thiểu hóa thuộc tính được lưu
+### 12.3. Minimize stored attributes
 
-Ứng dụng chỉ nên nhận và lưu những thuộc tính phục vụ chức năng. Không lưu toàn bộ assertion, ID token hoặc danh sách nhóm doanh nghiệp vào hồ sơ hay log chỉ để tiện debug.
+Applications should ingest and store only attributes required for functionality. Do not dump entire assertions, ID tokens, or corporate group lists into profiles or logs solely for debugging convenience.
 
-Tạo tài khoản khi thực sự sử dụng có thể giảm số hồ sơ đích chưa từng hoạt động, nhưng tài khoản đã tạo vẫn cần retention, đồng bộ và xử lý khi kết thúc mục đích. JIT không tự là cơ chế xóa dữ liệu.
+Creating accounts only upon first use reduces unused target profiles, yet created accounts still require retention, synchronization, and end-of-purpose cleanup. JIT is not itself a data deletion mechanism.
 
-### 12.4. Handler có đặc quyền cần được thu hẹp
+### 12.4. Privileged JIT handlers must be scoped down
 
-Handler JIT thường có khả năng ghi user hoặc membership. Chỉ cấp quyền cần thiết cho đúng thao tác và scope. Không dùng một handler chung với quyền quản trị toàn hệ thống chỉ để tạo tài khoản đọc cơ bản.
+JIT handlers often hold write permissions on users or memberships. Grant only privileges needed for the exact operation and scope. Never run a shared handler with system-wide admin privileges just to create basic reader accounts.
 
-Các field như `isAdmin`, `accountState`, `tenantOwner` hoặc `approvalLimit` phải có nguồn và policy riêng. Một claim cùng tên do IdP khách hàng gửi không tự có thẩm quyền thay đổi những field đó.
+Fields like `isAdmin`, `accountState`, `tenantOwner`, or `approvalLimit` require separate authoritative sources and policies. Claims with those names sent by a customer IdP do not automatically carry authority to alter those fields.
 
-## 13. Audit, quan sát và reconciliation
+## 13. Audit, observability, and reconciliation
 
-Một sự kiện tạo tài khoản giả định:
+Hypothetical account creation event:
 
 ```json
 {
@@ -548,111 +548,111 @@ Một sự kiện tạo tài khoản giả định:
 }
 ```
 
-Các ID là dữ liệu giả. Mã tham chiếu audit vẫn có khả năng liên kết hoạt động, nên cần giới hạn truy cập và thời gian lưu. Không ghi secret hoặc toàn bộ nội dung token để giải thích vì sao JIT tạo tài khoản.
+IDs are dummy data. Audit reference IDs can still correlate activity, so restrict access and retention. Do not log secrets or full token contents to explain why JIT created an account.
 
-Những sự kiện nên phân biệt gồm:
+Events worth distinguishing include:
 
-- Tìm thấy và dùng lại binding hiện có.
-- Tạo mới tài khoản chờ quyền.
-- Từ chối vì connection hoặc eligibility.
-- Chặn tái tạo do quyết định deprovisioning.
-- Conflict khi tạo đồng thời và kết quả đọc lại.
-- Tác vụ ngoài hệ thống đang chờ hoặc đã lỗi.
-- Tái kích hoạt qua workflow riêng, nếu được phép.
+- Reused an existing binding.
+- Created a new pending-access account.
+- Denied due to connection or eligibility.
+- Blocked recreation due to deprovisioning decision.
+- Concurrent creation conflict and readback result.
+- External post-commit tasks pending or failed.
+- Re-activation via a separate workflow, if permitted.
 
-Các chỉ số như tỷ lệ tạo mới, tỷ lệ trùng binding, số tài khoản pending lâu hoặc số lần JIT gặp tài khoản đã bị thu hồi giúp phát hiện sai mapping và sự cố vận hành.
+Metrics such as creation rate, binding collision rate, aging pending accounts, and frequency of JIT hitting revoked accounts help surface bad mappings and operational issues.
 
-Reconciliation có thể tìm binding mồ côi, tài khoản trùng, quyền tồn đọng và sự lệch giữa nguồn lifecycle với ứng dụng. Không sửa hàng loạt dựa trên một lần đọc nguồn bị timeout hoặc dữ liệu chưa đầy đủ.
+Reconciliation can find orphaned bindings, duplicate accounts, lingering permissions, and drift between lifecycle sources and applications. Do not mass-remediate from a timed-out source read or incomplete dataset.
 
-## 14. Các lỗi triển khai thường gặp
+## 14. Common implementation mistakes
 
-| Cách làm | Lỗi có thể xảy ra | Hướng thiết kế phù hợp hơn |
+| Practice | Potential failure | Better design direction |
 | --- | --- | --- |
-| Assertion hợp lệ là luôn tạo user | Người ngoài đối tượng được phép có tài khoản | Kiểm tra tenant, assignment và quyền JIT |
-| Tìm user bằng email rồi tự liên kết | Chiếm hoặc ghép nhầm tài khoản | Binding ổn định và workflow linking riêng |
-| Role mặc định là admin để tránh lỗi onboarding | Tạo đặc quyền ngoài ý định | Trạng thái chờ hoặc baseline hẹp theo policy |
-| Chỉ kiểm tra tồn tại trước insert | Hai request tạo hai user | Transaction và unique constraint đúng scope |
-| JIT ghi `active=true` mỗi lần đăng nhập | Bật lại tài khoản bị đình chỉ | Tôn trọng lifecycle và workflow khôi phục |
-| Xóa binding nhưng không nhớ quyết định chặn | Tạo lại tài khoản đã deprovision | Registry chặn hoặc eligibility có thẩm quyền |
-| Merge role bằng union mãi mãi | Tích lũy quyền sau đổi nhiệm vụ | Đồng bộ theo ownership và semantics đầy đủ |
-| Payload thiếu trường là xóa mọi dữ liệu cũ | Mất cấu hình hoặc quyền hợp lệ ngoài nguồn | Mapping theo field và nguồn |
-| JIT và SCIM dùng khóa khác nhau | User trùng hoặc không đăng nhập được | Correlation thống nhất và kiểm chứng migration |
-| Mỗi retry gửi lại email/cấp license | Tác dụng phụ trùng | Outbox và idempotency theo nghiệp vụ |
-| Chỉ cập nhật khi đăng nhập | Không xử lý người đã rời tổ chức | Vòng đời ngoài luồng JIT |
-| Tạo session trước commit | Có context truy cập khi tài khoản chưa sẵn sàng | Xác nhận ghi và điều kiện phiên trước khi cấp truy cập |
+| Valid assertion always creates a user | Unauthorized outsiders get accounts | Check tenant, assignment, and JIT permissions |
+| Look up user by email and auto-link | Account takeover or wrong merge | Stable bindings and dedicated linking workflow |
+| Default role is admin to avoid onboarding errors | Unintended privileges | Pending state or narrow policy baseline |
+| Check existence only before insert | Two requests create two users | Transactions and scoped unique constraints |
+| JIT writes `active=true` on every login | Re-enables suspended accounts | Respect lifecycle and recovery workflows |
+| Delete binding without remembering block decision | Re-creates deprovisioned accounts | Block registry or authoritative eligibility |
+| Merge roles via union forever | Privilege accumulation across moves | Sync per ownership and full-set semantics |
+| Missing payload fields delete all old data | Drops valid configurations or external permissions | Per-field and per-source mapping |
+| JIT and SCIM use different keys | Duplicate users or broken logins | Unified correlation and tested migrations |
+| Every retry resends emails/licenses | Duplicate side effects | Outbox and business-level idempotency |
+| Update only at login time | Misses departed personnel | Lifecycle management outside JIT |
+| Issue session before commit | Access context issued for unready account | Confirm persistence and session preconditions before granting access |
 
-## 15. Kiểm chứng luồng JIT
+## 15. Verifying the JIT flow
 
-| Ca kiểm chứng | Kết quả cần quan sát |
+| Test case | Outcome to observe |
 | --- | --- |
-| User mới, trust và eligibility hợp lệ | Chỉ một tài khoản/binding được tạo theo policy |
-| User đã có binding | Dùng lại đúng tài khoản, không tạo hồ sơ mới |
-| Cùng email nhưng issuer/subject khác | Không tự nhận quyền tài khoản cũ |
-| User đổi email, external key giữ nguyên | Binding vẫn tìm đúng tài khoản |
-| Tenant A gửi identity nhằm tạo ở B | Không vượt ranh giới tenant |
-| Claim có role quản trị ngoài mapping | Không phát sinh đặc quyền |
-| Hai request đầu tiên chạy đồng thời | Không có user thừa hoặc cấp license lặp ngoài contract |
-| Retry sau commit nhưng trước response | Kết quả hội tụ về tài khoản đã tạo |
-| Tài khoản suspended/deprovisioned | JIT không tự bật lại |
-| Sự kiện thu hồi đến giữa kiểm tra và ghi | Guard lifecycle ngăn ghi đè quyết định mới theo contract |
-| JIT create tắt, tài khoản hợp lệ đã tồn tại | Hành vi theo policy hiện có, không suy ra từ cờ create |
-| Thuộc tính tùy chọn thiếu | Không tự xóa các field ngoài phạm vi nguồn |
-| Nguồn eligibility lỗi | Không tạo tài khoản có quyền từ giả định cho phép |
-| User đã được SCIM tạo | SSO tìm đúng binding hoặc chuyển resolution được quản lý |
-| Tác vụ sau tạo tài khoản lỗi | Trạng thái pending và retry phản ánh đúng tiến độ |
-| Người nghỉ việc không đăng nhập lại | Cơ chế ngoài JIT vẫn xử lý vòng đời cần thiết |
+| New user, valid trust and eligibility | Only one account/binding created per policy |
+| User with existing binding | Reuses exact account; no new profile created |
+| Same email, different issuer/subject | Does not inherit old account's permissions |
+| User changes email, external key unchanged | Binding still finds the right account |
+| Tenant A sends identity trying to create in B | Does not cross tenant boundary |
+| Claim carries admin role outside mapping | No privilege created |
+| Two first-login requests run concurrently | No extra users or duplicate license grants outside contract |
+| Retry after commit but before response | Result converges on created account |
+| Suspended/deprovisioned account | JIT does not auto-re-enable |
+| Revocation event arrives between check and write | Lifecycle guard blocks stale overwrite per contract |
+| JIT create off, valid account exists | Behaves per existing policy; not inferred from create flag |
+| Optional attributes omitted | Does not wipe out-of-scope fields |
+| Eligibility source errors | Does not create privileged account from permissive assumption |
+| User pre-created by SCIM | SSO locates right binding or routes to governed resolution |
+| Post-account-creation task fails | Pending status and retries reflect actual progress |
+| Departed user never logs in again | Non-JIT mechanisms still handle lifecycle properly |
 
-Không chỉ kiểm tra số hàng user. Cần kiểm tra binding, tenant, trạng thái truy cập, role, phiên được phát hành và các tác dụng phụ. Một request trả lỗi nhưng đã cấp quyền hoặc tạo license không kiểm soát vẫn cần được xử lý.
+Do not check only user row counts. Check bindings, tenants, access states, roles, issued sessions, and side effects. A request that returned an error yet created uncontrolled permissions or licenses still requires remediation.
 
-Phép kiểm chứng concurrency cần chạy trên adapter và store thật trong môi trường thử nghiệm. Unit test planner có thể kiểm tra nhánh quyết định nhưng không chứng minh unique constraint, transaction hay thứ tự sự kiện được thực thi đúng.
+Concurrency verification must run against real adapters and stores in test environments. Planner unit tests validate decision branches, not that unique constraints, transactions, or event ordering actually hold.
 
-## 16. Bài tập vận dụng
+## 16. Applied exercises
 
-### Tình huống 1: Cùng email, khác identity provider
+### Scenario 1: Same email, different identity provider
 
-Một người đăng nhập từ IdP B với email trùng tài khoản quản trị cũ từ IdP A. Handler tự gắn vào user cũ để tránh tạo trùng. Quyết định nào đang bị thực hiện ngoài ý định?
+Someone signs in from IdP B with an email matching an old admin account from IdP A. The handler attaches them to the old user to avoid duplicates. What decision is being made unintentionally?
 
-**Gợi ý:** đây là account linking, không đơn thuần là provisioning. Cần chứng cứ và workflow liên kết riêng; cùng email không đủ để kế thừa quyền.
+**Hint:** this is account linking, not simple provisioning. Separate evidence and linking workflows are required; matching emails do not suffice to inherit permissions.
 
-### Tình huống 2: Tài khoản bị xóa rồi xuất hiện lại
+### Scenario 2: Account deleted, then reappears
 
-Ứng dụng xóa local account khi chấm dứt quyền truy cập. IdP vẫn phát assertion, JIT tạo lại user ở lần đăng nhập sau. Cần bổ sung guard nào và đặt ở đâu?
+An app deletes local accounts upon access termination. The IdP still issues assertions, and JIT re-creates the user on the next login. Which guard is missing and where does it belong?
 
-**Gợi ý:** xem nguồn eligibility, quyết định chặn tái tạo và cách giữ metadata lifecycle đúng scope. Guard phải nằm trên đường tạo thực tế và phối hợp với transaction, không chỉ trên giao diện quản trị.
+**Hint:** examine eligibility sources, block-recreation decisions, and how scoped lifecycle metadata is retained. Guards must sit on the actual creation path and coordinate with transactions, not just in the admin UI.
 
-### Tình huống 3: User chưa từng dùng ứng dụng nhưng cần được cấp quyền trước
+### Scenario 3: User has never used the app, yet needs pre-assigned access
 
-Nghiệp vụ cần quản trị viên phân công hồ sơ và chuẩn bị dữ liệu nhiều ngày trước khi người dùng đăng nhập. JIT thuần túy có đáp ứng trực tiếp không?
+Business operations require admins to assign profiles and prepare data days before the user signs in. Does pure JIT directly satisfy this?
 
-**Gợi ý:** JIT tạo hồ sơ theo nhu cầu sử dụng đầu tiên; có thể cần pre-provisioning, lời mời hoặc một mô hình đối tượng nghiệp vụ tách khỏi tài khoản đăng nhập. Chọn luồng theo nhu cầu thay vì ép mọi việc vào callback SSO.
+**Hint:** JIT creates profiles on first usage need; pre-provisioning, invitations, or decoupling business objects from login accounts may be required. Choose the flow fitting the need rather than forcing everything into SSO callbacks.
 
-### Tình huống 4: Hai tab tạo hai workspace
+### Scenario 4: Two tabs create two workspaces
 
-Unique constraint đã giữ chỉ một user, nhưng hai callback vẫn tạo hai workspace và gửi hai email. Ràng buộc nào còn thiếu?
+A unique constraint kept only one user, yet two callbacks still created two workspaces and sent two emails. Which constraint is missing?
 
-**Gợi ý:** tính duy nhất của user không tự làm tác dụng phụ idempotent. Cần kiểm soát sự kiện sau commit và khóa nghiệp vụ của từng tác vụ.
+**Hint:** user uniqueness does not make side effects idempotent. Post-commit event control and business keys per task are needed.
 
-### Tình huống 5: Role cũ không bao giờ mất
+### Scenario 5: Old roles never disappear
 
-Handler thêm mọi role mới từ assertion vào role cục bộ. Khi Lan chuyển bộ phận, role cũ không còn trong assertion nhưng vẫn nằm tại ứng dụng. Cần làm rõ contract nào?
+The handler appends every new role from assertions into local roles. When Lan transfers departments, old roles vanish from assertions yet remain in the app. Which contract needs clarification?
 
-**Gợi ý:** dữ liệu group/role có đầy đủ không, nguồn quản lý những assignment nào và thao tác là merge hay replace. Phải gỡ quyền cũ trong đúng phạm vi nguồn mà không xóa assignment của workflow khác.
+**Hint:** whether group/role data is exhaustive, which assignments the source owns, and whether updates are merge or replace. Remove old permissions strictly within the source's scope without deleting assignments from other workflows.
 
-### Tình huống 6: SSO bị khóa nhưng phiên ứng dụng vẫn chạy
+### Scenario 6: SSO locked, yet application sessions keep running
 
-Đội vận hành tắt tài khoản tại IdP và cho rằng JIT sẽ xử lý nốt khi người dùng đăng nhập lại. Trong khi đó phiên RP cũ vẫn còn. Thiếu đường xử lý nào?
+Operations disabled the account at the IdP assuming JIT would finish the job on next login. Meanwhile, old RP sessions persist. Which handling path is missing?
 
-**Gợi ý:** JIT không chạy trên mọi request và không tự là cơ chế deprovisioning phiên. Cần xử lý lifecycle, session/token và các điểm thực thi theo yêu cầu thu hồi đã xác định.
+**Hint:** JIT does not run on every request and is not a session-deprovisioning mechanism. Lifecycle, sessions/tokens, and enforcement points must match defined revocation requirements.
 
-## 17. Các câu hỏi cần trả lời trước khi bật JIT
+## 17. Questions to answer before enabling JIT
 
-1. Connection và issuer nào được phép tạo tài khoản trong tenant nào?
-2. Khóa correlation ổn định là gì và có thống nhất với tài khoản được tạo trước không?
-3. Điều kiện nào cho phép tạo, chỉ tạo pending hoặc từ chối?
-4. Những field nào do IdP quản lý, field nào do ứng dụng hoặc người dùng quản lý?
-5. Retry và đăng nhập đồng thời có tạo tài khoản hoặc tác dụng phụ trùng không?
-6. Tài khoản đã đình chỉ hoặc deprovision được bảo vệ khỏi tái tạo và bật lại thế nào?
-7. Khi người dùng không đăng nhập nữa, hệ thống nhận thay đổi lifecycle bằng cách nào?
-8. Bằng chứng nào cho biết account, binding, quyền và phiên đã ở trạng thái mong muốn?
+1. Which connections and issuers may create accounts in which tenants?
+2. What is the stable correlation key, and does it align with pre-provisioned accounts?
+3. Which conditions allow creation, pending-only creation, or denial?
+4. Which fields are owned by the IdP, and which by the application or user?
+5. Do retries and concurrent logins duplicate accounts or side effects?
+6. How are suspended or deprovisioned accounts protected from re-creation and re-activation?
+7. When users stop logging in, how does the system receive lifecycle changes?
+8. What evidence shows accounts, bindings, permissions, and sessions are in the desired state?
 
-JIT provisioning có thể làm gọn việc đưa người dùng vào ứng dụng khi thực sự cần sử dụng. Giá trị đó đi cùng trách nhiệm giữ đúng liên kết danh tính, phạm vi tenant và vòng đời truy cập. Một lần đăng nhập được xác thực là đầu vào để xử lý provisioning có kiểm soát, không phải mệnh lệnh tự động tạo lại tài khoản hoặc khôi phục mọi quyền cũ.
+JIT provisioning streamlines bringing users into applications when genuinely needed. That benefit comes with the duty to preserve accurate identity linking, tenant boundaries, and access lifecycles. An authenticated login is an input to controlled provisioning—not an automatic command to re-create accounts or restore old permissions.

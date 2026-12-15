@@ -1,150 +1,150 @@
-# Spring Security recovery boundary — Ranh giới khôi phục tài khoản trong Spring Security
+# Spring Security Recovery Boundary
 
-## 1. Recovery có thể công khai ở HTTP nhưng vẫn phải kiểm soát quyền
+## 1. Recovery May Be Public at the HTTP Layer, Yet Authorization Must Still Be Enforced
 
-Người mất mật khẩu, MFA, passkey hoặc thiết bị thường chưa thể đăng nhập theo cách thông thường. Vì vậy, một số endpoint recovery phải tiếp nhận request từ người chưa xác thực.
+Users who have lost their password, MFA, passkey, or device typically cannot log in through the normal flow. Therefore, some recovery endpoints must accept requests from unauthenticated users.
 
-Điều đó tạo ra một ranh giới dễ hiểu sai:
+This creates a boundary that is easy to misunderstand:
 
-> Cho phép một request đi vào luồng recovery không đồng nghĩa cho phép request đó thay đổi tài khoản.
+> Allowing a request to enter the recovery flow does not mean allowing that request to modify the account.
 
-Spring Security kiểm soát request và trạng thái xác thực của ứng dụng. Miền account recovery phải kiểm soát bằng chứng, mục đích, phạm vi cấp quyền, token dùng một lần, chống lạm dụng và hậu quả của việc thay credential.
+Spring Security controls requests and the application's authentication state. The account recovery domain must control proof, purpose, grant scope, single-use tokens, abuse prevention, and the consequences of replacing credentials.
 
-Nếu cấu hình `permitAll()` rồi controller cập nhật mật khẩu chỉ dựa trên account ID từ request, hệ thống đã mở đường thay credential trái phép. Ngược lại, nếu bắt mọi endpoint recovery phải `authenticated()`, người thực sự mất phương thức xác thực có thể không bắt đầu được.
+If you configure `permitAll()` and then have the controller update the password based solely on an account ID from the request, the system has opened the door to unauthorized credential replacement. Conversely, if every recovery endpoint requires `authenticated()`, users who genuinely lost their authentication method may not be able to start recovery.
 
-Bài học này trình bày cách đặt ranh giới giữa hai phần ấy trong một ứng dụng **Spring Security Servlet**, dùng DSL và tài liệu tham chiếu dòng **6.5**. Ví dụ không xác định phiên bản dependency đang dùng trong một repository cụ thể và không phải bộ triển khai recovery hoàn chỉnh. Khi dùng dòng khác, cần đối chiếu API, matcher và hành vi mặc định tương ứng.
+This lesson explains how to place the boundary between these two concerns in a **Spring Security Servlet** application, using the DSL and reference documentation from the **6.5** release line. The examples do not specify the dependency version used in a particular repository and are not a complete recovery implementation. When using a different release line, verify the corresponding APIs, matchers, and default behaviors.
 
-## 2. Bốn trạng thái quyền không nên bị trộn
+## 2. Four Privilege States That Must Not Be Mixed
 
-Có thể mô hình hóa:
+This can be modeled as follows:
 
 ~~~mermaid
 flowchart LR
-    A[Chưa xác thực] --> B[Đang chứng minh điều kiện recovery]
-    B --> C[Quyền recovery giới hạn]
-    C --> D[Thay đổi được phép và hoàn tất kiểm soát]
-    D --> E[Đăng nhập theo cơ chế thông thường]
-    E --> F[Session và quyền ứng dụng]
+    A[Unauthenticated] --> B[Proving recovery conditions]
+    B --> C[Scoped recovery privilege]
+    C --> D[Permitted change and post-change controls]
+    D --> E[Standard sign-in mechanism]
+    E --> F[Application session and authorities]
 ~~~
 
-Mỗi bước có nghĩa khác nhau:
+Each step has a distinct meaning:
 
-| Trạng thái | Điều có thể biết | Điều chưa được tự cấp |
+| State | What is known | What is not automatically granted |
 |---|---|---|
-| Chưa xác thực | Có một request muốn bắt đầu recovery | Quyền thay credential |
-| Đang chứng minh | Attempt tồn tại và đang thu bằng chứng | Quyền truy cập dữ liệu tài khoản |
-| Có recovery grant | Một thao tác cụ thể đã được cho phép có điều kiện | Session ứng dụng đầy đủ |
-| Đã hoàn tất thay đổi | Credential hoặc authenticator đã được xử lý theo policy | Mọi quyền nhạy cảm không cần xác thực lại |
-| Đăng nhập bình thường | Đã qua cơ chế xác thực được áp dụng cho ứng dụng | Quyền vượt ngoài authorization của tài khoản |
+| Unauthenticated | A request wants to initiate recovery | Permission to replace credentials |
+| Proving | An attempt exists and is collecting proof | Permission to access account data |
+| Has recovery grant | A specific operation has been conditionally authorized | A full application session |
+| Change completed | A credential or authenticator has been processed according to policy | All sensitive permissions without re-authentication |
+| Standard sign-in | Has passed the authentication mechanism applied to the application | Permissions beyond the account's authorization |
 
-Một token đặt lại mật khẩu không nên tự biến thành `ROLE_USER`. Kết quả xác minh một challenge cũng chưa tự cho phép thay MFA, thêm passkey và đổi email.
+A password reset token must not automatically turn into `ROLE_USER`. Verifying one challenge also does not automatically authorize replacing MFA, adding a passkey, and changing the email address.
 
-Nếu ứng dụng cần một luồng sau recovery có quyền hạn tạm thời, hãy định nghĩa rõ scope, thời hạn và các hành động được phép. Đừng dùng trạng thái “đã đăng nhập một phần” mà mọi endpoint chỉ kiểm tra `authenticated()`.
+If the application needs a post-recovery flow with temporary limited privileges, explicitly define the scope, lifetime, and allowed actions. Do not use a "partially logged-in" state where every endpoint only checks `authenticated()`.
 
-## 3. Spring Security làm gì, recovery service làm gì?
+## 3. What Does Spring Security Do, and What Does the Recovery Service Do?
 
-### 3.1. Ranh giới trách nhiệm
+### 3.1. Boundary of Responsibilities
 
-| Thành phần | Trách nhiệm điển hình |
+| Component | Typical Responsibility |
 |---|---|
-| Servlet container và filter chain | Tiếp nhận request, áp dụng các filter |
-| Spring Security | Chọn chain, áp dụng kiểm soát request, CSRF, authentication và authorization đã cấu hình |
-| Recovery application service | Điều phối attempt, policy, verifier và thao tác recovery |
-| Kho trạng thái có thẩm quyền | Kiểm soát version, thời hạn, tiêu thụ token và cập nhật nguyên tử |
-| Credential/authenticator service | Thực hiện đúng loại thay đổi được cấp quyền |
-| Session/token control plane | Thực thi thu hồi hoặc hạn chế quyền sau recovery |
-| Notification và audit | Ghi nhận, gửi thông báo và cung cấp dữ liệu vận hành phù hợp |
+| Servlet container and filter chain | Receives requests, applies filters |
+| Spring Security | Selects the chain, applies configured request controls, CSRF, authentication, and authorization |
+| Recovery application service | Orchestrates attempts, policy, verifiers, and recovery operations |
+| Authoritative state store | Enforces version checks, expiration, token consumption, and atomic updates |
+| Credential/authenticator service | Executes the exact type of authorized change |
+| Session/token control plane | Enforces post-recovery revocation or privilege restrictions |
+| Notification and audit | Records events, sends notifications, and provides appropriate operational telemetry |
 
-Spring Security có thể cung cấp các điểm mở rộng để tích hợp, nhưng không thể tự suy ra policy recovery của sản phẩm chỉ từ một URL.
+Spring Security can provide extension points for integration, but it cannot infer the product's recovery policy from a URL alone.
 
-Ví dụ, `PasswordEncoder` giải quyết việc biến đổi và kiểm tra mật khẩu ở dạng lưu trữ phù hợp. Nó không xác minh người gọi có quyền đặt mật khẩu cho tài khoản nào, không chống replay recovery token và không tự thu hồi mọi session.
+For example, `PasswordEncoder` handles transforming and verifying passwords in an appropriate storage format. It does not verify which account the caller is authorized to set a password for, does not prevent recovery token replay, and does not automatically revoke all sessions.
 
-### 3.2. Filter chain là cửa vào, không phải toàn bộ quyết định nghiệp vụ
+### 3.2. The Filter Chain Is the Entry Gate, Not the Entire Business Decision
 
-Theo [Spring Security Servlet Architecture](https://docs.spring.io/spring-security/reference/6.5/servlet/architecture.html), request được xử lý qua cơ chế filter, với `FilterChainProxy` lựa chọn `SecurityFilterChain` phù hợp. Thứ tự và cấu hình filter quyết định những kiểm soát nào thực sự chạy.
+According to [Spring Security Servlet Architecture](https://docs.spring.io/spring-security/reference/6.5/servlet/architecture.html), requests are processed through the filter mechanism, with `FilterChainProxy` selecting the matching `SecurityFilterChain`. Filter order and configuration determine which controls actually run.
 
-Đối với recovery, cần trả lời hai câu riêng:
+For recovery, two separate questions must be answered:
 
-1. Request này có được phép đi đến endpoint không?
-2. Người giữ bằng chứng/grant này có được thực hiện thao tác cụ thể không?
+1. Is this request allowed to reach the endpoint?
+2. Is the holder of this proof/grant allowed to perform the specific operation?
 
-Câu thứ nhất có thể được trả lời bằng URL authorization. Câu thứ hai cần kiểm tra nghiệp vụ có thẩm quyền, không thể suy từ việc request đã qua chain.
+The first question can be answered by URL authorization. The second requires authoritative domain checks and cannot be inferred from the request having passed through the chain.
 
-## 4. Chọn chain đúng trước khi chọn rule
+## 4. Choose the Right Chain Before Choosing Rules
 
-### 4.1. Hai cấp matcher
+### 4.1. Two Levels of Matchers
 
-Trong cấu hình Java:
+In Java configuration:
 
-- `securityMatcher(...)` giới hạn những request mà một chain có thể xử lý.
-- `requestMatchers(...)` bên trong `authorizeHttpRequests` chọn rule authorization trong chain đó.
+- `securityMatcher(...)` restricts which requests a chain can handle.
+- `requestMatchers(...)` inside `authorizeHttpRequests` selects authorization rules within that chain.
 
-Nếu chain có ưu tiên cao đã match, request không được đi tiếp qua mọi chain khác để cộng dồn chính sách. Một rule ở chain phía sau có thể không bao giờ áp dụng cho request ấy.
+Once a higher-priority chain matches, the request does not continue through every other chain to accumulate policies. A rule in a later chain might never apply to that request.
 
-Tài liệu [Java Configuration](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/java.html#_choosing_securitymatcher_or_requestmatchers) giải thích hai cấp matcher và lưu ý request không match chain nào sẽ không được Spring Security bảo vệ. Vì vậy cần có chain bao phủ phần còn lại của ứng dụng.
+The [Java Configuration](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/java.html#_choosing_securitymatcher_or_requestmatchers) documentation explains the two matcher levels and notes that a request matching no chain will not be protected by Spring Security. Therefore, a chain covering the rest of the application is necessary.
 
-### 4.2. `anyRequest()` chỉ có nghĩa trong chain đang xét
+### 4.2. `anyRequest()` Only Applies Within the Current Chain
 
-Ví dụ một chain chỉ match `/account-recovery/**`, thì `anyRequest().denyAll()` ở trong đó chỉ chặn các request còn lại thuộc phạm vi chain ấy.
+For example, if a chain only matches `/account-recovery/**`, then `anyRequest().denyAll()` inside it only blocks remaining requests within that chain's scope.
 
-Nó không chặn toàn bộ ứng dụng. Ngược lại, một catch-all chain có thứ tự quá cao có thể lấy mất recovery request trước khi chain chuyên biệt có cơ hội xử lý.
+It does not block the entire application. Conversely, a catch-all chain with too high a precedence can intercept recovery requests before the dedicated chain has a chance to handle them.
 
-Với endpoint nhạy cảm, nên xác định cả method và path. Cho phép POST hoàn tất recovery không có nghĩa cho phép GET, PUT hoặc mọi route thêm sau này trong cùng namespace.
+For sensitive endpoints, specify both HTTP method and path. Permitting POST to complete recovery does not mean permitting GET, PUT, or every route added later under the same namespace.
 
-### 4.3. Kiểm tra path theo thực tế triển khai
+### 4.3. Verify Paths Against Deployment Reality
 
-Context path, servlet path, proxy rewrite và nhiều servlet có thể làm cách match khác với điều lập trình viên đang tưởng tượng.
+Context path, servlet path, proxy rewrites, and multiple servlets can cause matching to behave differently from what a developer assumes.
 
-Đừng mặc định một annotation controller và một chuỗi matcher chắc chắn nói về cùng URL sau mọi lớp proxy. Ranh giới phải được xác nhận bằng request thực tế và cấu hình của môi trường triển khai.
+Do not assume a controller annotation and a matcher string necessarily refer to the same URL behind every proxy layer. The boundary must be verified against actual requests and the deployment environment configuration.
 
-Các route quản trị hoặc hỗ trợ không nên vô tình nằm dưới một wildcard công khai rộng như `/account-recovery/**` mà không có rule chặn rõ.
+Administrative or support routes must not accidentally fall under a broad public wildcard such as `/account-recovery/**` without an explicit blocking rule.
 
-## 5. `permitAll()` khác với bỏ qua Spring Security
+## 5. `permitAll()` Is Different from Bypassing Spring Security
 
-### 5.1. `permitAll()` chỉ giải quyết authorization ở cửa HTTP
+### 5.1. `permitAll()` Only Solves Authorization at the HTTP Gate
 
-Một request được permit vẫn có thể bị các kiểm soát khác từ chối, chẳng hạn CSRF. Nó cũng vẫn đi qua các filter được cấu hình trong chain.
+A permitted request can still be rejected by other controls, such as CSRF. It also still traverses the filters configured in the chain.
 
-Theo [Authorize HttpServletRequests](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/authorize-http-requests.html), các rule authorization được xét theo thứ tự, và `permitAll` cho phép truy cập endpoint mà không yêu cầu quyền tại rule đó.
+According to [Authorize HttpServletRequests](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/authorize-http-requests.html), authorization rules are evaluated in order, and `permitAll` allows access to an endpoint without requiring an authority at that rule.
 
-Trong recovery, cách dùng hợp lý là:
+In recovery, the proper usage is:
 
 ~~~text
 HTTP layer:
-    Cho phép gọi endpoint bắt đầu/hoàn tất recovery.
+    Allow calling the recovery initiation/completion endpoints.
 
 Domain layer:
-    Chỉ thay đổi tài khoản nếu bằng chứng, grant và trạng thái đều hợp lệ.
+    Modify the account only if the proof, grant, and state are all valid.
 ~~~
 
-Tên “public endpoint” không làm cho thao tác bên trong trở thành thao tác không cần kiểm chứng.
+The label "public endpoint" does not turn the operation inside into an unverified operation.
 
-### 5.2. Không dùng `web.ignoring()` để chữa lỗi recovery
+### 5.2. Do Not Use `web.ignoring()` to Fix Recovery Errors
 
-Bỏ qua namespace recovery ở mức web security có thể bỏ luôn các filter bảo vệ mà ứng dụng đang dựa vào. Nó không tương đương với permit một số endpoint cần thiết trong chain.
+Bypassing the recovery namespace at the web security level can also skip protective filters the application relies on. It is not equivalent to permitting specific required endpoints inside the chain.
 
-Nếu gặp 403, cần xác định nó đến từ CSRF, authorization hay kiểm tra nghiệp vụ. Đưa cả namespace ra khỏi Spring Security chỉ làm mất kiểm soát mà chưa giải quyết nguyên nhân.
+If you encounter a 403, determine whether it comes from CSRF, authorization, or a domain check. Pulling the entire namespace out of Spring Security only removes controls without addressing the root cause.
 
-Tương tự, thêm `permitAll()` không tự sửa được một custom filter vẫn bắt token đăng nhập cho mọi path. Cần điều chỉnh phạm vi và thứ tự của filter đó theo thiết kế.
+Similarly, adding `permitAll()` will not automatically fix a custom filter that still enforces login tokens on every path. That filter's scope and ordering must be adjusted according to the design.
 
-## 6. Một cấu hình tách ranh giới cho browser recovery
+## 6. A Boundary-Separating Configuration for Browser Recovery
 
-Giả sử ứng dụng dùng cùng origin, recovery có các endpoint:
+Suppose an application uses the same origin, with recovery endpoints as follows:
 
-| Endpoint | Vai trò |
+| Endpoint | Role |
 |---|---|
-| GET `/account-recovery/csrf` | Cấp dữ liệu CSRF cho client chưa đăng nhập |
-| POST `/account-recovery/requests` | Tiếp nhận yêu cầu bắt đầu recovery |
-| POST `/account-recovery/password/complete` | Nhận bằng chứng/grant và mật khẩu mới |
-| Các route recovery khác | Bị từ chối cho đến khi được thiết kế rõ |
+| GET `/account-recovery/csrf` | Issues CSRF data for unauthenticated clients |
+| POST `/account-recovery/requests` | Accepts requests to initiate recovery |
+| POST `/account-recovery/password/complete` | Receives proof/grant and the new password |
+| Other recovery routes | Denied until explicitly designed |
 
-Thiết kế minh họa chọn:
+The illustrative design chooses to:
 
-- Giữ CSRF cho luồng browser.
-- Không nạp/lưu authentication ứng dụng qua session trong recovery chain.
-- Không biến recovery thành form login hoặc HTTP Basic.
-- Không lưu recovery request thành saved request để phát lại sau đăng nhập.
-- Đặt một chain khác bao phủ phần còn lại.
+- Keep CSRF enabled for browser flows.
+- Not load/save application authentication via session in the recovery chain.
+- Not turn recovery into form login or HTTP Basic.
+- Not store recovery requests as saved requests to be replayed after login.
+- Place another chain to cover the rest of the application.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -210,52 +210,52 @@ public class RecoveryBoundaryConfiguration {
 }
 ~~~
 
-Đây là phần cấu hình ranh giới; nó giả định cơ chế đăng nhập bình thường được cấu hình ở ứng dụng. Không có tài khoản demo, provider recovery hoặc chính sách MFA tự động được tạo bởi đoạn code này.
+This is the boundary configuration; it assumes standard login is configured in the application. No demo accounts, recovery providers, or MFA policies are automatically created by this snippet.
 
-### 6.1. Vì sao dùng `NullSecurityContextRepository`?
+### 6.1. Why Use `NullSecurityContextRepository`?
 
-Repository này không lưu authentication cho request sau. Trong cấu hình trên, recovery được thiết kế như luồng sử dụng bằng chứng riêng, không lấy session ứng dụng cũ làm bằng chứng ngầm.
+This repository does not persist authentication for subsequent requests. In the configuration above, recovery is designed as a flow using dedicated proof, rather than treating an old application session as implicit proof.
 
-Cách hoạt động của các repository được mô tả trong [Persisting Authentication](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/persistence.html). Phải phân biệt nơi lưu context với nơi kiểm tra bằng chứng recovery.
+How repositories work is described in [Persisting Authentication](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/persistence.html). Where the context is stored must be distinguished from where recovery proof is verified.
 
-Lựa chọn này không có nghĩa:
+This choice does not mean:
 
-- Mọi ứng dụng đều phải tách theo cách này.
-- Session đang tồn tại của ứng dụng đã bị thu hồi.
-- Không thành phần nào còn tạo `HttpSession`.
-- Code phía sau không thể tự ghi authentication bằng cách khác.
+- Every application must split chains in this exact way.
+- Existing application sessions have been revoked.
+- No component can still create an `HttpSession`.
+- Downstream code cannot write authentication through another mechanism.
 
-Đặc biệt, CSRF repository mặc định có thể sử dụng session. **Không lưu authentication qua session** và **không dùng session cho bất kỳ mục đích nào** là hai điều khác nhau.
+In particular, the default CSRF repository may use the session. **Not persisting authentication across sessions** and **not using a session for any purpose** are two different things.
 
-Nếu policy cần tận dụng một authenticator còn hoạt động để xác thực lại, nên có luồng được thiết kế riêng cho trường hợp ấy. Ví dụ tách anonymous recovery khỏi authenticated credential management, thay vì lén đọc session cũ trong service.
+If policy requires leveraging an active authenticator for re-authentication, there should be a flow explicitly designed for that case. For example, separate anonymous recovery from authenticated credential management rather than quietly reading an old session inside the service.
 
-### 6.2. Vì sao tắt request cache cho chain recovery?
+### 6.2. Why Disable Request Cache on the Recovery Chain?
 
-Một saved request phù hợp cho luồng truy cập trang được bảo vệ rồi đăng nhập. Với recovery, không nên để việc đăng nhập sau đó vô tình phát lại một request chứa thông tin nhạy cảm hoặc làm lẫn mục tiêu recovery với đích truy cập ứng dụng.
+A saved request is appropriate for flows where a user accesses a protected page and then signs in. For recovery, subsequent sign-in must not accidentally replay a request containing sensitive information or conflate a recovery target with an application destination.
 
-Tắt request cache ở chain recovery không tắt bộ cache của mọi thành phần, cũng không thay thế `Cache-Control` trên response. Hai cơ chế có mục đích khác nhau.
+Disabling the request cache on the recovery chain does not disable caching in every component, nor does it replace `Cache-Control` on responses. The two mechanisms serve different purposes.
 
-### 6.3. Chain này không tự bao phủ mọi lối vào
+### 6.3. This Chain Does Not Automatically Cover All Entry Points
 
-Nếu có GraphQL, RPC, message consumer hoặc service nội bộ thực hiện cùng thao tác thay credential, chúng cũng phải gọi logic cấp quyền thích hợp.
+If GraphQL, RPC, message consumers, or internal services perform the same credential replacement operation, they must also invoke the appropriate authorization logic.
 
-Tương tự, filter được đăng ký trực tiếp với servlet container có thể chạy ngoài dự đoán của riêng chain trên. Cần hiểu cấu hình thực tế, không chỉ nhìn hai bean `SecurityFilterChain`.
+Likewise, filters registered directly with the servlet container may run outside the expectations of the two chains above. You must understand the actual runtime configuration, not just look at two `SecurityFilterChain` beans.
 
-## 7. Giữ CSRF đúng cho luồng browser
+## 7. Keep CSRF Properly Configured for Browser Flows
 
-### 7.1. Anonymous không có nghĩa không có CSRF
+### 7.1. Anonymous Does Not Mean No CSRF
 
-CSRF liên quan tới việc browser tự gửi ngữ cảnh như cookie khi bị một site khác tác động. Người chưa đăng nhập vẫn có thể có session dùng cho CSRF hoặc trạng thái recovery.
+CSRF involves the browser automatically sending ambient context such as cookies when triggered by another site. An unauthenticated user may still have a session used for CSRF or recovery state.
 
-Do đó, không nên suy rằng endpoint permitAll thì không cần CSRF. Cũng không nên tắt toàn bộ CSRF chỉ vì đang truyền recovery token trong JSON.
+Therefore, do not conclude that a `permitAll` endpoint does not need CSRF. Also do not disable CSRF globally simply because a recovery token is passed in JSON.
 
-Một recovery token là bằng chứng nghiệp vụ; CSRF token là kiểm soát nguồn gốc/ngữ cảnh request theo thiết kế của ứng dụng. Có trường hợp bearer-only API cần mô hình khác, nhưng phải đánh giá theo cơ chế truyền credential thực tế.
+A recovery token is domain proof; a CSRF token is a request origin/context control per the application's design. Some bearer-only APIs require a different model, but that must be evaluated based on the actual credential transport mechanism.
 
-[Spring Security CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html) mô tả bảo vệ mặc định với unsafe methods và cách client lấy token qua endpoint trước khi xác thực.
+[Spring Security CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html) describes default protection for unsafe methods and how a client obtains a token via an endpoint prior to authentication.
 
-### 7.2. Endpoint lấy CSRF token
+### 7.2. Endpoint to Obtain the CSRF Token
 
-Một controller nhỏ cho cấu hình trên:
+A small controller for the configuration above:
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -291,7 +291,7 @@ public class RecoveryCsrfController {
 }
 ~~~
 
-Client cần giữ cookie tương ứng và gửi token theo tên header được trả về. Với cách xử lý CSRF mặc định của dòng tham chiếu, dùng token được endpoint cung cấp thay vì tự giả định có thể đọc một cookie và gửi lại dưới mọi cấu hình.
+The client must retain the corresponding cookie and send the token under the returned header name. With the default CSRF handling in the reference release line, use the token provided by the endpoint instead of assuming a cookie can be read and sent back under all configurations.
 
 ~~~javascript
 const csrfResponse = await fetch("/account-recovery/csrf", {
@@ -300,7 +300,7 @@ const csrfResponse = await fetch("/account-recovery/csrf", {
 });
 
 if (!csrfResponse.ok) {
-  throw new Error("Không thể chuẩn bị request khôi phục");
+  throw new Error("Unable to prepare recovery request");
 }
 
 const csrf = await csrfResponse.json();
@@ -322,21 +322,21 @@ const response = await fetch(
 );
 ~~~
 
-Các biến cuối là giá trị từ luồng giao diện đã được thiết kế, không phải chuỗi hardcode. Không ghi chúng vào console, analytics hoặc error report.
+The final variables represent values from a properly designed UI flow, not hardcoded strings. Do not log them to the console, analytics, or error reports.
 
-Không cho phép một origin tùy ý có credential đọc endpoint CSRF. Nếu triển khai cross-origin, cần thiết kế CORS, cookie, trusted origins và CSRF như một hệ thống thống nhất.
+Do not allow an arbitrary origin with credentials to read the CSRF endpoint. In cross-origin deployments, CORS, cookies, trusted origins, and CSRF must be designed as a unified system.
 
-### 7.3. CORS, SameSite và CSRF không thay thế nhau
+### 7.3. CORS, SameSite, and CSRF Do Not Replace Each Other
 
-CORS kiểm soát một số quyền tương tác của browser giữa các origin; nó không phải bộ verifier recovery. SameSite là một thuộc tính cookie hỗ trợ giảm một số đường tấn công, không tự giải quyết mọi nguồn request không mong muốn.
+CORS controls certain browser cross-origin interactions; it is not a recovery verifier. SameSite is a cookie attribute that helps mitigate certain attack paths; it does not by itself eliminate all unwanted request sources.
 
-Nếu dùng cookie recovery, browser tự đính kèm cookie ấy trong những điều kiện cấu hình cho phép. Cần đánh giá lại CSRF ngay cả khi không lưu authentication bằng session.
+If a recovery cookie is used, the browser automatically attaches that cookie under the configured conditions. CSRF must be re-evaluated even when authentication is not stored in a session.
 
-GET không nên tiêu thụ token hoặc cập nhật credential. Trình quét email, trình duyệt tải trước và proxy có thể mở link. Landing page có thể phục vụ bước trình bày, nhưng thao tác thay đổi cần request và kiểm chứng thích hợp.
+GET requests must not consume tokens or update credentials. Email scanners, browser prefetchers, and proxies can open links. A landing page may serve the presentation step, while state-changing actions require appropriate requests and verification.
 
-## 8. Controller chỉ chuyển một lệnh có phạm vi rõ
+## 8. The Controller Only Dispatches a Clearly Scoped Command
 
-Một controller hoàn tất password recovery có thể gọi application service:
+A password recovery completion controller can invoke an application service:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -399,30 +399,30 @@ public class CompletePasswordRecoveryController {
 }
 ~~~
 
-`TrustedRecoveryTenantResolver` và `CompletePasswordRecoveryService` là các thành phần miền cần được triển khai; đoạn này chỉ minh họa ranh giới controller. Bean Validation, JSON và Spring MVC phải được cấu hình trong ứng dụng dùng ví dụ.
+`TrustedRecoveryTenantResolver` and `CompletePasswordRecoveryService` are domain components that must be implemented; this snippet only illustrates the controller boundary. Bean Validation, JSON, and Spring MVC must be configured in the application using the example.
 
-Điểm cần giữ:
+Points to preserve:
 
-- Không nhận account ID rồi tin rằng người gọi có quyền với account đó.
-- Không chọn subject từ một session không liên quan tới grant.
-- Không set `SecurityContextHolder` chỉ vì service trả thành công.
-- Không trả lại token hoặc password trong response.
-- Không dùng `@NotBlank` thay cho kiểm tra token và policy mật khẩu.
+- Do not accept an account ID and trust that the caller is authorized for that account.
+- Do not pick the subject from a session unrelated to the grant.
+- Do not set `SecurityContextHolder` simply because the service returned successfully.
+- Do not echo the token or password back in the response.
+- Do not use `@NotBlank` as a substitute for token verification and password policy checks.
 
-Record có secret được override `toString` để tránh một đường rò rỉ dễ gặp. `WRITE_ONLY` giúp không serialize các property này ra JSON theo cấu hình Jackson tương ứng, nhưng không ngăn HTTP body logger, APM hoặc debugger thu chúng.
+The record containing secrets overrides `toString` to prevent a common leak path. `WRITE_ONLY` prevents Jackson from serializing these properties into JSON under the corresponding configuration, but it does not prevent HTTP body loggers, APM agents, or debuggers from capturing them.
 
-Ứng dụng vẫn cần giới hạn kích thước request và độ dài trường theo profile hợp lệ, đồng thời kiểm soát log ở mọi lớp.
+The application still needs to enforce request size limits and field length limits according to a valid profile, and control logging across all layers.
 
-### 8.1. Tenant phải được giải quyết bằng ngữ cảnh có căn cứ
+### 8.1. Tenant Must Be Resolved from Grounded Context
 
-Resolver cần dựa trên mô hình tenant của ứng dụng: host đã được xác minh, route đã ánh xạ và cấu hình tin cậy, hoặc cơ chế tương đương.
+The resolver must rely on the application's tenant model: verified host, mapped route with trusted configuration, or an equivalent mechanism.
 
-Một header `X-Tenant-ID` do client tự gửi chưa tự chứng minh phạm vi. Khi lookup token và attempt, service vẫn phải kiểm tra chúng thuộc đúng tenant và subject.
+A client-supplied `X-Tenant-ID` header does not by itself prove scope. When looking up the token and attempt, the service must still verify that they belong to the right tenant and subject.
 
-Nếu cùng browser đang có session tài khoản A nhưng token hợp lệ thuộc tài khoản B, thao tác phải tuân theo chính sách và subject của bằng chứng được kiểm tra, không trộn ngầm hai danh tính.
+If the same browser holds a session for account A while a valid token belongs to account B, the operation must follow policy and the verified proof's subject, never silently mixing the two identities.
 
-### 8.2. Endpoint bắt đầu cần phản hồi công khai phù hợp
+### 8.2. The Initiation Endpoint Needs an Appropriate Public Response
 
-POST requests có thể tiếp nhận một account hint và trả thông điệp chung theo policy. Backend vẫn cần xử lý rate limit, danh tính chưa rõ, lựa chọn phương án và rủi ro.
+POST requests may accept an account hint and return a generic message according to policy. The backend still needs to handle rate limiting, ambiguous identities, method selection, and risk.
 
-Phản hồi “đã tiếp nhận” không nên được hiểu là đã phát một grant. Không dựa vào status HTTP của bước bắt đầu để gán người gọi là chủ tài khoản.
+An "accepted" response must not be interpreted as a grant having been issued. Do not rely on the HTTP status of the initiation step to treat the caller as the account owner.

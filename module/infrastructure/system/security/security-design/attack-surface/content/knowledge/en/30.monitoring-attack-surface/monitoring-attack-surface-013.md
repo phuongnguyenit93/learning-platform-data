@@ -1,253 +1,253 @@
 # Evidence retention
 
-## Mục tiêu
+## Objectives
 
-Giám sát bề mặt tấn công tạo ra nhiều loại bằng chứng: inventory tài sản, endpoint và cổng mạng, thay đổi cấu hình, luồng kết nối, log định danh, cảnh báo, kết quả quét, SBOM, quyết định xử lý và dữ liệu điều tra sự cố. Nếu bằng chứng bị xóa quá sớm, ghi đè, thiếu ngữ cảnh hoặc không thể chứng minh tính toàn vẹn, tổ chức khó xác định thay đổi đã xảy ra, tái dựng đường tấn công và xác minh biện pháp khắc phục.
+Attack surface monitoring produces diverse evidence: asset inventories, endpoints and network ports, configuration changes, connection flows, identity logs, alerts, scan results, SBOMs, handling decisions, and incident investigation data. If evidence is deleted too early, overwritten, lacks context, or cannot prove integrity, organizations struggle to determine what changes occurred, reconstruct attack paths, and verify remediation.
 
-Evidence retention là hoạt động xác định bằng chứng nào cần lưu, lưu ở đâu, trong bao lâu, ai được truy cập và cách bảo đảm tính toàn vẹn trong suốt vòng đời. Mục tiêu là duy trì đủ dữ liệu để phát hiện, điều tra, kiểm toán và cải tiến kiểm soát, đồng thời giới hạn việc lưu trữ dữ liệu không cần thiết.
+Evidence retention is the activity of defining which evidence must be stored, where, for how long, who may access it, and how integrity is preserved across its lifecycle. The goal is maintaining sufficient data for detection, investigation, auditing, and control improvement while limiting unnecessary data retention.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân loại bằng chứng giám sát theo mục đích và mức độ nhạy cảm.
-- Thiết kế lịch lưu giữ theo rủi ro, yêu cầu nghiệp vụ và nghĩa vụ áp dụng.
-- Bảo vệ tính toàn vẹn, nguồn gốc, thời gian và chuỗi bàn giao của bằng chứng.
-- Quản lý quyền truy cập, bản sao, backup, legal hold và xóa an toàn.
-- Kiểm tra khả năng truy xuất và sử dụng bằng chứng trong điều tra sự cố.
+- Classify monitoring evidence by purpose and sensitivity.
+- Design retention schedules aligned with risk, business needs, and applicable obligations.
+- Protect integrity, provenance, timing, and chain of custody of evidence.
+- Manage access permissions, copies, backups, legal holds, and secure deletion.
+- Test evidence retrieval and usability during incident investigations.
 
-## 1. Vai trò của evidence retention
+## 1. The role of evidence retention
 
-Một cảnh báo chỉ mô tả điều hệ thống phát hiện tại một thời điểm. Để hiểu sự kiện, đội bảo mật có thể cần biết trạng thái trước đó, thay đổi cấu hình, danh tính thực hiện, nguồn kết nối, artifact được triển khai và hành động khắc phục. Bằng chứng cần được lưu đủ lâu để tương quan sự kiện theo thời gian, phân tích xu hướng và xác nhận sự cố đã được xử lý.
+An alert describes only what a system detected at a single moment. To understand an event, security teams often need prior states, configuration changes, the acting identity, connection sources, deployed artifacts, and remediation actions. Evidence must be retained long enough to correlate events over time, analyze trends, and confirm incidents are resolved.
 
-Trong monitoring attack surface, bằng chứng thường trả lời các câu hỏi:
+In monitoring the attack surface, evidence typically answers:
 
-- Tài sản, endpoint, cổng hoặc dependency nào tồn tại tại thời điểm xảy ra sự kiện?
-- Cấu hình và mức exposure đã thay đổi như thế nào, ai thực hiện và qua kênh nào?
-- Danh tính nào truy cập tài nguyên, từ đâu, vào lúc nào và với quyền gì?
-- Đường mạng hoặc luồng dữ liệu nào đã được sử dụng?
-- Công cụ giám sát có hoạt động đầy đủ và đồng bộ thời gian không?
-- Biện pháp containment/remediation đã được áp dụng và xác minh ra sao?
-- Có thể tái dựng quyết định và chứng minh kết quả sau sự cố không?
+- Which assets, endpoints, ports, or dependencies existed at the time of an event?
+- How did configurations and exposure change, who made the change, and via which channel?
+- Which identities accessed resources, from where, when, and with what permissions?
+- Which network paths or data flows were used?
+- Were monitoring tools operating completely and time-synchronized?
+- How were containment/remediation measures applied and verified?
+- Can decisions be reconstructed and outcomes proven after an incident?
 
-Retention quá ngắn có thể làm mất dữ liệu cần cho điều tra; retention không giới hạn làm tăng chi phí, rủi ro riêng tư và phạm vi dữ liệu có thể bị lộ. Chính sách cần cân bằng nhu cầu bằng chứng với nguyên tắc tối thiểu hóa dữ liệu.
+Retention that is too short destroys investigative data; unlimited retention increases costs, privacy exposure, and breach surface. Policies must balance evidence needs against data minimization principles.
 
-## 2. Phân loại bằng chứng cần lưu
+## 2. Classifying evidence to retain
 
-Không phải mọi telemetry có cùng giá trị hoặc cùng thời hạn. Phân loại theo mục đích, độ nhạy cảm và khả năng cần dùng lại:
+Not all telemetry holds equal value or requires the same retention window. Classify by purpose, sensitivity, and likelihood of reuse:
 
-| Nhóm bằng chứng | Ví dụ | Mục đích |
+| Evidence category | Examples | Purpose |
 |---|---|---|
-| Asset/configuration inventory | Cloud resource, hostname, service, listener, security group và owner | Tái dựng trạng thái tài sản và baseline |
-| Change/audit event | Commit, deploy, IAM change, firewall rule, API gateway update | Xác định ai thay đổi gì và khi nào |
-| Network telemetry | Flow log, DNS, proxy, WAF, firewall và connection metadata | Tái dựng đường truy cập và exposure |
-| Identity telemetry | Login, token issuance, privilege change, key creation và revoke | Xác định principal và hoạt động credential |
-| Endpoint/runtime telemetry | Process, socket, EDR alert, container và workload event | Xác định hành vi trên host/workload |
-| Security findings | Vulnerability scan, secret scan, SBOM, API discovery và policy violation | Theo dõi phát hiện và trạng thái xử lý |
-| Incident evidence | Timeline, forensic image, packet capture, export log và analyst note | Điều tra, báo cáo và chain of custody |
-| Response/remediation record | Containment action, ticket, approval, retest và recovery evidence | Chứng minh hành động và kết quả |
-| Monitoring health | Agent heartbeat, ingestion delay, dropped event và pipeline error | Đánh giá độ đầy đủ và độ tin cậy của telemetry |
+| Asset/configuration inventory | Cloud resources, hostnames, services, listeners, security groups, and owners | Reconstruct asset states and baselines |
+| Change/audit events | Commits, deploys, IAM changes, firewall rules, API gateway updates | Determine who changed what and when |
+| Network telemetry | Flow logs, DNS, proxies, WAF, firewalls, and connection metadata | Reconstruct access paths and exposure |
+| Identity telemetry | Logins, token issuances, privilege changes, key creations, and revocations | Identify principals and credential activity |
+| Endpoint/runtime telemetry | Processes, sockets, EDR alerts, container and workload events | Determine host/workload behavior |
+| Security findings | Vulnerability scans, secret scans, SBOMs, API discovery, and policy violations | Track findings and handling status |
+| Incident evidence | Timelines, forensic images, packet captures, export logs, and analyst notes | Investigation, reporting, and chain of custody |
+| Response/remediation records | Containment actions, tickets, approvals, retests, and recovery evidence | Prove actions and outcomes |
+| Monitoring health | Agent heartbeats, ingestion delays, dropped events, and pipeline errors | Assess telemetry completeness and reliability |
 
-Tách dữ liệu vận hành thông thường khỏi bằng chứng điều tra có yêu cầu bảo toàn cao. Một log tổng hợp có thể đủ cho dashboard nhưng không đủ để tái dựng sự kiện. Với dữ liệu nhạy cảm hoặc bằng chứng có thể dùng trong quy trình pháp lý, áp dụng kiểm soát riêng theo chính sách của tổ chức.
+Separate routine operational data from investigative evidence requiring high preservation guarantees. Aggregate logs may suffice for dashboards yet prove inadequate for reconstructing events. For sensitive data or evidence potentially used in formal legal processes, apply dedicated controls per organizational policy.
 
-## 3. Xây dựng retention schedule
+## 3. Building a retention schedule
 
-Retention schedule xác định thời gian lưu và cách xử lý khi hết hạn cho từng nhóm dữ liệu. Không áp dụng một thời hạn duy nhất cho mọi log. Cần xem xét:
+A retention schedule defines retention periods and expiration handling for each data category. Do not apply a single duration across all logs. Consider:
 
-- Mục đích sử dụng: giám sát tức thời, điều tra sự cố, phân tích xu hướng hay kiểm toán.
-- Mức rủi ro của tài sản và dữ liệu: public, internal, confidential hoặc restricted.
-- Thời gian phát hiện thường gặp: sự cố có thể được phát hiện sau nhiều ngày hoặc nhiều tuần.
-- Chu kỳ nghiệp vụ: batch, đối soát, mùa cao điểm và lịch triển khai.
-- Yêu cầu hợp đồng, quy định và chính sách nội bộ áp dụng cho loại dữ liệu.
-- Chi phí lưu trữ, tốc độ truy vấn, khả năng nén và bản sao.
-- Khả năng dữ liệu chứa thông tin cá nhân, credential hoặc nội dung nhạy cảm.
-- Nhu cầu bảo toàn đặc biệt khi có incident, investigation hoặc legal hold.
+- Intended use: real-time monitoring, incident investigation, trend analysis, or auditing.
+- Asset and data risk: public, internal, confidential, or restricted.
+- Typical dwell time: incidents may be discovered days or weeks after occurrence.
+- Business cycles: batch processing, reconciliation, peak seasons, and deployment calendars.
+- Contractual, regulatory, and internal policy obligations applicable to the data type.
+- Storage costs, query speed, compression capabilities, and replicas.
+- Whether data may contain personal information, credentials, or sensitive payloads.
+- Special preservation needs during incidents, investigations, or legal holds.
 
-Ví dụ về cách thiết kế schedule nội bộ:
+Example internal schedule design:
 
-| Loại dữ liệu | Mục đích chính | Cách xác định thời hạn |
+| Data type | Primary purpose | How to determine duration |
 |---|---|---|
-| Security alert và triage record | Điều phối và xử lý cảnh báo | Theo SLA, thời gian điều tra và nhu cầu phân tích tái diễn |
-| Identity/cloud audit | Tái dựng hoạt động principal và thay đổi control plane | Theo mức đặc quyền, mức trọng yếu và nghĩa vụ áp dụng |
-| Network flow/DNS/proxy | Tìm đường kết nối và exfiltration | Theo độ nhạy cảm tài sản, độ trễ phát hiện và dung lượng |
-| Endpoint/EDR event | Điều tra hành vi process và host | Theo criticality, khả năng truy vấn và incident history |
-| Asset/configuration snapshot | So sánh baseline và drift | Giữ các phiên bản cần cho vòng đời thay đổi và điều tra |
-| Scan/SBOM/finding | Theo dõi trạng thái thành phần và remediation | Gắn với artifact lifecycle, release và yêu cầu kiểm toán |
-| Incident evidence | Bảo toàn sự kiện cụ thể | Theo case policy, legal hold và phê duyệt của chủ sở hữu |
-| Monitoring health | Chứng minh độ bao phủ nguồn | Theo chu kỳ đánh giá hiệu quả và thời gian phát hiện điểm mù |
+| Security alerts and triage records | Alert coordination and handling | Based on SLAs, investigation times, and recurrence-analysis needs |
+| Identity/cloud audits | Reconstruct principal activity and control-plane changes | Based on privilege levels, criticality, and applicable obligations |
+| Network flows/DNS/proxies | Trace connection paths and exfiltration | Based on asset sensitivity, detection latency, and volume |
+| Endpoint/EDR events | Investigate process and host behavior | Based on criticality, queryability, and incident history |
+| Asset/configuration snapshots | Compare baselines and drift | Retain versions required across change lifecycles and investigations |
+| Scans/SBOMs/findings | Track component states and remediation | Tied to artifact lifecycles, releases, and audit needs |
+| Incident evidence | Preserve specific event records | Based on case policies, legal holds, and owner approvals |
+| Monitoring health | Prove source coverage | Based on effectiveness review cycles and blind-spot detection times |
 
-Các khoảng thời gian cụ thể phải do tổ chức xác định dựa trên nghĩa vụ thực tế và đánh giá rủi ro. Bảng trên là khung thiết kế, không phải thời hạn pháp lý mặc định.
+Exact retention intervals must be determined by the organization based on actual obligations and risk assessments. The table above is a design framework, not default legal mandates.
 
-## 4. Bảo đảm nguồn gốc và tính toàn vẹn
+## 4. Ensuring provenance and integrity
 
-Bằng chứng chỉ có giá trị khi có thể xác định nguồn và chứng minh dữ liệu không bị thay đổi ngoài kiểm soát. Mỗi bản ghi hoặc tập dữ liệu quan trọng nên có metadata:
+Evidence has value only when its origin can be established and unauthorized modification can be ruled out. Each critical record or dataset should carry metadata:
 
-- Evidence ID duy nhất và loại bằng chứng.
-- Nguồn tạo: hệ thống, account, host, service, sensor hoặc người thu thập.
-- Thời điểm sự kiện và thời điểm thu thập, kèm múi giờ hoặc chuẩn thời gian.
-- Phạm vi: asset, environment, tenant, region và query/filter đã dùng.
-- Công cụ, phiên bản, cấu hình và trạng thái sức khỏe nguồn.
-- Người hoặc service thực hiện export, chuyển giao và lưu trữ.
-- Checksum/hash, chữ ký hoặc cơ chế xác minh toàn vẹn phù hợp.
-- Phân loại dữ liệu, quyền truy cập, retention class và legal hold status.
+- Unique Evidence ID and evidence type.
+- Origin: system, account, host, service, sensor, or collector identity.
+- Event timestamp and collection timestamp, with timezone or time standard.
+- Scope: asset, environment, tenant, region, and queries/filters used.
+- Tool, version, configuration, and source health state.
+- Person or service performing export, transfer, and storage.
+- Appropriate checksums/hashes, signatures, or integrity verification mechanisms.
+- Data classification, access permissions, retention class, and legal hold status.
 
-Đồng bộ thời gian giữa nguồn log bằng cơ chế thời gian tin cậy và giám sát sai lệch. Giữ cả event timestamp và ingestion timestamp để nhận diện log đến trễ. Nếu nguồn có thể ghi lại hoặc gửi trùng, ghi rõ cách xử lý deduplication mà vẫn giữ liên kết đến bản gốc.
+Synchronize clocks across log sources using trusted time mechanisms and monitor drift. Retain both event timestamps and ingestion timestamps to identify delayed logs. If sources can re-record or emit duplicates, document how deduplication works while preserving links to originals.
 
-Với bằng chứng điều tra, lưu bản gốc ở vùng chỉ đọc hoặc cơ chế immutable/WORM phù hợp. Tạo hash khi thu thập và xác minh lại sau khi chuyển, sao chép hoặc export. Ghi lại mọi thao tác truy cập và thay đổi metadata. Không chỉnh sửa trực tiếp bản gốc để thêm chú thích; lưu analyst note hoặc bản làm việc riêng có liên kết Evidence ID.
+For investigative evidence, store originals in read-only storage or appropriate immutable/WORM mechanisms. Compute hashes at collection time and re-verify after transfers, copies, or exports. Log every access and metadata modification. Never edit originals directly to add annotations; store analyst notes or working copies separately linked via Evidence ID.
 
-## 5. Chain of custody cho bằng chứng sự cố
+## 5. Chain of custody for incident evidence
 
-Chain of custody là hồ sơ ghi nhận ai đã thu thập, truy cập, chuyển giao, sao chép và lưu giữ bằng chứng, vào thời điểm nào và với mục đích gì. Điều này đặc biệt quan trọng với packet capture, forensic image, dữ liệu xác thực, snapshot cloud và bản export có thể phục vụ điều tra chính thức.
+Chain of custody records who collected, accessed, transferred, copied, and retained evidence, when, and for what purpose. This is especially important for packet captures, forensic images, authentication data, cloud snapshots, and exports supporting formal investigations.
 
-Một bản ghi bàn giao nên có:
+A custody record should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Evidence ID | Định danh duy nhất và liên kết case |
-| Description | Mô tả dữ liệu, tài sản và khoảng thời gian |
-| Collector | Người hoặc service thu thập |
-| Collection method | Công cụ, lệnh/quy trình và phiên bản |
-| Timestamp | Thời điểm thu thập, timezone và đồng hồ nguồn |
-| Integrity | Hash/checksum, chữ ký hoặc kết quả xác minh |
-| Storage location | Kho lưu trữ được kiểm soát và phân loại |
-| Transfer history | Người giao/nhận, thời điểm và mục đích |
-| Access history | Người truy cập, hành động và kết quả |
-| Retention/hold | Thời hạn, ngày rà soát và trạng thái hold |
+| Evidence ID | Unique identifier and case link |
+| Description | Description of data, asset, and time range |
+| Collector | Person or service performing collection |
+| Collection method | Tool, command/procedure, and version |
+| Timestamp | Collection time, timezone, and source clock |
+| Integrity | Hash/checksum, signature, or verification result |
+| Storage location | Controlled and classified repository |
+| Transfer history | Sender/recipient, timestamp, and purpose |
+| Access history | Accessor, action, and outcome |
+| Retention/hold | Expiry, review date, and hold status |
 
-Chỉ người có nhiệm vụ mới được truy cập bằng chứng nhạy cảm. Dùng kênh chuyển giao được bảo vệ, mã hóa khi truyền và lưu trữ, xác minh hash sau khi nhận. Không gửi forensic image, token hoặc log nhạy cảm qua kênh trao đổi thông thường.
+Only authorized individuals on assignment may access sensitive evidence. Use protected transfer channels, encrypt in transit and at rest, and verify hashes upon receipt. Never send forensic images, tokens, or sensitive logs over ordinary messaging channels.
 
-## 6. Kiến trúc lưu trữ và phân tầng
+## 6. Storage architecture and tiering
 
-Thiết kế lưu trữ theo tần suất truy cập và yêu cầu toàn vẹn:
+Design storage around access frequency and integrity requirements:
 
-- **Hot storage:** dữ liệu mới, cần truy vấn nhanh cho alerting, triage và điều tra đang diễn ra.
-- **Warm storage:** dữ liệu cần truy vấn định kỳ, phân tích xu hướng hoặc điều tra hồi cứu.
-- **Archive:** dữ liệu ít truy cập nhưng cần giữ theo retention schedule hoặc yêu cầu bảo toàn.
-- **Evidence vault:** vùng riêng cho bằng chứng incident có kiểm soát truy cập chặt, audit và bảo toàn tính toàn vẹn.
+- **Hot storage:** recent data needing fast queries for alerting, triage, and active investigations.
+- **Warm storage:** data needing periodic queries, trend analysis, or retrospective investigations.
+- **Archive:** infrequently accessed data kept per retention schedules or preservation mandates.
+- **Evidence vault:** dedicated zone for incident evidence with strict access controls, auditing, and integrity preservation.
 
-Phân tầng cần bảo đảm khả năng truy xuất trong thời gian mục tiêu. Nếu archive mất nhiều giờ để khôi phục, quy trình incident response phải tính đến độ trễ đó. Kiểm tra định kỳ việc đọc lại dữ liệu, xác minh hash và phục hồi bản sao.
+Tiering must preserve retrieval within target timeframes. If restoring from archive takes hours, incident response procedures must account for that latency. Periodically test reading back data, verifying hashes, and restoring copies.
 
-Áp dụng mã hóa khi truyền và khi lưu, quản lý khóa tách biệt, quyền truy cập theo vai trò và nguyên tắc tối thiểu. Tách quyền quản trị storage khỏi quyền điều tra để giảm nguy cơ một tài khoản có thể vừa sửa bằng chứng vừa xóa audit trail. Bật audit cho thao tác đọc, export, thay đổi policy và xóa.
+Enforce encryption in transit and at rest, separate key management, role-based access control, and least privilege. Separate storage administration privileges from investigative privileges to reduce the risk of one account altering evidence and deleting audit trails. Enable auditing on reads, exports, policy changes, and deletions.
 
-## 7. Quyền truy cập và bảo vệ dữ liệu nhạy cảm
+## 7. Access control and protecting sensitive data
 
-Bằng chứng có thể chứa địa chỉ IP, định danh người dùng, session ID, nội dung request, dữ liệu khách hàng, credential hoặc thông tin cấu trúc nội bộ. Chính sách retention phải đi cùng data classification và access control.
+Evidence can contain IP addresses, user identifiers, session IDs, request payloads, customer data, credentials, or internal architectural details. Retention policies must pair with data classification and access controls.
 
-Các nguyên tắc cần áp dụng:
+Principles to enforce:
 
-- Chỉ thu thập trường cần cho mục đích giám sát hoặc điều tra.
-- Che hoặc loại bỏ token, password, cookie và dữ liệu nhạy cảm không cần lưu.
-- Phân quyền theo vai trò: SOC, incident responder, auditor, system owner và storage admin.
-- Dùng truy cập tạm thời có phê duyệt cho bằng chứng đặc biệt nhạy cảm.
-- Ghi audit mọi lần đọc, export, chia sẻ và thay đổi quyền.
-- Tách môi trường phân tích khỏi kho bằng chứng gốc.
-- Kiểm soát bản sao khi export sang công cụ khác hoặc nhà cung cấp bên ngoài.
-- Đánh giá lại quyền định kỳ và thu hồi quyền khi người dùng đổi vai trò.
+- Collect only fields required for monitoring or investigation.
+- Mask or strip tokens, passwords, cookies, and unneeded sensitive data.
+- Segment roles: SOC, incident responders, auditors, system owners, and storage admins.
+- Use approved just-in-time access for highly sensitive evidence.
+- Audit every read, export, share, and permission change.
+- Separate analysis workspaces from original evidence stores.
+- Control copies when exporting to external tools or third-party providers.
+- Periodically review permissions and revoke access when users change roles.
 
-Nếu cần chia sẻ bằng chứng cho nhà cung cấp hoặc bên điều tra bên ngoài, xác định mục đích, phạm vi, căn cứ chia sẻ, thời hạn, biện pháp bảo vệ và trách nhiệm xóa. Không gửi toàn bộ log khi chỉ cần một tập sự kiện đã lọc.
+If evidence must be shared with vendors or external investigators, define purpose, scope, sharing basis, duration, safeguards, and deletion obligations. Never send full logs when a filtered event subset suffices.
 
-## 8. Backup, replication và xóa hết hạn
+## 8. Backups, replication, and expiration deletion
 
-Retention thực tế phải tính đến mọi bản sao: primary storage, replica, backup, snapshot, cache, export, archive và bản sao ở công cụ downstream. Xóa bản chính không có nghĩa dữ liệu đã biến mất khỏi toàn bộ hệ thống.
+Actual retention must account for all copies: primary storage, replicas, backups, snapshots, caches, exports, archives, and copies in downstream tools. Deleting the primary copy does not eliminate data across the entire system.
 
-Thiết kế vòng đời gồm:
+Lifecycle design includes:
 
-1. Gán retention class ngay khi tạo hoặc ingest bằng chứng.
-2. Đồng bộ policy với primary, replica, backup và archive.
-3. Tự động đánh dấu dữ liệu sắp hết hạn và tạo báo cáo cho owner.
-4. Kiểm tra legal hold hoặc incident hold trước khi xóa.
-5. Xóa an toàn theo khả năng của storage và quản lý khóa mã hóa.
-6. Ghi lại kết quả xóa, phạm vi, thời điểm và hệ thống đã xử lý.
-7. Xác minh các bản sao downstream và backup hết hạn theo lịch riêng.
+1. Assigning a retention class upon evidence creation or ingestion.
+2. Synchronizing policies across primaries, replicas, backups, and archives.
+3. Automatically flagging expiring data and generating reports for owners.
+4. Checking for legal holds or incident holds before deletion.
+5. Securely deleting per storage capabilities and encryption key management.
+6. Recording deletion outcomes, scope, timestamps, and processed systems.
+7. Verifying downstream copies and backups expire on their respective schedules.
 
-Nếu dùng crypto-shredding, phải bảo đảm khóa chỉ dùng cho dữ liệu thuộc phạm vi cần xóa và không còn bản sao khóa ở nơi khác. Với backup bất biến, dữ liệu có thể tồn tại đến khi hết chu kỳ backup; chính sách cần mô tả thời gian tồn tại tối đa và hạn chế truy cập trong thời gian đó.
+If using crypto-shredding, ensure keys apply strictly to the data in deletion scope and no copies of the keys remain elsewhere. For immutable backups, data may persist until the backup cycle ends; policies must state maximum persistence and restrict access during that period.
 
-Không xóa dữ liệu đang thuộc legal hold hoặc incident hold. Khi hold được gỡ, tính lại thời hạn dựa trên policy và ghi nhận người phê duyệt. Cần có quy trình ngoại lệ khi hệ thống không thể xóa đúng hạn và thông báo cho chủ sở hữu dữ liệu.
+Never delete data under a legal hold or incident hold. Once a hold is lifted, recalculate expiries per policy and record the approver. Establish an exception workflow when systems cannot delete on schedule, notifying data owners.
 
-## 9. Legal hold và bảo toàn đặc biệt
+## 9. Legal holds and special preservation
 
-Khi có sự cố nghiêm trọng, điều tra nội bộ, yêu cầu kiểm toán hoặc quy trình pháp lý, một số bằng chứng có thể cần được giữ lâu hơn lịch thông thường. Legal hold/incident hold phải có phạm vi cụ thể, owner, căn cứ, thời điểm bắt đầu, người phê duyệt và điều kiện kết thúc.
+During serious incidents, internal investigations, audit requests, or legal proceedings, certain evidence may require preservation beyond normal schedules. Legal holds/incident holds require specific scope, owners, legal/policy basis, start times, approvers, and release conditions.
 
-Khi kích hoạt hold:
+When activating a hold:
 
-- Xác định Evidence ID, hệ thống, tài khoản, khoảng thời gian và bản sao liên quan.
-- Tạm dừng job xóa hoặc lifecycle policy trong phạm vi được chỉ định.
-- Bảo toàn hash, metadata, audit và chain of custody.
-- Hạn chế người có quyền thay đổi hoặc gỡ hold.
-- Rà soát định kỳ xem phạm vi hold còn cần thiết không.
-- Chỉ gỡ hold theo phê duyệt có lưu vết; sau đó áp dụng lại retention schedule.
+- Identify Evidence IDs, systems, accounts, time ranges, and related copies.
+- Suspend deletion jobs or lifecycle policies within the designated scope.
+- Preserve hashes, metadata, audits, and chain of custody.
+- Restrict who can modify or release the hold.
+- Periodically review whether hold scope remains necessary.
+- Release holds only with audited approval, then reapply the retention schedule.
 
-Tránh áp dụng hold quá rộng khiến dữ liệu không liên quan bị lưu vô thời hạn. Nếu bằng chứng chứa dữ liệu cá nhân hoặc bí mật của bên thứ ba, phối hợp với các vai trò có thẩm quyền theo chính sách tổ chức để xác định cách bảo toàn và truy cập phù hợp.
+Avoid overly broad holds that keep unrelated data indefinitely. If evidence contains personal data or third-party secrets, coordinate with authorized roles per organizational policy to determine appropriate preservation and access controls.
 
-## 10. Kiểm tra khả năng truy xuất và phục hồi
+## 10. Testing retrieval and restoration capabilities
 
-Một kho bằng chứng có thể chứa dữ liệu nhưng vẫn không hữu ích nếu không thể tìm hoặc đọc đúng lúc. Kiểm tra định kỳ:
+An evidence repository holding data is useless if records cannot be located or read in time. Test periodically:
 
-- Có thể truy vấn theo Evidence ID, asset, principal, event time và incident ID không?
-- Có thể tái dựng timeline từ nhiều nguồn với sai lệch thời gian đã biết không?
-- Hash/checksum có được xác minh sau khi archive hoặc restore không?
-- Log có đầy đủ metadata về nguồn, công cụ và phạm vi không?
-- Người trực incident có quyền truy cập đúng lúc theo quy trình khẩn không?
-- Backup và archive có thể phục hồi trong thời gian mục tiêu không?
-- Có phát hiện được khoảng trống ingestion, dropped event và sensor offline không?
-- Hành động xóa và hold có được ghi nhận, kiểm tra và báo cáo không?
+- Can records be queried by Evidence ID, asset, principal, event time, and incident ID?
+- Can timelines be reconstructed across multiple sources with known clock skew?
+- Are hashes/checksums verified after archiving or restoration?
+- Do logs carry complete source, tool, and scope metadata?
+- Can incident responders gain timely access under emergency workflows?
+- Can backups and archives be restored within target timeframes?
+- Are ingestion gaps, dropped events, and offline sensors detected?
+- Are deletion and hold actions logged, verified, and reported?
 
-Thực hiện diễn tập truy xuất bằng một case mẫu: chọn incident đã đóng, yêu cầu tái dựng một khoảng thời gian, lấy log identity/network/config, xác minh hash và lập timeline. Không dùng dữ liệu nhạy cảm thật ngoài phạm vi diễn tập được phê duyệt.
+Conduct retrieval drills using a sample case: pick a closed incident, reconstruct a time window, pull identity/network/config logs, verify hashes, and build a timeline. Do not use real sensitive data outside approved drill scopes.
 
-## 11. Ví dụ: điều tra thay đổi endpoint trái phép
+## 11. Example: investigating an unauthorized endpoint change
 
-Monitoring phát hiện một endpoint export mới được công bố trên hostname public. Đội ứng phó cần xác định ai đã tạo route, khi nào exposure thay đổi, những nguồn nào đã truy cập và dữ liệu nào có thể bị trả về.
+Monitoring detects a new export endpoint published on a public hostname. Responders need to determine who created the route, when exposure changed, which sources accessed it, and what data may have been returned.
 
-Kho bằng chứng lưu API gateway audit, cloud control-plane event, DNS record history, WAF/access log, identity event và baseline endpoint trước/sau. Mỗi nguồn có event timestamp, ingestion timestamp, asset ID, region, query scope và source metadata. Incident responder tạo Evidence ID cho tập dữ liệu đã export, tính hash, lưu bản gốc trong evidence vault và ghi chain of custody khi chuyển cho nhóm điều tra.
+The evidence store holds API gateway audits, cloud control-plane events, DNS record history, WAF/access logs, identity events, and before/after endpoint baselines. Each source records event timestamps, ingestion timestamps, asset ID, region, query scope, and source metadata. The incident responder creates an Evidence ID for the exported dataset, computes hashes, stores originals in the evidence vault, and logs chain of custody when transferring to investigators.
 
-Nhóm tương quan change event với commit và xác định listener được mở rộng ngoài change record đã phê duyệt. Access log cho thấy một số request từ nguồn không nằm trong mạng đối tác. Nhóm lưu bằng chứng liên quan, kiểm tra response metadata theo quyền được phép, thu hẹp listener và xác minh endpoint không còn truy cập từ vùng nguồn ngoài dự kiến.
+The team correlates change events with commits and determines the listener was widened outside approved change records. Access logs show requests from sources outside partner networks. Responders preserve relevant evidence, inspect authorized response metadata, narrow the listener, and verify the endpoint is unreachable from unintended source zones.
 
-Sau khi điều tra, dữ liệu được phân loại: audit và log vận hành tiếp tục theo retention schedule; tập bằng chứng liên quan incident được giữ theo hold; bản export tạm trong workspace điều tra được xóa theo quy trình sau khi xác nhận bản gốc đã được bảo toàn. Kết quả xóa và gỡ hold được lưu trong case record.
+After the investigation, data is classified: operational audits and logs continue on standard retention schedules; incident-related evidence sets remain under hold; temporary exports in the analysis workspace are deleted per procedure after confirming originals are preserved. Deletion and hold-release outcomes are recorded in the case record.
 
-## 12. Chỉ số vận hành
+## 12. Operational metrics
 
-Đánh giá chương trình retention bằng các chỉ số:
+Evaluate retention programs with these metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Evidence source coverage | Tỷ lệ nguồn quan trọng có retention policy và metadata đầy đủ |
-| Ingestion completeness | Tỷ lệ sự kiện nhận được so với nguồn phát hoặc ước lượng kiểm soát |
-| Retention compliance | Tỷ lệ dữ liệu được lưu/xóa đúng lịch đã phê duyệt |
-| Retrieval success | Tỷ lệ yêu cầu truy xuất/restore thành công |
-| Integrity verification pass | Tỷ lệ tập bằng chứng vượt qua kiểm tra hash hoặc chữ ký |
-| Chain-of-custody completeness | Tỷ lệ evidence case có đầy đủ lịch sử thu thập và bàn giao |
-| Legal hold accuracy | Tỷ lệ hold có owner, phạm vi, phê duyệt và rà soát |
-| Expired data backlog | Dung lượng hoặc số bản ghi quá hạn chưa xử lý |
-| Access review completion | Tỷ lệ quyền truy cập kho bằng chứng được rà soát đúng lịch |
+| Evidence source coverage | Percentage of critical sources with retention policies and complete metadata |
+| Ingestion completeness | Percentage of events received relative to emitting sources or control estimates |
+| Retention compliance | Percentage of data retained/deleted per approved schedules |
+| Retrieval success | Percentage of retrieval/restore requests succeeding |
+| Integrity verification pass | Percentage of evidence sets passing hash or signature checks |
+| Chain-of-custody completeness | Percentage of evidence cases with full collection and transfer histories |
+| Legal hold accuracy | Percentage of holds with owners, scopes, approvals, and reviews |
+| Expired data backlog | Volume or count of overdue records awaiting processing |
+| Access review completion | Percentage of evidence-store access rights reviewed on schedule |
 
-Theo dõi chi phí lưu trữ cùng với mức độ sử dụng và rủi ro. Không giảm retention chỉ để tiết kiệm chi phí nếu chưa đánh giá tác động điều tra và nghĩa vụ liên quan. Cũng không coi tỷ lệ lưu lâu là thành công nếu dữ liệu không có mục đích hoặc không thể truy xuất.
+Track storage costs alongside utilization and risk. Never shorten retention merely to save money without evaluating investigative impact and obligations. Nor treat long retention as success if data lacks purpose or cannot be retrieved.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-- **Một thời hạn cho mọi log:** không phản ánh khác biệt giữa telemetry thường, audit và incident evidence. Phân loại theo mục đích và rủi ro.
-- **Không lưu metadata nguồn:** khó xác định ai thu thập, lúc nào và bằng công cụ nào. Gắn provenance ngay khi ingest.
-- **Không xác minh tính toàn vẹn:** dữ liệu có thể bị sửa mà không phát hiện. Dùng hash/chữ ký và audit storage.
-- **Chỉ bảo vệ bản chính:** replica, backup và export có thể vẫn chứa dữ liệu. Quản lý toàn bộ vòng đời bản sao.
-- **Không kiểm tra legal hold:** job xóa tự động có thể xóa bằng chứng cần bảo toàn. Hold phải được kiểm tra trước khi xóa.
-- **Giữ mọi thứ vô thời hạn:** tăng chi phí và rủi ro riêng tư. Đặt mục đích, retention class và quy trình xóa.
-- **Lưu secret trong log:** tạo nguồn credential exposure mới. Mask hoặc loại bỏ trước khi lưu.
-- **Không kiểm tra restore:** archive có thể hỏng hoặc thiếu quyền truy cập. Diễn tập truy xuất định kỳ.
-- **Quyền quản trị quá rộng:** một người có thể sửa hoặc xóa bằng chứng. Tách vai trò và audit thao tác.
-- **Không ghi chain of custody:** khó chứng minh lịch sử bàn giao. Dùng Evidence ID và transfer record thống nhất.
+- **One duration for all logs:** fails to reflect differences among routine telemetry, audits, and incident evidence. Classify by purpose and risk.
+- **Not storing source metadata:** makes it hard to know who collected what, when, and with which tool. Attach provenance at ingestion.
+- **Not verifying integrity:** data can be altered undetected. Use hashes/signatures and storage auditing.
+- **Protecting only primary copies:** replicas, backups, and exports may still retain data. Manage full copy lifecycles.
+- **Not checking legal holds:** automated deletion jobs can wipe evidence needing preservation. Check holds prior to deletion.
+- **Keeping everything indefinitely:** inflates costs and privacy risks. Set purposes, retention classes, and deletion workflows.
+- **Storing secrets in logs:** creates new credential exposure vectors. Mask or strip prior to storage.
+- **Not testing restores:** archives may be corrupt or lack access permissions. Run periodic retrieval drills.
+- **Overly broad administrative permissions:** one person could alter or delete evidence. Separate roles and audit actions.
+- **Not recording chain of custody:** makes transfer history difficult to prove. Use unified Evidence IDs and transfer records.
 
-## 14. Checklist evidence retention
+## 14. Evidence retention checklist
 
-- [ ] Phân loại alert, audit, network, identity, asset, finding và incident evidence.
-- [ ] Xác định mục đích, owner, data classification và retention class cho từng nguồn.
-- [ ] Xây dựng retention schedule theo rủi ro, nghiệp vụ và nghĩa vụ áp dụng.
-- [ ] Ghi source, event time, ingestion time, scope, tool version và Evidence ID.
-- [ ] Bảo vệ integrity bằng hash/chữ ký và lưu bản gốc có kiểm soát.
-- [ ] Dùng chain of custody cho bằng chứng điều tra và bàn giao.
-- [ ] Mã hóa dữ liệu, phân quyền tối thiểu và audit mọi thao tác truy cập.
-- [ ] Tính cả replica, backup, archive, cache và bản export.
-- [ ] Kiểm tra legal hold/incident hold trước khi xóa hết hạn.
-- [ ] Có quy trình xóa an toàn và bằng chứng xác nhận xóa.
-- [ ] Diễn tập truy xuất, restore và xác minh integrity định kỳ.
-- [ ] Theo dõi ingestion completeness, retrieval success, retention compliance và access review.
+- [ ] Classify alerts, audits, network, identity, asset, finding, and incident evidence.
+- [ ] Define purpose, owner, data classification, and retention class for each source.
+- [ ] Build retention schedules based on risk, business needs, and applicable obligations.
+- [ ] Record source, event time, ingestion time, scope, tool version, and Evidence ID.
+- [ ] Protect integrity with hashes/signatures and controlled storage of originals.
+- [ ] Maintain chain of custody for investigative evidence and transfers.
+- [ ] Encrypt data, enforce least privilege, and audit all access operations.
+- [ ] Account for replicas, backups, archives, caches, and exports.
+- [ ] Check legal/incident holds prior to expiration deletion.
+- [ ] Maintain secure deletion workflows and deletion verification evidence.
+- [ ] Periodically drill retrieval, restoration, and integrity verification.
+- [ ] Track ingestion completeness, retrieval success, retention compliance, and access reviews.
 
-## Kết luận
+## Conclusion
 
-Evidence retention duy trì khả năng tái dựng thay đổi và sự cố trên bề mặt tấn công trong khoảng thời gian cần thiết. Chính sách hiệu quả phân loại dữ liệu theo mục đích, đặt thời hạn dựa trên rủi ro và nghĩa vụ áp dụng, bảo vệ nguồn gốc cùng tính toàn vẹn, đồng thời quản lý quyền truy cập, bản sao, hold và xóa an toàn. Kiểm tra khả năng truy xuất và phục hồi thường xuyên giúp bằng chứng sẵn sàng khi cần điều tra mà vẫn giới hạn dữ liệu được lưu giữ.
+Evidence retention preserves the ability to reconstruct attack surface changes and incidents for as long as needed. An effective policy classifies data by purpose, sets durations based on risk and obligations, protects provenance and integrity, and governs access, copies, holds, and secure deletion. Regular retrieval and restoration testing ensures evidence is ready when investigations strike while limiting retained data.

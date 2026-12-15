@@ -1,61 +1,61 @@
-# Token storage incident response — Ứng phó sự cố kho lưu trữ token
+# Token storage incident response — Responding to token storage incidents
 
-Một bản sao cơ sở dữ liệu chứa recovery token bị truy cập trái phép. Một dịch vụ ghi cả URL đặt lại mật khẩu vào log. Một tài khoản vận hành có quyền đọc khóa giải mã bị chiếm. Các tình huống này đều liên quan đến lưu trữ token, nhưng khả năng bị lạm dụng và cách xử lý không giống nhau.
+A database backup containing recovery tokens is accessed without authorization. A service logs full password-reset URLs. An operations account with permission to read decryption keys is compromised. All of these scenarios involve token storage, yet their potential for abuse and required handling differ.
 
-Ứng phó hiệu quả cần xác định **dữ liệu hoặc năng lực nào đã bị lộ, quyền recovery nào còn có thể thực hiện, và hệ thống nào vẫn đủ tin cậy để cưỡng chế thu hồi**. Đổi một khóa hoặc xóa một file chưa trả lời đủ ba câu hỏi ấy.
+Effective response requires determining **which data or capability was exposed, which recovery authority can still be exercised, and which systems remain trustworthy enough to enforce revocation**. Rotating one key or deleting one file does not answer all three questions.
 
-Bài này tập trung vào token dùng trong khôi phục mật khẩu, MFA, passkey và thiết bị xác thực. Các trạng thái, tên trường, câu lệnh và kịch bản dưới đây là thiết kế minh họa, không phải playbook áp dụng nguyên trạng cho mọi tổ chức.
+This article focuses on tokens used in password, MFA, passkey, and authentication device recovery. The states, field names, statements, and scenarios below are illustrative designs, not a verbatim playbook for every organization.
 
-## 1. Nhìn sự cố qua quyền mà kẻ tấn công có thể sử dụng
+## 1. View the incident through the privileges an attacker can exercise
 
-Kho token thường chứa nhiều loại dữ liệu hơn một cột secret. Nó có thể chứa tài khoản, hồ sơ recovery, purpose, thời hạn, binding và trạng thái dùng một lần.
+A token store usually holds more kinds of data than a single secret column. It can contain accounts, recovery cases, purposes, lifetimes, bindings, and single-use states.
 
-Vì vậy, cần phân biệt ít nhất ba nhóm ảnh hưởng:
+Therefore, distinguish at least three impact categories:
 
-| Nhóm ảnh hưởng | Ví dụ | Câu hỏi ưu tiên |
+| Impact category | Examples | Priority question |
 | --- | --- | --- |
-| Lộ bí mật | Token thô, recovery grant, mã trong hàng đợi gửi | Người lấy dữ liệu có thể trình quyền nào ngay bây giờ? |
-| Lộ dữ liệu xác minh hoặc khóa | Digest, HMAC verifier, khóa giải mã hoặc ký | Có thể thử đoán, khôi phục secret hoặc tạo bằng chứng giả đến mức nào? |
-| Mất tính toàn vẹn hoặc quyền kiểm soát | Sửa trạng thái, tài khoản, purpose, thời hạn; dùng quyền của dịch vụ phát hành | Dữ liệu và quyết định nào không còn đáng tin? |
+| Secret exposure | Raw tokens, recovery grants, codes in delivery queues | What authority can whoever obtained the data present right now? |
+| Verification data or key exposure | Digests, HMAC verifiers, decryption or signing keys | To what extent can secrets be guessed, recovered, or forged as proof? |
+| Loss of integrity or control | Altering state, account, purpose, expiry; using issuance service privileges | Which data and decisions are no longer trustworthy? |
 
-Ngoài nguy cơ chiếm tài khoản còn có rò rỉ thông tin: danh sách người yêu cầu recovery, địa chỉ liên hệ, lịch sử thay đổi và quan hệ giữa tài khoản với thiết bị.
+Beyond account takeover risk, there is information disclosure: lists of users requesting recovery, contact addresses, change histories, and relationships between accounts and devices.
 
-NIST SP 800-61 Rev. 3 đặt ứng phó sự cố trong quản lý rủi ro an ninh mạng, bao gồm chuẩn bị, phát hiện, ứng phó và khôi phục. Bài học cho thiết kế kho token là phải chuẩn bị khả năng thu hồi và phục hồi trước khi sự cố xảy ra. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final)
+NIST SP 800-61 Rev. 3 places incident response within cybersecurity risk management, covering preparation, detection, response, and recovery. The lesson for token store design is to prepare revocation and recovery capabilities before an incident happens. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final)
 
-## 2. Phân loại đúng thứ đã bị lộ
+## 2. Classify exactly what was exposed
 
-Một bảng đánh giá ban đầu có thể như sau:
+An initial assessment table might look like this:
 
-| Thứ bị lộ | Khả năng đáng lo | Điều chưa thể kết luận ngay |
+| Exposed artifact | Concerning capability | What cannot be concluded immediately |
 | --- | --- | --- |
-| Token thô còn hiệu lực | Dùng quyền bearer hoặc thử tiếp tục hồ sơ | Binding và điều kiện bổ sung có thể vẫn chặn |
-| Digest của token ngẫu nhiên đủ mạnh | Có dữ liệu để kiểm tra các giá trị đoán | Không đồng nghĩa đã khôi phục được secret |
-| Hash của mã ngắn | Có thể thử không gian mã ngoại tuyến tùy cơ chế bảo vệ | Giới hạn thử online không bảo vệ bản sao đã bị lấy |
-| HMAC verifier cùng khóa liên quan | Có thể kiểm tra các giá trị đoán nếu có đủ dữ liệu | Chưa tự có quyền tạo một bản ghi hợp lệ trong kho có trạng thái |
-| Ciphertext cùng quyền giải mã | Có thể khôi phục secret được mã hóa | Cần xét quyền sử dụng khóa, không chỉ file khóa |
-| Khóa ký token tự chứa | Có thể tạo token được các bên tin khóa chấp nhận, tùy kiểm tra khác | Chưa biết mọi endpoint có cùng điều kiện chấp nhận |
-| Credential kho dữ liệu có quyền ghi | Có thể sửa quyền, trạng thái hoặc quan hệ recovery | Không thể chỉ dựa vào hiện trạng hàng dữ liệu để chứng minh an toàn |
-| Tài khoản dịch vụ đang chạy | Có thể sử dụng quyền phát hành, xác minh hoặc giải mã | Khóa không xuất được vẫn có thể bị gọi sử dụng trái phép |
+| Still-valid raw token | Exercise bearer authority or attempt to continue recovery case | Bindings and additional checks might still block it |
+| Digest of a sufficiently strong random token | Data available to test guessed values | Does not mean the secret has been recovered |
+| Hash of a short code | Code space can be searched offline depending on protection | Online attempt limits do not protect an exfiltrated copy |
+| HMAC verifier with its associated key | Can test guessed values if sufficient data is present | Does not automatically grant authority to create a valid record in a stateful store |
+| Ciphertext with decryption access | Can recover the encrypted secret | Must consider key-usage permissions, not just key files |
+| Self-contained token signing key | Can mint tokens accepted by key-trusting verifiers, depending on other checks | Unknown whether every endpoint enforces the same acceptance criteria |
+| Write-privileged data-store credential | Can alter recovery authority, state, or links | Current row state alone cannot prove safety |
+| Running service account | Can invoke issuance, verification, or decryption privileges | Non-exportable keys can still be abused via authorized API calls |
 
-### Hash không có một mức bảo vệ chung cho mọi token
+### Hashes do not offer one uniform protection level for all tokens
 
-Một secret dài, ngẫu nhiên từ bộ sinh phù hợp khác với OTP vài chữ số. Nếu token bị sinh yếu hoặc có cấu trúc dễ đoán, cột mang tên `token_hash` không tự bảo đảm an toàn.
+A long, random secret from an appropriate generator differs from a few-digit OTP. If a token was weakly generated or has a predictable structure, a column named `token_hash` does not guarantee safety.
 
-Với mã ngắn, salt riêng giúp chống dùng chung kết quả tính toán giữa nhiều bản ghi nhưng không biến không gian mã thành lớn hơn. Khi đánh giá sự cố, phải xem cơ chế xác minh thực tế, độ mạnh của mã và khóa bảo vệ còn nằm ngoài phạm vi bị lộ hay không.
+For short codes, per-record salts prevent sharing precomputed work across records, yet do not enlarge the code space. During incident assessment, evaluate the actual verification mechanism, code strength, and whether protecting keys remain outside the exposure scope.
 
-Không dùng việc “chưa thấy ai đăng nhập” để bỏ qua rò rỉ dữ liệu xác minh.
+Never use “we have not seen any logins yet” to dismiss a verification data leak.
 
-## 3. Tạo hồ sơ sự cố và giới hạn điều đã biết
+## 3. Create an incident record and bound what is known
 
-Ở giai đoạn đầu, nên ghi tách ba loại thông tin:
+Early on, record three types of information separately:
 
-| Loại | Ví dụ |
+| Category | Example |
 | --- | --- |
-| Đã xác nhận | Một bucket chứa bản export được truy cập bởi principal không được phép |
-| Có khả năng | Bản export có thể chứa các token còn hiệu lực tại thời điểm truy cập |
-| Chưa biết | Có bản sao khác không; token nào đã được sử dụng; khóa liên quan có bị gọi hay không |
+| Confirmed | A bucket containing an export was accessed by an unauthorized principal |
+| Likely | The export may have contained tokens still valid at the time of access |
+| Unknown | Whether other copies exist; which tokens were used; whether associated keys were invoked |
 
-Một hồ sơ minh họa:
+An illustrative record:
 
 ```json
 {
@@ -71,46 +71,46 @@ Một hồ sơ minh họa:
 }
 ```
 
-Không đưa secret hoặc URL recovery thật vào ticket để minh họa. Dùng tham chiếu tới chứng cứ được kiểm soát quyền.
+Do not put real secrets or recovery URLs into tickets for illustration. Use references to access-controlled evidence.
 
-Phạm vi cần xét không chỉ các token còn active lúc phát hiện. Một token đã bị tiêu thụ trong khoảng bị lộ có thể đã tạo ra mật khẩu mới, recovery grant, session hoặc passkey do người ngoài kiểm soát.
+The scope to examine goes beyond tokens still active at discovery time. A token consumed during the exposure window could have created a new password, recovery grant, session, or passkey controlled by an outsider.
 
-### Xác định trách nhiệm vận hành
+### Assign operational responsibilities
 
-Một sự cố cần người điều phối, người phụ trách dữ liệu và thu hồi, người bảo quản chứng cứ, cùng đầu mối liên hệ người dùng. Trong hệ thống nhỏ, một người có thể đảm nhiệm nhiều vai trò nhưng quyết định và người chịu trách nhiệm vẫn cần rõ.
+An incident requires a coordinator, an owner for data and revocation, an evidence custodian, and a user-communications point of contact. In smaller systems, one person may hold multiple roles, yet decisions and accountability must remain clear.
 
-Không tự đặt một mốc “phải hoàn tất trong 15 phút” cho mọi tình huống. Mức khẩn cấp phụ thuộc quyền còn hiệu lực, khả năng phát hành giả, phạm vi tài khoản và khả năng tiếp tục bị truy cập.
+Do not arbitrarily set a “must finish in 15 minutes” deadline for every scenario. Urgency depends on remaining valid authority, forgery capability, account scope, and ongoing access paths.
 
-## 4. Khoanh vùng mà không làm mất bằng chứng cần thiết
+## 4. Contain without destroying needed evidence
 
-Mục tiêu trước mắt là ngăn tiếp tục đọc, sửa hoặc sử dụng các quyền bị ảnh hưởng.
+The immediate goal is to stop further reading, modification, or use of affected authority.
 
-Các hành động có thể gồm, theo phạm vi và thẩm quyền của playbook:
+Possible actions, within playbook scope and authorization, include:
 
-- Đóng quyền truy cập công khai hoặc truy cập sai của kho bị lộ.
-- Thu hồi credential của principal bị chiếm và chặn đường sử dụng còn tồn tại.
-- Cô lập workload bị nghi xâm nhập khỏi quyền phát hành hoặc giải mã.
-- Tạm ngừng các bước recovery nhạy cảm nếu chưa thể tin cậy điều kiện xác minh.
-- Vô hiệu hóa token hoặc grant thuộc phạm vi ảnh hưởng tại nguồn có thẩm quyền.
-- Bảo quản bằng chứng cần thiết trong vùng điều tra được hạn chế quyền.
+- Closing public or misconfigured access to the exposed store.
+- Revoking compromised principal credentials and blocking active access paths.
+- Isolating suspected workloads from issuance or decryption privileges.
+- Temporarily pausing sensitive recovery steps if verification conditions cannot yet be trusted.
+- Invalidating affected tokens or grants at the authoritative source.
+- Preserving necessary evidence in a restricted-access investigation area.
 
-Không nên tiếp tục phát hành token mới vào cùng đường rò rỉ. Cũng không nên chờ thu thập xong mọi chứng cứ mới chặn một token đang có thể bị dùng.
+Do not continue issuing new tokens into the same leak path. Nor should you wait until all evidence is collected before blocking a token that can currently be used.
 
-Bảo quản chứng cứ và khoanh vùng cần được phối hợp. Xóa toàn bộ log ngay có thể phá khả năng xác định tài khoản đã bị tác động; giữ log có secret ở nơi công khai cũng tiếp tục gây hại.
+Evidence preservation and containment must be coordinated. Deleting all logs immediately can destroy the ability to identify affected accounts; leaving secret-bearing logs in a public location continues causing harm.
 
-OWASP nêu thu hồi, thay thế secret và xử lý các bản lộ trong quy trình khắc phục; việc xử lý secret trong log cần giữ tính toàn vẹn cần thiết của bằng chứng. [OWASP Secrets Management Cheat Sheet, Remediation](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#92-remediation)
+OWASP specifies revoking, replacing secrets, and handling exposed copies during remediation; handling secrets in logs must preserve necessary evidence integrity. [OWASP Secrets Management Cheat Sheet, Remediation](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#92-remediation)
 
-### “Dừng gửi email” chưa đủ
+### “Stop sending emails” is not enough
 
-Một nút tạm dừng gửi token chỉ chặn một công đoạn. Token đã gửi có thể còn dùng được; grant đã được tạo có thể vẫn tiếp tục; request đang chạy có thể sắp commit.
+A kill switch on token delivery stops only one stage. Tokens already sent may still work; grants already created may still proceed; in-flight requests may be about to commit.
 
-Cần xác định riêng cơ chế chặn phát hành mới, chặn đổi token thành grant và chặn hành động cuối. Phạm vi khoanh vùng phải đi tới điểm thực thi quyền.
+Separately identify mechanisms to block new issuance, block exchanging tokens for grants, and block final actions. Containment must reach the point where authority is enforced.
 
-## 5. Thu hồi token theo nguồn trạng thái có thẩm quyền
+## 5. Revoke tokens at the authoritative state source
 
-Với token opaque có trạng thái, có thể thu hồi từng bản ghi hoặc theo một phạm vi đã xác định.
+For stateful opaque tokens, individual records or a defined scope can be revoked.
 
-Một pseudo-SQL minh họa:
+An illustrative pseudo-SQL statement:
 
 ```sql
 UPDATE recovery_token
@@ -124,261 +124,261 @@ WHERE tenant_ref = :tenant_ref
   AND state = 'ACTIVE';
 ```
 
-Câu lệnh trên không phải kế hoạch xử lý hoàn chỉnh. Trước khi áp dụng trong sự cố thực, phạm vi batch, transaction, quyền thực thi và các quyền dẫn xuất cần được xác định.
+The statement above is not a complete remediation plan. Before applying it in a real incident, batch scope, transactions, execution permissions, and derived authority must be determined.
 
-Một kết quả “đã cập nhật 120 hàng” chưa chứng minh mọi nơi chấp nhận token đã đọc trạng thái mới.
+A result of “120 rows updated” does not prove every token-accepting component has read the new state.
 
-### Một phương án thu hồi theo generation
+### A generation-based revocation approach
 
-Nếu hệ thống đã thiết kế cơ chế generation, token hoặc grant có thể được gắn với thế hệ phát hành. Máy chủ duy trì generation hiện được chấp nhận tại một nguồn tin cậy.
+If the system is designed with a generation mechanism, tokens or grants can be bound to an issuance generation. The server maintains the currently accepted generation in a trusted source.
 
 ```text
-Chấp nhận token chỉ khi:
-    secret và ngữ cảnh hợp lệ
-    và token.state == ACTIVE
-    và token.expiresAt > trustedNow
-    và token.issuanceGeneration == acceptedGeneration
-    và policy cho phép hành động hiện tại
+Accept token only when:
+    secret and context are valid
+    and token.state == ACTIVE
+    and token.expiresAt > trustedNow
+    and token.issuanceGeneration == acceptedGeneration
+    and policy permits the current action
 ```
 
-Tăng generation có thể chặn một phạm vi rộng mà không chờ sửa từng hàng, nhưng chỉ khi mọi điểm sử dụng đều cưỡng chế điều kiện đó.
+Incrementing the generation can block a wide scope without waiting to update individual rows, provided every redemption point enforces that condition.
 
-Generation trong token tự chứa phải nằm trong dữ liệu được bảo vệ toàn vẹn. Giá trị server hiện chấp nhận không được do client tự khai.
+The generation inside a self-contained token must reside in integrity-protected data. The server's currently accepted value must never be self-declared by the client.
 
-Cơ chế này cũng cần phạm vi rõ: theo tenant, nhóm purpose hay toàn dịch vụ. Không dùng một thay đổi toàn hệ thống khi có thể xác định phạm vi nhỏ hơn đủ an toàn, nhưng cũng không giả định phạm vi nhỏ nếu bằng chứng chưa cho phép.
+This mechanism also needs clear scoping: per tenant, purpose group, or entire service. Do not apply a system-wide change when a smaller, sufficiently safe scope can be determined, yet do not assume a narrow scope if evidence does not support it.
 
-### Bảo vệ điểm cắt với request đang chạy
+### Guarding the cutoff against in-flight requests
 
-Request có thể đã đọc token hợp lệ trước khi lệnh thu hồi được commit. Nếu nó tiếp tục đổi mật khẩu sau đó mà không kiểm tra điều kiện ở điểm thực thi, thu hồi chưa đạt ý nghĩa mong muốn.
+A request may have read a valid token before the revocation committed. If it proceeds to change the password afterward without checking conditions at the execution point, revocation has not achieved its intended effect.
 
-Thiết kế cần một cách điều phối như khóa trạng thái, kiểm version hoặc kiểm tra generation được tuần tự hóa với hành động cuối. Trong một số tình huống có thể cần chặn nhận tác vụ mới và xử lý request đang chạy trước khi xác nhận điểm cắt.
+The design needs coordination such as state locking, version checks, or generation checks serialized with the final action. In some scenarios it may be necessary to pause accepting new tasks and drain in-flight requests before confirming the cutoff.
 
-Không chỉ phát event “hãy thu hồi” rồi báo quyền đã bị chặn ở mọi nơi.
+Never simply emit a “please revoke” event and report that authority is blocked everywhere.
 
-## 6. Xử lý khóa và credential đúng theo chức năng
+## 6. Handle keys and credentials according to their function
 
-Một sự cố kho token có thể cần xử lý nhiều bí mật khác nhau:
+A token storage incident may require handling several different secrets:
 
-| Bí mật hoặc quyền | Việc cần làm rõ |
+| Secret or privilege | What to clarify |
 | --- | --- |
-| Credential đọc kho | Chặn truy cập và các phiên truy cập còn tồn tại; phát lại quyền tối thiểu từ môi trường tin cậy |
-| Credential có quyền ghi | Xác minh tính toàn vẹn dữ liệu và quyết định phát hành, không chỉ thay password kết nối |
-| Khóa mã hóa | Dữ liệu nào có thể đã bị giải mã; quyền gọi giải mã còn tồn tại ở đâu |
-| Khóa HMAC dùng làm verifier | Những phiên bản verifier và tập token nào bị ảnh hưởng |
-| Khóa ký token tự chứa | Bên xác minh nào còn tin khóa cũ và có thể nhận token giả |
-| Secret của dịch vụ phân phối | Nhà cung cấp nào có thể bị dùng để gửi hoặc đọc nội dung recovery |
+| Store read credential | Block access and existing access sessions; reissue least-privilege access from a trusted environment |
+| Write-capable credential | Verify data integrity and issuance decisions, not just rotate connection passwords |
+| Encryption key | Which data could have been decrypted; where decryption call permissions still exist |
+| HMAC key used for verifiers | Which verifier versions and token sets are affected |
+| Self-contained token signing key | Which verifiers still trust the old key and might accept forged tokens |
+| Delivery service secret | Which providers could be used to send or read recovery contents |
 
-### Đổi khóa không làm người ngoài quên secret đã lấy
+### Rotating a key does not make outsiders forget captured secrets
 
-Nếu token thô đã bị đọc, mã hóa lại dữ liệu trong kho không làm bản sao ấy biến mất. Token cần bị vô hiệu hóa tại nơi sử dụng.
+If raw tokens were read, re-encrypting data in the store does not erase those copies. The tokens must be invalidated where they are redeemed.
 
-Nếu ciphertext và khóa giải mã đều bị lộ, việc re-encrypt dưới khóa mới giúp bảo vệ dữ liệu về sau, nhưng không thu hồi plaintext đã được lấy trước đó.
+If both ciphertext and decryption keys were exposed, re-encrypting under a new key protects future data, yet does not revoke plaintext already extracted earlier.
 
-Với HMAC verifier, thay khóa có thể làm verifier cũ không còn dùng được hoặc cần một quy trình chuyển đổi được thiết kế trước. Không thể “rehash mọi token bằng khóa mới” nếu không có token gốc và hệ thống chỉ lưu verifier.
+With HMAC verifiers, changing keys may invalidate old verifiers or require a pre-designed transition flow. You cannot “rehash every token with the new key” without the original tokens when the system stores only verifiers.
 
-Không khôi phục token đã bị thu hồi chỉ để làm việc chuyển khóa thuận tiện.
+Do not restore revoked tokens merely to make key migration convenient.
 
-### Khóa cũ không được tiếp tục cấp quyền qua nhánh tương thích
+### Old keys must not keep granting authority via compatibility branches
 
-Khi khóa ký bị nghi lộ, cấu hình “ký bằng khóa mới nhưng vẫn chấp nhận chữ ký khóa cũ” có thể giữ nguyên khả năng sử dụng token giả ở các bên xác minh.
+When a signing key is suspected compromised, a configuration that “signs with the new key while still accepting old-key signatures” can leave forged tokens usable across verifiers.
 
-Cần xác định nơi đang cache khóa, thời gian cache, bên thứ ba có liên quan và cơ chế ngừng tin khóa cũ. Nếu không kiểm soát được tất cả điểm xác minh, phải mô tả giới hạn khoanh vùng ấy.
+Identify where keys are cached, cache TTLs, involved third parties, and how to stop trusting old keys. If all verification points cannot be controlled, document that containment limitation.
 
-Nếu giữ vật liệu cũ cho mục đích điều tra hoặc giải mã chứng cứ, quyền ấy phải tách khỏi đường cấp quyền production.
+If old key material is retained for investigation or evidence decryption, that permission must be separated from production authorization paths.
 
-## 7. Theo dõi quyền dẫn xuất từ token đã lộ
+## 7. Track derived authority from exposed tokens
 
-Một đồ thị đơn giản có thể là:
+A simple graph might be:
 
 ```text
 Token T
    -> Recovery grant G
-      -> Đổi mật khẩu
-      -> Gỡ hoặc thay MFA
-      -> Đăng ký passkey
-      -> Tạo session mới
+      -> Password change
+      -> MFA removal or replacement
+      -> Passkey registration
+      -> New session creation
 ```
 
-Thu hồi T chỉ chặn việc dùng T trong tương lai. Nó không tự hoàn tác những bước đã commit.
+Revoking T only blocks future use of T. It does not automatically undo already-committed steps.
 
-Cần tìm các operation đã thực hiện trong khoảng ảnh hưởng và xác định:
+Locate operations executed during the exposure window and determine:
 
-- Grant nào được tạo từ token hoặc hồ sơ liên quan.
-- Mật khẩu hoặc phương thức xác thực nào đã thay đổi.
-- Kênh recovery hay địa chỉ thông báo nào đã bị sửa.
-- Session nào còn có thể tiếp tục truy cập.
-- Authenticator nào có căn cứ bị người ngoài thêm hoặc chiếm quyền.
+- Which grants were created from affected tokens or cases.
+- Which passwords or authentication methods were changed.
+- Which recovery channels or notification addresses were modified.
+- Which sessions can still continue accessing the account.
+- Which authenticators have evidence of being added or hijacked by an outsider.
 
-OWASP lưu ý đặt lại mật khẩu riêng lẻ có thể chưa phục hồi quyền kiểm soát tài khoản đã bị chiếm; cần xét session, phương thức recovery và MFA, đồng thời dùng bằng chứng recovery phù hợp. [OWASP Forgot Password Cheat Sheet, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise)
+OWASP notes that resetting a password alone may be insufficient to regain control of a compromised account; sessions, recovery methods, and MFA must also be examined alongside appropriate recovery proof. [OWASP Forgot Password Cheat Sheet, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise)
 
-Không tự xóa mọi passkey của mọi tài khoản chỉ vì một bản export có token đã hết hạn. Quyết định tác động rộng phải dựa trên phạm vi, mức tin cậy của dữ liệu và rủi ro còn lại.
+Do not automatically delete every passkey across all accounts simply because an export contained expired tokens. Broad-impact decisions must rest on scope, data confidence, and residual risk.
 
-Ngược lại, không giữ một passkey có bằng chứng do kẻ tấn công đăng ký chỉ vì token gốc đã bị thu hồi.
+Conversely, do not leave a passkey with evidence of attacker registration active merely because the original token was revoked.
 
-### Recovery generation và session generation có thể khác nhau
+### Recovery generation and session generation may differ
 
-Một bộ đếm thu hồi token recovery không mặc nhiên được tầng xác thực session sử dụng. Hai hệ thống có thể có nguồn trạng thái, cache và cơ chế cưỡng chế riêng.
+A recovery token revocation counter is not implicitly used by the session authentication layer. The two systems may have separate state stores, caches, and enforcement mechanisms.
 
-Trong báo cáo, cần tách “token recovery bị chặn” khỏi “session bị chặn”. Chỉ gộp khi kiến trúc thực sự có một điều kiện chung được cưỡng chế trên mọi đường truy cập liên quan.
+In reports, separate “recovery tokens blocked” from “sessions blocked.” Merge them only when the architecture truly enforces a single shared condition across all relevant access paths.
 
-## 8. Xét toàn bộ nơi lưu và nơi sao chép
+## 8. Examine all storage locations and replicas
 
-Kho chính có thể đã an toàn trở lại nhưng bản sao khác vẫn giữ dữ liệu:
+The primary store may be secure again while other copies still retain data:
 
-| Nơi lưu | Nguy cơ cần xem xét |
+| Storage location | Risks to examine |
 | --- | --- |
-| Cache, replica, khu vực khác | Trạng thái thu hồi cũ hoặc quyền đọc chưa bị chặn |
-| Hàng đợi và dead-letter queue | Payload gửi token thô có thể được phát lại |
-| Log, tracing, APM | URL hoặc request body chứa secret |
-| Export, dashboard, công cụ hỗ trợ | Bản tải xuống tiếp tục tồn tại ngoài kho chính |
-| Snapshot và backup | Khôi phục dữ liệu cũ có thể làm sống lại quyền |
-| Bộ nhớ, crash dump, file tạm | Runtime có thể đã giữ secret sau khi cột dữ liệu bị sửa |
-| Hệ thống của nhà cung cấp | Nội dung giao nhận hoặc credential nằm ngoài hạ tầng trực tiếp |
+| Caches, replicas, other regions | Stale revocation state or unblocked read permissions |
+| Queues and dead-letter queues | Raw token delivery payloads might be replayed |
+| Logs, tracing, APM | URLs or request bodies containing secrets |
+| Exports, dashboards, support tools | Downloaded copies persisting outside the primary store |
+| Snapshots and backups | Restoring old data might resurrect authority |
+| Memory, crash dumps, temp files | Runtime may have retained secrets after database columns changed |
+| Provider systems | Delivery contents or credentials residing outside direct infrastructure |
 
-Với hàng đợi, tác vụ gửi chậm phải kiểm tra token hoặc hồ sơ còn được phép phân phối theo hợp đồng. Nếu nó gửi một token đã bị thu hồi, người dùng có thể nhận liên kết vô dụng; nếu còn nhánh chấp nhận cũ thì rủi ro lớn hơn.
+For queues, delayed delivery jobs must verify that the token or case is still permitted to be distributed per contract. Sending a revoked token causes users to receive useless links; if an old acceptance branch remains, the risk is greater.
 
-Không để resend sau sự cố tự tạo quyền mới từ hồ sơ bị ảnh hưởng mà chưa đánh giá lại điều kiện phát hành.
+Do not let post-incident resends automatically mint new authority from affected cases without re-evaluating issuance conditions.
 
-Một lần xóa object ở kho chính không chứng minh đã xóa mọi phiên bản, bản sao hoặc bản tải xuống trước đó. Các giới hạn ấy cần được ghi vào hồ sơ sự cố.
+Deleting an object from the primary store does not prove every prior version, replica, or download has been deleted. Those limits must be documented in the incident record.
 
-## 9. Bảo quản và đối chiếu bằng chứng an toàn
+## 9. Preserve and reconcile evidence safely
 
-Cần dựng lại ít nhất các mốc:
+Reconstruct at least these milestones:
 
-1. Bắt đầu khả năng bị truy cập trái phép.
-2. Những lần đọc, export, giải mã hoặc sửa dữ liệu có căn cứ.
-3. Token hoặc grant được sử dụng trong khoảng liên quan.
-4. Thay đổi trên tài khoản và session.
-5. Thời điểm quyền cũ thực sự bị chặn.
-6. Thời điểm có thể phát hành và sử dụng quyền mới an toàn.
+1. Earliest possible start of unauthorized access.
+2. Evidenced reads, exports, decryptions, or data modifications.
+3. Tokens or grants used within the relevant window.
+4. Changes to accounts and sessions.
+5. Time when old authority was genuinely blocked.
+6. Time when new authority could safely be issued and used.
 
-Thời điểm phát hiện không đồng nghĩa thời điểm bắt đầu xâm nhập. Thời điểm lệnh thu hồi được gửi cũng không đồng nghĩa mọi điểm sử dụng đã áp dụng xong.
+Time of discovery is not the start of intrusion. The time a revocation command was sent is not when every redemption point finished applying it.
 
-OWASP khuyến nghị tránh ghi trực tiếp access token, mật khẩu, session identifier và các bí mật khác vào log; log cũng cần được bảo vệ khỏi truy cập và sửa đổi trái phép. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+OWASP recommends avoiding directly logging access tokens, passwords, session identifiers, and other secrets; logs must also be protected from unauthorized access and tampering. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-Trong điều tra, ưu tiên token record reference, case reference, operation reference, key version và principal reference. Chỉ lấy dữ liệu nhạy cảm khi cần cho mục đích xác định, rồi giữ trong vùng chứng cứ có kiểm soát.
+During investigation, prefer token record references, case references, operation references, key versions, and principal references. Retrieve sensitive data only when needed for identification, and keep it in a controlled evidence area.
 
-### Chứng cứ có giới hạn
+### Evidence has limits
 
-Không thấy event sử dụng token có thể do token chưa bị dùng, nhưng cũng có thể do thiếu log, độ trễ, sai cửa sổ thời gian hoặc khả năng log đã bị sửa.
+Seeing no token-usage event may mean the token was not used, yet it can also result from missing logs, lag, wrong time windows, or log tampering.
 
-Hash của bản sao chứng cứ giúp đối chiếu tính toàn vẹn của bản sao ấy về sau. Nó không tự chứng minh dữ liệu nguồn đầy đủ hay chưa bị thay trước khi thu thập.
+Hashing an evidence copy helps verify the integrity of that copy later. It does not prove the source data was complete or unaltered before collection.
 
-Khi một principal có quyền ghi đã bị chiếm, cần đối chiếu dữ liệu chính với các nguồn độc lập đủ tin cậy. Không chỉ đọc cột `state=REVOKED` ở chính kho bị sửa rồi kết luận sự cố đã được kiểm soát.
+When a write-privileged principal was compromised, reconcile primary data against sufficiently trustworthy independent sources. Do not merely read `state=REVOKED` in the potentially altered store itself and conclude the incident is contained.
 
-## 10. Phục hồi từ môi trường và trạng thái đáng tin
+## 10. Recover from a trusted environment and state
 
-Trước khi đưa luồng recovery trở lại, cần biết nguyên nhân và đường xâm nhập đã được xử lý tới mức nào.
+Before restoring the recovery flow, establish to what extent the root cause and intrusion path have been addressed.
 
-Một hướng phục hồi minh họa:
+An illustrative recovery path:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện kho lưu trữ bị ảnh hưởng] --> B[Chặn đường truy cập và quyền cũ]
-    B --> C[Xác định phạm vi token và quyền dẫn xuất]
-    C --> D[Loại bỏ nguyên nhân và phục hồi môi trường tin cậy]
-    D --> E[Áp dụng trạng thái thu hồi và khóa mới phù hợp]
-    E --> F[Xác nhận điểm thực thi không chấp nhận quyền cũ]
-    F --> G[Cho phép phát hành mới theo phạm vi kiểm soát]
-    G --> H[Theo dõi và xử lý tài khoản liên quan]
+    A[Detect affected token store] --> B[Block access paths and old authority]
+    B --> C[Scope tokens and derived authority]
+    C --> D[Eliminate root cause and restore trusted environment]
+    D --> E[Apply revocation state and appropriate new keys]
+    E --> F[Verify enforcement points reject old authority]
+    F --> G[Allow new issuance within controlled scope]
+    G --> H[Monitor and remediate affected accounts]
 ```
 
-Nếu workload bị chiếm, đổi secret rồi cấp ngay secret mới cho workload ấy có thể làm lộ tiếp. Phải xem lại danh tính dịch vụ, quyền truy cập, thành phần triển khai và khả năng người ngoài còn duy trì truy cập.
+If a workload was compromised, rotating secrets and immediately giving new secrets to that same workload can leak them again. Service identities, access permissions, deployment artifacts, and possible attacker persistence must be reviewed.
 
-### Không làm sống lại token qua backup
+### Do not resurrect tokens via backups
 
-Giả sử backup được tạo lúc 01:00, token T bị thu hồi lúc 03:00 và hệ thống khôi phục backup lúc 04:00. Nếu trạng thái thu hồi chỉ nằm trong phần dữ liệu đã bị rollback, T có thể xuất hiện lại như chưa bị dùng hoặc chưa bị thu hồi.
+Suppose a backup was taken at 01:00, token T was revoked at 03:00, and the system restores the backup at 04:00. If revocation state resided only in the rolled-back data, T may reappear as unused or unrevoked.
 
-Thiết kế phục hồi cần bảo đảm trạng thái an ninh mới hơn được áp dụng trước khi mở đường sử dụng. Có thể cần nguồn thu hồi độc lập hoặc generation mới không bị rollback cùng snapshot cũ.
+Recovery design must ensure newer security state is applied before opening usage paths. An independent revocation source or new generation not rolled back with old snapshots may be required.
 
-Đây là thuộc tính phải được thiết kế, không phải việc tự thêm một cột sau khi restore rồi cho rằng an toàn.
+This is a property that must be designed in, not something fixed by adding a column after restore and assuming safety.
 
-Không phục hồi secret verifier, grant hoặc credential cũ chỉ vì chúng có trong backup. Bản sao phục hồi phải đi cùng quyết định về những quyền nào còn được chấp nhận.
+Do not restore old secret verifiers, grants, or credentials solely because they exist in a backup. Restored copies must be accompanied by decisions on which authority remains acceptable.
 
-## 11. Mở lại dịch vụ theo các điều kiện cụ thể
+## 11. Reopen the service under concrete conditions
 
-“Đã đổi khóa” không phải điều kiện duy nhất để phục hồi. Với mô hình trong bài, các điều kiện đề xuất gồm:
+“Keys have been rotated” is not the only condition for recovery. Under this article's model, proposed conditions include:
 
-| Điều kiện | Bằng chứng vận hành cần có |
+| Condition | Required operational evidence |
 | --- | --- |
-| Đường đọc hoặc ghi trái phép đã bị chặn | Quyền, principal và đường truy cập liên quan đã được xử lý |
-| Quyền recovery cũ bị chặn | Trạng thái có thẩm quyền và các điểm sử dụng cùng cưỡng chế |
-| Quyền dẫn xuất được xử lý theo phạm vi | Grant, session, authenticator và thay đổi tài khoản đã được phân loại |
-| Phát hành mới không đi qua nơi lộ | Đường lưu, gửi, log và identity của dịch vụ đã được kiểm soát |
-| Vật liệu bảo vệ mới ở môi trường tin cậy | Quyền dùng khóa và credential được giới hạn phù hợp |
-| Khôi phục không đảo ngược thu hồi | Trạng thái an ninh sau sự cố được giữ khi restore |
-| Khả năng theo dõi hoạt động đã hoạt động | Có nguồn bằng chứng và người chịu trách nhiệm xử lý bất thường |
+| Unauthorized read or write path blocked | Related permissions, principals, and access paths remediated |
+| Old recovery authority blocked | Authoritative state and redemption points uniformly enforcing |
+| Derived authority handled per scope | Grants, sessions, authenticators, and account changes triaged |
+| New issuance avoids leak paths | Storage, delivery, logging, and service identities controlled |
+| New protective material in trusted environment | Key usage permissions and credentials appropriately scoped |
+| Recovery does not reverse revocation | Post-incident security state preserved across restores |
+| Activity monitoring operational | Evidence sources active and owners assigned to anomalies |
 
-Các điều kiện trên cần được áp dụng theo kiến trúc thực tế. Không dùng một request trên một node để suy ra tất cả replica, khu vực và bên xác minh đã được xử lý.
+These conditions must be applied to the actual architecture. Never use a single request on one node to infer that all replicas, regions, and verifiers have been remediated.
 
-Nếu một phần phạm vi chưa được kiểm soát, có thể mở lại phần độc lập đã có căn cứ an toàn theo quyết định rủi ro được phép. Báo cáo phải chỉ rõ phần còn hạn chế.
+If part of the scope is not yet controlled, independent portions with sound safety evidence may be reopened under an authorized risk decision. Reports must explicitly state remaining restrictions.
 
-Không bỏ rate limit, kiểm tra trạng thái hoặc yêu cầu bằng chứng chỉ để giảm số người bị kẹt sau sự cố.
+Never drop rate limits, state checks, or proof requirements merely to reduce user friction after an incident.
 
-## 12. Hỗ trợ người dùng và truyền thông đúng điều đã biết
+## 12. Support users and communicate only verified facts
 
-Thông báo cần dựa trên sự thật có căn cứ: loại dữ liệu bị ảnh hưởng, quyền nào đã bị chặn, điều người dùng cần làm và đường hỗ trợ chính thức.
+Notifications should rest on substantiated facts: types of data affected, which authority was blocked, what users need to do, and official support channels.
 
-Một thông báo minh họa:
+An illustrative notice:
 
-> Chúng tôi đã vô hiệu hóa các yêu cầu khôi phục thuộc phạm vi ảnh hưởng. Nếu bạn vẫn cần khôi phục tài khoản, hãy truy cập ứng dụng hoặc trang chính thức để bắt đầu lại. Nhân viên hỗ trợ sẽ không yêu cầu bạn gửi mật khẩu, mã hoặc liên kết khôi phục.
+> We have invalidated recovery requests within the affected scope. If you still need to recover your account, please visit the official app or website to start again. Support staff will never ask you to send passwords, codes, or recovery links.
 
-Không tự tuyên bố “không có tài khoản nào bị truy cập” nếu nguồn bằng chứng chưa đủ. Cũng không nói mọi người dùng bị chiếm tài khoản khi mới chỉ xác nhận một tập dữ liệu bị đọc.
+Do not claim “no accounts were accessed” if evidence is insufficient. Nor should you tell all users their accounts were compromised when only a dataset read is confirmed.
 
-Với trường hợp nghi tài khoản đã bị chiếm, kênh liên hệ mới được thêm trong khoảng sự cố có thể không đáng tin. Cần dùng bằng chứng và kênh đã được đánh giá phù hợp, đồng thời tránh khôi phục máy móc một địa chỉ cũ từng bị người dùng bỏ vì mất quyền kiểm soát.
+Where account compromise is suspected, new contact channels added during the incident window may be untrustworthy. Use properly vetted evidence and channels, while avoiding mechanically restoring an old address a user abandoned due to loss of control.
 
-### Không tạo thêm đường phishing
+### Do not create new phishing paths
 
-Không yêu cầu người dùng dán recovery token vào ticket, đọc OTP cho hỗ trợ hoặc cài phần mềm lạ để “làm sạch token”.
+Never ask users to paste recovery tokens into tickets, read OTPs to support, or install unfamiliar software to “clean tokens.”
 
-Nếu gửi hướng dẫn, giữ nội dung nhất quán với đường truy cập chính thức và tránh nhúng một quyền recovery mới vào mọi thông báo đại trà. Quy trình cấp quyền mới vẫn phải thực hiện các điều kiện recovery bình thường.
+When sending guidance, keep instructions consistent with official access paths and avoid embedding a new recovery grant inside mass notifications. Issuance of new authority must still follow normal recovery checks.
 
-Yêu cầu thông báo pháp lý hoặc hợp đồng phải được xử lý theo bối cảnh áp dụng và đầu mối có thẩm quyền; không tự lấy một thời hạn chung làm quy tắc cho mọi quốc gia.
+Legal or contractual notification requirements must be handled per applicable context and authorized contacts; never treat a single generic deadline as a rule across all jurisdictions.
 
-## 13. Kịch bản tổng hợp: token thô bị ghi vào hệ thống log
+## 13. End-to-end scenario: raw tokens written to logging system
 
-Một dịch vụ phát hành token đặt lại mật khẩu và vô tình ghi URL đầy đủ vào APM trong một phiên bản triển khai. Một tài khoản có quyền đọc APM bị truy cập trái phép.
+A password-reset token issuance service accidentally logs full URLs to APM in one deployment release. An account with APM read access is accessed without authorization.
 
-### Điều đã xác nhận
+### Confirmed facts
 
-- APM có URL chứa token của một khoảng triển khai.
-- Một principal không được phép đã đọc dữ liệu thuộc khoảng ấy.
-- Chưa có căn cứ rằng khóa ký, khóa mã hóa hoặc kho chính bị sửa.
+- APM contains URLs holding tokens from one deployment window.
+- An unauthorized principal read data within that window.
+- No evidence indicates signing keys, encryption keys, or the primary store were modified.
 
-### Cách lập luận về phạm vi
+### Reasoning about scope
 
-Cần xác định token nào đã được log, tài khoản nào liên quan, thời hạn và trạng thái hiện tại. Đồng thời phải xem token nào đã được dùng trong khoảng lộ, vì chúng có thể đã tạo grant hoặc thay đổi tài khoản trước lúc phát hiện.
+Determine which tokens were logged, which accounts are involved, their expirations, and their current states. Also examine which tokens were used during the exposure window, as they may have created grants or account changes before discovery.
 
-Binding có thể giảm khả năng dùng riêng token, nhưng không đủ để kết luận mọi token trong log đều vô hại. Cần biết điều kiện binding được thiết lập và cưỡng chế thực tế.
+Bindings can reduce the usability of the token alone, yet are insufficient to conclude every logged token is harmless. You must know which binding conditions were set and actually enforced.
 
-### Khoanh vùng và khôi phục
+### Containment and recovery
 
-Trong một phương án xử lý:
+In one handling approach:
 
-1. Chặn quyền đọc trái phép và đường runtime đang tiếp tục ghi secret.
-2. Bảo quản chứng cứ cần thiết ở vùng hạn chế quyền.
-3. Thu hồi token thuộc phạm vi có căn cứ và xử lý grant liên quan.
-4. Điều tra các thao tác đã commit để xác định tài khoản cần phục hồi.
-5. Xử lý các bản sao log và APM theo chính sách giữ chứng cứ và dữ liệu.
-6. Mở phát hành mới sau khi đường ghi log đã được sửa và cơ chế quyền cũ bị chặn đã có căn cứ.
-7. Thông báo và theo dõi các trường hợp liên quan.
+1. Block unauthorized read access and the runtime path continuing to log secrets.
+2. Preserve necessary evidence in a restricted-access area.
+3. Revoke tokens in the substantiated scope and handle related grants.
+4. Investigate committed operations to identify accounts needing remediation.
+5. Handle log and APM copies per evidence-retention and data policies.
+6. Reopen new issuance after the logging path is fixed and blocking of old authority is verified.
+7. Notify and monitor relevant cases.
 
-Trong tình huống này, thay khóa ký không phải phản ứng tự động chỉ vì token bị lộ, nếu hệ thống không có bằng chứng khóa ấy bị ảnh hưởng. Biện pháp phải tương ứng với loại quyền và năng lực thực sự bị xâm phạm.
+In this situation, rotating signing keys is not an automatic reaction solely because tokens leaked, if there is no evidence that key was affected. Measures must match the exact authority and capability actually compromised.
 
-Nếu điều tra phát hiện principal còn có quyền sửa kho chính, phạm vi phải mở rộng. Không giữ nguyên kết luận ban đầu khi xuất hiện bằng chứng mới.
+If investigation reveals the principal also had write access to the primary store, the scope must expand. Never cling to initial conclusions when new evidence emerges.
 
-## 14. Những nhầm lẫn cần tránh khi đóng sự cố
+## 14. Misconceptions to avoid when closing an incident
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Token hết hạn là sự cố tự kết thúc | Cần xét quyền dẫn xuất, dữ liệu cá nhân và đường xâm nhập còn tồn tại |
-| Chỉ lưu hash nên không có rủi ro | Phải xét entropy, cách xác minh, khóa, quyền ghi và dữ liệu liên quan |
-| Rotate khóa là mọi token cũ vô hiệu | Chỉ đúng khi các điểm sử dụng thật sự ngừng chấp nhận quyền cũ |
-| Xóa hàng token là thu hồi đầy đủ | Cache, token tự chứa và grant có thể vẫn còn đường dùng |
-| Đổi mật khẩu là lấy lại hoàn toàn tài khoản | Session hoặc authenticator do người ngoài kiểm soát có thể còn |
-| Restore backup là quay lại trạng thái an toàn | Backup có thể khôi phục quyền đã bị thu hồi hoặc dữ liệu bị sửa |
-| Không thấy log bất thường là chưa bị lạm dụng | Kết luận phụ thuộc độ đầy đủ và độ tin cậy của nguồn bằng chứng |
+| Token expiration ends the incident by itself | Derived authority, personal data, and remaining intrusion paths must still be examined |
+| Hashing alone means zero risk | Entropy, verification method, keys, write access, and related data must be assessed |
+| Rotating keys invalidates all old tokens | True only when redemption points actually stop accepting old authority |
+| Deleting token rows is complete revocation | Caches, self-contained tokens, and grants may still have active paths |
+| Changing passwords fully recovers accounts | Attacker-controlled sessions or authenticators may remain |
+| Restoring a backup returns to a safe state | Backups can resurrect revoked authority or altered data |
+| No anomalous logs means no abuse | Conclusions depend on completeness and trustworthiness of evidence sources |
 
-Báo cáo kết thúc cần nêu nguyên nhân, phạm vi đã xác nhận, phần chưa thể xác định, quyền đã thu hồi, điều kiện mở lại và các cải tiến có người chịu trách nhiệm.
+The closing report must state root cause, confirmed scope, what could not be determined, revoked authority, reopening conditions, and assigned improvements.
 
-Với kho token recovery, kết quả cần đạt là đường xâm nhập đã được xử lý, quyền cũ không còn được thực hiện theo phạm vi quyết định, quyền dẫn xuất đã được xem xét và quyền mới chỉ được cấp từ một môi trường cùng quy trình đủ tin cậy.
+For a recovery token store, the target outcome is that intrusion paths are remediated, old authority can no longer be exercised within the decided scope, derived authority has been reviewed, and new authority is issued only from a sufficiently trustworthy environment and process.

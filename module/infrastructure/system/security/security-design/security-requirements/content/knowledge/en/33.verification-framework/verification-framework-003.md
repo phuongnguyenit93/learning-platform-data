@@ -1,231 +1,231 @@
-# Chọn mức verification
+# Selecting Verification Level
 
-## 1. Mục tiêu của việc chọn mức kiểm chứng
+## 1. Objective of Selecting a Verification Level
 
-Chọn mức verification là quyết định hệ thống cần đáp ứng tập yêu cầu bảo mật nào, trong phạm vi nào và cần bằng chứng gì trước khi có thể đưa ra kết luận. Quyết định này phải dựa trên tài sản, tác động khi bị xâm phạm, đường tấn công và những cam kết liên quan của sản phẩm.
+Selecting a verification level is the decision of which set of security requirements a system must satisfy, within what scope, and what evidence is required before a conclusion can be drawn. This decision must be grounded in assets, compromise impact, attack paths, and relevant product commitments.
 
-Trong chương **Verification framework** của module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, mức kiểm chứng giúp chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu cụ thể, đo được và kiểm chứng được. Kết quả cần liên kết với kiến trúc, xác thực, phân quyền, dữ liệu, logging, phục hồi và tiêu chí chấp nhận trong SDLC.
+In the **Verification framework** chapter of module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, the verification level helps translate information security objectives and threat models into concrete, measurable, and verifiable requirements. Results must link with architecture, authentication, authorization, data, logging, recovery, and acceptance criteria in the SDLC.
 
-Ba trạng thái cần tách rõ:
+Three states must be separated clearly:
 
-- **Mức mục tiêu:** tập yêu cầu dự án quyết định phải đạt.
-- **Kế hoạch kiểm chứng:** cách thu bằng chứng cho tập yêu cầu đó.
-- **Kết quả đã xác minh:** những gì thực sự có đủ bằng chứng trên phiên bản và môi trường được đánh giá.
+- **Target level:** the requirement set the project decides to achieve.
+- **Verification plan:** how evidence will be gathered for that requirement set.
+- **Verified result:** what actually has sufficient evidence on the assessed version and environment.
 
-Viết “target L2” trong backlog không chứng minh ứng dụng đã đạt L2. Chạy một scanner hoặc hoàn thành một pentest cũng không tự xác định mức nếu phạm vi và bằng chứng chưa được đối chiếu với từng yêu cầu áp dụng.
+Writing "target L2" in a backlog does not prove the application has achieved L2. Running a scanner or completing a pentest also does not automatically establish a level if scope and evidence have not been reconciled against each applicable requirement.
 
-Bài học dùng **OWASP ASVS 5.0.0** làm ví dụ có phiên bản để giải thích mức và profile kiểm chứng. Các mã yêu cầu, kịch bản và quy trình quyết định dưới đây là đặc tả minh họa của dự án, không phải mã điều khoản ASVS hoặc một quy định bắt buộc cho mọi tổ chức.
+This lesson uses **OWASP ASVS 5.0.0** as a versioned example to explain verification levels and profiles. Requirement IDs, scenarios, and decision flows below are illustrative project specifications, not ASVS clauses or mandatory regulations for all organizations.
 
-## 2. Hiểu đúng level của framework được chọn
+## 2. Properly Understanding Levels of the Chosen Framework
 
-[ASVS](https://asvs.owasp.org/) là tập yêu cầu cho ứng dụng web và dịch vụ web. Hồ sơ cần ghi phiên bản vì mã và nội dung yêu cầu có thể thay đổi; ví dụ một tham chiếu có dạng `v5.0.0-1.2.5`, không chỉ ghi một ID thiếu phiên bản.
+[ASVS](https://asvs.owasp.org/) is a requirement set for web applications and web services. Profiles must record the version because requirement IDs and content can change; for example, a reference takes the form `v5.0.0-1.2.5`, rather than recording an unversioned ID.
 
-Theo [phần giải thích level trong bản ASVS 5.0.0](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md):
+According to [the level explanation in ASVS 5.0.0](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md):
 
-| Mức | Ý nghĩa khái quát |
+| Level | General Meaning |
 | --- | --- |
-| L1 | Điểm khởi đầu với các yêu cầu tối thiểu, ưu tiên lớp bảo vệ cơ bản |
-| L2 | Mục tiêu cho phần lớn ứng dụng, mở rộng yêu cầu so với L1 |
-| L3 | Tập yêu cầu cao hơn, có các kiểm soát sâu và khó triển khai hơn |
+| L1 | Starting point with minimum requirements, prioritizing basic defense layers |
+| L2 | Target for most applications, expanding requirements compared to L1 |
+| L3 | Higher requirement set with deeper and harder-to-implement controls |
 
-Khi chọn mức cao, phải xét các yêu cầu ở mức thấp liên quan và điều kiện chặt hơn tại mức đã chọn. L1 không mặc nhiên chỉ cần black-box scan; có yêu cầu cần tài liệu hoặc thông tin nội bộ.
+When selecting a higher level, relevant lower-level requirements and stricter conditions at the chosen level must be addressed. L1 does not default to black-box scanning only; some requirements demand documentation or internal information.
 
-Level không phải phần trăm bảo đảm an toàn. Số level giữa các framework khác nhau cũng không tự tương đương. Vì vậy, quyết định phải nêu rõ framework, phiên bản và phạm vi trước khi dùng một nhãn như L2.
+A level is not a percentage of security assurance. Level numbers across different frameworks are also not inherently equivalent. Thus, decisions must state the framework, version, and scope before using a label like L2.
 
-## 3. Tách tập yêu cầu khỏi cách thu bằng chứng
+## 3. Separating the Requirement Set from Evidence Collection Methods
 
-Hai hệ thống cùng chọn một mức có thể cần cách kiểm chứng khác nhau vì kiến trúc, ranh giới và dữ liệu khác nhau. Phương pháp phải đủ để đánh giá đúng yêu cầu, không chỉ đủ để tạo báo cáo.
+Two systems selecting the same level may need different verification methods because their architectures, boundaries, and data differ. Methods must suffice to accurately evaluate requirements, not merely to produce a report.
 
-| Khía cạnh | Câu hỏi cần trả lời | Ví dụ |
+| Aspect | Question to Answer | Example |
 | --- | --- | --- |
-| Phạm vi yêu cầu | Những control và luồng nào áp dụng? | API, giao diện quản trị, worker, cache và kết nối đối tác |
-| Phương pháp | Làm sao biết control có hiệu lực? | Review quyết định thiết kế, code/config, test tích hợp, kiểm tra runtime |
-| Độ sâu | Quan sát đến đâu và với điều kiện gì? | Role khác nhau, chéo tenant, nhánh lỗi, trạng thái đồng thời |
-| Chủ thể đánh giá | Ai tạo và ai xem xét bằng chứng? | Nhóm phát triển, verifier chuyên trách hoặc review độc lập theo policy |
-| Độ mới | Bằng chứng còn phù hợp không? | Đúng build/config, chưa thay identity provider hoặc policy quan trọng |
-| Phát biểu kết quả | Có thể khẳng định điều gì? | Đạt yêu cầu cụ thể trong scope; thiếu bằng chứng cho phần khác |
+| Requirement scope | Which controls and flows apply? | API, admin UI, worker, cache, and partner connections |
+| Method | How do we know the control is effective? | Review design decisions, code/config, integration tests, runtime checks |
+| Depth | How far and under what conditions do we observe? | Different roles, cross-tenant, error branches, concurrent states |
+| Assessor | Who generates and who reviews evidence? | Dev team, dedicated verifier, or independent review per policy |
+| Freshness | Is the evidence still valid? | Matches build/config; identity provider or major policy unchanged |
+| Result statement | What can be claimed? | Meets specific requirements in scope; lacks evidence for other parts |
 
-Độc lập của người kiểm tra có thể là yêu cầu nội bộ theo rủi ro, không được suy tự động từ tên một level. Tương tự, thời lượng pentest hoặc số công cụ không phải đơn vị quy đổi thành level.
+Tester independence may be an internal policy requirement driven by risk, not inferred automatically from a level name. Likewise, pentest duration or tool counts are not units convertible into a level.
 
-[OWASP WSTG](https://owasp.org/projects/web-security-testing-guide) hỗ trợ lựa chọn kỹ thuật kiểm tra web. Framework yêu cầu và hướng dẫn phương pháp có vai trò bổ trợ; dự án cần nối từng kỹ thuật/bằng chứng với control cần đánh giá.
+[OWASP WSTG](https://owasp.org/projects/web-security-testing-guide) supports selecting web testing techniques. Requirements frameworks and methodology guides play complementary roles; projects must connect each technique/evidence piece to the control under evaluation.
 
-## 4. Thu đầu vào để chọn mức theo rủi ro
+## 4. Gathering Inputs for Risk-Based Level Selection
 
-### 4.1. Các nhóm thông tin cần có
+### 4.1. Required Information Groups
 
-| Nhóm đầu vào | Điều cần xác định | Ảnh hưởng đến lựa chọn |
+| Input Group | What to Determine | Impact on Selection |
 | --- | --- | --- |
-| Tài sản và dữ liệu | Độ nhạy, phạm vi người có quyền, vòng đời | Mức hậu quả khi đọc/sửa/xóa trái phép |
-| Quyền và hành động | Quản trị, ủy quyền, ký, thay đổi dữ liệu quan trọng | Khả năng mở rộng ảnh hưởng và khó đảo ngược |
-| Khả năng tiếp cận | Internet, đối tác, nội bộ, job/queue, chuỗi gọi | Những chủ thể và đầu vào có thể chạm control |
-| Ranh giới kiến trúc | Tenant, dịch vụ, identity provider, proxy, storage | Control cần được chứng minh xuyên qua thành phần |
-| Đối thủ và đường lạm dụng | Mục tiêu, động cơ, khả năng và điều kiện tấn công | Loại kịch bản phải xét và độ sâu cần có |
-| Tính sẵn sàng/phục hồi | Tác động gián đoạn, dữ liệu, khả năng khôi phục | Yêu cầu bổ sung và kiểm tra lỗi/khôi phục |
-| Cam kết áp dụng | Chính sách nội bộ, hợp đồng và nghĩa vụ đã xác định | Mức sàn hoặc control không được bỏ qua |
-| Mức bất định | Kiến trúc/dữ liệu chưa rõ, thiếu source/config | Giới hạn kết luận và việc cần xác minh trước quyết định cuối |
+| Assets and data | Sensitivity, authorized user scope, lifecycle | Consequence severity upon unauthorized read/modify/delete |
+| Privileges and actions | Admin, delegation, signing, critical data changes | Blast radius expansion and irreversibility |
+| Accessibility | Internet, partner, internal, job/queue, call chains | Subjects and inputs able to touch controls |
+| Architectural boundaries | Tenants, services, identity provider, proxy, storage | Controls needing proof across components |
+| Adversaries and abuse paths | Goals, motivation, capability, and attack conditions | Scenario types to consider and needed depth |
+| Availability / recovery | Disruption impact, data, recoverability | Additional requirements and fault/recovery checks |
+| Applicable commitments | Internal policies, contracts, and defined obligations | Floor levels or non-waivable controls |
+| Uncertainty | Unclear architecture/data, missing source/config | Conclusion limits and prerequisites before final decision |
 
-[NIST SP 800-30 Rev. 1](https://csrc.nist.gov/pubs/sp/800/30/r1/final) cung cấp bối cảnh đánh giá rủi ro để hỗ trợ quyết định xử lý. Trong bài này, bảng trên là mẫu thu thông tin của dự án; nó không thay thế phương pháp rủi ro mà tổ chức đã chọn.
+[NIST SP 800-30 Rev. 1](https://csrc.nist.gov/pubs/sp/800/30/r1/final) provides risk assessment context to support disposition decisions. In this lesson, the table above is a project intake template; it does not replace the risk methodology chosen by the organization.
 
-“Chỉ dùng nội bộ” không đủ để chọn mức thấp: tài khoản bị chiếm, tích hợp bên ngoài hoặc dịch vụ khác bị xâm nhập vẫn có thể đưa đầu vào tới hệ thống. “Không lưu dữ liệu” cũng chưa đủ nếu dịch vụ có quyền gọi API quản trị hoặc cấp token.
+"Internal only" is insufficient to pick a low level: compromised accounts, external integrations, or another breached service can still send inputs to the system. "Stores no data" is also insufficient if the service holds privileges to call admin APIs or issue tokens.
 
-### 4.2. Không bình quân hóa mất rủi ro nghiêm trọng
+### 4.2. Do Not Average Out Severe Risks
 
-Một sản phẩm có nhiều trang ít nhạy cảm nhưng một chức năng cấp quyền production không thể được coi nhẹ chỉ vì phần lớn endpoint là đọc thông tin công khai. Cần xét tác động của hành động mạnh nhất và ranh giới mà nó có thể vượt.
+A product with many low-sensitivity pages but one production privilege-granting function cannot be treated lightly simply because most endpoints read public data. Impact of the strongest action and the boundaries it can cross must be considered.
 
-Nếu dùng điểm rủi ro, công thức, trọng số và ngưỡng phải được tổ chức định nghĩa và hiệu chỉnh. Không tự áp dụng một phép cộng điểm rồi tuyên bố nó là bảng ánh xạ chính thức sang ASVS. Có thể cần điều kiện nâng mức hoặc yêu cầu bổ sung khi tồn tại một khả năng có hậu quả cao.
+If using risk scoring, formulas, weights, and thresholds must be defined and calibrated by the organization. Do not invent a score addition formula and declare it an official mapping table to ASVS. Escalation triggers or additional requirements may be needed whenever a high-consequence capability exists.
 
-Thiếu thông tin không tự đồng nghĩa rủi ro thấp. Hồ sơ cần ghi giả định, owner xác minh và phạm vi quyết định tạm thời. Không dùng việc chưa có bằng chứng về một đường tấn công để khẳng định đường đó không tồn tại.
+Lack of information does not automatically mean low risk. The profile must record assumptions, verification owners, and temporary decision scope. Do not use the absence of evidence for an attack path to claim that path does not exist.
 
-## 5. Quy trình chọn mức và profile kiểm chứng
+## 5. Process for Selecting Verification Level and Profile
 
-Một quy trình minh họa có thể dùng các bước sau:
+An illustrative process may use these steps:
 
-1. **Chốt đối tượng:** dịch vụ, luồng dữ liệu, môi trường và phiên bản kiến trúc cần đánh giá.
-2. **Xác định tài sản/rủi ro:** mô tả tác động và đường tấn công, cùng các điều kiện chưa rõ.
-3. **Kiểm tra mức sàn:** áp dụng yêu cầu từ chính sách/cam kết đã xác định; giải quyết mâu thuẫn trước khi giảm yêu cầu.
-4. **Chọn baseline:** chọn framework, phiên bản và mức mục tiêu có lập luận theo rủi ro.
-5. **Lập applicability matrix:** phân biệt requirement áp dụng, không áp dụng, chưa đủ thông tin và gap triển khai.
-6. **Bổ sung theo bối cảnh:** thêm yêu cầu miền nghiệp vụ hoặc kiểm soát ngoài scope framework khi cần.
-7. **Lập phương pháp/evidence:** chỉ rõ kiểm tra gì, ở đâu, bởi ai, trên phiên bản nào và điều kiện chấp nhận.
-8. **Ghi quyết định và trigger đánh giá lại:** phân công owner, xử lý ngoại lệ và những sự kiện làm hồ sơ mất hiệu lực.
+1. **Lock the target:** services, data flows, environments, and architecture revision to assess.
+2. **Identify assets/risks:** describe impact and attack paths, along with unclear conditions.
+3. **Check floor levels:** apply requirements from established policies/commitments; resolve conflicts before reducing requirements.
+4. **Select baseline:** choose framework, version, and target level with risk rationale.
+5. **Build applicability matrix:** distinguish applicable, not applicable, insufficient info, and implementation gaps.
+6. **Supplement by context:** add business-domain requirements or controls outside framework scope as needed.
+7. **Plan methods/evidence:** specify what to check, where, by whom, on which version, and acceptance conditions.
+8. **Record decision and re-evaluation triggers:** assign owners, handle exceptions, and list events invalidating the profile.
 
 ```mermaid
 flowchart TD
-    S[Phạm vi và tài sản] --> R[Rủi ro và mức sàn]
-    R --> L[Framework, phiên bản, mức mục tiêu]
-    L --> A[Applicability và yêu cầu bổ sung]
-    A --> E[Kế hoạch bằng chứng và phương pháp]
-    E --> V[Thực hiện kiểm chứng]
-    V --> D[Kết luận theo phạm vi và gap]
-    D --> C[Theo dõi thay đổi và đánh giá lại]
+    S[Scope and assets] --> R[Risks and floor level]
+    R --> L[Framework, version, target level]
+    L --> A[Applicability and supplementary requirements]
+    A --> E[Evidence and method plan]
+    E --> V[Execute verification]
+    V --> D[Conclude by scope and gaps]
+    D --> C[Monitor changes and re-evaluate]
     C --> R
 ```
 
-Nếu nguồn lực chưa đủ cho mức mục tiêu, phải nêu gap và kế hoạch xử lý. Có thể giảm phạm vi triển khai, loại bỏ quyền/tính năng nguy cơ cao, bổ sung kiểm soát hoặc chấp nhận rủi ro có thẩm quyền. Không đổi nhãn level chỉ để khớp số giờ kiểm thử còn lại mà không có căn cứ mới về rủi ro.
+If resources do not yet suffice for the target level, state the gaps and remediation plan. One can reduce deployment scope, remove high-risk privileges/features, add controls, or accept risk with authority. Do not change the level label merely to fit remaining testing hours without new risk justification.
 
-## 6. Yêu cầu cho một quyết định có thể review
+## 6. Requirements for a Reviewable Decision
 
-### VL-01 — Định nghĩa scope và ranh giới trách nhiệm
+### VL-01 — Define Scope and Responsibility Boundaries
 
-**Yêu cầu:** Hồ sơ lựa chọn phải nêu thành phần, luồng, môi trường, actor và ranh giới thuộc phạm vi. Những thành phần được dựa vào để thực thi control phải có cách cung cấp bằng chứng hoặc hợp đồng trách nhiệm tương ứng.
+**Requirement:** The selection profile must state in-scope components, flows, environments, actors, and boundaries. Components relied upon to enforce controls must have corresponding ways to supply evidence or responsibility contracts.
 
-Ví dụ, API dùng identity provider bên ngoài vẫn cần xét cách xác minh/tiêu thụ danh tính, ánh xạ quyền và hành vi lỗi của chính API. Không đánh dấu toàn bộ xác thực là ngoài phạm vi chỉ vì màn hình đăng nhập do bên khác vận hành.
+For example, an API using an external identity provider still needs examination of how the API itself verifies/consumes identities, maps permissions, and handles errors. Do not mark all authentication out of scope just because another party runs the login screen.
 
-**Tiêu chí nghiệm thu:** Người review nhận diện được API, trang quản trị, worker, proxy/cache và tích hợp liên quan. Phần bị loại khỏi assessment được ghi rõ, cùng ảnh hưởng đến kết luận toàn hệ thống; không có đường quan trọng bị bỏ qua chỉ do chưa có owner.
+**Acceptance Criteria:** Reviewers can identify the API, admin pages, workers, proxies/caches, and related integrations. Parts excluded from assessment are clearly documented along with their impact on whole-system conclusions; no critical path is omitted merely due to lacking an owner.
 
-### VL-02 — Có lập luận rủi ro, mức sàn và giả định
+### VL-02 — Provide Risk Rationale, Floor Levels, and Assumptions
 
-**Yêu cầu:** Mức mục tiêu phải có lý do dựa trên tác động, khả năng tiếp cận, quyền và đường lạm dụng. Hồ sơ ghi những mức sàn đã xác định, nguồn của chúng và giả định cần kiểm tra. Chi phí/thời gian là ràng buộc kế hoạch, không tự làm giảm hậu quả của một sự cố.
+**Requirement:** Target level must be justified by impact, accessibility, privileges, and abuse paths. The profile records identified floor levels, their sources, and assumptions requiring verification. Cost/time are planning constraints that do not reduce incident consequences.
 
-**Tiêu chí nghiệm thu:** Hai người review có thể hiểu vì sao cùng một loại giao diện nhưng quyền khác nhau dẫn tới nhu cầu kiểm chứng khác. Một hệ thống nội bộ có quyền cao hoặc dữ liệu nhạy cảm không bị xếp thấp chỉ vì không public.
+**Acceptance Criteria:** Two reviewers can understand why the same interface type with different privileges leads to different verification needs. An internal system with high privileges or sensitive data is not ranked low simply because it is not public.
 
-### VL-03 — Chốt framework, phiên bản và quy tắc ánh xạ
+### VL-03 — Lock Framework, Version, and Mapping Rules
 
-**Yêu cầu:** Quyết định phải định danh framework và bản phát hành dùng làm baseline. Mã requirement phải giữ liên kết tới nội dung của phiên bản đó. Khi nâng framework, cần xem xét thay đổi scope, ID và nội dung trước khi tái sử dụng kết quả cũ.
+**Requirement:** Decisions must identify the framework and release used as baseline. Requirement IDs must maintain links to content of that version. When upgrading frameworks, review changes in scope, IDs, and wording before reusing old results.
 
-Nếu tổ chức có framework/profile riêng, phải nêu nguồn và phần điều chỉnh. Không giữ cùng một ID chuẩn nhưng âm thầm làm yếu ý nghĩa rồi báo đã đáp ứng nguyên bản.
+If the organization maintains a custom framework/profile, state its source and modifications. Do not keep the same standard ID while quietly weakening its meaning and reporting original compliance.
 
-**Tiêu chí nghiệm thu:** Một kết quả hoặc ticket dẫn được tới đúng requirement của đúng phiên bản. Bằng chứng từ phiên bản khác chỉ được kế thừa sau khi có mapping và đánh giá còn phù hợp, không chỉ đổi nhãn version trên báo cáo.
+**Acceptance Criteria:** A result or ticket traces to the exact requirement of the exact version. Evidence from another version is inherited only after mapping and suitability assessment, not merely swapping version labels on a report.
 
-### VL-04 — Baseline không bỏ yêu cầu cần thiết để làm đẹp nhãn
+### VL-04 — Baseline Does Not Drop Necessary Requirements to Polish Labels
 
-**Yêu cầu:** Tập requirement bắt buộc phải được xác định từ mức mục tiêu và điều kiện áp dụng. Không chọn riêng các mục dễ kiểm tra rồi tuyên bố đã hoàn tất mức. Nếu chọn một tập con vì mục tiêu triển khai theo giai đoạn, phải mô tả đúng là phạm vi/tập con đã đánh giá.
+**Requirement:** Mandatory requirements must be derived from the target level and applicability conditions. Do not pick only easy-to-test items and claim level completion. If selecting a subset for phased delivery, accurately describe it as the assessed scope/subset.
 
-Có thể ưu tiên requirement ở mức cao hơn trước khi toàn baseline hoàn tất nếu rủi ro yêu cầu. Việc đó tạo một profile ưu tiên của dự án, không tự chứng minh đã đạt mọi yêu cầu của mức cao hơn.
+Higher-level requirements may be prioritized before completing the full baseline if risk demands. That creates a prioritized project profile, not proof that all requirements of the higher level are met.
 
-**Tiêu chí nghiệm thu:** Danh mục không thiếu requirement chỉ vì chưa có tool hoặc triển khai khó. Các mục chưa làm tồn tại dưới dạng gap/chưa xác minh thay vì biến thành không áp dụng.
+**Acceptance Criteria:** Catalog does not omit requirements just because tools are missing or implementation is hard. Unbuilt items remain as gaps/unverified rather than turning into not applicable.
 
-### VL-05 — Applicability dựa trên kiến trúc và hành vi thực
+### VL-05 — Applicability Based on Architecture and Actual Behavior
 
-**Yêu cầu:** Mỗi quyết định không áp dụng cần lý do và bằng chứng về điều kiện kiến trúc. Phân biệt **N/A**, **chưa triển khai**, **chưa kiểm tra** và **thiếu thông tin**. Không dùng N/A để che việc không có source, không có quyền thử hoặc control chưa tồn tại.
+**Requirement:** Every not-applicable decision needs architectural rationale and evidence. Distinguish **N/A**, **not implemented**, **not checked**, and **missing information**. Do not use N/A to mask lack of source, lack of test access, or absent controls.
 
-Một API không phục vụ frontend có thể không cần các yêu cầu đặc thù giao diện trong scope đó, nhưng vẫn có thể xử lý cookie, token hoặc được proxy phục vụ qua trình duyệt ở đường khác. Applicability cần xét đúng chức năng, không chỉ tên loại dịch vụ.
+An API not serving a frontend might not need UI-specific requirements in that scope, yet may still handle cookies, tokens, or be served via proxy to browsers on another path. Applicability must examine actual functions, not just service type names.
 
-**Tiêu chí nghiệm thu:** Có thể review lại lý do N/A từ sơ đồ/cấu hình và hợp đồng hiện hành. Khi thêm tính năng liên quan, những quyết định N/A bị ảnh hưởng được đánh giá lại.
+**Acceptance Criteria:** N/A rationales can be re-reviewed from current diagrams/configs and contracts. When related features are added, affected N/A decisions are re-evaluated.
 
-### VL-06 — Bổ sung yêu cầu miền nghiệp vụ và phần ngoài framework
+### VL-06 — Supplement with Business-Domain and Out-of-Framework Requirements
 
-**Yêu cầu:** Profile cần thêm control cho rủi ro đặc thù chưa được baseline mô tả đủ. Ví dụ quyền chéo tenant, phê duyệt thao tác nhạy cảm, invariant nghiệp vụ, phụ thuộc nền tảng hoặc phục hồi dữ liệu cần được đặc tả cụ thể theo sản phẩm.
+**Requirement:** Profiles must add controls for specific risks not adequately described by the baseline. Examples such as cross-tenant permissions, sensitive-action approvals, business invariants, platform dependencies, or data recovery must be specified per product.
 
-Yêu cầu vận hành như backup/restore hoặc kiểm soát pipeline có thể thuộc tập bổ sung riêng. Không gán chúng thành requirement ASVS tự tạo, cũng không loại khỏi mô hình rủi ro chỉ vì nằm ngoài phạm vi framework đang dùng.
+Operational requirements like backup/restore or pipeline controls may belong to a separate supplementary set. Do not invent fake ASVS IDs for them, nor drop them from the risk model just because they fall outside the chosen framework's scope.
 
-**Tiêu chí nghiệm thu:** Một rủi ro quan trọng không có mapping trực tiếp vẫn có owner, requirement và phương pháp kiểm chứng. Tập bổ sung được đặt tên/ID riêng; kết luận phân biệt baseline chuẩn với các yêu cầu nội bộ đó.
+**Acceptance Criteria:** A major risk lacking direct mapping still has an owner, requirement, and verification method. Supplementary sets have distinct names/IDs; conclusions separate the standard baseline from internal requirements.
 
-## 7. Phương pháp, bằng chứng và giới hạn kết luận
+## 7. Methods, Evidence, and Conclusion Boundaries
 
-### VL-07 — Mỗi yêu cầu áp dụng có phương pháp kiểm chứng phù hợp
+### VL-07 — Every Applicable Requirement Has an Appropriate Verification Method
 
-**Yêu cầu:** Kế hoạch phải chỉ rõ bằng chứng cần thu cho từng requirement hoặc nhóm có thể đánh giá chung. Có thể kết hợp xem tài liệu/quyết định thiết kế, review code/config, kiểm thử động, test tích hợp và kiểm tra môi trường có hiệu lực.
+**Requirement:** The plan must specify evidence to gather for each requirement or co-evaluatable group. Combine design/decision review, code/config review, dynamic testing, integration testing, and effective environment checks.
 
-Tài liệu ghi “phân quyền theo tenant” chưa chứng minh request thực sự bị giới hạn; một test HTTP cũng chưa chứng minh mọi worker hoặc cấu hình quản trị dùng cùng control. Phải chọn điểm quan sát theo ranh giới và có điều kiện chấp nhận đủ cụ thể.
+Docs stating "tenant authorization" do not prove requests are actually restricted; an HTTP test does not prove every worker or admin config uses the same control. Observation points must align with boundaries and have concrete acceptance conditions.
 
-Ví dụ kế hoạch bằng chứng nội bộ:
+Internal evidence plan example:
 
-| Chủ đề | Quyết định cần biết | Bằng chứng triển khai/hành vi |
+| Topic | Decisions Needed | Implementation/Behavior Evidence |
 | --- | --- | --- |
-| Xác thực | Chủ thể, nguồn danh tính, ngữ cảnh tin cậy | Cấu hình verifier và test danh tính hợp lệ/không hợp lệ |
-| Phân quyền | Actor, action, resource, tenant/ủy quyền | Review điểm thực thi và test đúng/sai quyền trên các đường liên quan |
-| Dữ liệu | Trường nhạy cảm, nơi lưu/xuất, quyền truy cập | Mapping dữ liệu, cấu hình và phép thử không lộ ở response/export |
-| Logging | Sự kiện cần ghi, dữ liệu cấm, quyền đọc/sửa | Quan sát nhánh thành công/lỗi, redaction và policy lưu trữ |
-| Phục hồi bổ sung | Bất biến khi lỗi, rollback và restore | Runbook, diễn tập có phạm vi và đối chiếu trạng thái sau phục hồi |
+| Authentication | Subject, identity source, trust context | Verifier config and valid/invalid identity tests |
+| Authorization | Actor, action, resource, tenant/delegation | Enforcement point review and authorized/unauthorized tests on relevant paths |
+| Data | Sensitive fields, storage/export locations, access rights | Data mapping, config, and tests for zero leakage in responses/exports |
+| Logging | Events to record, prohibited data, read/modify rights | Success/failure branch observation, redaction, and retention policy |
+| Supplementary recovery | Failure invariants, rollback, and restore | Runbooks, scoped drills, and post-recovery state reconciliation |
 
-**Tiêu chí nghiệm thu:** Một scanner sạch không thay bằng chứng quyền hoặc quyết định kiến trúc còn thiếu. Khi không tiếp cận được source/config cần thiết, phần requirement liên quan được ghi chưa xác minh, kèm hướng xử lý; không tự coi black-box test đã đủ.
+**Acceptance Criteria:** A clean scanner does not substitute for missing permission evidence or architectural decisions. When needed source/config cannot be accessed, mark affected requirements not verified with remediation steps; do not assume black-box testing suffices.
 
-### VL-08 — Có nguồn lực, thẩm quyền và mức review theo rủi ro
+### VL-08 — Resourcing, Authority, and Review Rigor Matched to Risk
 
-**Yêu cầu:** Người quyết định target, người triển khai và người đánh giá phải có trách nhiệm rõ. Với phần rủi ro cao, policy nội bộ có thể yêu cầu review độc lập hoặc kỹ năng chuyên biệt, nhưng phải mô tả cơ chế cụ thể thay vì chỉ ghi “L3 nên sẽ kỹ hơn”.
+**Requirement:** Target deciders, implementers, and assessors must have clear responsibilities. For high-risk parts, internal policy may require independent review or specialized skills, but must describe concrete mechanisms instead of only writing "L3 so be more thorough."
 
-Business/service owner cung cấp tác động và quyền chấp nhận rủi ro; kiến trúc/security owner xem ranh giới và baseline; verifier/test owner xác định khả năng thu bằng chứng. Nhiệm vụ có thể do các nhóm khác nhau đảm nhận tùy tổ chức, nhưng không được để tác giả một control tự thay tiêu chí chấp nhận mà không có review theo policy.
+Business/service owners supply impact and risk acceptance authority; architecture/security owners review boundaries and baselines; verifier/test owners determine evidence feasibility. Duties may sit in different teams depending on the organization, but control authors must not unilaterally alter acceptance criteria without policy-compliant review.
 
-**Tiêu chí nghiệm thu:** Kế hoạch có owner, quyền truy cập cần thiết, môi trường và năng lực cho các phương pháp đã chọn. Nếu chưa đủ, ghi trạng thái chưa thể hoàn tất và kế hoạch khắc phục, không báo đạt vì đã hết thời gian assessment.
+**Acceptance Criteria:** The plan has owners, required access, environments, and capability for chosen methods. If insufficient, record incomplete status and remediation plan rather than reporting a pass because assessment time ran out.
 
-### VL-09 — Gap và ngoại lệ không bị đổi thành PASS
+### VL-09 — Gaps and Exceptions Are Not Converted into PASS
 
-**Yêu cầu:** Phân biệt yêu cầu chưa đáp ứng, chưa kiểm chứng, không áp dụng và rủi ro được chấp nhận có điều kiện. Ngoại lệ cần nêu requirement, phạm vi, lý do, tác động, kiểm soát bù, owner có thẩm quyền, thời hạn và điều kiện xem xét lại.
+**Requirement:** Separate unmet requirements, unverified items, not-applicable items, and conditionally accepted risks. Exceptions must state requirement, scope, reason, impact, compensating controls, authoritative owner, expiration, and review conditions.
 
-Một ngoại lệ có thể hỗ trợ quyết định cho phép một phạm vi vận hành theo policy tổ chức, nhưng không làm control chưa đáp ứng trở thành đã kiểm chứng đạt. Báo cáo và phát biểu mức phải giữ nguyên sự thật về gap; không biến thời hạn khắc phục thành bằng chứng kỹ thuật.
+An exception may support an operational permission decision for a scope under organizational policy, but does not make an unmet control verified PASS. Reports and level statements must preserve facts about gaps; do not turn remediation deadlines into technical evidence.
 
-Ví dụ, thiếu bằng chứng kiểm tra chéo tenant trong export là gap kiểm chứng. Tắt export và chứng minh đường đó không còn khả dụng trong phạm vi phát hành có thể làm thay đổi kiến trúc/scope cần đánh giá lại; chỉ hẹn viết test sau thì gap vẫn còn.
+For example, missing cross-tenant check evidence in export is a verification gap. Disabling export and proving that path is unavailable in release scope changes the architecture/scope needing re-evaluation; merely promising to write tests later leaves the gap intact.
 
-**Tiêu chí nghiệm thu:** Report tách finding/gap và quyết định chấp nhận rủi ro. Ngoại lệ hết hạn, scope mở rộng hoặc kiểm soát bù không có hiệu lực không tiếp tục mở quyền vô hạn.
+**Acceptance Criteria:** Reports separate findings/gaps from risk acceptance decisions. Expired exceptions, expanded scope, or ineffective compensating controls do not keep granting indefinite permissions.
 
-### VL-10 — Kết luận có scope, phiên bản và trạng thái bằng chứng
+### VL-10 — Conclusions Carry Scope, Version, and Evidence Status
 
-**Yêu cầu:** Kết luận phải nêu framework/version, đối tượng được đánh giá, thời điểm, môi trường/config và kết quả các yêu cầu áp dụng. Nếu chỉ đánh giá một tập con hoặc một thành phần, không gán kết quả đó cho toàn bộ sản phẩm hay mức cao hơn.
+**Requirement:** Conclusions must state framework/version, assessed target, timestamp, environment/config, and results of applicable requirements. If only a subset or one component was assessed, do not assign that result to the whole product or a higher level.
 
-Một cách ghi trạng thái trong hồ sơ dự án:
+A way to record statuses in a project profile:
 
-| Trạng thái requirement | Ý nghĩa |
+| Requirement Status | Meaning |
 | --- | --- |
-| VERIFIED_PASS | Bằng chứng phù hợp xác nhận đạt trên subject đã ghi |
-| VERIFIED_FAIL | Bằng chứng xác nhận hành vi/control không đạt |
-| NOT_VERIFIED | Chưa thu được đủ bằng chứng để kết luận |
-| NOT_APPLICABLE | Điều kiện áp dụng không tồn tại, có lý do/bằng chứng |
-| NEEDS_CLARIFICATION | Requirement hoặc kiến trúc/giả định chưa đủ rõ |
+| VERIFIED_PASS | Appropriate evidence confirms pass on recorded subject |
+| VERIFIED_FAIL | Evidence confirms behavior/control fails |
+| NOT_VERIFIED | Sufficient evidence not yet collected to conclude |
+| NOT_APPLICABLE | Applicability condition absent, with rationale/evidence |
+| NEEDS_CLARIFICATION | Requirement or architecture/assumptions insufficiently clear |
 
-Ngoại lệ và quyết định release có thể là trường riêng, không dùng để ghi đè trạng thái kỹ thuật. Tỷ lệ PASS chỉ mô tả tập được đếm; không có phép tính “đa số control đạt nên tự động đạt level”. Một control quan trọng chưa xác minh vẫn phải hiện trong kết luận.
+Exceptions and release decisions can be separate fields, never overwriting technical status. PASS percentage describes only the counted set; there is no formula where "most controls passed so level automatically passes." An unverified critical control must still appear in conclusions.
 
-**Tiêu chí nghiệm thu:** Báo cáo “target L2, còn gap” không bị trình bày thành “đã đạt L2”. Bằng chứng cho một trang quản trị hoặc một môi trường không tự bao phủ API, worker hay configuration khác.
+**Acceptance Criteria:** A report saying "target L2, gaps remain" is not presented as "achieved L2." Evidence for an admin page or one environment does not automatically cover APIs, workers, or different configurations.
 
-### VL-11 — Có trigger đánh giá lại và điều kiện kế thừa bằng chứng
+### VL-11 — Re-evaluation Triggers and Evidence Inheritance Conditions
 
-**Yêu cầu:** Hồ sơ lựa chọn phải được xem lại khi tài sản, quyền, bề mặt tiếp cận, trust boundary hoặc cam kết thay đổi. Các trigger có thể gồm thêm tenant, thêm chức năng quản trị, thay identity provider, mở tích hợp, đổi nền tảng, sự cố hoặc cập nhật framework.
+**Requirement:** The selection profile must be reviewed when assets, privileges, exposure surface, trust boundaries, or commitments change. Triggers can include adding tenants, adding admin features, changing identity providers, opening integrations, platform changes, incidents, or framework updates.
 
-Đánh giá lại không luôn cần làm lại mọi test từ đầu. Có thể kế thừa evidence nếu chứng minh requirement, implementation, môi trường và giả định liên quan vẫn phù hợp. Phần bị ảnh hưởng cần kiểm tra mới; hồ sơ phải ghi lập luận thay vì tái dùng report cũ vì source chỉ đổi ít dòng.
+Re-evaluation does not always require repeating every test from scratch. Evidence can be inherited if shown that the requirement, implementation, environment, and relevant assumptions still hold. Affected parts need fresh checks; the profile must record rationale rather than reusing old reports just because few source lines changed.
 
-**Tiêu chí nghiệm thu:** Một thay đổi quyền cloud/configuration ngoài repository vẫn kích hoạt review khi ảnh hưởng scope. Bằng chứng hết hiệu lực hoặc từ bản framework khác được nhận diện, không tự giữ PASS bằng cách đổi ngày báo cáo.
+**Acceptance Criteria:** A cloud/configuration permission change outside the repository still triggers review when affecting scope. Expired evidence or evidence from another framework version is identified rather than retaining PASS by changing report dates.
 
-### VL-12 — Quyết định release và phục hồi dựa trên trạng thái thực
+### VL-12 — Release and Recovery Decisions Based on Real State
 
-**Yêu cầu:** Policy release phải định nghĩa điều kiện đủ bằng chứng, các gap không được chấp nhận và quyền xử lý ngoại lệ. Nếu verifier, môi trường hoặc dữ liệu bắt buộc không sẵn sàng, phải ghi thiếu bằng chứng thay vì cấp mức đã xác minh theo mặc định.
+**Requirement:** Release policies must define evidence sufficiency conditions, unacceptable gaps, and exception handling authority. If mandatory verifiers, environments, or data are unavailable, record missing evidence instead of defaulting to a verified level.
 
-Rollback và restore phải xét lại profile hiện hành, không chỉ trạng thái chức năng của bản cũ. Cấu hình cũ có thể mở quyền hoặc làm mất logging đã được yêu cầu. Kế hoạch phục hồi phải chỉ rõ control nào cần xác nhận lại trước khi mở phạm vi phục vụ tương ứng.
+Rollback and restore must re-check against the current profile, not just the functional state of the old build. Old configurations might reopen permissions or drop required logging. Recovery plans must specify which controls require reconfirmation before reopening corresponding service scope.
 
-**Tiêu chí nghiệm thu:** Thử thiếu kết quả bắt buộc, artifact/config đổi và ngoại lệ hết hạn không tạo một kết luận đạt giả. Diễn tập phục hồi cung cấp evidence cho những yêu cầu bị ảnh hưởng hoặc ghi rõ quyết định rủi ro và giới hạn còn lại.
+**Acceptance Criteria:** Tests missing mandatory results, changed artifacts/configs, and expired exceptions do not produce false passing conclusions. Recovery drills supply evidence for affected requirements or clearly state risk decisions and residual limits.
 
-## 8. Mẫu hồ sơ chọn mức
+## 8. Level Selection Profile Template
 
-Một bản ghi minh họa cho dịch vụ portal nhiều tenant:
+An illustrative record for a multi-tenant portal service:
 
 ```yaml
 decisionId: VERIFICATION-PROFILE-042
@@ -261,98 +261,98 @@ reevaluationTriggers:
   - standard-version-change
 ```
 
-Các ID `ORG-*` là yêu cầu nội bộ, không phải requirement ASVS. `PLANNED` thể hiện chưa có kết quả đánh giá; nó không thay bằng nhãn đạt. Hồ sơ thật cần có lập luận rủi ro, người chịu trách nhiệm và liên kết có thể kiểm tra được, không chỉ các trường YAML.
+`ORG-*` IDs are internal requirements, not ASVS requirements. `PLANNED` indicates no assessment results exist yet; it does not substitute for an achievement label. Real profiles need risk rationale, accountable people, and inspectable links, not just YAML fields.
 
-Một profile có baseline L2 và vài yêu cầu bổ sung hoặc một số requirement ở mức cao hơn cần được gọi đúng theo phạm vi đó. Không đặt nhãn “ASVS L3 toàn hệ thống” khi chưa đánh giá tập áp dụng tương ứng.
+A profile with an L2 baseline plus a few supplementary or higher-level requirements must be named accurately according to that scope. Do not label it "system-wide ASVS L3" without assessing the corresponding applicable set.
 
-## 9. Ví dụ lựa chọn theo bối cảnh
+## 9. Contextual Selection Examples
 
-Các đề xuất sau minh họa cách lập luận, không phải bảng ánh xạ tự động từ tên sản phẩm sang level.
+The suggestions below illustrate reasoning, not an automatic mapping table from product names to levels.
 
-| Kịch bản | Phân tích quyết định | Hướng profile minh họa |
+| Scenario | Decision Analysis | Illustrative Profile Direction |
 | --- | --- | --- |
-| Trang công khai ít chức năng, không giữ dữ liệu người dùng | Cần xác nhận thực sự không có luồng nhạy cảm trong scope; pipeline/hosting vẫn có rủi ro riêng | Có thể bắt đầu đánh giá baseline L1 nếu lập luận rủi ro và mức sàn cho phép; bổ sung kiểm soát vận hành ngoài scope cần thiết |
-| Portal nhiều tenant có dữ liệu riêng và export | Sai quyền có thể lộ dữ liệu qua nhiều kênh; cần bằng chứng đối tượng/tenant và đầu ra | Baseline L2 làm target minh họa, thêm yêu cầu tenant/export theo policy, xét control cao hơn nếu rủi ro cần |
-| Control plane có thể cấp quyền production cho nhiều dịch vụ | Một hành động sai có thể mở rộng ảnh hưởng; cần đánh giá sâu trust boundary và quyền quản trị | Xem xét target L3 cho phạm vi ứng dụng liên quan và tập nền tảng bổ sung, có căn cứ và kế hoạch evidence |
-| API máy với máy trên mạng nội bộ, có quyền nhạy cảm | Không có UI không làm giảm tác động; cần kiểm tra danh tính workload, ủy quyền và kết nối | Chọn L2/L3 theo rủi ro thực, N/A đúng phần không dùng; không tự hạ xuống L1 vì private network |
+| Low-function public site holding no user data | Must confirm genuinely no sensitive flows in scope; pipeline/hosting still carries its own risks | Can start evaluating L1 baseline if risk rationale and floor permit; add needed out-of-scope operational controls |
+| Multi-tenant portal with private data and exports | Mis-authorization can leak data across channels; needs object/tenant and output evidence | L2 baseline as illustrative target, add tenant/export requirements per policy, consider higher controls if risk requires |
+| Control plane able to grant production permissions across services | One erroneous action can expand blast radius; needs deep trust-boundary and admin-privilege assessment | Consider L3 target for relevant application scope plus supplementary platform set, with justification and evidence plan |
+| Machine-to-machine API on internal network with sensitive privileges | Lacking UI does not reduce impact; must verify workload identity, delegation, and connections | Select L2/L3 by real risk, apply N/A properly to unused parts; do not downgrade to L1 due to private network |
 
-### 9.1. Khi có nhiều mức rủi ro trong cùng sản phẩm
+### 9.1. When Multiple Risk Levels Coexist in One Product
 
-Có thể tách scope nếu kiến trúc và trách nhiệm cho phép, rồi đặt yêu cầu/evidence khác nhau cho từng phần. Tuy nhiên, một giao diện ít nhạy cảm có thể gọi sang chức năng quản trị bằng quyền mạnh; khi đó cần đánh giá cả chuỗi và control ngăn vượt ranh giới.
+Scopes can be split if architecture and accountability allow, assigning distinct requirements/evidence to each part. However, a low-sensitivity UI might call high-privilege admin functions; in that case, assess the entire chain and controls preventing boundary crossing.
 
-Không tính trung bình các level hoặc gán một nhãn chung dựa trên thành phần dễ đạt nhất. Báo cáo cần chỉ rõ phạm vi nào đã được đánh giá và phần nào còn phụ thuộc chưa xác minh. Nếu đưa ra phát biểu cho toàn sản phẩm, phải bảo vệ được các ranh giới liên quan đến phát biểu đó.
+Do not average levels or assign one blanket label based on the easiest-to-pass component. Reports must show which scope was assessed and which dependencies remain unverified. If making a product-wide claim, all boundaries relevant to that claim must be defended.
 
-### 9.2. Khi nguồn lực chưa đủ cho target
+### 9.2. When Resources Do Not Yet Suffice for the Target
 
-Giả sử portal đã chọn target L2 nhưng chưa có môi trường kiểm tra worker/export. Hướng xử lý là giữ target và gap, xác định việc cần bổ sung, hoặc thay phạm vi phát hành bằng một thay đổi kiến trúc/tính năng được đánh giá. Không tự đổi level xuống thấp chỉ để report có kết luận đẹp.
+Suppose the portal chose target L2 but lacks an environment to test the worker/export. The path forward is keeping the target and gap, specifying needed additions, or altering release scope via an evaluated architecture/feature change. Do not lower the level just to make the report look good.
 
-Nguồn lực cần được lập kế hoạch sớm trong SDLC: tài liệu, test account, dữ liệu tổng hợp, quyền đọc cấu hình và nơi lưu evidence. [NIST SSDF](https://csrc.nist.gov/pubs/sp/800/218/final) hỗ trợ bối cảnh đưa thực hành an toàn vào quy trình phát triển; lựa chọn mức trong bài là một quyết định dự án cần được vận hành xuyên suốt, không chỉ trước ngày phát hành.
+Resources must be planned early in the SDLC: docs, test accounts, synthetic data, config read access, and evidence storage. [NIST SSDF](https://csrc.nist.gov/pubs/sp/800/218/final) provides context for integrating security practices into development workflows; level selection in this lesson is a project decision operated continuously, not only before release day.
 
-## 10. Ma trận truy vết quyết định
+## 10. Decision Traceability Matrix
 
-| Yêu cầu | Sai lệch cần ngăn | Điểm thực thi | Bằng chứng nghiệm thu |
+| Requirement | Deviation to Prevent | Enforcement Point | Acceptance Evidence |
 | --- | --- | --- | --- |
-| VL-01 | Scope hẹp che đường quan trọng | Inventory và sơ đồ ranh giới | Thành phần/luồng/owner và phần loại trừ rõ |
-| VL-02 | Chọn mức theo nhãn sản phẩm hoặc ngân sách | Risk assessment và decision review | Lập luận tác động, quyền, tiếp cận, mức sàn và giả định |
-| VL-03 | Nhầm requirement giữa phiên bản | Catalog và mapping | Tham chiếu framework/version/ID ổn định |
-| VL-04 | Chọn mục dễ rồi tự gán level | Baseline selection | Đủ tập áp dụng, gap được giữ nguyên |
-| VL-05 | N/A bị dùng thay thiếu evidence | Applicability review | Lý do/bằng chứng kiến trúc cho từng loại trừ |
-| VL-06 | Rủi ro ngoài framework bị bỏ qua | Domain supplement | Requirement bổ sung có ID, owner và phương pháp |
-| VL-07 | Một công cụ bị coi là chứng minh mọi control | Verification plan | Evidence và oracle phù hợp từng ranh giới |
-| VL-08 | Không có năng lực/quyền thu bằng chứng | Assignment và resource planning | Owner, môi trường, quyền và mức review cụ thể |
-| VL-09 | Chấp nhận rủi ro biến thành PASS giả | Gap/exception register | Trạng thái kỹ thuật và quyết định rủi ro tách biệt |
-| VL-10 | Target hoặc tập con bị quảng bá thành đã đạt toàn bộ | Assessment report | Kết luận có scope, phiên bản, gap và giới hạn |
-| VL-11 | Evidence cũ tiếp tục được dùng sau thay đổi | Change trigger và impact analysis | Kế thừa có căn cứ, phần bị ảnh hưởng được kiểm tra mới |
-| VL-12 | Release/restore dùng kết luận không còn đúng | Gate và runbook phục hồi | Thiếu evidence không mở kết luận đạt; control sau phục hồi được xác nhận |
+| VL-01 | Narrow scope hiding critical paths | Inventory and boundary diagram | Clear components/flows/owners and exclusions |
+| VL-02 | Selecting level by product label or budget | Risk assessment and decision review | Rationale of impact, privileges, access, floor, and assumptions |
+| VL-03 | Mixing requirements across versions | Catalog and mapping | Stable framework/version/ID references |
+| VL-04 | Picking easy items then self-assigning level | Baseline selection | Full applicable set, gaps retained |
+| VL-05 | N/A used in place of missing evidence | Applicability review | Architectural rationale/evidence per exclusion |
+| VL-06 | Risks outside framework ignored | Domain supplement | Supplementary requirements with ID, owner, and method |
+| VL-07 | One tool treated as proving all controls | Verification plan | Evidence and oracle matching each boundary |
+| VL-08 | Lacking capability/access to gather evidence | Assignment and resource planning | Concrete owner, environment, permissions, and review level |
+| VL-09 | Risk acceptance turned into fake PASS | Gap/exception register | Technical status and risk decision separated |
+| VL-10 | Target or subset promoted as full achievement | Assessment report | Conclusion with scope, version, gaps, and limits |
+| VL-11 | Stale evidence reused after changes | Change triggers and impact analysis | Justified inheritance; affected parts re-checked |
+| VL-12 | Release/restore using invalid conclusions | Gate and recovery runbooks | Missing evidence blocks pass; post-recovery controls confirmed |
 
-Ma trận thực tế cần thêm owner theo tổ chức. Chọn mức là quyết định chung giữa chủ thể chịu rủi ro, người thiết kế và người kiểm chứng; không thể giao toàn bộ việc giải thích tác động kinh doanh cho một công cụ scan.
+A real matrix needs organizational owners added. Level selection is a joint decision across risk owner, designer, and verifier; explaining business impact cannot be delegated to a scan tool.
 
-## 11. Ca nghiệm thu cho quy trình chọn mức
+## 11. Acceptance Cases for the Level Selection Process
 
-Những ca sau dùng review một quyết định/profile minh họa. Chúng đánh giá chất lượng và khả năng thực thi của quyết định, không thay cho các test kỹ thuật của ứng dụng.
+The cases below review an illustrative decision/profile. They assess decision quality and executability rather than replacing application technical tests.
 
-| Mã | Thiết lập | Điều kiện pass |
+| ID | Setup | Pass Condition |
 | --- | --- | --- |
-| T-01 | Hồ sơ chỉ ghi L2, không có framework/version/scope | Thiếu thông tin được nhận diện trước khi chấp nhận quyết định đầy đủ |
-| T-02 | Dịch vụ nội bộ có quyền quản trị nhưng bị xếp thấp chỉ vì private network | Có đánh giá tác động và ranh giới thay cho suy luận theo nhãn |
-| T-03 | Một chức năng quyền cao bị che trong điểm trung bình toàn sản phẩm | Điều kiện tác động lớn được xét riêng, không bị bình quân hóa |
-| T-04 | Có mức sàn/cam kết nhưng kế hoạch muốn hạ vì thiếu thời gian | Mâu thuẫn được xử lý có thẩm quyền, không tự bỏ yêu cầu |
-| T-05 | Nâng framework nhưng giữ ID/report cũ | Có mapping và review nội dung trước khi kế thừa |
-| T-06 | Chỉ chọn những requirement scanner hỗ trợ | Các mục áp dụng còn lại hiện thành gap/plan, không tự biến mất |
-| T-07 | N/A vì không có source hoặc chưa được cấp tài khoản kiểm tra | Được sửa thành thiếu evidence/thông tin phù hợp, không coi là không áp dụng |
-| T-08 | Dùng identity provider bên ngoài để N/A toàn bộ xác thực | Trách nhiệm tiêu thụ danh tính và quyền của ứng dụng vẫn được đánh giá |
-| T-09 | Rủi ro tenant/phục hồi không có mapping đủ trong baseline | Có yêu cầu bổ sung và phương pháp, không bỏ khỏi mô hình rủi ro |
-| T-10 | Một report black-box/scanner được dùng để tuyên bố toàn level | Đối chiếu từng requirement và ghi giới hạn evidence |
-| T-11 | Reviewer không có quyền đọc config cần thiết | Không kết luận đạt cho requirement chưa thể xác minh; có kế hoạch xử lý |
-| T-12 | Control FAIL nhưng có ngoại lệ được chấp nhận | Giữ trạng thái kỹ thuật và ngoại lệ riêng, không đổi thành PASS |
-| T-13 | Chỉ kiểm tra trang quản trị, báo đạt cho mọi API/worker | Scope phát biểu được giới hạn hoặc phải bổ sung evidence |
-| T-14 | Baseline L2 cộng một số mục nâng cao bị gọi là L3 đầy đủ | Kết luận được viết lại đúng profile và tập áp dụng |
-| T-15 | Thêm export, tenant hoặc quyền cloud mới | Trigger review và cập nhật applicability/risk/evidence bị ảnh hưởng |
-| T-16 | Source ít đổi nhưng identity provider hoặc proxy config thay | Không tái dùng kết luận cũ thiếu phân tích tác động |
-| T-17 | Evidence store/verifier tạm lỗi | Trạng thái chưa đủ bằng chứng, không tự báo đạt |
-| T-18 | Ngoại lệ hết hạn hoặc kiểm soát bù ngừng hiệu lực | Có hành động theo policy, không giữ quyết định mở quyền vô hạn |
-| T-19 | Restore cấu hình cũ làm mất control đã yêu cầu | Kiểm tra phục hồi phát hiện hoặc ngăn mở phạm vi chưa đạt |
-| T-20 | Target còn gap nhưng dashboard ghi đã xác minh | Các trạng thái được tách và kết luận được sửa trước quyết định liên quan |
+| T-01 | Profile states only L2, lacking framework/version/scope | Missing info detected before accepting complete decision |
+| T-02 | Internal service with admin privileges ranked low solely due to private network | Impact and boundary assessment replaces label-based inference |
+| T-03 | High-privilege feature hidden inside product-wide average score | High-impact condition evaluated separately, not averaged out |
+| T-04 | Floor/commitment exists but plan tries to lower it due to time shortage | Conflict resolved with proper authority, requirements not dropped silently |
+| T-05 | Framework upgraded while keeping old IDs/report | Mapping and content review occur before inheritance |
+| T-06 | Only scanner-supported requirements selected | Remaining applicable items appear as gaps/plans, do not vanish |
+| T-07 | Marked N/A due to missing source or unprovisioned test accounts | Corrected to missing evidence/info, not treated as not applicable |
+| T-08 | External identity provider used to N/A all authentication | Application's identity consumption and authorization duties still assessed |
+| T-09 | Tenant/recovery risks lack adequate mapping in baseline | Supplementary requirements and methods added, not dropped from risk model |
+| T-10 | Black-box/scanner report used to claim whole level | Reconciled requirement-by-requirement with evidence limits stated |
+| T-11 | Reviewer lacks read access to needed config | Do not conclude pass for unverifiable requirements; remediation plan exists |
+| T-12 | Control FAILS but has approved exception | Technical status and exception kept separate, not turned into PASS |
+| T-13 | Only admin UI tested, pass reported for all APIs/workers | Claim scope narrowed or missing evidence added |
+| T-14 | L2 baseline plus some advanced items called full L3 | Conclusion rewritten accurately for profile and applicable set |
+| T-15 | New export, tenant, or cloud permissions added | Triggers review and updates affected applicability/risk/evidence |
+| T-16 | Few source lines changed, but identity provider or proxy config changed | Stale conclusion not reused without impact analysis |
+| T-17 | Evidence store/verifier temporarily down | Status marked insufficient evidence, not auto-reported as pass |
+| T-18 | Exception expired or compensating control ineffective | Action taken per policy, decision not kept granting indefinite access |
+| T-19 | Old config restored dropping required controls | Recovery checks detect or prevent reopening non-compliant scope |
+| T-20 | Target still has gaps but dashboard says verified | Statuses separated and conclusion fixed before related decision |
 
-Báo cáo nghiệm thu cần ghi quyết định đã review, tài liệu/phiên bản nguồn, phạm vi, bằng chứng, kết quả và phần cần làm tiếp. Một profile đầy đủ về mặt hồ sơ vẫn chỉ là kế hoạch nếu kiểm chứng kỹ thuật chưa được thực hiện.
+Acceptance reports must record the reviewed decision, source docs/versions, scope, evidence, outcomes, and next actions. A complete profile on paper remains just a plan until technical verification runs.
 
-## 12. Tình huống xuyên suốt: portal từ chỉ đọc sang quản trị
+## 12. End-to-End Scenario: Portal from Read-Only to Admin
 
-Ban đầu một portal chỉ phục vụ dữ liệu công khai với scope nhỏ. Nhóm ghi target kiểm chứng cho giai đoạn đó và thu bằng chứng tương ứng. Sau đó sản phẩm thêm tài khoản nhiều tenant, export dữ liệu riêng và chức năng cấp quyền cho operator, nhưng vẫn dùng nguyên nhãn mức cũ vì “code chỉ thêm vài endpoint”.
+Initially, a portal served only public data with a narrow scope. The team recorded a verification target for that phase and collected matching evidence. Later, the product added multi-tenant accounts, private data exports, and operator privilege-granting features, yet kept the old level label because "code only added a few endpoints."
 
-Những thay đổi này tác động tới tài sản, danh tính, quyền và đường xuất dữ liệu. Theo VL-11, cần đánh giá lại risk profile và applicability; theo VL-01, scope phải bao phủ worker/export và quản trị. Target mới cần có lập luận và kế hoạch evidence cho các ranh giới mới, không được suy từ số dòng code.
+These changes affect assets, identities, privileges, and data export paths. Per `VL-11`, risk profile and applicability must be re-evaluated; per `VL-01`, scope must cover worker/export and administration. The new target needs rationale and an evidence plan for new boundaries, never inferred from line counts.
 
-Nếu nhóm chọn baseline L2 và bổ sung control cho tenant/export, hồ sơ phải ghi đúng profile đó. Chưa có test export thì giữ gap; thêm review độc lập cho quyền operator nếu policy rủi ro yêu cầu. Không công bố đã đạt mức chỉ từ việc target được phê duyệt.
+If the team chooses an L2 baseline and adds tenant/export controls, the profile must record that exact profile. If export tests do not exist yet, retain the gap; add independent review for operator privileges if risk policy requires it. Do not claim level achievement just from target approval.
 
-Khi phải rollback trong một sự cố vận hành, cần xác định bản cũ và cấu hình đi kèm còn đáp ứng những control nào. Nếu bản cũ thiếu một bảo vệ bắt buộc cho chức năng mới, có thể cần tắt phạm vi chức năng hoặc áp dụng biện pháp đã đánh giá; không phục hồi toàn bộ quyền chỉ vì health check đã xanh.
+When forced to roll back during an operational incident, determine which controls the old build and its paired configuration still satisfy. If the old build lacks mandatory protection for a new feature, disable the feature scope or apply an evaluated measure; do not restore full privileges just because health checks turned green.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Một dự án ghi “ASVS L2” nhưng không ghi phiên bản, scope và trạng thái assessment. Hãy viết lại thông tin tối thiểu để phân biệt target với kết quả.
-2. Một dịch vụ không public nhưng có quyền thay cấu hình nhiều hệ thống. Cần các đầu vào nào để lựa chọn mức mà không dựa vào nhãn nội bộ?
-3. Không có source để review một requirement. Vì sao N/A không phải trạng thái phù hợp, và evidence/giới hạn cần ghi thế nào?
-4. Baseline đang chọn không mô tả đủ invariant chéo tenant hoặc phục hồi của sản phẩm. Hãy bổ sung requirement mà vẫn giữ truy vết với framework gốc.
-5. Một control chưa đạt có ngoại lệ được chấp nhận. Hãy viết cách trình bày kết quả để không biến quyết định rủi ro thành PASS kỹ thuật.
-6. Thay identity provider, thêm export hoặc restore cấu hình cũ cần kích hoạt đánh giá lại những phần nào của profile?
+1. A project records "ASVS L2" without version, scope, or assessment status. Rewrite the minimum info needed to distinguish target from results.
+2. A non-public service holds permissions to change configurations across multiple systems. Which inputs are needed to pick a level without relying on the internal label?
+3. Source access is unavailable to review a requirement. Why is N/A inappropriate, and how should evidence/limits be recorded?
+4. The selected baseline inadequately captures product cross-tenant or recovery invariants. How do you add requirements while keeping traceability to the source framework?
+5. An unmet control has an approved exception. Write how to present the result without turning a risk decision into a technical PASS.
+6. Changing identity providers, adding exports, or restoring old configs should trigger re-evaluation of which profile parts?
 
-Mỗi câu trả lời cần nối được **tài sản và rủi ro → framework/phiên bản/mức mục tiêu → applicability và yêu cầu bổ sung → bằng chứng → kết luận theo scope → đánh giá lại và phục hồi**. Chuỗi này giúp quyết định chọn mức verification có căn cứ và có thể kiểm chứng trong suốt vòng đời phát triển.
+Each answer should connect **assets and risks → framework/version/target level → applicability and supplementary requirements → evidence → scoped conclusion → re-evaluation and recovery**. This chain keeps verification level decisions justified and verifiable throughout the development lifecycle.

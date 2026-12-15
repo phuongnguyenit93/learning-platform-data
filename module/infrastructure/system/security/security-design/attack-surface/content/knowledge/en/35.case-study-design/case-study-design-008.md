@@ -1,91 +1,91 @@
-# Lập attack path
+# Building Attack Paths
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Thiết kế case study**. Bài học hướng dẫn cách xây dựng một attack path có thể kiểm chứng để mô tả cách một tác nhân có thể đi từ điểm vào ban đầu đến tài sản hoặc mục tiêu có giá trị. Attack path giúp kết nối tài sản, điểm phơi bày, danh tính, quyền, luồng dữ liệu, trust boundary và điểm yếu thành một kịch bản thống nhất, từ đó xác định kiểm soát cần gia cố và bằng chứng cần thu thập.
+In module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, this lesson belongs to the **Case Study Design** chapter. It guides how to construct a verifiable attack path describing how an actor can move from an initial entry point to a valuable asset or objective. Attack paths tie together assets, exposure points, identities, permissions, data flows, trust boundaries, and weaknesses into a coherent scenario, identifying which controls need hardening and what evidence must be gathered.
 
-## 1. Attack path là gì?
+## 1. What Is an Attack Path?
 
-**Attack path** là chuỗi các bước và điều kiện mà một tác nhân có thể sử dụng để tiếp cận mục tiêu. Mỗi bước thường gồm một tài sản hoặc trạng thái, một hành động, một quyền hoặc điều kiện tiên quyết và kết quả cho phép chuyển sang bước tiếp theo.
+An **attack path** is a sequence of steps and conditions an actor can use to reach an objective. Each step typically consists of an asset or state, an action, a required permission or precondition, and an outcome enabling progression to the next step.
 
-Một attack path có thể bắt đầu từ:
+An attack path may start from:
 
-- Endpoint công khai nhận dữ liệu do người dùng kiểm soát.
-- Tài khoản người dùng, tài khoản quản trị hoặc credential bị lộ.
-- Workload, container, máy chủ hoặc dependency có lỗ hổng.
-- Tích hợp bên thứ ba, webhook, API đối tác hoặc luồng dữ liệu cloud.
-- Pipeline build/deploy, registry, repository hoặc control plane.
-- Thiết bị, mạng nội bộ hoặc tài sản có cấu hình yếu.
+- A public endpoint accepting user-controlled input.
+- A user account, administrative account, or exposed credential.
+- A vulnerable workload, container, server, or dependency.
+- A third-party integration, webhook, partner API, or cloud data flow.
+- A build/deploy pipeline, registry, repository, or control plane.
+- A weakly configured device, internal network, or asset.
 
-Mục tiêu cuối có thể là dữ liệu nhạy cảm, tài khoản đặc quyền, hệ thống thanh toán, database, cloud control plane, khả năng làm gián đoạn dịch vụ hoặc một thay đổi trái phép trong quy trình nghiệp vụ.
+The end objective may be sensitive data, a privileged account, a payment system, a database, the cloud control plane, service disruption, or an unauthorized modification of a business workflow.
 
-Attack path không chỉ là danh sách lỗ hổng. Một lỗ hổng riêng lẻ có thể không dẫn đến tác động lớn nếu không có quyền, đường mạng hoặc dữ liệu phù hợp. Ngược lại, nhiều điểm yếu nhỏ có thể kết hợp thành một chuỗi có hậu quả nghiêm trọng.
+An attack path is not merely a list of vulnerabilities. A single vulnerability may yield little impact without suitable permissions, network paths, or data. Conversely, several minor weaknesses can chain together into a severe outcome.
 
-## 2. Phân biệt attack path, attack tree và attack surface
+## 2. Distinguishing Attack Path, Attack Tree, and Attack Surface
 
-- **Attack surface:** tập hợp các điểm vào, dịch vụ, tài sản, giao diện và luồng có thể bị tác động từ các miền bên ngoài hoặc ít tin cậy.
-- **Attack path:** một chuỗi cụ thể đi qua các điểm và điều kiện để đạt mục tiêu.
-- **Attack tree:** cách phân rã một mục tiêu thành các nhánh phương án hoặc điều kiện thay thế.
-- **Threat scenario:** mô tả tác nhân, động cơ, bối cảnh và kết quả có thể xảy ra.
+- **Attack surface:** the set of entry points, services, assets, interfaces, and flows exposed to influence from external or lower-trust domains.
+- **Attack path:** one concrete sequence traversing points and conditions to reach a goal.
+- **Attack tree:** a decomposition of a goal into branching options or alternative conditions.
+- **Threat scenario:** a description of actor, motive, context, and potential outcome.
 
-Ví dụ, mục tiêu là đọc dữ liệu khách hàng. Attack tree có thể có các nhánh: khai thác API, chiếm credential quản trị hoặc truy cập backup công khai. Mỗi nhánh có thể được mô tả thành một hoặc nhiều attack path với bằng chứng và điều kiện riêng.
+For example, the goal is reading customer data. An attack tree may branch into exploiting an API, compromising admin credentials, or accessing a public backup. Each branch can be modeled as one or more attack paths with distinct evidence and conditions.
 
-## 3. Xác định phạm vi và mục tiêu case study
+## 3. Defining Case Study Scope and Objectives
 
-Trước khi lập path, xác định phạm vi đánh giá để tránh suy diễn vượt quá dữ liệu. Ghi rõ:
+Before building paths, define assessment scope to avoid extrapolating beyond the data. Explicitly record:
 
-- Hệ thống, môi trường, tenant, region và phiên bản được đánh giá.
-- Tài sản hoặc mục tiêu cần bảo vệ.
-- Loại tác nhân và năng lực giả định: anonymous user, authenticated user, partner, insider hoặc compromised workload.
-- Điểm bắt đầu được phép xem xét và các ranh giới nằm trong phạm vi.
-- Thời điểm, nguồn dữ liệu và giới hạn quan sát.
-- Các hoạt động kiểm thử đã được cho phép, nếu case study có kiểm chứng thực nghiệm.
+- System, environment, tenant, region, and version being evaluated.
+- Assets or objectives to protect.
+- Actor types and assumed capabilities: anonymous user, authenticated user, partner, insider, or compromised workload.
+- Starting points allowed for consideration and in-scope boundaries.
+- Timestamp, data sources, and observation limits.
+- Authorized testing activities, if the case study includes empirical verification.
 
-Không trộn dữ liệu production, staging và sơ đồ thiết kế mà không đánh dấu nguồn. Một kết nối xuất hiện trong kiến trúc dự kiến chưa chắc tồn tại trong runtime; một route quan sát được trong staging chưa chắc được mở ở production.
+Do not mix production data, staging data, and design diagrams without marking sources. A connection shown in intended architecture might not exist at runtime; a route observed in staging might not be open in production.
 
-## 4. Chọn mục tiêu và tài sản cuối
+## 4. Choosing Objectives and Final Assets
 
-Mục tiêu cần cụ thể và có thể đánh giá. Ví dụ:
+Objectives must be concrete and evaluable. Examples:
 
-- Đọc hồ sơ khách hàng ngoài tenant của tác nhân.
-- Thực hiện thao tác quản trị mà principal không được cấp.
-- Truy cập secret hoặc credential của workload khác.
-- Thay đổi trạng thái thanh toán hoặc phê duyệt giao dịch.
-- Truy cập database hoặc object storage từ một vùng không được phép.
-- Làm gián đoạn dịch vụ quan trọng hoặc cản trở khả năng giám sát.
+- Read customer profiles outside the actor's tenant.
+- Perform an administrative action not granted to the principal.
+- Access secrets or credentials belonging to another workload.
+- Alter payment state or approve a transaction.
+- Access a database or object storage from an unauthorized zone.
+- Disrupt a critical service or impair monitoring capabilities.
 
-Với mỗi mục tiêu, xác định tài sản cuối, chủ sở hữu, loại dữ liệu, yêu cầu bảo mật bị ảnh hưởng và tác động nếu đạt được. Không dùng mục tiêu mơ hồ như “xâm nhập hệ thống” nếu có thể chỉ rõ dữ liệu hoặc hành động cụ thể.
+For each objective, specify the final asset, owner, data type, impacted security property, and impact if achieved. Avoid vague goals like "compromise the system" when specific data or actions can be named.
 
-## 5. Xác định điểm bắt đầu và năng lực tác nhân
+## 5. Identifying Starting Points and Actor Capabilities
 
-Điểm bắt đầu mô tả vị trí và quyền ban đầu của tác nhân. Năng lực cần được ghi rõ để người đọc hiểu path có khả thi hay không.
+The starting point defines the actor's initial position and permissions. Capabilities must be explicit so readers can judge whether the path is feasible.
 
-| Điểm bắt đầu | Năng lực giả định cần ghi |
+| Starting Point | Assumed Capabilities to Document |
 |---|---|
-| Anonymous Internet user | Có thể gửi request đến endpoint công khai; chưa có tài khoản hợp lệ |
-| Authenticated user | Có credential hợp lệ với vai trò và tenant cụ thể |
-| Partner integration | Có credential hoặc kết nối đã được cấp cho một phạm vi API |
-| Compromised workload | Có quyền thực thi trong workload và quyền mạng/identity hiện tại của workload |
-| Insider | Có tài khoản nội bộ và phạm vi quyền được xác định |
-| Compromised build runner | Có khả năng tác động artifact hoặc credential mà runner được phép sử dụng |
+| Anonymous Internet user | Can send requests to public endpoints; holds no valid account |
+| Authenticated user | Holds valid credentials with a specific role and tenant |
+| Partner integration | Holds credentials or connectivity granted for a scoped API |
+| Compromised workload | Has execution rights inside the workload and its current network/identity rights |
+| Insider | Holds an internal account with a defined permission scope |
+| Compromised build runner | Can influence artifacts or credentials usable by the runner |
 
-Không mặc định tác nhân có quyền quản trị, truy cập mạng nội bộ hoặc khả năng đọc secret nếu chưa có bằng chứng hoặc giả định được nêu rõ. Nếu cần một điều kiện bổ sung, ghi nó thành prerequisite riêng.
+Do not assume an actor holds administrative rights, internal network access, or secret-reading abilities without evidence or an explicitly stated assumption. If an extra condition is required, record it as a separate prerequisite.
 
-## 6. Mô hình hóa node và edge
+## 6. Modeling Nodes and Edges
 
-Một attack path có thể được mô tả bằng **node** và **edge**:
+An attack path can be represented using **nodes** and **edges**:
 
-- **Node:** tài sản, principal, trạng thái, vùng mạng, dữ liệu hoặc quyền mà tác nhân đạt được.
-- **Edge:** hành động hoặc điều kiện cho phép chuyển từ node này sang node tiếp theo.
+- **Node:** an asset, principal, state, network zone, data item, or privilege reached by the actor.
+- **Edge:** an action or condition enabling transition from one node to the next.
 
-Mỗi edge nên ghi:
+Each edge should document:
 
-1. Hành động hoặc điểm yếu được sử dụng.
-2. Điều kiện tiên quyết và quyền cần có.
-3. Giao thức, endpoint hoặc luồng dữ liệu liên quan.
-4. Trust boundary bị vượt qua.
-5. Kiểm soát đang ngăn hoặc phát hiện hành động.
-6. Bằng chứng quan sát được và mức độ tin cậy.
+1. Action or weakness exploited.
+2. Prerequisites and required permissions.
+3. Involved protocol, endpoint, or data flow.
+4. Trust boundary crossed.
+5. Controls preventing or detecting the action.
+6. Observed evidence and confidence level.
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ```mermaid
 flowchart LR
@@ -96,97 +96,97 @@ flowchart LR
     style C stroke-width:3px
 ```
 
-Sơ đồ là giả thuyết minh họa. Khi dùng trong case study thực tế, từng node và edge phải được gắn với tài sản, endpoint, policy, log hoặc bằng chứng cụ thể. Không tô đậm một edge như lỗ hổng đã xác nhận nếu nó mới chỉ là giả thuyết.
+This diagram is an illustrative hypothesis. When used in a real case study, each node and edge must link to concrete assets, endpoints, policies, logs, or evidence. Do not highlight an edge as a confirmed vulnerability if it remains only a hypothesis.
 
-## 7. Xây dựng path theo từng bước
+## 7. Building the Path Step by Step
 
-Một phương pháp thực hành:
+A practical method:
 
-1. Chọn mục tiêu và tài sản cuối.
-2. Liệt kê các điểm bắt đầu có thể tiếp cận trong phạm vi.
-3. Xác định tài sản và principal có thể tiếp cận từ điểm bắt đầu.
-4. Theo dõi các luồng mạng, API, identity, data flow và quyền được cấp.
-5. Tìm điều kiện cho phép chuyển sang node kế tiếp: lỗ hổng, cấu hình yếu, quyền quá rộng, trust sai hoặc thao tác nghiệp vụ không được kiểm tra.
-6. Ghi lại kiểm soát hiện có và đánh giá liệu chúng có ngăn edge hay không.
-7. Tiếp tục đến mục tiêu hoặc dừng khi không còn đường có cơ sở.
-8. Tạo các path thay thế nếu có nhiều cách đạt cùng mục tiêu.
-9. Kiểm tra lại tính liên tục của chuỗi: mỗi edge phải có đầu vào từ node trước và điều kiện rõ ràng.
-10. Đánh giá độ tin cậy, khả năng khai thác, tác động và biện pháp ngắt chuỗi.
+1. Select the objective and final asset.
+2. List reachable starting points within scope.
+3. Identify assets and principals reachable from the starting point.
+4. Trace network flows, APIs, identities, data flows, and granted permissions.
+5. Identify conditions enabling transition to the next node: vulnerabilities, weak configs, overly broad permissions, misplaced trust, or unchecked business operations.
+6. Document existing controls and evaluate whether they block the edge.
+7. Continue to the objective or stop when no grounded path remains.
+8. Create alternative paths if multiple ways reach the same objective.
+9. Re-verify chain continuity: each edge must take input from the prior node under clear conditions.
+10. Assess confidence, exploitability, impact, and chain-breaking measures.
 
-Không nối hai node chỉ vì chúng cùng tồn tại trong một mạng hoặc cùng thuộc một tài khoản cloud. Cần chứng minh route, quyền, trust relationship hoặc cơ chế dữ liệu thực sự cho phép bước chuyển.
+Do not connect two nodes simply because they sit in the same network or cloud account. You must demonstrate the route, permission, trust relationship, or data mechanism that actually enables the transition.
 
-## 8. Phân tích trust boundary và privilege transition
+## 8. Analyzing Trust Boundaries and Privilege Transitions
 
-Attack path thường đi qua nhiều ranh giới: Internet sang edge, edge sang application, application sang data, workload sang cloud control plane hoặc tenant này sang tenant khác.
+Attack paths often cross multiple boundaries: Internet to edge, edge to application, application to data, workload to cloud control plane, or tenant to tenant.
 
-Ở mỗi ranh giới, xác định:
+At each boundary, identify:
 
-- Danh tính của bên gửi và cách bên nhận xác minh.
-- Audience, scope, role và quyền tài nguyên được truyền.
-- Dữ liệu nào được xem là không đáng tin cậy và được kiểm tra ở đâu.
-- Có cơ chế delegation hoặc service-to-service trust nào không.
-- Principal có thể đạt quyền cao hơn hoặc mở rộng phạm vi tenant không.
-- Kiểm soát mạng và kiểm soát ứng dụng có độc lập hay phụ thuộc lẫn nhau.
+- Sender identity and how the receiver verifies it.
+- Audience, scope, role, and resource permissions passed across.
+- Which data is considered untrusted and where it is validated.
+- Whether delegation or service-to-service trust mechanisms exist.
+- Whether a principal can gain higher privileges or widen tenant scope.
+- Whether network controls and application controls are independent or interdependent.
 
-Một service nội bộ không mặc nhiên đáng tin. Nếu service trung gian nhận request từ client rồi dùng credential quyền cao để truy cập database, cần kiểm tra nguy cơ confused deputy: service có thể thực hiện hành động thay mặt client mà không xác minh quyền của principal gốc.
+An internal service is not implicitly trustworthy. If an intermediary service receives client requests and uses high-privilege credentials to query a database, inspect for confused deputy risk: the service might act on the client's behalf without verifying the original principal's rights.
 
-Ghi nhận mọi privilege transition, ví dụ từ anonymous sang authenticated, user sang service account, workload sang cloud role hoặc operator sang control plane. Một edge làm tăng quyền thường có ý nghĩa lớn đối với mức độ nghiêm trọng của path.
+Document every privilege transition, such as anonymous to authenticated, user to service account, workload to cloud role, or operator to control plane. An edge increasing privileges often carries heavy weight for the path's overall severity.
 
-## 9. Thu thập bằng chứng và phân biệt giả thuyết
+## 9. Gathering Evidence and Separating Hypotheses
 
-Mỗi bước cần có nguồn bằng chứng. Có thể phân loại:
+Each step requires an evidence source. Classification:
 
-- **Observed:** quan sát trực tiếp từ cấu hình, log, trace, request/response hoặc kết quả kiểm thử được phép.
-- **Confirmed:** đã xác minh trong môi trường và điều kiện cụ thể, có bằng chứng tái hiện.
-- **Inferred:** suy ra từ kiến trúc, quyền hoặc hành vi có liên quan nhưng chưa kiểm chứng trực tiếp.
-- **Assumed:** điều kiện giả định để xây dựng kịch bản; cần ghi rõ và không trình bày như sự thật.
-- **Unknown:** chưa có đủ dữ liệu để kết luận.
+- **Observed:** directly seen in configs, logs, traces, requests/responses, or authorized test outputs.
+- **Confirmed:** verified in the specific environment and conditions with reproducible evidence.
+- **Inferred:** deduced from related architecture, permissions, or behavior without direct verification.
+- **Assumed:** condition assumed to construct the scenario; must be labeled clearly and never presented as fact.
+- **Unknown:** insufficient data to conclude.
 
-Một bảng evidence có thể gồm:
+An evidence table may include:
 
-| Path element | Evidence source | Status | Confidence | Gap cần xác minh |
+| Path Element | Evidence Source | Status | Confidence | Gap to Verify |
 |---|---|---|---|---|
-| Public API route | Gateway configuration và access log | Observed | High | Xác nhận tất cả region |
-| Object authorization | Policy/code review và test có kiểm soát | Confirmed hoặc Inferred | Theo bằng chứng | Kiểm tra role khác |
-| Service-to-database access | Network rule và workload identity | Observed | High | Kiểm tra credential rotation |
-| Sensitive field returned | Response capture đã che dữ liệu | Confirmed | High | Xác định phạm vi record |
+| Public API route | Gateway configuration and access logs | Observed | High | Confirm all regions |
+| Object authorization | Policy/code review and controlled testing | Confirmed or Inferred | Per evidence | Check other roles |
+| Service-to-database access | Network rules and workload identity | Observed | High | Check credential rotation |
+| Sensitive fields returned | Sanitized response capture | Confirmed | High | Determine record scope |
 
-Không đưa token, password, private key hoặc dữ liệu cá nhân nguyên vẹn vào case study. Dùng giá trị đã che, ID giả lập và correlation ID. Bảo vệ log, snapshot và tài liệu kiến trúc vì chúng có thể tiết lộ cấu trúc nội bộ.
+Never include intact tokens, passwords, private keys, or personal data in case studies. Use masked values, synthetic IDs, and correlation IDs. Protect logs, snapshots, and architecture docs as they can reveal internal structure.
 
-## 10. Đánh giá khả năng và điều kiện khai thác
+## 10. Assessing Likelihood and Exploitation Conditions
 
-Một path có thể có nhiều bước; nếu một edge không thể xảy ra, toàn bộ chuỗi có thể bị ngắt. Với từng edge, đánh giá:
+A path may span many steps; if one edge is impossible, the entire chain can break. For each edge, assess:
 
-- Tác nhân có thể tiếp cận điểm vào không?
-- Có cần tài khoản, tương tác người dùng, quyền đặc biệt hoặc điều kiện thời gian không?
-- Dữ liệu cần thiết có thể đến được code path hoặc service không?
-- Kiểm soát hiện có có chặn, giới hạn hoặc phát hiện hành động không?
-- Điều kiện có ổn định giữa các môi trường và phiên bản không?
-- Có phụ thuộc vào một sự kiện hiếm hoặc trạng thái tạm thời không?
+- Can the actor reach the entry point?
+- Are accounts, user interaction, special privileges, or timing conditions required?
+- Can required data reach the code path or service?
+- Do existing controls block, throttle, or detect the action?
+- Are conditions stable across environments and versions?
+- Does it rely on a rare event or transient state?
 
-Có thể mô tả path bằng mức khả thi như cao, trung bình, thấp hoặc chưa xác định, kèm lý do. Không cộng điểm một cách máy móc nếu các edge phụ thuộc lẫn nhau. Một điều kiện tiên quyết có thể làm thay đổi khả năng của nhiều bước cùng lúc.
+You can describe path feasibility qualitatively as high, medium, low, or undetermined, with rationale. Avoid mechanically summing scores if edges are interdependent. A single precondition can alter the likelihood of multiple steps simultaneously.
 
-## 11. Đánh giá tác động và mức ưu tiên
+## 11. Assessing Impact and Priority
 
-Tác động cần gắn với mục tiêu cuối và phạm vi tài sản:
+Impact must tie to the end objective and asset scope:
 
-- Confidentiality: dữ liệu nào có thể bị đọc hoặc xuất?
-- Integrity: cấu hình, giao dịch, trạng thái hoặc dữ liệu nào có thể bị sửa?
-- Availability: dịch vụ hoặc quy trình nào có thể bị gián đoạn?
-- Privilege: tác nhân có thể đạt vai trò hoặc quyền nào?
-- Blast radius: có bao nhiêu tenant, workload, region hoặc hệ thống phụ thuộc bị ảnh hưởng?
-- Detectability: hoạt động có tạo log/alert đủ để phát hiện không?
-- Recovery: có thể thu hồi quyền, khôi phục dữ liệu hoặc cô lập nhanh không?
+- Confidentiality: what data can be read or exported?
+- Integrity: what configurations, transactions, states, or data can be modified?
+- Availability: which services or workflows can be disrupted?
+- Privilege: which roles or permissions can the actor obtain?
+- Blast radius: how many tenants, workloads, regions, or dependent systems are affected?
+- Detectability: does the activity generate sufficient logs/alerts for detection?
+- Recovery: can permissions be revoked, data restored, or components isolated quickly?
 
-Ưu tiên path theo khả năng tiếp cận, độ tin cậy của bằng chứng, mức quyền đạt được và giá trị tài sản cuối. Path ít bước không luôn nguy hiểm hơn path dài; một chuỗi dài qua nhiều kiểm soát có thể khó khai thác, nhưng cũng có thể dẫn đến control plane hoặc dữ liệu đặc biệt nhạy cảm.
+Prioritize paths by reachability, evidence confidence, achieved privilege level, and final asset value. Fewer steps do not always mean higher danger than longer paths; a long chain crossing several controls may be harder to exploit, yet could lead to the control plane or especially sensitive data.
 
-## 12. Ví dụ case study: từ API công khai đến dữ liệu khác tenant
+## 12. Case Study Example: From Public API to Cross-Tenant Data
 
-Giả sử một nền tảng SaaS có API công khai, service xử lý hồ sơ, workload identity và database dùng chung nhiều tenant. Mục tiêu case study là đánh giá khả năng một người dùng đã đăng nhập đọc hồ sơ của tenant khác.
+Suppose a SaaS platform has a public API, profile service, workload identity, and shared multi-tenant database. The case study goal is to evaluate whether a logged-in user can read profiles belonging to another tenant.
 
-**Phạm vi và điểm bắt đầu:** anonymous Internet user không được giả định có quyền truy cập nội bộ. Điểm bắt đầu được chọn là tài khoản user hợp lệ thuộc tenant A.
+**Scope and starting point:** an anonymous Internet user is not assumed to have internal access. The chosen starting point is a valid user account belonging to tenant A.
 
-**Path giả thuyết:** user A gọi endpoint xem hồ sơ và thay `profileId` bằng ID thuộc tenant B. API xác minh token nhưng có thể chỉ kiểm tra quyền ở mức chức năng, không ràng buộc object với tenant. Service truy vấn database bằng workload identity có quyền đọc nhiều tenant. Nếu response serializer trả trường hồ sơ mà không lọc theo principal, dữ liệu tenant B có thể được trả về.
+**Hypothesis path:** user A calls the profile lookup endpoint and substitutes `profileId` with an ID belonging to tenant B. The API validates the token, yet may only enforce function-level permissions without binding the object to the tenant. The service queries the database using a workload identity able to read multiple tenants. If the response serializer returns profile fields without filtering by principal, tenant B's data may be returned.
 
 ```mermaid
 flowchart TD
@@ -203,34 +203,34 @@ flowchart TD
     SVC --> DB --> R --> DATA
 ```
 
-Trong sơ đồ, edge nét đứt là giả thuyết về kiểm soát object authorization bị thiếu. Chỉ xác nhận khi review policy/code và thực hiện test có kiểm soát trên dữ liệu thử. Nếu kiểm tra quyền đã ràng buộc `tenantId` từ principal và truy vấn database giới hạn tenant, path này bị ngắt tại edge đó.
+In the diagram, the dashed edge represents the hypothesis of missing object authorization control. Confirm it only after policy/code review and controlled testing on synthetic data. If authorization binds `tenantId` from the principal and the database query enforces tenant scoping, this path breaks at that edge.
 
-**Bằng chứng cần thu thập:** API contract, access log, principal/tenant context, policy authorization, query scope, response DTO và kết quả test bằng hai tài khoản thử thuộc hai tenant khác nhau. Không dùng dữ liệu khách hàng thật để kiểm thử vượt quyền.
+**Evidence to collect:** API contract, access logs, principal/tenant context, authorization policy, query scope, response DTO, and test results using two test accounts in two separate tenants. Never use real customer data to test privilege bypasses.
 
-**Biện pháp ngắt path:** kiểm tra quyền trên từng profile theo principal và tenant, giới hạn query ở lớp dữ liệu, không nhận tenant ID từ client làm nguồn quyết định, kiểm thử response minimization và audit truy cập cross-tenant.
+**Chain-breaking measures:** enforce per-profile authorization by principal and tenant, restrict queries at the data layer, never accept client-supplied tenant IDs as authoritative, test response minimization, and audit cross-tenant access.
 
-## 13. Ghi nhận path trong case study
+## 13. Documenting Paths in a Case Study
 
-Một bản ghi path nên có các trường:
+A path record should contain these fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Case ID | Mã định danh case study |
-| Objective | Mục tiêu hoặc tài sản cuối |
-| Scope | Hệ thống, môi trường, tenant và thời gian |
-| Actor profile | Năng lực và quyền ban đầu |
-| Entry point | Endpoint, identity, workload hoặc tài sản khởi đầu |
-| Path sequence | Danh sách node và edge theo thứ tự |
-| Preconditions | Điều kiện cần cho từng bước |
-| Trust boundaries | Ranh giới và privilege transition |
-| Weakness/control | Điểm yếu và kiểm soát hiện có tại từng edge |
-| Evidence | Nguồn, thời điểm, trạng thái và confidence |
-| Impact | CIA, quyền, dữ liệu và blast radius |
-| Feasibility | Khả năng path xảy ra và lý do |
-| Mitigation | Kiểm soát giúp ngắt hoặc giảm path |
-| Owner and status | Người phụ trách, finding và trạng thái xử lý |
+| Case ID | Case study identifier |
+| Objective | Goal or final asset |
+| Scope | System, environment, tenant, and timeframe |
+| Actor profile | Initial capabilities and privileges |
+| Entry point | Starting endpoint, identity, workload, or asset |
+| Path sequence | Ordered list of nodes and edges |
+| Preconditions | Conditions required for each step |
+| Trust boundaries | Boundaries and privilege transitions |
+| Weakness/control | Weaknesses and existing controls at each edge |
+| Evidence | Source, timestamp, status, and confidence |
+| Impact | CIA, privileges, data, and blast radius |
+| Feasibility | Likelihood of the path occurring and rationale |
+| Mitigation | Controls that break or reduce the path |
+| Owner and status | Assignee, finding, and remediation status |
 
-Ví dụ chuỗi bước dạng văn bản:
+Example text-form step sequence:
 
 ```text
 Path ID: AP-CASE-014
@@ -253,64 +253,64 @@ Required evidence:
 Target impact: unauthorized disclosure of tenant B profile data
 ```
 
-Đây là kịch bản giả định dùng để cấu trúc điều tra. Chỉ chuyển trạng thái edge sang confirmed khi có bằng chứng thực tế.
+This is a hypothetical scenario used to structure investigation. Only transition an edge to confirmed when backed by real evidence.
 
-## 14. Xác định điểm ngắt path và khuyến nghị kiểm soát
+## 14. Identifying Chain-Breaking Points and Control Recommendations
 
-Một path có thể bị ngắt ở nhiều vị trí. Ưu tiên kiểm soát tại edge có thể giảm nhiều nhánh hoặc bảo vệ trực tiếp tài sản cuối:
+A path can be broken at multiple locations. Prioritize controls at edges that eliminate multiple branches or directly protect the final asset:
 
-- Giảm exposure hoặc loại bỏ endpoint không cần thiết.
-- Xác thực danh tính và audience tại service nhận.
-- Kiểm tra authorization theo object, function, tenant và action.
-- Giới hạn service identity, scope và quyền database.
-- Validate dữ liệu, schema và trạng thái nghiệp vụ tại server.
-- Tách mạng và giới hạn egress để giảm di chuyển ngang.
-- Tối thiểu hóa response và kiểm soát cache.
-- Bảo vệ secret, thu hồi credential và giám sát bất thường.
-- Tăng logging/audit ở edge quan trọng nhưng tránh ghi dữ liệu nhạy cảm.
+- Reduce exposure or remove unnecessary endpoints.
+- Verify identity and audience at the receiving service.
+- Enforce object, function, tenant, and action authorization.
+- Restrict service identities, scopes, and database permissions.
+- Validate data, schemas, and business states server-side.
+- Segment networks and restrict egress to curb lateral movement.
+- Minimize responses and control caching.
+- Protect secrets, revoke credentials, and monitor anomalies.
+- Increase logging/auditing at key edges without logging sensitive data.
 
-Khuyến nghị nên gắn với edge cụ thể, owner, mức ưu tiên, tiêu chí hoàn thành và cách retest. Tránh đề xuất chung như “tăng bảo mật” mà không xác định kiểm soát nào làm path mất khả thi.
+Recommendations should tie to specific edges, owners, priority levels, completion criteria, and retest methods. Avoid generic advice like "improve security" without identifying which control renders the path infeasible.
 
-## 15. Kiểm chứng attack path
+## 15. Verifying Attack Paths
 
-Kiểm chứng phải nằm trong phạm vi được cho phép. Có thể dùng review cấu hình, code review, log/trace, policy evaluation và test có kiểm soát. Với mỗi edge:
+Verification must stay within authorized scope. Use configuration review, code review, logs/traces, policy evaluation, and controlled testing. For each edge:
 
-1. Xác nhận node nguồn và node đích tồn tại trong cùng phạm vi, phiên bản và thời điểm.
-2. Xác minh route, quyền, trust relationship hoặc data flow cho phép chuyển tiếp.
-3. Kiểm tra điều kiện tiên quyết bằng dữ liệu thử và principal được phê duyệt.
-4. Quan sát log, trace hoặc phản hồi để xác định edge có thực sự xảy ra.
-5. Kiểm tra kiểm soát ngăn path và khả năng bypass qua đường tương đương.
-6. Ghi rõ kết quả pass/fail, evidence, confidence và giới hạn kiểm thử.
+1. Confirm source and target nodes exist in the same scope, version, and timeframe.
+2. Verify routes, permissions, trust relationships, or data flows allow the transition.
+3. Test preconditions with approved test data and principals.
+4. Inspect logs, traces, or responses to determine whether the edge actually occurs.
+5. Check path-breaking controls and potential bypasses via equivalent paths.
+6. Document pass/fail outcome, evidence, confidence, and testing limitations.
 
-Không tự ý khai thác production, truy cập dữ liệu ngoài phạm vi hoặc tạo tác động làm gián đoạn dịch vụ. Nếu cần kiểm chứng xâm nhập, sử dụng môi trường thử nghiệm hoặc kế hoạch được phê duyệt với giới hạn rõ ràng.
+Never arbitrarily exploit production, access out-of-scope data, or cause service disruption. If penetration testing is needed, use a test environment or an approved plan with clear guardrails.
 
-## 16. Các lỗi thường gặp khi lập attack path
+## 16. Common Mistakes When Building Attack Paths
 
-- Nối các hệ thống chỉ vì chúng cùng mạng mà không chứng minh được route hoặc quyền.
-- Coi mọi dữ liệu nội bộ là đáng tin và bỏ qua trust boundary.
-- Giả định tác nhân có quyền hoặc credential chưa được chứng minh.
-- Gộp nhiều môi trường hoặc tenant vào một path mà không phân biệt.
-- Trình bày giả thuyết như một lỗ hổng đã xác nhận.
-- Bỏ qua điều kiện tiên quyết, kiểm soát hiện có hoặc đường thay thế.
-- Chỉ đánh giá bước khai thác mà không xác định tài sản và tác động cuối.
-- Đưa secret, token hoặc dữ liệu thật vào sơ đồ và báo cáo.
-- Đề xuất biện pháp chung nhưng không chỉ rõ edge cần ngắt và cách retest.
+- Connecting systems purely because they share a network without proving a route or permission.
+- Treating all internal data as trustworthy and ignoring trust boundaries.
+- Assuming an actor holds unproven privileges or credentials.
+- Mixing multiple environments or tenants into one path without distinction.
+- Presenting a hypothesis as a confirmed vulnerability.
+- Ignoring preconditions, existing controls, or alternative paths.
+- Evaluating only the exploit step without identifying the final asset and impact.
+- Putting secrets, tokens, or real data into diagrams and reports.
+- Proposing generic controls without specifying the edge to break and how to retest.
 
-## 17. Checklist lập attack path
+## 17. Attack Path Building Checklist
 
-- [ ] Mục tiêu và tài sản cuối được xác định cụ thể.
-- [ ] Phạm vi, môi trường, tenant và thời điểm được ghi rõ.
-- [ ] Actor profile và quyền ban đầu có cơ sở.
-- [ ] Entry point và các node/edge được liệt kê theo thứ tự.
-- [ ] Mỗi edge có hành động, prerequisite, quyền và trust boundary.
-- [ ] Điểm yếu và kiểm soát hiện có được mô tả tại từng bước.
-- [ ] Evidence phân biệt observed, confirmed, inferred, assumed và unknown.
-- [ ] Khả năng khai thác, tác động và blast radius được đánh giá.
-- [ ] Path thay thế và điều kiện ngắt chuỗi được xem xét.
-- [ ] Khuyến nghị có owner, priority, tiêu chí hoàn thành và retest.
-- [ ] Kiểm thử tuân thủ phạm vi và bảo vệ dữ liệu bằng chứng.
-- [ ] Case study được cập nhật khi kiến trúc, quyền hoặc exposure thay đổi.
+- [ ] Objectives and final assets are concretely defined.
+- [ ] Scope, environment, tenant, and timeframe are clearly stated.
+- [ ] Actor profile and initial privileges are grounded.
+- [ ] Entry points and nodes/edges are listed in sequence.
+- [ ] Each edge specifies action, prerequisites, permissions, and trust boundaries.
+- [ ] Weaknesses and existing controls are described at each step.
+- [ ] Evidence distinguishes observed, confirmed, inferred, assumed, and unknown.
+- [ ] Exploitability, impact, and blast radius are evaluated.
+- [ ] Alternative paths and chain-breaking conditions are considered.
+- [ ] Recommendations include owner, priority, completion criteria, and retest method.
+- [ ] Testing obeys scope and protects evidence data.
+- [ ] Case study is updated when architecture, permissions, or exposure change.
 
-## Kết luận
+## Conclusion
 
-Lập attack path là cách nối các điểm vào, quyền, luồng dữ liệu, trust boundary và điểm yếu thành một chuỗi có thể đánh giá. Một path tốt nêu rõ mục tiêu, năng lực tác nhân, điều kiện của từng bước, bằng chứng và kiểm soát có thể ngắt chuỗi. Phân biệt giả thuyết với điều đã xác minh giúp case study đáng tin cậy và chuyển thành hành động giảm bề mặt tấn công có thể kiểm thử.
+Building attack paths connects entry points, permissions, data flows, trust boundaries, and weaknesses into an evaluable sequence. A strong path clarifies the goal, actor capabilities, conditions per step, evidence, and controls able to break the chain. Separating hypotheses from verified facts keeps the case study credible and turns it into testable attack-surface reduction actions.

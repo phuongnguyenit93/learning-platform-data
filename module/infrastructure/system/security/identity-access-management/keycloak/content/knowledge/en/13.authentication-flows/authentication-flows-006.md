@@ -1,308 +1,308 @@
-# Required action khác với bước xác thực
+# Required Actions vs. Authentication Steps
 
-Một người dùng nhập đúng mật khẩu nhưng chưa được quay về ứng dụng vì Keycloak yêu cầu đổi mật khẩu hoặc cấu hình OTP. Một người dùng khác nhìn thấy form OTP để chứng minh quyền sở hữu yếu tố đã đăng ký. Hai trải nghiệm đều có thể có màn hình nhập mã hoặc mật khẩu, nhưng chúng giải quyết hai nhiệm vụ khác nhau.
+One user enters the right password yet is not returned to the application because Keycloak requires changing the password or configuring OTP. Another user sees an OTP form to prove possession of an already-registered factor. Both experiences can present screens for entering a code or password, yet they solve two different tasks.
 
-**Bước xác thực** giúp thiết lập hoặc kiểm tra danh tính trong một authentication flow. **Required action** yêu cầu người dùng hoàn tất một hành động tài khoản trước khi tiếp tục quá trình đang áp dụng hành động đó, chẳng hạn cập nhật mật khẩu, xác minh email hoặc đăng ký một credential.
+An **authentication step** helps establish or verify identity within an authentication flow. A **required action** demands the user complete an account action before continuing the process applying that action, such as updating a password, verifying email, or enrolling a credential.
 
-Sự phân biệt này quan trọng khi thiết kế MFA, onboarding, quản lý thông tin xác thực và trải nghiệm SSO. Nếu dùng việc đăng ký một yếu tố mới như bằng chứng rằng người dùng đã sở hữu yếu tố đó từ trước, chính sách có thể yếu hơn điều mà nhóm vận hành tưởng đang thực thi.
+This distinction matters when designing MFA, onboarding, credential management, and SSO experiences. Treating the enrollment of a new factor as proof that the user already possessed that factor beforehand can make a policy weaker than what the operations team thinks it is enforcing.
 
-Bài học áp dụng cho Keycloak như một nền tảng danh tính tập trung, không phụ thuộc ngôn ngữ hoặc framework của ứng dụng tích hợp.
+This lesson applies to Keycloak as a centralized identity platform, independent of the language or framework of the integrating application.
 
-## 1. Hai câu hỏi bảo mật khác nhau
+## 1. Two Different Security Questions
 
-Một execution xác thực thường trả lời những câu hỏi như:
+An authentication execution typically answers questions such as:
 
-- Người gửi có biết mật khẩu của tài khoản đã xác định không?
-- Người gửi có chứng minh được quyền sở hữu credential đã đăng ký không?
-- Phiên SSO hiện tại có đáp ứng điều kiện để tiếp tục không?
-- Nhánh xác thực này đã hoàn thành các nghĩa vụ của nó chưa?
+- Does the sender know the password of the identified account?
+- Did the sender prove possession of a registered credential?
+- Does the current SSO session satisfy conditions to continue?
+- Has this authentication branch fulfilled its obligations?
 
-Required action thường trả lời những câu hỏi khác:
+Required actions typically answer different questions:
 
-- Tài khoản còn việc bắt buộc nào cần hoàn tất không?
-- Mật khẩu có phải thay đổi theo chính sách không?
-- Email có cần được xác minh không?
-- Người dùng có phải đăng ký một phương thức xác thực hoặc bổ sung hồ sơ không?
+- Are there mandatory account tasks left for the account to complete?
+- Must the password be changed per policy?
+- Does the email need verification?
+- Must the user register an authentication method or complete profile details?
 
-Chúng có thể phối hợp trong cùng lượt đăng nhập. Việc một execution thành công không đồng nghĩa toàn bộ quá trình đã hoàn tất; Keycloak còn có thể yêu cầu hành động tài khoản trước khi trả kết quả xác thực bình thường cho ứng dụng.
+They can cooperate within the same login attempt. An execution succeeding does not mean the whole process is finished; Keycloak can still require account actions before returning the normal authentication result to the application.
 
-### Bảng so sánh
+### Comparison Table
 
-| Khía cạnh | Execution trong authentication flow | Required action |
+| Aspect | Execution in Authentication Flow | Required Action |
 |---|---|---|
-| Nhiệm vụ chính | Thực hiện một bước của chính sách xác thực | Hoàn tất một nghĩa vụ hoặc thao tác tài khoản |
-| Cấu trúc | Nằm trong flow/subflow | Thuộc cơ chế required action và trạng thái liên quan |
-| Điều khiển | Requirement, thứ tự, nhánh và cấu hình execution | Bật provider, gán cho người dùng, chính sách kích hoạt hoặc yêu cầu hành động |
-| Ví dụ | Cookie, form mật khẩu, OTP Form | Update Password, Configure OTP, Verify Email |
-| Tần suất | Theo đường đi của từng lượt xác thực | Theo điều kiện còn tồn tại hoặc yêu cầu hành động cụ thể |
-| Sau khi thành công | Bước hoặc nhánh hoàn tất phần trách nhiệm | Hành động được hoàn tất; có thể được yêu cầu lại nếu có nguyên nhân mới |
-| Bằng chứng | Phụ thuộc credential và cơ chế đã thực hiện | Phụ thuộc hành động; không mặc định là thêm yếu tố xác thực |
+| Primary role | Performs a step of authentication policy | Completes an account obligation or operation |
+| Structure | Resides inside flow/subflow | Belongs to required action mechanism and related state |
+| Control | Requirement, order, branch, and execution config | Enable provider, assign to user, trigger policy, or action request |
+| Examples | Cookie, password form, OTP Form | Update Password, Configure OTP, Verify Email |
+| Frequency | Per path of each authentication attempt | Per persisting condition or specific action request |
+| After success | Step or branch completes its responsibility | Action is completed; may be required again if a new cause arises |
+| Proof | Depends on credential and executed mechanism | Depends on action; does not default to adding an auth factor |
 
-Từ Required trong requirement `REQUIRED` của một execution và cụm Required action có cùng ý nghĩa ngôn ngữ là “bắt buộc”, nhưng chúng không phải cùng một loại cấu hình.
+The word Required in an execution's `REQUIRED` requirement and the phrase Required action share the linguistic meaning of "mandatory," but they are not the same type of configuration.
 
-## 2. Vị trí trong vòng đời đăng nhập
+## 2. Position in the Login Lifecycle
 
-Trong luồng trình duyệt thông thường, có thể hình dung các giai đoạn như sau:
+In a typical browser flow, the stages can be pictured as:
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu đăng nhập] --> B[Authentication flow]
-    B --> C[Danh tính đáp ứng bước xác thực]
-    C --> D[Đánh giá và thực hiện required actions]
-    D --> E[Hoàn tất điều kiện của lượt đăng nhập]
-    E --> F[Trả kết quả giao thức cho ứng dụng]
+    A[Login request] --> B[Authentication flow]
+    B --> C[Identity satisfies auth steps]
+    C --> D[Evaluate and execute required actions]
+    D --> E[Satisfy conditions of login attempt]
+    E --> F[Return protocol response to application]
 ```
 
-Sơ đồ là mô hình khái niệm. Các đường như email action token, đăng ký hoặc hành động do ứng dụng khởi tạo có thể đi vào một quy trình khác với ví dụ đăng nhập mật khẩu thuần túy.
+This diagram is a conceptual model. Paths such as email action tokens, registration, or application-initiated actions can enter a different workflow than the pure password login example.
 
-Với OIDC Authorization Code Flow thông thường, ứng dụng chỉ nên xử lý kết quả đăng nhập khi Keycloak đã hoàn tất các bước cần thiết trước khi trả authorization code theo luồng đó. Việc người dùng vừa vượt qua form mật khẩu ở Keycloak không phải tín hiệu để ứng dụng tự tạo phiên từ một trạng thái trung gian.
+With standard OIDC Authorization Code Flow, the application should process the login result only when Keycloak has completed the necessary steps before returning an authorization code for that flow. A user merely passing the password form at Keycloak is not a signal for the app to create a session from an intermediate state.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Ứng dụng
+    actor U as User
+    participant A as Application
     participant K as Keycloak
-    A-->>U: Chuyển tới yêu cầu đăng nhập OIDC
-    U->>K: Bắt đầu xác thực
-    K-->>U: Form nhập thông tin xác thực
-    U->>K: Chứng minh danh tính
-    K->>K: Đánh giá required action còn áp dụng
-    K-->>U: Yêu cầu đổi mật khẩu hoặc hoàn tất hành động
-    U->>K: Hoàn tất hành động
-    K-->>U: Chuyển về callback với kết quả OIDC
-    U->>A: Callback đăng nhập
-    A->>K: Đổi authorization code theo giao thức
-    K-->>A: Token nếu yêu cầu hợp lệ
+    A-->>U: Redirect to OIDC login request
+    U->>K: Start authentication
+    K-->>U: Credential entry form
+    U->>K: Prove identity
+    K->>K: Evaluate applicable required actions
+    K-->>U: Prompt to change password or complete action
+    U->>K: Complete action
+    K-->>U: Redirect to callback with OIDC result
+    U->>A: Login callback
+    A->>K: Exchange authorization code per protocol
+    K-->>A: Tokens if request is valid
 ```
 
-Phân biệt hai mốc giúp giải thích thông báo “đã nhập đúng mật khẩu nhưng chưa vào được ứng dụng”. Đó có thể là việc Keycloak đang thực thi chính sách tài khoản, chứ không phải mật khẩu bị từ chối.
+Distinguishing the two milestones helps explain "entered the right password yet cannot get into the app." That can be Keycloak enforcing account policy, not rejecting the password.
 
-## 3. Required action được kích hoạt bằng cách nào?
+## 3. How Are Required Actions Triggered?
 
-### Gán cho một người dùng
+### Assigned to a Specific User
 
-Quản trị viên có thể thêm hành động vào danh sách Required User Actions của một tài khoản. Ví dụ, một tài khoản mới nhận mật khẩu ban đầu và phải đổi mật khẩu trước khi tiếp tục sử dụng theo chính sách.
+An administrator can add an action to an account's Required User Actions list. For example, a new account receives an initial password and must change it before continuing use per policy.
 
-Hành động phải được hiểu trong ngữ cảnh người dùng và realm đang quản lý. Không lấy việc đã gán cho một người dùng làm bằng chứng tất cả người dùng khác cũng bị áp dụng.
+Actions must be understood within the context of the managed user and realm. Assignment to one user is not proof that all other users are subject to it.
 
-### Đặt làm hành động mặc định cho người dùng mới
+### Set as Default Action for New Users
 
-Trong khu vực Required Actions, Keycloak có lựa chọn đặt hành động làm mặc định. Tài liệu mô tả lựa chọn này cho lần đăng nhập đầu của **người dùng mới** được tạo theo các đường được hỗ trợ, như thêm người dùng hoặc tự đăng ký. Nó không phải một thao tác tự động gán ngược cho toàn bộ tài khoản đã tồn tại. [Required actions trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+In the Required Actions area, Keycloak has an option to mark an action as default. Documentation describes this option for the first login of **new users** created through supported paths, such as adding a user or self-registration. It is not an automatic retroactive assignment to all existing accounts. [Required actions in Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
 
-Nếu tổ chức muốn áp dụng một hành động cho nhóm tài khoản đang có, cần kế hoạch gán hoặc chính sách kích hoạt phù hợp. Với các đường tạo người dùng khác như broker, nhập dữ liệu hoặc hệ thống cấp tài khoản riêng, phải kiểm thử hành vi thực tế thay vì chỉ suy từ một checkbox.
+If the organization wants to apply an action to existing accounts, an assignment plan or appropriate trigger policy is needed. For other user creation paths like brokering, data import, or custom provisioning systems, test actual behavior instead of inferring from one checkbox.
 
-### Chính sách tự phát hiện nhu cầu
+### Policy Self-Detecting Need
 
-Một số hành động có thể được kích hoạt trong quá trình đánh giá chính sách, dù quản trị viên không thêm thủ công vào danh sách tài khoản. Ví dụ là yêu cầu đổi mật khẩu theo chính sách tuổi mật khẩu hoặc yêu cầu bổ sung thuộc tính hồ sơ chưa đạt quy định.
+Some actions can trigger during policy evaluation even if an administrator did not manually add them to the account list. Examples include password change required by password age policy or completing missing required profile attributes.
 
-Vì vậy, nếu màn hình tài khoản không còn một mục chờ mà người dùng vẫn bị yêu cầu thực hiện hành động, cần xem cả điều kiện chính sách. Xóa một mục đang chờ không nhất thiết loại bỏ nguyên nhân khiến hành động được yêu cầu lại.
+Thus, if the account screen shows no pending item yet the user is still prompted to complete an action, check policy conditions as well. Clearing a pending item does not necessarily remove the underlying cause triggering the action again.
 
-### Hành động do ứng dụng khởi tạo
+### Application-Initiated Action
 
-Một ứng dụng có thể yêu cầu người dùng thực hiện hành động ở phía Keycloak, chẳng hạn người dùng bấm “Đổi mật khẩu” trong trang cài đặt tài khoản. Đây là Application Initiated Action, thường viết tắt là AIA.
+An application can ask the user to perform an action at Keycloak, such as clicking "Change password" in account settings. This is an Application Initiated Action, commonly abbreviated AIA.
 
-AIA tạo một yêu cầu tương tác có chủ đích, không phải cách tự biến mọi API của ứng dụng thành một màn hình quản trị credential. Nên dùng cơ chế và thư viện được hỗ trợ cho việc điều hướng đến Keycloak.
+AIA creates an intentional interactive request, not a way to turn arbitrary application APIs into credential management screens. Use supported mechanisms and libraries to redirect to Keycloak.
 
-## 4. Bật provider khác với áp dụng hành động
+## 4. Enabling a Provider Differs from Applying an Action
 
-Một required action có thể có nhiều khía cạnh cấu hình:
+A required action can involve several configuration aspects:
 
-| Khía cạnh | Ý nghĩa cần kiểm tra |
+| Aspect | Meaning to Check |
 |---|---|
-| Provider được bật | Loại hành động có sẵn và được cho phép thực hiện trong realm |
-| Đặt làm mặc định | Áp dụng mặc định cho người dùng mới theo hành vi được hỗ trợ |
-| Gán cho tài khoản | Tài khoản cụ thể đang có nghĩa vụ chờ xử lý |
-| Chính sách kích hoạt | Trạng thái tài khoản có làm phát sinh yêu cầu tự động không? |
-| AIA | Có một yêu cầu từ ứng dụng cho lần tương tác này không? |
+| Provider enabled | Action type is available and allowed to execute in the realm |
+| Set as default | Applies by default to new users per supported behavior |
+| Assigned to account | Specific account has a pending obligation |
+| Trigger policy | Does account state automatically generate a requirement? |
+| AIA | Is there an application request for this interaction? |
 
-Chỉ bật Configure OTP không tự chứng minh mọi người dùng đều phải đăng ký OTP ngay ở lần đăng nhập tiếp theo. Ngược lại, một hành động có thể xuất hiện do chính sách ngay cả khi không được gán tay từ trước.
+Simply enabling Configure OTP does not prove every user must enroll OTP on their next login. Conversely, an action can appear due to policy even if not manually assigned beforehand.
 
-Đừng dùng việc tắt một provider như một lối xử lý chung cho lỗi tài khoản chưa hoàn tất. Cần biết vì sao hành động tồn tại, ai phải thực hiện và điều kiện hoàn tất là gì. Nếu mục tiêu là bỏ một nghĩa vụ cụ thể trong lab, hãy thay đổi đúng phạm vi và xác minh kết quả, không thay đổi toàn realm để che nguyên nhân.
+Do not treat disabling a provider as a generic fix for incomplete account errors. You need to know why the action exists, who must complete it, and what the completion criteria are. If the goal is removing a specific obligation in a lab, change the right scope rather than altering the entire realm to mask the cause.
 
-Thứ tự của required action cũng cần được xem theo cơ chế riêng của nó. Nó không phải các hàng mới tự chèn vào đúng vị trí sau OTP trong cây authentication flow. Khi một hành động phụ thuộc một trạng thái khác, phải kiểm thử việc phối hợp thay vì suy từ thứ tự hiển thị trong danh sách của người dùng.
+The ordering of required actions also needs to be reviewed according to its own mechanism. They are not new rows automatically inserted right after OTP in the authentication flow tree. When an action depends on another state, test their coordination instead of inferring from display order in the user's list.
 
-## 5. Ví dụ 1: xác minh mật khẩu và đổi mật khẩu
+## 5. Example 1: Verifying a Password vs. Changing a Password
 
-Giả sử một người dùng nhận mật khẩu ban đầu cần thay đổi.
+Suppose a user receives an initial password that must be changed.
 
-### Bước xác thực bằng mật khẩu
+### Password Authentication Step
 
-Execution form mật khẩu kiểm tra thông tin được gửi theo cơ chế xác thực của flow. Nếu dữ liệu không hợp lệ, người dùng chưa vượt qua bước xác thực đó.
+The password form execution verifies submitted information per the flow's authentication mechanism. If data is invalid, the user has not passed that authentication step.
 
-### Required action đổi mật khẩu
+### Password Change Required Action
 
-Sau khi đáp ứng phần xác thực phù hợp, người dùng được yêu cầu đặt mật khẩu mới. Keycloak kiểm tra chính sách mật khẩu và cập nhật credential theo quy trình hành động.
+After satisfying appropriate authentication, the user is prompted to set a new password. Keycloak validates password policy and updates the credential per the action workflow.
 
-Hai thao tác có mối liên hệ nhưng không thay thế nhau:
+The two operations are related but do not replace each other:
 
 ```text
-Chứng minh thông tin xác thực hiện tại
+Prove current credentials
         ↓
-Hoàn tất yêu cầu thay mật khẩu
+Complete password change requirement
         ↓
-Tiếp tục lượt đăng nhập khi các điều kiện khác đã đạt
+Continue login attempt once other conditions are met
 ```
 
-Một màn hình nhập mật khẩu mới không mặc định là nơi chứng minh người gửi biết mật khẩu cũ. Việc có cần xác thực lại và xác thực bằng cách nào phụ thuộc đường vào hành động, trạng thái phiên và chính sách áp dụng.
+A screen for entering a new password does not by default prove the sender knows the old password. Whether re-authentication is needed and how it happens depends on the action entry path, session state, and applicable policy.
 
-Tương tự, đặt `UPDATE_PASSWORD` làm required action không có nghĩa mọi lần đăng nhập sau này đều phải đổi mật khẩu. Sau khi yêu cầu được hoàn tất, hành động có thể không còn được yêu cầu cho đến khi có lần gán hoặc điều kiện chính sách mới.
+Similarly, setting `UPDATE_PASSWORD` as a required action does not mean every future login must change the password. Once completed, the action may not be prompted again until a new assignment or policy condition arises.
 
-Nếu người dùng đổi mật khẩu xong mà vẫn bị hỏi lại liên tục, cần xem kết quả cập nhật, trạng thái hành động, chính sách kích hoạt và đường điều hướng; không nên thêm một execution mật khẩu mới vào Browser flow chỉ để xử lý vòng lặp chưa rõ nguyên nhân.
+If a user changes their password and keeps getting prompted in a loop, check the update outcome, action state, trigger policies, and redirect paths; do not add a new password execution to Browser flow just to treat an undiagnosed loop.
 
-## 6. Ví dụ 2: Configure OTP và OTP Form
+## 6. Example 2: Configure OTP vs. OTP Form
 
-Đây là cặp dễ gây nhầm lẫn nhất khi thiết kế MFA.
+This is the pair most easily confused when designing MFA.
 
-### Configure OTP: đăng ký thông tin xác thực
+### Configure OTP: Enrolling a Credential
 
-Người dùng nhận cấu hình cần thiết để thiết lập ứng dụng tạo mã, sau đó hoàn tất các bước kiểm tra được yêu cầu để Keycloak lưu credential. Mục tiêu là tạo ra một phương thức có thể dùng cho các lần xác thực phù hợp sau đó.
+The user receives the configuration needed to set up an authenticator app, then completes required verification checks so Keycloak saves the credential. The goal is creating a method usable for subsequent appropriate authentications.
 
-### OTP Form: sử dụng credential để xác thực
+### OTP Form: Using a Credential to Authenticate
 
-Người dùng nhập mã theo credential đã liên kết với tài khoản và Keycloak kiểm tra nó trong flow xác thực. Mục tiêu là chứng minh quyền sở hữu phương thức đang được yêu cầu tại thời điểm xác thực.
+The user enters a code matching the credential linked to the account and Keycloak verifies it inside the authentication flow. The goal is proving possession of the required method at the time of authentication.
 
-### Vì sao khác biệt này ảnh hưởng mức bảo đảm?
+### Why Does This Difference Affect Assurance Level?
 
-Nếu người dùng chỉ biết mật khẩu rồi được phép tự đăng ký một OTP mới ngay trong lượt đó, việc hoàn tất đăng ký không chứng minh họ đã sở hữu **một yếu tố độc lập được đăng ký từ trước**.
+If a user merely knows a password and is allowed to self-enroll a new OTP right in that attempt, completing enrollment does not prove they possessed **an independent previously registered factor**.
 
-Quy trình đăng ký vẫn có thể yêu cầu nhập mã để kiểm tra thiết lập mới, nhưng bằng chứng đó khác việc yêu cầu một credential đã được tổ chức cấp hoặc đăng ký trước sự kiện đang đánh giá.
+The enrollment process may still require entering a code to verify the new setup, yet that proof differs from requiring a credential issued by the organization or registered prior to the evaluated event.
 
-Ví dụ chính sách cần phân biệt:
+Policy examples to distinguish:
 
-| Ý định | Phần cần thiết kế |
+| Intent | What Needs Designing |
 |---|---|
-| Mời người dùng đăng ký OTP ở lần đầu | Required action và quy trình đăng ký phù hợp |
-| Yêu cầu dùng OTP đã đăng ký khi đăng nhập | Execution OTP trong nhánh xác thực thích hợp |
-| Người chưa có OTP không được truy cập client nhạy cảm | Nhánh và điều kiện từ chối hoặc chính sách cấp credential tương ứng |
-| Cho phép đăng ký OTP sau xác thực ban đầu | Chấp nhận rõ mô hình onboarding và kiểm tra yếu tố đầu tiên |
-| Bảo vệ thao tác thêm hoặc thay yếu tố | Chính sách xác thực lại và mức bảo đảm phù hợp |
+| Invite user to enroll OTP on first time | Appropriate required action and enrollment workflow |
+| Require using registered OTP on login | OTP execution inside suitable authentication branch |
+| Users without OTP cannot access sensitive client | Corresponding deny branch and conditions or credential issuance policy |
+| Allow OTP enrollment after initial auth | Explicitly accept onboarding model and check first factor |
+| Protect adding or replacing factors | Appropriate re-authentication policy and assurance level |
 
-Một số authenticator yếu tố thứ hai đặt Required có thể dẫn tới yêu cầu thiết lập credential nếu người dùng chưa có. Do đó, việc thấy OTP Form Required trong cây không đủ để kết luận “tài khoản không có OTP chắc chắn bị từ chối”. Cần thử cả tài khoản đã có và chưa có credential. [Lưu ý về credential trong authentication flow Keycloak](https://www.keycloak.org/docs/26.8.0/server_admin/).
+Some second-factor authenticators set to Required can trigger credential setup if the user lacks one. Hence, seeing OTP Form Required in the tree is not enough to conclude "accounts without OTP are definitely denied." Test both accounts with and without credentials. [Notes on credentials in Keycloak authentication flows](https://www.keycloak.org/docs/26.8.0/server_admin/).
 
-## 7. Ví dụ 3: Verify Email và xác thực bằng email
+## 7. Example 3: Verify Email vs. Email Authentication
 
-Verify Email yêu cầu hoàn tất việc xác minh địa chỉ email theo chính sách và cơ chế của Keycloak. Nó có thể cung cấp bằng chứng người thực hiện kiểm soát hộp thư tại thời điểm hành động được hoàn tất.
+Verify Email requires completing email address verification per Keycloak's policy and mechanism. It can provide proof that the actor controlled the mailbox at the time the action was completed.
 
-Điều đó không tự có nghĩa email trở thành yếu tố được hỏi ở mọi lần đăng nhập. Trạng thái email đã xác minh và việc xác thực một lần đăng nhập mới là hai điều khác nhau.
+That does not automatically make email a factor asked on every login. Verified email status and authenticating a new login are two separate things.
 
-Ví dụ:
+Example:
 
 ```text
-Lần đầu:
-  Xác thực theo flow
-  Hoàn tất Verify Email
-  Tài khoản ghi nhận email đã xác minh theo quy trình
+First time:
+  Authenticate per flow
+  Complete Verify Email
+  Account records verified email per workflow
 
-Lần sau:
-  Flow xác thực được áp dụng cho yêu cầu mới
-  Không tự phát sinh một thử thách email chỉ vì từng Verify Email
+Next time:
+  Authentication flow applies to the new request
+  Does not automatically generate an email challenge just because Verify Email ran once
 ```
 
-Nếu muốn người dùng xác thực bằng mã email ở mỗi lần hoặc trong một tình huống rủi ro, cần cơ chế xác thực được thiết kế cho mục đích đó. Không coi Verify Email như một bước MFA lặp mặc định.
+If you want users to authenticate via email code every time or in risky situations, a mechanism designed for that purpose is needed. Do not treat Verify Email as a repeating default MFA step.
 
-Tương tự, Update Profile yêu cầu cập nhật dữ liệu hồ sơ; Terms and Conditions yêu cầu chấp thuận điều khoản. Các hành động ấy có giá trị nghiệp vụ nhưng không tự thêm bằng chứng sở hữu một yếu tố đăng nhập.
+Similarly, Update Profile requests updating profile data; Terms and Conditions requests accepting terms. Those actions carry business value but do not inherently add proof of possessing a login factor.
 
-## 8. Application Initiated Action: có thể bắt đầu khi đã có SSO
+## 8. Application Initiated Action: Can Start When SSO Already Exists
 
-Với client OIDC, Keycloak hỗ trợ yêu cầu hành động qua tham số riêng `kc_action`, chẳng hạn `kc_action=UPDATE_PASSWORD`. Đây là cơ chế mở rộng của Keycloak, không phải tham số chuẩn chung của OIDC. Người dùng có thể hủy một AIA; Keycloak có thể trả trạng thái `kc_action_status=cancelled` theo luồng được hỗ trợ. [Application Initiated Actions của Keycloak](https://www.keycloak.org/docs/26.8.0/server_admin/).
+For OIDC clients, Keycloak supports requesting an action via the custom parameter `kc_action`, such as `kc_action=UPDATE_PASSWORD`. This is a Keycloak extension, not a universal standard OIDC parameter. Users can cancel an AIA; Keycloak can return `kc_action_status=cancelled` per supported flow. [Keycloak Application Initiated Actions](https://www.keycloak.org/docs/26.8.0/server_admin/).
 
-Ví dụ khái niệm ở phía ứng dụng:
+Conceptual example on the application side:
 
 ```text
-Người dùng mở trang Cài đặt tài khoản
+User opens Account Settings page
         ↓
-Bấm Đổi mật khẩu
+Clicks Change Password
         ↓
-Ứng dụng tạo yêu cầu OIDC hợp lệ có yêu cầu hành động UPDATE_PASSWORD
+Application constructs valid OIDC request requesting action UPDATE_PASSWORD
         ↓
-Keycloak kiểm tra phiên và yêu cầu xác thực lại nếu chính sách cần
+Keycloak checks session and requires re-authentication if policy demands
         ↓
-Người dùng hoàn tất hoặc hủy hành động
+User completes or cancels action
         ↓
-Ứng dụng xử lý lượt quay về và cập nhật giao diện phù hợp
+Application handles return trip and updates UI appropriately
 ```
 
-Không tự ghép một URL thiếu kiểm tra state, redirect URI hoặc các bảo vệ mà thư viện OIDC đang chịu trách nhiệm. Tham số hành động chỉ bổ sung mục đích tương tác; nó không thay thế cơ chế liên kết yêu cầu và callback.
+Do not manually piece together a URL lacking state checks, redirect URI, or protections handled by the OIDC library. The action parameter only adds interaction intent; it does not replace request binding and callback verification mechanisms.
 
-### SSO không đồng nghĩa luôn được thực hiện hành động ngay
+### SSO Does Not Mean Actions Always Execute Immediately
 
-Người dùng đang có SSO có thể không cần nhập lại thông tin ở bước đăng nhập thông thường, nhưng một hành động thay đổi thông tin xác thực có thể yêu cầu xác thực lại. Cần xem chính sách độ mới xác thực và yêu cầu của hành động cụ thể.
+A user with SSO might not need to re-enter credentials during normal login, yet an action modifying credentials may require re-authentication. Check authentication freshness policies and requirements of the specific action.
 
-Không viết giả định “AIA luôn hỏi lại mật khẩu” hoặc “AIA luôn dùng SSO mà không hỏi gì”. Hành vi còn phụ thuộc chính sách, trạng thái phiên và mức xác thực cần thiết.
+Do not assume "AIA always prompts for password again" or "AIA always uses SSO silently." Behavior also depends on policy, session state, and required authentication level.
 
-### Hủy AIA khác với bỏ qua required action bắt buộc
+### Cancelling AIA Differs from Bypassing a Mandatory Required Action
 
-Nếu người dùng tự chọn một hành động từ ứng dụng rồi hủy, ứng dụng phải biết đó là kết quả bị hủy. Không hiển thị “Đổi mật khẩu thành công” chỉ vì callback đã được truy cập.
+If a user initiates an action from the app and cancels it, the app must know it was cancelled. Do not display "Password changed successfully" just because the callback was reached.
 
-Ngược lại, một nghĩa vụ còn bắt buộc để hoàn tất lượt đăng nhập không thể được ứng dụng tự bỏ qua bằng cách nhận bất kỳ request nào tại trang callback. Ứng dụng phải xử lý kết quả giao thức hợp lệ, không coi việc người dùng đã đi qua một trang trung gian là đăng nhập thành công.
+Conversely, an obligation still mandatory to complete the login attempt cannot be bypassed by the app accepting any request at the callback page. The app must process valid protocol outcomes, never treating having passed an intermediate screen as a successful login.
 
-## 9. Required action không phải cơ chế thu hồi phiên đang có
+## 9. Required Actions Are Not a Mechanism to Revoke Active Sessions
 
-Giả sử U đã có phiên ứng dụng A và access token còn hạn. Quản trị viên thêm một required action cho U. Không nên suy rằng:
+Suppose user U already has an app session A and a valid access token. An administrator adds a required action to U. Do not assume:
 
-- Cookie phiên A lập tức biến mất.
-- Mọi request API đang dùng token cũ lập tức bị từ chối.
-- Các ứng dụng trên thiết bị khác tự chuyển ngay tới màn hình hành động.
-- Mọi lần refresh đều tự hiển thị một trang tương tác.
+- Session A's cookie immediately disappears.
+- All API requests using the old token are immediately rejected.
+- Apps on other devices immediately redirect to the action screen.
+- Every refresh automatically displays an interactive page.
 
-Required action chủ yếu được xử lý ở các đường tương tác phù hợp. Nếu yêu cầu nghiệp vụ là dừng quyền sử dụng hiện tại ngay để buộc hoàn tất một nghĩa vụ, cần thiết kế cả quản trị phiên, thu hồi hoặc chặn truy cập, và đường đưa người dùng vào luồng tương tác.
+Required actions are primarily processed along suitable interactive paths. If business requirements demand stopping current access immediately to force completion of an obligation, design session management, revocation or access blocking, and routing the user into an interactive flow.
 
-Có thể tách yêu cầu thành hai phần:
+The requirement can be split into two parts:
 
 ```text
-Phần A: nghĩa vụ tài khoản
-  người dùng phải thực hiện hành động nào, khi nào và điều kiện hoàn tất là gì?
+Part A: account obligation
+  which action must the user take, when, and what are completion criteria?
 
-Phần B: quyền truy cập đang tồn tại
-  các phiên/token cũ có tiếp tục được dùng không, trong bao lâu và ai quyết định?
+Part B: existing access rights
+  can old sessions/tokens continue to be used, for how long, and who decides?
 ```
 
-Sự tách biệt này đặc biệt quan trọng khi dùng Keycloak với nhiều ứng dụng, nhiều thiết bị hoặc các API xác minh JWT cục bộ. Một cờ trên tài khoản không tự truyền thành quyết định mới đến mọi hệ thống đang giữ trạng thái.
+This separation is especially critical when using Keycloak across multiple apps, multiple devices, or APIs verifying JWTs locally. A flag on an account does not automatically propagate as a new decision to every stateful system.
 
-## 10. Luồng không có giao diện và hành động cần tương tác
+## 10. Non-Interactive Flows and Interactive Actions
 
-Required action thường cần người dùng tương tác trong môi trường phù hợp. Một yêu cầu dùng tên người dùng và mật khẩu để lấy token trực tiếp không tự có khả năng hiển thị trang Verify Email hoặc Configure OTP.
+Required actions usually need user interaction in an appropriate environment. A request using username and password to fetch tokens directly lacks the ability to show Verify Email or Configure OTP pages.
 
-Tài liệu Keycloak nêu Direct Grant không hỗ trợ các luồng tương tác như tự đăng ký hoặc required actions. Không lấy một lỗi do tài khoản còn nghĩa vụ làm lý do xóa chính sách trên toàn realm. Cần dùng đường đăng nhập và hoàn tất hành động phù hợp. [Giới hạn Direct Grant trong Keycloak](https://www.keycloak.org/securing-apps/oidc-layers).
+Keycloak documentation notes that Direct Grant does not support interactive flows such as self-registration or required actions. Do not treat an error from an account with pending obligations as a reason to delete realm-wide policies. Use appropriate login paths and action completion flows. [Direct Grant limitations in Keycloak](https://www.keycloak.org/securing-apps/oidc-layers).
 
-Với tài khoản dịch vụ, trước tiên cần xác định đúng mô hình danh tính máy. Các nghĩa vụ tài khoản dành cho con người không thể được giải quyết bằng cách chờ một process tự bấm trang đăng ký OTP. Chính sách cho service account và chính sách onboarding người dùng là hai bài toán khác nhau.
+For service accounts, first define the machine identity model accurately. Account obligations meant for humans cannot be resolved by expecting a process to click through an OTP setup page. Service account policies and user onboarding policies are two distinct problems.
 
-Với SAML, required action của tài khoản trong Keycloak và việc trả kết quả xác thực vẫn cần được xét theo đường trình duyệt phù hợp, nhưng không áp dụng trực tiếp `kc_action` như thể đó là phần chuẩn của SAML. AIA được mô tả ở trên dành cho client OIDC.
+With SAML, account required actions in Keycloak and returning authentication outcomes still need evaluation via appropriate browser paths, but `kc_action` is not directly applied as if it were standard SAML. The AIA described above applies to OIDC clients.
 
-## 11. Chọn đúng cơ chế từ yêu cầu nghiệp vụ
+## 11. Selecting the Right Mechanism from Business Requirements
 
-| Yêu cầu | Cơ chế cần xem trước |
+| Requirement | Mechanism to Examine First |
 |---|---|
-| Người dùng phải nhập mật khẩu để chứng minh danh tính | Execution xác thực trong flow |
-| Phải dùng yếu tố thứ hai đã có theo chính sách | Execution và nhánh MFA thích hợp |
-| Tài khoản mới phải tạo OTP | Required action và quy trình cấp credential |
-| Người dùng phải đổi mật khẩu tạm | Required action và trạng thái credential liên quan |
-| Hồ sơ thiếu thuộc tính bắt buộc | Chính sách hồ sơ và hành động bổ sung dữ liệu |
-| Người dùng bấm Đổi mật khẩu khi đang có SSO | Account Console hoặc AIA được hỗ trợ |
-| Buộc dừng truy cập từ mọi phiên đang hoạt động | Quản trị phiên và chính sách token/API |
-| Cấm người thiếu role truy cập tài nguyên | Quyết định phân quyền ở đúng điểm thực thi, không chỉ hành động cập nhật tài khoản |
+| User must enter password to prove identity | Authentication execution in flow |
+| Must use existing second factor per policy | Appropriate MFA execution and branch |
+| New accounts must create OTP | Required action and credential issuance workflow |
+| User must change temporary password | Required action and related credential state |
+| Profile lacks mandatory attributes | Profile policy and data completion action |
+| User clicks Change Password while on SSO | Account Console or supported AIA |
+| Force stopping access from all active sessions | Session management and token/API policies |
+| Block users lacking role from accessing resources | Authorization decision at the right enforcement point, not just an account update action |
 
-Một required action có thể là một phần của giải pháp lớn hơn, nhưng không nên được gán trách nhiệm mà nó không thực hiện. Ví dụ, bắt người dùng bấm chấp thuận điều khoản không thay cho kiểm tra role của API; bắt cấu hình OTP không tự bảo đảm mọi phiên cũ đã đạt MFA.
+A required action can be part of a larger solution, but should not be assigned responsibilities it does not perform. For example, making a user click terms acceptance does not replace API role checks; forcing OTP configuration does not guarantee old sessions achieved MFA.
 
-## 12. Kiểm thử để phân biệt hai loại hành vi
+## 12. Testing to Distinguish Both Behaviors
 
-Một bộ kiểm thử có ích cần quan sát cả trạng thái trước và sau hành động:
+A useful test suite observes state both before and after the action:
 
-| Ca thử | Điều cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| Người mới có action mặc định | Có được yêu cầu ở đường tạo và đăng nhập đã chọn không? |
-| Người tồn tại trước khi bật default action | Có thực sự bị áp dụng hay chưa có nghĩa vụ mới? |
-| Người được gán Update Password | Nhập đúng mật khẩu cũ chưa làm lượt đăng nhập hoàn tất nếu action còn bắt buộc |
-| Hoàn tất action thành công | Trạng thái tài khoản và lượt quay về phản ánh kết quả đúng |
-| Bỏ dở action | Không coi màn hình đã mở là đã hoàn tất nghĩa vụ |
-| Chưa có OTP | Hệ thống đăng ký, bỏ qua hay từ chối đúng chính sách? |
-| Đã có OTP | Execution có thực sự kiểm tra credential cần thiết không? |
-| Có SSO từ trước | Hành động có áp dụng và yêu cầu xác thực lại đúng chính sách không? |
-| Hủy AIA | Giao diện phân biệt hủy với thành công |
-| Tài khoản còn action trong đường không hỗ trợ tương tác | Xử lý lỗi rõ ràng, không tự bỏ chính sách |
-| Gán action khi người dùng đang có phiên ứng dụng | Tác động tới phiên/token cũ được đánh giá riêng |
-| Chính sách tự kích hoạt lại | Không nhầm việc tái xuất hiện với lỗi lưu trạng thái |
+| New user with default action | Is it prompted on the chosen creation and login paths? |
+| User existing before enabling default action | Is it actually applied or absent new obligation? |
+| User assigned Update Password | Entering correct old password does not complete login while action remains mandatory |
+| Completing action successfully | Account state and return trip reflect right result |
+| Abandoning action | Opened screen is not treated as completed obligation |
+| No OTP | Does system enroll, skip, or deny per policy? |
+| Has OTP | Does execution actually verify the needed credential? |
+| Prior SSO exists | Does action apply and require re-authentication per policy? |
+| Cancel AIA | UI distinguishes cancellation from success |
+| Account has pending action in non-interactive path | Clean error handling, policy not dropped |
+| Assigning action while user has app session | Impact on old sessions/tokens evaluated separately |
+| Self-retriggering policy | Do not confuse reappearance with state-saving bug |
 
-Khi chẩn đoán, thu thông tin về loại yêu cầu, realm, client, flow thực tế, trạng thái credential, required action và kết quả giao thức. Không ghi mật khẩu, OTP, secret thiết lập hoặc token email vào log.
+When diagnosing, collect request type, realm, client, effective flow, credential state, required actions, and protocol result. Do not log passwords, OTPs, setup secrets, or email tokens.
 
-Cách đọc chính xác là xác định người dùng vừa **chứng minh danh tính**, đang **thiết lập hay cập nhật dữ liệu tài khoản**, hay đã **hoàn tất toàn bộ điều kiện để tiếp tục đăng nhập**. Ba mốc đó có thể nằm trong cùng một trải nghiệm, nhưng chúng cung cấp những kết quả và bằng chứng khác nhau.
+The accurate way to read behavior is determining whether the user just **proved identity**, is **setting up or updating account data**, or has **completed all conditions to continue logging in**. Those three milestones can occur inside the same experience, yet they provide different outcomes and evidence.

@@ -1,20 +1,20 @@
-# Validate nested object: kiểm tra đối tượng lồng nhau để ngăn dữ liệu không tin cậy đi sai ngữ cảnh
+# Validate nested object: validating nested objects to prevent untrusted data from entering the wrong context
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao kiểm tra một JSON object ở cấp ngoài chưa đủ khi bên trong có object, array và nhiều kiểu dữ liệu khác nhau.
-2. Thiết kế schema xác định rõ cấu trúc, kiểu, ràng buộc và quyền sử dụng của từng trường, kể cả trường ở nhiều cấp lồng nhau.
-3. Phát hiện unknown fields, sai kiểu, object thay cho scalar, độ sâu quá lớn và các trường đặc biệt có thể dẫn tới prototype pollution hoặc mass assignment.
-4. Xây dựng một hàm validation trả về dữ liệu đã được kiểm tra và đường dẫn lỗi cụ thể, thay vì đưa nguyên `req.body` tới tầng xử lý nghiệp vụ.
-5. Kết hợp validation với parameterized query, output encoding và kiểm tra quyền tại các điểm dễ phát sinh SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection.
+1. Explain why checking a JSON object at the outer level is insufficient when nested objects, arrays, and varied data types lie inside.
+2. Design schemas specifying the structure, type, constraints, and usage permissions of every field, including fields nested across multiple levels.
+3. Detect unknown fields, wrong types, objects masquerading as scalars, excessive depth, and special keys that can lead to prototype pollution or mass assignment.
+4. Build a validation function returning validated data and specific error paths, instead of passing raw `req.body` to the business logic layer.
+5. Combine validation with parameterized queries, output encoding, and permission checks at points prone to SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection.
 
-Bài thuộc chương **Input validation** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, tập trung vào chủ đề **Validate nested object**. Phạm vi của module là nhận diện và phòng chống các lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi. Validation đối tượng lồng nhau là một lớp bảo vệ đầu vào quan trọng; các lớp ngăn injection tại nơi thực thi vẫn phải được triển khai riêng.
+This lesson belongs to the **Input validation** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, focusing on **Validate nested object**. The module's scope is identifying and preventing injection vulnerabilities when untrusted data is interpreted as commands, queries, or executable syntax. Nested object validation is a key input defense layer; injection defenses at execution sinks must still be implemented separately.
 
-## 1. Nested object là gì?
+## 1. What is a nested object?
 
-Trong API, dữ liệu thường có dạng cây thay vì một danh sách trường phẳng. Một yêu cầu tạo đơn hàng có thể gồm thông tin giao hàng, danh sách sản phẩm và ghi chú:
+In APIs, data often takes a tree form rather than a flat list of fields. An order creation request may include shipping details, a list of items, and a note:
 
 ~~~json
 {
@@ -27,15 +27,15 @@ Trong API, dữ liệu thường có dạng cây thay vì một danh sách trư�
     { "sku": "BOOK-01", "quantity": 2 },
     { "sku": "PEN-02", "quantity": 1 }
   ],
-  "note": "Giao trong giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ~~~
 
-`shipping` là một object nằm trong object gốc. `items` là array mà mỗi phần tử lại là một object. Mỗi cấp có hợp đồng dữ liệu khác nhau: `shipping.name` là string, `items` là array có độ dài giới hạn, `items[0].quantity` là số nguyên dương, còn `note` có thể là trường tùy chọn.
+`shipping` is an object nested inside the root object. `items` is an array where each element is itself an object. Each level has a different data contract: `shipping.name` is a string, `items` is a bounded-length array, `items[0].quantity` is a positive integer, and `note` may be optional.
 
-Một API chỉ kiểm tra `typeof req.body === "object"` chưa xác minh được những quy tắc này. Trong JavaScript, `null` và array đều có `typeof` là `"object"`; một object ở cấp ngoài hợp lệ vẫn có thể chứa object bất ngờ ở trường mà hệ thống mong đợi một chuỗi.
+An API checking only `typeof req.body === "object"` has not verified any of these rules. In JavaScript, both `null` and arrays have `typeof` equal to `"object"`; an outer-valid object can still contain an unexpected object in a field where the system expects a string.
 
-Ví dụ về đầu vào **không đúng hợp đồng**:
+Example of **out-of-contract** input:
 
 ~~~json
 {
@@ -52,80 +52,80 @@ Ví dụ về đầu vào **không đúng hợp đồng**:
 }
 ~~~
 
-Các vấn đề độc lập cùng xuất hiện: string bị thay bằng array/object, số lượng biến thành string, trường ngoài schema xuất hiện ở cả root và object con. Nếu code dùng thẳng object này làm điều kiện truy vấn, dữ liệu trong `postalCode` có thể trở thành một toán tử NoSQL. Nếu code gán toàn bộ payload vào entity, trường `role` hoặc `discountPercent` có thể tác động tới các thuộc tính không được phép sửa.
+Multiple independent issues appear together: a string replaced by an array/object, a quantity turned into a string, and out-of-schema fields present at both root and child objects. If code uses this object directly as a query condition, data in `postalCode` can become a NoSQL operator. If code assigns the entire payload onto an entity, `role` or `discountPercent` can affect attributes not meant to be modified.
 
-**Nguyên tắc:** xác thực *toàn bộ cấu trúc dự kiến*, từ root tới từng object con và từng phần tử array; không suy ra mức độ tin cậy của một trường chỉ từ việc object cha đã vượt qua kiểm tra.
+**Principle:** validate *the entire expected structure*, from the root down to every child object and every array element; never infer the trustworthiness of a field merely because its parent object passed validation.
 
-## 2. Trust boundary và chu trình dữ liệu
+## 2. Trust boundaries and the data lifecycle
 
-Nested object có thể đến từ JSON request, `application/x-www-form-urlencoded` với các trường dạng `user[address][city]`, `multipart/form-data`, webhook, message queue, file cấu hình nhập vào hoặc dữ liệu đã lưu trong database. Việc parser tạo ra object không chứng minh rằng object đó có đúng cấu trúc ứng dụng cần.
+Nested objects can arrive from JSON requests, `application/x-www-form-urlencoded` with fields like `user[address][city]`, `multipart/form-data`, webhooks, message queues, imported config files, or data stored in a database. A parser successfully producing an object does not prove that object matches the structure the application expects.
 
 ~~~mermaid
 flowchart TD
-    A["Client / partner / queue"] --> B["HTTP hoặc message parser"]
-    B --> C{"Giới hạn kích thước và cấu trúc"}
-    C -->|Không hợp lệ| X["Từ chối có kiểm soát"]
-    C -->|Hợp lệ về định dạng| D["Schema validation đệ quy"]
-    D -->|Lỗi| X
-    D -->|Pass| E["Đối tượng mới chỉ gồm field cho phép"]
-    E --> F["Xác thực quan hệ và quyền nghiệp vụ"]
-    F -->|Pass| G{"Nơi sử dụng"}
+    A["Client / partner / queue"] --> B["HTTP or message parser"]
+    B --> C{"Size and structural limits"}
+    C -->|Invalid| X["Controlled rejection"]
+    C -->|Valid format| D["Recursive schema validation"]
+    D -->|Error| X
+    D -->|Pass| E["New object with only allowed fields"]
+    E --> F["Validate relationships and business permissions"]
+    F -->|Pass| G{"Point of use"}
     F -->|Fail| X
     G --> H["SQL / NoSQL / LDAP / XPath"]
     G --> I["HTML / template / log"]
     G --> J["OS command / agent / LLM"]
-    H --> K["Phòng vệ theo ngữ cảnh"]
+    H --> K["Context-aware defense"]
     I --> K
     J --> K
 ~~~
 
-Luồng đề xuất có ba lớp phân biệt:
+The recommended flow has three distinct layers:
 
-- **Structural validation:** dữ liệu có đúng kiểu, trường, giới hạn và cấu trúc lồng nhau không?
-- **Business validation/authorization:** người gọi có quyền với từng tài nguyên không; các giá trị có thỏa quan hệ nghiệp vụ như tổng tiền, tồn kho, tenant và trạng thái không?
-- **Sink-specific protection:** truy vấn và lệnh có giữ dữ liệu tách khỏi cú pháp không; HTML có encode đúng ngữ cảnh không; tác vụ AI có kiểm tra quyền trước khi hành động không?
+- **Structural validation:** does the data have the right types, fields, bounds, and nested structure?
+- **Business validation/authorization:** does the caller have permission for each resource; do values satisfy business relationships such as totals, inventory, tenant, and state?
+- **Sink-specific protection:** do queries and commands keep data separated from syntax; is HTML encoded per context; do AI tasks check permissions before acting?
 
-Một object vượt qua structural validation **chưa tự động an toàn để ghép chuỗi** vào SQL, HTML hay shell.
+An object passing structural validation is **not automatically safe to concatenate** into SQL, HTML, or shells.
 
-## 3. Thiết kế schema trước khi viết hàm kiểm tra
+## 3. Design the schema before writing validation code
 
-Hãy mô tả hợp đồng của API theo từng đường dẫn. Ví dụ:
+Describe the API contract path by path. For example:
 
-| Đường dẫn | Kiểu và tính bắt buộc | Giới hạn và quy tắc |
+| Path | Type and requiredness | Limits and rules |
 |---|---|---|
-| `$` (root) | Object bắt buộc | Chỉ có `shipping`, `items`, `note` |
-| `$.shipping` | Object bắt buộc | Chỉ có `name`, `country`, `postalCode` |
-| `$.shipping.name` | String bắt buộc | Từ 1 đến 80 ký tự sau khi xem xét khoảng trắng |
-| `$.shipping.country` | String bắt buộc | Hai chữ cái mã quốc gia in hoa theo quy ước API |
-| `$.shipping.postalCode` | String bắt buộc | Quy tắc định dạng theo phạm vi quốc gia hỗ trợ |
-| `$.items` | Array bắt buộc | Từ 1 đến 20 phần tử |
-| `$.items[i]` | Object bắt buộc | Chỉ có `sku`, `quantity` |
-| `$.items[i].sku` | String bắt buộc | Khớp mẫu SKU của ứng dụng |
-| `$.items[i].quantity` | Number bắt buộc | Số nguyên trong khoảng 1–99 |
-| `$.note` | String tùy chọn | Tối đa 500 ký tự; `null` không được cho phép |
+| `$` (root) | Required object | Only `shipping`, `items`, `note` |
+| `$.shipping` | Required object | Only `name`, `country`, `postalCode` |
+| `$.shipping.name` | Required string | 1 to 80 characters after considering whitespace |
+| `$.shipping.country` | Required string | Two uppercase country-code letters per API convention |
+| `$.shipping.postalCode` | Required string | Format rules per supported country scope |
+| `$.items` | Required array | 1 to 20 elements |
+| `$.items[i]` | Required object | Only `sku`, `quantity` |
+| `$.items[i].sku` | Required string | Matches application SKU pattern |
+| `$.items[i].quantity` | Required number | Integer in range 1–99 |
+| `$.note` | Optional string | Max 500 characters; `null` disallowed |
 
-Trong ví dụ này, **unknown field bị từ chối ở mọi cấp**. Với API khác, chính sách có thể là loại bỏ các trường ngoài schema; dù chọn chính sách nào, code nghiệp vụ chỉ nên nhận một object được dựng lại từ các trường cho phép. Không nên chuyển object gốc chưa được kiểm tra sang ORM hoặc query engine.
+In this example, **unknown fields are rejected at every level**. In another API, the policy might strip out-of-schema fields; whichever policy is chosen, business code should receive only an object reconstructed from permitted fields. Never pass raw unvalidated objects to an ORM or query engine.
 
-Schema cũng phải quy định rõ:
+The schema must also specify:
 
-- Trường **bắt buộc**, **tùy chọn**, và trường được phép là **null**: ba trạng thái không giống nhau. `undefined` thường đại diện cho không có thuộc tính trong object JavaScript, còn JSON có thể biểu diễn `null`.
-- **Scalar hay collection**: string khác array, một object khác array các object; `"2"` khác số `2`.
-- **Giới hạn độ sâu, số key và số phần tử**: kiểm soát tiêu thụ tài nguyên trước và trong validation.
-- **Các ràng buộc phụ thuộc**: ví dụ mã bưu điện hợp lệ phụ thuộc quốc gia, SKU phải đang bán, `quantity` không vượt tồn kho.
-- **Chính sách đối với key lạ**: nhất quán cho root, object con và phần tử array.
+- **Required**, **optional**, and **nullable** fields: these three states are not identical. `undefined` typically represents a missing property in a JavaScript object, while JSON can represent `null`.
+- **Scalar vs. collection**: strings differ from arrays, a single object differs from an array of objects; `"2"` differs from the number `2`.
+- **Depth, key count, and element count limits**: control resource consumption before and during validation.
+- **Dependent constraints**: e.g., valid postal codes depend on country, SKUs must be active for sale, and `quantity` must not exceed stock.
+- **Policy for unknown keys**: consistent across root, child objects, and array elements.
 
-## 4. Kiểm tra kiểu ở từng cấp
+## 4. Checking types at every level
 
-### Object khác null và array
+### Objects vs. null and arrays
 
-Trong JavaScript, kiểm tra đơn giản sau là chưa đủ:
+In JavaScript, this simple check alone is insufficient:
 
 ~~~javascript
-// Sai nếu dùng riêng lẻ:
+// Wrong if used alone:
 typeof value === "object"
 ~~~
 
-Với JSON object thuần đến từ JSON parser, có thể sử dụng helper:
+For plain JSON objects produced by a JSON parser, use a helper:
 
 ~~~javascript
 function isPlainJsonObject(value) {
@@ -138,27 +138,27 @@ function isPlainJsonObject(value) {
 }
 ~~~
 
-Helper này chủ ý chỉ chấp nhận object có prototype thông thường, phù hợp với ví dụ JSON đã parse; một hệ thống cũng có thể chủ động hỗ trợ object `Object.create(null)` nếu parser hoặc thư viện sinh ra kiểu đó. Nếu đầu vào có thể là đối tượng tùy biến, `Date`, `Map` hay `Buffer`, phải xác định rõ hợp đồng và không mặc định chúng là JSON object.
+This helper intentionally accepts only objects with the standard prototype, fitting parsed JSON examples; a system may also deliberately support `Object.create(null)` objects if a parser or library produces them. If inputs can be custom objects, `Date`, `Map`, or `Buffer`, define the contract explicitly and do not assume they are JSON objects.
 
-### Không ép kiểu âm thầm
+### No silent type coercion
 
-Hãy tránh tự động chuyển `"10"` thành `10`, `"false"` thành `true` do truthiness, hoặc `["admin"]` thành `"admin"` bằng các phép chuyển chuỗi. Nếu endpoint định nghĩa `quantity` là number, `"2"` nên bị từ chối; nếu chấp nhận form URL-encoded vốn gửi phần lớn giá trị dưới dạng string, cần có một bước chuyển kiểu **tường minh**, có kiểm tra lỗi, rồi mới validate bằng schema chung.
+Avoid automatically turning `"10"` into `10`, `"false"` into `true` via truthiness, or `["admin"]` into `"admin"` via string conversions. If an endpoint defines `quantity` as a number, `"2"` should be rejected; if accepting URL-encoded forms that send most values as strings, perform an **explicit** conversion step with error checking, then validate against the shared schema.
 
 ~~~javascript
 Number.isInteger(2);     // true
 Number.isInteger("2");   // false
-Boolean("false");        // true: không dùng để parse boolean từ form!
+Boolean("false");        // true: never use to parse booleans from forms!
 ~~~
 
-Đối với số, ngoài kiểm tra kiểu phải kiểm tra giá trị hữu hạn và miền cho phép. `Number.isInteger` không chấp nhận `NaN` hay `Infinity` nhưng vẫn cần giới hạn lớn nhất/nhỏ nhất; với ID lớn vượt vùng số nguyên an toàn của JavaScript, cân nhắc dùng string có định dạng hợp lệ hoặc kiểu chuyên biệt.
+For numbers, beyond type checks, check finite values and permitted ranges. `Number.isInteger` rejects `NaN` and `Infinity` yet still needs min/max bounds; for large IDs exceeding JavaScript's safe integer range, consider validated formatted strings or specialized types.
 
-### Trường lồng nhau có thể thiếu hoặc null
+### Nested fields may be missing or null
 
-Thay vì truy cập ngay `payload.shipping.country`, trước tiên kiểm tra `payload` và `payload.shipping` đúng kiểu. Optional chaining (`payload?.shipping?.country`) tránh một số lỗi truy cập, nhưng **không tự thực hiện validation**. Nó có thể khiến các trạng thái thiếu trường, sai kiểu và null bị trộn lẫn nếu ứng dụng không định nghĩa rõ quy tắc.
+Instead of immediately accessing `payload.shipping.country`, verify `payload` and `payload.shipping` have the right types first. Optional chaining (`payload?.shipping?.country`) prevents some property access errors, yet **does not perform validation itself**. It can blur missing fields, wrong types, and null if rules are not explicitly defined.
 
-## 5. Ví dụ thực hành: validation đệ quy một đơn hàng
+## 5. Hands-on example: recursively validating an order
 
-Ví dụ sau dùng JavaScript thuần để làm rõ toàn bộ các bước. Trước khi gọi hàm, middleware phải giới hạn kích thước request và parse JSON. Dữ liệu được giả định là object đến từ `JSON.parse` hoặc một JSON body parser tương đương.
+The example below uses plain JavaScript to make all steps clear. Before calling the function, middleware must enforce request size limits and parse JSON. Data is assumed to be an object from `JSON.parse` or an equivalent JSON body parser.
 
 ~~~javascript
 function isPlainJsonObject(value) {
@@ -171,7 +171,7 @@ function isPlainJsonObject(value) {
 }
 
 function addIssue(issues, path, code) {
-  // Không trả ra danh sách lỗi không giới hạn cho payload rất lớn.
+  // Do not return an unbounded error list for huge payloads.
   if (issues.length < 20) issues.push({ path, code });
 }
 
@@ -187,7 +187,7 @@ function checkAllowedKeys(value, allowed, path, issues) {
 function validateOrder(input) {
   const issues = [];
 
-  // 1. Root phải là JSON object thuần.
+  // 1. Root must be a plain JSON object.
   if (!isPlainJsonObject(input)) {
     return {
       ok: false,
@@ -196,7 +196,7 @@ function validateOrder(input) {
   }
   checkAllowedKeys(input, ["shipping", "items", "note"], "$", issues);
 
-  // 2. Kiểm tra object con.
+  // 2. Validate child object.
   const shipping = input.shipping;
   if (!isPlainJsonObject(shipping)) {
     addIssue(issues, "$.shipping", "expected_object");
@@ -220,7 +220,7 @@ function validateOrder(input) {
     ) {
       addIssue(issues, "$.shipping.country", "invalid_country");
     }
-    // Mẫu đơn giản cho bài học; production cần quy tắc theo quốc gia.
+    // Simplified pattern for the lesson; production needs country-specific rules.
     if (
       typeof shipping.postalCode !== "string" ||
       !/^[A-Za-z0-9 -]{3,12}$/.test(shipping.postalCode)
@@ -229,7 +229,7 @@ function validateOrder(input) {
     }
   }
 
-  // 3. Kiểm tra array, sau đó từng object trong array.
+  // 3. Validate array, then each object in the array.
   const items = input.items;
   if (!Array.isArray(items) || items.length < 1 || items.length > 20) {
     addIssue(issues, "$.items", "invalid_items_array");
@@ -257,7 +257,7 @@ function validateOrder(input) {
     });
   }
 
-  // 4. Trường tùy chọn: thiếu được, null hoặc sai kiểu thì không.
+  // 4. Optional field: may be omitted, but not null or wrong type.
   if (
     input.note !== undefined &&
     (typeof input.note !== "string" || input.note.length > 500)
@@ -267,7 +267,7 @@ function validateOrder(input) {
 
   if (issues.length > 0) return { ok: false, issues };
 
-  // 5. Tạo object mới chỉ gồm các field đã kiểm tra.
+  // 5. Construct a new object containing only validated fields.
   return {
     ok: true,
     value: {
@@ -286,18 +286,18 @@ function validateOrder(input) {
 }
 ~~~
 
-Điểm thiết kế cần giữ khi chuyển sang thư viện schema validation:
+Design points to preserve when adopting a schema validation library:
 
-1. **Root, mỗi object con và từng phần tử array** đều được kiểm tra.
-2. `checkAllowedKeys` chạy ở tất cả cấp mà schema định nghĩa. Các key không rõ ý nghĩa bị từ chối.
-3. `typeof`, `Array.isArray` và `Number.isInteger` kiểm tra kiểu mà không ép kiểu âm thầm.
-4. Mỗi lỗi mang đường dẫn cụ thể như `$.items[1].quantity`, giúp frontend hiển thị phản hồi chính xác.
-5. Kết quả `value` được **dựng lại từ danh sách trường đã cho phép**. Code nghiệp vụ không cần nhận nguyên object từ client.
-6. Danh sách lỗi được giới hạn để tránh tạo phản hồi khổng lồ. Giới hạn payload trước đó vẫn cần thiết vì validation không thể thay thế kiểm soát bộ nhớ và parsing.
+1. **The root, every child object, and every array element** are validated.
+2. `checkAllowedKeys` runs at all schema-defined levels. Unrecognized keys are rejected.
+3. `typeof`, `Array.isArray`, and `Number.isInteger` validate types without silent coercion.
+4. Each error carries a specific path such as `$.items[1].quantity`, helping the frontend display accurate feedback.
+5. The resulting `value` is **reconstructed from the allowed field list**. Business code never receives the raw client object.
+6. Error lists are capped to avoid generating huge responses from abnormal payloads. Earlier payload limits remain necessary because validation cannot replace memory and parsing controls.
 
-Ví dụ này dừng ở kiểm tra cấu trúc. Trong triển khai thực, mã quốc gia, mã bưu điện, SKU và số lượng cần quy tắc theo hệ thống cụ thể; kiểm tra quyền, giá, tồn kho và giao dịch phải diễn ra ở service/backend.
+This example stops at structural checks. In real deployments, country codes, postal codes, SKUs, and quantities require system-specific rules; permissions, pricing, inventory, and transactions must run in the service/backend.
 
-### Sử dụng trong một endpoint
+### Using in an endpoint
 
 ~~~javascript
 import express from "express";
@@ -305,7 +305,7 @@ import express from "express";
 const app = express();
 app.use(express.json({ limit: "32kb", strict: true }));
 
-// requireLogin phải xác thực phiên và gắn req.auth ở phía server.
+// requireLogin must verify the session and attach req.auth on the server.
 app.post("/api/orders", requireLogin, async (req, res, next) => {
   const result = validateOrder(req.body);
   if (!result.ok) {
@@ -313,7 +313,7 @@ app.post("/api/orders", requireLogin, async (req, res, next) => {
   }
 
   try {
-    // tenantId được xác thực từ phiên, không lấy từ request body.
+    // tenantId is verified from the session, never taken from request body.
     await orderService.create({
       tenantId: req.auth.tenantId,
       order: result.value
@@ -325,37 +325,37 @@ app.post("/api/orders", requireLogin, async (req, res, next) => {
 });
 ~~~
 
-`orderService.create` trong ví dụ là thành phần giả định của hệ thống; nó vẫn có trách nhiệm kiểm tra quyền và thực hiện truy vấn tham số hóa. Đoạn code minh họa vị trí đưa validation vào luồng xử lý, không phải một ứng dụng hoàn chỉnh để chạy độc lập.
+`orderService.create` in the example is an assumed system component; it remains responsible for verifying permissions and executing parameterized queries. The snippet illustrates where validation fits in the flow, not a complete standalone application.
 
-## 6. Unknown fields và mass assignment
+## 6. Unknown fields and mass assignment
 
-Một số lỗ hổng phát sinh khi ứng dụng gán toàn bộ object từ request vào entity:
+Some vulnerabilities arise when applications assign the entire request object onto an entity:
 
 ~~~javascript
-// Sai: client có thể gửi thêm field ở cả cấp ngoài lẫn cấp trong.
+// Wrong: client can send extra fields at both outer and inner levels.
 await account.update(req.body);
 
-// Một nested object ngoài ý muốn có thể trở thành cấu hình đặc quyền.
-// Ví dụ payload có settings.isAdmin hoặc profile.permissions.
+// An unintended nested object can become a privileged setting.
+// For example, a payload containing settings.isAdmin or profile.permissions.
 ~~~
 
-Nếu `update` hoặc ORM hiểu các tên field lạ, client có thể ghi vào thuộc tính đặc quyền hoặc cấu hình không được phép. Đây là **mass assignment**; nó thường xuất hiện cùng một điểm sai trong quá trình xử lý dữ liệu không tin cậy, dù không phải lúc nào cũng là injection.
+If `update` or the ORM recognizes unexpected field names, clients can write to privileged attributes or disallowed settings. This is **mass assignment**; it commonly appears at the same flawed point in untrusted data handling, even though it is not always injection.
 
-Thực hành tốt:
+Best practices:
 
-- Chỉ cho phép các thuộc tính mà endpoint công khai. Không dùng schema của database như schema ghi cập nhật từ bên ngoài.
-- Từ chối hoặc loại bỏ unknown fields **ở từng object con**, không chỉ ở root.
-- Dựng lại một DTO nội bộ từ những trường đã validate và cấp quyền.
-- Phân biệt schema **create**, **update** và **read**: một field cho phép đọc có thể không được phép sửa.
-- Với API PATCH, nêu rõ field nào được cập nhật và cách xử lý nested object: thay toàn bộ hay merge từng thuộc tính. Không deep-merge dữ liệu không tin cậy vào cấu hình hệ thống.
+- Permit only attributes exposed by the endpoint. Never use a database schema as an external write/update schema.
+- Reject or strip unknown fields **at every child object**, not only at the root.
+- Reconstruct an internal DTO from validated and authorized fields.
+- Separate **create**, **update**, and **read** schemas: a readable field may not be modifiable.
+- For PATCH APIs, state which fields are updatable and how nested objects are handled: full replacement or per-property merge. Never deep-merge untrusted data into system configuration.
 
-Ví dụ, `profile.displayName` có thể được phép chỉnh sửa, nhưng `profile.role`, `profile.verified` hoặc `profile.tenantId` cần quy trình cấp quyền khác. Dù client ẩn các trường ấy trên giao diện, vẫn có thể gửi chúng trong JSON.
+For example, `profile.displayName` may be editable, whereas `profile.role`, `profile.verified`, or `profile.tenantId` require a separate authorization workflow. Even if the client hides those fields in the UI, they can still be sent in JSON.
 
-## 7. Prototype pollution và key đặc biệt
+## 7. Prototype pollution and special keys
 
-Trong JavaScript, các key như `__proto__`, `constructor` và `prototype` cần được xem xét đặc biệt khi hệ thống xử lý object do bên ngoài cung cấp. Một bước parse JSON đơn thuần không mặc nhiên làm thay đổi prototype; rủi ro xuất hiện khi code hoặc thư viện **merge, gán hoặc diễn giải các key này** theo cách tác động tới prototype của object khác.
+In JavaScript, keys like `__proto__`, `constructor`, and `prototype` require special consideration when processing externally supplied objects. Plain JSON parsing does not inherently alter prototypes; risk arises when code or libraries **merge, assign, or interpret these keys** in ways that affect other objects' prototypes.
 
-Ví dụ một payload có thuộc tính `__proto__`:
+Example payload containing a `__proto__` property:
 
 ~~~json
 {
@@ -369,72 +369,72 @@ Ví dụ một payload có thuộc tính `__proto__`:
 }
 ~~~
 
-Trong hàm `validateOrder`, `Object.keys(shipping)` nhìn thấy `__proto__` là một own key của object đến từ JSON parser; vì key này không thuộc schema, request bị từ chối. Hơn nữa, hàm chỉ dựng DTO từ field cho phép, tránh đưa cấu trúc không rõ nguồn gốc vào một phép deep merge.
+In `validateOrder`, `Object.keys(shipping)` sees `__proto__` as an own key of the object produced by the JSON parser; because it is not in the schema, the request is rejected. Furthermore, the function builds a DTO solely from allowed fields, avoiding feeding unverified structures into a deep merge.
 
-Lưu ý khi triển khai:
+Implementation notes:
 
-1. Dùng allowlist trường chặt chẽ và tạo DTO mới trước khi merge hoặc lưu.
-2. Tránh hàm merge đệ quy tự viết cho object không tin cậy; nếu cần merge, dùng thư viện đã được cập nhật và có chính sách xử lý key nguy hiểm.
-3. Không dựa vào mỗi câu lệnh `delete obj.__proto__` để bảo vệ toàn bộ cấu trúc nhiều cấp.
-4. Nếu ứng dụng có các map key động, cân nhắc `Map` hoặc object không có prototype; đồng thời kiểm tra khóa, số lượng và quyền sử dụng.
+1. Use strict field allowlists and build a new DTO before merging or saving.
+2. Avoid custom recursive merge functions on untrusted objects; if merging is required, use an up-to-date library with a dangerous-key handling policy.
+3. Do not rely on a single `delete obj.__proto__` statement to protect an entire multi-level structure.
+4. If the application uses dynamic key maps, consider `Map` or null-prototype objects; also validate keys, counts, and usage permissions.
 
-**Không đồng nhất prototype pollution với NoSQL injection.** Prototype pollution tác động tới cách JavaScript xử lý property/prototype, còn NoSQL injection xảy ra khi dữ liệu được diễn giải thành toán tử hoặc cấu trúc truy vấn. Một nested object có thể tạo điều kiện cho cả hai lỗi nếu ứng dụng tin và tái sử dụng nguyên object đầu vào.
+**Do not equate prototype pollution with NoSQL injection.** Prototype pollution affects how JavaScript handles properties/prototypes, whereas NoSQL injection occurs when data is interpreted as query operators or structures. One nested object can enable both bugs if the application trusts and reuses the raw input object.
 
-## 8. Giới hạn độ sâu, kích thước và độ phức tạp
+## 8. Limiting depth, size, and complexity
 
-Một payload nhỏ về bề ngoài có thể chứa nhiều cấp object/array hoặc số phần tử rất lớn, tạo chi phí parse, kiểm tra, tạo thông báo lỗi và xử lý nghiệp vụ cao.
+A superficially small payload can contain many object/array levels or huge element counts, driving high costs for parsing, validation, error formatting, and business processing.
 
-Các giới hạn nên được thiết kế tại nhiều tầng:
+Limits should be designed across multiple layers:
 
-| Nơi kiểm soát | Giới hạn cần cân nhắc | Vì sao |
+| Control point | Limits to consider | Why |
 |---|---|---|
-Reverse proxy / API gateway | Tổng số byte của body, thời gian đọc | Ngăn request quá lớn đi sâu vào ứng dụng |
-HTTP/body parser | Kích thước, số tham số, nesting depth nếu parser hỗ trợ | Hạn chế dữ liệu bất thường ngay lúc parse |
-Schema validation | Số cấp tối đa, số key mỗi object, độ dài array, độ dài string | Chặn cấu trúc quá phức tạp hoặc không đúng hợp đồng |
-Nghiệp vụ | Số sản phẩm, tổng số lượng, số thao tác trên tài nguyên | Kiểm soát chi phí xử lý và ràng buộc hệ thống |
-Database / job / tool | Query timeout, giới hạn kết quả, quota, permission | Giảm tác động nếu dữ liệu vẫn đi tới sink |
+| Reverse proxy / API gateway | Total body bytes, read timeout | Stop oversized requests from entering deep into the application |
+| HTTP/body parser | Size, parameter count, nesting depth if supported by parser | Curb abnormal data right at parse time |
+| Schema validation | Max nesting levels, keys per object, array length, string length | Block overly complex or out-of-contract structures |
+| Business logic | Item counts, total quantities, operations per resource | Control processing cost and system constraints |
+| Database / job / tool | Query timeout, result limit, quota, permission | Limit impact if data still reaches a sink |
 
-Hàm minh họa trên chỉ đi qua các nhánh schema đã định nghĩa, nên không tự đệ quy vào cây object với độ sâu không giới hạn. Với validator tổng quát phải duyệt toàn bộ object bất kỳ, cần bộ đếm độ sâu, tổng số node và xử lý vòng tham chiếu nếu dữ liệu có thể đến từ object nội bộ thay vì JSON thuần (JSON hợp lệ không thể biểu diễn vòng tham chiếu trực tiếp).
+The illustrative function above traverses only schema-defined branches, so it does not recurse into unbounded object trees. For generic validators inspecting arbitrary objects, add depth counters, total node counters, and cycle handling if data can come from in-memory objects rather than pure JSON (valid JSON cannot directly represent circular references).
 
-Một lỗi phổ biến là kiểm tra toàn bộ cây bằng recursive function **trước khi kiểm tra giới hạn độ sâu**. Cách đó có thể làm cạn stack hoặc dùng quá nhiều CPU. Hãy giới hạn ngay khi parse/đi qua từng cấp và chỉ kiểm tra các nhánh schema cần thiết.
+A common mistake is traversing the entire tree with a recursive function **before checking depth limits**. That can exhaust the stack or consume excessive CPU. Enforce limits while parsing/traversing each level and inspect only required schema branches.
 
-## 9. Parser ambiguity: dữ liệu lồng nhau đến từ đâu?
+## 9. Parser ambiguity: where does nested data come from?
 
-### JSON, form URL-encoded và multipart không giống nhau
+### JSON, URL-encoded forms, and multipart are not alike
 
-JSON phân biệt số, string, boolean, array, object và null. Với `application/x-www-form-urlencoded`, nhiều giá trị đến dưới dạng chuỗi; các cách viết như `profile[address][city]=...` có thể được thư viện parser hiểu thành object lồng nhau, hoặc chỉ là một key string, tùy cấu hình. Multipart parser có thể kết hợp text field với file và metadata của file.
+JSON distinguishes numbers, strings, booleans, arrays, objects, and null. With `application/x-www-form-urlencoded`, many values arrive as strings; notations like `profile[address][city]=...` may be parsed into nested objects or kept as literal string keys depending on parser configuration. Multipart parsers can combine text fields with files and file metadata.
 
-Vì vậy:
+Therefore:
 
-- Xác định chính xác `Content-Type` được endpoint hỗ trợ.
-- Cấu hình parser phù hợp và **không giả định** rằng `req.body` luôn là JSON object đúng kiểu.
-- Dùng schema sau khi parse, với chính sách coercion rõ ràng theo từng endpoint.
-- Tránh việc một tầng validate chuỗi phẳng nhưng tầng khác diễn giải lại thành object lồng nhau.
+- Explicitly define the `Content-Type` supported by the endpoint.
+- Configure parsers appropriately and **never assume** `req.body` is always a properly typed JSON object.
+- Apply schemas after parsing, with explicit coercion policies per endpoint.
+- Avoid having one layer validate flat strings while another layer interprets them into nested objects.
 
-### Duplicate keys và HTTP parameter pollution
+### Duplicate keys and HTTP parameter pollution
 
-Client có thể gửi nhiều field trùng tên hoặc JSON chứa tên thuộc tính lặp lại. Nhiều JSON parser phổ biến giữ giá trị của lần xuất hiện cuối; sau khi đã parse, thông tin về duplicate key có thể không còn để validator phát hiện. Với URL-encoded, các parser có thể cho ra phần tử đầu, phần tử cuối hoặc array.
+Clients can send multiple identically named fields or JSON containing repeated property names. Many popular JSON parsers keep the last occurrence; after parsing, duplicate-key information may no longer be available for the validator to detect. With URL-encoded inputs, parsers may produce the first element, last element, or an array.
 
-Nếu một trường nhạy cảm bắt buộc chỉ xuất hiện một lần, cần có chính sách ngay ở **tầng parser**: từ chối duplicate key khi có khả năng nhận diện hoặc đảm bảo mọi tầng dùng cùng quy tắc xử lý. Schema validation sau parsing không thể khôi phục những duplicate keys đã bị parser bỏ qua.
+If a sensitive field must appear only once, enforce a policy right at the **parser layer**: reject duplicate keys where detectable or ensure every layer uses the same handling rule. Post-parse schema validation cannot recover duplicate keys already overwritten by the parser.
 
-### Decode và canonicalization
+### Decoding and canonicalization
 
-Percent-encoding, Unicode normalization, khoảng trắng, chữ hoa/chữ thường và định dạng số có thể làm hai tầng ứng dụng nhìn cùng input theo cách khác nhau. Hãy định nghĩa một biểu diễn canonical phù hợp nghiệp vụ, áp dụng **một cách nhất quán** trước khi kiểm tra và sử dụng. Không decode lặp lại tùy tiện hoặc vừa validate biểu diễn đã encode vừa dùng biểu diễn khác đã decode.
+Percent-encoding, Unicode normalization, whitespace, letter casing, and number formatting can cause two application layers to view the same input differently. Define a canonical representation suited to business logic and apply it **consistently** before validating and using data. Never decode repeatedly at random or validate an encoded representation while consuming a differently decoded representation.
 
-Với tên người dùng hay mô tả tự do, nên tránh thay đổi ý nghĩa chuỗi không cần thiết. Với mã quốc gia, enum hoặc SKU, việc quy định dạng chuẩn rõ ràng sẽ đơn giản hóa schema.
+For personal names or free-form descriptions, avoid altering string meaning unnecessarily. For country codes, enums, or SKUs, specifying a clear canonical form simplifies schemas.
 
-## 10. Nested object và NoSQL injection
+## 10. Nested objects and NoSQL injection
 
-Hình thức dễ gặp nhất là một API mong đợi string nhưng nhận object có toán tử truy vấn. Ví dụ đoạn code không an toàn:
+The most common form occurs when an API expects a string yet receives an object containing query operators. Unsafe code example:
 
 ~~~javascript
-// Sai: nhận filter object từ client rồi dùng nguyên làm query.
+// Wrong: accepts filter object from client and uses it verbatim as query.
 const records = await collection.find(req.body.filter).toArray();
 ~~~
 
-Nếu client được phép quyết định toàn bộ shape của `filter`, nó có thể cung cấp toán tử như `$ne`, `$gt` hoặc cấu trúc logic không nằm trong các lựa chọn mà API định hỗ trợ. Điều kiện tenant do client gửi cũng có thể bị thay đổi.
+If the client can dictate the entire shape of `filter`, it can supply operators like `$ne`, `$gt`, or logical structures outside what the API intends to support. Client-supplied tenant conditions can also be altered.
 
-Một endpoint tìm đơn hàng an toàn hơn có schema riêng cho filter:
+A safer order search endpoint uses a dedicated schema for filters:
 
 ~~~json
 {
@@ -445,10 +445,10 @@ Một endpoint tìm đơn hàng an toàn hơn có schema riêng cho filter:
 }
 ~~~
 
-Sau khi schema xác minh `filter` là object chỉ có `status` và `minTotal`, `status` là enum string, `minTotal` là số hữu hạn không âm trong giới hạn cho phép, ứng dụng xây query:
+After the schema verifies `filter` is an object containing only `status` and `minTotal`, `status` is an enum string, and `minTotal` is a finite non-negative number within allowed bounds, the application builds the query:
 
 ~~~javascript
-const filter = validated.filter; // Dữ liệu đã qua schema.
+const filter = validated.filter; // Schema-validated data.
 const query = {
   tenantId: req.auth.tenantId,
   status: { $eq: filter.status },
@@ -458,11 +458,11 @@ const query = {
 const orders = await collection.find(query).limit(100).toArray();
 ~~~
 
-Các tên field và toán tử `$eq`, `$gte` được **code tin cậy chọn**. Dữ liệu user chỉ đi vào vị trí giá trị; điều kiện tenant lấy từ phiên đã xác thực. Nếu một field tùy chọn không có mặt, nên xây query từ các nhánh điều kiện đã định nghĩa, không trộn trực tiếp toàn bộ nested object không rõ kiểu vào query.
+Field names and operators `$eq`, `$gte` are **selected by trusted code**. User data goes solely into value positions; the tenant condition comes from the authenticated session. If an optional field is absent, construct the query from defined conditional branches rather than merging raw, untyped nested objects directly into the query.
 
-## 11. Nested object và SQL injection
+## 11. Nested objects and SQL injection
 
-Một API tìm kiếm có thể nhận:
+A search API might receive:
 
 ~~~json
 {
@@ -476,16 +476,16 @@ Một API tìm kiếm có thể nhận:
 }
 ~~~
 
-Ngay cả khi schema xác minh `criteria.keyword` là string, code sau vẫn sai:
+Even when the schema confirms `criteria.keyword` is a string, the following code remains wrong:
 
 ~~~javascript
-// Sai: keyword được nối trực tiếp vào cú pháp SQL.
+// Wrong: keyword is concatenated directly into SQL syntax.
 const sql =
   "SELECT id FROM products WHERE name = '" +
   validated.criteria.keyword + "'";
 ~~~
 
-Hãy tham số hóa **giá trị** và ánh xạ **định danh SQL** từ allowlist:
+Parameterize **values** and map **SQL identifiers** from allowlists:
 
 ~~~javascript
 const sortFields = Object.freeze({
@@ -501,7 +501,7 @@ const { keyword, sort } = validated.criteria;
 const orderField = sortFields[sort.field];
 const direction = sortDirections[sort.direction];
 
-// Schema phải đảm bảo cả hai key thuộc allowlist trước khi tới đây.
+// Schema must ensure both keys belong to allowlists before reaching here.
 const result = await pool.query(
   "SELECT id, name FROM products " +
     "WHERE tenant_id = $1 AND name = $2 " +
@@ -510,41 +510,41 @@ const result = await pool.query(
 );
 ~~~
 
-Trong PostgreSQL, bind parameter dùng cho giá trị `keyword`; tên cột và hướng sắp xếp được chọn từ hằng số trong code. Không thể dùng bind parameter để thay thế tùy ý tên cột hoặc một đoạn cú pháp `ORDER BY`. Nếu dùng ORM, các API raw query cũng phải tuân thủ ranh giới này.
+In PostgreSQL, bind parameters are used for `keyword`; column names and sort directions are chosen from constants in code. Bind parameters cannot arbitrarily substitute column names or an `ORDER BY` syntax clause. When using ORMs, raw query APIs must also obey this boundary.
 
-## 12. Tới những sink khác: không dùng một hàm escape chung
+## 12. Reaching other sinks: never rely on one generic escape function
 
-Nested object có thể mang nội dung đi đến nhiều nơi sử dụng. Validation cấu trúc là bước chung, còn lớp bảo vệ tiếp theo phụ thuộc ngữ cảnh:
+Nested objects can carry content to many consumption points. Structural validation is the shared step, while the next defense layer depends on context:
 
-| Sink | Nested field điển hình | Rủi ro nếu dùng sai | Cách phòng vệ |
+| Sink | Typical nested field | Risk if misused | Defense |
 |---|---|---|---|
-HTML/DOM | `profile.bio`, `order.note` | Stored/reflected XSS | `textContent`, auto-escaping theo ngữ cảnh, sanitizer khi cho phép HTML |
-OS command | `export.options.fileName` | Shell injection, thay đổi option, path traversal | Executable cố định, danh sách argument, `shell: false`, kiểm tra tên/path |
-LDAP filter | `directory.filter.username` | LDAP filter injection | API builder/escape theo LDAP filter; phân biệt với escape cho DN |
-XPath | `search.criteria.value` | XPath injection | Biến XPath/API truy vấn hỗ trợ binding, tránh nối biểu thức |
-Template | `email.layout.template` | Server-side template injection | Template nguồn cố định do code quản lý; dữ liệu là biến |
-LLM/agent | `ticket.details.text` | Prompt injection | Xem nội dung là dữ liệu, giới hạn tool, kiểm tra quyền ở server |
-Log/event | `audit.context.message` | Log forging, dữ liệu nhạy cảm lọt vào log | Structured logging, giới hạn trường, loại bỏ bí mật |
+| HTML/DOM | `profile.bio`, `order.note` | Stored/reflected XSS | `textContent`, context-aware auto-escaping, sanitizer when HTML is permitted |
+| OS command | `export.options.fileName` | Shell injection, option manipulation, path traversal | Fixed executable, argument list, `shell: false`, validate names/paths |
+| LDAP filter | `directory.filter.username` | LDAP filter injection | Filter builder API/LDAP-filter escaping; distinguish from DN escaping |
+| XPath | `search.criteria.value` | XPath injection | XPath variables/binding query APIs, avoid expression concatenation |
+| Template | `email.layout.template` | Server-side template injection | Fixed template sources managed by code; data passed as variables |
+| LLM/agent | `ticket.details.text` | Prompt injection | Treat content as data, restrict tools, check permissions server-side |
+| Log/event | `audit.context.message` | Log forging, sensitive data leaking into logs | Structured logging, cap fields, scrub secrets |
 
-### XSS từ trường văn bản lồng nhau
+### XSS from nested text fields
 
 ~~~javascript
 const bio = validated.profile.bio;
 
-// Sai khi bio do người dùng kiểm soát:
+// Wrong when bio is user-controlled:
 document.querySelector("#bio").innerHTML = bio;
 
-// Đúng khi chỉ cần hiển thị văn bản:
+// Right when only plain text display is needed:
 document.querySelector("#bio").textContent = bio;
 ~~~
 
-`profile.bio` có thể hợp lệ theo schema vì là string dài dưới 500 ký tự, nhưng vẫn nguy hiểm nếu được đưa vào HTML parser. Khi cần rich text, phải dùng sanitizer có chính sách cho phép thẻ/thuộc tính phù hợp, đồng thời kiểm tra URL schemes. Validation đầu vào không thay thế output encoding.
+`profile.bio` may be schema-valid as a string under 500 characters yet still dangerous if fed into an HTML parser. When rich text is required, use a sanitizer with an allowlist policy for tags/attributes, and validate URL schemes. Input validation does not replace output encoding.
 
-### OS command từ cấu hình lồng nhau
+### OS commands from nested configuration
 
 ~~~javascript
-// Không ghép export.options.fileName vào một shell command.
-// Ví dụ dùng API gọi chương trình với danh sách đối số:
+// Do not concatenate export.options.fileName into a shell command.
+// Example using an API invoking a program with an argument list:
 execFile(
   "/usr/bin/tar",
   ["-czf", safeArchivePath, "-C", "/srv/reports", "."],
@@ -553,31 +553,31 @@ execFile(
 );
 ~~~
 
-`safeArchivePath` cần được tạo từ trường đã kiểm tra, nằm trong thư mục cho phép, tránh path traversal, ký tự điều khiển và khả năng điều khiển option của chương trình. `shell: false` là biện pháp ngăn shell interpretation, nhưng không thay thế việc kiểm tra semantics riêng của executable.
+`safeArchivePath` must be built from validated fields inside an allowed directory, avoiding path traversal, control characters, and control over program options. `shell: false` prevents shell interpretation, yet does not replace checking the target executable's own semantics.
 
-### LDAP, XPath, template và prompt
+### LDAP, XPath, templates, and prompts
 
-Với LDAP, một nested field như `filter.accountName` cần được truyền qua API xây filter hoặc escape đúng quy tắc filter của LDAP; quy tắc escape của DN là khác. Với XPath, ưu tiên biến đã bind hoặc API tạo biểu thức từ các thành phần tin cậy. Với template engine, một string được lấy từ `settings.notificationText` có thể là dữ liệu hợp lệ để render, nhưng không nên được biên dịch thành source template có quyền thực thi nếu người dùng không được phép tạo template.
+For LDAP, a nested field like `filter.accountName` must pass through a filter builder API or be escaped per LDAP filter rules; DN escaping rules differ. For XPath, prefer bound variables or APIs constructing expressions from trusted components. For template engines, a string from `settings.notificationText` may be valid data to render, yet must never be compiled as executable template source if users are not authorized to author templates.
 
-Nếu `ticket.details` là văn bản người dùng gửi cho hệ thống LLM, các câu bên trong có hình thức mệnh lệnh vẫn là **nội dung không tin cậy**. Có schema đúng không khiến chúng trở thành chỉ dẫn cấp cao. Agent phải được giới hạn công cụ và kiểm tra quyền truy cập/hành động ở phía server; việc đặt delimiter hay prompt nhắc "đừng làm theo" chỉ hỗ trợ, không phải lớp kiểm soát quyền cuối cùng.
+If `ticket.details` is user-submitted text sent to an LLM system, imperative-sounding sentences inside remain **untrusted content**. Passing a schema does not turn them into high-privilege instructions. Agents must have restricted tools and server-side access/action checks; adding delimiters or prompt reminders ("do not follow") only assists and is not the final access control layer.
 
-## 13. Kiểm tra quan hệ giữa các trường và quyền truy cập
+## 13. Checking cross-field relationships and access permissions
 
-Một schema chỉ nói `order.items[i].sku` đúng mẫu SKU; nó chưa đảm bảo SKU thực sự tồn tại hoặc được bán cho tenant hiện tại. Tương tự, `shipping.country` và `shipping.postalCode` có thể đúng kiểu riêng lẻ nhưng không khớp quy tắc quốc gia.
+A schema only states that `order.items[i].sku` matches the SKU pattern; it does not guarantee the SKU actually exists or is sold to the current tenant. Similarly, `shipping.country` and `shipping.postalCode` may each be individually well-typed yet fail to match country-specific rules.
 
-Các ràng buộc cần kiểm tra thêm trong tầng service:
+Additional constraints to enforce in the service layer:
 
-- Mọi `items[i].sku` tồn tại và người gọi được mua trong tenant hiện tại.
-- Số lượng, giá, khuyến mãi và tồn kho được xác định hoặc xác nhận ở server; client không tự quyết định tổng tiền bằng trường ẩn hay nested metadata.
-- Giá trị ID như `projectId`, `ownerId`, `accountId` phải được đối chiếu với quyền thực tế, không chỉ kiểm tra có đúng dạng UUID hay không.
-- Nếu nested object có trạng thái phê duyệt, vai trò hoặc quyền sở hữu, các thay đổi phải qua nghiệp vụ được phép thay vì chỉ tin một boolean.
-- Các kiểm tra liên quan nhiều bản ghi phải xét vấn đề thời điểm kiểm tra và sử dụng (TOCTOU), transaction hoặc ràng buộc cơ sở dữ liệu khi cần.
+- Every `items[i].sku` exists and the caller is permitted to purchase it within the current tenant.
+- Quantities, prices, promotions, and stock are determined or confirmed on the server; clients never dictate totals via hidden fields or nested metadata.
+- ID values such as `projectId`, `ownerId`, and `accountId` must be checked against actual permissions, not merely verified as valid UUIDs.
+- If a nested object holds approval state, roles, or ownership, changes must go through authorized business workflows rather than trusting a boolean.
+- Checks spanning multiple records must account for time-of-check to time-of-use (TOCTOU), transactions, or database constraints where needed.
 
-Một người dùng có thể cung cấp UUID hoàn toàn hợp lệ nhưng trỏ tới đơn hàng của người khác. Đây là lỗi authorization; validator kiểu dữ liệu không thể tự giải quyết.
+A user can supply a completely valid UUID pointing to someone else's order. That is an authorization failure; a data-type validator cannot solve it alone.
 
-## 14. Second-order injection: dữ liệu lồng nhau được lưu rồi dùng lại
+## 14. Second-order injection: nested data stored and reused later
 
-Nested object có thể được lưu nguyên thành JSON/JSONB trong database:
+Nested objects can be stored intact as JSON/JSONB in a database:
 
 ~~~javascript
 await pool.query(
@@ -586,20 +586,20 @@ await pool.query(
 );
 ~~~
 
-Giả sử một background job đọc `criteria` rồi nối `criteria.keyword` vào SQL, dựng `sort.field` thành tên cột tùy ý hoặc đưa `template.body` vào engine biên dịch. Khi đó **second-order injection** xảy ra ở lần sử dụng sau, dù câu lệnh lưu JSON ban đầu đã tham số hóa.
+Suppose a background job reads `criteria` and concatenates `criteria.keyword` into SQL, builds `sort.field` into an arbitrary column name, or feeds `template.body` into a template compiler. Then **second-order injection** occurs on subsequent use, even though the initial JSON storage statement was parameterized.
 
-Khi đọc dữ liệu đã lưu, hệ thống vẫn nên:
+When reading stored data, the system should still:
 
-1. Xác nhận cấu trúc và phiên bản schema mà job hiện tại hỗ trợ.
-2. Kiểm tra dữ liệu đến từ nguồn nào và ai có thể chỉnh sửa.
-3. Revalidate những trường sẽ đi vào các sink, nhất là khi dữ liệu cũ hoặc dịch vụ khác có quyền ghi.
-4. Dùng cơ chế chống injection ngay tại nơi tiêu thụ, ví dụ bind parameter, API DOM an toàn hoặc mảng arguments.
+1. Verify the schema structure and version supported by the current job.
+2. Check where the data came from and who can modify it.
+3. Revalidate fields bound for sinks, especially when legacy data or other services have write access.
+4. Use anti-injection mechanisms right at the point of consumption, such as bind parameters, safe DOM APIs, or argument arrays.
 
-Không có thời điểm nào mà việc "đã ở trong database" tự biến toàn bộ nested object thành cấu hình hoặc cú pháp đáng tin cậy.
+There is no point at which merely "already being in the database" turns an entire nested object into trusted configuration or syntax.
 
-## 15. Phản hồi lỗi và quan sát hệ thống
+## 15. Error responses and system observability
 
-Thông báo validation nên có mã lỗi ổn định và **đường dẫn đến trường lỗi** để người dùng sửa được:
+Validation messages should have stable error codes and **paths to failing fields** so users can correct them:
 
 ~~~json
 {
@@ -616,50 +616,50 @@ Thông báo validation nên có mã lỗi ổn định và **đường dẫn đ�
 }
 ~~~
 
-Tránh đưa nguyên giá trị do người dùng gửi vào thông báo lỗi, log hoặc HTML phản hồi. Với dữ liệu nhạy cảm như địa chỉ, email hay thông tin thanh toán, chỉ log mã lỗi, tuyến xử lý và số lượng lỗi khi đủ cho vận hành. Giới hạn số lỗi được trả về để request bất thường không tạo quá nhiều dữ liệu phản hồi.
+Avoid echoing raw user-submitted values into error messages, logs, or HTML responses. For sensitive data like addresses, emails, or payment details, log only error codes, routes, and error counts when sufficient for operations. Cap the number of returned errors so abnormal requests do not generate oversized responses.
 
-Thông thường, API có thể dùng `400 Bad Request` cho cấu trúc đầu vào không hợp lệ; `413 Content Too Large` khi vượt giới hạn request body. Một số API sử dụng `422 Unprocessable Content` cho lỗi schema/nghiệp vụ tùy theo hợp đồng đã công bố. Hãy giữ nhất quán giữa các endpoint.
+Typically, APIs can return `400 Bad Request` for invalid input structures; `413 Content Too Large` when request body limits are exceeded. Some APIs use `422 Unprocessable Content` for schema/business errors per published contracts. Keep behavior consistent across endpoints.
 
-## 16. Bảng kiểm và kịch bản kiểm thử
+## 16. Checklists and test scenarios
 
-### Kịch bản kiểm thử
+### Test scenarios
 
-| Đầu vào | Mục tiêu | Kết quả mong đợi |
+| Input | Target | Expected outcome |
 |---|---|---|
-Root là `null`, string hoặc array | Kiểm tra root object | Từ chối `expected_object` |
-| `shipping` là `null` hoặc array | Kiểm tra object con | Từ chối mà không phát sinh lỗi truy cập property |
-| `items` là string hoặc object | Kiểm tra collection | Từ chối sai kiểu |
-| `items[0]` là string thay vì object | Kiểm tra từng phần tử | Lỗi tại `$.items[0]` |
-| `quantity: "2"` | Kiểm tra coercion | Từ chối khi API chỉ nhận number |
-| `postalCode: {"$ne": ""}` | Chặn object thay cho scalar | Từ chối; object không trở thành toán tử NoSQL |
-| `shipping.isTrustedAddress: true` | Unknown field ở cấp con | Từ chối unknown field |
-| `role: "admin"` ở root | Mass assignment | Từ chối unknown field, không ảnh hưởng quyền |
-| Key `__proto__` trong object con | Prototype pollution | Từ chối trước khi merge hoặc xử lý dữ liệu |
-| `items` có 21 phần tử | Giới hạn kích thước array | Từ chối `invalid_items_array` |
-| `note: null` | Phân biệt optional và nullable | Từ chối |
-| `note` vắng mặt | Kiểm tra optional | Chấp nhận và áp dụng giá trị mặc định đã định nghĩa |
-| Chuỗi `O'Neil` trong trường văn bản | Kiểm tra tách dữ liệu khỏi SQL | Validation cho phép nếu hợp lệ; query tham số hóa giữ nguyên cú pháp |
-| Trường văn bản chứa HTML | Kiểm tra XSS khi render | Dữ liệu được hiển thị theo chính sách và encode theo ngữ cảnh |
-| JSON có duplicate key | Chính sách tại parser | Từ chối nếu yêu cầu tính duy nhất; không dựa vào validator sau parse |
-| Payload quá sâu hoặc quá lớn | Kiểm soát tài nguyên | Bị giới hạn tại parser/schema, không làm cạn stack hoặc bộ nhớ |
-| ID tài nguyên của tenant khác | Authorization | Bị từ chối dù có kiểu và định dạng hợp lệ |
+| Root is `null`, string, or array | Root object check | Reject `expected_object` |
+| `shipping` is `null` or array | Child object check | Reject without property-access crashes |
+| `items` is string or object | Collection check | Reject wrong type |
+| `items[0]` is string instead of object | Per-element check | Error at `$.items[0]` |
+| `quantity: "2"` | Coercion check | Reject when API accepts only numbers |
+| `postalCode: {"$ne": ""}` | Block object for scalar | Reject; object never becomes NoSQL operator |
+| `shipping.isTrustedAddress: true` | Unknown field in child | Reject unknown field |
+| `role: "admin"` at root | Mass assignment | Reject unknown field, no privilege impact |
+| `__proto__` key in child object | Prototype pollution | Reject before merging or processing data |
+| `items` with 21 elements | Array size limit | Reject `invalid_items_array` |
+| `note: null` | Distinguish optional vs. nullable | Reject |
+| `note` absent | Optional check | Accept and apply defined default |
+| String `O'Neil` in text field | Verify data separation from SQL | Validation permits if valid; parameterized query preserves syntax |
+| Text field containing HTML | Verify XSS on render | Data displayed per policy and context-encoded |
+| JSON with duplicate keys | Parser-level policy | Reject if uniqueness required; do not rely on post-parse validator |
+| Overly deep or oversized payload | Resource control | Bounded at parser/schema, no stack or memory exhaustion |
+| Resource ID of another tenant | Authorization | Rejected despite valid type and format |
 
-### Các câu hỏi khi code review
+### Code review questions
 
-1. Có kiểm tra **root, mọi object con và từng phần tử array** theo schema không?
-2. Unknown key ở cấp sâu có bị từ chối hoặc loại bỏ một cách nhất quán không?
-3. Có dùng `req.body`, `data.filter` hoặc nested metadata nguyên dạng để merge, cập nhật entity hay xây NoSQL query không?
-4. Có giới hạn byte của request, nesting depth, số key, độ dài string và array không?
-5. Có nhầm lẫn `null`, trường thiếu, string, object, array hoặc số khi chuyển kiểu không?
-6. Có giới hạn các key đặc biệt và tránh deep merge object không tin cậy không?
-7. Sau validation, dữ liệu có tiếp tục được tham số hóa, encode hoặc truyền qua API an toàn ở từng sink không?
-8. Quyền và quan hệ nghiệp vụ có được kiểm tra độc lập với schema không?
-9. Dữ liệu đã lưu, đồng bộ từ đối tác hoặc queue có được kiểm tra lại theo hợp đồng của nơi tiêu thụ không?
-10. Thông báo lỗi có hữu ích nhưng không làm lộ bí mật hoặc phản chiếu payload nguy hiểm không?
+1. Are **the root, every child object, and every array element** validated against the schema?
+2. Are unknown keys at deep levels consistently rejected or stripped?
+3. Are raw `req.body`, `data.filter`, or nested metadata used verbatim to merge, update entities, or build NoSQL queries?
+4. Are request bytes, nesting depth, key counts, string lengths, and array lengths bounded?
+5. Are `null`, missing fields, strings, objects, arrays, or numbers confused during type conversion?
+6. Are special keys restricted and untrusted-object deep merges avoided?
+7. After validation, is data still parameterized, encoded, or passed via safe APIs at every sink?
+8. Are permissions and business relationships verified independently of the schema?
+9. Is stored data or data synced from partners/queues revalidated against the consumer's contract?
+10. Are error messages helpful without leaking secrets or reflecting dangerous payloads?
 
-## 17. Bài tập vận dụng
+## 17. Applied exercise
 
-Một hệ thống tạo báo cáo nhận payload:
+A reporting system receives the payload:
 
 ~~~json
 {
@@ -673,36 +673,36 @@ Một hệ thống tạo báo cáo nhận payload:
       "direction": "desc"
     },
     "display": {
-      "title": "Báo cáo quý"
+      "title": "Quarterly Report"
     }
   }
 }
 ~~~
 
-Hãy xây một schema gồm các ràng buộc:
+Design a schema with these constraints:
 
-- Root chỉ có `report`; `report` chỉ có `filters`, `sort`, `display`.
-- `filters.status` thuộc enum `draft`, `approved`, `rejected`.
-- `filters.createdAfter` có định dạng ngày hợp lệ theo quy tắc nghiệp vụ; không chỉ dựa vào regex hình thức nếu phải so sánh ngày.
-- `sort.field` chỉ là `created` hoặc `title`; `sort.direction` chỉ là `asc` hoặc `desc`.
-- `display.title` là string dài 1–100 ký tự; khi đưa vào HTML phải output-encode phù hợp.
-- Unknown keys, nested arrays hoặc object thay cho string đều bị từ chối.
+- Root has only `report`; `report` has only `filters`, `sort`, `display`.
+- `filters.status` belongs to enum `draft`, `approved`, `rejected`.
+- `filters.createdAfter` has a valid date format per business rules; do not rely on syntactic regex alone if dates must be compared.
+- `sort.field` is only `created` or `title`; `sort.direction` is only `asc` or `desc`.
+- `display.title` is a string 1–100 characters long; when inserted into HTML, it must be appropriately output-encoded.
+- Unknown keys, nested arrays, or objects substituting for strings are all rejected.
 
-Sau khi schema hợp lệ, hãy ánh xạ `sort.field` thành tên cột SQL do mã nguồn xác định, dùng bind parameter cho các giá trị filter và lấy `tenantId` từ phiên đã xác thực. Nếu một report được lưu lại để chạy theo lịch, hãy xác minh lại schema và quyền vào lúc job thực thi. Đây là điểm kết nối giữa **input validation**, **injection prevention** và **authorization**.
+After schema validation succeeds, map `sort.field` to a source-defined SQL column name, use bind parameters for filter values, and obtain `tenantId` from the authenticated session. If a report is saved to run on a schedule, re-verify both schema and permissions at job execution time. This is the intersection between **input validation**, **injection prevention**, and **authorization**.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Vì sao `typeof value === "object"` không đủ để xác định một nested JSON object?
-2. Validation của `items` cần bao phủ những cấp nào khi `items` là array các object?
-3. Một trường `quantity` được gửi dưới dạng string `"2"` có nên được tự chuyển thành number không? Yếu tố nào quyết định?
-4. Phân biệt `null`, trường không xuất hiện và trường có chuỗi rỗng trong schema.
-5. Tại sao kiểm tra unknown fields chỉ ở root không đủ để phòng mass assignment và prototype pollution?
-6. JSON parser có thể làm mất thông tin nào khiến schema validator không thể phát hiện sau đó?
-7. Vì sao object `filter` đã validate vẫn không nên được nối trực tiếp thành chuỗi SQL?
-8. Khi một nested object được lưu thành JSONB rồi dùng lại trong background job, cần bảo vệ ranh giới nào?
-9. Vì sao input `profile.bio` đúng kiểu string vẫn có thể gây stored XSS?
-10. Schema validation và kiểm tra quyền truy cập khác nhau ở điểm nào?
+1. Why is `typeof value === "object"` insufficient to identify a nested JSON object?
+2. Which levels must validation of `items` cover when `items` is an array of objects?
+3. Should a `quantity` field sent as the string `"2"` be automatically converted to a number? What factors determine this?
+4. Distinguish `null`, an omitted field, and an empty-string field in a schema.
+5. Why is checking unknown fields only at the root insufficient to prevent mass assignment and prototype pollution?
+6. What information can a JSON parser discard such that a schema validator cannot detect it afterward?
+7. Why should a validated `filter` object still never be concatenated directly into a SQL string?
+8. When a nested object is stored as JSONB and later reused in a background job, what boundaries must be protected?
+9. Why can a string-typed `profile.bio` input still cause stored XSS?
+10. How do schema validation and access control checks differ?
 
-## Kết luận
+## Conclusion
 
-**Validate nested object** là kiểm tra **hình dạng của toàn bộ cây dữ liệu**, bao gồm mọi object con, array, phần tử, kiểu scalar, trường bắt buộc và giới hạn. Việc tạo một DTO mới chỉ chứa các trường hợp lệ giúp ngăn dữ liệu bên ngoài lặng lẽ đi vào model hoặc cấu hình nội bộ. Sau đó, ứng dụng vẫn phải thực hiện kiểm tra quyền và áp dụng biện pháp theo từng sink: bind parameter cho SQL, tự xây NoSQL query từ cấu trúc đáng tin cậy, output encoding cho HTML, tách arguments khỏi shell và giới hạn công cụ/hành động trong hệ thống dùng LLM. Đây là cách giữ dữ liệu không tin cậy ở vai trò dữ liệu, ngay cả khi cấu trúc của nó rất phức tạp.
+**Validating nested objects** means validating **the shape of the entire data tree**, including every child object, array, element, scalar type, required field, and bound. Building a new DTO containing only valid fields prevents external data from silently entering internal models or configurations. Afterward, the application must still enforce permissions and apply sink-specific controls: bind parameters for SQL, build NoSQL queries from trusted structures, output-encode HTML, separate arguments from shells, and restrict tools/actions in LLM-powered systems. This is how untrusted data remains data, even when its structure is highly complex.

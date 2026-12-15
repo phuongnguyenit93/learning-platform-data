@@ -1,99 +1,99 @@
-# Phân tách service theo mục đích dữ liệu
+# Separating Services by Data Purpose
 
-> **Chương:** API và microservices  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến quản lý chia sẻ, lưu giữ, xóa dữ liệu, đánh giá tác động quyền riêng tư và Privacy by Design.
+> **Chapter:** APIs and Microservices  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle, from purpose definition, collection minimization, transparency notices, and data subject rights to sharing governance, retention, deletion, privacy impact assessments, and Privacy by Design.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **mục đích xử lý dữ liệu** là gì và vì sao ranh giới service, API, kho lưu trữ và luồng sự kiện cần phản ánh mục đích đã xác định.
-2. Phân biệt **phân tách theo mục đích xử lý**, **phân tách theo nghiệp vụ (bounded context)** và **phân tách theo độ nhạy dữ liệu**; biết cách phối hợp mà không tạo quá nhiều service.
-3. Vẽ luồng dữ liệu cá nhân qua các service, xác định service sở hữu bản gốc, bản sao, bên nhận, thời hạn giữ và trách nhiệm thực hiện quyền chủ thể dữ liệu.
-4. Thiết kế hợp đồng API/sự kiện chỉ chuyển những trường cần thiết, có kiểm tra danh tính, quyền, ngữ cảnh xử lý và điều kiện chia sẻ.
-5. Áp dụng Privacy by Design cho analytics, marketing, vận hành và hỗ trợ khách hàng, gồm cả thay đổi lựa chọn, xóa dữ liệu và quản lý thông tin đã phát tán.
-6. Đánh giá trade-off giữa tách dữ liệu và độ phức tạp vận hành, thử nghiệm các kịch bản vượt mục đích và sai lệch vòng đời dữ liệu.
+1. Explain what **data processing purpose** means and why service boundaries, APIs, data stores, and event streams must reflect defined purposes.
+2. Distinguish **separation by processing purpose**, **separation by business domain (bounded context)**, and **separation by data sensitivity**; know how to combine them without creating excessive services.
+3. Map personal data flows across services, identifying the system-of-record service, copies, recipients, retention periods, and responsibilities for fulfilling data subject rights.
+4. Design API/event contracts that transfer only necessary fields while verifying identity, authorization, processing context, and sharing conditions.
+5. Apply Privacy by Design to analytics, marketing, operations, and customer support, including preference changes, deletion, and managing propagated information.
+6. Evaluate trade-offs between data separation and operational complexity, and test out-of-purpose usage and lifecycle drift scenarios.
 
-## 2. Mục đích xử lý dữ liệu là gì?
+## 2. What Is a Data Processing Purpose?
 
-**Mục đích xử lý** trả lời câu hỏi: **“Dữ liệu này được thu thập, sử dụng, chia sẻ hoặc giữ lại để thực hiện việc gì?”** Một hệ thống thương mại điện tử có thể xử lý cùng một địa chỉ email cho những mục đích rất khác nhau:
+**Processing purpose** answers the question: **"Why is this data collected, used, shared, or retained?"** An e-commerce system might process the very same email address for vastly different purposes:
 
-- Gửi thông báo đơn hàng hoặc xác nhận tài khoản.
-- Trả lời yêu cầu hỗ trợ do khách hàng gửi.
-- Thống kê chất lượng dịch vụ.
-- Gửi chiến dịch marketing.
-- Đáp ứng nghĩa vụ lưu chứng từ theo quy định áp dụng.
+- Sending order notifications or account confirmations.
+- Replying to customer-submitted support tickets.
+- Compiling service quality statistics.
+- Sending marketing campaigns.
+- Fulfilling record-keeping obligations under applicable rules.
 
-Các hoạt động này có thể khác nhau về **căn cứ xử lý**, nhu cầu dữ liệu, người có quyền truy cập, bên nhận, thời gian lưu và khả năng phản đối hoặc rút lựa chọn. Vì vậy, việc đã lưu email để thực hiện đơn hàng **không tự động cho phép** mọi service tiếp tục dùng email cho mọi mục đích.
+These activities can differ in **legal/processing basis**, data requirements, authorized viewers, recipients, retention duration, and objection or preference-withdrawal capabilities. Consequently, storing an email to fulfill an order **does not automatically allow** every service to continue using that email for every other purpose.
 
-Trong kiến trúc API và microservices, nếu nhiều service tự do lấy toàn bộ hồ sơ người dùng từ một “customer profile” dùng chung, tổ chức khó trả lời:
+In an API and microservices architecture, if multiple services freely fetch the entire user profile from a shared "customer profile," the organization struggles to answer:
 
-- Service nào thật sự cần từng trường dữ liệu?
-- Ai đã dùng trường đó, cho mục đích nào?
-- Khi người dùng đổi lựa chọn riêng tư, nơi nào phải dừng xử lý?
-- Khi hết thời hạn hoặc có yêu cầu xóa, phải xử lý bản sao, log và sự kiện nào?
-- Người nhận bên ngoài đã nhận gì và giữ bao lâu?
+- Which services truly need each data field?
+- Who has used that field, and for which purpose?
+- When a user changes privacy preferences, where must processing stop?
+- When retention expires or a deletion request arrives, which copies, logs, and events must be handled?
+- What have external recipients received, and for how long do they keep it?
 
-**Phân tách service theo mục đích dữ liệu** là cách tổ chức trách nhiệm, luồng trao đổi và kiểm soát để **mỗi thành phần chỉ xử lý dữ liệu cần cho mục đích được phép của nó**. Mục tiêu là giới hạn sự lan truyền của dữ liệu cá nhân và biến yêu cầu riêng tư thành ranh giới có thể kiểm tra được.
+**Separating services by data purpose** means organizing responsibilities, exchange flows, and controls so that **each component processes only the data required for its permitted purpose**. The goal is limiting personal data sprawl and turning privacy requirements into verifiable boundaries.
 
-### 2.1. Phân tách mục đích không có nghĩa “mỗi mục đích một microservice”
+### 2.1. Purpose Separation Does Not Mean "One Microservice per Purpose"
 
-Kiến trúc microservices thường bắt đầu từ **năng lực nghiệp vụ và bounded context**: quản lý tài khoản, đơn hàng, thanh toán, giao vận, hỗ trợ. Mục đích dữ liệu là **một chiều kiểm soát** cần được phản ánh trong và giữa các ranh giới ấy.
+Microservices architectures usually start from **business capabilities and bounded contexts**: account management, orders, payments, shipping, support. Data purpose is a **control dimension** that must be reflected within and across those boundaries.
 
-Một service có thể phục vụ vài mục đích hợp lệ nếu nó áp dụng được quy tắc riêng biệt về truy cập, lưu giữ và sử dụng. Ngược lại, hai service cùng làm việc với đơn hàng vẫn có thể cần **những bản chiếu dữ liệu (*data projection*) khác nhau** vì mục đích khác nhau.
+A single service can serve several legitimate purposes if it enforces distinct rules for access, retention, and usage. Conversely, two services both working on orders may still need **different data projections** because their purposes differ.
 
-| Cách phân tách | Câu hỏi chính | Ví dụ | Điểm cần lưu ý |
+| Separation Axis | Key Question | Example | Note |
 |---|---|---|---|
-| Theo năng lực nghiệp vụ | Ai chịu trách nhiệm thực hiện hành vi nghiệp vụ? | Order Service, Shipping Service | Giúp làm rõ quyền sở hữu logic; chưa tự bảo đảm hạn chế mục đích |
-| Theo mục đích xử lý | Dữ liệu được dùng **để làm gì**? | Vận chuyển, chăm sóc khách hàng, marketing | Gắn với căn cứ, quyền lựa chọn, thời hạn và bên nhận |
-| Theo độ nhạy/miền tin cậy | Dữ liệu cần bảo vệ ở mức nào, ai được thấy? | Kho thông tin liên hệ, dịch vụ xử lý tài liệu nhạy cảm | Tăng kiểm soát truy cập, giảm vùng ảnh hưởng khi rò rỉ |
-| Theo vòng đời | Khi nào tạo, cập nhật, lưu, xóa dữ liệu? | Kho sự kiện vận hành ngắn hạn, chứng từ có lịch lưu riêng | Tránh giữ dữ liệu mãi do dùng chung một bảng hoặc một topic |
+| By business capability | Who owns executing the business behavior? | Order Service, Shipping Service | Clarifies logic ownership; does not automatically guarantee purpose limitation |
+| By processing purpose | What is the data used **for**? | Delivery, customer care, marketing | Tied to basis, preferences, retention, and recipients |
+| By sensitivity/trust zone | What protection level does data require, and who can see it? | Contact store, sensitive document service | Strengthens access control, shrinks blast radius on breach |
+| By lifecycle | When is data created, updated, retained, and deleted? | Short-lived operational events, records with dedicated retention schedules | Prevents keeping data forever due to sharing a single table or topic |
 
-**Thiết kế tốt là giao điểm của các chiều**, cân bằng giữa ranh giới nghiệp vụ hợp lý và khả năng thực thi kiểm soát quyền riêng tư.
+**Good design sits at the intersection of these dimensions**, balancing sensible domain boundaries with enforceable privacy controls.
 
-## 3. Vì sao kiến trúc “mọi service lấy toàn bộ profile” có rủi ro?
+## 3. Why Is "Every Service Fetches the Full Profile" Risky?
 
-Giả sử một ứng dụng có các service `Account`, `Order`, `Shipping`, `Support`, `Analytics` và `Marketing`. Mọi service đều gọi:
+Suppose an application has `Account`, `Order`, `Shipping`, `Support`, `Analytics`, and `Marketing` services. All services call:
 
 ```http
 GET /internal/customers/12345/full-profile
 Authorization: Bearer SERVICE_CREDENTIAL
 ```
 
-Phản hồi chứa:
+The response contains:
 
 ```json
 {
   "customerId": "12345",
-  "fullName": "Khach Hang Mau",
+  "fullName": "Sample Customer",
   "email": "test-user@example.invalid",
   "phone": "+84-000-000-000",
-  "deliveryAddress": "Dia chi minh hoa",
+  "deliveryAddress": "Illustrative address",
   "birthDate": "1994-05-12",
   "paymentCardDetails": "DO_NOT_INCLUDE",
   "marketingOptIn": false,
-  "supportNotes": "Ghi chu minh hoa"
+  "supportNotes": "Illustrative notes"
 }
 ```
 
-Đây là dữ liệu giả cho mục đích học tập. Mẫu API này vẫn thể hiện nhiều vấn đề:
+This is synthetic data for learning purposes. Even so, this API pattern exhibits multiple flaws:
 
-1. **Thu thập vượt nhu cầu:** Shipping có thể cần địa chỉ giao hàng nhưng không cần ngày sinh, ghi chú hỗ trợ hoặc chi tiết thẻ.
-2. **Lan truyền ngoài ý muốn:** mỗi service có thể cache, log, backup và xuất profile; số nơi chứa dữ liệu tăng nhanh.
-3. **Khó kiểm tra mục đích:** cùng một response được dùng cho hỗ trợ, analytics và marketing; gateway không biết phần nào được phép đi tới đâu.
-4. **Khó đổi quyền và xóa:** mỗi service có bản sao riêng, thời hạn lưu khác nhau, có thể bỏ sót khi người dùng yêu cầu thay đổi.
-5. **Vùng ảnh hưởng lớn:** lỗi phân quyền tại một service nhỏ có thể làm lộ hồ sơ đầy đủ.
-6. **Rủi ro thay đổi schema:** thêm trường nhạy cảm vào `full-profile` có thể khiến các service đang gọi tự động nhận thêm dữ liệu.
+1. **Over-collection:** Shipping may need the delivery address, not birth date, support notes, or card details.
+2. **Unintended propagation:** each service can cache, log, back up, and export the profile; storage locations multiply rapidly.
+3. **Hard to verify purpose:** the same response serves support, analytics, and marketing; the gateway cannot tell which parts are allowed where.
+4. **Hard to update permissions and delete:** each service keeps separate copies with differing retention timelines, risking missed records on user change requests.
+5. **Large blast radius:** an authorization bug in one minor service can expose complete profiles.
+6. **Schema change risk:** adding a sensitive field to `full-profile` automatically sends extra data to calling services.
 
-**Giải pháp khởi đầu:** loại bỏ endpoint trả mọi thứ cho mọi service; thiết kế API theo **năng lực và trường dữ liệu thực sự cần**, kết hợp kiểm soát người gọi, mục đích, đối tượng và thời hạn.
+**Starting fix:** eliminate endpoints returning everything to every service; design APIs around **business capability and actually needed fields**, paired with caller, purpose, object, and lifetime controls.
 
-## 4. Phác họa kiến trúc theo mục đích
+## 4. Sketching a Purpose-Driven Architecture
 
-Một sơ đồ minh họa cho ứng dụng đặt hàng:
+An illustrative diagram for an ordering application:
 
 ```mermaid
 flowchart LR
-    U["Khách hàng"] --> A["Account / Identity"]
+    U["Customer"] --> A["Account / Identity"]
     U --> O["Order Service"]
     A --> P["Policy & Preference Service"]
     O --> S["Shipping Service"]
@@ -101,11 +101,11 @@ flowchart LR
     O --> E["Event Gateway / Contract"]
     P --> G["Purpose Policy Enforcement"]
     G --> E
-    E --> N["Analytics: dữ liệu tối thiểu / tổng hợp"]
-    E --> M["Marketing: chỉ khi đủ điều kiện"]
-    A --> H["Support: thông tin theo phiên làm việc được phép"]
+    E --> N["Analytics: minimal / aggregated data"]
+    E --> M["Marketing: only when conditions are met"]
+    A --> H["Support: info scoped to authorized work session"]
     O --> H
-    X["Quyền chủ thể dữ liệu / xóa"] --> A
+    X["Data subject rights / deletion"] --> A
     X --> P
     X --> O
     X --> S
@@ -115,142 +115,142 @@ flowchart LR
     X --> H
 ```
 
-**Diễn giải:**
+**Explanation:**
 
-- `Account / Identity` quản lý danh tính và thông tin tài khoản; tránh biến nó thành API cung cấp mọi dữ liệu cá nhân cho mọi mục đích.
-- `Order Service` xử lý giao dịch đặt hàng; `Shipping Service` nhận dữ liệu giao nhận cần thiết; `Billing Service` xử lý dữ liệu phục vụ chứng từ/đối soát theo chính sách riêng.
-- `Policy & Preference Service` cung cấp trạng thái lựa chọn/chính sách xử lý. Trạng thái này chỉ là **một điều kiện** trong quyết định xử lý; không thay thế căn cứ pháp lý, hợp đồng hoặc chính sách áp dụng.
-- `Event Gateway / Contract` là vị trí thực thi lược đồ, danh sách trường được chia sẻ, điều kiện và kiểm soát version. Nó **không phải** một “ống dẫn mặc định chuyển mọi event”.
-- `Analytics` và `Marketing` có các mục đích riêng; không nên dùng chung kho định danh để tiện phát triển nếu không cần.
-- Luồng thực hiện quyền chủ thể có nhiệm vụ phối hợp các bên giữ dữ liệu; sơ đồ này mô tả trách nhiệm, không hàm ý có thể xóa mọi bản ghi tức thì trong mọi trường hợp.
+- `Account / Identity` manages identities and account info; avoid turning it into an all-purpose personal data distribution API.
+- `Order Service` processes purchase transactions; `Shipping Service` receives required delivery data; `Billing Service` handles invoicing/reconciliation data under dedicated policies.
+- `Policy & Preference Service` supplies preference/processing policy states. That state is **one condition** in processing decisions; it does not replace legal basis, contracts, or applicable policies.
+- `Event Gateway / Contract` enforces schemas, shared field lists, conditions, and version controls. It is **not** a "default pipe forwarding every event."
+- `Analytics` and `Marketing` have distinct purposes; avoid sharing identity stores purely for development convenience when unnecessary.
+- The subject rights workflow coordinates data-holding parties; this diagram shows responsibility, not an implication that every record can be deleted instantaneously in every case.
 
-Không nhất thiết phải triển khai đúng số lượng service hay component trong sơ đồ. Có thể dùng một monolith phân module rõ ràng nếu nó **thực thi được giới hạn mục đích và vòng đời** tốt hơn một mạng microservice phức tạp.
+You do not strictly have to deploy this exact number of services or components. A well-modularized monolith can work if it **enforces purpose and lifecycle boundaries** better than a complex microservice mesh.
 
-## 5. Lập ma trận mục đích trước khi chọn ranh giới
+## 5. Build a Purpose Matrix Before Choosing Boundaries
 
-Bắt đầu từ **bản đồ dữ liệu** thay vì chọn số lượng service theo sở thích công nghệ. Với mỗi hoạt động xử lý, ghi:
+Start from a **data map** rather than picking a service count based on tech preferences. For each processing activity, record:
 
-- **Mục đích cụ thể** và căn cứ xử lý phù hợp theo luật/chính sách áp dụng.
-- **Dữ liệu tối thiểu**: trường nào là bắt buộc, trường nào có thể thay bằng mã hoặc số liệu tổng hợp.
-- **Nguồn dữ liệu**: người dùng cung cấp, service khác, đối tác hoặc dữ liệu suy ra.
-- **Người nhận / service xử lý**: danh sách rõ ràng, không phải “toàn bộ hệ thống”.
-- **Thời hạn và thời điểm kết thúc mục đích**: khi nào cần xóa, ẩn danh, hoặc giữ theo nghĩa vụ khác.
-- **Yêu cầu quyền chủ thể**: truy cập, sửa, xóa, phản đối, rút lựa chọn và ngoại lệ liên quan.
-- **Rủi ro và biện pháp kiểm soát**: bản sao, ghép dữ liệu, quyền nội bộ, nhà cung cấp thứ ba.
+- **Specific purpose** and appropriate basis under applicable laws/policies.
+- **Minimal data**: which fields are mandatory, and which can be replaced by codes or aggregates.
+- **Data source**: user-provided, another service, partner, or derived data.
+- **Recipients / processing services**: an explicit list, not "the whole system."
+- **Duration and end of purpose**: when data must be deleted, anonymized, or retained under another obligation.
+- **Data subject rights requirements**: access, rectification, deletion, objection, preference withdrawal, and relevant exceptions.
+- **Risks and controls**: copies, dataset linking, internal access, third-party vendors.
 
-### 5.1. Ví dụ ma trận cho dịch vụ thương mại
+### 5.1. Example Matrix for a Commerce Service
 
-| Mục đích | Service chính | Dữ liệu cần thiết (minh họa) | Không cần nhận | Lưu giữ/quyền |
+| Purpose | Primary Service | Necessary Data (Illustrative) | Must Not Receive | Retention / Rights |
 |---|---|---|---|---|
-| Đăng nhập và quản lý tài khoản | Identity | ID tài khoản, trạng thái, thông tin xác thực đã bảo vệ | Lịch sử duyệt sản phẩm, ghi chú hỗ trợ | Theo vòng đời tài khoản và chính sách bảo mật |
-| Xác nhận và thực hiện đơn hàng | Order | ID đơn, mặt hàng, trạng thái thanh toán, tham chiếu khách | Mật khẩu, dữ liệu marketing | Theo mục đích giao dịch và nghĩa vụ liên quan |
-| Giao hàng | Shipping | ID lô hàng, người nhận, địa chỉ và số liên lạc nếu cần | Lịch sử tìm kiếm, ghi chú y tế, token thanh toán | Theo vận chuyển, khiếu nại và lịch giữ được duyệt |
-| Lập chứng từ/đối soát | Billing | Mã đơn, khoản tiền, thông tin chứng từ bắt buộc | Cookie marketing, nội dung chat hỗ trợ | Theo nghĩa vụ chứng từ/đối soát áp dụng |
-| Hỗ trợ khách hàng | Support | ID yêu cầu, tham chiếu đơn, thông tin liên hệ đủ để xử lý | Full profile mặc định, thông tin thẻ | Theo vòng đời ticket và lịch lưu đã xác định |
-| Đo độ ổn định ứng dụng | Reliability | Route template, mã lỗi, độ trễ, correlation ID hợp lý | Request body, danh tính chi tiết, token | Log ngắn hạn theo mục đích chẩn đoán |
-| Thống kê xu hướng mua | Analytics | Số lượng hoặc thống kê nhóm từ sự kiện đã tối thiểu hóa | Địa chỉ giao hàng, email, số điện thoại | Theo mục đích và chính sách analytics |
-| Gửi nội dung tiếp thị | Marketing | Kênh liên hệ đủ điều kiện, lựa chọn và trạng thái chiến dịch | Hồ sơ giao dịch đầy đủ, ghi chú hỗ trợ | Chỉ khi đủ điều kiện xử lý; dừng khi không còn phù hợp |
+| Login and account management | Identity | Account ID, status, protected auth credentials | Product browsing history, support notes | Per account lifecycle and security policy |
+| Order confirmation and fulfillment | Order | Order ID, items, payment status, customer ref | Passwords, marketing data | Per transaction purpose and related obligations |
+| Delivery | Shipping | Shipment ID, recipient, delivery address and phone if needed | Search history, medical notes, payment tokens | Per delivery, claims, and approved schedule |
+| Invoicing / reconciliation | Billing | Order ID, amounts, mandatory billing details | Marketing cookies, support chat transcripts | Per applicable accounting/reconciliation obligations |
+| Customer support | Support | Ticket ID, order ref, contact info sufficient to resolve | Default full profile, card details | Per ticket lifecycle and defined retention schedule |
+| App reliability monitoring | Reliability | Route template, error code, latency, reasonable correlation ID | Request bodies, detailed identities, tokens | Short-term logs for diagnostic purposes |
+| Purchase trend statistics | Analytics | Counts or grouped stats from minimized events | Delivery address, email, phone number | Per analytics purpose and policy |
+| Marketing outreach | Marketing | Eligible contact channel, preference, and campaign state | Full transaction history, support notes | Only when processing conditions are met; halt when no longer appropriate |
 
-Các ô “không cần nhận” là **rào chắn thiết kế**: API không nên trả những trường đó chỉ vì source service đã có sẵn.
+The "Must Not Receive" column acts as **design guardrails**: APIs must not return those fields merely because the source service happens to have them.
 
-### 5.2. Phân tích một trường qua nhiều mục đích
+### 5.2. Analyzing One Field Across Multiple Purposes
 
-Một trường `email` có thể đi qua những luồng:
+A single `email` field may pass through several flows:
 
-- **Identity:** xác minh tài khoản hoặc thông báo liên quan tới dịch vụ.
-- **Order:** gửi biên nhận, nếu email là kênh cần thiết và được phép.
-- **Support:** liên hệ trả lời ticket khi người dùng yêu cầu.
-- **Marketing:** gửi thông tin quảng cáo theo mục đích và điều kiện xử lý riêng.
+- **Identity:** account verification or service-related notices.
+- **Order:** sending receipts, if email is a required and permitted channel.
+- **Support:** replying to a ticket requested by the user.
+- **Marketing:** sending promotional content under separate purposes and conditions.
 
-Tất cả đều là “email”, nhưng **quyền dùng và lịch lưu khác nhau**. Không nên cho Marketing gọi thẳng bảng Identity với quyền đọc mọi email chỉ vì hai đội cần cùng loại dữ liệu.
+All of these are "email," yet **usage permissions and retention schedules differ**. Do not give Marketing direct read access to the Identity table for all emails just because both teams use the same field type.
 
-## 6. Từ ma trận tới ranh giới service
+## 6. From Matrix to Service Boundaries
 
-### 6.1. Bốn câu hỏi chọn ranh giới
+### 6.1. Four Questions for Choosing Boundaries
 
-1. **Service có một trách nhiệm nghiệp vụ rõ ràng không?** Nếu chủ yếu là “kho dữ liệu dùng chung cho mọi thứ”, ranh giới thường chưa tốt.
-2. **Mục đích xử lý có thể được thi hành tại ranh giới đó không?** Kiểm tra ai được gọi API nào, nhận trường nào, trạng thái lựa chọn và các điều kiện bổ sung.
-3. **Vòng đời dữ liệu có độc lập không?** Dữ liệu vận chuyển có thể hết mục đích sớm hơn chứng từ cần lưu theo quy định; nếu để chung một kho, việc xóa có trở nên mơ hồ không?
-4. **Chi phí vận hành có tương xứng không?** Mỗi microservice thêm giao tiếp mạng, quyền truy cập, bản sao, trace, retry, backup và điểm thất bại.
+1. **Does the service have a clear business responsibility?** If it is primarily a "shared warehouse for everything," the boundary is usually poor.
+2. **Can processing purposes be enforced at that boundary?** Verify who can call which API, receive which fields, preference states, and extra conditions.
+3. **Are data lifecycles independent?** Delivery data may expire sooner than records retained for statutory obligations; if kept in one store, does deletion become ambiguous?
+4. **Is the operational cost proportional?** Every microservice adds network calls, access controls, copies, traces, retries, backups, and failure points.
 
-**Nguyên tắc thực dụng:** tách service hoặc kho dữ liệu khi ranh giới đó giúp kiểm soát độc lập **năng lực nghiệp vụ, truy cập, lưu giữ hoặc chia sẻ**. Nếu chỉ cần khác nhau ở các trường đầu ra, đôi khi hai API projection có kiểm soát là đủ.
+**Pragmatic rule:** split a service or data store when the boundary enables independent control over **business capability, access, retention, or sharing**. If only output fields differ, two controlled API projections may suffice.
 
-### 6.2. Dữ liệu thuộc về ai?
+### 6.2. Who Owns the Data?
 
-Phân biệt ba vai trò kỹ thuật:
+Distinguish three technical roles:
 
-- **Service quản lý nguồn chuẩn (*system of record*):** chịu trách nhiệm cho tính đúng và cập nhật của bản dữ liệu nghiệp vụ.
-- **Service sử dụng:** nhận bản chiếu hoặc kết quả tính toán tối thiểu để thực hiện tác vụ; tránh sở hữu bản sao không có thời hạn.
-- **Service điều phối quyền riêng tư:** tìm các nơi lưu, truyền yêu cầu sửa/xóa/dừng xử lý, thu thập phản hồi và xác minh hoàn tất.
+- **System of record service:** accountable for accuracy and currency of the business data.
+- **Consuming service:** receives minimal projections or computed outputs to execute tasks; avoid holding indefinite copies.
+- **Privacy orchestration service:** locates stores, propagates rectification/deletion/restriction requests, collects responses, and verifies completion.
 
-Việc có một **nguồn chuẩn** không có nghĩa các service khác được bỏ qua kiểm soát, cũng không có nghĩa nguồn chuẩn sẽ xóa được mọi bản sao mà service khác tạo ra.
+Having a **system of record** does not exempt other services from controls, nor does it mean the system of record automatically deletes copies created elsewhere.
 
-### 6.3. Mỗi service có database riêng có đủ không?
+### 6.3. Is a Separate Database per Service Enough?
 
-**Không.** Database riêng làm rõ quyền sở hữu và hạn chế truy cập trực tiếp, nhưng nếu mỗi service sao chép toàn bộ `customer_profile` sang database riêng thì bề mặt rủi ro còn lớn hơn.
+**No.** Separate databases clarify ownership and curb direct table access, yet if every service replicates the entire `customer_profile` into its own database, the risk surface grows larger.
 
-Cần kiểm soát cả:
+You must also control:
 
-- **Trường đưa vào bản sao.**
-- **Độ tươi và thời hạn lưu bản sao.**
-- **Khả năng liên kết bản sao với cá nhân.**
-- **Ai truy cập và mục đích sử dụng.**
-- **Xóa/sửa đồng bộ khi phát sinh quyền hoặc thay đổi thông tin.**
-- **Log, cache, search index, data warehouse và backup phát sinh từ bản sao.**
+- **Fields included in copies.**
+- **Freshness and retention limits of copies.**
+- **Linkability of copies to individuals.**
+- **Who accesses them and for what purpose.**
+- **Synchronized deletion/rectification upon rights requests or updates.**
+- **Logs, caches, search indexes, data warehouses, and backups derived from copies.**
 
-Đây là **data lineage**: biết dữ liệu bắt nguồn từ đâu, di chuyển và biến đổi qua thành phần nào, nằm ở đâu và phục vụ mục đích nào.
+This is **data lineage**: knowing where data originates, how it moves and transforms across components, where it resides, and what purpose it serves.
 
-## 7. Thiết kế hợp đồng API theo mục đích
+## 7. Designing Purpose-Driven API Contracts
 
-### 7.1. Tránh “get everything”
+### 7.1. Avoid "Get Everything"
 
-Một API generic như `GET /customers/{id}` trả toàn bộ profile khiến caller dễ dùng quá phạm vi. Thay vào đó, áp dụng **projection theo nghiệp vụ**:
+A generic API like `GET /customers/{id}` returning the whole profile makes it easy for callers to overreach. Instead, apply **business-scoped projections**:
 
 ```http
 GET /internal/shipping-contacts?shipment_id=shp_42
 Authorization: Bearer <service-access-token>
 ```
 
-Phản hồi minh họa chỉ có thông tin cần thiết cho giao hàng:
+Illustrative response containing only delivery-essential info:
 
 ```json
 {
   "shipmentId": "shp_42",
-  "recipientName": "Nguoi Nhan Mau",
-  "deliveryAddress": "Dia chi gia dinh",
+  "recipientName": "Sample Recipient",
+  "deliveryAddress": "Hypothetical address",
   "contactPhone": "+84-000-000-000",
   "validUntil": "2026-12-31T00:00:00Z"
 }
 ```
 
-Bên cung cấp cần tự xác minh:
+The provider must independently verify:
 
-- Service gọi **đã được xác thực** và có quyền với tác vụ giao hàng tương ứng.
-- `shipment_id` thuộc đơn thực sự được giao cho tác vụ/đối tác được phép; không để caller chọn tùy ý ID người khác.
-- Trường trả về đúng contract, không thêm thuộc tính mới một cách tự động.
-- Thời hạn truy cập/caching và xử lý dữ liệu sau giao hàng được xác định.
-- Việc sử dụng cho mục đích khác, ví dụ marketing, không được hưởng quyền theo API giao vận.
+- The calling service **is authenticated** and authorized for the corresponding delivery task.
+- `shipment_id` belongs to an order genuinely assigned to the authorized task/partner; never let callers arbitrarily pick other IDs.
+- Returned fields match the contract, without automatically adding new properties.
+- Access/caching durations and post-delivery data handling are defined.
+- Reuse for other purposes, such as marketing, derives no authorization from the shipping API.
 
-**Không coi một header do caller tự khai** như `X-Purpose: shipping` là bằng chứng đủ về mục đích. Một caller bị lỗi hoặc bị chiếm quyền có thể tự gửi bất kỳ giá trị nào. Quyết định phải dựa vào **danh tính service đã xác thực, quyền thực tế, luồng nghiệp vụ, policy và dữ kiện tin cậy từ server**.
+**Never treat a caller-asserted header** like `X-Purpose: shipping` as sufficient proof of purpose. A buggy or compromised caller can send any value. Decisions must rest on **verified service identity, real permissions, business workflow, policy, and server-trusted facts**.
 
-### 7.2. Xác thực và ủy quyền giữa các service
+### 7.2. Inter-Service Authentication and Authorization
 
-Có thể phối hợp nhiều lớp:
+Multiple layers can work together:
 
-| Lớp | Vai trò | Giới hạn cần hiểu |
+| Layer | Role | Limitation to Understand |
 |---|---|---|
-| mTLS / bảo vệ đường truyền | Xác thực endpoint, mã hóa kênh kết nối | Không tự xác định caller được dùng dữ liệu cho mục đích gì |
-| Token service-to-service có audience và scope | Hạn chế API/tài nguyên mà service được gọi | Scope quá rộng hoặc token bị lạm dụng vẫn có rủi ro |
-| Quyền theo đối tượng (object-level authorization) | Kiểm tra người gọi có quyền với đơn/khách hàng cụ thể | Không thể chỉ dựa vào việc ID có tồn tại |
-| Chính sách mục đích (purpose policy) | Xét căn cứ, lựa chọn, ràng buộc tác vụ, bên nhận | Cần nguồn dữ liệu đáng tin và phiên bản chính sách |
-| Lược đồ field-level và response allowlist | Chỉ trả trường bắt buộc cho tác vụ | Cần kiểm soát thay đổi schema |
-| Audit và thời hạn lưu | Giúp truy vết, xóa, quản lý ngoại lệ | Audit log cũng có thể là dữ liệu cá nhân |
+| mTLS / transport protection | Authenticates endpoints, encrypts channel | Does not establish for what purpose the caller may use data |
+| Service-to-service tokens with audience and scope | Restricts which APIs/resources a service may call | Overly broad scopes or misused tokens still pose risks |
+| Object-level authorization | Checks caller permission for a specific order/customer | Cannot rely solely on whether an ID exists |
+| Purpose policy | Evaluates basis, preferences, task constraints, recipients | Requires trusted data sources and policy versioning |
+| Field-level schema and response allowlist | Returns only task-mandatory fields | Requires schema change control |
+| Auditing and retention limits | Supports traceability, deletion, exception management | Audit logs themselves can be personal data |
 
-**Quyền có thể cần đồng thời nhiều điều kiện:** caller được phép, đối tượng đúng, tác vụ được phép, dữ liệu cần thiết, căn cứ xử lý còn hiệu lực và trạng thái hạn chế được xét đúng. Nếu một điều kiện quan trọng chưa biết, thiết kế nên **từ chối hoặc trì hoãn** việc chia sẻ nhạy cảm theo chính sách, thay vì mặc định cho phép.
+**Authorization may require several conditions simultaneously:** permitted caller, right object, permitted task, necessary data, active processing basis, and restriction states checked accurately. If a critical condition is unknown, design to **deny or defer** sensitive sharing per policy rather than allowing by default.
 
-### 7.3. Ví dụ hàm áp dụng policy và allowlist
+### 7.3. Example Function Enforcing Policy and Allowlist
 
-Ví dụ Python này minh họa **cấu trúc kiểm tra**, không phải sản phẩm phân quyền hoàn chỉnh:
+This Python example illustrates **verification structure**, not a complete authorization system:
 
 ```python
 from dataclasses import dataclass
@@ -273,8 +273,8 @@ def get_shipping_contact(
     shipment_repository,
     policy_engine,
 ) -> dict:
-    # Danh tính caller phải được lấy từ lớp xác thực tin cậy,
-    # không lấy từ body/header tự khai.
+    # Caller identity must come from a trusted auth layer,
+    # not from self-declared body/header values.
     if caller.service_name != "shipping-service":
         raise PermissionError("Caller not allowed")
     if "shipment.contact.read" not in caller.scopes:
@@ -293,22 +293,22 @@ def get_shipping_contact(
     ):
         raise PermissionError("Purpose policy denied")
 
-    # Repository/DTO giới hạn chính xác field.
+    # Repository/DTO restricts fields strictly.
     return {
         field: shipment[field]
         for field in SHIPPING_FIELDS
     }
 ```
 
-Điểm cốt lõi của ví dụ là **kiểm tra mục đích và quyền trước khi trả dữ liệu**, sau đó dựng response từ danh sách trường cho phép. Trong triển khai thật, cần định nghĩa rõ trách nhiệm xác thực/mTLS hoặc token, bảo vệ dữ liệu ở tầng repository, hạn chế truy vấn hàng loạt, mã lỗi/log an toàn, test quyền theo đối tượng và kiểm soát những nơi caching.
+The core point is **verifying purpose and permissions before returning data**, then building the response from an allowlist of fields. In real deployments, explicitly define authentication/mTLS or token verification, repository-layer protection, bulk-query throttling, safe error codes/logs, object-level permission tests, and caching controls.
 
-Nếu Shipping thực sự cần dữ liệu mới, phải thay đổi contract có rà soát **mục đích, độ nhạy và thời hạn**, thay vì chuyển sang endpoint full profile.
+If Shipping genuinely needs a new field, revise the contract with a review of **purpose, sensitivity, and retention**, rather than switching to a full-profile endpoint.
 
-## 8. Sự kiện bất đồng bộ: nơi dữ liệu dễ bị nhân bản
+## 8. Asynchronous Events: Where Data Easily Multiplies
 
-Microservices thường dùng event bus để tránh gọi đồng bộ. Nhưng một event phát qua broker có thể bị **nhiều consumer đăng ký**, lưu vào dead-letter queue, log, data lake và backup.
+Microservices often use an event bus to avoid synchronous calls. Yet a single event published via a broker can be **subscribed to by many consumers**, persisted in dead-letter queues, logs, data lakes, and backups.
 
-### 8.1. Event quá nhiều dữ liệu
+### 8.1. Over-Stuffed Event
 
 ```json
 {
@@ -316,8 +316,8 @@ Microservices thường dùng event bus để tránh gọi đồng bộ. Nhưng 
   "orderId": "ord_1001",
   "customerId": "cus_700",
   "customerEmail": "sample@example.invalid",
-  "recipientName": "Nguoi Nhan Mau",
-  "shippingAddress": "Dia chi minh hoa",
+  "recipientName": "Sample Recipient",
+  "shippingAddress": "Illustrative address",
   "products": ["sku-1"],
   "paymentToken": "DO_NOT_BROADCAST",
   "supportNotes": "DO_NOT_BROADCAST",
@@ -325,17 +325,17 @@ Microservices thường dùng event bus để tránh gọi đồng bộ. Nhưng 
 }
 ```
 
-Phát event này cho mọi consumer tạo rủi ro vì:
+Broadcasting this event to every consumer creates risks because:
 
-- Analytics chỉ cần số đơn hoặc giá trị được chuẩn hóa, không cần tên/địa chỉ.
-- Marketing có thể cần một tín hiệu đủ điều kiện, không cần hồ sơ thanh toán hay địa chỉ.
-- Hệ thống search/monitoring có thể vô tình lập index trường nhạy cảm.
-- Consumer mới xuất hiện có thể đọc lại event cũ và nhận dữ liệu ngoài mục đích ban đầu.
-- Việc xóa dữ liệu sau đó khó hơn vì broker, replay và DLQ lưu nhiều bản.
+- Analytics only needs order counts or normalized values, not names/addresses.
+- Marketing may need an eligibility signal, not payment details or street addresses.
+- Search/monitoring tools may inadvertently index sensitive fields.
+- Future consumers may replay old events and receive data outside the original purpose.
+- Deleting data later becomes harder because brokers, replays, and DLQs retain copies.
 
-### 8.2. Event tối thiểu và projection theo consumer
+### 8.2. Minimal Event and Per-Consumer Projections
 
-Một event nghiệp vụ tối thiểu có thể như sau:
+A minimal business event can look like:
 
 ```json
 {
@@ -347,257 +347,257 @@ Một event nghiệp vụ tối thiểu có thể như sau:
 }
 ```
 
-Từ sự kiện này:
+From this event:
 
-- Shipping chỉ nhận dữ liệu giao nhận qua API giới hạn theo **shipment**, với xác thực và ủy quyền.
-- Billing nhận thông tin cần lập chứng từ theo contract riêng và thời hạn riêng.
-- Analytics nhận event số liệu đã tổng hợp hoặc biến đổi theo mục đích, tránh gắn ID người dùng nếu không cần.
-- Marketing nhận tín hiệu đã được policy kiểm tra khi có đủ điều kiện xử lý, chỉ mang những dữ liệu phục vụ chiến dịch.
+- Shipping retrieves delivery data via an API scoped to the **shipment**, with authentication and authorization.
+- Billing receives information needed for invoicing under a separate contract and retention schedule.
+- Analytics receives events with aggregated or purpose-transformed metrics, omitting user IDs when unnecessary.
+- Marketing receives policy-checked signals when processing conditions are satisfied, carrying only campaign-needed data.
 
-Ngay cả `orderId` vẫn có thể được liên kết với một cá nhân ở một hệ thống khác: **pseudonymous ID không đồng nghĩa dữ liệu đã ẩn danh**. Phải xem quyền truy cập kho ánh xạ và khả năng kết hợp nguồn.
+Even `orderId` can still be linked to an individual in another system: **a pseudonymous ID does not equal anonymized data**. Control access to mapping tables and dataset combination risks.
 
-### 8.3. Gợi ý topology an toàn hơn
+### 8.3. Safer Topology Suggestion
 
 ```mermaid
 flowchart TD
-    O["Order Service"] --> E["OrderCreated tối thiểu"]
+    O["Order Service"] --> E["Minimal OrderCreated"]
     E --> R["Event router / policy"]
-    R --> S["Shipping projection / topic giới hạn"]
-    R --> B["Billing projection / topic giới hạn"]
-    R --> A["Analytics projection: gộp/giảm chi tiết"]
-    R --> M{"Marketing được phép?"}
-    M -- "Có" --> C["Marketing projection riêng"]
-    M -- "Không" --> D["Không phát hành dữ liệu marketing"]
-    S --> L["TTL / sửa / xóa theo chính sách"]
+    R --> S["Shipping projection / restricted topic"]
+    R --> B["Billing projection / restricted topic"]
+    R --> A["Analytics projection: aggregated/reduced detail"]
+    R --> M{"Marketing allowed?"}
+    M -- "Yes" --> C["Dedicated marketing projection"]
+    M -- "No" --> D["Do not emit marketing data"]
+    S --> L["TTL / rectify / delete per policy"]
     B --> L
     A --> L
     C --> L
 ```
 
-**Tại sao không chỉ đặt tên topic theo mục đích?** Tên topic như `marketing-events` không ngăn một producer phát toàn bộ profile hoặc consumer dùng dữ liệu sai mục đích. Cần **contract, ACL, policy, schema validation, quyền replay và kiểm tra dữ liệu phát thực tế**.
+**Why is naming a topic after a purpose not enough?** A topic named `marketing-events` does not stop a producer from publishing full profiles or a consumer from misusing data. You need **contracts, ACLs, policies, schema validation, replay controls, and inspection of actually emitted data**.
 
-### 8.4. Đặc tính của hệ thống bất đồng bộ cần quản lý
+### 8.4. Asynchronous System Traits to Manage
 
-- **Retry và at-least-once delivery:** một sự kiện có thể đến lặp lại. Consumer phải idempotent khi xử lý đồng bộ dữ liệu và đặc biệt khi xóa.
-- **Out-of-order:** sự kiện sửa/xóa có thể đến trước bản cập nhật cũ bị trì hoãn. Cần version, trạng thái/sequence hoặc cách từ chối dữ liệu cũ để tránh “hồi sinh” bản ghi.
-- **Replay:** phục hồi một consumer từ log cũ có thể kéo về dữ liệu trước khi người dùng thay đổi lựa chọn. Cần policy replay và cơ chế áp dụng trạng thái mới nhất.
-- **Dead-letter queue:** có thể chứa payload cá nhân rất lâu nếu không có TTL và quy trình xử lý.
-- **Outbox/CDC:** giúp chuyển sự kiện nhất quán hơn, nhưng thay đổi dữ liệu lấy từ database có thể mang thêm trường nhạy cảm; chỉ xuất các thay đổi theo contract được duyệt.
-- **Schema evolution:** trường mới phải qua rà soát quyền riêng tư; consumer cũ không nên tự nhận thêm trường do serializer “dump object”.
+- **Retries and at-least-once delivery:** events can arrive multiple times. Consumers must be idempotent during syncs and especially deletions.
+- **Out-of-order:** edit/delete events may arrive before delayed stale updates. Use versions, state/sequences, or reject stale data to prevent "resurrecting" records.
+- **Replay:** recovering a consumer from old logs can pull data from before a user changed preferences. Enforce replay policies and re-apply current state.
+- **Dead-letter queues:** can hold personal payloads for a long time without TTLs and handling workflows.
+- **Outbox/CDC:** improves event consistency, but database CDC changes may carry sensitive columns; publish only contract-approved changes.
+- **Schema evolution:** new fields require privacy review; legacy consumers must not automatically receive added fields via "object dump" serializers.
 
-Khi doanh nghiệp cần phân tích lâu dài, cân nhắc **số liệu tổng hợp, khử định danh với rủi ro được đánh giá và giới hạn truy cập** thay vì lưu event chứa đầy đủ dữ liệu cá nhân vô hạn.
+When long-term analytics are needed, consider **aggregated metrics or de-identified data with assessed risk and access controls** rather than storing full-PII events indefinitely.
 
-## 9. Quản lý căn cứ, lựa chọn và thay đổi mục đích
+## 9. Managing Processing Basis, Preferences, and Purpose Changes
 
-**“Purpose” không chỉ là một chuỗi trong access token.** Mỗi hoạt động xử lý cần căn cứ phù hợp, và việc thay đổi mục đích có thể cần đánh giá lại, thông báo, lựa chọn mới hoặc dừng sử dụng. Điều kiện cụ thể phụ thuộc pháp luật và bối cảnh xử lý.
+**"Purpose" is not just a string in an access token.** Every processing activity needs an appropriate basis, and changing purpose may require re-assessment, notice, new choices, or halting usage. Exact conditions depend on applicable laws and processing context.
 
-### 9.1. Định danh purpose và policy như thế nào?
+### 9.1. How to Identify Purposes and Policies
 
-Có thể dùng một registry nội bộ để định nghĩa các mục đích:
+An internal registry can define purposes:
 
-| Purpose ID minh họa | Ý nghĩa | Hệ thống được dùng | Điều kiện tiêu biểu |
+| Illustrative Purpose ID | Meaning | Permitted Systems | Typical Conditions |
 |---|---|---|---|
-| `account_security` | Bảo vệ phiên và chống gian lận | Identity, Security | Đúng chức năng, giới hạn trường, phạm vi truy cập |
-| `order_fulfillment` | Xử lý và giao đơn | Order, Shipping, Billing | Có đơn hợp lệ, dữ liệu cần thiết cho tác vụ |
-| `customer_support` | Trả lời yêu cầu hỗ trợ | Support | Ticket liên quan, giới hạn nhân viên và thời gian |
-| `service_reliability` | Theo dõi lỗi/độ trễ | Reliability | Log tối thiểu, TTL và quyền phù hợp |
-| `product_analytics` | Hiểu xu hướng sản phẩm | Analytics | Đánh giá căn cứ xử lý, minimization và lựa chọn nếu áp dụng |
-| `direct_marketing` | Tiếp thị trực tiếp | Marketing | Kiểm tra điều kiện xử lý/lựa chọn/phản đối theo ngữ cảnh |
+| `account_security` | Session protection and anti-fraud | Identity, Security | Functional necessity, field limits, access scope |
+| `order_fulfillment` | Order processing and delivery | Order, Shipping, Billing | Valid order, task-required data |
+| `customer_support` | Answering support inquiries | Support | Related ticket, staff and time limits |
+| `service_reliability` | Error/latency tracking | Reliability | Minimal logs, appropriate TTL and permissions |
+| `product_analytics` | Understanding product trends | Analytics | Basis assessment, minimization, and choices where applicable |
+| `direct_marketing` | Direct marketing | Marketing | Contextual processing/preference/objection checks |
 
-Đây là **nhãn nội bộ**, không phải danh mục mục đích pháp lý chuẩn. Registry có thể gắn phiên bản chính sách, chủ sở hữu, dữ liệu được phép, retention và các service liên quan.
+These are **internal labels**, not a standard legal purpose taxonomy. A registry can attach policy versions, owners, allowed data, retention, and involved services.
 
-### 9.2. Tránh quy tắc “chỉ cần consent=true”
+### 9.2. Avoid the "Just Check `consent=true`" Rule
 
-Không phải mọi xử lý đều dựa trên sự đồng ý, và **một giá trị boolean duy nhất không mô tả đầy đủ mục đích**. Trong trường hợp cần lựa chọn/đồng ý:
+Not all processing relies on consent, and **a single boolean does not adequately describe purpose**. Where choices/consent apply:
 
-- Ghi nhận mục đích, phiên bản thông báo, trạng thái, thời điểm và nguồn thay đổi theo yêu cầu.
-- Đồng bộ trạng thái với service cần thực thi; phân biệt sự kiện “đã xem banner” và “đã đồng ý”.
-- Thiết kế **ngừng xử lý tiếp theo** khi người dùng phản đối hoặc rút lựa chọn trong phạm vi áp dụng.
-- Kiểm tra tác động đến dữ liệu đã lưu hoặc chia sẻ; việc rút lựa chọn không tự động quy định giống nhau cho mọi bản ghi đã xử lý hợp lệ trong quá khứ.
-- Có chính sách khi registry không khả dụng: đối với xử lý tùy chọn có rủi ro, không nên mặc định cho phép chỉ vì không kiểm tra được.
-- Tránh đưa một ID toàn cục của người dùng vào mọi hệ thống chỉ để đồng bộ consent, nếu có cách liên kết giới hạn hơn.
+- Record purpose, notice version, status, timestamp, and source of change per requirements.
+- Sync status to enforcing services; distinguish "saw banner" from "consented."
+- Design **halting further processing** when users object or withdraw preferences within applicable scope.
+- Assess impacts on already stored or shared data; preference withdrawal does not automatically dictate identical handling for every past lawfully processed record.
+- Have a policy when the registry is unavailable: for optional higher-risk processing, do not allow by default simply because verification failed.
+- Avoid spreading one global user ID across all systems solely to sync consent if narrower linkage works.
 
-### 9.3. Khi yêu cầu dùng lại dữ liệu cho mục đích mới
+### 9.3. When Asked to Reuse Data for a New Purpose
 
-Giả sử Analytics đã tính số đơn theo tuần, nay Marketing muốn lấy lịch sử mua hàng ở mức cá nhân để phân nhóm quảng cáo.
+Suppose Analytics computes weekly order counts, and now Marketing wants individual purchase histories for ad targeting.
 
-Đừng tự động cấp quyền đọc topic của Order hoặc bảng dữ liệu Analytics. Cần:
+Do not automatically grant read access to Order topics or Analytics tables. Instead:
 
-1. Xác định rõ mục đích mới, loại dữ liệu và giá trị nghiệp vụ.
-2. Kiểm tra tính phù hợp của căn cứ xử lý, kỳ vọng và thông báo dành cho người dùng theo yêu cầu áp dụng.
-3. Xem có thể dùng **phân khúc gộp hoặc tiêu chí không nhận diện** thay thế dữ liệu cá nhân chi tiết không.
-4. Đánh giá rủi ro, quyền truy cập, bên nhận, giữ/xóa và quyền người dùng.
-5. Cấp luồng dữ liệu **riêng có contract**, có kiểm soát mục đích và điều kiện.
-6. Ghi lại quyết định; thực hiện đánh giá tác động quyền riêng tư nếu mức rủi ro hoặc quy định yêu cầu.
+1. Clearly define the new purpose, data categories, and business value.
+2. Check alignment with processing basis, user expectations, and notices under applicable requirements.
+3. Check whether **aggregated segments or non-identifying criteria** can replace granular personal data.
+4. Assess risks, access permissions, recipients, retention/deletion, and user rights.
+5. Provision a **dedicated contracted flow** with purpose and condition controls.
+6. Document the decision; conduct a privacy impact assessment if risk or regulations require.
 
-Việc “dữ liệu đã nằm trong cùng công ty” không tự động hợp thức hóa việc tái sử dụng ngoài mục đích.
+"The data is already inside the same company" does not automatically legitimize out-of-purpose reuse.
 
-## 10. Vòng đời dữ liệu và quyền của chủ thể dữ liệu
+## 10. Data Lifecycle and Data Subject Rights
 
-Microservices làm dữ liệu phân tán. Vì vậy, kiến trúc phải thiết kế đường đi **sửa, hạn chế, dừng sử dụng và xóa** ngay từ đầu, không đợi tới khi có yêu cầu thực tế.
+Microservices distribute data. Architecture must design paths to **rectify, restrict, halt use, and delete** from day one, rather than waiting until real requests arrive.
 
-### 10.1. Phân loại bản lưu
+### 10.1. Classifying Copies
 
-Một hồ sơ khách hàng có thể tồn tại dưới các dạng:
+A customer record can exist as:
 
-1. Bản gốc ở Identity.
-2. Tham chiếu đơn hàng ở Order.
-3. Thông tin giao hàng tạm ở Shipping và đối tác vận chuyển.
-4. Chứng từ ở Billing, có lịch lưu theo nghĩa vụ.
-5. Ticket và file đính kèm ở Support.
-6. Định danh sự kiện ở Analytics hoặc Marketing.
-7. Bản sao cache, search index, log, tracing, backup và DLQ.
+1. Master record in Identity.
+2. Order references in Order.
+3. Temporary delivery details in Shipping and carrier partners.
+4. Billing records with statutory retention schedules.
+5. Tickets and attachments in Support.
+6. Event identifiers in Analytics or Marketing.
+7. Copies in caches, search indexes, logs, traces, backups, and DLQs.
 
-**Không thể đánh dấu “đã xóa” ở Identity rồi cho rằng mọi bản sao đã biến mất.** Cần sổ dữ liệu (data inventory), bộ điều phối và bằng chứng từ từng service/bên nhận.
+**You cannot mark "deleted" in Identity and assume every copy vanished.** You need a data inventory, orchestrator, and verification from each service/recipient.
 
-### 10.2. Quy trình yêu cầu xóa minh họa
+### 10.2. Illustrative Deletion Request Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant P as Privacy Request Service
     participant I as Identity
     participant O as Order
     participant S as Shipping
     participant B as Billing
     participant A as Analytics
-    U->>P: Yêu cầu xóa/giới hạn xử lý
-    P->>P: Xác thực người yêu cầu, phân loại phạm vi
-    P->>I: Kiểm tra bản ghi và điều kiện
-    P->>O: Kiểm tra giao dịch và nghĩa vụ
-    P->>S: Kiểm tra dữ liệu giao nhận
-    P->>B: Kiểm tra dữ liệu cần lưu theo nghĩa vụ
-    P->>A: Kiểm tra bản sao / định danh
-    I-->>P: Kết quả và tác vụ xử lý
-    O-->>P: Kết quả và tác vụ xử lý
-    S-->>P: Kết quả và tác vụ xử lý
-    B-->>P: Kết quả và ngoại lệ có căn cứ
-    A-->>P: Kết quả và tác vụ xử lý
-    P->>P: Điều phối, retry, đối soát, ghi bằng chứng
-    P-->>U: Thông báo kết quả theo quy định
+    U->>P: Request deletion/restriction
+    P->>P: Authenticate requester, classify scope
+    P->>I: Check records and conditions
+    P->>O: Check transactions and obligations
+    P->>S: Check delivery data
+    P->>B: Check mandatory retained data
+    P->>A: Check copies / identifiers
+    I-->>P: Result and action status
+    O-->>P: Result and action status
+    S-->>P: Result and action status
+    B-->>P: Result and justified exceptions
+    A-->>P: Result and action status
+    P->>P: Orchestrate, retry, reconcile, record evidence
+    P-->>U: Notify result per requirements
 ```
 
-**Những điểm cần có trong triển khai:**
+**Essential implementation points:**
 
-- Xác minh người yêu cầu, xác định danh tính và phạm vi một cách an toàn.
-- Nhận diện nghĩa vụ **phải giữ** một số chứng từ hoặc ngoại lệ hợp lệ; xử lý xóa/hạn chế theo cơ sở thực tế, không tự động xóa dữ liệu bắt buộc phải lưu.
-- Gửi tác vụ có `requestId`, `subjectReference` hoặc định danh nội bộ tương ứng, `action` và thời hạn; hạn chế tối đa dữ liệu nhạy cảm trong thông điệp.
-- Dùng **idempotent handler** để xử lý retry, tránh xóa nhầm đối tượng nếu ID tái sử dụng.
-- Cập nhật search index, cache, kho phân tích và nơi đã xuất dữ liệu, không chỉ hàng trong database chính.
-- Theo dõi trạng thái `pending`/`completed`/`exception`/`failed`, lý do hợp lệ và thời gian xử lý; giới hạn người được xem chi tiết yêu cầu.
-- Với backup, định nghĩa lịch lưu và quy trình xử lý khi restore để không làm hồi sinh dữ liệu đã được xử lý yêu cầu; không hứa xóa vật lý ngay từ mọi bản sao khi chưa đáp ứng được.
-- Đối tác xử lý dữ liệu phải có trách nhiệm phối hợp phù hợp với hợp đồng/chính sách và yêu cầu áp dụng.
+- Safely authenticate the requester, verify identity, and determine scope.
+- Identify obligations **requiring retention** of certain records or valid exceptions; execute deletion/restriction on actual basis instead of blindly wiping mandatory records.
+- Dispatch tasks with `requestId`, `subjectReference` or internal equivalent ID, `action`, and deadline; minimize sensitive data in task messages.
+- Use **idempotent handlers** for retries and avoid deleting wrong records if IDs are reused.
+- Update search indexes, caches, analytics stores, and export destinations—not just primary database rows.
+- Track `pending`/`completed`/`exception`/`failed` states, valid reasons, and processing times; restrict who views request details.
+- For backups, define retention schedules and restore procedures so deleted data is not resurrected; do not promise instant physical removal from every copy when unfeasible.
+- Data processors/partners must have aligned coordination obligations under contracts/policies and applicable rules.
 
-### 10.3. Hạn lưu theo mục đích
+### 10.3. Retention Limits by Purpose
 
-| Nơi lưu | Cách đặt thời hạn | Ví dụ hành động kết thúc |
+| Storage Location | How to Set Retention | Example End-of-Life Action |
 |---|---|---|
-| Kho dữ liệu nghiệp vụ | Theo chức năng và nghĩa vụ có liên quan | Xóa, hạn chế truy cập hoặc giữ có căn cứ |
-| Read model của service khác | TTL và vòng đời được thỏa thuận với nguồn | Xóa bản sao khi không còn tác vụ |
-| Event broker / DLQ | Chính sách TTL, quyền replay và hạn giữ payload | Xóa hết hạn; kiểm soát tác vụ khôi phục |
-| Cache/search index | TTL, invalidation và cơ chế đồng bộ xóa | Loại bản ghi khi có sự kiện cập nhật/xóa |
-| Analytics | Theo mục đích, mức nhận dạng và căn cứ | Xóa, giảm chi tiết, tổng hợp hoặc ẩn danh theo đánh giá |
-| Log/trace | Thời hạn chẩn đoán tối thiểu | Xóa theo lịch, tránh log payload cá nhân ngay từ đầu |
-| Bên thứ ba | Hợp đồng, mục đích, lịch lưu và đầu mối yêu cầu | Phối hợp xóa/hạn chế và xác minh khi cần |
-| Backup | Chính sách backup/restore và hạn lưu | Hết hạn an toàn và chặn phục hồi dữ liệu sai phạm vi |
+| Operational data store | Per function and related obligations | Delete, restrict access, or retain with basis |
+| Another service's read model | TTL and lifecycle agreed with source | Delete copy once task completes |
+| Event broker / DLQ | TTL policy, replay rights, payload retention limit | Expire old items; control restore jobs |
+| Cache/search index | TTL, invalidation, deletion sync | Purge record upon update/delete events |
+| Analytics | Per purpose, identifiability, and basis | Delete, coarsen, aggregate, or anonymize per review |
+| Logs/traces | Minimum diagnostic window | Scheduled deletion; avoid logging personal payloads upfront |
+| Third parties | Contract, purpose, retention schedule, contact channel | Coordinate deletion/restriction and verify where needed |
+| Backups | Backup/restore policy and retention limit | Safe expiration and block out-of-scope restoration |
 
-**Ghi chú:** con số TTL phải được xác định bởi chính sách tổ chức và yêu cầu cụ thể, không suy từ ví dụ kỹ thuật. Đừng để thời hạn mặc định của message broker hoặc data lake quyết định vòng đời dữ liệu cá nhân.
+**Note:** actual TTL numbers must come from organizational policies and concrete requirements, never guessed from technical examples. Do not let default retention on a message broker or data lake dictate personal data lifecycles.
 
-## 11. Data minimization ở từng ranh giới
+## 11. Data Minimization at Every Boundary
 
-**Giảm thu thập** phải diễn ra khi dữ liệu đi qua mỗi ranh giới, không chỉ khi người dùng nhập biểu mẫu.
+**Collection minimization** must happen as data crosses every boundary, not just when users fill out forms.
 
-### 11.1. Bốn hình thức tối thiểu hóa
+### 11.1. Four Forms of Minimization
 
-- **Giảm trường:** Shipping chỉ nhận tên/địa chỉ cần giao, không nhận ghi chú hỗ trợ hoặc thông tin marketing.
-- **Giảm độ chi tiết:** Analytics nhận nhóm tuổi, khu vực lớn và số liệu gộp nếu mục tiêu không cần ngày sinh hoặc địa chỉ cụ thể.
-- **Giảm thời gian:** token hoặc dữ liệu liên hệ theo shipment có thời hạn; không giữ bản sao sau khi hoàn thành và hết nhu cầu hợp lệ.
-- **Giảm người nhận:** chỉ service và đối tác cần cho nghiệp vụ mới được nhận; cấp theo scope, object và purpose.
+- **Field reduction:** Shipping receives only delivery name/address, not support notes or marketing info.
+- **Granularity reduction:** Analytics receives age bands, broad regions, and grouped metrics if exact birth dates or street addresses are unnecessary.
+- **Time reduction:** per-shipment tokens or contact details expire; do not keep copies after fulfillment and valid need end.
+- **Recipient reduction:** only services and partners needed for the business workflow receive data; grant by scope, object, and purpose.
 
-Có thể kết hợp **pseudonymization, tokenization, mã hóa, masking/redaction và tổng hợp** tùy tình huống; các kỹ thuật này bổ trợ cho chính sách mục đích nhưng **không tự biến dữ liệu thành ẩn danh hoặc cho phép dùng dữ liệu vào mọi mục đích**.
+You can combine **pseudonymization, tokenization, encryption, masking/redaction, and aggregation** depending on the scenario; these techniques support purpose policies but **do not automatically render data anonymous or allow arbitrary purpose reuse**.
 
-### 11.2. Không sử dụng shared database để bỏ qua API
+### 11.2. Do Not Use Shared Databases to Bypass APIs
 
-Nếu Analytics đọc trực tiếp bảng Identity từ database dùng chung, mọi kiểm tra purpose và field projection trong API đều có thể bị bỏ qua.
+If Analytics queries Identity tables directly in a shared database, all purpose checks and field projections in APIs are bypassed.
 
-Các biện pháp:
+Controls:
 
-- Dùng quyền database theo service, hạn chế truy cập bảng/schema và dữ liệu hàng/cột khi phù hợp.
-- Chỉ cung cấp dữ liệu qua API, view hoặc pipeline đã được kiểm soát mục đích.
-- Xác minh service account không có quyền đọc vượt nhu cầu, kể cả trong môi trường staging, công cụ BI và notebook.
-- Kiểm tra chính sách export/batch query, vì bulk export có thể nguy hiểm hơn endpoint từng bản ghi.
-- Đánh giá các “đường tắt tạm thời” khi debug, backfill hoặc migration; chúng thường biến thành luồng sử dụng lâu dài.
+- Enforce per-service database permissions, restricting table/schema and row/column access where appropriate.
+- Expose data only through purpose-controlled APIs, views, or pipelines.
+- Verify service accounts lack excessive read rights, including in staging, BI tools, and notebooks.
+- Audit export/batch query policies, as bulk exports can be riskier than single-record endpoints.
+- Review "temporary shortcuts" during debugging, backfills, or migrations; they often harden into permanent usage paths.
 
-## 12. Logs, tracing và observability cũng là nơi xử lý dữ liệu
+## 12. Logs, Tracing, and Observability Are Also Data Processing
 
-Ranh giới mục đích bị phá vỡ nếu API trả ít trường nhưng hệ thống quan sát lại ghi toàn bộ payload.
+Purpose boundaries break if an API returns few fields while observability captures full payloads.
 
-**Những nguồn rủi ro:** access log, query string, request/response body, exception stack, span attributes, baggage, audit trails, dead-letter queue và file export cho đội hỗ trợ.
+**Risk sources:** access logs, query strings, request/response bodies, exception stacks, span attributes, baggage, audit trails, dead-letter queues, and support export files.
 
-Thiết kế nên:
+Design should:
 
-1. Ghi các sự kiện theo **allowlist**: route template, mã lỗi, độ trễ, trạng thái, request ID không chứa dữ liệu cá nhân.
-2. Không ghi credential, token, dữ liệu thẻ, địa chỉ, số điện thoại hay toàn bộ DTO theo mặc định.
-3. Giới hạn trace baggage và correlation ID; không dùng email làm trace ID.
-4. Phân quyền xem log theo dịch vụ/mục đích, có TTL, mã hóa và audit.
-5. Redact dữ liệu nhạy cảm khi không thể loại từ nguồn, nhưng không tin rằng redaction ở dashboard sẽ xóa mọi bản sao trước đó.
-6. Khi điều tra cần dữ liệu cá nhân đặc biệt, dùng quy trình truy cập ngoại lệ có phê duyệt, giới hạn thời gian, ghi nhận người xem và dọn bản xuất.
+1. Log events via **allowlist**: route template, error code, latency, status, non-identifying request ID.
+2. Never log credentials, tokens, card data, addresses, phone numbers, or full DTOs by default.
+3. Restrict trace baggage and correlation IDs; never use emails as trace IDs.
+4. Restrict log viewing by service/purpose, with TTLs, encryption, and auditing.
+5. Redact sensitive data when source elimination isn't possible, without assuming dashboard redaction erases prior copies.
+6. When investigations truly require special personal data, use an approved exception workflow with time bounds, viewer logging, and export cleanup.
 
-**Ví dụ:** với lỗi gửi hàng, thay vì ghi JSON địa chỉ giao nhận vào log, ghi `shipmentId` thuộc môi trường có quyền tra cứu thích hợp, mã lỗi `ADDRESS_VALIDATION_FAILED` và service version. Ngay cả `shipmentId` cũng có thể liên kết với cá nhân nên phải có phân quyền và thời hạn.
+**Example:** on a shipping error, instead of logging the delivery address JSON, log an authorized `shipmentId`, error code `ADDRESS_VALIDATION_FAILED`, and service version. Even `shipmentId` can link to an individual and requires access controls and retention limits.
 
-## 13. Thực hành kiểm soát thay đổi và quản trị
+## 13. Change Control and Governance Practices
 
-### 13.1. Người chịu trách nhiệm ở đâu?
+### 13.1. Where Does Accountability Sit?
 
-| Vai trò | Trách nhiệm trong thiết kế |
+| Role | Design Responsibility |
 |---|---|
-| Chủ nghiệp vụ / chủ mục đích | Xác định mục đích, giá trị cần dùng, hạn lưu và người nhận |
-| Product / privacy / pháp lý theo tổ chức | Đánh giá cơ sở, thông báo, lựa chọn, quyền chủ thể và yêu cầu đánh giá tác động |
-| Đội sở hữu service nguồn | Kiểm soát schema, API, dữ liệu gốc, quyền và change review |
-| Đội sở hữu service nhận | Bảo đảm dùng đúng mục đích, quản lý bản sao, xóa và logging |
-| Đội platform / security | Danh tính service, mTLS/token, policy, ACL broker, secret, audit và giám sát |
-| Đội vận hành dữ liệu / đối tác | Quản lý lineage, export, data lake, thời hạn, truy cập và chia sẻ ngoài |
+| Business / purpose owner | Defines purpose, needed values, retention, and recipients |
+| Product / privacy / legal per org | Assesses basis, notices, choices, subject rights, and impact assessment needs |
+| Source service team | Controls schemas, APIs, master data, permissions, and change reviews |
+| Receiving service team | Ensures purpose-aligned usage, copy management, deletion, and logging |
+| Platform / security team | Service identities, mTLS/tokens, policies, broker ACLs, secrets, audits, monitoring |
+| Data ops / partner team | Manages lineage, exports, data lakes, retention, access, and external sharing |
 
-Ranh giới trách nhiệm rõ giúp tránh một failure mode phổ biến: đội nguồn cho rằng bên nhận tự chịu trách nhiệm, còn đội nhận cho rằng dữ liệu đã được “privacy-approved” vì có API.
+Clear accountability prevents a common failure mode: the source team assumes the recipient handles compliance, while the receiving team assumes data was already "privacy-approved" because an API existed.
 
-### 13.2. Checklist khi thêm một API hoặc event
+### 13.2. Checklist When Adding an API or Event
 
-Trước khi merge hoặc phát hành một contract mới, đánh giá:
+Before merging or releasing a new contract, verify:
 
-- **Mục đích** đã được định nghĩa, chủ sở hữu duyệt và người nhận được xác định chưa?
-- **Dữ liệu tối thiểu** có thể thay bằng tham chiếu, số liệu nhóm hoặc truy vấn tổng hợp không?
-- Caller được xác thực và kiểm tra **quyền theo đối tượng** chưa?
-- Quyết định chia sẻ có dùng **dữ kiện tin cậy** thay vì header caller tự khai không?
-- Các **field nhạy cảm** có được chỉ định rõ; schema có cho phép thêm trường ngoài dự kiến không?
-- Cần kiểm tra trạng thái **lựa chọn/quyền phản đối/hạn chế** ở thời điểm nào?
-- Consumer có lưu, cache, log, lập chỉ mục hoặc chia sẻ cho bên thứ ba không?
-- Từng bản sao có **TTL, chủ sở hữu và cách xóa/sửa** rõ không?
-- Khi gửi event, quyền subscription, replay, DLQ và backfill đã được hạn chế chưa?
-- Nếu thay mục đích, có trigger rà soát lại chính sách và đánh giá tác động không?
+- Is **purpose** defined, approved by owner, and are recipients identified?
+- Can **minimal data** be replaced with references, grouped metrics, or aggregate queries?
+- Is the caller authenticated and **object-level authorization** checked?
+- Do sharing decisions use **trusted facts** rather than caller-declared headers?
+- Are **sensitive fields** clearly flagged; does the schema forbid unexpected extra fields?
+- When must **preference/objection/restriction** states be checked?
+- Will the consumer store, cache, log, index, or share data with third parties?
+- Does every copy have a clear **TTL, owner, and deletion/rectification path**?
+- For events, are subscription rights, replay, DLQs, and backfills restricted?
+- If purpose changes, does it trigger policy re-review and impact assessment?
 
-Không nhất thiết một nhóm riêng phải ký duyệt mọi dòng code; quan trọng là **quy trình rà soát dựa trên mức rủi ro và có bằng chứng**.
+One central group does not need to sign off on every line of code; what matters is a **risk-based review process with evidence**.
 
-## 14. Kiểm thử các ranh giới mục đích
+## 14. Testing Purpose Boundaries
 
-Một hệ thống chỉ an toàn khi chính sách được kiểm thử trong các luồng thành công, thất bại và tái xử lý dữ liệu.
+A system is only safe when policies are tested across success, failure, and reprocessing paths.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Shipping gọi API lấy địa chỉ của đơn được giao | Chỉ được nhận trường cần giao; không có email marketing, thẻ hoặc ghi chú hỗ trợ |
-| Shipping thay `shipment_id` sang đơn không được giao | Bị từ chối; không tiết lộ thông tin qua lỗi |
-| Marketing gọi endpoint Shipping | Bị từ chối dù caller biết ID hợp lệ |
-| Consumer thêm trường PII mới vào event serializer | Schema/contract kiểm tra và chặn hoặc yêu cầu review |
-| Người dùng thay đổi lựa chọn về marketing | Luồng tiếp thị bị dừng khi cần; bản sao và hệ thống liên quan được xử lý đúng |
-| Policy service tạm không khả dụng | Không tự phát tán dữ liệu xử lý tùy chọn chưa được chứng minh quyền |
-| Consumer replay event cũ sau lệnh xóa | Không tái tạo bản ghi đã bị xử lý yêu cầu nếu không có căn cứ và trạng thái mới nhất |
-| DLQ chứa event có ID cá nhân | Quyền, TTL và cơ chế xử lý xóa được áp dụng |
-| Support mở ticket của người không liên quan | Kiểm tra đối tượng/quyền nội bộ từ chối |
-| API error hoặc trace có DTO cá nhân | Log được tối thiểu hóa; không chứa dữ liệu cấm |
-| Gửi bản báo cáo cho đối tác ngoài | Chỉ có dữ liệu cần thiết, hợp đồng/điều kiện và thời hạn xử lý phù hợp |
+| Shipping calls API for assigned order's address | Receives only delivery-needed fields; no marketing email, card, or support notes |
+| Shipping swaps `shipment_id` to unassigned order | Denied; no information disclosed through errors |
+| Marketing calls Shipping endpoint | Denied even if caller knows a valid ID |
+| Producer adds new PII field to event serializer | Schema/contract check catches and blocks or requires review |
+| User changes marketing preference | Marketing flow halts where needed; copies and related systems handled properly |
+| Policy service temporarily unavailable | Does not auto-emit optional processing data whose permissions are unverified |
+| Consumer replays old events after delete command | Does not recreate processed records without basis and latest state |
+| DLQ contains events with personal IDs | Permissions, TTL, and deletion mechanisms applied |
+| Support opens ticket of unrelated person | Object/internal permission check denies access |
+| API error or trace captures personal DTO | Logs are minimized; contain no forbidden data |
+| Sending report to external partner | Contains only needed data, matching contract/conditions and duration |
 
-### 14.1. Kiểm thử hợp đồng (contract test) theo tập trường
+### 14.1. Field-Set Contract Test
 
-Ví dụ test minh họa bằng Python:
+Illustrative Python test example:
 
 ```python
 ALLOWED_SHIPPING_RESPONSE_FIELDS = {
@@ -627,111 +627,111 @@ def test_cannot_read_another_carriers_shipment(api_client):
     assert response.status_code in (403, 404)
 ```
 
-**Giới hạn:** test trên cần fixture tạo shipment, token thử và API đã triển khai đúng. Việc kiểm tra field chỉ phát hiện dữ liệu thừa ở dạng response; vẫn phải kiểm tra nội dung ẩn trong trường tự do, metadata, log, event bus và quy trình xóa.
+**Limitation:** these tests require shipment fixtures, test tokens, and properly implemented APIs. Field checks catch excess response fields, yet you must still check hidden content in free-text fields, metadata, logs, event buses, and deletion flows.
 
-### 14.2. Các chỉ số giám sát
+### 14.2. Monitoring Metrics
 
-- Số API/event contract có **purpose owner, field allowlist, TTL và bên nhận** được ghi nhận.
-- Số lần policy từ chối truy cập ngoài mục đích và thời gian khắc phục cấu hình sai.
-- Số bản sao không có người sở hữu hoặc không rõ hạn lưu.
-- Tỷ lệ consumer xử lý yêu cầu sửa/xóa đúng hạn theo chính sách.
-- Số topic, DLQ hoặc export có dữ liệu cá nhân ngoài schema.
-- Số yêu cầu đổi mục đích hoặc thêm bên nhận đã được rà soát.
-- Độ trễ đồng bộ trạng thái quyền riêng tư giữa các service và khả năng xử lý khi policy unavailable.
+- Number of API/event contracts with documented **purpose owner, field allowlist, TTL, and recipients**.
+- Count of out-of-purpose access denials and time to remediate misconfigurations.
+- Number of copies lacking owners or clear retention limits.
+- Rate of consumers completing rectification/deletion requests on schedule per policy.
+- Number of topics, DLQs, or exports containing out-of-schema personal data.
+- Number of purpose-change or new-recipient requests reviewed.
+- Latency of privacy state sync across services and handling during policy unavailability.
 
-Chỉ số vận hành không nên làm phát sinh một bảng giám sát mới chứa thông tin cá nhân không cần thiết.
+Operational metrics must not spawn a new monitoring table containing unnecessary personal data.
 
-## 15. Tình huống thực hành: tách Analytics và Marketing khỏi Order
+## 15. Practical Scenario: Separating Analytics and Marketing From Order
 
-**Bối cảnh:** công ty muốn dùng dữ liệu đơn hàng cho hai nhu cầu:
+**Context:** a company wants to use order data for two needs:
 
-- Đội sản phẩm cần tỷ lệ hoàn thành đơn theo tuần, loại sản phẩm và khu vực lớn.
-- Đội marketing muốn gửi chiến dịch cho khách hàng có quan tâm tới một nhóm hàng.
+- Product team needs weekly order completion rates by product category and broad region.
+- Marketing team wants to send campaigns to customers interested in a product category.
 
-Hệ thống ban đầu có một bảng `orders` chứa email, địa chỉ, sản phẩm và giá trị đơn. Cả hai đội được cấp truy cập read-only tới bảng; báo cáo BI định kỳ xuất dữ liệu sang nhà cung cấp phân tích.
+Initially, one `orders` table contains email, address, items, and order value. Both teams receive read-only access to the table; scheduled BI reports export data to an analytics vendor.
 
-### 15.1. Phương án 1 — Dùng chung toàn bộ bảng
+### 15.1. Option 1 — Sharing the Entire Table
 
-Lợi thế là triển khai nhanh, ít API. Nhưng Analytics nhận dữ liệu cá nhân không cần cho báo cáo tổng thể; Marketing có thể dùng lịch sử giao dịch mà chưa được kiểm tra mục đích. Các bản BI export, cache và môi trường thử nghiệm đều là nơi phát sinh bản sao.
+Fast to ship with fewer APIs. Yet Analytics receives personal data unneeded for aggregate reporting; Marketing can use transaction history without purpose verification. BI exports, caches, and staging environments all create extra copies.
 
-Đây là **thiết kế kém về kiểm soát mục đích**, dù quyền database đang là read-only và kênh truy cập có mã hóa.
+This is a **poor design for purpose control**, even with read-only database rights and encrypted connections.
 
-### 15.2. Phương án 2 — Contract riêng cho từng mục đích
+### 15.2. Option 2 — Dedicated Contracts per Purpose
 
-- Order duy trì nguồn nghiệp vụ cho đơn hàng và ràng buộc được duyệt.
-- Analytics nhận projection gồm `week`, `productCategory`, `regionBucket`, `orderCount` và các tổng số phù hợp. Xem xét nhóm nhỏ, dữ liệu hiếm và việc trừ các báo cáo để tránh suy ra cá nhân.
-- Marketing chỉ nhận danh sách liên hệ hoặc tín hiệu phân khúc khi **điều kiện xử lý cụ thể** được policy kiểm tra; giới hạn field, nguồn và thời hạn.
-- Xử lý thay đổi lựa chọn marketing như một luồng nghiệp vụ có trạng thái và phản hồi từ consumer.
-- Không cho BI hoặc Marketing đọc trực tiếp database Order; mọi export có chủ sở hữu, mục đích, người nhận và thời hạn.
-- Nếu cần phân tích ở mức cá nhân thực sự, thiết lập mục đích và đánh giá riêng, với điều kiện truy cập và dữ liệu tối thiểu tương ứng. Không ép mọi báo cáo thành dữ liệu gộp nếu nhu cầu hợp lệ cần độ chi tiết hơn, nhưng phải có lý do và kiểm soát.
+- Order maintains the authoritative source for orders and approved constraints.
+- Analytics receives a projection with `week`, `productCategory`, `regionBucket`, `orderCount`, and appropriate totals. Assess small groups, rare values, and differencing across reports to avoid identifying individuals.
+- Marketing receives only contact lists or segment signals when **specific processing conditions** are verified by policy; restrict fields, sources, and lifetimes.
+- Handle marketing preference changes as a stateful workflow with consumer acknowledgments.
+- Prohibit BI or Marketing from directly reading Order's database; every export has an owner, purpose, recipient, and expiration.
+- If individual-level analytics is genuinely needed, establish a separate purpose and assessment with corresponding access conditions and minimal data. Do not force every report into aggregates if a valid need requires finer detail, provided justification and controls exist.
 
-**Kết quả mong đợi:** đội sản phẩm vẫn đo xu hướng; đội marketing chỉ xử lý dữ liệu phù hợp với mục đích và điều kiện; nơi có dữ liệu cá nhân được giới hạn, giúp việc thực hiện quyền và xóa thuận lợi hơn.
+**Expected outcome:** Product still measures trends; Marketing processes only data aligned with purpose and conditions; personal data storage stays bounded, easing subject rights execution and deletion.
 
-### 15.3. Quyết định thiết kế cần ghi lại
+### 15.3. Design Decisions to Document
 
-1. Ma trận purpose–service–field–recipient–retention đã phê duyệt.
-2. API và event contract, phiên bản và cơ chế kiểm soát trường.
-3. Cơ chế policy, danh tính service và object authorization.
-4. Sơ đồ lineage và danh sách bản sao, bao gồm warehouse, log và backup.
-5. Luồng thay đổi lựa chọn, yêu cầu xóa và cách xử lý retry/replay.
-6. Kiểm thử, chỉ số giám sát và quyết định đánh giá tác động quyền riêng tư khi cần.
+1. Approved purpose–service–field–recipient–retention matrix.
+2. API and event contracts, versions, and field control mechanisms.
+3. Policy mechanism, service identities, and object authorization.
+4. Lineage diagram and copy inventory, including warehouses, logs, and backups.
+5. Preference-change flows, deletion requests, and retry/replay handling.
+6. Tests, monitoring metrics, and privacy impact assessment decisions where needed.
 
-## 16. Những ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Microservices tự động bảo đảm riêng tư.” | Mỗi service có thể tạo thêm bản sao; cần ranh giới dữ liệu, mục đích và quyền được thực thi. |
-| “Mỗi service có database riêng nên đã tách dữ liệu.” | Nếu sao chép full profile và giữ vô thời hạn thì rủi ro vẫn cao. |
-| “Đã có OAuth scope là bảo đảm đúng mục đích.” | Cần kiểm tra luồng nghiệp vụ, đối tượng, dữ liệu và chính sách; scope có thể quá rộng. |
-| “Header `X-Purpose` do caller gửi là bằng chứng hợp lệ.” | Giá trị tự khai có thể bị giả; policy cần dựa trên danh tính và trạng thái đáng tin. |
-| “Event nội bộ thì có thể phát mọi trường.” | Broker, DLQ, consumer mới, replay và export làm dữ liệu lan rộng. |
-| “Mã khách hàng là dữ liệu ẩn danh.” | ID ổn định thường liên kết được về một người và vẫn cần kiểm soát. |
-| “Xóa ở service nguồn thì mọi nơi tự hết dữ liệu.” | Cache, read model, log, warehouse, đối tác và backup cần xử lý theo vòng đời. |
-| “Mọi quyền xử lý đều dựa trên consent=true.” | Căn cứ xử lý và cơ chế lựa chọn phụ thuộc mục đích, pháp luật và hoàn cảnh. |
-| “Phân tách tốt nhất là tạo service riêng cho từng trường.” | Quá nhiều service tạo chi phí và đường dữ liệu mới; hãy chọn ranh giới có ý nghĩa nghiệp vụ và kiểm soát được. |
-| “Mã hóa dữ liệu là đủ.” | Mã hóa bảo vệ bí mật ở mức nhất định nhưng không giới hạn mục đích dùng bởi người có quyền giải mã. |
+| "Microservices automatically ensure privacy." | Each service can create extra copies; enforced data, purpose, and permission boundaries are required. |
+| "Each service has its own DB, so data is separated." | Replicating full profiles indefinitely still carries high risk. |
+| "Having an OAuth scope guarantees proper purpose." | Must check business flow, objects, data, and policies; scopes can be overly broad. |
+| "An `X-Purpose` header sent by the caller is valid proof." | Self-declared values can be spoofed; policies must rely on trusted identity and state. |
+| "Internal events can carry every field." | Brokers, DLQs, new consumers, replays, and exports spread data widely. |
+| "Customer IDs are anonymous data." | Stable IDs usually link back to an individual and still require controls. |
+| "Deleting at the source service removes data everywhere." | Caches, read models, logs, warehouses, partners, and backups require lifecycle handling. |
+| "All processing permission relies on `consent=true`." | Legal basis and choice mechanisms depend on purpose, law, and context. |
+| "Best separation means one service per field." | Too many services add overhead and new data paths; choose meaningful, controllable boundaries. |
+| "Encrypting data is enough." | Encryption protects confidentiality to a degree, not usage purpose by actors holding decryption keys. |
 
-## 17. Checklist kiến trúc Privacy by Design
+## 17. Privacy by Design Architecture Checklist
 
-- [ ] Đã xác định các **mục đích xử lý cụ thể** cho từng nhóm dữ liệu cá nhân và người chủ mục đích.
-- [ ] Đã lập ma trận dữ liệu tối thiểu, người nhận, căn cứ xử lý, thời hạn và chính sách chia sẻ.
-- [ ] Có service nguồn rõ ràng và **tránh fan-out full profile** cho các consumer.
-- [ ] API contract/sự kiện có field allowlist, version và review khi thêm trường hoặc consumer.
-- [ ] Mọi caller được xác thực và kiểm tra **quyền theo đối tượng và tác vụ**, không chỉ biết ID.
-- [ ] Policy mục đích dựa trên nguồn tin cậy, trạng thái quyền riêng tư và các ràng buộc thực tế.
-- [ ] Broker, topic, DLQ, cache, search index, warehouse và bên nhận có quyền và TTL được duyệt.
-- [ ] Luồng thay đổi lựa chọn, hạn chế xử lý và thực hiện quyền chủ thể được thiết kế, có thử retry/replay.
-- [ ] Đã đánh giá cách xử lý dữ liệu khi service lỗi, policy unavailable hoặc có yêu cầu xử lý dữ liệu quá hạn.
-- [ ] Log/trace và bản xuất debug được tối thiểu hóa, không chứa toàn bộ DTO cá nhân.
-- [ ] Có data lineage, owner, lịch xóa, cơ chế xử lý backup/restore và ngoại lệ có căn cứ.
-- [ ] Đã kiểm tra nhu cầu DPIA/đánh giá tác động, minh bạch và quan hệ với bên xử lý thứ ba theo yêu cầu áp dụng.
+- [ ] Defined **specific processing purposes** for each personal data category and purpose owners.
+- [ ] Built minimal data, recipient, processing basis, retention, and sharing policy matrix.
+- [ ] Clear system of record exists and **full-profile fan-out** to consumers is avoided.
+- [ ] API/event contracts have field allowlists, versioning, and reviews when adding fields or consumers.
+- [ ] Every caller is authenticated and checked for **object- and task-level authorization**, not merely knowing an ID.
+- [ ] Purpose policies rely on trusted sources, privacy states, and real constraints.
+- [ ] Brokers, topics, DLQs, caches, search indexes, warehouses, and recipients have approved permissions and TTLs.
+- [ ] Flows for preference changes, processing restrictions, and subject rights are designed and tested for retries/replays.
+- [ ] Evaluated data handling when services fail, policy is unavailable, or overdue data deletion requests occur.
+- [ ] Logs/traces and debug exports are minimized and contain no full personal DTOs.
+- [ ] Data lineage, owners, deletion schedules, backup/restore handling, and justified exceptions exist.
+- [ ] Checked DPIA/impact assessment needs, transparency, and third-party processor relationships under applicable rules.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-**Câu 1.** Shipping chỉ cần địa chỉ giao hàng nhưng đang có quyền `GET /customers/{id}/full-profile`. Điều gì nên thay đổi trước tiên?
+**Q1.** Shipping needs only the delivery address yet has access to `GET /customers/{id}/full-profile`. What should change first?
 
-**Gợi ý:** Rà soát nhu cầu chính xác, tạo contract chỉ trả thông tin của shipment được phép, kiểm tra caller và đối tượng, đồng thời loại luồng full profile và các bản sao không cần.
+**Hint:** Review exact needs, create a contract returning only assigned-shipment info, verify caller and object, and remove the full-profile flow and unnecessary copies.
 
-**Câu 2.** Order phát event `OrderCreated` chứa email, số điện thoại và địa chỉ vào một topic có 20 consumer. Vì sao điều này khác với việc một service gọi API giới hạn để lấy địa chỉ?
+**Q2.** Order emits an `OrderCreated` event containing email, phone, and address onto a topic with 20 consumers. Why does this differ from a service calling a scoped API to retrieve the address?
 
-**Gợi ý:** Event có thể được nhiều bên đọc/replay/copy và lưu lâu; khó thu hồi và kiểm soát mục đích. API giới hạn theo tác vụ có thể kiểm tra quyền tại thời điểm truy cập và chỉ cấp trường cần thiết, dù vẫn phải quản lý cache và log.
+**Hint:** Events can be read/replayed/copied by many parties and stored long-term; revoking and controlling purpose is difficult. Task-scoped APIs check permissions at access time and return only needed fields, though caches and logs still need management.
 
-**Câu 3.** Caller gửi `X-Purpose: customer_support` tới API lấy ghi chú hỗ trợ. Chỉ riêng header đó có đủ để cho phép truy cập không?
+**Q3.** A caller sends `X-Purpose: customer_support` to an API reading support notes. Is that header alone sufficient to grant access?
 
-**Gợi ý:** Không. Caller có thể tự khai bất kỳ purpose nào. Phải xác thực service/người dùng, kiểm tra ticket liên quan, phạm vi quyền, chính sách và mục đích thực tế.
+**Hint:** No. Callers can assert any purpose. Authenticate the service/user, verify the related ticket, permission scope, policy, and actual business purpose.
 
-**Câu 4.** Người dùng yêu cầu xóa dữ liệu tài khoản nhưng có hóa đơn phải giữ theo nghĩa vụ áp dụng. Có nên xóa mọi dữ liệu ở mọi service ngay không?
+**Q4.** A user requests account data deletion, yet invoices must be kept under applicable obligations. Should all data across all services be wiped immediately?
 
-**Gợi ý:** Phải phân loại theo mục đích và nghĩa vụ, xóa/hạn chế phần cần xóa, giữ phần có căn cứ trong phạm vi tối thiểu và thông báo kết quả phù hợp; theo dõi các bản sao, backup và bên nhận.
+**Hint:** Classify by purpose and obligation, delete/restrict what should be removed, retain obligated portions in minimal scope, and notify appropriately; track copies, backups, and recipients.
 
-**Câu 5.** Một consumer đã nhận sự kiện `DeleteSubject`, nhưng sau khi xử lý nó replay các event cũ và tạo lại dữ liệu cá nhân. Thiết kế thiếu gì?
+**Q5.** A consumer processed `DeleteSubject`, yet afterward replayed old events and recreated personal data. What is missing in the design?
 
-**Gợi ý:** Thiếu quản lý trạng thái mới nhất/tombstone hoặc phiên bản, quyền replay và idempotency. Cần thiết kế để sự kiện cũ không tự hồi sinh dữ liệu đã bị xử lý yêu cầu khi không có căn cứ.
+**Hint:** Missing latest-state/tombstone or version tracking, replay controls, and idempotency. Design so stale events cannot resurrect records after a valid rights request without a basis.
 
-**Câu 6.** Vì sao đôi khi một monolith tách module rõ ràng tốt hơn nhiều microservice về quyền riêng tư?
+**Q6.** Why can a cleanly modularized monolith sometimes outperform many microservices for privacy?
 
-**Gợi ý:** Điều quan trọng là khả năng thực thi ranh giới mục đích, truy cập, chia sẻ và vòng đời. Quá nhiều service có thể làm tăng dữ liệu qua mạng, cache, log, bản sao và chi phí đồng bộ chính sách.
+**Hint:** What matters is enforcing purpose, access, sharing, and lifecycle boundaries. Too many services increase network data transfer, caches, logs, copies, and policy synchronization costs.
 
-### Ghi nhớ cốt lõi
+### Core Takeaway
 
-**Phân tách service theo mục đích dữ liệu** nghĩa là biến nguyên tắc **chỉ thu thập, sử dụng và chia sẻ dữ liệu cần cho mục đích cụ thể** thành ranh giới kỹ thuật có thể thực thi và kiểm tra. Ranh giới đó nằm ở **API, event, quyền truy cập, bản sao, retention và luồng thực hiện quyền riêng tư**, đồng thời phải phù hợp với trách nhiệm nghiệp vụ. Microservices chỉ hỗ trợ Privacy by Design khi tổ chức quản lý được **dữ liệu đi đâu, ai dùng, để làm gì, trong bao lâu và cách dừng/xóa khi cần**.
+**Separating services by data purpose** means turning the principle of **collecting, using, and sharing only data needed for a specific purpose** into enforceable, testable technical boundaries. Those boundaries live in **APIs, events, access controls, copies, retention, and privacy rights workflows**, aligned with business responsibilities. Microservices support Privacy by Design only when the organization governs **where data goes, who uses it, for what purpose, for how long, and how to halt/delete it when needed**.

@@ -1,18 +1,18 @@
-# Khi nào payload JWT cần được bảo vệ bí mật
+# When Does a JWT Payload Need Confidentiality Protection?
 
-## 1. Vì sao câu hỏi này quan trọng?
+## 1. Why Does This Question Matter?
 
-JWT (JSON Web Token) thường được dùng để chuyển các **claim** — những thông tin như định danh chủ thể, bên phát hành, đối tượng nhận, thời hạn và quyền được cấp. Tuy nhiên, **JWT được ký không đồng nghĩa với JWT được mã hóa**.
+A JWT (JSON Web Token) is commonly used to carry **claims** — information such as subject identifier, issuer, audience, expiration time, and granted permissions. However, **a signed JWT is not the same as an encrypted JWT**.
 
-Một JWT ở dạng JWS Compact Serialization thường gồm ba phần:
+A JWT in JWS Compact Serialization typically consists of three parts:
 
 ```text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Hai phần đầu chỉ được **mã hóa biểu diễn bằng Base64url**, nên bất kỳ ai có token đều có thể giải mã cách biểu diễn để đọc header và payload. Chữ ký số giúp người nhận phát hiện việc sửa nội dung trái phép và xác minh nguồn ký khi dùng khóa đáng tin cậy; chữ ký **không che giấu các claim**.
+The first two parts are only **encoded in Base64url**, so anyone holding the token can decode the representation to read the header and payload. A digital signature helps the recipient detect unauthorized content modification and verify the signing source when using a trusted key; a signature **does not hide the claims**.
 
-Ví dụ, payload dưới đây có thể bị đọc từ một JWS mà không cần biết khóa ký:
+For example, the payload below can be read from a JWS without knowing the signing key:
 
 ```json
 {
@@ -25,132 +25,132 @@ Ví dụ, payload dưới đây có thể bị đọc từ một JWS mà không 
 }
 ```
 
-Giả sử token này được gửi qua HTTPS, người quan sát đường truyền bên ngoài thường không đọc được token khi TLS còn bảo vệ kết nối. Nhưng sau khi token đến ứng dụng, cổng API, hệ thống log, dịch vụ giám sát hoặc bất kỳ bên nào được chuyển tiếp token, các bên đó vẫn có thể đọc payload JWS nếu có bản token. **TLS bảo vệ dữ liệu trên kết nối; JWE bảo vệ nội dung token đối với các bên không giữ khóa giải mã**, kể cả khi token đã rời khỏi kết nối TLS ban đầu.
+Suppose this token is sent over HTTPS; an external network observer generally cannot read the token while TLS still protects the connection. However, after the token reaches the application, API gateway, logging system, monitoring service, or any party to which the token is forwarded, those parties can still read the JWS payload if they possess the token string. **TLS protects data in transit over the connection; JWE protects token content against parties that do not hold the decryption key**, even after the token has left the initial TLS connection.
 
-Trong chủ đề *Mã hóa JWE* thuộc phạm vi bảo mật JWT nói chung, câu hỏi cần trả lời là: **Claim nào thật sự cần có trong token, ai có khả năng nhìn thấy token, và liệu bên đó có được phép đọc claim hay không?**
+Within the topic *JWE Encryption* under general JWT security, the question to answer is: **Which claims actually need to be in the token, who can potentially see the token, and should those parties be allowed to read the claims?**
 
-## 2. Phân biệt tính toàn vẹn, tính bí mật và khả năng sử dụng token
+## 2. Distinguishing Integrity, Confidentiality, and Token Usability
 
-| Cơ chế | Bảo vệ chính | Không tự giải quyết |
+| Mechanism | Primary Protection | Does Not Solve by Itself |
 | --- | --- | --- |
-| **JWS** (JWT được ký) | Tính toàn vẹn, xác thực nguồn ký dựa trên khóa tin cậy | Người có token vẫn đọc được payload; token bị đánh cắp vẫn có thể bị dùng lại |
-| **JWE** (JWT được mã hóa) | Tính bí mật của plaintext và tính toàn vẹn của ciphertext khi dùng cơ chế mã hóa xác thực phù hợp | Không tự chứng minh danh tính bên phát hành theo cách chữ ký JWS thực hiện; không chống dùng lại token bị đánh cắp |
-| **TLS/HTTPS** | Bảo mật dữ liệu khi truyền giữa các điểm kết thúc TLS | Không bảo vệ payload sau khi TLS bị kết thúc, khi token bị lưu hoặc được chuyển tiếp |
-| **Giảm thiểu claim / token tham chiếu** | Giảm lượng dữ liệu có thể bị lộ nếu token bị xem hoặc lưu | Không thay thế kiểm tra quyền, thời hạn, đối tượng nhận và quản lý phiên |
+| **JWS** (Signed JWT) | Integrity, signing source authentication based on a trusted key | Anyone holding the token can still read the payload; a stolen token can still be reused |
+| **JWE** (Encrypted JWT) | Confidentiality of plaintext and integrity of ciphertext when using appropriate authenticated encryption | Does not by itself prove the issuer's identity the way a JWS signature does; does not prevent reuse of a stolen token |
+| **TLS/HTTPS** | Secures data in transit between TLS termination points | Does not protect the payload after TLS is terminated, when the token is stored, or when it is forwarded |
+| **Claim minimization / reference token** | Reduces the amount of data that could be exposed if the token is viewed or stored | Does not replace authorization, expiration, audience, and session management checks |
 
-Hai dạng Compact Serialization cũng có đặc điểm khác nhau:
+The two Compact Serialization forms also have different structures:
 
 ```text
-JWS:  protected-header.payload.signature           (3 phần)
-JWE:  protected-header.encrypted-key.iv.ciphertext.tag (5 phần)
+JWS:  protected-header.payload.signature           (3 parts)
+JWE:  protected-header.encrypted-key.iv.ciphertext.tag (5 parts)
 ```
 
-Không nên dựa **chỉ** vào số phần để quyết định token có đáng tin hay không: bộ xử lý phải áp dụng đúng loại token, thuật toán, khóa, chính sách và các bước xác thực được phép.
+You should not rely **solely** on the number of parts to decide whether a token is trustworthy: the processor must enforce the allowed token type, algorithms, keys, policies, and required validation steps.
 
-> **Điểm mấu chốt:** Một access token kiểu bearer là thông tin cần bảo vệ khỏi bị đánh cắp **dù payload có bí mật hay không**. Mã hóa payload bằng JWE giải quyết nguy cơ *lộ nội dung claim*; nó không biến bearer token bị đánh cắp thành vô dụng.
+> **Key takeaway:** A bearer-style access token is sensitive information that must be protected from theft **regardless of whether the payload is confidential**. Encrypting the payload with JWE addresses the risk of *claim content exposure*; it does not render a stolen bearer token useless.
 
-## 3. Khi nào nên cân nhắc JWE cho payload JWT?
+## 3. When Should JWE Be Considered for a JWT Payload?
 
-### 3.1. Payload chứa thông tin mà người cầm token không được phép đọc
+### 3.1. The payload contains information the token holder must not read
 
-Nếu token buộc phải mang dữ liệu cá nhân, tài chính, nghiệp vụ mật hoặc chi tiết phân quyền nhạy cảm, cần đánh giá hậu quả khi dữ liệu xuất hiện trong log, bản sao yêu cầu, công cụ phân tích, bộ nhớ phía client hoặc bên trung gian.
+If a token must carry personal, financial, confidential business data, or sensitive authorization details, you must evaluate the consequences when that data appears in logs, request copies, analytics tools, client-side memory, or intermediaries.
 
-Ví dụ, một bên trung gian chỉ có nhiệm vụ chuyển tiếp token tới dịch vụ xử lý cuối cùng. Nếu bên trung gian không được phép đọc claim về giao dịch, nhưng có thể tiếp cận chuỗi token, JWE cho phép **mã hóa nội dung dành riêng cho bên nhận có khóa giải mã**.
+For example, an intermediary whose sole job is to forward the token to the final processing service. If the intermediary is not permitted to read transaction claims, yet can access the token string, JWE allows **encrypting the content specifically for the recipient that holds the decryption key**.
 
-Tuy vậy, trước khi chọn JWE phải hỏi: *Có nhất thiết đưa dữ liệu này vào JWT không?* Nếu chỉ cần một mã tham chiếu để tra cứu dữ liệu qua kênh được kiểm soát, cách đó thường giảm rủi ro và giảm gánh nặng quản lý khóa hơn.
+However, before choosing JWE, you must ask: *Is it truly necessary to put this data in the JWT?* If only a reference identifier is needed to look up the data over a controlled channel, that approach usually reduces risk and key management burden.
 
-### 3.2. Token đi qua nhiều thành phần với mức độ tin cậy khác nhau
+### 3.2. The token traverses multiple components with different trust levels
 
-Một token có thể được chuyển qua ứng dụng client, API gateway, hàng đợi sự kiện, dịch vụ trung gian hoặc hạ tầng của đối tác. Mỗi nơi đi qua là một điểm có thể đọc JWS nếu token được ghi nhận hoặc chuyển tiếp.
+A token may pass through client applications, API gateways, event queues, intermediate services, or partner infrastructure. Every place it passes through is a point where a JWS can be read if the token is logged or forwarded.
 
-Khi các trung gian **cần chuyển token nhưng không cần biết toàn bộ claim**, và có một bên nhận cuối rõ ràng, JWE giúp giới hạn bên nào có thể giải mã payload. Điều này chỉ có ý nghĩa nếu khóa giải mã thực sự nằm trong phạm vi của bên nhận được ủy quyền.
+When intermediaries **need to forward the token without needing to know all the claims**, and there is a clear final recipient, JWE helps restrict who can decrypt the payload. This is only meaningful if the decryption key actually remains within the scope of the authorized recipient.
 
-### 3.3. Bảo vệ nội dung vượt quá ranh giới TLS
+### 3.3. Protecting content beyond the TLS boundary
 
-TLS có thể kết thúc tại load balancer hoặc gateway trước khi lưu lượng được xử lý tiếp. Ngoài ra, hệ thống có thể lưu token trong bản ghi sự kiện hoặc bản chụp phục vụ chẩn đoán. Trong các luồng mà **cần duy trì tính bí mật của claim sau điểm kết thúc TLS**, mã hóa ở mức đối tượng bằng JWE có thể bổ sung một lớp bảo vệ.
+TLS may terminate at a load balancer or gateway before traffic is processed further. In addition, systems may store tokens in event logs or diagnostic snapshots. In flows where **claim confidentiality must be maintained past the TLS termination point**, object-level encryption with JWE can add a layer of protection.
 
-JWE không miễn trừ trách nhiệm hạn chế log: hệ thống có khóa giải mã vẫn đọc được claim và có thể vô tình ghi chúng ra log. Cần kiểm soát cả các điểm sau giải mã.
+JWE does not absolve the responsibility to restrict logging: a system holding the decryption key can still read the claims and accidentally log them. Controls are still needed at post-decryption points.
 
-### 3.4. Yêu cầu hợp đồng, kiến trúc hoặc phân loại dữ liệu
+### 3.4. Contractual, architectural, or data classification requirements
 
-Một hệ thống có thể quy định rằng claim thuộc một mức phân loại nhất định chỉ được đọc bởi dịch vụ đích, hoặc đối tác tích hợp chỉ được nhận một tập thông tin giới hạn. Khi không thể bỏ claim và các ranh giới tin cậy yêu cầu bảo mật nội dung, JWE có thể là một biện pháp kỹ thuật phù hợp. Quyết định vẫn cần dựa trên mô hình đe dọa, khả năng quản lý khóa và quy tắc bảo vệ dữ liệu thực tế; **không nên mặc định mọi JWT đều cần JWE**.
+A system may stipulate that claims of a certain classification level may only be read by the target service, or that an integration partner may only receive a limited subset of information. When claims cannot be omitted and trust boundaries require content confidentiality, JWE can be an appropriate technical measure. The decision must still be based on the threat model, key management capability, and actual data protection rules; **not every JWT should use JWE by default**.
 
-## 4. Những trường hợp thường không cần mã hóa payload
+## 4. Cases Where Payload Encryption Is Usually Unnecessary
 
-| Tình huống | Hướng xử lý thường hợp lý | Lý do |
+| Scenario | Typically Reasonable Approach | Reason |
 | --- | --- | --- |
-| Access token chỉ có `iss`, `sub`, `aud`, `exp`, `scope` cần thiết; client và các bên nhận được phép biết các claim đó | **JWS + HTTPS**, claim tối thiểu, xác thực chặt chẽ | Mục tiêu chính là kiểm tra nguồn phát hành và quyền; mã hóa payload không tạo thêm giá trị bí mật rõ ràng |
-| Muốn ngăn người khác sửa `role` hay `scope` | **JWS và kiểm tra chữ ký** | Đây là bài toán toàn vẹn, không phải bí mật |
-| Muốn ngăn kẻ lấy cắp bearer token gọi API | **HTTPS, lưu trữ an toàn, tuổi thọ ngắn, cơ chế ràng buộc người gửi khi phù hợp** | JWE vẫn có thể bị phát lại nguyên chuỗi ciphertext bởi người lấy cắp |
-| Muốn để ít thông tin cá nhân xuất hiện trên client | **Bỏ claim không cần thiết; sử dụng mã tham chiếu và truy vấn có phân quyền** | Không phát tán dữ liệu thường tốt hơn phát tán dữ liệu đã mã hóa |
-| Bên nhận cần đọc tất cả claim, đường đi được kiểm soát và không có yêu cầu bí mật sau TLS | **JWS + HTTPS** có thể đủ | JWE có thêm chi phí xử lý, kích thước và quản lý khóa |
+| Access token only has required `iss`, `sub`, `aud`, `exp`, `scope`; the client and recipients are permitted to know those claims | **JWS + HTTPS**, minimal claims, strict validation | Primary goal is verifying issuer source and permissions; encrypting the payload adds no clear confidentiality value |
+| Want to prevent others from modifying `role` or `scope` | **JWS and signature verification** | This is an integrity problem, not a confidentiality problem |
+| Want to prevent an attacker who steals a bearer token from calling the API | **HTTPS, secure storage, short lifetime, sender-constraining mechanisms when appropriate** | A JWE ciphertext string can still be replayed as-is by a thief |
+| Want less personal information appearing on the client | **Remove unnecessary claims; use reference identifiers and authorized lookups** | Not distributing data is usually better than distributing encrypted data |
+| Recipient needs to read all claims, the path is controlled, and there is no confidentiality requirement beyond TLS | **JWS + HTTPS** may suffice | JWE adds processing overhead, size, and key management complexity |
 
-Đặc biệt, **không đưa mật khẩu, khóa riêng, khóa API, refresh token của hệ thống khác hoặc bí mật có giá trị lâu dài vào JWT** chỉ với lý do “sẽ mã hóa bằng JWE”. Các dữ liệu này nên được giữ trong kho bí mật hoặc dịch vụ quản lý phù hợp; khả năng lộ khóa giải mã và rò rỉ sau giải mã vẫn tồn tại.
+In particular, **do not put passwords, private keys, API keys, refresh tokens of another system, or long-lived secrets into a JWT** simply on the grounds that "it will be encrypted with JWE." Such data should be kept in a secrets store or appropriate management service; the risks of decryption key exposure and post-decryption leakage still exist.
 
-## 5. Quy trình quyết định: giảm dữ liệu trước, mã hóa khi thật sự cần
+## 5. Decision Process: Minimize Data First, Encrypt Only When Truly Needed
 
 ```mermaid
 flowchart TD
-    A[Liệt kê các claim dự kiến] --> B{Tất cả claim đều cần trong token?}
-    B -- Không --> C[Loại bỏ claim thừa hoặc dùng token tham chiếu]
-    B -- Có --> D{Có bên cầm token nhưng không được đọc claim?}
+    A[List planned claims] --> B{Are all claims needed in the token?}
+    B -- No --> C[Remove redundant claims or use a reference token]
+    B -- Yes --> D{Is there a party holding the token that must not read claims?}
     C --> D
-    D -- Không --> E[Đánh giá JWS + TLS + kiểm soát lưu trữ]
-    D -- Có --> F{Có bên nhận được ủy quyền và quản lý được khóa?}
-    F -- Không --> G[Thiết kế lại luồng dữ liệu và ranh giới tin cậy]
-    F -- Có --> H[Cân nhắc JWE, ký thêm nếu cần xác thực nguồn phát hành]
-    E --> I[Kiểm thử rò rỉ token và xác thực claim]
+    D -- No --> E[Evaluate JWS + TLS + storage controls]
+    D -- Yes --> F{Is there an authorized recipient and manageable keys?}
+    F -- No --> G[Redesign data flow and trust boundaries]
+    F -- Yes --> H[Consider JWE, add signature if issuer auth is needed]
+    E --> I[Test for token leakage and claim validation]
     G --> I
     H --> I
 ```
 
-Có thể thực hiện quy trình này bằng bốn câu hỏi cụ thể:
+This process can be carried out using four concrete questions:
 
-1. **Dữ liệu:** Token chứa chính xác những claim nào? Nếu lộ từng claim thì gây ra hậu quả gì?
-2. **Bên nhìn thấy:** Ai có thể lấy token ở client, gateway, log, bản sao lưu và các dịch vụ trung gian? Ai thực sự cần đọc payload?
-3. **Phương án thay thế:** Có thể bỏ thông tin, thay bằng định danh không nhạy cảm, dùng token tham chiếu (opaque token) hoặc truy vấn dữ liệu khi cần không?
-4. **Vận hành:** Bên phát hành có thể mã hóa cho đúng bên nhận, phân phối/luân chuyển khóa và bảo vệ dữ liệu sau giải mã hay không?
+1. **Data:** Exactly which claims does the token contain? What is the impact if each claim is exposed?
+2. **Observers:** Who can obtain the token at the client, gateway, logs, backups, and intermediate services? Who actually needs to read the payload?
+3. **Alternatives:** Can the information be omitted, replaced with a non-sensitive identifier, replaced with a reference token (opaque token), or queried on demand?
+4. **Operations:** Can the issuer encrypt for the right recipient, distribute/rotate keys, and protect data after decryption?
 
-Chỉ sau khi trả lời các câu hỏi này mới chọn định dạng JWT phù hợp.
+Only after answering these questions should you choose the appropriate JWT format.
 
-## 6. Các tình huống thực tế
+## 6. Practical Scenarios
 
-### Tình huống A — API nội bộ với claim tối thiểu
+### Scenario A — Internal API with minimal claims
 
-Token chứa `sub`, `iss`, `aud`, `exp`, `scope` để API đọc đơn hàng kiểm tra quyền. Các claim không chứa thông tin nghiệp vụ mật và các bên được phép xử lý token đều có thể biết chúng.
+The token contains `sub`, `iss`, `aud`, `exp`, `scope` for the orders-reading API to check permissions. The claims contain no confidential business data, and all parties authorized to handle the token are permitted to know them.
 
-**Lựa chọn:** JWS qua HTTPS thường là đủ, với điều kiện API kiểm tra chữ ký, `iss`, `aud`, thời hạn và quyền. Không cần chọn JWE chỉ vì token có tên JWT.
+**Choice:** JWS over HTTPS is usually sufficient, provided the API verifies the signature, `iss`, `aud`, expiration, and permissions. There is no need to choose JWE just because the token is a JWT.
 
-### Tình huống B — Định danh người dùng chứa thông tin cá nhân
+### Scenario B — User identity containing personal information
 
-Đội phát triển dự định đưa địa chỉ, số điện thoại, ngày sinh và lịch sử giao dịch vào access token để ứng dụng khỏi gọi API tra cứu.
+The development team plans to put address, phone number, date of birth, and transaction history into the access token so the application avoids calling a lookup API.
 
-**Lựa chọn ưu tiên:** Không đưa các thông tin đó vào token nếu không trực tiếp cần cho quyết định truy cập. Giữ chúng trong dịch vụ dữ liệu được phân quyền. Nếu có yêu cầu rõ ràng phải chuyển một số claim qua JWT và người cầm token/trung gian không được đọc, đánh giá JWE cho bên nhận được chỉ định. JWE không loại bỏ trách nhiệm bảo vệ dữ liệu ở nơi giải mã.
+**Preferred choice:** Do not put that information into the token if it is not directly needed for access decisions. Keep it in an access-controlled data service. If there is a clear requirement to pass certain claims via JWT and the token holder/intermediary must not read them, evaluate JWE for the designated recipient. JWE does not eliminate the responsibility to protect data where it is decrypted.
 
-### Tình huống C — Gateway chỉ chuyển tiếp claim mật
+### Scenario C — Gateway only forwards confidential claims
 
-Dịch vụ phát hành cấp token cho dịch vụ thanh toán. Gateway cần định tuyến nhưng không cần xem những chi tiết giao dịch chứa trong payload.
+The issuing service grants a token for the payment service. The gateway needs to route the request but does not need to inspect the transaction details contained in the payload.
 
-**Lựa chọn:** Có thể dùng JWE mã hóa cho dịch vụ thanh toán. Gateway không có khóa giải mã sẽ không đọc được plaintext. Nếu gateway đồng thời cần kiểm tra quyền dựa trên claim bên trong JWE, thiết kế phải cung cấp cách kiểm tra quyền đáng tin cậy khác; không thể mặc nhiên yêu cầu gateway vừa không có khóa vừa đọc được claim đã mã hóa.
+**Choice:** JWE encrypted for the payment service can be used. Without the decryption key, the gateway cannot read the plaintext. If the gateway also needs to check permissions based on claims inside the JWE, the design must provide another trustworthy way to check permissions; you cannot simultaneously require the gateway to lack the key and read encrypted claims.
 
-### Tình huống D — Token bị sao chép từ log
+### Scenario D — Token copied from logs
 
-Một kẻ tấn công lấy được chuỗi bearer token từ bản ghi hệ thống. Nếu token là JWE, kẻ đó có thể không đọc được claim nhưng **vẫn có thể gửi nguyên token tới API** nếu API chấp nhận bearer token đó và token còn hiệu lực.
+An attacker obtains the bearer token string from system logs. If the token is a JWE, the attacker may not be able to read the claims, yet **can still send the token as-is to the API** if the API accepts that bearer token and it is still valid.
 
-**Lựa chọn:** Chặn ghi log token, giới hạn quyền truy cập log, bảo vệ token khi lưu/truyền, giới hạn thời hạn và dùng cơ chế chống phát lại hoặc token ràng buộc người gửi khi phù hợp. JWE chỉ bổ sung bảo vệ bí mật nội dung, không thay thế các biện pháp này.
+**Choice:** Prevent token logging, restrict log access, protect tokens at rest/in transit, limit lifetimes, and use anti-replay mechanisms or sender-constrained tokens where appropriate. JWE only adds content confidentiality; it does not replace these measures.
 
-## 7. Nếu chọn JWE, cần thiết kế những gì?
+## 7. If Choosing JWE, What Needs to Be Designed?
 
-### 7.1. Tách hai vai trò: ký và mã hóa
+### 7.1. Separating the two roles: signing and encryption
 
-Trong JOSE, header JWE thường nêu:
+In JOSE, a JWE header typically specifies:
 
-- `alg`: thuật toán quản lý hoặc thỏa thuận khóa dùng để bảo vệ khóa mã hóa nội dung, chẳng hạn `RSA-OAEP-256` hoặc `ECDH-ES`.
-- `enc`: thuật toán mã hóa nội dung, chẳng hạn `A256GCM`.
-- `kid`: gợi ý định danh khóa để bên nhận chọn đúng khóa; **không tự nó là bằng chứng khóa đáng tin**.
-- `cty`: có thể là `JWT` khi plaintext là một JWT lồng bên trong.
+- `alg`: key management or key agreement algorithm used to protect the content encryption key, such as `RSA-OAEP-256` or `ECDH-ES`.
+- `enc`: content encryption algorithm, such as `A256GCM`.
+- `kid`: key identifier hint for the recipient to select the right key; **not by itself proof of a trusted key**.
+- `cty`: may be `JWT` when the plaintext is a nested JWT inside.
 
-Ví dụ về **protected header** của JWE lồng JWS:
+Example of a **protected header** for a JWE wrapping a JWS:
 
 ```json
 {
@@ -161,29 +161,29 @@ Ví dụ về **protected header** của JWE lồng JWS:
 }
 ```
 
-**Header JWE vẫn được nhìn thấy** trong Compact Serialization; chỉ nội dung được mã hóa mới được che giấu. Vì thế, không đặt bí mật vào header, kể cả các trường mở rộng.
+**The JWE header remains visible** in Compact Serialization; only the encrypted content is hidden. Therefore, do not place secrets in the header, including extension fields.
 
-### 7.2. Khi cần cả nguồn phát hành đáng tin và bí mật: ký rồi mã hóa
+### 7.2. When both trusted issuer source and confidentiality are needed: sign then encrypt
 
-Nếu bên nhận phải xác thực ai phát hành JWT **và** cần che giấu claim khỏi các trung gian, một mẫu thường dùng là **nested JWT: tạo JWS trước, sau đó bọc JWS trong JWE**.
+If the recipient must authenticate who issued the JWT **and** needs to hide claims from intermediaries, a common pattern is a **nested JWT: create a JWS first, then wrap the JWS inside a JWE**.
 
 ```text
 Claims
   │
-  ├─ Ký bằng khóa của bên phát hành ──> JWS
+  ├─ Sign with issuer's key ──────────> JWS
   │                                      │
-  │                         Mã hóa cho bên nhận
+  │                         Encrypt for recipient
   │                                      ▼
   └────────────────────────────────────> JWE
                                          │
-                    Bên nhận giải mã JWE
+                    Recipient decrypts JWE
                                          ▼
-                              Kiểm tra chữ ký JWS
+                               Verify JWS signature
                                          ▼
-                           Kiểm tra claim và cấp quyền
+                           Validate claims and authorize
 ```
 
-Ví dụ mã giả độc lập ngôn ngữ (tên hàm chỉ minh họa, không phải API của một thư viện cụ thể):
+Language-agnostic pseudocode example (function names are illustrative only, not the API of a specific library):
 
 ```text
 claims = {
@@ -208,7 +208,7 @@ encryptedJwt = JWE.encrypt(
     contentType = "JWT"
 )
 
-// Ở dịch vụ nhận:
+// At the receiving service:
 signedJwt = JWE.decryptAndAuthenticate(
     encryptedJwt,
     recipientDecryptionPrivateKey,
@@ -225,47 +225,47 @@ claims = JWS.verifySignature(
 validateIssuerAudienceTimeAndPermissions(claims)
 ```
 
-JWE có kiểm tra toàn vẹn bản mã, nhưng điều đó **không mặc nhiên tương đương** việc xác thực danh tính bên phát hành theo chữ ký JWS. Nếu ứng dụng yêu cầu xác thực nguồn gốc, phải áp dụng biện pháp xác thực phù hợp, chẳng hạn chữ ký của bên phát hành. Việc giải mã thành công cũng không thay thế kiểm tra `iss`, `aud`, `exp`, `nbf` (nếu có), hay các điều kiện phân quyền.
+JWE verifies ciphertext integrity, but that **is not automatically equivalent** to authenticating the issuer's identity via a JWS signature. If the application requires origin authentication, an appropriate authentication mechanism must be applied, such as an issuer signature. Successful decryption also does not replace validating `iss`, `aud`, `exp`, `nbf` (if present), or authorization conditions.
 
-### 7.3. Quản lý khóa và điểm giải mã
+### 7.3. Key management and decryption points
 
-Trước khi phát hành JWE, cần xác định rõ:
+Before issuing JWE, clearly determine:
 
-1. **Ai là bên nhận được phép giải mã?** Chỉ họ nên giữ khóa giải mã; không phân phối rộng khóa riêng hoặc khóa đối xứng cho mọi dịch vụ trung gian.
-2. **Khóa đến từ đâu?** Sử dụng hạ tầng quản lý khóa đáng tin cậy, phân tách khóa ký và khóa giải mã, hỗ trợ thay khóa và thu hồi khi có sự cố.
-3. **Thuật toán nào được chấp nhận?** Cấu hình danh sách thuật toán được phép ở cả bên phát hành và bên nhận; không để header token tùy ý quyết định cơ chế tin cậy hay nguồn lấy khóa.
-4. **Plaintext được xử lý thế nào sau giải mã?** Tránh log claim mật, giới hạn bộ phận được truy cập và bảo vệ bộ nhớ/lưu trữ theo mức độ nhạy cảm.
-5. **Các lớp xử lý có hiểu đúng loại token không?** Bên nhận phải phân biệt và xác thực đúng token JWS/JWE và các token lồng nhau; không chấp nhận nội dung chưa qua toàn bộ các bước bắt buộc.
+1. **Who is the recipient authorized to decrypt?** Only they should hold the decryption key; do not broadly distribute private keys or symmetric keys to all intermediate services.
+2. **Where do keys come from?** Use trusted key management infrastructure, separate signing keys from decryption keys, and support key rotation and revocation in case of incident.
+3. **Which algorithms are accepted?** Configure an allowlist of permitted algorithms on both issuer and recipient; do not let an arbitrary token header dictate the trust mechanism or key retrieval source.
+4. **How is plaintext handled after decryption?** Avoid logging confidential claims, restrict which components can access them, and protect memory/storage according to sensitivity.
+5. **Do processing layers understand the exact token type?** The recipient must distinguish and properly validate JWS/JWE and nested tokens; do not accept content that has not passed all mandatory steps.
 
-JWE thường dài hơn JWS, nên cũng cần đánh giá giới hạn kích thước của cookie, HTTP header, gateway và hệ thống truyền nhận. Không tự xây dựng thuật toán mật mã hoặc tự ghép các thao tác để thay thế thư viện JOSE được duy trì và cấu hình an toàn.
+JWE is typically longer than JWS, so you also need to evaluate size limits for cookies, HTTP headers, gateways, and transport systems. Do not implement custom cryptographic algorithms or manually stitch operations together to replace a maintained and securely configured JOSE library.
 
-## 8. Những hiểu lầm và rủi ro dễ bỏ sót
+## 8. Common Misconceptions and Overlooked Risks
 
-| Nhận định | Đánh giá đúng |
+| Claim | Accurate Assessment |
 | --- | --- |
-| “Payload JWS có Base64url nên đã bí mật.” | Sai. Có thể giải mã để xem nội dung mà không có khóa. |
-| “Có HTTPS thì JWE luôn vô ích.” | Sai. HTTPS bảo vệ kết nối, trong khi JWE có thể giữ bí mật claim trước những trung gian hoặc nơi lưu token không được phép giải mã. |
-| “Cứ có thông tin cá nhân là phải dùng JWE.” | Chưa đủ. Trước hết cần xem thông tin ấy có thực sự phải nằm trong JWT không, bên nào nhận và phạm vi bảo vệ cụ thể. |
-| “Mã hóa JWE cũng chứng minh issuer đã phát hành token.” | Không mặc nhiên. Nếu cần xác thực nguồn phát hành, phải thiết kế kiểm chứng nguồn, ví dụ nested JWS trong JWE. |
-| “Token JWE bị đánh cắp cũng không dùng lại được.” | Sai. Bên tấn công có thể thử phát lại chính chuỗi JWE như bearer token. |
-| “Mọi dữ liệu của JWT đã bí mật.” | Sai. Protected header và một số đặc điểm bên ngoài như kích thước token vẫn quan sát được; plaintext hiện ra tại bên nhận hợp lệ. |
+| "JWS payload is Base64url-encoded so it is already confidential." | False. It can be decoded to view the content without a key. |
+| "With HTTPS, JWE is always useless." | False. HTTPS protects the connection, whereas JWE can keep claims confidential from intermediaries or token storage locations not permitted to decrypt. |
+| "Whenever there is personal data, JWE must be used." | Insufficient. First check whether that data really needs to be in the JWT, who receives it, and the specific protection scope. |
+| "JWE encryption also proves the issuer issued the token." | Not automatically. If origin authentication is required, origin verification must be designed, e.g., nested JWS inside JWE. |
+| "A stolen JWE token cannot be reused." | False. An attacker can attempt to replay the exact JWE string as a bearer token. |
+| "All JWT data is confidential." | False. The protected header and external characteristics such as token size remain observable; plaintext is revealed at the valid recipient. |
 
-Ngoài ra, nên thận trọng khi nén nội dung có bí mật trước khi mã hóa. Nếu kẻ tấn công có thể tác động đến một phần plaintext và quan sát kích thước đầu ra, mức thay đổi độ dài có thể tạo ra kênh rò rỉ thông tin. Không bật nén JWE chỉ để rút ngắn token khi chưa phân tích rủi ro này.
+Additionally, exercise caution when compressing content containing secrets before encryption. If an attacker can influence part of the plaintext and observe output size, length variations can create an information leakage channel. Do not enable JWE compression solely to shorten tokens without analyzing this risk.
 
-## 9. Checklist trước khi quyết định bảo vệ payload bằng JWE
+## 9. Checklist Before Deciding to Protect a Payload with JWE
 
-- [ ] Đã liệt kê tất cả claim và xóa những claim không cần cho mục đích của token.
-- [ ] Đã đánh giá ảnh hưởng nếu từng claim bị đọc bởi client, trung gian hoặc người có quyền xem log.
-- [ ] Đã xác định rõ bên nào cần đọc plaintext và bên nào chỉ cần vận chuyển token.
-- [ ] Đã cân nhắc token tham chiếu, truy vấn dữ liệu có phân quyền hoặc tách luồng thông tin.
-- [ ] Nếu dùng JWE, đã chọn thuật toán và khóa theo danh sách cho phép, xác định bên nhận có quyền giải mã.
-- [ ] Nếu cần xác minh bên phát hành, đã có cơ chế xác thực nguồn phù hợp, chẳng hạn JWS được kiểm chứng bên trong JWE.
-- [ ] Sau giải mã, đã kiểm tra chữ ký nếu có, `iss`, `aud`, thời hạn, loại token và quyền theo đúng ngữ cảnh.
-- [ ] Đã kiểm soát ghi log, lưu trữ, vòng đời, kích thước token và nguy cơ sử dụng lại token bị đánh cắp.
+- [ ] Listed all claims and removed those unnecessary for the token's purpose.
+- [ ] Evaluated the impact if each claim were read by the client, intermediaries, or anyone with log access.
+- [ ] Clearly identified which party needs to read plaintext and which only needs to transport the token.
+- [ ] Considered reference tokens, access-controlled data queries, or separating information flows.
+- [ ] If using JWE, selected algorithms and keys from an allowlist, and identified the recipient authorized to decrypt.
+- [ ] If issuer verification is needed, put an appropriate origin authentication mechanism in place, such as a verified JWS inside the JWE.
+- [ ] After decryption, verified the signature (if applicable), `iss`, `aud`, expiration, token type, and permissions in context.
+- [ ] Controlled logging, storage, lifecycle, token size, and the risk of stolen token reuse.
 
-**Kết luận:** Hãy dùng JWE khi payload JWT **thật sự cần tồn tại trong token** nhưng **phải được giữ bí mật trước một số bên có thể tiếp cận chuỗi token**. Với claim tối thiểu không cần che giấu, JWS kết hợp TLS và kiểm tra xác thực đầy đủ thường phù hợp hơn. Mọi quyết định phải bắt đầu từ nhu cầu bảo vệ dữ liệu và ranh giới tin cậy của hệ thống.
+**Conclusion:** Use JWE when a JWT payload **genuinely needs to exist in the token** yet **must remain confidential from certain parties that can access the token string**. For minimal claims that do not require hiding, JWS combined with TLS and thorough validation checks is usually more appropriate. Every decision must start from data protection needs and the system's trust boundaries.
 
-### Tài liệu tiêu chuẩn để tra cứu thêm
+### Standard References for Further Reading
 
 - [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)

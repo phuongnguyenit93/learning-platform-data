@@ -1,443 +1,443 @@
-# Dual control — Kiểm soát hai người trong truy cập break-glass
+# Dual control — Two-person control in break-glass access
 
-## 1. Dual control bảo vệ quyết định nào?
+## 1. Which decision does dual control protect?
 
-**Dual control** là cơ chế yêu cầu sự tham gia có thẩm quyền của ít nhất hai người độc lập tại một điểm kiểm soát được xác định, để một cá nhân không thể tự hoàn tất hành động nhạy cảm đó.
+**Dual control** is a mechanism requiring the authorized participation of at least two independent individuals at a defined control point so that no single individual can complete that sensitive action alone.
 
-Trong truy cập khẩn cấp (break-glass), điểm kiểm soát có thể là:
+In emergency access (break-glass), the control point may be:
 
-- Chấp thuận kích hoạt quyền khẩn cấp.
-- Mở khả năng sử dụng một credential.
-- Cho phép một phiên quản trị đặc biệt.
-- Kích hoạt một khóa hoặc phương tiện dự phòng.
-- Chấp thuận mở rộng phạm vi hoặc gia hạn truy cập.
+- Approving activation of emergency privileges.
+- Unlocking the ability to use a credential.
+- Authorizing a special administrative session.
+- Activating a backup key or medium.
+- Approving scope expansion or access extension.
 
-Điều quan trọng là phải nói rõ **hai người kiểm soát việc gì**. Có hai tên trong hồ sơ không chứng minh rằng hai người đã cùng kiểm soát việc cấp quyền.
+It is crucial to specify **what the two people control**. Having two names on a record does not prove two people jointly controlled the privilege grant.
 
-Ví dụ:
+Example:
 
 ~~~text
-Người vận hành đề nghị truy cập khẩn cấp một hệ thống.
-Một người độc lập có thẩm quyền kiểm tra phạm vi và chấp thuận.
-Hệ thống chỉ cấp quyền khi đủ cả hai sự tham gia bắt buộc.
+An operator requests emergency access to a system.
+An authorized independent person checks the scope and approves.
+The system only grants access when both required participations are present.
 ~~~
 
-Đây có thể là một mô hình kiểm soát hai người nếu chính sách xác định rõ vai trò, tính độc lập và cổng thực thi. Nếu chính sách yêu cầu hai người phê duyệt độc lập ngoài người vận hành, tổng số cá nhân cần thiết sẽ là ít nhất ba.
+This can serve as a two-person control model if policy clearly defines roles, independence, and the enforcement gate. If policy requires two independent approvers in addition to the operator, at least three individuals are needed in total.
 
-Mục tiêu trong PAM là giảm khả năng tự ý sử dụng quyền khẩn cấp, tăng khả năng phát hiện sai phạm vi và tạo trách nhiệm rõ ràng. Dual control không tự loại bỏ thông đồng, không thay thế MFA và không thay thế việc thu hồi quyền sau sử dụng.
+The goal in PAM is to reduce unilateral use of emergency privileges, improve detection of incorrect scope, and establish clear accountability. Dual control does not eliminate collusion, replace MFA, or replace post-use privilege revocation.
 
-## 2. Phân biệt dual control với các cơ chế gần giống
+## 2. Distinguishing dual control from similar mechanisms
 
-| Cơ chế | Câu hỏi được giải quyết | Điều không tự bảo đảm |
+| Mechanism | Question answered | What it does not automatically guarantee |
 |---|---|---|
-| MFA | Chủ thể có cung cấp đủ yếu tố xác thực không? | Có hai người độc lập tham gia quyết định |
-| Phê duyệt | Có quyết định có thẩm quyền cho yêu cầu không? | Điểm thực thi thực sự bắt buộc đủ người |
-| Dual control | Một cá nhân có bị ngăn tự hoàn tất hành động nhạy cảm không? | Mọi lần sử dụng tiếp theo đều cần hai người nếu thiết kế không yêu cầu |
-| Split knowledge | Mỗi người chỉ biết một phần bí mật hoặc thông tin cần thiết | Hệ thống đích đang xác thực bằng nhiều yếu tố |
-| Quorum m-of-n | Có đủ m thành viên hợp lệ trong n thành viên không? | Các thành viên là các cá nhân khác nhau nếu không kiểm tra |
-| Hậu kiểm | Hoạt động đã xảy ra có được xem xét không? | Có quyết định thứ hai trước lúc cấp quyền |
+| MFA | Did the subject provide enough authentication factors? | That two independent people participated in the decision |
+| Approval | Is there an authoritative decision for the request? | That the enforcement point actually requires enough people |
+| Dual control | Is a single individual prevented from completing the sensitive action alone? | That subsequent uses need two people if design does not require it |
+| Split knowledge | Each person only knows part of the needed secret or information | That the target system authenticates with multiple factors |
+| Quorum m-of-n | Are at least m valid members out of n present? | That members are distinct individuals without verification |
+| Post-use review | Were past activities examined? | That a second decision existed before granting privileges |
 
-### 2.1. Hai yếu tố của một người không phải hai người
+### 2.1. Two factors of one person are not two people
 
-Một người dùng mật khẩu và security key vẫn là một người. Đó có thể là MFA, nhưng chưa phải dual control.
+One person using a password and a security key is still one person. That may be MFA, but not dual control.
 
-Ngược lại, hai người cùng đồng ý không có nghĩa tài khoản thực thi đã được xác thực an toàn. Mỗi người cần cơ chế xác thực phù hợp với vai trò của mình.
+Conversely, two people agreeing does not mean the executing account was authenticated securely. Each person needs authentication suited to their role.
 
-### 2.2. Hai tài khoản không nhất thiết là hai cá nhân
+### 2.2. Two accounts are not necessarily two individuals
 
-Một người có thể giữ hai tài khoản, hai vai trò hoặc hai thiết bị. Nếu chính sách yêu cầu người độc lập, không được tính hai lần cùng cá nhân chỉ vì họ đăng nhập bằng hai account.
+One person may hold two accounts, two roles, or two devices. If policy requires independent people, do not double-count the same individual merely because they signed in with two accounts.
 
-Việc ánh xạ account sang cá nhân cần dựa trên nguồn quản trị danh tính có thẩm quyền. Không để người dùng tự khai rằng hai account thuộc hai người khác nhau.
+Mapping accounts to individuals must rely on an authoritative identity governance source. Do not let users self-declare that two accounts belong to different people.
 
-### 2.3. Tách mật khẩu không tự tạo MFA
+### 2.3. Splitting a password does not create MFA
 
-Chia mật khẩu thành hai phần và giao hai người giữ có thể hỗ trợ kiểm soát việc lấy bí mật. Khi ghép lại, hệ thống đích vẫn có thể chỉ xác thực bằng một mật khẩu.
+Dividing a password into two parts held by two people can help control secret retrieval. Once recombined, the target system may still authenticate using a single password.
 
-Sau khi một người đã biết toàn bộ mật khẩu, lần sử dụng sau có thể không cần người còn lại. Vì vậy cần quản lý việc tiết lộ, thời hạn, thu hồi và thay credential theo thiết kế.
+After one person learns the full password, subsequent uses might not require the other person. Therefore, disclosure, duration, revocation, and credential replacement must be managed by design.
 
-Không gọi mọi hình thức chia giữ bí mật là một cơ chế threshold mật mã. Nếu cần cơ chế mật mã, phải dùng giải pháp được thiết kế và quản trị phù hợp, không tự tạo thuật toán chia hoặc ghép bí mật.
+Do not call every form of shared secret custody a cryptographic threshold mechanism. If a cryptographic mechanism is needed, use a properly designed and governed solution rather than inventing secret-splitting or combining algorithms.
 
-## 3. Xác định cổng kiểm soát trước khi triển khai
+## 3. Defining control gates before deployment
 
-### 3.1. Một quy trình có nhiều điểm nhạy cảm
+### 3.1. A process has multiple sensitive points
 
-Ví dụ vòng đời break-glass:
+Example break-glass lifecycle:
 
 ~~~text
-Yêu cầu
-    → chấp thuận
-    → lấy hoặc mở quyền sử dụng credential
-    → tạo phiên
-    → thao tác
-    → gia hạn hoặc mở rộng
-    → thu hồi
-    → hậu kiểm
+Request
+    → approval
+    → retrieve or unlock credential usage right
+    → create session
+    → execute actions
+    → extend or expand
+    → revoke
+    → post-use review
 ~~~
 
-Dual control có thể được đặt ở một hoặc nhiều bước, tùy rủi ro.
+Dual control can be placed at one or multiple steps, depending on risk.
 
-Nếu chỉ yêu cầu hai người để mở kho bí mật vào đầu ca trực, không nên tuyên bố mọi lần checkout sau đó đều có hai người phê duyệt.
+If two people are only required to open a secret vault at the start of a shift, do not claim every subsequent checkout has two-person approval.
 
-Tương tự, quorum để mở khóa một vault hoặc kích hoạt một khóa không tự là phê duyệt cho từng yêu cầu truy cập ứng dụng.
+Similarly, a quorum to unlock a vault or activate a key does not constitute approval for each individual application access request.
 
-### 3.2. Các mô hình minh họa
+### 3.2. Illustrative models
 
-| Mô hình | Điểm được kiểm soát | Giới hạn cần nhận biết |
+| Model | Controlled point | Limitations to recognize |
 |---|---|---|
-| Người vận hành và một người duyệt độc lập | Kích hoạt yêu cầu hoặc quyền cụ thể | Cần ràng buộc quyết định vào đúng phạm vi |
-| Hai người duyệt ngoài người vận hành | Quyết định cấp quyền rủi ro cao | Cần ít nhất ba cá nhân nếu không cho chồng vai trò |
-| Hai người giữ phương tiện | Lấy hoặc kích hoạt phương tiện dự phòng | Không tự kiểm soát mọi hành động sau khi phương tiện đã mở |
-| Quorum cho từng lần release | Phát hành một lần quyền hoặc credential | Phải kiểm soát retry, phiên bản và sử dụng lại |
-| Giám sát trực tiếp hai người | Theo dõi thao tác trong thời gian xác định | Không thay thế cổng kỹ thuật nếu người vận hành vẫn tự làm ngoài phạm vi |
+| Operator and one independent approver | Request activation or specific privilege | Must bind the decision to the exact scope |
+| Two approvers besides the operator | High-risk privilege decision | Needs at least three individuals if role overlap is disallowed |
+| Two media custodians | Retrieving or activating backup media | Does not control every action after media is opened |
+| Quorum per release | Issuing a single privilege or credential | Must control retries, versions, and reuse |
+| Live two-person monitoring | Observing actions for a defined period | Does not replace technical gates if operator can still act out of scope |
 
-Các mô hình có thể kết hợp. Chính sách phải ghi đúng mức bảo đảm thực tế, không dùng một tên chung để che các giới hạn.
+Models can be combined. Policy must state the actual assurance level rather than using a generic label to mask limitations.
 
-### 3.3. Chọn mức kiểm soát theo tác động
+### 3.3. Selecting control level by impact
 
-Một credential có thể quản trị nền tảng danh tính hoặc thay đổi PAM có ảnh hưởng khác với một tác vụ restart giới hạn.
+A credential capable of administering an identity platform or changing PAM carries a different impact than a bounded restart task.
 
-Cần cân nhắc:
+Consider:
 
-- Phạm vi tài nguyên.
-- Khả năng sửa quyền hoặc tạo đường truy cập mới.
-- Credential có được tiết lộ hay không.
-- Thời lượng và khả năng thu hồi.
-- Khả năng quan sát trên đích.
-- Hậu quả khi không khôi phục dịch vụ kịp thời.
-- Khả năng đường thường đã bị xâm nhập thay vì chỉ bị lỗi.
+- Resource scope.
+- Ability to edit permissions or create new access paths.
+- Whether the credential is disclosed.
+- Duration and revocability.
+- Observability at the target.
+- Consequences of failing to restore the service in time.
+- Likelihood the normal path was compromised rather than merely broken.
 
-Không có một số người hoặc một mô hình quorum phù hợp cho mọi tình huống.
+No single headcount or quorum model suits every situation.
 
-## 4. Vai trò, thẩm quyền và tính độc lập
+## 4. Roles, authority, and independence
 
-### 4.1. Phân công vai trò rõ ràng
+### 4.1. Clear role assignment
 
-Một mô hình có thể gồm:
+A model may include:
 
-- **Người vận hành:** cần quyền để xử lý sự cố.
-- **Người có thẩm quyền quyết định:** xem xét lý do và phạm vi.
-- **Người giữ phương tiện:** quản lý việc lấy khóa hoặc bí mật dự phòng.
-- **Điều phối viên sự cố:** xác định tình trạng và phối hợp.
-- **Người hậu kiểm:** đối chiếu sử dụng thực tế và điều kiện kết thúc.
+- **Operator:** needs privileges to handle the incident.
+- **Decision authority:** reviews rationale and scope.
+- **Media custodian:** manages retrieval of backup keys or secrets.
+- **Incident coordinator:** confirms status and coordinates response.
+- **Post-use reviewer:** reconciles actual use and closure conditions.
 
-Không nhất thiết mọi vai trò luôn là một người riêng. Tuy nhiên, các tổ hợp bị cấm phải được xác định và thực thi.
+Not every role must always be a separate individual. However, prohibited combinations must be defined and enforced.
 
-Ví dụ, nếu yêu cầu người duyệt độc lập với người vận hành, việc người vận hành đồng thời là chủ hệ thống không tự cho phép họ duyệt chính yêu cầu.
+For example, if an approver independent from the operator is required, the operator also being the system owner does not permit them to approve their own request.
 
-### 4.2. Kiểm tra thẩm quyền đối với đúng tài nguyên
+### 4.2. Verify authority over the target resource
 
-Người duyệt cần có thẩm quyền với hệ thống, loại quyền và mức rủi ro liên quan.
+Approvers need authority covering the system, privilege type, and risk level involved.
 
-Một chủ ứng dụng không tự được chấp thuận việc thay chính sách IdP. Người giữ chìa khóa vật lý cũng không tự có quyền quyết định mọi truy cập chỉ vì họ có thể lấy phương tiện.
+An application owner is not automatically authorized to approve changing an IdP policy. Physical key holders are not automatically authorized to decide all access merely because they can retrieve media.
 
-Vai trò giữ phương tiện và vai trò chấp thuận rủi ro có thể khác nhau.
+Custodian roles and risk-approval roles may differ.
 
-### 4.3. Ủy quyền không được làm mất tính độc lập
+### 4.3. Delegation must not break independence
 
-Ủy quyền nên có phạm vi, thời gian và cơ sở rõ ràng. Người nhận ủy quyền vẫn phải đáp ứng điều kiện không xung đột với người vận hành.
+Delegations should have clear scope, duration, and basis. The delegate must still satisfy non-conflict rules with the operator.
 
-Một người không được tính hai lần bằng vai trò gốc và vai trò được ủy quyền nếu yêu cầu là hai cá nhân.
+One person must not be counted twice via their primary role and a delegated role when two individuals are required.
 
-Khi ghi bằng chứng, lưu người thực sự quyết định cùng liên kết ủy quyền. Không ghi như thể người ủy quyền đã trực tiếp tham gia.
+When recording evidence, store the actual decision-maker along with the delegation link. Do not record it as though the delegator participated directly.
 
-### 4.4. Quản trị viên hệ thống cũng có thể tạo đường bỏ qua
+### 4.4. System administrators can also create bypasses
 
-Nếu một quản trị viên PAM có thể:
+If a PAM administrator can:
 
-- Sửa số người cần duyệt.
-- Tự đưa mình vào nhóm hợp lệ.
-- Đọc trực tiếp mọi secret.
-- Bỏ qua cổng release.
-- Xóa hoặc sửa bằng chứng.
+- Edit the required number of approvers.
+- Add themselves to eligible groups.
+- Read every secret directly.
+- Bypass the release gate.
+- Delete or alter evidence.
 
-thì họ có thể làm mất hiệu lực của dual control.
+then they can nullify dual control.
 
-Cần xem xét quyền cấu hình, truy cập lưu trữ, khóa mã hóa, backup, runner và đường trực tiếp tới đích. Việc hệ thống có một màn hình “hai người duyệt” chưa chứng minh một cá nhân không thể đi vòng.
+Examine configuration privileges, storage access, encryption keys, backups, runners, and direct paths to targets. Having a “two-person approval” screen does not prove one individual cannot bypass it.
 
-## 5. Phạm vi quyết định phải cụ thể và có phiên bản
+## 5. Decision scope must be specific and versioned
 
-### 5.1. Hai người phải đồng ý với cùng một nội dung
+### 5.1. Two people must agree on the exact same content
 
-Một quyết định nên gắn với:
+A decision should bind to:
 
-- Request ID và phiên bản.
-- Người vận hành.
-- Tài nguyên và môi trường.
-- Action hoặc role.
-- Credential hoặc tập quyền được release.
-- Phương thức truy cập.
-- Khoảng thời gian.
-- Điều kiện giám sát và xử lý sau sử dụng.
-- Chính sách áp dụng.
+- Request ID and revision.
+- Operator.
+- Resources and environment.
+- Action or role.
+- Credential or privilege set released.
+- Access method.
+- Time window.
+- Monitoring and post-use handling conditions.
+- Applicable policy.
 
-Nếu người thứ nhất duyệt restart một dịch vụ, còn người thứ hai nhìn thấy yêu cầu full administrator trên cả cụm, không thể cộng hai quyết định đó thành đủ quorum cho một nội dung chung.
+If the first person approves restarting a service while the second views a request for full cluster administrator, those two decisions cannot sum to quorum for a shared scope.
 
-### 5.2. Thay đổi yêu cầu cần được xử lý
+### 5.2. Request modifications must be handled
 
-Ví dụ:
+Example:
 
 ~~~text
-Phiên bản 1:
-    một hệ thống, một action, 20 phút
+Revision 1:
+    one system, one action, 20 minutes
 
-Phiên bản 2:
-    thêm hệ thống, thêm quyền hoặc kéo dài thời gian
+Revision 2:
+    add system, add privileges, or extend time
 ~~~
 
-Quyết định của phiên bản 1 không tự áp dụng cho phiên bản 2.
+A decision on revision 1 does not automatically apply to revision 2.
 
-Có thể dùng phiên bản yêu cầu và một biểu diễn chuẩn hóa để phát hiện thay đổi. Một bản băm nội dung có thể hỗ trợ đối chiếu, nhưng không thay thế xác thực người duyệt, thẩm quyền hoặc bảo vệ bản ghi.
+Request revisions and a canonical representation can be used to detect changes. A content hash can assist verification, but it does not replace approver authentication, authority checks, or record protection.
 
-Cách xử lý thay đổi thu hẹp phạm vi cũng cần được quy định. Không tự suy ra hai role khác tên có quan hệ ít quyền hơn.
+Handling for scope-narrowing changes must also be defined. Do not assume two differently named roles have a strict subset relationship.
 
-### 5.3. Thông tin đủ để quyết định, không tiết lộ secret
+### 5.3. Sufficient info to decide without revealing secrets
 
-Người duyệt cần thấy quyền và tác động, không nhất thiết cần thấy mật khẩu hoặc private key.
+Approvers need to see privileges and impact, not passwords or private keys.
 
-Một màn hình chỉ có nút “Approve emergency” không giúp đánh giá tốt. Hồ sơ nên thể hiện vì sao đường thường không dùng được, tài nguyên nào cần khôi phục và giới hạn kết thúc.
+A screen showing only an “Approve emergency” button does not support sound assessment. Records should show why the normal path is unusable, which resources need recovery, and closure limits.
 
-Không đặt secret vào comment để hai người cùng “xác nhận đúng mật khẩu”.
+Do not put secrets into comments so two people can “confirm the right password.”
 
-### 5.4. Phê duyệt muộn không tự kéo dài cửa sổ
+### 5.4. Late approval does not automatically extend the window
 
-Nếu cửa sổ được đề nghị kết thúc lúc 02:20 và người cuối cùng duyệt lúc 02:05, quyền chỉ còn trong phần thời gian hợp lệ, trừ khi có quyết định mới thay đổi cửa sổ.
+If the proposed window ends at 02:20 and the final approver approves at 02:05, access only remains for the valid remaining time unless a new decision changes the window.
 
-Không tự cộng lại toàn bộ thời lượng từ lúc đạt quorum. Nếu đã hết khoảng hiệu lực, không kích hoạt theo yêu cầu cũ.
+Do not re-add the entire duration from the moment quorum is reached. If the validity interval has passed, do not activate the stale request.
 
-## 6. Luồng cấp quyền có kiểm soát hai người
+## 6. Privileged access issuance flow with dual control
 
 ~~~mermaid
 flowchart TD
-    A[Tạo yêu cầu khẩn cấp có phạm vi và phiên bản] --> B[Xác thực người vận hành và phân giải tuyến thẩm quyền]
-    B --> C[Thu thập các quyết định độc lập bắt buộc]
-    C --> D{Đủ người, đúng vai trò và cùng phiên bản?}
-    D -- Chưa --> E[Giữ chờ, từ chối hoặc hết hạn theo chính sách]
-    D -- Đủ --> F[Đánh giá lại trạng thái trước release]
-    F --> G{Còn hợp lệ và đúng cửa sổ?}
-    G -- Không --> E
-    G -- Có --> H[Cấp phiên hoặc quyền khẩn cấp có giới hạn]
-    H --> I[Giám sát thao tác và mọi thay đổi phạm vi]
-    I --> J[Thu hồi và xác minh trên các điểm thực thi]
-    J --> K[Hậu kiểm và khôi phục trạng thái sẵn sàng]
+    A[Create scoped and versioned emergency request] --> B[Authenticate operator and resolve authority route]
+    B --> C[Collect required independent decisions]
+    C --> D{Enough people, right roles, same revision?}
+    D -- Not yet --> E[Hold pending, deny, or expire per policy]
+    D -- Yes --> F[Re-evaluate status before release]
+    F --> G{Still valid and within window?}
+    G -- No --> E
+    G -- Yes --> H[Issue bounded emergency session or privilege]
+    H --> I[Monitor actions and any scope changes]
+    I --> J[Revoke and verify across enforcement points]
+    J --> K[Post-use review and restore readiness]
 ~~~
 
-### 6.1. Phân biệt đã duyệt với đã có quyền
+### 6.1. Distinguish approved from provisioned
 
-Một yêu cầu đạt đủ người duyệt chưa chứng minh quyền đã được cấp.
+A request achieving enough approvals does not prove privileges have been granted.
 
-Cần phân biệt các trạng thái như:
+Distinguish states such as:
 
-| Trạng thái minh họa | Ý nghĩa |
+| Illustrative state | Meaning |
 |---|---|
-| PENDING_CONTROL | Chưa đủ sự tham gia bắt buộc |
-| READY_FOR_RELEASE | Đủ điều kiện quyết định, chưa khẳng định đã cấp quyền |
-| ACTIVE | Quyền hoặc phiên đã được tạo và còn hiệu lực |
-| RELEASE_OUTCOME_UNKNOWN | Chưa biết thao tác release đã hoàn tất hay chưa |
-| REVOCATION_PENDING | Đã yêu cầu thu hồi nhưng chưa xác minh hoàn tất |
-| ACCESS_ENDED | Quyền đã được kết thúc theo bằng chứng |
-| REVIEW_PENDING | Còn hậu kiểm hoặc công việc quản trị sau sử dụng |
-| CLOSED | Đạt điều kiện đóng hồ sơ |
+| PENDING_CONTROL | Required participation not yet met |
+| READY_FOR_RELEASE | Decision conditions met; not yet claiming access granted |
+| ACTIVE | Privilege or session created and valid |
+| RELEASE_OUTCOME_UNKNOWN | Unknown whether release operation completed |
+| REVOCATION_PENDING | Revocation requested but not yet verified complete |
+| ACCESS_ENDED | Access terminated per evidence |
+| REVIEW_PENDING | Post-use review or administrative cleanup remains |
+| CLOSED | Record closure conditions met |
 
-Một triển khai có thể dùng tên hoặc mô hình trạng thái khác. Điều quan trọng là không gộp quyết định, cấp quyền, thu hồi và hậu kiểm thành một cờ thành công.
+An implementation may use different state names or models. The key is not collapsing decision, provisioning, revocation, and post-use review into one success flag.
 
-### 6.2. Kiểm tra lại trước release
+### 6.2. Re-checking before release
 
-Giữa lúc duyệt và lúc sử dụng có thể xảy ra:
+Between approval and use, the following may occur:
 
-- Tài khoản người vận hành bị khóa.
-- Người duyệt hoặc ủy quyền không còn đáp ứng điều kiện theo chính sách.
-- Yêu cầu bị hủy.
-- Tài nguyên hoặc quyền thay đổi.
-- Cửa sổ hết hạn.
-- Chính sách khẩn cấp đổi.
-- Có tín hiệu rủi ro mới.
+- Operator account gets locked.
+- Approver or delegation no longer meets policy criteria.
+- Request is canceled.
+- Resource or privilege changes.
+- Window expires.
+- Emergency policy changes.
+- New risk signals appear.
 
-Cần kiểm tra tính còn áp dụng của các quyết định trước khi cấp quyền. Bằng chứng cũ vẫn phải được giữ đúng lịch sử, ngay cả khi nó không còn đủ điều kiện cho lần kích hoạt hiện tại.
+Re-verify applicability of prior decisions before granting access. Historical evidence must still be retained even if no longer valid for the current activation.
 
-### 6.3. Xử lý đồng thời
+### 6.3. Concurrency handling
 
-Hai người có thể duyệt gần cùng lúc, hoặc một người duyệt khi yêu cầu vừa bị hủy.
+Two people may approve nearly simultaneously, or one may approve right as the request is canceled.
 
-Hệ thống cần cơ chế nhất quán như kiểm soát phiên bản hoặc giao dịch phù hợp để:
+Systems need consistency mechanisms such as optimistic version checks or proper transactions to:
 
-- Không tính hai lần cùng một quyết định.
-- Không cộng quyết định của hai phiên bản khác nhau.
-- Không cấp quyền từ yêu cầu đã hủy.
-- Không tạo nhiều release ngoài ý định.
-- Không để retry làm tăng số người được tính.
+- Avoid double-counting the same decision.
+- Avoid summing decisions across different revisions.
+- Avoid granting access from a canceled request.
+- Avoid creating unintended multiple releases.
+- Avoid letting retries inflate participant counts.
 
-Quyết định phải được thực hiện phía máy chủ từ danh tính đã xác thực. Một trường approved=true do client gửi không phải bằng chứng.
+Decisions must be evaluated server-side from authenticated identities. A client-sent `approved=true` field is not evidence.
 
-### 6.4. Timeout khi release cần đối soát
+### 6.4. Release timeouts require reconciliation
 
-Một dịch vụ có thể đã cấp quyền nhưng phản hồi bị mất. Không được mặc định “chưa cấp gì” rồi tạo thêm quyền.
+A service may have granted privileges while the response was lost. Do not assume “nothing was granted” and issue duplicate privileges.
 
-Cần giữ định danh thao tác, đối soát trạng thái thực tế và dùng cơ chế chống thực hiện trùng phù hợp. Không lưu secret trong log hoặc bản ghi retry chỉ để thuận tiện phát lại.
+Keep operation IDs, reconcile actual state, and use suitable idempotency controls. Do not store secrets in logs or retry records merely for replay convenience.
 
-Kết quả chưa xác định cần được theo dõi đến trạng thái rõ ràng.
+Uncertain outcomes must be tracked until resolved to a clear state.
 
-## 7. Quorum và khả năng hoạt động khi có sự cố
+## 7. Quorum and availability during incidents
 
-### 7.1. Mô hình m-of-n
+### 7.1. The m-of-n model
 
-Ví dụ, chính sách có thể cho phép hai trong ba người được phân công tham gia. Cách này giúp duy trì khả năng vận hành khi một người vắng mặt.
+For example, policy might allow two out of three assigned participants. This preserves operational capability when one person is absent.
 
-Cần xác định:
+Define:
 
-- n là ai và thuộc vai trò nào.
-- m áp dụng cho quyết định hoặc bước nào.
-- Có yêu cầu các vai trò khác nhau không.
-- Có yêu cầu tách với người vận hành không.
-- Người dự phòng được thêm hoặc thu hồi thế nào.
-- Quyết định từ chối ảnh hưởng ra sao.
+- Who constitutes n and which roles they hold.
+- Which decision or step m applies to.
+- Whether distinct roles are required.
+- Whether separation from the operator is required.
+- How alternates are added or revoked.
+- How denials affect the outcome.
 
-Đủ số lượng không tự đủ thẩm quyền. Hai người giữ phương tiện không thay thế một chủ thể có trách nhiệm quyết định nếu chính sách yêu cầu vai trò đó.
+Meeting headcount alone is not sufficient authority. Two media custodians do not replace an accountable decision owner if policy requires that role.
 
-### 7.2. Chuẩn bị người dự phòng thực tế
+### 7.2. Prepare realistic alternates
 
-Danh sách dự phòng cần xét ca trực, thời gian liên lạc và khả năng sử dụng phương tiện.
+Backup lists must consider shifts, contact times, and ability to use required tools.
 
-Hai người ở cùng vị trí hoặc cùng phụ thuộc một thiết bị có thể không giúp trong một số sự cố. Tuy nhiên, phân bố nhân sự cũng phải đi cùng đào tạo và quản lý phương tiện; chỉ có tên trong danh sách không chứng minh có thể tham gia.
+Two people at the same site or relying on the same device may not help in certain outages. However, geographic distribution must accompany training and tool management; a name on a list does not prove ability to participate.
 
-### 7.3. Không phụ thuộc toàn bộ vào thành phần đang cần cứu
+### 7.3. Do not rely entirely on the failing component
 
-Một tuyến break-glass cho sự cố IdP có thể không dùng được nếu cả hai người đều phải đăng nhập qua chính IdP đang lỗi.
+A break-glass path for an IdP outage fails if both participants must sign in through that failing IdP.
 
-Tương tự:
+Similarly:
 
-- Bản hướng dẫn chỉ nằm trong portal không truy cập được.
-- Mọi phương tiện chỉ lấy được từ vault đang lỗi.
-- Kênh thông báo cần cùng hệ thống danh tính bị ảnh hưởng.
-- Người dự phòng không có thiết bị hoặc authenticator hợp lệ.
+- Runbooks stored only in an inaccessible portal.
+- All media retrievable only from the failing vault.
+- Notification channels requiring the affected identity system.
+- Alternates lacking valid devices or authenticators.
 
-Cần phân tích phụ thuộc theo kịch bản và diễn tập. Không cần loại bỏ mọi phụ thuộc, nhưng phải biết tuyến bao phủ được sự cố nào.
+Analyze dependencies by scenario and drill them. Not every dependency must be eliminated, but know which failures each path covers.
 
-### 7.4. Hết thời gian chờ không tự thành chấp thuận
+### 7.4. Timeout does not automatically become approval
 
-SLA phản hồi có thể dẫn tới nhắc việc hoặc chuyển tới người dự phòng có thẩm quyền. Nó không tự biến một quyết định còn thiếu thành đủ quorum.
+Response SLAs can trigger reminders or escalate to authorized alternates. They do not turn an incomplete vote into quorum.
 
-Nếu không thể đạt điều kiện trong tình huống đặc biệt, chỉ dùng tuyến ngoại lệ đã được tổ chức cho phép. Không tự hạ m từ hai xuống một để yêu cầu tiếp tục chạy.
+If requirements cannot be met in extreme cases, use only an organizationally pre-authorized exception route. Do not silently drop m from two to one just to keep the request moving.
 
-## 8. Dual custody và phương tiện ngoại tuyến
+## 8. Dual custody and offline media
 
-### 8.1. Quy trình lấy phương tiện
+### 8.1. Media retrieval procedure
 
-Trong một số kịch bản, credential hoặc thiết bị dự phòng được giữ ngoài hệ thống trực tuyến.
+In some scenarios, backup credentials or devices are held offline.
 
-Quy trình cần xác định:
+The procedure must define:
 
-- Ai được yêu cầu.
-- Ai được giữ và bàn giao.
-- Cách xác minh người nhận.
-- Điều kiện cần có trước bàn giao.
-- Phương tiện nào được lấy.
-- Thời điểm, mục đích và người chứng kiến theo chính sách.
-- Cách trả hoặc thay thế sau sử dụng.
+- Who may request.
+- Who holds and hands over.
+- How the recipient is verified.
+- Preconditions before handover.
+- Which media may be retrieved.
+- Timestamp, purpose, and witnesses per policy.
+- Post-use return or replacement process.
 
-Một niêm phong hoặc hộp giữ có thể hỗ trợ phát hiện và kiểm soát tiếp cận vật lý. Nó không tự ngăn sao chép sau khi đã mở.
+A tamper seal or lockbox helps detect and control physical access. It does not prevent copying once opened.
 
-### 8.2. Sau khi bí mật đã được tái tạo hoặc tiết lộ
+### 8.2. After a secret is reconstructed or disclosed
 
-Nếu một người đã biết đầy đủ credential, sự cần thiết của người thứ hai ở lần lấy trước không bảo đảm họ không thể dùng lại.
+Once one person knows the full credential, requiring a second person during the previous retrieval does not stop reuse.
 
-Cần thiết kế một hoặc nhiều biện pháp phù hợp:
+Design one or more suitable controls:
 
-- Credential dùng một lần nếu hệ thống hỗ trợ thực sự.
-- Thời hạn được thực thi.
-- Thay hoặc thu hồi bí mật sau sử dụng.
-- Chặn đường truy cập không thuộc phạm vi.
-- Quản lý phiên còn tồn tại.
-- Xác minh bản dự phòng mới đã được cập nhật và dùng được.
+- Single-use credentials where truly supported by the system.
+- Enforced time limits.
+- Rotating or revoking the secret post-use.
+- Blocking out-of-scope access paths.
+- Managing remaining active sessions.
+- Verifying the new backup copy is updated and usable.
 
-Không chỉ yêu cầu người dùng xác nhận “đã quên mật khẩu”.
+Do not merely ask users to confirm “I forgot the password.”
 
-### 8.3. Kiểm soát mở khóa khác kiểm soát từng thao tác
+### 8.3. Unlocking control differs from per-action control
 
-Hai người có thể cùng kích hoạt một thiết bị hoặc kho, sau đó kho vẫn mở trong một khoảng thời gian.
+Two people may jointly unlock a device or safe, leaving the vault open for a period.
 
-Phải nói rõ ai có thể làm gì trong khoảng đó. Nếu các lần checkout không yêu cầu thêm quorum, không mô tả như mọi lần đều được hai người kiểm soát.
+Clearly state who may do what during that window. If individual checkouts require no further quorum, do not describe every checkout as dual-controlled.
 
-Điều này cũng áp dụng với khóa mật mã: quorum kích hoạt khóa không tự là phê duyệt nội dung của từng thao tác sử dụng khóa.
+This applies to cryptographic keys too: quorum to activate a key is not per-operation content approval.
 
-### 8.4. Bằng chứng ngoại tuyến
+### 8.4. Offline evidence
 
-Nếu công cụ trung tâm không hoạt động, có thể dùng hồ sơ tạm được kiểm soát và đối chiếu sau khi phục hồi.
+If central tools are down, controlled temporary records can be used and reconciled after recovery.
 
-Cần giữ đúng thời điểm, người thực hiện, phương tiện và phạm vi. Hậu kiểm không được ghi lại như một phê duyệt đã có trước.
+Preserve accurate timestamps, actors, media, and scope. Post-use review must not be recorded as prior approval.
 
-Nếu dùng tài khoản kỹ thuật chung, phải ghi giới hạn quy trách nhiệm: hồ sơ bàn giao có thể liên kết người sử dụng, nhưng hệ thống đích có thể chỉ xác thực tài khoản chung.
+If using a shared technical account, document the accountability limit: handover records may link the user, while the target system may only authenticate the shared account.
 
-## 9. Ngoại lệ khẩn cấp và tình huống không đủ người
+## 9. Emergency exceptions and understaffed situations
 
-### 9.1. Chuẩn bị trước thay vì quyết định tùy tiện
+### 9.1. Pre-plan rather than improvising
 
-Một tổ chức có thể xác định các tình huống đặc biệt cần tuyến khác với dual control thông thường. Tuyến đó cần có cơ sở thẩm quyền, tiêu chí, phạm vi, thời hạn và biện pháp bổ sung.
+An organization may define extraordinary cases needing a route different from standard dual control. That route needs authority basis, criteria, scope, duration, and compensating measures.
 
-Ví dụ, một chính sách khẩn cấp có thể cho một người được chỉ định kích hoạt một tác vụ khôi phục rất hẹp khi không liên lạc được người dự phòng, với cảnh báo và hậu kiểm bắt buộc.
+For instance, an emergency policy might let a designated individual trigger a very narrow recovery task when no alternate can be reached, with mandatory alerts and post-use review.
 
-Nếu chỉ có một người tham gia tại thời điểm cấp quyền, phải ghi đúng đó là ngoại lệ một người theo tuyến được cho phép. Không tính một người hậu kiểm sau đó như người thứ hai đã kiểm soát release trước đó.
+If only one person participated at release time, record it accurately as a one-person exception under an authorized route. Do not count a later reviewer as the second person who controlled the earlier release.
 
-### 9.2. Không có tuyến được phép thì không tự tạo
+### 9.2. Do not invent an unauthorized route
 
-Tính cấp bách không tự trao quyền sửa quorum, tắt kiểm soát hoặc sử dụng credential ngoài chính sách.
+Urgency does not confer authority to alter quorum, disable controls, or use credentials outside policy.
 
-Nếu thiếu người, cần chuyển tuyến điều phối hoặc thẩm quyền được xác định. Trạng thái chờ và lý do phải được thể hiện rõ, không che bằng một kết quả “approved” không đúng.
+If people are unavailable, escalate to coordination or designated authority. Pending states and reasons must remain visible rather than masked by a false “approved” result.
 
-### 9.3. Ngoại lệ cần được kết thúc
+### 9.3. Exceptions must be closed out
 
-Sau sử dụng, cần kiểm tra:
+Post-use checks must cover:
 
-- Phạm vi và thời lượng thực tế.
-- Credential đã tiết lộ.
-- Phiên và quyền còn tồn tại.
-- Các thay đổi cấu hình tạm thời.
-- Bằng chứng còn thiếu.
-- Trạng thái sẵn sàng của đường dự phòng.
+- Actual scope and duration.
+- Disclosed credentials.
+- Remaining sessions and privileges.
+- Temporary configuration changes.
+- Missing evidence.
+- Readiness state of backup paths.
 
-Ngoại lệ dùng lặp lại có thể cho thấy thiếu nhân sự trực, quy trình quá khó hoặc thiết kế phụ thuộc chưa phù hợp. Cần sửa nguyên nhân, không biến ngoại lệ thành cách vận hành thường ngày.
+Repeated exception use may indicate on-call staffing gaps, overly rigid procedures, or poor dependency design. Fix root causes instead of letting exceptions become daily operations.
 
-## 10. Thu hồi và khôi phục trạng thái sẵn sàng
+## 10. Revocation and readiness restoration
 
-### 10.1. Hai người chấp thuận không làm quyền tự hết hạn
+### 10.1. Two-person approval does not auto-expire privileges
 
-Dual control quản lý cổng quyết định hoặc sử dụng. PAM vẫn cần thực thi vòng đời:
+Dual control governs the decision or usage gate. PAM must still enforce the lifecycle:
 
-- Chặn phiên mới khi hết hạn.
-- Xử lý phiên đang hoạt động theo chính sách.
-- Thu hồi entitlement.
-- Xử lý token, certificate hoặc credential.
-- Xác minh trên hệ thống đích.
-- Theo dõi thất bại thu hồi.
+- Block new sessions on expiry.
+- Handle active sessions per policy.
+- Revoke entitlements.
+- Handle tokens, certificates, or credentials.
+- Verify on target systems.
+- Track revocation failures.
 
-Một trường end_at trong hồ sơ không tự đóng mọi phiên.
+An `end_at` field in a record does not close every session by itself.
 
-### 10.2. Đổi mật khẩu không thay thế xử lý phiên
+### 10.2. Password changes do not replace session handling
 
-Credential mới có thể ngăn lần xác thực mới bằng bí mật cũ, nhưng phiên đã mở có thể vẫn tồn tại.
+A new credential prevents fresh sign-ins with the old secret, yet open sessions may persist.
 
-Cần xác định các lớp còn hiệu lực và kết thúc chúng khi cần. Không đóng hồ sơ chỉ vì vault hiển thị “rotation succeeded”.
+Identify active layers and terminate them where needed. Do not close the record solely because the vault shows “rotation succeeded.”
 
-### 10.3. Vai trò người thứ hai sau sử dụng
+### 10.3. Second person's role after use
 
-Tùy chính sách, một người độc lập có thể xác nhận:
+Depending on policy, an independent person may confirm:
 
-- Quyền đã được thu hồi.
-- Credential dự phòng mới đã được quản lý.
-- Phương tiện đã trả và còn dùng được.
-- Không có thay đổi ngoài phạm vi.
-- Bằng chứng đã được liên kết.
+- Privileges were revoked.
+- New backup credentials are under management.
+- Media was returned and works.
+- No out-of-scope changes occurred.
+- Evidence is linked.
 
-Đây là một kiểm soát kết thúc hoặc hậu kiểm. Nó bổ sung cho cổng trước sử dụng, không thay thế cổng đó.
+This is a closure or post-use control. It complements pre-use gates without replacing them.
 
-### 10.4. Không quên sự cố tiếp theo
+### 10.4. Do not forget the next incident
 
-Sau khi đổi bí mật hoặc thay phương tiện, cần xác minh đường dự phòng còn hoạt động. Nếu cập nhật hệ thống đích nhưng quên bản dự phòng, lần khẩn cấp tiếp theo có thể thất bại.
+After rotating secrets or replacing media, verify the backup path still works. Updating the target while forgetting the backup copy can cause the next emergency to fail.
 
-Việc thử phải theo phạm vi được phép và không làm lộ bí mật trong log hoặc hồ sơ kiểm tra.
+Testing must stay within authorized scope and avoid exposing secrets in logs or test records.
 
-## 11. Chính sách và logic minh họa
+## 11. Illustrative policy and logic
 
-Cấu hình dưới đây chỉ diễn tả ý định, không phải cú pháp của một sản phẩm PAM. Mô hình này yêu cầu hai người duyệt độc lập ngoài người vận hành:
+The configuration below expresses intent only, not a PAM product's syntax. This model requires two independent approvers in addition to the operator:
 
 ~~~yaml
 break_glass_dual_control:
@@ -476,9 +476,9 @@ break_glass_dual_control:
     record_secrets: false
 ~~~
 
-Nếu tổ chức chọn người vận hành cộng một người duyệt độc lập, cần mô tả đúng mô hình đó thay vì sao chép con số trên.
+If an organization selects an operator plus one independent approver, accurately describe that model rather than copying the numbers above.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 evaluate_release(request_id, expected_revision):
@@ -504,117 +504,117 @@ evaluate_release(request_id, expected_revision):
     track_access_until_revocation_is_verified()
 ~~~
 
-Việc kiểm tra và reserve cần xử lý đồng thời phù hợp với kiến trúc. Không tự viết một vòng đếm số bản ghi rồi cấp quyền nếu bản ghi có thể trùng, bị thay đổi hoặc thuộc account của cùng một người.
+Checking and reservation must handle concurrency properly for the architecture. Do not write a loop counting records and granting access if records can duplicate, mutate, or belong to accounts of the same individual.
 
-## 12. Bằng chứng và giám sát
+## 12. Evidence and monitoring
 
-### 12.1. Chứng minh ai đã tham gia và vào lúc nào
+### 12.1. Proving who participated and when
 
-Một hồ sơ tốt nên liên kết được:
+A sound record should link:
 
-| Nhóm | Dữ liệu hữu ích |
+| Category | Useful data |
 |---|---|
-| Yêu cầu | ID, phiên bản, người vận hành, lý do và sự cố |
-| Phạm vi | Tài nguyên, action hoặc role, phương thức và cửa sổ |
-| Thẩm quyền | Vai trò, nguồn phân công, ủy quyền và điều kiện áp dụng |
-| Quyết định | Người thực sự tham gia, thời điểm, nội dung và kết quả |
-| Kiểm soát | Profile, số người cần, kết quả kiểm tra độc lập |
-| Release | Thời điểm, operation ID, entitlement, lease hoặc phiên liên quan |
-| Sử dụng | Tham chiếu log hoặc bản ghi phù hợp |
-| Kết thúc | Thu hồi, xử lý credential, ngoại lệ và hậu kiểm |
+| Request | ID, revision, operator, reason, and incident |
+| Scope | Resources, action or role, method, and window |
+| Authority | Role, assignment source, delegation, and applicable conditions |
+| Decisions | Actual participants, timestamps, content, and outcomes |
+| Control | Profile, required headcount, independence check results |
+| Release | Timestamp, operation ID, entitlement, lease, or related sessions |
+| Usage | Log references or corresponding recordings |
+| Closure | Revocation, credential handling, exceptions, and post-use review |
 
-Không lưu mật khẩu, OTP, PIN, private key hoặc token dùng lại trong hồ sơ. Người duyệt cần nội dung quyết định chứ không cần secret.
+Do not store passwords, OTPs, PINs, private keys, or reusable tokens in records. Approvers need decision context, not secrets.
 
-### 12.2. Không sửa lịch sử để khớp trạng thái hiện tại
+### 12.2. Do not rewrite history to match current state
 
-Nếu người duyệt đổi vai trò, bản ghi cũ vẫn cần thể hiện người đã quyết định và cơ sở thẩm quyền tại thời điểm đó.
+If an approver changes roles, old records must still reflect who decided and their authority basis at that time.
 
-Nếu quyết định không còn được tính cho kích hoạt mới theo chính sách, giữ cả sự kiện đánh giá lại. Không ghi đè tên người cũ bằng người dự phòng.
+If a decision is invalidated for a new activation per policy, keep the re-evaluation event too. Do not overwrite the original person's name with an alternate's.
 
-### 12.3. Tín hiệu cần điều tra
+### 12.3. Signals warranting investigation
 
-- Cùng một cá nhân được tính nhiều lần.
-- Người vận hành tham gia vai trò bị cấm.
-- Thay quorum hoặc nhóm duyệt ngay trước release.
-- Release trước khi đủ điều kiện.
-- Nhiều yêu cầu khác nội dung dùng lại quyết định cũ.
-- Phiên hoặc credential được sử dụng ngoài cửa sổ.
-- Sử dụng đường trực tiếp bỏ qua cổng release.
-- Ngoại lệ một người lặp lại.
-- Có release nhưng thiếu bằng chứng sử dụng hoặc thu hồi.
-- Có quyền trên đích nhưng control plane ghi thất bại.
+- Same individual counted multiple times.
+- Operator acting in a prohibited role.
+- Quorum or approval group altered right before release.
+- Release occurring before requirements are met.
+- Multiple requests with differing content reusing an old decision.
+- Sessions or credentials used outside the window.
+- Direct path usage bypassing the release gate.
+- Repeated one-person exceptions.
+- Release occurred without usage or revocation evidence.
+- Access exists at target while control plane logged failure.
 
-Không nên chỉ đo tốc độ phê duyệt. Cần theo dõi cả chất lượng phạm vi, số lần chặn sai thẩm quyền, độ trễ thu hồi và các khoảng trống bằng chứng.
+Do not measure approval speed alone. Also track scope quality, invalid-authority blocks, revocation lag, and evidence gaps.
 
-## 13. Tình huống: khôi phục một dịch vụ bằng quyền khẩn cấp
+## 13. Scenario: restoring a service with emergency privileges
 
-Một dịch vụ quan trọng gặp lỗi. Đường phê duyệt thường không đáp ứng được thời gian xử lý, nhưng tuyến break-glass đã được chuẩn bị.
+A critical service fails. The normal approval path cannot meet the handling timeframe, while a break-glass path has been prepared.
 
-Chính sách trong tình huống này yêu cầu người vận hành và một người duyệt độc lập có thẩm quyền.
+Policy in this situation requires an operator and one authorized independent approver.
 
-### 13.1. Yêu cầu ban đầu
+### 13.1. Initial request
 
-Người vận hành tạo yêu cầu:
+The operator creates the request:
 
 ~~~text
-Sự cố: INC-5271
-Tài nguyên: service-instance-02
-Quyền: tác vụ khôi phục đã định nghĩa
-Cửa sổ: 02:00–02:20
-Người vận hành: engineer-17
-Profile khẩn cấp: service-recovery
+Incident: INC-5271
+Resource: service-instance-02
+Privilege: defined recovery task
+Window: 02:00–02:20
+Operator: engineer-17
+Emergency profile: service-recovery
 ~~~
 
-Người duyệt thấy lý do đường thường không dùng được, phạm vi tác vụ và điều kiện kết thúc. Họ xác thực và quyết định trên đúng phiên bản.
+The approver sees why the normal path is unusable, the task scope, and closure conditions. They authenticate and decide on the exact revision.
 
-Nếu người duyệt hoàn tất lúc 02:05, yêu cầu chỉ còn phần cửa sổ hợp lệ đến 02:20. Hệ thống không tự dời hết hạn tới 02:25.
+If the approver finishes at 02:05, the request only keeps its valid window until 02:20. The system does not automatically shift expiry to 02:25.
 
-### 13.2. Thay đổi phạm vi
+### 13.2. Scope change
 
-Trong lúc làm việc, người vận hành phát hiện cần thêm một máy chủ và quyền sửa cấu hình.
+Mid-task, the operator discovers an additional host and configuration-edit privileges are needed.
 
-Đây không còn là nội dung ban đầu. Cần cập nhật hoặc tạo yêu cầu theo chính sách, lấy quyết định đúng phạm vi và kiểm tra lại trước khi cấp thêm quyền.
+This is no longer the original content. Update or create a request per policy, obtain an appropriately scoped decision, and re-verify before granting additional access.
 
-Một câu “đã duyệt khẩn cấp rồi” không bao phủ mọi hành động phát sinh.
+Saying “emergency was already approved” does not cover every newly arising action.
 
-### 13.3. Kết thúc
+### 13.3. Closure
 
-Khi xử lý xong:
+Once handling finishes:
 
-1. Phiên và quyền tạm thời được kết thúc.
-2. Credential đã tiết lộ được xử lý nếu có.
-3. Kết quả trên đích được xác minh.
-4. Các thao tác được đối chiếu với yêu cầu.
-5. Người độc lập thực hiện bước kiểm tra kết thúc theo chính sách.
-6. Hồ sơ được đóng khi đạt đủ điều kiện, không chỉ khi dịch vụ đã chạy lại.
+1. Temporary sessions and privileges are terminated.
+2. Disclosed credentials are handled if applicable.
+3. Outcomes on targets are verified.
+4. Actions are reconciled against the request.
+5. An independent party performs closure checks per policy.
+6. The record is closed once conditions are met, not merely when the service comes back up.
 
-Nếu thu hồi thất bại, trạng thái phải thể hiện còn việc cần xử lý. Dịch vụ hoạt động trở lại không tự chứng minh quyền khẩn cấp đã hết.
+If revocation fails, status must show work remains pending. The service returning to normal does not prove emergency access has ended.
 
-## 14. Diễn tập và tiêu chí kiểm chứng
+## 14. Drills and verification criteria
 
-Diễn tập nên bao phủ cả khả năng sử dụng khi có sự cố và khả năng chặn một người tự làm mọi việc. Thực hiện trong phạm vi được cho phép và có kế hoạch khôi phục.
+Drills should cover both incident usability and blocking a single person from doing everything alone. Execute within authorized scope with a recovery plan.
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test case | Expected result |
 |---|---|
-| Chỉ có một quyết định khi cần hai | Không release |
-| Một người dùng hai account | Không được tính như hai cá nhân |
-| Người vận hành tự duyệt trong mô hình cấm | Bị chặn |
-| Người duyệt không có thẩm quyền với đích | Quyết định không được tính |
-| Người được ủy quyền đã hết hạn | Không dùng ủy quyền cũ |
-| Hai quyết định thuộc hai phiên bản | Không ghép thành đủ quorum |
-| Request đổi quyền hoặc tài nguyên sau phê duyệt | Không dùng lại quyết định ngoài phạm vi |
-| Một người gửi cùng quyết định nhiều lần | Không tạo thêm phiếu hoặc release |
-| Duyệt và hủy xảy ra gần đồng thời | Không cấp quyền từ trạng thái đã mất hiệu lực |
-| Quorum đạt sau khi cửa sổ hết | Không kích hoạt yêu cầu cũ |
-| Timeout khi release | Có đối soát và không tạo quyền trùng ngoài ý định |
-| Người quản trị sửa quorum hoặc nhóm duyệt | Có kiểm soát thẩm quyền, lịch sử và giám sát |
-| Vault hoặc IdP chính lỗi | Tuyến dự phòng hoạt động đúng kịch bản đã thiết kế |
-| Không đủ người trong SLA | Chuyển tuyến hợp lệ, không tự hạ quorum |
-| Bí mật ngoại tuyến đã được mở | Có quản lý sử dụng lại, thay hoặc thu hồi theo chính sách |
-| Chỉ có quorum mở kho | Không báo sai rằng mọi checkout đều có dual control |
-| Hết hạn khi phiên còn mở | Quyền và phiên được xử lý đúng cơ chế công bố |
-| Thu hồi thất bại | Không đóng hồ sơ như đã hoàn tất |
-| Kết thúc diễn tập | Phương tiện và tuyến dự phòng sẵn sàng cho lần tiếp theo |
-| Kiểm tra bằng chứng | Đúng người, đúng thời điểm, đúng phạm vi và không lộ secret |
+| Only one decision when two required | No release |
+| One person using two accounts | Not counted as two individuals |
+| Operator self-approving in disallowed model | Blocked |
+| Approver lacking authority over target | Decision not counted |
+| Expired delegation | Old delegation not used |
+| Two decisions across two revisions | Cannot combine into quorum |
+| Request alters privilege or resource post-approval | Old decision not reused out of scope |
+| One person submits same decision repeatedly | Does not inflate votes or releases |
+| Approval and cancellation happen nearly simultaneously | Does not grant access from invalidated state |
+| Quorum reached after window ends | Stale request not activated |
+| Timeout during release | Reconciled with no unintended duplicate grants |
+| Admin edits quorum or approval group | Authority control, history, and monitoring enforced |
+| Primary vault or IdP fails | Backup path works per designed scenario |
+| Insufficient people within SLA | Escalates validly; does not auto-lower quorum |
+| Offline secret opened | Reuse, rotation, or revocation managed per policy |
+| Quorum only unlocks vault | Does not falsely report every checkout as dual-controlled |
+| Expiry while session remains open | Access and session handled per documented mechanism |
+| Revocation fails | Record not closed as completed |
+| End of drill | Media and backup path ready for next time |
+| Evidence audit | Right people, timestamps, scope, and no exposed secrets |
 
-Dual control có hiệu lực khi một cá nhân thực sự không thể tự vượt cổng nhạy cảm đã xác định. Trong break-glass, điều đó cần đi cùng thẩm quyền rõ, quyết định gắn với cùng phạm vi, khả năng hoạt động trong sự cố và quy trình thu hồi được kiểm chứng sau khi quyền đã được sử dụng.
+Dual control is effective when one individual truly cannot bypass a defined sensitive gate alone. In break-glass, that must pair with clear authority, decisions bound to identical scope, survivability during incidents, and verified revocation procedures after privileges have been used.

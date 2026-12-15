@@ -1,14 +1,14 @@
-# Data flow evidence: thu thập và xác minh bằng chứng về luồng dữ liệu
+# Data flow evidence: collecting and verifying evidence of data flows
 
-**Data flow evidence** là tập hợp bằng chứng có thể kiểm tra được, dùng để chứng minh dữ liệu thực sự đi từ đâu, qua thành phần nào, vượt qua ranh giới tin cậy nào, được xử lý hoặc biến đổi ra sao và đi đến đích nào. Bằng chứng có thể đến từ thiết kế kiến trúc, cấu hình triển khai, log, trace, event, schema, kiểm tra quyền, network telemetry, kiểm thử có kiểm soát và hồ sơ vận hành.
+**Data flow evidence** is a verifiable body of evidence proving where data actually originates, which components it traverses, which trust boundaries it crosses, how it is processed or transformed, and which destinations it reaches. Evidence can come from architectural designs, deployment configurations, logs, traces, events, schemas, permission checks, network telemetry, controlled tests, and operational records.
 
-Một sơ đồ luồng dữ liệu cho biết kiến trúc dự kiến. Nó không tự chứng minh hệ thống đang chạy đúng như sơ đồ. Một log đơn lẻ có thể cho biết một request đã đến service, nhưng chưa chắc chứng minh dữ liệu nào được đọc, có được gửi sang hệ thống khác hay không, hoặc có bị ghi vào file tạm. Vì vậy, đánh giá bảo mật cần liên kết nhiều nguồn bằng chứng với cùng một hoạt động, tài sản, thời điểm và phiên bản triển khai.
+A data flow diagram shows the intended architecture. It does not prove the running system matches the diagram. A single log entry may show a request reached a service, yet fail to prove which data was read, whether it was sent to another system, or whether it was written to a temporary file. Security assessments therefore require correlating multiple evidence sources against the same activity, asset, timestamp, and deployed version.
 
-Trong quản lý attack surface, bằng chứng luồng dữ liệu giúp xác định nơi dữ liệu nhạy cảm được thu thập, sao chép, biến đổi, lưu trữ, chia sẻ và xóa. Nó hỗ trợ xác minh trust boundary, quyền truy cập, mã hóa, logging, retention, data residency, third-party integration và đường đi của dữ liệu khi có sự cố. Mục tiêu là tạo ra một mô tả có thể truy nguyên và kiểm chứng, đủ để đánh giá rủi ro, ưu tiên kiểm soát và điều tra mà không thu thập quá mức dữ liệu cá nhân hoặc bí mật.
+In attack surface management, data flow evidence helps pinpoint where sensitive data is collected, copied, transformed, stored, shared, and deleted. It supports verifying trust boundaries, access controls, encryption, logging, retention, data residency, third-party integrations, and data paths during incidents. The goal is to build a traceable, verifiable picture sufficient to assess risk, prioritize controls, and investigate incidents without over-collecting personal data or secrets.
 
-## Data flow evidence nằm ở đâu trong kiến trúc?
+## Where Does Data Flow Evidence Live in the Architecture?
 
-Luồng dữ liệu có thể đi qua browser/mobile client, API gateway, application service, message broker, worker, database, object storage, analytics platform, SaaS và đối tác bên ngoài. Mỗi lần dữ liệu đi qua một thành phần, giao thức, tài khoản dịch vụ hoặc trust boundary đều có thể tạo bằng chứng cần thiết.
+Data flows can traverse browser/mobile clients, API gateways, application services, message brokers, workers, databases, object storage, analytics platforms, SaaS tools, and external partners. Each time data crosses a component, protocol, service account, or trust boundary, it can emit necessary evidence.
 
 ~~~mermaid
 flowchart LR
@@ -30,192 +30,192 @@ flowchart LR
     CORR --> REVIEW[Flow verification]
 ~~~
 
-Sơ đồ mô tả các nguồn evidence có thể được liên kết. Không phải hệ thống nào cũng có đầy đủ telemetry ở mọi chặng. Khi một chặng không có log hoặc trace, cần ghi rõ giới hạn quan sát thay vì suy luận rằng dữ liệu không đi qua đó.
+This diagram shows evidence sources that can be correlated. Not every system has full telemetry at every hop. When a hop lacks logs or traces, explicitly document the observation gap rather than assuming data did not pass through it.
 
-### Những câu hỏi bằng chứng phải trả lời
+### Questions Evidence Must Answer
 
-- Dữ liệu được tạo ra hoặc thu thập ở đâu?
-- Chủ thể nào hoặc hệ thống nào khởi tạo hoạt động?
-- Dữ liệu thuộc loại nào và có độ nhạy cảm ra sao?
-- Thành phần nào đọc, ghi, biến đổi, sao chép hoặc truyền dữ liệu?
-- Giao thức, endpoint, queue, topic, bucket hoặc database nào được sử dụng?
-- Dữ liệu đi qua trust boundary hoặc network zone nào?
-- Identity nào thực hiện thao tác và quyền nào được áp dụng?
-- Dữ liệu được mã hóa ở đường truyền và khi lưu trữ như thế nào?
-- Dữ liệu được gửi cho processor, vendor hoặc region nào?
-- Bản sao, cache, log, backup và file tạm tồn tại trong bao lâu?
-- Bằng chứng nào xác nhận hoạt động đã hoàn tất hoặc thất bại?
-- Có khoảng trống telemetry nào khiến kết luận chưa chắc chắn?
+- Where was the data created or collected?
+- Which principal or system initiated the activity?
+- What category of data is it, and how sensitive is it?
+- Which components read, wrote, transformed, copied, or transmitted the data?
+- Which protocols, endpoints, queues, topics, buckets, or databases were used?
+- Which trust boundaries or network zones did the data cross?
+- Which identity performed the operation, and what permissions applied?
+- How was the data encrypted in transit and at rest?
+- Which processors, vendors, or regions received the data?
+- How long do copies, caches, logs, backups, and temporary files persist?
+- What evidence confirms the operation succeeded or failed?
+- What telemetry gaps leave conclusions uncertain?
 
-## Phân biệt sơ đồ, khai báo và bằng chứng thực tế
+## Distinguishing Diagrams, Declarations, and Runtime Evidence
 
-Các loại thông tin về data flow có vai trò khác nhau. Không nên coi mọi tài liệu mô tả là bằng chứng runtime.
+Different artifacts about data flows serve distinct purposes. Do not treat every descriptive document as runtime proof.
 
-| Loại thông tin | Điều nó cho biết | Giới hạn |
+| Information Type | What It Tells You | Limitations |
 |---|---|---|
-| Data flow diagram | Thành phần, luồng và trust boundary dự kiến | Có thể lỗi thời hoặc chưa phản ánh runtime |
-| Architecture decision/design | Lý do và thiết kế kiểm soát được lựa chọn | Không chứng minh cấu hình đang áp dụng |
-| API/schema contract | Cấu trúc payload, endpoint và field được hỗ trợ | Không cho biết mọi dữ liệu thực tế đã đi qua |
-| IaC/configuration | Desired state của resource và kết nối | Có thể khác actual state hoặc runtime behavior |
-| Runtime log | Sự kiện mà thành phần ghi nhận | Có thể thiếu, bị lọc, sai thời gian hoặc bị sửa |
-| Distributed trace | Quan hệ giữa các span trong một request | Không nhất thiết ghi nội dung payload hoặc mọi async hop |
-| Network telemetry | Kết nối, địa chỉ, cổng, byte và thời điểm | Thường không chứng minh chính xác nội dung dữ liệu |
-| Database audit | Hoạt động truy cập hoặc thay đổi database | Không bao phủ dữ liệu trước/sau database |
-| Test evidence | Hành vi quan sát được trong một tình huống kiểm thử | Chỉ áp dụng cho scope, thời điểm và điều kiện đã test |
-| Partner receipt | Hệ thống ngoài xác nhận nhận hoặc xử lý | Cần xác minh identity, tính toàn vẹn và ý nghĩa receipt |
+| Data flow diagram | Intended components, flows, and trust boundaries | May be outdated or diverge from runtime |
+| Architecture decision/design | Rationale and chosen control design | Does not prove deployed configuration |
+| API/schema contract | Supported payload structures, endpoints, and fields | Does not show all actual data passed |
+| IaC/configuration | Desired state of resources and connections | May differ from actual state or runtime behavior |
+| Runtime logs | Events recorded by components | May be incomplete, filtered, clock-skewed, or tampered |
+| Distributed traces | Span relationships within a request | Do not always capture payloads or every async hop |
+| Network telemetry | Connections, addresses, ports, bytes, and timing | Usually does not prove exact payload contents |
+| Database audits | Database access or mutation activity | Does not cover data before or after the database |
+| Test evidence | Behavior observed under a test case | Applies only to tested scope, time, and conditions |
+| Partner receipts | External system confirming receipt or processing | Must verify identity, integrity, and receipt semantics |
 
-Kết luận tốt thường dựa trên nhiều lớp: thiết kế xác định luồng dự kiến, cấu hình xác định endpoint được phép, telemetry cho biết hoạt động thực tế, còn kiểm thử xác nhận hành vi trong điều kiện cụ thể.
+Sound conclusions combine multiple layers: designs define intended flows, configurations define permitted endpoints, telemetry shows actual activity, and tests verify behavior under concrete conditions.
 
-## Xác định phạm vi và phân loại dữ liệu
+## Scoping and Classifying Data
 
-Trước khi thu thập evidence, cần xác định loại dữ liệu và ranh giới cần đánh giá. Không thể chọn đúng telemetry nếu không biết dữ liệu nào cần theo dõi và câu hỏi bảo mật nào cần trả lời.
+Before gathering evidence, define the data types and boundaries under review. You cannot pick the right telemetry without knowing which data to track and which security questions to answer.
 
-### Phân loại dữ liệu
+### Data Classification
 
-Nhóm dữ liệu thường gặp:
+Common data categories:
 
-- Dữ liệu định danh cá nhân, thông tin liên hệ và tài khoản.
-- Thông tin xác thực, token, session identifier và khóa bí mật.
-- Dữ liệu tài chính, thanh toán và giao dịch.
-- Dữ liệu sức khỏe hoặc dữ liệu nhạy cảm theo quy định.
-- Nội dung nghiệp vụ, tài liệu nội bộ và intellectual property.
-- Telemetry, log, trace, crash dump và support bundle.
-- Metadata như tenant ID, device ID, IP, location hoặc usage pattern.
-- Dữ liệu dẫn xuất, bản tổng hợp, embedding, feature và bản sao.
+- Personal identifiers, contact details, and account information.
+- Authentication credentials, tokens, session identifiers, and secret keys.
+- Financial, payment, and transaction data.
+- Health data or regulated sensitive data.
+- Business content, internal documents, and intellectual property.
+- Telemetry, logs, traces, crash dumps, and support bundles.
+- Metadata such as tenant IDs, device IDs, IPs, locations, or usage patterns.
+- Derived data, aggregates, embeddings, features, and copies.
 
-Metadata cũng có thể nhạy cảm. Một trace không chứa payload vẫn có thể tiết lộ tenant, người dùng, endpoint nội bộ, tên tài nguyên hoặc mô hình hoạt động. Phân loại cần xét cả khả năng liên kết dữ liệu và nguy cơ suy luận.
+Metadata can also be sensitive. A trace lacking a payload can still expose tenants, users, internal endpoints, resource names, or operational patterns. Classification must consider data-linking potential and inference risks.
 
-### Xác định lifecycle
+### Mapping the Lifecycle
 
-Với từng loại dữ liệu, ghi lại:
+For each data type, document:
 
-1. Collection: nơi và lý do thu thập.
-2. Ingress: endpoint, giao thức và identity tiếp nhận.
-3. Processing: service, worker, rule hoặc model xử lý.
-4. Transformation: masking, tokenization, aggregation, enrichment hoặc format conversion.
-5. Storage: database, object store, cache, index và backup.
-6. Sharing: API, queue, export, vendor và analytics destination.
-7. Retention: thời hạn hoạt động và archive.
-8. Deletion: xóa, tombstone, crypto-erasure hoặc hết hạn backup.
+1. Collection: where and why it is collected.
+2. Ingress: receiving endpoints, protocols, and identities.
+3. Processing: services, workers, rules, or models processing it.
+4. Transformation: masking, tokenization, aggregation, enrichment, or format conversion.
+5. Storage: databases, object stores, caches, indexes, and backups.
+6. Sharing: APIs, queues, exports, vendors, and analytics destinations.
+7. Retention: active and archive retention windows.
+8. Deletion: deletion, tombstones, crypto-erasure, or backup expiration.
 
-Một flow có thể có nhiều nhánh và nhiều bản sao. Evidence cần theo dõi cả nhánh lỗi, retry, dead-letter queue, cache, log và bản export, không chỉ đường xử lý thành công chính.
+A single flow can have multiple branches and copies. Evidence must trace error branches, retries, dead-letter queues, caches, logs, and exports—not only the primary success path.
 
-## Data flow inventory và flow identifier
+## Data Flow Inventory and Flow Identifiers
 
-Mỗi luồng nên có định danh ổn định để liên kết sơ đồ, telemetry, test, risk và owner. Không dùng tên service chung làm định danh duy nhất nếu service có nhiều flow khác nhau.
+Every flow should hold a stable identifier linking diagrams, telemetry, tests, risks, and owners. Avoid using a generic service name as the sole identifier when a service handles multiple distinct flows.
 
-Một flow record nên chứa:
+A flow record should include:
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Flow ID | Định danh ổn định của luồng |
-| Flow name | Tên nghiệp vụ dễ hiểu |
-| Owner | Team chịu trách nhiệm |
-| Source | User, device, service, database hoặc partner |
+| Flow ID | Stable identifier for the flow |
+| Flow name | Human-readable business name |
+| Owner | Accountable team |
+| Source | User, device, service, database, or partner |
 | Entry point | API, topic, upload, webhook, scheduled job |
-| Data classes | Loại dữ liệu và mức nhạy cảm |
-| Processing components | Service, worker, library, model và platform |
+| Data classes | Data types and sensitivity levels |
+| Processing components | Services, workers, libraries, models, and platforms |
 | Transformations | Masking, encryption, aggregation, tokenization |
-| Destinations | Database, bucket, queue, SaaS, partner hoặc region |
-| Trust boundaries | Zone, account, tenant, network và organization |
-| Identity and policy | Principal, permission, purpose và approval |
-| Protocol | HTTPS, gRPC, database protocol, queue hoặc file transfer |
-| Protection | TLS, encryption at rest, key ownership và integrity |
-| Retention/deletion | TTL, archive, backup và deletion evidence |
-| Evidence sources | Log, trace, audit event, config snapshot và test |
-| Version | Schema, service release, deployment và policy version |
-| Review | Last verified, next review và change trigger |
+| Destinations | Databases, buckets, queues, SaaS, partners, or regions |
+| Trust boundaries | Zones, accounts, tenants, networks, and organizations |
+| Identity and policy | Principals, permissions, purpose, and approvals |
+| Protocol | HTTPS, gRPC, database protocols, queues, or file transfers |
+| Protections | TLS, encryption at rest, key ownership, and integrity |
+| Retention/deletion | TTLs, archives, backups, and deletion evidence |
+| Evidence sources | Logs, traces, audit events, config snapshots, and tests |
+| Version | Schema, service release, deployment, and policy versions |
+| Review | Last verified, next review, and change triggers |
 
-Flow ID cần được đưa vào metadata của trace/event khi phù hợp. Nếu không thể gắn ID trực tiếp, dùng mapping versioned giữa route, topic, schema, resource và flow. Mapping cần có hiệu lực theo thời gian để tránh gán nhầm telemetry của release cũ vào flow mới.
+Include the Flow ID in trace/event metadata where appropriate. When IDs cannot be attached directly, maintain versioned mappings across routes, topics, schemas, resources, and flows. Mappings must be time-bounded so telemetry from old releases is not misattributed to new flows.
 
-## Thu thập evidence tại từng chặng
+## Collecting Evidence at Each Hop
 
-### Source và ingress
+### Source and Ingress
 
-Evidence tại source/ingress có thể gồm:
+Evidence at source/ingress may include:
 
-- API gateway/WAF access event.
-- Authentication event và identity provider audit.
-- Request ID, route, method, client application và timestamp.
-- Schema version, content type, payload size và validation result.
-- Upload metadata, file digest và malware scan result.
-- Webhook sender identity, signature verification và replay check.
+- API gateway/WAF access events.
+- Authentication events and identity provider audits.
+- Request ID, route, method, client application, and timestamp.
+- Schema version, content type, payload size, and validation outcome.
+- Upload metadata, file digests, and malware scan results.
+- Webhook sender identity, signature verification, and replay checks.
 
-Không ghi toàn bộ request body chỉ để chứng minh luồng. Ưu tiên metadata, field classification, payload digest nếu phù hợp và kết quả validation. Nếu phải lưu mẫu payload để điều tra, cần approval, masking, giới hạn truy cập và retention ngắn.
+Never log full request bodies merely to prove a flow occurred. Prefer metadata, field classifications, payload digests where appropriate, and validation outcomes. If sample payloads must be retained for investigation, require approval, masking, restricted access, and short retention.
 
-### Application service và transformation
+### Application Services and Transformations
 
-Service evidence nên cho biết:
+Service evidence should show:
 
-- Component/build version và deployment environment.
-- Flow ID, operation name và correlation ID.
-- Input/output schema version.
-- Transformation đã áp dụng, ví dụ redaction hoặc tokenization.
-- Authorization decision reference và policy version.
-- Destination logical ID hoặc resource reference.
-- Result, error class và retry state.
+- Component/build version and deployment environment.
+- Flow ID, operation name, and correlation ID.
+- Input/output schema versions.
+- Applied transformations, such as redaction or tokenization.
+- Authorization decision references and policy versions.
+- Logical destination IDs or resource references.
+- Outcomes, error classes, and retry states.
 
-Không log giá trị secret hoặc dữ liệu cá nhân nguyên văn. Để xác minh masking, có thể dùng test fixture tổng hợp, assertion, policy result và checksum của artifact test thay vì lưu payload thật.
+Never log raw secrets or verbatim personal data. To prove masking works, use synthetic test fixtures, assertions, policy outputs, and test artifact checksums instead of storing real payloads.
 
-### Queue và asynchronous processing
+### Queues and Asynchronous Processing
 
-Queue làm mất quan hệ request-response trực tiếp. Evidence cần nối producer, message và consumer:
+Queues break direct request-response links. Evidence must connect producers, messages, and consumers:
 
-- Producer service identity và publish event ID.
-- Topic/queue, schema version và message key.
-- Message ID, correlation ID và causation ID.
-- Timestamp publish, receive, retry và completion.
-- Consumer identity, worker version và result.
-- Dead-letter reason và replay reference.
+- Producer service identity and publish event ID.
+- Topic/queue, schema version, and message key.
+- Message ID, correlation ID, and causation ID.
+- Publish, receive, retry, and completion timestamps.
+- Consumer identity, worker version, and outcome.
+- Dead-letter reasons and replay references.
 
-Không dùng message ID đơn lẻ thay cho correlation ID của nghiệp vụ. Một event có thể tạo nhiều message hoặc một message được xử lý nhiều lần. Cần lưu retry/attempt để nhận biết duplicate và bảo đảm evidence không khẳng định "đã xử lý một lần" khi thực tế có thể đã xử lý nhiều lần.
+Do not use a single message ID in place of a business correlation ID. One event can spawn multiple messages, or one message may be processed repeatedly. Record retry/attempt counts to spot duplicates and ensure evidence does not claim "processed once" when multiple attempts occurred.
 
-### Database và storage
+### Databases and Storage
 
-Nguồn evidence:
+Evidence sources:
 
-- Database audit log, query/statement event hoặc access event.
-- Resource ID, table/collection/bucket reference và operation type.
-- Principal/service identity, transaction ID và timestamp.
-- Encryption/key reference, region và storage class.
-- Object version, retention lock hoặc deletion marker.
-- Backup/restore event và lifecycle policy.
+- Database audit logs, query/statement events, or access events.
+- Resource IDs, table/collection/bucket references, and operation types.
+- Principal/service identities, transaction IDs, and timestamps.
+- Encryption/key references, regions, and storage classes.
+- Object versions, retention locks, or deletion markers.
+- Backup/restore events and lifecycle policies.
 
-Không phải database audit nào cũng ghi đủ row-level detail. Cần hiểu chính xác database engine ghi query, principal hay từng row; không suy luận rằng không có event nghĩa là không có truy cập.
+Not all database audits log row-level detail. Know precisely whether the database engine logs queries, principals, or individual rows; never infer that absence of an event proves absence of access.
 
-### External processor và partner
+### External Processors and Partners
 
-Khi dữ liệu rời khỏi ranh giới tổ chức, cần evidence về:
+When data crosses organizational boundaries, collect evidence covering:
 
-- Đối tác và legal/service purpose được phê duyệt.
-- Endpoint, region, account hoặc processor identity.
-- TLS peer/certificate identity hoặc cơ chế xác thực API.
-- Payload schema, data classes và transformation trước khi gửi.
-- Request/reference ID và receipt/callback.
-- Retry, timeout, delivery status và deletion/return evidence.
-- Hợp đồng, data processing agreement và retention terms liên quan.
+- Approved partner and legal/service purpose.
+- Endpoint, region, account, or processor identity.
+- TLS peer/certificate identity or API authentication mechanism.
+- Payload schema, data classes, and pre-send transformations.
+- Request/reference IDs and receipts/callbacks.
+- Retries, timeouts, delivery status, and deletion/return evidence.
+- Applicable contracts, data processing agreements, and retention terms.
 
-Một HTTP 2xx chỉ cho biết một endpoint trả response thành công theo giao thức. Nó không nhất thiết chứng minh processor đã lưu, xóa hoặc xử lý dữ liệu theo yêu cầu. Cần phân biệt transport acknowledgment, business acknowledgment và bằng chứng hoàn thành tác vụ.
+An HTTP 2xx indicates only that an endpoint returned a protocol-level success response. It does not prove the processor stored, deleted, or processed data as requested. Distinguish transport acknowledgments, business acknowledgments, and completion proofs.
 
-## Correlation: liên kết nhiều nguồn bằng chứng
+## Correlation: Linking Multiple Evidence Sources
 
-Một hoạt động có thể tạo hàng chục event tại nhiều service. Để dựng lại luồng, cần correlation strategy nhất quán.
+A single operation can emit dozens of events across services. Reconstructing the flow requires a consistent correlation strategy.
 
-### Các identifier thường dùng
+### Common Identifiers
 
-- **Trace ID:** liên kết các span trong một distributed trace.
-- **Span ID:** định danh một đơn vị công việc trong trace.
-- **Request ID:** định danh một request ở một boundary cụ thể.
-- **Correlation ID:** liên kết hoạt động nghiệp vụ qua nhiều request hoặc hệ thống.
-- **Causation ID:** cho biết event/message nào gây ra event/message hiện tại.
-- **Message ID:** định danh message cụ thể.
-- **Job ID:** định danh tác vụ nền.
-- **Transaction ID:** liên kết thay đổi trong transaction hoặc workflow.
-- **Flow ID:** định danh luồng nghiệp vụ được đánh giá.
+- **Trace ID:** links spans within a distributed trace.
+- **Span ID:** identifies one unit of work inside a trace.
+- **Request ID:** identifies a request at a specific boundary.
+- **Correlation ID:** links a business activity across multiple requests or systems.
+- **Causation ID:** identifies which event/message triggered the current event/message.
+- **Message ID:** identifies a specific message.
+- **Job ID:** identifies a background job.
+- **Transaction ID:** links mutations inside a transaction or workflow.
+- **Flow ID:** identifies the business data flow under evaluation.
 
-Không gộp tất cả vào một trường. Trace ID có thể thay đổi khi một tác vụ được tách thành workflow mới; correlation ID nghiệp vụ có thể tồn tại qua nhiều trace. Message ID xác định message, còn causation ID cho biết quan hệ nhân quả.
+Do not collapse all of these into one field. A Trace ID may change when work forks into a new workflow; a business Correlation ID can span multiple traces. Message IDs identify messages, whereas Causation IDs express causal links.
 
-### Ví dụ trace và event
+### Example Trace and Event
 
 ~~~json
 {
@@ -239,248 +239,248 @@ Không gộp tất cả vào một trường. Trace ID có thể thay đổi khi
 }
 ~~~
 
-Đây là ví dụ metadata minh họa. Actor và tenant reference phải là định danh nội bộ được bảo vệ; nếu log được chuyển sang hệ thống có phạm vi người xem rộng hơn, cần pseudonymize hoặc giới hạn khả năng liên kết. Không đưa access token, email, tên người dùng, file content hoặc dữ liệu nhạy cảm vào event.
+This is illustrative metadata. Actor and tenant references must be protected internal identifiers; if logs are forwarded to broader audiences, pseudonymize or restrict linkability. Never include access tokens, emails, usernames, file contents, or sensitive data in events.
 
-## Distributed tracing và giới hạn quan sát
+## Distributed Tracing and Visibility Limits
 
-Distributed tracing giúp theo dõi request qua nhiều service. OpenTelemetry là một bộ tiêu chuẩn và công cụ phổ biến để tạo, truyền và thu thập traces, metrics và logs.
+Distributed tracing tracks requests across services. OpenTelemetry is a common standard and toolkit for generating, propagating, and collecting traces, metrics, and logs.
 
-Một trace có thể cho biết:
+A trace can show:
 
-- Service nào gọi service nào.
-- Span bắt đầu/kết thúc và latency.
-- Status/error và operation name.
-- Một số attribute như route, peer service, messaging system.
-- Quan hệ parent-child hoặc link giữa các span.
+- Which service called which service.
+- Span start/end times and latency.
+- Status/errors and operation names.
+- Attributes such as route, peer service, and messaging system.
+- Parent-child relationships or links between spans.
 
-Trace thường không phải bằng chứng đầy đủ về nội dung data flow. Sampling có thể bỏ qua request; instrumentation có thể thiếu ở một service; asynchronous job có thể dùng span link thay vì parent-child; span có thể kết thúc trước khi downstream processing hoàn tất. Cần ghi rõ sampling rate, instrumentation coverage và thời điểm collector mất dữ liệu.
+Traces rarely constitute complete proof of data flow payloads. Sampling may drop requests; instrumentation may be missing in a service; async jobs may use span links instead of parent-child spans; spans may close before downstream processing finishes. Document sampling rates, instrumentation coverage, and collector drops.
 
-Không bật capture payload mặc định trong tracing. Payload có thể chứa credential, personal data, payment data hoặc business secret. Nếu cần debug nội dung, dùng synthetic data hoặc cơ chế capture có approval, masking, access control và thời hạn rõ.
+Never enable payload capture by default in tracing. Payloads can hold credentials, personal data, payment data, or trade secrets. When content debugging is necessary, use synthetic data or approved capture mechanisms with masking, access controls, and strict expirations.
 
-### Propagation qua message và async boundary
+### Propagation Across Messages and Async Boundaries
 
-Khi publish message, producer có thể truyền trace context trong message headers. Consumer tiếp tục trace hoặc tạo trace mới có link đến context trước đó. Nếu header do client/partner gửi, không được tin nó như identity hoặc authorization claim; trace context chỉ phục vụ correlation và có thể bị giả mạo.
+When publishing messages, producers may propagate trace context in message headers. Consumers continue the trace or start a new trace linked to the prior context. If headers originate from clients or partners, never trust them as identity or authorization claims; trace context serves correlation only and can be spoofed.
 
-Trace propagation cần:
+Trace propagation requires:
 
-- Validate định dạng và giới hạn kích thước header.
-- Không cho trace metadata thay thế actor identity.
-- Không đưa dữ liệu nhạy cảm vào baggage.
-- Dùng span link khi quan hệ xử lý không phải parent-child đơn giản.
-- Ghi message ID và causation ID để đối chiếu queue audit.
-- Giữ trace context khi retry nhưng tạo attempt identity riêng.
+- Validating header formats and capping header sizes.
+- Never letting trace metadata substitute for actor identity.
+- Keeping sensitive data out of baggage.
+- Using span links when processing is not simple parent-child.
+- Recording message IDs and causation IDs to reconcile with queue audits.
+- Preserving trace context across retries while giving each attempt its own identity.
 
-## Network evidence và xác minh trust boundary
+## Network Evidence and Verifying Trust Boundaries
 
-Network telemetry có thể cho biết source/destination, protocol, port, byte count, connection time, DNS resolution và firewall decision. Nó giúp xác định dữ liệu có đi qua network zone hoặc endpoint không được dự kiến.
+Network telemetry shows sources/destinations, protocols, ports, byte counts, connection timestamps, DNS resolutions, and firewall decisions. It helps verify whether data traversed unexpected network zones or endpoints.
 
-Nguồn evidence:
+Evidence sources:
 
-- Firewall/security group rule và change event.
-- VPC/VNet flow log hoặc network flow telemetry.
-- DNS query/response log.
-- Proxy, service mesh và egress gateway log.
+- Firewall/security group rules and change events.
+- VPC/VNet flow logs or network flow telemetry.
+- DNS query/response logs.
+- Proxy, service mesh, and egress gateway logs.
 - TLS handshake/certificate metadata.
-- API gateway, WAF và load balancer log.
-- Packet capture có phạm vi và approval khi thật sự cần.
+- API gateway, WAF, and load balancer logs.
+- Scoped, approved packet captures when strictly necessary.
 
-Network flow không tự chứng minh payload có dữ liệu nào. Một kết nối TLS đến host đã biết không cho biết chính xác field được gửi. Để xác minh data class, cần kết hợp application-level event, schema/contract và test evidence. Packet capture có thể chứa dữ liệu cá nhân hoặc credential; cần kiểm soát chặt, giới hạn thời gian và xóa theo policy.
+Network flows alone do not prove what data a payload contained. A TLS connection to a known host does not reveal which exact fields were transmitted. Verifying data classes requires combining application-level events, schemas/contracts, and test evidence. Packet captures can contain personal data or credentials; strictly control access, cap retention, and delete per policy.
 
-### Trust boundary evidence
+### Trust Boundary Evidence
 
-Với mỗi boundary, cần xác định:
+For every boundary, verify:
 
-- Thành phần ở hai phía và chủ sở hữu.
-- Identity dùng để xác thực peer.
-- Cơ chế authorization và policy version.
-- Protocol và encryption.
-- Network route, firewall/egress rule và DNS destination.
-- Data class được phép đi qua.
-- Logging/audit ở hai phía.
-- Exception, failover và fallback path.
+- Components on both sides and their owners.
+- Identities used to authenticate peers.
+- Authorization mechanisms and policy versions.
+- Protocols and encryption.
+- Network routes, firewall/egress rules, and DNS destinations.
+- Data classes permitted to cross.
+- Logging/auditing on both sides.
+- Exceptions, failovers, and fallback paths.
 
-Boundary có thể là Internet-to-service, browser-to-API, tenant-to-tenant, application-to-database, cloud account-to-account, internal-to-vendor hoặc production-to-analytics. Một boundary không chỉ là network perimeter; identity, tenant, process, data classification và administrative ownership cũng tạo ranh giới tin cậy.
+Boundaries may be Internet-to-service, browser-to-API, tenant-to-tenant, application-to-database, cloud account-to-account, internal-to-vendor, or production-to-analytics. Boundaries are not solely network perimeters; identity, tenant, process, data classification, and administrative ownership also form trust boundaries.
 
-## Bằng chứng về transformation và data lineage
+## Evidence of Transformations and Data Lineage
 
-Dữ liệu có thể thay đổi khi đi qua pipeline. Nếu không ghi nhận transformation, người đánh giá có thể nhầm dữ liệu đã được masking với dữ liệu gốc, hoặc không biết một bản aggregate vẫn có thể tái nhận dạng.
+Data can change as it traverses a pipeline. Without recording transformations, assessors may mistake masked data for raw data or fail to see that an aggregate remains re-identifiable.
 
-Transformation thường gặp:
+Common transformations:
 
-- Validation và normalization.
+- Validation and normalization.
 - Encryption/decryption.
-- Tokenization và pseudonymization.
+- Tokenization and pseudonymization.
 - Masking/redaction.
-- Aggregation và filtering.
-- Enrichment hoặc joining với dataset khác.
-- Compression, serialization và format conversion.
-- Feature extraction, embedding và model inference.
-- Deduplication và retention/deletion.
+- Aggregation and filtering.
+- Enrichment or joining with other datasets.
+- Compression, serialization, and format conversion.
+- Feature extraction, embeddings, and model inference.
+- Deduplication and retention/deletion.
 
-Evidence nên ghi transformation type, component/version, input/output schema, policy, key reference nếu có và test result. Không ghi key material hoặc plaintext secret.
+Evidence should record transformation type, component/version, input/output schemas, policies, key references where applicable, and test results. Never log key material or plaintext secrets.
 
-### Data lineage
+### Data Lineage
 
-Data lineage liên kết dataset hoặc record với nguồn, transformation, job và destination. Nó hữu ích khi cần xác định bản sao nào bị ảnh hưởng bởi một incident, một thay đổi schema hoặc một yêu cầu xóa.
+Data lineage links datasets or records to their sources, transformations, jobs, and destinations. It is essential for locating affected copies during incidents, schema changes, or deletion requests.
 
-Một lineage record nên có:
+A lineage record should include:
 
-- Source dataset/table/topic và version.
-- Job/pipeline ID và code/config version.
-- Input snapshot hoặc watermark.
-- Transformation steps và version.
-- Output dataset/object và digest/reference.
-- Processing time và region.
-- Data classification và owner.
-- Downstream consumer hoặc sharing destination.
-- Retention/deletion dependency.
+- Source dataset/table/topic and version.
+- Job/pipeline ID and code/config version.
+- Input snapshot or watermark.
+- Transformation steps and versions.
+- Output dataset/object and digest/reference.
+- Processing timestamp and region.
+- Data classification and owner.
+- Downstream consumers or sharing destinations.
+- Retention/deletion dependencies.
 
-Với dữ liệu streaming, lineage có thể theo window, partition hoặc offset thay vì một file hoàn chỉnh. Với dữ liệu tổng hợp, cần ghi nguồn và logic transformation để đánh giá nguy cơ suy luận ngược.
+For streaming data, lineage may track windows, partitions, or offsets rather than discrete files. For aggregated data, record sources and transformation logic to assess re-identification risk.
 
-## Integrity, authenticity và chain of custody
+## Integrity, Authenticity, and Chain of Custody
 
-Evidence chỉ hữu ích khi người đánh giá có thể tin rằng nó đến từ nguồn được xác định, không bị thay đổi ngoài kiểm soát và được thu thập trong đúng phạm vi.
+Evidence is useful only when assessors can trust that it came from an identified source, remained unaltered, and was collected within proper scope.
 
-Các thuộc tính cần xem xét:
+Properties to evaluate:
 
-- **Authenticity:** xác định hệ thống hoặc identity phát hành evidence.
-- **Integrity:** phát hiện evidence bị sửa, xóa hoặc thay thế.
-- **Time integrity:** timestamp có nguồn đồng bộ và sai số được hiểu rõ.
-- **Completeness:** biết nguồn nào được thu thập, nguồn nào thiếu và sampling ra sao.
-- **Provenance:** ghi cách evidence được tạo, chuyển và lưu.
-- **Chain of custody:** ghi ai thu thập, truy cập, export, chuyển giao và phân tích evidence.
-- **Scope:** liên kết evidence với flow, asset, environment và version cụ thể.
+- **Authenticity:** identifying the system or identity that emitted the evidence.
+- **Integrity:** detecting modification, deletion, or replacement of evidence.
+- **Time integrity:** synchronized timestamps with understood skew bounds.
+- **Completeness:** knowing which sources were collected, which are missing, and how sampling behaves.
+- **Provenance:** recording how evidence was generated, transferred, and stored.
+- **Chain of custody:** recording who collected, accessed, exported, transferred, and analyzed evidence.
+- **Scope:** tying evidence to specific flows, assets, environments, and versions.
 
-### Cách bảo vệ evidence
+### Protecting Evidence
 
-- Dùng log store có quyền ghi append-only hoặc cơ chế chống sửa đổi phù hợp.
-- Phân tách quyền tạo log, quản trị pipeline và xóa/retention log.
-- Đồng bộ thời gian từ nguồn được quản lý; lưu timezone và clock skew nếu có.
-- Bảo vệ log bằng encryption và access control.
-- Ghi collector version, configuration và ingestion status.
-- Dùng checksum hoặc signed manifest cho gói evidence được export.
-- Giữ audit về ai truy cập hoặc thay đổi evidence.
-- Có retention và legal hold theo policy.
-- Kiểm tra restore và khả năng truy xuất evidence định kỳ.
+- Use log stores with append-only writes or appropriate tamper-resistance.
+- Separate duties across log generation, pipeline administration, and log deletion/retention.
+- Synchronize clocks from managed time sources; record timezones and known clock skew.
+- Protect logs with encryption and access controls.
+- Record collector versions, configurations, and ingestion status.
+- Use checksums or signed manifests for exported evidence packages.
+- Audit who accesses or alters evidence.
+- Enforce retention and legal holds per policy.
+- Test restores and evidence retrieval periodically.
 
-Hash file chỉ phát hiện thay đổi khi digest tham chiếu được bảo vệ. Nếu attacker thay cả file lẫn digest trong cùng vùng ghi, checksum đơn lẻ không bảo đảm authenticity. Cần chữ ký, immutable storage hoặc trust anchor phù hợp.
+File hashes detect tampering only if reference digests are protected. If an attacker can alter both the file and the digest in the same writable store, a bare checksum does not guarantee authenticity. Require signatures, immutable storage, or appropriate trust anchors.
 
-### Chain of custody cho một gói evidence
+### Chain of Custody for an Evidence Package
 
-Một evidence package có thể gồm:
+An evidence package may contain:
 
-1. Manifest ghi flow ID, scope, thời gian, asset và mục tiêu thu thập.
-2. Danh sách file/event với source, collector, query và timestamp.
-3. Digest cho từng artifact và manifest.
-4. Chữ ký hoặc identity phát hành package.
-5. Access/transfer log và người nhận.
-6. Ghi chú redaction, sampling, missing source và limitation.
-7. Retention date và handling classification.
+1. A manifest listing Flow ID, scope, timeframe, assets, and collection objectives.
+2. An inventory of files/events with source, collector, query, and timestamp.
+3. Digests for every artifact and the manifest itself.
+4. Signature or issuing identity of the package.
+5. Access/transfer logs and recipients.
+6. Notes on redactions, sampling, missing sources, and limitations.
+7. Retention date and handling classification.
 
-Không đưa dữ liệu nhiều hơn mức cần thiết vào evidence package. Nếu cần chia sẻ với vendor hoặc nhóm không có quyền truy cập dữ liệu gốc, tạo bản redacted và giữ bản gốc trong evidence store có kiểm soát.
+Exclude unnecessary data from evidence packages. If sharing with vendors or teams lacking access to original data, create redacted packages and retain originals inside controlled evidence storage.
 
-## Privacy-aware evidence collection
+## Privacy-Aware Evidence Collection
 
-Thu thập càng nhiều log không đồng nghĩa bằng chứng càng tốt. Log và trace có thể trở thành một bản sao dữ liệu nhạy cảm với quyền truy cập rộng hơn hệ thống nghiệp vụ.
+Collecting more logs does not automatically yield better evidence. Logs and traces can become secondary stores of sensitive data with broader access permissions than operational databases.
 
-Nguyên tắc:
+Principles:
 
-- Thu thập metadata đủ để trả lời câu hỏi; không mặc định lưu payload.
-- Pseudonymize actor/customer reference khi không cần danh tính trực tiếp.
-- Redact authorization header, cookie, token, password, key và secret.
-- Giới hạn attribute cardinality để tránh tạo định danh cá nhân ngoài ý muốn.
-- Không ghi nội dung file, query parameter nhạy cảm hoặc SQL literal nếu không cần.
-- Phân tách evidence vận hành với nội dung nghiệp vụ.
-- Áp dụng access control, encryption, retention và deletion cho telemetry.
-- Ghi nhận mục đích và legal basis khi thu thập dữ liệu thuộc diện điều chỉnh.
-- Dùng synthetic data cho kiểm thử và minh họa.
+- Collect metadata sufficient to answer investigative questions; never store payloads by default.
+- Pseudonymize actor/customer references when direct identities are unneeded.
+- Redact authorization headers, cookies, tokens, passwords, keys, and secrets.
+- Bound attribute cardinality to avoid unintentionally creating personal identifiers.
+- Avoid logging file contents, sensitive query parameters, or SQL literals unless needed.
+- Separate operational evidence from business content.
+- Apply access controls, encryption, retention, and deletion to telemetry.
+- Document purpose and legal basis when collecting regulated data.
+- Use synthetic data for testing and demonstrations.
 
-Pseudonymization không đồng nghĩa anonymization. Nếu reference có thể được liên kết trở lại một cá nhân bằng bảng mapping hoặc dữ liệu khác, nó vẫn cần được bảo vệ như dữ liệu có khả năng nhận dạng.
+Pseudonymization is not anonymization. If a reference can be linked back to an individual via a mapping table or auxiliary data, protect it as identifiable data.
 
-## Schema, version và chất lượng evidence
+## Schemas, Versioning, and Evidence Quality
 
-Evidence có thể mất ý nghĩa khi field đổi tên, schema thay đổi, collector nâng cấp hoặc timestamp format không thống nhất. Cần quản lý schema như một giao diện có version.
+Evidence loses value when fields are renamed, schemas change, collectors upgrade, or timestamp formats diverge. Manage telemetry schemas as versioned interfaces.
 
-Các trường metadata hữu ích:
+Useful metadata fields:
 
-- Event name và schema version.
-- Flow ID và flow version.
-- Service name, service version và deployment ID.
-- Environment, region và account/project reference.
-- Timestamp event và ingestion timestamp.
+- Event name and schema version.
+- Flow ID and flow version.
+- Service name, service version, and deployment ID.
+- Environment, region, and account/project reference.
+- Event timestamp and ingestion timestamp.
 - Trace/request/correlation/message/job IDs.
-- Data class và transformation label.
-- Source/destination logical reference.
-- Policy version và decision reference.
-- Result/error class và retry attempt.
+- Data classes and transformation labels.
+- Logical source/destination references.
+- Policy version and decision reference.
+- Result/error class and retry attempt.
 
-### Event time và ingestion time
+### Event Time vs. Ingestion Time
 
-Event time là thời điểm sự kiện xảy ra theo nguồn phát; ingestion time là lúc collector nhận dữ liệu. Hai giá trị có thể khác nhau do queue, retry, buffering, clock skew hoặc mất kết nối. Khi dựng timeline, cần giữ cả hai và ghi nguồn thời gian.
+Event time is when the event occurred at the emitter; ingestion time is when the collector received it. They can diverge due to queues, retries, buffering, clock skew, or network outages. When building timelines, preserve both and cite the clock source.
 
-Không sắp xếp mọi event chỉ theo ingestion time rồi kết luận thứ tự nhân quả. Dùng causation ID, transaction/job ID, sequence/offset và trace link khi có. Nếu clock skew không rõ, ghi khoảng thời gian ước tính thay vì một thứ tự chắc chắn.
+Never sort all events strictly by ingestion time to infer causality. Use causation IDs, transaction/job IDs, sequences/offsets, and trace links where available. When clock skew is uncertain, report estimated intervals rather than definitive ordering.
 
-### Kiểm tra chất lượng evidence
+### Evidence Quality Checks
 
-- Schema hợp lệ và version được hỗ trợ.
-- Required fields có mặt.
-- Timestamp hợp lệ, timezone rõ.
-- ID có format và scope nhất quán.
-- Source identity được xác minh.
-- Duplicate event và retry được phân biệt.
-- Sampling, drop và ingestion lag được đo.
-- Collector health và pipeline error được giám sát.
-- Redaction được áp dụng trước khi lưu.
-- Data retention và access policy có hiệu lực.
+- Valid schemas and supported versions.
+- Required fields present.
+- Valid timestamps with explicit timezones.
+- Consistent ID formats and scopes.
+- Verified source identities.
+- Duplicates and retries distinguished from initial executions.
+- Sampling, drops, and ingestion lag measured.
+- Collector health and pipeline errors monitored.
+- Redaction applied before persistence.
+- Data retention and access policies active.
 
-Một dashboard xanh không chứng minh evidence đầy đủ. Cần kiểm tra coverage theo từng service, flow, trust boundary và loại dữ liệu.
+A green dashboard does not prove evidence completeness. Verify coverage per service, flow, trust boundary, and data type.
 
-## Dựng timeline và xác minh một data flow
+## Reconstructing Timelines and Verifying a Data Flow
 
-Khi điều tra, cần kết nối evidence thành một chuỗi hoạt động có thể giải thích. Ví dụ một người dùng tải báo cáo, API tạo job, worker truy vấn database, tạo file và lưu vào object storage.
+During investigations, connect evidence into an explainable chain of events—for example, a user downloads a report, the API creates a job, a worker queries the database, generates a file, and writes to object storage.
 
-Quy trình:
+Procedure:
 
-1. Chọn flow ID, asset, actor reference và khoảng thời gian.
-2. Xác định event đầu tiên ở ingress và request/correlation ID.
-3. Tìm trace/span của application service và downstream call.
-4. Liên kết queue message bằng message ID, causation ID và job ID.
-5. Đối chiếu database audit với query/transaction reference.
-6. Đối chiếu storage event với object version/digest.
-7. Kiểm tra external call hoặc partner receipt nếu có.
-8. Đối chiếu policy version, identity, approval và destination.
-9. Ghi event bị thiếu, sampling, timestamp uncertainty và giới hạn kết luận.
-10. Đưa timeline, evidence reference và kết luận vào case có kiểm soát.
+1. Select Flow ID, asset, actor reference, and timeframe.
+2. Locate the initial ingress event and request/correlation ID.
+3. Retrieve application service traces/spans and downstream calls.
+4. Link queue messages via message ID, causation ID, and job ID.
+5. Reconcile database audits via query/transaction references.
+6. Reconcile storage events via object versions/digests.
+7. Check external calls or partner receipts if present.
+8. Cross-check policy versions, identities, approvals, and destinations.
+9. Document missing events, sampling, timestamp uncertainty, and conclusion limits.
+10. Record the timeline, evidence references, and conclusions in a controlled case.
 
-### Phân biệt quan sát với suy luận
+### Distinguishing Observation from Inference
 
-| Phát biểu | Loại kết luận |
+| Statement | Conclusion Type |
 |---|---|
-| API gateway ghi nhận request ID X lúc 10:03 | Quan sát trực tiếp từ gateway event |
-| Trace cho thấy service A gọi worker B | Quan sát trong phạm vi instrumentation |
-| Database audit ghi principal P đọc bảng T | Quan sát theo khả năng audit của database |
-| Không có event ở hệ thống C | Chưa đủ để kết luận C không nhận dữ liệu |
-| Partner trả HTTP 202 | Transport/API acknowledgment, chưa chứng minh xử lý hoàn tất |
-| Object storage ghi object version V với digest D | Evidence về object được lưu, không tự chứng minh nội dung đã được xóa ở mọi bản sao |
-| Nhiều event có correlation ID giống nhau | Bằng chứng liên kết theo ID; cần đánh giá nguồn phát hành và khả năng giả mạo |
+| API gateway logged request ID X at 10:03 | Direct observation from gateway event |
+| Trace shows service A called worker B | Observation within instrumentation coverage |
+| Database audit shows principal P read table T | Observation per database auditing capabilities |
+| No event exists in system C | Insufficient to conclude C did not receive data |
+| Partner returned HTTP 202 | Transport/API acknowledgment; does not prove processing completed |
+| Object storage logged object version V with digest D | Evidence object was stored; does not prove all copies were deleted |
+| Multiple events share a correlation ID | ID-based linkage; assess emitter authenticity and spoofing risk |
 
-Ghi rõ mức tin cậy và nguồn cho mỗi kết luận. Tránh dùng từ "chứng minh" khi telemetry chỉ hỗ trợ một giả thuyết.
+State confidence levels and sources for every conclusion. Avoid claiming "proven" when telemetry supports only a hypothesis.
 
-## Ví dụ: xác minh dữ liệu cá nhân đi đến analytics
+## Example: Verifying Personal Data Sent to Analytics
 
-Một ứng dụng nhận thông tin khách hàng qua API, lưu hồ sơ trong database và phát event đến analytics pipeline. Thiết kế yêu cầu pipeline chỉ nhận customer reference đã pseudonymize cùng các thuộc tính tổng hợp. Người đánh giá cần xác minh dữ liệu gốc không bị gửi nhầm sang topic analytics.
+An application ingests customer data via an API, stores profiles in a database, and emits events to an analytics pipeline. Design policy requires the pipeline to receive only pseudonymized customer references and aggregated attributes. Assessors must verify raw personal data is not accidentally published to the analytics topic.
 
-Evidence cần thu thập:
+Evidence to collect:
 
-- API schema và ingress event cho biết loại field được nhận.
-- Service release/config cho biết transformation version.
-- Test evidence xác nhận field trực tiếp được loại bỏ hoặc pseudonymize.
-- Producer event metadata và schema version.
-- Broker ACL, topic configuration và publish audit.
-- Consumer identity và consumer deployment version.
-- Data lineage từ topic đến analytics dataset.
-- Storage policy, region, retention và downstream sharing.
-- Sample synthetic event để xác minh payload shape.
+- API schemas and ingress events showing accepted field types.
+- Service release/configs showing active transformation versions.
+- Test evidence confirming direct identifiers are stripped or pseudonymized.
+- Producer event metadata and schema versions.
+- Broker ACLs, topic configurations, and publish audits.
+- Consumer identities and deployed consumer versions.
+- Data lineage from topic to analytics datasets.
+- Storage policies, regions, retention, and downstream sharing.
+- Synthetic sample events verifying payload shapes.
 
 ~~~mermaid
 sequenceDiagram
@@ -499,192 +499,192 @@ sequenceDiagram
     A->>A: Validate schema and retention
 ~~~
 
-Kết luận chỉ nên được đưa ra khi evidence từ producer, broker và consumer nhất quán. Nếu chỉ có test chứng minh transformation đúng nhưng không có publish evidence, chưa thể khẳng định mọi event runtime đều đã qua transformation. Nếu topic có nhiều producer, cần xác minh ACL và producer identity cho tất cả nguồn.
+Draw conclusions only when evidence across producer, broker, and consumer aligns. Having tests showing transformations work without runtime publish evidence cannot prove every runtime event went through transformation. If a topic allows multiple producers, check ACLs and producer identities for all emitters.
 
-## Ví dụ: điều tra dữ liệu được gửi đến endpoint ngoài dự kiến
+## Example: Investigating Data Sent to an Unexpected Endpoint
 
-Một cảnh báo network cho biết service báo cáo tạo kết nối TLS đến domain mới. Cần xác định kết nối có chứa dữ liệu nghiệp vụ hay chỉ là health check/telemetry.
+A network alert indicates a reporting service opened a TLS connection to a new domain. Investigators must determine whether the connection carried business data or only health checks/telemetry.
 
-Các bước:
+Steps:
 
-1. Lưu network event, DNS result, source workload, destination IP/domain, port và thời gian.
-2. Xác định workload version, service identity, process/container và deployment change.
-3. Tìm application trace/log tương ứng bằng time window, trace ID hoặc request reference.
-4. Kiểm tra egress proxy/service mesh log và TLS peer identity.
-5. Đối chiếu code/config change, feature flag và dependency mới.
-6. Xác định request type, schema, data class và destination purpose.
-7. Kiểm tra partner allowlist, contract và approval.
-8. Nếu có dấu hiệu gửi dữ liệu trái phép, giới hạn egress theo incident process và bảo toàn evidence.
-9. Xác định các bản sao đã được gửi, retry hoặc lưu ở destination.
-10. Ghi rõ phần nào đã xác minh và phần nào chưa có telemetry.
+1. Preserve network events, DNS resolutions, source workload, destination IP/domain, port, and timestamps.
+2. Identify workload version, service identity, process/container, and recent deployment changes.
+3. Locate matching application traces/logs via time windows, trace IDs, or request references.
+4. Inspect egress proxy/service mesh logs and TLS peer identities.
+5. Cross-check code/config changes, feature flags, and new dependencies.
+6. Determine request type, schema, data class, and destination purpose.
+7. Check partner allowlists, contracts, and approvals.
+8. If unauthorized data transmission is indicated, restrict egress per incident procedures and preserve evidence.
+9. Identify sent, retried, or destination-persisted copies.
+10. Document what was verified and where telemetry gaps remain.
 
-Network flow chỉ xác nhận có kết nối. Để xác định payload, cần application-level evidence hoặc kiểm thử có kiểm soát. Không giải mã hoặc thu thập payload production tùy tiện chỉ để làm rõ một cảnh báo; cần phạm vi, quyền và phương án bảo vệ dữ liệu.
+Network flows confirm only connectivity. Determining payload contents requires application-level evidence or controlled testing. Never decrypt or capture production payloads ad hoc merely to clarify an alert; require scope, authorization, and data protection safeguards.
 
-## Thiết kế Data flow evidence inventory
+## Designing a Data Flow Evidence Inventory
 
-Inventory cần liên kết flow, evidence source, owner, collector và độ tin cậy. Một record có thể đại diện cho một nguồn evidence của một flow.
+The inventory must connect flows, evidence sources, owners, collectors, and confidence levels. Each record can represent one evidence source for one flow.
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Flow ID | Định danh luồng dữ liệu |
-| Evidence ID | Định danh nguồn/bản ghi evidence |
-| Flow owner | Team chịu trách nhiệm |
-| Source/destination | Component hoặc logical resource |
-| Data class | Phân loại dữ liệu liên quan |
-| Trust boundary | Boundary được quan sát |
-| Evidence type | Log, trace, audit, network, config, test hoặc receipt |
-| Evidence source | Hệ thống phát hành và resource ID |
-| Collector | Agent/pipeline và version |
-| Correlation keys | Trace, request, message, job, transaction và flow IDs |
-| Schema version | Schema và field mapping |
-| Time coverage | Event time, ingestion time và khoảng lưu |
-| Sampling/coverage | Tỷ lệ lấy mẫu, drop và blind spot |
-| Integrity/authenticity | Signature, digest, immutable storage hoặc source identity |
-| Privacy controls | Redaction, pseudonymization, access và retention |
-| Evidence location | Reference đến evidence store có kiểm soát |
-| Verification result | Pass, fail, partial hoặc unknown |
-| Limitation | Khoảng trống và giả định |
-| Review | Owner, last verified và review date |
+| Flow ID | Data flow identifier |
+| Evidence ID | Evidence source/record identifier |
+| Flow owner | Accountable team |
+| Source/destination | Component or logical resource |
+| Data class | Associated data classification |
+| Trust boundary | Boundary observed |
+| Evidence type | Log, trace, audit, network, config, test, or receipt |
+| Evidence source | Emitting system and resource ID |
+| Collector | Agent/pipeline and version |
+| Correlation keys | Trace, request, message, job, transaction, and flow IDs |
+| Schema version | Schema and field mapping |
+| Time coverage | Event time, ingestion time, and retention span |
+| Sampling/coverage | Sampling rate, drops, and blind spots |
+| Integrity/authenticity | Signatures, digests, immutable storage, or source identity |
+| Privacy controls | Redaction, pseudonymization, access, and retention |
+| Evidence location | Reference to controlled evidence store |
+| Verification result | Pass, fail, partial, or unknown |
+| Limitations | Gaps and assumptions |
+| Review | Owner, last verified, and review date |
 
-Không lưu toàn bộ payload vào inventory. Dùng reference đến evidence store và giữ quyền truy cập theo data classification. Với evidence chứa dữ liệu cá nhân, cần ghi retention và handling policy.
+Never store full payloads inside the inventory. Store references to controlled evidence stores and enforce access aligned with data classification. For evidence containing personal data, document retention and handling policies.
 
-## Quy trình khám phá và đánh giá Data flow evidence
+## Data Flow Evidence Discovery and Assessment Process
 
-### 1. Xác định flow và câu hỏi cần chứng minh
+### 1. Define the Flow and Questions to Prove
 
-Chọn luồng, data class, asset, source, destination và trust boundary. Nêu rõ cần xác minh điều gì: dữ liệu có được gửi đi, transformation có chạy, quyền nào được dùng hay retention có được áp dụng.
+Select the flow, data class, assets, sources, destinations, and trust boundaries. State what needs verification: whether data is transmitted, whether transformations execute, which permissions apply, or whether retention is enforced.
 
-### 2. Lập data flow inventory
+### 2. Build the Data Flow Inventory
 
-Liệt kê ingress, service, queue, worker, database, storage, analytics, partner, cache, backup và log. Gán Flow ID, owner, schema version và môi trường.
+List ingress points, services, queues, workers, databases, storage, analytics, partners, caches, backups, and logs. Assign Flow IDs, owners, schema versions, and environments.
 
-### 3. Xác định evidence source tại từng chặng
+### 3. Identify Evidence Sources at Each Hop
 
-Chọn application log, distributed trace, database audit, network telemetry, cloud audit, message metadata, storage event, partner receipt và test evidence. Ghi coverage và giới hạn của từng nguồn.
+Select application logs, distributed traces, database audits, network telemetry, cloud audits, message metadata, storage events, partner receipts, and test evidence. Record coverage and limitations for each source.
 
-### 4. Thiết kế correlation
+### 4. Design Correlation
 
-Xác định trace, request, correlation, causation, message, job và transaction IDs. Kiểm tra propagation qua sync/async boundary và không dùng trace metadata làm identity hoặc authorization claim.
+Specify trace, request, correlation, causation, message, job, and transaction IDs. Verify propagation across sync/async boundaries and never treat trace metadata as identity or authorization claims.
 
-### 5. Kiểm soát integrity, privacy và retention
+### 5. Enforce Integrity, Privacy, and Retention
 
-Xác minh source identity, timestamp, immutable storage, digest/signature, redaction, access control, retention và chain of custody. Loại bỏ payload nhạy cảm không cần thiết.
+Verify source identities, timestamps, immutable storage, digests/signatures, redaction, access controls, retention, and chain of custody. Strip unnecessary sensitive payloads.
 
-### 6. Thu thập và dựng timeline
+### 6. Collect and Build Timelines
 
-Lấy evidence trong scope và time window đã xác định. Đối chiếu event giữa các nguồn, giữ event time và ingestion time, nhận diện retry, duplicate và missing telemetry.
+Gather evidence within defined scope and time windows. Reconcile events across sources, preserve both event time and ingestion time, and identify retries, duplicates, and missing telemetry.
 
-### 7. Xác minh kết luận
+### 7. Verify Conclusions
 
-So sánh thiết kế với runtime, kiểm tra actual destination, identity, policy và transformation. Phân biệt observation, inference và unknown; không suy ra "không xảy ra" chỉ vì không có log.
+Compare design against runtime; verify actual destinations, identities, policies, and transformations. Distinguish observation, inference, and unknown; never infer "did not happen" solely from missing logs.
 
-### 8. Ghi nhận, ưu tiên và duy trì
+### 8. Document, Prioritize, and Maintain
 
-Lưu evidence reference, flow version, owner, result, limitation, risk và remediation. Cập nhật khi thay schema, service, destination, collector, policy, partner hoặc data retention.
+Record evidence references, flow versions, owners, outcomes, limitations, risks, and remediations. Update whenever schemas, services, destinations, collectors, policies, partners, or retention rules change.
 
-## Ưu tiên rủi ro khi thiếu hoặc sai evidence
+## Prioritizing Risks from Missing or Faulty Evidence
 
-Thiếu evidence không tự động chứng minh có data breach, nhưng tạo blind spot làm giảm khả năng phát hiện và xác minh. Ưu tiên theo độ nhạy dữ liệu, boundary, quyền, destination và khả năng điều tra.
+Missing evidence does not automatically prove a breach, yet creates blind spots impairing detection and verification. Prioritize based on data sensitivity, boundaries, privileges, destinations, and investigative impact.
 
-| Mức ưu tiên | Dấu hiệu | Hành động |
+| Priority | Indicators | Action |
 |---|---|---|
-| Khẩn cấp | Có bằng chứng dữ liệu nhạy cảm đi đến destination không được phép hoặc log/audit bị can thiệp trong incident | Kích hoạt incident response, giới hạn flow theo phạm vi và bảo toàn evidence |
-| Cao | Flow quan trọng không có evidence ở trust boundary, external sharing không xác minh được hoặc producer identity không rõ | Bổ sung audit/egress control, xác minh destination và rà soát access |
-| Trung bình | Correlation thiếu ở async hop, schema/version không rõ hoặc retention chưa được chứng minh | Bổ sung metadata, lineage và kiểm thử |
-| Thấp | Thiếu evidence cho metadata ít nhạy cảm hoặc flow nội bộ có compensating control | Lập kế hoạch cải thiện coverage và owner |
+| Critical | Evidence of sensitive data reaching unapproved destinations or log/audit tampering during an incident | Trigger incident response, scope-contain the flow, and preserve evidence |
+| High | Critical flows lacking trust-boundary evidence, unverified external sharing, or unclear producer identity | Add audit/egress controls, verify destinations, and review access |
+| Medium | Missing correlation at async hops, unclear schemas/versions, or unproven retention | Add metadata, lineage, and verification tests |
+| Low | Missing evidence for low-sensitivity metadata or internal flows with compensating controls | Schedule coverage improvements and assign owners |
 
-Các yếu tố bổ sung:
+Additional factors:
 
-- Dữ liệu có thuộc nhóm nhạy cảm hoặc bị ràng buộc pháp lý không?
-- Flow có ra khỏi organization, tenant, region hoặc account không?
-- Có thể truy cập từ Internet hoặc service identity rộng quyền không?
-- Có bản sao trong log, cache, queue, export hoặc backup không?
-- Evidence có thể bị sửa bởi cùng identity vận hành hệ thống không?
-- Có thể dựng timeline sau khi event đã bị sampling hoặc hết retention không?
-- Kết luận có thể được kiểm chứng độc lập từ source và destination không?
+- Is the data sensitive or legally regulated?
+- Does the flow leave the organization, tenant, region, or account?
+- Is it reachable from the Internet or broad-privilege service identities?
+- Do copies exist in logs, caches, queues, exports, or backups?
+- Can evidence be altered by the same identity that operates the system?
+- Can timelines be reconstructed after sampling or retention expiry?
+- Can conclusions be independently corroborated from both source and destination?
 
-## Kiểm thử và xác minh sau khắc phục
+## Testing and Post-Remediation Verification
 
-Kiểm thử cần xác nhận evidence thực sự bao phủ flow và không làm lộ dữ liệu:
+Tests must confirm evidence truly covers the flow without leaking data:
 
-- Mỗi flow quan trọng có Flow ID, owner, source, destination và data class.
-- Mỗi trust boundary có ít nhất một nguồn evidence phù hợp.
-- Sync request và async job có thể được liên kết bằng correlation/causation metadata.
-- Event schema có version và required fields.
-- Event time và ingestion time được lưu riêng.
-- Retry và duplicate được phân biệt với xử lý thành công lần đầu.
-- Sampling/drop/collector failure tạo tín hiệu coverage gap.
-- Actor, tenant và resource reference được bảo vệ/pseudonymize phù hợp.
-- Token, password, key và payload nhạy cảm không xuất hiện trong log mặc định.
-- Transformation được xác minh bằng test fixture tổng hợp.
-- External destination có identity, purpose và receipt phù hợp.
-- Evidence package có digest/signature hoặc cơ chế integrity được phê duyệt.
-- Quyền truy cập, retention, deletion và legal hold được kiểm tra.
-- Timeline phân biệt observation, inference và unknown.
-- Gói evidence có thể truy xuất bởi người có thẩm quyền sau khi restore.
+- Every critical flow has a Flow ID, owner, source, destination, and data class.
+- Every trust boundary has at least one appropriate evidence source.
+- Sync requests and async jobs link via correlation/causation metadata.
+- Event schemas are versioned with required fields.
+- Event time and ingestion time are stored separately.
+- Retries and duplicates are distinguishable from initial successful runs.
+- Sampling, drops, and collector failures emit coverage-gap signals.
+- Actor, tenant, and resource references are protected/pseudonymized appropriately.
+- Tokens, passwords, keys, and sensitive payloads do not appear in default logs.
+- Transformations are verified with synthetic test fixtures.
+- External destinations have verified identity, purpose, and receipts.
+- Evidence packages use approved digests/signatures or integrity mechanisms.
+- Access rights, retention, deletion, and legal holds are verified.
+- Timelines distinguish observation, inference, and unknown.
+- Evidence packages remain retrievable by authorized personnel after restores.
 
-Dùng dữ liệu tổng hợp, môi trường thử nghiệm và destination được phê duyệt. Không tạo traffic chứa dữ liệu khách hàng thật hoặc packet capture production ngoài scope. Khi kiểm tra retention/deletion, dùng record test có thể nhận diện và theo dõi qua các bản sao.
+Use synthetic data, test environments, and approved destinations. Never generate traffic with real customer data or out-of-scope production packet captures. When testing retention/deletion, use identifiable test records and trace them across copies.
 
-## Duy trì evidence theo vòng đời
+## Maintaining Evidence Through the Lifecycle
 
-Data flow evidence có thể mất hiệu lực khi hệ thống đổi topology, schema, service owner, vendor, region hoặc collector. Cần review khi:
+Data flow evidence can go stale when systems change topology, schemas, service owners, vendors, regions, or collectors. Trigger reviews when:
 
-- Thêm hoặc xóa API, service, queue, topic, database, bucket hay partner.
-- Thay data class, schema, transformation hoặc masking policy.
-- Thay authentication, authorization, service identity hoặc trust boundary.
-- Thay network route, egress, DNS, TLS hoặc region.
-- Thay distributed tracing, logging pipeline, sampling hoặc collector.
-- Thay message broker, retry, dead-letter queue hoặc worker.
-- Thay backup, archive, retention, deletion hoặc export.
-- Thay vendor, subprocessor, contract hoặc data processing purpose.
-- Phát hiện missing telemetry, log tampering hoặc data exfiltration.
-- Thực hiện incident response, migration hoặc disaster recovery.
+- Adding or removing APIs, services, queues, topics, databases, buckets, or partners.
+- Changing data classes, schemas, transformations, or masking policies.
+- Changing authentication, authorization, service identities, or trust boundaries.
+- Changing network routes, egress, DNS, TLS, or regions.
+- Changing distributed tracing, logging pipelines, sampling, or collectors.
+- Changing message brokers, retries, dead-letter queues, or workers.
+- Changing backups, archives, retention, deletion, or exports.
+- Changing vendors, subprocessors, contracts, or processing purposes.
+- Detecting missing telemetry, log tampering, or data exfiltration.
+- Executing incident response, migrations, or disaster recovery.
 
-Đặt cadence theo rủi ro và thay đổi. Flow ra ngoài tổ chức, chứa dữ liệu nhạy cảm hoặc dùng quyền đặc quyền cần review thường xuyên hơn. Event-driven review nên kích hoạt khi có thay đổi destination, schema, IAM, egress hoặc retention.
+Set review cadence by risk and change rate. Flows leaving the organization, carrying sensitive data, or using privileged access require more frequent reviews. Event-driven reviews should trigger on changes to destinations, schemas, IAM, egress, or retention.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ flow quan trọng có owner và inventory cập nhật.
-- Tỷ lệ trust boundary có evidence source.
-- Tỷ lệ flow có correlation coverage qua async hop.
-- Thời gian phát hiện collector failure hoặc missing event.
-- Tỷ lệ event có schema/version hợp lệ.
-- Tỷ lệ evidence package có integrity verification.
-- Số flow có destination chưa được xác minh.
-- Số finding về redaction, retention hoặc access control của telemetry.
-- Thời gian dựng timeline từ ingress đến destination.
-- Tỷ lệ flow được xác minh lại sau thay đổi kiến trúc.
+- Percentage of critical flows with up-to-date owners and inventories.
+- Percentage of trust boundaries covered by an evidence source.
+- Percentage of flows with correlation coverage across async hops.
+- Time to detect collector failures or missing events.
+- Percentage of events with valid schemas/versions.
+- Percentage of evidence packages with integrity verification.
+- Number of flows with unverified destinations.
+- Number of findings on telemetry redaction, retention, or access control.
+- Time to reconstruct a timeline from ingress to destination.
+- Percentage of flows re-verified after architectural changes.
 
-Không tối ưu coverage bằng cách bật log payload đại trà. Mục tiêu là bằng chứng phù hợp, có thể kiểm chứng và tương xứng với rủi ro.
+Do not optimize coverage by enabling blanket payload logging. Aim for proportional, verifiable evidence aligned with risk.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-- **Có data flow diagram là đủ.** Diagram mô tả dự kiến; cần evidence cấu hình và runtime để xác minh.
-- **Không có log nghĩa là dữ liệu không đi qua.** Có thể do sampling, collector lỗi, retention hoặc instrumentation thiếu.
-- **Trace chứng minh payload.** Trace thường chứng minh quan hệ và timing giữa span, không tự chứng minh nội dung dữ liệu.
-- **Network flow cho biết chính xác dữ liệu.** Network telemetry thường cho biết connection metadata; cần application evidence để hiểu payload.
-- **HTTP 2xx chứng minh partner đã xử lý xong.** Cần phân biệt transport response và business acknowledgment.
-- **Correlation ID là danh tính đáng tin.** ID phục vụ liên kết, có thể bị giả mạo nếu nhận từ nguồn không tin cậy.
-- **Hash chứng minh evidence không bị thay đổi.** Digest chỉ hữu ích khi giá trị tham chiếu được bảo vệ.
-- **Pseudonymization là anonymization.** Dữ liệu vẫn có thể được liên kết lại với cá nhân.
-- **Log càng chi tiết càng tốt.** Payload logging có thể tạo thêm kho dữ liệu nhạy cảm.
-- **Một trace bao phủ toàn bộ async workflow.** Queue, retry và job có thể tạo trace mới hoặc bị sampling.
-- **Evidence được thu thập một lần dùng mãi.** Thay schema, deployment, destination hoặc policy có thể làm evidence cũ lỗi thời.
-- **Gói evidence có chữ ký thì nội dung chắc chắn đúng.** Chữ ký xác minh nguồn phát hành và integrity theo trust model, không bảo đảm claim phản ánh đầy đủ thực tế.
+- **Having a data flow diagram is enough.** Diagrams describe intent; config and runtime evidence are needed for verification.
+- **No logs means no data passed through.** Sampling, collector failures, retention expiry, or missing instrumentation may hide it.
+- **Traces prove payload contents.** Traces generally prove span relationships and timing, not data contents.
+- **Network flows reveal exact data.** Network telemetry usually reveals connection metadata; application evidence is needed for payload semantics.
+- **HTTP 2xx proves a partner finished processing.** Distinguish transport responses from business acknowledgments.
+- **Correlation IDs are trusted identities.** IDs serve linkage only and can be forged if accepted from untrusted sources.
+- **Hashes prove evidence was never tampered with.** Digests help only when reference values themselves are protected.
+- **Pseudonymization is anonymization.** Data can still be re-linked to individuals.
+- **More detailed logs are always better.** Payload logging creates an extra sensitive data store.
+- **One trace covers an entire async workflow.** Queues, retries, and jobs may start new traces or get sampled out.
+- **Evidence collected once lasts forever.** Schema, deployment, destination, or policy changes can invalidate old evidence.
+- **A signed evidence package guarantees claims are true.** Signatures prove issuer and integrity under a trust model, not that claims fully reflect reality.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Data flow evidence khác data flow diagram như thế nào?
-2. Vì sao cần liên kết design, configuration, runtime telemetry và test evidence?
-3. Phân biệt trace ID, correlation ID, message ID, causation ID và job ID.
-4. Distributed trace có thể chứng minh điều gì và không chứng minh điều gì về payload?
-5. Vì sao cần giữ event time và ingestion time riêng?
-6. Những evidence nào giúp xác minh dữ liệu đi qua external processor?
-7. Làm thế nào để bảo vệ integrity và chain of custody của evidence?
-8. Vì sao pseudonymized telemetry vẫn có thể là dữ liệu nhạy cảm?
-9. Khi không có event ở một chặng, cần diễn đạt giới hạn kết luận ra sao?
-10. Những thay đổi nào cần kích hoạt review lại data flow evidence?
+1. How does data flow evidence differ from a data flow diagram?
+2. Why must design, configuration, runtime telemetry, and test evidence be correlated?
+3. Distinguish Trace ID, Correlation ID, Message ID, Causation ID, and Job ID.
+4. What can distributed traces prove and fail to prove about payloads?
+5. Why should event time and ingestion time be stored separately?
+6. What evidence helps verify data passing through an external processor?
+7. How do you protect evidence integrity and chain of custody?
+8. Why can pseudonymized telemetry still be sensitive data?
+9. When an event is missing at a hop, how should conclusion limits be stated?
+10. Which changes should trigger a re-review of data flow evidence?
 
-## Kết luận
+## Conclusion
 
-Data flow evidence tạo cơ sở có thể kiểm chứng để hiểu dữ liệu đi từ nguồn đến đích, qua service, queue, storage và trust boundary nào. Bằng chứng đáng tin cần có flow scope, identity, correlation, schema/version, timestamp, source provenance, integrity, privacy control và giới hạn coverage rõ ràng. Kết hợp sơ đồ thiết kế, cấu hình thực tế, application log, distributed trace, network/database audit, partner receipt và test evidence giúp xác minh luồng dữ liệu cũng như dựng timeline khi điều tra. Thu thập có chọn lọc, bảo vệ telemetry và phân biệt quan sát với suy luận giúp evidence hữu ích mà không tạo thêm một bề mặt rò rỉ dữ liệu.
+Data flow evidence provides a verifiable basis for understanding where data travels from source to destination, and across which services, queues, storage, and trust boundaries. Reliable evidence requires clear flow scopes, identities, correlation, schema/version tracking, timestamps, provenance, integrity, privacy controls, and explicit coverage limits. Combining design diagrams, effective configurations, application logs, distributed traces, network/database audits, partner receipts, and test evidence enables both flow verification and timeline reconstruction during investigations. Selective collection, telemetry protection, and separating observation from inference keep evidence valuable without creating another data leakage surface.

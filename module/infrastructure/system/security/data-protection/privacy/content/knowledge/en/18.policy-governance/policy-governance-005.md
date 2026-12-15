@@ -1,525 +1,525 @@
-# Quy trình ngoại lệ
+# Exception Management Process
 
-Một nền tảng học tập có tiêu chuẩn nội bộ: **không sao chép dữ liệu người học thật sang môi trường kiểm thử**. Trước một đợt phát hành, nhóm kỹ thuật phát hiện lỗi chỉ xuất hiện với một cấu trúc dữ liệu hiếm. Họ đề xuất sao chép cơ sở dữ liệu production sang môi trường staging trong hai tuần để tìm lỗi, rồi xóa sau. Người phụ trách dự án nói: “Chỉ cần xin ngoại lệ chính sách từ compliance là được.”
+A learning platform has an internal standard: **never copy real learner data into testing environments**. Prior to a release, the engineering team discovers a bug triggered only by a rare nested data structure. They propose copying the production database to staging for two weeks to debug, then deleting it afterward. The project lead remarks: “Just request a policy exception from compliance.”
 
-Nhưng **ai có quyền chấp thuận**, dữ liệu có thực sự cần sao chép toàn bộ không, làm sao bảo vệ dữ liệu của người học, điều kiện pháp lý có cho phép xử lý đó không, ai kiểm tra việc xóa sau hai tuần, và chuyện gì xảy ra nếu chưa sửa xong lỗi khi ngoại lệ hết hạn?
+Yet **who has authority to approve**, is copying the entire database truly necessary, how is learner data protected, do legal conditions permit that processing, who verifies deletion after two weeks, and what happens if the bug remains unfixed when the exception expires?
 
-Đó là những câu hỏi của **quy trình ngoại lệ** (*policy exception management*). Quy trình này giúp tổ chức quản lý tình huống một kiểm soát hoặc tiêu chuẩn nội bộ **chưa thể được đáp ứng theo cách thông thường**, mà không biến sự linh hoạt thành lỗ hổng cho việc bỏ qua nghĩa vụ bảo vệ quyền riêng tư.
+These are the questions of the **exception process** (*policy exception management*). This process helps an organization handle situations where an internal control or standard **cannot yet be met in the normal way**, without turning flexibility into a loophole to bypass privacy obligations.
 
-Bài học thuộc chương **Quản trị chính sách** trong module **SECURITY_DATA_PROTECTION_PRIVACY**. Trong bối cảnh bảo vệ dữ liệu cá nhân xuyên suốt vòng đời — từ giới hạn mục đích, giảm thu thập, minh bạch, căn cứ xử lý và quyền của chủ thể, đến *Privacy by Design*, chia sẻ, lưu giữ, xóa và đánh giá tác động — ngoại lệ phải được **giới hạn, giải trình, kiểm soát, theo dõi và kết thúc**.
+This lesson belongs to the **Policy Governance** chapter in the **SECURITY_DATA_PROTECTION_PRIVACY** module. Across personal data lifecycle protection — from purpose limitation, collection minimization, transparency, processing basis, and subject rights to *Privacy by Design*, sharing, retention, deletion, and impact assessment — exceptions must be **bounded, justified, controlled, monitored, and closed**.
 
-> **Lưu ý pháp lý:** Ngoại lệ đối với **chính sách nội bộ** không tự tạo ra căn cứ xử lý dữ liệu cá nhân, không miễn thực hiện quyền của chủ thể dữ liệu và không cho phép vi phạm các nghĩa vụ bắt buộc. Khi pháp luật hoặc hợp đồng có cơ chế ngoại lệ riêng, phải xem xét **đúng điều kiện, thẩm quyền, phạm vi và thủ tục áp dụng**. Các thời hạn, điểm rủi ro và biểu mẫu trong bài chỉ là ví dụ quản trị, không phải ngưỡng hay quy tắc pháp lý chung.
+> **Legal Note:** An exception to an **internal policy** does not create a legal basis to process personal data, does not waive data subject rights, and does not permit violating mandatory obligations. Where laws or contracts provide specific statutory exceptions, **exact applicable conditions, authority, scope, and procedures** must be examined. Timelines, risk scores, and templates in this lesson are governance examples only, not universal legal thresholds or rules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **ngoại lệ chính sách** là gì, vì sao phải quản trị và trường hợp nào không thể xử lý bằng một chữ ký chấp thuận.
-2. Phân biệt ngoại lệ chính sách, **ngoại lệ pháp luật**, **ngoại lệ áp dụng quyền chủ thể**, **legal hold**, **rủi ro được chấp nhận**, **sai lệch đang khắc phục** và **sự cố**.
-3. Xác định điều kiện để một yêu cầu ngoại lệ được xem xét: nhu cầu thực, phạm vi nhỏ nhất, thời hạn, phương án thay thế và đánh giá tác động.
-4. Thiết kế quy trình từ phát hiện nhu cầu đến đề nghị, thẩm định, phê duyệt/từ chối, triển khai kiểm soát bù đắp, giám sát và đóng ngoại lệ.
-5. Phân định nhiệm vụ của chủ sản phẩm, chủ dữ liệu, kỹ thuật, bảo mật, privacy/legal, compliance và người có thẩm quyền quyết định.
-6. Lập **sổ đăng ký ngoại lệ** với điều kiện, chủ sở hữu, bằng chứng, thời hạn hết hiệu lực và lịch đánh giá lại.
-7. Quản lý ngoại lệ khẩn cấp, ngoại lệ với nhà cung cấp, ngoại lệ về log, kiểm thử, thời hạn lưu giữ và thực hiện quyền theo đúng giới hạn áp dụng.
-8. Đánh giá tình huống nền tảng học tập muốn dùng dữ liệu thật trong staging và thiết kế phương án ít rủi ro hơn.
+1. Explain what a **policy exception** is, why it must be governed, and which cases cannot be resolved with a single sign-off signature.
+2. Distinguish internal policy exceptions from **statutory exceptions**, **exceptions to subject rights**, **legal holds**, **accepted risks**, **remediated deviations**, and **incidents**.
+3. Identify eligibility conditions for an exception request: genuine need, narrowest scope, finite duration, alternatives considered, and impact assessment.
+4. Design a workflow from identifying need through submission, assessment, approval/rejection, compensating control deployment, monitoring, and exception closure.
+5. Delineate duties among product owner, data owner, engineering, security, privacy/legal, compliance, and authorized decision-makers.
+6. Build an **exception register** capturing conditions, owners, evidence, expiration milestones, and re-review schedules.
+7. Govern emergency exceptions, vendor exceptions, logging, testing, retention, and rights exceptions within applicable limits.
+8. Evaluate the scenario where a learning platform wants live data in staging and design lower-risk alternatives.
 
-## 2. Ngoại lệ chính sách là gì?
+## 2. What Is a Policy Exception?
 
-### 2.1. Định nghĩa làm việc
+### 2.1. Working Definition
 
-**Ngoại lệ chính sách** là quyết định **có thẩm quyền, có phạm vi và thời hạn**, cho phép một hoạt động cụ thể tạm thời không đáp ứng **một yêu cầu nội bộ được xác định**, với các điều kiện bảo vệ hoặc biện pháp thay thế thích hợp, khi việc đó không trái các nghĩa vụ bắt buộc.
+A **policy exception** is an **authorized, scoped, and time-bound decision** permitting a specific activity to temporarily deviate from **a defined internal requirement**, subject to appropriate protective conditions or compensating controls, provided doing so does not conflict with mandatory obligations.
 
-Ví dụ:
+Examples:
 
-- Một quy định nội bộ yêu cầu hoàn thành đánh giá định kỳ nhà cung cấp trước một mốc cụ thể; một nhà cung cấp đang chuyển đổi hệ thống kiểm toán và cần phương án kiểm tra bổ sung trong thời gian ngắn.
-- Một tiêu chuẩn nội bộ yêu cầu lưu log ở một định dạng thống nhất, nhưng hệ thống cũ chưa hỗ trợ; cần giải pháp ghi log tối thiểu khác và lịch khắc phục.
-- Chính sách thử nghiệm ưu tiên dữ liệu giả; một lỗi phức tạp cần đánh giá khả năng dùng bộ dữ liệu thực đã được **giảm nhận diện và giới hạn chặt chẽ**, sau khi xác định căn cứ và điều kiện xử lý.
-- Chính sách nội bộ yêu cầu hệ thống quản lý thời hạn giữ dữ liệu bằng TTL tự động; một nguồn cũ tạm thời dùng tác vụ có giám sát và bằng chứng cho đến khi nâng cấp.
+- An internal rule requires completing periodic vendor assessments before a milestone; one vendor is migrating audit systems and needs an interim supplemental verification plan.
+- An internal standard mandates unified log formatting, which a legacy system does not yet support; an alternative minimal logging solution and remediation schedule are needed.
+- Testing policy prefers mock data; a complex bug prompts evaluating whether a **narrowly scoped, reduced-identifiability** dataset could be assessed after confirming basis and processing conditions.
+- Internal policy requires automated TTL retention; a legacy store temporarily runs a monitored job with evidence until upgraded.
 
-Các ví dụ chỉ mô tả **tình huống có thể được đưa ra để xem xét**, không mặc nhiên được phê duyệt.
+These examples describe **situations eligible for review**, not automatic approvals.
 
-### 2.2. Một quyết định ngoại lệ phải trả lời sáu câu hỏi
+### 2.2. An Exception Decision Must Answer Six Questions
 
-1. **Ngoại lệ đối với quy định nào?** Ghi mã và phiên bản policy/control.
-2. **Vì sao cần?** Có bằng chứng về giới hạn kỹ thuật/nghiệp vụ hoặc tình huống khẩn cấp nào?
-3. **Được phép lệch tới đâu?** Phạm vi hệ thống, dữ liệu, chủ thể, mục đích, người nhận và thao tác.
-4. **Trong bao lâu?** Ngày bắt đầu, mốc hết hiệu lực, điều kiện phải kết thúc sớm.
-5. **Bảo vệ bằng cách nào?** Kiểm soát bù đắp, đánh giá rủi ro, kiểm chứng.
-6. **Ai chịu trách nhiệm?** Người đề nghị, người thực thi, người phê duyệt và người giám sát.
+1. **Exception to which rule?** Cite exact policy/control ID and version.
+2. **Why is it needed?** What evidence shows technical/business constraints or an emergency?
+3. **How far may it deviate?** Scope of systems, data, subjects, purpose, recipients, and operations.
+4. **For how long?** Start date, expiration milestone, and early termination triggers.
+5. **How is it protected?** Compensating controls, risk assessment, and verification.
+6. **Who is accountable?** Requester, implementer, approver, and monitor.
 
-Thiếu một trong các yếu tố này, quyết định rất dễ biến thành một lời cho phép không giới hạn.
+Missing any of these elements easily turns a decision into an unbounded license.
 
-### 2.3. Mục đích chính không phải “giúp dự án được thông qua”
+### 2.3. The Primary Goal Is Not “Getting Projects Through”
 
-Quy trình ngoại lệ là một **cơ chế quản trị có trách nhiệm**. Kết quả hợp lệ có thể là:
+The exception workflow is an **accountable governance mechanism**. Valid outcomes include:
 
-- Chấp thuận trong phạm vi hẹp với điều kiện có thể kiểm chứng.
-- Yêu cầu thay thế bằng cách ít dữ liệu hoặc ít rủi ro hơn.
-- Hoãn đến khi có kiểm soát bắt buộc.
-- Từ chối vì thiếu căn cứ, không thể kiểm soát rủi ro hoặc xung đột với nghĩa vụ bắt buộc.
-- Chuyển sang quy trình pháp lý, xử lý quyền hoặc ứng phó sự cố **khác với quy trình ngoại lệ nội bộ**.
+- Approving within a narrow scope under verifiable conditions.
+- Requiring an alternative using less data or lower risk.
+- Deferring until mandatory controls exist.
+- Rejecting due to insufficient basis, uncontrollable risk, or conflict with mandatory obligations.
+- Routing to legal, rights-handling, or incident-response processes **distinct from internal policy exceptions**.
 
-**Chấp thuận ngoại lệ là một khả năng, không phải kết quả mặc định.**
+**Approval is one possible outcome, never the default.**
 
-## 3. Thứ bậc nghĩa vụ: ngoại lệ nào có thể được xem xét?
+## 3. Hierarchy of Obligations: Which Exceptions Can Be Considered?
 
-Trước khi điền biểu mẫu, cần xác định **nguồn của yêu cầu**.
+Before filling out a form, identify the **source of the requirement**.
 
-| Nguồn yêu cầu | Ví dụ | Ý nghĩa đối với ngoại lệ |
+| Requirement Source | Example | Implication for Exceptions |
 | --- | --- | --- |
-| **Pháp luật bắt buộc** | Điều kiện xử lý dữ liệu, quyền hoặc nghĩa vụ thông báo theo luật áp dụng. | Không được bỏ qua chỉ bằng phê duyệt nội bộ; nếu luật có ngoại lệ, phải đáp ứng chính ngoại lệ pháp lý đó. |
-| **Nghĩa vụ hợp đồng** | Thỏa thuận với khách hàng về không dùng dữ liệu cho mục đích khác, hạn lưu, vị trí xử lý. | Không tự miễn bằng chữ ký nội bộ; xem điều khoản, quyền sửa đổi và thẩm quyền của các bên. |
-| **Chính sách cấp tổ chức** | Quy tắc chung về minimization, kiểm thử, chia sẻ và lưu giữ. | Có thể xem xét theo cơ chế ngoại lệ được chính sách cho phép, nếu phù hợp nghĩa vụ cao hơn. |
-| **Tiêu chuẩn/kiểm soát nội bộ** | Yêu cầu schema allowlist, review vendor, tự động xóa, giới hạn export. | Có thể cần ngoại lệ có thời hạn và kiểm soát bù đắp nếu không trái nghĩa vụ. |
-| **Quy trình vận hành** | Cách nộp hồ sơ, họp xét duyệt, định dạng bằng chứng. | Có thể sửa quy trình hoặc cho phép phương án tương đương theo thẩm quyền. |
-| **Tài liệu hướng dẫn** | Mẫu checklist, ví dụ cấu hình, khuyến nghị thực thi. | Không phải mọi khác biệt đều là ngoại lệ; cần xem văn bản có tính bắt buộc không. |
+| **Mandatory law** | Data processing conditions, rights, or notice duties under applicable law. | Cannot be waived by internal sign-off; if law provides an exception, satisfy that exact statutory exception. |
+| **Contractual obligations** | Customer agreements barring secondary use, setting retention caps, or fixing locations. | Cannot be waived internally; check terms, amendment rights, and party authority. |
+| **Organizational policy** | General rules on minimization, testing, sharing, and retention. | May be considered under policy-permitted exception rules if aligned with higher obligations. |
+| **Internal standard/control** | Schema allowlist, vendor review, automated deletion, export limits. | May warrant a time-bound exception with compensating controls if not conflicting with obligations. |
+| **Operational procedure** | Submission format, review meetings, evidence formatting. | Procedure may be adjusted or equivalent steps allowed per authority. |
+| **Guidance documents** | Sample checklists, config examples, recommended practices. | Not every variance is an exception; check whether the text is mandatory. |
 
-### 3.1. Không thể dùng waiver nội bộ để vượt qua luật
+### 3.1. Internal Waivers Cannot Override the Law
 
-Ví dụ công ty có thể có chính sách “mọi dự án AI phải qua privacy review trước khi chuyển dữ liệu”. Nếu nhóm dự án muốn bỏ review, một “ngoại lệ chính sách” **không làm phát sinh căn cứ hợp pháp cho việc gửi dữ liệu sang nhà cung cấp AI**. Mục đích, vai trò, điều kiện chia sẻ, thông báo và những nghĩa vụ khác vẫn cần được đánh giá.
+Suppose a company has a policy “all AI projects must undergo privacy review before transferring data.” If a project team asks to skip review, an internal “policy exception” **creates no lawful basis to send data to an AI vendor**. Purpose, roles, sharing conditions, notices, and other duties still require evaluation.
 
-Một ngoại lệ nội bộ **không thay thế hợp đồng, thông báo, lựa chọn của người dùng, quyết định xử lý quyền hoặc đánh giá tác động bắt buộc**.
+An internal exception **never replaces contracts, notices, user choices, rights decisions, or mandatory impact assessments**.
 
-### 3.2. Không nhầm với ngoại lệ của quyền chủ thể dữ liệu
+### 3.2. Do Not Confuse With Data Subject Rights Exceptions
 
-Pháp luật có thể xác định những điều kiện cho phép một tổ chức **không đáp ứng toàn bộ một yêu cầu xóa/truy cập/phản đối** trong trường hợp cụ thể. Đó là **đánh giá quyền và ngoại lệ theo luật**, không phải xin “policy exception” để đóng ticket.
+Laws may define conditions under which an organization **need not fulfill an entire deletion/access/objection request** in specific cases. That is a **statutory rights and exception assessment**, not filing a “policy exception” to close a ticket.
 
-Ví dụ: một yêu cầu xóa có thể liên quan đến một phần chứng cứ phải giữ hợp pháp. Phải xác định **phần dữ liệu, căn cứ, quyền và thời hạn** được giữ; không cho phép giữ toàn bộ tài khoản vô hạn chỉ vì người quản lý chấp thuận một ngoại lệ nội bộ.
+For example, a deletion request may touch records that must be lawfully preserved as vouchers. Identify the **exact data slice, basis, permissions, and retention period**; never keep the entire account indefinitely simply because a manager signed an internal exception.
 
-### 3.3. Không nhầm với legal hold
+### 3.3. Do Not Confuse With Legal Hold
 
-**Legal hold** là cơ chế bảo quản thông tin cho một mục đích có căn cứ theo quy định hoặc tranh chấp liên quan. Nó có thể thay đổi cách xóa/lưu dữ liệu trong phạm vi hẹp, nhưng phải có **căn cứ, người quyết định, phạm vi, phân quyền, điều kiện kết thúc và rà soát lại**.
+A **legal hold** preserves information for a substantiated regulatory or dispute-related purpose. It may modify deletion/retention narrowly, yet requires **basis, authorized decider, scope, access controls, end conditions, and re-review**.
 
-Không dùng từ “legal hold” như một nhãn chung để giữ mọi log và dữ liệu sự kiện không thời hạn. Một legal hold có căn cứ cũng **không cho phép dùng dữ liệu cho marketing hoặc mô hình AI chỉ vì nó đang được giữ**.
+Never slap “legal hold” as a blanket label to keep all logs and event data forever. A valid legal hold also **never permits using held data for marketing or AI models** simply because it remains stored.
 
-### 3.4. Không nhầm với sự cố hoặc vi phạm đã xảy ra
+### 3.4. Do Not Confuse With an Incident or Past Violation
 
-Nếu production data đã bị sao chép trái quy trình sang một công cụ chưa được phê duyệt, không thể chỉ tạo ngoại lệ **có hiệu lực hồi tố** để coi mọi thứ hợp lệ. Cần ghi nhận sai lệch/sự cố theo thủ tục phù hợp, xác định dữ liệu đã đi đâu, nghĩa vụ có thể phát sinh, biện pháp ngăn/khắc phục và bằng chứng.
+If production data was already copied against procedure into an unapproved tool, one cannot file a **retroactive exception** to declare everything fine. Record the deviation/incident per proper procedure, trace where data went, evaluate potential obligations, contain/remediate, and gather evidence.
 
-Việc đề nghị ngoại lệ cho **hoạt động tiếp theo** là câu hỏi khác; hồ sơ không được tẩy xóa lịch sử đã xảy ra.
+Requesting an exception for **future work** is a separate question; records must never erase past events.
 
-## 4. Nhận diện loại ngoại lệ và độ nhạy cảm
+## 4. Identifying Exception Types and Sensitivity
 
-Có nhiều dạng yêu cầu không phù hợp để dùng cùng một mức phê duyệt hoặc cùng kiểm soát bù đắp.
+Different requests cannot share one generic approval bar or identical compensating controls.
 
-| Nhóm | Tình huống minh họa | Điểm cần đánh giá |
+| Category | Illustrative Scenario | Points to Assess |
 | --- | --- | --- |
-| **Kỹ thuật/vận hành** | Hệ thống cũ chưa có TTL, phải dùng job được giám sát. | Thời hạn dữ liệu, kiểm chứng xóa, lỗi retry, owner. |
-| **Quy trình** | Bằng chứng vendor review ở định dạng khác chuẩn. | Có đáp ứng nội dung kiểm tra và nghĩa vụ thực chất không? |
-| **Dữ liệu thử nghiệm** | Muốn dùng dữ liệu người học thật trong staging. | Tính cần thiết, căn cứ, minimization, môi trường, truy cập, xóa. |
-| **Ghi log/quan sát** | Muốn giữ thêm trường kỹ thuật để điều tra lỗi. | Dữ liệu nào, mục đích, thời hạn, khả năng nhận diện, truy cập. |
-| **Chia sẻ bên nhận** | Tích hợp tạm nhà cung cấp chưa hoàn thành checklist. | Vai trò, hợp đồng, điều kiện chia sẻ, mục đích dùng tiếp. |
-| **Lưu giữ và xóa** | Cần kéo dài việc xử lý một nguồn vì migration. | Nghĩa vụ, quyền xóa, phạm vi dữ liệu, hạn và kiểm soát khi chờ. |
-| **Tiếp cận khẩn cấp** | Tài khoản break-glass để khắc phục sự cố dữ liệu. | Thẩm quyền, phạm vi, thời gian, log, rà soát sau sự kiện. |
-| **Thay đổi sản phẩm/AI** | Muốn bật thử nghiệm hạn chế trước khi đủ review. | Không được vượt nghĩa vụ bắt buộc; đánh giá tác động và dữ liệu thực tế. |
+| **Technical/operational** | Legacy store lacks TTL; must use monitored job. | Data duration, deletion proof, retry errors, owner. |
+| **Procedural** | Vendor review evidence in non-standard format. | Meets substantive checks and obligations? |
+| **Test data** | Wants real learner data in staging. | Necessity, basis, minimization, environment, access, deletion. |
+| **Logging/observability** | Wants extra technical fields for debugging. | Which data, purpose, duration, identifiability, access. |
+| **Recipient sharing** | Temporary vendor integration before checklist finishes. | Role, contract, sharing conditions, secondary use. |
+| **Retention & deletion** | Needs to extend source processing during migration. | Obligations, deletion rights, data scope, interim controls. |
+| **Emergency access** | Break-glass account to resolve data incident. | Authority, scope, duration, logs, post-event review. |
+| **Product/AI change** | Wants limited pilot before full review completes. | Cannot breach mandatory duties; assess impact and real data. |
 
-**Tên loại không quyết định mức độ cho phép.** Một yêu cầu nghe nhỏ, chẳng hạn “thêm một trường log”, có thể tăng rủi ro đáng kể nếu trường chứa định danh, vị trí hoặc nội dung nhạy cảm của trẻ em.
+**Category names do not determine permissibility.** A small-sounding request like “add one log field” can spike risk if the field holds identifiers, location, or sensitive children’s details.
 
-### 4.1. Ngoại lệ một lần và ngoại lệ lặp lại
+### 4.1. One-Time vs. Recurring Exceptions
 
-- **Một lần:** phạm vi sự kiện/tác vụ cụ thể, phải đóng sau khi hoàn thành.
-- **Có thời hạn:** chỉ có hiệu lực đến ngày hoặc sự kiện được duyệt.
-- **Áp dụng cho một nhóm tài sản:** chỉ nên dùng nếu tập tài sản được xác định rõ, owner và kiểm soát nhất quán.
-- **Lặp lại nhiều lần:** là tín hiệu cần xem lại **thiết kế tiêu chuẩn, năng lực thực thi hoặc hành vi không tuân thủ kéo dài**, không mặc định cứ gia hạn.
+- **One-time:** tied to a specific event/task; must close upon completion.
+- **Time-bound:** valid only until the approved date or milestone.
+- **Asset-group scoped:** use only when assets, owners, and controls are uniform and clearly bounded.
+- **Repeatedly renewed:** signals a need to revisit **standard design, execution capability, or chronic non-compliance**, rather than endlessly renewing.
 
-### 4.2. Nếu tiêu chuẩn không còn phù hợp?
+### 4.2. What If the Standard Is No Longer Suitable?
 
-Không nên duy trì nhiều ngoại lệ vô hạn thay cho việc **sửa policy có kiểm soát**. Khi phát hiện yêu cầu nội bộ lỗi thời hoặc không thực tế trên diện rộng, cần chuyển sang quy trình rà soát chính sách: đánh giá nghĩa vụ cao hơn, tác động, phương án kiểm soát mới, tham vấn và ban hành phiên bản phù hợp.
+Do not maintain endless exceptions instead of **revising policy under control**. When internal requirements prove outdated or impractical broadly, switch to policy review: assess higher obligations, impacts, new controls, consult stakeholders, and publish an updated version.
 
-**Sửa chính sách có hiệu lực về sau** khác với tạo ngoại lệ hồi tố cho sai lệch trước đó.
+**Prospective policy revision** differs from granting retroactive exceptions for past deviations.
 
-## 5. Các nguyên tắc bất biến của quy trình ngoại lệ
+## 5. Invariant Principles of the Exception Process
 
-1. **Nghĩa vụ bắt buộc được ưu tiên:** không miễn luật hoặc hợp đồng khi không có cơ sở hợp lệ.
-2. **Dùng phương án chuẩn trước:** ưu tiên tuân thủ tiêu chuẩn; chỉ xét ngoại lệ khi có lý do rõ ràng.
-3. **Giảm dữ liệu trước khi xin ngoại lệ:** nếu dữ liệu giả, ít trường hơn hoặc phạm vi nhỏ hơn giải quyết được vấn đề, không tự chọn phương án thu/chia sẻ nhiều nhất.
-4. **Phạm vi tối thiểu:** giới hạn đối tượng, loại dữ liệu, môi trường, người truy cập, mục đích và bên nhận.
-5. **Thời hạn hữu hạn:** có ngày/sự kiện hết hiệu lực và trigger dừng sớm.
-6. **Có trách nhiệm giải trình:** người đề nghị, owner, người thẩm định, người duyệt, người theo dõi được chỉ rõ.
-7. **Kiểm soát bù đắp có bằng chứng:** không chỉ ghi “cẩn thận” hoặc “team cam kết”.
-8. **Không tự phê duyệt:** người yêu cầu không nên tự ra quyết định chấp thuận cho chính rủi ro của mình nếu mô hình quản trị yêu cầu phân tách.
-9. **Có thể thu hồi:** khi điều kiện mất hiệu lực, kiểm soát lỗi hoặc rủi ro tăng, ngoại lệ phải được xem lại, hạn chế hoặc thu hồi theo quy trình.
-10. **Không hợp thức hóa quá khứ:** sai lệch/sự cố đã xảy ra phải được ghi nhận và khắc phục.
-11. **Minh bạch trong tổ chức:** người vận hành và người kiểm tra biết đúng phạm vi ngoại lệ, không tạo vùng “ngoài mọi chính sách”.
-12. **Không coi phê duyệt là kết thúc:** việc thực thi, giám sát, kiểm chứng và đóng mới hoàn tất vòng đời.
+1. **Mandatory obligations come first:** never waive laws or contracts without valid basis.
+2. **Try standard options first:** prefer standard compliance; consider exceptions only with clear justification.
+3. **Minimize data before requesting an exception:** if mock data, fewer fields, or narrower scope solves the problem, never pick maximum collection/sharing.
+4. **Minimal scope:** bound subjects, data types, environments, viewers, purposes, and recipients.
+5. **Finite duration:** explicit expiry date/event and early-halt triggers.
+6. **Accountability:** requester, owner, assessors, approver, and monitor explicitly named.
+7. **Evidenced compensating controls:** never just “be careful” or “team commits.”
+8. **No self-approval:** requesters must not approve their own risk if governance requires separation.
+9. **Revocable:** when conditions lapse, controls fail, or risk rises, exceptions must be reviewed, narrowed, or revoked per workflow.
+10. **No retroactive laundering:** past deviations/incidents must be logged and remediated.
+11. **Internal transparency:** operators and reviewers know exact exception bounds without creating “policy-free zones.”
+12. **Approval is not completion:** enforcement, monitoring, verification, and closure complete the lifecycle.
 
-## 6. Vòng đời một ngoại lệ
+## 6. Lifecycle of an Exception
 
-Một quy trình ngoại lệ đầy đủ bắt đầu từ nhu cầu, kết thúc khi **đã quay lại tuân thủ, đã thay đổi kiểm soát hợp lệ hoặc đã xử lý hoạt động một cách khác phù hợp**, không phải khi email phê duyệt được gửi.
+A complete exception lifecycle begins with need and ends when **compliance is restored, controls are validly updated, or the activity is otherwise properly resolved**—not when the approval email goes out.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện nhu cầu không đáp ứng kiểm soát nội bộ"] --> B["Xác định nguồn yêu cầu và phạm vi"]
-    B --> C{"Có xung đột nghĩa vụ bắt buộc?"}
-    C -- "Có hoặc chưa rõ" --> D["Chuyển Legal/Privacy; không tự phê duyệt"]
-    C -- "Không" --> E["Tìm phương án chuẩn hoặc ít rủi ro hơn"]
-    E --> F{"Có thể đáp ứng chính sách?"}
-    F -- "Có" --> G["Thực hiện phương án chuẩn; không cần ngoại lệ"]
-    F -- "Chưa" --> H["Nộp hồ sơ ngoại lệ, owner, thời hạn, phạm vi"]
-    H --> I["Đánh giá tác động privacy và kiểm soát bù đắp"]
-    I --> J{"Đủ điều kiện để quyết định?"}
-    J -- "Không" --> K["Bổ sung bằng chứng, thu hẹp hoặc từ chối"]
+    A["Need arises that misses internal control"] --> B["Identify requirement source and scope"]
+    B --> C{"Conflicts with mandatory obligations?"}
+    C -- "Yes or unsure" --> D["Route to Legal/Privacy; no self-approval"]
+    C -- "No" --> E["Explore standard or lower-risk alternatives"]
+    E --> F{"Can meet policy?"}
+    F -- "Yes" --> G["Execute standard path; no exception needed"]
+    F -- "Not yet" --> H["Submit exception record, owner, duration, scope"]
+    H --> I["Assess privacy impact and compensating controls"]
+    I --> J{"Ready for decision?"}
+    J -- "No" --> K["Add evidence, narrow scope, or reject"]
     K --> H
-    J -- "Có" --> L["Người có thẩm quyền phê duyệt/từ chối"]
-    L --> M{"Được chấp thuận có điều kiện?"}
-    M -- "Không" --> N["Không triển khai; ghi quyết định và phương án"]
-    M -- "Có" --> O["Chỉ kích hoạt sau khi kiểm soát đã kiểm chứng"]
-    O --> P["Giám sát phạm vi, điều kiện, hạn"]
-    P --> Q{"Hết hạn, lỗi kiểm soát hoặc rủi ro thay đổi?"}
-    Q -- "Chưa" --> P
-    Q -- "Có" --> R["Dừng/khắc phục/đánh giá lại trước khi tiếp tục"]
-    R --> S["Kiểm chứng thu hồi quyền, xử lý dữ liệu và đóng"]
-    D --> T["Quy trình pháp lý hoặc sự cố phù hợp"]
+    J -- "Yes" --> L["Authorized authority approves/rejects"]
+    L --> M{"Conditionally approved?"}
+    M -- "No" --> N["Do not deploy; record decision and alternative"]
+    M -- "Yes" --> O["Activate only after controls are verified"]
+    O --> P["Monitor scope, conditions, expiry"]
+    P --> Q{"Expired, control failed, or risk shifted?"}
+    Q -- "No" --> P
+    Q -- "Yes" --> R["Halt/remediate/reassess before continuing"]
+    R --> S["Verify permission revocation, data disposal, and close"]
+    D --> T["Appropriate legal or incident workflow"]
 ~~~
 
-Không nhất thiết mọi tổ chức phải dùng đúng tên bước này, nhưng **cơ chế ra quyết định và hậu kiểm** phải phù hợp độ rủi ro và những nghĩa vụ thực tế.
+Organizations need not copy these exact step names, yet **decision governance and post-checks** must match real risk and obligations.
 
-## 7. Bước 1 — Nhận diện nhu cầu và kiểm tra “có thật cần ngoại lệ không?”
+## 7. Step 1 — Identifying Need and Checking “Is an Exception Really Needed?”
 
-### 7.1. Bắt đầu từ quy định bị ảnh hưởng
+### 7.1. Start From the Affected Rule
 
-Người đề nghị phải dẫn **mã policy/control, phiên bản và đoạn yêu cầu cụ thể**. Việc ghi “xin ngoại lệ privacy” quá rộng khiến không ai biết đang bỏ qua điều gì.
+Requesters must cite the **policy/control ID, version, and exact requirement clause**. Writing “requesting privacy exception” is too vague to show what is being bypassed.
 
-Ví dụ:
+Example:
 
-> Tiêu chuẩn DATA-TEST-01 yêu cầu dữ liệu kiểm thử phải là dữ liệu giả hoặc đã được xử lý phù hợp. Nhóm phát hiện lỗi ở cấu trúc bài tập lồng nhau và đề nghị một phương án kiểm thử tạm khác.
+> Standard DATA-TEST-01 requires test data to be mock or appropriately treated. The team hit a bug in nested exercise structures and proposes a temporary alternative testing approach.
 
-Đề nghị này chưa kết luận **được phép dùng dữ liệu thật**.
+This request does not yet conclude **live data is permitted**.
 
-### 7.2. Bốn câu hỏi sàng lọc sớm
+### 7.2. Four Early Screening Questions
 
-1. **Có cách tuân thủ tiêu chuẩn mà vẫn đạt mục tiêu không?** Dữ liệu tổng hợp, dữ liệu giả, fuzzing, tái tạo lỗi bằng cấu trúc metadata?
-2. **Phần nào không đáp ứng?** Toàn bộ yêu cầu hay chỉ một biện pháp kỹ thuật cụ thể?
-3. **Lý do tạm thời hay cấu trúc?** Lỗi bất ngờ, năng lực thiếu, hệ thống cũ hoặc đề xuất mang tính thường xuyên?
-4. **Nếu không chấp thuận thì sao?** Có thiệt hại thật hay chỉ chậm kế hoạch? Chậm tiến độ **không tự tạo căn cứ pháp lý**.
+1. **Can we comply with the standard and still reach the goal?** Synthetic data, mock fixtures, fuzzing, reproducing via metadata structure?
+2. **Which part is unmet?** The entire requirement or one specific technical safeguard?
+3. **Temporary or structural reason?** Unexpected bug, missing capability, legacy system, or recurring proposal?
+4. **What happens if denied?** Real harm or just schedule delay? Schedule pressure **does not create a legal basis**.
 
-### 7.3. Phương án thay thế cần được ghi lại
+### 7.3. Alternatives Must Be Documented
 
-Ví dụ với lỗi staging, xem lần lượt:
+For the staging bug, evaluate sequentially:
 
-- Tạo **bộ dữ liệu giả** mô phỏng cấu trúc hiếm.
-- Dùng test case tổng hợp chỉ giữ hình dạng schema.
-- Tái tạo lỗi bằng snapshot **đã loại trường không cần và đánh giá nguy cơ nhận diện lại**.
-- Chạy công cụ chẩn đoán trong môi trường production được kiểm soát, chỉ trích xuất metadata cần thiết.
-- Nếu vẫn cân nhắc dùng dữ liệu thật, đánh giá căn cứ, tính cần thiết và các điều kiện pháp lý/kiểm soát khác **trước khi sao chép**.
+- Build **mock datasets** mimicking the rare structure.
+- Use synthetic test cases preserving only schema shape.
+- Reproduce with a snapshot **stripped of unneeded fields and assessed for re-identification risk**.
+- Run diagnostics in controlled production extracting only needed metadata.
+- If real data is still considered, assess basis, necessity, and other legal/control conditions **prior to copying**.
 
-Không nên yêu cầu tổ chức chứng minh “không thể tuyệt đối làm cách khác” bằng một công thức cứng; điều quan trọng là **đánh giá có cơ sở những phương án ít dữ liệu và ít rủi ro hơn**.
+Do not force organizations to prove “absolute impossibility” via a rigid formula; what matters is **grounded evaluation of lower-data, lower-risk options**.
 
-## 8. Bước 2 — Xác định phạm vi dữ liệu và ảnh hưởng
+## 8. Step 2 — Defining Data Scope and Impact
 
-Một yêu cầu ngoại lệ có liên quan dữ liệu cá nhân cần mô tả cụ thể:
+An exception request involving personal data must detail:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 | --- | --- |
-| **Dữ liệu** | Loại trường, mức chi tiết, dữ liệu nhạy cảm hoặc dữ liệu suy luận nào? |
-| **Chủ thể** | Người học, nhân viên, trẻ em, người thứ ba trong tệp? Bao nhiêu người và nhóm nào? |
-| **Nguồn** | Form, API, SDK, warehouse, log, bản xuất, backup? |
-| **Mục đích** | Mục đích mới hay cùng mục đích được xác định? Có mở rộng dùng tiếp không? |
-| **Căn cứ** | Điều kiện xử lý, thông báo, lựa chọn/quyền nào áp dụng? |
-| **Môi trường** | Production, staging, dev, thiết bị nhân viên, công cụ AI hoặc bên thứ ba? |
-| **Bên nhận** | Nhân viên/bộ phận/nhà cung cấp nào nhận, có dùng cho mục đích riêng không? |
-| **Thời gian** | Từ khi nào, đến khi nào, mốc xóa/đóng và điều kiện kết thúc sớm? |
-| **Quyền truy cập** | Ai có thể xem, xuất, sao chép, tải về, tạo kết quả dẫn xuất? |
-| **Lưu giữ** | Bản chính, log, queue, cache, tệp, ảnh, snapshot, backup còn ở đâu? |
-| **Quyền chủ thể** | Khi yêu cầu truy cập/sửa/xóa/phản đối hợp lệ đến, ngoại lệ ảnh hưởng ra sao? |
-| **Kịch bản lỗi** | Điều gì xảy ra nếu không xóa được, đối tác thay điều kiện hoặc credential bị lộ? |
+| **Data** | Which fields, granularity, sensitive data, or inferred data? |
+| **Subjects** | Learners, staff, children, third parties in files? Count and groups? |
+| **Source** | Forms, APIs, SDKs, warehouse, logs, exports, backups? |
+| **Purpose** | New purpose or same specified purpose? Any expanded secondary use? |
+| **Basis** | Which processing conditions, notices, choices/rights apply? |
+| **Environment** | Production, staging, dev, employee devices, AI tools, or third parties? |
+| **Recipients** | Which staff/teams/vendors receive it; any own-purpose use? |
+| **Duration** | Start, end, deletion/closure milestone, early stop conditions? |
+| **Access rights** | Who can view, export, copy, download, or derive outputs? |
+| **Retention** | Where do primary copies, logs, queues, caches, files, images, snapshots, backups remain? |
+| **Subject rights** | If valid access/rectification/erasure/objection arrives, how is the exception updated? |
+| **Failure modes** | What if deletion fails, vendor changes terms, or credentials leak? |
 
-### 8.1. Không được ghi “không có dữ liệu cá nhân” khi còn khả năng liên kết
+### 8.1. Never Write “No Personal Data” When Linkability Remains
 
-Một bảng đã bỏ tên nhưng còn mã tài khoản, IP, vị trí hoặc đặc điểm hiếm có thể vẫn liên kết đến cá nhân. **Giả danh hóa không tự động là ẩn danh hóa**. Quy trình ngoại lệ phải xem khả năng nhận diện thực tế trong bối cảnh các nguồn dữ liệu có sẵn.
+A table stripped of names yet retaining account IDs, IPs, locations, or rare traits can still link to individuals. **Pseudonymization is not automatically anonymization.** Exception workflows must check practical identifiability given available auxiliary sources.
 
-### 8.2. Dữ liệu người thứ ba cần xem riêng
+### 8.2. Third-Party Data Needs Separate Scrutiny
 
-Một người học có thể tải ảnh hoặc bảng tính chứa thông tin người khác lên hệ thống. Việc người gửi đã được thông báo hoặc đã đồng ý với một mục đích **không tự giải quyết nghĩa vụ với người có dữ liệu xuất hiện trong nội dung**.
+A learner might upload photos or spreadsheets containing other people’s details. That the uploader received notice or consented to one purpose **does not resolve obligations toward third parties appearing in the content**.
 
-Trước khi đưa nội dung đó sang môi trường thử nghiệm hoặc công cụ AI, cần đánh giá nguồn, mục đích, giảm dữ liệu, quyền liên quan và kiểm soát phù hợp.
+Before moving such content to test environments or AI tools, evaluate source, purpose, minimization, related rights, and appropriate safeguards.
 
-## 9. Bước 3 — Sàng lọc nghĩa vụ, rủi ro và khả năng được xem xét
+## 9. Step 3 — Screening Obligations, Risks, and Eligibility
 
-### 9.1. “Có thể xin ngoại lệ” không đồng nghĩa “có thể phê duyệt”
+### 9.1. “Eligible to Request” Does Not Mean “Eligible to Approve”
 
-Một yêu cầu có thể phải dừng sớm vì:
+A request may need an early stop when:
 
-- Chưa xác định căn cứ xử lý hoặc mục đích hợp lệ cho hoạt động dự kiến.
-- Xung đột nghĩa vụ bắt buộc đã được xác định.
-- Trái điều kiện hợp đồng với khách hàng/bên nhận và không có cơ chế sửa đổi hợp lệ.
-- Liên quan trẻ em, dữ liệu nhạy cảm hoặc quyết định tác động lớn mà chưa có đánh giá cần thiết.
-- Không biết dữ liệu sẽ đi đâu hoặc không thể kiểm soát bên nhận.
-- Không có cách giới hạn, giám sát hoặc kết thúc hoạt động.
-- Đã xảy ra sự cố; cần xử lý vụ việc trước, không dùng waiver hồi tố.
-- Mức rủi ro chưa thể đánh giá vì thiếu thông tin cơ bản.
+- No processing basis or valid purpose is established for the planned activity.
+- Conflict with mandatory obligations is identified.
+- Violates customer/recipient contracts lacking valid amendment paths.
+- Involves children, sensitive data, or high-impact decisions without required assessment.
+- Unclear where data goes or unable to control recipients.
+- No way to bound, monitor, or terminate the activity.
+- An incident already happened; handle the incident first rather than using a retroactive waiver.
+- Risk cannot be evaluated due to missing baseline facts.
 
-Không phải mọi dấu hiệu trên đều bắt buộc từ chối trong mọi hoàn cảnh, nhưng chúng cần **quy trình đánh giá thích hợp và thường không nên bật hoạt động trước khi có kết luận**.
+Not every sign mandates rejection in every circumstance, yet they require **proper evaluation and generally blocking activation until concluded**.
 
-### 9.2. Đánh giá tác động tới người có dữ liệu
+### 9.2. Assessing Impact on Data Subjects
 
-Không chỉ xem khả năng dự án chậm. Đánh giá các hệ quả như:
+Do not consider only project delays. Evaluate consequences such as:
 
-- Cá nhân không còn biết dữ liệu đang ở những nguồn nào.
-- Dữ liệu được dùng cho mục đích ngoài kỳ vọng hoặc vượt phạm vi đã thông tin.
-- Bản sao mới làm khó việc truy cập, sửa, xóa hoặc phản đối theo quyền áp dụng.
-- Dữ liệu bị tiết lộ hoặc kết hợp để tái nhận diện.
-- Dữ liệu suy luận hoặc quyết định tự động gây tác động đến học tập, nghề nghiệp, danh tiếng.
-- Bản sao ở nhà cung cấp hoặc backup khó thu hồi.
-- Dữ liệu được giữ lâu hơn mà không có căn cứ hoặc không còn chính xác.
-- Nhóm người yếu thế chịu hệ quả không tương xứng.
+- Individuals no longer know which stores hold their data.
+- Data is used beyond expectations or disclosed scope.
+- New copies hinder access, rectification, deletion, or objection under applicable rights.
+- Data is exposed or joined to re-identify individuals.
+- Inferred data or automated decisions affect education, career, or reputation.
+- Copies at vendors or backups are hard to recall.
+- Data is kept longer without basis or loses accuracy.
+- Vulnerable groups suffer disproportionate harm.
 
-### 9.3. Khả năng và tác động là công cụ phân tích, không phải “giấy phép”
+### 9.3. Likelihood and Impact Are Analytical Tools, Not “Licenses”
 
-Một mẫu đánh giá nội bộ có thể dùng hai trục **khả năng xảy ra** và **mức độ tác động** theo thang 1–5. Nhưng không nên tạo quy tắc đơn giản “điểm dưới 10 là tự động được ngoại lệ”.
+An internal template may score **likelihood** and **impact** on a 1–5 scale. Never build a simplistic rule “score below 10 gets an automatic exception.”
 
-Ví dụ:
+Example:
 
-| Kịch bản | Khả năng giả định | Tác động giả định | Giải thích |
+| Scenario | Assumed Likelihood | Assumed Impact | Explanation |
 | --- | ---: | ---: | --- |
-| Dữ liệu bị sao chép rộng vào staging, quyền xem không hạn chế. | 4 | 4 | Nhiều bản sao, ít kiểm soát, có thể lộ dữ liệu người học. |
-| Tập dữ liệu tổng hợp giả nhưng giống cấu trúc lỗi. | 1 | 1 | Nếu không chứa dữ liệu thật hoặc khả năng liên kết, giảm đáng kể nguồn rủi ro. |
-| Một số trường dữ liệu thực được bảo vệ trong môi trường cô lập, có phạm vi hẹp. | 2–3 | 3–4 | Cần chứng minh kỹ thuật, nghĩa vụ và khả năng khắc phục; không mặc nhiên được duyệt. |
+| Broadly copying data to staging with unrestricted viewing. | 4 | 4 | Many copies, weak control, learner data exposure risk. |
+| Synthetic mock dataset matching faulty structure. | 1 | 1 | Without real data or linkability, drastically cuts risk source. |
+| Subset of real fields protected in isolated, narrow environment. | 2–3 | 3–4 | Must prove technical controls, obligations, and remediation; never auto-approved. |
 
-**Số điểm chỉ để bàn về ưu tiên**, không chứng minh hoạt động hợp pháp, không thay đánh giá tác động bắt buộc và không thay quyết định có thẩm quyền.
+**Scores guide prioritization only**; they never prove lawfulness, replace mandatory impact assessments, or substitute for authorized decisions.
 
-### 9.4. Rủi ro vốn có và rủi ro còn lại
+### 9.4. Inherent Risk vs. Residual Risk
 
-- **Rủi ro vốn có:** rủi ro của hoạt động đề xuất trước khi tính hiệu quả kiểm soát.
-- **Rủi ro còn lại:** mức rủi ro sau khi biện pháp đã **triển khai và được kiểm chứng**, không chỉ sau khi được hứa sẽ triển khai.
+- **Inherent risk:** risk of the proposed activity before control effectiveness.
+- **Residual risk:** risk after controls are **deployed and verified**, not merely promised for later.
 
-Nếu một ngoại lệ cần kiểm soát bù đắp chưa được xây hoặc chưa test, **không hạ điểm rủi ro chỉ từ lời cam kết**.
+If required compensating controls are unbuilt or untested, **do not lower risk scores based on promises**.
 
-## 10. Bước 4 — Thiết kế kiểm soát bù đắp
+## 10. Step 4 — Designing Compensating Controls
 
-**Kiểm soát bù đắp** (*compensating control*) là biện pháp thay thế nhằm giảm rủi ro của việc không đáp ứng kiểm soát chuẩn. Nó không phải một bản mô tả chung “team sẽ cẩn thận”.
+A **compensating control** is an alternate safeguard reducing risk from not meeting the standard control. It is never a vague promise like “the team will be careful.”
 
-### 10.1. Ba nhóm kiểm soát
+### 10.1. Three Control Categories
 
-| Nhóm | Vai trò | Ví dụ |
+| Category | Role | Example |
 | --- | --- | --- |
-| **Ngăn ngừa** | Giảm khả năng rủi ro xảy ra. | Giảm dữ liệu, cô lập mạng, allowlist, phân quyền tạm, không export. |
-| **Phát hiện** | Phát hiện nhanh sai phạm hoặc lệch phạm vi. | Audit log tối thiểu, cảnh báo truy vấn bất thường, kiểm tra network/payload, inventory bản sao. |
-| **Khắc phục** | Giảm tác động và thời gian tồn tại khi xảy ra lỗi. | Thu hồi quyền, dừng pipeline, xóa có kiểm chứng, phối hợp nhà cung cấp, incident response. |
+| **Preventive** | Reduce likelihood of risk occurring. | Data reduction, network isolation, allowlists, temp authz, block exports. |
+| **Detective** | Quickly spot violations or scope drift. | Minimal audit logs, anomalous query alerts, network/payload checks, copy inventory. |
+| **Corrective** | Limit impact and duration when errors occur. | Revoke access, halt pipeline, verified deletion, vendor coordination, incident response. |
 
-### 10.2. Ví dụ so sánh
+### 10.2. Comparative Examples
 
-| Kiểm soát chuẩn không đáp ứng | Biện pháp bù đắp có thể xem xét | Điều vẫn chưa được giải quyết |
+| Unmet Standard Control | Potential Compensating Measure | What Remains Unresolved |
 | --- | --- | --- |
-| Không có job TTL tự động cho nguồn cũ. | Job thủ công được kiểm soát, lịch chạy, báo cáo tồn đọng, kiểm tra mẫu. | Nghĩa vụ về thời hạn và xóa vẫn phải đáp ứng; cần đánh giá hiệu quả thật. |
-| Chưa tích hợp tự động vào inventory. | Kiểm kê thủ công có owner, rà soát theo thay đổi và kiểm thử nguồn. | Nguồn mới hoặc export có thể bị bỏ sót; cần kế hoạch nâng cấp. |
-| Bằng chứng vendor review không theo mẫu chuẩn. | Thu thập bằng chứng tương đương, xác nhận điều kiện, kiểm tra payload. | Nếu thiếu điều kiện pháp lý/hợp đồng bắt buộc thì không được xem là bù đắp. |
-| Cần debug dữ liệu có cấu trúc phức tạp. | Dùng dữ liệu giả, giảm trường, cô lập tài khoản test, chặn egress. | Nếu vẫn là dữ liệu cá nhân thật, căn cứ và nghĩa vụ vẫn phải được đánh giá. |
-| Cần truy cập khẩn cấp vào hệ thống. | Tài khoản break-glass thời gian ngắn, phê duyệt theo phân cấp, log và rà sau. | Không cho phép truy cập/dùng dữ liệu ngoài thẩm quyền hoặc trái nghĩa vụ. |
+| No automated TTL job on legacy store. | Controlled manual job, run schedule, backlog report, sample checks. | Retention and deletion obligations still apply; verify actual effectiveness. |
+| Not yet integrated into automated inventory. | Manual inventory with owner, change-triggered review, source checks. | New sources or exports may be missed; upgrade plan needed. |
+| Vendor review evidence not in standard template. | Equivalent evidence collected, terms confirmed, payload tested. | Missing mandatory legal/contractual terms cannot be “compensated.” |
+| Need to debug complex data structure. | Mock data, field reduction, isolated test accounts, block egress. | If still real personal data, basis and obligations still require assessment. |
+| Need emergency system access. | Short-lived break-glass account, tiered approval, logs, post-review. | Never authorizes out-of-scope use or breaching obligations. |
 
-### 10.3. Kiểm soát bù đắp phải kiểm tra được
+### 10.3. Compensating Controls Must Be Testable
 
-Với mỗi kiểm soát, cần nêu:
+For each control, specify:
 
-1. **Mục tiêu:** rủi ro nào được ngăn/phát hiện/khắc phục?
-2. **Phạm vi:** dữ liệu, hệ thống, người dùng, bên nhận nào?
-3. **Chủ sở hữu:** ai triển khai, ai giám sát?
-4. **Cách kiểm chứng:** cấu hình, truy vấn, test, log, xác nhận hay diễn tập nào?
-5. **Điểm thất bại:** khi nào phải dừng hoạt động hoặc leo thang?
-6. **Thời hạn:** áp dụng đến lúc nào, có tự thu hồi hay không?
+1. **Objective:** which risk is prevented/detected/corrected?
+2. **Scope:** which data, systems, users, recipients?
+3. **Owner:** who deploys, who monitors?
+4. **Verification method:** which config, query, test, log, confirmation, or drill?
+5. **Failure trigger:** when must the activity halt or escalate?
+6. **Duration:** active until when; does it auto-revoke?
 
-Ví dụ “sẽ xóa dữ liệu sau hai tuần” cần được chuyển thành **lịch xóa, danh sách nguồn, người thực hiện, cách xử lý tệp/log/backup và bằng chứng kết quả**. Nếu không thể xác minh khả năng xóa, không nên phê duyệt trên giả định.
+For instance, “will delete data after two weeks” must translate into **deletion schedule, store list, executor, file/log/backup handling, and outcome evidence**. If deletion feasibility cannot be verified, do not approve on assumptions.
 
-## 11. Bước 5 — Phê duyệt và phân chia thẩm quyền
+## 11. Step 5 — Approval and Separation of Authority
 
-### 11.1. Người đề nghị không tự phê duyệt
+### 11.1. Requesters Do Not Self-Approve
 
-Một quy trình hợp lý có thể có:
+A sound workflow can involve:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Requester** | Nêu nhu cầu, phạm vi, phương án thay thế, kế hoạch khắc phục. |
-| **Business/Product owner** | Xác nhận nhu cầu nghiệp vụ và hậu quả nếu không thực hiện. |
-| **Data/System owner** | Xác nhận dữ liệu, nguồn, mục đích, phạm vi và khả năng kiểm soát. |
-| **Security/Engineering** | Đánh giá và triển khai biện pháp kỹ thuật, kiểm thử. |
-| **Legal/Privacy/DPO theo vai trò áp dụng** | Xác định nghĩa vụ, giới hạn, quyền và đánh giá tác động khi cần. |
-| **Compliance/Policy owner** | Xác minh quy trình, hồ sơ, điều kiện, thời hạn và evidence. |
-| **Authorized approver** | Quyết định chấp thuận/từ chối theo phân cấp, không vượt nghĩa vụ bắt buộc. |
-| **Independent reviewer/audit khi phù hợp** | Kiểm tra độ tin cậy và hiệu lực quản trị theo nhiệm vụ. |
+| **Requester** | State need, scope, alternatives, remediation plan. |
+| **Business/Product owner** | Confirm business need and impact if denied. |
+| **Data/System owner** | Confirm data, sources, purpose, scope, and controllability. |
+| **Security/Engineering** | Assess and implement technical safeguards and tests. |
+| **Legal/Privacy/DPO per applicable role** | Determine obligations, limits, rights, and impact assessments when needed. |
+| **Compliance/Policy owner** | Verify process, records, conditions, duration, and evidence. |
+| **Authorized approver** | Approve/reject per delegation without overriding mandatory obligations. |
+| **Independent reviewer/audit where appropriate** | Check governance reliability and effectiveness per mandate. |
 
-Một công ty nhỏ có thể không có đủ từng phòng ban, nhưng vẫn phải làm rõ **ai chịu trách nhiệm và cách giảm xung đột lợi ích**.
+A small company may lack separate departments, yet must still clarify **who holds accountability and how conflicts of interest are mitigated**.
 
-### 11.2. Phê duyệt theo mức rủi ro và nghĩa vụ
+### 11.2. Risk- and Obligation-Tiered Approval
 
-Không cần đưa mọi thay đổi nhỏ lên lãnh đạo cao nhất. Tuy nhiên, những trường hợp có dữ liệu nhạy cảm, trẻ em, AI ảnh hưởng đáng kể, chuyển dữ liệu mới, phần lớn người dùng hoặc rủi ro khó đảo ngược có thể cần **mức tham vấn và quyết định cao hơn**.
+Minor deviations need not go to top executives. However, cases involving sensitive data, children, impactful AI, new data transfers, large user populations, or hard-to-reverse risks may require **higher consultation and decision authority**.
 
-Không được cấu hình “điểm thấp thì bỏ qua Legal” nếu thực tế có nghĩa vụ phải rà soát.
+Never configure “low score skips Legal” when legal review is actually required.
 
-### 11.3. Quyết định chấp thuận phải có điều kiện cụ thể
+### 11.3. Approvals Must State Concrete Conditions
 
-Một phê duyệt tốt ghi:
+A thorough approval documents:
 
-- Kiểm soát nào được lệch và **phần nào vẫn bắt buộc**.
-- Lý do và phạm vi được duyệt.
-- Các điều kiện phải có **trước khi kích hoạt**.
-- Người/bên nhận được truy cập và mục đích.
-- Ngày hiệu lực và ngày/sự kiện chấm dứt.
-- Biện pháp bù đắp, cách kiểm tra và tần suất giám sát.
-- Kế hoạch khôi phục về trạng thái tuân thủ.
-- Những trigger khiến ngoại lệ bị thu hồi hoặc phải đánh giá lại.
-- Quyết định pháp lý/đánh giá tác động liên quan nếu cần.
-- Người phê duyệt, thời điểm, phiên bản hồ sơ.
+- Which control is varied and **which parts remain mandatory**.
+- Rationale and approved scope.
+- Conditions required **prior to activation**.
+- Permitted viewers/recipients and purpose.
+- Effective date and termination date/event.
+- Compensating controls, verification method, and monitoring cadence.
+- Plan to restore standard compliance.
+- Triggers forcing revocation or reassessment.
+- Related legal/impact assessment decisions where needed.
+- Approver, timestamp, and record version.
 
-**“Approved” không phải giấy phép xử lý bất kỳ dữ liệu nào ngoài phạm vi đã ghi.**
+**“Approved” is never a license to process data outside the recorded scope.**
 
-### 11.4. Chấp thuận có điều kiện khác chấp thuận kích hoạt
+### 11.4. Conditional Approval Differs From Activation Approval
 
-Nếu người duyệt ghi “có thể làm sau khi có bản sao dữ liệu đã được giảm nhận diện và test xóa”, trạng thái phải là **chờ chứng minh điều kiện**. Không được mở truy cập trước rồi bổ sung bằng chứng sau.
+If an approver writes “may proceed once a reduced-identifiability copy exists and deletion is tested,” status must stay **pending condition verification**. Never open access first and gather evidence later.
 
-## 12. Bước 6 — Kích hoạt, theo dõi và thu hồi
+## 12. Step 6 — Activation, Monitoring, and Revocation
 
-### 12.1. Theo dõi những gì?
+### 12.1. What to Monitor?
 
-- Tài khoản và quyền truy cập tạm đã cấp.
-- API/SDK, job, pipeline, file export hoặc nguồn dữ liệu đã tạo.
-- Những trường dữ liệu thực sự được thu/chia sẻ.
-- Mục đích dùng thực tế, đặc biệt bên nhận/nhà cung cấp.
-- Thời hạn gần hết và kế hoạch chấm dứt.
-- Kết quả kiểm thử kiểm soát bù đắp.
-- Sự cố, sai lệch, yêu cầu quyền chủ thể trong phạm vi.
-- Bản sao, log, cache, queue, warehouse, backup và dữ liệu dẫn xuất cần xử lý khi đóng.
+- Temporary accounts and granted permissions.
+- Created APIs/SDKs, jobs, pipelines, exports, or data stores.
+- Fields actually collected/shared.
+- Actual purpose of use, especially at recipients/vendors.
+- Approaching expiry and closure plans.
+- Compensating control test results.
+- Incidents, deviations, and in-scope subject rights requests.
+- Copies, logs, caches, queues, warehouses, backups, and derived data needing disposal at closure.
 
-### 12.2. Ngoại lệ có thể phải bị thu hồi trước hạn
+### 12.2. Exceptions May Need Early Revocation
 
-Các trigger điển hình:
+Typical triggers:
 
-1. Kiểm soát bù đắp không hoạt động hoặc không thể kiểm chứng.
-2. Dữ liệu thực tế vượt phạm vi được duyệt.
-3. Nhà cung cấp thay đổi mục đích, bên nhận phụ hoặc điều kiện xử lý.
-4. Hoạt động xuất hiện dữ liệu trẻ em/nhạy cảm chưa được đánh giá.
-5. Có sự cố, mất quyền truy cập kiểm soát, hoặc phát hiện dùng sai mục đích.
-6. Có thay đổi pháp luật/hợp đồng khiến điều kiện không còn phù hợp.
-7. Mục tiêu nghiệp vụ đã hoàn thành sớm.
-8. Một phương án chuẩn/ít dữ liệu hơn đã sẵn sàng.
+1. Compensating control fails or cannot be verified.
+2. Live data exceeds approved scope.
+3. Vendor changes purpose, subprocessors, or processing terms.
+4. Unassessed children’s or sensitive data appears in the activity.
+5. Incident, lost control access, or discovered misuse.
+6. Law or contract changes render conditions invalid.
+7. Business goal completes early.
+8. A standard/lower-data option becomes ready.
 
-Không phải mọi sự kiện đều đòi dừng toàn bộ hệ thống ngay; **hành động phải dựa vào nghĩa vụ, rủi ro và kế hoạch khẩn cấp đã xác định**. Nhưng không được tiếp tục chỉ vì ngày hết hạn trên biểu mẫu chưa đến.
+Not every trigger demands pulling the plug on the entire system instantly; **action must follow obligations, risk, and defined emergency plans**. Yet never keep running solely because the form’s expiration date hasn’t arrived.
 
-### 12.3. Quy tắc “fail closed” khi thiếu điều kiện
+### 12.3. “Fail Closed” Rule When Conditions Are Missing
 
-Nếu một luồng dữ liệu chỉ được phép hoạt động khi có ngoại lệ còn hiệu lực, hệ thống nên **kiểm tra trạng thái từ nguồn đáng tin cậy** thay vì chỉ dựa vào một file cấu hình không được cập nhật.
+If a data flow is permitted only under an active exception, systems should **check live status from a trusted source** rather than relying on a stale config file.
 
-Khi ngoại lệ hết hạn hoặc bị thu hồi, những hoạt động lệ thuộc phải được chặn theo phương án đã thiết kế. Tránh tạo cơ chế fallback “nếu dịch vụ kiểm tra lỗi thì mặc định cho phép” đối với dữ liệu ngoài phạm vi.
+When an exception expires or is revoked, dependent operations must block per design. Avoid fallback logic like “if the policy check service errors, default to allow” for out-of-scope data.
 
-### 12.4. Không chỉ thu hồi tài khoản
+### 12.4. Revoking Accounts Alone Is Not Enough
 
-Một ngoại lệ dùng dữ liệu thật có thể đã tạo:
+An exception using real data may have spawned:
 
-- Bản sao database và object storage.
-- Log chứa định danh.
-- Dữ liệu trong công cụ truy vết, APM và queue.
-- Ảnh hoặc video lỗi trong ticket.
-- Bảng staging, cache, snapshot và backup.
-- Dataset/embedding hoặc file xuất ở công cụ AI.
-- Bản gửi nhà cung cấp phụ.
+- Database and object storage copies.
+- Logs holding identifiers.
+- Data in tracing tools, APMs, and queues.
+- Screenshots or error videos in tickets.
+- Staging tables, caches, snapshots, and backups.
+- Datasets/embeddings or exports in AI tools.
+- Copies forwarded to subprocessors.
 
-Thu hồi quyền đăng nhập **không giải quyết các bản sao đã tạo**. Cần có disposal workflow, lưu giữ có căn cứ và kiểm chứng theo đúng phạm vi.
+Disabling login access **does not resolve created copies**. Establish a disposal workflow, substantiated retention where applicable, and scoped verification.
 
-## 13. Bước 7 — Hết hạn, đóng ngoại lệ hoặc đánh giá lại
+## 13. Step 7 — Expiration, Closure, or Reassessment
 
-### 13.1. Hết hạn phải làm gì?
+### 13.1. What Happens at Expiration?
 
-Tại mốc hết hiệu lực:
+At the expiration milestone:
 
-1. Dừng hoặc chuyển hoạt động về **phương án chuẩn**.
-2. Thu hồi quyền tạm, key, token, link chia sẻ, rule firewall khi phù hợp.
-3. Chặn job cũ và tác vụ retry tái thực thi hoạt động đã kết thúc.
-4. Xử lý dữ liệu/bản sao theo chính sách và nghĩa vụ áp dụng.
-5. Kiểm tra nhà cung cấp hoặc bên nhận liên quan đã xử lý phần việc.
-6. Kiểm chứng kết quả bằng evidence không giữ thừa dữ liệu cá nhân.
-7. Ghi nguyên nhân, kết quả, phần còn tồn, owner và hạn khắc phục.
-8. Cập nhật trạng thái ngoại lệ thành **đóng**, **thu hồi**, **cần đánh giá lại**, hoặc **mở sự cố/sai lệch** nếu cần.
+1. Halt or switch the activity back to the **standard approach**.
+2. Revoke temporary permissions, keys, tokens, shared links, and firewall rules as appropriate.
+3. Prevent legacy jobs and retry tasks from re-executing ended activities.
+4. Dispose/handle data and copies per policy and applicable obligations.
+5. Verify relevant vendors or recipients completed their part.
+6. Verify outcomes with evidence that avoids retaining excess personal data.
+7. Record cause, outcome, remaining items, owner, and remediation deadline.
+8. Update exception status to **closed**, **revoked**, **reassessment required**, or **open incident/deviation** if needed.
 
-Không tự coi ngày hết hiệu lực đồng nghĩa dữ liệu đã xóa sạch hoặc toàn bộ kiểm soát đã trở lại bình thường.
+Never assume the expiration date means data vanished cleanly or all controls snapped back to normal.
 
-### 13.2. Gia hạn không phải một thao tác đổi ngày
+### 13.2. Renewals Are Not Just Editing a Date
 
-Đề nghị gia hạn cần được xem như một **quyết định mới**:
+A renewal request must be treated as a **new decision**:
 
-- Tại sao chưa khắc phục xong?
-- Có kiểm soát mới hoặc phương án ít rủi ro hơn không?
-- Trong thời gian ngoại lệ đã xảy ra vi phạm phạm vi, sự cố hay khiếu nại không?
-- Rủi ro đã thay đổi vì số người dùng, độ nhạy cảm, thời hạn, nhà cung cấp hoặc công nghệ không?
-- Chính sách/pháp luật/hợp đồng có thay đổi không?
-- Kế hoạch khắc phục có tin cậy và có nguồn lực chưa?
-- Người có thẩm quyền cũ có còn phù hợp không?
+- Why wasn’t remediation finished?
+- Are new controls or lower-risk options available?
+- Did scope breaches, incidents, or complaints occur during the exception?
+- Has risk changed due to user count, sensitivity, duration, vendor, or tech?
+- Have policies, laws, or contracts changed?
+- Is the remediation plan credible and resourced?
+- Is the prior approver still the right authority?
 
-Giữ **lịch sử hạn gốc, số lần gia hạn, lý do và người duyệt**. Không âm thầm sửa `expires_at` để ticket biến khỏi dashboard quá hạn.
+Preserve **original expiration date, renewal count, rationale, and approvers**. Never silently edit `expires_at` so a ticket disappears from overdue dashboards.
 
-### 13.3. Ngoại lệ quá hạn là một sai lệch cần xử lý
+### 13.3. Overdue Exceptions Are Deviations Requiring Action
 
-Khi đã hết hiệu lực mà hoạt động vẫn chạy, quy trình cần cảnh báo, **xác định mức độ ảnh hưởng**, chuyển cấp và khắc phục. Nếu đã xử lý dữ liệu ngoài phạm vi có căn cứ, xem nghĩa vụ/sự cố có liên quan; không phê duyệt ngoại lệ hồi tố như cách “xóa lỗi”.
+If an activity keeps running past expiry, governance must alert, **assess impact**, escalate, and remediate. If data was processed outside a valid basis, evaluate applicable obligations/incidents; never grant retroactive exceptions to “erase errors.”
 
-## 14. Trạng thái workflow ngoại lệ
+## 14. Exception Workflow Statuses
 
-Có thể dùng những trạng thái tham khảo sau:
+Reference statuses may include:
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển |
+| Status | Meaning | Transition Condition |
 | --- | --- | --- |
-| `draft` | Người đề nghị đang mô tả nhu cầu. | Có scope, lý do và policy/control. |
-| `submitted` | Hồ sơ được nộp để đánh giá. | Đã có owner, thời hạn và tài liệu cơ bản. |
-| `triage` | Kiểm tra nguồn nghĩa vụ và khả năng xem xét. | Phân loại thuộc policy, luật, hợp đồng hay sự cố. |
-| `legal_review_required` | Cần xác định điều kiện pháp lý/ngoại lệ luật. | Có ý kiến hoặc yêu cầu bổ sung đúng phạm vi. |
-| `risk_assessment` | Đang xem tác động và biện pháp. | Có scenario, phương án thay thế, control plan. |
-| `decision_pending` | Chờ người có thẩm quyền quyết định. | Bằng chứng đủ để quyết định. |
-| `approved_conditional` | Chấp thuận có điều kiện, chưa kích hoạt. | Kiểm soát cần thiết được kiểm chứng. |
-| `active` | Ngoại lệ đang hiệu lực đúng phạm vi. | Theo dõi liên tục. |
-| `suspended` | Tạm dừng vì trigger hoặc thiếu kiểm soát. | Khắc phục và có đánh giá phù hợp trước kích hoạt lại. |
-| `revoked` | Quyền lệch khỏi kiểm soát đã bị thu hồi. | Dừng hoạt động, xử lý dữ liệu, ghi bằng chứng. |
-| `expired` | Đã tới mốc hết hiệu lực. | Dừng/đóng hoặc xử lý sai lệch. |
-| `closure_verification` | Đang kiểm tra khôi phục kiểm soát và dữ liệu. | Có kết quả đầy đủ theo phạm vi. |
-| `closed` | Đã hoàn thành quy trình kết thúc và ghi nhận còn tồn nếu có. | Có người chịu trách nhiệm các phần tiếp theo. |
-| `rejected` | Không được chấp thuận. | Không kích hoạt; thông tin phương án xử lý. |
+| `draft` | Requester is describing need. | Has scope, rationale, and policy/control. |
+| `submitted` | Record submitted for assessment. | Has owner, duration, and baseline docs. |
+| `triage` | Checking obligation source and eligibility. | Classified under policy, law, contract, or incident. |
+| `legal_review_required` | Need to determine legal conditions/statutory exception. | Scoped legal opinion or extra requirements provided. |
+| `risk_assessment` | Assessing impact and safeguards. | Has scenarios, alternatives, control plan. |
+| `decision_pending` | Awaiting authorized decision. | Sufficient evidence to decide. |
+| `approved_conditional` | Approved conditionally, not yet active. | Required controls verified. |
+| `active` | Exception live within approved scope. | Ongoing monitoring. |
+| `suspended` | Paused due to trigger or control failure. | Remediated and properly assessed before reactivation. |
+| `revoked` | Out-of-control deviation permission revoked. | Activity halted, data handled, evidence recorded. |
+| `expired` | Reached expiration milestone. | Halt/close or handle deviation. |
+| `closure_verification` | Verifying control restoration and data disposal. | Complete results within scope. |
+| `closed` | Closure completed and any residuals recorded. | Named owner for follow-up items. |
+| `rejected` | Not approved. | Not activated; alternative path communicated. |
 
-Có thể thêm cờ **overdue** hoặc trạng thái nhiệm vụ phụ, nhưng **không dùng trạng thái “waiting for vendor” để tự kéo dài quyền hoạt động hoặc thời hạn pháp lý**.
+You may add an **overdue** flag or subtask statuses, yet **never use “waiting for vendor” to automatically extend active permission or statutory deadlines**.
 
-### 14.1. State machine minh họa
+### 14.1. Illustrative State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Draft
     Draft --> Submitted
     Submitted --> Triage
-    Triage --> Rejected: Khong thuoc dien duyet
-    Triage --> RiskReview: Du thong tin
+    Triage --> Rejected: Not eligible for exception
+    Triage --> RiskReview: Sufficient information
     RiskReview --> DecisionPending
     DecisionPending --> Rejected
     DecisionPending --> ConditionalApproval
-    ConditionalApproval --> Active: Da xac minh dieu kien
-    ConditionalApproval --> Rejected: Khong du dieu kien
+    ConditionalApproval --> Active: Conditions verified
+    ConditionalApproval --> Rejected: Conditions unmet
     Active --> Suspended: Control fail / scope changed
-    Active --> Expired: Het han
-    Active --> ClosureCheck: Ket thuc som
-    Suspended --> RiskReview: Danh gia lai
-    Suspended --> ClosureCheck: Thu hoi
+    Active --> Expired: Expired
+    Active --> ClosureCheck: Early termination
+    Suspended --> RiskReview: Reassessment
+    Suspended --> ClosureCheck: Revoked
     Expired --> ClosureCheck
-    ClosureCheck --> Closed: Kiem chung xong
+    ClosureCheck --> Closed: Verification complete
     Closed --> [*]
 ~~~
 
-Sơ đồ chỉ mô tả luồng nội bộ; **ngoại lệ pháp luật, xử lý sự cố và thực hiện quyền chủ thể có quy trình riêng khi áp dụng**.
+This diagram covers internal flows only; **statutory exceptions, incident response, and subject rights execution follow separate workflows where applicable**.
 
-## 15. Sổ đăng ký ngoại lệ: nội dung tối thiểu
+## 15. Exception Register: Minimum Content
 
-**Exception register** giúp tìm những hoạt động đang lệch khỏi chuẩn, điều kiện nào đã duyệt và khi nào phải kết thúc.
+An **exception register** tracks which activities deviate from standards, under what approved conditions, and when they must end.
 
-### 15.1. Các trường quan trọng
+### 15.1. Key Fields
 
-| Nhóm | Trường | Vì sao cần? |
+| Group | Fields | Why Needed? |
 | --- | --- | --- |
-| Định danh | `exception_id`, phiên bản, liên kết ticket. | Truy vết và không sửa mất lịch sử. |
-| Nguồn | `policy_id`, `control_id`, phiên bản chuẩn. | Biết đang lệch yêu cầu nào. |
-| Bối cảnh | Tính năng/hệ thống, mục đích, dữ liệu, chủ thể. | Giới hạn phạm vi cụ thể. |
-| Yêu cầu | Lý do, thời điểm, phương án tiêu chuẩn đã thử. | Chứng minh tính cần thiết. |
-| Nghĩa vụ | Tham chiếu đánh giá luật, hợp đồng, quyền. | Không dùng waiver vượt điều kiện bắt buộc. |
-| Rủi ro | Kịch bản, tác động, likelihood, rủi ro còn lại. | Ra quyết định có cơ sở. |
-| Kiểm soát | Biện pháp bù đắp, owner, bằng chứng kiểm tra. | Không chỉ dựa lời hứa. |
-| Phê duyệt | Người có thẩm quyền, quyết định, điều kiện, ngày. | Trách nhiệm giải trình. |
-| Thời gian | Ngày bắt đầu, hết hiệu lực, rà soát tiếp theo. | Tránh tồn tại vô hạn. |
-| Vận hành | Trạng thái, chỉ số giám sát, sai lệch, trigger thu hồi. | Phát hiện vượt phạm vi. |
-| Kết thúc | Thu hồi quyền, xử lý bản sao, kết quả QA, phần tồn. | Đóng có bằng chứng. |
-| Lịch sử | Các lần sửa, gia hạn, lý do và phiên bản. | Chống phê duyệt hồi tố hoặc chỉnh sửa âm thầm. |
+| Identity | `exception_id`, version, ticket links. | Traceability without losing history. |
+| Source | `policy_id`, `control_id`, standard version. | Know which requirement is varied. |
+| Context | Feature/system, purpose, data, subjects. | Bound exact scope. |
+| Request | Reason, timing, standard options tried. | Prove necessity. |
+| Obligations | References to legal, contract, rights reviews. | Prevent waiving mandatory conditions. |
+| Risk | Scenarios, impact, likelihood, residual risk. | Grounded decisions. |
+| Controls | Compensating measures, owners, verification evidence. | Rely on proof, not promises. |
+| Approval | Authorized approver, decision, conditions, date. | Accountability. |
+| Timing | Start date, expiry, next review. | Prevent indefinite persistence. |
+| Operations | Status, monitoring metrics, deviations, revocation triggers. | Detect scope creep. |
+| Closure | Revocation, copy disposal, QA results, residuals. | Evidenced closure. |
+| History | Revisions, renewals, reasons, versions. | Prevent backdating or silent edits. |
 
-### 15.2. Mẫu YAML giả lập
+### 15.2. Illustrative Mock YAML
 
 ~~~yaml
 exception_id: PRIV-EXC-DEMO-005
@@ -574,9 +574,9 @@ lifecycle:
 status: illustrative_not_approved
 ~~~
 
-Đây là **mẫu học tập**, cố ý để trạng thái **chưa phê duyệt**. Nó không được dùng để hợp thức hóa việc sao chép dữ liệu thật; các tham chiếu `pending` phải được xác minh trong môi trường thật trước khi ra quyết định.
+This is a **learning sample**, intentionally set to **not approved**. It must never be used to authorize copying real data; `pending` references must be verified in a real environment before deciding.
 
-### 15.3. Mẫu JSON kết quả phê duyệt có điều kiện
+### 15.3. Illustrative Conditional Approval JSON
 
 ~~~json
 {
@@ -598,26 +598,26 @@ status: illustrative_not_approved
 }
 ~~~
 
-`decision` và `effective` tách riêng để minh họa: **“được xem xét chấp thuận về nguyên tắc” không có nghĩa hoạt động đã đủ điều kiện kích hoạt**.
+`decision` and `effective` are separated to illustrate: **“approved in principle” does not mean the activity is ready to activate**.
 
-## 16. Cơ chế kỹ thuật thực thi thời hạn và phạm vi ngoại lệ
+## 16. Technical Enforcement of Exception Expiry and Scope
 
-Một hệ thống ngoại lệ có hiệu quả không chỉ tạo PDF phê duyệt. Trong những trường hợp thích hợp, có thể liên kết với **policy engine, quản lý quyền truy cập, CI/CD, data access gateway, quản lý vendor và hệ thống phát hiện thay đổi**.
+An effective exception program does not just produce approval PDFs. Where appropriate, it integrates with **policy engines, access management, CI/CD, data access gateways, vendor management, and drift detection**.
 
-### 16.1. Mô hình kiểm soát theo mục đích
+### 16.1. Purpose-Scoped Control Model
 
-Khi một worker muốn xử lý dữ liệu, cần xem:
+When a worker attempts to process data, check:
 
-- Hoạt động có nằm trong phạm vi policy chuẩn đã cho phép không?
-- Nếu dựa trên ngoại lệ, **ID, phiên bản và trạng thái hiện tại** có hợp lệ không?
-- Nguồn dữ liệu, người thực thi, hệ thống, mục đích và thao tác có khớp phạm vi không?
-- Những điều kiện tiền đề đã được xác minh chưa?
-- Ngoại lệ đã hết hạn, bị thu hồi hoặc có trigger phải dừng chưa?
-- Có nghĩa vụ hoặc quyết định quyền chủ thể yêu cầu **chặn hoạt động** không?
+- Is the activity within standard approved policy scope?
+- If relying on an exception, are its **ID, version, and live status** valid?
+- Do data source, actor, system, purpose, and operation match scope?
+- Have precondition checks been verified?
+- Has the exception expired, been revoked, or hit a halt trigger?
+- Does any obligation or subject rights decision **block the operation**?
 
-Không được để client tự gửi `exception_approved=true` mà backend tin là đã được phê duyệt.
+Never let clients send `exception_approved=true` and have the backend trust it as approved.
 
-### 16.2. Pseudocode kiểm tra — minh họa, không phải máy ra quyết định pháp lý
+### 16.2. Verification Pseudocode — Illustrative, Not a Legal Decision Engine
 
 ~~~typescript
 type GateDecision =
@@ -642,7 +642,7 @@ function evaluateExceptionUse(input: {
   mandatoryRequirementCleared: boolean;
   subjectProcessingRestriction: boolean;
 }): GateDecision {
-  // Nghĩa vụ và quyết định quyền phải do quy trình tin cậy xác lập.
+  // Obligations and rights decisions must be established by trusted processes.
   if (!input.mandatoryRequirementCleared) {
     return { action: "deny", reason: "Mandatory requirement not cleared" };
   }
@@ -669,448 +669,448 @@ function evaluateExceptionUse(input: {
 }
 ~~~
 
-Ví dụ chỉ nêu nguyên tắc. Hệ thống thật còn phải kiểm tra **định danh, phân quyền, loại dữ liệu, hành động, môi trường, nguồn trạng thái đáng tin cậy, race condition, thu hồi quyền, log tối thiểu, versioning và cách xử lý lỗi**. Hàm không tự đánh giá căn cứ pháp lý hoặc phán quyết về quyền chủ thể.
+This example illustrates principles only. Production systems must also verify **identity, authorization, data types, operations, environment, trusted state sources, race conditions, revocation, minimal logging, versioning, and error handling**. The function neither assesses legal bases nor adjudicates subject rights.
 
-### 16.3. Công việc nền và phiên bản
+### 16.3. Background Jobs and Versioning
 
-Một job được enqueue khi ngoại lệ còn hiệu lực có thể chạy sau khi ngoại lệ bị thu hồi. Worker nên kiểm tra **trạng thái hiện tại khi xử lý** trong những tình huống cần thiết.
+A job enqueued while an exception is active may execute after revocation. Workers should verify **live state at execution time** in sensitive scenarios.
 
-Khi restore hoặc phát lại event cũ, không được dùng bản ghi ngoại lệ đã hết hạn để mở lại quyền. Cần phiên bản, thứ tự sự kiện, quy trình đồng bộ và kiểm tra sau restore.
+During restores or event replays, expired exception records must never re-open permissions. Versioning, event ordering, sync workflows, and post-restore checks are required.
 
-### 16.4. Giới hạn tính năng theo môi trường
+### 16.4. Environment-Bound Feature Scope
 
-Một ngoại lệ cho staging **không được âm thầm mở quyền production**, mở truy cập cloud account khác hoặc cho phép chuyển bản sao ra thiết bị cá nhân. Cần liên kết quyền vào **đúng môi trường và tập tài sản**; nên tự thu hồi tài khoản/key tạm khi hết hạn nếu kiến trúc cho phép.
+A staging exception **must never silently unlock production**, open another cloud account, or allow copying to personal devices. Bind permissions to the **exact environment and asset set**; auto-revoke temporary accounts/keys at expiration where architecture allows.
 
-## 17. Ngoại lệ trong tình huống khẩn cấp
+## 17. Emergency Exceptions
 
-Có trường hợp cần truy cập tạm thời để khôi phục dịch vụ hoặc ngăn thiệt hại đang diễn ra. Điều này không có nghĩa bỏ qua mọi đánh giá.
+Sometimes temporary access is required to restore service or halt ongoing harm. This never implies skipping all evaluation.
 
-### 17.1. Phân biệt break-glass với quyền thường trực
+### 17.1. Distinguishing Break-Glass From Standing Permissions
 
-**Break-glass** là cơ chế khẩn cấp cho phép người được ủy quyền thực hiện một số thao tác cần thiết, thường có thời gian ngắn và được ghi nhận. Nó có thể là một quy trình ngoại lệ chuyên biệt hoặc một kiểm soát chuẩn được thiết kế sẵn.
+**Break-glass** is an emergency mechanism allowing authorized responders to perform necessary actions, typically short-lived and audited. It can be a specialized exception path or a pre-designed standard control.
 
-Các yếu tố nên có:
+Recommended elements:
 
-1. Tiêu chí kích hoạt khẩn cấp đã được xác định trước.
-2. Người được cấp quyền và thẩm quyền quyết định theo phân cấp.
-3. Phạm vi dữ liệu/hệ thống và mục đích tối thiểu cần dùng.
-4. Xác thực mạnh, thời hạn ngắn, log và giám sát tương xứng.
-5. Cơ chế thu hồi quyền tự động hoặc được kiểm chứng.
-6. Đánh giá sau sự kiện: vì sao kích hoạt, đã truy cập gì, có sai lệch không?
-7. Nếu cần, mở quy trình sự cố, pháp lý hoặc thông báo theo quy định áp dụng.
+1. Pre-defined emergency activation criteria.
+2. Pre-authorized responders and tiered approval authority.
+3. Minimal required data/system scope and purpose.
+4. Strong authentication, short duration, proportionate logging and monitoring.
+5. Automated or verified permission revocation.
+6. Post-event review: why activated, what was accessed, any deviations?
+7. Where needed, trigger incident, legal, or statutory notification flows.
 
-### 17.2. “Khẩn cấp” không tự tạo căn cứ
+### 17.2. “Emergency” Does Not Create a Legal Basis
 
-Một sự cố hạ tầng không tự cho phép xuất toàn bộ hồ sơ người học sang tài khoản AI cá nhân để debug. Cần đánh giá phương án ít dữ liệu hơn và cách ứng phó phù hợp.
+An infrastructure outage does not justify exporting all learner profiles to a personal AI account for debugging. Evaluate lower-data options and proper incident response.
 
-Trong một số tình huống thật có căn cứ pháp lý/điều kiện khẩn cấp khác nhau, phải xác định **chính điều kiện đó**. Phê duyệt nội bộ không tự thay luật.
+Where real emergencies carry distinct legal bases/conditions, verify **those exact conditions**. Internal sign-off never overrides law.
 
-### 17.3. Hậu kiểm không đồng nghĩa phê duyệt hồi tố
+### 17.3. Post-Event Review Is Not Retroactive Approval
 
-Nếu quy trình khẩn cấp cho phép thực thi một hành động trước khi hoàn tất một bước kiểm tra nội bộ, phải có **thẩm quyền và tiêu chí định trước**. Hậu kiểm nhằm xem hoạt động có nằm trong phạm vi, hậu quả và điều kiện phù hợp, chứ không xóa bỏ vi phạm pháp lý hoặc hợp đồng đã xảy ra.
+If an emergency workflow permits acting before completing an internal check, **pre-defined authority and criteria** must govern it. Post-review checks whether actions stayed within scope, consequences, and conditions—never erasing legal or contractual breaches that occurred.
 
-## 18. Tình huống xuyên suốt: debug lỗi dữ liệu học trong staging
+## 18. End-to-End Scenario: Debugging a Learning Data Bug in Staging
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Nền tảng có khoảng nhiều nhóm người học, gồm cả tài khoản nhân viên. Một lỗi chỉ xuất hiện với bài tập chứa câu trả lời dạng lồng nhau, ký tự đặc biệt và nhiều file đính kèm. Nhóm backend muốn:
+The platform serves diverse learner cohorts, including employee accounts. A bug triggers only on exercises containing nested answers, special characters, and multiple attachments. The backend team proposes:
 
-- Sao chép toàn bộ database production sang staging.
-- Cấp quyền cho các thành viên dự án trong hai tuần.
-- Bật log toàn bộ request body để tìm lỗi.
-- Gửi một số trường hợp sang dịch vụ AI bên ngoài nhằm phân tích lỗi.
-- Xóa bản sao “khi sửa xong”.
+- Copying the entire production database to staging.
+- Granting access to all project members for two weeks.
+- Enabling full request-body logging to hunt the bug.
+- Sending several cases to an external AI service to analyze the error.
+- Deleting the copy “once fixed.”
 
-Chính sách nội bộ cấm đưa dữ liệu cá nhân thật vào môi trường test nếu chưa có đánh giá và điều kiện phù hợp. Nhóm mở yêu cầu ngoại lệ.
+Internal policy prohibits real personal data in test environments without proper assessment and conditions. The team submits an exception request.
 
-### 18.2. Những câu hỏi sàng lọc
+### 18.2. Screening Questions
 
-| Vấn đề | Câu hỏi phải trả lời |
+| Issue | Questions to Answer |
 | --- | --- |
-| **Mục đích** | Có thật cần nội dung cá nhân hay chỉ cần cấu trúc JSON và metadata tệp? |
-| **Dữ liệu** | Email, tiến độ, bài tập và thông tin người thứ ba có thật sự cần để tái hiện lỗi? |
-| **Bên nhận** | Staging, kỹ sư và dịch vụ AI ngoài có phải các nơi xử lý đã đánh giá không? |
-| **Căn cứ/điều kiện** | Có điều kiện hợp lệ cho hoạt động mới không? Những giới hạn nào áp dụng? |
-| **Môi trường** | Staging có phân quyền, cô lập, logging và đường xuất tương đương yêu cầu không? |
-| **Thời hạn** | Vì sao hai tuần, có trigger kết thúc sớm và xóa được xác minh không? |
-| **Quyền chủ thể** | Nếu người dùng yêu cầu xóa/sửa hoặc phản đối theo điều kiện, dữ liệu thử nghiệm được cập nhật ra sao? |
-| **Dữ liệu dẫn xuất** | Log, tệp debug, cache, queue, snapshot và AI có sinh bản sao mới không? |
-| **Ngoại lệ có thể xem xét?** | Đang xin lệch kiểm soát nội bộ hay xin bỏ qua một nghĩa vụ bắt buộc? |
+| **Purpose** | Is personal content truly needed, or only JSON structure and file metadata? |
+| **Data** | Are emails, progress, answers, and third-party details actually needed to reproduce? |
+| **Recipients** | Are staging, engineers, and external AI assessed processing destinations? |
+| **Basis/conditions** | Are valid conditions established for this activity? What limits apply? |
+| **Environment** | Does staging have equivalent authorization, isolation, logging, and egress controls? |
+| **Duration** | Why two weeks; are early-stop triggers and verified deletion defined? |
+| **Subject rights** | If a user requests deletion/rectification or objects under conditions, how does test data update? |
+| **Derived data** | Do logs, debug files, caches, queues, snapshots, or AI spawn new copies? |
+| **Eligible exception?** | Requesting deviation from an internal control or trying to skip a mandatory obligation? |
 
-### 18.3. Đề xuất ban đầu chưa đủ điều kiện
+### 18.3. Initial Proposal Is Ineligible
 
-Những điểm chưa hợp lý:
+Flaws in the proposal:
 
-1. **Toàn bộ database** rộng hơn dữ liệu cần để tái tạo lỗi.
-2. “Tất cả thành viên dự án” không thể hiện phân quyền theo nhiệm vụ.
-3. Ghi nguyên request body tạo thêm bản sao dữ liệu nhạy cảm không cần thiết.
-4. Công cụ AI ngoài là bên nhận/mục đích xử lý mới cần đánh giá.
-5. “Xóa khi xong” không có mốc chắc chắn, owner hoặc cách kiểm chứng.
-6. Không có phương án xử lý backup, log, tệp và dữ liệu người thứ ba.
+1. **The entire database** far exceeds what is needed to reproduce the bug.
+2. “All project members” lacks duty-based authorization.
+3. Logging raw request bodies creates needless copies of sensitive data.
+4. External AI introduces an unassessed recipient/processing purpose.
+5. “Delete when done” lacks firm milestone, owner, and verification.
+6. No handling plan for backups, logs, attachments, or third-party data.
 
-Không nên phê duyệt đề xuất với điều kiện chung “nhóm đảm bảo an toàn”.
+Never approve a proposal on vague terms like “team ensures safety.”
 
-### 18.4. Phương án A — Không cần ngoại lệ
+### 18.4. Option A — No Exception Needed
 
-Nhóm tạo dữ liệu giả có cùng **cấu trúc bài tập, chuỗi ký tự và mối quan hệ khóa** nhưng không sao chép nội dung hoặc định danh người thật.
+The team builds mock data matching the **exercise structure, character strings, and course relationships** without copying real user content or identifiers.
 
-Các bước:
+Steps:
 
-- Dùng schema và metadata đã được cho phép để xây test fixture.
-- Tạo dữ liệu giả đủ đại diện cho trường hợp lồng nhau.
-- Tự động hóa testcase tái tạo lỗi và xác nhận đã sửa.
-- Không đưa dữ liệu người học thật sang staging hoặc AI.
-- Lưu test case và kết quả để tránh phát sinh cùng nhu cầu ngoại lệ lần sau.
+- Use permitted schemas and metadata to construct test fixtures.
+- Generate mock cases representing nested scenarios.
+- Automate test cases reproducing and confirming the fix.
+- Send zero real learner data to staging or external AI.
+- Keep test cases and results to prevent repeating the same exception request later.
 
-Nếu giải quyết được vấn đề, **không cần ngoại lệ cho việc dùng dữ liệu thật**; ngoại lệ trở thành không cần thiết.
+If this solves the bug, **no exception for real data is required**; the exception becomes unnecessary.
 
-### 18.5. Phương án B — Đề nghị ngoại lệ phạm vi hẹp, nếu thật sự cần
+### 18.5. Option B — Narrow-Scope Exception Request, If Truly Needed
 
-Giả sử các phương án giả lập không đủ để tái tạo lỗi, có thể cân nhắc một phương án **chưa được phép triển khai cho đến khi đánh giá**:
+Suppose synthetic fixtures fail to reproduce the bug; one might evaluate an option **not activated until assessed**:
 
-- Chỉ chọn mẫu dữ liệu cần thiết, ưu tiên giảm/che trường và xem khả năng nhận diện lại.
-- Không xuất email, tên, nội dung ngoài phạm vi lỗi hoặc dữ liệu người thứ ba nếu không cần.
-- Sử dụng môi trường cô lập có tài khoản và quyền hạn cụ thể.
-- Chặn kết nối tới dịch vụ AI ngoài chưa được đánh giá.
-- Chỉ log trường lỗi/metadata thật sự cần, không ghi nguyên bài tập.
-- Có chính sách lưu/xóa cho tệp, log, snapshot, cache và queue.
-- Cập nhật hồ sơ quyền trong phạm vi dữ liệu test khi có quyết định liên quan.
-- Đặt mốc kết thúc rõ, người duyệt, owner và phương án kiểm chứng.
-- Cung cấp bằng chứng các điều kiện pháp lý, hợp đồng và quyền riêng tư đã được xác định.
+- Select only the minimal sample needed, prioritizing stripping/masking fields and checking re-identification risk.
+- Exclude emails, names, out-of-scope content, or third-party details unless essential.
+- Use an isolated environment with named accounts and bounded permissions.
+- Block egress to unassessed external AI services.
+- Log only necessary error fields/metadata, never raw assignments.
+- Define retention/disposal for files, logs, snapshots, caches, and queues.
+- Track rights scope across test data if relevant decisions arrive.
+- Set a hard stop milestone, approver, owner, and verification method.
+- Document evidence that legal, contractual, and privacy conditions are satisfied.
 
-Cũng có thể cần **từ chối** nếu sau đánh giá không có cơ sở xử lý phù hợp hoặc không thể kiểm soát tác động. Một phương án hẹp **không tự trở nên hợp pháp chỉ vì ít dữ liệu hơn**.
+It may still require **rejection** if assessment finds no valid processing basis or uncontrollable impacts. A narrower scope **does not become lawful merely by holding fewer rows**.
 
-### 18.6. Ma trận rủi ro và kiểm soát
+### 18.6. Risk and Control Matrix
 
-| Kịch bản | Hệ quả với người học | Kiểm soát đề xuất | Kiểm chứng |
+| Scenario | Consequence to Learners | Proposed Control | Verification |
 | --- | --- | --- | --- |
-| Dữ liệu bị xem bởi thành viên không cần thiết. | Tiết lộ hoặc dùng ngoài mục đích. | Quyền tạm theo vai trò, cô lập môi trường. | Thử truy cập bằng vai trò không được phép. |
-| Nội dung bài tập lọt vào log/APM. | Tạo thêm bản sao khó xóa. | Log allowlist, mask payload. | Kiểm tra thực tế luồng log. |
-| Dữ liệu gửi sang AI ngoài. | Thêm bên nhận/mục đích khó kiểm soát. | Chặn egress hoặc chỉ dùng công cụ đã được đánh giá. | Network trace và cấu hình. |
-| Còn dữ liệu sau mốc kết thúc. | Lưu giữ quá thời hạn, phát sinh dùng tiếp. | Job xóa, inventory bản sao, báo động quá hạn. | Disposal receipt và kiểm tra mẫu. |
-| Restore làm dữ liệu test xuất hiện lại. | Bản sao tiếp tục tồn sau khi đã tuyên bố xóa. | Restore policy và danh mục quyết định xử lý. | Diễn tập khôi phục phù hợp. |
-| Người học yêu cầu xóa nhưng bản test không cập nhật. | Quyền có thể không được thực thi đúng. | Liên kết scope dữ liệu test với DSAR workflow. | Test tình huống xóa/sửa trong phạm vi. |
+| Data viewed by unneeded staff. | Exposure or out-of-purpose use. | Temp role-based access, env isolation. | Attempt access with unauthorized role. |
+| Assignment text leaks into logs/APM. | Hard-to-delete extra copies. | Log allowlist, mask payloads. | Inspect live log streams. |
+| Data sent to external AI. | Uncontrolled new recipient/purpose. | Block egress or allow only assessed tools. | Network trace and config check. |
+| Data remains after end milestone. | Over-retention and continued reuse. | Purge job, copy inventory, overdue alerts. | Disposal receipt and sample checks. |
+| Restore resurrects test data. | Copies persist after claimed deletion. | Restore policy and disposal decision list. | Appropriate restore drill. |
+| Learner requests deletion, test copy misses update. | Rights may fail to execute properly. | Link test scope to DSAR workflow. | Test in-scope deletion/rectification scenario. |
 
-### 18.7. Quyết định minh họa
+### 18.7. Illustrative Decision
 
-> **Kết luận:** Không chấp thuận yêu cầu sao chép toàn bộ production database và gửi nội dung người học tới dịch vụ AI ngoài. Nhóm ưu tiên phương án test fixture giả. Nếu không thể tái tạo, đề nghị mới phải giới hạn dữ liệu và bên nhận, có đánh giá pháp lý/riêng tư phù hợp, biện pháp bù đắp đã kiểm chứng và kế hoạch xóa có bằng chứng. Chưa kích hoạt xử lý dữ liệu thật khi chưa có điều kiện cần thiết.
+> **Conclusion:** Reject the request to copy the entire production database and send learner content to external AI. Prioritize mock test fixtures. If non-reproducible, any new request must minimize data and recipients, complete proper legal/privacy evaluation, verify compensating controls, and provide an evidenced disposal plan. Do not enable live data processing before required conditions are satisfied.
 
-Đây là **ví dụ quyết định quản trị**, không phải phán quyết áp dụng cho một tổ chức cụ thể.
+This is an **illustrative governance decision**, not a binding ruling for a specific organization.
 
-### 18.8. Nếu dự án đã sao chép dữ liệu trước khi xin?
+### 18.8. What If the Project Already Copied Data Before Asking?
 
-Cần:
+Required steps:
 
-1. Ghi nhận thời điểm, dữ liệu, môi trường và người nhận thực tế.
-2. Ngăn hoạt động tiếp theo khi cần để hạn chế tác động.
-3. Đánh giá sai lệch/sự cố, nghĩa vụ pháp lý và quyền chủ thể.
-4. Xác định các bản sao và khả năng dùng tiếp.
-5. Thực thi khắc phục/xóa/hạn chế theo quyết định phù hợp.
-6. Lưu timeline trung thực, không chỉnh approval date lùi về trước.
-7. Xem xét ngoại lệ cho công việc tương lai **tách biệt khỏi xử lý sự kiện đã xảy ra**.
+1. Record exact timing, data, environment, and recipients.
+2. Halt further activity where needed to contain impact.
+3. Assess deviation/incident, legal obligations, and subject rights.
+4. Inventory all spawned copies and potential secondary uses.
+5. Execute remediation/deletion/restriction per proper decisions.
+6. Keep an honest timeline—never backdate approval timestamps.
+7. Consider any future-work exception **separately from handling the past event**.
 
-## 19. Các tình huống bổ sung
+## 19. Additional Scenarios
 
-### 19.1. Yêu cầu giữ log an ninh lâu hơn
+### 19.1. Request to Retain Security Logs Longer
 
-Nhóm security muốn tăng hạn giữ log để điều tra một chuỗi truy cập bất thường. Cần xác định:
+Security wants extended log retention to investigate suspicious access patterns. Determine:
 
-- Loại trường thực sự cần và căn cứ/mục đích lưu.
-- Dữ liệu cá nhân hoặc nhạy cảm có nằm trong log không?
-- Mốc giữ và điều kiện kết thúc.
-- Có thể giảm chi tiết hoặc giới hạn chỉ một tập sự kiện không?
-- Ngoại lệ chính sách nội bộ có phù hợp luật và nghĩa vụ lưu giữ không?
-- Ai xem được và khi nào phải xóa/hạn chế sau điều tra?
+- Which fields are actually needed and retention basis/purpose.
+- Whether personal or sensitive data resides in the logs.
+- Retention milestone and termination conditions.
+- Whether granularity or event scope can be narrowed to one subset.
+- Whether internal policy exceptions align with laws and retention duties.
+- Who gets read access and when post-investigation deletion/restriction occurs.
 
-Không biến nhu cầu điều tra một sự kiện thành **lý do giữ mọi log vô thời hạn**.
+Never turn an investigation need into **a reason to keep all logs forever**.
 
-### 19.2. Vendor chưa có bằng chứng kiểm tra theo mẫu
+### 19.2. Vendor Lacks Evidence in Internal Template Format
 
-Nhà cung cấp email đã có hợp đồng và đáp ứng các điều kiện bắt buộc được xác định, nhưng thiếu báo cáo theo **đúng mẫu nội bộ**. Có thể đánh giá bằng chứng thay thế và ngoại lệ thủ tục có thời hạn.
+An email provider has a contract and meets mandatory conditions, yet lacks a report matching **the exact internal form**. Alternative equivalent evidence and a time-bound procedural exception may be evaluated.
 
-Nếu thực tế **chưa có điều kiện xử lý hoặc thỏa thuận bắt buộc**, không thể dùng ngoại lệ mẫu giấy tờ để triển khai luồng dữ liệu.
+If **mandatory processing conditions or agreements are actually missing**, paperwork exceptions cannot launch the data flow.
 
-### 19.3. Hệ thống cũ chưa tự động xóa theo TTL
+### 19.3. Legacy System Lacks Automated TTL Deletion
 
-Một dịch vụ legacy chưa hỗ trợ xóa tự động. Đội đề nghị dùng job có kiểm tra thủ công trong thời gian nâng cấp. Cần chứng minh:
+A legacy service lacks automated deletion. The team proposes a manually checked job during an upgrade window. Verify:
 
-- Các bản ghi thực tế được xử lý không muộn hơn quy tắc áp dụng khi yêu cầu.
-- Có phân loại ngoại lệ giữ hợp lệ và tránh xóa nhầm chứng cứ.
-- Có lịch chạy, chủ sở hữu, kết quả kiểm chứng và cảnh báo khi thất bại.
-- Có ngày nâng cấp và điều kiện chấm dứt ngoại lệ.
-- Không dùng tình trạng legacy làm lý do giữ quá hạn vô hạn.
+- Records are actually processed no later than applicable rules require.
+- Valid retention holds are separated so evidence is not wrongly purged.
+- Run schedule, owner, verification results, and failure alerts exist.
+- Upgrade target date and exception termination conditions are set.
+- Legacy status is never used to justify indefinite over-retention.
 
-### 19.4. Yêu cầu xóa gần hạn nhưng bên nhận chưa hoàn tất
+### 19.4. Deletion Request Nearing Deadline While Recipient Unfinished
 
-Không nên dùng “ngoại lệ quy trình” để kéo dài thời hạn luật định theo ý mình. Phải đánh giá đúng quyền, hạn, điều kiện gia hạn/ngoại lệ nếu có, phối hợp bên nhận và phản hồi phù hợp. Compliance có thể theo dõi rủi ro chậm hạn, nhưng **không có quyền tự miễn nghĩa vụ pháp lý**.
+Never use a “process exception” to extend statutory deadlines unilaterally. Assess rights, deadlines, lawful extension/exception conditions if any, coordinate recipients, and respond appropriately. Compliance may track deadline risks, yet **lacks authority to waive legal duties**.
 
-### 19.5. Trẻ em trong dữ liệu thu gián tiếp
+### 19.5. Children Appearing in Indirectly Collected Data
 
-Một dữ liệu test xuất từ bài tập có hình người học nhỏ tuổi hoặc nội dung người thứ ba. Bất kể một biểu mẫu ngoại lệ được duyệt ở cấp kỹ thuật, cần xem yêu cầu pháp lý và biện pháp bảo vệ tương xứng. Không dựa vào sự đồng ý của người gửi tệp để tự coi mọi người có dữ liệu đã đồng ý.
+Test data exported from assignments contains minors’ images or third-party details. Regardless of any technical exception form approved, assess legal obligations and proportionate safeguards. Never rely on the uploader’s consent to assume everyone depicted consented.
 
-### 19.6. Công cụ AI mới cần thử nghiệm
+### 19.6. New AI Tool Pilot
 
-Đội sản phẩm muốn bật AI với dữ liệu cá nhân thật “chỉ trong một tuần”. Tính thời gian ngắn **không xóa rủi ro chia sẻ, huấn luyện, dữ liệu suy luận, bên nhận và nghĩa vụ pháp lý**. Hướng ưu tiên là dữ liệu giả, đánh giá mục đích, điều kiện vendor, kỹ thuật và PIA/DPIA khi cần.
+Product wants to turn on AI with real personal data “for just one week.” Short duration **does not erase sharing, training, inference, recipient, and legal risks**. Prefer mock data, and assess purpose, vendor terms, technical controls, and PIA/DPIA where needed.
 
-### 19.7. Quyền export của quản trị viên khi ứng phó sự cố
+### 19.7. Admin Export Permissions During Incident Response
 
-Có thể cần quyền truy cập đặc biệt trong tình huống khẩn cấp. Hãy dùng cơ chế break-glass có giới hạn, log, thông tin chủ hồ sơ và rà soát hậu kiểm, thay vì cấp vai trò admin vĩnh viễn không có hạn.
+Special access may be needed in emergencies. Use bounded break-glass with logs, record-owner awareness, and post-review instead of permanent unlimited admin roles.
 
-### 19.8. Chính sách mới chưa thể triển khai đồng loạt
+### 19.8. New Policy Cannot Roll Out Everywhere Simultaneously
 
-Một quy tắc mới yêu cầu phân quyền data product theo mục đích, nhưng các hệ thống cũ cần thời gian chuyển đổi. Có thể cần lộ trình chuyển đổi theo rủi ro, kiểm soát tạm và owner cho từng nguồn.
+A new rule requires purpose-scoped authorization on data products, while legacy systems need migration time. A risk-prioritized transition roadmap, interim controls, and per-source owners may be needed.
 
-Nếu việc chậm triển khai làm một nghĩa vụ bắt buộc không được đáp ứng, **phải xử lý điều kiện pháp lý trước**, không dùng “ngoại lệ chuyển đổi” như giấy phép trì hoãn vô hạn.
+If delayed rollout leaves a mandatory obligation unmet, **resolve legal conditions first**; never treat a “transition exception” as an open-ended delay permit.
 
-## 20. RACI cho quy trình ngoại lệ
+## 20. RACI for the Exception Process
 
-**RACI** mô tả trách nhiệm nội bộ:
+**RACI** defines internal responsibilities:
 
-- **R – Responsible:** trực tiếp thực hiện.
-- **A – Accountable:** chịu trách nhiệm cuối cùng cho đầu ra/quyết định trong phạm vi được giao.
-- **C – Consulted:** được tham vấn.
-- **I – Informed:** được thông tin.
+- **R – Responsible:** executes the task.
+- **A – Accountable:** holds final decision/output accountability within delegated scope.
+- **C – Consulted:** provides input.
+- **I – Informed:** kept updated.
 
-Bảng sau là **ví dụ có thể điều chỉnh**, không tự phân bổ trách nhiệm pháp lý hoặc thay yêu cầu về độc lập của DPO trong trường hợp áp dụng.
+The table below is an **adaptable example**; it neither allocates statutory liability nor alters DPO independence requirements where applicable.
 
-| Hoạt động | Requester/Product | Data/Engineering | Legal/Privacy | Compliance/Policy owner | Authorized approver |
+| Activity | Requester/Product | Data/Engineering | Legal/Privacy | Compliance/Policy owner | Authorized approver |
 | --- | --- | --- | --- | --- | --- |
-| Xác định nhu cầu/giải pháp thay thế | **A/R** | C | C | I | I |
-| Mô tả dữ liệu và luồng thực tế | C | **A/R** | C | C | I |
-| Phân tích luật/hợp đồng và điều kiện | C | C | **A/R** về tư vấn chuyên môn | C | I |
-| Đánh giá privacy risk và control plan | R | R | C | **A** cho điều phối theo ví dụ | I |
-| Phê duyệt ngoại lệ nội bộ | C | C | C | R ghi hồ sơ | **A** |
-| Triển khai kiểm soát bù đắp | A với nhu cầu | **R** | C | C/kiểm tra | I |
-| Xác minh trước kích hoạt | C | R | C khi cần | **A/R** điều phối evidence | I |
-| Theo dõi hạn và điều kiện | R khắc phục | R giám sát kỹ thuật | C | **A/R** theo dõi | I |
-| Gia hạn/thu hồi | R đề xuất | C | C | R rà soát | **A** |
-| Kết thúc và xử lý bản sao | A đối với phạm vi nghiệp vụ | **R** kỹ thuật | C | **A/R** điều phối | I |
-| Kiểm toán độc lập khi phù hợp | I | C | C | C | A theo mô hình kiểm toán riêng |
+| Identify need / alternatives | **A/R** | C | C | I | I |
+| Document actual data and flows | C | **A/R** | C | C | I |
+| Analyze law/contracts and conditions | C | C | **A/R** specialist advice | C | I |
+| Assess privacy risk & control plan | R | R | C | **A** coordination per example | I |
+| Approve internal exception | C | C | C | R record-keeping | **A** |
+| Implement compensating controls | A for business need | **R** | C | C/inspect | I |
+| Pre-activation verification | C | R | C when needed | **A/R** evidence coord | I |
+| Monitor expiry and conditions | R remediation | R technical monitoring | C | **A/R** tracking | I |
+| Renew/revoke | R propose | C | C | R review | **A** |
+| Close and dispose copies | A for business scope | **R** technical | C | **A/R** coordination | I |
+| Independent audit where appropriate | I | C | C | C | A per separate audit model |
 
-### 20.1. Một người có thể kiêm nhiệm nhưng không xóa bỏ phân tách
+### 20.1. Dual Hats Do Not Erase Separation
 
-Trong tổ chức nhỏ, cùng một người có thể vừa làm product vừa quản lý hệ thống. Cần có **cơ chế xem xét độc lập hoặc phân cấp khác** phù hợp rủi ro; không để người tạo yêu cầu tự giả định rằng ý kiến của mình là bằng chứng đã phê duyệt.
+In small organizations, one person may handle both product and system admin. Maintain **independent review or tiered escalation** suited to risk; never let requesters treat their own opinion as approval evidence.
 
-### 20.2. DPO không mặc nhiên là người chấp thuận rủi ro
+### 20.2. DPO Is Not Automatically the Risk Acceptor
 
-Nếu pháp luật quy định nhiệm vụ hoặc tính độc lập của DPO, cần tôn trọng. Người phụ trách tư vấn/giám sát không nên trở thành **“người ký chuyển toàn bộ trách nhiệm”** cho quyết định xử lý của tổ chức.
+Where law governs DPO duties or independence, respect them. Advisors/overseers must not become **“sign-off scapegoats absorbing all liability”** for organizational processing decisions.
 
-## 21. Quản lý danh mục ngoại lệ ở cấp tổ chức
+## 21. Organization-Wide Exception Portfolio Governance
 
-Ngoài từng hồ sơ, compliance cần xem **bức tranh tổng thể** để biết ngoại lệ có đang trở thành trạng thái vận hành thông thường hay không.
+Beyond individual tickets, compliance must view **the overall portfolio** to see whether exceptions are becoming normal operations.
 
-### 21.1. Các chỉ số đáng theo dõi
+### 21.1. Metrics Worth Tracking
 
-| Chỉ số | Điều giúp phát hiện | Giới hạn |
+| Metric | What It Reveals | Limitation |
 | --- | --- | --- |
-| Số ngoại lệ đang có hiệu lực theo policy/control. | Những chuẩn nào thường xuyên không đáp ứng. | Số lượng không tự nói mức rủi ro. |
-| Số ngoại lệ sắp hết hạn/quá hạn. | Nguy cơ vận hành tiếp sau mốc được duyệt. | Cần kiểm tra thực tế đã dừng chưa. |
-| Số lần gia hạn và tổng thời gian ngoại lệ. | Ngoại lệ bị kéo dài thay cho khắc phục. | Một số vấn đề phức tạp vẫn cần xử lý có căn cứ. |
-| Tỷ lệ ngoại lệ có biện pháp bù đắp đã test. | Chênh lệch lời hứa với triển khai. | Test cần sát điểm dữ liệu thực tế. |
-| Tỷ lệ kết thúc có evidence xử lý dữ liệu. | Rủi ro bản sao còn tồn. | Chưa có inventory đủ có thể bỏ sót. |
-| Số ngoại lệ liên quan trẻ em/AI/vendor. | Những nhóm có tác động đặc thù cần xem. | Không tự gán tất cả cùng mức rủi ro. |
-| Số sai lệch phát hiện trong kỳ ngoại lệ. | Kiểm soát chưa hiệu quả hoặc vượt scope. | Phát hiện tăng cũng có thể do giám sát tốt hơn. |
-| Số policy phải sửa vì ngoại lệ lặp lại. | Chuẩn có thể không phù hợp thực tế. | Không sửa chuẩn để che nghĩa vụ bắt buộc. |
-| Số ngoại lệ thiếu owner hoặc ngày hết hạn. | Khoảng trống trách nhiệm. | Cần rà soát chất lượng hồ sơ và quyền hoạt động. |
-| Số ngoại lệ bị từ chối/thu hồi có lý do rõ. | Kỷ luật quản trị và phương án thay thế. | Không dùng tỷ lệ từ chối như mục tiêu tự thân. |
+| Active exceptions by policy/control. | Which standards are chronically unmet. | Counts alone do not show risk severity. |
+| Exceptions expiring soon / overdue. | Risk of operating past approved dates. | Must verify actual halt occurred. |
+| Renewal counts and total duration. | Exceptions dragged out instead of fixed. | Complex issues may legitimately take time. |
+| % of exceptions with tested compensating controls. | Gap between promises and deployment. | Tests must cover real data paths. |
+| % closed with data disposal evidence. | Lingering copy risk. | Incomplete inventories may miss copies. |
+| Exceptions involving children/AI/vendors. | High-impact areas needing focus. | Do not lump all under one risk tier. |
+| Deviations detected during exceptions. | Ineffective controls or scope creep. | Higher detection may reflect better monitoring. |
+| Policies revised due to recurring exceptions. | Standards misaligned with reality. | Never rewrite standards to hide mandatory duties. |
+| Exceptions missing owners or expiry dates. | Accountability gaps. | Audit record quality and operational permissions. |
+| Exceptions rejected/revoked with clear rationale. | Governance discipline and alternatives. | Never treat rejection rate as a standalone target. |
 
-### 21.2. Dashboard không nên hiển thị dữ liệu cá nhân thừa
+### 21.2. Dashboards Must Not Display Excess Personal Data
 
-Bảng quản trị thường chỉ cần mã ngoại lệ, policy, owner, nhóm dữ liệu, trạng thái, hạn, mức rủi ro và liên kết an toàn tới hồ sơ. Không đưa nguyên tên, email, giấy tờ, nội dung bài tập hoặc thông tin nhạy cảm của người học vào bảng chung.
+Governance tables usually need only exception ID, policy, owner, data category, status, expiry, risk tier, and secure link to the record. Never put learners’ names, emails, ID documents, assignment content, or sensitive details into shared summary boards.
 
-### 21.3. Rà soát định kỳ danh mục
+### 21.3. Periodic Portfolio Review
 
-Có thể tổ chức xem xét:
+Reviews can examine:
 
-- Ngoại lệ nào nên đóng ngay?
-- Ngoại lệ nào lặp lại chứng tỏ thiếu nguồn lực hoặc policy bất hợp lý?
-- Kiểm soát bù đắp nào không hoạt động như dự kiến?
-- Có sự thay đổi luật, hợp đồng hoặc nhà cung cấp nào ảnh hưởng không?
-- Có hệ thống nào đang vận hành dựa trên ngoại lệ đã hết hạn?
-- Những phát hiện audit hoặc yêu cầu quyền nào cho thấy rủi ro cao hơn?
-- Có thể đầu tư **một cải tiến nền tảng** để chấm dứt nhiều ngoại lệ cùng loại không?
+- Which exceptions should close immediately?
+- Which recurring exceptions reveal under-resourcing or flawed standards?
+- Which compensating controls fail to operate as planned?
+- Have laws, contracts, or vendors changed with impact?
+- Are any systems running on expired exceptions?
+- Which audit findings or rights requests point to higher risk?
+- Can **one platform upgrade** eliminate multiple similar exceptions?
 
-Tần suất rà soát phải phù hợp mức rủi ro và mô hình tổ chức; không cần áp đặt lịch cố định cho mọi nhóm.
+Review cadence should fit risk and organization size; no fixed calendar applies universally.
 
-## 22. Kiểm tra và kiểm toán ngoại lệ
+## 22. Checking and Auditing Exceptions
 
-### 22.1. Bằng chứng nào quan trọng?
+### 22.1. What Evidence Matters?
 
-| Lời khẳng định | Bằng chứng có thể phù hợp |
+| Claim | Potentially Suitable Evidence |
 | --- | --- |
-| “Dữ liệu đã được giảm mức nhận diện.” | Mô tả phép biến đổi, kết quả kiểm thử nguy cơ liên kết và scope cụ thể. |
-| “Chỉ đúng nhóm được truy cập.” | IAM policy, thử quyền, audit log và thời điểm cấp/thu hồi. |
-| “Không gửi dữ liệu sang AI bên ngoài.” | Cấu hình egress, network trace, SDK/integration inventory. |
-| “Job xóa đã chạy.” | Kết quả job và kiểm tra nguồn lưu tương ứng. |
-| “Bản sao đã được xử lý.” | Inventory các nguồn, kết quả đối chiếu và ngoại lệ còn tồn. |
-| “Vendor đã xóa.” | Xác nhận trạng thái/thực thi phù hợp vai trò và nghĩa vụ. |
-| “Ngoại lệ đã hết hạn.” | Trạng thái hiệu lực, quyền bị thu hồi, công việc khắc phục. |
-| “Rủi ro đã giảm.” | Kiểm thử biện pháp, so sánh kịch bản và rủi ro còn lại. |
+| “Data identifiability was reduced.” | Transformation description, linkability test results, exact scope. |
+| “Only the right group has access.” | IAM policies, permission tests, audit logs, grant/revoke timestamps. |
+| “No data sent to external AI.” | Egress configs, network traces, SDK/integration inventory. |
+| “Purge job ran.” | Job outcomes and checks of corresponding data stores. |
+| “Copies were handled.” | Store inventory, reconciliation outcomes, remaining exceptions. |
+| “Vendor deleted data.” | Status/execution confirmations matching role and obligations. |
+| “Exception expired.” | Active status disabled, permissions revoked, remediation finished. |
+| “Risk was reduced.” | Safeguard tests, scenario comparisons, residual risk state. |
 
-Một bức ảnh màn hình nút “Delete successful” không đủ chứng minh warehouse, cache, queue hoặc backup đã được xử lý.
+A screenshot of a “Delete successful” button does not prove warehouses, caches, queues, or backups were handled.
 
-### 22.2. Lịch sử phải được bảo toàn
+### 22.2. History Must Be Preserved
 
-Lưu sự kiện:
+Record events:
 
-- Ngày tạo và phiên bản scope.
-- Người đánh giá và ý kiến pháp lý/tuân thủ.
-- Quyết định, điều kiện và ngày hiệu lực.
-- Những bằng chứng kích hoạt và kiểm tra.
-- Thay đổi, sự cố, gia hạn, thu hồi.
-- Kết quả kết thúc, phần còn tồn và khắc phục.
+- Creation date and scope versions.
+- Reviewers and legal/compliance opinions.
+- Decisions, conditions, and effective dates.
+- Activation and verification evidence.
+- Changes, incidents, renewals, revocations.
+- Closure outcome, residuals, and follow-up remediation.
 
-**Không backdate approval**, xóa mốc hết hạn gốc hoặc ghi “không có sai lệch” khi đã có bằng chứng ngược lại.
+**Never backdate approvals**, erase original expiration dates, or record “no deviations” when evidence shows otherwise.
 
-### 22.3. Hồ sơ ngoại lệ cũng có thời hạn lưu
+### 22.3. Exception Records Also Have Retention Limits
 
-Một hồ sơ có thể chứa sơ đồ hạ tầng, định danh tài khoản, log hoặc dữ liệu cá nhân. Cần bảo vệ quyền truy cập, lưu **tham chiếu thay vì sao chép dữ liệu nhạy cảm khi đủ**, áp dụng quy tắc giữ/xóa phù hợp.
+Records may hold architecture diagrams, account IDs, logs, or personal data. Protect access, store **references instead of copying sensitive payloads where sufficient**, and apply proper retention/deletion rules.
 
-Việc cần lưu bằng chứng quản trị không cho phép mặc định giữ toàn bộ dữ liệu gốc vô hạn.
+Needing governance evidence does not permit keeping full raw source data indefinitely.
 
-## 23. Các ngộ nhận thường gặp
+## 23. Common Misconceptions
 
-| Ngộ nhận | Vấn đề | Cách hiểu đúng |
+| Misconception | Problem | Accurate Understanding |
 | --- | --- | --- |
-| “Có chữ ký compliance thì luật được miễn.” | Nội bộ không có quyền miễn nghĩa vụ bắt buộc. | Xác định nguồn yêu cầu; ngoại lệ luật phải theo luật. |
-| “Ngoại lệ chỉ là thủ tục giấy tờ.” | Không kiểm soát xử lý thực tế. | Cần điều kiện, enforcement, giám sát và evidence. |
-| “Dự án gấp thì tự coi là khẩn cấp.” | Chậm tiến độ không tự tạo căn cứ. | Đánh giá nhu cầu thực và phương án chuẩn trước. |
-| “Cứ dùng toàn bộ production data cho dễ debug.” | Thu/chia sẻ thừa, tạo bản sao rủi ro. | Ưu tiên dữ liệu giả hoặc tập tối thiểu sau đánh giá. |
-| “Bảo mật tốt nên không cần xem mục đích.” | An ninh không thay căn cứ/giới hạn xử lý. | Legal/privacy và data owner đánh giá riêng. |
-| “Tạm thời nghĩa là không đáng lo.” | Một lần xuất hoặc công khai có thể khó đảo ngược. | Xem tác động, bên nhận, bản sao và thời gian kiểm soát. |
-| “Approved = có thể kích hoạt ngay.” | Điều kiện tiền đề có thể chưa hoàn thành. | Tách phê duyệt có điều kiện và hiệu lực thực tế. |
-| “Có ngoại lệ thì không cần đáp ứng DSAR.” | Quyền chủ thể có điều kiện luật riêng. | Quản lý yêu cầu quyền theo quy định, không dùng waiver nội bộ. |
-| “Đã tắt tài khoản test là dữ liệu bị xóa.” | Các nguồn khác còn bản sao. | Disposal workflow và kiểm chứng. |
-| “Gia hạn chỉ cần đổi ngày.” | Mất lịch sử và kéo dài rủi ro. | Tái đánh giá, phê duyệt mới, giữ mốc cũ. |
-| “Đã hết hạn trên register nghĩa là hệ thống dừng.” | API/job cũ có thể vẫn chạy. | Enforcement và kiểm tra sau hết hạn. |
-| “Legal hold cho phép giữ tất cả mãi mãi.” | Giữ vượt mục đích và thiếu rà soát. | Phạm vi, căn cứ, hạn và quyền sử dụng hạn chế. |
-| “Có sự cố thì tạo exception hồi tố.” | Che lịch sử xử lý sai. | Incident/deviation workflow, remediation riêng. |
-| “Rủi ro thấp thì được vi phạm yêu cầu bắt buộc.” | Điểm rủi ro không thay quy định. | Tuân thủ luật và quản trị rủi ro là hai điều kiện. |
-| “Ngoại lệ càng nhiều càng linh hoạt.” | Có thể trở thành quản trị bằng waiver. | Xem nguyên nhân lặp lại và cải tiến kiểm soát gốc. |
+| “Compliance signature waives the law.” | Internal teams cannot waive mandatory obligations. | Trace requirement source; statutory exceptions follow law. |
+| “Exceptions are just paperwork.” | Fails to control live processing. | Needs conditions, enforcement, monitoring, evidence. |
+| “Rushed project counts as an emergency.” | Schedule pressure creates no legal basis. | Assess real need and standard paths first. |
+| “Just copy all production data to debug faster.” | Over-collection/sharing and risky copies. | Prefer mock data or assessed minimal subsets. |
+| “Strong security means no need to check purpose.” | Security does not replace processing basis/limits. | Legal/privacy and data owners assess separately. |
+| “Temporary means harmless.” | One export or disclosure can be irreversible. | Weigh impact, recipients, copies, and control window. |
+| “Approved = activate right away.” | Preconditions may still be incomplete. | Separate conditional approval from live effectiveness. |
+| “With an exception, no need to answer DSARs.” | Subject rights have separate statutory rules. | Manage rights per law, not via internal waivers. |
+| “Disabled test account means data deleted.” | Other stores hold copies. | Disposal workflow and verification required. |
+| “Renewal just means changing the date.” | Loses history and prolongs risk. | Reassess, new approval, preserve original dates. |
+| “Expired on the register means the system stopped.” | Legacy APIs/jobs may keep running. | Runtime enforcement and post-expiry checks. |
+| “Legal hold lets us keep everything forever.” | Exceeds purpose and lacks review. | Bounded scope, basis, duration, restricted access. |
+| “If an incident occurs, file a retroactive exception.” | Masks improper processing history. | Incident/deviation workflow and separate remediation. |
+| “Low risk allows breaking mandatory rules.” | Risk scores do not override rules. | Legal compliance and risk management are both required. |
+| “More exceptions mean greater agility.” | Can turn into governance-by-waiver. | Fix root causes and upgrade underlying controls. |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Ngoại lệ chính sách có thể thay thế căn cứ pháp lý để dùng dữ liệu cá nhân thật trong kiểm thử không?
+**Q1.** Can a policy exception substitute for a legal basis to use real personal data in testing?
 
-**Gợi ý:** Không. Phải xác định nghĩa vụ, mục đích và điều kiện theo luật; phê duyệt nội bộ chỉ có hiệu lực trong phạm vi kiểm soát thuộc thẩm quyền tổ chức.
+**Hint:** No. Obligations, purposes, and conditions must be established under law; internal approvals govern only controls within organizational discretion.
 
-**Câu 2.** Vì sao yêu cầu “tạm thời sao chép toàn bộ dữ liệu để debug” cần xem xét phương án giả lập?
+**Q2.** Why must a request to “temporarily copy all data for debugging” evaluate mock alternatives?
 
-**Gợi ý:** Toàn bộ dữ liệu có thể không cần thiết, tạo nhiều bản sao và rủi ro quyền riêng tư. Dữ liệu giả hoặc giảm trường có thể đáp ứng mục tiêu mà không cần lệch khỏi chuẩn.
+**Hint:** Full data may be unnecessary, spawning risky copies. Synthetic or stripped data may solve the issue without departing from standards.
 
-**Câu 3.** Cần phân biệt `approved_conditional` và `active` ở điểm nào?
+**Q3.** How should `approved_conditional` and `active` be distinguished?
 
-**Gợi ý:** Phê duyệt có điều kiện không có nghĩa điều kiện đã được kiểm chứng; chỉ kích hoạt khi đạt yêu cầu thực tế và nghĩa vụ liên quan.
+**Hint:** Conditional approval does not mean conditions are verified; activate only once real requirements and obligations are met.
 
-**Câu 4.** Một người vừa đề nghị vừa tự phê duyệt ngoại lệ. Rủi ro quản trị là gì?
+**Q4.** One person both requests and approves an exception. What is the governance risk?
 
-**Gợi ý:** Thiếu phân tách trách nhiệm, dễ thiên lệch hoặc che phần chưa rõ; phải xác định phân cấp và cơ chế review phù hợp.
+**Hint:** Lack of separation of duties, bias, or hiding gaps; define proper tiers and independent review.
 
-**Câu 5.** Vì sao mã hóa dữ liệu trên staging chưa đủ chứng minh ngoại lệ được chấp thuận hợp lý?
+**Q5.** Why is staging encryption insufficient to justify an exception?
 
-**Gợi ý:** Mã hóa không giải quyết mục đích, sự cần thiết, quyền, thời hạn, người nhận và khả năng xử lý bản sao.
+**Hint:** Encryption does not resolve purpose, necessity, rights, retention, recipients, or copy disposal.
 
-**Câu 6.** Yêu cầu quyền xóa đang quá hạn. Có thể tạo ngoại lệ compliance để “ngưng đếm ngày” không?
+**Q6.** A deletion request is nearing deadline. Can a compliance exception “pause the clock”?
 
-**Gợi ý:** Không. Thời hạn quyền và các điều kiện gia hạn/ngoại lệ chỉ được xác định theo pháp luật áp dụng; workflow nội bộ không tự thay đổi.
+**Hint:** No. Rights deadlines and permitted extensions/exceptions are set solely by applicable law; internal workflows cannot alter them.
 
-**Câu 7.** Khi ngoại lệ hết hạn nhưng worker vẫn chạy job cũ, kiểm soát nào còn thiếu?
+**Q7.** An exception expired yet workers still run old jobs. What control is missing?
 
-**Gợi ý:** Enforcement tại thời điểm thực thi, phiên bản trạng thái, xử lý queue/retry và kiểm tra thu hồi.
+**Hint:** Execution-time enforcement, state versioning, queue/retry handling, and revocation checks.
 
-**Câu 8.** Làm sao kiểm chứng dữ liệu test đã bị xóa?
+**Q8.** How do you verify test data was deleted?
 
-**Gợi ý:** Kiểm tra scope nguồn thật, database, file, cache, queue, log, snapshot, bên nhận và phương án restore theo quyết định; không chỉ nhìn UI.
+**Hint:** Check real source scope, DBs, files, caches, queues, logs, snapshots, recipients, and restore plans per decision; never rely solely on UI.
 
-**Câu 9.** Ngoại lệ đã được gia hạn lần thứ năm. Điều gì cần xem xét ngoài việc đổi hạn?
+**Q9.** An exception is up for its fifth renewal. What must be examined beyond updating the date?
 
-**Gợi ý:** Nguyên nhân gốc, kiểm soát hiện tại, luật/hợp đồng, rủi ro tăng, kế hoạch nguồn lực và khả năng sửa tiêu chuẩn hoặc dừng hoạt động.
+**Hint:** Root cause, current controls, laws/contracts, rising risk, resourcing plans, and revising the standard or stopping the activity.
 
-**Câu 10.** Tại sao không được dùng ngoại lệ hồi tố để xử lý việc đã gửi dữ liệu cho vendor sai phạm vi?
+**Q10.** Why can’t retroactive exceptions cover out-of-scope data already sent to a vendor?
 
-**Gợi ý:** Phải ghi nhận sai lệch/sự cố, xác định nghĩa vụ và khắc phục; phê duyệt sau không thay đổi sự thật đã xảy ra.
+**Hint:** Deviations/incidents must be logged, obligations assessed, and remediated; later approval cannot alter past facts.
 
-**Câu 11.** Một báo cáo tổng hợp theo nhóm rất nhỏ có thể vẫn là dữ liệu cá nhân không?
+**Q11.** Can a very small-group aggregate report still be personal data?
 
-**Gợi ý:** Có thể, nếu có khả năng liên kết/tái nhận diện. Cần xem ngữ cảnh và nguồn dữ liệu bổ trợ.
+**Hint:** Yes, if linkable/re-identifiable. Assess context and auxiliary sources.
 
-**Câu 12.** Tại sao một exception register cần cả `expires_at` và `closure_evidence_ref`?
+**Q12.** Why does an exception register need both `expires_at` and `closure_evidence_ref`?
 
-**Gợi ý:** Ngày hết hạn chỉ là mốc quyền hoạt động; bằng chứng đóng cho thấy đã dừng, thu hồi, xử lý bản sao và quản lý phần còn tồn.
+**Hint:** Expiry marks permission end; closure evidence proves stopping, revocation, copy disposal, and residual tracking.
 
-**Câu 13.** Có thể dùng một bảng ngoại lệ chung để tự động cho phép truy cập với mọi mục đích không?
+**Q13.** Can one generic exception table automatically allow access for all purposes?
 
-**Gợi ý:** Không. Phải ràng buộc scope, mục đích, loại dữ liệu, môi trường, người thực thi và trạng thái hiện hành từ nguồn tin cậy.
+**Hint:** No. Must bind scope, purpose, data types, environment, actors, and live state from trusted sources.
 
-**Câu 14.** Khi nào một ngoại lệ thủ tục về cách nộp báo cáo nhà cung cấp có thể được cân nhắc?
+**Q14.** When might a procedural exception on vendor report formatting be considered?
 
-**Gợi ý:** Khi vẫn đáp ứng các yêu cầu pháp lý/hợp đồng và kiểm soát thực chất, bằng chứng thay thế đủ và có phê duyệt/thời hạn phù hợp.
+**Hint:** When legal/contractual duties and substantive controls remain satisfied, equivalent evidence suffices, and proper approval/duration exist.
 
-**Câu 15.** Vì sao một biện pháp bù đắp chỉ viết trong kế hoạch chưa giảm được rủi ro còn lại?
+**Q15.** Why doesn’t a planned compensating control reduce residual risk yet?
 
-**Gợi ý:** Phải triển khai và kiểm chứng biện pháp ở luồng dữ liệu thực tế, có owner và khả năng phát hiện lỗi.
+**Hint:** Controls must be implemented and verified on real flows with owners and failure detection.
 
-**Câu 16.** Khi nào cần xử lý như một sự cố thay vì chỉ xin ngoại lệ?
+**Q16.** When must a case be handled as an incident rather than merely an exception request?
 
-**Gợi ý:** Khi đã có hoạt động xử lý trái phạm vi hoặc sự kiện có thể phát sinh nghĩa vụ theo luật/hợp đồng; cần xác định sự việc, ảnh hưởng và khắc phục, không backdate approval.
+**Hint:** Whenever out-of-scope processing already occurred or an event may trigger statutory/contractual duties; establish facts, impact, and remediation without backdating approvals.
 
-## 25. Checklist quy trình ngoại lệ
+## 25. Exception Process Checklist
 
-Trước khi phê duyệt, kích hoạt và kết thúc một ngoại lệ:
+Before approving, activating, and closing an exception:
 
-### A. Xác định và sàng lọc
+### A. Identification and Screening
 
-- [ ] Đã xác định chính xác policy/control, phiên bản và phần không thể đáp ứng.
-- [ ] Đã phân biệt nghĩa vụ pháp lý/hợp đồng với yêu cầu nội bộ có thể xem xét ngoại lệ.
-- [ ] Không dùng waiver nội bộ để bỏ qua quyền chủ thể hoặc nghĩa vụ bắt buộc.
-- [ ] Đã kiểm tra đề nghị có liên quan sai lệch/sự cố xảy ra trước đó không.
-- [ ] Đã xác định nhu cầu thật và các phương án chuẩn/ít dữ liệu hơn.
-- [ ] Đã nêu lý do tại sao những phương án khác chưa phù hợp.
-- [ ] Đã xác định phạm vi người có dữ liệu, loại dữ liệu, hệ thống và bên nhận.
-- [ ] Có đánh giá dữ liệu nhạy cảm, trẻ em, người lao động và người thứ ba khi liên quan.
-- [ ] Có người chịu trách nhiệm nghiệp vụ, hệ thống, đánh giá và phê duyệt.
+- [ ] Exact policy/control, version, and unmet clause identified.
+- [ ] Legal/contractual obligations distinguished from internally exceptionable rules.
+- [ ] Internal waivers never used to bypass subject rights or mandatory duties.
+- [ ] Checked whether request relates to a prior deviation/incident.
+- [ ] Genuine need and standard/lower-data options documented.
+- [ ] Reasons why alternatives fall short recorded.
+- [ ] Scope of data subjects, data types, systems, and recipients specified.
+- [ ] Sensitive data, children, employees, and third-party data assessed where relevant.
+- [ ] Business, system, assessment, and approval owners assigned.
 
-### B. Đánh giá và phê duyệt
+### B. Assessment and Approval
 
-- [ ] Mục đích, căn cứ, thông báo, quyền, chia sẻ và lưu giữ được xem xét theo luật áp dụng.
-- [ ] Đã xem điều kiện hợp đồng hoặc chuyển dữ liệu khi liên quan.
-- [ ] Đã lập kịch bản rủi ro với hệ quả đối với con người, không chỉ tiến độ dự án.
-- [ ] Các kiểm soát bù đắp có mục tiêu, owner, phạm vi và phương pháp test.
-- [ ] Đã xem PIA/DPIA hoặc đánh giá chuyên sâu nếu nghĩa vụ/rủi ro yêu cầu.
-- [ ] Người đề nghị không tự phê duyệt nếu cần phân tách trách nhiệm.
-- [ ] Có người có thẩm quyền quyết định, lý do và phiên bản hồ sơ.
-- [ ] Quyết định ghi điều kiện, phạm vi, ngày hiệu lực và ngày hết hạn hữu hạn.
-- [ ] Các điều kiện phải hoàn thành trước kích hoạt đã được kiểm chứng.
-- [ ] Trường hợp chưa rõ hoặc thiếu điều kiện bắt buộc không bị tự động chuyển “approved”.
+- [ ] Purpose, basis, notice, rights, sharing, and retention reviewed under applicable law.
+- [ ] Contractual or data-transfer conditions examined where relevant.
+- [ ] Risk scenarios describe harm to people, not just project timelines.
+- [ ] Compensating controls specify objective, owner, scope, and test method.
+- [ ] PIA/DPIA or deep review completed if obligations/risk require.
+- [ ] Requester does not self-approve where separation of duties is needed.
+- [ ] Authorized decider, rationale, and record version captured.
+- [ ] Decision states conditions, scope, effective date, and finite expiry.
+- [ ] Pre-activation conditions verified prior to enablement.
+- [ ] Unclear cases or missing mandatory conditions never auto-flipped to “approved.”
 
-### C. Vận hành và giám sát
+### C. Operations and Monitoring
 
-- [ ] Hệ thống thực thi đúng scope mục đích, dữ liệu, môi trường, người truy cập.
-- [ ] Cảnh báo khi sắp hết hạn, quá hạn hoặc thay đổi phạm vi.
-- [ ] Job/queue/API kiểm tra trạng thái hiện hành khi có yêu cầu.
-- [ ] Có kiểm tra nhà cung cấp, SDK, log, data export và bên nhận mới.
-- [ ] Có quy trình thu hồi trước hạn nếu kiểm soát lỗi hoặc có tác động mới.
-- [ ] Có kênh điều phối quyền chủ thể và sự cố liên quan.
-- [ ] Cập nhật đánh giá rủi ro khi điều kiện thay đổi, không chỉ theo lịch cố định.
-- [ ] Bằng chứng giám sát được bảo vệ và không sao chép dữ liệu cá nhân thừa.
+- [ ] Systems enforce exact purpose, data, environment, and viewer scope.
+- [ ] Alerts fire before expiry, on overdue status, or on scope change.
+- [ ] Jobs/queues/APIs check live status where required.
+- [ ] Vendors, SDKs, logs, data exports, and new recipients monitored.
+- [ ] Early revocation workflow exists if controls fail or new impacts emerge.
+- [ ] Coordination path exists for subject rights and related incidents.
+- [ ] Risk assessments updated when conditions shift, not just on fixed schedules.
+- [ ] Monitoring evidence protected without copying excess personal data.
 
-### D. Hết hạn và cải tiến
+### D. Expiration and Improvement
 
-- [ ] Quyền truy cập, key, token, job và luồng xử lý tạm đã được thu hồi/điều chỉnh theo phạm vi.
-- [ ] Đã xử lý dữ liệu và bản sao trong DB, file, log, cache, queue, warehouse, backup hoặc vendor khi cần.
-- [ ] Kết quả đã được kiểm chứng; phần chưa xử lý có owner và kế hoạch phù hợp.
-- [ ] Không tự sửa mốc gốc hoặc backdate phê duyệt.
-- [ ] Gia hạn được xem như quyết định mới, có đánh giá lại và giới hạn.
-- [ ] Ngoại lệ lặp lại được phân tích nguyên nhân để sửa năng lực hoặc chính sách đúng cách.
-- [ ] Hồ sơ đã được đóng có quyết định, bằng chứng và thời hạn lưu phù hợp.
-- [ ] Sổ đăng ký và dashboard phản ánh đúng trạng thái thực tế của hoạt động.
+- [ ] Temporary permissions, keys, tokens, jobs, and flows revoked/adjusted within scope.
+- [ ] Data and copies handled across DBs, files, logs, caches, queues, warehouses, backups, or vendors as required.
+- [ ] Outcomes verified; any remaining items have owners and plans.
+- [ ] Original dates never altered and approvals never backdated.
+- [ ] Renewals treated as fresh decisions with reassessment and limits.
+- [ ] Recurring exceptions analyzed for root causes to improve capability or standards properly.
+- [ ] Closed records retain decisions, evidence, and appropriate retention limits.
+- [ ] Registers and dashboards reflect true operational state.
 
-Checklist hỗ trợ chất lượng quản trị ngoại lệ, **không phải giấy phép sử dụng dữ liệu hoặc bằng chứng tự thân về việc tuân thủ pháp luật**.
+Checklists support exception governance quality; they are **neither a license to use data nor standalone proof of legal compliance**.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Quy trình ngoại lệ là cách quản trị những tình huống chưa thể đáp ứng một yêu cầu nội bộ mà vẫn giữ ranh giới rõ về mục đích, dữ liệu, thời gian, trách nhiệm và rủi ro.** Nó không phải cơ chế “ký giấy bỏ qua luật”, không hợp thức hóa sai phạm đã xảy ra và không biến một kiểm soát tạm thành quyền hoạt động vĩnh viễn.
+**The exception process governs situations where an internal requirement cannot yet be met while maintaining clear boundaries over purpose, data, duration, accountability, and risk.** It is not a mechanism to “sign off on breaking the law,” never legitimizes past violations, and never turns temporary workarounds into permanent entitlements.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, ngoại lệ phải gắn với **quản trị chính sách, Privacy by Design, tối thiểu hóa dữ liệu, minh bạch, căn cứ xử lý, quyền chủ thể, quản lý bên nhận, lưu giữ, xóa và đánh giá tác động**. Một hồ sơ ngoại lệ tốt không kết thúc bằng chữ **Approved**, mà bằng **điều kiện được thực thi, rủi ro được giám sát, quyền hoạt động được thu hồi đúng lúc và dữ liệu được xử lý có bằng chứng**.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, exceptions must connect to **policy governance, Privacy by Design, data minimization, transparency, processing basis, subject rights, recipient management, retention, deletion, and impact assessment**. A sound exception record does not end at **Approved**, but with **enforced conditions, monitored risks, timely permission revocation, and evidenced data disposal**.
 
-**Trước khi xin hoặc duyệt một ngoại lệ, hãy hỏi: “Chúng ta đang muốn lệch khỏi kiểm soát nội bộ nào, có được phép về mặt nghĩa vụ hay không, có cách ít dữ liệu hơn không, ai chịu trách nhiệm và bằng chứng nào chứng minh ngoại lệ đã chấm dứt đúng phạm vi?”**
+**Before requesting or approving an exception, ask: “Which internal control are we deviating from, is it permissible under our obligations, is there a lower-data approach, who is accountable, and what evidence will prove the exception ended cleanly within scope?”**

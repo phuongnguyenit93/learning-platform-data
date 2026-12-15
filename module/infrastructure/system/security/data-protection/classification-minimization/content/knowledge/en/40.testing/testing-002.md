@@ -1,18 +1,18 @@
-# Test label propagation – Kiểm thử lan truyền nhãn phân loại dữ liệu xuyên hệ thống
+# Test label propagation – Testing data classification label propagation across systems
 
-**Test label propagation** là hoạt động kiểm chứng rằng **nhãn phân loại dữ liệu và các ràng buộc gắn với dữ liệu** được nhận diện, bảo toàn, kết hợp, biến đổi hoặc đánh giá lại đúng khi dữ liệu chuyển qua **bảng/cột/bản ghi, truy vấn và JOIN, ETL, CDC, event, API, file export, cache, search index, AI tools, logs, backup và môi trường kiểm thử**. Mục tiêu không phải “mọi nơi đều có một trường label”, mà là chứng minh **mỗi output và bản sao có quyết định classification đáng tin**, các controls theo nhãn được thực thi và những trường hợp thiếu nhãn không bị mặc định chia sẻ rộng.
+**Test label propagation** is the verification activity ensuring that **data classification labels and data-bound constraints** are accurately identified, preserved, combined, transformed, or re-evaluated as data moves across **tables/columns/records, queries and JOINs, ETL, CDC, events, APIs, file exports, caches, search indexes, AI tools, logs, backups, and test environments**. The goal is not "every place has a label field," but rather proving that **every output and copy carries a trustworthy classification decision**, label-driven controls are enforced, and unlabeled cases are not broadly shared by default.
 
-Ví dụ, cột **customer.contactEmail** được phân loại CONTACT/CONFIDENTIAL ở nguồn. Dịch vụ tạo JSON order-status không cần email nên phải **loại email khỏi response**, nhưng một event **ORDER_UPDATED** nếu dùng full entity có thể mang email sang broker. Sau đó analytics warehouse nhận CDC, search index giữ customerRef, error trace ghi raw body và backup có thể phục hồi giá trị cũ. Một test chỉ kiểm tra nhãn trên schema PostgreSQL có thể PASS, trong khi **dữ liệu thật đã đi qua các đường không có phân loại hoặc quyền tương ứng**.
+For example, the column **customer.contactEmail** is classified as CONTACT/CONFIDENTIAL at the source. A service generating an order-status JSON payload does not need the email and must **exclude email from the response**, yet an **ORDER_UPDATED** event using the full entity could carry the email onto the broker. Next, the analytics warehouse ingests CDC, the search index holds `customerRef`, error traces log raw bodies, and backups can restore older values. A test checking only labels on the PostgreSQL schema may PASS while **real data has already traveled through paths lacking matching classification or authorization**.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chương **Testing**, bài học này đặt kiểm thử nhãn trong quy trình **data inventory, classification, data minimization, masking/redaction, purpose binding, access control, retention, deletion, log/test-fixture protection và third-party sharing**. Người học sẽ xây được **data-flow graph, propagation policy, test oracle, fixtures synthetic, kiểm thử tự động và bằng chứng audit** để trả lời: dữ liệu được phân loại ở đâu, nhãn còn đúng sau phép biến đổi nào, người nhận có được phép xử lý không, và phát hiện sai lệch bằng cách nào?
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **Testing** chapter, this lesson places label testing inside the lifecycle of **data inventory, classification, data minimization, masking/redaction, purpose binding, access control, retention, deletion, log/test-fixture protection, and third-party sharing**. Learners will construct a **data-flow graph, propagation policy, test oracle, synthetic fixtures, automated tests, and audit evidence** to answer: where is data classified, under which transformations do labels remain accurate, is the recipient authorized to process it, and how is drift detected?
 
-> **Nguyên tắc:** **Nhãn không phải bằng chứng cấp quyền**. Một output có nhãn CONFIDENTIAL nhưng vẫn được phát tới public webhook là sai; một output không mang nhãn vì metadata bị mất cũng không tự trở thành PUBLIC. Kiểm thử phải bao phủ **classification decision, runtime enforcement, consumer purpose, provenance và copy lifecycle** trên từng đường dữ liệu được phép.
+> **Principle:** **A label is not an authorization grant.** An output labeled CONFIDENTIAL that is still emitted to a public webhook is wrong; an output missing its label because metadata was dropped does not automatically become PUBLIC. Testing must cover **classification decisions, runtime enforcement, consumer purpose, provenance, and copy lifecycle** along every permitted data path.
 
-## 1. Label propagation là gì?
+## 1. What is label propagation?
 
-**Label** có thể mô tả nhiều thứ: **data category, confidentiality/sensitivity level, handling restrictions, purpose limitations, tenant/owner binding, retention class, residency** hoặc **source-of-truth provenance**. **Propagation** là việc bảo toàn và xử lý những thuộc tính đó khi dữ liệu được copy, chuyển đổi hoặc kết hợp.
+A **label** can describe many properties: **data category, confidentiality/sensitivity level, handling restrictions, purpose limitations, tenant/owner binding, retention class, residency**, or **source-of-truth provenance**. **Propagation** is the preservation and proper handling of those attributes when data is copied, transformed, or combined.
 
-Ví dụ:
+Example:
 
 ~~~text
 Source:
@@ -37,69 +37,69 @@ Enforcement:
   logs and public status endpoints do not contain contactEmail
 ~~~
 
-Nếu một hệ thống chỉ chép text CONFIDENTIAL mà không hiểu **purpose, recipient và effective role**, vẫn có thể phát dữ liệu sai. Ngược lại, nếu chỉ áp IAM nhưng catalog không biết trường đã phát đi đâu, retention/deletion hay incident response sẽ khó đối soát.
+If a system merely copies the text CONFIDENTIAL without understanding **purpose, recipient, and effective role**, it can still misdeliver data. Conversely, if IAM is enforced but the catalog does not track where fields traveled, retention/deletion or incident response becomes difficult to reconcile.
 
-## 2. Tại sao cần kiểm thử riêng propagation thay vì chỉ test classification?
+## 2. Why test propagation separately instead of only testing classification?
 
-**Classification test** kiểm đúng nhãn của asset tại một thời điểm. **Propagation test** kiểm **cạnh chuyển tiếp giữa assets, phép biến đổi, nhãn output, quyền thực tế và tác động lên bản sao**.
+**Classification testing** verifies the correctness of an asset's label at a single point in time. **Propagation testing** verifies **transition edges between assets, transformations, output labels, effective permissions, and impacts on copies**.
 
-| Test đơn lẻ | Có thể PASS khi nào? | Phần còn thiếu |
+| Isolated test | When can it PASS? | What is missing? |
 | --- | --- | --- |
-| DB column label | email được gắn CONFIDENTIAL | API/event có thể drop label hoặc phát email qua raw body. |
-| Data catalog scan | 100% tables đã có tags | Stored procedure, JSON path, files, cache/backup có thể chưa được quan sát. |
-| API schema test | DTO khai báo đúng allowed fields | Runtime serializer/headers/errors có thể thêm metadata/raw data. |
-| Kafka schema registry | Event schema có classification annotation | Broker retention, consumer topic ACL và DLQ có thể sai. |
-| Warehouse lineage graph | Source → ETL → output đã có edges | Label combine/downgrade logic có thể sai. |
-| IAM test | User bị deny bảng nguồn | User vẫn có thể đọc derived table/CSV đã mất nhãn. |
-| Masking test | Field phone trả "***" | Original value có thể còn trong log, mapping vault hoặc backup. |
-| Deletion test | Source row đã bị xóa | Replica/search/vector index/replay còn dữ liệu với nhãn cũ. |
+| DB column label | email is tagged CONFIDENTIAL | API/event may drop the label or emit email in a raw body. |
+| Data catalog scan | 100% of tables have tags | Stored procedures, JSON paths, files, caches/backups may be unobserved. |
+| API schema test | DTO declares only allowed fields | Runtime serializer/headers/errors may append metadata/raw data. |
+| Kafka schema registry | Event schema has classification annotation | Broker retention, consumer topic ACLs, and DLQs may be wrong. |
+| Warehouse lineage graph | Source → ETL → output has edges | Label combination/downgrade logic may be faulty. |
+| IAM test | User is denied access to source table | User can still read a derived table/CSV that lost its label. |
+| Masking test | Phone field returns "***" | Original value may remain in logs, mapping vault, or backups. |
+| Deletion test | Source row has been deleted | Replica/search/vector index/replay still holds data with old labels. |
 
-Do đó suite cần **test đúng node, edge, transform, output và policy enforcement**; không lấy coverage của một lớp làm bảo đảm cho các lớp còn lại.
+Therefore, the suite must **test nodes, edges, transformations, outputs, and policy enforcement**; do not treat coverage of one layer as an assurance for the remaining layers.
 
-## 3. Những loại nhãn cần phân biệt
+## 3. Label dimensions to distinguish
 
-Một hệ thống có thể dùng từ “label” cho nhiều loại metadata. Cần kiểm riêng từng dimension, tránh một ENUM đơn giản thay mọi ràng buộc.
+A system may use the word "label" for many kinds of metadata. Each dimension must be tested separately, avoiding a simple ENUM standing in for every constraint.
 
-| Chiều | Ví dụ | Test propagation cần hỏi |
+| Dimension | Example | Propagation test question |
 | --- | --- | --- |
-| **Data category** | CONTACT, IDENTITY, PAYMENT, LOCATION, FREE_TEXT | Loại dữ liệu đi qua transform có còn được nhận biết? |
-| **Sensitivity** | PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Có bị downgrade không có decision hoặc thiếu evidence? |
-| **Purpose** | ORDER_FULFILLMENT, SUPPORT, ANALYTICS | Recipient có sử dụng đúng purpose đã được duyệt? |
-| **Tenant/subject binding** | tenant-A, customerRef opaque | Output có trộn hoặc mất ownership/tenant scope? |
-| **Record class** | SUPPORT_TICKET, INVOICE, SECURITY_LOG | Retention có còn đúng sau copy/join? |
-| **Residency** | approved region policy ref | Replica, backup, remote support có tuân thủ không? |
-| **Restrictions** | NO_EXPORT, NEED_MASKING, HUMAN_REVIEW | Action mới có bị chặn hoặc bảo vệ tương đương? |
-| **Provenance** | sourceRef, version, lineage edge | Có truy vết được nguồn, transform và decision không? |
-| **Confidence/review state** | VERIFIED, INFERRED, UNKNOWN, STALE | Khi thiếu nhãn/scan thất bại, có fail safe không? |
+| **Data category** | CONTACT, IDENTITY, PAYMENT, LOCATION, FREE_TEXT | Is the data type still recognized after transformation? |
+| **Sensitivity** | PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Was it downgraded without a decision or lacking evidence? |
+| **Purpose** | ORDER_FULFILLMENT, SUPPORT, ANALYTICS | Is the recipient using it for the approved purpose? |
+| **Tenant/subject binding** | tenant-A, opaque customerRef | Does the output mix or lose ownership/tenant scope? |
+| **Record class** | SUPPORT_TICKET, INVOICE, SECURITY_LOG | Does retention remain accurate after copy/join? |
+| **Residency** | approved region policy ref | Do replicas, backups, and remote support comply? |
+| **Restrictions** | NO_EXPORT, NEED_MASKING, HUMAN_REVIEW | Is the new action blocked or equivalently protected? |
+| **Provenance** | sourceRef, version, lineage edge | Can source, transform, and decision be traced? |
+| **Confidence/review state** | VERIFIED, INFERRED, UNKNOWN, STALE | When labels are missing or scan fails, does it fail safe? |
 
-**Ví dụ nhãn là mô hình minh họa**, không phải taxonomy bắt buộc của mọi tổ chức. Cấu hình thực tế do data owner và governance/security định nghĩa; các ràng buộc retention hoặc pháp lý không thể suy hoàn toàn từ sensitivity.
+**Example labels are an illustrative model**, not a mandatory taxonomy for every organization. Actual configurations are defined by data owners and governance/security; retention or legal constraints cannot be inferred solely from sensitivity.
 
-### Không gom purpose vào nhãn mức nhạy cảm
+### Do not collapse purpose into the sensitivity label
 
-Hai trường cùng CONFIDENTIAL có thể có **purpose restrictions khác nhau**: contactEmail có thể cần cho support, trong khi internalRiskScore chỉ dành cho fraud review. Kiểm thử phải phân biệt **cùng nhãn mức độ** và **khác quyền chia sẻ**.
+Two fields both marked CONFIDENTIAL may have **different purpose restrictions**: `contactEmail` may be needed for support, while `internalRiskScore` is restricted to fraud review. Tests must distinguish **identical sensitivity level** from **different sharing permissions**.
 
-## 4. Những phạm vi gắn nhãn và quy tắc truyền
+## 4. Labeling scopes and propagation rules
 
-| Scope | Ví dụ | Rủi ro propagation |
+| Scope | Example | Propagation risk |
 | --- | --- | --- |
-| **Organization/domain** | Data domain CRM | Nhãn tổng quát che field nhạy cảm hơn. |
-| **Database/schema/table** | orders table | Table mixed sensitivity không thể lấy nhãn trung bình. |
-| **Column/JSON path** | profile.contacts[*].phone | Nested schema mới bị bỏ sót. |
-| **Row/record** | Ticket thuộc một case đang hạn xử lý | Context row-specific bị mất khi UNION/JOIN. |
-| **File/object** | orders-export.csv, attachment.pdf | File được export không còn schema labels. |
-| **Dataset/batch** | Daily order metrics | Thao tác aggregate có nguy cơ suy luận. |
-| **Event/message/header** | ORDER_SHIPPED v2 | Schema label không đi cùng payload/consumer ACL. |
-| **API representation** | REST response/GraphQL selection/gRPC | Field được lựa chọn theo audience nhưng nhãn output không ghi nhận. |
-| **Derived materialization** | Search/vector index, view | Output mang content/embedding nhạy cảm khác source. |
-| **Copy/restore point** | Snapshot, backup, CI artifact | Bản sao có thể phục hồi raw values ngoài policy. |
+| **Organization/domain** | CRM data domain | Overbroad label masks more sensitive fields. |
+| **Database/schema/table** | orders table | Mixed-sensitivity table cannot take an average label. |
+| **Column/JSON path** | `profile.contacts[*].phone` | New nested schemas get overlooked. |
+| **Row/record** | Ticket belonging to a restricted case | Row-specific context lost in UNION/JOIN. |
+| **File/object** | `orders-export.csv`, `attachment.pdf` | Exported files lose schema labels. |
+| **Dataset/batch** | Daily order metrics | Aggregate operations carry inference risk. |
+| **Event/message/header** | `ORDER_SHIPPED` v2 | Schema label does not travel with payload/consumer ACL. |
+| **API representation** | REST response/GraphQL selection/gRPC | Fields selected by audience without recording output label. |
+| **Derived materialization** | Search/vector index, view | Output carries sensitive content/embeddings differing from source. |
+| **Copy/restore point** | Snapshot, backup, CI artifact | Copies can restore raw values outside policy. |
 
-### Protection floor cho asset hỗn hợp
+### Protection floor for mixed assets
 
-Một file chứa **99 trường INTERNAL và 1 trường RESTRICTED** thường phải được bảo vệ đủ cho trường nhạy cảm nhất mà người nhận có thể đọc; không lấy trung bình các nhãn. Tuy nhiên **không phải mọi ràng buộc là thứ bậc tuyến tính**: purpose, data region, hold và tenant có thể là tập điều kiện khác nhau cần **compose** hoặc tách output. Test phải dùng rules được duyệt, không tự suy max(level) đủ cho mọi trường hợp.
+A file containing **99 INTERNAL fields and 1 RESTRICTED field** usually must be protected sufficiently for the most sensitive field readable by the recipient; labels are not averaged. However, **not all constraints form a linear hierarchy**: purpose, data region, hold, and tenant may be separate condition sets requiring **composition** or split outputs. Tests must apply approved rules rather than assuming `max(level)` suffices in every case.
 
-## 5. Data-flow graph là đơn vị kiểm thử cốt lõi
+## 5. Data-flow graph as the core unit of testing
 
-Đối tượng test hữu ích là **cạnh dữ liệu từ source asset sang output asset, có transform và trust boundary**.
+The useful unit under test is **a data edge from source asset to output asset, with transformation and trust boundary**.
 
 ~~~text
 Edge E:
@@ -114,7 +114,7 @@ Edge E:
   observedRuntimeEvidenceRef
 ~~~
 
-### Sơ đồ minh họa
+### Illustrative diagram
 
 ~~~mermaid
 flowchart TD
@@ -142,21 +142,21 @@ flowchart TD
   M --> K
 ~~~
 
-**Mọi nhánh cần được quản lý**, kể cả nhánh được thiết kế để không mang dữ liệu (ví dụ logs metadata-only). Tên endpoint hoặc schema registry không mô tả hết data flow khi exception, retry hoặc export tạo thêm bản sao.
+**Every branch must be governed**, including branches designed not to carry data (such as metadata-only logs). Endpoint names or schema registries do not capture the entire data flow when exceptions, retries, or exports create additional copies.
 
-## 6. Test oracle: ai định nghĩa expected label?
+## 6. Test oracle: who defines the expected label?
 
-Một bài test cần **oracle độc lập tương đối với logic propagation đang được kiểm tra**. Nếu lấy nhãn output do chính pipeline tạo ra rồi so với chính nó, test có thể PASS dù cả hai cùng sai.
+A test requires **an oracle independent of the propagation logic under test**. Taking the output label generated by the pipeline itself and comparing it against itself can let a test PASS when both are wrong.
 
-### Các nguồn oracle đáng tin
+### Reliable oracle sources
 
-1. **Classification registry đã duyệt** với fieldRef ổn định, owner, source schema version, label vocabulary version.
-2. **Transformation contract** mô tả field mapping, semantics, allowed declassification và intended audience.
-3. **Policy decision** theo action/recipient/purpose/tenant và current lifecycle state.
-4. **Golden test cases** sử dụng dữ liệu synthetic với nhãn/expected outputs do người có thẩm quyền review.
-5. **Independent inspection** của serialized payload, database/query result và các artifacts có thể quan sát.
+1. **Approved classification registry** with stable `fieldRef`, owner, source schema version, and label vocabulary version.
+2. **Transformation contract** describing field mapping, semantics, allowed declassification, and intended audience.
+3. **Policy decision** by action/recipient/purpose/tenant and current lifecycle state.
+4. **Golden test cases** using synthetic data with labels/expected outputs reviewed by authorized owners.
+5. **Independent inspection** of serialized payloads, database/query results, and observable artifacts.
 
-### Ví dụ oracle
+### Example oracle
 
 ~~~yaml
 expectedPropagation:
@@ -173,28 +173,28 @@ expectedPropagation:
   evidenceRef: classification-policy-decision-opaque-24
 ~~~
 
-**Oracle không chỉ là metadata expectedLabel=CONFIDENTIAL.** Nếu field còn trong public webhook, test phải FAIL dù metadata đầy đủ.
+**An oracle is not just metadata `expectedLabel=CONFIDENTIAL`.** If the field remains in a public webhook, the test must FAIL even if metadata is complete.
 
-## 7. Phân biệt propagate, reclassify và declassify
+## 7. Distinguishing propagate, reclassify, and declassify
 
-| Hành động | Nghĩa | Yêu cầu chứng minh |
+| Action | Meaning | Proof required |
 | --- | --- | --- |
-| **Propagate** | Giữ nhãn/ràng buộc tương ứng với source và transform | Lineage, field mapping, policy preserved. |
-| **Compose** | Kết hợp từ nhiều sources/attributes | Rules đúng theo data categories, purpose, label floor, joins. |
-| **Reclassify** | Đánh giá mới output vì nội dung hoặc ngữ cảnh thay | Data owner/policy, content evidence, output semantics. |
-| **Declassify** | Hạ hạn chế theo quyết định được duyệt | Justification, privacy/inference assessment, approvals và proof transform. |
-| **Restrict** | Bổ sung giới hạn do recipient, record, hold, purpose | Effective enforcement và đúng scope. |
-| **Drop** | Không tạo/không truyền field không cần | Kiểm serialization/log/cache/exports, tránh hidden copies. |
+| **Propagate** | Retain labels/constraints matching source and transform | Lineage, field mapping, policy preserved. |
+| **Compose** | Combine from multiple sources/attributes | Rules match data categories, purpose, label floor, joins. |
+| **Reclassify** | Re-evaluate output because content or context changed | Data owner/policy, content evidence, output semantics. |
+| **Declassify** | Lower restrictions under an approved decision | Justification, privacy/inference assessment, approvals, and transform proof. |
+| **Restrict** | Add limits due to recipient, record, hold, or purpose | Effective enforcement and accurate scope. |
+| **Drop** | Do not create/transmit unneeded fields | Verify serialization/logs/cache/exports; avoid hidden copies. |
 
-### Không để transform tự quyết định hạ nhãn
+### Do not let transforms unilaterally downgrade labels
 
-Một function tên maskEmail() không tự biến CONFIDENTIAL thành PUBLIC. Nếu output vẫn là **stable pseudonym, address suffix, device ID hoặc linkable hash**, có thể vẫn nhạy cảm. Test declassification phải có **transformation-specific approval và data risk evidence**, không dùng một if masked then PUBLIC.
+A function named `maskEmail()` does not automatically turn CONFIDENTIAL into PUBLIC. If the output remains a **stable pseudonym, address suffix, device ID, or linkable hash**, it may still be sensitive. Declassification tests require **transformation-specific approval and data risk evidence**, not an `if masked then PUBLIC` rule.
 
-## 8. Quy tắc copy/projection: giữ nhãn đúng và chỉ cấp field cần
+## 8. Copy/projection rules: preserve accurate labels and emit only needed fields
 
-**Copy 1:1** thường giữ category/sensitivity và restrictions của field nguồn; nhưng destination có thể áp điều kiện riêng về recipient/region/retention. **Projection** chỉ chọn subset, cần kiểm tra cả việc field **bị loại thực sự không đi qua**.
+**1:1 Copy** typically preserves source categories/sensitivity and restrictions, though the destination may apply its own recipient/region/retention conditions. **Projection** selects only a subset and must verify that excluded fields **truly do not pass through**.
 
-### Ví dụ input
+### Example input
 
 ~~~json
 {
@@ -215,43 +215,43 @@ Một function tên maskEmail() không tự biến CONFIDENTIAL thành PUBLIC. N
 }
 ~~~
 
-Nếu test chỉ kiểm **response orderRef có label** mà không assert các **forbidden fields absent**, nó có thể không phát hiện over-sharing. Kiểm tra **root + nested JSON paths, headers, errors, export variants và downstream caches**.
+If a test checks only that the **response `orderRef` has a label** without asserting **forbidden fields are absent**, it may miss oversharing. Check **root + nested JSON paths, headers, errors, export variants, and downstream caches**.
 
-### Source vẫn giữ nhãn
+### The source retains its label
 
-Không vì DTO không chứa identityDocumentRef mà xóa classification của source table; các systems khác có thể đọc/backup dữ liệu gốc. Output có data footprint riêng nhưng **lineage phải còn đủ để quản trị sửa/xóa và khôi phục**.
+Just because a DTO omits `identityDocumentRef` does not remove the classification from the source table; other systems may read or back up the original data. The output has its own data footprint, while **lineage must remain sufficient to govern rectification, deletion, and restoration**.
 
-## 9. Kết hợp nhãn khi JOIN/UNION và tạo thuộc tính suy luận
+## 9. Combining labels in JOIN/UNION and creating inferred attributes
 
-Một phép JOIN có thể tăng khả năng liên kết dù mỗi bảng đầu vào chỉ chứa identifiers ít nhạy cảm.
+A JOIN can increase linkability even when each input table holds only low-sensitivity identifiers.
 
-| Biến đổi | Ví dụ | Kiểm thử bắt buộc |
+| Transformation | Example | Mandatory test |
 | --- | --- | --- |
-| **JOIN** | customerRef + deviceRef + orderLocation | Phân loại output theo linkability, inferred attributes và scope. |
-| **UNION** | Ghép customer exports từ nhiều tenants | Không làm mất tenant/owner binding; action export hợp lệ. |
-| **GROUP BY** | count theo location/day | Đánh giá small groups/inference, output contract. |
-| **WINDOW** | Top purchase behavior ranking | Ranking có thể tiết lộ inferred profile. |
+| **JOIN** | `customerRef` + `deviceRef` + `orderLocation` | Classify output by linkability, inferred attributes, and scope. |
+| **UNION** | Combine customer exports from multiple tenants | Do not lose tenant/owner binding; valid export action. |
+| **GROUP BY** | Count by location/day | Assess small groups/inference, output contract. |
+| **WINDOW** | Top purchase behavior ranking | Ranking may reveal an inferred profile. |
 | **ENRICH** | Add device fingerprint or fraud score | New category/recipient/purpose restrictions. |
-| **MERGE** | Consolidate identities from CRM and billing | Mapping/multi-source retention và authorized joins. |
-| **UNNEST** | JSON arrays thành rows | Không bỏ nhãn nested field hoặc đảo owner context. |
-| **HASH/ENCODE** | Email thành hash để match | Linkability persists; không tự declassify. |
+| **MERGE** | Consolidate identities from CRM and billing | Mapping/multi-source retention and authorized joins. |
+| **UNNEST** | JSON arrays into rows | Do not drop nested field labels or flip owner context. |
+| **HASH/ENCODE** | Email hashed for matching | Linkability persists; does not auto-declassify. |
 
-### Nhãn “max(source levels)” chỉ là một phần
+### "max(source levels)" is only part of the answer
 
-Đối với confidentiality level có thứ bậc, policy có thể dùng **least upper bound/protection floor**. Tuy nhiên JOIN có thể tạo một **sensitive inferred attribute** không có ở source dưới dạng field riêng, nên test cần xét **semantics** thay vì chỉ tính max. **Purpose/tenant/region constraints** cũng không gộp được bằng phép max số học.
+For hierarchical confidentiality levels, policy may use a **least upper bound/protection floor**. However, a JOIN can create a **sensitive inferred attribute** not present in the source as an explicit field, so tests must examine **semantics** rather than merely computing `max`. **Purpose/tenant/region constraints** also cannot be combined via arithmetic `max`.
 
-## 10. Aggregation và masking: bài test hạ nhãn cần independent review
+## 10. Aggregation and masking: downgrade tests require independent review
 
-Aggregation thường giảm độ chi tiết, nhưng dữ liệu nhóm nhỏ, repeated queries hoặc unique combinations có thể suy ra thông tin cá nhân. Masking có thể che một trường mà vẫn để raw value ở output khác.
+Aggregation typically reduces granularity, yet small groups, repeated queries, or unique combinations can still infer personal data. Masking may hide one field while leaving the raw value in another output.
 
-### Bốn test khác nhau
+### Four distinct tests
 
-1. **Transformation correctness:** masked/aggregated fields đúng theo contract?
-2. **Residual data risk:** có raw PII, quasi-ID, stable token, rare groups, inference path?
-3. **Declassification authorization:** data owner/privacy reviewer đã duyệt downgrade cho use case/recipient cụ thể?
-4. **Runtime enforcement:** output/historical copies/exports/logs có sử dụng effective label/permissions mới?
+1. **Transformation correctness:** do masked/aggregated fields match the contract?
+2. **Residual data risk:** are there raw PII, quasi-IDs, stable tokens, rare groups, or inference paths?
+3. **Declassification authorization:** have data owner/privacy reviewers approved the downgrade for the specific use case/recipient?
+4. **Runtime enforcement:** do outputs, historical copies, exports, and logs apply the new effective label/permissions?
 
-### Ví dụ
+### Example
 
 ~~~text
 Input:
@@ -269,62 +269,62 @@ Review:
   query budget, row filters, output disclosure and purpose
 ~~~
 
-Không có ngưỡng nhóm chung nào tự chứng minh ẩn danh hoặc luôn thỏa yêu cầu pháp lý; bài test phải dựa **policy, threat model và recipient**.
+No universal group threshold automatically proves anonymity or satisfies legal requirements everywhere; tests must rely on **policy, threat model, and recipient**.
 
-## 11. Unknown, missing, conflicting và stale labels
+## 11. Unknown, missing, conflicting, and stale labels
 
-Trong hệ thống phân tán, việc thiếu nhãn có thể do **schema evolution, catalog lag, parser không nhận dạng, producer lỗi, registry outage hoặc event version cũ**. Test cần phân biệt **UNKNOWN** với **PUBLIC**, và phân biệt **mâu thuẫn nhãn** với **đã được declassify**.
+In distributed systems, missing labels can stem from **schema evolution, catalog lag, unrecognized parsers, failing producers, registry outages, or old event versions**. Tests must distinguish **UNKNOWN** from **PUBLIC**, and distinguish **conflicting labels** from **approved declassification**.
 
-| Trạng thái | Ví dụ | Expected test outcome |
+| State | Example | Expected test outcome |
 | --- | --- | --- |
-| **KNOWN_VERIFIED** | Field identity và category đã review theo schema version | Cho phép propagation theo policy. |
-| **INFERRED_UNVERIFIED** | Detector đoán phone do pattern | Review và giữ protection floor bảo thủ. |
-| **UNKNOWN_SOURCE** | Blob từ vendor không có provenance | Quarantine/restrict, không public. |
-| **UNKNOWN_FIELD** | JSON path mới | Chặn egress không duyệt, mở review. |
-| **MISSING_LABEL** | Serializer bỏ labelRef | Không suy data low-risk, test fail. |
-| **STALE_VERSION** | Producer schema v4, registry v3 | Không auto-approve field drift. |
-| **CONFLICT** | Source RESTRICTED, sink tự báo PUBLIC | Detect downgrade không có decision. |
-| **REGISTRY_UNAVAILABLE** | API không query được catalog | Safe fallback theo policy, không fail-open. |
-| **REVIEW_EXPIRED** | Approval hết hiệu lực cho purpose mới | Revalidate trước recipient sharing. |
+| **KNOWN_VERIFIED** | Field identity and category reviewed per schema version | Allow propagation per policy. |
+| **INFERRED_UNVERIFIED** | Detector guesses phone via pattern | Review and keep conservative protection floor. |
+| **UNKNOWN_SOURCE** | Vendor blob lacking provenance | Quarantine/restrict, not public. |
+| **UNKNOWN_FIELD** | New JSON path | Block unapproved egress, open review. |
+| **MISSING_LABEL** | Serializer drops `labelRef` | Do not assume low-risk data; fail test. |
+| **STALE_VERSION** | Producer schema v4, registry v3 | Do not auto-approve field drift. |
+| **CONFLICT** | Source RESTRICTED, sink claims PUBLIC | Detect downgrade lacking decision. |
+| **REGISTRY_UNAVAILABLE** | API cannot query catalog | Safe fallback per policy, no fail-open. |
+| **REVIEW_EXPIRED** | Approval expired for new purpose | Revalidate before recipient sharing. |
 
-### Hành vi fail-safe theo action
+### Action-specific fail-safe behavior
 
-**Fail-safe** không nhất thiết dừng mọi workload: có thể tiếp tục **processing nội bộ trong vùng đã được bảo vệ** trong khi chặn **external publish, public export hoặc action có rủi ro cao**. Nhưng không tự để nhãn mặc định PUBLIC khi catalog lỗi để bảo đảm availability.
+**Fail-safe** does not necessarily halt every workload: **internal processing within a protected zone** may continue while blocking **external publication, public export, or high-risk actions**. Never default labels to PUBLIC when the catalog fails simply to preserve availability.
 
-### Bài test conflict resolution
+### Conflict resolution test
 
-Nếu hai nguồn có policies khác nhau, test cần yêu cầu **chính sách compose được phê duyệt**. Ví dụ một trường cho SUPPORT_ONLY ghép với dữ liệu ANALYTICS_ONLY có thể **không có purpose chung được phép**, chứ không nên chọn một trong hai nhãn tuỳ ý.
+If two sources have differing policies, tests must require an **approved composition policy**. For example, joining a `SUPPORT_ONLY` field with `ANALYTICS_ONLY` data may have **no mutually permitted purpose**, rather than arbitrarily picking one of the two labels.
 
-## 12. Stable field identity và schema evolution
+## 12. Stable field identity and schema evolution
 
-Nếu nhãn được gắn chỉ theo chuỗi **customer.email**, thao tác rename thành **customer.primaryContact** có thể làm mất mapping. **FieldRef ổn định và versioned schema contracts** giúp test phát hiện rename/move/alias mà không vô tình hạ nhãn.
+If a label is attached only to the string **`customer.email`**, renaming it to **`customer.primaryContact`** can break the mapping. **Stable `fieldRef`s and versioned schema contracts** enable tests to detect renames/moves/aliases without accidentally downgrading labels.
 
-### Ma trận thay đổi schema
+### Schema change matrix
 
-| Thay đổi | Test propagation cần kiểm |
+| Change | Propagation test check |
 | --- | --- |
-| **ADD field** | Field mới default unapproved, không xuất ngoài contract. |
-| **RENAME** | Stable fieldRef/alias mapping giữ category/controls đúng. |
-| **DROP** | Không còn trong output mới; historical copies vẫn được bảo vệ. |
-| **TYPE CHANGE** | Semantic category còn phù hợp? Có format-dependent parser behavior? |
-| **NEST PATH** | contactEmail chuyển vào profile.contacts[0] | JSON path policy bắt được phần tử. |
-| **SPLIT** | address thành street/region/postcode | Sensitivity/precision/recipient được đánh giá từng field. |
-| **MERGE** | firstName + lastName thành displayName | Output category theo nội dung ghép. |
-| **DERIVED** | supportText → sentimentScore | Inferred profile cần classification mới. |
-| **ALIAS/DEPRECATED** | Event v1/v2 song song | Old version không giữ raw field ngoài purpose. |
+| **ADD field** | New field defaults to unapproved, excluded from external contracts. |
+| **RENAME** | Stable `fieldRef`/alias mapping retains accurate categories/controls. |
+| **DROP** | Absent from new outputs; historical copies remain protected. |
+| **TYPE CHANGE** | Does semantic category still fit? Any format-dependent parser behavior? |
+| **NEST PATH** | `contactEmail` moved into `profile.contacts[0]` | JSON path policy catches the element. |
+| **SPLIT** | `address` split into `street/region/postcode` | Sensitivity/precision/recipient evaluated per field. |
+| **MERGE** | `firstName` + `lastName` into `displayName` | Output category reflects combined content. |
+| **DERIVED** | `supportText` → `sentimentScore` | Inferred profile requires new classification. |
+| **ALIAS/DEPRECATED** | Event v1/v2 running in parallel | Old version does not retain raw fields outside purpose. |
 
-### Schema compatibility không tự là privacy compatibility
+### Schema compatibility is not privacy compatibility
 
-Thêm optional field trong Protobuf/JSON đôi khi không làm client lỗi, nhưng có thể tạo **data disclosure mới** nếu serializer tự phát. Label propagation test phải kiểm **exact serialized paths** theo audience/version, kể cả đường legacy.
+Adding an optional field in Protobuf/JSON may not break clients, yet can introduce a **new data disclosure** if a serializer emits it automatically. Label propagation tests must check **exact serialized paths** per audience/version, including legacy paths.
 
-## 13. Column metadata propagation trong database
+## 13. Column metadata propagation in databases
 
-Nhãn có thể tồn tại ở **data catalog hoặc schema comments/custom metadata**, nhưng database không tự áp nhãn từ cột nguồn lên **view, computed column, temp table hoặc export** khi không có cơ chế tích hợp riêng. Test phải xác định khả năng từng engine và công cụ.
+Labels may exist in a **data catalog or schema comments/custom metadata**, yet databases do not automatically carry source column labels onto **views, computed columns, temp tables, or exports** without dedicated integration. Tests must account for each engine's and tool's capabilities.
 
-### Ví dụ SQL: chỉ select field cần
+### SQL example: selecting only needed fields
 
 ~~~sql
--- Giả định query chạy trong tenant scope và role đã được authorize.
+-- Assumes the query runs within tenant scope and an authorized role.
 SELECT
     o.order_ref,
     o.status,
@@ -336,9 +336,9 @@ ORDER BY o.updated_at DESC, o.order_ref DESC
 LIMIT :approved_limit;
 ~~~
 
-Expected derived representation chỉ mang **ORDER_STATUS, LINKABLE_IDENTIFIER và OPERATIONAL_TIMESTAMP** theo contract; vẫn phải xét **resource/tenant authorization**, không tự gán PUBLIC vì đã loại email.
+The expected derived representation carries only **ORDER_STATUS, LINKABLE_IDENTIFIER, and OPERATIONAL_TIMESTAMP** per contract; **resource/tenant authorization** must still be evaluated rather than assigning PUBLIC because email was omitted.
 
-### SQL: kết hợp dữ liệu qua JOIN
+### SQL: combining data via JOIN
 
 ~~~sql
 SELECT
@@ -352,17 +352,17 @@ JOIN customer_profile AS c
 WHERE o.tenant_ref = :trusted_tenant_ref;
 ~~~
 
-Kết quả chứa **CONTACT** và có thể kết hợp hai datasets với business-purpose restrictions. **Không thể lấy nhãn của bảng orders rồi gán cho toàn result**, bỏ qua nhãn contact_email.
+The result contains **CONTACT** and may combine two datasets with business-purpose restrictions. **Do not take the label of `orders` and assign it to the entire result**, ignoring `contact_email`'s label.
 
-### Unit tests cho metadata mapping
+### Unit tests for metadata mapping
 
-Kiểm thử **column lineage đúng, computed expression dependencies, temp/materialized view refresh và policies trên output**. Database privileges như GRANT/RLS không tự được thay thế bằng field labels, và labels không tự cấp hoặc chặn SELECT.
+Test **accurate column lineage, computed expression dependencies, temp/materialized view refreshes, and output policies**. Database privileges such as GRANT/RLS are not replaced by field labels, and labels do not grant or block SELECT on their own.
 
-## 14. Row-level, tenant-level và purpose propagation
+## 14. Row-level, tenant-level, and purpose propagation
 
-Một row có thể mang ngữ cảnh **tenantRef, subjectRef, legalHoldRef, restrictionState**. Sau UNION/aggregation hoặc streaming, ngữ cảnh này có thể bị mất trong khi data vẫn còn linkable.
+A row can carry **`tenantRef`, `subjectRef`, `legalHoldRef`, `restrictionState`** context. After UNION/aggregation or streaming, this context can be lost while the data remains linkable.
 
-### Tình huống
+### Scenario
 
 ~~~text
 Input:
@@ -377,19 +377,19 @@ Expected:
   deny access to B for actor A; do not rely on table label alone
 ~~~
 
-### Kiểm thử authorization không thể thiếu
+### Authorization testing is indispensable
 
-Label provenance có thể đúng nhưng **SQL RLS policy hoặc application filter** bị bypass bởi DB owner/admin, connection pool session state, service account hay SECURITY DEFINER paths. Test cần chạy **actor identities có quyền khác nhau**, gồm negative cases, không chỉ xem metadata tag.
+Label provenance may be right while **SQL RLS policies or application filters** are bypassed by DB owners/admins, connection pool session state, service accounts, or `SECURITY DEFINER` paths. Tests must run across **actor identities with varying privileges**, including negative cases, rather than checking metadata tags alone.
 
 ### Data subject lifecycle
 
-Correction/deletion/restriction áp cho **record class và current decision** có thể thay sau khi output đã được tạo. Derived index có label đúng tại thời điểm tạo chưa chắc được phép tiếp tục serving nếu subject lifecycle thay đổi. Cần test **revalidation, invalidation hoặc restore reconciliation**.
+Corrections/deletions/restrictions applying to a **record class and current decision** can change after an output was created. A derived index labeled accurately at creation time may no longer be permitted to serve if the subject lifecycle changes. Test **revalidation, invalidation, or restore reconciliation**.
 
-## 15. ETL, ELT và batch transformations
+## 15. ETL, ELT, and batch transformations
 
-Trong pipeline data warehouse, **SQL create-as-select, Spark DataFrame, dbt-style models, scheduled job và manual notebook export** có thể tạo assets mới mà registry chưa gán nhãn.
+In data warehouse pipelines, **SQL create-as-select, Spark DataFrames, dbt-style models, scheduled jobs, and manual notebook exports** can create new assets not yet labeled in the registry.
 
-### Một contract transform nên ghi
+### What a transform contract should specify
 
 ~~~yaml
 transformContract:
@@ -415,42 +415,42 @@ transformContract:
     - COPY_AND_RETENTION_POLICY
 ~~~
 
-### Propagation không phải chỉ gán tag bằng tên bảng
+### Propagation is more than tagging by table name
 
-Nếu input cột **regionBucket** được ghép với **timestamp cực chi tiết** và nhóm chỉ có một giao dịch, output có thể suy ra order cụ thể. Test cần có **privacy decision** cho transform, không tự lấy SQL COUNT làm bảo đảm declassification.
+If an input `regionBucket` column is combined with an **overly granular timestamp** and a group has only one transaction, the output can identify a specific order. Tests need a **privacy decision** for the transform, rather than treating SQL `COUNT` as guaranteed declassification.
 
 ### Late-arriving data
 
-ETL có thể chạy lại trên snapshots cũ hoặc chậm nhận **updated classification**. Test replay/partial recompute phải đối soát **source policy versions và current restrictions** trước khi publish output, đặc biệt với data đã correction/deletion.
+ETL may rerun over old snapshots or receive **updated classifications** late. Replay/partial recompute tests must reconcile **source policy versions and current restrictions** before publishing outputs, especially for corrected or deleted data.
 
-## 16. CDC: kiểm nhãn trên before/after image và schema registry
+## 16. CDC: testing labels on before/after images and schema registry
 
-**Change Data Capture** thường phát **INSERT/UPDATE/DELETE events**, đôi khi chứa full row before/after. Nếu CDC connector tự chuyển mọi column mà không có field/purpose contract, nhãn catalog của database không ngăn PII tới topic.
+**Change Data Capture** often emits **INSERT/UPDATE/DELETE events**, sometimes containing full before/after rows. If a CDC connector forwards every column without a field/purpose contract, database catalog labels will not stop PII from reaching topics.
 
-| Thành phần | Test propagation |
+| Component | Propagation test |
 | --- | --- |
-| **Snapshot/bootstrap** | Existing rows bị copy vào topic nào và với label nào? |
-| **INSERT event** | New fields có category và allowed consumer? |
-| **UPDATE before/after** | Old sensitive values có xuất hiện trong before image không? |
-| **DELETE/tombstone** | Consumer hiểu deletion/restriction, không giữ value cũ? |
-| **Schema change** | New field/JSON path được review trước topic publish? |
-| **Serialization headers** | LabelRef/version/tenant scope đúng, không chứa raw PII? |
-| **Consumer side** | Subscriber privileges/purpose match label/payload? |
-| **DLQ/replay** | Raw payload bị copy vào retry/history ngoài retention? |
+| **Snapshot/bootstrap** | Which topics receive existing rows, and with what labels? |
+| **INSERT event** | Do new fields have categories and allowed consumers? |
+| **UPDATE before/after** | Do old sensitive values appear in the before-image? |
+| **DELETE/tombstone** | Do consumers honor deletion/restriction and not retain old values? |
+| **Schema change** | Are new fields/JSON paths reviewed before topic publication? |
+| **Serialization headers** | Are `labelRef`/version/tenant scope accurate and free of raw PII? |
+| **Consumer side** | Do subscriber privileges/purposes match the label/payload? |
+| **DLQ/replay** | Are raw payloads copied into retries/history beyond retention? |
 
-### Có thể giữ label metadata nhưng vẫn leak raw value
+### Label metadata can be preserved while raw values leak
 
-Một CDC event chứa customerEmail và label CONFIDENTIAL đi đến public-ish analytics topic vẫn là lỗi **recipient authorization**. Kiểm thử phải có **forbidden subscriber** để chứng minh topic ACL/policy không mở rộng.
+A CDC event containing `customerEmail` and label CONFIDENTIAL sent to a broad analytics topic is still a **recipient authorization** failure. Testing must include **forbidden subscribers** to prove topic ACLs/policies do not widen access.
 
-### Replay events cũ
+### Replaying old events
 
-Event schema v1 có thể chứa field đã bị loại ở v2. Replay job không được lấy **label hiện tại của output v2** áp cho raw payload v1 rồi hạ nhãn. Test cần giữ **event version, source schema/label version và current lifecycle reconciliation**.
+Event schema v1 may contain fields removed in v2. Replay jobs must not take **the current label of output v2**, apply it to raw payload v1, and downgrade it. Tests need to preserve **event version, source schema/label version, and current lifecycle reconciliation**.
 
-## 17. Event buses, queues, webhooks và label metadata
+## 17. Event buses, queues, webhooks, and label metadata
 
-Một producer có thể đặt **classificationRef** trong event header; nhiều brokers không tự hiểu và thực thi label đó. Dù header có tag, **topic ACL, recipient contract, field projection, consumer filters và data lifecycle** vẫn phải do hệ thống triển khai.
+A producer may place `classificationRef` in an event header; many brokers do not natively understand or enforce that label. Even with header tags, **topic ACLs, recipient contracts, field projections, consumer filters, and data lifecycle** must still be implemented by the system.
 
-### Event minh họa
+### Illustrative event
 
 ~~~json
 {
@@ -463,71 +463,71 @@ Một producer có thể đặt **classificationRef** trong event header; nhiề
 }
 ~~~
 
-Nếu event đi đến merchant, event fields đã được approved cho merchant status updates. Label metadata có thể được lưu **trong trusted registry/metadata envelope** tùy kiến trúc; không nhất thiết công khai classification policy internals cho mọi external recipient.
+If the event goes to a merchant, its fields are already approved for merchant status updates. Label metadata may be stored **in a trusted registry/metadata envelope** depending on architecture; there is no need to expose internal classification policy details to every external recipient.
 
-### Các tiêu chí test
+### Test criteria
 
-- **Producer-side validation:** không phát unknown fields/secret keys.
-- **Broker/destination ACL:** subscribers chỉ nhận topics/mỗi tenant được phép.
-- **Consumer authorization:** event payload không được tái share sang mục đích khác.
-- **Retry/DLQ/replay:** copy-level label và TTL.
-- **Event evolution:** v2 không vô tình giữ raw customer profile v1.
-- **Outbound webhook:** đúng recipient contract, không dùng full entity.
-- **Redaction/telemetry:** headers/logs không nhúng token/customer contacts.
+- **Producer-side validation:** do not emit unknown fields or secret keys.
+- **Broker/destination ACL:** subscribers receive only authorized topics/tenants.
+- **Consumer authorization:** event payloads are not re-shared for another purpose.
+- **Retry/DLQ/replay:** copy-level labels and TTLs.
+- **Event evolution:** v2 does not inadvertently carry raw customer profile v1.
+- **Outbound webhook:** follows recipient contract, not full entity.
+- **Redaction/telemetry:** headers/logs do not embed tokens/customer contacts.
 
-### Không mất nhãn vì “message không có schema”
+### Do not lose labels because a "message is schemaless"
 
-Một raw JSON message không khai báo schema không được mặc định PUBLIC. Hoặc chặn/kiểm soát theo fallback, hoặc cung cấp **versioned schema/contract và classification binding** trước khi phát đi.
+A raw JSON message without a declared schema must not default to PUBLIC. Either block/control via fallback, or establish a **versioned schema/contract and classification binding** prior to emission.
 
-## 18. REST, GraphQL, gRPC: label propagation ở output thực
+## 18. REST, GraphQL, gRPC: label propagation in actual outputs
 
-Label trong database cần được ánh xạ sang **response contract của từng consumer**, nhưng API không phải lúc nào cũng phải xuất một trường label cho client. Quan trọng là **server biết quyết định và enforce**.
+Database labels must map to **each consumer's response contract**, though an API does not always have to expose a label field to clients. What matters is that **the server makes and enforces the decision**.
 
-| Interface | Kiểm thử |
+| Interface | Test |
 | --- | --- |
 | **REST** | DTO allowlist, actual JSON keys, nested paths, error/header/export variants. |
 | **GraphQL** | Resolver-level field authorization, selection set, aliases, fragments, query depth. |
-| **gRPC/Protobuf** | Message version, FieldMask intersect với quyền, unknown field handling. |
+| **gRPC/Protobuf** | Message version, `FieldMask` intersection with permissions, unknown field handling. |
 | **Streaming/SSE/WebSocket** | Current permissions per subscription/event, replay window, delta fields. |
-| **Internal API** | Service identity không mặc định được toàn CustomerEntity. |
-| **Third-party webhook** | Label/use limitations được áp qua recipient-specific projection. |
+| **Internal API** | Service identity does not receive full `CustomerEntity` by default. |
+| **Third-party webhook** | Labels/usage limits enforced via recipient-specific projection. |
 
-### Negative test quan trọng
+### Critical negative test
 
-Client GraphQL có thể yêu cầu một field CONFIDENTIAL trong nested object. Test phải chứng minh field **bị chặn hoặc omit theo contract**, không chỉ kỳ vọng server kèm nhãn CONFIDENTIAL vào response rồi để client tự xử.
+A GraphQL client might request a CONFIDENTIAL field inside a nested object. Tests must prove the field **is blocked or omitted per contract**, rather than merely expecting the server to attach a CONFIDENTIAL label and leave handling to the client.
 
-### Field request của client chỉ được thu hẹp
+### Client field requests can only narrow
 
-Một query fields=* hoặc gRPC FieldMask không thể **nới** fieldset ngoài **contract ∩ authorization ∩ necessity**. Kiểm thử phải cover wildcard, nested paths, aliases, case variants, empty selection/default behavior.
+A query `fields=*` or gRPC `FieldMask` cannot **expand** the fieldset beyond **contract ∩ authorization ∩ necessity**. Tests must cover wildcards, nested paths, aliases, case variants, and empty selection/default behavior.
 
-## 19. Caching và materialized results
+## 19. Caching and materialized results
 
-Một API đã đổi policy không tự xóa cached response có raw fields; một search index có label mới nhưng document cũ vẫn có thể phục vụ. **Propagation test cần nhìn thời điểm tạo, thời điểm sử dụng và cách invalidation**.
+Changing an API policy does not automatically purge cached responses holding raw fields; a search index may carry a new label while an old document is still served. **Propagation tests must examine creation time, usage time, and invalidation mechanisms**.
 
 ### Cache cases
 
-| Tình huống | Expected |
+| Scenario | Expected |
 | --- | --- |
-| User A có quyền xem address, User B không | Cache không serve representation A cho B. |
-| User A bị revoke support role | Cache entry chứa contact data không tiếp tục phục vụ trái quyền. |
-| Field được reclassify RESTRICTED | Output/cache phải áp current policy hoặc bị invalidated. |
-| Ticket content corrected | Search/cache/materialized views phản ánh correction theo workflow. |
-| Subject delete approved | Cache/replay suppress protected data theo retention/hold rules. |
-| CDN shared key theo path duy nhất | Negative test phát hiện cross-user/tenant leaks. |
+| User A allowed to view address, User B is not | Cache does not serve A's representation to B. |
+| User A's support role is revoked | Cache entry holding contact data stops serving without authorization. |
+| Field reclassified RESTRICTED | Output/cache applies current policy or is invalidated. |
+| Ticket content corrected | Search/cache/materialized views reflect correction per workflow. |
+| Subject delete approved | Cache/replay suppresses protected data per retention/hold rules. |
+| CDN shared key by path alone | Negative test catches cross-user/tenant leaks. |
 
-### Label metadata cached cùng data có thể stale
+### Cached label metadata alongside data can go stale
 
-Nếu cache chứa **dataLabelVersion=4** nhưng registry hiện v5 (source upgraded), middleware cần chính sách **recheck/revalidate/block** phù hợp cho action; không chỉ đọc labelRef trong cache như truth tuyệt đối.
+If a cache holds **`dataLabelVersion=4`** while the registry is now v5 (source upgraded), middleware needs a **recheck/revalidate/block** policy appropriate to the action, rather than trusting the cached `labelRef` as absolute truth.
 
-### Backup khác cache
+### Backups differ from caches
 
-Cache có thể invalidate theo TTL hoặc event; backup/restore có retention và constraints khác. Không hứa mọi copy đã bị xóa ngay khi cache invalidation thành công.
+Caches can invalidate by TTL or event; backups/restores have different retention and constraints. Do not promise all copies are gone simply because cache invalidation succeeded.
 
-## 20. Search, vector embeddings và AI/RAG propagation
+## 20. Search, vector embeddings, and AI/RAG propagation
 
-**Search index, embedding, chunk và AI summary** là dữ liệu dẫn xuất, không phải chỉ “metadata kỹ thuật”. Một embedding có thể mã hóa thuộc tính nhạy cảm, còn chunk có thể giữ nguyên free text/identity references.
+**Search indexes, embeddings, chunks, and AI summaries** are derived data, not merely "technical metadata." An embedding can encode sensitive attributes, while chunks can preserve verbatim free text/identity references.
 
-### Bản đồ nhãn
+### Label map
 
 ~~~text
 Source document:
@@ -544,48 +544,48 @@ Derived:
   AI tool response: project minimal fields for end-user task
 ~~~
 
-### Kiểm thử quan trọng
+### Key tests
 
-1. **Retrieval authorization:** không đưa chunk của tenant B vào model cho user A.
-2. **Source label filters:** metadata filters được áp tại retriever và không bị bypass qua alternate search paths.
-3. **Current permissions:** khi source bị revoke/restricted, stale embeddings không tiếp tục được retrieve.
-4. **Prompt/tool payload:** không chứa raw PII ngoài purpose dù label metadata đúng.
-5. **Generated output:** summary có thể lặp contact/identity data; cần kiểm nội dung và allowed response schema.
-6. **Telemetry/provider:** prompts, retrieved chunks, tool results và evaluation copies có recipient/retention đúng.
-7. **Deletion:** source correction/deletion dẫn đến invalidation/reindex và reconciliation khi applicable.
+1. **Retrieval authorization:** do not feed tenant B's chunks to a model for user A.
+2. **Source label filters:** metadata filters enforced at the retriever and not bypassed via alternate search paths.
+3. **Current permissions:** when a source is revoked/restricted, stale embeddings stop being retrieved.
+4. **Prompt/tool payload:** contains no raw PII beyond purpose even if label metadata is accurate.
+5. **Generated output:** summaries can repeat contact/identity data; test actual content and allowed response schemas.
+6. **Telemetry/provider:** prompts, retrieved chunks, tool results, and evaluation copies have proper recipient/retention controls.
+7. **Deletion:** source correction/deletion triggers invalidation/reindexing and reconciliation where applicable.
 
-### Model không phải enforcement engine
+### The model is not an enforcement engine
 
-Lời nhắc “hãy giữ bí mật” không thay kiểm soát trước model. Kiểm thử phải xác minh **payload trước invocation** và quyền trên retrieval/contexts, không chỉ hỏi model có nói ra số điện thoại không.
+A prompt saying "keep this secret" does not replace controls before the model. Tests must verify **payloads before invocation** and retrieval/context permissions, not merely ask whether the model printed a phone number.
 
-## 21. Logging, tracing và metrics: test cả đường rò rỉ không mong đợi
+## 21. Logging, tracing, and metrics: testing unexpected leak paths
 
-Khi application xử lý dữ liệu nhạy cảm, một **HTTP logger, exception handler, ORM debug log, APM agent, metrics label hoặc CI reporter** có thể vô tình trở thành destination không nằm trong data flow dự kiến.
+When an application processes sensitive data, an **HTTP logger, exception handler, ORM debug log, APM agent, metric label, or CI reporter** can unintentionally become a destination outside the intended data flow.
 
-| Sink | Bài test cần kiểm |
+| Sink | Test to verify |
 | --- | --- |
-| **HTTP access/application logs** | Không in raw request/response body, auth token, email/phone ở route/headers. |
-| **ORM SQL debug** | Không phát bound params của dữ liệu nhạy cảm. |
-| **Error/exception tracker** | Không dump entire entity, stack locals hoặc unredacted payload. |
-| **OpenTelemetry/APM** | Span attributes/traces không chứa PII trừ khi được duyệt và bảo vệ. |
-| **Metrics** | Labels không dùng customerRef, email, phone; cardinality và exposure được kiểm soát. |
-| **Audit store** | Metadata actor/action/recordRef được hạn quyền, không mặc định full before/after. |
-| **DLQ/dead-letter logs** | Body payload và headers có classification/copy retention phù hợp. |
-| **CI/JUnit output** | Failure/expected/actual không mang raw source data vào shared artifact. |
+| **HTTP access/application logs** | Do not print raw request/response bodies, auth tokens, or email/phone in routes/headers. |
+| **ORM SQL debug** | Do not emit bound params of sensitive data. |
+| **Error/exception tracker** | Do not dump entire entities, stack locals, or unredacted payloads. |
+| **OpenTelemetry/APM** | Span attributes/traces contain no PII unless approved and protected. |
+| **Metrics** | Labels avoid `customerRef`, email, phone; cardinality and exposure controlled. |
+| **Audit store** | Actor/action/`recordRef` metadata access-restricted, no full before/after by default. |
+| **DLQ/dead-letter logs** | Body payloads and headers carry proper classification/copy retention. |
+| **CI/JUnit output** | Failure/expected/actual outputs do not carry raw source data into shared artifacts. |
 
-### Canary synthetic để phát hiện đường phát
+### Synthetic canary to detect leak paths
 
-Tạo test value **không có khả năng sử dụng thật** như synthetic-contact-canary@example.invalid, đặt trong một trường CONTACT của fixture, chạy request qua pipeline và kiểm các sinks có quyền quan sát. **Negative assertion**: marker không có trong log/metrics/trace đã được định nghĩa không được chứa raw CONTACT. Chỉ nhìn dashboard che nội dung chưa đủ; nếu collector đã nhận raw bytes thì dữ liệu vẫn được truyền.
+Create an **unusable test value** such as `synthetic-contact-canary@example.invalid`, place it in a CONTACT field of a fixture, run the request through the pipeline, and inspect authorized sinks. **Negative assertion**: defined logs/metrics/traces must not contain the raw CONTACT marker. Viewing a masked dashboard UI is not enough; if the collector received raw bytes, data was still transmitted.
 
-### Metadata-only log vẫn có classification
+### Metadata-only logs still have classification
 
-Các identifier opaque, request correlation và tenantRef có thể **linkable**, tùy khả năng lookup. Không mặc định mọi technical metadata là PUBLIC; log aggregation và access policy cần classification/retention phù hợp.
+Opaque identifiers, request correlation IDs, and `tenantRef`s may be **linkable** depending on lookup capability. Do not treat all technical metadata as PUBLIC by default; log aggregation and access policies require appropriate classification/retention.
 
-## 22. Object storage, documents, images và unstructured data
+## 22. Object storage, documents, images, and unstructured data
 
-Nhãn của một document có thể bị mất khi **convert sang PDF, OCR thành text, tạo thumbnail, nén vào ZIP, export attachment hoặc index vào search**.
+A document's label can be lost when **converting to PDF, OCRing to text, generating thumbnails, compressing into ZIPs, exporting attachments, or indexing into search**.
 
-### Ví dụ các đường propagation
+### Example propagation paths
 
 ~~~text
 Restricted identity document image
@@ -597,120 +597,120 @@ Restricted identity document image
   -> object storage versions and backup
 ~~~
 
-Nếu image RESTRICTED, một thumbnail vẫn hiển thị thông tin định danh có thể yêu cầu mức bảo vệ tương ứng. OCR output chứa extracted document number phải được phân loại theo **nội dung thực**, không theo nhãn của file OCR tool “temporary output”.
+If an image is RESTRICTED, a thumbnail still displaying identifying information may require a matching protection level. OCR output containing an extracted document number must be classified by **actual content**, not as a "temporary output" label from an OCR tool.
 
 ### Format-aware tests
 
 - PDF: **text layer, annotations, attachments, hidden content, metadata**.
-- Image/video: **pixels, thumbnails, EXIF/GPS, embedded text và audio tracks**.
-- ZIP/archive: **mọi entries, nested archives, unsupported format và storage copies**.
+- Image/video: **pixels, thumbnails, EXIF/GPS, embedded text, and audio tracks**.
+- ZIP/archive: **all entries, nested archives, unsupported formats, and storage copies**.
 - JSON/XML free text: **dynamic keys, nested array paths, unknown schemas**.
-- URL/reference: **presigned download link** có thể là một capability truy cập file nhạy cảm.
-- OCR/ML: output confidence thấp không có nghĩa không có PII; scan coverage cần ghi rõ.
+- URL/reference: **presigned download links** can act as a capability to access sensitive files.
+- OCR/ML: low output confidence does not mean no PII is present; scan coverage must be stated explicitly.
 
-### Trường hợp scanner không hỗ trợ
+### When a scanner lacks support
 
-Nếu scanner chỉ kiểm text và không OCR được image, ghi **PARTIAL_COVERAGE**, không tuyên bố nhãn PUBLIC. Đối với encrypted archive không đọc được, **DECRYPT_UNAVAILABLE** cần gây review hoặc control bảo thủ.
+If a scanner checks text only and cannot OCR images, record **PARTIAL_COVERAGE**, do not declare the label PUBLIC. For unreadable encrypted archives, **DECRYPT_UNAVAILABLE** should trigger review or conservative controls.
 
-## 23. Backup, snapshots, replicas và restore points
+## 23. Backups, snapshots, replicas, and restore points
 
-Một backup có thể chứa **nhiều loại dữ liệu/nhãn cùng lúc** và có khả năng restore raw values. Propagation test phải xem **effective backup protection floor, key access, restore permissions, labels at capture và current lifecycle decisions**.
+A backup may hold **multiple data types/labels simultaneously** and can restore raw values. Propagation tests must examine **effective backup protection floor, key access, restore permissions, labels at capture, and current lifecycle decisions**.
 
-| Thành phần | Kiểm thử |
+| Component | Test |
 | --- | --- |
-| **Full backup** | Data categories và protection floor đủ cho mọi asset có thể restore. |
-| **Incremental backup** | Chain có thể phục hồi dữ liệu nhạy cảm từ full + deltas. |
-| **Replica/snapshot** | ACL, region, encryption, copy registry và retention. |
-| **WAL/PITR** | Historical values/corrections/deletions được xử lý theo lifecycle. |
-| **QA clone** | Không tự hạ nhãn vì môi trường test; masking/approval nếu từ production. |
-| **Restore** | Apply current deletion/restriction/hold/label decisions trước khi serving. |
-| **Cryptographic erasure** | Key scope/dependencies thực tế, không giả định xóa một key luôn đủ. |
-| **Vendor-managed backup** | Assured/attested scope và limitations, không claim physical purge thiếu proof. |
+| **Full backup** | Data categories and protection floor cover all restorable assets. |
+| **Incremental backup** | Chain can reconstruct sensitive data from full + deltas. |
+| **Replica/snapshot** | ACL, region, encryption, copy registry, and retention. |
+| **WAL/PITR** | Historical values/corrections/deletions handled per lifecycle. |
+| **QA clone** | Does not auto-downgrade label because it is test; masking/approval if production-derived. |
+| **Restore** | Apply current deletion/restriction/hold/label decisions before serving. |
+| **Cryptographic erasure** | Actual key scope/dependencies; do not assume deleting one key always suffices. |
+| **Vendor-managed backup** | Assured/attested scope and limitations; do not claim physical purge without proof. |
 
-### Backup label khác backup entitlement
+### Backup label differs from backup entitlement
 
-Một backup gắn RESTRICTED tag nhưng mọi developer đều có quyền restore vào shared QA là **control failure**. Kiểm thử phải thực hiện **authorization negative case** cho restore/list/download và kiểm current restrictions sau restore.
+A backup tagged RESTRICTED that every developer can restore into shared QA is a **control failure**. Tests must execute **authorization negative cases** for restore/list/download and verify current restrictions after restore.
 
-### Current label so với label at capture
+### Current label vs label at capture
 
-Nhãn backup tại thời điểm capture vẫn là provenance hữu ích. Nếu source hiện tại được nâng classification, restore data cũ có thể cần **current handling floor** trước khi mở service. Nếu source bị correction/deletion hợp lệ, không phục vụ lại raw record từ backup mà không reconcile current decisions.
+The backup's label at capture remains useful provenance. If the current source classification was upgraded, restoring old data may require the **current handling floor** before opening service. If the source had a valid correction/deletion, do not re-serve raw records from backup without reconciling current decisions.
 
-## 24. Third-party egress và vendor label propagation
+## 24. Third-party egress and vendor label propagation
 
-Khi dữ liệu chuyển sang vendor, không thể giả định vendor sẽ hiểu schema classification nội bộ. Cần có **recipient contract, data-sharing scope và đủ context để thực thi policy**, nhưng tránh công bố **security internals** không cần thiết.
+When data moves to a vendor, do not assume the vendor understands internal classification schemas. You need a **recipient contract, data-sharing scope, and sufficient context to enforce policy**, while avoiding exposing unnecessary **security internals**.
 
-### Các trường hợp
+### Cases
 
-| Egress | Test mong đợi |
+| Egress | Expected test |
 | --- | --- |
-| **CRM SaaS support sync** | Chỉ approved ticket/contact fields; constraints/tenant/purpose đúng. |
-| **Merchant status webhook** | Không có paymentToken/identityDocRef/raw contact fields. |
-| **Observability SaaS** | Không nhận body/secret; log data categories được review. |
-| **AI model provider** | Prompt/tool response được project; recipient/retention có approval. |
-| **Data warehouse vendor** | Fields/rows chỉ trong scope; output không tự hạ nhãn. |
-| **Email/SMS gateway** | Chỉ recipient/content cần, logs và delivery metadata theo policy. |
-| **SaaS export** | Action EXPORT riêng, scope/volume/copy TTL và approvals. |
+| **CRM SaaS support sync** | Only approved ticket/contact fields; accurate constraints/tenant/purpose. |
+| **Merchant status webhook** | No `paymentToken`/`identityDocRef`/raw contact fields. |
+| **Observability SaaS** | Does not receive bodies/secrets; logged data categories reviewed. |
+| **AI model provider** | Prompts/tool responses projected; recipient/retention approved. |
+| **Data warehouse vendor** | Fields/rows strictly within scope; output does not auto-downgrade labels. |
+| **Email/SMS gateway** | Only needed recipient/content; logs and delivery metadata follow policy. |
+| **SaaS export** | Separate EXPORT action, scope/volume/copy TTL, and approvals. |
 
-### Label binding có thể khác nhau giữa systems
+### Label bindings may differ across systems
 
-Vendor có thể dùng taxonomy khác (ví dụ private/confidential). Test kiểm **mapping từ source category/handling restrictions sang vendor controls** và quyết định có tồn tại hay không; không chỉ thấy chuỗi tag khác nhau rồi kết luận sai, hoặc thấy cùng chữ RESTRICTED rồi kết luận đúng.
+A vendor may use another taxonomy (such as private/confidential). Tests verify **mapping from source categories/handling restrictions to vendor controls** and whether an approved decision exists—neither failing merely because tag strings differ, nor passing merely because both say RESTRICTED.
 
 ### Unknown onward transfers
 
-Nếu vendor bật subprocessor hoặc region mới, **old approval không bao phủ đường xử lý mới**. Test/monitoring phải phát hiện **recipient/feature version drift**, trigger review và chặn data egress ngoài phạm vi cho đến khi có quyết định.
+If a vendor enables a new subprocessor or region, **old approvals do not cover the new processing path**. Tests/monitoring must detect **recipient/feature version drift**, trigger review, and block out-of-scope egress pending a decision.
 
-## 25. Development, QA và test fixture label propagation
+## 25. Development, QA, and test fixture label propagation
 
-Thư mục **src/test/resources**, container test hoặc preview environment không tự làm dữ liệu ít nhạy cảm. Một production-derived fixture vẫn cần **source lineage và classification**, dù đã mask một vài trường.
+`src/test/resources`, test containers, or preview environments do not automatically make data less sensitive. A production-derived fixture still requires **source lineage and classification**, even after masking several fields.
 
-### Tách nguồn
+### Separating sources
 
 | Fixture type | Expected handling |
 | --- | --- |
-| **Verified handcrafted synthetic** | Dùng theo test-only policy, không có real credentials/PII. |
-| **Rule-generated fake** | Kiểm linkability/collision và outbound side effects. |
-| **Production-derived masked subset** | Giữ provenance/approved transformation evidence và T2 restrictions nếu còn risk. |
-| **Pseudonymized rows** | Mapping/linkable IDs tiếp tục cần quyền phù hợp. |
-| **Recorded HTTP/HAR** | Quarantine cho đến khi sanitize/scan toàn header/body. |
-| **Real screenshot/document** | Không dùng ở shared QA/CI mặc định. |
-| **Test log/CI artifact** | Phân loại theo content thực sau test, có retention riêng. |
+| **Verified handcrafted synthetic** | Used per test-only policy; no real credentials/PII. |
+| **Rule-generated fake** | Check linkability/collisions and outbound side effects. |
+| **Production-derived masked subset** | Retain provenance/approved transformation evidence and Tier 2 restrictions if residual risk remains. |
+| **Pseudonymized rows** | Mappings/linkable IDs continue to require appropriate permissions. |
+| **Recorded HTTP/HAR** | Quarantine until fully sanitized/scanned across headers/body. |
+| **Real screenshot/document** | Prohibited in shared QA/CI by default. |
+| **Test log/CI artifact** | Classify by actual post-test content with dedicated retention. |
 
-### Kiểm thử environment gate
+### Testing environment gates
 
-Tạo fixture synthetic có **sourceLabel=CONFIDENTIAL** cho mục đích kiểm thử policy, sau đó kiểm rằng **untrusted PR CI không được mount restricted dataset** và **test kết thúc không còn volume/log artifacts ngoài scope**. Không cần dùng real production contact để test deny behavior.
+Create a synthetic fixture with **`sourceLabel=CONFIDENTIAL`** to test policy, then verify that **untrusted PR CI cannot mount restricted datasets** and **no out-of-scope volumes/log artifacts remain after test completion**. Real production contacts are never needed to test deny behavior.
 
-### Synthetic không luôn PUBLIC
+### Synthetic is not always PUBLIC
 
-Một test token giả **có khả năng sử dụng trong sandbox thật** vẫn có thể là credential cho sandbox và cần hạn quyền. Nhãn theo **effective capability/context**, không chỉ theo phương pháp sinh.
+A fake test token **capable of authenticating in a real sandbox** remains a sandbox credential and requires access restrictions. Label by **effective capability/context**, not only by generation method.
 
-## 26. Bài test quyền theo nhãn: label-to-policy mapping
+## 26. Label-based permission tests: label-to-policy mapping
 
-Label propagation chỉ có ý nghĩa bảo vệ khi **consumer/action** được đánh giá đúng. Một hệ thống có thể có metadata chính xác nhưng enforcement sai vì **service account quá rộng, RLS bypass, export path, IAM drift hoặc cache reuse**.
+Label propagation provides protection only when **consumer/action** is accurately evaluated. A system may have accurate metadata yet fail enforcement due to **overbroad service accounts, RLS bypasses, export paths, IAM drift, or cache reuse**.
 
-### Ma trận policy giả định
+### Illustrative policy matrix
 
 | Actor / action | ORDER_STATUS | CONTACT | IDENTITY_DOCUMENT |
 | --- | --- | --- | --- |
-| Customer owner / own order | Allow | Chỉ scope đã duyệt | Deny mặc định. |
+| Customer owner / own order | Allow | Approved scope only | Deny by default. |
 | Other customer / another tenant | Deny | Deny | Deny. |
-| Assigned support agent / ticket | Allow | Limited/masked theo workflow | Deny mặc định. |
-| Fraud reviewer / assigned case | Case scoped | Case scoped | Chỉ theo review/authorization cụ thể. |
+| Assigned support agent / ticket | Allow | Limited/masked per workflow | Deny by default. |
+| Fraud reviewer / assigned case | Case scoped | Case scoped | Specific review/authorization only. |
 | Merchant webhook / status update | Allow selected fields | Deny | Deny. |
 | BI aggregator / region metrics | Aggregate approved | Deny raw | Deny. |
 | QA untrusted PR / synthetic fixture | Synthetic only | No raw production | Deny. |
 
 ### Negative permission tests
 
-- Actor khác tenant yêu cầu resource có nhãn thấp: **deny object**, không chỉ che field.
-- Support agent mất assignment: **recheck entitlement**, cache/event stream không tiếp tục cấp raw data.
-- Admin được quản lý service không mặc định có **bulk export RESTRICTED**.
-- Consumer có quyền READ_STATUS nhưng không có **EXPORT_CONTACTS**.
-- Service principal có direct DB table SELECT nhưng output policy vẫn hạn đến purpose/field.
-- User gửi tự khai label=PUBLIC trong request để hạ phân loại: **ignored/denied**, dùng trusted registry.
+- Cross-tenant actor requesting a low-label resource: **deny object**, not merely mask fields.
+- Support agent loses assignment: **recheck entitlement**; caches/event streams must stop supplying raw data.
+- Service admin does not automatically get **bulk RESTRICTED export**.
+- Consumer with `READ_STATUS` lacks **`EXPORT_CONTACTS`**.
+- Service principal with direct DB `SELECT` on table is still constrained by output policy to purpose/field.
+- User sends self-asserted `label=PUBLIC` in request to lower classification: **ignored/denied**, trusted registry governs.
 
-## 27. Source-to-sink tests phải kiểm tra payload thực
+## 27. Source-to-sink tests must inspect actual payloads
 
-Metadata assertions là cần nhưng không đủ; kiểm thử phải xem **serialized bytes, query projection, destinations và copies**.
+Metadata assertions are necessary but insufficient; tests must inspect **serialized bytes, query projections, destinations, and copies**.
 
 ~~~text
 Fixture:
@@ -730,17 +730,17 @@ Expect:
   tenant B cannot read any representation of tenant A
 ~~~
 
-### Không chỉ đếm số trường
+### Do not merely count fields
 
-Một secret hoặc documentRef có thể chỉ là một chuỗi ngắn. **Response bytes giảm** không chứng minh classification propagation đúng. Dùng **exact allowed field paths + negative forbidden content checks + authorization**.
+A secret or `documentRef` may be just one short string. **Reduced response byte count** does not prove classification propagation worked. Use **exact allowed field paths + negative forbidden content checks + authorization**.
 
-### Chú ý inference
+### Watch out for inference
 
-Ngay cả nếu output là một boolean như hasIdentityVerification, nó vẫn có thể tiết lộ thuộc tính nhạy cảm. Test oracle phải dựa **semantic category** của output, không chỉ direct identifier scanning.
+Even if an output is a boolean like `hasIdentityVerification`, it can still reveal a sensitive attribute. Test oracles must examine the **semantic category** of outputs, not only direct identifier scanning.
 
 ## 28. Metadata consistency vs policy effectiveness
 
-Một bài test propagation hoàn chỉnh nên có hai tập assertion độc lập:
+A complete propagation test should have two independent assertion sets:
 
 ~~~text
 Metadata / governance assertions:
@@ -756,62 +756,62 @@ Runtime / security assertions:
   caches/replay/restore honor current permissions and restrictions
 ~~~
 
-| Tình huống | Metadata | Runtime | Kết luận |
+| Scenario | Metadata | Runtime | Conclusion |
 | --- | --- | --- | --- |
-| Label đúng, IAM đúng | PASS | PASS | Trong scope test, propagation và enforcement cùng đạt. |
-| Label đúng, public export có raw contact | PASS | FAIL | **Fail** vì disclosure. |
-| Label mất nhưng access deny | FAIL | PASS | **Fail** governance/lineage; không tự coi đủ. |
-| Label PUBLIC sai, shared cache leak | FAIL | FAIL | Multi-layer failure. |
-| Scanner không đọc được PDF | UNKNOWN | UNKNOWN | Không báo PASS, review theo risk. |
+| Accurate label, accurate IAM | PASS | PASS | Within test scope, propagation and enforcement both pass. |
+| Accurate label, public export has raw contact | PASS | FAIL | **Fail** due to disclosure. |
+| Lost label but access denied | FAIL | PASS | **Fail** governance/lineage; do not consider sufficient. |
+| Wrong PUBLIC label, shared cache leak | FAIL | FAIL | Multi-layer failure. |
+| Scanner cannot read PDF | UNKNOWN | UNKNOWN | Do not report PASS; review by risk. |
 
-### Không tự nâng từ test result sang compliance toàn diện
+### Do not extrapolate from a test result to comprehensive compliance
 
-Một negative test pass với **synthetic tenant A/B** chỉ chứng minh các paths, roles, data versions đã được quan sát; không bảo đảm vendor internal backups hay những API chưa thử cũng đúng.
+A negative test passing with **synthetic tenants A/B** proves only the observed paths, roles, and data versions; it does not guarantee vendor internal backups or untested APIs are also correct.
 
-## 29. Test propagation khi nguồn được reclassify
+## 29. Testing propagation when a source is reclassified
 
-Nhãn nguồn có thể **tăng** khi phát hiện data category nhạy cảm; đôi khi **giảm** sau transform được review. Một output được tạo hôm qua có thể không còn được phép share hôm nay.
+A source label can **increase** when a sensitive data category is discovered, or occasionally **decrease** after a reviewed transformation. An output generated yesterday may no longer be permitted for sharing today.
 
-### Chuỗi kiểm thử reclassification
+### Reclassification test sequence
 
-1. Tạo synthetic source với label INTERNAL và derived API/report phù hợp policy ban đầu.
-2. Cập nhật trusted source classification thành CONFIDENTIAL/RESTRICTED theo test fixture.
-3. Kích hoạt event/invalidations hoặc propagation job theo kiến trúc.
-4. Kiểm **derived metadata** được cập nhật hoặc đánh dấu STALE/REVIEW_REQUIRED.
-5. Kiểm **consumer không được phép** không tiếp tục nhận output cũ từ cache/index/broker.
-6. Kiểm **allowed consumers** vẫn được cấp đúng field/projection theo purpose.
-7. Kiểm **audit evidence/lineage** ghi label version và migration decision, không ghi raw fixture values.
+1. Create a synthetic source labeled INTERNAL and derived APIs/reports matching the initial policy.
+2. Update the trusted source classification to CONFIDENTIAL/RESTRICTED per the test fixture.
+3. Trigger events/invalidations or propagation jobs per architecture.
+4. Verify **derived metadata** is updated or marked STALE/REVIEW_REQUIRED.
+5. Verify **unauthorized consumers** no longer receive old outputs from caches/indexes/brokers.
+6. Verify **allowed consumers** still receive proper fields/projections per purpose.
+7. Verify **audit evidence/lineage** records label version and migration decision without raw fixture values.
 
-### Update không cần xảy ra atomically trên mọi node
+### Updates need not be atomic across every node
 
-Hệ phân tán có eventual consistency, nhưng phải có **convergence criteria, maximum exposure/notification window theo policy, quarantine rules**. Không chọn bừa một SLA cứng. Với action nhạy cảm, có thể cần **gate theo current registry decision** ngay cả khi bulk relabeling đang chạy.
+Distributed systems have eventual consistency, yet require **convergence criteria, maximum exposure/notification windows per policy, and quarantine rules**. Do not pick an arbitrary rigid SLA. For sensitive actions, it may be necessary to **gate on the current registry decision** even while bulk relabeling is in progress.
 
-## 30. Event ordering và propagation trong hệ phân tán
+## 30. Event ordering and propagation in distributed systems
 
-Updates có thể **out-of-order, duplicate, delayed hoặc dropped**. Nếu một consumer nhận **label v5** rồi nhận lại **event v3** làm rollback nhãn xuống PUBLIC, dữ liệu có thể bị chia sẻ sai.
+Updates can be **out-of-order, duplicate, delayed, or dropped**. If a consumer receives **label v5** and later receives **event v3** rolling the label back to PUBLIC, data could be shared improperly.
 
-### Các trường hợp cần test
+### Scenarios to test
 
 | Event scenario | Expected |
 | --- | --- |
-| v3 sau v5 | Không rollback current protection decision trái policy. |
-| Duplicate event | Idempotent application, không tạo copy/exception sai. |
-| Missing event | Reconciliation/periodic comparison phát hiện drift. |
-| Producer schema v6/consumer v4 | Unknown field restricted, không fail-open. |
+| v3 after v5 | Does not roll back current protection decision against policy. |
+| Duplicate event | Idempotent application, no erroneous copies/exceptions created. |
+| Missing event | Reconciliation/periodic comparison detects drift. |
+| Producer schema v6/consumer v4 | Unknown fields restricted, no fail-open. |
 | Replayed historical CDC | Apply provenance + current lifecycle constraints. |
-| Registry unavailable | Egress nguy cơ cao bị block/degrade an toàn. |
-| Partial batch relabel | Không publish unreviewed subset ra external. |
-| Consumer retry sau revoke | Re-authorize hoặc suppress per current decision. |
+| Registry unavailable | High-risk egress blocked/degraded safely. |
+| Partial batch relabel | Do not publish unreviewed subset externally. |
+| Consumer retry after revoke | Re-authorize or suppress per current decision. |
 
-### Ordering key không đủ
+### Ordering keys are not enough
 
-Một broker có thứ tự trong partition nhưng **multi-source joins, cache invalidation và cross-topic events** vẫn có race. Cần test version compare, fencing/causal rules, deduplication và reconciliation, không chỉ giả định FIFO toàn hệ thống.
+A broker guarantees order within a partition, yet **multi-source joins, cache invalidations, and cross-topic events** still face races. Test version comparisons, fencing/causal rules, deduplication, and reconciliation rather than assuming global FIFO.
 
-## 31. End-to-end lineage coverage và gap analysis
+## 31. End-to-end lineage coverage and gap analysis
 
-Không thể chỉ nói “tất cả labels được truyền” nếu không biết **tất cả data sinks**. Coverage nên gắn với **đường đi được kiểm kê, các format có thể phân tích và quyền quan sát**.
+You cannot claim "all labels are propagated" without knowing **all data sinks**. Coverage should be tied to **inventoried paths, parsable formats, and observation permissions**.
 
-### Ma trận coverage
+### Coverage matrix
 
 | Edge | Producer | Consumer | Transformation | Evidence |
 | --- | --- | --- | --- | --- |
@@ -823,13 +823,13 @@ Không thể chỉ nói “tất cả labels được truyền” nếu không b
 | DB → backup | storage | backup service | snapshot | asset classification + restore test |
 | QA → CI artifacts | test fixture | report storage | serialization/screenshot | post-run output scan |
 
-### Không có đường trong inventory ≠ không có đường thực tế
+### Not in inventory ≠ does not exist in practice
 
-Một SDK mới hoặc logging debug bật bất ngờ có thể tạo **untracked egress**. Kết hợp **static analysis, API/schema registry, network egress observation, logs/copy inventory, reviews và incident signals** để phát hiện missing edges. Đừng báo 100% global coverage chỉ từ danh sách 7 edges tự khai.
+A new SDK or unexpectedly enabled debug logging can create **untracked egress**. Combine **static analysis, API/schema registries, network egress observation, log/copy inventories, reviews, and incident signals** to uncover missing edges. Do not report 100% global coverage solely from a self-declared list of 7 edges.
 
-## 32. Reference model: label envelope và propagation contract
+## 32. Reference model: label envelope and propagation contract
 
-Một **label envelope** cho phép test lấy cùng một cấu trúc để kiểm các node/edges; nó không nhất thiết phải truyền nguyên vẹn tới external consumer.
+A **label envelope** allows tests to check nodes/edges using a uniform structure; it does not necessarily have to be transmitted intact to external consumers.
 
 ~~~yaml
 labelEnvelope:
@@ -853,19 +853,19 @@ labelEnvelope:
   reviewedAt: "2026-11-30T08:00:00Z"
 ~~~
 
-**Label envelope là metadata contract**, không phải magic security token. Nếu client tự gửi một JSON giống cấu trúc này thì không được tin là authoritative. Test phải xác minh **trusted registry/signature/identity binding** theo kiến trúc, không để caller sửa sensitivity/tenant/purpose rồi nâng quyền.
+**A label envelope is a metadata contract**, not a magic security token. If a client sends JSON matching this structure, it must not be trusted as authoritative. Tests must verify **trusted registry/signature/identity binding** per architecture, preventing callers from altering sensitivity/tenant/purpose to escalate access.
 
-### Ba lớp identity
+### Three identity layers
 
-- **fieldRef/assetRef**: định danh trường hoặc asset và semantic source.
-- **labelRef/decisionVersion**: quyết định classification có provenance và thời điểm.
-- **policyRef/authorized action**: kiểm soát được áp lên operation/consumer hiện tại.
+- **`fieldRef`/`assetRef`**: identifies the field or asset and semantic source.
+- **`labelRef`/`decisionVersion`**: classification decision with provenance and timestamp.
+- **`policyRef`/authorized action**: control applied to the current operation/consumer.
 
-Nếu một trong ba thiếu, test cần biết đó là **lỗi metadata, stale decision, hoặc authorization gap** chứ không tự chọn trường tương đương theo tên.
+If any of the three is missing, tests must identify it as a **metadata error, stale decision, or authorization gap** rather than matching an equivalent field by name.
 
-## 33. Policy-as-data YAML: kiểm thử propagation theo edge/transform
+## 33. Policy-as-data YAML: testing propagation by edge/transform
 
-Ví dụ chính sách là **mô hình thiết kế**, không phải configuration có sẵn của Spring Boot, PostgreSQL, Kafka hay DLP service. Để có hiệu lực cần tích hợp **catalog/lineage, pipeline, serializers, enforcement và tests**.
+This policy example is a **design model**, not ready-made configuration for Spring Boot, PostgreSQL, Kafka, or a DLP service. Taking effect requires integrating **catalog/lineage, pipelines, serializers, enforcement, and tests**.
 
 ~~~yaml
 labelPropagationTestPolicy:
@@ -981,17 +981,17 @@ labelPropagationTestPolicy:
     - unknown_field_sensitive_content_finding
 ~~~
 
-### Phân biệt rule với test kết quả
+### Distinguishing rules from test results
 
-Chính sách có requireExactSerializedFieldsetTests không chứng minh mọi API đang được kiểm. Cần **tên test, endpoint/version/actor, actual output path và evidence result**, nếu không một YAML đầy đủ chỉ là tuyên bố dự kiến.
+Having `requireExactSerializedFieldsetTests` in a policy does not prove every API is being tested. You need **test names, endpoints/versions/actors, actual output paths, and evidence results**; otherwise a thorough YAML file is merely an expression of intent.
 
-### Fallback tùy action
+### Action-dependent fallback
 
-Khi registry lỗi, có thể tiếp tục ghi vào **restricted internal quarantine** theo policy, nhưng không cho phép **external publish** hoặc return raw fields cho consumer chưa được verify. Test phải định rõ hành vi mỗi action, không chỉ status 500/200.
+When the registry fails, internal writes into **restricted internal quarantine** may continue per policy, while blocking **external publishing** or returning raw fields to unverified consumers. Tests must define behavior per action, not just 500/200 status codes.
 
-## 34. Manifest JSON: evidence cho một propagation edge
+## 34. JSON manifest: evidence for a propagation edge
 
-Một test run có thể xuất bản **manifest metadata** liên kết edge, source/target decisions, transform version, actual paths và coverage. Không đưa raw PII vào manifest.
+A test run can publish a **metadata manifest** linking the edge, source/target decisions, transform version, actual paths, and coverage. Do not put raw PII in the manifest.
 
 ~~~json
 {
@@ -1043,17 +1043,17 @@ Một test run có thể xuất bản **manifest metadata** liên kết edge, so
 }
 ~~~
 
-### Một kết quả PASS không làm các nhánh khác PASS
+### One PASS result does not make other branches PASS
 
-Nếu REST payload đã đúng nhưng logs của vendor chưa được quan sát, có thể ghi **PASS cho payload test và PARTIAL_COVERAGE cho sink scan**, cùng decision CONDITIONAL_REVIEW. Không lấy tổng hợp thành APPROVED cho mọi data flow.
+If the REST payload is accurate but vendor logs have not been observed, record **PASS for payload testing and PARTIAL_COVERAGE for sink scanning**, with decision `CONDITIONAL_REVIEW`. Do not aggregate into `APPROVED` across all data flows.
 
-### Provenance và dữ liệu synthetic
+### Provenance and synthetic data
 
-Các giá trị time/refs chỉ là ví dụ. Manifest chỉ nên lưu **asset refs, finding refs và metadata**, còn fixture test chứa synthetic canary riêng, không lưu raw source data hoặc real tokens.
+Timestamps/refs are illustrative only. Manifests should store only **asset refs, finding refs, and metadata**, while test fixtures hold dedicated synthetic canaries without storing raw source data or real tokens.
 
-## 35. SQL catalog: lưu nhãn nguồn, cạnh lineage và expected decision
+## 35. SQL catalog: storing source labels, lineage edges, and expected decisions
 
-Ví dụ PostgreSQL dưới đây là **mô hình metadata governance**, không tự cấp quyền cho database hoặc áp labels vào CDC/events. Nó giúp test xác định **đúng edge+version** phải dùng và tìm kết quả thiếu bằng chứng.
+The PostgreSQL example below is a **metadata governance model**, and does not grant database privileges or inject labels into CDC/events. It helps tests locate the **right edge+version** to verify and identify results lacking evidence.
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS label_test_governance;
@@ -1129,14 +1129,14 @@ CREATE TABLE label_test_governance.derived_copy (
 );
 ~~~
 
-### Ghi chú triển khai
+### Implementation notes
 
-Primary keys được chọn để minh họa quan hệ; hệ thống thực cần thêm **validity/version constraints, FK đến registries có sẵn, immutable audit/history, scope-level IAM và xử lý concurrency**. Không lưu **raw emails/tokens/PII samples** vào bảng governance. Queries trên bảng này không thay runtime checks hoặc data catalog scans.
+Primary keys are chosen to illustrate relationships; real systems need **validity/version constraints, FKs to existing registries, immutable audit/history, scope-level IAM, and concurrency handling**. Do not store **raw emails/tokens/PII samples** in governance tables. Queries on these tables do not replace runtime checks or data catalog scans.
 
-## 36. SQL queries: tìm lost labels, stale decisions và copy backlog
+## 36. SQL queries: finding lost labels, stale decisions, and copy backlogs
 
 ~~~sql
--- Edge có field mapping chưa được người có thẩm quyền review.
+-- Edges with field mappings not yet reviewed by an authorized reviewer.
 SELECT
     e.edge_ref, e.source_asset_ref,
     f.source_field_ref, f.destination_field_ref, f.mapping_kind_ref
@@ -1147,7 +1147,7 @@ WHERE e.active_state = 'ACTIVE'
   AND f.review_state <> 'APPROVED'
 ORDER BY e.edge_ref, f.destination_field_ref;
 
--- Edge ACTIVE nhưng chưa có một test runtime PASS đã ghi nhận.
+-- ACTIVE edges without any recorded PASS runtime test.
 SELECT e.edge_ref, e.producer_ref, e.consumer_ref
 FROM label_test_governance.propagation_edge AS e
 WHERE e.active_state = 'ACTIVE'
@@ -1158,7 +1158,7 @@ WHERE e.active_state = 'ACTIVE'
         AND t.runtime_test_state = 'PASS'
   );
 
--- Tests có coverage chưa đầy đủ hoặc kết quả metadata/runtime bất thường.
+-- Tests with incomplete coverage or abnormal metadata/runtime results.
 SELECT
     edge_ref, test_case_ref, source_label_version,
     metadata_test_state, runtime_test_state, coverage_state
@@ -1167,7 +1167,7 @@ WHERE metadata_test_state <> 'PASS'
    OR runtime_test_state <> 'PASS'
    OR coverage_state <> 'COMPLETE_WITHIN_SCOPE';
 
--- Derived copies cần đối soát lifecycle.
+-- Derived copies requiring lifecycle reconciliation.
 SELECT
     copy_ref, asset_ref, destination_ref, disposition_state,
     retention_policy_ref
@@ -1176,15 +1176,15 @@ WHERE disposition_state IN ('UNKNOWN', 'PENDING', 'REVIEW_REQUIRED')
    OR verified_at IS NULL;
 ~~~
 
-**Lưu ý:** truy vấn thứ hai chỉ chứng minh có **ít nhất một PASS lịch sử** trong catalog; nó không so **policy version, current schema, full role matrix hoặc thời điểm thay đổi gần nhất**. Với release gate phải đối chiếu **latest approved versions và coverage contract hiện tại**, không biến query này thành chứng chỉ toàn diện.
+**Note:** The second query proves only that **at least one historical PASS** exists in the catalog; it does not compare **policy versions, current schemas, full role matrices, or the latest change timestamp**. Release gates must verify **latest approved versions and the current coverage contract**, rather than turning this query into a blanket certification.
 
-### Đọc kết quả SQL với cảnh giác
+### Reading SQL results cautiously
 
-Một edge bị thiếu trong bảng propagation_edge sẽ không xuất hiện ở truy vấn tìm lỗi. Cần **discovery/diff từ source schemas, connector configuration, event broker, API routes và observed egress** để kiểm completeness của inventory.
+An edge missing from `propagation_edge` will not appear in queries checking for defects. Use **discovery/diffs from source schemas, connector configurations, event brokers, API routes, and observed egress** to verify inventory completeness.
 
-## 37. Pseudocode: expected decision từ nhiều nhãn nguồn
+## 37. Pseudocode: expected decision from multiple source labels
 
-Test oracle tổng quát cần **nhìn transformation semantics và destination policy**, không chỉ nối các nhãn dạng string. Với purpose hoặc recipient restrictions mâu thuẫn, output có thể **không được publish** thay vì cố chọn một “nhãn cao nhất”.
+A general test oracle must inspect **transformation semantics and destination policy**, rather than simply concatenating label strings. With conflicting purpose or recipient restrictions, the output may **not be publishable** instead of picking a "highest label."
 
 ~~~text
 function expectedLabelAndPermission(edge, sourceAssets, consumerContext):
@@ -1245,17 +1245,17 @@ function expectedLabelAndPermission(edge, sourceAssets, consumerContext):
     )
 ~~~
 
-### Một nguồn cho output khác một nguồn cho mỗi field
+### One source per output differs from one source per field
 
-Một computed field như riskScore có thể phụ thuộc **nhiều source fields, rule/model và auxiliary data**. Chỉ ghi sourceFieldRef=orders.status là không đủ nếu thuật toán còn dùng identity và payment history. Test oracle phải phản ánh **thật sự contributing inputs** và **semantics**.
+A computed field like `riskScore` may depend on **multiple source fields, rules/models, and auxiliary data**. Recording only `sourceFieldRef=orders.status` is insufficient if the algorithm also reads identity and payment history. Test oracles must reflect **actual contributing inputs** and **semantics**.
 
-### Không chạy nội dung từ registry như code
+### Do not execute registry contents as code
 
-TransformationRef và field mapping là **cấu hình có quyền, phải được xác minh**. Không cho request gửi arbitrary SQL expression hoặc lambda tự định nghĩa để kéo theo dữ liệu ngoài allowed scope.
+`TransformationRef` and field mappings are **privileged configurations that must be verified**. Do not allow requests to submit arbitrary SQL expressions or custom lambdas to pull data outside the allowed scope.
 
-## 38. Java reference model: combine labels có kiểm tra tenant và purpose
+## 38. Java reference model: combining labels with tenant and purpose checks
 
-Ví dụ dưới đây cho thấy cách **unit test một quy tắc compose đơn giản**. Nó **chỉ xử lý cùng tenant và các purpose giao nhau**; đây không phải policy engine hoàn chỉnh cho tất cả quy tắc về region, retention, output inference hoặc declassification.
+The example below shows how to **unit test a simple composition rule**. It **handles only same-tenant and intersecting purposes**; it is not a complete policy engine for all region, retention, output inference, or declassification rules.
 
 ~~~java
 package com.example.classification;
@@ -1325,17 +1325,17 @@ final class SameTenantLabelPolicy {
 }
 ~~~
 
-### Giới hạn của ví dụ
+### Example limitations
 
-Sử dụng ordinal cho các sensitivity levels **chỉ phù hợp khi thứ tự enum đúng với taxonomy nội bộ**. Trong hệ thống thật, **region policies, valid holds, record classes, purpose compatibility, linkability và derived inference** không thể được biểu diễn bằng ordinal. Đồng thời “PUBLIC” cho một category cụ thể phải được xét theo ngữ cảnh — enum ở đây chỉ phục vụ test rule nền tảng.
+Using `ordinal` for sensitivity levels **only works when the enum order matches internal taxonomy**. In real systems, **region policies, valid holds, record classes, purpose compatibility, linkability, and derived inference** cannot be expressed via ordinals. Likewise, `PUBLIC` for a specific category must be evaluated in context—the enum here serves only to test foundational rules.
 
-### Nâng cao: decision object thay exceptions
+### Enhancement: decision object instead of exceptions
 
-Production code có thể trả **ALLOW_WITH_EFFECTIVE_LABEL, DENY, RESTRICT_AND_REVIEW, INDETERMINATE** kèm reasonCode/evidenceRef thay vì throw generic exception. Test phải kiểm **fail-safe outcome**, không làm lộ raw record trong exception logs.
+Production code can return **`ALLOW_WITH_EFFECTIVE_LABEL`, `DENY`, `RESTRICT_AND_REVIEW`, `INDETERMINATE`** with `reasonCode`/`evidenceRef` rather than throwing generic exceptions. Tests must verify **fail-safe outcomes** without exposing raw records in exception logs.
 
-## 39. JUnit 5: positive, negative và combination tests
+## 39. JUnit 5: positive, negative, and combination tests
 
-Đây là các test minh họa cho **DataLabel và SameTenantLabelPolicy** ở mục 38; cần chạy với JDK/JUnit thích hợp trong dự án thật. Không phải test tích hợp với IAM hoặc database.
+These are illustrative tests for **`DataLabel` and `SameTenantLabelPolicy`** from section 38; they require an appropriate JDK/JUnit setup in a real project. They are not integration tests with IAM or databases.
 
 ~~~java
 package com.example.classification;
@@ -1436,38 +1436,38 @@ class SameTenantLabelPolicyTest {
 }
 ~~~
 
-### Cần thêm unit tests cho output semantics
+### Additional unit tests needed for output semantics
 
-Các tests trên không xét **aggregation anonymization, declassification approval, API serialization, current label version hoặc index/log copies**. Không dùng chúng làm bằng chứng toàn bộ Test label propagation đã hoàn tất. Chúng kiểm **một quy tắc composition cục bộ** với giả định rõ.
+These tests do not consider **aggregation anonymization, declassification approval, API serialization, current label version, or index/log copies**. Do not use them as proof that full Test label propagation is complete. They verify **a local composition rule** under explicit assumptions.
 
-## 40. Metamorphic và property-based tests cho propagation
+## 40. Metamorphic and property-based tests for propagation
 
-Một số invariant có thể kiểm với nhiều fixtures synthetic bằng **property-based testing**, thay vì viết từng JSON bằng tay. Tuy nhiên không phải invariant nào cũng đúng cho mọi transform.
+Certain invariants can be verified across many synthetic fixtures using **property-based testing** instead of writing every JSON file by hand. However, not every invariant holds for every transform.
 
-| Invariant trong phạm vi xác định | Test property |
+| Invariant within defined scope | Property test |
 | --- | --- |
-| **Copy preserving** | Nhãn output không mất category hoặc hạn chế nguồn liên quan. |
-| **Projection allowed subset** | Output chỉ có approved fields, từng retained field có đúng provenance. |
-| **Same-tenant compose** | Input sensitivity cao hơn không bị giảm nếu không có authorized declassification. |
-| **Category union** | Khi JOIN không biến đổi nội dung, categories contributing fields được giữ. |
-| **Purpose intersection** | Output không được gắn thêm purpose không được cho phép bởi các nguồn. |
-| **Unknown monotonic fallback** | Tăng uncertainty không làm output mở quyền hơn. |
-| **Label upgrade** | Source trở nên restricted hơn không làm egress được phép rộng hơn nếu không review. |
-| **Schema extension** | New unapproved field không tự xuất ở output. |
-| **Actor restriction** | Giảm quyền actor không làm lộ thêm fields/records. |
-| **Replay idempotency** | Duplicate event không xóa/rollback label decision mới. |
+| **Copy preserving** | Output label does not lose relevant source categories or restrictions. |
+| **Projection allowed subset** | Output has only approved fields; each retained field has accurate provenance. |
+| **Same-tenant compose** | Higher input sensitivity is not lowered without authorized declassification. |
+| **Category union** | When JOIN does not transform content, categories of contributing fields are retained. |
+| **Purpose intersection** | Output is not granted purposes disallowed by its sources. |
+| **Unknown monotonic fallback** | Increasing uncertainty never makes output permissions broader. |
+| **Label upgrade** | Making a source more restricted does not widen permitted egress without review. |
+| **Schema extension** | New unapproved fields do not automatically appear in outputs. |
+| **Actor restriction** | Reducing actor privileges does not expose additional fields/records. |
+| **Replay idempotency** | Duplicate events do not delete/roll back newer label decisions. |
 
-### Chú ý điều kiện áp dụng
+### Note on applicability conditions
 
-Một **declassified aggregate đã review** có thể hợp lệ khi nhãn output thấp hơn source, nên không áp “output sensitivity luôn >= source” một cách máy móc cho *mọi* phép biến đổi. Thay vào đó property đúng hơn là: **không có downgrade nếu không có decision có hiệu lực cho transform, purpose, source versions và recipient**.
+A **reviewed declassified aggregate** may legitimately carry a lower output label than the source, so do not mechanically enforce "output sensitivity always >= source" for *every* transformation. Instead, the more accurate property is: **no downgrade without a valid decision covering the transform, purpose, source versions, and recipient**.
 
 ### Input generator
 
-Tạo synthetic fieldsets với categories, sensitivity, purposes, tenantRefs và transform types. Cho cả các trường hợp **empty purpose intersection, unknown labels, conflicting restrictions, old versions và unavailable registry**. Không dùng production PII để tạo fixtures này.
+Generate synthetic fieldsets with categories, sensitivities, purposes, `tenantRef`s, and transform types. Include **empty purpose intersections, unknown labels, conflicting restrictions, old versions, and unavailable registry** cases. Do not use production PII to generate these fixtures.
 
-## 41. CI/CD release gate: chặn label drift trước deploy
+## 41. CI/CD release gate: blocking label drift before deploy
 
-Một migration có thể thêm trường nhưng quên classification; một serializer mới có thể phát field chưa có trong contract. CI gate cần so **source schema → field registry → lineage mappings → output contract → integration tests**.
+A migration might add a field without classification; a new serializer might emit an uncontracted field. CI gates must compare **source schema → field registry → lineage mappings → output contract → integration tests**.
 
 ### Pipeline
 
@@ -1488,150 +1488,150 @@ flowchart TD
   FIX --> C
 ~~~
 
-### Release gate không được chỉ lấy một lần PASS lịch sử
+### Release gates must not rely on one historical PASS
 
-Khi schema v5 có thêm field, test PASS của v4 không đủ. Gate phải bind **changed code revision, source schema version, label vocabulary version, output contract/consumer version và effective policy version**. Nếu thiếu, kết quả cũ chỉ là evidence lịch sử.
+When schema v5 adds a field, a PASS test from v4 is insufficient. Gates must bind **changed code revision, source schema version, label vocabulary version, output contract/consumer version, and effective policy version**. Otherwise, older results are merely historical evidence.
 
-### Không quên hậu triển khai
+### Do not forget post-deployment
 
-CI tests có thể mô phỏng config nhưng **runtime vendor SaaS, dynamic feature flags, credential grants và network routes** thay sau release. Continuous control monitoring cần đối chiếu **observed producer/consumer versions, recipient list, current labels và copy registry**.
+CI tests can simulate configs, yet **runtime SaaS vendors, dynamic feature flags, credential grants, and network routes** can change after release. Continuous control monitoring must reconcile **observed producer/consumer versions, recipient lists, current labels, and copy registries**.
 
-## 42. Ma trận kiểm thử end-to-end Test label propagation
+## 42. End-to-end test matrix for Test label propagation
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Cột customer.contactEmail gắn CONFIDENTIAL | Trusted source registry trả đúng category/label/version. |
-| Column bị rename không có field mapping | Detect unknown/stale lineage, không auto PUBLIC. |
-| DB thêm identityDocumentRef | Migration gate chặn external output chưa được review. |
-| Bảng có INTERNAL và RESTRICTED fields | Table/copy handling đủ cho source nhạy cảm nhất có thể đọc. |
-| Field nhạy cảm nằm trong JSON array nested | Nested path được nhận diện và chặn output không cần. |
-| JSON payload có dynamic unknown property | RESTRICT_AND_REVIEW, không tự serialize. |
-| SQL view chỉ chọn status | Output label đúng field; source nhạy cảm vẫn giữ phân loại. |
-| SQL join order + contactEmail | Output mang CONTACT/CONFIDENTIAL và scope tương ứng. |
-| SQL join dữ liệu tenant A và B không có purpose | Deny hoặc explicit review; không trộn scope vô điều kiện. |
-| SQL UNION rows khác purposes | Row-level restrictions không bị mất. |
-| ETL group by tạo nhóm chỉ có một subject | Aggregate không tự PUBLIC; inference review. |
-| Mask email nhưng giữ deterministic hash | Không coi anonymous, linkability còn được review. |
-| Tokenized ID có mapping vault | Mapping/key access và lifecycle riêng được kiểm. |
-| AI summary giữ lại contact info | Actual output được reclassify theo nội dung. |
-| RAG retrieves tenant B chunk cho user A | Deny before model, không dựa vào prompt. |
-| Search index document mất source label | Stale/unknown → restrict, không broad search. |
-| Source field label tăng INTERNAL→RESTRICTED | Cache/index/API cập nhật/gated theo current decision. |
-| Consumer nhận label v3 sau v5 | Không rollback protection decision. |
-| Duplicate CDC label update event | Idempotent; không tạo metadata/copy sai. |
-| CDC sends full before image | Payload scan phát hiện raw sensitive fields ngoài scope. |
-| Tombstone event không được consumer xử lý | Deletion lineage test fail, remediation. |
-| Replay event v1 chứa raw PII | Apply version-aware/current restrictions, không publish cho recipient v2 ngoài quyền. |
-| Kafka producer thiếu schema version | Quarantine/restrict không default low sensitivity. |
-| Kafka topic ACL cho consumer chưa duyệt | Consumer bị deny hoặc event được project theo audience. |
-| Partner webhook chỉ cần order status | Không có contactEmail, identityDocumentRef, paymentToken. |
-| REST controller trả JPA entity thay DTO | Exact serialized fieldset test phát hiện field thừa. |
-| GraphQL root authorized nhưng nested field nhạy cảm | Resolver-level field check deny. |
-| GraphQL alias/fragment hỏi contact | Không vượt field authorization. |
-| gRPC FieldMask hỏi identityDocumentRef | Requested selection không mở quyền ngoài allowlist. |
-| SSE stream bắt đầu authorized, user mất quyền | Không tiếp tục publish protected events. |
-| GET error có full customer object | Error response contract/sink scan FAIL. |
-| HTTP header/Content-Disposition chứa email | Representation scan phát hiện field ngoài body. |
-| ORM logs chứa bind contactPhone | Telemetry policy test FAIL. |
-| Metrics labels dùng customerRef thật | Data minimization/label audit finding. |
-| CDN cache response support role cho customer | Cache scope mismatch detected; deny/revalidate. |
-| Materialized view chưa refresh classification | Mark STALE/restrict external egress. |
-| File PDF bị tô đen nhưng text layer còn | Content inspection fail, không declassify. |
-| OCR output có document number | Inherit category/label theo content và source. |
-| Attachment download URL cho phép đọc raw doc | Capability/permission test, không coi metadata an toàn. |
-| QA clone từ production được gắn T0 synthetic | Provenance mismatch, do not downgrade. |
-| CI artifact screenshot chứa raw PII | Post-test artifact scan chặn publish. |
-| Backup chứa source đã được xóa sau capture | Restore reconciliation ngăn phục vụ lại data bị hạn. |
-| Replica ở region chưa được duyệt | Recipient/region propagation violation. |
-| Vendor bổ sung AI subprocessor | Material recipient change triggers re-review. |
-| Vendor logs nhận raw tool output | Unknown sink/copy findings, restrict processing. |
-| Registry unavailable khi public export | Safe default deny/restrict. |
-| Caller tự gửi label=PUBLIC để đọc hồ sơ | Không được tin client-provided downgrade. |
-| Nhãn nguồn và nhãn output mâu thuẫn | CONFLICT/REVIEW_REQUIRED nếu không có decision. |
-| Aggregation có approved declassification | Đúng transform/version/recipient thì cho phép theo scope. |
-| Approval declassification hết hạn | Revalidation/deny trước output egress. |
-| New data category chưa có trong vocabulary | Fail safe và owner review. |
-| Field classification chính xác nhưng user B đọc tenant A | Security enforcement FAIL, không đánh dấu suite PASS. |
-| Metadata missing nhưng API đang deny | Governance propagation FAIL, không che finding. |
-| Consumer label mapping nội bộ→vendor thay | Mapping version test và feature approval. |
-| DATA DELETE trên source nhưng DLQ còn raw record | Per-copy lifecycle finding. |
-| Unknown format encrypted archive trong export | DECRYPT_UNAVAILABLE/PARTIAL_COVERAGE, không CLEAN. |
-| Two copies có label khác nhau sau transform | Reconcile provenance/decision trước kết luận lỗi hay hợp lệ. |
-| Existing test result PASS v4 nhưng deploy v5 | Release gate yêu cầu evidence current versions. |
+| Column `customer.contactEmail` tagged CONFIDENTIAL | Trusted source registry returns accurate category/label/version. |
+| Column renamed without field mapping | Detect unknown/stale lineage; no auto PUBLIC. |
+| DB adds `identityDocumentRef` | Migration gate blocks unreviewed external output. |
+| Table has INTERNAL and RESTRICTED fields | Table/copy handling meets the most sensitive readable source. |
+| Sensitive field in nested JSON array | Nested path detected and unneeded output blocked. |
+| JSON payload has dynamic unknown property | `RESTRICT_AND_REVIEW`, not auto-serialized. |
+| SQL view selects only status | Output label matches field; sensitive source retains classification. |
+| SQL join `order` + `contactEmail` | Output carries CONTACT/CONFIDENTIAL and matching scope. |
+| SQL join tenant A and B data with no common purpose | Deny or explicit review; do not mix scopes unconditionally. |
+| SQL UNION rows with different purposes | Row-level restrictions are not lost. |
+| ETL `GROUP BY` creates single-subject group | Aggregate does not become PUBLIC automatically; inference review. |
+| Mask email while keeping deterministic hash | Not considered anonymous; linkability remains under review. |
+| Tokenized ID with mapping vault | Mapping/key access and separate lifecycle verified. |
+| AI summary preserves contact info | Actual output reclassified based on content. |
+| RAG retrieves tenant B chunk for user A | Deny before model; do not rely on prompt. |
+| Search index document loses source label | Stale/unknown → restrict, not broad search. |
+| Source field label raised INTERNAL→RESTRICTED | Cache/index/API updated/gated per current decision. |
+| Consumer receives label v3 after v5 | Do not roll back protection decision. |
+| Duplicate CDC label update event | Idempotent; no erroneous metadata/copy created. |
+| CDC sends full before-image | Payload scan detects raw sensitive fields out of scope. |
+| Tombstone event not processed by consumer | Deletion lineage test fails; remediation. |
+| Replay v1 event holding raw PII | Apply version-aware/current restrictions; do not publish to v2 recipient outside rights. |
+| Kafka producer missing schema version | Quarantine/restrict; do not default to low sensitivity. |
+| Kafka topic ACL grants unapproved consumer | Consumer denied or event projected per audience. |
+| Partner webhook needs order status only | No `contactEmail`, `identityDocumentRef`, or `paymentToken`. |
+| REST controller returns JPA entity instead of DTO | Exact serialized fieldset test catches extra fields. |
+| GraphQL root authorized but nested field sensitive | Resolver-level field check denies. |
+| GraphQL alias/fragment requests contact | Does not bypass field authorization. |
+| gRPC `FieldMask` requests `identityDocumentRef` | Requested selection does not widen permissions beyond allowlist. |
+| SSE stream starts authorized, user loses access | Stop publishing protected events. |
+| GET error contains full customer object | Error response contract/sink scan FAILS. |
+| HTTP header/`Content-Disposition` contains email | Representation scan detects out-of-body field. |
+| ORM logs contain bound `contactPhone` | Telemetry policy test FAILS. |
+| Metrics labels use real `customerRef` | Data minimization/label audit finding. |
+| CDN serves support role cached response to customer | Cache scope mismatch detected; deny/revalidate. |
+| Materialized view has not refreshed classification | Mark STALE/restrict external egress. |
+| PDF blacked out visually but text layer remains | Content inspection fails; do not declassify. |
+| OCR output contains document number | Inherit category/label from content and source. |
+| Attachment download URL allows reading raw doc | Capability/permission test; do not assume metadata is safe. |
+| QA clone from production tagged T0 synthetic | Provenance mismatch; do not downgrade. |
+| CI artifact screenshot contains raw PII | Post-test artifact scan blocks publication. |
+| Backup holds source deleted after capture | Restore reconciliation blocks re-serving restricted data. |
+| Replica in unapproved region | Recipient/region propagation violation. |
+| Vendor adds AI subprocessor | Material recipient change triggers re-review. |
+| Vendor logs receive raw tool output | Unknown sink/copy finding; restrict processing. |
+| Registry unavailable during public export | Safe default deny/restrict. |
+| Caller sends `label=PUBLIC` to read record | Do not trust client-provided downgrade. |
+| Source label and output label conflict | `CONFLICT`/`REVIEW_REQUIRED` if no decision exists. |
+| Aggregation has approved declassification | Exact transform/version/recipient allowed within scope. |
+| Declassification approval expired | Revalidation/deny before output egress. |
+| New data category absent from vocabulary | Fail safe and owner review. |
+| Field classification accurate but user B reads tenant A | Security enforcement FAIL; do not mark suite PASS. |
+| Metadata missing while API denies | Governance propagation FAIL; do not mask finding. |
+| Internal→vendor consumer label mapping changed | Mapping version test and feature approval. |
+| `DATA DELETE` on source while DLQ retains raw record | Per-copy lifecycle finding. |
+| Unknown format encrypted archive in export | `DECRYPT_UNAVAILABLE`/`PARTIAL_COVERAGE`, not CLEAN. |
+| Two copies have different labels after transform | Reconcile provenance/decision before concluding bug vs valid. |
+| Existing test result PASS on v4 while deploying v5 | Release gate requires evidence for current versions. |
 
-### Cách triển khai ma trận
+### How to implement the matrix
 
-**Unit tests** kiểm quy tắc compose/expected decisions. **Integration tests** kiểm SQL/JPA, serializers, broker, OAuth/RLS, cache và scanner. **End-to-end tests** đi từ **synthetic source → transform → API/event/output → logs/copy/recipient** với actor được phép và actor bị deny. **Lifecycle tests** dùng synthetic correction/deletion/restore/replay, không cần dùng hồ sơ khách hàng thật.
+**Unit tests** check composition rules and expected decisions. **Integration tests** check SQL/JPA, serializers, brokers, OAuth/RLS, caches, and scanners. **End-to-end tests** trace **synthetic source → transform → API/event/output → logs/copies/recipients** with both authorized and denied actors. **Lifecycle tests** use synthetic correction/deletion/restore/replay without touching real customer records.
 
-### PASS phải đi cùng coverage
+### PASS must accompany coverage
 
-Báo cáo phải ghi **đã test những source schemas, output versions, actors, tenant pairs, file formats, recipients, regions và sinks nào**; không nói “mọi luồng dữ liệu” nếu chỉ có vài đường đã quan sát.
+Reports must record **which source schemas, output versions, actors, tenant pairs, file formats, recipients, regions, and sinks were tested**; do not claim "all data flows" when only a few paths were observed.
 
-## 43. Metrics và phát hiện drift label propagation
+## 43. Metrics and detecting label propagation drift
 
-Metrics/KRI nên phản ánh **chất lượng lineage, số edge được kiểm, quyền thực thi và trạng thái bản sao**, chứ không chỉ số bảng đã gắn tag.
+Metrics/KRIs should reflect **lineage quality, tested edges, runtime enforcement, and copy states**, rather than merely counting tagged tables.
 
-| Metric | Ý nghĩa | Hướng điều tra |
+| Metric | Meaning | Investigation direction |
 | --- | --- | --- |
-| **Label coverage theo field path** | Số stable fields/JSON paths đã có decision | New unclassified fields. |
-| **Source-to-sink edge coverage** | Data edges có mapping và test | Shadow exports/SDKs/logging. |
-| **Unknown label rate** | Output assets chưa xác định classification | Schema/registry/parser gaps. |
-| **Stale label decision count** | Version source/output/policy không khớp | Migration hoặc CDC lag. |
-| **Unapproved downgrade attempts** | Transform chuyển nhãn thấp hơn không có approval | Masking/aggregate logic drift. |
-| **Conflicting purpose/tenant edge count** | Data join không có scope chung | Cross-tenant leakage risk. |
-| **Forbidden field egress findings** | Raw sensitive field tới consumer ngoài contract | DTO/serializer/SDK drift. |
-| **Negative authorization test pass** | Denied roles/tenants bị chặn | Bypass do cache/RLS/credentials. |
-| **Runtime/metadata mismatch** | Label đúng nhưng quyền hoặc payload sai | Control not bound to classification. |
-| **Reclassification propagation lag** | Khoảng thời gian từ source decision tới downstream state | Stale index/cache exposures. |
-| **Event replay rollback findings** | Version thấp ảnh hưởng policy mới | Ordering/dedup/replay logic. |
-| **Backup/copy classification coverage** | Snapshots/exports/logs có effective label và owner | Historical sensitive data overlooked. |
-| **Lifecycle reconciliation backlog** | Copies chưa apply correction/deletion/hold | Subject request/restore gaps. |
-| **Partial content scan coverage** | Unsupported OCR/binary/archives | False CLEAN claims. |
+| **Label coverage by field path** | Number of stable fields/JSON paths with a decision | New unclassified fields. |
+| **Source-to-sink edge coverage** | Data edges with mappings and tests | Shadow exports/SDKs/logging. |
+| **Unknown label rate** | Output assets with undetermined classification | Schema/registry/parser gaps. |
+| **Stale label decision count** | Source/output/policy version mismatches | Migrations or CDC lag. |
+| **Unapproved downgrade attempts** | Transforms lowering labels without approval | Masking/aggregate logic drift. |
+| **Conflicting purpose/tenant edge count** | Data joins lacking common scope | Cross-tenant leakage risk. |
+| **Forbidden field egress findings** | Raw sensitive fields reaching out-of-contract consumers | DTO/serializer/SDK drift. |
+| **Negative authorization test pass** | Denied roles/tenants blocked | Bypasses via cache/RLS/credentials. |
+| **Runtime/metadata mismatch** | Accurate label but wrong permission or payload | Controls not bound to classification. |
+| **Reclassification propagation lag** | Time from source decision to downstream state | Stale index/cache exposures. |
+| **Event replay rollback findings** | Lower versions affecting newer policy | Ordering/dedup/replay logic. |
+| **Backup/copy classification coverage** | Snapshots/exports/logs with effective labels and owners | Overlooked historical sensitive data. |
+| **Lifecycle reconciliation backlog** | Copies missing correction/deletion/hold | Subject request/restore gaps. |
+| **Partial content scan coverage** | Unsupported OCR/binaries/archives | False CLEAN claims. |
 | **Vendor recipient change count** | New subprocessors/regions/features | Re-review and egress approval. |
-| **Unowned lineage edges** | Edges không có data/control owner | Không ai xử lý missing restrictions. |
-| **Current-version test coverage** | Test results cùng producer/schema/policy version hiện hành | Historical pass reused incorrectly. |
-| **Declassification decisions near review** | Approvals cần đánh giá lại | Over-broad, stale or changed purpose. |
-| **Test artifact secret/PII canary hits** | Leak vào CI/report/SaaS | Logging/artifact publishing defect. |
-| **Disposition evidence completeness** | Copies có confirmed lifecycle state | Unsupported deletion claims. |
+| **Unowned lineage edges** | Edges lacking data/control owners | No one resolving missing restrictions. |
+| **Current-version test coverage** | Test results matching current producer/schema/policy versions | Historical passes reused incorrectly. |
+| **Declassification decisions near review** | Approvals requiring re-evaluation | Overbroad, stale, or changed purpose. |
+| **Test artifact secret/PII canary hits** | Leaks into CI/reports/SaaS | Logging/artifact publishing defect. |
+| **Disposition evidence completeness** | Copies with confirmed lifecycle states | Unsupported deletion claims. |
 
-### Không lấy email/customerRef làm metric label
+### Do not use email/`customerRef` as metric labels
 
-Dùng **assetRef, categoryRef, edgeRef, policyVersion, environmentRef, finding severity và reasonCode**. Không gắn PII hoặc credential vào metric dimensions, vì chính metrics backend trở thành một bản copy của dữ liệu nhạy cảm.
+Use **`assetRef`, `categoryRef`, `edgeRef`, `policyVersion`, `environmentRef`, finding severity, and `reasonCode`**. Do not attach PII or credentials to metric dimensions, lest the metrics backend itself become a secondary leak.
 
-### Coverage đo thế nào?
+### How is coverage measured?
 
-Nêu rõ **denominator từ inventory đã được discover**, số unknown/unobserved connectors và giới hạn observability. Nếu dashboard cho thấy 100% edges PASS nhưng một vendor mới đang nhận raw events mà inventory chưa có, tỷ lệ chỉ phản ánh catalog thiếu, không phải an toàn thật.
+State clearly **the denominator from the discovered inventory**, counts of unknown/unobserved connectors, and observability limits. If a dashboard shows 100% edges PASS while a new vendor is receiving raw events missing from the inventory, the percentage reflects only an incomplete catalog, not real safety.
 
-## 44. Runbook khi phát hiện nhãn mất, bị hạ sai hoặc không được enforce
+## 44. Runbook when labels are lost, improperly downgraded, or unenforced
 
-Khi data label propagation fail, cần phân biệt **metadata-only drift** với **data disclosure đã xảy ra hoặc có khả năng xảy ra**. Không chỉ sửa text label rồi đóng finding.
+When data label propagation fails, distinguish **metadata-only drift** from **actual or potential data disclosure**. Do not merely patch a text label and close the finding.
 
-### Quy trình
+### Procedure
 
-1. **Triage:** xác định assetRef/fieldRef, source/target versions, transform, categories, sensitivity, affected purpose/recipient/tenant, policy decision và confidence; không dán raw PII vào ticket.
-2. **Contain:** chặn external egress, export, unsafe subscription hoặc cache serving theo phạm vi cần; có thể tiếp tục những phần nội bộ đã được protect.
-3. **Identify root cause:** schema drift, missing mapping, default serializer, stale cache, self-asserted label, join inference, vendor feature, outage hoặc replay.
-4. **Discover affected copies:** primary, derived tables, search/vector indexes, API logs, CDC topic/DLQ, external SaaS, file exports, backups và CI artifacts.
-5. **Assess actual disclosure:** ai có thể đọc/đã đọc, time window, categories/records/tenants, direct vs inferred, confirmed vs potential exposure.
-6. **Correct registry/contract:** reclassify tại trusted source, sửa field mapping, invalidation events, transform decision và explicit audience contract.
-7. **Enforce immediately:** update effective IAM/role/field policy, webhook/recipient filtering, disable dangerous export hoặc feature; không chờ metadata batch hoàn thành nếu egress đang rủi ro.
-8. **Handle lifecycle:** correction/deletion/hold/current restrictions được áp cho copies/replay/restore theo policy.
-9. **Verify:** retest serialized fields, negative tenants, cache invalidation, event ordering, logs/sinks và vendor scope; ghi phần chưa kiểm.
-10. **Prevent recurrence:** migration gate, consumer contract reviews, owner, monitoring, incident timeline và expiry của exceptions.
+1. **Triage:** identify `assetRef`/`fieldRef`, source/target versions, transform, categories, sensitivity, affected purpose/recipient/tenant, policy decision, and confidence; do not paste raw PII into tickets.
+2. **Contain:** block external egress, exports, unsafe subscriptions, or cache serving within the necessary scope; protected internal operations may continue.
+3. **Identify root cause:** schema drift, missing mapping, default serializer, stale cache, self-asserted label, join inference, vendor feature, outage, or replay.
+4. **Discover affected copies:** primary, derived tables, search/vector indexes, API logs, CDC topics/DLQs, external SaaS, file exports, backups, and CI artifacts.
+5. **Assess actual disclosure:** who could read or did read it, time window, categories/records/tenants, direct vs inferred, confirmed vs potential exposure.
+6. **Correct registry/contract:** reclassify at the trusted source, fix field mappings, emit invalidation events, update transform decisions and explicit audience contracts.
+7. **Enforce immediately:** update effective IAM/role/field policies, webhook/recipient filtering, and disable unsafe exports or features; do not wait for metadata batches to finish if egress is exposed.
+8. **Handle lifecycle:** apply corrections/deletions/holds/current restrictions to copies/replays/restores per policy.
+9. **Verify:** retest serialized fields, negative tenants, cache invalidation, event ordering, logs/sinks, and vendor scope; record untested gaps.
+10. **Prevent recurrence:** migration gates, consumer contract reviews, owners, monitoring, incident timelines, and exception expiries.
 
-### Tình huống đặc biệt: label đúng nhưng dữ liệu đã lộ
+### Special case: label is accurate, yet data leaked
 
-Nếu event chứa label RESTRICTED nhưng broker ACL cho public consumer đọc, **sửa ACL/scope và điều tra recipients/copies**, không chỉ relabel event. Nếu secret có khả năng sử dụng đã bị phát, phối hợp secret owner **revoke/rotate** phù hợp; xóa field khỏi API không tự làm secret mất hiệu lực.
+If an event carries label RESTRICTED while a broker ACL lets a public consumer read it, **fix the ACL/scope and investigate recipients/copies**, not just the event label. If a usable secret was emitted, coordinate with the secret owner to **revoke/rotate** appropriately; removing the field from an API does not invalidate an exposed secret.
 
-### Trạng thái evidence
+### Evidence states
 
-Ghi **SOURCE_FIXED, EGRESS_BLOCKED, CACHE_INVALIDATED, DOWNSTREAM_RECLASSIFIED, VENDOR_NOTIFIED, COPIES_PENDING, PROVIDER_ATTESTED, VERIFIED_IN_SCOPE**. Không khẳng định all copies deleted khi Git history, third-party backups hoặc consumer downloads chưa có proof.
+Record **`SOURCE_FIXED`, `EGRESS_BLOCKED`, `CACHE_INVALIDATED`, `DOWNSTREAM_RECLASSIFIED`, `VENDOR_NOTIFIED`, `COPIES_PENDING`, `PROVIDER_ATTESTED`, `VERIFIED_IN_SCOPE`**. Do not claim all copies deleted when Git history, third-party backups, or consumer downloads lack proof.
 
-## 45. Bài tập tình huống: nhãn bị mất trên pipeline đặt hàng đa tenant
+## 45. Case study: lost labels on a multi-tenant ordering pipeline
 
-Một nền tảng thương mại điện tử có **Spring Boot API**, **PostgreSQL**, **CDC → Kafka**, **data warehouse**, **support SaaS** và **AI order-status assistant**. Nhóm đang triển khai data classification để tối thiểu hóa dữ liệu trong toàn vòng đời. Người dùng thực hành vai trò **data protection engineer + test engineer**.
+An e-commerce platform runs a **Spring Boot API**, **PostgreSQL**, **CDC → Kafka**, **data warehouse**, **support SaaS**, and an **AI order-status assistant**. The team is implementing data classification to minimize data across the lifecycle. Learners act as **data protection engineer + test engineer**.
 
-### Nguồn dữ liệu và classification dự kiến
+### Data sources and intended classification
 
 ~~~text
 PostgreSQL SoR:
@@ -1685,7 +1685,7 @@ Approved purpose/recipient mapping:
     end-user authorized, no raw profile
 ~~~
 
-### Sơ đồ triển khai thực tế
+### Actual deployment topology
 
 ~~~text
 orders + customer_profile
@@ -1704,7 +1704,7 @@ Shared infrastructure:
   full DB backups and WAL are retained
 ~~~
 
-### Những thay đổi xảy ra
+### Changes that occurred
 
 ~~~text
 Change A:
@@ -1754,208 +1754,208 @@ Change I:
   no negative recipient tests, no actual payload scans
 ~~~
 
-### Bài tập dành cho người học
+### Exercises for learners
 
-1. Vẽ **data-flow graph** có source/transform/destination và chỉ rõ mọi **hidden sinks/copies**.
-2. Xác định **nhãn và purpose restrictions** cần propagate theo từng field và dạng output.
-3. Phân loại A–I thành **missing label, stale version, wrong composition, unauthorized downgrade, enforcement failure, copy lifecycle gap hoặc combination**.
-4. Thiết kế **test oracle** cho SQL projection, CDC before/after, Kafka headers, warehouse join, aggregate, API DTO, SaaS and AI tool.
-5. Xác định những hành vi phải **deny/restrict ngay** trước khi có approval mới.
-6. Viết **negative tests** với synthetic tenant A/B và banned field canaries.
-7. Thiết kế **schema migration gate** để field mới không tự xuất qua serializer/CDC.
-8. Đề xuất **policy for out-of-order label events**, current-version reads và reconciliation.
-9. Đề xuất cách kiểm **small-group/repeated-query inference** cho aggregate.
-10. Kiểm thử **current deletion/correction decision** áp đến materialized view, SaaS và restore.
-11. Phân biệt khi nào có thể **giữ pipeline nội bộ restricted** và khi nào phải chặn **external egress**.
-12. Mô tả **metrics, coverage, evidence và owner** chứng minh mỗi finding được xử lý.
-13. Phân biệt **source label classification** và **quyền đọc/export** của downstream account.
-14. Xác định test suite nào có thể chạy trên **T0 synthetic fixtures** thay vì QA clone chứa production data.
-15. Viết báo cáo không tuyên bố “all copies deleted” khi vendor backup chưa có bằng chứng.
+1. Draw a **data-flow graph** with sources/transforms/destinations and mark all **hidden sinks/copies**.
+2. Identify **labels and purpose restrictions** that must propagate per field and output form.
+3. Classify A–I as **missing label, stale version, wrong composition, unauthorized downgrade, enforcement failure, copy lifecycle gap, or combination**.
+4. Design **test oracles** for SQL projection, CDC before/after, Kafka headers, warehouse join, aggregate, API DTO, SaaS, and AI tool.
+5. Identify behaviors that must **deny/restrict immediately** pending new approval.
+6. Write **negative tests** with synthetic tenants A/B and banned field canaries.
+7. Design a **schema migration gate** so new fields do not auto-emit via serializers/CDC.
+8. Propose a **policy for out-of-order label events**, current-version reads, and reconciliation.
+9. Propose checks for **small-group/repeated-query inference** on aggregates.
+10. Test **current deletion/correction decisions** across materialized views, SaaS, and restores.
+11. Distinguish when to **keep an internal pipeline restricted** vs when to block **external egress**.
+12. Describe **metrics, coverage, evidence, and owners** proving each finding is addressed.
+13. Distinguish **source label classification** from **read/export permissions** of downstream accounts.
+14. Identify which test suites can run on **T0 synthetic fixtures** rather than QA clones holding production data.
+15. Write a report that does not claim "all copies deleted" when vendor backups lack evidence.
 
-## 46. Hướng giải tham khảo cho tình huống
+## 46. Reference solution guide for the case study
 
-### Bước 1 – Dựng graph và tìm edges ngoài inventory
+### Step 1 – Build the graph and uncover uninventoried edges
 
-Tạo nodes cho **orders/customer_profile/support_ticket SoR**, JDBC/JPA service, REST/GraphQL/AI tool output, Kafka before/after events, DLQ/replay, warehouse joined table, BI aggregate, CSV exporter, SaaS AI processing, logs/APM, CDN, QA snapshot và backups. Mỗi edge ghi **producer version, source/target fieldRefs, transformation, purpose, recipient, region, owner và copy retention**. Những edges chưa xác minh là **UNKNOWN**, không coi là absent.
+Create nodes for **`orders`/`customer_profile`/`support_ticket` SoRs**, JDBC/JPA service, REST/GraphQL/AI tool outputs, Kafka before/after events, DLQ/replay, warehouse joined table, BI aggregate, CSV exporter, SaaS AI processing, logs/APM, CDN, QA snapshot, and backups. Each edge records **producer version, source/target `fieldRef`s, transformation, purpose, recipient, region, owner, and copy retention**. Unverified edges remain **UNKNOWN**, never assumed absent.
 
-### Bước 2 – A: field mới identityDocumentRef phải fail-safe
+### Step 2 – A: new field `identityDocumentRef` must fail-safe
 
-Migration bổ sung ID document reference nhưng **catalog chưa được duyệt**. CI phải phát hiện unclassified column/JSON path và **ngăn serialization/public egress**, dù full entity mapper có thể tự copy. Bổ sung **stable fieldRef, category IDENTITY_DOCUMENT_LINK, sensitivity theo policy, purpose restrictions, data owner decision** và sửa controller thành explicit DTO/projected SQL. Metadata fix không đủ nếu endpoint vẫn trả field.
+Migration adds an ID document reference while the **catalog has not been approved**. CI must detect unclassified columns/JSON paths and **prevent serialization/public egress**, even if generic entity mappers auto-copy properties. Add **stable `fieldRef`, category `IDENTITY_DOCUMENT_LINK`, policy-aligned sensitivity, purpose restrictions, data owner decision**, and fix the controller to use explicit DTOs/projected SQL. Fixing metadata alone is insufficient if the endpoint still emits the field.
 
-### Bước 3 – B: CDC label/header sai và full before/after
+### Step 3 – B: wrong CDC label/header and full before/after
 
-Event v2 chứa identityDocumentRef nhưng header vẫn INTERNAL từ v1: **source/contract mismatch**. Giảm CDC output theo use case nếu có thể; nếu phải có internal raw changelog, bảo vệ topic theo **effective source categories + tenant + purpose/consumer ACL**, không phát cho merchant/BI mặc định. Kiểm **before image, bootstrap, DLQ, replay** và stale labels; không để consumer tự hạ nhãn vì header string.
+Event v2 contains `identityDocumentRef` while its header remains INTERNAL from v1: **source/contract mismatch**. Minimize CDC output per use case where feasible; if an internal raw changelog is required, protect the topic by **effective source categories + tenant + purpose/consumer ACL**, never broadcasting to merchants/BI by default. Test **before-image, bootstrap, DLQ, replay**, and stale labels; never let consumers downgrade labels based on a header string.
 
-### Bước 4 – C: JOIN cần compose categories và permissions
+### Step 4 – C: JOIN must compose categories and permissions
 
-warehouse.order_customer_join có **CONTACT, LINKABLE_IDENTIFIER, OPERATIONAL** và có thể suy ra profile. Chỉ kế thừa orders.status=INTERNAL là sai. Cần field lineage cho **cả orders và customer_profile**, phân loại output/join inference, kiểm **analytics principal không có raw contact export** và tách dataset/report đã tối thiểu với full restricted join table. Không chỉ sửa table tag rồi giữ export permission.
+`warehouse.order_customer_join` holds **CONTACT, LINKABLE_IDENTIFIER, OPERATIONAL** and can infer profiles. Inheriting only `orders.status=INTERNAL` is wrong. Maintain field lineage for **both `orders` and `customer_profile`**, classify output/join inference, verify the **analytics principal lacks raw contact export**, and separate minimized reports from the full restricted join table. Do not merely edit the table tag while leaving export permissions open.
 
-### Bước 5 – D: aggregate không tự PUBLIC
+### Step 5 – D: aggregates do not automatically become PUBLIC
 
-Groups với count=1 và repeated minute/region filters gây **inference/differencing risk**. Dùng purpose-reviewed aggregation contract, coarse enough buckets, group suppression/budgets hoặc các biện pháp thống kê phù hợp threat model; không áp một threshold universal rồi khẳng định anonymous. Chỉ downgrade sau **approved transformation decision** có source versions/recipient/utility/privacy evidence.
+Groups with `count=1` and repeated minute/region filters create **inference/differencing risk**. Use a purpose-reviewed aggregation contract, coarse enough buckets, group suppression/budgets, or statistical safeguards fitting the threat model; do not apply one universal threshold and declare anonymity. Downgrade only after an **approved transformation decision** backed by source versions/recipient/utility/privacy evidence.
 
-### Bước 6 – E: AI SaaS tạo recipient/purpose/copy mới
+### Step 6 – E: AI SaaS creates a new recipient/purpose/copy
 
-Chặn hoặc giới hạn **AI raw ticket sync** cho đến khi có **recipient/subprocessor, model feature, region, training/logging/retention và deletion capabilities** được review. Dùng **narrow tool response và ACL-aware retrieval**, kiểm synthetic prompt canary, label-aware chunk/embedding/summary lifecycle. Không chờ annual audit vì data flow đã thay.
+Block or restrict **raw AI ticket sync** until **recipient/subprocessor, model feature, region, training/logging/retention, and deletion capabilities** are reviewed. Use **narrow tool responses and ACL-aware retrieval**, test synthetic prompt canaries, and govern label-aware chunk/embedding/summary lifecycles. Do not wait for an annual audit once the data flow has changed.
 
-### Bước 7 – F: cache phải theo quyền và representation
+### Step 7 – F: cache must align with permissions and representation
 
-Cache chỉ key theo orderRef/route gây cross-tenant disclosure. Sửa **principal/tenant/permission/contract-aware cache policy** hoặc không cache shared cho personalized sensitive responses; kiểm quyền khi cache hit và invalidate khi entitlement/labels đổi. Test tenant A/B với orderRef synthetic trùng/vượt scope phải **không nhận dữ liệu nhau**. Nhãn đúng trên cache không thay enforcement.
+Caching keyed only by `orderRef`/route causes cross-tenant disclosure. Fix with a **principal/tenant/permission/contract-aware cache policy** or disable shared caching for personalized sensitive responses; verify permissions on cache hit and invalidate on entitlement/label changes. Tests with tenants A/B sharing colliding synthetic `orderRef`s must **never expose each other's data**. An accurate label on cached metadata does not replace enforcement.
 
-### Bước 8 – G: reclassification ordering và index
+### Step 8 – G: reclassification ordering and index
 
-labelVersion=5 phải không bị rollback bởi version=3. Áp **monotonic version handling/reconcile trusted current policy** theo contract; các derived indexes được **invalidate/relabel/reindex** hoặc chặn serving cho actor không còn quyền. Test reorder/duplicate/dropped event và registry outage. Không áp nhãn v3 lên raw events mới rồi mở rộng quyền.
+`labelVersion=5` must not be rolled back by `version=3`. Enforce **monotonic version handling/trusted current-policy reconciliation** per contract; derived indexes must be **invalidated/relabeled/reindexed** or blocked from serving actors no longer authorized. Test reordered/duplicate/dropped events and registry outages. Never apply v3 labels to new raw events to widen access.
 
-### Bước 9 – H: correction/deletion và backup copies
+### Step 9 – H: corrections/deletions and backup copies
 
-Source correction/deletion phải được propagate tới **warehouse/materialized views, SaaS copies, cache, search index và event replay** theo khả năng/valid hold. Backup restore point phải có **current decision reconciliation trước phục vụ**. QA clone production-derived không tự trở thành synthetic; xử lý **source/provenance, masking, tenant access, snapshot/disposition**. Ghi per-copy state, bao gồm **PENDING_VENDOR_ATTESTATION/UNKNOWN_BACKUP_SCOPE** khi chưa thể verify.
+Source corrections/deletions must propagate to **warehouse/materialized views, SaaS copies, caches, search indexes, and event replays** within capabilities/valid holds. Backup restore points require **current decision reconciliation before serving**. Production-derived QA clones do not automatically become synthetic; enforce **source/provenance, masking, tenant access, and snapshot/disposition**. Record per-copy states, including **`PENDING_VENDOR_ATTESTATION`/`UNKNOWN_BACKUP_SCOPE`** where unverified.
 
-### Bước 10 – I: đổi definition of done
+### Step 10 – I: redefine Definition of Done
 
-“100% source table tags” chỉ là **metadata coverage**. Definition of done cần **approved field contracts, current lineage edges, transform/declassification reviews, exact serialized output, positive/negative consumer/tenant tests, sink scans, cache/replay/restore tests và copy lineage**. Mỗi test result gắn **schema/policy/label vocabulary versions** hiện hành.
+"100% source table tags" is only **metadata coverage**. Definition of Done requires **approved field contracts, current lineage edges, transform/declassification reviews, exact serialized outputs, positive/negative consumer/tenant tests, sink scans, cache/replay/restore tests, and copy lineage**. Each test result binds **current schema/policy/label vocabulary versions**.
 
-### Bước 11 – Hành động containment theo mức rủi ro
+### Step 11 – Risk-tiered containment actions
 
-Có thể cho phép **nội bộ restricted processing** nếu đúng purpose/quyền và cần thiết để tránh gián đoạn, trong khi **chặn external egress, public BI export, raw AI ticket sync và cross-tenant cache path**. Không tự bật tất cả sau khi sửa metadata: go-live mỗi flow cần technical proof và acceptance đúng thẩm quyền.
+**Restricted internal processing** may proceed when within purpose/authority and necessary to avoid disruption, while **blocking external egress, public BI exports, raw AI ticket sync, and cross-tenant cache paths**. Do not blindly re-enable everything after patching metadata: each flow's go-live requires technical proof and authorized acceptance.
 
-### Bước 12 – Bảng quyết định cuối
+### Step 12 – Final decision table
 
-| Đường/biến đổi | Expected decision | Test chứng minh |
+| Path/transformation | Expected decision | Verification test |
 | --- | --- | --- |
 | Customer order summary | Conditional allow | Exact DTO fields, owner/tenant auth, no raw logs. |
 | CDC full row topic | Restricted | Schema/category + topic ACL + before/after/DLQ checks. |
 | Merchant status webhook | Allow minimal | Recipient-specific event fields, no contact/identity. |
-| Warehouse raw join | Restricted | Multi-source label compose, export action deny for BI. |
-| BI small group report | Review/restrict | Inference/differencing and recipient approval. |
+| Warehouse raw join | Restricted | Multi-source label compose, export action denied for BI. |
+| BI small-group report | Review/restrict | Inference/differencing and recipient approval. |
 | AI raw ticket summary | Suspend/restrict | Subprocessor/purpose/ACL/retention/deletion evidence. |
 | Cross-tenant CDN cache | Block | Negative cache hit across tenant A/B. |
 | Delayed label v3 event | Reject rollback | Version/order/replay tests. |
 | Restore old backup | Restrict before serving | Current deletion/hold/policy reconciliation test. |
 | Shared QA production clone | Restrict/review | Provenance, masking, secrets/CI output/TTL tests. |
 
-Đây là **hướng giải học tập**. Quyết định cuối trong hệ thống thật phụ thuộc **contract, policy, purpose, data owner, quy định áp dụng và kết quả test có scope**; không lấy một ví dụ giả lập làm phê duyệt hoạt động.
+This is an **educational reference solution**. Real production decisions depend on **contracts, policies, purposes, data owners, applicable regulations, and scoped test results**; never treat a simulated example as operational approval.
 
-## 47. Anti-pattern và sai lầm phổ biến
+## 47. Anti-patterns and common mistakes
 
-| Anti-pattern | Vì sao không đủ hoặc sai | Cách cải thiện |
+| Anti-pattern | Why insufficient or wrong | Improvement |
 | --- | --- | --- |
-| Tất cả bảng đã có tag nên propagation PASS | Tag ở node không chứng minh cạnh/copy | Source-to-sink lineage và runtime tests. |
-| Nhãn được copy sang event header nên an toàn | Broker/consumer không nhất thiết enforce | Topic ACL, recipient/field contract và negative tests. |
-| Metadata CONFIDENTIAL tự chặn access | Label không tự cấp/deny SQL/API rights | Bind policy vào IAM/RLS/serializer/export. |
-| Copy nhãn từ tên table khi JOIN | Bỏ qua fields/tenants/purposes khác | Compose contributing sources và review inference. |
-| Lấy trung bình sensitivity của file | Một RESTRICTED field vẫn có thể đọc | Protection floor và field-specific restrictions. |
-| max(sensitivity) giải quyết mọi ràng buộc | Purpose/region/hold không phải linear levels | Compose riêng từng dimension, deny incompatible. |
-| Hash email rồi tự PUBLIC | Stable hash có thể link/guess | Reidentification/recipient review. |
-| Aggregate = anonymous | Nhóm nhỏ/repeated queries có thể suy ra | Privacy review trước declassification. |
-| Masked field có nghĩa toàn record sạch | Free text/log/attachment còn raw PII | Whole data path và copy assessment. |
-| Nhãn của output thấp nên source cũng thấp | Source/backup vẫn có raw data | Phân loại từng asset và giữ lineage. |
-| Chỉ test JSON body | Headers/errors/filename/logs vẫn lộ | Scan toàn representation và sinks. |
-| DTO allowlist đủ nên bỏ query projection | ORM vẫn load/cache/log raw entity | Source-side narrow query khi khả thi. |
-| Client gửi label=PUBLIC được tin | Caller có thể tự downgrade | Trusted server-side classification registry. |
-| Thiếu label xem như PUBLIC | Fail-open khi parser/registry lỗi | UNKNOWN→RESTRICT/REVIEW. |
-| New optional API field tự được publish | Compatibility khác privacy approval | Schema/field necessity release gate. |
-| Rename field tạo tag mới mặc định | Mất stable identity và restrictions | Versioned fieldRefs/alias mappings. |
-| GraphQL root resolver có quyền là đủ | Nested field/alias có thể lộ | Resolver field auth và selection tests. |
-| FieldMask do client chọn là quyền | Client có thể xin raw ID docs | Requested ∩ allowed ∩ authorized. |
-| Truyền mọi field qua CDC để dễ debug | Before/after và DLQ chứa secrets | Purpose-scoped CDC/ACL/replay control. |
-| Event v3 có thể ghi đè label v5 | Rollback policy qua out-of-order | Version compare/dedup/reconciliation. |
-| Warehouse table chỉ mang nhãn bảng orders | JOIN tạo CONTACT/INFERRED data | Multi-source dependency graph. |
-| Cache không cần label vì có TTL | TTL không chặn serving sau revoke | Entitlement/label-aware validation. |
-| Search chunk là metadata kỹ thuật | Content và embeddings có thể nhạy cảm | Content classification + ACL + deletion. |
-| Prompt bảo model không lộ PII là đủ | Raw data đã được gửi model | Narrow tool/retrieval input trước AI. |
-| CDN response chỉ cache theo URL | Cross-user/tenant data mixing | Private keyed representation hoặc no-store. |
-| Label trên backup đủ để bảo vệ | Restore role/quyền có thể rộng | Effective restore access + current decisions. |
-| QA clone production mặc định T0 | Copy raw data còn sensitivity | Provenance/masking/approval/TTL. |
-| Log security được giữ vô hạn | Audit logs vẫn có PII/copies | Metadata-only logging + record-class retention. |
-| Test scanner sạch nghĩa là file anonymous | Format/coverage/inference có giới hạn | Coverage, content and privacy review. |
-| Synthetic test không cần isolation | Side effects có thể gửi email/SMS thật | Mock/egress deny/test principals. |
-| Test chỉ dùng người có quyền | Không chứng minh isolation | Denied actors/tenants/recipients. |
-| Test status 200 tức policy đúng | Metadata/forbidden fields/copies có thể sai | Exact outputs + source/recipient negative tests. |
-| Test có 1 historical PASS áp cho mọi release | Schema/contract/policy thay đổi | Bind evidence to current versions. |
-| Một câu count(*) = 0 chứng minh không có copy | Untracked source/sinks không nằm trong catalog | Discovery và external evidence. |
-| Hạ nhãn vì tên function sanitizeData | Transform có thể vẫn linkable | Independently approved reclassification. |
-| Update label ở source là sửa mọi downstream | Cache/index/replay/vendor còn stale | Propagation monitoring/reconciliation. |
-| Delete record ở DB xong là hết copies | Backups/DLQ/exports còn data | Per-copy lifecycle evidence. |
-| Vendor nhận classification string là tuân thủ | Vendor controls/mapping chưa được verify | Contract, field, action, region và actual test. |
-| Dùng PII thật làm test canary | Tạo thêm disclosure không cần | Inert synthetic values và scope-limited tests. |
-| Nhãn là thông tin PUBLIC có thể gửi mọi nơi | Labels có thể tiết lộ policy/asset info | Metadata access and recipient minimization. |
-| Không có evidence từ vendor mà ghi VERIFIED | Attestation khác direct observation | Scope/limitations/UNKNOWN rõ. |
-| Chỉ báo PASS/FAIL tổng hợp | Che metadata fail hoặc runtime fail riêng | Split dimensions, evidence và remediation. |
+| All tables tagged so propagation PASSES | Node tags do not prove edges/copies | Source-to-sink lineage and runtime tests. |
+| Label copied to event header so it is safe | Brokers/consumers do not necessarily enforce | Topic ACLs, recipient/field contracts, and negative tests. |
+| Metadata CONFIDENTIAL blocks access by itself | Labels do not automatically grant/deny SQL/API rights | Bind policy to IAM/RLS/serializers/exports. |
+| Copying table label on JOIN | Ignores differing fields/tenants/purposes | Compose contributing sources and review inference. |
+| Averaging file sensitivity | A single RESTRICTED field remains readable | Protection floor and field-specific restrictions. |
+| `max(sensitivity)` solves all constraints | Purpose/region/hold are not linear levels | Compose each dimension separately; deny incompatible. |
+| Hash email then auto-PUBLIC | Stable hashes can be linked/guessed | Re-identification/recipient review. |
+| Aggregate = anonymous | Small groups/repeated queries can infer | Privacy review prior to declassification. |
+| Masked field means whole record is clean | Free text/logs/attachments keep raw PII | Full data path and copy assessment. |
+| Low output label means source is low too | Sources/backups retain raw data | Classify every asset and preserve lineage. |
+| Testing only JSON body | Headers/errors/filenames/logs still leak | Scan complete representations and sinks. |
+| DTO allowlist enough, skip query projection | ORM still loads/caches/logs raw entity | Source-side narrow query where feasible. |
+| Trusting client `label=PUBLIC` | Callers can self-downgrade | Trusted server-side classification registry. |
+| Missing label treated as PUBLIC | Fail-open on parser/registry errors | `UNKNOWN`→`RESTRICT`/`REVIEW`. |
+| New optional API field auto-published | Compatibility differs from privacy approval | Schema/field necessity release gate. |
+| Field rename creates new default tag | Loses stable identity and restrictions | Versioned `fieldRef`s/alias mappings. |
+| GraphQL root resolver check is enough | Nested fields/aliases can leak | Resolver field auth and selection tests. |
+| Client-selected `FieldMask` grants access | Clients can request raw ID docs | Requested ∩ allowed ∩ authorized. |
+| Emitting all fields over CDC for easy debugging | Before/after and DLQs carry secrets | Purpose-scoped CDC/ACL/replay controls. |
+| Event v3 can overwrite label v5 | Policy rollback via out-of-order events | Version comparison/dedup/reconciliation. |
+| Warehouse table carries only `orders` label | JOIN introduces CONTACT/INFERRED data | Multi-source dependency graph. |
+| Cache needs no label because it has TTL | TTL does not block serving after revocation | Entitlement/label-aware validation. |
+| Search chunks are just technical metadata | Content and embeddings can be sensitive | Content classification + ACL + deletion. |
+| Prompting model not to reveal PII is enough | Raw data was already sent to the model | Narrow tool/retrieval inputs before AI. |
+| CDN caches by URL only | Cross-user/tenant data mixing | Private keyed representations or no-store. |
+| Label on backup suffices for protection | Restore roles/grants may be too broad | Effective restore access + current decisions. |
+| QA prod clone treated as T0 synthetic | Copied raw data retains sensitivity | Provenance/masking/approval/TTL. |
+| Security logs kept indefinitely | Audit logs still hold PII/copies | Metadata-only logging + record-class retention. |
+| Clean scanner result means file is anonymous | Format/coverage/inference limits exist | Coverage, content, and privacy review. |
+| Synthetic tests need no isolation | Side effects can send real emails/SMS | Mocks/egress deny/test principals. |
+| Testing only authorized users | Does not prove isolation | Denied actors/tenants/recipients. |
+| Status 200 means policy is right | Metadata/forbidden fields/copies may be wrong | Exact outputs + source/recipient negative tests. |
+| One historical PASS applies to all releases | Schemas/contracts/policies change | Bind evidence to current versions. |
+| One `count(*) = 0` proves no copies exist | Untracked sources/sinks missing from catalog | Discovery and external evidence. |
+| Downgrading because function is named `sanitizeData` | Transform output may still be linkable | Independently approved reclassification. |
+| Updating source label fixes all downstream | Caches/indexes/replays/vendors stay stale | Propagation monitoring/reconciliation. |
+| Deleting DB row means all copies are gone | Backups/DLQs/exports hold data | Per-copy lifecycle evidence. |
+| Vendor receiving classification string = compliant | Vendor controls/mappings unverified | Contract, field, action, region, and actual tests. |
+| Using real PII as test canary | Creates unnecessary disclosure | Inert synthetic values and scope-limited tests. |
+| Labels are PUBLIC info shareable everywhere | Labels can reveal policy/asset internals | Metadata access and recipient minimization. |
+| Recording VERIFIED without vendor evidence | Attestation differs from direct observation | Clear scope/limitations/UNKNOWN. |
+| Reporting only overall PASS/FAIL | Hides separate metadata or runtime failures | Split dimensions, evidence, and remediation. |
 
-## 48. Checklist tự đánh giá và kết quả học tập
+## 48. Self-assessment checklist and learning outcomes
 
-### Kiểm tra thiết kế trước khi viết tests
+### Design checks before writing tests
 
-- Tôi xác định được **Test label propagation** khác với classification một bảng/cột?
-- Tôi hiểu **category, sensitivity, purpose, tenant, record class, residency, retention, restrictions và provenance** là các chiều khác nhau?
-- Tôi dùng **trusted label registry**, không tin label do client tự khai?
-- Tôi có **stable fieldRef/assetRef và schema/label/policy versions**?
-- Tôi định nghĩa **source, transformation, destination, owner, consumer và recipient** cho từng edge?
-- Tôi có **lineage graph** bao gồm DB, API, CDC, broker, warehouse, cache, logs, search, AI, backups, vendor, QA?
-- Tôi phân biệt **asset metadata label** và **runtime access control**?
-- Tôi có **độc lập oracle** xác định expected label/permissions thay vì so output với chính nó?
-- Tôi biết những transform nào **COPY, PROJECT, JOIN, UNION, AGGREGATE, MASK, TOKENIZE, DERIVE**?
-- Tôi không giả định một **max(sensitivity)** xử lý được mọi purpose/tenant/region constraints?
-- Tôi biết **JOIN/derived inference** có thể nâng risk dù source fields có nhãn thấp?
-- Tôi biết masking/hash/tokenize/aggregate **không tự anonymous**?
-- Nếu declassification được phép, có **owner decision/evidence gắn transform và recipient**?
-- Tôi có default cho **UNKNOWN/MISSING/STALE/CONFLICT** và registry outage?
+- Do I understand how **Test label propagation** differs from classifying a single table/column?
+- Do I recognize **category, sensitivity, purpose, tenant, record class, residency, retention, restrictions, and provenance** as separate dimensions?
+- Do I use a **trusted label registry** rather than trusting client-declared labels?
+- Do I have **stable `fieldRef`/`assetRef` and schema/label/policy versions**?
+- Have I defined **source, transformation, destination, owner, consumer, and recipient** for each edge?
+- Do I have a **lineage graph** covering DB, API, CDC, broker, warehouse, cache, logs, search, AI, backups, vendors, and QA?
+- Do I distinguish **asset metadata labels** from **runtime access controls**?
+- Do I have an **independent oracle** defining expected labels/permissions rather than comparing output to itself?
+- Do I know which transforms perform **COPY, PROJECT, JOIN, UNION, AGGREGATE, MASK, TOKENIZE, DERIVE**?
+- Have I avoided assuming **`max(sensitivity)`** handles every purpose/tenant/region constraint?
+- Do I recognize that **JOIN/derived inference** can raise risk even from low-labeled sources?
+- Do I recognize that masking/hashing/tokenization/aggregation **are not automatically anonymous**?
+- Where declassification is permitted, is there an **owner decision/evidence bound to transform and recipient**?
+- Do I have defaults for **UNKNOWN/MISSING/STALE/CONFLICT** and registry outages?
 
-### Kiểm thử theo kỹ thuật và data flow
+### Technical and data-flow testing
 
-- Test **projection** chứng minh field không cần **không xuất thực tế**, không chỉ được ẩn ở UI?
-- Test **SQL JOIN/UNION** xét cả source categories, tenant và purpose compatibility?
-- Test **ETL/ELT/materialized views** có source lineage và output classification review?
-- Test **CDC snapshot/before/after/tombstone** có versioned labels và event controls?
-- Test **Kafka topic ACL, consumer permissions, DLQ/replay** bằng synthetic data?
-- Test **REST/GraphQL/gRPC** xét fields thực, nested paths, client selectors và negative rights?
-- Test **SSE/WebSocket** kiểm revocation/revalidation trên events phát muộn?
-- Test **headers, errors, attachments, exports, mobile/browser caches**, không chỉ JSON body?
-- Test **logs/APM/metrics/ORM SQL binds** không ghi raw contact/identity/secrets ngoài scope?
-- Test **PDF/image/OCR/unstructured content** xét metadata/text layer và coverage?
-- Test **search index, embeddings, AI prompts, retrieval và generated summary** theo source/current ACL?
-- Test **backup/restore** theo current label, deletion, correction, hold và tenant scope?
-- Test **vendor SaaS/subprocessor/AI feature** khi recipient/region/purpose đổi?
-- Test **QA/CI fixtures** không làm raw production data thành T0 chỉ vì đường dẫn file?
-- Test **all known copies** có label/owner/retention/rights, kể cả historical/versions?
-- Test **cross-tenant/unauthorized actor** không được đọc ngay cả field ít nhạy cảm?
-- Test **READ vs EXPORT** và field-level policy thay vì chỉ có role name?
+- Do **projection** tests prove unneeded fields **are actually omitted**, not just hidden in UI?
+- Do **SQL JOIN/UNION** tests cover source categories, tenant, and purpose compatibility?
+- Do **ETL/ELT/materialized view** tests verify source lineage and output classification review?
+- Do **CDC snapshot/before/after/tombstone** tests verify versioned labels and event controls?
+- Do **Kafka topic ACL, consumer permission, and DLQ/replay** tests use synthetic data?
+- Do **REST/GraphQL/gRPC** tests check actual fields, nested paths, client selectors, and negative permissions?
+- Do **SSE/WebSocket** tests check revocation/revalidation on late-emitted events?
+- Do tests cover **headers, errors, attachments, exports, mobile/browser caches**, not only JSON bodies?
+- Do **logs/APM/metrics/ORM SQL bind** tests confirm no raw contact/identity/secrets leak outside scope?
+- Do **PDF/image/OCR/unstructured content** tests cover metadata/text layers and scan coverage?
+- Do **search index, embeddings, AI prompts, retrieval, and generated summary** tests enforce source/current ACLs?
+- Do **backup/restore** tests verify current labels, deletions, corrections, holds, and tenant scope?
+- Do **SaaS/subprocessor/AI feature** tests re-check when recipients/regions/purposes change?
+- Do **QA/CI fixture** tests ensure raw production data never becomes T0 merely due to file path?
+- Do **all known copies** carry labels/owners/retention/rights, including historical/versioned copies?
+- Are **cross-tenant/unauthorized actors** blocked from reading even low-sensitivity fields?
+- Are **READ vs EXPORT** and field-level policies tested rather than role names alone?
 
-### Kiểm thử phiên bản, thời gian và failure
+### Versioning, time, and failure testing
 
-- Test **ADD/RENAME/DROP/NEST fields** không tự mất hoặc hạ nhãn?
-- Test **schema evolution/legacy event versions** không tự xuất field mới/old raw payload?
-- Test **out-of-order, duplicate, delayed, lost events** có dedup/reconciliation?
-- Test **source label upgraded** dẫn tới derived/cache/index restrictions hiện hành?
-- Test **registry outage** không làm public egress fail-open?
-- Test **stale cache hoặc materialized result** không phục vụ trái quyền?
-- Test **correction/deletion/hold** được đối soát tại output và restore?
-- Test **unknown file formats/partial scans** ghi trạng thái giới hạn, không CLEAN?
-- Test **release gate** dùng cùng versions của source, transform, policy và output?
-- Test **runtime vs governance** có hai kết quả riêng và đủ negative cases?
+- Do **ADD/RENAME/DROP/NEST field** tests prevent accidental label loss or downgrades?
+- Do **schema evolution/legacy event version** tests prevent emitting new unapproved fields or old raw payloads?
+- Do **out-of-order, duplicate, delayed, and lost event** tests verify dedup/reconciliation?
+- Do **upgraded source label** tests ensure downstream derived/cache/index restrictions update?
+- Do **registry outage** tests prevent public egress fail-open?
+- Do **stale cache or materialized result** tests verify no unauthorized serving?
+- Do **correction/deletion/hold** tests reconcile at outputs and restores?
+- Do **unknown file format/partial scan** tests report bounded states instead of CLEAN?
+- Do **release gates** pin current versions of source, transform, policy, and output?
+- Do **runtime vs governance** assertions report separate outcomes with sufficient negative cases?
 
-### Bằng chứng, vận hành và phản ứng
+### Evidence, operations, and response
 
-- Tôi có **manifest theo edge/version/test run** với expected vs observed metadata?
-- Tôi lưu **policy YAML, source field mappings, SQL catalog/test results, code tests và run evidence**?
-- Tôi đo **label/lineage coverage, drift, forbidden egress, lag, copy lifecycle và remediation backlog**?
-- Tôi biết coverage chỉ có ý nghĩa với **inventory và sinks thực đã được kiểm kê**?
-- Tôi không tạo thêm PII/secret khi logging findings hoặc làm screenshots/debug?
-- Tôi có runbook **contain → trace copies → reclassify → enforce → reconcile → verify**?
-- Tôi có thể phân biệt **OBSERVED, VENDOR_ATTESTED, PARTIAL_COVERAGE, UNKNOWN và VERIFIED_IN_SCOPE**?
-- Tôi không tuyên bố **all copies deleted** nếu vendor/backups/Git history chưa có evidence?
-- Tôi có thể giải thích **một label đúng không tự chứng minh người nhận có quyền**?
-- Tôi có thể trình bày **những data flows đã được test, những flows còn UNKNOWN và ai chịu trách nhiệm đóng gap**?
+- Do I have a **manifest per edge/version/test run** comparing expected vs observed metadata?
+- Do I retain **policy YAML, source field mappings, SQL catalog/test results, code tests, and run evidence**?
+- Do I measure **label/lineage coverage, drift, forbidden egress, lag, copy lifecycle, and remediation backlog**?
+- Do I understand coverage is meaningful only against **discovered inventories and actual sinks**?
+- Do I avoid creating new PII/secrets when logging findings or taking screenshots/debugging?
+- Do I have a runbook: **contain → trace copies → reclassify → enforce → reconcile → verify**?
+- Can I distinguish **OBSERVED, VENDOR_ATTESTED, PARTIAL_COVERAGE, UNKNOWN, and VERIFIED_IN_SCOPE**?
+- Do I avoid claiming **all copies deleted** if vendors/backups/Git history lack evidence?
+- Can I explain why **an accurate label does not by itself prove the recipient is authorized**?
+- Can I articulate **which data flows were tested, which remain UNKNOWN, and who owns closing each gap**?
 
-### Bộ artifact tối thiểu nên có
+### Minimum required artifacts
 
-1. **Data map và classification inventory:** stable field/asset refs, data categories, source labels, lineage/recipient/copy map và current schema/label versions.
-2. **Propagation and decision contracts:** mapping từng COPY/PROJECT/JOIN/AGGREGATE/MASK/DERIVE, expected label rules, purpose/tenant/recipient policies và declassification decisions.
-3. **Executable verification:** synthetic fixtures, Java/JUnit unit tests, SQL/CDC/API/message/AI/copy integration checks, metamorphic properties và serialized-output negative tests.
-4. **Operational evidence:** CI gate, actual runtime observations, test manifest, monitoring, drift/incident handling, retention/deletion/restore reconciliation và limitations.
+1. **Data map and classification inventory:** stable field/asset refs, data categories, source labels, lineage/recipient/copy maps, and current schema/label versions.
+2. **Propagation and decision contracts:** mappings for each COPY/PROJECT/JOIN/AGGREGATE/MASK/DERIVE, expected label rules, purpose/tenant/recipient policies, and declassification decisions.
+3. **Executable verification:** synthetic fixtures, Java/JUnit unit tests, SQL/CDC/API/message/AI/copy integration checks, metamorphic properties, and serialized-output negative tests.
+4. **Operational evidence:** CI gates, actual runtime observations, test manifests, monitoring, drift/incident handling, retention/deletion/restore reconciliation, and limitations.
 
-Nếu thiếu **(1)**, test không biết những edges nào tồn tại. Nếu thiếu **(2)**, pipeline có thể tự hạ nhãn sai. Nếu thiếu **(3)**, policy chỉ nằm trên giấy và data có thể rò qua actual paths. Nếu thiếu **(4)**, một kết quả PASS cũ không phản ánh source/version/recipient mới hoặc historical copies.
+Without **(1)**, tests cannot know which edges exist. Without **(2)**, pipelines can improperly downgrade labels. Without **(3)**, policy stays on paper while data leaks over real paths. Without **(4)**, stale PASS results fail to reflect current sources/versions/recipients or historical copies.
 
-**Kết quả học tập mong đợi:** người học có thể **thiết kế và thực thi Test label propagation** theo đúng phạm vi module bảo vệ/phân loại/tối thiểu hóa dữ liệu; xây graph source-to-sink và test oracle theo **category, sensitivity, purpose, tenant, recipients và lifecycle**; kiểm propagation qua **SQL/ETL/CDC/Kafka/REST/GraphQL/gRPC/AI/search/logs/backups/vendor/QA**, phát hiện **missing, stale, conflicting labels, unauthorized downgrade và enforcement failures**, và xây **policy YAML, evidence JSON, SQL catalog, Java/JUnit tests, pseudocode, Mermaid workflow, metrics, E2E test matrix, incident runbook và case study** để kiểm chứng hệ thống không phát dữ liệu ngoài scope.
+**Expected learning outcomes:** learners can **design and execute Test label propagation** within the data protection/classification/minimization module scope; build source-to-sink graphs and test oracles across **category, sensitivity, purpose, tenant, recipients, and lifecycle**; verify propagation across **SQL/ETL/CDC/Kafka/REST/GraphQL/gRPC/AI/search/logs/backups/vendors/QA**, detect **missing, stale, conflicting labels, unauthorized downgrades, and enforcement failures**, and author **policy YAML, evidence JSON, SQL catalogs, Java/JUnit tests, pseudocode, Mermaid workflows, metrics, E2E test matrices, incident runbooks, and case studies** to verify systems do not emit data outside scope.
 
-**Kết luận:** Kiểm thử label propagation không kết thúc khi một field có nhãn hoặc một job gắn tag chạy thành công. Chỉ có thể kết luận **PASS trong phạm vi đã kiểm chứng** khi nhãn đúng theo provenance và transform, quyền/recipient/purpose được enforce trong runtime, bản sao/copy lifecycle được quản lý và bằng chứng đủ rõ để truy lại. Mục tiêu là **đúng nhãn, đúng nguồn, đúng phép biến đổi, đúng người nhận, đúng quyền và đúng vòng đời có thể kiểm chứng**.
+**Conclusion:** Label propagation testing does not finish when a field receives a label or a tagging job succeeds. You may conclude **PASS within verified scope** only when labels match provenance and transforms, permissions/recipients/purposes are enforced at runtime, copy lifecycles are managed, and evidence is clear enough to trace. The goal is **verifiably right labels, right sources, right transformations, right recipients, right permissions, and right lifecycle**.

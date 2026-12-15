@@ -1,545 +1,545 @@
 # Build tool
 
-Build tool là công cụ hoặc hệ thống tự động biến mã nguồn, dependency, cấu hình và tài nguyên thành artifact có thể chạy hoặc phân phối. Ví dụ gồm compiler, linker, package manager, build system, task runner, bundler, container builder và các công cụ như Maven, Gradle, npm, pnpm, Yarn, Bazel, Make, CMake, MSBuild, webpack, Vite, Docker BuildKit. Một build thường thực thi nhiều đoạn mã: plugin, lifecycle hook, compiler extension, generator, script trong repository và dependency được tải từ registry.
+A build tool is a tool or automated system that transforms source code, dependencies, configurations, and assets into executable or distributable artifacts. Examples include compilers, linkers, package managers, build systems, task runners, bundlers, container builders, and tools such as Maven, Gradle, npm, pnpm, Yarn, Bazel, Make, CMake, MSBuild, webpack, Vite, and Docker BuildKit. A build typically executes many pieces of code: plugins, lifecycle hooks, compiler extensions, generators, scripts in the repository, and dependencies downloaded from registries.
 
-Trong quản lý supply-chain attack surface, build tool là một ranh giới thực thi có quyền cao. Nó đọc source code, truy cập dependency, sử dụng credential của CI, kết nối registry, ký artifact và đôi khi có quyền publish hoặc deploy. Nếu tool, plugin, wrapper, dependency hoặc build configuration bị thay đổi, kẻ tấn công có thể chèn mã vào artifact, đánh cắp secret trong runner, làm sai provenance hoặc phát tán bản build độc hại qua một quy trình tưởng như hợp lệ.
+In supply-chain attack surface management, a build tool is a high-privilege execution boundary. It reads source code, accesses dependencies, uses CI credentials, connects to registries, signs artifacts, and sometimes holds permissions to publish or deploy. If a tool, plugin, wrapper, dependency, or build configuration is altered, an attacker can inject code into artifacts, steal secrets on the runner, falsify provenance, or distribute malicious builds through a seemingly legitimate process.
 
-Mục tiêu là kiểm kê build toolchain và các thành phần mở rộng; xác minh nguồn và phiên bản; cô lập build; giới hạn identity, secret và network; bảo vệ dependency resolution, cache và artifact; tạo bằng chứng build có thể kiểm chứng; và giám sát mọi thay đổi. Inventory cần liên kết tool/version, wrapper, plugin, compiler, registry, runner image, repository, build identity, secret scope, cache, artifact và owner.
+The goal is to inventory the build toolchain and its extension components; verify sources and versions; isolate builds; restrict identities, secrets, and networks; protect dependency resolution, caches, and artifacts; generate verifiable build evidence; and monitor all changes. The inventory needs to link tool/version, wrapper, plugin, compiler, registry, runner image, repository, build identity, secret scope, cache, artifact, and owner.
 
-## 1. Build tool là gì?
+## 1. What is a build tool?
 
-Build tool điều phối các bước cần thiết để biến source thành một sản phẩm. Tùy hệ sinh thái, một build có thể gồm dependency resolution, code generation, compilation, transpilation, bundling, testing, packaging, image construction, signing và publishing.
+A build tool orchestrates the steps needed to turn source code into a product. Depending on the ecosystem, a build may include dependency resolution, code generation, compilation, transpilation, bundling, testing, packaging, image construction, signing, and publishing.
 
-Các nhóm thường gặp:
+Common categories:
 
-- **Compiler và toolchain:** compiler, linker, assembler, JDK, .NET SDK, Rust toolchain, Go toolchain và các bộ SDK nền tảng.
-- **Build system:** Maven, Gradle, Bazel, Make, CMake, MSBuild và hệ thống mô tả dependency/task.
-- **Package manager:** npm, pnpm, Yarn, pip, Poetry, uv, NuGet, Cargo, Composer và công cụ giải quyết dependency.
-- **Bundler/task runner:** webpack, Vite, Rollup, esbuild, Gulp và công cụ đóng gói frontend.
-- **Container builder:** Docker BuildKit, Buildah, Kaniko và công cụ tạo image.
-- **Code generator:** protobuf compiler, OpenAPI generator, ORM generator và công cụ sinh mã.
-- **Build extension:** plugin, compiler plugin, Gradle/Maven extension, npm lifecycle script và custom task.
+- **Compilers and toolchains:** compilers, linkers, assemblers, JDK, .NET SDK, Rust toolchain, Go toolchain, and platform SDKs.
+- **Build systems:** Maven, Gradle, Bazel, Make, CMake, MSBuild, and dependency/task description systems.
+- **Package managers:** npm, pnpm, Yarn, pip, Poetry, uv, NuGet, Cargo, Composer, and dependency resolution tools.
+- **Bundlers/task runners:** webpack, Vite, Rollup, esbuild, Gulp, and frontend packaging tools.
+- **Container builders:** Docker BuildKit, Buildah, Kaniko, and image creation tools.
+- **Code generators:** protobuf compilers, OpenAPI generators, ORM generators, and code generation tools.
+- **Build extensions:** plugins, compiler plugins, Gradle/Maven extensions, npm lifecycle scripts, and custom tasks.
 
-Build tool có thể chạy trên laptop developer, self-hosted runner, hosted CI runner, container, VM hoặc build farm. Cần xác định cả binary được chạy lẫn môi trường và cấu hình khiến binary đó thực thi.
+Build tools can run on developer laptops, self-hosted runners, hosted CI runners, containers, VMs, or build farms. Both the executed binary and the environment and configuration causing that binary to execute must be identified.
 
-## 2. Build tool nằm ở đâu trong supply-chain attack surface?
+## 2. Where do build tools sit in the supply-chain attack surface?
 
-Build tool nối source repository với dependency registry, CI identity, artifact store và release process:
+Build tools connect the source repository with dependency registries, CI identities, artifact stores, and the release process:
 
-| Thành phần | Vai trò | Rủi ro cần xem xét |
+| Component | Role | Risks to consider |
 |---|---|---|
-| Build executable | Compiler, package manager, task runner | Binary giả mạo, version lỗi thời |
-| Wrapper/bootstrap | Tải hoặc chọn phiên bản tool | Download tampering, URL bị đổi |
-| Build definition | Makefile, pom.xml, build.gradle, package scripts | Build logic độc hại |
-| Plugin/extension | Mở rộng lifecycle hoặc compiler | Arbitrary code execution |
-| Dependency resolver | Tải package và transitive dependency | Dependency confusion, malicious package |
-| Registry/mirror | Phân phối package và toolchain | Registry compromise, namespace takeover |
-| Build runner | Thực thi job | Runner persistence, cross-job leakage |
-| Cache | Tái sử dụng dependency hoặc output | Cache poisoning, cross-tenant contamination |
-| Credential provider | Cấp token, key và certificate | Secret theft, overprivilege |
-| Artifact publisher | Upload package/image/binary | Unauthorized publish |
-| Signing service | Ký artifact và provenance | Key misuse, false attestation |
-| Build log | Ghi lệnh, output và metadata | Secret leakage, source disclosure |
+| Build executable | Compiler, package manager, task runner | Counterfeit binaries, outdated versions |
+| Wrapper/bootstrap | Downloads or selects tool version | Download tampering, altered URLs |
+| Build definition | Makefile, pom.xml, build.gradle, package scripts | Malicious build logic |
+| Plugin/extension | Extends lifecycle or compiler | Arbitrary code execution |
+| Dependency resolver | Downloads packages and transitive dependencies | Dependency confusion, malicious packages |
+| Registry/mirror | Distributes packages and toolchains | Registry compromise, namespace takeover |
+| Build runner | Executes jobs | Runner persistence, cross-job leakage |
+| Cache | Reuses dependencies or outputs | Cache poisoning, cross-tenant contamination |
+| Credential provider | Issues tokens, keys, and certificates | Secret theft, overprivilege |
+| Artifact publisher | Uploads packages/images/binaries | Unauthorized publishing |
+| Signing service | Signs artifacts and provenance | Key misuse, false attestation |
+| Build log | Records commands, outputs, and metadata | Secret leakage, source disclosure |
 
-Một dependency được tải trong lúc build có thể chạy script trước khi ứng dụng khởi động. Một plugin build có thể thực thi với quyền của runner. Vì vậy, build phase cần được xem như môi trường chạy code không hoàn toàn đáng tin.
+A dependency downloaded during build can run scripts before the application ever starts. A build plugin can execute with runner privileges. Therefore, the build phase must be treated as an environment running code that is not fully trusted.
 
-## 3. Build lifecycle và các điểm thực thi mã
+## 3. Build lifecycle and code execution points
 
-Build definition thường mô tả task graph hoặc lifecycle. Mỗi task có thể đọc file, chạy process, gọi network, ghi output hoặc thay đổi trạng thái. Rủi ro tăng khi build tự động thực thi code lấy từ pull request hoặc dependency chưa được xác minh.
+Build definitions typically describe a task graph or lifecycle. Each task can read files, spawn processes, call the network, write outputs, or alter state. Risk increases when builds automatically execute code taken from pull requests or unverified dependencies.
 
-Rà soát:
+Review:
 
-- Bước nào tải toolchain hoặc dependency?
-- Bước nào thực thi script từ repository?
-- Plugin nào chạy trước, trong hoặc sau compilation?
-- Package manager có lifecycle hook như install, prepare, postinstall không?
-- Code generator có chạy binary ngoài không?
-- Test có khởi chạy service hoặc truy cập credential không?
-- Task nào có thể publish artifact hoặc thay đổi release?
-- Build có thể gọi lệnh shell hoặc truy cập filesystem tùy ý không?
+- Which steps download toolchains or dependencies?
+- Which steps execute scripts from the repository?
+- Which plugins run before, during, or after compilation?
+- Does the package manager have lifecycle hooks such as `install`, `prepare`, or `postinstall`?
+- Do code generators execute external binaries?
+- Do tests start services or access credentials?
+- Which tasks can publish artifacts or alter releases?
+- Can the build invoke arbitrary shell commands or access the filesystem at will?
 
-Vẽ task graph và gắn identity/network scope cho từng giai đoạn khi hệ thống hỗ trợ. Không giả định bước có tên “compile” chỉ thực hiện biên dịch; plugin và build script có thể thực hiện hành động tùy ý.
+Map out the task graph and bind identity/network scopes to each stage where supported by the system. Do not assume a step named "compile" only performs compilation; plugins and build scripts can perform arbitrary actions.
 
-## 4. Build definition và build script
+## 4. Build definitions and build scripts
 
-Build definition là mã có khả năng điều khiển quy trình build. Ví dụ gồm Makefile, build.gradle, settings.gradle, pom.xml, package.json scripts, CMakeLists.txt, Dockerfile, Bazel BUILD/WORKSPACE và YAML pipeline.
+A build definition is code capable of controlling the build process. Examples include `Makefile`, `build.gradle`, `settings.gradle`, `pom.xml`, `package.json` scripts, `CMakeLists.txt`, `Dockerfile`, Bazel `BUILD`/`WORKSPACE`, and pipeline YAML.
 
-Kiểm soát:
+Controls:
 
-- Đặt build definition trong version control và review như source code.
-- Bảo vệ branch, CODEOWNERS hoặc cơ chế phê duyệt cho file build nhạy cảm.
-- Review thay đổi wrapper, plugin, registry URL, publish target và signing step.
-- Không chạy shell command được ghép từ input không tin cậy.
-- Hạn chế dynamic download, eval, script interpreter và task tự sinh.
-- Tách build/test khỏi publish/sign/deploy.
-- Ghi nhận command, tool version và source commit của mỗi build.
-- Kiểm tra thay đổi build file cùng với thay đổi dependency.
+- Keep build definitions under version control and review them like source code.
+- Protect branches, use `CODEOWNERS`, or enforce approvals for sensitive build files.
+- Review changes to wrappers, plugins, registry URLs, publish targets, and signing steps.
+- Never run shell commands constructed from untrusted input.
+- Restrict dynamic downloads, `eval`, script interpreters, and dynamically generated tasks.
+- Separate build/test from publish/sign/deploy.
+- Record commands, tool versions, and source commits for each build.
+- Inspect build file changes alongside dependency changes.
 
-Một pull request chỉ sửa file cấu hình có thể thay đổi code nào được chạy và credential nào được sử dụng. Cần áp dụng cùng mức kiểm soát như thay đổi source có tác động bảo mật.
+A pull request that modifies only configuration files can change what code runs and which credentials are used. Apply the same level of control as source changes with security impact.
 
-## 5. Toolchain integrity và version pinning
+## 5. Toolchain integrity and version pinning
 
-Build output phụ thuộc vào compiler, linker, SDK, runtime và hệ điều hành. Nếu toolchain thay đổi âm thầm, cùng một source có thể tạo artifact khác hoặc build bị chèn mã.
+Build outputs depend on compilers, linkers, SDKs, runtimes, and operating systems. If a toolchain changes silently, the same source code can produce different artifacts or builds with injected code.
 
-Nguyên tắc:
+Principles:
 
-- Pin phiên bản toolchain và build tool trong project hoặc build image.
-- Dùng checksum hoặc chữ ký để xác minh binary tải về.
-- Ưu tiên nguồn phân phối chính thức hoặc mirror nội bộ được quản lý.
-- Dùng immutable version/digest thay cho tag trôi nổi như latest.
-- Ghi nhận version thực tế được sử dụng trong build metadata.
-- Theo dõi vòng đời hỗ trợ, security advisory và bản vá.
-- Hạn chế cài tool global không được kiểm soát trên runner.
-- Rebuild runner image từ nguồn đã xác minh thay vì sửa thủ công lâu dài.
+- Pin toolchain and build tool versions in projects or build images.
+- Use checksums or signatures to verify downloaded binaries.
+- Prefer official distribution sources or managed internal mirrors.
+- Use immutable versions/digests instead of floating tags like `latest`.
+- Record the actual version used in build metadata.
+- Track support lifecycles, security advisories, and patches.
+- Restrict uncontrolled global tool installations on runners.
+- Rebuild runner images from verified sources rather than maintaining long-lived manual edits.
 
-Pin version giúp tính nhất quán nhưng không chứng minh version đó an toàn. Cần cập nhật có kiểm soát khi có lỗ hổng và lưu lại lý do cho ngoại lệ.
+Pinning versions provides consistency but does not prove a version is safe. Perform controlled updates when vulnerabilities arise and document reasons for exceptions.
 
-## 6. Wrapper và bootstrap mechanism
+## 6. Wrappers and bootstrap mechanisms
 
-Một số hệ sinh thái dùng wrapper để chọn phiên bản build tool và tải binary nếu máy chưa có. Wrapper giúp chuẩn hóa môi trường nhưng cũng là điểm bootstrap có quyền thực thi.
+Some ecosystems use wrappers to select build tool versions and download binaries if missing on the machine. Wrappers standardize environments but are also privileged bootstrap points.
 
-Rà soát:
+Review:
 
-- Wrapper script hoặc executable có nằm trong repository không?
-- Wrapper version và distribution URL có được pin không?
-- Checksum/signature của distribution có được xác minh không?
-- Có thể thay URL bằng mirror ngoài tổ chức không?
-- Wrapper có tải file qua HTTP hoặc bỏ qua TLS verification không?
-- Ai có thể sửa wrapper properties hoặc bootstrap config?
-- Wrapper có tự nâng cấp hoặc tải phiên bản không cố định không?
+- Are wrapper scripts or executables located in the repository?
+- Are the wrapper version and distribution URL pinned?
+- Are distribution checksums/signatures verified?
+- Can URLs be changed to mirrors outside the organization?
+- Does the wrapper download files over HTTP or skip TLS verification?
+- Who can modify wrapper properties or bootstrap configurations?
+- Can the wrapper self-upgrade or download unpinned versions?
 
-Với Gradle Wrapper, Maven Wrapper hoặc công cụ tương tự, quản lý cả wrapper binary/script và file cấu hình distribution. Không chỉ pin version trong file cấu hình rồi bỏ qua integrity của wrapper thực thi trước nó.
+With Gradle Wrapper, Maven Wrapper, or similar tools, manage both the wrapper binary/script and the distribution configuration file. Do not merely pin the version in the configuration file while ignoring the integrity of the wrapper that executes beforehand.
 
-## 7. Plugin, extension và build-time code execution
+## 7. Plugins, extensions, and build-time code execution
 
-Plugin thường có quyền tương đương tiến trình build: đọc source, environment, filesystem, network và credential có sẵn cho runner. Một plugin độc hại hoặc bị chiếm quyền có thể đánh cắp secret hoặc thay đổi artifact mà không cần khai thác ứng dụng runtime.
+Plugins typically hold privileges equivalent to the build process: reading source, environment variables, filesystems, networks, and credentials available to the runner. A malicious or hijacked plugin can steal secrets or alter artifacts without needing to exploit the runtime application.
 
-Kiểm soát:
+Controls:
 
-- Duy trì allowlist plugin và extension được phê duyệt.
-- Pin plugin version và nguồn registry.
-- Kiểm tra publisher, maintainer, release history và security advisory.
-- Review quyền và hành vi plugin; tránh extension không cần thiết.
-- Không tải plugin từ URL tùy ý trong build.
-- Chạy thử plugin mới trong môi trường cô lập, không có production secret.
-- Ghi inventory plugin theo project và build environment.
-- Thu hồi plugin khi không còn owner hoặc không còn được hỗ trợ.
+- Maintain an allowlist of approved plugins and extensions.
+- Pin plugin versions and registry sources.
+- Inspect publishers, maintainers, release history, and security advisories.
+- Review plugin permissions and behavior; avoid unnecessary extensions.
+- Never download plugins from arbitrary URLs during builds.
+- Test new plugins in an isolated environment without production secrets.
+- Inventory plugins by project and build environment.
+- Remove plugins when they no longer have an owner or are unsupported.
 
-Không xem plugin chính thức là an toàn tuyệt đối. Tài khoản maintainer, pipeline phát hành plugin hoặc dependency của plugin đều có thể bị compromise.
+Do not treat official plugins as unconditionally safe. Maintainer accounts, plugin release pipelines, or plugin dependencies can all be compromised.
 
-## 8. Dependency resolution và transitive dependency
+## 8. Dependency resolution and transitive dependencies
 
-Build tool thường tải dependency trực tiếp và transitive. Một package được khai báo rõ có thể kéo theo nhiều package khác, mỗi package có maintainer, registry, version và script riêng.
+Build tools typically download direct and transitive dependencies. A clearly declared package can pull in many other packages, each with its own maintainer, registry, version, and scripts.
 
-Rà soát:
+Review:
 
-- Dependency được khai báo trực tiếp ở đâu?
-- Transitive dependency có được lock và review không?
-- Resolver có dùng lockfile hay chỉ dùng version range?
-- Có dependency từ Git URL, archive URL hoặc local path không?
-- Registry nào được ưu tiên khi cùng tên package tồn tại ở nhiều nguồn?
-- Có dependency không còn owner hoặc đã bị archive không?
-- Có package không cần thiết được kéo vào build?
-- Có kiểm tra license, CVE, malware và provenance không?
+- Where are dependencies directly declared?
+- Are transitive dependencies locked and reviewed?
+- Does the resolver use a lockfile or only version ranges?
+- Are there dependencies from Git URLs, archive URLs, or local paths?
+- Which registry takes precedence when the same package name exists in multiple sources?
+- Are there unowned or archived dependencies?
+- Are unnecessary packages being pulled into the build?
+- Are licenses, CVEs, malware, and provenance checked?
 
-Dùng lockfile và kiểm tra thay đổi lockfile trong code review. Lockfile giúp cố định graph nhưng không chứng minh package đáng tin; cần kết hợp nguồn, integrity hash, vulnerability scanning và policy.
+Use lockfiles and inspect lockfile changes during code review. Lockfiles fix the graph but do not prove packages are trustworthy; combine them with source verification, integrity hashes, vulnerability scanning, and policies.
 
-## 9. Registry, mirror và namespace policy
+## 9. Registries, mirrors, and namespace policies
 
-Package registry là nguồn phân phối code và build tool. Registry có thể là public service, private repository hoặc mirror nội bộ. Cấu hình resolver quyết định package được lấy từ đâu.
+Package registries distribute code and build tools. Registries can be public services, private repositories, or internal mirrors. Resolver configuration determines where packages are fetched from.
 
-Biện pháp:
+Mitigations:
 
-- Ưu tiên registry nội bộ hoặc proxy có policy cho dependency production.
-- Dùng namespace/scope riêng cho package nội bộ.
-- Cấu hình explicit source theo package group thay vì fallback mơ hồ.
-- Chặn package nội bộ bị resolve từ public registry ngoài ý muốn.
-- Xác thực TLS và kiểm tra certificate của registry.
-- Bảo vệ quyền publish, delete và ownership transfer.
-- Hạn chế ai có thể thay registry URL hoặc repository priority.
-- Lưu audit download/publish và thay đổi repository config.
+- Prefer internal registries or policy-enforced proxies for production dependencies.
+- Use dedicated namespaces/scopes for internal packages.
+- Configure explicit sources per package group instead of ambiguous fallbacks.
+- Prevent internal packages from unintentionally resolving from public registries.
+- Authenticate TLS and verify registry certificates.
+- Protect publish, delete, and ownership transfer permissions.
+- Restrict who can alter registry URLs or repository priorities.
+- Log download/publish audits and repository configuration changes.
 
-Không cấu hình nhiều registry mà không xác định rõ precedence. Một dependency nội bộ có thể bị thay thế nếu resolver chọn package cùng tên từ nguồn không dự kiến.
+Never configure multiple registries without clearly defining precedence. An internal dependency can be substituted if the resolver picks a same-named package from an unintended source.
 
-## 10. Lockfile, integrity hash và reproducibility
+## 10. Lockfiles, integrity hashes, and reproducibility
 
-Lockfile ghi lại phiên bản và thường cả integrity metadata của dependency graph. Build reproducible giúp xác định thay đổi đến từ source, dependency hay môi trường.
+Lockfiles record versions and usually integrity metadata for the dependency graph. Reproducible builds help identify whether changes originate from source, dependencies, or the environment.
 
-Thực hành:
+Practices:
 
-- Commit lockfile cho ứng dụng và tool hỗ trợ.
-- Review diff lockfile khi thêm hoặc cập nhật dependency.
-- Dùng integrity hash/signature được resolver hỗ trợ.
-- Tránh version range không kiểm soát cho dependency quan trọng.
-- Dùng immutable artifact version và digest.
-- Chuẩn hóa locale, timezone, environment và build timestamp nếu cần reproducibility.
-- Ghi lại toolchain, source commit và dependency graph.
-- So sánh artifact digest khi thực hiện independent rebuild phù hợp.
+- Commit lockfiles for applications and supporting tools.
+- Review lockfile diffs when adding or updating dependencies.
+- Use integrity hashes/signatures supported by the resolver.
+- Avoid uncontrolled version ranges for critical dependencies.
+- Use immutable artifact versions and digests.
+- Normalize locales, timezones, environments, and build timestamps if reproducibility is required.
+- Record toolchains, source commits, and dependency graphs.
+- Compare artifact digests when performing appropriate independent rebuilds.
 
-Reproducible build không tự chứng minh source an toàn; nó giúp kiểm tra tính nhất quán và phát hiện thay đổi ngoài dự kiến.
+Reproducible builds do not inherently prove source code is safe; they help verify consistency and detect unexpected alterations.
 
-## 11. Package lifecycle scripts và install hooks
+## 11. Package lifecycle scripts and install hooks
 
-Một số package manager có thể thực thi script trong quá trình install, prepare, build hoặc publish. Script có thể chạy trước khi test và trong cùng process context có quyền đọc environment của runner.
+Some package managers execute scripts during installation, preparation, build, or publishing. Scripts can run prior to tests and within the same process context that has permission to read runner environment variables.
 
-Kiểm soát:
+Controls:
 
-- Xác định package nào có lifecycle hook và hook nào thực sự cần.
-- Tắt hoặc hạn chế install script theo policy khi hệ sinh thái hỗ trợ.
-- Dùng chế độ install an toàn cho pull request không tin cậy.
-- Không cấp production secret trong dependency installation.
-- Review thay đổi script và package mới.
-- Hạn chế network/file access của install process.
-- Ghi nhận package script execution trong build log mà không lộ secret.
-- Chạy dependency install trong sandbox riêng.
+- Identify which packages have lifecycle hooks and which hooks are genuinely required.
+- Disable or restrict install scripts per policy where supported by the ecosystem.
+- Use safe install modes for untrusted pull requests.
+- Do not provide production secrets during dependency installation.
+- Review script changes and new packages.
+- Restrict network/file access for the installation process.
+- Record package script execution in build logs without exposing secrets.
+- Run dependency installations inside a dedicated sandbox.
 
-Không giả định lệnh cài package chỉ tải file. Với nhiều hệ sinh thái, package có thể thực thi mã trong quá trình cài đặt hoặc chuẩn bị build.
+Do not assume a package install command merely downloads files. In many ecosystems, packages can execute code during installation or build preparation.
 
-## 12. Build runner và môi trường thực thi
+## 12. Build runners and execution environments
 
-Runner thực thi build và thường có quyền truy cập source, cache, artifact, registry và credential. Runner dùng chung có thể tạo rủi ro rò rỉ giữa job hoặc giữa repository.
+Runners execute builds and often have access to source code, caches, artifacts, registries, and credentials. Shared runners can introduce leakage risks across jobs or repositories.
 
-Rà soát:
+Review:
 
-- Runner là hosted, self-hosted, ephemeral hay persistent?
-- Job khác nhau có thể chạy trên cùng host/user không?
-- Workspace, process, container và temporary directory có được cleanup không?
-- Có thể truy cập Docker socket, host filesystem hoặc metadata service không?
-- Runner có quyền truy cập production network không?
-- Ai có quyền đăng ký runner hoặc gán runner vào repository/project?
-- Runner image có được patch và version hóa không?
-- Có cơ chế hủy runner sau job hoặc sau khi xử lý code không tin cậy không?
+- Is the runner hosted, self-hosted, ephemeral, or persistent?
+- Can different jobs run under the same host/user?
+- Are workspaces, processes, containers, and temporary directories cleaned up?
+- Is there access to the Docker socket, host filesystem, or metadata service?
+- Does the runner have access to production networks?
+- Who has permission to register runners or assign runners to repositories/projects?
+- Are runner images patched and versioned?
+- Is there a mechanism to destroy runners after a job or after processing untrusted code?
 
-Ưu tiên runner ephemeral cho build có source/dependency không tin cậy. Tách runner theo trust level và environment; không dùng runner có production secret cho pull request từ fork.
+Prefer ephemeral runners for builds involving untrusted source/dependencies. Separate runners by trust level and environment; never use runners holding production secrets for pull requests from forks.
 
-## 13. Isolation, sandbox và privilege
+## 13. Isolation, sandboxing, and privileges
 
-Build cần thực thi compiler và script nhưng không nhất thiết cần quyền quản trị host. Isolation giảm tác động khi dependency hoặc build step bị compromise.
+Builds need to execute compilers and scripts, yet do not necessarily need host administrative privileges. Isolation reduces impact if a dependency or build step is compromised.
 
-Kiểm soát:
+Controls:
 
-- Chạy dưới user không đặc quyền.
-- Dùng container/VM sandbox hoặc build service có isolation theo job.
-- Không mount host root, credential socket hoặc container runtime socket nếu không cần.
-- Giới hạn Linux capabilities, seccomp, AppArmor/SELinux hoặc cơ chế tương đương.
-- Dùng filesystem workspace riêng và dọn sạch sau build.
-- Áp dụng CPU, memory, disk, process và execution-time limits.
-- Tách build của fork/untrusted branch khỏi build release.
-- Giới hạn quyền truy cập runner metadata và control API.
+- Run as an unprivileged user.
+- Use container/VM sandboxes or build services with per-job isolation.
+- Do not mount the host root, credential sockets, or container runtime sockets unless necessary.
+- Restrict Linux capabilities, seccomp, AppArmor/SELinux, or equivalent mechanisms.
+- Use dedicated filesystem workspaces and clean up after builds.
+- Enforce CPU, memory, disk, process, and execution-time limits.
+- Separate builds for forks/untrusted branches from release builds.
+- Restrict access to runner metadata and control APIs.
 
-Container không tự động là sandbox đủ mạnh. Cần xem kernel sharing, privileged mode, hostPath, namespace, runtime socket và quyền của node.
+A container is not automatically a strong enough sandbox. Examine kernel sharing, privileged mode, `hostPath`, namespaces, runtime sockets, and node privileges.
 
-## 14. CI identity và quyền của build job
+## 14. CI identities and build job permissions
 
-Build job có thể nhận token từ CI platform, cloud workload identity, repository, registry hoặc signing service. Quyền của token quyết định blast radius khi build script bị chiếm.
+Build jobs can receive tokens from the CI platform, cloud workload identity, repositories, registries, or signing services. Token permissions determine the blast radius if a build script is compromised.
 
-Nguyên tắc:
+Principles:
 
-- Dùng identity riêng theo repository, project, workflow và environment.
-- Ưu tiên short-lived/federated credential thay cho long-lived token.
-- Cấp read-only source/dependency access cho build thông thường.
-- Tách build, publish, sign và deploy identity.
-- Không cấp quyền admin organization cho runner.
-- Hạn chế token permissions trong workflow/job declaration.
-- Giới hạn thời gian và audience của OIDC token.
-- Không chia sẻ credential giữa pull request và release job.
-- Thu hồi identity không còn sử dụng và audit role assumption.
+- Use separate identities per repository, project, workflow, and environment.
+- Prefer short-lived/federated credentials over long-lived tokens.
+- Grant read-only source/dependency access for standard builds.
+- Separate build, publish, sign, and deploy identities.
+- Do not grant organization admin rights to runners.
+- Restrict token permissions in workflow/job declarations.
+- Limit lifetime and audience of OIDC tokens.
+- Do not share credentials between pull requests and release jobs.
+- Revoke unused identities and audit role assumptions.
 
-Một job chỉ cần tải dependency không cần quyền publish package. Một job build pull request không nên nhận cloud credential có quyền deploy production.
+A job that only downloads dependencies does not need package publish permissions. A pull request build job should not receive cloud credentials with production deploy privileges.
 
-## 15. Secret exposure trong build
+## 15. Secret exposure in builds
 
-Build process có thể làm lộ secret qua environment, command line, debug log, crash dump, artifact, cache hoặc test report.
+The build process can leak secrets via environment variables, command lines, debug logs, crash dumps, artifacts, caches, or test reports.
 
-Biện pháp:
+Mitigations:
 
-- Không cấp secret nếu bước build không cần.
-- Chỉ cấp secret ở bước cụ thể, sau khi code đã được tin cậy và phê duyệt.
-- Mask log nhưng không dựa vào masking như lớp bảo vệ duy nhất.
-- Không đưa secret vào compiler argument hoặc URL.
-- Hạn chế dump environment, shell tracing và verbose debug.
-- Dùng secret manager hoặc workload identity.
-- Tách signing key khỏi runner; ưu tiên remote signing service.
-- Không cache file chứa credential.
-- Rotate/revoke ngay khi secret có khả năng bị đọc bởi build không tin cậy.
+- Do not supply secrets if a build step does not require them.
+- Provide secrets only at specific steps after code is trusted and approved.
+- Mask logs, but do not rely on masking as the sole defense.
+- Do not pass secrets in compiler arguments or URLs.
+- Restrict environment dumps, shell tracing, and verbose debugging.
+- Use secret managers or workload identities.
+- Keep signing keys off runners; prefer remote signing services.
+- Do not cache files containing credentials.
+- Rotate/revoke immediately if secrets may have been read by an untrusted build.
 
-Masking có thể thất bại khi secret được encode, chia nhỏ, biến đổi hoặc xuất hiện trong file. Cách tốt nhất là không đưa secret vào môi trường không cần nó.
+Masking can fail when secrets are encoded, split, transformed, or written to files. The best approach is keeping secrets out of environments that do not need them.
 
-## 16. Pull request, fork và untrusted contribution
+## 16. Pull requests, forks, and untrusted contributions
 
-Build tự động trên pull request giúp phát hiện lỗi sớm nhưng có thể thực thi code do contributor kiểm soát. Build script, test, dependency hook và compiler plugin đều có thể đọc token được cấp cho job.
+Automated builds on pull requests catch bugs early but can execute contributor-controlled code. Build scripts, tests, dependency hooks, and compiler plugins can all read tokens granted to the job.
 
-Thiết kế:
+Design:
 
-- Phân loại trigger: internal branch, trusted contributor, external fork và release.
-- Không cấp write token, deploy credential hoặc signing key cho fork build.
-- Chạy test untrusted trong runner ephemeral và network scope hẹp.
-- Tách workflow có quyền publish khỏi workflow kiểm tra PR.
-- Yêu cầu approval trước khi chạy job cần secret trên code chưa tin cậy.
-- Không dùng artifact từ untrusted build làm release artifact nếu chưa kiểm tra.
-- Giới hạn quyền comment/status update để tránh token bị lạm dụng.
-- Review thay đổi workflow, build script và dependency manifest.
+- Classify triggers: internal branch, trusted contributor, external fork, and release.
+- Never grant write tokens, deploy credentials, or signing keys to fork builds.
+- Run untrusted tests in ephemeral runners with narrow network scope.
+- Separate workflows with publish permissions from PR validation workflows.
+- Require approval before running jobs needing secrets on untrusted code.
+- Do not use artifacts from untrusted builds as release artifacts without inspection.
+- Restrict comment/status update permissions to prevent token abuse.
+- Review changes to workflows, build scripts, and dependency manifests.
 
-Không giả định người mở pull request là người duy nhất kiểm soát code; package hoặc submodule được tải trong build cũng có thể thay đổi hành vi.
+Do not assume the pull request author is the sole party controlling code; packages or submodules downloaded during the build can also alter behavior.
 
-## 17. Cache poisoning và cache isolation
+## 17. Cache poisoning and cache isolation
 
-Build cache giúp tăng tốc bằng cách tái sử dụng dependency, compiler output hoặc layer. Nếu cache key thiếu thành phần quan trọng hoặc cache được chia sẻ sai trust boundary, attacker có thể khiến build khác sử dụng output đã bị thay đổi.
+Build caches accelerate pipelines by reusing dependencies, compiler outputs, or layers. If a cache key omits critical inputs or a cache is shared across a wrong trust boundary, an attacker can cause another build to consume modified outputs.
 
-Rà soát:
+Review:
 
-- Cache key có bao gồm toolchain, dependency lockfile, source và build configuration không?
-- Cache có được chia sẻ giữa fork, branch, tenant hoặc project không?
-- Ai có thể ghi cache và ai có thể đọc cache?
-- Cache artifact có integrity metadata không?
-- Có lưu credential, token hoặc private source trong cache không?
-- Cache có retention và invalidation policy không?
-- Có thể khôi phục cache từ untrusted job vào release job không?
+- Do cache keys include toolchains, dependency lockfiles, source, and build configurations?
+- Is the cache shared across forks, branches, tenants, or projects?
+- Who can write to the cache and who can read from it?
+- Do cached artifacts have integrity metadata?
+- Are credentials, tokens, or private source stored in the cache?
+- Does the cache have retention and invalidation policies?
+- Can caches from untrusted jobs be restored into release jobs?
 
-Tách cache theo trust level và repository; không cho untrusted build ghi cache dùng bởi release build. Khi phát hiện poisoning, xóa cache liên quan và rebuild từ nguồn đã xác minh.
+Isolate caches by trust level and repository; never allow untrusted builds to write to caches consumed by release builds. When poisoning is detected, purge affected caches and rebuild from verified sources.
 
-## 18. Artifact integrity và output handling
+## 18. Artifact integrity and output handling
 
-Artifact là kết quả mà downstream system sẽ chạy hoặc phân phối. Build có thể tạo binary, package, container image, installer, archive, static bundle hoặc generated source.
+Artifacts are the results that downstream systems will execute or distribute. Builds can produce binaries, packages, container images, installers, archives, static bundles, or generated source.
 
-Kiểm soát:
+Controls:
 
-- Ghi digest cho mọi artifact.
-- Lưu artifact trong registry/store có access control và immutable retention phù hợp.
-- Tách quyền upload, overwrite, delete và promote.
-- Không cho build không tin cậy publish vào namespace production.
-- Kiểm tra nội dung archive, file path và symlink trước khi extract.
-- Quét malware/vulnerability và kiểm tra metadata.
-- Liên kết artifact với source commit, toolchain và dependency graph.
-- Không dùng lại artifact từ build khác nếu provenance không khớp.
-- Promote cùng một artifact đã kiểm tra thay vì build lại không kiểm soát ở mỗi môi trường.
+- Record digests for all artifacts.
+- Store artifacts in registries/stores with access control and appropriate immutable retention.
+- Separate upload, overwrite, delete, and promote permissions.
+- Prevent untrusted builds from publishing to production namespaces.
+- Inspect archive contents, file paths, and symlinks before extraction.
+- Scan for malware/vulnerabilities and inspect metadata.
+- Link artifacts to source commits, toolchains, and dependency graphs.
+- Do not reuse artifacts from other builds if provenance does not match.
+- Promote the exact verified artifact rather than rebuilding uncontrollably per environment.
 
-Artifact có thể bị thay thế sau khi build thành công. Bảo vệ registry, tag immutability, digest pinning và quyền promote là một phần của build integrity.
+Artifacts can be substituted after a successful build. Protecting registries, tag immutability, digest pinning, and promotion permissions are part of build integrity.
 
-## 19. Provenance, attestation và build evidence
+## 19. Provenance, attestations, and build evidence
 
-Provenance mô tả artifact được tạo từ source, dependency, builder và tham số nào. Attestation là bằng chứng có cấu trúc được ký hoặc xác thực để downstream verifier có thể kiểm tra.
+Provenance describes which source, dependencies, builder, and parameters produced an artifact. An attestation is structured, signed or authenticated evidence that downstream verifiers can inspect.
 
-Thông tin nên gắn với artifact:
+Information to bind to artifacts:
 
-- Source repository và commit digest.
+- Source repository and commit digest.
 - Build definition/workflow revision.
-- Builder identity và runner image/version.
-- Toolchain và build tool versions.
-- Dependency lockfile hoặc dependency graph digest.
-- Build parameters và environment được phép công khai.
-- Artifact digest và thời gian tạo.
-- Test, scan và policy result.
-- Signing identity và attestation reference.
+- Builder identity and runner image/version.
+- Toolchain and build tool versions.
+- Dependency lockfile or dependency graph digest.
+- Build parameters and publicly disclosable environment details.
+- Artifact digest and creation timestamp.
+- Test, scan, and policy results.
+- Signing identity and attestation reference.
 
-Áp dụng SLSA provenance hoặc chuẩn tương đương khi phù hợp. Kiểm tra attestation từ builder identity được tin cậy và xác minh subject digest khớp artifact đang promote. Chỉ có file provenance không đủ nếu attacker có thể tự tạo hoặc thay thế cả artifact lẫn bằng chứng.
+Apply SLSA provenance or equivalent standards where appropriate. Check attestations from trusted builder identities and verify the subject digest matches the promoted artifact. A provenance file alone is insufficient if an attacker can forge or replace both the artifact and the evidence.
 
-## 20. Artifact signing và key management
+## 20. Artifact signing and key management
 
-Chữ ký giúp xác minh artifact được ký bởi identity được tin cậy và nội dung không bị thay đổi sau khi ký. Tuy nhiên, chữ ký không chứng minh code không có lỗ hổng; nó chứng minh nguồn ký và tính toàn vẹn theo trust model.
+Signatures verify an artifact was signed by a trusted identity and its contents have not changed since signing. However, signatures do not prove code is vulnerability-free; they prove signing origin and integrity per the trust model.
 
-Nguyên tắc:
+Principles:
 
-- Dùng signing identity riêng cho release và environment.
-- Ưu tiên KMS/HSM hoặc remote signing service để private key không nằm trên runner.
-- Giới hạn ai có thể yêu cầu ký và artifact nào được ký.
-- Chỉ ký sau khi build/test/policy gate đạt.
-- Ký artifact digest và provenance phù hợp.
-- Có key rotation, revocation và trust root management.
-- Kiểm tra chữ ký ở bước promote/deploy/install.
-- Audit request signing, signer identity và artifact digest.
+- Use separate signing identities per release and environment.
+- Prefer KMS/HSM or remote signing services so private keys never reside on runners.
+- Restrict who can request signing and which artifacts are signed.
+- Sign only after build/test/policy gates pass.
+- Sign artifact digests and appropriate provenance.
+- Maintain key rotation, revocation, and trust root management.
+- Verify signatures during promote/deploy/install steps.
+- Audit signing requests, signer identities, and artifact digests.
 
-Không cấp private signing key lâu dài cho mọi build job. Nếu build script không tin cậy có thể đọc key, attacker có thể tạo artifact độc hại mang chữ ký hợp lệ.
+Do not grant long-lived private signing keys to all build jobs. If an untrusted build script can read a key, an attacker can produce malicious artifacts bearing valid signatures.
 
-## 21. Build reproducibility và hermetic build
+## 21. Build reproducibility and hermetic builds
 
-Hermetic build cố gắng giới hạn input của build vào các dependency được khai báo và môi trường có thể xác định. Reproducible build hướng đến cùng input tạo ra output có thể so sánh hoặc giống nhau.
+Hermetic builds strive to restrict build inputs to declared dependencies and a deterministic environment. Reproducible builds aim for identical inputs to yield comparable or identical outputs.
 
-Lợi ích:
+Benefits:
 
-- Giảm phụ thuộc vào trạng thái máy runner.
-- Hạn chế download ngẫu nhiên trong lúc build.
-- Dễ truy vết thay đổi giữa hai artifact.
-- Hỗ trợ independent rebuild và xác minh output.
-- Giảm tác động của dependency hoặc toolchain bị thay đổi âm thầm.
+- Reduces reliance on runner machine state.
+- Limits ad-hoc downloads during builds.
+- Simplifies tracing changes between two artifacts.
+- Supports independent rebuilds and output verification.
+- Reduces impact from silently altered dependencies or toolchains.
 
-Thực hành:
+Practices:
 
-- Khai báo dependency và toolchain đầy đủ.
-- Dùng mirror/artifact đã xác minh.
-- Pin version và digest.
-- Hạn chế network access trong bước compile nếu có thể.
-- Chuẩn hóa timestamp, locale và build path khi phù hợp.
-- Ghi lại input manifest và build environment.
-- So sánh digest hoặc normalized output từ independent build.
+- Declare dependencies and toolchains completely.
+- Use verified mirrors/artifacts.
+- Pin versions and digests.
+- Restrict network access during compilation if possible.
+- Normalize timestamps, locales, and build paths where appropriate.
+- Record input manifests and build environments.
+- Compare digests or normalized outputs from independent builds.
 
-Không phải mọi dự án đều đạt bit-for-bit reproducibility ngay. Ghi rõ yếu tố không xác định và cải thiện dần; không tuyên bố reproducible nếu chưa có kiểm chứng.
+Not every project achieves bit-for-bit reproducibility immediately. Document non-deterministic factors and improve iteratively; do not claim reproducibility without verification.
 
-## 22. Network egress và dependency download
+## 22. Network egress and dependency downloads
 
-Build runner thường cần tải package, toolchain và gọi dịch vụ nội bộ. Network access quá rộng cho phép dependency hoặc build script gửi source, secret và artifact ra ngoài.
+Build runners typically need to download packages, toolchains, and call internal services. Overly broad network access allows dependencies or build scripts to exfiltrate source, secrets, and artifacts.
 
-Rà soát:
+Review:
 
-- Registry và host nào cần được truy cập?
-- Runner có outbound Internet tự do không?
-- Có thể truy cập metadata, internal admin API hoặc production database không?
-- Dependency có thể tải binary từ URL do package kiểm soát không?
-- Proxy, DNS và certificate trust có được quản lý không?
-- Egress log có ghi nhận destination bất thường không?
-- Build có thể publish đến registry ngoài tổ chức không?
+- Which registries and hosts require access?
+- Does the runner have unrestricted outbound Internet access?
+- Can it access metadata services, internal admin APIs, or production databases?
+- Can dependencies download binaries from package-controlled URLs?
+- Are proxies, DNS, and certificate trust managed?
+- Do egress logs capture unusual destinations?
+- Can builds publish to registries outside the organization?
 
-Ưu tiên allowlist registry, mirror và endpoint cần thiết; dùng egress proxy/firewall; chặn metadata và management network không cần thiết. Không để bước build tùy ý truy cập toàn bộ mạng nội bộ.
+Prefer allowlisting required registries, mirrors, and endpoints; use egress proxies/firewalls; block unnecessary metadata and management networks. Prevent build steps from accessing the entire internal network arbitrarily.
 
-## 23. Compiler, code generator và toolchain extension
+## 23. Compilers, code generators, and toolchain extensions
 
-Compiler plugin, annotation processor, macro, code generator và transpiler có thể thực thi logic trong build. Generated code thường được xem như source tin cậy dù nó có thể bắt nguồn từ schema hoặc plugin bên ngoài.
+Compiler plugins, annotation processors, macros, code generators, and transpilers can execute logic during builds. Generated code is often treated as trusted source even though it may originate from external schemas or plugins.
 
-Kiểm soát:
+Controls:
 
-- Pin và review compiler plugin/annotation processor.
-- Xác minh generator version và nguồn schema.
-- Review generated diff khi generator hoặc schema thay đổi.
-- Không chạy generator từ binary không xác minh.
-- Giới hạn quyền filesystem/network của generator.
-- Không cho input schema điều khiển path hoặc command tùy ý.
-- Quét generated code như source thông thường.
-- Ghi provenance của generator và input schema.
+- Pin and review compiler plugins/annotation processors.
+- Verify generator versions and schema sources.
+- Review generated diffs when generators or schemas change.
+- Never run generators from unverified binaries.
+- Restrict filesystem/network privileges of generators.
+- Prevent input schemas from controlling arbitrary paths or commands.
+- Scan generated code like regular source code.
+- Record provenance of generators and input schemas.
 
-Không bỏ qua review generated code chỉ vì nó được tạo tự động. Một generator bị compromise có thể chèn backdoor vào mọi build downstream.
+Do not skip reviewing generated code merely because it was created automatically. A compromised generator can inject backdoors into every downstream build.
 
-## 24. Container build và Dockerfile
+## 24. Container builds and Dockerfiles
 
-Container build có thêm các lớp như base image, build stage, build argument, secret mount, layer cache và registry. Dockerfile có thể thực thi shell command và tải dependency.
+Container builds introduce additional layers such as base images, build stages, build arguments, secret mounts, layer caches, and registries. Dockerfiles can execute shell commands and download dependencies.
 
-Rà soát:
+Review:
 
-- Base image có nguồn, version và digest được pin không?
-- Build stage có chứa compiler, package manager hoặc secret không?
-- Secret có bị ghi vào image layer hoặc build history không?
-- Build argument có vô tình chứa token không?
-- Dockerfile có tải script qua curl/wget mà không xác minh không?
-- Build context có bao gồm .git, secret file hoặc artifact không cần thiết không?
-- Multi-stage build có loại bỏ compiler/cache/credential khỏi final image không?
-- BuildKit secret mount hoặc cơ chế tương đương có được dùng đúng cách?
-- Image được scan, ký và gắn provenance không?
+- Are base image sources, versions, and digests pinned?
+- Do build stages contain compilers, package managers, or secrets?
+- Are secrets written into image layers or build history?
+- Do build arguments inadvertently contain tokens?
+- Does the Dockerfile download scripts via `curl`/`wget` without verification?
+- Does the build context include `.git`, secret files, or unnecessary artifacts?
+- Do multi-stage builds strip compilers/caches/credentials from the final image?
+- Are BuildKit secret mounts or equivalent mechanisms used properly?
+- Are images scanned, signed, and bound with provenance?
 
-Tệp .dockerignore giúp giảm build context nhưng không thay thế secret management. Không dùng ARG hoặc ENV như nơi lưu secret lâu dài; kiểm tra layer/history và build log.
+`.dockerignore` files reduce the build context but do not replace secret management. Never use `ARG` or `ENV` to store long-lived secrets; inspect layers/history and build logs.
 
-## 25. Build artifact repository và package publishing
+## 25. Build artifact repositories and package publishing
 
-Package publish có thể làm một build trở thành nguồn phân phối cho nhiều consumer. Quyền publish và ownership namespace vì thế có tác động rộng.
+Package publishing can turn one build into a distribution source for many consumers. Publishing rights and namespace ownership therefore carry broad impact.
 
-Kiểm soát:
+Controls:
 
-- Tách package namespace nội bộ và public.
-- Hạn chế quyền publish theo package/project.
-- Dùng protected release workflow và approval.
-- Không cho pull request untrusted publish package.
-- Bật immutable version hoặc chống overwrite khi nền tảng hỗ trợ.
-- Verify package metadata, signature, digest và provenance.
-- Bảo vệ token publish và tách khỏi dependency install token.
-- Có quy trình yank/quarantine package độc hại và thông báo consumer.
-- Theo dõi owner, maintainer và package transfer.
+- Separate internal and public package namespaces.
+- Restrict publish permissions per package/project.
+- Use protected release workflows and approvals.
+- Disallow untrusted pull requests from publishing packages.
+- Enable immutable versions or overwrite protection where supported by the platform.
+- Verify package metadata, signatures, digests, and provenance.
+- Protect publish tokens and separate them from dependency install tokens.
+- Maintain processes to yank/quarantine malicious packages and notify consumers.
+- Monitor owners, maintainers, and package transfers.
 
-Không dùng cùng token cho đọc dependency và publish package. Token read-only bị lộ có tác động khác token có thể ghi đè release.
+Do not use the same token for reading dependencies and publishing packages. A leaked read-only token has a different impact from a token capable of overwriting releases.
 
-## 26. Build log, test report và temporary files
+## 26. Build logs, test reports, and temporary files
 
-Build output thường chứa command, environment, compiler path, source path, dependency URL, test data và exception. Log có thể làm lộ secret hoặc cấu trúc nội bộ.
+Build outputs often contain commands, environments, compiler paths, source paths, dependency URLs, test data, and exceptions. Logs can expose secrets or internal structures.
 
-Nguyên tắc:
+Principles:
 
-- Không dump environment hoặc shell trace có secret.
-- Mask token và connection string; tránh truyền secret trong command line.
-- Giới hạn quyền đọc log và test report.
-- Đặt retention theo classification.
-- Không upload workspace đầy đủ nếu chỉ cần artifact cụ thể.
-- Xóa temporary file và credential sau job.
-- Kiểm tra crash dump, coverage report và debug artifact.
-- Redact private URL, user data và path nhạy cảm.
-- Audit việc tải log/artifact từ job có quyền cao.
+- Do not dump environments or shell traces containing secrets.
+- Mask tokens and connection strings; avoid passing secrets on the command line.
+- Restrict read access to logs and test reports.
+- Set retention according to classification.
+- Do not upload entire workspaces when only specific artifacts are needed.
+- Clean up temporary files and credentials after jobs.
+- Inspect crash dumps, coverage reports, and debug artifacts.
+- Redact private URLs, user data, and sensitive paths.
+- Audit downloads of logs/artifacts from high-privilege jobs.
 
-Masking không đảm bảo secret không bị lộ. Tránh đưa secret vào process và log ngay từ thiết kế.
+Masking does not guarantee secrets cannot leak. Avoid introducing secrets into processes and logs by design.
 
-## 27. Build cache, artifact cache và remote execution
+## 27. Build caches, artifact caches, and remote execution
 
-Build farm hoặc remote cache có thể phục vụ nhiều repository và team. Đây là một ranh giới multi-tenant cần bảo vệ.
+Build farms or remote caches can serve multiple repositories and teams. This is a multi-tenant boundary requiring protection.
 
-Rà soát:
+Review:
 
-- Cache namespace được phân tách theo tenant/repository/trust level không?
-- Ai có quyền ghi, đọc, invalidate và xóa?
-- Cache key có đầy đủ input và toolchain không?
-- Remote execution worker có isolation và identity riêng không?
-- Output có được xác minh digest trước khi sử dụng?
-- Cache có thể chứa source code hoặc proprietary artifact không?
-- Có retention, encryption và audit access không?
-- Untrusted build có thể ghi cache dùng bởi release pipeline không?
+- Are cache namespaces separated by tenant/repository/trust level?
+- Who has permissions to write, read, invalidate, and delete?
+- Do cache keys include full inputs and toolchains?
+- Do remote execution workers have isolation and dedicated identities?
+- Are outputs verified by digest before use?
+- Can caches hold source code or proprietary artifacts?
+- Are there retention, encryption, and access audits?
+- Can untrusted builds write caches consumed by release pipelines?
 
-Khi nghi ngờ cache poisoning, cô lập namespace, xóa entry bị ảnh hưởng và rebuild từ source/toolchain đã xác minh. Không promote artifact chỉ vì cache trả kết quả thành công.
+When cache poisoning is suspected, isolate the namespace, delete affected entries, and rebuild from verified source/toolchains. Do not promote an artifact simply because the cache returned a successful hit.
 
-## 28. Governance, policy-as-code và build gate
+## 28. Governance, policy-as-code, and build gates
 
-Build policy nên tự động kiểm tra các điều kiện quan trọng trước khi tạo hoặc publish artifact.
+Build policies should automatically verify critical conditions before creating or publishing artifacts.
 
-Ví dụ policy:
+Policy examples:
 
-- Chỉ cho phép toolchain và runner image được phê duyệt.
-- Không có dependency từ registry không được phép.
-- Lockfile phải tồn tại và được cập nhật cùng manifest.
-- Plugin mới cần owner/review.
-- Build từ fork không được truy cập secret hoặc publish.
-- Artifact phải có digest, scan result và provenance.
-- Release cần signature từ signer được tin cậy.
-- Container không dùng privileged build mode ngoài exception.
-- Build definition và workflow change phải qua code review.
+- Allow only approved toolchains and runner images.
+- Prohibit dependencies from unapproved registries.
+- Require lockfiles to exist and be updated alongside manifests.
+- Require owners/reviews for new plugins.
+- Prohibit builds from forks from accessing secrets or publishing.
+- Require artifacts to have digests, scan results, and provenance.
+- Require release signatures from trusted signers.
+- Prohibit privileged container build modes outside exceptions.
+- Require code review for build definition and workflow changes.
 
-Policy cần có exception rõ owner, lý do, phạm vi, thời hạn và compensating control. Tránh rule chung chung làm mọi build pass chỉ vì có một scan report; cần kiểm tra kết quả và trust source.
+Policies require exceptions with clear owners, justifications, scopes, expirations, and compensating controls. Avoid generic rules that pass every build simply because a scan report exists; verify results and trust sources.
 
-## 29. Incident response cho build toolchain compromise
+## 29. Incident response for build toolchain compromise
 
-Khi phát hiện build tool, plugin, runner hoặc dependency bị compromise, cần xác định build nào bị ảnh hưởng và artifact nào đã được phân phối.
+When a build tool, plugin, runner, or dependency is found compromised, determine which builds were affected and which artifacts were distributed.
 
-Quy trình:
+Process:
 
-1. Xác định tool/plugin/version, runner image, workflow và khoảng thời gian bị ảnh hưởng.
-2. Pause publish/sign/deploy từ build environment nghi ngờ.
-3. Bảo toàn build log, audit event, cache metadata, artifact digest và provenance.
-4. Cô lập runner; thu hồi CI token, registry credential và secret có thể đã bị đọc.
-5. Xác định source commit, dependency graph, build definition và artifact đã tạo.
-6. Quarantine package/image/binary có liên quan; chặn promotion và download nếu cần.
-7. Rebuild từ runner/toolchain sạch và dependency đã xác minh.
-8. Revoke signing identity hoặc certificate nếu private key có thể bị lộ.
-9. Xác minh artifact mới bằng digest, signature và provenance.
-10. Xác định consumer/downstream deployment đã sử dụng artifact nghi ngờ.
-11. Cập nhật policy, allowlist, cache, runner image và inventory.
+1. Identify affected tools/plugins/versions, runner images, workflows, and timeframe.
+2. Pause publishing/signing/deploying from suspected build environments.
+3. Preserve build logs, audit events, cache metadata, artifact digests, and provenance.
+4. Isolate runners; revoke CI tokens, registry credentials, and secrets that may have been read.
+5. Identify source commits, dependency graphs, build definitions, and generated artifacts.
+6. Quarantine related packages/images/binaries; block promotion and downloads if necessary.
+7. Rebuild from clean runners/toolchains and verified dependencies.
+8. Revoke signing identities or certificates if private keys may have been exposed.
+9. Verify new artifacts using digests, signatures, and provenance.
+10. Identify consumers/downstream deployments that consumed suspected artifacts.
+11. Update policies, allowlists, caches, runner images, and inventories.
 
-Không chỉ nâng version tool rồi tiếp tục publish. Cần xác định artifact nào có thể bị thay đổi, secret nào đã hiện diện trên runner và signing key nào có thể bị truy cập.
+Do not merely upgrade the tool version and resume publishing. Identify which artifacts may have been modified, which secrets were present on runners, and which signing keys could have been accessed.
 
-## 30. Inventory cho build toolchain
+## 30. Inventory for the build toolchain
 
-Inventory nên liên kết build tool với repository, pipeline, runner, identity, registry và artifact.
+The inventory should link build tools to repositories, pipelines, runners, identities, registries, and artifacts.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | Tool, project, repository, build job | Xác định tài sản |
-| Toolchain | Tool/version, compiler, SDK, wrapper | Truy vết môi trường |
-| Extension | Plugin, version, publisher, source | Quản lý code thực thi |
-| Dependency | Manifest, lockfile, registry, graph digest | Quản lý dependency |
-| Definition | Build file, workflow revision, owner | Kiểm soát logic build |
-| Runner | Image/version, hosted/self-hosted, isolation | Đánh giá execution boundary |
-| Identity | CI role, token scope, OIDC audience | Quản lý quyền |
-| Secret | Vault reference, consumer, rotation date | Quản lý credential |
-| Network | Registry allowlist, proxy, egress policy | Giới hạn kết nối |
-| Cache | Namespace, writer/reader, retention | Kiểm soát cache integrity |
-| Artifact | Type, digest, registry, signature | Bảo vệ output |
-| Provenance | Source commit, builder, attestation reference | Chứng minh nguồn gốc |
-| Governance | Approval, policy result, exception | Truy vết kiểm soát |
-| Lifecycle | Support status, review date, owner | Quản lý vòng đời |
-| Evidence | Scan, audit, test date, observed_at | Xác minh |
+| Identity | Tool, project, repository, build job | Asset identification |
+| Toolchain | Tool/version, compiler, SDK, wrapper | Environment traceability |
+| Extension | Plugin, version, publisher, source | Managing executable code |
+| Dependency | Manifest, lockfile, registry, graph digest | Managing dependencies |
+| Definition | Build file, workflow revision, owner | Controlling build logic |
+| Runner | Image/version, hosted/self-hosted, isolation | Evaluating execution boundaries |
+| Identity | CI role, token scope, OIDC audience | Managing privileges |
+| Secret | Vault reference, consumer, rotation date | Managing credentials |
+| Network | Registry allowlist, proxy, egress policy | Restricting connections |
+| Cache | Namespace, writer/reader, retention | Controlling cache integrity |
+| Artifact | Type, digest, registry, signature | Protecting outputs |
+| Provenance | Source commit, builder, attestation reference | Proving origin |
+| Governance | Approval, policy result, exception | Control traceability |
+| Lifecycle | Support status, review date, owner | Lifecycle management |
+| Evidence | Scan, audit, test date, `observed_at` | Verification |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 build_job_id: billing-api-release
@@ -579,146 +579,146 @@ lifecycle:
   review_date: recorded-in-evidence
 ```
 
-Các giá trị chỉ minh họa. Không ghi token, private key hoặc secret vào inventory; dùng reference đến secret manager, CI platform và provenance store.
+Values are illustrative only. Do not store tokens, private keys, or secrets in the inventory; use references to secret managers, CI platforms, and provenance stores.
 
-## 31. Kiểm thử build tool có phạm vi
+## 31. Scoped build tool testing
 
-Kiểm thử cần xác định repository, workflow, runner, toolchain, registry, artifact và identity. Dùng branch/project thử nghiệm và artifact không phát hành để tránh tác động production.
+Testing must define repositories, workflows, runners, toolchains, registries, artifacts, and identities. Use test branches/projects and non-released artifacts to avoid production impact.
 
-Kế hoạch nên ghi:
+The plan should record:
 
-- Repository/project và branch nằm trong scope.
-- Build job/workflow và trigger được phép.
-- Toolchain, wrapper, plugin và dependency manifest liên quan.
-- Runner type, image và network egress scope.
-- CI identity/token scope; không đưa secret thật vào test.
-- Registry/cache/artifact namespace thử nghiệm.
-- Artifact signing/provenance flow được phép kiểm tra.
-- Giới hạn concurrency, runtime và network.
-- Các thao tác publish/deploy/production bị loại trừ.
-- Điều kiện dừng, owner và rollback.
-- Audit reference và evidence cần lưu.
+- Repositories/projects and branches in scope.
+- Allowed build jobs/workflows and triggers.
+- Relevant toolchains, wrappers, plugins, and dependency manifests.
+- Runner types, images, and network egress scope.
+- CI identity/token scopes; exclude real secrets from testing.
+- Test registry/cache/artifact namespaces.
+- Permitted artifact signing/provenance flows to test.
+- Concurrency, runtime, and network limits.
+- Excluded publish/deploy/production operations.
+- Stop conditions, owners, and rollback.
+- Audit references and evidence to retain.
 
-Các bước xác minh an toàn:
+Safe verification steps:
 
-1. Đối chiếu toolchain version, wrapper và runner image với inventory.
-2. Kiểm tra build definition, workflow và plugin source/version.
-3. Xác minh lockfile, registry precedence và dependency integrity.
-4. Kiểm tra pull request/fork không nhận production secret hoặc publish permission.
-5. Xác minh runner isolation, workspace cleanup và egress allowlist.
-6. Kiểm tra token scope và tách build/publish/sign identity.
-7. Xác minh cache isolation giữa untrusted build và release build.
-8. Kiểm tra artifact digest, signature và provenance subject binding.
-9. Đối chiếu log để bảo đảm không ghi secret hoặc payload nhạy cảm.
-10. Thực hiện independent rebuild hoặc reproducibility check nếu phù hợp.
-11. Kiểm tra policy gate, exception và audit.
-12. Sau khắc phục, lặp lại test và cập nhật inventory.
+1. Reconcile toolchain versions, wrappers, and runner images against the inventory.
+2. Check build definitions, workflows, and plugin sources/versions.
+3. Verify lockfiles, registry precedence, and dependency integrity.
+4. Check that pull requests/forks do not receive production secrets or publish permissions.
+5. Verify runner isolation, workspace cleanup, and egress allowlists.
+6. Check token scopes and separation of build/publish/sign identities.
+7. Verify cache isolation between untrusted builds and release builds.
+8. Check artifact digests, signatures, and provenance subject bindings.
+9. Inspect logs to ensure secrets or sensitive payloads are not written.
+10. Perform independent rebuilds or reproducibility checks where appropriate.
+11. Check policy gates, exceptions, and audits.
+12. After remediation, repeat tests and update the inventory.
 
-Không chạy mã thử độc hại trên runner production, không cố lấy secret thật và không publish artifact thử vào namespace release. Dùng canary secret không có quyền, registry sandbox và runner cô lập.
+Do not run malicious test code on production runners, do not attempt to extract real secrets, and do not publish test artifacts to release namespaces. Use unprivileged canary secrets, sandbox registries, and isolated runners.
 
-## 32. Ưu tiên rủi ro và chỉ số quản lý
+## 32. Risk prioritization and management metrics
 
-Ưu tiên dựa trên quyền của runner, khả năng thực thi code từ dependency, mức độ tin cậy của toolchain và khả năng phát tán artifact.
+Prioritize based on runner privileges, code execution capability from dependencies, toolchain trustworthiness, and artifact distribution potential.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment question |
 |---|---|
-| Tool integrity | Toolchain/wrapper có nguồn, version và checksum được xác minh không? |
-| Extension | Plugin hoặc lifecycle script nào được thực thi? |
-| Dependency | Registry, lockfile và transitive dependency có được kiểm soát không? |
-| Runner privilege | Build process có quyền đọc secret, publish hoặc truy cập production không? |
-| Isolation | Untrusted build có thể ảnh hưởng job/cache khác không? |
-| Network | Build có egress tự do hoặc truy cập metadata/internal network không? |
-| Cache | Cache có thể bị ghi bởi trust domain thấp hơn không? |
-| Artifact | Digest, signature và provenance có được kiểm tra trước promotion không? |
-| Identity | Build, publish, sign và deploy có identity tách biệt không? |
-| Evidence | Có thể truy vết artifact về source, toolchain và builder không? |
+| Tool integrity | Do toolchains/wrappers have verified sources, versions, and checksums? |
+| Extension | Which plugins or lifecycle scripts are executed? |
+| Dependency | Are registries, lockfiles, and transitive dependencies controlled? |
+| Runner privilege | Can the build process read secrets, publish, or access production? |
+| Isolation | Can untrusted builds affect other jobs/caches? |
+| Network | Does the build have unrestricted egress or access to metadata/internal networks? |
+| Cache | Can the cache be written by lower trust domains? |
+| Artifact | Are digests, signatures, and provenance verified before promotion? |
+| Identity | Do build, publish, sign, and deploy have separate identities? |
+| Evidence | Can artifacts be traced back to source, toolchain, and builder? |
 
-Các trường hợp thường cần ưu tiên cao:
+Scenarios typically requiring high priority:
 
-- Self-hosted runner persistent chạy pull request không tin cậy.
-- Build script/plugin có quyền đọc production secret.
-- Wrapper hoặc toolchain được tải mà không kiểm tra integrity.
-- Dependency resolver có thể lấy package nội bộ từ public registry.
-- Untrusted job có thể ghi cache được release pipeline sử dụng.
-- Build identity có quyền publish hoặc deploy ngoài nhu cầu.
-- Signing key nằm trực tiếp trên runner.
-- Artifact được promote mà không kiểm tra digest/provenance.
-- Runner có egress đến metadata hoặc management network không cần thiết.
+- Persistent self-hosted runners executing untrusted pull requests.
+- Build scripts/plugins holding permissions to read production secrets.
+- Wrappers or toolchains downloaded without integrity verification.
+- Dependency resolvers able to pull internal packages from public registries.
+- Untrusted jobs able to write to caches consumed by release pipelines.
+- Build identities holding publish or deploy permissions beyond need.
+- Signing keys residing directly on runners.
+- Artifacts promoted without checking digests/provenance.
+- Runners with unnecessary egress to metadata or management networks.
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ build dùng toolchain/runner image đã pin | Đo tính nhất quán |
-| Tỷ lệ dependency có lockfile và integrity metadata | Đo dependency control |
-| Số plugin/tool không có owner hoặc hết hỗ trợ | Theo dõi extension risk |
-| Tỷ lệ runner ephemeral và isolated | Đo execution isolation |
-| Tỷ lệ untrusted build không nhận secret | Đo pull request boundary |
-| Số token build có quyền publish/deploy | Theo dõi overprivilege |
-| Tỷ lệ artifact có digest, signature và provenance | Đo artifact assurance |
-| Số cache access cross-trust-domain | Phát hiện cache isolation gap |
-| Tỷ lệ build egress nằm trong allowlist | Đo network containment |
-| Tỷ lệ release truy vết được về source/toolchain | Đo provenance coverage |
-| Thời gian revoke runner/token sau incident | Đo containment readiness |
+| Percentage of builds using pinned toolchains/runner images | Measures consistency |
+| Percentage of dependencies with lockfiles and integrity metadata | Measures dependency control |
+| Count of unowned or end-of-life plugins/tools | Tracks extension risk |
+| Percentage of ephemeral and isolated runners | Measures execution isolation |
+| Percentage of untrusted builds receiving no secrets | Measures pull request boundaries |
+| Count of build tokens with publish/deploy permissions | Tracks overprivilege |
+| Percentage of artifacts with digests, signatures, and provenance | Measures artifact assurance |
+| Count of cross-trust-domain cache accesses | Detects cache isolation gaps |
+| Percentage of build egress within allowlists | Measures network containment |
+| Percentage of releases traceable to source/toolchain | Measures provenance coverage |
+| Time to revoke runners/tokens after an incident | Measures containment readiness |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không đánh giá build security chỉ bằng số CVE của dependency; cần xét cả build logic, runner, identity, cache và artifact integrity.
+Define scope, denominators, data sources, and cadence for each metric. Do not evaluate build security solely by dependency CVE counts; evaluate build logic, runners, identities, caches, and artifact integrity together.
 
-## 33. Ví dụ thực hành: bảo vệ build pipeline cho package nội bộ
+## 33. Practical example: securing a build pipeline for internal packages
 
-Một nhóm phát triển package nội bộ dùng npm và Docker BuildKit. Pull request tự động chạy install, test và build trên self-hosted runner. Cùng một runner có token đọc registry, token publish package và quyền truy cập cloud. Cache được chia sẻ giữa pull request và release. Khi rà soát, nhóm phát hiện package lifecycle script có thể chạy trước test, token publish có trong environment toàn job và release pipeline dùng tag image có thể ghi đè.
+A team developing internal packages uses npm and Docker BuildKit. Pull requests automatically run install, test, and build on a self-hosted runner. The same runner holds registry read tokens, package publish tokens, and cloud access. Caches are shared between pull requests and releases. During review, the team discovers package lifecycle scripts can run before tests, publish tokens exist in the job-wide environment, and the release pipeline uses overwritable image tags.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation |
 |---|---|---|
-| PR untrusted chạy trên runner persistent | Có thể để lại persistence hoặc đọc workspace job khác | Dùng ephemeral runner riêng cho PR |
-| Install script chạy với token registry | Dependency có thể đọc credential | Không cấp secret trong install/test; giới hạn script |
-| Publish token có trong toàn job | Build step bất kỳ có thể publish package | Tách publish job và identity |
-| Cache dùng chung | PR có thể đầu độc cache release | Tách cache theo trust domain |
-| Tag image mutable | Artifact có thể bị thay thế sau review | Promote theo digest và bật immutable policy |
+| Untrusted PR runs on persistent runner | Can leave persistence or read other job workspaces | Use dedicated ephemeral runners for PRs |
+| Install scripts run with registry tokens | Dependencies can steal credentials | Remove secrets from install/test; restrict scripts |
+| Publish token exposed job-wide | Any build step can publish packages | Separate publish job and identity |
+| Shared cache | PRs can poison release cache | Separate caches by trust domain |
+| Mutable image tags | Artifacts can be replaced post-review | Promote by digest and enforce immutable policy |
 
-Nhóm tách workflow PR khỏi release, chạy PR trên runner ephemeral không có secret, dùng lockfile và registry proxy, tắt lifecycle script không cần thiết, tách cache, publish identity và remote signer. Release chỉ chạy từ protected branch sau approval; artifact được gắn digest, signature và provenance. Kiểm thử staging xác nhận PR không thể đọc token publish, ghi cache release hoặc cập nhật package đã phát hành.
+The team separates PR workflows from release workflows, runs PRs on secret-free ephemeral runners, uses lockfiles and a registry proxy, disables unnecessary lifecycle scripts, separates caches, isolates publish identities, and uses a remote signer. Releases run only from protected branches after approval; artifacts receive digests, signatures, and provenance. Staging tests confirm PRs cannot read publish tokens, write release caches, or overwrite published packages.
 
-Ví dụ cho thấy một build pipeline có thể trở thành đường phát tán code độc hại dù ứng dụng runtime không có lỗ hổng. Bảo vệ cần bao phủ từ dependency resolution đến artifact promotion.
+This example shows how a build pipeline can become a distribution vector for malicious code even when the runtime application has no vulnerabilities. Protection must span from dependency resolution through artifact promotion.
 
-## 34. Sai lầm thường gặp
+## 34. Common mistakes
 
-- **Chỉ scan source code:** bỏ sót plugin, build script, runner và toolchain.
-- **Tin build thành công là build an toàn:** build có thể hoàn tất sau khi mã độc đã được chèn.
-- **Dùng runner chung cho PR và release:** mở đường rò rỉ secret và cache.
-- **Cấp secret cho toàn workflow:** mọi script/plugin có thể đọc secret.
-- **Dùng một token cho install và publish:** tăng blast radius khi token bị lộ.
-- **Không pin wrapper/plugin/toolchain:** build có thể tải code khác giữa các lần chạy.
-- **Tin lockfile là đủ:** package đã lock vẫn có thể độc hại hoặc bị compromise.
-- **Cho phép dependency script chạy tự do:** mở rộng code execution trong build.
-- **Chia sẻ cache giữa trust domain:** có thể đưa output không tin cậy vào release.
-- **Dùng tag mutable để phát hành:** artifact có thể bị thay thế mà tên không đổi.
-- **Ký artifact bằng key trên runner:** build compromise có thể dẫn đến signing compromise.
-- **Không kiểm tra provenance:** không xác minh artifact được tạo từ source và builder nào.
-- **Cho runner truy cập mạng nội bộ rộng:** build script có thể dùng runner làm pivot.
-- **Không bảo vệ workflow/build file:** thay đổi một file có thể thay toàn bộ quy trình.
-- **Không truy vết consumer khi incident:** khó xác định package hoặc image nào cần thu hồi.
+- **Scanning only source code:** misses plugins, build scripts, runners, and toolchains.
+- **Assuming a successful build is a safe build:** builds can succeed after malicious code has been injected.
+- **Sharing runners between PRs and releases:** opens paths for secret and cache leakage.
+- **Providing secrets workflow-wide:** every script/plugin can read the secrets.
+- **Using one token for install and publish:** increases blast radius if the token leaks.
+- **Failing to pin wrappers/plugins/toolchains:** builds can pull different code across runs.
+- **Assuming a lockfile is enough:** locked packages can still be malicious or compromised.
+- **Allowing dependency scripts to run freely:** expands code execution inside builds.
+- **Sharing caches across trust domains:** can introduce untrusted outputs into releases.
+- **Using mutable tags for releases:** artifacts can be swapped without changing names.
+- **Signing artifacts with keys on the runner:** build compromise leads to signing compromise.
+- **Failing to verify provenance:** fails to confirm which source and builder produced the artifact.
+- **Granting runners broad internal network access:** build scripts can use runners as pivots.
+- **Failing to protect workflow/build files:** modifying one file can alter the entire pipeline.
+- **Not tracing consumers during incidents:** makes it hard to identify which packages or images need revocation.
 
-## 35. Checklist quản lý build tool
+## 35. Build tool management checklist
 
-- [ ] Đã kiểm kê compiler, build system, package manager, wrapper, plugin và runner.
-- [ ] Toolchain, wrapper, plugin và runner image được pin version/digest và xác minh nguồn.
-- [ ] Build definition và workflow được version hóa, review và bảo vệ branch.
-- [ ] Dependency graph có lockfile, integrity metadata và registry policy.
-- [ ] Package nội bộ có namespace và source precedence rõ ràng.
-- [ ] Lifecycle script, plugin và code generator được review/allowlist.
-- [ ] Pull request/fork chạy trong runner ephemeral, không có production secret.
-- [ ] Runner được cô lập, non-root và không mount host/runtime credential không cần thiết.
-- [ ] CI identity được tách theo build, publish, sign và deploy.
-- [ ] Secret chỉ được cấp ở bước cần thiết, qua secret manager và có rotation.
-- [ ] Cache được phân tách theo repository/trust domain và có integrity policy.
-- [ ] Network egress chỉ đến registry/service được phê duyệt.
-- [ ] Build input, toolchain và output có thể truy vết.
-- [ ] Artifact có digest bất biến, signature và provenance được xác minh.
-- [ ] Signing key nằm ngoài runner hoặc được bảo vệ bằng KMS/HSM/remote signer.
-- [ ] Container build bảo vệ base image, build context, layer và secret mount.
-- [ ] Log, test report, temporary file và cache không chứa secret không cần thiết.
-- [ ] Policy gate có exception owner, expiry và audit.
-- [ ] Incident response bao gồm runner, cache, token, signing key và downstream artifact.
-- [ ] Kiểm thử có scope, runner sandbox, canary secret và registry thử nghiệm.
-- [ ] Inventory có owner, review date, support status và evidence.
+- [ ] Compilers, build systems, package managers, wrappers, plugins, and runners inventoried.
+- [ ] Toolchains, wrappers, plugins, and runner images pinned by version/digest and verified from source.
+- [ ] Build definitions and workflows versioned, reviewed, and branch-protected.
+- [ ] Dependency graphs have lockfiles, integrity metadata, and registry policies.
+- [ ] Internal packages have clear namespaces and source precedence.
+- [ ] Lifecycle scripts, plugins, and code generators reviewed/allowlisted.
+- [ ] Pull requests/forks run on ephemeral runners without production secrets.
+- [ ] Runners isolated, non-root, and without unnecessary mounted host/runtime credentials.
+- [ ] CI identities separated across build, publish, sign, and deploy.
+- [ ] Secrets supplied only to required steps via a secret manager with rotation.
+- [ ] Caches separated per repository/trust domain with integrity policies.
+- [ ] Network egress restricted to approved registries/services.
+- [ ] Build inputs, toolchains, and outputs traceable.
+- [ ] Artifacts carry verified immutable digests, signatures, and provenance.
+- [ ] Signing keys kept off runners or protected by KMS/HSM/remote signers.
+- [ ] Container builds protect base images, build contexts, layers, and secret mounts.
+- [ ] Logs, test reports, temporary files, and caches contain no unnecessary secrets.
+- [ ] Policy gates enforce exception owners, expiries, and audits.
+- [ ] Incident response covers runners, caches, tokens, signing keys, and downstream artifacts.
+- [ ] Testing is scoped using sandbox runners, canary secrets, and test registries.
+- [ ] Inventory includes owners, review dates, support statuses, and evidence.
 
-Build tool là một thành phần có quyền thực thi mã và tạo artifact được tin cậy ở các bước downstream. Khi tổ chức kiểm soát toolchain, wrapper, plugin, dependency, runner, identity, secret, cache, network và provenance, build process có thể tạo ra artifact có nguồn gốc kiểm chứng được và giảm nguy cơ supply-chain compromise lan vào sản phẩm.
+A build tool is a component capable of executing code and creating artifacts trusted by downstream stages. When an organization controls toolchains, wrappers, plugins, dependencies, runners, identities, secrets, caches, networks, and provenance, the build process can produce artifacts of verifiable origin and reduce the risk of supply-chain compromise reaching products.

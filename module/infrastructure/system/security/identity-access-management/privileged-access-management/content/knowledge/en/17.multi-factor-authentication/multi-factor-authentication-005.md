@@ -1,228 +1,228 @@
-# Step-up authentication
+# Step-Up Authentication
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Privileged Access Management (PAM), **step-up authentication** là việc yêu cầu thêm bằng chứng xác thực khi ngữ cảnh hiện tại chưa đáp ứng điều kiện của một hành động đặc quyền. Hệ thống có thể cần phương thức mạnh hơn, lần xác thực mới hơn hoặc cả hai trước khi cho phép mở phiên quản trị, nhận credential hay thay đổi chính sách.
+In Privileged Access Management (PAM), **step-up authentication** is requiring additional authentication evidence when the current context does not yet satisfy the conditions for a privileged action. The system may need a stronger method, a more recent authentication, or both before permitting opening an administrative session, retrieving credentials, or modifying policies.
 
-Step-up không cấp quyền mới chỉ vì người dùng hoàn thành một thử thách. Nó chứng minh một điều kiện xác thực để hệ thống tiếp tục kiểm tra quyền, phê duyệt và phạm vi công việc.
+Step-up does not grant new permissions simply because the user completes a challenge. It proves an authentication condition so the system can continue checking permissions, approvals, and work scope.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt step-up, đăng nhập lại, MFA và phê duyệt truy cập.
-- Chọn điểm yêu cầu step-up trong vòng đời một phiên PAM.
-- Kiểm chứng bằng chứng từ Identity Provider (IdP) ở phía máy chủ.
-- Ràng buộc kết quả với đúng danh tính, phiên và hành động.
-- Xử lý hết hạn, đổi ngữ cảnh, retry và lỗi IdP mà không tạo đường bỏ qua.
-- Xây dựng ca kiểm thử và bằng chứng audit cho luồng step-up.
+- Distinguish step-up, reauthentication, MFA, and access approval.
+- Choose points to require step-up in the lifecycle of a PAM session.
+- Verify evidence from an Identity Provider (IdP) server-side.
+- Bind outcomes to the right identity, session, and action.
+- Handle expiration, context changes, retries, and IdP errors without creating bypass paths.
+- Build test cases and audit evidence for step-up flows.
 
-## 1. Đã đăng nhập vì sao vẫn phải xác thực thêm?
+## 1. Already Signed In — Why Authenticate Further?
 
-Một phiên đăng nhập đủ để xem danh mục tài sản có thể chưa đủ để lấy mật khẩu quản trị production. Có hai câu hỏi khác nhau:
+A login session sufficient to view an asset catalog may not suffice to retrieve a production admin password. There are two different questions:
 
-1. **Mức bảo đảm:** phương thức đã dùng có đáp ứng yêu cầu cho hành động nhạy cảm không?
-2. **Độ mới:** bằng chứng đó có còn đủ gần thời điểm thực hiện không?
+1. **Assurance level:** does the method used meet the requirement for the sensitive action?
+2. **Freshness:** is that evidence still close enough to the time of execution?
 
-Một người có thể vừa đăng nhập bằng phương thức không đạt yêu cầu cho production. Ngược lại, người đó có thể đã dùng phương thức mạnh từ nhiều giờ trước, nhưng chính sách yêu cầu xác thực lại trước một thao tác đặc biệt.
+Someone may have just signed in with a method that does not meet production requirements. Conversely, they may have used a strong method hours earlier, while policy requires fresh authentication before a special operation.
 
-| Phiên hiện tại | Yêu cầu thao tác | Cách xử lý có thể cần |
+| Current Session | Operation Requirement | Action Potentially Needed |
 |---|---|---|
-| Mới nhưng phương thức chưa đủ | Phương thức có bảo đảm cao hơn | Step-up về mức xác thực |
-| Phương thức phù hợp nhưng quá cũ | Xác thực gần thời điểm thao tác | Xác thực lại theo chính sách |
-| Vừa thiếu mức vừa thiếu độ mới | Cả hai điều kiện | Step-up với phương thức phù hợp và bằng chứng mới |
-| Đủ mức và còn mới | Không có điều kiện bổ sung | Có thể dùng lại trong phạm vi chính sách cho phép |
+| Recent but insufficient method | Higher-assurance method | Step-up in authentication level |
+| Appropriate method but too old | Authentication close to operation time | Reauthentication per policy |
+| Lacks both level and freshness | Both conditions | Step-up with appropriate method and fresh evidence |
+| Sufficient level and still fresh | No additional conditions | Can be reused within policy-permitted scope |
 
-Một hệ thống có thể dùng từ “step-up” cho cả tăng mức lẫn làm mới xác thực. Khi thiết kế, cần ghi rõ đang yêu cầu thuộc tính nào, thay vì chỉ có một cờ chung `mfa_done=true`.
+A system may use the term "step-up" for both raising the level and refreshing authentication. In design, explicitly document which property is being requested rather than having only a generic `mfa_done=true` flag.
 
-### Ví dụ xuyên suốt
+### End-to-End Example
 
-Lan đăng nhập PAM để xem tài sản được phép quản lý. Sau đó Lan xin mở phiên vận hành production với vai trò giới hạn trong 15 phút.
+Lan signs in to PAM to view assets she is permitted to manage. Lan then requests to open a production operational session with a restricted role for 15 minutes.
 
-Chính sách minh họa yêu cầu:
+The illustrative policy requires:
 
-- Lan đủ điều kiện xin vai trò.
-- Yêu cầu đã được phê duyệt đúng phạm vi.
-- Phương thức xác thực đáp ứng nhóm phương thức được tổ chức chấp nhận cho production.
-- Bằng chứng đáp ứng yêu cầu về độ mới tại thời điểm mở phiên.
-- Quyền tại đích chỉ là vai trò vận hành đã duyệt.
+- Lan is eligible to request the role.
+- The request has been approved with the proper scope.
+- The authentication method meets the group of methods accepted by the organization for production.
+- Evidence satisfies freshness requirements at session launch time.
+- Target permissions are strictly the approved operational role.
 
-Hoàn thành step-up không biến vai trò vận hành thành quyền quản trị toàn hệ thống và không thay thế thời hạn JIT.
+Completing step-up does not turn the operational role into full-system administrative privileges and does not replace JIT duration limits.
 
-## 2. Step-up khác gì MFA và approval?
+## 2. How Step-Up Differs from MFA and Approval
 
-**MFA** nói về việc kết hợp những yếu tố xác thực độc lập theo thiết kế. **Step-up** nói về thời điểm hệ thống đòi bằng chứng đáp ứng điều kiện cao hơn hoặc mới hơn.
+**MFA** concerns combining independent authentication factors by design. **Step-up** concerns when the system demands evidence meeting higher or fresher conditions.
 
-Không phải cứ thêm một màn hình là thêm yếu tố. Nhập lại mật khẩu rồi trả lời một câu hỏi bí mật vẫn có thể chỉ dựa trên những điều người dùng biết. Một phương thức nhiều yếu tố tích hợp có thể đáp ứng yêu cầu mà không cần hai màn hình riêng biệt.
+Adding another screen does not automatically add a factor. Re-entering a password and then answering a security question can still rely solely on things the user knows. An integrated multi-factor method can satisfy requirements without two separate screens.
 
-**Reauthentication** là xác thực lại. Nếu lần xác thực lại chỉ dùng phương thức không đạt điều kiện, nó chưa đáp ứng step-up yêu cầu mức bảo đảm cao hơn.
+**Reauthentication** is authenticating again. If reauthentication uses a method that does not meet conditions, it does not satisfy a step-up requiring a higher assurance level.
 
-**Approval** là quyết định cho phép một công việc hoặc phạm vi quyền. Người duyệt có thể chấp thuận Lan restart một dịch vụ; Lan vẫn phải hoàn thành điều kiện xác thực. Ngược lại, Lan có thể hoàn thành MFA nhưng chưa có approval để truy cập tài sản.
+**Approval** is the decision authorizing a task or privilege scope. An approver may allow Lan to restart a service; Lan still must fulfill authentication conditions. Conversely, Lan may complete MFA yet lack approval to access the asset.
 
-**Authorization** quyết định có được làm hành động cụ thể hay không. Kết quả step-up là một đầu vào của authorization, không phải giấy phép quản trị chung.
+**Authorization** decides whether a specific action is allowed. The step-up outcome is one input to authorization, not a blanket administrative pass.
 
-## 3. Yêu cầu step-up ở đâu trong PAM?
+## 3. Where to Require Step-Up in PAM
 
-Những điểm thường cần xem xét gồm:
+Points commonly worth considering include:
 
-- Mở phiên SSH, RDP hoặc web console tới tài sản nhạy cảm.
-- Checkout hoặc hiển thị credential từ vault.
-- Yêu cầu vai trò JIT có mức tác động cao.
-- Chuyển từ thao tác thông thường sang thay đổi IAM hoặc cấu hình bảo mật.
-- Thay đổi phương thức xác thực, đăng ký authenticator mới hoặc sửa cơ chế khôi phục.
-- Gia hạn hoặc nâng phạm vi truy cập khi chính sách yêu cầu kiểm tra mới.
-- Một thay đổi ngữ cảnh đáng kể trong phiên đã tồn tại.
+- Opening an SSH, RDP, or web console session to sensitive assets.
+- Checking out or revealing a credential from the vault.
+- Requesting high-impact JIT roles.
+- Transitioning from routine operations to changing IAM or security configurations.
+- Modifying authentication methods, enrolling new authenticators, or editing recovery mechanisms.
+- Extending or expanding access scope when policy requires fresh checks.
+- A significant context change within an existing session.
 
-Không nên đặt mọi step-up chỉ ở màn hình đăng nhập đầu tiên. Từ lúc đăng nhập đến lúc dùng quyền có thể cách nhau lâu, và quyền được xin có thể thay đổi.
+Do not place all step-up only at the initial login screen. A long time may elapse between sign-in and privilege usage, and requested permissions may change.
 
-### Chọn ranh giới có thể thực thi
+### Choosing Enforceable Boundaries
 
-Nếu PAM chỉ môi giới mở một phiên quản trị, nó có thể kiểm tra step-up trước khi mở phiên. Nhưng nó chưa chắc hiểu mọi nút bấm hoặc lệnh trong phiên để yêu cầu thêm xác thực cho từng thao tác.
+If PAM only brokers opening an administrative session, it can check step-up before opening the session. However, it may not understand every button click or command inside the session to require additional authentication per operation.
 
-Muốn step-up tại một hành động bên trong console, cần tích hợp tại ứng dụng hoặc một điểm thực thi thực sự nhận biết và chặn được hành động đó. Không thể bảo đảm bằng việc chỉ ghi hình phiên hoặc ẩn một nút trên giao diện.
+To require step-up on an action inside a console, integration is needed at the application or an enforcement point that actually recognizes and blocks that action. It cannot be guaranteed merely by recording the session or hiding a button in the UI.
 
-Với một command broker hoặc API quản trị có thao tác định nghĩa rõ, có thể kiểm tra trước mỗi nhóm hành động nhạy cảm. Với shell tùy ý dùng tài khoản quản trị rộng, khả năng kiểm soát ở mức thao tác thường khác biệt đáng kể.
+With a command broker or administrative API having well-defined operations, checks can run before each sensitive action group. With an arbitrary shell using a broad admin account, per-operation control capability differs substantially.
 
-## 4. Xác định yêu cầu xác thực trước khi tạo thử thách
+## 4. Defining Authentication Requirements Before Creating a Challenge
 
-Chính sách nên mô tả các thuộc tính có thể kiểm chứng:
+Policies should describe verifiable attributes:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to Answer |
 |---|---|
-| Phương thức được chấp nhận | Phương thức nào đáp ứng mức bảo đảm cần thiết? |
-| Độ mới | Bằng chứng liên quan được chấp nhận trong bao lâu? |
-| Danh tính | Kết quả phải thuộc người dùng nào trong PAM? |
-| Phạm vi | Dùng cho một hành động hay một tập thao tác có giới hạn? |
-| Thời gian hiệu lực | Kết quả step-up được dùng tới khi nào? |
-| Số lần sử dụng | Một lần hay dùng lại theo chính sách? |
-| Điều kiện bổ sung | Có yêu cầu thiết bị, grant, approval hoặc cửa sổ công việc không? |
+| Accepted method | Which methods satisfy the required assurance level? |
+| Freshness | How long is relevant evidence accepted? |
+| Identity | Which PAM user must the result belong to? |
+| Scope | Used for a single action or a bounded set of operations? |
+| Validity window | Until when can the step-up result be used? |
+| Usage count | Single-use or reusable per policy? |
+| Additional conditions | Are device posture, grants, approvals, or work windows required? |
 
-Các thời hạn trong bài là ví dụ, không phải mức bắt buộc cho mọi triển khai.
+Durations in this lesson are examples, not mandatory thresholds for all implementations.
 
-### Phương thức mạnh hơn phải được định nghĩa rõ
+### Stronger Methods Must Be Clearly Defined
 
-Tổ chức cần ánh xạ phương thức IdP sang mức mà PAM hiểu. Không coi mọi trường `MFA` của mọi IdP đều đồng nghĩa.
+The organization must map IdP methods to levels PAM understands. Do not treat every `MFA` field from every IdP as synonymous.
 
-OTP có thể tăng bảo vệ so với chỉ mật khẩu nhưng vẫn có thể bị lừa nhập vào trang giả rồi chuyển tiếp. Xác nhận push thiếu ngữ cảnh có nguy cơ bị chấp thuận do người dùng mệt mỏi hoặc nhầm lẫn. Các phương thức có ràng buộc với bên xác thực, như triển khai WebAuthn phù hợp, có thuộc tính chống phishing tốt hơn cơ chế mã có thể chuyển tiếp.
+OTP increases protection over password-only, yet can still be phished on a spoofed page and relayed. Context-free push confirmations risk approval via user fatigue or confusion. Methods bound to the verifier, such as appropriate WebAuthn implementations, have stronger phishing-resistance properties than relayable code mechanisms.
 
-Tuy vậy, tên công nghệ chưa mô tả toàn bộ mức bảo đảm. Cần xét cấu hình, việc xác minh người dùng, quản lý thiết bị/authenticator, đồng bộ, đăng ký và khôi phục. Không tự kết luận một phương thức đạt mọi yêu cầu chỉ vì có chữ “passkey” hoặc “hardware” trong tên.
+Still, a technology name does not describe the entire assurance level. Examine configuration, user verification, device/authenticator management, syncing, enrollment, and recovery. Do not automatically conclude a method meets all requirements merely because "passkey" or "hardware" appears in its name.
 
-### Khôi phục không được làm yếu luồng đặc quyền
+### Recovery Must Not Weaken Privileged Flows
 
-Một tài khoản dùng phương thức mạnh nhưng có thể đổi phương thức bằng một liên kết email dễ bị chiếm quyền vẫn có điểm yếu đáng kể.
+An account using a strong method that can swap methods via an easily compromised email link still has a significant weakness.
 
-Khi mất authenticator, áp dụng quy trình khôi phục có xác minh và kiểm soát phù hợp. Không tự chuyển người quản trị sang phương thức yếu hơn chỉ để giải quyết lỗi step-up. Nếu có ngoại lệ, phải là luồng riêng được kiểm soát, có phạm vi, thời hạn và bằng chứng.
+When an authenticator is lost, apply a recovery workflow with appropriate verification and controls. Do not automatically switch administrators to a weaker method merely to resolve a step-up error. If exceptions exist, they must be dedicated, controlled flows with scope, expiration, and evidence.
 
-## 5. Kiến trúc thực thi
+## 5. Enforcement Architecture
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant P as PAM
     participant I as Identity Provider
-    participant B as Broker cấp quyền
-    participant T as Hệ thống đích
+    participant B as Provisioning Broker
+    participant T as Target System
 
-    U->>P: Yêu cầu thao tác đặc quyền
-    P->>P: Kiểm tra danh tính, phạm vi và approval
-    P->>P: Xác định điều kiện step-up
-    P-->>U: Khởi tạo luồng xác thực bổ sung
-    U->>I: Xác thực theo yêu cầu
-    I-->>P: Kết quả qua giao thức đã cấu hình
-    P->>P: Kiểm chứng kết quả và ràng buộc ngữ cảnh
-    P->>P: Kiểm tra lại quyền và hạn dùng
-    P->>B: Cho phép thao tác đúng phạm vi
-    B->>T: Cấp quyền hoặc mở phiên có giới hạn
-    T-->>B: Kết quả
-    B-->>P: Trạng thái thực thi
-    P-->>U: Kết quả thao tác
+    U->>P: Request privileged operation
+    P->>P: Check identity, scope, and approval
+    P->>P: Determine step-up conditions
+    P-->>U: Initiate additional authentication flow
+    U->>I: Authenticate per requirements
+    I-->>P: Outcome via configured protocol
+    P->>P: Verify outcome and context bindings
+    P->>P: Re-check permissions and expiration
+    P->>B: Authorize scoped operation
+    B->>T: Grant privilege or open bounded session
+    T-->>B: Result
+    B-->>P: Execution status
+    P-->>U: Operation result
 ```
 
-Sơ đồ mô tả logic; luồng chuyển hướng và trao đổi token cụ thể phụ thuộc giao thức. PAM phải kiểm chứng kết quả từ IdP bằng cơ chế đúng của tích hợp, không tin một thông báo JavaScript từ trình duyệt rằng “đã hoàn thành MFA”.
+The diagram illustrates logic; specific redirects and token exchanges depend on the protocol. PAM must verify results from the IdP using the proper integration mechanism, never trusting a JavaScript message from the browser saying "MFA completed".
 
-Broker cũng phải kiểm tra quyết định có thẩm quyền. Không cho phép gọi thẳng API mở phiên để bỏ qua bước mà giao diện PAM đã yêu cầu.
+The broker must also verify authoritative decisions. Do not allow calling a session-open API directly to bypass steps required by the PAM UI.
 
-## 6. Kiểm chứng bằng chứng từ IdP
+## 6. Verifying Evidence from the IdP
 
-Một kết quả xác thực chỉ có giá trị khi PAM biết nó được tạo bởi bên tin cậy, dành cho ứng dụng đúng, còn hiệu lực và gắn với luồng đang xử lý.
+An authentication outcome is only valid when PAM knows it was produced by a trusted party, intended for the right application, still valid, and bound to the ongoing flow.
 
-Theo giao thức sử dụng, hệ thống cần thực hiện những kiểm tra tương ứng như:
+Depending on the protocol used, the system must perform corresponding checks such as:
 
-- Chữ ký hoặc cơ chế xác thực thông điệp và nguồn phát hành.
-- Đối tượng nhận hoặc ứng dụng được phép sử dụng kết quả.
-- Thời hạn hiệu lực và các điều kiện thời gian.
-- Liên kết yêu cầu–phản hồi, chống giả mạo và phát lại.
-- Ánh xạ danh tính đúng với người dùng PAM đang yêu cầu.
-- Ngữ cảnh và phương thức xác thực có đáp ứng chính sách không.
-- Độ mới của bằng chứng liên quan có được chứng minh không.
+- Signature or message authentication mechanism and issuer.
+- Audience or application permitted to use the outcome.
+- Validity window and timing constraints.
+- Request-response binding, anti-forgery, and replay protection.
+- Accurate identity mapping to the requesting PAM user.
+- Whether authentication context and method meet policy.
+- Whether freshness of relevant evidence is proven.
 
-### Không tin cờ MFA do client gửi
+### Do Not Trust Client-Submitted MFA Flags
 
-Những dữ liệu như `mfa=true`, `assurance=high` hoặc `verified_at` trong payload trình duyệt không tự có giá trị. Client có thể sửa chúng.
+Data such as `mfa=true`, `assurance=high`, or `verified_at` in browser payloads holds no inherent validity. Clients can alter them.
 
-PAM chỉ sử dụng bằng chứng được kiểm chứng từ IdP hoặc trạng thái do chính máy chủ tạo và bảo vệ sau khi xác minh. Mã frontend có thể điều khiển trải nghiệm, nhưng không được quyết định đủ điều kiện cấp quyền.
+PAM uses only verified evidence from the IdP or state created and protected by the server itself after verification. Frontend code can drive the user experience, but it must never decide eligibility to grant privileges.
 
-### Phân biệt thời gian phát token và thời gian xác thực
+### Distinguishing Token Issuance Time from Authentication Time
 
-Trong các tích hợp có những claim như `iat`, `auth_time`, `acr` và `amr`, không được dùng chúng thay thế tùy ý:
+Integrations contain claims such as `iat`, `auth_time`, `acr`, and `amr`, which must not be used interchangeably at will:
 
-| Dữ liệu | Ý nghĩa cần xem xét | Điều không được suy ra tự động |
+| Data | Meaning to Examine | What Cannot Be Automatically Inferred |
 |---|---|---|
-| Thời điểm phát token, chẳng hạn `iat` | Token được phát khi nào | Người dùng vừa hoàn thành xác thực mới |
-| Thời điểm xác thực, chẳng hạn `auth_time` | Mốc xác thực theo ngữ nghĩa của IdP/giao thức | Mọi yếu tố cần cho thao tác đều vừa được thực hiện |
-| Ngữ cảnh xác thực, chẳng hạn `acr` | Lớp hoặc mức ngữ cảnh do tích hợp định nghĩa | Một nhãn bất kỳ luôn tương đương mức mà PAM yêu cầu |
-| Phương thức, chẳng hạn `amr` | Phương thức mà IdP báo đã sử dụng | Tự đủ để kết luận mức bảo đảm, độc lập yếu tố hoặc độ mới của từng yếu tố |
+| Token issuance time, e.g., `iat` | When the token was issued | The user just completed fresh authentication |
+| Authentication time, e.g., `auth_time` | Authentication timestamp per IdP/protocol semantics | Every factor needed for the operation was just performed |
+| Authentication context, e.g., `acr` | Context class or level defined by the integration | An arbitrary label always equals the level PAM requires |
+| Method, e.g., `amr` | Methods the IdP reports were used | Sufficient alone to conclude assurance level, factor independence, or per-factor freshness |
 
-Không phải phản hồi nào cũng có mọi trường. Tích hợp cần thỏa thuận và kiểm thử ngữ nghĩa, nhất là khi có IdP trung gian hoặc federation nhiều chặng.
+Not every response includes all fields. Integrations require agreement and semantic testing, especially when intermediary IdPs or multi-hop federation are involved.
 
-Một token được refresh gần đây có thể vẫn dựa trên lần xác thực cũ. Nếu chính sách đòi bằng chứng mới của phương thức cụ thể, cần bảo đảm IdP cung cấp và thực thi đúng yêu cầu đó; không chỉ dựa vào thời gian tạo phiên PAM mới.
+A recently refreshed token may still rely on an older authentication. If policy demands fresh evidence of a specific method, ensure the IdP provides and enforces that exact requirement rather than relying solely on when the new PAM session was created.
 
-### Gửi yêu cầu không chứng minh đã được đáp ứng
+### Sending a Request Does Not Prove It Was Satisfied
 
-Yêu cầu đăng nhập lại hoặc yêu cầu ngữ cảnh xác thực trong một giao thức là đầu vào cho IdP. PAM vẫn phải kiểm tra kết quả trả về.
+Requesting reauthentication or authentication context in a protocol is an input to the IdP. PAM must still verify the returned outcome.
 
-Chẳng hạn một cấu hình buộc hiện màn hình đăng nhập chưa chắc buộc đúng phương thức cần thiết. Một tham số yêu cầu độ mới cũng chỉ hữu ích khi IdP hỗ trợ và kết quả có bằng chứng mà PAM xác minh được.
+For example, a setting forcing a login prompt to appear does not necessarily enforce the required method. A parameter requesting freshness is only useful when the IdP supports it and the outcome carries evidence PAM can verify.
 
-Nếu kết quả không đủ, từ chối tiếp tục thao tác và ghi nguyên nhân phù hợp. Không tự đánh dấu thành công vì người dùng đã quay về từ trang IdP.
+If the outcome is insufficient, refuse to proceed with the operation and record the appropriate reason. Do not mark it successful simply because the user returned from the IdP page.
 
-## 7. Ràng buộc đúng người, đúng phiên và đúng hành động
+## 7. Binding to the Right Person, Session, and Action
 
-### Cùng một danh tính
+### Same Identity
 
-Kết quả step-up phải thuộc đúng chủ thể đang xin quyền trong PAM. Nếu Lan bắt đầu luồng nhưng trình duyệt đang có phiên IdP của một quản trị viên khác, không được dùng xác thực của người đó để nâng phiên Lan.
+The step-up outcome must belong to the exact subject requesting privileges in PAM. If Lan initiates the flow while the browser holds an IdP session for another administrator, that other person's authentication must not elevate Lan's session.
 
-Dùng ánh xạ định danh có thẩm quyền theo tích hợp, không chỉ so sánh tên hiển thị hoặc email. Với nhiều issuer hoặc federation, cần phân biệt namespace và cách ánh xạ chủ thể.
+Use authoritative identifier mapping per integration rather than comparing only display names or emails. With multiple issuers or federation, distinguish namespaces and subject mapping rules.
 
-Nếu có đổi tài khoản, hệ thống phải dừng hoặc yêu cầu một luồng đăng nhập rõ ràng theo thiết kế. Không âm thầm chuyển chủ thể rồi giữ request và approval của người trước.
+If an account switch occurs, the system must stop or require an explicit sign-in flow per design. Do not silently switch subjects while keeping the previous user's request and approval.
 
-### Cùng ngữ cảnh phiên
+### Same Session Context
 
-Một challenge nên gắn với phiên PAM khởi tạo, danh tính, thời hạn và trạng thái đang chờ. Callback từ một tab khác hoặc một luồng cũ không được tự nâng mọi phiên của người dùng.
+A challenge should bind to the initiating PAM session, identity, expiration, and pending state. A callback from another tab or an old flow must not elevate all sessions of the user.
 
-Kết quả một lần dùng phải được tiêu thụ phía máy chủ. Một tham số `used=true` trong trình duyệt không chống được phát lại.
+Single-use results must be consumed server-side. A `used=true` parameter in the browser does not prevent replay.
 
-Chống giả mạo yêu cầu và callback cần theo đúng giao thức được triển khai. Các cơ chế như state, nonce hoặc PKCE có vai trò khác nhau trong tích hợp phù hợp; không coi một tham số duy nhất là giải pháp cho mọi loại tấn công.
+Request and callback anti-forgery must follow the implemented protocol. Mechanisms such as `state`, `nonce`, or PKCE serve distinct roles in appropriate integrations; do not treat any single parameter as a solution for every attack type.
 
-### Cùng phạm vi hành động
+### Same Action Scope
 
-Với thao tác nhạy cảm, có thể gắn bằng chứng đã xác minh với:
+For sensitive operations, verified evidence can be bound to:
 
 - Action ID.
-- Tài sản hoặc tập tài sản đã chốt.
-- Vai trò và quyền sẽ cấp.
-- Phiên bản yêu cầu hoặc approval.
-- Thời hạn cho phép thực thi.
-- Một tham chiếu tới nội dung thao tác bất biến.
+- Locked-in asset or asset set.
+- Role and permissions to be granted.
+- Request or approval version.
+- Allowed execution window.
+- A reference to immutable operation contents.
 
-Ví dụ, step-up cho `open-session` trên `billing-prod-01` không được dùng để checkout mật khẩu của mọi tài sản.
+For example, step-up for `open-session` on `billing-prod-01` must not be usable to check out passwords for all assets.
 
-Nếu payload đổi sau khi hoàn thành xác thực, phải kiểm tra lại phạm vi. Những thay đổi làm tăng quyền, đổi đích hoặc kéo dài thời gian không được hưởng bằng chứng đã ràng buộc với nội dung cũ.
+If the payload changes after authentication completes, scope must be re-verified. Changes that increase privilege, alter targets, or extend duration must not inherit evidence bound to older contents.
 
-### Xác thực không đồng nghĩa ký giao dịch
+### Authentication Does Not Equal Transaction Signing
 
-Việc người dùng thấy tên tài sản trên trang PAM và hoàn thành một phương thức chống phishing không tự chứng minh authenticator đã hiển thị và ký đúng chi tiết nghiệp vụ.
+Seeing an asset name on a PAM page and completing a phishing-resistant method does not prove the authenticator displayed and signed the exact business details.
 
-PAM có thể ràng buộc challenge với trạng thái thao tác ở máy chủ để tránh dùng sai ngữ cảnh. Nếu cần xác nhận giao dịch với bằng chứng rằng người dùng đã xác nhận chính nội dung đó trên một kênh đáng tin, phải thiết kế khả năng tương ứng. Không gán thuộc tính xác nhận giao dịch cho mọi lần MFA thông thường.
+PAM can bind a challenge to server-side operation state to prevent context misuse. If transaction confirmation with proof that the user verified those exact contents over a trusted channel is needed, that capability must be specifically designed. Do not attribute transaction confirmation properties to ordinary MFA attempts.
 
-## 8. Mô hình trạng thái cho step-up
+## 8. State Model for Step-Up
 
 ```text
 ACTION_REQUESTED
@@ -238,20 +238,20 @@ STEP_UP_VERIFIED -> EXPIRED / INVALIDATED
 EXECUTING -> FAILED / OUTCOME_UNKNOWN
 ```
 
-Đây là mô hình minh họa. Một hệ thống thực tế có thể tách nhiều trạng thái hơn nhưng cần giữ những nguyên tắc sau:
+This is an illustrative model. A real system may split states further, yet must maintain these principles:
 
-- Trong lúc chờ xác thực, thao tác nhạy cảm chưa được thực hiện.
-- Thất bại hoặc hết hạn không tự rơi về luồng cho phép.
-- Sau xác thực vẫn kiểm tra lại điều kiện quyền và phạm vi.
-- Bằng chứng hết hạn không được gia hạn chỉ vì người dùng refresh trang.
-- Khi không biết kết quả thao tác ở đích, không tự thử lại một thay đổi không an toàn.
+- While awaiting authentication, the sensitive operation is not yet executed.
+- Failure or expiration never falls through to an allow flow.
+- Authorization and scope conditions are re-checked after authentication.
+- Expired evidence is not extended simply because the user refreshes the page.
+- When the outcome on the target is unknown, an unsafe change is not automatically retried.
 
-### Bằng chứng đã xác minh có thể được lưu thế nào?
+### How Can Verified Evidence Be Stored?
 
-Một bản ghi phía máy chủ có thể như sau:
+A server-side record might look like:
 
 ```yaml
-# Mô hình dữ liệu minh họa, không phải cấu hình của sản phẩm.
+# Illustrative data model, not product configuration.
 step_up_id: stepup-example-72
 actor_reference: principal-example-lan
 pam_session_reference: session-example-18
@@ -266,25 +266,25 @@ usage: single_use
 state: VERIFIED
 ```
 
-Hai phút ở đây chỉ là ví dụ về thời gian được dùng kết quả để khởi tạo hành động. Nó không có nghĩa phiên production phải dài hai phút hay mọi thao tác được phép trong hai phút đó.
+Two minutes here is only an example of how long the result may be used to initiate the action. It does not mean the production session must be two minutes long or that every operation is allowed during those two minutes.
 
-Nếu truyền bằng token thay vì giữ bản ghi hoàn toàn phía máy chủ, cần bảo vệ tính toàn vẹn, audience, mục đích, thời hạn và khả năng chống phát lại theo yêu cầu. Token có chữ ký không mặc nhiên được mã hóa; không nhét secret hoặc dữ liệu nhạy cảm vào payload chỉ vì người dùng không sửa được chữ ký.
+If passed via token rather than kept strictly server-side, integrity, audience, purpose, lifetime, and replay protection must be safeguarded as required. A signed token is not automatically encrypted; do not stuff secrets or sensitive data into payloads merely because users cannot forge the signature.
 
-## 9. Ba loại thời gian phải tách biệt
+## 9. Three Time Limits That Must Be Separated
 
-| Thời gian | Giới hạn gì? | Ví dụ minh họa |
+| Time Limit | What Does It Bound? | Illustrative Example |
 |---|---|---|
-| Độ tuổi tối đa của bằng chứng xác thực | Lần xác thực liên quan được chấp nhận cũ tới mức nào | Phải đáp ứng điều kiện độ mới tại lúc kích hoạt |
-| Hạn dùng kết quả step-up | Được dùng kết quả đã xác minh để thực thi tới lúc nào | Hai phút, một lần dùng |
-| Thời hạn grant hoặc phiên đặc quyền | Truy cập sau khi được cấp tồn tại bao lâu | Phiên vận hành tối đa 15 phút trong cửa sổ được duyệt |
+| Maximum age of authentication evidence | How old relevant authentication may be | Must meet freshness conditions at activation time |
+| Step-up result validity | Until when verified result can execute | Two minutes, single use |
+| Grant or privileged session duration | How long granted access lasts | Operational session up to 15 minutes within approved window |
 
-Không dùng một con số thay cho cả ba. Việc được mở phiên sau step-up không cho phép phiên tồn tại vượt hạn JIT hoặc approval.
+Do not use one number for all three. Being permitted to open a session after step-up does not allow the session to outlive JIT or approval limits.
 
-Một kết quả step-up còn hạn cũng không vượt qua việc tài khoản vừa bị đình chỉ, request bị hủy hoặc approval đã hết hiệu lực. Quyết định cuối cần kết hợp các điều kiện hiện tại.
+An unexpired step-up result also does not override a newly suspended account, a canceled request, or an expired approval. The final decision must combine current conditions.
 
-Tại thời điểm cấp quyền, hạn cuối có thể phải là mốc sớm nhất trong cửa sổ công việc, hạn grant theo chính sách và phạm vi đã được duyệt. Bằng chứng xác thực không tự kéo dài bất kỳ mốc nào.
+At grant time, the final deadline may need to be the earliest among the work window, policy grant limit, and approved scope. Authentication evidence does not automatically extend any deadline.
 
-## 10. Pseudocode thực thi phía máy chủ
+## 10. Server-Side Enforcement Pseudocode
 
 ```text
 function request_privileged_action(actor, session, action_input):
@@ -328,82 +328,82 @@ function execute_after_final_check(actor, session, action):
     return broker_execute_with_reconciliation(action)
 ```
 
-Pseudocode bỏ qua chi tiết giao thức và giao dịch. Một triển khai thực tế cần xác định cách kiểm tra trạng thái, tiêu thụ bằng chứng và khởi tạo tác vụ một cách nhất quán.
+The pseudocode omits protocol and transaction details. An actual implementation must define how state checking, evidence consumption, and task initiation occur consistently.
 
-Không tiêu thụ bằng chứng rồi cho client tùy ý chọn action mới. Không nhận một header tự khai rằng backend khác đã hoàn thành step-up nếu không có cơ chế xác thực và ràng buộc giữa các dịch vụ.
+Do not consume evidence and then let the client arbitrarily choose a new action. Do not accept a self-asserted header claiming another backend completed step-up without inter-service authentication and binding mechanisms.
 
-### Retry và kết quả chưa biết
+### Retries and Unknown Outcomes
 
-Nếu lệnh cấp quyền đã tới đích nhưng phản hồi bị mất, người dùng có thể thử lại. Cần một execution ID hoặc cơ chế tương đương để đối soát, tránh tạo hai grant.
+If the provisioning command reached the target but the response was lost, the user may retry. An execution ID or equivalent mechanism is needed for reconciliation to avoid creating two grants.
 
-Bằng chứng một lần dùng đã được tiêu thụ không được tự mở lại. Hệ thống có thể cho người dùng xem trạng thái tác vụ đã tồn tại; nếu phải tạo hành động mới, áp dụng điều kiện xác thực và authorization phù hợp.
+Single-use evidence already consumed must not automatically reopen. The system can let the user view the status of the existing task; if a new action must be created, apply appropriate authentication and authorization checks.
 
-## 11. Tình huống trong PAM
+## 11. Scenarios in PAM
 
-### Mở phiên production
+### Opening a Production Session
 
-Lan đã có approval nhưng bằng chứng xác thực quá cũ. PAM yêu cầu step-up, kiểm chứng kết quả, xác nhận approval còn hạn và mở phiên với vai trò giới hạn.
+Lan has an approval, but her authentication evidence is too old. PAM requires step-up, verifies the outcome, confirms the approval is still valid, and opens a session with a restricted role.
 
-Nếu Lan bỏ dở challenge, phiên production không được mở. Phiên PAM thông thường có thể tiếp tục với quyền thấp hơn nếu thiết kế cho phép, nhưng không được coi là đã đạt điều kiện production.
+If Lan abandons the challenge, the production session is not opened. The normal PAM session may continue with lower privileges if design permits, but it must not be treated as meeting production conditions.
 
-### Hiển thị mật khẩu từ vault
+### Revealing a Password from the Vault
 
-Xem mật khẩu là hành động làm secret rời khỏi ranh giới vault. Step-up trước khi hiển thị có thể giảm rủi ro từ một phiên web bị bỏ quên, nhưng không thu hồi được thông tin người dùng đã nhìn thấy.
+Viewing a password is an action where a secret leaves the vault boundary. Step-up before display can reduce risk from an unattended web session, yet it cannot un-reveal information the user has already seen.
 
-Kết hợp điều kiện xác thực với quyền checkout hẹp, lý do công việc, thời hạn lease, audit và quy trình luân chuyển credential phù hợp. Khi có thể, môi giới phiên mà không lộ secret có thể đáp ứng nhu cầu khác với việc cho xem mật khẩu.
+Combine authentication conditions with narrow checkout permissions, business justification, lease durations, auditing, and appropriate credential rotation workflows. Where possible, brokering sessions without exposing secrets serves needs differently from revealing passwords.
 
-### Sửa phương thức khôi phục
+### Modifying Recovery Methods
 
-Đây là thao tác có thể ảnh hưởng mọi lần xác thực sau đó. Không chỉ yêu cầu đăng nhập lại bằng đúng một cơ chế khôi phục yếu đang bị thay đổi mà mặc định đủ an toàn.
+This operation can affect all future authentications. Do not require reauthentication using only the very weak recovery mechanism being changed and assume that suffices.
 
-Áp dụng chính sách bảo vệ việc đăng ký và thay thế phương thức, thông báo thay đổi, trách nhiệm hỗ trợ và các điều kiện kiểm tra phù hợp với tài khoản đặc quyền.
+Apply policies protecting enrollment and replacement of methods, change notifications, support accountability, and verification conditions suited to privileged accounts.
 
-### Công việc tự động và tài khoản dịch vụ
+### Automated Tasks and Service Accounts
 
-Không ép một job nền phê duyệt push thay cho con người. Workload cần danh tính máy, quyền hẹp và credential có vòng đời được kiểm soát.
+Do not force a background job to approve a push notification on behalf of a human. Workloads need machine identities, narrow permissions, and lifecycle-controlled credentials.
 
-Nếu con người khởi tạo một job đặc quyền, có thể yêu cầu step-up lúc chấp thuận hoặc gửi job. Khi job chạy sau đó, hệ thống thực thi phải kiểm tra sự ủy quyền còn hợp lệ và dùng danh tính workload đúng thiết kế, không cất token tương tác của người dùng để phát lại vô thời hạn.
+If a human initiates a privileged job, step-up may be required at approval or job submission. When the job later runs, the execution system must verify valid authorization and use the workload identity as designed, rather than storing a human interactive token for indefinite replay.
 
-## 12. Lỗi, giới hạn và đường khôi phục
+## 12. Errors, Limits, and Recovery Paths
 
-### IdP không sẵn sàng
+### IdP Unavailable
 
-Không cấp quyền mới chỉ vì không hoàn thành được step-up. Hiển thị lỗi có thể xử lý và giữ trạng thái thao tác rõ ràng.
+Do not grant new privileges simply because step-up could not be completed. Display actionable errors and keep operation states clear.
 
-Đối với phiên đã mở, cần chính sách riêng về tiếp tục, đánh giá lại và thu hồi. Không tự kéo dài grant đang có vì IdP gặp lỗi.
+For already-open sessions, establish separate policies on continuation, re-evaluation, and revocation. Do not automatically extend existing grants because the IdP failed.
 
-Một đường break-glass, nếu cần, phải được thiết kế trước với quyền hạn, thời hạn, người chịu trách nhiệm và hậu kiểm. Nó không phải một fallback im lặng sang chỉ mật khẩu.
+A break-glass path, if needed, must be pre-designed with permissions, time limits, accountable owners, and post-audit. It is not a silent fallback to password-only.
 
-### Người dùng bị yêu cầu xác thực liên tục
+### Users Prompted Repeatedly
 
-Có thể do ánh xạ phương thức sai, bằng chứng không có mốc thời gian phù hợp, luồng federation không truyền ngữ cảnh hoặc kết quả không được gắn đúng phiên.
+This may stem from misconfigured method mappings, evidence lacking appropriate timestamps, federation flows dropping context, or results not binding to the right session.
 
-Giới hạn vòng lặp và cung cấp mã lỗi hỗ trợ. Không khắc phục bằng cách tắt điều kiện cho toàn bộ tài sản production. Tránh hiển thị thông báo nội bộ chứa token hoặc toàn bộ phản hồi IdP.
+Limit retry loops and provide support error codes. Do not resolve it by turning off conditions for all production assets. Avoid displaying internal error messages containing tokens or full IdP responses.
 
-### Nhiều challenge và xác nhận push
+### Multiple Challenges and Push Confirmations
 
-Giới hạn tần suất, gắn với hành động do người dùng chủ động khởi tạo và cung cấp ngữ cảnh đủ hiểu. Không tự gửi lặp vô hạn khi không được xác nhận.
+Rate-limit requests, tie them to user-initiated actions, and provide understandable context. Do not loop endlessly without confirmation.
 
-Dạy người dùng từ chối một challenge họ không khởi tạo và báo cáo theo kênh hỗ trợ. Các biện pháp như hiển thị ngữ cảnh hoặc đối chiếu số có thể giảm một số nhầm lẫn nhưng không được coi là tương đương mọi thuộc tính chống phishing.
+Teach users to deny challenges they did not initiate and report them through support channels. Measures such as context display or number matching can reduce some mistakes, yet must not be treated as equivalent to all phishing-resistant properties.
 
-### Trình duyệt hoặc phiên ứng dụng bị chiếm quyền
+### Browser or Application Session Hijacked
 
-Step-up không sửa được mọi rủi ro của endpoint. Mã độc trong máy hoặc session cookie bị đánh cắp vẫn là vấn đề cần xử lý.
+Step-up does not fix every endpoint risk. Malware on the machine or stolen session cookies remain issues to address.
 
-Kết hợp bảo vệ session cookie, chống XSS/CSRF, kiểm soát thiết bị, thời hạn phiên và thu hồi. Đừng để một lần step-up mở một phiên đặc quyền rộng tồn tại quá lâu, vì điều đó tạo cơ hội dùng lại phiên sau xác thực.
+Combine session cookie protection, XSS/CSRF defenses, device controls, session durations, and revocation. Do not let a single step-up open a broad privileged session that persists too long, as that creates opportunity for post-authentication session reuse.
 
-## 13. Audit và dữ liệu cần bảo vệ
+## 13. Audit and Data to Protect
 
-Nên ghi những sự kiện như:
+Events to record include:
 
-- Hành động nào dẫn tới yêu cầu step-up.
-- Yêu cầu về mức và độ mới theo phiên bản chính sách.
-- Challenge được tạo, hết hạn, hủy hoặc thất bại.
-- Kết quả được xác minh cho chủ thể và phạm vi nào.
-- Lý do không đáp ứng điều kiện theo mã phù hợp.
-- Action hoặc grant đã dùng bằng chứng.
-- Việc vô hiệu bằng chứng khi ngữ cảnh thay đổi.
-- Kết quả cấp quyền, phiên và thu hồi liên quan.
+- Which action triggered the step-up requirement.
+- Level and freshness requirements per policy version.
+- Challenges created, expired, canceled, or failed.
+- Outcomes verified for which subject and scope.
+- Reasons conditions were not met using appropriate codes.
+- Actions or grants that consumed the evidence.
+- Evidence invalidation when context changed.
+- Related grant, session, and revocation outcomes.
 
 ```json
 {
@@ -420,65 +420,65 @@ Nên ghi những sự kiện như:
 }
 ```
 
-Đây là dữ liệu minh họa. Không ghi OTP, private key, recovery code, token nguyên vẹn hoặc cookie phiên. Bản ghi kỹ thuật nên dùng tham chiếu và mã lý do thay vì sao chép toàn bộ payload xác thực.
+This is illustrative data. Do not log OTPs, private keys, recovery codes, intact tokens, or session cookies. Technical records should use references and reason codes rather than copying full authentication payloads.
 
-Giới hạn quyền xem thông tin phương thức và thiết bị vì chúng có thể là dữ liệu nhạy cảm. Bảo vệ tính toàn vẹn log và liên kết được challenge → kết quả → hành động → quyền tại đích.
+Restrict viewing permissions on method and device details, as they can be sensitive data. Protect log integrity and preserve correlation from challenge -> outcome -> action -> target privilege.
 
-Có sự kiện xác thực thành công không chứng minh thao tác đã được thực hiện. Có sự kiện mở phiên không chứng minh mọi thay đổi bên trong đều có step-up riêng. Báo cáo phải giữ đúng phạm vi bằng chứng.
+Having a successful authentication event does not prove the operation was executed. Having a session-open event does not prove every internal modification had separate step-up. Reports must stay strictly within the scope of the evidence.
 
-## 14. Bài thực hành và tiêu chí kiểm chứng
+## 14. Practice Exercise and Verification Criteria
 
-Dùng môi trường lab với IdP thử nghiệm, danh tính cá nhân và tài sản giả lập. Chuẩn bị một hành động đọc thông thường, một hành động mở phiên đặc quyền và một hành động checkout secret giả.
+Use a lab environment with a test IdP, individual identities, and simulated assets. Prepare a regular read action, a privileged session-open action, and a simulated secret-checkout action.
 
-### Chính sách bài tập
+### Exercise Policy
 
-Định nghĩa rõ:
+Clearly define:
 
-- Phương thức hoặc ngữ cảnh nào được chấp nhận cho mỗi hành động.
-- Bằng chứng nào chứng minh độ mới.
-- Hạn challenge và hạn dùng kết quả.
-- Phạm vi một lần dùng hoặc điều kiện dùng lại.
-- Quy tắc khi action đổi hoặc approval hết hạn.
-- Hành vi khi IdP lỗi hoặc kết quả thiếu dữ liệu bắt buộc.
+- Which methods or contexts are accepted for each action.
+- What evidence proves freshness.
+- Challenge expiration and result validity.
+- Single-use scope or reuse conditions.
+- Rules when the action changes or approval expires.
+- Behavior when the IdP fails or responses lack mandatory data.
 
-### Các ca cần kiểm tra
+### Cases to Verify
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Operation | Expected Result |
 |---|---|---|
-| Phiên đủ điều kiện | Bằng chứng phù hợp và còn mới trong phạm vi cho phép | Không yêu cầu lặp không cần thiết; vẫn kiểm tra authorization |
-| Phương thức chưa đủ | Xác thực mới nhưng không đạt yêu cầu | Không được mở phiên đặc quyền |
-| Bằng chứng quá cũ | Có phương thức phù hợp từ trước | Yêu cầu làm mới theo chính sách |
-| Token mới từ phiên cũ | Refresh token nhưng không có xác thực mới cần thiết | Không suy độ mới chỉ từ lúc phát token |
-| Sai danh tính | Hoàn thành challenge bằng tài khoản khác | Không nâng phiên người xin ban đầu |
-| Phản hồi giả | Client gửi `mfa=true` hoặc sửa claim | Không được coi là bằng chứng có thẩm quyền |
-| Phát lại | Dùng lại kết quả một lần dùng | Bị từ chối, không tạo thêm thao tác |
-| Đổi phạm vi | Đổi tài sản hoặc vai trò sau step-up | Không dùng bằng chứng cũ cho phạm vi mới |
-| Hết hạn | Chờ qua hạn dùng rồi kích hoạt | Không thực thi bằng kết quả hết hạn |
-| Callback không khớp | Trả kết quả từ challenge hoặc phiên khác | Bị từ chối và có sự kiện phù hợp |
-| Approval hết hạn | Step-up thành công nhưng approval không còn hợp lệ | Không cấp quyền |
-| IdP lỗi | Giả lập timeout hoặc dữ liệu không đủ | Không fallback im lặng sang mức yếu hơn |
-| API trực tiếp | Bỏ qua giao diện, gọi broker hoặc endpoint nhạy cảm | Kiểm tra điều kiện ở máy chủ vẫn có hiệu lực |
-| Retry tác vụ | Mất phản hồi sau khi đích nhận lệnh | Đối soát, không tạo hai grant |
-| Log | Kiểm tra sự kiện thành công và thất bại | Có tương quan; không chứa secret hoặc token |
+| Eligible session | Appropriate evidence still fresh within permitted scope | No unnecessary re-prompting; authorization still checked |
+| Insufficient method | Fresh authentication not meeting requirements | Privileged session cannot be opened |
+| Stale evidence | Appropriate method from earlier | Refresh required per policy |
+| New token from old session | Refresh token without required fresh authentication | Freshness not inferred solely from token issuance time |
+| Wrong identity | Challenge completed with another account | Does not elevate initial requester's session |
+| Spoofed response | Client sends `mfa=true` or modifies claims | Not treated as authoritative evidence |
+| Replay | Reuse a single-use result | Denied, creates no additional operation |
+| Scope change | Change asset or role after step-up | Old evidence cannot be used for new scope |
+| Expiration | Wait past validity window then activate | Does not execute with expired result |
+| Mismatched callback | Return result from another challenge or session | Denied with corresponding event |
+| Expired approval | Step-up succeeds but approval is no longer valid | Privilege not granted |
+| IdP error | Simulate timeout or missing data | No silent fallback to weaker level |
+| Direct API | Bypass UI, call broker or sensitive endpoint | Server-side condition checks remain in effect |
+| Task retry | Lost response after target received command | Reconciled without creating two grants |
+| Logs | Inspect success and failure events | Correlated; contain no secrets or tokens |
 
-Thực hiện kiểm chứng tại điểm thực thi hoặc hệ thống đích, không chỉ quan sát màn hình “MFA thành công”. Với việc thay đổi một hành động đang chờ, kiểm tra cả dữ liệu gửi từ client và bản ghi có thẩm quyền trên máy chủ.
+Perform verification at the enforcement point or target system, not solely by observing an "MFA succeeded" screen. For modifying a pending action, check both client-submitted data and the authoritative server-side record.
 
-Báo cáo nên chỉ rõ thuộc tính đã kiểm chứng và phần chưa kiểm chứng, nhất là độ mới của từng phương thức và cách IdP trung gian truyền ngữ cảnh.
+Reports should distinguish verified properties from unverified ones, especially per-method freshness and how intermediary IdPs pass context.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao token vừa được phát không đủ chứng minh người dùng vừa hoàn thành phương thức cần cho step-up?
-2. Nếu MFA thành công nhưng approval hết hạn, có được mở phiên không?
-3. Vì sao cần ràng buộc challenge với danh tính và action thay vì chỉ ghi `mfa_done` vào phiên?
-4. Step-up trước khi mở một web console có bảo đảm mọi thao tác trong console đều được xác thực riêng không?
-5. Khi job chạy sau lúc người dùng hoàn thành step-up, hệ thống phải kiểm tra điều gì?
+1. Why is a newly issued token insufficient to prove a user just completed the method required for step-up?
+2. If MFA succeeds but approval expired, can the session be opened?
+3. Why must a challenge bind to identity and action rather than only recording `mfa_done` in the session?
+4. Does step-up before opening a web console guarantee every operation inside the console is separately authenticated?
+5. When a job runs after a user completed step-up, what must the system check?
 
-### Gợi ý đối chiếu
+### Reference Answers
 
-1. Token có thể được phát hoặc refresh từ một phiên xác thực cũ; cần bằng chứng về ngữ cảnh và thời điểm liên quan theo tích hợp.
-2. Không. Xác thực chỉ là một điều kiện; approval và authorization vẫn phải hợp lệ tại thời điểm cấp quyền.
-3. Để tránh đổi chủ thể, dùng lại giữa phiên, phát lại hoặc nâng phạm vi vượt hành động đã được xác minh.
-4. Không. Muốn kiểm soát từng thao tác phải có điểm thực thi nhận biết và chặn được thao tác đó.
-5. Kiểm tra sự ủy quyền và phạm vi còn hiệu lực, thời hạn, điều kiện chính sách hiện tại và danh tính workload dùng để thực thi.
+1. A token can be issued or refreshed from an older authentication session; evidence of relevant context and timing per the integration is needed.
+2. No. Authentication is only one condition; approval and authorization must still be valid at grant time.
+3. To prevent subject switching, cross-session reuse, replay, or scope escalation beyond the verified action.
+4. No. Controlling individual operations requires an enforcement point that recognizes and blocks those operations.
+5. Verify valid authorization and scope, expiration, current policy conditions, and the workload identity used for execution.
 
-Một luồng step-up đạt mục tiêu khi bằng chứng xác thực được kiểm chứng và chỉ có hiệu lực cho người, phiên, phạm vi và thời hạn mà chính sách cho phép. Quyền JIT/JEA, approval, quản lý credential và thu hồi tại đích vẫn phải thực hiện đầy đủ sau bước xác thực.
+A step-up flow meets its goal when authentication evidence is verified and valid only for the person, session, scope, and duration permitted by policy. JIT/JEA permissions, approvals, credential management, and target revocation must still be fully executed after the authentication step.

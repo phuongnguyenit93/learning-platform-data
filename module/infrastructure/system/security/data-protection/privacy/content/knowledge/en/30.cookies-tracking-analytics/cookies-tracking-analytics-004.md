@@ -1,168 +1,168 @@
-# Analytics first-party và third-party
+# First-party and third-party analytics
 
-## 1. Vì sao cách triển khai analytics ảnh hưởng quyền riêng tư?
+## 1. Why does analytics implementation affect privacy?
 
-Một website bán hàng muốn biết có bao nhiêu lượt xem trang sản phẩm, người dùng thường bỏ dở ở bước nào và những thay đổi nào giúp biểu mẫu dễ sử dụng hơn. Các số liệu này có ích để cải thiện dịch vụ. Tuy nhiên, việc đo lường có thể tạo ra chuỗi sự kiện liên kết với từng người: trang đã xem, thời điểm, nút đã nhấn, thiết bị, địa chỉ mạng, mã khách hàng và đôi khi cả thông tin trong URL hoặc biểu mẫu.
+An e-commerce website wants to know how many product page views occur, which step users most often abandon, and which changes make forms easier to use. These metrics are useful for improving the service. However, measurement can generate a sequence of events linked to an individual: pages viewed, timestamps, buttons clicked, device, network address, customer ID, and sometimes even data in URLs or forms.
 
-**Analytics first-party** thường mô tả hoạt động phân tích trong mối quan hệ trực tiếp giữa người dùng và đơn vị cung cấp website/ứng dụng, do đơn vị đó xác định mục đích và kiểm soát việc thu thập, sử dụng dữ liệu. **Analytics third-party** thường đề cập việc sử dụng dịch vụ hoặc bên ngoài có thể nhận, xử lý, phân tích dữ liệu; mức độ kiểm soát và mục đích riêng của bên đó phụ thuộc vai trò thực tế và hợp đồng. Trong kỹ thuật web, từ *first-party/third-party* cũng được dùng để nói về **site, cookie, script và yêu cầu mạng**. Hai cách dùng này liên quan nhưng **không đồng nhất**.
+**First-party analytics** typically describes analytical activity within a direct relationship between the user and the website/app operator, where that operator determines the purpose and controls data collection and use. **Third-party analytics** typically refers to using an external service or party that may receive, process, and analyze data; the degree of control and independent purposes of that party depend on its actual role and contract. In web engineering, the terms *first-party/third-party* are also used for **sites, cookies, scripts, and network requests**. These two usages are related but **not identical**.
 
-Một công cụ analytics có thể tạo cookie first-party trên miền website nhưng vẫn chuyển dữ liệu cho nhà cung cấp ngoài. Ngược lại, doanh nghiệp có thể tự xử lý số liệu tổng hợp trên hệ thống của mình mà không dùng cookie hoặc mã định danh theo dõi. Vì vậy, không thể kết luận một giải pháp “bảo vệ quyền riêng tư” chỉ dựa vào tên loại cookie.
+An analytics tool may create a first-party cookie on the website's domain while still sending data to an external vendor. Conversely, a business can process aggregate metrics on its own infrastructure without cookies or tracking identifiers. Therefore, a solution cannot be concluded to be "privacy-friendly" merely from the cookie type name.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, việc lựa chọn analytics phải gắn với mục đích rõ ràng, thu thập tối thiểu, thông báo minh bạch, Privacy by Design, quyền của chủ thể dữ liệu, quản lý chia sẻ, lưu giữ/xóa và đánh giá tác động khi có rủi ro cao.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, selecting analytics must align with clear purpose, minimal collection, transparent notice, Privacy by Design, data subject rights, sharing control, retention/deletion, and impact assessment when high risk exists.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích first-party và third-party ở **góc độ tổ chức** và **góc độ kỹ thuật trình duyệt**.
-- Nhận diện luồng dữ liệu đi từ website/ứng dụng tới công cụ analytics và đối tác.
-- Phân tích rủi ro về định danh, kết hợp dữ liệu, theo dõi chéo ngữ cảnh và mất kiểm soát khi chia sẻ.
-- Chọn phương án đo lường phù hợp với mục đích: tổng hợp tại nguồn, sự kiện hạn chế, nhà cung cấp ngoài hoặc kết hợp có kiểm soát.
-- Thiết kế lựa chọn quyền riêng tư, quản lý đồng ý khi cần, tối thiểu hóa dữ liệu, thời hạn lưu và cơ chế xử lý yêu cầu của người dùng.
+- Explain first-party and third-party from both an **organizational perspective** and a **browser technical perspective**.
+- Identify data flows moving from websites/apps to analytics tools and partners.
+- Analyze risks of identification, data combination, cross-context tracking, and loss of control upon sharing.
+- Select a measurement approach suited to the purpose: aggregation at source, restricted events, external vendor, or controlled hybrid.
+- Design privacy choices, consent management where needed, data minimization, retention periods, and user request handling mechanisms.
 
-## 2. First-party và third-party: hai trục phân biệt
+## 2. First-party and third-party: two axes of distinction
 
-### 2.1. Trục quan hệ xử lý dữ liệu
+### 2.1. Data processing relationship axis
 
-Giả sử người dùng mở website **shop.example**, do Công ty A vận hành:
+Suppose a user opens the website **shop.example**, operated by Company A:
 
-| Tình huống | Ai vận hành/nhận dữ liệu? | Cần hiểu thế nào? |
+| Scenario | Who operates/receives data? | How should this be understood? |
 | --- | --- | --- |
-| A đếm tổng lượt mở trang trên máy chủ của A | A thu thập, A xử lý | Phân tích nội bộ first-party; vẫn có nghĩa vụ về dữ liệu cá nhân nếu bản ghi có thể nhận diện người |
-| A dùng dịch vụ SaaS của B để phân tích lượt xem | B nhận dữ liệu từ website A | Có bên thứ ba tham gia xử lý; B có thể là bên xử lý dữ liệu thay A hoặc có vai trò/mục đích khác theo thực tế |
-| A gửi sự kiện từ máy chủ A tới B | A thu thập trước, B nhận sau | Luồng dữ liệu có bên thứ ba dù trình duyệt chỉ thấy yêu cầu tới máy chủ A |
-| A nhúng script của B vào trang A | Mã của B chạy trong trang A, có thể quan sát hành vi và gửi dữ liệu | Kiểm tra kỹ quyền truy cập DOM, phạm vi dữ liệu, mục đích, cấu hình và đường truyền tới B |
-| A dùng dịch vụ lưu trữ của B nhưng chỉ nhận các bản thống kê đã khử định danh đầy đủ | B tham gia cung cấp hạ tầng, tính chất dữ liệu tùy thiết kế | Cần xem bản dữ liệu B thực sự được tiếp cận, hợp đồng và biện pháp kiểm soát; không suy đoán chỉ từ tên dịch vụ |
+| A counts total page opens on A's server | A collects, A processes | First-party internal analytics; personal data obligations still apply if records can identify a person |
+| A uses B's SaaS service to analyze views | B receives data from website A | A third party participates in processing; B may be a data processor for A or have a different role/purpose in practice |
+| A sends events from A's server to B | A collects first, B receives afterward | Data flow involves a third party even though the browser only sees requests to A's server |
+| A embeds B's script in page A | B's code runs in page A, able to observe behavior and send data | Carefully inspect DOM access, data scope, purpose, configuration, and transmission to B |
+| A uses B's hosting service but receives only fully de-identified statistics | B provides infrastructure; data nature depends on design | Inspect what data B can actually access, contracts, and controls; do not infer solely from service name |
 
-Trong pháp lý bảo vệ dữ liệu, cần phân biệt **bên quyết định mục đích/phương tiện**, **bên xử lý theo chỉ dẫn** và những bên có thể sử dụng dữ liệu cho mục đích riêng. Việc một nhà cung cấp là “third-party analytics” trong ngôn ngữ kỹ thuật không tự động nói lên vai trò pháp lý chính xác của họ. Vai trò phải được xác định theo hoạt động thực tế, hợp đồng, cách cấu hình và quy định áp dụng.
+In data protection law, one must distinguish **the party determining purposes/means**, **a processor acting on instructions**, and parties that may use data for their own purposes. Calling a vendor "third-party analytics" in technical jargon does not automatically specify their exact legal role. Roles must be determined by actual activities, contracts, configurations, and applicable regulations.
 
-### 2.2. Trục trình duyệt: cookie, site và request
+### 2.2. Browser axis: cookies, sites, and requests
 
-**First-party cookie** thường là cookie gắn với site người dùng đang truy cập theo quy tắc của trình duyệt. **Third-party cookie** là cookie trong ngữ cảnh site bên ngoài được nhúng, tùy cơ chế nhận diện site và chính sách trình duyệt. Cookie chỉ là **một** phương tiện lưu trạng thái, không phải bản thân hoạt động analytics.
+A **first-party cookie** is generally a cookie associated with the site the user is visiting under browser rules. A **third-party cookie** is a cookie in the context of an embedded external site, subject to site recognition rules and browser policies. Cookies are only **one** state-storage medium, not analytics itself.
 
-Ví dụ khi đang ở trang shop.example:
+For example, while on `shop.example`:
 
-1. Website đặt cookie đo lường trên shop.example rồi JavaScript gửi mã cookie cho máy chủ của nhà cung cấp B: cookie có thể là first-party, **nhưng dữ liệu vẫn được chia sẻ tới B**.
-2. Trang tải ảnh pixel từ metrics.example-vendor và gửi thông tin request: không cần third-party cookie vẫn có thể truyền địa chỉ IP, user-agent và thông tin referer theo chính sách trình duyệt.
-3. A tạo endpoint metrics.shop.example trỏ tới hệ thống của B qua proxy hoặc cấu hình DNS: địa chỉ trông như first-party không chứng minh B không nhận dữ liệu.
-4. A tự đếm số lần vào trang theo nhóm, không dùng cookie và không thiết lập mã định danh bền vững: có thể giảm khả năng theo dõi ở cấp cá nhân, nhưng vẫn cần xem log máy chủ và dữ liệu phụ trợ.
+1. The website sets a measurement cookie on `shop.example` and JavaScript sends the cookie ID to vendor B's server: the cookie may be first-party, **yet data is still shared with B**.
+2. The page loads a pixel image from `metrics.example-vendor` and sends request details: even without third-party cookies, IP address, user-agent, and referrer info may still be transmitted per browser policy.
+3. A creates an endpoint `metrics.shop.example` pointing to B's system via proxy or DNS CNAME: a first-party-looking address does not prove B does not receive the data.
+4. A counts page visits by group itself, using no cookies and no persistent identifiers: this can reduce individual-level trackability, though server logs and auxiliary data still need review.
 
-Các trình duyệt có cơ chế hạn chế hoặc phân vùng cookie bên thứ ba, giới hạn theo dõi và kiểm soát truy cập. **Không được coi việc chặn third-party cookie là đồng nghĩa với chặn mọi hình thức tracking**: còn có request trực tiếp, SDK, pixel, định danh đăng nhập, lưu trữ trong trình duyệt, nhận dạng thiết bị hoặc truyền sự kiện phía server.
+Browsers have mechanisms to restrict or partition third-party cookies, limit tracking, and control access. **Blocking third-party cookies must not be equated with blocking all tracking**: direct requests, SDKs, pixels, login identifiers, browser storage, device recognition, and server-side event forwarding still exist.
 
-## 3. So sánh khả năng và rủi ro theo kiến trúc
+## 3. Comparing capabilities and risks by architecture
 
-| Tiêu chí | Analytics nội bộ first-party | Analytics sử dụng nhà cung cấp ngoài |
+| Criterion | Internal first-party analytics | Analytics using an external vendor |
 | --- | --- | --- |
-| Mục tiêu triển khai | Đo lường phục vụ sản phẩm của chính đơn vị vận hành | Sử dụng nền tảng bên ngoài để thống kê, phân tích và vận hành |
-| Kiểm soát schema | Có thể kiểm soát trực tiếp nếu tự xây dựng | Phụ thuộc cấu hình, SDK và hợp đồng; cần kiểm tra sự kiện tự động thu thập |
-| Đường đi dữ liệu | Trình duyệt → hạ tầng của đơn vị vận hành | Có thể trình duyệt → nhà cung cấp, hoặc trình duyệt → máy chủ đơn vị vận hành → nhà cung cấp |
-| Khả năng tối thiểu hóa | Có thể tự giới hạn ở số đếm tổng hợp | Có thể cấu hình tối thiểu nhưng phải kiểm tra dữ liệu SDK/pixel thực sự gửi đi |
-| Nguy cơ kết hợp chéo ngữ cảnh | Giảm khi chỉ xử lý nội bộ, tránh định danh bền vững | Cần đánh giá khả năng nhà cung cấp kết hợp dữ liệu từ nguồn khác và điều kiện cấm/hạn chế |
-| Quản lý vòng đời | Đơn vị vận hành chủ động thiết kế xóa và lưu | Phải phối hợp thời hạn, xóa, bản sao và yêu cầu quyền với nhà cung cấp |
-| Chi phí và năng lực | Cần tự vận hành, bảo trì và phân tích | Thường có sẵn báo cáo, hỗ trợ, SDK và tích hợp; đổi lại cần quản trị nhà cung cấp |
-| Nghĩa vụ quyền riêng tư | Vẫn áp dụng nếu xử lý dữ liệu cá nhân | Vẫn áp dụng, đồng thời cần quản lý chia sẻ và vai trò xử lý của bên ngoài |
+| Implementation goal | Measurement serving the operator's own product | Using an external platform for statistics, analysis, and operations |
+| Schema control | Directly controllable if built in-house | Depends on configuration, SDK, and contract; must inspect auto-collected events |
+| Data path | Browser → operator's infrastructure | Browser → vendor, or browser → operator's server → vendor |
+| Minimization capability | Can self-limit to aggregate counts | Configurable for minimization, but must verify what the SDK/pixel actually sends |
+| Cross-context combination risk | Reduced when processed solely internally without persistent IDs | Must assess vendor's ability to combine data from other sources and contractual prohibitions/limits |
+| Lifecycle management | Operator proactively designs deletion and retention | Must coordinate retention, deletion, copies, and rights requests with vendor |
+| Cost and capability | Requires operating, maintaining, and analyzing in-house | Ready-made reports, support, SDKs, and integrations; requires vendor governance in return |
+| Privacy obligations | Still apply if processing personal data | Still apply, plus managing external sharing and processing roles |
 
-**Nhận xét:** first-party không mặc nhiên ít rủi ro nếu hệ thống tự xây dựng vẫn ghi toàn bộ URL, IP, ID tài khoản và sự kiện hành vi trong thời gian dài. Một dịch vụ ngoài được cấu hình giới hạn, có thỏa thuận phù hợp và cơ chế xóa rõ ràng cũng có thể đáp ứng nhu cầu hợp lệ. Quyết định phải dựa trên **luồng dữ liệu thực tế**, không dựa trên nhãn tiếp thị “privacy-friendly”, “cookie-free” hoặc “first-party”.
+**Observation:** first-party is not inherently low-risk if an in-house system still logs full URLs, IPs, account IDs, and behavioral events long-term. An external service configured restrictively with proper agreements and clear deletion mechanisms can also meet legitimate needs. Decisions must be based on **actual data flows**, not marketing labels like "privacy-friendly," "cookie-free," or "first-party."
 
-## 4. Nhìn thấy dữ liệu đi qua những đâu
+## 4. Seeing where data goes
 
-### 4.1. Analytics nội bộ, tối thiểu hóa từ điểm thu thập
+### 4.1. Internal analytics, minimized at collection
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> W[Website/ứng dụng]
-    W --> E[Endpoint đo lường của tổ chức]
-    E --> V[Lọc, kiểm tra allowlist]
-    V --> A[Bộ đếm/tổng hợp]
-    A --> R[Báo cáo nội bộ]
-    E -.-> L[Nhật ký vận hành có giới hạn]
+    U[User] --> W[Website/app]
+    W --> E[Organization's measurement endpoint]
+    E --> V[Filter, allowlist check]
+    V --> A[Counter/aggregation]
+    A --> R[Internal reports]
+    E -.-> L[Bounded operational logs]
 ~~~
 
-Ví dụ, chỉ cần đếm số lần mở trang định giá mỗi ngày. Máy chủ có thể nhận một sự kiện "pricing_view", tăng bộ đếm theo ngày rồi loại bỏ dữ liệu request không cần thiết. Không cần cấp mã định danh lâu dài cho người dùng để giải bài toán tổng lượt xem; cũng không nhất thiết phải lưu một bản ghi sự kiện gắn với cá nhân.
+For example, suppose you only need to count daily opens of the pricing page. The server can receive a `"pricing_view"` event, increment a daily counter, and discard unnecessary request data. There is no need to issue a long-lived user identifier to solve a total-view-count problem; nor is it necessary to store an individual-linked event record.
 
-Nhưng nếu máy chủ mặc định ghi đầy đủ IP, URL, user-agent vào access log, vẫn có dữ liệu cần bảo vệ. Thiết kế endpoint chỉ là một phần; phải kiểm tra lớp proxy, CDN, hệ thống lỗi, APM và bản sao dữ liệu.
+However, if the server logs full IPs, URLs, and user-agents into access logs by default, there is still data to protect. Endpoint design is only part of the picture; check proxy layers, CDNs, error trackers, APMs, and data copies.
 
-### 4.2. Analytics từ nhà cung cấp ngoài
+### 4.2. External vendor analytics
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> W[Website/ứng dụng của A]
-    W --> T[Script/SDK analytics]
-    T --> P[Hạ tầng phân tích của B]
-    P --> D[Báo cáo cho A]
-    W -.-> S[Máy chủ A]
-    S -. có thể gửi sự kiện .-> P
+    U[User] --> W[A's website/app]
+    W --> T[Analytics script/SDK]
+    T --> P[B's analytics infrastructure]
+    P --> D[Reports for A]
+    W -.-> S[A's server]
+    S -. may send events .-> P
 ~~~
 
-Các đường cần kiểm tra gồm:
+Paths to inspect include:
 
-- Script nào được tải, từ domain nào, và có gửi sự kiện ngay khi tải không.
-- Dữ liệu tự động thu thập: page view, URL đầy đủ, referer, tên trang, click, scroll, biểu mẫu, thông tin thiết bị, thông số quảng cáo.
-- Cookies/ID được tạo, mục đích, hạn dùng và khả năng liên kết giữa các phiên hoặc nhiều dịch vụ.
-- Trình duyệt có kết nối thẳng tới B không; máy chủ A có gửi bổ sung các sự kiện gắn với ID tài khoản hay không.
-- B có nhà thầu phụ, dịch vụ quảng cáo, tính năng chia sẻ dữ liệu hoặc cơ chế dùng dữ liệu để cải tiến sản phẩm hay mục đích khác không.
-- Số liệu thô và dữ liệu đã tổng hợp được lưu bao lâu, có thể xuất, xóa và giới hạn quyền truy cập thế nào.
+- Which scripts are loaded, from which domains, and whether they send events immediately upon loading.
+- Automatically collected data: page views, full URLs, referrers, page titles, clicks, scrolls, forms, device info, advertising parameters.
+- Cookies/IDs created, their purpose, lifetime, and linkability across sessions or multiple services.
+- Whether the browser connects directly to B; whether A's server additionally sends events linked to account IDs.
+- Whether B has sub-processors, ad services, data-sharing features, or mechanisms using data for product improvement or other purposes.
+- How long raw events and aggregated data are retained, and how they can be exported, deleted, and access-restricted.
 
-Một SDK chạy trong trang được phục vụ bởi website thường có thể đọc DOM và nội dung không được bảo vệ phù hợp bởi cơ chế trình duyệt. Thuộc tính **HttpOnly** giúp JavaScript không đọc trực tiếp cookie tương ứng, nhưng không thay thế việc kiểm soát dữ liệu DOM, API, sự kiện và request được gửi đi. Chỉ nạp SDK tin cậy, giới hạn tính năng, kiểm tra phiên bản và xác minh đường truyền thực tế.
+An SDK running inside a page served by the website can usually read the DOM and content not adequately protected by browser mechanisms. The **`HttpOnly`** attribute prevents JavaScript from directly reading the corresponding cookie, but does not replace controlling DOM data, APIs, events, and outbound requests. Load only trusted SDKs, restrict features, pin/audit versions, and verify actual network traffic.
 
-## 5. Nguyên tắc chọn chỉ số trước khi chọn công cụ
+## 5. Principle: choose metrics before choosing tools
 
-Một cách làm theo **Privacy by Design** là bắt đầu từ câu hỏi sản phẩm, sau đó mới xác định dữ liệu tối thiểu để trả lời:
+A **Privacy by Design** approach starts from the product question, then determines the minimal data to answer it:
 
-| Câu hỏi sản phẩm | Dữ liệu tối thiểu có thể đủ | Dữ liệu thường không cần cho câu hỏi đó |
+| Product question | Minimal data that may suffice | Data usually unnecessary for that question |
 | --- | --- | --- |
-| Trang hướng dẫn có bao nhiêu lượt xem? | Số lượt xem theo ngày/trang | Tên, email, IP lưu dài hạn, ID người dùng xuyên phiên |
-| Người dùng bỏ dở bước đăng ký nào? | Số lượt hoàn thành từng bước theo nhóm hoặc phiên ngắn hạn khi cần | Nội dung người dùng nhập trong biểu mẫu, mật khẩu, toàn bộ lịch sử duyệt web |
-| Phiên bản A hay B có tỷ lệ hoàn thành cao hơn? | Nhóm thử nghiệm và số lần chuyển đổi; mẫu thống kê đủ lớn | Danh tính thực của từng người nếu không cần |
-| Tính năng nào được sử dụng nhiều? | Sự kiện allowlist theo tính năng và khoảng thời gian | Tên tài liệu nhạy cảm, nội dung tin nhắn, dữ liệu của người khác |
-| Có lỗi sau khi phát hành phiên bản mới? | Mã lỗi, phiên bản ứng dụng, loại thao tác, số lần lỗi | Request body, token, dữ liệu cá nhân đầy đủ, ảnh chụp màn hình có thông tin nhạy cảm |
+| How many views did the guide page get? | Views by day/page | Name, email, long-term stored IP, cross-session user ID |
+| Which signup step do users abandon? | Completions per step by cohort or short-lived session when needed | Values users typed into forms, passwords, full browsing history |
+| Does version A or B have a higher completion rate? | Experiment group and conversion count; sufficient statistical sample | Real identity of each person if unnecessary |
+| Which features are used most? | Allowlisted events by feature and time interval | Sensitive document names, message contents, other users' data |
+| Are there errors after a new release? | Error code, app version, operation type, error count | Request body, tokens, full personal data, screenshots with sensitive info |
 
-Phân biệt **đo lường tổng hợp** với **phân tích hành trình cá nhân**. Muốn tính tỷ lệ chuyển đổi qua nhiều bước có thể cần liên kết các sự kiện trong một phạm vi, nhưng đó phải là một quyết định có mục đích. Ưu tiên phạm vi liên kết ngắn hoặc thống kê theo bước nếu đủ, thay vì mặc định tạo lịch sử chi tiết gắn với ID bền vững.
+Distinguish **aggregate measurement** from **individual journey analysis**. Calculating conversion rates across multiple steps may require linking events within a scope, but that must be a deliberate decision. Prefer narrow linkage scopes or step-level statistics if sufficient, rather than defaulting to detailed histories tied to persistent IDs.
 
-Các cách giảm rủi ro thường áp dụng được:
+Common risk-reduction practices:
 
-1. Dùng danh sách sự kiện cho phép (allowlist) thay vì gửi mọi tương tác.
-2. Chuẩn hóa URL thành tên tuyến như "/products/:id" để tránh lộ mã hồ sơ, email trong query string hoặc thông tin tìm kiếm.
-3. Tránh gửi tên người, email, số điện thoại, mã giấy tờ, giá trị form, token, thông điệp cá nhân, dữ liệu sức khỏe và thông tin thanh toán.
-4. Giảm độ chi tiết thời gian/địa lý, giới hạn số chiều báo cáo và gộp nhóm khi có nguy cơ tái nhận diện.
-5. Xóa sự kiện thô theo hạn; chỉ giữ số liệu tổng hợp phù hợp mục đích, sau khi đánh giá khả năng tái nhận diện từ nhóm quá nhỏ.
-6. Tách hoàn toàn mục đích analytics khỏi quảng cáo, cá nhân hóa hoặc theo dõi đa website nếu không có cơ sở và lựa chọn tương ứng.
+1. Use an allowlist of permitted events rather than sending every interaction.
+2. Normalize URLs into route templates like `"/products/:id"` to avoid leaking profile IDs, emails in query strings, or search terms.
+3. Avoid sending names, emails, phone numbers, ID document numbers, form values, tokens, private messages, health data, and payment info.
+4. Reduce time/geographic granularity, limit report dimensions, and aggregate groups when re-identification risks exist.
+5. Delete raw events on schedule; keep only aggregate figures suited to the purpose after evaluating re-identification risks from overly small groups.
+6. Strictly separate analytics from advertising, personalization, or cross-website tracking unless an appropriate basis and user choice exist.
 
-Ngay cả khi đã bỏ email và dùng ID ngẫu nhiên, chuỗi thao tác duy nhất vẫn có thể liên kết với một người. **Pseudonymization giảm rủi ro nhưng không mặc nhiên biến dữ liệu thành anonymous**.
+Even after removing email and using a random ID, a unique sequence of actions can still link back to a person. **Pseudonymization reduces risk but does not inherently make data anonymous.**
 
-## 6. Cookie, tracking và lựa chọn của người dùng
+## 6. Cookies, tracking, and user choice
 
-### 6.1. Phân loại theo mục đích
+### 6.1. Classification by purpose
 
-Một số hoạt động như duy trì phiên đăng nhập hoặc lưu lựa chọn giỏ hàng có thể cần cho chức năng người dùng yêu cầu. Hoạt động đo lường lượt truy cập, phân tích hành vi, cá nhân hóa hoặc quảng cáo có mục đích khác và cần được đánh giá riêng.
+Certain activities like maintaining a login session or saving cart choices may be necessary for a service requested by the user. Measuring visits, behavioral analysis, personalization, or advertising serve different purposes and require separate evaluation.
 
-| Nhóm | Ví dụ | Câu hỏi phải trả lời |
+| Group | Examples | Questions to answer |
 | --- | --- | --- |
-| Chức năng cần thiết | Cookie phiên, lưu trạng thái bảo mật | Thực sự cần để cung cấp dịch vụ người dùng yêu cầu hay không? Có cách ít dữ liệu hơn không? |
-| Analytics sản phẩm | Đếm lượt xem, sự kiện hoàn thành | Dữ liệu có nhận diện được người không? Phải xin đồng ý theo quy định áp dụng hay có cơ sở khác phù hợp? |
-| Cá nhân hóa | Ghi nhận sở thích xuyên phiên | Người dùng đã được thông báo rõ, có cơ sở và quyền lựa chọn phù hợp chưa? |
-| Marketing/đo lường quảng cáo | Pixel chuyển đổi, nhận diện lượt nhấp quảng cáo | Có chia sẻ tới mạng quảng cáo, liên kết chéo ngữ cảnh và yêu cầu riêng về đồng ý không? |
+| Essential functionality | Session cookies, security state storage | Is it truly necessary to provide the service requested by the user? Is there a lower-data alternative? |
+| Product analytics | View counts, completion events | Does the data identify people? Must consent be obtained under applicable rules or is another appropriate basis available? |
+| Personalization | Cross-session preference tracking | Has the user been clearly informed, with an appropriate basis and choice? |
+| Marketing/ad measurement | Conversion pixels, ad click attribution | Is there sharing to ad networks, cross-context linkage, and specific consent requirements? |
 
-Không có quy tắc toàn cầu rằng cứ gọi là “first-party” hoặc “cookieless” thì được miễn yêu cầu đồng ý. Tùy nơi áp dụng, mục đích, loại truy cập/ghi dữ liệu trên thiết bị, khả năng nhận diện và vai trò các bên, yêu cầu về sự đồng ý và cơ sở xử lý có thể khác nhau. Nhóm pháp chế và bảo vệ dữ liệu cần xác định quy tắc cụ thể trước khi triển khai.
+There is no global rule that anything called "first-party" or "cookieless" is exempt from consent requirements. Depending on jurisdiction, purpose, device read/write access, identifiability, and party roles, consent requirements and legal bases vary. Legal and data protection teams must determine exact rules before deployment.
 
-### 6.2. Quy tắc vận hành khi hoạt động cần đồng ý
+### 6.2. Operational rules when an activity requires consent
 
-Nếu một loại analytics cần đồng ý trước khi kích hoạt, thiết kế cần:
+If a form of analytics requires prior consent before activation, the design must:
 
-- **Không nạp script, gọi pixel hoặc phát sự kiện** liên quan trước khi có lựa chọn đồng ý hợp lệ. Nhiều SDK gửi request ngay lúc tải, dù chưa gọi hàm track.
-- Trình bày ngắn gọn **mục đích, loại dữ liệu, bên nhận, thời hạn và cách thay đổi lựa chọn**; không gộp đo lường sản phẩm và quảng cáo nếu chúng cần các quyết định riêng.
-- Cho phép từ chối và rút lại theo cách rõ ràng, dễ thao tác; tránh gây nhầm lẫn bằng nút bấm hoặc màu sắc.
-- Tôn trọng tín hiệu đồng ý trên mọi điểm phát sự kiện: trình duyệt, máy chủ, ứng dụng di động, kết nối CRM và công cụ chuyển đổi quảng cáo.
-- Khi người dùng rút lại, chặn thu thập về sau, xử lý cookie/ID có liên quan, và đánh giá yêu cầu xóa dữ liệu đã thu thập theo căn cứ áp dụng.
-- Lưu chứng cứ lựa chọn ở mức tối thiểu cần thiết, với thời hạn riêng; không biến bản ghi đồng ý thành hệ thống theo dõi hành vi.
+- **Not load scripts, call pixels, or emit events** related to it before a valid consent choice exists. Many SDKs send requests immediately upon loading, even before a track function is called.
+- Concisely present **purpose, data types, recipients, retention, and how to change choices**; do not bundle product measurement and advertising if they require separate decisions.
+- Allow refusal and withdrawal in a clear, accessible way; avoid misleading button designs or colors.
+- Respect the consent signal across all event-emission points: browser, server, mobile app, CRM connectors, and ad conversion tools.
+- When a user withdraws, block subsequent collection, handle associated cookies/IDs, and assess deletion requests for already collected data under the applicable basis.
+- Store minimal proof of choice with its own retention period; do not turn consent records into a behavioral tracking system.
 
-Nếu người dùng chưa chọn, trạng thái cần được xử lý rõ ràng; không diễn giải sự im lặng như một lựa chọn tích cực khi luật hoặc chính sách yêu cầu đồng ý rõ ràng.
+If the user has not chosen yet, the state must be handled explicitly; do not interpret silence as an affirmative choice when laws or policies require explicit consent.
 
-## 7. Thiết kế kỹ thuật: first-party analytics tối thiểu
+## 7. Technical design: minimal first-party analytics
 
-### 7.1. Schema sự kiện giới hạn
+### 7.1. Restricted event schema
 
-Ví dụ nhóm sản phẩm chỉ cần đo số lượt vào các trang công khai:
+Example where the product team only needs to measure visits to public pages:
 
 ~~~json
 {
@@ -172,9 +172,9 @@ Ví dụ nhóm sản phẩm chỉ cần đo số lượt vào các trang công k
 }
 ~~~
 
-Trong trường hợp này, tránh đưa vào payload IP, email, userId hoặc raw URL. Điều đó **không có nghĩa** request mạng không mang theo địa chỉ IP hoặc thông tin kết nối; máy chủ, reverse proxy và CDN cần được cấu hình để chỉ lưu những gì thật sự cần.
+In this case, avoid putting IP, email, `userId`, or raw URL into the payload. That **does not mean** the network request lacks an IP address or connection metadata; servers, reverse proxies, and CDNs must be configured to retain only what is genuinely needed.
 
-Ví dụ TypeScript phía server:
+Server-side TypeScript example:
 
 ~~~ts
 type EventType = "page_view" | "signup_step_complete";
@@ -211,8 +211,8 @@ async function recordAnonymousAggregate(input: AnalyticsInput) {
       ? input.experiment
       : "none";
 
-  // Bộ đếm tổng hợp, không lưu request body, session hay ID cá nhân.
-  // Giới hạn kích thước/lưu lượng ở tầng nhận để chống lạm dụng.
+  // Aggregate counter; do not store request body, session, or personal IDs.
+  // Enforce size/rate limits at the ingestion layer to prevent abuse.
   const day = new Date().toISOString().slice(0, 10);
   await aggregateCounter.increment({
     day,
@@ -223,11 +223,11 @@ async function recordAnonymousAggregate(input: AnalyticsInput) {
 }
 ~~~
 
-Đây là ví dụ khái niệm; \`aggregateCounter\` cần được triển khai an toàn, có giới hạn tốc độ và kiểm soát độ tin cậy của số liệu. Endpoint HTTP vẫn cần xác thực khi dữ liệu chỉ dành cho người dùng đăng nhập, kiểm soát CSRF khi phù hợp và quyết định xem đo lường này có phải chịu lựa chọn quyền riêng tư hay không. Không dùng tên hàm \`recordAnonymousAggregate\` để khẳng định toàn bộ hệ thống đã ẩn danh nếu access log hoặc hệ thống giám sát vẫn lưu dữ liệu nhận diện.
+This is a conceptual example; `aggregateCounter` must be implemented securely with rate limiting and data integrity controls. The HTTP endpoint still needs authentication if the data is only for logged-in users, CSRF controls where appropriate, and a determination of whether this measurement is subject to privacy choices. Do not use the function name `recordAnonymousAggregate` to claim the entire system is anonymous if access logs or monitoring systems still retain identifying data.
 
-### 7.2. Chỉ thu thập trong phạm vi được phép
+### 7.2. Collect only within permitted scope
 
-Ví dụ mã phía client cho sự kiện được phép ghi theo chính sách đã đánh giá:
+Client-side code example for an event permitted under evaluated policy:
 
 ~~~ts
 type EventName = "page_view" | "signup_step_complete";
@@ -237,8 +237,8 @@ async function sendProductMetric(
   route: "/pricing" | "/help" | "/signup",
   analyticsAllowed: boolean
 ) {
-  // analyticsAllowed phải phản ánh quyết định có hiệu lực của người dùng
-  // khi chính sách yêu cầu đồng ý; server cũng phải tôn trọng trạng thái đó.
+  // analyticsAllowed must reflect the user's effective decision
+  // when policy requires consent; the server must also respect that state.
   if (!analyticsAllowed) return;
 
   await fetch("/api/metrics/product", {
@@ -251,15 +251,15 @@ async function sendProductMetric(
 }
 ~~~
 
-Không được chỉ dựa vào kiểm tra \`analyticsAllowed\` trên client để bảo đảm tuân thủ: request có thể được gọi trực tiếp hoặc phát ra từ dịch vụ khác. Nếu hệ thống cần một bản ghi sự đồng ý để chặn ở server, phải dùng cơ chế liên kết phù hợp và giới hạn dữ liệu. Nếu chỉ làm đo lường tổng hợp không cần nhận dạng, không nên tự tạo ID bền vững chỉ để “kiểm chứng” chức năng analytics.
+Do not rely solely on client-side checks of `analyticsAllowed` to guarantee compliance: requests can be invoked directly or emitted by another service. If the system needs a consent record to block server-side, use an appropriate linkage mechanism with minimized data. If doing purely aggregate measurement without identification, do not create persistent IDs solely to "verify" the analytics feature.
 
-## 8. Tích hợp third-party analytics có kiểm soát
+## 8. Controlled third-party analytics integration
 
-Một tích hợp bên ngoài nên được đánh giá theo cả **cách nạp SDK** và **quan hệ chia sẻ dữ liệu**.
+An external integration should be evaluated on both **how the SDK is loaded** and **the data sharing relationship**.
 
-### 8.1. Nạp script theo lựa chọn
+### 8.1. Loading scripts based on choice
 
-Ví dụ minh họa cho trường hợp chính sách yêu cầu đồng ý trước khi dùng SDK:
+Illustrative example where policy requires consent before using the SDK:
 
 ~~~ts
 const analyticsScriptUrl = "https://metrics-vendor.example/sdk.js";
@@ -281,148 +281,148 @@ function enableVendorAnalytics(analyticsConsentGranted: boolean) {
 }
 ~~~
 
-Đoạn code trên chỉ minh họa **chặn tải SDK khi chưa được phép**. Trong ứng dụng thật, phần quản lý consent cần chạy trước các thẻ analytics và tag manager khác; kiểm tra SDK có tự gửi sự kiện khi tải, cấu hình ẩn các trường nhạy cảm, thiết lập chính sách an ninh như CSP phù hợp, và xác minh mọi request thực tế. Cấu hình \`referrerPolicy\` chỉ giảm một nguồn thông tin; nó không hạn chế các dữ liệu mà chính SDK chủ động đọc hoặc gửi.
+This snippet only illustrates **blocking SDK loading when not permitted**. In a real application, consent management must run before other analytics tags and tag managers; verify whether the SDK auto-sends events on load, configure masking for sensitive fields, establish security policies like CSP appropriately, and verify all live requests. Setting `referrerPolicy` only limits one source of information; it does not restrict data the SDK itself actively reads or transmits.
 
-Khi rút lại đồng ý, **xóa thẻ \`script\` khỏi DOM không đủ** để dừng SDK đã thực thi. Phải gọi cơ chế opt-out/disable của nhà cung cấp nếu có, ngừng gửi mọi sự kiện ở các đường client/server, xử lý identifier và cookie được tạo, đồng bộ lựa chọn và đánh giá xóa dữ liệu đã nhận. Nếu SDK không thể dừng một cách đáng tin cậy sau khi tải, nên thiết kế chuyển trang/tải lại trong trạng thái bị chặn hoặc chọn phương án kỹ thuật khác.
+Upon consent withdrawal, **removing the `<script>` tag from the DOM is not enough** to stop an already-executed SDK. You must call the vendor's opt-out/disable API if available, stop emitting events across client/server paths, handle created identifiers and cookies, synchronize the choice, and assess deletion of received data. If the SDK cannot be reliably stopped once loaded, design a page transition/reload in a blocked state or choose another technical approach.
 
-### 8.2. Server-side tagging không tự động biến dữ liệu thành first-party
+### 8.2. Server-side tagging does not automatically make data first-party
 
-Một số kiến trúc gửi sự kiện từ trình duyệt đến endpoint của A, sau đó máy chủ A chuyển tiếp dữ liệu tới B:
+Some architectures send events from the browser to A's endpoint, and A's server forwards the data to B:
 
 ~~~mermaid
 flowchart LR
-    C[Client] -->|Sự kiện tối thiểu| A[Endpoint của A]
-    A --> F[Lọc PII + kiểm tra mục đích/consent]
-    F -->|Chỉ khi hợp lệ| B[Nhà cung cấp B]
-    F -->|Không hợp lệ| X[Hủy sự kiện]
+    C[Client] -->|Minimal event| A[A's endpoint]
+    A --> F[Filter PII + check purpose/consent]
+    F -->|Only if valid| B[Vendor B]
+    F -->|Invalid| X[Drop event]
 ~~~
 
-Kiến trúc này cho phép A giới hạn thuộc tính và kiểm soát một số đường dữ liệu trước khi chia sẻ, nhưng vẫn là **chia sẻ cho bên ngoài** nếu B nhận được sự kiện. Không được dùng tên miền first-party, CNAME hoặc proxy để né yêu cầu minh bạch hay quyết định của người dùng. Cũng cần tránh âm thầm đưa định danh ở hệ thống CRM, email hay số điện thoại băm vào sự kiện khi người dùng chưa được thông báo và chưa có cơ sở xử lý thích hợp.
+This architecture allows A to limit attributes and control certain data paths before sharing, yet it remains **external sharing** if B receives the event. Do not use first-party domains, CNAMEs, or proxies to evade transparency requirements or user choices. Also avoid silently injecting CRM identifiers, emails, or hashed phone numbers into events when users have not been notified and no appropriate legal basis exists.
 
-## 9. Trường hợp thường gặp và cách xử lý
+## 9. Common issues and how to handle them
 
-### 9.1. Công cụ báo cáo nhận URL đầy đủ
+### 9.1. Reporting tool receives full URLs
 
-Đường dẫn \`/customers/12345/medical-result?email=a@example.com\` có thể chứa dữ liệu cá nhân hoặc nhạy cảm trong cả path và query. Một SDK tự động gửi \`page_location\` sẽ làm lộ thông tin đó cho bên nhận.
+The path `/customers/12345/medical-result?email=a@example.com` may contain personal or sensitive data in both path and query. An SDK automatically sending `page_location` will expose that information to the recipient.
 
-Giải pháp: chuẩn hóa route thành \`/customers/:id/medical-result\` hoặc một nhãn sự kiện khái quát hơn, không chuyển query string chứa dữ liệu cá nhân, ngăn ghi tên trang có nội dung nhạy cảm và kiểm tra cả referer. Cân nhắc **không thu thập analytics** ở các màn hình đặc biệt nhạy cảm nếu không thật sự cần.
+Solution: normalize the route to `/customers/:id/medical-result` or a more generic event label, do not forward query strings containing personal data, prevent recording page titles with sensitive content, and inspect referrers as well. Consider **not collecting analytics** on particularly sensitive screens unless truly necessary.
 
-### 9.2. Công cụ “session replay” ghi biểu mẫu
+### 9.2. "Session replay" tools recording forms
 
-Ghi lại phiên tương tác dưới dạng video/DOM có thể giúp tìm lỗi UX, nhưng cũng có thể ghi văn bản được gõ, thông tin thanh toán, tin nhắn riêng hoặc thao tác nhạy cảm.
+Recording interactive sessions as video/DOM snapshots can help find UX bugs, but can also record typed text, payment info, private messages, or sensitive actions.
 
-Nếu có mục đích phù hợp, cần đánh giá riêng, tắt các chế độ thu thập quá rộng, loại trừ vùng nhạy cảm từ nguồn, kiểm tra tính năng mask của SDK và giới hạn người xem. Với những bề mặt rủi ro cao, nên ưu tiên số liệu tổng hợp hoặc nghiên cứu người dùng có kiểm soát thay cho ghi lại phiên hàng loạt.
+If an appropriate purpose exists, evaluate separately, disable overly broad collection modes, exclude sensitive areas at the source, verify SDK masking features, and restrict viewer permissions. For high-risk surfaces, prefer aggregate metrics or controlled user research over mass session replay.
 
-### 9.3. Third-party cookie bị chặn nhưng dữ liệu vẫn xuất hiện
+### 9.3. Third-party cookies blocked yet data still appears
 
-Không có cookie bên thứ ba trong Developer Tools không chứng minh không có tracking. Pixel vẫn có thể gửi request, SDK vẫn có thể dùng lưu trữ khác, hoặc sự kiện được máy chủ chuyển tiếp. Cần kiểm tra toàn bộ request, response, storage, batch job và tích hợp server-side, không chỉ mục Cookies.
+The absence of third-party cookies in Developer Tools does not prove there is no tracking. Pixels can still send requests, SDKs can use other storage, or events can be forwarded server-side. Inspect all requests, responses, storage, batch jobs, and server-side integrations, not just the Cookies tab.
 
-### 9.4. Analytics được gắn từ nhiều đường
+### 9.4. Analytics attached from multiple paths
 
-Website có thể vừa cài SDK trực tiếp, vừa đưa SDK vào tag manager, vừa gửi conversion event từ server. Nếu không có sơ đồ luồng và kiểm soát tập trung, một lần click có thể bị ghi nhiều lần, hoặc việc rút lại consent chỉ ngăn được một đường.
+A website may install an SDK directly, load an SDK inside a tag manager, and emit conversion events from the server. Without a flow diagram and centralized control, one click may be recorded multiple times, or withdrawing consent may block only one path.
 
-Giải pháp: lập bản đồ các nguồn sự kiện, khai báo rõ người sở hữu từng tích hợp, dùng mã sự kiện kiểm soát trùng lặp khi cần và kiểm thử mọi đường phát cùng một mục đích.
+Solution: map all event sources, clearly assign an owner to each integration, use event IDs for deduplication when needed, and test every emission path sharing the same purpose.
 
-## 10. Quản lý nhà cung cấp và toàn bộ vòng đời dữ liệu
+## 10. Vendor governance and full data lifecycle
 
-Khi analytics có bên ngoài tham gia, không chỉ đánh giá dashboard. Cần xem:
+When external parties participate in analytics, do not evaluate only the dashboard. Examine:
 
-1. **Mục đích và vai trò:** bên nào quyết định mục đích và phương tiện xử lý; bên nào chỉ xử lý theo chỉ dẫn; có dùng dữ liệu cho mục đích riêng hoặc kết hợp dữ liệu với các khách hàng khác không.
-2. **Minh bạch và lựa chọn:** nội dung thông báo, các quyền và cơ chế rút lại/đổi lựa chọn của người dùng; trách nhiệm xử lý yêu cầu của chủ thể dữ liệu.
-3. **Hợp đồng và chia sẻ:** thỏa thuận xử lý dữ liệu phù hợp, nhà thầu phụ, nơi lưu/chuyển dữ liệu, giới hạn sử dụng và các nghĩa vụ pháp lý áp dụng.
-4. **Bảo mật:** quyền truy cập, xác thực, mã hóa, nhật ký truy cập của người quản trị, hạn chế xuất dữ liệu, xử lý sự cố.
-5. **Data minimization:** danh sách sự kiện cho phép, trường chặn, cấu hình tự động thu thập, masking dữ liệu nhạy cảm và kiểm tra thực tế.
-6. **Retention và xóa:** thời hạn cho sự kiện thô, chỉ số tổng hợp, ID/cookie, bản xuất, cache và bản sao; khả năng xóa theo yêu cầu và khi chấm dứt hợp đồng.
-7. **Đánh giá rủi ro:** nguy cơ tái nhận diện, theo dõi chéo trang/dịch vụ, suy luận dữ liệu nhạy cảm, quy mô và số lượng cá nhân bị ảnh hưởng; thực hiện đánh giá tác động quyền riêng tư khi cần.
+1. **Purpose and roles:** which party determines purposes and means of processing; which processes only on instructions; does the vendor use data for its own purposes or combine data across customers?
+2. **Transparency and choice:** notice content, user rights, and mechanisms to withdraw/change choices; responsibility for handling data subject requests.
+3. **Contracts and sharing:** appropriate data processing agreements, sub-processors, storage/transfer locations, usage limits, and applicable legal obligations.
+4. **Security:** access controls, authentication, encryption, admin access logging, export restrictions, incident response.
+5. **Data minimization:** allowed event list, blocked fields, auto-collection config, sensitive data masking, and live verification.
+6. **Retention and deletion:** timelines for raw events, aggregate metrics, IDs/cookies, exports, caches, and copies; ability to delete upon request and contract termination.
+7. **Risk assessment:** re-identification risk, cross-site/service tracking, sensitive data inference, scale, and number of affected individuals; conduct a privacy impact assessment when needed.
 
-### Ví dụ bảng chính sách minh họa
+### Illustrative policy table example
 
-| Dữ liệu | Mục đích | Gợi ý thời hạn *giả định* | Sau thời hạn |
+| Data | Purpose | Suggested *hypothetical* retention | After retention |
 | --- | --- | --- | --- |
-| Sự kiện thô \`page_view\` được phép thu thập | Tổng hợp báo cáo lượt xem | 30 ngày | Xóa sự kiện thô, chỉ giữ nhóm thống kê đủ lớn |
-| Sự kiện chuyển đổi gắn với phiên ngắn hạn | Đo tỷ lệ hoàn thành | 60 ngày | Hủy liên kết theo phiên và xóa dữ liệu chi tiết |
-| Bộ đếm theo ngày/trang | Xem xu hướng sản phẩm | 12 tháng nếu thật sự cần | Đánh giá lại giá trị thống kê, mức độ nhận diện; xóa khi hết mục đích |
-| Bản ghi lựa chọn quyền riêng tư | Chứng minh và thực thi lựa chọn | Theo nghĩa vụ đã được phê duyệt | Xóa/giảm chi tiết khi không còn cần |
-| Log vận hành SDK, proxy, API | Chẩn đoán và bảo mật | Theo chính sách nhật ký riêng | Xóa từ các kho, chỉ mục và bản sao được quản lý |
+| Permitted raw `page_view` events | Aggregate view reports | 30 days | Delete raw events, retain only sufficiently large statistical groups |
+| Conversion events linked to short-lived session | Measure completion rate | 60 days | Unlink session and delete granular data |
+| Daily/page counters | Track product trends | 12 months if truly needed | Re-evaluate statistical value and identifiability; delete when purpose ends |
+| Privacy choice records | Demonstrate and enforce choices | Per approved obligations | Delete/reduce granularity when no longer needed |
+| Operational logs for SDK, proxy, API | Diagnostics and security | Per separate log policy | Delete from managed stores, indexes, and copies |
 
-Không dùng các thời hạn minh họa ở trên như chuẩn pháp lý. Chính sách thực tế cần có căn cứ, người phê duyệt, nơi lưu và cơ chế thực thi tương ứng. Xóa một bảng dữ liệu trên dashboard chưa chứng minh dữ liệu đã được xóa khỏi export, API, backup hoặc hệ thống của nhà cung cấp.
+Do not treat the illustrative durations above as legal standards. Actual policy requires justification, approver, storage location, and corresponding enforcement mechanisms. Deleting a table in a dashboard does not prove data has been removed from exports, APIs, backups, or vendor systems.
 
-### Vòng đời của một sự kiện analytics
+### Lifecycle of an analytics event
 
 ~~~mermaid
 flowchart TD
-    A[Định nghĩa câu hỏi và mục đích] --> B[Chọn chỉ số tối thiểu]
-    B --> C[Kiểm tra quyền riêng tư và lựa chọn]
-    C -->|Được phép| D[Thu thập với schema hạn chế]
-    C -->|Không được phép| X[Không thu thập]
-    D --> E[Kiểm tra dữ liệu trước khi xử lý/chia sẻ]
-    E --> F[Phân tích và tổng hợp]
-    F --> G[Truy cập báo cáo có phân quyền]
-    G --> H{Đến hạn hoặc có yêu cầu hợp lệ?}
-    H -->|Chưa| G
-    H -->|Có| I[Xóa hoặc xử lý theo nghĩa vụ]
-    I --> J[Đối soát kho chính, bên nhận và bản sao]
+    A[Define question and purpose] --> B[Select minimal metrics]
+    B --> C[Check privacy rules and choice]
+    C -->|Permitted| D[Collect with restricted schema]
+    C -->|Not permitted| X[Do not collect]
+    D --> E[Validate data before processing/sharing]
+    E --> F[Analyze and aggregate]
+    F --> G[Access reports with authorization]
+    G --> H{Expired or valid request?}
+    H -->|Not yet| G
+    H -->|Yes| I[Delete or handle per obligation]
+    I --> J[Reconcile primary store, recipients, and copies]
 ~~~
 
-## 11. Tình huống thực hành: website đăng ký dịch vụ
+## 11. Practical case study: service signup website
 
-**Bối cảnh:** một trang đăng ký có 4 bước. Nhóm sản phẩm muốn biết người dùng thường dừng ở bước nào. Trang đang dùng một tag manager của nhà cung cấp ngoài, hai công cụ analytics và một pixel đo lường quảng cáo.
+**Context:** a signup page has 4 steps. The product team wants to know which step users usually drop off at. The page uses an external tag manager, two analytics tools, and an ad-measurement pixel.
 
-**Hiện trạng:**
+**Current state:**
 
-- Mỗi khi vào trang, mọi SDK đều được tải trước khi người dùng chọn mục đích analytics.
-- URL chứa mã email xác minh; công cụ analytics ghi toàn bộ URL.
-- Trình quản lý thẻ gửi sự kiện click tới hai nền tảng, một trong số đó sử dụng cho quảng cáo.
-- Khi người dùng tắt analytics, giao diện ngừng hiển thị báo cáo cá nhân nhưng SDK vẫn gửi sự kiện.
-- Tổ chức chưa biết sự kiện thô được lưu ở đâu và bao lâu.
+- On every page visit, all SDKs load before the user chooses analytics preferences.
+- The URL contains a verification email code; the analytics tool logs the entire URL.
+- The tag manager sends click events to two platforms, one of which uses them for advertising.
+- When users disable analytics, the UI stops showing personal reports, yet the SDK keeps sending events.
+- The organization does not know where raw events are stored or for how long.
 
-**Giải pháp đề xuất theo từng quyết định:**
+**Proposed solution by decision:**
 
-1. Định nghĩa mục tiêu tối thiểu: số người đi tới từng bước, số người hoàn thành, lỗi theo loại bước; không cần lưu nội dung biểu mẫu.
-2. Thiết kế schema \`signup_step_view\` và \`signup_step_complete\` với trường \`step\` chỉ nhận giá trị 1–4; không gửi email, mã xác minh, raw URL hay ID hồ sơ.
-3. Ưu tiên phương án đếm tổng hợp first-party nếu đủ trả lời câu hỏi. Nếu cần theo dõi tỷ lệ chuyển đổi theo phiên, dùng phạm vi liên kết hẹp và thời hạn ngắn đã được đánh giá.
-4. Phân loại riêng công cụ analytics và pixel quảng cáo theo mục đích. Không tải hoặc kích hoạt tác vụ cần đồng ý khi chưa có sự đồng ý phù hợp.
-5. Xác minh trên Network và máy chủ mọi đường gửi sự kiện, bao gồm tag manager, proxy và job server-side; thử từ chối, chấp thuận, rồi rút lại.
-6. Rà soát hợp đồng, bên nhận, thời hạn lưu, khả năng xóa và trách nhiệm giải quyết quyền của người dùng.
-7. Kiểm tra chỉ số trước/sau để bảo đảm phương án ít dữ liệu vẫn cho phép trả lời câu hỏi nghiệp vụ; tránh thu thêm trường không cần thiết vì lý do “phòng khi dùng đến”.
+1. Define the minimal objective: count of users reaching each step, completions, errors by step type; no need to store form contents.
+2. Design schemas `signup_step_view` and `signup_step_complete` with `step` accepting only values 1–4; do not send email, verification code, raw URL, or profile ID.
+3. Prefer first-party aggregate counting if sufficient to answer the question. If session-level conversion tracking is needed, use a narrow linkage scope and short evaluated lifetime.
+4. Classify analytics tools and ad pixels separately by purpose. Do not load or trigger consent-requiring tasks before appropriate consent exists.
+5. Verify on Network and server every event-sending path, including tag manager, proxy, and server-side jobs; test reject, accept, and withdraw.
+6. Review contracts, recipients, retention periods, deletion capabilities, and responsibilities for resolving user rights.
+7. Check metrics before/after to ensure the lower-data approach still answers business questions; avoid collecting extra fields "just in case."
 
-**Câu hỏi tự suy ngẫm:**
+**Questions for self-reflection:**
 
-- Cookie được đặt trên domain của chính website nhưng dữ liệu gửi tới nhà cung cấp quảng cáo: đó có thật sự là hoạt động phân tích nội bộ không?
-- Một giải pháp “không dùng cookie” vẫn thu IP, user-agent và một fingerprint bền vững: có thể mặc nhiên gọi là ẩn danh không?
-- Nếu mục tiêu chỉ là so sánh hai phiên bản biểu mẫu, bạn cần bao nhiêu thông tin về từng cá nhân?
-- Khi người dùng rút lại lựa chọn, còn những đường nào có thể tiếp tục gửi dữ liệu dù popup đã đóng?
+- A cookie is set on the website's own domain, yet data is sent to an advertising vendor: is that truly internal analytics?
+- A "cookieless" solution still collects IP, user-agent, and a persistent fingerprint: can it automatically be called anonymous?
+- If the goal is simply comparing two form versions, how much information about each individual do you need?
+- When a user withdraws a choice, what paths might continue sending data even after the popup closes?
 
-## 12. Checklist triển khai và kiểm thử
+## 12. Implementation and testing checklist
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing condition |
 | --- | --- |
-| Mục đích | Từng công cụ và từng event có mục đích rõ ràng, liên hệ trực tiếp với chỉ số cần đo |
-| Kiểm kê | Có sơ đồ script, pixel, SDK, tag manager, proxy, server-to-server và bên nhận |
-| Phân loại | Phân biệt quan hệ first-party/third-party, cookie và vai trò pháp lý theo hoạt động thực tế |
-| Tối thiểu hóa | Không gửi PII trong URL, tên trang, property, biểu mẫu, payload lỗi hoặc dữ liệu tự động thu thập |
-| Đồng ý/lựa chọn | Nếu cần đồng ý: không có request trước khi được phép; từ chối, đồng ý và rút lại đều được thực thi nhất quán |
-| Server-side | Endpoint trung gian có kiểm tra, lọc và chặn trước khi gửi cho nhà cung cấp; không coi proxy là miễn trừ |
-| Bảo mật | SDK, quyền truy cập dashboard và các quyền xuất dữ liệu được kiểm soát; không đưa token bí mật vào client |
-| Lưu giữ | Có hạn lưu và cơ chế xóa cho dữ liệu thô, dữ liệu tổng hợp có thể nhận diện, export, cookie/ID và bản sao |
-| Quyền chủ thể dữ liệu | Có quy trình nhận diện phạm vi, phản hồi và phối hợp nhà cung cấp để xử lý yêu cầu hợp lệ |
-| Đánh giá tác động | Rủi ro liên kết chéo ngữ cảnh, tái nhận diện và dữ liệu nhạy cảm được xem xét trước triển khai |
-| Kiểm thử | Dùng Developer Tools/network capture và log máy chủ để kiểm tra dữ liệu thực tế trong mọi trạng thái consent |
-| Giám sát | Cảnh báo khi xuất hiện event/field/domain lạ; định kỳ rà soát việc thay đổi SDK và nhà cung cấp |
+| Purpose | Each tool and event has a clear purpose directly tied to the metric needed |
+| Inventory | Map of scripts, pixels, SDKs, tag managers, proxies, server-to-server flows, and recipients exists |
+| Classification | Distinguishes first-party/third-party relationships, cookies, and legal roles by actual operations |
+| Minimization | No PII sent in URLs, page titles, properties, forms, error payloads, or auto-collected data |
+| Consent/choice | When consent is needed: no requests before permission; reject, accept, and withdraw enforced consistently |
+| Server-side | Intermediate endpoints validate, filter, and block before sending to vendors; proxies are not treated as exemptions |
+| Security | SDKs, dashboard access, and export permissions are controlled; no secret tokens placed in client |
+| Retention | Retention limits and deletion mechanisms exist for raw data, identifiable aggregates, exports, cookies/IDs, and copies |
+| Data subject rights | Process exists to identify scope, respond, and coordinate with vendors on valid requests |
+| Impact assessment | Cross-context linkage, re-identification, and sensitive data risks reviewed prior to deployment |
+| Testing | Uses Developer Tools/network capture and server logs to verify actual data across all consent states |
+| Monitoring | Alerts on unfamiliar events/fields/domains; periodic review of SDK and vendor changes |
 
-### Gợi ý bài kiểm thử trên môi trường giả lập
+### Suggested test steps in a staging/mock environment
 
-1. Xóa dữ liệu site của trình duyệt thử nghiệm, mở trang ở chế độ chưa chọn analytics. Kiểm tra Network, Storage và log server để xác định có kết nối bất hợp lệ tới công cụ đo lường hay không.
-2. Chọn **Từ chối** analytics, chuyển các trang, đi qua biểu mẫu và bảo đảm những tính năng đo lường cần đồng ý không gửi sự kiện.
-3. Chọn **Đồng ý**, thực hiện một thao tác có trong allowlist; kiểm tra dữ liệu gửi đi chỉ gồm các trường dự kiến và không chứa email, token hoặc URL nhạy cảm.
-4. **Rút lại** đồng ý, thực hiện lại thao tác và xác minh không còn phát sự kiện; kiểm tra cookie/ID và xử lý dữ liệu đã thu theo chính sách.
-5. Trực tiếp gọi endpoint server-to-server hoặc API nhận sự kiện bằng dữ liệu không hợp lệ để xác minh kiểm tra quyền, trạng thái lựa chọn, allowlist và rate limit.
-6. Kiểm tra retention bằng dữ liệu thử nghiệm: sự kiện quá hạn được xóa trong kho chính và các hệ thống/bản xuất liên quan theo lịch.
+1. Clear site data in the test browser and open the page with analytics unchosen. Inspect Network, Storage, and server logs to verify whether any unauthorized connections reach measurement tools.
+2. Select **Reject** analytics, navigate across pages, walk through forms, and ensure consent-requiring measurement features emit no events.
+3. Select **Consent**, perform an allowlisted action; verify outbound data contains only expected fields and no email, tokens, or sensitive URLs.
+4. **Withdraw** consent, repeat the action, and verify no events are emitted; inspect cookies/IDs and handling of previously collected data per policy.
+5. Directly call the server-to-server or event-ingestion API with invalid data to verify authorization, choice state, allowlist, and rate-limit checks.
+6. Verify retention using test data: expired events are purged from primary stores and related systems/exports on schedule.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- **First-party/third-party là khái niệm nhiều lớp.** Cookie first-party không chứng minh dữ liệu chỉ được giữ nội bộ; server-side tagging cũng có thể tiếp tục chia sẻ dữ liệu cho bên ngoài.
-- **Cookie-free không đồng nghĩa anonymous.** IP, user-agent, định danh đăng nhập, hành vi duy nhất hoặc thông tin kết hợp vẫn có thể dẫn đến nhận diện.
-- **Đo đúng mục tiêu với ít dữ liệu nhất.** Ưu tiên số liệu tổng hợp, allowlist sự kiện, chuẩn hóa route và giới hạn thời gian liên kết dữ liệu.
-- **Lựa chọn của người dùng phải được thực thi trên mọi đường thu thập.** Nạp SDK, pixel, client events và chuyển tiếp từ máy chủ đều cần tuân thủ mục đích và căn cứ tương ứng.
-- **Privacy by Design xuyên suốt vòng đời:** minh bạch, giảm chia sẻ, kiểm soát nhà cung cấp, giới hạn quyền truy cập, retention, xóa và hỗ trợ quyền của chủ thể dữ liệu.
+- **First-party/third-party is a multi-layered concept.** A first-party cookie does not prove data stays internal; server-side tagging can also continue sharing data externally.
+- **Cookie-free does not mean anonymous.** IP addresses, user-agents, login identifiers, unique behaviors, or combined data can still lead to identification.
+- **Measure the exact goal with the least data.** Prefer aggregate counts, event allowlists, route normalization, and bounded data-linkage windows.
+- **User choices must be enforced across all collection paths.** SDK loading, pixels, client events, and server-side forwarding must all adhere to the corresponding purpose and legal basis.
+- **Privacy by Design across the lifecycle:** transparency, minimized sharing, vendor control, restricted access, retention, deletion, and support for data subject rights.

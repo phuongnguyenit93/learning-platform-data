@@ -1,41 +1,41 @@
-# Không chỉ bảo vệ controller: Method Security ở tầng nghiệp vụ
+# Beyond protecting the controller: Method Security at the business layer
 
-## 1. Vì sao đặt quyền ở controller là chưa đủ?
+## 1. Why is placing permissions on the controller insufficient?
 
-Một API quản lý đơn hàng có thể bảo vệ đường dẫn `DELETE /api/orders/{id}` bằng rule yêu cầu `SCOPE_orders:write`. Khi ứng dụng phát triển, cùng thao tác hủy đơn có thể được gọi từ GraphQL resolver, một endpoint quản trị khác, job xử lý tự động hoặc một handler tiêu thụ message. Nếu việc kiểm quyền chỉ tồn tại ở controller REST ban đầu, đường gọi mới có thể **vô tình bỏ qua chính sách**.
+An order management API might protect `DELETE /api/orders/{id}` with a rule requiring `SCOPE_orders:write`. As the application grows, the same order-cancellation operation may be called from a GraphQL resolver, another administrative endpoint, an automated job, or a message consumer handler. If permission checks exist only in the original REST controller, new call paths can **accidentally bypass the policy**.
 
-Trong Spring Security, **Method Security** giúp áp dụng chính sách ngay tại phương thức nghiệp vụ được Spring quản lý, thường là application service hoặc service quan trọng. Dù phương thức được gọi qua controller nào, quy tắc bảo vệ của service vẫn có cơ hội được thực thi khi lời gọi đi qua interceptor/proxy của Spring Security.
+In Spring Security, **Method Security** applies policies directly on Spring-managed business methods, typically application services or critical services. Regardless of which controller invokes the method, the service's protective rules still have the opportunity to run when the call passes through Spring Security's interceptor/proxy.
 
-Bài này thuộc chương **Method security** trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Phạm vi liên quan đến mô hình tin cậy và vòng đời token: phân biệt JWT/opaque token, access token/refresh token; xác thực Bearer token trong OAuth 2.0/OIDC; kiểm tra claims, issuer, audience, thời hạn, scope; ánh xạ `GrantedAuthority`; xử lý thu hồi và nguy cơ token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Method security** chapter in the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its scope covers the trust model and token lifecycle: distinguishing JWT/opaque tokens and access/refresh tokens; validating Bearer tokens in OAuth 2.0/OIDC; checking claims, issuer, audience, lifetime, and scope; mapping `GrantedAuthority`; handling revocation and stolen or replayed token risks.
 
-Trọng tâm là nguyên tắc **không chỉ bảo vệ controller**: xác thực ở biên hệ thống, kiểm quyền ở đúng chỗ thực hiện nghiệp vụ, và giữ quyền truy cập dữ liệu ở mức tối thiểu.
+The central focus is the principle **do not protect only the controller**: authenticate at the system boundary, enforce permissions right where business logic executes, and keep data access at least privilege.
 
-Các ví dụ dùng **Java, Spring Security 6, Spring Boot 3, ứng dụng Servlet và OAuth 2.0 Resource Server**. Đoạn mã domain được lược giản để làm rõ policy; cần bổ sung các lớp repository, DTO và imports theo dự án.
+Examples use **Java, Spring Security 6, Spring Boot 3, Servlet applications, and OAuth 2.0 Resource Server**. Domain code is simplified to highlight policy; add repositories, DTOs, and imports per your project.
 
-### Sau bài này, bạn có thể
+### After this lesson, you will be able to
 
-1. Giải thích điểm yếu của việc chỉ cấu hình bảo vệ URL hoặc dùng annotation tại controller.
-2. Phân biệt xác thực access token, kiểm authority ở endpoint, Method Security và kiểm quyền trên từng đối tượng dữ liệu.
-3. Dùng `@EnableMethodSecurity`, `@PreAuthorize`, `@PostAuthorize` và những cơ chế liên quan đúng mục đích.
-4. Thiết kế chính sách scope, ownership và tenant tại service mà không tin dữ liệu do client tự khai.
-5. Nhận biết giới hạn Spring AOP proxy, self-invocation, final/private method, async và những entry point không phải HTTP.
-6. Kiểm thử service được bảo vệ qua proxy cùng các đường gọi ngoài controller và qua Resource Server thật.
-7. Hiểu vì sao Method Security không thay thế kiểm signature/audience, thu hồi token hay kiểm soát đồng thời ở cơ sở dữ liệu.
+1. Explain the weakness of configuring only URL protection or controller annotations.
+2. Distinguish access token authentication, endpoint authority checks, Method Security, and per-object data permissions.
+3. Use `@EnableMethodSecurity`, `@PreAuthorize`, `@PostAuthorize`, and related mechanisms for their intended purposes.
+4. Design scope, ownership, and tenant policies at the service layer without trusting client-declared data.
+5. Recognize Spring AOP proxy limitations, self-invocation, final/private methods, async flows, and non-HTTP entry points.
+6. Test proxy-protected services alongside non-controller call paths and through a real Resource Server.
+7. Understand why Method Security does not replace signature/audience checks, token revocation, or database concurrency controls.
 
-## 2. Bốn lớp kiểm soát cần phối hợp
+## 2. Four control layers that must work together
 
-| Lớp | Câu hỏi bảo mật | Ví dụ |
+| Layer | Security question | Example |
 |---|---|---|
-| **Xác thực ở biên** | Credential có hợp lệ, còn hạn, do issuer tin cậy phát hành và dành cho tài nguyên này không? | Resource Server xác minh JWT hoặc introspect opaque access token, kiểm `iss`, `aud`, `exp` và điều kiện khác. |
-| **HTTP/route authorization** | Route này cần authenticated caller hoặc authority nào? | `requestMatchers(GET, "/api/orders/**").hasAuthority("SCOPE_orders:read")`. |
-| **Method Security** | Phương thức nghiệp vụ nào được phép chạy, dù ai gọi nó? | `@PreAuthorize("hasAuthority('SCOPE_orders:read')")` trên `OrderService.readOrder`. |
-| **Object/tenant authorization** | Actor có được thao tác trên **đơn hàng cụ thể** này không? | Đơn hàng thuộc đúng tenant và owner; chính sách duyệt/hủy đúng trạng thái. |
+| **Edge authentication** | Is the credential valid, unexpired, issued by a trusted issuer, and intended for this resource? | Resource Server verifies JWT or introspects opaque access token, checking `iss`, `aud`, `exp`, and other constraints. |
+| **HTTP/route authorization** | Which authenticated caller or authority does this route require? | `requestMatchers(GET, "/api/orders/**").hasAuthority("SCOPE_orders:read")`. |
+| **Method Security** | Which business method is permitted to run, regardless of who calls it? | `@PreAuthorize("hasAuthority('SCOPE_orders:read')")` on `OrderService.readOrder`. |
+| **Object/tenant authorization** | May the actor operate on **this specific order**? | Order belongs to the right tenant and owner; approve/cancel policies match state. |
 
-Mỗi lớp trả lời một câu hỏi khác. **Token hợp lệ** chưa bảo đảm scope phù hợp; **scope phù hợp** chưa bảo đảm người gọi sở hữu tài nguyên; **controller có rule** chưa bảo đảm tất cả các entry point đều áp dụng cùng quy tắc.
+Each layer answers a different question. **A valid token** does not guarantee the right scope; **the right scope** does not guarantee the caller owns the resource; **a rule on a controller** does not guarantee all entry points enforce the same rule.
 
-Ví dụ: người dùng có access token với `scope=orders:read`. Spring Security thường ánh xạ scope đã xác thực thành `SCOPE_orders:read`. Người đó có thể được phép gọi tính năng “đọc đơn hàng”, nhưng vẫn phải bị từ chối nếu `order-42` là đơn của tenant khác.
+For example, a user holds an access token with `scope=orders:read`. Spring Security typically maps the verified scope to `SCOPE_orders:read`. That user may be permitted to invoke the "read order" capability, yet must still be denied if `order-42` belongs to another tenant.
 
-### Sơ đồ các đường gọi
+### Diagram of call paths
 
 ~~~mermaid
 flowchart TD
@@ -47,19 +47,19 @@ flowchart TD
     GUARD --> POLICY[Authority + ownership/tenant policy]
     POLICY --> DOMAIN[Domain logic]
     DOMAIN --> DB[(Database)]
-    TOKEN[JWT / opaque validation tại HTTP boundary] -. cung cấp Authentication .-> HTTP
-    TOKEN -. cung cấp Authentication .-> GQL
-    TOKEN -. cung cấp Authentication .-> ADMIN
-    SYSTEM[Dedicated system identity/policy] -. cho luồng nội bộ phù hợp .-> JOB
+    TOKEN[JWT / opaque validation at HTTP boundary] -. supplies Authentication .-> HTTP
+    TOKEN -. supplies Authentication .-> GQL
+    TOKEN -. supplies Authentication .-> ADMIN
+    SYSTEM[Dedicated system identity/policy] -. for suitable internal flows .-> JOB
 ~~~
 
-Trong thực tế, interceptor Method Security phải chạy **trước khi thân phương thức được thực thi** nếu dùng `@PreAuthorize`. Sơ đồ thể hiện mối quan hệ logic của guard với service; luồng gọi chỉ được bảo vệ khi invocation thực sự đi qua cơ chế Spring AOP.
+In practice, the Method Security interceptor must run **before the method body executes** when using `@PreAuthorize`. The diagram shows the logical relationship between guards and services; call flows are protected only when invocations actually pass through Spring AOP.
 
-Một job không có người dùng đang đăng nhập thường **không có SecurityContext của HTTP request**. Nó cần một chính sách riêng hoặc một danh tính hệ thống có quyền tối thiểu được thiết kế rõ ràng. Không tự gán `ROLE_ADMIN` cho toàn bộ job để làm cho service “chạy được”.
+A job without a logged-in user typically **has no HTTP request SecurityContext**. It requires a separate policy or an explicitly designed least-privilege system identity. Never blindly assign `ROLE_ADMIN` to every job just to make the service "work."
 
-## 3. Controller security dễ bỏ sót những trường hợp nào?
+## 3. Which cases does controller security easily miss?
 
-Xét cách triển khai ban đầu:
+Consider an initial implementation:
 
 ~~~java
 @RestController
@@ -81,12 +81,12 @@ class OrderController {
 @Service
 class OrderService {
     void cancelOrder(UUID orderId) {
-        // Thao tác thay đổi trạng thái đơn hàng.
+        // Operation modifying order state.
     }
 }
 ~~~
 
-Controller có annotation kiểm scope, nhưng service không có chính sách nào. Nếu sau đó xuất hiện:
+The controller has a scope-checking annotation, while the service has no policy at all. If later someone adds:
 
 ~~~java
 @RestController
@@ -105,13 +105,13 @@ class NewOrderController {
 }
 ~~~
 
-Mọi thứ phụ thuộc vào việc filter chain/route mới có rule đủ chặt không. Nếu route mới vô tình được cấu hình `permitAll()` hoặc chỉ `authenticated()`, phương thức hủy đơn có thể chạy thiếu `orders:write`. Nếu service được gọi từ ngoài HTTP, annotation của controller ban đầu cũng không tham gia.
+Everything now depends on whether the new filter chain/route has strict enough rules. If the new route is accidentally configured `permitAll()` or merely `authenticated()`, order cancellation can execute without `orders:write`. If the service is called outside HTTP, the original controller's annotation plays no part either.
 
-**Chính sách thực sự thuộc về hành động “hủy đơn” nên cần có mặt tại application service**, nơi thao tác được thực hiện. URL security vẫn hữu ích để từ chối request sớm, nhưng không phải nơi duy nhất quyết định quyền nghiệp vụ.
+**The policy that truly belongs to the "cancel order" action should live on the application service**, where the operation occurs. URL security remains useful for rejecting requests early, but must not be the sole arbiter of business permissions.
 
-## 4. Bật Method Security trong Spring Security 6
+## 4. Enabling Method Security in Spring Security 6
 
-### 4.1. Cấu hình API xác thực Bearer token
+### 4.1. Configuring a Bearer-token authenticating API
 
 ~~~java
 @Configuration
@@ -135,15 +135,15 @@ public class SecurityConfiguration {
 }
 ~~~
 
-- `@EnableMethodSecurity` kích hoạt hỗ trợ Method Security; với cấu hình mặc định, các annotation như `@PreAuthorize` và `@PostAuthorize` được hỗ trợ. Các phương thức phải được gọi qua cơ chế Spring quản lý để advice chạy.
-- `oauth2ResourceServer().jwt(...)` cấu hình việc nhận access token JWT; nếu dùng opaque token, cấu hình introspection tương ứng.
-- `authenticated()` ở biên giúp buộc các endpoint API có credential được xác thực. **Rule chi tiết của nghiệp vụ được áp dụng tiếp tại service**, không vì thế mà endpoint thiếu route policy có thể bỏ qua bước xác thực.
-- `SessionCreationPolicy.STATELESS` nói rằng API không dựa vào HTTP session để xác thực các request kế tiếp. `SecurityContext` vẫn tồn tại trong quá trình xử lý một request.
-- Ví dụ này tắt CSRF vì giả định **chỉ nhận Bearer token do client tự đưa trong header**, không dùng cookie/session tự đính kèm để xác thực. Nếu ứng dụng có cookie hoặc phương thức xác thực browser tự gửi, phải bật/thiết kế CSRF protection phù hợp.
+- `@EnableMethodSecurity` activates Method Security support; under the default configuration, annotations such as `@PreAuthorize` and `@PostAuthorize` are enabled. Methods must be invoked via Spring-managed proxies for advice to run.
+- `oauth2ResourceServer().jwt(...)` configures accepting JWT access tokens; if using opaque tokens, configure introspection accordingly.
+- `authenticated()` at the edge forces API endpoints to receive verified credentials. **Detailed business rules are enforced downstream at the service**, so endpoints lacking route-level scope policies still cannot skip authentication.
+- `SessionCreationPolicy.STATELESS` indicates the API does not rely on HTTP sessions to authenticate subsequent requests. `SecurityContext` still exists during the processing of a single request.
+- This example disables CSRF assuming it **accepts only client-supplied Bearer tokens in headers**, with no automatically attached cookies/sessions for authentication. If the application uses cookies or browser-auto-sent credentials, appropriate CSRF protection must be enabled/designed.
 
-Cấu hình JWT thật phải kiểm issuer, chữ ký, thuật toán, khóa và thời hạn; cần **kiểm audience đúng API** bằng validator/chính sách tương ứng, vì không phải mọi cấu hình `issuer-uri` đều tự bảo đảm audience nghiệp vụ. Nếu token bị thu hồi cần ngăn sử dụng sớm, Resource Server phải có cơ chế revocation thích hợp ngoài việc đọc claims.
+Real JWT configuration must check issuer, signature, algorithm, keys, and expiration; **enforce exact API audience** using an appropriate validator/policy, because not every `issuer-uri` configuration automatically checks business audience. If revoked tokens must be blocked early, the Resource Server needs an appropriate revocation mechanism beyond reading claims.
 
-### 4.2. Chuyển quyền xuống service
+### 4.2. Moving permissions down to the service
 
 ~~~java
 @Service
@@ -172,24 +172,24 @@ public class OrderApplicationService {
 }
 ~~~
 
-Đây là **bước đầu**, giúp cả các controller khác cùng gọi service bị kiểm scope. Tuy nhiên nó **chưa an toàn cho môi trường đa tenant**: `findById` và `order.cancel()` chưa kiểm người gọi có quyền đối với đơn hàng này không. Phần tiếp theo sẽ bổ sung ownership/tenant và phòng lỗi đồng thời.
+This is a **first step**, ensuring other controllers calling the service also undergo scope checks. However, it is **not yet safe for multi-tenant environments**: `findById` and `order.cancel()` do not check whether the caller has rights on this order. The next section adds ownership/tenant checks and concurrency defenses.
 
-Một phương thức `public` được Spring quản lý và gọi qua Spring proxy là điểm đặt `@PreAuthorize` thường dễ dự đoán nhất. Cần quan sát kiến trúc lời gọi để bảo đảm annotation thực sự có hiệu lực.
+A Spring-managed `public` method invoked through a Spring proxy is the most predictable place to put `@PreAuthorize`. Inspect the call architecture to verify annotations actually take effect.
 
-## 5. Method Security phải kiểm được **đúng đối tượng**, không chỉ authority
+## 5. Method Security must check the **right object**, not just authority
 
-Thiết kế tốt thường dùng hai điều kiện:
+Good design typically uses two conditions:
 
-1. **Chức năng:** actor phải có `SCOPE_orders:read` hoặc `SCOPE_orders:write` theo access token đã xác thực.
-2. **Đối tượng:** actor được phép xem/sửa đơn hàng cụ thể dựa trên owner, tenant và business policy từ dữ liệu server kiểm soát.
+1. **Functional:** actor must carry `SCOPE_orders:read` or `SCOPE_orders:write` from a verified access token.
+2. **Object:** actor is allowed to view/modify the specific order based on owner, tenant, and business policies from server-controlled data.
 
-### 5.1. Chính sách từ principal đã xác thực
+### 5.1. Policy from verified principal
 
-Ví dụ API này chỉ chấp nhận JWT từ một issuer tin cậy. Claim `tenant_id` chỉ được dùng nếu Authorization Server có quy trình đáng tin để xác định tenant membership; user không được tự sửa nó như một metadata tùy ý.
+For example, this API accepts JWTs from a single trusted issuer. The `tenant_id` claim may be used only if the Authorization Server has a trusted process for determining tenant membership; users must not be able to edit it as arbitrary metadata.
 
 ~~~java
-// Các lớp OrderRepository, Order và OrderDto là kiểu domain minh họa.
-// Các import Java/Spring được lược bỏ.
+// OrderRepository, Order, and OrderDto are illustrative domain types.
+// Java/Spring imports are omitted.
 
 @Component("orderPolicy")
 public class OrderPolicy {
@@ -204,7 +204,7 @@ public class OrderPolicy {
             return false;
         }
 
-        Jwt jwt = jwtAuth.getToken();  // Đã được Resource Server xác thực.
+        Jwt jwt = jwtAuth.getToken();  // Already verified by Resource Server.
         String subject = jwt.getSubject();
         String tenantId = jwt.getClaimAsString("tenant_id");
 
@@ -218,11 +218,11 @@ public class OrderPolicy {
 }
 ~~~
 
-Quyền truy cập được kiểm dựa trên người dùng và tenant đã chuẩn hóa; không lấy `tenantId` hoặc `subject` trực tiếp từ URL/query/body do client khai. Nếu hỗ trợ **nhiều issuer**, `sub` không nhất thiết duy nhất toàn hệ thống: dùng cặp `(iss, sub)` hoặc mapping ổn định sang account nội bộ đã xác thực, và mở rộng khóa truy vấn phù hợp.
+Access permissions are checked based on normalized user and tenant; never take `tenantId` or `subject` directly from client-supplied URL/query/body values. If supporting **multiple issuers**, `sub` is not guaranteed globally unique: use the `(iss, sub)` pair or a stable mapping to a verified internal account, and widen query keys accordingly.
 
-`orderPolicy` là tên bean được gọi từ biểu thức SpEL. Mã trên chủ đích trả `false` nếu authentication thiếu hoặc không đúng loại mà chính sách này hỗ trợ; nếu resource server dùng **opaque token**, cần resolver riêng dựa trên `BearerTokenAuthentication`/principal đã được introspection kiểm tra, không ép kiểu JWT.
+`orderPolicy` is the bean name called from the SpEL expression. The code intentionally returns `false` if authentication is missing or not of the supported type; if the resource server uses **opaque tokens**, a dedicated resolver based on `BearerTokenAuthentication`/introspection-verified principal is needed instead of casting to JWT.
 
-### 5.2. Gắn policy vào phương thức service
+### 5.2. Attaching policy to a service method
 
 ~~~java
 @Service
@@ -238,8 +238,8 @@ public class OrderApplicationService {
         "@orderPolicy.canRead(authentication, #orderId)")
     @Transactional(readOnly = true)
     public OrderDto getOrder(UUID orderId) {
-        // Chỉ load bản ghi thuộc đúng actor, không dựa hoàn toàn
-        // vào lần kiểm authorization trước đó.
+        // Load only records belonging to the right actor, not relying solely
+        // on the prior authorization check.
         Authentication auth =
             SecurityContextHolder.getContext().getAuthentication();
 
@@ -262,13 +262,13 @@ public class OrderApplicationService {
 }
 ~~~
 
-Đây là ví dụ **đọc đơn hàng theo owner**. Trong dự án thực tế nên có `CurrentActorResolver` để tránh lặp logic lấy principal và bảo đảm actor được chuẩn hóa nhất quán; code minh họa giữ cả hai bước để người học nhìn thấy sự khác biệt giữa *pre-check* và truy vấn dữ liệu có ràng buộc.
+This is an example of **reading an order by owner**. In a real project, extract a `CurrentActorResolver` to avoid duplicating principal extraction and ensure consistent actor normalization; the illustrative snippet keeps both steps so learners see the difference between *pre-check* and constrained data queries.
 
-**Vì sao kiểm hai lần?** `@PreAuthorize` là cổng kiểm trước phương thức. Nhưng trạng thái quyền/tài nguyên có thể thay đổi giữa lần kiểm trong policy và lần đọc/ghi thực tế (TOCTOU – time of check to time of use). Truy vấn theo `tenantId`/`ownerSubject` tại thời điểm thực thi giúp thu hẹp rủi ro rò dữ liệu do query thiếu điều kiện, và với thao tác ghi quan trọng có thể cần atomic conditional update/lock/transaction phù hợp.
+**Why check twice?** `@PreAuthorize` is a pre-method gate. Yet permission/resource state can change between the policy check and the actual read/write (TOCTOU – time of check to time of use). Querying by `tenantId`/`ownerSubject` at execution time narrows the risk of leaks from unconstrained queries, and critical write operations may need atomic conditional updates/locks/transactions.
 
-Để SpEL nhận được tên tham số `#orderId`, dự án nên build với thông tin parameter names (ví dụ `-parameters`) hoặc dùng cách đặt tên tham số được Spring Security hỗ trợ như annotation `@P("orderId")`. Nếu tên tham số không được phát hiện, policy có thể nhận `null`, khiến kiểm tra quyền sai hoặc từ chối không như mong đợi.
+For SpEL to resolve `#orderId`, compile with parameter name info (e.g., `-parameters`) or use Spring Security's parameter naming annotation such as `@P("orderId")`. If parameter names are not discovered, the policy may receive `null`, causing erroneous checks or unexpected denials.
 
-### 5.3. Hủy đơn: quy tắc ghi phải được kiểm ở thời điểm thay đổi
+### 5.3. Canceling an order: write rules must be checked at mutation time
 
 ~~~java
 @PreAuthorize(
@@ -288,29 +288,29 @@ public void cancelOrder(UUID orderId) {
 }
 ~~~
 
-`canCancel`, `CurrentActor`, `currentActorResolver` và `cancelIfOwnedAndCancellable` là **API domain minh họa** phải được triển khai trong dự án. Phương thức repository cần thực hiện thay đổi có điều kiện theo `orderId`, tenant, owner và trạng thái cho phép hủy, chẳng hạn bằng câu lệnh `UPDATE ... WHERE id=? AND tenant_id=? AND owner_subject=? AND status='PENDING'` và kiểm số bản ghi cập nhật.
+`canCancel`, `CurrentActor`, `currentActorResolver`, and `cancelIfOwnedAndCancellable` are **illustrative domain APIs** to be implemented in the project. The repository method must perform a conditional update on `orderId`, tenant, owner, and cancellable status—for example, `UPDATE ... WHERE id=? AND tenant_id=? AND owner_subject=? AND status='PENDING'`—and inspect the updated row count.
 
-Ở đây:
+Here:
 
-- `@PreAuthorize` từ chối thao tác trước khi vào thân method nếu không có scope hoặc không đủ quyền theo policy.
-- Lệnh update có điều kiện bảo đảm không ghi nhầm tài nguyên khi trạng thái thay đổi sau lần pre-check.
-- Nếu business rule yêu cầu chặt hơn (ví dụ kiểm tồn kho hoặc tổng tiền), cần transaction/locking và xử lý concurrency đúng mức.
-- Có thể trả 403 hoặc 404 theo chính sách chống lộ sự tồn tại của tài nguyên; tránh log dữ liệu nhạy cảm khi từ chối.
+- `@PreAuthorize` rejects the call before entering the method body if missing the scope or denied by policy.
+- The conditional update prevents mutating the wrong resource if state changed after the pre-check.
+- If stricter business rules apply (e.g., checking inventory or totals), use appropriate transactions/locking and concurrency handling.
+- May return 403 or 404 per policy against disclosing resource existence; avoid logging sensitive data on denial.
 
-**Không dùng `hasAuthority("SCOPE_orders:write")` như sự thay thế cho kiểm ownership hoặc tenant.**
+**Never use `hasAuthority("SCOPE_orders:write")` as a substitute for ownership or tenant checks.**
 
-## 6. Các annotation Method Security và giới hạn của chúng
+## 6. Method Security annotations and their limitations
 
-| Annotation/cơ chế | Thời điểm áp dụng | Dùng khi nào | Giới hạn quan trọng |
+| Annotation/mechanism | When applied | When to use | Key limitations |
 |---|---|---|---|
-| `@PreAuthorize` | Trước khi phương thức được gọi. | Kiểm scope, role, tham số, gọi policy bean/ABAC. | Phải đi qua interceptor; điều kiện có thể lỗi thời khi dữ liệu đổi. |
-| `@PostAuthorize` | Sau khi phương thức trả kết quả. | Kiểm quyền dựa trên `returnObject` cho thao tác đọc có kiểm soát. | Đã chạy thân method; không ngăn side effect hoặc truy vấn dữ liệu diễn ra. |
-| `@PreFilter` | Lọc một collection/array tham số theo biểu thức phù hợp. | Giới hạn phần tử đầu vào trước xử lý. | Không thay thế validation và kiểm quyền trong transaction. |
-| `@PostFilter` | Lọc collection/stream kết quả. | Một số trường hợp trả danh sách nhỏ theo policy. | Dữ liệu có thể đã được tải; tốn hiệu năng, dễ quên phân trang, lọc muộn. |
-| `@Secured` | Kiểm authority trước phương thức theo cách tương đối đơn giản. | Legacy hoặc trường hợp kiểm role/authority tĩnh. | Cần bật hỗ trợ tương ứng, ít biểu đạt hơn `@PreAuthorize`. |
-| JSR-250 `@RolesAllowed` | Kiểm role theo quy tắc role của Spring. | Tích hợp hệ thống dùng chuẩn annotation JSR-250. | Cần bật JSR-250 method security; semantics role khác scope. |
+| `@PreAuthorize` | Before the method is called. | Check scopes, roles, parameters, invoke policy beans/ABAC. | Must pass through interceptor; conditions may become stale as data changes. |
+| `@PostAuthorize` | After the method returns a result. | Check permissions based on `returnObject` for controlled reads. | Method body has already run; does not stop side effects or data queries. |
+| `@PreFilter` | Filters a parameter collection/array per expression. | Restrict input elements prior to processing. | Does not replace validation and permission checks inside transactions. |
+| `@PostFilter` | Filters returned collection/stream. | Certain cases returning small policy-filtered lists. | Data has already been loaded; expensive, easy to break pagination, late filtering. |
+| `@Secured` | Checks authorities before method in a relatively simple way. | Legacy or static role/authority checks. | Requires enabling explicitly; less expressive than `@PreAuthorize`. |
+| JSR-250 `@RolesAllowed` | Checks roles per Spring role rules. | Integrating systems using standard JSR-250 annotations. | Requires enabling JSR-250 method security; role semantics differ from scopes. |
 
-Ví dụ `@PostAuthorize`:
+`@PostAuthorize` example:
 
 ~~~java
 @PostAuthorize("returnObject != null and " +
@@ -320,17 +320,17 @@ public OrderView fetchOrderView(UUID orderId) {
 }
 ~~~
 
-Mẫu này chỉ minh họa cú pháp `returnObject`; **không phải lựa chọn ưu tiên** cho dữ liệu nhạy cảm vì bản ghi đã được truy xuất trước khi kiểm và có thể có side effects. Nó còn giả định `authentication.name` tương thích với owner subject, điều này cần được chuẩn hóa đặc biệt ở hệ thống nhiều issuer/tenant. Nên ràng buộc truy vấn và quyền **trước khi tải** khi có thể.
+This pattern only illustrates `returnObject` syntax; **it is not the preferred choice** for sensitive data because the record has already been fetched before checking and side effects may have occurred. It also assumes `authentication.name` matches the owner subject, which requires special normalization in multi-issuer/multi-tenant systems. Constrain queries and permissions **before loading** whenever possible.
 
-Với danh sách rất lớn, đừng lấy toàn bộ dữ liệu rồi dựa vào `@PostFilter` để loại phần không được xem: điều đó gây tải lớn, có thể sai phân trang và phơi dữ liệu qua code chạy trước filter. Lọc bằng điều kiện tenant/ownership trong truy vấn database thường phù hợp hơn.
+For very large lists, never fetch all records and rely on `@PostFilter` to discard unauthorized ones: that causes heavy load, breaks pagination, and exposes data to code running before the filter. Filtering with tenant/ownership conditions in the database query is far better.
 
-Trong Spring Security 6, `@EnableMethodSecurity(securedEnabled = true, jsr250Enabled = true)` có thể bật những nhóm annotation bổ sung khi cần. Nếu chỉ dùng `@PreAuthorize` và `@PostAuthorize`, cấu hình `@EnableMethodSecurity` mặc định thường là đủ.
+In Spring Security 6, `@EnableMethodSecurity(securedEnabled = true, jsr250Enabled = true)` can enable additional annotation sets when needed. If using only `@PreAuthorize` and `@PostAuthorize`, default `@EnableMethodSecurity` is usually sufficient.
 
-## 7. Giới hạn quan trọng: Spring AOP proxy không chặn mọi lời gọi
+## 7. Critical limitation: Spring AOP proxies do not intercept every call
 
-Đây là nguồn lỗi bảo mật phổ biến khi đưa annotation vào service nhưng không kiểm đường gọi thật.
+This is a common source of security bugs when annotations are added to services without checking real call paths.
 
-### 7.1. Self-invocation bỏ qua advice ở mô hình proxy
+### 7.1. Self-invocation bypasses advice in proxy mode
 
 ~~~java
 @Service
@@ -338,20 +338,20 @@ public class BillingService {
 
     public void processBatch(List<UUID> ids) {
         for (UUID id : ids) {
-            this.refundInvoice(id); // Gọi nội bộ cùng instance.
+            this.refundInvoice(id); // Internal call on same instance.
         }
     }
 
     @PreAuthorize("hasAuthority('SCOPE_billing:refund')")
     public void refundInvoice(UUID invoiceId) {
-        // Logic hoàn tiền.
+        // Refund logic.
     }
 }
 ~~~
 
-Trong mô hình Spring AOP proxy mặc định, `processBatch` gọi `this.refundInvoice(...)` **không đi qua proxy**, do đó không chạy interceptor gắn với `@PreAuthorize` trên `refundInvoice`. Nếu không có kiểm quyền ở nơi khác, code có thể hoàn tiền trái policy.
+In default Spring AOP proxy mode, `processBatch` calling `this.refundInvoice(...)` **does not go through the proxy**, and therefore does not trigger the `@PreAuthorize` interceptor on `refundInvoice`. Without permission checks elsewhere, code could issue unauthorized refunds.
 
-**Cách sửa:** đặt `refundInvoice` trong một Spring bean riêng và gọi qua bean được inject, hoặc thiết kế một public use case method ở ranh giới ngoài có policy bao trùm. Không dùng thủ thuật lấy self-proxy như phương án mặc định nếu có thể thiết kế rõ ràng bằng dịch vụ riêng.
+**Fix:** place `refundInvoice` in a separate Spring bean and invoke it via an injected bean, or design a public use-case method at the outer boundary carrying the overarching policy. Avoid self-proxy workarounds as a default when a clean separate service works.
 
 ~~~java
 @Service
@@ -373,102 +373,102 @@ class BatchRefundService {
 
     public void processBatch(List<UUID> ids) {
         for (UUID id : ids) {
-            refunds.refund(id); // Đi qua proxy của RefundService.
+            refunds.refund(id); // Goes through RefundService proxy.
         }
     }
 }
 ~~~
 
-Ví dụ này vẫn cần chính sách để **ai được phép gọi `processBatch`** và cần ràng buộc quyền với từng hóa đơn; việc di chuyển phương thức chỉ giải quyết vấn đề proxy interception, không tự giải quyết ownership.
+This example still requires a policy governing **who may call `processBatch`** and per-invoice permission constraints; moving the method solves only proxy interception, not ownership.
 
-### 7.2. Method visibility, final và Spring bean lifecycle
+### 7.2. Method visibility, final, and Spring bean lifecycle
 
-- Phương thức `private` không thể được advice qua Spring AOP proxy thông thường; gọi nội bộ private method cũng không qua proxy.
-- Với proxy tạo subclass, phương thức `final` và class `final` không thể override để chèn advice; Kotlin mặc định final nên cần cấu hình Spring plugin/all-open hoặc cách tổ chức bean tương thích.
-- Các phương thức trên đối tượng tạo bằng `new` không do Spring quản lý sẽ không có advice.
-- Với JDK dynamic proxy, lời gọi qua interface/proxy cần được xét theo kiểu bean và phương thức được expose; đừng dựa vào việc annotation “nằm trên file” mà bỏ qua cơ chế thực tế.
-- Lời gọi trong constructor hoặc giai đoạn khởi tạo bean có thể xảy ra trước khi proxy/interceptor sẵn sàng.
-- Spring AOP có các biến thể proxy và giới hạn riêng; nếu dự án dùng AspectJ weaving, đặc điểm interception có thể khác. Cần xác nhận chế độ đang dùng.
+- `private` methods cannot be advised by standard Spring AOP proxies; internal calls to private methods also bypass proxies.
+- With subclass-based proxies, `final` methods and `final` classes cannot be overridden to insert advice; Kotlin classes/methods are final by default, requiring the Spring all-open plugin or compatible bean structuring.
+- Methods on objects instantiated with `new` outside Spring management receive no advice.
+- With JDK dynamic proxies, calls through interfaces/proxies depend on bean type and exposed methods; never rely on an annotation merely "sitting in the file" while ignoring runtime mechanics.
+- Calls inside constructors or bean initialization phases may happen before proxies/interceptors are ready.
+- Spring AOP has distinct proxy modes and constraints; if a project uses AspectJ weaving, interception characteristics differ. Confirm the active mode.
 
-**Cần integration test gọi qua bean thật lấy từ Spring context**, để chứng minh annotation có hiệu lực. Chỉ gọi trực tiếp `new OrderService(...)` trong unit test không kiểm được Method Security.
+**Write integration tests calling through real beans obtained from the Spring context** to prove annotations take effect. Calling `new OrderService(...)` directly in unit tests does not test Method Security.
 
-### 7.3. Khi một service public gọi nhiều bước nội bộ
+### 7.3. When a public service invokes multiple internal steps
 
-Annotation ở một phương thức public là **cổng bảo vệ** cho logic mà nó gọi. Không nhất thiết phải gắn annotation trên mọi private helper. Tuy nhiên, mỗi public use case có thể được gọi độc lập từ entry point khác cần một policy đủ chặt. Thiết kế ranh giới theo hành động nghiệp vụ dễ kiểm chứng hơn việc đánh dấu ngẫu nhiên từng helper.
+An annotation on a public method acts as a **gate** for the logic it invokes. It is unnecessary to annotate every private helper. However, every public use case that could be called independently from another entry point needs a sufficiently strict policy. Designing boundaries around business actions is easier to verify than scattering annotations on arbitrary helpers.
 
-## 8. Không có HTTP request thì lấy Authentication từ đâu?
+## 8. Without an HTTP request, where does Authentication come from?
 
-Bảo vệ service làm phát sinh câu hỏi thực tế: job scheduler, Kafka listener, batch, event consumer hoặc một luồng nền có thể gọi service. Những luồng này không mặc nhiên có người dùng đăng nhập hoặc access token của HTTP request.
+Protecting services raises a practical question: job schedulers, Kafka listeners, batch jobs, event consumers, or background threads may invoke the service. These flows do not automatically possess a logged-in user or an HTTP request's access token.
 
-| Nguồn gọi | Vấn đề | Hướng xử lý |
+| Call source | Challenge | Approach |
 |---|---|---|
-| REST/GraphQL qua Resource Server | Có Bearer token sau khi xác thực. | Dùng `SecurityContext` do Spring Security thiết lập; service áp dụng policy. |
-| Kafka/RabbitMQ consumer | Message có thể do tác nhân khác tạo; không có HTTP `SecurityContext` mặc định. | Xác thực nguồn message/danh tính workload, validate payload, dùng policy cho actor hệ thống hoặc user delegation đã được kiểm chứng. |
-| Scheduler/batch | Không có user tương tác. | Thiết kế system use case riêng với quyền hẹp, có audit và ownership phù hợp. |
-| `@Async`, executor, `CompletableFuture` | Chuyển thread có thể mất context. | Nếu cần, dùng cơ chế truyền SecurityContext được Spring Security hỗ trợ; xác định vòng đời và kiểm lại quyền khi phù hợp. |
-| RPC nội bộ | Có thể bị gọi từ một service khác. | Xác thực service identity/access token đúng audience và phân quyền tại service. |
-| Test hoặc import script | Có thể gọi trực tiếp bean. | Không dùng đường bypass lén qua service không bảo vệ; định nghĩa capability và policy đúng nhu cầu. |
+| REST/GraphQL via Resource Server | Carries Bearer token after verification. | Use `SecurityContext` set by Spring Security; service enforces policy. |
+| Kafka/RabbitMQ consumer | Messages may originate from other actors; no default HTTP `SecurityContext`. | Authenticate message source/workload identity, validate payload, apply system-actor or verified user-delegation policy. |
+| Scheduler/batch | No interactive user. | Design dedicated system use case with narrow permissions, auditing, and appropriate ownership rules. |
+| `@Async`, executor, `CompletableFuture` | Thread handoffs can lose context. | If needed, use Spring Security-supported SecurityContext propagation; manage lifecycle and re-verify permissions when appropriate. |
+| Internal RPC | May be called by another service. | Authenticate service identity/access token with right audience and authorize in the service. |
+| Tests or import scripts | May invoke beans directly. | Never leave covert unguarded bypasses; define capabilities and policies matching real needs. |
 
-**Không coi message chứa `userId` hoặc header `X-User-Role` là danh tính đáng tin chỉ vì nó xuất phát từ hệ thống nội bộ.** Nếu cần thực hiện công việc thay mặt người dùng, phải có cơ chế delegation được xác minh, ghi lại actor gốc và giới hạn quyền tương ứng; chỉ truyền một chuỗi user ID không đủ.
+**Do not treat a message containing `userId` or an `X-User-Role` header as a trusted identity simply because it came from an internal system.** If work must run on behalf of a user, use a verified delegation mechanism, record the original actor, and constrain permissions accordingly; passing a bare user ID string is insufficient.
 
-Truyền `SecurityContext` sang thread pool có thể giúp một tác vụ ngắn giữ context đúng tại thời điểm khởi tạo, nhưng cũng có rủi ro **quyền cũ**: user có thể bị vô hiệu hóa hoặc token hết hạn trước khi tác vụ chạy. Với job dài hoặc thao tác tài chính, cần mô hình ủy quyền độc lập và kiểm tra quyền tại thời điểm thực thi theo yêu cầu.
+Propagating `SecurityContext` to a thread pool can preserve context at launch for short tasks, yet risks **stale permissions**: the user may be disabled or the token may expire before the task runs. Long-running jobs or financial actions require an independent authorization model and execution-time checks.
 
-Spring WebFlux sử dụng `ReactiveSecurityContextHolder` và Reactor Context, không thể giả định `SecurityContextHolder` dựa trên `ThreadLocal` trong Servlet luôn đúng với reactive pipeline.
+Spring WebFlux uses `ReactiveSecurityContextHolder` and Reactor Context; never assume Servlet's `ThreadLocal`-based `SecurityContextHolder` works in reactive pipelines.
 
-## 9. Không dùng Method Security để “hợp thức hóa” token sai
+## 9. Do not use Method Security to "legitimize" invalid tokens
 
-Một access token JWT có thể đã được parse ra `scope=orders:read` nhưng **chưa được xác thực**. Không dùng claims đó để tạo `Authentication` hoặc tự điền `SecurityContextHolder` trước khi service chạy.
+A JWT access token might be parsed to extract `scope=orders:read` while **still unverified**. Never use unverified claims to construct an `Authentication` or populate `SecurityContextHolder` before running a service.
 
-Các bước cần tách rõ:
+Separate these steps cleanly:
 
-1. **Resource Server xác thực token:** JWT phải được kiểm chữ ký với thuật toán/khóa tin cậy, `iss`, thời hạn, `aud` và token purpose phù hợp; opaque token phải được introspect tại Authorization Server đáng tin và kiểm các attributes bắt buộc.
-2. **Ánh xạ authorities:** ví dụ `scope=orders:read` thành `SCOPE_orders:read` theo converter được cấu hình. Claim `roles` không tự biến thành `ROLE_ADMIN` và chỉ được dùng nếu issuer có thẩm quyền cấp role đó cho API.
-3. **Method Security kiểm chính sách chức năng:** `@PreAuthorize("hasAuthority('SCOPE_orders:read')")`.
-4. **Domain policy kiểm đối tượng:** tenant/ownership, trạng thái business và ràng buộc về đồng thời.
-5. **Quản lý vòng đời token:** nếu JWT ký còn hạn nhưng đã bị thu hồi, Resource Server cần cơ chế denylist/version/introspection hoặc TTL chấp nhận được. Method Security không tự phát hiện revoke chỉ vì có authority.
+1. **Resource Server authenticates the token:** JWTs must pass signature verification with trusted algorithms/keys, `iss`, lifetime, `aud`, and appropriate token purpose; opaque tokens must be introspected at a trusted Authorization Server with required attributes checked.
+2. **Authority mapping:** e.g., `scope=orders:read` maps to `SCOPE_orders:read` via configured converter. A `roles` claim does not automatically become `ROLE_ADMIN` and should be used only if the issuer is authoritative for granting that role to this API.
+3. **Method Security checks functional policy:** `@PreAuthorize("hasAuthority('SCOPE_orders:read')")`.
+4. **Domain policy checks the object:** tenant/ownership, business state, and concurrency constraints.
+5. **Token lifecycle management:** if a signed JWT is still unexpired after revocation, the Resource Server needs a denylist/version/introspection mechanism or acceptable TTL. Method Security does not detect revocation merely from authorities.
 
-**ID token của OIDC** chủ yếu dành cho client xác minh thông tin đăng nhập; **refresh token** thuộc luồng xin access token mới tại Authorization Server. Chúng không được dùng như Bearer access token của Resource Server nếu không có hợp đồng xác thực riêng phù hợp. Access token bị đánh cắp và phát lại vẫn có thể mang authority hợp lệ: phải bảo vệ token, rút ngắn TTL và áp dụng sender-constrained token/revocation khi phù hợp.
+**OIDC ID tokens** are primarily for clients to verify login details; **refresh tokens** belong to the flow requesting new access tokens at the Authorization Server. Neither may be used as a Resource Server Bearer access token without an explicit, appropriate validation contract. Stolen and replayed access tokens can still carry valid authorities: protect tokens, shorten TTLs, and apply sender-constrained tokens/revocation where appropriate.
 
-### Lỗi 401 và 403
+### 401 and 403 errors
 
-| Trường hợp | Kết quả thông thường |
+| Case | Typical outcome |
 |---|---|
-| Thiếu Bearer token trên endpoint yêu cầu xác thực | 401, có thể có `WWW-Authenticate: Bearer`. |
-| Token sai chữ ký, issuer, audience hoặc hết hạn | 401 tại bước xác thực. |
-| Token hợp lệ nhưng thiếu `SCOPE_orders:read` | 403 từ HTTP hoặc method security. |
-| Token có scope, nhưng đơn hàng thuộc tenant khác | 403 hoặc 404 theo policy nghiệp vụ. |
-| Lời gọi service không có Authentication (job nội bộ) | Bị từ chối theo method policy; exception mapping thành HTTP status chỉ áp dụng trong HTTP request. |
+| Missing Bearer token on an endpoint requiring authentication | 401, potentially with `WWW-Authenticate: Bearer`. |
+| Token with bad signature, issuer, audience, or expired | 401 at authentication step. |
+| Valid token lacking order-read scope | 403 from HTTP or method security. |
+| Token has scope, but order belongs to another tenant | 403 or 404 per business policy. |
+| Service call without Authentication (internal job) | Denied per method policy; HTTP status mapping applies only inside HTTP requests. |
 
-Spring Security `ExceptionTranslationFilter` và các handler phù hợp xử lý nhiều lỗi xác thực/phân quyền trong HTTP filter chain; exception từ service ngoài HTTP cần được xử lý trong job/consumer đúng cách, không mặc nhiên có mã HTTP 403.
+Spring Security's `ExceptionTranslationFilter` and handlers translate many authentication/authorization errors within the HTTP filter chain; exceptions from non-HTTP service calls must be handled appropriately by the job/consumer rather than assuming an HTTP 403 code.
 
-## 10. Giao dịch, TOCTOU và kiểm quyền trên dữ liệu
+## 10. Transactions, TOCTOU, and data-level permission checks
 
-Method Security chặn trước/ sau method, nhưng thời điểm kiểm quyền và thời điểm commit dữ liệu không nhất thiết trùng nhau.
+Method Security intercepts before/after methods, yet permission check time and data commit time do not necessarily coincide.
 
-Ví dụ: tại `T1` policy đọc đơn hàng thuộc user A. Ở `T2`, một quy trình chuyển ownership sang user B. Ở `T3`, phương thức vẫn cập nhật đơn hàng dựa trên kết quả `T1`. Nếu không có điều kiện tại truy vấn ghi, A có thể sửa dữ liệu đã không còn thuộc quyền.
+For example, at `T1` the policy verifies the order belongs to user A. At `T2`, another process transfers ownership to user B. At `T3`, the method still updates the order based on `T1`'s check. Without predicates in the write query, A can modify data they no longer own.
 
 ~~~text
 T1: @PreAuthorize -> order-42.owner = A -> allow
-T2: Transaction khác đổi owner order-42 thành B
+T2: Another transaction changes order-42 owner to B
 T3: UPDATE orders SET status='CANCELLED' WHERE id='order-42'
-    (Thiếu điều kiện owner/tenant/trạng thái)
-T4: Update thành công dù A không còn quyền
+    (Missing owner/tenant/status conditions)
+T4: Update succeeds even though A no longer has permission
 ~~~
 
-Các lựa chọn kỹ thuật gồm:
+Technical options include:
 
-- **Conditional update:** thêm điều kiện `tenant_id`, `owner_id`, trạng thái nghiệp vụ trong `WHERE`; kiểm số bản ghi bị thay đổi.
-- **Transactional locking/versioning:** dùng optimistic locking, row lock hoặc isolation phù hợp nếu nghiệp vụ đòi hỏi quyết định nhất quán hơn.
-- **Policy gắn vào truy vấn:** load/read dữ liệu bằng điều kiện giới hạn tenant/owner thay vì load rộng rồi lọc muộn.
-- **Phân biệt quyền trên actor và thuộc tính object:** một service có `@PreAuthorize` vẫn phải xác minh trạng thái business có thể thay đổi lúc commit.
+- **Conditional update:** include `tenant_id`, `owner_id`, and business state in `WHERE`; inspect affected row count.
+- **Transactional locking/versioning:** use optimistic locking, row locks, or appropriate isolation if business logic requires stronger decision consistency.
+- **Query-embedded policies:** load/read data with tenant/owner predicates rather than over-fetching and filtering late.
+- **Distinguish actor permissions from object attributes:** a service with `@PreAuthorize` must still verify business states that can change before commit.
 
-Method Security và transaction advice đều dùng AOP; thứ tự advice có thể ảnh hưởng việc kiểm quyền xảy ra ngoài hay trong transaction. Không tự giả định mọi `@PreAuthorize` chạy dưới cùng transaction isolation với thao tác ghi; kiểm chứng cấu hình `@Order`/advice và điều kiện database thật khi yêu cầu chặt chẽ.
+Both Method Security and transaction advice use AOP; advice ordering affects whether permission checks happen inside or outside the transaction. Never assume `@PreAuthorize` always runs under the same transaction isolation as the write; verify `@Order`/advice configuration and actual database constraints when strict consistency is required.
 
-## 11. Thiết kế policy dễ bảo trì và dễ kiểm toán
+## 11. Designing maintainable and auditable policies
 
-### 11.1. Nên dùng policy bean thay vì SpEL quá dài
+### 11.1. Prefer policy beans over overly long SpEL
 
-Có thể viết:
+You can write:
 
 ~~~java
 @PreAuthorize("@orderPolicy.canCancel(authentication, #orderId)")
@@ -477,7 +477,7 @@ public void cancelOrder(UUID orderId) {
 }
 ~~~
 
-Chính sách trong `OrderPolicy` có thể kiểm scope, tenant, ownership và trạng thái đơn hàng. Nếu chọn cách này, phải đảm bảo bean **không bỏ qua bước kiểm scope**. Với hành động nhạy cảm, ví dụ kết hợp:
+Logic inside `OrderPolicy` can check scope, tenant, ownership, and order status. If taking this approach, ensure the bean **never omits scope checks**. For sensitive actions, combine them, e.g.:
 
 ~~~java
 @PreAuthorize(
@@ -485,31 +485,31 @@ Chính sách trong `OrderPolicy` có thể kiểm scope, tenant, ownership và t
     "@orderPolicy.canCancel(authentication, #orderId)")
 ~~~
 
-Đưa logic phức tạp vào policy/service rõ ràng giúp kiểm thử từng điều kiện và tránh phải sao chép biểu thức dài trên nhiều phương thức.
+Moving complex logic into an explicit policy/service makes each condition testable and avoids duplicating long expressions across many methods.
 
-### 11.2. Xác định phạm vi quyền ở từng tầng
+### 11.2. Define permission scope at each layer
 
-- **Scope:** quyền của access token để gọi chức năng (ví dụ `orders:write`).
-- **Role:** vai trò được cấp trong ứng dụng (ví dụ `ROLE_SUPPORT`), phải đến từ nguồn role đáng tin.
-- **ABAC:** quyết định từ actor, đối tượng, tenant, trạng thái và các thuộc tính liên quan.
-- **System capability:** quyền xử lý công việc nền cụ thể, được cấp riêng và có audit.
-- **Ownership:** điều kiện cụ thể trên bản ghi, không mặc nhiên suy ra từ scope.
+- **Scope:** access token permission to invoke a capability (e.g., `orders:write`).
+- **Role:** role granted within the application (e.g., `ROLE_SUPPORT`), originating from a trusted role source.
+- **ABAC:** decisions combining actor, object, tenant, state, and relevant attributes.
+- **System capability:** permission to run a specific background task, granted separately and audited.
+- **Ownership:** record-level condition, never implicitly inferred from scopes.
 
-Không trộn role của ứng dụng khác, issuer khác hoặc tenant khác thành role cục bộ chỉ vì claim trùng tên. Với hệ thống hỗ trợ nhiều issuer, cần định danh người dùng ổn định và namespace phù hợp.
+Never merge roles from another application, another issuer, or another tenant into local roles just because claim names match. For multi-issuer systems, establish stable user identifiers and appropriate namespaces.
 
-### 11.3. Tránh lỗi phủ sóng annotation
+### 11.3. Avoiding annotation coverage gaps
 
-Không có bảo đảm rằng mọi method trong ứng dụng đều có security annotation. Một số use case cho phép public, một số yêu cầu quyền; hãy xác định danh mục service boundary và tiêu chí “chặn mặc định”, kiểm thử những hành động nhạy cảm. Ở HTTP level, `anyRequest().denyAll()` giúp phát hiện route mới chưa khai báo, nhưng ở service level cần review và test vì một method public không có annotation có thể được gọi từ nơi khác.
+There is no guarantee that every method in an application carries a security annotation. Some use cases are public while others require permissions; maintain a catalog of service boundaries and a "deny-by-default" baseline, and test sensitive actions. At the HTTP layer, `anyRequest().denyAll()` catches undeclared new routes, while at the service layer reviews and tests are essential because an unannotated public method can be called from elsewhere.
 
-Một lựa chọn tổ chức là public facade service có các method bảo vệ, còn domain helper chỉ được gọi thông qua facade. Không nên dựa duy nhất vào quy ước đặt tên hoặc comment “internal only” làm ranh giới bảo mật.
+One structural option is a public facade service carrying protected methods, with domain helpers called solely through the facade. Never rely solely on naming conventions or "internal only" comments as security boundaries.
 
-## 12. Kiểm thử bảo vệ nhiều entry point
+## 12. Testing multi-entry-point protection
 
-Kiểm thử cần bao phủ **đường đi thực tế qua Spring proxy**, không chỉ xem annotation có xuất hiện trong source code.
+Tests must cover **actual execution paths through Spring proxies**, not merely check that annotations appear in source code.
 
-### 12.1. Kiểm thử HTTP và authority
+### 12.1. Testing HTTP and authorities
 
-Với Spring Security Test, có thể mô phỏng một JWT đã xác thực tại lớp authorization:
+With Spring Security Test, simulate a verified JWT at the authorization layer:
 
 ~~~java
 mockMvc.perform(get("/api/orders/42")
@@ -531,108 +531,108 @@ mockMvc.perform(get("/api/orders/42")
     .andExpect(status().isForbidden());
 ~~~
 
-Đây là ví dụ kiểm **authorization**; cần fixture database sao cho đơn hàng 42 thuộc đúng owner/tenant ở trường hợp thành công. `jwt()` của Spring Security Test **không xác minh chữ ký hay audience**. Phải có integration test riêng đi qua `JwtDecoder` thật hoặc test introspection cho opaque token để chứng minh token sai bị từ chối.
+This example tests **authorization**; database fixtures must ensure order 42 belongs to that owner/tenant for the success case. Spring Security Test's `jwt()` **does not verify signatures or audience**. Separate integration tests running through the real `JwtDecoder` or opaque token introspection tests are required to prove invalid tokens are rejected.
 
-Một test có `@WithMockUser(authorities = "SCOPE_orders:read")` cũng không chứng minh một JWT thật đã được xác thực, và nếu `OrderPolicy` của ứng dụng yêu cầu `JwtAuthenticationToken` thì mock user không có kiểu principal đúng. Hãy tạo test fixture phù hợp policy đang kiểm.
+Similarly, a test using `@WithMockUser(authorities = "SCOPE_orders:read")` does not prove a real JWT was validated, and if the application's `OrderPolicy` expects `JwtAuthenticationToken`, a mock user lacks the required principal type. Match test fixtures to the policy under test.
 
-### 12.2. Test gọi service trực tiếp qua bean Spring
+### 12.2. Testing services directly via Spring beans
 
-Để phát hiện lỗi chỉ bảo vệ controller:
+To catch "controller-only protection" flaws:
 
-1. Tạo Spring test context có bật `@EnableMethodSecurity` và lấy `OrderApplicationService` từ dependency injection.
-2. Gọi service với `Authentication` thiếu `SCOPE_orders:read`; mong đợi `AccessDeniedException` trước khi repository xử lý.
-3. Gọi service với scope đúng nhưng sai owner/tenant; cũng phải bị từ chối.
-4. Gọi service bằng authenticated actor hợp lệ cho một order được phép; kiểm trả đúng dữ liệu.
-5. Gọi service từ một **controller thứ hai** hoặc adapter khác; policy phải vẫn được thực hiện.
-6. Tạo đường gọi self-invocation như ví dụ ở phần trước để xác định interceptor có thực sự được áp dụng hay không.
-7. Kiểm soát dọn `SecurityContextHolder` giữa các test; nếu tự đặt authentication, dùng `finally { SecurityContextHolder.clearContext(); }`.
+1. Create a Spring test context with `@EnableMethodSecurity` active and inject `OrderApplicationService` via dependency injection.
+2. Call the service with an `Authentication` lacking `SCOPE_orders:read`; expect `AccessDeniedException` before the repository runs.
+3. Call the service with the right scope but wrong owner/tenant; must also be denied.
+4. Call the service as a valid authenticated actor for a permitted order; verify correct data is returned.
+5. Invoke the service from a **second controller** or another adapter; the policy must still apply.
+6. Exercise a self-invocation path like the earlier example to determine whether the interceptor actually runs.
+7. Clean up `SecurityContextHolder` cleanly between tests; when setting authentication manually, use `finally { SecurityContextHolder.clearContext(); }`.
 
-Nếu test khởi tạo service bằng `new`, annotation proxy không hoạt động; đó có thể là unit test nghiệp vụ hữu ích nhưng **không phải test Method Security**.
+If a test instantiates the service with `new`, annotation proxies do not run; that can be a helpful business unit test, yet **it is not a Method Security test**.
 
-### 12.3. Test đường gọi không phải HTTP
+### 12.3. Testing non-HTTP call paths
 
-Với job/message listener, test cần chứng minh khi không có `Authentication` phù hợp, protected method bị từ chối theo policy; khi có system identity đã được xác thực và quyền hẹp, chỉ những hành động được ủy quyền mới chạy. Đừng làm test pass bằng cách vô điều kiện tạo user `admin` ở listener.
+For jobs/message listeners, tests must demonstrate that without an appropriate `Authentication`, protected methods are denied per policy; with an authenticated, narrowly scoped system identity, only delegated actions execute. Never make tests pass by unconditionally creating an `admin` user in the listener.
 
-### 12.4. Ma trận kết quả mong đợi
+### 12.4. Expected outcome matrix
 
-| Tình huống | Kết quả |
+| Scenario | Outcome |
 |---|---|
-| REST route yêu cầu xác thực, không có token | 401. |
-| Token sai audience/issuer/chữ ký | 401, trước khi tạo authority dùng được. |
-| Token hợp lệ thiếu scope đọc đơn hàng | 403 tại route hoặc service. |
-| Token hợp lệ có scope nhưng sai tenant/owner | Từ chối trong Method Security/domain policy. |
-| Một GraphQL resolver hoặc controller khác gọi cùng service | Vẫn bị kiểm policy ở service. |
-| `this.refundInvoice` self-invocation trong cùng bean | Test phải phát hiện nguy cơ interceptor bị bỏ qua và thiết kế lại. |
-| Service được gọi từ batch thiếu actor | Bị từ chối hoặc dùng system use case có chính sách được định nghĩa, không cấp quyền ngầm. |
-| Ownership thay đổi giữa pre-check và update | Truy vấn ghi có điều kiện/transaction ngăn cập nhật trái phép. |
-| Token đã bị revoke theo yêu cầu | Cơ chế revocation ở Resource Server từ chối token. |
-| HTTP test dùng `jwt()` giả lập | Chỉ xác minh policy; không coi là test chữ ký. |
+| REST route requires auth, no token | 401. |
+| Token with wrong audience/issuer/signature | 401, before usable authorities are built. |
+| Valid token lacking order-read scope | 403 at route or service. |
+| Valid token with scope, wrong tenant/owner | Denied in Method Security/domain policy. |
+| Another GraphQL resolver or controller calls same service | Still checked by service policy. |
+| `this.refundInvoice` self-invocation in same bean | Test must detect proxy-bypass risk and redesign. |
+| Service invoked from batch without actor | Denied or uses explicitly defined system use case, no implicit privileges. |
+| Ownership changes between pre-check and update | Conditional write query/transaction blocks unauthorized update. |
+| Token revoked as required | Resource Server revocation mechanism rejects token. |
+| HTTP test using mock `jwt()` | Verifies policy only; never treated as signature test. |
 
-## 13. Bài tập tình huống
+## 13. Scenario exercises
 
-### Tình huống A: một phương thức bị gọi qua hai controller
+### Scenario A: one method invoked via two controllers
 
-Controller A bảo vệ `/api/orders/{id}/cancel` bằng `SCOPE_orders:write`, rồi gọi `orderService.cancel(id)`. Controller B mới thêm `/api/support/orders/{id}/cancel` với `authenticated()` nhưng không có rule scope. Cả hai dùng cùng service chưa có annotation.
+Controller A protects `/api/orders/{id}/cancel` with `SCOPE_orders:write` and calls `orderService.cancel(id)`. A new Controller B adds `/api/support/orders/{id}/cancel` with `authenticated()` but no scope rule. Both share an unannotated service.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đường nào có thể gọi hủy đơn với quyền thấp hơn yêu cầu?
-2. Nên đặt điều kiện `SCOPE_orders:write` ở đâu để ràng buộc hành động hủy đơn?
-3. Nếu user có scope nhưng đơn của tenant khác, điều kiện nào còn thiếu?
-4. Nếu handler batch chạy không có người dùng HTTP, làm sao thể hiện actor hệ thống an toàn?
+1. Which path can trigger order cancellation with lower permissions than required?
+2. Where should the `SCOPE_orders:write` requirement be placed to constrain cancellation?
+3. If the user has the scope yet the order belongs to another tenant, what check is still missing?
+4. If a batch handler runs without an HTTP user, how do you represent the system actor safely?
 
-**Hướng giải:** Đường B có thể bỏ qua scope nếu service không kiểm. Đặt `@PreAuthorize`/policy ở public application service; thực hiện kiểm owner/tenant và atomic state update. Job cần policy và danh tính hệ thống rõ ràng, không dùng “permitAll để tiện chạy”.
+**Solution guide:** Path B can bypass the scope check if the service does not enforce it. Place `@PreAuthorize`/policies on the public application service; enforce owner/tenant checks and atomic state updates. Jobs need explicit policies and system identities—never `permitAll` for convenience.
 
-### Tình huống B: annotation có nhưng vẫn hoàn tiền trái phép
+### Scenario B: annotation present, yet unauthorized refunds occur
 
-Lập trình viên đặt `@PreAuthorize("hasAuthority('SCOPE_billing:refund')")` lên phương thức `refundInvoice` nhưng `processBatch` gọi `this.refundInvoice(id)` trong cùng bean.
+A developer places `@PreAuthorize("hasAuthority('SCOPE_billing:refund')")` on `refundInvoice`, but `processBatch` calls `this.refundInvoice(id)` in the same bean.
 
-**Câu hỏi:** Vì sao annotation không chặn như mong đợi? Cần sửa thiết kế lời gọi thế nào? Test nào phát hiện?
+**Questions:** Why did the annotation not block as expected? How must the call design be fixed? What test catches it?
 
-**Hướng giải:** Self-invocation không đi qua Spring proxy trong chế độ Spring AOP proxy mặc định. Chuyển lời gọi qua protected Spring bean riêng hoặc public use case boundary thích hợp; test gọi qua Spring context để xác minh interceptor và quyền trên từng invoice.
+**Solution guide:** Self-invocation bypasses the Spring proxy in default Spring AOP proxy mode. Route the call through a separate protected Spring bean or an appropriate public use-case boundary; test through the Spring context to verify interception and per-invoice permissions.
 
-### Tình huống C: pre-check đúng nhưng update vẫn sai
+### Scenario C: pre-check passes, yet update is still wrong
 
-Policy kiểm owner của order ở thời điểm T1 và chấp nhận. Trước khi service ghi ở T3, đơn được chuyển sang owner khác tại T2. Service cập nhật chỉ bằng `WHERE id = ?`.
+The policy checks order ownership at T1 and approves. Before the service writes at T3, the order is transferred to another owner at T2. The service updates solely by `WHERE id = ?`.
 
-**Câu hỏi:** Có phải `@PreAuthorize` đã “bị lỗi” không? Nên sửa ở tầng nào?
+**Questions:** Did `@PreAuthorize` "break"? At which layer should this be fixed?
 
-**Hướng giải:** Đây là vấn đề TOCTOU; pre-check đơn lẻ không tạo ra quyền bất biến qua thời gian. Dùng điều kiện owner/tenant/trạng thái trong truy vấn ghi, locking hoặc transaction isolation phù hợp; kiểm số dòng cập nhật.
+**Solution guide:** This is a TOCTOU issue; a single pre-check does not make permissions immutable over time. Include owner/tenant/status conditions in the write query, use locking or suitable transaction isolation, and inspect updated row counts.
 
-### Tình huống D: JWT hợp lệ nhưng dành cho API khác
+### Scenario D: valid JWT intended for another API
 
-Client gửi JWT có `scope=orders:read`, chữ ký đúng, nhưng `aud=["catalog-api"]`. Controller kiểm scope và service cũng có `@PreAuthorize("hasAuthority('SCOPE_orders:read')")`.
+A client sends a JWT with `scope=orders:read`, valid signature, yet `aud=["catalog-api"]`. The controller checks scope and the service also has `@PreAuthorize("hasAuthority('SCOPE_orders:read')")`.
 
-**Câu hỏi:** Có đủ an toàn không? Điều kiện nào phải từ chối token trước khi tới service?
+**Questions:** Is this secure enough? Which check must reject the token before it reaches the service?
 
-**Hướng giải:** Không. Token cần được Resource Server từ chối tại validation `aud` vì không dành cho `orders-api`; cả controller và Method Security chỉ phân quyền trên kết quả xác thực đã đáng tin.
+**Solution guide:** No. The Resource Server must reject the token at `aud` validation because it was not issued for `orders-api`; both controller and Method Security rely solely on already-trusted authentication results.
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-- [ ] Resource Server xác thực access token đúng issuer, audience, chữ ký/introspection, thời hạn và token purpose.
-- [ ] Scope trong access token được ánh xạ thành authorities theo hợp đồng, ví dụ `SCOPE_orders:read`; claim role chỉ dùng từ nguồn cấp quyền đáng tin.
-- [ ] HTTP route có quy tắc xác thực tối thiểu và chính sách mặc định hợp lý.
-- [ ] Các public application service thực hiện hành động nhạy cảm có Method Security hoặc policy kiểm tra quyền tương đương.
-- [ ] `@EnableMethodSecurity` được bật; test xác minh interceptor hoạt động trên bean/proxy thực.
-- [ ] Policy kiểm ownership/tenant bằng actor đã xác thực và dữ liệu server, không tin tham số từ client.
-- [ ] Với thao tác ghi, truy vấn/transaction xử lý rủi ro dữ liệu thay đổi giữa pre-check và commit.
-- [ ] Không có self-invocation/private/final/non-Spring object làm bỏ qua annotation ngoài dự kiến.
-- [ ] Job, message consumer, async và RPC có system identity/delegation phù hợp; context không bị rò sang request/task khác.
-- [ ] Logic trả collection có lọc ở database; tránh dựa hoàn toàn vào `@PostFilter` để bảo vệ dữ liệu lớn.
-- [ ] Có test đường gọi ngoài controller, test scope và owner, test decoder/audience và test revocation nếu yêu cầu.
-- [ ] Access/refresh/ID token có vòng đời riêng; không nhầm Method Security với chống token replay hoặc thu hồi token.
+- [ ] Resource Server validates access tokens for correct issuer, audience, signature/introspection, expiration, and token purpose.
+- [ ] Scopes in access tokens are mapped to authorities per contract, e.g., `SCOPE_orders:read`; role claims are accepted only from trusted authority sources.
+- [ ] HTTP routes have minimum authentication rules and sensible default-deny policies.
+- [ ] Public application services performing sensitive actions have Method Security or equivalent permission policies.
+- [ ] `@EnableMethodSecurity` is enabled; tests verify interceptors operate on real beans/proxies.
+- [ ] Policies check ownership/tenant using verified actors and server data, never trusting client parameters.
+- [ ] For write operations, queries/transactions handle the risk of data changing between pre-check and commit.
+- [ ] No self-invocation/private/final/non-Spring object paths unintentionally bypass annotations.
+- [ ] Jobs, message consumers, async flows, and RPCs use appropriate system identities/delegations; contexts do not leak across requests/tasks.
+- [ ] Collection-returning logic filters in the database; avoid relying solely on `@PostFilter` to protect large datasets.
+- [ ] Tests cover non-controller call paths, scopes and ownership, decoder/audience checks, and revocation where required.
+- [ ] Access/refresh/ID tokens maintain separate lifecycles; Method Security is not mistaken for token replay prevention or revocation.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Vì sao một controller có `@PreAuthorize` chưa bảo đảm cùng nghiệp vụ được bảo vệ nếu xuất hiện entry point khác?
-2. `@EnableMethodSecurity` và `@PreAuthorize` thực hiện chức năng nào trong request có access token?
-3. Tại sao `hasAuthority("SCOPE_orders:read")` chưa đủ cho endpoint đọc một đơn hàng?
-4. Điều gì xảy ra với `@PreAuthorize` khi `this.protectedMethod()` được gọi trong cùng bean?
-5. Tại sao không được lấy `tenant_id` từ query parameter để cấp quyền?
-6. `@PostAuthorize` có thể ngăn mọi side effect của phương thức vừa chạy không?
-7. Làm sao test được Method Security thật khi dùng Spring AOP?
-8. Khi job không có `SecurityContext` từ HTTP, cần làm gì để chạy use case một cách an toàn?
-9. Nếu JWT đúng scope nhưng sai audience, phải từ chối ở lớp nào?
-10. Khi ownership thay đổi giữa pre-check và transaction ghi, cần cơ chế nào bảo vệ?
+1. Why does a controller carrying `@PreAuthorize` not guarantee the same business operation is protected if another entry point is added?
+2. What functions do `@EnableMethodSecurity` and `@PreAuthorize` perform during a request carrying an access token?
+3. Why is `hasAuthority("SCOPE_orders:read")` insufficient for an endpoint reading a single order?
+4. What happens to `@PreAuthorize` when `this.protectedMethod()` is called inside the same bean?
+5. Why must `tenant_id` never be taken from a query parameter to grant access?
+6. Can `@PostAuthorize` prevent all side effects of the method that just ran?
+7. How do you verify real Method Security when using Spring AOP?
+8. When a job lacks an HTTP `SecurityContext`, what must be done to run a use case safely?
+9. If a JWT has the right scope but the wrong audience, at which layer must it be rejected?
+10. When ownership changes between a pre-check and a write transaction, what mechanism protects against it?
 
-**Ghi nhớ:** Controller và HTTP filter là các ranh giới quan trọng, nhưng **hành động nghiệp vụ cần được bảo vệ tại nơi nó có thể được gọi từ nhiều entry point**. Method Security đặt policy ở service; truy vấn và domain policy bảo vệ đúng đối tượng; Resource Server xác thực access token ở phía trước. Cả ba phải phối hợp để hệ thống không cấp quyền ngoài ý muốn, kể cả khi thêm route mới, chạy job, xử lý đồng thời hoặc nhận token không hợp lệ.
+**Key takeaway:** Controllers and HTTP filters are important boundaries, yet **business actions must be protected wherever they can be invoked across multiple entry points**. Method Security puts policies on services; queries and domain policies protect specific objects; Resource Servers validate access tokens upfront. All three must work together so the system never grants unintended access—even when adding new routes, running jobs, handling concurrency, or receiving invalid tokens.

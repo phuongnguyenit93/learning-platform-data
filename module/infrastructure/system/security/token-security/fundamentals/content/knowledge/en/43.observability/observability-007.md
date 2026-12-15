@@ -1,34 +1,34 @@
-# Log issuer, client ID và subject có kiểm soát
+# Controlled Logging of Issuer, Client ID, and Subject
 
-> **Chương:** Observability  
+> **Chapter:** Observability  
 > **Module:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS  
-> **Bối cảnh:** Quan sát vòng đời token bảo mật và hoạt động OAuth 2.0/OIDC; phân biệt JWT, opaque token, access token, refresh token; kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+> **Context:** Observing the secure token lifecycle and OAuth 2.0/OIDC operations; distinguishing JWTs, opaque tokens, access tokens, and refresh tokens; verifying claims, scopes, and audiences; storage, revocation, and preventing token theft or replay.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao log **issuer (iss), client ID và subject (sub)** hữu ích cho điều tra xác thực và phân quyền.
-2. Phân biệt dữ liệu được phép ghi log với credential hoặc claim nhạy cảm không được ghi.
-3. Thiết kế schema log có cấu trúc, allowlist field, mã hóa định danh và kiểm soát quyền truy cập.
-4. Chọn cách ghi issuer/client/subject theo mức độ nhạy cảm, nhu cầu correlation và yêu cầu riêng tư.
-5. Tránh đưa subject hoặc client ID vào metric labels gây cardinality cao và rò rỉ dữ liệu.
-6. Kiểm thử redaction, pseudonymization, retention, audit trail và khả năng điều tra sự cố mà không lưu raw token.
+1. Explain why logging **issuer (`iss`), client ID, and subject (`sub`)** is valuable for authentication and authorization investigations.
+2. Distinguish permitted log data from credentials or sensitive claims that must never be logged.
+3. Design a structured log schema, field allowlist, identifier pseudonymization, and access controls.
+4. Choose how to log issuer/client/subject based on sensitivity, correlation needs, and privacy requirements.
+5. Avoid placing subjects or client IDs into metric labels where they cause high cardinality and data leakage.
+6. Test redaction, pseudonymization, retention, audit trails, and incident investigation capabilities without storing raw tokens.
 
-## 1. Vì sao cần log issuer, client ID và subject?
+## 1. Why Log Issuer, Client ID, and Subject?
 
-Trong hệ thống OAuth 2.0/OIDC, một request thường đi qua nhiều thành phần: API gateway, resource server, authorization server, service-to-service client và các hệ thống quan sát. Khi có lỗi 401/403, token bị thu hồi hoặc một client gọi API bất thường, đội vận hành cần biết:
+In an OAuth 2.0/OIDC system, a request often traverses multiple components: an API gateway, resource server, authorization server, service-to-service clients, and observability platforms. When a `401`/`403` error occurs, a token is revoked, or a client calls an API abnormally, operations teams need to know:
 
-- Token được phát hành bởi **issuer** nào?
-- OAuth client nào đang yêu cầu token hoặc gọi resource?
-- Chủ thể **subject** nào được token đại diện?
-- Request được xác thực thành công hay thất bại?
-- Resource server đã chấp nhận audience/scope nào?
-- Quyết định authorization được đưa ra ở đâu và theo policy nào?
+- Which **issuer** issued the token?
+- Which OAuth **client** is requesting the token or calling the resource?
+- Which **subject** does the token represent?
+- Did the request authenticate successfully or fail?
+- Which audience/scope did the resource server accept?
+- Where and under which policy was the authorization decision made?
 
-Các trường **iss**, **client_id** và **sub** có giá trị trong correlation và audit. Nhưng chúng cũng có thể tiết lộ topology identity, tên ứng dụng nội bộ, định danh người dùng hoặc thông tin liên kết tài khoản. Vì vậy, log phải có mục đích rõ ràng, chỉ ghi các trường cần thiết, giới hạn người đọc và có thời hạn lưu phù hợp.
+The fields **`iss`**, **`client_id`**, and **`sub`** are valuable for correlation and auditing. Yet they can also expose identity topology, internal application names, user identifiers, or account linkage information. Therefore, logs must have a clear purpose, record only necessary fields, restrict reader access, and enforce appropriate retention periods.
 
-**Nguyên tắc:** Ghi lại *ngữ cảnh xác thực đã được xác minh* ở dạng có kiểm soát; không ghi credential dùng để chứng minh danh tính.
+**Principle:** Log *verified authentication context* in a controlled form; never log the credentials used to prove identity.
 
 ~~~mermaid
 flowchart LR
@@ -40,15 +40,15 @@ flowchart LR
     M --> MON["Metrics / dashboards"]
 ~~~
 
-Log, metric và audit event có mục đích khác nhau. Log có thể giữ chi tiết theo request với quyền truy cập hạn chế; metric nên tổng hợp theo nhãn ít giá trị; audit trail ghi các hành động bảo mật quan trọng với tính toàn vẹn và retention riêng.
+Logs, metrics, and audit events serve different purposes. Logs can retain per-request details under restricted access; metrics should aggregate over low-cardinality labels; audit trails record critical security actions with dedicated integrity and retention controls.
 
-## 2. Hiểu đúng issuer, client ID và subject
+## 2. Understanding Issuer, Client ID, and Subject Accurately
 
-### Issuer (iss)
+### Issuer (`iss`)
 
-**Issuer** định danh Authorization Server đã phát hành token. Resource server dùng issuer để chọn cấu hình tin cậy, public key/JWKS hoặc introspection endpoint phù hợp.
+**Issuer** identifies the Authorization Server that issued the token. Resource servers use the issuer to select the appropriate trust configuration, public keys/JWKS, or introspection endpoint.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -56,31 +56,31 @@ Ví dụ:
 }
 ~~~
 
-Có thể log một **issuer alias** đã đăng ký như **workforce-idp** thay vì URI đầy đủ. Alias giúp vận hành nhận diện nguồn token nhưng tránh vô tình đưa URL nội bộ, realm, tenant naming hoặc chi tiết triển khai vào log phổ thông.
+You can log a registered **issuer alias** such as `workforce-idp` instead of the full URI. Aliases help operations identify token origins while avoiding accidentally exposing internal URLs, realm names, tenant naming, or deployment details in general logs.
 
-Chỉ lấy issuer từ token **sau khi** token được xác minh theo cấu hình issuer được phép. Nếu token có issuer không được tin cậy, không dùng giá trị iss tự khai làm định danh đáng tin; ghi một mã như **untrusted_issuer** và một reason code phù hợp.
+Extract the issuer from a token **only after** the token has been verified against allowed issuer configurations. If a token carries an untrusted issuer, do not treat the self-asserted `iss` value as a trusted identifier; record a code such as `untrusted_issuer` and an appropriate reason code.
 
-### Client ID (client_id)
+### Client ID (`client_id`)
 
-**Client ID** định danh OAuth client đã đăng ký, ví dụ service, web application hoặc batch worker. Nó thường không phải secret, nhưng vẫn có thể tiết lộ tên ứng dụng, cấu trúc hệ thống, quan hệ giữa service hoặc môi trường.
+**Client ID** identifies the registered OAuth client, such as a service, web application, or batch worker. While usually not a secret, it can still reveal application names, system topology, service relationships, or environments.
 
-Nên ánh xạ client ID sang **client alias** được quản lý, ví dụ **orders-service-prod**, **mobile-app-prod** hoặc **partner-17**. Nếu cần giữ raw client ID cho điều tra, chỉ ghi ở audit stream được giới hạn quyền và có retention được phê duyệt.
+Map client IDs to managed **client aliases**, such as `orders-service-prod`, `mobile-app-prod`, or `partner-17`. If raw client IDs must be retained for investigation, log them only in access-restricted audit streams with approved retention.
 
-Không nhầm các khái niệm:
+Do not confuse related concepts:
 
-- **client_id** nhận diện OAuth client theo authorization server.
-- **sub** nhận diện subject của token theo issuer.
-- **azp** trong OpenID Connect có thể biểu diễn authorized party trong một số ID token.
-- **act** có thể biểu diễn actor trong một số token profile.
-- Workload identity từ mTLS/service mesh là danh tính kết nối, không tự động đồng nhất với OAuth client ID.
+- **`client_id`** identifies the OAuth client per the authorization server.
+- **`sub`** identifies the token's subject per the issuer.
+- **`azp`** in OpenID Connect may represent the authorized party in certain ID tokens.
+- **`act`** may represent the actor in certain token profiles.
+- Workload identity from mTLS/service mesh is connection identity, not automatically identical to the OAuth client ID.
 
-Không phải token nào cũng có mọi claim trên. Hãy theo token profile và metadata thực tế của Authorization Server.
+Not every token contains all of these claims. Follow the Authorization Server's actual token profile and metadata.
 
-### Subject (sub)
+### Subject (`sub`)
 
-**Subject** là định danh chủ thể mà token đại diện. Subject có thể là người dùng, service account hoặc một loại principal khác tùy grant và issuer.
+**Subject** is the identifier of the principal represented by the token. A subject may be a user, service account, or another principal type depending on the grant and issuer.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -89,63 +89,63 @@ Ví dụ:
 }
 ~~~
 
-Subject thường có khả năng liên kết tới tài khoản thật. Vì vậy, ghi raw subject trong mọi application log có thể tạo ra một kho dữ liệu theo dõi hành vi người dùng. Cách mặc định phù hợp hơn là dùng **subject reference đã pseudonymize** cho log vận hành thông thường; chỉ ghi raw subject trong audit có kiểm soát khi có yêu cầu nghiệp vụ/pháp lý rõ ràng.
+Subject is often linkable to a real account. Consequently, logging raw subjects across all application logs can create a behavioral tracking repository for users. A better default is to use a **pseudonymized subject reference** for routine operational logs; record raw subjects only in controlled audit logs when there is an explicit business or legal requirement.
 
-Subject chỉ được tin sau khi token hoặc introspection response được xác minh. Không lấy subject từ header như X-User-Id, request body hoặc trace baggage do client tự gửi.
+Trust the subject only after the token or introspection response has been verified. Never read subject from client-supplied headers like `X-User-Id`, request bodies, or trace baggage.
 
-## 3. Xác minh trước khi ghi log
+## 3. Verify Before Logging
 
-Log identity fields từ token trước khi xác thực có thể khiến hệ thống ghi nhận dữ liệu giả do attacker tự tạo. Một request có JWT giả với sub=admin không được tạo log như thể admin đã thực sự gọi API.
+Logging identity fields from a token prior to verification can cause the system to record forged data crafted by an attacker. A request bearing a forged JWT with `sub=admin` must never generate logs implying that `admin` actually called the API.
 
-### JWT access token
+### JWT Access Tokens
 
-Trước khi dùng claims cho log:
+Before using claims for logging:
 
-- Xác minh chữ ký bằng key thuộc issuer tin cậy.
-- Chỉ cho phép thuật toán đã cấu hình; không để token tự chọn thuật toán ngoài policy.
-- Kiểm tra **iss**, **aud**, **exp**, **nbf** nếu có và token profile.
-- Phân biệt access token với ID token; không dùng ID token thay access token cho resource API.
-- Ánh xạ client_id, sub, tenant và scope theo schema thực tế của issuer.
-- Nếu token không hợp lệ, chỉ log reason code và nguồn request ở mức an toàn; không tin claims chưa xác minh.
+- Verify the signature using a key belonging to a trusted issuer.
+- Allow only configured algorithms; never let the token choose algorithms outside policy.
+- Verify `iss`, `aud`, `exp`, `nbf` (if present), and the token profile.
+- Distinguish access tokens from ID tokens; never accept an ID token in place of an access token for resource APIs.
+- Map `client_id`, `sub`, tenant, and scope according to the issuer's actual schema.
+- If the token is invalid, log only the reason code and safe request origin; never trust unverified claims.
 
-### Opaque access token
+### Opaque Access Tokens
 
-Opaque token không thể tự giải mã để lấy claims. Resource server thường dùng introspection hoặc cơ chế tra cứu được bảo vệ. Chỉ ghi active, subject, client metadata hoặc scope sau khi introspection response được xác minh và gắn với request đang xử lý.
+Opaque tokens cannot be decoded locally to extract claims. Resource servers typically use introspection or a protected lookup mechanism. Only log `active`, subject, client metadata, or scopes after the introspection response has been verified and bound to the request in flight.
 
-Nếu introspection timeout hoặc lỗi, ghi trạng thái **introspection_unavailable** hoặc mã lỗi tương đương. Không suy ra subject/client từ chuỗi opaque token.
+If introspection times out or fails, log `introspection_unavailable` or an equivalent error code. Never infer subject/client from the opaque token string itself.
 
-### Client authentication
+### Client Authentication
 
-Khi log hoạt động ở token endpoint, client identity nên lấy từ kết quả xác thực client như HTTP Basic, private_key_jwt, mTLS hoặc cơ chế đã đăng ký. Không ghi client ID được lấy từ body request như một client đã xác thực trước khi credential được kiểm tra.
+When logging token endpoint activity, obtain client identity from the result of client authentication such as HTTP Basic, `private_key_jwt`, mTLS, or a registered mechanism. Never log a client ID read from the request body as an authenticated client before credentials have been verified.
 
-## 4. Phân loại dữ liệu: ghi gì và không ghi gì?
+## 4. Data Classification: What to Log and What Not to Log?
 
-| Trường | Log vận hành mặc định | Audit hạn chế | Lưu ý |
+| Field | Default Operational Log | Restricted Audit | Notes |
 |---|---|---|---|
-| Issuer alias | Có | Có | Alias từ registry tin cậy |
-| Raw issuer URI | Chỉ khi cần | Có thể | Có thể lộ realm/topology |
-| Client alias | Có | Có | Tên ổn định, không chứa secret |
-| Raw client_id | Tùy policy | Có thể | Có thể tiết lộ tên service/partner |
-| Raw subject | Thường không | Chỉ khi cần | Có thể là định danh cá nhân |
-| Subject reference HMAC | Có thể | Có thể | Pseudonymous, vẫn cần bảo vệ |
-| Audience/resource alias | Có | Có | Dùng giá trị đã đăng ký |
-| Scope/authority | Có chọn lọc | Có | Chỉ ghi scope cần thiết; tránh dump toàn bộ claims |
-| Token type | Có | Có | Ví dụ access_token, opaque/jwt |
-| Token expiry bucket | Có thể | Có thể | Tránh ghi claims không cần thiết |
-| Token value / Authorization header | **Không** | **Không** | Credential bearer |
-| Refresh token | **Không** | **Không** | Credential có thể cấp access token mới |
-| Client secret / password | **Không** | **Không** | Bí mật xác thực |
-| Private key / key material | **Không** | **Không** | Không ghi ở bất kỳ log nào |
-| Toàn bộ JWT payload | **Không** | **Không** | Có thể chứa PII và quyền nhạy cảm |
-| Raw cookie/session | **Không** | **Không** | Có thể cho phép chiếm phiên |
+| Issuer alias | Yes | Yes | Alias from trusted registry |
+| Raw issuer URI | Only when needed | Possible | May expose realm/topology |
+| Client alias | Yes | Yes | Stable name, contains no secrets |
+| Raw `client_id` | Policy-dependent | Possible | May reveal service/partner names |
+| Raw subject | Usually no | Only when needed | May be a personal identifier |
+| HMAC subject reference | Possible | Possible | Pseudonymous; still requires protection |
+| Audience/resource alias | Yes | Yes | Use registered values |
+| Scope/authority | Selective | Yes | Log only needed scopes; avoid dumping all claims |
+| Token type | Yes | Yes | E.g., `access_token`, `opaque`/`jwt` |
+| Token expiry bucket | Possible | Possible | Avoid logging unnecessary claims |
+| Token value / Authorization header | **No** | **No** | Bearer credential |
+| Refresh token | **No** | **No** | Credential capable of minting new access tokens |
+| Client secret / password | **No** | **No** | Authentication secret |
+| Private key / key material | **No** | **No** | Never log in any log |
+| Full JWT payload | **No** | **No** | May contain PII and sensitive permissions |
+| Raw cookie/session | **No** | **No** | Could enable session hijacking |
 
-Không nên log Authorization header, cookie, refresh token, client assertion, private key, secret hoặc toàn bộ request/response token endpoint. Việc log một JWT đã ký vẫn có thể làm lộ bearer credential; chữ ký không biến token thành dữ liệu công khai.
+Never log `Authorization` headers, cookies, refresh tokens, client assertions, private keys, secrets, or complete token endpoint request/response payloads. Logging even a signed JWT exposes a usable bearer credential; a signature does not turn a token into public data.
 
-## 5. Pseudonymization subject để correlation có kiểm soát
+## 5. Subject Pseudonymization for Controlled Correlation
 
-Nếu đội vận hành cần biết nhiều request có cùng subject mà không cần biết danh tính thật, có thể dùng **HMAC-SHA-256** với khóa pseudonymization được quản lý riêng.
+If operations teams need to know that multiple requests share the same subject without exposing real identity, use **HMAC-SHA-256** with a separately managed pseudonymization key.
 
-Ví dụ tạo subject reference:
+Example of generating a subject reference:
 
 ~~~text
 subject_ref = HMAC-SHA-256(
@@ -154,9 +154,9 @@ subject_ref = HMAC-SHA-256(
 )
 ~~~
 
-Các thành phần issuer và tenant giúp tránh va chạm giữa hai subject có cùng chuỗi ID nhưng thuộc issuer/tenant khác nhau. Environment giúp tách dữ liệu staging và production. Có thể thêm purpose/domain separator như **auth-log-subject-v1** để cùng một subject không tạo ra cùng reference trong các mục đích xử lý khác nhau.
+Including issuer and tenant prevents collisions between two subjects sharing the same ID string across different issuers or tenants. Including environment separates staging and production data. You can add a purpose/domain separator such as `auth-log-subject-v1` so the same subject does not yield the same reference across different processing contexts.
 
-### Ví dụ Java
+### Java Example
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -213,26 +213,26 @@ public final class SubjectPseudonymizer {
 }
 ~~~
 
-Khóa HMAC phải được lấy từ KMS/secret manager với quyền tối thiểu, không hardcode trong source code hoặc lưu chung với log. Tạo đối tượng Mac mới cho mỗi lần gọi vì Mac không được thiết kế để dùng đồng thời từ nhiều thread. Trong production, nên xử lý exception theo kiểu fail closed đối với việc phát hành subject reference, đồng thời tránh fallback sang ghi raw subject.
+The HMAC key must be retrieved from a KMS/secret manager with least-privilege permissions, never hardcoded in source code or stored alongside logs. Instantiate a new `Mac` per invocation because `Mac` is not designed for concurrent multi-threaded use. In production, handle exceptions by failing closed for emitting the subject reference and avoid falling back to logging the raw subject.
 
-### Pseudonymization không phải anonymization
+### Pseudonymization Is Not Anonymization
 
-HMAC subject reference vẫn có thể được dùng để liên kết hành vi của cùng một chủ thể qua nhiều sự kiện. Người có khóa hoặc quyền truy cập dữ liệu mapping có thể liên hệ reference với danh tính thật. Vì vậy:
+An HMAC subject reference can still link the actions of the same principal across multiple events. Anyone holding the key or access to mapping data can link the reference back to real identity. Therefore:
 
-- Xem subject reference là dữ liệu pseudonymous cần kiểm soát.
-- Không đưa reference vào dashboard công khai hoặc metric labels.
-- Giới hạn thời gian lưu và người có quyền tra cứu.
-- Có kế hoạch rotation khóa pseudonymization.
-- Ghi key version để diễn giải dữ liệu qua các giai đoạn đổi khóa.
-- Không dùng cùng một HMAC key cho log, analytics, marketing hoặc các mục đích khác.
+- Treat subject references as pseudonymous data requiring controls.
+- Never expose references in public dashboards or metric labels.
+- Restrict retention periods and lookup permissions.
+- Have a rotation plan for pseudonymization keys.
+- Log the key version so data can be interpreted across key rotation boundaries.
+- Never reuse the same HMAC key for logs, analytics, marketing, or other purposes.
 
-Nếu cần correlation ổn định trong một khoảng thời gian, key version có thể được giữ theo retention window. Khi rotate key, reference mới sẽ khác; không nên giữ khóa cũ vô thời hạn chỉ để duy trì khả năng liên kết.
+If correlation is needed over a specific period, a key version can be retained for that retention window. Upon key rotation, new references will differ; do not retain old keys indefinitely merely to preserve linkability.
 
-## 6. Thiết kế structured log schema
+## 6. Designing a Structured Log Schema
 
-Log nên là event có cấu trúc thay vì nối toàn bộ claims thành một chuỗi khó kiểm soát.
+Logs should be structured events rather than concatenating all claims into an unmanageable string.
 
-Ví dụ event an toàn:
+Example of a safe event:
 
 ~~~json
 {
@@ -254,29 +254,29 @@ Ví dụ event an toàn:
 }
 ~~~
 
-Giá trị trong ví dụ là dữ liệu giả. subject_ref không phải token và không thể dùng để gọi API, nhưng vẫn cần được bảo vệ như dữ liệu pseudonymous.
+Values in this example are dummy data. `subject_ref` is not a token and cannot be used to call APIs, yet it must still be protected as pseudonymous data.
 
-### Schema nên có các nhóm field
+### Field Groups a Schema Should Include
 
-| Nhóm | Field gợi ý | Mục đích |
+| Group | Suggested Fields | Purpose |
 |---|---|---|
-| Event | event, timestamp, outcome, reason_code | Hiểu điều gì đã xảy ra |
-| Request | trace_id, request_id, route, method | Correlate request |
-| Service | service, environment, deployment_version | Xác định thành phần xử lý |
-| Issuer | issuer_alias | Nhận diện nguồn token đã xác minh |
-| Client | client_alias, grant_type | Nhận diện OAuth client |
-| Subject | subject_ref, key_version | Correlation có kiểm soát |
-| Authorization | audience, scope_summary, policy_decision | Hiểu quyền được dùng |
-| Token metadata | token_format, token_type, expiry_bucket | Điều tra vòng đời token |
-| Failure | reason_code, validation_stage | Phân loại lỗi |
+| Event | `event`, `timestamp`, `outcome`, `reason_code` | Understand what happened |
+| Request | `trace_id`, `request_id`, `route`, `method` | Correlate requests |
+| Service | `service`, `environment`, `deployment_version` | Identify handling component |
+| Issuer | `issuer_alias` | Identify verified token source |
+| Client | `client_alias`, `grant_type` | Identify OAuth client |
+| Subject | `subject_ref`, `key_version` | Controlled correlation |
+| Authorization | `audience`, `scope_summary`, `policy_decision` | Understand permissions used |
+| Token metadata | `token_format`, `token_type`, `expiry_bucket` | Investigate token lifecycle |
+| Failure | `reason_code`, `validation_stage` | Classify errors |
 
-Không cần ghi tất cả field cho mọi event. Chỉ ghi trường liên quan tới quyết định và mục đích điều tra. Không serialize đối tượng Jwt, Authentication hoặc request security context trực tiếp vì có thể chứa token value và claims không cần thiết.
+You do not need to log every field on every event. Record only fields relevant to the decision and investigative purpose. Never serialize `Jwt`, `Authentication`, or request security context objects directly, as they may contain token values and unnecessary claims.
 
-## 7. Ví dụ ghi log trong Spring/Java
+## 7. Logging Example in Spring/Java
 
-Giả sử ứng dụng dùng Spring Security Resource Server và đã xác minh JWT trước khi controller/service được gọi. Có thể tạo một audit event từ các trường allowlist.
+Suppose an application uses Spring Security Resource Server and has already verified a JWT before invoking a controller or service. You can build an audit event from allowlisted fields.
 
-Ví dụ với SLF4J 2.x fluent logging:
+Example using SLF4J 2.x fluent logging:
 
 ~~~java
 import org.slf4j.Logger;
@@ -345,13 +345,13 @@ public class TokenAuditLogger {
 }
 ~~~
 
-Đây là ví dụ minh họa; cần điều chỉnh theo phiên bản Spring Security và SLF4J. IssuerRegistry, ClientRegistry và TenantRegistry phải ánh xạ từ metadata đã xác minh sang alias được quản lý. Hàm aliasForVerifiedClientOrUnknown xử lý trường hợp token không có claim client_id bằng một giá trị không định danh như unknown/not_applicable; không đoán từ header. tenantId truyền vào pseudonymizer phải là tenant context đã được server xác minh; log chỉ ghi tenant alias.
+This is an illustrative example; adjust it to your Spring Security and SLF4J versions. `IssuerRegistry`, `ClientRegistry`, and `TenantRegistry` must map verified metadata to managed aliases. `aliasForVerifiedClientOrUnknown` handles tokens lacking a `client_id` claim using a non-identifying value like `unknown`/`not_applicable`; never guess it from headers. `tenantId` passed to the pseudonymizer must be the server-verified tenant context; logs record only the tenant alias.
 
-Nếu ứng dụng dùng opaque token, tạo event từ Authentication/introspection metadata đã xác minh. Không cố gọi getToken() như JWT khi principal thực tế không phải JwtAuthenticationToken.
+If the application uses opaque tokens, build events from verified `Authentication`/introspection metadata. Never attempt to call `getToken()` as a JWT when the actual principal is not a `JwtAuthenticationToken`.
 
-### Log lỗi validation
+### Logging Validation Failures
 
-Với token sai chữ ký hoặc issuer không tin cậy, không được ghi subject/client claims chưa xác minh như danh tính thực. Ví dụ event lỗi:
+For tokens with invalid signatures or untrusted issuers, do not log unverified subject/client claims as real identities. Example failure event:
 
 ~~~json
 {
@@ -366,37 +366,37 @@ Với token sai chữ ký hoặc issuer không tin cậy, không được ghi su
 }
 ~~~
 
-Có thể log issuer alias dựa trên cấu hình request/route hoặc nguồn xác minh đã chọn, nhưng phải phân biệt rõ configured_issuer với verified_issuer. Không ghi sub từ token lỗi để tránh attacker làm bẩn audit bằng định danh tùy ý.
+You can log an issuer alias derived from request/route configuration or the selected verification source, while clearly distinguishing `configured_issuer` from `verified_issuer`. Never log `sub` from an invalid token to prevent attackers from polluting audits with arbitrary identifiers.
 
-## 8. Issuer và client ID: alias, normalization và allowlist
+## 8. Issuer and Client ID: Aliases, Normalization, and Allowlists
 
-Issuer/client ID nên được ánh xạ qua registry được cấu hình, thay vì tự động lấy bất kỳ chuỗi nào từ token rồi ghi nguyên văn.
+Issuer/client IDs should be mapped through a configured registry rather than taking arbitrary strings directly from tokens and logging them verbatim.
 
-### Issuer registry
+### Issuer Registry
 
-- Lưu danh sách issuer URI chính xác đã tin cậy.
-- Ánh xạ URI sang alias ngắn, ổn định.
-- Không tự normalize theo cách có thể làm hai issuer khác nhau trở thành một.
-- Không theo redirect hoặc URL do token tự khai để tải JWKS.
-- Với issuer không nhận diện, ghi untrusted cùng reason code.
+- Store an exact list of trusted issuer URIs.
+- Map URIs to short, stable aliases.
+- Do not normalize loosely in ways that could collapse two distinct issuers into one.
+- Never follow redirects or token-supplied URLs to fetch JWKS.
+- For unrecognized issuers, log `untrusted` alongside a reason code.
 
-### Client registry
+### Client Registry
 
-- Ánh xạ client ID đã xác minh sang alias vận hành.
-- Tách production/staging và môi trường đối tác.
-- Có trạng thái enabled/disabled và owner để hỗ trợ điều tra.
-- Không đưa secret, certificate private key hoặc assertion vào registry log.
-- Không ghi client ID tự khai từ request như một client đã xác thực.
+- Map verified client IDs to operational aliases.
+- Separate production/staging and partner environments.
+- Maintain `enabled`/`disabled` status and ownership metadata to support investigations.
+- Never put secrets, certificate private keys, or assertions into registry logs.
+- Never log a self-asserted client ID from a request as an authenticated client.
 
-### Chuẩn hóa và kiểm soát độ dài
+### Normalization and Length Control
 
-Giới hạn kích thước field log, lọc ký tự điều khiển và newline để tránh log injection. Không cắt chuỗi một cách tùy tiện trước khi kiểm tra alias vì có thể làm hai ID khác nhau trùng nhau. Dùng alias registry và mã reason cố định để giữ schema ổn định.
+Bound log field sizes, and filter control characters and newlines to prevent log injection. Do not arbitrarily truncate strings before looking up aliases, as truncation can cause two distinct IDs to collide. Use an alias registry and fixed reason codes to keep the schema stable.
 
-## 9. Không đưa subject/client ID vào metric labels
+## 9. Never Put Subject/Client ID into Metric Labels
 
-Metrics thường được lưu với nhãn (labels/tags). Nếu thêm subject hoặc client ID có số lượng lớn vào metric, cardinality tăng mạnh và có thể làm hệ thống metrics tốn bộ nhớ, chậm truy vấn hoặc từ chối ingest.
+Metrics are usually stored with labels/tags. Adding high-volume subjects or client IDs to metrics causes cardinality to spike, consuming excessive memory, slowing queries, or triggering ingestion rejections.
 
-**Không nên:**
+**Avoid:**
 
 ~~~text
 http_requests_total{
@@ -406,7 +406,7 @@ http_requests_total{
 }
 ~~~
 
-**Nên dùng nhãn có tập giá trị giới hạn:**
+**Use bounded-value labels instead:**
 
 ~~~text
 token_validation_total{
@@ -417,27 +417,27 @@ token_validation_total{
 }
 ~~~
 
-Ví dụ metric phù hợp:
+Suitable metric examples:
 
-- token_validation_total{issuer_alias, token_format, outcome, reason_code}
-- token_exchange_total{client_class, audience_alias, outcome}
-- token_introspection_duration_seconds{issuer_alias, outcome}
-- authorization_denied_total{service, policy_code, resource_type}
-- jwt_unknown_kid_total{issuer_alias}
+- `token_validation_total{issuer_alias, token_format, outcome, reason_code}`
+- `token_exchange_total{client_class, audience_alias, outcome}`
+- `token_introspection_duration_seconds{issuer_alias, outcome}`
+- `authorization_denied_total{service, policy_code, resource_type}`
+- `jwt_unknown_kid_total{issuer_alias}`
 
-Tránh label sub, raw client_id, token ID, email, tenant ID tự do hoặc URL đầy đủ có identifier. Nếu cần phân tích theo client, dùng client_class hoặc nhóm client có số lượng giới hạn.
+Avoid labels for `sub`, raw `client_id`, token ID, email, unbounded tenant IDs, or full URLs containing identifiers. If per-client breakdown is needed, use `client_class` or a bounded set of client groups.
 
-### Log và metric phục vụ hai nhu cầu khác nhau
+### Logs and Metrics Serve Different Needs
 
-- Log: chi tiết từng sự kiện, subject reference có kiểm soát, trace ID, reason code.
-- Metric: tổng hợp số lượng, latency và outcome với label cardinality thấp.
-- Trace: liên kết các service hop; chỉ thêm identity attributes nếu đã đánh giá privacy/cardinality, không gắn raw token.
+- **Logs:** per-event details, controlled subject reference, trace ID, reason code.
+- **Metrics:** aggregated counts, latency, and outcomes with low-cardinality labels.
+- **Traces:** connect service hops; add identity attributes only after privacy/cardinality review, and never attach raw tokens.
 
-Không dùng metrics như kho audit và không dùng log thay cho metric tổng hợp.
+Do not use metrics as an audit store, and do not use logs as a substitute for aggregated metrics.
 
-## 10. Correlation qua nhiều microservices
+## 10. Correlation Across Microservices
 
-Một request có thể đi qua gateway, Orders Service, Inventory Service và Payment Service. Để điều tra, cần correlation mà không chuyển token vào log.
+A request may traverse a gateway, Orders Service, Inventory Service, and Payment Service. Investigation requires correlation without leaking tokens into logs.
 
 ~~~mermaid
 sequenceDiagram
@@ -447,106 +447,106 @@ sequenceDiagram
     participant P as Payment Service
     G->>O: Request + trace context
     Note over G,O: Log issuer/client alias<br/>subject_ref + trace_id
-    O->>I: Request + token phù hợp Inventory API
-    Note over O,I: Giữ trace_id; không log bearer token
+    O->>I: Request + token suited for Inventory API
+    Note over O,I: Preserve trace_id; never log bearer token
     I-->>O: Response
-    O->>P: Request + token phù hợp Payment API
-    Note over O,P: Log actor/client alias<br/>subject_ref theo policy
+    O->>P: Request + token suited for Payment API
+    Note over O,P: Log actor/client alias<br/>subject_ref per policy
     P-->>O: Response
     O-->>G: Response
 ~~~
 
-### Trace ID không phải token ID
+### Trace ID Is Not a Token ID
 
-- **trace_id** liên kết các span của cùng một distributed trace.
-- **request_id** nhận diện một request hoặc operation theo quy ước hệ thống.
-- **subject_ref** liên kết sự kiện theo một subject đã pseudonymize.
-- **jti** là JWT ID nếu token có claim đó; không dùng nó thay trace ID và cân nhắc pseudonymize nếu cần ghi.
-- **access token** là credential; không đưa vào trace baggage, span event hoặc propagation header ngoài mục đích giao thức.
+- **`trace_id`** links spans within the same distributed trace.
+- **`request_id`** identifies a single request or operation per system convention.
+- **`subject_ref`** links events belonging to a pseudonymized subject.
+- **`jti`** is a JWT ID when the token includes that claim; never use it in place of a trace ID, and consider pseudonymization if it must be logged.
+- **`access token`** is a credential; never place it in trace baggage, span events, or propagation headers outside protocol needs.
 
-Không nhận trace context tùy ý từ Internet mà không kiểm soát kích thước và tính hợp lệ. W3C trace context là metadata tracing, không phải bằng chứng xác thực hoặc authorization.
+Do not accept arbitrary trace context from the Internet without bounding size and validity. W3C trace context is tracing metadata, not proof of authentication or authorization.
 
-### Token exchange
+### Token Exchange
 
-Khi service đổi token để gọi downstream, log có thể ghi:
+When a service exchanges a token to call a downstream service, logs can record:
 
-- Subject reference của chủ thể được đại diện.
-- Client alias/actor alias đã xác minh.
-- Audience alias của token mới.
-- Scope được cấp ở dạng allowlist hoặc summary.
-- Outcome và trace ID.
+- Pseudonymized subject reference of the represented principal.
+- Verified client alias/actor alias.
+- Audience alias of the newly issued token.
+- Granted scopes in allowlist or summary form.
+- Outcome and trace ID.
 
-Không log subject_token, actor_token, access_token mới hoặc refresh token. Nếu token exchange thất bại, ghi reason code như invalid_subject_token, unauthorized_client, invalid_target hoặc mã nội bộ đã chuẩn hóa, không ghi raw request body.
+Never log `subject_token`, `actor_token`, new `access_token`, or `refresh_token`. If token exchange fails, log a reason code such as `invalid_subject_token`, `unauthorized_client`, `invalid_target`, or a standardized internal code—never the raw request body.
 
-## 11. Phân loại event và reason code
+## 11. Event and Reason Code Classification
 
-Dùng reason code cố định để log có thể tổng hợp và cảnh báo mà không phải phân tích chuỗi lỗi tự do.
+Use fixed reason codes so logs can be aggregated and alerted on without parsing free-form error strings.
 
-| Event | Outcome/reason code gợi ý | Ý nghĩa |
+| Event | Suggested Outcome/Reason Code | Meaning |
 |---|---|---|
-| Token validation | validated | Token được chấp nhận |
-| Token validation | invalid_signature | Chữ ký không hợp lệ |
-| Token validation | untrusted_issuer | Issuer không nằm trong trust configuration |
-| Token validation | audience_mismatch | Token không dành cho API |
-| Token validation | expired | Token hết hạn |
-| Token validation | not_yet_valid | Token chưa có hiệu lực |
-| Token validation | revoked_or_inactive | Token không còn active |
-| Client authentication | invalid_client | Client không xác thực được |
-| Token exchange | exchange_denied | Policy không cho phép đổi token |
-| Authorization | insufficient_scope | Thiếu scope |
-| Authorization | tenant_mismatch | Tenant context không khớp |
-| Authorization | resource_access_denied | Không có quyền trên resource |
-| Introspection | introspection_unavailable | Không thể xác minh trạng thái token |
+| Token validation | `validated` | Token accepted |
+| Token validation | `invalid_signature` | Invalid signature |
+| Token validation | `untrusted_issuer` | Issuer not in trust configuration |
+| Token validation | `audience_mismatch` | Token not intended for this API |
+| Token validation | `expired` | Token expired |
+| Token validation | `not_yet_valid` | Token not yet valid |
+| Token validation | `revoked_or_inactive` | Token no longer active |
+| Client authentication | `invalid_client` | Client failed authentication |
+| Token exchange | `exchange_denied` | Policy disallowed token exchange |
+| Authorization | `insufficient_scope` | Missing required scope |
+| Authorization | `tenant_mismatch` | Tenant context mismatch |
+| Authorization | `resource_access_denied` | Lacks permission on resource |
+| Introspection | `introspection_unavailable` | Unable to verify token status |
 
-Không ghi toàn bộ exception message vào reason code vì message có thể chứa URL, request data, subject hoặc credential. Có thể lưu exception class và error category đã được lọc ở log kỹ thuật có quyền truy cập phù hợp.
+Do not put full exception messages into `reason_code` because messages may contain URLs, request data, subjects, or credentials. You may record the exception class and a filtered error category in technical logs with appropriate access controls.
 
-## 12. Quyền truy cập, retention và bảo vệ log
+## 12. Access Control, Retention, and Log Protection
 
-Log identity có thể chứa dữ liệu cá nhân hoặc thông tin nhạy cảm về hệ thống. Cần bảo vệ log như một tài sản bảo mật.
+Identity logs may contain personal data or sensitive system topology. Protect logs as security assets.
 
-### Access control
+### Access Control
 
-- Chỉ nhóm vận hành/security/audit có nhiệm vụ mới được đọc stream chứa subject reference.
-- Tách log vận hành phổ thông khỏi audit stream có raw subject nếu thực sự cần.
-- Dùng RBAC/ABAC, SSO và MFA cho hệ thống log.
-- Ghi audit việc tìm kiếm, export và truy cập log nhạy cảm.
-- Không cho mọi developer hoặc vendor có quyền đọc production identity logs mặc định.
-- Mã hóa khi truyền và khi lưu; quản lý khóa riêng với log data.
+- Only authorized operations/security/audit teams may read streams containing subject references.
+- Separate general operational logs from audit streams holding raw subjects if raw subjects are truly required.
+- Enforce RBAC/ABAC, SSO, and MFA on logging platforms.
+- Audit searches, exports, and access to sensitive logs.
+- Do not grant all developers or vendors default read access to production identity logs.
+- Encrypt in transit and at rest; manage keys separately from log data.
 
 ### Retention
 
-- Định nghĩa retention theo mục đích: troubleshooting, security investigation, audit và yêu cầu pháp lý.
-- Xóa hoặc aggregate dữ liệu khi hết thời hạn.
-- Không giữ raw subject lâu hơn nhu cầu được phê duyệt.
-- Kiểm tra bản sao ở backup, archive, SIEM và data lake; retention phải áp dụng cho toàn bộ bản sao.
-- Có quy trình legal hold nếu cần nhưng phải được kiểm soát và audit.
+- Define retention by purpose: troubleshooting, security investigation, auditing, and legal obligations.
+- Delete or aggregate data once retention expires.
+- Do not retain raw subjects longer than approved needs.
+- Check copies in backups, archives, SIEMs, and data lakes; retention must apply across all replicas.
+- Maintain a controlled, audited legal-hold process if required.
 
 ### Integrity
 
-Với audit event quan trọng, cân nhắc log append-only, immutable storage, checksum/signature hoặc cơ chế chống sửa/xóa tùy yêu cầu. Bảo vệ log khỏi service đang bị xâm nhập có thể ghi event giả; dùng workload identity và quyền ghi riêng theo nguồn.
+For critical audit events, consider append-only logs, immutable storage, checksums/signatures, or tamper-evident controls as required. Protect logs against a compromised service writing forged events by using workload identities and per-source write permissions.
 
-## 13. Log injection và dữ liệu do attacker kiểm soát
+## 13. Log Injection and Attacker-Controlled Data
 
-Các giá trị claim hoặc header có thể chứa ký tự điều khiển, newline, chuỗi rất dài hoặc Unicode khó phân biệt. Nếu log trực tiếp, attacker có thể tạo log giả, phá cấu trúc JSON hoặc làm sai dashboard.
+Claim or header values may contain control characters, newlines, very long strings, or confusable Unicode characters. If logged directly, an attacker can forge log entries, break JSON structure, or corrupt dashboards.
 
-Kiểm soát:
+Controls:
 
-- Chỉ lấy identity từ token đã xác minh hoặc client authentication result.
-- Ưu tiên alias registry thay vì log chuỗi tự do.
-- Validate độ dài và encoding; escape đúng theo JSON encoder.
-- Không nối chuỗi log bằng dữ liệu đầu vào chưa encode.
-- Giữ reason code trong enum/allowlist.
-- Giới hạn số field và kích thước event.
-- Kiểm thử CR/LF, control characters, Unicode confusables và duplicate header.
-- Không ghi raw token để debug parsing.
+- Derive identity only from verified tokens or client authentication results.
+- Prefer an alias registry over logging free-form strings.
+- Validate lengths and encodings; escape properly using a JSON encoder.
+- Never build log strings by concatenating unencoded input data.
+- Keep reason codes inside an enum/allowlist.
+- Limit field counts and event sizes.
+- Test CR/LF, control characters, Unicode confusables, and duplicate headers.
+- Never log raw tokens for parsing debug purposes.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 log.info("Authentication failed for subject: " + rawSubject);
 ~~~
 
-Cách tốt hơn là log field đã được xác minh/biến đổi bằng structured logger:
+A safer approach is logging verified/transformed fields with a structured logger:
 
 ~~~java
 log.atWarn()
@@ -557,65 +557,65 @@ log.atWarn()
     .log("Token rejected");
 ~~~
 
-Không dùng placeholder hoặc redaction sau khi đã ghi secret vào log sink; ngăn dữ liệu nhạy cảm đi vào event ngay từ đầu.
+Do not rely on placeholders or post-hoc redaction after a secret has already reached a log sink; prevent sensitive data from entering events at the source.
 
-## 14. Kiểm thử log không làm lộ credential
+## 14. Testing That Logs Do Not Leak Credentials
 
-Cần có automated tests xác nhận log schema và redaction.
+Automated tests must verify the log schema and redaction. Relying solely on code review and hoping developers will not add dangerous logs later is insufficient.
 
-| Test case | Cách thực hiện | Kết quả mong đợi |
+| Test Case | Execution | Expected Result |
 |---|---|---|
-| Token hợp lệ | Gửi JWT hợp lệ | Có issuer/client alias và subject_ref theo policy |
-| Token sai chữ ký | Sửa signature hoặc dùng key sai | Không log subject chưa xác minh |
-| Issuer lạ | Dùng issuer ngoài allowlist | issuer_alias=untrusted; reason code phù hợp |
-| Thiếu client_id | Dùng token profile không có claim đó | client_alias=unknown/not_applicable; không suy đoán |
-| Subject nhạy cảm | Subject có email/định danh cá nhân | Log phổ thông chỉ chứa subject_ref |
-| Raw Authorization header | Gửi bearer token | Không xuất hiện trong log |
-| Refresh token | Gọi token endpoint | Không xuất hiện trong log |
-| Client secret | Gửi credential sai | Không xuất hiện trong exception/log |
-| CR/LF injection | Claim/metadata có newline | Event vẫn là một record hợp lệ, field được encode |
-| Subject dài bất thường | Chuỗi vượt giới hạn | Bị từ chối hoặc xử lý theo policy, không làm phình log |
-| Pseudonymization key rotation | Đổi key version | Reference đổi theo version, không ghi raw subject |
-| Metric cardinality | Nhiều subject/client ID | Không tạo label theo subject/raw client ID |
-| Access control | User không có quyền tìm log | Bị từ chối và hành động bị audit |
-| Retention | Hết thời hạn | Dữ liệu bị xóa/aggregate theo policy |
+| Valid token | Send valid JWT | Contains issuer/client alias and `subject_ref` per policy |
+| Invalid signature token | Tamper signature or use wrong key | Does not log unverified subject |
+| Unknown issuer | Use issuer outside allowlist | `issuer_alias=untrusted`; appropriate reason code |
+| Missing `client_id` | Use token profile omitting that claim | `client_alias=unknown`/`not_applicable`; no guessing |
+| Sensitive subject | Subject contains email/personal identifier | Operational logs contain only `subject_ref` |
+| Raw Authorization header | Send bearer token | Never appears in logs |
+| Refresh token | Call token endpoint | Never appears in logs |
+| Client secret | Send invalid credential | Never appears in exceptions/logs |
+| CR/LF injection | Claim/metadata contains newline | Event remains a single valid record with encoded fields |
+| Oversized subject | String exceeds limit | Rejected or handled per policy without bloating logs |
+| Pseudonymization key rotation | Rotate key version | Reference updates by version; no raw subject logged |
+| Metric cardinality | Many subjects/client IDs | No labels created per subject or raw client ID |
+| Access control | Unauthorized user queries logs | Denied and action audited |
+| Retention | Retention window expires | Data deleted/aggregated per policy |
 
-### Kiểm tra log output bằng test appender
+### Verifying Log Output with a Test Appender
 
-Có thể dùng test appender hoặc in-memory log collector để thu event trong test. Sau khi gửi request có token giả, kiểm tra log:
+Use a test appender or in-memory log collector to capture events in tests. After sending requests with dummy tokens, assert:
 
-- Có event và reason code mong đợi.
-- Có issuer/client alias đúng khi token đã xác minh.
-- Subject chỉ xuất hiện dưới dạng pseudonymized reference trong log vận hành.
-- Không có chuỗi token, secret, cookie hoặc raw Authorization header.
-- Log event hợp lệ JSON và không thể bị tách thành record giả bằng newline.
-- Không có claims ngoài allowlist.
+- Expected events and reason codes are present.
+- Correct issuer/client aliases appear when tokens are verified.
+- Subjects appear only as pseudonymized references in operational logs.
+- No token strings, secrets, cookies, or raw `Authorization` headers exist.
+- Log events are valid JSON and cannot be split into forged records via newlines.
+- No claims outside the allowlist are logged.
 
-Không đưa token thật vào fixture. Dùng token giả với dữ liệu test không phải định danh người thật.
+Never place real tokens in test fixtures. Use dummy tokens containing test data that do not identify real people.
 
-## 15. Ví dụ điều tra sự cố
+## 15. Incident Investigation Examples
 
-### Tình huống A — Một client liên tục nhận 401
+### Scenario A — One Client Repeatedly Receives 401
 
-Dashboard metric cho thấy token_validation_total với issuer_alias=partner-idp và outcome=failure tăng. Log event cho thấy:
+Metrics dashboards show `token_validation_total` rising with `issuer_alias=partner-idp` and `outcome=failure`. Log events show:
 
-- issuer_alias = partner-idp
-- client_alias = partner-sync
-- reason_code = audience_mismatch
-- service = orders-api
-- trace_id có thể liên kết với request upstream
+- `issuer_alias` = `partner-idp`
+- `client_alias` = `partner-sync`
+- `reason_code` = `audience_mismatch`
+- `service` = `orders-api`
+- `trace_id` links to the upstream request
 
-Đội vận hành có thể xác định client đang dùng token dành cho API khác mà không cần xem bearer token hoặc subject thật.
+Operations teams can confirm the client is sending a token meant for another API without needing to view the bearer token or real subject.
 
-### Tình huống B — Subject có nhiều lần gọi API bất thường
+### Scenario B — A Subject Makes Unusual High-Volume API Calls
 
-Security team tìm các log có cùng subject_ref trong một khoảng thời gian và so sánh service, outcome, audience và trace. Nếu cần xác định danh tính thật, việc tra mapping phải qua quy trình được cấp quyền, có lý do và audit.
+The security team searches logs sharing the same `subject_ref` over a time window and compares services, outcomes, audiences, and traces. If real identity must be resolved, mapping lookup goes through an authorized, justified, and audited workflow.
 
-Không đưa subject_ref thành label metrics hoặc dashboard ai cũng truy cập được. Reference vẫn cho phép liên kết hoạt động của một người dùng.
+Never promote `subject_ref` to a metric label or broadly accessible dashboard. The reference still allows correlating one user's activity.
 
-### Tình huống C — Token giả tự khai sub=admin
+### Scenario C — Forged Token Self-Asserts `sub=admin`
 
-Attacker gửi JWT sai chữ ký với payload sub=admin. Resource server từ chối ở bước signature validation. Log chỉ ghi:
+An attacker sends a JWT with an invalid signature and payload `sub=admin`. The resource server rejects it during signature validation. Logs record only:
 
 ~~~json
 {
@@ -627,34 +627,34 @@ Attacker gửi JWT sai chữ ký với payload sub=admin. Resource server từ c
 }
 ~~~
 
-Như vậy hệ thống không tạo audit event gây hiểu nhầm rằng administrator đã thực hiện request.
+Thus the system avoids generating misleading audit events suggesting an administrator made the request.
 
-### Tình huống D — Một client đã bị disable vẫn xuất hiện
+### Scenario D — A Disabled Client Continues Appearing
 
-Log cho thấy client_alias=old-billing-client cùng reason_code=invalid_client. Đội vận hành có thể theo dõi số lần credential cũ được dùng, nguồn service và thời điểm request. Không ghi secret đã bị disable; nếu cần đối chiếu version, log một credential_version_id không nhạy cảm được quản lý.
+Logs show `client_alias=old-billing-client` alongside `reason_code=invalid_client`. Operations teams can track how often the old credential is used, source services, and request timestamps. Never log the disabled secret; if version correlation is needed, log a managed non-sensitive `credential_version_id`.
 
-## 16. Checklist thiết kế production
+## 16. Production Design Checklist
 
-- Issuer/client ID/subject được lấy sau xác minh hay từ input chưa tin cậy?
-- Issuer URI có được ánh xạ sang alias allowlist?
-- Client ID có được ánh xạ sang client alias ổn định?
-- Subject có được pseudonymize theo issuer, tenant, environment và purpose?
-- Có thật sự cần raw subject trong audit không? Ai được đọc và trong bao lâu?
-- Có log access token, refresh token, Authorization header, cookie, client secret hoặc private key ở bất kỳ tầng nào không?
-- Structured log schema có field allowlist và reason code cố định không?
-- Có giới hạn kích thước, escape control characters và chống log injection?
-- Subject/client ID có bị đưa vào metric labels hoặc span attributes không cần thiết?
-- Trace ID được dùng để correlation thay vì truyền bearer token?
-- Log access có RBAC/MFA, audit search/export, encryption và retention?
-- Pseudonymization key có được quản lý/rotate độc lập với log data?
-- Có automated test xác nhận raw credential không xuất hiện trong log?
-- Với JWT và opaque token, log identity fields chỉ sau khi validation/introspection thành công?
-- Có phân biệt verified issuer/client với untrusted claim trong failure events?
+- Are issuer/client ID/subject extracted only after verification rather than from untrusted input?
+- Are issuer URIs mapped to an allowlisted alias?
+- Are client IDs mapped to stable client aliases?
+- Are subjects pseudonymized with issuer, tenant, environment, and purpose?
+- Are raw subjects genuinely necessary in audits? Who can read them and for how long?
+- Are access tokens, refresh tokens, `Authorization` headers, cookies, client secrets, or private keys logged at any layer?
+- Does the structured log schema enforce a field allowlist and fixed reason codes?
+- Are size limits, control-character escaping, and log-injection protections enforced?
+- Are subjects/client IDs unnecessarily added to metric labels or span attributes?
+- Are trace IDs used for correlation instead of passing bearer tokens?
+- Does log access enforce RBAC/MFA, search/export auditing, encryption, and retention?
+- Are pseudonymization keys managed and rotated independently from log data?
+- Do automated tests verify raw credentials never appear in logs?
+- For both JWTs and opaque tokens, are identity fields logged only after validation/introspection succeeds?
+- Do failure events clearly distinguish verified issuer/client from untrusted claims?
 
-## 17. Tổng kết
+## 17. Summary
 
-Log **issuer, client ID và subject** giúp điều tra nguồn token, OAuth client và chủ thể được đại diện trong hệ thống nhiều service. Tuy nhiên, các trường này phải được lấy từ kết quả xác thực đã tin cậy, ghi theo schema có cấu trúc và giới hạn đúng mục đích.
+Logging **issuer, client ID, and subject** aids in investigating token provenance, OAuth clients, and represented principals across multi-service architectures. However, these fields must be drawn from trusted verification results, recorded using a structured schema, and scoped strictly to operational needs.
 
-Trong log vận hành, nên ưu tiên **issuer alias**, **client alias** và **subject reference được pseudonymize**. Raw subject chỉ nên xuất hiện trong audit stream khi có nhu cầu được phê duyệt, quyền truy cập và retention phù hợp. Không bao giờ ghi raw access token, refresh token, Authorization header, client secret hoặc private key.
+In operational logs, prefer **issuer aliases**, **client aliases**, and **pseudonymized subject references**. Raw subjects should appear only in audit streams when there is an approved requirement, strict access control, and defined retention. Never log raw access tokens, refresh tokens, `Authorization` headers, client secrets, or private keys.
 
-Metrics cần dùng label cardinality thấp; distributed tracing dùng trace ID để nối các service hop. Log phải được bảo vệ bằng access control, encryption, retention, integrity và automated redaction tests. **Observability tốt giúp giải thích quyết định xác thực/phân quyền mà không biến hệ thống log thành nơi lưu trữ credential hoặc hồ sơ hành vi không được kiểm soát.**
+Metrics require low-cardinality labels; distributed tracing uses trace IDs to link service hops. Logs must be protected with access control, encryption, retention, integrity controls, and automated redaction tests. **Good observability explains authentication/authorization decisions without turning the logging platform into a credential store or an uncontrolled behavioral tracking archive.**

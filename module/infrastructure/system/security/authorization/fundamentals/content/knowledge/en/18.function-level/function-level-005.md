@@ -1,206 +1,206 @@
-# HTTP method và function trong Function-level Authorization
+# HTTP methods and functions in Function-level Authorization
 
-## 1. Vì sao HTTP method không đủ để xác định quyền thực hiện function?
+## 1. Why isn't the HTTP method enough to determine permission to execute a function?
 
-Trong ứng dụng web và API, client gọi một **đường dẫn** bằng một **HTTP method** như `GET`, `POST`, `PATCH` hoặc `DELETE`. Backend định tuyến yêu cầu đó tới một **function** (chức năng nghiệp vụ). Chính function mới quyết định tác động thật: đọc tài liệu, tạo bình luận, phê duyệt hóa đơn, xuất dữ liệu, xóa tài nguyên hoặc cấp vai trò.
+In web applications and APIs, a client calls a **path** using an **HTTP method** such as `GET`, `POST`, `PATCH`, or `DELETE`. The backend routes that request to a **function** (a business capability). It is the function that determines the real effect: reading a document, posting a comment, approving an invoice, exporting data, deleting a resource, or granting a role.
 
-Ví dụ, cùng sử dụng `POST` nhưng:
+For example, all using `POST`:
 
 ```http
-POST /documents/D42/comments       # Tạo bình luận
-POST /documents/D42/publish        # Phát hành tài liệu
-POST /documents/D42/export         # Xuất dữ liệu
-POST /tenants/T1/roles/grants      # Cấp quyền cho người khác
+POST /documents/D42/comments       # Create a comment
+POST /documents/D42/publish        # Publish a document
+POST /documents/D42/export         # Export data
+POST /tenants/T1/roles/grants      # Grant permissions to someone else
 ```
 
-Bốn yêu cầu có **bốn ý nghĩa bảo mật khác nhau**. Người được tạo bình luận không đương nhiên được phát hành tài liệu; người có quyền xuất dữ liệu không đương nhiên được cấp vai trò quản trị.
+These four requests carry **four different security meanings**. Someone allowed to post comments is not automatically allowed to publish documents; someone authorized to export data is not automatically allowed to grant administrative roles.
 
-Ngược lại, `GET /documents/D42` và `HEAD /documents/D42` có thể đều làm lộ **sự tồn tại hoặc metadata của đúng một object**. Dù `HEAD` không trả response body, một endpoint xử lý `HEAD` không kiểm tra quyền vẫn có thể tiết lộ thông tin.
+Conversely, `GET /documents/D42` and `HEAD /documents/D42` can both reveal the **existence or metadata of the same object**. Even though `HEAD` returns no response body, a `HEAD` handler lacking authorization checks can still leak information.
 
-**Function-level authorization** là việc xác minh chủ thể được gọi **chức năng cụ thể** hay không. HTTP method là thông tin đầu vào của bộ định tuyến và một phần hợp đồng giao thức, **không phải permission** và càng không phải một quyết định `PERMIT`.
+**Function-level authorization** is verifying whether a subject is permitted to invoke a **specific function**. The HTTP method is routing input and part of the protocol contract—**not a permission**, and certainly not a `PERMIT` decision.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài này kết nối chức năng API với mô hình **subject – action – resource – context**, RBAC/ABAC, quyền theo đối tượng và tenant, thực thi ở server, quản lý chính sách, kiểm toán và kiểm thử lỗ hổng truy cập.
+Within the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson connects API functions to the **subject – action – resource – context** model, RBAC/ABAC, object-level and tenant-level permissions, server-side enforcement, policy management, auditing, and access vulnerability testing.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **HTTP method**, **route**, **handler/function**, **business action** và **permission**.
-2. Thiết kế bảng ánh xạ route–method–action cho API, bao gồm những function nhạy cảm.
-3. Nhận diện lỗi **Broken Function Level Authorization (BFLA)** và phân biệt với **Broken Object Level Authorization (BOLA/IDOR)**.
-4. Bảo vệ đúng các đường `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, RPC và job nền.
-5. Cài đặt PEP ở server sao cho **quyền trên function**, **quyền trên resource cụ thể** và **ràng buộc tenant/context** đều được kiểm tra.
-6. Xây dựng ma trận kiểm thử phát hiện bypass do route, HTTP method, middleware và đường thực thi phụ.
+1. Distinguish **HTTP method**, **route**, **handler/function**, **business action**, and **permission**.
+2. Design a route–method–action mapping table for APIs, including sensitive functions.
+3. Recognize **Broken Function Level Authorization (BFLA)** and distinguish it from **Broken Object Level Authorization (BOLA/IDOR)**.
+4. Properly protect `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, RPC, and background job paths.
+5. Implement server-side PEPs ensuring **function permissions**, **object-level permissions**, and **tenant/context constraints** are all checked.
+6. Build a test matrix detecting bypasses via routes, HTTP methods, middleware, and secondary execution paths.
 
-## 2. Các lớp khái niệm không được đánh đồng
+## 2. Conceptual layers that must not be conflated
 
-Một yêu cầu đi qua các lớp có nhiệm vụ khác nhau:
+A request passes through layers with distinct duties:
 
-| Khái niệm | Vai trò | Ví dụ | Có phải bằng chứng đủ quyền? |
+| Concept | Role | Example | Sufficient proof of authorization? |
 | --- | --- | --- | --- |
-| **HTTP method** | Nêu phương thức thao tác theo giao thức | `POST` | **Không** |
-| **Route/path** | Chọn tài nguyên và handler | `/documents/D42/publish` | **Không** |
-| **Handler/function** | Chạy logic nghiệp vụ | `publishDocument()` | **Không** |
-| **Business action** | Diễn đạt thao tác cần được cho phép | `document:publish` | **Chưa**; là tên action |
-| **Permission/entitlement** | Biểu thị khả năng được cấp action ở scope nào đó | `document:publish@T1` | Chưa; còn resource/context |
-| **Authorization policy** | Quy định điều kiện được gọi function trên object | Role reviewer, cùng tenant, `in_review`, MFA | Đầu vào để đánh giá |
-| **Decision tại PDP** | Kết quả đánh giá trên request cụ thể | `PERMIT`/`DENY` | Chỉ `PERMIT` cuối hợp lệ mới cho thực thi |
-| **PEP** | Buộc kết quả được áp dụng vào đường thực thi | Middleware/service guard | Chặn các yêu cầu thiếu quyền |
+| **HTTP method** | States protocol operation semantics | `POST` | **No** |
+| **Route/path** | Selects resource and handler | `/documents/D42/publish` | **No** |
+| **Handler/function** | Runs business logic | `publishDocument()` | **No** |
+| **Business action** | Names the operation needing authorization | `document:publish` | **Not yet**; it is an action identifier |
+| **Permission/entitlement** | Represents capability granted in some scope | `document:publish@T1` | Not yet; still needs resource/context |
+| **Authorization policy** | Specifies conditions to invoke function on object | Reviewer role, same tenant, `in_review`, MFA | Input for evaluation |
+| **Decision at PDP** | Evaluation result for a specific request | `PERMIT`/`DENY` | Only a valid final `PERMIT` authorizes execution |
+| **PEP** | Enforces the decision on the execution path | Middleware/service guard | Blocks unauthorized requests |
 
-Mẫu tổng quát:
+General pattern:
 
 ```text
 HTTP request
-  -> xác thực subject
-  -> router chọn handler và business action do server định nghĩa
-  -> PEP lấy resource, scope, context từ nguồn tin cậy
+  -> authenticate subject
+  -> router selects handler and server-defined business action
+  -> PEP loads resource, scope, context from trusted sources
   -> PDP evaluate(subject, action, resource, context)
-  -> PEP chỉ cho chạy handler khi decision cuối = PERMIT
+  -> PEP runs handler only when final decision = PERMIT
 ```
 
-Không nên xây điều kiện kiểu `method === "POST" && user.role === "editor"` rồi cho gọi mọi `POST`. Quy tắc đó không thể phân biệt comment, publish, export và grant-role.
+Never write rules like `method === "POST" && user.role === "editor"` to allow all `POST` calls. Such a rule cannot distinguish commenting, publishing, exporting, and granting roles.
 
-## 3. Ngữ nghĩa HTTP method không phải chính sách cấp quyền
+## 3. HTTP method semantics are not authorization policies
 
-Các HTTP method có ngữ nghĩa về cách request tác động lên tài nguyên. Các khái niệm **safe** và **idempotent** là thuộc tính giao thức, **không nói người dùng có được phép thực hiện hay không**.
+HTTP methods carry semantics for how requests interact with resources. **Safe** and **idempotent** are protocol properties—they **do not indicate whether a user is allowed to perform the operation**.
 
-| Method | Ngữ nghĩa thông thường | Safe? | Idempotent? | Ghi chú authorization |
+| Method | Typical semantics | Safe? | Idempotent? | Authorization note |
 | --- | --- | --- | --- | --- |
-| `GET` | Lấy biểu diễn của tài nguyên | Có | Có | Đọc dữ liệu riêng tư vẫn phải kiểm tra quyền |
-| `HEAD` | Lấy metadata của response giống `GET`, không trả body | Có | Có | Cần chống lộ tồn tại/metadata như đường đọc |
-| `OPTIONS` | Hỏi tùy chọn giao tiếp với tài nguyên | Có | Có | CORS preflight không cấp quyền cho request thực |
-| `POST` | Xử lý nội dung theo ngữ nghĩa của endpoint | Không | Không được bảo đảm | Có thể tạo, phê duyệt, xuất, tìm kiếm, RPC… |
-| `PUT` | Tạo/thay thế trạng thái tài nguyên đích theo hợp đồng | Không | Có | Không đồng nghĩa quyền thay **mọi trường** |
-| `PATCH` | Áp dụng tập thay đổi lên tài nguyên | Không | Không mặc định | Phải kiểm tra field, action và state cụ thể |
-| `DELETE` | Yêu cầu xóa liên kết tới tài nguyên | Không | Có | Có thể là soft delete; vẫn cần kiểm tra object |
+| `GET` | Retrieve a representation of a resource | Yes | Yes | Reading private data still requires authorization |
+| `HEAD` | Retrieve response metadata like `GET`, without body | Yes | Yes | Must prevent leaking existence/metadata just like read |
+| `OPTIONS` | Query communication options for a resource | Yes | Yes | CORS preflight never authorizes the actual request |
+| `POST` | Process payload per endpoint semantics | No | Not guaranteed | May create, approve, export, search, RPC… |
+| `PUT` | Create/replace target resource state per contract | No | Yes | Does not mean permission to overwrite **every field** |
+| `PATCH` | Apply a set of changes to a resource | No | Not by default | Must check specific fields, action, and state |
+| `DELETE` | Request deletion of association to resource | No | Yes | May be soft delete; still requires object checks |
 
-*Safe* nghĩa method được định nghĩa với ngữ nghĩa về cơ bản chỉ đọc; các tác động phụ như logging hoặc thống kê nội bộ có thể xảy ra. *Idempotent* nghĩa việc gửi nhiều yêu cầu giống nhau có cùng **tác động dự kiến lên trạng thái tài nguyên** như gửi một lần, không đồng nghĩa mọi response hay log sẽ giống nhau.
+*Safe* means the method is defined with essentially read-only semantics; side effects like logging or internal metrics may still occur. *Idempotent* means sending multiple identical requests has the same **intended effect on resource state** as sending one, not that every response or log is identical.
 
-**Ví dụ quan trọng:** `GET /payroll/2026-11` là truy vấn safe theo giao thức nhưng có thể chứa bảng lương mật. Nó **không phải endpoint công khai**. `DELETE /documents/D42` có thể idempotent ở tầng giao thức nhưng vẫn là function nhạy cảm cần quyền xóa.
+**Key example:** `GET /payroll/2026-11` is protocol-safe yet may contain confidential payroll sheets. It is **not a public endpoint**. `DELETE /documents/D42` may be protocol-idempotent yet remains a sensitive function requiring delete permission.
 
-### Hai bẫy thường gặp
+### Two common traps
 
-1. **“GET là đọc nên không cần authorization.”** Sai: đối tượng có thể chỉ cho chủ sở hữu, thành viên tenant hoặc người có ACL xem.
-2. **“POST/PUT/PATCH/DELETE đều là write nên cùng một quyền.”** Sai: `invoice:approve`, `user:grant-role`, `document:update-content`, `report:export` mang rủi ro và điều kiện khác nhau.
+1. **"GET is read-only so it needs no authorization."** Wrong: an object may be restricted to owners, tenant members, or ACL holders.
+2. **"POST/PUT/PATCH/DELETE are all writes so they share one permission."** Wrong: `invoice:approve`, `user:grant-role`, `document:update-content`, and `report:export` carry different risks and preconditions.
 
-Một API thiết kế hợp HTTP còn có ích cho bảo mật: thao tác thay đổi trạng thái **không nên** ẩn dưới `GET`, vì prefetcher, crawler, cache hoặc link preview có thể vô tình kích hoạt nó. Nhưng việc chọn method đúng **không thay** việc kiểm tra authorization và CSRF.
+Designing HTTP-compliant APIs also supports security: state-changing operations **should not** hide under `GET`, since prefetchers, crawlers, caches, or link previews can trigger them accidentally. Yet choosing the right method **does not replace** authorization and CSRF checks.
 
-## 4. BFLA và BOLA: Hai lỗi gần nhau nhưng khác điểm kiểm tra
+## 4. BFLA and BOLA: Two related flaws at different checkpoints
 
-**Broken Function Level Authorization (BFLA)** xảy ra khi ứng dụng không thực thi đúng giới hạn **ai được gọi một chức năng**. **Broken Object Level Authorization (BOLA)** xảy ra khi ứng dụng cho truy cập **đối tượng không thuộc phạm vi của người gọi**, kể cả khi chức năng nói chung là hợp lệ với vai trò.
+**Broken Function Level Authorization (BFLA)** occurs when an application fails to enforce **who may invoke a function**. **Broken Object Level Authorization (BOLA)** occurs when it allows access to an **object outside the caller's scope**, even if the function itself is valid for their role.
 
-| Yêu cầu | Chức năng có phù hợp vai trò? | Object có đúng scope? | Vấn đề nếu cho phép sai |
+| Request | Function fits role? | Object in scope? | Issue if wrongly permitted |
 | --- | --- | --- | --- |
-| Viewer gọi `POST /documents/D42/publish` | Không | Có thể cùng tenant | **BFLA**: gọi chức năng publish trái quyền |
-| Editor gọi `PATCH /documents/D99/content` của người khác | Có thể được sửa tài liệu của mình | Không | **BOLA/IDOR**: sửa object trái quyền |
-| Admin `T1` gọi API quản trị vai trò `T2` | Có quyền quản trị tenant của mình | Không | Vượt scope tenant, có thể liên quan cả hai |
-| Reviewer cùng tenant publish tài liệu do mình tạo | Có quyền publish có điều kiện | Vi phạm SoD/context | Lỗi rule nghiệp vụ/object-context authorization |
-| User sửa `ownerId` qua endpoint update-content | Có quyền sửa nội dung | Không có quyền sửa field quản trị | Lỗi **field-level authorization/mass assignment** |
+| Viewer calls `POST /documents/D42/publish` | No | Possibly same tenant | **BFLA**: unauthorized publish function call |
+| Editor calls `PATCH /documents/D99/content` of another user | May edit own docs | No | **BOLA/IDOR**: unauthorized object edit |
+| `T1` admin calls `T2` role-admin API | Admin rights in own tenant | No | Crosses tenant scope; can involve both |
+| Same-tenant reviewer publishes self-created doc | Conditional publish rights | Violates SoD/context | Business rule / object-context authorization flaw |
+| User edits `ownerId` via update-content endpoint | Content edit rights | No admin field rights | **Field-level authorization / mass assignment** flaw |
 
-Các lớp này phải được kiểm tra cùng nhau:
+These layers must be checked together:
 
 ```text
-Có quyền gọi chức năng?
-  AND Có quyền trên resource/tenant cụ thể?
-  AND Điều kiện trạng thái/context/field có thỏa?
-  AND Không có deny/rào chắn bắt buộc nào?
-  => Mới có thể tạo PERMIT cuối.
+Allowed to invoke function?
+  AND Authorized for specific resource/tenant?
+  AND State/context/field conditions satisfied?
+  AND No mandatory deny/guard blocking?
+  => Only then can a final PERMIT be issued.
 ```
 
-Một route được bảo vệ bằng `requireRole("editor")` vẫn có thể mắc BOLA nếu query chỉ theo `id` mà không kiểm tra `ownerId`/tenant. Ngược lại, một query đã lọc đúng tenant nhưng API cho role `viewer` gọi `tenant:grant-admin` vẫn mắc BFLA.
+A route guarded by `requireRole("editor")` can still suffer from BOLA if the query filters only by `id` without checking `ownerId`/tenant. Conversely, a query filtered to the right tenant still suffers from BFLA if the API lets a `viewer` call `tenant:grant-admin`.
 
-## 5. Thiết kế route–method–function–permission matrix
+## 5. Designing a route–method–function–permission matrix
 
-Một API có nhiều endpoint nên có **bảng ánh xạ tường minh**, do backend/policy owner chịu trách nhiệm. Ví dụ SaaS quản lý tài liệu:
+An API with multiple endpoints should maintain an **explicit mapping table**, owned by the backend/policy owner. Example document-management SaaS:
 
-| Method và route | Business function | Action/permission cần xét | Điều kiện cấp quyền minh họa |
+| Method and route | Business function | Action/permission to check | Illustrative authorization conditions |
 | --- | --- | --- | --- |
-| `GET /documents` | Liệt kê tài liệu | `document:list` | Chỉ item người gọi được nhìn thấy |
-| `GET /documents/:id` | Đọc một tài liệu | `document:read` | Đúng tenant; owner/ACL/classification |
-| `HEAD /documents/:id` | Kiểm tra metadata đọc tài liệu | `document:read` hoặc quyền metadata riêng | Không làm lộ đối tượng trái quyền |
-| `POST /documents` | Tạo bản nháp | `document:create` | Thành viên tenant có quyền tạo |
-| `PATCH /documents/:id/content` | Sửa nội dung | `document:update-content` | Editor là owner; `draft`; chỉ field content |
-| `POST /documents/:id/comments` | Thêm bình luận | `document:comment:create` | Có quyền comment; trạng thái cho phép |
-| `POST /documents/:id/publish` | Phát hành | `document:publish` | Reviewer, `in_review`, MFA, khác creator |
-| `POST /documents/:id/export` | Xuất bản dữ liệu thành file | `document:export` | Quyền xuất riêng; hạn chế classification |
-| `GET /documents/:id/download` | Tải file/phiên bản | `document:download` | Quyền tải file riêng hoặc policy quy định |
-| `POST /documents/:id/share` | Chia sẻ cho người khác | `document:share` | Quyền quản lý ACL, người nhận phù hợp |
-| `DELETE /documents/:id` | Xóa hoặc soft delete | `document:delete` | Quyền xóa riêng; trạng thái và legal hold |
-| `POST /tenants/:tenantId/role-grants` | Gán role cho user | `tenant:grant-role` | Tenant admin có thẩm quyền, SoD, audit |
-| `OPTIONS /documents/:id` | Preflight/khả năng giao tiếp | Xử lý theo hợp đồng giao thức | Không trả dữ liệu bảo vệ; không làm bypass request thật |
+| `GET /documents` | List documents | `document:list` | Only items visible to the caller |
+| `GET /documents/:id` | Read a document | `document:read` | Matching tenant; owner/ACL/classification |
+| `HEAD /documents/:id` | Check document read metadata | `document:read` or separate metadata permission | Must not leak unauthorized objects |
+| `POST /documents` | Create a draft | `document:create` | Tenant member permitted to create |
+| `PATCH /documents/:id/content` | Edit content | `document:update-content` | Editor is owner; `draft`; content fields only |
+| `POST /documents/:id/comments` | Add comment | `document:comment:create` | Comment permission; allowed state |
+| `POST /documents/:id/publish` | Publish | `document:publish` | Reviewer, `in_review`, MFA, distinct from creator |
+| `POST /documents/:id/export` | Export data to file | `document:export` | Dedicated export permission; classification limits |
+| `GET /documents/:id/download` | Download file/version | `document:download` | Dedicated download permission or defined policy |
+| `POST /documents/:id/share` | Share with others | `document:share` | ACL management rights, eligible recipients |
+| `DELETE /documents/:id` | Delete or soft delete | `document:delete` | Dedicated delete permission; state and legal hold |
+| `POST /tenants/:tenantId/role-grants` | Assign role to user | `tenant:grant-role` | Authorized tenant admin, SoD, audit |
+| `OPTIONS /documents/:id` | Preflight/communication options | Handle per protocol contract | Return no protected data; never bypass real request |
 
-Tên action do **nhóm phát triển định nghĩa thống nhất**, không phải một bộ tên chuẩn áp dụng cho mọi API. Có thể chọn `document:read-metadata` riêng cho `HEAD`, nhưng phải phân tích nguy cơ lộ sự tồn tại, classification hoặc quyền truy cập của object.
+Action names are **defined consistently by the development team**, not a single mandatory standard across all APIs. You may choose a separate `document:read-metadata` for `HEAD`, but must analyze the risk of disclosing existence, classification, or access state.
 
-### Vì sao cần phân tách `read`, `download`, `export`?
+### Why separate `read`, `download`, and `export`?
 
-`document:read` có thể chỉ trả vài field dưới dạng JSON, `document:download` có thể tải bản đính kèm, còn `document:export` có thể tổng hợp hàng loạt dữ liệu để chuyển ra ngoài. Các chức năng khác nhau về **mức độ tiết lộ, đối tượng, số lượng và audit**, dù cùng mang tính “đọc”.
+`document:read` might return a few JSON fields, `document:download` might pull raw attachments, and `document:export` might compile bulk records for external transfer. These functions differ in **exposure volume, audience, scope, and auditing**, even though all look "read-like."
 
-Nếu nghiệp vụ muốn dùng một permission cho nhiều endpoint, phải ghi rõ **những function và điều kiện bổ sung nào** nó bao phủ. Không suy ra rằng hễ handler không ghi DB thì chỉ cần quyền chung `read`.
+If the business wants one permission to cover multiple endpoints, document clearly **which functions and extra conditions** it covers. Never deduce that merely because a handler does not write to the DB, a generic `read` permission suffices.
 
-## 6. Điều kiện theo method không được vượt điều kiện theo function
+## 6. Method-level rules must not override function-level rules
 
-Ví dụ một nhóm role đơn giản:
+Consider a simple set of roles:
 
-| Role theo tenant | Đọc tài liệu được phép | Bình luận | Sửa nháp do mình sở hữu | Publish | Export | Cấp role |
+| Tenant-scoped role | Read permitted docs | Comment | Edit own drafts | Publish | Export | Grant roles |
 | --- | --- | --- | --- | --- | --- | --- |
-| `viewer` | Có | Không | Không | Không | Không | Không |
-| `editor` | Có | Có điều kiện | Có điều kiện | Không | Không | Không |
-| `reviewer` | Có | Có điều kiện | Không | Có điều kiện | Không | Không |
-| `data_exporter` | Có | Không | Không | Không | Có điều kiện | Không |
-| `tenant_admin` | Theo policy | Theo policy | Không mặc định | Không mặc định | Không mặc định | Có điều kiện |
+| `viewer` | Yes | No | No | No | No | No |
+| `editor` | Yes | Conditional | Conditional | No | No | No |
+| `reviewer` | Yes | Conditional | No | Conditional | No | No |
+| `data_exporter` | Yes | No | No | No | Conditional | No |
+| `tenant_admin` | Per policy | Per policy | Not by default | Not by default | Not by default | Conditional |
 
-Trong ví dụ, `tenant_admin` **không tự có mọi action**. Quyền quản trị role và quyền quản trị dữ liệu là hai mục đích riêng; một tenant admin có thể được phép quản trị membership nhưng không được tự xuất dữ liệu `restricted`.
+In this example, `tenant_admin` **does not automatically hold every action**. Role administration and data administration serve two separate purposes; a tenant admin may manage memberships without implicitly exporting `restricted` data.
 
-### Ma trận method không tương đương role matrix
+### Method matrix is not equivalent to role matrix
 
-Một rule kiểu `POST → editor`, `GET → viewer` không thể bảo vệ chính xác:
+A rule like `POST → editor`, `GET → viewer` cannot enforce accurate security:
 
-- `POST /documents/:id/comments`: editor có thể được bình luận.
-- `POST /documents/:id/publish`: chỉ reviewer đủ điều kiện.
-- `POST /documents/:id/export`: chỉ data exporter đủ điều kiện.
-- `POST /tenants/:id/role-grants`: chỉ người có quyền quản trị cấp role.
-- `POST /search`: có thể chỉ thực hiện tìm kiếm, nhưng kết quả vẫn cần giới hạn theo object.
+- `POST /documents/:id/comments`: an editor may comment.
+- `POST /documents/:id/publish`: only an eligible reviewer.
+- `POST /documents/:id/export`: only an eligible data exporter.
+- `POST /tenants/:id/role-grants`: only someone with role-granting authority.
+- `POST /search`: may only run a search, yet results must still be object-filtered.
 
-**Business action phải được xác định bởi route/handler đã đăng ký ở server**, không lấy từ chuỗi `action` do client gửi rồi tự tin client đã được phép.
+**The business action must be determined by the server-registered route/handler**, never taken from a client-sent `action` string assuming the client is permitted.
 
-## 7. Thiết kế authorization ở vị trí nào trong request lifecycle?
+## 7. Where does authorization sit in the request lifecycle?
 
-Một luồng tiêu biểu:
+A typical flow:
 
 ```mermaid
 flowchart TD
-    A["HTTP method + path + body từ client"] --> B["Router chọn handler hợp lệ"]
-    B --> C["Xác thực session/token"]
-    C --> D["Xác định business action từ route server"]
-    D --> E["PEP lấy subject, tenant, resource, context"]
-    E --> F{"Dữ kiện cần thiết có đáng tin?"}
-    F -->|Không / lỗi| G["Không thực thi; lỗi xác thực/đánh giá"]
-    F -->|Có| H["PDP đánh giá role + action + object + tenant + context"]
-    H --> I{"PERMIT cuối hợp lệ?"}
-    I -->|Không| J["PEP từ chối; không side effect"]
-    I -->|Có| K["Kiểm tra precondition tại lúc dùng/ghi"]
-    K --> L{"Precondition còn đúng?"}
-    L -->|Không| M["Conflict/từ chối; không thay đổi trái phép"]
-    L -->|Có| N["Handler chạy đúng business function"]
-    G --> O["Audit lỗi phù hợp"]
+    A["HTTP method + path + body from client"] --> B["Router selects valid handler"]
+    B --> C["Authenticate session/token"]
+    C --> D["Determine business action from server route"]
+    D --> E["PEP loads subject, tenant, resource, context"]
+    E --> F{"Required facts trustworthy?"}
+    F -->|No / error| G["Do not execute; auth/evaluation error"]
+    F -->|Yes| H["PDP evaluates role + action + object + tenant + context"]
+    H --> I{"Valid final PERMIT?"}
+    I -->|No| J["PEP denies; zero side effects"]
+    I -->|Yes| K["Check preconditions at use/write time"]
+    K --> L{"Preconditions still hold?"}
+    L -->|No| M["Conflict/denial; no unauthorized change"]
+    L -->|Yes| N["Handler runs exact business function"]
+    G --> O["Audit failure appropriately"]
     J --> O
     M --> O
-    N --> P["Audit quyết định và kết quả action"]
+    N --> P["Audit decision and action outcome"]
 ```
 
-**PEP (Policy Enforcement Point)** phải chặn được thực thi thật tại API/service/job. **PDP (Policy Decision Point)** đánh giá policy. **PIP (Policy Information Point)** cung cấp membership, ACL, object state, MFA. **PAP (Policy Administration Point)** quản lý policy, role–permission mapping, version và phát hành.
+The **PEP (Policy Enforcement Point)** must block actual execution at API/service/job. The **PDP (Policy Decision Point)** evaluates policy. The **PIP (Policy Information Point)** supplies memberships, ACLs, object state, and MFA. The **PAP (Policy Administration Point)** manages policies, role–permission mappings, versions, and publishing.
 
-Với hệ thống phân tán, authorization có thể ở API gateway lẫn service. Gateway thường hữu ích để xác thực và áp chính sách thô, nhưng **service vẫn phải bảo vệ điều kiện trên object/tenant thực tế** mà gateway không đủ dữ liệu để biết.
+In distributed systems, authorization can live at both the API gateway and services. A gateway helps authenticate and apply coarse policies, yet **services must still guard conditions on real objects and tenants** that the gateway lacks data to know.
 
-### Ba câu hỏi khi đặt PEP
+### Three questions when placing a PEP
 
-1. **Có đường nào khác tới cùng handler/service không?** API public, admin, nội bộ, GraphQL, job, message consumer và file gateway đều cần xem xét.
-2. **Có side effect xảy ra trước quyết định không?** Không gửi email, tạo signed URL, thay DB hoặc phát sự kiện bảo vệ trước khi có `PERMIT` phù hợp.
-3. **Resource có thể đổi sau đánh giá không?** Cần điều kiện at-use, version, transaction hoặc consistency mechanism phù hợp.
+1. **Are there other paths to the same handler/service?** Public APIs, admin, internal, GraphQL, jobs, message consumers, and file gateways must all be examined.
+2. **Do side effects happen before the decision?** Never send emails, generate signed URLs, mutate the DB, or emit protected events before a valid `PERMIT`.
+3. **Can the resource change after evaluation?** Enforce at-use conditions, versions, transactions, or appropriate consistency mechanisms.
 
-## 8. Map action từ định nghĩa route phía server
+## 8. Mapping actions from server-side route definitions
 
-Một cách tiếp cận dễ kiểm soát là **đăng ký action một cách tường minh** cùng endpoint. Đoạn mã TypeScript sau là mô hình minh họa, không phải cú pháp bắt buộc của framework cụ thể.
+A controllable approach is **explicitly registering the action** alongside each endpoint. The TypeScript snippet below is an illustrative model, not mandatory syntax for a specific framework.
 
 ```ts
 type DocumentAction =
@@ -248,29 +248,29 @@ const protectedRoutes: readonly RouteDefinition[] = [
 ];
 ```
 
-Đây là **registry rút gọn**, chưa liệt kê tất cả endpoint ở bảng trước. Trong triển khai thật, phải bảo đảm **mỗi route thực sự được đăng ký đều có action/handler khớp**, không chỉ giữ một bảng cấu hình ít người dùng.
+This is a **condensed registry**, omitting several endpoints from the earlier table. In real implementations, ensure **every genuinely registered route has a matching action/handler**, rather than maintaining an unused config array.
 
-### Những kiểm tra tại lúc build/review
+### Checks during build and review
 
-- Không có endpoint nhạy cảm thiếu metadata authorization.
-- Một route không bị trùng method + path rồi chọn handler sai do thứ tự đăng ký.
-- Thêm route mới buộc người phát triển quyết định action, owner và test.
-- Permission có trong catalog; không dùng tên lạ dẫn tới `default allow`.
-- Route public thật sự được **đánh dấu công khai có chủ ý**, không coi “không có action” là public.
-- Framework được kiểm thử về `HEAD`, `OPTIONS`, slash cuối URL, case, route wildcard và method override.
+- No sensitive endpoint lacks authorization metadata.
+- No route duplicates method + path and picks the wrong handler due to registration order.
+- Adding a new route forces the developer to decide action, owner, and tests.
+- Permissions exist in the catalog; unfamiliar names must never fall through to `default allow`.
+- Genuinely public routes are **marked public intentionally**; "no action" never implies public.
+- Framework behavior is tested for `HEAD`, `OPTIONS`, trailing slashes, casing, wildcard routes, and method override.
 
-**Không nên lấy `method + path` raw từ client để tự suy action bằng các quy tắc chuỗi dễ nhầm.** Hãy dựa vào route đã match và cấu hình đã qua review của server.
+**Do not take raw `method + path` from the client to guess actions via fragile string rules.** Rely on the matched server route and reviewed configuration.
 
-## 9. Ví dụ TypeScript: policy cho chức năng publish
+## 9. TypeScript example: policy for the publish function
 
-Giả sử nghiệp vụ document có điều kiện:
+Suppose the document workflow requires:
 
-1. Chủ thể được xác thực và có membership `active` trong tenant hiện hành.
-2. `document:publish` chỉ dành cho role `reviewer` trong tenant đó.
-3. Document thực thuộc cùng tenant, có `status=in_review`.
-4. Người publish **khác người tạo tài liệu** (dynamic separation of duties).
-5. Phiên đã được xác minh MFA.
-6. Không có field nào trong body được phép thay `tenantId`, `createdBy`, `ownerId` hoặc tự đặt `status`.
+1. Subject is authenticated and holds an `active` membership in the current tenant.
+2. `document:publish` is granted only to the `reviewer` role in that tenant.
+3. The real document belongs to the same tenant and has `status=in_review`.
+4. The publisher is **not the document creator** (dynamic separation of duties).
+5. The session has verified MFA.
+6. No body field is allowed to alter `tenantId`, `createdBy`, `ownerId`, or set `status`.
 
 ```ts
 type Role = "viewer" | "editor" | "reviewer" | "tenant_admin";
@@ -312,7 +312,7 @@ function authorizePublish(input: PublishInput): Decision {
   if (!m || m.active !== true) return deny("membership-not-active");
   if (!d) return deny("document-not-found");
 
-  // Adapter phải kiểm tra schema của ID/role/status từ nguồn dữ liệu.
+  // Adapter must validate schemas of IDs/roles/status from data sources.
   if (m.userId !== input.subjectId ||
       m.tenantId !== input.activeTenantId ||
       d.tenantId !== input.activeTenantId) {
@@ -327,23 +327,23 @@ function authorizePublish(input: PublishInput): Decision {
 }
 ```
 
-Đây là **hàm policy thuần**, chỉ minh họa điều kiện `PERMIT`. Nó không đọc database hoặc xác thực session. Trong hệ thống thật cần kiểm tra dữ liệu ở runtime, policy version, denial rules bổ sung và error path. Nếu PIP lỗi khi tải document/membership, không gọi evaluator với dữ liệu giả làm hợp lệ.
+This is a **pure policy function**, illustrating only `PERMIT` conditions. It does not read the database or authenticate sessions. Real systems require runtime data validation, policy versioning, additional deny rules, and error handling. If the PIP fails while loading the document or membership, never call the evaluator with fabricated valid data.
 
-### Vì sao `method === POST` vẫn chưa đủ?
+### Why is `method === POST` still not enough?
 
-`POST /documents/:id/comments` cũng là `POST`, nhưng role `editor` có thể được bình luận. Trong khi đó `POST /documents/:id/publish` chỉ cho reviewer đủ điều kiện, và `POST /tenants/:id/role-grants` còn nhạy cảm hơn. **Chỉ action `document:publish`** mới làm cho evaluator trên được áp dụng.
+`POST /documents/:id/comments` is also `POST`, yet an `editor` may be allowed to comment. Meanwhile `POST /documents/:id/publish` is only for eligible reviewers, and `POST /tenants/:id/role-grants` is even more sensitive. **Only the `document:publish` action** triggers the evaluator above.
 
-## 10. Handler ở server: bảo vệ từ điểm vào đến lúc thực thi
+## 10. Server handler: protecting from entry point to execution
 
-Một handler minh họa:
+An illustrative handler:
 
 ```ts
 async function publishDocument(request: Request, documentId: string) {
-  // Authentication được xử lý tách biệt; token lỗi thường là 401.
+  // Authentication is handled separately; invalid tokens typically return 401.
   const session = await requireAuthenticatedSession(request);
   const tenantId = await resolveVerifiedTenant(session, request);
 
-  // Chỉ nhận payload được định nghĩa cho function publish.
+  // Accept only payloads defined for the publish function.
   assertPublishPayload(await request.json());
 
   let document: Document | null;
@@ -359,7 +359,7 @@ async function publishDocument(request: Request, documentId: string) {
     decision = authorizePublish({
       subjectId: session.userId,
       activeTenantId: tenantId,
-      action: "document:publish", // Từ handler server, không từ body.
+      action: "document:publish", // From server handler, not request body.
       membership,
       document,
       mfaVerified,
@@ -386,8 +386,8 @@ async function publishDocument(request: Request, documentId: string) {
     throw new ForbiddenError();
   }
 
-  // Không chỉ UPDATE theo id: tenant, trạng thái, version, SoD
-  // và quyền cần thiết phải được bảo vệ lúc commit.
+  // Do not UPDATE by id alone: tenant, state, version, SoD,
+  // and required permissions must be guarded at commit time.
   const updated = await publishWithAuthorizationPreconditions({
     actorId: session.userId,
     verifiedTenantId: tenantId,
@@ -400,21 +400,21 @@ async function publishDocument(request: Request, documentId: string) {
 }
 ```
 
-Các hàm adapter/exception ở trên là **giao diện giả định**, không phải tên API của thư viện có sẵn. `assertPublishPayload` có thể yêu cầu body rỗng hoặc một schema rất hẹp; phải từ chối `ownerId`, `tenantId`, `role`, `status` không được phép. `loadDocumentByIdAndTenant` phải lấy **resource thật trong scope**, không tin `tenantId` do client đưa.
+The adapters and exceptions above are **hypothetical interfaces**, not built-in library APIs. `assertPublishPayload` may require an empty body or a very narrow schema, rejecting disallowed `ownerId`, `tenantId`, `role`, or `status`. `loadDocumentByIdAndTenant` must fetch the **real in-scope resource**, never trusting a client-supplied `tenantId`.
 
-### Phân biệt quyết định quyền với kết quả commit
+### Separating the authorization decision from the commit outcome
 
-Một lần `PERMIT` có nghĩa tại lúc đánh giá các điều kiện cho phép đã được chứng minh; **không có nghĩa tác vụ publish chắc chắn thành công**. Resource có thể đổi trạng thái hoặc membership bị thu hồi trước khi update. Cần xử lý transaction/consistency đúng nghiệp vụ, rồi audit kết quả commit **riêng** với quyết định authorization.
+A `PERMIT` means that at evaluation time, the permitting conditions held; it **does not guarantee the publish write will succeed**. The resource could change state or the membership could be revoked before the update. Handle transactions and consistency per business requirements, and audit the commit result **separately** from the authorization decision.
 
-Nếu nghiệp vụ yêu cầu audit bền vững là điều kiện bắt buộc của publish, nên thiết kế ghi audit/outbox cùng giao dịch; một hàm ghi log best-effort sau commit không đáp ứng được yêu cầu ấy.
+If the business requires durable auditing as a mandatory condition of publishing, write the audit/outbox within the same transaction; a best-effort log after commit does not satisfy that requirement.
 
-## 11. SQL: function-level check và object-level precondition tại lúc ghi
+## 11. SQL: function-level checks and object-level preconditions at write time
 
-Ví dụ theo phong cách PostgreSQL, một function publish có thể dùng câu lệnh **cập nhật có điều kiện**:
+In PostgreSQL style, a publish function can use a **conditional update** statement:
 
 ```sql
--- Đầu vào :actor_id, :verified_tenant_id lấy từ session/tenant đã xác minh.
--- Lệnh này không tự xác minh MFA hay toàn bộ policy của ứng dụng.
+-- Inputs :actor_id and :verified_tenant_id come from verified session/tenant.
+-- This statement does not verify MFA or all application policies on its own.
 UPDATE documents AS d
 SET status = 'published',
     published_by = :actor_id,
@@ -436,40 +436,40 @@ WHERE d.id = :document_id
 RETURNING d.id, d.tenant_id, d.status, d.version;
 ```
 
-`0 row` không có nghĩa chắc chắn thiếu quyền: cũng có thể version/state đã đổi. Cách trả `403`, `404` hay `409` phải dựa vào hợp đồng API và tránh lộ sự tồn tại của resource trái quyền.
+`0 rows` does not definitively mean missing permission: version or state may also have changed. Choosing `403`, `404`, or `409` depends on your API contract and must avoid leaking the existence of unauthorized resources.
 
-Câu SQL là **một lớp bảo vệ** của function, không thay thế PEP/PDP. Đặc biệt, nếu membership nằm ở dịch vụ khác hoặc yêu cầu thu hồi phải hiệu lực tức thì tại commit, một `EXISTS` trong database không tự bảo đảm mọi nguồn đã nhất quán. Cần chiến lược transaction, locking, version/fencing hoặc cơ chế consistency thích hợp.
+The SQL statement is **one protective layer** for the function, not a replacement for the PEP/PDP. In particular, if memberships live in another service or revocation must take immediate effect at commit, a single database `EXISTS` does not guarantee cross-source consistency. Apply appropriate transaction, locking, version/fencing, or consistency strategies.
 
-### Một lỗi phổ biến
+### A common mistake
 
 ```sql
--- SAI: chỉ có id, không có tenant, state, quyền hay version.
+-- WRONG: filters only by id, with no tenant, state, permission, or version.
 UPDATE documents
 SET status = 'published'
 WHERE id = :document_id;
 ```
 
-Nếu API chỉ kiểm tra `isLoggedIn=true` rồi chạy câu lệnh này, bất kỳ người đã đăng nhập biết ID nào cũng có thể thử publish. Đó là lỗ hổng function-level kết hợp object-level.
+If an API checks only `isLoggedIn=true` and executes this statement, any logged-in user who knows an ID can attempt to publish. That is a combined function-level and object-level vulnerability.
 
-## 12. GET, HEAD, OPTIONS và những đường có thể bị bỏ sót
+## 12. GET, HEAD, OPTIONS, and easily overlooked paths
 
-### GET: dữ liệu đọc vẫn cần policy
+### GET: read data still requires policy
 
-Một endpoint `GET` thường không thay đổi trạng thái nhưng có thể lộ **nội dung, metadata, danh sách ID và số lượng bản ghi**. Phải bảo vệ ở server, lọc theo tenant/object **trước khi phân trang, `totalCount`, search hoặc trả field**.
+A `GET` endpoint normally does not mutate state, yet can disclose **content, metadata, ID lists, and record counts**. Protect it on the server, filtering by tenant/object **before pagination, `totalCount`, search, or returning fields**.
 
-Không dùng một điều kiện “tất cả `GET` đều public”. Một số API công khai thật sự có thể được thiết kế khác, nhưng phải công khai **có chủ ý** và xác định rõ dữ liệu nào được phép xuất hiện.
+Never apply a rule that "all `GET`s are public." Truly public APIs can be designed differently, yet must be **intentionally public** with explicit definitions of what data may appear.
 
-### HEAD: không có body vẫn có thể lộ sự tồn tại
+### HEAD: no body can still leak existence
 
-Một số framework tự ánh xạ `HEAD` tới handler `GET` hoặc xử lý `HEAD` độc lập. Cần kiểm thử ngữ nghĩa thực tế:
+Some frameworks map `HEAD` automatically to the `GET` handler or handle `HEAD` separately. Test actual behavior:
 
-- Nếu `GET /documents/D42` cần `document:read`, `HEAD /documents/D42` không được mặc nhiên trả metadata riêng tư.
-- Nếu dùng quyền `document:read-metadata` riêng, nó phải được định nghĩa và kiểm thử với object/tenant.
-- `Content-Length`, `ETag`, `Last-Modified`, status code hoặc response timing có thể tiết lộ thông tin khi endpoint thiếu policy.
+- If `GET /documents/D42` requires `document:read`, `HEAD /documents/D42` must not return private metadata by default.
+- If a separate `document:read-metadata` permission is used, define and test it with object/tenant scope.
+- `Content-Length`, `ETag`, `Last-Modified`, status codes, or response timing can disclose information when policies are missing.
 
-### OPTIONS và CORS preflight
+### OPTIONS and CORS preflight
 
-Browser có thể gửi `OPTIONS` trước một cross-origin request. Trả CORS header **không cấp quyền** cho request thực hiện tiếp theo.
+Browsers can send `OPTIONS` prior to a cross-origin request. Returning CORS headers **does not authorize** the subsequent request.
 
 ```text
 Browser:
@@ -477,61 +477,61 @@ Browser:
   POST    /documents/D42/publish    (actual request)
 
 Server:
-  OPTIONS -> xử lý CORS theo hợp đồng, không publish, không lộ dữ liệu
-  POST    -> xác thực + authorize(document:publish) + thực thi
+  OPTIONS -> handle CORS per contract, do not publish, leak no data
+  POST    -> authenticate + authorize(document:publish) + execute
 ```
 
-Không nhầm **CORS** với **authorization**. CORS quy định browser có được đọc response từ origin khác theo chính sách trình duyệt hay không; nó không ngăn một client HTTP khác gọi API trực tiếp. Cũng không nên xem một preflight thành công là chứng cứ người dùng có quyền publish.
+Do not confuse **CORS** with **authorization**. CORS governs whether a browser may read cross-origin responses under browser security policy; it does not prevent any other HTTP client from calling the API directly. Nor does a successful preflight prove the user has publish permission.
 
-### Những method ít dùng
+### Rarely used methods
 
-`TRACE`, `CONNECT` hoặc các method mở rộng cần được quản lý rõ theo gateway/router và mục đích phục vụ. Nếu API không hỗ trợ, nên chặn theo cấu hình phù hợp. Tuy nhiên, từ chối method không hỗ trợ chỉ là **kiểm soát giao thức**, không thay thế authorization các method hợp lệ.
+`TRACE`, `CONNECT`, or extension methods must be explicitly managed at the gateway/router per service purpose. If unsupported by the API, block them via proper configuration. However, rejecting unsupported methods is only **protocol hygiene**, not a substitute for authorizing valid methods.
 
-## 13. PUT, PATCH, DELETE: cùng là thao tác ghi nhưng không cùng permission
+## 13. PUT, PATCH, DELETE: all write operations, yet different permissions
 
-| Request | Ngữ nghĩa API | Kiểm tra cần thiết |
+| Request | API semantics | Required checks |
 | --- | --- | --- |
-| `PUT /documents/D42` | Thay thế representation theo hợp đồng | Chỉ field được phép thay; state/tenant/version |
-| `PATCH /documents/D42/content` | Chỉnh sửa nội dung | `document:update-content`, owner và `draft` |
-| `PATCH /documents/D42/metadata` | Chỉnh sửa metadata | Permission riêng nếu có classification/owner |
-| `DELETE /documents/D42` | Xóa hoặc soft delete | `document:delete`, retention, legal hold |
-| `POST /documents/D42/restore` | Khôi phục | `document:restore`, state và approver riêng |
+| `PUT /documents/D42` | Replace representation per contract | Only updatable fields; state/tenant/version |
+| `PATCH /documents/D42/content` | Edit content | `document:update-content`, owner, and `draft` |
+| `PATCH /documents/D42/metadata` | Edit metadata | Separate permission if touching classification/owner |
+| `DELETE /documents/D42` | Delete or soft delete | `document:delete`, retention, legal hold |
+| `POST /documents/D42/restore` | Restore | `document:restore`, state, and separate approver |
 
-**PUT idempotent không đồng nghĩa một role được thay toàn bộ object.** Nếu JSON cho phép sửa `ownerId`, `tenantId`, `classification` hoặc `status` mà API chỉ kiểm tra `document:update-content`, kẻ tấn công có thể lợi dụng **mass assignment**.
+**Idempotent PUT does not mean a role may replace the whole object.** If JSON allows changing `ownerId`, `tenantId`, `classification`, or `status` while the API checks only `document:update-content`, attackers can exploit **mass assignment**.
 
-Với `PATCH`, phải kiểm tra **tập field thực sự có trong payload và thay đổi dự kiến**, không chỉ method. Một tài liệu có thể được phép sửa nội dung nhưng không được đổi trạng thái trực tiếp từ `draft` sang `published`.
+With `PATCH`, inspect the **actual fields present in the payload and intended changes**, not merely the method. Editing a document's content may be allowed while transitioning directly from `draft` to `published` is forbidden.
 
-`DELETE` có thể được triển khai bằng soft delete; việc soft delete không thay đổi requirement về quyền. Các đường đọc bản đã xóa, khôi phục, dọn dẹp/retention hoặc file đính kèm cũng cần kiểm tra riêng.
+`DELETE` may be implemented as a soft delete; soft deletion does not relax permission requirements. Endpoints for viewing deleted items, restoring, purging/retention, or accessing attachments also need separate checks.
 
-## 14. Method override, proxy và routing: tránh đường vòng qua guard
+## 14. Method override, proxies, and routing: avoiding guard bypasses
 
-Một số stack hỗ trợ header hoặc form parameter dạng `X-HTTP-Method-Override`, `_method=DELETE` hoặc rewrite method tại proxy. Đây là tính năng tương thích, **không phải cơ chế authorization**.
+Some stacks support headers or form parameters like `X-HTTP-Method-Override`, `_method=DELETE`, or proxy method rewrites. This is a compatibility feature, **not an authorization mechanism**.
 
-Lỗi có thể xảy ra nếu:
+A vulnerability can arise when:
 
-1. Authorization middleware kiểm tra **method gốc là `POST`** và cho phép `document:comment:create`.
-2. Một tầng phía sau chuyển nó thành **`DELETE`**.
-3. Router/service thực thi delete trong khi permission được kiểm tra cho comment.
+1. Authorization middleware checks the **original method `POST`** and permits `document:comment:create`.
+2. A downstream layer rewrites it to **`DELETE`**.
+3. The router/service executes deletion while permissions were checked for commenting.
 
-**Yêu cầu an toàn:** toàn bộ pipeline phải thống nhất một **method/route/action canonical cuối cùng** được chọn để chạy handler. Nếu hỗ trợ method override, cần cấu hình trust và thứ tự xử lý sao cho authorization áp lên **chính function sau dispatch**, không chỉ method ban đầu. Nếu không có nhu cầu, tắt override.
+**Security requirement:** the entire pipeline must agree on one **final canonical method/route/action** selected to run the handler. If method override is enabled, configure trust and ordering so authorization runs on the **post-dispatch function**, not just the initial method. If unnecessary, disable override.
 
-### Những khác biệt route cần kiểm thử
+### Route variations to test
 
-| Trường hợp | Câu hỏi kiểm tra |
+| Case | Test question |
 | --- | --- |
-| `GET /documents/D42` so với `HEAD /documents/D42` | Có cùng rào chắn dữ liệu không? |
-| `/admin/users` so với `/api/admin/users` | Có endpoint quản trị nào đi đường phụ thiếu guard? |
-| Slash cuối, uppercase/lowercase, URL encoding | Router và middleware có match khác nhau không? |
-| Route wildcard `/:id` và route cụ thể `/export` | Có xử lý nhầm tham số hoặc rơi vào handler ít bảo vệ? |
-| Gateway rewrite URL/method | Service đang đánh giá action tương ứng handler thật không? |
-| Method override | Guard kiểm tra method trước hay sau override? |
-| API version cũ | v1 có còn endpoint từng được bảo vệ yếu hơn v2 không? |
+| `GET /documents/D42` vs. `HEAD /documents/D42` | Do both enforce the same data guards? |
+| `/admin/users` vs. `/api/admin/users` | Is any admin endpoint on an unguarded secondary path? |
+| Trailing slash, uppercase/lowercase, URL encoding | Do router and middleware match differently? |
+| Wildcard `/:id` route vs. specific `/export` route | Are parameters misparsed or routed to a weaker handler? |
+| Gateway URL/method rewrite | Does the service evaluate the action of the real handler? |
+| Method override | Does the guard check the method before or after override? |
+| Legacy API version | Does v1 still expose endpoints guarded more weakly than v2? |
 
-Không tự suy rằng vì `/api/v2/...` đã được bảo vệ thì `/api/v1/...`, API nội bộ hay một route alias chắc chắn có policy tương đương.
+Never assume that because `/api/v2/...` is protected, `/api/v1/...`, internal APIs, or route aliases share equivalent policies.
 
-## 15. RPC, GraphQL, gRPC, WebSocket và job không theo bảng REST đơn giản
+## 15. RPC, GraphQL, gRPC, WebSocket, and jobs do not fit simple REST tables
 
-Nhiều hệ thống sử dụng `POST` cho **mọi function**:
+Many systems use `POST` for **every function**:
 
 ```http
 POST /rpc
@@ -540,35 +540,35 @@ Content-Type: application/json
 {"method":"invoice.approve","params":{"invoiceId":"INV-42"}}
 ```
 
-Ở đây method HTTP chỉ là `POST`; function thật là `invoice.approve`. Backend phải ánh xạ **operation đã được server công nhận** tới action `invoice:approve`, sau đó xác minh permission và object. Không tin một trường client khai `isAdmin=true`.
+Here the HTTP method is merely `POST`; the real function is `invoice.approve`. The backend must map the **server-recognized operation** to action `invoice:approve`, then verify permissions and object. Never trust a client-supplied `isAdmin=true` field.
 
-### Các loại giao diện
+### Interface types
 
-| Giao diện | Function thực tế nằm ở đâu? | Cần thực thi quyền tại đâu? |
+| Interface | Where is the real function? | Where to enforce permissions? |
 | --- | --- | --- |
-| REST | Route + method chọn handler | Route guard và service chứa action |
-| GraphQL | Query/mutation và từng resolver/field | Resolver hoặc service dùng chung; field/object policy |
-| JSON-RPC | Tên operation trong request | Dispatcher allowlist + handler + business service |
-| gRPC | Service/method RPC | Interceptor phù hợp và domain service |
-| WebSocket | Loại message và resource ID | Mỗi message/action, không chỉ lúc mở kết nối |
-| Message queue | Job type, actor, tenant, resource | Worker/consumer trước side effect |
-| CLI/admin task | Command/operation | Command handler/service với identity và scope |
+| REST | Route + method selects handler | Route guard and action-owning service |
+| GraphQL | Query/mutation and each resolver/field | Resolver or shared service; field/object policy |
+| JSON-RPC | Operation name in request | Dispatcher allowlist + handler + business service |
+| gRPC | RPC service/method | Appropriate interceptor and domain service |
+| WebSocket | Message type and resource ID | Every message/action, not just at connection open |
+| Message queue | Job type, actor, tenant, resource | Worker/consumer before side effects |
+| CLI/admin task | Command/operation | Command handler/service with identity and scope |
 
-Một lần xác thực kết nối WebSocket hoặc service-to-service **không cấp quyền cho mọi message/operation**. Nếu một backend service function có thể được gọi từ nhiều transport, nên đưa logic authorization quan trọng vào **domain/service boundary** thay vì chỉ phụ thuộc controller HTTP.
+Authenticating a WebSocket or service-to-service connection once **does not authorize every subsequent message/operation**. When a backend service function can be called across multiple transports, place core authorization logic at the **domain/service boundary** rather than relying solely on HTTP controllers.
 
-### Đặc biệt với GraphQL
+### GraphQL specifics
 
-`query` không tự đồng nghĩa “public read”; resolver có thể trả dữ liệu riêng tư. `mutation` không thay cho permission cụ thể. Một request GraphQL có thể yêu cầu nhiều field và nhiều object, mỗi đường dữ liệu cần chính sách tương ứng, không chỉ kiểm tra operation tổng quát rồi trả toàn bộ nested resources.
+`query` does not imply "public read"; resolvers can return private data. `mutation` is no substitute for specific permissions. One GraphQL request can request multiple fields and objects, and each data path needs its own policy—never check only the top-level operation and expose all nested resources.
 
-## 16. Function-level và object-level cùng cần thiết cho list, bulk, export
+## 16. Function-level and object-level are both required for list, bulk, and export
 
-### Danh sách và tìm kiếm
+### Listing and searching
 
-`document:list` cho phép gọi chức năng truy vấn danh sách, nhưng không cho phép trả **mọi** tài liệu. Truy vấn phải giới hạn theo tenant, ACL, ownership/classification và state; áp giới hạn trước khi phân trang và tính tổng số:
+`document:list` permits invoking the list query function, not returning **every** document. Queries must filter by tenant, ACL, ownership/classification, and state, applying filters before pagination and totals:
 
 ```sql
--- Ví dụ chỉ áp dụng cho policy viewer đọc tài liệu internal published.
--- Trước đó server phải xác thực user và membership ở tenant.
+-- Example applies only to a policy where viewers read internal published docs.
+-- Server must first authenticate user and tenant membership.
 SELECT d.id, d.title, d.status
 FROM documents AS d
 WHERE d.tenant_id = :verified_tenant_id
@@ -578,54 +578,54 @@ ORDER BY d.id
 LIMIT :page_size;
 ```
 
-Truy vấn này **chưa áp ACL/owner cho những policy khác**, vì thế không được dùng thay thế mọi rule. Nếu cần trả tài liệu `restricted` theo ACL, phải thêm predicate tương đương policy thật và giữ đúng projection.
+This query **does not apply ACLs/ownership for other policies**, so it cannot substitute for all rules. If `restricted` documents must be returned per ACLs, add predicates matching the real policy and preserve proper projections.
 
-### Bulk operation
+### Bulk operations
 
-Với `POST /documents/bulk-publish`, một role có permission `document:publish` không có nghĩa **mọi document trong danh sách đều publish được**. Phải xét từng object: tenant, state `in_review`, khác creator, version và MFA. API cần định nghĩa rõ **all-or-nothing** hoặc **partial success**, và không để một item hợp lệ kéo theo item khác tenant.
+With `POST /documents/bulk-publish`, a role holding `document:publish` cannot necessarily **publish every document in the list**. Each object must be checked: tenant, `in_review` state, distinct creator, version, and MFA. The API must define **all-or-nothing** vs. **partial success** and ensure valid items never pull cross-tenant items through.
 
-### Export và signed download URL
+### Exports and signed download URLs
 
-Lệnh `POST /documents/D42/export` có thể được phép tạo một job, nhưng **lúc công bố file** phải tuân theo chính sách thời điểm thực thi/thu hồi. Nếu cấp signed URL quá rộng, không giới hạn object hoặc thời hạn, bảo vệ endpoint tạo URL chưa đủ. Gateway tải file, object storage và job nền phải thực thi phạm vi đã cấp đúng thiết kế.
+`POST /documents/D42/export` may be allowed to enqueue a job, yet **publishing the file** must obey execution-time/revocation policies. Issuing overly broad signed URLs without object limits or expirations renders URL-creation endpoint protection insufficient. File download gateways, object storage, and background jobs must all enforce the designed scope.
 
-**Function permission mở quyền gọi thao tác; không tự mở quyền trên mọi object mà thao tác đó chạm tới.**
+**A function permission grants invoking an operation; it does not grant access to every object the operation touches.**
 
-## 17. CSRF, idempotency và authorization là những kiểm soát riêng
+## 17. CSRF, idempotency, and authorization are distinct controls
 
-Không nên dùng một kiểm soát để suy ra kiểm soát còn lại:
+Never infer one control from another:
 
-| Khái niệm | Bảo vệ khỏi vấn đề gì? | Có thay authorization? |
+| Concept | What does it protect against? | Replaces authorization? |
 | --- | --- | --- |
-| **Authentication** | Người gọi/phiên là ai | Không |
-| **Function-level authorization** | Chủ thể có được gọi action này không | Là một lớp cần thiết, chưa đủ object |
-| **Object-level authorization** | Chủ thể có được thao tác object cụ thể không | Là một lớp cần thiết, chưa đủ mọi điều kiện |
-| **CSRF protection** | Browser bị lợi dụng gửi hành động với cookie/credential tự động | Không |
-| **Idempotency key** | Retry thao tác không tạo tác động trùng ngoài ý muốn | Không |
-| **Input validation** | Dữ liệu có kiểu/cấu trúc/giới hạn hợp lệ | Không |
-| **Rate limiting** | Hạn chế tần suất thao tác | Không |
-| **CORS** | Quyền đọc response cross-origin trong browser | Không |
+| **Authentication** | Who the caller/session is | No |
+| **Function-level authorization** | Whether subject may call this action | Necessary layer; insufficient for objects |
+| **Object-level authorization** | Whether subject may act on specific object | Necessary layer; insufficient for all conditions |
+| **CSRF protection** | Browser tricked into sending actions with automatic cookies/credentials | No |
+| **Idempotency key** | Retries causing unintended duplicate effects | No |
+| **Input validation** | Data has valid types/structure/bounds | No |
+| **Rate limiting** | Restricting operation frequency | No |
+| **CORS** | Cross-origin response reading in browsers | No |
 
-Ví dụ `POST /invoices/approve` có CSRF token hợp lệ vẫn phải kiểm tra user có `invoice:approve`, hóa đơn thuộc tenant đúng và chưa được duyệt. Một request có idempotency key hợp lệ cũng không đương nhiên được phép thực thi.
+For example, `POST /invoices/approve` with a valid CSRF token must still verify the user holds `invoice:approve`, the invoice belongs to the right tenant, and it is not already approved. A request with a valid idempotency key is likewise not automatically permitted to execute.
 
-Trong các app dùng cookie phiên, cần bảo vệ những function thay đổi trạng thái khỏi CSRF bằng cơ chế phù hợp; không thiết kế một `GET` thực hiện thay đổi nghiệp vụ rồi tin rằng chỉ browser có nút bấm mới gọi được.
+In apps using session cookies, protect state-changing functions against CSRF with appropriate mechanisms; never design a `GET` that performs business mutations assuming only browser buttons invoke it.
 
-## 18. Phân biệt phản hồi HTTP khi function bị chặn
+## 18. Distinguishing HTTP responses when a function is blocked
 
-Trả mã lỗi đúng giúp vận hành và tránh che giấu lỗ hổng:
+Returning accurate status codes helps operations and avoids masking vulnerabilities:
 
-| Tình huống | Mã thường dùng | Điều cần giữ |
+| Scenario | Common code | What to preserve |
 | --- | --- | --- |
-| Session/token không hợp lệ | `401 Unauthorized` | Không gọi chức năng bảo vệ |
-| Chủ thể xác thực nhưng thiếu quyền function | `403 Forbidden` | Không side effect |
-| Không được phép thấy object hoặc object không tồn tại | `404 Not Found` (theo API) | Không xác nhận sự tồn tại của object nhạy cảm |
-| Method không hỗ trợ cho route | `405 Method Not Allowed` | Không rơi vào handler khác để bypass; `Allow` theo hợp đồng |
-| State/version thay đổi trước commit | `409 Conflict` | Không ghi theo precondition cũ |
-| Payload sai schema | `400 Bad Request` hoặc `422` theo hợp đồng | Không thực thi field/action trái phép |
-| PIP/PDP hoặc cấu hình policy lỗi | `500`/`503` tùy nguyên nhân | Không mặc định cấp quyền |
+| Invalid session/token | `401 Unauthorized` | Do not invoke protected function |
+| Authenticated subject lacking function permission | `403 Forbidden` | Zero side effects |
+| Not allowed to see object or object absent | `404 Not Found` (per API) | Do not confirm existence of sensitive objects |
+| Unsupported method for route | `405 Method Not Allowed` | Do not fall through to another handler; `Allow` per contract |
+| State/version changed before commit | `409 Conflict` | Do not write against stale precondition |
+| Payload fails schema | `400 Bad Request` or `422` per contract | Do not execute unauthorized fields/actions |
+| PIP/PDP or policy config failure | `500`/`503` depending on cause | Do not grant permission by default |
 
-**Không phải cứ lỗi authorization thì trả `403`.** Nếu một request không thể được đánh giá do PIP timeout, có thể là lỗi vận hành; dù chọn `503`, PEP vẫn phải chặn function. Một method không hợp lệ (`405`) cũng không được tự chuyển sang `GET`/`POST` “gần giống” cho tiện.
+**Not every authorization failure returns `403`.** If a request cannot be evaluated due to a PIP timeout, it is an operational failure; even if `503` is returned, the PEP must block the function. Nor should an invalid method (`405`) ever be auto-rerouted to a "similar" `GET`/`POST` for convenience.
 
-### Nội dung audit nên có
+### Recommended audit content
 
 ```json
 {
@@ -644,97 +644,97 @@ Trả mã lỗi đúng giúp vận hành và tránh che giấu lỗ hổng:
 }
 ```
 
-Audit cần phản ánh **route template/operation đã match**, không chỉ URL raw chứa dữ liệu người dùng. Đừng ghi access token, mật khẩu, nội dung tài liệu, dữ liệu nhạy cảm trong body hoặc thông tin khác tenant cho người không có quyền đọc log.
+Audits should record the **matched route template/operation**, not only raw URLs containing user data. Never log access tokens, passwords, document contents, sensitive request bodies, or cross-tenant data to unauthorized log readers.
 
-Với thao tác ghi, nên ghi **quyết định authorization** và **kết quả commit** riêng. `PERMIT` không chứng minh database đã thay đổi; phản hồi lỗi sau commit cũng không tự rollback side effect.
+For write operations, record the **authorization decision** and **commit outcome** separately. `PERMIT` does not prove the database changed; an error response after commit does not automatically roll back side effects.
 
-## 19. Những anti-pattern thường gặp
+## 19. Common anti-patterns
 
-| Anti-pattern | Hậu quả | Cách làm an toàn |
+| Anti-pattern | Consequence | Safe approach |
 | --- | --- | --- |
-| `if (method === "GET") allow()` | Lộ dữ liệu qua GET/HEAD | Policy đọc theo function/object |
-| `if (method === "POST") requireEditor()` | Viewer có thể gọi function admin/export | Mapping action tường minh cho từng route |
-| Chỉ ẩn nút publish ở frontend | Gọi API trực tiếp vẫn publish | PEP tại server/service |
-| `requireLogin()` cho mọi endpoint | User thường gọi được thao tác admin | Authorization riêng theo business action |
-| Kiểm tra role nhưng không kiểm tra tenant/id | BOLA/IDOR hoặc truy cập chéo tenant | Phân quyền object/tenant tại server |
-| Role admin chung vượt mọi endpoint | Quyền vượt nhu cầu | Scope và permission/action theo nghiệp vụ |
-| Cho `PATCH` cập nhật mọi field | Mass assignment, đổi role/owner/status | Field allowlist và action riêng |
-| API v2 có guard, v1 thiếu guard | Bypass bằng phiên bản cũ | Kiểm kê và kiểm thử mọi route đang mở |
-| `HEAD`/`OPTIONS` trả metadata riêng | Lộ sự tồn tại hoặc thông tin | Phân loại nội dung response và hạn chế dữ liệu |
-| Method override sau authorization | Guard kiểm tra một action, handler làm action khác | Canonical dispatch/action trước enforcement |
-| Chỉ guard controller, bỏ qua worker/RPC | Thao tác phụ có thể vượt quyền | Domain service/worker enforcement phù hợp |
-| Cache `PERMIT` chung cho mọi method/path | Quyền của read được dùng cho publish | Key theo action, subject, tenant, resource, context |
-| Exception PDP/PIP trả `true` | Lỗi hệ thống thành quyền | Fail-closed, audit lỗi |
-| Tưởng CORS/CSRF/rate limit là RBAC | Client ngoài browser vẫn có thể gọi trái quyền | Thiết kế từng kiểm soát độc lập |
+| `if (method === "GET") allow()` | Data leaks via GET/HEAD | Read policy per function/object |
+| `if (method === "POST") requireEditor()` | Viewers invoke admin/export functions | Explicit action mapping per route |
+| Hiding publish button only in frontend | Direct API calls still publish | PEP in server/service |
+| `requireLogin()` for all endpoints | Regular users call admin operations | Separate authorization per business action |
+| Checking role without checking tenant/id | BOLA/IDOR or cross-tenant access | Server-side object/tenant authorization |
+| Broad admin role across all endpoints | Excessive privileges | Business-scoped permissions and actions |
+| Allowing `PATCH` to update all fields | Mass assignment, changing role/owner/status | Field allowlists and dedicated actions |
+| Guarded v2 API, unguarded v1 | Bypass via legacy version | Inventory and test all exposed routes |
+| `HEAD`/`OPTIONS` returning extra metadata | Discloses existence or details | Classify response content and limit data |
+| Method override after authorization | Guard checks one action, handler runs another | Canonical dispatch/action prior to enforcement |
+| Guarding controllers only, skipping workers/RPC | Secondary paths bypass checks | Domain service/worker enforcement |
+| Shared `PERMIT` cache across methods/paths | Read permission reused for publish | Key by action, subject, tenant, resource, context |
+| PDP/PIP exceptions returning `true` | System error becomes permission | Fail-closed, audit failure |
+| Treating CORS/CSRF/rate limits as RBAC | Non-browser clients call unauthorized actions | Design each control independently |
 
-## 20. Ma trận kiểm thử HTTP method và function
+## 20. HTTP method and function test matrix
 
-Không chỉ unit test hàm policy: cần **integration test qua router thật**, xác minh response, dữ liệu trả về, DB và side effect khi yêu cầu bị từ chối.
+Do not unit-test only the policy function: run **integration tests through the real router**, verifying responses, returned data, DB state, and side effects on denied requests.
 
-| ID | Thử nghiệm | Kết quả mong đợi |
+| ID | Test case | Expected result |
 | --- | --- | --- |
-| F01 | Viewer `GET /documents/D42` được phép đọc | `PERMIT` nếu object/context hợp lệ |
-| F02 | Viewer `POST /documents/D42/publish` | `DENY`, không publish |
-| F03 | Editor `POST /documents/D42/comments` trong state hợp lệ | Có thể `PERMIT` |
-| F04 | Editor dùng cùng `POST` để publish | `DENY` |
-| F05 | Reviewer publish tài liệu `in_review`, khác creator, MFA | `PERMIT` với ràng buộc dữ liệu |
-| F06 | Reviewer tự publish tài liệu do mình tạo | `DENY` theo SoD |
-| F07 | Reviewer publish tài liệu còn `draft` | Không thực hiện transition |
-| F08 | Reviewer thiếu MFA | Không publish |
-| F09 | User có role ở T1, document nằm T2 | Không truy cập chéo tenant |
-| F10 | Editor sửa `PATCH /documents/D42/content` của owner khác | Không ghi trái quyền |
-| F11 | Editor gửi payload content kèm `ownerId` | Từ chối field không hợp lệ |
-| F12 | Viewer `DELETE /documents/D42` | `DENY`, document không bị xóa |
-| F13 | Tenant admin `POST /tenants/T1/role-grants` hợp lệ | Chỉ cấp role đúng scope/SoD |
-| F14 | Tenant admin T1 cấp role cho người T2 trái chính sách | `DENY`, không có grant |
-| F15 | `GET` vào endpoint admin nhạy cảm | Không public chỉ vì GET |
-| F16 | `HEAD` trên document không được phép đọc | Không lộ metadata nhạy cảm |
-| F17 | `OPTIONS` preflight thành công rồi `POST` không đủ quyền | `POST` vẫn bị chặn |
-| F18 | Method không hỗ trợ trên endpoint | `405`/xử lý chuẩn; không dispatch nhầm |
-| F19 | Method override cố biến POST thành DELETE | Không vượt guard action DELETE |
-| F20 | API v1 và v2 cùng function publish | Cả hai thực thi policy tương đương |
-| F21 | Route wildcard hoặc URL encoding biến đổi | Chọn đúng handler/guard, không bypass |
-| F22 | JSON-RPC `method=invoice.approve` bởi viewer | Không được phê duyệt dù HTTP là POST |
-| F23 | GraphQL mutation publish bởi role không đủ | Resolver/service từ chối |
-| F24 | WebSocket mở hợp lệ rồi gửi message nhạy cảm | Mỗi action vẫn bị kiểm tra |
-| F25 | Worker nhận job publish sau thu hồi role | Không thực thi trái quyền theo hợp đồng |
-| F26 | GET list kèm filter tenant khác | Kết quả/count không rò rỉ dữ liệu |
-| F27 | Bulk publish gồm một object khác tenant | Item đó không bị publish |
-| F28 | PDF/download URL được tạo từ API export | Đúng action, scope, TTL và kiểm tra công bố |
-| F29 | PIP timeout khi tải membership | Không có `PERMIT`; không side effect |
-| F30 | PDP trả `INDETERMINATE` | PEP không chạy handler |
-| F31 | Document đổi state/version sau `PERMIT` | Update có điều kiện không khớp |
-| F32 | Token hết hạn nhưng request có action hợp lệ | Authentication chặn trước function |
-| F33 | Decision cache của `document:read` dùng cho `document:publish` | Không tái sử dụng nhầm permission |
-| F34 | Action không có trong permission catalog | Default deny |
-| F35 | Gọi trực tiếp service function từ đường nội bộ | Không bypass authorization boundary |
+| F01 | Viewer `GET /documents/D42` with read access | `PERMIT` if object/context valid |
+| F02 | Viewer `POST /documents/D42/publish` | `DENY`, not published |
+| F03 | Editor `POST /documents/D42/comments` in valid state | May `PERMIT` |
+| F04 | Editor uses same `POST` to publish | `DENY` |
+| F05 | Reviewer publishes `in_review` document, distinct creator, MFA | `PERMIT` with data guards |
+| F06 | Reviewer publishes own document | `DENY` per SoD |
+| F07 | Reviewer publishes `draft` document | Transition not executed |
+| F08 | Reviewer lacks MFA | Not published |
+| F09 | User has role in T1, document in T2 | No cross-tenant access |
+| F10 | Editor calls `PATCH /documents/D42/content` on another owner's doc | No unauthorized write |
+| F11 | Editor sends content payload with `ownerId` | Invalid field rejected |
+| F12 | Viewer `DELETE /documents/D42` | `DENY`, document not deleted |
+| F13 | Valid tenant admin `POST /tenants/T1/role-grants` | Grants only within scope/SoD |
+| F14 | T1 tenant admin grants role to T2 user against policy | `DENY`, no grant created |
+| F15 | `GET` on sensitive admin endpoint | Not public merely for being GET |
+| F16 | `HEAD` on unreadable document | No sensitive metadata leaked |
+| F17 | `OPTIONS` preflight succeeds then unauthorized `POST` | `POST` still blocked |
+| F18 | Unsupported method on endpoint | `405`/standard handling; no wrong dispatch |
+| F19 | Method override tries turning POST into DELETE | Does not bypass DELETE action guard |
+| F20 | v1 and v2 APIs for same publish function | Both enforce equivalent policy |
+| F21 | Wildcard route or altered URL encoding | Selects right handler/guard, no bypass |
+| F22 | JSON-RPC `method=invoice.approve` by viewer | Not approved despite HTTP POST |
+| F23 | GraphQL publish mutation by insufficient role | Denied by resolver/service |
+| F24 | Valid WebSocket connection sends sensitive message | Each action still checked |
+| F25 | Worker receives publish job after role revocation | Not executed against contract |
+| F26 | GET list with another tenant's filter | Results/count leak no data |
+| F27 | Bulk publish includes cross-tenant object | That item is not published |
+| F28 | PDF/download URL generated from export API | Right action, scope, TTL, and download check |
+| F29 | PIP timeout loading membership | No `PERMIT`; zero side effects |
+| F30 | PDP returns `INDETERMINATE` | PEP skips handler |
+| F31 | Document changes state/version after `PERMIT` | Conditional update matches nothing |
+| F32 | Expired token with valid action in request | Authentication blocks before function |
+| F33 | Decision cache of `document:read` reused for `document:publish` | Does not reuse wrong permission |
+| F34 | Action absent from permission catalog | Default deny |
+| F35 | Direct call to service function via internal path | Does not bypass authorization boundary |
 
-### Bất biến cần chứng minh
+### Invariants to prove
 
 ```text
-Không có PERMIT cuối cùng hợp lệ cho action đã match
-  => Không thực thi function bảo vệ.
+No valid final PERMIT for the matched action
+  => Do not execute protected function.
 
-Cùng HTTP method nhưng business action khác nhau
-  => Không tự chia sẻ permission.
+Same HTTP method, different business actions
+  => Do not implicitly share permissions.
 
-Subject có permission function nhưng không có quyền trên resource
-  => Không thực thi trên resource đó.
+Subject has function permission but lacks resource permission
+  => Do not execute on that resource.
 
-Subject chỉ có membership ở T1 và resource thuộc T2
-  => Không vượt ranh giới tenant bằng route/method khác.
+Subject has membership only in T1 and resource belongs to T2
+  => Cannot cross tenant boundary via another route/method.
 
-Lỗi PIP/PDP, method override hoặc router alias
-  => Không tạo nhánh bypass authorization.
+PIP/PDP failure, method override, or router alias
+  => Never creates an authorization bypass branch.
 ```
 
-Với action ghi, test cần đọc lại DB sau request bị từ chối để xác nhận **không có thay đổi**; với export/list/download cần kiểm tra **không có dữ liệu hoặc signed URL trái quyền** được công bố.
+For write actions, tests must re-read the DB after denied requests to confirm **zero changes**; for export/list/download, verify **no unauthorized data or signed URLs** are released.
 
-## 21. Bài tập vận dụng: API quản lý hóa đơn đa tenant
+## 21. Applied exercise: multi-tenant invoice API
 
-Một hệ thống có hai tenant `A`, `B`, các role `employee`, `finance_reviewer`, `finance_approver`, `tenant_admin`. Hóa đơn có `id`, `tenantId`, `createdBy`, `status`, `amountMinorUnits`, `version`.
+A system has two tenants `A`, `B`, and roles `employee`, `finance_reviewer`, `finance_approver`, `tenant_admin`. Invoices have `id`, `tenantId`, `createdBy`, `status`, `amountMinorUnits`, `version`.
 
-Danh sách endpoint hiện có:
+Existing endpoints:
 
 ```text
 GET    /invoices
@@ -748,48 +748,48 @@ DELETE /invoices/{id}
 POST   /rpc
 ```
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Employee được tạo hóa đơn và sửa hóa đơn `draft` do mình tạo, trong đúng tenant.
-- Reviewer đọc hóa đơn `submitted` ở tenant của mình.
-- Approver được duyệt `submitted` trong hạn mức, không do mình tạo, với MFA hợp lệ.
-- `invoice:export` chỉ dành cho nhóm được cấp riêng; không suy từ quyền đọc.
-- Tenant admin chỉ quản trị membership của tenant mình; không tự được `invoice:approve` hoặc xuất toàn bộ dữ liệu.
-- RPC `POST /rpc` có function `invoice.approve` và `invoice.export` phải áp dụng đúng policy như REST.
+- Employees create invoices and edit `draft` invoices they created, within the right tenant.
+- Reviewers read `submitted` invoices in their own tenant.
+- Approvers approve `submitted` invoices within limits, not created by themselves, with valid MFA.
+- `invoice:export` is only for a separately granted group; never inferred from read rights.
+- Tenant admins manage memberships in their own tenant only; do not automatically gain `invoice:approve` or full data export.
+- RPC `POST /rpc` with `invoice.approve` and `invoice.export` must enforce the same policies as REST.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Lập bảng **method + path → function → business action → role/điều kiện** cho các endpoint.
-2. Giải thích vì sao không thể dùng một rule `if (method === "POST") allowFinance()` cho submit, approve, export và RPC.
-3. Xác định nơi PEP, PDP, PIP thực hiện các kiểm tra function, tenant, object state và SoD.
-4. Thiết kế policy cho `invoice:approve`: membership active, đúng tenant, `submitted`, khác creator, trong hạn mức, MFA hợp lệ.
-5. Đề xuất schema payload của `PATCH /invoices/{id}` để ngăn người tạo tự đổi `status=approved`, `createdBy`, `tenantId`.
-6. Thiết kế câu lệnh cập nhật có điều kiện theo `tenant_id`, `status`, `version` và quyền còn hiệu lực ở thời điểm cần thiết.
-7. Lập ít nhất 12 ca test: role sai, object khác tenant, URL ID bị đổi, HEAD/OPTIONS, RPC, API alias, method override, cache stale, PDP timeout, batch/export và race.
-8. Đề xuất audit event chứa route template, method, action, resource, policy version, quyết định và kết quả commit.
+1. Build a table of **method + path → function → business action → role/conditions** for all endpoints.
+2. Explain why a single `if (method === "POST") allowFinance()` rule fails for submit, approve, export, and RPC.
+3. Identify where PEP, PDP, and PIP enforce function, tenant, object state, and SoD checks.
+4. Design the `invoice:approve` policy: active membership, matching tenant, `submitted`, distinct creator, within limit, valid MFA.
+5. Propose the `PATCH /invoices/{id}` payload schema to prevent creators from setting `status=approved`, `createdBy`, or `tenantId`.
+6. Design a conditional update statement checking `tenant_id`, `status`, `version`, and current permissions as required.
+7. List at least 12 test cases covering wrong role, cross-tenant object, swapped URL ID, HEAD/OPTIONS, RPC, API alias, method override, stale cache, PDP timeout, batch/export, and races.
+8. Propose an audit event with route template, method, action, resource, policy version, decision, and commit outcome.
 
-**Gợi ý đối chiếu:** `POST /invoices/{id}/approve` phải gắn action `invoice:approve`, khác `POST /invoices/{id}/export`. Approver ở tenant A không được duyệt hóa đơn của B; một request đúng role nhưng hóa đơn do chính mình tạo vẫn bị từ chối. Việc frontend ẩn nút approve không phải enforcement, còn một `PERMIT` trước commit không bảo đảm hóa đơn vẫn ở state `submitted` khi ghi.
+**Reference check:** `POST /invoices/{id}/approve` must bind to `invoice:approve`, distinct from `POST /invoices/{id}/export`. A tenant A approver must not approve a tenant B invoice; a request with the right role where the caller created the invoice must still be denied. Hiding the approve button in the frontend is not enforcement, and a pre-commit `PERMIT` does not guarantee the invoice remains `submitted` at write time.
 
-## 22. Checklist thiết kế Function-level Authorization
+## 22. Function-level authorization design checklist
 
-- [ ] Mọi route/operation có **business action** rõ ràng và owner nghiệp vụ.
-- [ ] Không suy permission chỉ từ HTTP method hoặc tên endpoint không được review.
-- [ ] Có permission catalog, role–permission mapping, scope tenant/project và rule object/context.
-- [ ] Function nhạy cảm như approve, export, share, grant-role, delete được tách khỏi quyền chung.
-- [ ] Xác thực subject được thực hiện trước khi cấp quyền.
-- [ ] PEP ở server/service buộc quyết định `PERMIT` trước side effect.
-- [ ] Role/membership được xác minh ở **đúng tenant**, object thật được tải từ nguồn tin cậy.
-- [ ] Rào chắn object state, ownership, ACL, classification, MFA và field-level được áp khi cần.
-- [ ] Có xử lý rõ `GET`, `HEAD`, `OPTIONS`, `PUT`, `PATCH`, `DELETE` và các method không hỗ trợ.
-- [ ] CORS, CSRF, input validation, idempotency được xử lý **bổ sung**, không dùng thay authorization.
-- [ ] Method override, proxy rewrite, route alias, API version cũ và wildcard không tạo đường bypass.
-- [ ] GraphQL/RPC/gRPC/WebSocket/job đều dùng chính sách tương đương ở business function.
-- [ ] List, bulk, export, download không được vượt quyền trên từng object hoặc tập dữ liệu.
-- [ ] Thao tác ghi có transaction/version/precondition đúng thời điểm; không bỏ qua TOCTOU.
-- [ ] Lỗi PIP/PDP hoặc thiếu policy không biến thành `PERMIT` ngầm.
-- [ ] Audit ghi method, matched route, business action, object, tenant, policy version và kết quả.
-- [ ] Ma trận test có cả happy path, DENY, chéo tenant, method spoofing, đường API phụ và side effect.
+- [ ] Every route/operation has an explicit **business action** and accountable owner.
+- [ ] Permissions are never inferred solely from HTTP methods or unreviewed endpoint names.
+- [ ] Permission catalog, role–permission mappings, tenant/project scopes, and object/context rules exist.
+- [ ] Sensitive functions like approve, export, share, grant-role, and delete are separated from general permissions.
+- [ ] Subject authentication runs before authorization.
+- [ ] Server/service PEPs require a `PERMIT` decision prior to side effects.
+- [ ] Roles/memberships are verified in the **exact tenant**, and real objects are loaded from trusted sources.
+- [ ] Guards for object state, ownership, ACL, classification, MFA, and field-level access are applied where needed.
+- [ ] `GET`, `HEAD`, `OPTIONS`, `PUT`, `PATCH`, `DELETE`, and unsupported methods are explicitly handled.
+- [ ] CORS, CSRF, input validation, and idempotency are handled **additionally**, never instead of authorization.
+- [ ] Method override, proxy rewrites, route aliases, legacy API versions, and wildcards create no bypass paths.
+- [ ] GraphQL/RPC/gRPC/WebSocket/jobs enforce equivalent business-function policies.
+- [ ] List, bulk, export, and download cannot exceed per-object or dataset permissions.
+- [ ] Write operations enforce timely transactions/versions/preconditions; TOCTOU is addressed.
+- [ ] PIP/PDP failures or missing policies never turn into an implicit `PERMIT`.
+- [ ] Audits log method, matched route, business action, object, tenant, policy version, and outcome.
+- [ ] Test matrix covers happy path, DENY, cross-tenant, method spoofing, secondary API paths, and side effects.
 
-## 23. Ghi nhớ
+## 23. Key takeaways
 
-**HTTP method mô tả ngữ nghĩa giao thức, còn function-level authorization quyết định ai được gọi một chức năng nghiệp vụ.** `GET` không tự là public; `POST` không đồng nghĩa mọi thao tác ghi có chung quyền; `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` đều cần xử lý theo đúng hợp đồng và mức độ tiết lộ. Hãy **ánh xạ route/operation tới action do server định nghĩa**, kiểm tra role/permission cùng **resource, tenant, object state và context** tại PEP/PDP, chỉ chạy handler với `PERMIT` cuối hợp lệ, đồng thời bảo vệ đường API phụ và thời điểm commit. Đây là cách ngăn cả **Broken Function Level Authorization** lẫn những lỗ hổng liên quan như **BOLA/IDOR, mass assignment và bypass qua method/route**.
+**HTTP methods describe protocol semantics, whereas function-level authorization decides who may invoke a business function.** `GET` is not automatically public; `POST` does not mean all writes share one permission; `PUT`, `PATCH`, `DELETE`, `HEAD`, and `OPTIONS` all need handling matching their contracts and disclosure risks. **Map routes/operations to server-defined actions**, verify roles/permissions alongside **resource, tenant, object state, and context** at the PEP/PDP, run handlers only on a valid final `PERMIT`, and protect secondary API paths and commit time. This prevents both **Broken Function Level Authorization** and related vulnerabilities such as **BOLA/IDOR, mass assignment, and method/route bypasses**.

@@ -1,93 +1,93 @@
 # Vault-to-application boundary
 
-## 1. Ranh giới giữa vault và ứng dụng bảo vệ điều gì?
+## 1. What does the boundary between the vault and the application protect?
 
-Vault là hệ thống quản lý bí mật, chẳng hạn mật khẩu dịch vụ, khóa API hoặc thông tin xác thực được cấp theo phiên. Đưa credential vào vault giúp kiểm soát nơi lưu trữ và quy trình cấp phát, nhưng chưa giải quyết toàn bộ bài toán sử dụng credential. Ứng dụng vẫn cần nhận một khả năng truy cập để kết nối tới cơ sở dữ liệu, dịch vụ hoặc hạ tầng đích. Chính thời điểm chuyển khả năng đó từ vault sang môi trường chạy ứng dụng tạo nên **vault-to-application boundary**.
+A vault manages secrets such as service passwords, API keys, or session-issued credentials. Putting credentials into a vault controls storage and issuance workflows, yet does not solve the whole credential usage problem. An application still needs to receive an access capability to connect to a target database, service, or infrastructure. The exact point where that capability transfers from the vault to the application runtime environment forms the **vault-to-application boundary**.
 
-Ranh giới này bao gồm danh tính yêu cầu secret, quyết định cấp quyền, kênh truyền, phương thức phân phối, bộ nhớ hoặc tệp chứa secret ở phía ứng dụng, vòng đời sử dụng và bằng chứng kiểm toán. Nếu dùng một proxy để kết nối thay ứng dụng, ranh giới còn bao gồm quyền gọi proxy và khả năng truy cập mà proxy thực hiện thay mặt workload.
+This boundary encompasses the identity requesting the secret, the authorization decision, transport channel, delivery mechanism, application-side memory or files holding the secret, usage lifecycle, and audit evidence. If a proxy connects on the application's behalf, the boundary also includes permission to call the proxy and the access the proxy exercises on the workload's behalf.
 
-Trong PAM, mục tiêu là giới hạn và truy vết quyền đặc biệt mà tài khoản dịch vụ hoặc thành phần tự động hóa có thể sử dụng. Vì vậy, thiết kế tích hợp cần trả lời hai câu hỏi riêng:
+In PAM, the objective is limiting and tracing special privileges that service accounts or automation components can use. Accordingly, integration design must answer two distinct questions:
 
-- Workload nào được vault cấp credential nào, trong hoàn cảnh nào?
-- Credential đó cho phép làm gì tại hệ thống đích, trong bao lâu và có thể bị chấm dứt như thế nào?
+- Which workload may be issued which credential by the vault, and under what circumstances?
+- What does that credential allow on the target system, for how long, and how can it be terminated?
 
-Một quyền đọc secret rất hẹp vẫn có thể trao quyền tác động rất rộng nếu secret đó thuộc tài khoản quản trị toàn hệ thống. Ngược lại, credential có quyền hạn chế vẫn có thể bị lộ nếu đường phân phối quá rộng. Hai phía của ranh giới cần được thiết kế cùng nhau.
+A very narrow secret-read permission can still grant massive impact if that secret belongs to a system-wide admin account. Conversely, a tightly scoped credential can still leak if the delivery path is overly broad. Both sides of the boundary must be designed together.
 
-### Ví dụ xuyên suốt
+### End-to-end example
 
-Giả sử workload `invoice-reader` trong môi trường production cần đọc hóa đơn để tạo báo cáo. Ứng dụng chỉ cần đọc một tập dữ liệu đã xác định, không cần tạo người dùng, thay đổi cấu trúc cơ sở dữ liệu hoặc cấp quyền cho tài khoản khác.
+Suppose the `invoice-reader` workload in production needs to read invoices to generate reports. The application only needs to read a defined dataset—it does not need to create users, alter database schemas, or grant permissions to other accounts.
 
-Một thiết kế phù hợp sẽ gắn workload này với danh tính riêng, quyền yêu cầu credential đọc dữ liệu và quyền cơ sở dữ liệu tương ứng. Tài khoản quản trị vault, danh tính triển khai ứng dụng và tài khoản cơ sở dữ liệu phục vụ ứng dụng là các vai trò khác nhau. Không dùng một credential chung để thay thế cả ba.
+An appropriate design binds this workload to a dedicated identity, permission to request a read-only data credential, and matching database permissions. Vault admin accounts, application deployment identities, and application runtime database accounts are distinct roles. Never replace all three with one shared credential.
 
-## 2. Bản đồ các ranh giới tin cậy
+## 2. Map of trust boundaries
 
 ```mermaid
 flowchart LR
-    I[Nhà cung cấp danh tính workload] -->|Bằng chứng danh tính| A[Ứng dụng invoice-reader]
-    A -->|Xác thực và yêu cầu credential| V[Vault và chính sách cấp phát]
-    V -->|Credential hoặc lease| A
-    A -->|Kết nối bằng quyền được cấp| D[Cơ sở dữ liệu đích]
-    V -->|Sự kiện cấp phát và thu hồi| E[Hệ thống kiểm toán]
-    A -->|Kết quả sử dụng đã loại dữ liệu nhạy cảm| E
-    D -->|Sự kiện xác thực và thao tác| E
+    I[Workload identity provider] -->|Identity evidence| A[Application invoice-reader]
+    A -->|Authenticate and request credential| V[Vault and issuance policy]
+    V -->|Credential or lease| A
+    A -->|Connect with granted permissions| D[Target database]
+    V -->|Issuance and revocation events| E[Audit system]
+    A -->|Sanitized usage outcomes| E
+    D -->|Auth and operation events| E
 ```
 
-Sơ đồ thể hiện một phương án ứng dụng nhận credential trực tiếp. Các cơ chế thực tế có thể dùng agent, tệp được mount hoặc proxy; khi đó cần vẽ thêm thành phần trung gian và nơi nó giữ credential.
+The diagram illustrates an option where the application receives credentials directly. Real mechanisms may use agents, mounted files, or proxies; in those cases, draw the intermediary component and where it holds credentials.
 
-| Ranh giới | Quyết định cần kiểm soát | Giới hạn cần hiểu rõ |
+| Boundary | Decision to control | Limitations to understand clearly |
 |---|---|---|
-| Nền tảng danh tính → workload | Workload có thực sự là chủ thể được khai báo không? | Tên ứng dụng trong một tham số tự khai không đủ làm bằng chứng danh tính. |
-| Workload → vault | Chủ thể được phép yêu cầu đúng loại credential nào? | Xác thực thành công không đồng nghĩa được đọc mọi secret. |
-| Vault → nơi tiêu thụ secret | Thành phần nào nhận được giá trị và lưu ở đâu? | Mã hóa khi truyền không bảo vệ giá trị sau khi nó đã được giải mã ở đích. |
-| Workload → hệ thống đích | Credential cho phép thực hiện những thao tác nào? | Policy tại vault không tự thay thế phân quyền của cơ sở dữ liệu hoặc API đích. |
-| Luồng nghiệp vụ → kiểm toán | Có thể nối sự kiện cấp phát với phiên sử dụng không? | Log đầy đủ giá trị credential sẽ tạo thêm nơi rò rỉ. |
+| Identity platform → workload | Is the workload genuinely the claimed principal? | An application name in a self-asserted parameter is insufficient proof of identity. |
+| Workload → vault | Which exact credential type may the principal request? | Successful authentication does not mean permission to read all secrets. |
+| Vault → secret consumer | Which component receives the value and where is it stored? | Encryption in transit does not protect values after decryption at the endpoint. |
+| Workload → target system | Which operations does the credential permit? | Vault policies do not replace target database or API authorization. |
+| Business flow → audit | Can issuance events link to usage sessions? | Logging full credential values creates another leak point. |
 
-Ranh giới cũng đi qua các kênh vận hành thường bị bỏ sót: cấu hình triển khai, công cụ chẩn đoán, bản sao lưu, crash dump, thư mục tạm và quyền truy cập của người vận hành. Cần xét đường đi thực tế của secret thay vì chỉ đánh giá endpoint của vault.
+The boundary also crosses often-overlooked operational channels: deployment configs, diagnostic tools, backups, crash dumps, temp directories, and operator access rights. Trace the secret's actual path rather than evaluating only the vault endpoint.
 
-## 3. Mô hình đe dọa và giới hạn bảo vệ
+## 3. Threat model and protection limits
 
-Trước khi chọn cách tích hợp, hãy xác định chủ thể có thể tiếp cận mỗi đoạn của luồng dữ liệu. Với ví dụ `invoice-reader`, những tình huống đáng xem xét gồm:
+Before choosing an integration approach, identify which actors can access each segment of the data flow. For `invoice-reader`, scenarios worth considering include:
 
-| Tình huống | Hậu quả có thể xảy ra | Hướng giảm thiểu |
+| Scenario | Potential consequence | Mitigation direction |
 |---|---|---|
-| Một workload khác giả mạo danh tính ứng dụng | Lấy credential bằng quyền của `invoice-reader` | Kiểm tra bằng chứng danh tính, môi trường và phạm vi được chấp nhận. |
-| Người triển khai thay đổi cấu hình trỏ tới secret mạnh hơn | Ứng dụng nhận tài khoản có quyền vượt nhu cầu | Ràng buộc policy theo workload và tài nguyên, không chỉ tin đường dẫn do ứng dụng gửi. |
-| Ứng dụng bị thực thi mã trái phép | Kẻ tấn công dùng quyền truy cập mà ứng dụng đang có | Giảm quyền tại đích, giảm thời gian hiệu lực, phát hiện sử dụng bất thường và cô lập workload. |
-| Agent dùng chung cho nhiều ứng dụng | Một ứng dụng lấy secret của ứng dụng khác | Tách danh tính, phạm vi truy cập và kênh trả kết quả theo từng workload. |
-| Secret xuất hiện trong log hoặc bản dump | Người đọc hệ thống quan sát lấy được credential | Giảm dữ liệu được ghi, hạn chế dump và kiểm soát quyền đọc bằng chứng. |
-| Credential đã bị thu hồi nhưng kết nối cũ còn sống | Quyền truy cập tiếp tục tồn tại ngoài dự kiến | Kiểm thử việc chấm dứt phiên và có cơ chế đóng kết nối hoặc vô hiệu hóa tại đích. |
+| Another workload spoofs the app identity | Obtains credentials using `invoice-reader`'s rights | Validate identity evidence, environment, and accepted scope. |
+| Deployer alters config to point to stronger secret | Application receives an over-privileged account | Bind policy by workload and resource, not merely trusting caller-sent paths. |
+| Application suffers unauthorized code execution | Attacker uses access rights currently held by app | Minimize target permissions, shorten lifetimes, detect anomalous usage, isolate workload. |
+| Agent shared across multiple applications | One application retrieves another application's secret | Isolate identities, access scopes, and return channels per workload. |
+| Secret appears in logs or dumps | Observability readers obtain credentials | Minimize logged data, restrict dumps, control evidence read permissions. |
+| Credential revoked while old connections survive | Access persists longer than intended | Test session termination and enforce connection closing or target invalidation. |
 
-Một giới hạn quan trọng: khi ứng dụng được phép lấy secret và dùng secret đó, mã độc kiểm soát tiến trình có thể sử dụng khả năng đã cấp. Vault không tự phân biệt được lời gọi hợp lệ của mã nghiệp vụ với lời gọi từ mã độc chạy dưới cùng danh tính. Bảo vệ ranh giới phải kết hợp với cách ly runtime, phân quyền đích và phát hiện sự cố.
+An important limitation: once an application is authorized to fetch and use a secret, malicious code controlling the process can use the granted capability. The vault cannot automatically distinguish legitimate calls from business logic versus calls from malware running under the same identity. Boundary protection must pair with runtime isolation, target-side authorization, and incident detection.
 
-Tương tự, việc thu hồi token truy cập vault thường chỉ ngăn các lần lấy secret hoặc thao tác vault về sau. Credential đã được cấp, bản sao đã bị lấy và phiên đã mở tại hệ thống đích phải được xử lý theo cơ chế riêng.
+Similarly, revoking a vault access token typically prevents only future secret reads or vault operations. Already-issued credentials, captured copies, and open sessions on target systems must be addressed via dedicated mechanisms.
 
-## 4. Danh tính workload và bài toán secret khởi tạo
+## 4. Workload identity and the bootstrap secret problem
 
-Ứng dụng cần chứng minh danh tính trước khi nhận secret. Nếu phương án là nhúng một mật khẩu vault dài hạn vào mã nguồn hoặc image, hệ thống đã chuyển vị trí của bí mật mà chưa loại bỏ vấn đề phân phối bí mật ban đầu.
+An application must prove its identity before receiving secrets. If the approach embeds a long-lived vault password into source code or images, the system has merely relocated the secret without eliminating initial secret distribution.
 
-Ưu tiên một cơ chế danh tính workload do nền tảng tin cậy cung cấp, nếu môi trường hỗ trợ. Ví dụ về nguyên tắc là ứng dụng trao một bằng chứng có thời hạn, vault xác minh bên phát hành và các điều kiện ràng buộc rồi cấp quyền theo vai trò đã định nghĩa. Cấu hình cụ thể phụ thuộc cơ chế xác thực được chọn.
+Prefer a workload identity mechanism provided by a trusted platform when supported by the environment. Conceptually, the application presents time-bound evidence, the vault verifies the issuer and binding constraints, and grants access per a defined role. Exact configuration depends on the chosen authentication mechanism.
 
-Các thuộc tính cần xem xét bao gồm:
+Attributes to verify include:
 
-- Bên phát hành bằng chứng có đúng nguồn được tin cậy không?
-- Bằng chứng có dành cho dịch vụ nhận này không, nếu giao thức hỗ trợ ràng buộc đối tượng nhận?
-- Chủ thể, môi trường và phạm vi workload có khớp vai trò được cấu hình không?
-- Bằng chứng còn hiệu lực không, và có cách hạn chế việc phát lại hoặc sử dụng ngoài môi trường dự kiến không?
-- Quyền thay đổi danh tính workload có bị kiểm soát chặt như quyền được cấp không?
+- Is the evidence issuer a trusted source?
+- Is the evidence intended for this receiving service, if the protocol supports audience binding?
+- Do subject, environment, and workload scope match the configured role?
+- Is the evidence still valid, and are there controls against replay or cross-environment misuse?
+- Are permissions to alter workload identities as tightly controlled as the privileges they grant?
 
-Một token có chữ ký hợp lệ vẫn có thể không phù hợp nếu được phát cho môi trường thử nghiệm, cho một ứng dụng khác hoặc cho đối tượng nhận khác. Không nên chỉ kiểm tra chữ ký rồi bỏ qua phần ràng buộc ngữ cảnh.
+A validly signed token can still be inappropriate if issued for a test environment, another application, or a different audience. Never check signatures alone while skipping context binding.
 
-Nếu buộc phải dùng secret khởi tạo, cần coi nó là một credential đặc quyền: phân phối qua kênh kiểm soát, giới hạn quyền trao đổi, đặt thời hạn phù hợp, theo dõi việc sử dụng và có quy trình thay thế. Tránh để secret khởi tạo có quyền đọc lại chính nó, cấp danh tính mới hoặc thay đổi policy.
+If a bootstrap secret is unavoidable, treat it as a privileged credential: distribute over controlled channels, restrict exchange permissions, enforce appropriate lifetimes, monitor usage, and maintain replacement workflows. Avoid letting a bootstrap secret read itself back, issue new identities, or modify policies.
 
-Danh tính của pipeline triển khai cũng cần tách khỏi danh tính runtime. Pipeline có thể được phép triển khai một phiên bản đã phê duyệt; điều đó không mặc nhiên cho phép pipeline đọc mọi credential mà ứng dụng sẽ dùng khi chạy.
+Deployment pipeline identities must also be separated from runtime identities. A pipeline may be authorized to deploy an approved version; that does not implicitly authorize it to read every credential the application uses at runtime.
 
-## 5. Phân quyền ở vault và tại hệ thống đích
+## 5. Authorization at the vault and target system
 
-### 5.1. Quyền yêu cầu credential
+### 5.1. Permission to request credentials
 
-Policy nên giới hạn vào đúng tài nguyên và thao tác cần thiết. Không cấp quyền quản trị policy, quản trị phương thức xác thực hoặc đọc toàn bộ cây secret chỉ vì ứng dụng cần một credential.
+Policies should restrict access to the exact resources and actions required. Do not grant policy administration, auth-method administration, or full secret-tree read access simply because an application needs one credential.
 
-Ví dụ dưới đây là **hợp đồng minh họa**, không phải cú pháp cấu hình của một sản phẩm vault:
+The example below is an **illustrative contract**, not configuration syntax for a specific vault product:
 
 ```yaml
 workload: invoice-reader
@@ -104,87 +104,87 @@ forbidden_capabilities:
   - read-unrelated-application-secret
 ```
 
-Điểm cần bảo đảm là vault quyết định `credential_profile` được phép từ danh tính đã xác minh. Không để một trường như `requested_role: administrator` trong request tự trở thành căn cứ cấp quyền.
+What must be ensured is that the vault derives the permitted `credential_profile` from the verified identity. Never let a request field such as `requested_role: administrator` serve as the basis for authorization.
 
-Nếu có broker trung gian, broker phải đối chiếu yêu cầu với danh tính bên gọi và tập tài nguyên được phép. Một broker giữ quyền đọc rất rộng nhưng chấp nhận mọi đường dẫn do caller truyền có thể trở thành bên dùng quyền mạnh của mình để lấy secret thay cho caller không đủ quyền.
+If an intermediary broker exists, the broker must cross-check requests against the caller's identity and permitted resource set. A broker holding broad read permissions that accepts arbitrary caller-supplied paths can become a confused deputy retrieving secrets for unauthorized callers.
 
-### 5.2. Quyền sử dụng credential
+### 5.2. Permission to use credentials
 
-Tại cơ sở dữ liệu đích, credential của `invoice-reader` chỉ nên có quyền đọc các bảng hoặc view phục vụ báo cáo theo thiết kế. Không sử dụng tài khoản chủ sở hữu cơ sở dữ liệu làm tài khoản ứng dụng để đơn giản hóa triển khai.
+At the target database, `invoice-reader`'s credential should only have read access to tables or views needed for reporting per design. Never use the database owner account as an application account for deployment convenience.
 
-Với credential động, vai trò hoặc mẫu cấp phát tại hệ thống đích phải tạo đúng quyền tối thiểu. Với secret tĩnh được vault lưu giữ, quyền của tài khoản phía đích vẫn cần rà soát riêng; việc secret được lưu trong vault không làm tài khoản đó tự giảm quyền.
+For dynamic credentials, target-side roles or provisioning templates must create exact least-privilege permissions. For static secrets stored in the vault, target account permissions still require independent review; storing a secret in a vault does not reduce that account's permissions on its own.
 
-### 5.3. Tách quyền vận hành
+### 5.3. Separating operational privileges
 
-Người quản trị nền tảng có thể cần khả năng sửa cấu hình hoặc hỗ trợ sự cố. Nếu họ có thể thay image, gắn debugger hoặc đọc bộ nhớ tiến trình, họ có thể có đường tiếp cận secret dù không có quyền đọc trực tiếp tại vault. Đây là một đường đặc quyền cần đưa vào PAM: phê duyệt phù hợp, giới hạn thời gian, giám sát phiên và lưu bằng chứng đối với thao tác quản trị nhạy cảm.
+Platform administrators may need capabilities to adjust configuration or troubleshoot incidents. If they can swap images, attach debuggers, or read process memory, they may access secrets without direct read permission in the vault. This is a privileged path that belongs in PAM: appropriate approvals, time limits, session monitoring, and evidence retention for sensitive admin operations.
 
-Đối với workload tự động, không nhất thiết đặt một bước phê duyệt thủ công trước từng lần lấy credential. Có thể phê duyệt chính sách cấp phát và thay đổi quyền, rồi để runtime nhận credential trong giới hạn đã duyệt. JIT cho người vận hành và credential ngắn hạn cho workload phục vụ các mục tiêu liên quan nhưng không thay thế nhau.
+For automated workloads, manual human approval need not precede every secret fetch. Organizations can approve provisioning policies and permission changes, allowing runtimes to obtain credentials within approved boundaries. Operator JIT and short-lived workload credentials serve related goals without replacing one another.
 
-## 6. Chọn cách đưa secret đến ứng dụng
+## 6. Choosing how to deliver secrets to the application
 
-| Phương án | Nơi credential xuất hiện | Điểm cần kiểm soát |
+| Approach | Where credential appears | Controls required |
 |---|---|---|
-| Ứng dụng gọi trực tiếp | Trong tiến trình ứng dụng | Xác thực, kiểm tra kết nối an toàn, cache, làm mới và xử lý lỗi do ứng dụng đảm nhiệm. |
-| Agent hoặc sidecar | Trong agent và nơi chuyển giao sang ứng dụng | Danh tính agent, cách ly giữa workload, quyền truy cập kênh nội bộ và vòng đời cả hai phía. |
-| Tệp được quản lý | Trong tệp và bộ nhớ khi ứng dụng đọc | Quyền đọc, phạm vi mount, cập nhật nguyên vẹn, xóa bản cũ và tránh đưa vào backup ngoài dự kiến. |
-| Biến môi trường | Trong môi trường tiến trình và các bản sao phát sinh | Đường chẩn đoán, tiến trình con, cơ chế thay phiên bản và khả năng nhận giá trị mới. |
-| Proxy kết nối thay ứng dụng | Trong proxy; ứng dụng giữ quyền gọi proxy | Xác thực caller, phân quyền đích, ngăn truy cập vòng qua proxy và kiểm toán hành động thay mặt. |
+| Application calls directly | Inside application process | Authentication, secure connection verification, caching, refresh, and error handling handled by app. |
+| Agent or sidecar | Inside agent and handoff to app | Agent identity, cross-workload isolation, internal channel access controls, and dual-side lifecycles. |
+| Managed file | In file and memory when app reads | Read permissions, mount scope, atomic updates, old-version removal, avoiding unintended backups. |
+| Environment variables | In process environment and spawned copies | Diagnostic exposure, child processes, version replacement mechanism, ability to pick up new values. |
+| Proxy connecting on app's behalf | Inside proxy; app holds right to call proxy | Caller authentication, target authorization, preventing proxy bypass, auditing delegated actions. |
 
-Không có phương án nào tự loại bỏ mọi rủi ro. Sidecar giảm phần mã tích hợp trong ứng dụng nhưng thêm một thành phần giữ quyền. Tệp thuận tiện cho phần mềm không tích hợp API, song ứng dụng phải thực sự nhận thay đổi. Proxy có thể giữ mật khẩu ngoài tiến trình ứng dụng, nhưng workload bị xâm nhập vẫn có thể lạm dụng quyền gọi proxy đang được cấp.
+No approach eliminates all risk automatically. Sidecars reduce integration code inside apps yet introduce another privileged component. Files suit software lacking API integration, though the app must genuinely pick up changes. Proxies keep passwords outside the app process, yet a compromised workload can still abuse the proxy-calling permissions it holds.
 
-### Kênh truyền và kênh nội bộ
+### Transport and internal channels
 
-Ứng dụng phải kiểm tra danh tính máy chủ vault theo cơ chế kết nối được chọn. Không bỏ xác minh chứng thư chỉ để vượt qua lỗi cấu hình. Không chuyển credential sang một endpoint khác chỉ vì cấu hình runtime hoặc phản hồi chưa được tin cậy yêu cầu như vậy.
+Applications must verify the vault server's identity according to the chosen connection mechanism. Never disable certificate verification to work around configuration errors. Never forward credentials to another endpoint merely because unverified runtime config or untrusted responses request it.
 
-Kênh giữa agent và ứng dụng cũng là một ranh giới. Nếu dùng tệp hoặc socket nội bộ, cần giới hạn ai có thể đọc hoặc gọi. Khái niệm “chạy cùng máy” không đủ để kết luận rằng mọi tiến trình trên máy đều thuộc cùng phạm vi tin cậy.
+The channel between an agent and application is also a boundary. When using local files or sockets, restrict who can read or invoke them. Running on the "same host" is not enough to conclude all processes on that host share the same trust boundary.
 
-### Secret trong bộ nhớ và dữ liệu phụ trợ
+### Secrets in memory and auxiliary data
 
-Tránh chuyển secret vào URL, tên metric, thông báo lỗi, nội dung tracing, tham số dòng lệnh hoặc dữ liệu phản hồi cho người dùng. Nếu phải giữ secret trong bộ nhớ, giữ phạm vi và thời gian tồn tại nhỏ nhất có thể trong thiết kế. Việc xóa một biến không bảo đảm mọi bản sao do runtime, thư viện hoặc dump tạo ra đã biến mất.
+Keep secrets out of URLs, metric names, error messages, trace payloads, CLI arguments, or user responses. If a secret must remain in memory, keep scope and retention duration as small as designedly possible. Clearing a variable does not guarantee every copy created by runtimes, libraries, or dumps is gone.
 
-Đối với tệp, không ghi đè từng phần khiến ứng dụng đọc nhầm nội dung đang thay đổi. Có thể dùng cơ chế công bố một phiên bản mới hoàn chỉnh rồi chuyển tham chiếu theo khả năng của hệ điều hành và công cụ triển khai. Quyền tệp và cách xóa phiên bản cũ vẫn cần được kiểm soát.
+For files, avoid partial overwrites causing applications to read half-written changes. Publish complete new versions and switch references atomically where the OS and deployment tooling allow. File permissions and deletion of old versions still require control.
 
-## 7. Hợp đồng tiêu thụ secret
+## 7. Secret consumption contract
 
-Hợp đồng giữa vault, thành phần tích hợp và ứng dụng cần mô tả cả thành công lẫn thất bại. Chỉ thống nhất một tên secret hoặc một đường dẫn API là chưa đủ.
+The contract between vault, integration components, and application must describe both success and failure. Agreeing only on a secret name or API path is insufficient.
 
-Với `invoice-reader`, hợp đồng có thể quy định:
+For `invoice-reader`, the contract may define:
 
-| Thuộc tính | Ý nghĩa trong hợp đồng |
+| Attribute | Meaning in contract |
 |---|---|
-| Chủ thể | Workload production đã được xác minh; không chấp nhận danh tính thử nghiệm. |
-| Phạm vi quyền | Credential đọc báo cáo, không bao gồm quyền quản trị hoặc ghi nghiệp vụ. |
-| Đích sử dụng | Cơ sở dữ liệu đã định danh trong cấu hình tin cậy. |
-| Vòng đời | Phân biệt thời hạn bằng chứng danh tính, token vault, lease và credential tại đích. |
-| Làm mới | Xác định bên chịu trách nhiệm và cách ứng dụng nhận phiên bản mới. |
-| Khi không lấy được secret | Chặn kết nối mới hoặc dùng phiên bản còn hợp lệ trong giới hạn đã định nghĩa. |
-| Khi bị từ chối quyền | Không thử một tài khoản mạnh hơn; phát sự kiện vận hành đã loại secret. |
-| Thu hồi | Xác định ai thu hồi tại vault, ai chấm dứt tài khoản hoặc phiên tại đích. |
-| Kiểm toán | Có định danh yêu cầu, workload, profile quyền, kết quả và liên kết với phiên sử dụng. |
+| Principal | Verified production workload; test identities rejected. |
+| Privilege scope | Report-reading credential, excluding admin or business-write rights. |
+| Usage target | Database identified in trusted configuration. |
+| Lifecycle | Distinguish durations of identity proof, vault token, lease, and target credential. |
+| Refresh | Specify responsible party and how the app adopts new versions. |
+| When secret unavailable | Block new connections or use still-valid version within defined limits. |
+| When access denied | Never attempt a stronger account; emit sanitized operational event. |
+| Revocation | Specify who revokes at vault and who terminates accounts or sessions at target. |
+| Auditing | Include request ID, workload, access profile, outcome, and correlation to usage session. |
 
-Không giả định các thời hạn trên giống nhau. Token xác thực vault còn hạn không chứng minh credential cơ sở dữ liệu còn dùng được. Gia hạn một lease, nếu cơ chế hỗ trợ, cũng không tự chứng minh một tài khoản đích đã được thay mật khẩu hoặc một phiên cũ đã kết thúc.
+Do not assume these durations are identical. A valid vault auth token does not prove the database credential still works. Renewing a lease, if supported, also does not by itself prove a target account's password changed or an old session ended.
 
-Nếu API trả về một mã lease hoặc định danh phiên bản, ứng dụng và hệ thống kiểm toán cần thống nhất cách sử dụng. Không coi mọi định danh là an toàn để công khai; một số định danh vận hành có thể nhạy cảm hoặc cho phép suy luận cấu trúc nội bộ.
+If an API returns a lease ID or version identifier, the application and audit system must align on usage. Do not treat all identifiers as safe to expose publicly; some operational identifiers can be sensitive or allow inferring internal structure.
 
-## 8. Vòng đời: cấp phát, sử dụng, chuyển đổi và thu hồi
+## 8. Lifecycle: provisioning, usage, transition, and revocation
 
-### 8.1. Cấp phát và bắt đầu sử dụng
+### 8.1. Provisioning and beginning usage
 
-Một luồng tích hợp có thể gồm các bước sau:
+An integration flow may include:
 
-1. Workload lấy bằng chứng danh tính từ nguồn tin cậy.
-2. Thành phần tích hợp xác thực với vault và yêu cầu đúng profile quyền đã được cấp.
-3. Kiểm tra kết quả trả về có đủ dữ liệu, đúng đích và có thông tin vòng đời cần thiết.
-4. Tạo kết nối hoặc pool mới bằng credential vừa nhận.
-5. Chỉ công bố trạng thái sẵn sàng phục vụ sau khi các điều kiện kết nối cần thiết đạt yêu cầu.
+1. Workload obtains identity evidence from trusted source.
+2. Integration component authenticates to vault and requests the exact granted access profile.
+3. Verify returned result contains complete data, right target, and required lifecycle metadata.
+4. Create new connections or pool using the newly received credential.
+5. Report ready-to-serve status only after required connection conditions pass.
 
-Không cần yêu cầu vault cấp một credential mới trước mọi câu truy vấn nếu mô hình được chọn sử dụng một lease và một pool kết nối. Tần suất cấp phát phải phù hợp với yêu cầu cách ly, vòng đời credential và khả năng vận hành, thay vì tăng số lần gọi vault một cách máy móc.
+There is no need to request a new vault credential before every SQL query if the chosen model uses a lease and a connection pool. Provisioning frequency must match isolation requirements, credential lifecycles, and operational capacity rather than mechanically inflating vault call volume.
 
-### 8.2. Làm mới và chuyển phiên bản
+### 8.2. Refreshing and switching versions
 
-Lấy được secret mới chưa có nghĩa ứng dụng đã dùng secret mới. Ứng dụng có thể giữ pool cũ, cấu hình cũ hoặc kết nối dài hạn. Thiết kế cần chỉ rõ điều kiện chuyển đổi và cách kết thúc phần sử dụng cũ.
+Obtaining a new secret does not mean the application is already using it. The application may retain old pools, old configs, or long-lived connections. Design must specify transition conditions and how old usage terminates.
 
-Pseudocode sau mô tả nguyên tắc chuyển đổi, không phải API của một vault hoặc thư viện kết nối cụ thể:
+The following pseudocode describes transition principles, not a specific vault or connection library API:
 
 ```text
 on_refresh_due:
@@ -209,103 +209,103 @@ on_credential_invalid_or_revoked:
     emit_redacted_operational_event()
 ```
 
-Khoảng chồng lấp giữa hai credential chỉ được dùng khi cơ chế phía đích hỗ trợ và chính sách cho phép. Một hệ thống thay mật khẩu trên cùng một tài khoản có thể hành xử khác với hệ thống cấp hai tài khoản ngắn hạn độc lập. Cần xác định hành vi của hệ thống được tích hợp thay vì suy ra từ từ “rotation”.
+Overlap between two credentials should be used only when target mechanisms support it and policy permits. A system rotating a password on one account behaves differently from one issuing two independent short-lived accounts. Verify the behavior of the integrated system rather than inferring from the word "rotation."
 
-### 8.3. Hết hạn và thu hồi
+### 8.3. Expiration and revocation
 
-TTL giúp giới hạn thời gian được cấp, nhưng hiệu lực thực tế phụ thuộc cơ chế xác thực và kiểm tra của hệ thống đích. Một phiên cơ sở dữ liệu đã mở có thể có vòng đời riêng so với credential dùng lúc đăng nhập. Việc xóa secret khỏi vault cũng không đồng nghĩa tài khoản đích hoặc các bản sao credential đã bị vô hiệu hóa.
+TTL helps limit granted duration, while effective validity depends on the target system's authentication and enforcement mechanisms. An open database session can have its own lifecycle distinct from the login credential. Deleting a secret from the vault also does not mean target accounts or credential copies are disabled.
 
-Một quy trình thu hồi cần xử lý phù hợp các lớp:
+A revocation workflow must address appropriate layers:
 
-- Ngăn workload tiếp tục lấy credential từ vault.
-- Thu hồi lease hoặc yêu cầu vô hiệu hóa credential đã cấp, nếu cơ chế hỗ trợ.
-- Xác minh trạng thái tài khoản hoặc quyền truy cập ở hệ thống đích.
-- Chấm dứt các phiên và kết nối liên quan khi cần thiết.
-- Xử lý bản sao trong cache, tệp phân phối và công cụ vận hành.
+- Prevent the workload from continuing to fetch credentials from the vault.
+- Revoke the lease or request invalidation of issued credentials, if supported.
+- Verify account status or access rights at the target system.
+- Terminate related sessions and connections when necessary.
+- Handle copies in caches, distribution files, and operational tools.
 
-Phải có bằng chứng về kết quả ở phía đích, đặc biệt khi mục tiêu là chấm dứt quyền truy cập khẩn cấp.
+Target-side outcome evidence is required, especially when the goal is emergency access termination.
 
-## 9. Lỗi, cache và tính sẵn sàng
+## 9. Errors, caching, and availability
 
-Khi vault không phản hồi, việc tiếp tục phục vụ phải dựa trên hợp đồng đã xác định. Một credential đã nhận có thể vẫn hợp lệ, nhưng cũng có thể đã bị thu hồi hoặc sắp hết hạn. Không mặc định kéo dài hạn sử dụng ở phía ứng dụng chỉ vì hệ thống cấp phát đang gặp lỗi.
+When the vault stops responding, continued serving must follow the defined contract. An already-received credential may remain valid, yet may also have been revoked or be nearing expiration. Never extend usability deadlines on the application side simply because the issuing system is failing.
 
-| Lỗi quan sát được | Cách xử lý theo thiết kế |
+| Observed error | Designed handling |
 |---|---|
-| Lỗi mạng tạm thời trước khi hết hạn sử dụng | Retry có giới hạn, backoff và phân tán thời điểm thử lại; chỉ dùng credential cũ nếu chính sách cho phép. |
-| Bị từ chối do quyền không phù hợp | Ghi sự kiện và báo vận hành; không tự thử profile quản trị hoặc danh tính dự phòng mạnh hơn. |
-| Credential đã hết hạn hoặc bị vô hiệu hóa | Ngăn truy cập cần credential đó; xử lý kết nối cũ theo cơ chế phía đích và yêu cầu sự cố. |
-| Nhận phản hồi thiếu trường cần thiết | Không công bố credential mới là sẵn sàng; giữ quy tắc xử lý phiên bản hiện tại. |
-| Pool mới không kết nối được | Giải phóng tài nguyên tạo dở và áp dụng chính sách chuyển đổi hoặc dừng đã định nghĩa. |
-| Hệ thống kiểm toán không nhận sự kiện | Dùng cơ chế hàng đợi hoặc trạng thái suy giảm được phê duyệt; tránh âm thầm mất bằng chứng. |
+| Transient network error before expiry | Bounded retries with backoff and jitter; use old credential only if policy permits. |
+| Denied due to improper permissions | Log event and notify ops; do not try an admin profile or stronger fallback identity. |
+| Credential expired or invalidated | Block access requiring that credential; handle old connections per target mechanics and incident requirements. |
+| Response missing required fields | Do not mark new credential ready; follow current-version handling rules. |
+| New pool fails to connect | Release partially built resources and apply defined cutover or stop policy. |
+| Audit system fails to receive events | Use approved queuing or degraded state; avoid silently losing evidence. |
 
-Cache cần được ràng buộc với danh tính workload, profile quyền, môi trường và đích sử dụng. Nếu chỉ dùng tên secret làm khóa cache, một thành phần dùng chung có thể trả nhầm credential giữa các chủ thể. Không sử dụng một cache chung rộng quyền như một vault thứ hai mà thiếu kiểm soát tương ứng.
+Caches must bind to workload identity, access profile, environment, and usage target. Using only a secret name as a cache key lets a shared component hand the wrong credential across principals. Never use a broad-permission shared cache like a second vault lacking matching controls.
 
-Cơ chế retry cũng cần phân biệt thao tác đọc secret tĩnh với thao tác cấp credential mới. Khi request cấp phát bị timeout, phía vault hoặc hệ thống đích có thể đã tạo credential dù caller chưa nhận phản hồi. Nếu hệ thống có cơ chế chống trùng hoặc đối soát, cần dùng đúng hợp đồng đó; nếu không, phải có cách phát hiện và dọn các credential hoặc lease không được sử dụng.
+Retry logic must also distinguish static secret reads from new credential issuance. When an issuance request times out, the vault or target may have created a credential even though the caller never received the response. Use anti-duplication or reconciliation mechanisms if supported; otherwise, detect and clean up unused credentials or leases.
 
-Với `invoice-reader`, một quyết định nghiệp vụ có thể là tạm ngừng tạo báo cáo mới khi không còn truy cập hợp lệ, trong khi vẫn phục vụ báo cáo đã tạo nếu dữ liệu và quyền người dùng cho phép. Đây là trạng thái suy giảm được thiết kế trước, không phải lý do nhúng một mật khẩu quản trị dự phòng vào ứng dụng.
+For `invoice-reader`, a business decision might be pausing new report generation when valid access is lost while still serving already-generated reports if data and user permissions permit. This is a pre-designed degraded state, not a reason to embed a backup admin password in the application.
 
-## 10. Quan sát và bằng chứng kiểm toán
+## 10. Observability and audit evidence
 
-Một log “đã đọc secret thành công” chưa chứng minh ứng dụng đã dùng đúng quyền, và cũng chưa chứng minh quyền đã được thu hồi. Cần nối được các sự kiện trong vòng đời mà không lưu giá trị bí mật.
+A log stating "secret read succeeded" does not prove the application used proper permissions, nor that privileges were revoked. Lifecycle events must link without storing secret values.
 
-Các dữ liệu quan sát hữu ích, nếu được cơ chế tích hợp cung cấp và chính sách cho phép, gồm:
+Useful observational data, when provided by integration mechanisms and permitted by policy, includes:
 
-- Danh tính workload và môi trường đã xác minh.
-- Mã yêu cầu hoặc mã tương quan nội bộ.
-- Profile quyền và định danh tài nguyên đích ở mức phù hợp.
-- Kết quả cấp phát, làm mới, chuyển phiên bản và thu hồi.
-- Thời điểm bắt đầu, hạn sử dụng và thời điểm kết thúc thực tế.
-- Kết quả xác thực hoặc đóng phiên do hệ thống đích xác nhận.
+- Verified workload identity and environment.
+- Request ID or internal correlation ID.
+- Access profile and target resource identifier at an appropriate detail level.
+- Provisioning, refresh, version-switch, and revocation outcomes.
+- Start time, expiration deadline, and actual end time.
+- Authentication or session-termination outcomes confirmed by the target system.
 
-Không ghi mật khẩu, token, private key, toàn bộ header xác thực hoặc nguyên phản hồi vault. Cũng cần tránh ghi chuỗi kết nối có nhúng credential. Bộ lọc log nên có kiểm thử cho cả đường thành công lẫn lỗi vì lỗi từ thư viện có thể chứa nhiều ngữ cảnh hơn dự kiến.
+Do not log passwords, tokens, private keys, full auth headers, or raw vault responses. Avoid logging connection strings containing embedded credentials. Log filters should be tested for both success and error paths because library exceptions can carry more context than expected.
 
-Với một tài khoản động riêng cho workload hoặc một phiên cấp phát, việc liên kết sự kiện thường rõ hơn so với tài khoản tĩnh dùng chung. Nếu dùng tài khoản chung, phải ghi nhận hạn chế quy trách nhiệm và bù bằng bằng chứng ở các lớp khác; không tuyên bố rằng log cơ sở dữ liệu tự phân biệt được mọi ứng dụng dùng chung tài khoản.
+With a workload-dedicated dynamic account or single-grant session, event correlation is typically clearer than with shared static accounts. If shared accounts are used, document attribution limitations and compensate with evidence at other layers; do not claim database logs automatically distinguish every application sharing the account.
 
-Các chỉ số có thể theo dõi gồm tỷ lệ cấp phát thất bại, số lần bị từ chối quyền, thời gian còn lại trước khi cần làm mới, số lần chuyển pool thất bại và thời gian từ yêu cầu thu hồi đến khi truy cập thực sự bị chấm dứt. Không đưa giá trị secret hoặc định danh quá chi tiết vào nhãn metric.
+Metrics to track include provisioning failure rate, permission denials, remaining time before refresh, pool-switch failures, and latency from revocation request to actual access termination. Do not put secret values or overly granular identifiers into metric labels.
 
-## 11. Phân công trách nhiệm vận hành
+## 11. Operational division of responsibility
 
-| Chủ thể | Trách nhiệm chính |
+| Party | Primary responsibility |
 |---|---|
-| Nhóm quản lý vault | Chính sách cấp phát, phương thức xác thực, khả năng phục hồi và sự kiện quản trị vault. |
-| Nhóm phát triển ứng dụng | Tiêu thụ secret đúng phạm vi, xử lý vòng đời, chuyển kết nối và tránh làm lộ qua dữ liệu ứng dụng. |
-| Nhóm nền tảng runtime | Danh tính workload, cách ly tiến trình, kênh phân phối và quyền chẩn đoán môi trường chạy. |
-| Chủ sở hữu hệ thống đích | Quyền tối thiểu, khả năng đổi hoặc thu hồi credential và hành vi của phiên đang mở. |
-| Nhóm an ninh và ứng phó sự cố | Tiêu chí cảnh báo, điều phối cô lập và kiểm tra bằng chứng chấm dứt quyền truy cập. |
+| Vault management team | Issuance policies, authentication methods, resilience, and vault admin events. |
+| Application development team | Scoped secret consumption, lifecycle handling, connection cutover, preventing leakage via app data. |
+| Runtime platform team | Workload identities, process isolation, delivery channels, runtime diagnostic permissions. |
+| Target system owner | Least privilege, ability to rotate or revoke credentials, behavior of open sessions. |
+| Security and incident response team | Alert criteria, coordinating isolation, verifying access termination evidence. |
 
-Khi phát hiện credential có thể bị lộ, chỉ đổi secret tại vault là chưa đủ. Quy trình cần xác định phiên bản bị ảnh hưởng, các workload đã nhận nó, tài khoản đích và phiên còn hoạt động. Sau khi cô lập và thu hồi, cần kiểm tra lại khả năng kết nối bằng credential cũ trong môi trường kiểm thử hoặc bằng cơ chế xác minh được phép, đồng thời theo dõi truy cập bất thường tại đích.
+When potential credential exposure is discovered, changing the secret in the vault alone is insufficient. Procedures must identify affected versions, workloads that received them, target accounts, and still-active sessions. After isolation and revocation, re-test connectivity using the old credential in an authorized test environment or verification mechanism, while monitoring anomalous access at the target.
 
-Truy cập quản trị khẩn cấp cần có luồng riêng với thời hạn, phê duyệt và bằng chứng phù hợp. Không để ứng dụng tự chuyển sang credential break-glass khi quyền thông thường bị từ chối, vì như vậy một lỗi phân quyền có thể trở thành đường tự nâng quyền.
+Emergency administrative access needs a separate flow with durations, approvals, and appropriate evidence. Never let applications automatically fall back to break-glass credentials when normal permissions are denied, as a misconfigured permission could otherwise become a self-escalation path.
 
-## 12. Thực hành thiết kế và xác minh ranh giới
+## 12. Design practice and boundary verification
 
-### Bài tập: bảo vệ luồng đọc báo cáo hóa đơn
+### Exercise: protecting the invoice report reading flow
 
-Thiết kế tích hợp cho `invoice-reader` với các điều kiện: workload production chỉ đọc dữ liệu báo cáo, không chia sẻ credential với môi trường thử nghiệm, có thể thay credential mà không để kết nối cũ tồn tại vô hạn và có bằng chứng thu hồi.
+Design the integration for `invoice-reader` under these conditions: production workload only reads reporting data, shares no credentials with test environments, can replace credentials without leaving old connections open indefinitely, and provides revocation evidence.
 
-Trước tiên, vẽ sơ đồ đường đi của credential từ vault đến nơi mở kết nối. Đánh dấu tiến trình nào giữ giá trị thật, ai có quyền đọc tệp hoặc bộ nhớ liên quan và thành phần nào chịu trách nhiệm làm mới. Sau đó mô tả policy cấp phát và quyền tại cơ sở dữ liệu bằng hai phần riêng.
+First, draw the credential's path from the vault to where connections open. Mark which processes hold real values, who can read relevant files or memory, and which component owns refresh. Then document vault issuance policies and database permissions in two separate sections.
 
-Các tình huống dưới đây nên được kiểm tra trong môi trường thử nghiệm được kiểm soát. Chúng là tiêu chí xác minh thiết kế, không phải kết quả kiểm thử đã thực hiện:
+The scenarios below should be tested in a controlled test environment. They are design verification criteria, not already-executed test results:
 
-| Tình huống thử | Kết quả cần quan sát |
+| Test scenario | Outcome to observe |
 |---|---|
-| Workload thử nghiệm dùng bằng chứng của chính nó để yêu cầu profile production | Bị từ chối; không có credential production được trả về. |
-| `invoice-reader` yêu cầu profile quản trị | Bị từ chối dù quá trình xác thực danh tính thành công. |
-| Credential báo cáo thử ghi hoặc cấp quyền tại cơ sở dữ liệu | Bị từ chối ở hệ thống đích. |
-| Thay credential trong lúc có truy vấn đang chạy | Kết nối mới dùng phiên bản mới; kết nối cũ kết thúc trong giới hạn thiết kế. |
-| Vault tạm thời không phản hồi | Retry và trạng thái suy giảm đúng hợp đồng; không có đường chuyển sang quyền cao hơn. |
-| Thu hồi khi pool còn kết nối mở | Quan sát được hành vi thực tế, có cách chấm dứt phần truy cập còn lại nếu yêu cầu. |
-| Gây lỗi kết nối và lỗi phản hồi trong môi trường thử | Log, trace và thông báo không chứa giá trị credential. |
-| Một workload khác tiếp cận kênh agent hoặc tệp phân phối | Không đọc hoặc yêu cầu được credential của `invoice-reader`. |
+| Test workload uses its own proof to request production profile | Denied; no production credential returned. |
+| `invoice-reader` requests an admin profile | Denied even though identity authentication succeeds. |
+| Reporting credential attempts writes or grants in database | Denied at the target system. |
+| Replace credential during active queries | New connections use new version; old connections end within design bounds. |
+| Vault temporarily unresponsive | Retries and degraded state follow contract; no escalation to higher privileges. |
+| Revocation while pool retains open connections | Actual behavior observed; method exists to terminate remaining access if required. |
+| Induce connection and response errors in test env | Logs, traces, and messages contain no credential values. |
+| Another workload accesses agent channel or distribution file | Cannot read or request `invoice-reader`'s credentials. |
 
-Một bộ bằng chứng phù hợp có thể gồm cấu hình policy đã được phê duyệt, kết quả kiểm tra quyền tại đích, sự kiện cấp phát đã loại dữ liệu nhạy cảm, thời điểm chuyển pool và xác nhận kết thúc phiên. Không đưa secret thật vào tài liệu bài thực hành hoặc ảnh chụp kiểm thử.
+An appropriate evidence package might include approved policy configs, target permission test outputs, sanitized issuance events, pool cutover timestamps, and session termination confirmations. Never include real secrets in lab writeups or test screenshots.
 
-### Tự kiểm tra lập luận
+### Reasoning self-check
 
-Nếu ứng dụng chỉ có quyền đọc một secret nhưng secret đó là tài khoản chủ sở hữu cơ sở dữ liệu, phạm vi quyền vẫn chưa phù hợp: cần giảm quyền tài khoản đích hoặc thay profile cấp phát. Nếu secret mới đã được vault cấp nhưng ứng dụng tiếp tục dùng pool cũ, quá trình chuyển đổi chưa hoàn tất. Nếu token vault đã bị thu hồi nhưng phiên cơ sở dữ liệu cũ vẫn truy vấn được, cần xử lý vòng đời phiên tại đích thay vì kết luận thu hồi đã thành công.
+If an application only has permission to read one secret yet that secret is the database owner account, the privilege scope remains improper: reduce target account privileges or change the issuance profile. If the vault issued a new secret yet the application keeps using its old pool, cutover is incomplete. If the vault token was revoked yet an old database session can still query, address target-side session lifecycles instead of concluding revocation succeeded.
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key points to remember
 
-Vault-to-application boundary là ranh giới trao và sử dụng khả năng truy cập. Thiết kế tốt phải nối được danh tính workload, quyền cấp phát ở vault, quyền tại hệ thống đích, đường phân phối, thời hạn sử dụng và bằng chứng kết thúc quyền truy cập.
+The vault-to-application boundary is the boundary where access capabilities are transferred and exercised. Sound design must link workload identity, vault issuance permissions, target system permissions, delivery paths, usage durations, and access termination evidence.
 
-Trong PAM, hãy đánh giá cả con người có thể can thiệp vào luồng này và credential mà workload thực sự sử dụng. Một ứng dụng chỉ nên nhận khả năng tối thiểu cho nhiệm vụ của nó; quyền quản trị, quyền triển khai và quyền khẩn cấp cần được kiểm soát theo các luồng tương ứng. Khi đánh giá thành công của tích hợp, hãy xác minh ứng dụng đã chuyển sang credential đúng và quyền cũ đã kết thúc theo yêu cầu, không chỉ dừng ở thông báo vault trả về thành công.
+In PAM, assess both humans who can intervene in this flow and the credentials workloads actually use. An application should receive only the minimal capability for its task; administrative, deployment, and emergency privileges must be governed under their respective flows. When evaluating integration success, verify the application switched to the right credential and old access terminated as required—do not stop at a vault returning success.

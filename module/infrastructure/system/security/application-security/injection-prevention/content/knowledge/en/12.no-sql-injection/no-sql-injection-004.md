@@ -1,13 +1,13 @@
-# MongoDB query validation: kiểm tra truy vấn để ngăn NoSQL injection
+# MongoDB Query Validation: Validating Queries to Prevent NoSQL Injection
 
-## 1. Tổng quan
+## 1. Overview
 
-**MongoDB query validation** là việc kiểm tra **kiểu dữ liệu, trường, cấu trúc và toán tử được phép** trước khi ứng dụng dùng input để dựng truy vấn MongoDB. Mục tiêu là ngăn dữ liệu từ HTTP request, URL, cookie, API đối tác, file, queue hoặc bản ghi đã lưu bị hiểu thành **cấu trúc điều khiển truy vấn** ngoài ý định của ứng dụng.
+**MongoDB query validation** is the practice of validating **data types, fields, structure, and permitted operators** before an application uses inputs to build MongoDB queries. The goal is to prevent data from HTTP requests, URLs, cookies, partner APIs, files, queues, or stored records from being interpreted as unintended **query control structure**.
 
-Trong MongoDB, filter là một document có các field và giá trị. Nhưng document cũng là hình thức biểu diễn nhiều **query operator**, như `$eq`, `$ne`, `$in`, `$gt`, `$or` hay `$regex`. Vì vậy một chỗ cần nhận chuỗi email nhưng vô tình nhận object có thể khiến truy vấn đổi nghĩa.
+In MongoDB, a filter is a document containing fields and values. Yet documents are also how many **query operators**—such as `$eq`, `$ne`, `$in`, `$gt`, `$or`, and `$regex`—are expressed. Consequently, a slot expecting an email string that accidentally accepts an object can change the meaning of the query.
 
 ```js
-// Query do server xây dựng từ dữ liệu đã validate.
+// Query constructed by the server from validated data.
 const filter = {
   tenantId: verifiedTenantId,
   status: "active",
@@ -15,47 +15,47 @@ const filter = {
 const rows = await db.collection("users").find(filter).toArray();
 ```
 
-**NoSQL injection** xảy ra khi một input ít tin cậy được đưa vào vị trí mà database hiểu nó như field, operator, expression, update document hay aggregation pipeline thay vì giá trị thông thường. Nó không cần phá chuỗi SQL bằng dấu nháy đơn; rủi ro nằm ở **hình dạng dữ liệu** và các API nhận biểu thức có cấu trúc.
+**NoSQL injection** happens when low-trust input enters a position the database interprets as a field, operator, expression, update document, or aggregation pipeline instead of an ordinary value. It does not need to break out of a SQL string with a single quote; the risk lies in **data shape** and APIs accepting structured expressions.
 
-Trong mô-đun **Injection Prevention**, nguyên tắc xuyên suốt từ SQL/NoSQL đến OS command, LDAP, XPath, template, XSS và prompt injection là tách **dữ liệu không tin cậy** khỏi **cú pháp/chỉ dẫn có thẩm quyền**. Với MongoDB, phương pháp chính là schema validation tại runtime, tự dựng filter từ các thành phần cho phép, kiểm tra phân quyền và hạn chế tài nguyên.
+Within the **Injection Prevention** module, the unifying principle from SQL/NoSQL to OS command, LDAP, XPath, template, XSS, and prompt injection is separating **untrusted data** from **authoritative syntax/instructions**. For MongoDB, the primary approach is runtime schema validation, server-side filter construction from approved components, authorization checks, and resource limits.
 
-Sau bài học, người đọc có thể nhận diện operator injection, kiểm tra đúng scalar/object, bảo vệ các thao tác `find`, `updateOne` và `aggregate`, triển khai Node.js/Zod/MongoDB driver, đồng thời thiết kế kiểm thử xác nhận không lộ dữ liệu ngoài quyền.
+After this lesson, readers will be able to identify operator injection, validate scalars vs. objects properly, protect `find`, `updateOne`, and `aggregate` operations, implement solutions using Node.js/Zod/MongoDB driver, and design tests verifying no out-of-scope data is exposed.
 
-## 2. Ranh giới tin cậy của MongoDB query
+## 2. Trust Boundary of a MongoDB Query
 
 ```mermaid
 flowchart LR
-    A["HTTP client / file / API ngoài"] --> B["Parser và giới hạn request"]
-    B --> C["Schema runtime: type, enum, range"]
-    C --> D["Xác thực, phân quyền"]
-    D --> E["Server dựng filter, sort, projection, update"]
+    A["HTTP client / file / external API"] --> B["Parser and request limits"]
+    B --> C["Runtime schema: type, enum, range"]
+    C --> D["Authentication, authorization"]
+    D --> E["Server builds filter, sort, projection, update"]
     E --> F["MongoDB driver"]
-    F --> G["MongoDB và quyền tối thiểu"]
+    F --> G["MongoDB with least privilege"]
 ```
 
-| Bề mặt | Ví dụ input | Rủi ro nếu dùng thẳng |
+| Surface | Input Example | Risk If Used Directly |
 | --- | --- | --- |
-| Scalar filter | `email`, `status`, `price` | Object chứa operator bị hiểu thành điều kiện thay cho một giá trị. |
-| Filter structure | `filter`, `conditions` | Client tự chọn `$or`, `$ne`, field hoặc biểu thức ngoài hợp đồng. |
-| Projection | `fields`, `select` | Trả field nhạy cảm như hash mật khẩu hoặc token. |
-| Sort | `sortBy`, `direction` | Chọn field chưa được phép, tăng chi phí hoặc làm đổi thứ tự bất ngờ. |
-| Update | `changes`, `update` | Sửa field quyền cao, dùng `$set`/`$unset` ngoài ý định. |
-| Aggregation | `pipeline`, `stages` | Tự thêm `$lookup`, `$group`, `$out` hay stage có khả năng thay đổi dữ liệu nếu có quyền. |
-| Path ID | `/users/:id` | Ép kiểu sai, truy cập bản ghi ngoài tenant. |
-| Search pattern | `regex`, `term` | Matching quá rộng, regex tốn CPU, gây lạm dụng tài nguyên. |
+| Scalar filter | `email`, `status`, `price` | An object containing operators is interpreted as a condition instead of a value. |
+| Filter structure | `filter`, `conditions` | Client chooses `$or`, `$ne`, fields, or expressions outside contract. |
+| Projection | `fields`, `select` | Returns sensitive fields such as password hashes or tokens. |
+| Sort | `sortBy`, `direction` | Picks unauthorized fields, raises cost, or causes unexpected ordering. |
+| Update | `changes`, `update` | Modifies privileged fields or runs unintended `$set`/`$unset`. |
+| Aggregation | `pipeline`, `stages` | Inserts `$lookup`, `$group`, `$out`, or write-capable stages if permitted. |
+| Path ID | `/users/:id` | Type confusion or accessing records outside the tenant. |
+| Search pattern | `regex`, `term` | Overly broad matching, CPU-heavy regexes, resource abuse. |
 
-Một số query parser có thể hiểu `?email[$ne]=x` thành object `{ email: { "$ne": "x" } }`; **không phải mọi framework/config đều xử lý như vậy**. JSON body có thể biểu diễn operator object trực tiếp. Do đó, không dựa vào cách frontend hiển thị hay hy vọng parser sẽ chỉ tạo string. Mỗi đầu vào đi vào query phải được kiểm tra kiểu thực ở backend.
+Some query parsers interpret `?email[$ne]=x` as the object `{ email: { "$ne": "x" } }`; **not every framework/config behaves that way**. JSON bodies can express operator objects directly. Therefore, never rely on how the frontend renders controls or hope the parser produces only strings. Every input entering a query must undergo real runtime type validation on the backend.
 
-## 3. Các anti-pattern nguy hiểm
+## 3. Dangerous Anti-Patterns
 
-### 3.1. Truyền raw filter từ client
+### 3.1. Passing a Raw Filter from the Client
 
 ```ts
-// KHÔNG AN TOÀN: client kiểm soát cấu trúc MongoDB filter.
+// UNSAFE: client controls MongoDB filter structure.
 const usersFound = await users.find(req.body.filter).toArray();
 ```
 
-Payload minh họa trong phòng thử nghiệm:
+Illustrative lab payload:
 
 ```json
 {
@@ -65,72 +65,72 @@ Payload minh họa trong phòng thử nghiệm:
 }
 ```
 
-`$ne` có nghĩa là “không bằng”. Nếu client dự kiến chỉ được tìm theo một **email cụ thể**, object này đã biến giá trị thành một **điều kiện** khác. Một endpoint xác thực hoặc truy vấn có kiểm soát quyền kém có thể trả về tập dữ liệu rộng hơn dự kiến. Giải pháp là **không chấp nhận raw MongoDB filter**; chỉ nhận các field nghiệp vụ riêng rồi tự dựng query.
+`$ne` means "not equal." If the client was supposed to look up only a **specific email**, this object turns the value into a different **condition**. An authentication or lookup endpoint with weak access control may return a much broader dataset than intended. The fix is **never accepting raw MongoDB filters**; accept only explicit business fields and construct the query yourself.
 
-### 3.2. Nhận email mà không kiểm tra kiểu
+### 3.2. Accepting `email` Without Type Checking
 
 ```ts
-// KHÔNG AN TOÀN: req.body.email có thể là object, không phải string.
+// UNSAFE: req.body.email may be an object, not a string.
 const user = await users.findOne({ email: req.body.email });
 ```
 
-TypeScript annotation hoặc kiểm tra sự tồn tại của thuộc tính `email` không xác nhận nó là string tại runtime. `z.string()` hoặc validator tương đương phải từ chối array, object và null nếu schema không cho phép. Sau validation, dùng string đúng nghĩa như giá trị bình thường trong filter.
+TypeScript annotations or merely checking that `email` exists does not confirm it is a string at runtime. `z.string()` or an equivalent validator must reject arrays, objects, and null unless the schema permits them. After validation, use the string strictly as an ordinary value inside the filter.
 
-### 3.3. Trộn raw object vào điều kiện tenant
+### 3.3. Merging Raw Objects into Tenant Conditions
 
 ```ts
-// KHÔNG AN TOÀN: input có thể ghi đè điều kiện tenant.
+// UNSAFE: input can overwrite the tenant predicate.
 const filter = {
   tenantId: tenantIdFromVerifiedSession,
   ...req.body.filter,
 };
 ```
 
-Phép spread đặt input phía client **sau** field đáng tin cậy. Nó có thể ghi đè `tenantId` hoặc thêm logic ngoài hợp đồng. Các kỹ thuật merge object khác cũng không tự an toàn nếu key và operator do client quyết định.
+The spread places client input **after** the trusted field. It can overwrite `tenantId` or introduce out-of-contract logic. Other object-merging techniques are likewise unsafe if keys and operators are client-controlled.
 
-### 3.4. Truyền nguyên update hoặc aggregation pipeline
+### 3.4. Passing Raw Updates or Aggregation Pipelines
 
 ```ts
-// KHÔNG AN TOÀN: caller quyết định operator và field sẽ sửa.
+// UNSAFE: caller decides operators and fields to modify.
 await users.updateOne({ _id: id }, req.body.update);
 
-// KHÔNG AN TOÀN: caller quyết định mọi stage.
+// UNSAFE: caller decides all stages.
 const report = await orders.aggregate(req.body.pipeline).toArray();
 ```
 
-Update ngoài chính sách có thể thay đổi `role`, `tenantId` hoặc các field bí mật. Aggregation stage có thể đọc thêm collection, thay đổi điều kiện lọc, tăng chi phí truy vấn; một số stage như `$out`/`$merge` còn mang ngữ nghĩa ghi dữ liệu khi quyền cho phép. Đặt tên endpoint là “read/report” không khiến một pipeline tùy ý trở nên an toàn.
+Out-of-policy updates can alter `role`, `tenantId`, or secret fields. Aggregation stages can read additional collections, change filter predicates, inflate query cost, and stages like `$out`/`$merge` even carry write semantics when privileges allow. Naming an endpoint "read/report" does not make an arbitrary pipeline safe.
 
-## 4. Thiết kế hợp đồng input đúng cách
+## 4. Designing Input Contracts Properly
 
-Thay vì gửi **filter MongoDB**, client chỉ được gửi **ý định nghiệp vụ**:
+Instead of sending a **MongoDB filter**, the client should send only **business intent**:
 
-| Trường client | Quy tắc cho phép | Server tự tạo |
+| Client Field | Permitted Rules | Server Constructs |
 | --- | --- | --- |
-| `email` | String hợp lệ, tối đa 254 ký tự | `filter.email = email` |
+| `email` | Valid string, max 254 chars | `filter.email = email` |
 | `status` | Enum `active` / `suspended` | `filter.status = status` |
-| `minPrice` | Số hữu hạn trong một khoảng xác định | `filter.price = { $gte: minPrice }` |
-| `sortBy` | Enum `created` / `email` | Map sang `createdAt` / `email` |
-| `direction` | Enum `asc` / `desc` | Map sang `1` / `-1` |
-| `limit` | Số nguyên 1–50 | Query option `limit` |
-| `id` | Chuỗi hex 24 ký tự | `new ObjectId(validatedId)` |
-| `tenantId` | Không dùng để xác lập quyền từ request | Lấy từ session/token đã xác minh |
+| `minPrice` | Finite number within defined range | `filter.price = { $gte: minPrice }` |
+| `sortBy` | Enum `created` / `email` | Maps to `createdAt` / `email` |
+| `direction` | Enum `asc` / `desc` | Maps to `1` / `-1` |
+| `limit` | Integer 1–50 | Query option `limit` |
+| `id` | 24-char hex string | `new ObjectId(validatedId)` |
+| `tenantId` | Never used to establish authority from request | Taken from verified session/token |
 
-Việc server tự tạo `{ price: { $gte: minPrice } }` **không phải lỗ hổng**: tên field và operator do code quyết định, còn giá trị `minPrice` được xác thực là số. Nguy cơ là để input tự quyết định `$gte`, `$or`, field path hoặc document filter.
+Building `{ price: { $gte: minPrice } }` on the server **is not a vulnerability**: the field name and operator are chosen by code, and `minPrice` is validated as a number. Risk arises when input dictates `$gte`, `$or`, field paths, or filter documents.
 
-Một hợp đồng tốt cần:
+A solid contract should:
 
-1. Xác định kiểu dữ liệu **thực ở runtime**, từ chối object/array khi cần scalar.
-2. Giới hạn field bằng strict schema; không coi một field bất ngờ là filter hợp lệ.
-3. Đặt giới hạn độ dài string, số phần tử, số điều kiện, range, độ sâu document và kích thước body.
-4. Dùng enum cho những lựa chọn tác động tới cấu trúc: sort, projection, loại thống kê, update field.
-5. Chuẩn hóa và validate theo thứ tự đã định, không decode/normalize lặp sau khi kiểm tra.
-6. Lấy user/tenant/role từ nguồn đã xác thực, áp dụng quyền ở từng thao tác.
+1. Verify **real runtime types**, rejecting objects/arrays where scalars are expected.
+2. Restrict fields with a strict schema; never treat unexpected fields as valid filters.
+3. Bound string lengths, element counts, condition counts, numeric ranges, document depth, and body size.
+4. Use enums for choices affecting structure: sort, projection, report type, update field.
+5. Normalize and validate in a fixed order without repeatedly decoding/normalizing after validation.
+6. Derive user/tenant/role from verified sources and enforce permissions per operation.
 
-**Không chỉ chặn ký tự `$`**. Một string chứa `"$ne"` là dữ liệu bình thường nếu được so sánh như string; trong khi key `"$ne"` đặt ở nơi MongoDB phân tích operator lại thay đổi query. Những tên field có dấu chấm hoặc `$` cũng có quy tắc phụ thuộc API/phiên bản, nên ưu tiên **allowlist field và cấu trúc**, không tự xây blacklist ký tự chung.
+**Do not simply block `$` characters.** A string containing `"$ne"` is normal data if compared as a string, whereas the key `"$ne"` in a position MongoDB parses as an operator alters the query. Rules around dots or `$` in field names also vary by API/version, so prefer **field and structure allowlists** over custom global character blacklists.
 
-## 5. Ví dụ TypeScript + Zod + MongoDB driver
+## 5. TypeScript + Zod + MongoDB Driver Example
 
-Giả sử API `GET /api/users` tìm tài khoản thuộc một tenant đã xác minh, chỉ hỗ trợ `email`, `status`, `sortBy`, `direction` và `limit`. Backend **không nhận** trường `filter` hoặc `pipeline`.
+Suppose `GET /api/users` searches accounts within a verified tenant, supporting only `email`, `status`, `sortBy`, `direction`, and `limit`. The backend **does not accept** `filter` or `pipeline` fields.
 
 ```ts
 import { MongoClient, ObjectId, type Filter } from "mongodb";
@@ -147,7 +147,7 @@ type UserDoc = {
 };
 
 const client = new MongoClient(process.env.MONGODB_URI!);
-// Gọi client.connect() lúc khởi động; xác thực config và xử lý lỗi.
+// Call client.connect() on startup; validate config and handle errors.
 const users = client.db("app").collection<UserDoc>("users");
 
 const searchSchema = z.object({
@@ -187,20 +187,20 @@ export async function findUsersForTenant(
 }
 ```
 
-Tại đây:
+Here:
 
-- `rawQuery` có kiểu `unknown` để nhấn mạnh cần kiểm tra runtime, bất kể frontend khai báo kiểu gì.
-- `strict()` từ chối field như `filter`, `tenantId`, `role` hay `projection` không nằm trong hợp đồng.
-- Filter do server tạo, chỉ chứa tenant đã xác minh và các field có tên cố định. Không có object operator từ client đi vào `find`.
-- Sort và direction được ánh xạ sang field và số đã biết, không lấy raw expression.
-- Projection không trả `passwordHash`; tuy nhiên phải kiểm tra quyền xem danh sách user trước khi gọi service.
-- `limit`, `maxTimeMS` chỉ kiểm soát một phần chi phí; cần index, rate limit, concurrency control và chính sách phân trang phù hợp.
+- `rawQuery` is typed as `unknown` to emphasize runtime checking regardless of frontend declarations.
+- `strict()` rejects out-of-contract fields such as `filter`, `tenantId`, `role`, or `projection`.
+- The filter is built by the server, containing only the verified tenant and fixed-name fields. No operator objects from the client enter `find`.
+- `sort` and `direction` map to known fields and numbers rather than raw expressions.
+- Projection omits `passwordHash`; still, verify permission to list users before calling the service.
+- `limit` and `maxTimeMS` cover only part of query cost; proper indexes, rate limits, concurrency control, and pagination policies are also required.
 
-Trong Express, `req.query` có thể là string, array hoặc object tùy cấu hình parser. Một request có query parameter trùng hoặc dấu ngoặc vuông phải được xử lý nhất quán với schema. Nếu API yêu cầu scalar, các trường hợp mơ hồ nên bị từ chối thay vì tự động ép sang string.
+In Express, `req.query` can be a string, array, or object depending on parser configuration. Duplicate query parameters or square-bracket parameters must be handled consistently with the schema. If an API requires a scalar, ambiguous cases should be rejected rather than silently coerced into strings.
 
-## 6. ObjectId, truy cập theo ID và phân quyền
+## 6. ObjectId, ID-Based Access, and Authorization
 
-`GET /api/users/:id` thường lấy ID dạng chuỗi từ URL. Validate định dạng **trước** khi chuyển sang BSON ObjectId, rồi gắn điều kiện tenant:
+`GET /api/users/:id` commonly reads a string ID from the URL. Validate the format **before** converting to a BSON ObjectId, then attach the tenant condition:
 
 ```ts
 import { ObjectId } from "mongodb";
@@ -221,16 +221,15 @@ export async function getUserById(
 }
 ```
 
-Regex chỉ xác thực kiểu ID mà **API này** chọn: 24 ký tự hex. Không phải tất cả hệ thống đều dùng ObjectId. Với UUID hoặc identifier ứng dụng, phải dùng schema khác.
+The regex validates only the ID format chosen by **this API**: 24 hex characters. Not all systems use ObjectIds. For UUIDs or application identifiers, use a corresponding schema.
 
-**NoSQL injection không đồng nghĩa BOLA/IDOR.** Câu query hoàn toàn không có operator injection vẫn có thể tiết lộ bản ghi của người khác nếu thiếu kiểm tra owner, tenant, role hoặc quyền đối với từng trường. Nguồn xác thực cho `verifiedTenantId` phải được kiểm chứng, không lấy từ query/body do client tự đặt.
+**NoSQL injection is not synonymous with BOLA/IDOR.** A query completely free of operator injection can still expose another person's record if owner, tenant, role, or field-level permissions are missing. The authentication source for `verifiedTenantId` must be verified, never taken from client-supplied queries or bodies.
 
+## 7. Update Validation: Do Not Accept Raw `$set`, `$unset`
 
-## 7. Update validation: không nhận raw `$set`, `$unset`
+In MongoDB, update documents can use `$set`, `$unset`, `$inc`, or update pipelines. An API should allow changing **only fields permitted by business logic**, never accepting raw update documents from clients.
 
-Với MongoDB, update document có thể dùng `$set`, `$unset`, `$inc` hoặc update pipeline. API chỉ nên cho thay đổi **những field mà nghiệp vụ cho phép**, không nhận nguyên update document từ client.
-
-Ví dụ service thay đổi trạng thái tài khoản, với điều kiện quyền quản trị đã được kiểm tra ở middleware/service:
+Service example changing account status, assuming administrative permissions have already been verified by middleware/service:
 
 ```ts
 import { ObjectId } from "mongodb";
@@ -256,17 +255,17 @@ export async function changeStatus(
 }
 ```
 
-`$set` ở đây **do server lựa chọn**, còn `status` là một enum đã được validate. Caller gửi `role`, `passwordHash`, `tenantId` hay `$unset` sẽ bị strict schema từ chối.
+`$set` here is **chosen by the server**, while `status` is a validated enum. Callers sending `role`, `passwordHash`, `tenantId`, or `$unset` are rejected by the strict schema.
 
-Đừng thay mẫu trên bằng `updateOne(filter, req.body)` hay `updateOne(filter, { $set: req.body })`. Cách thứ hai cố định operator nhưng vẫn có thể cho caller sửa **field không được phép**. Với cập nhật nhiều trường, hãy xây object mới gồm những field đã kiểm tra từng cái, quản lý rõ sự khác nhau giữa field bị bỏ qua, `null` và giá trị rỗng.
+Do not replace the pattern above with `updateOne(filter, req.body)` or `updateOne(filter, { $set: req.body })`. The second form fixes the operator yet still allows callers to modify **unauthorized fields**. For multi-field updates, build a fresh object from individually validated fields, explicitly handling the difference between omitted fields, `null`, and empty values.
 
-Nếu nghiệp vụ yêu cầu đảm bảo cập nhật đồng thời, cần thêm version check, transaction hoặc cơ chế optimistic concurrency thích hợp; schema validation không tự giải quyết race condition.
+If business rules require safe concurrent updates, add version checks, transactions, or appropriate optimistic concurrency; schema validation alone does not resolve race conditions.
 
-## 8. Aggregation, projection, sort và regular expression
+## 8. Aggregation, Projection, Sort, and Regular Expressions
 
-### 8.1. Aggregation pipeline phải do server xây dựng
+### 8.1. Aggregation Pipelines Must Be Server-Built
 
-Pipeline MongoDB là mảng stage như `$match`, `$group`, `$sort`, `$project`, `$lookup`. Không đưa `req.body.pipeline` trực tiếp cho `aggregate()`. Ví dụ tổng hợp số tài khoản theo trạng thái, trong đúng tenant:
+MongoDB pipelines are arrays of stages such as `$match`, `$group`, `$sort`, `$project`, and `$lookup`. Never pass `req.body.pipeline` directly to `aggregate()`. Example summarizing accounts by status within the correct tenant:
 
 ```ts
 const summary = await users.aggregate([
@@ -276,17 +275,17 @@ const summary = await users.aggregate([
 ], { maxTimeMS: 1500 }).toArray();
 ```
 
-Tất cả stage, field path và operator trên do **code server định nghĩa**. Nếu cho client lựa chọn loại báo cáo, hãy ánh xạ enum nghiệp vụ sang những pipeline/fragment được phép, giới hạn kích thước và chi phí. Không mở raw `$lookup`, `$unionWith`, `$out` hoặc `$merge` cho caller tùy ý. Các stage ghi dữ liệu chỉ hoạt động khi quyền/điều kiện cho phép, nhưng đó không phải lý do để trao quyền định nghĩa pipeline từ request.
+All stages, field paths, and operators above are **defined by server code**. If clients may pick a report type, map a business enum to approved pipeline/fragments and cap size and cost. Do not expose raw `$lookup`, `$unionWith`, `$out`, or `$merge` to arbitrary callers. Write stages operate only when privileges/conditions allow, yet that is no reason to grant pipeline-definition power from requests.
 
-### 8.2. Projection là một phần của phân quyền
+### 8.2. Projection Is Part of Authorization
 
-Projection `{ passwordHash: 1 }` từ client không phải một lựa chọn hiển thị vô hại. API `fields=name,email` nên được parse thành **danh sách khóa nghiệp vụ** đã cho phép, rồi server tự tạo projection. Với user role khác nhau, có thể phải có allowlist field khác nhau.
+A client-supplied projection `{ passwordHash: 1 }` is not a harmless display preference. APIs like `fields=name,email` should be parsed into an **approved list of business keys**, from which the server builds the projection. Different user roles may require distinct field allowlists.
 
-Ngay cả khi projection cố định, filter hoặc count quá linh hoạt vẫn có thể làm lộ thông tin qua tập kết quả, số lượng bản ghi hoặc thời gian phản hồi. Phân quyền phải xét cả dữ liệu được truy vấn, không chỉ các field được trả về.
+Even with a fixed projection, overly flexible filters or counts can leak information through result sets, record counts, or response timing. Authorization must cover the data being queried, not just the fields returned.
 
-### 8.3. Regex không phải text search miễn phí
+### 8.3. Regex Is Not Free Text Search
 
-`$regex` là một operator hợp lệ, nhưng cho caller nhập **nguyên regex pattern** có thể khiến kết quả khác ý định hoặc tăng chi phí CPU. Nếu sản phẩm chỉ cần tìm **chuỗi literal**, phải escape regex metacharacter trước khi dựng pattern:
+`$regex` is a valid operator, yet accepting **raw regex patterns** from callers can cause unintended matches or CPU spikes. If the product only needs **literal string search**, escape regex metacharacters before constructing the pattern:
 
 ```ts
 function escapeRegexLiteral(term: string): string {
@@ -314,55 +313,55 @@ export async function findByLiteralDisplayName(
 }
 ```
 
-Hàm `escapeRegexLiteral` chỉ làm một **từ khóa literal** không còn hoạt động như regex pattern; nó không phải cơ chế “sanitize NoSQL” dùng chung. Regex tìm kiếm không neo hoặc case-insensitive có thể không tận dụng được index và vẫn quét nhiều tài liệu. Cần cân nhắc index, search engine chuyên dụng, rate limit và timeout cho dữ liệu lớn.
+`escapeRegexLiteral` only ensures a **literal keyword** no longer acts as a regex pattern; it is not a general-purpose "NoSQL sanitizer." Unanchored or case-insensitive regex searches may fail to use indexes and still scan many documents. Consider indexes, dedicated search engines, rate limits, and timeouts for large datasets.
 
-Nếu sản phẩm thực sự cần hỗ trợ regex nâng cao, đó phải là tính năng được thiết kế riêng với giới hạn độ phức tạp, thời gian chạy, quyền và nguồn dữ liệu. Không dùng `$where`, `$expr`, server-side JavaScript hay expression động do caller điều khiển như một cách “linh hoạt” thay validation; khả năng/giới hạn phụ thuộc phiên bản database, nhưng nguyên tắc tách dữ liệu khỏi biểu thức vẫn giữ nguyên.
+If the product genuinely requires advanced regex support, treat it as a dedicated feature with bounds on complexity, runtime, permissions, and data sources. Never use `$where`, `$expr`, server-side JavaScript, or caller-controlled dynamic expressions for "flexibility" instead of validation; capabilities/limits depend on database version, yet the principle of separating data from expressions remains unchanged.
 
-## 9. ODM/Mongoose và các lớp phòng vệ bổ sung
+## 9. ODM/Mongoose and Additional Defensive Layers
 
-ODM hoặc query builder hỗ trợ schema và API tiện lợi nhưng **không bảo đảm mọi cách dùng đều ngăn NoSQL injection**. Khi dùng Mongoose, nên review:
+ODMs or query builders provide convenient schemas and APIs, yet **do not guarantee every usage prevents NoSQL injection**. When using Mongoose, review:
 
-- `Model.find(req.query)` hoặc `Model.find(req.body.filter)` có truyền raw document vào query không?
-- `updateOne(filter, req.body)` có nhận field/update operator ngoài nghiệp vụ không?
-- `aggregate(req.body.pipeline)` có mở stage tùy ý không?
-- `strictQuery`, `sanitizeFilter` (nếu thư viện/phiên bản có hỗ trợ) được cấu hình thế nào? Chúng là **lớp bổ sung**, không thay schema runtime, allowlist và authorization.
-- Có field bị loại bỏ âm thầm khiến filter trở nên rỗng hoặc rộng hơn dự kiến không?
-- Có chọn projection theo role, tránh trả `passwordHash`, token hoặc thông tin riêng tư không?
+- Does `Model.find(req.query)` or `Model.find(req.body.filter)` pass raw documents into queries?
+- Does `updateOne(filter, req.body)` accept out-of-scope fields or update operators?
+- Does `aggregate(req.body.pipeline)` expose arbitrary stages?
+- How are `strictQuery` and `sanitizeFilter` (if supported by your library/version) configured? They are **complementary layers**, not replacements for runtime schemas, allowlists, and authorization.
+- Can fields be silently stripped, leaving a filter empty or broader than expected?
+- Are projections chosen by role to avoid returning `passwordHash`, tokens, or private data?
 
-Các giới hạn cần đi cùng query validation: quyền MongoDB role tối thiểu; index theo tập truy vấn được phép; giới hạn body, số điều kiện, mảng `$in`, sort keys và pipeline stages; `limit`, `maxTimeMS`, rate limit; logging có che thông tin nhạy cảm và cảnh báo về query tốn tài nguyên.
+Query validation should be accompanied by: least-privilege MongoDB roles; indexes matching permitted queries; limits on body size, condition count, `$in` arrays, sort keys, and pipeline stages; `limit`, `maxTimeMS`, rate limits; logging that masks sensitive data and alerts on expensive queries.
 
-Không dùng blacklist operator như cơ chế duy nhất: một key hoàn toàn hợp lệ vẫn có thể trỏ tới field không được phép, và một string chứa ký tự `$` có thể chỉ là dữ liệu. **Chính sách cấp field và cấp hành động** là trọng tâm.
+Do not rely on operator blacklists as the sole control: a completely valid key can still point to an unauthorized field, and a string containing `$` can simply be data. **Field-level and action-level policy** is central.
 
-## 10. Ma trận kiểm thử MongoDB query validation
+## 10. MongoDB Query Validation Test Matrix
 
-Bộ kiểm thử nên xác nhận **filter, sort, projection, update và pipeline thực sự được tạo**, không chỉ assert HTTP status. Unit test có thể ghi nhận đối số truyền tới repository/driver. Integration test nên có tài khoản và dữ liệu thuộc ít nhất hai tenant cùng các role khác nhau.
+Test suites should assert the **actual generated filter, sort, projection, update, and pipeline**, not merely HTTP status codes. Unit tests can capture arguments passed to the repository/driver. Integration tests should include accounts and data across at least two tenants and multiple roles.
 
-| Ca kiểm thử | Input | Kết quả mong đợi |
+| Test Case | Input | Expected Outcome |
 | --- | --- | --- |
-| Scalar hợp lệ | `email="a@example.test"` | Filter dùng email dạng string, gắn tenant đã xác minh. |
-| Object operator | `email: { "$ne": null }` | `z.string()` từ chối object trước khi query. |
-| Operator `$in` | `status: { "$in": ["active"] }` | Schema enum từ chối object. |
-| Raw `$or` | `filter: { "$or": [...] }` | Field `filter` bị strict schema từ chối. |
-| Ghi đè tenant | Client thêm `tenantId` | Không làm thay đổi tenant verified; schema từ chối. |
-| Query parser ngoặc vuông | `?email[$ne]=x` | Schema từ chối giá trị không hợp đồng, bất kể parser trả cấu trúc nào. |
-| Tham số lặp | `?sortBy=email&sortBy=created` | Áp dụng chính sách rõ ràng; không có lựa chọn mơ hồ. |
-| Sort ngoài allowlist | `sortBy=passwordHash` | Bị từ chối, không sort theo field bí mật. |
-| Direction sai | `direction=-1` hoặc object | Bị từ chối nếu hợp đồng chỉ cho `asc`/`desc`. |
-| Limit quá lớn | `limit=100000` | Bị từ chối trước khi gọi database. |
-| ObjectId sai | `id="abc"` | Bị từ chối trước BSON conversion. |
-| ID thuộc tenant khác | ObjectId hợp lệ của tenant khác | Không trả bản ghi trái quyền. |
-| Update field ngoài quyền | `{ "role": "admin" }` | Strict schema từ chối trước `updateOne`. |
-| Update operator raw | `{ "$unset": { "tenantId": "" } }` | Không được chuyển nguyên document cho driver. |
-| Raw aggregation | Payload có stage `$lookup` / `$out` | Không nhận pipeline tùy ý từ client. |
-| Regex metacharacters | Term `a.*b` trong chế độ literal | Escape thành các ký tự literal, không tạo wildcard regex. |
-| Chuỗi dài và Unicode | Input vượt limit/codepoint, sai encoding | Validate theo hợp đồng; không tạo truy vấn quá lớn. |
-| Phân quyền không đủ | Caller cùng tenant nhưng thiếu role quản trị | Authorization chặn thao tác nhạy cảm. |
-| Second-order input | Bản ghi lưu string `"$ne"` | Khi dùng lại vẫn là dữ liệu, không biến thành operator. |
+| Valid scalar | `email="a@example.test"` | Filter uses email as a string, bound to verified tenant. |
+| Operator object | `email: { "$ne": null }` | `z.string()` rejects the object before querying. |
+| `$in` operator | `status: { "$in": ["active"] }` | Enum schema rejects the object. |
+| Raw `$or` | `filter: { "$or": [...] }` | `filter` field is rejected by strict schema. |
+| Tenant override | Client adds `tenantId` | Does not alter verified tenant; schema rejects it. |
+| Bracket query parser | `?email[$ne]=x` | Schema rejects non-contract value regardless of parser output. |
+| Duplicate parameter | `?sortBy=email&sortBy=created` | Explicit policy applied; no ambiguous choice. |
+| Sort outside allowlist | `sortBy=passwordHash` | Rejected; never sorts by secret field. |
+| Invalid direction | `direction=-1` or object | Rejected if contract permits only `asc`/`desc`. |
+| Oversized limit | `limit=100000` | Rejected before calling database. |
+| Invalid ObjectId | `id="abc"` | Rejected prior to BSON conversion. |
+| Cross-tenant ID | Valid ObjectId of another tenant | Unauthorized record is not returned. |
+| Unauthorized update field | `{ "role": "admin" }` | Strict schema rejects before `updateOne`. |
+| Raw update operator | `{ "$unset": { "tenantId": "" } }` | Raw document is never passed to driver. |
+| Raw aggregation | Payload has `$lookup` / `$out` stage | Arbitrary client pipelines are rejected. |
+| Regex metacharacters | Term `a.*b` in literal mode | Escaped as literal characters; does not create wildcard regex. |
+| Long strings and Unicode | Input exceeds limits/codepoints or malformed encoding | Validated per contract; never creates oversized queries. |
+| Insufficient authorization | Caller in same tenant lacks admin role | Authorization blocks sensitive operation. |
+| Second-order input | Record stores string `"$ne"` | When reused, remains data and never becomes an operator. |
 
-### Kiểm tra cấu trúc thay vì chỉ thử chuỗi tấn công
+### Checking Structure Rather Than Only Attack Strings
 
 ```ts
-// Pseudocode: dependency-inject fake collection/repository.
+// Pseudocode: dependency-inject a fake collection/repository.
 const calls = [];
 fakeUsers.find = (filter, options) => {
   calls.push({ filter, options });
@@ -382,32 +381,32 @@ expect(calls[0].filter).toEqual({
 expect(calls[0].options.projection.passwordHash).toBeUndefined();
 ```
 
-Đây là pseudocode: triển khai fake/spies/typing thực tế phụ thuộc framework. Thêm test xác nhận các object operator và field lạ bị từ chối **trước khi gọi DB**. Với update, kiểm tra cả các field thực tế thay đổi và quyền actor. Với aggregation, bảo đảm stage và collection không thay đổi theo raw request.
+This is pseudocode: real fakes, spies, and typings depend on your framework. Add tests verifying operator objects and unexpected fields are rejected **before hitting the DB**. For updates, verify both which fields actually change and actor permissions. For aggregations, ensure stages and collections cannot change via raw request inputs.
 
-## 11. Những hiểu lầm phổ biến
+## 11. Common Misconceptions
 
-- **“Không có SQL thì không có injection.”** MongoDB có operator, expression và pipeline có ngữ nghĩa thực thi riêng.
-- **“JSON/BSON driver đã tự escape mọi thứ.”** Driver vẫn thực thi logic của filter nếu caller kiểm soát key/operator.
-- **“TypeScript nói string nên HTTP input chắc chắn là string.”** Type annotation không thay runtime schema validation.
-- **“Cứ cấm ký tự `$` là đủ.”** Quan trọng là **hình dạng document và ý nghĩa của field**, không phải một ký tự đơn lẻ.
-- **“Đã thêm tenantId rồi thì có thể spread raw filter.”** Raw field có thể ghi đè tenant hoặc thay đổi logic query.
-- **“Dùng ODM là tuyệt đối an toàn.”** Các API raw filter/update/pipeline vẫn cần kiểm tra theo ngữ cảnh.
-- **“Read-only query không nguy hiểm.”** Nó vẫn có thể tiết lộ dữ liệu hoặc làm cạn tài nguyên.
-- **“Projection chỉ là tối ưu hiệu năng.”** Projection còn quyết định dữ liệu nào có thể lộ ra response.
-- **“Escape regex là xong vấn đề hiệu năng.”** Pattern literal không đồng nghĩa truy vấn sẽ dùng index hiệu quả.
-- **“Dữ liệu đã lưu là đáng tin.”** Input second-order có thể trở thành truy vấn mới ở bước xử lý sau.
+- **"No SQL means no injection."** MongoDB has operators, expressions, and pipelines with their own execution semantics.
+- **"The JSON/BSON driver escapes everything automatically."** The driver still executes filter logic if the caller controls keys/operators.
+- **"TypeScript says it's a string, so HTTP input must be a string."** Type annotations do not replace runtime schema validation.
+- **"Just ban the `$` character."** What matters is **document shape and field meaning**, not a single character.
+- **"Once `tenantId` is added, we can spread a raw filter."** Raw fields can overwrite the tenant or alter query logic.
+- **"Using an ODM is completely safe."** Raw filter/update/pipeline APIs still need context-appropriate checks.
+- **"Read-only queries aren't dangerous."** They can still expose data or exhaust resources.
+- **"Projection is only a performance optimization."** Projection also governs which data can leak into responses.
+- **"Escaping regex solves performance."** A literal pattern does not guarantee the query uses an index efficiently.
+- **"Data already stored in the database is trustworthy."** Second-order inputs can become new queries in later processing steps.
 
-## 12. Checklist review MongoDB endpoint
+## 12. MongoDB Endpoint Review Checklist
 
-1. Đã xác định các nguồn không tin cậy đi vào query từ HTTP, file, queue, API ngoài và dữ liệu đã lưu chưa?
-2. Tất cả scalar đã được kiểm tra kiểu thật, độ dài, enum, khoảng giá trị tại backend chưa?
-3. Có từ chối object thay string, tham số lặp và field ngoài schema theo chính sách rõ ràng không?
-4. Có đoạn nào truyền thẳng `req.query`, `req.body`, raw `filter`, `update` hoặc `pipeline` cho driver/ODM không?
-5. Operator như `$eq`/`$gte`/`$set`/`$match` được **code server** chọn thay vì caller tự định nghĩa chưa?
-6. Sort, projection, update path, aggregation stage và regex có mapping/allowlist cùng ngân sách tài nguyên phù hợp không?
-7. User/tenant/role đến từ nguồn xác minh và được kiểm tra ở từng document, field và hành động không?
-8. MongoDB role có quyền tối thiểu; index, timeout, limit và rate limit được cấu hình tương ứng chưa?
-9. Log có tránh ghi secret/raw filter nhạy cảm; lỗi có tránh tiết lộ thông tin nội bộ không?
-10. Unit/integration test đã kiểm tra operator object, quyền tenant, projection không lộ secret, update không sửa field lạ và pipeline cố định chưa?
+1. Have all untrusted sources entering queries from HTTP, files, queues, external APIs, and stored data been identified?
+2. Are all scalars checked for real type, length, enum, and value range on the backend?
+3. Are objects in place of strings, duplicate parameters, and out-of-schema fields rejected under an explicit policy?
+4. Does any code path pass `req.query`, `req.body`, raw `filter`, `update`, or `pipeline` straight to the driver/ODM?
+5. Are operators like `$eq`/`$gte`/`$set`/`$match` chosen by **server code** rather than defined by callers?
+6. Do sorts, projections, update paths, aggregation stages, and regexes have mappings/allowlists and resource budgets?
+7. Do user/tenant/role come from verified sources and get enforced per document, field, and action?
+8. Does the MongoDB role follow least privilege; are indexes, timeouts, limits, and rate limits configured accordingly?
+9. Do logs avoid recording secrets/sensitive raw filters; do errors avoid leaking internal details?
+10. Do unit/integration tests verify operator objects, tenant scope, secret-free projections, updates rejecting unknown fields, and fixed pipelines?
 
-**Nguyên tắc cốt lõi:** **không cho dữ liệu không tin cậy trở thành cấu trúc MongoDB query**. Hãy nhận **giá trị nghiệp vụ đã được kiểm tra kiểu**, để server tự chọn **field/operator/stage** được phép, áp dụng phân quyền theo tài nguyên và kiểm soát chi phí truy vấn. Validation cần đi cùng quyền database tối thiểu, projection an toàn và kiểm thử thực tế.
+**Core principle:** **never allow untrusted data to become MongoDB query structure**. Accept **type-checked business values**, let the server choose permitted **fields/operators/stages**, enforce resource-level authorization, and control query cost. Validation must work alongside least-privilege DB permissions, safe projections, and realistic testing.

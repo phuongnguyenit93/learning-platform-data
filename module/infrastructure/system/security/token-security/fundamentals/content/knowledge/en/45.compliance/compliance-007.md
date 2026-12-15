@@ -1,66 +1,66 @@
-# Xóa người dùng và thu hồi token
+# Deleting Users and Revoking Tokens
 
-## 1. Vì sao xóa user phải đi cùng xử lý token?
+## 1. Why Must User Deletion Include Token Handling?
 
-Khi một người dùng yêu cầu xóa tài khoản hoặc tổ chức quyết định chấm dứt tài khoản, việc xóa bản ghi user khỏi cơ sở dữ liệu chưa đủ để kết thúc quyền truy cập. Người dùng có thể vẫn giữ access token, refresh token, cookie phiên hoặc token đã được cấp cho một ứng dụng khác. Một số Resource Server có thể tiếp tục chấp nhận JWT cũ vì chữ ký vẫn hợp lệ và `exp` chưa tới.
+When a user requests account deletion or an organization decides to terminate an account, deleting the user record from the database is not enough to end access. The user may still hold access tokens, refresh tokens, session cookies, or tokens already issued to another application. Some Resource Servers may continue accepting old JWTs because the signatures remain valid and `exp` has not yet elapsed.
 
-Quy trình **Delete user và token** phải xử lý đồng thời hai mục tiêu: chấm dứt khả năng xác thực/ủy quyền trong phạm vi cần xóa và xử lý dữ liệu cá nhân theo chính sách lưu giữ hợp lệ. Cần nhận diện mọi credential và phiên liên quan đến user, thu hồi hoặc vô hiệu hóa chúng, lan truyền trạng thái tới các dịch vụ, rồi mới xóa hoặc ẩn danh dữ liệu theo quy định.
+The **Delete user and token** workflow must simultaneously fulfill two goals: terminate authentication/authorization capabilities within the deletion scope and process personal data under valid retention policies. All credentials and sessions associated with the user must be identified, revoked or invalidated, state must propagate across services, and only then should data be deleted or anonymized per regulations.
 
-Trong hệ thống OAuth 2.0/OIDC, các loại dữ liệu có vòng đời khác nhau:
+In OAuth 2.0/OIDC systems, different data types have distinct lifecycles:
 
-| Thành phần | Vai trò | Cách xử lý khi xóa user |
+| Component | Role | Handling on User Deletion |
 | --- | --- | --- |
-| User identity/account | Danh tính và trạng thái tài khoản | Khóa đăng nhập ngay, sau đó xóa hoặc ẩn danh theo chính sách và nghĩa vụ lưu giữ. |
-| Access token | Credential truy cập API | Thu hồi hoặc làm cho Resource Server từ chối; xử lý khác nhau tùy JWT hay opaque. |
-| Refresh token | Credential xin access token mới | Thu hồi token và token family liên quan; ngăn refresh sau thời điểm xóa. |
-| Authorization grant/consent | Quyền user đã cấp cho client | Thu hồi grant/consent theo phạm vi tài khoản hoặc client liên quan. |
-| Login session/cookie | Duy trì phiên đăng nhập | Hủy session server-side và cookie/session handle nếu hệ thống quản lý. |
-| ID token | Mang thông tin xác thực cho OIDC client | Không dùng làm access token; chấm dứt phiên và xử lý dữ liệu/claim theo hợp đồng OIDC và client. |
-| Membership/role | Quan hệ user với tenant và quyền | Xóa hoặc vô hiệu hóa membership trong đúng phạm vi; không làm mất quyền ở tenant khác nếu yêu cầu chỉ giới hạn một tenant. |
+| User identity/account | Identity and account status | Block login immediately, then delete or anonymize per policy and retention obligations. |
+| Access token | API access credential | Revoke or make Resource Servers reject; handling differs between JWTs and opaque tokens. |
+| Refresh token | Credential to obtain new access tokens | Revoke token and related token family; block refreshing after deletion time. |
+| Authorization grant/consent | Permissions granted by user to client | Revoke grants/consents within the affected account or client scope. |
+| Login session/cookie | Maintains login session | Destroy server-side sessions and expire cookies/session handles if managed by the system. |
+| ID token | Carries authentication assertions for OIDC clients | Never use as an access token; end sessions and handle data/claims per OIDC and client contracts. |
+| Membership/role | User relationship to tenants and permissions | Delete or disable membership within the exact scope; preserve access in other tenants if the request targets only one tenant. |
 
-Bài này tập trung vào mô hình tin cậy và vòng đời token bảo mật: phát hành, lưu trữ, thu hồi, xác minh trạng thái, refresh, logout và chống tái sử dụng token sau khi tài khoản bị xóa.
+This lesson focuses on the trust model and secure token lifecycle: issuance, storage, revocation, status verification, refresh, logout, and preventing token reuse after account deletion.
 
-## 2. Phân biệt xóa tài khoản, vô hiệu hóa và ẩn danh
+## 2. Distinguishing Account Deletion, Disablement, and Anonymization
 
-Ba hành động thường bị gộp nhầm nhưng có mục đích khác nhau:
+Three actions are frequently conflated but serve different purposes:
 
-- **Vô hiệu hóa (disable/deactivate):** ngăn user đăng nhập hoặc thực hiện hành động mới. Dữ liệu tài khoản có thể vẫn được lưu để xử lý yêu cầu, điều tra hoặc khôi phục theo chính sách.
-- **Xóa (delete/erase):** loại bỏ dữ liệu cá nhân thuộc phạm vi yêu cầu khi không còn căn cứ hợp lệ để lưu giữ. Xóa có thể diễn ra theo nhiều giai đoạn và qua nhiều hệ thống.
-- **Ẩn danh hoặc giả danh (anonymize/pseudonymize):** ẩn danh phải làm dữ liệu không còn nhận diện được cá nhân bằng phương tiện hợp lý; giả danh chỉ thay định danh trực tiếp và vẫn có thể khôi phục danh tính bằng thông tin bổ sung, nên dữ liệu vẫn có thể là dữ liệu cá nhân.
+- **Disable / deactivate:** prevents the user from signing in or performing new actions. Account data may remain stored for request processing, investigation, or recovery per policy.
+- **Delete / erase:** removes personal data within the requested scope when no valid retention basis remains. Deletion may proceed in multiple stages across multiple systems.
+- **Anonymize / pseudonymize:** anonymization must render data incapable of identifying an individual by reasonable means; pseudonymization only replaces direct identifiers while identity remains recoverable with auxiliary info, meaning data can still be personal data.
 
-Trong thực tế, bước đầu tiên thường là **khóa tài khoản và thu hồi credential ngay**, sau đó xử lý dữ liệu theo quy trình deletion. Không nên chờ batch xóa dữ liệu hoàn tất mới chặn đăng nhập. Ngược lại, không nên tuyên bố đã xóa hoàn toàn chỉ vì account đã bị đánh dấu `DELETED` trong một bảng.
+In practice, the first step is typically **locking the account and revoking credentials immediately**, followed by data processing under the deletion workflow. Do not wait for batch data deletion to finish before blocking logins. Conversely, never declare deletion complete simply because an account was flagged `DELETED` in a single table.
 
-Yêu cầu xóa có thể chịu ngoại lệ theo luật áp dụng, ví dụ nghĩa vụ lưu trữ, yêu cầu pháp lý, bảo vệ quyền lợi hoặc xử lý tranh chấp. Vì vậy, đội kỹ thuật cần nhận quyết định về phạm vi dữ liệu được xóa, dữ liệu phải giữ lại, căn cứ lưu giữ và thời hạn từ bộ phận có thẩm quyền. Không tự diễn giải rằng mọi dữ liệu đều phải xóa ngay hoặc mọi audit record đều được giữ vô thời hạn.
+Deletion requests may be subject to exceptions under applicable law—such as retention obligations, legal requirements, establishment/defense of claims, or dispute handling. Therefore, engineering teams must obtain decisions on which data to delete, which data to retain, retention bases, and retention durations from authorized functions. Never assume every piece of data must be deleted immediately or that every audit record may be kept indefinitely.
 
-## 3. Xác định đúng phạm vi user cần xóa
+## 3. Identifying the Exact Scope of User Deletion
 
-Một người có thể sở hữu nhiều định danh hoặc tham gia nhiều tenant. Trước khi thực hiện, phải xác định yêu cầu là:
+A single person may hold multiple identities or belong to multiple tenants. Before acting, clarify whether the request is:
 
-1. Xóa toàn bộ tài khoản toàn cục và mọi quan hệ/phiên liên quan.
-2. Xóa membership trong một tenant nhưng giữ danh tính và quyền ở tenant khác.
-3. Xóa một liên kết đăng nhập hoặc một client grant cụ thể.
-4. Chỉ đăng xuất hoặc thu hồi một session/device.
+1. Global deletion of the entire account and all related relationships/sessions.
+2. Deletion of membership in one tenant while preserving identity and access in other tenants.
+3. Deletion of a specific login link or a specific client grant.
+4. Logout or revocation of only one session/device.
 
-Không được dùng `sub` đơn lẻ để xóa nhầm dữ liệu ở mọi tenant nếu yêu cầu chỉ nhắm một membership. Ngược lại, nếu yêu cầu xóa toàn cục, chỉ xóa một membership không đủ để chấm dứt quyền truy cập qua tenant khác.
+Never use `sub` alone to mistakenly delete data across all tenants if a request targets only one membership. Conversely, for a global deletion request, deleting a single membership is insufficient to terminate access via other tenants.
 
-Một deletion scope nên ghi rõ:
+A deletion scope should explicitly record:
 
-| Thuộc tính | Ví dụ | Mục đích |
+| Attribute | Example | Purpose |
 | --- | --- | --- |
-| Subject reference | `user-42` | Định danh user nội bộ đã được xác minh. |
-| Scope | `global` hoặc `tenant-A` | Xác định phạm vi xóa. |
-| Request reference | `deletion-2026-0184` | Theo dõi workflow mà không đưa PII vào metric. |
-| Effective time | Thời điểm khóa quyền | Xác định từ lúc nào token/session phải bị từ chối. |
-| Legal hold/retention decision | `retain-minimal-audit-until-date` | Chỉ rõ dữ liệu nào được giữ lại và vì sao. |
-| Completion criteria | Credential revoked, data stores processed, processors notified | Định nghĩa điều kiện được phép báo hoàn tất. |
+| Subject reference | `user-42` | Verified internal user identifier. |
+| Scope | `global` or `tenant-A` | Defines the deletion boundary. |
+| Request reference | `deletion-2026-0184` | Tracks the workflow without putting PII into metrics. |
+| Effective time | Access-block timestamp | Defines when tokens/sessions must start being rejected. |
+| Legal hold/retention decision | `retain-minimal-audit-until-date` | Specifies what data is kept and why. |
+| Completion criteria | Credentials revoked, data stores processed, processors notified | Defines conditions required to mark completion. |
 
-Yêu cầu cần được xác minh theo quy trình phù hợp để tránh kẻ tấn công giả danh chủ tài khoản yêu cầu xóa tài khoản của người khác. Tuy nhiên, quá trình xác minh không nên yêu cầu user gửi password, access token hoặc refresh token qua email/chat.
+Requests must be verified through an appropriate process so attackers cannot impersonate an account owner to delete someone else's account. However, verification must never ask the user to send passwords, access tokens, or refresh tokens via email or chat.
 
-## 4. Thu hồi credential trước khi xóa dữ liệu
+## 4. Revoking Credentials Before Deleting Data
 
-Quy trình nên có một bước chặn quyền truy cập đồng bộ hoặc có hiệu lực ngay tại điểm kiểm soát trung tâm. Có thể dùng trạng thái `DELETION_PENDING`/`DISABLED` và một security version tăng lên để mọi lần xác thực tiếp theo nhận biết tài khoản đã bị khóa.
+The workflow should include a synchronous—or immediately effective—access-blocking step at a central control point. A `DELETION_PENDING`/`DISABLED` status and an incremented security version can ensure subsequent checks recognize the account is locked.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
@@ -70,119 +70,119 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as Resource Servers
     participant P as Data Processors / Other Stores
-    U->>D: Yêu cầu xóa tài khoản
-    D->>D: Xác minh yêu cầu và phạm vi
-    D->>IAM: Đánh dấu disabled, tăng security version
-    IAM-->>D: Commit trạng thái chặn truy cập
-    D->>AS: Thu hồi refresh token, grants và sessions
-    AS-->>D: Kết quả thu hồi
-    D->>RS: Phát sự kiện account/token invalidated
-    RS-->>D: Xác nhận xử lý hoặc retry status
-    D->>P: Xóa/ẩn danh dữ liệu theo retention decision
-    P-->>D: Kết quả xử lý từng hệ thống
-    D->>D: Đối soát và ghi audit tối thiểu
+    U->>D: Account deletion request
+    D->>D: Verify request and scope
+    D->>IAM: Mark disabled, increment security version
+    IAM-->>D: Commit access-blocking state
+    D->>AS: Revoke refresh tokens, grants, and sessions
+    AS-->>D: Revocation outcome
+    D->>RS: Emit account/token invalidated event
+    RS-->>D: Acknowledge processing or retry status
+    D->>P: Delete/anonymize data per retention decision
+    P-->>D: Per-system processing result
+    D->>D: Reconcile and write minimal audit
 ```
 
-Các bước có thể chạy bất đồng bộ sau khi đã khóa tài khoản. Dùng transactional outbox hoặc cơ chế tương đương để tránh trường hợp trạng thái user đã commit nhưng sự kiện thu hồi bị mất. Consumer phải idempotent để xử lý được event trùng lặp và có retry/dead-letter cho lỗi tạm thời.
+Subsequent steps can run asynchronously once the account is locked. Use a transactional outbox or equivalent mechanism so a committed user lock never loses its revocation events. Consumers must be idempotent to handle duplicate events and have retries/dead-letter queues for transient failures.
 
-Điểm chốt là thời điểm **access bị chặn** phải được định nghĩa rõ. Không để hệ thống báo user đã bị xóa trong khi refresh endpoint hoặc Resource Server vẫn cấp/nhận token cũ.
+The critical point is defining the exact moment **access is blocked**. Never let the system report a user as deleted while the refresh endpoint or Resource Servers still issue or accept old tokens.
 
-## 5. Xử lý access token JWT và opaque token
+## 5. Handling JWT and Opaque Access Tokens
 
-### 5.1. JWT access token
+### 5.1. JWT Access Tokens
 
-JWT thường được Resource Server xác minh cục bộ bằng public key. Nếu không có kiểm tra trạng thái bổ sung, JWT đã phát hành có thể tiếp tục được chấp nhận tới `exp`, kể cả khi user đã bị xóa. Chữ ký hợp lệ chỉ chứng minh token do issuer ký và nội dung không bị sửa đổi; nó không tự chứng minh user vẫn active.
+Resource Servers often verify JWTs locally using public keys. Without additional state checks, already-issued JWTs can continue to be accepted until `exp`, even after the user is deleted. A valid signature only proves the issuer signed the token and its contents were unaltered; it does not prove the user is still active.
 
-Các chiến lược thu hồi thường dùng:
+Common revocation strategies include:
 
-- **Short-lived access token:** đặt TTL ngắn để giới hạn cửa sổ sử dụng token cũ. Đây là giới hạn thời gian, không phải thu hồi tức thời.
-- **Denylist theo `jti`:** Resource Server tra trạng thái token cụ thể. Cần lưu tới khi token hết hạn và phân phối trạng thái đủ nhanh.
-- **Subject/account version:** token mang security version tại thời điểm cấp; verifier so sánh với version hiện tại hoặc nhận cache invalidation khi account bị xóa.
-- **Introspection hoặc authorization state lookup:** kiểm tra trạng thái online cho endpoint nhạy cảm hoặc khi yêu cầu thu hồi nhanh.
-- **Event-driven invalidation:** phát sự kiện account disabled/token revoked tới gateway và Resource Server; cần retry, ordering và xác nhận consumer.
+- **Short-lived access tokens:** set short TTLs to bound the window where old tokens remain usable. This is a time limit, not immediate revocation.
+- **Denylist by `jti`:** Resource Servers look up specific token statuses. Entries must be retained until tokens expire, and status must propagate quickly enough.
+- **Subject/account version:** tokens carry the security version at issuance; verifiers compare against the current version or receive cache invalidations when accounts are deleted.
+- **Introspection or authorization state lookup:** check online status for sensitive endpoints or when rapid revocation is required.
+- **Event-driven invalidation:** emit account-disabled/token-revoked events to gateways and Resource Servers; requires retries, ordering, and consumer acknowledgements.
 
-Không cần xoay signing key toàn hệ thống chỉ để xóa một user. Việc đổi khóa ký có thể ảnh hưởng tất cả token được ký bằng khóa cũ và thường không phải cơ chế thu hồi theo từng user.
+Do not rotate system-wide signing keys merely to delete one user. Changing signing keys impacts every token signed by the old key and is generally not a per-user revocation mechanism.
 
-### 5.2. Opaque access token
+### 5.2. Opaque Access Tokens
 
-Opaque token thường được Resource Server kiểm tra bằng introspection hoặc một kho trạng thái đáng tin cậy. Khi user bị xóa, Authorization Server có thể đánh dấu token inactive; Resource Server sẽ từ chối khi introspection tiếp theo trả `active=false`.
+Resource Servers typically validate opaque tokens via introspection or a trusted state store. Upon user deletion, the Authorization Server marks tokens inactive; Resource Servers reject them once subsequent introspection returns `active=false`.
 
-Nếu kết quả introspection được cache, TTL cache tạo ra cửa sổ trễ. Ví dụ cache `active=true` trong 2 phút có thể khiến token bị thu hồi vẫn được chấp nhận gần 2 phút nếu không có invalidation. Với thao tác nhạy cảm, dùng TTL ngắn hơn hoặc cơ chế chủ động xóa cache theo event.
+If introspection responses are cached, cache TTL creates a lag window. For example, caching `active=true` for 2 minutes can allow a revoked token to remain accepted for nearly 2 minutes without invalidation. For sensitive operations, use shorter TTLs or active event-based cache eviction.
 
-### 5.3. So sánh lựa chọn
+### 5.3. Comparing Options
 
-| Cơ chế | Ưu điểm | Giới hạn cần biết |
+| Mechanism | Advantages | Limitations to Know |
 | --- | --- | --- |
-| JWT ngắn hạn | Ít phụ thuộc truy vấn trạng thái trực tuyến | Token cũ còn dùng được tới `exp`. |
-| JWT + denylist `jti` | Thu hồi token cụ thể | Cần lookup/cache phân phối và lưu denylist đúng thời hạn. |
-| JWT + account version | Có thể chặn mọi token của account theo phạm vi | Verifier cần trạng thái hiện tại hoặc invalidation đáng tin cậy. |
-| Opaque + introspection | Issuer có thể trả active/inactive tập trung | Phụ thuộc mạng, availability và cache policy của introspection. |
-| Event invalidation | Giảm lookup trên từng request | Có cửa sổ trễ khi event chưa tới consumer; cần đo propagation. |
+| Short-lived JWT | Low dependency on online state lookups | Old tokens remain usable until `exp`. |
+| JWT + `jti` denylist | Revokes specific tokens | Requires distributed lookup/cache and proper denylist retention. |
+| JWT + account version | Can block all account tokens within scope | Verifiers need current state or reliable invalidation. |
+| Opaque + introspection | Issuer can centrally return active/inactive | Depends on network, availability, and introspection cache policy. |
+| Event invalidation | Reduces per-request lookups | Lag window before events reach consumers; propagation must be measured. |
 
-Có thể kết hợp access token ngắn hạn, refresh token revocation, account version và event invalidation. Lựa chọn phải dựa trên SLA thu hồi và mức độ nhạy cảm của API.
+Short-lived access tokens, refresh token revocation, account versions, and event invalidation can be combined. Selection must align with revocation SLAs and API sensitivity.
 
-## 6. Thu hồi refresh token, token family và grant
+## 6. Revoking Refresh Tokens, Token Families, and Grants
 
-Refresh token có thể tạo access token mới, nên đây là credential cần xử lý ưu tiên khi user bị xóa. Chỉ chặn access token hiện tại mà để refresh token còn hoạt động sẽ cho phép client xin token mới.
+Refresh tokens can mint new access tokens, making them priority credentials during user deletion. Blocking only the current access token while leaving refresh tokens active lets clients obtain fresh tokens.
 
-Quy trình cần:
+The workflow must:
 
-1. Từ chối mọi refresh request thuộc user hoặc deletion scope đã bị khóa.
-2. Thu hồi refresh token đang active và toàn bộ token family liên quan theo mô hình rotation.
-3. Thu hồi authorization grant/consent hoặc liên kết client-user theo chính sách.
-4. Xử lý refresh token reuse detection nếu token đã bị rotate và một token cũ xuất hiện lại.
-5. Ghi nhận kết quả thu hồi bằng định danh nội bộ; không log token thô.
+1. Reject all refresh requests belonging to the locked user or deletion scope.
+2. Revoke active refresh tokens and their entire token families under rotation models.
+3. Revoke authorization grants/consents or client-user links per policy.
+4. Handle refresh token reuse detection if a rotated token is re-presented.
+5. Record revocation outcomes using internal identifiers; never log raw tokens.
 
-RFC 7009 định nghĩa OAuth 2.0 Token Revocation Endpoint. Khi client gửi token để thu hồi, Authorization Server xử lý token và trả response theo chuẩn; client không nên dựa vào response để suy luận token ban đầu có tồn tại hay không. Sau khi thu hồi refresh token, cần xử lý access token đã phát hành theo chính sách của issuer và Resource Server; không giả định refresh token revocation tự động làm mọi JWT access token lập tức mất hiệu lực.
+RFC 7009 defines the OAuth 2.0 Token Revocation Endpoint. When a client submits a token for revocation, the Authorization Server processes it and responds per the spec; clients should not infer from the response whether the original token existed. After revoking refresh tokens, handle already-issued access tokens per issuer and Resource Server policy; never assume refresh token revocation automatically invalidates all JWT access tokens immediately.
 
-Nếu hệ thống dùng refresh token rotation, lưu quan hệ token family để có thể vô hiệu hóa toàn bộ chuỗi. Khi phát hiện reuse, thu hồi family và đánh giá session/account liên quan. Khi xóa user, phạm vi thu hồi thường rộng hơn một lần rotation: mọi family, client grant và session thuộc deletion scope phải được xử lý.
+If the system uses refresh token rotation, store token family relationships so the entire chain can be invalidated. When reuse is detected, revoke the family and evaluate related sessions/accounts. During user deletion, revocation scope is typically broader than a single rotation: every family, client grant, and session within the deletion scope must be processed.
 
-## 7. Logout, session và OIDC
+## 7. Logout, Sessions, and OIDC
 
-Xóa user cũng cần chấm dứt các phiên đăng nhập đang tồn tại. Việc xóa cookie ở một browser không chấm dứt các session khác hoặc token đã được cấp cho mobile app, service hay thiết bị khác.
+User deletion must also terminate existing login sessions. Clearing a cookie in one browser does not end other sessions or tokens issued to mobile apps, services, or other devices.
 
-Hãy kiểm tra:
+Verify that:
 
-- Server-side session và session handle đã bị vô hiệu hóa.
-- Cookie đăng nhập hoặc session cookie được expire theo domain/path phù hợp nếu hệ thống còn quản lý.
-- Refresh token family và grant liên quan đã bị thu hồi.
-- OIDC RP/client nhận tín hiệu logout nếu hệ thống triển khai RP-Initiated Logout, Front-Channel Logout hoặc Back-Channel Logout.
-- Các Resource Server đã nhận invalidation hoặc kiểm tra account status trước khi cho phép request nhạy cảm.
+- Server-side sessions and session handles are invalidated.
+- Login cookies or session cookies are expired with matching domain/path if still managed by the system.
+- Related refresh token families and grants are revoked.
+- OIDC RPs/clients receive logout signals if the system implements RP-Initiated Logout, Front-Channel Logout, or Back-Channel Logout.
+- Resource Servers receive invalidation or check account status before permitting sensitive requests.
 
-ID token là token mang thông tin xác thực cho OIDC client; nó không phải access token để gọi Resource Server. Tuy vậy, claims trong ID token có thể chứa dữ liệu cá nhân và được client lưu giữ theo hợp đồng. Quy trình deletion cần xác định nghĩa vụ xử lý dữ liệu tại client/Relying Party và bên xử lý liên quan, không chỉ thu hồi access token tại API.
+ID tokens carry authentication assertions for OIDC clients; they are not access tokens for calling Resource Servers. Nevertheless, ID token claims may contain personal data retained by clients under contract. Deletion workflows must define data handling obligations at clients/Relying Parties and relevant processors, not solely revoke API access tokens.
 
-## 8. Xóa dữ liệu theo hệ thống và retention policy
+## 8. Deleting Data Across Systems and Retention Policies
 
-Sau khi chặn truy cập và khởi chạy thu hồi token, orchestrator cần lập danh sách data store và processor có dữ liệu thuộc phạm vi user:
+Once access is blocked and token revocation starts, the orchestrator must inventory data stores and processors holding data within the user's scope:
 
-| Nhóm dữ liệu | Hành động thường cần xem xét |
+| Data Category | Actions Typically Considered |
 | --- | --- |
-| Identity/profile database | Xóa PII hoặc thay bằng định danh không thể liên kết lại nếu được phép. |
-| Membership/role/tenant mapping | Xóa membership trong scope; giữ quan hệ khác nếu yêu cầu không phải xóa toàn cục. |
-| Session/refresh token store | Xóa hoặc đánh dấu revoked; lưu trạng thái tối thiểu để ngăn tái sử dụng trong thời gian cần thiết. |
-| Consent/authorization grant | Thu hồi hoặc xóa theo policy và yêu cầu pháp lý. |
-| Application database | Xóa, ẩn danh hoặc giữ dữ liệu giao dịch theo căn cứ lưu giữ. |
-| Search index/cache | Xóa document/cache hoặc đánh dấu invalid; xác minh propagation. |
-| Analytics/data warehouse | Xóa hoặc ẩn danh theo khả năng truy vết và retention schedule. |
-| Logs/security audit | Giảm thiểu dữ liệu cá nhân; giữ phần tối thiểu khi có căn cứ hợp lệ và thời hạn rõ ràng. |
-| Backup/archive | Áp dụng lịch hết hạn, crypto-erasure hoặc quy trình restore có reapply deletion tombstone. |
-| Third-party processor | Gửi yêu cầu xóa/ẩn danh theo hợp đồng và theo dõi xác nhận. |
+| Identity/profile database | Delete PII or replace with unlinkable identifiers where permitted. |
+| Membership/role/tenant mapping | Delete memberships in scope; preserve other relationships if deletion is not global. |
+| Session/refresh token store | Delete or mark revoked; keep minimal state to block reuse for the required period. |
+| Consent/authorization grants | Revoke or delete per policy and legal requirements. |
+| Application databases | Delete, anonymize, or retain transactional data per retention basis. |
+| Search indexes/caches | Delete documents/caches or mark invalid; verify propagation. |
+| Analytics/data warehouses | Delete or anonymize per linkability and retention schedule. |
+| Logs/security audits | Minimize personal data; retain minimal required elements with clear basis and duration. |
+| Backups/archives | Apply expiration schedules, crypto-erasure, or restore workflows reapplying deletion tombstones. |
+| Third-party processors | Send deletion/anonymization requests per contract and track confirmation. |
 
-### Audit record tối thiểu
+### Minimal Audit Records
 
-Có thể cần lưu bằng chứng rằng yêu cầu đã được xử lý, nhưng không nên giữ lại toàn bộ hồ sơ user để chứng minh việc xóa. Audit record nên giới hạn ở các trường cần thiết như request reference, phạm vi xử lý, timestamp, trạng thái từng hệ thống, policy/retention decision và actor/service thực hiện.
+Evidence proving the request was processed may need to be kept, yet retaining the full user profile to prove deletion is improper. Audit records should be limited to necessary fields such as request reference, processing scope, timestamps, per-system statuses, policy/retention decisions, and executing actor/service.
 
-Nếu cần liên kết audit với một user, cân nhắc pseudonymous reference được bảo vệ, quyền truy cập hạn chế và thời hạn lưu cụ thể. Pseudonymization không đồng nghĩa với anonymization. Không lưu access token, refresh token, authorization code, password hoặc private key trong audit.
+If an audit must correlate to a user, consider a protected pseudonymous reference with restricted access and a defined retention period. Pseudonymization is not anonymization. Never store access tokens, refresh tokens, authorization codes, passwords, or private keys in audits.
 
-### Backup và dữ liệu khôi phục
+### Backups and Recovery Data
 
-Xóa một record khỏi database chính chưa chắc xóa record trong backup. Backup thường được giữ theo retention schedule và có thể không hỗ trợ sửa từng bản ghi. Một cách kiểm soát là lưu deletion tombstone tối thiểu, sau đó khi restore backup phải áp dụng lại các yêu cầu xóa còn hiệu lực trước khi mở hệ thống cho traffic. Tombstone cũng phải có thời hạn và căn cứ lưu giữ, không trở thành kho PII thứ hai.
+Deleting a record from the primary database does not necessarily remove it from backups. Backups follow retention schedules and may not support per-record edits. One control stores minimal deletion tombstones, then reapplies active deletion requests upon backup restore before exposing the system to traffic. Tombstones must also have expiration dates and retention bases rather than becoming a second PII store.
 
-## 9. Phân biệt xóa toàn cục và xóa membership tenant
+## 9. Distinguishing Global Deletion from Tenant Membership Deletion
 
-Trong hệ thống multi-tenant, một user có thể là thành viên tenant A và B. Nếu yêu cầu chỉ xóa khỏi tenant A, cần thu hồi token/context của A và xóa membership A; token của B chỉ bị ảnh hưởng nếu policy toàn cục yêu cầu. Nếu yêu cầu xóa toàn bộ user, cần xử lý tất cả tenant membership, session và grant.
+In multi-tenant systems, a user may belong to tenants A and B. If a request only removes them from tenant A, revoke tenant A tokens/context and remove membership A; tenant B tokens are affected only if global policy requires it. If the request deletes the entire user, process all tenant memberships, sessions, and grants.
 
-Ví dụ token gắn tenant:
+Example tenant-bound token:
 
 ```json
 {
@@ -196,29 +196,29 @@ Ví dụ token gắn tenant:
 }
 ```
 
-`tenant_id` và `membership_version` trong ví dụ là claim theo quy ước ứng dụng. Khi membership A bị xóa, tăng version hoặc đánh dấu inactive cho quan hệ `(user-42, tenant-A)` để token cũ không còn được chấp nhận theo cơ chế verifier. Không lấy `tenant_id` từ request body làm căn cứ xác định deletion scope.
+`tenant_id` and `membership_version` in this example are application-convention claims. When membership A is deleted, increment the version or mark the `(user-42, tenant-A)` relationship inactive so old tokens are rejected by verifiers. Never take `tenant_id` from the request body as the basis for determining deletion scope.
 
-## 10. Kiểm thử sau khi xóa user
+## 10. Testing After User Deletion
 
-Kiểm thử phải chứng minh credential cũ không thể tiếp tục tạo phiên hoặc gọi API ngoài SLA thu hồi. Cần chạy trên toàn bộ loại token và client quan trọng.
+Tests must prove old credentials cannot continue creating sessions or calling APIs beyond revocation SLAs. Run tests across all critical token types and clients.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| User bị khóa ngay khi deletion bắt đầu | Đăng nhập mới bị từ chối. |
-| Refresh token cũ được gửi sau khi user bị khóa | Refresh endpoint từ chối và không phát hành token mới. |
-| Refresh token family bị thu hồi | Mọi token thuộc family bị từ chối theo policy. |
-| Opaque access token bị thu hồi | Introspection trả inactive; Resource Server từ chối. |
-| JWT access token còn hạn nhưng account version đã đổi | Verifier từ chối theo version/denylist/event state hoặc token hết hạn trong giới hạn đã cam kết. |
-| JWT access token dùng verifier chỉ kiểm tra chữ ký cục bộ | Test xác nhận giới hạn revocation latency; không tuyên bố thu hồi tức thời nếu chưa có status check. |
-| Session cookie cũ được dùng lại | Session server-side không còn hợp lệ. |
-| User bị xóa toàn cục nhưng còn membership ở tenant khác | Không thể truy cập tenant khác sau khi deletion scope toàn cục được thực thi. |
-| User chỉ bị xóa khỏi tenant A | Token/membership A bị từ chối; tenant B hoạt động theo policy còn hiệu lực. |
-| Event invalidation bị lặp hoặc đến sai thứ tự | Consumer idempotent, version không bị lùi. |
-| Một data processor timeout | Workflow giữ trạng thái pending, retry và không báo complete sớm. |
-| Backup được restore | Deletion tombstone/policy được áp dụng lại trước khi hệ thống phục vụ traffic. |
-| Audit log được kiểm tra | Không có token/secret/PII ngoài phạm vi retention đã phê duyệt. |
+| User locked as deletion starts | New logins are rejected. |
+| Old refresh token submitted after user lock | Refresh endpoint rejects and issues no new tokens. |
+| Refresh token family revoked | All tokens in the family are rejected per policy. |
+| Opaque access token revoked | Introspection returns inactive; Resource Server rejects. |
+| Unexpired JWT access token after account version changes | Verifier rejects via version/denylist/event state, or token expires within committed bounds. |
+| JWT access token with local signature-only verifier | Tests verify revocation latency bounds; never claim instant revocation without status checks. |
+| Old session cookie reused | Server-side session is no longer valid. |
+| Globally deleted user holding another tenant membership | Cannot access the other tenant after global deletion scope executes. |
+| User deleted only from tenant A | Tenant A tokens/membership rejected; tenant B operates per active policy. |
+| Duplicate or out-of-order invalidation events | Idempotent consumer; versions never roll backward. |
+| A data processor times out | Workflow remains pending, retries, and does not report early completion. |
+| Backup restored | Deletion tombstones/policies reapplied before serving traffic. |
+| Audit log inspected | Contains no tokens/secrets/PII beyond approved retention scope. |
 
-### Ví dụ integration test dạng mã giả
+### Pseudocode Integration Test Example
 
 ```java
 @Test
@@ -238,62 +238,62 @@ void deletedUserCannotRefreshOrAccessProtectedApi() {
 }
 ```
 
-Đây là mã giả, các helper phụ thuộc test harness. Test cần xác nhận `awaitAccessBlock` dựa trên trạng thái hệ thống thực tế và SLA đã định nghĩa, không chỉ chờ một khoảng thời gian tùy ý. Nếu kiến trúc JWT chỉ có TTL ngắn mà không có revocation lookup, assertion phải phản ánh đúng cửa sổ chấp nhận token cũ đã được phê duyệt.
+This is pseudocode; helpers depend on the test harness. Tests must verify `awaitAccessBlock` based on real system state and defined SLAs rather than sleeping arbitrarily. If a JWT architecture uses only short TTLs without revocation lookups, assertions must accurately reflect the approved acceptance window for old tokens.
 
-## 11. Theo dõi workflow deletion và cảnh báo
+## 11. Monitoring Deletion Workflows and Alerting
 
-Workflow xóa user có thể chạy qua nhiều dịch vụ và kéo dài hơn thao tác khóa account. Cần theo dõi trạng thái tổng thể mà không đưa định danh user hoặc token vào metric label.
+User deletion workflows can span multiple services and take longer than locking an account. Monitor overall progress without putting user or token identifiers into metric labels.
 
-Metric minh họa:
+Illustrative metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `account_deletion_requests_total` | Số yêu cầu xóa theo outcome và request class. |
-| `account_deletion_duration_seconds` | Thời gian từ chấp nhận yêu cầu tới hoàn tất theo định nghĩa workflow. |
-| `account_access_block_latency_seconds` | Thời gian từ yêu cầu được xác minh tới khi account bị chặn ở các điểm truy cập. |
-| `token_revocation_operations_total` | Số thao tác thu hồi theo token kind và outcome. |
-| `token_revocation_propagation_seconds` | Thời gian từ commit revoke tới khi consumer xác nhận invalidation. |
-| `deletion_processor_failures_total` | Số lỗi xử lý tại data store/processor theo nhóm dịch vụ. |
-| `deletion_pending_items` | Số mục xử lý còn pending hoặc retry. |
+| `account_deletion_requests_total` | Count of deletion requests by outcome and request class. |
+| `account_deletion_duration_seconds` | Time from request acceptance to completion per workflow definition. |
+| `account_access_block_latency_seconds` | Time from verified request until account is blocked at access points. |
+| `token_revocation_operations_total` | Count of revocation operations by token kind and outcome. |
+| `token_revocation_propagation_seconds` | Time from revocation commit until consumers confirm invalidation. |
+| `deletion_processor_failures_total` | Failure count at data stores/processors by service group. |
+| `deletion_pending_items` | Count of items still pending or retrying. |
 
-Label nên là enum hữu hạn như `token_kind`, `outcome`, `processor_class`, `scope_class`. Không dùng email, username, subject, tenant ID, deletion request ID hoặc raw `jti` làm label. Nếu cần điều tra một request cụ thể, dùng log có kiểm soát truy cập với request reference đã bảo vệ.
+Labels should be bounded enums such as `token_kind`, `outcome`, `processor_class`, and `scope_class`. Never use email, username, subject, tenant ID, deletion request ID, or raw `jti` as labels. When a specific request must be investigated, use access-controlled logs with protected request references.
 
-Cảnh báo khi access block latency vượt SLA, refresh token vẫn được chấp nhận sau khi user bị khóa, revocation event bị kẹt, processor retry vượt giới hạn hoặc workflow bị pending quá thời hạn. Báo cáo hoàn tất phải dựa trên checklist và xác nhận từng hệ thống, không chỉ dựa vào việc orchestrator đã gửi event.
+Alert when access block latency exceeds SLA, refresh tokens are still accepted after user lock, revocation events stall, processor retries exceed limits, or workflows stay pending past deadlines. Completion reports must rely on checklists and per-system confirmations, not solely on the orchestrator having emitted an event.
 
-## 12. Các lỗi triển khai thường gặp
+## 12. Common Implementation Mistakes
 
-1. **Xóa user row trước khi khóa phiên:** dữ liệu liên kết bị mất khiến hệ thống không còn tìm được token/session cần thu hồi.
-2. **Chỉ revoke refresh token:** access token đã phát hành vẫn có thể được dùng đến `exp` nếu Resource Server không kiểm tra trạng thái.
-3. **Giả định JWT tự hết hiệu lực khi xóa user:** JWT không tự biết account đã bị xóa.
-4. **Chỉ xóa cookie ở một thiết bị:** các session, mobile token hoặc refresh token khác vẫn hoạt động.
-5. **Không thu hồi grant/consent:** client vẫn có thể có quyền lấy token theo một authorization grant còn hiệu lực.
-6. **Xóa toàn cục khi chỉ có yêu cầu tenant-scoped:** làm mất quyền hoặc dữ liệu ở tenant không thuộc phạm vi yêu cầu.
-7. **Giữ PII vô thời hạn trong audit:** tạo thêm rủi ro và có thể xung đột với retention policy.
-8. **Xóa log/backup không có kế hoạch:** làm mất bằng chứng cần thiết hoặc khôi phục dữ liệu đã xóa sau restore.
-9. **Không xử lý event failure:** một số Resource Server không nhận invalidation nhưng workflow vẫn báo hoàn tất.
-10. **Ghi token vào log để debug:** biến log, trace hoặc ticket thành nơi lưu credential có thể tái sử dụng.
+1. **Deleting the user row before locking sessions:** relational links are lost, preventing the system from finding tokens/sessions to revoke.
+2. **Revoking only refresh tokens:** issued access tokens remain usable until `exp` if Resource Servers do not check state.
+3. **Assuming JWTs self-invalidate on user deletion:** JWTs do not automatically know an account was deleted.
+4. **Clearing cookies on only one device:** other sessions, mobile tokens, or refresh tokens remain active.
+5. **Not revoking grants/consents:** clients may still obtain tokens under an active authorization grant.
+6. **Performing global deletion on a tenant-scoped request:** destroys permissions or data in out-of-scope tenants.
+7. **Retaining PII indefinitely in audits:** adds risk and can conflict with retention policies.
+8. **Deleting logs/backups without planning:** loses required evidence or resurrects deleted data after restores.
+9. **Ignoring event failures:** some Resource Servers never receive invalidations while the workflow reports complete.
+10. **Logging tokens for debugging:** turns logs, traces, or tickets into stores of reusable credentials.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Xác minh yêu cầu và xác định rõ global deletion, tenant membership deletion hay session revocation.
-- [ ] Khóa đăng nhập và chặn phát hành token mới trước khi xóa dữ liệu.
-- [ ] Thu hồi refresh token family, grant/consent và session liên quan.
-- [ ] Có chiến lược access token revocation cho JWT và opaque token, cùng SLA propagation rõ ràng.
-- [ ] Resource Server không chấp nhận token cũ sau thời hạn thu hồi đã cam kết.
-- [ ] Event/outbox, retry, idempotency và đối soát bảo đảm mọi consumer nhận được thay đổi.
-- [ ] Xóa/ẩn danh dữ liệu theo từng store và processor, có retention/legal-hold decision.
-- [ ] Backup restore áp dụng lại deletion tombstone còn hiệu lực.
-- [ ] Audit lưu tối thiểu, không chứa token/secret và có thời hạn hợp lệ.
-- [ ] Test toàn bộ session, refresh, JWT, opaque, multi-tenant và data processor failure.
-- [ ] Chỉ báo hoàn tất khi các điều kiện completion đã được xác minh.
+- [ ] Verify requests and explicitly distinguish global deletion, tenant membership deletion, and session revocation.
+- [ ] Lock logins and block new token issuance before deleting data.
+- [ ] Revoke related refresh token families, grants/consents, and sessions.
+- [ ] Maintain access token revocation strategies for JWTs and opaque tokens with clear propagation SLAs.
+- [ ] Resource Servers reject old tokens after the committed revocation deadline.
+- [ ] Events/outbox, retries, idempotency, and reconciliation ensure every consumer receives changes.
+- [ ] Delete/anonymize data across each store and processor under retention/legal-hold decisions.
+- [ ] Backup restores reapply active deletion tombstones.
+- [ ] Audits store minimal data, contain no tokens/secrets, and have valid retention limits.
+- [ ] Test all sessions, refreshes, JWTs, opaque tokens, multi-tenancy, and data processor failures.
+- [ ] Mark complete only after completion criteria are verified.
 
-**Điểm cốt lõi:** Xóa người dùng phải bắt đầu bằng việc chặn quyền truy cập và xử lý mọi credential có thể tạo hoặc duy trì phiên. Refresh token, access token, session và grant cần được thu hồi theo cơ chế tương ứng; JWT còn hạn không tự mất hiệu lực chỉ vì user record bị xóa. Sau đó dữ liệu được xóa hoặc ẩn danh theo phạm vi, retention và nghĩa vụ pháp lý đã xác định, với bằng chứng hoàn tất tối thiểu và an toàn.
+**Core Takeaway:** User deletion must begin by blocking access and handling every credential capable of creating or maintaining a session. Refresh tokens, access tokens, sessions, and grants must be revoked via their respective mechanisms; unexpired JWTs do not automatically become invalid simply because a user record is deleted. Data is then deleted or anonymized within the defined scope, retention period, and legal obligations, backed by minimal and secure completion evidence.
 
-## Tài liệu tham khảo
+## References
 
-- IETF, **RFC 7009 — OAuth 2.0 Token Revocation**: thu hồi access token và refresh token. <https://www.rfc-editor.org/rfc/rfc7009>
-- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: access token, refresh token, authorization grant và token endpoint. <https://www.rfc-editor.org/rfc/rfc6749>
-- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: kiểm tra trạng thái token tại Resource Server. <https://www.rfc-editor.org/rfc/rfc7662>
-- IETF, **RFC 7519 — JSON Web Token (JWT)**: cấu trúc JWT và registered claims. <https://www.rfc-editor.org/rfc/rfc7519>
-- IETF, **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: thực hành bảo mật OAuth 2.0 hiện hành. <https://www.rfc-editor.org/rfc/rfc9700>
-- European Union, **Regulation (EU) 2016/679 (General Data Protection Regulation), Article 17**: quyền yêu cầu xóa dữ liệu và các trường hợp ngoại lệ. <https://eur-lex.europa.eu/eli/reg/2016/679/oj>
+- IETF, **RFC 7009 — OAuth 2.0 Token Revocation**: revoking access tokens and refresh tokens. <https://www.rfc-editor.org/rfc/rfc7009>
+- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: access tokens, refresh tokens, authorization grants, and token endpoint. <https://www.rfc-editor.org/rfc/rfc6749>
+- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: checking token status at Resource Servers. <https://www.rfc-editor.org/rfc/rfc7662>
+- IETF, **RFC 7519 — JSON Web Token (JWT)**: JWT structure and registered claims. <https://www.rfc-editor.org/rfc/rfc7519>
+- IETF, **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: current best practices for OAuth 2.0 security. <https://www.rfc-editor.org/rfc/rfc9700>
+- European Union, **Regulation (EU) 2016/679 (General Data Protection Regulation), Article 17**: right to erasure and exceptions. <https://eur-lex.europa.eu/eli/reg/2016/679/oj>

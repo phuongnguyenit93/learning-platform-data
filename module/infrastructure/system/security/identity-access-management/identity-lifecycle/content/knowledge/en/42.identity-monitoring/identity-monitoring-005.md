@@ -1,26 +1,26 @@
-# Dormant account: phát hiện và xử lý tài khoản ngủ quên trong giám sát danh tính IAM
+# Dormant Accounts: Detecting and Handling Inactive Accounts in IAM Identity Monitoring
 
-Một nhân viên đã chuyển phòng ban từ nhiều tháng trước. Tài khoản ứng dụng cũ của họ vẫn ở trạng thái `enabled`, vẫn thuộc nhóm có quyền đọc dữ liệu khách hàng, nhưng hệ thống không thấy lần đăng nhập tương tác nào trong thời gian dài. Có thể đây là tài khoản không còn cần thiết; cũng có thể người dùng truy cập qua SSO và ứng dụng chỉ ghi phiên API chứ không ghi trực tiếp `lastLogin`. Nếu tự động khóa theo một trường thời gian thiếu ngữ cảnh, tổ chức có thể gián đoạn công việc hợp lệ. Nếu bỏ mặc, tài khoản trở thành điểm yếu khó nhận ra.
+An employee transferred departments several months ago. Their old application account remains `enabled`, still belongs to a group with customer-data read permissions, yet the system has seen no interactive logins for a long time. It might be an account that is no longer needed; or the user may access via SSO and the application only logs API sessions without directly updating `lastLogin`. Automatically locking accounts based on a single timestamp field lacking context risks disrupting legitimate work. Leaving it untouched turns the account into an unseen vulnerability.
 
-**Dormant account** (tài khoản không được sử dụng trong một khoảng thời gian theo tiêu chí giám sát) là trạng thái đánh giá về **mức độ hoạt động của một tài khoản**, không phải một loại tài khoản hay trạng thái kỹ thuật được chuẩn hóa giữa mọi hệ thống. Một tài khoản có thể **đang bật nhưng lâu không dùng**; một tài khoản cũng có thể **không có login tương tác nhưng vẫn có API token, session, chứng chỉ hoặc tác vụ nền đang hoạt động**. Vì vậy, phát hiện dormant account cần xác định **mục đích, chủ sở hữu, nguồn chứng cứ hoạt động, ngưỡng thời gian, độ bao phủ quan sát và quyền truy cập còn hiệu lực**, rồi mới chọn biện pháp xử lý.
+**Dormant account** (an account unused over a period per monitoring criteria) is an assessment of **an account's activity level**, not an account type or a standardized technical state across all systems. An account may be **enabled yet long unused**; an account may also have **no interactive logins while retaining active API tokens, sessions, certificates, or background tasks**. Therefore, dormant account detection must establish **purpose, owner, activity evidence sources, time thresholds, observation coverage, and remaining effective permissions** before choosing remediation actions.
 
-Bài thuộc chương **Identity monitoring**, chủ đề **Dormant account**, trong mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Phạm vi mô-đun là quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**: xác minh, tạo tài khoản, cấp quyền, rà soát, thu hồi khi thay đổi vai trò; tích hợp **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và kiểm soát quyền truy cập tồn dư.
+This lesson belongs to the **Identity monitoring** chapter, topic **Dormant account**, in module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. The module covers **Joiner–Mover–Leaver (JML)** identity lifecycle management: proofing, account creation, permission provisioning, review, and revocation when roles change; integrating **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and residual access control.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **dormant**, **never-used**, **inactive**, **disabled**, **orphaned**, **stale account** và **unused entitlement**.
-- Xác định bằng chứng **interactive sign-in, token/API use, session activity, workload authentication và resource action** cho từng loại tài khoản.
-- Thiết kế quy tắc phát hiện theo **ngưỡng thời gian, độ nhạy tài nguyên, đặc quyền, ownership, HRIS/JML và độ tin cậy telemetry**.
-- Xây dựng quy trình **phát hiện → xác minh → phân loại → thông báo → hạn chế/disable → thu hồi → kiểm chứng → lưu bằng chứng**.
-- Kết nối xử lý dormant account với **IdP/SSO/SCIM/PAM**, ứng dụng SaaS, quyền RBAC/ABAC, tài khoản máy và thiết bị.
-- Phòng tránh khóa nhầm **service principal theo lịch, tài khoản break-glass, tài khoản dự phòng, invited users chưa kích hoạt, thiết bị offline**.
-- Thiết kế **mẫu policy, truy vấn minh họa, giả mã, runbook, tình huống, kiểm thử, KPI và checklist** phục vụ vận hành.
+- Distinguish **dormant**, **never-used**, **inactive**, **disabled**, **orphaned**, **stale account**, and **unused entitlement**.
+- Identify evidence of **interactive sign-in, token/API use, session activity, workload authentication, and resource actions** per account type.
+- Design detection rules based on **time thresholds, resource sensitivity, privileges, ownership, HRIS/JML, and telemetry reliability**.
+- Build workflows for **detection → verification → classification → notification → restriction/disablement → revocation → verification → evidence retention**.
+- Connect dormant account handling with **IdP/SSO/SCIM/PAM**, SaaS applications, RBAC/ABAC permissions, machine accounts, and devices.
+- Prevent mistakenly locking **scheduled service principals, break-glass accounts, backup accounts, unactivated invited users, and offline devices**.
+- Design **policy templates, illustrative queries, pseudocode, runbooks, scenarios, tests, KPIs, and checklists** for operations.
 
-## 1. Dormant account là gì?
+## 1. What Is a Dormant Account?
 
-Ở mức tổng quát, tài khoản được coi là dormant nếu **không có hoạt động được chấp nhận làm bằng chứng sử dụng** trong một khoảng thời gian do chính sách xác định, tính từ một mốc thời gian đáng tin, **và tổ chức có đủ độ bao phủ quan sát để kết luận**.
+At a general level, an account is considered dormant if **there is no activity accepted as valid evidence of usage** within a policy-defined period, measured from a trustworthy timestamp, **and the organization has sufficient observation coverage to conclude so**.
 
-Một quy tắc minh họa:
+An illustrative rule:
 
 ~~~text
 Account status: ENABLED
@@ -34,61 +34,61 @@ Dormancy threshold: 90 days (policy example)
 => Do not automatically infer "safe to delete"
 ~~~
 
-**90 ngày hoặc 120 ngày trong bài chỉ là số minh họa**, không phải chuẩn bắt buộc cho tất cả tài khoản, sản phẩm hoặc ngành. Một tài khoản quản trị đặc quyền có thể cần kiểm sớm hơn, trong khi tài khoản phục vụ hoạt động theo quý có thể có chu kỳ hợp lệ khác.
+**90 days or 120 days in this lesson are illustrative numbers**, not mandatory standards across all accounts, products, or industries. A privileged admin account may require earlier review, whereas an account supporting quarterly operations has a different legitimate cadence.
 
-### 1.1. Tại sao tài khoản ngủ quên gây rủi ro?
+### 1.1. Why Do Dormant Accounts Pose Risks?
 
-- **Attack surface tồn dư:** tài khoản vẫn enabled và có thể dùng mật khẩu, session, token hoặc phương thức khôi phục cũ.
-- **Privilege creep:** quyền đã cấp trước Mover hoặc dự án cũ vẫn còn dù người dùng không cần.
-- **Ownership gap:** account không còn người quản lý, sponsor hoặc workload owner phù hợp.
-- **Bỏ sót offboarding:** một tài khoản local/SaaS không được xóa khi nhân viên Leaver.
-- **MFA/credential hygiene yếu:** yếu tố xác thực, recovery method hoặc khóa cũ có thể không được rà soát.
-- **License và chi phí:** tài khoản không cần thiết có thể tiếp tục tiêu thụ license, nhưng tiết kiệm chi phí không được lấn át kiểm soát nghiệp vụ.
-- **Khó phát hiện compromise:** attacker có thể ưu tiên tài khoản ít người theo dõi và đã quên tồn tại.
-- **Báo cáo sai:** inventory account enabled có thể làm tưởng tổ chức có nhiều người sử dụng hoặc nhiều owner hợp lệ.
+- **Residual attack surface:** enabled accounts can still use old passwords, sessions, tokens, or recovery methods.
+- **Privilege creep:** permissions granted before Mover or old projects remain even when unused.
+- **Ownership gap:** the account lacks an appropriate manager, sponsor, or workload owner.
+- **Missed offboarding:** a local/SaaS account was not removed when an employee became a Leaver.
+- **Weak MFA/credential hygiene:** old factors, recovery methods, or keys may go unreviewed.
+- **Licenses and cost:** unneeded accounts continue consuming licenses, though cost savings must not override business controls.
+- **Harder compromise detection:** attackers may target unmonitored, forgotten accounts.
+- **Misleading reporting:** enabled-account inventories can give a false impression of active users or valid owners.
 
-### 1.2. Không phải tài khoản lâu không dùng nào cũng cần xóa
+### 1.2. Not Every Long-Unused Account Should Be Deleted
 
-Tài khoản break-glass hợp lệ phải **hiếm khi được dùng**. Workload chạy báo cáo cuối năm có thể không phát sự kiện suốt nhiều tháng. Tài khoản đang chờ Start date của Joiner không nên bị đánh giá theo cùng ngưỡng với nhân viên đã ACTIVE. **Dormancy là một finding cần phân loại, không phải bản án tự động.**
+Legitimate break-glass accounts should be **rarely used**. A year-end reporting workload may emit no events for months. A Joiner account awaiting Start date should not be evaluated against the same threshold as ACTIVE employees. **Dormancy is a finding requiring triage, not an automatic sentence.**
 
-## 2. Phân biệt các khái niệm dễ nhầm
+## 2. Distinguishing Easily Confused Concepts
 
-| Khái niệm | Định nghĩa vận hành | Ví dụ | Có thể còn truy cập không? |
-| --- | --- | --- | --- |
-| **Dormant account** | Không có bằng chứng sử dụng đủ mới theo ngưỡng và policy. | App user enabled, không có qualified activity 120 ngày. | Có thể **có**, nếu enabled/credential còn hợp lệ. |
-| **Never-used account** | Chưa từng thấy hoạt động sử dụng hợp lệ kể từ mốc tạo/activation. | User mới được tạo nhưng chưa đăng nhập. | Có thể có nếu account đã enabled. |
-| **Inactive account** | Từ đa nghĩa: có thể chỉ không hoạt động hoặc bị vô hiệu tùy sản phẩm. | Vendor dùng `inactive` cho account bị khóa. | Phải kiểm semantics của hệ thống đích. |
-| **Disabled/suspended account** | Trạng thái kỹ thuật không cho một số đường đăng nhập theo sản phẩm. | IdP user bị disabled. | **Có thể còn session/token/other paths**. |
-| **Orphaned account** | Không còn liên kết owner/Person/Engagement/workload có thẩm quyền. | Local admin còn sau Leaver, không xác định owner. | Có thể có, thường ưu tiên điều tra. |
-| **Stale account record** | Metadata không được cập nhật hoặc bản ghi tồn dư không chính xác. | Email cũ, manager cũ, bản ghi trùng. | Tùy account thực tế. |
-| **Unused entitlement** | Một quyền cụ thể không được sử dụng dù account có hoạt động. | User login hàng ngày nhưng không bao giờ dùng admin role. | Có; không đồng nghĩa dormant account. |
-| **Dormant credential** | Key/token/certificate ít hoặc không thấy dùng. | API key còn hiệu lực nhưng không có API use. | Có thể có và cần quản lý riêng. |
-| **Service/workload idle** | Không có activity theo mô hình hoạt động của workload. | Job chỉ chạy mỗi quý. | Tùy lịch và trạng thái deploy. |
-| **Deleted/deprovisioned** | Bản ghi/quyền đã được loại bỏ theo phạm vi cụ thể. | App account đã bị xóa. | Vẫn cần kiểm local sessions, backups, copies và credential khác. |
+| Concept | Operational Definition | Example | Can Access Still Remain? |
+|---|---|---|---|
+| **Dormant account** | No sufficiently recent qualified usage per threshold and policy. | Enabled app user, no qualified activity for 120 days. | Potentially **yes**, if enabled/credentials remain valid. |
+| **Never-used account** | No valid usage activity ever observed since creation/activation. | Newly created user that has never logged in. | Potentially yes if account is enabled. |
+| **Inactive account** | Ambiguous term: may mean idle or disabled depending on product. | Vendor uses `inactive` for locked accounts. | Must verify target system semantics. |
+| **Disabled/suspended account** | Technical state blocking certain login paths per product. | IdP user disabled. | **Sessions/tokens/other paths may remain**. |
+| **Orphaned account** | Lacks authoritative owner/Person/Engagement/workload link. | Local admin remaining post-Leaver, owner unknown. | Potentially yes; high investigation priority. |
+| **Stale account record** | Unupdated metadata or inaccurate residual record. | Old email, old manager, duplicate record. | Depends on actual account. |
+| **Unused entitlement** | Specific permission unused even though account is active. | User logs in daily yet never uses admin role. | Yes; not synonymous with dormant account. |
+| **Dormant credential** | Key/token/certificate rarely or never seen used. | Valid API key with no API calls. | Potentially yes; must manage separately. |
+| **Service/workload idle** | No activity relative to workload's operating model. | Job running only quarterly. | Depends on schedule and deployment state. |
+| **Deleted/deprovisioned** | Record/permission removed within a specific scope. | App account deleted. | Still check local sessions, backups, copies, other credentials. |
 
-**Quan trọng:** Không suy `disabled=true` từ “không login 90 ngày”; cũng không suy “đã thu hồi mọi quyền” từ việc chuyển trạng thái user sang disabled ở một IdP.
+**Important:** Do not infer `disabled=true` from "no login for 90 days"; nor infer "all permissions revoked" from setting user status to disabled in a single IdP.
 
-### 2.1. Dormant account khác unused entitlement
+### 2.1. Dormant Account Differs from Unused Entitlement
 
 ~~~text
-User U đăng nhập vào ứng dụng mỗi ngày.
-Role Reader được dùng mỗi ngày.
-Role ProductionAdmin không được dùng 180 ngày.
+User U logs into the application every day.
+Role Reader is used every day.
+Role ProductionAdmin has not been used for 180 days.
 
-Account U: ACTIVE, không dormant.
+Account U: ACTIVE, not dormant.
 ProductionAdmin entitlement: UNUSED/STALE CANDIDATE.
-Action: review/revoke unused admin entitlement, không nhất thiết disable U.
+Action: review/revoke unused admin entitlement, not necessarily disable U.
 ~~~
 
-Tách hai vấn đề sẽ tránh khóa người dùng đang làm việc và giúp **least privilege** chính xác hơn.
+Separating the two prevents locking active users and sharpens **least privilege**.
 
-### 2.2. Dormant không đồng nghĩa bị xâm nhập
+### 2.2. Dormant Does Not Mean Compromised
 
-Một account không có login có thể do người dùng không cần ứng dụng. Ngược lại, đột nhiên có login thành công sau 180 ngày im lặng là **tín hiệu đáng xem**, nhưng không tự chứng minh đó là attacker. Cần xác minh user, device, method, resource action và thay đổi nghiệp vụ.
+An account without logins may simply reflect a user not needing the app. Conversely, a sudden successful login after 180 days of silence is a **notable signal**, yet does not by itself prove an attacker. Verify user, device, method, resource actions, and business changes.
 
-## 3. Dormant account là một finding có ngữ cảnh
+## 3. A Dormant Account Is a Contextual Finding
 
-Một record dormant hữu ích cần có:
+A useful dormancy record should contain:
 
 ~~~text
 who/what:      accountId + principalType + issuer/tenant/application
@@ -104,97 +104,97 @@ next action:   review, notify, restrict, disable, revoke or retain
 evidence:      sourceRefs + queryTime + readback
 ~~~
 
-### 3.1. Hai câu hỏi không được bỏ qua
+### 3.1. Two Questions That Must Not Be Skipped
 
-1. **Tài khoản có thực sự không được sử dụng?** Cần dữ liệu hợp lệ và đủ nguồn.
-2. **Tài khoản có còn được phép tồn tại và giữ quyền không?** Cần HRIS/JML, chủ sở hữu, mục đích, role và risk.
+1. **Is the account genuinely unused?** Requires valid data and sufficient sources.
+2. **Is the account still permitted to exist and hold rights?** Requires HRIS/JML, owner, purpose, roles, and risk.
 
-Tài khoản không dormant vẫn có thể phải revoke ngay do Leaver; tài khoản dormant nhưng được phê duyệt để dự phòng có thể phải **giữ, cô lập và kiểm tra định kỳ**, chứ không disable vô điều kiện.
+A non-dormant account may still require immediate revocation due to Leaver; a dormant account approved for backup may need to be **retained, isolated, and periodically tested**, rather than unconditionally disabled.
 
-## 4. Phân loại các account cần giám sát
+## 4. Classifying Accounts to Monitor
 
-| Loại | Ví dụ | Tín hiệu activity chính | Cần lưu ý |
-| --- | --- | --- | --- |
-| **Human workforce** | IdP user nhân viên. | Successful interactive auth và app/resource use. | HRIS Engagement, Start/End date, Mover. |
-| **Contractor/partner/guest** | Guest SaaS, federated user. | External sign-in, app actions, sponsor check. | Contract expiry, trust issuer, owner. |
-| **Privileged account** | Admin riêng, PAM eligible account. | Privileged auth, elevation, resource admin actions. | Dormant account và unused privilege cần tách. |
-| **Emergency/break-glass** | Tài khoản khẩn cấp được kiểm soát. | Emergency use / heartbeat tests có kế hoạch. | Hiếm dùng là **bình thường**; ưu tiên kiểm readiness. |
-| **Service account** | Batch account, LDAP bind account. | Non-interactive auth, jobs, API calls, service logs. | Không dựa last interactive login. |
+| Type | Example | Primary Activity Signal | Notes |
+|---|---|---|---|
+| **Human workforce** | Employee IdP user. | Successful interactive auth and app/resource use. | HRIS Engagement, Start/End dates, Mover. |
+| **Contractor/partner/guest** | SaaS guest, federated user. | External sign-in, app actions, sponsor checks. | Contract expiry, trust issuer, owner. |
+| **Privileged account** | Dedicated admin, PAM eligible account. | Privileged auth, elevation, resource admin actions. | Separate dormant account from unused privilege. |
+| **Emergency/break-glass** | Controlled emergency account. | Emergency use / planned heartbeat tests. | Rare use is **normal**; prioritize readiness checks. |
+| **Service account** | Batch account, LDAP bind account. | Non-interactive auth, jobs, API calls, service logs. | Do not rely on last interactive login. |
 | **Workload identity** | Cloud service principal, pod/VM identity. | Token issuance/exchange, workload/API activity. | Deployment, rotation, ownerTeam, lifecycle. |
-| **API key/PAT principal** | Token của automation. | API gateway resource use, token lastUsed. | Token có thể dùng dù không có sign-in mới. |
-| **Device/machine account** | Domain computer account, client cert. | Machine authentication, heartbeat/management. | Không nhầm device lặng với owner Leaver. |
-| **Local application user** | SaaS local fallback admin. | App auth/session/authorization logs. | Có thể bypass IdP và SCIM. |
-| **Federated shadow account** | Bản ghi local của IdP user. | RP/SP login và local app activity. | Không thấy ở IdP ≠ không hoạt động. |
+| **API key/PAT principal** | Automation token. | API gateway resource use, token lastUsed. | Tokens can be used without new sign-ins. |
+| **Device/machine account** | Domain computer account, client cert. | Machine authentication, heartbeat/management. | Do not confuse silent device with owner Leaver. |
+| **Local application user** | SaaS local fallback admin. | App auth/session/authorization logs. | Can bypass IdP and SCIM. |
+| **Federated shadow account** | Local record of an IdP user. | RP/SP login and local app activity. | Absent at IdP ≠ inactive. |
 
-### 4.1. Identity inventory phải rộng hơn danh sách IdP
+### 4.1. Identity Inventory Must Be Broader Than the IdP Directory
 
-Nếu chỉ lấy danh sách user từ IdP, tổ chức có thể bỏ sót:
-- Local account được tạo trực tiếp trong SaaS.
-- Admin account phụ, directory cũ hoặc tenant phụ.
-- PAT, service principals và shared technical accounts.
-- SAML SP/RP sessions độc lập với IdP.
-- Service credentials ở CI/CD, cloud hoặc database.
+Relying solely on IdP user lists misses:
+- Local accounts created directly inside SaaS apps.
+- Secondary admin accounts, legacy directories, or secondary tenants.
+- PATs, service principals, and shared technical accounts.
+- SAML SP/RP sessions independent of the IdP.
+- Service credentials in CI/CD, cloud, or databases.
 
-**Nguồn inventory phải gồm những nơi thực sự có thể cấp/giữ quyền truy cập**, có owner và timestamp.
+**Inventory sources must include every place capable of granting/retaining access**, with owners and timestamps.
 
-## 5. Hoạt động nào được coi là “sử dụng”?
+## 5. What Activity Counts as "Usage"?
 
-“Last login” không giống “last meaningful account use”. Cần định nghĩa **qualified activity** cho từng principal type và mục đích.
+"Last login" is not "last meaningful account use." Define **qualified activity** for each principal type and purpose.
 
-| Tín hiệu | Có thể chứng minh | Không tự chứng minh |
-| --- | --- | --- |
-| **Successful interactive sign-in** | User đã xác thực qua đường đó vào thời điểm ghi nhận. | Người dùng đã dùng ứng dụng quan trọng hoặc quyền cụ thể. |
-| **Failed sign-in** | Có ai đó/tiến trình đã thử đăng nhập. | Account đang được chủ hợp lệ sử dụng. |
-| **MFA challenge issued** | Có bước challenge được khởi tạo. | Factor verified hoặc login success. |
-| **IdP SSO login** | Người dùng xác thực ở IdP. | Mọi ứng dụng đã truy cập hoặc local account có hoạt động. |
-| **SAML/OIDC RP session created** | Ứng dụng tạo phiên sau federation validation. | Một quyền admin đã được dùng. |
-| **API/resource request allowed** | Một credential/session được chấp nhận cho action. | Có người đang tương tác; có thể automation. |
-| **Refresh token usage** | Có token family/credential đang được dùng. | Có lần user reauthentication mới. |
-| **Background polling/heartbeat** | Tiến trình hoặc thiết bị có kết nối. | Có người thực sự sử dụng tính năng. |
-| **Privileged role activation** | Quyền nâng cao được kích hoạt theo cơ chế hỗ trợ. | Đã thực hiện lệnh nhạy cảm ở target. |
-| **Actual privileged action** | Resource ghi nhận việc dùng quyền cụ thể. | Một lần login mới ở cùng thời điểm. |
-| **Service credential authentication** | Workload/script dùng key/token. | Owner là người đã login. |
-| **Job execution record** | Job chạy hoặc gọi service. | Credential được kiểm authorization ở resource nếu chỉ là scheduler ACK. |
-| **Device enrollment/check-in** | Endpoint agent còn kết nối. | Account người dùng có hoạt động. |
+| Signal | Can Prove | Does Not Automatically Prove |
+|---|---|---|
+| **Successful interactive sign-in** | User authenticated via that path at recorded time. | User utilized critical app features or specific permissions. |
+| **Failed sign-in** | Someone/some process attempted login. | Account is used by its legitimate owner. |
+| **MFA challenge issued** | A challenge step was initiated. | Factor verified or login succeeded. |
+| **IdP SSO login** | User authenticated at IdP. | Every connected app was accessed or local account is active. |
+| **SAML/OIDC RP session created** | App created a session post-federation validation. | An admin permission was exercised. |
+| **API/resource request allowed** | Credential/session accepted for an action. | A human is interacting; could be automation. |
+| **Refresh token usage** | Token family/credential is being used. | A fresh user reauthentication occurred. |
+| **Background polling/heartbeat** | Process or device has connectivity. | Human actually used features. |
+| **Privileged role activation** | Elevated rights activated via supported mechanism. | Sensitive commands ran at target. |
+| **Actual privileged action** | Resource recorded use of specific privilege. | A new login occurred at the same moment. |
+| **Service credential authentication** | Workload/script used key/token. | Owner logged in personally. |
+| **Job execution record** | Job ran or called service. | Credential passed resource authz if scheduler ACK only. |
+| **Device enrollment/check-in** | Endpoint agent still connects. | User's human account is active. |
 
-### 5.1. Phân biệt hai mục tiêu
+### 5.1. Distinguish Two Objectives
 
-**Dormant human interactive account** có thể dùng mốc đăng nhập tương tác nếu mục đích là đo tần suất người dùng vào ứng dụng. **Dormant security principal** cần kiểm thêm mọi đường credential có thể làm phát sinh quyền thực tế (session, API key, service login).
+**Dormant human interactive account** may use interactive login timestamps if measuring how often a person enters an app. **Dormant security principal** must inspect all credential paths capable of exercising effective access (sessions, API keys, service logins).
 
-Một hệ thống có thể cần **hai chỉ số khác nhau**:
+A system may need **two separate metrics**:
 
 ~~~text
 lastInteractiveAuthAt
 lastEffectiveAccessAt
 ~~~
 
-Nếu một người không login tương tác 180 ngày nhưng PAT cá nhân vẫn gọi API mỗi đêm:
-- Về **interactive use**: không có tương tác gần đây.
-- Về **effective access**: không thể coi account hoàn toàn không hoạt động.
-- Về **rủi ro**: cần điều tra PAT, owner, phạm vi và lifecycle; có thể đưa ra finding về automation dùng human credential.
+If a person has not logged in interactively for 180 days yet their personal PAT calls an API nightly:
+- Regarding **interactive use**: no recent interaction.
+- Regarding **effective access**: the account cannot be deemed completely inactive.
+- Regarding **risk**: investigate the PAT, owner, scope, and lifecycle; potentially raise a finding for automation using human credentials.
 
-### 5.2. Không gộp login thất bại thành account activity
+### 5.2. Never Count Failed Logins as Account Activity
 
-Một attacker thử sai password mỗi ngày không biến tài khoản thành “đang được sử dụng hợp lệ”. **Failed authentication** là tín hiệu điều tra tấn công, không nên reset dormancy clock của account owner.
+An attacker guessing wrong passwords daily does not make an account "legitimately used." **Failed authentication** is a security investigation signal and must not reset the owner's dormancy clock.
 
-## 6. LastLogin, lastUsed, lastSeen và lastActivity khác nhau
+## 6. LastLogin, lastUsed, lastSeen, and lastActivity Differ
 
-Một số sản phẩm có trường `lastLogin`, `lastSignIn`, `lastUsed`, `lastSeen`, `passwordLastSet` hoặc `accountCreatedAt`. Không có nghĩa thống nhất giữa vendor.
+Products expose fields like `lastLogin`, `lastSignIn`, `lastUsed`, `lastSeen`, `passwordLastSet`, or `accountCreatedAt`. Meanings vary across vendors.
 
-| Trường | Ý nghĩa có thể có | Cần xác minh trước khi dùng |
-| --- | --- | --- |
-| **lastLogin** | Lần đăng nhập thành công, có thể chỉ interactive. | Có bao gồm SSO, API, legacy clients không? |
-| **lastSignIn** | Một hoặc nhiều loại sign-in. | Interactive/non-interactive và success/failure có tách không? |
-| **lastUsed** | Lần credential/app/token được dùng. | Thao tác gì, nguồn nào, có độ trễ/caching không? |
-| **lastSeen** | Lần thiết bị/agent kết nối. | Là activity của device hay user account? |
-| **lastActivityAt** | Mốc hoạt động theo định nghĩa app. | Có heartbeat/polling/refresh token không? |
-| **lastPasswordChange** | Lần thay mật khẩu. | Không phải proof of access. |
-| **createdAt** | Lúc account record được tạo. | Có pre-provision, invitation hoặc chưa active không? |
-| **disabledAt** | Lúc bị disable theo một nguồn. | Session/token/app-local credential đã bị chặn chưa? |
+| Field | Possible Meaning | Verify Before Using |
+|---|---|---|
+| **lastLogin** | Successful login, possibly interactive only. | Does it include SSO, API, legacy clients? |
+| **lastSignIn** | One or more sign-in types. | Are interactive/non-interactive and success/failure separated? |
+| **lastUsed** | Last time credential/app/token was used. | Which operation, which source, any lag/caching? |
+| **lastSeen** | Last device/agent check-in. | Device activity or user account activity? |
+| **lastActivityAt** | Activity timestamp per app definition. | Includes heartbeat/polling/token refresh? |
+| **lastPasswordChange** | Last password change. | Not proof of access. |
+| **createdAt** | When account record was created. | Pre-provisioned, invited, or not yet active? |
+| **disabledAt** | When disabled per one source. | Are sessions/tokens/app-local credentials blocked? |
 
-### 6.1. Bắt buộc có data contract cho từng nguồn
+### 6.1. Require a Data Contract per Source
 
-Ví dụ cần hỏi app owner:
+Questions to ask the app owner, for example:
 
 ~~~text
 Field: lastLogin
@@ -209,11 +209,11 @@ Missing value: UNKNOWN / NEVER_OBSERVED? must be distinguished
 Owner: application-identity-team
 ~~~
 
-Không nên lấy `lastLogin = null` làm bằng chứng tài khoản chưa từng được dùng nếu vendor **chưa cung cấp lịch sử hoặc log đã hết retention**.
+Do not treat `lastLogin = null` as proof the account was never used if the vendor **does not provide history or logs aged out of retention**.
 
-## 7. Dormancy threshold và cửa sổ quan sát
+## 7. Dormancy Thresholds and Observation Windows
 
-Một chính sách có thể quy định:
+A policy may specify:
 
 ~~~text
 Dormancy rule:
@@ -224,36 +224,36 @@ Dormancy rule:
     AND not already handled as higher-priority lifecycle/security event
 ~~~
 
-### 7.1. Ngưỡng phải theo loại tài khoản và risk
+### 7.1. Thresholds Must Vary by Account Type and Risk
 
-| Principal/risk tier | Chính sách minh họa | Tại sao cần khác nhau |
-| --- | --- | --- |
-| **Employee app account** | Rà soát sau khoảng không dùng theo owner policy. | Có thể là account không còn phục vụ nhiệm vụ. |
-| **Privileged account** | Đánh giá sớm hơn hoặc theo chu kỳ review riêng. | Quyền admin tồn dư có mức tác động cao. |
-| **Contractor/guest** | Đồng thời kiểm contract/sponsor expiry và inactivity. | End date có thể quan trọng hơn dormancy. |
-| **Service principal** | Kiểm lịch chạy job/deployment, owner và API use. | Có thể được dùng định kỳ theo quý/năm. |
-| **Break-glass** | Không dùng dormancy để tự khóa; kiểm readiness và misuse. | Hiếm sử dụng là thiết kế có chủ ý. |
-| **Invited/not-yet-active** | Dùng thời gian từ invitation/Start date và provisioning rule. | Không nhầm never-used với failed adoption. |
-| **Device/machine account** | Dùng heartbeat/machine auth và asset lifecycle policy. | Không có interactive user login. |
+| Principal/Risk Tier | Illustrative Policy | Why It Must Differ |
+|---|---|---|
+| **Employee app account** | Review after idle period per owner policy. | Account may no longer serve duties. |
+| **Privileged account** | Evaluate sooner or via dedicated review cadence. | Residual admin access carries high impact. |
+| **Contractor/guest** | Check both contract/sponsor expiry and inactivity. | End date may supersede dormancy. |
+| **Service principal** | Check job/deployment schedule, owner, API use. | May run quarterly/annually. |
+| **Break-glass** | Never auto-lock on dormancy; verify readiness and misuse. | Rare use is intentional design. |
+| **Invited/not-yet-active** | Measure from invitation/Start date and provisioning rules. | Avoid confusing never-used with adoption failure. |
+| **Device/machine account** | Use heartbeat/machine auth and asset lifecycle policy. | No interactive user login exists. |
 
-**Không có mốc “90 ngày là bắt buộc” áp dụng mọi môi trường.** Ví dụ 30/60/90/180 ngày chỉ có giá trị khi được đưa vào policy phù hợp tài nguyên, lịch nghiệp vụ và độ tin cậy log.
+**There is no mandatory "90-day rule" across every environment.** Values like 30/60/90/180 days only have value when codified in policy matching resource risk, business schedules, and log reliability.
 
-### 7.2. Cửa sổ quan sát phải đủ dài
+### 7.2. Observation Windows Must Be Long Enough
 
-Nếu tổ chức lưu login log 30 ngày nhưng dùng ngưỡng dormant 180 ngày, kết luận “không thấy login trong 180 ngày” **không được dữ liệu hiện có chứng minh**, trừ khi có nguồn `lastUsed` đáng tin lưu lịch sử dài hơn.
+If an organization retains login logs for 30 days yet enforces a 180-day dormancy threshold, concluding "no logins in 180 days" **is unsupported by available data** unless a trustworthy `lastUsed` source covers the full history.
 
-Cần phân biệt:
-- **Confirmed no qualifying activity** trong toàn bộ cửa sổ.
-- **No observed activity in available data**, chỉ đủ chứng minh một đoạn.
-- **Unknown** do coverage/retention/ingestion gap.
+Distinguish:
+- **Confirmed no qualifying activity** over the entire window.
+- **No observed activity in available data**, proving only a partial window.
+- **Unknown** due to coverage/retention/ingestion gaps.
 
-### 7.3. Grace period
+### 7.3. Grace Periods
 
-Một quy trình có thể có giai đoạn thông báo/remediation trước khi disable, nhưng **grace period không được vượt hard revoke của Leaver hoặc security compromise**. Grace chỉ áp khi account vẫn đủ điều kiện và rủi ro chấp nhận được.
+Workflows may include notification/remediation periods before disabling, yet **grace periods must never override hard revocations for Leavers or security compromises**. Grace applies only while the account remains eligible and risk is acceptable.
 
-## 8. Tạo inventory hợp nhất theo namespace
+## 8. Building a Unified Namespace-Aware Inventory
 
-Một inventory đáng tin không nên gộp tài khoản chỉ vì cùng email hoặc tên hiển thị.
+A trustworthy inventory must not merge accounts solely on email or display name.
 
 ~~~text
 AccountIdentity:
@@ -272,16 +272,16 @@ AccountIdentity:
   dormancyState
 ~~~
 
-### 8.1. Identity correlation
+### 8.1. Identity Correlation
 
-- **PersonId:** con người được xác định qua nguồn có thẩm quyền.
-- **EngagementId:** một quan hệ làm việc/hợp đồng với Start/End date; có thể đổi khi Rehire.
-- **AccountId:** tài khoản cụ thể ở IdP hoặc SaaS; một Person có thể có nhiều.
-- **Issuer/tenant:** namespace của ID để tránh trùng giữa hệ thống.
-- **WorkloadId/ownerTeam:** principal máy độc lập với người tạo nó.
-- **DeviceId:** danh tính thiết bị riêng; thiết bị có thể bàn giao.
+- **PersonId:** human identified via an authoritative source.
+- **EngagementId:** employment/contract relationship with Start/End dates; changes on Rehire.
+- **AccountId:** specific account in IdP or SaaS; one Person can have many.
+- **Issuer/tenant:** ID namespace preventing cross-system collisions.
+- **WorkloadId/ownerTeam:** machine principal independent of its creator.
+- **DeviceId:** distinct device identity; devices can be reassigned.
 
-### 8.2. Khi correlation không chắc
+### 8.2. When Correlation Is Uncertain
 
 ~~~text
 accountId = saas-admin-17
@@ -294,9 +294,9 @@ role = ADMIN
 => HIGH_PRIORITY_REVIEW, not auto-assign to a matching email
 ~~~
 
-Không nên cập nhật ownership theo suy đoán. Nếu nguồn không liên kết chắc với Person/Engagement, cần triage với app owner/HR/IAM; đồng thời đánh giá rủi ro hiệu lực của quyền admin.
+Do not guess ownership updates. If sources cannot reliably link to a Person/Engagement, triage with the app owner/HR/IAM while evaluating the effective risk of the admin rights.
 
-## 9. Kiến trúc tham chiếu cho dormant account monitoring
+## 9. Reference Architecture for Dormant Account Monitoring
 
 ~~~mermaid
 flowchart LR
@@ -315,44 +315,44 @@ flowchart LR
     AUD --> RULE
 ~~~
 
-### 9.1. Vai trò các lớp
+### 9.1. Layer Responsibilities
 
-| Lớp | Trách nhiệm | Sai lầm cần tránh |
-| --- | --- | --- |
-| **Inventory** | Tìm tất cả account/credentials có khả năng truy cập. | Chỉ lấy user IdP rồi bỏ local/SaaS/PAT. |
-| **Correlation** | Nối account với Person/Engagement hoặc workload owner. | Dùng email/IP như stable identity. |
-| **Activity collector** | Thu thập authentication + API/resource usage đúng nguồn. | Chỉ dùng last interactive login cho service account. |
-| **Classifier** | So với threshold và độ đủ của evidence. | `null=old` hoặc missing data=inactive. |
-| **Reviewer** | Xác định mục đích, rủi ro, tài khoản cần giữ. | Tự approve ngoại lệ không thời hạn. |
-| **Provisioning/Deprovisioning** | Áp thao tác thực tế lên hệ thống. | Chỉ đổi desired state. |
-| **Verifier** | Kiểm account, session, token, role/grant đã bị chặn. | Đồng nhất connector ACK với revoke thành công. |
-| **Audit/KPI** | Ghi kết quả, exception, coverage và stale state. | Báo 100% khi còn nguồn không quan sát được. |
+| Layer | Responsibility | Mistakes to Avoid |
+|---|---|---|
+| **Inventory** | Discover all accounts/credentials capable of access. | Pulling IdP users only while skipping local/SaaS/PATs. |
+| **Correlation** | Link accounts to Person/Engagement or workload owner. | Using email/IP as stable identity. |
+| **Activity collector** | Collect auth + API/resource usage from right sources. | Using last interactive login for service accounts. |
+| **Classifier** | Evaluate thresholds and evidence sufficiency. | Treating `null=old` or missing data=inactive. |
+| **Reviewer** | Confirm purpose, risk, and accounts to retain. | Self-approving indefinite exceptions. |
+| **Provisioning/Deprovisioning** | Apply actual operations on target systems. | Changing desired state only. |
+| **Verifier** | Verify accounts, sessions, tokens, roles/grants are blocked. | Equating connector ACK with successful revocation. |
+| **Audit/KPI** | Record outcomes, exceptions, coverage, and stale states. | Reporting 100% when unobserved sources remain. |
 
-## 10. Độ tin cậy hoạt động: eventTime, ingestTime, nguồn và freshness
+## 10. Activity Reliability: eventTime, ingestTime, Sources, and Freshness
 
-Một account “không có login gần đây” có thể do:
-- Thực sự không ai sử dụng.
-- Collector mất kết nối hoặc bị rate limit.
-- SSO ứng dụng không gửi `lastLogin`.
-- API token đang hoạt động nhưng nguồn app không được tích hợp.
-- Event được ingest muộn.
-- Log đã bị xóa theo retention.
-- Tenant/issuer mapping sai.
-- Account thực chất được dùng qua kênh local legacy.
+An account with "no recent login" might reflect:
+- Genuinely unused.
+- Disconnected or rate-limited collector.
+- App SSO not updating `lastLogin`.
+- Active API tokens whose app source is not integrated.
+- Delayed event ingestion.
+- Logs purged by retention.
+- Wrong tenant/issuer mapping.
+- Account actually used via legacy local channels.
 
-### 10.1. Các mốc cần lưu
+### 10.1. Timestamps to Store
 
-| Trường | Nghĩa |
-| --- | --- |
-| **eventTime** | Lúc hành động/xác thực xảy ra theo nguồn. |
-| **observedAt** | Lúc sensor/platform quan sát. |
-| **ingestedAt** | Lúc pipeline nhận dữ liệu. |
-| **effectiveAt** | Mốc hiệu lực thay đổi HRIS/JML nếu có. |
-| **evaluatedAt** | Lúc classifier xác định dormant. |
-| **lastDataCoverageAt** | Lúc gần nhất nguồn được xác minh đang quan sát đầy đủ. |
-| **sourceVersion** | Phiên bản log/cursor/schema/policy. |
+| Field | Meaning |
+|---|---|
+| **eventTime** | When action/auth occurred per source. |
+| **observedAt** | When sensor/platform observed it. |
+| **ingestedAt** | When pipeline received the data. |
+| **effectiveAt** | HRIS/JML change effective time if applicable. |
+| **evaluatedAt** | When classifier evaluated dormancy. |
+| **lastDataCoverageAt** | Latest time the source was verified fully observing. |
+| **sourceVersion** | Log/cursor/schema/policy version. |
 
-### 10.2. Ví dụ dữ liệu đến muộn
+### 10.2. Late-Arriving Data Example
 
 ~~~text
 2026-12-01 08:00  Account used legitimately.
@@ -360,11 +360,11 @@ Một account “không có login gần đây” có thể do:
 2026-12-01 09:05  Activity event from 08:00 arrives.
 ~~~
 
-Nếu classifier đã đề xuất disable lúc 09:00 dựa dữ liệu cũ, phải có **pre-action recheck, review/approval hoặc guard điều kiện**. Không để một job phát hiện batch biến account hợp lệ thành disabled khi telemetry vừa cập nhật.
+If the classifier proposed disabling at 09:00 on stale data, enforce **pre-action rechecks, review/approval, or conditional guards**. Never let a batch detection job disable valid accounts when fresh telemetry just arrived.
 
-### 10.3. Phân biệt UNKNOWN và DORMANT
+### 10.3. Distinguish UNKNOWN from DORMANT
 
-Một quy tắc có độ tin cậy tốt trả về các trạng thái như:
+A high-confidence rule emits states such as:
 
 ~~~text
 ACTIVE_OBSERVED
@@ -379,35 +379,35 @@ DISABLED_PENDING_VERIFICATION
 REVOKED_VERIFIED
 ~~~
 
-Đây là **taxonomy minh họa**; không phải trạng thái chuẩn của SCIM hoặc mọi IdP. Mục đích là ngăn hệ thống gắn nhãn `DORMANT_VERIFIED` khi **chưa đủ chứng cứ**.
+This is an **illustrative taxonomy**, not a standard of SCIM or every IdP. Its purpose is preventing the system from marking `DORMANT_VERIFIED` when **evidence is insufficient**.
 
-## 11. Joiner: never-used account và preboarding
+## 11. Joiner: Never-Used Accounts and Preboarding
 
-Một Joiner có thể được tạo account vài tuần trước ngày bắt đầu để chuẩn bị thiết bị, MFA và học nội quy.
+A Joiner may have accounts created weeks before start date to prepare devices, MFA, and orientation training.
 
-### 11.1. Các tình huống cần phân biệt
+### 11.1. Scenarios to Distinguish
 
-| Tình huống | Nhận định | Hành động minh họa |
-| --- | --- | --- |
-| Account tạo trước Start date, chưa login. | Đúng kỳ vọng nếu chưa được mở quyền. | Theo dõi preboarding, không coi account bị bỏ quên. |
-| Start date đã qua, user chưa activation. | `NEVER_USED_CANDIDATE`. | Liên hệ manager/Helpdesk, kiểm provisioning. |
-| Invitation chưa được nhận vì email sai. | Onboarding workflow issue. | Sửa nguồn và gửi lại theo quy trình. |
-| Account admin được tạo sớm không có owner. | Owner/privilege risk. | Giới hạn grant, rà soát ngay. |
-| User đã SSO nhưng app không cập nhật lastLogin. | Telemetry mismatch. | Điều tra SP activity; không khóa theo null. |
+| Scenario | Assessment | Illustrative Action |
+|---|---|---|
+| Account created before Start date, no login yet. | Expected if permissions not yet opened. | Track preboarding; do not treat as abandoned. |
+| Start date passed, user has not activated. | `NEVER_USED_CANDIDATE`. | Contact manager/Helpdesk, check provisioning. |
+| Invitation undelivered due to wrong email. | Onboarding workflow issue. | Fix source and resend per process. |
+| Admin account created early without owner. | Owner/privilege risk. | Restrict grants, review immediately. |
+| User used SSO yet app did not update lastLogin. | Telemetry mismatch. | Check SP activity; do not lock on null. |
 
-### 11.2. Chỉ báo adoption khác security
+### 11.2. Adoption Metrics Differ from Security
 
-Đếm “chưa đăng nhập lần nào” có thể giúp Helpdesk hỗ trợ Joiner, nhưng **không nên tự diễn dịch là nhân viên không làm việc**. IAM chỉ đánh giá **sự cần thiết và an toàn của account**, dựa vào dữ liệu có thẩm quyền và mục tiêu giám sát.
+Counting "never logged in" helps Helpdesk assist Joiners, yet **should not be interpreted as an employee not working**. IAM evaluates only **account necessity and security** based on authoritative data and monitoring goals.
 
-### 11.3. Không tự mở toàn bộ quyền khi login lần đầu
+### 11.3. Do Not Unlock Full Rights on First Login
 
-Nếu user được pre-provision role nhạy cảm, một login thành công không tự cho phép mọi action. Cần kiểm **Start date, least privilege, approval, device trust và auth assurance**.
+If sensitive roles were pre-provisioned, a first successful login does not authorize every action. Verify **Start date, least privilege, approvals, device trust, and auth assurance**.
 
-## 12. Mover: tài khoản ứng dụng cũ trở nên dormant
+## 12. Mover: Old Application Accounts Becoming Dormant
 
-Sau khi Mover, một account từng cần cho vai trò trước đó có thể không còn được dùng, trong khi người dùng vẫn ACTIVE ở IdP và các ứng dụng khác.
+After a Mover, an account once needed for the previous role may fall out of use while the user stays ACTIVE in the IdP and other apps.
 
-### 12.1. Ví dụ
+### 12.1. Example
 
 ~~~text
 User: SRE -> Product (Mover effective: 2026-10-01)
@@ -416,42 +416,42 @@ Production console account: no login after 2026-10-01
 Old production-admin grant: still ACTIVE
 ~~~
 
-Điều cần xử lý không chỉ là account dormant:
-1. Kiểm Mover effectiveAt và entitlement theo role mới.
-2. Rà soát **old production-admin grant** có phải thu hồi ngay theo policy không.
-3. Kiểm session/token/PAM eligibility còn tồn dù không có interactive login.
-4. Disable/delete local account nếu không còn mục đích, sau khi có bằng chứng đủ và quy trình an toàn.
-5. Xác minh target role/credential/session không còn cho access.
+Required handling goes beyond dormancy:
+1. Check Mover effectiveAt and new-role entitlements.
+2. Review whether **old production-admin grants** required immediate revocation per policy.
+3. Check remaining sessions/tokens/PAM eligibility even without interactive logins.
+4. Disable/delete the local account if no longer purposeful, with sufficient evidence and safe process.
+5. Verify target roles/credentials/sessions no longer grant access.
 
-**Không nên chờ ngưỡng dormant 90 ngày mới xử lý quyền cũ lẽ ra phải revoke tại Mover.**
+**Never wait for a 90-day dormancy threshold to clean up old privileges that should have been revoked at Mover.**
 
-### 12.2. Account dormant và entitlement dormant song song
+### 12.2. Parallel Dormant Accounts and Dormant Entitlements
 
-Account Product mới có thể dùng thường xuyên; account SaaS SRE cũ là dormant; role ProductionAdmin gán vào một account khác cũng không dùng. Cần giám sát **cả account lifecycle và entitlement usage**, với phạm vi/cách đo riêng.
+A new Product account may be used regularly; the old SRE SaaS account is dormant; a `ProductionAdmin` role on yet another account also goes unused. Monitor **both account lifecycle and entitlement usage** with separate scopes and metrics.
 
-### 12.3. SoD và role changes
+### 12.3. SoD and Role Changes
 
-Nếu người dùng được giữ account và quyền cũ sau khi chuyển sang vai trò tạo/duyệt giao dịch khác, có thể phát sinh **SoD conflict**. Risk thấp hay account không login gần đây **không loại bỏ** xung đột quyền hiệu lực.
+If a user retains old accounts and permissions after moving into another transaction creation/approval role, an **SoD conflict** can arise. Low risk or lack of recent logins **does not eliminate** effective permission conflicts.
 
 
-## 13. Leaver: không chờ dormancy threshold để thu hồi quyền
+## 13. Leaver: Never Wait for Dormancy Thresholds to Revoke Rights
 
-**Leaver** là sự kiện thay đổi tư cách truy cập, không phải sự kiện “lâu không sử dụng”. Nếu HRIS xác nhận termination effectiveAt, chính sách phải xử lý revoke theo thời điểm có hiệu lực. **Không chờ 30/90/180 ngày không login** để chấm dứt quyền của người đã nghỉ.
+**Leaver** is an access eligibility change, not a "long-unused" event. Once HRIS confirms termination effectiveAt, policy must process revocation per effective time. **Never wait 30/90/180 days of inactivity** to terminate a departed user's rights.
 
-### 13.1. Các lớp phải xem xét
+### 13.1. Layers to Inspect
 
-| Lớp | Trạng thái cần kiểm | Rủi ro tồn dư |
-| --- | --- | --- |
-| **HRIS/Engagement** | Person/Engagement TERMINATED, effectiveAt đúng. | Email/account khác có thể chưa map Person. |
-| **IdP/directory** | Account disabled hoặc quyền đăng nhập mới bị chặn. | IdP SSO session cũ có thể còn. |
-| **SCIM/SaaS** | User `active=false`, group removed, local grants xử lý. | App-local account và direct roles chưa đổi. |
-| **PAM/JIT** | Role eligibility, elevation/session, vault checkout. | Admin token hoặc SSH session vẫn hoạt động. |
-| **API/PAT** | Refresh/access tokens, API keys và PAT cá nhân. | Không có interactive login vẫn gọi API được. |
-| **Device/PKI** | Certificate, device owner binding, VPN/ZTNA. | Máy chưa thu hồi hoặc credential vẫn hợp lệ. |
-| **Workload ownership** | Job dùng credential người nghỉ. | Automation phụ thuộc tài khoản Leaver. |
-| **Resource/PEP** | Quyền thực tế bị từ chối. | Connector ACK không đồng nghĩa effective revoke. |
+| Layer | State to Verify | Residual Risk |
+|---|---|---|
+| **HRIS/Engagement** | Person/Engagement TERMINATED, accurate effectiveAt. | Alternate emails/accounts may not map to Person. |
+| **IdP/directory** | Account disabled or new logins blocked. | Old IdP SSO sessions may persist. |
+| **SCIM/SaaS** | User `active=false`, groups removed, local grants handled. | App-local accounts and direct roles unchanged. |
+| **PAM/JIT** | Role eligibility, elevation/sessions, vault checkouts. | Admin tokens or SSH sessions remain active. |
+| **API/PAT** | Refresh/access tokens, API keys, personal PATs. | Call APIs without interactive logins. |
+| **Device/PKI** | Certificates, device owner bindings, VPN/ZTNA. | Unreturned laptops or valid credentials. |
+| **Workload ownership** | Jobs using Leaver's credentials. | Automation depends on Leaver account. |
+| **Resource/PEP** | Actual permissions denied. | Connector ACK does not equal effective revoke. |
 
-### 13.2. Tình huống “dormant nhưng đã Leaver”
+### 13.2. Scenario: "Dormant Yet Already Leaver"
 
 ~~~text
 Account A: no sign-in for 120 days
@@ -467,27 +467,27 @@ Priority:
   Immediate lifecycle/security remediation, not routine 90-day review
 ~~~
 
-### 13.3. Tài khoản đã disabled vẫn cần xác minh
+### 13.3. Disabled Accounts Still Require Verification
 
-Một account `disabled` có thể:
-- Còn token được phát trước khi disable.
-- Còn local application session độc lập.
-- Có API key/PAT không đi qua user login.
-- Còn direct role/grant trong hệ thống con.
-- Chưa được xử lý ở ứng dụng không đồng bộ SCIM.
+A `disabled` account may still:
+- Have tokens issued before disablement.
+- Have independent local application sessions.
+- Have API keys/PATs bypassing user login.
+- Hold direct roles/grants in subsystems.
+- Be unaddressed in apps lacking SCIM sync.
 
-Do đó **DORMANT → DISABLED** là bước xử lý, không phải bằng chứng đã **REVOKED_VERIFIED**.
+Hence **DORMANT → DISABLED** is a handling step, not proof of **REVOKED_VERIFIED**.
 
-## 14. Rehire, account reuse và identity collision
+## 14. Rehire, Account Reuse, and Identity Collisions
 
-Một người được tuyển lại có thể sử dụng email cũ hoặc account ID được tái kích hoạt theo chính sách. Tuy nhiên:
-- **Engagement mới** không tự kế thừa quyền, approval, PAT, role đặc quyền của Engagement cũ.
-- Không hồi sinh session cũ chỉ vì account được enabled trở lại.
-- Cần identity proofing/rehire workflow, current manager, Start date và least privilege.
-- Có thể yêu cầu tạo account mới hoặc rebind theo chính sách hệ thống; phải có lịch sử và chứng cứ.
-- Nếu email đã tái cấp cho người khác, không được gộp hai Person chỉ vì email giống nhau.
+A rehired person might reuse an old email or have an account ID reactivated per policy. However:
+- A **new Engagement** does not automatically inherit permissions, approvals, PATs, or privileged roles from the old Engagement.
+- Never resurrect old sessions simply because an account was re-enabled.
+- Require identity proofing/rehire workflows, current manager, Start date, and least privilege.
+- Policy may require creating a new account or explicit rebinding; maintain history and evidence.
+- If an email was reassigned to someone else, never merge two Persons solely on matching email.
 
-### 14.1. Ví dụ đánh giá
+### 14.1. Evaluation Example
 
 ~~~text
 Person P had Engagement E1 (ended).
@@ -505,77 +505,77 @@ Required:
   preserve audit lineage of E1 separately.
 ~~~
 
-### 14.2. Tài khoản dùng chung càng khó phân loại
+### 14.2. Shared Accounts Are Even Harder to Classify
 
-Shared account có thể được nhiều người dùng không có attribution. Dormancy based on `lastLogin` không trả lời **ai** đã sử dụng. Với hệ thống nhạy cảm nên chuyển sang **named accounts hoặc credential checkout có actor, approval, session monitoring**, nếu không khả thi cần owner và kiểm soát bù rõ ràng.
+Shared accounts can be used by many people without attribution. Dormancy via `lastLogin` cannot tell **who** used it. Sensitive systems should migrate to **named accounts or credential checkout with actor, approval, and session monitoring**, or else require clear owners and compensating controls.
 
-## 15. Privileged dormant accounts và PAM
+## 15. Privileged Dormant Accounts and PAM
 
-Tài khoản có đặc quyền cao thường gây rủi ro lớn ngay cả khi không dùng gần đây. Nhưng **PAM có thể làm user admin ít khi login trực tiếp theo thiết kế**; cần phân loại đúng.
+High-privilege accounts pose high risk even when recently unused. However, **PAM can intentionally make admin users log in directly very rarely**; classify accurately.
 
-### 15.1. Những đối tượng khác nhau
+### 15.1. Distinct Entities
 
-| Đối tượng | Dấu hiệu hoạt động | Quyết định tiềm năng |
-| --- | --- | --- |
-| **Standing admin account** | Interactive privileged sign-ins, target admin actions. | Rà soát tồn tại và chuyển JIT nếu phù hợp. |
-| **PAM-managed vault account** | Checkout/session/credential rotation theo vault. | Kiểm owner, scope, vault state và mục đích. |
-| **JIT eligibility** | User có eligibility nhưng không activation. | Đây có thể là **unused entitlement**, không phải account dormant. |
-| **JIT activation** | Lần kích hoạt, grant effectiveAt, TTL và target action. | Cần kiểm quyền được sử dụng/đã revoke. |
-| **App-local admin** | Login trực tiếp ngoài IdP. | Cần onboard log riêng, ưu tiên orphan review. |
-| **Emergency admin** | Hiếm khi dùng, readiness test được phê duyệt. | Giữ theo quy trình emergency, không disable theo ngưỡng chung. |
+| Object | Activity Signals | Potential Decision |
+|---|---|---|
+| **Standing admin account** | Interactive privileged sign-ins, target admin actions. | Review existence and convert to JIT if appropriate. |
+| **PAM-managed vault account** | Checkout/session/credential rotation per vault. | Check owner, scope, vault state, and purpose. |
+| **JIT eligibility** | User holds eligibility without activation. | May be **unused entitlement**, not a dormant account. |
+| **JIT activation** | Activation time, grant effectiveAt, TTL, target actions. | Verify rights used/revoked. |
+| **App-local admin** | Direct login outside IdP. | Onboard separate logs; prioritize orphan review. |
+| **Emergency admin** | Rarely used, approved readiness tests. | Keep under emergency process, do not disable on general thresholds. |
 
-### 15.2. Không hiểu absence of admin login là không còn quyền
+### 15.2. Absence of Admin Login Does Not Mean Absence of Rights
 
-Một user không login admin console 180 ngày nhưng vẫn giữ group production-admin. Điều cần xem:
-- Group membership trực tiếp/lồng nhau.
-- PAM eligibility và standing role.
+A user has not logged into an admin console for 180 days yet still belongs to `production-admin`. Inspect:
+- Direct/nested group memberships.
+- PAM eligibility and standing roles.
 - SSH keys, cloud role assumptions, service credentials.
 - App-local admin grants.
-- Session/token tuổi dài, credential còn hiệu lực.
+- Long-lived sessions/tokens, active credentials.
 
-**Quyền chưa được sử dụng không đồng nghĩa quyền không thể bị khai thác**.
+**Unused permissions do not mean unexploitable permissions.**
 
-### 15.3. Tài khoản break-glass
+### 15.3. Break-Glass Accounts
 
-Tài khoản break-glass có thể được thiết kế để **không sử dụng trong hoạt động thường ngày**. Nếu detector tự disable sau 90 ngày không login, tổ chức có nguy cơ không khôi phục được IdP/PAM khi outage.
+Break-glass accounts are designed to **stay unused during normal operations**. If a detector disables them after 90 days without logins, the organization risks losing IdP/PAM recovery during outages.
 
-Thay vào đó:
-1. Inventory riêng `accountPurpose=EMERGENCY_ACCESS`.
-2. Xác minh owner/escrow, credential custody và nơi có thể dùng.
-3. Thực hiện **readiness test được phê duyệt** định kỳ, không tạo quyền rộng ngoài policy.
-4. Giám sát **mọi lần sử dụng thật**, cảnh báo ngay và yêu cầu post-event review.
-5. Áp kiểm soát time-bound và thu hồi sau activation.
-6. Kiểm khả năng hoạt động khi IdP bình thường không sẵn sàng, có audit/monitoring bù.
+Instead:
+1. Inventory separately with `accountPurpose=EMERGENCY_ACCESS`.
+2. Verify owners/escrow, credential custody, and usable targets.
+3. Conduct **approved readiness tests** periodically without leaving broad out-of-policy rights.
+4. Monitor **every real usage**, alert immediately, and mandate post-event review.
+5. Enforce time-bound controls and revoke post-activation.
+6. Verify operability when the normal IdP is down, with compensating audit/monitoring.
 
-**Exempt khỏi auto-disable vì dormancy không có nghĩa exempt khỏi giám sát và review.**
+**Exemption from dormancy auto-disable does not mean exemption from monitoring and review.**
 
-## 16. Dormant service account, workload identity và API credential
+## 16. Dormant Service Accounts, Workload Identities, and API Credentials
 
-Đối với non-human identities, “lâu không thấy interactive login” thường **không có ý nghĩa**. Hệ thống phải hiểu **job schedule, token issuance, API activity, credential lifetime và ownerTeam**.
+For non-human identities, "no recent interactive login" is usually **meaningless**. Systems must understand **job schedules, token issuance, API activity, credential lifetimes, and ownerTeams**.
 
-### 16.1. Các kiểu non-human principal
+### 16.1. Non-Human Principal Types
 
-- **Directory service account:** ứng dụng dùng LDAP/Kerberos/mTLS hoặc bind credential.
-- **Cloud service principal:** workload dùng client credentials/role assumption.
-- **Managed/workload identity:** token được issuer cấp dựa trên runtime/context.
-- **CI/CD principal:** pipeline deploy, scheduled workflows.
-- **Device account:** máy trạm, server, IoT/OT, device certificate.
-- **API key/PAT:** credential gắn account con người hoặc principal kỹ thuật.
-- **Database technical user:** batch/reporting account không có login web.
+- **Directory service account:** apps using LDAP/Kerberos/mTLS or bind credentials.
+- **Cloud service principal:** workloads using client credentials/role assumption.
+- **Managed/workload identity:** tokens issued based on runtime/context.
+- **CI/CD principal:** deployment pipelines, scheduled workflows.
+- **Device account:** workstations, servers, IoT/OT, device certificates.
+- **API key/PAT:** credentials tied to human accounts or technical principals.
+- **Database technical user:** batch/reporting accounts without web logins.
 
-### 16.2. Bằng chứng meaningful use cho workload
+### 16.2. Meaningful-Use Evidence for Workloads
 
-| Nguồn | Evidence | Không nên suy |
-| --- | --- | --- |
-| **Authorization server/STS** | Token issued/exchanged cho principal, audience và time. | Token chắc chắn được API chấp nhận. |
-| **API gateway/resource** | Token/certificate được chấp nhận cho action. | Có human interactive login. |
-| **Scheduler** | Job started/completed, expected cadence. | Credential chắc còn hiệu lực hoặc action được phép. |
-| **mTLS/PKI** | Certificate authentication result, expiry/revocation. | Host sạch malware và role đúng. |
-| **Deployment/CI** | Workload deployed/removed, run history. | Mọi credential đã được rotate/revoke. |
-| **Secrets manager** | Credential read/rotation/lease events. | Credential đã được sử dụng ở target. |
-| **Host/EDR** | Health, runtime evidence, service process. | Người tạo workload còn là owner. |
+| Source | Evidence | Should Not Infer |
+|---|---|---|
+| **Authorization server/STS** | Token issued/exchanged for principal, audience, and time. | Token is definitely accepted by API. |
+| **API gateway/resource** | Token/certificate accepted for an action. | Human interactive login occurred. |
+| **Scheduler** | Job started/completed, expected cadence. | Credentials passed resource authz from scheduler ACK alone. |
+| **mTLS/PKI** | Certificate authentication result, expiry/revocation. | Host is clean of malware and role is right. |
+| **Deployment/CI** | Workload deployed/removed, run history. | All credentials were rotated/revoked. |
+| **Secrets manager** | Credential reads/rotations/lease events. | Credential was used at target. |
+| **Host/EDR** | Health, runtime evidence, service process. | Workload creator is still owner. |
 
-### 16.3. Workload theo mùa
+### 16.3. Seasonal Workloads
 
 ~~~text
 Service: annual-audit-export
@@ -591,69 +591,69 @@ Workload-specific rule =>
     owner attestation, credential hardening and next-run readiness
 ~~~
 
-Không vì job theo năm mà cấp ngoại lệ vô hạn. Có thể giảm exposure bằng **credential ngắn hạn được cấp gần lúc chạy, default disabled hoặc JIT activation**, dựa khả năng hệ thống.
+Do not grant infinite exceptions just because a job is annual. Reduce exposure with **short-lived credentials issued near execution, default-disabled states, or JIT activation** depending on system capabilities.
 
-### 16.4. Service account orphaned
+### 16.4. Orphaned Service Accounts
 
-Nếu ownerTeam không còn tồn tại, repo/deployment đã bị xóa và API credential vẫn enabled, đây là **orphan/credential risk**. Điều tra không được chỉ dựa số ngày không dùng: kiểm inventory, cloud IAM grants, secret vault, networking, API logs, phụ thuộc nghiệp vụ và quyền revoke thực tế.
+If `ownerTeam` no longer exists, the repo/deployment was deleted, yet API credentials remain enabled, this is an **orphan/credential risk**. Investigation cannot rest on idle days alone: check inventory, cloud IAM grants, secret vaults, networking, API logs, business dependencies, and actual revocation capability.
 
-### 16.5. Không giữ PAT cá nhân sau Leaver
+### 16.5. Never Retain Personal PATs After Leaver
 
-Khi nhân viên nghỉ, script tiếp tục dùng PAT của họ không thể được “hợp lệ hóa” bằng cách giữ user account ACTIVE. Chuyển workload sang **principal độc lập, ownerTeam rõ, least privilege, rotation và audit**, rồi revoke PAT cũ có xác minh ở API.
+When an employee leaves, a script still using their PAT cannot be "legitimized" by keeping the user account ACTIVE. Migrate the workload to an **independent principal, clear ownerTeam, least privilege, rotation, and audit**, then revoke the old PAT with API verification.
 
-## 17. Guest, contractor và tài khoản đối tác ngủ quên
+## 17. Dormant Guest, Contractor, and Partner Accounts
 
-Tài khoản guest/partner thường có sponsor, endDate hoặc external IdP.
+Guest/partner accounts typically have a sponsor, endDate, or external IdP.
 
-### 17.1. Hai đường cần theo dõi
+### 17.1. Two Tracks to Monitor
 
 **Contract lifecycle:**
-- Hợp đồng/sponsor còn hiệu lực?
-- Access review/approval còn giá trị?
-- Quyền và resource scope còn cần thiết?
+- Are contract/sponsor still valid?
+- Are access reviews/approvals still current?
+- Are permissions and resource scopes still needed?
 
 **Usage:**
-- User có SSO/federated sign-in, app session hoặc resource activity không?
-- Log có đủ cho tenant của đối tác không?
-- External issuer có thay đổi hoặc account bị revoke không?
+- Does the user have SSO/federated sign-ins, app sessions, or resource activity?
+- Are logs complete for partner tenants?
+- Has the external issuer changed or the account been revoked?
 
-### 17.2. Không lấy inactivity thay hợp đồng
+### 17.2. Never Substitute Inactivity for Contract Expiry
 
-Nếu contractor endDate đã qua, phải xử lý **Leaver/contractor termination** trước, dù lần login mới nhất là hôm qua. Ngược lại, một external consultant hợp đồng còn hiệu lực nhưng chưa cần dùng ứng dụng hai tháng có thể cần xác nhận sponsor, không tự khóa nếu ngưỡng và hoàn cảnh chưa đáp ứng.
+If a contractor's endDate has passed, run **Leaver/contractor termination** first, even if their last login was yesterday. Conversely, an external consultant with an active contract who has not needed the app for two months may warrant sponsor confirmation rather than automatic lock if thresholds and circumstances are unmet.
 
-### 17.3. Khó khăn identity correlation
+### 17.3. Identity Correlation Challenges
 
-External account có thể được thay đổi NameID/email tại federation. Không tự gộp theo display name, IP hoặc email tương đồng. Dùng issuer/tenant + stable subject khi có, liên kết sponsor/guest record theo nguồn đáng tin.
+External accounts may change NameID/email in federation. Do not merge solely by display name, IP, or similar email. Use issuer/tenant + stable subject where available, linking sponsor/guest records via trusted sources.
 
-## 18. Dormant device/machine identity và quyền truy cập từ thiết bị
+## 18. Dormant Device/Machine Identities and Device Access
 
-Một device account có thể không có login con người nhưng vẫn:
-- Cung cấp mTLS client authentication.
-- Dùng certificate cho VPN/ZTNA.
-- Gửi heartbeat hoặc MDM/EDR telemetry.
-- Chạy service dưới machine identity.
-- Giữ cached user session hoặc credential cục bộ.
+A device account may lack human logins yet still:
+- Perform mTLS client authentication.
+- Use certificates for VPN/ZTNA.
+- Send heartbeats or MDM/EDR telemetry.
+- Run services under machine identity.
+- Retain cached user sessions or local credentials.
 
-### 18.1. Asset state và account state tách biệt
+### 18.1. Separate Asset State from Account State
 
-| Device state | Account/credential observation | Điều cần kiểm |
-| --- | --- | --- |
-| **ASSIGNED** | Không có machine auth mới. | Agent offline hay device không còn dùng? |
-| **LOST/STOLEN** | Certificate còn hạn. | Revoke/deny server-side ngay theo policy. |
-| **TRANSFERRED** | Credential gắn owner cũ. | Re-enroll/rebind và cleanup local sessions. |
-| **RETIRED** | Device account vẫn enabled. | PKI/IdP/MDM cleanup, target deny. |
-| **EPHEMERAL VM** | Instance không còn, credential vẫn tồn. | Lease expiry, cloud/workload identity deprovision. |
+| Device State | Account/Credential Observation | What to Check |
+|---|---|---|
+| **ASSIGNED** | No recent machine auth. | Offline agent or unused device? |
+| **LOST/STOLEN** | Certificate still valid. | Immediate server-side revoke/deny per policy. |
+| **TRANSFERRED** | Credential tied to old owner. | Re-enroll/rebind and clean local sessions. |
+| **RETIRED** | Device account still enabled. | PKI/IdP/MDM cleanup, target deny. |
+| **EPHEMERAL VM** | Instance gone, credential remains. | Lease expiry, cloud/workload identity deprovision. |
 
-**Device heartbeat không chứng minh người dùng đang dùng account nghiệp vụ**, và absence of heartbeat không chứng minh mọi credential máy đã vô hiệu.
+**Device heartbeats do not prove the user is using business accounts**, and absence of heartbeats does not prove all machine credentials are invalidated.
 
-### 18.2. Liên kết Device trust với Dormancy
+### 18.2. Linking Device Trust with Dormancy
 
-Thiết bị dormant hoặc ngừng check-in có thể làm **posture UNKNOWN/STALE**, ảnh hưởng Conditional Access; đây là **điều kiện thiết bị**, không phải bằng chứng user đã nghỉ việc. Nếu device bị LOST, **hard security revoke** phải ưu tiên trước lịch dormancy thông thường.
+Dormant devices or devices stopping check-ins can turn **posture UNKNOWN/STALE**, affecting Conditional Access; that is a **device condition**, not proof the user resigned. If a device is LOST, **hard security revocation** must precede normal dormancy schedules.
 
 
-## 19. IdP, SSO và sai lệch “last login”
+## 19. IdP, SSO, and "Last Login" Discrepancies
 
-### 19.1. Nhiều lớp phiên
+### 19.1. Multiple Session Layers
 
 ~~~text
 IdP / Directory login
@@ -667,14 +667,14 @@ API access token / app cookie
 Resource action
 ~~~
 
-Mỗi lớp có thể ghi mốc riêng:
+Each layer may record its own timestamp:
 - IdP `lastSuccessfulSignIn`.
 - SP `lastFederatedLogin`.
 - App `lastSessionCreated`/`lastAction`.
 - OAuth server `lastTokenIssued`/`lastRefresh`.
 - Resource `lastAuthorizedAPIUse`.
 
-### 19.2. Ví dụ mismatch
+### 19.2. Mismatch Example
 
 ~~~text
 IdP last successful login: today 08:00
@@ -683,24 +683,24 @@ SaaS A API lastAccess: today 09:00 via PAT
 SCIM user active: true
 ~~~
 
-Kết luận hợp lý:
-- **SaaS A interactive use có thể dormant** nếu logs đầy đủ.
-- **Account/credential đang có effective API use**, không thể kết luận toàn bộ principal dormant.
-- Cần rà soát vì sao PAT tồn tại, chủ thể nào sở hữu, scope nào, JML gì.
+Sound conclusion:
+- **SaaS A interactive use may be dormant** if logs are complete.
+- **Account/credential has effective API use**, so the principal cannot be declared wholly inactive.
+- Review why the PAT exists, who owns it, its scope, and JML state.
 
-### 19.3. Refresh token và access token
+### 19.3. Refresh Tokens and Access Tokens
 
-Access token có thể tồn tại vài phút, refresh token dài hơn; **token issuance không tương đương user reauthentication mới**. Một account không interactive login vẫn có thể lấy token mới qua refresh. Muốn thu hồi phải xét **token family/session/issuer/resource**, không dựa cookie web tự xóa.
+Access tokens may last minutes while refresh tokens live longer; **token issuance does not equal fresh user reauthentication**. An account without interactive logins can still mint new tokens via refresh. Revocation must consider **token family/session/issuer/resource**, not relying on web cookies expiring on their own.
 
-### 19.4. Logout SSO không bảo đảm logout mọi SaaS
+### 19.4. SSO Logout Does Not Guarantee Logging Out Every SaaS
 
-Khi IdP session hết hạn hoặc account bị disable, SP local session có thể còn. Khi xử lý dormant account, cần kiểm **application session lifecycle, API calls và resource authorization**, không chỉ IdP audit.
+When an IdP session expires or an account is disabled, SP local sessions may remain. When handling dormant accounts, inspect **application session lifecycles, API calls, and resource authorization**, not just IdP audits.
 
-## 20. SCIM provisioning và trạng thái dormant
+## 20. SCIM Provisioning and Dormant Status
 
-SCIM hỗ trợ provisioning User/Group giữa hệ thống, thường có thuộc tính như `active`. **Không có một field SCIM chuẩn duy nhất mang ý nghĩa “dormant account theo chính sách doanh nghiệp”**.
+SCIM supports User/Group provisioning across systems, commonly with attributes like `active`. **There is no single standard SCIM field meaning "dormant account per enterprise policy."**
 
-### 20.1. Phân biệt phát hiện và xử lý
+### 20.1. Distinguish Detection from Handling
 
 ~~~text
 Detection:
@@ -718,50 +718,50 @@ Verification:
   sessions and API credentials according to app capabilities.
 ~~~
 
-### 20.2. Connector ACK không chứng minh effective access
+### 20.2. Connector ACK Does Not Prove Effective Access Is Blocked
 
-| Bằng chứng | Có thể chứng minh | Không chứng minh |
-| --- | --- | --- |
-| SCIM HTTP 204/200 | Provider chấp nhận request ở mức API. | Account/session/token chắc chắn không còn dùng được. |
-| SCIM `active=false` readback | Trạng thái user ở provider theo cơ chế đó. | App-local fallback admin/PAT/SSO session đã revoked. |
-| Group removed | Membership đã thay đổi theo provider. | Không có direct role, nested group hoặc token stale. |
-| IdP account disabled | New sign-in qua IdP bị hạn chế. | Local SaaS account hoặc API key độc lập bị cắt. |
-| API PEP DENY | Một đường resource không còn chấp nhận. | Mọi đường ứng dụng và tenant khác đều chặn. |
+| Evidence | Can Prove | Does Not Prove |
+|---|---|---|
+| SCIM HTTP 204/200 | Provider accepted the API request. | Account/sessions/tokens are definitely unusable. |
+| SCIM `active=false` readback | User state at provider per that mechanism. | App-local fallback admin/PAT/SSO sessions revoked. |
+| Group removed | Membership changed per provider. | No direct roles, nested groups, or stale tokens remain. |
+| IdP account disabled | New IdP sign-ins restricted. | Local SaaS accounts or independent API keys cut off. |
+| API PEP DENY | One resource path no longer accepts requests. | All other app paths and tenants are blocked. |
 
-### 20.3. Dormant accounts nhiều tenant
+### 20.3. Multi-Tenant Dormant Accounts
 
-Một account có thể enabled ở tenant A nhưng disabled ở tenant B. Không được đánh dấu globally revoked chỉ vì đã xử lý một tenant. Inventory/provisioning phải định danh **target system + tenant + accountId + entitlement refs**.
+An account may be enabled in tenant A yet disabled in tenant B. Never mark globally revoked after handling one tenant. Inventory/provisioning must identify **target system + tenant + accountId + entitlement refs**.
 
-## 21. Đánh giá rủi ro và ưu tiên xử lý dormant account
+## 21. Risk Assessment and Prioritizing Dormant Account Handling
 
-Dormancy chỉ là một đầu vào; mức ưu tiên nên xét thêm:
-- **Có còn enabled?** Credential/role có khả năng đăng nhập?
+Dormancy is only one input; prioritization should also weigh:
+- **Still enabled?** Can credentials/roles still log in?
 - **Privilege:** admin, finance approval, export, privileged service account?
 - **Resource sensitivity:** production, PII, billing, secrets, customer data.
-- **Ownership:** có người/chủ hệ thống được xác minh hay orphaned?
+- **Ownership:** verified human/system owner or orphaned?
 - **JML:** Leaver/Mover/contract expired?
-- **Credential:** mật khẩu, session, PAT, certificate, SSH key, refresh token.
+- **Credentials:** passwords, sessions, PATs, certificates, SSH keys, refresh tokens.
 - **Security telemetry:** suspicious use, failed attempts, leaked credentials.
-- **Observation confidence:** độ đủ activity logs/retention.
-- **Business criticality:** service outage risk khi disable.
-- **Exception:** có emergency/seasonal use được phê duyệt không?
+- **Observation confidence:** completeness of activity logs/retention.
+- **Business criticality:** service outage risk if disabled.
+- **Exceptions:** approved emergency/seasonal usage?
 
-### 21.1. Priority matrix
+### 21.1. Priority Matrix
 
-| Kết hợp | Mức ưu tiên minh họa | Hành động |
-| --- | --- | --- |
-| Leaver + enabled admin/app credential. | Critical, theo lifecycle/security policy. | Chặn/điều tra ngay, không chờ dormancy review. |
-| Orphan + privileged + credentials có hiệu lực. | High. | Xác định owner, hạn chế rủi ro, review/revoke có kiểm. |
-| Human app account dormant, không privileged, owner hợp lệ. | Routine/Medium. | Notify owner, xác minh need, xử lý theo policy. |
-| Approved break-glass account hiếm khi dùng. | Special class. | Readiness test, monitor usage, không auto-disable. |
-| Seasonal workload còn owner, lịch hợp lệ. | Exception/Review. | Xác thực purpose, next use, giảm credential exposure. |
-| Logs thiếu toàn bộ 90 ngày. | Unknown/data-quality risk. | Khôi phục coverage, không auto disable từ absence of evidence. |
+| Combination | Illustrative Priority | Action |
+|---|---|---|
+| Leaver + enabled admin/app credential. | Critical, per lifecycle/security policy. | Block/investigate immediately; do not wait for dormancy review. |
+| Orphan + privileged + valid credentials. | High. | Identify owner, limit risk, controlled review/revocation. |
+| Dormant human app account, non-privileged, valid owner. | Routine/Medium. | Notify owner, confirm need, handle per policy. |
+| Approved break-glass rarely used. | Special class. | Readiness tests, usage monitoring, no auto-disable. |
+| Seasonal workload with owner, valid schedule. | Exception/Review. | Validate purpose, next use, reduce credential exposure. |
+| Logs missing across full 90 days. | Unknown/data-quality risk. | Restore coverage; do not auto-disable from absence of evidence. |
 
-### 21.2. Điểm rủi ro không tự tạo thẩm quyền
+### 21.2. Risk Score Does Not Grant Authority
 
-Một score cao có thể ưu tiên investigation, nhưng **hành động disable production service** vẫn cần biết phụ thuộc và thẩm quyền (trừ trường hợp security incident với emergency response đã ủy quyền). Điểm thấp cũng không cho phép giữ account của Leaver có quyền sensitive.
+A high score prioritizes investigation, yet **disabling production services** still requires understanding dependencies and authority (except security incidents with pre-authorized emergency response). A low score likewise never permits keeping sensitive Leaver accounts.
 
-## 22. Luồng xử lý end-to-end có phê duyệt và xác minh
+## 22. End-to-End Handling Flow with Approval and Verification
 
 ~~~mermaid
 flowchart TD
@@ -788,35 +788,35 @@ flowchart TD
     K --> P
 ~~~
 
-### 22.1. Bước 1 — Discover và snapshot
+### 22.1. Step 1 — Discover and Snapshot
 
-Lấy account inventory theo system/tenant, principalType, account status, entitlements, owner và associated credentials. **Chỉ đọc các thông tin được ủy quyền**, tuân thủ chính sách bảo mật dữ liệu.
+Collect account inventory by system/tenant, principalType, account status, entitlements, owner, and associated credentials. **Read only authorized information**, complying with data security policies.
 
-### 22.2. Bước 2 — Qualify activity
+### 22.2. Step 2 — Qualify Activity
 
-Thu và chuẩn hóa sign-in/session/API/privileged/workload evidence theo account. Dùng **source provenance, eventTime, retention và completeness** để quyết định có đủ cơ sở nhận diện dormant không.
+Collect and normalize sign-in/session/API/privileged/workload evidence per account. Use **source provenance, eventTime, retention, and completeness** to decide whether basis exists to identify dormancy.
 
-### 22.3. Bước 3 — Correlate JML
+### 22.3. Step 3 — Correlate JML
 
-Nối account với Person/Engagement hoặc workload owner. **Leaver/compromise phải đi đường xử lý khẩn**; dormant thông thường không được trì hoãn hard revoke.
+Link accounts to Person/Engagement or workload owners. **Leaver/compromise must follow urgent handling paths**; routine dormancy must never delay hard revocations.
 
-### 22.4. Bước 4 — Risk and business validation
+### 22.4. Step 4 — Risk and Business Validation
 
-Gửi finding tới owner/manager/sponsor đã được xác minh; kiểm phụ thuộc, lịch sử dự án, lý do cần giữ, license và khả năng thay bằng least privilege.
+Route findings to verified owners/managers/sponsors; check dependencies, project history, justification to retain, licenses, and opportunities for least-privilege narrowing.
 
-### 22.5. Bước 5 — Controlled action
+### 22.5. Step 5 — Controlled Action
 
-Tùy policy: remove unused role, restrict login, suspend, disable, revoke credentials/token, hoặc deprovision. **Không có thao tác nào phù hợp cho mọi account**.
+Per policy: remove unused roles, restrict logins, suspend, disable, revoke credentials/tokens, or deprovision. **No single action suits every account.**
 
-### 22.6. Bước 6 — Verify
+### 22.6. Step 6 — Verify
 
-Đọc lại target account/grants và kiểm session/token/API/PAM paths theo khả năng. Ghi `VERIFIED` cho những đường đã kiểm; `UNVERIFIABLE` hoặc `PENDING` cho phần còn tồn.
+Read back target accounts/grants and test session/token/API/PAM paths per capabilities. Record `VERIFIED` for checked paths; `UNVERIFIABLE` or `PENDING` for remaining gaps.
 
-## 23. Thông báo owner, phê duyệt và ngoại lệ có hạn
+## 23. Owner Notifications, Approvals, and Time-Bound Exceptions
 
-Dormant monitoring thường ảnh hưởng người dùng hợp lệ, nên cần **workflow có accountability**.
+Dormant monitoring often touches legitimate users, requiring an **accountable workflow**.
 
-### 23.1. Mẫu thông tin trong review request
+### 23.1. Sample Information in a Review Request
 
 ~~~text
 Finding ID: DORM-2026-0018
@@ -834,84 +834,84 @@ Review dueAt: according to organization policy
 Evidence: source snapshot refs and detector version
 ~~~
 
-### 23.2. Kết quả reviewer nên có enum rõ
+### 23.2. Reviewer Outcomes Need Clear Enums
 
-| Decision | Ý nghĩa | Điều kiện |
-| --- | --- | --- |
-| **CONFIRM_NO_LONGER_REQUIRED** | Account/quyền không còn cần. | Chuyển remediation theo quy trình. |
-| **KEEP_WITH_BUSINESS_JUSTIFICATION** | Vẫn cần cho nhiệm vụ hợp lệ. | Scope, thời hạn review lại, least privilege. |
-| **APPROVED_EXCEPTION** | Account đặc biệt như seasonal/break-glass. | Reason, owner, compensating controls, expiry. |
-| **TRANSFER_OWNER** | Người chịu trách nhiệm đổi. | Kiểm nguồn và transfer, không tự đổi bằng email. |
-| **NEEDS_INVESTIGATION** | Thiếu thông tin hoặc nghi rủi ro. | Giao ticket và SLA, không auto ALLOW. |
-| **REJECT_FINDING_DATA_ERROR** | Dữ liệu quan sát sai. | Lưu bằng chứng, sửa pipeline, rerun. |
+| Decision | Meaning | Conditions |
+|---|---|---|
+| **CONFIRM_NO_LONGER_REQUIRED** | Account/permission no longer needed. | Route to remediation per workflow. |
+| **KEEP_WITH_BUSINESS_JUSTIFICATION** | Still needed for valid duties. | Scope, next review deadline, least privilege. |
+| **APPROVED_EXCEPTION** | Special account like seasonal/break-glass. | Reason, owner, compensating controls, expiry. |
+| **TRANSFER_OWNER** | Responsible party changed. | Verify source and transfer; never switch via email alone. |
+| **NEEDS_INVESTIGATION** | Missing info or suspected risk. | Assign ticket and SLA; never auto-ALLOW. |
+| **REJECT_FINDING_DATA_ERROR** | Observation data wrong. | Save evidence, fix pipeline, rerun. |
 
-### 23.3. Không để quá hạn tự động thành approved
+### 23.3. Never Let Overdue Automatically Become Approved
 
-Nếu reviewer không trả lời, state nên là `OVERDUE/ESCALATED`, và biện pháp cần theo policy/risk tier. **Silence không phải xác nhận tiếp tục giữ quyền**, cũng không phải bằng chứng đã có quyền disable service quan trọng tùy tiện.
+If a reviewer fails to respond, the state should become `OVERDUE/ESCALATED`, with measures following policy/risk tier. **Silence is neither confirmation to keep rights**, nor authorization to arbitrarily disable critical services.
 
-### 23.4. SoD và self-approval
+### 23.4. SoD and Self-Approval
 
-Người sở hữu admin account hoặc requester có thể không được **tự phê duyệt giữ quyền đặc biệt**. Kiểm Person/Engagement canonical thay vì coi hai account IDs khác nhau là hai người độc lập.
+Admin account owners or requesters must not **self-approve keeping special privileges**. Check canonical Person/Engagement rather than treating two distinct account IDs as two independent individuals.
 
-## 24. Disable, revoke, delete và archive có tác dụng khác nhau
+## 24. Disable, Revoke, Delete, and Archive Have Different Effects
 
-| Hành động | Dùng khi nào | Không đủ cho |
-| --- | --- | --- |
-| **Remove entitlements** | Account còn cần, role cụ thể không dùng. | Account/session credential vẫn có thể đăng nhập. |
-| **Suspend/Disable** | Tạm chặn đường login/provisioned account. | Token/session/app-local credential còn hoạt động. |
-| **Revoke sessions** | Ngăn active sessions tiếp tục. | PAT/API keys và role direct grant khác. |
-| **Revoke/rotate credentials** | Ngăn password/key/token/certificate cũ. | Không tự xóa mọi entitlement. |
-| **Deprovision/Delete user** | Không còn nhu cầu account, theo retention/regulation. | Có thể ảnh hưởng audit identity reference và downstream data. |
-| **Archive record** | Giữ chứng cứ governance đúng thời hạn. | Không có nghĩa credential đã bị revoke. |
-| **Transfer workload ownership** | Service vẫn cần nhưng owner/credential không phù hợp. | Chưa đủ nếu khóa cũ còn hiệu lực. |
-| **Quarantine/Restrict** | Có rủi ro, cần điều tra hoặc giảm phạm vi. | Không phải trạng thái cuối nếu quyền dư chưa đóng. |
+| Action | When to Use | Insufficient For |
+|---|---|---|
+| **Remove entitlements** | Account still needed, specific role unused. | Account/session credentials can still log in. |
+| **Suspend/Disable** | Temporarily block logins/provisioned accounts. | Tokens/sessions/app-local credentials remain active. |
+| **Revoke sessions** | Stop active sessions from continuing. | PATs/API keys and other direct role grants. |
+| **Revoke/rotate credentials** | Invalidate old passwords/keys/tokens/certificates. | Does not automatically delete all entitlements. |
+| **Deprovision/Delete user** | No further need for account, per retention/regulations. | Can affect audit identity references and downstream data. |
+| **Archive record** | Retain governance evidence for required period. | Does not mean credentials were revoked. |
+| **Transfer workload ownership** | Service still needed yet owner/credential unsuitable. | Insufficient if old keys remain valid. |
+| **Quarantine/Restrict** | Risky, needs investigation or scope reduction. | Not a final state while residual rights remain open. |
 
-### 24.1. Không xóa vội khi còn dependencies
+### 24.1. Do Not Delete Hastily While Dependencies Exist
 
-Trước khi disable/delete service principal hoặc account hệ thống:
-- Kiểm scheduled jobs, integrations, certificates và downstream dependencies.
-- Có owner kỹ thuật xác nhận và đường thay thế.
-- Kiểm quy tắc retention/audit và chính sách recovery.
-- Lên thời điểm thay đổi, rollback phù hợp và monitoring.
-- Xử lý credentials/roles tồn dư, không chỉ đổi tên principal.
+Before disabling/deleting a service principal or system account:
+- Check scheduled jobs, integrations, certificates, and downstream dependencies.
+- Obtain technical owner confirmation and migration paths.
+- Check retention/audit rules and recovery policies.
+- Schedule the change window, proper rollback, and monitoring.
+- Address residual credentials/roles rather than merely renaming the principal.
 
-### 24.2. Delete không luôn giúp audit tốt hơn
+### 24.2. Deletion Does Not Always Improve Auditing
 
-Nếu xóa account khiến log cũ mất identity reference hoặc không thể tra cứu incident, hệ thống có thể lưu **tombstone/audit reference được bảo vệ** đúng retention mà không giữ credential hay quyền. Chính sách xóa dữ liệu phải tính tới nghĩa vụ liên quan và quyền riêng tư, không dùng retention vô hạn.
+If deleting an account strips old logs of identity references or breaks incident lookups, store **protected tombstones/audit references** per retention without keeping credentials or rights. Data deletion policies must follow applicable obligations and privacy rather than infinite retention.
 
 
-## 25. Khôi phục hoặc tái kích hoạt tài khoản dormant
+## 25. Restoring or Reactivating Dormant Accounts
 
-Một tài khoản được disable vì dormancy có thể cần được sử dụng trở lại. **Enable lại account không nên là thao tác đảo trạng thái `disabled=false` đơn giản**.
+An account disabled for dormancy may later be needed again. **Re-enabling an account must not be a simple flip of `disabled=false`**.
 
-### 25.1. Các điều kiện trước khi re-enable
+### 25.1. Preconditions Before Re-Enabling
 
-1. **Xác minh chủ thể:** Person/Engagement hoặc workload/ownerTeam hiện tại có thẩm quyền.
-2. **Xác nhận business need:** action/resource nào cần, thời hạn bao lâu.
-3. **Kiểm lifecycle:** không còn Leaver, Mover thiếu role, contract expired, incident hold.
-4. **Rà soát entitlement:** chỉ cấp lại role tối thiểu, không restore blanket grants.
-5. **Khôi phục credential an toàn:** reset/rotate mật khẩu, API key, certificate hoặc factor theo policy; không dùng secret cũ bị nghi lộ.
-6. **MFA, device trust và session:** áp yêu cầu xác thực hiện hành, không mở lại old session/token.
-7. **Approval/SoD:** đặc biệt với account privileged hoặc truy cập tài chính.
-8. **Ghi audit:** ai yêu cầu/duyệt, target, reason, policy và verified result.
+1. **Verify subject:** Current Person/Engagement or workload/ownerTeam has authority.
+2. **Confirm business need:** Which actions/resources are needed, and for how long.
+3. **Check lifecycle:** Not a Leaver, Mover missing roles, expired contract, or incident hold.
+4. **Review entitlements:** Re-grant minimal roles only; never restore blanket grants.
+5. **Secure credential recovery:** Reset/rotate passwords, API keys, certificates, or factors per policy; never reuse secrets suspected exposed.
+6. **MFA, device trust, and sessions:** Enforce current auth requirements; never reopen old sessions/tokens.
+7. **Approval/SoD:** Especially for privileged or financial-access accounts.
+8. **Audit logging:** Who requested/approved, target, reason, policy, and verified outcome.
 
-### 25.2. Đặc biệt với Rehire
+### 25.2. Special Case: Rehire
 
-Nếu người đã nghỉ trở lại, workflow **Joiner/Rehire** tạo tư cách mới; không mặc định re-enable old app account cùng toàn bộ quyền E1. Nếu không thể thay account vì ràng buộc kỹ thuật, phải có **explicit rebind và full entitlement review**.
+When a former employee returns, the **Joiner/Rehire** workflow establishes a new status; do not by default re-enable the old app account with all E1 permissions. If technical constraints prevent replacing the account, enforce **explicit rebinding and full entitlement review**.
 
-### 25.3. Workload reactivation
+### 25.3. Workload Reactivation
 
-Một service principal dormant chỉ nên được mở lại sau khi:
-- OwnerTeam/deployment hợp lệ xác nhận.
-- Credential mới được cấp hoặc rotated.
-- Scope/issuer/tenant/resource được kiểm.
-- Dependency tests trong staging khi khả thi.
-- Token cũ không được dùng để mở lại đường truy cập không được kiểm soát.
+A dormant service principal should only reopen after:
+- Valid ownerTeam/deployment confirms.
+- New credentials are issued or rotated.
+- Scope/issuer/tenant/resources are verified.
+- Dependency tests pass in staging where feasible.
+- Old tokens cannot reopen uncontrolled access paths.
 
-## 26. Mẫu policy YAML cho dormant account monitoring
+## 26. Sample YAML Policy for Dormant Account Monitoring
 
 ~~~yaml
-# Minh họa nội bộ; không phải schema chuẩn của SCIM, IGA hoặc một SIEM.
+# Internal illustration; not a standard schema of SCIM, IGA, or any SIEM.
 policyId: IDENTITY-DORMANCY-MONITORING
 policyVersion: 4
 scope:
@@ -973,15 +973,15 @@ audit:
   distinguishRequestedAcknowledgedVerified: true
 ~~~
 
-### 26.1. Đọc đúng phạm vi mẫu
+### 26.1. Reading the Sample Within Scope
 
-- Các số ngày trong `exampleHumanThresholdDays` chỉ minh họa, phải được phê duyệt theo risk và ngành nghề.
-- `APPROVED_SEASONAL_WORKLOAD` không được tự exempt nếu chưa có owner/approval hiện hành.
-- `PREBOARDING` không đồng nghĩa được mở quyền production.
-- `ROUTE_TO_JML_REVOKE` phải ưu tiên hơn dormancy review.
-- Các hành động remediation **không được tự động thực thi từ ví dụ** mà thiếu workflow/authorization.
+- Day counts like `exampleHumanThresholdDays` are illustrative and must be approved per risk and industry.
+- `APPROVED_SEASONAL_WORKLOAD` must not be auto-exempted without current owner/approval.
+- `PREBOARDING` does not authorize opening production rights.
+- `ROUTE_TO_JML_REVOKE` must take precedence over dormancy review.
+- Remediation actions **must not auto-execute from examples** lacking workflow/authorization.
 
-## 27. Pseudocode phân loại dormant account có kiểm coverage
+## 27. Pseudocode for Coverage-Aware Dormant Account Classification
 
 ~~~text
 classifyDormancy(account, now):
@@ -1035,32 +1035,32 @@ classifyDormancy(account, now):
     return ACTIVE_OBSERVED
 ~~~
 
-**Đây là giả mã**, không phải chương trình chạy trực tiếp. Policy triển khai cần xử lý eventTime/effectiveAt, timezone, concurrency, retries, evidence de-duplication, account scopes và trạng thái khác nhau giữa nguồn. `DORMANT_CANDIDATE` là một **đầu vào của review**, không tự đồng nghĩa quyền disable đã được phê duyệt.
+**This is pseudocode**, not runnable production code. Production policies must handle eventTime/effectiveAt, timezones, concurrency, retries, evidence deduplication, account scopes, and cross-source state discrepancies. `DORMANT_CANDIDATE` is a **review input**, not automatic authorization to disable.
 
-### 27.1. Pre-action recheck
+### 27.1. Pre-Action Recheck
 
-Một job scan có thể tạo finding lúc 08:00 nhưng đến 16:00 mới thực hiện disable. Phải kiểm lại:
-- Account ID/tenant vẫn là cùng principal.
-- Owner/Engagement và purpose chưa đổi.
-- Có hoạt động hợp lệ mới không.
-- Approval còn thời hạn và đúng request version không.
-- Có lease/job critical mới phát sinh không.
-- Có security event nào cần chuyển workflow ưu tiên cao hơn không.
+A scan job may emit a finding at 08:00 yet execute disablement at 16:00. Recheck:
+- Account ID/tenant still refers to the same principal.
+- Owner/Engagement and purpose have not changed.
+- No new qualified activity occurred.
+- Approval remains valid and matches request version.
+- No critical new lease/job arose.
+- No security event requires routing to a higher-priority workflow.
 
-### 27.2. Không tự reset dormancy bởi failed login
+### 27.2. Never Reset Dormancy on Failed Logins
 
-Nếu attacker thử mật khẩu sai sau 90 ngày, `lastFailedAttemptAt` có thể mới nhưng `lastQualifiedUseAt` vẫn cũ. Cần **một finding security riêng**; việc có attempts không làm account trở thành “đang được chủ hợp lệ dùng”.
+If an attacker guesses wrong passwords after 90 days, `lastFailedAttemptAt` updates while `lastQualifiedUseAt` remains old. Generate a **separate security finding**; failed attempts do not make the account "actively used by its legitimate owner."
 
-## 28. SQL minh họa để tìm ứng viên dormant
+## 28. Illustrative SQL to Find Dormant Candidates
 
-Giả sử có **bảng snapshot/warehouse đã chuẩn hóa** với:
-- `accounts` gồm `tenant_id, account_id, principal_type, created_at, enabled, owner_id, account_purpose`.
-- `qualified_activity` gồm `tenant_id, account_id, event_time, event_type`, chỉ chứa sự kiện **được xác minh là activity hợp lệ**.
-- `coverage_windows` chứng minh các source bắt buộc có dữ liệu đầy đủ trong cửa sổ theo policy.
+Assume a **normalized snapshot/warehouse** with:
+- `accounts`: `tenant_id, account_id, principal_type, created_at, enabled, owner_id, account_purpose`.
+- `qualified_activity`: `tenant_id, account_id, event_time, event_type`, containing only **verified valid activity** events.
+- `coverage_windows`: proves mandatory sources have complete data across the policy window.
 
 ~~~sql
--- SQL minh họa theo PostgreSQL; không chạy trực tiếp nếu chưa có
--- schema thực, kiểm quyền truy cập và policy threshold đã phê duyệt.
+-- Illustrative PostgreSQL SQL; do not run directly without actual
+-- schema, access controls, and approved policy thresholds.
 WITH last_qualified_use AS (
     SELECT
         tenant_id,
@@ -1103,39 +1103,39 @@ WHERE a.enabled = TRUE
       );
 ~~~
 
-### 28.1. Cảnh báo quan trọng về truy vấn
+### 28.1. Crucial Caveats About This Query
 
-1. Đây chỉ tạo **candidate list**, chưa kiểm HRIS/Leaver, Mover, Start date, business exception, approver, indirect API use hoặc actual resource grants.
-2. `coverage_windows` ở đây là một **bảng khái niệm**; sản phẩm thật phải chứng minh không có khoảng trống, source đủ cho từng app, không phải chỉ có hai timestamps.
-3. Query chỉ chọn `HUMAN_EMPLOYEE`: **không dùng cho workload hoặc break-glass**.
-4. `last_use_at IS NULL` không tự có nghĩa never-used nếu hoạt động không nằm trong pipeline hoặc mất retention.
-5. `CURRENT_TIMESTAMP` và so sánh timestamp cần chuẩn timezone/clock.
-6. Cần xử lý lịch sử account đổi ID, account tái tạo, tenant migration và late events.
-7. Nếu account được tạo trước Start date, thời gian từ `created_at` chưa phù hợp để kết luận dormant.
-8. Tài khoản bị disabled trong một target nhưng enabled ở target khác cần inventory từng target.
+1. It generates only a **candidate list**, without checking HRIS/Leaver, Mover, Start date, business exceptions, approvers, indirect API use, or actual resource grants.
+2. `coverage_windows` here is a **conceptual table**; real systems must prove zero gaps and source sufficiency per app, not just two timestamps.
+3. The query selects only `HUMAN_EMPLOYEE`: **never apply to workloads or break-glass**.
+4. `last_use_at IS NULL` does not automatically mean never-used if activity bypassed the pipeline or retention expired.
+5. `CURRENT_TIMESTAMP` and timestamp comparisons require consistent timezone/clock handling.
+6. Handle account ID changes, recreated accounts, tenant migrations, and late events.
+7. If an account was created prior to Start date, elapsed time since `created_at` is unsuitable for concluding dormancy.
+8. Accounts disabled in one target yet enabled in another require per-target inventory.
 
-### 28.2. Vì sao không viết DELETE ngay trong SQL?
+### 28.2. Why Not Write DELETE Directly in SQL?
 
-Một báo cáo detection không nên thực hiện `DELETE FROM accounts WHERE last_use_at < ...`. Quy trình xóa account cần **authorization, dependency analysis, retention, audit và target verification**. Truy vấn dùng để **phân loại và kiểm tra**, không phải cấp quyền xóa.
+A detection report must never execute `DELETE FROM accounts WHERE last_use_at < ...`. Account deletion requires **authorization, dependency analysis, retention, audit, and target verification**. Queries are for **classification and inspection**, not deletion authority.
 
-## 29. Mô hình dữ liệu finding và remediation
+## 29. Finding and Remediation Data Model
 
-### 29.1. Các thực thể nên tách
+### 29.1. Entities to Separate
 
-| Entity | Trường tiêu biểu | Vai trò |
-| --- | --- | --- |
-| **AccountRecord** | accountId, issuer/tenant, type, enabled, createdAt. | Đối tượng kiểm tra. |
-| **OwnerBinding** | personId/engagementId hoặc ownerTeam, validFrom/To. | Trách nhiệm và tư cách. |
-| **ActivityEvidence** | source, eventType, eventTime, evidenceRef. | Chứng cứ về sử dụng. |
-| **CoverageCertificate** | source, window, freshness, gaps, validatedAt. | Chứng minh có/không đủ dữ liệu. |
-| **EntitlementSnapshot** | resource, role, source, effectiveAt/version. | Rủi ro quyền hiện có. |
-| **DormancyFinding** | findingId, threshold, lastUse, state, riskTier, policyVersion. | Quyết định phân loại. |
-| **ReviewDecision** | reviewer, outcome, scope, expiry, reason, SoD check. | Phê duyệt/ngoại lệ. |
-| **RemediationTask** | target, requestedAt, acknowledgedAt, verifiedAt, result. | Hành động trên hệ thống đích. |
-| **Exception** | owner, residualRisk, mitigation, dueAt, status. | Đường chưa thể khép kín. |
-| **AuditEvent** | actor, action, source/target refs, timestamp. | Truy vết và kiểm toán. |
+| Entity | Typical Fields | Role |
+|---|---|---|
+| **AccountRecord** | accountId, issuer/tenant, type, enabled, createdAt. | Object under inspection. |
+| **OwnerBinding** | personId/engagementId or ownerTeam, validFrom/To. | Accountability and eligibility. |
+| **ActivityEvidence** | source, eventType, eventTime, evidenceRef. | Usage evidence. |
+| **CoverageCertificate** | source, window, freshness, gaps, validatedAt. | Proves data sufficiency/insufficiency. |
+| **EntitlementSnapshot** | resource, role, source, effectiveAt/version. | Risk of current rights. |
+| **DormancyFinding** | findingId, threshold, lastUse, state, riskTier, policyVersion. | Classification decision. |
+| **ReviewDecision** | reviewer, outcome, scope, expiry, reason, SoD check. | Approval/exception. |
+| **RemediationTask** | target, requestedAt, acknowledgedAt, verifiedAt, result. | Action on target system. |
+| **Exception** | owner, residualRisk, mitigation, dueAt, status. | Paths that cannot yet be closed. |
+| **AuditEvent** | actor, action, source/target refs, timestamp. | Traceability and auditing. |
 
-### 29.2. JSON giả định
+### 29.2. Hypothetical JSON
 
 ~~~json
 {
@@ -1171,9 +1171,9 @@ Một báo cáo detection không nên thực hiện `DELETE FROM accounts WHERE 
 }
 ~~~
 
-**JSON giả định**, không phải chuẩn SCIM/IdP. Account ID và timestamp chỉ để minh họa. Không nên lưu raw credential/token trong finding; chỉ lưu reference đủ để điều tra có kiểm soát.
+**Hypothetical JSON**, not a SCIM/IdP standard. Account IDs and timestamps are illustrative only. Never store raw credentials/tokens in findings; store references sufficient for controlled investigation.
 
-### 29.3. Các trạng thái remediation cần tách
+### 29.3. Remediation States to Separate
 
 ~~~text
 FINDING_CREATED
@@ -1188,38 +1188,38 @@ REVOKED_VERIFIED
 CLOSED
 ~~~
 
-Không tự đi thẳng từ `DISABLE_REQUESTED` sang `CLOSED`. Với app không hỗ trợ API readback, sử dụng `UNVERIFIABLE` với risk owner và biện pháp giảm thiểu.
+Never jump straight from `DISABLE_REQUESTED` to `CLOSED`. For apps lacking readback APIs, use `UNVERIFIABLE` with a risk owner and compensating mitigations.
 
-## 30. Case study 1 — SSO hoạt động nhưng app lastLogin không cập nhật
+## 30. Case Study 1 — SSO Works Yet App lastLogin Does Not Update
 
-**Bối cảnh giả định:** user Hà ACTIVE, IdP có login hàng ngày. SaaS A ghi `lastLogin` cách đây 150 ngày nên detector đề xuất disable. App owner cho biết những truy cập gần đây dùng SSO auto-session, còn source `lastLogin` chỉ cập nhật khi login bằng password local.
+**Hypothetical context:** User Ha is ACTIVE with daily IdP logins. SaaS A reports `lastLogin` 150 days ago, so the detector proposes disablement. The app owner explains recent accesses use SSO auto-sessions, while `lastLogin` updates only on local password logins.
 
-### 30.1. Dấu hiệu
+### 30.1. Indicators
 
-| Nguồn | Quan sát |
-| --- | --- |
-| **HRIS** | Hà đang ACTIVE. |
-| **IdP** | Login mỗi ngày. |
-| **SaaS `lastLogin`** | 150 ngày trước. |
-| **SaaS API/action audit** | Có hoạt động read report trong tuần. |
-| **Observation coverage** | App local password log đủ nhưng không bao phủ toàn bộ access. |
+| Source | Observation |
+|---|---|
+| **HRIS** | Ha is ACTIVE. |
+| **IdP** | Logs in daily. |
+| **SaaS `lastLogin`** | 150 days ago. |
+| **SaaS API/action audit** | Report read activity within the week. |
+| **Observation coverage** | App local password log is complete yet does not cover all access. |
 
-### 30.2. Kết luận đúng
+### 30.2. Right Conclusion
 
-- Không kết luận **SaaS A account hoàn toàn dormant** từ một field.
-- Có thể xác định **không có local-password login gần đây**, nhưng SSO/API activity là sử dụng thực tế.
-- Sửa data contract hoặc kết hợp app action logs để nhận diện qualified use.
-- Không disable người dùng chỉ vì một snapshot sai ngữ nghĩa.
+- Do not conclude the **SaaS A account is wholly dormant** from one field.
+- Can state **no recent local-password login**, while SSO/API activity proves actual usage.
+- Fix the data contract or combine app action logs to identify qualified use.
+- Never disable users based on a semantically misunderstood snapshot.
 
-### 30.3. Bài học
+### 30.3. Lesson
 
-**LastLogin phụ thuộc nguồn và giao thức.** Mỗi vendor định nghĩa một kiểu activity; phải có evidence coverage và hiểu đúng trường trước khi thực hiện disable tự động.
+**LastLogin depends on source and protocol.** Each vendor defines activity differently; verify evidence coverage and field semantics before automating disablement.
 
-## 31. Case study 2 — Leaver còn tài khoản local admin bỏ quên
+## 31. Case Study 2 — Leaver Leaves Forgotten Local Admin Account
 
-**Bối cảnh giả định:** nhân viên Bình nghỉ việc ba tháng trước. IdP account đã disabled, nhưng hệ thống quản trị SaaS vẫn giữ local admin `admin-binh` enabled. Không có login 120 ngày.
+**Hypothetical context:** Employee Binh left three months ago. Their IdP account was disabled, yet the SaaS admin portal still keeps local admin `admin-binh` enabled. No logins for 120 days.
 
-### 31.1. Phân loại
+### 31.1. Classification
 
 ~~~text
 Account: admin-binh (local SaaS)
@@ -1232,178 +1232,178 @@ Priority: LEAVER_RESIDUAL_PRIVILEGED_ACCESS
 Secondary signal: dormant
 ~~~
 
-### 31.2. Xử lý
+### 31.2. Handling
 
-1. Identity mapping chắc chắn tới Person/Engagement Bình.
-2. Ưu tiên incident/JML revoke theo chính sách, không chờ review dormant 90 ngày.
-3. Kiểm session/PAT/local password/recovery methods và direct grants.
-4. Disable/revoke theo thẩm quyền có hiệu lực.
-5. Readback và xác minh admin API/login không còn chấp nhận credential trong phạm vi.
-6. Đánh giá truy cập/hành động từ termination effectiveAt đến khi chặn.
-7. Ghi residual-access window, root cause và sửa inventory/connector.
+1. Confirm identity mapping to Person/Engagement Binh.
+2. Prioritize incident/JML revocation per policy rather than waiting for 90-day dormancy review.
+3. Inspect sessions/PATs/local passwords/recovery methods and direct grants.
+4. Disable/revoke under effective authority.
+5. Read back and verify admin API/login no longer accepts credentials in scope.
+6. Assess access/actions from termination effectiveAt until block.
+7. Document residual-access window, root cause, and fix inventory/connectors.
 
-### 31.3. Bài học
+### 31.3. Lesson
 
-Tài khoản dormant có thể là **triệu chứng của offboarding thiếu hoàn chỉnh**; không nên chỉ đặt tên ticket “unused account cleanup” khi có account Leaver mang quyền cao.
+A dormant account can be a **symptom of incomplete offboarding**; do not title the ticket "unused account cleanup" when a Leaver account holds high privileges.
 
-## 32. Case study 3 — Workload báo cáo theo quý bị gắn nhầm dormant
+## 32. Case Study 3 — Quarterly Reporting Workload Misclassified as Dormant
 
-**Bối cảnh giả định:** service principal `quarterly-report-runner` chạy cuối mỗi quý. Sau hai tháng không có activity, detector chung đề xuất khóa vì ngưỡng 60 ngày.
+**Hypothetical context:** Service principal `quarterly-report-runner` runs at each quarter-end. After two months without activity, a generic detector proposes locking it due to a 60-day threshold.
 
-### 32.1. Kiểm bằng chứng
+### 32.1. Checking Evidence
 
-- Scheduler có lịch quý được owner phê duyệt và deploy còn hợp lệ.
-- Last API use là kỳ trước, các log đúng tần suất.
-- OwnerTeam và dependency graph đầy đủ.
-- Credential/certificate có hạn và trong kho an toàn, chưa nghi compromise.
-- Privileges chỉ cho một báo cáo cụ thể; không có admin scope.
-- Có thể dùng JIT/short-lived credential thay vì giữ secret dài hạn.
+- Scheduler shows an owner-approved quarterly calendar and valid deployment.
+- Last API use matches last quarter; logs match cadence.
+- OwnerTeam and dependency graph are complete.
+- Credentials/certificates are bounded and safely stored, with no suspected compromise.
+- Privileges cover one specific report only; no admin scope.
+- Could use JIT/short-lived credentials instead of holding long-lived secrets.
 
-### 32.2. Quyết định đúng
+### 32.2. Right Decision
 
-**Không auto-disable chỉ theo rule của human account.** Có thể giữ trong nhóm `APPROVED_PERIODIC_WORKLOAD` có expiry/review date, giám sát lần chạy kế tiếp, và giảm exposure bằng token/credential ngắn hạn. Nếu job bị decommission thì phải revoke dù chưa chạm threshold.
+**Do not auto-disable using human account rules.** Retain under `APPROVED_PERIODIC_WORKLOAD` with expiry/review date, monitor next scheduled run, and lower exposure via short-lived tokens/credentials. If the job is decommissioned, revoke immediately regardless of threshold.
 
-### 32.3. Bài học
+### 32.3. Lesson
 
-**Expected cadence và business purpose là thành phần thiết yếu** để phân loại dormant đối với machine identities.
+**Expected cadence and business purpose are essential** to classify dormancy for machine identities.
 
 
-## 33. Case study 4 — Break-glass bị khóa bởi job dormant
+## 33. Case Study 4 — Break-Glass Locked by Dormancy Job
 
-**Bối cảnh giả định:** tổ chức có tài khoản khẩn `break-glass-1` dùng khi IdP thường gặp sự cố. Account hiếm khi đăng nhập; một automation dùng cùng ngưỡng 90 ngày của nhân viên và tự disable vì “không sử dụng”.
+**Hypothetical context:** An organization maintains emergency account `break-glass-1` for when the primary IdP fails. The account rarely logs in; an automation applies the standard 90-day employee threshold and disables it for "non-use."
 
-### 33.1. Hậu quả
+### 33.1. Consequences
 
-Trong một outage, đội IAM không thể truy cập đường phục hồi vì break-glass đã bị disabled; muốn mở lại phải truy cập chính IdP đang lỗi. Đây là **vòng phụ thuộc gây rủi ro continuity**, không phải thành tựu làm sạch account.
+During an outage, the IAM team cannot access the recovery path because break-glass is disabled; re-enabling it requires accessing the broken IdP itself. This is a **circular dependency creating continuity risk**, not an account-hygiene win.
 
-### 33.2. Thiết kế đúng
+### 33.2. Proper Design
 
-1. Tách purpose `EMERGENCY_ACCESS` trong account catalog.
-2. Không áp auto-disable dormancy của user thường.
-3. Yêu cầu owner, escrow, credential custody, MFA/kiểm soát phù hợp khả năng khẩn.
-4. Thực hiện readiness tests được phê duyệt và có audit, không biến mọi test thành permanent privileged session.
-5. Mỗi lần sử dụng thật cần alert, actor attribution, incidentRef và hậu kiểm độc lập.
-6. Theo dõi certificate/key expiry, rotation và việc target thật còn nhận credential.
-7. Đóng phiên/rotate/revoke sau sự kiện theo policy, bảo đảm quyền không còn tồn dư.
+1. Separate purpose `EMERGENCY_ACCESS` in the account catalog.
+2. Exempt from regular user dormancy auto-disable.
+3. Require owner, escrow, credential custody, and MFA/controls compatible with emergency capability.
+4. Conduct approved, audited readiness tests without leaving permanent privileged sessions open.
+5. Every real usage triggers alerts, actor attribution, incidentRef, and independent post-review.
+6. Monitor certificate/key expiry, rotation, and whether real targets still accept the credential.
+7. Close sessions/rotate/revoke after events per policy, ensuring no residual access remains.
 
-### 33.3. Bài học
+### 33.3. Lesson
 
-**“Ít dùng” có thể là trạng thái mong muốn** của tài khoản khẩn. Kiểm soát đúng là **readiness + usage detection + governance**, không tự xóa vì im lặng.
+**"Rarely used" can be the desired state** of an emergency account. The right control is **readiness + usage detection + governance**, not deleting on silence.
 
-## 34. Case study 5 — Người tái tuyển và tài khoản chưa từng kích hoạt
+## 34. Case Study 5 — Rehire and Never-Activated Account
 
-**Bối cảnh giả định:** Lan nghỉ việc tháng 6, sau đó tái tuyển tháng 12. Một app cũ còn account cùng email, `lastLogin` null vì vendor vừa thay logging. IGA thấy Lan mới ACTIVE nên dự kiến re-enable app account cũ với nhóm quyền trước đây.
+**Hypothetical context:** Lan resigned in June and was rehired in December. An old app still has an account with the same email, `lastLogin` null because the vendor recently changed logging. IGA sees Lan newly ACTIVE and plans to re-enable the old app account with previous permission groups.
 
-### 34.1. Những rủi ro bị che
+### 34.1. Hidden Risks
 
-| Dữ liệu | Điều cần lưu ý |
-| --- | --- |
-| **Same email** | Không chứng minh cùng Engagement hay owner hiện tại. |
-| **New HRIS Engagement** | Entitlement cần được tính theo nhiệm vụ mới. |
-| **Old app account** | Có thể chứa direct roles, PAT, old factors và recovery settings. |
-| **`lastLogin=null`** | Có thể do data migration/retention, không chắc never-used. |
-| **Old SSO sessions** | Không được hồi sinh khi app account re-enabled. |
-| **New manager/department** | Có thể yêu cầu SoD/approval mới. |
+| Data | Point to Note |
+|---|---|
+| **Same email** | Does not prove the same Engagement or current owner. |
+| **New HRIS Engagement** | Entitlements must reflect new duties. |
+| **Old app account** | May hold direct roles, PATs, old factors, and recovery settings. |
+| **`lastLogin=null`** | May reflect data migration/retention rather than never-used. |
+| **Old SSO sessions** | Must not be resurrected when app account is re-enabled. |
+| **New manager/department** | May require fresh SoD/approvals. |
 
-### 34.2. Quyết định
+### 34.2. Decision
 
-- Xác minh canonical Person và Engagement mới, không chỉ email.
-- Coi account cũ là **identity/linking review** và credential risk nếu còn secrets.
-- Áp role từ E2 theo least privilege, loại bỏ direct grants không được duyệt.
-- Cấp factor/credential hiện hành, tạo phiên mới, không kích hoạt lại token family cũ.
-- Kiểm target readback và quyền thực tế, giữ audit lịch sử E1 tách biệt.
+- Verify canonical Person and new Engagement, not email alone.
+- Treat the old account as an **identity/linking review** and credential risk if secrets remain.
+- Apply E2 roles per least privilege, stripping unapproved direct grants.
+- Issue current factors/credentials, establish new sessions, never reactivate old token families.
+- Verify target readback and effective access while keeping E1 audit history separate.
 
-### 34.3. Bài học
+### 34.3. Lesson
 
-**Dormancy finding, never-used state và rehire authorization là các vấn đề khác nhau**. Một giá trị null không được dùng để bỏ qua toàn bộ vòng đời danh tính.
+**Dormancy findings, never-used state, and rehire authorization are separate issues.** A null value must never bypass the full identity lifecycle.
 
-## 35. Threat model, bảo vệ quyền riêng tư và rủi ro trong việc tự động hóa
+## 35. Threat Model, Privacy Protection, and Automation Risks
 
-### 35.1. Threat model
+### 35.1. Threat Model
 
-| Rủi ro | Biểu hiện | Kiểm soát |
-| --- | --- | --- |
-| **Account forgotten** | Account enabled lâu không dùng, role nhạy cảm. | Inventory + least privilege review. |
-| **Offboarding gap** | Leaver giữ app-local account hoặc PAT. | Person/Engagement correlation + verified revoke. |
-| **Activity log blind spot** | Không thấy SSO/API dù có truy cập. | Multi-source coverage và data contracts. |
-| **False activity inflation** | Heartbeat hoặc failed login reset clock. | Qualified activity taxonomy. |
-| **Malicious activity after dormancy** | Một login bất thường sau nhiều tháng. | Risk correlation với device/session/resource. |
-| **Credential misuse** | API key của người nghỉ vẫn dùng. | Credential inventory, rotation, workload owner. |
-| **Denial of service from auto-disable** | Service job theo mùa bị khóa. | Principal-specific policies, dependency verification. |
-| **Emergency access unavailability** | Break-glass bị dormant job disable. | Dedicated governance và readiness testing. |
-| **Source tampering** | Người có admin quyền sửa `lastUsed` hoặc xóa log. | Provenance, audit integrity và SoD. |
-| **Event ordering race** | Event sử dụng mới đến sau disable. | Pre-action recheck, versions và remediation correction. |
-| **Cross-tenant identity collision** | Account cùng tên/ID được merge sai. | Issuer/tenant namespace, stable IDs. |
-| **Privacy overcollection** | Thu quá nhiều hành vi chi tiết để tính “dùng”. | Data minimization, scoped queries, retention. |
-| **Unreviewed exception** | Exemption vô thời hạn giữ quyền dư. | Owner, expiry, review và compensating controls. |
-| **Recovery bypass** | Re-enable account với old role/session. | Full identity/credential/entitlement revalidation. |
+| Risk | Manifestation | Control |
+|---|---|---|
+| **Account forgotten** | Long-unused enabled account with sensitive roles. | Inventory + least privilege review. |
+| **Offboarding gap** | Leaver keeps app-local account or PAT. | Person/Engagement correlation + verified revoke. |
+| **Activity log blind spot** | SSO/API unseen despite active access. | Multi-source coverage and data contracts. |
+| **False activity inflation** | Heartbeats or failed logins reset clock. | Qualified activity taxonomy. |
+| **Malicious activity after dormancy** | Unusual login after months of silence. | Risk correlation with device/session/resource. |
+| **Credential misuse** | Former employee's API key still used. | Credential inventory, rotation, workload owner. |
+| **Denial of service from auto-disable** | Seasonal service job locked. | Principal-specific policies, dependency verification. |
+| **Emergency access unavailability** | Break-glass disabled by dormancy job. | Dedicated governance and readiness testing. |
+| **Source tampering** | Admin edits `lastUsed` or deletes logs. | Provenance, audit integrity, and SoD. |
+| **Event ordering race** | Fresh usage event arrives after disablement. | Pre-action recheck, versioning, remediation correction. |
+| **Cross-tenant identity collision** | Accounts with same name/ID wrongly merged. | Issuer/tenant namespaces, stable IDs. |
+| **Privacy overcollection** | Collecting excessive behavioral detail to measure "use." | Data minimization, scoped queries, retention. |
+| **Unreviewed exception** | Indefinite exemption retains excess rights. | Owner, expiry, review, compensating controls. |
+| **Recovery bypass** | Account re-enabled with old roles/sessions. | Full identity/credential/entitlement revalidation. |
 
-### 35.2. Dữ liệu activity có thể nhạy cảm
+### 35.2. Activity Data Can Be Sensitive
 
-Dữ liệu đăng nhập và hành động ứng dụng phản ánh thói quen làm việc, vị trí mạng và nội dung hoạt động. Chỉ thu thập **dữ liệu cần thiết để đánh giá account access** theo mục đích được cho phép:
-- Ưu tiên event type, timestamp, source, account/owner reference và resource class.
-- Không đưa raw password, OTP, session cookie, access/refresh token, PAT, private key vào log.
-- Giảm IP/location hoặc dùng class khi đủ đáp ứng.
-- Phân quyền theo IAM/SOC/app owner, audit các lần truy vấn/export.
-- Có retention/deletion phù hợp chính sách và quy định áp dụng; không khẳng định một thời hạn universal.
-- Bảo vệ backups, reporting pipeline và log extracts khỏi truy cập trái phép.
+Login and application action data reflect work habits, network locations, and activity details. Collect only **data needed to evaluate account access** for authorized purposes:
+- Prefer event type, timestamp, source, account/owner reference, and resource class.
+- Never put raw passwords, OTPs, session cookies, access/refresh tokens, PATs, or private keys into logs.
+- Minimize IP/location or use network classes when sufficient.
+- Scope access to IAM/SOC/app owners, auditing queries/exports.
+- Enforce retention/deletion per policy and regulations without claiming a universal duration.
+- Protect backups, reporting pipelines, and log extracts against unauthorized access.
 
-### 35.3. Không dùng dormancy làm đánh giá năng suất con người
+### 35.3. Never Use Dormancy to Judge Human Productivity
 
-Một ứng dụng không có login không chứng minh người dùng “không làm việc”. Bài toán IAM là **tài khoản/quyền có cần tồn tại và có an toàn không**, không phải kết luận hiệu suất hay hành vi cá nhân. Chỉ dùng dữ liệu cho mục đích được phê duyệt, với hạn chế phù hợp.
+An app without logins does not prove someone "is not working." IAM addresses **whether an account/permission needs to exist and is secure**, not personal performance or behavior. Use data strictly for approved purposes with proper limits.
 
-### 35.4. Kiểm tra gian lận trong approval
+### 35.4. Prevent Approval Fraud
 
-Người sở hữu account admin không nên có thể tự phê duyệt ngoại lệ indefinite cho chính mình. Kết hợp review độc lập, scoped approvals, SoD, expiry và history. Nếu detector/source bị thao túng, không dùng một điểm “dormancy false” để bỏ qua hard-revoke từ JML.
+Admin account owners must not self-approve indefinite exemptions for themselves. Combine independent reviews, scoped approvals, SoD, expiries, and history. Even if a detector/source is manipulated, never use `dormancy=false` to bypass hard JML revocations.
 
-## 36. Ma trận kiểm thử Dormant account monitoring
+## 36. Dormant Account Monitoring Test Matrix
 
-Kiểm thử phải bao gồm **phát hiện, độ đầy đủ evidence, phân loại theo principal, approval, remediation và effective-access readback**. Các expected dưới đây là mục tiêu minh họa; cần điều chỉnh ngưỡng và hành động theo policy được duyệt.
+Testing must cover **detection, evidence completeness, principal classification, approvals, remediation, and effective-access readback**. Expected outcomes below are illustrative targets; adjust thresholds and actions to approved policy.
 
-| ID | Tiền điều kiện và hành động thử trong môi trường được phép | Expected |
-| --- | --- | --- |
-| **DA-01** | Human account enabled, 120 ngày không qualified use, coverage đủ, ngưỡng 90 ngày. | DORMANT_CANDIDATE + review, chưa tự delete. |
-| **DA-02** | Human account có login hợp lệ hôm qua. | ACTIVE_OBSERVED, không gắn nhầm dormant. |
-| **DA-03** | Account không có login nhưng API activity được xác minh hôm qua. | Không kết luận toàn bộ principal không hoạt động; phân loại riêng interactive use. |
-| **DA-04** | Account có 100 failed logins mới, không successful use. | Không reset dormancy clock; tạo security finding riêng. |
-| **DA-05** | MFA challenge sent, không verified. | Không tính là successful qualified login. |
-| **DA-06** | SaaS `lastLogin=null` nhưng nguồn không có historical coverage. | UNKNOWN_INSUFFICIENT_COVERAGE. |
-| **DA-07** | IdP SSO success và SP action trong tuần, SP lastLogin cũ. | Correlation dùng actual app activity, không auto-disable. |
-| **DA-08** | Event qualified use đến muộn trước bước disable. | Pre-action recheck hủy/điều chỉnh remediation theo policy. |
-| **DA-09** | Joiner trước Start date, chưa login. | PREBOARDING, không dormant routine. |
-| **DA-10** | Joiner sau Start date chưa login, coverage đủ. | NEVER_USED_CANDIDATE, kiểm onboarding/helpdesk. |
-| **DA-11** | Mover giữ old admin group, không dùng gần đây. | Rà soát/revoke theo Mover entitlement, không chờ threshold. |
-| **DA-12** | Leaver account enabled còn PAT. | Leaver security/JML priority, xử lý credential/session. |
-| **DA-13** | User ACTIVE dùng daily login, admin entitlement không dùng. | UNUSED_ENTITLEMENT finding, không dormant account. |
-| **DA-14** | Một Person có hai accounts local/SSO. | Tách account IDs, nối Person đúng nguồn. |
-| **DA-15** | Email được tái cấp cho Person khác. | Không merge accounts/persons theo email đơn lẻ. |
-| **DA-16** | Rehire Engagement E2, old session/token E1. | Old credential/session không được tái kích hoạt. |
-| **DA-17** | Contractor đã hết hợp đồng nhưng vẫn login. | Contractor termination workflow, không chỉ dormancy. |
-| **DA-18** | Partner federated account không có IdP logs nội bộ. | UNKNOWN/đối chiếu SP/partner evidence, không vội dormant. |
-| **DA-19** | Workload chạy theo quý, không use 60 ngày. | Dựa expected cadence và owner exception, tránh auto-disable. |
-| **DA-20** | Workload ownerTeam đã bị xóa, credential còn enabled. | Orphan/high-priority review và kiểm dependency. |
-| **DA-21** | PAT cá nhân vẫn gọi API sau khi owner Leaver. | Finding residual access, credential migration/revoke. |
-| **DA-22** | Break-glass hiếm khi dùng, readiness hợp lệ. | Không auto-disable, vẫn giám sát usage/expiry. |
-| **DA-23** | Break-glass dùng không có incident phê duyệt. | Security alert/independent review. |
-| **DA-24** | Device retired nhưng certificate còn hợp lệ. | Device/PKI revoke workflow, không chỉ user dormancy. |
-| **DA-25** | App-local admin không xuất hiện trong IdP inventory. | Discovery bổ sung local account/path. |
-| **DA-26** | SCIM `active=false` được ACK nhưng local session còn. | Không báo verified cho tới khi target access được chặn hoặc giới hạn công bố. |
-| **DA-27** | SaaS group removed, direct local role còn. | Reconciliation phát hiện effective grant tồn dư. |
-| **DA-28** | Reviewer overdue, không trả lời. | Escalation theo policy; không auto-approve. |
-| **DA-29** | Người có hai account tự approve giữ role đặc quyền. | SoD conflict được phát hiện qua canonical Person. |
-| **DA-30** | Approved exception hết expiry. | Cần review/revoke, không auto-gia hạn vô hạn. |
-| **DA-31** | Re-enable dormant human account. | Identity proofing, current approval/role, new credential/session. |
-| **DA-32** | Disable service principal đang có dependency critical. | Pre-action dependency gate/owner validation, không phá job ngoài policy. |
-| **DA-33** | Source logs mất một tenant trong 90 ngày. | UNKNOWN/coverage alert, không coi không hoạt động. |
-| **DA-34** | Event duplicate do retry. | Dedup không đếm thành activity riêng và giữ provenance. |
-| **DA-35** | Account enabled ở tenant A, disabled ở tenant B. | Tách trạng thái theo target/tenant, không báo globally disabled. |
-| **DA-36** | Revoke requested nhưng target API vẫn chấp nhận token. | FAILED/OPEN residual access, không VERIFIED. |
-| **DA-37** | Tài khoản đã disabled nhưng còn ở audit retention. | Không nhầm record lưu trữ với account có quyền. |
-| **DA-38** | Test detection 90 ngày nhưng log history mới 30 ngày. | Insufficient coverage/threshold, không fabricated result. |
-| **DA-39** | Role không dùng nhưng account có tác vụ hợp lệ. | Least privilege role cleanup, không account disable. |
-| **DA-40** | Null lastUsed, createdAt có trước Start date còn xa. | Preboarding logic, không lấy createdAt làm baseline hợp lệ. |
+| ID | Preconditions & Test Actions in Authorized Environment | Expected |
+|---|---|---|
+| **DA-01** | Enabled human account, 120 days no qualified use, complete coverage, 90-day threshold. | DORMANT_CANDIDATE + review, not auto-deleted. |
+| **DA-02** | Human account with valid login yesterday. | ACTIVE_OBSERVED, not misclassified dormant. |
+| **DA-03** | Account has no login yet verified API activity yesterday. | Do not declare entire principal inactive; classify interactive use separately. |
+| **DA-04** | Account has 100 recent failed logins, no successful use. | Does not reset dormancy clock; raises separate security finding. |
+| **DA-05** | MFA challenge sent, unverified. | Does not count as qualified successful login. |
+| **DA-06** | SaaS `lastLogin=null` yet source lacks historical coverage. | UNKNOWN_INSUFFICIENT_COVERAGE. |
+| **DA-07** | IdP SSO success and SP actions this week, old SP lastLogin. | Correlation uses actual app activity, no auto-disable. |
+| **DA-08** | Qualified use event arrives late before disable step. | Pre-action recheck cancels/adjusts remediation per policy. |
+| **DA-09** | Joiner before Start date, no login yet. | PREBOARDING, not routine dormant. |
+| **DA-10** | Joiner past Start date without login, complete coverage. | NEVER_USED_CANDIDATE, check onboarding/helpdesk. |
+| **DA-11** | Mover keeps old admin group, recently unused. | Review/revoke per Mover entitlements without waiting for threshold. |
+| **DA-12** | Enabled Leaver account retains PAT. | Leaver security/JML priority, handle credentials/sessions. |
+| **DA-13** | ACTIVE user logs in daily, unused admin entitlement. | UNUSED_ENTITLEMENT finding, not dormant account. |
+| **DA-14** | One Person has two local/SSO accounts. | Separate account IDs, link to authoritative Person. |
+| **DA-15** | Email reassigned to another Person. | Do not merge accounts/persons by email alone. |
+| **DA-16** | Rehire Engagement E2, old E1 session/token. | Old credentials/sessions must not reactivate. |
+| **DA-17** | Contractor past contract expiry still logging in. | Contractor termination workflow, not just dormancy. |
+| **DA-18** | Federated partner account without internal IdP logs. | UNKNOWN/check SP/partner evidence, do not rush dormancy. |
+| **DA-19** | Quarterly workload, 60 days without use. | Use expected cadence and owner exception, avoid auto-disable. |
+| **DA-20** | Workload ownerTeam deleted, credential still enabled. | Orphan/high-priority review and dependency check. |
+| **DA-21** | Personal PAT still calls API after owner Leaver. | Residual access finding, credential migration/revocation. |
+| **DA-22** | Break-glass rarely used, valid readiness. | No auto-disable; continue monitoring usage/expiry. |
+| **DA-23** | Break-glass used without approved incident. | Security alert/independent review. |
+| **DA-24** | Device retired yet certificate still valid. | Device/PKI revocation workflow, not just user dormancy. |
+| **DA-25** | App-local admin missing from IdP inventory. | Discovery adds local account/path. |
+| **DA-26** | SCIM `active=false` ACKed yet local session remains. | Do not mark verified until target access is blocked or scope disclosed. |
+| **DA-27** | SaaS group removed, direct local role remains. | Reconciliation detects residual effective grant. |
+| **DA-28** | Overdue reviewer, no response. | Escalate per policy; never auto-approve. |
+| **DA-29** | Person with two accounts self-approves keeping privileged role. | SoD conflict caught via canonical Person. |
+| **DA-30** | Approved exception expires. | Require review/revoke; never auto-renew indefinitely. |
+| **DA-31** | Re-enable dormant human account. | Identity proofing, current approval/roles, new credentials/sessions. |
+| **DA-32** | Disabling service principal with critical dependencies. | Pre-action dependency gate/owner validation, avoid breaking valid jobs. |
+| **DA-33** | Source logs missing for one tenant over 90 days. | UNKNOWN/coverage alert, do not treat as zero activity. |
+| **DA-34** | Duplicate events from retries. | Deduplicate without counting twice while keeping provenance. |
+| **DA-35** | Account enabled in tenant A, disabled in tenant B. | Separate status per target/tenant, do not report globally disabled. |
+| **DA-36** | Revoke requested yet target API still accepts token. | FAILED/OPEN residual access, not VERIFIED. |
+| **DA-37** | Disabled account still present in audit retention. | Do not confuse archive record with active permissioned account. |
+| **DA-38** | Testing 90-day detection with only 30 days of log history. | Insufficient coverage/threshold, not fabricated outcome. |
+| **DA-39** | Unused role yet account has valid duties. | Least-privilege role cleanup, not account disablement. |
+| **DA-40** | Null lastUsed, createdAt well before future Start date. | Preboarding logic, do not treat createdAt as active baseline. |
 
-### 36.1. Các bất biến quan trọng
+### 36.1. Key Invariants
 
 ~~~text
 Leaver effective revoke must not wait for dormant threshold.
@@ -1420,44 +1420,44 @@ Review overdue does not equal approved exception.
 Verified revoke requires scope-specific target evidence.
 ~~~
 
-### 36.2. Kiểm cả đường hợp lệ
+### 36.2. Test Legitimate Paths Too
 
-Nếu rule chỉ kiểm negative cases, nó có thể disable mọi thứ và đạt tỷ lệ “không còn dormant account” giả tạo. Cần kiểm **người dùng hợp lệ, job theo quý và break-glass** vẫn có đường sử dụng theo policy, đồng thời **Leaver và account không cần** bị xử lý đúng.
+Testing only negative cases allows a rule that disables everything to claim a fake "zero dormant accounts" score. Verify **legitimate users, quarterly jobs, and break-glass** retain policy-compliant paths while **Leavers and unneeded accounts** are handled properly.
 
-### 36.3. Kiểm thử có kiểm soát
+### 36.3. Controlled Testing
 
-Dùng tenant staging, account giả, token/credential thử nghiệm, calendar fixture và audit giả. Không thử credential người khác hoặc vô hiệu production service để chứng minh detector. Sau khi test, cleanup và readback mọi grant, token, account, exception do test tạo ra.
+Use staging tenants, dummy accounts, test tokens/credentials, calendar fixtures, and mock audits. Never test with other people's credentials or disable production services to prove a detector. After testing, clean up and read back all test grants, tokens, accounts, and exceptions.
 
 
-## 37. KPI và báo cáo Dormant account monitoring
+## 37. Dormant Account Monitoring KPIs and Reporting
 
-Chỉ số phải đo được **độ bao phủ, chất lượng phân loại, xử lý quyền thực tế và rủi ro**, không chỉ số lượng account đã disable.
+Metrics must measure **coverage, classification quality, actual permission handling, and risk**, not just disabled account counts.
 
-### 37.1. KPI gợi ý
+### 37.1. Suggested KPIs
 
-| KPI | Định nghĩa/diễn giải | Lưu ý |
-| --- | --- | --- |
-| **Account inventory coverage** | Accounts/principals thuộc phạm vi đã được kiểm kê ÷ population nguồn có thẩm quyền. | Cần inventory độc lập, không lấy chính mẫu đã ingest làm mẫu số. |
-| **Activity evidence coverage** | Accounts có đủ qualified activity sources cho policy window ÷ accounts cần giám sát. | Không tính `lastLogin=null` là đủ coverage. |
-| **Dormant candidate rate** | Candidates được phát hiện ÷ accounts in-scope có evidence đủ. | Không trộn UNKNOWN vào dormant. |
-| **Verified dormant rate** | Findings được reviewer xác nhận dormant ÷ findings có đủ kết luận. | Phụ thuộc sampling/risk tier. |
-| **Never-used rate** | Accounts đã qua grace mà chưa qualified use ÷ accounts trong nhóm phù hợp. | Không đưa preboarding vào denominator sai. |
-| **Orphaned account rate** | Accounts không có owner có thẩm quyền ÷ in-scope accounts. | Đặc biệt quan trọng với local admin và workload. |
-| **Dormant privileged exposure** | Enabled privileged dormant accounts hoặc grants có quyền nhạy cảm. | Nên báo cả số đường quyền thực tế. |
-| **Post-Leaver residual access** | Accounts/credentials/resources còn cho phép sau termination trái policy. | Đo theo effectiveAt và PEP evidence. |
-| **Review completion SLA** | Findings được xử lý đúng hạn ÷ findings đến hạn. | Không tính auto-approved overdue. |
-| **Owner response latency** | Từ notify tới decision hợp lệ. | Nên tách app owner, manager, sponsor. |
-| **Disable/deprovision success** | Targets đạt trạng thái mong đợi và readback ÷ targets cần xử lý. | Provider ACK không tính VERIFIED. |
-| **Effective revoke verification** | Access paths xác minh không còn dùng được ÷ required paths. | Tách PATH_UNVERIFIABLE. |
-| **Session/token residual** | Token/API/session còn được chấp nhận sau action phải revoke. | Rủi ro thường bị bỏ sót. |
-| **False dormant findings** | Findings được chứng minh sai do telemetry hoặc account purpose ÷ findings đủ kết luận. | Xem nguồn lỗi và sửa detector. |
-| **Special account exception hygiene** | Break-glass/seasonal exceptions có owner, expiry, controls ÷ tổng cần ngoại lệ. | Giữ special account vẫn phải review. |
-| **Telemetry freshness / gaps** | Delay và missing windows theo IdP/app/PAM/API. | Không suy 0 activity khi collector outage. |
-| **Service dependency incidents** | Sự cố job/app do disable nhầm account. | Cần tính risk của automation. |
-| **Recovery/re-enable compliance** | Reactivations có identity/approval/credential/role review đầy đủ ÷ lần kích hoạt lại. | Tránh hồi sinh quyền E1. |
-| **License reclamation** | Licenses được thu hồi sau verified deprovision. | Chỉ là lợi ích bổ sung, không thay security objectives. |
+| KPI | Definition/Interpretation | Note |
+|---|---|---|
+| **Account inventory coverage** | Inventoried in-scope accounts/principals ÷ authoritative source population. | Requires independent inventory, not ingested sample as denominator. |
+| **Activity evidence coverage** | Accounts with sufficient qualified activity sources for policy window ÷ monitored accounts. | Do not count `lastLogin=null` as sufficient coverage. |
+| **Dormant candidate rate** | Detected candidates ÷ in-scope accounts with sufficient evidence. | Never mix UNKNOWN into dormant. |
+| **Verified dormant rate** | Findings confirmed dormant by reviewers ÷ findings with conclusive outcomes. | Depends on sampling/risk tier. |
+| **Never-used rate** | Accounts past grace without qualified use ÷ accounts in relevant cohort. | Exclude preboarding from improper denominators. |
+| **Orphaned account rate** | Accounts lacking authoritative owner ÷ in-scope accounts. | Especially crucial for local admins and workloads. |
+| **Dormant privileged exposure** | Enabled privileged dormant accounts or grants with sensitive rights. | Should also report count of effective permission paths. |
+| **Post-Leaver residual access** | Accounts/credentials/resources still permitted post-termination against policy. | Measure by effectiveAt and PEP evidence. |
+| **Review completion SLA** | Findings resolved on time ÷ findings due. | Exclude auto-approved overdues. |
+| **Owner response latency** | From notification to valid decision. | Separate app owners, managers, sponsors. |
+| **Disable/deprovision success** | Targets reaching expected state and readback ÷ targets requiring action. | Provider ACK does not count as VERIFIED. |
+| **Effective revoke verification** | Access paths verified unusable ÷ required paths. | Separate PATH_UNVERIFIABLE. |
+| **Session/token residual** | Tokens/APIs/sessions still accepted after revocation actions. | Frequently missed risk. |
+| **False dormant findings** | Findings proven wrong by telemetry or account purpose ÷ conclusive findings. | Trace error source and fix detector. |
+| **Special account exception hygiene** | Break-glass/seasonal exceptions with owner, expiry, controls ÷ total needing exception. | Special accounts still require review. |
+| **Telemetry freshness / gaps** | Lag and missing windows per IdP/app/PAM/API. | Never infer 0 activity during collector outages. |
+| **Service dependency incidents** | Job/app outages from mistakenly disabling accounts. | Track automation risk. |
+| **Recovery/re-enable compliance** | Reactivations with complete identity/approval/credential/role review ÷ total reactivations. | Prevent resurrecting E1 privileges. |
+| **License reclamation** | Licenses reclaimed after verified deprovisioning. | Secondary benefit only, never replaces security goals. |
 
-### 37.2. Một bản báo cáo giả định
+### 37.2. Hypothetical Report
 
 ~~~text
 DORMANT ACCOUNT MONITORING — EXAMPLE ONLY
@@ -1493,217 +1493,217 @@ Priorities:
   4. Verify outstanding deprovision paths before reporting closure.
 ~~~
 
-**Tất cả số liệu là giả định**. Phần `Candidate review outcomes` có tổng 500 (260 + 80 + 60 + 100), tương ứng 400 dormant candidates + 100 never-used candidates; `remediation` 180 + 80 = 260 confirmed no-longer-required. Không được kết luận “100% account an toàn” vì còn 400 accounts thiếu evidence và hai quyền Leaver đã xác nhận tồn dư.
+**All figures are hypothetical.** `Candidate review outcomes` total 500 (260 + 80 + 60 + 100), matching 400 dormant candidates + 100 never-used candidates; `remediation` 180 + 80 = 260 confirmed no-longer-required. One cannot claim "100% of accounts safe" because 400 accounts lack evidence and two Leaver privileged paths are confirmed residual.
 
-### 37.3. Những mẫu số phải được công bố
+### 37.3. Denominators That Must Be Disclosed
 
-- Ứng dụng, tenant, IdP và loại principal nào thuộc phạm vi?
-- Coverage kỳ nào, nguồn nào đủ dữ liệu?
-- Ngưỡng nào dùng cho account người, privileged và workload?
-- Tài khoản disabled có được đếm trong denominator?
-- Có bao nhiêu local admin/PAT ngoài inventory?
-- Bao nhiêu finding chỉ là candidate, bao nhiêu đã xác minh?
-- Có đường credential/session chưa đọc lại được không?
+- Which apps, tenants, IdPs, and principal types are in scope?
+- Which coverage period and which sources have complete data?
+- Which thresholds apply to humans, privileged accounts, and workloads?
+- Are disabled accounts included in the denominator?
+- How many local admins/PATs remain outside inventory?
+- How many findings are candidates vs verified?
+- Are there credential/session paths that could not be read back?
 
-### 37.4. KPI theo mức rủi ro
+### 37.4. Risk-Tiered KPIs
 
-Một tỷ lệ dormant 5% toàn hệ thống có thể ít quan trọng hơn **một orphaned production admin account**. Báo cáo nên có phân nhóm theo **privileged, resource sensitivity, JML status, credential exposure và độ chắc của evidence**, tránh chỉ nêu trung bình tổng.
+A 5% overall dormancy rate may matter far less than **one orphaned production admin account**. Reports should break down by **privileged status, resource sensitivity, JML state, credential exposure, and evidence certainty**, avoiding raw overall averages alone.
 
-## 38. Runbook điều tra và xử lý dormant account
+## 38. Runbook for Investigating and Handling Dormant Accounts
 
-### Bước 1 — Xác định finding, scope và trạng thái nguồn
+### Step 1 — Identify Finding, Scope, and Source State
 
-Thu:
+Gather:
 - `findingId`, `policyVersion`, `evaluatedAt`.
-- `issuerId/tenantId/accountId` và target application.
+- `issuerId/tenantId/accountId` and target application.
 - `principalType`, owner/Person/Engagement/workload.
-- `lastQualifiedUseAt`, loại nguồn và cửa sổ coverage.
-- Account state, entitlement, credential/session refs, risk tier.
+- `lastQualifiedUseAt`, source type, and coverage window.
+- Account state, entitlements, credential/session refs, risk tier.
 
-**Không đưa password, PAT, access/refresh token hoặc session cookie vào ticket.**
+**Never put passwords, PATs, access/refresh tokens, or session cookies into tickets.**
 
-### Bước 2 — Kiểm độ tin cậy của kết luận dormant
+### Step 2 — Verify Reliability of Dormancy Conclusion
 
-Tìm bằng chứng:
-- SSO/app local login, resource actions và token use.
-- Job logs, API gateway, STS/PKI đối với workload.
-- MDM/device logs nếu liên quan (nhưng không lấy heartbeat làm activity của human).
-- Pipeline lag, missed pages, rate limits, retention và source schema.
-- Account migration/rename/tenant scope làm activity không khớp IDs.
+Gather evidence:
+- SSO/app local logins, resource actions, and token use.
+- Job logs, API gateway, STS/PKI for workloads.
+- MDM/device logs if relevant (never treating heartbeats as human activity).
+- Pipeline lag, missed pages, rate limits, retention, and source schemas.
+- Account migrations/renames/tenant scopes mismatching IDs.
 
-Nếu thiếu coverage, chuyển `UNKNOWN_INSUFFICIENT_COVERAGE`, không khẳng định dormant.
+If coverage is insufficient, transition to `UNKNOWN_INSUFFICIENT_COVERAGE`; do not assert dormant.
 
-### Bước 3 — Kiểm authoritative lifecycle
+### Step 3 — Verify Authoritative Lifecycle
 
-- **Leaver/contract expired:** chuyển workflow thu hồi theo effectiveAt.
-- **Mover:** thu hồi quyền không còn cần, kể cả khi account hoạt động.
-- **Joiner/preboarding:** phân biệt chưa bắt đầu với never-used sau activation.
-- **Rehire:** xác minh Engagement mới và role mới.
-- **Service/workload:** ownerTeam, mục đích, lịch và dependencies.
-- **Break-glass:** phân loại riêng, kiểm readiness và bất kỳ lần dùng bất thường.
+- **Leaver/contract expired:** route to revocation workflow per effectiveAt.
+- **Mover:** revoke unneeded permissions even if the account is active.
+- **Joiner/preboarding:** distinguish not-yet-started from never-used post-activation.
+- **Rehire:** verify new Engagement and new roles.
+- **Service/workload:** ownerTeam, purpose, schedule, and dependencies.
+- **Break-glass:** classify separately, verify readiness and any unusual usage.
 
-### Bước 4 — Đánh giá privilege và tác động
+### Step 4 — Assess Privileges and Impact
 
-Rà soát:
-- RBAC/ABAC roles trực tiếp/lồng nhau.
-- PAM/JIT standing eligibility, active elevation, vault/SSH keys.
-- API/PAT, refresh/access token family, device certificates.
-- Local admin, alternate sign-in, shared technical credentials.
-- Dữ liệu nhạy cảm, production/OT availability và người bị ảnh hưởng.
+Review:
+- Direct/nested RBAC/ABAC roles.
+- PAM/JIT standing eligibility, active elevations, vault/SSH keys.
+- API/PATs, refresh/access token families, device certificates.
+- Local admins, alternate sign-ins, shared technical credentials.
+- Sensitive data, production/OT availability, and impacted people.
 
-### Bước 5 — Thông báo và review có trách nhiệm
+### Step 5 — Accountable Notification and Review
 
-Gửi finding có evidence refs tới owner được xác minh. Đặt hạn, escalation và SoD theo mức risk. Khi owner xác nhận vẫn cần, ghi **reason, scope, next review**; khi không cần, mở remediation. Không biến silence thành keep/disable vô điều kiện ngoài policy.
+Send findings with evidence refs to verified owners. Set deadlines, escalation, and SoD per risk tier. When owners confirm still needed, record **reason, scope, next review**; when unneeded, open remediation. Never let silence become unconditional keep/disable outside policy.
 
-### Bước 6 — Thực hiện thao tác có kiểm soát
+### Step 6 — Execute Controlled Actions
 
-Theo mức rủi ro và khả năng target:
-- Remove role/entitlement không dùng.
-- Restrict hoặc disable login cho account không còn cần.
-- Revoke API keys/PAT/refresh tokens/session và PAM eligibility tương ứng.
-- Rotate service credentials khi migration.
-- Deprovision/delete theo retention và quy trình được duyệt.
-- Bảo đảm khả năng audit và cơ chế recovery hợp lệ.
+Per risk level and target capability:
+- Remove unused roles/entitlements.
+- Restrict or disable logins for unneeded accounts.
+- Revoke API keys/PATs/refresh tokens/sessions and matching PAM eligibility.
+- Rotate service credentials on migration.
+- Deprovision/delete per retention and approved workflows.
+- Preserve auditability and valid recovery mechanisms.
 
-### Bước 7 — Readback và kiểm effective access
+### Step 7 — Readback and Effective Access Checks
 
-Chỉ kết luận `REVOKED_VERIFIED` trong scope khi đã có bằng chứng:
-- Account/role state đúng ở target.
-- Các credential/session liên quan đã bị revoke theo khả năng hệ thống.
-- API/PEP không còn cho hành động trái policy trong các test được ủy quyền.
-- Các đường chưa kiểm được có exception, owner và mitigation.
-- Không còn jobs/credential bị bỏ sót ngoài phạm vi phát hiện.
+Conclude `REVOKED_VERIFIED` within scope only with evidence that:
+- Account/role state is accurate at target.
+- Related credentials/sessions were revoked per system capabilities.
+- API/PEP no longer permits out-of-policy actions in authorized tests.
+- Unverifiable paths carry exceptions, owners, and mitigations.
+- No jobs/credentials were overlooked outside detection scope.
 
-### Bước 8 — Đóng và cải tiến
+### Step 8 — Close and Improve
 
-Lưu evidence, root cause, chủ thể được xác minh, kết quả user/owner, timestamps, policy, target và audit. Nếu source sai, cập nhật data contract và chạy lại detector; nếu Leaver có quyền dư, sửa JML reconciliation/connector/session handling.
+Store evidence, root cause, verified subjects, user/owner outcomes, timestamps, policies, targets, and audits. If sources erred, update data contracts and rerun detectors; if Leavers retained rights, fix JML reconciliation/connectors/session handling.
 
-## 39. Phân công trách nhiệm (Operating model)
+## 39. Operating Model and Responsibilities
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| **HRIS/People Ops** | Person, Engagement, Start/End/Move dates, nhân sự và contractor status. |
-| **IAM/IGA** | Inventory/linking, access review, entitlement, JML deprovision workflow. |
+| Role | Responsibility |
+|---|---|
+| **HRIS/People Ops** | Person, Engagement, Start/End/Move dates, employee and contractor status. |
+| **IAM/IGA** | Inventory/linking, access reviews, entitlements, JML deprovision workflows. |
 | **IdP/Directory owner** | Account sign-in state, auth evidence, session/token behavior. |
-| **Application/SaaS owner** | Account/local auth, app activity semantics, business need, target readback. |
+| **Application/SaaS owner** | Local accounts/auth, app activity semantics, business need, target readback. |
 | **PAM/Privileged owner** | Admin/break-glass classification, privilege grants, JIT evidence. |
-| **Workload/Platform owner** | Service principal, job calendar, deployment, credential lifecycle. |
-| **UEM/EDR/PKI owner** | Device identity, machine certificates, posture và revocation evidence. |
-| **SOC/Detection** | Dormant account misuse, suspicious reactivation, compromised credentials. |
+| **Workload/Platform owner** | Service principals, job calendars, deployments, credential lifecycles. |
+| **UEM/EDR/PKI owner** | Device identities, machine certificates, posture, revocation evidence. |
+| **SOC/Detection** | Dormant account misuse, suspicious reactivations, compromised credentials. |
 | **Data/SIEM engineering** | Activity collection, normalization, timestamps, source health, dedup. |
-| **Security/Risk governance** | Threshold, exception, risk tiers, SoD, policy approval, residual risk. |
-| **Compliance/Privacy** | Purpose/retention, data minimization, access controls và audit. |
-| **Internal Audit** | Đánh giá bằng chứng và hiệu lực kiểm soát một cách độc lập. |
+| **Security/Risk governance** | Thresholds, exceptions, risk tiers, SoD, policy approvals, residual risk. |
+| **Compliance/Privacy** | Purpose/retention, data minimization, access controls, audits. |
+| **Internal Audit** | Independent evaluation of evidence and control effectiveness. |
 
-### 39.1. Nguồn có thẩm quyền phải theo thuộc tính
+### 39.1. Authoritative Sources Must Be Per-Attribute
 
-HRIS có thể là authoritative cho Engagement; app owner cho business purpose; IdP cho authentication event; API gateway cho resource use; PKI cho certificate; PAM cho privilege; asset inventory cho device ownership. **Không có một bảng duy nhất tự đáng tin về mọi thuộc tính**.
+HRIS may be authoritative for Engagements; app owners for business purpose; IdP for authentication events; API gateway for resource use; PKI for certificates; PAM for privileges; asset inventory for device ownership. **No single table is inherently trustworthy for every attribute.**
 
-### 39.2. Quản trị thay đổi
+### 39.2. Change Management
 
-Khi thay đổi IdP/SSO connector, thêm SaaS app, sửa token TTL, migrate tenant, đổi SCIM mapping hoặc giới thiệu máy chạy job theo lịch, phải cập nhật:
-- Activity semantics và source inventory.
+When changing IdP/SSO connectors, onboarding SaaS apps, altering token TTLs, migrating tenants, updating SCIM mappings, or introducing scheduled job runners, update:
+- Activity semantics and source inventory.
 - Account identity correlation.
-- Policy thresholds và exceptions.
-- Regression tests cho detection/revoke.
-- Report scope/denominator và data retention.
-- Owner và escalation routes.
+- Policy thresholds and exceptions.
+- Regression tests for detection/revocation.
+- Report scope/denominators and data retention.
+- Owners and escalation routes.
 
-### 39.3. Quy tắc release kiểm soát
+### 39.3. Controlled Rollout Rules
 
-Không nên triển khai auto-disable diện rộng nếu:
-- Chưa chứng minh coverage của activity sources.
-- Không có inventory của workload/break-glass.
-- Chưa kiểm cách cứu service quan trọng khi bị khóa nhầm.
-- JML effectiveAt hoặc identity mapping chưa tin cậy.
-- Thiếu dry run/shadow findings và manual review cho high-risk.
-- Không thể kiểm được kết quả ở target.
+Do not deploy broad auto-disablement unless:
+- Activity source coverage is proven.
+- Workload/break-glass inventories exist.
+- Recovery procedures for accidentally locked critical services are tested.
+- JML effectiveAt and identity mappings are reliable.
+- Dry runs/shadow findings and manual reviews for high-risk accounts are in place.
+- Target outcomes can be verified.
 
-## 40. Những sai lầm thường gặp khi giám sát dormant account
+## 40. Common Mistakes in Dormant Account Monitoring
 
-| Sai lầm | Hậu quả | Cách khắc phục |
-| --- | --- | --- |
-| **Null lastLogin = account never used.** | Khóa nhầm do thiếu telemetry. | Kiểm history, data semantics, coverage. |
-| **Dùng một ngưỡng cho mọi loại principal.** | Break-glass/service theo quý bị khóa. | Policy theo principalType, purpose và risk. |
-| **Dùng failed logins làm activity.** | Tấn công khiến account thoát dormant. | Chỉ qualified successful use; failures là security signals. |
-| **Chỉ kiểm IdP.** | Bỏ SaaS local, PAT, SSH/DB và API access. | Inventory mọi auth/credential path. |
-| **SSO login = mọi app được sử dụng.** | Tính active sai cho unused SaaS accounts. | App/RP/resource usage evidence. |
-| **Không login = không còn credential activity.** | PAT/refresh token vẫn dùng. | Token/API/workload audit. |
-| **Chỉ dùng email làm khóa.** | Nhầm Person khi rename/rehire. | Issuer/tenant/stable IDs và Engagement. |
-| **Chờ 90 ngày xử lý Leaver.** | Quyền tồn dư sau termination. | JML hard revoke ưu tiên. |
-| **Chờ dormant mới rà soát admin grant.** | Privilege creep kéo dài. | Continuous/access review theo role/SoD. |
-| **Disable break-glass vì hiếm dùng.** | Mất kênh khôi phục sự cố. | Dedicated readiness/exemption policy. |
-| **Disable service principal vì không interactive login.** | Gián đoạn production job. | Expected cadence, job/API use, dependency analysis. |
-| **Không xét Start date.** | Preboarding bị coi dormant. | Lifecycle-aware baseline. |
-| **Tự approve khi owner không trả lời.** | Giữ quyền vô hạn. | Escalation, risk-based policy. |
-| **Cho owner tự giữ quyền admin vô thời hạn.** | SoD/self-approval risk. | Independent approval, expiry. |
-| **SCIM ACK = đã revoke mọi quyền.** | Session/API key còn hoạt động. | Target readback, PEP verification. |
-| **Chỉ xóa account mà không revoke token.** | Access paths tiếp tục hoạt động. | Credential/session/grant inventory. |
-| **Re-enable với roles cũ.** | Rehire/đổi nhiệm vụ kế thừa quyền dư. | Identity proofing + current role approval. |
-| **Data collector outage ⇒ không có activity.** | False dormant findings diện rộng. | Source heartbeat/coverage validation. |
-| **Chỉ báo tỷ lệ dormant toàn hệ thống.** | Che admin/Leaver critical findings. | Risk-tiered KPI và paths. |
-| **Xóa record audit khi deprovision.** | Mất truy vết incident. | Tombstone/evidence retention theo policy. |
-| **Thu thập quá mức hành vi người dùng.** | Privacy/exposure risk. | Purpose limitation, minimization, access audit. |
-| **Coi reviewer ACK là quyền thực tế đã mất.** | Kết luận closure sai. | Verify effective access ở target. |
+| Mistake | Consequence | Remedy |
+|---|---|---|
+| **Null lastLogin = account never used.** | Erroneous locks due to missing telemetry. | Check history, data semantics, coverage. |
+| **One threshold for all principal types.** | Break-glass/quarterly services get locked. | Policies by principalType, purpose, and risk. |
+| **Counting failed logins as activity.** | Attacks reset dormancy clocks. | Qualified successful use only; failures are security signals. |
+| **Checking IdP only.** | Misses SaaS local, PATs, SSH/DB, API access. | Inventory all auth/credential paths. |
+| **SSO login = every app used.** | Falsely marks unused SaaS accounts active. | App/RP/resource usage evidence. |
+| **No login = no credential activity.** | PATs/refresh tokens still run. | Token/API/workload audits. |
+| **Email as sole join key.** | Misidentifies Persons on rename/rehire. | Issuer/tenant/stable IDs and Engagements. |
+| **Waiting 90 days for Leavers.** | Residual access post-termination. | Prioritize JML hard revocations. |
+| **Waiting for dormancy to review admin grants.** | Privilege creep persists. | Continuous/role/SoD access reviews. |
+| **Disabling break-glass for rare use.** | Loses incident recovery channel. | Dedicated readiness/exemption policies. |
+| **Disabling service principals lacking interactive login.** | Production job outages. | Expected cadence, job/API use, dependency analysis. |
+| **Ignoring Start date.** | Preboarding flagged dormant. | Lifecycle-aware baselines. |
+| **Auto-approving when owners fail to reply.** | Indefinite permission retention. | Escalation, risk-based policies. |
+| **Letting owners self-retain indefinite admin rights.** | SoD/self-approval risk. | Independent approvals, expiries. |
+| **SCIM ACK = all permissions revoked.** | Sessions/API keys stay active. | Target readback, PEP verification. |
+| **Deleting accounts without revoking tokens.** | Access paths keep working. | Credential/session/grant inventory. |
+| **Re-enabling with old roles.** | Rehires/transfers inherit excess rights. | Identity proofing + current role approvals. |
+| **Collector outage ⇒ zero activity.** | Widespread false dormancy findings. | Source heartbeats/coverage validation. |
+| **Reporting system-wide dormancy rate only.** | Masks critical admin/Leaver findings. | Risk-tiered KPIs and paths. |
+| **Deleting audit records on deprovision.** | Breaks incident traceability. | Tombstones/evidence retention per policy. |
+| **Over-collecting user behavior.** | Privacy/exposure risk. | Purpose limitation, minimization, access audits. |
+| **Treating reviewer ACK as access gone.** | False closure verdicts. | Verify effective access at targets. |
 
-## 41. Checklist triển khai Dormant account monitoring
+## 41. Dormant Account Monitoring Implementation Checklist
 
-### 41.1. Inventory và danh tính
+### 41.1. Inventory and Identity
 
-1. Đã kiểm kê account ở **IdP, directory, SaaS, PAM, API, cloud/workload và local auth paths** chưa?
-2. Có phân biệt **HUMAN, CONTRACTOR/GUEST, PRIVILEGED, EMERGENCY, SERVICE/WORKLOAD và DEVICE** không?
-3. Mỗi account có **issuer/tenant/accountId** ổn định và không gộp theo email đơn lẻ không?
-4. Account human có **Person/Engagement** current/previous được xác minh không?
-5. Account workload có **ownerTeam, purpose, expected cadence và dependencies** không?
-6. Có phát hiện **orphan account** và **unused entitlement** riêng với dormant account không?
+1. Have accounts been inventoried across **IdP, directory, SaaS, PAM, APIs, cloud/workloads, and local auth paths**?
+2. Are **HUMAN, CONTRACTOR/GUEST, PRIVILEGED, EMERGENCY, SERVICE/WORKLOAD, and DEVICE** distinguished?
+3. Does every account have stable **issuer/tenant/accountId** without merging by email alone?
+4. Do human accounts link to verified current/past **Person/Engagement**?
+5. Do workload accounts record **ownerTeam, purpose, expected cadence, and dependencies**?
+6. Are **orphan accounts** and **unused entitlements** detected separately from dormant accounts?
 
-### 41.2. Hoạt động và chứng cứ
+### 41.2. Activity and Evidence
 
-7. Mỗi source có định nghĩa rõ `lastLogin`/`lastUsed`/`lastActivity` và interactive/non-interactive không?
-8. Có dữ liệu **app/API/session/token/privileged/workload use** khi cần không?
-9. Có loại **failed login, MFA challenge sent, device heartbeat** khỏi qualified human use khi policy yêu cầu không?
-10. Có biết **observation window đầy đủ, retention, ingestion lag và source outage** không?
-11. `NULL` hoặc không có log có được phân biệt **NEVER_USED** với **UNKNOWN** không?
-12. Có phân biệt **eventTime, effectiveAt, ingestedAt, evaluatedAt và timezone** không?
-13. Có dedup/retry handling và cập nhật finding khi late event đến không?
-14. Có kiểm proof/provenance và bảo vệ log khỏi spoof/tamper không?
+7. Does every source clearly define `lastLogin`/`lastUsed`/`lastActivity` and interactive vs non-interactive?
+8. Is **app/API/session/token/privileged/workload usage** data available where needed?
+9. Are **failed logins, sent MFA challenges, and device heartbeats** excluded from qualified human use per policy?
+10. Are **full observation windows, retention, ingestion lag, and source outages** tracked?
+11. Are `NULL` or missing logs separated between **NEVER_USED** and **UNKNOWN**?
+12. Are **eventTime, effectiveAt, ingestedAt, evaluatedAt, and timezones** separated?
+13. Are deduplication/retry handling and finding updates on late events implemented?
+14. Are provenance verified and logs protected against spoofing/tampering?
 
-### 41.3. JML và các account đặc biệt
+### 41.3. JML and Special Accounts
 
-15. Joiner trước Start date có được phân biệt với never-used sau activation không?
-16. Mover có rà soát **unused old role/privilege** không cần chờ dormant threshold không?
-17. Leaver và contractor expired có được **hard-revoke** theo effectiveAt không?
-18. Rehire có **Engagement mới**, credentials/roles/current approvals được kiểm lại không?
-19. Tài khoản break-glass có **readiness, independent review và alert**, không auto-disable không?
-20. Service/workload có **expected schedule, API/token use và ownerTeam** phù hợp không?
-21. Device/machine account có xét **asset lifecycle, credential/PKI và UEM telemetry** riêng không?
-22. Có rà soát **PAM JIT/standing admin, SoD và direct grants** không?
-23. Có phát hiện PAT/API key thuộc Person Leaver vẫn hoạt động không?
+15. Are Joiners before Start date distinguished from never-used post-activation?
+16. Do Movers review **unused old roles/privileges** without waiting for dormancy thresholds?
+17. Are Leavers and expired contractors **hard-revoked** per effectiveAt?
+18. Do Rehires undergo **new Engagement**, credential/role/current approval re-verification?
+19. Do break-glass accounts have **readiness, independent reviews, and alerts**, never auto-disabled?
+20. Do services/workloads have appropriate **expected schedules, API/token use, and ownerTeams**?
+21. Do device/machine accounts separately account for **asset lifecycle, credentials/PKI, and UEM telemetry**?
+22. Are **PAM JIT/standing admins, SoD, and direct grants** reviewed?
+23. Are PATs/API keys belonging to Leaver Persons detected if still active?
 
-### 41.4. Workflow và thu hồi
+### 41.4. Workflow and Revocation
 
-24. Candidate có **review owner, dueAt, policyVersion, riskTier và evidence refs** không?
-25. Reviewer không trả lời có được **escalate**, không auto-approve, theo policy không?
-26. Exception có **mục đích, owner, scope, expiry và compensating controls** không?
-27. Có pre-action recheck để tránh khóa account vừa có qualified activity không?
-28. Trước khi disable service principal có **dependency validation và kế hoạch an toàn** không?
-29. Có phân biệt **remove role, restrict, disable, revoke sessions/keys, delete và archive** không?
-30. SCIM/IdP/PAM actions có được **readback target state** không?
-31. Có kiểm **API/session/token/credential effective denial** theo phạm vi phù hợp không?
-32. Các đường `UNVERIFIABLE` có ticket, owner, mitigation và dueAt không?
-33. Re-enable có **identity proofing, approval, least privilege, credential rotation và new session** không?
+24. Do candidates carry **review owner, dueAt, policyVersion, riskTier, and evidence refs**?
+25. Are non-responding reviewers **escalated** rather than auto-approved per policy?
+26. Do exceptions record **purpose, owner, scope, expiry, and compensating controls**?
+27. Is there a pre-action recheck to avoid locking accounts with fresh qualified activity?
+28. Before disabling service principals, are **dependency validation and safety plans** required?
+29. Are **role removal, restriction, disablement, session/key revocation, deletion, and archiving** distinct?
+30. Do SCIM/IdP/PAM actions perform **target state readback**?
+31. Is **API/session/token/credential effective denial** verified within appropriate scope?
+32. Do `UNVERIFIABLE` paths receive tickets, owners, mitigations, and dueAt?
+33. Does re-enabling require **identity proofing, approvals, least privilege, credential rotation, and new sessions**?
 
-### 41.5. Kiểm thử, đo lường và dữ liệu
+### 41.5. Testing, Measurement, and Data
 
-34. Có test positive/negative cho **human active, Leaver, preboarding, privileged, break-glass, workload theo mùa** không?
-35. Có test **null lastLogin, outage, delayed event, duplicate, cross-tenant mapping** không?
-36. Có test **SCIM ACK nhưng token còn dùng**, quyền direct grant và session API không?
-37. KPI có nêu **mẫu số, coverage, UNKNOWN, risk tier và effective revocation** không?
-38. Có bảo vệ **PII, raw secrets, audit trail, retention và export** đúng quy định không?
-39. Có review source schema/policy sau **IdP/SSO/SCIM/app migration** không?
-40. Có xác minh cleanup của test accounts/credentials và không làm gián đoạn service thực không?
+34. Are there positive/negative tests for **active humans, Leavers, preboarding, privileged, break-glass, and seasonal workloads**?
+35. Are there tests for **null lastLogin, outages, delayed events, duplicates, and cross-tenant mappings**?
+36. Are there tests for **SCIM ACK with usable tokens**, direct grants, and API sessions?
+37. Do KPIs state **denominators, coverage, UNKNOWN, risk tiers, and effective revocations**?
+38. Are **PII, raw secrets, audit trails, retention, and exports** protected per policy?
+39. Are source schemas/policies reviewed after **IdP/SSO/SCIM/app migrations**?
+40. Is cleanup of test accounts/credentials verified without disrupting live services?
 
-## 42. Kết luận: Dormant account là dấu hiệu phải xác minh, không phải lý do khóa tự động
+## 42. Conclusion: Dormancy Is a Signal to Verify, Not an Automatic Lock Trigger
 
 ~~~text
 ACCOUNT INVENTORY
@@ -1730,5 +1730,4 @@ EFFECTIVE-ACCESS READBACK & AUDIT
     Verified deny, open gaps, evidence and KPI
 ~~~
 
-**Ghi nhớ:** **Dormant account là tài khoản được nhận diện ít hoặc không có hoạt động hợp lệ trong một cửa sổ được chính sách định nghĩa và có chứng cứ quan sát đủ tin cậy**. Nó **khác** tài khoản disabled, orphaned, never-used, quyền ít dùng hay credential máy hoạt động theo lịch. Phải tách **interactive login** khỏi **SSO, API/token, PAM và workload use**, không suy `lastLogin=null` thành “không bao giờ dùng”. Trong IAM **Joiner–Mover–Leaver**, sự kiện **Leaver/Mover và thu hồi quyền tồn dư** có thể cần xử lý ngay, không được đợi ngưỡng dormant. Với **break-glass, service account, Rehire và guest**, cần chính sách riêng, ownership, dependency và ngoại lệ có hạn. Việc xử lý chỉ hoàn chỉnh khi **IdP/SSO/SCIM/RBAC/ABAC/PAM, session/credential và các resource/API thực sự đã thực thi kết quả**, được kiểm chứng bằng readback, log, review và KPI có mẫu số/độ bao phủ rõ ràng.
-
+**Takeaway:** **A dormant account is one observed with little or no valid activity within a policy-defined window backed by sufficiently reliable observation evidence.** It **differs** from disabled, orphaned, never-used accounts, rarely used permissions, or scheduled machine credentials. Separate **interactive logins** from **SSO, API/token, PAM, and workload usage**, and never equate `lastLogin=null` with "never used." In **Joiner–Mover–Leaver** IAM, **Leaver/Mover events and residual permission revocations** often demand immediate action without waiting for dormancy thresholds. **Break-glass, service accounts, Rehires, and guests** require dedicated policies, ownership, dependency checks, and time-bound exceptions. Remediation is complete only when **IdP/SSO/SCIM/RBAC/ABAC/PAM, sessions/credentials, and target resources/APIs have actually enforced the outcome**, verified via readback, logs, reviews, and KPIs with transparent denominators and coverage.

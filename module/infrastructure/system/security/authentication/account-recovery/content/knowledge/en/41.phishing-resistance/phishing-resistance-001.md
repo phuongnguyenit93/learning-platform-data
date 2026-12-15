@@ -1,129 +1,129 @@
-# Recovery message authenticity — Tính xác thực của thông điệp khôi phục
+# Recovery message authenticity
 
-Một thông điệp khôi phục tài khoản thường xuất hiện đúng lúc người dùng lo lắng vì mất mật khẩu, điện thoại, MFA hoặc passkey. Người dùng có thể chấp nhận một hướng dẫn bất thường chỉ vì nó hứa giúp lấy lại quyền truy cập. Vì vậy, thông điệp này vừa là phương tiện hỗ trợ vừa là bề mặt tấn công.
+An account recovery message often arrives at the exact moment a user is anxious about losing a password, phone, MFA, or passkey. The user may accept an unusual instruction simply because it promises to restore access. Therefore, this message is both a support mechanism and an attack surface.
 
-**Recovery message authenticity** là khả năng xác minh nguồn phát hành và tính toàn vẹn phù hợp của thông điệp, đồng thời đối chiếu nó với một yêu cầu khôi phục cụ thể. Mục tiêu thiết kế là giúp người nhận hiểu ai đang liên hệ, việc gì được đề nghị và nơi nào được phép tiếp nhận bí mật khôi phục.
+**Recovery message authenticity** is the ability to verify the issuing source and appropriate integrity of a message, while correlating it with a specific recovery request. The design goal is to help the recipient understand who is contacting them, what action is being proposed, and where recovery secrets are permitted to be received.
 
-Bài học tập trung vào email, SMS và thông báo ứng dụng trong luồng khôi phục. Các mẫu nội dung, thời hạn và kiến trúc dưới đây là thiết kế minh họa; chúng cần được điều chỉnh theo rủi ro của dịch vụ.
+This lesson focuses on email, SMS, and in-app notifications in the recovery flow. The content templates, expiration times, and architectures below are illustrative designs; they must be adjusted according to the service's risk profile.
 
-## 1. Ba câu hỏi phải được tách biệt
+## 1. Three questions that must be separated
 
-| Câu hỏi | Bằng chứng liên quan | Điều chưa thể kết luận |
+| Question | Relevant evidence | What cannot be concluded yet |
 | --- | --- | --- |
-| Thông điệp có được phát hành qua hạ tầng được tổ chức cho phép không? | Xác thực miền gửi, quyền của dịch vụ gửi, dữ liệu sự kiện nội bộ | Chính chủ đã yêu cầu khôi phục |
-| Thông điệp có thuộc giao dịch đang xử lý không? | Loại thao tác, mã yêu cầu, thời điểm, trạng thái phía máy chủ | Người đang đọc là chủ tài khoản |
-| Người yêu cầu có đủ điều kiện thực hiện thay đổi không? | Bằng chứng khôi phục và chính sách xác minh tương ứng | Mọi session hoặc phương thức xác thực cũ đều an toàn |
+| Was the message issued through infrastructure authorized by the organization? | Sending domain authentication, sending service authorization, internal event data | The legitimate owner requested recovery |
+| Does the message belong to an active transaction? | Operation type, request ID, timestamp, server-side state | The person reading it is the account owner |
+| Is the requester eligible to perform the change? | Recovery evidence and corresponding verification policy | All old sessions or authentication methods are safe |
 
-Một email hoàn toàn thật vẫn có thể được gửi vì kẻ tấn công nhập địa chỉ của nạn nhân vào chức năng quên mật khẩu. Ngược lại, một email giả có thể chứa đúng tên, địa chỉ và thông tin thiết bị lấy từ nguồn khác.
+A completely genuine email can still be sent because an attacker entered the victim's address into the forgot-password feature. Conversely, a fake email can contain the exact name, address, and device details obtained from another source.
 
-Do đó, đừng suy luận:
+Therefore, do not infer:
 
 ```text
-Thư trông đúng thương hiệu
-    ⇒ thư thật
-    ⇒ yêu cầu do chính chủ tạo
-    ⇒ được phép xóa MFA
+Message looks on-brand
+    ⇒ genuine message
+    ⇒ request created by the legitimate owner
+    ⇒ allowed to remove MFA
 ```
 
-Mỗi mũi tên cần một cơ chế xác minh riêng. Logo, văn phong và chữ ký cuối thư chỉ hỗ trợ nhận diện, không phải bằng chứng cấp quyền.
+Each arrow requires its own verification mechanism. Logos, tone of voice, and email footers only assist identification; they are not authorization evidence.
 
-## 2. Kịch bản tấn công: dùng thông điệp thật làm đạo cụ
+## 2. Attack scenario: using a real message as a prop
 
-Lan nhận email đặt lại mật khẩu từ đúng dịch vụ. Ngay sau đó, một người gọi điện tự xưng nhân viên hỗ trợ và nói: “Tôi vừa gửi thư xác minh, hãy đọc mã để hủy yêu cầu bất thường”.
+Lan receives a password reset email from the genuine service. Immediately afterward, someone calls claiming to be support staff and says: "I just sent a verification email, please read the code to cancel the unusual request."
 
-Diễn biến thực tế có thể là:
+The actual sequence of events may be:
 
-1. Kẻ tấn công khởi tạo yêu cầu khôi phục cho tài khoản của Lan.
-2. Hệ thống gửi thông điệp thật đến kênh đã đăng ký.
-3. Kẻ tấn công dùng sự xuất hiện của thư để tăng độ tin cậy cho cuộc gọi.
-4. Lan chuyển mã hoặc đường dẫn cho người gọi.
-5. Người gọi dùng bí mật vừa nhận để tiếp tục luồng khôi phục.
+1. The attacker initiates a recovery request for Lan's account.
+2. The system sends a genuine message to the registered channel.
+3. The attacker uses the appearance of the email to increase the credibility of the call.
+4. Lan gives the code or link to the caller.
+5. The caller uses the received secret to continue the recovery flow.
 
-Sự cố không đòi hỏi giả mạo miền gửi. Thiết kế cần ngăn việc chuyển từ “tôi nhận được một thông điệp thật” sang “người đang gọi cho tôi có quyền xử lý tài khoản”.
+The incident does not require spoofing the sending domain. The design needs to prevent jumping from "I received a real message" to "the person calling me is authorized to handle the account."
 
-Một quy ước hữu ích cho dịch vụ là: nhân viên hỗ trợ không thu mật khẩu, OTP, recovery code hoặc đường dẫn khôi phục qua điện thoại, email trả lời hay chat. Nếu cần xác minh trong quy trình hỗ trợ, người dùng thao tác trong giao diện chính thức đã được mở độc lập.
+A useful convention for the service is: support staff do not collect passwords, OTPs, recovery codes, or recovery links over the phone, reply emails, or chat. If verification is needed in the support process, the user operates within an independently opened official interface.
 
-## 3. Chuỗi tin cậy từ sự kiện đến thao tác
+## 3. Trust chain from event to action
 
-Một kiến trúc minh họa có thể tách các thành phần như sau:
+An illustrative architecture can separate components as follows:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant R as Recovery Service
-    participant S as Kho trạng thái
-    participant M as Dịch vụ gửi
-    participant O as Ứng dụng hoặc website chính thức
-    U->>R: Bắt đầu yêu cầu
-    R->>S: Lưu giao dịch, mục đích, kênh nhận, hạn dùng
-    R->>M: Gửi theo template và cấu hình tin cậy
-    M-->>U: Thông điệp khôi phục
-    U->>O: Mở kênh chính thức và đối chiếu yêu cầu
-    O->>S: Kiểm tra giao dịch và bằng chứng
-    S-->>O: Trạng thái và quyền được phép
-    O-->>U: Hiển thị bước tiếp theo
+    participant S as State Store
+    participant M as Sending Service
+    participant O as Official App or Website
+    U->>R: Start request
+    R->>S: Store transaction, purpose, recipient channel, expiration
+    R->>M: Send using trusted template and configuration
+    M-->>U: Recovery message
+    U->>O: Open official channel and cross-check request
+    O->>S: Verify transaction and evidence
+    S-->>O: Status and permitted actions
+    O-->>U: Display next step
 ```
 
-Các ranh giới cần chú ý:
+Boundaries to keep in mind:
 
-- Client có thể yêu cầu bắt đầu khôi phục, nhưng không được tự quyết định miền gửi, URL hành động hoặc địa chỉ nhận thay thế.
-- Dịch vụ gửi chỉ chuyển thông điệp; webhook báo đã giao không có nghĩa người nhận đã chứng minh danh tính.
-- Giao diện tiếp nhận mã phải kiểm tra trạng thái phía máy chủ; văn bản trong thư không phải nguồn chuẩn về quyền khôi phục.
-- Một màn hình hiển thị lịch sử yêu cầu khi chưa đăng nhập cũng phải được bảo vệ để không tiết lộ thông tin tài khoản cho người ngoài.
+- The client may request to start recovery, but must not determine the sending domain, action URL, or alternative recipient address.
+- The sending service only delivers messages; a delivery webhook does not mean the recipient has proven their identity.
+- The code-entry interface must check server-side state; text in the message is not the authoritative source of recovery permissions.
+- A screen displaying request history when unauthenticated must also be protected so it does not leak account information to outsiders.
 
-Nếu người dùng mở website bằng bookmark hoặc tự nhập địa chỉ đã biết, dịch vụ vẫn cần một cách tiếp tục phù hợp: nhập mã tại luồng chính thức, sử dụng bằng chứng dự phòng hoặc làm quy trình hỗ trợ. Không nên thiết kế phương án xác minh độc lập chỉ tồn tại trên giấy.
+If the user opens the website via a bookmark or types a known address manually, the service still needs a suitable way to proceed: entering a code in the official flow, using backup evidence, or going through a support workflow. Do not design an independent verification option that only exists on paper.
 
-## 4. Xác thực email: hiểu đúng SPF, DKIM và DMARC
+## 4. Email authentication: understanding SPF, DKIM, and DMARC properly
 
-Ba cơ chế có vai trò khác nhau:
+The three mechanisms serve different roles:
 
-| Cơ chế | Ý nghĩa chính | Giới hạn cần nhớ |
+| Mechanism | Primary meaning | Limitations to remember |
 | --- | --- | --- |
-| SPF | Kiểm tra máy gửi có được miền dùng trong SMTP cho phép không | Không tự xác thực tên hiển thị người gửi; không phải cơ chế ký nội dung |
-| DKIM | Chữ ký của miền ký trên các phần thông điệp được bao phủ | Miền ký có thể khác miền người đọc thấy; không chứng minh yêu cầu là chính đáng |
-| DMARC | Yêu cầu SPF hoặc DKIM hợp lệ và có alignment với miền trong From | Không đảm bảo nội dung an toàn hoặc chủ tài khoản đã yêu cầu khôi phục |
+| SPF | Checks whether the sending host is authorized by the domain used in SMTP | Does not authenticate the sender's display name; not a content-signing mechanism |
+| DKIM | Signature of the signing domain over covered message parts | The signing domain may differ from the domain the reader sees; does not prove the request is legitimate |
+| DMARC | Requires valid SPF or DKIM with alignment to the domain in the From header | Does not guarantee the content is safe or that the account owner requested recovery |
 
-Các mô tả giao thức tương ứng nằm trong [RFC 7208 về SPF](https://www.rfc-editor.org/rfc/rfc7208.html), [RFC 6376 về DKIM](https://www.rfc-editor.org/rfc/rfc6376.html) và [RFC 9989 về DMARC](https://www.rfc-editor.org/rfc/rfc9989.html). RFC 9989 nêu rõ rằng DMARC pass không phải bảo đảm thông điệp an toàn.
+The corresponding protocol specifications are in [RFC 7208 on SPF](https://www.rfc-editor.org/rfc/rfc7208.html), [RFC 6376 on DKIM](https://www.rfc-editor.org/rfc/rfc6376.html), and [RFC 9989 on DMARC](https://www.rfc-editor.org/rfc/rfc9989.html). RFC 9989 explicitly notes that a DMARC pass does not guarantee a message is safe.
 
-Ví dụ, thư từ một miền gần giống thương hiệu do kẻ tấn công sở hữu có thể vượt qua xác thực cho chính miền đó. Ngoài ra, nếu tài khoản gửi thư hợp lệ bị chiếm đoạt, các kiểm tra miền gửi không tự phát hiện được ý đồ của từng thông điệp.
+For example, an email from a lookalike domain owned by an attacker can pass authentication for that domain itself. Additionally, if a legitimate sending account is compromised, sending-domain checks cannot automatically detect the intent of individual messages.
 
-### Cách áp dụng trong hệ thống khôi phục
+### How to apply in a recovery system
 
-Trong thiết kế minh họa, tổ chức chọn một danh tính gửi ổn định, chẳng hạn `security@notify.example.com`, quản lý nhà cung cấp gửi thư và khóa ký như tài sản bảo mật. Mỗi nguồn gửi hợp lệ được kiểm kê trước khi tăng mức thực thi chính sách nhận thư.
+In the illustrative design, the organization selects a stable sending identity, such as `security@notify.example.com`, and manages mail providers and signing keys as security assets. Every legitimate sending source is inventoried before tightening receiving-policy enforcement.
 
-Không nên chuyển chính sách một cách máy móc khiến thư khôi phục hợp lệ bị chặn hàng loạt. Cũng không nên hạ mức kiểm soát vô thời hạn chỉ để duy trì một tích hợp gửi thư chưa được quản lý.
+Do not switch policies mechanically in a way that causes legitimate recovery emails to be blocked en masse. Likewise, do not downgrade controls indefinitely just to keep an unmanaged email integration running.
 
-Các kết quả xác thực phải được diễn giải từ hạ tầng nhận thư đáng tin cậy. Dòng chữ “đã xác minh” hoặc một khối header được chép vào thân thư không có giá trị tương đương.
+Authentication results must be interpreted by trusted receiving infrastructure. A "verified" label or a header block copied into the email body has no equivalent value.
 
-## 5. URL hành động phải đến từ cấu hình tin cậy
+## 5. Action URLs must come from trusted configuration
 
-Một thông điệp có nguồn gửi hợp lệ vẫn nguy hiểm nếu đường dẫn của nó được tạo từ dữ liệu client. Chẳng hạn, dịch vụ lấy `Host` của request để dựng link; kẻ tấn công có thể khiến hệ thống gửi thư thật nhưng chứa URL do họ lựa chọn nếu chuỗi proxy và ứng dụng không kiểm soát đúng header.
+A message with a legitimate sending source is still dangerous if its link is constructed from client data. For example, if the service reads the request's `Host` header to build the link, an attacker can cause the system to send a genuine email containing a URL of their choosing if the proxy and application chain do not properly control headers.
 
-OWASP khuyến nghị tạo URL HTTPS từ giá trị cố định hoặc danh sách miền tin cậy, không dựa trực tiếp vào Host header; token cần sinh ngẫu nhiên an toàn, hết hạn và dùng một lần. Trang khôi phục nên dùng `Referrer-Policy: no-referrer` để hạn chế rò rỉ qua referrer. Xem [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends constructing HTTPS URLs from a fixed value or a list of trusted domains, rather than relying directly on the Host header; tokens should be cryptographically random, expire, and be single-use. The recovery page should use `Referrer-Policy: no-referrer` to limit leakage via the referrer. See [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Với hệ thống minh họa, quyết định thiết kế là:
+For the illustrative system, the design decisions are:
 
-- Origin công khai được cấu hình là `https://accounts.example.com`.
-- Route hành động nằm trong tập được dịch vụ sở hữu.
-- Client không gửi `recoveryBaseUrl`, `sender`, `replyTo` hoặc `redirectUrl` tùy ý.
-- Trang xử lý không chuyển tiếp token sang website ngoài.
-- Tính năng rút gọn link và theo dõi click của nhà cung cấp gửi được tắt riêng cho thông điệp chứa bí mật khôi phục.
+- The public origin is configured as `https://accounts.example.com`.
+- Action routes belong to a set owned by the service.
+- The client does not send arbitrary `recoveryBaseUrl`, `sender`, `replyTo`, or `redirectUrl` values.
+- The handling page does not forward tokens to external websites.
+- Link shortening and click tracking features of the sending provider are specifically disabled for messages containing recovery secrets.
 
-So sánh các URL:
+URL comparison:
 
-| URL minh họa | Cách hiểu |
+| Illustrative URL | How to interpret |
 | --- | --- |
-| `https://accounts.example.com/recovery/continue` | Host khớp cấu hình ví dụ; máy chủ vẫn phải kiểm tra giao dịch |
-| `https://accounts.example.com.attacker.example/recovery` | Host thuộc `attacker.example`, không phải `example.com` |
-| `https://accounts.example.com@attacker.example/recovery` | Host là `attacker.example`; phần trước dấu @ không phải host |
-| `https://accounts.example.com/redirect?next=...` | Host ban đầu đúng nhưng đích chuyển hướng còn phải được kiểm soát |
-| `https://short.example/abc` | Người đọc khó nhận biết đích thực từ thông điệp |
+| `https://accounts.example.com/recovery/continue` | Host matches example configuration; server must still verify the transaction |
+| `https://accounts.example.com.attacker.example/recovery` | Host belongs to `attacker.example`, not `example.com` |
+| `https://accounts.example.com@attacker.example/recovery` | Host is `attacker.example`; the part before `@` is not the host |
+| `https://accounts.example.com/redirect?next=...` | Initial host is correct, but the redirect target must still be controlled |
+| `https://short.example/abc` | Readers cannot easily identify the true destination from the message |
 
-HTTPS bảo vệ kết nối tới host đang truy cập; nó không xác nhận host đó là thương hiệu mà người dùng định liên hệ.
+HTTPS protects the connection to the accessed host; it does not confirm that the host is the brand the user intends to contact.
 
-### Ví dụ Java: cố định nơi tiếp nhận
+### Java example: fixing the destination
 
-Đoạn sau chỉ minh họa dựng URI từ origin và route cố định. Nó giả định token đã được dịch vụ sinh bằng CSPRNG và mã hóa Base64 URL không padding.
+The following snippet only illustrates constructing a URI from a fixed origin and route. It assumes the token has already been generated by the service using a CSPRNG and encoded in URL-safe Base64 without padding.
 
 ```java
 import java.net.URI;
@@ -154,53 +154,53 @@ public final class RecoveryLinkFactory {
 }
 ```
 
-Độ dài 43 ký tự trong ví dụ tương ứng biểu diễn Base64 URL không padding của 32 byte. Kiểm tra định dạng không chứng minh token đã được phát hành, còn hạn hoặc thuộc đúng tài khoản; endpoint tiếp nhận phải làm những việc đó.
+The 43-character length in the example corresponds to the unpadded Base64 URL representation of 32 bytes. Format validation does not prove the token was issued, is unexpired, or belongs to the right account; the receiving endpoint must perform those checks.
 
-Không thêm tham số `host` từ request vào factory chỉ để hỗ trợ nhiều tenant. Với nhiều tenant, máy chủ nên chọn cấu hình đã phê duyệt từ định danh tenant được xác lập tin cậy.
+Do not add a `host` parameter from the request to the factory just to support multi-tenancy. For multi-tenancy, the server should select an approved configuration from a reliably established tenant identifier.
 
-## 6. Thiết kế nội dung giúp người dùng kiểm tra
+## 6. Designing content to help users verify
 
-Một thông điệp tốt trả lời được: thao tác gì, khi nào, cho tài khoản nào ở mức thông tin tối thiểu và người nhận nên làm gì nếu không chủ động yêu cầu.
+A good message answers: what operation, when, for which account at a minimal disclosure level, and what the recipient should do if they did not initiate the request.
 
-Ví dụ nội dung cho dịch vụ giả định:
+Example content for a hypothetical service:
 
 ```text
-Tiêu đề: Yêu cầu đặt lại mật khẩu
+Subject: Password reset request
 
-Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản p***@example.net
-lúc 09:20 ngày 23/11/2026, giờ Việt Nam.
+We received a password reset request for account p***@example.net
+at 09:20 on 23/11/2026, Vietnam time.
 
-Mã tham chiếu yêu cầu: RQ-7K2M
-Đường dẫn tiếp tục có hiệu lực đến 09:35 cùng ngày.
-Nơi xử lý: accounts.example.com
+Request reference code: RQ-7K2M
+The continuation link is valid until 09:35 on the same day.
+Processing location: accounts.example.com
 
-Nếu bạn đã yêu cầu, hãy tiếp tục trong luồng khôi phục chính thức.
-Không gửi mã hoặc đường dẫn này cho bất kỳ ai, kể cả người tự xưng hỗ trợ.
+If you made this request, please continue in the official recovery flow.
+Do not send this code or link to anyone, including people claiming to be support.
 
-Nếu bạn không yêu cầu, không tiếp tục thao tác.
-Hãy mở ứng dụng đã cài hoặc địa chỉ dịch vụ bạn đã lưu để kiểm tra bảo mật.
-Việc nhận thư này không có nghĩa mật khẩu của bạn đã được thay đổi.
+If you did not make this request, do not proceed.
+Open the installed app or your saved service address to check security.
+Receiving this message does not mean your password has been changed.
 ```
 
-Trong bản gửi thực tế, link chứa token có thể được đặt trong nút hành động và bản plain text tương ứng. Phần nêu `accounts.example.com` chỉ là ví dụ; tổ chức phải dùng miền thật do mình quản lý.
+In an actual transmission, the link containing the token can be placed in an action button and its corresponding plain-text version. The mention of `accounts.example.com` is only an example; the organization must use a real domain it manages.
 
-Mã tham chiếu như `RQ-7K2M` phục vụ đối chiếu và hỗ trợ, **không phải bí mật chứng minh danh tính**. Nếu một mã được dùng để cấp quyền thì nó phải được quản lý như token, không được trình bày như mã công khai vô hại.
+A reference code like `RQ-7K2M` is for cross-checking and support, **not a secret proving identity**. If a code is used to grant authorization, it must be managed as a token and must not be presented as a harmless public code.
 
-Thời hạn 15 phút ở đây chỉ là ví dụ. Máy chủ phải quyết định hiệu lực theo trạng thái thật; email đến trễ không được làm thời hạn kéo dài.
+The 15-minute expiration here is only an example. The server must determine validity based on actual state; a delayed email must not extend the expiration window.
 
-### Những chi tiết nên tránh
+### Details to avoid
 
-- Gộp “đặt lại mật khẩu”, “xóa MFA” và “thay địa chỉ nhận” trong một nút mơ hồ như “xác minh tài khoản”.
-- Đe dọa khóa hoặc xóa tài khoản nếu người nhận không bấm ngay.
-- Yêu cầu trả lời thư bằng OTP, recovery code hoặc ảnh giấy tờ.
-- Chèn liên kết quảng cáo, tài liệu đính kèm hay mã QR không cần thiết vào thông điệp khôi phục.
-- Đưa tên thiết bị hoặc vị trí suy đoán thành khẳng định chắc chắn về danh tính.
+- Bundling "reset password", "remove MFA", and "change recipient address" under a vague button like "verify account".
+- Threatening to lock or delete the account if the recipient does not click immediately.
+- Asking to reply to the message with an OTP, recovery code, or photos of identity documents.
+- Inserting promotional links, attachments, or unnecessary QR codes into recovery messages.
+- Presenting a guessed device name or location as a definitive assertion of identity.
 
-Thông tin do client cung cấp, như tên hiển thị và mô tả thiết bị, phải được xem là dữ liệu không tin cậy. Trong HTML, dùng template có escape phù hợp; trong header, không ghép trực tiếp chuỗi có thể chứa CR/LF. Tốt hơn là thông điệp khôi phục không cần chứa nội dung tự do do người khởi tạo nhập vào.
+Client-supplied information, such as display names and device descriptions, must be treated as untrusted data. In HTML, use templates with proper escaping; in headers, do not directly concatenate strings that may contain CR/LF. Ideally, recovery messages do not need to contain free-form content entered by the initiator.
 
-## 7. Ràng buộc thông điệp với giao dịch phía máy chủ
+## 7. Binding the message to a server-side transaction
 
-Một bản ghi giao dịch minh họa có các thuộc tính sau:
+An illustrative transaction record has the following attributes:
 
 ```text
 RecoveryRequest
@@ -216,69 +216,69 @@ RecoveryRequest
   templateVersion
 ```
 
-`channelId` trỏ đến kênh đã được đăng ký và phù hợp chính sách khôi phục. Dịch vụ không chuyển sang địa chỉ do người đang yêu cầu vừa nhập chỉ vì địa chỉ cũ “không dùng được nữa”. Trường hợp mất kênh cần đi qua chính sách khôi phục riêng.
+`channelId` points to a channel that is already registered and compliant with the recovery policy. The service does not switch to an address newly entered by the requester just because the old address "no longer works." Lost-channel scenarios must go through a separate recovery policy.
 
-`channelVersionAtIssue` giúp phát hiện cấu hình kênh đã thay đổi trong lúc yêu cầu còn chờ. Với một thiết kế thận trọng, nếu phiên bản không còn phù hợp thì yêu cầu cũ bị dừng để đánh giá lại, thay vì gửi token tới một đích mới ngoài dự kiến.
+`channelVersionAtIssue` helps detect if the channel configuration changed while the request was pending. With a cautious design, if the version no longer matches, the old request is halted for re-evaluation instead of sending a token to an unexpected new destination.
 
-Mục đích cũng phải được ràng buộc. Token đặt lại mật khẩu không mặc nhiên cho phép đăng ký passkey mới hoặc xóa MFA. Trang đích hiển thị thao tác dựa trên bản ghi phía máy chủ, thay vì tin tham số `action` trong URL.
+The purpose must also be bound. A password reset token does not implicitly allow registering a new passkey or removing MFA. The landing page displays the operation based on the server-side record rather than trusting an `action` parameter in the URL.
 
-### Quyền của từng thành phần
+### Permissions of each component
 
-Một ranh giới quyền hợp lý là:
+A reasonable permission boundary is:
 
-- Recovery Service tạo và kiểm soát giao dịch.
-- Notification Service chỉ dựng nội dung từ template được duyệt và gửi tới đích đã được chọn hợp lệ.
-- Support Console tra cứu trạng thái theo quyền được cấp, không cho nhân viên đọc token thô.
-- Endpoint hoàn tất kiểm tra giao dịch và chuyển trạng thái nguyên tử để chống dùng lại.
+- Recovery Service creates and controls the transaction.
+- Notification Service only builds content from approved templates and sends it to a validly selected destination.
+- Support Console looks up status according to granted permissions, without letting staff read raw tokens.
+- Completion endpoint verifies the transaction and performs an atomic state transition to prevent reuse.
 
-Nếu token phải tồn tại tạm trong hàng đợi hoặc nhà cung cấp gửi thư, đường truyền và nơi lưu đó cần được bảo vệ, giới hạn quyền đọc và thời gian lưu. Việc cơ sở dữ liệu chính chỉ giữ digest không có nghĩa token không còn hiện diện ở nơi khác.
+If a token must exist temporarily in a queue or sending provider, that transit path and storage must be protected with restricted read access and retention limits. Storing only a digest in the primary database does not mean the token is absent elsewhere.
 
-### Mở link không đồng nghĩa chấp thuận thay đổi
+### Opening a link does not mean approving a change
 
-Bộ lọc thư hoặc công cụ xem trước có thể truy cập đường dẫn trước người dùng. Vì thế, thiết kế không nên đổi mật khẩu, xóa MFA hoặc gắn authenticator chỉ bởi một request GET.
+Mail filters or link preview tools may access URLs before the user does. Therefore, the design should not change passwords, remove MFA, or enroll authenticators solely on a GET request.
 
-GET có thể đưa người dùng tới trang giải thích và bước tiếp tục. Thao tác có tác động cần bước chủ động phù hợp, kiểm soát CSRF và kiểm tra trạng thái phía máy chủ. Nếu triển khai đổi token thành một session khôi phục giới hạn, phải thiết kế rõ cách tránh tiêu thụ token vô ích bởi trình quét và cách session đó chỉ có quyền cần thiết.
+A GET request can take the user to an explanation page and the continuation step. Impactful actions require an appropriate explicit step, CSRF protection, and server-side state verification. If exchanging the token for a limited recovery session is implemented, it must clearly design how to prevent scanners from needlessly consuming the token and ensure that session only has necessary permissions.
 
-Các biện pháp này giúp luồng hoạt động đúng, nhưng không biến việc bấm một link thành bằng chứng chống phishing bằng mật mã.
+These measures help the flow function properly, but they do not turn clicking a link into cryptographic phishing-resistant evidence.
 
-## 8. Khác biệt giữa email, SMS và thông báo ứng dụng
+## 8. Differences between email, SMS, and app notifications
 
-| Kênh | Rủi ro khi đánh giá tính xác thực | Hướng thiết kế minh họa |
+| Channel | Risks when assessing authenticity | Illustrative design direction |
 | --- | --- | --- |
-| Email | Tên hiển thị giả, miền gần giống, link bị viết lại, hộp thư bị chiếm | Quản lý miền gửi, đích link ổn định, có cách mở dịch vụ độc lập |
-| SMS | Tên người gửi hoặc số điện thoại dễ bị hiểu là bảo chứng; URL ngắn khó kiểm tra | Nội dung ngắn, nêu mục đích rõ, tránh yêu cầu chuyển mã cho người khác |
-| Push | Người dùng chấp thuận vì bị làm phiền; nội dung trên màn hình khóa có thể lộ | Ẩn bí mật, mở app chính thức, tải lại chi tiết từ máy chủ |
-| Hộp thư trong ứng dụng | Session có thể không còn đáng tin; thiết bị có thể đã mất | Kiểm tra quyền xem, thời điểm xác thực và chính sách cho hành động nhạy cảm |
+| Email | Spoofed display name, lookalike domain, rewritten links, compromised mailbox | Manage sending domain, stable link destination, provide an independent way to open the service |
+| SMS | Sender name or phone number easily mistaken for a guarantee; short URLs hard to inspect | Short content, state purpose clearly, avoid asking to forward codes to others |
+| Push | Users approve due to fatigue; lock screen content may leak | Hide secrets, open official app, reload details from server |
+| In-app inbox | Session may no longer be trusted; device may be lost | Check view permissions, authentication timestamp, and policy for sensitive actions |
 
-Với push, không cấp quyền thay đổi chỉ vì hệ điều hành đã hiển thị thông báo. Ứng dụng cần đọc lại sự kiện từ API tin cậy, kiểm tra quyền truy cập và cho người dùng xem chính xác loại thay đổi.
+For push notifications, do not grant permission to make changes merely because the OS displayed a notification. The app needs to re-read the event from a trusted API, check access permissions, and show the user the exact type of change.
 
-Nếu người dùng mất toàn bộ thiết bị, push không thể là lối tiếp tục duy nhất. Cũng không nên coi email và push là hai bằng chứng độc lập nếu cả hai đều bị chi phối bởi cùng một thiết bị đang nghi bị chiếm.
+If the user loses all devices, push cannot be the sole continuation path. Email and push should also not be treated as two independent pieces of evidence if both are controlled by the same device suspected of being compromised.
 
-## 9. Tính xác thực của thông điệp và phishing resistance
+## 9. Message authenticity and phishing resistance
 
-Một luồng email được vận hành tốt vẫn có thể bị lừa chuyển token sang người khác. DMARC, template rõ ràng và miền đích ổn định giảm nhiều rủi ro, nhưng không ràng buộc mật mã đầu ra xác thực với đúng phiên và đúng bên xác minh.
+A well-operated email flow can still be tricked into forwarding a token to someone else. DMARC, clear templates, and stable destination domains reduce many risks, but do not cryptographically bind the authentication output to the right session and the right verifier.
 
-NIST SP 800-63B-4 phân biệt cơ chế chống phishing dựa trên channel binding hoặc verifier name binding. Mã OTP nhập thủ công không được coi là chống phishing; WebAuthn là ví dụ cho ràng buộc theo tên bên xác minh. Xem [NIST, mục Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phish).
+NIST SP 800-63B-4 distinguishes phishing-resistant mechanisms based on channel binding or verifier name binding. Manually entered OTP codes are not considered phishing-resistant; WebAuthn is an example of verifier name binding. See [NIST, Phishing Resistance section](https://pages.nist.gov/800-63-4/sp800-63b.html#phish).
 
-Hệ quả thiết kế cho khôi phục tài khoản có passkey là: không suy ra chất lượng của đường khôi phục từ chất lượng của đường đăng nhập thường ngày. Nếu chỉ cần một link email để xóa mọi phương thức mạnh và gắn phương thức mới, khả năng bảo vệ tài khoản còn phụ thuộc vào chính sách khôi phục đó.
+The design implication for account recovery with passkeys is: do not infer the quality of the recovery path from the quality of the everyday sign-in path. If a single email link is enough to remove all strong factors and attach a new one, account protection still depends on that recovery policy.
 
-Trong thiết kế minh họa cho tài khoản rủi ro cao, email có thể thông báo hoặc mở quy trình, còn quyền thay authenticator cần bằng chứng bổ sung, đánh giá rủi ro hoặc quy trình hỗ trợ đã định nghĩa. Thông điệp phải nói đúng vai trò này, tránh khiến người dùng nghĩ rằng “xác nhận email” luôn đồng nghĩa “đủ quyền lấy lại toàn bộ tài khoản”.
+In an illustrative design for high-risk accounts, email may notify or open a workflow, while permission to replace an authenticator requires additional evidence, risk assessment, or a defined support procedure. The message must accurately state this role, avoiding leading users to think "confirming an email" always means "full authority to recover the entire account."
 
-## 10. Khi nhận thông điệp ngoài dự kiến
+## 10. When receiving an unexpected message
 
-Cần phân biệt hai tình huống.
+Two situations need to be distinguished.
 
-**Chỉ có yêu cầu được tạo:** thông báo rằng một yêu cầu khôi phục đã phát sinh, nhưng không khẳng định tài khoản đã bị chiếm. Người nhận không cần hoàn tất yêu cầu đó. Đừng tự động khóa tài khoản chỉ vì ai đó biết địa chỉ và liên tục yêu cầu khôi phục.
+**Only a request was created:** inform that a recovery request occurred, without asserting the account has been compromised. The recipient does not need to complete that request. Do not automatically lock the account just because someone knows the address and repeatedly requests recovery.
 
-**Có thay đổi đã hoàn tất:** thông báo phải nói rõ mật khẩu, MFA, passkey hoặc kênh khôi phục nào đã thay đổi ở mức tiết lộ phù hợp. Cách phản hồi sự cố cần dẫn người dùng về kênh hỗ trợ hoặc giao diện bảo mật chính thức.
+**A change has been completed:** the notification must clearly state which password, MFA, passkey, or recovery channel changed at an appropriate disclosure level. Incident response guidance needs to direct the user to the official support channel or security interface.
 
-Trong cả hai trường hợp, nên cho phép người nhận tự mở địa chỉ hoặc ứng dụng đã biết. FTC khuyến nghị liên hệ tổ chức bằng thông tin đã biết là thật khi nghi ngờ một thông điệp, thay vì dựa vào thông tin liên hệ nằm ngay trong thông điệp đó. Xem [Phishing scams can be hard to spot](https://consumer.ftc.gov/consumer-alerts/2024/12/phishing-scams-can-be-hard-spot).
+In both cases, allow the recipient to independently open a known address or app. The FTC recommends contacting organizations using known genuine contact information when suspecting a message, rather than relying on contact details inside that message itself. See [Phishing scams can be hard to spot](https://consumer.ftc.gov/consumer-alerts/2024/12/phishing-scams-can-be-hard-spot).
 
-Nút “không phải tôi” cũng là một thao tác cần thiết kế cẩn thận. Nếu bất kỳ người nào có link hoặc trình quét link đều có thể khóa tài khoản, tính năng chống lạm dụng lại trở thành công cụ từ chối dịch vụ. Có thể đưa người dùng tới trang đánh giá và hỗ trợ; quyền hủy yêu cầu, thu hồi session hoặc khóa tài khoản phải được xác định riêng.
+A "not me" button is also an action that requires careful design. If anyone with the link or a link scanner can lock the account, the anti-abuse feature becomes a denial-of-service tool. Users can be directed to a review and support page; authority to cancel requests, revoke sessions, or lock accounts must be defined separately.
 
-## 11. Quan sát vận hành mà không phát tán bí mật
+## 11. Operational observability without leaking secrets
 
-Tính xác thực còn phụ thuộc vào khả năng giải thích vì sao một thông điệp đã được gửi. Một mô hình sự kiện minh họa có thể ghi:
+Authenticity also depends on the ability to explain why a message was sent. An illustrative event model might record:
 
 ```json
 {
@@ -292,34 +292,34 @@ Tính xác thực còn phụ thuộc vào khả năng giải thích vì sao mộ
 }
 ```
 
-`ACCEPTED` chỉ mô tả nhà cung cấp đã nhận yêu cầu gửi. Các trạng thái giao thư, mở thư, bấm link và hoàn tất xác minh là những sự kiện khác nhau; không dùng một chỉ số thay cho tất cả.
+`ACCEPTED` only describes that the provider accepted the send request. Delivery, open, link-click, and verification completion statuses are distinct events; do not use a single metric to represent all of them.
 
-Không ghi token, mã xác thực hoặc URL khôi phục đầy đủ vào log. OWASP cũng khuyến nghị giới hạn dữ liệu địa chỉ email trong log và kiểm soát quyền truy cập dữ liệu liên quan. Xem [Email Validation and Verification — Logging and Monitoring](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html#logging-and-monitoring).
+Do not log tokens, verification codes, or full recovery URLs. OWASP also recommends limiting email address data in logs and controlling access to related data. See [Email Validation and Verification — Logging and Monitoring](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html#logging-and-monitoring).
 
-Trong kiến trúc minh họa, các điểm có thể lưu request như reverse proxy, APM, analytics, trace và công cụ hỗ trợ đều cần được cấu hình theo nguyên tắc đó. Tắt click tracking trong email không giải quyết việc token vẫn bị ghi tại access log của trang đích.
+In the illustrative architecture, points that may store requests—such as reverse proxies, APM, analytics, traces, and support tools—all need to be configured according to that principle. Disabling click tracking in email does not solve the issue of tokens still being recorded in the landing page's access logs.
 
-Có thể quan sát tần suất gửi theo tài khoản và kênh để phát hiện chiến dịch tạo thư thật làm mồi. Khi hạn chế gửi, cần thông báo rõ trạng thái cho người đang dùng luồng hợp lệ, tránh khiến họ chuyển sang tìm “hỗ trợ” qua một kênh lạ.
+Sending frequency per account and channel can be observed to detect campaigns generating genuine emails as bait. When rate-limiting sends, clearly communicate the status to users on legitimate flows so they are not driven to seek "support" through an unfamiliar channel.
 
-## 12. Ví dụ áp dụng: khôi phục MFA sau khi mất điện thoại
+## 12. Applied example: MFA recovery after losing a phone
 
-Một dịch vụ giả định nhận yêu cầu khôi phục MFA từ thiết bị mới. Email được gửi tới kênh đã đăng ký, có mã tham chiếu và hướng dẫn mở trang chính thức. Tại đó, hệ thống cho biết đây là yêu cầu khôi phục MFA, không phải yêu cầu đặt lại mật khẩu.
+A hypothetical service receives an MFA recovery request from a new device. An email is sent to the registered channel, containing a reference code and instructions to open the official page. There, the system indicates this is an MFA recovery request, not a password reset request.
 
-Có ba cách diễn giải:
+There are three ways to interpret this:
 
-| Tình huống | Điều hệ thống nên suy ra | Bước tiếp theo phù hợp |
+| Situation | What the system should infer | Appropriate next step |
 | --- | --- | --- |
-| Chủ tài khoản đã tạo yêu cầu và còn bằng chứng dự phòng | Có cơ sở để tiếp tục xác minh | Kiểm tra bằng chứng theo chính sách trước khi thay MFA |
-| Chủ tài khoản không tạo yêu cầu | Có yêu cầu ngoài dự kiến, chưa đủ kết luận bị chiếm | Không hoàn tất; mở luồng bảo mật hoặc hỗ trợ chính thức |
-| Một người gọi điện đòi đọc mã trong email | Có dấu hiệu thu thập bí mật qua kênh khác | Không chuyển mã; kết thúc trao đổi và liên hệ lại độc lập |
+| Account owner created the request and still has backup evidence | Basis to continue verification | Verify evidence according to policy before replacing MFA |
+| Account owner did not create the request | Unexpected request, insufficient to conclude compromise | Do not complete; open official security or support flow |
+| Someone calls demanding the code from the email | Sign of secret harvesting via another channel | Do not relay the code; end interaction and contact independently |
 
-Ngay cả khi email vượt qua kiểm tra miền gửi, hệ thống vẫn không bỏ qua kiểm tra bằng chứng. Ngay cả khi yêu cầu được hoàn tất hợp lệ, việc quản lý session cũ, phương thức bị mất và thông báo thay đổi vẫn phải theo chính sách hậu khôi phục.
+Even when the email passes sending-domain checks, the system still does not skip evidence verification. Even when the request is validly completed, managing old sessions, lost methods, and change notifications must still follow post-recovery policy.
 
-Điều cần giữ xuyên suốt là sự nhất quán: **thông điệp cho biết việc gì đang xảy ra; máy chủ quyết định việc gì được phép; người dùng có đường quay về kênh chính thức để tự xác minh**.
+What must remain consistent throughout is: **the message states what is happening; the server decides what is permitted; the user has a path back to the official channel to verify independently**.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): URL và token đặt lại mật khẩu.
-- [OWASP — Email Validation and Verification Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html): dữ liệu nhạy cảm trong luồng email và log.
-- [RFC 7208 — SPF](https://www.rfc-editor.org/rfc/rfc7208.html), [RFC 6376 — DKIM](https://www.rfc-editor.org/rfc/rfc6376.html), [RFC 9989 — DMARC](https://www.rfc-editor.org/rfc/rfc9989.html): ý nghĩa và giới hạn xác thực miền gửi.
-- [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html): chống phishing trong giao thức xác thực.
-- [FTC — Phishing scams can be hard to spot](https://consumer.ftc.gov/consumer-alerts/2024/12/phishing-scams-can-be-hard-spot): xác minh qua thông tin liên hệ đã biết.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): password reset URLs and tokens.
+- [OWASP — Email Validation and Verification Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html): sensitive data in email flows and logs.
+- [RFC 7208 — SPF](https://www.rfc-editor.org/rfc/rfc7208.html), [RFC 6376 — DKIM](https://www.rfc-editor.org/rfc/rfc6376.html), [RFC 9989 — DMARC](https://www.rfc-editor.org/rfc/rfc9989.html): meaning and limits of sending domain authentication.
+- [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html): phishing resistance in authentication protocols.
+- [FTC — Phishing scams can be hard to spot](https://consumer.ftc.gov/consumer-alerts/2024/12/phishing-scams-can-be-hard-spot): verifying via known contact information.

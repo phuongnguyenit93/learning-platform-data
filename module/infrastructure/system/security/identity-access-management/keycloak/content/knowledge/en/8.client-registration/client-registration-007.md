@@ -1,136 +1,136 @@
-# Root URL, Home URL và đường dẫn ứng dụng
+# Root URL, Home URL, and Application Paths
 
-Một client có thể có nhiều địa chỉ với nhiệm vụ khác nhau: địa chỉ gốc của ứng dụng, trang được mở khi người dùng chọn ứng dụng, callback nhận kết quả đăng nhập và nơi quay về sau logout. Trong Keycloak, **Root URL** và **Home URL** giúp mô tả địa chỉ của client, nhưng không thay thế danh sách redirect URI được phép hay cấu hình origin.
+A client can have multiple addresses serving different roles: the application's base address, the page opened when a user selects the application, the callback receiving login results, and the destination to return to after logout. In Keycloak, **Root URL** and **Home URL** help describe the client's address, but they do not replace the allowed redirect URI list or origin configuration.
 
-Bài học thuộc chương **Đăng ký client**, tập trung vào cách đặt địa chỉ ứng dụng rõ ràng, xử lý đường dẫn con và kiểm tra hành vi sau reverse proxy. Nội dung áp dụng cho hệ thống danh tính tập trung và nhiều nền tảng ứng dụng, không phụ thuộc ngôn ngữ hay framework bảo mật.
+This lesson belongs to the **Client Registration** chapter and focuses on setting clear application addresses, handling subpaths, and verifying behavior behind a reverse proxy. The content applies to centralized identity systems and multiple application platforms, independent of language or security framework.
 
-## 1. Một ứng dụng có nhiều URL khác nhau
+## 1. An Application Has Multiple Different URLs
 
-Giả sử nền tảng học được phục vụ tại:
+Suppose the learning platform is served at:
 
 ```text
 https://learn.example.com/training/
 ```
 
-Các địa chỉ liên quan có thể là:
+The related addresses may include:
 
-| Mục đích | Ví dụ |
+| Purpose | Example |
 |---|---|
-| Trang chính của ứng dụng | `https://learn.example.com/training/` |
-| Callback OIDC | `https://learn.example.com/training/auth/callback` |
-| Trang sau logout | `https://learn.example.com/training/signed-out` |
-| Một trang nghiệp vụ | `https://learn.example.com/training/courses/417` |
-| Origin của frontend | `https://learn.example.com` |
-| Issuer của realm Keycloak | `https://sso.example.com/realms/learning` |
+| Main application page | `https://learn.example.com/training/` |
+| OIDC callback | `https://learn.example.com/training/auth/callback` |
+| Post-logout page | `https://learn.example.com/training/signed-out` |
+| A business page | `https://learn.example.com/training/courses/417` |
+| Frontend origin | `https://learn.example.com` |
+| Keycloak realm issuer | `https://sso.example.com/realms/learning` |
 
-Các URL có thể cùng liên quan đến một lần đăng nhập nhưng không hoán đổi cho nhau. Đặt tất cả các trường thành cùng một địa chỉ vì muốn cấu hình nhanh thường dẫn tới lỗi callback, CORS hoặc điều hướng.
+These URLs may relate to the same login flow, yet they are not interchangeable. Setting all fields to the same address to configure quickly often causes callback, CORS, or navigation errors.
 
-## 2. Root URL dùng để làm gì?
+## 2. What Is Root URL Used For?
 
-Root URL là địa chỉ cơ sở mà Keycloak sử dụng khi xử lý những URL tương đối của client trong các trường có hỗ trợ cách khai báo đó.
+Root URL is the base address Keycloak uses when resolving a client's relative URLs in fields that support that declaration style.
 
-Ví dụ minh họa đơn giản:
+Simple illustrative example:
 
 ```text
 Root URL: https://learn.example.com
-Home URL tương đối: /training/
-Địa chỉ đích mong muốn: https://learn.example.com/training/
+Relative Home URL: /training/
+Desired target address: https://learn.example.com/training/
 ```
 
-Khi dùng URL tương đối, cần xác nhận cách phiên bản Keycloak và trường cấu hình cụ thể giải quyết giá trị đó. Không mặc định mọi ô có chữ `URL` đều hỗ trợ cùng một cơ chế.
+When using relative URLs, verify how your Keycloak version and specific configuration field resolve that value. Do not assume every input box containing the word `URL` supports the same mechanism.
 
-### 2.1. Root URL không phải URL của Keycloak
+### 2.1. Root URL Is Not Keycloak's URL
 
-Trong ví dụ trên:
+In the example above:
 
 ```text
-Root URL của client: https://learn.example.com
-Keycloak:           https://sso.example.com
+Client Root URL: https://learn.example.com
+Keycloak:        https://sso.example.com
 ```
 
-Root URL mô tả phía ứng dụng. Nó không đổi issuer của realm, không đổi token endpoint và không khiến Keycloak được phục vụ dưới domain ứng dụng.
+Root URL describes the application side. It does not change the realm's issuer, does not change the token endpoint, and does not cause Keycloak to be served under the application's domain.
 
-### 2.2. Root URL không tự cho phép mọi redirect bên dưới
+### 2.2. Root URL Does Not Automatically Allow All Redirects Beneath It
 
-Đặt Root URL là `https://learn.example.com` không đồng nghĩa mọi đường dẫn thuộc domain đó đều được phép nhận authorization response.
+Setting Root URL to `https://learn.example.com` does not mean every path under that domain is allowed to receive authorization responses.
 
-Callback đăng nhập vẫn phải phù hợp với **Valid redirect URIs** và các quy tắc kiểm tra đang áp dụng. Root URL là cơ sở phân giải địa chỉ, không phải một allowlist toàn bộ domain.
+Login callbacks must still conform to **Valid redirect URIs** and active validation rules. Root URL is an address resolution base, not a domain-wide allowlist.
 
-### 2.3. Có thể tránh phụ thuộc vào phân giải tương đối
+### 2.3. Dependency on Relative Resolution Can Be Avoided
 
-Nếu các URL liên quan đều được khai báo tuyệt đối, cấu hình dễ kiểm tra trực tiếp hơn:
+If related URLs are all declared as absolute URLs, configurations are easier to inspect directly:
 
 ```text
 Home URL: https://learn.example.com/training/
 Valid redirect URI: https://learn.example.com/training/auth/callback
 ```
 
-Trong trường hợp đó, không nhất thiết phải dựa vào Root URL để suy ra từng đích. Đây là lựa chọn hữu ích khi nhiều đội cùng vận hành hoặc cần đối chiếu cấu hình giữa môi trường.
+In that case, there is no need to rely on Root URL to derive each destination. This is a helpful option when multiple teams operate together or configurations must be compared across environments.
 
-Root URL vẫn có thể được dùng như một quy ước chung, nhưng nên tránh để một thay đổi ở cơ sở phân giải âm thầm đổi hàng loạt địa chỉ tương đối.
+Root URL can still serve as a shared convention, but avoid letting a change to the resolution base silently alter numerous relative addresses.
 
-## 3. Home URL dùng để làm gì?
+## 3. What Is Home URL Used For?
 
-Home URL là địa chỉ mặc định để Keycloak liên kết hoặc đưa người dùng trở lại ứng dụng trong những ngữ cảnh có sử dụng địa chỉ trang chính của client.
+Home URL is the default address Keycloak uses to link to or send users back to the application in contexts that reference the client's main page address.
 
-Ví dụ:
+Example:
 
 ```text
 https://learn.example.com/training/
 ```
 
-Địa chỉ này thường là trang vào ứng dụng, không phải endpoint chuyên xử lý authorization code. Việc giao diện hoặc luồng cụ thể có sử dụng Home URL hay không còn tùy chức năng và cấu hình.
+This address is typically the application entry page, not the endpoint dedicated to processing authorization codes. Whether a specific UI or flow uses Home URL depends on the feature and configuration.
 
-### 3.1. Home URL không phải callback đăng nhập mặc định cho mọi luồng
+### 3.1. Home URL Is Not the Default Login Callback for All Flows
 
-Trong OIDC, ứng dụng gửi `redirect_uri` cho giao dịch đăng nhập và Keycloak kiểm tra nó với cấu hình được phép. Không nên trông chờ Home URL sửa một callback thiếu hoặc sai.
+In OIDC, the application sends `redirect_uri` for the login transaction and Keycloak validates it against permitted configurations. Do not expect Home URL to fix a missing or incorrect callback.
 
-Ví dụ đúng về phân vai:
+Example of proper role separation:
 
 ```text
 Home URL:
 https://learn.example.com/training/
 
-Callback OIDC:
+OIDC Callback:
 https://learn.example.com/training/auth/callback
 ```
 
-Nếu ứng dụng thật sự xử lý callback tại trang gốc, hai địa chỉ có thể trùng. Đó phải là chủ đích của ứng dụng, không phải một yêu cầu của Keycloak.
+If an application genuinely handles callbacks at its root page, the two addresses may coincide. That must be an intentional application design, not a Keycloak requirement.
 
-### 3.2. Home URL không tự tạo route trong ứng dụng
+### 3.2. Home URL Does Not Automatically Create Routes in the Application
 
-Khai báo `/training/` không làm reverse proxy hoặc ứng dụng tự phục vụ đường dẫn này. Máy chủ ứng dụng vẫn phải có routing, cấu hình asset và cơ chế điều hướng phù hợp.
+Declaring `/training/` does not make the reverse proxy or application automatically serve that path. The application server must still have matching routing, asset configuration, and navigation logic.
 
-Tương tự, đặt Home URL thành một trang quản trị không bảo vệ trang đó. Ứng dụng phải xác thực phiên và kiểm tra quyền của người truy cập.
+Similarly, setting Home URL to an admin page does not protect that page. The application must authenticate sessions and verify visitor permissions.
 
-### 3.3. Tên trường trong Admin API
+### 3.3. Field Names in the Admin API
 
-Trong biểu diễn client thường dùng của Admin REST API:
+In the common client representation of the Admin REST API:
 
-- `rootUrl` tương ứng Root URL.
-- `baseUrl` tương ứng Home URL.
+- `rootUrl` corresponds to Root URL.
+- `baseUrl` corresponds to Home URL.
 
-Tên `baseUrl` có thể gây nhầm với khái niệm đường dẫn cơ sở của một thư viện frontend. Cần đọc theo ý nghĩa của field trong Keycloak, không suy ra rằng nó tự cấu hình router hoặc public path của ứng dụng.
+The name `baseUrl` can be confused with a frontend library's base path concept. Read it according to its Keycloak field meaning; do not infer that it configures the application's router or public path.
 
-## 4. Phân biệt với các trường liên quan
+## 4. Distinguishing Related Fields
 
-| Trường hoặc khái niệm | Trách nhiệm chính | Không thay thế cho |
+| Field or Concept | Primary Responsibility | Does Not Replace |
 |---|---|---|
-| Root URL | Cơ sở giải quyết URL tương đối tại nơi hỗ trợ | Allowlist redirect, issuer, cấu hình routing |
-| Home URL | Địa chỉ trang chính để liên kết hoặc điều hướng trong ngữ cảnh phù hợp | Callback OIDC của mọi giao dịch |
-| Valid redirect URIs | Giới hạn nơi được nhận kết quả điều hướng đăng nhập | CORS hoặc quyền truy cập nghiệp vụ |
-| Valid post logout redirect URIs | Giới hạn nơi quay lại sau logout theo luồng dùng chức năng này | Mọi callback đăng nhập |
-| Web origins | Cấu hình origin phục vụ CORS theo chức năng tương ứng | Xác thực client hoặc allowlist mọi URL |
-| Admin URL | Địa chỉ dùng cho chức năng quản lý/tích hợp khi được hỗ trợ và cấu hình | Trang chủ thông thường của người dùng |
-| Issuer/hostname của Keycloak | Định danh và địa chỉ của máy chủ danh tính | Root URL của client |
+| Root URL | Base for resolving relative URLs where supported | Redirect allowlist, issuer, routing configuration |
+| Home URL | Main page address for linking or navigating in matching contexts | OIDC callback for every transaction |
+| Valid redirect URIs | Restricts where login redirect results may be sent | CORS or business access permissions |
+| Valid post logout redirect URIs | Restricts where users return after logout in flows using that feature | Login callbacks |
+| Web origins | Origin config serving CORS for corresponding features | Client authentication or allowlist for all URLs |
+| Admin URL | Address used for management/integration features when supported and configured | Regular user home page |
+| Keycloak issuer/hostname | Identity server identifier and address | Client Root URL |
 
-Đối với logout, một cấu hình URL không tự tạo ra khả năng kết thúc mọi phiên. Back-channel logout, front-channel logout, phiên ứng dụng và token cũ có cơ chế riêng cần được thiết kế nếu sử dụng.
+For logout, a URL configuration alone does not create the ability to terminate all sessions. Back-channel logout, front-channel logout, application sessions, and old tokens have separate mechanisms that must be designed if used.
 
-## 5. Cách khai báo rõ ràng cho ứng dụng ở đường dẫn con
+## 5. Clear Declarations for Applications on a Subpath
 
-Ứng dụng được phục vụ dưới `/training/` có thể dùng một trong hai cách sau.
+An application served under `/training/` can use either of the two approaches below.
 
-### 5.1. Khai báo URL tuyệt đối
+### 5.1. Declare Absolute URLs
 
 ```text
 Root URL: https://learn.example.com
@@ -143,189 +143,189 @@ Web origins:
   https://learn.example.com
 ```
 
-Cách này giữ từng địa chỉ có thể đọc và đối chiếu riêng. Chuyển môi trường cần cập nhật đầy đủ các trường liên quan.
+This keeps each address readable and independently verifiable. Moving environments requires updating all relevant fields completely.
 
-### 5.2. Dùng Root URL và URL tương đối tại nơi hỗ trợ
+### 5.2. Use Root URL and Relative URLs Where Supported
 
-Ví dụ với Root URL chỉ chứa origin:
+Example with Root URL containing only the origin:
 
 ```text
 Root URL: https://learn.example.com
 Home URL: /training/
-Valid redirect URI tương đối: /training/auth/callback
+Relative valid redirect URI: /training/auth/callback
 ```
 
-Cần xác nhận các giá trị được Keycloak phân giải thành đúng URL công khai trên phiên bản đang chạy. Với Web origins, khai báo origin theo định dạng của trường này; không tự sao chép đường dẫn tương đối của callback sang origin.
+Confirm that the values are resolved by Keycloak into the right public URLs on your running version. For Web origins, declare the origin in this field's expected format; do not copy a relative callback path into origin.
 
-Cách khai báo tương đối có thể giảm lặp hostname, nhưng làm việc thay đổi Root URL có phạm vi tác động rộng hơn. Khi review, phải xem cả giá trị gốc lẫn các trường phụ thuộc.
+Relative declarations can reduce hostname repetition, but make changes to Root URL wider in blast radius. During review, inspect both the root value and all dependent fields.
 
-### 5.3. Root URL có đường dẫn cần được kiểm tra kỹ
+### 5.3. Root URLs Containing Paths Must Be Tested Carefully
 
-Nếu đặt:
+If setting:
 
 ```text
 Root URL: https://learn.example.com/training/
 ```
 
-không nên đoán cách mọi trường tương đối kết hợp với phần `/training/`. Quy tắc xử lý giá trị trong Keycloak và cách trình duyệt giải quyết liên kết HTML là hai việc cần phân biệt.
+do not guess how every relative field combines with the `/training/` segment. Value resolution rules inside Keycloak and how browsers resolve HTML links are two separate matters to distinguish.
 
-Một lựa chọn dễ quản trị là dùng Root URL ở mức origin và viết rõ đường dẫn con trong các URL, hoặc dùng URL tuyệt đối. Nếu tổ chức chọn Root URL có path, hãy ghi lại URL kết quả thực tế và có kiểm tra hồi quy khi thay đổi cấu hình.
+An easy-to-govern choice is keeping Root URL at the origin level and writing out subpaths explicitly in URLs, or using absolute URLs. If the organization chooses a Root URL with a path, document the actual resulting URLs and run regression checks when changing configurations.
 
-## 6. Dấu gạch chéo cuối và cách trình duyệt giải quyết đường dẫn
+## 6. Trailing Slashes and How Browsers Resolve Paths
 
-Ngoài cấu hình Keycloak, trình duyệt còn giải quyết URL tương đối trong chính ứng dụng. Dấu `/` cuối có thể tạo khác biệt đáng kể.
+Beyond Keycloak configuration, browsers also resolve relative URLs inside the application itself. A trailing `/` can make a significant difference.
 
-Bảng dưới đây mô tả **hành vi giải quyết URL của trình duyệt**, không phải quy tắc thay thế cho mọi trường cấu hình Keycloak:
+The table below describes **browser URL resolution behavior**, not a replacement rule for every Keycloak configuration field:
 
-| URL cơ sở trong trình duyệt | Tham chiếu tương đối | Đích |
+| Base URL in Browser | Relative Reference | Target |
 |---|---|---|
 | `https://learn.example.com/training/` | `assets/app.js` | `https://learn.example.com/training/assets/app.js` |
 | `https://learn.example.com/training` | `assets/app.js` | `https://learn.example.com/assets/app.js` |
 | `https://learn.example.com/training/` | `/assets/app.js` | `https://learn.example.com/assets/app.js` |
 | `https://learn.example.com/training/` | `auth/callback` | `https://learn.example.com/training/auth/callback` |
 
-Một ứng dụng có thể mở đúng trang Home nhưng mất CSS hoặc JavaScript vì public path của asset sai. Sửa Root URL trong Keycloak không tự sửa URL asset do ứng dụng tạo ra.
+An application may open the Home page correctly yet lose CSS or JavaScript because the asset public path is wrong. Editing Root URL in Keycloak will not fix asset URLs generated by the application.
 
-Cần thống nhất giữa:
+Align across:
 
-- Điểm gắn ứng dụng tại reverse proxy.
-- Base path của router.
-- Public path của asset.
-- Callback OIDC được thư viện tạo.
-- Home URL dùng để mở ứng dụng.
+- Application mount point at the reverse proxy.
+- Router base path.
+- Asset public path.
+- OIDC callback generated by the library.
+- Home URL used to open the application.
 
-## 7. SPA và deep link sau đăng nhập
+## 7. SPAs and Post-Login Deep Links
 
-### 7.1. Dùng callback ổn định
+### 7.1. Use a Stable Callback
 
-Giả sử người dùng mở:
+Suppose a user opens:
 
 ```text
 https://learn.example.com/training/courses/417
 ```
 
-Ứng dụng không nhất thiết phải dùng chính URL đó làm callback OIDC. Một thiết kế thường dễ kiểm soát hơn là dùng callback ổn định:
+The application does not need to use that exact URL as the OIDC callback. An easier-to-control design is using a stable callback:
 
 ```text
 https://learn.example.com/training/auth/callback
 ```
 
-Sau khi hoàn tất xác thực, ứng dụng điều hướng tới trang nghiệp vụ đã ghi nhận trong ngữ cảnh giao dịch.
+After completing authentication, the application navigates to the business page recorded in the transaction context.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng
+    participant U as User
+    participant A as Application
     participant K as Keycloak
-    U->>A: Mở khóa học 417
-    A->>A: Ghi nhận đích nội bộ cần quay lại
-    A-->>U: Điều hướng xác thực
-    U->>K: Đăng nhập
-    K-->>U: Chuyển tới callback đã đăng ký
-    U->>A: Callback với kết quả đăng nhập
-    A->>A: Kiểm tra giao dịch và hoàn tất phiên
-    A-->>U: Mở khóa học 417 nếu được phép
+    U->>A: Open course 417
+    A->>A: Record internal return destination
+    A-->>U: Redirect for authentication
+    U->>K: Log in
+    K-->>U: Redirect to registered callback
+    U->>A: Callback with login result
+    A->>A: Verify transaction and finalize session
+    A-->>U: Open course 417 if permitted
 ```
 
-Home URL vẫn có thể là trang chính của ứng dụng. Nó không cần thay đổi theo từng khóa học hoặc từng người dùng.
+Home URL can remain the application's main page. It does not need to change per course or per user.
 
-### 7.2. Bảo vệ địa chỉ quay lại trong ứng dụng
+### 7.2. Protect the Return Address Inside the Application
 
-Một tham số như `returnTo` hoặc `next` không nên cho phép chuyển tới URL tùy ý chỉ vì callback Keycloak đã được kiểm tra.
+A parameter like `returnTo` or `next` must not allow redirecting to arbitrary URLs simply because Keycloak validated the callback.
 
-Ví dụ rủi ro:
+Risk example:
 
 ```text
 https://learn.example.com/training/auth/callback?next=https://untrusted.example
 ```
 
-Ứng dụng cần quản lý đích quay lại bằng trạng thái giao dịch và chính sách cho phép phù hợp, chẳng hạn các đường dẫn nội bộ đã được kiểm tra. Không dùng `state` như một URL tùy ý rồi bỏ qua việc kiểm tra tương quan và tính hợp lệ của giao dịch.
+The application must manage return destinations via transaction state and an appropriate allowlist policy, such as validated internal paths. Do not use `state` as an arbitrary URL while skipping correlation and transaction validity checks.
 
-Keycloak kiểm tra redirect của mình không bảo vệ được một open redirect do ứng dụng tạo ra sau callback.
+Keycloak validating its own redirect cannot protect against an open redirect created by the application after the callback.
 
-### 7.3. Hash route không thay thế callback giao thức
+### 7.3. Hash Routes Do Not Replace Protocol Callbacks
 
-Một SPA có thể dùng fragment để điều hướng nội bộ, nhưng không nên coi một URL tùy ý có `#` là callback OIDC hợp lệ cho mọi thư viện và cấu hình. Cần dùng endpoint callback theo cách thư viện hỗ trợ và để router xử lý trang nghiệp vụ sau khi luồng xác thực hoàn tất.
+An SPA may use fragments for internal routing, yet an arbitrary URL containing `#` should not be treated as a valid OIDC callback across all libraries and configurations. Use a callback endpoint as supported by the library and let the router handle business pages after the authentication flow finishes.
 
-## 8. Reverse proxy và địa chỉ công khai
+## 8. Reverse Proxies and Public Addresses
 
-### 8.1. Người dùng nhìn thấy URL nào?
+### 8.1. Which URL Does the User See?
 
-Giả sử triển khai:
+Suppose the deployment is:
 
 ```text
-Người dùng:
+User:
 https://learn.example.com/training/
 
-Reverse proxy → máy chủ ứng dụng:
+Reverse proxy → application server:
 http://learning-web:8080/
 ```
 
-Root URL, Home URL và callback dành cho trình duyệt phải dựa trên địa chỉ công khai phù hợp. Địa chỉ nội bộ chỉ có ý nghĩa trong mạng dịch vụ và không nên xuất hiện ngoài ý muốn trong authorization response hoặc liên kết cho người dùng.
+Root URL, Home URL, and browser-facing callbacks must be based on the appropriate public address. Internal addresses are meaningful only within the service network and should not appear unexpectedly in authorization responses or user links.
 
-### 8.2. Proxy có thể bỏ prefix hoặc đổi scheme
+### 8.2. Proxies May Strip Prefixes or Change Schemes
 
-Nếu proxy loại bỏ `/training/` trước khi chuyển tiếp, backend hoặc thư viện xác thực vẫn cần biết địa chỉ công khai để tạo callback đúng.
+If a proxy strips `/training/` before forwarding, the backend or authentication library still needs to know the public address to build the right callback.
 
-Lỗi thường gặp:
+Common error:
 
 ```text
-Callback đã đăng ký:
+Registered callback:
 https://learn.example.com/training/auth/callback
 
-Callback ứng dụng tạo:
+Application-generated callback:
 http://learning-web:8080/auth/callback
 ```
 
-Cần sửa cấu hình public URL và mức tin cậy proxy tại ứng dụng. Không mở allowlist để chấp nhận mọi hostname hoặc mọi scheme chỉ để che sai lệch này.
+Fix the public URL and proxy trust configuration in the application. Do not widen the allowlist to accept every hostname or scheme just to mask this mismatch.
 
-### 8.3. Host và forwarded header là dữ liệu cần ranh giới tin cậy
+### 8.3. Host and Forwarded Headers Are Data Requiring a Trust Boundary
 
-Ứng dụng hoặc proxy không nên tạo URL điều hướng từ một giá trị `Host` hay forwarded header tùy ý mà kẻ gọi có thể kiểm soát. Cần cấu hình các proxy được tin cậy và hostname công khai theo topology thực tế.
+Applications or proxies should not build redirect URLs from arbitrary `Host` or forwarded headers controllable by callers. Configure trusted proxies and public hostnames according to the real topology.
 
-Tương tự, cấu hình hostname của Keycloak phải phản ánh địa chỉ danh tính mà client tin cậy. Thay Root URL của ứng dụng không sửa được issuer sai của Keycloak.
+Similarly, Keycloak's hostname configuration must reflect the identity address trusted by clients. Changing an application's Root URL will not fix a wrong Keycloak issuer.
 
-## 9. Root URL, Home URL và HTTPS
+## 9. Root URL, Home URL, and HTTPS
 
-Trong môi trường production, dùng URL công khai với HTTPS theo kiến trúc. Một chuỗi URL cấu hình đúng đường dẫn vẫn không đủ nếu quá trình truyền authorization response hoặc phiên ứng dụng đi qua một kênh không phù hợp.
+In production environments, use public URLs with HTTPS per architecture. A URL string configured with the right path is still insufficient if delivering authorization responses or application sessions passes over an inappropriate channel.
 
-Cần kiểm tra:
+Verify:
 
-- Chứng thư và hostname mà trình duyệt thật sử dụng.
-- Không bị chuyển vòng giữa HTTP và HTTPS.
-- Callback không bị proxy tự đổi thành địa chỉ nội bộ.
-- Cookie phiên được gửi theo đúng scheme và chính sách ứng dụng.
-- Các liên kết Home không trỏ sang domain hết quyền kiểm soát.
+- Certificates and hostnames used by real browsers.
+- No redirect loops between HTTP and HTTPS.
+- Callbacks not rewritten by proxies into internal addresses.
+- Session cookies sent under the right scheme and application policy.
+- Home links not pointing to domains no longer under control.
 
-Domain và đường dẫn có vòng đời vận hành. Khi ứng dụng đổi chủ sở hữu hoặc ngừng phục vụ, phải rà lại client thay vì giữ Home URL tới một đích không còn được quản lý.
+Domains and paths have an operational lifecycle. When an application changes owners or is decommissioned, audit clients rather than keeping a Home URL pointing to an unmanaged destination.
 
-## 10. Nhiều môi trường và nhiều tenant
+## 10. Multiple Environments and Multi-Tenancy
 
-### 10.1. Tách môi trường
+### 10.1. Separating Environments
 
-Ví dụ:
+Example:
 
-| Môi trường | Client ID | Home URL |
+| Environment | Client ID | Home URL |
 |---|---|---|
-| Development | `learning-web-dev` | URL phát triển được kiểm soát |
+| Development | `learning-web-dev` | Controlled development URL |
 | Staging | `learning-web-staging` | `https://learn-staging.example.com/training/` |
 | Production | `learning-web-prod` | `https://learn.example.com/training/` |
 
-Thông tin xác thực và callback cũng cần tách theo môi trường. Không thêm localhost vào production theo thói quen nếu không có nhu cầu cụ thể được xác nhận.
+Credentials and callbacks must also be separated by environment. Do not add localhost to production out of habit without a specific confirmed need.
 
-Khi dùng tự động hóa, tham số hóa hostname và path có kiểm soát, đồng thời kiểm tra cấu hình kết quả. Không coi chuỗi chứa placeholder chưa được thay là URL đã sẵn sàng sử dụng.
+When using automation, parameterize hostnames and paths safely and verify resulting configs. Do not treat strings containing unsubstituted placeholders as production-ready URLs.
 
-### 10.2. Nhiều tenant dùng chung client
+### 10.2. Multiple Tenants Sharing a Client
 
-Một Home URL tĩnh không tự chọn trang riêng của từng tenant theo danh tính. Nếu sản phẩm cần điều hướng theo tenant, có thể dùng một trang vào chung rồi để ứng dụng quyết định từ quan hệ tenant đã xác thực.
+A static Home URL does not automatically select a tenant-specific page by identity. If the product requires routing by tenant, a shared entry page can be used where the application decides based on the authenticated tenant relationship.
 
-Nếu nhiều domain cùng dùng một client, phải quản lý callback cụ thể và quyền sở hữu domain. Không nhận domain do người dùng nhập rồi đưa thẳng vào redirect URI.
+If multiple domains share one client, manage specific callbacks and domain ownership. Do not take user-entered domains and place them straight into redirect URIs.
 
-Tách client theo tenant hoặc theo domain có thể phù hợp khi quyền sở hữu và chính sách khác nhau. Nếu dùng chung, cần chứng minh ranh giới tenant ở ứng dụng; Root URL không tự tạo ranh giới dữ liệu.
+Separating clients by tenant or domain can be appropriate when ownership and policies differ. If shared, prove tenant boundaries in the application; Root URL does not create data isolation on its own.
 
-## 11. Ví dụ cấu hình qua Admin API
+## 11. Configuration Example via Admin API
 
-Đoạn sau chỉ minh họa các field địa chỉ trong biểu diễn client, không phải toàn bộ yêu cầu tạo một client hoàn chỉnh:
+The snippet below illustrates only address fields in a client representation, not a full request to create a complete client:
 
 ```json
 {
@@ -341,93 +341,93 @@ Tách client theo tenant hoặc theo domain có thể phù hợp khi quyền s�
 }
 ```
 
-Các thiết lập xác thực client, luồng, PKCE, post-logout redirect, scope và mapper phải được cấu hình riêng theo kiến trúc.
+Client authentication settings, flows, PKCE, post-logout redirects, scopes, and mappers must be configured separately per architecture.
 
-Khi cập nhật client có sẵn, đọc lại cấu hình và dùng cơ chế cập nhật được hỗ trợ. Không giả định gửi một representation rút gọn luôn có ngữ nghĩa patch chỉ những trường xuất hiện; cần hiểu hành vi endpoint và công cụ đang dùng để tránh làm mất cấu hình khác.
+When updating an existing client, read back the configuration and use a supported update mechanism. Do not assume sending a partial representation always has patch semantics updating only present fields; understand the endpoint and tooling behavior to avoid wiping other settings.
 
-Sau cập nhật, kiểm tra lại giá trị đã lưu và hành vi điều hướng. Không chỉ so sánh chuỗi trong file cấu hình nguồn, vì URL thực tế còn được ứng dụng và proxy sử dụng.
+After updating, verify both the saved values and navigation behavior. Do not merely compare strings in the source config file, since actual URLs are also consumed by the application and proxy.
 
-## 12. Thay đổi domain hoặc đường dẫn ứng dụng
+## 12. Changing Application Domains or Paths
 
-Ví dụ chuyển từ:
+Example migrating from:
 
 ```text
 https://learn.example.com/training/
 ```
 
-sang:
+to:
 
 ```text
 https://academy.example.com/
 ```
 
-Đây là thay đổi nhiều điểm, không chỉ một ô Root URL.
+This is a multi-point change, not just one Root URL field.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Xác nhận quyền kiểm soát domain, HTTPS và routing tại đích mới.
-2. Cập nhật cấu hình public URL của ứng dụng và callback do thư viện tạo.
-3. Cập nhật Home URL, redirect URI, post-logout redirect và origin cần thiết.
-4. Kiểm tra các URL tương đối đang phụ thuộc Root URL.
-5. Nếu cần giai đoạn chuyển tiếp, giới hạn rõ địa chỉ cũ và thời gian duy trì.
-6. Kiểm thử đăng nhập mới, phiên hiện có, logout và deep link.
-7. Loại bỏ các địa chỉ cũ sau khi hết nhu cầu.
+1. Confirm domain ownership, HTTPS, and routing at the new destination.
+2. Update the application's public URL configuration and library-generated callbacks.
+3. Update Home URL, redirect URIs, post-logout redirects, and required origins.
+4. Check relative URLs depending on Root URL.
+5. If a transition period is needed, clearly bound old addresses and their retention window.
+6. Test fresh logins, existing sessions, logout, and deep links.
+7. Remove old addresses once no longer needed.
 
-Chỉ đổi Root URL có thể để Home URL tuyệt đối vẫn trỏ về domain cũ, hoặc làm một callback tương đối chuyển đích trong khi ứng dụng chưa sẵn sàng. Cần kiểm kê trường nào tuyệt đối, trường nào tương đối và trường nào nằm ở hệ thống khác.
+Changing only Root URL can leave an absolute Home URL pointing to the old domain, or shift a relative callback while the application is not ready. Inventory which fields are absolute, which are relative, and which reside in other systems.
 
-Không giữ một wildcard rộng làm giải pháp chuyển tiếp không thời hạn. Mọi callback được cho phép cần tiếp tục thuộc phạm vi tổ chức kiểm soát.
+Do not keep a broad wildcard as an indefinite transition workaround. Every permitted callback must remain under organizational control.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | Points to Check |
 |---|---|
-| Chọn ứng dụng nhưng mở nhầm trang | Home URL, URL tương đối và Root URL của đúng client |
-| Đăng nhập báo redirect URI không hợp lệ | `redirect_uri` thực tế và allowlist, không chỉ Home URL |
-| Đăng nhập xong tới trang 404 | Callback có tồn tại, prefix proxy và routing ứng dụng |
-| Trang chính mở được nhưng mất asset | Dấu `/` cuối, public path, base path của frontend |
-| Trình duyệt báo CORS | Origin thực tế và Web origins; callback path không phải origin |
-| Sau logout tới sai domain | Post-logout redirect và request logout, không mặc định Home URL điều khiển mọi trường hợp |
-| URL nội bộ xuất hiện trên trình duyệt | Public URL của ứng dụng, proxy và cấu hình header tin cậy |
-| Đổi Root URL nhưng vẫn tới domain cũ | Home/callback có thể đang là URL tuyệt đối, hoặc ứng dụng/cache còn cấu hình cũ |
-| Chỉ lỗi khi đi qua một node | Cấu hình ứng dụng/proxy có thể không đồng nhất giữa instance |
-| Có thể quay lại domain tùy ý | Kiểm tra open redirect tại ứng dụng và chính sách callback |
+| Selecting app opens the wrong page | Home URL, relative URLs, and Root URL of the right client |
+| Login reports invalid redirect URI | Actual `redirect_uri` and allowlist, not just Home URL |
+| Login finishes at a 404 page | Whether callback exists, proxy prefixes, and app routing |
+| Main page opens yet assets are missing | Trailing `/`, public path, frontend base path |
+| Browser reports CORS | Actual origin and Web origins; callback path is not an origin |
+| Post-logout reaches wrong domain | Post-logout redirect and logout request; do not assume Home URL governs all cases |
+| Internal URL appears in browser | Application public URL, proxy, and trusted header config |
+| Changed Root URL yet still goes to old domain | Home/callback may be absolute URLs, or app/cache holds stale config |
+| Fails only through one node | App/proxy configs may be inconsistent across instances |
+| Can return to arbitrary domains | Check open redirect in app and callback policy |
 
-Mã lỗi giao thức và log là đầu vào điều tra, không phải lý do tự động mở rộng URL được phép. Khi thu thập request, tránh lưu authorization code, token hoặc thông tin phiên nhạy cảm vào nơi không được bảo vệ.
+Protocol error codes and logs are investigation inputs, not reasons to automatically widen allowed URLs. When capturing requests, avoid storing authorization codes, tokens, or sensitive session info in unprotected locations.
 
-## 14. Quy trình xác minh thực tế
+## 14. Practical Verification Workflow
 
-### 14.1. Kiểm tra địa chỉ trang chính
+### 14.1. Verify the Main Page Address
 
-Mở Home URL như người dùng thật. Xác nhận HTTPS, đường dẫn, asset và router. Nếu chức năng trong Keycloak có dùng liên kết tới ứng dụng, mở từ chức năng đó để kiểm tra kết quả phân giải.
+Open Home URL as a real user. Confirm HTTPS, paths, assets, and router. If a feature in Keycloak links to the application, open it from that feature to inspect the resolved target.
 
-### 14.2. Kiểm tra đăng nhập
+### 14.2. Verify Login
 
-Bắt đầu từ ứng dụng và quan sát `redirect_uri` được gửi. Đối chiếu với callback đã đăng ký và xác nhận endpoint nhận callback hoàn tất giao dịch đúng.
+Start from the application and observe the `redirect_uri` sent. Compare against registered callbacks and confirm the callback endpoint completes the transaction properly.
 
-Thử một redirect URI ngoài danh sách trong môi trường thử nghiệm để xác nhận bị từ chối. Không chỉ kiểm tra trường hợp hợp lệ.
+Test an unlisted redirect URI in a test environment to confirm rejection. Do not test only the valid case.
 
-### 14.3. Kiểm tra deep link
+### 14.3. Verify Deep Links
 
-Mở trực tiếp một trang nghiệp vụ khi chưa có phiên. Sau đăng nhập, ứng dụng phải quay lại đích nội bộ hợp lệ hoặc một trang fallback được xác định. Không được chuyển tới domain tùy ý do tham số nhập vào.
+Open a business page directly without a session. After login, the application must return to the valid internal destination or a defined fallback page. It must not redirect to an arbitrary domain via input parameters.
 
-### 14.4. Kiểm tra logout
+### 14.4. Verify Logout
 
-Quan sát điểm quay lại sau logout theo luồng đã cấu hình. Kiểm tra riêng trạng thái phiên ứng dụng và khả năng sử dụng token cũ theo thiết kế; URL quay về đúng không chứng minh mọi phiên đã kết thúc.
+Observe the post-logout destination under the configured flow. Separately verify application session state and old token usability per design; returning to the right URL does not prove all sessions ended.
 
-### 14.5. Kiểm tra qua đường truy cập production
+### 14.5. Verify Through Production Access Paths
 
-Đi qua reverse proxy và load balancer thực tế, không chỉ truy cập máy chủ ứng dụng trực tiếp. Nếu có nhiều instance, xác nhận chúng tạo cùng URL công khai và dùng cùng cấu hình cần thiết.
+Go through the actual reverse proxy and load balancer, not just hitting the application server directly. If multiple instances exist, confirm they produce the same public URLs and use the same required configuration.
 
-## 15. Bài thực hành
+## 15. Lab Exercise
 
-Tạo một client thử nghiệm cho ứng dụng được phục vụ dưới `/training/` và thực hiện:
+Create a test client for an application served under `/training/` and perform:
 
-1. Khai báo Home URL và callback bằng URL tuyệt đối.
-2. Xác minh trang chính, đăng nhập và deep link.
-3. Chuyển Home URL sang dạng tương đối với Root URL ở mức origin, rồi quan sát đích thực tế.
-4. Thay đổi một giá trị đường dẫn trong môi trường thử nghiệm để phân biệt lỗi Home, callback và routing.
-5. Kiểm tra ứng dụng với và không có dấu `/` cuối ở điểm vào.
-6. Thử post-logout redirect hợp lệ và đích không được phép.
-7. Đối chiếu cấu hình ứng dụng, Keycloak và reverse proxy trong một bảng duy nhất.
+1. Declare Home URL and callback using absolute URLs.
+2. Verify main page, login, and deep links.
+3. Convert Home URL to relative form with Root URL at origin level, then observe the actual destination.
+4. Change one path value in a test environment to distinguish Home, callback, and routing errors.
+5. Test the application with and without a trailing `/` at the entry point.
+6. Test a valid post-logout redirect and an unauthorized destination.
+7. Compare application, Keycloak, and reverse proxy configs in a single table.
 
-Kết quả cần đạt là giải thích được URL nào do Keycloak dùng, URL nào do ứng dụng tạo và URL nào do proxy chuyển đổi. Root URL và Home URL chỉ hoạt động rõ ràng khi được đặt trong toàn bộ chuỗi điều hướng đó, với callback và origin có trách nhiệm riêng và mọi đích công khai đều nằm trong phạm vi được kiểm soát.
+The target outcome is being able to explain which URL Keycloak uses, which URL the application generates, and which URL the proxy transforms. Root URL and Home URL only work clearly when placed within that full navigation chain, with callbacks and origins keeping their distinct responsibilities and every public destination remaining under control.

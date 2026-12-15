@@ -1,24 +1,24 @@
-# Correlation mà không làm lộ dữ liệu
+# Correlation without leaking data
 
-> **Chương:** Nhật ký và giám sát  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và thực hiện quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Logging and Monitoring  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — privacy protection across the entire personal data lifecycle, from purpose specification, collection minimization, transparent notice, and exercising data subject rights to Privacy by Design, sharing governance, retention, data deletion, and privacy impact assessment.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **correlation** trong logging và monitoring: liên kết các sự kiện thuộc cùng yêu cầu, giao dịch hoặc luồng nghiệp vụ để điều tra lỗi và sự cố bảo mật.
-2. Phân biệt **request ID, trace ID, span ID, event ID và định danh chủ thể được giả danh**, biết lúc nào cần dùng từng loại.
-3. Thiết kế log có cấu trúc, có thể truy vết giữa các dịch vụ nhưng không ghi trực tiếp dữ liệu cá nhân, bí mật xác thực hoặc nội dung nghiệp vụ không cần thiết.
-4. Nhận diện nơi dữ liệu nhạy cảm lọt vào log, trace, metric, thông báo cảnh báo, hệ thống tìm kiếm và nền tảng giám sát bên thứ ba.
-5. Vận dụng **Privacy by Design** để kiểm soát thu thập, chia sẻ, truy cập, thời hạn lưu giữ, xóa dữ liệu giám sát và đánh giá tác động quyền riêng tư.
-6. Thực hiện kiểm thử bảo đảm khả năng correlation vẫn hoạt động khi đã giảm thiểu dữ liệu ghi nhận.
+1. Explain **correlation** in logging and monitoring: linking events belonging to the same request, transaction, or business flow to troubleshoot errors and investigate security incidents.
+2. Distinguish **request ID, trace ID, span ID, event ID, and pseudonymized subject identifiers**, knowing when to use each.
+3. Design structured logs traceable across services without directly recording personal data, authentication secrets, or unnecessary business content.
+4. Identify where sensitive data leaks into logs, traces, metrics, alert notifications, search systems, and third-party monitoring platforms.
+5. Apply **Privacy by Design** to control collection, sharing, access, retention periods, deletion of monitoring data, and privacy impact assessment.
+6. Perform testing to confirm correlation continues working after minimizing recorded data.
 
-## 2. Correlation là gì, và vì sao dễ gây lộ dữ liệu?
+## 2. What is correlation, and why does it easily cause data leaks?
 
-Trong hệ thống nhiều dịch vụ, một thao tác có thể đi qua gateway, dịch vụ định danh, dịch vụ nghiệp vụ, hàng đợi, cơ sở dữ liệu và công cụ gửi thông báo. Khi lỗi xảy ra, người vận hành cần nối các dòng log của **cùng một luồng xử lý**.
+In a multi-service system, an operation may traverse a gateway, identity service, business service, queue, database, and notification tool. When errors occur, operators must stitch together log lines belonging to **the same execution flow**.
 
-**Correlation** là việc liên kết các sự kiện, phép đo hoặc span liên quan với nhau nhờ định danh tương quan và ngữ cảnh kỹ thuật phù hợp. Ví dụ:
+**Correlation** is linking related events, measurements, or spans using correlation identifiers and appropriate technical context. Example:
 
 ~~~text
 [10:00:01] gateway    trace=ab12... status=202
@@ -27,71 +27,71 @@ Trong hệ thống nhiều dịch vụ, một thao tác có thể đi qua gatewa
 [10:00:03] worker     trace=ab12... event=notification.delivery_failed
 ~~~
 
-Từ cùng một trace ID, nhóm vận hành biết thông báo thất bại ở worker mà không cần đưa email, số điện thoại, nội dung thông báo hay token xác thực vào log.
+From a single trace ID, operations knows notification delivery failed at the worker without putting emails, phone numbers, message contents, or authentication tokens into logs.
 
-**Vấn đề riêng tư xuất hiện** khi đội ngũ tìm cách correlation bằng dữ liệu có sẵn như email, số điện thoại, số giấy tờ, IP, URL chứa token hoặc toàn bộ request body. Cách đó có thể tiện trong thời gian đầu nhưng tạo ra một kho dữ liệu thứ cấp, được nhiều nhân viên và hệ thống giám sát truy cập, có thể tồn tại lâu hơn dữ liệu nghiệp vụ.
+**Privacy issues emerge** when teams try to correlate using readily available data such as emails, phone numbers, ID numbers, IPs, URLs containing tokens, or full request bodies. That approach may seem convenient initially, but it creates a secondary data store accessed by many staff and monitoring systems, potentially outliving the business data.
 
-Ví dụ một dòng log không phù hợp:
+Example of an inappropriate log line:
 
 ~~~text
 ERROR password_reset email=lan@example.org
 token=eyJ...  url=/reset?token=eyJ...  reason=provider_timeout
 ~~~
 
-Nó đưa thông tin nhận diện và có thể cả **bí mật dùng để đặt lại mật khẩu** vào hệ thống log. Dù bảng nghiệp vụ được bảo vệ tốt, nhật ký trở thành đường rò rỉ mới.
+It puts identifying details and potentially **secrets used to reset passwords** into the logging system. Even if the business table is well protected, logs become a new leak path.
 
-Mục tiêu của bài học: **quan sát được luồng hệ thống bằng định danh kỹ thuật và dữ liệu tối thiểu**, đồng thời kiểm soát quyền, thời gian lưu và mục đích truy cập những gì vẫn cần ghi.
+Lesson goal: **observe system flows using technical identifiers and minimal data**, while governing permissions, retention duration, and access purposes for what must still be recorded.
 
-## 3. Chọn đúng loại định danh correlation
+## 3. Choosing the right correlation identifier
 
-| Định danh | Phạm vi và công dụng | Thực hành phù hợp | Rủi ro nếu lạm dụng |
+| Identifier | Scope and utility | Appropriate practice | Risk if misused |
 |---|---|---|---|
-| **Trace ID** | Nối toàn bộ hành trình của một thao tác qua nhiều service/span. | Sinh ngẫu nhiên với đủ độ dài, truyền qua các service được phép. | Nếu tái sử dụng lâu dài hoặc đưa vào kênh công khai, có thể nối các hành động ngoài dự kiến. |
-| **Span ID** | Nhận diện một bước xử lý trong trace, liên kết quan hệ cha–con. | Phát sinh riêng cho span; gắn với trace ID. | Ghi kèm thuộc tính nhạy cảm có thể tiết lộ dữ liệu trong span. |
-| **Request ID** | Truy vết một yêu cầu tại một ranh giới API hoặc service. | Dùng định danh ngẫu nhiên, kiểm soát việc kế thừa từ client. | Nếu lấy email, session ID hoặc chuỗi người dùng gửi làm request ID thì lộ bí mật hoặc dễ gây giả mạo. |
-| **Event ID / Message ID** | Liên kết một bản tin bất đồng bộ, retry hoặc sự kiện nghiệp vụ. | Sinh ID chuyên dụng, ghi các quan hệ cần thiết khi xử lý hàng đợi. | Nếu ID chứa mã đơn hàng thật hoặc số tài khoản thì vẫn là dữ liệu có thể nhận diện. |
-| **Actor alias** | Nối các hành động của cùng chủ thể trong phạm vi giám sát được phép. | Ưu tiên alias giả danh, giới hạn phạm vi, quản lý khóa và thời hạn. | Một định danh ổn định trên mọi hệ thống làm tăng khả năng theo dõi cá nhân. |
-| **Business entity ID** | Tra cứu đơn hàng, hợp đồng, hồ sơ hoặc tài nguyên cụ thể. | Chỉ ghi khi có nhu cầu điều tra rõ ràng và phân quyền tương ứng. | Mã nghiệp vụ có thể là dữ liệu cá nhân hoặc khóa ghép với hệ thống khác. |
+| **Trace ID** | Connects the full journey of an operation across multiple services/spans. | Generate randomly with sufficient length; propagate through permitted services. | If reused long-term or exposed on public channels, may link actions unexpectedly. |
+| **Span ID** | Identifies one processing step within a trace, linking parent–child relationships. | Generate per span; attach to trace ID. | Attaching sensitive attributes can disclose data inside the span. |
+| **Request ID** | Traces a single request at an API or service boundary. | Use random identifiers; control inheritance from clients. | Using emails, session IDs, or user-supplied strings as request ID leaks secrets or invites spoofing. |
+| **Event ID / Message ID** | Links an async message, retry, or business event. | Generate dedicated IDs; record needed relationships during queue processing. | If IDs embed real order numbers or account numbers, they remain identifiable data. |
+| **Actor alias** | Connects actions of the same subject within an authorized monitoring scope. | Prefer pseudonymized aliases; limit scope, manage keys and retention. | One identifier stable across all systems increases individual tracking capability. |
+| **Business entity ID** | Looks up specific orders, contracts, profiles, or resources. | Log only with clear investigative need and corresponding access controls. | Business IDs may constitute personal data or join keys across systems. |
 
-**Không có một ID dùng tốt cho mọi mục đích.** Trace ID thường chỉ cần tồn tại trong thời gian một yêu cầu; actor alias có thể phục vụ điều tra nhiều hành động theo thời gian, do đó mang rủi ro liên kết cao hơn và phải có cơ sở sử dụng rõ ràng.
+**No single ID works well for every purpose.** A trace ID usually needs to exist only for the duration of a single request; an actor alias may serve multi-action investigations over time, thus carrying higher linkage risk and requiring clear justification.
 
-### 3.1. ID ngẫu nhiên khác với thông tin định danh cá nhân
+### 3.1. Random IDs vs. personally identifying information
 
-Một trace ID được sinh ngẫu nhiên, không suy ra từ thông tin người dùng, giúp tránh lộ dữ liệu ngay trong giá trị định danh. Nhưng nó **không tự động làm log vô danh**: nếu trace gắn với một tài khoản, địa chỉ IP, URL và thời điểm cụ thể, vẫn có thể liên kết với cá nhân.
+A randomly generated trace ID not derived from user data avoids exposing details in the ID value itself. Yet it **does not automatically make logs anonymous**: if a trace is tied to an account, IP address, URL, and specific timestamp, it can still link back to an individual.
 
-### 3.2. Correlation ID không phải bí mật xác thực
+### 3.2. Correlation IDs are not authentication secrets
 
-Không dùng correlation ID như session cookie, access token, OTP hoặc bằng chứng ủy quyền. Người biết trace ID không nên có thêm quyền xem dữ liệu nghiệp vụ. Công cụ hỗ trợ có thể cho tra cứu một trace, nhưng phải **kiểm tra quyền trên bản ghi giám sát** thay vì coi ai có ID là được đọc mọi span.
+Never use correlation IDs as session cookies, access tokens, OTPs, or proof of authorization. Knowing a trace ID must not grant extra permission to view business data. Support tools may allow looking up a trace, but must **enforce permissions on monitoring records** rather than letting anyone with an ID read every span.
 
-## 4. Kiến trúc tham chiếu: correlation theo luồng, không dựa trên PII
+## 4. Reference architecture: flow-based correlation without PII
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi yêu cầu"] --> B["API Gateway: xác thực, kiểm tra quyền"]
-    B --> C["Tạo/kiểm tra trace context theo ranh giới tin cậy"]
-    C --> D["Service A: log có cấu trúc theo danh sách field cho phép"]
-    D --> E["Service B: tiếp tục trace, span riêng"]
-    E --> F["Queue: chuyển ngữ cảnh trace được cho phép"]
-    F --> G["Worker: log kết quả và mã lỗi an toàn"]
-    D --> H["Thu gom telemetry: lọc thông tin nhạy cảm"]
+    A["Client sends request"] --> B["API Gateway: authenticate, authorize"]
+    B --> C["Create/validate trace context at trust boundary"]
+    C --> D["Service A: structured log using field allowlist"]
+    D --> E["Service B: continue trace, own span"]
+    E --> F["Queue: propagate permitted trace context"]
+    F --> G["Worker: log outcome and safe error code"]
+    D --> H["Telemetry collector: filter sensitive info"]
     E --> H
     G --> H
-    H --> I["Kho log/trace: giới hạn quyền và thời hạn lưu"]
-    I --> J["Dashboard và cảnh báo đã giảm chi tiết"]
+    H --> I["Log/trace store: restrict permissions and retention"]
+    I --> J["Minimized dashboards and alerts"]
 ~~~
 
-Luồng này có hai lớp bảo vệ:
+This flow has two protective layers:
 
-- **Tại nguồn:** Ứng dụng chỉ phát ra các trường được phép; tránh đưa dữ liệu gốc vào message, HTTP attribute, exception, baggage và bản tin hàng đợi phục vụ telemetry.
-- **Trên đường và nơi nhận:** Collector hoặc pipeline bổ sung lọc/kiểm tra, phân quyền, mã hóa đường truyền, thời hạn lưu và chính sách chia sẻ. Bộ lọc tập trung là **lưới bảo vệ thứ hai**, không thay thế việc giảm dữ liệu ngay khi tạo log.
+- **At the source:** Applications emit only permitted fields; avoid placing raw data into messages, HTTP attributes, exceptions, baggage, and queue payloads meant for telemetry.
+- **In transit and at destination:** Collectors or pipelines add filtering/validation, access control, encrypted transport, retention limits, and sharing policies. Centralized filtering is a **second safety net**, not a substitute for minimizing data at log creation.
 
-Một đường truyền trace thành công phải cho biết **ở đâu, khi nào, điều gì xảy ra**. Thông thường không cần ghi **người đó tên gì, mật khẩu hay nội dung riêng tư của họ**.
+A successful trace path should show **where, when, and what happened**. It normally does not need to record **the person's name, password, or private content**.
 
-## 5. Thiết kế log có cấu trúc: những trường nên và không nên có
+## 5. Designing structured logs: fields to include and exclude
 
-### 5.1. Mẫu sự kiện vận hành tối thiểu
+### 5.1. Minimal operational event pattern
 
-Ví dụ một log JSON, sử dụng dữ liệu giả định:
+Example JSON log using synthetic data:
 
 ~~~json
 {
@@ -111,47 +111,47 @@ Ví dụ một log JSON, sử dụng dữ liệu giả định:
 }
 ~~~
 
-Ví dụ cho biết hệ thống nào gặp lỗi, lỗi thuộc loại gì, lần thử nào và sự kiện nối với trace nào. Nó không chứa địa chỉ email nhận thông báo hoặc nội dung thông báo.
+The example shows which system failed, what type of error occurred, which retry attempt it was, and which trace the event belongs to. It contains neither the recipient email address nor the notification content.
 
-Nhóm trường thường có ích:
+Typically useful field groups:
 
-| Nhóm thông tin | Ví dụ | Giới hạn |
+| Information group | Examples | Limits |
 |---|---|---|
-| **Thời điểm** | Timestamp UTC, độ trễ | Chỉ giữ độ chính xác thời gian cần thiết. |
-| **Nguồn kỹ thuật** | Service, environment, phiên bản ứng dụng | Tránh gắn metadata nội bộ không cần thiết vào đầu ra công khai. |
-| **Quan hệ luồng** | Trace ID, span ID, request ID, message ID | Không tái sử dụng ID từ token/cookie hoặc định danh người dùng. |
-| **Loại sự kiện** | Tên sự kiện, mã kết quả, mã lỗi đã chuẩn hóa | Dùng mã định nghĩa trước, không nhét body/URL vào message. |
-| **Hiệu năng** | Duration, retry count, status class | Tránh gắn nhãn người dùng hoặc email vào metric. |
-| **An ninh** | Kết quả xác thực, loại hành động, chính sách từ chối | Chỉ ghi mức chi tiết được phê duyệt; bảo vệ kho audit. |
+| **Timing** | UTC timestamp, latency | Retain only necessary time precision. |
+| **Technical source** | Service, environment, app version | Avoid attaching unnecessary internal metadata to public outputs. |
+| **Flow relationship** | Trace ID, span ID, request ID, message ID | Never reuse IDs from tokens/cookies or user identifiers. |
+| **Event type** | Event name, outcome code, normalized error code | Use predefined codes; never embed bodies/URLs in messages. |
+| **Performance** | Duration, retry count, status class | Avoid attaching user or email labels to metrics. |
+| **Security** | Auth outcome, action type, denial policy | Log only approved granularity; protect audit stores. |
 
-### 5.2. Dữ liệu cần chặn hoặc chỉ ghi trong trường hợp được phê duyệt
+### 5.2. Data to block or log only under approved exceptions
 
-- Mật khẩu, OTP, access token, refresh token, API key, cookie phiên, khóa riêng, mã khôi phục và liên kết đặt lại mật khẩu.
-- Body yêu cầu hoặc phản hồi chứa thông tin cá nhân, dữ liệu sức khỏe, tài chính, hồ sơ nhân sự, nội dung tin nhắn.
-- Số định danh, email, số điện thoại, địa chỉ hoặc họ tên đầy đủ nếu không có mục đích giám sát rõ ràng.
-- Query string, header Authorization/Cookie, URL hoàn chỉnh có dữ liệu nhập tự do.
-- Thông báo lỗi hoặc stack trace chứa tham số SQL, thông tin kết nối, đường dẫn có PII hoặc giá trị gốc của đối tượng.
-- Địa chỉ IP, user-agent, định danh thiết bị hoặc tọa độ chi tiết nếu không cần cho mục đích cụ thể.
+- Passwords, OTPs, access tokens, refresh tokens, API keys, session cookies, private keys, recovery codes, and password reset links.
+- Request or response bodies containing personal info, health data, financial details, HR profiles, or message contents.
+- ID numbers, emails, phone numbers, addresses, or full names without an explicit monitoring purpose.
+- Query strings, Authorization/Cookie headers, full URLs containing free-form input.
+- Error messages or stack traces containing SQL parameters, connection strings, paths with PII, or raw object values.
+- IP addresses, user-agents, device IDs, or exact coordinates unless needed for a specific purpose.
 
-Địa chỉ IP và user-agent đôi khi cần cho phòng chống lạm dụng hoặc điều tra sự cố. Nếu vậy, hãy xử lý như **dữ liệu có thể liên quan đến cá nhân**, tách mục đích nhật ký bảo mật khỏi mục đích theo dõi hiệu năng, hạn chế người xem và rút ngắn thời hạn phù hợp. Đừng tuyên bố rằng mọi IP đều phải xóa trong mọi tình huống, hoặc rằng việc giữ IP là vô hại.
+IP addresses and user-agents are sometimes needed for abuse prevention or incident investigation. If so, treat them as **data potentially linkable to individuals**, separate security log purposes from performance monitoring, restrict viewers, and shorten retention appropriately. Never claim that all IPs must always be deleted in every case, nor that retaining IPs is harmless.
 
-## 6. Giả danh hóa actor để liên kết khi thật sự cần
+## 6. Pseudonymizing actors for correlation when strictly needed
 
-Có những tình huống như điều tra nhiều lần đăng nhập thất bại hoặc phát hiện hành vi lạm dụng kéo dài qua nhiều yêu cầu. Trace ID riêng lẻ không nối được các hành động của cùng tài khoản. Khi đã có cơ sở và mục đích phù hợp, hệ thống có thể thêm một **actor alias**.
+Situations arise such as investigating repeated failed logins or detecting abuse spanning multiple requests. A single trace ID cannot connect actions of the same account. When there is an appropriate basis and purpose, the system may add an **actor alias**.
 
-### 6.1. Không băm trực tiếp email hoặc số điện thoại
+### 6.1. Never hash emails or phone numbers directly
 
-Cách không nên dùng:
+Pattern to avoid:
 
 ~~~text
 actor = SHA256(email)
 ~~~
 
-Email có thể đoán được từ danh sách hoặc dữ liệu công khai. Người khác có thể thử băm các giá trị ứng viên để tìm kết quả trùng; đồng thời cùng một giá trị băm trở thành khóa nối các tập dữ liệu được phát hành.
+Emails can be guessed from lists or public data. Others can hash candidate values to find matches; furthermore, the same hash becomes a join key across released datasets.
 
-### 6.2. Dùng HMAC với khóa được bảo vệ và phạm vi rõ ràng
+### 6.2. Use HMAC with a protected key and clear scope
 
-Một cách triển khai có thể là HMAC trên **định danh nội bộ ổn định đã được chuẩn hóa**, với khóa bí mật lưu trong hệ thống quản lý khóa. Không dùng dữ liệu thô của người dùng làm khóa.
+One implementation option computes an HMAC over a **canonicalized stable internal identifier**, using a secret key stored in a key management system. Never use raw user data as the key.
 
 ~~~ts
 import { createHmac } from "node:crypto";
@@ -176,67 +176,67 @@ function buildActorAlias(
   return "v1:" + digest;
 }
 
-// Chỉ thực hiện trong thành phần đã được phân quyền.
-// Không ghi secretKey hay internalActorId vào log.
+// Execute only inside authorized components.
+// Never write secretKey or internalActorId to logs.
 ~~~
 
-Ở đây:
+Here:
 
-- **purposeScope** tách phạm vi liên kết, chẳng hạn bộ phận phòng chống lạm dụng và phần quan sát hiệu năng. Dùng scope khác sẽ tạo alias khác cho cùng actor, giúp hạn chế liên kết ngoài mục đích.
-- **Khóa bí mật** phải được bảo vệ, phân quyền, luân chuyển có kế hoạch và không nằm trong mã nguồn, cấu hình công khai hay log. Các yêu cầu quản lý khóa cần phù hợp mô hình triển khai.
-- **Version** hỗ trợ di chuyển chính sách. Luân chuyển khóa có thể khiến alias thay đổi; nếu cần điều tra xuyên giai đoạn, phải thiết kế quy trình chuyển tiếp có kiểm soát.
-- **Đầu vào** là ID nội bộ đã chuẩn hóa để tránh sai khác do email đổi, cách viết hoa, dấu cách hoặc cách định dạng số điện thoại.
-- **Độ ổn định** chỉ nên kéo dài khi mục đích yêu cầu. Không dùng cùng một alias toàn cục cho analytics, marketing, hỗ trợ và điều tra an ninh nếu không có căn cứ.
+- **purposeScope** isolates linkage domains, such as abuse prevention versus performance observability. Using different scopes yields different aliases for the same actor, limiting off-purpose correlation.
+- **The secret key** must be protected, access-controlled, scheduled for rotation, and absent from source code, public configs, or logs. Key management must fit the deployment model.
+- **Version** supports policy migration. Key rotation can alter aliases; if cross-period investigation is needed, design a controlled transition process.
+- **Input** is a canonicalized internal ID to avoid mismatches from email changes, casing, whitespace, or phone formatting.
+- **Stability** should last only as long as the purpose requires. Do not share one global alias across analytics, marketing, support, and security investigations without justification.
 
-HMAC làm giảm khả năng đoán ngược khi khóa được bảo vệ, nhưng **không biến log thành dữ liệu ẩn danh**. Người giữ khóa, bảng liên kết hoặc quyền đối chiếu với hệ thống nghiệp vụ vẫn có thể liên hệ alias với một cá nhân. Chính việc giữ alias lâu dài cũng cho phép theo dõi một chủ thể trong phạm vi đó.
+HMAC reduces reverse-guessing when the key is protected, yet **does not turn logs into anonymous data**. Anyone holding the key, linkage tables, or cross-reference privileges with business systems can still tie the alias to an individual. Retaining an alias long-term also enables tracking a subject within that scope.
 
-### 6.3. Khi nào không nên có actor alias?
+### 6.3. When should actor alias be omitted?
 
-Nếu chỉ cần điều tra độ trễ hoặc lỗi của một yêu cầu, trace ID và mã lỗi đã đủ. Khi không cần nối hành vi của cùng tài khoản qua nhiều yêu cầu, bỏ hẳn actor alias để giảm dữ liệu thu thập.
+If you only need to investigate latency or an error in a single request, trace IDs and error codes suffice. When tracking the same account's behavior across requests is unnecessary, omit actor aliases altogether to minimize collected data.
 
-## 7. Truyền trace context an toàn qua dịch vụ
+## 7. Propagating trace context safely across services
 
-Trong hệ sinh thái tracing, W3C Trace Context mô tả cơ chế truyền trace qua các hệ thống, thường sử dụng các HTTP header như **traceparent** và **tracestate**. Trace ID và span ID là khóa liên kết kỹ thuật; những giá trị này không nên được tạo từ email, số điện thoại hay thông tin tài khoản.
+In the tracing ecosystem, W3C Trace Context describes propagating traces across systems, commonly using HTTP headers such as **traceparent** and **tracestate**. Trace IDs and span IDs are technical correlation keys; these values should never be derived from emails, phone numbers, or account details.
 
-### 7.1. Cần phân biệt trace context với baggage
+### 7.1. Distinguish trace context from baggage
 
-**Baggage** trong hệ thống quan sát có thể mang cặp khóa–giá trị xuyên service để bổ sung ngữ cảnh. Vì dữ liệu đó thường được truyền qua nhiều hop và có thể đi tới đối tác hoặc các thành phần không dự kiến, không nên đưa email, access token, địa chỉ khách hàng hoặc dữ liệu cá nhân nhạy cảm vào baggage.
+**Baggage** in observability systems can carry key–value pairs across services to enrich context. Because this data travels across multiple hops and may reach partners or unintended components, avoid putting emails, access tokens, customer addresses, or sensitive personal data into baggage.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tốt hơn:
+Better:
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 
-Không phù hợp:
+Inappropriate:
 baggage: user_email=lan@example.org,session_token=eyJ...
 ~~~
 
-**Tracestate** cũng không phải vị trí an toàn để cất PII hoặc bí mật. Cần kiểm soát cả thuộc tính span và tài nguyên telemetry, không chỉ nội dung header.
+**Tracestate** is also not a safe place to store PII or secrets. Span attributes and telemetry resources must be controlled as well, not just header contents.
 
-### 7.2. Ranh giới tin cậy
+### 7.2. Trust boundaries
 
-Không mù quáng tin mọi trace context từ Internet:
+Never blindly trust every trace context arriving from the Internet:
 
-1. Phân biệt yêu cầu đến từ hệ thống tin cậy và từ client bên ngoài.
-2. Kiểm tra cú pháp, độ dài và định dạng của header theo chuẩn và thư viện đã chọn.
-3. Áp dụng chính sách tạo mới hoặc tiếp tục trace tại ranh giới ngoài tổ chức; quyết định này cần cân bằng khả năng theo dõi xuyên biên giới tin cậy với nguy cơ theo dấu, giả mạo và trùng liên kết.
-4. Hạn chế metadata được truyền đến đối tác; chỉ chuyển những thuộc tính thực sự cần thiết.
-5. Không dùng trace ID được client cấp làm chứng cứ phân quyền hoặc làm khóa truy cập dữ liệu.
+1. Distinguish requests coming from trusted internal systems versus external clients.
+2. Validate header syntax, length, and format per chosen standards and libraries.
+3. Enforce policies on starting new traces versus continuing incoming ones at external organizational boundaries; balance cross-boundary traceability against tracking, spoofing, and ID-collision risks.
+4. Restrict metadata propagated to partners; forward only strictly necessary attributes.
+5. Never use a client-supplied trace ID as proof of authorization or as a data access key.
 
-Trường hợp có một đối tác xử lý theo hợp đồng, phải xác định bên nào sở hữu trace, thuộc tính nào được phép trao đổi, thời hạn lưu và khả năng đối tác truy cập phần nào của trace.
+Where a partner processes data under contract, define who owns the trace, which attributes may be exchanged, retention limits, and which trace portions the partner may access.
 
-### 7.3. Luồng bất đồng bộ và retry
+### 7.3. Asynchronous flows and retries
 
-Trên hàng đợi, message ID, trace context và thuộc tính nghiệp vụ có vai trò khác nhau. Message ID phục vụ nhận diện một bản tin; trace ID giúp quan sát luồng, còn **retry_attempt** giúp hiểu việc thử lại. Nếu một tác vụ chạy lâu sau khi yêu cầu gốc kết thúc, hệ thống có thể dùng span link hoặc quan hệ tương đương để giữ dấu vết thích hợp, tùy công cụ quan sát.
+In queues, message ID, trace context, and business attributes serve distinct roles. Message ID identifies a message; trace ID enables flow observability, while **retry_attempt** clarifies retry behavior. If a job runs long after the initial request finishes, systems can use span links or equivalent relationships to preserve proper trails depending on observability tooling.
 
-Không chèn toàn bộ payload nghiệp vụ vào thuộc tính trace chỉ để điều tra retry. Với dead-letter queue, payload có thể cần giữ để phục hồi; khi đó phải kiểm soát quyền, thời hạn và nơi lưu như dữ liệu nghiệp vụ, không mặc nhiên xuất sang log.
+Never stuff entire business payloads into trace attributes just to debug retries. For dead-letter queues, payloads may need retention for recovery; govern permissions, retention, and storage like business data rather than dumping them to logs by default.
 
-## 8. Triển khai logger có danh sách trường cho phép
+## 8. Implementing a logger with a field allowlist
 
-**Nguyên tắc:** Ứng dụng phát ra **tên sự kiện và thuộc tính đã duyệt**, thay vì ghép chuỗi tự do hoặc dump đối tượng đầy đủ.
+**Principle:** Applications emit **approved event names and attributes**, rather than concatenating free-form strings or dumping full objects.
 
-### 8.1. Ví dụ TypeScript: sự kiện được định kiểu
+### 8.1. TypeScript example: typed events
 
 ~~~ts
 type Outcome = "success" | "failure" | "retry";
@@ -258,8 +258,8 @@ function recordOperationalEvent(
   event: SafeOperationalEvent,
   emitJson: (value: string) => void
 ): void {
-  // Kiểm tra runtime vẫn cần có ở ranh giới nhận dữ liệu.
-  // TypeScript chỉ giúp giảm lỗi trong quá trình phát triển.
+  // Runtime validation is still required at data ingestion boundaries.
+  // TypeScript only reduces errors during development.
   const safe = {
     timestamp: new Date().toISOString(),
     event_name: event.event_name,
@@ -274,7 +274,7 @@ function recordOperationalEvent(
   emitJson(JSON.stringify(safe));
 }
 
-// Ví dụ: chỉ gửi thuộc tính cần để điều tra lỗi.
+// Example: send only attributes needed to investigate the failure.
 recordOperationalEvent(
   {
     event_name: "notification.delivery_failed",
@@ -287,18 +287,18 @@ recordOperationalEvent(
 );
 ~~~
 
-Đoạn mã là **mô hình minh họa**, không phải thư viện production hoàn chỉnh. Khi triển khai thật, cần bổ sung kiểm tra runtime cho dữ liệu không tin cậy, xác minh format trace ID, kiểm soát kích thước trường, đường truyền an toàn, sampling và xử lý lỗi của logger.
+This snippet is an **illustrative model**, not a production-complete library. Real implementations must add runtime checks for untrusted data, trace ID format validation, field size limits, secure transport, sampling, and logger error handling.
 
-Tránh mẫu ghi log sau:
+Avoid these logging patterns:
 
 ~~~ts
-// Không nên: vô tình ghi cả email, token, nội dung và field mới.
+// Avoid: accidentally logs email, token, content, and new fields.
 logger.info("notification failed", { ...requestBody, error });
 
-// Không nên: ghi URL gốc có query chứa mã khôi phục.
+// Avoid: logs raw URL with query containing recovery token.
 logger.error("request failed: " + request.url);
 
-// Tốt hơn: sử dụng route template và mã lỗi đã được duyệt.
+// Better: use route template and approved error code.
 logger.warn({
   event_name: "notification.delivery_failed",
   route: "/v1/notifications/:id",
@@ -307,52 +307,52 @@ logger.warn({
 });
 ~~~
 
-Ngay cả với allowlist, cần kiểm tra các trường như **error message**, **route**, **tenant**, **resource ID** và **user label**. Nếu giá trị có nguồn gốc từ đầu vào tự do hoặc có thể xác định người dùng, chính sách allowlist tên field vẫn chưa đủ.
+Even with an allowlist, inspect fields such as **error message**, **route**, **tenant**, **resource ID**, and **user label**. If values originate from free-form input or can identify a user, a field-name allowlist alone is insufficient.
 
-### 8.2. Không dùng cách “xóa thông tin bằng regex” làm lớp bảo vệ duy nhất
+### 8.2. Do not rely on "regex stripping" as the sole defense
 
-Regex che email, điện thoại hay token có thể bỏ sót nhiều định dạng, dữ liệu đã mã hóa, ký tự Unicode, JSON lồng nhau hoặc token nằm trong câu lỗi. Chiến lược tin cậy hơn là **không gửi giá trị nhạy cảm vào logger từ đầu**, rồi dùng bộ lọc phát hiện và che bổ sung như cơ chế phòng vệ thứ hai.
+Regexes masking emails, phones, or tokens can miss alternate formats, encoded data, Unicode characters, nested JSON, or tokens inside error sentences. A more reliable strategy is **never passing sensitive values to the logger in the first place**, using detection and supplementary scrubbing filters as a second line of defense.
 
-## 9. Nơi correlation thường làm rò dữ liệu
+## 9. Where correlation commonly leaks data
 
-| Bề mặt | Ví dụ rủi ro | Kiểm soát cần áp dụng |
+| Surface | Risk example | Control to apply |
 |---|---|---|
-| **Access log** | Ghi URL đầy đủ chứa số định danh, token hoặc tham số tìm kiếm. | Ghi route template, phương thức, nhóm trạng thái và ID kỹ thuật; không dump query. |
-| **Application log** | Ghi nguyên request/response, đối tượng khách hàng, dữ liệu form. | Log theo sự kiện và allowlist thuộc tính; tách điều tra nghiệp vụ có quyền. |
-| **Trace span** | Attribute chứa email, SQL parameter, nội dung truy vấn người dùng. | Cấu hình instrumentation, giới hạn thuộc tính, kiểm tra tự động và collector. |
-| **Exception monitoring** | Stack trace kèm payload lỗi, cookie hoặc dữ liệu trong local variables. | Tắt/chặn capture field nhạy cảm; kiểm tra chính sách SDK. |
-| **Metrics** | Gắn nhãn email, số điện thoại hoặc actor ID cho từng time series. | Chỉ dùng label ít biến thể, đã duyệt như service, status class, error code. |
-| **Alert/webhook** | Gửi bản ghi log gốc tới email, chat hoặc nhà cung cấp cảnh báo. | Alert chỉ gồm số lượng, mức độ, mã lỗi và đường dẫn tra cứu có kiểm soát. |
-| **Dashboard/search** | Người dùng nhóm rộng tra cứu theo email hoặc xem mọi tenant. | RBAC/ABAC, phân vùng tenant, che field, audit truy cập. |
-| **Export/screenshot** | Xuất CSV log chi tiết hoặc chia sẻ ảnh trace ra ngoài. | Quy trình xuất riêng, phân quyền, xem xét mục đích và thời hạn. |
-| **Bên cung cấp telemetry** | Chuyển log chứa PII sang hệ thống giám sát SaaS. | Xác định vai trò xử lý, điều kiện chia sẻ, vùng lưu, quản lý truy cập và lưu giữ. |
-| **Môi trường thử nghiệm** | Dữ liệu khách thật được chép sang debug environment. | Dùng dữ liệu tổng hợp có kiểm soát hoặc dữ liệu giả; không sao chép dữ liệu thật tùy tiện. |
+| **Access logs** | Recording full URLs with IDs, tokens, or search parameters. | Log route template, method, status class, and technical ID; never dump queries. |
+| **Application logs** | Logging raw requests/responses, customer objects, form data. | Log structured events with attribute allowlists; separate authorized business investigation. |
+| **Trace spans** | Attributes containing emails, SQL parameters, user query strings. | Configure instrumentation, restrict attributes, run automated and collector checks. |
+| **Exception monitoring** | Stack traces with failed payloads, cookies, or local variable values. | Disable/block sensitive field capture; verify SDK policies. |
+| **Metrics** | Attaching email, phone, or actor ID labels to time series. | Use only low-cardinality approved labels like service, status class, error code. |
+| **Alerts/webhooks** | Sending raw log records to email, chat, or alerting vendors. | Alerts include only counts, severity, error code, and controlled lookup links. |
+| **Dashboards/search** | Broad user groups searching by email or viewing all tenants. | RBAC/ABAC, tenant partitioning, field masking, access auditing. |
+| **Exports/screenshots** | Exporting detailed log CSVs or sharing trace screenshots externally. | Separate export workflow, authorization, purpose review, and expiration. |
+| **Telemetry vendors** | Shipping logs containing PII to SaaS monitoring platforms. | Define processor roles, sharing conditions, storage regions, access control, and retention. |
+| **Test environments** | Copying real customer data to debug environments. | Use controlled synthetic or fake data; never copy real data arbitrarily. |
 
-### 9.1. High cardinality trong metric là vấn đề kỹ thuật và riêng tư
+### 9.1. High cardinality in metrics is both a technical and privacy problem
 
-Metric dạng:
+A metric like:
 
 ~~~text
 payment_errors_total{service="checkout",email="lan@example.org"} 1
 ~~~
 
-vừa tạo quá nhiều chuỗi thời gian (cardinality cao), vừa đưa danh tính vào hệ thống có phạm vi truy cập khác log bảo mật. Thay bằng:
+both creates excessive time series (high cardinality) and pushes identities into a system with different access boundaries from security logs. Replace with:
 
 ~~~text
 payment_errors_total{service="checkout",error_code="BANK_TIMEOUT"} 1
 ~~~
 
-Nếu cần phân tích theo một actor cụ thể, phải sử dụng workflow điều tra có quyền riêng, không gắn actor vào metric phổ quát.
+If analysis by a specific actor is required, use a separate authorized investigation workflow rather than attaching actors to general metrics.
 
-### 9.2. Correlation có thể làm tăng khả năng theo dõi cá nhân
+### 9.2. Correlation can increase individual tracking capability
 
-Một mã giả danh ổn định có thể nối các hành vi theo thời gian, tạo hồ sơ sử dụng dịch vụ. Vì vậy giới hạn việc correlation theo người **chỉ trong phạm vi và khoảng thời gian cần thiết**, không chia sẻ cùng alias giữa nhiều mục đích không liên quan.
+A stable pseudonym can connect behaviors over time, building a service usage profile. Therefore, restrict person-level correlation **strictly to the needed scope and timeframe**, and never share the same alias across unrelated purposes.
 
-## 10. Kịch bản hoàn chỉnh: điều tra lỗi đặt lại mật khẩu
+## 10. End-to-end scenario: investigating password reset failures
 
-Giả sử người dùng yêu cầu đặt lại mật khẩu nhưng không nhận được thư. Nhóm vận hành cần biết thất bại ở bước nào, trong khi người hỗ trợ không cần xem email, liên kết đặt lại mật khẩu hay token.
+Suppose a user requests a password reset but receives no email. Operations needs to know at which step it failed, while support staff do not need to see the email, reset link, or token.
 
-### 10.1. Cách ghi dễ gây rủi ro
+### 10.1. Risk-prone logging pattern
 
 ~~~text
 [identity] POST /reset?email=lan@example.org
@@ -361,9 +361,9 @@ Giả sử người dùng yêu cầu đặt lại mật khẩu nhưng không nh�
 [mailer] provider timeout, request_body={...}
 ~~~
 
-Với mẫu này, người xem nhật ký có thể biết tài khoản nào yêu cầu đặt lại và có thể tiếp cận liên kết nhạy cảm. Việc liên kết sự kiện bằng email đã tạo ra rủi ro vượt xa nhu cầu chẩn đoán.
+With this pattern, anyone viewing logs sees which account requested a reset and can access the sensitive link. Correlating events by email creates risk far exceeding diagnostic needs.
 
-### 10.2. Cách correlation theo trace
+### 10.2. Trace-based correlation pattern
 
 ~~~json
 {"timestamp":"2026-11-30T03:00:00Z","service":"gateway","event_name":"password_reset.accepted","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","outcome":"success"}
@@ -371,15 +371,15 @@ Với mẫu này, người xem nhật ký có thể biết tài khoản nào yê
 {"timestamp":"2026-11-30T03:00:03Z","service":"mailer","event_name":"notification.delivery_failed","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","error_code":"PROVIDER_TIMEOUT","outcome":"retry"}
 ~~~
 
-**Kết quả điều tra:** Có thể kết luận gateway và identity xử lý thành công, mailer gặp timeout. Nhân viên có quyền xem trace vẫn không nhận được email nhận thư hoặc token. Nếu nghiệp vụ hỗ trợ bắt buộc đối chiếu chủ tài khoản, cần một luồng tra cứu đã xác thực và phân quyền riêng; không mở rộng nội dung log toàn hệ thống.
+**Investigation result:** It can be concluded that gateway and identity succeeded while the mailer timed out. Staff permitted to view traces still cannot see recipient emails or tokens. If support workflows genuinely require matching the account owner, use a separate authenticated and authorized lookup flow rather than expanding system-wide log contents.
 
-**Lưu ý về chống lộ tài khoản:** Ở luồng đặt lại mật khẩu, thông điệp trả cho người dùng có thể cần không xác nhận một email có tồn tại hay không. Telemetry cũng không nên làm lộ trạng thái tài khoản qua mã lỗi, dashboard công khai hoặc thông báo gửi sai đối tượng.
+**Account enumeration note:** In password reset flows, user-facing responses may need to avoid confirming whether an email exists. Telemetry should also avoid leaking account existence via error codes, public dashboards, or misdirected notifications.
 
-## 11. Giám sát sự cố và cảnh báo mà không đính kèm dữ liệu gốc
+## 11. Incident monitoring and alerting without attaching raw data
 
-Trong monitoring, mục đích thường là biết **hệ thống có đang vượt ngưỡng hay không**, khác với mục đích đọc một bản ghi chi tiết.
+In monitoring, the goal is usually knowing **whether the system is crossing thresholds**, which differs from reading a detailed record.
 
-Ví dụ cảnh báo:
+Example alert:
 
 ~~~text
 [WARN] notification-worker
@@ -389,65 +389,65 @@ Error code: PROVIDER_TIMEOUT
 Investigate: dashboard link requiring access control
 ~~~
 
-Không cần dán email, số điện thoại, nội dung thông báo, danh sách khách hàng hoặc phần body của request vào kênh thông báo.
+There is no need to paste emails, phone numbers, notification bodies, customer lists, or request body snippets into notification channels.
 
-Một quy trình phù hợp:
+A sound workflow:
 
-1. Thu thập metric tổng hợp theo service, vùng, lỗi và thời gian.
-2. Kích hoạt cảnh báo theo ngưỡng phù hợp, ưu tiên đường dẫn tới dashboard có xác thực.
-3. Chỉ người được phân quyền mới mở log/trace chi tiết, với truy cập được ghi nhận.
-4. Khi chia sẻ ticket hoặc cập nhật sự cố, đưa mã lỗi, biểu đồ và trace ID theo chính sách; cân nhắc trace ID có thể bị dùng để truy vấn nội bộ hay không.
-5. Loại dữ liệu cá nhân khỏi postmortem và ảnh chụp trước khi công bố đến người không cần biết.
+1. Collect aggregated metrics by service, region, error, and time.
+2. Trigger alerts based on tuned thresholds, preferring links to authenticated dashboards.
+3. Only authorized personnel open detailed logs/traces, with access recorded.
+4. When sharing tickets or incident updates, include error codes, charts, and trace IDs per policy; evaluate whether trace IDs could be abused for internal lookups.
+5. Scrub personal data from postmortems and screenshots before publishing to broader audiences.
 
-**Sampling** cũng là lựa chọn về riêng tư và vận hành: không cần lưu mọi trace chi tiết vô thời hạn. Tuy nhiên, nếu giảm lấy mẫu đến mức không điều tra được lỗi nghiêm trọng, có thể thiết kế lấy mẫu theo mã lỗi hoặc kết quả, thay vì dựa trên thông tin định danh người dùng.
+**Sampling** is also a privacy and operational choice: you do not need to store every detailed trace forever. However, if lowering sampling prevents investigating severe errors, design error-code or outcome-based sampling rather than sampling based on user-identifying info.
 
-## 12. Quyền truy cập và vòng đời dữ liệu giám sát
+## 12. Access control and monitoring data lifecycle
 
-Log và trace thường đi qua nhiều dịch vụ và bản sao. Một chính sách quyền riêng tư toàn vòng đời cần bao phủ:
+Logs and traces often traverse multiple services and copies. A full-lifecycle privacy policy must cover:
 
-| Giai đoạn | Kiểm soát gợi ý |
+| Stage | Suggested controls |
 |---|---|
-| **Xác định mục đích** | Tách mục đích vận hành, phát hiện gian lận, điều tra an ninh và phân tích sản phẩm; nêu rõ dữ liệu cần giữ cho mỗi mục đích. |
-| **Thu thập** | Mặc định tối thiểu; phân loại field; dùng ID kỹ thuật và alias có mục đích khi thật sự cần. |
-| **Truyền và tiếp nhận** | Bảo vệ kết nối, kiểm tra metadata tại ranh giới tin cậy, không lan truyền baggage có PII. |
-| **Lưu trữ** | Mã hóa, giới hạn tài khoản truy cập, phân tách tenant và hệ thống audit với hệ thống quan sát thông thường khi phù hợp. |
-| **Sử dụng** | RBAC/ABAC, giới hạn truy vấn hàng loạt, kiểm soát dashboard và bản xuất, ghi dấu truy cập nhạy cảm. |
-| **Chia sẻ** | Kiểm tra bên nhận, điều khoản xử lý, dữ liệu chuyển ra ngoài và quyền truy cập của nhân viên nhà cung cấp. |
-| **Lưu giữ** | Đặt thời hạn theo mục đích và quy định áp dụng; cân nhắc thời hạn khác nhau cho metrics, trace chi tiết, log vận hành và audit an ninh. |
-| **Xóa** | Thiết kế xóa theo lịch và xử lý bản sao, index tìm kiếm, tệp xuất, backup theo cơ chế phù hợp; ghi nhận ngoại lệ lưu giữ hợp lệ. |
-| **Quyền chủ thể dữ liệu** | Hiểu cách xác định dữ liệu liên quan, kể cả alias có thể liên kết được; thiết kế quy trình xử lý yêu cầu phù hợp pháp luật. |
-| **Đánh giá tác động** | Đánh giá nguy cơ theo dõi hành vi, quy mô dữ liệu, thời hạn, quyền truy cập, nhà cung cấp và rủi ro từ việc kết hợp log. |
+| **Purpose specification** | Separate operations, fraud detection, security investigation, and product analytics; specify required data per purpose. |
+| **Collection** | Minimal by default; classify fields; use technical IDs and scoped aliases only when truly needed. |
+| **Transit and ingestion** | Protect connections, validate metadata at trust boundaries, do not propagate baggage containing PII. |
+| **Storage** | Encrypt, restrict access accounts, isolate tenants, and separate audit systems from general observability where appropriate. |
+| **Usage** | RBAC/ABAC, restrict bulk queries, govern dashboards and exports, audit sensitive accesses. |
+| **Sharing** | Vet recipients, processing terms, outbound data transfers, and vendor staff access rights. |
+| **Retention** | Set durations per purpose and applicable rules; differentiate retention for metrics, detailed traces, ops logs, and security audits. |
+| **Deletion** | Schedule deletion and handle copies, search indexes, export files, and backups appropriately; document valid retention holds. |
+| **Data subject rights** | Understand how to locate relevant data, including linkable aliases; design compliant request-handling workflows. |
+| **Impact assessment** | Assess risks of behavioral tracking, data scale, duration, access rights, vendors, and cross-log combination risks. |
 
-### 12.1. Không có một thời hạn lưu giữ áp dụng cho mọi loại log
+### 12.1. No single retention period fits all log types
 
-Trace chi tiết phục vụ chẩn đoán lỗi có thể cần thời hạn ngắn hơn nhật ký kiểm toán an ninh. Thời hạn phải dựa vào mục đích, nghĩa vụ pháp lý, yêu cầu điều tra sự cố và rủi ro còn lại; cần được cấu hình, tài liệu hóa và kiểm tra xóa thực tế. Không đặt thời hạn vô hạn chỉ vì dung lượng lưu trữ còn rẻ.
+Detailed traces for debugging may require shorter retention than security audit logs. Retention must be grounded in purpose, legal obligations, incident investigation needs, and residual risk; it must be configured, documented, and verified via actual deletion tests. Never set infinite retention simply because storage is cheap.
 
-### 12.2. Ràng buộc giữa giả danh hóa và quyền chủ thể dữ liệu
+### 12.2. Binding between pseudonymization and data subject rights
 
-Nếu alias có thể liên hệ với người bằng khóa hoặc dữ liệu bổ sung, các log tương ứng có thể vẫn là dữ liệu cá nhân theo bối cảnh. Đừng tuyên bố đã ẩn danh chỉ vì đã dùng HMAC. Khi nhận yêu cầu truy cập/xóa/chỉnh sửa hợp lệ, tổ chức cần xét nghĩa vụ, ngoại lệ pháp lý và khả năng tra cứu bản ghi theo đúng phạm vi được phép. Nếu thiết kế xóa không thể truy vết, cần giải quyết từ lúc thiết kế hệ thống, không phó mặc đến khi phát sinh yêu cầu.
+If an alias can be tied back to a person using a key or auxiliary data, corresponding logs may still constitute personal data depending on context. Do not claim data is anonymous merely because HMAC was used. When receiving valid access/deletion/correction requests, the organization must assess obligations, legal exceptions, and scoped lookup capabilities. If a design cannot support traceable deletion, address it at architecture time rather than waiting for requests to arrive.
 
-## 13. Kiểm thử correlation và kiểm thử không lộ dữ liệu
+## 13. Testing correlation and non-leakage
 
-Kiểm thử tốt phải chứng minh **cả hai điều kiện**: đủ thông tin để liên kết sự kiện; không tạo kênh rò rỉ ngoài phạm vi.
+Effective testing must prove **both conditions**: enough information exists to link events, and no out-of-scope leak channels are created.
 
-### 13.1. Ma trận chấp nhận
+### 13.1. Acceptance matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Một request đi qua gateway, service, queue và worker | Có thể nối các sự kiện bằng trace/request context được phép, kể cả lỗi và retry. |
-| Request chứa email, số điện thoại và token giả để kiểm thử | Log, trace attribute, alert và export không chứa các giá trị gốc hoặc bản URL đầy đủ nhạy cảm. |
-| Request thất bại và framework tự động ghi exception | Không dump body, header Authorization, Cookie, tham số SQL hoặc local variable nhạy cảm. |
-| Client tự đặt trace ID bất thường | Middleware kiểm tra và xử lý theo ranh giới tin cậy; không dùng ID để cấp quyền. |
-| Actor alias dùng ở hai mục đích tách biệt | Không mặc nhiên tạo cùng alias nếu thiết kế yêu cầu tách phạm vi. |
-| Không có nhu cầu nối theo người dùng | Telemetry không có actor alias. |
-| Một người không có quyền mở trace của tenant khác | Dashboard/API từ chối dù họ biết trace ID. |
-| Cảnh báo gửi sang email/chat | Chỉ có metric, mã lỗi, thông tin vận hành tối thiểu và đường dẫn có kiểm soát. |
-| Xuất CSV hoặc gửi postmortem | Áp dụng chính sách lọc, phân quyền và kiểm tra rò rỉ giống giao diện. |
-| Hết hạn lưu giữ hoặc thực hiện xóa theo chính sách | Bản ghi, index và bản sao được xử lý đúng quy trình được tài liệu hóa. |
+| Request flows through gateway, service, queue, and worker | Events can be linked via permitted trace/request context, including errors and retries. |
+| Request contains synthetic test email, phone, and token | Logs, trace attributes, alerts, and exports contain no raw values or sensitive full URLs. |
+| Request fails and framework auto-logs exception | No dumping of bodies, Authorization headers, Cookies, SQL params, or sensitive local variables. |
+| Client supplies anomalous trace ID | Middleware validates and handles at trust boundary; ID never grants privileges. |
+| Actor alias used across two separate purposes | Does not default to same alias if design requires scope isolation. |
+| No user-level correlation required | Telemetry contains no actor alias. |
+| Unauthorized user tries to open another tenant's trace | Dashboard/API denies even if they know the trace ID. |
+| Alert sent to email/chat | Contains only metrics, error codes, minimal ops info, and access-controlled links. |
+| Exporting CSV or sending postmortem | Enforces same filtering, permissions, and leak checks as UI. |
+| Retention expires or policy deletion runs | Records, indexes, and copies are handled per documented procedure. |
 
-### 13.2. Kiểm tra bằng dữ liệu đánh dấu giả
+### 13.2. Testing with synthetic canary strings
 
-Trong môi trường kiểm thử, tạo **chuỗi giả hoàn toàn**, có nhãn dễ nhận biết để phát hiện rò rỉ; không dùng dữ liệu thật:
+In test environments, create **completely fake**, easily recognizable strings to detect leaks; never use real data:
 
 ~~~text
 TEST_PII_EMAIL_NEVER_LOG@example.invalid
@@ -455,45 +455,45 @@ TEST_SECRET_TOKEN_NEVER_LOG_123
 TEST_PHONE_NEVER_LOG_0000000000
 ~~~
 
-Gửi yêu cầu thử nghiệm qua cùng middleware/logging instrumentation, rồi tìm những chuỗi giả này trong log, trace, metric, alert payload và bản xuất. Nếu thấy chúng, xác định nguồn phát và sửa tại nơi tạo telemetry. Kiểm tra thêm nhiều kiểu lỗi, bản ghi lồng nhau, dữ liệu Unicode, retry, background job và log từ thư viện bên thứ ba.
+Send test requests through the same middleware/logging instrumentation, then search for these synthetic strings across logs, traces, metrics, alert payloads, and exports. If found, trace the emitting source and fix it at telemetry generation. Also test diverse error paths, nested records, Unicode strings, retries, background jobs, and third-party library logs.
 
-Công cụ phát hiện tự động (pattern matching hoặc DLP) giúp bắt lỗi nhưng có thể bỏ sót biến thể; cần kết hợp **schema/allowlist**, code review cho điểm phát log và kiểm thử tích hợp theo các tình huống thực tế.
+Automated detectors (pattern matching or DLP) help catch mistakes yet can miss variants; combine them with **schema/allowlists**, code reviews at log emission points, and scenario-based integration tests.
 
-### 13.3. Quan sát khả năng điều tra sau khi đã giảm dữ liệu
+### 13.3. Assessing investigative utility after data minimization
 
-Một hệ thống có log rất sạch nhưng không thể kết nối lỗi xuyên service cũng chưa đáp ứng mục tiêu. Hãy kiểm tra người vận hành có thể trả lời:
+A system with spotless logs that cannot correlate errors across services still fails its goal. Verify that operators can answer:
 
-- Service nào gặp lỗi trước?
-- Retry xảy ra bao nhiêu lần và ở bước nào?
-- Sự kiện bất đồng bộ nào thuộc cùng luồng?
-- Có thể phân loại nguyên nhân bằng mã lỗi, độ trễ và tình trạng phụ thuộc mà không mở dữ liệu cá nhân?
-- Khi thật sự cần đối chiếu một tài khoản, có workflow riêng được phê duyệt hay không?
+- Which service failed first?
+- How many retries occurred and at which step?
+- Which async events belong to the same flow?
+- Can root causes be categorized using error codes, latency, and dependency health without opening personal data?
+- When reconciling an account is genuinely necessary, does a separate approved workflow exist?
 
-Đó là tiêu chí đánh giá chất lượng correlation mang tính thực tiễn.
+Those are practical criteria for evaluating correlation quality.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common misconceptions
 
-- **“Có trace ID thì mọi log đều an toàn.”** Sai. Thuộc tính span, error message và log payload vẫn có thể chứa PII hoặc token.
-- **“Ghi email sẽ dễ điều tra hơn, nên cứ ghi rồi hạn chế quyền sau.”** Sai. Phải đánh giá mục đích và tối thiểu hóa tại nguồn; phân quyền là một lớp bổ sung.
-- **“SHA-256(email) là ẩn danh.”** Sai. Giá trị dễ đoán có thể bị dò; định danh băm ổn định vẫn cho phép liên kết.
-- **“HMAC biến dữ liệu thành vô danh.”** Sai. Đây là kỹ thuật giảm lộ định danh khi khóa được bảo vệ, không bảo đảm loại bỏ mọi khả năng liên kết với cá nhân.
-- **“Baggage giống trace ID nên truyền gì cũng được.”** Sai. Baggage có thể truyền rộng; cặp khóa–giá trị chứa PII có thể tới hệ thống ngoài mong đợi.
-- **“Chỉ log lỗi mới cần kiểm tra.”** Sai. Access log, trace tự động, metric label, debug log, log thành công và alert đều có thể chứa dữ liệu nhạy cảm.
-- **“Che bằng regex ở collector là đủ.”** Sai. Dữ liệu gốc có thể đã đi qua mạng hoặc nằm trong buffer, agent, hệ thống trung gian trước khi bị che.
-- **“Log là dữ liệu kỹ thuật nên không cần chính sách lưu giữ và quyền chủ thể.”** Sai. Nhiều log có thể vẫn chứa dữ liệu cá nhân hoặc dữ liệu liên kết được.
-- **“Ai có trace ID cũng được mở trace.”** Sai. Trace ID không phải bằng chứng ủy quyền; vẫn phải thực thi quyền trên dữ liệu quan sát.
+- **"With a trace ID, all logs are safe."** False. Span attributes, error messages, and log payloads can still contain PII or tokens.
+- **"Logging emails makes debugging easier, so log them and restrict access later."** False. Purpose must be evaluated and minimized at source; access control is an added layer.
+- **"SHA-256(email) is anonymous."** False. Predictable values can be brute-forced; stable hashed IDs still enable linkage.
+- **"HMAC makes data anonymous."** False. It reduces identifier exposure when the key is protected, without guaranteeing elimination of all individual linkability.
+- **"Baggage is like trace ID, so anything can go in it."** False. Baggage propagates widely; key–value pairs containing PII can reach unexpected systems.
+- **"Only error logs need inspection."** False. Access logs, auto-traces, metric labels, debug logs, success logs, and alerts can all carry sensitive data.
+- **"Regex masking at the collector is enough."** False. Raw data may have already crossed networks or sat in buffers, agents, or intermediate systems before masking.
+- **"Logs are technical data so retention policies and subject rights do not apply."** False. Many logs still contain personal or linkable data.
+- **"Anyone with a trace ID can open the trace."** False. Trace ID is not proof of authorization; access controls must still govern observability data.
 
-## 15. Bài tập thực hành
+## 15. Practical exercises
 
-### Bài tập A — Thiết kế tương quan cho ba dịch vụ
+### Exercise A — Designing correlation across three services
 
-Một yêu cầu tạo đơn hàng đi qua API gateway, order service và payment worker. Hệ thống cần xác định nơi xảy ra timeout và số lần retry. Hãy thiết kế một log event cho mỗi bước, xác định trường nào cần có, rồi nêu lý do **không cần ghi tên khách hàng, số thẻ hay địa chỉ giao hàng**.
+An order creation request passes through API gateway, order service, and payment worker. The system needs to pinpoint where timeouts occur and retry counts. Design one log event per step, specify needed fields, and explain why **customer name, card number, and shipping address do not need to be logged**.
 
-**Gợi ý:** Trace ID chung; span ID từng bước; event_name, service, error_code, retry_attempt, duration_ms; áp dụng quyền và sampling phù hợp. Mã đơn hàng chỉ nên thêm nếu mục đích điều tra và rủi ro đã được đánh giá.
+**Hint:** Shared Trace ID; per-step Span ID; `event_name`, `service`, `error_code`, `retry_attempt`, `duration_ms`; apply appropriate permissions and sampling. Order ID should be added only after investigative purpose and risks are assessed.
 
-### Bài tập B — Tìm đường lộ dữ liệu
+### Exercise B — Finding data leak paths
 
-Một ứng dụng đã chuyển sang structured logging nhưng vẫn có:
+An application adopted structured logging yet still exhibits:
 
 ~~~text
 GET /search?phone=0912345678
@@ -502,41 +502,41 @@ error.message: "Payment failed for card 4111111111111111"
 metrics: request_count{user_id="123456"}
 ~~~
 
-Hãy tìm ít nhất bốn nguồn rủi ro và đề xuất thay thế.
+Identify at least four risk sources and propose replacements.
 
-**Đáp án tham khảo:** Ghi route template thay URL query; bỏ email khỏi baggage; chuẩn hóa error_code thay message chứa số thẻ; bỏ user_id khỏi metric label. Sau đó kiểm tra dữ liệu đã chuyển vào collector, nền tảng giám sát, cảnh báo và bản xuất.
+**Reference answer:** Log route templates instead of query URLs; strip email from baggage; normalize `error_code` instead of messages embedding card numbers; remove `user_id` from metric labels. Then inspect data already shipped to collectors, monitoring platforms, alerts, and exports.
 
-### Bài tập C — Phân biệt trace ID và actor alias
+### Exercise C — Distinguishing trace ID from actor alias
 
-Một nhóm sản phẩm muốn “dễ truy vết” nên dùng cùng một mã khách hàng cố định trong log của ứng dụng di động, cổng thanh toán và hệ thống quảng cáo.
+A product team wants "easy traceability," so they reuse one static customer ID across mobile app logs, payment gateway logs, and ad-tech logs.
 
-Hãy giải thích vì sao mã ổn định xuyên hệ thống làm tăng khả năng theo dõi người dùng. Đề xuất dùng trace ID theo yêu cầu cho vấn đề kỹ thuật, và chỉ cân nhắc actor alias có phạm vi riêng khi thực sự phải điều tra chuỗi hành động. Nêu các yêu cầu về khóa, quyền, thời hạn lưu và thông báo xử lý dữ liệu.
+Explain why a static cross-system identifier increases user tracking risk. Propose using per-request trace IDs for technical issues, and considering scoped actor aliases only when multi-action investigation is genuinely needed. State requirements for keys, permissions, retention, and processing notices.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- [ ] Mỗi loại telemetry có mục đích và thời hạn lưu rõ ràng.
-- [ ] Trace/request/message ID được sinh hoặc kiểm tra phù hợp; không lấy từ email, token hoặc cookie.
-- [ ] Log dùng schema/allowlist field và mã lỗi chuẩn hóa; không dump toàn bộ đối tượng.
-- [ ] Header, query, body, exception, baggage, span attribute và metric label được kiểm soát.
-- [ ] Không ghi mật khẩu, OTP, token, khóa hoặc dữ liệu thanh toán nhạy cảm.
-- [ ] Chỉ dùng actor alias khi cần; có scope, quản lý khóa và đánh giá khả năng liên kết.
-- [ ] Truyền trace qua các service và queue đúng ranh giới tin cậy, không cấp quyền dựa trên trace ID.
-- [ ] Collector có cơ chế phát hiện và hạn chế rò rỉ bổ sung, không thay thế kiểm soát tại nguồn.
-- [ ] Dashboard, cảnh báo, exporter và nhà cung cấp telemetry tuân theo kiểm soát truy cập và chia sẻ.
-- [ ] Có kiểm thử với dữ liệu đánh dấu giả và tình huống log tự động khi lỗi.
-- [ ] Có khả năng liên kết lỗi xuyên dịch vụ mà không phải tìm theo dữ liệu cá nhân.
-- [ ] Đã xác định quy trình lưu giữ, xóa, xử lý yêu cầu chủ thể dữ liệu và đánh giá lại khi thêm field mới.
+- [ ] Every telemetry type has a clear purpose and retention period.
+- [ ] Trace/request/message IDs are generated or validated properly; never derived from emails, tokens, or cookies.
+- [ ] Logs use field schemas/allowlists and standardized error codes; never dump whole objects.
+- [ ] Headers, queries, bodies, exceptions, baggage, span attributes, and metric labels are controlled.
+- [ ] Passwords, OTPs, tokens, keys, or sensitive payment data are never logged.
+- [ ] Actor aliases are used only when needed, with scoping, key management, and linkability assessment.
+- [ ] Traces propagate across services and queues respecting trust boundaries; trace IDs never grant permissions.
+- [ ] Collectors provide supplementary leak detection and filtering without replacing source controls.
+- [ ] Dashboards, alerts, exporters, and telemetry vendors comply with access and sharing controls.
+- [ ] Tests exist using synthetic canary strings and automatic error-logging scenarios.
+- [ ] Cross-service error correlation works without querying by personal data.
+- [ ] Procedures are defined for retention, deletion, data subject requests, and re-evaluation when new fields are added.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-**Correlation có chất lượng là liên kết được sự kiện cần điều tra mà chỉ tiết lộ ngữ cảnh tối thiểu.** Trace ID và span ID giúp nối hành trình yêu cầu; message ID phục vụ luồng bất đồng bộ; actor alias chỉ nên bổ sung khi có nhu cầu liên kết theo chủ thể trong phạm vi được kiểm soát. An toàn riêng tư đòi hỏi giảm thu thập ngay tại nguồn, kiểm tra cả log/trace/metric/alert, phân quyền truy cập, quản lý chia sẻ và thời hạn lưu, đồng thời duy trì khả năng xử lý sự cố.
+**Quality correlation links events needed for investigation while disclosing minimal context.** Trace IDs and span IDs connect a request journey; message IDs serve async flows; actor aliases should be added only when subject-level correlation is needed within controlled boundaries. Privacy safety demands minimizing collection right at the source, inspecting logs/traces/metrics/alerts alike, enforcing access controls, managing sharing and retention limits, and preserving incident-handling effectiveness.
 
-### Tài liệu tham khảo định hướng
+### Guiding references
 
-- **OWASP Cheat Sheet Series — Logging Cheat Sheet:** nguyên tắc nội dung log, loại dữ liệu cần tránh, bảo vệ log và kiểm chứng cơ chế ghi nhật ký. https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
-- **W3C Trace Context:** cấu trúc và lan truyền ngữ cảnh trace qua các thành phần phân tán. https://www.w3.org/TR/trace-context/
-- **OpenTelemetry — Baggage:** mô hình lan truyền ngữ cảnh baggage và lưu ý khi mang theo dữ liệu nhạy cảm. https://opentelemetry.io/docs/concepts/signals/baggage/
-- **NIST SP 800-92 — Guide to Computer Security Log Management:** nguyên tắc quản lý nhật ký an ninh máy tính. https://doi.org/10.6028/NIST.SP.800-92
-- **Quy định (EU) 2016/679 (GDPR)**, Điều 5, 25 và 32: nguyên tắc xử lý, bảo vệ dữ liệu theo thiết kế và biện pháp an toàn phù hợp. https://eur-lex.europa.eu/eli/reg/2016/679/oj
+- **OWASP Cheat Sheet Series — Logging Cheat Sheet:** principles for log content, data to avoid, log protection, and logging verification. https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
+- **W3C Trace Context:** structure and propagation of trace context across distributed components. https://www.w3.org/TR/trace-context/
+- **OpenTelemetry — Baggage:** baggage context propagation model and cautions for carrying sensitive data. https://opentelemetry.io/docs/concepts/signals/baggage/
+- **NIST SP 800-92 — Guide to Computer Security Log Management:** principles of computer security log management. https://doi.org/10.6028/NIST.SP.800-92
+- **Regulation (EU) 2016/679 (GDPR)**, Articles 5, 25, and 32: processing principles, data protection by design, and appropriate security measures. https://eur-lex.europa.eu/eli/reg/2016/679/oj
 
-Tài liệu này hướng dẫn kỹ thuật và thực hành; nghĩa vụ pháp lý, yêu cầu lưu giữ nhật ký và điều kiện chia sẻ cụ thể phải được đối chiếu với quy định áp dụng cho tổ chức, ngành và nơi dữ liệu được xử lý.
+This document provides technical and practical guidance; specific legal obligations, log retention mandates, and sharing conditions must be cross-checked against regulations applicable to the organization, industry, and jurisdiction where data is processed.

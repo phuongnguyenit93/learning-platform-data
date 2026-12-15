@@ -1,101 +1,101 @@
 # Separation of duties
 
-## 1. Phân tách nhiệm vụ là gì?
+## 1. What is separation of duties?
 
-**Separation of duties**, viết tắt là **SoD**, là nguyên tắc phân chia các nhiệm vụ hoặc quyền có thể tạo xung đột để một chủ thể không tự kiểm soát toàn bộ một quy trình nhạy cảm.
+**Separation of duties**, abbreviated **SoD**, is the principle of dividing potentially conflicting tasks or permissions so that no single subject controls an entire sensitive process alone.
 
-Trong IAM, vấn đề không chỉ là người dùng có quyền hay không. Một người có thể được cấp những quyền hợp lệ riêng lẻ, nhưng khi kết hợp chúng lại thì có khả năng tự tạo, phê duyệt, thực thi và che giấu một thay đổi đặc quyền.
+In IAM, the issue is not only whether a user has permission. A person might be granted individually legitimate permissions, yet when combined, those permissions enable them to create, approve, execute, and conceal a privileged change on their own.
 
-Ví dụ, Lan tạo yêu cầu cấp quyền quản trị production cho một tài khoản. Nếu Lan đồng thời được tự phê duyệt yêu cầu, gọi API cấp quyền và xóa audit của thao tác, toàn bộ vòng kiểm soát đều nằm trong tay một người. Việc mỗi endpoint đều kiểm tra “có role admin” chưa giải quyết được xung đột đó.
+For example, Lan creates a request to grant production admin rights to an account. If Lan can simultaneously self-approve the request, invoke the permission-granting API, and delete the audit trail of the operation, the entire control loop rests in one person's hands. Having every endpoint check "has admin role" does not resolve that conflict.
 
-SoD đặt ra những ràng buộc như người tạo yêu cầu không tự duyệt yêu cầu của mình, người sửa chính sách không tự phát hành thay đổi nhạy cảm hoặc người quản trị quyền không tùy ý sửa dấu vết kiểm toán của chính mình.
+SoD establishes constraints such as ensuring a requester cannot approve their own request, a policy editor cannot unilaterally release sensitive changes, or a permission administrator cannot arbitrarily alter their own audit trail.
 
-Kiểm soát AC-5 của NIST nhấn mạnh việc xác định các nhiệm vụ cần phân tách và thiết kế quyền truy cập để hỗ trợ sự phân tách đó. [NIST SP 800-53 — AC-5, Separation of Duties](https://csrc.nist.gov/CSRC/media/Projects/risk-management/800-53%20Downloads/800-53r5/SP_800-53_v5_1-derived-OSCAL.pdf).
+NIST control AC-5 emphasizes identifying duties to be separated and designing access privileges to support that separation. [NIST SP 800-53 — AC-5, Separation of Duties](https://csrc.nist.gov/CSRC/media/Projects/risk-management/800-53%20Downloads/800-53r5/SP_800-53_v5_1-derived-OSCAL.pdf).
 
-Mục tiêu của SoD là giảm khả năng lạm dụng đặc quyền và tạo cơ hội phát hiện sai sót trước khi thay đổi có hiệu lực. Nó không bảo đảm ngăn được mọi thông đồng giữa nhiều người hoặc mọi trường hợp các tài khoản liên quan cùng bị chiếm quyền.
+The goal of SoD is to reduce the likelihood of privilege abuse and create an opportunity to catch errors before a change takes effect. It does not guarantee prevention of all collusion among multiple people or every case where related accounts are compromised together.
 
-## 2. SoD khác least privilege, MFA và audit như thế nào?
+## 2. How does SoD differ from least privilege, MFA, and audit?
 
-| Kiểm soát | Câu hỏi chính | Ví dụ trong IAM |
+| Control | Core question | Example in IAM |
 |---|---|---|
-| Least privilege | Chủ thể thực sự cần những quyền nào? | Người hỗ trợ chỉ được khởi tạo quy trình phục hồi, không được đọc mọi dữ liệu |
-| Separation of duties | Những nhiệm vụ nào không nên nằm trong cùng một chủ thể hoặc cùng một quyết định? | Người lập yêu cầu đặc quyền không được phê duyệt chính yêu cầu đó |
-| MFA | Có đủ bằng chứng xác thực chủ thể theo yêu cầu không? | Xác thực bổ sung trước khi duyệt quyền production |
-| Audit | Có thể biết ai đã làm gì, khi nào và trên đối tượng nào không? | Ghi người lập, người duyệt và workload thực thi |
-| Access review | Quyền hiện có còn phù hợp không? | Rà soát các tổ hợp quyền gây xung đột theo thời gian |
+| Least privilege | Which permissions does the subject actually need? | Support staff can only initiate a recovery workflow, not read all data |
+| Separation of duties | Which duties should not reside in the same subject or the same decision? | The creator of a privilege request cannot approve that same request |
+| MFA | Is there sufficient authentication assurance for the subject as required? | Additional authentication before approving production permissions |
+| Audit | Can we know who did what, when, and on which object? | Record requester, approver, and executing workload |
+| Access review | Are existing permissions still appropriate? | Review conflicting permission combinations over time |
 
-Các kiểm soát này bổ sung cho nhau. Lan hoàn tất MFA vẫn có thể là người không được phép duyệt yêu cầu do chính Lan tạo. Ghi audit sau một hành động cũng không thay thế một ràng buộc cần chặn hành động trước khi thực hiện.
+These controls complement each other. Lan completing MFA may still be someone prohibited from approving a request Lan created. Recording an audit log after an action also does not replace a constraint that must block the action before execution.
 
-Least privilege giới hạn quyền của từng chủ thể theo nhu cầu. SoD bổ sung giới hạn về **tổ hợp quyền**, **vai trò trong quy trình** và **lịch sử hành động**. Một tập quyền có thể cần thiết cho công việc nói chung nhưng vẫn không được dùng để hoàn thành cả hai bước xung đột của cùng một yêu cầu.
+Least privilege limits each subject's permissions based on need. SoD adds constraints on **permission combinations**, **workflow roles**, and **action history**. A set of permissions may be needed for general work yet still be disallowed from completing both conflicting steps of the same request.
 
-## 3. Ba phạm vi ràng buộc thường gặp
+## 3. Three common constraint scopes
 
-### 3.1. Static separation of duties: ràng buộc khi gán vai trò
+### 3.1. Static separation of duties: constraints at role assignment
 
-Với SoD tĩnh, hệ thống không cho cùng một chủ thể nhận một tổ hợp vai trò xung đột trong phạm vi được xác định.
+With static SoD, the system prevents the same subject from receiving a conflicting combination of roles within a defined scope.
 
-Ví dụ, chính sách của một tổ chức quy định trong môi trường production:
-
-```text
-policy_editor và policy_release_approver là hai vai trò xung đột.
-Một người không được đồng thời giữ cả hai vai trò trong phạm vi đó.
-```
-
-Việc kiểm tra cần diễn ra khi cấp role, thay đổi group, thay đổi role kế thừa hoặc cập nhật một mapping có thể tạo ra quyền tương đương. Nếu chỉ kiểm tra hai role được gán trực tiếp mà bỏ qua role kế thừa, xung đột vẫn có thể hình thành.
-
-Phạm vi rất quan trọng. Tổ chức có thể cho phép một người là editor ở môi trường thử nghiệm và approver ở production nếu policy của họ cho phép. Không nên tự biến một xung đột theo một tài nguyên thành lệnh cấm toàn nền tảng, hoặc ngược lại bỏ qua phạm vi cần bảo vệ.
-
-### 3.2. Dynamic separation of duties trong phiên RBAC
-
-Trong mô hình RBAC, SoD động có thể ràng buộc các vai trò được kích hoạt trong một phiên: một người được gán nhiều vai trò nhưng không được kích hoạt những vai trò xung đột cùng lúc trong phiên đó. SoD tĩnh xét quan hệ gán vai trò; SoD động xét các vai trò đang hoạt động trong phiên. [NIST — Role Based Access Control FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
-
-Ví dụ, một người được phân công cả vai trò vận hành và kiểm tra trong các công việc khác nhau, nhưng phải chọn vai trò phù hợp cho phiên hiện tại. Hệ thống không cho kích hoạt đồng thời tập vai trò bị policy cấm.
-
-Tuy nhiên, ràng buộc ở cấp phiên không tự động ngăn một người tạo yêu cầu trong phiên A rồi đăng nhập phiên B để duyệt chính yêu cầu đó. Nếu yêu cầu nghiệp vụ là hai người độc lập tham gia, cần kiểm tra thêm lịch sử và danh tính ở cấp quy trình.
-
-### 3.3. Phân tách người thực hiện theo yêu cầu hoặc giao dịch
-
-Ở cấp workflow, một ràng buộc thường gặp là:
+For example, an organization's policy specifies for the production environment:
 
 ```text
-Người phê duyệt của yêu cầu X phải khác người tạo yêu cầu X.
+policy_editor and policy_release_approver are two conflicting roles.
+A person must not hold both roles simultaneously within that scope.
 ```
 
-Đối với một thay đổi đặc quyền cao, policy còn có thể cấm người hưởng quyền phê duyệt hoặc yêu cầu nhiều người phê duyệt độc lập. Điều kiện này dựa trên dữ liệu của yêu cầu và lịch sử tham gia, không chỉ dựa trên role của phiên hiện tại.
+Checks must occur when assigning roles, changing groups, changing inherited roles, or updating a mapping that could yield equivalent permissions. If only directly assigned roles are checked while inherited roles are ignored, conflicts can still form.
 
-Một người đổi role, mở trình duyệt khác hoặc tạo phiên mới vẫn là cùng người đối với ràng buộc đó. Đổi vai trò hiện tại không xóa việc họ đã tạo yêu cầu trước đây.
+Scope matters greatly. An organization might allow someone to be an editor in a test environment and an approver in production if their policy permits it. Do not automatically turn a resource-scoped conflict into a platform-wide ban, nor conversely ignore the scope that needs protection.
 
-Trong tài liệu triển khai, cần nói rõ đang áp dụng SoD theo phép gán role, theo phiên hay theo workflow. Gọi chung là “đã có SoD” dễ che giấu việc kiểm soát mới bao phủ một trong các phạm vi này.
+### 3.2. Dynamic separation of duties in RBAC sessions
 
-## 4. Maker-checker và số người phê duyệt
+In the RBAC model, dynamic SoD can constrain which roles may be activated within a session: a person may be assigned multiple roles, but cannot activate conflicting roles simultaneously in that session. Static SoD examines role assignment relationships; dynamic SoD examines active roles in a session. [NIST — Role Based Access Control FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
 
-**Maker-checker** là cách tổ chức trong đó một bên chuẩn bị thay đổi và một bên khác kiểm tra, phê duyệt theo thẩm quyền. Luồng IAM có thể thêm bước thực thi bằng một workload được kiểm soát.
+For example, someone is assigned both operational and review roles for different tasks, but must choose the appropriate role for the current session. The system prevents simultaneous activation of a policy-prohibited role set.
+
+However, a session-level constraint does not automatically stop someone from creating a request in session A and signing in to session B to approve that same request. If the business requirement is for two independent people to participate, history and identity must also be checked at the workflow level.
+
+### 3.3. Separating actors per request or transaction
+
+At the workflow level, a common constraint is:
 
 ```text
-Người lập yêu cầu
-        ↓
-Người phê duyệt độc lập
-        ↓
-Workload thực thi thay đổi đã được chấp thuận
-        ↓
-Ghi nhận kết quả và audit
+The approver of request X must differ from the creator of request X.
 ```
 
-Phải định nghĩa rõ số người và vai trò của từng người. Những nhãn như “hai người kiểm soát” hoặc “nhiều bước phê duyệt” không đủ chính xác để triển khai.
+For high-privilege changes, policy may also prohibit the beneficiary from approving or require multiple independent approvers. This condition relies on request data and participation history, not only on the active role of the current session.
 
-| Chính sách minh họa | Người lập | Người phê duyệt bắt buộc | Số người tối thiểu trong hai nhóm này |
+Someone switching roles, opening another browser, or creating a new session is still the same person with respect to that constraint. Changing one's current role does not erase having created the request earlier.
+
+In implementation documentation, explicitly state whether SoD is enforced on role assignment, per session, or per workflow. Loosely saying "SoD is in place" can mask that the control only covers one of these scopes.
+
+## 4. Maker-checker and number of approvers
+
+**Maker-checker** is an arrangement where one party prepares a change and another party reviews and approves it with proper authority. An IAM flow may add an execution step performed by a controlled workload.
+
+```text
+Requester
+        ↓
+Independent approver
+        ↓
+Workload executes the approved change
+        ↓
+Record outcome and audit
+```
+
+The number of people and each person's role must be clearly defined. Labels like "two-person control" or "multi-step approval" are not precise enough for implementation.
+
+| Illustrative policy | Creator | Mandatory approvers | Minimum distinct people across these two groups |
 |---|---|---|---|
-| Không tự duyệt, một approver độc lập | Một người | Một người khác | Hai |
-| Không tự duyệt, hai approver độc lập | Một người | Hai người khác nhau và khác người lập | Ba |
-| Hai nhóm chuyên môn cùng duyệt | Một người | Một người thuộc nhóm A và một người thuộc nhóm B, với yêu cầu độc lập được định nghĩa rõ | Phụ thuộc policy; nếu phải là hai approver khác nhau thì tối thiểu ba |
+| No self-approval, one independent approver | One person | One other person | Two |
+| No self-approval, two independent approvers | One person | Two distinct people different from creator | Three |
+| Dual specialist group approval | One person | One person from group A and one from group B, with clear independence requirements | Depends on policy; if two distinct approvers are required, minimum three |
 
-Trong chính sách yêu cầu hai approver khác nhau, một người đồng thời thuộc cả hai nhóm không được tính thành hai người. Hai lần bấm duyệt của cùng một người cũng không tạo ra hai phê duyệt độc lập.
+In a policy requiring two distinct approvers, one person belonging to both groups does not count as two people. Clicking approve twice by the same person also does not produce two independent approvals.
 
-Người hưởng quyền có thể khác người lập yêu cầu. Nếu mục tiêu là tránh tự cấp đặc quyền, chỉ kiểm tra `approver != requester` có thể vẫn chưa đủ: người hưởng quyền có thể nhờ người khác lập hộ rồi tự duyệt. Với thao tác nhạy cảm, cần xác định rõ người hưởng quyền có bị loại khỏi tập approver hay không.
+The beneficiary may differ from the requester. If the goal is to prevent self-granting privilege, checking only `approver != requester` may still be insufficient: the beneficiary could ask someone else to submit the request and then approve it themselves. For sensitive operations, explicitly define whether the beneficiary is excluded from the approver set.
 
-## 5. Thiết kế một yêu cầu cấp quyền có thể kiểm soát
+## 5. Designing a controllable access request
 
-Giả sử hệ thống cho phép yêu cầu quyền quản trị tạm thời trong một tenant. Một yêu cầu cần thể hiện đủ đối tượng và phạm vi để người duyệt biết chính xác mình đang chấp thuận điều gì.
+Suppose the system allows requesting temporary administrative permissions in a tenant. A request must capture enough target and scope detail so the approver knows exactly what they are authorizing.
 
 ```yaml
 accessRequest:
@@ -114,21 +114,21 @@ accessRequest:
   state: SUBMITTED
 ```
 
-Đây là dữ liệu minh họa, không phải schema tiêu chuẩn. Mốc thời gian, role và phạm vi được đặt ra cho ví dụ.
+This is illustrative data, not a standard schema. The timestamp, role, and scope are invented for the example.
 
-Những thuộc tính như requester, beneficiary, tenant, role, phiên bản định nghĩa role, tài nguyên và thời hạn phải đến từ các nguồn được xác minh hoặc được kiểm tra đúng thẩm quyền. Không chấp nhận việc client tự khai `requesterPersonId` để tránh điều kiện không tự duyệt.
+Attributes such as requester, beneficiary, tenant, role, role definition version, resource, and expiration must come from verified sources or be validated with proper authority. Do not accept a client-asserted `requesterPersonId` to bypass a non-self-approval condition.
 
-### Phê duyệt phải gắn với đúng nội dung
+### Approvals must be bound to exact content
 
-Nếu Huy duyệt quyền đọc trong một giờ, sau đó yêu cầu bị đổi thành quyền quản trị trong một ngày, phê duyệt cũ không được tiếp tục dùng cho nội dung mới.
+If Huy approves read access for one hour, and the request is subsequently changed to administrative access for one day, the old approval must not carry over to the new content.
 
-Một cách thiết kế là gắn approval với phiên bản yêu cầu và nội dung có ý nghĩa bảo mật. Khi thay đổi tenant, người hưởng quyền, role, phạm vi, thời hạn hoặc thông số quan trọng, hệ thống tạo phiên bản mới và yêu cầu phê duyệt lại theo policy.
+One design pattern is binding approvals to the request version and security-relevant content. When tenant, beneficiary, role, scope, duration, or key parameters change, the system creates a new version and requires re-approval per policy.
 
-Cũng cần xem xét phiên bản của role. Nếu giữ nguyên `roleId` nhưng thêm nhiều permission vào định nghĩa role sau khi phê duyệt, quyền được cấp có thể khác với quyền đã được kiểm tra. Hệ thống cần ràng buộc phiên bản hoặc đánh giá lại thay đổi đó trước khi thực thi.
+Role versions must also be considered. Keeping the same `roleId` while adding more permissions to the role definition after approval can result in granted permissions differing from what was reviewed. The system must pin versions or re-evaluate that change before execution.
 
-Có thể dùng dấu vân tay nội dung để hỗ trợ phát hiện sự khác biệt, nhưng một hash do bên gọi tùy ý cung cấp không chứng minh tính hợp lệ của yêu cầu. Dữ liệu gốc, approval và cách tính hoặc xác minh dấu vân tay vẫn cần được bảo vệ khỏi sửa trái phép.
+A content fingerprint can help detect tampering or divergence, but an arbitrary hash supplied by the caller does not prove request validity. Source data, approvals, and fingerprint computation or verification still need protection from unauthorized modification.
 
-### Trạng thái yêu cầu phải có thứ tự
+### Request states must be ordered
 
 ```text
 DRAFT → SUBMITTED → APPROVED → EXECUTING → APPLIED
@@ -137,13 +137,13 @@ DRAFT → SUBMITTED → APPROVED → EXECUTING → APPLIED
              └── EXPIRED
 ```
 
-Đây là một mô hình trạng thái minh họa. Có thể cần thêm trạng thái lỗi hoặc đang xác minh kết quả khi tích hợp hệ thống ngoài. Điểm cốt lõi là không được cấp quyền từ một bản nháp, yêu cầu đã hết hạn hoặc phiên bản chưa được phê duyệt.
+This is an illustrative state model. Error states or result-verifying states may be needed when integrating external systems. The core point is that permissions must never be granted from a draft, an expired request, or an unapproved version.
 
-## 6. Kiểm tra ở phía máy chủ và ngay lúc thực thi
+## 6. Server-side and execution-time enforcement
 
-Ẩn nút “Approve” đối với người tạo yêu cầu chỉ cải thiện giao diện. Người dùng vẫn có thể gọi API trực tiếp, vì vậy các ràng buộc phải nằm tại điểm thực thi phía máy chủ.
+Hiding the "Approve" button from the requester only improves UI ergonomics. Users can still call the API directly, so constraints must live at the server-side enforcement point.
 
-Ví dụ mã giả cho một bước phê duyệt:
+Pseudocode example for an approval step:
 
 ```text
 function approveAccessRequest(requestId, submittedVersion, authenticatedActor):
@@ -172,132 +172,132 @@ function approveAccessRequest(requestId, submittedVersion, authenticatedActor):
         persistAuditEventOrDurableOutbox()
 ```
 
-Mã giả áp dụng một policy minh họa có cấm cả người lập lẫn người hưởng quyền duyệt. Nó chưa phải triển khai hoàn chỉnh và không quyết định số approver cho mọi loại yêu cầu.
+This pseudocode applies an illustrative policy prohibiting both the creator and the beneficiary from approving. It is not a complete implementation and does not dictate the approver count for every request type.
 
-Khi thực thi, cần tiếp tục xác minh yêu cầu vẫn đúng phiên bản, chưa hết hạn, các approval đáp ứng policy hiệu lực và quyền dự kiến không vượt giới hạn được phép cấp. Trong ví dụ này, người phê duyệt phải vẫn còn đủ tư cách theo policy tại thời điểm thực thi; nếu tư cách đã bị thu hồi, hệ thống yêu cầu đánh giá hoặc phê duyệt lại.
+At execution time, the system must re-verify that the request still matches the version, has not expired, its approvals satisfy active policy, and the intended permissions do not exceed grantable limits. In this example, the approver must still remain eligible under policy at execution time; if eligibility was revoked, the system requires re-evaluation or re-approval.
 
-Approval không tự tạo quyền vượt ranh giới. Hai người duyệt một yêu cầu cấp role nền tảng trong tenant vẫn không làm yêu cầu đó hợp lệ nếu tenant không có thẩm quyền với role ấy.
+Approval does not automatically create permissions across boundaries. Two people approving a request to grant a platform-level role inside a tenant still does not make that request valid if the tenant has no authority over that role.
 
-### Đồng thời, đếm trùng và thực thi lặp
+### Concurrency, duplicate counting, and repeated execution
 
-Hai yêu cầu API có thể cùng tới để ghi một approval hoặc cùng thực thi yêu cầu đã được duyệt. Cần kết hợp khóa hoặc kiểm tra phiên bản với các ràng buộc dữ liệu phù hợp.
+Two API requests may arrive concurrently to record an approval or execute an approved request. Locking or version checks must be combined with appropriate data constraints.
 
-Ví dụ, quan hệ duy nhất trên `(requestId, requestVersion, approverPersonId)` có thể ngăn việc cùng một người được đếm hai lần cho cùng phiên bản. Số approval cần tính theo những người đủ điều kiện, không phải theo số hàng hoặc số lần nhấn nút.
+For instance, a uniqueness constraint on `(requestId, requestVersion, approverPersonId)` can prevent the same person from being counted twice for the same version. Approval counts must be based on distinct eligible people, not row counts or button clicks.
 
-Việc thực thi cũng cần định danh thao tác để retry không cấp quyền lần hai hoặc vô tình gia hạn quyền thêm. Một retry của cùng yêu cầu nên giữ nguyên thời hạn đã được chấp thuận, thay vì tính lại “thêm hai giờ kể từ bây giờ”.
+Execution also needs an operation identifier so retries do not grant permissions a second time or inadvertently extend duration. A retry of the same request should preserve the approved expiration time rather than recalculating "two more hours from now".
 
-Nếu quyền được ghi ở một directory hoặc hệ thống bên ngoài, giao dịch cơ sở dữ liệu local không tự động bao phủ thao tác bên ngoài. Có thể cần một bản ghi ý định thực thi bền vững, xử lý idempotent và đối chiếu kết quả. Không đánh dấu `APPLIED` chỉ vì đã đưa lệnh vào hàng đợi khi chưa xác nhận thay đổi đích.
+If permissions are written to an external directory or system, a local database transaction does not automatically cover the external operation. A durable execution-intent record, idempotent handling, and result reconciliation may be needed. Do not mark `APPLIED` merely for enqueuing a command before confirming the target change.
 
-## 7. Một người, nhiều tài khoản và các đường cấp quyền gián tiếp
+## 7. One person, multiple accounts, and indirect grant paths
 
-### 7.1. Hai tài khoản chưa chắc là hai người độc lập
+### 7.1. Two accounts are not necessarily two independent people
 
-Một người có thể sở hữu tài khoản thông thường và tài khoản quản trị. Nếu policy yêu cầu người duyệt khác người tạo, so sánh hai username có thể không đủ.
+One person may own a standard account and an administrative account. If policy requires the approver to differ from the creator, comparing two usernames may be insufficient.
 
-Hệ thống cần một cách liên kết đáng tin cậy giữa tài khoản và chủ thể mà policy muốn phân tách, chẳng hạn một định danh nhân sự nội bộ được quản lý. Không suy ra sự độc lập chỉ từ việc hai email hoặc hai account ID khác nhau.
+The system needs a reliable link between accounts and the underlying subject that policy intends to separate, such as a managed internal personnel identifier. Do not infer independence merely from two different email addresses or account IDs.
 
-Nếu có chức năng impersonation hoặc thao tác thay người dùng, cần giữ cả người thực hiện thật lẫn người được đại diện. Một người không được đổi ngữ cảnh hiển thị sang tài khoản khác rồi trở thành approver “độc lập” của yêu cầu do chính mình lập.
+If impersonation or acting-on-behalf features exist, both the real actor and the represented subject must be preserved. A person must not switch display context to another account and become an "independent" approver for a request they created themselves.
 
-Tài khoản dùng chung làm suy yếu khả năng xác định người thực hiện và trách nhiệm cá nhân. Việc có hai credential dùng chung không đáp ứng ý nghĩa hai người độc lập nếu cùng một người có thể sử dụng cả hai.
+Shared accounts undermine attribution and individual accountability. Having two shared credentials does not satisfy the meaning of two independent people if the same individual can use both.
 
-### 7.2. Role kế thừa, nhóm và permission trực tiếp
+### 7.2. Inherited roles, groups, and direct permissions
 
-Kiểm tra SoD cần bao phủ quyền hiệu lực, không chỉ tên role nhìn thấy ở một màn hình. Xung đột có thể xuất hiện qua:
+SoD checks must cover effective permissions, not just role names visible on one screen. Conflicts can emerge through:
 
-- Role được gán trực tiếp.
-- Role kế thừa từ một role khác.
-- Nhóm lồng nhau hoặc mapping từ IdP.
-- Permission gán trực tiếp ngoài luồng role chính.
-- Thuộc tính ABAC mà người dùng được phép tự sửa.
-- Quyền tạm thời hoặc ủy quyền từ người khác.
+- Directly assigned roles.
+- Roles inherited from another role.
+- Nested groups or mappings from an IdP.
+- Permissions assigned directly outside the main role flow.
+- ABAC attributes that users are allowed to edit themselves.
+- Temporary permissions or delegations from others.
 
-Ví dụ, Lan không được gán `policy_release_approver` trực tiếp, nhưng được thêm vào nhóm có ánh xạ sang role đó. Nếu kiểm tra xung đột chỉ chạy ở API gán role, đường thay đổi nhóm có thể bỏ qua ràng buộc.
+For example, Lan is not directly assigned `policy_release_approver`, but is added to a group mapped to that role. If conflict checks only run in the role-assignment API, the group-change path can bypass the constraint.
 
-Khi sửa định nghĩa role hoặc mapping, cần xem tác động lên các chủ thể hiện có. Một thay đổi role có thể tạo xung đột hàng loạt mà không cần có thêm thao tác gán role cho từng người.
+When modifying role definitions or mappings, the impact on existing subjects must be examined. A role change can create widespread conflicts without any individual role-assignment operations occurring.
 
-### 7.3. SoD có thể trải qua nhiều hệ thống
+### 7.3. SoD can span multiple systems
 
-Một người có thể lập yêu cầu ở cổng IAM, tự sửa dữ liệu approval qua công cụ quản trị khác hoặc gọi API directory ngoài workflow. Vì vậy, phạm vi kiểm soát phải xem xét các đường thực thi liên quan, không chỉ một ứng dụng riêng lẻ.
+Someone might submit a request in the IAM portal, alter approval data via another admin tool, or call a directory API outside the workflow. Therefore, control scope must examine all related execution paths, not just a single isolated application.
 
-Nếu người tạo yêu cầu đồng thời có quyền sửa mã hoặc policy của chính workflow mà không có kiểm soát độc lập, họ có thể vô hiệu hóa điều kiện không tự duyệt. Quyền quản trị cơ chế SoD cũng cần được phân tách và theo dõi phù hợp.
+If a requester also holds permission to modify the code or policy of the workflow itself without independent control, they can disable the non-self-approval condition. Administrative permissions over the SoD mechanism itself must also be separated and appropriately monitored.
 
-## 8. Workload thực thi không mặc nhiên là approver thứ hai
+## 8. The executing workload is not automatically a second approver
 
-Một workflow thường dùng service account hoặc workload identity để áp dụng quyền sau phê duyệt. Tự động hóa bước thực thi có thể giảm việc con người giữ credential đặc quyền thường trực.
+A workflow often uses a service account or workload identity to apply permissions after approval. Automating the execution step can reduce the need for humans to hold standing privileged credentials.
 
-Tuy nhiên, nếu Lan lập yêu cầu rồi một bot do Lan kiểm soát tự duyệt mọi yêu cầu của Lan, hệ thống chưa có một bước phê duyệt độc lập chỉ vì bot dùng account ID khác.
+However, if Lan creates a request and a bot controlled by Lan automatically approves all of Lan's requests, the system does not have an independent approval step merely because the bot uses a different account ID.
 
-Nếu policy yêu cầu người duyệt độc lập, bot chỉ được thực thi kết quả phê duyệt hợp lệ. Nếu tổ chức cho phép phê duyệt tự động cho một loại quyền ít rủi ro, đó là một policy tự động hóa khác cần được định nghĩa rõ, không nên báo cáo như đã có hai người tham gia.
+If policy requires an independent approver, the bot may only execute valid approval results. If an organization allows auto-approval for a low-risk permission type, that is a separate automation policy that must be explicitly defined, not reported as having two human participants.
 
-Workload thực thi cần quyền đủ hẹp để chỉ áp dụng yêu cầu đã được chấp thuận, trong tenant, catalog role, phạm vi và thời hạn được phép. Không cho người gọi tùy ý gửi một payload cấp quyền khác sau khi chỉ trình một request ID đã được duyệt.
+The executing workload needs permissions narrow enough to only apply approved requests within the permitted tenant, role catalog, scope, and duration. Do not allow callers to submit an arbitrary different permission payload while presenting an approved request ID.
 
-Credential của workload và quyền thay đổi cấu hình workload cũng cần được bảo vệ. Nếu bất kỳ requester nào đều lấy được credential thực thi để gọi directory trực tiếp, workflow phê duyệt chỉ còn là một đường tùy chọn.
+Workload credentials and permissions to alter workload configuration also need protection. If any requester can obtain the execution credential to call the directory directly, the approval workflow becomes purely optional.
 
-## 9. Ngoại lệ khẩn cấp và khả năng truy trách nhiệm
+## 9. Emergency exceptions and accountability
 
-SoD có thể làm một thao tác chậm lại khi người duyệt không có mặt. Với hoạt động khẩn cấp, tổ chức có thể thiết kế một quy trình riêng, nhưng cần xác định rõ đây là ngoại lệ nào và ai được phép dùng.
+SoD can slow down an operation when an approver is unavailable. For emergencies, an organization can design a dedicated procedure, but must clearly define what constitutes an exception and who is authorized to use it.
 
-Một ngoại lệ có kiểm soát có thể bao gồm phạm vi quyền hẹp, thời hạn bắt buộc, lý do, cảnh báo cho bên giám sát, audit được bảo vệ và hậu kiểm bởi người độc lập. Điều kiện cụ thể phụ thuộc hệ thống; không nên dùng một nút “emergency” để mọi requester tự mở quyền vô hạn.
+A controlled exception might include narrow permission scope, mandatory expiration, justification, alerts to monitoring teams, protected auditing, and post-incident review by an independent party. Exact conditions depend on the system; do not use a generic "emergency" button letting any requester grant themselves unbounded permissions.
 
-Việc hậu kiểm sau sự cố không biến một hành động tự thực hiện thành phê duyệt trước hành động. Báo cáo cần phân biệt truy cập thông thường đã qua kiểm soát với truy cập theo ngoại lệ.
+Post-incident review does not turn a self-executed action into pre-action approval. Reporting must distinguish normal controlled access from exception-based access.
 
-Audit cho luồng SoD thường cần liên kết được:
+Auditing for an SoD workflow generally needs to link:
 
-- Request ID, phiên bản và nội dung có ý nghĩa bảo mật.
-- Người lập, người hưởng quyền, người duyệt thật và người được đại diện nếu có.
-- Căn cứ thẩm quyền, điều kiện và thời điểm phê duyệt.
-- Workload hoặc người thực thi cùng kết quả ở hệ thống đích.
-- Lý do từ chối, thay đổi, hủy, hết hạn hoặc sử dụng ngoại lệ.
+- Request ID, version, and security-relevant content.
+- Requester, beneficiary, real approver, and represented subject if applicable.
+- Basis of authority, conditions, and approval timestamp.
+- Executing workload or human along with the target system outcome.
+- Reasons for rejection, modification, cancellation, expiration, or exception usage.
 
-Người có quyền cấp đặc quyền không nên tùy ý sửa hoặc xóa dấu vết của quy trình đó. Dữ liệu audit cần được bảo vệ bằng quyền riêng và cơ chế lưu trữ phù hợp. Không ghi mật khẩu, token đầy đủ hoặc credential thực thi vào sự kiện audit.
+People authorized to grant privileges should not be able to arbitrarily edit or delete the trail of that process. Audit data must be protected with separate permissions and appropriate storage mechanisms. Do not write passwords, full tokens, or execution credentials into audit events.
 
-Đối với thay đổi nhạy cảm, thiết kế cần tránh trường hợp ghi quyền thành công nhưng mất toàn bộ bằng chứng approval hoặc audit. Cơ chế giao dịch, outbox và đối chiếu hệ thống ngoài cần được lựa chọn theo kiến trúc thực tế.
+For sensitive changes, the design must avoid scenarios where permission is written successfully while all approval or audit evidence is lost. Transactions, outbox patterns, and external system reconciliation must be chosen according to the actual architecture.
 
-## 10. Tình huống xuyên suốt: cấp quyền production tạm thời
+## 10. End-to-end scenario: temporary production access
 
-Lan lập yêu cầu cấp role vận hành production cho Minh trong tenant An Phú. Chính sách của ví dụ yêu cầu hai approver khác nhau, trong đó có đại diện an ninh và chủ sở hữu tài nguyên. Người lập và người hưởng quyền không được duyệt.
+Lan submits a request to grant the production operator role to Minh in tenant An Phu. The example's policy requires two distinct approvers, including a security representative and a resource owner. Neither the requester nor the beneficiary may approve.
 
-Huy thuộc nhóm an ninh, Mai là chủ sở hữu tài nguyên. Một luồng hợp lệ có thể là:
+Huy belongs to the security group, and Mai is the resource owner. A valid flow could be:
 
-1. Lan gửi yêu cầu với đúng Minh, tenant An Phú, role, phạm vi tài nguyên và thời hạn.
-2. Huy đọc nội dung phiên bản hiện tại và phê duyệt trong phạm vi thẩm quyền.
-3. Mai phê duyệt cùng phiên bản; hệ thống kiểm tra Mai khác Huy, Lan và Minh.
-4. Workload kiểm tra lại trạng thái yêu cầu, tư cách phê duyệt và giới hạn cấp quyền trước khi thực thi.
-5. Hệ thống xác nhận thay đổi đích, ghi kết quả và thu hồi quyền khi hết hạn theo cơ chế đã thiết kế.
+1. Lan submits the request with the exact Minh, tenant An Phu, role, resource scope, and duration.
+2. Huy reviews the current version's content and approves within their scope of authority.
+3. Mai approves the same version; the system verifies Mai differs from Huy, Lan, and Minh.
+4. The workload re-checks the request state, approver eligibility, and grant limits before execution.
+5. The system confirms the target change, records the outcome, and revokes the permission upon expiration per the designed mechanism.
 
-Những biến thể dưới đây phải được xử lý đúng:
+The following variations must be handled properly:
 
-| Biến thể | Kết quả mong đợi |
+| Variation | Expected result |
 |---|---|
-| Lan dùng tài khoản quản trị khác của chính Lan để duyệt | Không được tính là người độc lập |
-| Minh có quyền approve nhưng là người hưởng quyền | Bị từ chối theo policy của ví dụ |
-| Huy thuộc cả hai nhóm và bấm duyệt hai lần | Chỉ có một người; chưa đủ hai approver |
-| Lan đổi thời hạn hoặc role sau khi Huy duyệt | Phê duyệt cũ không dùng cho nội dung mới |
-| Role giữ nguyên tên nhưng permission nhạy cảm được thêm vào | Kiểm tra phiên bản hoặc yêu cầu đánh giá lại trước khi cấp |
-| Huy bị thu hồi tư cách duyệt trước lúc thực thi | Không thực thi dựa trên approval không còn đáp ứng policy ví dụ |
-| Hai worker cùng nhận cùng một yêu cầu | Không tạo hai lần cấp quyền hoặc gia hạn ngoài nội dung đã duyệt |
-| Người gọi thay tenant thành Bình Minh | Không sử dụng approval của An Phú cho tenant khác |
+| Lan uses a different admin account belonging to Lan to approve | Not counted as an independent person |
+| Minh has approve permission but is the beneficiary | Denied per the example's policy |
+| Huy belongs to both groups and clicks approve twice | Counts as only one person; insufficient for two approvers |
+| Lan changes the duration or role after Huy approves | Old approval is not used for new content |
+| Role keeps the same name but sensitive permissions are added | Version check or re-evaluation required before granting |
+| Huy's approval eligibility is revoked before execution | Does not execute based on an approval no longer meeting example policy |
+| Two workers pick up the same request concurrently | Does not create duplicate grants or extend beyond approved content |
+| Caller changes tenant to Binh Minh | Does not apply An Phu's approval to another tenant |
 
-Trong luồng này, “đủ hai approval” chỉ là một phần điều kiện. Hệ thống còn cần xác nhận đúng hai người, đúng thẩm quyền, đúng nội dung, đúng phạm vi và đúng thời điểm.
+In this flow, "having two approvals" is only part of the condition. The system also needs to confirm the right two people, the right authority, the right content, the right scope, and the right timing.
 
-## 11. Kiểm tra hiệu lực SoD trong vận hành
+## 11. Verifying SoD effectiveness in operations
 
-Kiểm tra nên bao gồm cả các đường được phép và các đường bị cấm, thay vì chỉ xác nhận nút duyệt có xuất hiện cho approver hay không.
+Testing should cover both allowed and prohibited paths, rather than merely checking whether the approve button appears for an approver.
 
-Những trường hợp quan trọng gồm xung đột role trực tiếp và qua nhóm, kích hoạt role xung đột trong phiên, tự duyệt bằng phiên khác, tự duyệt qua tài khoản liên kết, sửa request sau approval, approval hết hạn, quyền approver bị thu hồi và xử lý nhiều yêu cầu đồng thời.
+Important test cases include direct and group-based role conflicts, activating conflicting roles in a session, self-approval via another session, self-approval via a linked account, modifying a request after approval, expired approvals, revoked approver eligibility, and concurrent processing of multiple requests.
 
-Cần kiểm tra cả các đường ngoài giao diện chính như API, CLI quản trị, import role, đồng bộ nhóm và tác vụ nền. Một đường cấp quyền trực tiếp bỏ qua workflow có thể làm mọi kiểm tra ở giao diện trở nên không đủ.
+Paths outside the primary UI must also be tested, such as APIs, admin CLIs, role imports, group syncs, and background tasks. A direct permission-granting path bypassing the workflow can render all UI checks insufficient.
 
-Các tín hiệu vận hành hữu ích gồm số tổ hợp quyền gây xung đột chưa được giải quyết, số ngoại lệ còn hiệu lực, thời gian quyền tạm thời tồn tại sau khi hết hạn và số thay đổi đích chưa đối chiếu được với yêu cầu đã phê duyệt.
+Useful operational signals include the count of unresolved conflicting permission combinations, active exceptions, how long temporary permissions linger after expiration, and target changes lacking reconciliation with an approved request.
 
-SoD cũng cần được rà soát khi role, nhóm, tổ chức hoặc hệ thống tích hợp thay đổi. Một cấu hình từng không có xung đột có thể trở nên xung đột sau khi một nhóm được ánh xạ thêm quyền hoặc một role được mở rộng permission.
+SoD also needs review when roles, groups, organization structures, or integrated systems change. A previously conflict-free configuration can become conflicted after a group is mapped additional permissions or a role's permissions are expanded.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao MFA thành công không cho phép một người tự phê duyệt yêu cầu mà policy cấm họ duyệt?
-2. SoD tĩnh, SoD theo vai trò hoạt động trong phiên và ràng buộc theo workflow khác nhau ở đâu?
-3. Khi nào `approverAccountId != requesterAccountId` vẫn chưa đáp ứng yêu cầu hai người độc lập?
-4. Approval cần gắn với những thông tin nào để tránh việc nội dung được cấp khác nội dung đã duyệt?
-5. Vì sao service account thực thi và quyền sửa workflow cũng cần nằm trong phạm vi kiểm soát SoD?
+1. Why does successful MFA not allow someone to self-approve a request that policy prohibits them from approving?
+2. How do static SoD, active-role session SoD, and workflow-level constraints differ?
+3. When does `approverAccountId != requesterAccountId` still fail to meet the requirement of two independent people?
+4. Which details must an approval be bound to in order to prevent granted content from differing from approved content?
+5. Why must the executing service account and permissions to modify the workflow also be within SoD control scope?
 
-Separation of duties phân chia quyền và trách nhiệm để một chủ thể không tự hoàn thành toàn bộ chuỗi hành động nhạy cảm. Hiệu lực của nó phụ thuộc vào danh tính đáng tin cậy, ràng buộc đúng phạm vi, lịch sử quy trình được bảo vệ và việc thực thi nhất quán qua mọi đường cấp quyền liên quan.
+Separation of duties divides permissions and responsibilities so that no single subject completes an entire sensitive chain of actions alone. Its effectiveness depends on trustworthy identities, properly scoped constraints, protected workflow history, and consistent enforcement across all relevant grant paths.

@@ -1,10 +1,10 @@
-# Giới hạn người xem log: Kiểm soát truy cập nhật ký để bảo vệ quyền riêng tư
+# Restricting log viewers: Log access control to protect privacy
 
-## 1. Vì sao phải giới hạn người xem log?
+## 1. Why must log viewers be restricted?
 
-Nhật ký hệ thống (*log*) giúp điều tra sự cố, phát hiện tấn công, khắc phục lỗi, giám sát vận hành và cung cấp bằng chứng kiểm toán. Tuy nhiên, log cũng có thể chứa hoặc cho phép suy ra **dữ liệu cá nhân**: địa chỉ IP, định danh người dùng, thời điểm đăng nhập, lịch sử truy cập, thiết bị, vị trí gần đúng, đường dẫn URL, thông tin đơn hàng, thông báo lỗi hoặc nội dung yêu cầu API.
+System logs help investigate incidents, detect attacks, troubleshoot bugs, monitor operations, and provide audit evidence. However, logs can also contain or allow inference of **personal data**: IP addresses, user identifiers, login timestamps, access history, devices, approximate locations, URL paths, order details, error messages, or API request payloads.
 
-Ví dụ, một dòng log như sau có thể giúp kỹ sư tìm lỗi nhưng đồng thời làm lộ email, số điện thoại và nội dung đơn hàng:
+For example, a log line like the following may help an engineer find a bug while simultaneously exposing email, phone number, and order contents:
 
 ```text
 2026-11-30T03:15:42Z ERROR order-api
@@ -12,167 +12,167 @@ user=lan.nguyen@example.test phone=+84-901-234-567
 POST /orders requestBody={"items":[...],"address":"..."}
 ```
 
-Nếu mọi lập trình viên, nhân viên hỗ trợ hay đối tác vận hành đều được tìm kiếm và xuất tất cả log, một sự cố cấp quyền hoặc tài khoản bị chiếm có thể làm lộ dữ liệu của rất nhiều người. Việc dữ liệu nằm trong “log kỹ thuật” **không loại trừ nghĩa vụ bảo vệ quyền riêng tư**.
+If every developer, support agent, or operations partner can search and export all logs, a single permission misconfiguration or compromised account can expose the data of many individuals. The fact that data resides in "technical logs" **does not exempt it from privacy protection obligations**.
 
-**Giới hạn người xem log** là thiết kế và vận hành cơ chế chỉ cho phép **đúng người, đúng mục đích, đúng dữ liệu, đúng phạm vi và đúng thời điểm** xem hoặc trích xuất thông tin nhật ký. Kiểm soát phải bao trùm cả giao diện, truy vấn API, công cụ phân tích, bản xuất, bản sao lưu và quyền quản trị nền tảng log.
+**Restricting log viewers** means designing and operating mechanisms that permit only **the right person, for the right purpose, with the right data, in the right scope, and at the right time** to view or extract log information. Controls must span UIs, query APIs, analytics tools, exports, backups, and log platform admin rights.
 
-Trong phạm vi module **SECURITY_DATA_PROTECTION_PRIVACY**, yêu cầu này gắn với toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích xử lý, giảm thu thập, thông báo minh bạch, *Privacy by Design*, quản lý chia sẻ, lưu giữ, xóa dữ liệu, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư. Phân quyền xem log là một biện pháp quan trọng nhưng không thể thay thế việc **ngăn ghi dữ liệu không cần thiết ngay từ nguồn**.
+Within the **SECURITY_DATA_PROTECTION_PRIVACY** module, this requirement connects to the entire personal data lifecycle: purpose specification, collection minimization, transparent notice, *Privacy by Design*, sharing governance, retention, data deletion, data subject rights, and privacy impact assessment. Log-viewer access control is vital, yet it cannot replace **preventing unnecessary data from being logged at the source**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện các loại dữ liệu nhạy cảm có thể xuất hiện trong log và các đường truy cập đến log.
-2. Thiết kế quyền xem, tìm kiếm, giải che, xuất và quản trị log theo nguyên tắc đặc quyền tối thiểu.
-3. Kết hợp RBAC, ABAC, phân tách môi trường và phạm vi tenant để ngăn truy cập vượt quyền.
-4. Thiết lập quy trình truy cập tạm thời, truy cập khẩn cấp và kiểm toán việc xem log.
-5. Kiểm chứng hiệu quả kiểm soát trong vận hành và xử lý các yêu cầu về quyền riêng tư.
+1. Identify sensitive data types that may appear in logs and all access paths to logs.
+2. Design permissions for viewing, searching, unmasking, exporting, and administering logs under the principle of least privilege.
+3. Combine RBAC, ABAC, environment isolation, and tenant scoping to prevent over-privileged access.
+4. Establish procedures for temporary access, emergency access, and auditing of log viewing.
+5. Verify control effectiveness in operations and handle privacy rights requests.
 
-## 2. Xác định log nào cần bảo vệ và bảo vệ khỏi ai
+## 2. Identifying which logs to protect and from whom
 
-Không thể phân quyền hiệu quả nếu chưa biết log nằm ở đâu và chứa thông tin gì. Kiểm kê tối thiểu nên bao gồm:
+Effective access control is impossible without knowing where logs reside and what they contain. A minimal inventory should include:
 
-| Nguồn nhật ký | Dữ liệu có thể xuất hiện | Nguy cơ khi xem quá rộng |
+| Log source | Data that may appear | Risks of overly broad viewing |
 | --- | --- | --- |
-| API gateway, reverse proxy | IP, URL, user agent, mã phản hồi, request ID | Suy ra hành vi truy cập, định danh qua đường dẫn hoặc tham số |
-| Ứng dụng nghiệp vụ | User ID, email, mã đơn, lỗi xử lý, đôi khi request body | Tiết lộ dữ liệu khách hàng hoặc nội dung giao dịch |
-| Xác thực và phân quyền | User ID, thời điểm đăng nhập, IP, thiết bị, quyết định từ chối | Tiết lộ lịch sử hoạt động và thông tin bảo mật tài khoản |
-| Cơ sở dữ liệu | Câu truy vấn, tài khoản kết nối, lỗi, đôi khi giá trị tham số | Lộ dữ liệu trong SQL hoặc khả năng truy xuất hoạt động cá nhân |
-| Hệ thống quan sát/APM/tracing | Span, trace, metadata, thông điệp lỗi, đường dẫn | Nối hành vi xuyên dịch vụ và lộ payload trong trace |
-| Bảo mật/SIEM | Sự kiện phát hiện bất thường, định danh, địa chỉ mạng | Dựng hồ sơ hành vi, lộ nguồn điều tra và thông tin an ninh |
-| Công cụ hỗ trợ và xuất log | Ảnh chụp màn hình, CSV, file đính kèm ticket | Nhân bản dữ liệu ra ngoài phạm vi nền tảng log |
+| API gateway, reverse proxy | IP, URL, user agent, status code, request ID | Inferring access patterns, identifying via paths or parameters |
+| Business applications | User ID, email, order ID, processing errors, sometimes request bodies | Disclosing customer data or transaction contents |
+| Authentication and authorization | User ID, login timestamps, IP, device, denial decisions | Exposing activity history and account security details |
+| Databases | Queries, connection accounts, errors, sometimes parameter values | Exposing data inside SQL or enabling per-person activity tracking |
+| Observability/APM/tracing | Spans, traces, metadata, error messages, paths | Linking behavior across services and leaking payloads in traces |
+| Security/SIEM | Anomaly detection events, identifiers, network addresses | Building behavioral profiles, exposing investigative sources and security info |
+| Support tools and log exports | Screenshots, CSVs, ticket attachments | Replicating data outside the log platform's governance boundary |
 
-Mô hình đe dọa không chỉ có kẻ tấn công bên ngoài. Phải tính đến **người dùng nội bộ được cấp quyền quá rộng**, tài khoản nhân viên bị chiếm, nhà thầu có quyền tạm thời, nhà cung cấp vận hành, ứng dụng tích hợp đọc log qua API và người quản trị có thể tự nâng quyền.
+The threat model is not limited to external attackers. Account for **over-privileged insiders**, compromised employee accounts, contractors with temporary access, operations vendors, integrated apps reading logs via API, and administrators able to self-escalate privileges.
 
-Các hành động có rủi ro khác nhau: xem biểu đồ tổng hợp, tìm sự kiện, đọc thông điệp nguyên bản, giải che một trường, tải hàng nghìn dòng và thay đổi chính sách truy cập không nên bị gộp vào một quyền `log_access` duy nhất.
+Actions carry different risks: viewing summary charts, searching events, reading raw messages, unmasking a field, downloading thousands of rows, and editing access policies should not be lumped into one single `log_access` permission.
 
-## 3. Nguyên tắc thiết kế quyền truy cập
+## 3. Access control design principles
 
-### 3.1. Chỉ cấp quyền cần thiết cho công việc
+### 3.1. Grant only permissions needed for the job
 
-Áp dụng **least privilege** và **need to know**: chỉ nhân sự có nhiệm vụ thực sự cần thông tin mới được xem, với mức chi tiết thấp nhất đủ để hoàn thành nhiệm vụ.
+Apply **least privilege** and **need to know**: only staff whose duties genuinely require the information may view it, at the lowest level of detail sufficient to complete their task.
 
-- Nhân viên hỗ trợ thường chỉ cần tình trạng xử lý của **một yêu cầu được giao**, không cần đọc log của tất cả khách hàng.
-- Lập trình viên thường cần mã lỗi, tên dịch vụ và trace ID, không cần email hoặc nội dung request thực tế.
-- Nhân sự ứng cứu an ninh có thể cần xem log xác thực trong một khoảng thời gian có giới hạn, theo ca trực và vụ việc.
-- Kiểm toán viên thường cần bằng chứng về chính sách và lịch sử truy cập, không nhất thiết cần toàn bộ giá trị cá nhân trong log.
+- Support staff usually need only the processing status of **an assigned request**, not logs for all customers.
+- Developers usually need error codes, service names, and trace IDs, not customer emails or actual request contents.
+- Security responders may need to view authentication logs within a bounded time window, tied to on-call shifts and cases.
+- Auditors usually need evidence of policies and access histories, not necessarily all raw personal values in logs.
 
-Áp dụng **mặc định từ chối** (*default deny*): khi thiếu điều kiện cấp quyền, hệ thống phải từ chối. Quyền được cấp theo vai trò công việc và ngữ cảnh, không theo mức độ thuận tiện của công cụ.
+Enforce **default deny**: whenever grant conditions are missing, the system must deny access. Permissions are granted by job role and context, not by tool convenience.
 
-### 3.2. Giới hạn theo mục đích xử lý
+### 3.2. Limit by processing purpose
 
-Việc có quyền đăng nhập vào công cụ log không có nghĩa được phép sử dụng dữ liệu cho mọi mục đích. Mục đích gắn với hoạt động hợp lệ như xử lý lỗi của một ticket, điều tra cảnh báo an ninh, hoặc kiểm chứng sự kiện truy cập theo nghĩa vụ kiểm toán. Không được tái sử dụng dữ liệu từ log để lập hồ sơ, theo dõi cá nhân, nghiên cứu hành vi ngoài mục đích đã xác định nếu chưa có căn cứ và đánh giá phù hợp.
+Having permission to sign in to a log tool does not authorize using the data for arbitrary purposes. Purposes attach to valid activities such as troubleshooting a ticket, investigating a security alert, or verifying access events for audit obligations. Log data must not be reused for profiling, individual tracking, or behavioral research outside defined purposes without an appropriate basis and assessment.
 
-Khi có thể, yêu cầu người dùng chọn **mã vụ việc hoặc ticket** trước khi truy vấn log có chứa dữ liệu cá nhân. Hệ thống nên kiểm tra người dùng có được giao xử lý vụ việc đó hay không.
+Where possible, require users to select a **case or ticket ID** before querying logs containing personal data. The system should verify that the user is assigned to that case.
 
-### 3.3. Giới hạn phạm vi và thời gian
+### 3.3. Limit scope and duration
 
-Quyền nên được ràng buộc theo môi trường (production/staging), tenant, dịch vụ, nhóm log, loại trường, khoảng thời gian truy vấn và thời hạn hiệu lực của phiên truy cập. Khi kết thúc ca trực hoặc xử lý sự cố, quyền bổ sung cần tự hết hạn.
+Permissions should be constrained by environment (production/staging), tenant, service, log category, field types, query time range, and session validity duration. When an on-call shift or incident ends, elevated permissions must automatically expire.
 
-Ví dụ, cấp quyền **đọc log lỗi của dịch vụ thanh toán trong production trong 60 phút** an toàn hơn quyền đọc mọi log production vô thời hạn. Thời lượng cụ thể phải dựa vào nhu cầu công việc và chính sách của tổ chức; “60 phút” ở đây chỉ để minh họa.
+For example, granting **read access to payment service error logs in production for 60 minutes** is safer than indefinite access to all production logs. Exact durations must reflect job needs and organizational policy; "60 minutes" here is purely illustrative.
 
-### 3.4. Phân tách nhiệm vụ
+### 3.4. Separation of duties
 
-Không nên để một người hoặc một tài khoản có thể đồng thời **tự cấp quyền xem log nhạy cảm, truy cập dữ liệu, sửa/xóa nhật ký truy cập và vô hiệu hóa cảnh báo**. Người quản trị hạ tầng có thể cần vận hành cụm lưu trữ log nhưng không mặc nhiên được đọc tất cả nội dung log. Phân tách chính sách, quản trị hệ thống, quản trị khóa và kiểm toán giúp giảm khả năng lạm dụng quyền.
+No single person or account should simultaneously **grant themselves sensitive log access, read the data, edit/delete access audit logs, and disable alerts**. Infrastructure admins may need to operate log storage clusters without automatically holding rights to read all log contents. Separating policy management, system admin, key management, and auditing reduces privilege abuse risk.
 
-## 4. Phân loại log và mức độ hiển thị
+## 4. Log classification and visibility tiers
 
-Việc phân loại dựa trên **nội dung thực tế của trường dữ liệu**, không dựa vào nhãn `INFO`, `WARN` hay `ERROR`. Một dòng `INFO` có thể chứa dữ liệu cá nhân, còn dòng `ERROR` đôi khi chỉ chứa mã lỗi kỹ thuật.
+Classification is based on the **actual content of data fields**, not labels like `INFO`, `WARN`, or `ERROR`. An `INFO` line may hold personal data, while an `ERROR` line sometimes contains only a technical error code.
 
-| Nhóm dữ liệu | Ví dụ | Mặc định hiển thị | Điều kiện truy cập sâu hơn |
+| Data category | Examples | Default visibility | Conditions for deeper access |
 | --- | --- | --- | --- |
-| Thông tin vận hành ít nhạy cảm | Tên dịch vụ, mã lỗi, độ trễ, số lượng lỗi tổng hợp | Dashboard vận hành được phân quyền | Theo vai trò và môi trường |
-| Dữ liệu liên kết đến người dùng | User ID nội bộ, IP, trace ID gắn với một phiên | Token/mã tham chiếu hoặc giá trị đã giảm chi tiết | Phải có mục đích và phạm vi truy vấn rõ ràng |
-| Dữ liệu cá nhân trực tiếp | Email, số điện thoại, địa chỉ, tên người | Không hiển thị nguyên bản theo mặc định | Cấp quyền đặc biệt cho vụ việc cần thiết, có kiểm toán |
-| Dữ liệu rất nhạy cảm | Thông tin sức khỏe, tài chính chi tiết, giấy tờ định danh | Tránh ghi log; nếu buộc lưu phải cô lập chặt | Đánh giá riêng về mục đích, cơ sở xử lý, quyền và kiểm soát |
-| Bí mật xác thực | Mật khẩu, token phiên, API key, private key, mã OTP | **Không ghi log** | Không xây quy trình “xem lại” từ log; xử lý như sự cố nếu đã lộ |
+| Low-sensitivity operational info | Service name, error code, latency, aggregated error counts | Role-restricted operational dashboards | Scoped by role and environment |
+| User-linkable data | Internal user ID, IP, session-linked trace ID | Token/reference ID or coarsened values | Requires clear purpose and query scope |
+| Direct personal data | Email, phone number, address, person's name | Hidden in plaintext by default | Special grant for necessary cases, with auditing |
+| Highly sensitive data | Health details, detailed financial info, ID documents | Avoid logging; if mandatory, isolate strictly | Separate evaluation of purpose, basis, permissions, and controls |
+| Authentication secrets | Passwords, session tokens, API keys, private keys, OTP codes | **Do not log** | Never build a "view from logs" workflow; treat as incident if leaked |
 
-Đây là khung thực hành; tổ chức cần đối chiếu với chính sách phân loại dữ liệu và quy định pháp lý áp dụng. Dữ liệu đã masking, hashing hoặc tokenization **vẫn có thể là dữ liệu cá nhân** nếu còn khả năng liên kết hoặc tái nhận diện.
+This is a practical framework; organizations must align it with their data classification policies and applicable legal regulations. Masked, hashed, or tokenized data **can still be personal data** if linkability or re-identification remains.
 
-## 5. Phân quyền theo vai trò và theo thuộc tính
+## 5. Role-based and attribute-based access control
 
-### 5.1. RBAC: quyền theo vai trò
+### 5.1. RBAC: role-based permissions
 
-**Role-Based Access Control (RBAC)** gán các quyền cơ bản cho vai trò thay vì cấp trực tiếp tùy ý cho từng nhân viên. Nên tách ít nhất các hành động:
+**Role-Based Access Control (RBAC)** assigns baseline permissions to roles rather than arbitrarily to individual employees. Separate at least the following actions:
 
-- `log.dashboard.view`: xem số liệu tổng hợp.
-- `log.search.masked`: truy vấn và xem sự kiện đã che trường nhạy cảm.
-- `log.search.sensitive`: xem trường nhạy cảm theo điều kiện được phê duyệt.
-- `log.export`: xuất một tập log đã được kiểm tra phạm vi và trường dữ liệu.
-- `log.policy.manage`: thay đổi chính sách truy cập, không tự động có quyền xem dữ liệu.
-- `log.access_audit.read`: đọc nhật ký ai đã xem/xuất log.
+- `log.dashboard.view`: view aggregated metrics.
+- `log.search.masked`: query and view events with sensitive fields masked.
+- `log.search.sensitive`: view sensitive fields under approved conditions.
+- `log.export`: export a log subset verified for scope and fields.
+- `log.policy.manage`: modify access policies without automatically gaining data read rights.
+- `log.access_audit.read`: read audit logs of who viewed/exported logs.
 
-Bảng minh họa quyền khởi tạo, cần điều chỉnh theo nhiệm vụ cụ thể:
+Illustrative starter permission matrix, to be tailored to specific duties:
 
-| Vai trò | Dashboard tổng hợp | Tìm log đã che | Xem trường nhạy cảm | Xuất log | Quản trị quyền |
+| Role | Summary dashboards | Search masked logs | View sensitive fields | Export logs | Policy administration |
 | --- | --- | --- | --- | --- | --- |
-| Kỹ sư phát triển | Theo dịch vụ được giao | Theo dịch vụ/môi trường | Mặc định không | Mặc định không | Không |
-| Trực vận hành/SRE | Theo phạm vi trực | Theo hệ thống phụ trách | Chỉ khi có lý do và phê duyệt | Có điều kiện | Không |
-| Phân tích an ninh/SOC | Theo phạm vi nhiệm vụ | Theo ca trực/vụ việc | Có điều kiện theo vụ việc | Có điều kiện, giới hạn | Không |
-| Chăm sóc khách hàng | Thông tin trạng thái liên quan | Qua giao diện nghiệp vụ có giới hạn | Mặc định không | Không | Không |
-| Kiểm toán/quyền riêng tư | Báo cáo tuân thủ, nhật ký truy cập | Bằng chứng tối thiểu khi cần | Chỉ khi quy trình cho phép | Có điều kiện | Không |
-| Quản trị nền tảng log | Trạng thái hạ tầng | Metadata kỹ thuật cần vận hành | Không mặc định | Không mặc định | Qua quy trình kiểm soát thay đổi |
+| Software engineer | By assigned service | By service/environment | No by default | No by default | No |
+| On-call ops / SRE | By on-call scope | By owned systems | Only with justification & approval | Conditional | No |
+| Security analyst / SOC | By duty scope | By shift/case | Conditional by case | Conditional, bounded | No |
+| Customer support | Relevant status details | Via restricted business UI | No by default | No | No |
+| Audit / privacy | Compliance reports, access logs | Minimal evidence when needed | Only when process permits | Conditional | No |
+| Log platform admin | Infrastructure health | Technical metadata needed for ops | No by default | No by default | Via change-control workflow |
 
-Các ô “có điều kiện” không tạo quyền tự động. Chúng biểu thị trường hợp cần phê duyệt hoặc đánh giá chính sách chi tiết. Mục tiêu là tránh một vai trò có toàn quyền chỉ vì cần thực hiện một thao tác hiếm gặp.
+"Conditional" cells do not grant automatic rights. They denote cases requiring explicit approval or detailed policy evaluation. The goal is to avoid giving a role full access simply because it occasionally performs a rare task.
 
-### 5.2. ABAC: quyền theo ngữ cảnh
+### 5.2. ABAC: context-based permissions
 
-RBAC khó trả lời các câu hỏi như “người này có được xem log của khách hàng thuộc tenant X trong ca trực hiện tại không?”. **Attribute-Based Access Control (ABAC)** bổ sung thuộc tính của người yêu cầu, tài nguyên và bối cảnh:
+RBAC alone struggles with questions like "can this person view customer logs for tenant X during the current on-call shift?" **Attribute-Based Access Control (ABAC)** adds attributes of the requester, resource, and context:
 
-| Nhóm thuộc tính | Ví dụ |
+| Attribute group | Examples |
 | --- | --- |
-| Người yêu cầu | Danh tính SSO, vai trò, nhóm phụ trách, trạng thái nhân sự, mức bảo đảm xác thực |
-| Tài nguyên | Dịch vụ, môi trường, tenant, nhãn dữ liệu, trường được yêu cầu |
-| Nghiệp vụ | Mục đích, mã ticket, mức độ nghiêm trọng, chủ nhiệm vụ việc |
-| Thời gian và phiên | Ca trực, thời hạn quyền, thời điểm phê duyệt, rủi ro phiên |
-| Hành động | Xem tổng hợp, truy vấn, đọc nguyên bản, giải che, xuất, sửa chính sách |
+| Requester | SSO identity, role, owning team, employment status, auth assurance level |
+| Resource | Service, environment, tenant, data label, requested fields |
+| Business context | Purpose, ticket ID, severity, case owner |
+| Time and session | On-call shift, grant expiry, approval time, session risk |
+| Action | View summary, query, read raw, unmask, export, edit policy |
 
-Ví dụ: một kỹ sư được phép xem `log.search.masked` nếu `service ∈ assigned_services`, `environment = staging`; muốn xem production phải có phiên được nâng quyền và ticket hợp lệ. Nếu log chứa nhiều tenant, phải thêm điều kiện `requested_tenant ∈ authorized_tenants`.
+Example: an engineer is allowed `log.search.masked` if `service ∈ assigned_services` and `environment = staging`; viewing production requires an elevated session and a valid ticket. If logs span multiple tenants, require `requested_tenant ∈ authorized_tenants`.
 
-**Không tin các thuộc tính do client tự khai**: `tenant_id`, `role` hay `approved=true` nằm trong body truy vấn không phải bằng chứng phân quyền. Các thuộc tính quyết định phải đến từ danh tính đã xác thực và các nguồn chính sách đáng tin cậy.
+**Never trust client-declared attributes**: `tenant_id`, `role`, or `approved=true` in a query body is not authorization proof. Decision attributes must originate from authenticated identities and trusted policy sources.
 
-## 6. Kiến trúc kiểm soát: chặn tại tầng truy vấn và dữ liệu
+## 6. Control architecture: enforcing at query and data layers
 
-Một hệ thống log có thể chứa cùng dữ liệu trong index, dashboard, API, file xuất và bản sao lưu. Kiểm soát ở giao diện đơn thuần không đủ nếu người dùng có thể gọi trực tiếp API hoặc truy cập bucket lưu trữ.
+A logging system may hold the same data across indexes, dashboards, APIs, export files, and backups. UI-only controls fail if users can call APIs directly or access storage buckets.
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc dịch vụ] --> B[SSO/MFA và xác thực danh tính]
-    B --> C[Gateway truy vấn log]
-    C --> D{Policy engine: quyền, mục đích, phạm vi, thời gian}
-    D -->|Từ chối| E[Thông báo từ chối có kiểm soát]
-    D -->|Cho phép| F[Lọc tenant, nguồn log, khoảng thời gian]
-    F --> G[Kho log / chỉ mục]
-    G --> H[Che trường hoặc trả về dữ liệu theo mức được phép]
-    H --> I[Dashboard / kết quả API]
-    D --> J[Nhật ký kiểm toán truy cập]
+    A[User or service] --> B[SSO/MFA and identity authentication]
+    B --> C[Log query gateway]
+    C --> D{Policy engine: permissions, purpose, scope, time}
+    D -->|Deny| E[Controlled denial message]
+    D -->|Allow| F[Filter tenant, log source, time window]
+    F --> G[Log store / index]
+    G --> H[Mask fields or return allowed granularity]
+    H --> I[Dashboard / API response]
+    D --> J[Access audit log]
     H --> J
     E --> J
-    I --> K{Yêu cầu xuất dữ liệu?}
-    K -->|Có| L[Kiểm tra quyền xuất, phạm vi và thời hạn]
-    L --> M[File xuất được kiểm soát và theo dõi]
+    I --> K{Data export requested?}
+    K -->|Yes| L[Verify export rights, scope, and expiry]
+    L --> M[Controlled and tracked export file]
     L --> J
 ```
 
-Luồng trên mô tả điểm kiểm soát về mặt logic. Sản phẩm log cụ thể có thể triển khai bằng index-per-tenant, quyền ở document/field level, truy vấn qua proxy, row-level security hoặc tách cụm lưu trữ. Bất kể giải pháp nào, cần bảo đảm **mọi đường truy cập hợp lệ đều thực thi cùng chính sách**.
+The flow above describes logical control points. Specific log products may implement this via index-per-tenant, document/field-level permissions, query proxies, row-level security, or separate storage clusters. Regardless of implementation, ensure **every legitimate access path enforces the same policy**.
 
-### Các điểm bắt buộc rà soát
+### Mandatory review points
 
-1. **Xác thực tập trung:** đăng nhập bằng danh tính cá nhân hoặc dịch vụ được quản lý; dùng MFA cho quyền nhạy cảm, phiên có giới hạn; cấm chia sẻ tài khoản.
-2. **Quyền ở backend:** tầng tìm kiếm/đọc log kiểm tra quyền, ngay cả khi giao diện đã ẩn nút hoặc trường dữ liệu.
-3. **Cô lập tenant và môi trường:** production, staging và khách hàng khác nhau phải có ranh giới truy cập có thể kiểm chứng.
-4. **Field-level filtering:** ẩn, biến đổi hoặc loại bỏ trường trước khi trả dữ liệu; truy vấn trực tiếp qua API phải nhận cùng kết quả như giao diện.
-5. **Quyền quản trị khác quyền đọc:** tài khoản vận hành hạ tầng không tự động có quyền xem log chứa dữ liệu cá nhân.
-6. **Kiểm soát nơi lưu khác:** bucket, snapshot, cold storage, bản sao lưu, dữ liệu xuất ra BI và công cụ báo lỗi đều phải có quyền tương ứng.
-7. **Tài khoản máy:** API key hoặc service account chỉ được đọc tập log cần thiết, có phạm vi và vòng đời thông tin xác thực rõ ràng.
+1. **Centralized authentication:** log in with individual or managed service identities; require MFA for sensitive rights and bound sessions; prohibit account sharing.
+2. **Backend enforcement:** the log search/read layer checks permissions even if the UI already hides buttons or fields.
+3. **Tenant and environment isolation:** production, staging, and different customers must have verifiable access boundaries.
+4. **Field-level filtering:** hide, transform, or strip fields before returning data; direct API queries must return the exact same visibility as the UI.
+5. **Admin rights distinct from read rights:** infrastructure ops accounts do not automatically get permission to read logs containing personal data.
+6. **Protect secondary stores:** buckets, snapshots, cold storage, backups, BI exports, and error-reporting tools must all carry matching permissions.
+7. **Machine accounts:** API keys or service accounts may read only needed log subsets, with clear scopes and credential lifecycles.
 
-## 7. Che dữ liệu, giảm thu thập và giới hạn quyền xem trường
+## 7. Data masking, collection minimization, and field-level visibility restrictions
 
-**Biện pháp có tác dụng mạnh nhất là không đưa dữ liệu không cần thiết vào log.** Che dữ liệu ở dashboard chỉ là lớp bảo vệ bổ sung: giá trị gốc vẫn có thể tồn tại ở storage, backup, bộ nhớ, bản xuất hoặc một API khác.
+**The most effective control is keeping unnecessary data out of logs.** Dashboard masking is only a supplemental shield: raw values may still sit in storage, backups, memory, exports, or another API.
 
-### 7.1. Thiết kế sự kiện log tối thiểu
+### 7.1. Designing minimal log events
 
-Thay vì ghi toàn bộ request body hay header, chỉ giữ thông tin đủ để xử lý mục đích kỹ thuật:
+Instead of logging full request bodies or headers, keep only information sufficient for technical goals:
 
 ```json
 {
@@ -190,26 +190,26 @@ Thay vì ghi toàn bộ request body hay header, chỉ giữ thông tin đủ đ
 }
 ```
 
-Đây là dữ liệu minh họa. `subject_ref` là mã tham chiếu không hiển thị email hoặc tên; tuy vậy, nó vẫn có thể liên kết sự kiện của một người và cần được phân loại, phân quyền, đặt thời hạn lưu giữ như dữ liệu có khả năng nhận diện. `trace_id` cũng có thể trở thành dữ liệu liên kết nếu kết hợp với hệ thống khác.
+This is illustrative data. `subject_ref` is a reference ID that does not display an email or name; nevertheless, it can still link one person's events and must be classified, permissioned, and retention-bound as identifiable data. `trace_id` can also become linkable data when joined with another system.
 
-Một số nguyên tắc kỹ thuật:
+Technical guidelines:
 
-- **Allowlist trường được log:** chỉ cho phép danh sách trường cần thiết, thay vì ghi tự do cả object lỗi hoặc request.
-- **Redaction ở nguồn hoặc trước khi index:** loại bỏ mật khẩu, cookie phiên, Authorization header, mã OTP, khóa bí mật và payload chứa dữ liệu không cần thiết.
-- **Masking theo vai trò:** người xem thông thường chỉ nhận dữ liệu đã che. Khi cần xem giá trị gốc, thực hiện qua luồng nâng quyền có kiểm toán.
-- **Pseudonymization có kiểm soát:** nếu cần đối soát theo người dùng, dùng mã tham chiếu thuộc phạm vi cần thiết; tránh mã ổn định toàn hệ thống cho mọi mục đích.
-- **Kiểm tra tính chính xác của bộ lọc:** log đa định dạng, Unicode, lỗi lồng nhau và dữ liệu tự do có thể khiến bộ che bỏ sót. Không phụ thuộc duy nhất vào regex đơn giản.
-- **Không mặc nhiên coi hashing là ẩn danh:** IP, số điện thoại và email thường có thể bị đoán hoặc đối chiếu; nếu cần tạo mã liên kết, xem xét cơ chế bảo vệ khóa và phạm vi phù hợp.
+- **Allowlist logged fields:** permit only a defined list of needed fields rather than freely serializing whole error or request objects.
+- **Redaction at source or pre-indexing:** strip passwords, session cookies, Authorization headers, OTP codes, secret keys, and payloads with unneeded data.
+- **Role-based masking:** standard viewers receive masked data. When viewing raw values is required, use an audited privilege-elevation flow.
+- **Controlled pseudonymization:** if user-level reconciliation is needed, use scoped reference IDs; avoid one system-wide static identifier for every purpose.
+- **Verify filter accuracy:** multi-format logs, Unicode, nested errors, and free-form data can evade masking filters. Never rely solely on simple regexes.
+- **Do not assume hashing equals anonymization:** IPs, phone numbers, and emails can often be guessed or matched; if linkage IDs are needed, evaluate key-protection and scoping mechanisms.
 
-### 7.2. Trường nào phải bị chặn trước khi ghi?
+### 7.2. Which fields must be blocked before writing?
 
-Ưu tiên không ghi bất kỳ thông tin xác thực bí mật nào. Tránh log toàn bộ JSON body chứa dữ liệu cá nhân, ảnh chụp giấy tờ, dữ liệu tài chính/sức khỏe, tham số URL nhạy cảm hay giá trị bí mật được nhúng trong câu SQL. Nếu bắt buộc điều tra một trường, cần thiết kế cơ chế thu thập có phạm vi và thời hạn riêng, có phê duyệt thích hợp, thay vì bật log đầy đủ trên toàn dịch vụ.
+Prioritize never writing any secret authentication credentials. Avoid logging full JSON bodies with personal data, ID document images, financial/health data, sensitive URL parameters, or secret values embedded in SQL statements. If investigating a field is mandatory, design a scoped, time-bound, properly approved collection mechanism rather than enabling full logging service-wide.
 
-Đối với exception và stack trace, có thể ghi loại lỗi, vị trí mã và request ID nhưng cần kiểm tra message vì thư viện hoặc dịch vụ bên ngoài đôi khi đưa giá trị đầu vào nhạy cảm vào văn bản lỗi. Bảo vệ áp dụng cả log lỗi, trace phân tán, dump và hệ thống theo dõi sự cố.
+For exceptions and stack traces, log error type, code location, and request ID, but inspect messages because external libraries or services sometimes embed sensitive inputs in error text. Protection applies to error logs, distributed traces, dumps, and incident trackers alike.
 
-## 8. Chính sách truy cập minh họa
+## 8. Illustrative access policy
 
-Chính sách có thể được mô hình hóa bằng các điều kiện tường minh. Ví dụ sau là **pseudo-policy để giải thích cách nghĩ**, không phải cấu hình có thể nạp trực tiếp vào một sản phẩm:
+Policies can be modeled with explicit conditions. The following example is a **pseudo-policy to explain the reasoning**, not a configuration ready to load directly into a product:
 
 ```yaml
 policy_id: log-access-production
@@ -252,9 +252,9 @@ rules:
     audit_required: true
 ```
 
-Một triển khai thực tế phải xác thực tính đúng đắn của `assigned_services`, `authorized_tenants`, phê duyệt và thời hạn từ nguồn đáng tin cậy. Hệ thống phải từ chối nếu giá trị thiếu, hết hạn hoặc mâu thuẫn; việc ghi `approval_valid: true` trong request không mang lại quyền. Quy tắc kiểm soát các cột/field phải áp dụng trước khi trả dữ liệu, không dựa vào client tự lọc.
+A real implementation must validate `assigned_services`, `authorized_tenants`, approvals, and expirations from trusted sources. The system must deny if values are missing, expired, or conflicting; sending `approval_valid: true` in the request confers no rights. Column/field controls must execute before returning data, never relying on client-side filtering.
 
-Ví dụ kiểm tra quyền đọc ở tầng dịch vụ:
+Example service-layer read authorization check:
 
 ```text
 search_logs(identity, request):
@@ -281,35 +281,35 @@ search_logs(identity, request):
     return safe_rows
 ```
 
-Mã trên mô tả luồng quyết định, chưa bao gồm toàn bộ yêu cầu sản xuất. Cần kiểm tra giới hạn kích thước kết quả, phân trang, chống truy vấn quá rộng, timeout, kiểm soát cache và quyền sử dụng API. Nếu log store hỗ trợ quyền trực tiếp, cấu hình quyền ở lớp lưu trữ nên củng cố chính sách của gateway. Tránh trao cho ứng dụng một tài khoản có khả năng bỏ qua mọi hàng rào rồi chỉ lọc dữ liệu trong giao diện.
+The code illustrates the decision flow without covering all production requirements. Enforce result size caps, pagination, broad-query limits, timeouts, cache controls, and API authorization. If the log store natively supports permissions, storage-layer rules should reinforce gateway policies. Avoid giving the application a single account that bypasses all boundaries and only filters data in the UI.
 
-## 9. Truy cập tạm thời và trường hợp khẩn cấp
+## 9. Temporary and emergency access
 
-Một sự cố production có thể đòi hỏi kỹ sư xem thêm thông tin trong log để xác định nguyên nhân. Quyền này không nên biến thành quyền thường trực.
+A production incident may require an engineer to view extra log details to find root cause. This permission must never turn into standing access.
 
 ### Just-in-Time Access (JIT)
 
-Quy trình mẫu:
+Sample workflow:
 
-1. Người xử lý nêu **mã sự cố, lý do, nguồn log, phạm vi dữ liệu và thời lượng** cần truy cập.
-2. Hệ thống đối chiếu vai trò, ca trực, phạm vi trách nhiệm và mức nhạy cảm; yêu cầu phê duyệt độc lập khi chính sách quy định.
-3. Cấp một phiên nâng quyền ngắn hạn, ràng buộc MFA, hành động và tập dữ liệu được duyệt.
-4. Ghi lại quyết định, hành động truy vấn, những lần giải che/xuất và dấu hiệu bất thường.
-5. Quyền tự hết hạn; người phê duyệt hoặc chủ vụ việc có thể thu hồi sớm.
+1. The responder states the **incident ID, justification, log source, data scope, and duration** required.
+2. The system verifies role, on-call shift, ownership scope, and sensitivity tier; requires independent approval where policy dictates.
+3. Grants a short-lived elevated session bound to MFA, permitted actions, and approved dataset.
+4. Logs the decision, queries executed, any unmasking/exports, and anomalous signs.
+5. Permissions auto-expire; approvers or incident commanders can revoke early.
 
-Chỉ vì đang “debug gấp” không đủ để cấp quyền xem toàn bộ log. Nếu mục đích cần duy nhất mã lỗi và trace ID, không cần mở trường email.
+Simply "debugging urgently" is not enough to grant access to all logs. If the task only needs error codes and trace IDs, there is no need to expose email fields.
 
-### Break-glass Access (truy cập khẩn cấp)
+### Break-glass Access
 
-Khi không thể thực hiện luồng cấp quyền thông thường nhưng phải ứng cứu sự cố nghiêm trọng, có thể thiết kế một cơ chế **break-glass** được quản lý trước: danh tính đặc biệt hoặc đặc quyền tạm thời, xác thực mạnh, lý do bắt buộc, hạn sử dụng, cảnh báo ngay cho người có trách nhiệm và hậu kiểm bắt buộc. Phải giới hạn trường dữ liệu và nguồn log trong khả năng phù hợp; không cho phép sửa lịch sử truy cập để che giấu hành động.
+When normal approval flows cannot run during a severe outage, design a pre-governed **break-glass** mechanism: dedicated identity or temporary elevation, strong authentication, mandatory justification, expiration, immediate alert to accountable owners, and mandatory post-incident review. Limit data fields and log sources as much as practical; never permit altering access history to hide actions.
 
-Ví dụ, trong một vụ tấn công tài khoản, SOC cần đọc log xác thực của nhóm tài khoản bị ảnh hưởng. Cấp quyền tìm kiếm trong một khung giờ, nhóm sự kiện và tenant xác định thường đủ hơn việc trao quyền `admin` trên toàn hệ thống log.
+For example, during an account-takeover attack, SOC needs authentication logs for the affected accounts. Granting search access for a specific time window, event group, and tenant is usually far safer than granting `admin` across the entire logging platform.
 
-## 10. Nhật ký kiểm toán của chính hành vi xem log
+## 10. Audit logging of log viewing itself
 
-Một hệ thống chỉ giới hạn quyền ở thời điểm đăng nhập chưa đủ. Cần biết **ai đã tra cứu điều gì, lúc nào, với lý do gì, được phép hay bị từ chối**, để phát hiện lạm dụng và chứng minh việc thực thi chính sách.
+Enforcing permissions only at login time is insufficient. You need to know **who looked up what, when, for what reason, and whether allowed or denied**, to detect abuse and prove policy enforcement.
 
-Ví dụ một sự kiện kiểm toán truy cập:
+Example access audit event:
 
 ```json
 {
@@ -328,146 +328,146 @@ Ví dụ một sự kiện kiểm toán truy cập:
 }
 ```
 
-Nhật ký kiểm toán nên ghi tối thiểu: danh tính thật đã xác thực, vai trò/quyền được dùng, mục đích, phạm vi nguồn log và tenant, hành động, thời điểm, quyết định và số lượng kết quả (khi phù hợp). Đối với giải che hoặc xuất dữ liệu cần thêm lý do, mã phê duyệt, người phê duyệt, phạm vi trường, điểm đến, thời hạn file xuất và mã tham chiếu đủ phục vụ điều tra.
+Audit logs should record at a minimum: authenticated real identity, role/permission used, purpose, log source and tenant scope, action, timestamp, decision, and result count (where appropriate). For unmasking or exports, also log justification, approval ID, approver, field scope, destination, export expiry, and sufficient reference IDs for investigation.
 
-**Không chép nguyên văn truy vấn nhạy cảm, giá trị tìm kiếm bí mật hoặc toàn bộ kết quả vào audit log.** Ví dụ người dùng tìm theo email, audit có thể lưu loại bộ lọc hoặc mã tham chiếu được bảo vệ thay vì sao chép email. Audit log cũng chứa dữ liệu cá nhân của nhân viên và phải có phân quyền, mục đích, lưu giữ và bảo vệ tính toàn vẹn.
+**Never copy sensitive queries, secret search terms, or full results into the audit log.** For example, if a user searches by email, the audit log can record the filter category or a protected reference instead of copying the email. Audit logs also contain employee personal data and require access control, purpose limitation, retention, and integrity protection.
 
-Để giảm nguy cơ xóa dấu vết, nơi lưu audit nên tách biệt về quyền khỏi hệ thống chính; áp dụng bảo vệ chống sửa đổi theo chính sách, đồng bộ thời gian và cảnh báo nếu audit bị tắt. Người có thể quản lý log vận hành không nên tự xóa được audit về chính các lần truy cập của họ.
+To reduce trail-tampering risk, isolate audit storage permissions from the primary system; apply policy-aligned tamper protection, time synchronization, and alerts if auditing stops. Someone managing operational logs must not be able to delete audit records of their own accesses.
 
-### Tín hiệu cần cảnh báo
+### Signals requiring alerts
 
-- Một tài khoản tra cứu log của nhiều tenant bất thường hoặc quét khoảng thời gian rất rộng.
-- Tần suất đọc log nhạy cảm hoặc số lần xuất dữ liệu tăng đột biến.
-- Truy cập ngoài ca trực, ngoài nhiệm vụ hoặc không có ticket hợp lệ.
-- Dùng quyền break-glass nhiều lần, kéo dài bất thường hoặc không hoàn tất hậu kiểm.
-- Tài khoản mới được cấp quyền nhạy cảm rồi nhanh chóng xuất lượng lớn dữ liệu.
-- Có truy cập từ công cụ/API không đi qua điểm thực thi chính sách chuẩn.
+- An account querying logs across unusually many tenants or scanning very wide time ranges.
+- Sharp spikes in sensitive log reads or data export counts.
+- Access outside shifts, outside duties, or lacking a valid ticket.
+- Repeated break-glass usage, unusually long sessions, or incomplete post-incident reviews.
+- An account newly granted sensitive privileges rapidly exporting large volumes.
+- Access originating from tools/APIs bypassing standard policy enforcement points.
 
-Cảnh báo cần được điều chỉnh để tránh thu thập thêm dữ liệu cá nhân không cần thiết và hạn chế báo động giả làm gián đoạn công việc hợp lệ.
+Alerts must be tuned to avoid collecting extra unnecessary personal data and minimize false positives disrupting legitimate work.
 
-## 11. Kiểm soát xuất log, sao chép và chia sẻ
+## 11. Controlling log exports, copying, and sharing
 
-Quyền **xem trên màn hình** không đồng nghĩa quyền **tải xuống hàng loạt**. File CSV, JSON, ảnh chụp màn hình, file đính kèm ticket và bản sao chép vào hội thoại nhóm đều có thể trở thành những kho dữ liệu mới ngoài vòng quản lý.
+Permission to **view on screen** does not imply permission to **bulk download**. CSV files, JSON dumps, screenshots, ticket attachments, and copies pasted into team chats can all become unmanaged new data stores.
 
-Đối với chức năng export, nên có:
+For export functionality, enforce:
 
-1. Quyền xuất độc lập với quyền xem, được xét theo mục đích và khối lượng dữ liệu.
-2. Bộ lọc tenant, khoảng thời gian, trường dữ liệu và số dòng ở server; từ chối truy vấn vượt phạm vi.
-3. Phê duyệt cho các trường hợp nhạy cảm hoặc xuất dữ liệu diện rộng, với lý do và đơn vị nhận rõ ràng.
-4. Tệp xuất lưu tại nơi được quản lý, mã hóa thích hợp, URL tải xuống có hạn ngắn, kiểm soát người tải, tự hết hạn và xóa theo chính sách.
-5. Audit sự kiện tạo, tải và chia sẻ file; nếu cần, gắn dấu nhận biết nguồn xuất và cảnh báo thất thoát dữ liệu.
+1. Export permission separate from view permission, evaluated by purpose and data volume.
+2. Server-side filters on tenant, time window, data fields, and row limits; reject out-of-scope queries.
+3. Approval for sensitive or broad exports, with explicit justification and recipient unit.
+4. Export files stored in a managed location with proper encryption, short-lived download URLs, downloader checks, auto-expiration, and policy-based deletion.
+5. Audit events for file creation, download, and sharing; where needed, embed origin markers and DLP alerting.
 
-Không mặc nhiên đưa log vào công cụ AI, dịch vụ hỗ trợ bên ngoài, hệ thống lưu trữ cá nhân hoặc kho dùng chung. Nếu phải chia sẻ cho nhà cung cấp, cần đánh giá phạm vi dữ liệu, mục đích, trách nhiệm bảo vệ, thời hạn lưu, khả năng chuyển tiếp cho bên khác và các điều kiện pháp lý áp dụng. Chia sẻ một tập dữ liệu đã token hóa vẫn có thể có rủi ro tái nhận diện hoặc liên kết hồ sơ.
+Do not feed logs into AI tools, external support services, personal storage, or shared drives by default. If sharing with a vendor is required, assess data scope, purpose, protection duties, retention period, onward-transfer restrictions, and applicable legal conditions. Sharing a tokenized dataset may still carry re-identification or profile-linkage risks.
 
-## 12. Log trong vòng đời dữ liệu cá nhân
+## 12. Logs in the personal data lifecycle
 
-Quyền xem log không tách rời các nguyên tắc quản trị dữ liệu của hệ thống nguồn.
+Log viewer permissions cannot be separated from the source system's data governance principles.
 
-| Giai đoạn | Câu hỏi cần giải quyết | Kiểm soát liên quan đến log |
+| Stage | Questions to resolve | Log-related controls |
 | --- | --- | --- |
-| **Xác định mục đích** | Vì sao phải ghi sự kiện này? Ai cần sử dụng? | Ghi các sự kiện cần thiết; xác định vai trò đọc và mức độ chi tiết |
-| **Thu thập tối thiểu** | Có thực sự cần IP nguyên bản, email hay request body không? | Bỏ trường không cần, che hoặc giảm chi tiết từ nguồn |
-| **Thông báo minh bạch** | Người dùng được thông tin thế nào về ghi nhật ký và mục đích bảo mật/vận hành? | Mô tả phù hợp trong tài liệu thông báo quyền riêng tư theo bối cảnh áp dụng |
-| **Sử dụng và chia sẻ** | Những đội nào và đối tác nào được truy cập? | RBAC + ABAC, phê duyệt theo mục đích, kiểm soát export và audit |
-| **Lưu giữ** | Cần giữ log trong bao lâu cho vận hành và an ninh? | TTL theo loại log, phân tầng lưu trữ, giới hạn truy cập log cũ |
-| **Quyền của chủ thể** | Có thể tìm, cung cấp, sửa hoặc xóa dữ liệu liên quan thế nào? | Quy trình định vị log, đánh giá yêu cầu, ngoại lệ lưu giữ hợp lệ và truy vết xử lý |
-| **Đánh giá tác động** | Log có thể được dùng để theo dõi hành vi hoặc tái nhận diện không? | Đánh giá rủi ro liên kết, truy cập nội bộ, chia sẻ và biện pháp giảm thiểu |
+| **Purpose specification** | Why log this event? Who needs to use it? | Log necessary events; define reader roles and granularity |
+| **Minimal collection** | Are raw IPs, emails, or request bodies truly needed? | Drop unneeded fields, mask or coarsen at source |
+| **Transparent notice** | How are users informed about logging and security/ops purposes? | Appropriate disclosures in privacy notices per applicable context |
+| **Use and sharing** | Which teams and partners may access logs? | RBAC + ABAC, purpose-based approvals, export controls, and auditing |
+| **Retention** | How long must logs stay for operations and security? | Tiered TTL by log type, storage tiering, restricted access to old logs |
+| **Subject rights** | How can related data be located, provided, corrected, or deleted? | Log discovery process, request evaluation, valid retention holds, and fulfillment tracking |
+| **Impact assessment** | Could logs be used for behavioral tracking or re-identification? | Assess linkage risks, insider access, sharing, and mitigations |
 
-### Thời hạn lưu giữ và xóa
+### Retention periods and deletion
 
-Không nên giữ toàn bộ log vô thời hạn “đề phòng sau này cần”. Xây dựng thời hạn theo loại nguồn, mục đích, nghĩa vụ áp dụng và nhu cầu điều tra hợp lý. Log chỉ phục vụ sửa lỗi ngắn hạn có thể có thời gian lưu khác với log an ninh cần cho điều tra hoặc chứng cứ. Những mốc cụ thể phải dựa vào yêu cầu pháp lý, hợp đồng và chính sách tổ chức, không có một con số phù hợp cho mọi hệ thống.
+Do not retain all logs indefinitely "just in case needed later." Build retention schedules by source type, purpose, applicable obligations, and reasonable investigative needs. Short-term bug-fix logs may have different durations than security logs needed for investigations or evidence. Specific timeframes must rest on legal, contractual, and organizational policy requirements—no single number fits all systems.
 
-Khi xóa dữ liệu cá nhân, cần biết liệu thông tin có trong log ứng dụng, trace, audit, bản sao lưu và file đã xuất không. Yêu cầu xóa hoặc truy cập phải được đánh giá theo phạm vi quyền và các ngoại lệ/nghĩa vụ lưu giữ hợp lệ. Không nên sửa nhật ký an ninh theo cách xóa mất bằng chứng cần duy trì hợp pháp; có thể cần áp dụng giới hạn truy cập, rút ngắn lưu giữ hoặc xử lý theo quy trình riêng. Việc hoàn tất yêu cầu cần có bằng chứng và thông tin phản hồi phù hợp.
+When deleting personal data, determine whether the info resides in application logs, traces, audit logs, backups, and exported files. Deletion or access requests must be evaluated against rights scope and valid retention exceptions/obligations. Do not alter security logs in ways that destroy legally required evidence; access restrictions, shortened retention, or dedicated workflows may be needed. Request completion requires evidence and accurate feedback.
 
-### Quyền riêng tư của người truy cập log
+### Privacy of log viewers
 
-Audit hoạt động của nhân viên cũng là xử lý dữ liệu liên quan đến cá nhân. Tổ chức nên xác định mục đích giám sát, phạm vi truy cập của người kiểm tra audit, thời hạn lưu và thông báo phù hợp. Không được biến giám sát an ninh thành theo dõi nhân viên không có mục đích và kiểm soát rõ ràng.
+Auditing employee actions also processes personal data. Organizations should define monitoring purposes, auditor access scopes, retention limits, and appropriate notices. Never turn security monitoring into employee surveillance lacking clear purpose and controls.
 
-## 13. Kiểm thử phân quyền trước khi đưa vào production
+## 13. Testing authorization before going to production
 
-Phân quyền chỉ có giá trị khi được **thực thi và kiểm chứng ở mọi đường truy cập**. Một nhóm thử nghiệm có thể lập ma trận yêu cầu và kết quả mong đợi như sau:
+Access controls are valuable only when **enforced and verified across every access path**. A testing team can build a request-and-expected-outcome matrix like this:
 
-| Tình huống kiểm thử | Kết quả kỳ vọng |
+| Test scenario | Expected result |
 | --- | --- |
-| Lập trình viên chỉ có quyền staging truy vấn log production | Từ chối và ghi audit |
-| Người dùng tenant A truy vấn log tenant B bằng cách sửa tham số API | Từ chối hoặc không trả dữ liệu B; có audit thích hợp |
-| Nhân viên hỗ trợ tìm email của khách không thuộc ticket được giao | Từ chối hoặc chỉ trả thông tin được phép |
-| Người có quyền xem masked log gọi API raw log | Trường nhạy cảm vẫn bị loại/che hoặc bị từ chối |
-| Phiên JIT hết hạn trong khi người dùng đang truy vấn | Mọi yêu cầu kế tiếp phải kiểm tra lại và từ chối quyền hết hạn |
-| Người dùng có quyền dashboard gọi endpoint export trực tiếp | Từ chối vì không có quyền export |
-| Quản trị viên sửa chính sách log rồi tìm log nhạy cảm | Không tự có quyền đọc; hành động quản trị được kiểm toán |
-| Hệ thống audit gặp lỗi | Hành động nhạy cảm có phương án fail closed hoặc kiểm soát rủi ro đã được duyệt; không âm thầm bỏ audit |
-| Bucket chứa bản sao lưu log được truy cập bằng credential khác | Quyền lưu trữ vẫn ngăn đọc trái phép |
+| Engineer with staging-only rights queries production logs | Denied and audited |
+| Tenant A user queries tenant B logs by altering API parameters | Denied or returns zero tenant B data; appropriately audited |
+| Support agent searches email of a customer not on assigned ticket | Denied or returns only permitted info |
+| User with masked-log rights calls raw-log API | Sensitive fields remain stripped/masked or request is denied |
+| JIT session expires while user is actively querying | Subsequent requests re-check and deny expired rights |
+| User with dashboard rights calls export endpoint directly | Denied due to lacking export permission |
+| Admin edits log policy then searches sensitive logs | Does not automatically gain read access; admin action is audited |
+| Audit system encounters failure | Sensitive actions fail closed or follow approved risk controls; never silently skip audit |
+| Bucket holding log backups accessed with other credentials | Storage permissions still block unauthorized reads |
 
-Ngoài kiểm thử chức năng, cần rà soát khả năng vượt quyền do cache dùng chung, đường dẫn truy cập dữ liệu trực tiếp, alias index, query phức tạp, API phiên bản cũ, token dịch vụ quá rộng, cấu hình IAM khác nhau giữa môi trường và tích hợp bên thứ ba. Đối với hệ thống đa tenant, nên có các kiểm thử tự động chống truy cập chéo tenant.
+Beyond functional tests, inspect privilege-bypass paths via shared caches, direct data paths, index aliases, complex queries, legacy API versions, overly broad service tokens, IAM drift across environments, and third-party integrations. For multi-tenant systems, maintain automated tests against cross-tenant access.
 
-## 14. Tình huống áp dụng thực tế
+## 14. Practical application scenarios
 
-### Tình huống A: Kỹ sư xử lý lỗi thanh toán
+### Scenario A: Engineer troubleshooting a payment failure
 
-Một khách hàng báo thanh toán thất bại và cung cấp mã yêu cầu `req_7412`. Kỹ sư trực muốn tìm lỗi trên production. Thiết kế phù hợp là cho phép tìm theo request ID trong dịch vụ thanh toán, thời gian hẹp và xem `error_code`, trạng thái, trace ID, thời gian đáp ứng. Tên, số thẻ, địa chỉ hoặc request body không được đưa ra theo mặc định. Nếu thực sự cần thông tin chi tiết hơn, kỹ sư sử dụng quy trình JIT có ticket và quyền xem đúng trường được phê duyệt.
+A customer reports a failed payment and provides request ID `req_7412`. The on-call engineer wants to find the production error. The proper design allows searching by request ID within the payment service over a narrow window to view `error_code`, status, trace ID, and latency. Name, card number, address, or request body are hidden by default. If deeper details are genuinely needed, the engineer uses a ticketed JIT workflow granting access to only the approved fields.
 
-Điểm cần nhớ: **xử lý lỗi cụ thể không tạo nhu cầu hợp lệ để tìm toàn bộ giao dịch của mọi khách hàng**.
+Key point: **fixing a specific error does not create a valid need to search every transaction of all customers**.
 
-### Tình huống B: Điều tra đăng nhập bất thường
+### Scenario B: Investigating anomalous logins
 
-SOC phát hiện nhiều lần đăng nhập thất bại trên một nhóm tài khoản trong khoảng 20 phút. Nhân sự điều tra có quyền xem sự kiện xác thực, địa chỉ mạng và dấu hiệu liên quan trong phạm vi vụ việc. Truy vấn có thể liên kết các sự kiện theo mã tài khoản và thời điểm; nếu cần nhận diện đầy đủ chủ thể, dùng bước giải che được cấp quyền. Kết quả xuất ra phải giảm dữ liệu cá nhân không phục vụ điều tra và có thời hạn sử dụng.
+SOC detects multiple failed logins across a group of accounts within 20 minutes. Investigators have permission to view authentication events, network addresses, and related indicators within case scope. Queries can correlate events by account ID and timestamp; if full subject identification is required, an authorized unmasking step is used. Any exported findings must minimize personal data unrelated to the investigation and carry an expiration limit.
 
-Điểm cần nhớ: **phòng chống tấn công có thể cần thông tin nhạy cảm, nhưng phải có giới hạn phạm vi, mục đích, thời gian và truy vết**.
+Key point: **defending against attacks may require sensitive information, yet must remain bounded by scope, purpose, time, and audit trails**.
 
-### Tình huống C: Đối tác vận hành yêu cầu toàn bộ log một tháng
+### Scenario C: Operations partner requests a full month of all logs
 
-Một nhà cung cấp hỗ trợ điều tra lỗi liên quan đến một dịch vụ cụ thể nhưng yêu cầu tải log production của mọi dịch vụ và tenant trong một tháng. Nên đối chiếu ticket, xác định những sự kiện cần thiết và cung cấp bản lọc, che dữ liệu phù hợp qua kênh chia sẻ được kiểm soát. Yêu cầu xuất diện rộng phải được xem xét lại và chỉ thực hiện nếu có căn cứ, trách nhiệm bảo vệ và phê duyệt phù hợp.
+A support vendor helping debug one specific service requests downloading a month of production logs for all services and tenants. Cross-check the ticket, identify required events, and deliver a filtered, suitably masked subset via a controlled sharing channel. Broad export requests must be reviewed and fulfilled only with valid basis, protection duties, and proper approval.
 
-Điểm cần nhớ: **quyền của đối tác không rộng hơn nhu cầu đã được xác định và thỏa thuận**.
+Key point: **a partner's access must never exceed the defined and agreed need**.
 
-### Tình huống D: Quản trị log có quyền truy cập storage
+### Scenario D: Log admin has direct storage access
 
-Giao diện dashboard đã phân quyền tốt, nhưng quản trị viên có credential đọc trực tiếp bucket chứa bản sao log nguyên bản. Người này có thể bỏ qua bộ che trường và công cụ kiểm toán ở dashboard. Biện pháp cần bổ sung là phân tách quyền quản trị hạ tầng với quyền đọc nội dung; bảo vệ bucket bằng IAM phù hợp, mã hóa, quyền khóa độc lập, audit truy cập trực tiếp và đường export được quản lý.
+The dashboard enforces fine-grained permissions, yet an administrator holds credentials to read the bucket storing raw log copies directly. They can bypass dashboard field masking and auditing. Add separation between infrastructure admin duties and content read rights; protect buckets with strict IAM, encryption, independent key permissions, direct-access auditing, and managed export paths.
 
-Điểm cần nhớ: **phải bảo vệ dữ liệu tại nơi lưu, không chỉ tại giao diện hiển thị**.
+Key point: **protect data at the storage layer, not solely in the display UI**.
 
-## 15. Những sai lầm phổ biến
+## 15. Common mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cấp quyền `admin` cho mọi người cần debug | Quá nhiều người có thể xem/xuất dữ liệu nhạy cảm | Xây vai trò granular và quyền JIT |
-| Chỉ ẩn nút “Download” trong UI | API export vẫn có thể gọi trực tiếp | Kiểm tra quyền tại backend của mọi endpoint |
-| Phân quyền theo tên nhóm nhưng không theo tenant | Có thể đọc log khách hàng khác | Thực thi tenant isolation ở tầng truy vấn/lưu trữ |
-| Chỉ che ở dashboard, vẫn giữ bản gốc trong log | Lộ qua API, storage, backup, công cụ khác | Giảm thu thập và redact từ nguồn hoặc ingestion |
-| Cho phép xuất log nhưng không theo dõi file sau xuất | Tạo bản sao khó quản lý và xóa | Xuất có phê duyệt, nơi lưu kiểm soát, TTL và audit |
-| Không kiểm tra quyền khi hết phiên nâng quyền | Đặc quyền tạm thời thành truy cập kéo dài | Kiểm tra mỗi yêu cầu; thu hồi và giới hạn phiên |
-| Đưa toàn bộ query/kết quả vào audit | Audit trở thành nguồn lộ dữ liệu thứ hai | Ghi metadata tối thiểu, bảo vệ audit riêng |
-| Giữ log và bản sao vô thời hạn | Tăng phạm vi dữ liệu lộ khi có sự cố | Chính sách lưu giữ/xóa theo mục đích và nghĩa vụ |
-| Coi token hoặc mã tham chiếu là hoàn toàn vô danh | Có thể ghép hồ sơ người dùng qua nhiều hệ thống | Đánh giá khả năng liên kết và cấp mã theo phạm vi |
+| Granting `admin` to everyone needing to debug | Too many people can view/export sensitive data | Build granular roles and JIT permissions |
+| Only hiding the "Download" button in UI | Export API can still be called directly | Enforce permissions in backend on every endpoint |
+| Permissioning by team name without tenant scoping | Users can read logs of other customers | Enforce tenant isolation at query/storage layers |
+| Masking only on dashboards while storing raw logs | Exposed via APIs, storage, backups, other tools | Minimize collection and redact at source or ingestion |
+| Allowing log exports without tracking exported files | Creates unmanaged copies hard to delete | Approved exports, managed storage, TTL, and auditing |
+| Not re-checking permissions after elevation expires | Temporary privileges become standing access | Validate every request; revoke and bound sessions |
+| Writing full queries/results into audit logs | Audit logs become a secondary data leak source | Log minimal metadata, protect audit store separately |
+| Retaining logs and copies indefinitely | Expands breach blast radius | Purpose- and obligation-based retention/deletion policies |
+| Treating tokens or reference IDs as completely anonymous | User profiles can be joined across systems | Assess linkability and issue scoped identifiers |
 
-## 16. Checklist triển khai và vận hành
+## 16. Implementation and operations checklist
 
-Trước khi phê duyệt quyền truy cập log trong một hệ thống, kiểm tra:
+Before approving log access in a system, verify:
 
-- [ ] Đã kiểm kê nguồn log, trường dữ liệu, nơi lưu và đường đọc/xuất (giao diện, API, storage, backup).
-- [ ] Có mục đích rõ ràng cho từng loại dữ liệu ghi log và từng nhóm người được xem.
-- [ ] Không ghi bí mật xác thực; dữ liệu cá nhân không cần thiết đã được loại/che từ nguồn.
-- [ ] Quyền xem tổng hợp, xem masked, xem nhạy cảm, xuất và quản trị được tách riêng.
-- [ ] SSO/MFA, tài khoản cá nhân và dịch vụ, nguyên tắc mặc định từ chối được áp dụng phù hợp.
-- [ ] Có điều kiện theo môi trường, dịch vụ, tenant, thời gian, ticket và nhóm trường.
-- [ ] Chính sách được thực thi ở backend và storage; kiểm thử API trực tiếp không thể vượt quyền.
-- [ ] Quyền đặc biệt có thời hạn, quy trình JIT/break-glass và hậu kiểm khi áp dụng.
-- [ ] Tất cả hành động nhạy cảm được kiểm toán; audit được bảo vệ khỏi chỉnh sửa trái phép.
-- [ ] Export có quyền riêng, giới hạn phạm vi, nơi lưu được quản lý và lịch xóa.
-- [ ] Có chu kỳ rà soát quyền, thu hồi khi đổi vai trò/nghỉ việc và theo dõi bất thường.
-- [ ] Có chính sách lưu giữ/xóa log, xem xét quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư khi cần.
+- [ ] Inventoried log sources, data fields, storage locations, and read/export paths (UI, API, storage, backups).
+- [ ] Clear purpose defined for each logged data type and each viewer group.
+- [ ] Authentication secrets excluded; unneeded personal data stripped/masked at source.
+- [ ] Permissions separated for summary viewing, masked viewing, sensitive viewing, exporting, and administration.
+- [ ] SSO/MFA, individual and service accounts, and default-deny enforced appropriately.
+- [ ] Conditions enforced by environment, service, tenant, timeframe, ticket, and field group.
+- [ ] Policies enforced in backend and storage; direct API tests cannot bypass controls.
+- [ ] Elevated privileges are time-bound, with JIT/break-glass workflows and post-review where applicable.
+- [ ] All sensitive actions audited; audit trail protected against unauthorized modification.
+- [ ] Exports require separate permissions, scope limits, managed storage, and deletion schedules.
+- [ ] Periodic access reviews, revocation on role change/offboarding, and anomaly monitoring exist.
+- [ ] Retention/deletion policies exist, accounting for data subject rights and privacy impact assessment where needed.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao việc che số điện thoại trên dashboard chưa đủ để bảo vệ log nếu người dùng vẫn truy cập được API hoặc bucket chứa log nguyên bản?
-2. Một kỹ sư chỉ được giao dịch vụ A có nên xem log dịch vụ B khi hai dịch vụ dùng chung cụm log? Điều kiện nào phải được kiểm tra?
-3. Người dùng được phép xem log nhưng không được xuất log. Những endpoint và nguồn dữ liệu nào cần thực thi quyết định này?
-4. Tại sao quyền JIT có thời hạn và nhật ký kiểm toán giúp giảm rủi ro lạm dụng quyền?
-5. Dữ liệu trong log đã được thay email bằng một mã người dùng ổn định. Nó có chắc chắn không còn là dữ liệu cá nhân không? Vì sao?
+1. Why is masking phone numbers on a dashboard insufficient if users can still access the API or bucket storing raw logs?
+2. Should an engineer assigned only to service A view service B logs when both share a log cluster? Which conditions must be checked?
+3. A user may view logs but not export logs. Which endpoints and data sources must enforce this decision?
+4. Why do time-bound JIT permissions and audit logs reduce privilege abuse risk?
+5. Emails in logs were replaced with a static user code. Is it guaranteed no longer to be personal data? Why?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Giới hạn người xem log là một phần của **Privacy by Design**: thiết kế luồng dữ liệu tối thiểu ngay từ đầu, xác thực người truy cập, cấp quyền nhỏ nhất theo mục đích và ngữ cảnh, kiểm soát cả truy vấn lẫn xuất dữ liệu, đồng thời để lại dấu vết kiểm toán đáng tin cậy. Quyền truy cập cần được xem xét trên **toàn bộ các bản sao và đường đi của log**, từ ứng dụng, SIEM, APM đến API, storage và file đã xuất.
+Restricting log viewers is part of **Privacy by Design**: designing minimal data flows from the start, authenticating viewers, granting least privilege by purpose and context, governing both queries and exports, and leaving a trustworthy audit trail. Access controls must be evaluated across **all copies and paths of logs**, from applications, SIEM, and APM to APIs, storage, and exported files.
 
-Để bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu, tổ chức cần kết hợp phân quyền này với thông báo minh bạch, lưu giữ theo thời hạn, thực hiện quyền của chủ thể dữ liệu, quản lý bên thứ ba và đánh giá tác động quyền riêng tư. Mục tiêu không phải cản trở điều tra sự cố, mà là cung cấp cho người có trách nhiệm **đúng dữ liệu cần dùng để hoàn thành một nhiệm vụ hợp lệ, với phạm vi và thời gian được kiểm soát**.
+To protect privacy across the entire data lifecycle, organizations must combine this access control with transparent notice, time-bound retention, fulfilling data subject rights, third-party governance, and privacy impact assessment. The goal is not to hinder incident investigations, but to give accountable responders **the exact data needed to complete a valid task, within controlled scope and time**.

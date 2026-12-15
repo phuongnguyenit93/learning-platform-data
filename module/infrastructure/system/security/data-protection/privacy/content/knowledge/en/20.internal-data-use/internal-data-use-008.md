@@ -1,254 +1,254 @@
-# Ngăn dùng dữ liệu cho mục đích cá nhân
+# Preventing Personal Use of Company Data
 
-> **Chương:** Sử dụng dữ liệu nội bộ  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — tìm hiểu bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích và giảm thu thập đến thông báo minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động.  
-> **Trọng tâm:** Thiết kế quy tắc, quyền truy cập, quy trình và biện pháp kỹ thuật để **người có quyền truy cập dữ liệu trong tổ chức chỉ sử dụng dữ liệu cho nhiệm vụ, mục đích và phạm vi được phép**; ngăn tra cứu vì tò mò, lợi dụng vì lợi ích riêng, sử dụng cho dự án cá nhân hoặc chuyển dữ liệu sang tài khoản/dịch vụ không được duyệt.
+> **Chapter:** Internal Data Use  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — understanding privacy protection across the entire personal data lifecycle, from purpose specification and collection minimization to transparency notices, data subject rights, Privacy by Design, sharing governance, retention, deletion, and impact assessment.  
+> **Focus:** Designing rules, access permissions, workflows, and technical measures so **people with internal data access use data strictly for authorized tasks, purposes, and scopes**; preventing curiosity lookups, exploitation for personal gain, personal side-project use, or transferring data to unapproved accounts/services.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **mục đích xử lý đã được tổ chức xác định** với **động cơ cá nhân của người truy cập** và với những tính năng cá nhân hóa hợp lệ cho người dùng.
-2. Giải thích vì sao **quyền truy cập kỹ thuật**, vai trò quản trị viên, khả năng xem dữ liệu trên dashboard hoặc việc đang là nhân viên **không tự tạo quyền sử dụng dữ liệu cho mục đích riêng**.
-3. Nhận diện các hành vi lạm dụng: xem hồ sơ người quen, xuất danh sách cho kinh doanh cá nhân, đưa dữ liệu vào tài khoản AI cá nhân, sao chép sang thiết bị/tài khoản riêng hoặc dùng dữ liệu thật làm portfolio.
-4. Thiết kế chính sách **purpose limitation**, **least privilege**, **need-to-know**, **separation of duties** và **just-in-time access** theo vai trò và công việc.
-5. Xây dựng kiểm soát ở giao diện, API, warehouse, kênh export, môi trường phát triển, thiết bị, cloud, vendor và công cụ AI.
-6. Dùng **RBAC/ABAC, policy enforcement point, case/ticket binding, masking, hạn chế export và DLP** phù hợp để ngăn hoặc giảm dữ liệu đi sai mục đích.
-7. Thiết kế **audit trail và phát hiện bất thường** có khả năng điều tra nhưng vẫn bảo vệ quyền riêng tư của nhân viên và cá nhân có dữ liệu.
-8. Xử lý đúng những tình huống đặc biệt: hỗ trợ khách hàng, kiểm thử sự cố, `break-glass`, nhà thầu, nhân viên đổi vai trò và yêu cầu của cơ quan có thẩm quyền.
-9. Xây dựng quy trình sự cố, thông báo và khắc phục khi phát hiện sử dụng dữ liệu trái phép; liên hệ với retention, thực hiện quyền dữ liệu và PIA/DPIA khi cần.
-10. Đánh giá một hệ thống học trực tuyến bằng tình huống, ma trận RACI, test cases và checklist triển khai.
+1. Distinguish **organizationally defined processing purposes** from **personal motives of the accessor** and from legitimate user-facing personalization features.
+2. Explain why **technical access**, admin roles, dashboard visibility, or employee status **never grants a right to use data for private purposes**.
+3. Identify misuse behaviors: looking up acquaintances' profiles, exporting lists for personal business, pasting data into personal AI accounts, copying to private devices/accounts, or using real data in portfolios.
+4. Design **purpose limitation**, **least privilege**, **need-to-know**, **separation of duties**, and **just-in-time access** policies by role and task.
+5. Build controls across UIs, APIs, warehouses, export channels, dev environments, devices, clouds, vendors, and AI tools.
+6. Apply **RBAC/ABAC, policy enforcement points, case/ticket binding, masking, export limits, and DLP** appropriately to prevent or reduce out-of-purpose data flows.
+7. Design **audit trails and anomaly detection** capable of investigation while still protecting employee and data subject privacy.
+8. Handle special scenarios properly: customer support, incident debugging, `break-glass`, contractors, role transfers, and competent authority requests.
+9. Build incident, notification, and remediation workflows when unauthorized use is detected; connect with retention, data rights execution, and PIA/DPIA when needed.
+10. Evaluate an online learning platform using scenarios, RACI matrices, test cases, and implementation checklists.
 
-## 1. Một nhân viên “xem được” chưa chắc “được phép xem”
+## 1. An Employee “Can View” Does Not Mean “May View”
 
-Giả sử nền tảng học tập `LearningHub` có một trang quản trị hiển thị tiến độ, kết quả kiểm tra và email của học viên. Nhân viên hỗ trợ được cấp quyền xem trang này để xử lý các yêu cầu trợ giúp.
+Suppose the `LearningHub` learning platform has an admin page displaying learners' progress, quiz results, and emails. Support agents hold permission to view this page to handle help requests.
 
-Một ngày, nhân viên thấy người quen đang dùng LearningHub. Không có ticket hỗ trợ và cũng không có nhiệm vụ liên quan, người này tra cứu hồ sơ, xem điểm và kể cho bạn bè rằng người quen đang học một khóa học nhất định.
+One day, an agent notices an acquaintance uses LearningHub. With no support ticket and no related task, they look up the profile, check scores, and tell friends the acquaintance is taking a specific course.
 
-Từ góc độ hệ thống:
+From a system perspective:
 
-- Nhân viên có tài khoản hợp lệ.
-- Trang đã cho phép truy vấn.
-- Không có mật khẩu bị đánh cắp.
-- Không có lỗi tấn công từ Internet.
-- API trả HTTP 200 và dữ liệu chính xác.
+- The employee holds a valid account.
+- The page allowed the query.
+- No password was stolen.
+- No external Internet exploit occurred.
+- The API returned HTTP 200 with accurate data.
 
-Nhưng từ góc độ privacy, **đây có thể là hành vi truy cập/sử dụng dữ liệu ngoài nhiệm vụ và mục đích được phép**. Nếu hệ thống chỉ kiểm tra “người này thuộc nhóm Support” mà không kiểm tra **vì sao và với trường hợp nào cần xem hồ sơ**, một lỗ hổng quản trị vẫn tồn tại dù hệ thống xác thực tốt.
+Yet from a privacy perspective, **this can constitute accessing/using data outside authorized tasks and purposes**. If the system only checks “this person belongs to Support” without checking **why and for which case the profile needs viewing**, a governance gap exists despite strong authentication.
 
-> **Nguyên tắc:** Một tổ chức có thể được phép xử lý dữ liệu cho hoạt động hỗ trợ học viên. Điều đó **không có nghĩa mọi nhân viên có quyền kỹ thuật đều được tự ý tra cứu, sử dụng hoặc tiết lộ dữ liệu cho việc riêng**.
+> **Principle:** An organization may be permitted to process data for learner support. That **does not mean every employee with technical access may freely look up, use, or disclose data for personal reasons**.
 
-Chủ đề này không chỉ là chống đánh cắp dữ liệu có chủ đích. Nó còn bao gồm những việc tưởng như vô hại: xem vì tò mò, tự tải về để “nghiên cứu”, hỏi tài khoản AI cá nhân phân tích tệp thật, hay nhắn dữ liệu học viên qua nhóm chat không được duyệt để nhờ hỗ trợ.
+This topic is not limited to stopping malicious data theft. It also covers seemingly harmless acts: curiosity lookups, downloading “for study,” asking a personal AI account to analyze real files, or messaging learner data into an unapproved group chat to ask for help.
 
-## 2. “Mục đích cá nhân” trong bài này có nghĩa gì?
+## 2. What Does “Personal Purpose” Mean Here?
 
-**Mục đích cá nhân của người nội bộ** là việc dùng quyền hoặc dữ liệu có được nhờ vị trí công việc để phục vụ nhu cầu riêng của người đó, **không nằm trong nhiệm vụ và mục đích xử lý được tổ chức cho phép**.
+**Personal purpose of an insider** means using privileges or data obtained through one's job role to serve that individual's own private needs, **outside the tasks and processing purposes permitted by the organization**.
 
-Ví dụ:
+Examples:
 
-- Xem hồ sơ người thân, người nổi tiếng hoặc đồng nghiệp chỉ vì tò mò.
-- Dùng danh sách email người học để quảng bá dịch vụ kinh doanh riêng.
-- Xuất dữ liệu khách hàng làm bộ dữ liệu luyện tập, xây ứng dụng riêng hoặc viết portfolio.
-- Sao chép tài liệu nội bộ có dữ liệu cá nhân vào cloud cá nhân để “làm việc cho tiện”.
-- Dùng thông tin học tập, địa chỉ hoặc lịch sử truy cập để tìm, theo dõi hoặc liên hệ một người ngoài nhiệm vụ.
-- Đưa nguyên hồ sơ người học vào chatbot hoặc công cụ AI bằng tài khoản cá nhân chưa được tổ chức đánh giá/cho phép.
+- Viewing profiles of relatives, celebrities, or colleagues purely out of curiosity.
+- Using learner email lists to promote a private side business, class, or unapproved recruiting program.
+- Exporting customer data as a practice dataset, building a personal app, or showcasing in a portfolio.
+- Copying internal documents containing personal data to personal cloud storage “to work conveniently.”
+- Using learning details, addresses, or access history to locate, track, or contact someone outside work duties.
+- Pasting entire learner profiles into chatbots or AI tools via personal accounts not evaluated/approved by the organization.
 
-### 2.1. Không nhầm với ba khái niệm khác
+### 2.1. Do Not Confuse Three Other Concepts
 
-| Khái niệm | Nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Dùng dữ liệu cho mục đích cá nhân của nhân viên** | Dùng dữ liệu công việc phục vụ lợi ích riêng hoặc tò mò ngoài nhiệm vụ | Nhân viên xem hồ sơ bạn cũ không có ticket. |
-| **Xử lý dữ liệu cá nhân (personal data processing)** | Các thao tác thu, xem, lưu, dùng, chia sẻ, xóa dữ liệu liên quan cá nhân | Service lưu tiến độ học để người học học tiếp. |
-| **Cá nhân hóa dịch vụ (personalization)** | Dùng dữ liệu theo một mục đích thiết kế để điều chỉnh trải nghiệm người dùng | Gợi ý khóa học phù hợp theo lựa chọn/điều kiện xử lý đã đánh giá. |
-| **Sử dụng dữ liệu nội bộ được phép** | Công việc được giao theo mục đích, vai trò và kiểm soát của tổ chức | Support tra cứu đúng tài khoản trong một yêu cầu hỗ trợ hợp lệ. |
+| **Employee personal-purpose data use** | Using work data for private benefit or out-of-task curiosity | Staff views an old friend's profile with no ticket. |
+| **Personal data processing** | Operations collecting, viewing, storing, using, sharing, deleting person-related data | Service saves learning progress so learners can resume. |
+| **Service personalization** | Using data under a designed purpose to tailor user experience | Recommending relevant courses per assessed choices/conditions. |
+| **Permitted internal data use** | Assigned work under organizational purpose, role, and controls | Support looks up the exact account within a valid help request. |
 
-Một hệ thống có thể dùng dữ liệu để **cá nhân hóa** khi hoạt động ấy được đánh giá và cho phép; điều đó không đồng nghĩa nhân viên được sử dụng dữ liệu để **làm việc riêng**.
+A system can use data for **personalization** when that activity is assessed and permitted; that does not mean staff can use data for **private side work**.
 
-### 2.2. “Tôi làm trong công ty” không phải căn cứ xử lý
+### 2.2. “I Work Here” Is Not a Processing Basis
 
-Chức danh, hợp đồng lao động hay khả năng query database là căn cứ để tổ chức **cấp quyền làm việc có kiểm soát**, không phải giấy phép để một cá nhân tự đặt mục đích mới cho dữ liệu. Mọi sử dụng phải nằm trong nhiệm vụ, căn cứ/điều kiện xử lý, hướng dẫn và phân quyền áp dụng.
+Job titles, employment contracts, or ability to query a database are grounds for the organization to **grant controlled work permissions**, never a license for an individual to invent a new purpose for data. All use must stay within assigned tasks, processing bases/conditions, guidelines, and applicable access controls.
 
-## 3. Vì sao đây là vấn đề privacy, không chỉ là security?
+## 3. Why Is This a Privacy Issue, Not Just Security?
 
-An ninh thông tin giúp chống truy cập không được ủy quyền, lộ dữ liệu và sửa đổi trái phép. Nhưng một nhân viên có quyền **hợp lệ về mặt kỹ thuật** vẫn có thể dùng dữ liệu sai mục đích.
+Information security defends against unauthorized access, data leaks, and tampering. Yet an employee with **technically valid** permissions can still misuse data out of purpose.
 
-| Tình huống | Hệ thống có bị tấn công? | Rủi ro privacy |
+| Scenario | Was the system hacked? | Privacy risk |
 | --- | --- | --- |
-| Support mở hồ sơ để sửa lỗi đăng nhập có ticket | Không | Có thể phù hợp nếu đúng phạm vi, truy cập cần thiết và có kiểm soát. |
-| Support dùng cùng quyền để xem điểm người quen | Không | Truy cập vì tò mò, ngoài nhiệm vụ. |
-| Data Analyst xuất toàn bộ lịch sử học để báo cáo tổng hợp | Không nhất thiết | Có thể thu/xử lý quá mức nếu báo cáo không cần dữ liệu cá nhân chi tiết. |
-| Engineer sao chép production DB vào laptop cá nhân để debug | Không nhất thiết | Tạo bản sao ngoài kiểm soát, nguy cơ lộ, sai mục đích và retention. |
-| Nhân viên tự dùng danh sách khách hàng cho kinh doanh riêng | Không cần tấn công hệ thống | Sử dụng và chia sẻ vì lợi ích cá nhân ngoài mục đích. |
-| Quản trị viên mở log truy cập của đồng nghiệp không có nhu cầu | Không | Có thể là giám sát không phù hợp và xâm phạm quyền riêng tư nhân viên. |
+| Support opens profile to fix login bug with ticket | No | Appropriate if within scope, necessary access, and controlled. |
+| Support uses same permission to check friend's scores | No | Curiosity lookup outside work duties. |
+| Data Analyst exports full learning history for aggregate report | Not necessarily | Over-collection/processing if report needs no granular personal data. |
+| Engineer copies production DB to personal laptop to debug | Not necessarily | Uncontrolled copies, exposure, out-of-purpose, retention risks. |
+| Employee uses customer list for side business | No system exploit needed | Use and sharing for personal gain out of purpose. |
+| Admin opens colleague's access logs without need | No | Potentially improper surveillance intruding on employee privacy. |
 
-Như vậy, một bộ kiểm soát tốt phải xem cả **ai được làm**, **đang làm việc gì**, **dữ liệu nào cần**, **mục đích nào được phê duyệt**, **giới hạn lưu/chia sẻ** và **khả năng chứng minh kết quả**.
+Thus, a solid control suite must examine **who acts**, **what task they are doing**, **which data is needed**, **which purpose is approved**, **retention/sharing limits**, and **verifiable evidence**.
 
-### 3.1. Không quy mọi sự cố về động cơ xấu
+### 3.1. Do Not Attribute Every Incident to Malicious Intent
 
-Nhân viên có thể làm sai vì thiếu hướng dẫn, quyền quá rộng, công cụ khó sử dụng hoặc cần giải quyết tình huống khẩn. Chính sách nên rõ và có đường hỗ trợ chính thức, thay vì chỉ đe dọa kỷ luật. Sự cố cần được đánh giá theo **hành vi, dữ liệu, phạm vi, ý định khi có bằng chứng, tác động và biện pháp khắc phục**, không đoán động cơ từ một truy vấn đơn lẻ.
+Employees may err due to unclear guidance, overly broad permissions, clunky tools, or urgent situations. Policies should be clear and backed by official support paths rather than relying purely on disciplinary threats. Incidents must be evaluated on **actions, data, scope, evidenced intent when available, impact, and remediation**, never guessing motives from a single query.
 
-## 4. Nguyên tắc nền tảng: mục đích, nhiệm vụ và mức dữ liệu cần thiết
+## 4. Foundational Principles: Purpose, Task, and Minimum Necessary Data
 
-Để phân biệt một lần truy cập hợp lệ với lạm dụng, cần xác định ít nhất ba lớp:
+To distinguish valid access from misuse, define at least three layers:
 
-1. **Mục đích xử lý của tổ chức:** ví dụ hỗ trợ người học giải quyết lỗi đồng bộ tiến độ.
-2. **Nhiệm vụ cụ thể của người thực hiện:** ticket hoặc sự kiện vận hành nào đòi truy cập?
-3. **Dữ liệu tối thiểu cho nhiệm vụ:** cần trạng thái đồng bộ, hay thật sự cần xem mọi khóa học, email và điểm số?
+1. **Organizational processing purpose:** e.g., helping learners resolve progress sync bugs.
+2. **Actor's specific task:** which ticket or operational event requires access?
+3. **Minimum data for the task:** is only sync status needed, or actually every course, email, and score?
 
-### 4.1. Ví dụ cùng một người, hai lần truy cập
+### 4.1. Example: Same Person, Two Accesses
 
-**Lần A:** Support mở `CASE-241` với yêu cầu “Tiến độ bài 3 không được lưu”. Công cụ cho xem trạng thái sync và timestamp của khóa học liên quan. Nhân viên sửa lỗi và lưu bằng chứng vào ticket.
+**Access A:** Support opens `CASE-241` reporting “Lesson 3 progress isn't saving.” The tool shows sync status and timestamps for the relevant course. Staff resolves the error and logs evidence in the ticket.
 
-**Lần B:** Cùng nhân viên mở hồ sơ người quen trong giờ nghỉ, không có case, xuất lịch sử học về máy.
+**Access B:** Same employee opens an acquaintance's profile during a break, with no case, exporting learning history locally.
 
-Dù cùng tài khoản, quyền và công cụ, **mục đích và phạm vi khác hẳn**. Cơ chế chỉ kiểm tra RBAC sẽ dễ bỏ sót lần B.
+Despite identical account, permissions, and tool, **purpose and scope differ completely**. RBAC-only checks easily miss Access B.
 
-### 4.2. Tiêu chí quyết định truy cập
+### 4.2. Access Decision Criteria
 
-Một truy cập nên có thể trả lời:
+An access should answer:
 
-- **Ai?** Vai trò, người thực hiện, tổ chức/bộ phận, quyền hiện tại.
-- **Vì sao?** Mục đích được duyệt, ticket/case/incident hoặc công việc hợp lệ.
-- **Với ai?** Chủ thể dữ liệu và quan hệ với nhiệm vụ.
-- **Dữ liệu nào?** Những trường, khoảng thời gian và nguồn thực sự cần.
-- **Hành động gì?** Xem, sửa, export, xóa, chia sẻ hay phân tích.
-- **Trong bao lâu?** Cửa sổ cần quyền và thời hạn lưu kết quả.
-- **Chuyển đi đâu?** Hệ thống/bên nhận được duyệt.
-- **Kiểm chứng thế nào?** Audit metadata, review và kết quả nghiệp vụ.
+- **Who?** Role, actor, team/unit, active permissions.
+- **Why?** Approved purpose, ticket/case/incident, or valid task.
+- **Whose data?** Data subject and relationship to the task.
+- **Which data?** Genuinely needed fields, timeframe, and sources.
+- **Which action?** View, edit, export, delete, share, or analyze.
+- **For how long?** Permission window and retention of outputs.
+- **To where?** Approved systems/recipients.
+- **How verified?** Audit metadata, reviews, and business outcomes.
 
-Không phải mọi thao tác đều cần người nhập lý do thủ công, vì điều đó có thể tạo “lý do giả”. **Liên kết công việc và kiểm soát hệ thống** đáng tin hơn là một ô nhập `reason="for_work"` không được xác thực.
+Not every action needs manual free-text reasons, which invite “fake reasons.” **Task binding and system controls** are far more reliable than an unverified `reason="for_work"` box.
 
-## 5. Những nhóm dữ liệu dễ bị dùng sai mục đích
+## 5. Data Categories Prone to Personal Misuse
 
-| Nhóm | Ví dụ ở nền tảng học | Rủi ro khi bị dùng riêng |
+| Category | Learning platform examples | Risks if misused privately |
 | --- | --- | --- |
-| **Định danh/liên hệ** | Họ tên, email, số điện thoại, địa chỉ | Quấy rối, tiếp thị cá nhân, giả mạo, lừa đảo. |
-| **Học tập/đánh giá** | Điểm, chứng chỉ, lịch sử hoàn thành, bài nộp | Tiết lộ năng lực, kỳ thị, mất cơ hội, xâm phạm đời tư. |
-| **Hành vi/telemetry** | Thời điểm đăng nhập, màn hình xem, thiết bị, IP | Theo dõi sinh hoạt hoặc suy luận sở thích. |
-| **Hồ sơ suy luận** | Nhóm “nguy cơ bỏ học”, gợi ý cá nhân hóa | Nhãn sai, đánh giá cá nhân ngoài mục đích. |
-| **Thanh toán/giao dịch** | Hóa đơn, mã giao dịch, tình trạng mua | Gian lận, tiết lộ thông tin tài chính. |
-| **Dữ liệu trẻ em/nhóm nhạy cảm** | Tiến độ học, người giám hộ, thông tin liên hệ | Tác động cao hơn khi lộ hoặc bị lợi dụng. |
-| **Dữ liệu hỗ trợ/khiếu nại** | Email yêu cầu, tài liệu xác minh, ghi chú cá nhân | Tiết lộ tranh chấp, danh tính và hoàn cảnh riêng. |
-| **Dữ liệu nhân sự** | Hiệu suất, chấm công, địa chỉ, thông tin lương | Giám sát sai mục đích hoặc phân biệt đối xử. |
+| **Identity/contact** | Full name, email, phone, address | Harassment, personal marketing, impersonation, fraud. |
+| **Academic/assessment** | Scores, certificates, completion history, submissions | Capability exposure, stigma, lost opportunities, privacy intrusion. |
+| **Behavioral/telemetry** | Login times, viewed screens, devices, IPs | Tracking daily habits or inferring personal interests. |
+| **Inferred profiles** | “Dropout risk” tags, personalized recommendations | Mislabeling, personal judgment outside purpose. |
+| **Payment/transaction** | Invoices, transaction IDs, purchase status | Fraud, financial info exposure. |
+| **Children/sensitive groups** | Learning progress, guardians, contact info | Higher harm if exposed or exploited. |
+| **Support/complaint data** | Request emails, verification docs, personal notes | Exposing disputes, identities, and private hardships. |
+| **HR data** | Performance, attendance, addresses, salary info | Improper surveillance or discrimination. |
 
-**Mức nhạy cảm không chỉ do tên trường.** Một danh sách học viên của khóa học có chủ đề đặc biệt hoặc một chuỗi login events có thể tiết lộ thông tin nhạy cảm khi kết hợp. Thậm chí báo cáo đã tổng hợp vẫn cần xét nhóm quá nhỏ và khả năng nhận diện lại.
+**Sensitivity does not come solely from column names.** A roster of learners in a niche-topic course or a sequence of login events can reveal sensitive details when combined. Even aggregated reports require checking small cohorts and re-identification risks.
 
-## 6. Các kịch bản sử dụng cho mục đích riêng
+## 6. Scenarios of Use for Personal Purposes
 
-### 6.1. Tra cứu vì tò mò
+### 6.1. Curiosity Lookups
 
-Một nhân viên muốn biết người quen đang học gì, điểm bao nhiêu hoặc gần đây đăng nhập lúc nào. Không có nhiệm vụ hợp lệ. Đây là hành vi truy cập cần bị ngăn và phát hiện trong phạm vi phù hợp, kể cả khi không export dữ liệu.
+An employee wants to know what an acquaintance is studying, their scores, or recent login times. No valid task exists. This access must be prevented and detected within appropriate bounds, even without data export.
 
-### 6.2. Tiếp thị hoặc kinh doanh cá nhân
+### 6.2. Personal Marketing or Side Business
 
-Nhân viên dùng danh sách email học viên để giới thiệu lớp học riêng, sản phẩm phụ hoặc chương trình tuyển dụng không được phê duyệt. Đổi cách gửi từ email công ty sang tài khoản cá nhân không làm mục đích xử lý trở nên hợp lệ.
+An employee uses learner email lists to pitch private classes, side products, or unapproved recruiting programs. Switching from corporate email to a personal account does not make the processing valid.
 
-### 6.3. Dự án nghiên cứu, bài tập, portfolio cá nhân
+### 6.3. Personal Research, Homework, or Portfolios
 
-Một kỹ sư sao chép dữ liệu production để học machine learning hoặc đăng ảnh màn hình dashboard lên portfolio. Nếu chưa có phê duyệt và biện pháp thích hợp, dữ liệu thật bị sử dụng ngoài phạm vi và có thể bị tiết lộ.
+An engineer copies production data to practice machine learning or posts dashboard screenshots containing real users onto a portfolio. Without approval and proper measures, real data is used out of scope and exposed.
 
-### 6.4. Công cụ AI hoặc cloud cá nhân
+### 6.4. Personal AI Tools or Cloud Storage
 
-Nhân viên dán hồ sơ hỗ trợ vào chatbot bằng tài khoản cá nhân để nhờ tóm tắt, hoặc tải dữ liệu lên drive cá nhân để làm việc ở nhà. Dù mục đích “hoàn thành công việc”, **bên nhận và phương tiện mới** có thể chưa được tổ chức đánh giá, thiếu hợp đồng/quản trị, retention hoặc quyền kiểm soát.
+Staff pastes support profiles into a personal chatbot account for summarization, or uploads files to a personal drive to work from home. Even if the motive is “getting work done,” **the new recipient and medium** may lack organizational review, contracts/governance, retention, or control.
 
-### 6.5. Liên hệ ngoài nhiệm vụ
+### 6.5. Out-of-Task Contact
 
-Một giảng viên, coach hoặc nhân viên hỗ trợ dùng số điện thoại, địa chỉ, lịch học của người học để liên hệ riêng, nhờ vả hoặc theo dõi. Quyền được liên hệ học viên trong một chương trình không cho phép mọi hình thức liên hệ khác.
+An instructor, coach, or support agent uses learners' phone numbers, addresses, or class schedules for private outreach, favors, or stalking. Permission to contact learners within a program does not authorize other forms of contact.
 
-### 6.6. Sử dụng tài khoản quản trị vượt phạm vi
+### 6.6. Using Admin Accounts Out of Scope
 
-Admin có quyền truy cập hệ thống để xử lý sự cố, nhưng dùng quyền đó để xem dữ liệu cá nhân không phục vụ nhiệm vụ. **Privilege cao** làm tăng tác động khi lạm dụng; không được suy nó đồng nghĩa có mục đích hợp lệ.
+An admin has system access for incident response, yet uses it to browse personal data unrelated to tasks. **High privilege** magnifies misuse impact; never assume it implies a valid purpose.
 
-## 7. Policy cần nói gì để người nội bộ hiểu và thực hiện?
+## 7. What Must Policy State So Insiders Understand and Follow It?
 
-Một chính sách hữu ích không nên chỉ ghi “Không dùng dữ liệu trái phép” mà phải mô tả quy tắc thực tế.
+A useful policy should not merely say “Do not use data illegally”—it must state practical rules.
 
-### 7.1. Những thành phần tối thiểu
+### 7.1. Minimum Components
 
-| Thành phần | Câu hỏi chính sách phải trả lời |
+| Component | Question the policy must answer |
 | --- | --- |
-| **Phạm vi người áp dụng** | Nhân viên, nhà thầu, cộng tác viên, intern, admin, vendor support nào? |
-| **Dữ liệu thuộc phạm vi** | Dữ liệu học viên, khách hàng, nhân sự, logs, bản sao, export, dữ liệu dẫn xuất nào? |
-| **Mục đích công việc** | Hoạt động nào được tổ chức cho phép và ai phê duyệt? |
-| **Truy cập cần biết** | Khi nào được xem, sửa, export hoặc phân tích? |
-| **Mục đích bị cấm** | Tò mò, kinh doanh riêng, tiếp thị riêng, theo dõi, chia sẻ với người quen, portfolio từ dữ liệu thật. |
-| **Công cụ/bên nhận** | Có được dùng AI, cloud, máy cá nhân, email ngoài hoặc vendor nào? |
-| **Ngoại lệ chính đáng** | Support khẩn, incident, pháp lý và cách phê duyệt/truy vết. |
-| **Báo cáo sai phạm** | Kênh nào giúp xin hỗ trợ/báo nhầm mà không đợi sự cố nghiêm trọng? |
-| **Giám sát và quyền nhân viên** | Tổ chức kiểm tra truy cập thế nào, mục đích và giới hạn giám sát ra sao? |
-| **Thời hạn và đào tạo** | Chính sách, attestation, thay đổi quyền, review và xử lý vi phạm theo quy định. |
+| **Covered people** | Which employees, contractors, freelancers, interns, admins, vendor support? |
+| **Covered data** | Which learner, customer, HR data, logs, copies, exports, derived data? |
+| **Business purposes** | Which activities are organizationally permitted and who approves? |
+| **Need-to-know access** | When is viewing, editing, exporting, or analyzing allowed? |
+| **Prohibited purposes** | Curiosity, private business, personal marketing, stalking, sharing with acquaintances, real-data portfolios. |
+| **Tools/recipients** | Which AI, cloud, personal devices, external emails, or vendors are permitted? |
+| **Valid exceptions** | Urgent support, incidents, legal, and approval/traceability paths. |
+| **Reporting issues** | What channel helps ask for guidance or report mistakes before major incidents occur? |
+| **Monitoring & staff rights** | How does the organization check access, for what purpose, and within what monitoring bounds? |
+| **Lifecycle & training** | Policies, attestations, permission changes, reviews, and enforcement per rules. |
 
-### 7.2. Quy tắc dạng ngắn
+### 7.2. Short-Form Rule
 
-> “Chỉ truy cập và sử dụng dữ liệu cá nhân khi cần cho nhiệm vụ được giao và mục đích xử lý được phê duyệt; dùng mức dữ liệu tối thiểu, trong công cụ được tổ chức cho phép. Không tra cứu vì tò mò, không dùng dữ liệu cho lợi ích cá nhân, không sao chép hoặc chuyển dữ liệu sang tài khoản/dịch vụ riêng. Khi chưa rõ quyền hoặc nhu cầu chia sẻ, hãy dừng và hỏi người chịu trách nhiệm.”
+> “Access and use personal data only when required for an assigned task and approved processing purpose; use minimum data inside organization-approved tools. Never look up out of curiosity, never use data for personal benefit, never copy or move data to private accounts/services. When permissions or sharing needs are unclear, stop and ask accountable owners.”
 
-Đây là **ví dụ chính sách**, không thay văn bản pháp lý hoặc quy định lao động thực tế. Cần có hướng dẫn theo vai trò và hình thức triển khai tương ứng.
+This is a **policy example**, not a substitute for actual legal instruments or labor regulations. Pair it with role-specific guidance and practical implementation.
 
-### 7.3. Không biến chính sách thành “cấm mọi thao tác tiện lợi”
+### 7.3. Do Not Turn Policy into “Banning Every Convenient Workflow”
 
-Nếu công cụ chính thức quá khó và nhân viên không có môi trường debug an toàn, họ dễ tìm đường vòng. Policy cần đi cùng **công cụ được duyệt, môi trường test bằng dữ liệu giả, kênh AI doanh nghiệp được quản trị (nếu có), quy trình export và khả năng hỗ trợ nhanh**.
+If official tools are unusable and engineers lack safe debugging environments, people will find workarounds. Policies must pair with **approved tools, fake-data test environments, governed enterprise AI channels (if adopted), export workflows, and responsive support**.
 
-## 8. RACI và ranh giới quyền quyết định
+## 8. RACI and Decision Authority Boundaries
 
-Một kịch bản misuse có thể liên quan Product, Data, Security, Privacy, Legal, HR và các service owner. Cần phân chia trách nhiệm rõ theo **đầu ra**.
+A misuse scenario can touch Product, Data, Security, Privacy, Legal, HR, and service owners. Divide accountability clearly by **deliverable**.
 
-| Đầu ra | A gợi ý | R gợi ý | C/I |
+| Deliverable | Suggested A | Suggested R | C/I |
 | --- | --- | --- | --- |
-| Danh mục hoạt động/mục đích xử lý | Processing Owner | Product + Privacy | Legal, Data Owner |
-| Thiết kế phân quyền dữ liệu theo nhiệm vụ | Data/System Owner | Engineering + IAM | Privacy, Security |
-| Policy và đào tạo sử dụng nội bộ | Privacy/Compliance Owner | Privacy + HR | Legal, Security |
-| Kiểm soát export, copy, chia sẻ | Data Platform Owner | Engineering + Security | Privacy, Operations |
-| Quy trình cấp quyền tạm và break-glass | IAM/Security Owner | IAM + Service Operations | Privacy, Incident Owner |
-| Phát hiện hành vi bất thường | Security Monitoring Owner | Security Operations | Privacy, HR/Legal khi cần |
-| Điều tra nghi ngờ sử dụng sai mục đích | Incident Owner có thẩm quyền | Security + Privacy | Legal/HR theo quy định |
-| Xử lý tác động đối với chủ thể dữ liệu | Processing Owner | Privacy + Service Owners | Legal, Security |
-| Chấm dứt quyền khi chuyển việc/nghỉ | IAM/People Operations Owner | HR + IAM | Team Manager, Security |
-| Đánh giá lại chính sách và kiểm soát | Privacy Governance Owner | Privacy + Security + Data Owners | Legal, DPO khi có |
+| Catalog of processing activities/purposes | Processing Owner | Product + Privacy | Legal, Data Owner |
+| Task-based data permission design | Data/System Owner | Engineering + IAM | Privacy, Security |
+| Internal-use policy and training | Privacy/Compliance Owner | Privacy + HR | Legal, Security |
+| Export, copy, and sharing controls | Data Platform Owner | Engineering + Security | Privacy, Operations |
+| Temporary access and break-glass workflows | IAM/Security Owner | IAM + Service Operations | Privacy, Incident Owner |
+| Anomaly detection | Security Monitoring Owner | Security Operations | Privacy, HR/Legal when needed |
+| Suspected misuse investigation | Authorized Incident Owner | Security + Privacy | Legal/HR per rules |
+| Handling impacts on data subjects | Processing Owner | Privacy + Service Owners | Legal, Security |
+| Revoking permissions on role change/exit | IAM/People Operations Owner | HR + IAM | Team Manager, Security |
+| Periodic review of policies and controls | Privacy Governance Owner | Privacy + Security + Data Owners | Legal, DPO if any |
 
-**RACI không tự chuyển nghĩa vụ pháp lý** của tổ chức sang người có chữ A. Nếu có DPO theo mô hình/quy định áp dụng, cần bảo vệ vai trò tư vấn/giám sát và tránh xung đột lợi ích trong quyết định xử lý.
+**RACI does not shift legal liability** of the organization onto the person marked A. Where a DPO exists under applicable frameworks/rules, protect their independent advisory and oversight role without conflicts of interest in processing decisions.
 
-## 9. Least privilege và need-to-know: không cấp một quyền “xem tất cả”
+## 9. Least Privilege and Need-to-Know: Never Grant “View Everything”
 
-**Least privilege** là cấp quyền tối thiểu để hoàn thành nhiệm vụ. **Need-to-know** là giới hạn dữ liệu người đó thật sự cần biết cho công việc cụ thể. Hai nguyên tắc bổ trợ nhau.
+**Least privilege** grants minimum permissions to finish a task. **Need-to-know** limits the data a person genuinely needs to know for that specific job. The two principles reinforce each other.
 
-### 9.1. So sánh ba mô hình quyền
+### 9.1. Comparing Three Access Models
 
-| Mô hình | Cách vận hành | Hạn chế |
+| Model | How it works | Limitation |
 | --- | --- | --- |
-| **Quyền rộng theo nhóm** | Tất cả Support xem mọi hồ sơ | Dễ tra cứu vì tò mò, bề mặt rủi ro lớn |
-| **RBAC theo vai trò cụ thể** | Support xem nhóm trường hạn chế, Finance xem phần giao dịch cần thiết | Chưa tự biết một hồ sơ có liên quan ticket không |
-| **ABAC/contextual access** | Kiểm tra vai trò + nhiệm vụ + quan hệ với đối tượng + phạm vi dữ liệu + thời gian | Cần policy, nguồn bối cảnh và audit được quản trị đúng |
+| **Broad group access** | All Support views every profile | Easy curiosity lookups, large risk surface |
+| **Specific-role RBAC** | Support views limited fields; Finance sees needed transactions | Does not know whether a profile ties to an active ticket |
+| **ABAC/contextual access** | Checks role + task + relationship to subject + data scope + time | Requires properly governed policies, context sources, and audits |
 
-Chọn thiết kế tương xứng với hệ thống. Không phải mọi ứng dụng cần engine ABAC phức tạp; nhưng **“Support có thể SELECT tất cả học viên”** thường là mô hình khó kiểm soát mục đích cá nhân.
+Choose a design proportionate to the system. Not every app needs a complex ABAC engine; however, **“Support can SELECT all learners”** is hard to defend against personal-purpose misuse.
 
-### 9.2. Giảm trường hiển thị
+### 9.2. Reduce Displayed Fields
 
-Với case đồng bộ bài học, nhân viên có thể chỉ cần:
+For a lesson-sync case, staff may only need:
 
-- Mã case và học viên được xác minh.
-- Mã khóa học/bài học trong yêu cầu.
-- Trạng thái đồng bộ, thời gian lỗi và mã lỗi.
-- Hành động khắc phục được phép.
+- Case ID and verified learner reference.
+- Course/lesson ID in the inquiry.
+- Sync status, error timestamp, and error code.
+- Permitted remediation actions.
 
-Không nhất thiết cần xem số điện thoại, toàn bộ chứng chỉ, lịch sử thanh toán hoặc khóa học khác. **Field-level masking** và màn hình theo nhiệm vụ giúp giảm khả năng lạm dụng lẫn việc xem nhầm.
+Phone numbers, full certificates, payment history, or unrelated courses are unnecessary. **Field-level masking** and task-focused screens reduce both misuse and accidental viewing.
 
-### 9.3. Quyền cấp theo thời gian
+### 9.3. Time-Bound Access Grants
 
-Quyền phân tích dữ liệu mức cá nhân có thể được cấp **tạm thời theo case**, tự hết hạn, cần phê duyệt khi tăng phạm vi hoặc xuất dữ liệu, và được thu hồi khi nhiệm vụ hoàn tất.
+Person-level diagnostic access can be granted **temporarily per case**, auto-expiring, requiring approval to expand scope or export data, and revoked upon task completion.
 
-## 10. Mô hình kiến trúc: kiểm soát tại điểm truy cập
+## 10. Architectural Model: Enforcement at Access Points
 
 ~~~mermaid
 flowchart LR
-    EMP["Nhân viên / Nhà thầu"] --> SSO["SSO + MFA"]
-    SSO --> APP["Công cụ nghiệp vụ"]
+    EMP["Employee / Contractor"] --> SSO["SSO + MFA"]
+    SSO --> APP["Business Tool"]
     APP --> PEP["Policy Enforcement Point"]
     PEP --> PDP["Policy Decision Point"]
-    PDP --> IAM["Vai trò + quyền + trạng thái nhân sự"]
+    PDP --> IAM["Role + permissions + workforce status"]
     PDP --> CASE["Case / Task Registry"]
     PDP --> PURPOSE["Purpose / Data Policy"]
     PDP --> DATA["Data classification / Scope"]
-    PEP -->|"ALLOW giới hạn"| DB[("Approved Data View")]
-    PEP -->|"DENY / MASK"| ERR["Giới hạn dữ liệu / Hướng dẫn xin quyền"]
+    PEP -->|"Bounded ALLOW"| DB[("Approved Data View")]
+    PEP -->|"DENY / MASK"| ERR["Restrict data / Guide access request"]
     PEP --> AUD[("Privacy-aware Audit Trail")]
     DB --> EXP["Controlled Export / Sharing Gate"]
     EXP --> AUD
@@ -256,22 +256,22 @@ flowchart LR
     MON --> IR["Incident & Remediation"]
 ~~~
 
-Sơ đồ nhấn mạnh **điểm thực thi** phải nằm ở service/warehouse/export, không chỉ nút UI. Người sử dụng có thể gọi API trực tiếp; quyền và phạm vi cần được kiểm tra ở backend.
+The diagram emphasizes that **enforcement points** must live at services/warehouses/exports, not just UI buttons. Users can call APIs directly; permissions and scope must be verified backend-side.
 
-### 10.1. Các đầu vào cho quyết định
+### 10.1. Decision Inputs
 
-- **Subject:** nhân viên, vai trò, tình trạng tài khoản và nhóm có trách nhiệm.
-- **Resource:** học viên/tài khoản/dataset/trường dữ liệu.
+- **Subject:** staff member, role, account status, accountable group.
+- **Resource:** learner/account/dataset/field.
 - **Action:** view, update, export, download, share, delete.
-- **Purpose:** nhiệm vụ và mục đích được phép, có tham chiếu cụ thể.
-- **Context:** case status, liên kết case–tài khoản, thời gian quyền, điều kiện rủi ro.
-- **Policy:** điều kiện, phạm vi dữ liệu và ngoại lệ được duyệt.
+- **Purpose:** permitted task and purpose with concrete reference.
+- **Context:** case status, case–account link, permission time window, risk conditions.
+- **Policy:** conditions, data scope, and approved exceptions.
 
-Không lấy **lý do do client tự nhập** làm bằng chứng duy nhất cho hành vi hợp lệ.
+Never accept **client-supplied reasons** as sole evidence of valid behavior.
 
-## 11. Policy-as-code cho truy cập theo nhiệm vụ
+## 11. Policy-as-Code for Task-Based Access
 
-Ví dụ minh họa một policy sử dụng dữ liệu cho Support:
+Illustrative policy for Support data use:
 
 ~~~yaml
 policy_id: support_case_data_access
@@ -331,9 +331,9 @@ retention:
   audit_policy_ref: APPROVED_RETENTION_REQUIRED
 ~~~
 
-**Đây là mẫu chính sách học tập**, không phải cấu hình production. Cần mapping vào hệ thống IAM và điều kiện pháp lý có thật. Tên `training_current` không thay quyền và mục đích; việc hoàn thành khóa học bảo mật không đồng nghĩa có quyền xem mọi hồ sơ.
+**This is an instructional policy sample**, not a production config. Map it to actual IAM and legal conditions. A `training_current` flag does not replace permissions and purposes; completing a security course does not grant permission to view every profile.
 
-### 11.1. Mã giả kiểm soát API
+### 11.1. API Control Pseudocode
 
 ~~~text
 function viewLearnerSupportData(auth, caseId, learnerId):
@@ -363,191 +363,191 @@ function viewLearnerSupportData(auth, caseId, learnerId):
     )
 ~~~
 
-Ở đây hệ thống **không tin** client gửi `case_id` mà không đối chiếu assignment và target learner tại server. Cũng không trả full record rồi mới ẩn bằng CSS.
+Here the system **does not trust** a client-sent `case_id` without checking assignment and target learner server-side. Nor does it return full records and hide them with CSS.
 
-### 11.2. Quan hệ giữa RACI và ABAC
+### 11.2. Relationship Between RACI and ABAC
 
-RACI định nghĩa **ai chịu trách nhiệm thiết kế và duyệt policy**. ABAC/RBAC thực thi **ai được thực hiện hành động nào trong ngữ cảnh nào**. Cả hai cần có, nhưng không thay thế nhau.
+RACI defines **who is accountable for designing and approving policies**. ABAC/RBAC enforces **who may perform which action in which context**. Both are needed, and neither replaces the other.
 
-## 12. Ngăn tra cứu vì tò mò bằng thiết kế công cụ nội bộ
+## 12. Preventing Curiosity Lookups via Internal Tool Design
 
-Nếu admin tool có thanh tìm kiếm toàn bộ email, nhân viên dễ tra cứu người quen ngoài case. Một số biện pháp có thể giảm nguy cơ:
+If an admin tool has a global email search bar, staff can easily look up acquaintances without a case. Measures to cut this risk:
 
-1. Hiển thị hồ sơ qua **case/task đã xác minh**, không mặc định tìm kiếm mọi người.
-2. Dùng định danh tham chiếu từ ticket thay vì gõ tùy ý email của cá nhân.
-3. Giới hạn trường ở bảng kết quả; chi tiết nhạy cảm cần quyền/tác vụ cao hơn.
-4. Có luồng **request additional access** khi nhu cầu thực sự vượt phạm vi.
-5. Phân biệt **xem**, **export**, **chia sẻ** và **sửa** bằng permission khác.
-6. Thêm thời hạn cho quyền điều tra và tự thu hồi khi case đóng.
-7. Ghi audit metadata theo mục đích, có kiểm soát truy cập.
-8. Kiểm tra định kỳ truy cập không gắn case hoặc vượt phạm vi.
-9. Có cơ chế bảo vệ thông tin khi hỗ trợ người nổi tiếng, đồng nghiệp, trẻ em hoặc nhóm đặc thù.
-10. Giải thích rõ tới nhân viên những hành vi bị cấm và đường xử lý chính đáng.
+1. Surface profiles via **verified cases/tasks**, not open global search by default.
+2. Use ticket-linked reference IDs rather than typing arbitrary personal emails.
+3. Limit fields in result tables; sensitive details require higher privileges/tasks.
+4. Provide a **request additional access** flow when genuine work exceeds scope.
+5. Separate **view**, **export**, **share**, and **edit** into distinct permissions.
+6. Set time limits on diagnostic access and auto-revoke when cases close.
+7. Log minimal purpose-bound audit metadata with restricted access.
+8. Periodically review unlinked or out-of-scope accesses.
+9. Add extra protections when assisting VIPs, colleagues, children, or special cohorts.
+10. Clearly explain prohibited actions and legitimate paths to staff.
 
-### 12.1. Không áp dụng cản trở vô lý
+### 12.1. Do Not Add Unreasonable Friction
 
-Một nhân viên trực khẩn có thể cần tra cứu nhanh lỗi dịch vụ diện rộng, chưa có ticket riêng cho từng học viên. Chính sách nên định nghĩa **task vận hành có phạm vi**, cách cấp quyền tạm và kiểm tra sau; không nên buộc nhân viên giả tạo case để đáp ứng giao diện.
+An on-call responder may need to look up a widespread outage before individual learner tickets arrive. Policies should define **scoped operational tasks**, temporary provisioning, and post-review—never force staff to fabricate fake cases just to satisfy UI constraints.
 
-### 12.2. Chú ý chức năng tìm kiếm và preview
+### 12.2. Watch Search and Preview Features
 
-Ngay cả khi không cho mở hồ sơ, trang search có thể lộ **tên, email, điểm hoặc trạng thái tài khoản** trong danh sách và autocomplete. Quyền cần được kiểm tra cả **result list, count, preview, detail API và export**, không chỉ trang chi tiết.
+Even without opening a full profile, search pages can leak **names, emails, scores, or account statuses** in result lists and autocomplete. Check permissions across **result lists, counts, previews, detail APIs, and exports**, not just detail screens.
 
-## 13. Just-in-time access và quyền truy cập đặc biệt
+## 13. Just-in-Time Access and Special Privileges
 
-**Just-in-time (JIT) access** giới hạn quyền theo thời gian/ngữ cảnh, chỉ cấp khi có nhu cầu đã được kiểm tra.
+**Just-in-time (JIT) access** bounds privileges by time and context, granting only when a verified need arises.
 
-### 13.1. Luồng minh họa
+### 13.1. Illustrative Flow
 
 ~~~mermaid
 sequenceDiagram
-    participant EMP as Nhân viên
+    participant EMP as Employee
     participant REQ as Access Request
     participant OWN as Data / Service Owner
     participant IAM as IAM / Policy Service
     participant APP as Internal App
     participant AUD as Audit Reviewer
-    EMP->>REQ: Xin quyền cho case và dữ liệu cụ thể
-    REQ->>OWN: Kiểm tra nhiệm vụ, mục đích, phạm vi
-    OWN-->>REQ: Approve / Deny có giới hạn
-    REQ->>IAM: Cấp quyền thời hạn ngắn
-    IAM-->>APP: Cập nhật authorization
-    EMP->>APP: Thực hiện thao tác đã duyệt
+    EMP->>REQ: Request access for specific case and data
+    REQ->>OWN: Check task, purpose, scope
+    OWN-->>REQ: Bounded Approve / Deny
+    REQ->>IAM: Grant short-lived access
+    IAM-->>APP: Update authorization
+    EMP->>APP: Execute approved action
     APP->>AUD: Audit action + case + policy metadata
-    IAM->>IAM: Hết hạn / thu hồi quyền
-    AUD->>AUD: Review bất thường và kết quả
+    IAM->>IAM: Expire / revoke permission
+    AUD->>AUD: Review anomalies and outcomes
 ~~~
 
-Quy trình cần dễ dùng cho công việc thật. Một quyền JIT được duyệt ở mức quá rộng vẫn có thể tạo rủi ro; **phạm vi và mục đích** quan trọng không kém thời hạn.
+Workflows must remain usable for real work. An overly broad JIT grant still creates risk; **scope and purpose** matter just as much as expiry.
 
-### 13.2. Break-glass cho tình huống khẩn
+### 13.2. Break-Glass for Emergencies
 
-`Break-glass` là cơ chế truy cập khẩn khi kiểm soát bình thường không đáp ứng một tình huống quan trọng. Ví dụ incident cần xác định tài khoản bị ảnh hưởng để chặn lộ dữ liệu đang xảy ra.
+`Break-glass` handles critical emergencies when normal controls fall short—for example, identifying compromised accounts to halt an active leak.
 
-Cần:
+Requirements:
 
-- Xác định trường hợp hợp lệ và người được phép kích hoạt.
-- Ghi lý do, phạm vi, thời điểm và danh tính công việc.
-- Cấp quyền ngắn hạn, hạn dữ liệu/hành động tối đa có thể.
-- Theo dõi và review độc lập sau sử dụng.
-- Tự thu hồi quyền, đối soát các thao tác đã thực hiện.
-- Xử lý trường hợp dùng khẩn để che một nhu cầu cá nhân.
+- Define valid criteria and who may activate.
+- Record reason, scope, timestamp, and work identity.
+- Grant short-lived access, limiting data/actions as tightly as possible.
+- Monitor and conduct independent post-use review.
+- Auto-revoke permissions and reconcile executed actions.
+- Address cases where emergency access was invoked to mask personal curiosity.
 
-**Không biến “khẩn cấp” thành lý do vạn năng** để nhân viên truy cập dữ liệu bất kỳ.
+**Never turn “emergency” into a universal excuse** for staff to inspect arbitrary data.
 
-## 14. Export, copy và chia sẻ: nơi rủi ro dễ mở rộng
+## 14. Exports, Copies, and Sharing: Where Risk Multiplies
 
-Xem dữ liệu trong công cụ có kiểm soát khác với **tải một bản copy** có thể tồn tại lâu ngoài hệ thống.
+Viewing data in a controlled tool differs from **downloading a copy** that can live indefinitely outside the system.
 
-| Hành động | Rủi ro | Kiểm soát gợi ý |
+| Action | Risk | Suggested control |
 | --- | --- | --- |
-| Xem một hồ sơ liên quan case | Truy cập ngoài nhiệm vụ | Case binding, field masking, audit |
-| Export vài bản ghi cần điều tra | Tạo bản sao chứa định danh | Approval theo phạm vi, file TTL, hạn người nhận |
-| Export toàn bộ dữ liệu học viên | Lộ tập dữ liệu lớn, mục đích mới | Quyền riêng, phê duyệt có căn cứ, giới hạn fields/rows, review |
-| Chia sẻ qua email công ty | Gửi nhầm/bên nhận không cần biết | DLP, recipient check, link hạn dùng, quyền mở file |
-| Chia sẻ qua email/cloud cá nhân | Thoát khỏi quản trị của tổ chức | Policy chặn và kênh làm việc thay thế |
-| Paste vào công cụ AI cá nhân | Bên nhận mới, retention và sử dụng dữ liệu không rõ | Approved AI workflow hoặc dữ liệu giả/tối thiểu |
-| Chụp màn hình | Lộ bảng điều khiển chứa dữ liệu cá nhân | Masking, hướng dẫn chia sẻ an toàn, chính sách tương xứng |
-| Lưu dữ liệu vào máy cá nhân | Dữ liệu tồn lâu, mất quyền kiểm soát/xóa | Thiết bị quản lý, môi trường truy cập phù hợp và chính sách |
-| Đưa dữ liệu thật vào code repository | Lộ qua commit, bản sao và fork | Secret/PII scanning, synthetic fixtures, review |
+| View one case-linked profile | Out-of-task access | Case binding, field masking, auditing |
+| Export a few records for investigation | Creates identifiable copies | Scoped approval, file TTL, recipient limits |
+| Export all learner data | Large dataset exposure, new purpose | Separate rights, justified approval, field/row limits, review |
+| Share via corporate email | Mis-sent/unnecessary recipients | DLP, recipient checks, expiring links, file permissions |
+| Share via personal email/cloud | Escapes organizational governance | Blocking policies and approved work channels |
+| Paste into personal AI tools | New recipient, unclear retention/reuse | Approved AI workflows or fake/minimal data |
+| Screenshots | Exposes dashboard personal data | Masking, safe-sharing guidance, proportionate policy |
+| Save to personal devices | Long persistence, lost control/deletion | Managed devices, appropriate access environments, policy |
+| Put real data in code repos | Leaks via commits, clones, forks | Secret/PII scanning, synthetic fixtures, reviews |
 
-### 14.1. Không chỉ dựa vào DLP
+### 14.1. Do Not Rely on DLP Alone
 
-**Data Loss Prevention (DLP)** có thể hỗ trợ phát hiện hoặc chặn chuyển dữ liệu qua kênh đã kiểm soát. Nhưng DLP không tự chứng minh mục đích xử lý hợp pháp, không quan sát mọi thao tác và có thể sinh false positives/false negatives.
+**Data Loss Prevention (DLP)** can help detect or block data movement on monitored channels. Yet DLP cannot verify lawful processing purposes, cannot observe every channel, and produces false positives/negatives.
 
-Các biện pháp khác quan trọng hơn ở nhiều trường hợp: **không hiển thị trường thừa, không cấp export mặc định, tạo báo cáo tổng hợp ở nguồn, hỗ trợ chia sẻ đúng kênh**, và phân quyền.
+Stronger measures in many cases include **omitting unneeded fields, denying default exports, generating aggregates at source, supporting approved sharing channels**, and strict permissions.
 
-### 14.2. Không chặn bằng cách giữ mọi payload vĩnh viễn
+### 14.2. Do Not Block by Keeping Every Payload Forever
 
-Một hệ thống DLP ghi lại toàn bộ email/file nhân viên để giám sát có thể trở thành một kho nhạy cảm mới. Phải xác định **mục đích, phạm vi, điều kiện xử lý, phân quyền, thời hạn và tính tương xứng của chính hoạt động giám sát**.
+A DLP tool archiving every employee email/file indefinitely becomes a sensitive repository itself. Define **purpose, scope, processing conditions, permissions, expiry, and proportionality of the monitoring itself**.
 
-## 15. Dùng dữ liệu trong dev, staging, notebook và báo cáo
+## 15. Using Data in Dev, Staging, Notebooks, and Reports
 
-Rất nhiều trường hợp “dùng cho việc riêng” xuất hiện khi dữ liệu được sao chép khỏi môi trường production:
+Many “personal-use” cases start when data is copied out of production:
 
-- Một developer tải production dump về laptop để học/test.
-- Data Scientist dùng bảng thật trong notebook cá nhân.
-- QA chụp lỗi có hồ sơ người dùng rồi chia sẻ qua công cụ không được phê duyệt.
-- Nhân viên đưa data sample vào repository công khai.
-- Người làm báo cáo tự mở quyền warehouse để thử ý tưởng ngoài dự án.
+- A developer downloads a production dump to a laptop to learn/test.
+- A Data Scientist loads real tables into a personal notebook.
+- QA captures an error screenshot with user profiles and shares it via an unapproved tool.
+- Staff pushes a data sample into a public repository.
+- A report builder opens warehouse permissions to test side ideas outside projects.
 
-### 15.1. Thứ tự ưu tiên an toàn
+### 15.1. Safe Priority Order
 
-1. Dùng **synthetic data** hoặc fixtures đã thiết kế cho test.
-2. Dùng dữ liệu **tổng hợp hoặc đã giảm chi tiết** nếu đủ cho mục đích.
-3. Nếu cần dữ liệu thật, phải có **mục đích, căn cứ/điều kiện, phạm vi, approval, môi trường kiểm soát, thời hạn và logging** phù hợp.
-4. Không đưa dữ liệu thật lên dịch vụ hoặc máy cá nhân chỉ để tiết kiệm thao tác.
-5. Sau khi kết thúc, xử lý bản sao và bằng chứng theo retention có kiểm soát.
+1. Use **synthetic data** or fixtures designed for testing.
+2. Use **aggregated or reduced-detail** data when sufficient for the purpose.
+3. If real data is needed, ensure **purpose, basis/conditions, scope, approval, controlled environment, expiry, and logging**.
+4. Never move real data onto personal services or laptops just to save effort.
+5. Upon completion, dispose of copies and record evidence per controlled retention.
 
-### 15.2. Pseudonymization không đồng nghĩa vô danh
+### 15.2. Pseudonymization Does Not Mean Anonymous
 
-Thay email bằng mã ngẫu nhiên có thể giảm lộ định danh trực tiếp, nhưng nếu còn khóa liên kết hoặc tổ hợp sự kiện hiếm, dữ liệu vẫn có thể liên quan đến một cá nhân. **Không coi một bản dataset đã hash là miễn mọi hạn chế sử dụng**.
+Replacing emails with random IDs reduces direct identifier exposure, yet if mapping keys or rare event combinations exist, data remains linkable to an individual. **Never treat a hashed dataset as exempt from usage restrictions.**
 
-### 15.3. Notebook và mô hình AI
+### 15.3. Notebooks and AI Models
 
-Một notebook cá nhân có thể lưu output, cache, checkpoint, vector embeddings, artifact và lịch sử chạy. Khi làm thử nghiệm, phải kiểm tra **bản sao phát sinh**, mục đích, quyền truy cập và retention. Không chỉ xóa file đầu vào rồi kết luận dữ liệu đã biến mất.
+A personal notebook can store outputs, caches, checkpoints, vector embeddings, artifacts, and run histories. When experimenting, check **spawned copies**, purpose, access rights, and retention. Deleting just the input file does not mean data vanished.
 
-## 16. Công cụ AI: “nhờ tóm tắt công việc” vẫn có thể tạo bên nhận mới
+## 16. AI Tools: “Summarizing Work” Still Creates a New Recipient
 
-Nhân viên Support có một cuộc hội thoại hỗ trợ dài về vấn đề riêng của học viên. Thay vì viết tóm tắt, người đó sao chép toàn bộ ticket có email, lịch sử học và ghi chú vào tài khoản AI cá nhân.
+A Support agent has a long chat thread about a learner's private issue. Instead of writing a summary, they paste the entire ticket—with email, learning history, and notes—into a personal AI account.
 
-Động cơ có thể là **làm việc nhanh hơn**, nhưng công cụ là **bên nhận và nơi xử lý mới** chưa chắc được duyệt. Điều này cần được quản trị như một **hoạt động chia sẻ dữ liệu** chứ không chỉ là thao tác tiện ích.
+The motive may be **working faster**, yet the tool is a **new recipient and processing location** that may lack approval. Govern this as a **data-sharing activity**, not merely a productivity shortcut.
 
-### 16.1. Những câu hỏi trước khi dùng AI
+### 16.1. Questions Before Using AI
 
-- Công cụ/tài khoản nào được tổ chức cho phép?
-- Có hợp đồng, chính sách xử lý, điều kiện dữ liệu và nhà thầu phụ phù hợp không?
-- Nội dung gửi là dữ liệu thật, dữ liệu nhạy cảm hay có thể nhận diện người học?
-- Có thể dùng thông tin đã **redact** hoặc dữ liệu giả thay không?
-- Dữ liệu có được dùng để huấn luyện, lưu trữ, phân tích hoặc chuyển cho bên khác theo cấu hình cụ thể không?
-- Ai có quyền truy cập lịch sử, file đính kèm và output?
-- Kết quả AI có thể tạo thêm **suy luận hoặc bản sao** chứa dữ liệu cá nhân không?
-- Có cách thực hiện quyền, xóa và kiểm tra dữ liệu khi áp dụng không?
+- Which tools/accounts are approved by the organization?
+- Are appropriate contracts, processing policies, data terms, and subprocessors in place?
+- Is submitted content real data, sensitive data, or capable of identifying learners?
+- Can **redacted** info or fake data be used instead?
+- Is data used for training, retained, analyzed, or transferred onward under exact configs?
+- Who can access chat histories, attachments, and outputs?
+- Can AI results generate new **inferences or copies** containing personal data?
+- Can subject rights, erasure, and audits be fulfilled where applicable?
 
-### 16.2. Biện pháp thay thế
+### 16.2. Safer Alternatives
 
-- Dùng công cụ AI **được phê duyệt và cấu hình phù hợp** khi tổ chức quyết định triển khai.
-- Chỉ gửi những trường tối thiểu cần cho tác vụ; loại email, token, tên riêng khi không cần.
-- Với việc học cá nhân, dùng **dữ liệu giả hoặc ví dụ tổng hợp**.
-- Dùng môi trường truy cập dữ liệu có chính sách, theo dõi và retention riêng.
-- Xem xét output trước khi dùng, đặc biệt khi AI tự suy luận thông tin nhạy cảm.
+- Use **approved, properly configured enterprise AI tools** when adopted by the organization.
+- Send only fields minimally required; strip emails, tokens, and real names when unneeded.
+- For personal learning, use **fake data or synthetic examples**.
+- Use governed data access environments with dedicated policies, monitoring, and retention.
+- Verify outputs before acting, especially if AI infers sensitive traits.
 
-**Không cho rằng một dịch vụ AI an toàn chỉ vì có nhãn “enterprise”**, và cũng không cần mặc định cấm mọi công cụ AI. Đánh giá phải dựa trên mục đích, thiết lập thực tế, quyền, dữ liệu và hợp đồng.
+**Never assume an AI service is safe merely because it carries an “enterprise” label**, nor blindly ban all AI tools. Base evaluations on purpose, actual settings, permissions, data, and contracts.
 
-## 17. Data warehouse, BI và analytics nội bộ
+## 17. Data Warehouses, BI, and Internal Analytics
 
-Warehouse là nơi nguy cơ mở rộng mục đích rất cao vì có thể kết hợp nhiều nguồn và xuất dữ liệu hàng loạt.
+Warehouses pose high purpose-expansion risks because they combine multiple sources and support bulk exports.
 
-### 17.1. Phân tách quyền theo nhu cầu phân tích
+### 17.1. Separating Access by Analytical Need
 
-| Nhiệm vụ | Dữ liệu cần | Quyền nên cân nhắc |
+| Task | Needed data | Permissions to consider |
 | --- | --- | --- |
-| Product xem tỷ lệ hoàn thành khóa học | Metric tổng hợp theo nhóm đủ lớn | Không cần raw learner ID |
-| Data Engineer debug một job | Trạng thái job, mã lỗi, subset đã phê duyệt | Truy cập tạm, phạm vi kỹ thuật |
-| Privacy xử lý quyền truy cập/xóa | Tham chiếu đúng chủ thể, các kho dữ liệu liên quan | Quyền theo ticket và workflow |
-| Security điều tra truy cập trái phép | Audit/trace cần thiết cho incident | Quyền theo incident và giới hạn thời gian |
-| Marketing đánh giá chiến dịch | Metric theo mục đích được phê duyệt | Không mở toàn bộ dữ liệu học tập cá nhân |
-| Nhân viên thử ý tưởng kinh doanh riêng | Không có nhiệm vụ được duyệt | Không được dùng dữ liệu production |
+| Product checks course completion rates | Aggregated metrics over sufficiently large cohorts | No raw learner ID needed |
+| Data Engineer debugs a job | Job state, error codes, approved subset | Temporary access, technical scope |
+| Privacy handles access/erasure rights | Exact subject references across relevant stores | Ticket- and workflow-scoped permissions |
+| Security investigates unauthorized access | Audit/traces needed for incident | Incident-scoped, time-bound permissions |
+| Marketing evaluates campaigns | Metrics per approved purpose | Never open entire individual learning histories |
+| Employee tests personal business idea | No approved task | Never use production data |
 
-### 17.2. Kiểm soát kỹ thuật
+### 17.2. Technical Controls
 
-- Dataset và view theo mục đích, không mặc định truy cập raw table.
-- Row-level và column-level security khi phù hợp.
-- Masking hoặc tokenization tại lớp dữ liệu và công cụ.
-- Access request có scope, purpose và hạn hiệu lực.
-- Hạn chế export/download theo rủi ro.
-- Audit truy vấn, đặc biệt với bảng nhạy cảm hoặc lượng lớn.
-- Review quyền người dùng, service account, BI dashboard, notebook và API token.
-- Phân biệt quyền tạo metric tổng hợp với quyền xem dữ liệu mức cá nhân.
+- Purpose-specific datasets and views; no default raw table access.
+- Row-level and column-level security where appropriate.
+- Masking or tokenization at data and tool layers.
+- Access requests with scope, purpose, and expiry.
+- Risk-tiered export/download restrictions.
+- Query audits, especially on sensitive tables or high volumes.
+- Review user access, service accounts, BI dashboards, notebooks, and API tokens.
+- Separate rights to build aggregated metrics from rights to view person-level data.
 
-### 17.3. Báo cáo nhóm nhỏ và suy ra cá nhân
+### 17.3. Small-Group Reports and Individual Inference
 
-Ngay cả khi người làm báo cáo không nhìn thấy tên, một nhóm gồm một nhân viên/học viên có thể cho phép suy ra điểm hoặc tiến độ. Hãy kiểm tra **ngưỡng nhóm, quyền lọc, truy vấn chênh lệch giữa báo cáo và khả năng join**; không tự gọi “aggregate” là anonymous.
+Even when report builders see no names, a one-person learner/employee group can expose scores or progress. Check **group thresholds, filter permissions, differencing queries across reports, and join risks**—never call “aggregate” anonymous automatically.
 
-## 18. Audit log giúp giải trình nhưng phải không biến thành giám sát vô hạn
+## 18. Audit Logs Enable Accountability Without Becoming Unlimited Surveillance
 
-Để phát hiện dùng sai mục đích, cần biết ai truy cập dữ liệu nào, theo nhiệm vụ nào và hành động gì. Tuy nhiên **audit log cũng là dữ liệu cá nhân** của người học và người lao động.
+To catch out-of-purpose use, you must know who accessed which data, under which task, and what action occurred. However, **audit logs are also personal data** of learners and employees.
 
-### 18.1. Bản ghi audit tối thiểu minh họa
+### 18.1. Illustrative Minimal Audit Record
 
 ~~~json
 {
@@ -570,253 +570,253 @@ Ngay cả khi người làm báo cáo không nhìn thấy tên, một nhóm gồ
 }
 ~~~
 
-Đây là **dữ liệu giả**, không phải bằng chứng một vụ việc thực. `workforce_identity_ref` được đặt trong cơ chế liên kết có quyền giới hạn; không cần gửi tên/email thật của nhân viên và học viên vào mọi hệ thống observability.
+This uses **fake data**, not real incident evidence. `workforce_identity_ref` sits behind a restricted-access lookup mechanism; never broadcast real names/emails of staff and learners into every observability tool.
 
-### 18.2. Audit cần làm rõ ba ý
+### 18.2. Three Questions Audits Must Clarify
 
-1. **Quyền:** hệ thống có cho phép hay từ chối hành động?
-2. **Bối cảnh:** hành động liên quan case/incident/mục đích nào?
-3. **Kết quả:** đã hiển thị, export hoặc thay đổi dữ liệu thực tế chưa?
+1. **Permission:** did the system allow or deny the action?
+2. **Context:** which case/incident/purpose did the action relate to?
+3. **Outcome:** was data actually displayed, exported, or modified?
 
-Một log `access_decision=ALLOW` không tự chứng minh việc dùng dữ liệu **đúng mục đích công việc**. Người có quyền kiểm tra cần đối chiếu case, nhiệm vụ, phạm vi và các dấu hiệu sai lệch.
+An `access_decision=ALLOW` log does not prove data use was **in-purpose for work**. Authorized reviewers must verify case, task, scope, and anomaly signals.
 
-### 18.3. Không ghi full dữ liệu để điều tra
+### 18.3. Never Log Full Data Just to Investigate
 
-Để chứng minh nhân viên xem trường nào, thường có thể ghi **data category hoặc field set** thay vì sao chép nguyên tên, điểm, nội dung cá nhân vào audit. Nếu cần bảo toàn chứng cứ sự cố cụ thể, dùng quy trình riêng, quyền hẹp và retention phù hợp.
+To prove which fields staff viewed, recording **data categories or field sets** usually works without copying names, scores, or personal contents into audits. If specific incident evidence must be preserved, use a dedicated workflow, narrow access, and matching retention.
 
-## 19. Phát hiện bất thường: dấu hiệu để điều tra, không phải bản án
+## 19. Anomaly Detection: Signals to Investigate, Not Automatic Verdicts
 
-Một số tín hiệu có thể gợi ý sử dụng ngoài mục đích:
+Signals that can indicate out-of-purpose use:
 
-| Tín hiệu | Cần kiểm tra thêm | Lỗi suy diễn cần tránh |
+| Signal | Further checks needed | Inference errors to avoid |
 | --- | --- | --- |
-| Tra cứu nhiều tài khoản không gắn case | Nhiệm vụ, incident, vai trò và công cụ có liên quan? | Không mặc định mọi truy cập không có ticket là cố ý. |
-| Xem hồ sơ ngoài nhóm được phân công | Điều chuyển công việc hay ca trực đặc biệt? | Không kết luận khi data assignment chưa đồng bộ. |
-| Export số lượng lớn | Mục đích báo cáo, phê duyệt, nơi nhận, phạm vi? | Không tự coi mọi export lớn là trộm dữ liệu. |
-| Truy cập ngoài giờ | Nhiệm vụ trực, múi giờ, quyền khẩn? | Không đánh giá đạo đức cá nhân qua giờ làm. |
-| Lặp lại truy vấn một học viên | Có case khó hay liên hệ không phù hợp? | Không suy động cơ từ số lần xem riêng lẻ. |
-| Truy cập bản ghi nhạy cảm không liên quan | Có nhiệm vụ, quyền và phê duyệt đặc biệt? | Không bỏ qua khả năng sửa lỗi kỹ thuật đúng nhiệm vụ. |
-| Chuyển dữ liệu tới tài khoản không được duyệt | Kênh, dữ liệu và điều kiện chia sẻ? | Cần xác minh nội dung/phạm vi, tránh đọc toàn bộ dữ liệu vô tội vạ. |
-| Tăng quyền rồi export ngay | Có workflow JIT/incident hợp lệ? | Kiểm tra phê duyệt và audit thay vì suy diễn tự động. |
+| Looking up many accounts without a case | Related task, incident, role, and tool? | Never assume every ticketless lookup is intentional misconduct. |
+| Viewing profiles outside assigned cohort | Task reassignment or special shift coverage? | Never conclude before syncing assignment data. |
+| Large bulk exports | Reporting purpose, approval, destination, scope? | Never assume every large export is data theft. |
+| After-hours access | On-call duty, time zones, emergency access? | Never judge personal integrity from work hours. |
+| Repeated queries on one learner | Difficult case or improper contact? | Never infer motive from raw view counts alone. |
+| Accessing unrelated sensitive records | Special task, permission, and approval? | Never ignore valid technical bug-fixing duties. |
+| Sending data to unapproved accounts | Channel, data, and sharing conditions? | Verify contents/scope without reading unrelated data indiscriminately. |
+| Elevating privileges then exporting immediately | Valid JIT/incident workflow? | Check approvals and audits instead of auto-inferring. |
 
-### 19.1. Quy trình phát hiện và review
+### 19.1. Detection and Review Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Audit metadata / DLP / Access signals"] --> B["Rule hoặc review phát hiện bất thường"]
-    B --> C["Kiểm tra case, nhiệm vụ,<br/>quyền và bối cảnh"]
-    C --> D{"Có giải thích<br/>công việc hợp lệ?"}
-    D -->|"Có"| E["Ghi kết quả review tối thiểu<br/>và cải thiện rule nếu cần"]
-    D -->|"Chưa rõ"| F["Escalate tới người có thẩm quyền<br/>với dữ liệu tối thiểu"]
-    F --> G["Điều tra theo quy trình<br/>Privacy/Security/Legal/HR phù hợp"]
-    G --> H{"Có vi phạm hoặc<br/>rủi ro thực tế?"}
-    H -->|"Có"| I["Containment, đánh giá ảnh hưởng,<br/>khắc phục và nghĩa vụ thông báo"]
-    H -->|"Không"| E
-    I --> J["Review quyền, policy,<br/>đào tạo và kiểm soát"]
+    A["Audit metadata / DLP / Access signals"] --> B["Rule or review flags anomaly"]
+    B --> C["Check case, task,<br/>permissions, and context"]
+    C --> D{"Valid work<br/>explanation?"}
+    D -->|"Yes"| E["Log minimal review outcome<br/>and tune rule if needed"]
+    D -->|"Unclear"| F["Escalate to authorized owner<br/>with minimal data"]
+    F --> G["Investigate per appropriate<br/>Privacy/Security/Legal/HR workflow"]
+    G --> H{"Violation or<br/>actual risk?"}
+    H -->|"Yes"| I["Contain, assess impact,<br/>remediate, and check notice duties"]
+    H -->|"No"| E
+    I --> J["Review permissions, policies,<br/>training, and controls"]
 ~~~
 
-Phát hiện bất thường nên dẫn đến **xác minh có quy trình và thẩm quyền**, không tự động trừng phạt chỉ dựa trên điểm rủi ro hoặc mô hình AI.
+Anomaly detection should lead to **process-governed, authorized verification**, never automated punishment based purely on a risk score or AI model.
 
-### 19.2. Bảo vệ quyền riêng tư của nhân viên
+### 19.2. Protecting Employee Privacy
 
-Giám sát hành vi nội bộ cần có **mục đích, phạm vi, mức cần thiết/tương xứng, thông báo và điều kiện xử lý phù hợp theo luật áp dụng**. Hạn chế người xem, thời hạn, mục đích sử dụng log và các phân tích ngoài phạm vi bảo vệ dữ liệu.
+Internal behavioral monitoring needs **clear purpose, scope, necessity/proportionality, transparency notices, and processing conditions under applicable law**. Limit viewers, retention, log uses, and analysis outside data-protection scope.
 
-Tránh tạo hệ thống theo dõi toàn bộ đời sống nhân viên hoặc dùng log security để đánh giá năng suất một cách tùy tiện. **Một chương trình ngăn lạm dụng dữ liệu không nên tự trở thành nguồn lạm dụng dữ liệu mới.**
+Avoid building panoptic workforce tracking or arbitrarily using security logs for productivity scoring. **A misuse-prevention program must never become a new source of data misuse.**
 
-## 20. Kiểm soát quyền không chỉ ở giao diện: API, DB, BI, cache và export
+## 20. Controls Beyond the UI: APIs, DBs, BI, Caches, and Exports
 
-Một hệ thống có thể che nút “Download” nhưng vẫn tồn tại API trả toàn bộ hồ sơ. Ngăn lạm dụng đòi kiểm tra tại nơi dữ liệu thực sự được truy cập.
+A system can hide the “Download” button while an API still returns full profiles. Stopping misuse requires checks wherever data is actually accessed.
 
-### 20.1. Các điểm cần bảo vệ
+### 20.1. Points to Protect
 
-| Điểm | Lỗi thường gặp | Kiểm soát cần xem |
+| Point | Common flaw | Controls to check |
 | --- | --- | --- |
-| **Admin UI** | Tìm kiếm toàn bộ, preview tiết lộ dữ liệu | Case-based view, role-based masking |
-| **Backend API** | Chỉ kiểm tra role, không kiểm tra target/case | Object-level authorization, ABAC/PDP |
-| **Database trực tiếp** | Quyền SELECT toàn bảng cho nhiều nhân viên | View hạn trường, JIT, service identity |
-| **BI/warehouse** | Query/export toàn bộ dữ liệu | Dataset theo mục đích, row/column permissions |
-| **Cached search** | Kết quả cũ vượt phạm vi quyền | Authorization tại điểm đọc, invalidation |
-| **Export jobs** | Dữ liệu thô được ghi vào file dài hạn | Approval, scope, TTL, nơi nhận |
-| **Support tools** | Ticket chứa hồ sơ thừa, chia sẻ quá rộng | Metadata tối thiểu, phân quyền theo case |
-| **Logs/APM** | Raw request, token hoặc profile nằm trong logs | Sanitization, hạn truy cập và retention |
-| **Vendor console** | Nhân viên dùng admin account bên thứ ba | SSO/JIT nếu có, quyền vendor, audit |
-| **Notebook/AI tools** | Dữ liệu được copy ngoài môi trường kiểm soát | Dữ liệu giả, sanctioned workspace và DLP tương xứng |
+| **Admin UI** | Global search, data-leaking previews | Case-based views, role-based masking |
+| **Backend API** | Checks role only, ignores target/case | Object-level authorization, ABAC/PDP |
+| **Direct Database** | Full-table `SELECT` granted to many staff | Field-limited views, JIT, service identities |
+| **BI/warehouse** | Query/export all data | Purpose-specific datasets, row/column permissions |
+| **Cached search** | Stale results bypass permissions | Authorization at read time, invalidation |
+| **Export jobs** | Raw data written to long-lived files | Approvals, scope, TTL, destinations |
+| **Support tools** | Tickets hold excess profiles, shared widely | Minimal metadata, case-scoped access |
+| **Logs/APM** | Raw requests, tokens, or profiles in logs | Sanitization, access limits, retention |
+| **Vendor consoles** | Staff using third-party admin accounts | SSO/JIT if supported, vendor permissions, audits |
+| **Notebooks/AI tools** | Data copied outside controlled spaces | Fake data, sanctioned workspaces, proportionate DLP |
 
-### 20.2. Kiểm soát end-to-end
+### 20.2. End-to-End Controls
 
-Nếu UI chỉ cho xem một người học nhưng nhân viên có thể dùng cùng token gọi `GET /admin/learners` không giới hạn, **kiểm soát chưa có hiệu lực**. Mỗi API và đường export phải kiểm tra quyền phù hợp, kể cả service account, job và công cụ quản trị.
+If the UI shows one learner while staff can reuse the same token to call `GET /admin/learners` unbounded, **controls are ineffective**. Every API and export path must enforce authorization—including service accounts, jobs, and admin utilities.
 
-## 21. Nhân viên đổi vai trò, nghỉ việc và quyền tồn đọng
+## 21. Role Changes, Departures, and Lingering Permissions
 
-Những thay đổi nhân sự dễ tạo quyền cũ không cần thiết:
+Workforce transitions easily leave stale unnecessary permissions:
 
-- Support chuyển sang Product nhưng vẫn giữ quyền xem tất cả hồ sơ.
-- Nhà thầu hết hợp đồng nhưng token API chưa bị thu hồi.
-- Kỹ sư được cấp quyền database để sửa incident rồi quên gỡ.
-- Service account cũ tiếp tục có quyền export.
-- Nhân viên nghỉ việc vẫn có bản sao dữ liệu trên thiết bị hoặc tài khoản cá nhân.
+- Support moves to Product yet keeps access to view all profiles.
+- Contractor's contract ends yet API tokens stay unrevoked.
+- Engineer gets DB access to fix an incident and forgets to remove it.
+- Legacy service account keeps export rights.
+- Departed employee retains data copies on personal devices or accounts.
 
 ### 21.1. Joiner–Mover–Leaver
 
-| Mốc | Việc cần thực hiện |
+| Milestone | Actions required |
 | --- | --- |
-| **Joiner** | Cấp quyền theo nhiệm vụ và training, không cấp nhóm quyền rộng mặc định. |
-| **Mover** | Review quyền cũ, thu hồi phần không còn cần và cấp mới theo vai trò. |
-| **Leaver** | Vô hiệu tài khoản/phiên/token theo quy trình, thu hồi thiết bị/bản sao và chuyển giao công việc an toàn. |
-| **Temporary access** | Tự hết hạn, có owner, case và evidence review. |
-| **Periodic access review** | Đối chiếu quyền thực với nhiệm vụ, dataset, nhóm và vendor. |
+| **Joiner** | Provision by task and training; never grant broad default groups. |
+| **Mover** | Review old rights, revoke what is no longer needed, provision per new role. |
+| **Leaver** | Disable accounts/sessions/tokens per workflow, reclaim devices/copies, hand over work safely. |
+| **Temporary access** | Auto-expire, with owner, case, and evidence review. |
+| **Periodic access review** | Reconcile actual permissions against tasks, datasets, groups, and vendors. |
 
-Không nên chỉ kiểm tra nhân viên trên danh sách HR. Có thể còn **service tokens, notebook credentials, BI workspace, vendor accounts, share links, CSV export, cloud storage** và phiên đã cấp trước đó.
+Never check only HR employee rosters. Also check **service tokens, notebook credentials, BI workspaces, vendor accounts, share links, CSV exports, cloud storage**, and previously issued sessions.
 
-### 21.2. Không dùng mục đích thu hồi quyền để thu quá nhiều dữ liệu cá nhân khác
+### 21.2. Do Not Abuse Revocation to Over-Collect Private Data
 
-Quy trình offboarding có thể yêu cầu kiểm tra tài sản, quyền và kênh chứa dữ liệu công ty, nhưng phải được giới hạn theo luật và chính sách liên quan, đặc biệt với thiết bị có nội dung cá nhân. Không mặc nhiên cho phép đọc mọi nội dung đời tư trên thiết bị của người lao động.
+Offboarding may require checking company assets, permissions, and channels holding corporate data, yet must be bounded under applicable law and policy—especially on devices holding personal contents. Never assume authority to read an employee's private personal files.
 
-## 22. Nhà thầu, tư vấn và vendor support
+## 22. Contractors, Consultants, and Vendor Support
 
-Tổ chức ngoài có thể được cấp quyền truy cập nội bộ tạm thời để triển khai, vận hành hoặc hỗ trợ. Hợp đồng và vai trò xử lý thực tế cần được đánh giá theo hoạt động cụ thể.
+External entities may receive temporary internal access for implementation, operations, or support. Contracts and actual processing roles must be assessed per specific activity.
 
-### 22.1. Quy tắc giao diện với bên ngoài
+### 22.1. External Interface Rules
 
-- Chỉ cấp tài khoản cá nhân xác thực được, hạn chia sẻ tài khoản chung.
-- Quy định chính xác nhiệm vụ, mục đích, phạm vi dữ liệu và hành động.
-- Dùng quyền thời hạn, environment đã quản trị và giới hạn export.
-- Có điều khoản/hướng dẫn về bảo mật, xử lý dữ liệu, nhà thầu phụ và hoàn trả/xóa bản sao khi áp dụng.
-- Ghi audit metadata và cơ chế yêu cầu trợ giúp/escalation.
-- Xác định quyền truy cập console bên thứ ba và việc lưu session/log.
-- Thu hồi khi kết thúc hợp đồng hoặc kết thúc nhiệm vụ.
-- Có đầu mối nội bộ chịu trách nhiệm đối soát hành vi của nhà thầu.
+- Issue only individually attributable authenticated accounts; restrict shared accounts.
+- Specify exact tasks, purposes, data scopes, and actions.
+- Enforce time-bound access, governed environments, and export limits.
+- Establish terms/guidance on security, data processing, subprocessors, and return/deletion of copies where applicable.
+- Record audit metadata and escalation/help mechanisms.
+- Define third-party console access and session/log storage.
+- Revoke upon contract end or task completion.
+- Assign internal owners accountable for reconciling contractor activity.
 
-### 22.2. Hợp đồng không thay kiểm soát
+### 22.2. Contracts Do Not Replace Controls
 
-Một vendor ký cam kết “chỉ dùng dữ liệu để cung cấp dịch vụ” không tự chứng minh nhân viên vendor không thể xem hay export bất kỳ dữ liệu nào. Cần **data minimization, quyền kỹ thuật, audit, quyền kiểm toán/đánh giá phù hợp và cơ chế xử lý sự cố** trong phạm vi luật/hợp đồng.
+A vendor signing “we only use data to provide the service” does not stop vendor staff from viewing or exporting data technically. Combine **data minimization, technical permissions, audits, appropriate inspection/assessment rights, and incident workflows** within legal/contractual scope.
 
-### 22.3. Trường hợp SaaS controller–processor
+### 22.3. SaaS Controller–Processor Cases
 
-Một nền tảng có thể xử lý điểm số theo chỉ dẫn của khách hàng tổ chức, đồng thời tự quyết định một số hoạt động xử lý tài khoản/dịch vụ. **Vai trò phải xét theo từng hoạt động**, không dùng một nhãn cho mọi dữ liệu. Dù nhân viên của bên cung cấp có quyền vận hành hệ thống, họ không thể tự dùng dữ liệu khách hàng cho mục đích riêng.
+A platform may process grades on institutional customers' instructions while independently determining certain account/service processing. **Roles must be assessed per activity**, not by slapping one label across all data. Even when vendor staff operate systems, they cannot use customer data for personal purposes.
 
-## 23. Dữ liệu cá nhân xuất hiện bất ngờ trong chat, email hoặc ticket
+## 23. Personal Data Appearing Unexpectedly in Chat, Email, or Tickets
 
-Lạm dụng hoặc lộ dữ liệu không phải lúc nào cũng bắt đầu từ database. Nhân viên có thể chuyển nội dung hỗ trợ có dữ liệu cá nhân tới kênh chat đông người để hỏi lỗi.
+Misuse or leakage does not always start in the database. Staff may paste support text containing personal data into crowded chat channels to ask about a bug.
 
-### 23.1. Nguyên tắc chia sẻ nội bộ
+### 23.1. Internal Sharing Principles
 
-- Chia sẻ **đủ thông tin cho nhiệm vụ**, không gửi cả hồ sơ nếu chỉ cần mã lỗi.
-- Chọn kênh đã được phê duyệt và có quyền truy cập phù hợp.
-- Dùng tham chiếu `case_id`/`trace_id` có quyền thay vì copy nội dung cá nhân.
-- Xóa/redact token, password, tài liệu định danh, nội dung bài tập nhạy cảm.
-- Khi cần dữ liệu thật, liên kết tới nguồn được phân quyền thay vì sao chép.
-- Kiểm soát thời hạn lưu và khả năng người ngoài được mời vào kênh.
-- Khi gửi nhầm, dùng kênh báo cáo sự cố và quy trình thu hồi/đánh giá phù hợp.
+- Share **just enough info for the task**; omit full profiles when an error code suffices.
+- Use approved channels with appropriate access permissions.
+- Pass authorized `case_id`/`trace_id` references instead of copying personal text.
+- Strip/redact tokens, passwords, identity documents, sensitive assignment contents.
+- When real data is needed, link to the authorized source instead of duplicating.
+- Control retention and whether external guests can join channels.
+- If mis-sent, use incident reporting channels and proper recall/assessment workflows.
 
-### 23.2. Ví dụ nội dung gỡ lỗi
+### 23.2. Debugging Message Example
 
-**Không phù hợp:**
+**Inappropriate:**
 
 ~~~text
-Anh/chị xem giúp em tài khoản này:
+Hey team, please check this account:
 Email: learner@example.test
-Toàn bộ điểm: [danh sách thật]
+All scores: [real list]
 Access token: EXAMPLE_SECRET
-Ảnh hồ sơ và bài nộp: [file thật]
+Profile photo and submission: [real files]
 ~~~
 
-**Phù hợp hơn:**
+**More appropriate:**
 
 ~~~text
-CASE-241: lỗi cập nhật tiến độ ở Learning Service.
+CASE-241: progress update error in Learning Service.
 Trace: TRACE-EXAMPLE-07
 Route: POST /courses/{course_id}/progress
 Error category: COMMIT_CONFLICT
-Cần service owner kiểm tra log đã phân quyền.
-Không chia sẻ token hoặc nội dung bài nộp.
+Need service owner to check authorized logs.
+No tokens or submission content shared.
 ~~~
 
-Giá trị đều là ví dụ; ngay cả trace/case ID cũng cần quyền và retention thích hợp.
+Values are illustrative; even trace/case IDs need appropriate permissions and retention.
 
-## 24. Phản ứng khi phát hiện sử dụng sai mục đích
+## 24. Responding When Out-of-Purpose Use Is Detected
 
-Một phát hiện như export danh sách cho tài khoản cá nhân cần được xử lý theo quy trình, không chỉ xóa file rồi coi sự việc kết thúc.
+Findings like exporting lists to personal accounts require formal workflow handling—not just deleting the file and calling it done.
 
-### 24.1. Vòng đời xử lý
+### 24.1. Handling Lifecycle
 
-1. **Tiếp nhận và bảo vệ chứng cứ:** ghi nhận thông tin tối thiểu, nguồn và thời điểm; giới hạn truy cập hồ sơ.
-2. **Xác minh sơ bộ:** có thật là truy cập/chia sẻ ngoài nhiệm vụ không? Có tình huống khẩn hoặc lỗi phân quyền?
-3. **Ngăn tiếp diễn:** hạn quyền, dừng export hoặc chặn luồng dữ liệu đang diễn ra theo thẩm quyền.
-4. **Xác định phạm vi:** nhóm dữ liệu, số/chủ thể bị ảnh hưởng, bản sao, bên nhận, thời gian và khả năng sử dụng tiếp.
-5. **Đánh giá nghĩa vụ:** Privacy/Legal/Security xác định quyền, rủi ro và nghĩa vụ thông báo/báo cáo nếu áp dụng.
-6. **Xử lý bản sao:** yêu cầu thu hồi/xóa khi phù hợp, kiểm tra vendor/cloud/thiết bị, nhưng không khẳng định xóa hoàn toàn nếu chưa có bằng chứng.
-7. **Khắc phục kỹ thuật:** giảm quyền, chặn API/exports, sửa cấu hình, thêm test phù hợp.
-8. **Xử lý con người/quy trình:** đào tạo, điều chỉnh quy định hoặc biện pháp theo chính sách và pháp luật lao động áp dụng.
-9. **Ghi kết luận và follow-up:** evidence, owner, deadline, quyết định và giới hạn còn mở.
-10. **Đánh giá lại rủi ro:** có thêm đường truy cập hoặc mục đích mới chưa được kiểm soát không?
+1. **Intake and evidence preservation:** record minimal info, source, and timestamp; restrict case access.
+2. **Preliminary verification:** was access/sharing truly out-of-task? Was there an emergency or authorization bug?
+3. **Stop continuation:** limit rights, halt exports, or block ongoing data flows per authority.
+4. **Determine scope:** data categories, affected counts/subjects, copies, recipients, timeframe, ongoing usability.
+5. **Assess obligations:** Privacy/Legal/Security determine rights, risks, and notification/reporting duties if applicable.
+6. **Handle copies:** demand recall/deletion where appropriate, check vendors/clouds/devices, without claiming full deletion lacking evidence.
+7. **Technical remediation:** tighten permissions, block APIs/exports, fix configs, add tests.
+8. **People/process remediation:** training, policy updates, or measures per policy and applicable labor law.
+9. **Document conclusion and follow-up:** evidence, owners, deadlines, decisions, open limits.
+10. **Re-assess risks:** are there uncontrolled parallel paths or new purposes?
 
-### 24.2. Phân biệt điều tra với kỷ luật
+### 24.2. Separate Investigation from Discipline
 
-Không kết luận ý đồ từ một alert duy nhất. Quá trình đánh giá cần xét quyền được thông tin/giải trình, bằng chứng và quy trình nội bộ có thẩm quyền. Nếu có dấu hiệu lạm dụng nghiêm trọng, cần điều phối phù hợp với Legal/HR và cơ quan có thẩm quyền khi pháp luật yêu cầu.
+Never conclude intent from a single alert. Reviews must respect rights to notice/explanation, evidence, and authorized internal procedures. Serious misuse requires proper coordination with Legal/HR and competent authorities when law requires.
 
-### 24.3. Bằng chứng xóa bản sao không phải chỉ có lời hứa
+### 24.3. Copy-Deletion Evidence Is Not Mere Promises
 
-Nếu một tệp đã rời hệ thống, cần phân biệt:
+If a file left the system, distinguish:
 
-- “Đã yêu cầu người nhận xóa”.
-- “Người nhận đã xác nhận tiếp nhận yêu cầu”.
-- “Người nhận đã xác nhận thực hiện”.
-- “Tổ chức đã kiểm tra trong phạm vi có thể”.
-- “Không thể xác minh việc xóa mọi bản sao ngoài kiểm soát”.
+- “Requested recipient to delete.”
+- “Recipient acknowledged receipt of request.”
+- “Recipient confirmed execution.”
+- “Organization verified within feasible scope.”
+- “Cannot verify deletion of all unmanaged copies.”
 
-**Chỉ tuyên bố mức hoàn tất mà bằng chứng hỗ trợ.**
+**Claim only the degree of completion supported by evidence.**
 
-## 25. Giám sát nội bộ không được trở thành một mục đích lạm dụng mới
+## 25. Internal Monitoring Must Not Become a New Misuse Purpose
 
-Để phát hiện hành vi dùng dữ liệu sai mục đích, tổ chức có thể xem xét access log, DLP và anomaly detection. Nhưng điều này tạo thêm trách nhiệm xử lý dữ liệu cá nhân của **người lao động**.
+To detect out-of-purpose use, organizations may inspect access logs, DLP, and anomaly detection. Yet this creates additional processing responsibilities for **workforce** personal data.
 
-### 25.1. Câu hỏi thiết kế chương trình giám sát
+### 25.1. Monitoring Program Design Questions
 
-| Câu hỏi | Kiểm soát mong đợi |
+| Question | Expected control |
 | --- | --- |
-| Mục đích giám sát là gì? | Ngăn/dò lạm dụng dữ liệu có rủi ro đã xác định, không giám sát toàn bộ đời sống riêng. |
-| Dữ liệu nào thật sự cần? | Audit metadata theo hành động, dataset, case, quyết định; không lưu full màn hình mặc định. |
-| Ai được xem? | Đội có nhiệm vụ cụ thể; tách quyền analyst, investigator và người phê duyệt. |
-| Hệ thống có minh bạch? | Thông báo và quy định liên quan người lao động theo luật áp dụng. |
-| Thời hạn? | Retention dựa trên nhu cầu và nghĩa vụ thực tế, không giữ vô hạn. |
-| Kết luận có công bằng? | Alert là dấu hiệu; có review và cơ chế xem xét ngoại lệ. |
-| Có nguy cơ tái sử dụng? | Không tự dùng log để chấm năng suất, hành vi đời tư hoặc mục đích khác. |
-| Có công cụ AI đánh giá người lao động? | Xem độ chính xác, thiên lệch, tác động và quyền/biện pháp kiểm soát phù hợp. |
+| What is the monitoring purpose? | Prevent/detect identified high-risk data misuse, not surveil private lives. |
+| Which data is genuinely needed? | Action/dataset/case/decision audit metadata; no full screen recording by default. |
+| Who may view it? | Specific tasked team; separate analysts, investigators, and approvers. |
+| Is the system transparent? | Workforce notices and rules per applicable law. |
+| Retention? | Based on real need and obligations, never indefinite. |
+| Are conclusions fair? | Alerts are signals; human review and exception handling exist. |
+| Reuse risk? | Never automatically reuse logs for productivity scoring, private behavior, or other purposes. |
+| AI evaluating workers? | Check accuracy, bias, impacts, and appropriate rights/controls. |
 
-### 25.2. Giảm dữ liệu cho dashboard
+### 25.2. Minimize Dashboard Data
 
-Một dashboard an toàn có thể hiển thị tổng số lần truy cập ngoài case cần review, số export bất thường và trạng thái xử lý theo team, chỉ mở danh tính khi người có thẩm quyền cần điều tra. Không cho toàn công ty xem lịch sử truy cập của từng nhân viên.
+A safe dashboard shows aggregate counts of out-of-case accesses needing review, anomalous export counts, and team-level remediation status, revealing identities only when authorized investigators need to act. Never let the entire company browse individual staff access histories.
 
-### 25.3. Không tự đặt “nguy hiểm” dựa vào đặc điểm cá nhân
+### 25.3. Never Flag “Risk” Based on Personal Traits
 
-Không dùng các thuộc tính nhạy cảm hoặc giả định về nhân viên làm tiêu chí giám sát nếu không có căn cứ và sự cần thiết phù hợp. Ưu tiên **hành động truy cập có thể kiểm tra, mối liên hệ công việc và mức dữ liệu**, thay vì suy luận đáng ngờ từ đặc điểm đời tư.
+Never use sensitive attributes or assumptions about staff as monitoring criteria without valid basis and necessity. Prefer **verifiable access actions, work nexus, and data sensitivity**, rather than inferring suspicion from personal traits.
 
-## 26. Kiểm thử kiểm soát ngăn dùng sai mục đích
+## 26. Testing Controls Against Out-of-Purpose Use
 
-Các bài test phải chứng minh **hành vi thực tế**, không chỉ chính sách tồn tại.
+Tests must prove **actual runtime behavior**, not just policy existence.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Outcome to pass |
 | --- | --- |
-| Support có case hợp lệ với học viên A | Chỉ thấy dữ liệu cần cho case, có audit metadata. |
-| Support mở học viên B không liên quan | Backend từ chối hoặc yêu cầu workflow hợp lệ. |
-| Support sửa `case_id` trong request | Server kiểm tra assignment và learner binding; không tin client. |
-| Support tìm tên người quen trên autocomplete | Danh sách kết quả không lộ dữ liệu ngoài phạm vi quyền. |
-| Engineer có quyền read-only với dataset hạn chế | Không thể export full raw table nếu chưa được cấp quyền. |
-| User đã rời nhóm Support | Quyền cũ được thu hồi qua IAM và các công cụ liên quan. |
-| Nhà thầu hết hạn hợp đồng | Không dùng được session, token, BI/Vendor account cũ. |
-| Có quyền JIT một giờ | Quyền tự hết hạn; audit review theo case. |
-| Admin kích hoạt break-glass | Phạm vi/hạn rõ, review sau sự kiện, không có quyền vô hạn. |
-| API export trả file | Giới hạn field/row/recipient, thời gian sống và bằng chứng tải. |
-| Nhân viên dán dữ liệu vào kênh không được duyệt | DLP hoặc kiểm soát chia sẻ phát hiện/chặn trong phạm vi quan sát; có phương án đúng. |
-| Notebook dùng dữ liệu thật | Cần approval/môi trường phù hợp, không mặc định cho phép tải về. |
-| Truy vấn warehouse từ role Product | Chỉ trả metric/dataset theo mục đích, không raw learner ID khi không cần. |
-| Có alert truy cập bất thường | Được review theo ngữ cảnh, không tự kỷ luật chỉ do điểm số. |
-| Audit log có dữ liệu nhạy cảm | Không ghi full payload hoặc token; phân quyền và retention phù hợp. |
-| Điều tra sự cố | Có evidence chain, hạn người xem, quyết định và kiểm tra bản sao. |
-| Restore backup | Không tự mở lại quyền đã thu hồi hoặc cho phép dùng bản sao ngoài phạm vi. |
+| Support has valid case for learner A | Sees only case-needed data, with audit metadata. |
+| Support opens unrelated learner B | Backend denies or requires valid workflow. |
+| Support alters `case_id` in request | Server verifies assignment and learner binding; ignores client trust. |
+| Support searches friend's name in autocomplete | Results leak zero out-of-scope data. |
+| Engineer holds read-only on restricted dataset | Cannot export full raw table without separate grant. |
+| User leaves Support team | Old rights revoked across IAM and connected tools. |
+| Contractor's contract expires | Old sessions, tokens, and BI/vendor accounts fail. |
+| One-hour JIT grant | Auto-expires; post-case audit review works. |
+| Admin activates break-glass | Clear scope/expiry, post-event review, no infinite privilege. |
+| Export API returns file | Field/row/recipient limits, TTL, and download evidence enforced. |
+| Employee pastes data into unapproved channel | DLP or sharing controls detect/block within observed scope; proper alternative exists. |
+| Notebook uses real data | Requires approval/governed environment; local download blocked by default. |
+| Product role queries warehouse | Returns purpose-scoped metrics/datasets, no raw learner IDs when unneeded. |
+| Anomalous access alert fires | Reviewed in context; no automated discipline from score alone. |
+| Audit log touches sensitive actions | No full payloads or tokens logged; proper permissions and retention. |
+| Incident investigation | Evidence chain, viewer limits, decisions, and copy checks exist. |
+| Backup restore | Does not reopen revoked rights or allow out-of-scope copy use. |
 
-### 26.1. Một số bất biến kỹ thuật
+### 26.1. Technical Invariants
 
 ~~~text
 INVARIANT 1:
@@ -847,163 +847,163 @@ INVARIANT 7:
   is not proof that every copy was removed.
 ~~~
 
-Các bất biến là nguyên tắc kiểm thử, không phải một bộ quy tắc pháp luật hay policy có thể áp dụng nguyên xi cho mọi tổ chức.
+Invariants are testing principles, not a statutory code or policy usable verbatim across every organization.
 
-## 27. Tình huống xuyên suốt: nhân viên dùng dữ liệu học viên cho dự án cá nhân
+## 27. End-to-End Scenario: Employee Uses Learner Data for a Personal Project
 
-### 27.1. Bối cảnh giả định
+### 27.1. Hypothetical Context
 
-`LearningHub` phục vụ 80.000 người học, có Support Admin, Learning Database, Analytics Warehouse, Helpdesk, công cụ AI nội bộ đã được duyệt và một số vendor.
+`LearningHub` serves 80,000 learners, with Support Admin, Learning Database, Analytics Warehouse, Helpdesk, an approved internal AI tool, and several vendors.
 
-Nhân viên C là Data Analyst, được cấp quyền đọc báo cáo để tính tỷ lệ hoàn thành khóa học. C muốn xây một ứng dụng ngoài giờ nhằm gợi ý khóa học cho bạn bè và cần một bộ dữ liệu thử nghiệm.
+Employee C is a Data Analyst granted reporting access to compute course completion rates. C wants to build an after-hours app recommending courses to friends and needs a test dataset.
 
-C thực hiện các hành vi sau trong tình huống giả định:
+In this hypothetical scenario, C performs:
 
-1. Dùng BI để truy vấn lịch sử học có mã học viên.
-2. Tải một CSV chứa tiến độ và chủ đề khóa học về máy cá nhân.
-3. Tải CSV lên không gian cloud cá nhân để sử dụng với một notebook.
-4. Dán một số bản ghi vào chatbot bằng tài khoản cá nhân để nhờ viết bộ phân loại.
-5. Gửi demo dashboard cho bạn bè, trong đó còn một số nhóm học có rất ít người.
+1. Queries individual learning histories with learner IDs via BI.
+2. Downloads a CSV containing progress and course topics to a personal laptop.
+3. Uploads the CSV to a personal cloud space for a notebook.
+4. Pastes several records into a personal chatbot account to ask it to write a classifier.
+5. Shares a demo dashboard with friends, including some very small learner cohorts.
 
-C tự cho rằng dữ liệu “đã bỏ email” và chỉ dùng để học nên không có vấn đề.
+C assumes it's fine because “emails were dropped” and it's “just for learning.”
 
-### 27.2. Phân tích sai phạm/rủi ro
+### 27.2. Risk/Violation Analysis
 
-| Hành vi | Vấn đề chính | Kiểm soát nên xem |
+| Action | Primary issue | Controls to review |
 | --- | --- | --- |
-| Truy vấn dữ liệu mức cá nhân không cần cho báo cáo | Purpose/need-to-know và quyền warehouse quá rộng | View tổng hợp, row/column controls, task scope |
-| Export CSV ra máy riêng | Tạo bản sao ngoài kiểm soát | Export permission, approval, file TTL, managed workspace |
-| Upload cloud cá nhân | Bên nhận và nơi lưu chưa được duyệt | Chặn/giám sát outbound phù hợp, sanctioned storage |
-| Gửi dữ liệu vào AI cá nhân | Mục đích và bên xử lý mới, retention chưa rõ | Approved AI workflow, redaction/synthetic data |
-| Demo nhóm nhỏ | Nguy cơ nhận diện lại dù không còn email | Small-group suppression và kiểm tra truy vấn chênh lệch |
-| Tin rằng “mình có quyền đọc” nên được dùng riêng | Nhầm quyền kỹ thuật với phạm vi mục đích | Policy, đào tạo và kiểm soát access-by-task |
+| Querying person-level data unneeded for reports | Purpose/need-to-know and overly broad warehouse rights | Aggregated views, row/column controls, task scope |
+| Exporting CSV to personal device | Uncontrolled copy created | Export permission, approvals, file TTL, managed workspaces |
+| Uploading to personal cloud | Unapproved recipient and storage location | Appropriate outbound block/monitoring, sanctioned storage |
+| Feeding data to personal AI | New purpose and processor, unclear retention | Approved AI workflow, redaction/synthetic data |
+| Small-cohort demo | Re-identification risk even without emails | Small-group suppression and differencing checks |
+| Believing “read access” allows private use | Confusing technical access with purpose scope | Policies, training, access-by-task controls |
 
-### 27.3. Cách thiết kế để phòng ngừa
+### 27.3. Prevention by Design
 
-**Bước 1 — Sửa quyền BI:** Data Analyst được xem bảng metric theo nhóm đủ lớn, không mặc định có quyền export raw learner records.
+**Step 1 — Fix BI rights:** Data Analysts see sufficiently large cohort metric tables without default permission to export raw learner records.
 
-**Bước 2 — Luồng xin dữ liệu:** nhu cầu phân tích mức cá nhân phải nêu task/purpose, chủ xử lý, trường cần và thời hạn. Nếu chỉ học kỹ thuật, cấp synthetic fixtures thay vì production data.
+**Step 2 — Data request flow:** person-level analysis requires task/purpose, processing owner, needed fields, and expiry. For pure technical skill learning, supply synthetic fixtures instead of production data.
 
-**Bước 3 — Môi trường công việc:** dùng managed notebook và storage đã duyệt với quyền, logging, retention và kênh chia sẻ phù hợp.
+**Step 3 — Work environment:** provide approved managed notebooks and storage with permissions, logging, retention, and sharing channels.
 
-**Bước 4 — AI governance:** có danh mục công cụ/tài khoản AI phù hợp và quy tắc không gửi dữ liệu cá nhân thô khi không cần.
+**Step 4 — AI governance:** maintain an inventory of approved AI tools/accounts and rules against sending raw personal data needlessly.
 
-**Bước 5 — Kiểm soát export:** tách permission xem/export, hạn field, dataset, bên nhận và file lifetime.
+**Step 5 — Export controls:** separate view/export permissions, bound fields, datasets, recipients, and file lifetimes.
 
-**Bước 6 — Detection:** review bất thường có ngữ cảnh, không kết luận chỉ từ khối lượng query. Cần phân biệt một job khẩn hợp lệ với hành vi ngoài nhiệm vụ.
+**Step 6 — Detection:** review anomalies in context without judging solely by query volume. Distinguish valid urgent jobs from out-of-task actions.
 
-**Bước 7 — Response:** nếu đã có dữ liệu rời môi trường, điều tra phạm vi, bản sao và nghĩa vụ, xử lý theo quy trình có thẩm quyền, cập nhật risk và kiểm soát.
+**Step 7 — Response:** once data left the environment, investigate scope, copies, and obligations, handle via authorized workflow, and update risks and controls.
 
-### 27.4. Bài học quan trọng
+### 27.4. Key Lesson
 
-**Mã học viên thay cho email không tự làm dữ liệu vô danh.** Và mục đích “làm dự án cá nhân” khác với mục đích xử lý mà công ty đã được phép thực hiện. Cách khắc phục không chỉ là nhắc nhở C: phải sửa **quyền, công cụ và đường xử lý hợp lệ** để hành vi an toàn là lựa chọn dễ thực hiện.
+**Replacing emails with learner IDs does not make data anonymous.** And “building a personal project” differs from the processing purposes the company is permitted to carry out. Remediation is not just scolding C—it means fixing **permissions, tools, and valid workflows** so safe behavior is the easy path.
 
-## 28. Bài tập thực hành và câu hỏi thảo luận
+## 28. Practice Exercises and Discussion Questions
 
-### Đề bài A — Xác định mục đích được phép
+### Prompt A — Identify Permitted Purposes
 
-Hãy phân loại các trường hợp sau là **cần kiểm tra thêm**, **có thể phù hợp nếu đúng điều kiện**, hoặc **không được tự ý thực hiện**:
+Classify each scenario as **needs further review**, **may be appropriate if conditions met**, or **must not be done freely**:
 
-1. Support mở hồ sơ một người có ticket đăng nhập hợp lệ.
-2. Support mở hồ sơ bạn thân chỉ để xem đã học khóa nào.
-3. Data Engineer truy cập một tập dữ liệu đã cấp quyền tạm để sửa lỗi production.
-4. Data Engineer giữ bản sao dữ liệu production trên laptop cá nhân sau khi ticket kết thúc.
-5. Giảng viên gửi thông báo lớp tới nhóm học viên được giao qua kênh được duyệt.
-6. Giảng viên dùng số điện thoại học viên để bán dịch vụ cá nhân.
-7. Product xem metric tổng hợp có nhóm đủ lớn cho review tính năng.
-8. Product xin raw telemetry chỉ để tạo portfolio.
-9. Nhân viên dùng synthetic data để thử thư viện phân tích trên máy riêng khi chính sách cho phép.
-10. Support dùng công cụ AI doanh nghiệp được duyệt với dữ liệu đã giảm và mục đích phù hợp.
+1. Support opens a profile for a user with a valid login ticket.
+2. Support opens a close friend's profile just to see which courses they took.
+3. Data Engineer accesses a temporarily granted dataset to fix a production bug.
+4. Data Engineer keeps a production data copy on a personal laptop after the ticket closes.
+5. Instructor sends class notices to assigned learners via an approved channel.
+6. Instructor uses learners' phone numbers to sell personal services.
+7. Product views aggregated metrics over large cohorts for a feature review.
+8. Product requests raw telemetry solely to build a portfolio.
+9. Employee uses synthetic data to test an analytics library on a personal machine when policy permits.
+10. Support uses an approved enterprise AI tool with minimized data and an appropriate purpose.
 
-**Gợi ý:** phân biệt mục đích, nhiệm vụ, dữ liệu, người nhận, điều kiện áp dụng và chính sách. Không kết luận chỉ từ chức danh.
+**Hint:** Distinguish purpose, task, data, recipients, applicable conditions, and policy—never conclude from job title alone.
 
-### Đề bài B — Thiết kế chính sách truy cập cho Support
+### Prompt B — Designing Support Access Policies
 
-Công cụ hiện tại có API:
+Current tool has an API:
 
 ~~~http
 GET /internal/learners/{learnerId}
 Authorization: Bearer <workforce-token>
 ~~~
 
-API kiểm tra mỗi điều kiện `role == SUPPORT` rồi trả toàn bộ hồ sơ, điểm, email, lịch sử học và thanh toán.
+The API checks only `role == SUPPORT` and returns full profiles, scores, emails, learning history, and payments.
 
-Hãy đề xuất:
+Propose:
 
-- Endpoint hoặc query dạng **case-based**.
-- Kiểm tra assignment, case state và target learner tại server.
-- Field allowlist đủ cho một yêu cầu về lỗi đồng bộ.
-- Quyền riêng cho export và dữ liệu nhạy cảm.
-- JIT/break-glass cho tình huống hợp lệ ngoài workflow thông thường.
-- Audit metadata không chứa full payload.
-- Test truy cập người không liên quan và kiểm thử API trực tiếp.
-- Cách xử lý khi một ticket được chuyển giữa nhân viên.
+- A **case-based** endpoint or query.
+- Server-side checks for assignment, case state, and target learner.
+- Field allowlist sufficient for a sync-error inquiry.
+- Separate permissions for exports and sensitive data.
+- JIT/break-glass for valid exceptions outside normal workflows.
+- Audit metadata without full payloads.
+- Unrelated-user access tests and direct API tests.
+- Handling when a ticket transfers between staff.
 
-### Đề bài C — Điều tra có bảo vệ quyền nhân viên
+### Prompt C — Investigating While Protecting Employee Rights
 
-Một cảnh báo cho thấy nhân viên truy cập 40 hồ sơ lúc 23:00. Hệ thống nên:
+An alert shows an employee accessed 40 profiles at 23:00. Should the system:
 
-1. Tự động kết luận misuse và kỷ luật?
-2. Hay kiểm tra có incident, ca trực, nhiệm vụ migration hoặc export được duyệt?
-3. Cần ai có quyền mở chi tiết và giữ bao lâu?
-4. Bằng chứng nào đủ để xem một truy cập là ngoài nhiệm vụ?
-5. Làm sao phản hồi nếu alert là false positive mà vẫn cải thiện giám sát?
+1. Automatically conclude misuse and discipline?
+2. Or check for incidents, shifts, migration tasks, or approved exports?
+3. Who should hold permission to view details and for how long?
+4. What evidence suffices to classify an access as out-of-task?
+5. How to give feedback if the alert is a false positive while improving monitoring?
 
-**Gợi ý:** alert là **dấu hiệu để review**, không phải kết luận ý định; đánh giá có giới hạn, tôn trọng quyền người lao động và luật áp dụng.
+**Hint:** Alerts are **signals for review**, not verdicts on intent; conduct bounded reviews respecting worker rights and applicable law.
 
-## 29. Checklist triển khai ngăn dùng dữ liệu cho mục đích cá nhân
+## 29. Implementation Checklist for Preventing Personal-Purpose Use
 
-### Chính sách và văn hóa
+### Policy and Culture
 
-- [ ] Chính sách nêu rõ mục đích được phép, hành vi sử dụng cho việc riêng bị cấm và đối tượng áp dụng.
-- [ ] Có đào tạo theo vai trò: Support, Engineering, Data, Marketing, Operations, nhà thầu.
-- [ ] Có quy tắc về AI, cloud, email, thiết bị cá nhân, export, screenshot và portfolio.
-- [ ] Có kênh hỏi/xin phê duyệt khi cần truy cập ngoài phạm vi thường ngày.
-- [ ] Có phương án làm việc an toàn, không chỉ yêu cầu “đừng làm”.
-- [ ] Xác định trách nhiệm theo RACI và thẩm quyền escalation.
+- [ ] Policy states permitted purposes, prohibited personal uses, and covered personnel.
+- [ ] Role-based training covers Support, Engineering, Data, Marketing, Operations, and contractors.
+- [ ] Rules cover AI, cloud, email, personal devices, exports, screenshots, and portfolios.
+- [ ] Channel exists to ask questions/request approval for out-of-routine access.
+- [ ] Safe working alternatives exist rather than just saying “don't do it.”
+- [ ] Accountability defined via RACI and escalation authority.
 
-### Quyền truy cập và kỹ thuật
+### Access Control and Engineering
 
-- [ ] Có data inventory, purpose mapping và phân loại nhóm dữ liệu.
-- [ ] RBAC/ABAC phản ánh nhiệm vụ, đối tượng, hành động và mục đích khi cần.
-- [ ] Backend kiểm tra object-level authorization, không tin client khai case/reason.
-- [ ] Chỉ trả field tối thiểu; list/search/preview/export đều có authorization.
-- [ ] Quyền view, export, share, modify và delete được tách phù hợp.
-- [ ] JIT access và break-glass có hạn, phạm vi, owner và review.
-- [ ] Warehouse/BI/notebook dùng dataset/view theo mục đích; không mở raw data mặc định.
-- [ ] Có kiểm soát thay đổi vai trò, offboarding và token/vendor accounts.
-- [ ] Thử tình huống dùng API trực tiếp, quyền cũ và export trái phạm vi.
+- [ ] Data inventory, purpose mapping, and data-category classification exist.
+- [ ] RBAC/ABAC reflects task, subject, action, and purpose when needed.
+- [ ] Backend enforces object-level authorization, never trusting client-asserted cases/reasons.
+- [ ] Returns minimal fields only; list/search/preview/export all enforce authorization.
+- [ ] View, export, share, modify, and delete permissions separated appropriately.
+- [ ] JIT access and break-glass have limits, scope, owners, and reviews.
+- [ ] Warehouses/BI/notebooks use purpose-scoped datasets/views; no default raw data access.
+- [ ] Controls cover role transfers, offboarding, and token/vendor accounts.
+- [ ] Direct API calls, stale permissions, and out-of-scope exports tested.
 
-### Chia sẻ và dữ liệu ngoài hệ thống
+### Sharing and Off-System Data
 
-- [ ] Có kênh cloud/AI/communication được tổ chức duyệt và cấu hình phù hợp.
-- [ ] Hạn bản sao dữ liệu thật ở dev, staging, notebook hoặc môi trường cá nhân.
-- [ ] DLP hoặc kiểm soát tương đương được thiết kế tương xứng và có phương án thay thế hợp lệ.
-- [ ] Vendor và nhà thầu được hạn dữ liệu, quyền, mục đích, thời hạn và nghĩa vụ.
-- [ ] Retention/xóa bao gồm export, file tạm, cloud, warehouse, log và backup theo phạm vi.
-- [ ] Không mặc định dữ liệu đã hash là anonymous hoặc report tổng hợp không thể nhận diện lại.
+- [ ] Organization-approved, properly configured cloud/AI/communication channels exist.
+- [ ] Real-data copies restricted in dev, staging, notebooks, or personal environments.
+- [ ] DLP or equivalent controls designed proportionately with valid alternatives.
+- [ ] Vendors and contractors bounded by data, permissions, purpose, duration, and obligations.
+- [ ] Retention/deletion covers exports, temp files, clouds, warehouses, logs, and backups within scope.
+- [ ] Never assume hashed data is anonymous or aggregated reports cannot re-identify.
 
-### Audit, sự cố và quyền riêng tư của nhân viên
+### Audits, Incidents, and Workforce Privacy
 
-- [ ] Có audit metadata: actor role, action, resource, case/purpose, decision, outcome, thời gian.
-- [ ] Audit không ghi raw profile, password, token hoặc nội dung không cần.
-- [ ] Giám sát có mục đích rõ, thông báo/điều kiện xử lý phù hợp và quyền truy cập giới hạn.
-- [ ] Alert có quy trình review, không tự kết luận vi phạm chỉ dựa trên thuật toán.
-- [ ] Incident có owner, containment, điều tra, đánh giá nghĩa vụ, xử lý bản sao và retest.
-- [ ] Kết quả xóa/thu hồi được mô tả đúng mức bằng chứng xác nhận.
-- [ ] Có review rủi ro và PIA/DPIA khi biện pháp giám sát hoặc xử lý có tác động cao.
-- [ ] Chính sách và quyền được kiểm tra định kỳ sau thay đổi nhân sự, hệ thống hoặc vendor.
+- [ ] Audit metadata logs actor role, action, resource, case/purpose, decision, outcome, timestamp.
+- [ ] Audits avoid recording raw profiles, passwords, tokens, or unneeded contents.
+- [ ] Monitoring has clear purpose, appropriate notices/processing conditions, and restricted access.
+- [ ] Alerts follow review workflows, never auto-condemning purely by algorithm.
+- [ ] Incidents have owners, containment, investigation, obligation reviews, copy handling, and re-tests.
+- [ ] Deletion/revocation outcomes stated strictly at the level verified by evidence.
+- [ ] Risk reviews and PIA/DPIA conducted when monitoring or processing carries high impact.
+- [ ] Policies and permissions reviewed periodically after staff, system, or vendor changes.
 
-## Tài liệu tham khảo định hướng
+## Reference Guidance
 
-- **GDPR — Regulation (EU) 2016/679:** [Văn bản chính thức tại EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), tham khảo nguyên tắc giới hạn mục đích và tối thiểu hóa dữ liệu (Điều 5), yêu cầu tổ chức và kỹ thuật phù hợp (Điều 24–25, 32), vai trò người xử lý theo chỉ dẫn (Điều 28–29) và đánh giá tác động khi áp dụng (Điều 35).
-- **EDPB:** [Hướng dẫn và tài liệu](https://www.edpb.europa.eu/) về accountability, quyền, thiết kế bảo vệ dữ liệu, quan hệ controller–processor và đánh giá tác động khi GDPR áp dụng.
-- **NIST Privacy Framework:** [Tài liệu NIST về quản trị rủi ro privacy](https://www.nist.gov/privacy-framework), tham khảo cách kết nối mục đích, kiểm soát, rủi ro và vận hành.
-- **ISO/IEC 27001 và ISO/IEC 27701:** Tham khảo phân quyền, trách nhiệm, quản trị bảo mật và privacy; cần đối chiếu phiên bản và phạm vi áp dụng thực tế.
-- **Việt Nam:** Luật Bảo vệ dữ liệu cá nhân số **91/2025/QH15**, các văn bản chi tiết và quy định lao động/an ninh mạng có liên quan theo hiệu lực tại thời điểm triển khai. Cần đánh giá riêng điều kiện xử lý dữ liệu cá nhân của nhân viên khi giám sát nội bộ.
+- **GDPR — Regulation (EU) 2016/679:** [Official text on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), referencing purpose limitation and data minimization (Article 5), appropriate organizational and technical measures (Articles 24–25, 32), processor duties on instructions (Articles 28–29), and impact assessments where applicable (Article 35).
+- **EDPB:** [Guidelines and materials](https://www.edpb.europa.eu/) on accountability, rights, data protection by design, controller–processor relationships, and impact assessments when GDPR applies.
+- **NIST Privacy Framework:** [NIST privacy risk governance materials](https://www.nist.gov/privacy-framework), referencing how to link purposes, controls, risks, and operations.
+- **ISO/IEC 27001 and ISO/IEC 27701:** Reference for access control, accountability, security management, and privacy; verify exact editions and real applicability scope.
+- **Vietnam:** Personal Data Protection Law No. **91/2025/QH15**, implementing instruments, and relevant labor/cybersecurity rules effective at deployment time. Assess workforce personal data processing conditions separately when conducting internal monitoring.
 
-Các nguồn là định hướng học tập, **không thay tư vấn pháp lý cho một sự việc hoặc tổ chức cụ thể**. Căn cứ xử lý, quyền người lao động, nghĩa vụ thông báo sự cố, hợp đồng nhà xử lý và phạm vi điều tra phụ thuộc pháp luật và hoàn cảnh áp dụng.
+These sources provide learning orientation, **not legal advice for a specific case or organization**. Processing bases, worker rights, breach notification duties, processor contracts, and investigation scopes depend on applicable law and context.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ngăn dùng dữ liệu cho mục đích cá nhân là bảo đảm người nội bộ không biến quyền truy cập công việc thành quyền sở hữu hoặc quyền khai thác dữ liệu người khác.** Muốn làm được, tổ chức cần nối **mục đích được phép → nhiệm vụ cụ thể → trường dữ liệu tối thiểu → quyền và điểm thực thi → audit có giới hạn → review/khắc phục**, đồng thời tạo con đường hợp lệ để nhân viên hoàn thành công việc. Quyền theo vai trò, đăng nhập hợp lệ, mã giả danh hoặc hợp đồng không tự chứng minh việc sử dụng đúng mục đích. Hãy giảm dữ liệu và quyền từ thiết kế, bảo vệ các kênh export, thiết bị, notebook và công cụ AI, quản lý truy cập tạm thời và vendor, phát hiện bất thường có đánh giá ngữ cảnh và **tôn trọng quyền riêng tư của cả người có dữ liệu lẫn người lao động**. Khi phát hiện sai phạm, phản hồi dựa trên bằng chứng và luật áp dụng, không chỉ trên suy đoán hay trạng thái ticket.
+**Preventing personal-purpose use of company data means ensuring insiders never turn job access into personal ownership or exploitation of others' data.** To achieve this, connect **permitted purpose → specific task → minimal data fields → permissions and enforcement points → bounded audits → review/remediation**, while giving staff legitimate paths to complete their work. Role permissions, valid logins, pseudonymous IDs, or contracts do not prove proper-purpose use. Minimize data and permissions by design, protect exports, devices, notebooks, and AI tools, govern temporary and vendor access, investigate anomalies in context, and **respect the privacy of both data subjects and employees**. When violations occur, respond based on evidence and applicable law—never assumptions or ticket status alone.
